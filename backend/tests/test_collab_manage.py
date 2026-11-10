@@ -318,23 +318,43 @@ def _plain_round(package: Path, thread: str, round_id: str, said: str) -> None:
                context_text="", messages=[ModelResponse(parts=[TextPart(f"{said}的回答")])], tool_calls=[])
 
 
-def test_the_outcomes_and_pending_given_to_the_model_skip_a_deleted_round(seeded: Path) -> None:
-    """每一轮附上的「提议结局」和待处理那一段（`agent._proposal_outcomes`）：已删除那一轮提的不在里面；撤回删除以后回来。
-    变异点：提议结局 / 待处理仍算已删除的。"""
+def _a_rename_in_each_of_two_rounds(package: Path) -> tuple[str, str]:
+    """两轮各提一条改章名、都还待处理：回（第一轮那条，第二轮那条）。"""
     from backend.change_set import append_item
-    from backend.storage import load_work
     for round_id, said in (("r1", "第一句"), ("r2", "第二句")):
-        _plain_round(seeded, T, round_id, said)
-    kept, gone = (str(append_item(seeded, thread_id=T, round_id=round_id, kind="chapter.rename", target={"chapterId": "c1"},
+        _plain_round(package, T, round_id, said)
+    kept, gone = (str(append_item(package, thread_id=T, round_id=round_id, kind="chapter.rename", target={"chapterId": "c1"},
                                   payload={"title": title}, rationale="r", base={"title": "旧名"})["id"])
                   for round_id, title in (("r1", "留着的名"), ("r2", "删掉那一轮的名")))
+    return kept, gone
+
+
+def test_the_outcomes_and_pending_given_to_the_model_skip_a_deleted_round(seeded: Path) -> None:
+    """每一轮附上的「提议结局」和待处理那一段（`agent._proposal_outcomes`，读 `change_set.list_thread_items`）：已删除那一轮提的不在里面；
+    撤回删除以后回来。变异点：提议结局仍算已删除的。"""
+    from backend.storage import load_work
+    kept, gone = _a_rename_in_each_of_two_rounds(seeded)
     client = TestClient(create_app(seeded))
     assert client.delete(f"/agent/threads/{T}/rounds/r2").status_code == 200
     told = agent_module._proposal_outcomes(load_work(seeded), str(seeded), T) or ""
     assert kept in told and gone not in told and "删掉那一轮的名" not in told
-    assert [one["id"] for one in client.get("/change-items", params={"status": "pending"}).json()] == [kept]
     assert client.post(f"/agent/manage/threads/{T}/rounds/r2/restore").status_code == 200
     assert gone in (agent_module._proposal_outcomes(load_work(seeded), str(seeded), T) or "")
+
+
+def test_the_pending_count_and_margin_cards_skip_a_deleted_round(seeded: Path) -> None:
+    """「待处理 N 条」、页边卡、全书提议清单读的那几条（`GET /change-items`、`GET /change-sets/{id}/items`，都读 `change_set.list_items`）：
+    已删除那一轮提的不算；撤回删除以后回来。变异点：待处理数仍算已删除的。"""
+    kept, gone = _a_rename_in_each_of_two_rounds(seeded)
+    client = TestClient(create_app(seeded))
+    pending = lambda: sorted(one["id"] for one in client.get("/change-items", params={"status": "pending"}).json())
+    assert client.delete(f"/agent/threads/{T}/rounds/r2").status_code == 200
+    assert pending() == [kept]
+    assert client.get("/change-sets/r2/items").json() == []
+    assert [one["id"] for one in client.get("/change-sets/r2/items", params={"includeDeleted": "true"}).json()] == [gone]
+    assert client.post(f"/agent/manage/threads/{T}/rounds/r2/restore").status_code == 200
+    assert pending() == sorted([kept, gone])
+    assert [one["id"] for one in client.get("/change-sets/r2/items").json()] == [gone]
 
 
 def test_a_handoff_drafted_in_a_deleted_round_is_hidden_from_the_sidebar_and_the_model(seeded: Path) -> None:
