@@ -144,7 +144,7 @@ describe("导出：勾选带哪几样", () => {
     expect(box(dialog, "包含索引")).toBeChecked();
     expect(box(dialog, "包含模型设置")).not.toBeChecked();
     expect(row(dialog, "collab").querySelector("[data-export-size]")).toHaveTextContent("332 KB");
-    expect(row(dialog, "index")).toHaveTextContent("不包含时，对方打开后需要重新建立索引，会消耗对方的额度");
+    expect(row(dialog, "index")).toHaveTextContent("不包含时，对方打开后需重新建立索引，会消耗额度");
     expect(row(dialog, "modelSettings")).toHaveTextContent("本机的 2 个档案，含 API 密钥");
     expect(dialog.textContent ?? "").not.toMatch(/不带.{0,6}密钥|永远/);
   });

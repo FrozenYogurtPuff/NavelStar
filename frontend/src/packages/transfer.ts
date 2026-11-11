@@ -242,7 +242,8 @@ export function exportPartNote(key: ExportPart["key"], parts: ExportParts | null
     case "history":
       return null;
     case "index":
-      return "不包含时，对方打开后需要重新建立索引，会消耗对方的额度";
+      // ~~「不包含时，对方打开后需要重新建立索引，会消耗对方的额度」~~：导出框 420 宽一行放不下，最后一个字折到第二行（EXPICK 截图），收短。
+      return "不包含时，对方打开后需重新建立索引，会消耗额度";
     case "modelSettings":
       if (parts === null) return "本机的模型档案";
       if (parts.modelSettings.profiles === 0) return modelSettingsCountNote(parts.modelSettings);
