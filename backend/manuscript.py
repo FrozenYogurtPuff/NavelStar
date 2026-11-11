@@ -385,17 +385,46 @@ def save_outline(package_path: str, owner: str, owner_id: str, outline: str) -> 
         return {"revision": revision}
 
 
-def save_chapter_text(package_path: str, chapter_id: str, text: str) -> dict[str, Any]:
-    """Single write point for chapter text, reserved for future revisions."""
+class BeatRangesRejected(PackageError):
+    """存正文时一起带的节拍范围按新正文核不过（越界、重叠、不是这一章的那几个节拍）：整笔不写（BEATUNDO，CONTROL 11-11 定 A）。"""
+
+
+def save_chapter_text(
+    package_path: str, chapter_id: str, text: str, beat_ranges: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """Single write point for chapter text, reserved for future revisions.
+
+    `beat_ranges`（可选，这一章全部节拍的新范围，形状同 `update_beat_ranges`）：带了就和正文在同一个写事务里写完、按**新正文**核，核不过
+    （`BeatRangesRejected`）整笔回滚——正文也不写。为的是「新正文 + 旧范围」那几十毫秒不再有：前端从前先存正文、回来了再另发一笔范围，
+    中间读书、导出的会看到落在正文外的范围，第二笔失败时就一直留着（BEATUNDO 查因，order-be-text-with-ranges）。不带照旧：只写正文。"""
     with open_package(package_path) as conn:
-        _chapter(conn, chapter_id)
-        with conn:
-            # Shortened text is re-aligned by the client; the server does not clamp old ranges.
+        if beat_ranges is None:
+            _chapter(conn, chapter_id)
+            with conn:
+                # Shortened text is re-aligned by the client; the server does not clamp old ranges
+                # (a client that re-aligns sends them along in `beat_ranges`).
+                conn.execute(
+                    "UPDATE chapter SET text = ?, version = version + 1 WHERE id = ?",
+                    (text, chapter_id),
+                )
+                revision = _bump_revision(conn)
+            return {"revision": revision}
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            _chapter(conn, chapter_id)
             conn.execute(
                 "UPDATE chapter SET text = ?, version = version + 1 WHERE id = ?",
                 (text, chapter_id),
             )
+            try:
+                _write_beat_ranges(conn, chapter_id, beat_ranges, utf16_len(text))
+            except PackageError as error:
+                raise BeatRangesRejected(str(error)) from error
             revision = _bump_revision(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
         return {"revision": revision}
 
 
@@ -459,43 +488,50 @@ def update_beat_ranges(
         conn.execute("BEGIN IMMEDIATE")
         try:
             chapter = _chapter(conn, chapter_id)
-            current_rows = conn.execute(
-                "SELECT id FROM beat WHERE chapter_id = ? ORDER BY position", (chapter_id,)
-            ).fetchall()
-            current_ids = {str(row[0]) for row in current_rows}
-            requested_ids = [str(item["beatId"]) for item in ranges]
-            if len(requested_ids) != len(set(requested_ids)):
-                raise PackageError("beat ranges must not contain duplicate ids")
-            if set(requested_ids) != current_ids:
-                raise PackageError("beat ranges must contain exactly the chapter beats")
-
-            validated: list[tuple[str, dict[str, int] | None]] = []
-            for item in ranges:
-                value = item.get("range")
-                _validate_range(value, utf16_len(str(chapter["text"])))
-                validated.append((str(item["beatId"]), value))
-
-            conn.executemany(
-                "UPDATE beat SET range_start = ?, range_end = ? WHERE id = ?",
-                [
-                    (
-                        None if value is None else value["start"],
-                        None if value is None else value["end"],
-                        beat_id,
-                    )
-                    for beat_id, value in validated
-                ],
-            )
-            # Validate only after the complete batch is visible in this
-            # transaction; otherwise moving adjacent boundaries is impossible.
-            for beat_id, value in validated:
-                _validate_no_overlap(conn, chapter_id, beat_id, value)
+            _write_beat_ranges(conn, chapter_id, ranges, utf16_len(str(chapter["text"])))
             revision = _bump_revision(conn)
             conn.commit()
         except Exception:
             conn.rollback()
             raise
         return {"revision": revision}
+
+
+def _write_beat_ranges(conn: sqlite3.Connection, chapter_id: str, ranges: list[dict[str, Any]], text_length: int) -> None:
+    """一章全部节拍的新范围，在调用方已经开着的写事务里核、写（`update_beat_ranges` 和带范围的 `save_chapter_text` 共用）：
+    必须恰好是这一章的那几个节拍、不重复；每个按 `text_length`（UTF-16 长度）核越界；全部写进去以后再核重叠。核不过抛 `PackageError`，
+    调用方回滚。"""
+    current_rows = conn.execute(
+        "SELECT id FROM beat WHERE chapter_id = ? ORDER BY position", (chapter_id,)
+    ).fetchall()
+    current_ids = {str(row[0]) for row in current_rows}
+    requested_ids = [str(item["beatId"]) for item in ranges]
+    if len(requested_ids) != len(set(requested_ids)):
+        raise PackageError("beat ranges must not contain duplicate ids")
+    if set(requested_ids) != current_ids:
+        raise PackageError("beat ranges must contain exactly the chapter beats")
+
+    validated: list[tuple[str, dict[str, int] | None]] = []
+    for item in ranges:
+        value = item.get("range")
+        _validate_range(value, text_length)
+        validated.append((str(item["beatId"]), value))
+
+    conn.executemany(
+        "UPDATE beat SET range_start = ?, range_end = ? WHERE id = ?",
+        [
+            (
+                None if value is None else value["start"],
+                None if value is None else value["end"],
+                beat_id,
+            )
+            for beat_id, value in validated
+        ],
+    )
+    # Validate only after the complete batch is visible in this
+    # transaction; otherwise moving adjacent boundaries is impossible.
+    for beat_id, value in validated:
+        _validate_no_overlap(conn, chapter_id, beat_id, value)
 
 
 def update_chapter(package_path: str, chapter_id: str, changes: dict[str, Any]) -> dict[str, Any]:

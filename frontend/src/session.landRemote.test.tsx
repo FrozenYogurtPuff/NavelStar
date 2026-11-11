@@ -124,7 +124,7 @@ describe("接书（landRemoteWork）：已确认值换成读回来的那一份�
     expect(session().heldDrafts).toEqual({});
     act(() => session().flushAllWrites());
     await waitFor(() => expect(session().saveStatus).toBe("saved"));
-    expect(traffic(spy).find((call) => call.method === "PUT" && call.url === "/api/chapters/c1/text")?.body).toEqual({ text: typed });
+    expect((traffic(spy).find((call) => call.method === "PUT" && call.url === "/api/chapters/c1/text")?.body as { text?: string } | undefined)?.text).toBe(typed);
   });
 
   it("后端动过、作者往返途中没动过的那一章：正文换成后端那一份，草稿那一层清掉", async () => {
@@ -426,7 +426,8 @@ describe("卡上「应用」名单里的那几类（adoptRemote）", () => {
 
 /*
  * 收整组 id 的那几笔写（be 探针表：拿着过时的整组发过去——多了后端刚删掉的那一行——一律 422、书不动）。第 1 批 AI 删掉一行时撞得上的两种：
- * - 正文那一笔的后半「整章范围」（`PUT /chapters/{id}/beat-ranges`，要这一章的全部节拍）：失败照 `keep` 留在合并器里重发；
+ * - 正文那一笔带的「整章范围」（`PUT /chapters/{id}/text` 的 `beatRanges`，要这一章的全部节拍；BEATUNDO 起和正文一笔，~~正文之后另发 `PUT …/beat-ranges`~~）：
+ *   带着旧那一组回 422 `invalid_beat_ranges` 时先只存正文（字落下）、再单发范围，被拒照 `keep` 留在合并器里重发；
  * - 挪动那几种（这里是计划节点的先后，`PUT /story-lines/{id}/node-order`）：失败照写入链的规矩整片回滚。
  * 接书之后的下一笔已经是新的那一组；在路上那一笔各是什么样子，钉在下面（报告里写了为什么）。
  */
@@ -440,6 +441,13 @@ describe("整组那几笔：接书之后的下一笔是新的那一组；在路�
   const rangeIds = (call: Sent) => ((call.body as { ranges: { beatId: string }[] }).ranges ?? []).map((one) => one.beatId);
   const rangeCalls = (spy: ReturnType<typeof backend>) =>
     traffic(spy).filter((call) => call.method === "PUT" && call.url === "/api/chapters/c3/beat-ranges");
+  /** 存正文那一笔带的整组范围（BEATUNDO）：哪几个节拍；没带是 `null`（只存正文那一笔）。 */
+  const textRangeIds = (call: Sent): string[] | null => {
+    const ranges = (call.body as { beatRanges?: { beatId: string }[] | null }).beatRanges;
+    return Array.isArray(ranges) ? ranges.map((one) => one.beatId) : null;
+  };
+  const textCalls = (spy: ReturnType<typeof backend>) =>
+    traffic(spy).filter((call) => call.method === "PUT" && call.url === "/api/chapters/c3/text");
 
   it("整章范围：后端删了 b5、接完书，作者在这一章再打字——那一组里已经没有 b5", async () => {
     const spy = backend(workAnswer(withoutB5));
@@ -450,25 +458,37 @@ describe("整组那几笔：接书之后的下一笔是新的那一组；在路�
     });
     act(() => session().flushAllWrites());
     await waitFor(() => expect(session().saveStatus).toBe("saved"));
-    expect(rangeCalls(spy).map(rangeIds)).toEqual([["b4", "b6"]]);
+    // 和正文同一笔（BEATUNDO）：那一笔带的整组里已经没有 b5；不另发 beat-ranges。
+    expect(textCalls(spy).map(textRangeIds)).toEqual([["b4", "b6"]]);
+    expect(rangeCalls(spy)).toEqual([]);
   });
 
-  it("整章范围在路上（还带着 b5）时后端删了 b5：那一笔回 422，跟着发的已经是新的那一组、存上了，横条收掉；作者打的字在包里", async () => {
+  it("正文连同整章范围在路上（还带着 b5）时后端删了 b5：那一笔回 422（整笔没写）→ 先只存正文，字落下；接完书重发的已经是新的那一组、存上了，横条收掉", async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
     let held = true;
+    // 同后端（合同 `contracts/text-with-ranges.json`）：存正文带的整组不是恰好这一章那几个节拍 → 422 `invalid_beat_ranges`；单发范围那条同一个核法 → 422 `invalid_package`。
+    const carriesB5 = (url: string) => {
+      const last = traffic(spy).filter((call) => call.method === "PUT" && call.url === url).at(-1);
+      if (last === undefined) return false;
+      return url.endsWith("/text") ? (textRangeIds(last) ?? []).includes("b5") : rangeIds(last).includes("b5");
+    };
     const spy = backend(async (url, method) => {
-      if (method === "PUT" && url === "/api/chapters/c3/beat-ranges") {
+      if (method === "PUT" && url === "/api/chapters/c3/text") {
         if (held) {
           held = false;
           await gate;
         }
-        const last = traffic(spy).filter((call) => call.method === "PUT" && call.url === url).at(-1);
-        return last !== undefined && rangeIds(last).includes("b5")
-          ? { status: 422, body: { error: "invalid_request", detail: "ranges must contain exactly the chapter beats" } }
+        return carriesB5(url)
+          ? { status: 422, body: { error: "invalid_beat_ranges", detail: "beat ranges must contain exactly the chapter beats" } }
           : { status: 200, body: { revision: 3 } };
+      }
+      if (method === "PUT" && url === "/api/chapters/c3/beat-ranges") {
+        return carriesB5(url)
+          ? { status: 422, body: { error: "invalid_package", detail: "beat ranges must contain exactly the chapter beats" } }
+          : { status: 200, body: { revision: 4 } };
       }
       return workAnswer(withoutB5)(url, method);
     });
@@ -478,7 +498,7 @@ describe("整组那几笔：接书之后的下一笔是新的那一组；在路�
       session().setDraftText("c3", typed);
     });
     act(() => session().flushAllWrites());
-    await waitFor(() => expect(rangeCalls(spy)).toHaveLength(1));
+    await waitFor(() => expect(textCalls(spy)).toHaveLength(1));
 
     await land(session);
     await act(async () => {
@@ -487,13 +507,13 @@ describe("整组那几笔：接书之后的下一笔是新的那一组；在路�
     });
     await waitFor(() => expect(session().saveStatus).toBe("saved"));
     expect(session().writeError).toBeNull();
-    expect(rangeCalls(spy).map(rangeIds)).toEqual([
-      ["b4", "b5", "b6"],
-      ["b4", "b6"],
-    ]);
-    // 作者打的字两趟都带着，后一趟存上了。
-    const texts = traffic(spy).filter((call) => call.method === "PUT" && call.url === "/api/chapters/c3/text");
-    expect(texts.at(-1)?.body).toEqual({ text: typed });
+    const texts = textCalls(spy);
+    // 在路上那一笔带着旧那一组；被拒之后紧跟着只存正文的一笔（字先落下）；最后存上的那一笔带的是新那一组。
+    expect(textRangeIds(texts[0])).toEqual(["b4", "b5", "b6"]);
+    expect(textRangeIds(texts[1])).toBeNull();
+    expect(textRangeIds(texts.at(-1) as Sent)).toEqual(["b4", "b6"]);
+    // 作者打的字每一趟都带着。
+    expect(texts.every((call) => (call.body as { text: string }).text === typed)).toBe(true);
     expect(session().drafts["c3"]).toBe(typed);
   });
 
