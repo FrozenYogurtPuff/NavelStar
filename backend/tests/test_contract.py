@@ -252,6 +252,10 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/agent/manage/threads/{thread_id}/restore"): ("ManagedThreadSummary", MANAGED_SUMMARY),
         ("post", "/agent/manage/threads/{thread_id}/rounds/{round_id}/restore"): ("ManagedThreadSummary", MANAGED_SUMMARY),
         ("get", "/change-items/{item_id}/undo-check"): ("UndoCheck", {"canUndo", "code", "why", "reasons", "plain"}),
+        # 全书替换（EXP-BATCH11 单 30，合同 contracts/book-replace.json）。
+        ("post", "/book-replace/preview"): ("BookReplacePreview", {"revision", "rows", "choiceHits", "counts"}),
+        ("post", "/book-replace"): ("BookReplaceResult", {"revision", "replaceId", "beforeVersionId", "counts", "rows"}),
+        ("post", "/book-replace/{replace_id}/undo"): ("BookReplaceUndone", {"revision", "restored", "alreadyModified"}),
         # AI 照作者的话采纳的那一条，前端没采纳成：报给后端那一次 decide_proposals（作者 10-11）。
         ("post", "/agent/threads/{thread_id}/decisions/{call_id}"): ("AiDecisionReport", {"accepted"}),
         # 本次会话里刚回完的那一轮按前端的 runId 要用量和模型（作者 10-15）。
