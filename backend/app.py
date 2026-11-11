@@ -230,7 +230,6 @@ from .response_models import (
     DataImported,
     DataImportSummary,
     DeleteImpact,
-    DeletionResponse,
     IndexedNameDetail,
     IndexedNameList,
     LedgerThreadList,
@@ -264,6 +263,8 @@ from .response_models import (
     ThreadLength,
     ThreadSummaryView,
     TimeNodeLocationImpact,
+    TombstonedDeletionResponse,
+    TombstonedRevisionResponse,
     TombstoneView,
     TxtImportResponse,
     TxtPreviewResponse,
@@ -875,6 +876,55 @@ class HistorySummary(ResponseModel):
 
 class HistoryListEntry(HistoryVersion):
     summary: HistorySummary
+
+
+# —— 历史面板那一条时间线（单 31 第一步，CONTROL 11-10 改：「最近删除」并进时间线、不过期；合同 contracts/history-timeline.json） ——
+
+class TimelineSnapshot(ResponseModel):
+    """时间线上的一份存档（同 `GET /history` 的一行）。"""
+
+    type: Literal["snapshot"]
+    at: str
+    version: HistoryListEntry
+
+
+class TimelineCarried(ResponseModel):
+    """那一次删除连带删掉的一类：几样、叫什么（最多列几个名字）。"""
+
+    kind: str
+    count: int
+    names: list[str]
+
+
+class TimelineProposal(ResponseModel):
+    """AI 提议、作者采纳的那一次删除：提议卡（拿回走卡上的「撤回」）、哪一条对话（点开协作对话管理里那一条）。"""
+
+    item_id: str
+    thread_id: str | None
+    thread_title: str | None
+
+
+class TimelineDeletion(ResponseModel):
+    """时间线上的一次删除（一块墓碑）。`restorable` / `why`：现在拿不拿得回、拿不回的一句人话；`restored_at`：已经拿回过。"""
+
+    type: Literal["deletion"]
+    at: str
+    tombstone_id: str
+    kind: str
+    title: str
+    carried: list[TimelineCarried]
+    by: Literal["author", "proposal"]
+    proposal: TimelineProposal | None
+    restorable: bool
+    why: str | None
+    restored_at: str | None
+
+
+class HistoryTimeline(ResponseModel):
+    """按时间倒排（新的在前）。`next_before`：还有更早的，下一页带 `before=<它>`；没有了是空。"""
+
+    entries: list[Annotated[TimelineSnapshot | TimelineDeletion, Field(discriminator="type")]]
+    next_before: str | None
 
 
 class HistoryCurrent(ResponseModel):
@@ -2918,6 +2968,20 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     ) -> list[dict[str, Any]]:
         return list_history(selected_package(package))
 
+    # 历史面板那一条时间线（单 31 第一步 ①，CONTROL 11-10 改）：存档、删除两种条目按时间倒排；`show` 筛「全部 / 只看删除 / 只看手动保存」，
+    # `q` 按名字搜（存档的标签、删除的名字和连带删掉的名字），`before` + `limit` 往前翻页。删除条目不过期。
+    @app.get("/history/timeline", response_model=None, responses={200: {"model": HistoryTimeline}})
+    def get_history_timeline(
+        show: Literal["all", "deleted", "manual"] = "all",
+        q: str | None = None,
+        before: str | None = None,
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+        package: str | None = None,
+    ) -> dict[str, Any]:
+        from .history_timeline import timeline
+
+        return timeline(str(selected_package(package)), show=show, q=q, before=before, limit=limit)
+
     @app.get("/history/current", response_model=None, responses={200: {"model": HistoryCurrent}})
     def get_history_current(package: str | None = None) -> dict[str, Any]:
         return current_summary(selected_package(package))
@@ -3416,8 +3480,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         return delete_impact(str(selected_package(package)), category_id)
 
     @app.delete("/card-categories/{category_id}", response_model=None, responses={200: {"model": CardCategoryDeleted}})
-    def remove_card_category(category_id: str, package: str | None = None) -> dict[str, int]:
-        return delete_category(str(selected_package(package)), category_id)
+    def remove_card_category(category_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
+        return delete_category(str(selected_package(package)), category_id, tombstone=bool(tombstone))
 
     @app.put(
         "/cards/{kind}/{card_id}/text", response_model=None,
@@ -3435,9 +3499,9 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             unset=list(body.unset or []),
         )
 
-    @app.delete("/cards/{kind}/{card_id}/snapshots/{time_point_id}", response_model=None, responses={200: {"model": RevisionResponse}})
-    def remove_card_snapshot(kind: CardKind, card_id: str, time_point_id: str, package: str | None = None) -> dict[str, int]:
-        return delete_card_snapshot(str(selected_package(package)), kind, card_id, time_point_id)
+    @app.delete("/cards/{kind}/{card_id}/snapshots/{time_point_id}", response_model=None, responses={200: {"model": TombstonedRevisionResponse}})
+    def remove_card_snapshot(kind: CardKind, card_id: str, time_point_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
+        return delete_card_snapshot(str(selected_package(package)), kind, card_id, time_point_id, tombstone=bool(tombstone))
 
     @app.get("/cards/{kind}/{card_id}/existence-impact", response_model=None, responses={200: {"model": CardExistenceImpact}})
     def get_card_existence_impact(kind: CardKind, card_id: str, exists_from: str | None = None, exists_until: str | None = None, package: str | None = None) -> dict[str, int]:
@@ -3462,9 +3526,9 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def patch_writing_rule(rule_id: str, body: WritingRulePatch, package: str | None = None) -> dict[str, int]:
         return update_writing_rule(str(selected_package(package)), rule_id, body.model_dump(exclude_unset=True))
 
-    @app.delete("/writing-rules/{rule_id}", response_model=None, responses={200: {"model": DeletionResponse}})
-    def remove_writing_rule(rule_id: str, package: str | None = None) -> dict[str, Any]:
-        return delete_writing_rule(str(selected_package(package)), rule_id)
+    @app.delete("/writing-rules/{rule_id}", response_model=None, responses={200: {"model": TombstonedDeletionResponse}})
+    def remove_writing_rule(rule_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
+        return delete_writing_rule(str(selected_package(package)), rule_id, tombstone=bool(tombstone))
 
     @app.post("/materials", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_material(body: MaterialCreate, package: str | None = None) -> dict[str, int]:
@@ -3474,9 +3538,9 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def patch_material(material_id: str, body: MaterialPatch, package: str | None = None) -> dict[str, int]:
         return update_material(str(selected_package(package)), material_id, body.model_dump(exclude_unset=True))
 
-    @app.delete("/materials/{material_id}", response_model=None, responses={200: {"model": DeletionResponse}})
-    def remove_material(material_id: str, package: str | None = None) -> dict[str, Any]:
-        return delete_material(str(selected_package(package)), material_id)
+    @app.delete("/materials/{material_id}", response_model=None, responses={200: {"model": TombstonedDeletionResponse}})
+    def remove_material(material_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
+        return delete_material(str(selected_package(package)), material_id, tombstone=bool(tombstone))
 
     @app.put("/materials/order", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_material_order(body: MaterialOrder, package: str | None = None) -> dict[str, int]:
@@ -3491,9 +3555,9 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def patch_note(note_id: str, body: NotePatch, package: str | None = None) -> dict[str, int]:
         return update_note(str(selected_package(package)), note_id, body.model_dump(exclude_unset=True))
 
-    @app.delete("/notes/{note_id}", response_model=None, responses={200: {"model": DeletionResponse}})
-    def remove_note(note_id: str, package: str | None = None) -> dict[str, Any]:
-        return delete_note(str(selected_package(package)), note_id)
+    @app.delete("/notes/{note_id}", response_model=None, responses={200: {"model": TombstonedDeletionResponse}})
+    def remove_note(note_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
+        return delete_note(str(selected_package(package)), note_id, tombstone=bool(tombstone))
 
     # 挪一张笔记（照 `PUT /chapters/{id}/location`：挪和改分开——挪不算改了它，`updatedAt` 不动）。
     @app.put("/notes/{note_id}/location", response_model=None, responses={200: {"model": RevisionResponse}})
@@ -3514,8 +3578,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         return move_note_folder(str(selected_package(package)), folder_id, body.parentId)
 
     @app.delete("/note-folders/{folder_id}", response_model=None, responses={200: {"model": NoteFolderDeletionResponse}})
-    def remove_note_folder(folder_id: str, package: str | None = None) -> dict[str, Any]:
-        return delete_note_folder(str(selected_package(package)), folder_id)
+    def remove_note_folder(folder_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
+        return delete_note_folder(str(selected_package(package)), folder_id, tombstone=bool(tombstone))
 
     @app.post("/volumes", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_volume(body: VolumeCreate, package: str | None = None) -> dict[str, int]:
@@ -3530,13 +3594,15 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         return reorder_volumes(str(selected_package(package)), body.volumeIds)
 
     # `merge=1`：连卷里的章一起交给相邻那一卷（侧栏卷上那颗 ×，作者 09-30）；不带就只删空卷（采纳 AI「删卷」那条路）。
-    @app.delete("/volumes/{volume_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    # 单 31 第一步 ①：作者从界面删的每一样都能带 `?tombstone=1`（墓碑记在协作库，拿回走 `POST /tombstones/{id}/restore`，时间线上一条删除）。
+    @app.delete("/volumes/{volume_id}", response_model=None, responses={200: {"model": TombstonedRevisionResponse}})
     def remove_volume(
         volume_id: str,
         package: str | None = None,
         merge: int = Query(0, ge=0, le=1),
-    ) -> dict[str, int]:
-        return delete_volume(str(selected_package(package)), volume_id, merge_chapters=bool(merge))
+        tombstone: int = Query(0, ge=0, le=1),
+    ) -> dict[str, Any]:
+        return delete_volume(str(selected_package(package)), volume_id, merge_chapters=bool(merge), tombstone=bool(tombstone))
 
     @app.post("/chapters", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_chapter(body: ChapterCreate, package: str | None = None) -> dict[str, int]:
@@ -3661,9 +3727,9 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def get_story_line_delete_impact(line_id: str, package: str | None = None) -> dict[str, int]:
         return story_line_delete_impact(selected_package(package), line_id)
 
-    @app.delete("/story-lines/{line_id}", response_model=None, responses={200: {"model": DeletionResponse}})
-    def remove_story_line(line_id: str, package: str | None = None) -> dict[str, Any]:
-        return delete_story_line(selected_package(package), line_id)
+    @app.delete("/story-lines/{line_id}", response_model=None, responses={200: {"model": TombstonedDeletionResponse}})
+    def remove_story_line(line_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
+        return delete_story_line(selected_package(package), line_id, tombstone=bool(tombstone))
 
     @app.put("/story-lines/order", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_story_line_order(
@@ -3776,9 +3842,9 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             selected_package(package), node_id, parent_id=parentId, ordered_sibling_ids=orderedSiblingIds,
         )
 
-    @app.post("/time-nodes/{node_id}/dissolve", response_model=None, responses={200: {"model": RevisionResponse}})
-    def post_time_node_dissolve(node_id: str, package: str | None = None) -> dict[str, int]:
-        return dissolve_folder(selected_package(package), node_id)
+    @app.post("/time-nodes/{node_id}/dissolve", response_model=None, responses={200: {"model": TombstonedRevisionResponse}})
+    def post_time_node_dissolve(node_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
+        return dissolve_folder(selected_package(package), node_id, tombstone=bool(tombstone))
 
     # 解散的反过来（H 单）：一个事务里照原 id、名字、说明、位置把分组建回来，再把原来的孩子按原先后挪回去。时间轴已经不是解散之后那个
     # 样子（id 又被占了、上级不在了、孩子不在那一格连着、先后不一样）就 409 `regroup_mismatch`，一笔都不写。

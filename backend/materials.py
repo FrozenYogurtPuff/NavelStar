@@ -89,7 +89,7 @@ def update_material(package_path: str, material_id: str, changes: dict[str, Any]
     return {"revision": revision}
 
 
-def delete_material(package_path: str, material_id: str) -> dict[str, Any]:
+def delete_material(package_path: str, material_id: str, *, tombstone: bool = False) -> dict[str, Any]:
     with open_package(package_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:

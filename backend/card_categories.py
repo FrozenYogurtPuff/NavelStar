@@ -457,7 +457,7 @@ def delete_impact(package_path: str | Path, category_id: str) -> dict[str, Any]:
         return {"cards": len(members), "valueCards": len(holders), "valueCells": cells, "fields": listed}
 
 
-def delete_category(package_path: str | Path, category_id: str) -> dict[str, int]:
+def delete_category(package_path: str | Path, category_id: str, *, tombstone: bool = False) -> dict[str, Any]:
     """删一个分类：同一类里用它的卡变成未分类（分类清成空串），回清了几张（`cleared`）。"""
     with _write_package(package_path) as conn:
         row = _require_category(conn, category_id)

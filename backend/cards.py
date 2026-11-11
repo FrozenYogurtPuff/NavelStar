@@ -367,8 +367,8 @@ def carry_field_values(conn: sqlite3.Connection, kind: CardKind, card_id: str, o
 
 
 def delete_card_snapshot(
-    package_path: str | Path, kind: CardKind, card_id: str, time_point_id: str
-) -> dict[str, int]:
+    package_path: str | Path, kind: CardKind, card_id: str, time_point_id: str, *, tombstone: bool = False
+) -> dict[str, Any]:
     with _write_package(package_path) as conn:
         _require_card(conn, kind, card_id)
         cursor = conn.execute(

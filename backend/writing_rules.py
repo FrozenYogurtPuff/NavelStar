@@ -82,7 +82,7 @@ def update_writing_rule(package_path: str, rid: str, changes: dict[str,Any]) -> 
         c.execute(f'UPDATE writing_rule SET {", ".join(sets)} WHERE id=?',vals); c.execute('UPDATE work SET revision=revision+1 WHERE id=1'); rev=c.execute('SELECT revision FROM work WHERE id=1').fetchone()[0]; c.commit()
     return {'revision':rev}
 
-def delete_writing_rule(package_path: str, rid: str) -> dict[str,Any]:
+def delete_writing_rule(package_path: str, rid: str, *, tombstone: bool = False) -> dict[str,Any]:
     with open_package(package_path) as c:
         c.execute('BEGIN IMMEDIATE')
         if c.execute('SELECT 1 FROM writing_rule WHERE id=?',(rid,)).fetchone() is None: raise NotFoundError('no such writing rule')

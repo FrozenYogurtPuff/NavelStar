@@ -280,7 +280,7 @@ def story_line_delete_impact(package: str | Path, line_id: str) -> dict[str, int
     return {"textRefs": int(text_refs), "planNodes": int(plan_nodes)}
 
 
-def delete_story_line(package: str | Path, line_id: str) -> dict[str, Any]:
+def delete_story_line(package: str | Path, line_id: str, *, tombstone: bool = False) -> dict[str, Any]:
     with _write_package(package) as conn:
         _require(conn, "story_line", line_id, "story line")
         node_ids = [str(row[0]) for row in conn.execute(

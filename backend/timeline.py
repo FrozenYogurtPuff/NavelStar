@@ -326,7 +326,7 @@ def relocate_time_node(
     return {"revision": revision}
 
 
-def dissolve_folder(package_path: str | Path, folder_id: str) -> dict[str, int]:
+def dissolve_folder(package_path: str | Path, folder_id: str, *, tombstone: bool = False) -> dict[str, Any]:
     """Remove only a folder and splice its children into its former position."""
     with _write_package(package_path) as conn:
         folder = _node(conn, folder_id)

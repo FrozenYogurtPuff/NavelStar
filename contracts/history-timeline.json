@@ -1,0 +1,46 @@
+{
+  "why": "历史记录像 Time Machine 的第一步（EXP-BATCH12 单 31 ① ④，作者 11-10 批；CONTROL 11-10 改：「最近删除」并进时间线、不过期；单子 orders/order-be-history-tm.md）。后端 backend/history_timeline.py、tombstone.py，test_history_timeline.py 拿真路由比这里。",
+  "tombstones": {
+    "query": "tombstone=1",
+    "response": "回包多一格 tombstoneId（带 ?tombstone=1 删的；不带是空）",
+    "routes": {
+      "DELETE /chapters/{chapter_id}": "chapterRemove（已有）",
+      "DELETE /beats/{beat_id}": "beatRemove（已有）",
+      "DELETE /time-nodes/{node_id}": "timePointRemove（已有）",
+      "DELETE /relations/{relation_id}": "relationRemove（已有）",
+      "DELETE /text-refs/{ref_id}": "planNodeRefRemove（已有）",
+      "DELETE /concepts/{concept_id}": "conceptRemove（已有）",
+      "DELETE /plan-nodes/{node_id}": "planNodeRemove（已有）",
+      "DELETE /volumes/{volume_id}?merge=1": "volumeDissolve（新：卷没了、章交给相邻那一卷，拿回时卷照原样建回、那几章挪回去）",
+      "POST /time-nodes/{node_id}/dissolve": "timeFolderDissolve（新：时间段没了、里面的留着）",
+      "DELETE /cards/{kind}/{card_id}/snapshots/{time_point_id}": "cardVersionClear（新：卡的某一刻那一版）",
+      "DELETE /card-categories/{category_id}": "cardCategoryRemove（新：连带那几张卡变成未分类的、字段值一起记下）",
+      "DELETE /story-lines/{line_id}": "storyLineRemove（新：连线上的节点、对应正文）",
+      "DELETE /materials/{material_id}": "materialRemove（新）",
+      "DELETE /notes/{note_id}": "noteRemove（新）",
+      "DELETE /note-folders/{folder_id}": "noteFolderRemove（新：连里面的笔记、子文件夹）",
+      "DELETE /writing-rules/{rule_id}": "writingRuleRemove（新）"
+    },
+    "restore": "POST /tombstones/{tombstone_id}/restore：上面每一种都收（通用口子）。采纳 AI 提议时打的墓碑照旧 409 adopted_proposal（到提议卡上撤回）；拿不回的 409 already_modified，detail 是一句人话（plain_reasons）。"
+  },
+  "timeline": {
+    "method": "get",
+    "path": "/history/timeline",
+    "query": {
+      "show": "all（缺省）/ deleted（只看删除）/ manual（只看手动保存）",
+      "q": "按名字搜：存档的标签、删除的名字和连带删掉的名字（子串）",
+      "before": "往前翻页：上一页回包的 nextBefore",
+      "limit": "一页几条，缺省 100，最多 500"
+    },
+    "response": ["entries", "nextBefore"],
+    "snapshot": ["type", "at", "version"],
+    "deletion": ["type", "at", "tombstoneId", "kind", "title", "carried", "by", "proposal", "restorable", "why", "restoredAt"],
+    "carried": ["kind", "count", "names"],
+    "proposal": ["itemId", "threadId", "threadTitle"],
+    "note": "entries 按 at 倒排（新的在前），type 是 snapshot / deletion。snapshot 的 version 同 GET /history 的一行。deletion：kind 是墓碑那一种（见 tombstones.routes），title 是删了什么（给人看的名字），carried 是连带删掉的每一类（几样、最多列几个名字），by 是 author（作者删的）/ proposal（AI 提议、作者采纳的：proposal 带提议卡的 id、哪一条对话；拿回就是那张卡上的「撤回」，不走通用口子），restorable / why 是现在拿不拿得回、拿不回的一句人话，restoredAt 是已经拿回过（还留在时间线上）。删除条目不过期、不设清空；协作对话本身的删除不在这里（归协作对话管理）。"
+  },
+  "autosave": {
+    "source": "hourly",
+    "interval": "写作中隔 3600 秒自动存一份；那一段时间里书没改就不存。在写入之外打（后台，撞上写锁就等下一次），不挡作者打字。照 _cleanup 归自动那一类（不当手动）。"
+  }
+}

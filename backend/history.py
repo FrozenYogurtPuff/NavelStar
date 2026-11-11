@@ -43,7 +43,10 @@ from .text_metrics import manuscript_character_count
 
 RequestableHistorySource = Literal["manual", "before-apply", "before-import", "before-restore", "before-revert", "session", "before-auto"]
 # 「删除……前」那一份只由删的那条路自己打（`before_delete_folder`：标签里带着删的是哪个文件夹），`POST /history` 造不出来。
-HistorySource = Literal[RequestableHistorySource, "before-delete"]
+# 「每小时自动存档」（单 31 第一步 ④，`hourly`）：写作中隔 `AUTOSAVE_INTERVAL_SECONDS` 自动存一份，那一段时间没改就不存；也只由后台那一处打。
+HistorySource = Literal[RequestableHistorySource, "before-delete", "hourly"]
+HOURLY_SOURCE = "hourly"
+AUTOSAVE_INTERVAL_SECONDS = 3600
 HISTORY_DIRNAME = "history"
 INDEX_FILENAME = "index.sqlite3"
 SOURCES = set(get_args(HistorySource))

@@ -146,7 +146,7 @@ def move_note(package_path: str, note_id: str, folder_id: str | None) -> dict[st
     return {"revision": revision}
 
 
-def delete_note(package_path: str, note_id: str) -> dict[str, Any]:
+def delete_note(package_path: str, note_id: str, *, tombstone: bool = False) -> dict[str, Any]:
     with open_package(package_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
@@ -242,7 +242,7 @@ def move_note_folder(package_path: str, folder_id: str, parent_id: str | None) -
     return {"revision": revision}
 
 
-def delete_note_folder(package_path: str, folder_id: str) -> dict[str, Any]:
+def delete_note_folder(package_path: str, folder_id: str, *, tombstone: bool = False) -> dict[str, Any]:
     """删文件夹，连里面的笔记和子文件夹一起（同 Apple Notes）。**里面有东西就先存一份**，存不成就不删。
 
     存档点在拿到写锁之后、真删之前打：`VACUUM INTO` 读的是别的连接能看见的、已经提交的那一份，也就是删之前的样子；写锁拿着，

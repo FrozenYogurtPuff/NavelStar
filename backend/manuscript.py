@@ -286,8 +286,8 @@ def reorder_volumes(package_path: str, volume_ids: list[str]) -> dict[str, int]:
 
 
 def delete_volume(
-    package_path: str, volume_id: str, *, merge_chapters: bool = False
-) -> dict[str, int]:
+    package_path: str, volume_id: str, *, merge_chapters: bool = False, tombstone: bool = False
+) -> dict[str, Any]:
     """Delete a volume.
 
     Without ``merge_chapters`` only an empty volume goes. A volume that still holds chapters is

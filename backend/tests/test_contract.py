@@ -290,6 +290,8 @@ def test_write_responses_describe_contract_shapes(
             "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "originalPayload", "status", "outcomeNote", "derivedFromItemId", "versionRootId", "versionNumber"}
         ),
         ("get", "/history"):  ("HistoryListEntry", {"id", "createdAt", "label", "packageTitle", "source", "summary"}),
+        # 历史面板那一条时间线（单 31 第一步，合同 contracts/history-timeline.json）。
+        ("get", "/history/timeline"): ("HistoryTimeline", {"entries", "nextBefore"}),
         ("get", "/history/current"): ("HistoryCurrent", {"latestId", "identical", "summary"}),
         ("get", "/history/compare"): (
             "HistoryComparison", {"from", "to", "changes", "counts", "plus", "minus", "chapterIds"}
@@ -315,7 +317,7 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/volumes"): ("RevisionResponse", {"revision"}),
         ("patch", "/volumes/{volume_id}"): ("RevisionResponse", {"revision"}),
         ("put", "/volumes/order"): ("RevisionResponse", {"revision"}),
-        ("delete", "/volumes/{volume_id}"): ("RevisionResponse", {"revision"}),
+        ("delete", "/volumes/{volume_id}"): ("TombstonedRevisionResponse", {"revision", "tombstoneId"}),
         ("post", "/chapters"): ("RevisionResponse", {"revision"}),
         ("post", "/chapters/merge"): ("ChapterStructureChange", {"revision", "before", "after"}),
         ("post", "/chapters/{chapter_id}/split"): ("ChapterStructureChange", {"revision", "before", "after"}),
@@ -341,7 +343,7 @@ def test_write_responses_describe_contract_shapes(
             "StoryLineDeleteImpact", {"textRefs", "planNodes"}
         ),
         ("patch", "/story-lines/{line_id}"):  ("RevisionResponse", {"revision"}),
-        ("delete", "/story-lines/{line_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        ("delete", "/story-lines/{line_id}"): ("TombstonedDeletionResponse", {"revision", "deleted", "tombstoneId"}),
         ("put", "/story-lines/order"): ("RevisionResponse", {"revision"}),
         ("post", "/plan-nodes"): ("RevisionResponse", {"revision"}),
         ("patch", "/plan-nodes/{node_id}"): ("RevisionResponse", {"revision"}),
@@ -360,7 +362,7 @@ def test_write_responses_describe_contract_shapes(
         ("put", "/time-nodes/{node_id}/location"): ("RevisionResponse", {"revision"}),
         # 挪以后在场区间会颠倒的卡（单子 order-be-structure-ops，T6）：挪之前前端问这一条。
         ("get", "/time-nodes/{node_id}/location-impact"): ("TimeNodeLocationImpact", {"invertedCards"}),
-        ("post", "/time-nodes/{node_id}/dissolve"): ("RevisionResponse", {"revision"}),
+        ("post", "/time-nodes/{node_id}/dissolve"): ("TombstonedRevisionResponse", {"revision", "tombstoneId"}),
         # 解散的反过来（H 单，10-15）：撤回 AI 提议的「解散分组」，一个事务把分组照原样放回去。
         ("post", "/time-nodes/{node_id}/regroup"): ("RevisionResponse", {"revision"}),
         ("delete", "/time-nodes/{node_id}"): (
@@ -385,19 +387,19 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/materials"): ("RevisionResponse", {"revision"}),
             ("post", "/writing-rules"): ("RevisionResponse", {"revision"}),
             ("patch", "/writing-rules/{rule_id}"): ("RevisionResponse", {"revision"}),
-            ("delete", "/writing-rules/{rule_id}"): ("DeletionResponse", {"revision", "deleted"}),
+            ("delete", "/writing-rules/{rule_id}"): ("TombstonedDeletionResponse", {"revision", "deleted", "tombstoneId"}),
         ("patch", "/materials/{material_id}"): ("RevisionResponse", {"revision"}),
-        ("delete", "/materials/{material_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        ("delete", "/materials/{material_id}"): ("TombstonedDeletionResponse", {"revision", "deleted", "tombstoneId"}),
         ("put", "/materials/order"): ("RevisionResponse", {"revision"}),
         ("post", "/notes"): ("RevisionResponse", {"revision"}),
         ("patch", "/notes/{note_id}"): ("RevisionResponse", {"revision"}),
-        ("delete", "/notes/{note_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        ("delete", "/notes/{note_id}"): ("TombstonedDeletionResponse", {"revision", "deleted", "tombstoneId"}),
         ("put", "/notes/{note_id}/location"): ("RevisionResponse", {"revision"}),
         ("post", "/note-folders"): ("RevisionResponse", {"revision"}),
         ("patch", "/note-folders/{folder_id}"): ("RevisionResponse", {"revision"}),
         ("put", "/note-folders/{folder_id}/location"): ("RevisionResponse", {"revision"}),
         ("delete", "/note-folders/{folder_id}"): (
-            "NoteFolderDeletionResponse", {"revision", "deleted", "deletedNotes", "beforeDeleteId"},
+            "NoteFolderDeletionResponse", {"revision", "deleted", "deletedNotes", "beforeDeleteId", "tombstoneId"},
         ),
         ("put", "/chapters/{chapter_id}/beat-ranges"): ("RevisionResponse", {"revision"}),
         ("post", "/concepts"): ("RevisionResponse", {"revision"}),
@@ -431,7 +433,7 @@ def test_write_responses_describe_contract_shapes(
         ("get", "/card-categories"): ("CardCategories", {"cardCategories"}),
         ("post", "/card-categories"): ("CardCategoryCreated", {"revision", "id"}),
         ("patch", "/card-categories/{category_id}"): ("RevisionResponse", {"revision"}),
-        ("delete", "/card-categories/{category_id}"): ("CardCategoryDeleted", {"revision", "cleared"}),
+        ("delete", "/card-categories/{category_id}"): ("CardCategoryDeleted", {"revision", "cleared", "tombstoneId"}),
         ("put", "/card-categories/order"): ("RevisionResponse", {"revision"}),
         # 字段表换掉会清掉几张卡上的值（只算不写，C2）；卡上从某一刻起改几格字段值。
         ("post", "/card-categories/{category_id}/fields-impact"): ("CardCategoryFieldsImpact", {"cards", "fields", "options"}),
@@ -439,7 +441,7 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/story-lines/{line_id}/fields-impact"): ("StoryLineFieldsImpact", {"nodes", "fields", "options"}),
         ("put", "/cards/{kind}/{card_id}/field-values"): ("RevisionResponse", {"revision"}),
         ("put", "/cards/{kind}/{card_id}/text"):  ("RevisionResponse", {"revision"}),
-        ("delete", "/cards/{kind}/{card_id}/snapshots/{time_point_id}"): ("RevisionResponse", {"revision"}),
+        ("delete", "/cards/{kind}/{card_id}/snapshots/{time_point_id}"): ("TombstonedRevisionResponse", {"revision", "tombstoneId"}),
         ("patch", "/cards/{kind}/{card_id}/existence"): ("RevisionResponse", {"revision"}),
         ("get", "/cards/{kind}/{card_id}/existence-impact"): ("CardExistenceImpact", {"snapshotsOutsideRange"}),
         ("get", "/search"): ("SearchResults", {"query", "truncated", "hits"}),

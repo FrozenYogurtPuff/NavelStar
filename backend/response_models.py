@@ -352,6 +352,13 @@ class CardCategoryCreated(RevisionResponse):
 
 class CardCategoryDeleted(RevisionResponse):
     cleared: int = Field(description="变成未分类的卡有几张。")
+    tombstoneId: str | None = Field(default=None, description="带 ?tombstone=1 删的：这一笔的墓碑（拿回走 POST /tombstones/{id}/restore）；不带是空。")
+
+
+class TombstonedRevisionResponse(RevisionResponse):
+    """带 `?tombstone=1` 删的那几条（单 31 第一步 ①：卷、解散时间段、卡的某一刻）：删之前记下的那一块墓碑，拿回走通用口子；不带是空。"""
+
+    tombstoneId: str | None = None
 
 
 class FieldImpactField(ResponseModel):
@@ -1152,6 +1159,13 @@ class NoteFolderDeletionResponse(DeletionResponse):
 
     deletedNotes: list[str]
     beforeDeleteId: str | None = Field(description="删之前存的那一份存档点；空文件夹不存，是空。")
+    tombstoneId: str | None = None
+
+
+class TombstonedDeletionResponse(DeletionResponse):
+    """带 `?tombstone=1` 删的那几条（单 31 第一步 ①：故事线、资料、笔记、守则）：同 `TombstonedRevisionResponse`。"""
+
+    tombstoneId: str | None = None
 
 
 class RelationDeletionResponse(DeletionResponse):
