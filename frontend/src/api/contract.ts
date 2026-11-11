@@ -151,7 +151,9 @@ type _VolumeCreateBodyRequired = Assert<
 type _ChapterCreateBodyRequired = Assert<
   Same<RequiredKeys<ChapterCreateBody>, "id" | "position" | "title">
 >;
-type _ChapterTextBodyKeys = Assert<Same<keyof ChapterTextBody, "text">>;
+// 存正文可以一起带这一章全部节拍的新范围（BEATUNDO，order-be-text-with-ranges）：beatRanges 是真可选，只有 text 必填。
+type _ChapterTextBodyKeys = Assert<Same<keyof ChapterTextBody, "text" | "beatRanges">>;
+type _ChapterTextBodyRequired = Assert<Same<RequiredKeys<ChapterTextBody>, "text">>;
 type _MaterialCreateBodyKeys = Assert<
   Same<keyof MaterialCreateBody, "id" | "position" | "title" | "useWhen" | "body">
 >;
