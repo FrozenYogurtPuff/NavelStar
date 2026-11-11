@@ -18,6 +18,8 @@ import {
 import { LAYER } from "./layers";
 import { useSession } from "./session";
 import { Glyph } from "./ui";
+import { BookReplace } from "./BookReplace";
+import { REPLACE_TOGGLE } from "./bookReplace";
 
 /**
  * 全书搜索那一层。创作页左栏「搜索全书」按下去之后盖在整屏上的那一格。
@@ -66,6 +68,8 @@ function SearchPanel() {
   /** `null` = 第一次请求还没回来。回来之后成败两态都在这一格里。 */
   const [found, setFound] = useState<Fetched<SearchResults> | null>(null);
   const [stranded, setStranded] = useState(false);
+  /** 全书替换（EXP-BATCH11 单 30）：开着时下面那一片换成替换那一格（替换为、范围、预览），查找的词还是上面这一格。 */
+  const [replacing, setReplacing] = useState(false);
 
   /**
    * 敲一个字发一次。
@@ -123,11 +127,20 @@ function SearchPanel() {
             placeholder="搜正文、计划、设定、参考资料"
             className="min-w-0 flex-1 bg-transparent text-[16px] text-[#3f3934] outline-none"
           />
+          <button
+            type="button"
+            data-search-replace-toggle=""
+            aria-pressed={replacing}
+            onClick={() => setReplacing((was) => !was)}
+            className={`rounded-md px-2 py-1 text-[12px] transition ${replacing ? "bg-[#2f4f4a] text-[#f2f7f5]" : "bg-[#f0ece6] text-[#5c554e] hover:bg-[#e8e1d6]"}`}
+          >
+            {REPLACE_TOGGLE}
+          </button>
           <span className="rounded-md bg-[#f0ece6] px-2 py-1 text-[12px] text-[#9e9388]">
             Esc
           </span>
         </div>
-        <SearchBody found={found} onOpen={openHit} />
+        {replacing ? <BookReplace query={query} /> : <SearchBody found={found} onOpen={openHit} />}
         {/* 「点不过去」和「没全列」都摆在滚动区外面：一句在列表里面的话，作者滚
             到别处就看不见了，而这两句说的都是整次搜索的事。 */}
         {stranded && (
