@@ -882,7 +882,8 @@ def test_chapter_tombstone_captures_rows_beats_and_text_refs(seeded: Path) -> No
     _, tomb = _chapter_tombstone(seeded)
     payload = tomb["payload"]
     # `locks`：这一章和它的节拍身上的显式锁（单子 order-be-restore-checks 第三条）。
-    assert set(payload) == {"v", "chapter", "beats", "textRefs", "siblingsAfter", "locks"}
+    # 章的版本号也记下（单 31 第一步：拿回时照原值放回，不落回 0）。
+    assert set(payload) == {"v", "chapter", "chapterVersion", "beats", "textRefs", "siblingsAfter", "locks"}
     assert payload["chapter"]["id"] == "c1"
     assert {row["id"] for row in payload["beats"]} == {"b1", "b2"}
     assert {row["id"] for row in payload["textRefs"]} == expected_refs
