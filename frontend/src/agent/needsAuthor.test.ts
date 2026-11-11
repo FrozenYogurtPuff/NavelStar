@@ -132,6 +132,8 @@ describe("面板的 deckFacts（登记给那只手的那一格）：同一个函
       unsavedEdits: new Set(unsaved),
       undo: { note: () => null, look: () => null },
       supersededBy: () => null,
+      // 协作栏那一侧：不是已删除那几轮里的（DELETEDRO，`inDeletedRound` 只在「协作对话管理」里为真）。
+      inDeletedRound: () => false,
     }) as unknown as Parameters<typeof deckFacts>[2];
 
   /** `request`：请求那一格带不带（`needsAuthorOf`）；`hand`：那只手按之前就报（`deckFacts`）。 */

@@ -83,10 +83,14 @@ async function twoRounds(world: World, threadId: string): Promise<{ adoptId: str
   return { adoptId, pendingId };
 }
 
-/** 待处理那张卡只读：三颗手一颗都没有，那一行小字在。 */
+/**
+ * 待处理那张卡只读：动手的那几颗一颗都没有（照原样能替换时是「应用」；原文后来变了是「覆盖应用」「使用新版重做」；同一处有几处是「就用这一处」），
+ * 那一行小字在。
+ */
+const HANDS = ["应用", "覆盖应用", "使用新版重做", "就用这一处", "放弃", "继续抽卡"];
 async function expectReadonly(card: Locator): Promise<void> {
   await expect(card).toContainText("待处理");
-  for (const name of ["应用", "放弃", "继续抽卡"]) await expect(card.getByRole("button", { name, exact: true }), `已删除那一轮的卡上还有「${name}」`).toHaveCount(0);
+  for (const name of HANDS) await expect(card.getByRole("button", { name, exact: true }), `已删除那一轮的卡上还有「${name}」`).toHaveCount(0);
   await expect(card.locator('[data-card-note="deleted-readonly"]')).toHaveText(READONLY_NOTE);
 }
 
@@ -114,10 +118,12 @@ test.describe("协作对话管理 · 已删除那几轮里待处理的卡只读�
     await expect(cardIn(dialog, adoptId).getByRole("button", { name: "撤回", exact: true })).toBeEnabled();
     await shoot(dialog, "1-deleted-thread-cards.png");
 
-    // 撤回删除：回到显示中，待处理那张又摆出「应用」，那一行小字不在了。
+    // 撤回删除：回到显示中，待处理那张又能处理，那一行小字不在了。「没有月亮」那一处已经应用掉，「那个晚上」那一句原文跟着变了：这张卡此刻是「原文已变」，
+    // 动手的是「覆盖应用」（~~「应用」~~，夹具里两处同在一句话里）。
     await dialog.locator('[data-manage-action="restore"]').click();
     await expect(dialog.locator("[data-manage-thread-status]")).toHaveText("显示中");
-    await expect(cardIn(dialog, pendingId).getByRole("button", { name: "应用", exact: true })).toBeEnabled();
+    await expect(cardIn(dialog, pendingId).getByRole("button", { name: "覆盖应用", exact: true })).toBeEnabled();
+    await expect(cardIn(dialog, pendingId).getByRole("button", { name: "放弃", exact: true })).toBeEnabled();
     await expect(cardIn(dialog, pendingId).locator('[data-card-note="deleted-readonly"]')).toHaveCount(0);
   });
 
