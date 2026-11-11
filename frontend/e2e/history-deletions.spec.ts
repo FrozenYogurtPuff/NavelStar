@@ -17,7 +17,7 @@ import { startSampleWorld, type World } from "./lib/world";
  * 6. 筛「删除」只剩删除条目；删除条目过了 30 天照样在（浏览器时钟拨到 40 天以后）。
  * 7. ④ 新的那种自动存档（`hourly`）在面板上叫「每小时自动保存」、签「每小时」：后端真存出一份（离上一份满一小时后的一笔写入）。
  *
- * 截图在仓库的 `.tmp/history-deletions/`：时间线上的删除、⌘Z 之后、拿不回那一句（连依赖勾选）、新存档的名字。
+ * 截图在仓库的 `.tmp/history-deletions/`：时间线上的删除、删了以后底下那一条（和 ⌘Z 之后）、拿不回那一句（连依赖勾选）、新存档的名字。
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -170,13 +170,19 @@ test("删章：删完当场 ⌘Z 回到删之前", async ({ page, world }) => {
   await openWrite(page);
   await deleteChapterInTree(page, "c2");
   await expect.poll(async () => (await book(world)).chapters.some((one) => one.id === "c2")).toBe(false);
+  // 删了以后底下那一条（单子第一步交活的截图）：章树上没了这一章，底下「已删除「…」」和「撤回删除「…」」。
+  await expect(undoBar(page)).toContainText("已删除「第2章 名册」");
+  await expect(undoBar(page).getByRole("button", { name: "撤回删除「第2章 名册」", exact: true })).toBeVisible();
+  await mkdir(SHOTS, { recursive: true });
+  await page.mouse.move(2, 2);
+  await page.screenshot({ path: resolve(SHOTS, "2-undo-bar-after-delete.png"), animations: "disabled" });
   await page.keyboard.press("ControlOrMeta+z");
   await expect(undoBar(page)).toContainText("已恢复");
   const back = (await book(world)).chapters.find((one) => one.id === "c2");
   expect(back?.text).toBe(before.text);
   expect(back?.beats.map((beat) => beat.id)).toEqual(before.beats.map((beat) => beat.id));
   await expect(page.locator('[data-chapter-block="c2"]')).toBeVisible();
-  await shoot(undoBar(page), "2-undo-after-cmd-z.png");
+  await shoot(undoBar(page), "2b-restored-after-cmd-z.png");
 });
 
 test("删时间点：删完当场 ⌘Z 回到删之前", async ({ page, world }) => {
