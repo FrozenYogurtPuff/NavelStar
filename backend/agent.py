@@ -2589,8 +2589,8 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_word
     secrets = tuple(one for one in (choice.api_key, deps.user_message, deps.context_text, package.system, package.prompt,
                                     *(str(word.get("text")) for word in author_words)) if one)
     try:
-        # 正文模型临时出错自动重试的那一条提示发进对话这一轮的流（`auto_retry.emitting_into`，source 是 writer）。
-        with auto_retry.emitting_into(ctx, source="writer"):
+        # 正文模型临时出错自动重试的那一条提示发进对话这一轮的流（`auto_retry.with_side_events` 那条旁路，source 标成 writer）。
+        with auto_retry.writing_as("writer"):
             text = await writer_module.stream_prose(choice, package, deps.writer, report)
     except asyncio.CancelledError:
         raise
@@ -4207,6 +4207,12 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
             if not tool_call:
                 async for one in super().handle_part_end(event):
                     yield one
+
+        async def transform_stream(self, stream: Any, on_complete: Any = None, on_cancel: Any = None) -> Any:
+            # 服务商临时出错自动重试的那一条提示（`auto_retry`，作者 11-11）要在等之前就到客户端：agent 那一条事件流套一层旁路
+            # （`auto_retry.with_side_events`），重试那一下推进来的当场交出去（RETRY2，CONTROL 11-11）。
+            async for event in super().transform_stream(auto_retry.with_side_events(stream), on_complete=on_complete, on_cancel=on_cancel):
+                yield event
 
         async def on_error(self, error: Exception) -> Any:
             report(error)

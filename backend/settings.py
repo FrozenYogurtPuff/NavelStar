@@ -10,8 +10,8 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Collection, Iterator
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import Callable, Collection, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1203,16 +1203,8 @@ class EffortRetryModel(OpenAIChatModel):
     def _streamed_response_cls(self) -> type[OpenAIStreamedResponse]:
         return _RelayStreamedResponse
 
-    # 临时出错自动重试一次（`auto_retry`）：`configured_model` / 正文模型那两路打开，整理索引不打开。
+    # 临时出错自动重试一次（`auto_retry`）：`configured_model` / 正文模型那两路打开，整理索引不打开。提示走事件流的旁路（`auto_retry.with_side_events`）。
     auto_retry_once = False
-
-    @asynccontextmanager
-    async def request_stream(self, messages: list[ModelMessage], model_settings: Any, model_request_parameters: ModelRequestParameters,
-                             run_context: Any = None) -> AsyncIterator[Any]:
-        # 这一次请求要是重试了，提示发进它那一轮的事件流（`auto_retry.emitting_into`）。
-        with auto_retry.emitting_into(run_context):
-            async with super().request_stream(messages, model_settings, model_request_parameters, run_context) as streamed:
-                yield streamed
 
     async def _completions_create(self, messages: list[ModelMessage], stream: bool,
                                   model_settings: OpenAIChatModelSettings,
@@ -1467,13 +1459,6 @@ class ClaudeModel(AnthropicModel):
         return streamed
 
     auto_retry_once = False  # 同 `EffortRetryModel.auto_retry_once`
-
-    @asynccontextmanager
-    async def request_stream(self, messages: list[ModelMessage], model_settings: Any, model_request_parameters: ModelRequestParameters,
-                             run_context: Any = None) -> AsyncIterator[Any]:
-        with auto_retry.emitting_into(run_context):
-            async with super().request_stream(messages, model_settings, model_request_parameters, run_context) as streamed:
-                yield streamed
 
     async def _messages_create(self, messages: list[ModelMessage], stream: bool, model_settings: Any,
                                model_request_parameters: ModelRequestParameters) -> Any:
