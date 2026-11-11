@@ -1,3 +1,5 @@
+import { AUTO_RETRIED_PREFIX } from "./autoRetry";
+
 /**
  * `/agent/chat` 的失败分流。
  *
@@ -216,16 +218,24 @@ function rawDetailOf(event: { rawEvent?: unknown }): string | null {
   return typeof detail === "string" && detail !== "" ? detail : null;
 }
 
+/** 这一次失败之前后端已经自动重试过一次（合同 `contracts/auto-retry.json` 的 `runError`：`rawEvent.autoRetried`）。没有这一格（老后端）当没重试过。 */
+function rawAutoRetried(event: { rawEvent?: unknown }): boolean {
+  const raw = event.rawEvent;
+  return typeof raw === "object" && raw !== null && (raw as { autoRetried?: unknown }).autoRetried === true;
+}
+
 /**
  * 后端发来的那一条 `RUN_ERROR`（`makeChatFetch` 在流里截到的）：带着认得出的 `code` 就摆那一句，认不出的摆原文。原文进 `detail`。
+ * 已经自动重试过一次（`rawEvent.autoRetried`）：那一句前面加「已自动重试 1 次。」（作者 11-11「重试的话，上一次也提示」；后端 `message` 不另加前缀）。
  */
 export function classifyRunError(event: { message?: unknown; code?: unknown; rawEvent?: unknown }): ChatFailure {
   const detail = rawDetailOf(event);
   const message = typeof event.message === "string" && event.message !== "" ? event.message : "Run failed";
+  const retried = rawAutoRetried(event) ? AUTO_RETRIED_PREFIX : "";
   if (isRunErrorCode(event.code)) {
-    return { kind: event.code, message: RUN_ERROR_SENTENCES[event.code], remedy: null, disablesChat: false, detail: detail ?? message };
+    return { kind: event.code, message: `${retried}${RUN_ERROR_SENTENCES[event.code]}`, remedy: null, disablesChat: false, detail: detail ?? message };
   }
-  return { kind: "other", message: `${UNKNOWN_FAILURE_PREFIX}${message}`, remedy: UNKNOWN_FAILURE_REMEDY, disablesChat: false, detail };
+  return { kind: "other", message: `${retried}${UNKNOWN_FAILURE_PREFIX}${message}`, remedy: UNKNOWN_FAILURE_REMEDY, disablesChat: false, detail };
 }
 
 /** `@ag-ui/client` 校验器那几句的开头（`verifyEvents`）：同一份包里没认出 `AGUIError` 的类时，照话认。 */

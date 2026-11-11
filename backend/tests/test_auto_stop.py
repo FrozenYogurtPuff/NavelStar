@@ -305,7 +305,8 @@ def test_a_stop_that_comes_first_means_the_stand_in_is_never_asked(seeded: Path,
     assert out["asked"] == 0, "停了以后还去问了模型"
     assert out["stop"].json() == {"stopped": True, "adopted": []}
     assert out["step"].status_code == 200
-    assert out["step"].json() == {"runId": RUN, "step": 1, "decisions": [], "dropped": [], "next": STOPPED}
+    # 回包多一格 autoRetry（单子 order-auto-retry-once：替身那一次没重试过是 null）。
+    assert out["step"].json() == {"runId": RUN, "step": 1, "decisions": [], "dropped": [], "next": STOPPED, "autoRetry": None}
     assert out["recorded"] == {"runId": RUN, "decisions": [], "dropped": [], "next": STOPPED, "error": None}
     # 停的是那一次（runId）：别的一次照常问模型、照常回。
     assert out["other"].status_code == 200 and out["other"].json()["next"] == {"kind": "stop", "reason": "做完了"}
