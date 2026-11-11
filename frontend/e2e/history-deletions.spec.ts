@@ -89,9 +89,10 @@ async function deleteTimePoint(page: Page, id: string) {
 async function deleteWorldRow(page: Page, id: string) {
   await page.getByRole("button", { name: "世界观", exact: true }).click();
   await page.getByRole("button", { name: "设定卡", exact: true }).click();
+  // 「删除」那颗和那一行的按钮是兄弟（同在 `div.group` 里），不在 `[data-setting-row]` 里面（e2e-c2 红在这里）。
   const row = page.locator(`[data-world-list] [data-setting-row="${id}"]`);
   await row.hover();
-  await row.getByRole("button", { name: /^删除 / }).click();
+  await row.locator("..").getByRole("button", { name: /^删除 / }).click();
 }
 
 /** 「查看历史版本」在创作页那一栏：别的页上删完先回创作页。 */
