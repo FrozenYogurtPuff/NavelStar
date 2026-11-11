@@ -53,7 +53,7 @@
         "profileId": "9f2c4e6a8b0d1f3e5a7c9e1b3d5f7a90",
         "providerName": "deepseek",
         "model": "deepseek-v4-flash",
-        "contextWindow": 128000,
+        "contextWindow": 1000000,
         "contextWindowSource": "table"
       },
       {

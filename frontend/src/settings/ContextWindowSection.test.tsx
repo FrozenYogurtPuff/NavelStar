@@ -38,7 +38,8 @@ const option = (model: string, contextWindow: number, source: QualifiedModel["co
 });
 
 const MODELS: QualifiedModel[] = [
-  option("deepseek-v4-flash", 128000, "table"),
+  // 内置表 deepseek-v4 那一行（be LC1FIX 6d5a8a4 起 1M，`backend/context_length.py`）。
+  option("deepseek-v4-flash", 1000000, "table"),
   option("my-local", 128000, "default"),
   option("tuned", 64000, "setting"),
   // 别的档里同名的那一个：不许串进这一档的行。
@@ -79,7 +80,7 @@ describe("上下文窗口设置", () => {
       "my-local",
       "tuned",
     ]);
-    expect(row("deepseek-v4-flash")).toHaveTextContent("128k token");
+    expect(row("deepseek-v4-flash")).toHaveTextContent("1M token");
     expect(row("deepseek-v4-flash")).toHaveTextContent("默认值");
     expect(row("my-local")).toHaveTextContent("128k token");
     expect(row("my-local")).toHaveTextContent("未识别的模型，默认 128k");

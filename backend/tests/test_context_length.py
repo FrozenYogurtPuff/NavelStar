@@ -211,3 +211,37 @@ def test_the_routes_match_the_contract(seeded: Path) -> None:
     assert set(window["read"]["modelOption"]) <= set(schemas["ModelOption"]["properties"])
     assert set(window["read"]["profileView"]) <= set(schemas["ProviderProfileView"]["properties"])
     assert set(window["read"]["sources"]) == set(schemas["ModelOption"]["properties"]["contextWindowSource"]["anyOf"][0]["enum"])
+
+
+# —— 内置的表对官方数（单 33 第一步返修 a，EXP-BATCH20；每一行的出处在 `context_length.KNOWN_CONTEXT_WINDOWS` 行尾） ——
+
+@pytest.mark.parametrize("model", ["deepseek-v4-flash", "deepseek-v4-pro"])
+def test_deepseek_v4_is_one_million_from_the_table(seeded: Path, model: str) -> None:
+    """判据：deepseek-v4-flash、deepseek-v4-pro → 1M、来源 table（前端显示「默认值」）。变异点：去掉 v4 那一行（落到 deepseek- 的 128k）。"""
+    import os
+    _profile(Path(os.environ["NAVELSTAR_CONFIG_HOME"]), [model])
+    option = _option(TestClient(create_app(seeded)), model)
+    assert (option["contextWindow"], option["contextWindowSource"]) == (1_000_000, "table")
+
+
+def test_the_other_deepseek_models_stay_at_128k(seeded: Path) -> None:
+    """判据：deepseek-chat 仍 128k（来源 table）；官方现在的名字 deepseek-flash 是 1M。"""
+    import os
+    _profile(Path(os.environ["NAVELSTAR_CONFIG_HOME"]), ["deepseek-chat", "deepseek-flash"])
+    client = TestClient(create_app(seeded))
+    assert (_option(client, "deepseek-chat")["contextWindow"], _option(client, "deepseek-chat")["contextWindowSource"]) == (128_000, "table")
+    assert (_option(client, "deepseek-flash")["contextWindow"], _option(client, "deepseek-flash")["contextWindowSource"]) == (1_000_000, "table")
+
+
+@pytest.mark.parametrize(("model", "tokens"), [
+    ("claude-opus-5-5", 1_000_000), ("claude-sonnet-5", 1_000_000), ("claude-haiku-5-5", 1_000_000), ("claude-fable-5-2", 1_000_000),
+    ("claude-opus-4-6", 1_000_000), ("claude-sonnet-4-6", 1_000_000), ("anthropic/claude-opus-4-8", 1_000_000),
+    ("claude-sonnet-4-5", 200_000), ("claude-opus-4-5-20251101", 200_000), ("claude-haiku-4-5", 200_000), ("claude-opus-4.6", 200_000),
+    ("gpt-4.1-mini", 1_047_576), ("gpt-4o", 128_000), ("gpt-5", 272_000), ("gpt-5-mini", 272_000), ("o3", 200_000), ("o4-mini", 200_000),
+    ("gemini-2.5-pro", 1_048_576), ("GEMINI-2.5-FLASH", 1_048_576),
+])
+def test_each_row_is_the_official_number(model: str, tokens: int) -> None:
+    """其余几行逐行对官方文档（出处在表里每一行后面）：Claude 这几代 1M、别的 200k；gpt-5 按官方另写的输入上限 272k（不是 400k 的上下文窗口）。
+    变异点：Claude 那几行去掉；gpt-5 回到 400k。"""
+    from backend.context_length import effective_context_window
+    assert effective_context_window(None, model) == {"tokens": tokens, "source": "table"}

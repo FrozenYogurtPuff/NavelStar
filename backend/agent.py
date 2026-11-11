@@ -167,6 +167,7 @@ from .collab import (
 )
 from .context_length import RequestSize, calibration, estimate_messages, estimate_request
 from .handoff_store import back_to_pending, list_handoffs
+from .history_pointers import slim_marks
 from .index_reading import (
     CHAPTER_INDEX_LIMIT,
     NO_SUMMARY,
@@ -601,7 +602,7 @@ def _get_agent() -> Any:
         # 只设工具那一类（`TOOL_RETRIES`）；输出校验那一类照旧（这里输出是纯文字，没有校验器）。
         # 全局锁定开着时的工具清单在这里筛（`_global_lock_tools`，每一步交给模型之前），登记那一处一个不少。
         _agent = Agent(defer_model_check=True, deps_type=AgentDeps, retries={"tools": TOOL_RETRIES},
-                       capabilities=[PrepareTools(_global_lock_tools), Hooks(before_tool_execute=_fresh_book, before_model_request=_measure_request)], system_prompt=(SYSTEM_OVERVIEW, (
+                       capabilities=[PrepareTools(_global_lock_tools), Hooks(before_tool_execute=_before_tool, before_model_request=_measure_request)], system_prompt=(SYSTEM_OVERVIEW, (
             "你可以使用 propose 工具把改动记进变更清单；"
             "清单里的东西要作者逐条采纳才会落进作品，不许声称已经修改作品（如‘我已经改好了’）。"
             "调用完 propose_* 后，必须给作者一两句可决定是否采纳的说明：说清本轮做了什么、为什么这样提、有没有不确定；不是复述工具参数。"
@@ -614,6 +615,8 @@ def _get_agent() -> Any:
             "要知道有哪些章节，先调用 list_chapters；大范围请求也先列目录；search_manuscript 只做内容检索；任一工具返回 truncated=true 时，必须按返回提示继续翻页、提高 limit 或缩小范围，不能把当前页当成全书。"
             # 历史指针（第 3 步，作者 10-26）：前几轮长的读取结果重发时换成了指针（`history_pointers.py`，回包里那一句是 `POINTER_NOTE`）。
             "前几轮读过的长内容，历史里只留了位置（回包带 pointer 那一格）：要用原文就照位置重读——read_chapter 填里面的 paragraph_start / paragraph_end，搜索、查名字、找样子按 read_from / read_to 读——别凭记忆引用原文。"
+            # 瘦身（单 33 第一步 ①）换上的两种缩写也说一句（第一步返修 b，EXP-BATCH20）；照抄进参数的由 `_before_tool` 拦下、让模型重写。
+            "历史里你以前调用工具的参数写着「N 字，已省」、处理完的提议回包写着「已处理的提议｜……」，是程序省略的标记，不是当时的内容：要用原文先用 read_proposal_versions 读，别把标记抄进参数。"
             "动笔前先读要改之处的前后几段；按‘此刻’查一遍会出场的人和物；"
             "id 只写在工具参数里，对作者一律说名字；回答中说‘计划节点『沈砚入巡夜司』’，不要说‘n3’。"
             "看这一章对应的计划节点；理由写一句话。涉及事实、范围不明或上下文不足时必须调工具，"
@@ -636,6 +639,32 @@ async def _fresh_book(ctx: Any, /, *, call: Any, tool_def: Any, args: Any) -> An
     H1 第 (b) 条）。"""
     await asyncio.to_thread(ctx.deps.refresh_work)
     return args
+
+
+# 模型把历史里瘦身换上的「N 字，已省」照抄进参数时回给它的那一句（单 33 第一步返修 b，作者 11-11「ab都补」；前面加上是哪一格）。
+SLIM_MARK_RETRY = "这是历史记录里省略内容的标记，不是内容本身；请写出完整内容。要用以前提过的原文，先用 read_proposal_versions 读出来。"
+
+
+def _refuse_slim_marks(call: Any) -> None:
+    """参数里任何一格字符串整格就是「N 字，已省」（`history_pointers.slim_marks`，嵌在 list / dict 里的也查）→ 不执行、不记提议，抛 `ModelRetry`：
+    pydantic-ai 把它变成一条重试提示回给模型（同参数校验没过那一类，占同一份 `TOOL_RETRIES`，那一轮里同一个工具连着照抄超过次数会整轮中断，
+    同参数一直给错）。查的是模型发来的原样参数（`call.args_as_dict()`），不是校验后的。读工具也拦：参数整格是记号的读，读到的不会是它想要的。"""
+    try:
+        raw = call.args_as_dict()
+    except (TypeError, ValueError):
+        return
+    places = slim_marks(raw)
+    if places:
+        from pydantic_ai import ModelRetry
+
+        raise ModelRetry(f"{'、'.join(places)}：{SLIM_MARK_RETRY}")
+
+
+async def _before_tool(ctx: Any, /, *, call: Any, tool_def: Any, args: Any) -> Any:
+    """所有工具共用的入口（pydantic-ai 的 `before_tool_execute`，登记在 `_get_agent`；作者批准那一轮另挂的 `write_prose` 也走这里）：先查参数里
+    有没有照抄的瘦身记号（`_refuse_slim_marks`），再把书换成现在的（`_fresh_book`）。"""
+    _refuse_slim_marks(call)
+    return await _fresh_book(ctx, call=call, tool_def=tool_def, args=args)
 
 
 def _register_tools(target: Any) -> None:
