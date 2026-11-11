@@ -71,7 +71,7 @@ def test_the_stopped_step_kind_and_sentences_are_the_ones_in_the_contract() -> N
     assert (auto_stop.STOPPED_KIND, auto_stop.STOPPED_REASON, auto_stop.STOPPED_WHY) == (step["nextKind"], step["reason"], step["droppedWhy"])
     # auto-step 回包和读对话那一份的 `next` 都认这一种（判别字段是 kind）。
     stopped = {"kind": step["nextKind"], "reason": step["reason"]}
-    reply = AutoStepResponse.model_validate({"runId": "r", "step": 1, "decisions": [], "dropped": [], "next": stopped})
+    reply = AutoStepResponse.model_validate({"runId": "r", "step": 1, "decisions": [], "dropped": [], "next": stopped, "autoRetry": None})
     record = AgentAutoStep.model_validate({"runId": "r", "step": 1, "goal": "g", "decisions": [], "dropped": [], "next": stopped,
                                           "error": None, "createdAt": "2026-11-05T00:00:00+00:00"})
     assert isinstance(reply.next, AutoStepAuthorStopped) and isinstance(record.next, AutoStepAuthorStopped)
