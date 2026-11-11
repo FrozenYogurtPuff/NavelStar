@@ -1,3 +1,4 @@
+import { CARD_HISTORY, requestItemHistory } from "../history/itemHistoryRequest";
 import { type ReactNode } from "react";
 import { deleteWithUndo } from "../history/deleteUndo";
 import { NO_ALIASES } from "../changeList";
@@ -573,6 +574,17 @@ export function TensedEditor({
         onView={onView}
         lockCardId={id}
       />
+      {/* 这张卡在各份历史存档里的样子（单 31 第二步 ③）：打开历史面板、右边直接摆这张卡的历史，从那里「只拿回这一版」。 */}
+      <div className="-mt-1 mb-2 flex justify-end">
+        <button
+          type="button"
+          data-card-history={id}
+          onClick={() => requestItemHistory(kind, id)}
+          className="text-[12px] text-[#8b5716] underline-offset-2 hover:underline"
+        >
+          {CARD_HISTORY}
+        </button>
+      </div>
 
       {/* The name and the stretch it exists for read as one statement — 「沈砚，
           自始至终」 — so they share a line. The row is built here rather than

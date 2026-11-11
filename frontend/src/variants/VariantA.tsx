@@ -1,3 +1,4 @@
+import { clearItemHistoryRequest, useItemHistoryRequest } from "../history/itemHistoryRequest";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { deleteWithUndo } from "../history/deleteUndo";
 import { createPortal } from "react-dom";
@@ -360,6 +361,11 @@ function TopBar() {
   useEffect(() => {
     versionsOpenNow.current = versionsOpen;
   }, [versionsOpen]);
+  /** 「这张卡的历史」那一类请求（单 31 第二步 ③，`itemHistoryRequest.ts`）：来了就打开面板、右边直接摆那一样的历史。 */
+  const itemRequest = useItemHistoryRequest();
+  useEffect(() => {
+    if (itemRequest !== null) setVersionsOpen(true);
+  }, [itemRequest, setVersionsOpen]);
   /**
    * 「历史版本」面板的「本章」筛选、「只拿回这一章」默认的那一章：作者在正文页上那一章（`session.chapterId`，换页不丢）。
    * 书里一章都没有（或者那一章刚被删了）就没有「本章」。名字照 `model.ts` 的 `chapterLabel`（「第3章 青绫纸」）。
@@ -933,7 +939,11 @@ function TopBar() {
       {versionsOpen &&
         createPortal(
           <HistoryPanel
-            onClose={() => setVersionsOpen(false)}
+            onClose={() => {
+              setVersionsOpen(false);
+              clearItemHistoryRequest();
+            }}
+            initialItem={itemRequest}
             onRestored={afterRestore}
             chapter={historyChapter}
             chapterText={historyChapterText}

@@ -822,8 +822,11 @@ export function HistoryPanel({
   chapterText = () => null,
   onChapterRestored = () => {},
   liveLocked = false,
+  initialItem = null,
 }: {
   onClose: () => void;
+  /** 从那一样自己身上打开（「这张卡的历史」，单 31 第二步 ③）：右边直接摆它的历史。换了一样（`at` 变了）跟着换。 */
+  initialItem?: { readonly kind: HistoryKindName; readonly id: string; readonly at: number } | null;
   /**
    * 还原成功之后。**调用点必须把整个应用的状态换掉**——理由见 `VariantA` 里
    * `afterWorkReplaced` 那段注释，那是这条不变量今天唯一的落点。
@@ -867,7 +870,16 @@ export function HistoryPanel({
   /** 「只拿回这一样」那个框开着拿的是哪一份里的哪一样。 */
   const [takingBack, setTakingBack] = useState<{ versionId: string; kind: HistoryKindName; id: string } | null>(null);
   /** 右边那一栏在看哪一样的历史（单 31 第二步 ③）；`null` = 照常看选中的那一份。 */
-  const [itemView, setItemView] = useState<{ kind: HistoryKindName; id: string } | null>(null);
+  const [itemView, setItemView] = useState<{ kind: HistoryKindName; id: string } | null>(
+    initialItem === null ? null : { kind: initialItem.kind, id: initialItem.id },
+  );
+  // 面板开着时又从别的卡点了「这张卡的历史」：换成那一样。
+  const [seenItemAt, setSeenItemAt] = useState(initialItem?.at ?? 0);
+  if (initialItem !== null && initialItem.at !== seenItemAt) {
+    setSeenItemAt(initialItem.at);
+    setItemView({ kind: initialItem.kind, id: initialItem.id });
+    setPickedDeletion(null);
+  }
   /** 选中的那一份的 id；`null` 是「当前」那一行。打开时选中「当前」。 */
   const [selectedId, setSelectedId] = useState<string | null>(null);
   /** 单栏时在看详情（`true`）还是列表。两栏时不用它：两边都在。 */
