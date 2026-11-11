@@ -68,11 +68,11 @@ async function openWrite(page: Page) {
   await expect(tree(page)).toBeVisible();
 }
 
-/** 章树上那一章的 ×（指到那一行才实）。 */
-async function deleteChapterInTree(page: Page, title: string) {
-  const name = tree(page).getByText(title, { exact: true });
-  await name.hover();
-  await page.getByRole("button", { name: new RegExp(`^删除「.*${title}」$`) }).click();
+/** 章树上那一章的 ×（指到那一行才实）。按 id 找那一行：「名册」既是第 2 章、也是第 1 章里的一拍。 */
+async function deleteChapterInTree(page: Page, id: string) {
+  const row = page.locator(`[data-chapter-block="${id}"] [data-chapter-row]`).first();
+  await row.hover();
+  await row.getByRole("button", { name: /^删除「/ }).click();
 }
 
 /** 时间轴上选中那一个时间点，详情里「删除」。 */
@@ -85,16 +85,18 @@ async function deleteTimePoint(page: Page, id: string) {
   await page.getByRole("button", { name: "删除", exact: true }).click();
 }
 
-/** 世界观页那一列：`segment` 是「设定卡」/「关系」，那一行的 ×。 */
-async function deleteWorldRow(page: Page, segment: string, id: string) {
+/** 世界观页「设定卡」那一列（设定卡、关系卡在同一列）：那一行的 ×。 */
+async function deleteWorldRow(page: Page, id: string) {
   await page.getByRole("button", { name: "世界观", exact: true }).click();
-  await page.getByRole("button", { name: segment, exact: true }).click();
+  await page.getByRole("button", { name: "设定卡", exact: true }).click();
   const row = page.locator(`[data-world-list] [data-setting-row="${id}"]`);
   await row.hover();
   await row.getByRole("button", { name: /^删除 / }).click();
 }
 
+/** 「查看历史版本」在创作页那一栏：别的页上删完先回创作页。 */
 async function openHistory(page: Page): Promise<Locator> {
+  if ((await page.getByRole("button", { name: "查看历史版本" }).count()) === 0) await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("button", { name: "查看历史版本" }).click();
   const history = page.getByRole("dialog", { name: "历史版本" });
   await expect(history).toBeVisible();
@@ -119,7 +121,7 @@ test("探针 B：新建一章、写字、加一拍，删掉 → 时间线上那�
   await api(world, "POST", `/chapters/${CHAPTER.id}/beats`, { id: BEAT.id, position: 0, title: BEAT.title, range: { start: 0, end: 16 } });
   const before = (await book(world)).chapters.find((one) => one.id === CHAPTER.id)!;
   await openWrite(page);
-  await deleteChapterInTree(page, CHAPTER.title);
+  await deleteChapterInTree(page, CHAPTER.id);
   await expect(undoBar(page)).toContainText(`已删除「`);
   await expect.poll(async () => (await book(world)).chapters.some((one) => one.id === CHAPTER.id)).toBe(false);
 
@@ -163,14 +165,14 @@ test("删章：删完当场 ⌘Z 回到删之前", async ({ page, world }) => {
   acceptDialogs(page);
   const before = (await book(world)).chapters.find((one) => one.id === "c2")!;
   await openWrite(page);
-  await deleteChapterInTree(page, "名册");
+  await deleteChapterInTree(page, "c2");
   await expect.poll(async () => (await book(world)).chapters.some((one) => one.id === "c2")).toBe(false);
   await page.keyboard.press("ControlOrMeta+z");
   await expect(undoBar(page)).toContainText("已恢复");
   const back = (await book(world)).chapters.find((one) => one.id === "c2");
   expect(back?.text).toBe(before.text);
   expect(back?.beats.map((beat) => beat.id)).toEqual(before.beats.map((beat) => beat.id));
-  await expect(tree(page).getByText("名册", { exact: true })).toBeVisible();
+  await expect(page.locator('[data-chapter-block="c2"]')).toBeVisible();
   await shoot(undoBar(page), "2-undo-after-cmd-z.png");
 });
 
@@ -191,7 +193,7 @@ test("删关系卡：删完当场 ⌘Z 回到删之前", async ({ page, world })
   acceptDialogs(page);
   const before = (await book(world)).relations.find((one) => one.id === "rel1")!;
   await page.goto("/");
-  await deleteWorldRow(page, "关系", "rel1");
+  await deleteWorldRow(page, "rel1");
   await expect.poll(async () => (await book(world)).relations.some((one) => one.id === "rel1")).toBe(false);
   await page.keyboard.press("ControlOrMeta+z");
   await expect(undoBar(page)).toContainText("已恢复");
@@ -200,14 +202,15 @@ test("删关系卡：删完当场 ⌘Z 回到删之前", async ({ page, world })
 
 test("关系卡：先删关系卡、再删它一头的设定卡 → 拿回关系卡说要先拿回那张卡；勾上一起拿回，两样都回来", async ({ page, world }) => {
   acceptDialogs(page);
-  const relation = (await book(world)).relations.find((one) => one.id === "rel1")!;
+  const start = await book(world);
+  const relation = start.relations.find((one) => one.id === "rel1")!;
   const end = relation.aId;
+  const endTitle = start.concepts.find((one) => one.id === end)!.title;
   await page.goto("/");
-  await deleteWorldRow(page, "关系", "rel1");
+  await deleteWorldRow(page, "rel1");
   await expect.poll(async () => (await book(world)).relations.some((one) => one.id === "rel1")).toBe(false);
-  await deleteWorldRow(page, "设定卡", end);
+  await deleteWorldRow(page, end);
   await expect.poll(async () => (await book(world)).concepts.some((one) => one.id === end)).toBe(false);
-  const endTitle = "沈砚";
 
   const history = await openHistory(page);
   await history.getByRole("button", { name: "删除", exact: true }).click();
@@ -232,7 +235,7 @@ test("拿回时有一笔刚打的字没存上：先等它存上才拿回，那�
   acceptDialogs(page);
   await openWrite(page);
   // 先删「名册」，留一条能拿回的删除。
-  await deleteChapterInTree(page, "名册");
+  await deleteChapterInTree(page, "c2");
   await expect.poll(async () => (await book(world)).chapters.some((one) => one.id === "c2")).toBe(false);
   // 打开第 1 章打几个字；那一笔存档压在半路，等用例放行，原样发出去。
   await tree(page).getByText("入司", { exact: true }).click();
@@ -272,7 +275,7 @@ test("筛「删除」只剩删除条目；删除条目过了 30 天照样在（�
   acceptDialogs(page);
   await api(world, "POST", "/history", { label: "开工那一版" });
   await openWrite(page);
-  await deleteChapterInTree(page, "名册");
+  await deleteChapterInTree(page, "c2");
   await expect.poll(async () => (await book(world)).chapters.some((one) => one.id === "c2")).toBe(false);
   // 拨时钟：面板里「今天 / 昨天」和列不列都按浏览器这一刻算，删除条目一条都不该因为老了被筛掉。
   await page.clock.install({ time: new Date(Date.now() + 40 * 24 * 3600 * 1000) });
