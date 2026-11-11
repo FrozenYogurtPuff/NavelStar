@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ITEM_HISTORY, TAKE_BACK_ITEM } from "./itemTakeBack";
 import {
   compareHistory,
   fetchHistoryChange,
@@ -87,37 +88,11 @@ function DiffText({ parts }: { parts: HistoryDiffPart[] }) {
   );
 }
 
-/** 点开的那一条：每一格的前后。每一格抬头那一行右边一颗「复制」，复制这一格改完以后的样子（`fieldCopyText`，单子 order-fe-copy-everywhere 第 6 条）。 */
-function EntryDetail({ from, to, change }: { from: string; to: string; change: HistoryChange }) {
-  const [load, setLoad] = useState<Fetched<HistoryChangeDetail> | null>(null);
-  useEffect(() => {
-    let live = true;
-    void fetchHistoryChange(from, to, change.kind, change.id).then((answer) => {
-      if (live) setLoad(answer);
-    });
-    return () => {
-      live = false;
-    };
-  }, [from, to, change.kind, change.id]);
-
+/** 一条的每一格前后（比对点开的那一条、「只拿回这一样」确认框里会变什么，`fieldViews`）。 */
+export function DetailFields({ detail }: { detail: HistoryChangeDetail }) {
   return (
-    <div
-      data-entry-detail={`${change.kind}:${change.id}`}
-      className="mb-2 ml-1 rounded-lg border border-[#ece5dc] bg-white/70 px-3 py-2"
-    >
-      {load === null && <Bars count={2} />}
-      {load !== null && !load.ok && (
-        <p className="py-1 text-[13px] leading-6 text-[#9a5a00]">
-          读不出这一条的前后：{reasonOf(load.failure)}。
-        </p>
-      )}
-      {load !== null && load.ok && load.value.change === "unchanged" && (
-        <p className="py-1 text-[13px] text-[#a1968b]">{ENTRY_UNCHANGED}</p>
-      )}
-      {load !== null &&
-        load.ok &&
-        load.value.change !== "unchanged" &&
-        fieldViews(load.value).map((view) => (
+    <>
+      {fieldViews(detail).map((view) => (
           <div key={view.key} data-field-view className="py-1.5">
             <div className="flex items-center gap-2">
               <div className="min-w-0 flex-1 text-[11px] text-[#a1968b]">
@@ -147,6 +122,38 @@ function EntryDetail({ from, to, change }: { from: string; to: string; change: H
             )}
           </div>
         ))}
+    </>
+  );
+}
+
+/** 点开的那一条：每一格的前后。每一格抬头那一行右边一颗「复制」，复制这一格改完以后的样子（`fieldCopyText`，单子 order-fe-copy-everywhere 第 6 条）。 */
+function EntryDetail({ from, to, change }: { from: string; to: string; change: HistoryChange }) {
+  const [load, setLoad] = useState<Fetched<HistoryChangeDetail> | null>(null);
+  useEffect(() => {
+    let live = true;
+    void fetchHistoryChange(from, to, change.kind, change.id).then((answer) => {
+      if (live) setLoad(answer);
+    });
+    return () => {
+      live = false;
+    };
+  }, [from, to, change.kind, change.id]);
+
+  return (
+    <div
+      data-entry-detail={`${change.kind}:${change.id}`}
+      className="mb-2 ml-1 rounded-lg border border-[#ece5dc] bg-white/70 px-3 py-2"
+    >
+      {load === null && <Bars count={2} />}
+      {load !== null && !load.ok && (
+        <p className="py-1 text-[13px] leading-6 text-[#9a5a00]">
+          读不出这一条的前后：{reasonOf(load.failure)}。
+        </p>
+      )}
+      {load !== null && load.ok && load.value.change === "unchanged" && (
+        <p className="py-1 text-[13px] text-[#a1968b]">{ENTRY_UNCHANGED}</p>
+      )}
+      {load !== null && load.ok && load.value.change !== "unchanged" && <DetailFields detail={load.value} />}
     </div>
   );
 }
@@ -162,6 +169,9 @@ export function ChangeSection({
   title,
   emptySentence,
   onChapterOpened,
+  filter = null,
+  onTakeBack,
+  onItemHistory,
 }: {
   from: string;
   to: string;
@@ -169,6 +179,12 @@ export function ChangeSection({
   title: string;
   emptySentence: string;
   onChapterOpened?: (chapter: { id: string; label: string } | null) => void;
+  /** 比对清单的筛选（单 31 第二步 ③，后端筛）；`null` = 不筛。 */
+  filter?: { readonly q: string; readonly change: readonly string[]; readonly kinds: readonly string[] } | null;
+  /** 点开的那一条「只拿回这一样」（单 31 第二步 ②，只在看一份存下的东西时给）。 */
+  onTakeBack?: (change: HistoryChange) => void;
+  /** 点开的那一条「这一样的历史」（单 31 第二步 ③）。 */
+  onItemHistory?: (change: HistoryChange) => void;
 }) {
   const [load, setLoad] = useState<Fetched<HistoryComparison> | null>(null);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -177,13 +193,15 @@ export function ChangeSection({
     let live = true;
     setLoad(null);
     setOpen(new Set());
-    void compareHistory(from, to).then((answer) => {
+    void compareHistory(from, to, filter ?? {}).then((answer) => {
       if (live) setLoad(answer);
     });
     return () => {
       live = false;
     };
-  }, [from, to]);
+    // 筛选按内容认（每次渲染一个新对象）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [from, to, filter?.q, filter?.change.join(","), filter?.kinds.join(",")]);
 
   const toggle = (key: string, change: HistoryChange) => {
     const next = new Set(open);
@@ -255,6 +273,30 @@ export function ChangeSection({
                       )}
                     </button>
                     {expanded && <EntryDetail from={from} to={to} change={row.change} />}
+                    {expanded && (onTakeBack !== undefined || onItemHistory !== undefined) && (
+                      <div className="mb-2 ml-1 flex flex-wrap gap-2">
+                        {onTakeBack !== undefined && (
+                          <button
+                            type="button"
+                            data-take-back-item={row.key}
+                            onClick={() => onTakeBack(row.change)}
+                            className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+                          >
+                            {TAKE_BACK_ITEM}
+                          </button>
+                        )}
+                        {onItemHistory !== undefined && (
+                          <button
+                            type="button"
+                            data-item-history={row.key}
+                            onClick={() => onItemHistory(row.change)}
+                            className="rounded-lg px-3 py-1 text-[12px] text-[#8b5716] transition hover:bg-[#f7f3ec]"
+                          >
+                            {ITEM_HISTORY}
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </li>
                 );
               })}

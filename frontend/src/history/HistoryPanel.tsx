@@ -23,6 +23,7 @@ import {
   type Fetched,
   type HistoryCurrent,
   type HistoryRestoreImpact,
+  type HistoryChange,
   type HistoryRestoreResponse,
   restoreTombstone,
 } from "../api/writes";
@@ -52,8 +53,19 @@ import {
   chapterTakeBackView,
 } from "./chapterVersions";
 import { ChangeSection } from "./ChangeSection";
+import { TakeBackDialog } from "./TakeBackDialog";
+import { ItemHistoryView } from "./ItemHistoryView";
+import {
+  CHANGE_FILTERS,
+  COMPARE_FILTERED_EMPTY,
+  NO_COMPARE_FILTER,
+  filtering,
+  type CompareFilter,
+  type HistoryKind as HistoryKindName,
+} from "./itemTakeBack";
 import {
   currentSummaryLine,
+  KIND_WORD,
   NO_CHANGES,
   NO_CHANGES_TO_RESTORE,
   SECTION_TITLE,
@@ -490,6 +502,10 @@ function VersionDetail({
   onAskDelete,
   onAskRestore,
   onAskTakeBack,
+  compare,
+  onCompare,
+  onTakeBackItem,
+  onItemHistory,
 }: {
   row: HistoryRow;
   busy: boolean;
@@ -504,6 +520,13 @@ function VersionDetail({
   onAskDelete: () => void;
   onAskRestore: () => void;
   onAskTakeBack: (chapter: ChapterRef, text: string, currentText: string) => void;
+  /** 比对清单的筛选（单 31 第二步 ③：按名字搜那一格在面板上头，这里是只看哪一种变化、哪一类）。 */
+  compare: CompareFilter;
+  onCompare: (next: CompareFilter) => void;
+  /** 清单里点开的那一条「只拿回这一样」（这一份里的样子）；现在不在书里的那一章底部那颗也走它。 */
+  onTakeBackItem: (target: { kind: HistoryKindName; id: string }) => void;
+  /** 清单里点开的那一条「这一样的历史」。 */
+  onItemHistory: (change: HistoryChange) => void;
 }) {
   const manual = isManual(row);
   const [comparing, setComparing] = useState(false);
@@ -547,8 +570,11 @@ function VersionDetail({
         to={row.id}
         direction="restore"
         title={SECTION_TITLE.restore}
-        emptySentence={NO_CHANGES_TO_RESTORE}
+        emptySentence={filtering(compare) ? COMPARE_FILTERED_EMPTY : NO_CHANGES_TO_RESTORE}
         onChapterOpened={setOpenedChapter}
+        filter={compare}
+        onTakeBack={onTakeBackItem}
+        onItemHistory={onItemHistory}
       />
     )
   ) : summary === null ? (
@@ -565,8 +591,11 @@ function VersionDetail({
       to={row.id}
       direction="since"
       title={SECTION_TITLE.since}
-      emptySentence={NO_CHANGES}
+      emptySentence={filtering(compare) ? COMPARE_FILTERED_EMPTY : NO_CHANGES}
       onChapterOpened={setOpenedChapter}
+      filter={compare}
+      onTakeBack={onTakeBackItem}
+      onItemHistory={onItemHistory}
     />
   );
 
@@ -640,6 +669,38 @@ function VersionDetail({
             和当前比
           </button>
         </div>
+        {/* 比对清单筛选（单 31 第二步 ③）：只看哪一种变化、哪一类；按名字搜是面板上头那一格。 */}
+        <div data-compare-filter="" className="mt-6 flex flex-wrap items-center gap-2">
+          <div role="group" aria-label="只看" className="inline-flex rounded-lg bg-[#ece5dc] p-0.5">
+            {CHANGE_FILTERS.map((one) => {
+              const on = one.key === "all" ? compare.change.length === 0 : compare.change.includes(one.key);
+              return (
+                <button
+                  key={one.key}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => onCompare({ ...compare, change: one.key === "all" ? [] : [one.key] })}
+                  className={`rounded-md px-2.5 py-0.5 text-[12px] transition ${on ? "bg-white text-[#3f3934] shadow-sm" : "text-[#766b60] hover:text-[#3f3934]"}`}
+                >
+                  {one.label}
+                </button>
+              );
+            })}
+          </div>
+          <select
+            aria-label="只看哪一类"
+            value={compare.kinds[0] ?? ""}
+            onChange={(event) => onCompare({ ...compare, kinds: event.target.value === "" ? [] : [event.target.value as HistoryKindName] })}
+            className="rounded-lg border border-[#e1d8ce] bg-white px-2 py-1 text-[12px] text-[#5c554e]"
+          >
+            <option value="">所有类</option>
+            {(Object.keys(KIND_WORD) as HistoryKindName[]).map((kind) => (
+              <option key={kind} value={kind}>
+                {KIND_WORD[kind]}
+              </option>
+            ))}
+          </select>
+        </div>
         {section}
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[#ece5dc] px-8 py-4">
@@ -661,6 +722,7 @@ function VersionDetail({
               chapterText={chapterText}
               disabled={busy || liveLocked}
               onAsk={onAskTakeBack}
+              onPutBack={() => onTakeBackItem({ kind: "chapter", id: takeBackChapter.id })}
             />
           )}
           <button
@@ -683,7 +745,8 @@ function VersionDetail({
 /**
  * 底部那颗「只拿回这一章」（原「本章历史」那一颗搬过来的）。先问那一份里这一章是什么样（`GET /chapters/{id}/history/{v}`）：
  * 拿得到正文才出按钮；那一份里没有这一章、读不出来、刚被清理掉——按钮不出，说一句为什么（`chapterTakeBackView`）。
- * 这一章现在已经不在书里了，同样不出按钮：写回去会是一次必然 404 的写入。
+ * 这一章现在已经不在书里了（单 31 第二步 ②）：按钮照出，走「只拿回这一样」那个框（`onPutBack`，照那一份里的样子放回原来的位置、牵连的列出来勾）。
+ * ~~「这一章现在不在书里了，拿不回来。」、不出按钮~~：那时只有写正文这一条路，写回去必然 404。
  */
 function TakeBack({
   row,
@@ -691,12 +754,15 @@ function TakeBack({
   chapterText,
   disabled,
   onAsk,
+  onPutBack,
 }: {
   row: HistoryRow;
   chapter: ChapterRef;
   chapterText: (chapterId: string) => string | null;
   disabled: boolean;
   onAsk: (chapter: ChapterRef, text: string, currentText: string) => void;
+  /** 这一章现在不在书里了：拿回走「只拿回这一样」那个框（放回原来的位置）。 */
+  onPutBack: () => void;
 }) {
   const [load, setLoad] = useState<Fetched<ChapterHistoryDetail> | null>(null);
   useEffect(() => {
@@ -718,7 +784,22 @@ function TakeBack({
   );
   if (view.state === "loading") return null;
   if (view.state !== "ready") return note(view.message);
-  if (currentText === null) return note("这一章现在不在书里了，拿不回来。");
+  if (currentText === null) {
+    return (
+      <span className="flex items-center gap-2">
+        <span className="max-w-[220px] truncate text-[12px] text-[#a1968b]">{chapter.label}（现在不在书里了）</span>
+        <button
+          type="button"
+          data-put-back-chapter=""
+          disabled={disabled}
+          onClick={onPutBack}
+          className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          只拿回这一章
+        </button>
+      </span>
+    );
+  }
   return (
     <span className="flex items-center gap-2">
       <span className="max-w-[220px] truncate text-[12px] text-[#a1968b]">{chapter.label}</span>
@@ -781,6 +862,12 @@ export function HistoryPanel({
   /** 选中的那一条删除（墓碑 id）；选中存档 / 「当前」时是 `null`。 */
   const [pickedDeletion, setPickedDeletion] = useState<string | null>(null);
   const askBlocked = useAskBlocked("拿回");
+  /** 比对清单的筛选（单 31 第二步 ③）：只看哪一种变化、哪一类；按名字搜跟着面板上头那一格（`query`）。 */
+  const [compareShape, setCompareShape] = useState<CompareFilter>(NO_COMPARE_FILTER);
+  /** 「只拿回这一样」那个框开着拿的是哪一份里的哪一样。 */
+  const [takingBack, setTakingBack] = useState<{ versionId: string; kind: HistoryKindName; id: string } | null>(null);
+  /** 右边那一栏在看哪一样的历史（单 31 第二步 ③）；`null` = 照常看选中的那一份。 */
+  const [itemView, setItemView] = useState<{ kind: HistoryKindName; id: string } | null>(null);
   /** 选中的那一份的 id；`null` 是「当前」那一行。打开时选中「当前」。 */
   const [selectedId, setSelectedId] = useState<string | null>(null);
   /** 单栏时在看详情（`true`）还是列表。两栏时不用它：两边都在。 */
@@ -888,6 +975,7 @@ export function HistoryPanel({
 
   const pick = (id: string | null) => {
     setPickedDeletion(null);
+    setItemView(null);
     setSelectedId(id);
     // 单栏时点一行就是进它的详情；两栏时详情本来就在右边。
     if (single) setDetailOpen(true);
@@ -1488,6 +1576,7 @@ export function HistoryPanel({
                               now={now}
                               selected={pickedEntry?.tombstoneId === item.entry.tombstoneId}
                               onPick={() => {
+                                setItemView(null);
                                 setPickedDeletion(item.entry.tombstoneId);
                                 if (single) setDetailOpen(true);
                               }}
@@ -1540,7 +1629,17 @@ export function HistoryPanel({
 
           {showDetail && (
             <div data-history-pane="detail" className="flex min-w-0 flex-1 flex-col">
-              {pickedEntry !== null ? (
+              {itemView !== null ? (
+                <ItemHistoryView
+                  key={`${itemView.kind}:${itemView.id}`}
+                  kind={itemView.kind}
+                  itemId={itemView.id}
+                  now={now}
+                  generation={generation}
+                  onBack={() => setItemView(null)}
+                  onTakeBack={(versionId) => setTakingBack({ versionId, kind: itemView.kind, id: itemView.id })}
+                />
+              ) : pickedEntry !== null ? (
                 <DeletionDetail
                   key={pickedEntry.tombstoneId}
                   entry={pickedEntry}
@@ -1567,12 +1666,32 @@ export function HistoryPanel({
                     if (liveLocked) return;
                     setConfirming({ kind: "takeBack", version: selected, chapter: target, text, currentText });
                   }}
+                  compare={{ ...compareShape, q: query }}
+                  onCompare={(next) => setCompareShape({ ...next, q: "" })}
+                  onTakeBackItem={(target) => setTakingBack({ versionId: selected.id, kind: target.kind, id: target.id })}
+                  onItemHistory={(change: HistoryChange) => setItemView({ kind: change.kind, id: change.id })}
                 />
               )}
             </div>
           )}
         </div>
 
+        {takingBack !== null && (
+          <TakeBackDialog
+            key={`${takingBack.versionId}:${takingBack.kind}:${takingBack.id}`}
+            versionId={takingBack.versionId}
+            kind={takingBack.kind}
+            itemId={takingBack.id}
+            onClose={() => setTakingBack(null)}
+            onDone={(message) => {
+              setTakingBack(null);
+              setNotice(message);
+              // 拿回先存了「还原前」：列表、「当前」、清单都重读；回执说的那一份在「全部」里。
+              setFilter("all");
+              void refreshAfterChange();
+            }}
+          />
+        )}
         {confirming !== null && confirming.kind === "restore" && (
           <RestoreDialog
             impact={confirming.impact}

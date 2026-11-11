@@ -1471,8 +1471,13 @@ export async function fetchHistoryCurrent(): Promise<Fetched<HistoryCurrent>> {
 export async function compareHistory(
   from: string,
   to: string,
+  /** 后端筛（单 31 第二步 ③）：按名字搜、只看这几种变化、只看这几类；counts / plus / minus 照旧整份。 */
+  filter: { readonly q?: string; readonly change?: readonly string[]; readonly kinds?: readonly string[] } = {},
 ): Promise<Fetched<HistoryComparison>> {
   const query = new URLSearchParams({ from, to });
+  if ((filter.q ?? "").trim() !== "") query.set("q", (filter.q ?? "").trim());
+  for (const one of filter.change ?? []) query.append("change", one);
+  for (const one of filter.kinds ?? []) query.append("kind", one);
   const answered = await request(`/history/compare?${query.toString()}`, "GET");
   return checked(answered, isComparison, "两份对照");
 }

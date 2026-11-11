@@ -1722,11 +1722,9 @@ describe("本章（原「本章历史」）", () => {
     await loaded();
     fireEvent.click(chapterFilter());
     fireEvent.click(row(/应用变更前/));
-    await waitFor(() =>
-      expect(panel().querySelector("[data-take-back-note]")?.textContent).toBe(
-        "第3章 青绫纸：这一章现在不在书里了，拿不回来。",
-      ),
-    );
+    // 这一章现在不在书里了（单 31 第二步 ②）：~~「这一章现在不在书里了，拿不回来。」、不出按钮~~——按钮照出，走「只拿回这一样」那个框（放回原来的位置）。
+    await waitFor(() => expect(panel().querySelector("[data-put-back-chapter]")).not.toBeNull());
+    expect(detailPane().textContent).toContain("第3章 青绫纸（现在不在书里了）");
   });
 
   /**
