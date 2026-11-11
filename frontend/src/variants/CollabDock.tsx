@@ -18,6 +18,7 @@ import { effectiveRightWidth, useAppearance, MEASURE_WIDTH } from "../appearance
 import { clampFab, FAB_SIZE, useFabDrag, useViewportSize, type FabPosition } from "../fabDrag";
 import { LAYER } from "../layers";
 import { useCenterSqueezed } from "./centerSqueeze";
+import { setCollabDockRoot } from "./collabDockRoot";
 import { collabUnderDock, PANE_DOCK_SPACE_VAR, PANE_RIGHT_WIDTH_VAR } from "./paneSwap";
 import { useSession } from "../session";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
@@ -319,6 +320,7 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
   return (
     <DockContext.Provider value={dock}>
       <div
+        ref={setCollabDockRoot}
         data-collab-dock-root=""
         className="relative h-full"
         style={

@@ -16,8 +16,9 @@ import { startSampleWorld, type World } from "./lib/world";
  * 5. 拿回时有一笔刚打的字没存上（那一笔存档压在半路）：先等它存上才拿回，那几个字还在。
  * 6. 筛「删除」只剩删除条目；删除条目过了 30 天照样在（浏览器时钟拨到 40 天以后）。
  * 7. ④ 新的那种自动存档（`hourly`）在面板上叫「每小时自动保存」、签「每小时」：后端真存出一份（离上一份满一小时后的一笔写入）。
+ * 8. 删完底下那一条排在协作栏上方：和协作栏里模型那一格、AI 模式、发送两两不相交（量矩形）。
  *
- * 截图在仓库的 `.tmp/history-deletions/`：时间线上的删除、删了以后底下那一条（和 ⌘Z 之后）、拿不回那一句（连依赖勾选）、新存档的名字。
+ * 截图在仓库的 `.tmp/history-deletions/`：时间线上的删除、删了以后底下那一条（和 ⌘Z 之后、挪到协作栏上方那一截）、拿不回那一句（连依赖勾选）、新存档的名字。
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -334,4 +335,51 @@ test("新的那种自动存档：面板上叫「每小时自动保存」、签�
   await row.click();
   await expect(history.locator("[data-history-pane='detail']").getByRole("heading", { name: "每小时自动保存" })).toBeVisible();
   await shoot(history, "4-hourly-name.png");
+});
+
+/**
+ * 删完底下那一条排在协作栏上方（CONTROL 11-12 定：~~贴着窗口底边居中~~，压在输入框上、挡住模型那一格）。
+ * 不横滚 ≠ 没压上：量矩形——那一条和协作栏里可点的几样（模型那一格、AI 模式、发送）两两不相交。
+ */
+test("删完底下那一条排在协作栏上方：和模型那一格、AI 模式、发送两两不相交", async ({ page, world }) => {
+  acceptDialogs(page);
+  await openWrite(page);
+  const dock = page.locator("[data-collab-dock]");
+  await expect(dock).toBeVisible();
+  await deleteChapterInTree(page, "c2");
+  await expect.poll(async () => (await book(world)).chapters.some((one) => one.id === "c2")).toBe(false);
+  await expect(undoBar(page)).toContainText("已删除「第2章 名册」");
+  const parts: [string, Locator][] = [
+    ["底下那一条", undoBar(page)],
+    ["模型那一格", dock.getByRole("combobox", { name: "这本书用哪个模型" }).filter({ visible: true }).first()],
+    ["AI 模式", dock.getByRole("button", { name: /^AI 模式：/ }).filter({ visible: true }).first()],
+    ["发送", dock.getByRole("button", { name: "发送", exact: true }).filter({ visible: true }).first()],
+  ];
+  const boxes: { name: string; x: number; y: number; width: number; height: number }[] = [];
+  for (const [name, locator] of parts) {
+    await expect(locator, name).toBeVisible();
+    const box = await locator.boundingBox();
+    expect(box, name).not.toBeNull();
+    boxes.push({ name, ...box! });
+  }
+  const overlaps: string[] = [];
+  for (let i = 0; i < boxes.length; i += 1) {
+    for (let j = i + 1; j < boxes.length; j += 1) {
+      const [a, b] = [boxes[i], boxes[j]];
+      if (a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height) overlaps.push(`${a.name} × ${b.name}`);
+    }
+  }
+  expect(overlaps).toEqual([]);
+
+  // 挪过以后的那一截：那一条和底下的协作栏。
+  const bar = boxes[0];
+  const dockBox = (await dock.boundingBox())!;
+  const top = Math.max(0, bar.y - 40);
+  await mkdir(SHOTS, { recursive: true });
+  await page.mouse.move(2, 2);
+  await page.screenshot({
+    path: resolve(SHOTS, "2c-undo-bar-above-dock.png"),
+    animations: "disabled",
+    clip: { x: 0, y: top, width: page.viewportSize()!.width, height: Math.min(page.viewportSize()!.height, dockBox.y + dockBox.height) - top },
+  });
 });

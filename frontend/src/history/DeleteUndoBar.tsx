@@ -1,9 +1,11 @@
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { restoreTombstone } from "../api/writes";
 import { useAskBlocked } from "../agent/roundRunning";
 import { LAYER } from "../layers";
 import { blockedBefore, settleBeforeLeaving } from "../packages/library";
 import { useLiveLock, useSession } from "../session";
+import { useCollabDockRoot } from "../variants/collabDockRoot";
 import { useWorldUndo } from "../variants/worldUndo";
 import {
   deletedLine,
@@ -23,9 +25,16 @@ import {
  * - 画着 AI 影子、协作栏一轮还在回答、全自动在跑时按不下去，说为什么；
  * - 先冲写入链（`settleBeforeLeaving`），冲不掉就拦（`blockedBefore("撤回删除")`）；冲完删除那一笔也落定了，墓碑 id 在手上；
  * - `POST /tombstones/{id}/restore`，成了整份重读；拿不回照后端那一句说（409 `already_modified` 的 detail 是一句人话）。
+ *
+ * 摆在哪（CONTROL 11-12 定）：~~贴着窗口底边居中（`bottom-5`）~~——压在协作栏输入框上，挡住模型那一格。有协作栏那一层时画进那一层
+ * （`useCollabDockRoot`），底边 = `BAR_BOTTOM`，排到底栏上方；协作栏收起（`--collab-dock-space` 是 0）或没挂（画在原处，变量取不到）
+ * 照旧贴底。
  */
+const BAR_BOTTOM = "calc(1.25rem + var(--collab-dock-space, 0px))";
+
 export function DeleteUndoBar() {
   const session = useSession();
+  const dockRoot = useCollabDockRoot();
   const lock = useLiveLock();
   const askBlocked = useAskBlocked("撤回删除");
   const latest = useLatestDelete();
@@ -80,8 +89,12 @@ export function DeleteUndoBar() {
 
   const said = note ?? (latest !== null ? deletedLine(latest.label) : null);
   if (said === null) return null;
-  return (
-    <div className={`pointer-events-none absolute inset-x-0 bottom-5 ${LAYER.popup} flex justify-center px-4`}>
+  const bar = (
+    <div
+      data-delete-undo-host={dockRoot !== null ? "dock" : "page"}
+      className={`pointer-events-none absolute inset-x-0 ${LAYER.popup} flex justify-center px-4`}
+      style={{ bottom: BAR_BOTTOM }}
+    >
       <div
         role="status"
         data-delete-undo=""
@@ -116,4 +129,5 @@ export function DeleteUndoBar() {
       </div>
     </div>
   );
+  return dockRoot !== null ? createPortal(bar, dockRoot) : bar;
 }
