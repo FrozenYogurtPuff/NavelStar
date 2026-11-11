@@ -255,7 +255,8 @@ CONFLICTS: dict[str, tuple[str, Step | None, Step, str]] = {
 
 @pytest.mark.parametrize("case", list(CONFLICTS))
 def test_a_card_restore_that_no_longer_fits_is_409_in_plain_words(seeded: Path, client: TestClient, case: str) -> None:
-    """作者删卡之后又动了书，原样放不回去：409 `already_modified`，`detail` 说的是人话，书一个字不动。"""
+    """作者删卡之后又动了书，原样放不回去：409 `already_modified`，`detail` 说的是人话，书一个字不动。
+    `dependsOn` 是空的：这几格要么是 id 被占了，要么后来删的卡 / 时间点没打墓碑——没有哪一条最近删除能先拿回来补上（单 31 第一步起 409 都带这一格）。"""
     card_id, before_delete, after_delete, words = CONFLICTS[case]
     if before_delete is not None:
         before_delete(client)
@@ -265,7 +266,7 @@ def test_a_card_restore_that_no_longer_fits_is_409_in_plain_words(seeded: Path, 
 
     response = client.post(f"/tombstones/{tombstone_id}/restore")
     assert response.status_code == 409, response.text
-    assert response.json() == {"error": "already_modified", "detail": words}
+    assert response.json() == {"error": "already_modified", "detail": words, "dependsOn": []}
     assert _dump(seeded) == work
 
 
