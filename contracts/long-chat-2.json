@@ -45,10 +45,9 @@
   },
   "tooLong": {
     "code": "thread_too_long",
-    "sentence": "这条对话已经太长了，模型接不下。压缩一下前面的轮次，或者开一个新对话接着聊。",
-    "event": "一轮失败的 RUN_ERROR：code = thread_too_long、message = 这一句（rawEvent.detail 照旧是原文）。只在「因为太长失败、而且重发的历史是撞的那一次请求的大头」时是它；一轮里自己读的太多（历史不大）照旧是 context_too_long「缩小范围」那一句。",
+    "event": "一轮失败的 RUN_ERROR：code = thread_too_long、message = contracts/run-errors.json 的 backend.thread_too_long 那一句（rawEvent.detail 照旧是原文）。只在「因为太长失败、而且重发的历史是撞的那一次请求的大头」时是它；一轮里自己读的太多（历史不大）照旧是 context_too_long「缩小范围」那一句。",
     "flow": "后端在报这一句的同时已经在后台开压（reason too_long）。前端：等 compaction.running 变 false → 照原样把作者那一句重发一次（只一次）；重发还是 thread_too_long（或者这次压的 last 不是 replaced）→ 不再重发，说这一句，给「压缩」「＋ 新对话」两颗按钮。",
-    "contractNote": "这一类只在这一份合同里、后端单列在 run_errors.LONG_CHAT_SENTENCES，不在 contracts/run-errors.json：那一份前端有一张表逐字比，前端接这一类时两边一起挪进去。"
+    "contractNote": "那一句挪进了 contracts/run-errors.json 的 backend.thread_too_long（CONTROL 11-11：前后端一起合，一张表就够；后端 run_errors.RUN_ERROR_SENTENCES，两边各一条测试逐字比）。这里只留 code 和流程，不再另抄一份那一句。"
   },
   "autoMode": "全自动模式：一步说完过了自动线，后端同样在后台压；前端在发下一步之前等 compaction.running 变 false（照 GET …/length 轮询）。",
   "newTool": {

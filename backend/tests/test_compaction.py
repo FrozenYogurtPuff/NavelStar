@@ -437,7 +437,8 @@ def test_the_routes_match_the_contract(seeded: Path) -> None:
     assert set(schemas["CompactionAttempt"]["properties"]) == set(CONTRACT["length"]["compaction"]["last"])
     assert set(schemas["CompactionAttempt"]["properties"]["outcome"]["enum"]) == set(CONTRACT["length"]["compaction"]["outcomes"])
     assert set(schemas["ChatLines"]["properties"]) == set(CONTRACT["length"]["lines"]["fields"])
-    from backend.run_errors import LONG_CHAT_SENTENCES, THREAD_TOO_LONG
-    assert (THREAD_TOO_LONG, LONG_CHAT_SENTENCES[THREAD_TOO_LONG]) == (CONTRACT["tooLong"]["code"], CONTRACT["tooLong"]["sentence"])
+    # 那一句挪进了 contracts/run-errors.json 的 backend（CONTROL 11-11，同 RUN_ERROR_SENTENCES 那一张，test_run_errors 逐字比）；这里只比 code。
+    from backend.run_errors import RUN_ERROR_SENTENCES, THREAD_TOO_LONG
+    assert THREAD_TOO_LONG == CONTRACT["tooLong"]["code"] and THREAD_TOO_LONG in RUN_ERROR_SENTENCES and "sentence" not in CONTRACT["tooLong"]
     from backend.agent import READ_BUDGET_TOOLS
     assert CONTRACT["newTool"]["name"] in READ_BUDGET_TOOLS

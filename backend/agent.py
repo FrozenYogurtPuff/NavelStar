@@ -186,7 +186,6 @@ from .rule_scopes import (
 from .run_errors import (
     CONTEXT_TOO_LONG,
     EMPTY_REPLY,
-    LONG_CHAT_SENTENCES,
     RUN_ERROR_SENTENCES,
     THREAD_CAUSE_SHARE,
     THREAD_TOO_LONG,
@@ -4226,7 +4225,7 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
                 run_error: Any = event
                 if code is not None:
                     run_error.code = code
-                    run_error.message = RUN_ERROR_SENTENCES.get(code) or LONG_CHAT_SENTENCES[code]
+                    run_error.message = RUN_ERROR_SENTENCES[code]
                 run_error.raw_event = {"detail": describe(error)}
                 yield run_error
 
