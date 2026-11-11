@@ -3419,6 +3419,18 @@ export interface components {
             evidence: string;
         };
         /**
+         * AutoRetryNote
+         * @description 临时出错自动重试的那一次（`auto_retry`）：第一次失败的那一类（run_errors 的 code）、那一句、等了几秒。
+         */
+        AutoRetryNote: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Waitseconds */
+            waitSeconds: number;
+        };
+        /**
          * AutoStepAuthorStopped
          * @description 作者点了停止（`POST …/auto-step/stop`，单子 order-be-auto-stop）：这一步停在半路。`reason` 是给人看的一句（`auto_stop.STOPPED_REASON`）。
          *
@@ -3504,7 +3516,8 @@ export interface components {
         };
         /**
          * AutoStepFailure
-         * @description 替身那一次调用出错（502）：`error` 恒为 `auto_step_failed`，其余同 `AutoStepError`。不重试，前端停下、把这一句摆出来。
+         * @description 替身那一次调用出错（502）：`error` 恒为 `auto_step_failed`，其余同 `AutoStepError`；`autoRetried`：失败之前已经自动重试过一次（`auto_retry`）。
+         *     前端停下、把这一句摆出来。
          */
         AutoStepFailure: {
             /**
@@ -3518,6 +3531,8 @@ export interface components {
             message: string | null;
             /** Detail */
             detail: string;
+            /** Autoretried */
+            autoRetried: boolean;
         };
         /**
          * AutoStepNeedsAuthor
@@ -3545,6 +3560,7 @@ export interface components {
             dropped: components["schemas"]["AutoStepDropped"][];
             /** Next */
             next: components["schemas"]["AutoStepSay"] | components["schemas"]["AutoStepStop"] | components["schemas"]["AutoStepAuthorStopped"];
+            autoRetry: components["schemas"]["AutoRetryNote"] | null;
         };
         /**
          * AutoStepSay

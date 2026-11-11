@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, model_validator
 from starlette.background import BackgroundTask
 
 from . import agent as _agent
+from . import auto_retry
 from . import book_replace as _book_replace
 
 # This module is the composition root. Modules that register aggregate loaders
@@ -1230,6 +1231,14 @@ class AutoStepError(ResponseModel):
     detail: str
 
 
+class AutoRetryNote(ResponseModel):
+    """临时出错自动重试的那一次（`auto_retry`）：第一次失败的那一类（run_errors 的 code）、那一句、等了几秒。"""
+
+    code: str
+    message: str
+    wait_seconds: float
+
+
 class AutoStepResponse(ResponseModel):
     """`POST /agent/threads/{thread_id}/auto-step` 的回包：替身这一步拍板了什么、滤掉了什么、下一步。"""
 
@@ -1238,15 +1247,19 @@ class AutoStepResponse(ResponseModel):
     decisions: list[AutoStepDecision]
     dropped: list[AutoStepDropped]
     next: Annotated[AutoStepSay | AutoStepStop | AutoStepAuthorStopped, Field(discriminator="kind")]
+    # 替身那一次调用临时出错、自动重试过一次才成的（`auto_retry`，作者 11-11，合同 contracts/auto-retry.json）：第一次失败的那一类和那一句；没重试过是 null。
+    auto_retry: AutoRetryNote | None
 
 
 class AutoStepFailure(ResponseModel):
-    """替身那一次调用出错（502）：`error` 恒为 `auto_step_failed`，其余同 `AutoStepError`。不重试，前端停下、把这一句摆出来。"""
+    """替身那一次调用出错（502）：`error` 恒为 `auto_step_failed`，其余同 `AutoStepError`；`autoRetried`：失败之前已经自动重试过一次（`auto_retry`）。
+    前端停下、把这一句摆出来。"""
 
     error: Literal["auto_step_failed"]
     code: str | None
     message: str | None
     detail: str
+    auto_retried: bool
 
 
 class AgentAutoStep(ResponseModel):
@@ -2787,9 +2800,12 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc).replace("forwardedProps.", "")) from exc
         try:
-            return await run_auto_step(str(selected), thread_id, goal=body.goal.strip(), run_id=body.runId, step=body.step,
-                                       max_steps=body.maxSteps, choice=choice, still_open=_agent.package_still_open(request),
-                                       needs_author=[(one.itemId, one.why) for one in body.needsAuthor or ()])
+            # 替身那一次调用不走事件流：临时出错自动重试过的（`auto_retry`，作者 11-11）记在这一张里，成了的回包带 `autoRetry`。
+            with auto_retry.collecting_notes() as retries:
+                stepped = await run_auto_step(str(selected), thread_id, goal=body.goal.strip(), run_id=body.runId, step=body.step,
+                                              max_steps=body.maxSteps, choice=choice, still_open=_agent.package_still_open(request),
+                                              needs_author=[(one.itemId, one.why) for one in body.needsAuthor or ()])
+            return {**stepped, "autoRetry": retries[0] if retries else None}
         except AutoStepThreadMissing as exc:
             raise HTTPException(status_code=404, detail="thread not found") from exc
         except AutoStepModelMissing as exc:

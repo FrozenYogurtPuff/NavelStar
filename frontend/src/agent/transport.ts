@@ -1,3 +1,4 @@
+import { AUTO_RETRIED_PREFIX } from "./autoRetry";
 import { HttpAgent, type HttpAgentFetchFn, type RunAgentInput } from "@ag-ui/client";
 import { API_BASE } from "../api/client";
 import type { RuleScope } from "../ruleScopes";
@@ -515,10 +516,12 @@ export function autoStepFailure(status: number | null, body: unknown): { message
   if (status === 502 && record?.error === "auto_step_failed") {
     const code = record.code;
     const detail = typeof record.detail === "string" && record.detail !== "" ? record.detail : null;
+    // 替身那一次已经自动重试过一次又失败了（合同 `contracts/auto-retry.json` 的 `autoStep.failure.autoRetried`）：同协作栏那一轮，前面加「已自动重试 1 次。」。
+    const retried = record.autoRetried === true ? AUTO_RETRIED_PREFIX : "";
     if (typeof code === "string" && Object.prototype.hasOwnProperty.call(RUN_ERROR_SENTENCES, code)) {
-      return { message: RUN_ERROR_SENTENCES[code as keyof typeof RUN_ERROR_SENTENCES], detail };
+      return { message: `${retried}${RUN_ERROR_SENTENCES[code as keyof typeof RUN_ERROR_SENTENCES]}`, detail };
     }
-    return { message: AUTO_STEP_UNKNOWN, detail };
+    return { message: `${retried}${AUTO_STEP_UNKNOWN}`, detail };
   }
   const failure = classifyChatFailure(status, body);
   return { message: failure.message, detail: failure.detail ?? null };
