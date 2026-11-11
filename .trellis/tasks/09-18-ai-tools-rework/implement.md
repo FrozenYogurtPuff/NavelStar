@@ -3266,3 +3266,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 前端（fe 675fad2 + 928d083 + 33270a1）：正文工具条「从光标处拆成两章」（确认框说前后各多少字、哪几个节拍去哪、填新章名）；光标在节拍中间灰着、给「挪到开头 / 结尾」；章首章尾先说拆不了；章树一行「和下一章合并」（卷里最后一章灰着、不跨卷）；拆前先冲写入链；拆合之后一行「撤回拆章 / 合章」。截图作者看过。
   - 门槛 @33270a1 gate-3 PASS（ruff 0 / mypy 0 / pytest 4742 / verify 8076+1 / e2e 673）。刀：be 7/7、fe 5/5（k3 拆前不冲第一轮没咬住，928d083 改 e2e 后红在 e2e）。
   - 合入：quiet-8000 00:08:36 OK；ff 00:08:46；8000 worker 00:08:46 重起、OpenAPI 有 `structure-undo`；5174 发 `chapterSplit.ts`；两个地址 200。
+- **11-11 合入 `b2e8e7e`（单 32 开着哪条对话就发进哪条 + 单 36 节拍交界补的段落归对节拍 + 单 35 协作对话管理）**：作者 11-11 在 exp 那边说「三单一起合」（exp 转；exp 在 b2e8e7e 上三单都复跑过）。**改协作库**：新表 `open_thread`、`thread.status / status_at`、`round.deleted_at`（打开时补，原有的算显示中；不升版本号）。
+  - 单 32（be eb7bb93…30dee72，fe e9143c8…b8ca719，EXP-BATCH13）：开着哪条存协作库（`GET / PUT /agent/open-thread`，不动 revision、不打快照，被删 / 归档回目录）；删「跨章 + 超时另开」两项设置（`/settings/collaboration` 整条删、老键照读）；刷新 / 重开书 / 重启回到原来那一条；目录上「在这里发，会开一条新对话」（对话停用时不说）。18 份 e2e 改法单列在报告。截图作者看过。
+  - 单 36（fe 69529de + b3c509b，EXP-BATCH16 R14 + EXPBATCH17 补）：打字 / 回车 / 粘贴 / 拼字、采纳 / 撤回 AI 正文提议都按确知的改动位置挪节拍（`shiftBeatRangesAcrossEdits`）；末段末尾补的归这个节拍，段首回车上行写的也归这个节拍（章首上面补的段归第一个节拍——作者知情），没碰到的夹缝老段照旧不归。
+  - 单 35（be 6091692…0bd2506，fe …b2e8e7e，EXP-BATCH15，盖住 R13）：删轮 / 删对话挪进已删除，不真删、不过期、没有彻底删除；显示中 / 已归档 / 已删除；删了不给 AI 看（load_history、提议结局、待处理、交接单、页边卡、红点）；「协作对话管理」弹窗（筛、搜、撤回删除、已采纳的撤回、撤不了灰着写原因）；接着说已归档的自动取消归档、已删除的 409；新确认框「可以在「协作对话管理」里找回」。截图作者看过。
+  - 门槛 @b2e8e7e gate-3 PASS（ruff 0 / mypy 0 / pytest 4756 / verify 8076+1 / e2e 694）。刀：单 32 be 8/8 · fe 3/3、单 36 4/4、单 35 be 11/11 · fe 5/5。
+  - 合入：quiet-8000 08:54:46 OK；backup-books-stop-8000 before-collab-status-open-thread（四本 integrity ok，ts 20261111-085459）；ff 08:55:08；8000 照原命令 08:55:15 起，OpenAPI 有 open-thread / manage/threads，GET /agent/open-thread 200；开着的那本协作库已补表补列、integrity ok（另三本下次打开时补）；5174 发 CollabManage.tsx；两个地址 200。

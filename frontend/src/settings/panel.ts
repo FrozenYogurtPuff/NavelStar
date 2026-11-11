@@ -55,7 +55,8 @@ export const GENERAL_SETTINGS_TITLE = "设置";
 export type SettingsScope = "work" | "home";
 
 /** 左侧分类。**由数组驱动**：加一项是加数据，不是改结构（design 8.7）。 */
-export type SettingsCategoryId = "model" | "works" | "collab" | "rules" | "skills";
+// ~~`"collab"`~~：「协作」那一类单 32 整个拿掉了（里面只有那两项设置）。
+export type SettingsCategoryId = "model" | "works" | "rules" | "skills";
 
 export type SettingsCategory = {
   id: SettingsCategoryId;
@@ -90,14 +91,11 @@ export const WORKS_CATEGORY_LABEL = "作品文件夹";
  * 「模型」在前：`SettingsModal` 的 `initialCategory` 缺省是 `"model"`，停用态那句
  * 「去设置里配」也落在它上面。
  */
-/**
- * 「协作」这一节（⑤：接着哪条对话）。
- *
- * **两个页面上都画**，不进 ~~`BOOK_BOUND_ON_HOME`~~（第 2f 步删了）那一族：这两项跟着**人**走、不跟着书走
- * （后端存在用户设置里，守卫见 `backend/tests/test_settings.py` 的
- * `test_collaboration_settings_follow_the_author_not_the_book`）。
+/*
+ * ~~「协作」这一节（⑤：接着哪条对话）：`COLLAB_CATEGORY_LABEL = "协作"`，里面两项「超时时间（分钟）」「跨章超过超时时间时，直接开新对话」~~——
+ * EXP-BATCH13 单 32（作者 11-10「取消这个设定，只要用户不换对话，就应该永远在这个对话里」）：「跨章 + 超时另开」整条删了，这一类里没有别的东西，
+ * 整类拿掉（同 10-15 live mode 开关拿掉那样，老设置文件里带着那两个键后端照样读得了）。
  */
-export const COLLAB_CATEGORY_LABEL = "协作";
 
 /**
  * 「写作守则」（C1）。**跟着书走**：守则存在作品包里（`design.md §5`：作品包内的
@@ -107,7 +105,7 @@ export const RULES_CATEGORY_LABEL = "写作守则";
 
 /**
  * 「技能」（`docs/skills-design.md` §4）。**两个页面上都画**：技能放在全程序一份的
- * `data/skills` 里，跟着人走、不跟着书走，同「协作」。~~只有清单里写作守则那一项跟着书走，主页上滤掉那一项~~：作者 10-11
+ * `data/skills` 里，跟着人走、不跟着书走（~~同「协作」~~：那一类单 32 拿掉了）。~~只有清单里写作守则那一项跟着书走，主页上滤掉那一项~~：作者 10-11
  * 把写作守则从技能列表里拿掉了（`skillsShown`），清单里没有跟着书走的东西了。
  */
 export const SKILLS_CATEGORY_LABEL = "技能";
@@ -115,7 +113,6 @@ export const SKILLS_CATEGORY_LABEL = "技能";
 export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   { id: "model", label: "模型" },
   { id: "works", label: WORKS_CATEGORY_LABEL },
-  { id: "collab", label: COLLAB_CATEGORY_LABEL },
   { id: "rules", label: RULES_CATEGORY_LABEL, bookBound: true },
   { id: "skills", label: SKILLS_CATEGORY_LABEL },
 ];
@@ -140,7 +137,7 @@ export function categoriesFor(
 // ---------------------------------------------------------------------------
 
 /**
- * 说明摆在作者动手之前，同 `COLLAB_EXPLANATION` / `WORKS_ROOT_EXPLANATION` 的位置。
+ * 说明摆在作者动手之前，同 `WORKS_ROOT_EXPLANATION` 的位置（~~`COLLAB_EXPLANATION`~~：「协作」那一类单 32 拿掉了）。
  *
  * 两件事一句话说完：**全书一份**（不分章、不分对话、不按时间点生效——作者定过「全书一份」，
  * `design.md §9.1`），以及**每一轮都会带给 AI**（它进开场清单，所有对话同享）。
@@ -280,42 +277,8 @@ export function skillSourceLabel(skill: Pick<SkillSummary, "source" | "folder">)
   return skill.folder === null ? "skills" : `skills/${skill.folder}`;
 }
 
-// ---------------------------------------------------------------------------
-// 协作 · 接着哪条对话
-// ---------------------------------------------------------------------------
-
-/*
-  **用字一律照作者自己的词**：他说的是「超时时间」「超时后对跨章默认开启新的对话」。不另造
-  说法（同 D67：用字照产品现有的，不换成我们自己的叫法）。
-*/
-
-export const COLLAB_TIMEOUT_LABEL = "超时时间（分钟）";
-
-export const COLLAB_CROSS_CHAPTER_LABEL = "跨章超过超时时间时，直接开新对话（不勾就先问一下）";
-
-/*
- * ~~live mode 那个开关上的字（L9）：`LIVE_MODE_LABEL = "AI 提议时，主界面跟着自己跳到那一处（live mode）"`~~——作者 2026-10-15：「删除设置中的
- * live mode 开关」。开关连同这一句拿掉了（判据「设置里找不到 live mode 开关」按这一句的字找）。
- */
-
-/** 说明摆在作者动手之前，同 `WORKS_ROOT_EXPLANATION` 的位置。 */
-export const COLLAB_EXPLANATION =
-  "距上一句超过超时时间、这一句又换了一章时，这句话另起一条对话。";
-
-export const COLLAB_TIMEOUT_PROBLEM = "填一个 0 或更大的整数。";
-
-/**
- * 超时那一格里这串字有什么毛病；`null` = 能存。
- *
- * **只收十进制的非负整数**：`1.5`、`-1`、`1e3`、全角数字、空串全不收。`0` 收——它是一个有意义
- * 的设置（「跨章就一定换对话」），也正是后端下限取 `ge=0` 而不是 `ge=1` 的理由。
- *
- * 不设上限：填 `999999` 的作者要的就是「基本不自动换」，那是个有意义的意图；拦下来只会把他
- * 推去关掉那个开关，而那两件事不一样。
- */
-export function collabTimeoutProblem(typed: string): string | null {
-  return /^\d+$/.test(typed.trim()) ? null : COLLAB_TIMEOUT_PROBLEM;
-}
+// ~~协作 · 接着哪条对话：`COLLAB_TIMEOUT_LABEL`「超时时间（分钟）」、`COLLAB_CROSS_CHAPTER_LABEL`「跨章超过超时时间时，直接开新对话（不勾就先问一下）」、
+// `COLLAB_EXPLANATION`「距上一句超过超时时间、这一句又换了一章时，这句话另起一条对话。」、`collabTimeoutProblem`~~——单 32 连同那一类拿掉了。
 
 // ---------------------------------------------------------------------------
 // 作品文件夹这一格的人话

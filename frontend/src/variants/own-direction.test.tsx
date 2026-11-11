@@ -67,9 +67,6 @@ function stub() {
       calls.push({ url, method, body: raw === null ? null : (JSON.parse(raw) as Record<string, unknown>) });
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-      if (url.includes("/settings/collaboration")) {
-        return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
-      }
       if (url.endsWith("/agent/threads")) return json([]);
       if (url.includes("/agent/threads/")) return json(STORED);
       if (url.includes("/agent/chat")) {

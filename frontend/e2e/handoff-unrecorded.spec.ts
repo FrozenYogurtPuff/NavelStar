@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider, type HandoffPlan } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { enterFromDirectory } from "./lib/openThread";
 
 /**
  * 正文模型写好了、加入提议列表失败时（~~记进清单失败时~~），正文留在交接单卡上（单子 order-be-keep-unrecorded-prose）：卡上标题「写好了，还没放进提议列表」、原因另起一行（~~「写好了，但没能加入提议列表：原因」~~，返修 fix2）、一格「写好的
@@ -194,8 +195,9 @@ test("写好了还没放进提议列表：卡上那一块和「写好的内容�
   await page.reload();
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
-  // 刷新以后侧栏停在「历史」那一列：点回这条对话（那一行写着「1 条提议没处理」——「加入提议列表」记下的那一条；~~再记一次~~）。
-  await sidebar(page).getByRole("button", { name: /接着写拆信之前那一下.*1 条提议没处理/ }).click();
+  // 刷新以后点回这条对话（那一行写着「1 条提议没处理」——「加入提议列表」记下的那一条；~~再记一次~~）。~~刷新以后侧栏停在「历史」那一列~~：单 32 起
+  // 回到原来开着的那一条，眼前不是目录就先点「历史」（`lib/openThread.ts`）。
+  await enterFromDirectory(page, sidebar(page), sidebar(page).getByRole("button", { name: /接着写拆信之前那一下.*1 条提议没处理/ }));
   await expect(card).toHaveAttribute("data-handoff-status", "written", { timeout: 30_000 });
   // 横条分三档（`LiveHead.tsx`）：没在 live 里时是 none / invite，进了预览才是 live。
   await expect(page.locator('[data-live-bar="live"]')).toHaveCount(0);

@@ -29,7 +29,6 @@ import {
 import { useNoticeSlot } from "./noticeSlot";
 import { LeaveBlockedNotice } from "../packages/LeaveNotice";
 import { SettingsModal } from "../settings/SettingsModal";
-import { currentContinuationSettings } from "../settings/collabStore";
 import { useAgentWrites, useModelSettings } from "../settings/store";
 import { Glyph } from "../ui";
 import { imeComposing } from "../ime";
@@ -54,7 +53,7 @@ import { classifyRunFailure, UNKNOWN_FAILURE_PREFIX, UNKNOWN_FAILURE_REMEDY, typ
 import { markRoundRunning } from "./roundRunning";
 import { FailureDetail } from "./FailureDetail";
 import { JumpRail, useRoundJumps, type RailRound } from "./JumpRail";
-import { focusChapterId, type AgentFocus } from "./focus";
+import type { AgentFocus } from "./focus";
 import { directionMarks, quoteHome, sentQuote, type QuoteTarget, type RoundQuote } from "./quote";
 import {
   buildRounds,
@@ -522,16 +521,14 @@ export type CollabThreadProps = {
    */
   onStartNewThread?: (text: string) => boolean;
   /**
-   * 判成 `ask` 时问作者一句（设置里那个开关关着时才会走到）。交回一个承诺，作者答了才兑现。
-   *
-   * 悬着的这一段里那句话**一直在输入框里**：`Composer` 只在兑现 `true` 时清框。`"cancel"`
-   * 兑现 `false`，于是字原样还在。
+   * 重挂这一条的计数（EXP-BATCH15 单 35）：「协作对话管理」里撤回删除了这一条的一轮、恢复了整条，外面加一，这一格连 runtime 一起重挂、从库里重读
+   * （同换一条对话那一下）。正在回答时外面不加——重挂会把正在跑的那一轮停掉。
    */
-  onAskContinuation?: (ask: {
-    readonly lastChapterId: string | null;
-    readonly chapterId: string;
-    readonly lastAskedAt: string | null;
-  }) => Promise<"continue" | "new" | "cancel">;
+  epoch?: number;
+  /*
+    ~~`onAskContinuation`：判成 `ask` 时问作者一句「接着哪条对话」（设置里那个开关关着时才会走到）~~——单 32（作者 11-10）删掉了「跨章 + 超时」
+    整条，判定只剩「接着 / 另起」两种，那个框连同这个口子一起拿掉（`continuation.ts` 头上写了为什么）。
+  */
   /**
    * 输入框上方那条引用印什么（作者 2026-09-12：「当用户~~点击文本位置、或~~选择文本后，下方
    * 输入框上方应有小引用部分显示已经引用的文本段落」——**点击那一半 2026-09-20 被作者撤掉**：
@@ -640,9 +637,10 @@ export function CollabThread(props: CollabThreadProps) {
   // （一章可以有好几条）：换了一条对话——换章、「＋ 新对话」、「接着这条说」——就连
   // runtime 一起换掉，本次攒下的那些轮不会跟着漂到别的对话上。`key` 承担的仍是这件事，
   // 认的是外面给的 `threadId`。
+  // `epoch`（单 35）：「协作对话管理」里改了这一条（撤回删除一轮、恢复整条），外面让它重挂一次、从库里重读——同换一条对话那一下。
   return (
     <PinnedThread
-      key={props.threadId}
+      key={`${props.threadId}#${props.epoch ?? 0}`}
       {...props}
       focus={props.focus}
       threadId={props.threadId}
@@ -690,7 +688,6 @@ function PinnedThread({
   transcriptMounted = true,
   onComposerSend,
   onStartNewThread,
-  onAskContinuation,
   onConversationState,
   onRoundDeleted,
   quote = "",
@@ -1096,17 +1093,10 @@ function PinnedThread({
   const sentForwarded = useRef<SendForwarded[]>([]);
   /** 上一次 `send` 交回 `false` 是为什么：拟好的那句话落回框里时，报给等它的人的那一句照它说。 */
   const sendRefusal = useRef<"waiting" | "unsaved" | "answering" | null>(null);
-  /** 接续那个框正悬着。发送键按不下去——回车按两下不许开出两个框。 */
-  const [deciding, setDeciding] = useState(false);
-  /** 同一件事的同步那一份：两下落在同一拍里时 state 还没来得及变，靠它挡住第二下（同 `waitingRef`）。 */
-  const decidingRef = useRef(false);
-  /**
-   * 屏幕上**最后那一轮**，失败的那一轮也算。接续规则拿它的章和时刻判「这一句还是不是同一件事」。
-   *
-   * 走 ref 不走闭包：`send` / `sendFromComposer` 的身份不该跟着每一轮重建，而 `rounds` 每次渲染
-   * 都换。同 `VariantAWrite` 里 `listRef` / `chapterIdRef` 那一手。
-   */
-  const lastRoundRef = useRef<Round | null>(null);
+  /*
+    ~~`deciding` / `decidingRef`：「接着哪条对话」那个框正悬着，发送键按不下去~~、~~`lastRoundRef`：屏幕上最后那一轮，接续规则拿它的章和时刻判
+    「这一句还是不是同一件事」~~——单 32 删掉了「跨章 + 超时」，判定不再读上一轮的章和时刻，也没有框可悬（`continuation.ts`）。
+  */
   /** 这一条说过几轮。判定层只说 `new`，「要不要真换一条」只有这一层知道（它知道轮数）。 */
   const roundCountRef = useRef(0);
   const [contextRevision, setContextRevision] = useState(0);
@@ -1377,8 +1367,7 @@ function PinnedThread({
   const [quoteReveal, setQuoteReveal] = useState<{ roundId: string; quote: QuoteTarget; token: number } | null>(null);
   // 报给上层：回答中、说过几轮。见 `onConversationState`。
   const roundCount = rounds.length;
-  // 每次渲染赋一次值：发问那一刻读的是**此刻**屏幕上最后那一轮，不是某次渲染抄下来的一份。
-  lastRoundRef.current = roundCount > 0 ? rounds[roundCount - 1] : null;
+  // 每次渲染赋一次值：发问那一刻读的是**此刻**屏幕上的轮数，不是某次渲染抄下来的一份。
   roundCountRef.current = roundCount;
   // 第一句：协作那一格的抬头上写它（B8-3，D60；同原型 D 的 `ThreadHeader`）。
   const firstQuestion = rounds[0]?.question ?? null;
@@ -2120,50 +2109,19 @@ function PinnedThread({
   };
 
   const sendFromComposer = (text: string): boolean | Promise<boolean> => {
-    // 上一问的框还悬着：这一下不算数（回车按两下不许开出两个框）。
-    if (decidingRef.current) return false;
     // 开着开关按发送：开跑（`startAuto`），不走下面的接续规则。
     if (autoOn) return startAuto(text);
     setAutoEnd(null);
-    const last = lastRoundRef.current;
-    /*
-      规则只认章：整本书（书里还没有章）那一头是 `null`，判成「判不出是不是跨章」、接着说（`continuationFor`）。
-      所以空书里开的那一条，建了第一章之后照样接着说——前几轮钉在整本书上、后几轮钉在那一章上（CONTROL 2026-10-01）。
-    */
-    const lastChapterId = focusChapterId(last?.focus);
-    const chapterId = focusChapterId(focus);
     const decision = continuationFor({
       // 「在某条具体对话里」= 眼前就是它、而且它说过话。看目录时这一片是藏着的
       // （`transcriptHidden`），按 ⑤ 的原话那就算「不在任何具体对话」。
+      // ~~还要拿上一轮的章、时刻和设置里那两项判「跨章 + 超时」~~：单 32（作者 11-10）删了——开着哪一条就进哪一条，换章、隔多久都不另开。
       inThread: !transcriptHidden && roundCountRef.current > 0,
-      lastChapterId,
-      lastAskedAt: last?.createdAt ?? null,
-      chapterId,
-      now: new Date(),
-      settings: currentContinuationSettings(),
     });
     if (decision === "continue") return sendHere(text);
-    if (decision === "new") {
-      // 手上这条本来就是空的（刚点过「＋ 新对话」、或者打开一条一句没说）：不用再换一条，
-      // 就在它里面说。判定层只说 `new`，「要不要真换一条」只有这一层知道（它知道轮数）。
-      return roundCountRef.current === 0 ? sendHere(text) : startAnother(text);
-    }
-    // `ask`：没人接就退回「就在这一条里说」——问不出来时不许把话吞掉。`chapterId` 那一支给编译器：两头都落在章上
-    // 才判得出 `ask`（`continuationFor` 里「判不出就接着说」那一道），整本书走不到这里。
-    if (onAskContinuation === undefined || chapterId === null) return sendHere(text);
-    decidingRef.current = true;
-    setDeciding(true);
-    return onAskContinuation({
-      lastChapterId,
-      chapterId,
-      lastAskedAt: last?.createdAt ?? null,
-    }).then((answer) => {
-      decidingRef.current = false;
-      if (!alive.current) return false;
-      setDeciding(false);
-      if (answer === "cancel") return false;
-      return answer === "new" ? startAnother(text) : sendHere(text);
-    });
+    // 手上这条本来就是空的（刚点过「＋ 新对话」、或者打开一条一句没说）：不用再换一条，
+    // 就在它里面说。判定层只说 `new`，「要不要真换一条」只有这一层知道（它知道轮数）。
+    return roundCountRef.current === 0 ? sendHere(text) : startAnother(text);
   };
   /** 「还没存上、这句先不发」。只在写入链还挂着失败时挂着（`saveFailing`，理由见那一格）。 */
   const unsavedNotice =
@@ -2324,7 +2282,8 @@ function PinnedThread({
     aiMode,
     onChooseMode: chooseMode,
     waiting,
-    deciding,
+    // 停在对话目录上：在这里发会开一条新对话，框上写清（单 32，作者 11-10）。开着「全自动模式」不算——开跑走 `startAuto`，不走接续规则。
+    newThreadHint: transcriptHidden && !autoOn && !autoActive,
     notice: unsavedNotice ?? snapshotNotice,
     // 书里还没有章时没有「这一章」可言（作者 2026-10-01 那一单）：框上那句话跟着焦点说。
     label: focus.kind === "work" ? COMPOSER_LABEL_WHOLE_BOOK : COMPOSER_LABEL,
@@ -2618,6 +2577,8 @@ const COMPOSER_MAX_LINES = 5;
 
 /** 输入框那句话（可访问名 + 占位字）。钉在某一章上时是这一句。 */
 const COMPOSER_LABEL = "对这一章说点什么";
+/** 停在对话目录上时框上面那一句（单 32）。 */
+export const NEW_THREAD_HINT = "在这里发，会开一条新对话";
 /** 钉在整本书上（书里还没有章）时那一句。 */
 const COMPOSER_LABEL_WHOLE_BOOK = "对这本书说点什么";
 
@@ -2823,7 +2784,7 @@ function Composer({
   onStop,
   running,
   waiting = false,
-  deciding = false,
+  newThreadHint = false,
   notice = null,
   floating = false,
   quote = "",
@@ -2856,8 +2817,11 @@ function Composer({
   running: boolean;
   /** 正在等写入落定：发送键说「正在保存…」、按不下去，框也不许改。 */
   waiting?: boolean;
-  /** 「接着哪条对话」那个框悬着：发送键按不下去，免得再判一次、再开一个框。 */
-  deciding?: boolean;
+  /*
+    ~~`deciding`：「接着哪条对话」那个框悬着，发送键按不下去~~——那个框单 32 拿掉了。
+  */
+  /** 停在对话目录上：框上面写一句「在这里发，会开一条新对话」（`NEW_THREAD_HINT`）。 */
+  newThreadHint?: boolean;
   /** 挂在框上面的那一句（「还没存上，这句先没发」）。`null` 不挂。 */
   notice?: ReactNode;
   /** 浮在正文底栏上那一支。缺省是侧边栏里原来那个白盒子。 */
@@ -2907,12 +2871,12 @@ function Composer({
    *
    * 等写入落定的那一下（`waiting`）也送不出去：连按两下不许变成两条请求（145-FE）。
    */
-  // 接着哪条对话那个框悬着的时候也送不出去（`deciding`）：作者还没答，这一下不该再判一次。
+  // ~~接着哪条对话那个框悬着的时候也送不出去（`deciding`）~~：那个框单 32 拿掉了。
   // 停用着当然也送不出去（`disabledReason`）——**加在这一条上，不另起一道闸**：发送键的
   // `disabled` 和 Enter 读的是同一个 `sendable`，另写一份迟早变成「按钮灰着、回车还能发」。
   // 自动模式跑着（`autoActive`）也送不出去：作者「运行期间不能干预」（作者 10-21），同一条 `sendable` 上加，不另起一道闸。
   const sendable =
-    disabledReason === null && !running && !waiting && !deciding && !autoActive && text.trim() !== "";
+    disabledReason === null && !running && !waiting && !autoActive && text.trim() !== "";
   const submit = () => {
     if (!sendable) return;
     const trimmed = text.trim();
@@ -3111,6 +3075,19 @@ function Composer({
         >
           <Glyph name="close" />
         </button>
+      )}
+      {/*
+        停在对话目录上：在这里发，会开一条新对话（单 32，作者 11-10「停在目录上时，下面输入框写清」）。~~刷新后停在目录、在下面输入框发 = 悄悄另开
+        一条，框上一个字都没有~~（exp 复现）。摆在框正上方、胶囊里面：作者打字前一眼看得到，和框是同一件事。
+
+        **停用着不说**（上面那张「对话暂时停用」挂着时）：发不出去，「在这里发」不成立；而且告示 + 这一行一起把胶囊撑高，压过正文底下量好的那段空
+        （`PlainTextManuscript` 的 `pb-52`，208px），章末那一行被盖住、点不着（TSTAY gate-1 三条 e2e 红在这里：没配模型的世界里点章末那一行，焦点落不进正文）。
+      */}
+      {newThreadHint && disabledReason === null && (
+        <p data-new-thread-hint="" className="mb-1.5 flex items-center gap-1.5 text-[12px] leading-5 text-[#8a7f75]">
+          <Glyph name="plus" className="shrink-0 text-[#a0958a]" />
+          <span>{NEW_THREAD_HINT}</span>
+        </p>
       )}
       {box}
       {/*

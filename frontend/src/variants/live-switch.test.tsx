@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
-import { reloadCollabSettings } from "../settings/collabStore";
 import { SessionProvider, useSession, type Session } from "../session";
 import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
 import type { ChangeItemView } from "../api/writes";
@@ -143,9 +142,8 @@ describe("live mode 永远开着；退出只结束这一次预览（作者 2026-
       就关掉预览），这里 `liveActive` 是 false、一条都不亮。
     */
     stubSettings({ legacyLive: false });
-    await act(async () => {
-      await reloadCollabSettings();
-    });
+    // ~~先把协作设置读回来（`reloadCollabSettings`，store 热着）~~：那一份连同 store 单 32 拿掉了，会话手上没有任何一处还能读到那一格；留一拍，同原来那一下的时机。
+    await act(async () => undefined);
 
     open();
     expect(session().liveActive).toBe(true);

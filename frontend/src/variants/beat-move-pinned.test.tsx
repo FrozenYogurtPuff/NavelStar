@@ -58,9 +58,6 @@ function stub(list: ChangeItemView[]) {
       const url = String(input instanceof Request ? input.url : input);
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-      if (url.includes("/settings/collaboration")) {
-        return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
-      }
       if (url.endsWith("/agent/threads")) return json([]);
       if (url.includes("/agent/threads/")) return json(storedThreadWithProposals(list.map((entry) => entry.id)));
       // 空体那一趟是探测模型配没配：回 400 = 配了。

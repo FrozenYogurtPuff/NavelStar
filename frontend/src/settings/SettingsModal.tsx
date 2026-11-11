@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Glyph } from "../ui";
-import { CollabPanel } from "./CollabPanel";
 import { focusables, trapTarget } from "./focusTrap";
 import { LAYER } from "../layers";
 import { ModelPanel } from "./ModelPanel";
@@ -160,8 +159,7 @@ export function SettingsModal({ initialCategory = "model", scope = "work", onClo
               `SETTINGS_CATEGORIES` 生成。** 加一类是加一行，不是改结构（design 8.7）。
             */}
             {active === "works" && <WorksRootPanel />}
-            {/* 「协作」两个页面上都画：它跟着人走、不跟着书走（见 `panel.ts` 的 `COLLAB_CATEGORY_LABEL`）。 */}
-            {active === "collab" && <CollabPanel />}
+            {/* ~~「协作」（`CollabPanel`：超时时间、跨章直接开新对话）~~：单 32 整类拿掉了（`panel.ts` 那一段）。 */}
             {/*
               「写作守则」跟着书走：`categoriesFor` 在主页上已经把这一类整个滤掉了，所以这一
               支在主页上不可能被选中——它读的是会话（`useSession`），主页上根本没有会话。

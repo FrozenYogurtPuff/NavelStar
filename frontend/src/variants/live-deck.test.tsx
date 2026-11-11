@@ -115,13 +115,6 @@ function stub(items: ChangeItemView[]): Call[] {
           status,
           headers: { "Content-Type": "application/json" },
         });
-      if (url.includes("/settings/collaboration")) {
-        return json({
-          liveModeEnabled: true,
-          collabNewThreadTimeoutMinutes: 30,
-          collabNewThreadOnCrossChapterTimeout: true,
-        });
-      }
       if (url.endsWith("/agent/threads")) return json([]);
       if (url.includes("/agent/threads/")) {
         return json(storedThreadWithProposals(items.map((entry) => entry.id)));
@@ -608,8 +601,8 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     );
     expect(vi.mocked(decideCard)).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: "a" }), { kind: "undo" });
     expect(asked).not.toHaveBeenCalled();
-    // 撤回拒绝不写作品：没有 PUT。
-    expect(calls.filter((call) => call.method === "PUT")).toEqual([]);
+    // 撤回拒绝不写作品：没有 PUT。「开着哪条」那一笔（`PUT /agent/open-thread`，单 32：进到新对话界面那一下就写）只进协作库、不写作品，不算。
+    expect(calls.filter((call) => call.method === "PUT" && !call.url.endsWith("/agent/open-thread"))).toEqual([]);
     await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeInTheDocument());
     expect(within(deck()).getByRole("button", { name: "放弃" })).toBeInTheDocument();
     expect(within(deck()).queryByRole("button", { name: "撤销" })).toBeNull();

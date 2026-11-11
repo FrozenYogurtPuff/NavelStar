@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 
 import { disposeAllWorlds, startEchoWorld, startSampleWorld, type World } from "./lib/world";
+import { enterFromDirectory } from "./lib/openThread";
 
 /**
  * 协作栏「上下文」里点名本轮直接带上的技能（作者 10-10：「在上下文中加一个可以选择本轮强制注入某个技能的入口……」）。
@@ -159,8 +160,8 @@ test("选两项内置技能发一轮：模型读到正文、「过程」第一�
   // —— 刷新、从目录点回这一条：从库里读回来，第一轮的「过程」第一步照样在 ——
   await page.reload();
   const entry = sidebar(page).getByRole("button", { name: new RegExp(Q1) });
-  await expect(entry).toBeVisible();
-  await entry.click();
+  // 刷新以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
+  await enterFromDirectory(page, sidebar(page), entry);
   await expect(sidebar(page).getByText(`收到：${Q2}（这一轮钉在整本书上）`, { exact: true })).toBeVisible();
   const reread = sidebar(page).locator("article[data-round-index]").filter({ hasText: Q1 });
   await reread.getByRole("tab", { name: /^过程 · / }).click();

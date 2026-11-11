@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Page } from "@playwright/test";
 import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
 import { previewJumps } from "./lib/cardJump";
+import { enterFromDirectory } from "./lib/openThread";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp");
@@ -62,7 +63,8 @@ async function openConversation(page: Page) {
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
-  await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  // 重开页面以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
+  await enterFromDirectory(page, sidebar, sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first());
   const row = sidebar.locator('[data-proposal-group="正文修改"]');
   await expect(row.locator("[data-collection-count]")).toHaveText("2", { timeout: 30_000 });
   await row.getByRole("button", { name: "展开这 2 条" }).click();
@@ -364,7 +366,8 @@ test("最后一条待处理的 ✓：没有下一条了，停在它的正式页�
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
-  await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  // 重开页面以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
+  await enterFromDirectory(page, sidebar, sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first());
   const head = previewJumps(sidebar, HEAD);
   await expect(head).toHaveCount(1, { timeout: 30_000 });
   await head.click();

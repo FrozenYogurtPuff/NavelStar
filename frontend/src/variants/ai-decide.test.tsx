@@ -101,9 +101,6 @@ function stub(items: ChangeItemView[], refuse: readonly string[] = [], accept: (
       if (method === "PUT") await new Promise((resolve) => setTimeout(resolve, 20));
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-      if (url.includes("/settings/collaboration")) {
-        return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
-      }
       if (url.includes("/decisions/")) return json({ accepted: accept(reported++) });
       if (url.endsWith("/agent/threads")) return json([]);
       if (url.includes("/agent/threads/")) return json(storedThreadWithProposals(items.map((entry) => entry.id)));
@@ -333,7 +330,8 @@ describe("原文已变（卡上「覆盖应用」）：AI 说「可以」也不�
     await waitFor(() => expect(reports(calls)).toHaveLength(2));
     await tick();
     expect(statusOf(items)).toEqual(["p:pending", "n:pending"]);
-    expect(calls.filter((call) => call.method === "PUT" || (call.method === "PATCH" && call.url.includes("/change-items/")))).toEqual([]);
+    // 「开着哪条」那一笔（`PUT /agent/open-thread`，单 32：进到新对话界面那一下就写）只进协作库、不写作品，不算。
+    expect(calls.filter((call) => (call.method === "PUT" && !call.url.endsWith("/agent/open-thread")) || (call.method === "PATCH" && call.url.includes("/change-items/")))).toEqual([]);
     expect(reports(calls).map((one) => one.body)).toEqual([
       { itemId: "p", why: "第 1 段在提议之后改过。按「覆盖应用」会换掉现在的第 1 段，改过的字也会一起换掉。", code: "needs_author" },
       { itemId: "n", why: "已经变过 · 正文", code: "needs_author" },
