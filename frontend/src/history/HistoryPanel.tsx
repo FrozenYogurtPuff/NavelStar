@@ -520,7 +520,7 @@ function VersionDetail({
   onAskDelete: () => void;
   onAskRestore: () => void;
   onAskTakeBack: (chapter: ChapterRef, text: string, currentText: string) => void;
-  /** 比对清单的筛选（单 31 第二步 ③：按名字搜那一格在面板上头，这里是只看哪一种变化、哪一类）。 */
+  /** 比对清单的筛选（单 31 第二步 ③：在这一份里按名字搜、只看哪一种变化、哪一类）。 */
   compare: CompareFilter;
   onCompare: (next: CompareFilter) => void;
   /** 清单里点开的那一条「只拿回这一样」（这一份里的样子）；现在不在书里的那一章底部那颗也走它。 */
@@ -669,8 +669,20 @@ function VersionDetail({
             和当前比
           </button>
         </div>
-        {/* 比对清单筛选（单 31 第二步 ③）：只看哪一种变化、哪一类；按名字搜是面板上头那一格。 */}
+        {/*
+          比对清单筛选（单 31 第二步 ③）：在这一份里按名字搜、只看哪一种变化、哪一类。~~按名字搜跟面板上头那一格~~：那一格筛的是时间线，搜一个
+          卡名会把正看着的这一份从列表里筛掉、右边跳回「当前」。
+        */}
         <div data-compare-filter="" className="mt-6 flex flex-wrap items-center gap-2">
+          <input
+            type="search"
+            data-compare-search=""
+            aria-label="在这一份里搜索"
+            placeholder="在这一份里搜索"
+            value={compare.q}
+            onChange={(event) => onCompare({ ...compare, q: event.target.value })}
+            className="w-[160px] rounded-lg border border-[#e1d8ce] bg-white px-2.5 py-1 text-[12px] text-[#3f3934] outline-none focus:border-[#b9a98f]"
+          />
           <div role="group" aria-label="只看" className="inline-flex rounded-lg bg-[#ece5dc] p-0.5">
             {CHANGE_FILTERS.map((one) => {
               const on = one.key === "all" ? compare.change.length === 0 : compare.change.includes(one.key);
@@ -865,7 +877,7 @@ export function HistoryPanel({
   /** 选中的那一条删除（墓碑 id）；选中存档 / 「当前」时是 `null`。 */
   const [pickedDeletion, setPickedDeletion] = useState<string | null>(null);
   const askBlocked = useAskBlocked("拿回");
-  /** 比对清单的筛选（单 31 第二步 ③）：只看哪一种变化、哪一类；按名字搜跟着面板上头那一格（`query`）。 */
+  /** 比对清单的筛选（单 31 第二步 ③）：在这一份里按名字搜、只看哪一种变化、哪一类。换一份照旧带着。 */
   const [compareShape, setCompareShape] = useState<CompareFilter>(NO_COMPARE_FILTER);
   /** 「只拿回这一样」那个框开着拿的是哪一份里的哪一样。 */
   const [takingBack, setTakingBack] = useState<{ versionId: string; kind: HistoryKindName; id: string } | null>(null);
@@ -1678,8 +1690,8 @@ export function HistoryPanel({
                     if (liveLocked) return;
                     setConfirming({ kind: "takeBack", version: selected, chapter: target, text, currentText });
                   }}
-                  compare={{ ...compareShape, q: query }}
-                  onCompare={(next) => setCompareShape({ ...next, q: "" })}
+                  compare={compareShape}
+                  onCompare={setCompareShape}
                   onTakeBackItem={(target) => setTakingBack({ versionId: selected.id, kind: target.kind, id: target.id })}
                   onItemHistory={(change: HistoryChange) => setItemView({ kind: change.kind, id: change.id })}
                 />
