@@ -209,8 +209,10 @@ export type FakeChatProvider = {
   parallelTools(calls: readonly ParallelCall[] | null, pieces?: number): void;
   /** 每一轮头一次被问时先吐 `lead`（`hold` 开着就停在它后面），再调这几个工具（`null` 还原）。 */
   leadTools(plan: { lead: string; calls: readonly ParallelCall[] } | null): void;
-  /** 对话那一次照出错的样子回（`null` 还原）。 */
-  fail(how: ChatFailureMode | null): void;
+  /**
+   * 对话那一次照出错的样子回（`null` 还原）。`times`：只错这么多次，之后自己还原（自动重试一次那一单：第一次 503、第二次照常；不给 = 一直错）。
+   */
+  fail(how: ChatFailureMode | null, times?: number): void;
   /** 对话那一次（带工具的）回这一段话（`null` 还原成「收到（模型名）。」）。 */
   say(text: string | null): void;
   /** 替身那几次按先后回的那几份（换掉还没用的）。 */
@@ -348,6 +350,8 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
   let parallel: { calls: readonly ParallelCall[]; pieces: number } | null = null;
   let leading: { lead: string; calls: readonly ParallelCall[] } | null = null;
   let failing: ChatFailureMode | null = null;
+  /** `fail(how, times)` 还剩几次；`null` = 不限。 */
+  let failsLeft: number | null = null;
   let writerFailing: { status: number; body: unknown } | null = null;
   let breaking: string | null = null;
   let saying: string | null = null;
@@ -516,12 +520,20 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     const { first, speaking } = rhythm;
     // 只换对话那一次（带着工具的）：读章顺手写摘要那种照旧回话。
     if (failing !== null && (body.tools ?? []).length > 0) {
-      if (failing === "empty") {
+      const how = failing;
+      if (failsLeft !== null) {
+        failsLeft -= 1;
+        if (failsLeft <= 0) {
+          failing = null;
+          failsLeft = null;
+        }
+      }
+      if (how === "empty") {
         response.writeHead(200, { "Content-Type": "text/event-stream" });
         response.end("data: [DONE]\n\n");
       } else {
-        response.writeHead(failing.status, { "Content-Type": "application/json" });
-        response.end(JSON.stringify(failing.body));
+        response.writeHead(how.status, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(how.body));
       }
       return;
     }
@@ -633,8 +645,9 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     leadTools: (plan) => {
       leading = plan;
     },
-    fail: (how) => {
+    fail: (how, times) => {
       failing = how;
+      failsLeft = how === null || times === undefined ? null : times;
     },
     say: (text) => {
       saying = text;
