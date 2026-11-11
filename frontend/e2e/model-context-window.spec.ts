@@ -21,7 +21,7 @@ import type { World } from "./lib/world";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/model-context-window");
 
-/** 内置表认得的一个（`backend/context_length.py` 的 `deepseek-` 那一行）、表里没有的一个、留给作者设的一个、请求超长自动调低过的一个。 */
+/** 内置表认得的一个（`backend/context_length.py` 的 `deepseek-v4` 那一行，be LC1FIX 6d5a8a4 起 1M）、表里没有的一个、留给作者设的一个、请求超长自动调低过的一个。 */
 const KNOWN = "deepseek-v4-flash";
 const UNKNOWN = "e2e-local-model";
 const TUNED = "e2e-tuned-model";
@@ -95,7 +95,7 @@ test("上下文窗口设置：默认值 / 未识别 / 自动调低照后端写�
   const section = () => detail.locator("[data-context-windows]");
 
   await expect(section()).toContainText("上下文窗口设置");
-  await expect(row(KNOWN)).toContainText("128k token");
+  await expect(row(KNOWN)).toContainText("1M token");
   await expect(row(KNOWN)).toContainText("默认值");
   await expect(row(UNKNOWN)).toContainText("128k token");
   await expect(row(UNKNOWN)).toContainText("未识别的模型，默认 128k");
