@@ -141,12 +141,13 @@ def test_the_beats_still_cover_the_same_paragraphs(client: TestClient) -> None:
 
 
 def test_an_emoji_before_the_match_moves_the_beat_by_utf16(client: TestClient) -> None:
-    """判据：命中前面有 emoji（UTF-16 里占两格、Python 里是一个码点）那一章，节拍范围照样对。变异点：码点当 UTF-16。"""
-    text = f"😀{NAME}出门。\n\n𠀋第二段{NAME}。\n\n第三段。"
+    """判据：命中前面有 emoji（UTF-16 里占两格、Python 里是一个码点）那一章，节拍范围照样对。命中正好在一个节拍的开头、前面垫着三个 emoji：
+    码点和 UTF-16 差出来的那三格会把这一处替换算到节拍起点前面去，起点跟着挪。变异点：码点当 UTF-16。"""
+    text = f"😀😀😀{NAME}出门。\n\n{NAME}𠀋第二段。\n\n第三段。"
     _ok(client.put("/chapters/c8/text", json={"text": text}))
-    _beats(client, "c8", text, [(u(21), "𠀋第二段", "第三段"), (u(22), "第三段", None)])
+    _beats(client, "c8", text, [(u(21), f"{NAME}𠀋第二段", "第三段"), (u(22), "第三段", None)])
     _ok(_replace(client, _query(replace="林晓满满")))
-    assert _covered(_chapter(client, "c8")) == {u(21): ["𠀋第二段林晓满满。"], u(22): ["第三段。"]}
+    assert _covered(_chapter(client, "c8")) == {u(21): ["林晓满满𠀋第二段。"], u(22): ["第三段。"]}
 
 
 def test_undo_puts_everything_back(client: TestClient) -> None:
