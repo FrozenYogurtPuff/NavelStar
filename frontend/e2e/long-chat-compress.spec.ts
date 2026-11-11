@@ -399,17 +399,48 @@ test("太长失败、后台压成了：自动把那一句重发一次，答上�
 });
 
 test("太长失败、后台压成了、重发出去又是太长：报错那句和「压缩」「＋ 新对话」两颗都在，不再重发", async ({ page, world, provider }) => {
-  test.setTimeout(300_000);
-  const { count, before } = await tooLongThenCompressing(page, world, provider);
-  // 服务商一直报太长：重发那一次也失败。
+  test.setTimeout(420_000);
+  /*
+    重发出去还要被后端认成「对话本身太长」（`thread_is_the_cause`：重发的历史占那一次请求的一半以上）：~~同上一条的线（控制线一轮装不下两轮）~~——
+    压到只剩最新一轮以后历史不再是大头，重发那一次后端认成「这一轮带的太多」（`context_too_long`，摆「重试」），不是这一条要看的。所以先不压、
+    说到历史占四分之三，再把控制线放到「留得下第 2 轮往后全部」：太长那一下只压掉第 1 轮，剩下的历史照样是大头。
+  */
+  await world.stopBackend();
+  await world.startBackend({ NAVELSTAR_CHAT_LINES: "100000000,100000000,100000000" });
+  await setUp(world, provider);
+  await page.goto("/");
+  await openWrite(page);
+  let threadId: string | null = null;
+  let count = 0;
+  let length: Length | null = null;
+  for (let n = 1; n <= 12; n += 1) {
+    await sendAndSettle(page, longSay(n, 16_000), n);
+    threadId ??= await threadIdStarting(world, "第1句：");
+    length = await lengthOf(world, threadId);
+    count = n;
+    const history = length.roundTokens.reduce((sum, one) => sum + one, 0);
+    if (n >= 3 && history >= length.tokens * 0.75) break;
+  }
+  expect(threadId).not.toBeNull();
+  const keep = length!.roundTokens.slice(1).reduce((sum, one) => sum + one, 0);
+  await restartWithLines(page, world, { prompt: 100000000, auto: 100000000, control: Math.round(keep * 1.05) }, threadId, count);
+
+  // 服务商一直报太长：第一次、压完重发那一次都失败。
+  provider.pace(0, 2500);
+  provider.fail(CONTEXT_ERROR);
+  const before = chatCalls(provider);
+  await composer(page).fill(TIGHTEN);
+  await sendButton(page).click();
+  await expect(rounds(page).nth(count).locator("[data-round-failure]")).toContainText(TOO_LONG_SENTENCE, { timeout: 30_000 });
   const actions = sidebar(page).locator('[data-thread-too-long="gave_up"]');
-  await expect(actions).toBeVisible({ timeout: 60_000 });
+  await expect(actions).toBeVisible({ timeout: 90_000 });
+  // 压成了（分隔线在），重发过一次、又是太长：报错那句 + 两颗都在，失败的那一次没收、没有那一行小字。
+  expect((await lengthOf(world, threadId!)).compaction.active).not.toBeNull();
   await expect(actions.getByRole("button", { name: "压缩", exact: true })).toBeVisible();
   await expect(actions.getByRole("button", { name: "＋ 新对话", exact: true })).toBeVisible();
+  await expect(rounds(page)).toHaveCount(count + 2);
   await expect(rounds(page).last().locator("[data-round-failure]")).toContainText(TOO_LONG_SENTENCE);
   await expect(sidebar(page).locator("[data-auto-resent]")).toHaveCount(0);
-  // 两次都摆着（失败的那一次没收）。
-  await expect(rounds(page)).toHaveCount(count + 2);
   await page.waitForTimeout(1500);
   expect(chatCalls(provider) - before).toBe(2);
   provider.fail(null);

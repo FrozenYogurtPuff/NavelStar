@@ -620,7 +620,7 @@ export function mergeRounds(stored: readonly Round[], live: readonly Round[]): R
   return rounds;
 }
 
-const NO_RESENT_NOTES: ReadonlyMap<string, never> = new Map();
+const NO_RESENT_NOTES: ReadonlyMap<string, never> = new Map<string, never>();
 
 /**
  * 太长 → 自动压缩 → 重发成了（单 33 第二步返修 c，作者 11-11 批）：失败的那一次收起来，重发那一轮前面留一行小字（「已自动压缩第 1–N 轮并重新发送」）。
