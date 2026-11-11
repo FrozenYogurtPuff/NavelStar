@@ -257,7 +257,7 @@ def test_write_responses_describe_contract_shapes(
         # 本次会话里刚回完的那一轮按前端的 runId 要用量和模型（作者 10-15）。
         ("get", "/agent/threads/{thread_id}/runs/{run_id}/meta"): ("AgentRoundMeta", {"usage", "model", "ended", "writer"}),
         # 自动模式：替作者走下一步（作者 10-21）——拍板了什么、滤掉了什么、下一步说什么或为什么停。
-        ("post", "/agent/threads/{thread_id}/auto-step"): ("AutoStepResponse", {"runId", "step", "decisions", "dropped", "next"}),
+        ("post", "/agent/threads/{thread_id}/auto-step"): ("AutoStepResponse", {"runId", "step", "decisions", "dropped", "next", "autoRetry"}),
         # 全自动模式点了停止（单子 order-be-auto-stop）：停了没有、停下生效之前已经写进书的那几条。
         ("post", "/agent/threads/{thread_id}/auto-step/stop"): ("AutoStepStopResponse", {"stopped", "adopted"}),
         # 等这一轮在后端收完（同一单第二条）：收完了没有、这一轮 AI 采纳成了哪几条。

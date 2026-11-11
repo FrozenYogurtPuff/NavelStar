@@ -10,8 +10,8 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Callable, Collection, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Callable, Collection, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,6 +29,8 @@ from pydantic_ai.models.openai import (
     OpenAIStreamedResponse,
 )
 from pydantic_ai.providers.openai import OpenAIProvider
+
+from . import auto_retry
 
 _PACKAGE: ContextVar[str | None] = ContextVar("settings_package", default=None)
 
@@ -1162,6 +1164,19 @@ def sent_efforts(model: Any) -> list[str | None]:
     return list(getattr(model, "__dict__", {}).get("sent_efforts", []))
 
 
+async def _auto_retry_once(model: Any, error: BaseException, retried: bool) -> bool:
+    """建请求那一下出了错：该自动重试的（`auto_retry.retry_code`，这一个模型打开了、这一次请求还没重试过）说一声、等一会、回 True（再发一次）。
+    已经重试过一次的，把「已自动重试过」记在异常上（RUN_ERROR 的 `rawEvent.autoRetried` 照它），回 False。"""
+    if retried:
+        auto_retry.mark_retried(error)
+        return False
+    code = auto_retry.retry_code(error) if getattr(model, "auto_retry_once", False) else None
+    if code is None:
+        return False
+    await auto_retry.before_retry(error, code)
+    return True
+
+
 class EffortRetryModel(OpenAIChatModel):
     def _provider_key(self) -> tuple[str, str]:
         return (str(getattr(getattr(self.provider, "client", None), "base_url", "")), self.model_name)
@@ -1188,6 +1203,17 @@ class EffortRetryModel(OpenAIChatModel):
     def _streamed_response_cls(self) -> type[OpenAIStreamedResponse]:
         return _RelayStreamedResponse
 
+    # 临时出错自动重试一次（`auto_retry`）：`configured_model` / 正文模型那两路打开，整理索引不打开。
+    auto_retry_once = False
+
+    @asynccontextmanager
+    async def request_stream(self, messages: list[ModelMessage], model_settings: Any, model_request_parameters: ModelRequestParameters,
+                             run_context: Any = None) -> AsyncIterator[Any]:
+        # 这一次请求要是重试了，提示发进它那一轮的事件流（`auto_retry.emitting_into`）。
+        with auto_retry.emitting_into(run_context):
+            async with super().request_stream(messages, model_settings, model_request_parameters, run_context) as streamed:
+                yield streamed
+
     async def _completions_create(self, messages: list[ModelMessage], stream: bool,
                                   model_settings: OpenAIChatModelSettings,
                                   model_request_parameters: ModelRequestParameters) -> Any:
@@ -1205,6 +1231,8 @@ class EffortRetryModel(OpenAIChatModel):
             settings.pop("openai_prompt_cache_key", None)
         # 被点名的那一项退一步重发，并记住这一家（下一轮起照记住的发）：思考深度 `xhigh` / `max` 先退到 `high`、再被拒就整格不发；
         # 缓存键、缓存断点没有档可退，被拒就整个不发。几项都可能被点名，一次只动一项；每次重发都比上一次少一档或少一项，转不了几圈。
+        # 服务商临时出错（429 / 5xx / 连不上 / 超时）另算：至多再发 1 次（`auto_retry`，作者 11-11），只在对话、正文模型上打开。
+        retried = False
         while True:
             sent_cache_control = self._sends_cache_control()
             sent_ttl = sent_cache_control and self._cache_ttl() is not None
@@ -1234,6 +1262,9 @@ class EffortRetryModel(OpenAIChatModel):
                     _CACHE_CONTROL_UNSUPPORTED.add(key)
                     _PROVIDER_LOG.info("cache_control not accepted: host=%s model=%s (no cache breakpoints from now on)",
                                        urlparse(key[0]).netloc, key[1])
+                    continue
+                if await _auto_retry_once(self, exc, retried):
+                    retried = True
                     continue
                 raise
 
@@ -1435,6 +1466,15 @@ class ClaudeModel(AnthropicModel):
         streamed.__class__ = _ClaudeStreamedResponse
         return streamed
 
+    auto_retry_once = False  # 同 `EffortRetryModel.auto_retry_once`
+
+    @asynccontextmanager
+    async def request_stream(self, messages: list[ModelMessage], model_settings: Any, model_request_parameters: ModelRequestParameters,
+                             run_context: Any = None) -> AsyncIterator[Any]:
+        with auto_retry.emitting_into(run_context):
+            async with super().request_stream(messages, model_settings, model_request_parameters, run_context) as streamed:
+                yield streamed
+
     async def _messages_create(self, messages: list[ModelMessage], stream: bool, model_settings: Any,
                                model_request_parameters: ModelRequestParameters) -> Any:
         key = self._provider_key()
@@ -1447,6 +1487,7 @@ class ClaudeModel(AnthropicModel):
             ceiling = _EFFORT_CEILING[key]
             level = None if ceiling is None else (ceiling if _effort_rank(level) > _effort_rank(ceiling) else level)
         settings.update(anthropic_thinking_settings(level, self.profile))
+        retried = False  # 同 `EffortRetryModel._completions_create`：临时出错至多再发 1 次
         while True:
             sent_cache_control = self._sends_cache_control()
             sent_ttl = sent_cache_control and self._cache_ttl() is not None
@@ -1475,6 +1516,9 @@ class ClaudeModel(AnthropicModel):
                     _CACHE_CONTROL_UNSUPPORTED.add(key)
                     _PROVIDER_LOG.info("cache_control not accepted: host=%s model=%s (no cache breakpoints from now on)",
                                        urlparse(key[0]).netloc, key[1])
+                    continue
+                if await _auto_retry_once(self, exc, retried):
+                    retried = True
                     continue
                 raise
 
@@ -1890,7 +1934,14 @@ def configured_model(package: str | Path | None = None,
     if found is None:
         return None
     provider, model_name = found
-    return build_model(provider, model_name)
+    return with_auto_retry(build_model(provider, model_name))
+
+
+def with_auto_retry(model: OpenAIChatModel | AnthropicModel | None) -> OpenAIChatModel | AnthropicModel | None:
+    """对话、正文模型打开「临时出错自动重试一次」（`auto_retry`）；整理索引那一路直接用 `build_model`，不打开。"""
+    if model is not None:
+        model.auto_retry_once = True  # type: ignore[union-attr]
+    return model
 
 
 def build_model(provider: dict[str, Any], model_name: str) -> OpenAIChatModel | AnthropicModel | None:

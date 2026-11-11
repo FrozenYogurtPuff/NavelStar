@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from pydantic_ai import RunContext
 
 from . import adopt as adopt_module
-from . import ai_decisions
+from . import ai_decisions, auto_retry
 from .adopt import STATUS_WORDS as ADOPT_STATUS_WORDS
 from .agent_tools import (
     NO_CHAPTERS_MESSAGE,
@@ -2589,7 +2589,9 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_word
     secrets = tuple(one for one in (choice.api_key, deps.user_message, deps.context_text, package.system, package.prompt,
                                     *(str(word.get("text")) for word in author_words)) if one)
     try:
-        text = await writer_module.stream_prose(choice, package, deps.writer, report)
+        # 正文模型临时出错自动重试的那一条提示发进对话这一轮的流（`auto_retry.emitting_into`，source 是 writer）。
+        with auto_retry.emitting_into(ctx, source="writer"):
+            text = await writer_module.stream_prose(choice, package, deps.writer, report)
     except asyncio.CancelledError:
         raise
     except Exception as error:  # noqa: BLE001 - 服务商报的错、回得不合格的，一律说人话回给对话模型，不往外抛（整轮照样往下走）
@@ -4217,7 +4219,8 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
                 if code is not None:
                     run_error.code = code
                     run_error.message = RUN_ERROR_SENTENCES[code]
-                run_error.raw_event = {"detail": describe(error)}
+                # 已自动重试过一次才失败的（`auto_retry`，作者 11-11）：前端照它在那一句前面加「已自动重试 1 次」那一类话。
+                run_error.raw_event = {"detail": describe(error), "autoRetried": auto_retry.was_retried(error)}
                 yield run_error
 
         async def live_events(self) -> Any:

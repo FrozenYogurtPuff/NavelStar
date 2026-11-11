@@ -1,0 +1,25 @@
+{
+  "why": "AI 那几路遇上服务商临时出错时自动重试一次，并告诉作者上一次失败了（作者 11-11「自动重试一次即可。而且重试的话，上一次也提示」；单子 orders/order-auto-retry-once.md）。后端 backend/auto_retry.py，test_auto_retry.py 拿产品的模型类、在 httpx 那一层造服务商回包比这里。",
+  "when": "一次模型请求发出去、服务商还没开始回（还没吐字、没调工具：错是在建请求那一下抛的）时出了这几类错才重试：provider_rate_limit（429）、provider_unavailable（5xx、连不上、读超时、连接断了）。不重试的照旧：provider_auth（401 / 403）、provider_not_found（404）、context_too_long、thread_too_long、empty_reply、认不出的。已经开始流了（吐了字、调了工具）以后断的，不重试。",
+  "times": "只重试 1 次。等 2 秒再发；429 带 Retry-After（秒数或 HTTP 日期）的照它，封顶 10 秒。",
+  "scope": "协作栏一轮（每一次模型请求各自算：同一轮里第二次请求出错也能重试它自己那一次）、写正文（交接那一路，正文模型）、全自动替身那一步。整理索引（后台）不动，照它自己的退避。",
+  "event": {
+    "type": "CUSTOM",
+    "name": "navelstar.auto_retry",
+    "value": ["code", "message", "waitSeconds", "source"],
+    "valueNote": "重试那一刻（等之前）发一条：code 是第一次失败那一类（provider_rate_limit / provider_unavailable），message 是 contracts/run-errors.json 的 backend 那一句，waitSeconds 是要等几秒，source 是 chat（对话模型那一次请求）/ writer（正文模型）。重试成了照常往下流；重试又失败照常 RUN_ERROR。前端：收到就在那一轮显示「正在自动重试」那一行，这一轮成了那一行留着变小字。"
+  },
+  "runError": {
+    "rawEvent": ["detail", "autoRetried"],
+    "note": "RUN_ERROR 的 rawEvent 多一格 autoRetried：这一次失败之前已经自动重试过一次是 true，没重试过（不该重试的那几类、已经开始流了以后断的）是 false。code / message 照旧（message 不另加前缀，「已自动重试 1 次」那一类话前端照 autoRetried 加）。"
+  },
+  "autoStep": {
+    "method": "post",
+    "path": "/agent/threads/{thread_id}/auto-step",
+    "response": ["runId", "step", "decisions", "dropped", "next", "autoRetry"],
+    "autoRetry": ["code", "message", "waitSeconds"],
+    "failure": ["error", "code", "message", "detail", "autoRetried"],
+    "note": "替身那一次调用不走事件流：成了的回包多一格 autoRetry（重试过是 {code, message, waitSeconds}，没重试过是 null）；失败（502 auto_step_failed）多一格 autoRetried。"
+  },
+  "usage": "两次都记：第一次服务商报了用量就照报（一般没吐字不计费、不报）。"
+}
