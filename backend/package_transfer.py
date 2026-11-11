@@ -240,7 +240,8 @@ def export_parts(package: str | Path) -> dict[str, Any]:
     """导出前那一问（`GET /packages/export/parts`，单 34）：每一样多大（字节，进包之前、没压缩的大小）。
 
     - `core`（正文和设定，必带）：作品库，加上协作库里不是对话的那一截（作者自己删东西留的墓碑、全局锁定……）；
-    - `collab` / `deletedCollab`：协作库**真做一份副本**量的——整份副本、去掉已删除以后、去掉全部对话以后各 VACUUM 一次，两两相减；
+    - `collab` / `deletedCollab`：协作库**真做一份副本**量的——整份副本、去掉已删除以后、去掉全部对话以后各 VACUUM 一次，两两相减（量的副本
+      512 字节一页，颗粒细一点；真进包的那一份页大小照原来的，所以差个几百字节）；
     - `history`：`history/` 下每一个库的大小（索引 + 每一份快照）；`index`：索引库的大小；
     - `modelSettings`：写进包的那一份有多大，另回几个档案、几个带着 API 密钥（`modelSettings`）——不回任何一格的内容。
     只读，在线的书一个字不动。"""
@@ -253,8 +254,12 @@ def export_parts(package: str | Path) -> dict[str, Any]:
         with tempfile.TemporaryDirectory(prefix="navelstar-export-size-") as folder:
             copies = {name: Path(folder) / f"{name}.sqlite3" for name in ("full", "shown", "base")}
             _vacuum_into(collab, copies["full"])
-            shutil.copyfile(copies["full"], copies["shown"])
-            shutil.copyfile(copies["full"], copies["base"])
+            # 量的这几份换成 512 字节一页：一页 4096 时删掉几百字节可能一页都不少，相减就成了 0。之后的副本（`VACUUM INTO`）照这一份的页大小。
+            with closed_after(sqlite3.connect(copies["full"])) as connection:
+                connection.execute("PRAGMA page_size=512")
+                connection.execute("VACUUM")
+            _vacuum_into(copies["full"], copies["shown"])
+            _vacuum_into(copies["full"], copies["base"])
             _strip_conversations(copies["shown"], keep_shown=True, keep_deleted=False)
             _strip_conversations(copies["base"], keep_shown=False, keep_deleted=False)
             full, shown, base = (copies[name].stat().st_size for name in ("full", "shown", "base"))
