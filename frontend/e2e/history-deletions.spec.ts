@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
@@ -14,8 +15,9 @@ import { startSampleWorld, type World } from "./lib/world";
  * 4. 关系卡：先删关系卡、再删它一头的设定卡 → 拿回关系卡：说要先拿回那张卡，勾上一起拿回，两样都回来。
  * 5. 拿回时有一笔刚打的字没存上（那一笔存档压在半路）：先等它存上才拿回，那几个字还在。
  * 6. 筛「删除」只剩删除条目；删除条目过了 30 天照样在（浏览器时钟拨到 40 天以后）。
+ * 7. ④ 新的那种自动存档（`hourly`）在面板上叫「每小时自动保存」、签「每小时」：后端真存出一份（离上一份满一小时后的一笔写入）。
  *
- * 截图在仓库的 `.tmp/history-deletions/`：时间线上的删除、⌘Z 之后、拿不回那一句（连依赖勾选）。
+ * 截图在仓库的 `.tmp/history-deletions/`：时间线上的删除、⌘Z 之后、拿不回那一句（连依赖勾选）、新存档的名字。
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -288,4 +290,42 @@ test("筛「删除」只剩删除条目；删除条目过了 30 天照样在（�
   await history.getByRole("button", { name: "删除", exact: true }).click();
   await expect(deletionRow(history, "名册")).toBeVisible();
   await expect(history.locator('[data-version-id]:not([data-version-id="current"])')).toHaveCount(0);
+});
+
+/**
+ * 后端每一笔写入先打「当天第一次改动前」，再看离上一份满没满一小时（`backend/autosave.py`）。样书新开、刚写一笔，上一份就是刚打的那一份：
+ * 把索引里那一份的时间拨回一小时多（还在今天），再写一笔，后端就另起线程真存一份 `hourly`。
+ * 本地零点到一点多之间今天那一份必然不满一小时（拨回去就成了昨天，下一笔又打一份今天的），这个产品在那一段本来就存不出 `hourly`：跳过。
+ */
+const HOUR_AND_A_BIT = 3700 * 1000;
+test("新的那种自动存档：面板上叫「每小时自动保存」、签「每小时」", async ({ page, world }) => {
+  const now = new Date();
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  test.skip(now.getTime() - midnight < HOUR_AND_A_BIT + 5 * 60 * 1000, "本地零点到一点多：今天那一份必然不满一小时，存不出 hourly");
+  type Row = { id: string; source: string; label: string };
+  const list = async (): Promise<Row[]> => {
+    const got = (await api(world, "GET", "/history")) as Row[] | { versions: Row[] };
+    return Array.isArray(got) ? got : got.versions;
+  };
+  const c1 = (await book(world)).chapters.find((one) => one.id === "c1")!.text;
+  await api(world, "PUT", "/chapters/c1/text", { text: `${c1}（上午写的）` });
+  expect((await list()).map((one) => one.source)).toEqual(["session"]);
+  const index = new DatabaseSync(join(world.packagePath, "history", "index.sqlite3"), { timeout: 5000 });
+  try {
+    index.prepare("UPDATE version SET created_at = ?").run(new Date(now.getTime() - HOUR_AND_A_BIT).toISOString());
+  } finally {
+    index.close();
+  }
+  await api(world, "PUT", "/chapters/c1/text", { text: `${c1}（上午写的）（一小时以后又写的）` });
+  await expect.poll(async () => (await list()).map((one) => one.source), { timeout: 20_000 }).toEqual(["hourly", "session"]);
+  const hourly = (await list())[0];
+
+  await page.goto("/");
+  const history = await openHistory(page);
+  const row = history.locator(`[data-version-id="${hourly.id}"]`);
+  await expect(row).toContainText("每小时自动保存");
+  await expect(row.getByText("每小时", { exact: true })).toBeVisible();
+  await row.click();
+  await expect(history.locator("[data-history-pane='detail']").getByRole("heading", { name: "每小时自动保存" })).toBeVisible();
+  await shoot(history, "4-hourly-name.png");
 });
