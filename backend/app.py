@@ -430,6 +430,17 @@ class BeatRanges(StrictRequest):
     ranges: list[BeatRangeUpdate]
 
 
+class ChapterTextBody(StrictRequest):
+    """`PUT /chapters/{chapter_id}/text`：存一章正文；`beatRanges` 可选（BEATUNDO，order-be-text-with-ranges）。"""
+
+    text: str
+    beatRanges: list[BeatRangeUpdate] | None = Field(
+        default=None,
+        description="这一章全部节拍按新正文的范围（每一项同 PUT /chapters/{chapter_id}/beat-ranges 的 ranges 那一项）。带了就和正文在同一个写事务里"
+                    "写完；按新正文核，越界、重叠、不是恰好这一章的那几个节拍 → 422 invalid_beat_ranges，正文、范围都不动。不带只写正文（照旧）。",
+    )
+
+
 class TimeNodeCreate(StrictRequest):
     id: str
     parentId: str | None = None
@@ -1817,6 +1828,10 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     @app.exception_handler(InvalidSnapshotError)
     async def invalid_snapshot_handler(_: Any, exc: InvalidSnapshotError) -> JSONResponse:
         return JSONResponse(status_code=422, content={"error": "invalid_snapshot", "detail": str(exc)})
+
+    @app.exception_handler(_manuscript.BeatRangesRejected)
+    async def beat_ranges_rejected_handler(_: Any, exc: _manuscript.BeatRangesRejected) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"error": "invalid_beat_ranges", "detail": str(exc)})
 
     @app.exception_handler(PackageError)
     async def package_handler(_: Any, exc: PackageError) -> JSONResponse:
@@ -3403,11 +3418,14 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def put_chapter_location(chapter_id: str, body: ChapterLocation, package: str | None = None) -> dict[str, int]:
         return relocate_chapter(str(selected_package(package)), chapter_id, volume_id=body.volumeId, ordered_sibling_ids=body.orderedSiblingIds)
 
+    # 422 不另声明模型：声明了 FastAPI 就不再给这条记参数校验那一种 422（HTTPValidationError），可那一种照样会回。invalid_beat_ranges 那一种写在
+    # `ChapterTextBody.beatRanges` 的说明和合同 `contracts/text-with-ranges.json` 里。
     @app.put("/chapters/{chapter_id}/text", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_chapter_text(
-        chapter_id: str, body: TextBody, package: str | None = None
+        chapter_id: str, body: ChapterTextBody, package: str | None = None
     ) -> dict[str, Any]:
-        return _manuscript.save_chapter_text(str(selected_package(package)), chapter_id, body.text)
+        ranges = None if body.beatRanges is None else [item.model_dump() for item in body.beatRanges]
+        return _manuscript.save_chapter_text(str(selected_package(package)), chapter_id, body.text, ranges)
 
     @app.put("/volumes/{volume_id}/outline", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_volume_outline(
