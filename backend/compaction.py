@@ -25,7 +25,7 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -299,15 +299,18 @@ def _failure_sentence(error: BaseException) -> str:
     return f"压缩没做成：{RUN_ERROR_SENTENCES[code]}" if code in RUN_ERROR_SENTENCES else "压缩没做成：模型那边出错了。"
 
 
-def compact_now(package: str | Path, thread_id: str, reason: str) -> dict[str, Any]:
+def compact_now(package: str | Path, thread_id: str, reason: str, still_needed: Callable[[], bool] | None = None) -> dict[str, Any]:
     """压一次（同步；后台那一路在线程里调它）：回 `thread_compaction` 那一份（`{outcome, reason, detail, at}`）；这条对话已经在压是
-    `{outcome: "busy"}`（不记）。"""
+    `{outcome: "busy"}`（不记）。`still_needed`（自动那一路给）：拿到「正在压」以后再问一次还要不要压，不要了回 `{outcome: "not_needed"}`（不记，
+    只在后台线程里用，不进回包）。"""
     key = _key(package, thread_id)
     with _RUNNING_LOCK:
         if key in _RUNNING:
             return {"outcome": "busy", "reason": reason, "detail": None, "at": _now()}
         _RUNNING.add(key)
     try:
+        if still_needed is not None and not still_needed():
+            return {"outcome": "not_needed", "reason": reason, "detail": None, "at": _now()}
         return asyncio.run(_compact(package, thread_id, reason))
     finally:
         with _RUNNING_LOCK:
@@ -404,7 +407,9 @@ def after_round(package: str | Path, thread_id: str, last_request_tokens: int, s
         except Exception:  # noqa: BLE001 - 量不出来（对话刚删了之类）就不压
             return
         if length["tokens"] >= length["lines"]["auto"]:
-            compact_now(package, thread_id, "auto")
+            # 拿到「正在压」以后再量一次（LENFIX）：量完到真压之间别处刚压完（手动、太长那一路）的，这一次不再压。
+            compact_now(package, thread_id, "auto",
+                        still_needed=lambda: (now := thread_length(package, thread_id))["tokens"] >= now["lines"]["auto"])
 
     if not is_running(package, thread_id):
         threading.Thread(target=check, daemon=True, name=f"compact-check-{thread_id}").start()
