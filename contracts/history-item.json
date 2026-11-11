@@ -9,7 +9,7 @@
       "response": ["versionId", "kind", "id", "name", "action", "detail", "needs", "canTakeBack", "why"],
       "action": {
         "replace": "现在还在：换回那一份里的样子（比对那一类比的每一格，连位置、顺序）",
-        "putBack": "现在没了：照那一份里的样子放回原来的位置（只放这一条本身：卷不带章、故事线不带节点、文件夹不带笔记）",
+        "putBack": "现在没了：照那一份里的样子放回原来的位置（只放这一条本身：卷不带章、故事线不带节点、文件夹不带笔记、时间点不带卡在那一刻的说明；章例外：那一份里这一章的节拍（现在哪儿都没有的那几个）和章纲跟着回）",
         "none": "没什么可拿回：和现在一样，或者那一份里还没有它（那之后新加的；要去掉它走删除）"
       },
       "detail": "同 GET /history/compare/entry?from=current&to=<version_id>&kind=&id=（before 是现在、after 是那一份）",
@@ -33,7 +33,7 @@
       "path": "/history/{version_id}/take-back",
       "body": {"kind": "那一类", "id": "那一条", "also": "作者勾上的牵连：[{kind, id}]，可以不给（= 空）"},
       "response": ["revision", "beforeRestoreId", "restored", "unplacedBeatIds"],
-      "restored": "这一次拿回的每一样 [{kind, id}]：这一条在前，勾上的牵连在后",
+      "restored": "这一次拿回的每一样 [{kind, id}]：这一条在前，勾上的牵连在后（写的时候反过来：先放牵连、再放这一条）",
       "unplacedBeatIds": "这一次变成没落位的节拍（拿回章、节拍时才可能有；规矩同「只拿回这一章」）",
       "errors": {
         "404": "那一份不在了（not_found）",
@@ -65,5 +65,5 @@
     },
     "note": "不带这三个同从前。带了：changes 只剩对得上的那几条；counts / plus / minus / chapterIds 照旧是整份清单的（筛选旁边的数）。后端筛：清单已经在进程里算好。"
   },
-  "iface": "HIST2 IFACE 这一笔：compare 的三个筛选已经接上；item、take-back 的 GET / POST 形状定了、先回 501，下一笔接上。"
+  "iface": "HIST2 IFACE（c497c3a）那一笔 item、take-back 先回 501；下一笔起全部接上。"
 }
