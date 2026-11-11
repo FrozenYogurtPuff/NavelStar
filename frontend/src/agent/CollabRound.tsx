@@ -24,7 +24,8 @@ import { scrollPaneOf, useFoldAnchor } from "./foldAnchor";
 import { Markdown, markdownPlainText } from "./markdown";
 import { CopyButton } from "../CopyButton";
 import { directionsQuote, quoteText, type DirectionMark, type QuoteTarget, type RoundQuote } from "./quote";
-import type { Round, RoundSegment, ToolTrace } from "./rounds";
+import type { Round, RoundAutoRetry, RoundSegment, ToolTrace } from "./rounds";
+import { autoRetriedLine, autoRetryingLine } from "./autoRetry";
 import { DRAFT_HANDOFF, draftDescription, handoffDescription, handoffFailure, WRITE_PROSE } from "./handoff";
 import {
   CHAT_SHARE_LABEL,
@@ -1106,6 +1107,8 @@ function Reply({
 }) {
   return (
     <div>
+      {/* 自动重试过的那几次（作者 11-11「重试的话，上一次也提示」）：这一轮的回答之前发生的，摆在最上面。 */}
+      <AutoRetryLines retries={round.autoRetries ?? []} running={round.running} />
       {/*
         读不出来的那一轮**必须明说**。服务端此时给的回答是空串，直接画出来就是一片空白——而空白在作者眼里等于
         「agent 那一轮什么都没说」，与「他说了，但这一版读不出来」意思完全相反。
@@ -1251,6 +1254,36 @@ function Reply({
       )}
       {failure !== null && <FailedReply failure={failure} onRetry={onRetry} />}
     </div>
+  );
+}
+
+/**
+ * 这一轮里自动重试过的那几次（`autoRetry.ts`，合同 `contracts/auto-retry.json`）：
+ * - 重试之后还没流来东西、这一轮还在跑：「请求失败（服务商暂时不可用），正在自动重试…」（一行稍醒目的字）；
+ * - 重试之后流来了东西（成了）：小字「第一次请求失败（…），已自动重试」，一直留着；
+ * - 重试之后什么都没来、这一轮已经结束（又失败了 / 停了）：不画——失败的那一句前面已经带了「已自动重试 1 次。」（`errors.ts`），再说一遍是重复。
+ * 悬停给后端那一整句（`contracts/run-errors.json`）。
+ */
+function AutoRetryLines({ retries, running }: { retries: readonly RoundAutoRetry[]; running: boolean }) {
+  if (retries.length === 0) return null;
+  return (
+    <>
+      {retries.map((one, index) => {
+        if (one.answered) {
+          return (
+            <p key={index} data-auto-retry="done" title={one.retry.message} className="mb-1 text-[11px] leading-4 text-[#b3a89c]">
+              {autoRetriedLine(one.retry)}
+            </p>
+          );
+        }
+        if (!running) return null;
+        return (
+          <p key={index} role="status" data-auto-retry="retrying" title={one.retry.message} className="mb-1 text-[12px] leading-5 text-[#8b5716]">
+            {autoRetryingLine(one.retry)}
+          </p>
+        );
+      })}
+    </>
   );
 }
 
