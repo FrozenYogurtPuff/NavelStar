@@ -134,21 +134,11 @@ describe("四条路认回包形状（合同 long-chat-2.json）", () => {
 });
 
 describe("每条对话一份的状态（compactionStore）", () => {
-  it("后端在压就每秒再读一次；刚压完再读一次（压完那一下读到的长度可能还是压之前的），之后不再读", async () => {
+  // ~~刚压完再读一次~~（fc5e839 那一条）：修在后端源头（be LENFIX 7d43ff4，`thread_length` 读的长度和压缩状态是同一刻的），前端不留补丁。
+  it("后端在压就每秒再读一次，停了就不再读", async () => {
     vi.useFakeTimers();
-    const sent = backend({
-      lengths: [
-        lengthBody({ tokens: 12000, running: true }),
-        lengthBody({ tokens: 12000, running: true }),
-        // 压完那一下：正在用的那一份已经有了、长度还是压之前的（后端量长度和读状态不在同一刻）。
-        lengthBody({ tokens: 12000, running: false, active: ACTIVE }),
-        lengthBody({ tokens: 6000, running: false, active: ACTIVE }),
-      ],
-    });
-    render(<LongThreadNotes threadId={THREAD} answering={false} newThread={undefined} />);
-    await act(async () => {
-      await refreshThreadLength(THREAD);
-    });
+    const sent = backend({ lengths: [lengthBody({ running: true }), lengthBody({ running: true }), lengthBody({ running: false, active: ACTIVE })] });
+    await refreshThreadLength(THREAD);
     const reads = () => sent.filter((one) => one.path.endsWith("/length")).length;
     expect(reads()).toBe(1);
     await act(async () => {
@@ -159,18 +149,10 @@ describe("每条对话一份的状态（compactionStore）", () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
     expect(reads()).toBe(3);
-    // 刚压完那一份还说过了提示线：提示条还在。
-    expect(document.querySelector("[data-long-thread-hint]")).not.toBeNull();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
-    });
-    expect(reads()).toBe(4);
-    // 再读的那一份对上了：提示条收起。
-    expect(document.querySelector("[data-long-thread-hint]")).toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000);
     });
-    expect(reads()).toBe(4);
+    expect(reads()).toBe(3);
   });
 
   it("一轮说完过了自动线：后端还没开压就隔一秒再读，看见在压为止；不过自动线只读一次", async () => {

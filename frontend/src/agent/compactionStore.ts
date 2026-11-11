@@ -58,15 +58,13 @@ export function refreshThreadLength(threadId: string): Promise<ThreadLength | nu
   const reading = fetchThreadLength(threadId)
     .then((answered) => {
       if (answered.ok) {
-        const wasRunning = entryOf(threadId).length?.compaction.running === true;
         patch(threadId, { length: answered.value });
         if (answered.value.compaction.running) schedulePoll(threadId);
         /*
-          刚压完（上一次读到在压、这一次不在压了）：隔一秒再读一次。后端量长度（`load_history_rounds`）和读压缩状态（`state`）不在同一刻，压完那一下
-          可能读到「正在用的那一份已经有了、长度还是压之前的」（LCHAT2 刀那一轮的对照：分隔线出来了、提示条没收，trace 里那一份 tokens 没变）；
-          只靠这一份就一直停在旧长度上。再读一次就对上了，之后不在压就不再读。
+          ~~刚压完（上一次读到在压、这一次不在压了）隔一秒再读一次~~（fc5e839）：那是后端量长度和读压缩状态不在同一刻、压完那一下读到「正在用的那一份有了、
+          长度还是压之前的」的下游补丁，而且压得快时前端根本没看到过在压、补丁不触发。修在后端源头（be LENFIX 7d43ff4：`thread_length` 前后各读一次压缩
+          状态、对得上才算），这里不留。
         */
-        else if (wasRunning) schedulePoll(threadId);
         return answered.value;
       }
       // 404（`failureOf` 记成 `http_404`）：这一条还没建、或者整条已删除。
