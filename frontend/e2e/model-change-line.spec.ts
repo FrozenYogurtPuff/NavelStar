@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { enterFromDirectory } from "./lib/openThread";
 
 /**
  * 换模型、换思维链强度那一行（作者 10-27：「从「允许修改·连贯」换到「允许修改·复核」 这个很好。现在切换模型，切换思维链强度的时候，也要加这种分隔符」；
@@ -77,7 +78,8 @@ async function open(page: Page, firstQuestion: string | null): Promise<void> {
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await expect(page.getByRole("textbox", { name: "对这一章说点什么" })).toBeVisible();
   if (firstQuestion !== null) {
-    await sidebar(page).getByRole("button", { name: new RegExp(firstQuestion) }).first().click();
+    // 重开页面以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
+    await enterFromDirectory(page, sidebar(page), sidebar(page).getByRole("button", { name: new RegExp(firstQuestion) }).first());
     await expect(rounds(page).first().getByText(firstQuestion, { exact: true })).toBeVisible({ timeout: 30_000 });
   }
 }

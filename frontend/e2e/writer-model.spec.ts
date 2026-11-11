@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider, type HandoffPlan } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { enterFromDirectory } from "./lib/openThread";
 
 /**
  * 正文模型（单子 order-fe-writer-model；调研 `docs/调研-正文模型与交接-20261026.md` 第 2 步、第九节、第十节）：作者 10-26 认了，同日又改了两回——不选正文模型也走交接
@@ -283,7 +284,8 @@ test("起草 → 卡上改一格 → 批准 → 正文模型写（进行中「�
   // 刷新：库里读回来的那两轮——卡照旧是「写好了」，底下照样分两份。
   await page.reload();
   await openChapter(page);
-  await sidebar(page).getByRole("button", { name: /接着写拆信之前那一下/ }).first().click();
+  // 刷新以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
+  await enterFromDirectory(page, sidebar(page), sidebar(page).getByRole("button", { name: /接着写拆信之前那一下/ }).first());
   const again = rounds(page);
   await expect(again.first().locator("[data-handoff-card]")).toHaveAttribute("data-handoff-status", "written", { timeout: 30_000 });
   await expect(again.nth(1).locator("[data-round-writer-usage] [data-usage-who]")).toHaveText("正文 · prose-pro");

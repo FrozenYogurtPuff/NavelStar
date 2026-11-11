@@ -27,7 +27,8 @@ import {
 import { DIFF_SIDE, diffTint, markClass } from "./diff";
 import { startAutoScroll } from "./dragAutoScroll";
 import { editorLayoutStamp, editorOffsetOf, editorPointAt, editorText, editorTextLength } from "./editorOffsets";
-import { mapSelection, mergeTyping, plainText, textChangeSpan } from "./textChange";
+import { editEndingAt, mapSelection, mergeTyping, plainText, textChangeSpan } from "./textChange";
+import type { TextEdit } from "./findReplace";
 import {
   BACKGROUNDS,
   FONTS,
@@ -719,7 +720,11 @@ type PlainTextManuscriptProps = {
    * （同 `onBeatAtCaret` 那一族）。不给就照旧不吃指针。
    */
   onLiveBandClick?: () => void;
-  onTextChange: (text: string) => void;
+  /**
+   * 编辑区里的字变了。`edits`：作者这一下改在哪儿（按光标认出来的那一处，`textChange.ts` 的 `editEndingAt`；EXP-BATCH16 单 36 · R14）——节拍交界上
+   * 回车、接着打、粘贴的那一句归哪个节拍要靠它。认不出来（光标不在改动末尾、选着一段……）就不给，外面退回剥公共头尾那条路。
+   */
+  onTextChange: (text: string, edits?: readonly TextEdit[]) => void;
   /** 覆盖编辑面的可访问名；创作页不传时仍叫「章节正文」。 */
   ariaLabel?: string;
   /** 覆盖空白编辑面的提示；创作页不传时仍使用原文案。 */
@@ -1216,6 +1221,20 @@ function paragraphIndexAtClientY(
 }
 
 /**
+ * 作者这一下改在哪儿（单 36 · R14）：光标停在改动末尾（`textChange.ts` 的 `editEndingAt`）。选着一段（拖着划过来的、浏览器替换了一截还选着的）、
+ * 光标不在编辑区里、对不上（光标后面那截不是旧版的结尾）都回 `undefined`——外面退回剥公共头尾，同从前。
+ */
+function typedEdits(editor: HTMLElement, before: string, next: string): readonly TextEdit[] | undefined {
+  const selection = window.getSelection();
+  if (selection === null || selection.focusNode === null || !selection.isCollapsed) return undefined;
+  if (!editor.contains(selection.focusNode)) return undefined;
+  const caret = editorOffsetOf(editor, selection.focusNode, selection.focusOffset);
+  if (caret === null) return undefined;
+  const edit = editEndingAt(before, next, caret);
+  return edit === null ? undefined : [edit];
+}
+
+/**
  * 正文滚动区此刻**看得见**的上下沿（client 坐标）。创作页底下浮着协作栏（`CollabDock` 的 `[data-collab-dock]`），横着压在正文这一
  * 列上时正文下半截被它盖着，作者眼里正文的下沿是它的上沿：拖到它上面就是「拖到正文下沿外」了。收着、没有、或者换过位置不压在
  * 这一列上，就是滚动区自己的下沿。
@@ -1641,10 +1660,11 @@ export function PlainTextManuscript({
   const commitEditorText = useCallback(
     (editor: HTMLElement) => {
       if (!supportsEachLineIndent()) dropStrayIndents(editor);
+      const before = lastEditorTextRef.current;
       const next = normalizeEditorText(editor);
       markBlockGaps(editor, next);
       lastEditorTextRef.current = next;
-      onTextChangeRef.current(next);
+      onTextChangeRef.current(next, typedEdits(editor, before, next));
       syncSelection();
     },
     [syncSelection],

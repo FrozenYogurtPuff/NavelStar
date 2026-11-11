@@ -78,9 +78,6 @@ function stub(round: readonly Call[]) {
       if (method !== "GET") await new Promise((resolve) => setTimeout(resolve, 20));
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-      if (url.includes("/settings/collaboration")) {
-        return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
-      }
       if (url.endsWith("/agent/threads")) return json([]);
       if (url.includes("/agent/threads/")) {
         return json({

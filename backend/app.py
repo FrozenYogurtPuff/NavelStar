@@ -81,6 +81,7 @@ from .collab import (
     read_ai_mode,
     set_ai_mode,
 )
+from .context_length import MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW
 from .data_migration import (
     MigrationRefused,
     begin_upload,
@@ -258,6 +259,7 @@ from .response_models import (
     StoryLineFieldsImpact,
     StructureAlreadyModified,
     TextRefDeletionResponse,
+    ThreadLength,
     TimeNodeLocationImpact,
     TombstoneView,
     TxtImportResponse,
@@ -640,6 +642,14 @@ class ProviderProfileRenameBody(StrictRequest):
 
 class ProviderEnabledBody(StrictRequest):
     enabled: bool
+
+
+class ContextWindowBody(StrictRequest):
+    """`PUT /settings/provider/profiles/{profile_id}/context-window`（单 33 第一步 ②）：这一档里哪个模型（同 `enabledModels` 里那一个名字），
+    能接多长（token）；`null` 清掉。"""
+
+    model: str = Field(min_length=1)
+    tokens: int | None = Field(ge=MIN_CONTEXT_WINDOW, le=MAX_CONTEXT_WINDOW)
 
 
 class SkillEnabledBody(StrictRequest):
@@ -2180,6 +2190,19 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail="profile not found") from exc
 
+    # 这一档的这个模型能接多长（单 33 第一步 ②）：作者填的数；`tokens: null` 清掉，回到内置的表 / 128k。撞过「太长」记下的那一下跟着作废。
+    # 只动全局设置，不碰书。没有这一档 404；这一档里没有这个模型 400。
+    @app.put("/settings/provider/profiles/{profile_id}/context-window", response_model=None,
+             responses={200: {"model": SettingsSavedResponse}})
+    def set_provider_context_window(profile_id: str, body: ContextWindowBody) -> dict[str, Any]:
+        from .settings import set_context_window
+        try:
+            return set_context_window(profile_id, body.model, body.tokens)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="profile not found") from exc
+
     @app.patch("/settings/provider/profiles/{profile_id}", response_model=None, responses={200: {"model": SettingsSavedResponse}})
     def rename_provider_profile(profile_id: str, body: ProviderProfileRenameBody) -> dict[str, Any]:
         from .settings import rename_provider
@@ -2428,6 +2451,20 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         selected = selected_package(package)
         package_db_path(selected)
         return list_thread_summaries(str(selected))
+
+    # 这条对话现在多长、模型能接多长（单 33 第一步 ②，`context_length.thread_length`）：只读。没有这条对话、整条已删除 404。
+    @app.get("/agent/threads/{thread_id}/length", response_model=None, responses={200: {"model": ThreadLength}})
+    def get_agent_thread_length(thread_id: str, package: str | None = None) -> dict[str, Any]:
+        from .collab import CollaborationNotFound
+        from .context_length import thread_length
+        selected = selected_package(package)
+        package_db_path(selected)
+        try:
+            return thread_length(str(selected), thread_id)
+        except CollaborationNotFound as exc:
+            raise HTTPException(status_code=404, detail="thread not found") from exc
+        except InvalidCollaborationHistoryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.get(
         "/agent/threads/{thread_id}", response_model=None,

@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { enterFromDirectory } from "./lib/openThread";
 
 /**
  * diff 三种看法（作者 10-15 第 3 条）：「所有 diff 界面，在 livemode 胶囊上都支持选择『显示新版+/显示旧版-/显示对照』，默认显示对照。选择显示新版时
@@ -117,7 +118,8 @@ async function enterLive(page: Page) {
   await page.goto("/");
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
-  await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  // 重开页面以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
+  await enterFromDirectory(page, sidebar(page), sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first());
   const panel = page.getByRole("region", { name: "提议列表" });
   await expect(panel.page().getByText("待处理 2 条", { exact: true })).toBeVisible({ timeout: 60_000 });
   await panel.page().getByRole("button", { name: "进入 live mode" }).click();

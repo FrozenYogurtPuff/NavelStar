@@ -2092,7 +2092,8 @@ describe("撤回 · 改正文（D42：前文 + 新文 + 后文，全章恰好一
   it("撤得回：写回的整章就是采纳之前那一份", () => {
     const adopted = adopt({ to: "chapter", chapterId: "c1", text: now }, work({ chapterTexts: { c1: was } }), work());
     const verdict = assessUndo(adopted, work({ chapterTexts: { c1: now } }));
-    expect(verdict).toEqual({ outcome: "revertible", apply: { to: "chapter", chapterId: "c1", text: was } });
+    // `edits`：撤回改在哪儿（采纳时写进去的「声张」换回「开口」，EXP-BATCH17「单 36 补」：节拍范围照它挪）。
+    expect(verdict).toEqual({ outcome: "revertible", apply: { to: "chapter", chapterId: "c1", text: was, edits: [{ start: 15, end: 17, text: "开口" }] } });
   });
 
   it("同章别处改了一个字，仍能撤（C1），而且只改那一处", () => {
@@ -2101,7 +2102,7 @@ describe("撤回 · 改正文（D42：前文 + 新文 + 后文，全章恰好一
     const verdict = assessUndo(adopted, work({ chapterTexts: { c1: elsewhere } }));
     expect(verdict).toEqual({
       outcome: "revertible",
-      apply: { to: "chapter", chapterId: "c1", text: was.replace("第三段收尾", "第三段就此收尾") },
+      apply: { to: "chapter", chapterId: "c1", text: was.replace("第三段收尾", "第三段就此收尾"), edits: [{ start: 15, end: 17, text: "开口" }] },
     });
   });
 
@@ -2119,7 +2120,7 @@ describe("撤回 · 改正文（D42：前文 + 新文 + 后文，全章恰好一
       work(),
     );
     const verdict = assessUndo(adopted, work({ chapterTexts: { c1: now + tail } }));
-    expect(verdict).toEqual({ outcome: "revertible", apply: { to: "chapter", chapterId: "c1", text: was + tail } });
+    expect(verdict).toEqual({ outcome: "revertible", apply: { to: "chapter", chapterId: "c1", text: was + tail, edits: [{ start: 15, end: 17, text: "开口" }] } });
   });
 
   it("整串在全章出现两次（有人把这一段复制了一份）：撤不回，不猜", () => {
@@ -2137,7 +2138,7 @@ describe("撤回 · 改正文（D42：前文 + 新文 + 后文，全章恰好一
     );
     expect(assessUndo(adopted, work({ chapterTexts: { c1: deleted } }))).toEqual({
       outcome: "revertible",
-      apply: { to: "chapter", chapterId: "c1", text: was },
+      apply: { to: "chapter", chapterId: "c1", text: was, edits: [{ start: 12, end: 12, text: "他没有开口，" }] },
     });
   });
 
@@ -2146,7 +2147,7 @@ describe("撤回 · 改正文（D42：前文 + 新文 + 后文，全章恰好一
     const adopted = adopt({ to: "chapter", chapterId: "c1", text: appended }, work({ chapterTexts: { c1: was } }), work());
     expect(assessUndo(adopted, work({ chapterTexts: { c1: appended } }))).toEqual({
       outcome: "revertible",
-      apply: { to: "chapter", chapterId: "c1", text: was },
+      apply: { to: "chapter", chapterId: "c1", text: was, edits: [{ start: 30, end: 37, text: "" }] },
     });
   });
 
@@ -2163,10 +2164,10 @@ describe("撤回 · 改正文（D42：前文 + 新文 + 后文，全章恰好一
 
     expect(assessUndo(a, work({ chapterTexts: { c1: second } }))).toEqual({ outcome: "modified" });
     const undoB = assessUndo(b, work({ chapterTexts: { c1: second } }));
-    expect(undoB).toEqual({ outcome: "revertible", apply: { to: "chapter", chapterId: "c1", text: first } });
+    expect(undoB).toEqual({ outcome: "revertible", apply: { to: "chapter", chapterId: "c1", text: first, edits: [{ start: 13, end: 15, text: "" }] } });
     expect(assessUndo(a, work({ chapterTexts: { c1: first } }))).toEqual({
       outcome: "revertible",
-      apply: { to: "chapter", chapterId: "c1", text: was },
+      apply: { to: "chapter", chapterId: "c1", text: was, edits: [{ start: 15, end: 17, text: "开口" }] },
     });
   });
 });

@@ -76,6 +76,11 @@ export type ProviderProfile = {
    * 走法要守。现在缺了就是回包坏了，同 `enabled` 那一条，拒绝整份。
    */
   protocol: ProviderProtocol;
+  /**
+   * 作者给这一档哪几个模型填过「能接多长」（模型名 → token；单 33 第一步）。没填过是 `{}`，老回包缺这一格也是 `{}`。
+   * 这一档停用着的时候 `models[]` 里没有它的模型，那几行的数只能从这里读到作者填过的那几个。
+   */
+  contextWindows: Readonly<Record<string, number>>;
 };
 
 /**
@@ -96,7 +101,25 @@ export type QualifiedModel = {
   providerName: string;
   /** 模型名本身，可能含 `:`。 */
   model: string;
+  /**
+   * 这个模型现在按能接多长算（token；EXP-BATCH13 单 33 第一步，合同 `contracts/long-chat-1.json`）。后端缺了这一格（老回包）是 `null`：
+   * 界面那一行就不写数，不猜一个 128k 出来。
+   */
+  contextWindow: number | null;
+  /** 上面那个数是哪来的（`ContextWindowSource`）。和 `contextWindow` 一起缺。 */
+  contextWindowSource: ContextWindowSource | null;
 };
+
+/**
+ * 「能接多长」那个数的来历（合同 `contracts/long-chat-1.json` 的 `contextWindow.read.sources`）：作者在设置里填的 / 内置的表认得这个模型 /
+ * 不认得、按 128k / 撞过一次「太长」记下来往下调的。
+ */
+export type ContextWindowSource = "setting" | "table" | "default" | "learned";
+const CONTEXT_WINDOW_SOURCES: readonly ContextWindowSource[] = ["setting", "table", "default", "learned"];
+
+/** 「能接多长」作者能填的范围（token），同后端 `ContextWindowBody`（1000–10000000）。出了范围后端回 422，这一侧先挡下、说一句。 */
+export const CONTEXT_WINDOW_MIN = 1_000;
+export const CONTEXT_WINDOW_MAX = 10_000_000;
 
 /**
  * 「这个模型现在能不能用」，以及**后端那一句话**。
@@ -300,12 +323,35 @@ function parseQualifiedModel(value: unknown): QualifiedModel | null {
   if (typeof held.profileId !== "string") return null;
   if (typeof held.providerName !== "string") return null;
   if (typeof held.model !== "string") return null;
+  /*
+    「能接多长」两格后加的、可缺（老回包没有）：缺 / `null` 是 `null`。**在但畸形就拒绝整份**，同这一层别的格子——一个认不出来的来历
+    当成「内置的表」画出来，作者读到的就是一句关于他的模型的假话。
+  */
+  const window = held.contextWindow;
+  if (window !== undefined && window !== null && !(typeof window === "number" && Number.isFinite(window) && window > 0)) return null;
+  const source = held.contextWindowSource;
+  if (source !== undefined && source !== null && !CONTEXT_WINDOW_SOURCES.includes(source as ContextWindowSource)) return null;
   return {
     qualified: held.qualified,
     profileId: held.profileId,
     providerName: held.providerName,
     model: held.model,
+    contextWindow: typeof window === "number" ? window : null,
+    contextWindowSource: typeof window === "number" && typeof source === "string" ? (source as ContextWindowSource) : null,
   };
+}
+
+/** 一档里作者填过的「能接多长」（模型名 → token）。缺 / `null` 是 `{}`；在但不是这个形状就拒绝整份（同 `parseQualifiedModel`）。 */
+function parseContextWindows(value: unknown): Record<string, number> | null {
+  if (value === undefined || value === null) return {};
+  const held = record(value);
+  if (held === null) return null;
+  const windows: Record<string, number> = {};
+  for (const [model, tokens] of Object.entries(held)) {
+    if (typeof tokens !== "number" || !Number.isFinite(tokens) || tokens <= 0) return null;
+    windows[model] = tokens;
+  }
+  return windows;
 }
 
 /**
@@ -353,7 +399,10 @@ function parseProfile(value: unknown): ProviderProfile | null {
     什么，他再也看不到。~~缺席 / `null` 照缺席交上去（老后端）~~ —— 后端合进来之后每一档都回它，见 `ProviderProfile.protocol`。
   */
   if (!isProviderProtocol(held.protocol)) return null;
+  const contextWindows = parseContextWindows(held.contextWindows);
+  if (contextWindows === null) return null;
   return {
+    contextWindows,
     id: held.id,
     name: held.name,
     baseUrl: held.baseUrl,
@@ -570,6 +619,26 @@ export async function renameProviderProfile(
 }
 
 /**
+ * 给这一档里一个模型填「能接多长」（token），`null` 清掉、回到内置的表 / 128k（单 33 第一步；`PUT /settings/provider/profiles/{id}/context-window`）。
+ * 只动全局设置；填一次（或清掉）之后，撞过「太长」记下的那一下作废（合同 `contextWindow.set.note`）。
+ *
+ * 失败那一句：档里没这个模型，后端回 400、原因是一句中文，原样给；没这一档回 404（原因是英文），换成同改名那一句。范围不对后端回 422——
+ * 调用方先挡住（`CONTEXT_WINDOW_MIN` / `CONTEXT_WINDOW_MAX`），这里不另写一句。
+ */
+export type ContextWindowSave = { ok: true } | { ok: false; reason: string };
+export const CONTEXT_WINDOW_SAVE_FAILED = "没能存下这个长度。";
+
+export async function setContextWindow(profileId: string, model: string, tokens: number | null): Promise<ContextWindowSave> {
+  const path = `/settings/provider/profiles/${encodeURIComponent(profileId)}/context-window`;
+  const answered = await request(path, "PUT", { model, tokens });
+  if (!answered.ok) {
+    const missing = answered.failure.kind === "http_404";
+    return { ok: false, reason: missing ? PROFILE_RENAME_MISSING : answered.failure.detail };
+  }
+  return record(answered.payload)?.saved === true ? { ok: true } : { ok: false, reason: CONTEXT_WINDOW_SAVE_FAILED };
+}
+
+/**
  * 这本书的模型与 effort。
  *
  * **两个字段必须一起发。** 后端 `settings.py:142 write_agent()` 是整段重写
@@ -731,75 +800,10 @@ export async function saveWorksRoot(worksRoot: string): Promise<WorksRootLoad> {
 }
 
 // ---------------------------------------------------------------------------
-// 协作 · 接着哪条对话（⑤，`agent/continuation.ts`）
+// ~~协作 · 接着哪条对话（⑤）：`CollaborationSettings`、`fetchCollaborationSettings`、`saveCollaborationSettings`（`GET` / `PUT /settings/collaboration`）~~
+// ——EXP-BATCH13 单 32（作者 11-10）删掉了「跨章 + 超时另开」，那两项设置（超时时间、跨章直接开新对话）连同这条路由前后端一起拿掉。
+// 「这本书上次开着哪条对话」另走 `api/openThread.ts`（存在协作库，不在用户设置里）。
 // ---------------------------------------------------------------------------
-
-/**
- * 作者定的那两项。**跟着人走，不跟着书走**——后端存在用户设置里，所以这条路上不带 `package`
- * （守卫在 `backend/tests/test_settings.py` 的
- * `test_collaboration_settings_follow_the_author_not_the_book`）。
- */
-export type CollaborationSettings = {
-  /** 超时分钟数。后端保证 ≥ 0（`Field(ge=0)` + 读取侧兜底），这一侧照样再夹一道，见 `normalizeTimeoutMinutes`。 */
-  collabNewThreadTimeoutMinutes: number;
-  /** 跨章且超过超时时间时，直接开新对话（`true`）还是先问一下（`false`）。 */
-  collabNewThreadOnCrossChapterTimeout: boolean;
-  /*
-   * ~~`liveModeEnabled`：live mode 的全局开关（L9）。跟人走，不跟书走——它和上面两项同一份设置、同一次读写~~——作者 2026-10-15：「删除设置中的
-   * live mode 开关。从现在开始，live mode永远不可禁用」。后端不再读、不再回这一项；老后端多回一个它，这里不认、不报畸形。
-   */
-};
-
-export type CollaborationSettingsLoad =
-  | { ok: true; settings: CollaborationSettings }
-  | { ok: false; failure: WriteFailure };
-
-const COLLABORATION_MALFORMED = "/settings/collaboration 的响应不是协作设置的形状。";
-
-/**
- * **两个键都要，缺一个就是畸形**，不给默认值。~~三个键~~：live 那一格 10-15 拿掉了。
- *
- * 这里补默认等于把「后端没回这个键」和「后端说它是 30」混成一件事；真要用默认是
- * `collabStore` 那一层的事（读砸了整份退回默认），而那一层说得出「我没读到」。
- */
-function parseCollaborationSettings(payload: unknown): CollaborationSettings | null {
-  const held = record(payload);
-  if (held === null) return null;
-  const timeout = held.collabNewThreadTimeoutMinutes;
-  const crossChapter = held.collabNewThreadOnCrossChapterTimeout;
-  if (typeof timeout !== "number" || typeof crossChapter !== "boolean") return null;
-  return {
-    collabNewThreadTimeoutMinutes: timeout,
-    collabNewThreadOnCrossChapterTimeout: crossChapter,
-  };
-}
-
-function collaborationOf(answered: Awaited<ReturnType<typeof request>>): CollaborationSettingsLoad {
-  if (!answered.ok) return answered;
-  const settings = parseCollaborationSettings(answered.payload);
-  return settings === null
-    ? { ok: false, failure: { kind: "invalid_response", detail: COLLABORATION_MALFORMED } }
-    : { ok: true, settings };
-}
-
-export async function fetchCollaborationSettings(): Promise<CollaborationSettingsLoad> {
-  return collaborationOf(await request("/settings/collaboration", "GET"));
-}
-
-/**
- * 写这两项（~~三项~~：live 那一格 10-15 拿掉了）。**每一次都把两个键一起发**：后端那个请求体是 `StrictRequest`，少一个就是 422；
- * 而且「只发改过的那个」会让另一项在服务端被当成没给——两个键本来就是一起读一起写的一份。
- *
- * 只回「存没存上」。后端回的是 `{saved: true}`、不是设置本身，而新的那一份还得进模块级 store
- * （判定路同步读它），所以由调用方存成之后走一趟 `reloadCollabSettings()`——那一趟既刷新屏幕
- * 也刷新 store。这里再自己 GET 一次就是同一件事读两趟。
- */
-export async function saveCollaborationSettings(
-  settings: CollaborationSettings,
-): Promise<SettingsSave> {
-  const saved = await request("/settings/collaboration", "PUT", settings);
-  return saved.ok ? { ok: true } : { ok: false, failure: saved.failure };
-}
 
 /**
  * 向服务商拉模型列表。**会真的走网络、会慢、会失败**，所以它自己一条路，

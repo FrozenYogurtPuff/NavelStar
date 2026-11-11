@@ -5,6 +5,7 @@ import { isScopeList, scopeLabel, type RuleScope } from "./ruleScopes";
 import { NOT_APPLIED, pendingNamesOf } from "./pendingNames";
 import { BEAT_RANGE_UNSET, quoteBeatRange } from "./beatRangeQuote";
 import { manuscriptCharacterCount, manuscriptParagraphRanges, type ManuscriptParagraphRange } from "./manuscript";
+import type { TextEdit } from "./findReplace";
 import {
   beatStructureNow,
   chapterStructureNow,
@@ -519,7 +520,11 @@ export type Occurrence = {
 
 /** 采纳这一条要往哪里写什么。执行归面板，这里只把它算出来。 */
 export type ChangeApply =
-  | { to: "chapter"; chapterId: string; text: string }
+  /**
+   * `edits`：这一笔改在这一章的哪儿（旧正文的坐标，`text` 就是旧正文照它改完的样子；EXP-BATCH17「单 36 补」）。提议知道插在哪一段后面、换掉了哪几段，
+   * 撤回知道采纳时写进去的那一截在哪——交上去节拍范围照位置挪（`manuscript.ts` 的 `shiftBeatRangesAtEdits`），不再只比两份整章。不给就照旧比整章。
+   */
+  | { to: "chapter"; chapterId: string; text: string; edits?: readonly TextEdit[] }
   | { to: "node"; nodeId: string; body: string }
   /**
    * `at` 是**这一笔往哪一刻写**：`null` 写初始那一份，否则写那一刻自己的那一份
@@ -1776,7 +1781,7 @@ function assessTextReplace(
   const end = hit.start + anchor.length;
   const nowParagraph = paragraphAround(current, hit.start, end);
   const afterParagraph = paragraphAround(replaced, hit.start, hit.start + proposed.length);
-  const apply: ChangeApply = { to: "chapter", chapterId, text: replaced };
+  const apply: ChangeApply = { to: "chapter", chapterId, text: replaced, edits: [{ start: hit.start, end, text: proposed }] };
 
   const wasText = str(base, "text");
   const wasHits = wasText === null ? [] : countOccurrences(wasText, anchor);
@@ -1877,7 +1882,8 @@ function assessParagraphSpan(
   // `paragraphReplacement` 上：各算一份会差一个换行，而那个差别在屏幕上看不见）。
   const text = paragraphReplacement(span, proposed);
   const replaced = current.slice(0, start) + text + current.slice(end);
-  const apply: ChangeApply = { to: "chapter", chapterId, text: replaced };
+  // 落点就是改动位置：插在第 N 段后面是第 N 段末尾那一点（换行补在前面，`paragraphReplacement`），换 / 删是那几段那一截（单 36 补）。
+  const apply: ChangeApply = { to: "chapter", chapterId, text: replaced, edits: [{ start, end, text }] };
   /*
     记着原文、现在对不上（`landed.drift`）：「原文已变」，照旧给 `apply`（卡上「覆盖应用」，作者 11-03 定 D-1：~~对不上不给应用~~），落在
     `relocateParagraphs` 找回的那几段上；卡上那一句（`note`）说哪几段变了、按下去换掉哪几段。替 AI 按的那只手不按它（`aiDecisions.ts`）。
@@ -1926,7 +1932,7 @@ function assessTextInsert(
   const current = work.chapters[chapterId];
   if (!exists(base) || current === undefined) return textMissing(proposed);
 
-  const apply: ChangeApply = { to: "chapter", chapterId, text: current + proposed };
+  const apply: ChangeApply = { to: "chapter", chapterId, text: current + proposed, edits: [{ start: current.length, end: current.length, text: proposed }] };
   if (str(base, "text") === current) {
     return { outcome: "ready", detail: textDetail(current, current + proposed), apply };
   }
@@ -9679,6 +9685,17 @@ export function withProposedText(
  * 一条「插在 X 后面」的新增：落在哪一组、排在谁后面（`null` = 那一组最前）、建出来的那一行是谁（老的 `time.point.add` 没铸 id 是 `null`）。
  * 别的类回 `null`。
  */
+/**
+ * 跨层对拍（`contracts/adopt-cases.json`，前端、后端各拿同一份逐条比）比的那一份 `apply`：章节正文那一种摘掉 `edits`（EXP-BATCH17「单 36 补」）。
+ * `edits` 是前端这一侧给节拍范围用的改动位置（`ChangeApply` 上那一格），不是「往哪儿写什么」——合同说的是后者，后端那一份也不拼它；这一单只动前端，
+ * 合同一个字不改。
+ */
+export function withoutEdits<T extends UndoApply>(apply: T | null): T | null {
+  if (apply === null || apply.to !== "chapter" || !("edits" in apply)) return apply;
+  const { edits: _edits, ...rest } = apply;
+  return rest as T;
+}
+
 export function insertOf(apply: ChangeApply): { group: InsertGroup; afterId: string | null; id: string | null } | null {
   switch (apply.to) {
     case "timePointAdd":
@@ -9775,6 +9792,7 @@ export function applyAtOccurrence(
     to: "chapter",
     chapterId,
     text: spliceAt(current, hit.start, anchor.length, proposed),
+    edits: [{ start: hit.start, end: hit.start + anchor.length, text: proposed }],
   };
 }
 
@@ -13303,7 +13321,7 @@ export function assessUndo(
       const needle = application.contextBefore + application.after + application.contextAfter;
       if (needle === "") {
         return text === ""
-          ? revertible({ to: "chapter", chapterId: application.chapterId, text: application.before })
+          ? revertible({ to: "chapter", chapterId: application.chapterId, text: application.before, edits: [{ start: 0, end: 0, text: application.before }] })
           : MODIFIED;
       }
       const found = positionsOf(text, needle);
@@ -13313,6 +13331,8 @@ export function assessUndo(
         to: "chapter",
         chapterId: application.chapterId,
         text: text.slice(0, start) + application.before + text.slice(start + application.after.length),
+        // 撤回改在哪儿是确知的：采纳时写进去的那一截换回原来那一截（单 36 补）。
+        edits: [{ start, end: start + application.after.length, text: application.before }],
       });
     }
     case "node": {

@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startDecideWorld, type World } from "./lib/world";
+import { enterFromDirectory } from "./lib/openThread";
 
 /**
  * 设定字段清值那几处——前端那一半（EXP-BATCH3 单 11 · T8 / T9 + EXP-BATCH4 P2，单子 order-fe-field-values；后端 be-fields 427b45e，合同 `contracts/field-drop.json`）。
@@ -112,7 +113,8 @@ async function openRound(page: Page, chapter: string, itemId: string) {
   await page.goto("/");
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText(chapter, { exact: true }).click();
-  await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  // 重开页面以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
+  await enterFromDirectory(page, sidebar(page), sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first());
   await expect(cardOf(page, itemId).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 30_000 });
 }
 

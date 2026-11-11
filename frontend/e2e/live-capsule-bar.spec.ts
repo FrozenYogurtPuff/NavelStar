@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeTextRounds, startCarouselWorld, startReviseWorld, startSampleWorld, type World } from "./lib/world";
+import { enterFromDirectory } from "./lib/openThread";
 
 /*
   live mode 的胶囊条（作者 2026-10-14 / 10-15）：
@@ -80,7 +81,8 @@ async function goTo(page: Page, surface: Surface) {
 async function openConversation(page: Page, pending = 3) {
   await goTo(page, "创作");
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
-  await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  // 重开页面以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
+  await enterFromDirectory(page, sidebar(page), sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first());
   await expect(bar(page).locator("[data-live-pending]")).toHaveText(`待处理 ${pending} 条`, { timeout: 30_000 });
 }
 
@@ -547,13 +549,18 @@ test("设置里找不到 live mode 开关", async ({ page }) => {
   await page.getByRole("button", { name: "作品菜单" }).click();
   await page.getByRole("button", { name: "项目设置" }).click();
   const settings = page.getByRole("dialog").first();
-  await settings.getByRole("button", { name: "协作", exact: true }).click();
-  // 等协作那一块出了结果：读到了是「超时时间」那个数字框，读不回来是「没能读到协作设置」那一句。~~只等数字框、再数勾选框恰好 1 个~~——
-  // 后端拿掉了 `/settings/collaboration`（作者 11-10 取消「跨章 + 超时另开」，EXP-BATCH13 单 32 · be-threadstay），前端那一半拿掉这一块之前它读不回来、
-  // 没有数字框也没有勾选框。这一条守的是「设置里没有 live mode 开关」，跟那一块读没读到无关。
-  await expect(settings.getByRole("spinbutton").or(settings.getByText(/没能读到协作设置/))).toBeVisible();
-  await expect(settings.getByText(/live mode/)).toHaveCount(0);
-  await expect(settings.getByRole("checkbox", { name: /live mode/i })).toHaveCount(0);
+  /*
+    ~~点「协作」那一类，等那一块出了结果（「超时时间」那个数字框，或「没能读到协作设置」那一句），再看没有 live mode 字样、没有叫它的勾选框~~（be 0cc5bab：
+    后端先拿掉了 `/settings/collaboration`，前端那一半拿掉这一块之前它读不回来）——单 32 前端这一半把「协作」那一类整个拿掉了（里面只剩超时时间、跨章直接
+    开新对话两项，「跨章 + 超时另开」删了），开关原来就长在那一类里。所以问的是：那一类不在，剩下每一类里都没有 live mode 字样、没有叫它的勾选框。
+  */
+  await expect(settings.getByRole("button", { name: "模型", exact: true })).toBeVisible();
+  await expect(settings.getByRole("button", { name: "协作", exact: true })).toHaveCount(0);
+  for (const category of ["模型", "作品文件夹", "写作守则", "技能"]) {
+    await settings.getByRole("button", { name: category, exact: true }).click();
+    await expect(settings.getByText(/live mode/)).toHaveCount(0);
+    await expect(settings.getByRole("checkbox", { name: /live mode/i })).toHaveCount(0);
+  }
 });
 
 carousel("设置文件里留着旧的 `liveModeEnabled: false`：AI 一轮提议照样顺势进 live（胶囊条上色、1/1）", async ({ page, world }) => {

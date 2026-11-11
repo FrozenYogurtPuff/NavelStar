@@ -223,13 +223,6 @@ function stubBackend(options: { proposeChapterOnFirst?: boolean; live?: boolean 
       if (path === "/api/history" && method === "POST") {
         return json({ id: "h1", createdAt: "2026-10-01T00:00:00Z", label: "应用变更前", packageTitle: "未命名", source: "before-apply" });
       }
-      if (path === "/api/settings/collaboration") {
-        return json({
-          collabNewThreadTimeoutMinutes: 30,
-          collabNewThreadOnCrossChapterTimeout: true,
-          liveModeEnabled: options.live === true,
-        });
-      }
       if (url.includes("/existence-impact")) return json({ snapshotsOutsideRange: 0 });
       if (method !== "GET") {
         writes.push({ method, url, body: raw === null ? null : (JSON.parse(raw) as unknown) });
@@ -439,7 +432,8 @@ describe("空书 · 一条对话跨焦点", () => {
       chapterHeader(firstId),
       chapterHeader(secondId),
     ]);
-    // 同一条：接续规则认不出「整本书 → 第一章」算不算跨章，按「不打断」接着说；第一章 → 第二章没过超时，也接着说。
+    // 同一条：开着哪一条就进哪一条（单 32，作者 11-10）——整本书 → 第一章 → 第二章，换焦点不换对话。~~接续规则认不出「整本书 → 第一章」算不算跨章，
+    // 按「不打断」接着说；第一章 → 第二章没过超时，也接着说~~：「跨章 + 超时」那一条删了。
     expect(new Set(backend.chats.map((one) => one.threadId)).size).toBe(1);
 
     const firstLabel = session().planWork.chapters.find((one) => one.id === firstId)?.title ?? "";

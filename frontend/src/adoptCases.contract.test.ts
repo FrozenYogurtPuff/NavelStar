@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import casesRaw from "../../contracts/adopt-cases.json?raw";
 import movedRaw from "../../contracts/adopt-on-backend.json?raw";
 import type { ChangeItemView } from "./api/writes";
-import { assess, assessUndo, changeKinds, type ChangeApply, type TombstoneRead, type UndoApply } from "./changeList";
+import { assess, assessUndo, changeKinds, withoutEdits, type ChangeApply, type TombstoneRead, type UndoApply } from "./changeList";
 import type { Work } from "./types";
 import { undoWorkOf, workTextOf } from "./variants/VariantAWrite";
 
@@ -14,7 +14,8 @@ import { undoWorkOf, workTextOf } from "./variants/VariantAWrite";
  * 真相，只有后端照它比；这里只核它在、每一类都有。期望值是生成脚本（`adoptCases.generate.test.ts`）拿前端的判定跑出来冻住的，
  * 后端那一份照它移植、照它对拍；这里红了就是前端这一侧的判定动过了——两边一起改、重生成合同，不改这份测试。
  *
- * 只比 `outcome` + `apply`（卡面上摆的字不进合同）。每条用例单独一个 it，一次改动踩中几条时看得出是哪几条。
+ * 只比 `outcome` + `apply`（卡面上摆的字不进合同）。每条用例单独一个 it，一次改动踩中几条时看得出是哪几条。章节正文那一种的 `apply` 摘掉 `edits` 再比
+ * （`withoutEdits`：那一格是前端给节拍范围用的改动位置，EXP-BATCH17「单 36 补」，不进合同）。
  */
 
 type Expect<T> = { outcome: string; apply: T | null };
@@ -59,7 +60,7 @@ describe("判定（contracts/adopt-cases.json 的 cases）", () => {
   for (const one of contract.cases) {
     it(one.name, () => {
       const verdict = assess(one.item, workTextOf(one.work, {}));
-      expect({ outcome: verdict.outcome, apply: "apply" in verdict ? verdict.apply : null }).toEqual(one.expect);
+      expect({ outcome: verdict.outcome, apply: withoutEdits("apply" in verdict ? verdict.apply : null) }).toEqual(one.expect);
     });
   }
 });
@@ -73,7 +74,7 @@ describe("撤回判定（contracts/adopt-cases.json 的 undo）", () => {
   for (const one of contract.undo) {
     it(one.name, () => {
       const verdict = assessUndo(one.item, undoWorkOf(one.now), one.tombstone);
-      expect({ outcome: verdict.outcome, apply: verdict.outcome === "revertible" ? verdict.apply : null }).toEqual(one.expect);
+      expect({ outcome: verdict.outcome, apply: withoutEdits(verdict.outcome === "revertible" ? verdict.apply : null) }).toEqual(one.expect);
     });
   }
 });

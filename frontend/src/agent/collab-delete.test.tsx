@@ -9,8 +9,10 @@ import { VariantA } from "../variants/VariantA";
  * 删协作记录（作者 10-07：「历史协作可以删除单轮，或删除整个thread。在最外部thread list中可以删除 thread，删除x在右上角，hover可见；
  * thread里可以删除某一轮，也是删除x在右上角hover可见。」；order-fe-collab-delete）。
  *
- * 假后端照真后端的规矩记状态（`backend/collab.py` 的 `delete_round` / `delete_thread`）：删一轮连它提的提议一起删、删到最后一轮整条
- * 对话一起删、在跑的那一轮 409。测试问屏幕上变成了什么、发了哪几笔、live 那一队变成了什么。
+ * 假后端照真后端的规矩记状态（`backend/collab.py` 的 `delete_round` / `delete_thread`），只记协作栏读的那几条（不带 `includeDeleted`）看得见的那一面：
+ * 删一轮，它和它提的提议就不在那几条回包里了；删到最后一轮整条对话一起不在；在跑的那一轮 409。~~删一轮连它提的提议一起删~~：单 35（be 0bd2506）起
+ * 真后端是挪进「已删除」，「协作对话管理」里还找得回（那一面在 `CollabManage.test.tsx`）；从协作栏这头看和真删一样。每一组带 `deleted`（缺省那一份
+ * 全是 false），同真回包。测试问屏幕上变成了什么、发了哪几笔、live 那一队变成了什么。
  *
  * 书：「chapter:c3」两轮——ra（a1 已采纳、a2 待处理）、rb（b1 待处理）；「chapter:c1」一轮 rc（c1x 已放弃）。提议改的是第 3 章里真有的
  * 两句（live 那一队要定位得住才算数）。
@@ -67,7 +69,7 @@ function backend(options: { runningRound?: string } = {}) {
     [...threads.entries()].flatMap(([threadId, rounds]) =>
       rounds
         .filter((round) => round.itemIds.length > 0)
-        .map((round) => ({ id: round.id, threadId, roundId: round.id, createdAt: "2026-10-07T00:00:00Z", status: "pending" as const })),
+        .map((round) => ({ id: round.id, threadId, roundId: round.id, createdAt: "2026-10-07T00:00:00Z", status: "pending" as const, deleted: false })),
     );
   const sent: Sent[] = [];
   let minted = 0;
@@ -79,9 +81,6 @@ function backend(options: { runningRound?: string } = {}) {
       const url = String(input instanceof Request ? input.url : input);
       const method = (init?.method ?? "GET").toUpperCase();
       sent.push({ method, url });
-      if (url.includes("/settings/collaboration")) {
-        return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
-      }
       if (url.includes("/agent/chat")) {
         const body = init?.body === undefined || init.body === null ? null : String(init.body);
         // 空体那一趟是探测模型配没配：回 400 = 配了。
@@ -243,25 +242,23 @@ describe("删协作记录 · 目录里删一整条", () => {
     }
   });
 
-  it("确认框说清会一起没的：几轮、几条提议、几条没处理、已采纳的不撤回；焦点在「取消」，取消一笔不发", async () => {
+  it("确认框：「删除这条对话？可以在「协作对话管理」里找回。」（EXP-BATCH15 单 35；~~说清会一起没的：几轮、几条提议、几条没处理、已采纳的不撤回~~）；焦点在「取消」，取消一笔不发", async () => {
     const book = backend();
     open();
     await openDirectory();
     fireEvent.click(within(threadRow("chapter:c3")!).getByRole("button", { name: "删除这条对话" }));
     expect(dialog()).toHaveAccessibleName("删除这条对话");
-    expect(dialog()).toHaveTextContent(
-      "删除这条对话？里面 2 轮对话和 3 条改动提议会一起删掉。其中 2 条还没处理。已经采纳进书里的改动不会撤回。",
-    );
+    expect(dialog()).toHaveTextContent("删除这条对话？可以在「协作对话管理」里找回。");
     expect(within(dialog()).getByRole("button", { name: "取消" })).toHaveFocus();
     fireEvent.click(within(dialog()).getByRole("button", { name: "取消" }));
     await act(async () => undefined);
     expect(deletes(book.sent)).toEqual([]);
     expect(threadRow("chapter:c3")).not.toBeNull();
 
-    // 只有已放弃的那一条：不说没处理、不说已采纳。
+    // 另一条（只有已放弃的那一条）：同一句，不再按提议拼。
     fireEvent.click(within(threadRow("chapter:c1")!).getByRole("button", { name: "删除这条对话" }));
-    expect(dialog()).toHaveTextContent("删除这条对话？里面 1 轮对话和 1 条改动提议会一起删掉。");
-    expect(dialog().textContent).not.toMatch(/还没处理|不会撤回/);
+    expect(dialog()).toHaveTextContent("删除这条对话？可以在「协作对话管理」里找回。");
+    expect(dialog().textContent).not.toMatch(/会一起删掉|还没处理|不会撤回/);
   });
 
   it("点头之后发 DELETE、那一行没了、目录原地重读", async () => {
@@ -301,21 +298,19 @@ describe("删协作记录 · 对话里删一轮", () => {
     for (const round of rounds()) expectHoverOnly(within(round).getByRole("button", { name: "删除这一轮" }));
   });
 
-  it("确认框：这一轮几条提议、几条没处理、已采纳的不撤回；取消一笔不发", async () => {
+  it("确认框：「删除这一轮？可以在「协作对话管理」里找回。」（单 35；~~这一轮几条提议、几条没处理、已采纳的不撤回~~）；取消一笔不发", async () => {
     const book = backend();
     open();
     await enterC3();
     fireEvent.click(within(rounds()[0]).getByRole("button", { name: "删除这一轮" }));
     await waitFor(() =>
-      expect(dialog()).toHaveTextContent(
-        "删除这一轮？这一轮的对话和它提的 2 条改动提议会一起删掉。其中 1 条还没处理。已经采纳进书里的改动不会撤回。",
-      ),
+      expect(dialog()).toHaveTextContent("删除这一轮？可以在「协作对话管理」里找回。"),
     );
     expect(dialog()).toHaveAccessibleName("删除这一轮");
     fireEvent.click(within(dialog()).getByRole("button", { name: "取消" }));
     fireEvent.click(within(rounds()[1]).getByRole("button", { name: "删除这一轮" }));
-    await waitFor(() => expect(dialog()).toHaveTextContent("删除这一轮？这一轮的对话和它提的 1 条改动提议会一起删掉。其中 1 条还没处理。"));
-    expect(dialog().textContent).not.toContain("不会撤回");
+    await waitFor(() => expect(dialog()).toHaveTextContent("删除这一轮？可以在「协作对话管理」里找回。"));
+    expect(dialog().textContent).not.toMatch(/会一起删掉|不会撤回/);
     fireEvent.click(within(dialog()).getByRole("button", { name: "取消" }));
     await act(async () => undefined);
     expect(deletes(book.sent)).toEqual([]);
@@ -402,7 +397,7 @@ describe("删协作记录 · 对话里删一轮", () => {
     await waitFor(() => expect(within(rounds()[0]).getByRole("button", { name: "删除这一轮" })).toBeInTheDocument());
     const threadId = session().threadPin?.threadId ?? session().draftThread?.threadId;
     fireEvent.click(within(rounds()[0]).getByRole("button", { name: "删除这一轮" }));
-    await waitFor(() => expect(dialog()).toHaveTextContent("删除这一轮？这一轮的对话会一起删掉。"));
+    await waitFor(() => expect(dialog()).toHaveTextContent("删除这一轮？可以在「协作对话管理」里找回。"));
     fireEvent.click(within(dialog()).getByRole("button", { name: "删除" }));
     await waitFor(() => expect(deletes(book.sent)).toEqual([`threads/${threadId}/rounds/srv-1`]));
     expect(book.threads().has(threadId!)).toBe(false);

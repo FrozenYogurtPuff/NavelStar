@@ -170,7 +170,10 @@ test("「青绫纸」开头写三段再拿回存的那一份：三个节拍盖�
   await saveManual(history, LABEL);
   await closeHistory(page, history);
 
-  // 开头另起三段（exp 第四批 B2 那个场景）：先在最前面回车空出一行、挪上去再写——字落在「雨停」前面、不归它，节拍跟着往后挪，盖的字照旧。
+  // 开头另起三段（exp 第四批 B2 那个场景）：先在最前面回车空出一行、挪上去再写。
+  // ~~字落在「雨停」前面、不归它，节拍跟着往后挪，盖的字照旧~~——单 36（EXP-BATCH16 · R14，作者 11-10）起「在一个节拍第一段段首回车、再回上一行打的，
+  // 也归这个节拍（同拆段）」：这三段归了「雨停」。要「那一份之后章首多了三段、不归任何节拍」，作者自己把「雨停」的起点拖回它原来那一段（下面，拖节拍边界
+  // 那一路），拿回那一份的判据一句不改。
   // ~~光标放在第一段开头直接打~~：打进去的字落在「雨停」的第一段里，那一拍把它吞进去、照旧从 0 开始。
   await caretAtStart(page);
   await page.keyboard.press("Enter");
@@ -189,7 +192,30 @@ test("「青绫纸」开头写三段再拿回存的那一份：三个节拍盖�
   await expect(saveStatus(page)).toHaveText("已保存");
   const written = readChapterTextFromDisk(world.packagePath, CHAPTER);
   const prefix = written.slice(0, written.length - saved.text.length);
-  expect(coveredOnDisk(world).beats).toEqual(saved.beats);
+  // 新写的三段归了「雨停」（单 36 规矩 2）。把「雨停」的起点把手拖到它原来那一段（「雨落到第三更才停」）上：三段让出来、不归任何节拍。
+  await expect.poll(() => coveredOnDisk(world).beats.find((beat) => beat.id === "b4")?.words?.startsWith("新开头一。") ?? false).toBe(true);
+  await page.getByRole("button", { name: "调整节拍「雨停」的正文范围" }).click();
+  const startHandle = page.getByRole("slider", { name: "调整节拍「雨停」起始段落" });
+  await expect(startHandle).toBeVisible();
+  const grip = (await startHandle.boundingBox())!;
+  const target = await editor(page).evaluate((root) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      const at = (node.textContent ?? "").indexOf("雨落到第三更才停");
+      if (at < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + 1);
+      const rect = [...range.getClientRects()].find((one) => one.width > 0)!;
+      return rect.top + rect.height / 2;
+    }
+    throw new Error("正文里没有「雨落到第三更才停」");
+  });
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2, target, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(() => coveredOnDisk(world).beats, { timeout: 15_000 }).toEqual(saved.beats);
 
   // 那一份之后才建的一拍，圈住新写的三段：那一份里没有这几个字，拿回以后它该没落位。
   const created = await fetch(`${world.backendBase}/chapters/c3/beats`, {

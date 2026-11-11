@@ -153,8 +153,9 @@ describe("Firefox 里按回车：正文那串字正好多一个 \\n", () => {
     // 插进去的那一截同重铺出来的样子：段距占位（这个字号、段距那一档的高）、一个换行；认 each-line，没有缩进占位。
     expect(breakBefore(editor, "七八九十。")).toEqual(['"\\n"', "gap:57px", '"乙段六"']);
     expect(editor.querySelectorAll("[data-paragraph-gap]")).toHaveLength(3);
-    expect(onTextChange).toHaveBeenLastCalledWith(FF158.want);
-    expect(onTextChange).not.toHaveBeenCalledWith(FF158.savedAfterEnter);
+    // 只比交出去的正文（第一个参数）：单 36 · R14 起编辑器还交第二个参数（改在哪儿，`editEndingAt`）。~~整个调用比~~：多一个参数，`not.toHaveBeenCalledWith` 就永远比不上、碰巧绿。
+    expect(onTextChange.mock.calls.at(-1)?.[0]).toBe(FF158.want);
+    expect(onTextChange.mock.calls.map((call) => call[0])).not.toContain(FF158.savedAfterEnter);
     expect(editor.textContent).toBe(FF158.want);
     // 一个 `<div>` 都没有：同重铺出来的样子（字、段距占位、换行、字）。
     expect(editor.querySelector("div")).toBeNull();
@@ -173,7 +174,7 @@ describe("Firefox 里按回车：正文那串字正好多一个 \\n", () => {
     expect(calls.map(([command]) => command)).toEqual(["insertHTML"]);
     // 段距占位、一个换行、缩进占位（2 字宽）——同重铺出来的样子。
     expect(breakBefore(editor, "七八九十。")).toEqual(["indent:2em", '"\\n"', "gap:57px"]);
-    expect(onTextChange).toHaveBeenLastCalledWith(FF109.want);
+    expect(onTextChange.mock.calls.at(-1)?.[0]).toBe(FF109.want);
     expect(editor.textContent).toBe(FF109.want);
     const selection = window.getSelection()!;
     expect(selection.anchorNode?.textContent).toBe("七八九十。");
@@ -191,7 +192,7 @@ describe("Firefox 里按回车：正文那串字正好多一个 \\n", () => {
     act(() => editor.focus());
     caretIn(editor, "乙段六七", 3);
     expect(pressEnter(editor, "insertLineBreak")).toBe(true);
-    expect(onTextChange).toHaveBeenLastCalledWith(FF158.want);
+    expect(onTextChange.mock.calls.at(-1)?.[0]).toBe(FF158.want);
   });
 
   it("在整章最末尾按回车（认 each-line）：补一个 0 宽的缩进占位，新的那一行画得出来、光标落在它后面那个（补的空）文本节点里", () => {
@@ -204,7 +205,7 @@ describe("Firefox 里按回车：正文那串字正好多一个 \\n", () => {
     expect(calls.map(([command]) => command)).toEqual(["insertHTML"]);
     expect(paragraphBreakHTML(20, "wide", null, true)).toContain('data-paragraph-indent=""');
     expect(paragraphBreakHTML(20, "wide", null, false)).not.toContain("data-paragraph-indent");
-    expect(onTextChange).toHaveBeenLastCalledWith(`${FF158.before.innerText}\n`);
+    expect(onTextChange.mock.calls.at(-1)?.[0]).toBe(`${FF158.before.innerText}\n`);
     const indent = editor.querySelector<HTMLElement>("[data-paragraph-indent]")!;
     expect(indent.style.width).toBe("0em");
     // 不可编辑：真 Firefox 158 里可编辑的那种，接着打的字会打进它里面。

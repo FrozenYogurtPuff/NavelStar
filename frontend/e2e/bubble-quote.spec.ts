@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleEchoWorld, type World } from "./lib/world";
+import { enterFromDirectory } from "./lib/openThread";
 
 /**
  * 对话气泡顶上的引用块（作者 10-11：「在卡片上附理由重新修改后……UI上没有显示是针对哪一个卡片的修改……请在输入中可以加上引用回复之类的
@@ -49,7 +50,8 @@ const quoteOf = (round: Locator) => round.locator("[data-round-quote]");
 async function openConversation(page: Page) {
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
-  await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  // 刷新以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
+  await enterFromDirectory(page, sidebar(page), sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first());
   await expect(rounds(page).first()).toBeVisible({ timeout: 30_000 });
 }
 

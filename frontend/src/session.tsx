@@ -165,6 +165,8 @@ import {
   defaultBeatColor,
   remapBeatRangesAfterTextChange,
   shiftBeatRangesAcrossEdits,
+  shiftBeatRangesAtEdits,
+  type BeatRangeClaim,
 } from "./manuscript";
 import {
   buildNarrativeOrder,
@@ -1441,11 +1443,16 @@ export type Session = {
    * 查找的替换会），节拍范围按累计位移精确挪；不交就退回求公共前后缀那条路，也就是
    * 「一次连续改动」——敲字确实是那样，散点替换不是。两条路的分工写在
    * `manuscript.ts` 的 `shiftBeatRangesAcrossEdits` 抬头上。
+   *
+   * `located`（EXP-BATCH16 单 36 · R14）：这几处是**确知的改动位置**——作者在编辑器里打字、回车、粘贴（编辑器按光标交出来）、工具条「粘贴」、采纳 /
+   * 撤回 AI 的正文提议。走 `manuscript.ts` 的 `shiftBeatRangesAtEdits`：节拍交界上的插入照「末尾接着写归前一个、段首回车归后一个」归，回车出来的
+   * 空行也记得是从哪个节拍里出来的（`heldClaimsRef`）。不给就是查找替换那一路（`shiftBeatRangesAcrossEdits`，一个字没动）。
    */
   setDraftText: (
     chapterId: string,
     text: string,
     edits?: readonly TextEdit[],
+    located?: "located",
   ) => WriteRefusal | undefined;
   setBeatRanges: (updates: readonly BeatRangeUpdate[]) => void;
   addBeat: (chapterId: string, title: string) => string | null;
@@ -2347,6 +2354,16 @@ type OutlineDrafts = {
 function sameRange(a: BeatTextRange | null, b: BeatTextRange | null): boolean {
   if (a === null || b === null) return a === b;
   return a.start === b.start && a.end === b.end;
+}
+
+/** 两组节拍范围一模一样（同一组节拍、每一条起止都一样）。`heldClaimsRef` 拿它认「范围没被别处动过」。 */
+function sameRanges(
+  a: Readonly<Record<string, BeatTextRange | null>>,
+  b: Readonly<Record<string, BeatTextRange | null>>,
+): boolean {
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((key) => key in b && sameRange(a[key] ?? null, b[key] ?? null));
 }
 
 /**
@@ -4044,6 +4061,15 @@ function SessionState({
       ),
   );
   const beatsByChapterRef = useRef(beatsByChapter);
+  /**
+   * 位置确知的那几路上一次挪完节拍范围之后（`setDraftText` 带 `located`），每一章**没吸到整段之前**那一份（`shiftBeatRangesAtEdits` 的 `claims`），
+   * 连同那一刻的正文和吸好的范围。下一笔位置确知的改动只在「正文和范围都还是这一份」时接着用它——回车出来的那一行空着，吸附把范围缩回去了，
+   * 下一笔在那一行上打的字要还认得是从哪个节拍里回车出来的（单 36 · R14）。别处改过正文（撤销、全部替换、采纳落地……）或范围（拖边界、拆合
+   * 落地、后端重读……）就对不上，自然作废，照现在的范围算。
+   */
+  const heldClaimsRef = useRef<
+    Record<string, { text: string; ranges: Record<string, BeatTextRange | null>; claims: Record<string, BeatRangeClaim> }>
+  >({});
 
   nodesRef.current = nodes;
   workTitleRef.current = workTitle;
@@ -10678,7 +10704,7 @@ function SessionState({
       setCardExistence,
       timeNodeId,
       setTimeNodeId,
-      setDraftText: (targetChapterId, text, edits) => {
+      setDraftText: (targetChapterId, text, edits, located) => {
         // 拆 / 合在路上：这一章冻结，打进来的字不收（见 `freezeChapters`）。采纳那条路要知道这一笔没写（`WriteRefusal`）。
         const frozen = frozenRefusal(targetChapterId);
         if (frozen !== undefined) return frozen;
@@ -10699,10 +10725,27 @@ function SessionState({
         // 没存上的字在浏览器里留底（M1）：隔一小会儿写一次。
         scheduleBackupRef.current();
         const beats = beatsByChapterRef.current[targetChapterId] ?? [];
+        const held = heldClaimsRef.current[targetChapterId];
+        delete heldClaimsRef.current[targetChapterId];
         if (chapter !== undefined && beats.length > 0) {
           const current = rangesOf(beats);
+          /*
+            位置确知（单 36 · R14）：上一次留下的「没吸之前」那一份只在正文和范围都没被别处动过时接着用（`heldClaimsRef`）。
+          */
+          const atEdits =
+            edits !== undefined && located === "located"
+              ? shiftBeatRangesAtEdits(
+                  text,
+                  edits,
+                  beatOffsets(beats),
+                  current,
+                  held !== undefined && held.text === previousText && sameRanges(held.ranges, current) ? held.claims : null,
+                )
+              : null;
           const remapped =
-            edits === undefined
+            atEdits !== null
+              ? atEdits.ranges
+              : edits === undefined
               ? remapBeatRangesAfterTextChange(
                   previousText,
                   text,
@@ -10770,6 +10813,14 @@ function SessionState({
             targetChapterId,
             beats.map((beat) => ({ ...beat, range: merged[beat.id] ?? null })),
           );
+          if (atEdits !== null) {
+            const landed = Object.fromEntries(beats.map((beat) => [beat.id, merged[beat.id] ?? null]));
+            // 跟随文末那一个（或者被它挪过的那几个）落下的范围不是这次位移吸出来的：那几个不留「没吸之前」，照落下的算。
+            const claims = Object.fromEntries(
+              Object.entries(atEdits.claims).filter(([id]) => sameRange(atEdits.ranges[id] ?? null, landed[id] ?? null)),
+            );
+            heldClaimsRef.current[targetChapterId] = { text, ranges: landed, claims };
+          }
         }
         // 正文与它带着挪动的那组范围是同一个 job：打字让末尾跟随的节拍一路长长，
         // 两者分开发就会有一瞬间「范围超出已存正文」——服务端会当场判越界。

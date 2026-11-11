@@ -2805,11 +2805,17 @@ export function isChangeItemView(value: unknown): value is ChangeItemView {
   );
 }
 
-/** 一个 thread 提过的所有清单。`threadId` 是必给的——面板永远只看当前这一根线。 */
+/**
+ * 一个 thread 提过的所有清单。`threadId` 是必给的——面板永远只看当前这一根线。
+ *
+ * `includeDeleted`（EXP-BATCH15 单 35，合同 `contracts/collab-manage.json` 的 `includeDeleted`）：连已删除那几轮（单删的、整条删的）提的清单一起要，
+ * 每一组的 `deleted` 标着它在不在已删除里。只有「协作对话管理」带；不带（缺省）同协作栏那一份，后端不给已删除的。
+ */
 export async function listChangeSets(
   threadId: string,
+  includeDeleted = false,
 ): Promise<Fetched<ChangeSetView[]>> {
-  const answered = await request(`/change-sets?threadId=${id(threadId)}`, "GET");
+  const answered = await request(`/change-sets?threadId=${id(threadId)}${includeDeleted ? "&includeDeleted=true" : ""}`, "GET");
   return checked(
     answered,
     (value): value is ChangeSetView[] =>
@@ -2818,11 +2824,12 @@ export async function listChangeSets(
   );
 }
 
-/** 一个清单里的条目。 */
+/** 一个清单里的条目。`includeDeleted` 同 `listChangeSets`：已删除那几轮里的那一组也要（不带的话后端回不给）。 */
 export async function listChangeItems(
   setId: string,
+  includeDeleted = false,
 ): Promise<Fetched<ChangeItemView[]>> {
-  const answered = await request(`/change-sets/${id(setId)}/items`, "GET");
+  const answered = await request(`/change-sets/${id(setId)}/items${includeDeleted ? "?includeDeleted=true" : ""}`, "GET");
   return checked(
     answered,
     (value): value is ChangeItemView[] =>

@@ -1,0 +1,184 @@
+"""量长度（单 33 第一步 ②，作者 11-10 批；方案原文 `orders/exp-batch13-plan.md`「单 33」②）：一条对话现在多长、模型能接多长。
+
+- **真数优先**：这条对话最近那一轮的最后一次请求，服务商报了用量（`collab.round_request_size`），「现在多长」就是那一次的输入 + 输出——
+  不是一轮几次请求的加总（`round_usage` 那一份是加总）。
+- **按字估**（`estimate_tokens`）：中日韩文字和全角标点一字算 1，别的字符三个算 1、向上取整（方案原文「服务商没报用量时中文按一字 ≥ 1 token
+  估、宁多勿少」）。每一次请求发出去之前，`agent` 的 `before_model_request` 钩子按这个估一遍真发出去的整份（消息、instructions、工具说明，
+  `estimate_request`），一轮存下时连同那一次服务商报的一起记下。
+- **校准**：「最近那一轮最后一次请求的真数 ÷ 那一次按字估的」，乘到每一轮的估数上（`thread_length` 的 `roundTokens`，第二步切哪用它）。
+  没真数就不乘（1）。
+- **模型能接多长**（`context_window`）：设置里作者给这个模型填的 > 内置的表（`KNOWN_CONTEXT_WINDOWS`）> 不知道按 `DEFAULT_CONTEXT_WINDOW`；
+  撞过一次「太长」（`run_errors.CONTEXT_TOO_LONG`）记下那一次有多大（`settings.learn_context_window`），比上面那个小就按它。作者在设置里
+  再填一次，撞过的那一下作废。
+"""
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+# 不知道的模型按这么长（方案原文「不知道的按 128k」）。
+DEFAULT_CONTEXT_WINDOW = 128_000
+# 常见模型能接多长：模型名去掉「厂商/」前缀、转小写以后按前缀认，先认先得。只放拿得准的；认不出的按 128k，作者能在设置里改。宁可少报：
+# 少报只是早一点提示 / 压缩，多报会撞「太长」。
+KNOWN_CONTEXT_WINDOWS: tuple[tuple[str, int], ...] = (
+    ("claude-", 200_000),
+    ("gpt-4.1", 1_047_576),
+    ("gpt-4o", 128_000),
+    ("gpt-5", 400_000),
+    ("o3", 200_000),
+    ("o4-mini", 200_000),
+    ("gemini-2.5-", 1_048_576),
+    ("deepseek-", 128_000),
+)
+# 设置里能填的范围（`PUT /settings/provider/profiles/{id}/context-window`）。
+MIN_CONTEXT_WINDOW = 1_000
+MAX_CONTEXT_WINDOW = 10_000_000
+
+
+def is_wide(ch: str) -> bool:
+    code = ord(ch)
+    return (0x2E80 <= code <= 0x9FFF or 0xAC00 <= code <= 0xD7AF or 0xF900 <= code <= 0xFAFF or 0xFE30 <= code <= 0xFE4F
+            or 0xFF00 <= code <= 0xFFEF or 0x20000 <= code <= 0x3FFFF)
+
+
+def estimate_tokens(text: str) -> int:
+    """按字估多少 token：中日韩文字、全角标点一字 1，别的三个字符 1（向上取整）。同第零步的量法（`worker-out/longchat/count_chat_lengths.py`）。"""
+    wide = sum(1 for ch in text if is_wide(ch))
+    return wide + math.ceil((len(text) - wide) / 3)
+
+
+def _part_text(part: Any) -> str:
+    """一个 part 发给模型时大约是什么字：工具调用是名字 + 参数，回包是名字 + 发出去的那一串，校验没过是那一段提示，别的是它的文字。"""
+    kind = getattr(part, "part_kind", None)
+    try:
+        if kind == "tool-call":
+            return f"{part.tool_name}{part.args_as_json_str()}"
+        if kind == "tool-return":
+            return f"{part.tool_name}{part.model_response_str()}"
+        if kind == "retry-prompt":
+            return str(part.model_response())
+    except (TypeError, ValueError):
+        return ""
+    content = getattr(part, "content", None)
+    if isinstance(content, str):
+        return content
+    if isinstance(content, Sequence):
+        return "".join(one for one in content if isinstance(one, str))
+    return ""
+
+
+def estimate_messages(messages: Iterable[Any]) -> int:
+    return sum(estimate_tokens(_part_text(part)) for message in messages for part in getattr(message, "parts", ()))
+
+
+@dataclass(frozen=True)
+class RequestSize:
+    """一次请求按字估有多大：`total` 是整份，`fixed` 是其中 instructions + 工具说明（每一次请求都带、不在历史里的那一截）。"""
+
+    total: int
+    fixed: int
+
+
+def estimate_request(messages: Sequence[Any], instruction_parts: Iterable[Any], tools: Iterable[Any]) -> RequestSize:
+    """真发出去的那一份（`before_model_request` 看到的 `ModelRequestContext`）按字估。"""
+    fixed = sum(estimate_tokens(str(getattr(part, "content", "") or "")) for part in instruction_parts)
+    for tool in tools:
+        schema = json.dumps(getattr(tool, "parameters_json_schema", {}) or {}, ensure_ascii=False, separators=(",", ":"))
+        fixed += estimate_tokens(f"{getattr(tool, 'name', '')}{getattr(tool, 'description', '') or ''}{schema}")
+    return RequestSize(total=fixed + estimate_messages(messages), fixed=fixed)
+
+
+def _bare(model: str) -> str:
+    return model.rsplit("/", 1)[-1].strip().lower()
+
+
+def known_context_window(model: str | None) -> int | None:
+    if not model:
+        return None
+    name = _bare(model)
+    return next((tokens for prefix, tokens in KNOWN_CONTEXT_WINDOWS if name.startswith(prefix)), None)
+
+
+def _positive(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def effective_context_window(profile: Mapping[str, Any] | None, model: str | None) -> dict[str, Any]:
+    """这个档案里这个模型能接多长：`{tokens, source}`，`source` 是 setting（作者填的）/ table（内置的表）/ default（不知道，128k）/ learned（撞过
+    「太长」记下的比上面那个小）。档案、模型都可以不给（测试换成桩的模型时没有），就是 default。"""
+    from .settings import CONTEXT_WINDOWS_KEY, LEARNED_CONTEXT_WINDOWS_KEY
+
+    authored = learned = None
+    if profile is not None and model:
+        windows = profile.get(CONTEXT_WINDOWS_KEY)
+        authored = _positive(windows.get(model)) if isinstance(windows, Mapping) else None
+        hits = profile.get(LEARNED_CONTEXT_WINDOWS_KEY)
+        learned = _positive(hits.get(model)) if isinstance(hits, Mapping) else None
+    known = known_context_window(model)
+    tokens, source = (authored, "setting") if authored else (known, "table") if known else (DEFAULT_CONTEXT_WINDOW, "default")
+    if learned is not None and learned < tokens:
+        return {"tokens": learned, "source": "learned"}
+    return {"tokens": tokens, "source": source}
+
+
+def context_window(profile_id: str | None, model: str | None) -> dict[str, Any]:
+    """同 `effective_context_window`，档案按 id 从全局设置里现读。"""
+    from .settings import profile_by_id
+
+    return effective_context_window(profile_by_id(profile_id) if profile_id else None, model)
+
+
+def calibration(record: Mapping[str, Any] | None) -> float:
+    """「真数 ÷ 按字估」：最近那一轮最后一次请求服务商报的输入，除以那一次按字估的整份。没有真数、没估过是 1（不校准）。"""
+    if record is None:
+        return 1.0
+    reported, estimated = record.get("inputTokens"), record.get("estimatedTokens")
+    if not isinstance(reported, int) or reported <= 0 or not isinstance(estimated, int) or estimated <= 0:
+        return 1.0
+    return reported / estimated
+
+
+def thread_length(package: str | Path, thread_id: str, *, profile_id: str | None = None, model: str | None = None) -> dict[str, Any]:
+    """这条对话现在多长（`GET /agent/threads/{thread_id}/length`）：
+
+    - `tokens` / `source`：最近那一轮最后一次请求服务商报了就是它的输入 + 输出（reported）；没报（服务商不回用量、那一轮一次请求都没回、
+      旧轮次没记）就是按字估、校准过的下一次请求大约多大（estimated）。
+    - `estimatedTokens`：按字估的那一份（下一次请求：固定那一截 + 重发的历史），乘过校准；`calibration` 是乘的那个数。
+    - `roundTokens`：重发的历史里每一轮多大（显示中的轮次、按先后，瘦身、指针之后），乘过校准。
+    - `limit` / `limitSource`：模型能接多长（`context_window`）。档案、模型不给就用这条对话最近那一轮记下的（`round_model`）。
+    """
+    from .collab import (
+        CollaborationNotFound,
+        last_request_size,
+        load_history_rounds,
+        round_model_of_latest,
+        thread_status,
+    )
+
+    # 已删除的整条不发给模型，也就没有「现在多长」（单 35）；已归档的照常量。
+    if thread_status(package, thread_id) in (None, "deleted"):
+        raise CollaborationNotFound("没有这条对话")
+    rounds = load_history_rounds(package, thread_id)
+    record = last_request_size(package, thread_id)
+    factor = calibration(record)
+    sizes = [estimate_messages(one) for one in rounds]
+    fixed = record["fixedTokens"] if record is not None else 0
+    estimated = math.ceil(factor * (fixed + sum(sizes)))
+    if record is not None and isinstance(record.get("inputTokens"), int):
+        tokens, source = int(record["inputTokens"]) + int(record.get("outputTokens") or 0), "reported"
+    else:
+        tokens, source = estimated, "estimated"
+    if profile_id is None and model is None:
+        used = round_model_of_latest(package, thread_id)
+        if used is not None:
+            profile_id, model = used
+    window = context_window(profile_id, model)
+    return {
+        "tokens": tokens, "source": source, "estimatedTokens": estimated, "calibration": round(factor, 4),
+        "roundTokens": [math.ceil(factor * size) for size in sizes],
+        "limit": window["tokens"], "limitSource": window["source"],
+    }
