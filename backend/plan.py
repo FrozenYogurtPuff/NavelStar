@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
-from . import field_templates
+from . import field_templates, tombstone_more
 from .storage import NotFoundError, PackageError, closed_after, open_package
 
 
@@ -283,6 +283,7 @@ def story_line_delete_impact(package: str | Path, line_id: str) -> dict[str, int
 def delete_story_line(package: str | Path, line_id: str, *, tombstone: bool = False) -> dict[str, Any]:
     with _write_package(package) as conn:
         _require(conn, "story_line", line_id, "story line")
+        payload = tombstone_more.capture(conn, "storyLineRemove", line_id) if tombstone else None  # 单 31 第一步 ①
         node_ids = [str(row[0]) for row in conn.execute(
             "SELECT id FROM plan_node WHERE line_id=? ORDER BY position,id", (line_id,)
         )]
@@ -293,7 +294,7 @@ def delete_story_line(package: str | Path, line_id: str, *, tombstone: bool = Fa
         conn.execute("DELETE FROM story_line WHERE id=?", (line_id,))
         _set_order(conn, "story_line", "1=1", (), _ordered_ids(conn, "story_line"))
         revision = _bump(conn)
-    return {"revision": revision, "deleted": [line_id, *node_ids, *ref_ids]}
+    return tombstone_more.attach(package, {"revision": revision, "deleted": [line_id, *node_ids, *ref_ids]}, "storyLineRemove", line_id, payload)
 
 
 def validate_plan_node_landing(

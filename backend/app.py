@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, model_validator
 from starlette.background import BackgroundTask
 
 from . import agent as _agent
+from . import autosave
 
 # This module is the composition root. Modules that register aggregate loaders
 # or cascade actions do so at import, so every one of them must be imported
@@ -904,6 +905,15 @@ class TimelineProposal(ResponseModel):
     thread_title: str | None
 
 
+class TimelineDependency(ResponseModel):
+    """拿回这一条之前得先拿回的另一块墓碑（依赖也被删了，CONTROL 11-11 补）：作者勾上、先拿回它。"""
+
+    tombstone_id: str
+    kind: str
+    title: str
+    restorable: bool
+
+
 class TimelineDeletion(ResponseModel):
     """时间线上的一次删除（一块墓碑）。`restorable` / `why`：现在拿不拿得回、拿不回的一句人话；`restored_at`：已经拿回过。"""
 
@@ -918,6 +928,7 @@ class TimelineDeletion(ResponseModel):
     restorable: bool
     why: str | None
     restored_at: str | None
+    depends_on: list[TimelineDependency]
 
 
 class HistoryTimeline(ResponseModel):
@@ -1696,6 +1707,8 @@ async def history_write_guard(request: Request) -> None:
                     Path(package).name,
                     type(exc).__name__,
                 )
+            # 写作中每小时自动存一份（单 31 第一步 ④，`autosave`）：只看一眼时间，要存就另起线程等这一笔写完再存，不挡这一笔。
+            autosave.after_write(package)
 
 
 class NoPackageSelectedError(Exception):
@@ -3228,7 +3241,11 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         try:
             revision, _ = restore_tombstone(selected, tombstone)
         except RestoreConflict as exc:
-            return JSONResponse(status_code=409, content={"error": "already_modified", "detail": plain_reasons(exc.reasons)})
+            # 拿不回是因为依赖也被删了（单 31 第一步，CONTROL 11-11 补）：列出得先拿回的那几块墓碑（`history_timeline.depends_on`），没有是空。
+            from .history_timeline import depends_on
+
+            return JSONResponse(status_code=409, content={"error": "already_modified", "detail": plain_reasons(exc.reasons),
+                                                          "dependsOn": depends_on(str(selected), tombstone_id)})
         return {"revision": revision}
 
     def restored_structure(selected: str, application: Mapping[str, Any]) -> dict[str, Any] | JSONResponse:

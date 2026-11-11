@@ -78,7 +78,8 @@ def test_manual_history_survives_reopening_the_app(tmp_path: Path) -> None:
 
 
 # 只由后端某一条写入路自己打、`POST /history` 造不出来的那几种（标签里带着那一刻的事实，前端给不了）。
-SERVER_ONLY_SOURCES = {"before-delete"}
+# 「每小时自动存档」（单 31 第一步 ④）也只由后台那一处打（`autosave`），`POST /history` 造不出来。
+SERVER_ONLY_SOURCES = {"before-delete", "hourly"}
 
 
 def test_history_source_models_share_one_runtime_type() -> None:
@@ -405,6 +406,8 @@ def test_automatic_snapshot_labels_match_their_sources(tmp_path: Path) -> None:
         "before-delete": (lambda: before_delete_folder(path, "人物"), "删除文件夹「人物」前"),
         # 自动模式开跑之前那一份（作者 10-21）。
         "before-auto": (lambda: before_auto(path), "全自动模式开始前"),
+        # 每小时自动存档（单 31 第一步 ④，`autosave._save` 打的就是这一句）。
+        "hourly": (lambda: create_version(path, source="hourly", label="每小时自动存档"), "每小时自动存档"),
     }
     assert set(expected) == set(AUTOMATIC_SOURCES)
     for source, (create, label) in expected.items():

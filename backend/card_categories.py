@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-from . import field_templates
+from . import field_templates, tombstone_more
 from .aggregate import aggregate_assembler
 from .storage import NotFoundError, PackageError, new_ulid, open_package
 
@@ -461,12 +461,13 @@ def delete_category(package_path: str | Path, category_id: str, *, tombstone: bo
     """删一个分类：同一类里用它的卡变成未分类（分类清成空串），回清了几张（`cleared`）。"""
     with _write_package(package_path) as conn:
         row = _require_category(conn, category_id)
+        payload = tombstone_more.capture(conn, "cardCategoryRemove", category_id) if tombstone else None  # 单 31 第一步 ①
         kind = _kind(str(row["kind"]))
         cleared = conn.execute(f"UPDATE {kind} SET type='' WHERE type=?", (str(row["name"]),)).rowcount
         conn.execute("DELETE FROM card_category WHERE id=?", (category_id,))
         _renumber(conn, kind)
         revision = _bump_revision(conn)
-    return {"revision": revision, "cleared": int(cleared)}
+    return tombstone_more.attach(package_path, {"revision": revision, "cleared": int(cleared)}, "cardCategoryRemove", category_id, payload)
 
 
 def reorder_categories(package_path: str | Path, kind: str, ids: list[str]) -> dict[str, int]:

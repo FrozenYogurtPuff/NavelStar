@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from . import tombstone_more
 from .card_categories import ensure as ensure_category
 from .card_categories import put_back as put_back_category
 from .manuscript_structure import beat_row, chapter_row, text_ref_row, utf16_len, utf16_slice
@@ -87,7 +88,10 @@ def get(package: str, tombstone_id: str) -> dict[str, Any] | None:
 # 自己删那几种、也要 ⌘Z 的时候再放进来（卡和这里共用的是同一份复原：`restore_tombstone`）。
 # ~~只靠前端自觉~~：这两种采纳 AI 提议时也打（删节点、删概念卡的提议），那一份归那张提议卡——从这里复原会绕过它，卡上照旧写着
 # 「已采纳」、再去卡上撤回撞 409。所以通用口子见到有采纳记录指着的墓碑一律拒（`adopted_by`），作者自己删的那几笔照收。
-GENERIC_RESTORE_KINDS: frozenset[str] = frozenset({"planNodeRemove", "conceptRemove"})
+# 单 31 第一步 ①（作者 11-10 批）：作者从界面删的每一种都放进来——原来那七种（时刻、计划节点、关系、设定卡、章、节拍、对应正文）加上
+# `tombstone_more` 那九种。采纳 AI 提议时打的那几块照旧拒（`adopted_by`，到提议卡上撤回）。
+GENERIC_RESTORE_KINDS: frozenset[str] = frozenset({"planNodeRemove", "conceptRemove", "timePointRemove", "relationRemove", "chapterRemove",
+                                                   "beatRemove", "planNodeRefRemove"}) | tombstone_more.KINDS
 
 # 通用口子拒「采纳 AI 提议时打的墓碑」那一句（409 `adopted_proposal` 的 `detail`）。
 ADOPTED_BY_PROPOSAL = "这一笔是采纳 AI 提议时删的，到那张提议卡上撤回"
@@ -113,12 +117,33 @@ _PLAIN_REASONS = {
     "relation still exists": "连带删掉的关系卡，id 已经被别的关系卡占了",
     "relation endpoint is missing": "连带删掉的关系卡，另一头的卡已经没了",
     "relation existence time point is missing": "连带删掉的关系卡，存在时间定在的时间点已经没了",
+    # 单 31 第一步 ①：章、节拍、时间点、关系卡、对应正文作者删了也走通用口子（原来只从提议卡上撤回、这几句不上屏），每一条原因都要有人话
+    # （`test_history_timeline.py` 按 AST 收齐 `validate` 能报的每一条来比）。
+    "time_node ids are no longer absent": "这些时间点的 id 已经被占了",
+    "chapter ids are no longer absent": "这一章的 id 已经被别的章占了",
+    "beat ids are no longer absent": "节拍的 id 已经被占了",
+    "text_ref ids are no longer absent": "对应正文的 id 已经被占了",
+    "time parent is missing": "它原来在的时间段已经没了",
+    "plan_node reference changed": "原来定在它上面的计划节点后来改过、删过",
+    "text_ref reference changed": "原来定在它上面的对应正文后来改过、删过",
+    "chapter reference changed": "原来定在它上面的章后来改过、删过",
+    "card snapshot reference changed": "有张卡在这一刻又有了一版描述",
+    "card snapshot card is missing": "在这一刻有描述的那张卡已经没了",
+    "card field value card is missing": "在这一刻有字段值的那张卡已经没了",
+    "card existence reference changed": "存在时间定在它上面的那张卡，存在时间后来改过",
+    "chapter volume is missing": "它原来在的那一卷已经没了",
+    "chapter time point is missing": "它定在的时间点已经没了",
+    "text reference plan node is missing": "它挂在的计划节点已经没了",
+    "text reference position is occupied": "它在那个节点里原来的位置已经被别的对应正文占了",
+    "beat chapter is missing": "它原来在的那一章已经没了",
+    "beat range is outside chapter text": "那一章的正文变短了，这一拍原来的范围已经超出正文",
+    "beat range overlaps existing beat": "这一拍原来的范围已经被别的节拍占了",
 }
 
 
 def plain_reasons(reasons: list[str]) -> str:
     """复原不了的那几条原因，说成一句人话。"""
-    words = list(dict.fromkeys(_PLAIN_REASONS.get(reason, reason) for reason in reasons))
+    words = list(dict.fromkeys(_PLAIN_REASONS.get(reason) or tombstone_more.PLAIN_REASONS.get(reason, reason) for reason in reasons))
     return "复原不了：" + "；".join(words)
 
 
@@ -340,6 +365,9 @@ def capture_chapter(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
     ]
     return {
         "chapter": chapter_row(row),
+        # 正文改了几次（`chapter.version`）也记下：拿回时照原值放回去，不落回缺省的 0——旧摘要对版本号（`index_reading`），
+        # 另一个窗口停在更早那一版上写进来也靠它挡（单 31 第一步，探针 B）。旧墓碑没这一格就照旧是 0。
+        "chapterVersion": int(row["version"]),
         "beats": beats,
         "textRefs": references,
         "siblingsAfter": _ids(
@@ -391,6 +419,8 @@ def capture_text_ref(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]
 
 
 def capture(conn: sqlite3.Connection, kind: str, target_id: str) -> dict[str, Any]:
+    if kind in tombstone_more.KINDS:  # 单 31 第一步 ①：作者从界面删的另外九种
+        return tombstone_more.capture(conn, kind, target_id)
     if kind == "timePointRemove":
         return capture_time(conn, target_id)
     if kind == "planNodeRemove":
@@ -666,6 +696,8 @@ def validate_text_ref(conn: sqlite3.Connection, payload: dict[str, Any]) -> list
 
 
 def validate(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> list[str]:
+    if kind in tombstone_more.KINDS:
+        return tombstone_more.validate(conn, kind, payload)
     if kind == "timePointRemove":
         return validate_time(conn, payload)
     if kind == "planNodeRemove":
@@ -744,6 +776,8 @@ def _restore_locks(conn: sqlite3.Connection, rows: list[dict[str, Any]]) -> None
 
 
 def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dict[str, Any]:
+    if kind in tombstone_more.KINDS:
+        return tombstone_more.restore(conn, kind, payload)
     from .cards import _load_cards
     from .storage import _load_chapters, _load_plan_nodes, _load_time_nodes
 
@@ -875,7 +909,7 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dic
         where = "volume_id IS ?"
         args = (volume_id,)
         _park_siblings(conn, "chapter", where, args)
-        _insert_rows(conn, "chapter", [chapter_row(chapter, for_storage=True)])
+        _insert_rows(conn, "chapter", [{**chapter_row(chapter, for_storage=True), "version": int(payload.get("chapterVersion", 0))}])
         for beat in payload["beats"]:
             _insert_rows(conn, "beat", [beat_row(beat, for_storage=True)])
             restored_beat_ids.add(str(beat["id"]))

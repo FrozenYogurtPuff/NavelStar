@@ -5,6 +5,7 @@ import re
 import sqlite3
 from typing import Any
 
+from . import tombstone_more
 from .manuscript import DuplicateIdError
 from .storage import NotFoundError, PackageError, open_package
 
@@ -95,6 +96,7 @@ def delete_material(package_path: str, material_id: str, *, tombstone: bool = Fa
         try:
             if conn.execute("SELECT 1 FROM material WHERE id = ?", (material_id,)).fetchone() is None:
                 raise NotFoundError("no such material")
+            payload = tombstone_more.capture(conn, "materialRemove", material_id) if tombstone else None  # 单 31 第一步 ①
             conn.execute("DELETE FROM material WHERE id = ?", (material_id,))
             survivors = [row[0] for row in conn.execute("SELECT id FROM material ORDER BY position, id")]
             conn.executemany("UPDATE material SET position = ? WHERE id = ?", [(-1000000000 - i, item) for i, item in enumerate(survivors)])
@@ -104,7 +106,7 @@ def delete_material(package_path: str, material_id: str, *, tombstone: bool = Fa
         except Exception:
             conn.rollback()
             raise
-    return {"revision": revision, "deleted": [material_id]}
+    return tombstone_more.attach(package_path, {"revision": revision, "deleted": [material_id]}, "materialRemove", material_id, payload)
 
 
 def reorder_materials(package_path: str, material_ids: list[str]) -> dict[str, int]:

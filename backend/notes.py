@@ -27,6 +27,7 @@ import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 
+from . import tombstone_more
 from .history import before_delete_folder
 from .manuscript import DuplicateIdError
 from .storage import NotFoundError, PackageError, open_package
@@ -152,13 +153,14 @@ def delete_note(package_path: str, note_id: str, *, tombstone: bool = False) -> 
         try:
             if conn.execute("SELECT 1 FROM note WHERE id = ?", (note_id,)).fetchone() is None:
                 raise NotFoundError("no such note")
+            payload = tombstone_more.capture(conn, "noteRemove", note_id) if tombstone else None  # 单 31 第一步 ①
             conn.execute("DELETE FROM note WHERE id = ?", (note_id,))
             revision = _bump_revision(conn)
             conn.commit()
         except Exception:
             conn.rollback()
             raise
-    return {"revision": revision, "deleted": [note_id]}
+    return tombstone_more.attach(package_path, {"revision": revision, "deleted": [note_id]}, "noteRemove", note_id, payload)
 
 
 # --------------------------------------------------------------------------- 文件夹
@@ -264,6 +266,7 @@ def delete_note_folder(package_path: str, folder_id: str, *, tombstone: bool = F
             before_delete_id: str | None = None
             if len(folders) > 1 or notes:
                 before_delete_id = before_delete_folder(package_path, title)["id"]
+            payload = tombstone_more.capture(conn, "noteFolderRemove", folder_id) if tombstone else None  # 单 31 第一步 ①
             # 两个外键都是 ON DELETE CASCADE：删掉这一行，底下的文件夹和笔记跟着走。
             conn.execute("DELETE FROM note_folder WHERE id = ?", (folder_id,))
             revision = _bump_revision(conn)
@@ -271,4 +274,5 @@ def delete_note_folder(package_path: str, folder_id: str, *, tombstone: bool = F
         except Exception:
             conn.rollback()
             raise
-    return {"revision": revision, "deleted": folders, "deletedNotes": notes, "beforeDeleteId": before_delete_id}
+    return tombstone_more.attach(package_path, {"revision": revision, "deleted": folders, "deletedNotes": notes, "beforeDeleteId": before_delete_id},
+                                 "noteFolderRemove", folder_id, payload)
