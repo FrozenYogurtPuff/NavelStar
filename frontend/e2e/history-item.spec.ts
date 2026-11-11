@@ -68,8 +68,9 @@ async function openHistory(page: Page): Promise<Locator> {
   return history;
 }
 
+/** 点存下的那一份。「当前」那一行不算：它底下那句会写「和「下午」一样」，按字找会先找到它。 */
 async function pickVersion(history: Locator, label: string) {
-  await history.locator("[data-version-id]").filter({ hasText: label }).first().click();
+  await history.locator("[data-version-id]:not([data-version-id='current'])").filter({ hasText: label }).first().click();
 }
 
 async function shoot(target: Locator, name: string) {

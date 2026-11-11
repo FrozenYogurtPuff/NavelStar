@@ -280,7 +280,10 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
 
     // ② 面板还开着（作者 09-30），「当前」下面多出那一份「还原前」。
     const panel = screen.getByRole("dialog", { name: "历史版本" });
-    const rows = within(panel).getAllByRole("option");
+    // 只数列表那一栏：详情里「只看哪一类」那个下拉框的 `<option>` 也是 option（单 31 第二步 ③）。
+    const list = panel.querySelector<HTMLElement>("[data-history-pane='list']");
+    if (list === null) throw new Error("列表那一栏不在屏幕上");
+    const rows = within(list).getAllByRole("option");
     expect(rows.map((row) => row.getAttribute("data-version-id"))).toEqual(["current", "b1", "m1"]);
 
     // ③ 回执**只有一处**：`getByRole` 找到两个就抛——顶栏要是也挂了一条，这一句当场红。而那一处就是面板里那一句，
