@@ -98,9 +98,36 @@ function stubPackage(fail: (call: Call) => Response | null = () => null): Call[]
       revision += 1;
       const accepted = json(200, { revision });
 
+      /** 整组范围按 `limit` 那么长的正文核（同后端 `_validate_ranges`：恰好这一章那几个节拍、不越界、不重叠）；核得过回 `null`。 */
+      const rangesRefusal = (chapterId: string, updates: readonly RangeUpdate[], limit: number): string | null => {
+        const own = [...beats.entries()]
+          .filter(([, held]) => held.chapterId === chapterId)
+          .map(([id]) => id)
+          .sort();
+        const asked = updates.map((item) => item.beatId).sort();
+        if (own.join() !== asked.join()) return "beat ranges must contain exactly the chapter beats";
+        for (const item of updates) {
+          const bad = outside(item.range, limit);
+          if (bad !== null) return bad;
+        }
+        return overlapping(updates) ? "beat ranges must not overlap" : null;
+      };
+
       const stored = /\/api\/chapters\/([^/?]+)\/text$/.exec(call.url);
       if (stored !== null && call.method === "PUT") {
-        texts.set(stored[1], String(call.body?.text ?? ""));
+        const chapterId = stored[1];
+        const text = String(call.body?.text ?? "");
+        /*
+          正文连同整组范围（BEATUNDO，合同 `contracts/text-with-ranges.json`）：按**新正文**核，核不过整笔不写（422 `invalid_beat_ranges`），
+          核得过正文、范围一起换。不带（或 null）照旧只写正文。
+        */
+        const withRanges = call.body?.beatRanges;
+        if (Array.isArray(withRanges)) {
+          const bad = rangesRefusal(chapterId, withRanges as RangeUpdate[], text.length);
+          if (bad !== null) return json(422, { error: "invalid_beat_ranges", detail: bad });
+          (withRanges as RangeUpdate[]).forEach((item) => beats.set(item.beatId, { chapterId, range: item.range }));
+        }
+        texts.set(chapterId, text);
         return accepted;
       }
 
@@ -108,19 +135,8 @@ function stubPackage(fail: (call: Call) => Response | null = () => null): Call[]
       if (group !== null && call.method === "PUT") {
         const chapterId = group[1];
         const updates = (call.body?.ranges ?? []) as RangeUpdate[];
-        const own = [...beats.entries()]
-          .filter(([, held]) => held.chapterId === chapterId)
-          .map(([id]) => id)
-          .sort();
-        const asked = updates.map((item) => item.beatId).sort();
-        if (own.join() !== asked.join())
-          return refused("beat ranges must contain exactly the chapter beats");
-        const limit = (texts.get(chapterId) ?? "").length;
-        for (const item of updates) {
-          const bad = outside(item.range, limit);
-          if (bad !== null) return refused(bad);
-        }
-        if (overlapping(updates)) return refused("beat ranges must not overlap");
+        const bad = rangesRefusal(chapterId, updates, (texts.get(chapterId) ?? "").length);
+        if (bad !== null) return refused(bad);
         updates.forEach((item) =>
           beats.set(item.beatId, { chapterId, range: item.range }),
         );
@@ -270,15 +286,11 @@ describe("正文 · 从真正的编辑器打进去", () => {
     editor.textContent = typed;
     fireEvent.input(editor);
 
-    await waitFor(() =>
-      expect(urls(written(calls))).toEqual([
-        "/api/chapters/c3/text",
-        "/api/chapters/c3/beat-ranges",
-      ]),
-    );
-    expect(written(calls)[0].body).toEqual({ text: typed });
-    // 末尾跟随的那个节拍一路长到了新正文的末尾，而且是在正文之后才发出去的。
-    const sent = written(calls)[1].body?.ranges as RangeUpdate[];
+    // 正文连同整组范围一笔（BEATUNDO，合同 `contracts/text-with-ranges.json`）。~~先正文、后 beat-ranges 两笔~~：两笔中间后端是新正文配旧范围。
+    await waitFor(() => expect(urls(written(calls))).toEqual(["/api/chapters/c3/text"]));
+    expect(written(calls)[0].body?.text).toBe(typed);
+    // 末尾跟随的那个节拍一路长到了新正文的末尾，和正文同一笔落库。
+    const sent = written(calls)[0].body?.beatRanges as RangeUpdate[];
     expect(sent.at(-1)?.range?.end).toBe(typed.length);
   });
 
@@ -310,11 +322,9 @@ describe("正文 · 从真正的编辑器打进去", () => {
       // 一格时间都不推进，只把微任务放完。
       for (let round = 0; round < 8; round += 1) await act(async () => {});
 
-      expect(urls(written(calls))).toEqual([
-        "/api/chapters/c3/text",
-        "/api/chapters/c3/beat-ranges",
-      ]);
-      expect(written(calls)[0].body).toEqual({ text: typed });
+      // 正文连同整组范围一笔（BEATUNDO）。
+      expect(urls(written(calls))).toEqual(["/api/chapters/c3/text"]);
+      expect(written(calls)[0].body?.text).toBe(typed);
     } finally {
       vi.useRealTimers();
     }
@@ -367,11 +377,8 @@ describe("正文 · 从真正的编辑器打进去", () => {
         await vi.advanceTimersByTimeAsync(400);
       });
 
-      expect(urls(written(calls))).toEqual([
-        "/api/chapters/c3/text",
-        "/api/chapters/c3/beat-ranges",
-      ]);
-      expect(written(calls)[0].body).toEqual({ text: committed });
+      expect(urls(written(calls))).toEqual(["/api/chapters/c3/text"]);
+      expect(written(calls)[0].body?.text).toBe(committed);
       expect(session().drafts["c3"]).toBe(committed);
     } finally {
       vi.useRealTimers();
@@ -380,20 +387,20 @@ describe("正文 · 从真正的编辑器打进去", () => {
 });
 
 describe("正文 · 打的字进得了包", () => {
-  it("一次停顿只发两次：先正文，后整组范围", async () => {
+  /*
+    ~~「一次停顿只发两次：先正文，后整组范围」~~（BEATUNDO，CONTROL 11-11 定 A）：两笔中间那几十毫秒后端是新正文配旧范围（e2e beat-edge:194 满负载下读在中间，
+    trace `worker-out/beatundo/net.txt`）。现在一笔：`PUT …/text` 带 `beatRanges`（这一章全部节拍），后端同一个事务写。
+  */
+  it("一次停顿只发一笔：正文连同整组范围（beatRanges，这一章全部节拍）", async () => {
     const calls = stubPackage();
     const session = open();
     const longer = `${chapter3.text}\n\n雨又落回瓦上。`;
     act(() => session().setDraftText("c3", longer));
 
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
-    await waitFor(() =>
-      expect(urls(calls)).toEqual([
-        "/api/chapters/c3/text",
-        "/api/chapters/c3/beat-ranges",
-      ]),
-    );
-    expect(calls[0].body).toEqual({ text: longer });
+    await waitFor(() => expect(urls(calls)).toEqual(["/api/chapters/c3/text"]));
+    expect(calls[0].body?.text).toBe(longer);
+    expect((calls[0].body?.beatRanges as RangeUpdate[]).map((item) => item.beatId).sort()).toEqual(chapter3.beats.map((beat) => beat.id).sort());
     expect(session().writeError).toBeNull();
   });
 
@@ -405,7 +412,7 @@ describe("正文 · 打的字进得了包", () => {
    * 范围，而范围引用的是刚打出来的那段还没落库的字，假包会当场按
    * `_validate_range` 判它越界。
    */
-  it("先拖节拍再打字，落库顺序仍然是正文在前", async () => {
+  it("先拖节拍再打字，还是一笔：正文连同拖过的范围", async () => {
     const calls = stubPackage();
     const session = open();
     const last = chapter3.beats.at(-1)!;
@@ -418,13 +425,10 @@ describe("正文 · 打的字进得了包", () => {
     );
     act(() => session().setDraftText("c3", longer));
 
-    await waitFor(() => expect(calls.length).toBe(2));
-    expect(urls(calls)).toEqual([
-      "/api/chapters/c3/text",
-      "/api/chapters/c3/beat-ranges",
-    ]);
-    // 范围一路长到了新正文的末尾，而它先落了库，所以没有被判越界。
-    const sent = of(calls, "/beat-ranges")[0].body?.ranges as RangeUpdate[];
+    await waitFor(() => expect(calls.length).toBe(1));
+    expect(urls(calls)).toEqual(["/api/chapters/c3/text"]);
+    // 范围一路长到了新正文的末尾，和正文同一笔、按新正文核，所以没有被判越界。
+    const sent = calls[0].body?.beatRanges as RangeUpdate[];
     expect(sent.find((item) => item.beatId === last.id)?.range?.end).toBe(
       longer.length,
     );
@@ -442,11 +446,8 @@ describe("正文 · 打的字进得了包", () => {
     await act(async () => {
       session().setChapterId("c4");
     });
-    expect(urls(calls)).toEqual([
-      "/api/chapters/c3/text",
-      "/api/chapters/c3/beat-ranges",
-    ]);
-    expect(calls[0].body).toEqual({ text: longer });
+    expect(urls(calls)).toEqual(["/api/chapters/c3/text"]);
+    expect(calls[0].body?.text).toBe(longer);
   });
 
   /**
@@ -630,8 +631,8 @@ describe("节拍 · 结构性变更", () => {
     await waitFor(() => expect(of(calls, "/c3/beats").length).toBe(1));
     expect(urls(calls)).toEqual([
       "/api/beats/b6",
+      // 正文连同整组范围一笔（BEATUNDO）。
       "/api/chapters/c3/text",
-      "/api/chapters/c3/beat-ranges",
       "/api/chapters/c3/beats",
     ]);
     const posted = of(calls, "/c3/beats")[0];
@@ -868,8 +869,10 @@ describe("正文 · 写不进去的时候", () => {
     expect(textOf(session)).toBe(longer);
     // 二、也没有停在「屏幕上有、包里没有、再没人会发它」那个状态。
     await waitFor(() => expect(of(calls, "/c3/text")).toHaveLength(1));
-    expect(of(calls, "/c3/text")[0].body).toEqual({ text: longer });
-    expect(of(calls, "/beat-ranges")).toHaveLength(1);
+    // 正文连同整组范围一笔（BEATUNDO）：~~另发一笔 beat-ranges~~。
+    expect(of(calls, "/c3/text")[0].body?.text).toBe(longer);
+    expect(of(calls, "/c3/text")[0].body?.beatRanges).toHaveLength(chapter3.beats.length);
+    expect(of(calls, "/beat-ranges")).toHaveLength(0);
   });
 
   it("范围还压在防抖里时别人失败了：范围还在，而且照样会发出去", async () => {
@@ -936,7 +939,7 @@ describe("正文 · 写不进去的时候", () => {
 
     await waitFor(() => expect(session().saveStatus).toBe("saved"));
     expect(session().writeError).toBeNull();
-    expect(of(calls, "/c3/text").at(-1)?.body).toEqual({ text: finished });
+    expect(of(calls, "/c3/text").at(-1)?.body?.text).toBe(finished);
     expect(textOf(session)).toBe(finished);
   });
 
