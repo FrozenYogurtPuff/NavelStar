@@ -1141,7 +1141,7 @@ describe("本章历史 · 拆了：本事在「历史版本」面板里", () => 
     fireEvent.click(chapterFilter);
     // 只剩改过第三章的那一份。
     await waitFor(() =>
-      expect(within(history).getAllByRole("option").map((option) => option.getAttribute("data-version-id"))).toEqual([
+      expect(within(within(history).getByRole("listbox")).getAllByRole("option").map((option) => option.getAttribute("data-version-id"))).toEqual([
         "current",
         "v3",
       ]),

@@ -96,7 +96,7 @@ test("存一份、再改、还原回去，屏幕和库里都停在还原出来�
   await expect(reopened.getByRole("status")).toContainText(
     `已还原到「${label}」，还原前的样子存在「还原前 · `,
   );
-  await expect(reopened.getByRole("option").nth(1)).toContainText("还原前");
+  await expect(reopened.getByRole("listbox").getByRole("option").nth(1)).toContainText("还原前");
   await reopened.getByRole("button", { name: "关闭历史版本" }).click();
   await expect(reopened).toBeHidden();
 

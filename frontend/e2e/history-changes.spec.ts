@@ -133,7 +133,7 @@ test("改一章 → 「当前」写着这一章 → 手动保存 → 再改 → 
     const label = await name.inputValue();
     await name.press("Enter");
     await expect(history.getByRole("status")).toHaveText("存好了。");
-    const saved = history.getByRole("option").nth(1);
+    const saved = history.getByRole("listbox").getByRole("option").nth(1);
     await expect(saved).toContainText(label);
     const savedId = await idOf(saved);
     await expect(summaryOf(history, "current")).toHaveText(`和「${label}」一样`);
@@ -164,7 +164,7 @@ test("改一章 → 「当前」写着这一章 → 手动保存 → 再改 → 
     await history.getByRole("button", { name: "还原到这一份" }).click();
     await page.getByRole("dialog", { name: "还原确认" }).getByRole("button", { name: "还原" }).click();
     await expect(history.getByRole("status")).toContainText(`已还原到「${label}」，还原前的样子存在「还原前 · `);
-    const beforeRestore = history.getByRole("option").nth(1);
+    const beforeRestore = history.getByRole("listbox").getByRole("option").nth(1);
     await expect(beforeRestore).toContainText("还原前");
     const beforeRestoreId = await idOf(beforeRestore);
     await closeHistory(history);
@@ -178,7 +178,7 @@ test("改一章 → 「当前」写着这一章 → 手动保存 → 再改 → 
     // 「本章」：只剩改过这一章的那几份（「当天第一次改动前」是最早那一份，看不出改了什么，不在里面）。
     history = await openHistory(page);
     await history.getByRole("group", { name: "筛选" }).getByRole("button", { name: "本章 · 第1章 入司" }).click();
-    await expect(history.getByRole("option")).toHaveCount(3);
+    await expect(history.getByRole("listbox").getByRole("option")).toHaveCount(3);
     await expect(row(history, beforeRestoreId)).toBeVisible();
     await expect(row(history, savedId)).toBeVisible();
     await expect(option(history, "当天第一次改动前")).toHaveCount(0);
@@ -213,7 +213,7 @@ test("改一章 → 「当前」写着这一章 → 手动保存 → 再改 → 
     // 历史里多了一份「还原前」，列表「当前」下面第一行就是它，回执点名的名字 · 时分和那一行上画的对得上。
     const restorePoints = readHistoryIndexFromDisk(world.packagePath).filter((version) => version.source === "before-restore");
     expect(restorePoints).toHaveLength(restorePointsBefore + 1);
-    const takenBackPoint = history.getByRole("option").nth(1);
+    const takenBackPoint = history.getByRole("listbox").getByRole("option").nth(1);
     await expect(takenBackPoint).toHaveAttribute("data-version-id", restorePoints[restorePoints.length - 1].id);
     const takenBackClock = ((await takenBackPoint.locator("[data-row-clock]").textContent()) ?? "").trim();
     await expect(history.getByRole("status")).toHaveText(
@@ -234,6 +234,7 @@ test("改一章 → 「当前」写着这一章 → 手动保存 → 再改 → 
 
     // 删掉它：确认框焦点在「取消」；删完选中挪到它下面那一份（屏幕上的先后）；索引那一行、快照文件都没了。
     const order = await history
+      .getByRole("listbox")
       .getByRole("option")
       .evaluateAll((options) => options.map((element) => element.getAttribute("data-version-id")));
     const belowId = order[order.indexOf(savedId) + 1] ?? "";

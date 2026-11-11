@@ -313,7 +313,8 @@ function holdList(): (response: Response) => void {
 
 const panel = () => screen.getByRole("dialog", { name: "历史版本" });
 const list = () => within(panel()).getByRole("listbox");
-const options = () => within(panel()).getAllByRole("option");
+/** 列表里的行。只数 `listbox` 里的：详情里「只看哪一类」那个下拉框的 `<option>` 也是 option（单 31 第二步 ③）。 */
+const options = () => within(list()).getAllByRole("option");
 const rowIds = () => options().map((option) => option.getAttribute("data-version-id"));
 const loaded = () => screen.findByRole("option", { name: /改结局之前/ });
 const row = (name: RegExp) => screen.getByRole("option", { name });

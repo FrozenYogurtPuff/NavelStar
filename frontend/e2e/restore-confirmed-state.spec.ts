@@ -173,7 +173,7 @@ async function restoreTo(page: Page, label: string) {
   const confirm = page.getByRole("dialog", { name: "还原确认" });
   await confirm.getByRole("button", { name: "还原" }).click();
   await expect(history.getByRole("status")).toContainText(`已还原到「${label}」`);
-  await expect(history.getByRole("option").nth(1)).toContainText("还原前");
+  await expect(history.getByRole("listbox").getByRole("option").nth(1)).toContainText("还原前");
   await history.getByRole("button", { name: "关闭历史版本" }).click();
   await expect(history).toBeHidden();
 }
