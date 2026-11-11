@@ -23,6 +23,7 @@
 import { isChangeItemView, type ChangeItemView } from "../api/writes";
 import { parseModeChanges, parseRoundMode, type ModeChange, type RoundMode } from "../api/aiMode";
 import { parseAutoSteps, parseRoundAuto, type AutoStepRecord, type RoundAuto } from "./autoMode";
+import { AUTO_RETRY_EVENT, parseAutoRetry, type AutoRetry } from "./autoRetry";
 import { parseFocus, sameFocus, type AgentFocus } from "./focus";
 import { parseForcedSkills, type ForcedSkill } from "./forcedSkills";
 import { parseRoundQuote, type RoundQuote } from "./quote";
@@ -239,6 +240,11 @@ export type Round = {
    */
   readonly live?: RoundLive | null;
   /**
+   * 这一轮里后端自动重试过的那几次（合同 `contracts/auto-retry.json` 的 `event`，`autoRetry.ts`）：每一次请求各自最多重试一次，一轮里可以有几条。
+   * `answered`：重试之后又流来了字或工具调用（这一次重试成了）。本次会话里的轮次才有；库里读回来的没有（流里那一条不进库）。
+   */
+  readonly autoRetries?: readonly RoundAutoRetry[];
+  /**
    * 这一轮是自动模式替作者发的（作者 10-21，`autoMode.ts`）：哪一次开跑、第几步。气泡换颜色、抬头「AI 自动 · 第 N 步」。库里读回来的轮次从
    * 服务端那一轮的 `auto` 认（刷新以后照样）；本次会话里的轮次用发送那一刻带出去的那一份（`buildRounds` 的 `sentAuto`，同 `contextText` 按
    * 发送顺序配回）。没有这一格 / `null` = 作者自己发的（第 0 步那一句也是）。
@@ -437,6 +443,28 @@ function skillNameOf(name: string, result: unknown): string | null {
  * 遍就丢了，而且思考那一支两边都不认。改成走一遍出一条有序的段流，`tools` 与
  * `answer` 从它派生（`design.md` §4.1）。
  */
+/** 一轮里自动重试过的一次：流里那一条，和它之后有没有又流来东西（`answered`：这一次重试成了）。 */
+export type RoundAutoRetry = { readonly retry: AutoRetry; readonly answered: boolean };
+
+/**
+ * 按原序扫一条 assistant 消息：碰到自动重试那一块（`AUTO_RETRY_EVENT` 的 `data`）记一条没答上的；之后碰到一段字（非空）或一次工具调用，前面记着的都算答上了。
+ * 跨消息接着用同一份 `held`（一轮里 assistant 消息可能不止一条）。
+ */
+function scanRetries(message: RoundMessage, held: RoundAutoRetry[]): RoundAutoRetry[] {
+  let out = held;
+  for (const part of message.content) {
+    const data = part as { type: string; name?: unknown; data?: unknown };
+    if (data.type === "data" && data.name === AUTO_RETRY_EVENT) {
+      const retry = parseAutoRetry(data.data);
+      if (retry !== null) out = [...out, { retry, answered: false }];
+      continue;
+    }
+    const answered = (isTextPart(part) && part.text.trim() !== "") || isToolCallPart(part);
+    if (answered && out.some((one) => !one.answered)) out = out.map((one) => (one.answered ? one : { ...one, answered: true }));
+  }
+  return out;
+}
+
 /** 消息里后端插的进行中那几份（`LIVE_USAGE_EVENT` 那一块 `data`）。认不出的跳过。 */
 function liveOf(message: RoundMessage): RoundLive[] {
   const found: RoundLive[] = [];
@@ -546,6 +574,7 @@ export function buildRounds(
   let running = false;
   let open = false;
   let live: RoundLive | null = null;
+  let retries: RoundAutoRetry[] = [];
 
   const close = () => {
     if (!open) return;
@@ -566,6 +595,7 @@ export function buildRounds(
       mode: sentMeta[index]?.mode ?? null,
       auto: sentAuto[index] ?? null,
       live,
+      autoRetries: retries,
       segments,
       tools: toolsOfSegments(segments),
       answer: textOfSegments(segments),
@@ -578,6 +608,7 @@ export function buildRounds(
     running = false;
     open = false;
     live = null;
+    retries = [];
   };
 
   for (const message of messages) {
@@ -599,6 +630,7 @@ export function buildRounds(
     for (const found of liveOf(message)) {
       if (live === null || found.seq > live.seq) live = found;
     }
+    retries = scanRetries(message, retries);
   }
   close();
 

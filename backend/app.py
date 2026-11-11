@@ -23,6 +23,8 @@ from pydantic import BaseModel, Field, model_validator
 from starlette.background import BackgroundTask
 
 from . import agent as _agent
+from . import auto_retry
+from . import book_replace as _book_replace
 
 # This module is the composition root. Modules that register aggregate loaders
 # or cascade actions do so at import, so every one of them must be imported
@@ -34,6 +36,15 @@ from . import (
     writing_rules as _writing_rules,  # noqa: F401  # noqa: F401  (imported for its registrations)
 )
 from .app_requests import StrictRequest
+from .book_replace import (
+    BookReplaceBody,
+    BookReplaceMissing,
+    BookReplacePreview,
+    BookReplaceQuery,
+    BookReplaceResult,
+    BookReplaceStale,
+    BookReplaceUndone,
+)
 from .card_categories import (
     CategoryConflictError,
     CategoryConstraintError,
@@ -1220,6 +1231,14 @@ class AutoStepError(ResponseModel):
     detail: str
 
 
+class AutoRetryNote(ResponseModel):
+    """临时出错自动重试的那一次（`auto_retry`）：第一次失败的那一类（run_errors 的 code）、那一句、等了几秒。"""
+
+    code: str
+    message: str
+    wait_seconds: float
+
+
 class AutoStepResponse(ResponseModel):
     """`POST /agent/threads/{thread_id}/auto-step` 的回包：替身这一步拍板了什么、滤掉了什么、下一步。"""
 
@@ -1228,15 +1247,19 @@ class AutoStepResponse(ResponseModel):
     decisions: list[AutoStepDecision]
     dropped: list[AutoStepDropped]
     next: Annotated[AutoStepSay | AutoStepStop | AutoStepAuthorStopped, Field(discriminator="kind")]
+    # 替身那一次调用临时出错、自动重试过一次才成的（`auto_retry`，作者 11-11，合同 contracts/auto-retry.json）：第一次失败的那一类和那一句；没重试过是 null。
+    auto_retry: AutoRetryNote | None
 
 
 class AutoStepFailure(ResponseModel):
-    """替身那一次调用出错（502）：`error` 恒为 `auto_step_failed`，其余同 `AutoStepError`。不重试，前端停下、把这一句摆出来。"""
+    """替身那一次调用出错（502）：`error` 恒为 `auto_step_failed`，其余同 `AutoStepError`；`autoRetried`：失败之前已经自动重试过一次（`auto_retry`）。
+    前端停下、把这一句摆出来。"""
 
     error: Literal["auto_step_failed"]
     code: str | None
     message: str | None
     detail: str
+    auto_retried: bool
 
 
 class AgentAutoStep(ResponseModel):
@@ -1624,7 +1647,7 @@ async def history_write_guard(request: Request) -> None:
     「当天」按这台机器的本地日历（`history.LOCAL_ZONE`，CONTROL 09-30；~~按 UTC 日子~~）：和面板按日期分段是同一把尺。
     History endpoints themselves are excluded because they are metadata actions.
     """
-    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/change-items/adopt", "/agent/open-thread", "/packages/import/model-settings") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact", "/auto-step/stop", "/compress", "/compress/undo")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/", "/agent/manage/")):
+    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/book-replace/preview", "/change-items/adopt", "/agent/open-thread", "/packages/import/model-settings") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact", "/auto-step/stop", "/compress", "/compress/undo")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/", "/agent/manage/")):
         # 全自动模式点了停止（`/agent/threads/{id}/auto-step/stop`，单子 order-be-auto-stop）：只记下「这一次停了」、等在跑的那一步收完，一个字不写。
         # 采纳 / 撤回搬到后端那两条（`adopt.py`）：判过了才打点，「当天第一次改动前」那个点由入口自己打（三条路一份），判不过的一个点都不多打。
         # Preview and collaboration-only actions must not create work history.
@@ -1931,6 +1954,23 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         return search_work(load_work(selected_package(package)), q, limit)
 
     # ~~`GET /search/semantic`（按意思找）~~：作者 10-26 定删掉嵌入模型（第 2f 步，`docs/调研-分层索引替换上下文检索-20261025.md` 第八节）。
+
+    # 全书替换（EXP-BATCH11 单 30，合同 contracts/book-replace.json，`book_replace.py`）：预览只读（`history_write_guard` 跳过）；替换一个写事务、先存「替换前」；
+    # 撤回只撤那一次换掉的、之后改过的列出来。注释不写 docstring：docstring 进 OpenAPI。
+    @app.post("/book-replace/preview", response_model=None, responses={200: {"model": BookReplacePreview}})
+    def post_book_replace_preview(body: BookReplaceQuery, package: str | None = None) -> Any:
+        return _book_replace.preview(str(selected_package(package)), body)
+
+    @app.post("/book-replace", response_model=None, responses={200: {"model": BookReplaceResult}, 409: {"model": BookReplaceStale}})
+    def post_book_replace(body: BookReplaceBody, package: str | None = None) -> Any:
+        return _book_replace.replace_book(str(selected_package(package)), body)
+
+    @app.post(
+        "/book-replace/{replace_id}/undo", response_model=None,
+        responses={200: {"model": BookReplaceUndone}, 404: {"model": BookReplaceMissing}, 409: {"model": BookReplaceMissing}},
+    )
+    def post_book_replace_undo(replace_id: str, package: str | None = None) -> Any:
+        return _book_replace.undo_replace(str(selected_package(package)), replace_id)
 
     # 两处导出都回 `no-store`（同数据迁移导出，CONTROL 10-30）：整书 TXT 是整本书的正文、作品包连历史版本，别进浏览器的缓存。
     # 写成注释不写 docstring：docstring 会进 OpenAPI 的说明、schema.ts 跟着变。
@@ -2760,9 +2800,12 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc).replace("forwardedProps.", "")) from exc
         try:
-            return await run_auto_step(str(selected), thread_id, goal=body.goal.strip(), run_id=body.runId, step=body.step,
-                                       max_steps=body.maxSteps, choice=choice, still_open=_agent.package_still_open(request),
-                                       needs_author=[(one.itemId, one.why) for one in body.needsAuthor or ()])
+            # 替身那一次调用不走事件流：临时出错自动重试过的（`auto_retry`，作者 11-11）记在这一张里，成了的回包带 `autoRetry`。
+            with auto_retry.collecting_notes() as retries:
+                stepped = await run_auto_step(str(selected), thread_id, goal=body.goal.strip(), run_id=body.runId, step=body.step,
+                                              max_steps=body.maxSteps, choice=choice, still_open=_agent.package_still_open(request),
+                                              needs_author=[(one.itemId, one.why) for one in body.needsAuthor or ()])
+            return {**stepped, "autoRetry": retries[0] if retries else None}
         except AutoStepThreadMissing as exc:
             raise HTTPException(status_code=404, detail="thread not found") from exc
         except AutoStepModelMissing as exc:

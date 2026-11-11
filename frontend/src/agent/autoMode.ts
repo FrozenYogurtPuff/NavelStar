@@ -1,3 +1,4 @@
+import { parseAutoRetryNote, type AutoRetryNote } from "./autoRetry";
 import { useSyncExternalStore } from "react";
 import { GLOBAL_LOCK_PROPOSAL_TITLE } from "../lockView";
 import { adoptForAi, rejectForAi, type AiAdoptHands } from "./aiDecisions";
@@ -96,6 +97,8 @@ export type AutoStepReply = {
   readonly decisions: readonly AutoDecision[];
   readonly dropped: readonly AutoDropped[];
   readonly next: AutoNext;
+  /** 替身那一次自动重试过（合同 `contracts/auto-retry.json` 的 `autoStep.autoRetry`）：第一次失败那一类、那一句、等了几秒；没重试过（或老后端）是 `null`。 */
+  readonly autoRetry: AutoRetryNote | null;
 };
 
 /** 读对话时挂在一轮后面的替身那几步（`autoSteps`）。 */
@@ -180,7 +183,7 @@ export function parseAutoStepReply(body: unknown): AutoStepReply | null {
   const step = stepOf(body.step);
   const next = parseNext(body.next);
   if (runId === null || step === null || next === null) return null;
-  return { runId, step, decisions: parseDecisions(body.decisions), dropped: parseDropped(body.dropped), next };
+  return { runId, step, decisions: parseDecisions(body.decisions), dropped: parseDropped(body.dropped), next, autoRetry: parseAutoRetryNote(body.autoRetry) };
 }
 
 /** 读回来那一格 `autoSteps`：认不出的那几步跳过，不编。 */

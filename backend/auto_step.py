@@ -26,7 +26,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from . import auto_stop
+from . import auto_retry, auto_stop
 
 INSTRUCTIONS_PATH = Path(__file__).with_name("auto_step_instructions.md")
 
@@ -411,7 +411,8 @@ async def _run_step(package: str, thread_id: str, *, goal: str, run_id: str, ste
                    "detail": agent_module.describe_run_error(error, secrets)}
         _LOG.warning("auto step failed: thread=%s run=%s step=%s %s", thread_id, run_id, step, failure["detail"])
         record([], [], None, failure)
-        raise AutoStepFailed(failure) from error
+        # 回包多一格：这一次失败之前已经自动重试过一次没有（`auto_retry`）。记进对话的那一份不带（读对话那一路的形状不动）。
+        raise AutoStepFailed({**failure, "autoRetried": auto_retry.was_retried(error)}) from error
     finally:
         flight.model_call = None
     decisions, dropped, next_step = settle(result.output, pending, directions)

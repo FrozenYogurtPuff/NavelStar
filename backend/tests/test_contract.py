@@ -259,12 +259,16 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/agent/manage/threads/{thread_id}/restore"): ("ManagedThreadSummary", MANAGED_SUMMARY),
         ("post", "/agent/manage/threads/{thread_id}/rounds/{round_id}/restore"): ("ManagedThreadSummary", MANAGED_SUMMARY),
         ("get", "/change-items/{item_id}/undo-check"): ("UndoCheck", {"canUndo", "code", "why", "reasons", "plain"}),
+        # 全书替换（EXP-BATCH11 单 30，合同 contracts/book-replace.json）。
+        ("post", "/book-replace/preview"): ("BookReplacePreview", {"revision", "rows", "choiceHits", "counts"}),
+        ("post", "/book-replace"): ("BookReplaceResult", {"revision", "replaceId", "beforeVersionId", "counts", "rows"}),
+        ("post", "/book-replace/{replace_id}/undo"): ("BookReplaceUndone", {"revision", "restored", "alreadyModified"}),
         # AI 照作者的话采纳的那一条，前端没采纳成：报给后端那一次 decide_proposals（作者 10-11）。
         ("post", "/agent/threads/{thread_id}/decisions/{call_id}"): ("AiDecisionReport", {"accepted"}),
         # 本次会话里刚回完的那一轮按前端的 runId 要用量和模型（作者 10-15）。
         ("get", "/agent/threads/{thread_id}/runs/{run_id}/meta"): ("AgentRoundMeta", {"usage", "model", "ended", "writer"}),
         # 自动模式：替作者走下一步（作者 10-21）——拍板了什么、滤掉了什么、下一步说什么或为什么停。
-        ("post", "/agent/threads/{thread_id}/auto-step"): ("AutoStepResponse", {"runId", "step", "decisions", "dropped", "next"}),
+        ("post", "/agent/threads/{thread_id}/auto-step"): ("AutoStepResponse", {"runId", "step", "decisions", "dropped", "next", "autoRetry"}),
         # 全自动模式点了停止（单子 order-be-auto-stop）：停了没有、停下生效之前已经写进书的那几条。
         ("post", "/agent/threads/{thread_id}/auto-step/stop"): ("AutoStepStopResponse", {"stopped", "adopted"}),
         # 等这一轮在后端收完（同一单第二条）：收完了没有、这一轮 AI 采纳成了哪几条。
