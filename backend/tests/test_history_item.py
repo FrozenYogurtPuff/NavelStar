@@ -117,16 +117,20 @@ def test_each_kind_comes_back_from_that_version_on_its_own(client: TestClient, k
 
 
 def test_probe_a_a_chapter_deleted_today_comes_back_and_todays_edit_stays(client: TestClient) -> None:
-    """探针 A：从早上那一份「只拿回」c5（现在已经删了）→ 回来（字、节拍都在），今天 c1 那一笔还在。"""
+    """探针 A：从早上那一份「只拿回」c5（现在已经删了）→ 回来（字、节拍都在），今天 c1 那一笔还在。
+    样书里 c5 是空章、一个节拍都没有，原样比是空对空：存早上那一份之前先给它写两段、在第二段挂一个节拍（变异点：放回一章不带节拍）。"""
+    _ok(client.put("/chapters/c5/text", json={"text": "第一段。\n第二段在这里。"}))
+    _ok(client.post("/chapters/c5/beats", json={"id": u(51), "position": 0, "title": "第二段那一拍", "range": {"start": 5, "end": 12}}))
     morning = _version(client, "早上那一份")
     c5 = next(one for one in _work(client)["chapters"] if one["id"] == "c5")
+    assert (c5["text"], [(beat["id"], beat["range"]) for beat in c5["beats"]]) == ("第一段。\n第二段在这里。", [(u(51), {"start": 5, "end": 12})])
     today = _text(client, "c1") + "今天加的一句。"
     _ok(client.put("/chapters/c1/text", json={"text": today}))
     _ok(client.delete("/chapters/c5"))
     assert (_preview(client, morning, "chapter", "c5")["action"], _preview(client, morning, "chapter", "c5")["needs"]) == ("putBack", [])
     _ok(_take_back(client, morning, "chapter", "c5"))
     back = next(one for one in _work(client)["chapters"] if one["id"] == "c5")
-    assert (back["title"], back["text"], [beat["id"] for beat in back["beats"]]) == (c5["title"], c5["text"], [beat["id"] for beat in c5["beats"]])
+    assert (back["title"], back["text"], back["beats"]) == (c5["title"], c5["text"], c5["beats"])
     assert _text(client, "c1") == today
 
 
