@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from . import tombstone_more
 from .card_categories import ensure as ensure_category
 from .card_categories import put_back as put_back_category
 from .manuscript_structure import beat_row, chapter_row, text_ref_row, utf16_len, utf16_slice
@@ -87,7 +88,10 @@ def get(package: str, tombstone_id: str) -> dict[str, Any] | None:
 # 自己删那几种、也要 ⌘Z 的时候再放进来（卡和这里共用的是同一份复原：`restore_tombstone`）。
 # ~~只靠前端自觉~~：这两种采纳 AI 提议时也打（删节点、删概念卡的提议），那一份归那张提议卡——从这里复原会绕过它，卡上照旧写着
 # 「已采纳」、再去卡上撤回撞 409。所以通用口子见到有采纳记录指着的墓碑一律拒（`adopted_by`），作者自己删的那几笔照收。
-GENERIC_RESTORE_KINDS: frozenset[str] = frozenset({"planNodeRemove", "conceptRemove"})
+# 单 31 第一步 ①（作者 11-10 批）：作者从界面删的每一种都放进来——原来那七种（时刻、计划节点、关系、设定卡、章、节拍、对应正文）加上
+# `tombstone_more` 那九种。采纳 AI 提议时打的那几块照旧拒（`adopted_by`，到提议卡上撤回）。
+GENERIC_RESTORE_KINDS: frozenset[str] = frozenset({"planNodeRemove", "conceptRemove", "timePointRemove", "relationRemove", "chapterRemove",
+                                                   "beatRemove", "planNodeRefRemove"}) | tombstone_more.KINDS
 
 # 通用口子拒「采纳 AI 提议时打的墓碑」那一句（409 `adopted_proposal` 的 `detail`）。
 ADOPTED_BY_PROPOSAL = "这一笔是采纳 AI 提议时删的，到那张提议卡上撤回"
@@ -118,7 +122,7 @@ _PLAIN_REASONS = {
 
 def plain_reasons(reasons: list[str]) -> str:
     """复原不了的那几条原因，说成一句人话。"""
-    words = list(dict.fromkeys(_PLAIN_REASONS.get(reason, reason) for reason in reasons))
+    words = list(dict.fromkeys(_PLAIN_REASONS.get(reason) or tombstone_more.PLAIN_REASONS.get(reason, reason) for reason in reasons))
     return "复原不了：" + "；".join(words)
 
 
@@ -391,6 +395,8 @@ def capture_text_ref(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]
 
 
 def capture(conn: sqlite3.Connection, kind: str, target_id: str) -> dict[str, Any]:
+    if kind in tombstone_more.KINDS:  # 单 31 第一步 ①：作者从界面删的另外九种
+        return tombstone_more.capture(conn, kind, target_id)
     if kind == "timePointRemove":
         return capture_time(conn, target_id)
     if kind == "planNodeRemove":
@@ -666,6 +672,8 @@ def validate_text_ref(conn: sqlite3.Connection, payload: dict[str, Any]) -> list
 
 
 def validate(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> list[str]:
+    if kind in tombstone_more.KINDS:
+        return tombstone_more.validate(conn, kind, payload)
     if kind == "timePointRemove":
         return validate_time(conn, payload)
     if kind == "planNodeRemove":
@@ -744,6 +752,8 @@ def _restore_locks(conn: sqlite3.Connection, rows: list[dict[str, Any]]) -> None
 
 
 def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dict[str, Any]:
+    if kind in tombstone_more.KINDS:
+        return tombstone_more.restore(conn, kind, payload)
     from .cards import _load_cards
     from .storage import _load_chapters, _load_plan_nodes, _load_time_nodes
 

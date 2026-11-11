@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-from . import card_categories, field_templates
+from . import card_categories, field_templates, tombstone_more
 from .aggregate import aggregate_assembler, cascade_registry
 from .manuscript import DuplicateIdError
 from .projection import standing_at
@@ -371,6 +371,10 @@ def delete_card_snapshot(
 ) -> dict[str, Any]:
     with _write_package(package_path) as conn:
         _require_card(conn, kind, card_id)
+        target = json.dumps([kind, card_id, time_point_id])
+        has_one = conn.execute("SELECT 1 FROM card_snapshot WHERE card_id=? AND card_kind=? AND time_point_id=?",
+                               (card_id, kind, time_point_id)).fetchone() is not None
+        payload = tombstone_more.capture(conn, "cardVersionClear", target) if tombstone and has_one else None  # 单 31 第一步 ①
         cursor = conn.execute(
             "DELETE FROM card_snapshot WHERE card_id=? AND card_kind=? AND time_point_id=?",
             (card_id, kind, time_point_id),
@@ -378,7 +382,7 @@ def delete_card_snapshot(
         if cursor.rowcount == 0:
             raise NotFoundError("no such card snapshot")
         revision = _bump_revision(conn)
-    return {"revision": revision}
+    return tombstone_more.attach(package_path, {"revision": revision}, "cardVersionClear", target, payload)
 
 
 def set_card_existence(

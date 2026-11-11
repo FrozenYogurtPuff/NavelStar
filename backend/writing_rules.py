@@ -5,6 +5,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from . import tombstone_more
 from .rule_scopes import RuleScopeError, normalize_scope
 from .storage import NotFoundError, PackageError, open_package
 
@@ -86,5 +87,6 @@ def delete_writing_rule(package_path: str, rid: str, *, tombstone: bool = False)
     with open_package(package_path) as c:
         c.execute('BEGIN IMMEDIATE')
         if c.execute('SELECT 1 FROM writing_rule WHERE id=?',(rid,)).fetchone() is None: raise NotFoundError('no such writing rule')
+        payload = tombstone_more.capture(c, 'writingRuleRemove', rid) if tombstone else None  # 单 31 第一步 ①
         c.execute('DELETE FROM writing_rule WHERE id=?',(rid,)); c.execute('UPDATE work SET revision=revision+1 WHERE id=1'); rev=c.execute('SELECT revision FROM work WHERE id=1').fetchone()[0]; c.commit()
-    return {'revision':rev,'deleted':[rid]}
+    return tombstone_more.attach(package_path, {'revision':rev,'deleted':[rid]}, 'writingRuleRemove', rid, payload)

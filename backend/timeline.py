@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
+from . import tombstone_more
 from .aggregate import cascade_registry
 from .cards import card_ids_referencing_time_nodes, point_order
 from .storage import PackageError, closed_after, open_package
@@ -332,6 +333,7 @@ def dissolve_folder(package_path: str | Path, folder_id: str, *, tombstone: bool
         folder = _node(conn, folder_id)
         if folder["kind"] != "folder":
             raise TimeNodeConstraintError("only folders can be dissolved")
+        payload = tombstone_more.capture(conn, "timeFolderDissolve", folder_id) if tombstone else None  # 单 31 第一步 ①
         parent_id = folder["parent_id"]
         siblings = _siblings(conn, parent_id)
         children = _siblings(conn, folder_id)
@@ -346,7 +348,7 @@ def dissolve_folder(package_path: str | Path, folder_id: str, *, tombstone: bool
         conn.execute("DELETE FROM time_node WHERE id=?", (folder_id,))
         _write_order(conn, parent_id, final_order)
         revision = _bump_revision(conn)
-    return {"revision": revision}
+    return tombstone_more.attach(package_path, {"revision": revision}, "timeFolderDissolve", folder_id, payload)
 
 
 def regroup_folder(

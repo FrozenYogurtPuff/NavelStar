@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, model_validator
 from starlette.background import BackgroundTask
 
 from . import agent as _agent
+from . import autosave
 
 # This module is the composition root. Modules that register aggregate loaders
 # or cascade actions do so at import, so every one of them must be imported
@@ -1696,6 +1697,8 @@ async def history_write_guard(request: Request) -> None:
                     Path(package).name,
                     type(exc).__name__,
                 )
+            # 写作中每小时自动存一份（单 31 第一步 ④，`autosave`）：只看一眼时间，要存就另起线程等这一笔写完再存，不挡这一笔。
+            autosave.after_write(package)
 
 
 class NoPackageSelectedError(Exception):

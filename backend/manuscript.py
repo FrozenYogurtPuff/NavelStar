@@ -7,6 +7,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any, cast
 
+from . import tombstone_more
 from .manuscript_structure import utf16_len
 from .plan import (
     PlanConstraintError,
@@ -300,6 +301,8 @@ def delete_volume(
     """
     with _write_package(package_path) as conn:
         _volume(conn, volume_id)
+        # 单 31 第一步 ①：带 `?tombstone=1` 删的，删之前记下卷和它的章（拿回走通用口子）。
+        payload = tombstone_more.capture(conn, "volumeDissolve", volume_id) if tombstone else None
         chapters = _ordered_ids(conn, "chapter", "volume_id IS ?", (volume_id,))
         if chapters and not merge_chapters:
             raise PlanConstraintError("volume still holds chapters; move them out first")
@@ -308,7 +311,7 @@ def delete_volume(
         conn.execute("DELETE FROM volume WHERE id = ?", (volume_id,))
         _set_order(conn, "volume", "1=1", (), _ordered_ids(conn, "volume"))
         revision = _bump(conn)
-    return {"revision": revision}
+    return tombstone_more.attach(package_path, {"revision": revision}, "volumeDissolve", volume_id, payload)
 
 
 def _merge_away_chapters(conn: sqlite3.Connection, volume_id: str, moving: list[str]) -> None:
