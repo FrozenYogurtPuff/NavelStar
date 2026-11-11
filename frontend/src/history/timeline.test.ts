@@ -1,0 +1,127 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { deleteWithUndo, deleteWithUndoAsync, dropDeleteUndo, latestDelete, resetDeleteUndo } from "./deleteUndo";
+import {
+  carriedLine,
+  deletionByLine,
+  deletionMatches,
+  deletionTitle,
+  dependenciesOf,
+  fetchDeletions,
+  mergeTimeline,
+  sectionCountLine,
+  type TimelineDeletion,
+} from "./timeline";
+
+/**
+ * 单 31 第一步（合同 `contracts/history-timeline.json`）前端那几样不画屏幕的：时间线上删除那一条怎么读、怎么说、怎么和存档并成一条线；删完当场撤回那一叠。
+ * 真后端那一侧（删了拿回、⌘Z、关系卡要先拿回那张卡、刚打的字先冲掉）在 e2e。
+ */
+
+const deletion = (extra: Partial<TimelineDeletion> = {}): TimelineDeletion => ({
+  type: "deletion",
+  at: "2026-11-11T10:00:00Z",
+  tombstoneId: "t1",
+  kind: "chapterRemove",
+  title: "青绫纸",
+  carried: [],
+  by: "author",
+  proposal: null,
+  restorable: true,
+  why: null,
+  restoredAt: null,
+  ...extra,
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetDeleteUndo();
+});
+
+describe("时间线上的删除条目", () => {
+  it("读：只收删除那一种、形状对的；响应不对说一句", async () => {
+    const snapshot = { type: "snapshot", at: "2026-11-11T09:00:00Z", version: {} };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ entries: [snapshot, deletion(), { type: "deletion" }], nextBefore: null }), { status: 200, headers: { "content-type": "application/json" } })));
+    const got = await fetchDeletions();
+    expect(got.ok && got.value.map((one) => one.tombstoneId)).toEqual(["t1"]);
+    const url = String((fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls[0][0]);
+    expect(url).toContain("/history/timeline?show=deleted");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } })));
+    const bad = await fetchDeletions();
+    expect(bad.ok).toBe(false);
+  });
+
+  it("名字、连带删掉的、谁删的；认不出的种类不编", () => {
+    expect(deletionTitle(deletion())).toBe("章「青绫纸」");
+    expect(deletionTitle(deletion({ kind: "somethingNew", title: "X" }))).toBe("内容「X」");
+    expect(carriedLine([])).toBeNull();
+    expect(carriedLine([{ kind: "beat", count: 3, names: ["夜试", "名册"] }, { kind: "textRef", count: 1, names: [] }])).toBe(
+      "连带删除：3 个节拍（夜试、名册 等）、1 个对应正文",
+    );
+    expect(deletionByLine(deletion())).toBe("你删除的");
+    expect(deletionByLine(deletion({ by: "proposal", proposal: { itemId: "i1", threadId: "th", threadTitle: "第一章收紧" } }))).toBe(
+      "AI 提议、你采纳（对话「第一章收紧」）",
+    );
+    expect(deletionByLine(deletion({ by: "proposal", proposal: { itemId: "i1", threadId: null, threadTitle: null } }))).toBe("AI 提议、你采纳");
+  });
+
+  it("按名字搜：删了什么、连带删掉的名字", () => {
+    const entry = deletion({ carried: [{ kind: "beat", count: 1, names: ["夜试"] }] });
+    expect(deletionMatches(entry, "青绫")).toBe(true);
+    expect(deletionMatches(entry, "夜试")).toBe(true);
+    expect(deletionMatches(entry, "沈砚")).toBe(false);
+    expect(deletionMatches(entry, "  ")).toBe(true);
+  });
+
+  it("和存档并成一条线：新的在前、按日期切段，段上的数分开说", () => {
+    const now = new Date("2026-11-11T12:00:00Z");
+    const versions = [{ id: "v1", createdAt: "2026-11-11T11:00:00Z" }, { id: "v0", createdAt: "2026-11-10T08:00:00Z" }];
+    const sections = mergeTimeline(versions, [deletion({ at: "2026-11-11T10:30:00Z" }), deletion({ tombstoneId: "t0", at: "2026-11-09T08:00:00Z" })], now);
+    expect(sections.map((one) => one.items.map((item) => (item.type === "version" ? item.row.id : item.entry.tombstoneId)))).toEqual([["v1", "t1"], ["v0"], ["t0"]]);
+    expect(sectionCountLine(sections[0].items)).toBe("1 份 · 1 次删除");
+    expect(sectionCountLine(sections[2].items)).toBe("1 次删除");
+  });
+
+  it("依赖（dependsOn，CONTROL 11-11）：形状对的才认；没有这一格是空", () => {
+    const dep = { tombstoneId: "t-k1", kind: "conceptRemove", title: "沈砚", restorable: true };
+    expect(dependenciesOf({ ...deletion({ kind: "relationRemove" }), dependsOn: [dep, { tombstoneId: 1 }] })).toEqual([dep]);
+    expect(dependenciesOf(deletion())).toEqual([]);
+  });
+
+  it("删除条目不过期：三十天以前的照样在线上（前端一条都不按日子筛）", () => {
+    const now = new Date("2026-11-11T12:00:00Z");
+    const old = deletion({ at: "2026-09-01T08:00:00Z" });
+    expect(mergeTimeline([], [old], now).flatMap((one) => one.items)).toHaveLength(1);
+  });
+});
+
+describe("删完当场撤回那一叠（deleteUndo）", () => {
+  it("删成了才记、带墓碑删；墓碑 id 落定时交回到那一笔上；取消了不记", async () => {
+    let hand: ((id: string | null) => void) | undefined;
+    expect(
+      deleteWithUndo("青绫纸", (option) => {
+        expect(option.tombstone).toBe(true);
+        hand = option.onTombstone;
+        return true;
+      }),
+    ).toBe(true);
+    const entry = latestDelete();
+    expect(entry?.label).toBe("青绫纸");
+    expect(entry?.tombstone.id).toBeUndefined();
+    hand?.("tomb-1");
+    expect(latestDelete()?.tombstone.id).toBe("tomb-1");
+    expect(deleteWithUndo("不删", () => false)).toBe(false);
+    expect(await deleteWithUndoAsync("也不删", async () => false)).toBe(false);
+    expect(latestDelete()).toBe(entry);
+  });
+
+  it("一叠：后删的先撤；撤掉一笔露出下面那一笔；清空", async () => {
+    deleteWithUndo("一", () => true);
+    expect(await deleteWithUndoAsync("二", async () => true)).toBe(true);
+    const second = latestDelete();
+    expect(second?.label).toBe("二");
+    dropDeleteUndo(second!);
+    expect(latestDelete()?.label).toBe("一");
+    resetDeleteUndo();
+    expect(latestDelete()).toBeNull();
+  });
+});

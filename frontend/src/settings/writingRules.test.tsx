@@ -189,7 +189,8 @@ describe("写作守则 · 增删改走的是写入队列", () => {
 
     expect(sent).toHaveLength(1);
     expect(sent[0].method).toBe("DELETE");
-    expect(sent[0].url.endsWith(`/writing-rules/${RULE.id}`)).toBe(true);
+    // 作者从界面删的都带墓碑（单 31 第一步），删完底下能「撤回删除」/ ⌘Z。
+    expect(sent[0].url.endsWith(`/writing-rules/${RULE.id}?tombstone=1`)).toBe(true);
     expect(sent[0].body).toBeNull();
   });
 
@@ -269,6 +270,6 @@ describe("写作守则 · 增删改走的是写入队列", () => {
     expect(sent.map((one) => one.method)).toEqual(["PATCH", "DELETE"]);
     expect(sent[0].url.endsWith(`/writing-rules/${RULE.id}`)).toBe(true);
     expect(sent[0].body).toEqual({ text: "改到一半就删。" });
-    expect(sent[1].url.endsWith(`/writing-rules/${RULE.id}`)).toBe(true);
+    expect(sent[1].url.endsWith(`/writing-rules/${RULE.id}?tombstone=1`)).toBe(true);
   });
 });

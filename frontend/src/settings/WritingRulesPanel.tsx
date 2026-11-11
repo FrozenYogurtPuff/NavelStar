@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { deleteWithUndo } from "../history/deleteUndo";
 import { ghostsAfter, liveShadowOf } from "../liveShadow";
 import { LiveWholeDiff } from "../variants/CardFieldValues";
 import { LiveCharDiff, LiveGhostRow, LiveHit, liveMarkClass, liveMarkLabel } from "../variants/liveShadowUi";
@@ -221,7 +222,12 @@ export function WritingRulesPanel() {
                 aria-label={`删除第 ${index + 1} 条写作守则`}
                 onClick={() => {
                   if (locked) return;
-                  session.deleteWritingRule(rule.id);
+                  // 带墓碑删、记一笔（单 31 第一步）：删完底下「撤回删除」/ ⌘Z。名字取守则开头几个字。
+                  const text = rule.text.trim();
+                  deleteWithUndo(text.length > 16 ? `${text.slice(0, 16)}…` : text || `第 ${index + 1} 条写作守则`, (option) => {
+                    session.deleteWritingRule(rule.id, option);
+                    return true;
+                  });
                 }}
                 className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#a4685c] transition hover:bg-[#f2e0da]"
               >

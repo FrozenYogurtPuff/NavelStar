@@ -1,0 +1,179 @@
+import type { components } from "../api/schema";
+import { request, type Fetched } from "../api/writes";
+import { dayHeading, dayKey } from "./versions";
+
+/**
+ * 历史面板那一条时间线里的删除条目（单 31 第一步，CONTROL 11-10 改：「最近删除」并进时间线、不过期；合同 `contracts/history-timeline.json`）。
+ * 存档那一种照旧走 `GET /history`（`versions.ts`，摘要、筛「手动保存」「本章」都在那边）；删除这一种读 `GET /history/timeline?show=deleted`，
+ * 面板按时间插进同一张按日期分段的列表（`mergeTimeline`）。
+ *
+ * - 删除条目一直留着、不过期、不设清空（作者「为什么非要已删除留30天呢？」）：前端一条都不按日子筛。
+ * - 作者删的（`by: author`）「拿回」走通用口子 `POST /tombstones/{id}/restore`；AI 提议、作者采纳的（`by: proposal`）「拿回」就是提议卡上「撤回」
+ *   那一个动作（`session.undoRemote`），时间线不绕过卡。
+ * - 拿不回的照后端那一句说（`why`）；拿回过的留在时间线上，标「已拿回」。
+ * 文案照 preamble「界面文案用常见软件的说法」。
+ */
+
+export type TimelineDeletion = components["schemas"]["TimelineDeletion"];
+export type TimelineCarried = components["schemas"]["TimelineCarried"];
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+function isDeletion(value: unknown): value is TimelineDeletion {
+  return (
+    isObject(value) &&
+    value.type === "deletion" &&
+    typeof value.at === "string" &&
+    typeof value.tombstoneId === "string" &&
+    typeof value.kind === "string" &&
+    typeof value.title === "string" &&
+    Array.isArray(value.carried) &&
+    (value.by === "author" || value.by === "proposal") &&
+    typeof value.restorable === "boolean"
+  );
+}
+
+/** 一页最多几条（合同 `limit` 最多 500）。删除条目不过期，攒多了再接「往前翻」。 */
+const PAGE = 500;
+
+/** 全部删除条目（新的在前）。`GET /history/timeline?show=deleted`。 */
+export async function fetchDeletions(): Promise<Fetched<TimelineDeletion[]>> {
+  const answered = await request(`/history/timeline?show=deleted&limit=${PAGE}`, "GET");
+  if (!answered.ok) return answered;
+  const entries = isObject(answered.payload) ? answered.payload.entries : undefined;
+  if (!Array.isArray(entries)) return { ok: false, failure: { kind: "invalid_response", detail: "时间线的响应形状不对。" } };
+  return { ok: true, value: entries.filter(isDeletion) };
+}
+
+/** 墓碑那几种叫什么（合同 `tombstones.routes`）。认不出的不编，退到「内容」。 */
+const KIND_LABELS: Readonly<Record<string, string>> = {
+  chapterRemove: "章",
+  beatRemove: "节拍",
+  timePointRemove: "时间点",
+  relationRemove: "关系卡",
+  planNodeRefRemove: "对应正文",
+  conceptRemove: "设定卡",
+  planNodeRemove: "计划节点",
+  volumeDissolve: "卷",
+  timeFolderDissolve: "时间段",
+  cardVersionClear: "卡的某一版",
+  cardCategoryRemove: "分类",
+  storyLineRemove: "故事线",
+  materialRemove: "参考资料",
+  noteRemove: "笔记",
+  noteFolderRemove: "笔记文件夹",
+  writingRuleRemove: "写作守则",
+};
+export const deletionKindLabel = (kind: string): string => KIND_LABELS[kind] ?? "内容";
+
+/** 连带删掉的那几类叫什么（`carried[].kind`）。认不出的照抄后端那个词，不编。 */
+const CARRIED_LABELS: Readonly<Record<string, string>> = {
+  chapter: "章",
+  beat: "节拍",
+  timePoint: "时间点",
+  relation: "关系卡",
+  textRef: "对应正文",
+  concept: "设定卡",
+  planNode: "计划节点",
+  note: "笔记",
+  noteFolder: "笔记文件夹",
+  fieldValue: "字段值",
+  snapshot: "卡的版本",
+};
+const carriedLabel = (kind: string): string => CARRIED_LABELS[kind] ?? kind;
+
+/** 列表那一行的名字：「章「青绫纸」」。 */
+export const deletionTitle = (entry: Pick<TimelineDeletion, "kind" | "title">): string => `${deletionKindLabel(entry.kind)}「${entry.title}」`;
+
+/** 「连带删除：2 个节拍（夜试、名册）、1 条对应正文」；没有连带的是 `null`。 */
+export function carriedLine(carried: readonly TimelineCarried[]): string | null {
+  const parts = carried
+    .filter((one) => one.count > 0)
+    .map((one) => {
+      const names = one.names.length === 0 ? "" : `（${one.names.join("、")}${one.names.length < one.count ? " 等" : ""}）`;
+      return `${one.count} 个${carriedLabel(one.kind)}${names}`;
+    });
+  return parts.length === 0 ? null : `连带删除：${parts.join("、")}`;
+}
+
+/** 谁删的：作者自己；AI 提议、作者采纳的说是哪一条对话。 */
+export function deletionByLine(entry: Pick<TimelineDeletion, "by" | "proposal">): string {
+  if (entry.by === "author") return "你删除的";
+  const thread = entry.proposal?.threadTitle ?? null;
+  return thread === null || thread === "" ? "AI 提议、你采纳" : `AI 提议、你采纳（对话「${thread}」）`;
+}
+
+export const RESTORE_DELETION = "拿回";
+export const RESTORING_DELETION = "正在拿回…";
+export const restoredLine = (title: string): string => `${title}已拿回。`;
+export const restoreFailedLine = (detail: string): string => `没能拿回：${detail}`;
+export const ALREADY_RESTORED = "已拿回";
+/** 按名字搜那一格（存档的名字、删除的名字和连带删掉的名字）。 */
+export const TIMELINE_SEARCH_PLACEHOLDER = "按名字搜索";
+export const NO_DELETIONS = "还没有删除记录。";
+
+/** 这一条和搜的词对不对得上：删了什么、连带删掉的名字（子串，同后端 `q`）。 */
+export function deletionMatches(entry: Pick<TimelineDeletion, "title" | "carried">, needle: string): boolean {
+  const word = needle.trim();
+  if (word === "") return true;
+  return entry.title.includes(word) || entry.carried.some((one) => one.names.some((name) => name.includes(word)));
+}
+
+/** 时间线上的一条：一份存档，或者一次删除。 */
+export type TimelineItem<V> = { readonly type: "version"; readonly row: V } | { readonly type: "deletion"; readonly entry: TimelineDeletion };
+export type TimelineSection<V> = { key: string; heading: string; items: TimelineItem<V>[] };
+
+const atOf = <V extends { createdAt: string }>(item: TimelineItem<V>): number => {
+  const at = Date.parse(item.type === "version" ? item.row.createdAt : item.entry.at);
+  return Number.isNaN(at) ? Number.NEGATIVE_INFINITY : at;
+};
+
+/**
+ * 一条时间线（CONTROL 11-10 改：「历史面板只有一条时间线，按时间排两种条目」）：存档和删除并在一起，新的在前，按本机日历上的日期切段（同 `historyTimeline`）。
+ * 存档那几份是筛过的（「手动保存」「本章」、搜的词），删除那几条也是。
+ */
+export function mergeTimeline<V extends { createdAt: string }>(
+  versions: readonly V[],
+  deletions: readonly TimelineDeletion[],
+  now: Date,
+): TimelineSection<V>[] {
+  const items: TimelineItem<V>[] = [
+    ...versions.map((row) => ({ type: "version" as const, row })),
+    ...deletions.map((entry) => ({ type: "deletion" as const, entry })),
+  ].sort((a, b) => atOf(b) - atOf(a));
+  const sections: TimelineSection<V>[] = [];
+  for (const item of items) {
+    const at = item.type === "version" ? item.row.createdAt : item.entry.at;
+    const key = dayKey(at);
+    const last = sections[sections.length - 1];
+    if (last !== undefined && last.key === key) last.items.push(item);
+    else sections.push({ key, heading: dayHeading(at, now), items: [item] });
+  }
+  return sections;
+}
+
+/** 日期段抬头右边那个数：「3 份」「2 次删除」「3 份 · 2 次删除」。 */
+export function sectionCountLine<V>(items: readonly TimelineItem<V>[]): string {
+  const versions = items.filter((one) => one.type === "version").length;
+  const deletions = items.length - versions;
+  return [versions > 0 ? `${versions} 份` : null, deletions > 0 ? `${deletions} 次删除` : null].filter((one) => one !== null).join(" · ");
+}
+
+/**
+ * 拿不回是因为依赖也被删了（CONTROL 11-11 定：不加挑选参数，每条删除整块拿回；be 在时间线条目和拿不回的回包里加 `dependsOn`）：列出来让作者勾，
+ * 按顺序先拿回依赖、再拿回这一条。`schema.ts` 还没有这一格（be 那一笔到了再换成生成的类型），这里照 CONTROL 转的形状读、读不出就当没有。
+ */
+export type DeletionDependency = { readonly tombstoneId: string; readonly kind: string; readonly title: string; readonly restorable: boolean };
+
+export function dependenciesOf(entry: object): DeletionDependency[] {
+  const held = (entry as { dependsOn?: unknown }).dependsOn;
+  if (!Array.isArray(held)) return [];
+  return held.filter(
+    (one): one is DeletionDependency =>
+      isObject(one) && typeof one.tombstoneId === "string" && typeof one.kind === "string" && typeof one.title === "string" && typeof one.restorable === "boolean",
+  );
+}
+
+/** 依赖那几条的抬头、按钮上的字。 */
+export const DEPENDS_ON_HEAD = "要先拿回：";
+export const restoreWithDependencies = (count: number): string => `拿回所选的 ${count} 项和这一条`;

@@ -184,9 +184,9 @@ type _NoteLocationTakesNull = Assert<null extends NoteLocationBody["folderId"] ?
 type _NoteFolderLocationBodyKeys = Assert<Same<keyof NoteFolderLocationBody, "parentId">>;
 type _NoteFolderLocationBodyRequired = Assert<Same<RequiredKeys<NoteFolderLocationBody>, "parentId">>;
 type _NoteFolderLocationTakesNull = Assert<null extends NoteFolderLocationBody["parentId"] ? true : false>;
-/** 删文件夹的回包：删掉的文件夹、跟着没了的笔记、删之前那一份存档点（空文件夹没有，是 null）。 */
+/** 删文件夹的回包：删掉的文件夹、跟着没了的笔记、删之前那一份存档点（空文件夹没有，是 null）；带 `?tombstone=1` 删的多一格墓碑 id（单 31 第一步）。 */
 type _NoteFolderDeletionKeys = Assert<
-  Same<keyof NoteFolderDeletion, "revision" | "deleted" | "deletedNotes" | "beforeDeleteId">
+  Same<keyof NoteFolderDeletion, "revision" | "deleted" | "deletedNotes" | "beforeDeleteId" | "tombstoneId">
 >;
 type _BeatCreateBodyKeys = Assert<
   Same<

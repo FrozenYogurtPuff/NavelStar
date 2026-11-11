@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { deleteWithUndo } from "../history/deleteUndo";
 import {
   cardsAppearingAt,
   cardsChangingAt,
@@ -505,7 +506,11 @@ function TimelineList({
                   `删除这 ${unusedIds.length} 个没有任何引用的时间点？`,
                 )
               ) {
-                unusedIds.forEach((id) => session.deleteTimeNode(id));
+                // 一个一个带墓碑删、各记一笔（单 31 第一步）：撤回一下拿回最后那一个，再按再拿回前一个。
+                unusedIds.forEach((id) => {
+                  const title = currentWork.timeNodes.find((one) => one.id === id)?.title ?? "时间点";
+                  deleteWithUndo(title, (option) => session.deleteTimeNode(id, option) === undefined);
+                });
                 session.setTimeNodeId(null);
               }
             }}
@@ -973,7 +978,8 @@ function TimelineDetail({
     const impact = timeDeleteImpact(currentWork, node.id);
     if (impact === undefined) return;
     if (window.confirm(timeDeleteConfirmText(impact))) {
-      session.deleteTimeNode(node.id);
+      // 带墓碑删、记一笔（单 31 第一步）：删完底下「撤回删除」/ ⌘Z。
+      deleteWithUndo(node.title, (option) => session.deleteTimeNode(node.id, option) === undefined);
       session.setTimeNodeId(null);
     }
   };
@@ -991,7 +997,10 @@ function TimelineDetail({
               <TinyButton
                 onClick={() => {
                   if (locked) return;
-                  session.dissolveFolder(node.id);
+                  deleteWithUndo(node.title, (option) => {
+                    session.dissolveFolder(node.id, option);
+                    return true;
+                  });
                   session.setTimeNodeId(null);
                 }}
                 className="border border-[#ded4c9] bg-white text-[#6d6258]"

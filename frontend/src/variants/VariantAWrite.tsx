@@ -1,3 +1,4 @@
+import { deleteWithUndo, deleteWithUndoAsync } from "../history/deleteUndo";
 import {
   createContext,
   Fragment,
@@ -1462,7 +1463,9 @@ function StructureTree({
     remove: (id: string) => {
       // 画着影子的时候删不掉章（判据只有 `session.liveLocked` 一个）。走的是**带影响预览**的那条路，不是裸 `deleteChapter(id)`。
       if (treeLocked) return;
-      void session.deleteChapter(id, (impact) => confirmDeleteChapter(modelChapterLabel(session.planWork, id), impact));
+      // 带墓碑删、记一笔（单 31 第一步）：删完底下「撤回删除」/ ⌘Z（`DeleteUndoBar`）。
+      const label = modelChapterLabel(session.planWork, id);
+      void deleteWithUndoAsync(label, async (option) => (await session.deleteChapter(id, (impact) => confirmDeleteChapter(label, impact), option)) === true);
     },
     /*
       「和下一章合并」（EXP-BATCH10 单 29）：画着影子的时候合不了（判据同删章、建章，只有 `session.liveLocked`；说一句，同那一句）。卷里最后一章：在树上头说为什么。
@@ -1773,7 +1776,8 @@ function StructureTree({
                   onDelete={() => {
                     // 画着影子的时候删不掉卷（判据只有 `session.liveLocked` 一个，同删章）。章冻着交给会话那一层挡。
                     if (treeLocked || bucket.volume === null) return;
-                    session.dissolveVolume(bucket.volume.id, confirmDissolveVolume);
+                    const doomed = bucket.volume;
+                    deleteWithUndo(doomed.title, (option) => session.dissolveVolume(doomed.id, confirmDissolveVolume, option) === true);
                   }}
                 />
               )}
@@ -2129,8 +2133,11 @@ function StructureTree({
                                 if (treeLocked) return;
                                 const title = beat.title === "" ? "未命名节拍" : beat.title;
                                 if (!confirmDeleteBeat(title, planNodesAnchoredAtBeat(session.planWork, beat.id).length)) return;
-                                const refused = session.deleteBeat(beat.id);
-                                if (refused !== undefined) session.reportRefusal(`节拍「${title}」没有删：${refused.why}`);
+                                deleteWithUndo(title, (option) => {
+                                  const refused = session.deleteBeat(beat.id, option);
+                                  if (refused !== undefined) session.reportRefusal(`节拍「${title}」没有删：${refused.why}`);
+                                  return refused === undefined;
+                                });
                               }}
                               className="absolute right-7 top-1/2 grid h-4 w-4 -translate-y-1/2 place-items-center rounded text-[13px] leading-none text-[#bdb1a5] opacity-0 transition hover:bg-white hover:text-[#a66060] focus-visible:bg-white focus-visible:opacity-100 group-hover/beat:opacity-100"
                             >

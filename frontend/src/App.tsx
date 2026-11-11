@@ -1,5 +1,6 @@
 import { OutlineUndoProvider } from "./outline/undoSlot";
 import { SearchLayer } from "./SearchLayer";
+import { DeleteUndoBar } from "./history/DeleteUndoBar";
 import { SessionProvider } from "./session";
 import { VariantA } from "./variants/VariantA";
 import { ParagraphLinkHost } from "./agent/paragraphLinkHost";
@@ -30,6 +31,8 @@ export function Shell() {
         <div className="relative h-full overflow-clip">
           <VariantA />
           <SearchLayer />
+          {/* 删完当场「撤回删除」/ ⌘Z（单 31 第一步）：哪一页删的都在这一行撤。 */}
+          <DeleteUndoBar />
         </div>
       </ParagraphLinkHost>
     </OutlineUndoProvider>

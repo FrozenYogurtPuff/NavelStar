@@ -695,7 +695,8 @@ const UNDO_SCOPE: Readonly<Record<string, string>> = {
   "chapter.merge": "撤回会把这几章拆回原样",
   "beat.merge": "撤回会把这几个节拍拆回原样",
 };
-const UNDO_CONFIRM = "撤回这一条？作品会改回采纳之前的样子。";
+/** 「撤回」那一下先问的这一句；历史时间线上 AI 删的那一条「拿回」就是这一个动作，问同一句（单 31 第一步）。 */
+export const UNDO_CONFIRM = "撤回这一条？作品会改回采纳之前的样子。";
 const UNDO_UNWRITTEN = "撤回没写进去，可以再点一次";
 /*
   ~~「作品已经改回去了，但清单上没记成已撤回」~~：撤回之后卡回到待处理（作者 2026-09-23），「已撤回」

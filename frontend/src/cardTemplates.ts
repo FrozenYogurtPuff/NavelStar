@@ -1,4 +1,5 @@
 import { CARD_KINDS, refKey, type CardKind, type CardRef } from "./cardRef";
+import { deleteWithUndo } from "./history/deleteUndo";
 import { CHARACTER_COUNT_RULE, manuscriptCharacterCount, manuscriptParagraphRanges } from "./manuscript";
 import {
   beatsInTextOrder,
@@ -966,7 +967,12 @@ const noteTemplate: CardTemplate<Note> = {
   context: (note) => ({ id: `note:${note.id}`, section: "note" }),
   remove: {
     confirm: (note) => `删除笔记「${noteTitle(note.body)}」？`,
-    write: (writers, note) => writers.deleteNote(note.id),
+    // 带墓碑删、记一笔（单 31 第一步）：删完底下「撤回删除」/ ⌘Z。
+    write: (writers, note) =>
+      void deleteWithUndo(noteTitle(note.body), (option) => {
+        writers.deleteNote(note.id, option);
+        return true;
+      }),
   },
 };
 

@@ -1276,6 +1276,7 @@ export type Session = {
   deleteStoryLine: (
     lineId: string,
     ask: (impact: StoryLineDeleteImpact | null) => boolean,
+    option?: TombstoneWrite,
   ) => Promise<boolean | WriteRefusal>;
   /**
    * 建一章，落在**调用方指定的那一卷**的末尾；`volumeId: null` 是「未分卷」那一组。落点的
@@ -1344,6 +1345,7 @@ export type Session = {
   dissolveVolume: (
     volumeId: string,
     ask: (plan: VolumeDissolvePlan) => boolean,
+    option?: TombstoneWrite,
   ) => boolean | WriteRefusal;
   /**
    * 改一章的名字。空标题（`trim` 之后什么都不剩）**在这里就挡掉**：一个请求都不发，
@@ -1534,7 +1536,7 @@ export type Session = {
     targetParentId: string | null,
     targetPosition: number,
   ) => { parentId: string | null; orderedSiblingIds: readonly string[] } | WriteRefusal;
-  dissolveFolder: (id: string) => void;
+  dissolveFolder: (id: string, option?: TombstoneWrite) => void;
   /**
    * 解散的反操作（H 单：撤回「时间分组解散」）：在原处把分组建回来、里面那几个按原先后放回去（`regroupTimeFolder`，后端 regroup 一个事务）。
    * 前提不满足（id 已经有了、那几个挪过了）回为什么，一个请求都不发——判定那一层已经先拦过，这是底线。
@@ -1660,7 +1662,7 @@ export type Session = {
   ) => WriteRefusal | undefined;
   checkCardCategoryFields: (id: string, fields: FieldDef[]) => Promise<Fetched<CardCategoryFieldsImpact>>;
   /** 交回 `WriteRefusal`（D）：那个分类已经不在了，一笔不写（采纳「分类删除」要知道）。 */
-  deleteCardCategory: (id: string) => WriteRefusal | undefined;
+  deleteCardCategory: (id: string, option?: TombstoneWrite) => WriteRefusal | undefined;
   moveCardCategory: (id: string, direction: -1 | 1) => void;
   /**
    * 这一类分类换成 `ids` 这个先后（必须恰好是这一类的全部分类）。给的不是这一类的全部，什么都不发；和现在一样也不发——除非 `always`（D：采纳一条
@@ -1758,7 +1760,7 @@ export type Session = {
   insertMaterial: (spec?: MaterialSeed) => string;
   /** `failure`：不传 = 只改标题 / 用途 / 正文时当打字（D-3），别的字段回滚；采纳那一路传 `"rollback"`。 */
   updateMaterial: (id: string, patch: MaterialPatch, failure?: FailureMode) => void;
-  deleteMaterial: (id: string) => void;
+  deleteMaterial: (id: string, option?: TombstoneWrite) => void;
   /** 全书参考资料排成这个先后（H 单：采纳 / 撤回「参考资料移动」）。同 `reorderVolumes`：乐观改本地、走资料那一槽。 */
   reorderMaterials: (orderedIds: readonly string[]) => void;
   /**
@@ -1786,7 +1788,7 @@ export type Session = {
   /** `updatedAt`（G 单）：只有撤回 AI 提议的「改正文」给——连最后修改时间一起写回去，按它落回列表里原来那一格（不挪到最前）。 */
   /** `failure`：不传 = 作者打字（存不上留在屏幕上、等重试，D-3）；采纳 / 撤回那一路传 `"rollback"`（同从前）。 */
   updateNote: (id: string, body: string, updatedAt?: string, failure?: FailureMode) => void;
-  deleteNote: (id: string) => void;
+  deleteNote: (id: string, option?: TombstoneWrite) => void;
   /**
    * 笔记文件夹（作者 09-29：「笔记支持文件夹……可以多层次嵌套，可以拖动文件进行组织」）。照笔记那一片：乐观改本地、走写入队列、失败回滚；
    * 本地那一串一直是 `GET /work` 的排法（先上层后下层、同一层按名字，`orderNoteFolders`），不等重读。
@@ -1803,7 +1805,7 @@ export type Session = {
   insertNoteFolder: (parentId: string | null, title?: string, id?: string) => string;
   renameNoteFolder: (id: string, title: string) => void;
   moveNoteFolder: (id: string, parentId: string | null) => void;
-  deleteNoteFolder: (id: string) => void;
+  deleteNoteFolder: (id: string, option?: TombstoneWrite) => void;
   /**
    * 写作守则 —— 全书一份的规矩（C1，`design.md §5`）。三样都走写入队列，形状照资料那一片。
    *
@@ -1820,7 +1822,7 @@ export type Session = {
   insertWritingRule: (text: string, origin?: WritingRuleOrigin) => string;
   /** `failure`：不传 = 只改正文时当打字（D-3），启用勾、适用范围这些回滚；采纳 / 撤回那一路传 `"rollback"`。 */
   updateWritingRule: (id: string, patch: WritingRulePatch, failure?: FailureMode) => void;
-  deleteWritingRule: (id: string) => void;
+  deleteWritingRule: (id: string, option?: TombstoneWrite) => void;
   /** 守则那一栏失焦即提交，理由同 `flushMaterialWrites`：离开一格是一次提交。 */
   flushWritingRuleWrites: () => void;
   /**
@@ -1949,7 +1951,7 @@ export type Session = {
    */
   exitWork: ((migrationOutcome?: string) => void) | null;
   /** Drops one moment's version so the card inherits the earlier one again. */
-  clearCardVersion: (kind: CardKind, id: string, timeId: string) => void;
+  clearCardVersion: (kind: CardKind, id: string, timeId: string, option?: TombstoneWrite) => void;
   setCardExistence: (
     kind: CardKind,
     id: string,
@@ -1980,6 +1982,11 @@ type CardState = { concepts: Concept[]; relations: Relation[] };
  * 把后端记下的墓碑 id 交给 `onTombstone`（回包里没有就是 `null`）。不传就和从前一模一样。
  */
 export type TombstoneWrite = { tombstone?: boolean; onTombstone?: (tombstoneId: string | null) => void };
+
+/** 写入那一笔落定了：要了墓碑就把回包里那一格交给 `onTombstone`（单 31 第一步那几种只回 revision 的删除用；没成不交）。 */
+function handTombstone(option: TombstoneWrite, answered: { ok: boolean; tombstoneId?: string | null }): void {
+  if (answered.ok && option.tombstone === true) option.onTombstone?.(answered.tombstoneId ?? null);
+}
 
 /** 作者在设定页删掉的那一张概念卡（EXP-BATCH4 单 20 · B7）：删的那一刻手上那张卡、连带删掉的那几张关系卡，各在清单里第几张（复原后放回原处）。 */
 export type RemovedConcept = {
@@ -4558,7 +4565,7 @@ function SessionState({
     return undefined;
   };
 
-  const dissolveFolder = (id: string) => {
+  const dissolveFolder = (id: string, option: TombstoneWrite = {}) => {
     const held = timeNodesRef.current;
     const folder = held.find((item) => item.id === id);
     if (folder === undefined) return;
@@ -4573,7 +4580,11 @@ function SessionState({
        * 去掉这一层分组、把里面的时刻原位提上来，**快照与引用一律不碰**——所以它
        * 回的只有 revision，没有 `deleted`、没有 `cleared`，也没有什么要对账的。
        */
-      send: () => dissolveTimeNode(id),
+      send: async () => {
+        const answered = await dissolveTimeNode(id, { tombstone: option.tombstone });
+        handTombstone(option, answered);
+        return answered;
+      },
       confirm: (confirmed) => dissolveTimeFolder(confirmed, id),
       /**
        * `action` 是 `update` 而不是 `delete`：横条那句话说给作者听，而作者按的
@@ -4846,7 +4857,7 @@ function SessionState({
     return undefined;
   };
 
-  const deleteCardCategory = (id: string): WriteRefusal | undefined => {
+  const deleteCardCategory = (id: string, option: TombstoneWrite = {}): WriteRefusal | undefined => {
     const category = cardCategoriesRef.current.find((one) => one.id === id);
     if (category === undefined) return refuse("这个分类已经不在了");
     queue.flush();
@@ -4857,7 +4868,8 @@ function SessionState({
     setRelations(now.relations);
     categoryWrite(
       async () => {
-        const result = await deleteCardCategoryWrite(id);
+        const result = await deleteCardCategoryWrite(id, { tombstone: option.tombstone });
+        handTombstone(option, result);
         return result.ok ? { ok: true, revision: result.revision } : result;
       },
       (held) => retype(held, kind, name, ""),
@@ -6000,6 +6012,7 @@ function SessionState({
   const deleteStoryLine = async (
     targetLineId: string,
     ask: (impact: StoryLineDeleteImpact | null) => boolean,
+    option: TombstoneWrite = {},
   ): Promise<boolean | WriteRefusal> => {
     const doomed = storyLinesRef.current.find(
       (line) => line.id === targetLineId,
@@ -6065,7 +6078,7 @@ function SessionState({
     /** **一次写入动到两个槽**（故事线、计划节点），所以走 `queue.write`（规格 2.5）。 */
     queue.write({
       send: async () => {
-        const answered = await deleteStoryLineWrite(targetLineId);
+        const answered = await deleteStoryLineWrite(targetLineId, { tombstone: option.tombstone });
         if (!answered.ok) return answered;
         const got = [...answered.deleted].sort();
         const want = [...expected].sort();
@@ -6078,6 +6091,8 @@ function SessionState({
             },
           };
         }
+        // 对账过了才交墓碑（同 `deleteChapter`）。
+        handTombstone(option, answered);
         return { ok: true, revision: answered.revision };
       },
       confirm: () => {
@@ -6569,6 +6584,7 @@ function SessionState({
   const dissolveVolume = (
     targetVolumeId: string,
     ask: (plan: VolumeDissolvePlan) => boolean,
+    option: TombstoneWrite = {},
   ): boolean | WriteRefusal => {
     const doomed = volumesRef.current.find((volume) => volume.id === targetVolumeId);
     const plan = dissolveVolumeIn(volumesRef.current, chaptersRef.current, targetVolumeId);
@@ -6583,7 +6599,11 @@ function SessionState({
     setVolumes(plan.volumes);
     setChapters(plan.chapters);
     queue.write({
-      send: () => deleteVolumeWrite(targetVolumeId, { merge: true }),
+      send: async () => {
+        const answered = await deleteVolumeWrite(targetVolumeId, { merge: true, tombstone: option.tombstone });
+        handTombstone(option, answered);
+        return answered;
+      },
       confirm: () => {
         volumeSlot.commit(plan.volumes.map(copyVolume));
         chapterSlot.commit(plan.chapters.map(copyChapter));
@@ -7752,7 +7772,7 @@ function SessionState({
     });
   };
 
-  const deleteMaterial = (id: string) => {
+  const deleteMaterial = (id: string, option: TombstoneWrite = {}) => {
     // 同 `insertMaterial`：先把压在这份资料上的编辑发出去，再删。不然那一笔回来
     // 是 404——顺序不对，不是内容不对。
     queue.flush();
@@ -7763,7 +7783,11 @@ function SessionState({
     setMaterials(remaining);
     if (materialId === id) setMaterialId(remaining[0]?.id ?? null);
     materialSlot.write({
-      send: () => deleteMaterialWrite(id),
+      send: async () => {
+        const answered = await deleteMaterialWrite(id, { tombstone: option.tombstone });
+        handTombstone(option, answered);
+        return answered;
+      },
       confirm: (held) => renumbered(held.filter((item) => item.id !== id)),
       describe: { scope: "参考资料", subject: name, action: "delete" },
     });
@@ -7852,13 +7876,17 @@ function SessionState({
     });
   };
 
-  const deleteNote = (id: string) => {
+  const deleteNote = (id: string, option: TombstoneWrite = {}) => {
     // 同 `deleteMaterial`：先把压在这一张上的编辑发出去，再删。
     queue.flush();
     const name = noteLabel(id);
     setNotes(notesRef.current.filter((item) => item.id !== id));
     noteSlot.write({
-      send: () => deleteNoteWrite(id),
+      send: async () => {
+        const answered = await deleteNoteWrite(id, { tombstone: option.tombstone });
+        handTombstone(option, answered);
+        return answered;
+      },
       confirm: (held) => held.filter((item) => item.id !== id),
       describe: { scope: "笔记", subject: name, action: "delete" },
     });
@@ -7944,7 +7972,7 @@ function SessionState({
    * 和这边少算了是两件事，横条要说得出是哪一种）。已确认值用 `amend` 从它自己那一份里减掉这一棵，不拿本地状态整份去盖——本地别处可能
    * 压着还没进包的改动。
    */
-  const deleteNoteFolder = (id: string) => {
+  const deleteNoteFolder = (id: string, option: TombstoneWrite = {}) => {
     if (!noteFoldersRef.current.some((folder) => folder.id === id)) return;
     // 先把压着的编辑发出去（里面某张笔记正打着字）：不然那一笔排在删除后面，回来是 404。
     queue.flush();
@@ -7959,7 +7987,7 @@ function SessionState({
     setNotes(notesRef.current.filter((note) => !doomedNotes.has(note.id)));
     queue.write({
       send: async () => {
-        const answered = await deleteNoteFolderWrite(id);
+        const answered = await deleteNoteFolderWrite(id, { tombstone: option.tombstone });
         if (!answered.ok) return answered;
         const differ: string[] = [];
         if (!sameIds([...doomedFolders], answered.deleted)) {
@@ -7971,6 +7999,7 @@ function SessionState({
         if (differ.length > 0) {
           return { ok: false, failure: { kind: "cascade_mismatch", detail: differ.join("；") } };
         }
+        handTombstone(option, answered);
         return { ok: true, revision: answered.revision };
       },
       confirm: () => {
@@ -8048,14 +8077,18 @@ function SessionState({
     });
   };
 
-  const deleteWritingRule = (id: string) => {
+  const deleteWritingRule = (id: string, option: TombstoneWrite = {}) => {
     // 同 `deleteMaterial`：压在这一条上的编辑先发出去，不然那一笔回来是 404——顺序不对，
     // 不是内容不对。
     queue.flush();
     const name = writingRuleLabel(id);
     setWritingRules(writingRulesRef.current.filter((rule) => rule.id !== id));
     writingRuleSlot.write({
-      send: () => deleteWritingRuleWrite(id),
+      send: async () => {
+        const answered = await deleteWritingRuleWrite(id, { tombstone: option.tombstone });
+        handTombstone(option, answered);
+        return answered;
+      },
       confirm: (held) => held.filter((rule) => rule.id !== id),
       describe: { scope: "写作守则", subject: name, action: "delete" },
     });
@@ -8236,7 +8269,7 @@ function SessionState({
   /** 失焦时把等在防抖里的卡片正文立刻发出去（规格 2.4）。 */
   const flushCardWrites = () => queue.flush();
 
-  const clearCardVersion = (kind: CardKind, id: string, timeId: string) => {
+  const clearCardVersion = (kind: CardKind, id: string, timeId: string, option: TombstoneWrite = {}) => {
     // 删的正是可能还压在合并器里的那一刻。不先发就会「先删后写」，那一版会
     // 自己活回来。
     queue.flush();
@@ -8247,7 +8280,11 @@ function SessionState({
       return { ...card, snapshots };
     });
     cards.write({
-      send: () => deleteCardSnapshot(kind, id, timeId),
+      send: async () => {
+        const answered = await deleteCardSnapshot(kind, id, timeId, { tombstone: option.tombstone });
+        handTombstone(option, answered);
+        return answered;
+      },
       confirm: (held) =>
         confirmedWithCard(held, kind, id, (card) => {
           const snapshots = { ...card.snapshots };

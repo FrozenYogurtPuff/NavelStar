@@ -1,4 +1,5 @@
 import { type ReactNode } from "react";
+import { deleteWithUndo } from "../history/deleteUndo";
 import { NO_ALIASES } from "../changeList";
 import { markClass } from "../diff";
 import { fieldsOfCategory, isEmptyValue } from "../fieldTemplates";
@@ -787,7 +788,11 @@ export function TensedEditor({
                   type="button"
                   onClick={() => {
                     if (locked) return;
-                    session.clearCardVersion(kind, id, viewingId);
+                    const moment = session.planWork.timeNodes.find((one) => one.id === viewingId)?.title ?? "这一刻";
+                    deleteWithUndo(`${moment}那一版`, (option) => {
+                      session.clearCardVersion(kind, id, viewingId, option);
+                      return true;
+                    });
                   }}
                   className="font-medium text-[#a66060] hover:underline"
                 >

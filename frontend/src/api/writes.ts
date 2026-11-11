@@ -397,6 +397,28 @@ export type TombstoneOption = { tombstone?: boolean };
 const tombstoneQuery = (option: TombstoneOption): string => (option.tombstone === true ? "?tombstone=1" : "");
 
 /**
+ * 只回 revision 的那几种删除（卷并进相邻那一卷、解散时间段、卡的某一刻、资料、笔记、守则；单 31 第一步，合同 contracts/history-timeline.json 的
+ * `tombstones`）：带了墓碑回包多一格 `tombstoneId`。没要墓碑就一个键都不多（同 `DeletionResult.tombstoneId`）。
+ */
+export type TombstonedWriteResult =
+  | { ok: true; revision: number; tombstoneId?: string | null }
+  | { ok: false; failure: WriteFailure };
+
+async function sendTombstoned(path: string, method: string, option: TombstoneOption): Promise<TombstonedWriteResult> {
+  const answered = await request(path, method);
+  if (!answered.ok) return answered;
+  const revision = revisionOf(answered.payload);
+  if (revision === null) return { ok: false, failure: { kind: "invalid_response", detail: "删除响应里没有 revision。" } };
+  if (option.tombstone !== true) return { ok: true, revision };
+  const got = (answered.payload as { tombstoneId?: unknown } | null)?.tombstoneId;
+  return { ok: true, revision, tombstoneId: typeof got === "string" ? got : null };
+}
+
+/** 地址上已经有别的参数（`?merge=1`）时接墓碑那一个。 */
+const withTombstone = (path: string, option: TombstoneOption): string =>
+  option.tombstone === true ? `${path}${path.includes("?") ? "&" : "?"}tombstone=1` : path;
+
+/**
  * The reference groups a cascading delete emptied but did not delete: rows that
  * still exist with one field blanked. Only `DELETE /time-nodes/{id}` reaches
  * that far.
@@ -578,8 +600,8 @@ export function patchNote(noteId: string, patch: NotePatch): Promise<WriteResult
 }
 
 /** 笔记没有谁指着它（同资料），`deleted` 就是调用方自己删掉的那一条，同资料一样只收 `revision`。 */
-export function deleteNote(noteId: string): Promise<WriteResult> {
-  return send(`/notes/${id(noteId)}`, "DELETE");
+export function deleteNote(noteId: string, option: TombstoneOption = {}): Promise<TombstonedWriteResult> {
+  return sendTombstoned(`/notes/${id(noteId)}${tombstoneQuery(option)}`, "DELETE", option);
 }
 
 /** 把一张笔记挪进一个文件夹（`null` = 挪回最外层）。`folderId` 必填（不给和给 `null` 不是一回事，同 `relocateTimeNode`）。 */
@@ -612,8 +634,8 @@ export function relocateNoteFolder(folderId: string, parentId: string | null): P
  */
 export type NoteFolderDeletionResult = ({ ok: true } & NoteFolderDeletion) | { ok: false; failure: WriteFailure };
 
-export async function deleteNoteFolder(folderId: string): Promise<NoteFolderDeletionResult> {
-  const answered = await request(`/note-folders/${id(folderId)}`, "DELETE");
+export async function deleteNoteFolder(folderId: string, option: TombstoneOption = {}): Promise<NoteFolderDeletionResult> {
+  const answered = await request(`/note-folders/${id(folderId)}${tombstoneQuery(option)}`, "DELETE");
   if (!answered.ok) return answered;
   const payload = answered.payload as { deleted?: unknown; deletedNotes?: unknown; beforeDeleteId?: unknown } | null;
   const revision = revisionOf(answered.payload);
@@ -624,7 +646,10 @@ export async function deleteNoteFolder(folderId: string): Promise<NoteFolderDele
     return { ok: false, failure: { kind: "invalid_response", detail: "删除响应里没有 revision、deleted 与 deletedNotes。" } };
   }
   const before = payload?.beforeDeleteId;
-  return { ok: true, revision, deleted, deletedNotes, beforeDeleteId: typeof before === "string" ? before : null };
+  const done = { ok: true as const, revision, deleted, deletedNotes, beforeDeleteId: typeof before === "string" ? before : null };
+  if (option.tombstone !== true) return done;
+  const got = (payload as { tombstoneId?: unknown } | null)?.tombstoneId;
+  return { ...done, tombstoneId: typeof got === "string" ? got : null };
 }
 
 // ---------------------------------------------------------------------------
@@ -668,8 +693,8 @@ export function patchMaterial(
  * already removed — nothing to reconcile, and this narrows to `revision` like
  * any other write.
  */
-export function deleteMaterial(materialId: string): Promise<WriteResult> {
-  return send(`/materials/${id(materialId)}`, "DELETE");
+export function deleteMaterial(materialId: string, option: TombstoneOption = {}): Promise<TombstonedWriteResult> {
+  return sendTombstoned(`/materials/${id(materialId)}${tombstoneQuery(option)}`, "DELETE", option);
 }
 
 // ---------------------------------------------------------------------------
@@ -725,8 +750,8 @@ export function patchWritingRule(
  * 守则没有从属物，它的 `deleted` 恒是调用方已经删掉的那一条——没有要对账的东西，所以
  * 这一支和别的写入一样只收 `revision`。
  */
-export function deleteWritingRule(ruleId: string): Promise<WriteResult> {
-  return send(`/writing-rules/${id(ruleId)}`, "DELETE");
+export function deleteWritingRule(ruleId: string, option: TombstoneOption = {}): Promise<TombstonedWriteResult> {
+  return sendTombstoned(`/writing-rules/${id(ruleId)}${tombstoneQuery(option)}`, "DELETE", option);
 }
 
 // ---------------------------------------------------------------------------
@@ -861,15 +886,18 @@ export function patchCardCategoryFields(categoryId: string, body: CardCategoryPa
 /** `DELETE /card-categories/{id}` → `{ revision, cleared }`：用它的卡改成未分类，`cleared` 是改了几张。 */
 export async function deleteCardCategory(
   categoryId: string,
-): Promise<{ ok: true; revision: number; cleared: number } | { ok: false; failure: WriteFailure }> {
-  const answered = await request(`/card-categories/${id(categoryId)}`, "DELETE");
+  option: TombstoneOption = {},
+): Promise<{ ok: true; revision: number; cleared: number; tombstoneId?: string | null } | { ok: false; failure: WriteFailure }> {
+  const answered = await request(`/card-categories/${id(categoryId)}${tombstoneQuery(option)}`, "DELETE");
   if (!answered.ok) return answered;
   const revision = revisionOf(answered.payload);
-  const cleared = (answered.payload as { cleared?: unknown } | null)?.cleared;
+  const payload = answered.payload as { cleared?: unknown; tombstoneId?: unknown } | null;
+  const cleared = payload?.cleared;
   if (revision === null || typeof cleared !== "number") {
     return { ok: false, failure: { kind: "invalid_response", detail: "删除分类的响应里没有 revision 和 cleared。" } };
   }
-  return { ok: true, revision, cleared };
+  if (option.tombstone !== true) return { ok: true, revision, cleared };
+  return { ok: true, revision, cleared, tombstoneId: typeof payload?.tombstoneId === "string" ? payload.tombstoneId : null };
 }
 
 export type CardCategoryFieldsImpact = components["schemas"]["CardCategoryFieldsImpact"];
@@ -949,11 +977,9 @@ export function deleteCardSnapshot(
   kind: CardKindPath,
   cardId: string,
   timePointId: string,
-): Promise<WriteResult> {
-  return send(
-    `/cards/${kind}/${id(cardId)}/snapshots/${id(timePointId)}`,
-    "DELETE",
-  );
+  option: TombstoneOption = {},
+): Promise<TombstonedWriteResult> {
+  return sendTombstoned(`/cards/${kind}/${id(cardId)}/snapshots/${id(timePointId)}${tombstoneQuery(option)}`, "DELETE", option);
 }
 
 /**
@@ -1020,6 +1046,8 @@ const HISTORY_SOURCES: readonly HistorySource[] = [
   "before-delete",
   // 自动模式开跑之前打的那一份（作者 10-21）。漏了它，自动模式跑过一次之后整张历史列表都读不回来（`every`）。
   "before-auto",
+  // 写作中每小时自动存的那一份（单 31 ④）。漏了它，存过一份之后整张历史列表都读不回来（`every`）。
+  "hourly",
 ];
 
 function field(value: unknown, key: string): unknown {
@@ -2194,8 +2222,8 @@ export function reorderMaterials(body: MaterialOrderBody): Promise<WriteResult> 
  *
  * 回包两条路都只有 `{revision}`，不是 `DeletionResult`：删掉的只有这一卷自己，章是挪了、不是删了，挪到哪儿这一端自己算得出来。
  */
-export function deleteVolume(volumeId: string, option: { merge?: boolean } = {}): Promise<WriteResult> {
-  return send(`/volumes/${id(volumeId)}${option.merge === true ? "?merge=1" : ""}`, "DELETE");
+export function deleteVolume(volumeId: string, option: { merge?: boolean } & TombstoneOption = {}): Promise<TombstonedWriteResult> {
+  return sendTombstoned(withTombstone(`/volumes/${id(volumeId)}${option.merge === true ? "?merge=1" : ""}`, option), "DELETE", option);
 }
 
 export type ChapterPatchBody = Patch<
@@ -2387,8 +2415,8 @@ export async function fetchStoryLineDeleteImpact(
  * 完整清单，不是「线自己一个 id」——只比线，级联到哪一步永远看不出来。没有
  * `cleared` 那本账：这一条删掉的是行本身，不是把别人身上的指向抹平。
  */
-export function deleteStoryLine(lineId: string): Promise<DeletionResult> {
-  return sendDeletion(`/story-lines/${id(lineId)}`);
+export function deleteStoryLine(lineId: string, option: TombstoneOption = {}): Promise<DeletionResult> {
+  return sendDeletion(`/story-lines/${id(lineId)}${tombstoneQuery(option)}`, undefined, option.tombstone === true);
 }
 
 // ---------------------------------------------------------------------------
@@ -2794,8 +2822,8 @@ export async function fetchTimeMoveImpact(
  * and no snapshot or reference is touched. Nothing is deleted, so nothing comes
  * back but the revision.
  */
-export function dissolveTimeNode(nodeId: string): Promise<WriteResult> {
-  return send(`/time-nodes/${id(nodeId)}/dissolve`, "POST");
+export function dissolveTimeNode(nodeId: string, option: TombstoneOption = {}): Promise<TombstonedWriteResult> {
+  return sendTombstoned(`/time-nodes/${id(nodeId)}/dissolve${tombstoneQuery(option)}`, "POST", option);
 }
 
 /**

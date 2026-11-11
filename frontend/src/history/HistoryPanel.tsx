@@ -24,7 +24,23 @@ import {
   type HistoryCurrent,
   type HistoryRestoreImpact,
   type HistoryRestoreResponse,
+  restoreTombstone,
 } from "../api/writes";
+import { UNDO_CONFIRM } from "../agent/ChangeListPanel";
+import { askBlockedNow, useAskBlocked } from "../agent/roundRunning";
+import { DeletionDetail, DeletionRow } from "./DeletionTimeline";
+import {
+  NO_DELETIONS,
+  TIMELINE_SEARCH_PLACEHOLDER,
+  deletionMatches,
+  deletionTitle,
+  fetchDeletions,
+  mergeTimeline,
+  restoreFailedLine,
+  restoredLine,
+  sectionCountLine,
+  type TimelineDeletion,
+} from "./timeline";
 import { useLiveLock, useOptionalSession } from "../session";
 import { blockedBefore, settleBeforeLeaving } from "../packages/library";
 import { LeaveBlockedNotice } from "../packages/LeaveNotice";
@@ -122,6 +138,9 @@ type Confirming =
 
 /** 起名框开在哪一颗「手动保存」下面：顶栏那颗，或者选中「当前」时详情底部那颗。一次只开一个。 */
 type Naming = { origin: "header" | "detail"; label: string };
+
+/** 面板上那几档筛选：存档那几档（`HistoryFilter`）外加「删除」（单 31 第一步）。 */
+type PanelFilter = HistoryFilter | "deleted";
 
 /** 列表里一行的 DOM id（`aria-activedescendant` 指它）。「当前」那一行不是存下来的一份，没有 id，用一个固定的。 */
 const optionDomId = (id: string | null) => `history-row-${id ?? "current"}`;
@@ -753,7 +772,15 @@ export function HistoryPanel({
 }) {
   const [load, setLoad] = useState<Fetched<HistoryRow[]> | null>(null);
   const [current, setCurrent] = useState<Fetched<HistoryCurrent> | null>(null);
-  const [filter, setFilter] = useState<HistoryFilter>("all");
+  /** 筛选（单 31 第一步：全部 / 删除 / 手动保存，另有「本章」）。「删除」那一档存档一份不列。 */
+  const [filter, setFilter] = useState<PanelFilter>("all");
+  /** 时间线上的删除条目（`GET /history/timeline?show=deleted`，`timeline.ts`）；没读回来是 `null`。 */
+  const [deletions, setDeletions] = useState<Fetched<TimelineDeletion[]> | null>(null);
+  /** 按名字搜（存档的名字、删除的名字和连带删掉的名字）。 */
+  const [query, setQuery] = useState("");
+  /** 选中的那一条删除（墓碑 id）；选中存档 / 「当前」时是 `null`。 */
+  const [pickedDeletion, setPickedDeletion] = useState<string | null>(null);
+  const askBlocked = useAskBlocked("拿回");
   /** 选中的那一份的 id；`null` 是「当前」那一行。打开时选中「当前」。 */
   const [selectedId, setSelectedId] = useState<string | null>(null);
   /** 单栏时在看详情（`true`）还是列表。两栏时不用它：两边都在。 */
@@ -766,7 +793,7 @@ export function HistoryPanel({
   */
   const session = useOptionalSession();
   /** 被拦下的是哪一样（整书还原 / 只拿回这一章，EXP-BATCH4 B2 同一道）；没拦是 `null`。 */
-  const [blockedVerb, setBlockedVerb] = useState<"还原" | "拿回" | null>(null);
+  const [blockedVerb, setBlockedVerb] = useState<"还原" | "拿回" | "拿回删除" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   /** 每做成一次改动加一：详情里那几节（清单、那一份里的这一章）照它重读。 */
@@ -797,10 +824,15 @@ export function HistoryPanel({
     setCurrent(await fetchHistoryCurrent());
   }, []);
 
+  const reloadDeletions = useCallback(async () => {
+    setDeletions(await fetchDeletions());
+  }, []);
+
   useEffect(() => {
     void reload();
     void reloadCurrent();
-  }, [reload, reloadCurrent]);
+    void reloadDeletions();
+  }, [reload, reloadCurrent, reloadDeletions]);
 
   // 打开时焦点进列表（↑ / ↓ 当场就能走），关掉时还给打开它的那颗按钮。同 `SettingsModal`。
   useEffect(() => {
@@ -811,8 +843,18 @@ export function HistoryPanel({
     };
   }, []);
 
-  const view = historyListView(load, now, filter, chapter?.id ?? null);
-  const rows = view.state === "ready" ? view.sections.flatMap((section) => section.rows) : [];
+  const view = historyListView(load, now, filter === "deleted" ? "all" : filter, chapter?.id ?? null);
+  const needle = query.trim();
+  /** 列出来的存档（筛过、搜过）。「删除」那一档一份不列。 */
+  const rows =
+    filter === "deleted" || view.state !== "ready"
+      ? []
+      : view.sections.flatMap((section) => section.rows).filter((row) => needle === "" || versionTitle(row).includes(needle));
+  const deletionList = deletions !== null && deletions.ok ? deletions.value : [];
+  /** 列出来的删除条目：「全部」「删除」两档里有，「手动保存」「本章」里没有；搜的词照样筛。删除条目不过期，一条都不按日子筛。 */
+  const shownDeletions = filter === "all" || filter === "deleted" ? deletionList.filter((entry) => deletionMatches(entry, needle)) : [];
+  const timeline = mergeTimeline(rows, shownDeletions, now);
+  const pickedEntry = pickedDeletion === null ? null : (deletionList.find((entry) => entry.tombstoneId === pickedDeletion) ?? null);
   /** 选中的那一份此刻不在列表里（筛掉了、被自动清理掉了、还没读回来）：当作「当前」。 */
   const selected = rows.find((row) => row.id === selectedId) ?? null;
   const showList = !single || !detailOpen;
@@ -841,10 +883,11 @@ export function HistoryPanel({
   /** 做成了一次改动：列表、「当前」都重读，详情里那几节跟着 `generation` 重读。 */
   const refreshAfterChange = async () => {
     setGeneration((held) => held + 1);
-    await Promise.all([reload(), reloadCurrent()]);
+    await Promise.all([reload(), reloadCurrent(), reloadDeletions()]);
   };
 
   const pick = (id: string | null) => {
+    setPickedDeletion(null);
     setSelectedId(id);
     // 单栏时点一行就是进它的详情；两栏时详情本来就在右边。
     if (single) setDetailOpen(true);
@@ -864,10 +907,16 @@ export function HistoryPanel({
     setSelectedId(next ?? null);
   };
 
-  const changeFilter = (next: HistoryFilter) => {
+  const changeFilter = (next: PanelFilter) => {
     setFilter(next);
+    // 选中的那一条删除在「手动保存」「本章」里不列：回到「当前」。
+    if (next !== "all" && next !== "deleted") setPickedDeletion(null);
     // 选中的那一份在新的这一档里不在了，就回到「当前」——详情里不画一份列表里找不到的。
     if (selected === null) return;
+    if (next === "deleted") {
+      setSelectedId(null);
+      return;
+    }
     const kept = historyListView(load, now, next, chapter?.id ?? null);
     const stays =
       kept.state === "ready" &&
@@ -969,6 +1018,57 @@ export function HistoryPanel({
     onRestored(result.value, message);
     setGeneration((held) => held + 1);
     await reloadCurrent();
+  };
+
+  /**
+   * 时间线上一条删除「拿回」（单 31 第一步）。作者的操作，同整本还原、只拿回这一章：画着 AI 影子 / 一轮还在回答 / 全自动在跑时按不下去；先冲写入链，
+   * 冲不掉就拦（`blockedBefore("拿回删除")`）；拿回以后整份重读。
+   * - 作者删的：`POST /tombstones/{id}/restore`，拿不回照后端那一句说（409 的 detail）。
+   * - AI 提议、作者采纳的：就是提议卡上「撤回」那一个动作（`session.undoRemote`，先问同一句 `UNDO_CONFIRM`），两边状态一样。
+   */
+  const restoreDeletion = async (entry: TimelineDeletion, dependencies: readonly string[] = []) => {
+    if (busy || liveLocked || session === null) return;
+    const blocked = askBlockedNow("拿回");
+    if (blocked !== null) {
+      setNotice(blocked);
+      return;
+    }
+    const proposal = entry.by === "proposal" ? entry.proposal : null;
+    if (entry.by === "proposal" && (proposal === null || !window.confirm(UNDO_CONFIRM))) return;
+    setBusy(true);
+    const leave = await settleBeforeLeaving({
+      flushAllWrites: session.flushAllWrites,
+      settleWrites: session.settleWrites,
+      retryable: () => session.retryWrite !== null,
+    });
+    if (leave === "stop") {
+      setBlockedVerb("拿回删除");
+      setBusy(false);
+      return;
+    }
+    const title = deletionTitle(entry);
+    if (proposal !== null) {
+      const end = await session.undoRemote(proposal.itemId, []);
+      if (!end.sent) setNotice(restoreFailedLine("refusal" in end ? end.refusal.why : end.failure));
+      else if (end.response.outcome !== "reverted") setNotice(restoreFailedLine(end.response.why ?? "撤不回这一条。"));
+      else setNotice(restoredLine(title));
+    } else {
+      // 先拿回作者勾上的那几条依赖（按列出来的先后），一条没成就停，说那一句；都成了再拿回这一条。拿回过一条就整份重读。
+      let failed: string | null = null;
+      let restoredAny = false;
+      for (const id of [...dependencies, entry.tombstoneId]) {
+        const answered = await restoreTombstone(id);
+        if (!answered.ok) {
+          failed = reasonOf(answered.failure);
+          break;
+        }
+        restoredAny = true;
+      }
+      if (restoredAny) await session.reloadWork();
+      setNotice(failed === null ? restoredLine(title) : restoreFailedLine(failed));
+    }
+    await refreshAfterChange();
+    setBusy(false);
   };
 
   const rename = async (version: HistoryRow, label: string): Promise<boolean> => {
@@ -1141,10 +1241,12 @@ export function HistoryPanel({
       />
     ) : null;
 
-  const filters: [HistoryFilter, string][] = [
+  const filters: [PanelFilter, string][] = [
     ["all", "全部"],
+    // 只看删除（单 31 第一步，CONTROL 11-10 改：「最近删除」并进时间线）。
+    ["deleted", "删除"],
     ["manual", "手动保存"],
-    ...(chapter === null ? [] : ([["chapter", `本章 · ${chapter.label}`]] as [HistoryFilter, string][])),
+    ...(chapter === null ? [] : ([["chapter", `本章 · ${chapter.label}`]] as [PanelFilter, string][])),
   ];
 
   const currentLine = currentSummaryLine(current, latestTitle);
@@ -1305,6 +1407,15 @@ export function HistoryPanel({
                     </button>
                   ))}
                 </div>
+                <input
+                  type="search"
+                  data-history-search=""
+                  aria-label={TIMELINE_SEARCH_PLACEHOLDER}
+                  placeholder={TIMELINE_SEARCH_PLACEHOLDER}
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  className="mt-2 block w-full rounded-lg border border-[#e1d8ce] bg-white px-3 py-1.5 text-[13px] text-[#3f3934] outline-none focus:border-[#b9a98f]"
+                />
               </div>
               <div data-history-scroll className="min-h-0 flex-1 overflow-y-auto pb-2">
                 <div
@@ -1342,8 +1453,7 @@ export function HistoryPanel({
                     </span>
                     <SummaryText line={currentLine} />
                   </div>
-                  {view.state === "ready" &&
-                    view.sections.map((section) => (
+                  {timeline.map((section) => (
                       <div
                         key={section.key}
                         role="group"
@@ -1360,17 +1470,30 @@ export function HistoryPanel({
                             {section.heading}
                           </span>
                           <span className="ml-auto shrink-0 text-[11px] tabular-nums text-[#b3a89c]">
-                            {section.rows.length} 份
+                            {sectionCountLine(section.items)}
                           </span>
                         </div>
-                        {section.rows.map((version) => (
-                          <Row
-                            key={version.id}
-                            version={version}
-                            selected={selected?.id === version.id}
-                            onPick={() => pick(version.id)}
-                          />
-                        ))}
+                        {section.items.map((item) =>
+                          item.type === "version" ? (
+                            <Row
+                              key={item.row.id}
+                              version={item.row}
+                              selected={pickedEntry === null && selected?.id === item.row.id}
+                              onPick={() => pick(item.row.id)}
+                            />
+                          ) : (
+                            <DeletionRow
+                              key={`deletion:${item.entry.tombstoneId}`}
+                              entry={item.entry}
+                              now={now}
+                              selected={pickedEntry?.tombstoneId === item.entry.tombstoneId}
+                              onPick={() => {
+                                setPickedDeletion(item.entry.tombstoneId);
+                                if (single) setDetailOpen(true);
+                              }}
+                            />
+                          ),
+                        )}
                       </div>
                     ))}
                 </div>
@@ -1396,9 +1519,14 @@ export function HistoryPanel({
                     </button>
                   </div>
                 )}
-                {view.state === "empty" && (
-                  <p className="px-4 py-6 text-center text-[13px] leading-6 text-[#a1968b]">
-                    {view.message}
+                {timeline.length === 0 && (view.state === "empty" || view.state === "ready") && (
+                  <p data-history-empty="" className="px-4 py-6 text-center text-[13px] leading-6 text-[#a1968b]">
+                    {needle !== "" ? `没有找到「${needle}」。` : filter === "deleted" ? NO_DELETIONS : view.state === "empty" ? view.message : NO_DELETIONS}
+                  </p>
+                )}
+                {deletions !== null && !deletions.ok && (filter === "all" || filter === "deleted") && (
+                  <p className="mx-4 mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[12px] leading-5 text-[#9a5a00]">
+                    删除记录暂时读不出来：{reasonOf(deletions.failure)}。
                   </p>
                 )}
                 {(view.state === "ready" || view.state === "empty") && (
@@ -1412,7 +1540,16 @@ export function HistoryPanel({
 
           {showDetail && (
             <div data-history-pane="detail" className="flex min-w-0 flex-1 flex-col">
-              {selected === null ? (
+              {pickedEntry !== null ? (
+                <DeletionDetail
+                  key={pickedEntry.tombstoneId}
+                  entry={pickedEntry}
+                  now={now}
+                  busy={busy}
+                  blocked={liveLocked ? <LiveLockedReason what="拿回" /> : askBlocked}
+                  onRestore={(dependencies) => void restoreDeletion(pickedEntry, dependencies)}
+                />
+              ) : selected === null ? (
                 currentDetail
               ) : (
                 <VersionDetail

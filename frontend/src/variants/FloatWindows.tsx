@@ -1,3 +1,4 @@
+import { deleteWithUndo } from "../history/deleteUndo";
 import {
   useEffect,
   useId,
@@ -339,7 +340,12 @@ export function FloatWindows() {
     renameFolder: session.renameNoteFolder,
     moveNote: session.moveNote,
     moveFolder: session.moveNoteFolder,
-    deleteFolder: session.deleteNoteFolder,
+    // 带墓碑删、记一笔（单 31 第一步）：删完底下「撤回删除」/ ⌘Z。
+    deleteFolder: (id) =>
+      void deleteWithUndo(session.planWork.noteFolders.find((one) => one.id === id)?.title ?? "笔记文件夹", (option) => {
+        session.deleteNoteFolder(id, option);
+        return true;
+      }),
   };
 
   const goBack = (windowId: string, tabId: string) => {

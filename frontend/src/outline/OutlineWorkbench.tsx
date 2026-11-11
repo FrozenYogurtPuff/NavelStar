@@ -1,3 +1,4 @@
+import { deleteWithUndo, deleteWithUndoAsync } from "../history/deleteUndo";
 import {
   createContext,
   Fragment,
@@ -1703,8 +1704,12 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     },
     removeTextRef: (nodeId, refId) => {
       if (blocked()) return;
-      const refused = session.removeTextRef(nodeId, refId);
-      if (refused !== undefined) say(refused.why);
+      // 带墓碑删、记一笔（单 31 第一步；~~不进撤回~~）：删完底下「撤回删除」/ ⌘Z。大纲自己的撤回栈不管对应正文（`outline/undo.ts` 头上）。
+      deleteWithUndo("对应正文", (option) => {
+        const refused = session.removeTextRef(nodeId, refId, option);
+        if (refused !== undefined) say(refused.why);
+        return refused === undefined;
+      });
     },
     setFieldValues: (nodeId, changes) => {
       if (blocked()) return;
@@ -1745,8 +1750,9 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   /** 删线照原来那一页：先问后端这一刀带走多少（预检），拿到数再摆确认（`confirmDeleteLine`）。不进大纲的撤回。 */
   const deleteLine = (line: StoryLine) => {
     if (blocked()) return;
-    void session.deleteStoryLine(line.id, (impact) => confirmDeleteLine(line.title, impact)).then((done) => {
-      if (done === true && lineFilter === line.id) setLineFilter(null);
+    // 带墓碑删、记一笔（单 31 第一步）：删完底下「撤回删除」/ ⌘Z。
+    void deleteWithUndoAsync(line.title, async (option) => (await session.deleteStoryLine(line.id, (impact) => confirmDeleteLine(line.title, impact), option)) === true).then((done) => {
+      if (done && lineFilter === line.id) setLineFilter(null);
     });
   };
   const createLine = (title: string) => {

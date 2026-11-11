@@ -54,6 +54,8 @@ const AUTOMATIC_REASON: Record<Exclude<HistorySource, "manual">, string> = {
   "before-delete": "删除文件夹前",
   // 全自动模式开跑之前（作者 10-21；10-28 跟着模式改名，~~自动模式开始前~~）：后端那句标签就是这一句。这一种按 source 印这一句，旧书里存着旧字的那几份屏幕上也是新名。
   "before-auto": "全自动模式开始前",
+  // 写作中隔一小时自动存的那一份（单 31 ④，合同 contracts/history-timeline.json 的 `autosave`）。名字照常见软件的说法（preamble）。
+  hourly: "每小时自动保存",
 };
 
 /**
@@ -157,6 +159,8 @@ export const SOURCE_TAG: Record<HistorySource, string> = {
   "before-delete": "删除前",
   // 模式改名（作者 10-26：只读锁定 / 允许修改 / 全自动模式）以后跟着叫（10-28，~~自动模式前~~），同行名「全自动模式开始前」。
   "before-auto": "全自动模式前",
+  // 每小时自动保存（单 31 ④）：行名已经说了「自动保存」，签只说多久一次。
+  hourly: "每小时",
 };
 
 /**
@@ -250,7 +254,7 @@ export function dayHeading(createdAt: string, now: Date): string {
 }
 
 /** 分段用的键：本机日历上的哪一天。读不出时间的那几份共用一个键，排在最后成一段。 */
-function dayKey(createdAt: string): string {
+export function dayKey(createdAt: string): string {
   const at = new Date(createdAt);
   if (Number.isNaN(at.getTime())) return "unknown";
   return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;

@@ -504,8 +504,13 @@ export const SWITCH_SAVING = "正在保存…保存好就切过去。";
  * 只换做的是什么、现在做了会怎样。~~导入 / 还原 / 导出不拦~~：导入、还原以后屏幕和写入链换成新的那一份，那几笔没存上的字跟着没了、「导入前」「还原前」那一份
  * 里也没有它们；导出照样报成功、少了它们。
  */
-export type LeaveVerb = "切换" | "导入" | "还原" | "导出" | "拿回";
-const LEAVE_BLOCKED: Record<LeaveVerb, { again: string; now: string }> = {
+export type LeaveVerb = "切换" | "导入" | "还原" | "导出" | "拿回" | "撤回删除" | "拿回删除";
+/** `head`：开头那半句不是「没有{verb}」时给（「拿回删除」那一种说「没有拿回」）。 */
+const LEAVE_BLOCKED: Record<LeaveVerb, { again: string; now: string; head?: string }> = {
+  // 删完当场「撤回删除」/ ⌘Z（单 31 第一步，`DeleteUndoBar`）：撤回以后整份重读，没存上的那一笔跟着没了。
+  撤回删除: { again: "撤回", now: "现在撤回，那一笔会被盖掉" },
+  // 历史时间线上那一条删除「拿回」（单 31 第一步）：同上，拿回以后整份重读。
+  拿回删除: { head: "没有拿回", again: "拿回", now: "现在拿回，那一笔会被盖掉" },
   切换: { again: "切", now: "现在切过去，那一笔磁盘上没有，屏幕上也不再剩下" },
   导入: { again: "导入", now: "现在导入，那一笔会被盖掉，「导入前」那一份里也没有它" },
   还原: { again: "还原", now: "现在还原，那一笔会被盖掉，「还原前」那一份里也没有它" },
@@ -514,7 +519,7 @@ const LEAVE_BLOCKED: Record<LeaveVerb, { again: string; now: string }> = {
   拿回: { again: "拿回", now: "现在拿回，那一笔会被盖掉，「还原前」那一份里也没有它" },
 };
 export const blockedBefore = (verb: LeaveVerb): string =>
-  `没有${verb}：有改动没保存成功。先把它保存好再${LEAVE_BLOCKED[verb].again}——${LEAVE_BLOCKED[verb].now}。`;
+  `${LEAVE_BLOCKED[verb].head ?? `没有${verb}`}：有改动没保存成功。先把它保存好再${LEAVE_BLOCKED[verb].again}——${LEAVE_BLOCKED[verb].now}。`;
 
 export const SWITCH_BLOCKED = blockedBefore("切换");
 

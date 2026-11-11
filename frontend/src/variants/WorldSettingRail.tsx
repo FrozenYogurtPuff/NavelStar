@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { deleteWithUndo } from "../history/deleteUndo";
 import { fetchCardCategoryDeleteImpact, type CardCategoryDeleteImpact, type CardCategoryFieldsImpact } from "../api/writes";
 import { setAppearance, useWorldNowOnly } from "../appearance";
 import { liveCategoryAddOf, liveCategoryChanges, type LiveCategoryAdd, type LiveCategoryChange } from "../cardCategoryLive";
@@ -218,7 +219,12 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
       const also = removed.relations.length > 0 ? `，连带 ${removed.relations.length} 张关系卡` : "";
       setNote(`删掉了「${removed.concept.title}」${also}。`);
     } else if (window.confirm(`删除「${relationLabel(currentWork, row.card)}」？`)) {
-      session.deleteRelation(row.card.id);
+      // 关系卡带墓碑删、记一笔（单 31 第一步，~~不带墓碑、没有撤回~~：findings R10）：删完底下「撤回删除」/ ⌘Z。
+      const card = row.card;
+      deleteWithUndo(relationLabel(currentWork, card), (option) => {
+        session.deleteRelation(card.id, option);
+        return true;
+      });
     }
   };
 
@@ -1208,7 +1214,7 @@ function CategoryEditorBody({ currentWork, category }: { currentWork: Work; cate
             onConfirm={() => {
               setDeleting(null);
               if (locked) return;
-              session.deleteCardCategory(category.id);
+              deleteWithUndo(category.name, (option) => session.deleteCardCategory(category.id, option) === undefined);
               session.setCardCategoryId(null);
             }}
           />
