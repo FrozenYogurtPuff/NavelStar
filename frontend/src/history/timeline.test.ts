@@ -29,6 +29,7 @@ const deletion = (extra: Partial<TimelineDeletion> = {}): TimelineDeletion => ({
   restorable: true,
   why: null,
   restoredAt: null,
+  dependsOn: [],
   ...extra,
 });
 
@@ -83,7 +84,8 @@ describe("时间线上的删除条目", () => {
 
   it("依赖（dependsOn，CONTROL 11-11）：形状对的才认；没有这一格是空", () => {
     const dep = { tombstoneId: "t-k1", kind: "conceptRemove", title: "沈砚", restorable: true };
-    expect(dependenciesOf({ ...deletion({ kind: "relationRemove" }), dependsOn: [dep, { tombstoneId: 1 }] })).toEqual([dep]);
+    expect(dependenciesOf({ dependsOn: [dep, { tombstoneId: 1 }] })).toEqual([dep]);
+    expect(dependenciesOf(deletion({ kind: "relationRemove", restorable: false, dependsOn: [dep] }))).toEqual([dep]);
     expect(dependenciesOf(deletion())).toEqual([]);
   });
 

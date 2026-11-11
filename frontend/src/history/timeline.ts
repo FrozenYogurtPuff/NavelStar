@@ -160,13 +160,13 @@ export function sectionCountLine<V>(items: readonly TimelineItem<V>[]): string {
 }
 
 /**
- * 拿不回是因为依赖也被删了（CONTROL 11-11 定：不加挑选参数，每条删除整块拿回；be 在时间线条目和拿不回的回包里加 `dependsOn`）：列出来让作者勾，
- * 按顺序先拿回依赖、再拿回这一条。`schema.ts` 还没有这一格（be 那一笔到了再换成生成的类型），这里照 CONTROL 转的形状读、读不出就当没有。
+ * 拿不回是因为依赖也被删了（CONTROL 11-11 定：不加挑选参数，每条删除整块拿回；be d6ed56c 在时间线条目上加 `dependsOn`）：列出来让作者勾，
+ * 按顺序先拿回依赖、再拿回这一条。老后端没有这一格、或者哪一项形状不对，就当没有那一项。
  */
-export type DeletionDependency = { readonly tombstoneId: string; readonly kind: string; readonly title: string; readonly restorable: boolean };
+export type DeletionDependency = components["schemas"]["TimelineDependency"];
 
-export function dependenciesOf(entry: object): DeletionDependency[] {
-  const held = (entry as { dependsOn?: unknown }).dependsOn;
+export function dependenciesOf(entry: { readonly dependsOn?: unknown }): DeletionDependency[] {
+  const held = entry.dependsOn;
   if (!Array.isArray(held)) return [];
   return held.filter(
     (one): one is DeletionDependency =>

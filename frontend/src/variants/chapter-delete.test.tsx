@@ -116,7 +116,7 @@ function stubServer(
       }
 
       revision += 1;
-      const chapter = /\/chapters\/([^/?]+)$/.exec(url);
+      const chapter = /\/chapters\/([^/?]+)$/.exec(url.split("?")[0]);
       if (method === "DELETE" && chapter !== null) {
         const id = decodeURIComponent(chapter[1]);
         const real = trueCleared(id);
@@ -234,7 +234,7 @@ describe("创作 · 删一章", () => {
     expect(
       screen.queryByRole("button", { name: "删除「第3章 青绫纸」" }),
     ).toBeNull();
-    expect(deletionsSent(calls)).toEqual(["/api/chapters/c3"]);
+    expect(deletionsSent(calls)).toEqual(["/api/chapters/c3?tombstone=1"]);
   });
 
   /**
@@ -335,7 +335,7 @@ describe("创作 · 删一章", () => {
     expect(said).not.toContain("0 处对应正文会消失");
 
     await settled();
-    expect(deletionsSent(calls)).toEqual(["/api/chapters/c3"]);
+    expect(deletionsSent(calls)).toEqual(["/api/chapters/c3?tombstone=1"]);
   });
 
   /**
@@ -450,7 +450,7 @@ describe("创作 · 删一章", () => {
     const at = (method: string, path: string) =>
       calls.findIndex((call) => call.method === method && call.url === path);
     const outline = at("PUT", "/api/chapters/c3/outline");
-    const removal = at("DELETE", "/api/chapters/c3");
+    const removal = at("DELETE", "/api/chapters/c3?tombstone=1");
     expect(outline).toBeGreaterThanOrEqual(0);
     expect(removal).toBeGreaterThanOrEqual(0);
     expect(outline).toBeLessThan(removal);

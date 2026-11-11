@@ -123,12 +123,22 @@ type DeletionBody = {
   tombstoneId?: string;
 };
 
+/**
+ * 作者从界面删的都带墓碑（`?tombstone=1`，单 31 第一步）：认路径时一律不带查询串；要了墓碑、那一支又没自己回墓碑 id 的，补一个（同后端回包多一格
+ * `tombstoneId`）。~~只有删概念卡那一支认查询串~~。
+ */
 function deletionBody(url: string): DeletionBody | null {
+  const body = deletionBodyAt(url.split("?")[0], url);
+  if (body === null || !url.includes("tombstone=1") || body.tombstoneId !== undefined) return body;
+  return { ...body, tombstoneId: `tomb-${body.deleted[0] ?? "x"}` };
+}
+
+function deletionBodyAt(path: string, url: string): DeletionBody | null {
   /*
     删概念卡：作者在卡片那一列点 × 起带墓碑删（`?tombstone=1`，EXP-BATCH4 单 20 · B7）——认路径时不带查询串，带了墓碑就回一个墓碑 id（同后端回包多一格
     `tombstoneId`）。复原（`POST /tombstones/{id}/restore`）走下面那一句默认，回 `{revision}`。只这一支这样认：别的几支带墓碑删的测试各自桩了 fetch。
   */
-  const concept = /\/concepts\/([^/?]+)$/.exec(url.split("?")[0]);
+  const concept = /\/concepts\/([^/?]+)$/.exec(path);
   if (concept !== null) {
     const id = decodeURIComponent(concept[1]);
     return {
@@ -142,7 +152,7 @@ function deletionBody(url: string): DeletionBody | null {
       ...(/[?&]tombstone=1(&|$)/.test(url) ? { tombstoneId: `stub-tombstone-${id}` } : {}),
     };
   }
-  const relation = /\/relations\/([^/?]+)$/.exec(url);
+  const relation = /\/relations\/([^/?]+)$/.exec(path);
   if (relation !== null) {
     return { revision, deleted: [decodeURIComponent(relation[1])] };
   }
@@ -169,7 +179,7 @@ function deletionBody(url: string): DeletionBody | null {
    * 踩中的面积比以前大。让桩自己记状态也能解，评审与协调端都不主张为此扩大改动面
    * （`review-w3-plan-tree.md` F2），所以这里选的是把边界写死。
    */
-  const planNode = /\/plan-nodes\/([^/?]+)$/.exec(url);
+  const planNode = /\/plan-nodes\/([^/?]+)$/.exec(path);
   if (planNode !== null) {
     const doomed = new Set<string>();
     const collect = (nodeId: string) => {
@@ -190,7 +200,7 @@ function deletionBody(url: string): DeletionBody | null {
       ],
     };
   }
-  const textRef = /\/text-refs\/([^/?]+)$/.exec(url);
+  const textRef = /\/text-refs\/([^/?]+)$/.exec(path);
   if (textRef !== null) {
     return { revision, deleted: [decodeURIComponent(textRef[1])] };
   }
@@ -223,7 +233,7 @@ function deletionBody(url: string): DeletionBody | null {
    * 「当场建一个空文件夹、随即删掉」是安全的（两边都只有它自己）；当场往里放了东西再删，要自己桩 fetch（照 `float-note-folders.test.tsx`
    * 的 `stubPackage`）。
    */
-  const noteFolder = /\/note-folders\/([^/?]+)$/.exec(url);
+  const noteFolder = /\/note-folders\/([^/?]+)$/.exec(path);
   if (noteFolder !== null) {
     const doomed = new Set<string>();
     const collect = (folderId: string) => {
@@ -243,7 +253,7 @@ function deletionBody(url: string): DeletionBody | null {
       beforeDeleteId: null,
     };
   }
-  const timeNode = /\/time-nodes\/([^/?]+)$/.exec(url);
+  const timeNode = /\/time-nodes\/([^/?]+)$/.exec(path);
   if (timeNode !== null) {
     const doomed = new Set<string>();
     const collect = (nodeId: string) => {

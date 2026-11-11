@@ -1179,13 +1179,13 @@ describe("本章历史 · 拆了：本事在「历史版本」面板里", () => 
       within(within(screen.getByRole("dialog", { name: "历史版本" })).getByRole("group", { name: "筛选" }))
         .getAllByRole("button")
         .map((button) => button.textContent);
-    expect(filters()).toEqual(["全部", "手动保存", "本章 · 第3章 青绫纸"]);
+    expect(filters()).toEqual(["全部", "删除", "手动保存", "本章 · 第3章 青绫纸"]);
 
     // 换一章再开一次。先关：面板开着的时候是一层盖满屏幕的遮罩，作者也点不到侧栏。
     fireEvent.click(within(onThree).getByRole("button", { name: "关闭历史版本" }));
     goToChapter("入司");
     await openHistory();
-    expect(filters()).toEqual(["全部", "手动保存", "本章 · 第1章 入司"]);
+    expect(filters()).toEqual(["全部", "删除", "手动保存", "本章 · 第1章 入司"]);
   });
 });
 

@@ -194,7 +194,7 @@ describe("节点详情（故事线大纲右边那一栏）", () => {
         .mocked(fetch)
         .mock.calls.filter(([, init]) => (init?.method ?? "GET").toUpperCase() === "DELETE")
         .map(([input]) => String(input));
-    await waitFor(() => expect(deletions()).toEqual(["/api/text-refs/ref-n8-2"]));
+    await waitFor(() => expect(deletions()).toEqual(["/api/text-refs/ref-n8-2?tombstone=1"]));
     await waitFor(() => expect(screen.getByTestId("save-status").textContent).not.toContain("保存中"));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(places()).toEqual([before[0], ...before.slice(2)]);

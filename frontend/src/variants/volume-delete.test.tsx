@@ -196,7 +196,7 @@ describe("创作 · 删一卷", () => {
     expect(promptSaid()).toBe(
       ["删除「卷二 · 未名」？", "", "里面的 2 章会并进「卷一 · 青绫」（章的序号不变）。", "这一卷的卷纲会一起删掉。"].join("\n"),
     );
-    expect(deletionsSent(calls)).toEqual(["/api/volumes/v2?merge=1"]);
+    expect(deletionsSent(calls)).toEqual(["/api/volumes/v2?merge=1&tombstone=1"]);
     expect(writeErrorText()).toBeNull();
     expect(within(structureTree()).queryByText("卷二 · 未名")).toBeNull();
     expect(session().planWork.volumes.map((volume) => volume.id)).toEqual(["v1"]);
@@ -233,7 +233,7 @@ describe("创作 · 删一卷", () => {
     await settled();
 
     expect(promptSaid()).toContain("里面的 6 章会并进「卷二 · 未名」（章的序号不变）。");
-    expect(deletionsSent(calls)).toEqual(["/api/volumes/v1?merge=1"]);
+    expect(deletionsSent(calls)).toEqual(["/api/volumes/v1?merge=1&tombstone=1"]);
     expect(bookOrder(session().planWork)).toEqual(before);
     const v2 = treeGroups()["卷二 · 未名"];
     expect(v2[0]).toBe("1 入司");

@@ -93,7 +93,7 @@ function stubNotesServer(book: Work, fail?: (sent: Sent) => boolean) {
       log.push(sent);
       if (fail?.(sent) === true) return json({ error: "boom", detail: "测试让它失败" }, 500);
       revision += 1;
-      const path = url.slice("/api".length).split("/").filter((part) => part !== "").map(decodeURIComponent);
+      const path = url.split("?")[0].slice("/api".length).split("/").filter((part) => part !== "").map(decodeURIComponent);
       if (path[0] === "note-folders") {
         const id = path[1];
         if (method === "POST") folders.set(String(body!.id), { id: String(body!.id), title: String(body!.title), parentId: (body!.parentId as string | null) ?? null });
@@ -769,7 +769,7 @@ describe("删文件夹：先确认、说清数目；连里面一起删；开着�
     expect(session().planWork.notes.map((one) => one.id).sort()).toEqual(["nt1", "nt2"]);
     expect(frame.querySelector("[data-card-gone]")?.textContent).toContain("这张卡已经不在了（原来是「小吏甲」）");
     await flushWrites();
-    expect(server.log()).toEqual([{ method: "DELETE", url: "/api/note-folders/fa", body: null }]);
+    expect(server.log()).toEqual([{ method: "DELETE", url: "/api/note-folders/fa?tombstone=1", body: null }]);
     expect(session().saveStatus).not.toBe("error");
   });
 
@@ -1115,7 +1115,7 @@ describe("笔记行「···」→ 删除：同卡上那一颗——页面上的
     expect(noteGroup(frame)).not.toContain("note:nt1");
     expect(frame.querySelector("[data-card-gone]")?.textContent).toContain("这张卡已经不在了（原来是「巡夜用鼓还是用铃？」）");
     await flushWrites();
-    expect(server.log()).toEqual([{ method: "DELETE", url: "/api/notes/nt1", body: null }]);
+    expect(server.log()).toEqual([{ method: "DELETE", url: "/api/notes/nt1?tombstone=1", body: null }]);
     expect(confirm).not.toHaveBeenCalled();
   });
 
@@ -1138,7 +1138,7 @@ describe("笔记行「···」→ 删除：同卡上那一颗——页面上的
     expect(noteGroup(frame)).not.toContain("note:np2");
     expect(shownCard(frame)).toBe("note:nt1");
     await flushWrites();
-    expect(server.log()).toEqual([{ method: "DELETE", url: "/api/notes/np2", body: null }]);
+    expect(server.log()).toEqual([{ method: "DELETE", url: "/api/notes/np2?tombstone=1", body: null }]);
   });
 });
 

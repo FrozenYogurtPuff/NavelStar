@@ -90,7 +90,7 @@ function stubServer(
       }
 
       revision += 1;
-      const doomed = /\/story-lines\/([^/?]+)$/.exec(url);
+      const doomed = /\/story-lines\/([^/?]+)$/.exec(url.split("?")[0]);
       if (method === "DELETE" && doomed !== null)
         return json({
           revision,
@@ -221,7 +221,7 @@ describe("故事计划 · 左栏 · 删一条线", () => {
     expect(lineSections()).toEqual(["删除故事线「主线」"]);
     expect(displayed("北衙抄档旧事")).toBeNull();
     expect(displayed("核心诡计 · 青绫辨伪")).toBeNull();
-    expect(deletionsSent(calls)).toEqual(["/api/story-lines/l2"]);
+    expect(deletionsSent(calls)).toEqual(["/api/story-lines/l2?tombstone=1"]);
   });
 
   /**
@@ -299,7 +299,7 @@ describe("故事计划 · 左栏 · 删一条线", () => {
 
     expect(promptSaid()).toContain("这次没能算出来会带走多少东西。");
     expect(promptSaid()).not.toContain("计划节点会跟着删掉");
-    expect(deletionsSent(calls)).toEqual(["/api/story-lines/l2"]);
+    expect(deletionsSent(calls)).toEqual(["/api/story-lines/l2?tombstone=1"]);
   });
 });
 

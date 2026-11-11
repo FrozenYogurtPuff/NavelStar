@@ -513,7 +513,7 @@ describe("资料 · editing reaches the package", () => {
     removeMaterial();
 
     await waitFor(() => expect(writes(calls, "DELETE")).toHaveLength(1));
-    expect(writes(calls, "DELETE")[0].url).toBe("/api/materials/m1");
+    expect(writes(calls, "DELETE")[0].url).toBe("/api/materials/m1?tombstone=1");
     expect(listed().join()).not.toContain(removed);
     expect(title().value).not.toBe(removed);
   });

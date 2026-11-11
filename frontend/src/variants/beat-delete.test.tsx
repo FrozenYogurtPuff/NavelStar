@@ -12,7 +12,7 @@ import { VariantA } from "./VariantA";
  * - 样子、出现法照章那一行那颗 ×：平时 `opacity-0`，指到这一行（`group/beat`）或 Tab 停上去（`focus-visible`）才显。jsdom 不算悬停，这里断类名和
  *   章那一颗逐个对上；悬停时量出来的透明度、和字数 / 锁两两不相交在 `e2e/beat-delete.spec.ts` 里。
  * - 点了先问一句（`window.confirm`），那几句逐字比：有计划节点的对应正文端点落在这一拍上时多一句「N 条……」，没有就不说（不印 0）。
- * - 确认 → 删（`DELETE /beats/{id}`，作者自己删不带墓碑），树上没了、正文一字不动；取消 → 一笔都不发。
+ * - 确认 → 删（`DELETE /beats/{id}?tombstone=1`，作者自己删也带墓碑，删完底下能「撤回删除」/ ⌘Z，单 31 第一步；~~作者自己删不带墓碑~~），树上没了、正文一字不动；取消 → 一笔都不发。
  * - 改名那一阵（显示 ✓）没有这一颗；锁着的那一拍照样能删。
  *
  * 挂的是真组合（`VariantA` + 会话），网络换成桩：删节拍那一笔真的经会话的写入链出去，判据落在那一笔请求和会话里的作品上。
@@ -116,7 +116,7 @@ describe("章树里节拍那一行的 ×（作者 10-25）", () => {
     expect(beatRow("b5")).not.toBeNull();
   });
 
-  it("没有对应正文指着它（雨停）：不说那一句（不印 0）；确认就删——DELETE /beats/b4 不带墓碑，树上没了、正文一字不动", async () => {
+  it("没有对应正文指着它（雨停）：不说那一句（不印 0）；确认就删——DELETE /beats/b4 带墓碑（单 31 第一步），树上没了、正文一字不动", async () => {
     const calls = stub();
     const session = open();
     const text = c3Text(session);
@@ -125,7 +125,7 @@ describe("章树里节拍那一行的 ×（作者 10-25）", () => {
     expect(confirm.mock.calls[0][0]).toBe(["删除节拍「雨停」？", "", "这一段正文不会删，只是不再分成这一拍。"].join("\n"));
     expect(c3Beats(session)).toEqual(["b5", "b6"]);
     expect(beatRow("b4")).toBeNull();
-    await waitFor(() => expect(deletes(calls)).toEqual(["/api/beats/b4"]));
+    await waitFor(() => expect(deletes(calls)).toEqual(["/api/beats/b4?tombstone=1"]));
     expect(c3Text(session)).toBe(text);
     expect(session().writeError).toBeNull();
   });
@@ -194,7 +194,7 @@ describe("章树里节拍那一行的 ×（作者 10-25）", () => {
     expect(deleteButton("南市火光")).toBeEnabled();
     fireEvent.click(deleteButton("南市火光")!);
     expect(confirm).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(deletes(calls)).toEqual(["/api/beats/b6"]));
+    await waitFor(() => expect(deletes(calls)).toEqual(["/api/beats/b6?tombstone=1"]));
     expect(c3Beats(session)).toEqual(["b4", "b5"]);
   });
 });

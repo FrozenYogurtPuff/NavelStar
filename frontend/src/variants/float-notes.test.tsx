@@ -222,7 +222,7 @@ describe("删笔记：先在页面上的框里确认（不是浏览器自带的 
     expect(frame.querySelector("[data-float-tab][data-gone]")).not.toBeNull();
     expect(noteRows(frame)).toEqual(["note:nt2"]);
     await flushWrites();
-    expect(writes()).toEqual([{ method: "DELETE", url: "/api/notes/nt1", body: null }]);
+    expect(writes()).toEqual([{ method: "DELETE", url: "/api/notes/nt1?tombstone=1", body: null }]);
     expect(confirm).not.toHaveBeenCalled();
   });
 
