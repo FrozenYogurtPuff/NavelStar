@@ -111,6 +111,9 @@ const PARAMS: Record<string, "id" | "ids" | "text" | "number" | "special"> = {
   // 未回收的事：到第几章为止、最近回收的几件（第 2b 步）。
   up_to_chapter: "number",
   recent_resolved: "number",
+  // 读前面的对话：从第几轮到第几轮（单 33 第二步）。
+  from_round: "number",
+  to_round: "number",
   after_paragraph: "number",
   from_paragraph: "number",
   to_paragraph: "number",
@@ -226,6 +229,8 @@ const SHAPED: Record<string, "auto" | (() => Record<string, unknown>[])> = {
   read_material: "auto",
   read_note: "auto",
   read_proposal_versions: "auto",
+  // 按轮号读前面的对话（单 33 第二步）。
+  read_earlier_rounds: "auto",
   read_context_list: "auto",
   read_writing_rules: "auto",
   read_skill: "auto",

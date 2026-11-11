@@ -85,8 +85,12 @@ export type World = {
    *
    * 它还活着的时候调会当场抛：同一个端口上再起一个，后起的那个绑不上，而
    * `waitForHttp` 会去问那个**还没死的旧进程**，于是它「起回来了」——一条永远绿的路。
+   *
+   * `extraEnv`：这一次（和之后再起的）后端进程多带的环境变量，盖在原来那一份上（安全线那几格不许盖，盖了当场抛）。长对话第二步用它把三条线
+   * （`NAVELSTAR_CHAT_LINES=提示,自动,控制`）按这一份书真量出来的大小放（`long-chat-compress.spec.ts`）：线是后端开机时读的环境变量，系统提示、
+   * 工具说明那一截多大跟着后端改，写死的数会跟着漂。
    */
-  startBackend(): Promise<void>;
+  startBackend(extraEnv?: Readonly<Record<string, string>>): Promise<void>;
   /**
    * 让后端**暂时不应答**：整个进程组 `SIGSTOP`，`resumeBackend()` 再 `SIGCONT`。
    *
@@ -458,12 +462,17 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
     resumeBackend();
     return stop(backend);
   };
-  const startBackend = async () => {
+  const startBackend = async (extraEnv?: Readonly<Record<string, string>>) => {
     const { exitCode, signalCode } = backend.process;
     if (exitCode === null && signalCode === null) {
       throw new Error(
         `后端还活着（端口 ${backendPort}）就调 startBackend()：先 stopBackend()。`,
       );
+    }
+    if (extraEnv !== undefined) {
+      const guarded = ["NAVELSTAR_CONFIG_HOME", "NAVELSTAR_HOME", "NAVELSTAR_BUILTIN_SKILLS"].filter((key) => key in extraEnv);
+      if (guarded.length > 0) throw new Error(`startBackend(extraEnv) 不许盖安全线那几格：${guarded.join("、")}`);
+      Object.assign(env, extraEnv);
     }
     backend = spawnBackend();
     await waitForHttp(`${backendBase}/work`, backend, "后端（uvicorn · 起回来那一次）", 30_000);
