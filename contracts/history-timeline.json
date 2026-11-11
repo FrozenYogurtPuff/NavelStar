@@ -21,7 +21,7 @@
       "DELETE /note-folders/{folder_id}": "noteFolderRemove（新：连里面的笔记、子文件夹）",
       "DELETE /writing-rules/{rule_id}": "writingRuleRemove（新）"
     },
-    "restore": "POST /tombstones/{tombstone_id}/restore：上面每一种都收（通用口子）。采纳 AI 提议时打的墓碑照旧 409 adopted_proposal（到提议卡上撤回）；拿不回的 409 already_modified，detail 是一句人话（plain_reasons）。"
+    "restore": "POST /tombstones/{tombstone_id}/restore：上面每一种都收（通用口子）。采纳 AI 提议时打的墓碑照旧 409 adopted_proposal（到提议卡上撤回）；拿不回的 409 already_modified，detail 是一句人话（plain_reasons）。 409 already_modified 的回包另带 dependsOn（同时间线那一格）。"
   },
   "timeline": {
     "method": "get",
@@ -32,12 +32,47 @@
       "before": "往前翻页：上一页回包的 nextBefore",
       "limit": "一页几条，缺省 100，最多 500"
     },
-    "response": ["entries", "nextBefore"],
-    "snapshot": ["type", "at", "version"],
-    "deletion": ["type", "at", "tombstoneId", "kind", "title", "carried", "by", "proposal", "restorable", "why", "restoredAt"],
-    "carried": ["kind", "count", "names"],
-    "proposal": ["itemId", "threadId", "threadTitle"],
-    "note": "entries 按 at 倒排（新的在前），type 是 snapshot / deletion。snapshot 的 version 同 GET /history 的一行。deletion：kind 是墓碑那一种（见 tombstones.routes），title 是删了什么（给人看的名字），carried 是连带删掉的每一类（几样、最多列几个名字），by 是 author（作者删的）/ proposal（AI 提议、作者采纳的：proposal 带提议卡的 id、哪一条对话；拿回就是那张卡上的「撤回」，不走通用口子），restorable / why 是现在拿不拿得回、拿不回的一句人话，restoredAt 是已经拿回过（还留在时间线上）。删除条目不过期、不设清空；协作对话本身的删除不在这里（归协作对话管理）。"
+    "response": [
+      "entries",
+      "nextBefore"
+    ],
+    "snapshot": [
+      "type",
+      "at",
+      "version"
+    ],
+    "deletion": [
+      "type",
+      "at",
+      "tombstoneId",
+      "kind",
+      "title",
+      "carried",
+      "by",
+      "proposal",
+      "restorable",
+      "why",
+      "restoredAt",
+      "dependsOn"
+    ],
+    "carried": [
+      "kind",
+      "count",
+      "names"
+    ],
+    "proposal": [
+      "itemId",
+      "threadId",
+      "threadTitle"
+    ],
+    "note": "entries 按 at 倒排（新的在前），type 是 snapshot / deletion。snapshot 的 version 同 GET /history 的一行。deletion：kind 是墓碑那一种（见 tombstones.routes），title 是删了什么（给人看的名字），carried 是连带删掉的每一类（几样、最多列几个名字），by 是 author（作者删的）/ proposal（AI 提议、作者采纳的：proposal 带提议卡的 id、哪一条对话；拿回就是那张卡上的「撤回」，不走通用口子），restorable / why 是现在拿不拿得回、拿不回的一句人话，restoredAt 是已经拿回过（还留在时间线上）。删除条目不过期、不设清空；协作对话本身的删除不在这里（归协作对话管理）。",
+    "dependsOn": [
+      "tombstoneId",
+      "kind",
+      "title",
+      "restorable"
+    ],
+    "dependsOnNote": "拿不回是因为依赖也被删了（关系卡两头的卡、章所在的卷、卡某一刻的那个时间点、时间点所在的文件夹、节点所在的故事线……）：列出能放回那几样的、还没拿回过的别的删除记录，前端让作者勾上、先拿回它们再拿回这一条；没有是空。每条墓碑整块拿回，不拆开、不加 only 参数（CONTROL 11-11 补）。"
   },
   "autosave": {
     "source": "hourly",

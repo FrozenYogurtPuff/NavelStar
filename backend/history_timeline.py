@@ -66,6 +66,8 @@ def _collab_rows(package: str) -> tuple[list[Any], dict[str, str], dict[str, dic
 
 
 def _deletions(package: str) -> list[dict[str, Any]]:
+    """每一块墓碑一条（新的在前）。拿不回的那几条另带 `dependsOn`：拿回它之前得先拿回的那几块（依赖也被删了：关系卡两头的卡、章所在的卷、
+    卡某一刻的那个时间点、时间点所在的文件夹……；CONTROL 11-11 补）。每块墓碑照旧整块拿回。"""
     from . import tombstone, tombstone_more
     from .storage import open_package
 
@@ -73,6 +75,8 @@ def _deletions(package: str) -> list[dict[str, Any]]:
     if not rows:
         return []
     out: list[dict[str, Any]] = []
+    missing: dict[str, set[Any]] = {}
+    provided: dict[str, set[Any]] = {}
     with open_package(package) as conn:
         for tombstone_id, kind, _target_id, created_at, payload_json in rows:
             payload = json.loads(payload_json)
@@ -87,11 +91,26 @@ def _deletions(package: str) -> list[dict[str, Any]]:
                 except (KeyError, TypeError, ValueError, sqlite3.Error):
                     reasons = ["这一块记录读不出来"]
                 restorable, why = (not reasons), (tombstone.plain_reasons(reasons) if reasons else None)
+                provided[str(tombstone_id)] = tombstone_more.provides(str(kind), payload)
+                if reasons:
+                    missing[str(tombstone_id)] = tombstone_more.missing(conn, tombstone_more.needs(str(kind), payload))
             proposal = proposals.get(str(tombstone_id))
             out.append({"type": "deletion", "at": _at(created_at), "tombstoneId": str(tombstone_id), "kind": str(kind), "title": title,
                         "carried": carried, "by": "proposal" if proposal else "author", "proposal": proposal, "restorable": restorable,
-                        "why": why, "restoredAt": None if restored_at is None else _at(restored_at)})
+                        "why": why, "restoredAt": None if restored_at is None else _at(restored_at), "dependsOn": []})
+    by_id = {one["tombstoneId"]: one for one in out}
+    for one in out:
+        wanted = missing.get(one["tombstoneId"])
+        if wanted:
+            one["dependsOn"] = [{"tombstoneId": other, "kind": by_id[other]["kind"], "title": by_id[other]["title"],
+                                 "restorable": by_id[other]["restorable"]}
+                                for other, gives in provided.items() if other != one["tombstoneId"] and gives & wanted]
     return out
+
+
+def depends_on(package: str, tombstone_id: str) -> list[dict[str, Any]]:
+    """拿回 `tombstone_id` 之前得先拿回的那几块（同时间线那一格；通用口子 409 的回包带它）。"""
+    return next((one["dependsOn"] for one in _deletions(package) if one["tombstoneId"] == tombstone_id), [])
 
 
 def _matches(entry: dict[str, Any], needle: str) -> bool:

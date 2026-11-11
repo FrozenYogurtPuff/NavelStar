@@ -435,3 +435,115 @@ def describe(kind: str, payload: dict[str, Any]) -> tuple[str, list[dict[str, An
     if kind == "writingRuleRemove":
         return _first_line(payload["rule"].get("text"), 40), []
     return kind, []
+
+
+# —— 拿不回是因为依赖也被删了：列出得先拿回的那几块墓碑（CONTROL 11-11 补，`dependsOn`）——
+# 每块墓碑整块拿回（不拆开）。一块墓碑「放回什么」（`provides`）和「放回去要什么还在」（`needs`）都按（表, id）算；拿不回的那一块，现在不在的
+# 那几样里，有哪几块还没拿回过的墓碑放得回来，就是它的 `dependsOn`。认不出的格子就少算一样，不抛。
+
+Ref = tuple[str, str]
+
+
+def _ids_of(rows: Any, table: str) -> set[Ref]:
+    return {(table, str(row["id"])) for row in rows or [] if isinstance(row, dict) and row.get("id") is not None}
+
+
+def provides(kind: str, payload: dict[str, Any]) -> set[Ref]:
+    if kind in ("timePointRemove", "planNodeRemove"):
+        return _ids_of(payload.get("nodes"), "time_node" if kind == "timePointRemove" else "plan_node")
+    if kind == "relationRemove":
+        return _ids_of([payload.get("relation")], "relation")
+    if kind == "conceptRemove":
+        return _ids_of([payload.get("concept")], "concept") | _ids_of([one.get("relation") for one in payload.get("relations") or []], "relation")
+    if kind == "chapterRemove":
+        return _ids_of([payload.get("chapter")], "chapter") | _ids_of(payload.get("beats"), "beat")
+    if kind == "beatRemove":
+        return _ids_of([payload.get("beat")], "beat")
+    if kind == "planNodeRefRemove":
+        return _ids_of([payload.get("textRef")], "text_ref")
+    single = {"volumeDissolve": ("volume", "volume"), "timeFolderDissolve": ("folder", "time_node"),
+              "cardCategoryRemove": ("category", "card_category"), "materialRemove": ("material", "material"),
+              "noteRemove": ("note", "note"), "writingRuleRemove": ("rule", "writing_rule")}
+    if kind in single:
+        key, table = single[kind]
+        return _ids_of([payload.get(key)], table)
+    if kind == "storyLineRemove":
+        return _ids_of([payload.get("line")], "story_line") | _ids_of(payload.get("nodes"), "plan_node")
+    if kind == "noteFolderRemove":
+        return _ids_of(payload.get("folders"), "note_folder") | _ids_of(payload.get("notes"), "note")
+    return set()
+
+
+def _camel(key: str) -> str:
+    head, *rest = key.split("_")
+    return head + "".join(part[:1].upper() + part[1:] for part in rest)
+
+
+def _refs(row: Any, pairs: tuple[tuple[str, str], ...]) -> set[Ref]:
+    """一行里指着别处的那几格。墓碑里有两种写法：章、节拍、对应正文那几种照合同存成驼峰（`chapter_row` / `beat_row` / `text_ref_row`：
+    `volumeId`、`chapterId`、`nodeId`……），别的几种是表里原样的下划线——两种都认，不然那几种的 dependsOn 永远是空的。"""
+    if not isinstance(row, dict):
+        return set()
+    out: set[Ref] = set()
+    for key, table in pairs:
+        value = row.get(key) if row.get(key) is not None else row.get(_camel(key))
+        if value is not None:
+            out.add((table, str(value)))
+    return out
+
+
+_TEXT_REF_NEEDS = (("node_id", "plan_node"), ("from_chapter_id", "chapter"), ("to_chapter_id", "chapter"), ("from_beat_id", "beat"),
+                   ("to_beat_id", "beat"), ("time_point_id", "time_node"))
+_CARD_NEEDS = (("exists_from", "time_node"), ("exists_until", "time_node"))
+
+
+def needs(kind: str, payload: dict[str, Any]) -> set[Ref]:
+    out: set[Ref] = set()
+    if kind == "relationRemove":
+        relation = payload.get("relation")
+        out |= _refs(relation, (("a_id", "concept"), ("b_id", "concept"), *_CARD_NEEDS))
+        out |= {ref for row in payload.get("snapshots") or [] for ref in _refs(row, (("time_point_id", "time_node"),))}
+    elif kind == "conceptRemove":
+        out |= _refs(payload.get("concept"), _CARD_NEEDS)
+        out |= {ref for row in payload.get("snapshots") or [] for ref in _refs(row, (("time_point_id", "time_node"),))}
+        for one in payload.get("relations") or []:
+            out |= needs("relationRemove", one)
+        out -= provides(kind, payload)
+    elif kind == "chapterRemove":
+        out |= _refs(payload.get("chapter"), (("volume_id", "volume"), ("time_point_id", "time_node")))
+        out |= {ref for row in payload.get("textRefs") or [] for ref in _refs(row, _TEXT_REF_NEEDS)} - provides(kind, payload)
+    elif kind == "beatRemove":
+        out |= _refs(payload.get("beat"), (("chapter_id", "chapter"),))
+    elif kind == "planNodeRefRemove":
+        out |= _refs(payload.get("textRef"), _TEXT_REF_NEEDS)
+    elif kind in ("timePointRemove", "planNodeRemove"):
+        table = "time_node" if kind == "timePointRemove" else "plan_node"
+        if payload.get("rootParentId") is not None:
+            out.add((table, str(payload["rootParentId"])))
+        if kind == "planNodeRemove":
+            out |= {ref for row in payload.get("nodes") or [] for ref in _refs(row, (("line_id", "story_line"), ("time_point_id", "time_node")))}
+            out |= {ref for row in payload.get("textRefs") or [] for ref in _refs(row, _TEXT_REF_NEEDS)}
+            out -= provides(kind, payload)
+    elif kind == "volumeDissolve":
+        out |= {("chapter", str(one)) for one in payload.get("chapters") or []}
+    elif kind == "timeFolderDissolve":
+        out |= _refs(payload.get("folder"), (("parent_id", "time_node"),)) | {("time_node", str(one)) for one in payload.get("children") or []}
+    elif kind == "cardVersionClear":
+        snapshot = payload.get("snapshot") or {}
+        if snapshot.get("card_kind") in ("concept", "relation"):
+            out.add((str(snapshot["card_kind"]), str(snapshot["card_id"])))
+        out |= _refs(snapshot, (("time_point_id", "time_node"),))
+    elif kind == "storyLineRemove":
+        out |= {ref for row in payload.get("nodes") or [] for ref in _refs(row, (("time_point_id", "time_node"),))}
+        out |= {ref for row in payload.get("textRefs") or [] for ref in _refs(row, _TEXT_REF_NEEDS)}
+        out -= provides(kind, payload)
+    elif kind == "noteRemove":
+        out |= _refs(payload.get("note"), (("folder_id", "note_folder"),))
+    elif kind == "noteFolderRemove":
+        root = next((one for one in payload.get("folders") or [] if one.get("id") == payload.get("root")), None)
+        out |= _refs(root, (("parent_id", "note_folder"),))
+    return out
+
+
+def missing(conn: sqlite3.Connection, refs: set[Ref]) -> set[Ref]:
+    return {(table, entity_id) for table, entity_id in refs if not _exists(conn, table, entity_id)}

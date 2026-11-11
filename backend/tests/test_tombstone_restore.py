@@ -100,7 +100,7 @@ def test_parent_deleted_afterwards_is_409_in_plain_words(seeded: Path, client: T
     before = _dump(seeded)
     response = client.post(f"/tombstones/{tombstone_id}/restore")
     assert response.status_code == 409
-    assert response.json() == {"error": "already_modified", "detail": "复原不了：它原来的上级节点已经没了"}
+    assert response.json() == {"error": "already_modified", "detail": "复原不了：它原来的上级节点已经没了", "dependsOn": []}
     assert _dump(seeded) == before
 
 
@@ -110,7 +110,7 @@ def test_sibling_order_changed_afterwards_is_409_in_plain_words(seeded: Path, cl
     assert moved.status_code == 200
     response = client.post(f"/tombstones/{tombstone_id}/restore")
     assert response.status_code == 409
-    assert response.json() == {"error": "already_modified", "detail": "复原不了：它原来那一组兄弟的次序变过了"}
+    assert response.json() == {"error": "already_modified", "detail": "复原不了：它原来那一组兄弟的次序变过了", "dependsOn": []}
 
 
 def test_missing_tombstone_is_404(seeded: Path, client: TestClient) -> None:
@@ -121,17 +121,18 @@ def test_missing_tombstone_is_404(seeded: Path, client: TestClient) -> None:
     assert _dump(seeded) == before
 
 
-def test_other_kinds_are_409_for_now(seeded: Path, client: TestClient) -> None:
-    # 别的种类（这里是删一段对应正文那一种）先不从这里复原：它们今天都只在采纳 AI 提议时打，撤回在那张提议卡上、卡的状态跟着走。
+def test_an_author_deleted_text_ref_now_comes_back_here_too(seeded: Path, client: TestClient) -> None:
+    # 单 31 第一步 ①（作者 11-10 批）：作者从界面删的每一种都进这个口子——这里是删一段对应正文那一种。~~先不从这里复原（只在采纳 AI 提议
+    # 时打）~~：采纳时打的那一块照旧拒（`adopted_by`，下面几条），作者自己删的照收。
     with connect(seeded) as conn:
         ref_id = str(conn.execute("SELECT id FROM text_ref ORDER BY id LIMIT 1").fetchone()[0])
+    before = _dump(seeded)
     deleted = client.delete(f"/text-refs/{ref_id}?tombstone=1")
     assert deleted.status_code == 200
     tombstone_id = deleted.json()["tombstoneId"]
-    before = _dump(seeded)
+    assert _dump(seeded) != before
     response = client.post(f"/tombstones/{tombstone_id}/restore")
-    assert response.status_code == 409
-    assert response.json() == {"error": "unsupported_kind", "detail": "这一种不能这样复原"}
+    assert response.status_code == 200, response.text
     assert _dump(seeded) == before
 
 

@@ -117,6 +117,27 @@ _PLAIN_REASONS = {
     "relation still exists": "连带删掉的关系卡，id 已经被别的关系卡占了",
     "relation endpoint is missing": "连带删掉的关系卡，另一头的卡已经没了",
     "relation existence time point is missing": "连带删掉的关系卡，存在时间定在的时间点已经没了",
+    # 单 31 第一步 ①：章、节拍、时间点、关系卡、对应正文作者删了也走通用口子（原来只从提议卡上撤回、这几句不上屏），每一条原因都要有人话
+    # （`test_history_timeline.py` 按 AST 收齐 `validate` 能报的每一条来比）。
+    "time_node ids are no longer absent": "这些时间点的 id 已经被占了",
+    "chapter ids are no longer absent": "这一章的 id 已经被别的章占了",
+    "beat ids are no longer absent": "节拍的 id 已经被占了",
+    "text_ref ids are no longer absent": "对应正文的 id 已经被占了",
+    "time parent is missing": "它原来在的时间段已经没了",
+    "plan_node reference changed": "原来定在它上面的计划节点后来改过、删过",
+    "text_ref reference changed": "原来定在它上面的对应正文后来改过、删过",
+    "chapter reference changed": "原来定在它上面的章后来改过、删过",
+    "card snapshot reference changed": "有张卡在这一刻又有了一版描述",
+    "card snapshot card is missing": "在这一刻有描述的那张卡已经没了",
+    "card field value card is missing": "在这一刻有字段值的那张卡已经没了",
+    "card existence reference changed": "存在时间定在它上面的那张卡，存在时间后来改过",
+    "chapter volume is missing": "它原来在的那一卷已经没了",
+    "chapter time point is missing": "它定在的时间点已经没了",
+    "text reference plan node is missing": "它挂在的计划节点已经没了",
+    "text reference position is occupied": "它在那个节点里原来的位置已经被别的对应正文占了",
+    "beat chapter is missing": "它原来在的那一章已经没了",
+    "beat range is outside chapter text": "那一章的正文变短了，这一拍原来的范围已经超出正文",
+    "beat range overlaps existing beat": "这一拍原来的范围已经被别的节拍占了",
 }
 
 
@@ -344,6 +365,9 @@ def capture_chapter(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
     ]
     return {
         "chapter": chapter_row(row),
+        # 正文改了几次（`chapter.version`）也记下：拿回时照原值放回去，不落回缺省的 0——旧摘要对版本号（`index_reading`），
+        # 另一个窗口停在更早那一版上写进来也靠它挡（单 31 第一步，探针 B）。旧墓碑没这一格就照旧是 0。
+        "chapterVersion": int(row["version"]),
         "beats": beats,
         "textRefs": references,
         "siblingsAfter": _ids(
@@ -885,7 +909,7 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dic
         where = "volume_id IS ?"
         args = (volume_id,)
         _park_siblings(conn, "chapter", where, args)
-        _insert_rows(conn, "chapter", [chapter_row(chapter, for_storage=True)])
+        _insert_rows(conn, "chapter", [{**chapter_row(chapter, for_storage=True), "version": int(payload.get("chapterVersion", 0))}])
         for beat in payload["beats"]:
             _insert_rows(conn, "beat", [beat_row(beat, for_storage=True)])
             restored_beat_ids.add(str(beat["id"]))
