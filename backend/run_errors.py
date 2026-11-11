@@ -35,7 +35,7 @@ RUN_ERROR_SENTENCES: dict[str, str] = {
     PROVIDER_RATE_LIMIT: "请求太频繁或额度用完了，稍等再试。",
     PROVIDER_UNAVAILABLE: "服务商那边出错或超时了，稍后再问一次。",
     # 第二步时另放在 ~~`LONG_CHAT_SENTENCES`~~、只写在 long-chat-2.json，为的是不让前端那张逐字比的表先红；CONTROL 11-11：前后端一起合，挪进这一张。
-    THREAD_TOO_LONG: "这条对话已经太长了，模型接不下。压缩一下前面的轮次，或者开一个新对话接着聊。",
+    THREAD_TOO_LONG: "对话长度已超出模型的上下文窗口。请压缩之前的轮次，或新建对话继续。",
 }
 
 # 重发的历史占失败那一次请求按字估的整份多少以上，就算「对话本身太长」。
