@@ -6,7 +6,6 @@ import { work } from "../fixture";
 import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
 import { TOOLBAR_ACTION_CLASS } from "../ManuscriptToolbar";
 import { SessionProvider, useSession, type Session } from "../session";
-import { reloadCollabSettings } from "../settings/collabStore";
 import { TypographyPanel } from "../TypographyPanel";
 import { VariantA } from "./VariantA";
 import { workTextOf } from "./VariantAWrite";
@@ -191,12 +190,6 @@ describe("单编被提议预览占着时，「字」不画（照正文页那条�
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input instanceof Request ? input.url : input);
-        if (url.includes("/settings/collaboration")) {
-          return new Response(
-            JSON.stringify({ collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: false, liveModeEnabled: true }),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          );
-        }
         return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
       }),
     );
@@ -230,9 +223,8 @@ describe("单编被提议预览占着时，「字」不画（照正文页那条�
   it("预览这一章章纲时抬头上没有「字」；预览一走，「字」回来", async () => {
     stubLiveOn();
     mount("plan");
-    await act(async () => {
-      await reloadCollabSettings();
-    });
+    // ~~先把协作设置读回来（`reloadCollabSettings`）~~：那一份单 32 拿掉了；留一拍，同原来那一下的时机。
+    await act(async () => undefined);
     // ~~`expect(session().liveEnabled).toBe(true)`~~：live mode 永远开着（作者 2026-10-15），会话上没有这一格了。
     // 作者自己先开着这一章的单编（live 开的那一篇预览一走会被收回去，那样就没有「回来」可看了）。
     fireEvent.click(screen.getByRole("button", { name: "大纲" }));

@@ -75,11 +75,19 @@ const nextRead = () => {
   return readSequence;
 };
 
-export function readChangeList(threadId: string, want: Freshness): Promise<ListRead> {
-  const need = "since" in want ? want.since : want.tag;
-  known.set(threadId, Math.max(known.get(threadId) ?? need, need));
+/**
+ * 这一份清单的键：对话 id，「协作对话管理」要连已删除那几轮一起读的那一份（`includeDeleted`，EXP-BATCH15 单 35）另记一份——两份回的东西不一样，
+ * 谁也不许搭谁那一趟。本机写过（`wroteChangeList`）两份一起作废。
+ */
+const ALL = "\u0000all";
+const keyOf = (threadId: string, includeDeleted: boolean) => (includeDeleted ? `${threadId}${ALL}` : threadId);
 
-  const current = latest.get(threadId);
+export function readChangeList(threadId: string, want: Freshness, includeDeleted = false): Promise<ListRead> {
+  const key = keyOf(threadId, includeDeleted);
+  const need = "since" in want ? want.since : want.tag;
+  known.set(key, Math.max(known.get(key) ?? need, need));
+
+  const current = latest.get(key);
   const joinable =
     current !== undefined &&
     !current.stale &&
@@ -88,26 +96,28 @@ export function readChangeList(threadId: string, want: Freshness): Promise<ListR
     !(want.mount === true && current.settled);
   if (joinable) return current.promise;
   // 没有在路上的（或者手上那份已经不够新、读回来了）：现在就发。
-  if (current === undefined || current.settled) return start(threadId);
+  if (current === undefined || current.settled) return start(threadId, includeDeleted);
 
   // 在路上那一趟不够新（或者调用方要一趟此刻之后才发的）：排一趟，后来的都搭它。
-  const waiting = queued.get(threadId);
+  const waiting = queued.get(key);
   if (waiting !== undefined) return waiting;
   const next = current.promise.then(
     () => undefined,
     () => undefined,
   ).then(() => {
-    queued.delete(threadId);
-    return start(threadId);
+    queued.delete(key);
+    return start(threadId, includeDeleted);
   });
-  queued.set(threadId, next);
+  queued.set(key, next);
   return next;
 }
 
-/** 本机刚写过这条对话的清单：手上那份、在路上那一趟都作废（排着的那一趟还没发，照旧）。 */
+/** 本机刚写过这条对话的清单：手上那份、在路上那一趟都作废（排着的那一趟还没发，照旧）。带不带已删除那两份一起。 */
 export function wroteChangeList(threadId: string): void {
-  const current = latest.get(threadId);
-  if (current !== undefined) current.stale = true;
+  for (const key of [keyOf(threadId, false), keyOf(threadId, true)]) {
+    const current = latest.get(key);
+    if (current !== undefined) current.stale = true;
+  }
 }
 
 /** 测试之间清空（模块级的状态活得比一条测试长，见 `test-setup.ts`）。 */
@@ -117,34 +127,35 @@ export function forgetChangeListReads(): void {
   known.clear();
 }
 
-function start(threadId: string): Promise<ListRead> {
+function start(threadId: string, includeDeleted: boolean): Promise<ListRead> {
+  const key = keyOf(threadId, includeDeleted);
   const readAt = nextRead();
   const flight: Flight = {
-    tag: known.get(threadId) ?? 0,
-    promise: fetchList(threadId, readAt),
+    tag: known.get(key) ?? 0,
+    promise: fetchList(threadId, readAt, includeDeleted),
     stale: false,
     settled: false,
   };
-  latest.set(threadId, flight);
+  latest.set(key, flight);
   void flight.promise.then(
     (result) => {
       flight.settled = true;
       // 读失败的那一份不留着给别人复用：下一次谁要，谁再发。
-      if (!result.ok && latest.get(threadId) === flight) latest.delete(threadId);
+      if (!result.ok && latest.get(key) === flight) latest.delete(key);
     },
     () => {
       flight.settled = true;
-      if (latest.get(threadId) === flight) latest.delete(threadId);
+      if (latest.get(key) === flight) latest.delete(key);
     },
   );
   return flight.promise;
 }
 
-async function fetchList(threadId: string, readAt: number): Promise<ListRead> {
-  const listed = await listChangeSets(threadId);
+async function fetchList(threadId: string, readAt: number, includeDeleted: boolean): Promise<ListRead> {
+  const listed = await listChangeSets(threadId, includeDeleted);
   if (!listed.ok) return { ok: false, detail: listed.failure.detail };
   const loaded = await Promise.all(
-    listed.value.map(async (set) => [set.id, await listChangeItems(set.id)] as const),
+    listed.value.map(async (set) => [set.id, await listChangeItems(set.id, includeDeleted)] as const),
   );
   const items: Record<string, ChangeItemView[]> = {};
   let detail: string | null = null;

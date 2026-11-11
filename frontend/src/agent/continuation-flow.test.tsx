@@ -3,16 +3,21 @@ import { describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { VariantA } from "../variants/VariantA";
+import { NEW_THREAD_HINT } from "./CollabThread";
 
 /**
- * ⑤ 的接续规则，**整条路**（判定层自己在 `continuation.test.ts`）。
+ * ⑤ 的接续规则，**整条路**（判定层自己在 `continuation.test.ts`），单 32（作者 11-10）以后：开着哪一条就进哪一条；只有停在目录上发、点了「＋ 新对话」
+ * 另起；刷新、重开书以后回到上次开着的那一条（记在后端协作库，`GET` / `PUT /agent/open-thread`）。
  *
- * **判据一律落在真的出到线上的那一份上**（`x-agent-thread-id`、请求体里那句话），不落在界面
- * 上——「换了条对话」和「发给了别处」在界面上长得一模一样。
+ * **判据一律落在真的出到线上的那一份上**（`x-agent-thread-id`、请求体里那句话、`PUT /agent/open-thread` 的请求体），不落在界面上——「换了条对话」和
+ * 「发给了别处」在界面上长得一模一样。
  *
- * **不拨时钟。** 「上一轮在别的章、很久以前」用**服务端存着的那一轮**造：它自己带 `focus` 和
- * `createdAt`（`5653a81` 起每一轮各写各的）。jsdom 里 `vi.setSystemTime` 要连假定时器一起开，
- * 而这一片到处是 `waitFor` 和 `setTimeout(…, 0)`，得不偿失。
+ * **不拨时钟。** 「上一轮在别的章、很久以前」用**服务端存着的那一轮**造：它自己带 `focus` 和 `createdAt`（`5653a81` 起每一轮各写各的）。
+ *
+ * ~~规则三到五（换章马上问 / 换章隔得久开关开着直接开新的 / 开关关着先问一句）、框上「继续在当前对话」「创建新对话」、Esc 取消、设置读不回来时
+ * 照 30 分钟判那三条~~——单 32 删了「跨章 + 超时另开」、那个框和设置里那两项，这几条断言的就是被删的行为，连同测试名一起拿掉。
+ * ~~「重开之后停在目录、什么都没钉，第一句开了一条新的」（§10.2，作者 09-16 / 09-17）~~——作者 11-10 推翻：重开以后回到原来开着的那一条；「后端
+ * 记着的是目录 / 读不到」那一半照旧守（下面「记着的是目录」那一条，多问一句框上那句提示）。
  */
 
 type Sent = { url: string; method: string; headers: Record<string, string>; body: string | null };
@@ -40,12 +45,14 @@ function storedThread(rounds: readonly StoredRound[]) {
   };
 }
 
+type OpenThreadAnswer = { kind: "thread"; threadId: string } | { kind: "list" } | { kind: "new" };
+
 type Backend = {
   /** 目录（`GET /agent/threads`）。 */
   threads?: readonly { threadId: string; chapterId: string; firstMessage: string }[];
   stored?: Record<string, ReturnType<typeof storedThread>>;
-  /** `GET /settings/collaboration` 回什么；`"failed"` = 回 500（判定要退回那两个默认值）。 */
-  settings?: { timeoutMinutes: number; crossChapter: boolean } | "failed";
+  /** `GET /agent/open-thread` 回什么；不给 = 还没记过（回 list，同后端）。给一个承诺 = 等它兑现才回（问「读回来之前作者先动了」）。 */
+  open?: OpenThreadAnswer | Promise<OpenThreadAnswer>;
 };
 
 function stubBackend(backend: Backend = {}): Sent[] {
@@ -64,15 +71,13 @@ function stubBackend(backend: Backend = {}): Sent[] {
           headers: { "Content-Type": "application/json" },
         });
 
-      if (url.includes("/settings/collaboration")) {
-        if (backend.settings === "failed") return json({}, 500);
-        const chosen = backend.settings ?? { timeoutMinutes: 30, crossChapter: true };
-        return json({
-          collabNewThreadTimeoutMinutes: chosen.timeoutMinutes,
-          collabNewThreadOnCrossChapterTimeout: chosen.crossChapter,
-          // L9 起这个回包是三格；缺一格就是畸形（`parseCollaborationSettings`）。
-          liveModeEnabled: true,
-        });
+      if (url.endsWith("/agent/open-thread")) {
+        if (method === "PUT") {
+          const asked = JSON.parse(body ?? "{}") as { kind: string; threadId?: string };
+          return json({ kind: asked.kind, threadId: asked.threadId ?? null });
+        }
+        const answer = await (backend.open ?? { kind: "list" });
+        return json({ threadId: null, ...answer });
       }
       if (url.endsWith("/agent/threads")) {
         const now = new Date().toISOString();
@@ -122,7 +127,10 @@ function openWrite() {
 
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
 const composer = () => screen.getByLabelText("对这一章说点什么");
-const dialog = () => screen.queryByRole("dialog", { name: "接着哪条对话" });
+/** 框上那句提示。框可能浮在正文下沿（不在侧栏里），所以整页找。 */
+const hint = () => screen.queryByText(NEW_THREAD_HINT);
+/** 目录那一片在不在眼前（筛选那一组只长在目录上）。 */
+const directoryShown = () => within(sidebar()).queryByRole("group", { name: "筛选" });
 
 function goToChapter(shortTitle: string) {
   const structure = screen.getAllByRole("complementary")[0];
@@ -141,6 +149,10 @@ const lastThreadId = (sent: Sent[]) => {
   return runs[runs.length - 1].headers["x-agent-thread-id"];
 };
 
+/** 写出去的「开着哪条」（`PUT /agent/open-thread`），按先后。 */
+const openWrites = (sent: Sent[]) =>
+  sent.filter((one) => one.url.endsWith("/agent/open-thread") && one.method === "PUT").map((one) => JSON.parse(one.body ?? "{}") as Record<string, unknown>);
+
 async function ask(text: string) {
   fireEvent.change(composer(), { target: { value: text } });
   await act(async () => {
@@ -150,7 +162,7 @@ async function ask(text: string) {
 }
 
 /** 第三章那条旧对话：上一轮在第三章、`minutes` 分钟前说的。 */
-function bookWith(minutes: number, settings?: Backend["settings"]) {
+function bookWith(minutes: number, open?: Backend["open"]) {
   return stubBackend({
     threads: [{ threadId: "chapter:c3", chapterId: C3, firstMessage: "第三章那条问过的。" }],
     stored: {
@@ -163,18 +175,11 @@ function bookWith(minutes: number, settings?: Backend["settings"]) {
         },
       ]),
     },
-    settings,
+    open,
   });
 }
 
-/**
- * 打开、停在第三章、**在目录里点进**第三章那条旧对话（于是「在某条具体对话里」成立）。
- *
- * ~~等那条旧对话自己读回来~~ —— ⑤-3c 起开页停在目录、什么都不自动认（作者 2026-09-16「停在历史
- * 列表上，你自己点」，2026-09-17「打开后默认显示协作消息列表」）。**这一步不是把判据放松**：下面
- * 那些用例问的是「处于某对话时接着哪一条」，而「处于某对话」现在是作者自己点出来的；「不点会怎样」
- * 由「重开之后停在目录、什么都没钉，第一句开了一条新的」那一条单独守。
- */
+/** 打开、停在第三章、**在目录里点进**第三章那条旧对话（后端还没记过开着哪条：开页停在目录）。 */
 async function openAtChapterThree() {
   openWrite();
   goToChapter("青绫纸");
@@ -184,7 +189,7 @@ async function openAtChapterThree() {
   await waitFor(() => expect(within(sidebar()).getByText("第三章那条答过的。")).toBeVisible());
 }
 
-describe("接着哪条对话 · 整条路", () => {
+describe("这一句进哪条对话 · 整条路", () => {
   it("同一章里连着问两句，两句进同一条", async () => {
     const sent = bookWith(1);
     await openAtChapterThree();
@@ -197,27 +202,57 @@ describe("接着哪条对话 · 整条路", () => {
     expect(runs[0].headers["x-agent-thread-id"]).toBe(runs[1].headers["x-agent-thread-id"]);
   });
 
-  it("重开之后停在目录、什么都没钉，第一句开了一条新的", async () => {
+  it("换了一章、上一句是一年前说的：还是这一条，不弹框（单 32 删了「跨章 + 超时另开」）", async () => {
+    const sent = bookWith(60 * 24 * 365);
+    await openAtChapterThree();
+
+    goToChapter("名册");
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+    await ask("隔了一年又换了章。");
+
+    await waitFor(() => expect(chatRuns(sent)).toHaveLength(1));
+    expect(lastThreadId(sent)).toBe("chapter:c3");
+    expect(chatRuns(sent)[0].body ?? "").toContain("隔了一年又换了章。");
+    expect(screen.queryByRole("dialog", { name: "接着哪条对话" })).toBeNull();
+  });
+
+  it("反复换章：一条请求都不发，开着的还是那一条（判定在发问那一刻，不在切章的时候）", async () => {
+    const sent = bookWith(60 * 24 * 365);
+    await openAtChapterThree();
+
+    for (const chapter of ["名册", "青绫纸", "名册", "青绫纸", "名册"]) {
+      goToChapter(chapter);
+      await waitFor(() => expect(composer()).toBeInTheDocument());
+    }
+
+    expect(chatRuns(sent)).toHaveLength(0);
+    expect(within(sidebar()).getByText("第三章那条答过的。")).toBeVisible();
+    await ask("换了五次章以后。");
+    expect(lastThreadId(sent)).toBe("chapter:c3");
+  });
+
+  it("刷新 / 重开书：后端记着的是第三章那一条 → 开页直接在那一条里（不是目录），再问进同一条", async () => {
+    const sent = bookWith(1, { kind: "thread", threadId: "chapter:c3" });
+    openWrite();
+    goToChapter("青绫纸");
+
+    // 一下都没点：读回来就落在那一条里。
+    await waitFor(() => expect(within(sidebar()).getByText("第三章那条答过的。")).toBeVisible());
+    expect(directoryShown()).toBeNull();
+    expect(hint()).toBeNull();
+    await ask("刷新以后接着问。");
+
+    await waitFor(() => expect(chatRuns(sent)).toHaveLength(1));
+    expect(lastThreadId(sent)).toBe("chapter:c3");
+    // 开页那一下没有把记着的那一条写回成别的（读回来之前手上是初值「目录」）。
+    expect(openWrites(sent)).toEqual([]);
+  });
+
+  it("后端记着的是目录（还没记过、或者记着的那一条已经没了，后端都回 list）：停在目录，框上写着「在这里发，会开一条新对话」，第一句不落进目录里任何一行", async () => {
     /*
-      §10.2 那一行、research §1.3、`design.md` §14 表最后一行。作者 2026-09-16：「停在历史列表上，
-      你自己点。」2026-09-17：「打开后默认显示协作消息列表。」
-
-      两头都断：**屏幕上**看得出「不在任何一条对话里」（眼前是目录，那些旧对话一个字都没画出来），
-      **出到线上的那一份**看得出「第一句没有落进目录里任何一行」。只断一头都不够——只看屏幕，
-      背后照样可能钉着那条旧的；只看 id，屏幕上可能停在别处。
-
-      **「任何一行」要逐行比，而且开页那一刻的焦点章自己也得在目录里有一条说过话的。** 原来这里
-      只比了「不是第三章那一条」，而目录里也只有第三章那一条——于是「开页钉的不再是新 id，而是退
-      回这一章的旧形状 id」（`newThreadId` 直接回 `threadIdForFocus(focus)`）这个改法照样全绿：钉子
-      是**挂载那一刻**按当时的焦点章（第一章）铸的，换章不重钉，所以它落在 `chapter:c1` 上，而
-      `chapter:c1` 那时根本不在目录里，比谁都不撞。作者的真书里正有这种旧形状的对话——真发生时，
-      他在目录上说的第一句会掉进一条旧对话，正是 ⑤ 规则一要防的那件事。
-
-      所以目录里现在两条都有（第一章、第三章），两条都说过话：
-      - 钉子若退回旧形状，它是 `chapter:c1`——目录第一行，撞上；
-      - 钉着的那条一旦「说过话」，规则一这一句会改走「另起一条」，那条新的按**发问时**的焦点章
-        铸，退回旧形状就是 `chapter:c3`——目录第二行，也撞上。
-      两条路都被这一个断言兜住，不必去猜它走哪一条。
+      **「任何一行」要逐行比，而且开页那一刻的焦点章自己也得在目录里有一条说过话的**（原「重开之后停在目录」那一条留下的理由，照旧成立）：钉子若
+      退回旧形状 id（`newThreadId` 直接回 `threadIdForFocus(focus)`），它是 `chapter:c1`——目录第一行，撞上；另起的那一条按发问时的焦点章铸，
+      退回旧形状就是 `chapter:c3`——目录第二行，也撞上。
     */
     const listed = [
       { threadId: "chapter:c1", chapterId: "c1", firstMessage: "第一章那条问过的。" },
@@ -226,194 +261,95 @@ describe("接着哪条对话 · 整条路", () => {
     const sent = stubBackend({
       threads: listed,
       stored: {
-        "chapter:c1": storedThread([
-          {
-            question: "第一章那条问过的。",
-            answer: "第一章那条答过的。",
-            chapterId: "c1",
-            createdAt: ago(1),
-          },
-        ]),
-        [`chapter:${C3}`]: storedThread([
-          {
-            question: "第三章那条问过的。",
-            answer: "第三章那条答过的。",
-            chapterId: C3,
-            createdAt: ago(1),
-          },
-        ]),
+        "chapter:c1": storedThread([{ question: "第一章那条问过的。", answer: "第一章那条答过的。", chapterId: "c1", createdAt: ago(1) }]),
+        [`chapter:${C3}`]: storedThread([{ question: "第三章那条问过的。", answer: "第三章那条答过的。", chapterId: C3, createdAt: ago(1) }]),
       },
+      open: { kind: "list" },
     });
     openWrite();
     goToChapter("青绫纸");
 
-    await waitFor(() =>
-      expect(within(sidebar()).getByRole("group", { name: "筛选" })).toBeVisible(),
-    );
+    await waitFor(() => expect(directoryShown()).toBeVisible());
     expect(within(sidebar()).queryByText("第三章那条答过的。")).toBeNull();
-    expect(within(sidebar()).queryByText("第一章那条答过的。")).toBeNull();
+    expect(hint()).toBeVisible();
 
-    await ask("重开之后第一句。");
+    await ask("停在目录上问一句。");
 
     await waitFor(() => expect(chatRuns(sent)).toHaveLength(1));
     expect(listed.map((one) => one.threadId)).not.toContain(lastThreadId(sent));
     // 只断 id 不同不够：换了条对话但话没送到，也满足那一句。
-    expect(chatRuns(sent)[0].body ?? "").toContain("重开之后第一句。");
+    expect(chatRuns(sent)[0].body ?? "").toContain("停在目录上问一句。");
+    // 发出去就回到正在说的那一条：那句提示跟着目录一起收起。
+    await waitFor(() => expect(hint()).toBeNull());
   });
 
-  it("规则三：换了章马上再问，还是同一条", async () => {
-    // 上一轮就在一分钟前，没到超时——换了章也接着说。
+  it("后端记着的是一条还没说过话的新对话：开页在新对话界面（不是目录），发出去的那一句不落进目录里任何一行", async () => {
+    const sent = bookWith(1, { kind: "new" });
+    openWrite();
+    goToChapter("青绫纸");
+
+    await waitFor(() => expect(within(sidebar()).getByRole("button", { name: "历史" })).toBeVisible());
+    await act(async () => undefined);
+    expect(directoryShown()).toBeNull();
+    expect(within(sidebar()).queryByText("第三章那条答过的。")).toBeNull();
+    expect(hint()).toBeNull();
+    await ask("新对话里第一句。");
+
+    await waitFor(() => expect(chatRuns(sent)).toHaveLength(1));
+    expect(lastThreadId(sent)).not.toBe("chapter:c3");
+  });
+
+  it("每切一次就写一次开着哪条：目录里点开 → thread；点「历史」回目录 → list；「＋ 新对话」→ new；新对话发出第一句 → 那一条", async () => {
     const sent = bookWith(1);
     await openAtChapterThree();
+    await waitFor(() => expect(openWrites(sent)).toEqual([{ kind: "thread", threadId: "chapter:c3" }]));
 
-    goToChapter("名册");
-    await waitFor(() => expect(composer()).toBeInTheDocument());
-    await ask("换章之后问一句。");
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+    await waitFor(() => expect(openWrites(sent).at(-1)).toEqual({ kind: "list" }));
 
-    expect(lastThreadId(sent)).toBe("chapter:c3");
-    expect(dialog()).toBeNull();
-  });
+    fireEvent.click(within(sidebar()).getAllByRole("button", { name: "＋ 新对话" })[0]);
+    await waitFor(() => expect(openWrites(sent).at(-1)).toEqual({ kind: "new" }));
 
-  it("规则四：换了章又隔得久，开关开着就直接开新的——话也真的送到了", async () => {
-    const sent = bookWith(31);
-    await openAtChapterThree();
-
-    goToChapter("名册");
-    await waitFor(() => expect(composer()).toBeInTheDocument());
-    await ask("隔了很久又换了章。");
-
-    // 跨过一次重挂才发得出去（钉新的一条 → 那一格换 `key` → 新那一格的 `pendingAsk` effect 才发）。
+    await ask("新对话第一句。");
     await waitFor(() => expect(chatRuns(sent)).toHaveLength(1));
-    expect(lastThreadId(sent)).not.toBe("chapter:c3");
-    // **只断 id 不同不够**：换了条对话但话没送到，也满足那一句。
-    expect(chatRuns(sent)[0].body ?? "").toContain("隔了很久又换了章。");
-    expect(dialog()).toBeNull();
+    const fresh = lastThreadId(sent);
+    expect(fresh).not.toBe("chapter:c3");
+    await waitFor(() => expect(openWrites(sent).at(-1)).toEqual({ kind: "thread", threadId: fresh }));
+    // 同一处不重写：四次切换四笔。
+    expect(openWrites(sent)).toHaveLength(4);
   });
 
-  it("规则五：开关关着就先问一句——作者答之前，一条请求都没有出去", async () => {
-    const sent = bookWith(31, { timeoutMinutes: 30, crossChapter: false });
-    await openAtChapterThree();
-
-    goToChapter("名册");
-    await waitFor(() => expect(composer()).toBeInTheDocument());
-    await ask("这一句要先问过。");
-
-    await waitFor(() => expect(dialog()).not.toBeNull());
-    expect(chatRuns(sent)).toHaveLength(0);
-    // 那个开关是从后端读回来的，不是写死的默认——没人去读的话这一条走的就是「直接新开」那一支。
-    expect(sent.some((one) => one.url.includes("/settings/collaboration"))).toBe(true);
-  });
-
-  it("框上点「继续在当前对话」：还是原来那一条", async () => {
-    const sent = bookWith(31, { timeoutMinutes: 30, crossChapter: false });
-    await openAtChapterThree();
-    goToChapter("名册");
-    await waitFor(() => expect(composer()).toBeInTheDocument());
-    await ask("接着原来那条说。");
-    await waitFor(() => expect(dialog()).not.toBeNull());
+  it("读回来之前作者已经点开了目录里一行：照作者点的那一条，读回来那一份不落", async () => {
+    let answer: (value: OpenThreadAnswer) => void = () => undefined;
+    const late = new Promise<OpenThreadAnswer>((resolve) => {
+      answer = resolve;
+    });
+    const sent = stubBackend({
+      threads: [
+        { threadId: "chapter:c1", chapterId: "c1", firstMessage: "第一章那条问过的。" },
+        { threadId: `chapter:${C3}`, chapterId: C3, firstMessage: "第三章那条问过的。" },
+      ],
+      stored: {
+        "chapter:c1": storedThread([{ question: "第一章那条问过的。", answer: "第一章那条答过的。", chapterId: "c1", createdAt: ago(1) }]),
+        [`chapter:${C3}`]: storedThread([{ question: "第三章那条问过的。", answer: "第三章那条答过的。", chapterId: C3, createdAt: ago(1) }]),
+      },
+      open: late,
+    });
+    openWrite();
+    goToChapter("青绫纸");
+    fireEvent.click(await within(sidebar()).findByRole("button", { name: /第三章那条问过的。/ }));
+    await waitFor(() => expect(within(sidebar()).getByText("第三章那条答过的。")).toBeVisible());
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "继续在当前对话" }));
+      answer({ kind: "thread", threadId: "chapter:c1" });
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    await waitFor(() => expect(chatRuns(sent)).toHaveLength(1));
+    expect(within(sidebar()).getByText("第三章那条答过的。")).toBeVisible();
+    expect(within(sidebar()).queryByText("第一章那条答过的。")).toBeNull();
+    // 作者点的那一条在读回来之后照写（之前没落完不写）。
+    await waitFor(() => expect(openWrites(sent)).toEqual([{ kind: "thread", threadId: "chapter:c3" }]));
+    await ask("照我点开的这一条问。");
     expect(lastThreadId(sent)).toBe("chapter:c3");
-  });
-
-  it("框上点「创建新对话」：另起一条，而且话真的送到了那一条", async () => {
-    const sent = bookWith(31, { timeoutMinutes: 30, crossChapter: false });
-    await openAtChapterThree();
-    goToChapter("名册");
-    await waitFor(() => expect(composer()).toBeInTheDocument());
-    await ask("这一句另起一条。");
-    await waitFor(() => expect(dialog()).not.toBeNull());
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "创建新对话" }));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-
-    await waitFor(() => expect(chatRuns(sent)).toHaveLength(1));
-    expect(lastThreadId(sent)).not.toBe("chapter:c3");
-    expect(chatRuns(sent)[0].body ?? "").toContain("这一句另起一条。");
-  });
-
-  it("按 Esc 取消：一句都没发，字还在输入框里", async () => {
-    const sent = bookWith(31, { timeoutMinutes: 30, crossChapter: false });
-    await openAtChapterThree();
-    goToChapter("名册");
-    await waitFor(() => expect(composer()).toBeInTheDocument());
-    await ask("取消之后这句话不许没。");
-    await waitFor(() => expect(dialog()).not.toBeNull());
-
-    await act(async () => {
-      fireEvent.keyDown(document, { key: "Escape" });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-
-    expect(dialog()).toBeNull();
-    expect(chatRuns(sent)).toHaveLength(0);
-    // 靠的是「没兑现 `true` 就不清框」那条现成的规矩，不是谁把它放回去。
-    expect(composer()).toHaveValue("取消之后这句话不许没。");
-  });
-
-  it("设置读不回来时，照 30 分钟和「自动新开」来判", async () => {
-    // 隔 31 分钟、跨章：按默认（30 / 开）应当开新的一条。
-    const sent = bookWith(31, "failed");
-    await openAtChapterThree();
-    goToChapter("名册");
-    await waitFor(() => expect(composer()).toBeInTheDocument());
-    await ask("读不回来也要照默认判。");
-
-    await waitFor(() => expect(chatRuns(sent)).toHaveLength(1));
-    expect(lastThreadId(sent)).not.toBe("chapter:c3");
-    /*
-      **这一句是承重的。** 不断它的话，这一条分不清「读回来了但读砸了」和「压根没人去读」——
-      而后者正是实现时踩到的那个洞：`ensureCollabSettings()` 一度只有设置面板挂上时才调，于是
-      判定永远按默认走，作者改的那两项一个都不生效，屏幕上还什么都不说。
-    */
-    expect(sent.some((one) => one.url.includes("/settings/collaboration"))).toBe(true);
-  });
-
-  it("设置读不回来时，正好隔 30 分钟就算超时——开的是新的一条", async () => {
-    /*
-      **正好踩在默认那个数上。** 作者的话是「小于超时时间……则继续使用本对话」，所以 30 分钟不是
-      「还没到」。这一条同时是那个默认值的**行为**守卫：把 `DEFAULT_CONTINUATION_SETTINGS`
-      的 30 改成 31，隔 31 分钟和隔 29 分钟那两条都还是绿的（31<31 假、29<31 真，结论都不变），
-      只有这一条会红。
-    */
-    const sent = bookWith(30, "failed");
-    await openAtChapterThree();
-    goToChapter("名册");
-    await waitFor(() => expect(composer()).toBeInTheDocument());
-    await ask("正好三十分钟。");
-
-    await waitFor(() => expect(chatRuns(sent)).toHaveLength(1));
-    expect(lastThreadId(sent)).not.toBe("chapter:c3");
-  });
-
-  it("设置读不回来时，隔 29 分钟还在默认超时之内——还是这一条", async () => {
-    const sent = bookWith(29, "failed");
-    await openAtChapterThree();
-    goToChapter("名册");
-    await waitFor(() => expect(composer()).toBeInTheDocument());
-    await ask("还没到三十分钟。");
-
-    expect(lastThreadId(sent)).toBe("chapter:c3");
-  });
-
-  it("切章不触发判定：反复换章，一个框都不弹、一条请求都没有", async () => {
-    // 作者追认第 4 点：规则在**发问那一刻**判，不是切章的时候判。
-    const sent = bookWith(31, { timeoutMinutes: 30, crossChapter: false });
-    await openAtChapterThree();
-
-    for (const chapter of ["名册", "青绫纸", "名册", "青绫纸", "名册"]) {
-      goToChapter(chapter);
-      await waitFor(() => expect(composer()).toBeInTheDocument());
-    }
-
-    expect(dialog()).toBeNull();
-    expect(chatRuns(sent)).toHaveLength(0);
   });
 });

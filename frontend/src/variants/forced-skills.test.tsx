@@ -124,9 +124,6 @@ function stubBackend(options: { refuse?: string; skillsDown?: boolean; skills?: 
       }
       if (path.startsWith("/api/agent/threads/")) return saved.length === 0 ? json({ detail: "no" }, 404) : json({ rounds: saved });
       if (path === "/api/agent/threads") return json([]);
-      if (path === "/api/settings/collaboration") {
-        return json({ collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true, liveModeEnabled: false });
-      }
       if (path === "/api/change-sets" || path === "/api/change-items") return json([]);
       if (method !== "GET") return json({ revision: 1 });
       return json({});

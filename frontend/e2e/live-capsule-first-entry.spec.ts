@@ -1,6 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { proposeTextRounds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
 import { previewJumps } from "./lib/cardJump";
+import { enterFromDirectory } from "./lib/openThread";
 
 /*
   第一次进入 live mode，胶囊停在第一条上要有批阅按钮（作者 2026-09-24：「第一次进入livemode的时候，第一条的胶囊上经常没有决策
@@ -39,7 +40,8 @@ async function openConversation(page: Page) {
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
-  await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  // 重开页面以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
+  await enterFromDirectory(page, sidebar, sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first());
   return sidebar;
 }
 

@@ -306,6 +306,78 @@ export function shiftBeatRangesAcrossEdits(
   );
 }
 
+/** 一条节拍范围还没吸到整段的样子（`shiftBeatRangesAtEdits` 交回、下一笔改动接着用）。 */
+export type BeatRangeClaim = { start: number; end: number };
+
+/**
+ * **改动位置确知的那几路**挪节拍范围（EXP-BATCH16 单 36 · R14，作者 11-10 批）：作者在正文里打字、回车、粘贴（编辑器按光标交出那一处，`textChange.ts`
+ * 的 `editEndingAt`）、工具条「粘贴」、采纳 / 撤回 AI 的正文提议（提议自己知道插在哪一段后面、换掉了哪几段）。
+ *
+ * ~~打字那一路走 `remapBeatRangesAfterTextChange`、只拿改前改后两份正文掐头去尾比~~：在 A 最后一段末尾回车和在 B 第一段段首回车，改后的正文一模一样，
+ * 只比正文分不出是哪一种；分不出就按「起点 −1、终点 +1」归，A 末尾回车接着打的那一句两边都不归，一次贴进来的两段归了 B（exp 复现，R14）。
+ *
+ * 位移同 `shiftBeatRangesAcrossEdits`（终点上的插入算进这条范围），**交界处的规矩**：
+ *
+ * - 在某个节拍最后一段末尾回车、粘贴、接着打的，归这个节拍——插入点正好在它的终点上，终点跟着往后挪；
+ * - 在一个节拍第一段段首回车、再回上一行打的，也归这个节拍（同拆段：两半都还在原来那一节）——**纯插入正好落在起点上，起点不动**，插进来的字算在里面。
+ *   这一条是和「全部替换」那一个唯一不同的地方：那一个的起点上的插入挪到插入之后；它今天碰不到纯插入（查找命中都有字），这里不改它（单子「别碰」）；
+ * - 本来就夹在两个节拍中间、这次没碰到的老段落照旧不归：插入不在任何一条范围的端点上，两头都照常位移。
+ *
+ * **回车之后那一行是空的**：吸到整段（`alignBeatRangesToParagraphs`，空行不算段）会把终点缩回上一段末尾、起点推到下一段段首，下一笔在那一行上打的字
+ * 就两边都不归了。所以除了吸好的范围，还交回一份**没吸之前**的（`claims`）：只留「比吸好的多出来的那一截全是空白」的端点——这一行是从哪个节拍里回车
+ * 出来的，下一笔接着用它（`held`）位移，那一行上打的字就还算在那个节拍里。别的情形 `claims` 就是吸好的那一份。
+ *
+ * `held`：上一次交回的 `claims`。调用方只在「正文和范围都还是上一次交出去的那一份」时才给（会话那一层核，`session.tsx` 的 `heldClaimsRef`），别处
+ * 改过正文或范围（撤销、拖边界、全部替换、拆合落地……）就不给，照现在的范围算。
+ */
+export function shiftBeatRangesAtEdits(
+  nextText: string,
+  edits: readonly TextEdit[],
+  beats: readonly OffsetRange[],
+  currentRanges: Readonly<Record<string, { start: number; end: number } | null>>,
+  held: Readonly<Record<string, BeatRangeClaim>> | null = null,
+): { ranges: Record<string, { start: number; end: number } | null>; claims: Record<string, BeatRangeClaim> } {
+  const shifted = (offset: number, side: "start" | "end") => {
+    let shift = 0;
+    for (const edit of edits) {
+      const insertion = edit.start === edit.end;
+      // 起点上的纯插入不算在它前面（段首回车、段首接着打，归这个节拍）；别的照 `shiftBeatRangesAcrossEdits`。
+      const before = edit.end < offset || (edit.end === offset && !(insertion && side === "start"));
+      if (before) {
+        shift += edit.text.length - (edit.end - edit.start);
+        continue;
+      }
+      if (edit.start >= offset) break;
+      return side === "start" ? edit.start + shift : edit.start + shift + edit.text.length;
+    }
+    return offset + shift;
+  };
+
+  const moved = beats.flatMap((beat) => {
+    const current = currentRanges[beat.id];
+    if (current === null) return [];
+    const range = held?.[beat.id] ?? current ?? { start: beat.start, end: beat.end };
+    return [{ id: beat.id, start: shifted(range.start, "start"), end: shifted(range.end, "end") }];
+  });
+  const aligned = alignBeatRangesToParagraphs(nextText, moved);
+  const blank = (from: number, to: number) => from < to && nextText.slice(from, to).trim() === "";
+  const claims: Record<string, BeatRangeClaim> = {};
+  for (const raw of moved) {
+    const snapped = aligned[raw.id];
+    if (snapped === null || snapped === undefined) continue;
+    claims[raw.id] = {
+      start: raw.start < snapped.start && blank(raw.start, snapped.start) ? raw.start : snapped.start,
+      end: raw.end > snapped.end && blank(snapped.end, raw.end) ? raw.end : snapped.end,
+    };
+  }
+  return {
+    ranges: Object.fromEntries(
+      beats.map((beat) => [beat.id, currentRanges[beat.id] === null ? null : (aligned[beat.id] ?? null)]),
+    ),
+    claims,
+  };
+}
+
 export function manuscriptCharacterCount(
   text: string,
   start: number,

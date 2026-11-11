@@ -417,7 +417,7 @@ export function CollabPaneSlot() {
   /*
     ~~live mode 那个全局开关的第二个入口（L9）。~~ **2026-09-18 作者撤掉了**（原话：
     「这个移动到设置里吧，现在在这里太丑了」）。开关只剩设置页那一处
-    （`settings/CollabPanel.tsx`）；协作栏这一格从此只放协作那一块，不再多一条横边。
+    （~~`settings/CollabPanel.tsx`~~：开关 10-15 拿掉、那一格单 32 拿掉）；协作栏这一格从此只放协作那一块，不再多一条横边。
   */
   return <div ref={ref} data-collab-slot="pane" className="flex min-h-0 flex-1 flex-col" />;
 }

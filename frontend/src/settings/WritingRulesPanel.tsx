@@ -20,7 +20,7 @@ import {
 /**
  * 「写作守则」那一栏（C1，`design.md §5`）。
  *
- * 形状照 `CollabPanel` / `WorksRootPanel`：**说明摆在作者动手之前**，然后才是能动的东西。
+ * 形状照 `WorksRootPanel`（~~/ `CollabPanel`~~：单 32 拿掉了）：**说明摆在作者动手之前**，然后才是能动的东西。
  * 和那两栏不同的是，这一栏写的不是设置而是**作品内容**——守则存在作品包里，所以三样改动
  * 全走会话上的写入队列（`session.insertWritingRule` / `updateWritingRule` /
  * `deleteWritingRule`），不走 `api/settings.ts`。也因此这一栏**跟着书走**：主页上整栏不画

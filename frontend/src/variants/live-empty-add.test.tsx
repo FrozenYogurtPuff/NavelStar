@@ -4,7 +4,6 @@ import type { ChangeItemView } from "../api/writes";
 import { emptyWork, work as sample } from "../fixture";
 import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
 import { SessionProvider, useSession, type Session } from "../session";
-import { reloadCollabSettings } from "../settings/collabStore";
 import type { Work } from "../types";
 import { NO_VOLUMES_OR_CHAPTERS_YET } from "./Onboarding";
 import { restoreScrollProbe } from "./scrollProbe";
@@ -39,12 +38,6 @@ function stubLiveOn() {
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input instanceof Request ? input.url : input);
-      if (url.includes("/settings/collaboration")) {
-        return new Response(
-          JSON.stringify({ collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: false, liveModeEnabled: true }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
       return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
     }),
   );
@@ -69,9 +62,8 @@ async function open(book: Work) {
       <VariantA />
     </SessionProvider>,
   );
-  await act(async () => {
-    await reloadCollabSettings();
-  });
+  // ~~先把协作设置读回来（`reloadCollabSettings`）~~：那一份单 32 拿掉了；留一拍，同原来那一下的时机。
+  await act(async () => undefined);
   // ~~`expect(session().liveEnabled).toBe(true)`~~：live mode 永远开着（作者 2026-10-15），会话上没有这一格了。
 }
 

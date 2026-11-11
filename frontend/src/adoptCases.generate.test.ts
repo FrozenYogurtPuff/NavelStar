@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ChangeItemView } from "./api/writes";
-import { assess, assessUndo, changeKinds, type ChangeApply, type TombstoneRead, type UndoApply } from "./changeList";
+import { assess, assessUndo, changeKinds, withoutEdits, type ChangeApply, type TombstoneRead, type UndoApply } from "./changeList";
 import type { Beat, Chapter, Concept, PlanNode, Relation, TextRef, Work } from "./types";
 import { undoWorkOf, workTextOf } from "./variants/VariantAWrite";
 
@@ -510,7 +510,8 @@ const undo: UndoCase[] = [];
 
 function judge(name: string, work: Work, one: ChangeItemView): void {
   const verdict = assess(one, workTextOf(work, {}));
-  const apply = "apply" in verdict ? verdict.apply : null;
+  // 章节正文那一种摘掉 `edits` 再冻（`withoutEdits`：前端给节拍范围用的改动位置，不进合同，EXP-BATCH17「单 36 补」）。
+  const apply = withoutEdits("apply" in verdict ? verdict.apply : null);
   cases.push({ name, work, item: one, expect: { outcome: verdict.outcome, apply } });
 }
 
@@ -529,7 +530,7 @@ function adopted(kind: string, applicationKind: string, targetId: string, target
 
 function revert(name: string, one: ChangeItemView, now: Work, tombstone: TombstoneRead | null): void {
   const verdict = assessUndo(one, undoWorkOf(now), tombstone);
-  undo.push({ name, item: one, now, tombstone, expect: { outcome: verdict.outcome, apply: verdict.outcome === "revertible" ? verdict.apply : null } });
+  undo.push({ name, item: one, now, tombstone, expect: { outcome: verdict.outcome, apply: withoutEdits(verdict.outcome === "revertible" ? verdict.apply : null) } });
 }
 
 // --- chapter.remove -------------------------------------------------------

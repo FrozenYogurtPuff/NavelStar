@@ -73,9 +73,6 @@ function stub(items: ChangeItemView[], lockAnswer: Promise<void> = Promise.resol
       calls.push({ method, url, body: raw === null ? null : (JSON.parse(raw) as Record<string, unknown>) });
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-      if (url.includes("/settings/collaboration")) {
-        return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
-      }
       // 点一下锁：这一单只解那一章，解完书里一把锁都没有（真后端回的是这一下之后的全书显式锁）。
       if (url.endsWith("/locks/toggle")) {
         await lockAnswer;

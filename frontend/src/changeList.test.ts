@@ -335,6 +335,8 @@ describe("判定 · 不止一处就不猜", () => {
       to: "chapter",
       chapterId: "c1",
       text: "第一段有锚点在这里，收尾。\n第二段又有换成这一句，也收尾。",
+      // 改在哪儿：第二处那五个字（EXP-BATCH17「单 36 补」：节拍范围照它挪）。
+      edits: [{ start: 19, end: 24, text: "换成这一句" }],
     });
   });
 });
@@ -363,7 +365,7 @@ describe("判定 · 另外三种 kind 的「已变」", () => {
         current: "原本的一章。",
         proposed: "原本的一章。追加这一句。",
       },
-      apply: { to: "chapter", chapterId: "c1", text: "原本的一章。追加这一句。" },
+      apply: { to: "chapter", chapterId: "c1", text: "原本的一章。追加这一句。", edits: [{ start: 6, end: 6, text: "追加这一句。" }] },
     });
   });
 

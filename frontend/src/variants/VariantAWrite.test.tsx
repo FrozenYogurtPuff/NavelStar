@@ -11,7 +11,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider, useSession, type Session } from "../session";
 import { work } from "../fixture";
 import { COMPOSING } from "../ime.testkit";
-import { reloadCollabSettings } from "../settings/collabStore";
 import { markClass } from "../diff";
 import { CHARACTER_COUNT_RULE, manuscriptCharacterCount, manuscriptParagraphRanges } from "../manuscript";
 import { UNVOLUMED_TITLE } from "../model";
@@ -3306,6 +3305,7 @@ function stubChangeList(
      * 「停用那一支还留在侧边栏里没被一起搬走」得有地方问，就是这个开关。
      */
     notConfigured?: boolean;
+    /** ~~回 `/settings/collaboration`（live mode 开关那一份）~~：开关 10-15 拿掉、那条路由单 32 拿掉了，给不给都一样，调用点留着不动。 */
     liveSettings?: boolean;
     historyThreads?: readonly {
       threadId: string;
@@ -3328,7 +3328,6 @@ function stubChangeList(
   ];
   // 写入的回音每次换一个 revision，和 `test-setup.ts` 那份默认桩同一个理由。
   let revision = 0;
-  let liveEnabled = true;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -3343,11 +3342,6 @@ function stubChangeList(
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
-      if (hooks.liveSettings && url.includes("/settings/collaboration")) {
-        if (method === "PUT") liveEnabled = JSON.parse(raw ?? "{}").liveModeEnabled;
-        return json({ liveModeEnabled: liveEnabled, collabNewThreadTimeoutMinutes: 30,
-          collabNewThreadOnCrossChapterTimeout: true });
-      }
       // 对话那两条：形状照 `agent/margin-panel.test.tsx` 那份桩，理由也一样——
       // 空体的那次 POST 是 `probeModel` 的探测，回 400 它才判成「配了模型」，
       // 否则整格对话会停用，连输入框都不画。
@@ -4202,7 +4196,8 @@ describe("变更清单 · 点一条就在正文上看", () => {
       undefined,
       { liveSettings: true },
     );
-    await act(async () => { await reloadCollabSettings(); });
+    // ~~先把协作设置读回来（`reloadCollabSettings`）~~：那一份单 32 拿掉了；留一拍，同原来那一下的时机。
+    await act(async () => undefined);
     const getSession = openWriteWithSession();
 
     const rows = await findCardJumps(document.body, PROSE_HEAD);
@@ -4262,7 +4257,8 @@ describe("变更清单 · 点一条就在正文上看", () => {
       ],
       proposedIds: items.map((entry) => entry.id),
     });
-    await act(async () => { await reloadCollabSettings(); });
+    // ~~先把协作设置读回来（`reloadCollabSettings`）~~：那一份单 32 拿掉了；留一拍，同原来那一下的时机。
+    await act(async () => undefined);
     const session = openWriteWithSession();
     // ~~`await waitFor(() => expect(session().liveEnabled).toBe(true))`~~：live mode 永远开着（作者 2026-10-15）。
     fireEvent.click(screen.getByRole("button", { name: "历史" }));
@@ -4296,7 +4292,8 @@ describe("变更清单 · 点一条就在正文上看", () => {
       payload: { text: `浆色改稿${n}` },
     }));
     const calls = stubChangeList(items, undefined, { liveSettings: true });
-    await act(async () => { await reloadCollabSettings(); });
+    // ~~先把协作设置读回来（`reloadCollabSettings`）~~：那一份单 32 拿掉了；留一拍，同原来那一下的时机。
+    await act(async () => undefined);
     const session = openWriteWithSession();
     const rows = await findCardJumps(document.body, PROSE_HEAD);
     expect(rows).toHaveLength(3);

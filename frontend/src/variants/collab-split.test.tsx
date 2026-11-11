@@ -29,9 +29,6 @@ beforeEach(() => {
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-      if (url.includes("/settings/collaboration")) {
-        return json({ collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
-      }
       if (url.endsWith("/agent/threads")) return json([]);
       if (url.includes("/agent/threads/")) return json({ rounds: [] });
       if (url.includes("/agent/chat") && raw === null) return json({ detail: "request body must be non-empty JSON" }, 400);
