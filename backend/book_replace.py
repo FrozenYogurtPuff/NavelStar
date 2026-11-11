@@ -544,6 +544,12 @@ def replace_book(package: str, body: BookReplaceBody) -> Any:
         except Exception:
             conn.rollback()
             raise
+    # 书提交以后，同一次替换也做在那几章的索引上（`book_replace_index`，CONTROL 11-10 补）；改不成只记日志，不影响这一次替换。
+    from . import book_replace_index
+
+    book_replace_index.patch(package, replace_id, {row.target.id: (str(row.target.value), str(row.new)) for row in rows
+                                                   if (row.target.kind, row.target.field) == ("chapter", "text")},
+                             body.find, body.replace, body.caseSensitive)
     counts: dict[str, int] = dict.fromkeys(body.parts, 0)
     for row in rows:
         counts[row.target.part] += row.count
@@ -614,4 +620,8 @@ def undo_replace(package: str, replace_id: str) -> Any:
         except Exception:
             conn.rollback()
             raise
+    # 撤回以后正文哈希又对上的那几章，放回替换前那几行索引（`book_replace_index.restore`）；对不上的照旧排队重新索引。
+    from . import book_replace_index
+
+    book_replace_index.restore(package, replace_id)
     return {"revision": revision, "restored": restored, "alreadyModified": modified}
