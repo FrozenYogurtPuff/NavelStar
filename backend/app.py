@@ -1313,6 +1313,8 @@ class ManagedThreadSummary(ResponseModel):
     round_count: int
     deleted_round_count: int
     first_message: str | None
+    # 最新一轮没单删的作者原话（单 37，作者 11-11「小字……可能是最新一轮用户输入的截断」）：截 200 字；一轮都没有是 null。
+    last_message: str | None
 
 
 class ManagedRound(AgentRound):

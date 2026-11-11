@@ -1374,7 +1374,9 @@ _MANAGED_SELECT = """
     SELECT t.id, t.focus_json, t.created_at, t.updated_at, t.status, t.status_at,
            (SELECT COUNT(*) FROM round r WHERE r.thread_id=t.id AND r.deleted_at IS NULL) AS round_count,
            (SELECT COUNT(*) FROM round r WHERE r.thread_id=t.id AND r.deleted_at IS NOT NULL) AS deleted_round_count,
-           (SELECT user_message FROM round r WHERE r.thread_id=t.id ORDER BY r.created_at, r.rowid LIMIT 1) AS first_message
+           (SELECT user_message FROM round r WHERE r.thread_id=t.id ORDER BY r.created_at, r.rowid LIMIT 1) AS first_message,
+           (SELECT user_message FROM round r WHERE r.thread_id=t.id AND r.deleted_at IS NULL ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1)
+               AS last_message
     FROM thread t
 """
 
@@ -1383,7 +1385,9 @@ def _managed_view(row: sqlite3.Row) -> dict[str, Any]:
     return {"threadId": row["id"], "status": row["status"], "statusAt": row["status_at"], "focus": json.loads(row["focus_json"]),
             "createdAt": row["created_at"], "updatedAt": row["updated_at"],
             "roundCount": row["round_count"], "deletedRoundCount": row["deleted_round_count"],
-            "firstMessage": row["first_message"][:200] if row["first_message"] is not None else None}
+            "firstMessage": row["first_message"][:200] if row["first_message"] is not None else None,
+            # 最新一轮没单删的作者原话（单 37，作者 11-11：列表里那一行的小字）：同 firstMessage 截 200 字；一轮都没有是 None。
+            "lastMessage": row["last_message"][:200] if row["last_message"] is not None else None}
 
 
 def _managed_summary(conn: sqlite3.Connection, thread_id: str) -> dict[str, Any]:

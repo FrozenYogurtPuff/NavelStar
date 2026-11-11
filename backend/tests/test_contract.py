@@ -203,7 +203,8 @@ def test_openapi_schema_is_exportable(seeded: Path) -> None:
 # This checks only declared OpenAPI shapes, not runtime response keys; 368ae4e
 # demonstrated that declaration and implementation can drift independently.
 # 「协作对话管理」列表里的一项，同归档 / 取消归档 / 撤回删除回的那一条（单 35）。
-MANAGED_SUMMARY = {"threadId", "status", "statusAt", "focus", "createdAt", "updatedAt", "roundCount", "deletedRoundCount", "firstMessage"}
+MANAGED_SUMMARY = {"threadId", "status", "statusAt", "focus", "createdAt", "updatedAt", "roundCount", "deletedRoundCount", "firstMessage",
+                   "lastMessage"}
 
 
 def test_write_responses_describe_contract_shapes(
