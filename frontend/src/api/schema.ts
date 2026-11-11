@@ -5140,6 +5140,8 @@ export interface components {
             deletedRoundCount: number;
             /** Firstmessage */
             firstMessage: string | null;
+            /** Lastmessage */
+            lastMessage: string | null;
         };
         /** ManuscriptImportBody */
         ManuscriptImportBody: {
