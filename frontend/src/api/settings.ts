@@ -77,8 +77,8 @@ export type ProviderProfile = {
    */
   protocol: ProviderProtocol;
   /**
-   * 作者给这一档哪几个模型填过「能接多长」（模型名 → token；单 33 第一步）。没填过是 `{}`，老回包缺这一格也是 `{}`。
-   * 这一档停用着的时候 `models[]` 里没有它的模型，那几行的数只能从这里读到作者填过的那几个。
+   * 作者给这一档哪几个模型自定义过上下文窗口（模型名 → token；单 33 第一步）。没设过是 `{}`，老回包缺这一格也是 `{}`。
+   * 这一档停用着的时候 `models[]` 里没有它的模型，那几行的数只能从这里读到自定义过的那几个。
    */
   contextWindows: Readonly<Record<string, number>>;
 };
@@ -102,7 +102,7 @@ export type QualifiedModel = {
   /** 模型名本身，可能含 `:`。 */
   model: string;
   /**
-   * 这个模型现在按能接多长算（token；EXP-BATCH13 单 33 第一步，合同 `contracts/long-chat-1.json`）。后端缺了这一格（老回包）是 `null`：
+   * 这个模型现在的上下文窗口（token；EXP-BATCH13 单 33 第一步，合同 `contracts/long-chat-1.json`）。后端缺了这一格（老回包）是 `null`：
    * 界面那一行就不写数，不猜一个 128k 出来。
    */
   contextWindow: number | null;
@@ -111,13 +111,13 @@ export type QualifiedModel = {
 };
 
 /**
- * 「能接多长」那个数的来历（合同 `contracts/long-chat-1.json` 的 `contextWindow.read.sources`）：作者在设置里填的 / 内置的表认得这个模型 /
- * 不认得、按 128k / 撞过一次「太长」记下来往下调的。
+ * 上下文窗口那个数的来源（合同 `contracts/long-chat-1.json` 的 `contextWindow.read.sources`）：作者在设置里自定义的 / 内置的表里有这个模型 /
+ * 未识别、按 128k / 请求因超长失败记下来自动调低的。界面上的说法在 `settings/ContextWindowSection.tsx`（`CONTEXT_WINDOW_SOURCE_LABELS`）。
  */
 export type ContextWindowSource = "setting" | "table" | "default" | "learned";
 const CONTEXT_WINDOW_SOURCES: readonly ContextWindowSource[] = ["setting", "table", "default", "learned"];
 
-/** 「能接多长」作者能填的范围（token），同后端 `ContextWindowBody`（1000–10000000）。出了范围后端回 422，这一侧先挡下、说一句。 */
+/** 上下文窗口能设的范围（token），同后端 `ContextWindowBody`（1000–10000000）。出了范围后端回 422，这一侧先挡下、说一句。 */
 export const CONTEXT_WINDOW_MIN = 1_000;
 export const CONTEXT_WINDOW_MAX = 10_000_000;
 
@@ -324,8 +324,8 @@ function parseQualifiedModel(value: unknown): QualifiedModel | null {
   if (typeof held.providerName !== "string") return null;
   if (typeof held.model !== "string") return null;
   /*
-    「能接多长」两格后加的、可缺（老回包没有）：缺 / `null` 是 `null`。**在但畸形就拒绝整份**，同这一层别的格子——一个认不出来的来历
-    当成「内置的表」画出来，作者读到的就是一句关于他的模型的假话。
+    上下文窗口那两格后加的、可缺（老回包没有）：缺 / `null` 是 `null`。**在但畸形就拒绝整份**，同这一层别的格子——一个认不出来的来源
+    当成「默认值」画出来，作者读到的就是一句关于他的模型的假话。
   */
   const window = held.contextWindow;
   if (window !== undefined && window !== null && !(typeof window === "number" && Number.isFinite(window) && window > 0)) return null;
@@ -341,7 +341,7 @@ function parseQualifiedModel(value: unknown): QualifiedModel | null {
   };
 }
 
-/** 一档里作者填过的「能接多长」（模型名 → token）。缺 / `null` 是 `{}`；在但不是这个形状就拒绝整份（同 `parseQualifiedModel`）。 */
+/** 一档里自定义过的上下文窗口（模型名 → token）。缺 / `null` 是 `{}`；在但不是这个形状就拒绝整份（同 `parseQualifiedModel`）。 */
 function parseContextWindows(value: unknown): Record<string, number> | null {
   if (value === undefined || value === null) return {};
   const held = record(value);
@@ -619,14 +619,15 @@ export async function renameProviderProfile(
 }
 
 /**
- * 给这一档里一个模型填「能接多长」（token），`null` 清掉、回到内置的表 / 128k（单 33 第一步；`PUT /settings/provider/profiles/{id}/context-window`）。
+ * 给这一档里一个模型设上下文窗口（token），`null` 清掉、回到默认值 / 128k（单 33 第一步；`PUT /settings/provider/profiles/{id}/context-window`）。
  * 只动全局设置；填一次（或清掉）之后，撞过「太长」记下的那一下作废（合同 `contextWindow.set.note`）。
  *
  * 失败那一句：档里没这个模型，后端回 400、原因是一句中文，原样给；没这一档回 404（原因是英文），换成同改名那一句。范围不对后端回 422——
  * 调用方先挡住（`CONTEXT_WINDOW_MIN` / `CONTEXT_WINDOW_MAX`），这里不另写一句。
  */
 export type ContextWindowSave = { ok: true } | { ok: false; reason: string };
-export const CONTEXT_WINDOW_SAVE_FAILED = "没能存下这个长度。";
+/** `saved` 不是 true（后端没确认）：界面上是「保存失败：未知错误」。 */
+export const CONTEXT_WINDOW_SAVE_FAILED = "未知错误";
 
 export async function setContextWindow(profileId: string, model: string, tokens: number | null): Promise<ContextWindowSave> {
   const path = `/settings/provider/profiles/${encodeURIComponent(profileId)}/context-window`;

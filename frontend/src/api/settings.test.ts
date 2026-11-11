@@ -771,7 +771,7 @@ describe("作品文件夹", () => {
   });
 });
 
-describe("每个模型能接多长（单 33 第一步，合同 `contracts/long-chat-1.json`）", () => {
+describe("每个模型的上下文窗口（单 33 第一步，合同 `contracts/long-chat-1.json`）", () => {
   it("读：`models[]` 每一项的数和来历、每一档作者填过的那几个原样落地", async () => {
     stubModelResponse({
       ...WELL_FORMED,

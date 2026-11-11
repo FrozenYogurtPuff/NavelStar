@@ -1015,7 +1015,7 @@ export function ModelPanel({
           </div>
 
           {/*
-            每个模型「能接多长」（单 33 第一步）：挨着勾模型那一块，说的是同一批模型；每一行自己存，不跟下面那颗「保存」走（`ContextWindowSection`）。
+            每个模型的上下文窗口设置（单 33 第一步）：挨着勾模型那一块，说的是同一批模型；每一行自己保存，不跟下面那颗「保存」走（`ContextWindowSection`）。
             列的是存下来的那几个（`selected`，不是草稿 `enabled`）。
           */}
           {load !== null && <ContextWindowSection profile={selected} models={load.models} />}
