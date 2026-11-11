@@ -295,8 +295,8 @@ def _failure_sentence(error: BaseException) -> str:
 
     code = run_error_code(error) if isinstance(error, Exception) else None
     if isinstance(error, asyncio.TimeoutError):
-        return "压缩没做成：模型那边太久没回。"
-    return f"压缩没做成：{RUN_ERROR_SENTENCES[code]}" if code in RUN_ERROR_SENTENCES else "压缩没做成：模型那边出错了。"
+        return "模型响应超时。"
+    return RUN_ERROR_SENTENCES.get(code or "", "模型返回错误。")
 
 
 def compact_now(package: str | Path, thread_id: str, reason: str, still_needed: Callable[[], bool] | None = None) -> dict[str, Any]:
@@ -321,7 +321,7 @@ async def _compact(package: str | Path, thread_id: str, reason: str) -> dict[str
     deadline = time.monotonic() + SETTLE_SECONDS
     while running_rounds(package, thread_id):
         if time.monotonic() >= deadline:
-            return _record(package, thread_id, "interrupted", reason, "这条对话一直在回答，这次没压。")
+            return _record(package, thread_id, "interrupted", reason, "对话正在回复，未能压缩。")
         await asyncio.sleep(0.05)
     with closed_after(_connect(package)) as conn:
         snapshot = [str(row["id"]) for row in _visible(conn, thread_id)]
@@ -331,7 +331,7 @@ async def _compact(package: str | Path, thread_id: str, reason: str) -> dict[str
         active, old_covered = None, []
     rounds = load_history_rounds(package, thread_id, with_summary=False)
     if len(rounds) != len(snapshot):
-        return _record(package, thread_id, "interrupted", reason, "压的时候这条对话变了，这次没压。")
+        return _record(package, thread_id, "interrupted", reason, "压缩期间对话有变动，未能压缩。")
     from .collab import first_request_size
 
     factor = calibration(first_request_size(package, thread_id))
@@ -339,7 +339,7 @@ async def _compact(package: str | Path, thread_id: str, reason: str) -> dict[str
     lines = lines_for(_limit(package, thread_id))
     cut = choose_cut(sizes[len(old_covered):], lines["control"])
     if cut == 0:
-        return _record(package, thread_id, "nothing", reason, "最近这几轮加起来还不到要留的那么多，没什么可压的。")
+        return _record(package, thread_id, "nothing", reason, "对话较短，暂无可压缩的轮次。")
     covered = snapshot[:len(old_covered) + cut]
     fresh = range(len(old_covered), len(covered))
     program = program_block(package, thread_id, covered)
@@ -354,16 +354,16 @@ async def _compact(package: str | Path, thread_id: str, reason: str) -> dict[str
         + sum(sizes[len(old_covered):len(covered)]))
     text = summary_text(1, len(covered), program, ai)
     if math.ceil(factor * estimate_tokens(text)) > SHRINK_RATIO * replaced:
-        return _record(package, thread_id, "not_shorter", reason, "压出来的摘要没比原来短多少，这次没换。")
+        return _record(package, thread_id, "not_shorter", reason, "摘要没有明显缩短，已保留原对话。")
     wrong = _mismatches(package, thread_id, ai)
     if wrong:
-        return _record(package, thread_id, "mismatch", reason, "压出来的摘要里有对不上书的（" + "、".join(wrong[:5]) + "），这次没换。")
+        return _record(package, thread_id, "mismatch", reason, "摘要中有与作品不符的内容（" + "、".join(wrong[:5]) + "），已保留原对话。")
     with closed_after(_connect(package)) as conn:
         conn.execute("BEGIN IMMEDIATE")
         now_ids = [str(row["id"]) for row in _visible(conn, thread_id)]
         if now_ids != snapshot or running_rounds(package, thread_id):
             conn.rollback()
-            return _record(package, thread_id, "interrupted", reason, "压的时候作者又说了一句，这次没换，照旧整段发。")
+            return _record(package, thread_id, "interrupted", reason, "压缩期间有新消息，已保留原对话。")
         at = _now()
         conn.execute("UPDATE thread_summary SET status='replaced', status_at=? WHERE thread_id=? AND status='active'", (at, thread_id))
         conn.execute(

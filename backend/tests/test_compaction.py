@@ -241,7 +241,8 @@ def test_a_summary_that_is_not_shorter_or_fails_or_names_what_the_book_lacks_is_
 
     summary.reply, summary.boom = "不会用到", RuntimeError("connection reset by peer")
     failed = _c().compact_now(seeded, T, "manual")
-    assert failed["outcome"] == "failed" and failed["detail"].startswith("压缩没做成")
+    # 前缀只留前端那一个「压缩未完成：」（单 33 第二步返修 a）：后端回的就是原因那一句，认不出的是「模型返回错误。」。变异点：前缀照旧加。
+    assert failed["outcome"] == "failed" and failed["detail"] == "模型返回错误。"
     assert len(collab_module.load_history_rounds(seeded, T)) == full and last()["last"]["outcome"] == "failed"
 
     summary.boom = None
@@ -339,7 +340,7 @@ def test_an_author_message_during_compression_keeps_the_full_history(
     summary.during = lambda: collab_module.save_round(seeded, thread_id=T, round_id="late", focus={}, user_message="压的时候又说了一句",
                                                       context_text="", messages=[ModelResponse(parts=[TextPart("嗯")])], tool_calls=[])
     outcome = _c().compact_now(seeded, T, "manual")
-    assert outcome["outcome"] == "interrupted" and "又说了一句" in outcome["detail"]
+    assert outcome["outcome"] == "interrupted" and outcome["detail"] == "压缩期间有新消息，已保留原对话。"
     assert client.get(f"/agent/threads/{T}/length").json()["compaction"]["active"] is None
     assert len(collab_module.load_history_rounds(seeded, T)) == 6
 
@@ -401,7 +402,7 @@ def test_too_long_because_of_the_thread_says_so_and_compresses_right_away(
 
     monkeypatch.setattr(agent_module, "configured_model", too_long)
     _, body = run_agui_dispatch(seeded, T, "run-long", "第四轮原话：接着写")
-    assert '"code":"thread_too_long"' in body.replace(" ", "") and "这条对话已经太长了" in body
+    assert '"code":"thread_too_long"' in body.replace(" ", "") and "对话长度已超出模型的上下文窗口。" in body
     assert _c().wait_idle(seeded, T)
     state = client.get(f"/agent/threads/{T}/length").json()["compaction"]
     assert state["active"] is not None and state["active"]["reason"] == "too_long"
@@ -511,3 +512,28 @@ def test_the_background_check_does_not_compress_again_when_someone_just_did(
 
     assert _c().compact_now(seeded, T, "auto", still_needed=still)["outcome"] == "not_needed"
     assert len(summary.asked) == asked and client.get(f"/agent/threads/{T}/length").json()["compaction"]["active"]["reason"] == "manual"
+
+
+def test_what_the_compaction_says_back_is_plain_and_has_no_prefix() -> None:
+    """单 33 第二步返修 a（作者 11-11 批，右边那一列照原句落）：`compaction.py` 回给前端的那几句里没有「压缩没做成」「作者」「这次没换」
+    （前缀只留前端那一个「压缩未完成：」）；超时、认不出的错各是那一句，认得出的照 run_errors 那一句。不查注释、测试名：只看字串常量。"""
+    import ast
+    from pathlib import Path as _Path
+
+    from backend.run_errors import RUN_ERROR_SENTENCES
+
+    source = (_Path(__file__).parents[1] / "compaction.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    # 回给前端的就这两处：`_record(package, thread_id, outcome, reason, detail)` 的 detail，和 `_failure_sentence` 回的那一句。写给摘要模型的
+    # 提示（`SUMMARY_INSTRUCTIONS` 里有「作者」）不算。
+    spots: list[ast.AST] = [node.args[4] for node in ast.walk(tree)
+                            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_record" and len(node.args) >= 5]
+    spots += [ret.value for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "_failure_sentence"
+              for ret in ast.walk(node) if isinstance(ret, ast.Return) and ret.value is not None]
+    said = [leaf.value for spot in spots for leaf in ast.walk(spot) if isinstance(leaf, ast.Constant) and isinstance(leaf.value, str)]
+    assert len(said) >= 8, said
+    assert said and not [one for one in said if any(word in one for word in ("压缩没做成", "作者", "这次没换"))]
+    assert _c()._failure_sentence(TimeoutError()) == "模型响应超时。"
+    assert _c()._failure_sentence(RuntimeError("boom")) == "模型返回错误。"
+    from pydantic_ai.exceptions import ModelHTTPError
+    assert _c()._failure_sentence(ModelHTTPError(503, "m", {"error": "x"})) == RUN_ERROR_SENTENCES["provider_unavailable"]
