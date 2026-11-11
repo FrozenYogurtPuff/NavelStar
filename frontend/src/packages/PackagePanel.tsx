@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import type { WriteStatus } from "../api/writeQueue";
 import {
+  addImportedModelSettings,
   createPackage,
   exportPackage,
   importPackage,
   selectPackage,
+  type ExportPick,
+  type ImportedModelSettingsOffer,
 } from "../api/writes";
+import { reloadModelSettings } from "../settings/store";
+import { ExportPickDialog } from "./ExportPickDialog";
+import { ModelSettingsOfferDialog } from "./ModelSettingsOfferDialog";
 import { Glyph, Rule } from "../ui";
 import { saveBlob } from "./download";
 import {
@@ -38,6 +44,8 @@ import {
   EXPORT_ACTION,
   EXPORT_EXPLANATION,
   exportOutcomeMessage,
+  MODEL_SETTINGS_SKIPPED,
+  modelSettingsAddedMessage,
   IMPORT_ACTION,
   IMPORT_OVERWRITE_WARNING,
   IMPORT_SAFETY_NET,
@@ -271,6 +279,14 @@ export function PackagePanel({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  /** 导出之前那个框开着没有（单 34：勾选带哪几样）。 */
+  const [pickingExport, setPickingExport] = useState(false);
+  /**
+   * 导入落地了、包里带着模型设置，正在问要不要加（单 34）：问的是哪一份、导入那一句是什么（答完拼在一起交给 `onImported`）。这一问没答完
+   * 之前不调 `onImported`——应用还没换成新那一部；关面板算「不加」（`close`）。
+   */
+  const [offer, setOffer] = useState<{ offer: ImportedModelSettingsOffer; imported: string } | null>(null);
+  const [addingSettings, setAddingSettings] = useState(false);
 
   /**
    * 名单。`null` 是还没读回来——和「读回来是空的」不是一回事。读名单、名单那一格、新建那一格
@@ -446,19 +462,50 @@ export function PackagePanel({
     beginSwitch(result.value.name, true);
   };
 
-  const runExport = async () => {
+  const runExport = async (pick: ExportPick) => {
     if (busy) return;
     setBusy(true);
     // 有改动没保存成功就不导出（EXP-BATCH4 B8）：~~照样导出、报成功~~——导出的文件里少了那一笔。
     if (await blockedFor("导出")) {
+      setPickingExport(false);
       setBusy(false);
       return;
     }
-    const result = await exportPackage();
+    const result = await exportPackage(pick);
     // 取回来了才交给浏览器；失败那一路什么都不存，只说话。
     if (result.ok) saveBlob(result.value.blob, result.value.filename);
     setNotice(exportOutcomeMessage(result));
+    setPickingExport(false);
     setBusy(false);
+  };
+
+  /** 导入这一下收尾：那一句（连同模型设置加没加）交给上一层，应用换成新那一部。 */
+  const finishImport = (message: string) => {
+    setOffer(null);
+    setNotice(message);
+    onImported(message);
+  };
+  const addSettings = async () => {
+    if (offer === null || addingSettings) return;
+    setAddingSettings(true);
+    const result = await addImportedModelSettings(offer.offer.token);
+    setAddingSettings(false);
+    // 加进来了：设置那一份（右下角的模型选择、设置面板）重读一遍，新加的档案马上看得见。
+    if (result.ok) void reloadModelSettings();
+    finishImport(`${offer.imported}${modelSettingsAddedMessage(result)}`);
+  };
+  const skipSettings = () => {
+    if (offer === null || addingSettings) return;
+    finishImport(`${offer.imported}${MODEL_SETTINGS_SKIPPED}`);
+  };
+  /** 关面板（遮罩、右上角那颗）。正在问模型设置时算「不加」，照样收尾；正在加的那一下不让关。 */
+  const close = () => {
+    if (addingSettings) return;
+    if (offer !== null) {
+      skipSettings();
+      return;
+    }
+    onClose();
   };
 
   const runImport = async (chosen: File) => {
@@ -475,10 +522,14 @@ export function PackagePanel({
     setNotice(message);
     setConfirming(false);
     setBusy(false);
-    if (result.ok) {
-      // 同一句话，一个组装点：这里拼一次，面板里显示一次，交出去一次。
-      onImported(message);
+    if (!result.ok) return;
+    // 包里带着模型设置（单 34）：先问，答完再交出去（`finishImport`）。不问不加。
+    if (result.value.modelSettings !== null) {
+      setOffer({ offer: result.value.modelSettings, imported: message });
+      return;
     }
+    // 同一句话，一个组装点：这里拼一次，面板里显示一次，交出去一次。
+    onImported(message);
   };
 
   /** 正在问的是哪个文件。没在问、或者手里没有文件，都不问。 */
@@ -497,7 +548,7 @@ export function PackagePanel({
   return (
     <div
       className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]`}
-      onClick={onClose}
+      onClick={close}
     >
       <div
         role="dialog"
@@ -513,7 +564,7 @@ export function PackagePanel({
           <button
             type="button"
             aria-label={`关闭${TRANSFER_TITLE}`}
-            onClick={onClose}
+            onClick={close}
             className="rounded-lg px-2 py-1 text-[#8d8277] transition hover:bg-[#f5f1eb]"
           >
             <Glyph name="close" />
@@ -599,7 +650,7 @@ export function PackagePanel({
           <button
             type="button"
             disabled={busy}
-            onClick={() => void runExport()}
+            onClick={() => setPickingExport(true)}
             className="mt-3 rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
           >
             <Glyph name="export" className="mr-2 text-[13px]" />
@@ -666,6 +717,14 @@ export function PackagePanel({
               beginSwitch(askingSwitchTo, false);
             }}
           />
+        )}
+
+        {pickingExport && (
+          <ExportPickDialog exporting={busy} onCancel={() => setPickingExport(false)} onExport={(pick) => void runExport(pick)} />
+        )}
+
+        {offer !== null && (
+          <ModelSettingsOfferDialog offer={offer.offer} adding={addingSettings} onAdd={() => void addSettings()} onSkip={skipSettings} />
         )}
 
         {asking !== null && (

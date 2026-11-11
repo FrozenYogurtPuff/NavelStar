@@ -1,4 +1,14 @@
-import type { Fetched, PackageArtifact, PackageImported, WriteFailure } from "../api/writes";
+import type {
+  ExportPart,
+  ExportParts,
+  ExportPick,
+  Fetched,
+  ImportedModelSettingsAdded,
+  ImportedModelSettingsOffer,
+  PackageArtifact,
+  PackageImported,
+  WriteFailure,
+} from "../api/writes";
 import { HISTORY_TITLE } from "../history/versions";
 
 /**
@@ -101,6 +111,8 @@ function reasonOf(failure: WriteFailure): string {
     // 而留一支到不了的分支，下一个人会以为它是活的。
     case "invalid_package":
     case "invalid_response":
+    // 包里模型设置的领取码过期了（30 分钟）/ 用过了（单 34，`POST /packages/import/model-settings` 回 404）：后端那一句是给作者的，原样给。
+    case "model_settings_expired":
       return failure.detail;
     default: {
       const status = /^http_(\d+)$/.exec(failure.kind)?.[1];
@@ -170,4 +182,123 @@ export function importOutcomeMessage(result: Fetched<PackageImported>): string {
   return result.ok
     ? `已经导入这个作品包。原来那部作品整个留成了一份备份，就在同一个文件夹里，名字是原名后面多一截「${BACKUP_SUFFIX}」加上存下来的时间——要回到它，把名字改回原来的就行。`
     : `没能导入：${reasonOf(result.failure)}。`;
+}
+
+// ---------------------------------------------------------------------------
+// 导出时勾选带哪几样（EXP-BATCH15 单 34，作者 11-10 批；合同 `contracts/export-pick.json`）
+// ---------------------------------------------------------------------------
+
+/** 选好带哪几样之后按下去的那一颗（框里）。面板上那颗照旧叫 `EXPORT_ACTION`，点了先打开这个框。 */
+export const EXPORT_PICK_CONFIRM = "导出";
+
+/** 每一勾的名字（读屏也念这几个字）。正文和设定必带，灰着勾上。 */
+export const EXPORT_PART_LABELS: Readonly<Record<ExportPart["key"], string>> = {
+  core: "正文和设定",
+  collab: "包含协作对话",
+  deletedCollab: "包含已删除的协作对话",
+  history: "包含历史版本",
+  index: "包含索引",
+  modelSettings: "包含模型设置",
+};
+
+/** 后端没回某一样时排在哪、缺省勾不勾（同合同 `export.query` 的缺省）。 */
+export const EXPORT_PART_ORDER: readonly ExportPart["key"][] = ["core", "collab", "deletedCollab", "history", "index", "modelSettings"];
+const CONTRACT_DEFAULT: Readonly<ExportPick> = { collab: true, deletedCollab: false, history: true, index: true, modelSettings: false };
+
+/** 缺省勾哪几样：照后端那一份（`defaultIncluded`）；读不回来（或者老后端没回这一样）照合同的缺省。 */
+export function defaultExportPick(parts: ExportParts | null): ExportPick {
+  const pick = { ...CONTRACT_DEFAULT };
+  for (const part of parts?.parts ?? []) {
+    if (part.key !== "core") pick[part.key] = part.defaultIncluded;
+  }
+  return pick;
+}
+
+/**
+ * 发出去的那一份：已删除的对话只在带协作对话时算数（后端：不带协作对话就一条对话都不带）。不带协作对话时这一格发 `false`，不发一个
+ * 屏幕上灰着、作者看不见的「带」。
+ */
+export function exportPickToSend(pick: ExportPick): ExportPick {
+  return { ...pick, deletedCollab: pick.collab && pick.deletedCollab };
+}
+
+/** 模型设置那一勾旁边说的那一句：几个档案、几个含 API 密钥（作者 11-10：**不写「永远不带密钥」那一类话**）。 */
+export function modelSettingsCountNote(counts: { profiles: number; withKey: number }): string {
+  if (counts.profiles === 0) return "这台电脑上还没有模型档案";
+  if (counts.withKey === 0) return `${counts.profiles} 个档案`;
+  if (counts.withKey === counts.profiles) return `${counts.profiles} 个档案，含 API 密钥`;
+  return `${counts.profiles} 个档案，其中 ${counts.withKey} 个含 API 密钥`;
+}
+
+/** 每一勾底下那一句（没有就 `null`）。 */
+export function exportPartNote(key: ExportPart["key"], parts: ExportParts | null): string | null {
+  switch (key) {
+    case "core":
+      return "必带";
+    case "collab":
+      return "显示中、已归档的";
+    case "deletedCollab":
+      return "删掉了、还能在「协作对话管理」里找回的那些";
+    case "history":
+      return null;
+    case "index":
+      return "不带的话，对方打开以后要重新索引，花对方的额度";
+    case "modelSettings":
+      if (parts === null) return "这台电脑上的模型档案";
+      if (parts.modelSettings.profiles === 0) return modelSettingsCountNote(parts.modelSettings);
+      return `这台电脑上的 ${modelSettingsCountNote(parts.modelSettings)}`;
+  }
+}
+
+/**
+ * 每一勾旁边写的大小（字节，没压缩）：「320 KB」「6.2 MB」。不到 1 KB 写「不到 1 KB」：协作对话那两样是拿副本按页量出来的差（后端 `export_parts`），
+ * 对话少的时候差可能是 0——~~写成「1 KB」~~ 是凑出来的数，写「0」又像是一样都不带。
+ */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return "不到 1 KB";
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${Number((bytes / (1024 * 1024)).toFixed(1))} MB`;
+  return `${Number((bytes / (1024 * 1024 * 1024)).toFixed(2))} GB`;
+}
+
+export const EXPORT_SIZE_NOTE = "旁边写的是没压缩的大小，导出的 .zip 会小一些。";
+
+export function exportPartsFailedNote(failure: WriteFailure): string {
+  return `没能读到每一样多大：${reasonOf(failure)}。勾选照常能用。`;
+}
+
+// ---------------------------------------------------------------------------
+// 导入：包里带着模型设置，问过作者、点了才加（单 34）
+// ---------------------------------------------------------------------------
+
+export const MODEL_SETTINGS_ADD = "加进来";
+export const MODEL_SETTINGS_SKIP = "不加";
+
+/** 问的那一句。 */
+export function modelSettingsOfferPrompt(offer: ImportedModelSettingsOffer): string {
+  return `这个作品包里带着模型设置（${modelSettingsCountNote(offer)}）。要不要把包里的模型设置加到这台电脑上？`;
+}
+
+/** 问的时候说清楚「加」是怎么加的：不覆盖已有的。 */
+export const MODEL_SETTINGS_OFFER_NOTE =
+  "加进来不会覆盖这台电脑上已有的档案；和已有档案撞了 id 的，换一个新 id 加进来。不加的话，这台电脑上的模型设置一点不变。";
+
+export const MODEL_SETTINGS_SKIPPED = "包里的模型设置没有加到这台电脑上。";
+
+const CHOICE_NAMES: Readonly<Record<ImportedModelSettingsAdded["choices"][number], string>> = {
+  agent: "对话模型",
+  organizer: "索引模型",
+  writer: "正文模型",
+};
+
+/** 加完（或没加成）说的那一句：加了几个、几个换了 id、补上了哪几个选择，照实说。 */
+export function modelSettingsAddedMessage(result: Fetched<ImportedModelSettingsAdded>): string {
+  if (!result.ok) return `没能加包里的模型设置：${reasonOf(result.failure)}。这台电脑上的模型设置没有变。`;
+  const { added, renamed, choices } = result.value;
+  if (added === 0 && choices.length === 0) return "包里的模型设置里没有能加的档案，这台电脑上的模型设置没有变。";
+  const parts = [`把包里的 ${added} 个模型档案加到了这台电脑上`];
+  if (renamed > 0) parts.push(`其中 ${renamed} 个和这台电脑上已有的档案撞了 id，换了一个新 id 加进来（已有的一个没动）`);
+  const named = choices.map((one) => CHOICE_NAMES[one]).join("、");
+  const tail = choices.length > 0 ? `；这台电脑上原来没选的${named}，用上了包里选的那一个` : "";
+  return `${parts.join("，")}${tail}。`;
 }
