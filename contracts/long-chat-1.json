@@ -1,0 +1,39 @@
+{
+  "why": "长对话第一步（作者 11-10 批，EXP-BATCH13 单 33 ① 瘦身 + ② 量长度；方案原文 orders/exp-batch13-plan.md「单 33」）。瘦身只改后端重发给模型的那一份，前端看不见、不用接；前端接的是设置里每个模型「能接多长」那一行，和「这条对话现在多长」（第二步的提示线 / 压缩按它）。后端 test_context_length.py 拿真路由比这里。",
+  "contextWindow": {
+    "set": {
+      "method": "put",
+      "path": "/settings/provider/profiles/{profile_id}/context-window",
+      "body": {"model": "这一档里的模型名（同 enabledModels 里那一个）", "tokens": "能接多长（token，1000–10000000）；null 清掉、回到内置的表 / 128k"},
+      "response": ["saved"],
+      "errors": {"400": "这一档里没有这个模型（enabledModels、availableModels 都没有），或者 tokens 不在范围里", "404": "没有这一档"},
+      "note": "只动全局设置。作者再填一次（或清掉），撞过「太长」记下的那一下作废。"
+    },
+    "read": {
+      "method": "get",
+      "path": "/settings/model",
+      "modelOption": ["contextWindow", "contextWindowSource"],
+      "profileView": ["contextWindows"],
+      "sources": {
+        "setting": "作者在设置里填的",
+        "table": "内置的表认得这个模型",
+        "default": "不知道，按 128k",
+        "learned": "撞过一次「太长」记下的那一次有多大（比上面那个小，往下调了）"
+      },
+      "note": "models 里每一项多 contextWindow（这个模型现在按多长算，token）、contextWindowSource（这个数是哪来的）；profiles 里每一档多 contextWindows（作者填过的那几个：模型名 → token，没填过是 {}）。设置页那一行：显示 contextWindow，按 contextWindowSource 说明来历，能改、能清。"
+    }
+  },
+  "threadLength": {
+    "method": "get",
+    "path": "/agent/threads/{thread_id}/length",
+    "response": ["tokens", "source", "estimatedTokens", "calibration", "roundTokens", "limit", "limitSource", "lines", "compaction"],
+    "source": {"reported": "校准用的真数有（最近那一轮第一次请求服务商报了）", "estimated": "没真数：按字估、不乘校准"},
+    "meaningChangedInStep2": "第二步（contracts/long-chat-2.json 的 length）：~~tokens 是最近那一轮最后一次请求服务商报的输入 + 输出~~（CONTROL 11-11：最后一次带着这一轮自己读回来的大块，报大）→ 估下一轮第一次请求要发的那一份、乘校准；lines、compaction 两格是第二步加的。",
+    "errors": {"404": "没有这条对话，或者整条已删除"},
+    "note": "只读。tokens 是「现在多长」（意思见 meaningChangedInStep2）；estimatedTokens 是按字估、没乘校准的那一份（calibration：同一次请求的真数 ÷ 同一口径按字估的整份，没真数是 1）；roundTokens 是重发的历史里每一轮多大（显示中的轮次、按先后，瘦身之后）；limit / limitSource 同上（用这条对话最近那一轮的模型）。第二步的三条线按 tokens 和 limit 算。"
+  },
+  "slimming": {
+    "visibleToFrontend": false,
+    "note": "处理完的提议、早已过去的失败重试、没选的方向只在重发给模型的那一份里换短（collab.load_history → history_pointers.replay_round），messages_json、过程那一栏、提议卡一个字不动，屏幕上照旧。最近 2 轮不动。"
+  }
+}

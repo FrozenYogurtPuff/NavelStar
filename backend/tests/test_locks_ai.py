@@ -58,6 +58,8 @@ READ_ONLY = {
     "read_book_map", "read_open_threads",
     # 同一处的每一版（单子 order-be-ai-sees-versions）：只读这条对话里的提议，不改书、不记提议。
     "read_proposal_versions",
+    # 按轮号读这条对话前面的原话（单 33 第二步）：只读协作库，不改书、不记提议。
+    "read_earlier_rounds",
 }
 # 记提议，但动的东西不在能锁的那几种里（单子：写作守则、笔记这一单不锁；书名也不在）。
 NOT_LOCKABLE = {"propose_writing_rule", "propose_note", "propose_work_title"}

@@ -573,6 +573,9 @@ _WRITERS: dict[str, Callable[[Path], object]] = {
     # 正文模型（作者 10-26，单子 order-be-writer-model）。
     "write_writer": lambda book: settings.write_writer("base", "m1", "high"),
     "adopt_imported_settings": lambda book: settings.adopt_imported_settings({"version": 3, "profiles": []}, 4, {"book.navelstar"}),
+    # 每个模型能接多长（单 33 第一步 ②）：作者填的、撞过「太长」记下的。
+    "set_context_window": lambda book: settings.set_context_window("base", "m1", 64_000),
+    "learn_context_window": lambda book: settings.learn_context_window("base", "m1", 30_000),
     # 导入作品包、作者点了「把包里的模型设置加进来」（单 34）。
     "add_imported_model_settings": lambda book: settings.add_imported_model_settings({"profiles": [{"id": "base", "name": "包里的"}]}),
 }

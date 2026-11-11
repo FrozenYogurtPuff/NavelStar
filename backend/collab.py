@@ -10,9 +10,9 @@ from contextvars import ContextVar
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-from .history_pointers import pointerize_round
+from .history_pointers import SUMMARY_LEAD, ItemState, ReplayLedger, replay_round
 from .storage import closed_after
 
 
@@ -214,6 +214,36 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           calls INTEGER NOT NULL,
           input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER,
           elapsed_ms INTEGER NOT NULL
+        );
+        -- 这一轮第一次请求有多大（单 33 ②「量长度」；CONTROL 11-11 定的认法）：`estimated_tokens` 是发出去那一刻按字估的整份（消息、
+        -- instructions、工具说明，`context_length.estimate_request`），`history_tokens` 是其中重发的历史那一截（`load_history` 那一份按字估），
+        -- `fixed_tokens` 是 instructions + 工具说明那一截；`input_tokens` / `output_tokens` 是服务商给**这一次**报的，**NULL = 没报**（同 round_usage）。
+        -- 「真数 ÷ 同一次按字估的整份」就是校准；「现在多长」估的是下一轮第一次请求（`context_length.thread_length`）。~~round_request_size 记最后
+        -- 一次请求~~：最后一次带着这一轮自己读回来的大块，不是下一轮发的样子，拿它的真数当长度会报大（CONTROL 11-11 在真书上核过）。
+        -- 一次请求都没发出去的轮没有这一行。同 round_forced_skill：只加一张表、不升版本号。
+        CREATE TABLE IF NOT EXISTS round_first_request (
+          round_id TEXT PRIMARY KEY REFERENCES round(id),
+          estimated_tokens INTEGER NOT NULL, history_tokens INTEGER NOT NULL, fixed_tokens INTEGER NOT NULL,
+          input_tokens INTEGER, output_tokens INTEGER
+        );
+        -- 长对话压缩（单 33 第二步 ⑤）：一条对话压过的摘要。`covered_json` 是压进去的那几轮（round id，按先后，显示中的）；`first_round` /
+        -- `last_round` 是它们在压的那一刻是第几轮（显示中的轮次从 1 数）；摘要两块：`program_block`（程序写的，作者原话逐字、读过什么、提议现读……）
+        -- 和 `ai_block`（这条对话的模型归纳的）。`status`：active 正在用 / undone 作者撤回了 / invalid 压进去的某一轮被删了（或撤回删除了它前面的
+        -- 一轮）/ replaced 再压一次换掉了。同一条对话至多一份 active。压那一下用了多少（`input_tokens` 那三格，NULL = 没报）、用的哪个模型照记。
+        -- messages_json 一个字不动：摘要另存，屏幕上照旧显示全部轮次。只加表、不升版本号。
+        CREATE TABLE IF NOT EXISTS thread_summary (
+          id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES thread(id), status TEXT NOT NULL,
+          covered_json TEXT NOT NULL, first_round INTEGER NOT NULL, last_round INTEGER NOT NULL,
+          program_block TEXT NOT NULL, ai_block TEXT NOT NULL, reason TEXT NOT NULL, model TEXT,
+          input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+          created_at TEXT NOT NULL, status_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS ix_thread_summary_thread ON thread_summary(thread_id, status);
+        -- 这条对话最近一次压缩试了什么结果（单 33 第二步：没明显变短 / 条号章名对不上 / 失败 / 期间作者又发了一句 → 不换，提示里说一句）：
+        -- `outcome` 是 replaced / nothing（没什么可压）/ not_shorter / mismatch / failed / interrupted；`detail` 是给作者看的那一句。只留最近一次。
+        CREATE TABLE IF NOT EXISTS thread_compaction (
+          thread_id TEXT PRIMARY KEY REFERENCES thread(id),
+          outcome TEXT NOT NULL, reason TEXT NOT NULL, detail TEXT, at TEXT NOT NULL
         );
         -- 交接单（作者 10-26 再改，调研报告第十节：「首先打磨并呈现handoff，可以多轮细化修改，用户可以查看和编辑；接着调用正文模型进行正文撰写。
         -- 这个过程可以由用户审阅并批准」）：对话模型用 `draft_handoff` 起草 / 改，作者在界面上看、改、放弃，点批准那一轮才交给正文模型写
@@ -1036,30 +1066,97 @@ def thread_opening(package: str | Path, thread_id: str) -> tuple[bool, str | Non
     return True, row["opening_text"]
 
 
-def load_history(package: str | Path, thread_id: str) -> list[Any]:
+def _replay_ledger(conn: sqlite3.Connection, thread_id: str) -> ReplayLedger:
+    """瘦身要读的现状（`history_pointers.ReplayLedger`）：这条对话每条提议现在的状态，每次给方向作者点了哪个。只读，表还没有就是空的。"""
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    items: dict[str, ItemState] = {}
+    if {"change_item", "change_set"} <= tables:
+        items = {
+            str(row["id"]): ItemState(str(row["status"]), bool(row["edited_by_author"]), row["outcome_note"])
+            for row in conn.execute(
+                "SELECT i.id, i.status, i.edited_by_author, i.outcome_note FROM change_item i JOIN change_set s ON s.id=i.set_id "
+                "WHERE s.thread_id=?", (thread_id,),
+            )
+        }
+    # 点方向那一轮被删了：那一下就当没点过（删了就不给 AI 看，单 35）。同一次给的方向引用过几回（先点了一个，后来又「其他：我自己说」）：
+    # 按轮次先后读，点过哪个就是哪个（几回都点了的，认最后点的那个）；「其他」不盖掉点过的。按先后读，同一份库每次读出一样。
+    directions: dict[str, str | None] = {}
+    for row in conn.execute(
+        "SELECT q.target_id, q.choice FROM round_quote q JOIN round r ON r.id=q.round_id "
+        "WHERE r.thread_id=? AND r.deleted_at IS NULL AND q.kind='direction' ORDER BY r.created_at, r.rowid", (thread_id,),
+    ):
+        if row["choice"] is not None:
+            directions[str(row["target_id"])] = str(row["choice"])
+        else:
+            directions.setdefault(str(row["target_id"]), None)
+    return ReplayLedger(items=items, directions=directions)
+
+
+def summary_text(first_round: int, last_round: int, program_block: str, ai_block: str) -> str:
+    """压缩摘要重发时的那一段（单 33 第二步 ⑤）：开头一行 `SUMMARY_LEAD`，写明前面第几到第几轮压了、细节用 `read_earlier_rounds` 读；程序写的那块，
+    再是 AI 归纳的那块。只看存下的这几样，同一份摘要每次拼出来一样。"""
+    return (f"{SUMMARY_LEAD}\n前面第 {first_round}–{last_round} 轮已压缩，下面是那几轮的摘要；细节用 read_earlier_rounds 按轮号读原话"
+            f"（作者的话、AI 的话、调了什么工具）。\n\n{program_block}\n\n"
+            f"【归纳（这条对话的模型写的；拿不准的写了「不确定」，对书的判断只记第几轮谈过、不当事实）】\n{ai_block}")
+
+
+def active_summary(conn: sqlite3.Connection, thread_id: str) -> sqlite3.Row | None:
+    """这条对话正在用的那份摘要（`thread_summary` 里 status = active 的那一行）；没有是 `None`。"""
+    return cast(sqlite3.Row | None, conn.execute(
+        "SELECT * FROM thread_summary WHERE thread_id=? AND status='active' ORDER BY created_at DESC, rowid DESC LIMIT 1", (thread_id,),
+    ).fetchone())
+
+
+def load_history_rounds(package: str | Path, thread_id: str, *, with_summary: bool = True) -> list[list[Any]]:
+    """发给模型的历史，按轮分开（显示中的轮次，按先后）：每一轮是重发的那一份（指针 + 瘦身，`history_pointers.replay_round`），第一轮前面
+    带着开场盘点。`load_history` 是它摊平；量每一轮多大（`context_length`）用分开的这一份。
+
+    压过的（单 33 第二步 ⑤，这条对话有一份 active 的摘要）：压进去的那几轮不发，留下的第一轮作者那句话前面是开场盘点 + 摘要（`summary_text`），
+    之后照常。`with_summary=False` 是不管摘要、整段（切哪、撤回压缩以后都是这一份）。摘要管的那几轮和现在显示中的对不上（作废的钩子没来得及
+    划掉）就当没压过。"""
     from pydantic_ai.messages import ModelMessagesTypeAdapter
     with closed_after(_connect(package)) as conn:
         # 已删除的轮次不发给模型（单 35「删了就不给 AI 看」，哪怕这条对话后来接着说）：撤回删除以后才回来。开场盘点照旧放回剩下的第一轮。
         rows = conn.execute(
-            "SELECT user_message, messages_json FROM round WHERE thread_id=? AND deleted_at IS NULL ORDER BY created_at, rowid",
+            "SELECT id, user_message, messages_json FROM round WHERE thread_id=? AND deleted_at IS NULL ORDER BY created_at, rowid",
             (thread_id,),
         ).fetchall()
         thread = conn.execute("SELECT opening_text FROM thread WHERE id=?", (thread_id,)).fetchone()
+        ledger = _replay_ledger(conn, thread_id)
+        summary = active_summary(conn, thread_id) if with_summary else None
     opening = None if thread is None else thread["opening_text"]
-    messages: list[Any] = []
+    covered: list[str] = json.loads(summary["covered_json"]) if summary is not None else []
+    ids = [str(row["id"]) for row in rows]
+    if summary is not None and (len(covered) >= len(ids) or ids[:len(covered)] != covered):
+        summary, covered = None, []
+    skip = len(covered)
+    rounds: list[list[Any]] = []
     try:
         for index, row in enumerate(rows):
+            if index < skip:
+                continue
             round_messages = list(ModelMessagesTypeAdapter.validate_json(row["messages_json"]))
             round_messages = _clean_tool_history(round_messages)
-            # 旧轮次的长读取结果换成指针（第 3 步，`history_pointers.py`）：只改重发的这一份，存下的 `messages_json` 不动；`age` 0 是最近那一轮。
-            round_messages = pointerize_round(round_messages, age=len(rows) - 1 - index)
-            # 开场盘点只放回第一轮：它当时就只在第一轮作者那句话前面。
-            messages.extend(_restore_user_prompt(round_messages, str(row["user_message"]), opening if index == 0 else None))
+            # 旧轮次的长读取结果换成指针（第 3 步）、处理完的提议 / 没成的几次 / 没选的方向瘦身（单 33 第一步）：都在 `history_pointers.py`，
+            # 只改重发的这一份，存下的 `messages_json` 不动；`age` 0 是最近那一轮（压过的照样按全部显示中的轮次数）。
+            round_messages = replay_round(round_messages, age=len(rows) - 1 - index, ledger=ledger)
+            lead: str | None = None
+            if index == skip:
+                # 开场盘点只放回发出去的第一轮：它当时就只在第一轮作者那句话前面。压过的，摘要接在它后面、同一段（中转把挨着的两条 user 拼起来）。
+                pieces = [one for one in (opening, None if summary is None else summary_text(
+                    int(summary["first_round"]), int(summary["last_round"]), str(summary["program_block"]), str(summary["ai_block"])))
+                    if one]
+                lead = "\n\n".join(pieces) or None
+            rounds.append(_restore_user_prompt(round_messages, str(row["user_message"]), lead))
     except ValueError as exc:
         raise InvalidCollaborationHistoryError(
             "协作历史无法读取；请保留作品包并联系支持人员"
         ) from exc
-    return messages
+    return rounds
+
+
+def load_history(package: str | Path, thread_id: str) -> list[Any]:
+    return [message for one in load_history_rounds(package, thread_id) for message in one]
 
 
 def save_round(
@@ -1073,6 +1170,7 @@ def save_round(
     auto: Mapping[str, Any] | None = None,
     writer_record: Mapping[str, Any] | None = None,
     mode: str | None = None,
+    first_request: Mapping[str, Any] | None = None,
 ) -> None:
     """存一轮。`opening_text` 是这条对话的开场盘点：**只在建这条对话那一次写进去**，这条对话已经在了就不动它（`ON CONFLICT` 那一支只
     改 `updated_at`）——第一轮那一份就是它一直带着的那一份。
@@ -1093,7 +1191,10 @@ def save_round(
 
     `writer_record`：这一轮交接写正文用了多少（`round_writer`，`writer.WriterTally.record()` 那个形状）；`None` = 没交接过。
 
-    `mode`：这一轮开跑时是哪一档（`round_mode`，`ROUND_MODES` 里的一个，`agent.dispatch` 定的）；`None` = 不记（老调用方、夹具）。"""
+    `mode`：这一轮开跑时是哪一档（`round_mode`，`ROUND_MODES` 里的一个，`agent.dispatch` 定的）；`None` = 不记（老调用方、夹具）。
+
+    `first_request`：这一轮第一次请求有多大（`round_first_request`，`{estimatedTokens, historyTokens, fixedTokens, inputTokens, outputTokens}`，
+    `agent.dispatch` 交来的）；`None` = 不记（老调用方、夹具、一次请求都没发出去）。"""
     from pydantic_ai.messages import ModelMessagesTypeAdapter
     message_json = ModelMessagesTypeAdapter.dump_json(messages, ensure_ascii=False).decode()
     now = _now()
@@ -1157,7 +1258,56 @@ def save_round(
             )
         if mode is not None:
             conn.execute("INSERT INTO round_mode(round_id, mode) VALUES(?, ?)", (round_id, mode))
+        if first_request is not None:
+            conn.execute(
+                "INSERT INTO round_first_request(round_id,estimated_tokens,history_tokens,fixed_tokens,input_tokens,output_tokens) "
+                "VALUES(?,?,?,?,?,?)",
+                (round_id, int(first_request["estimatedTokens"]), int(first_request["historyTokens"]), int(first_request["fixedTokens"]),
+                 first_request.get("inputTokens"), first_request.get("outputTokens")),
+            )
         conn.commit()
+
+
+def first_request_size(package: str | Path, thread_id: str) -> dict[str, Any] | None:
+    """这条对话**最近那一轮**（显示中的）第一次请求有多大（`round_first_request`）：`{roundId, estimatedTokens, historyTokens, fixedTokens,
+    inputTokens, outputTokens}`，服务商没报的那两格是 `None`。最近那一轮没记（这一张表出现之前的旧轮、夹具存的轮）是 `None`。"""
+    if not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
+        return None
+    with closed_after(_connect(package)) as conn:
+        latest = conn.execute(
+            "SELECT id FROM round WHERE thread_id=? AND deleted_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1", (thread_id,),
+        ).fetchone()
+        if latest is None:
+            return None
+        row = conn.execute(
+            "SELECT estimated_tokens, history_tokens, fixed_tokens, input_tokens, output_tokens FROM round_first_request WHERE round_id=?",
+            (latest["id"],),
+        ).fetchone()
+    if row is None:
+        return None
+    return {"roundId": str(latest["id"]), "estimatedTokens": int(row["estimated_tokens"]), "historyTokens": int(row["history_tokens"]),
+            "fixedTokens": int(row["fixed_tokens"]), "inputTokens": row["input_tokens"], "outputTokens": row["output_tokens"]}
+
+
+def thread_status(package: str | Path, thread_id: str) -> str | None:
+    """这条对话现在是哪一种（`THREAD_STATUSES`）；没有这条对话（这本书还没聊过）是 `None`。只读。"""
+    if not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
+        return None
+    with closed_after(_connect(package)) as conn:
+        row = conn.execute("SELECT status FROM thread WHERE id=?", (thread_id,)).fetchone()
+    return None if row is None else str(row["status"])
+
+
+def round_model_of_latest(package: str | Path, thread_id: str) -> tuple[str | None, str | None] | None:
+    """这条对话最近那一轮（显示中的）用的是哪个档案、哪个模型（`round_model`）；没记过是 `None`。"""
+    if not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
+        return None
+    with closed_after(_connect(package)) as conn:
+        row = conn.execute(
+            "SELECT m.profile_id, m.model FROM round r JOIN round_model m ON m.round_id=r.id WHERE r.thread_id=? AND r.deleted_at IS NULL "
+            "ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1", (thread_id,),
+        ).fetchone()
+    return None if row is None else (row["profile_id"], row["model"])
 
 
 def append_round_tool_call(package: str | Path, round_id: str, entry: Mapping[str, Any]) -> None:
@@ -1244,7 +1394,23 @@ class WrongThreadStatus(Exception):
 
 
 def _rounds_visibility_changed(conn: sqlite3.Connection, thread_id: str, round_ids: Sequence[str]) -> None:
-    """这几轮挪进 / 挪出「已删除」（整条删 / 撤回整条时是这条对话的全部）。单 33 接：压进过摘要的那一份要作废。现在什么都不做。"""
+    """这几轮挪进 / 挪出「已删除」（整条删 / 撤回整条时是这条对话的全部）。单 33 第二步接上：压进摘要的那几轮里有一轮变了，或者变的那一轮
+    在摘要管的范围里（比最后压进去的那一轮早——撤回删除的、压之前就删了的），那份摘要作废（invalid）：下一轮整段发，过线了照常再压。"""
+    row = active_summary(conn, thread_id)
+    if row is None:
+        return
+    covered = [str(one) for one in json.loads(row["covered_json"])]
+    changed = {str(one) for one in round_ids}
+    hit = bool(changed & set(covered))
+    last = conn.execute("SELECT created_at, rowid FROM round WHERE id=?", (covered[-1],)).fetchone() if covered else None
+    if not hit and last is not None:
+        for round_id in changed:
+            one = conn.execute("SELECT created_at, rowid FROM round WHERE id=?", (round_id,)).fetchone()
+            if one is not None and (one["created_at"], one["rowid"]) <= (last["created_at"], last["rowid"]):
+                hit = True
+                break
+    if hit:
+        conn.execute("UPDATE thread_summary SET status='invalid', status_at=? WHERE id=?", (_now(), row["id"]))
 
 
 def _live_item_count(conn: sqlite3.Connection, where: str, params: tuple[Any, ...]) -> int:

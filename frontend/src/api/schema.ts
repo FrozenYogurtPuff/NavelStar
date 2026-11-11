@@ -355,6 +355,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/provider/profiles/{profile_id}/context-window": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Provider Context Window */
+        put: operations["set_provider_context_window_settings_provider_profiles__profile_id__context_window_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/provider/profiles/{profile_id}": {
         parameters: {
             query?: never;
@@ -702,6 +719,74 @@ export interface paths {
         };
         /** List Agent Threads */
         get: operations["list_agent_threads_agent_threads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/threads/{thread_id}/length": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Thread Length */
+        get: operations["get_agent_thread_length_agent_threads__thread_id__length_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/threads/{thread_id}/compress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compress Agent Thread */
+        post: operations["compress_agent_thread_agent_threads__thread_id__compress_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/threads/{thread_id}/compress/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo Agent Thread Compress */
+        post: operations["undo_agent_thread_compress_agent_threads__thread_id__compress_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/threads/{thread_id}/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Thread Summary */
+        get: operations["get_agent_thread_summary_agent_threads__thread_id__summary_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2733,6 +2818,42 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * ActiveSummary
+         * @description 正在用的那一份摘要（单 33 第二步 ⑤）：管第 `first_round`–`last_round` 轮（显示中的轮次从 1 数），分隔线画在 `last_round_id` 那一轮后面。
+         */
+        ActiveSummary: {
+            /** Summaryid */
+            summaryId: string;
+            /** Firstround */
+            firstRound: number;
+            /** Lastround */
+            lastRound: number;
+            /** Lastroundid */
+            lastRoundId: string;
+            /**
+             * Reason
+             * @description 为什么压的：auto 过了自动线 / manual 作者点的 / too_long 一轮因为太长失败。
+             * @enum {string}
+             */
+            reason: "auto" | "manual" | "too_long";
+            /** Createdat */
+            createdAt: string;
+            /**
+             * Model
+             * @description 压的那一下用的模型名（服务商回包里说的）；不知道是 null。
+             */
+            model: string | null;
+            /**
+             * Inputtokens
+             * @description 压的那一下用了多少（同每轮气泡底下那一行）；服务商没报是 null。
+             */
+            inputTokens: number | null;
+            /** Outputtokens */
+            outputTokens: number | null;
+            /** Cachereadtokens */
+            cacheReadTokens: number | null;
+        };
+        /**
          * AdoptBody
          * @description 卡上「应用」那一路（`POST /change-items/adopt`）。前端逐条调，`batch` 给这一趟剩下的那几条（只拿来给「应用变更前」那个点起名字）。
          */
@@ -4122,6 +4243,18 @@ export interface components {
              */
             unplacedBeatIds: string[];
         };
+        /**
+         * ChatLines
+         * @description 三条线（单 33 第二步 ③，token）：过 `prompt` 对话底下出提示；过 `auto` 一轮说完后台自动压；压的时候留下的尾巴不超过 `control`。
+         */
+        ChatLines: {
+            /** Prompt */
+            prompt: number;
+            /** Auto */
+            auto: number;
+            /** Control */
+            control: number;
+        };
         /** Cleared */
         Cleared: {
             /** Plannodes */
@@ -4145,6 +4278,69 @@ export interface components {
             deletedRounds: number;
             /** Deleteditems */
             deletedItems: number;
+        };
+        /**
+         * CompactionAttempt
+         * @description 最近一次试压的结果（单 33 第二步：不换的那几种前端提示里说一句 `detail`）。
+         */
+        CompactionAttempt: {
+            /**
+             * Outcome
+             * @description replaced 换上了 / nothing 没什么可压 / not_shorter 没明显变短 / mismatch 条号章名对不上书 / failed 生成失败或超时 / interrupted 压的时候作者又发了一句（或一直在回答）。
+             * @enum {string}
+             */
+            outcome: "replaced" | "nothing" | "not_shorter" | "mismatch" | "failed" | "interrupted";
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "auto" | "manual" | "too_long";
+            /**
+             * Detail
+             * @description 给作者看的那一句；replaced 是 null。
+             */
+            detail: string | null;
+            /** At */
+            at: string;
+        };
+        /**
+         * CompactionRefusal
+         * @description 压缩 / 撤回压缩不行（409，单 33 第二步）：`round_running` 这条对话还在回答；`not_compressed` 现在没有压缩可撤回。
+         */
+        CompactionRefusal: {
+            /**
+             * Error
+             * @enum {string}
+             */
+            error: "round_running" | "not_compressed";
+            /** Detail */
+            detail: string;
+        };
+        /** CompactionStarted */
+        CompactionStarted: {
+            /**
+             * Status
+             * @description started 开压了；running 已经在压（不另起）。
+             * @enum {string}
+             */
+            status: "started" | "running";
+        };
+        /** CompactionState */
+        CompactionState: {
+            /**
+             * Running
+             * @description 这条对话现在在不在压（后台那一个）。正在压时「压缩」灰着；全自动在两步之间等它。
+             */
+            running: boolean;
+            /** @description 正在用的那一份；没压过、撤回了、作废了是 null。 */
+            active: components["schemas"]["ActiveSummary"] | null;
+            /** @description 最近一次试的结果；没试过是 null。 */
+            last: components["schemas"]["CompactionAttempt"] | null;
+        };
+        /** CompactionUndone */
+        CompactionUndone: {
+            /** Undone */
+            undone: boolean;
         };
         /** Concept */
         Concept: {
@@ -4241,6 +4437,17 @@ export interface components {
             excerpt: string;
             /** Included */
             included: boolean;
+        };
+        /**
+         * ContextWindowBody
+         * @description `PUT /settings/provider/profiles/{profile_id}/context-window`（单 33 第一步 ②）：这一档里哪个模型（同 `enabledModels` 里那一个名字），
+         *     能接多长（token）；`null` 清掉。
+         */
+        ContextWindowBody: {
+            /** Model */
+            model: string;
+            /** Tokens */
+            tokens: number | null;
         };
         /**
          * DataExportPrepared
@@ -5376,6 +5583,10 @@ export interface components {
             providerName: string;
             /** Model */
             model: string;
+            /** Contextwindow */
+            contextWindow?: number | null;
+            /** Contextwindowsource */
+            contextWindowSource?: ("setting" | "table" | "default" | "learned") | null;
         };
         /** ModelSettingsCount */
         ModelSettingsCount: {
@@ -6011,6 +6222,10 @@ export interface components {
              * @enum {string}
              */
             protocol: "openai" | "anthropic";
+            /** Contextwindows */
+            contextWindows?: {
+                [key: string]: number;
+            } | null;
         };
         /** ProviderSettingsBody */
         ProviderSettingsBody: {
@@ -6615,6 +6830,53 @@ export interface components {
             text: string;
         };
         /**
+         * ThreadLength
+         * @description 这条对话现在多长（`GET /agent/threads/{thread_id}/length`，单 33 第一步 ②，`context_length.thread_length`）。
+         */
+        ThreadLength: {
+            /**
+             * Tokens
+             * @description 现在多长：最近那一轮最后一次请求服务商报了就是它的输入 + 输出，没报是按字估、校准过的。
+             */
+            tokens: number;
+            /**
+             * Source
+             * @description reported 服务商报的；estimated 按字估的。
+             * @enum {string}
+             */
+            source: "reported" | "estimated";
+            /**
+             * Estimatedtokens
+             * @description 按字估的下一次请求大约多大（固定那一截 + 重发的历史，乘过校准）。
+             */
+            estimatedTokens: number;
+            /**
+             * Calibration
+             * @description 校准：最近那一轮最后一次请求的真数 ÷ 按字估的；没真数是 1。
+             */
+            calibration: number;
+            /**
+             * Roundtokens
+             * @description 重发的历史里每一轮多大（显示中的轮次、按先后，瘦身、指针之后，乘过校准）。
+             */
+            roundTokens: number[];
+            /**
+             * Limit
+             * @description 模型能接多长（token）。
+             */
+            limit: number;
+            /**
+             * Limitsource
+             * @description limit 是哪来的：setting / table / default（128k）/ learned。
+             * @enum {string}
+             */
+            limitSource: "setting" | "table" | "default" | "learned";
+            /** @description 三条线（token）：提示 / 自动 / 控制（单 33 第二步，compaction.lines_for）。 */
+            lines: components["schemas"]["ChatLines"];
+            /** @description 压缩的状态：在不在压、正在用的那一份摘要、最近一次试的结果。 */
+            compaction: components["schemas"]["CompactionState"];
+        };
+        /**
          * ThreadStatusRefusal
          * @description 要换的状态跟它现在的对不上（409）：`detail` 是给作者的那一句。
          */
@@ -6626,6 +6888,57 @@ export interface components {
             error: "wrong_status";
             /** Detail */
             detail: string;
+        };
+        /**
+         * ThreadSummaryView
+         * @description 摘要只读能看（`GET /agent/threads/{thread_id}/summary`）：两块，和重发时那一段的全文。
+         */
+        ThreadSummaryView: {
+            /** Summaryid */
+            summaryId: string;
+            /** Firstround */
+            firstRound: number;
+            /** Lastround */
+            lastRound: number;
+            /** Lastroundid */
+            lastRoundId: string;
+            /**
+             * Reason
+             * @description 为什么压的：auto 过了自动线 / manual 作者点的 / too_long 一轮因为太长失败。
+             * @enum {string}
+             */
+            reason: "auto" | "manual" | "too_long";
+            /** Createdat */
+            createdAt: string;
+            /**
+             * Model
+             * @description 压的那一下用的模型名（服务商回包里说的）；不知道是 null。
+             */
+            model: string | null;
+            /**
+             * Inputtokens
+             * @description 压的那一下用了多少（同每轮气泡底下那一行）；服务商没报是 null。
+             */
+            inputTokens: number | null;
+            /** Outputtokens */
+            outputTokens: number | null;
+            /** Cachereadtokens */
+            cacheReadTokens: number | null;
+            /**
+             * Programblock
+             * @description 程序写的那一块：作者原话逐字、读过什么、提议现读、方向 / 交接单 / 全自动。
+             */
+            programBlock: string;
+            /**
+             * Aiblock
+             * @description AI 归纳的那一块。
+             */
+            aiBlock: string;
+            /**
+             * Text
+             * @description 重发时放进留下的第一轮里的那一段全文（开头那一行、两块）。
+             */
+            text: string;
         };
         /** TimeNode */
         TimeNode: {
@@ -7742,6 +8055,41 @@ export interface operations {
             };
         };
     };
+    set_provider_context_window_settings_provider_profiles__profile_id__context_window_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContextWindowBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsSavedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     delete_provider_profile_settings_provider_profiles__profile_id__delete: {
         parameters: {
             query?: never;
@@ -8458,6 +8806,156 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentThreadSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_thread_length_agent_threads__thread_id__length_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadLength"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compress_agent_thread_agent_threads__thread_id__compress_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompactionStarted"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompactionRefusal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_agent_thread_compress_agent_threads__thread_id__compress_undo_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompactionUndone"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompactionRefusal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_thread_summary_agent_threads__thread_id__summary_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadSummaryView"];
                 };
             };
             /** @description Validation Error */

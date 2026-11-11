@@ -24,11 +24,21 @@
 **交接写正文的回包**（`write_prose`，单子 order-be-writer-model 第 5 节）：写回来的那一段正文（`prose`，和提议里 `item.payload.text` 同一份）换成位置
 （章、段号区间、字数、提议的 id，`_prose_pointer`），交接单（那一次调用的参数）原样留着。它不是读工具，不算读的预算；只要换出来比原来短就换，不看
 `POINTER_MIN_CHARS`。
+
+**瘦身**（单 33 第一步 ①，作者 11-10 批，方案原文 `orders/exp-batch13-plan.md`「单 33」①；`replay_round`，同一个入口在指针之后接着做）：
+- 处理完的提议（已采纳、作者改过后采纳、放弃、被同组选择取代、已失效）：回包换成一行（`slim_line`：第几条、哪一类、改的是什么、结局、
+  放弃的带作者理由原话、编号、「要看原文用 read_proposal_versions」），调用参数里的大块换成「N 字，已省」；
+- 还在待定的不动，撤回回到待定的读的时候就是原样（只看现在的状态）；最近 `SLIM_KEEP_RECENT_ROUNDS` 轮里的一样都不动；
+- 没成的那几次（`retry-prompt`、回包带 `error`、`outcome` 不是 success）：回包换成「第 k 次没成：为什么」，参数里的大块同上；
+- `offer_directions`：作者选中的那个原样，没选的只留 id 和标题（选了哪个看 `round_quote` 的 direction）。
+规矩同指针：只换 `content` / `args`，一个 part 不增不减，`tool_call_id` 不动；只看内容、现在的状态（`ReplayLedger`）、第几轮——同一份历史
+每次换出来逐字节一样；状态一变，那一轮往后变一次。换出来不比原来短的原样留着。
 """
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 # 最近几轮原样留着。0 = 历史里每一轮都换（这一轮自己读回来的不经过 `load_history`，照样是全文）。CONTROL 10-26 看了 0 / 1 / 2 量出来的数定 0：
@@ -249,3 +259,258 @@ def _pointer_part(part: Any, tools: frozenset[str], args_of: Mapping[str, Mappin
         return part
     shorter = replace(part, content=pointer)
     return shorter if len(shorter.model_response_str()) < len(sent) else part
+
+
+# —— 瘦身（单 33 第一步 ①；规矩见模块说明「瘦身」那一段） ——
+
+# 最近几轮一样都不动（方案原文 ①「最近 2 轮里的提议不动（作者刚放弃、接着『按我的理由再改一版』最常见）」；失败重试、方向同一条线）。
+SLIM_KEEP_RECENT_ROUNDS = 2
+# 调用参数里，序列化以后比这长的那一格换成「N 字，已省」；短的（action、id、标题……）原样留着，模型看得出当时调的是什么。
+SLIM_ARG_MAX_CHARS = 40
+SLIM_ARG_NOTE = "字，已省"
+SLIM_LINE_HEAD = "已处理的提议"
+SLIM_LINE_TAIL = "要看原文用 read_proposal_versions"
+# 处理完的（方案原文 ①）。`pending` 待定、`reverted`（旧数据：09-23 起撤回回到待定）不瘦。
+SETTLED_STATUSES = frozenset({"adopted", "rejected", "superseded", "stale"})
+DIRECTIONS_TOOL = "offer_directions"
+# 「改的是什么」里名字、正文最多留几个字。
+SLIM_LABEL_CHARS = 24
+SLIM_WHY_CHARS = 80
+
+
+@dataclass(frozen=True)
+class ItemState:
+    """一条提议现在的样子（`change_item` 那一行）：瘦不瘦、那一行写什么结局，只看它。"""
+
+    status: str
+    edited_by_author: bool = False
+    outcome_note: str | None = None
+
+
+@dataclass(frozen=True)
+class ReplayLedger:
+    """瘦身要读的现状，`collab.load_history` 每次按这条对话现读一份：`items` 是这条对话每条提议现在的状态（按 id），`directions` 是每次
+    `offer_directions`（按 tool_call_id）作者点了哪个方向（「其他：我自己说」是 `None`；没点过的不在里面）。"""
+
+    items: Mapping[str, ItemState] = field(default_factory=dict)
+    directions: Mapping[str, str | None] = field(default_factory=dict)
+
+
+def replay_round(messages: Sequence[Any], age: int, ledger: ReplayLedger | None = None, *,
+                 keep_recent: int | None = None) -> list[Any]:
+    """一轮（已经过完 `_clean_tool_history`）重发前的那一份：读工具的长回包换成指针（`pointerize_round`），再瘦身（`ledger` 给了才做，最近
+    `SLIM_KEEP_RECENT_ROUNDS` 轮不做）。`collab.load_history` 只调这一个。"""
+    pointed = pointerize_round(messages, age, keep_recent=keep_recent)
+    if ledger is None or age < SLIM_KEEP_RECENT_ROUNDS:
+        return pointed
+    return _slim_round(pointed, ledger)
+
+
+def _slim_round(messages: Sequence[Any], ledger: ReplayLedger) -> list[Any]:
+    from pydantic_ai.messages import (
+        ModelRequest,
+        ModelResponse,
+        RetryPromptPart,
+        ToolCallPart,
+        ToolReturnPart,
+    )
+
+    answers: dict[str, Any] = {}
+    for message in messages:
+        if isinstance(message, ModelRequest):
+            for part in message.parts:
+                if isinstance(part, (ToolReturnPart, RetryPromptPart)) and part.tool_call_id:
+                    answers[part.tool_call_id] = part
+    # 每一次调用怎么瘦（按调用的先后定，同样的输入每次一样）：("proposal", 那一行) / ("failed", 那一句) / ("directions", 选中的 id)。
+    plan: dict[str, tuple[str, Any]] = {}
+    failures: dict[str, int] = {}
+    for message in messages:
+        if not isinstance(message, ModelResponse):
+            continue
+        for call in message.parts:
+            if not isinstance(call, ToolCallPart) or call.tool_call_id not in answers:
+                continue
+            answer = answers[call.tool_call_id]
+            if _failed(answer):
+                failures[call.tool_name] = failures.get(call.tool_name, 0) + 1
+                plan[call.tool_call_id] = ("failed", f"第 {failures[call.tool_name]} 次没成：{_why(answer)}")
+            elif call.tool_name.startswith("propose_") and isinstance(answer, ToolReturnPart):
+                line = slim_line(answer.content, ledger)
+                if line is not None:
+                    plan[call.tool_call_id] = ("proposal", line)
+            elif call.tool_name == DIRECTIONS_TOOL:
+                plan[call.tool_call_id] = ("directions", ledger.directions.get(call.tool_call_id))
+    if not plan:
+        return list(messages)
+    slimmed: list[Any] = []
+    parts: list[Any]
+    for message in messages:
+        if isinstance(message, ModelResponse):
+            parts = [_slim_call(part, plan[part.tool_call_id]) if isinstance(part, ToolCallPart) and part.tool_call_id in plan else part
+                     for part in message.parts]
+        elif isinstance(message, ModelRequest):
+            parts = [_slim_answer(part, plan[part.tool_call_id])
+                     if isinstance(part, (ToolReturnPart, RetryPromptPart)) and part.tool_call_id in plan else part
+                     for part in message.parts]
+        else:
+            slimmed.append(message)
+            continue
+        changed = any(new is not old for new, old in zip(parts, message.parts, strict=True))
+        slimmed.append(replace(message, parts=parts) if changed else message)
+    return slimmed
+
+
+def _failed(answer: Any) -> bool:
+    from pydantic_ai.messages import RetryPromptPart
+
+    if isinstance(answer, RetryPromptPart):
+        return True
+    if getattr(answer, "outcome", "success") != "success":
+        return True
+    content = getattr(answer, "content", None)
+    return isinstance(content, Mapping) and bool(content.get("error"))
+
+
+def _why(answer: Any) -> str:
+    """没成的那一次为什么：校验没过的是第一处错在哪、说了什么；回包带 error 的是那一句。最多 `SLIM_WHY_CHARS` 字。"""
+    content = getattr(answer, "content", None)
+    if isinstance(content, list) and content and isinstance(content[0], Mapping):
+        first = content[0]
+        place = ".".join(str(one) for one in first.get("loc", ()) if one is not None)
+        text = f"{place} {first.get('msg', '')}".strip()
+    elif isinstance(content, Mapping) and content.get("error"):
+        text = str(content["error"])
+    else:
+        text = str(content or "")
+    text = " ".join(text.split())
+    return text if len(text) <= SLIM_WHY_CHARS else text[:SLIM_WHY_CHARS] + "…"
+
+
+def _items_in(content: Any) -> list[Mapping[str, Any]]:
+    """提议工具回包里记下的那几条（`{"item": …}` 或 `{"items": […]}`，同 `agent` 里每个 propose_* 的回包）；认不出来是空的。"""
+    if not isinstance(content, Mapping):
+        return []
+    found: list[Any] = []
+    if isinstance(content.get("item"), Mapping):
+        found.append(content["item"])
+    if isinstance(content.get("items"), list):
+        found.extend(content["items"])
+    return [one for one in found if isinstance(one, Mapping) and isinstance(one.get("id"), str) and isinstance(one.get("kind"), str)]
+
+
+def slim_line(content: Any, ledger: ReplayLedger) -> str | None:
+    """一次提议调用的回包瘦成的那一行（几条就几行）。里面有一条还没处理完（待定、撤回回到待定、对不上现在的记录）就是 `None`：整次调用原样留着。"""
+    items = _items_in(content)
+    if not items:
+        return None
+    lines: list[str] = []
+    for item in items:
+        state = ledger.items.get(str(item["id"]))
+        if state is None or state.status not in SETTLED_STATUSES:
+            return None
+        lines.append(item_line(item, state))
+    return "\n".join(lines)
+
+
+def item_line(item: Mapping[str, Any], state: ItemState, *, head: str = SLIM_LINE_HEAD) -> str:
+    """一条提议说成一行：`head`｜第几条｜哪一类｜改的是什么｜结局｜作者理由（有才有）｜编号｜要看原文用 read_proposal_versions。瘦身（`slim_line`）
+    和压缩摘要的程序块（`compaction.program_block`）都用它。"""
+    # 结局的说法和每轮附上的「提议结局」、`read_proposal_versions` 是同一份（`agent._outcome_of`）；`agent` 自己 import 了 `collab`，用到时才拿。
+    from .agent import _outcome_of
+
+    current = {**item, "status": state.status, "editedByAuthor": state.edited_by_author, "outcomeNote": state.outcome_note}
+    outcome, reason = _outcome_of(current)
+    fields = [head]
+    if isinstance(item.get("position"), int):
+        fields.append(f"第 {item['position'] + 1} 条")
+    fields += [str(item["kind"]), _slim_label(item), outcome]
+    if reason:
+        fields.append(f"作者理由：{reason}")
+    fields += [f"编号 {item['id']}", SLIM_LINE_TAIL]
+    return "｜".join(field for field in fields if field)
+
+
+def _clip(text: str) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= SLIM_LABEL_CHARS else text[:SLIM_LABEL_CHARS] + "…"
+
+
+def _slim_label(item: Mapping[str, Any]) -> str:
+    """改的是什么：只从这条提议自己记下的取（不查书现在的样子——书改了，这一行也不变）。名字（新的标题 / 名字，没有就原来的，再没有就正文、
+    说明开头几个字），加上指向的那几个编号（章、段、卡……）。"""
+    def mapping(key: str) -> Mapping[str, Any]:
+        value = item.get(key)
+        return value if isinstance(value, Mapping) else {}
+
+    payload, base, target = mapping("payload"), mapping("base"), mapping("target")
+    name = ""
+    for source, keys in ((payload, ("title", "name")), (base, ("title", "name")), (base, ("text", "description", "body")),
+                         (payload, ("text", "description", "body"))):
+        found = next((source[key] for key in keys if isinstance(source.get(key), str) and source[key].strip()), None)
+        if found is not None:
+            name = _clip(found)
+            break
+    places = " ".join(f"{key}={value}" for key, value in target.items()
+                      if isinstance(value, (str, int)) and not isinstance(value, bool) and len(str(value)) <= SLIM_ARG_MAX_CHARS)
+    return " ".join(one for one in (name, f"（{places}）" if places else "") if one)
+
+
+def _short_args(args: Mapping[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in args.items():
+        if value is None or isinstance(value, (bool, int, float)):
+            out[key] = value
+            continue
+        sent = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        out[key] = value if len(sent) <= SLIM_ARG_MAX_CHARS else f"{len(sent)} {SLIM_ARG_NOTE}"
+    return out
+
+
+def _trimmed_directions(args: Mapping[str, Any], chosen: str | None) -> dict[str, Any] | None:
+    directions = args.get("directions")
+    if not isinstance(directions, list):
+        return None
+    kept: list[Any] = []
+    for one in directions:
+        if isinstance(one, Mapping) and one.get("id") != chosen:
+            kept.append({key: one[key] for key in ("id", "title") if key in one})
+        else:
+            kept.append(one)
+    return {**args, "directions": kept}
+
+
+def _slim_call(part: Any, decision: tuple[str, Any]) -> Any:
+    try:
+        args = part.args_as_dict()
+        sent = part.args_as_json_str()
+    except (TypeError, ValueError):
+        return part
+    kind, value = decision
+    shorter_args = _trimmed_directions(args, value) if kind == "directions" else _short_args(args)
+    if shorter_args is None:
+        return part
+    shorter = replace(part, args=shorter_args)
+    return shorter if len(shorter.args_as_json_str()) < len(sent) else part
+
+
+def _slim_answer(part: Any, decision: tuple[str, Any]) -> Any:
+    from pydantic_ai.messages import RetryPromptPart
+
+    kind, value = decision
+    if kind == "directions":
+        return part  # 回包本来就只有一句「给了几个方向」，调用参数那边瘦。
+    try:
+        sent = part.model_response() if isinstance(part, RetryPromptPart) else part.model_response_str()
+    except (TypeError, ValueError):
+        return part
+    if kind == "proposal" or isinstance(part, RetryPromptPart):
+        shorter = replace(part, content=value)
+    else:
+        shorter = replace(part, content={"error": value})
+    now = shorter.model_response() if isinstance(shorter, RetryPromptPart) else shorter.model_response_str()
+    return shorter if len(now) < len(sent) else part
+
+
+# 压缩摘要那一段的开头（单 33 第二步 ⑤）：重发时放在留下的第一轮作者那句话前面（同开场盘点，`collab.load_history_rounds`）。OpenAI 兼容那条路上
+# 照它认出那一条、和紧跟着的作者那一条合成一条（`settings.opening_with_first_words`；有开场盘点时两样合成一段、开头是开场盘点那一行）。
+SUMMARY_LEAD = "压缩摘要（系统附上的，不是作者的话）"

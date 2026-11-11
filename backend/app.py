@@ -81,6 +81,7 @@ from .collab import (
     read_ai_mode,
     set_ai_mode,
 )
+from .context_length import MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW
 from .data_migration import (
     MigrationRefused,
     begin_upload,
@@ -220,6 +221,8 @@ from .response_models import (
     ChapterStructure,
     ChapterStructureChange,
     CollabDeleteResponse,
+    CompactionStarted,
+    CompactionUndone,
     ConceptDeleteImpact,
     ConceptDeletionResponse,
     DataExportPrepared,
@@ -258,6 +261,8 @@ from .response_models import (
     StoryLineFieldsImpact,
     StructureAlreadyModified,
     TextRefDeletionResponse,
+    ThreadLength,
+    ThreadSummaryView,
     TimeNodeLocationImpact,
     TombstoneView,
     TxtImportResponse,
@@ -640,6 +645,14 @@ class ProviderProfileRenameBody(StrictRequest):
 
 class ProviderEnabledBody(StrictRequest):
     enabled: bool
+
+
+class ContextWindowBody(StrictRequest):
+    """`PUT /settings/provider/profiles/{profile_id}/context-window`（单 33 第一步 ②）：这一档里哪个模型（同 `enabledModels` 里那一个名字），
+    能接多长（token）；`null` 清掉。"""
+
+    model: str = Field(min_length=1)
+    tokens: int | None = Field(ge=MIN_CONTEXT_WINDOW, le=MAX_CONTEXT_WINDOW)
 
 
 class SkillEnabledBody(StrictRequest):
@@ -1396,6 +1409,13 @@ class ThreadDeletedRefusal(ResponseModel):
     detail: str
 
 
+class CompactionRefusal(ResponseModel):
+    """压缩 / 撤回压缩不行（409，单 33 第二步）：`round_running` 这条对话还在回答；`not_compressed` 现在没有压缩可撤回。"""
+
+    error: Literal["round_running", "not_compressed"]
+    detail: str
+
+
 class UndoCheck(ResponseModel):
     """这一条现在撤不撤得回（`GET /change-items/{id}/undo-check`，只问不写）。`canUndo`：true 撤得回；false 撤不回——`code` / `why` 同真点「撤回」时回的
     那一句，`reasons` 是哪几样变了、`plain` 是它们说成的一句人话（`tombstone.plain_reasons`）；`null` 是这一类不归后端撤回（`not_on_backend`），
@@ -1591,7 +1611,7 @@ async def history_write_guard(request: Request) -> None:
     「当天」按这台机器的本地日历（`history.LOCAL_ZONE`，CONTROL 09-30；~~按 UTC 日子~~）：和面板按日期分段是同一把尺。
     History endpoints themselves are excluded because they are metadata actions.
     """
-    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/change-items/adopt", "/agent/open-thread", "/packages/import/model-settings") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact", "/auto-step/stop")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/", "/agent/manage/")):
+    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/change-items/adopt", "/agent/open-thread", "/packages/import/model-settings") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact", "/auto-step/stop", "/compress", "/compress/undo")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/", "/agent/manage/")):
         # 全自动模式点了停止（`/agent/threads/{id}/auto-step/stop`，单子 order-be-auto-stop）：只记下「这一次停了」、等在跑的那一步收完，一个字不写。
         # 采纳 / 撤回搬到后端那两条（`adopt.py`）：判过了才打点，「当天第一次改动前」那个点由入口自己打（三条路一份），判不过的一个点都不多打。
         # Preview and collaboration-only actions must not create work history.
@@ -2180,6 +2200,19 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail="profile not found") from exc
 
+    # 这一档的这个模型能接多长（单 33 第一步 ②）：作者填的数；`tokens: null` 清掉，回到内置的表 / 128k。撞过「太长」记下的那一下跟着作废。
+    # 只动全局设置，不碰书。没有这一档 404；这一档里没有这个模型 400。
+    @app.put("/settings/provider/profiles/{profile_id}/context-window", response_model=None,
+             responses={200: {"model": SettingsSavedResponse}})
+    def set_provider_context_window(profile_id: str, body: ContextWindowBody) -> dict[str, Any]:
+        from .settings import set_context_window
+        try:
+            return set_context_window(profile_id, body.model, body.tokens)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="profile not found") from exc
+
     @app.patch("/settings/provider/profiles/{profile_id}", response_model=None, responses={200: {"model": SettingsSavedResponse}})
     def rename_provider_profile(profile_id: str, body: ProviderProfileRenameBody) -> dict[str, Any]:
         from .settings import rename_provider
@@ -2428,6 +2461,64 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         selected = selected_package(package)
         package_db_path(selected)
         return list_thread_summaries(str(selected))
+
+    # 这条对话现在多长、模型能接多长（单 33 第一步 ②，`context_length.thread_length`）：只读。没有这条对话、整条已删除 404。
+    @app.get("/agent/threads/{thread_id}/length", response_model=None, responses={200: {"model": ThreadLength}})
+    def get_agent_thread_length(thread_id: str, package: str | None = None) -> dict[str, Any]:
+        from .collab import CollaborationNotFound
+        from .context_length import thread_length
+        selected = selected_package(package)
+        package_db_path(selected)
+        try:
+            return thread_length(str(selected), thread_id)
+        except CollaborationNotFound as exc:
+            raise HTTPException(status_code=404, detail="thread not found") from exc
+        except InvalidCollaborationHistoryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    # 压缩（单 33 第二步 ⑤，合同 contracts/long-chat-2.json）：只动协作库（`history_write_guard` 跳过），不碰书；只读锁定、全局锁定不影响。
+    def _shown_thread(selected: Path, thread_id: str) -> None:
+        from .collab import thread_status
+        if thread_status(str(selected), thread_id) in (None, "deleted"):
+            raise HTTPException(status_code=404, detail="thread not found")
+
+    @app.post("/agent/threads/{thread_id}/compress", response_model=None,
+              responses={200: {"model": CompactionStarted}, 409: {"model": CompactionRefusal}})
+    def compress_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        # 作者点「压缩」：后台压一次（`compaction.start`），回包不等它；前端照 `GET …/length` 的 `compaction` 看在不在压、最近一次的结果。
+        # 正在回答时不行（409 `round_running`）。
+        from . import compaction
+        from .collab import running_rounds
+        selected = selected_package(package)
+        package_db_path(selected)
+        _shown_thread(selected, thread_id)
+        if running_rounds(str(selected), thread_id):
+            return JSONResponse(status_code=409, content={"error": "round_running", "detail": "这条对话还在回答，等它说完再压缩"})
+        return {"status": "started" if compaction.start(str(selected), thread_id, "manual") else "running"}
+
+    @app.post("/agent/threads/{thread_id}/compress/undo", response_model=None,
+              responses={200: {"model": CompactionUndone}, 409: {"model": CompactionRefusal}})
+    def undo_agent_thread_compress(thread_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        # 撤回压缩：正在用的那一份不用了，下一轮又整段发（屏幕上本来就是全部轮次）。没压过 409 `not_compressed`。
+        from . import compaction
+        selected = selected_package(package)
+        package_db_path(selected)
+        _shown_thread(selected, thread_id)
+        if not compaction.undo(str(selected), thread_id):
+            return JSONResponse(status_code=409, content={"error": "not_compressed", "detail": "这条对话现在没有压缩"})
+        return {"undone": True}
+
+    @app.get("/agent/threads/{thread_id}/summary", response_model=None, responses={200: {"model": ThreadSummaryView}})
+    def get_agent_thread_summary(thread_id: str, package: str | None = None) -> dict[str, Any]:
+        # 查看摘要（只读）：正在用的那一份；没有 404。
+        from . import compaction
+        selected = selected_package(package)
+        package_db_path(selected)
+        _shown_thread(selected, thread_id)
+        view = compaction.summary_view(str(selected), thread_id)
+        if view is None:
+            raise HTTPException(status_code=404, detail="summary not found")
+        return view
 
     @app.get(
         "/agent/threads/{thread_id}", response_model=None,

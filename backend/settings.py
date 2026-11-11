@@ -30,6 +30,8 @@ from pydantic_ai.models.openai import (
 )
 from pydantic_ai.providers.openai import OpenAIProvider
 
+from .history_pointers import SUMMARY_LEAD
+
 _PACKAGE: ContextVar[str | None] = ContextVar("settings_package", default=None)
 
 # 一轮进行中正在流的那一次模型请求（作者 10-16：「加载的时候……能不能一直更新呢」）：`agent.dispatch` 读回包那一段挂上一个收件的（`live_stream_sink`），
@@ -594,10 +596,20 @@ def model_view(package: str | Path | None = None) -> dict[str, Any]:
             "keyless": bool(item.get("keyless", False)),
             "enabled": bool(item.get("enabled", True)),
             "protocol": profile_protocol(item),
+            # 作者给这一档哪几个模型填了「能接多长」（单 33 第一步 ②）；没填过是空的。
+            "contextWindows": _int_map(item.get(CONTEXT_WINDOWS_KEY)),
         }
         for item in profiles
     ]
-    flat_models = [{"qualified": f"{p.get('id')}:{model}", "profileId": str(p.get('id')), "providerName": str(p.get('name', '')), "model": str(model)} for p in profiles if p.get('enabled', True) for model in p.get('enabledModels', [])]
+    from .context_length import effective_context_window
+
+    def _model_option(p: dict[str, Any], model: Any) -> dict[str, Any]:
+        # 这个模型能接多长、这个数是哪来的（作者填的 / 内置的表 / 不知道按 128k / 撞过「太长」记下的，`context_length.effective_context_window`）。
+        window = effective_context_window(p, str(model))
+        return {"qualified": f"{p.get('id')}:{model}", "profileId": str(p.get('id')), "providerName": str(p.get('name', '')), "model": str(model),
+                "contextWindow": window["tokens"], "contextWindowSource": window["source"]}
+
+    flat_models = [_model_option(p, model) for p in profiles if p.get('enabled', True) for model in p.get('enabledModels', [])]
     return {
         **_organizer_view(_organizer_setting(user), profiles),
         **_writer_view(dict(user[WRITER_KEY]) if isinstance(user.get(WRITER_KEY), dict) else {}, profiles),
@@ -737,6 +749,66 @@ def rename_provider(profile_id: str, name: str) -> dict[str, Any]:
     target["name"] = name
     _write(user_settings_path(), _canonical_settings(existing, profiles))
     return {"saved": True}
+
+
+# 每个模型能接多长（单 33 第一步 ②，`context_length.effective_context_window`）：档案里两格，键是模型名（同 `enabledModels` 里那一个）。
+# 作者在设置里填的；撞过一次「太长」记下的（那一次请求有多大，`learn_context_window`）。作者再填一次，撞过的那一下作废。
+CONTEXT_WINDOWS_KEY = "contextWindows"
+LEARNED_CONTEXT_WINDOWS_KEY = "learnedContextWindows"
+
+
+def profile_by_id(profile_id: str) -> dict[str, Any] | None:
+    """全局设置里这一档（只读）；没有是 `None`。"""
+    return next((item for item in _profile_list(user_settings()) if str(item.get("id")) == profile_id), None)
+
+
+def _int_map(value: Any) -> dict[str, int]:
+    return {str(key): one for key, one in value.items() if isinstance(one, int) and not isinstance(one, bool)} if isinstance(value, dict) else {}
+
+
+@_one_writer_at_a_time
+def set_context_window(profile_id: str, model: str, tokens: int | None) -> dict[str, Any]:
+    """作者给这一档的这个模型填「能接多长」（`None` = 清掉、回到内置的表 / 128k）。撞过「太长」记下的那一下跟着作废。这一档里没有这个模型
+    （`enabledModels`、`availableModels` 都没有）抛 `ValueError`；没有这一档抛 `FileNotFoundError`。"""
+    existing, profiles = _settings_for_write()
+    target = next((item for item in profiles if item.get("id") == profile_id), None)
+    if target is None:
+        raise FileNotFoundError(profile_id)
+    if model not in target.get("enabledModels", []) and model not in target.get("availableModels", []):
+        raise ValueError("这个档案里没有这个模型")
+    windows = _int_map(target.get(CONTEXT_WINDOWS_KEY))
+    learned = _int_map(target.get(LEARNED_CONTEXT_WINDOWS_KEY))
+    if tokens is None:
+        windows.pop(model, None)
+    else:
+        windows[model] = int(tokens)
+    learned.pop(model, None)
+    for key, value in ((CONTEXT_WINDOWS_KEY, windows), (LEARNED_CONTEXT_WINDOWS_KEY, learned)):
+        if value:
+            target[key] = value
+        else:
+            target.pop(key, None)
+    _write(user_settings_path(), _canonical_settings(existing, profiles))
+    return {"saved": True}
+
+
+@_one_writer_at_a_time
+def learn_context_window(profile_id: str, model: str, tokens: int) -> bool:
+    """撞过一次「太长」：记下那一次请求有多大，往下调（只记更小的）。没有这一档、`tokens` 不是正数就不记。回有没有写。"""
+    if tokens <= 0:
+        return False
+    existing = user_settings()
+    profiles = _profile_list(existing)
+    target = next((item for item in profiles if item.get("id") == profile_id), None)
+    if target is None:
+        return False
+    learned = _int_map(target.get(LEARNED_CONTEXT_WINDOWS_KEY))
+    if model in learned and learned[model] <= tokens:
+        return False
+    learned[model] = int(tokens)
+    target[LEARNED_CONTEXT_WINDOWS_KEY] = learned
+    _write(user_settings_path(), _canonical_settings(existing, profiles))
+    return True
 
 
 # 导出作品包时带上的模型设置（单 34，作者 11-10 批；CONTROL 定：模型设置是这台电脑的、不是这本书的——勾上就带**这台电脑上全部档案**，连 API 密钥）。
@@ -1291,14 +1363,17 @@ def opening_with_first_words(openai_messages: list[Any]) -> list[Any]:
     ~~两条挨着的 user~~：本轮那一段 10-12 修过同一个形状（`round_instructions_last` 那一段写着原因：new-api 转 Claude 用一个空格把相邻的 user
     字符串拼起来、`deepseek-reasoner` 对挨着的 user 回 400），开场这一对漏了——拼起来以后作者第一句话落进「开场盘点（系统附上的，不是作者的话）」
     那一条里，之后每一轮都这样。用字符串不用内容块列表（同 `round_instructions_last`）。只在发出去的这一串里合：存的照旧是盘点（`thread.opening_text`）
-    和作者原话（`round.user_message`）两样。作者那一条不是一段纯文字（带图之类）就不合。"""
+    和作者原话（`round.user_message`）两样。作者那一条不是一段纯文字（带图之类）就不合。
+
+    压过的对话（单 33 第二步）：开场盘点后面接着压缩摘要、同一段，开头照旧是 `OPENING_LEAD`；没有开场盘点的旧对话，那一段开头是 `SUMMARY_LEAD`，
+    同样和作者那一条合成一条。"""
     out: list[Any] = []
     at = 0
     while at < len(openai_messages):
         one = openai_messages[at]
         after = openai_messages[at + 1] if at + 1 < len(openai_messages) else None
         if (isinstance(one, dict) and one.get("role") == "user" and isinstance(one.get("content"), str)
-                and one["content"].startswith(OPENING_LEAD) and isinstance(after, dict) and after.get("role") == "user"
+                and one["content"].startswith((OPENING_LEAD, SUMMARY_LEAD)) and isinstance(after, dict) and after.get("role") == "user"
                 and isinstance(after.get("content"), str)):
             words = after["content"]
             if not words.startswith(ROUND_TEXT_LEAD):

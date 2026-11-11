@@ -32,6 +32,16 @@ RUN_ERROR_SENTENCES: dict[str, str] = {
     PROVIDER_UNAVAILABLE: "服务商那边出错或超时了，稍后再问一次。",
 }
 
+# 对话本身太长（单 33 第二步「太长失败那句话」）：一轮因为太长失败、而重发的历史是那一次请求的大头（`agent` 判，`THREAD_CAUSE_SHARE`）。
+# 不叫作者缩小范围——缩小范围没用，下一句照样失败；给「压缩」「＋ 新对话」（前端那两颗按钮）。后端已经在后台开压，前端等它压完把这一句重发一次。
+# 这一类只在长对话这一单的合同里（`contracts/long-chat-2.json`），不在 `run-errors.json`：那一份前端有一张表逐字比，前端接这一类时两边一起挪进去。
+THREAD_TOO_LONG = "thread_too_long"
+LONG_CHAT_SENTENCES: dict[str, str] = {
+    THREAD_TOO_LONG: "这条对话已经太长了，模型接不下。压缩一下前面的轮次，或者开一个新对话接着聊。",
+}
+# 重发的历史占失败那一次请求按字估的整份多少以上，就算「对话本身太长」。
+THREAD_CAUSE_SHARE = 0.5
+
 # 模型那一层流完了一块都没有（pydantic-ai 各家模型类抛的原话，`UnexpectedModelBehavior`）。作者那一轮读了 10 章、13 张卡之后就是它。
 EMPTY_REPLY_TEXT = "ended without content or tool calls"
 
