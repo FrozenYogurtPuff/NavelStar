@@ -173,6 +173,11 @@ export function useThreadCompaction(threadId: string | null): CompactionEntry {
   return useSyncExternalStore(subscribe, read, read);
 }
 
+/** 这一条现在记着的那一份（不读后端）：太长失败那一路压成了、重发那一刻记下这次压到第几轮（返修 c 那一行小字）。 */
+export function threadLengthNow(threadId: string): ThreadLength | null {
+  return entryOf(threadId).length;
+}
+
 /** 过没过提示线（「这条对话已经很长了」那一条出不出）。 */
 export function overPromptLine(length: ThreadLength | null): boolean {
   return length !== null && length.tokens >= length.lines.prompt;

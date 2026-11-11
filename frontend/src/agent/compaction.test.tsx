@@ -10,8 +10,11 @@ import {
   LongThreadNotes,
   TOO_LONG_WAITING,
   TooLongNote,
+  autoResentLine,
   compactedLabel,
+  summaryReplacesLine,
 } from "./CompactionBits";
+import { collapseResent, type Round } from "./rounds";
 import {
   compressThread,
   refreshAfterRound,
@@ -264,7 +267,8 @@ describe("对话底下那一块（LongThreadNotes）", () => {
   });
 
   it("点过「压缩」、这一次没换上：说后端那一句（「压缩未完成：…」）；没点过、也没过提示线的旧结果不说", async () => {
-    const notShorter: Attempt = { outcome: "not_shorter", reason: "manual", detail: "压出来的没明显变短，没换。", at: new Date(Date.now() + 1000).toISOString() };
+    // detail 照后端返修 a 之后的说法（`compaction.py`，前缀只前端这一个）。
+    const notShorter: Attempt = { outcome: "not_shorter", reason: "manual", detail: "摘要没有明显缩短，已保留原对话。", at: new Date(Date.now() + 1000).toISOString() };
     backend({ lengths: [lengthBody({ last: notShorter })] });
     const { container } = render(<LongThreadNotes threadId={THREAD} answering={false} newThread={newThread} />);
     await act(async () => {
@@ -274,7 +278,7 @@ describe("对话底下那一块（LongThreadNotes）", () => {
     await act(async () => {
       await compressThread(THREAD);
     });
-    expect(screen.getByText("压缩未完成：压出来的没明显变短，没换。")).toBeInTheDocument();
+    expect(screen.getByText("压缩未完成：摘要没有明显缩短，已保留原对话。")).toBeInTheDocument();
   });
 });
 
@@ -305,6 +309,9 @@ describe("分隔线、摘要（CompactedDivider）", () => {
     expect(within(dialog).getByText("程序整理")).toBeInTheDocument();
     expect(within(dialog).getByText("AI 归纳")).toBeInTheDocument();
     expect(within(dialog).getByText("作者要求：对白里不用感叹号（第 3 轮）。")).toBeInTheDocument();
+    // 返修 d：标题下一行，轮号同分隔线；只压了一轮写「第 1 轮」。
+    expect(dialog.querySelector("[data-summary-replaces]")?.textContent).toBe("以下内容会代替第 1–40 轮发送给 AI");
+    expect(summaryReplacesLine({ firstRound: 1, lastRound: 1 })).toBe("以下内容会代替第 1 轮发送给 AI");
     expect(dialog.querySelectorAll("textarea, input, [contenteditable='true']")).toHaveLength(0);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "压缩摘要" })).toBeNull();
@@ -340,5 +347,40 @@ describe("抬头那颗「压缩」、太长失败那两颗", () => {
     expect(screen.getByRole("button", { name: "压缩" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "＋ 新对话" }));
     expect(onNew).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("太长 → 自动压缩 → 重发成了：失败的那一次收起来（返修 c，`collapseResent`）", () => {
+  const shaped = (id: string, question: string, extra: Partial<Round> = {}): Round => ({ id, question, answer: "", running: false, tools: [], ...extra }) as unknown as Round;
+  const over = { firstRound: 1, lastRound: 6 };
+
+  it("重发那一轮答完了、没失败：失败那一轮不在轮次里，重发那一轮前面记一行；那一行的字", () => {
+    const rounds = [shaped("r1", "前一句"), shaped("bad", "再收紧一点", { failed: true }), shaped("ok", "再收紧一点", { answer: "收到。" })];
+    const { rounds: shown, notes } = collapseResent(rounds, new Map([["bad", over]]), false);
+    expect(shown.map((one) => one.id)).toEqual(["r1", "ok"]);
+    expect([...notes]).toEqual([["ok", over]]);
+    expect(autoResentLine(over)).toBe("已自动压缩第 1–6 轮并重新发送");
+    expect(autoResentLine({ firstRound: 1, lastRound: 1 })).toBe("已自动压缩第 1 轮并重新发送");
+  });
+
+  it("重发那一轮还在跑、又失败了（failed，或最后一轮那一句失败还挂着）、还没发出去：照旧摆着，没有那一行", () => {
+    const resent = new Map([["bad", over]]);
+    const failedRound = shaped("bad", "再收紧一点", { failed: true });
+    for (const [rounds, lastFailed] of [
+      [[failedRound, shaped("ok", "再收紧一点", { running: true })], false],
+      [[failedRound, shaped("ok", "再收紧一点", { failed: true })], false],
+      [[failedRound, shaped("ok", "再收紧一点")], true],
+      [[failedRound], false],
+      [[failedRound, shaped("other", "别的话")], false],
+    ] as const) {
+      const out = collapseResent(rounds, resent, lastFailed);
+      expect(out.rounds).toBe(rounds);
+      expect(out.notes.size).toBe(0);
+    }
+  });
+
+  it("没有要收的：交回原来那一个数组（RoundList 照它 memo）", () => {
+    const rounds = [shaped("r1", "一")];
+    expect(collapseResent(rounds, new Map(), false).rounds).toBe(rounds);
   });
 });
