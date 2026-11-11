@@ -1,12 +1,13 @@
 {
-  "why": "一轮出错时给作者的那一句（作者 10-21 转来的使用意见第 5 条：「出错时把原因说成人话」）。backend 那几类后端认（backend/run_errors.py 的 run_error_code），RUN_ERROR 带上 code、message 是这一句；frontend 那几类前端认（frontend/src/agent/errors.ts：@ag-ui/client 校验器报的流格式错、连不上后端、流到一半连接断了）。认不出的照旧摆原文、不说「看看后端还在不在」——那一句只有连不上后端那一类说（frontend.backend_unreachable、frontend.stream_interrupted）。两边各有一条测试和这一份逐字比（backend/tests/test_run_errors.py、frontend/src/agent/run-errors.test.ts）。",
+  "why": "一轮出错时给作者的那一句（作者 10-21 转来的使用意见第 5 条：「出错时把原因说成人话」）。backend 那几类后端认（backend/run_errors.py 的 run_error_code；thread_too_long 是 backend/agent.py 的 refine_code 从 context_too_long 换的，流程见 contracts/long-chat-2.json 的 tooLong），RUN_ERROR 带上 code、message 是这一句；frontend 那几类前端认（frontend/src/agent/errors.ts：@ag-ui/client 校验器报的流格式错、连不上后端、流到一半连接断了）。认不出的照旧摆原文、不说「看看后端还在不在」——那一句只有连不上后端那一类说（frontend.backend_unreachable、frontend.stream_interrupted）。两边各有一条测试和这一份逐字比（backend/tests/test_run_errors.py、frontend/src/agent/run-errors.test.ts）。",
   "backend": {
     "empty_reply": "这一轮模型没有给出回复，常见于一轮读的内容太多。可以缩小范围（少读几章、先不读设定卡）再问一次。",
     "context_too_long": "这一轮带的内容超过了模型能接受的长度。缩小范围再问，或换一个长上下文的模型。",
     "provider_auth": "服务商拒绝了这次请求：密钥可能不对、过期，或这个模型没开通。去「项目设置 · 模型」看一眼。",
     "provider_not_found": "服务商找不到这个模型：模型名可能不对，或者这个接口没开通它。去「项目设置 · 模型」看一眼。",
     "provider_rate_limit": "请求太频繁或额度用完了，稍等再试。",
-    "provider_unavailable": "服务商那边出错或超时了，稍后再问一次。"
+    "provider_unavailable": "服务商那边出错或超时了，稍后再问一次。",
+    "thread_too_long": "这条对话已经太长了，模型接不下。压缩一下前面的轮次，或者开一个新对话接着聊。"
   },
   "frontend": {
     "stream_malformed": {

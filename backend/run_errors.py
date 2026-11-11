@@ -21,6 +21,10 @@ PROVIDER_AUTH = "provider_auth"
 PROVIDER_NOT_FOUND = "provider_not_found"
 PROVIDER_RATE_LIMIT = "provider_rate_limit"
 PROVIDER_UNAVAILABLE = "provider_unavailable"
+# 对话本身太长（单 33 第二步「太长失败那句话」）：一轮因为太长失败、而重发的历史是那一次请求的大头（`agent` 判，`THREAD_CAUSE_SHARE`；
+# `run_error_code` 认不出它，是 `agent.refine_code` 把 `CONTEXT_TOO_LONG` 换成它）。不叫作者缩小范围——缩小范围没用，下一句照样失败；给「压缩」
+# 「＋ 新对话」（前端那两颗按钮）。后端已经在后台开压，前端等它压完把这一句重发一次（流程在 `contracts/long-chat-2.json` 的 tooLong）。
+THREAD_TOO_LONG = "thread_too_long"
 
 RUN_ERROR_SENTENCES: dict[str, str] = {
     EMPTY_REPLY: "这一轮模型没有给出回复，常见于一轮读的内容太多。可以缩小范围（少读几章、先不读设定卡）再问一次。",
@@ -30,15 +34,10 @@ RUN_ERROR_SENTENCES: dict[str, str] = {
     PROVIDER_NOT_FOUND: "服务商找不到这个模型：模型名可能不对，或者这个接口没开通它。去「项目设置 · 模型」看一眼。",
     PROVIDER_RATE_LIMIT: "请求太频繁或额度用完了，稍等再试。",
     PROVIDER_UNAVAILABLE: "服务商那边出错或超时了，稍后再问一次。",
-}
-
-# 对话本身太长（单 33 第二步「太长失败那句话」）：一轮因为太长失败、而重发的历史是那一次请求的大头（`agent` 判，`THREAD_CAUSE_SHARE`）。
-# 不叫作者缩小范围——缩小范围没用，下一句照样失败；给「压缩」「＋ 新对话」（前端那两颗按钮）。后端已经在后台开压，前端等它压完把这一句重发一次。
-# 这一类只在长对话这一单的合同里（`contracts/long-chat-2.json`），不在 `run-errors.json`：那一份前端有一张表逐字比，前端接这一类时两边一起挪进去。
-THREAD_TOO_LONG = "thread_too_long"
-LONG_CHAT_SENTENCES: dict[str, str] = {
+    # 第二步时另放在 ~~`LONG_CHAT_SENTENCES`~~、只写在 long-chat-2.json，为的是不让前端那张逐字比的表先红；CONTROL 11-11：前后端一起合，挪进这一张。
     THREAD_TOO_LONG: "这条对话已经太长了，模型接不下。压缩一下前面的轮次，或者开一个新对话接着聊。",
 }
+
 # 重发的历史占失败那一次请求按字估的整份多少以上，就算「对话本身太长」。
 THREAD_CAUSE_SHARE = 0.5
 
