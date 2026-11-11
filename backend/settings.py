@@ -813,8 +813,10 @@ def learn_context_window(profile_id: str, model: str, tokens: int) -> bool:
 
 # 导出作品包时带上的模型设置（单 34，作者 11-10 批；CONTROL 定：模型设置是这台电脑的、不是这本书的——勾上就带**这台电脑上全部档案**，连 API 密钥）。
 # 档案里只认这几格（同 `write_provider` 写的那几样），包里多出来的不收；那三个选择（对话 / 索引 / 正文模型，含思考深度）照原样带。
+# 作者给每个模型填的「能接多长」（`CONTEXT_WINDOWS_KEY`，单 33 第一步）也带（CONTROL 11-11：勾模型设置就是要搬到另一台电脑上马上能用）；
+# 撞「太长」自动往下调的那一份（`LEARNED_CONTEXT_WINDOWS_KEY`）不带：那是这台电脑上撞出来的，另一台从头记。
 _PORTABLE_PROFILE_KEYS = ("id", "name", "baseUrl", "apiKey", "enabledModels", "availableModels", "availableModelsBaseUrl", "keyless", "enabled",
-                          "protocol")
+                          "protocol", CONTEXT_WINDOWS_KEY)
 _PORTABLE_CHOICE_KEYS = ("agent", "organizer", "writer")
 
 
@@ -849,6 +851,13 @@ def _portable_profile(item: Any) -> dict[str, Any] | None:
         out["availableModelsBaseUrl"] = item["availableModelsBaseUrl"]
     if item.get("protocol") in ("openai", "anthropic"):
         out["protocol"] = item["protocol"]
+    # 作者填的「能接多长」（单 33 第一步）：跟着这一档走；只收设置里能填的那个范围。这一档是**加**进来的（同 id 的换了新 id），这台电脑上已有的档案
+    # 一格不动，所以已经填过的盖不着。
+    from .context_length import MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW
+    windows = {model: tokens for model, tokens in _int_map(item.get(CONTEXT_WINDOWS_KEY)).items()
+               if MIN_CONTEXT_WINDOW <= tokens <= MAX_CONTEXT_WINDOW}
+    if windows:
+        out[CONTEXT_WINDOWS_KEY] = windows
     return out
 
 

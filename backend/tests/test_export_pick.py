@@ -249,3 +249,30 @@ def test_the_routes_match_the_contract(seeded: Path) -> None:
     assert set(schemas["ImportedModelSettingsOffer"]["properties"]) == set(CONTRACT["import"]["modelSettings"])
     assert fields("post", CONTRACT["addModelSettings"]["path"]) == set(CONTRACT["addModelSettings"]["response"])
     assert "404" in spec["paths"][CONTRACT["addModelSettings"]["path"]]["post"]["responses"]
+
+
+def test_author_context_windows_ride_along_and_never_cover_what_this_machine_already_has(book: dict[str, Any], tmp_path: Path) -> None:
+    """判据（CONTROL 11-11）：勾模型设置 → 作者给每个模型填的「能接多长」（contextWindows）跟着档案走，撞「太长」自动往下调的那一份（learned）不带；
+    导入到另一台电脑、加进来 → 新加的那一档带着它，这台电脑上已有档案填过的一格不动。变异点：不带 contextWindows。"""
+    client = book["client"]
+    settings.write_provider("http://relay.invalid/v1", FAKE_KEY, ["m-one", "m-three"], "p1", name="甲")
+    settings.set_context_window("p1", "m-one", 64_000)
+    settings.learn_context_window("p1", "m-three", 30_000)
+    payload = _export(client, modelSettings=True)
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        [carried] = json.loads(archive.read("model-settings.json"))["profiles"]
+    assert carried["contextWindows"] == {"m-one": 64_000} and "learnedContextWindows" not in carried
+
+    path = settings.user_settings_path()
+    path.write_text(json.dumps({"version": 3, "profiles": [{
+        "id": "p1", "name": "乙", "baseUrl": "http://other.invalid/v1", "apiKey": OTHER_KEY, "enabled": True, "enabledModels": ["m-one"],
+        "availableModels": [], "keyless": False, "contextWindows": {"m-one": 32_000}}]}, ensure_ascii=False), encoding="utf-8")
+    target = tmp_path / "moved.navelstar"
+    seed_package(target)
+    token = client.post("/packages/import", params={"package": str(target)}, content=payload).json()["modelSettings"]["token"]
+    assert client.post("/packages/import/model-settings", json={"token": token}).json()["added"] == 1
+    mine, theirs = json.loads(path.read_text(encoding="utf-8"))["profiles"]
+    assert (mine["id"], mine["contextWindows"]) == ("p1", {"m-one": 32_000})
+    assert theirs["id"] != "p1" and theirs["contextWindows"] == {"m-one": 64_000} and "learnedContextWindows" not in theirs
+    windows = {(one["profileId"], one["model"]): one["contextWindow"] for one in client.get("/settings/model").json()["models"]}
+    assert windows[("p1", "m-one")] == 32_000 and windows[(theirs["id"], "m-one")] == 64_000
