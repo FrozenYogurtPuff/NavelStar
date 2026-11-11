@@ -12,8 +12,9 @@ import { startSampleWorld, type World } from "./lib/world";
  * 2. 沈砚的历史：早上、中午各存一份，说明各不同 → 设定卡那一栏「这张卡的历史」→ 列出各份里的样子 → 从早上那一份「只拿回这一版」→ 说明回到早上那样。
  * 3. 比对里搜和筛：下午那一份相比早上删了一章（第 5 章「火班」）、改了沈砚、加了一章 → 搜「沈砚」只剩沈砚那一条；只看「删掉」只剩删掉的那一章。
  * 4. 拿回时有一笔刚打的字没存上（那一笔存档压在半路）：先等它存上才拿回，那几个字还在。
+ * 5. 时间点、计划节点也从自己身上看历史：时间轴详情「这个时间点的历史」、节点详情抬头「这个节点的历史」（章走面板原来的「本章」那一档）。
  *
- * 截图在仓库的 `.tmp/history-item/`：拿回一样的确认、一样东西的历史、搜和筛。
+ * 截图在仓库的 `.tmp/history-item/`：拿回一样的确认、一样东西的历史、搜和筛；时间点、计划节点那两个入口的位置。
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -207,4 +208,38 @@ test("拿回时有一笔刚打的字没存上：先等它存上才拿回，那�
   const now = await book(world);
   expect(now.chapters.some((one) => one.id === "c5")).toBe(true);
   expect(now.chapters.find((one) => one.id === "c3")?.text).toContain(words);
+});
+
+test("时间点从自己身上看历史：时间轴详情「这个时间点的历史」→ 右边是 t3 在各份里的样子", async ({ page, world }) => {
+  await save(world, "早上");
+  await page.goto("/");
+  await page.getByRole("button", { name: "故事计划", exact: true }).click();
+  await page.getByRole("button", { name: "时间轴", exact: true }).click();
+  const row = page.locator('[data-row-id="t3"]').first();
+  if (!(await row.isVisible())) await page.locator('[data-row-id="sf3"] button').first().click();
+  await row.click();
+  const entry = page.locator('[data-item-history-entry="timeNode:t3"]');
+  await expect(entry).toHaveText("这个时间点的历史");
+  await shoot(entry.locator("xpath=ancestor::div[contains(@class,'rounded-2xl')][1]"), "4-time-point-entry.png");
+  await entry.click();
+  const view = page.getByRole("dialog", { name: "历史版本" }).locator('[data-item-history-view="timeNode:t3"]');
+  await expect(view).toContainText("青绫抵司");
+  await expect(view.locator("[data-item-version]").filter({ hasText: "早上" })).toBeVisible();
+});
+
+test("计划节点从自己身上看历史：节点详情抬头「这个节点的历史」→ 右边是这个节点在各份里的样子", async ({ page, world }) => {
+  await save(world, "早上");
+  await page.goto("/");
+  await page.getByRole("button", { name: "故事计划", exact: true }).click();
+  await page.getByRole("button", { name: "故事线", exact: true }).click();
+  const outline = page.getByRole("tree", { name: "故事线大纲" });
+  await outline.getByRole("region", { name: "主线", exact: true }).getByRole("textbox", { name: "1 标题", exact: true }).click();
+  const details = page.getByRole("complementary", { name: "节点详情" });
+  const entry = details.locator('[data-item-history-entry^="planNode:"]');
+  await expect(entry).toHaveText("这个节点的历史");
+  await shoot(details, "5-plan-node-entry.png");
+  await entry.click();
+  const view = page.getByRole("dialog", { name: "历史版本" }).locator('[data-item-history-view^="planNode:"]');
+  await expect(view).toContainText("沈砚入巡夜司");
+  await expect(view.locator("[data-item-version]").filter({ hasText: "早上" })).toBeVisible();
 });

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { DIFF_SIDE, markClass } from "../diff";
 import { isEmptyValue } from "../fieldTemplates";
+import { PLAN_NODE_HISTORY, requestItemHistory } from "../history/itemHistoryRequest";
 import { ghostsAfter, liveFieldsOf, liveValueOf } from "../liveShadow";
 import {
   derivedTextRefs,
@@ -125,10 +126,19 @@ export function OutlineDetails({
         <span className="min-w-0 truncate">{line?.title ?? "故事线"}</span>
         <span aria-hidden="true">·</span>
         <span className="tabular-nums">{number}</span>
+        {/* 这个节点在各份历史存档里的样子（单 31 第二步 ③）：打开历史面板、右边直接摆它的历史，从那里「只拿回这一版」。 */}
+        <button
+          type="button"
+          data-item-history-entry={`planNode:${node.id}`}
+          onClick={() => requestItemHistory("planNode", node.id)}
+          className="ml-auto inline-flex h-7 shrink-0 items-center rounded-lg px-2 text-[12.5px] text-[#8b5716] transition hover:bg-[#f7f3ec]"
+        >
+          {PLAN_NODE_HISTORY}
+        </button>
         <button
           type="button"
           onClick={() => onDelete(node)}
-          className="ml-auto inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[12.5px] text-[#a0524a] transition hover:bg-[#f6e3df]"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[12.5px] text-[#a0524a] transition hover:bg-[#f6e3df]"
         >
           删除
         </button>

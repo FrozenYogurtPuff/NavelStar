@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { deleteWithUndo } from "../history/deleteUndo";
+import { FOLDER_HISTORY, TIME_POINT_HISTORY, requestItemHistory } from "../history/itemHistoryRequest";
 import {
   cardsAppearingAt,
   cardsChangingAt,
@@ -992,36 +993,46 @@ function TimelineDetail({
           <Kicker className="text-[#a0958a]">
             {isFolder ? "文件夹 · 一段时间" : "时间点 · 时间轴上的一个点"}
           </Kicker>
-          {isFolder ? (
-            <div className="flex flex-wrap gap-1">
-              <TinyButton
-                onClick={() => {
-                  if (locked) return;
-                  deleteWithUndo(node.title, (option) => {
-                    session.dissolveFolder(node.id, option);
-                    return true;
-                  });
-                  session.setTimeNodeId(null);
-                }}
-                className="border border-[#ded4c9] bg-white text-[#6d6258]"
-              >
-                解散分组
-              </TinyButton>
+          <div className="flex flex-wrap gap-1">
+            {/* 这一个在各份历史存档里的样子（单 31 第二步 ③）：打开历史面板、右边直接摆它的历史，从那里「只拿回这一版」。 */}
+            <TinyButton
+              data-item-history-entry={`timeNode:${node.id}`}
+              onClick={() => requestItemHistory("timeNode", node.id)}
+              className="text-[#8b5716] hover:bg-[#f7f3ec]"
+            >
+              {isFolder ? FOLDER_HISTORY : TIME_POINT_HISTORY}
+            </TinyButton>
+            {isFolder ? (
+              <>
+                <TinyButton
+                  onClick={() => {
+                    if (locked) return;
+                    deleteWithUndo(node.title, (option) => {
+                      session.dissolveFolder(node.id, option);
+                      return true;
+                    });
+                    session.setTimeNodeId(null);
+                  }}
+                  className="border border-[#ded4c9] bg-white text-[#6d6258]"
+                >
+                  解散分组
+                </TinyButton>
+                <TinyButton
+                  onClick={confirmDelete}
+                  className="border border-[#e9caca] text-[#a66060]"
+                >
+                  连内容删除
+                </TinyButton>
+              </>
+            ) : (
               <TinyButton
                 onClick={confirmDelete}
                 className="border border-[#e9caca] text-[#a66060]"
               >
-                连内容删除
+                删除
               </TinyButton>
-            </div>
-          ) : (
-            <TinyButton
-              onClick={confirmDelete}
-              className="border border-[#e9caca] text-[#a66060]"
-            >
-              删除
-            </TinyButton>
-          )}
+            )}
+          </div>
         </div>
 
         {liveTitle !== null ? (

@@ -2,7 +2,8 @@ import { useSyncExternalStore } from "react";
 import type { HistoryKind } from "./itemTakeBack";
 
 /**
- * 从那一样自己身上打开「这一样的历史」（单 31 第二步 ③：入口放在那一样自己的详情里——设定卡、关系卡那一栏「这张卡的历史」）：
+ * 从那一样自己身上打开「这一样的历史」（单 31 第二步 ③：入口放在那一样自己的详情里——设定卡、关系卡那一栏「这张卡的历史」，时间轴详情抬头
+ * 「这个时间点的历史」/「这个文件夹的历史」，大纲节点详情抬头「这个节点的历史」；章走历史面板原来的「本章」那一档）：
  * 那一处记一笔请求，挂历史面板的那一层（`VariantA`）看到就打开面板、右边直接摆那一样的历史（`HistoryPanel` 的 `initialItem`）。
  * 面板关掉时清掉。
  */
@@ -39,3 +40,8 @@ export function useItemHistoryRequest(): ItemHistoryRequest | null {
 }
 
 export const CARD_HISTORY = "这张卡的历史";
+/** 时间轴详情那一栏抬头（`TimelineWorkbench`）：时间点 / 文件夹（都是 `timeNode`）。 */
+export const TIME_POINT_HISTORY = "这个时间点的历史";
+export const FOLDER_HISTORY = "这个文件夹的历史";
+/** 大纲节点详情抬头（`OutlineDetails`）。 */
+export const PLAN_NODE_HISTORY = "这个节点的历史";
