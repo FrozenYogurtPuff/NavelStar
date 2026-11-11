@@ -52,13 +52,17 @@
         "qualified": "9f2c4e6a8b0d1f3e5a7c9e1b3d5f7a90:deepseek-v4-flash",
         "profileId": "9f2c4e6a8b0d1f3e5a7c9e1b3d5f7a90",
         "providerName": "deepseek",
-        "model": "deepseek-v4-flash"
+        "model": "deepseek-v4-flash",
+        "contextWindow": 1000000,
+        "contextWindowSource": "table"
       },
       {
         "qualified": "profile-1:gemini-3.8-flash-high",
         "profileId": "profile-1",
         "providerName": "cpa",
-        "model": "gemini-3.8-flash-high"
+        "model": "gemini-3.8-flash-high",
+        "contextWindow": 128000,
+        "contextWindowSource": "default"
       }
     ],
     "model": "profile-1:gemini-3.8-flash-high",
@@ -77,7 +81,8 @@
         "availableModels": ["deepseek-v4-flash", "deepseek-v4-pro"],
         "keyless": false,
         "enabled": true,
-        "protocol": "openai"
+        "protocol": "openai",
+        "contextWindows": {}
       },
       {
         "id": "profile-1",
@@ -88,7 +93,8 @@
         "availableModels": ["gemini-3.8-flash-high", "gemini-3.8-pro"],
         "keyless": true,
         "enabled": true,
-        "protocol": "openai"
+        "protocol": "openai",
+        "contextWindows": {}
       }
     ],
     "modelStatus": {"usable": true, "reason": null},

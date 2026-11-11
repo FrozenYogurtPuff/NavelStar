@@ -5,11 +5,12 @@ import asyncio
 import functools
 import json
 import logging
+import math
 import re
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated, Any, TypeVar, cast
 from uuid import uuid4
@@ -146,6 +147,7 @@ from .collab import (
     append_round_tool_call,
     begin_round_on_thread,
     clear_round_running,
+    last_request_size,
     load_history,
     mark_round_running,
     model_replies,
@@ -162,7 +164,9 @@ from .collab import (
     thread_has_tool_call,
     thread_opening,
 )
+from .context_length import RequestSize, calibration, estimate_request
 from .handoff_store import back_to_pending, list_handoffs
+from .history_pointers import slim_marks
 from .index_reading import (
     CHAPTER_INDEX_LIMIT,
     NO_SUMMARY,
@@ -179,7 +183,7 @@ from .rule_scopes import (
     attached_rules_text,
     normalize_scope,
 )
-from .run_errors import EMPTY_REPLY, RUN_ERROR_SENTENCES, run_error_code
+from .run_errors import CONTEXT_TOO_LONG, EMPTY_REPLY, RUN_ERROR_SENTENCES, run_error_code
 from .settings import (
     OPENING_LEAD,
     REASONING_EFFORTS,
@@ -328,6 +332,8 @@ class AgentDeps:
     chat_model: Any = field(default=None, repr=False)
     chat_selection: dict[str, Any] | None = None
     writer: WriterTally = field(default_factory=lambda: WriterTally(), repr=False)
+    # 这一轮每一次请求发出去之前按字估的大小（单 33 第一步 ②，`_measure_request`，按先后）；存这一轮时最后那一次进 `round_request_size`。
+    request_sizes: list[RequestSize] = field(default_factory=list, repr=False)
     live: Any = field(default=None, repr=False)
     # 作者这一轮批准的那一张交接单（`_approve` 核过了的，`_Approval`）；平常的一轮是 `None`。`write_prose` 只认它。
     approval: Any = field(default=None, repr=False)
@@ -584,7 +590,7 @@ def _get_agent() -> Any:
         # 只设工具那一类（`TOOL_RETRIES`）；输出校验那一类照旧（这里输出是纯文字，没有校验器）。
         # 全局锁定开着时的工具清单在这里筛（`_global_lock_tools`，每一步交给模型之前），登记那一处一个不少。
         _agent = Agent(defer_model_check=True, deps_type=AgentDeps, retries={"tools": TOOL_RETRIES},
-                       capabilities=[PrepareTools(_global_lock_tools), Hooks(before_tool_execute=_fresh_book)], system_prompt=(SYSTEM_OVERVIEW, (
+                       capabilities=[PrepareTools(_global_lock_tools), Hooks(before_tool_execute=_before_tool, before_model_request=_measure_request)], system_prompt=(SYSTEM_OVERVIEW, (
             "你可以使用 propose 工具把改动记进变更清单；"
             "清单里的东西要作者逐条采纳才会落进作品，不许声称已经修改作品（如‘我已经改好了’）。"
             "调用完 propose_* 后，必须给作者一两句可决定是否采纳的说明：说清本轮做了什么、为什么这样提、有没有不确定；不是复述工具参数。"
@@ -597,6 +603,8 @@ def _get_agent() -> Any:
             "要知道有哪些章节，先调用 list_chapters；大范围请求也先列目录；search_manuscript 只做内容检索；任一工具返回 truncated=true 时，必须按返回提示继续翻页、提高 limit 或缩小范围，不能把当前页当成全书。"
             # 历史指针（第 3 步，作者 10-26）：前几轮长的读取结果重发时换成了指针（`history_pointers.py`，回包里那一句是 `POINTER_NOTE`）。
             "前几轮读过的长内容，历史里只留了位置（回包带 pointer 那一格）：要用原文就照位置重读——read_chapter 填里面的 paragraph_start / paragraph_end，搜索、查名字、找样子按 read_from / read_to 读——别凭记忆引用原文。"
+            # 瘦身（单 33 第一步 ①）换上的两种缩写也说一句（第一步返修 b，EXP-BATCH20）；照抄进参数的由 `_before_tool` 拦下、让模型重写。
+            "历史里你以前调用工具的参数写着「N 字，已省」、处理完的提议回包写着「已处理的提议｜……」，是程序省略的标记，不是当时的内容：要用原文先用 read_proposal_versions 读，别把标记抄进参数。"
             "动笔前先读要改之处的前后几段；按‘此刻’查一遍会出场的人和物；"
             "id 只写在工具参数里，对作者一律说名字；回答中说‘计划节点『沈砚入巡夜司』’，不要说‘n3’。"
             "看这一章对应的计划节点；理由写一句话。涉及事实、范围不明或上下文不足时必须调工具，"
@@ -619,6 +627,32 @@ async def _fresh_book(ctx: Any, /, *, call: Any, tool_def: Any, args: Any) -> An
     H1 第 (b) 条）。"""
     await asyncio.to_thread(ctx.deps.refresh_work)
     return args
+
+
+# 模型把历史里瘦身换上的「N 字，已省」照抄进参数时回给它的那一句（单 33 第一步返修 b，作者 11-11「ab都补」；前面加上是哪一格）。
+SLIM_MARK_RETRY = "这是历史记录里省略内容的标记，不是内容本身；请写出完整内容。要用以前提过的原文，先用 read_proposal_versions 读出来。"
+
+
+def _refuse_slim_marks(call: Any) -> None:
+    """参数里任何一格字符串整格就是「N 字，已省」（`history_pointers.slim_marks`，嵌在 list / dict 里的也查）→ 不执行、不记提议，抛 `ModelRetry`：
+    pydantic-ai 把它变成一条重试提示回给模型（同参数校验没过那一类，占同一份 `TOOL_RETRIES`，那一轮里同一个工具连着照抄超过次数会整轮中断，
+    同参数一直给错）。查的是模型发来的原样参数（`call.args_as_dict()`），不是校验后的。读工具也拦：参数整格是记号的读，读到的不会是它想要的。"""
+    try:
+        raw = call.args_as_dict()
+    except (TypeError, ValueError):
+        return
+    places = slim_marks(raw)
+    if places:
+        from pydantic_ai import ModelRetry
+
+        raise ModelRetry(f"{'、'.join(places)}：{SLIM_MARK_RETRY}")
+
+
+async def _before_tool(ctx: Any, /, *, call: Any, tool_def: Any, args: Any) -> Any:
+    """所有工具共用的入口（pydantic-ai 的 `before_tool_execute`，登记在 `_get_agent`；作者批准那一轮另挂的 `write_prose` 也走这里）：先查参数里
+    有没有照抄的瘦身记号（`_refuse_slim_marks`），再把书换成现在的（`_fresh_book`）。"""
+    _refuse_slim_marks(call)
+    return await _fresh_book(ctx, call=call, tool_def=tool_def, args=args)
 
 
 def _register_tools(target: Any) -> None:
@@ -3855,6 +3889,53 @@ def round_usage(messages: list[Any], *, started: float, first_output: float | No
     }
 
 
+async def _measure_request(ctx: Any, request_context: Any) -> Any:
+    """每一次请求发出去之前，按字估真发出去的整份（单 33 第一步 ②，`context_length.estimate_request`：消息、instructions、工具说明），记进这一轮
+    （`AgentDeps.request_sizes`）。只量不改，回原来那一份；量不出来就不记这一次，不挡请求。"""
+    sizes = getattr(getattr(ctx, "deps", None), "request_sizes", None)
+    if isinstance(sizes, list):
+        try:
+            params = request_context.model_request_parameters
+            tools = [*(params.function_tools or ()), *(params.output_tools or ())]
+            sizes.append(estimate_request(request_context.messages, params.instruction_parts or (), tools))
+        except Exception:  # noqa: BLE001 - 只是量，什么错都不该挡这一次请求
+            _USAGE_LOG.debug("量这一次请求没量成", exc_info=True)
+    return request_context
+
+
+def last_request_record(sizes: Sequence[RequestSize], messages: Sequence[Any]) -> dict[str, Any] | None:
+    """这一轮最后一次请求有多大（进 `collab.round_request_size`）：按字估的（`sizes` 最后那一个），和服务商给那一次报的输入 / 输出（这一轮最后
+    一条模型回复自带的 `usage`；没报——同 `collab.round_token_usage` 的认法，输入输出都是 0、`details` 空——是 `None`）。最后那一次请求没等到
+    回复（出错、停掉）也是 `None`。一次都没量到是 `None`（不记这一行）。"""
+    if not sizes:
+        return None
+    last = sizes[-1]
+    record: dict[str, Any] = {"estimatedTokens": last.total, "fixedTokens": last.fixed, "inputTokens": None, "outputTokens": None}
+    replies = model_replies(list(messages))
+    if replies and len(replies) == len(sizes):
+        usage = replies[-1].usage
+        if usage.input_tokens or usage.output_tokens or dict(getattr(usage, "details", None) or {}):
+            record["inputTokens"], record["outputTokens"] = int(usage.input_tokens or 0), int(usage.output_tokens or 0)
+    return record
+
+
+def learn_from_too_long(package: str, thread_id: str, selection: Mapping[str, Any] | None, sizes: Sequence[RequestSize],
+                        error: Exception) -> None:
+    """这一轮因为太长失败了（`run_errors.CONTEXT_TOO_LONG`）：撞的那一次请求有多大（按字估，乘这条对话的校准），记成这个模型「能接多长」往下调
+    （`settings.learn_context_window`，只记更小的）。选的模型认不出档案、一次都没量到就不记；记不下（设置写不了）也不挡报错那一路。"""
+    if run_error_code(error) != CONTEXT_TOO_LONG or not sizes or not selection:
+        return
+    profile_id, model = selection.get("profileId"), selection.get("model")
+    if not isinstance(profile_id, str) or not isinstance(model, str):
+        return
+    try:
+        from .settings import learn_context_window
+        factor = calibration(last_request_size(package, thread_id))
+        learn_context_window(profile_id, model, math.ceil(sizes[-1].total * factor))
+    except Exception:  # noqa: BLE001 - 记不下就算了，作者看到的报错照旧
+        _USAGE_LOG.exception("记「能接多长」没记成")
+
+
 # 一轮进行中，底下那一行一直更新（作者 10-16：「加载的时候，「↑ 1.1M · ↓ 1.1k · 缓存 读 1.1M · 1 min 45 s · 25 tok/s」能不能一直更新呢」）：
 # 事件流里插 AG-UI 的 CUSTOM 事件，名字是这一个，值是这一刻的用量和模型（`live_round_usage` / `_LiveRound.snapshot`）。开跑一份、每一步结束一份
 # （真数）、出字时最多隔 `LIVE_USAGE_EVERY` 秒一份。只给界面画，**不写库**：一轮结束照旧以 `round_usage` 那一份为准。
@@ -4459,7 +4540,9 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
                    # 这一轮交接写正文用了多少（作者 10-26）：没交接过是 `None`，不记那一行。
                    writer_record=deps.writer.record(),
                    # 这一轮照哪一档放行（单子 order-be-ai-modes）：全自动模式那几轮记 auto。
-                   mode=deps.mode)
+                   mode=deps.mode,
+                   # 这一轮最后一次请求有多大（单 33 第一步 ②）：发出去那一刻按字估的，和服务商给那一次报的。
+                   request_size=last_request_record(deps.request_sizes, messages))
         round_saved = True
         # 存下去之后才落定的工具调用补记进这一轮（作者停掉时正在线程里写清单的那一条，见 `AgentDeps.close`）。
         deps.record_late(lambda entry: append_round_tool_call(package, round_id, entry))
@@ -4479,8 +4562,13 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
     live = _LiveRound(round_id=round_id, started=started, first_output=first_output, selection=selection, model=model,
                       writer=deps.writer)
     deps.live = live
+    def report_failure(error: Exception) -> None:
+        log_run_failure(thread_id, round_id, model_name, error, secrets)
+        # 因为太长失败的（单 33 第一步 ②）：记下撞的那一次有多大，这个模型「能接多长」往下调。
+        learn_from_too_long(package, thread_id, selection, deps.request_sizes, error)
+
     adapter = _failure_logging_adapter(
-        lambda error: log_run_failure(thread_id, round_id, model_name, error, secrets), note_output, live,
+        report_failure, note_output, live,
         lambda error: describe_run_error(error, secrets),
         local_call=lambda call_id: deps.approval is not None and call_id == deps.approval.call_id,
     )
