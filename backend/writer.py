@@ -202,7 +202,8 @@ def choose_writer(chat_model: Any, chat_selection: Mapping[str, Any] | None) -> 
         return WriterChoice(chat_model, effort if isinstance(effort, str) else None, chosen.get("profileName"),
                             name if isinstance(name, str) else None, True, key if isinstance(key, str) else "")
     provider, model_name, effort = selected
-    model = _settings.build_model(provider, model_name)
+    # 正文模型也是「临时出错自动重试一次」那几路之一（`auto_retry`，作者 11-11）；整理索引不是。
+    model = _settings.with_auto_retry(_settings.build_model(provider, model_name))
     if model is None:
         raise WriterModelMissing("writer profile has no base url")
     key = provider.get("apiKey")

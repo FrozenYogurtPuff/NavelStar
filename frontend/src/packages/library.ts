@@ -504,7 +504,7 @@ export const SWITCH_SAVING = "正在保存…保存好就切过去。";
  * 只换做的是什么、现在做了会怎样。~~导入 / 还原 / 导出不拦~~：导入、还原以后屏幕和写入链换成新的那一份，那几笔没存上的字跟着没了、「导入前」「还原前」那一份
  * 里也没有它们；导出照样报成功、少了它们。
  */
-export type LeaveVerb = "切换" | "导入" | "还原" | "导出" | "拿回" | "撤回删除" | "拿回删除";
+export type LeaveVerb = "切换" | "导入" | "还原" | "导出" | "拿回" | "替换" | "撤回删除" | "拿回删除";
 /** `head`：开头那半句不是「没有{verb}」时给（「拿回删除」那一种说「没有拿回」）。 */
 const LEAVE_BLOCKED: Record<LeaveVerb, { again: string; now: string; head?: string }> = {
   // 删完当场「撤回删除」/ ⌘Z（单 31 第一步，`DeleteUndoBar`）：撤回以后整份重读，没存上的那一笔跟着没了。
@@ -517,6 +517,8 @@ const LEAVE_BLOCKED: Record<LeaveVerb, { again: string; now: string; head?: stri
   导出: { again: "导出", now: "现在导出，导出的文件里没有那一笔" },
   // 「只拿回这一章」（EXP-BATCH4 B2）：同还原——拿回以后屏幕和写入链换成拿回来的那一份，没存上的那一笔跟着没了，拿回之前先存的「还原前」里也没有它。
   拿回: { again: "拿回", now: "现在拿回，那一笔会被盖掉，「还原前」那一份里也没有它" },
+  // 全书替换（EXP-BATCH11 单 30）：换完整份重读，没存上的那一笔跟着没了，「替换前」那一份里也没有它。
+  替换: { again: "替换", now: "现在替换，那一笔会被盖掉，「替换前」那一份里也没有它" },
 };
 export const blockedBefore = (verb: LeaveVerb): string =>
   `${LEAVE_BLOCKED[verb].head ?? `没有${verb}`}：有改动没保存成功。先把它保存好再${LEAVE_BLOCKED[verb].again}——${LEAVE_BLOCKED[verb].now}。`;

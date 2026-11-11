@@ -73,6 +73,7 @@ import { readThreadProposals, useThreadProposals } from "./useThreadProposals";
 import { withPendingLookups } from "./pendingLookups";
 import { countItems, deleteRoundMessage } from "./collabDelete";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
+import { autoRetriedLine, type AutoRetryNote } from "./autoRetry";
 import type { ActiveSummary } from "../api/compaction";
 import { refreshAfterRound, refreshThreadLength, useThreadCompaction, waitCompactionSettled, waitForAttemptSince } from "./compactionStore";
 import { CompactedDivider, LongThreadNotes, TooLongNote } from "./CompactionBits";
@@ -1919,6 +1920,8 @@ function PinnedThread({
   const [autoSnapshotFailure, setAutoSnapshotFailure] = useState<{ detail: string } | null>(null);
   /** 本次会话里每一步替身拍板的结局（`runId:step`）：「AI 自动」气泡上那一行。刷新以后从读回来的 `autoSteps` 算。 */
   const [autoTallies, setAutoTallies] = useState<ReadonlyMap<string, AutoTally>>(() => new Map());
+  /** 替身那一步自动重试过的（合同 `contracts/auto-retry.json` 的 `autoStep.autoRetry`）：同 `autoTallies` 按「哪一次开跑:第几步」记，气泡上那一行跟着说一句。 */
+  const [autoRetryNotes, setAutoRetryNotes] = useState<ReadonlyMap<string, AutoRetryNote>>(() => new Map());
   const onAutoDecisionsRef = useRef(onAutoDecisions);
   onAutoDecisionsRef.current = onAutoDecisions;
   const autoNeedsAuthorRef = useRef(autoNeedsAuthor);
@@ -2044,6 +2047,8 @@ function PinnedThread({
     // 再说话：这一步的结局先记上（气泡一画出来那一行就在），再发。
     const key = `${run.runId}:${step}`;
     setAutoTallies((was) => new Map(was).set(key, tally));
+    const retried = reply.autoRetry;
+    if (retried !== null) setAutoRetryNotes((was) => new Map(was).set(key, retried));
     run.step = step;
     run.phase = "round";
     const picked = reply.next.chosenDirectionId === null ? null : directionPickOf(reply.next.chosenDirectionId);
@@ -2174,7 +2179,13 @@ function PinnedThread({
   /** 「AI 自动」气泡上那一行：本次会话里那一步记着的结局；刷新以后照读回来的那一步算（再照此刻的状态核一遍，`tallyOfRecord`）。 */
   const autoLineOf = (auto: RoundAuto): string | null => {
     const live = autoTallies.get(`${auto.runId}:${auto.step}`);
-    if (live !== undefined) return tallyLine(live);
+    // 替身那一次自动重试过：那一步的结局后面接一句「替身第一次请求失败（…），已自动重试」（本次会话里的；读回来的那几步不带这一格）。
+    const retried = autoRetryNotes.get(`${auto.runId}:${auto.step}`);
+    const retryLine = retried === undefined ? null : `替身${autoRetriedLine(retried)}`;
+    if (live !== undefined) {
+      const line = tallyLine(live);
+      return line === null ? retryLine : retryLine === null ? line : `${line}；${retryLine}`;
+    }
     for (const round of rounds) {
       const record = round.autoSteps?.find((one) => one.runId === auto.runId && one.step === auto.step);
       if (record !== undefined) return tallyLine(tallyOfRecord(record, (itemId) => namingStatuses?.get(itemId)));
@@ -2342,8 +2353,8 @@ function PinnedThread({
     const made = { step: round.auto.step, line };
     autoRows.current.set(round.id, made);
     return made;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `autoLineOf` 每画一次是新的，它读的就是这三样
-  }, [autoTallies, rounds, namingStatuses]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `autoLineOf` 每画一次是新的，它读的就是这四样
+  }, [autoTallies, autoRetryNotes, rounds, namingStatuses]);
   const composerProps = {
     // 框里的字记在哪一格（`chatDrafts.ts`）：框自己订阅那一格，打字不画这一层。
     draftBook,

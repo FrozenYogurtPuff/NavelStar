@@ -26,6 +26,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/book-replace/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Book Replace Preview */
+        post: operations["post_book_replace_preview_book_replace_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/book-replace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Book Replace */
+        post: operations["post_book_replace_book_replace_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/book-replace/{replace_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Book Replace Undo */
+        post: operations["post_book_replace_undo_book_replace__replace_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/export/manuscript": {
         parameters: {
             query?: never;
@@ -3385,6 +3436,18 @@ export interface components {
             evidence: string;
         };
         /**
+         * AutoRetryNote
+         * @description 临时出错自动重试的那一次（`auto_retry`）：第一次失败的那一类（run_errors 的 code）、那一句、等了几秒。
+         */
+        AutoRetryNote: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Waitseconds */
+            waitSeconds: number;
+        };
+        /**
          * AutoStepAuthorStopped
          * @description 作者点了停止（`POST …/auto-step/stop`，单子 order-be-auto-stop）：这一步停在半路。`reason` 是给人看的一句（`auto_stop.STOPPED_REASON`）。
          *
@@ -3470,7 +3533,8 @@ export interface components {
         };
         /**
          * AutoStepFailure
-         * @description 替身那一次调用出错（502）：`error` 恒为 `auto_step_failed`，其余同 `AutoStepError`。不重试，前端停下、把这一句摆出来。
+         * @description 替身那一次调用出错（502）：`error` 恒为 `auto_step_failed`，其余同 `AutoStepError`；`autoRetried`：失败之前已经自动重试过一次（`auto_retry`）。
+         *     前端停下、把这一句摆出来。
          */
         AutoStepFailure: {
             /**
@@ -3484,6 +3548,8 @@ export interface components {
             message: string | null;
             /** Detail */
             detail: string;
+            /** Autoretried */
+            autoRetried: boolean;
         };
         /**
          * AutoStepNeedsAuthor
@@ -3511,6 +3577,7 @@ export interface components {
             dropped: components["schemas"]["AutoStepDropped"][];
             /** Next */
             next: components["schemas"]["AutoStepSay"] | components["schemas"]["AutoStepStop"] | components["schemas"]["AutoStepAuthorStopped"];
+            autoRetry: components["schemas"]["AutoRetryNote"] | null;
         };
         /**
          * AutoStepSay
@@ -3721,6 +3788,132 @@ export interface components {
             maxChars: number;
             /** Progress */
             progress: string;
+        };
+        /** BookReplaceBody */
+        BookReplaceBody: {
+            /**
+             * Find
+             * @description 要找的字（纯子串，不认正则）
+             */
+            find: string;
+            /**
+             * Replace
+             * @description 换成什么（可以是空串：删掉）
+             */
+            replace: string;
+            /**
+             * Casesensitive
+             * @description 区分大小写；不区分时逐字比
+             */
+            caseSensitive: boolean;
+            /**
+             * Parts
+             * @description 勾了哪几类（八类，见合同 parts）
+             */
+            parts: ("text" | "chapterTitle" | "chapterOutline" | "volume" | "planNode" | "concept" | "relation" | "material")[];
+            /**
+             * Revision
+             * @description 预览回包里的 revision；书在那之后变过 → 409 book_changed
+             */
+            revision: number;
+            /**
+             * Excluded
+             * @description 作者取消勾的那几行的 key（没锁的）
+             */
+            excluded: string[];
+            /**
+             * Lockedincluded
+             * @description 锁着、作者勾上的那几行的 key；锁着的不在这里就不换
+             */
+            lockedIncluded: string[];
+        };
+        /**
+         * BookReplaceMissing
+         * @description 撤回时认不得这个 replaceId（`POST /book-replace/{replace_id}/undo` 的 404），或已经撤回过（409）。
+         */
+        BookReplaceMissing: {
+            /**
+             * Error
+             * @enum {string}
+             */
+            error: "replace_not_found" | "already_undone";
+            /** Detail */
+            detail: string;
+        };
+        /** BookReplacePreview */
+        BookReplacePreview: {
+            /** Revision */
+            revision: number;
+            /** Rows */
+            rows: components["schemas"]["ReplaceRow"][];
+            /** Choicehits */
+            choiceHits: components["schemas"]["ChoiceHit"][];
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+        };
+        /** BookReplaceQuery */
+        BookReplaceQuery: {
+            /**
+             * Find
+             * @description 要找的字（纯子串，不认正则）
+             */
+            find: string;
+            /**
+             * Replace
+             * @description 换成什么（可以是空串：删掉）
+             */
+            replace: string;
+            /**
+             * Casesensitive
+             * @description 区分大小写；不区分时逐字比
+             */
+            caseSensitive: boolean;
+            /**
+             * Parts
+             * @description 勾了哪几类（八类，见合同 parts）
+             */
+            parts: ("text" | "chapterTitle" | "chapterOutline" | "volume" | "planNode" | "concept" | "relation" | "material")[];
+        };
+        /** BookReplaceResult */
+        BookReplaceResult: {
+            /** Revision */
+            revision: number;
+            /** Replaceid */
+            replaceId: string;
+            /** Beforeversionid */
+            beforeVersionId: string;
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Rows */
+            rows: number;
+        };
+        /**
+         * BookReplaceStale
+         * @description 预览之后书变过（`POST /book-replace` 的 409）：书一格不动，前端重新预览。
+         */
+        BookReplaceStale: {
+            /**
+             * Error
+             * @constant
+             */
+            error: "book_changed";
+            /** Detail */
+            detail: string;
+            /** Revision */
+            revision: number;
+        };
+        /** BookReplaceUndone */
+        BookReplaceUndone: {
+            /** Revision */
+            revision: number;
+            /** Restored */
+            restored: number;
+            /** Alreadymodified */
+            alreadyModified: components["schemas"]["ReplaceRowRef"][];
         };
         /** CandidateVersion */
         CandidateVersion: {
@@ -4289,6 +4482,29 @@ export interface components {
             auto: number;
             /** Control */
             control: number;
+        };
+        /**
+         * ChoiceHit
+         * @description 单选 / 多选那一格的选项文字里命中了（存的是选项 id，不换，只报数）。
+         */
+        ChoiceHit: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "chapter" | "volume" | "planNode" | "concept" | "relation" | "material";
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Slotid */
+            slotId: string;
+            /** Slotname */
+            slotName: string;
+            /** Timepointid */
+            timePointId: string | null;
+            /** Count */
+            count: number;
         };
         /** Cleared */
         Cleared: {
@@ -6398,6 +6614,80 @@ export interface components {
             /** Aliases */
             aliases?: string[] | null;
         };
+        /**
+         * ReplaceRow
+         * @description 预览里的一行：一样东西的一格（一章的正文、一张卡的别名、一张卡某一刻的说明、一格任意值字段某一刻的值……）。
+         */
+        ReplaceRow: {
+            /** Key */
+            key: string;
+            /**
+             * Part
+             * @enum {string}
+             */
+            part: "text" | "chapterTitle" | "chapterOutline" | "volume" | "planNode" | "concept" | "relation" | "material";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "chapter" | "volume" | "planNode" | "concept" | "relation" | "material";
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Path */
+            path: string;
+            /** Field */
+            field: string;
+            /** Timepointid */
+            timePointId: string | null;
+            /** Slotid */
+            slotId: string | null;
+            /** Slotname */
+            slotName: string | null;
+            /** Count */
+            count: number;
+            /** Snippets */
+            snippets: components["schemas"]["ReplaceSnippet"][];
+            /** Locked */
+            locked: boolean;
+            /** Skipreason */
+            skipReason: ("chapter_title_invalid" | "title_blank" | "alias_blank" | "alias_duplicate") | null;
+        };
+        /** ReplaceRowRef */
+        ReplaceRowRef: {
+            /** Key */
+            key: string;
+            /**
+             * Part
+             * @enum {string}
+             */
+            part: "text" | "chapterTitle" | "chapterOutline" | "volume" | "planNode" | "concept" | "relation" | "material";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "chapter" | "volume" | "planNode" | "concept" | "relation" | "material";
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Field */
+            field: string;
+            /** Timepointid */
+            timePointId: string | null;
+            /** Slotid */
+            slotId: string | null;
+        };
+        /** ReplaceSnippet */
+        ReplaceSnippet: {
+            /** Before */
+            before: string;
+            /** Match */
+            match: string;
+            /** After */
+            after: string;
+        };
         /** RestoreRemovedResponse */
         RestoreRemovedResponse: {
             /** Revision */
@@ -7550,6 +7840,136 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SearchResults"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_book_replace_preview_book_replace_preview_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookReplaceQuery"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookReplacePreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_book_replace_book_replace_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookReplaceBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookReplaceResult"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookReplaceStale"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_book_replace_undo_book_replace__replace_id__undo_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                replace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookReplaceUndone"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookReplaceMissing"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookReplaceMissing"];
                 };
             };
             /** @description Validation Error */

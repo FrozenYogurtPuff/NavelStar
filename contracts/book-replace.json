@@ -1,0 +1,56 @@
+{
+  "why": "全书替换（EXP-BATCH11 单 30，作者 11-10「做，替换里面可以选择都替换哪些部分」；单子 orders/order-be-book-replace.md，八类照 fe 11-11 的提议）。后端 backend/book_replace.py，test_book_replace.py 拿真路由比这里。",
+  "parts": {
+    "keys": ["text", "chapterTitle", "chapterOutline", "volume", "planNode", "concept", "relation", "material"],
+    "defaultChecked": ["text"],
+    "fields": {
+      "text": "章 · 正文",
+      "chapterTitle": "章 · 章名",
+      "chapterOutline": "章 · 章纲",
+      "volume": "卷 · 卷名（title）、卷纲（outline）",
+      "planNode": "计划节点 · 名字（title）、正文（body）、任意值字段（fieldValue）",
+      "concept": "设定卡 · 卡名（title）、别名（aliases）、说明（description）、各刻说明（snapshot）、任意值字段（fieldValue，每一刻一行）",
+      "relation": "关系 · 值（value）、别名（aliases）、说明（description）、各刻说明（snapshot）、任意值字段（fieldValue，每一刻一行）",
+      "material": "参考资料 · 标题（title）、什么时候用（useWhen）、正文（body）"
+    },
+    "note": "字段值只换任意值那一种；单选 / 多选存的是选项 id，命中了只在 choiceHits 里报数、不换（选项文字归分类字段表）。字段值只看那一样现在所在分类 / 故事线模板里的格子（同全书搜索）。"
+  },
+  "match": "纯子串、从前往后不重叠、扫的始终是同一份原文（「老鸦」→「老鸦儿」只换一轮）；caseSensitive=false 时逐字比（同 frontend/src/findReplace.ts 的 matchesAt）。预览、替换、撤回核对用同一个函数，不走 GET /search。",
+  "preview": {
+    "method": "post",
+    "path": "/book-replace/preview",
+    "body": ["find", "replace", "caseSensitive", "parts"],
+    "response": ["revision", "rows", "choiceHits", "counts"],
+    "row": ["key", "part", "kind", "id", "title", "path", "field", "timePointId", "slotId", "slotName", "count", "snippets", "locked", "skipReason"],
+    "rowNote": "一样一行：一章的正文 / 章名 / 章纲、一卷的卷名 / 卷纲、一个计划节点的名字 / 正文 / 某一格任意值、一张卡的卡名 / 别名（几个别名合一行）/ 说明 / 某一刻的说明 / 某一格任意值的某一刻、一份资料的某一格。key 不透明，替换时照抄回来。kind 是 chapter / volume / planNode / concept / relation / material；timePointId 是各刻说明、字段值那一刻（最初那一份是 null）；slotId / slotName 是字段值那一格。count 是这一格里有几处；snippets 最多 5 段（{before, match, after}，前后各 12 个字），count 比 5 多就只给前 5 段。",
+    "locked": "locked=true：这一样此刻有效锁着（锁只挡 AI，作者照样能换；前端缺省不勾）。章、卷、计划节点、参考资料看它自己（含上一级锁下来的）；卡看卡，各刻说明、字段值的某一刻再看卡的那一版。",
+    "skipReason": "换完不合规矩、这一行不会换（前端画成不能勾）：chapter_title_invalid（章名换完是空的，或者换出了系统管的「第 N 章」那种编号）、alias_blank（有一个别名换完是空的）、alias_duplicate（换完两个别名一样了）。别名那一行是整行不换。",
+    "choiceHits": ["kind", "id", "title", "slotId", "slotName", "timePointId", "count"],
+    "counts": "每一类（parts 的 key）一共几处，只数会换的（不含 skipReason 那几行）；锁着的也数在里面。",
+    "note": "只读：不写书、不打「当天第一次改动前」那个点。"
+  },
+  "replace": {
+    "method": "post",
+    "path": "/book-replace",
+    "body": ["find", "replace", "caseSensitive", "parts", "revision", "excluded", "lockedIncluded"],
+    "bodyNote": "find / replace / caseSensitive / parts 同预览；revision 是预览回包里那个；excluded 是作者取消勾的那几行（没锁的）的 key；lockedIncluded 是锁着、作者勾上的那几行的 key——锁着的不在这里就不换。skipReason 那几行怎么都不换。",
+    "response": ["revision", "replaceId", "beforeVersionId", "counts", "rows"],
+    "responseNote": "revision 是换完的；replaceId 撤回用；beforeVersionId 是「替换前」那一份历史版本的 id（同整本还原前存的那一种，历史面板里看得见）；counts 每一类换了几处；rows 换了几行。",
+    "steps": "书在预览之后变过（revision 对不上）→ 409，书一格不动。对得上 → 先存「替换前」进历史 → 一个写事务里把勾了的每一行都换掉（正文那几行按每一处替换挪准节拍范围，UTF-16）→ 提交以后再把同一次替换做在改到的那几章的索引上（失败不影响替换，那几章照旧排队重新索引）。",
+    "errors": {
+      "409": "{\"error\": \"book_changed\", \"detail\", \"revision\"}：书在预览之后变过，revision 是现在的；前端重新预览。",
+      "422": "参数形状不对（find 空串、parts 空、part 不认得）照 FastAPI 那种 422。"
+    }
+  },
+  "undo": {
+    "method": "post",
+    "path": "/book-replace/{replace_id}/undo",
+    "response": ["revision", "restored", "alreadyModified"],
+    "alreadyModified": ["key", "part", "kind", "id", "title", "field", "timePointId", "slotId"],
+    "note": "只撤这一次换掉的那几行：哪一行此刻还是换完那个样子，就放回换之前的（正文那几行连节拍范围一起放回）；那之后又被改过的（或那一样已经不在了）不硬撤、跳过，列进 alreadyModified，别的照撤（不整批拒）。撤回的记录后端按 replaceId 存着，前端不回传正文。索引：撤回后正文的哈希等于原来那一个的章，放回替换前那几行索引；对不上的照旧排队重新索引。",
+    "errors": {
+      "404": "{\"error\": \"replace_not_found\", \"detail\"}：认不得这个 replaceId。",
+      "409": "{\"error\": \"already_undone\", \"detail\"}：这一次已经撤回过。"
+    }
+  }
+}
