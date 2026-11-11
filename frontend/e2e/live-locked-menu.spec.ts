@@ -144,6 +144,8 @@ test("作品包：框照开、导出拿到下载；导入并覆盖、切换、�
   let box = await openFromMenu(page, "导出 / 导入作品包…", "导出 / 导入作品包");
   const downloading = page.waitForEvent("download");
   await box.getByRole("button", { name: "导出作品包" }).click();
+  // 单 34 起先勾带哪几样（这里照缺省），再按框里那颗「导出」。
+  await box.getByRole("dialog", { name: "导出作品包" }).getByRole("button", { name: "导出", exact: true }).click();
   const download = await downloading;
   expect(download.suggestedFilename()).toMatch(/\.zip$/);
   const exported = join(world.dir, "作品包.zip");

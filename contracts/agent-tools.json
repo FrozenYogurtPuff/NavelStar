@@ -53,6 +53,10 @@
   "read_proposal_versions": [
     "item_id"
   ],
+  "read_earlier_rounds": [
+    "from_round",
+    "to_round"
+  ],
   "read_context_list": [
     "chapter_id",
     "beat_id",

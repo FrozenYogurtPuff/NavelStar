@@ -27,7 +27,9 @@ function isSummary(value: unknown): value is ManagedThreadSummary {
     typeof value.updatedAt === "string" &&
     typeof value.roundCount === "number" &&
     typeof value.deletedRoundCount === "number" &&
-    (value.firstMessage === null || typeof value.firstMessage === "string")
+    (value.firstMessage === null || typeof value.firstMessage === "string") &&
+    // 单 37（be-lastmsg 0abac3e）：最新一轮没单删的作者原话，截 200 字；一轮都没有是 null。必有（合同 `contracts/collab-manage.json`）。
+    (value.lastMessage === null || typeof value.lastMessage === "string")
   );
 }
 

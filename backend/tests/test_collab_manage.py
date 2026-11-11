@@ -372,3 +372,32 @@ def test_a_handoff_drafted_in_a_deleted_round_is_hidden_from_the_sidebar_and_the
     assert [one["id"] for one in client.get(f"/agent/threads/{T}").json()["handoffs"]] == [first]
     assert [one["id"] for one in client.get(f"/agent/manage/threads/{T}").json()["handoffs"]] == [first, second]
     assert [one["id"] for one in handoff_store.list_handoffs(str(seeded), T)] == [first]
+
+
+def test_each_conversation_in_the_list_carries_its_latest_line(seeded: Path, script: _Script) -> None:
+    """单 37（作者 11-11：列表里那一行的小字是「最新一轮用户输入的截断」）：每条带 lastMessage——最新一轮**没单删的**作者原话，截 200 字（同
+    firstMessage）。三轮 → 第三轮；单删第三轮 → 第二轮（第一句照旧）；撤回删除 → 又是第三轮。整条删掉的那一条照样有（它的轮次没有单删）；
+    一轮都没有是 null。变异点：不排除单删的轮（单删第三轮以后还是第三轮）。"""
+    client = TestClient(create_app(seeded))
+    last = "最后一句" + "长" * 300
+    for index, words in enumerate(("第一句", "第二句", last), start=1):
+        assert _say(seeded, "a", words, f"run-a{index}")[0] == 200
+    assert _say(seeded, "b", "只说了一句", "run-b1")[0] == 200
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        conn.execute("INSERT INTO thread(id,focus_json,created_at,updated_at) VALUES('empty','{}','2026-11-11T00:00:00Z','2026-11-11T00:00:00Z')")
+    conn.close()
+
+    def lines() -> dict[str, tuple[str | None, str | None]]:
+        return {one["threadId"]: (one["firstMessage"], one["lastMessage"]) for one in client.get("/agent/manage/threads").json()}
+
+    assert lines() == {"a": ("第一句", last[:200]), "b": ("只说了一句", "只说了一句"), "empty": (None, None)}
+    third = client.get("/agent/threads/a").json()["rounds"][2]["id"]
+    assert client.delete(f"/agent/threads/a/rounds/{third}").status_code == 200
+    assert lines()["a"] == ("第一句", "第二句")
+    assert client.post(f"/agent/manage/threads/a/rounds/{third}/restore").status_code == 200
+    assert lines()["a"] == ("第一句", last[:200])
+    # 整条删掉（删了它唯一显示中的那一轮）：那一轮没有单删，lastMessage 照样是它。
+    only = client.get("/agent/threads/b").json()["rounds"][0]["id"]
+    assert client.delete(f"/agent/threads/b/rounds/{only}").status_code == 200
+    deleted = {one["threadId"]: one for one in client.get("/agent/manage/threads", params={"status": "deleted"}).json()}
+    assert deleted["b"]["lastMessage"] == "只说了一句"

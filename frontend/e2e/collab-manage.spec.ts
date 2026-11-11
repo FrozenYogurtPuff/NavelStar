@@ -153,7 +153,7 @@ test.describe("协作对话管理（单 35）", () => {
     const dialog = await openManage(page);
     const row = dialog.locator(`[data-manage-thread="${thread}"]`);
     await expect(row).toBeVisible();
-    await expect(row).toContainText("另删掉 1 轮");
+    await expect(row).toContainText("已删除 1 轮");
     await row.click();
     const deletedRound = dialog.locator('[data-manage-round-deleted="true"]');
     await expect(deletedRound).toHaveCount(1);
@@ -196,7 +196,7 @@ test.describe("协作对话管理（单 35）", () => {
     await expect.soft(badge, "历史红点还数着删掉那一轮的提议").toHaveText(/^1 条提议没处理$/);
   });
 
-  test("删整条 → 管理里「已删除」→ 恢复 → 回到协作栏的对话列表", async ({ page, world }) => {
+  test("删整条 → 管理里「已删除」→ 撤回删除 → 回到协作栏的对话列表", async ({ page, world }) => {
     const thread = "e2e-collab-manage-b";
     await twoRounds(world, thread);
     await openChapter(page);
@@ -215,9 +215,11 @@ test.describe("协作对话管理（单 35）", () => {
     await expect(listed).toHaveAttribute("data-manage-status", "deleted");
     await listed.click();
     await expect(dialog.locator("[data-manage-thread-status]")).toHaveText("已删除");
-    // 已删除那一条：没有「在协作栏打开」（先恢复，后端接着说已删除的回 409 `thread_deleted`）。
+    // 已删除那一条：没有「在协作栏打开」（先撤回删除，后端接着说已删除的回 409 `thread_deleted`）。整条的那一颗叫「撤回删除」（单 37：~~「恢复」~~）。
     await expect(dialog.getByRole("button", { name: "在协作栏打开" })).toHaveCount(0);
-    await dialog.getByRole("button", { name: "恢复", exact: true }).click();
+    await expect(dialog.getByRole("button", { name: "恢复", exact: true })).toHaveCount(0);
+    await expect(dialog.locator('[data-manage-action="restore"]')).toHaveText("撤回删除");
+    await dialog.locator('[data-manage-action="restore"]').click();
     await expect(dialog.locator("[data-manage-thread-status]")).toHaveText("显示中");
     await dialog.getByRole("button", { name: "关闭协作对话管理" }).click();
     await expect(sidebar(page).locator(`[data-thread-row="${thread}"]`)).toBeVisible();

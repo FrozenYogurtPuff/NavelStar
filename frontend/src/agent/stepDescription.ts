@@ -23,6 +23,8 @@ import { looksLikeId, namingIds, withoutIds } from "../idLike";
 type Json = Record<string, unknown>;
 
 const MAX_CANDIDATES = 8;
+/** 「前面的对话」那一步底下，每一轮作者那一句最多印几个字（`read_earlier_rounds`，单 33 第二步）。 */
+const EARLIER_AUTHOR_CHARS = 60;
 
 function isObject(value: unknown): value is Json {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -538,6 +540,27 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     const total = typeof result.total === "number" ? result.total : versions.length;
     const target = versions.map((one) => str(one.target)).find((one) => one !== null) ?? null;
     return joined([`${target === null ? "" : `${target} · `}共 ${total} 版`, ...rows]);
+  },
+  /*
+    前面的对话（单 33 第二步）：先一行「第 3–5 轮 · 共 12 轮」，再一轮一行作者那一句（收成一行，长的截断）。AI 当时说的话、调过的工具不印：那几轮在协作栏里
+    往上翻就看得到，这一步只说 AI 翻了哪几轮。轮号不对（后端回 `error`，「没有这几轮：……」）照印它那句话。
+  */
+  read_earlier_rounds(result) {
+    const error = str(result.error);
+    if (error !== null) return error;
+    const rounds = list(result.rounds).filter(isObject);
+    const numbers = rounds.map((one) => one.round).filter((one): one is number => typeof one === "number");
+    if (numbers.length === 0) return null;
+    const first = numbers[0];
+    const last = numbers[numbers.length - 1];
+    const total = typeof result.total_rounds === "number" ? ` · 共 ${result.total_rounds} 轮` : "";
+    const rows = rounds.map((one) => {
+      if (typeof one.round !== "number") return null;
+      const said = oneLine(str(one.author));
+      if (said === null) return null;
+      return `第 ${one.round} 轮：${said.length > EARLIER_AUTHOR_CHARS ? `${said.slice(0, EARLIER_AUTHOR_CHARS)}…` : said}`;
+    });
+    return joined([`${first === last ? `第 ${first} 轮` : `第 ${first}–${last} 轮`}${total}`, ...rows]);
   },
   /*
     章节目录（2026-09-24）：先说一共几章，再一章一行（卷 · 章名 · 字数 · 有没有章纲），这一页之后还有的话说还有几章、下一页从第几章起

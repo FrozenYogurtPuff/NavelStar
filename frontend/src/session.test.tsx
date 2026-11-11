@@ -1211,9 +1211,8 @@ describe("SessionProvider · 撤回：墓碑与复原", () => {
     act(() => session().flushAllWrites());
     await waitFor(() => expect(session().saveStatus).toBe("saved"));
     const sent = traffic(spy);
-    expect(sent.find((call) => call.method === "PUT" && call.url === "/api/chapters/c3/text")?.body).toEqual({
-      text: sentText,
-    });
+    // 正文那一笔连同整组范围（BEATUNDO，`beatRanges`）：这里只认正文那一格。
+    expect((sent.find((call) => call.method === "PUT" && call.url === "/api/chapters/c3/text")?.body as { text?: string } | undefined)?.text).toBe(sentText);
     expect(sent.some((call) => call.method === "PUT" && call.url === "/api/chapters/c3/outline")).toBe(true);
     expect(screen()).toEqual({ text: sentText, outline: sentOutline, timePointId: doomed.timePointId });
 
@@ -1563,7 +1562,8 @@ describe("SessionProvider · 拆章 / 拆节拍", () => {
     expect(textAt, "正文那一笔没发").toBeGreaterThan(-1);
     expect(splitAt, "拆章没发").toBeGreaterThan(-1);
     expect(textAt).toBeLessThan(splitAt);
-    expect(calls[textAt].body).toEqual({ text: `${SA_TEXT}补` });
+    // 正文那一笔连同整组范围（BEATUNDO，`beatRanges`）：这里只认正文那一格。
+    expect((calls[textAt].body as { text?: string }).text).toBe(`${SA_TEXT}补`);
     expect(calls[splitAt].body).toEqual({ newChapterId: "sN", offset: 11, newTitle: "火起" });
     // 本地已经没有这一章：什么都不发，~~回 false~~ 交回「没写」和为什么（fe-frozen2：`false` 在面板上是「作者取消」，卡上一句不说）。
     expect(session().splitChapter("nope", { newChapterId: "x", offset: 1, newTitle: "x" }, () => {})).toEqual({
@@ -2018,7 +2018,7 @@ describe("SessionProvider · 合并章 / 合并节拍", () => {
     expect(textAt, "正文那一笔没发").toBeGreaterThan(-1);
     expect(mergeAt, "合并没发").toBeGreaterThan(-1);
     expect(textAt).toBeLessThan(mergeAt);
-    expect(calls[textAt].body).toEqual({ text: `${SB_TEXT}补` });
+    expect((calls[textAt].body as { text?: string }).text).toBe(`${SB_TEXT}补`);
     // 两格恰好这两个键；`chapterIds` 的先后原样（后端按它拼正文、判相邻，采纳绑定比有序全等）。
     expect(calls[mergeAt].body).toEqual({ chapterIds: ["sA", "sB"], keepChapterId: "sA" });
     expect(Object.keys(calls[mergeAt].body as object).sort()).toEqual(["chapterIds", "keepChapterId"]);

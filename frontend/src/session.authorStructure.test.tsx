@@ -113,7 +113,7 @@ describe("作者拆章（splitChapterHere）", () => {
     const splitAt = calls.findIndex((call) => call.method === "POST" && call.url === "/api/chapters/sA/split");
     expect(textAt, "没存的字那一笔没发").toBeGreaterThan(-1);
     expect(textAt).toBeLessThan(splitAt);
-    expect(calls[textAt].body).toEqual({ text: typed });
+    expect((calls[textAt].body as { text?: string }).text).toBe(typed);
     const body = calls[splitAt].body as { newChapterId: string; offset: number; newTitle: string };
     expect(body).toEqual({ newChapterId: expect.stringMatching(ULID), offset: 11, newTitle: "火起" });
     expect(titles(session)).toEqual(["雨夜", "火起", "两段", "空章"]);

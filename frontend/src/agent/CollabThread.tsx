@@ -73,6 +73,9 @@ import { readThreadProposals, useThreadProposals } from "./useThreadProposals";
 import { withPendingLookups } from "./pendingLookups";
 import { countItems, deleteRoundMessage } from "./collabDelete";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
+import type { ActiveSummary } from "../api/compaction";
+import { refreshAfterRound, refreshThreadLength, useThreadCompaction, waitCompactionSettled, waitForAttemptSince } from "./compactionStore";
+import { CompactedDivider, LongThreadNotes, TooLongNote } from "./CompactionBits";
 import {
   AGENT_CHAT_URL,
   deleteRound,
@@ -521,6 +524,11 @@ export type CollabThreadProps = {
    */
   onStartNewThread?: (text: string) => boolean;
   /**
+   * 「＋ 新对话」那一颗（同抬头那一颗，`VariantAWrite` 的 `newThread`）：长对话提示条、太长失败那一句里各摆一颗（单 33 第二步：「＋ 新对话」照单 32 新开）。
+   * 不传 = 那两处的「＋ 新对话」灰着（单独挂这一格的测试）。
+   */
+  newThread?: { blocked: boolean; onNew: () => void };
+  /**
    * 重挂这一条的计数（EXP-BATCH15 单 35）：「协作对话管理」里撤回删除了这一条的一轮、恢复了整条，外面加一，这一格连 runtime 一起重挂、从库里重读
    * （同换一条对话那一下）。正在回答时外面不加——重挂会把正在跑的那一轮停掉。
    */
@@ -688,6 +696,7 @@ function PinnedThread({
   transcriptMounted = true,
   onComposerSend,
   onStartNewThread,
+  newThread,
   onConversationState,
   onRoundDeleted,
   quote = "",
@@ -1461,6 +1470,24 @@ function PinnedThread({
   }, [roundEnds]);
 
   /**
+   * 这条对话多长、压缩到哪了（长对话第二步，单 33 ④ ⑤）：挂上这一条时、每一轮说完（说完、停下、出错都算）读一次。提示条、分隔线、抬头那颗「压缩」读的都是
+   * 这一份（`compactionStore.ts`）；后端在压就接着每秒读，压完不再读。
+   */
+  useEffect(() => {
+    if (roundEnds === 0) {
+      void refreshThreadLength(threadId);
+      return;
+    }
+    // 一轮说完：过了自动线的话后端在收尾之后另起线程压，跟一小会儿（`refreshAfterRound`），别只读那一下看成「没在压」。
+    let alive = true;
+    void refreshAfterRound(threadId, () => alive && mounted.current);
+    return () => {
+      alive = false;
+    };
+  }, [threadId, roundEnds]);
+  const compaction = useThreadCompaction(threadId);
+
+  /**
    * 这一轮回完了：按它发出去时的 runId 去要用了多少、用的哪个模型（作者 2026-10-15），回来了按位置记上，气泡底下那一行、抬头那一行右边那一格就换成它（进行中那一份先画着，作者 10-16）。
    * 停掉的那一轮后端正在存（`dispatch` 的收尾），一时要不到（404）就隔一会儿再要，越隔越久，几秒之后不再要——要不到就不画，不编一行数。
    */
@@ -1571,6 +1598,47 @@ function PinnedThread({
     () => (lastRound === null || !lastRetryable ? undefined : () => retryOfLatest.current(lastRound)?.()),
     [lastRound, lastRetryable],
   );
+
+  /*
+    太长失败（单 33 第二步，合同 `contracts/long-chat-2.json` 的 `tooLong`）：对话本身太长、一轮失败了（`thread_too_long`）——后端报这一句的同时已经在后台开压。
+    这一格等**这一次**压完（`waitForAttemptSince`：不在压了、结果是这一句发出去之后的那一次），压成了（`replaced`）就照「重试」那条路把作者那一句重发一次
+    （同 `retryOf`：原来那一次带的那几格原样带上）；只重发一次——重发出去的那一次又是太长、或者这次没压成，就不再重发：那一轮里照旧是那句话，底下给
+    「压缩」「＋ 新对话」两颗（`TooLongNote`），「重试」不摆（照原样再发还是太长）。等的时候底下一句「正在压缩前面的轮次，完成后自动重新发送。」
+  */
+  const tooLongFailure = roundFailure !== null && roundFailure.kind === "thread_too_long" ? roundFailure : null;
+  const [tooLong, setTooLong] = useState<"waiting" | "gave_up" | null>(null);
+  /** 自动重发出去的那一次是第几次发送（`sentForwarded` 的位置）：那一次又失败了就不再重发。 */
+  const tooLongResentAt = useRef<number | null>(null);
+  const lastRoundRef = useRef(lastRound);
+  lastRoundRef.current = lastRound;
+  useEffect(() => {
+    if (tooLongFailure === null) {
+      setTooLong(null);
+      return;
+    }
+    const failedAt = sentForwarded.current.length - 1;
+    const sentWhen = failedAt >= 0 ? sentAt.current[failedAt] : undefined;
+    if (failedAt < 0 || sentWhen === undefined || tooLongResentAt.current === failedAt) {
+      setTooLong("gave_up");
+      return;
+    }
+    let alive = true;
+    setTooLong("waiting");
+    void waitForAttemptSince(threadId, sentWhen, () => alive && mounted.current).then((attempt) => {
+      if (!alive || !mounted.current) return;
+      const round = lastRoundRef.current;
+      const again = attempt?.outcome === "replaced" && round !== null ? retryOfLatest.current(round) : undefined;
+      if (again === undefined) {
+        setTooLong("gave_up");
+        return;
+      }
+      tooLongResentAt.current = sentForwarded.current.length;
+      again();
+    });
+    return () => {
+      alive = false;
+    };
+  }, [tooLongFailure, threadId]);
 
   /*
    * 快速跳转导航条（B4，design §5；D17–D19、D25、D26）。只在对话那一片摊着、历史没开、至少两轮时挂（D18）：「协作」
@@ -1967,6 +2035,12 @@ function PinnedThread({
       finishAuto({ kind: "stopped" }, true);
       return;
     }
+    /*
+      长对话（单 33 第二步，合同 `autoMode`）：上一步说完过了自动线的话，后端在后台压——发下一步之前等它压完（`compaction.running` 变 false）。
+      不在压只是读一次就过。
+    */
+    await waitCompactionSettled(threadId, () => autoRef.current === run && !run.cancelled);
+    if (autoRef.current !== run || run.cancelled) return;
     // 再说话：这一步的结局先记上（气泡一画出来那一行就在），再发。
     const key = `${run.runId}:${step}`;
     setAutoTallies((was) => new Map(was).set(key, tally));
@@ -2384,7 +2458,9 @@ function PinnedThread({
                 quoteReveal={quoteReveal}
                 autoOf={autoOf}
                 renderHandoff={renderHandoff}
-                retryLast={retryLast}
+                retryLast={tooLongFailure !== null ? undefined : retryLast}
+                threadId={threadId}
+                compacted={compaction.length?.compaction.active ?? null}
               />
               </div>
               </VersionThreadContext.Provider>
@@ -2406,6 +2482,10 @@ function PinnedThread({
             {roundFailure !== null && rounds.length === 0 && <FailureNote failure={roundFailure} />}
             {/* 自动模式停下了：对话底下一句为什么停（单子第 4 条）。下一次发送时收掉。 */}
             {autoEnd !== null && <AutoEndNote end={autoEnd} />}
+            {/* 太长失败（单 33 第二步）：在压、压完自动重发一次 / 重发过还是太长时的两颗按钮。 */}
+            {tooLong !== null && <TooLongNote phase={tooLong} threadId={threadId} answering={running} newThread={newThread} />}
+            {/* 长对话（单 33 第二步）：过提示线那一条、正在压、压缩没成那一句。太长失败那一段挂着时不另说。 */}
+            {tooLong === null && <LongThreadNotes threadId={threadId} answering={running} newThread={newThread} />}
           </div>
         )}
         {/*
@@ -2659,6 +2739,10 @@ type RoundListProps = {
   renderHandoff: RenderHandoff;
   /** 最后一轮那颗「重试」（`retryOf` 那一份，按「哪一轮、能不能重试」记一个）。 */
   retryLast: (() => void) | undefined;
+  /** 这一格跑的是哪条对话（分隔线上「撤回压缩」「查看摘要」要它）。 */
+  threadId: string | null;
+  /** 正在用的那一份压缩摘要（单 33 第二步）：分隔线画在它管到的最后一轮后面。没压过、撤回了是 `null`。 */
+  compacted: ActiveSummary | null;
 };
 
 /**
@@ -2690,7 +2774,19 @@ const RoundList = memo(function RoundListBody({
   autoOf,
   renderHandoff,
   retryLast,
+  threadId,
+  compacted,
 }: RoundListProps) {
+  /*
+    压到的位置（单 33 第二步，合同 `compaction.active`）：分隔线画在 `lastRoundId` 那一轮后面。本次会话里跑出来的轮次屏幕上是另一个 id（`serverRoundIdOf`），
+    认不出就按轮号（`lastRound`：显示中的轮次从 1 数，同屏幕上的「第 N 轮」）。屏幕上照旧显示全部轮次。
+  */
+  const byId = compacted === null ? -1 : rounds.findIndex((round) => round.id === compacted.lastRoundId);
+  const dividerAfter = compacted === null ? -1 : byId >= 0 ? byId : compacted.lastRound - 1;
+  const divider =
+    compacted === null || threadId === null || dividerAfter < 0 || dividerAfter >= rounds.length ? null : (
+      <CompactedDivider threadId={threadId} active={compacted} />
+    );
   return (
     <>
     {rounds.map((round, index) => {
@@ -2723,6 +2819,7 @@ const RoundList = memo(function RoundListBody({
               onOpen={() => setUnfolded((was) => new Set(was).add(round.id))}
               onShow={(item) => showVersion(rootOf(item), item.id)}
             />
+            {index === dividerAfter && divider}
           </Fragment>
         );
       }
@@ -2770,6 +2867,7 @@ const RoundList = memo(function RoundListBody({
           renderHandoff={renderHandoff}
           onRetry={last ? retryLast : undefined}
         />
+        {index === dividerAfter && divider}
         </Fragment>
       );
     })}

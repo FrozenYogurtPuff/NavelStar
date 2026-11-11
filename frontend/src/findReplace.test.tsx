@@ -485,15 +485,11 @@ describe("章内查找 · 接到正文上", () => {
     );
     expect(stored?.body?.text).toBe(expected);
 
-    await waitFor(() =>
-      expect(
-        calls.filter((call) => call.url.endsWith("/api/chapters/c3/beat-ranges")),
-      ).toHaveLength(1),
-    );
-    const sent = calls.find((call) =>
-      call.url.endsWith("/api/chapters/c3/beat-ranges"),
-    );
-    const ranges = (sent?.body?.ranges ?? []) as {
+    // 范围和正文同一笔（BEATUNDO，合同 `contracts/text-with-ranges.json`）：~~另发一笔 beat-ranges~~。
+    expect(
+      calls.filter((call) => call.url.endsWith("/api/chapters/c3/beat-ranges")),
+    ).toHaveLength(0);
+    const ranges = (stored?.body?.beatRanges ?? []) as {
       beatId: string;
       range: BeatTextRange | null;
     }[];

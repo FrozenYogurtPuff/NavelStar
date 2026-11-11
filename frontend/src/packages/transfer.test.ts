@@ -25,7 +25,7 @@ const exported = (filename: string): Fetched<PackageArtifact> => ({
   value: { blob: new Blob(["zip"]), filename },
 });
 
-const imported: Fetched<PackageImported> = { ok: true, value: { imported: true } };
+const imported: Fetched<PackageImported> = { ok: true, value: { imported: true, modelSettings: null } };
 
 /** 旧包那条自动存档点在历史版本列表里显示成的那个名字——现在它不在列表里了。 */
 const beforeImportRow = versionTitle({

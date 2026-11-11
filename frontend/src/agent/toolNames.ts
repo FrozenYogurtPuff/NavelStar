@@ -72,6 +72,8 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   read_note: "读取笔记",
   // 同一处的每一版（作者 10-28，单子 order-be-ai-sees-versions）：作者点「继续抽卡」出来的那几版，AI 融合、取长补短之前先看。
   read_proposal_versions: "看同一处的几个版本",
+  // 按轮号读这条对话前面的对话（单 33 第二步）：对话压缩过以后前面几轮只剩摘要，AI 要细节就翻回去读。
+  read_earlier_rounds: "查看前面的对话",
   read_timeline: "读取时间点",
   read_context_list: "重算上下文清单",
   // 提议的那几个。动词跟摘要句一致：加 / 挪 / 改 / 删 / 建 / 移，各是各的。

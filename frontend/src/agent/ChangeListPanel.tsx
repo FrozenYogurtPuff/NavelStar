@@ -767,6 +767,12 @@ type ItemActions = {
   /** 这份清单里判成「失败」的那几条（`failedProposals`）。卡上写「失败」、灰暗、不摆应用 / 放弃。 */
   failed: ReadonlySet<string>;
   /**
+   * 「协作对话管理」里（`manage`）这一条是不是已删除那几轮提的（单删的一轮、整条删掉的对话；`ChangeSetView.deleted`，单 35）。是的话待处理的卡**只读**：
+   * 不摆「应用」「放弃」「继续抽卡」，「就用这一处」灰着，卡上一行「撤回删除后可以处理」（DELETEDRO，CONTROL 11-11）——从作者删掉的对话里往书里写、
+   * 往已删除的对话里再开一轮（后端 409 `thread_deleted`），都不是作者删它时想要的。已采纳的照旧能「撤回」（单 35 原样）。协作栏那几处恒 false。
+   */
+  inDeletedRound: (item: ChangeItemView) => boolean;
+  /**
    * 挂在这条对话里待定的新故事线 / 新节点上的那几条新节点（C1 1.2，`planChain.ts`）：链叠得起来的，「应用」就是连同链上那几条一起
    * 采纳；依赖的那条放弃了的，采纳不了、卡上说为什么。
    */
@@ -1148,6 +1154,8 @@ function Item({
   // **判定永远对着作者当前的作品算**，展开里那几条也一样（§二 命门）。`place` 从头到尾
   // 没有参与这一句，也没有参与下面任何一个 `actions.adopt(item, verdict.apply)`。
   const verdict = assess(item, work);
+  /** 已删除那几轮里的待处理卡：只读（`inDeletedRound`，DELETEDRO）。 */
+  const inDeleted = actions.inDeletedRound(item);
   const chain = actions.chains.get(item.id);
   /** 接在「同一处」前一步后面、自己单独判「找不到」的那一步：它在等，不是失败（§4.7）。挂在待定的线 / 上级上的新节点同理（C1 1.2）。 */
   const together = togetherOf(item, place, verdict) ?? chainTogetherOf(item, chain, verdict);
@@ -1339,8 +1347,8 @@ function Item({
               <button
                 type="button"
                 className={`inline-flex items-center gap-1 ${BUTTON} mt-1`}
-                disabled={busy || locking || hereLocked !== null}
-                title={autoTitle ?? lockTitle ?? hereLocked ?? undefined}
+                disabled={busy || locking || hereLocked !== null || inDeleted}
+                title={inDeleted ? DELETED_READONLY_NOTE : (autoTitle ?? lockTitle ?? hereLocked ?? undefined)}
                 onClick={stopRow(() => {
                   // 落点是作者指的这一处，不是算出来的——这条路存在的全部意义就是不替他猜。
                   const picked = applyAtOccurrence(item, work, occurrence.index);
@@ -1566,10 +1574,22 @@ function Item({
       jump={onScreen === null ? undefined : { run: () => actions.preview.toggle(onScreen), title: PREVIEW_TITLE, pressed: previewing }}
       details={details}
       notes={notes}
-      footer={footer}
+      // 已删除那几轮里：不摆那一行按钮（应用 / 放弃 / 继续抽卡），换成一行小字（DELETEDRO）。
+      footer={
+        inDeleted ? (
+          <p data-card-note="deleted-readonly" className="mt-2 text-[12px] leading-5 text-[#81766d]">
+            {DELETED_READONLY_NOTE}
+          </p>
+        ) : (
+          footer
+        )
+      }
     />
   );
 }
+
+/** 已删除那几轮里的待处理卡上那一行（DELETEDRO，CONTROL 11-11 给的那一句）。 */
+export const DELETED_READONLY_NOTE = "撤回删除后可以处理";
 
 /**
  * 作者「改一改」过的那一条要留个记号：屏幕上这句话已经不是 agent 原样提的了。摆在首行 badge 后面。「改一改」作者 2026-10-11 从卡上撤了，
@@ -2170,6 +2190,8 @@ export function deckFacts(
       needsAuthor: null,
     };
   }
+  // 已删除那几轮里的待处理卡只读（DELETEDRO）：胶囊那一侧也不给「应用」。
+  if (actions.inDeletedRound(item)) return { adopt: null, undoable: false, unsaved: false, targetLocked: false, lockedTitle: null, needsAuthor: null };
   const verdict = assess(item, work);
   const chain = actions.chains.get(item.id);
   /*
@@ -3991,6 +4013,8 @@ export function ChangeListPanel({
    * （`plain`），否则这一层自己的理由（`undoWhy`），都没有就是 `UNDO_BLOCKED_WHY`；这一层判得过、后端说撤不回（锁着、那一卷没了……）——后端那一句。
    * ~~都没有就是「已经修改，无法撤回」~~：卡上拼出来是「已无法撤回：已经修改，无法撤回」，「为什么」那半句又说了一遍「撤不回」。
    */
+  /** 已删除那几轮（单删的、整条删的）提的那几组（`manage` 里才有；协作栏读的本来就只有活着的，恒空）。DELETEDRO。 */
+  const deletedSetIds = new Set(manage ? (sets ?? []).filter((set) => set.deleted === true).map((set) => set.id) : []);
   const undoBlocked = (item: ChangeItemView): string | null => {
     if (!manage || item.status !== "adopted") return null;
     const check = undoChecks[item.id]?.check ?? null;
@@ -4282,6 +4306,7 @@ export function ChangeListPanel({
       run: undo,
       blocked: undoBlocked,
     },
+    inDeletedRound: (item) => deletedSetIds.has(item.setId),
   };
 
   if (failure !== null) {

@@ -576,6 +576,8 @@ _WRITERS: dict[str, Callable[[Path], object]] = {
     # 每个模型能接多长（单 33 第一步 ②）：作者填的、撞过「太长」记下的。
     "set_context_window": lambda book: settings.set_context_window("base", "m1", 64_000),
     "learn_context_window": lambda book: settings.learn_context_window("base", "m1", 30_000),
+    # 导入作品包、作者点了「把包里的模型设置加进来」（单 34）。
+    "add_imported_model_settings": lambda book: settings.add_imported_model_settings({"profiles": [{"id": "base", "name": "包里的"}]}),
 }
 
 

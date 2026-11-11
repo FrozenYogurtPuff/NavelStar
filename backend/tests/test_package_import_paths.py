@@ -137,7 +137,7 @@ def test_a_package_with_folders_and_dot_segments_still_imports(tmp_path: Path, s
     rebuilt = [("history/", b""), ("./work.sqlite3", entries.pop("work.sqlite3"))]
     rebuilt += [(name.replace("history/", "history//", 1), content) for name, content in entries.items()]
 
-    assert import_package(target, _zip(rebuilt)) == {"imported": True}
+    assert import_package(target, _zip(rebuilt)) == {"imported": True, "modelSettings": None}  # 单 34：包里没带模型设置是 null
     assert _title(target) == "导入的新书"
     assert (target / "history" / f"{version['id']}.sqlite3").is_file()
     assert version["id"] in {row["id"] for row in list_versions(target)}

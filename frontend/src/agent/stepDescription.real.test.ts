@@ -122,5 +122,13 @@ describe("「过程」那几步对着真回包画（单子 order-fe-steps-real-s
     expect(lines("rc_find_style_examples")[0]).toMatch(/^青绫纸：/);
     expect(lines("rc_read_proposal_versions")).toEqual(["写作守则「对白里少用感叹号。」 · 共 1 版", "版本 1 · 还在待定"]);
     expect(step("rc_decide_proposals")).toBe("照你的话拒绝了「写作守则「对白里少用感叹号。」」");
+    // 前面的对话（LCHAT2 那一轮录的，单 33 第二步）：第几轮到第几轮、共几轮，一轮一行作者那一句；轮号不对照印后端那句话。
+    expect(lines("rc_read_earlier_rounds")).toEqual([
+      "第 1–3 轮 · 共 3 轮",
+      "第 1 轮：把那几个读工具都调一遍",
+      "第 2 轮：看看那一条的几版，再拒掉它",
+      "第 3 轮：此刻在青绫抵司，看看沈砚前后怎么变的",
+    ]);
+    expect(step("rc_read_earlier_rounds_missing")).toBe("没有这几轮：这条对话现在一共 3 轮，轮号从 1 数。");
   });
 });
