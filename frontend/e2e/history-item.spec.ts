@@ -10,7 +10,7 @@ import { startSampleWorld, type World } from "./lib/world";
  * 1. 探针 A：早上存过一份（c5 有字）；之后改了 c1、删了 c5 →「早上」那一份「和当前比」里点开 c5「只拿回这一样」→ 确认框说会放回原来的位置
  *    → 拿回：c5 回来、字在；今天 c1 那一笔还在；多了一份「还原前」（拿回本身能从历史退回去）。
  * 2. 沈砚的历史：早上、中午各存一份，说明各不同 → 设定卡那一栏「这张卡的历史」→ 列出各份里的样子 → 从早上那一份「只拿回这一版」→ 说明回到早上那样。
- * 3. 比对里搜和筛：下午那一份相比早上删了一章、改了沈砚、加了一章 → 搜「沈砚」只剩沈砚那一条；只看「删掉」只剩删掉的那一章。
+ * 3. 比对里搜和筛：下午那一份相比早上删了一章（第 5 章「火班」）、改了沈砚、加了一章 → 搜「沈砚」只剩沈砚那一条；只看「删掉」只剩删掉的那一章。
  * 4. 拿回时有一笔刚打的字没存上（那一笔存档压在半路）：先等它存上才拿回，那几个字还在。
  *
  * 截图在仓库的 `.tmp/history-item/`：拿回一样的确认、一样东西的历史、搜和筛。
@@ -156,18 +156,18 @@ test("比对里搜和筛：搜「沈砚」只剩沈砚那一条；只看「删�
   const history = await openHistory(page);
   await pickVersion(history, "下午");
   const rows = history.locator("[data-change-row]");
-  await expect(rows.filter({ hasText: "南市" })).toBeVisible();
+  await expect(rows.filter({ hasText: "火班" })).toBeVisible();
   await expect(rows.filter({ hasText: "沈砚" })).toBeVisible();
   await expect(rows.filter({ hasText: "雨夜追查" }).first()).toBeVisible();
 
   await history.locator("[data-compare-search]").fill("沈砚");
-  await expect(rows.filter({ hasText: "南市" })).toHaveCount(0);
+  await expect(rows.filter({ hasText: "火班" })).toHaveCount(0);
   await expect(rows.filter({ hasText: "沈砚" })).toBeVisible();
   await shoot(history, "3-search-filter.png");
 
   await history.locator("[data-compare-search]").fill("");
   await history.getByRole("group", { name: "只看" }).getByRole("button", { name: "删掉", exact: true }).click();
-  await expect(rows.filter({ hasText: "南市" })).toBeVisible();
+  await expect(rows.filter({ hasText: "火班" })).toBeVisible();
   await expect(rows.filter({ hasText: "沈砚" })).toHaveCount(0);
   await expect(rows.filter({ hasText: "雨夜追查" })).toHaveCount(0);
 });

@@ -81,18 +81,10 @@ export async function fetchItemHistory(kind: HistoryKind, itemId: string): Promi
     : { ok: false, failure: misshapen("这一样的历史") };
 }
 
-/** 比对清单的筛选（`GET /history/compare` 的 `q` / `change` / `kind`，后端筛；counts 照旧整份）。 */
+/** 比对清单的筛选（`GET /history/compare` 的 `q` / `change` / `kind`，后端筛；counts 照旧整份）。拼查询串在 `api/writes.ts` 的 `compareHistory`。 */
 export type CompareFilter = { readonly q: string; readonly change: readonly ("added" | "deleted" | "changed")[]; readonly kinds: readonly HistoryKind[] };
 export const NO_COMPARE_FILTER: CompareFilter = { q: "", change: [], kinds: [] };
 export const filtering = (filter: CompareFilter): boolean => filter.q.trim() !== "" || filter.change.length > 0 || filter.kinds.length > 0;
-
-export function compareQuery(from: string, to: string, filter: CompareFilter): string {
-  const query = new URLSearchParams({ from, to });
-  if (filter.q.trim() !== "") query.set("q", filter.q.trim());
-  for (const one of filter.change) query.append("change", one);
-  for (const one of filter.kinds) query.append("kind", one);
-  return query.toString();
-}
 
 // ---------------------------------------------------------------------------
 // 话
