@@ -57,6 +57,8 @@ type ReplaceRowRef = Readonly<components["schemas"]["ReplaceRowRef"]>;
 /** 不会换的原因（合同 `skipReason`），照 preamble 文案规矩。 */
 const SKIP_REASONS: Readonly<Record<NonNullable<ReplaceRow["skipReason"]>, string>> = {
   chapter_title_invalid: "替换后章名为空或成了「第 N 章」这种编号，不会替换。",
+  // be 869e59a：卷名、计划节点名、设定卡名、资料标题换完是空的，不换。
+  title_blank: "替换后名称为空，不会替换。",
   alias_blank: "替换后有别名为空，这一行不会替换。",
   alias_duplicate: "替换后有两个别名相同，这一行不会替换。",
 };

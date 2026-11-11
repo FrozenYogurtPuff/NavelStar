@@ -82,6 +82,7 @@ describe("全书替换 · 预览", () => {
   it("不换的原因、单选多选命中数", () => {
     expect(skipReasonText(preview.rows[3])).toBe("替换后章名为空或成了「第 N 章」这种编号，不会替换。");
     expect(skipReasonText(preview.rows[0])).toBeNull();
+    expect(skipReasonText({ ...preview.rows[3], kind: "concept", part: "concept", skipReason: "title_blank" })).toBe("替换后名称为空，不会替换。");
     expect(choiceHitCount(preview)).toBe(1);
   });
 });

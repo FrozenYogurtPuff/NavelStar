@@ -18,7 +18,8 @@ import {
 import { LAYER } from "./layers";
 import { useSession } from "./session";
 import { Glyph } from "./ui";
-import { BookReplace } from "./BookReplace";
+// ~~「./BookReplace」~~：面板和规则文件（`bookReplace.ts`）只差大小写，mac / Windows 上解析成规则文件、整个应用白屏（run-c1 tsc TS1149）；面板改名 BookReplacePanel。
+import { BookReplace } from "./BookReplacePanel";
 import { REPLACE_TOGGLE } from "./bookReplace";
 
 /**
