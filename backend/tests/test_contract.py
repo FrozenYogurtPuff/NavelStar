@@ -218,7 +218,13 @@ def test_write_responses_describe_contract_shapes(
         ("get", "/agent/threads/{thread_id}"): ("AgentThread", {"threadId", "focus", "rounds", "handoffs"}),
         # 这条对话现在多长（单 33 第一步 ②，合同 contracts/long-chat-1.json）。
         ("get", "/agent/threads/{thread_id}/length"): ("ThreadLength", {
-            "tokens", "source", "estimatedTokens", "calibration", "roundTokens", "limit", "limitSource"}),
+            "tokens", "source", "estimatedTokens", "calibration", "roundTokens", "limit", "limitSource", "lines", "compaction"}),
+        # 压缩（单 33 第二步，合同 contracts/long-chat-2.json）。
+        ("post", "/agent/threads/{thread_id}/compress"): ("CompactionStarted", {"status"}),
+        ("post", "/agent/threads/{thread_id}/compress/undo"): ("CompactionUndone", {"undone"}),
+        ("get", "/agent/threads/{thread_id}/summary"): ("ThreadSummaryView", {
+            "summaryId", "firstRound", "lastRound", "lastRoundId", "reason", "createdAt", "model", "inputTokens", "outputTokens",
+            "cacheReadTokens", "programBlock", "aiBlock", "text"}),
         ("get", "/agent/threads/{thread_id}/handoffs"): ("AgentHandoff", {
             "id", "threadId", "version", "editedBy", "status", "createdRoundId", "updatedRoundId", "handoff", "proposalItemId", "lastError",
             "unrecordedProse",
@@ -469,6 +475,10 @@ def test_write_responses_describe_contract_shapes(
         ("put", "/settings/provider/profiles/{profile_id}/enabled"): ("SettingsSavedResponse", {"saved"}),
         # 这一档的这个模型能接多长（单 33 第一步 ②，合同 contracts/long-chat-1.json）。
         ("put", "/settings/provider/profiles/{profile_id}/context-window"): ("SettingsSavedResponse", {"saved"}),
+        # 导出勾选带哪几样（单 34，合同 contracts/export-pick.json）：导入那一条回包有了类型（~~在上面不登记那一组里~~）。
+        ("get", "/packages/export/parts"): ("ExportParts", {"parts", "modelSettings"}),
+        ("post", "/packages/import"): ("PackageImported", {"imported", "modelSettings"}),
+        ("post", "/packages/import/model-settings"): ("ImportedModelSettingsAdded", {"added", "renamed", "choices"}),
         ("patch", "/settings/provider/profiles/{profile_id}"): ("SettingsSavedResponse", {"saved"}),
         ("delete", "/settings/provider/profiles/{profile_id}"): ("ProfileDeletedResponse", {"saved"}),
         ("post", "/settings/provider/models"): ("ProviderModelsResponse", {"models"}),
@@ -517,7 +527,6 @@ def test_write_responses_describe_contract_shapes(
         ("get", "/packages/export"),
         ("get", "/data-migration/export/{token}"),
         ("get", "/export/manuscript"),
-        ("post", "/packages/import"),
         ("put", "/settings/provider"),
         ("delete", "/settings/provider/profiles/{profile_id}"),
         ("post", "/settings/provider/models"),

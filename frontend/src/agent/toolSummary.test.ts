@@ -2713,6 +2713,9 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // 未回收的事（第 2b 步）：两个都别用缺省值（不给 / 0），拿掉它要看得出句子变了。
     up_to_chapter: [5, 7],
     recent_resolved: [3, 4],
+    // 读前面的对话（单 33 第二步）：读到的别和读起的一样（一样就只说一轮，拿掉 to_round 看不出句子变了）。
+    from_round: [3, 4],
+    to_round: [5, 6],
     at: ["t1", "t2"],
     // 结构族那五个工具的槽。**三个时刻槽故意给三组互不相同的值**：给同一组的话，
     // `propose_time_point_move` 的完整句子会是「时间点移动 · 雨夜之后 · 到「雨夜
@@ -4333,6 +4336,32 @@ describe("read_proposal_versions —— 同一处的几个版本", () => {
     const id = "01J9ZQ4K8M2N3P4Q5R6S7T8V9W";
     expect(summaryOf({ item_id: id })).toBe("看了同一处的几个版本");
     expect(basisOf({ item_id: id })).toBe("同一处的几个版本（提议）");
+  });
+});
+
+/** 按轮号读前面的对话（单 33 第二步，`read_earlier_rounds`）：「查看了第 3–5 轮的对话」；「参考了」里「第 3–5 轮（对话）」。 */
+describe("read_earlier_rounds —— 前面的对话", () => {
+  const summaryOf = (args: Record<string, unknown>) =>
+    toolSummary("read_earlier_rounds", args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+  const basisOf = (args: Record<string, unknown>) =>
+    basisLine("read_earlier_rounds", args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+
+  it("第几轮到第几轮；不给 to_round、或者两头一样，是一轮", () => {
+    expect(summaryOf({ from_round: 3, to_round: 5 })).toBe("查看了第 3–5 轮的对话");
+    expect(summaryOf({ from_round: 3, to_round: null })).toBe("查看了第 3 轮的对话");
+    expect(summaryOf({ from_round: 3 })).toBe("查看了第 3 轮的对话");
+    expect(summaryOf({ from_round: 3, to_round: 3 })).toBe("查看了第 3 轮的对话");
+    expect(basisOf({ from_round: 3, to_round: 5 })).toBe("第 3–5 轮（对话）");
+    expect(basisOf({ from_round: 2 })).toBe("第 2 轮（对话）");
+  });
+
+  it("轮号坏了：说不出话，不编一句", () => {
+    expect(summaryOf({})).toBeNull();
+    expect(summaryOf({ from_round: 0 })).toBeNull();
+    expect(summaryOf({ from_round: "3" })).toBeNull();
+    expect(summaryOf({ from_round: 5, to_round: 3 })).toBeNull();
+    expect(summaryOf({ from_round: 3, to_round: 4.5 })).toBeNull();
+    expect(basisOf({ from_round: 5, to_round: 3 })).toBeNull();
   });
 });
 

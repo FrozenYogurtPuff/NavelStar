@@ -175,7 +175,7 @@ def test_http_import_round_trip_drives_untyped_json_route(tmp_path: Path) -> Non
     with TestClient(create_app(target)) as client:
         response = client.post("/packages/import", content=payload, headers={"content-type": "application/zip"})
     assert response.status_code == 200
-    assert response.json() == {"imported": True}
+    assert response.json() == {"imported": True, "modelSettings": None}  # 单 34：包里没带模型设置是 null
     assert client.get("/work").status_code == 200
 
 
@@ -246,7 +246,7 @@ def test_http_import_keeps_old_package_history_in_backup_and_uses_new_history(
             headers={"content-type": "application/zip"},
         )
     assert response.status_code == 200
-    assert response.json() == {"imported": True}
+    assert response.json() == {"imported": True, "modelSettings": None}  # 单 34：包里没带模型设置是 null
 
     assert _history_ids(target) == source_history_ids
     backups = _backup_dirs(tmp_path, target.name)
@@ -492,7 +492,7 @@ def test_import_records_before_import_before_validating_and_replaces_assets(
     from backend.package_transfer import import_package
 
     result = import_package(target, payload, before_import_hook=before_import_hook)
-    assert result == {"imported": True}
+    assert result == {"imported": True, "modelSettings": None}  # 单 34：包里没带模型设置是 null
     assert events == ["before", "observed"]
     assert not (target / "derived").exists()
     with closed_after(sqlite3.connect(target / "work.sqlite3")) as connection:
@@ -534,7 +534,7 @@ def test_import_clears_dangling_card_existence_bounds(tmp_path: Path) -> None:
 
     from backend.package_transfer import import_package
 
-    assert import_package(target, payload) == {"imported": True}
+    assert import_package(target, payload) == {"imported": True, "modelSettings": None}  # 单 34：包里没带模型设置是 null
     work = load_work(target)
     card = next(card for card in work["concepts"] if card["id"] == "k5")
     points = [node["id"] for node in work["timeNodes"] if node["kind"] == "point"]
@@ -555,7 +555,7 @@ def test_import_clears_dangling_relation_existence_bounds(tmp_path: Path) -> Non
 
     from backend.package_transfer import import_package
 
-    assert import_package(target, payload) == {"imported": True}
+    assert import_package(target, payload) == {"imported": True, "modelSettings": None}  # 单 34：包里没带模型设置是 null
     work = load_work(target)
     card = next(card for card in work["relations"] if card["id"] == "rel1")
     points = [node["id"] for node in work["timeNodes"] if node["kind"] == "point"]
@@ -575,7 +575,7 @@ def test_import_clears_dangling_concept_exists_from(tmp_path: Path) -> None:
     from backend.agent_tools import read_setting_card
     from backend.package_transfer import import_package
 
-    assert import_package(target, payload) == {"imported": True}
+    assert import_package(target, payload) == {"imported": True, "modelSettings": None}  # 单 34：包里没带模型设置是 null
     work = load_work(target)
     card = next(card for card in work["concepts"] if card["id"] == "k1")
     assert card["existsFrom"] is None

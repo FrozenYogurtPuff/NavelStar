@@ -7,6 +7,7 @@ import {
   useComposerSlotRevealsQuote,
 } from "./composerSlot";
 import { NoticeSlotProvider } from "./noticeSlot";
+import { CompressButton } from "./CompactionBits";
 import { useAppearance } from "../appearance";
 import {
   COLLAB_SPLIT_MIN_BOTTOM,
@@ -98,6 +99,7 @@ export function CollabPane({
   liveThreadId,
   landing,
   nextRound,
+  compress,
 }: {
   view: PaneView;
   /** 正在说的那一条钉在哪一章（抬头那一行小字）；认不出就 `null`。 */
@@ -108,6 +110,11 @@ export function CollabPane({
   onHistory: () => void;
   /** 「＋ 新对话」：按不按得下、按了做什么（D68）。 */
   newThread: { blocked: boolean; onNew: () => void };
+  /**
+   * 抬头那颗「压缩」（长对话第二步，单 33 ④「对话抬头也放一颗『压缩』」）：压哪一条（还没说过话是 `null`，灰着）、正在不在回答（回答时灰着）。正在压、
+   * 正在发那一下由那颗自己读（`compactionStore.ts`）。不传 = 不画（单独挂这一格的测试）。
+   */
+  compress?: { threadId: string | null; answering: boolean };
   /** 正在说的那一条（`CollabThread`）。 */
   live: ReactNode;
   /** 目录 / 只读那一条（`CollabHistory`）；在正在说的那一条上时不画。 */
@@ -260,6 +267,7 @@ export function CollabPane({
             作者 2026-09-12 选中的那一屏：「▸ 历史          ＋ 新对话」——历史在左、新对话在右。照原型 D 换成抬头之后
             这两样还在同一行（D68）；目录抬头上另有一颗。
           */}
+          {compress !== undefined && <CompressButton threadId={compress.threadId} answering={compress.answering} tone="header" />}
           <button
             type="button"
             disabled={newThread.blocked}

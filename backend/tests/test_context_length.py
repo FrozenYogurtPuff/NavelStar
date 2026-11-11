@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import closing
@@ -14,7 +15,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from pydantic_ai.messages import ModelMessagesTypeAdapter, ModelResponse, TextPart
-from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
 import backend.agent as agent_module
 from backend.app import create_app
@@ -45,58 +46,84 @@ def _failing(message: str) -> Any:
     return model
 
 
-def _request_size_row(package: Path) -> tuple[int, int, int | None, int | None]:
+def _first_request_row(package: Path) -> tuple[int, int, int, int | None, int | None]:
     with closing(sqlite3.connect(package / "collab.sqlite3")) as conn:
-        row = conn.execute("SELECT estimated_tokens, fixed_tokens, input_tokens, output_tokens FROM round_request_size").fetchone()
+        row = conn.execute("SELECT estimated_tokens, history_tokens, fixed_tokens, input_tokens, output_tokens FROM round_first_request "
+                           "ORDER BY rowid DESC LIMIT 1").fetchone()
     return row
 
 
-def _last_usage(package: Path) -> tuple[int, int]:
+def _usages(package: Path) -> list[tuple[int, int]]:
+    """最近那一轮每一条模型回复自带的用量（输入，输出），按先后。"""
     with closing(sqlite3.connect(package / "collab.sqlite3")) as conn:
         [messages_json] = conn.execute("SELECT messages_json FROM round ORDER BY created_at DESC, rowid DESC LIMIT 1").fetchone()
-    last = [one for one in ModelMessagesTypeAdapter.validate_json(messages_json) if isinstance(one, ModelResponse)][-1]
-    return last.usage.input_tokens, last.usage.output_tokens
+    return [(one.usage.input_tokens, one.usage.output_tokens) for one in ModelMessagesTypeAdapter.validate_json(messages_json)
+            if isinstance(one, ModelResponse)]
 
 
-def _plain_round(package: Path, round_id: str, said: str, answer: str, request_size: dict[str, Any] | None) -> None:
+def _plain_round(package: Path, round_id: str, said: str, answer: str, first_request: dict[str, Any] | None) -> None:
     save_round(package, thread_id=T, round_id=round_id, focus={}, user_message=said, context_text="",
-               messages=[ModelResponse(parts=[TextPart(answer)])], tool_calls=[], request_size=request_size)
+               messages=[ModelResponse(parts=[TextPart(answer)])], tool_calls=[], first_request=first_request)
 
 
-def test_the_length_is_what_the_provider_reported_for_the_last_request(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """判据：真数优先——这一轮最后一次请求发出去之前按字估了一遍（消息 + instructions + 工具说明，`round_request_size`），服务商报了用量，
-    「现在多长」就是那一次的输入 + 输出。变异点：真数被丢掉、照旧按字估。"""
-    monkeypatch.setattr(agent_module, "configured_model", _replying("这一句回答。"))
+def _reading(*_args: Any) -> FunctionModel:
+    """先读一章、再说一句：一轮两次请求，第二次比第一次多了读回来的那一章。"""
+    turn = 0
+
+    async def stream(_messages: Any, _info: Any) -> AsyncIterator[Any]:
+        nonlocal turn
+        turn += 1
+        if turn == 1:
+            yield {0: DeltaToolCall(name="read_chapter", json_args=json.dumps({"chapter_id": "c1"}), tool_call_id="read-1")}
+            return
+        yield "读完了。"
+    return FunctionModel(stream_function=stream)
+
+
+def test_the_length_is_the_next_first_request_calibrated_by_the_same_request(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """判据（CONTROL 11-11 定的认法）：「现在多长」估的是下一轮第一次请求——最近那一轮第一次请求里不是历史的那一截（系统提示、工具说明、
+    instructions、作者那一句）+ 现在重发的历史；校准 = 同一次请求（那一轮第一次）的真数 ÷ 按同样口径估的那一次整份。最后一次请求（带着这一轮
+    自己读回来的那一章）的真数不当长度。变异点：真数被丢掉；拿最后一次请求的真数当长度（不扣那一轮的历史那一截）。"""
+    monkeypatch.setattr(agent_module, "configured_model", _reading)
     assert run_agui_dispatch(seeded, T, "run-1", "第一句")[0] == 200
-    estimated, fixed, reported_in, reported_out = _request_size_row(seeded)
-    assert estimated > fixed > 0  # 工具说明、instructions 那一截在，消息也在
-    assert reported_in is not None and reported_out is not None
-    assert (reported_in, reported_out) == _last_usage(seeded) and reported_in > 0
+    assert _first_request_row(seeded)[1] == 0  # 第一轮没有历史
+    assert run_agui_dispatch(seeded, T, "run-2", "第二句")[0] == 200
+    estimated, history, fixed, reported_in, reported_out = _first_request_row(seeded)
+    assert estimated > history > 0 and fixed > 0  # 第二轮第一次请求：重发的历史（第一轮）那一截在，工具说明、instructions 那一截在
+    (first_in, first_out), _last = _usages(seeded)
+    # 记下的是这一轮第一次回复的用量（脚本模型自己估的用量两次一样大，比不出谁大，只比是哪一次的）。
+    assert (reported_in, reported_out) == (first_in, first_out) and first_in > 0
     length = TestClient(create_app(seeded)).get(LENGTH).json()
-    assert (length["tokens"], length["source"]) == (reported_in + reported_out, "reported")
-    assert length["calibration"] == round(reported_in / estimated, 4)
+    from backend.collab import load_history
+    from backend.context_length import estimate_messages
+    now = estimated - history + estimate_messages(load_history(seeded, T))
+    assert (length["estimatedTokens"], length["source"], length["calibration"]) == (now, "reported", round(first_in / estimated, 4))
+    assert length["tokens"] == math.ceil(first_in / estimated * now)
     assert (length["limit"], length["limitSource"]) == (DEFAULT_CONTEXT_WINDOW, "default")
+    assert set(length["lines"]) == {"prompt", "auto", "control"} and length["compaction"]["active"] is None
 
 
 def test_without_a_reported_number_chinese_counts_at_least_one_token_a_character(seeded: Path) -> None:
     """判据：服务商没报用量（`input_tokens` 是 NULL）→ 按字估，中文一字至少 1 token、宁多勿少；没有真数就不校准（1）。"""
     said, answer = "沈砚入司那一夜" * 40, "青绫纸上记着名册" * 30
-    _plain_round(seeded, "r1", said, answer, {"estimatedTokens": 900, "fixedTokens": 500, "inputTokens": None, "outputTokens": None})
+    _plain_round(seeded, "r1", said, answer, {"estimatedTokens": 900, "historyTokens": 0, "fixedTokens": 500, "inputTokens": None,
+                                              "outputTokens": None})
     length = TestClient(create_app(seeded)).get(LENGTH).json()
     assert length["source"] == "estimated" and length["calibration"] == 1
-    assert length["tokens"] == length["estimatedTokens"] >= 500 + len(said) + len(answer)
+    assert length["tokens"] == length["estimatedTokens"] >= 900 + len(said) + len(answer)
     assert length["roundTokens"] == [estimate_tokens(said) + estimate_tokens(answer)]
     assert estimate_tokens("中" * 300) == 300 and estimate_tokens("abcdef") == 2 and estimate_tokens("，。「」") == 4
 
 
 def test_a_reported_number_calibrates_the_character_estimate(seeded: Path) -> None:
-    """有真数时，每一轮的估数乘「真数 ÷ 那一次按字估的」：真数是估数的两倍，每一轮也按两倍算。最近那一轮没记的话不拿更早那一轮的真数（会少算）。"""
-    _plain_round(seeded, "r1", "第一句", "回答一", {"estimatedTokens": 1000, "fixedTokens": 400, "inputTokens": 2000, "outputTokens": 30})
+    """有真数时，估数乘「真数 ÷ 那一次按字估的」：真数是估数的两倍，现在多长、每一轮也按两倍算。最近那一轮没记的话不拿更早那一轮的。"""
+    _plain_round(seeded, "r1", "第一句", "回答一", {"estimatedTokens": 1000, "historyTokens": 0, "fixedTokens": 400, "inputTokens": 2000,
+                                              "outputTokens": 30})
     client = TestClient(create_app(seeded))
     length = client.get(LENGTH).json()
     one = estimate_tokens("第一句") + estimate_tokens("回答一")
-    assert (length["tokens"], length["source"], length["calibration"]) == (2030, "reported", 2.0)
-    assert length["roundTokens"] == [2 * one] and length["estimatedTokens"] == 2 * (400 + one)
+    assert (length["source"], length["calibration"], length["estimatedTokens"]) == ("reported", 2.0, 1000 + one)
+    assert length["tokens"] == 2 * (1000 + one) and length["roundTokens"] == [2 * one]
     _plain_round(seeded, "r2", "第二句", "回答二", None)
     later = client.get(LENGTH).json()
     assert later["source"] == "estimated" and later["calibration"] == 1

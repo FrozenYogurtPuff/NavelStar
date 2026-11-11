@@ -1,12 +1,12 @@
 """量长度（单 33 第一步 ②，作者 11-10 批；方案原文 `orders/exp-batch13-plan.md`「单 33」②）：一条对话现在多长、模型能接多长。
 
-- **真数优先**：这条对话最近那一轮的最后一次请求，服务商报了用量（`collab.round_request_size`），「现在多长」就是那一次的输入 + 输出——
-  不是一轮几次请求的加总（`round_usage` 那一份是加总）。
+- **现在多长**（CONTROL 11-11 定的认法）= 估「下一轮第一次请求要发的那一份」：瘦身 + 指针（+ 压缩摘要）之后的历史，加上每一次请求都带的那一截
+  （系统提示、工具说明、当次 instructions、作者那一句——拿最近那一轮第一次请求的那一截当它），乘校准。~~拿最近那一轮最后一次请求的真数直接当
+  长度~~：最后一次带着这一轮自己读回来的大块（到下一轮才换成指针），比下一轮要发的大得多（真书 book2 thread 21 报 71 万、下一轮要发的约十几万）。
 - **按字估**（`estimate_tokens`）：中日韩文字和全角标点一字算 1，别的字符三个算 1、向上取整（方案原文「服务商没报用量时中文按一字 ≥ 1 token
   估、宁多勿少」）。每一次请求发出去之前，`agent` 的 `before_model_request` 钩子按这个估一遍真发出去的整份（消息、instructions、工具说明，
-  `estimate_request`），一轮存下时连同那一次服务商报的一起记下。
-- **校准**：「最近那一轮最后一次请求的真数 ÷ 那一次按字估的」，乘到每一轮的估数上（`thread_length` 的 `roundTokens`，第二步切哪用它）。
-  没真数就不乘（1）。
+  `estimate_request`），一轮存下时第一次请求那一份连同服务商给那一次报的一起记下（`collab.round_first_request`，另记其中重发的历史那一截）。
+- **校准**：「同一次请求的真数 ÷ 按同样口径估的那一次整份」（最近那一轮的第一次请求），乘到估数上。没真数就不乘（1）。
 - **模型能接多长**（`context_window`）：设置里作者给这个模型填的 > 内置的表（`KNOWN_CONTEXT_WINDOWS`）> 不知道按 `DEFAULT_CONTEXT_WINDOW`；
   撞过一次「太长」（`run_errors.CONTEXT_TOO_LONG`）记下那一次有多大（`settings.learn_context_window`），比上面那个小就按它。作者在设置里
   再填一次，撞过的那一下作废。
@@ -62,6 +62,8 @@ KNOWN_CONTEXT_WINDOWS: tuple[tuple[str, int], ...] = (
 # 设置里能填的范围（`PUT /settings/provider/profiles/{id}/context-window`）。
 MIN_CONTEXT_WINDOW = 1_000
 MAX_CONTEXT_WINDOW = 10_000_000
+# 「现在多长」那几样读成同一刻的，最多重读几次（`thread_length`）：压一次要几秒，连着几次都撞上压完 / 撤回几乎不会有；撞满了用最后那一次。
+SNAPSHOT_TRIES = 5
 
 
 def is_wide(ch: str) -> bool:
@@ -158,7 +160,7 @@ def context_window(profile_id: str | None, model: str | None) -> dict[str, Any]:
 
 
 def calibration(record: Mapping[str, Any] | None) -> float:
-    """「真数 ÷ 按字估」：最近那一轮最后一次请求服务商报的输入，除以那一次按字估的整份。没有真数、没估过是 1（不校准）。"""
+    """「真数 ÷ 按字估」：同一次请求（最近那一轮的第一次）服务商报的输入，除以那一次按字估的整份。没有真数、没估过是 1（不校准）。"""
     if record is None:
         return 1.0
     reported, estimated = record.get("inputTokens"), record.get("estimatedTokens")
@@ -170,40 +172,49 @@ def calibration(record: Mapping[str, Any] | None) -> float:
 def thread_length(package: str | Path, thread_id: str, *, profile_id: str | None = None, model: str | None = None) -> dict[str, Any]:
     """这条对话现在多长（`GET /agent/threads/{thread_id}/length`）：
 
-    - `tokens` / `source`：最近那一轮最后一次请求服务商报了就是它的输入 + 输出（reported）；没报（服务商不回用量、那一轮一次请求都没回、
-      旧轮次没记）就是按字估、校准过的下一次请求大约多大（estimated）。
-    - `estimatedTokens`：按字估的那一份（下一次请求：固定那一截 + 重发的历史），乘过校准；`calibration` 是乘的那个数。
-    - `roundTokens`：重发的历史里每一轮多大（显示中的轮次、按先后，瘦身、指针之后），乘过校准。
+    - `tokens`：下一轮第一次请求大约多大——`estimatedTokens` 乘 `calibration`；`source` 是 reported（校准用的真数有：最近那一轮第一次请求服务商
+      报了）/ estimated（没真数，按字估、不乘）。
+    - `estimatedTokens`：按字估、没乘校准的那一份：最近那一轮第一次请求里不是历史的那一截（系统提示、工具说明、instructions、作者那一句），加上现在
+      重发的历史（瘦身、指针、压缩摘要之后）。最近那一轮没记（旧轮次、夹具）那一截按 0 算。
+    - `roundTokens`：现在重发的历史里每一轮多大（发出去的那几轮、按先后；压过的，第一轮里带着摘要），乘过校准。
     - `limit` / `limitSource`：模型能接多长（`context_window`）。档案、模型不给就用这条对话最近那一轮记下的（`round_model`）。
+    - `lines`：三条线（`compaction.lines_for`）；`compaction`：压缩的状态（`compaction.state`：在不在压、正在用的那一份、最近一次试的结果）。
     """
     from .collab import (
         CollaborationNotFound,
-        last_request_size,
+        first_request_size,
         load_history_rounds,
         round_model_of_latest,
         thread_status,
     )
+    from .compaction import lines_for, state
 
     # 已删除的整条不发给模型，也就没有「现在多长」（单 35）；已归档的照常量。
     if thread_status(package, thread_id) in (None, "deleted"):
         raise CollaborationNotFound("没有这条对话")
-    rounds = load_history_rounds(package, thread_id)
-    record = last_request_size(package, thread_id)
+    # 轮次、第一次请求那一份、压缩状态要是同一刻的（LENFIX，CONTROL 11-11）：压完正好落在几次读之间，回包会是「active 有了、数还是压之前的」，
+    # 后台判「要不要再压」（`compaction.after_round` 也读这一个函数）会压完又压。先读压缩状态、读轮次、再读一次压缩状态：正在用的那一份摘要和
+    # 最近一次结果两次一样，中间那一次读到的轮次就是按它切的；不一样（压完 / 撤回落在中间）就重读。
+    for _ in range(SNAPSHOT_TRIES):
+        before = state(package, thread_id)
+        rounds = load_history_rounds(package, thread_id)
+        record = first_request_size(package, thread_id)
+        compaction = state(package, thread_id)
+        if (before["active"], before["last"]) == (compaction["active"], compaction["last"]):
+            break
     factor = calibration(record)
     sizes = [estimate_messages(one) for one in rounds]
-    fixed = record["fixedTokens"] if record is not None else 0
-    estimated = math.ceil(factor * (fixed + sum(sizes)))
-    if record is not None and isinstance(record.get("inputTokens"), int):
-        tokens, source = int(record["inputTokens"]) + int(record.get("outputTokens") or 0), "reported"
-    else:
-        tokens, source = estimated, "estimated"
+    around = max(0, record["estimatedTokens"] - record["historyTokens"]) if record is not None else 0
+    estimated = around + sum(sizes)
+    reported = record is not None and isinstance(record.get("inputTokens"), int) and record["inputTokens"] > 0
     if profile_id is None and model is None:
         used = round_model_of_latest(package, thread_id)
         if used is not None:
             profile_id, model = used
     window = context_window(profile_id, model)
     return {
-        "tokens": tokens, "source": source, "estimatedTokens": estimated, "calibration": round(factor, 4),
-        "roundTokens": [math.ceil(factor * size) for size in sizes],
+        "tokens": math.ceil(factor * estimated), "source": "reported" if reported else "estimated", "estimatedTokens": estimated,
+        "calibration": round(factor, 4), "roundTokens": [math.ceil(factor * size) for size in sizes],
         "limit": window["tokens"], "limitSource": window["source"],
+        "lines": lines_for(int(window["tokens"])), "compaction": compaction,
     }
