@@ -3278,3 +3278,11 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 前端（fe …af6a71d、5c1518b、8f92480，EXP-BATCH18 文案作者「单33微调采纳」照原句）：档案详情里「上下文窗口设置」一节（说明、来源「默认值 / 未识别的模型，默认 128k / 自定义 / 请求超长，已自动调低」、编辑 / 保存 / 恢复默认 / 取消、保存失败：{原因}）。截图作者看过。
   - 门槛 @8f92480 gate-4 PASS（ruff 0 / mypy 0 / pytest 4806 / verify 8091+1 / e2e 695）。刀：be 第一步 15/15、返修 10/10，fe 第一步 1/1、文案 2/2。
   - 合入：quiet-8000 14:14:21 OK；backup-books-stop-8000 before-round-request-size（四本 integrity ok，ts 20261111-141440）；ff 14:14:54；8000 照原命令 14:15:05 起、OpenAPI 有 context-window / length；开着那本协作库已补 round_request_size、integrity ok；5174 发「上下文窗口设置」；两个地址 200。
+- **11-11 合入 `1191a78`（单 37 协作对话管理外层 + DELETEDRO 已删除轮里待处理卡只读 + BEATUNDO 正文和节拍范围一笔存 + 单 33 第二步长对话压缩 + 单 34 导出勾选）**：作者 11-11 在 exp 那边说「合」（三件；exp 在 bdd4763 上复跑压缩 / 导出探针全对）。**改协作库**（压缩那几张表）、作品库没动。
+  - 单 37（be 0320c33…2a434ea，fe 5a9d24e…168a64e，EXP-BATCH19 + 19 补）：外层标题 + 小字（最新一轮没单删的那句）+ 右栏轮数 / 已删除 N 轮；整条删的「恢复」→「撤回删除」；弹窗 16 句照作者采纳的原句。截图作者看过。
+  - DELETEDRO（fe e6d63b3 + 3dbcba2，CONTROL 11-11）：已删除那几轮里待处理的卡只读，不摆应用 / 放弃 / 继续抽卡，一行「撤回删除后可以处理」。截图作者看过。
+  - BEATUNDO（be f12de55…55e8f16 TEXTRANGES，fe 61aa8e4…ae16ee7）：`PUT /chapters/{id}/text` 收可选 beatRanges、同一个事务写、越界整笔拒 422 invalid_beat_ranges；writeManuscript 正文 + 范围一起变时一笔发；422 时先存正文再单发范围。拉长 800ms 改前 5/5 红、改后 5/5 绿；beat-edge ⌘Z 10/10。
+  - 单 33 第二步（be d81af4e…c2a410e + 3c85e0d RUNERR + 7d43ff4 LENFIX，fe 42b1f58…bdd4763）：三条线 + 后台压缩 / 手动 / 太长失败压一次重发一次；摘要两块（程序块逐字留作者原话、AI 块用对话自己的模型，另起无工具 Agent——作者 11-11 定不改缓存）；read_earlier_rounds；分隔线 / 查看摘要 / 撤回压缩；thread_too_long 并进 run-errors.json；thread_length 前后两读压缩状态一致才算（LENFIX）。截图作者看过；返修 a–d 已批（order-longchat2-fix，新 main 上做）。
+  - 单 34（be 36394e4…2b288a5 + 68214da merge LC1FIX，fe 37233c0…bdd4763）：导出五个勾 + 大小、模型设置带全部档案含密钥（勾上才带）+ 作者填的上下文窗口；导入问过才加、不覆盖；副本里删、在线书不动、VACUUM。截图作者看过。
+  - 门槛 @1191a78 integ/gate-1 PASS（ruff 0 / mypy 0 / pytest 4844 / verify 8130+1 / e2e 704）。刀：各自那一轮（单 37 2/2、DELETEDRO 2/2、TEXTRANGES 6/6、BEATUNDO 1/1、LCHAT2 be 18/18 · fe 3/3、LENFIX 2/2、EXPICK be 15/15 · fe 2/2）。
+  - 合入：quiet-8000 21:13:35 OK；backup-books-stop-8000 before-compaction-export-beatundo（四本 integrity ok，ts 20261111-211349）；ff 21:14:00；8000 照原命令 21:14:00 起，OpenAPI 有 compress / export/parts / beatRanges；四本协作库 integrity ok；5174 发 ModelSettingsOfferDialog.tsx；两个地址 200。
