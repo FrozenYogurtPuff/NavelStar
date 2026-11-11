@@ -544,11 +544,12 @@ _STATE_CACHE_SIZE = 4
 _STATE_LOCK = threading.Lock()
 
 
-def load_snapshot_state(path: Path) -> BookState:
+def load_snapshot_state(path: Path, *, cache: bool = True) -> BookState:
     """读一份存档。**只读打开**：文件不在就是不在（`SnapshotUnavailable(missing=True)`），绝不建出一个空库来。
 
     存档写下之后不再改（`VACUUM INTO` 出来，还原是从它拷出去），读过的按 (路径, 修改时间, 大小, inode) 在进程里留最近几份——
-    摘要一份挨一份地比，下一对的「下面那一份」就是这一对的「这一份」。
+    摘要一份挨一份地比，下一对的「下面那一份」就是这一对的「这一份」。`cache=False`：读过的不放进去（按样东西查要一份一份读过所有存档，
+    别把面板正在比的那几份挤出去；已经在里面的照样拿来用）。
     """
     if not path.is_file():
         raise SnapshotUnavailable(missing=True)
@@ -584,6 +585,8 @@ def load_snapshot_state(path: Path) -> BookState:
         raise
     except (sqlite3.DatabaseError, OSError, PackageError, ValueError, TypeError) as exc:
         raise SnapshotUnavailable(missing=False) from exc
+    if not cache:
+        return state
     with _STATE_LOCK:
         _STATE_CACHE[key] = state
         _STATE_CACHE.move_to_end(key)

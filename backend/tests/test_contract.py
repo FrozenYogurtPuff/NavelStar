@@ -318,6 +318,14 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/history/{version_id}/chapters/{chapter_id}/take-back"): (
             "ChapterTakeBackResponse", {"revision", "beforeRestoreId", "unplacedBeatIds"}
         ),
+        # 单 31 第二步（合同 contracts/history-item.json）：只拿回这一样（先看、再拿）、按样东西查。
+        ("get", "/history/{version_id}/take-back"): (
+            "HistoryTakeBackPreview", {"versionId", "kind", "id", "name", "action", "detail", "needs", "canTakeBack", "why"}
+        ),
+        ("post", "/history/{version_id}/take-back"): (
+            "HistoryTakeBackResponse", {"revision", "beforeRestoreId", "restored", "unplacedBeatIds"}
+        ),
+        ("get", "/history/item"): ("HistoryItemHistory", {"kind", "id", "name", "current", "versions"}),
         ("post", "/volumes"): ("RevisionResponse", {"revision"}),
         ("patch", "/volumes/{volume_id}"): ("RevisionResponse", {"revision"}),
         ("put", "/volumes/order"): ("RevisionResponse", {"revision"}),

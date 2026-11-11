@@ -1101,6 +1101,105 @@ class ChapterTakeBackResponse(ResponseModel):
     )
 
 
+# —— 单 31 第二步（order-be-history-tm ② ③，合同 contracts/history-item.json）：比对里每一条都能「只拿回这一样」、按样东西查 ——
+
+
+class HistoryItemRef(StrictRequest):
+    kind: HistoryKind
+    id: str = Field(min_length=1)
+
+
+class HistoryTakeBackRequest(StrictRequest):
+    """「只拿回这一样」：那一份里的 `kind` / `id` 那一条。`also`：作者在预览里勾上的牵连（`needs` 里的几条），一起拿回。"""
+
+    kind: HistoryKind
+    id: str = Field(min_length=1)
+    also: list[HistoryItemRef] | None = None
+
+
+class HistoryItemKey(ResponseModel):
+    kind: HistoryKind
+    id: str
+
+
+class HistoryTakeBackNeed(ResponseModel):
+    """拿回这一样之前得先有的另一样（现在书里没有了）：关系卡的一头、章在的那一卷、卡某一刻的那个时间点、时间点在的文件夹……
+    `why` 是为什么要它（一句人话）；`available` 为假 = 那一份里也没有它，这一次拿不回。牵连的牵连也列在这里（摊平，不重复）。"""
+
+    kind: HistoryKind
+    id: str
+    name: str
+    why: str
+    available: bool
+
+
+class HistoryTakeBackPreview(ResponseModel):
+    """`GET /history/{version_id}/take-back`：只拿回这一样会怎样，不写。
+
+    `action`：`replace` 现在还在、换回那一份里的样子；`putBack` 现在没了、放回原来的位置；`none` 没什么可拿回（和现在一样，或者那一份里
+    还没有它）。`detail` 是会变的那几格（同 `GET /history/compare/entry?from=current&to=<version_id>`：`before` 是现在、`after` 是那一份）。
+    `canTakeBack` 为假时 `why` 是一句人话。"""
+
+    version_id: str
+    kind: HistoryKind
+    id: str
+    name: str
+    action: Literal["replace", "putBack", "none"]
+    detail: HistoryChangeDetail
+    needs: list[HistoryTakeBackNeed]
+    can_take_back: bool
+    why: str | None
+
+
+class HistoryTakeBackResponse(ResponseModel):
+    """`POST /history/{version_id}/take-back`：拿回了。先存的那一份「还原前」从历史里能退回去。"""
+
+    revision: int
+    before_restore_id: str = Field(description="拿回之前先存的那一份「还原前」的 id（同「只拿回这一章」、整本还原）。")
+    restored: list[HistoryItemKey] = Field(description="这一次拿回的每一样：这一条在前，勾上的牵连在后。")
+    unplaced_beat_ids: list[str] = Field(description="这一次变成没落位的节拍（拿回章、节拍时才可能有，规矩同「只拿回这一章」）。")
+
+
+class HistoryItemChange(ResponseModel):
+    """这一样在一份里相比更早那一份：`added` 那一份里才有 / `deleted` 那一份里没了 / `changed` 改了 `fields` 那几格 / `unchanged`；
+    最早那一份、或者两边有一边读不了，为空。`plus` / `minus` 只有正文（`chapter`）有。"""
+
+    change: Literal["added", "deleted", "changed", "unchanged"] | None
+    fields: list[HistoryField]
+    plus: int | None
+    minus: int | None
+
+
+class HistoryItemVersion(HistoryItemChange):
+    """这一样在一份存档里的样子（同 `GET /history` 那一行的几格，加这一样在不在、叫什么、相比列表里紧挨在下面那一份怎么了）。"""
+
+    version_id: str
+    created_at: str
+    label: str
+    source: HistorySource
+    readable: bool
+    presence: Literal["present", "absent"] | None = Field(description="读不了为空。")
+    name: str | None = Field(description="这一份里它叫什么；那一份里没有它、或者读不了，为空。")
+
+
+class HistoryItemCurrent(HistoryItemChange):
+    """「现在」那一行：现在的书里它在不在、叫什么，相比最近一份怎么了。"""
+
+    presence: Literal["present", "absent"]
+    name: str | None
+
+
+class HistoryItemHistory(ResponseModel):
+    """`GET /history/item`：这一样（章、卡、时间点……比对那 15 类）在各份存档里的样子，新的在前。拿回某一版走
+    `POST /history/{versionId}/take-back`，先看会怎样走 `GET` 同一条。"""
+
+    kind: HistoryKind
+    id: str
+    name: str = Field(description="现在的名字；现在没了，取最近一份里有它的那一份里的名字。")
+    current: HistoryItemCurrent
+    versions: list[HistoryItemVersion]
+
+
 class AgentToolCall(ResponseModel):
     name: str
     args: dict[str, Any] | None
@@ -3045,9 +3144,50 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def get_history_compare(
         from_: Annotated[str, Query(alias="from", description="一份的 id，或 current（现在的书）")],
         to: Annotated[str, Query(description="一份的 id，或 current。added = to 有、from 没有")],
+        q: Annotated[str | None, Query(description="按名字搜（子串，不分大小写）；单 31 第二步 ③")] = None,
+        change: Annotated[list[Literal["added", "deleted", "changed"]] | None, Query(description="只看这几种（可以给几次）")] = None,
+        kind: Annotated[list[HistoryKind] | None, Query(description="只看这几类（可以给几次）")] = None,
         package: str | None = None,
     ) -> dict[str, Any]:
-        return compare_versions(selected_package(package), from_, to)
+        """不带 q / change / kind 同从前。带了：`changes` 只剩对得上的那几条；`counts` / `plus` / `minus` / `chapterIds` 照旧是整份清单的（筛选旁边的数）。"""
+        from .history_item import filter_comparison
+
+        return filter_comparison(compare_versions(selected_package(package), from_, to), q=q, change=change, kind=kind)
+
+    @app.get("/history/item", response_model=None, responses={200: {"model": HistoryItemHistory}})
+    def get_history_item(
+        kind: HistoryKind,
+        entry_id: Annotated[str, Query(alias="id", description="同 /history/compare 清单里那一条的 id")],
+        package: str | None = None,
+    ) -> dict[str, Any]:
+        """这一样在各份存档里的样子（单 31 第二步 ③）。哪一份里都没有、现在也没有：404。"""
+        from .history_item import item_history
+
+        return item_history(str(selected_package(package)), kind, entry_id)
+
+    @app.get("/history/{version_id}/take-back", response_model=None, responses={200: {"model": HistoryTakeBackPreview}})
+    def get_history_take_back(
+        version_id: str,
+        kind: HistoryKind,
+        entry_id: Annotated[str, Query(alias="id", description="同 /history/compare 清单里那一条的 id")],
+        package: str | None = None,
+    ) -> dict[str, Any]:
+        """「只拿回这一样」的预览（单 31 第二步 ②），不写：会变什么、有哪些牵连要一起拿回、拿不拿得回。"""
+        from .history_item import take_back_preview
+
+        return take_back_preview(str(selected_package(package)), version_id, kind, entry_id)
+
+    @app.post("/history/{version_id}/take-back", response_model=None, responses={200: {"model": HistoryTakeBackResponse}})
+    def post_history_take_back(version_id: str, body: HistoryTakeBackRequest, package: str | None = None) -> Any:
+        """「只拿回这一样」（单 31 第二步 ②）：先存「还原前」，再在一个事务里把这一条（和勾上的牵连）换回 / 放回那一份里的样子。
+        牵连没勾全 409 `needs_more`（带 `needs`）；拿不回 409 `cannot_take_back`（`detail` 一句人话）。规矩见 `history_item.py` 文件头。"""
+        from .history_item import TakeBackRefused, take_back_item
+
+        try:
+            return take_back_item(str(selected_package(package)), version_id, body.kind, body.id,
+                                  [(one.kind, one.id) for one in body.also or []])
+        except TakeBackRefused as refused:
+            return JSONResponse(status_code=409, content=refused.body())
 
     @app.get("/history/compare/entry", response_model=None, responses={200: {"model": HistoryChangeDetail}})
     def get_history_compare_entry(

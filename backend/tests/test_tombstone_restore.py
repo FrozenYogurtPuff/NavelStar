@@ -126,14 +126,18 @@ def test_an_author_deleted_text_ref_now_comes_back_here_too(seeded: Path, client
     # 时打）~~：采纳时打的那一块照旧拒（`adopted_by`，下面几条），作者自己删的照收。
     with connect(seeded) as conn:
         ref_id = str(conn.execute("SELECT id FROM text_ref ORDER BY id LIMIT 1").fetchone()[0])
-    before = _dump(seeded)
+    # 按内容比（排过序、去掉作品修订号那一行）：放回来的那一行 rowid 是新的，dump 里排的位置不同；删、拿回各让修订号 +1，那是记账的格子。
+    def content() -> list[str]:
+        return sorted(line for line in _dump(seeded) if not line.startswith('INSERT INTO "work"'))
+
+    before = content()
     deleted = client.delete(f"/text-refs/{ref_id}?tombstone=1")
     assert deleted.status_code == 200
     tombstone_id = deleted.json()["tombstoneId"]
-    assert _dump(seeded) != before
+    assert content() != before
     response = client.post(f"/tombstones/{tombstone_id}/restore")
     assert response.status_code == 200, response.text
-    assert _dump(seeded) == before
+    assert content() == before
 
 
 def test_proposal_card_restore_and_this_route_share_one_spent_mark(seeded: Path, client: TestClient) -> None:

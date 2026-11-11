@@ -1249,10 +1249,58 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get History Compare */
+        /**
+         * Get History Compare
+         * @description 不带 q / change / kind 同从前。带了：`changes` 只剩对得上的那几条；`counts` / `plus` / `minus` / `chapterIds` 照旧是整份清单的（筛选旁边的数）。
+         */
         get: operations["get_history_compare_history_compare_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/history/item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get History Item
+         * @description 这一样在各份存档里的样子（单 31 第二步 ③）。哪一份里都没有、现在也没有：404。
+         */
+        get: operations["get_history_item_history_item_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/history/{version_id}/take-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get History Take Back
+         * @description 「只拿回这一样」的预览（单 31 第二步 ②），不写：会变什么、有哪些牵连要一起拿回、拿不拿得回。
+         */
+        get: operations["get_history_take_back_history__version_id__take_back_get"];
+        put?: never;
+        /**
+         * Post History Take Back
+         * @description 「只拿回这一样」（单 31 第二步 ②）：先存「还原前」，再在一个事务里把这一条（和勾上的牵连）换回 / 放回那一份里的样子。
+         *     牵连没勾全 409 `needs_more`（带 `needs`）；拿不回 409 `cannot_take_back`（`detail` 一句人话）。规矩见 `history_item.py` 文件头。
+         */
+        post: operations["post_history_take_back_history__version_id__take_back_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5197,6 +5245,106 @@ export interface components {
             spans: components["schemas"]["HistorySpan"][] | null;
         };
         /**
+         * HistoryItemCurrent
+         * @description 「现在」那一行：现在的书里它在不在、叫什么，相比最近一份怎么了。
+         */
+        HistoryItemCurrent: {
+            /** Change */
+            change: ("added" | "deleted" | "changed" | "unchanged") | null;
+            /** Fields */
+            fields: ("title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "value" | "aliases" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order" | "fieldValues" | "fields" | "template" | "scope")[];
+            /** Plus */
+            plus: number | null;
+            /** Minus */
+            minus: number | null;
+            /**
+             * Presence
+             * @enum {string}
+             */
+            presence: "present" | "absent";
+            /** Name */
+            name: string | null;
+        };
+        /**
+         * HistoryItemHistory
+         * @description `GET /history/item`：这一样（章、卡、时间点……比对那 15 类）在各份存档里的样子，新的在前。拿回某一版走
+         *     `POST /history/{versionId}/take-back`，先看会怎样走 `GET` 同一条。
+         */
+        HistoryItemHistory: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "cardCategory" | "material" | "note" | "noteFolder" | "writingRule";
+            /** Id */
+            id: string;
+            /**
+             * Name
+             * @description 现在的名字；现在没了，取最近一份里有它的那一份里的名字。
+             */
+            name: string;
+            current: components["schemas"]["HistoryItemCurrent"];
+            /** Versions */
+            versions: components["schemas"]["HistoryItemVersion"][];
+        };
+        /** HistoryItemKey */
+        HistoryItemKey: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "cardCategory" | "material" | "note" | "noteFolder" | "writingRule";
+            /** Id */
+            id: string;
+        };
+        /** HistoryItemRef */
+        HistoryItemRef: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "cardCategory" | "material" | "note" | "noteFolder" | "writingRule";
+            /** Id */
+            id: string;
+        };
+        /**
+         * HistoryItemVersion
+         * @description 这一样在一份存档里的样子（同 `GET /history` 那一行的几格，加这一样在不在、叫什么、相比列表里紧挨在下面那一份怎么了）。
+         */
+        HistoryItemVersion: {
+            /** Change */
+            change: ("added" | "deleted" | "changed" | "unchanged") | null;
+            /** Fields */
+            fields: ("title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "value" | "aliases" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order" | "fieldValues" | "fields" | "template" | "scope")[];
+            /** Plus */
+            plus: number | null;
+            /** Minus */
+            minus: number | null;
+            /** Versionid */
+            versionId: string;
+            /** Createdat */
+            createdAt: string;
+            /** Label */
+            label: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete" | "hourly";
+            /** Readable */
+            readable: boolean;
+            /**
+             * Presence
+             * @description 读不了为空。
+             */
+            presence: ("present" | "absent") | null;
+            /**
+             * Name
+             * @description 这一份里它叫什么；那一份里没有它、或者读不了，为空。
+             */
+            name: string | null;
+        };
+        /**
          * HistoryKindCount
          * @description 一类里新增 / 删掉 / 改了各几条。
          */
@@ -5302,6 +5450,97 @@ export interface components {
             minus: number;
             /** Chapterids */
             chapterIds: string[];
+        };
+        /**
+         * HistoryTakeBackNeed
+         * @description 拿回这一样之前得先有的另一样（现在书里没有了）：关系卡的一头、章在的那一卷、卡某一刻的那个时间点、时间点在的文件夹……
+         *     `why` 是为什么要它（一句人话）；`available` 为假 = 那一份里也没有它，这一次拿不回。牵连的牵连也列在这里（摊平，不重复）。
+         */
+        HistoryTakeBackNeed: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "cardCategory" | "material" | "note" | "noteFolder" | "writingRule";
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Why */
+            why: string;
+            /** Available */
+            available: boolean;
+        };
+        /**
+         * HistoryTakeBackPreview
+         * @description `GET /history/{version_id}/take-back`：只拿回这一样会怎样，不写。
+         *
+         *     `action`：`replace` 现在还在、换回那一份里的样子；`putBack` 现在没了、放回原来的位置；`none` 没什么可拿回（和现在一样，或者那一份里
+         *     还没有它）。`detail` 是会变的那几格（同 `GET /history/compare/entry?from=current&to=<version_id>`：`before` 是现在、`after` 是那一份）。
+         *     `canTakeBack` 为假时 `why` 是一句人话。
+         */
+        HistoryTakeBackPreview: {
+            /** Versionid */
+            versionId: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "cardCategory" | "material" | "note" | "noteFolder" | "writingRule";
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "replace" | "putBack" | "none";
+            detail: components["schemas"]["HistoryChangeDetail"];
+            /** Needs */
+            needs: components["schemas"]["HistoryTakeBackNeed"][];
+            /** Cantakeback */
+            canTakeBack: boolean;
+            /** Why */
+            why: string | null;
+        };
+        /**
+         * HistoryTakeBackRequest
+         * @description 「只拿回这一样」：那一份里的 `kind` / `id` 那一条。`also`：作者在预览里勾上的牵连（`needs` 里的几条），一起拿回。
+         */
+        HistoryTakeBackRequest: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "cardCategory" | "material" | "note" | "noteFolder" | "writingRule";
+            /** Id */
+            id: string;
+            /** Also */
+            also?: components["schemas"]["HistoryItemRef"][] | null;
+        };
+        /**
+         * HistoryTakeBackResponse
+         * @description `POST /history/{version_id}/take-back`：拿回了。先存的那一份「还原前」从历史里能退回去。
+         */
+        HistoryTakeBackResponse: {
+            /** Revision */
+            revision: number;
+            /**
+             * Beforerestoreid
+             * @description 拿回之前先存的那一份「还原前」的 id（同「只拿回这一章」、整本还原）。
+             */
+            beforeRestoreId: string;
+            /**
+             * Restored
+             * @description 这一次拿回的每一样：这一条在前，勾上的牵连在后。
+             */
+            restored: components["schemas"]["HistoryItemKey"][];
+            /**
+             * Unplacedbeatids
+             * @description 这一次变成没落位的节拍（拿回章、节拍时才可能有，规矩同「只拿回这一章」）。
+             */
+            unplacedBeatIds: string[];
         };
         /**
          * HistoryTimeline
@@ -10377,6 +10616,12 @@ export interface operations {
                 from: string;
                 /** @description 一份的 id，或 current。added = to 有、from 没有 */
                 to: string;
+                /** @description 按名字搜（子串，不分大小写）；单 31 第二步 ③ */
+                q?: string | null;
+                /** @description 只看这几种（可以给几次） */
+                change?: ("added" | "deleted" | "changed")[] | null;
+                /** @description 只看这几类（可以给几次） */
+                kind?: ("work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "cardCategory" | "material" | "note" | "noteFolder" | "writingRule")[] | null;
                 package?: string | null;
             };
             header?: never;
@@ -10392,6 +10637,113 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HistoryComparison"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_history_item_history_item_get: {
+        parameters: {
+            query: {
+                kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "cardCategory" | "material" | "note" | "noteFolder" | "writingRule";
+                /** @description 同 /history/compare 清单里那一条的 id */
+                id: string;
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryItemHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_history_take_back_history__version_id__take_back_get: {
+        parameters: {
+            query: {
+                kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "cardCategory" | "material" | "note" | "noteFolder" | "writingRule";
+                /** @description 同 /history/compare 清单里那一条的 id */
+                id: string;
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryTakeBackPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_history_take_back_history__version_id__take_back_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HistoryTakeBackRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryTakeBackResponse"];
                 };
             };
             /** @description Validation Error */

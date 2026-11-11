@@ -1,0 +1,69 @@
+{
+  "why": "历史记录像 Time Machine 的第二步（EXP-BATCH12 单 31 ② ③，作者 11-10 批；单子 orders/order-be-history-tm.md 第二步）。后端 backend/history_item.py（文件头是规矩全文），test_history_item.py 拿真路由比这里。",
+  "kinds": "kind / id 同 GET /history/compare 清单里那一条（history_compare 的 15 类：work chapter volume chapterOutline beat storyLine planNode timeNode concept relation cardCategory material note noteFolder writingRule；分类的 id 是「concept:名字」/「relation:名字」）",
+  "takeBack": {
+    "preview": {
+      "method": "get",
+      "path": "/history/{version_id}/take-back",
+      "query": {"kind": "那一类", "id": "那一条"},
+      "response": ["versionId", "kind", "id", "name", "action", "detail", "needs", "canTakeBack", "why"],
+      "action": {
+        "replace": "现在还在：换回那一份里的样子（比对那一类比的每一格，连位置、顺序）",
+        "putBack": "现在没了：照那一份里的样子放回原来的位置（只放这一条本身：卷不带章、故事线不带节点、文件夹不带笔记、时间点不带卡在那一刻的说明；章例外：那一份里这一章的节拍（现在哪儿都没有的那几个）和章纲跟着回）",
+        "none": "没什么可拿回：和现在一样，或者那一份里还没有它（那之后新加的；要去掉它走删除）"
+      },
+      "detail": "同 GET /history/compare/entry?from=current&to=<version_id>&kind=&id=（before 是现在、after 是那一份）",
+      "needs": ["kind", "id", "name", "why", "available"],
+      "needsNote": "拿回它要用到、现在书里没有了的那几样（牵连的牵连也列，摊平不重复）。available 为假 = 那一份里也没有，这一次拿不回（canTakeBack 为假、why 说清）。前端列出来让作者勾。",
+      "needsByKind": {
+        "chapter": "它在的卷、它定在的时间点",
+        "chapterOutline": "那一章",
+        "beat": "它在的章",
+        "planNode": "它在的故事线、上级节点、定在的时间点、对应正文指着的章 / 节拍",
+        "timeNode": "它在的文件夹",
+        "concept": "存在时间、随时间变的说明、字段值定在的那几个时间点；它的分类",
+        "relation": "两头的卡；同设定卡那几个时间点、分类",
+        "note": "它在的文件夹",
+        "noteFolder": "上一级文件夹",
+        "others": "work volume storyLine cardCategory material writingRule：没有"
+      }
+    },
+    "do": {
+      "method": "post",
+      "path": "/history/{version_id}/take-back",
+      "body": {"kind": "那一类", "id": "那一条", "also": "作者勾上的牵连：[{kind, id}]，可以不给（= 空）"},
+      "response": ["revision", "beforeRestoreId", "restored", "unplacedBeatIds"],
+      "restored": "这一次拿回的每一样 [{kind, id}]：这一条在前，勾上的牵连在后（写的时候反过来：先放牵连、再放这一条）",
+      "unplacedBeatIds": "这一次变成没落位的节拍（拿回章、节拍时才可能有；规矩同「只拿回这一章」）",
+      "errors": {
+        "404": "那一份不在了（not_found）",
+        "422": "那一份读不了（同 compare）",
+        "409 needs_more": "牵连没勾全：detail 一句人话，另带 needs（同预览）",
+        "409 cannot_take_back": "拿不回：detail 一句人话（那一份里还没有它 / 和现在一样 / 牵连那一份里也没有）"
+      },
+      "how": "先读那一份、算好要写的，再存「还原前」（history.before_restore，source before-restore，同「只拿回这一章」、整本还原：拿回本身也能从历史退回去），再一个写事务里写完这一条和勾上的牵连、作品修订号 +1；半路出错整笔回滚。路由在 /history 下，不打「当天第一次改动前」那一份。",
+      "chapter": "章：正文和节拍照「只拿回这一章」那一套摆；名字、时间点、所在的卷和先后也换回。章纲是另一类（chapterOutline），不跟着。",
+      "beat": "节拍：名字、颜色、所在的章；范围是那一份里那一章的偏移——两章正文一样照原样，不一样沿逐字对照映到现在的正文上再吸附到整段，落不下就没落位。"
+    },
+    "existingChapterRoute": "POST /history/{version_id}/chapters/{chapter_id}/take-back（只拿回这一章：正文和节拍）照旧在，不变。"
+  },
+  "item": {
+    "method": "get",
+    "path": "/history/item",
+    "query": {"kind": "那一类", "id": "那一条"},
+    "response": ["kind", "id", "name", "current", "versions"],
+    "current": ["presence", "name", "change", "fields", "plus", "minus"],
+    "version": ["versionId", "createdAt", "label", "source", "readable", "presence", "name", "change", "fields", "plus", "minus"],
+    "note": "这一样在各份存档里的样子，新的在前。change 是相比列表里紧挨在下面（更早）那一份：added / deleted / changed（fields 是哪几格）/ unchanged；最早那一份或者读不了为空。current 是现在相比最近一份。读不了的那一份 readable 为假、presence 为空。哪一份里都没有、现在也没有：404。从某一份「只拿回这一版」走 takeBack。"
+  },
+  "compareFilters": {
+    "path": "GET /history/compare",
+    "query": {
+      "q": "按名字搜（子串、不分大小写）",
+      "change": "只看这几种：added / deleted / changed（可以给几次）",
+      "kind": "只看这几类（可以给几次）"
+    },
+    "note": "不带这三个同从前。带了：changes 只剩对得上的那几条；counts / plus / minus / chapterIds 照旧是整份清单的（筛选旁边的数）。后端筛：清单已经在进程里算好。"
+  },
+  "iface": "HIST2 IFACE（c497c3a）那一笔 item、take-back 先回 501；下一笔起全部接上。"
+}
