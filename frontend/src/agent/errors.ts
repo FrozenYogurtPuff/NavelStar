@@ -42,7 +42,12 @@ export type RunErrorCode =
   | "provider_auth"
   | "provider_not_found"
   | "provider_rate_limit"
-  | "provider_unavailable";
+  | "provider_unavailable"
+  /*
+    对话本身太长（长对话第二步，单 33；合同 `contracts/long-chat-2.json` 的 `tooLong`）：不叫作者缩小范围——缩小范围没用。后端报这一句的同时已经在后台开压，
+    协作栏等它压完把那一句重发一次（`CollabThread` 的 `tooLongFailure`），还不行给「压缩」「＋ 新对话」两颗。
+  */
+  | "thread_too_long";
 
 /** 每一类那一句（同 `contracts/run-errors.json` 的 `backend`，`errors.test.ts` 逐字比）。界面照 code 摆这一句，不用后端 `message` 那一份。 */
 export const RUN_ERROR_SENTENCES: Readonly<Record<RunErrorCode, string>> = {
@@ -52,6 +57,7 @@ export const RUN_ERROR_SENTENCES: Readonly<Record<RunErrorCode, string>> = {
   provider_not_found: "服务商找不到这个模型：模型名可能不对，或者这个接口没开通它。去「项目设置 · 模型」看一眼。",
   provider_rate_limit: "请求太频繁或额度用完了，稍等再试。",
   provider_unavailable: "服务商那边出错或超时了，稍后再问一次。",
+  thread_too_long: "这条对话已经太长了，模型接不下。压缩一下前面的轮次，或者开一个新对话接着聊。",
 };
 
 /** 流的格式不对（`@ag-ui/client` 校验器报的 `AGUIError`，上一单交错工具调用就是这种）：后端好好的，再问一次通常就好。 */

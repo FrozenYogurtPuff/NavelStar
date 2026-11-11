@@ -198,6 +198,26 @@ describe("每一步的描述 · 读到了什么", () => {
       .toBe("查不到：这条对话里 id 为 x 的提议");
   });
 
+  it("前面的对话（单 33 第二步）：一行「第几轮到第几轮 · 共几轮」，再一轮一行作者那一句（收成一行、长的截断）；AI 的话、工具不印；轮号不对印后端那句话", () => {
+    const long = "把青绫抵司那一段收紧，名册被点的那一下要让读的人心里一沉，别写成交代流程，也别让砚在那里想太多，最后一句落在她合上名册的手上";
+    const result = json({
+      rounds: [
+        { round: 2, author: "入司那一场\n再紧一点", assistant: "好的，我改了三处。", tools: [{ name: "read_chapter", args: { chapter_id: "c1" } }] },
+        { round: 3, author: long, assistant: "收紧了。", tools: [] },
+      ],
+      total_rounds: 7,
+      truncated: false,
+    });
+    expect(stepDescription("read_earlier_rounds", result)).toBe(
+      `第 2–3 轮 · 共 7 轮\n第 2 轮：入司那一场 再紧一点\n第 3 轮：${long.slice(0, 60)}…`,
+    );
+    const one = json({ rounds: [{ round: 1, author: "第一句", assistant: "", tools: [] }], total_rounds: 1, truncated: false });
+    expect(stepDescription("read_earlier_rounds", one)).toBe("第 1 轮 · 共 1 轮\n第 1 轮：第一句");
+    expect(stepDescription("read_earlier_rounds", result)).not.toContain("好的，我改了三处");
+    expect(stepDescription("read_earlier_rounds", json({ error: "没有这几轮：这条对话现在一共 7 轮，轮号从 1 数。", total_rounds: 7 })))
+      .toBe("没有这几轮：这条对话现在一共 7 轮，轮号从 1 数。");
+  });
+
   it("查名字查不到：印后端那句话（带着字面相近的几个）", () => {
     const missing = json({ found: false, query: "沈", message: "名字表里没有「沈」；字面相近的有：沈砚、沈青", similar: ["沈砚", "沈青"] });
     expect(stepDescription("lookup_name", missing)).toBe("名字表里没有「沈」；字面相近的有：沈砚、沈青");

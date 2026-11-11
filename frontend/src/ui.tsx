@@ -307,6 +307,17 @@ const drawnGlyphs: Record<string, ReactNode> = {
       <path d="M8.2 6.6l2.7 2.9" />
     </svg>
   ),
+  /*
+   * 协作栏里的「压缩」（长对话，单 33 第二步；作者原话「建议 （icon）压缩」）：中间一道横线、上下两支箭头朝它收（同各家「收起 / 压缩」那一枚）。
+   * 粗细同 `undo` 那一对（1.4）。
+   */
+  compress: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="compress" className="h-[1em] w-[1em]">
+      <path d="M8 1.8v4M5.8 3.8 8 6l2.2-2.2" />
+      <path d="M8 14.2v-4M5.8 12.2 8 10l2.2 2.2" />
+      <path d="M2.8 8h10.4" />
+    </svg>
+  ),
   /* 浮窗左上、列表每一行上的「最小化」：一道横线（同各家窗口的最小化）。粗细同 `floatWindow`。 */
   minimize: (
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" className="h-[1em] w-[1em]">

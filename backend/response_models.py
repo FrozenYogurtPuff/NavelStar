@@ -666,6 +666,61 @@ class ModelOption(ResponseModel):
     context_window_source: ContextWindowSource | None = None
 
 
+class ChatLines(ResponseModel):
+    """三条线（单 33 第二步 ③，token）：过 `prompt` 对话底下出提示；过 `auto` 一轮说完后台自动压；压的时候留下的尾巴不超过 `control`。"""
+
+    prompt: int
+    auto: int
+    control: int
+
+
+class ActiveSummary(ResponseModel):
+    """正在用的那一份摘要（单 33 第二步 ⑤）：管第 `first_round`–`last_round` 轮（显示中的轮次从 1 数），分隔线画在 `last_round_id` 那一轮后面。"""
+
+    summary_id: str
+    first_round: int
+    last_round: int
+    last_round_id: str
+    reason: Literal["auto", "manual", "too_long"] = Field(description="为什么压的：auto 过了自动线 / manual 作者点的 / too_long 一轮因为太长失败。")
+    created_at: str
+    model: str | None = Field(description="压的那一下用的模型名（服务商回包里说的）；不知道是 null。")
+    input_tokens: int | None = Field(description="压的那一下用了多少（同每轮气泡底下那一行）；服务商没报是 null。")
+    output_tokens: int | None
+    cache_read_tokens: int | None
+
+
+class CompactionAttempt(ResponseModel):
+    """最近一次试压的结果（单 33 第二步：不换的那几种前端提示里说一句 `detail`）。"""
+
+    outcome: Literal["replaced", "nothing", "not_shorter", "mismatch", "failed", "interrupted"] = Field(
+        description="replaced 换上了 / nothing 没什么可压 / not_shorter 没明显变短 / mismatch 条号章名对不上书 / failed 生成失败或超时 / interrupted 压的时候作者又发了一句（或一直在回答）。")
+    reason: Literal["auto", "manual", "too_long"]
+    detail: str | None = Field(description="给作者看的那一句；replaced 是 null。")
+    at: str
+
+
+class CompactionState(ResponseModel):
+    running: bool = Field(description="这条对话现在在不在压（后台那一个）。正在压时「压缩」灰着；全自动在两步之间等它。")
+    active: ActiveSummary | None = Field(description="正在用的那一份；没压过、撤回了、作废了是 null。")
+    last: CompactionAttempt | None = Field(description="最近一次试的结果；没试过是 null。")
+
+
+class ThreadSummaryView(ActiveSummary):
+    """摘要只读能看（`GET /agent/threads/{thread_id}/summary`）：两块，和重发时那一段的全文。"""
+
+    program_block: str = Field(description="程序写的那一块：作者原话逐字、读过什么、提议现读、方向 / 交接单 / 全自动。")
+    ai_block: str = Field(description="AI 归纳的那一块。")
+    text: str = Field(description="重发时放进留下的第一轮里的那一段全文（开头那一行、两块）。")
+
+
+class CompactionStarted(ResponseModel):
+    status: Literal["started", "running"] = Field(description="started 开压了；running 已经在压（不另起）。")
+
+
+class CompactionUndone(ResponseModel):
+    undone: bool
+
+
 class ThreadLength(ResponseModel):
     """这条对话现在多长（`GET /agent/threads/{thread_id}/length`，单 33 第一步 ②，`context_length.thread_length`）。"""
 
@@ -676,6 +731,8 @@ class ThreadLength(ResponseModel):
     round_tokens: list[int] = Field(description="重发的历史里每一轮多大（显示中的轮次、按先后，瘦身、指针之后，乘过校准）。")
     limit: int = Field(description="模型能接多长（token）。")
     limit_source: ContextWindowSource = Field(description="limit 是哪来的：setting / table / default（128k）/ learned。")
+    lines: ChatLines = Field(description="三条线（token）：提示 / 自动 / 控制（单 33 第二步，compaction.lines_for）。")
+    compaction: CompactionState = Field(description="压缩的状态：在不在压、正在用的那一份摘要、最近一次试的结果。")
 
 
 class ModelSettingsResponse(ResponseModel):

@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 from . import adopt as adopt_module
 from . import ai_decisions, auto_retry
+from . import compaction as compaction_module
 from .adopt import STATUS_WORDS as ADOPT_STATUS_WORDS
 from .agent_tools import (
     NO_CHAPTERS_MESSAGE,
@@ -147,7 +148,7 @@ from .collab import (
     append_round_tool_call,
     begin_round_on_thread,
     clear_round_running,
-    last_request_size,
+    first_request_size,
     load_history,
     mark_round_running,
     model_replies,
@@ -164,7 +165,7 @@ from .collab import (
     thread_has_tool_call,
     thread_opening,
 )
-from .context_length import RequestSize, calibration, estimate_request
+from .context_length import RequestSize, calibration, estimate_messages, estimate_request
 from .handoff_store import back_to_pending, list_handoffs
 from .history_pointers import slim_marks
 from .index_reading import (
@@ -183,7 +184,14 @@ from .rule_scopes import (
     attached_rules_text,
     normalize_scope,
 )
-from .run_errors import CONTEXT_TOO_LONG, EMPTY_REPLY, RUN_ERROR_SENTENCES, run_error_code
+from .run_errors import (
+    CONTEXT_TOO_LONG,
+    EMPTY_REPLY,
+    RUN_ERROR_SENTENCES,
+    THREAD_CAUSE_SHARE,
+    THREAD_TOO_LONG,
+    run_error_code,
+)
 from .settings import (
     OPENING_LEAD,
     REASONING_EFFORTS,
@@ -227,6 +235,8 @@ READ_BUDGET_TOOLS: frozenset[str] = frozenset({
     "read_book_map", "read_open_threads",
     # 同一处的每一版（作者 10-28，单子 order-be-ai-sees-versions）。
     "read_proposal_versions",
+    # 按轮号读这条对话前面的原话（单 33 第二步：压缩以后前面只剩摘要，要细节翻回去读）。
+    "read_earlier_rounds",
 })
 
 # 全局锁定（作者 10-21：「只审不改干脆叫全局锁定（只读模式）吧……全局锁定不会更改现在的锁定条目」；最早是转来的使用意见第 6 条「审稿模式：这一轮
@@ -332,8 +342,10 @@ class AgentDeps:
     chat_model: Any = field(default=None, repr=False)
     chat_selection: dict[str, Any] | None = None
     writer: WriterTally = field(default_factory=lambda: WriterTally(), repr=False)
-    # 这一轮每一次请求发出去之前按字估的大小（单 33 第一步 ②，`_measure_request`，按先后）；存这一轮时最后那一次进 `round_request_size`。
+    # 这一轮每一次请求发出去之前按字估的大小（单 33 ②，`_measure_request`，按先后）；存这一轮时第一次那一份进 `round_first_request`。
     request_sizes: list[RequestSize] = field(default_factory=list, repr=False)
+    # 这一轮重发的历史（`load_history` 那一份）按字估多大：第一次请求里不是历史的那一截 = 整份 − 它（`context_length.thread_length`）。
+    history_tokens: int = 0
     live: Any = field(default=None, repr=False)
     # 作者这一轮批准的那一张交接单（`_approve` 核过了的，`_Approval`）；平常的一轮是 `None`。`write_prose` 只认它。
     approval: Any = field(default=None, repr=False)
@@ -681,6 +693,8 @@ def _register_tools(target: Any) -> None:
     target.tool(read_note_tool, name="read_note", metadata=GLOBAL_LOCK_OK)
     # 同一处的每一版（作者 10-28，单子 order-be-ai-sees-versions）：只读，全局锁定时照给。
     target.tool(read_proposal_versions_tool, name="read_proposal_versions", metadata=GLOBAL_LOCK_OK)
+    # 按轮号读这条对话前面的原话（单 33 第二步）：只读，全局锁定时照给。
+    target.tool(read_earlier_rounds_tool, name="read_earlier_rounds", metadata=GLOBAL_LOCK_OK)
     target.tool(read_context_list_tool, name="read_context_list", metadata=GLOBAL_LOCK_OK)
     target.tool(read_writing_rules_tool, name="read_writing_rules", metadata=GLOBAL_LOCK_OK)
     target.tool(read_skill_tool, name="read_skill", metadata=GLOBAL_LOCK_OK)
@@ -1274,6 +1288,18 @@ def read_note_tool(
     """读作者的笔记：作者随手记的草稿本（想法、待办、摘抄），没有单独的标题，正文第一行就是标题，可以放在文件夹里。笔记不是设定，也不是正文，不当成已经写进作品的事。不填参数列出全部笔记和文件夹（各自的 id、所在路径）；填 id 或标题读一条的正文。要新建、改、挪、删笔记或文件夹用 propose_note：放进 / 挪进文件夹之前先不填参数读一次，看有哪些文件夹。"""
     args = {"title_or_id": title_or_id}
     return ctx.deps.call("read_note", args, read_note(ctx.deps.work, title_or_id, ctx.deps.now_time_id))
+
+
+def read_earlier_rounds_tool(
+    ctx: RunContext[AgentDeps],
+    from_round: Annotated[int, Field(description="从第几轮读起：这条对话的轮次从 1 数（压缩摘要里写的「第几轮」就是它）。")],
+    to_round: Annotated[int | None, Field(description="读到第几轮（含）；不填只读 from_round 那一轮。一次最多 5 轮。")] = None,
+) -> dict[str, Any]:
+    """按轮号读这条对话前面的原话：每一轮作者的话、你当时说的话、调了哪些工具（名字和参数），是存下的原样、不是摘要。对话压缩过以后前面那几轮只剩
+    摘要，要细节（作者原话的全文、当时怎么说的）就用它翻回去读。只读，不改书；读到的是那时候的样子，书现在可能改过。"""
+    args = {"from_round": from_round, "to_round": to_round}
+    return ctx.deps.call("read_earlier_rounds", args,
+                         compaction_module.earlier_rounds(ctx.deps.package, ctx.deps.thread_id, from_round, to_round or from_round))
 
 
 # ---------------------------------------------------------------------------
@@ -3905,20 +3931,30 @@ async def _measure_request(ctx: Any, request_context: Any) -> Any:
     return request_context
 
 
-def last_request_record(sizes: Sequence[RequestSize], messages: Sequence[Any]) -> dict[str, Any] | None:
-    """这一轮最后一次请求有多大（进 `collab.round_request_size`）：按字估的（`sizes` 最后那一个），和服务商给那一次报的输入 / 输出（这一轮最后
-    一条模型回复自带的 `usage`；没报——同 `collab.round_token_usage` 的认法，输入输出都是 0、`details` 空——是 `None`）。最后那一次请求没等到
-    回复（出错、停掉）也是 `None`。一次都没量到是 `None`（不记这一行）。"""
+def first_request_record(sizes: Sequence[RequestSize], messages: Sequence[Any], history_tokens: int) -> dict[str, Any] | None:
+    """这一轮第一次请求有多大（进 `collab.round_first_request`，CONTROL 11-11 定的认法）：按字估的整份（`sizes` 第一个）、其中重发的历史那一截
+    （`history_tokens`）、instructions + 工具说明那一截，和服务商给那一次报的输入 / 输出（这一轮第一条模型回复自带的 `usage`；没报——同
+    `collab.round_token_usage` 的认法，输入输出都是 0、`details` 空——是 `None`）。一次都没量到是 `None`（不记这一行）。"""
     if not sizes:
         return None
-    last = sizes[-1]
-    record: dict[str, Any] = {"estimatedTokens": last.total, "fixedTokens": last.fixed, "inputTokens": None, "outputTokens": None}
+    first = sizes[0]
+    record: dict[str, Any] = {"estimatedTokens": first.total, "historyTokens": min(history_tokens, first.total), "fixedTokens": first.fixed,
+                              "inputTokens": None, "outputTokens": None}
     replies = model_replies(list(messages))
-    if replies and len(replies) == len(sizes):
-        usage = replies[-1].usage
+    if replies:
+        usage = replies[0].usage
         if usage.input_tokens or usage.output_tokens or dict(getattr(usage, "details", None) or {}):
             record["inputTokens"], record["outputTokens"] = int(usage.input_tokens or 0), int(usage.output_tokens or 0)
     return record
+
+
+def thread_is_the_cause(error: Exception, deps: Any) -> bool:
+    """这一轮因为太长失败（`run_errors.CONTEXT_TOO_LONG`），而且重发的历史是撞的那一次请求的大头（`THREAD_CAUSE_SHARE`）：对话本身太长（单 33 第二步），
+    缩小范围没用。一轮里自己读的太多（历史不大）照旧是「缩小范围」那一句。"""
+    sizes = getattr(deps, "request_sizes", None)
+    if run_error_code(error) != CONTEXT_TOO_LONG or not sizes:
+        return False
+    return int(getattr(deps, "history_tokens", 0)) >= THREAD_CAUSE_SHARE * sizes[-1].total
 
 
 def learn_from_too_long(package: str, thread_id: str, selection: Mapping[str, Any] | None, sizes: Sequence[RequestSize],
@@ -3932,7 +3968,7 @@ def learn_from_too_long(package: str, thread_id: str, selection: Mapping[str, An
         return
     try:
         from .settings import learn_context_window
-        factor = calibration(last_request_size(package, thread_id))
+        factor = calibration(first_request_size(package, thread_id))
         learn_context_window(profile_id, model, math.ceil(sizes[-1].total * factor))
     except Exception:  # noqa: BLE001 - 记不下就算了，作者看到的报错照旧
         _USAGE_LOG.exception("记「能接多长」没记成")
@@ -4152,7 +4188,8 @@ def _live_usage_event_class() -> Any:
 def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Callable[[], None] = lambda: None,
                              live: _LiveRound | None = None,
                              describe: Callable[[BaseException], str] = describe_run_error,
-                             local_call: Callable[[Any], bool] = lambda _call_id: False) -> Any:
+                             local_call: Callable[[Any], bool] = lambda _call_id: False,
+                             refine_code: Callable[[str | None, Exception], str | None] = lambda code, _error: code) -> Any:
     """AG-UI 的适配器换成「出错时先 `report` 再照旧发 RUN_ERROR」的那一个：异常只有在事件流的 `on_error` 里还拿得到原物。
 
     出错说人话（作者 10-21 转来的使用意见第 5 条，`run_errors`）：认得出的几类，RUN_ERROR 的 `message` 换成那一句中文、带上 `code`；认不出的
@@ -4218,7 +4255,8 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
             report(error)
             async for one in self.release_tool_call_ends():
                 yield one
-            code = run_error_code(error)
+            # 认出来的那一类；`refine_code` 再看一眼（`dispatch` 给的：对话本身太长换成 `THREAD_TOO_LONG`，单 33 第二步）。
+            code = refine_code(run_error_code(error), error)
             async for event in super().on_error(error):
                 # 交出来的就是那一条 RunErrorEvent（不 import `ag_ui`：它只是 pydantic-ai 带进来的，运行清单里没有它），几格就地改。
                 run_error: Any = event
@@ -4444,6 +4482,7 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         user_message=user_message, context_text=context_text, chat_model=model,
     )
     history = await asyncio.to_thread(load_history, package, thread_id)
+    deps.history_tokens = estimate_messages(history)
     # 这一轮选的是哪一个（请求里带的 / 读的设置），开跑之前记下：跑到一半作者又换了模型、设置变了，这一轮记的还是它发出去时用的那一个。
     selection = chat_selection(choice)
     deps.chat_selection = selection
@@ -4550,8 +4589,8 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
                    writer_record=deps.writer.record(),
                    # 这一轮照哪一档放行（单子 order-be-ai-modes）：全自动模式那几轮记 auto。
                    mode=deps.mode,
-                   # 这一轮最后一次请求有多大（单 33 第一步 ②）：发出去那一刻按字估的，和服务商给那一次报的。
-                   request_size=last_request_record(deps.request_sizes, messages))
+                   # 这一轮第一次请求有多大（单 33 ②）：发出去那一刻按字估的（另记其中重发的历史那一截），和服务商给那一次报的。
+                   first_request=first_request_record(deps.request_sizes, messages, deps.history_tokens))
         round_saved = True
         # 存下去之后才落定的工具调用补记进这一轮（作者停掉时正在线程里写清单的那一条，见 `AgentDeps.close`）。
         deps.record_late(lambda entry: append_round_tool_call(package, round_id, entry))
@@ -4575,11 +4614,18 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         log_run_failure(thread_id, round_id, model_name, error, secrets)
         # 因为太长失败的（单 33 第一步 ②）：记下撞的那一次有多大，这个模型「能接多长」往下调。
         learn_from_too_long(package, thread_id, selection, deps.request_sizes, error)
+        # 对话本身太长（单 33 第二步）：马上在后台压，前端等它压完把这一句重发一次。
+        if thread_is_the_cause(error, deps):
+            compaction_module.start(package, thread_id, "too_long")
+
+    def refine_code(code: str | None, error: Exception) -> str | None:
+        return THREAD_TOO_LONG if thread_is_the_cause(error, deps) else code
 
     adapter = _failure_logging_adapter(
         report_failure, note_output, live,
         lambda error: describe_run_error(error, secrets),
         local_call=lambda call_id: deps.approval is not None and call_id == deps.approval.call_id,
+        refine_code=refine_code,
     )
     # 这一轮可能交给正文模型写：作者批准了一张（开跑时就挂上了），或者这一档起草了就写（允许修改·连贯、全自动模式）。
     writes = deps.approval is not None or mode in WRITE_ON_DRAFT_MODES
@@ -4638,7 +4684,12 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         # 作者停下时还有一笔在线程里写书（`decide_proposals`，`AgentDeps.hold`）：那一笔写完、补记进这一轮才划掉（单子 order-be-auto-stop）。
         # 交接单不等 `decide_proposals` 那一笔：批准的那一张当场放回待批准（上面那一句）；只等它自己写好的正文记进清单那一笔（`_Approval.recording`，
         # EXP-BATCH2 单 7 · L2）。
-        deps.after_writes(lambda: clear_round_running(package, thread_id, round_id))
+        deps.after_writes(cleared)
+
+    def cleared() -> None:
+        clear_round_running(package, thread_id, round_id)
+        # 划掉以后看这条对话过没过自动线，过了就在后台压（单 33 第二步，`compaction.after_round`：作者看回答时做完，下一句不等）。
+        compaction_module.after_round(package, thread_id, deps.request_sizes[-1].total if deps.request_sizes else 0, selection)
 
     async def scoped_body():
         # 一轮中途断掉（工具抛异常、模型报错、连接断）时 on_complete 不来。~~原来这里存 `[]`~~：清单里

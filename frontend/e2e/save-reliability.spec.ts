@@ -416,6 +416,8 @@ test("有一笔存失败挂着时：导出整书、导出作品包、导入作�
     // 导出作品包、导入作品包。
     const box = await openFromMenu(page, "导出 / 导入作品包…", "导出 / 导入作品包");
     await box.getByRole("button", { name: "导出作品包" }).click();
+    // 单 34 起先勾带哪几样（这里照缺省），按框里那颗「导出」那一下才拦。
+    await box.getByRole("dialog", { name: "导出作品包" }).getByRole("button", { name: "导出", exact: true }).click();
     const exportBlocked = blocked("导出", "导出", "现在导出，导出的文件里没有那一笔");
     await expect(box.getByText(exportBlocked, { exact: true })).toBeVisible();
     await shoot(page, "b8-export-package-blocked.png");

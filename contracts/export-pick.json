@@ -1,0 +1,48 @@
+{
+  "why": "导出作品包时勾选带哪几样（作者 11-10 批，EXP-BATCH15 单 34；方案原文 orders/exp-batch15-plan.md「单 34」，CONTROL 定的几条在 order-be-export-pick.md）。后端 test_export_pick.py 拿真路由比这里。",
+  "export": {
+    "method": "get",
+    "path": "/packages/export",
+    "query": {
+      "collab": "带不带协作对话（显示中、已归档的）；缺省 true",
+      "deletedCollab": "带不带已删除的协作对话（单 35）；缺省 false。collab 是 false 时不管它：一条对话都不带",
+      "history": "带不带历史版本（history/ 下的索引库和每一份快照）；缺省 true",
+      "index": "带不带索引（derived/organizer.sqlite3；不带的话对方要重新索引、花对方的额度）；缺省 true",
+      "modelSettings": "带不带模型设置（这台电脑上全部模型档案：地址、模型、思考深度、API 密钥）；缺省 false"
+    },
+    "always": "正文和设定（work.sqlite3）必带。协作库里不是对话的那几样（作者自己删东西留的墓碑、全局锁定、AI 模式）跟着正文和设定走，不带协作对话也带。",
+    "zip": {
+      "work.sqlite3": "必有",
+      "collab.sqlite3": "必有（不带对话时里面一条对话都没有）",
+      "history/index.sqlite3、history/*.sqlite3": "history=true 才有",
+      "derived/organizer.sqlite3": "index=true 才有",
+      "model-settings.json": "modelSettings=true 才有：{version, profiles: [...], agent?, organizer?, writer?}，档案里带着 API 密钥"
+    },
+    "note": "不带的那几样从导出时的副本里去掉，在线的书一个字不动；不带对话的，副本里删掉那几轮 / 那几条连同它们的提议、墓碑，再 VACUUM（删掉的原文不留在空闲页里）。回包照旧是那个 zip。"
+  },
+  "parts": {
+    "method": "get",
+    "path": "/packages/export/parts",
+    "response": ["parts", "modelSettings"],
+    "part": ["key", "bytes", "required", "defaultIncluded"],
+    "keys": ["core", "collab", "deletedCollab", "history", "index", "modelSettings"],
+    "modelSettings": ["profiles", "withKey"],
+    "note": "每个勾旁边写的那个大小：bytes 是那一样进包之前多大（字节，没压缩；zip 会小一些）。协作对话那两样是拿协作库的副本真删一遍量的，别的是盘上的文件大小。core 必带（required），defaultIncluded 是缺省勾不勾。模型设置那一样另回几个档案、几个带 API 密钥（界面写「N 个档案，含 API 密钥」这一类），不回任何一格的内容。只读，在线的书一个字不动。"
+  },
+  "import": {
+    "method": "post",
+    "path": "/packages/import",
+    "response": ["imported", "modelSettings"],
+    "modelSettings": ["profiles", "withKey", "token"],
+    "note": "包里没有协作对话 / 历史 / 索引 → 导入后就是没有（索引照旧会重新做）。包里带着模型设置：**不装、不加**，modelSettings 回几个档案、几个带密钥、一个领取码；没带是 null。前端问作者「要不要把包里的模型设置加到这台电脑上」，点了才调下面那一条；不问不加。领取码只在这个进程里、30 分钟内、用一次。"
+  },
+  "addModelSettings": {
+    "method": "post",
+    "path": "/packages/import/model-settings",
+    "body": ["token"],
+    "response": ["added", "renamed", "choices"],
+    "errors": {"404": "{\"error\": \"model_settings_expired\", \"detail\"}：领取码不认得、过期了、或者已经用过"},
+    "note": "包里的档案加到这台电脑上，不覆盖已有的：同 id 的换一个新 id（名字照旧，已有的一个不动）。renamed 是换了 id 的几个。choices：对话 / 索引 / 正文模型那三个选择，只补这台电脑上还空着的那几格（指着加进来的那一档），已经选了的不动。只动全局设置，不碰书。"
+  },
+  "secrets": "API 密钥只在勾上 modelSettings 时进包；不进日志、不进报错、不进任何回包（列项只报个数和大小）。"
+}

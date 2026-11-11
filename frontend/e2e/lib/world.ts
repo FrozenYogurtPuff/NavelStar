@@ -85,8 +85,12 @@ export type World = {
    *
    * 它还活着的时候调会当场抛：同一个端口上再起一个，后起的那个绑不上，而
    * `waitForHttp` 会去问那个**还没死的旧进程**，于是它「起回来了」——一条永远绿的路。
+   *
+   * `extraEnv`：这一次（和之后再起的）后端进程多带的环境变量，盖在原来那一份上（安全线那几格不许盖，盖了当场抛）。长对话第二步用它把三条线
+   * （`NAVELSTAR_CHAT_LINES=提示,自动,控制`）按这一份书真量出来的大小放（`long-chat-compress.spec.ts`）：线是后端开机时读的环境变量，系统提示、
+   * 工具说明那一截多大跟着后端改，写死的数会跟着漂。
    */
-  startBackend(): Promise<void>;
+  startBackend(extraEnv?: Readonly<Record<string, string>>): Promise<void>;
   /**
    * 让后端**暂时不应答**：整个进程组 `SIGSTOP`，`resumeBackend()` 再 `SIGCONT`。
    *
@@ -458,12 +462,17 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
     resumeBackend();
     return stop(backend);
   };
-  const startBackend = async () => {
+  const startBackend = async (extraEnv?: Readonly<Record<string, string>>) => {
     const { exitCode, signalCode } = backend.process;
     if (exitCode === null && signalCode === null) {
       throw new Error(
         `后端还活着（端口 ${backendPort}）就调 startBackend()：先 stopBackend()。`,
       );
+    }
+    if (extraEnv !== undefined) {
+      const guarded = ["NAVELSTAR_CONFIG_HOME", "NAVELSTAR_HOME", "NAVELSTAR_BUILTIN_SKILLS"].filter((key) => key in extraEnv);
+      if (guarded.length > 0) throw new Error(`startBackend(extraEnv) 不许盖安全线那几格：${guarded.join("、")}`);
+      Object.assign(env, extraEnv);
     }
     backend = spawnBackend();
     await waitForHttp(`${backendBase}/work`, backend, "后端（uvicorn · 起回来那一次）", 30_000);
@@ -664,6 +673,51 @@ export async function zipEntryNames(world: World, zipPath: string): Promise<stri
   );
   return JSON.parse(out) as string[];
 }
+
+/** zip 里一个文件的文字（UTF-8）；没有这个条目是 `null`。只读，不解开到盘上。 */
+export async function zipEntryText(world: World, zipPath: string, name: string): Promise<string | null> {
+  const out = await runPython(
+    [
+      "-c",
+      "import json, sys, zipfile\nz = zipfile.ZipFile(sys.argv[1])\nprint(json.dumps(z.read(sys.argv[2]).decode('utf-8') if sys.argv[2] in z.namelist() else None))",
+      zipPath,
+      name,
+    ],
+    childEnv(world.configHome, world.runFolder),
+  );
+  return JSON.parse(out) as string | null;
+}
+
+/**
+ * 导出的 zip 里那份协作库有几条对话、几轮（单 34：不带协作对话 → 一条都没有；不带已删除的 → 删掉的那几轮 / 那几条不在）。解到 zip 旁边的临时
+ * 目录里读，读完删掉；不碰这一套世界的包。
+ */
+export async function collabCountsInZip(
+  world: World,
+  zipPath: string,
+): Promise<{ shownRounds: number; deletedRounds: number; threads: number; deletedThreads: number }> {
+  const out = await runPython(["-c", COLLAB_COUNTS_SCRIPT, zipPath], childEnv(world.configHome, world.runFolder));
+  return JSON.parse(out) as { shownRounds: number; deletedRounds: number; threads: number; deletedThreads: number };
+}
+
+const COLLAB_COUNTS_SCRIPT = `
+import json, shutil, sqlite3, sys, tempfile, zipfile
+from contextlib import closing
+
+where = tempfile.mkdtemp()
+try:
+    path = zipfile.ZipFile(sys.argv[1]).extract("collab.sqlite3", where)
+    with closing(sqlite3.connect(path)) as conn:
+        one = lambda sql: conn.execute(sql).fetchone()[0]
+        print(json.dumps({
+            "shownRounds": one("SELECT count(*) FROM round r JOIN thread t ON t.id = r.thread_id WHERE r.deleted_at IS NULL AND t.status != 'deleted'"),
+            "deletedRounds": one("SELECT count(*) FROM round r JOIN thread t ON t.id = r.thread_id WHERE r.deleted_at IS NOT NULL OR t.status = 'deleted'"),
+            "threads": one("SELECT count(*) FROM thread"),
+            "deletedThreads": one("SELECT count(*) FROM thread WHERE status = 'deleted'"),
+        }))
+finally:
+    shutil.rmtree(where, ignore_errors=True)
+`;
 
 /**
  * 这一段 python 只做一件事：**照产品路径提一条描述修改的议**。

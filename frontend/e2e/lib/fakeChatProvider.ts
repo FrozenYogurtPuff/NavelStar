@@ -444,6 +444,28 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
       return;
     }
     /*
+      不流式、不带工具的一次（`Agent(model, instructions=…).run(…)` 那种只要一段话的）：长对话压缩时 AI 归纳那一块（`backend/compaction.py` 的 `_ai_block`，
+      单 33 第二步）。照不流式回一份 `chat.completion`，话同对话那一次缺省的「收到（模型名）。」，用量照 `usage` 给的带。~~落到最下面那一支回流式~~：
+      不流式的客户端读不了 SSE，后端记成「模型那边出错了」、这次不换。`pace` 的那一截照样停（e2e 要看得见「正在压」）。不进 `seen`（那是对话那几次）。
+    */
+    if (body.stream !== true && tools.length === 0) {
+      await pause(rhythm.speaking);
+      if (response.destroyed) return;
+      const name = served ?? body.model;
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(
+        JSON.stringify({
+          id: "fake-plain",
+          object: "chat.completion",
+          created: 0,
+          model: name,
+          choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: `收到（${name}）。` } }],
+          ...(usage === null ? {} : { usage }),
+        }),
+      );
+      return;
+    }
+    /*
       正文那一边（`handoff`）：不带工具、请求里有 `marker`。排在对话那一支前面——它不进 `seen`（那是对话那几次）。流式，一块一块吐，停在闸上时吐完
       第一块就停（后端那一头就是「正文模型在写」那一刻）。
     */

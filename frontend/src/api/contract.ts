@@ -151,7 +151,13 @@ type _VolumeCreateBodyRequired = Assert<
 type _ChapterCreateBodyRequired = Assert<
   Same<RequiredKeys<ChapterCreateBody>, "id" | "position" | "title">
 >;
-type _ChapterTextBodyKeys = Assert<Same<keyof ChapterTextBody, "text">>;
+/**
+ * 存正文（BEATUNDO，be TEXTRANGES，合同 `contracts/text-with-ranges.json`）：多一格可选的 `beatRanges`（这一章全部节拍按新正文的范围，同一个事务写）。
+ * 键集合和必填集合都钉：`text` 必填、`beatRanges` 可选——后端哪天把 `beatRanges` 变成必填（老前端、只改正文的那一路就全 422），红在这里。
+ * （be 55e8f16 也补了这两条，同一处；合并时留这一份。）
+ */
+type _ChapterTextBodyKeys = Assert<Same<keyof ChapterTextBody, "text" | "beatRanges">>;
+type _ChapterTextBodyRequired = Assert<Same<RequiredKeys<ChapterTextBody>, "text">>;
 type _MaterialCreateBodyKeys = Assert<
   Same<keyof MaterialCreateBody, "id" | "position" | "title" | "useWhen" | "body">
 >;

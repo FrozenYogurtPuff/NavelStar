@@ -1,0 +1,20 @@
+{
+  "why": "存正文时把节拍范围一起写进同一个事务（BEATUNDO 查因，CONTROL 11-11 定 A；单子 orders/order-be-text-with-ranges.md）。从前前端先 PUT 正文、回来了再 PUT beat-ranges，中间那几十毫秒后端是「新正文 + 旧范围」，范围可能落在正文外；第二笔失败时一直留着。后端 test_text_with_ranges.py 拿真路由比这里。",
+  "saveText": {
+    "method": "put",
+    "path": "/chapters/{chapter_id}/text",
+    "body": ["text", "beatRanges"],
+    "beatRanges": "可选。这一章全部节拍的新范围：[{beatId, range: {start, end} | null}]，每一项同 PUT /chapters/{chapter_id}/beat-ranges 的 ranges 那一项；start / end 按 UTF-16 数。",
+    "withRanges": "正文和范围在同一个写事务里写完（中间谁读都读不到「新正文 + 旧范围」）；revision 只加一次；「当天第一次改动前」那一份快照照普通存正文那样打。",
+    "withoutRanges": "不带（或给 null）只写正文，同从前：不核、不动已有的范围。",
+    "response": ["revision"],
+    "errors": {
+      "422": "{\"error\": \"invalid_beat_ranges\", \"detail\"}：带的范围按新正文核不过——越界（start < 0、end <= start、end > 新正文长度）、两两重叠、不是恰好这一章的那几个节拍（少了、多了、重复、别章的）。整笔不写：正文、范围、revision 都不动。参数形状不对照旧是 FastAPI 那种 422（detail 是一张表）。"
+    }
+  },
+  "beatRanges": {
+    "method": "put",
+    "path": "/chapters/{chapter_id}/beat-ranges",
+    "note": "拖节拍边界那一路，不动：核法同上（同一个函数），核不过照旧是 422 invalid_package。"
+  }
+}
