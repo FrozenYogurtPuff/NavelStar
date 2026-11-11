@@ -144,7 +144,8 @@ test("从正文按钮条 ▤ 打开 → 手动保存（默认名）→ 新行选
   expect(Math.abs(list.y - detail.y)).toBeLessThan(1);
 
   // 第一行永远是「当前」、带「未保存」；「当天第一次改动前」在它下面。
-  const rows = history.getByRole("option");
+  // 只数列表（`listbox`）里的行：详情里「只看哪一类」那个下拉框的 `<option>` 也是 option（单 31 第二步 ③）。
+  const rows = history.getByRole("listbox").getByRole("option");
   await expect(rows.first()).toContainText("当前");
   await expect(rows.first()).toContainText("未保存");
   const earlier = history.getByRole("option", { name: /当天第一次改动前/ });
@@ -264,9 +265,9 @@ test("几天的历史：日期分段、抬头吸顶（量位置）、键盘走�
   */
   const listbox = history.getByRole("listbox");
   await listbox.focus();
-  const total = await history.getByRole("option").count();
+  const total = await listbox.getByRole("option").count();
   for (let step = 0; step < total; step += 1) await page.keyboard.press("ArrowDown");
-  const last = history.getByRole("option").last();
+  const last = listbox.getByRole("option").last();
   await expect(last).toHaveAttribute("aria-selected", "true");
   await expect(last).toContainText("开书");
   for (let step = 0; step < 10; step += 1) await page.keyboard.press("ArrowUp");
@@ -286,7 +287,7 @@ test("几天的历史：日期分段、抬头吸顶（量位置）、键盘走�
 
   // 筛选「手动保存」：只剩手动的（「当前」照旧在第一行）。
   await history.getByRole("group", { name: "筛选" }).getByRole("button", { name: "手动保存" }).click();
-  const manualRows = history.getByRole("option");
+  const manualRows = listbox.getByRole("option");
   await expect(manualRows).toHaveCount(1 + 7);
   const texts = await manualRows.allTextContents();
   expect(texts[0]).toContain("当前");
