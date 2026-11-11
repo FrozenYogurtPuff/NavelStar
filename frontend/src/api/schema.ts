@@ -1157,6 +1157,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/history/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get History Timeline */
+        get: operations["get_history_timeline_history_timeline_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/history/current": {
         parameters: {
             query?: never;
@@ -3814,6 +3831,11 @@ export interface components {
              * @description 变成未分类的卡有几张。
              */
             cleared: number;
+            /**
+             * Tombstoneid
+             * @description 带 ?tombstone=1 删的：这一笔的墓碑（拿回走 POST /tombstones/{id}/restore）；不带是空。
+             */
+            tombstoneId?: string | null;
         };
         /** CardCategoryFieldsBody */
         CardCategoryFieldsBody: {
@@ -4106,7 +4128,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete";
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete" | "hourly";
             /**
              * Presence
              * @enum {string}
@@ -4133,7 +4155,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete";
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete" | "hourly";
             /**
              * Presence
              * @enum {string}
@@ -4543,13 +4565,6 @@ export interface components {
             chapters: number;
             /** Cards */
             cards: number;
-        };
-        /** DeletionResponse */
-        DeletionResponse: {
-            /** Revision */
-            revision: number;
-            /** Deleted */
-            deleted: string[];
         };
         /** ExportPart */
         ExportPart: {
@@ -4996,7 +5011,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete";
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete" | "hourly";
             summary: components["schemas"]["HistorySummary"];
         };
         /** HistoryRename */
@@ -5072,6 +5087,16 @@ export interface components {
             /** Chapterids */
             chapterIds: string[];
         };
+        /**
+         * HistoryTimeline
+         * @description 按时间倒排（新的在前）。`next_before`：还有更早的，下一页带 `before=<它>`；没有了是空。
+         */
+        HistoryTimeline: {
+            /** Entries */
+            entries: (components["schemas"]["TimelineSnapshot"] | components["schemas"]["TimelineDeletion"])[];
+            /** Nextbefore */
+            nextBefore: string | null;
+        };
         /** HistoryVersion */
         HistoryVersion: {
             /** Id */
@@ -5086,7 +5111,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete";
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete" | "hourly";
         };
         /** ImportedModelSettingsAdded */
         ImportedModelSettingsAdded: {
@@ -5795,6 +5820,8 @@ export interface components {
              * @description 删之前存的那一份存档点；空文件夹不存，是空。
              */
             beforeDeleteId: string | null;
+            /** Tombstoneid */
+            tombstoneId?: string | null;
         };
         /**
          * NoteFolderLocation
@@ -7032,6 +7059,77 @@ export interface components {
             /** Childids */
             childIds: string[];
         };
+        /**
+         * TimelineCarried
+         * @description 那一次删除连带删掉的一类：几样、叫什么（最多列几个名字）。
+         */
+        TimelineCarried: {
+            /** Kind */
+            kind: string;
+            /** Count */
+            count: number;
+            /** Names */
+            names: string[];
+        };
+        /**
+         * TimelineDeletion
+         * @description 时间线上的一次删除（一块墓碑）。`restorable` / `why`：现在拿不拿得回、拿不回的一句人话；`restored_at`：已经拿回过。
+         */
+        TimelineDeletion: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "deletion";
+            /** At */
+            at: string;
+            /** Tombstoneid */
+            tombstoneId: string;
+            /** Kind */
+            kind: string;
+            /** Title */
+            title: string;
+            /** Carried */
+            carried: components["schemas"]["TimelineCarried"][];
+            /**
+             * By
+             * @enum {string}
+             */
+            by: "author" | "proposal";
+            proposal: components["schemas"]["TimelineProposal"] | null;
+            /** Restorable */
+            restorable: boolean;
+            /** Why */
+            why: string | null;
+            /** Restoredat */
+            restoredAt: string | null;
+        };
+        /**
+         * TimelineProposal
+         * @description AI 提议、作者采纳的那一次删除：提议卡（拿回走卡上的「撤回」）、哪一条对话（点开协作对话管理里那一条）。
+         */
+        TimelineProposal: {
+            /** Itemid */
+            itemId: string;
+            /** Threadid */
+            threadId: string | null;
+            /** Threadtitle */
+            threadTitle: string | null;
+        };
+        /**
+         * TimelineSnapshot
+         * @description 时间线上的一份存档（同 `GET /history` 的一行）。
+         */
+        TimelineSnapshot: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "snapshot";
+            /** At */
+            at: string;
+            version: components["schemas"]["HistoryListEntry"];
+        };
         /** TombstoneView */
         TombstoneView: {
             /** Id */
@@ -7046,6 +7144,28 @@ export interface components {
             payload: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * TombstonedDeletionResponse
+         * @description 带 `?tombstone=1` 删的那几条（单 31 第一步 ①：故事线、资料、笔记、守则）：同 `TombstonedRevisionResponse`。
+         */
+        TombstonedDeletionResponse: {
+            /** Revision */
+            revision: number;
+            /** Deleted */
+            deleted: string[];
+            /** Tombstoneid */
+            tombstoneId?: string | null;
+        };
+        /**
+         * TombstonedRevisionResponse
+         * @description 带 `?tombstone=1` 删的那几条（单 31 第一步 ①：卷、解散时间段、卡的某一刻）：删之前记下的那一块墓碑，拿回走通用口子；不带是空。
+         */
+        TombstonedRevisionResponse: {
+            /** Revision */
+            revision: number;
+            /** Tombstoneid */
+            tombstoneId?: string | null;
         };
         /** TxtImportResponse */
         TxtImportResponse: {
@@ -9748,6 +9868,41 @@ export interface operations {
             };
         };
     };
+    get_history_timeline_history_timeline_get: {
+        parameters: {
+            query?: {
+                show?: "all" | "deleted" | "manual";
+                q?: string | null;
+                before?: string | null;
+                limit?: number;
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryTimeline"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_history_current_history_current_get: {
         parameters: {
             query?: {
@@ -11265,6 +11420,7 @@ export interface operations {
         parameters: {
             query?: {
                 package?: string | null;
+                tombstone?: number;
             };
             header?: never;
             path: {
@@ -11453,6 +11609,7 @@ export interface operations {
         parameters: {
             query?: {
                 package?: string | null;
+                tombstone?: number;
             };
             header?: never;
             path: {
@@ -11470,7 +11627,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RevisionResponse"];
+                    "application/json": components["schemas"]["TombstonedRevisionResponse"];
                 };
             };
             /** @description Validation Error */
@@ -11597,6 +11754,7 @@ export interface operations {
         parameters: {
             query?: {
                 package?: string | null;
+                tombstone?: number;
             };
             header?: never;
             path: {
@@ -11612,7 +11770,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeletionResponse"];
+                    "application/json": components["schemas"]["TombstonedDeletionResponse"];
                 };
             };
             /** @description Validation Error */
@@ -11702,6 +11860,7 @@ export interface operations {
         parameters: {
             query?: {
                 package?: string | null;
+                tombstone?: number;
             };
             header?: never;
             path: {
@@ -11717,7 +11876,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeletionResponse"];
+                    "application/json": components["schemas"]["TombstonedDeletionResponse"];
                 };
             };
             /** @description Validation Error */
@@ -11842,6 +12001,7 @@ export interface operations {
         parameters: {
             query?: {
                 package?: string | null;
+                tombstone?: number;
             };
             header?: never;
             path: {
@@ -11857,7 +12017,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeletionResponse"];
+                    "application/json": components["schemas"]["TombstonedDeletionResponse"];
                 };
             };
             /** @description Validation Error */
@@ -11984,6 +12144,7 @@ export interface operations {
         parameters: {
             query?: {
                 package?: string | null;
+                tombstone?: number;
             };
             header?: never;
             path: {
@@ -12127,6 +12288,7 @@ export interface operations {
             query?: {
                 package?: string | null;
                 merge?: number;
+                tombstone?: number;
             };
             header?: never;
             path: {
@@ -12142,7 +12304,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RevisionResponse"];
+                    "application/json": components["schemas"]["TombstonedRevisionResponse"];
                 };
             };
             /** @description Validation Error */
@@ -12880,6 +13042,7 @@ export interface operations {
         parameters: {
             query?: {
                 package?: string | null;
+                tombstone?: number;
             };
             header?: never;
             path: {
@@ -12895,7 +13058,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeletionResponse"];
+                    "application/json": components["schemas"]["TombstonedDeletionResponse"];
                 };
             };
             /** @description Validation Error */
@@ -13567,6 +13730,7 @@ export interface operations {
         parameters: {
             query?: {
                 package?: string | null;
+                tombstone?: number;
             };
             header?: never;
             path: {
@@ -13582,7 +13746,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RevisionResponse"];
+                    "application/json": components["schemas"]["TombstonedRevisionResponse"];
                 };
             };
             /** @description Validation Error */
