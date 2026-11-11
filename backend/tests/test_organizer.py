@@ -668,7 +668,7 @@ def test_a_package_exported_and_imported_keeps_its_index(tmp_path: Path, tidy) -
 
     target = tmp_path / "目标.navelstar"
     create_package(target, {"title": "旧书", "volumes": [], "chapters": []})
-    assert import_package(target, payload) == {"imported": True}
+    assert import_package(target, payload) == {"imported": True, "modelSettings": None}  # 单 34：包里没带模型设置是 null
     assert set(_digests(target)) == {"k1", "k2", "k3"}
     status = organizer_status(target, None)
     assert (status["done"], status["stale"], status["pending"]) == (2, 1, 0)
@@ -697,7 +697,7 @@ def test_a_package_without_the_index_still_imports_and_is_indexed_from_scratch(t
     target = tmp_path / "目标.navelstar"
     create_package(target, _seed())
     _drain(Organizer(target, clock=clock), clock)
-    assert import_package(target, old_style) == {"imported": True}
+    assert import_package(target, old_style) == {"imported": True, "modelSettings": None}  # 单 34：包里没带模型设置是 null
     assert not organizer_store.path_of(target).exists()
     assert organizer_status(target, None)["pending"] == 3
     assert _drain(Organizer(target, clock=clock), clock) == 3
@@ -729,7 +729,7 @@ def test_a_broken_index_neither_blocks_export_nor_import(tmp_path: Path, tidy) -
         out.writestr("derived/organizer.sqlite3", b"not a database either")
     target = tmp_path / "目标.navelstar"
     create_package(target, {"title": "旧书", "volumes": [], "chapters": []})
-    assert import_package(target, broken.getvalue()) == {"imported": True}
+    assert import_package(target, broken.getvalue()) == {"imported": True, "modelSettings": None}  # 单 34：包里没带模型设置是 null
     assert not organizer_store.path_of(target).exists()
     clock = _Clock()
     assert _drain(Organizer(target, clock=clock), clock) == 3

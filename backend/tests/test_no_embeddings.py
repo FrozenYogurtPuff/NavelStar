@@ -90,7 +90,7 @@ def test_an_old_package_still_exports_and_imports(old_book: Path, tmp_path: Path
     artifact = export_package(old_book)
     target = tmp_path / "新书.navelstar"
     create_package(target, {**SEED, "title": "新书"})
-    assert import_package(target, artifact.read_bytes()) == {"imported": True}
+    assert import_package(target, artifact.read_bytes()) == {"imported": True, "modelSettings": None}  # 单 34：包里没带模型设置是 null
     artifact.unlink()
     assert load_work(target)["chapters"][0]["text"].startswith("沈砚入司")
     assert TestClient(create_app(target)).get("/settings/model").status_code == 200

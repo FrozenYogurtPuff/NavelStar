@@ -1,0 +1,60 @@
+{
+  "why": "长对话第二步（作者 11-10 批，EXP-BATCH13 单 33 ③ 三条线 + ⑤ 压缩 + ④ 提示要的数据；方案原文 orders/exp-batch13-plan.md「单 33」）。后端压、存、换上摘要；前端画提示条、分隔线、摘要、两颗按钮，太长失败时压一次重发一次。后端 test_compaction.py 拿真路由比这里。",
+  "length": {
+    "path": "GET /agent/threads/{thread_id}/length",
+    "shapeChange": "第一步 IFACE 的那几格一格不少，加了 lines、compaction 两格。",
+    "meaningChange": "CONTROL 11-11 定的认法：tokens = 估「下一轮第一次请求要发的那一份」（瘦身、指针、压缩摘要之后的历史 + 系统提示 / 工具说明 / 当次 instructions 那一截），乘校准；~~最近那一轮最后一次请求的真数直接当长度~~。source：reported = 校准用的真数有（最近那一轮第一次请求服务商报了）/ estimated = 没真数、按字估不乘。estimatedTokens 是没乘校准的那一份；calibration = 同一次请求的真数 ÷ 同一口径按字估的整份。roundTokens 是现在发出去的那几轮各多大（压过的，第一轮里带着摘要）。",
+    "lines": {"fields": ["prompt", "auto", "control"], "initial": "提示 = limit 的 50%（≤ 80000）；自动 = 70%（≤ 120000）；控制 = 25%（≤ 40000）", "e2e": "后端进程带 NAVELSTAR_CHAT_LINES=提示,自动,控制（三个整数，token）就用它，测试里调小用"},
+    "compaction": {
+      "fields": ["running", "active", "last"],
+      "active": ["summaryId", "firstRound", "lastRound", "lastRoundId", "reason", "createdAt", "model", "inputTokens", "outputTokens", "cacheReadTokens"],
+      "last": ["outcome", "reason", "detail", "at"],
+      "outcomes": {
+        "replaced": "换上了",
+        "nothing": "最近这几轮加起来还不到要留的那么多，没什么可压",
+        "not_shorter": "压出来的没明显变短，没换",
+        "mismatch": "AI 写的那一块里提议编号或章名对不上书，没换",
+        "failed": "生成失败或超时，没换（detail 是人话）",
+        "interrupted": "压的时候作者又发了一句、或者这条对话一直在回答，没换，照旧整段发"
+      },
+      "reasons": {"auto": "一轮说完过了自动线，后台压的", "manual": "作者点「压缩」", "too_long": "一轮因为对话本身太长失败，后台马上压的"},
+      "note": "running = 这条对话现在在后台压（正在压时「压缩」灰着；全自动在两步之间等它 false 了再发下一步）。active = 正在用的那一份（没压过、撤回了、压进去的某一轮被删了是 null）：分隔线画在 lastRoundId 那一轮后面，写「第 firstRound–lastRound 轮已压缩 · 查看摘要 · 撤回压缩」，用量那几格同每轮气泡底下那一行（服务商没报是 null）。last = 最近一次试的结果：不是 replaced 的，提示里说一句 detail。屏幕上照旧显示全部轮次。"
+    }
+  },
+  "compress": {
+    "method": "post",
+    "path": "/agent/threads/{thread_id}/compress",
+    "response": ["status"],
+    "status": {"started": "开压了（后台）", "running": "已经在压，不另起"},
+    "errors": {"404": "没有这条对话 / 整条已删除", "409": "{\"error\": \"round_running\", \"detail\"}：这条对话还在回答（正在回答时「压缩」不行）"},
+    "note": "回包不等它压完；压完没压完看 GET …/length 的 compaction（running 变 false，last 是这一次的结果）。只动协作库，不打「当天第一次改动前」那个点。"
+  },
+  "undo": {
+    "method": "post",
+    "path": "/agent/threads/{thread_id}/compress/undo",
+    "response": ["undone"],
+    "errors": {"404": "没有这条对话 / 整条已删除", "409": "{\"error\": \"not_compressed\", \"detail\"}：现在没有压缩"},
+    "note": "撤回压缩 = 正在用的那一份不用了，下一轮又整段发。过了自动线的话下一轮说完又会自动压。"
+  },
+  "summary": {
+    "method": "get",
+    "path": "/agent/threads/{thread_id}/summary",
+    "response": ["summaryId", "firstRound", "lastRound", "lastRoundId", "reason", "createdAt", "model", "inputTokens", "outputTokens", "cacheReadTokens", "programBlock", "aiBlock", "text"],
+    "errors": {"404": "没有这条对话 / 整条已删除 / 现在没有压缩"},
+    "note": "查看摘要（只读）：programBlock 程序写的（作者原话逐字、读过什么、提议现读、方向 / 交接单 / 全自动），aiBlock 这条对话的模型归纳的，text 是重发时放进历史的那一段全文。"
+  },
+  "tooLong": {
+    "code": "thread_too_long",
+    "sentence": "这条对话已经太长了，模型接不下。压缩一下前面的轮次，或者开一个新对话接着聊。",
+    "event": "一轮失败的 RUN_ERROR：code = thread_too_long、message = 这一句（rawEvent.detail 照旧是原文）。只在「因为太长失败、而且重发的历史是撞的那一次请求的大头」时是它；一轮里自己读的太多（历史不大）照旧是 context_too_long「缩小范围」那一句。",
+    "flow": "后端在报这一句的同时已经在后台开压（reason too_long）。前端：等 compaction.running 变 false → 照原样把作者那一句重发一次（只一次）；重发还是 thread_too_long（或者这次压的 last 不是 replaced）→ 不再重发，说这一句，给「压缩」「＋ 新对话」两颗按钮。",
+    "contractNote": "这一类只在这一份合同里、后端单列在 run_errors.LONG_CHAT_SENTENCES，不在 contracts/run-errors.json：那一份前端有一张表逐字比，前端接这一类时两边一起挪进去。"
+  },
+  "autoMode": "全自动模式：一步说完过了自动线，后端同样在后台压；前端在发下一步之前等 compaction.running 变 false（照 GET …/length 轮询）。",
+  "newTool": {
+    "name": "read_earlier_rounds",
+    "args": {"from_round": "从第几轮读起（显示中的轮次从 1 数，摘要里写的第几轮）", "to_round": "读到第几轮（含），不填只读一轮；一次最多 5 轮"},
+    "note": "AI 按轮号读这条对话前面的原话（作者的话、AI 当时的话、调了哪些工具），只读、全局锁定时也给。前端「过程」那一栏的摘要句式表要登记这个名字（不然掉进「未登记的工具」）。"
+  },
+  "storage": "摘要另存（collab.thread_summary），messages_json 一个字不动；作者删了压进摘要的某一轮（或撤回删除了它前面的一轮），那一份作废，下一轮整段发。"
+}

@@ -30,6 +30,8 @@ from pydantic_ai.models.openai import (
 )
 from pydantic_ai.providers.openai import OpenAIProvider
 
+from .history_pointers import SUMMARY_LEAD
+
 _PACKAGE: ContextVar[str | None] = ContextVar("settings_package", default=None)
 
 # 一轮进行中正在流的那一次模型请求（作者 10-16：「加载的时候……能不能一直更新呢」）：`agent.dispatch` 读回包那一段挂上一个收件的（`live_stream_sink`），
@@ -749,86 +751,6 @@ def rename_provider(profile_id: str, name: str) -> dict[str, Any]:
     return {"saved": True}
 
 
-# 导出作品包时带上的模型设置（单 34，作者 11-10 批；CONTROL 定：模型设置是这台电脑的、不是这本书的——勾上就带**这台电脑上全部档案**，连 API 密钥）。
-# 档案里只认这几格（同 `write_provider` 写的那几样），包里多出来的不收；那三个选择（对话 / 索引 / 正文模型，含思考深度）照原样带。
-_PORTABLE_PROFILE_KEYS = ("id", "name", "baseUrl", "apiKey", "enabledModels", "availableModels", "availableModelsBaseUrl", "keyless", "enabled",
-                          "protocol")
-_PORTABLE_CHOICE_KEYS = ("agent", "organizer", "writer")
-
-
-def model_settings_for_export() -> dict[str, Any]:
-    """这台电脑上的模型设置（导出作品包、勾了「包含模型设置」时写进包里的 `model-settings.json`）：全部档案（地址、模型、API 密钥……）和三个选择。
-    **里面有密钥**：只写进包，不进日志、不进回包。"""
-    user = user_settings()
-    profiles = [{key: item[key] for key in _PORTABLE_PROFILE_KEYS if key in item} for item in _profile_list(user)]
-    choices = {key: dict(user[key]) for key in _PORTABLE_CHOICE_KEYS if isinstance(user.get(key), dict)}
-    return {"version": 1, "profiles": profiles, **choices}
-
-
-def model_settings_summary(value: dict[str, Any]) -> dict[str, int]:
-    """给界面、回包看的：几个档案、其中几个带着 API 密钥。只数，不带任何一格的内容。"""
-    raw = value.get("profiles")
-    profiles: list[Any] = raw if isinstance(raw, list) else []
-    keyed = [item for item in profiles if isinstance(item, dict) and isinstance(item.get("apiKey"), str) and item["apiKey"]]
-    return {"profiles": len(profiles), "withKey": len(keyed)}
-
-
-def _portable_profile(item: Any) -> dict[str, Any] | None:
-    """包里的一个档案，只留认得的几格、类型对得上的（认不出来的整个不要）。"""
-    if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"]:
-        return None
-    out: dict[str, Any] = {"id": item["id"], "name": str(item.get("name") or "导入的档案"), "baseUrl": str(item.get("baseUrl") or ""),
-                           "apiKey": str(item.get("apiKey") or ""), "keyless": bool(item.get("keyless", False)),
-                           "enabled": bool(item.get("enabled", True))}
-    for key in ("enabledModels", "availableModels"):
-        value = item.get(key)
-        out[key] = [str(one) for one in value if isinstance(one, str)] if isinstance(value, list) else []
-    if isinstance(item.get("availableModelsBaseUrl"), str):
-        out["availableModelsBaseUrl"] = item["availableModelsBaseUrl"]
-    if item.get("protocol") in ("openai", "anthropic"):
-        out["protocol"] = item["protocol"]
-    return out
-
-
-@_one_writer_at_a_time
-def add_imported_model_settings(value: dict[str, Any]) -> dict[str, Any]:
-    """导入作品包、作者点了「把包里的模型设置加进来」（单 34）：包里的档案**加**到这台电脑上，**不覆盖**已有的——同 id 的换一个新 id（名字照旧）。
-    三个选择（对话 / 索引 / 正文模型）只在这台电脑上那一格还空着时补上（指着加进来的那一档，换过 id 的跟着换）；已经选了的不动。回
-    `{added, renamed, choices}`：加了几个档案、其中几个换了 id、补上了哪几个选择。不回任何一格的内容。"""
-    existing, profiles = _settings_for_write()
-    taken = {str(item.get("id")) for item in profiles}
-    renamed: dict[str, str] = {}
-    added = 0
-    incoming_profiles = value.get("profiles")
-    for raw in incoming_profiles if isinstance(incoming_profiles, list) else []:
-        profile = _portable_profile(raw)
-        if profile is None:
-            continue
-        if profile["id"] in taken:
-            new_id = uuid.uuid4().hex
-            renamed[profile["id"]] = new_id
-            profile["id"] = new_id
-        taken.add(profile["id"])
-        profiles.append(profile)
-        added += 1
-    chosen: list[str] = []
-    for key in _PORTABLE_CHOICE_KEYS:
-        incoming, current = value.get(key), existing.get(key)
-        if not isinstance(incoming, dict) or (isinstance(current, dict) and current.get("model")):
-            continue
-        profile_id = incoming.get("profileId")
-        if not isinstance(profile_id, str) or not incoming.get("model"):
-            continue
-        profile_id = renamed.get(profile_id, profile_id)
-        if profile_id not in taken:
-            continue
-        existing[key] = {**incoming, "profileId": profile_id}
-        chosen.append(key)
-    if added or chosen:
-        _write(user_settings_path(), _canonical_settings(existing, profiles))
-    return {"added": added, "renamed": len(renamed), "choices": chosen}
-
-
 # 每个模型能接多长（单 33 第一步 ②，`context_length.effective_context_window`）：档案里两格，键是模型名（同 `enabledModels` 里那一个）。
 # 作者在设置里填的；撞过一次「太长」记下的（那一次请求有多大，`learn_context_window`）。作者再填一次，撞过的那一下作废。
 CONTEXT_WINDOWS_KEY = "contextWindows"
@@ -887,6 +809,95 @@ def learn_context_window(profile_id: str, model: str, tokens: int) -> bool:
     target[LEARNED_CONTEXT_WINDOWS_KEY] = learned
     _write(user_settings_path(), _canonical_settings(existing, profiles))
     return True
+
+
+# 导出作品包时带上的模型设置（单 34，作者 11-10 批；CONTROL 定：模型设置是这台电脑的、不是这本书的——勾上就带**这台电脑上全部档案**，连 API 密钥）。
+# 档案里只认这几格（同 `write_provider` 写的那几样），包里多出来的不收；那三个选择（对话 / 索引 / 正文模型，含思考深度）照原样带。
+# 作者给每个模型填的「能接多长」（`CONTEXT_WINDOWS_KEY`，单 33 第一步）也带（CONTROL 11-11：勾模型设置就是要搬到另一台电脑上马上能用）；
+# 撞「太长」自动往下调的那一份（`LEARNED_CONTEXT_WINDOWS_KEY`）不带：那是这台电脑上撞出来的，另一台从头记。
+_PORTABLE_PROFILE_KEYS = ("id", "name", "baseUrl", "apiKey", "enabledModels", "availableModels", "availableModelsBaseUrl", "keyless", "enabled",
+                          "protocol", CONTEXT_WINDOWS_KEY)
+_PORTABLE_CHOICE_KEYS = ("agent", "organizer", "writer")
+
+
+def model_settings_for_export() -> dict[str, Any]:
+    """这台电脑上的模型设置（导出作品包、勾了「包含模型设置」时写进包里的 `model-settings.json`）：全部档案（地址、模型、API 密钥……）和三个选择。
+    **里面有密钥**：只写进包，不进日志、不进回包。"""
+    user = user_settings()
+    profiles = [{key: item[key] for key in _PORTABLE_PROFILE_KEYS if key in item} for item in _profile_list(user)]
+    choices = {key: dict(user[key]) for key in _PORTABLE_CHOICE_KEYS if isinstance(user.get(key), dict)}
+    return {"version": 1, "profiles": profiles, **choices}
+
+
+def model_settings_summary(value: dict[str, Any]) -> dict[str, int]:
+    """给界面、回包看的：几个档案、其中几个带着 API 密钥。只数，不带任何一格的内容。"""
+    raw = value.get("profiles")
+    profiles: list[Any] = raw if isinstance(raw, list) else []
+    keyed = [item for item in profiles if isinstance(item, dict) and isinstance(item.get("apiKey"), str) and item["apiKey"]]
+    return {"profiles": len(profiles), "withKey": len(keyed)}
+
+
+def _portable_profile(item: Any) -> dict[str, Any] | None:
+    """包里的一个档案，只留认得的几格、类型对得上的（认不出来的整个不要）。"""
+    if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"]:
+        return None
+    out: dict[str, Any] = {"id": item["id"], "name": str(item.get("name") or "导入的档案"), "baseUrl": str(item.get("baseUrl") or ""),
+                           "apiKey": str(item.get("apiKey") or ""), "keyless": bool(item.get("keyless", False)),
+                           "enabled": bool(item.get("enabled", True))}
+    for key in ("enabledModels", "availableModels"):
+        value = item.get(key)
+        out[key] = [str(one) for one in value if isinstance(one, str)] if isinstance(value, list) else []
+    if isinstance(item.get("availableModelsBaseUrl"), str):
+        out["availableModelsBaseUrl"] = item["availableModelsBaseUrl"]
+    if item.get("protocol") in ("openai", "anthropic"):
+        out["protocol"] = item["protocol"]
+    # 作者填的「能接多长」（单 33 第一步）：跟着这一档走；只收设置里能填的那个范围。这一档是**加**进来的（同 id 的换了新 id），这台电脑上已有的档案
+    # 一格不动，所以已经填过的盖不着。
+    from .context_length import MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW
+    windows = {model: tokens for model, tokens in _int_map(item.get(CONTEXT_WINDOWS_KEY)).items()
+               if MIN_CONTEXT_WINDOW <= tokens <= MAX_CONTEXT_WINDOW}
+    if windows:
+        out[CONTEXT_WINDOWS_KEY] = windows
+    return out
+
+
+@_one_writer_at_a_time
+def add_imported_model_settings(value: dict[str, Any]) -> dict[str, Any]:
+    """导入作品包、作者点了「把包里的模型设置加进来」（单 34）：包里的档案**加**到这台电脑上，**不覆盖**已有的——同 id 的换一个新 id（名字照旧）。
+    三个选择（对话 / 索引 / 正文模型）只在这台电脑上那一格还空着时补上（指着加进来的那一档，换过 id 的跟着换）；已经选了的不动。回
+    `{added, renamed, choices}`：加了几个档案、其中几个换了 id、补上了哪几个选择。不回任何一格的内容。"""
+    existing, profiles = _settings_for_write()
+    taken = {str(item.get("id")) for item in profiles}
+    renamed: dict[str, str] = {}
+    added = 0
+    incoming_profiles = value.get("profiles")
+    for raw in incoming_profiles if isinstance(incoming_profiles, list) else []:
+        profile = _portable_profile(raw)
+        if profile is None:
+            continue
+        if profile["id"] in taken:
+            new_id = uuid.uuid4().hex
+            renamed[profile["id"]] = new_id
+            profile["id"] = new_id
+        taken.add(profile["id"])
+        profiles.append(profile)
+        added += 1
+    chosen: list[str] = []
+    for key in _PORTABLE_CHOICE_KEYS:
+        incoming, current = value.get(key), existing.get(key)
+        if not isinstance(incoming, dict) or (isinstance(current, dict) and current.get("model")):
+            continue
+        profile_id = incoming.get("profileId")
+        if not isinstance(profile_id, str) or not incoming.get("model"):
+            continue
+        profile_id = renamed.get(profile_id, profile_id)
+        if profile_id not in taken:
+            continue
+        existing[key] = {**incoming, "profileId": profile_id}
+        chosen.append(key)
+    if added or chosen:
+        _write(user_settings_path(), _canonical_settings(existing, profiles))
+    return {"added": added, "renamed": len(renamed), "choices": chosen}
 
 
 @_one_writer_at_a_time
@@ -1361,14 +1372,17 @@ def opening_with_first_words(openai_messages: list[Any]) -> list[Any]:
     ~~两条挨着的 user~~：本轮那一段 10-12 修过同一个形状（`round_instructions_last` 那一段写着原因：new-api 转 Claude 用一个空格把相邻的 user
     字符串拼起来、`deepseek-reasoner` 对挨着的 user 回 400），开场这一对漏了——拼起来以后作者第一句话落进「开场盘点（系统附上的，不是作者的话）」
     那一条里，之后每一轮都这样。用字符串不用内容块列表（同 `round_instructions_last`）。只在发出去的这一串里合：存的照旧是盘点（`thread.opening_text`）
-    和作者原话（`round.user_message`）两样。作者那一条不是一段纯文字（带图之类）就不合。"""
+    和作者原话（`round.user_message`）两样。作者那一条不是一段纯文字（带图之类）就不合。
+
+    压过的对话（单 33 第二步）：开场盘点后面接着压缩摘要、同一段，开头照旧是 `OPENING_LEAD`；没有开场盘点的旧对话，那一段开头是 `SUMMARY_LEAD`，
+    同样和作者那一条合成一条。"""
     out: list[Any] = []
     at = 0
     while at < len(openai_messages):
         one = openai_messages[at]
         after = openai_messages[at + 1] if at + 1 < len(openai_messages) else None
         if (isinstance(one, dict) and one.get("role") == "user" and isinstance(one.get("content"), str)
-                and one["content"].startswith(OPENING_LEAD) and isinstance(after, dict) and after.get("role") == "user"
+                and one["content"].startswith((OPENING_LEAD, SUMMARY_LEAD)) and isinstance(after, dict) and after.get("role") == "user"
                 and isinstance(after.get("content"), str)):
             words = after["content"]
             if not words.startswith(ROUND_TEXT_LEAD):
