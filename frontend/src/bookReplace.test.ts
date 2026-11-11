@@ -7,6 +7,9 @@ import {
   pickedCategories,
   previewSections,
   previewSummary,
+  replaceSelection,
+  skipReasonText,
+  choiceHitCount,
   undoneMessage,
   type ReplacePreview,
   type ReplaceRow,
@@ -20,11 +23,17 @@ import { blockedBefore } from "./packages/library";
 
 const row = (key: string, over: Partial<ReplaceRow> = {}): ReplaceRow => ({
   key,
-  category: "chapterText",
+  part: "text",
+  kind: "chapter",
+  id: `c${key}`,
   title: `第${key}章`,
-  field: "正文",
+  path: "",
+  field: "text",
+  timePointId: null,
+  slotId: null,
+  slotName: null,
   count: 2,
-  excerpts: [{ before: "那天", match: "沈砚", after: "推门进来" }],
+  snippets: [{ before: "那天", match: "沈砚", after: "推门进来" }],
   locked: false,
   skipReason: null,
   ...over,
@@ -32,13 +41,14 @@ const row = (key: string, over: Partial<ReplaceRow> = {}): ReplaceRow => ({
 
 const preview: ReplacePreview = {
   revision: 7,
-  rows: [row("1"), row("2", { count: 3 }), row("3", { locked: true }), row("t", { category: "chapterTitle", field: "章名", count: 1, skipReason: "替换后章名为空，不会替换" })],
-  choiceHits: 1,
+  rows: [row("1"), row("2", { count: 3 }), row("3", { locked: true }), row("t", { part: "chapterTitle", field: "title", count: 1, skipReason: "chapter_title_invalid" })],
+  choiceHits: [{ kind: "concept", id: "k1", title: "沈砚", slotId: "s1", slotName: "境界", timePointId: null, count: 1 }],
+  counts: { text: 7, chapterTitle: 0 },
 };
 
 describe("全书替换 · 选哪几类", () => {
   it("缺省只勾正文", () => {
-    expect(pickedCategories(DEFAULT_REPLACE_PICK)).toEqual(["chapterText"]);
+    expect(pickedCategories(DEFAULT_REPLACE_PICK)).toEqual(["text"]);
     expect(REPLACE_CATEGORIES.map((one) => one.label)).toEqual(["正文", "章名", "章纲", "卷名与卷纲", "计划节点", "设定卡", "关系", "参考资料"]);
   });
 });
@@ -61,7 +71,18 @@ describe("全书替换 · 预览", () => {
 
   it("一共几处、几项；一处都没有说没有可替换的内容", () => {
     expect(previewSummary(preview)).toBe("共 8 处，4 项");
-    expect(previewSummary({ revision: 1, rows: [], choiceHits: 0 })).toBe("没有可替换的内容。");
+    expect(previewSummary({ revision: 1, rows: [], choiceHits: [], counts: {} })).toBe("没有可替换的内容。");
+  });
+
+  it("替换时回传的：取消勾的没锁的那几行（excluded）、勾上的锁着的那几行（lockedIncluded）；不换的那几行不回传", () => {
+    expect(replaceSelection(preview, new Set(["1", "3", "t"]))).toEqual({ excluded: ["2"], lockedIncluded: ["3"] });
+    expect(replaceSelection(preview, initialChecked(preview))).toEqual({ excluded: [], lockedIncluded: [] });
+  });
+
+  it("不换的原因、单选多选命中数", () => {
+    expect(skipReasonText(preview.rows[3])).toBe("替换后章名为空或成了「第 N 章」这种编号，不会替换。");
+    expect(skipReasonText(preview.rows[0])).toBeNull();
+    expect(choiceHitCount(preview)).toBe(1);
   });
 });
 

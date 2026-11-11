@@ -18,10 +18,17 @@ import {
   UNDO_REPLACE,
   UNDOING,
   checkedCount,
+  choiceHitCount,
   choiceHitsNote,
+  moreSnippets,
   initialChecked,
   pickedCategories,
   previewFailedMessage,
+  refName,
+  replaceSelection,
+  rowField,
+  rowTitle,
+  skipReasonText,
   previewSections,
   previewSummary,
   replaceButtonLabel,
@@ -59,7 +66,7 @@ export function BookReplace({ query }: { query: string }) {
   /** 上一次替换：撤回要的那个 id。撤回过、换了词就收掉。 */
   const [undoId, setUndoId] = useState<string | null>(null);
 
-  const ask = (): ReplaceAsk => ({ find: query, replace: replaceWith, matchCase, categories: pickedCategories(pick) });
+  const ask = (): ReplaceAsk => ({ find: query, replace: replaceWith, caseSensitive: matchCase, parts: pickedCategories(pick) });
   /** 写不动的原因（画着 AI 影子 / 一轮还在回答 / 全自动在跑）；能写是 `null`。 */
   const writeBlocked = session.liveLocked ? lock.step("替换") : askBlocked;
 
@@ -101,7 +108,7 @@ export function BookReplace({ query }: { query: string }) {
       setNotice(blockedBefore("替换"));
       return;
     }
-    const outcome = await runReplace(ask(), preview.revision, [...checked]);
+    const outcome = await runReplace(ask(), preview.revision, replaceSelection(preview, checked));
     if (!outcome.ok && outcome.stale) {
       setBusy(null);
       await loadPreview();
@@ -116,8 +123,8 @@ export function BookReplace({ query }: { query: string }) {
     await session.reloadWork();
     setBusy(null);
     setPreview(null);
-    setUndoId(outcome.done.undoId);
-    setNotice(replacedMessage(outcome.done.replaced));
+    setUndoId(outcome.done.replaceId);
+    setNotice(replacedMessage(outcome.done.counts));
   };
 
   const onUndo = async () => {
@@ -143,7 +150,7 @@ export function BookReplace({ query }: { query: string }) {
     await session.reloadWork();
     setBusy(null);
     setUndoId(null);
-    setNotice(undoneMessage(answered.value.notUndone));
+    setNotice(undoneMessage(answered.value.alreadyModified.map((ref) => refName(session.planWork, ref))));
   };
 
   const toggleRow = (key: string) =>
@@ -234,13 +241,13 @@ export function BookReplace({ query }: { query: string }) {
           <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2" data-replace-preview-list="">
             <p className="px-2 py-1 text-[12px] text-[#8d8277]">{previewSummary(preview)}</p>
             {sections.open.map((row) => (
-              <PreviewRow key={row.key} row={row} replaceWith={replaceWith} checked={checked.has(row.key)} onToggle={() => toggleRow(row.key)} />
+              <PreviewRow key={row.key} row={row} field={rowField(session.planWork, row)} replaceWith={replaceWith} checked={checked.has(row.key)} onToggle={() => toggleRow(row.key)} />
             ))}
             {sections.locked.length > 0 && (
               <section data-replace-locked="" className="mt-3">
                 <h3 className="px-2 py-1 text-[12px] font-medium text-[#8d8277]">{LOCKED_SECTION}</h3>
                 {sections.locked.map((row) => (
-                  <PreviewRow key={row.key} row={row} replaceWith={replaceWith} checked={checked.has(row.key)} onToggle={() => toggleRow(row.key)} />
+                  <PreviewRow key={row.key} row={row} field={rowField(session.planWork, row)} replaceWith={replaceWith} checked={checked.has(row.key)} onToggle={() => toggleRow(row.key)} />
                 ))}
               </section>
             )}
@@ -248,13 +255,13 @@ export function BookReplace({ query }: { query: string }) {
               <section data-replace-skipped="" className="mt-3">
                 <h3 className="px-2 py-1 text-[12px] font-medium text-[#8d8277]">{SKIPPED_SECTION}</h3>
                 {sections.skipped.map((row) => (
-                  <PreviewRow key={row.key} row={row} replaceWith={replaceWith} checked={false} onToggle={null} />
+                  <PreviewRow key={row.key} row={row} field={rowField(session.planWork, row)} replaceWith={replaceWith} checked={false} onToggle={null} />
                 ))}
               </section>
             )}
-            {preview.choiceHits > 0 && (
+            {choiceHitCount(preview) > 0 && (
               <p data-replace-choice-note="" className="mt-3 px-2 text-[12px] leading-5 text-[#8d8277]" title={CHOICE_NOTE}>
-                {choiceHitsNote(preview.choiceHits)}
+                {choiceHitsNote(choiceHitCount(preview))}
               </p>
             )}
           </div>
@@ -277,28 +284,45 @@ export function BookReplace({ query }: { query: string }) {
 }
 
 /** 预览里的一行：勾不勾、名字 · 哪一格、几处；底下每一处前后几个字，命中的字划掉、后面接替换成的字。不换的那一行没有勾、底下写原因。 */
-function PreviewRow({ row, replaceWith, checked, onToggle }: { row: ReplaceRow; replaceWith: string; checked: boolean; onToggle: (() => void) | null }) {
+function PreviewRow({
+  row,
+  field,
+  replaceWith,
+  checked,
+  onToggle,
+}: {
+  row: ReplaceRow;
+  /** 哪一格（「正文」「别名」「说明 · 青绫抵司」，`rowField`）。 */
+  field: string;
+  replaceWith: string;
+  checked: boolean;
+  onToggle: (() => void) | null;
+}) {
+  const title = rowTitle(row);
+  const skip = skipReasonText(row);
   return (
     <div data-replace-row={row.key} data-replace-row-locked={row.locked ? "" : undefined} className="rounded-lg px-2 py-1.5 hover:bg-[#f7f3ec]">
       <label className="flex items-baseline gap-2 text-[13px] text-[#3f3934]">
-        {onToggle !== null ? <input type="checkbox" checked={checked} onChange={onToggle} aria-label={`替换「${row.title}」${row.field}`} /> : <span className="w-[13px]" />}
+        {onToggle !== null ? <input type="checkbox" checked={checked} onChange={onToggle} aria-label={`替换${title}的${field}`} /> : <span className="w-[13px]" />}
         <span className="min-w-0 flex-1 truncate">
-          {row.title}
-          <span className="ml-1.5 text-[12px] text-[#8d8277]">{row.field}</span>
+          {title}
+          <span className="ml-1.5 text-[12px] text-[#8d8277]">{field}</span>
         </span>
         <span className="shrink-0 text-[12px] text-[#8d8277]">{row.count} 处</span>
       </label>
       <ul className="ml-[21px] mt-0.5 space-y-0.5">
-        {row.excerpts.map((one, index) => (
+        {row.snippets.map((one, index) => (
           <li key={index} className="truncate text-[12px] leading-5 text-[#6f665d]">
             {one.before}
             <del className="bg-[#f6e3df] text-[#9a5b4f]">{one.match}</del>
-            {row.skipReason === null && <ins className="bg-[#e3efe2] text-[#3f6b46] no-underline">{replaceWith}</ins>}
+            {skip === null && <ins className="bg-[#e3efe2] text-[#3f6b46] no-underline">{replaceWith}</ins>}
             {one.after}
           </li>
         ))}
+        {/* 后端最多给前 5 处的前后几个字（合同 `snippets`）：多出来的说一句，不让作者以为只有这几处。 */}
+        {row.count > row.snippets.length && <li className="text-[12px] leading-5 text-[#a1968b]">{moreSnippets(row.count - row.snippets.length)}</li>}
       </ul>
-      {row.skipReason !== null && <p className="ml-[21px] text-[12px] leading-5 text-[#9a5b4f]">{row.skipReason}</p>}
+      {skip !== null && <p className="ml-[21px] text-[12px] leading-5 text-[#9a5b4f]">{skip}</p>}
     </div>
   );
 }
