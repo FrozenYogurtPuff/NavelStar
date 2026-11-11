@@ -22,16 +22,41 @@ from typing import Any
 
 # 不知道的模型按这么长（方案原文「不知道的按 128k」）。
 DEFAULT_CONTEXT_WINDOW = 128_000
-# 常见模型能接多长：模型名去掉「厂商/」前缀、转小写以后按前缀认，先认先得。只放拿得准的；认不出的按 128k，作者能在设置里改。宁可少报：
-# 少报只是早一点提示 / 压缩，多报会撞「太长」。
+# 常见模型能接多长：模型名去掉「厂商/」前缀、转小写以后按前缀认，先认先得（长的、细的放前面）。只放拿得准的；认不出的按 128k，作者能在设置里改。
+# 宁可少报：少报只是早一点提示 / 压缩，多报会撞「太长」（撞了也会自己往下调，`settings.learn_context_window`）。
+# 数是「请求最多能发多少」：官方把输入上限另写出来的（gpt-5）按输入上限，没另写的按上下文窗口。每一行的出处写在行尾，2026-11-11 对过
+# （单 33 第一步返修，EXP-BATCH20）。
 KNOWN_CONTEXT_WINDOWS: tuple[tuple[str, int], ...] = (
+    # https://platform.claude.com/docs/en/build-with-claude/context-windows「Context window sizes by model」：这几代是 1M（不用 beta 头）；
+    # 「Other Claude models … have a 200k-token context window」。只认官方 API 的写法（短横线）；中转改成点号的（claude-opus-4.6）落到下面 200k。
+    ("claude-fable-5", 1_000_000),
+    ("claude-mythos-5", 1_000_000),
+    ("claude-opus-5", 1_000_000),
+    ("claude-sonnet-5", 1_000_000),
+    ("claude-haiku-5-5", 1_000_000),
+    ("claude-opus-4-8", 1_000_000),
+    ("claude-opus-4-7", 1_000_000),
+    ("claude-opus-4-6", 1_000_000),
+    ("claude-sonnet-4-6", 1_000_000),
     ("claude-", 200_000),
+    # https://developers.openai.com/api/docs/models/gpt-4.1「1,047,576 context window」（gpt-4.1-mini 那一页同）。
     ("gpt-4.1", 1_047_576),
+    # https://developers.openai.com/api/docs/models/gpt-4o「128,000 context window」。
     ("gpt-4o", 128_000),
-    ("gpt-5", 400_000),
+    # https://developers.openai.com/api/docs/models/gpt-5「400,000 context window」「Maximum input tokens: 272,000」（gpt-5-mini 那一页同）：
+    # 按输入上限。
+    ("gpt-5", 272_000),
+    # https://developers.openai.com/api/docs/models/o3「200,000 context window」（o3-mini 那一页同）。
     ("o3", 200_000),
+    # https://developers.openai.com/api/docs/models/o4-mini「200,000 context window」。
     ("o4-mini", 200_000),
+    # https://aistudio.google.com/docs/models/gemini-2.5-pro（-flash、-flash-lite 那两页同）「Input token limit 1,048,576」。
     ("gemini-2.5-", 1_048_576),
+    # https://www.deepseek.com/en/news/v4-preview/「Both models support 1M context」；https://api-docs.deepseek.com/quick_start/pricing
+    # deepseek-flash、deepseek-v4-pro「Context length 1M」，旧名 deepseek-v4-flash 照收。
+    ("deepseek-v4", 1_000_000),
+    ("deepseek-flash", 1_000_000),
+    # 别的 DeepSeek（deepseek-chat、deepseek-reasoner）现在的价目页上没写，照旧 128k。
     ("deepseek-", 128_000),
 )
 # 设置里能填的范围（`PUT /settings/provider/profiles/{id}/context-window`）。

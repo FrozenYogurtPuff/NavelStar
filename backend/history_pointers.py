@@ -37,6 +37,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -268,6 +269,8 @@ SLIM_KEEP_RECENT_ROUNDS = 2
 # 调用参数里，序列化以后比这长的那一格换成「N 字，已省」；短的（action、id、标题……）原样留着，模型看得出当时调的是什么。
 SLIM_ARG_MAX_CHARS = 40
 SLIM_ARG_NOTE = "字，已省"
+# 整格就是上面那种记号（`is_slim_mark`）：模型把历史里的「812 字，已省」照抄进新的调用时认它（单 33 第一步返修 b，EXP-BATCH20）。
+_SLIM_MARK = re.compile(rf"\d+{re.escape(SLIM_ARG_NOTE)}")
 SLIM_LINE_HEAD = "已处理的提议"
 SLIM_LINE_TAIL = "要看原文用 read_proposal_versions"
 # 处理完的（方案原文 ①）。`pending` 待定、`reverted`（旧数据：09-23 起撤回回到待定）不瘦。
@@ -451,6 +454,24 @@ def _slim_label(item: Mapping[str, Any]) -> str:
     places = " ".join(f"{key}={value}" for key, value in target.items()
                       if isinstance(value, (str, int)) and not isinstance(value, bool) and len(str(value)) <= SLIM_ARG_MAX_CHARS)
     return " ".join(one for one in (name, f"（{places}）" if places else "") if one)
+
+
+def is_slim_mark(text: str) -> bool:
+    """这一格整格就是 `_short_args` 换上的记号（「812 字，已省」）：前后空白不算；照抄时顺手改了的也认——数字和「字」之间有没有空格、逗号是
+    全角还是半角。正文里出现「已省」两个字（「这一段已省去细节」）不算。"""
+    return bool(_SLIM_MARK.fullmatch("".join(text.split()).replace(",", "，")))
+
+
+def slim_marks(value: Any, path: str = "") -> list[str]:
+    """一份调用参数（模型发来的原样 JSON）里哪几格整格是记号（`is_slim_mark`），按先后回每一格的路径（`new_text`、`directions[0].note`）。
+    嵌在 list / dict 里的也查：瘦身只换顶层那一格，但整格换掉的可能本来是一串 / 一组，模型照抄时会塞回里面去。"""
+    if isinstance(value, str):
+        return [path or "参数"] if is_slim_mark(value) else []
+    if isinstance(value, Mapping):
+        return [found for key, one in value.items() for found in slim_marks(one, f"{path}.{key}" if path else str(key))]
+    if isinstance(value, (list, tuple)):
+        return [found for index, one in enumerate(value) for found in slim_marks(one, f"{path}[{index}]")]
+    return []
 
 
 def _short_args(args: Mapping[str, Any]) -> dict[str, Any]:
