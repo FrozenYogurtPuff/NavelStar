@@ -88,8 +88,8 @@ test("指到卷二那一行出 ×；真确认框取消一笔不写，点头之�
     ["卷二 · 未名", ["7 旧档重启", "8 认纸"]],
   ]);
 
-  // 平时 × 是透明的，指到卷那一行才显出来（↗ 常显）。
-  const cross = page.getByRole("button", { name: "删除「卷二 · 未名」" });
+  // 平时 × 是透明的，指到卷那一行才显出来（↗ 常显）。按名字找要 exact：删完底下那一条「撤回删除「卷二 · 未名」」也含这几个字（单 31 第一步）。
+  const cross = page.getByRole("button", { name: "删除「卷二 · 未名」", exact: true });
   const jump = page.getByRole("button", { name: "去故事计划改「卷二 · 未名」的卷纲" });
   await page.mouse.move(4, 4);
   await expect(cross).toHaveCSS("opacity", "0");
@@ -112,7 +112,7 @@ test("指到卷二那一行出 ×；真确认框取消一笔不写，点头之�
   expect(said).toBe(
     ["删除「卷二 · 未名」？", "", "里面的 2 章会并进「卷一 · 青绫」（章的序号不变）。", "这一卷的卷纲会一起删掉。"].join("\n"),
   );
-  await expect(page.getByRole("button", { name: "删除「卷二 · 未名」" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "删除「卷二 · 未名」", exact: true })).toBeVisible();
   expect(readVolumesFromDisk(world.packagePath).map((volume) => volume.id)).toEqual(["v1", "v2"]);
   await drawDialogText(page, said);
   await page.screenshot({ path: resolve(SHOTS, "2-volume-delete-confirm-text.png"), animations: "disabled" });
@@ -121,7 +121,7 @@ test("指到卷二那一行出 ×；真确认框取消一笔不写，点头之�
   // 再点一次，点头。
   page.once("dialog", (dialog) => void dialog.accept());
   await cross.click();
-  await expect(page.getByRole("button", { name: "删除「卷二 · 未名」" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "删除「卷二 · 未名」", exact: true })).toHaveCount(0);
   await expect.poll(() => readVolumesFromDisk(world.packagePath).map((volume) => volume.id)).toEqual(["v1"]);
 
   const after = readChapterPlacesFromDisk(world.packagePath);
@@ -171,7 +171,7 @@ test("书里只剩一卷时删它：章进「未分卷」、排在未分卷原�
     void dialog.accept();
   });
   await page.getByRole("button", { name: /^卷一 · 青绫/ }).hover();
-  await page.getByRole("button", { name: "删除「卷一 · 青绫」" }).click();
+  await page.getByRole("button", { name: "删除「卷一 · 青绫」", exact: true }).click();
   await expect.poll(() => readVolumesFromDisk(world.packagePath)).toEqual([]);
   expect(said).toBe(["删除「卷一 · 青绫」？", "", "里面的 7 章会并进未分卷（章的序号不变）。", "这一卷的卷纲会一起删掉。"].join("\n"));
 
