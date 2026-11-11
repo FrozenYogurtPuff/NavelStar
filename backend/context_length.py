@@ -62,6 +62,8 @@ KNOWN_CONTEXT_WINDOWS: tuple[tuple[str, int], ...] = (
 # 设置里能填的范围（`PUT /settings/provider/profiles/{id}/context-window`）。
 MIN_CONTEXT_WINDOW = 1_000
 MAX_CONTEXT_WINDOW = 10_000_000
+# 「现在多长」那几样读成同一刻的，最多重读几次（`thread_length`）：压一次要几秒，连着几次都撞上压完 / 撤回几乎不会有；撞满了用最后那一次。
+SNAPSHOT_TRIES = 5
 
 
 def is_wide(ch: str) -> bool:
@@ -190,8 +192,16 @@ def thread_length(package: str | Path, thread_id: str, *, profile_id: str | None
     # 已删除的整条不发给模型，也就没有「现在多长」（单 35）；已归档的照常量。
     if thread_status(package, thread_id) in (None, "deleted"):
         raise CollaborationNotFound("没有这条对话")
-    rounds = load_history_rounds(package, thread_id)
-    record = first_request_size(package, thread_id)
+    # 轮次、第一次请求那一份、压缩状态要是同一刻的（LENFIX，CONTROL 11-11）：压完正好落在几次读之间，回包会是「active 有了、数还是压之前的」，
+    # 后台判「要不要再压」（`compaction.after_round` 也读这一个函数）会压完又压。先读压缩状态、读轮次、再读一次压缩状态：正在用的那一份摘要和
+    # 最近一次结果两次一样，中间那一次读到的轮次就是按它切的；不一样（压完 / 撤回落在中间）就重读。
+    for _ in range(SNAPSHOT_TRIES):
+        before = state(package, thread_id)
+        rounds = load_history_rounds(package, thread_id)
+        record = first_request_size(package, thread_id)
+        compaction = state(package, thread_id)
+        if (before["active"], before["last"]) == (compaction["active"], compaction["last"]):
+            break
     factor = calibration(record)
     sizes = [estimate_messages(one) for one in rounds]
     around = max(0, record["estimatedTokens"] - record["historyTokens"]) if record is not None else 0
@@ -206,5 +216,5 @@ def thread_length(package: str | Path, thread_id: str, *, profile_id: str | None
         "tokens": math.ceil(factor * estimated), "source": "reported" if reported else "estimated", "estimatedTokens": estimated,
         "calibration": round(factor, 4), "roundTokens": [math.ceil(factor * size) for size in sizes],
         "limit": window["tokens"], "limitSource": window["source"],
-        "lines": lines_for(int(window["tokens"])), "compaction": state(package, thread_id),
+        "lines": lines_for(int(window["tokens"])), "compaction": compaction,
     }

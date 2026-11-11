@@ -442,3 +442,72 @@ def test_the_routes_match_the_contract(seeded: Path) -> None:
     assert THREAD_TOO_LONG == CONTRACT["tooLong"]["code"] and THREAD_TOO_LONG in RUN_ERROR_SENTENCES and "sentence" not in CONTRACT["tooLong"]
     from backend.agent import READ_BUDGET_TOOLS
     assert CONTRACT["newTool"]["name"] in READ_BUDGET_TOOLS
+
+
+# —— LENFIX（CONTROL 11-11）：「现在多长」读成同一刻的，压完以后任何时候读都是压过的数 ——
+
+def test_after_a_compression_the_length_is_the_compressed_one(
+    seeded: Path, script: _Script, summary: _Summary, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """判据：压完（不插时序）读 length → active 有了，roundTokens 只剩留下的那两轮（第一轮里带着摘要），tokens 比压之前小。"""
+    client = TestClient(create_app(seeded))
+    _five_rounds(seeded, script, client)
+    assert _c().wait_idle(seeded, T)
+    _lines_keeping_two(seeded, monkeypatch)
+    before = client.get(f"/agent/threads/{T}/length").json()
+    assert before["compaction"]["active"] is None and len(before["roundTokens"]) == 5
+    assert client.post(f"/agent/threads/{T}/compress").json()["status"] in ("started", "running")
+    assert _c().wait_idle(seeded, T)
+    after = client.get(f"/agent/threads/{T}/length").json()
+    assert after["compaction"]["active"] is not None and after["compaction"]["last"]["outcome"] == "replaced"
+    from backend.context_length import estimate_messages
+    assert after["roundTokens"] == [estimate_messages(one) for one in collab_module.load_history_rounds(seeded, T)]
+    assert len(after["roundTokens"]) == 2 and after["tokens"] < before["tokens"]
+
+
+def test_a_compression_landing_between_the_reads_still_gives_one_snapshot(
+    seeded: Path, script: _Script, summary: _Summary, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """判据：读轮次和读压缩状态之间正好压完（第一次读轮次之后当场压一次）→ 回包还是同一刻的：active 有了，roundTokens / tokens 也是压过的，
+    和压完以后再读一次一样。变异点：只读一次（轮次压之前、状态压之后）。"""
+    from backend import context_length
+
+    client = TestClient(create_app(seeded))
+    _five_rounds(seeded, script, client)
+    assert _c().wait_idle(seeded, T)
+    _lines_keeping_two(seeded, monkeypatch)
+    real = collab_module.load_history_rounds
+    landed: list[str] = []
+
+    def rounds_then_compress(package: Any, thread_id: str, **kwargs: Any) -> Any:
+        rounds = real(package, thread_id, **kwargs)
+        if not landed:
+            landed.append(_c().compact_now(package, thread_id, "manual")["outcome"])
+        return rounds
+
+    monkeypatch.setattr(collab_module, "load_history_rounds", rounds_then_compress)
+    length = context_length.thread_length(seeded, T)
+    assert landed == ["replaced"]
+    monkeypatch.setattr(collab_module, "load_history_rounds", real)
+    assert length["compaction"]["active"] is not None and len(length["roundTokens"]) == 2
+    assert {key: value for key, value in length.items() if key != "compaction"} == {
+        key: value for key, value in context_length.thread_length(seeded, T).items() if key != "compaction"}
+
+
+def test_the_background_check_does_not_compress_again_when_someone_just_did(
+    seeded: Path, script: _Script, summary: _Summary, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """自动那一路拿到「正在压」以后再量一次：量的时候还过线、真要压时别处已经压完了（这里在再量之前先手动压一次）→ 不再压第二次。"""
+    client = TestClient(create_app(seeded))
+    _five_rounds(seeded, script, client)
+    assert _c().wait_idle(seeded, T)
+    _lines_keeping_two(seeded, monkeypatch)
+    assert _c().compact_now(seeded, T, "manual")["outcome"] == "replaced"
+    asked = len(summary.asked)
+    from backend.context_length import thread_length
+
+    def still() -> bool:  # 同 `after_round` 给的那一个：再量一次；已经压过，不再过线
+        return bool(thread_length(seeded, T)["tokens"] >= 10 ** 12)
+
+    assert _c().compact_now(seeded, T, "auto", still_needed=still)["outcome"] == "not_needed"
+    assert len(summary.asked) == asked and client.get(f"/agent/threads/{T}/length").json()["compaction"]["active"]["reason"] == "manual"
