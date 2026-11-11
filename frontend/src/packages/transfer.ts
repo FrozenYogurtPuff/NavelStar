@@ -224,7 +224,7 @@ export function exportPickToSend(pick: ExportPick): ExportPick {
 
 /** 模型设置那一勾旁边说的那一句：几个档案、几个含 API 密钥（作者 11-10：**不写「永远不带密钥」那一类话**）。 */
 export function modelSettingsCountNote(counts: { profiles: number; withKey: number }): string {
-  if (counts.profiles === 0) return "这台电脑上还没有模型档案";
+  if (counts.profiles === 0) return "本机还没有模型档案";
   if (counts.withKey === 0) return `${counts.profiles} 个档案`;
   if (counts.withKey === counts.profiles) return `${counts.profiles} 个档案，含 API 密钥`;
   return `${counts.profiles} 个档案，其中 ${counts.withKey} 个含 API 密钥`;
@@ -238,52 +238,57 @@ export function exportPartNote(key: ExportPart["key"], parts: ExportParts | null
     case "collab":
       return "显示中、已归档的";
     case "deletedCollab":
-      return "删掉了、还能在「协作对话管理」里找回的那些";
+      return "已删除、仍可在「协作对话管理」中找回的对话";
     case "history":
       return null;
     case "index":
-      return "不带的话，对方打开以后要重新索引，花对方的额度";
+      return "不包含时，对方打开后需要重新建立索引，会消耗对方的额度";
     case "modelSettings":
-      if (parts === null) return "这台电脑上的模型档案";
+      if (parts === null) return "本机的模型档案";
       if (parts.modelSettings.profiles === 0) return modelSettingsCountNote(parts.modelSettings);
-      return `这台电脑上的 ${modelSettingsCountNote(parts.modelSettings)}`;
+      return `本机的 ${modelSettingsCountNote(parts.modelSettings)}`;
   }
 }
 
 /**
- * 每一勾旁边写的大小（字节，没压缩）：「320 KB」「6.2 MB」。不到 1 KB 写「不到 1 KB」：协作对话那两样是拿副本按页量出来的差（后端 `export_parts`），
+ * 每一勾旁边写的大小（字节，没压缩）：「320 KB」「6.2 MB」。不到 1 KB 写「小于 1 KB」：协作对话那两样是拿副本按页量出来的差（后端 `export_parts`），
  * 对话少的时候差可能是 0——~~写成「1 KB」~~ 是凑出来的数，写「0」又像是一样都不带。
  */
 export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return "不到 1 KB";
+  if (bytes < 1024) return "小于 1 KB";
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${Number((bytes / (1024 * 1024)).toFixed(1))} MB`;
   return `${Number((bytes / (1024 * 1024 * 1024)).toFixed(2))} GB`;
 }
 
-export const EXPORT_SIZE_NOTE = "旁边写的是没压缩的大小，导出的 .zip 会小一些。";
+export const EXPORT_SIZE_NOTE = "显示的是未压缩的大小，导出的 .zip 文件会更小。";
+/** 框里标题下面那一句、读大小时那一句（preamble：界面文案用常见软件的说法）。 */
+export const EXPORT_PICK_PROMPT = "选择要包含的内容";
+export const EXPORT_PARTS_LOADING = "正在计算大小…";
 
 export function exportPartsFailedNote(failure: WriteFailure): string {
-  return `没能读到每一样多大：${reasonOf(failure)}。勾选照常能用。`;
+  return `无法获取各项大小：${reasonOf(failure)}。仍可正常导出。`;
 }
 
 // ---------------------------------------------------------------------------
 // 导入：包里带着模型设置，问过作者、点了才加（单 34）
 // ---------------------------------------------------------------------------
 
-export const MODEL_SETTINGS_ADD = "加进来";
-export const MODEL_SETTINGS_SKIP = "不加";
+export const MODEL_SETTINGS_ADD = "添加";
+export const MODEL_SETTINGS_SKIP = "不添加";
+/** 导入时那一问的框名（读屏念它）。 */
+export const MODEL_SETTINGS_OFFER_TITLE = "导入模型设置";
 
 /** 问的那一句。 */
 export function modelSettingsOfferPrompt(offer: ImportedModelSettingsOffer): string {
-  return `这个作品包里带着模型设置（${modelSettingsCountNote(offer)}）。要不要把包里的模型设置加到这台电脑上？`;
+  return `此作品包包含模型设置（${modelSettingsCountNote(offer)}）。是否将包里的模型设置添加到本机？`;
 }
 
 /** 问的时候说清楚「加」是怎么加的：不覆盖已有的。 */
 export const MODEL_SETTINGS_OFFER_NOTE =
-  "加进来不会覆盖这台电脑上已有的档案；和已有档案撞了 id 的，换一个新 id 加进来。不加的话，这台电脑上的模型设置一点不变。";
+  "添加时不会覆盖本机已有的档案；与已有档案 ID 相同的，会使用新的 ID 添加。选择「不添加」时，本机的模型设置保持不变。";
 
-export const MODEL_SETTINGS_SKIPPED = "包里的模型设置没有加到这台电脑上。";
+export const MODEL_SETTINGS_SKIPPED = "未添加作品包中的模型设置。";
 
 const CHOICE_NAMES: Readonly<Record<ImportedModelSettingsAdded["choices"][number], string>> = {
   agent: "对话模型",
@@ -293,12 +298,12 @@ const CHOICE_NAMES: Readonly<Record<ImportedModelSettingsAdded["choices"][number
 
 /** 加完（或没加成）说的那一句：加了几个、几个换了 id、补上了哪几个选择，照实说。 */
 export function modelSettingsAddedMessage(result: Fetched<ImportedModelSettingsAdded>): string {
-  if (!result.ok) return `没能加包里的模型设置：${reasonOf(result.failure)}。这台电脑上的模型设置没有变。`;
+  if (!result.ok) return `添加模型设置失败：${reasonOf(result.failure)}。本机的模型设置未改动。`;
   const { added, renamed, choices } = result.value;
-  if (added === 0 && choices.length === 0) return "包里的模型设置里没有能加的档案，这台电脑上的模型设置没有变。";
-  const parts = [`把包里的 ${added} 个模型档案加到了这台电脑上`];
-  if (renamed > 0) parts.push(`其中 ${renamed} 个和这台电脑上已有的档案撞了 id，换了一个新 id 加进来（已有的一个没动）`);
+  if (added === 0 && choices.length === 0) return "作品包中没有可添加的模型档案，本机的模型设置未改动。";
+  const parts = [`已将 ${added} 个模型档案添加到本机`];
+  if (renamed > 0) parts.push(`其中 ${renamed} 个与已有档案 ID 相同，已使用新的 ID 添加（已有档案未改动）`);
   const named = choices.map((one) => CHOICE_NAMES[one]).join("、");
-  const tail = choices.length > 0 ? `；这台电脑上原来没选的${named}，用上了包里选的那一个` : "";
+  const tail = choices.length > 0 ? `；本机未设置的${named}已使用作品包中的设置` : "";
   return `${parts.join("，")}${tail}。`;
 }

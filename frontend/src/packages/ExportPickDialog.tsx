@@ -5,7 +5,9 @@ import {
   EXPORT_ACTION,
   EXPORT_PART_LABELS,
   EXPORT_PART_ORDER,
+  EXPORT_PARTS_LOADING,
   EXPORT_PICK_CONFIRM,
+  EXPORT_PICK_PROMPT,
   EXPORT_SIZE_NOTE,
   exportPartNote,
   exportPartsFailedNote,
@@ -61,7 +63,7 @@ export function ExportPickDialog({
     <div role="dialog" aria-modal="true" aria-label={EXPORT_ACTION} className="absolute inset-0 z-10 grid place-items-center bg-[#172c2a]/35 p-6">
       <div className="w-[440px] max-w-full rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] p-6 shadow-2xl">
         <div className="font-serif text-[15px] font-semibold text-[#273331]">{EXPORT_ACTION}</div>
-        <p className="mt-1 text-[13px] leading-6 text-[#6b6058]">带哪几样？</p>
+        <p className="mt-1 text-[13px] leading-6 text-[#6b6058]">{EXPORT_PICK_PROMPT}</p>
         <ul className="mt-3 space-y-1" data-export-parts="">
           {order.map((key) => {
             const required = key === "core";
@@ -99,7 +101,7 @@ export function ExportPickDialog({
           })}
         </ul>
         <p className="mt-2 text-[12px] leading-5 text-[#a09585]">
-          {read.state === "failed" ? exportPartsFailedNote(read.failure) : read.state === "loading" ? "正在量每一样多大……" : EXPORT_SIZE_NOTE}
+          {read.state === "failed" ? exportPartsFailedNote(read.failure) : read.state === "loading" ? EXPORT_PARTS_LOADING : EXPORT_SIZE_NOTE}
         </p>
         <div className="mt-5 flex justify-end gap-2">
           <button

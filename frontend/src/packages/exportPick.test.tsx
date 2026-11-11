@@ -112,9 +112,9 @@ const row = (dialog: HTMLElement, key: string) => dialog.querySelector<HTMLEleme
 const exportCalls = (calls: Call[]) => calls.filter((one) => one.url.split("?")[0].endsWith("/packages/export"));
 
 describe("大小怎么写", () => {
-  it("KB / MB / GB；不到 1 KB（含 0：协作对话按页量出来的差）写「不到 1 KB」", () => {
-    expect(formatBytes(0)).toBe("不到 1 KB");
-    expect(formatBytes(1023)).toBe("不到 1 KB");
+  it("KB / MB / GB；不到 1 KB（含 0：协作对话按页量出来的差）写「小于 1 KB」", () => {
+    expect(formatBytes(0)).toBe("小于 1 KB");
+    expect(formatBytes(1023)).toBe("小于 1 KB");
     expect(formatBytes(1024)).toBe("1 KB");
     expect(formatBytes(340_000)).toBe("332 KB");
     expect(formatBytes(6_400_000)).toBe("6.1 MB");
@@ -144,8 +144,8 @@ describe("导出：勾选带哪几样", () => {
     expect(box(dialog, "包含索引")).toBeChecked();
     expect(box(dialog, "包含模型设置")).not.toBeChecked();
     expect(row(dialog, "collab").querySelector("[data-export-size]")).toHaveTextContent("332 KB");
-    expect(row(dialog, "index")).toHaveTextContent("不带的话，对方打开以后要重新索引，花对方的额度");
-    expect(row(dialog, "modelSettings")).toHaveTextContent("这台电脑上的 2 个档案，含 API 密钥");
+    expect(row(dialog, "index")).toHaveTextContent("不包含时，对方打开后需要重新建立索引，会消耗对方的额度");
+    expect(row(dialog, "modelSettings")).toHaveTextContent("本机的 2 个档案，含 API 密钥");
     expect(dialog.textContent ?? "").not.toMatch(/不带.{0,6}密钥|永远/);
   });
 
@@ -189,18 +189,18 @@ describe("导出：勾选带哪几样", () => {
     const calls = stubBackend({ parts: () => json(500, { detail: "量不出来" }) });
     const { panel } = openPanel();
     const dialog = await openExport(panel);
-    await waitFor(() => expect(dialog).toHaveTextContent("没能读到每一样多大"));
+    await waitFor(() => expect(dialog).toHaveTextContent("无法获取各项大小"));
     expect(dialog.querySelector("[data-export-size]")).toBeNull();
     expect(box(dialog, "包含协作对话")).toBeChecked();
     fireEvent.click(within(dialog).getByRole("button", { name: EXPORT_PICK_CONFIRM }));
     await waitFor(() => expect(exportCalls(calls)).toHaveLength(1));
   });
 
-  it("这台电脑上一档都没有：模型设置那一勾灰着，说一句", async () => {
+  it("本机一档都没有：模型设置那一勾灰着，说一句", async () => {
     stubBackend({ parts: () => json(200, { ...PARTS, modelSettings: { profiles: 0, withKey: 0 } }) });
     const { panel } = openPanel();
     const dialog = await openExport(panel);
-    await waitFor(() => expect(row(dialog, "modelSettings")).toHaveTextContent("这台电脑上还没有模型档案"));
+    await waitFor(() => expect(row(dialog, "modelSettings")).toHaveTextContent("本机还没有模型档案"));
     expect(box(dialog, "包含模型设置")).toBeDisabled();
   });
 
@@ -228,42 +228,42 @@ describe("导入：包里带着模型设置，先问，点了才加", () => {
     const calls = stubBackend();
     const { panel, onImported } = openPanel();
     await importChosen(panel);
-    const ask = await within(panel).findByRole("dialog", { name: "包里的模型设置" });
-    expect(ask).toHaveTextContent("这个作品包里带着模型设置（2 个档案，其中 1 个含 API 密钥）。要不要把包里的模型设置加到这台电脑上？");
-    expect(ask).toHaveTextContent("加进来不会覆盖这台电脑上已有的档案");
+    const ask = await within(panel).findByRole("dialog", { name: "导入模型设置" });
+    expect(ask).toHaveTextContent("此作品包包含模型设置（2 个档案，其中 1 个含 API 密钥）。是否将包里的模型设置添加到本机？");
+    expect(ask).toHaveTextContent("添加时不会覆盖本机已有的档案");
     expect(onImported).not.toHaveBeenCalled();
     expect(addCalls(calls)).toHaveLength(0);
   });
 
-  it("「不加」：不发加的那一条；交给上一层的是导入那一句 + 没加", async () => {
+  it("「不添加」：不发添加的那一条；交给上一层的是导入那一句 + 未添加", async () => {
     const calls = stubBackend();
     const { panel, onImported } = openPanel();
     await importChosen(panel);
-    const ask = await within(panel).findByRole("dialog", { name: "包里的模型设置" });
+    const ask = await within(panel).findByRole("dialog", { name: "导入模型设置" });
     fireEvent.click(within(ask).getByRole("button", { name: MODEL_SETTINGS_SKIP }));
     expect(onImported).toHaveBeenCalledTimes(1);
-    expect(onImported.mock.calls[0][0]).toMatch(/^已经导入这个作品包。.*包里的模型设置没有加到这台电脑上。$/);
+    expect(onImported.mock.calls[0][0]).toMatch(/^已经导入这个作品包。.*未添加作品包中的模型设置。$/);
     expect(addCalls(calls)).toHaveLength(0);
   });
 
-  it("「加进来」：拿领取码发一次；照实说加了几个、几个换了 id、补上了哪个选择；答完才交给上一层", async () => {
+  it("「添加」：拿领取码发一次；照实说加了几个、几个换了 id、补上了哪个选择；答完才交给上一层", async () => {
     const calls = stubBackend();
     const { panel, onImported } = openPanel();
     await importChosen(panel);
-    const ask = await within(panel).findByRole("dialog", { name: "包里的模型设置" });
+    const ask = await within(panel).findByRole("dialog", { name: "导入模型设置" });
     fireEvent.click(within(ask).getByRole("button", { name: MODEL_SETTINGS_ADD }));
     await waitFor(() => expect(onImported).toHaveBeenCalledTimes(1));
     expect(addCalls(calls).map((one) => one.body)).toEqual([{ token: "tok-fake-1" }]);
     expect(onImported.mock.calls[0][0]).toContain(
-      "把包里的 2 个模型档案加到了这台电脑上，其中 1 个和这台电脑上已有的档案撞了 id，换了一个新 id 加进来（已有的一个没动）；这台电脑上原来没选的对话模型，用上了包里选的那一个。",
+      "已将 2 个模型档案添加到本机，其中 1 个与已有档案 ID 相同，已使用新的 ID 添加（已有档案未改动）；本机未设置的对话模型已使用作品包中的设置。",
     );
   });
 
-  it("问着的时候关面板：算不加，照样交给上一层（应用要换成新那一部）", async () => {
+  it("问着的时候关面板：算不添加，照样交给上一层（应用要换成新那一部）", async () => {
     const calls = stubBackend();
     const { panel, onImported, onClose } = openPanel();
     await importChosen(panel);
-    await within(panel).findByRole("dialog", { name: "包里的模型设置" });
+    await within(panel).findByRole("dialog", { name: "导入模型设置" });
     fireEvent.click(within(panel).getByRole("button", { name: `关闭${TRANSFER_TITLE}` }));
     expect(onImported).toHaveBeenCalledTimes(1);
     expect(onImported.mock.calls[0][0]).toContain(MODEL_SETTINGS_SKIPPED);
@@ -275,10 +275,10 @@ describe("导入：包里带着模型设置，先问，点了才加", () => {
     stubBackend({ added: () => json(404, { error: "model_settings_expired", detail: "包里的模型设置已经过期了，重新导入一次再加" }) });
     const { panel, onImported } = openPanel();
     await importChosen(panel);
-    const ask = await within(panel).findByRole("dialog", { name: "包里的模型设置" });
+    const ask = await within(panel).findByRole("dialog", { name: "导入模型设置" });
     fireEvent.click(within(ask).getByRole("button", { name: MODEL_SETTINGS_ADD }));
     await waitFor(() => expect(onImported).toHaveBeenCalledTimes(1));
-    expect(onImported.mock.calls[0][0]).toContain("没能加包里的模型设置：包里的模型设置已经过期了，重新导入一次再加。这台电脑上的模型设置没有变。");
+    expect(onImported.mock.calls[0][0]).toContain("添加模型设置失败：包里的模型设置已经过期了，重新导入一次再加。本机的模型设置未改动。");
   });
 
   it("包里没带模型设置（`modelSettings: null`，老回包没有这一格也一样）：不问，直接交出去", async () => {
@@ -287,7 +287,7 @@ describe("导入：包里带着模型设置，先问，点了才加", () => {
       const { panel, onImported } = openPanel();
       await importChosen(panel);
       await waitFor(() => expect(onImported).toHaveBeenCalledTimes(1));
-      expect(within(panel).queryByRole("dialog", { name: "包里的模型设置" })).toBeNull();
+      expect(within(panel).queryByRole("dialog", { name: "导入模型设置" })).toBeNull();
       expect(onImported.mock.calls[0][0]).not.toContain("模型设置");
       cleanup();
     }

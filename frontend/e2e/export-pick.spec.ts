@@ -14,7 +14,7 @@ import { collabCountsInZip, proposeToolRounds, startSampleWorld, zipEntryNames, 
  *   「勾去掉了照旧发『带』」那把刀要红在这里。
  * - 勾「模型设置」→ 包里有档案（连密钥）；不勾 → 没有。
  * - 不带已删除对话导出以后，在线那本书里已删除的对话照样在。
- * - 带模型设置的包导入 → 问；问着的时候这台电脑上的设置一个字没动；点「加进来」才加，不覆盖已有档案（同 id 的换新 id）。
+ * - 带模型设置的包导入 → 问；问着的时候本机的设置一个字没动；点「添加」才加，不覆盖已有档案（同 id 的换新 id）。
  *
  * **密钥一律是假的**（`FAKE_KEY`），落在这一套世界的临时全局设置里，不碰作者的真设置。截图在 `.tmp/export-pick/`：导出那个框、导入时那一问。
  */
@@ -126,7 +126,7 @@ test("导出勾选：每一样单独去掉 / 勾上各导一次，zip 里那一�
     return box.getByRole("dialog", { name: "导出作品包" });
   };
   const preview = await pickBox();
-  await expect(preview.locator('[data-export-part="modelSettings"]')).toContainText("这台电脑上的 1 个档案，含 API 密钥");
+  await expect(preview.locator('[data-export-part="modelSettings"]')).toContainText("本机的 1 个档案，含 API 密钥");
   await expect(preview).not.toContainText("永远");
   await preview.getByRole("button", { name: "取消" }).click();
 
@@ -195,7 +195,7 @@ async function exportedWithSettings(world: World): Promise<string> {
   return saved;
 }
 
-test("导入带模型设置的包：先问（几个档案、含 API 密钥），问着的时候一个字没加；点「加进来」才加，不覆盖这台电脑上已有的档案（同 id 的换新 id）", async ({ page, world }) => {
+test("导入带模型设置的包：先问（几个档案、含 API 密钥），问着的时候一个字没加；点「添加」才加，不覆盖本机已有的档案（同 id 的换新 id）", async ({ page, world }) => {
   test.setTimeout(120_000);
   await api(world, "PUT", "/settings/provider", {
     profileId: "p1",
@@ -224,15 +224,15 @@ test("导入带模型设置的包：先问（几个档案、含 API 密钥），
   await box.getByLabel("要导入的作品包文件").setInputFiles(withSettings);
   await box.getByRole("button", { name: "导入并覆盖" }).click();
   await page.getByRole("dialog", { name: "导入确认" }).getByRole("button", { name: "导入", exact: true }).click();
-  const ask = box.getByRole("dialog", { name: "包里的模型设置" });
-  await expect(ask).toContainText("这个作品包里带着模型设置（1 个档案，含 API 密钥）。要不要把包里的模型设置加到这台电脑上？");
+  const ask = box.getByRole("dialog", { name: "导入模型设置" });
+  await expect(ask).toContainText("此作品包包含模型设置（1 个档案，含 API 密钥）。是否将包里的模型设置添加到本机？");
   await shoot(ask.locator(":scope > div"), "2-import-offer.png");
   // 问着的时候：一个字没加。
   expect((readSettingsFile(world) as { profiles: unknown[] }).profiles, "问着的时候不加").toHaveLength(1);
-  await ask.getByRole("button", { name: "加进来", exact: true }).click();
+  await ask.getByRole("button", { name: "添加", exact: true }).click();
 
   // 加了一档，换了新 id；本机那一档原样。
-  await expect(page.getByText(/把包里的 1 个模型档案加到了这台电脑上，其中 1 个和这台电脑上已有的档案撞了 id/).first()).toBeVisible();
+  await expect(page.getByText(/已将 1 个模型档案添加到本机，其中 1 个与已有档案 ID 相同/).first()).toBeVisible();
   await expect
     .poll(() => (readSettingsFile(world) as { profiles: { id: string }[] }).profiles.length)
     .toBe(2);

@@ -283,7 +283,7 @@ export function PackagePanel({
   const [pickingExport, setPickingExport] = useState(false);
   /**
    * 导入落地了、包里带着模型设置，正在问要不要加（单 34）：问的是哪一份、导入那一句是什么（答完拼在一起交给 `onImported`）。这一问没答完
-   * 之前不调 `onImported`——应用还没换成新那一部；关面板算「不加」（`close`）。
+   * 之前不调 `onImported`——应用还没换成新那一部；关面板算「不添加」（`close`）。
    */
   const [offer, setOffer] = useState<{ offer: ImportedModelSettingsOffer; imported: string } | null>(null);
   const [addingSettings, setAddingSettings] = useState(false);
@@ -498,7 +498,7 @@ export function PackagePanel({
     if (offer === null || addingSettings) return;
     finishImport(`${offer.imported}${MODEL_SETTINGS_SKIPPED}`);
   };
-  /** 关面板（遮罩、右上角那颗）。正在问模型设置时算「不加」，照样收尾；正在加的那一下不让关。 */
+  /** 关面板（遮罩、右上角那颗）。正在问模型设置时算「不添加」，照样收尾；正在添加的那一下不让关。 */
   const close = () => {
     if (addingSettings) return;
     if (offer !== null) {
