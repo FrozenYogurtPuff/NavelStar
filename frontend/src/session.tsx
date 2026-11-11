@@ -7405,11 +7405,30 @@ function SessionState({
           }
           if (!merged.textChanged)
             return putBeatRanges(targetChapterId, ranges);
+          /*
+            正文和节拍范围一起变：**一笔**（BEATUNDO，CONTROL 11-11 定 A；合同 `contracts/text-with-ranges.json`）。后端在同一个事务里写正文和整组范围，
+            中间谁读都读不到「新正文 + 旧范围」。~~先 `saveChapterText`、回来了再 `putBeatRanges`~~：两笔中间那几十毫秒后端是新正文配旧范围（范围可能落在
+            正文外，e2e beat-edge:194 满负载下正好读在中间，trace 在 `worker-out/beatundo/net.txt`），AI 开一轮读书、导出碰上就读错；第二笔失败时一直留着。
+            只拖节拍边界（正文没变）照旧单发 `putBeatRanges`（上一支）。
+          */
           const stored = await saveChapterText(targetChapterId, {
             text: merged.text,
+            beatRanges: ranges.ranges,
           });
+          if (stored.ok) {
+            noteChapterSavedRef.current(targetChapterId, merged.text);
+            return stored;
+          }
+          if (stored.failure.kind !== INVALID_BEAT_RANGES) return stored;
+          /*
+            范围按新正文核不过（422 `invalid_beat_ranges`，整笔没写）。两种来路：这一章的节拍在后端换了一组（AI 刚删 / 加了一个节拍，这一笔还带着旧的那一组，
+            `session.landRemote.test.tsx`「整组那几笔」），或者这一侧算范围算错了。**作者的字照样要落**——退回改之前那两笔的走法：先只存正文，再单发范围
+            （同一个核法，核不过回 `invalid_package`，照 keep 留着重发；接完书重发的那一笔已经是新的那一组，存上了横条就收掉——和改之前第二笔被拒时一模一样）。
+            不在这里另编一句横条：那三种说法（`writeQueue.ts` 的 `stateClauseOf`）是作者看着做事的，说法不变最稳。
+          */
+          const textOnly = await saveChapterText(targetChapterId, { text: merged.text });
           // 正文没存住就不动范围：范围是拿已存的正文长度校验的，先发范围会被判越界。
-          if (!stored.ok) return stored;
+          if (!textOnly.ok) return textOnly;
           noteChapterSavedRef.current(targetChapterId, merged.text);
           return putBeatRanges(targetChapterId, ranges);
         }),
@@ -11531,6 +11550,8 @@ export function applyContextOverrides(
 
 /** 浮窗那一路建的行、以及被浮窗改成全文的那一章，行上那句「为什么在这儿」。 */
 const FLOAT_REASON = "浮窗里开着";
+/** 存正文时一起带的节拍范围按新正文核不过（合同 `contracts/text-with-ranges.json`，422）：正文、范围都没写。`writeManuscript` 照它退回只存正文。 */
+const INVALID_BEAT_RANGES = "invalid_beat_ranges";
 
 /** 故事线里选中的那个节点自己建的那一行（`applyContextOverrides` 的第四个来源），行上那句「为什么在这儿」。 */
 export const SELECTED_REASON = "故事线里选中";

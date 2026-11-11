@@ -1868,6 +1868,8 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "read_note": (agent_module.read_note_tool, {"title_or_id": None}),
         # 同一处的每一版（作者 10-28，单子 order-be-ai-sees-versions）：不在这条对话里的，回查不到、照样落表一次。
         "read_proposal_versions": (agent_module.read_proposal_versions_tool, {"item_id": "missing"}),
+        # 按轮号读这条对话前面的原话（单 33 第二步）：这条对话还没说过话，回「没有这几轮」，照样落表一次。
+        "read_earlier_rounds": (agent_module.read_earlier_rounds_tool, {"from_round": 1, "to_round": None}),
         "read_context_list": (agent_module.read_context_list_tool, {"chapter_id": "c1"}),
         "read_writing_rules": (agent_module.read_writing_rules_tool, {"at": None}),
         "read_skill": (agent_module.read_skill_tool, {"skill": "写作守则", "path": None}),
@@ -2648,10 +2650,10 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
     # ~~35~~：10-26 加了 read_chapter_index（第 1b 步，按章读索引）；~~36~~：10-26 加了 lookup_name（第 2a 步，查名字）；
     # ~~37~~：10-26 加了 read_book_map、read_open_threads（第 2b 步，全书地图、未回收事项账）；~~39~~：10-26 加了 draft_handoff（起草交接单，
     # 单子 order-be-writer-model；真写正文的 write_prose 只在作者批准那一轮挂上，不在登记处）；~~40~~：10-28 加了 read_proposal_versions
-    # （同一处的每一版，单子 order-be-ai-sees-versions）。
-    assert len(recorded) == 41
+    # （同一处的每一版，单子 order-be-ai-sees-versions）；~~41~~：11-11 加了 read_earlier_rounds（按轮号读前面的原话，单 33 第二步）。
+    assert len(recorded) == 42
     assert sorted(observed["registered"]) == sorted(recorded), (
-        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这四十一个名字写死了工具名和参数"
+        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这四十二个名字写死了工具名和参数"
     )
 
 
@@ -3408,8 +3410,8 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     # ~~32~~：10-15 加了 propose_note（G 单）；~~33~~：10-15 加了 propose_card_category（D 单）；~~34~~：10-15 加了 propose_work_title（F 单）；
     # ~~35~~：10-26 加了 read_chapter_index（第 1b 步）；~~36~~：10-26 加了 lookup_name（第 2a 步）；~~37~~：10-26 加了
     # read_book_map、read_open_threads（第 2b 步）；~~39~~：10-26 加了 draft_handoff（起草交接单，一直在清单里，全局锁定除外；write_prose 平常不在）；
-    # ~~40~~：10-28 加了 read_proposal_versions（单子 order-be-ai-sees-versions）。
-    assert isinstance(tools, list) and len(tools) == 41
+    # ~~40~~：10-28 加了 read_proposal_versions（单子 order-be-ai-sees-versions）；~~41~~：11-11 加了 read_earlier_rounds（单 33 第二步）。
+    assert isinstance(tools, list) and len(tools) == 42
     assert {tool.name for tool in tools} >= {
         "list_chapters", "propose_text_change", "propose_card",
     }

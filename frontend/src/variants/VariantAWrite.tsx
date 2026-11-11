@@ -3274,6 +3274,8 @@ function CollabTab({
       title={conversation.firstQuestion}
       onHistory={() => setView({ kind: "index" })}
       newThread={newThread}
+      // 抬头那颗「压缩」（单 33 第二步）：手上这一条说过话才压得了（还没建的新对话、一轮都没有的灰着）；回答中灰着。
+      compress={{ threadId: conversation.roundCount > 0 ? conversation.threadId : null, answering: conversation.running }}
       liveRoundCount={conversation.roundCount}
       liveThreadId={conversation.threadId}
       landing={landing}
@@ -3368,6 +3370,8 @@ function CollabTab({
         }}
         /* ⑤ 接续规则判成「另起一条」那一条出路（走 `pendingAsk`）。~~另一条是问作者一句（「接着哪条对话」那个框）~~：单 32 拿掉了。 */
         onStartNewThread={startNewThreadWith}
+        // 长对话提示条、太长失败那一句里的「＋ 新对话」（单 33 第二步）：同抬头那一颗。
+        newThread={newThread}
         // AI 照作者的话采纳之前的提议（`decide_proposals`，作者 10-11）：后端正在等的那几条交给会话，照点「应用」那条路去做。
         onAiDecision={session.noteAiDecision}
         // 名单里的类 AI 在后端采纳成了：把新的书接进来（采纳搬到后端，4.2 第 3 步）。

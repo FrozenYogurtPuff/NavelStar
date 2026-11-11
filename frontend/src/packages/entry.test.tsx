@@ -16,6 +16,7 @@ import { ROSTER_LABEL, SWITCH_ACTION } from "./library";
 import {
   CHOOSE_LABEL,
   EXPORT_ACTION,
+  EXPORT_PICK_CONFIRM,
   IMPORT_ACTION,
   IMPORT_OVERWRITE_WARNING,
   IMPORT_SAFETY_NET,
@@ -147,6 +148,20 @@ function stubTransfer(answers: Answers = {}) {
         )();
       }
       if (method === "GET" && path.endsWith("/history")) return json(200, []);
+      // 导出前那一问（单 34）：每一样多大。这里只要它答得上来，勾哪几样问的是 `exportPick.test.tsx`。
+      if (method === "GET" && path.endsWith("/packages/export/parts")) {
+        return json(200, {
+          parts: [
+            { key: "core", bytes: 1, required: true, defaultIncluded: true },
+            { key: "collab", bytes: 1, required: false, defaultIncluded: true },
+            { key: "deletedCollab", bytes: 1, required: false, defaultIncluded: false },
+            { key: "history", bytes: 1, required: false, defaultIncluded: true },
+            { key: "index", bytes: 1, required: false, defaultIncluded: true },
+            { key: "modelSettings", bytes: 1, required: false, defaultIncluded: false },
+          ],
+          modelSettings: { profiles: 0, withKey: 0 },
+        });
+      }
       if (method === "GET" && path.endsWith("/packages/export")) {
         return (answers.onExport ?? (() => zip('attachment; filename="xunyelu.zip"')))();
       }
@@ -268,19 +283,30 @@ describe("入口", () => {
   });
 });
 
+/** 按面板上那颗「导出作品包」，再按框里那颗「导出」（单 34 起先勾带哪几样；这里照缺省）。 */
+async function exportFrom(panel: HTMLElement) {
+  fireEvent.click(within(panel).getByRole("button", { name: EXPORT_ACTION }));
+  const pick = await within(panel).findByRole("dialog", { name: EXPORT_ACTION });
+  await waitFor(() => expect(pick.querySelector("[data-export-size]")).not.toBeNull());
+  fireEvent.click(within(pick).getByRole("button", { name: EXPORT_PICK_CONFIRM }));
+}
+
 describe("导出", () => {
   it("打的是 GET /packages/export，取回来的包按服务器给的名字存下去", async () => {
     const { calls } = stubTransfer();
     const click = stubDownloads();
     const panel = await openTransferPanel();
 
-    fireEvent.click(within(panel).getByRole("button", { name: EXPORT_ACTION }));
+    await exportFrom(panel);
 
     await waitFor(() => expect(click).toHaveBeenCalled());
     // 判据 5：这一条就是「那颗按钮真的去要了那个包」。（`objectContaining`：`Call`
-    // 后来多了 body 和代次两格，问的还是同一句话——打的是不是这条路。）
+    // 后来多了 body 和代次两格，问的还是同一句话——打的是不是这条路。）单 34 起带着那几勾（缺省那一份，每一格都发）。
     expect(calls).toContainEqual(
-      expect.objectContaining({ method: "GET", url: "/api/packages/export" }),
+      expect.objectContaining({
+        method: "GET",
+        url: "/api/packages/export?collab=true&deletedCollab=false&history=true&index=true&modelSettings=false",
+      }),
     );
     // 而且存下去的是**服务器自己起的名字**，不是前端那份兜底常量。
     expect(saved).toHaveLength(1);
@@ -293,7 +319,7 @@ describe("导出", () => {
     const click = stubDownloads();
     const panel = await openTransferPanel();
 
-    fireEvent.click(within(panel).getByRole("button", { name: EXPORT_ACTION }));
+    await exportFrom(panel);
 
     await waitFor(() => expect(click).toHaveBeenCalled());
     expect(saved[0].download).toBe("package.navelstar.zip");
@@ -307,7 +333,7 @@ describe("导出", () => {
     const click = stubDownloads();
     const panel = await openTransferPanel();
 
-    fireEvent.click(within(panel).getByRole("button", { name: EXPORT_ACTION }));
+    await exportFrom(panel);
 
     await waitFor(() =>
       expect(within(panel).getByRole("status")).toHaveTextContent("导出产物打包失败"),

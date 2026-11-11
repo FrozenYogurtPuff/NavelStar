@@ -107,6 +107,7 @@ function argsFor(name: string): Record<string, unknown> {
     else if (param === "from_chapter" || param === "to_chapter") listed[param] = 3;
     // 未回收的事：到第几章为止、最近回收的几件（第 2b 步）同上：是数字。
     else if (param === "up_to_chapter" || param === "recent_resolved") listed[param] = 3;
+    else if (param === "from_round" || param === "to_round") listed[param] = 3;
     else if (param === "directions") listed[param] = [{ id: "d1", title: "一个方向", note: "" }];
     else listed[param] = "k1";
   }

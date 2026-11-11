@@ -1616,11 +1616,90 @@ export async function fetchCardExistenceImpact(
  * 也不会因为这里写了什么而变绿或变红。
  */
 
-/** `POST /packages/import` 成功时后端回的全部内容（`import_package` 的返回值）。 */
-export type PackageImported = { imported: true };
+/**
+ * `POST /packages/import` 成功时后端回的全部内容（`import_package` 的返回值）。单 34 起多一格 `modelSettings`：包里带着模型设置时是几个档案、
+ * 几个带 API 密钥、一个领取码（后端**不装、不加**，前端问过作者、点了才拿领取码去加，`addImportedModelSettings`）；没带是 `null`。
+ * ~~`schema.ts` 里这条的 200 是 `unknown`~~：be-exportpick 9ec6410 起有了类型（`PackageImported`），这里照它认。
+ */
+export type ImportedModelSettingsOffer = Readonly<components["schemas"]["ImportedModelSettingsOffer"]>;
+export type PackageImported = { imported: true; modelSettings: ImportedModelSettingsOffer | null };
 
-function isPackageImported(value: unknown): value is PackageImported {
-  return field(value, "imported") === true;
+function isModelSettingsOffer(value: unknown): value is ImportedModelSettingsOffer {
+  return (
+    typeof field(value, "profiles") === "number" &&
+    typeof field(value, "withKey") === "number" &&
+    typeof field(value, "token") === "string" &&
+    field(value, "token") !== ""
+  );
+}
+
+function isPackageImported(value: unknown): value is { imported: true; modelSettings?: unknown } {
+  if (field(value, "imported") !== true) return false;
+  const offer = field(value, "modelSettings");
+  return offer === undefined || offer === null || isModelSettingsOffer(offer);
+}
+
+/**
+ * 导出时带哪几样（单 34，合同 `contracts/export-pick.json`）。正文和设定必带，不在这里。**每一格都显式发**（`true` / `false`），不靠后端的缺省：
+ * 作者去掉的那一勾要是没发出去，后端照缺省「带」，作者以为没带的东西就在包里。
+ */
+export type ExportPick = {
+  collab: boolean;
+  /** 只在 `collab` 是 `true` 时算数（后端：不带协作对话就一条对话都不带）。 */
+  deletedCollab: boolean;
+  history: boolean;
+  index: boolean;
+  /** 这台电脑上全部模型档案，连 API 密钥。 */
+  modelSettings: boolean;
+};
+export const EXPORT_PICK_KEYS: readonly (keyof ExportPick)[] = ["collab", "deletedCollab", "history", "index", "modelSettings"];
+
+/** 导出前那一问（`GET /packages/export/parts`）：每一样进包之前多大（字节，没压缩）、必不必带、缺省勾不勾；模型设置另说几个档案、几个带密钥。 */
+export type ExportPart = Readonly<components["schemas"]["ExportPart"]>;
+export type ExportParts = { parts: readonly ExportPart[]; modelSettings: { profiles: number; withKey: number } };
+const EXPORT_PART_KEYS: readonly ExportPart["key"][] = ["core", "collab", "deletedCollab", "history", "index", "modelSettings"];
+
+function isExportPart(value: unknown): value is ExportPart {
+  return (
+    EXPORT_PART_KEYS.includes(field(value, "key") as ExportPart["key"]) &&
+    typeof field(value, "bytes") === "number" &&
+    typeof field(value, "required") === "boolean" &&
+    typeof field(value, "defaultIncluded") === "boolean"
+  );
+}
+
+function isExportParts(value: unknown): value is ExportParts {
+  const parts = field(value, "parts");
+  const settings = field(value, "modelSettings");
+  return (
+    Array.isArray(parts) &&
+    parts.every(isExportPart) &&
+    typeof field(settings, "profiles") === "number" &&
+    typeof field(settings, "withKey") === "number"
+  );
+}
+
+export async function fetchExportParts(): Promise<Fetched<ExportParts>> {
+  return checked(await request("/packages/export/parts", "GET"), isExportParts, "导出前的那几样");
+}
+
+/** 作者点了「加进来」：拿领取码把包里的档案加到这台电脑上（`POST /packages/import/model-settings`）。不覆盖已有的：同 id 的换新 id。 */
+export type ImportedModelSettingsAdded = Readonly<components["schemas"]["ImportedModelSettingsAdded"]>;
+const MODEL_CHOICES: readonly ImportedModelSettingsAdded["choices"][number][] = ["agent", "organizer", "writer"];
+
+function isModelSettingsAdded(value: unknown): value is ImportedModelSettingsAdded {
+  const choices = field(value, "choices");
+  return (
+    typeof field(value, "added") === "number" &&
+    typeof field(value, "renamed") === "number" &&
+    Array.isArray(choices) &&
+    choices.every((one) => MODEL_CHOICES.includes(one as ImportedModelSettingsAdded["choices"][number]))
+  );
+}
+
+/** 领取码不认得、过期了（30 分钟）、用过了：后端 404 `model_settings_expired`，`detail` 是给作者的那一句。 */
+export async function addImportedModelSettings(token: string): Promise<Fetched<ImportedModelSettingsAdded>> {
+  return checked(await request("/packages/import/model-settings", "POST", { token }), isModelSettingsAdded, "加进来的模型设置");
 }
 
 /** 取回来的那份 zip，连同它该叫什么名字。 */
@@ -1648,8 +1727,10 @@ function filenameOf(response: Response): string {
  * 失败时后端回的仍然是 `{"error","detail"}`（`app.py` 的 `PackageError` 处理器
  * 一律 422），所以失败这一半和别的路由共用 `failureOf`。
  */
-export async function exportPackage(): Promise<Fetched<PackageArtifact>> {
-  const sent = await attempt("/packages/export", { method: "GET" });
+export async function exportPackage(pick: ExportPick): Promise<Fetched<PackageArtifact>> {
+  const query = new URLSearchParams();
+  for (const key of EXPORT_PICK_KEYS) query.set(key, pick[key] ? "true" : "false");
+  const sent = await attempt(`/packages/export?${query.toString()}`, { method: "GET" });
   if (!sent.ok) return sent;
   if (!sent.response.ok) return { ok: false, failure: await failureOf(sent.response) };
   return {
@@ -1669,7 +1750,11 @@ export async function importPackage(payload: Blob): Promise<Fetched<PackageImpor
   const answered = await answeredOf(
     await attempt("/packages/import", { method: "POST", body: payload }),
   );
-  return checked(answered, isPackageImported, "导入作品包");
+  const read = checked(answered, isPackageImported, "导入作品包");
+  if (!read.ok) return read;
+  // 老回包没有 `modelSettings`：当没带（`null`）。
+  const offer = read.value.modelSettings;
+  return { ok: true, value: { imported: true, modelSettings: isModelSettingsOffer(offer) ? offer : null } };
 }
 
 // ---------------------------------------------------------------------------

@@ -1,8 +1,8 @@
 {
- "_about": "「过程」那几步的真回包（单子 order-fe-steps-real-shape；VNOWSTEPS 起另录一轮此刻定在青绫抵司的带版本读卡）：产品原样的后端（e2e 世界 startOrganizerWorld，样书，索引建好）真跑这些工具，存下这条对话记录里每一次调用的结果（GET /agent/threads/{id} 那几轮的 segments——刷新以后「过程」读的就是它）；流里那一份（TOOL_CALL_RESULT 的 content）逐条比过，一样。手改无效：要换就重录。",
- "recordedFrom": "c53eac8d80c4052233366f39582a4f09e3115416",
- "recordedAt": "2026-11-10T07:50:54.875Z",
- "recorder": "control-tools/worker-out/vnowsteps/tools/record-tool-results.spec.ts（拷进游离树 e2e/ 下跑，record.zsh；make_fixture.py 转成这一份）",
+ "_about": "「过程」那几步的真回包（单子 order-fe-steps-real-shape；VNOWSTEPS 起另录一轮此刻定在青绫抵司的带版本读卡；LCHAT2 起另录第四轮按轮号读前面的对话）：产品原样的后端（e2e 世界 startOrganizerWorld，样书，索引建好）真跑这些工具，存下这条对话记录里每一次调用的结果（GET /agent/threads/{id} 那几轮的 segments——刷新以后「过程」读的就是它）；流里那一份（TOOL_CALL_RESULT 的 content）逐条比过，一样。手改无效：要换就重录。",
+ "recordedFrom": "a1dfafbed64455234f862aa2768a499a51687d2d",
+ "recordedAt": "2026-11-11T05:04:57.045Z",
+ "recorder": "control-tools/worker-out/longchat2-fe/tools/record-tool-results.spec.ts（拷进游离树 e2e/ 下跑，record.zsh；make_fixture.py 转成这一份）",
  "records": [
   {
    "callId": "rc_read_chapter",
@@ -1229,7 +1229,7 @@
     "title": "信的来历",
     "body": "信的来历\n青绫纸只在北衙内库里有。",
     "folder": null,
-    "updated_at": "2026-11-10T07:50:54.482414Z",
+    "updated_at": "2026-11-11T05:04:56.598102Z",
     "time_behavior": "不随时间变化"
    }
   },
@@ -1400,7 +1400,7 @@
     "concept": {
      "categories": [
       {
-       "id": "01M7270FDYYQ2MC0J1H98QDQZY",
+       "id": "01M74FX9VJJD9VXTD75EFXNVEK",
        "name": "人物",
        "description": "",
        "template": "",
@@ -1415,7 +1415,7 @@
        "declared": true
       },
       {
-       "id": "01M7270FDY6T1R4WSRJJNJDT0Z",
+       "id": "01M74FX9VJ25R0ED6K4E0YJM83",
        "name": "势力",
        "description": "",
        "template": "",
@@ -1424,7 +1424,7 @@
        "declared": true
       },
       {
-       "id": "01M7270FDYWA8SAGXTXYCQGGH3",
+       "id": "01M74FX9VJVECQ69MRKKA5Q7FD",
        "name": "物件",
        "description": "",
        "template": "",
@@ -1433,7 +1433,7 @@
        "declared": true
       },
       {
-       "id": "01M7270FDY2D3KASF5K7247NS4",
+       "id": "01M74FX9VJXZG6A5K2BP7GKW3H",
        "name": "地点",
        "description": "",
        "template": "",
@@ -1825,7 +1825,7 @@
         "reason": "全书写作守则",
         "detail": {
          "kind": "rule",
-         "ruleId": "f69684b2de4545528471869dcaf44250",
+         "ruleId": "2341f9cc42b646c38e8cb86ee90debe2",
          "text": "对白里不用感叹号。"
         }
        }
@@ -2223,11 +2223,11 @@
    "result": {
     "rules": [
      {
-      "id": "f69684b2de4545528471869dcaf44250",
+      "id": "2341f9cc42b646c38e8cb86ee90debe2",
       "text": "对白里不用感叹号。",
       "enabled": true,
       "source": null,
-      "updated_at": "2026-11-10T07:50:54.508044Z",
+      "updated_at": "2026-11-11T05:04:56.617317Z",
       "scope": [],
       "scope_label": "全部",
       "included": true
@@ -2235,7 +2235,7 @@
     ],
     "disabled": [],
     "at": null,
-    "version": "2026-11-10T07:50:54.508044Z"
+    "version": "2026-11-11T05:04:56.617317Z"
    }
   },
   {
@@ -2247,7 +2247,7 @@
    "result": {
     "found": true,
     "name": "写作守则",
-    "body": "【写作守则 —— 全书通用，每一条都要照做】\nf69684b2de4545528471869dcaf44250 · 对白里不用感叹号。"
+    "body": "【写作守则 —— 全书通用，每一条都要照做】\n2341f9cc42b646c38e8cb86ee90debe2 · 对白里不用感叹号。"
    }
   },
   {
@@ -2300,8 +2300,8 @@
    "result": {
     "message": "已记入清单第 1 条",
     "item": {
-     "id": "977a2e71-0031-419a-aee2-ce2bca159e70",
-     "setId": "9e6723e6-cf7a-4fd6-9e58-4e9349253f04",
+     "id": "8f91a614-623b-442e-999f-d6d546c97b02",
+     "setId": "8d55b59d-5011-4e54-a88b-a37d4a042a49",
      "position": 0,
      "kind": "writing.rule.add",
      "rationale": "录真回包要一条提议",
@@ -2310,16 +2310,16 @@
      "editedByAuthor": false,
      "status": "pending",
      "target": {
-      "ruleId": "01M7270HFMSQ6G8QB331YMKKSN",
+      "ruleId": "01M74FXBZC1DSJA3JN9HEGJ516",
       "text": "对白里少用感叹号。"
      },
      "payload": {
-      "ruleId": "01M7270HFMSQ6G8QB331YMKKSN",
+      "ruleId": "01M74FXBZC1DSJA3JN9HEGJ516",
       "text": "对白里少用感叹号。"
      },
      "base": {
       "exists": false,
-      "ruleId": "01M7270HFMSQ6G8QB331YMKKSN"
+      "ruleId": "01M74FXBZC1DSJA3JN9HEGJ516"
      },
      "originalPayload": null,
      "application": null,
@@ -2327,7 +2327,7 @@
      "revertedAt": null,
      "outcomeNote": null,
      "derivedFromItemId": null,
-     "versionRootId": "977a2e71-0031-419a-aee2-ce2bca159e70",
+     "versionRootId": "8f91a614-623b-442e-999f-d6d546c97b02",
      "versionNumber": 1
     }
    }
@@ -2336,16 +2336,16 @@
    "callId": "rc_read_proposal_versions",
    "name": "read_proposal_versions",
    "args": {
-    "item_id": "977a2e71-0031-419a-aee2-ce2bca159e70"
+    "item_id": "8f91a614-623b-442e-999f-d6d546c97b02"
    },
    "result": {
     "found": true,
-    "item_id": "977a2e71-0031-419a-aee2-ce2bca159e70",
+    "item_id": "8f91a614-623b-442e-999f-d6d546c97b02",
     "total": 1,
     "message": "这一条只有这一版，没有别的版本。",
     "versions": [
      {
-      "item_id": "977a2e71-0031-419a-aee2-ce2bca159e70",
+      "item_id": "8f91a614-623b-442e-999f-d6d546c97b02",
       "version": 1,
       "status": "pending",
       "outcome": "还在待定",
@@ -2368,7 +2368,7 @@
    "args": {
     "decisions": [
      {
-      "item_id": "977a2e71-0031-419a-aee2-ce2bca159e70",
+      "item_id": "8f91a614-623b-442e-999f-d6d546c97b02",
       "decision": "reject"
      }
     ]
@@ -2376,7 +2376,7 @@
    "result": {
     "results": [
      {
-      "item_id": "977a2e71-0031-419a-aee2-ce2bca159e70",
+      "item_id": "8f91a614-623b-442e-999f-d6d546c97b02",
       "title": "写作守则「对白里少用感叹号。」",
       "outcome": "rejected",
       "message": "已拒绝「写作守则「对白里少用感叹号。」」"
@@ -2471,6 +2471,275 @@
       }
      }
     ]
+   }
+  },
+  {
+   "callId": "rc_read_earlier_rounds",
+   "name": "read_earlier_rounds",
+   "args": {
+    "from_round": 1,
+    "to_round": 3
+   },
+   "result": {
+    "rounds": [
+     {
+      "round": 1,
+      "author": "把那几个读工具都调一遍",
+      "assistant": "第一轮录完。",
+      "tools": [
+       {
+        "name": "read_chapter",
+        "args": {
+         "chapter_id": "c1"
+        }
+       },
+       {
+        "name": "lookup_name",
+        "args": {
+         "name": "沈砚"
+        }
+       },
+       {
+        "name": "read_book_map",
+        "args": {}
+       },
+       {
+        "name": "read_open_threads",
+        "args": {
+         "recent_resolved": 5
+        }
+       },
+       {
+        "name": "read_chapter_index",
+        "args": {}
+       },
+       {
+        "name": "search_manuscript",
+        "args": {
+         "query": "信"
+        }
+       },
+       {
+        "name": "read_card",
+        "args": {
+         "id": "k1",
+         "at": "now",
+         "include": [
+          "current",
+          "versions",
+          "appearances",
+          "aliases_terms"
+         ]
+        }
+       },
+       {
+        "name": "read_card",
+        "args": {
+         "id": "k1",
+         "at": "now"
+        }
+       },
+       {
+        "name": "read_card",
+        "args": {
+         "id": "k1",
+         "at": "now",
+         "include": [
+          "aliases_terms"
+         ]
+        }
+       },
+       {
+        "name": "read_card",
+        "args": {
+         "id": "k1",
+         "at": "now",
+         "include": [
+          "versions"
+         ]
+        }
+       },
+       {
+        "name": "read_card",
+        "args": {
+         "id": "k1",
+         "at": "t5"
+        }
+       },
+       {
+        "name": "read_card",
+        "args": {
+         "id": "rel2",
+         "at": "t5",
+         "include": [
+          "current",
+          "versions"
+         ]
+        }
+       },
+       {
+        "name": "read_card",
+        "args": {
+         "id": "查无此卡",
+         "at": "now"
+        }
+       },
+       {
+        "name": "read_card",
+        "args": {
+         "id": "查无此卡",
+         "at": "now",
+         "include": [
+          "versions",
+          "aliases_terms"
+         ]
+        }
+       },
+       {
+        "name": "lookup_name",
+        "args": {
+         "name": "查无此名"
+        }
+       },
+       {
+        "name": "read_plan_node",
+        "args": {
+         "title_or_id": "n1"
+        }
+       },
+       {
+        "name": "read_material",
+        "args": {
+         "title_or_id": "m1"
+        }
+       },
+       {
+        "name": "read_note",
+        "args": {}
+       },
+       {
+        "name": "read_note",
+        "args": {
+         "title_or_id": "01HZRECD0RDN0TE00000000AB0"
+        }
+       },
+       {
+        "name": "list_chapters",
+        "args": {}
+       },
+       {
+        "name": "list_story_lines",
+        "args": {}
+       },
+       {
+        "name": "list_card_categories",
+        "args": {}
+       },
+       {
+        "name": "read_timeline",
+        "args": {}
+       },
+       {
+        "name": "read_context_list",
+        "args": {
+         "chapter_id": "c3"
+        }
+       },
+       {
+        "name": "check_draft",
+        "args": {
+         "chapter_id": "c3",
+         "draft_text": "沈砚推门进来，手里还捏着那封信。"
+        }
+       },
+       {
+        "name": "check_draft",
+        "args": {
+         "chapter_id": "c1",
+         "draft_text": "北衙来了。巡夜司来了。沈砚来了。程录事来了。青绫纸来了。"
+        }
+       },
+       {
+        "name": "read_writing_rules",
+        "args": {}
+       },
+       {
+        "name": "read_skill",
+        "args": {
+         "skill": "写作守则"
+        }
+       },
+       {
+        "name": "find_style_examples",
+        "args": {
+         "name": "沈砚"
+        }
+       },
+       {
+        "name": "propose_writing_rule",
+        "args": {
+         "action": "add",
+         "text": "对白里少用感叹号。",
+         "rationale": "录真回包要一条提议"
+        }
+       }
+      ]
+     },
+     {
+      "round": 2,
+      "author": "看看那一条的几版，再拒掉它",
+      "assistant": "第二轮录完。",
+      "tools": [
+       {
+        "name": "read_proposal_versions",
+        "args": {
+         "item_id": "8f91a614-623b-442e-999f-d6d546c97b02"
+        }
+       },
+       {
+        "name": "decide_proposals",
+        "args": {
+         "decisions": [
+          {
+           "item_id": "8f91a614-623b-442e-999f-d6d546c97b02",
+           "decision": "reject"
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "round": 3,
+      "author": "此刻在青绫抵司，看看沈砚前后怎么变的",
+      "assistant": "第三轮录完。",
+      "tools": [
+       {
+        "name": "read_card",
+        "args": {
+         "id": "沈砚",
+         "at": "now",
+         "include": [
+          "versions"
+         ]
+        }
+       }
+      ]
+     }
+    ],
+    "total_rounds": 3,
+    "truncated": false
+   }
+  },
+  {
+   "callId": "rc_read_earlier_rounds_missing",
+   "name": "read_earlier_rounds",
+   "args": {
+    "from_round": 9
+   },
+   "result": {
+    "error": "没有这几轮：这条对话现在一共 3 轮，轮号从 1 数。",
+    "total_rounds": 3
    }
   }
  ]

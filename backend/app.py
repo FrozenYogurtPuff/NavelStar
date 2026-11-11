@@ -169,7 +169,7 @@ from .notes import (
     update_note,
 )
 from .organizer import OrganizerSupervisor
-from .package_transfer import export_package
+from .package_transfer import ExportChoice, PendingModelSettings, export_package, export_parts
 from .plan import (
     DuplicatePlanIdError,
     PlanConstraintError,
@@ -231,6 +231,8 @@ from .response_models import (
     ChapterStructure,
     ChapterStructureChange,
     CollabDeleteResponse,
+    CompactionStarted,
+    CompactionUndone,
     ConceptDeleteImpact,
     ConceptDeletionResponse,
     DataExportPrepared,
@@ -270,6 +272,7 @@ from .response_models import (
     StructureAlreadyModified,
     TextRefDeletionResponse,
     ThreadLength,
+    ThreadSummaryView,
     TimeNodeLocationImpact,
     TombstoneView,
     TxtImportResponse,
@@ -349,6 +352,54 @@ class TextBody(StrictRequest):
 
 class PackageNameBody(StrictRequest):
     name: str
+
+
+class ModelSettingsTokenBody(StrictRequest):
+    """`POST /packages/import/model-settings`（单 34）：导入回包里给的那个领取码。"""
+
+    token: str = Field(min_length=1)
+
+
+class ExportPart(ResponseModel):
+    key: Literal["core", "collab", "deletedCollab", "history", "index", "modelSettings"] = Field(
+        description="core 正文和设定（必带）/ collab 协作对话（显示中、已归档的）/ deletedCollab 已删除的协作对话 / history 历史版本 / index 索引 / modelSettings 模型设置")
+    bytes: int = Field(description="这一样进包之前多大（字节，没压缩）；协作对话那两样是拿副本真删一遍量的，别的是盘上的文件大小。")
+    required: bool = Field(description="必带（灰着不能取消）：只有 core。")
+    default_included: bool = Field(description="缺省勾不勾（exp 建议：协作对话勾、已删除的不勾、历史勾、索引勾、模型设置不勾）。")
+
+
+class ModelSettingsCount(ResponseModel):
+    profiles: int = Field(description="这台电脑上（导出时）/ 包里（导入时）几个模型档案。")
+    with_key: int = Field(description="其中几个带着 API 密钥。")
+
+
+class ExportParts(ResponseModel):
+    """导出前那一问（`GET /packages/export/parts`，单 34）：每一样多大；模型设置那一样另说几个档案、几个带密钥——不回任何一格的内容。"""
+
+    parts: list[ExportPart]
+    model_settings: ModelSettingsCount
+
+
+class ImportedModelSettingsOffer(ModelSettingsCount):
+    token: str = Field(description="作者点了「加进来」时交回 `POST /packages/import/model-settings` 的领取码；只在这个进程里、30 分钟内、用一次。")
+
+
+class PackageImported(ResponseModel):
+    imported: bool
+    model_settings: ImportedModelSettingsOffer | None = Field(
+        description="包里带着模型设置：几个档案、几个带密钥、领取码（单 34，先问作者、点了才加）；没带是 null。")
+
+
+class ModelSettingsExpired(ResponseModel):
+    error: Literal["model_settings_expired"]
+    detail: str
+
+
+class ImportedModelSettingsAdded(ResponseModel):
+    added: int = Field(description="加了几个档案。")
+    renamed: int = Field(description="其中几个和这台电脑上的档案同 id，换了新 id（名字照旧，已有的一个不动）。")
+    choices: list[Literal["agent", "organizer", "writer"]] = Field(
+        description="补上了哪几个选择（对话 / 索引 / 正文模型）：只补这台电脑上还空着的那几格。")
 
 
 class WorksRootBody(StrictRequest):
@@ -440,6 +491,17 @@ class BeatRangeUpdate(StrictRequest):
 
 class BeatRanges(StrictRequest):
     ranges: list[BeatRangeUpdate]
+
+
+class ChapterTextBody(StrictRequest):
+    """`PUT /chapters/{chapter_id}/text`：存一章正文；`beatRanges` 可选（BEATUNDO，order-be-text-with-ranges）。"""
+
+    text: str
+    beatRanges: list[BeatRangeUpdate] | None = Field(
+        default=None,
+        description="这一章全部节拍按新正文的范围（每一项同 PUT /chapters/{chapter_id}/beat-ranges 的 ranges 那一项）。带了就和正文在同一个写事务里"
+                    "写完；按新正文核，越界、重叠、不是恰好这一章的那几个节拍 → 422 invalid_beat_ranges，正文、范围都不动。不带只写正文（照旧）。",
+    )
 
 
 class TimeNodeCreate(StrictRequest):
@@ -1333,6 +1395,8 @@ class ManagedThreadSummary(ResponseModel):
     round_count: int
     deleted_round_count: int
     first_message: str | None
+    # 最新一轮没单删的作者原话（单 37，作者 11-11「小字……可能是最新一轮用户输入的截断」）：截 200 字；一轮都没有是 null。
+    last_message: str | None
 
 
 class ManagedRound(AgentRound):
@@ -1365,6 +1429,13 @@ class ThreadDeletedRefusal(ResponseModel):
     """往一条已删除的对话里接着说（`POST /agent/chat`，409）：先在「协作对话管理」里撤回删除。"""
 
     error: Literal["thread_deleted"]
+    detail: str
+
+
+class CompactionRefusal(ResponseModel):
+    """压缩 / 撤回压缩不行（409，单 33 第二步）：`round_running` 这条对话还在回答；`not_compressed` 现在没有压缩可撤回。"""
+
+    error: Literal["round_running", "not_compressed"]
     detail: str
 
 
@@ -1563,7 +1634,7 @@ async def history_write_guard(request: Request) -> None:
     「当天」按这台机器的本地日历（`history.LOCAL_ZONE`，CONTROL 09-30；~~按 UTC 日子~~）：和面板按日期分段是同一把尺。
     History endpoints themselves are excluded because they are metadata actions.
     """
-    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/book-replace/preview", "/change-items/adopt", "/agent/open-thread") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact", "/auto-step/stop")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/", "/agent/manage/")):
+    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/book-replace/preview", "/change-items/adopt", "/agent/open-thread", "/packages/import/model-settings") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact", "/auto-step/stop", "/compress", "/compress/undo")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/", "/agent/manage/")):
         # 全自动模式点了停止（`/agent/threads/{id}/auto-step/stop`，单子 order-be-auto-stop）：只记下「这一次停了」、等在跑的那一步收完，一个字不写。
         # 采纳 / 撤回搬到后端那两条（`adopt.py`）：判过了才打点，「当天第一次改动前」那个点由入口自己打（三条路一份），判不过的一个点都不多打。
         # Preview and collaboration-only actions must not create work history.
@@ -1729,6 +1800,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     app.state.default_package = Path(default_package).expanduser() if default_package else None
     app.state.package_generation = 0
     app.state.manuscript_preview_cache = ManuscriptPreviewCache()
+    app.state.pending_model_settings = PendingModelSettings()
     app.state.organizer = OrganizerSupervisor()
 
     @app.middleware("http")
@@ -1838,6 +1910,10 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     async def invalid_snapshot_handler(_: Any, exc: InvalidSnapshotError) -> JSONResponse:
         return JSONResponse(status_code=422, content={"error": "invalid_snapshot", "detail": str(exc)})
 
+    @app.exception_handler(_manuscript.BeatRangesRejected)
+    async def beat_ranges_rejected_handler(_: Any, exc: _manuscript.BeatRangesRejected) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"error": "invalid_beat_ranges", "detail": str(exc)})
+
     @app.exception_handler(PackageError)
     async def package_handler(_: Any, exc: PackageError) -> JSONResponse:
         if str(exc) == "rule_exists":
@@ -1902,9 +1978,12 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             headers={"Content-Disposition": disposition, "Cache-Control": "no-store"},
         )
 
+    # 导出带哪几样（单 34，合同 contracts/export-pick.json）：正文和设定必带；五个勾的缺省照 exp 的建议（`ExportChoice`）。
     @app.get("/packages/export", response_model=None)
-    def export_current_package(package: str | None = None) -> FileResponse:
-        artifact = export_package(selected_package(package))
+    def export_current_package(package: str | None = None, collab: bool = True, deletedCollab: bool = False, history: bool = True,
+                               index: bool = True, modelSettings: bool = False) -> FileResponse:
+        artifact = export_package(selected_package(package), ExportChoice(
+            collab=collab, deleted_collab=deletedCollab, history=history, index=index, model_settings=modelSettings))
         return FileResponse(
             artifact,
             media_type="application/zip",
@@ -1912,6 +1991,11 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             headers={"Cache-Control": "no-store"},
             background=BackgroundTask(artifact.unlink, missing_ok=True),
         )
+
+    @app.get("/packages/export/parts", response_model=None, responses={200: {"model": ExportParts}})
+    def export_current_package_parts(package: str | None = None) -> dict[str, Any]:
+        # 导出前那一问（单 34）：每一样多大。只读，在线的书一个字不动；模型设置只回个数。
+        return export_parts(selected_package(package))
 
     @app.exception_handler(MigrationRefused)
     async def migration_refused_handler(_: Any, exc: MigrationRefused) -> JSONResponse:
@@ -2045,12 +2129,24 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         app.state.package_generation = generation
         return {"name": name, "generation": generation}
 
-    @app.post("/packages/import", response_model=None)
+    @app.post("/packages/import", response_model=None, responses={200: {"model": PackageImported}})
     async def import_current_package(request: Request, package: str | None = None) -> dict[str, Any]:
         from .package_transfer import import_package
 
         payload = b"".join([chunk async for chunk in request.stream()])
-        return import_package(str(selected_package(package)), payload)
+        # 包里带着模型设置（单 34）：暂存在这个进程里，回包只说几个档案和一个领取码；作者点了才调下面那一条加进来。
+        return import_package(str(selected_package(package)), payload, keep_model_settings=app.state.pending_model_settings.put)
+
+    @app.post("/packages/import/model-settings", response_model=None,
+              responses={200: {"model": ImportedModelSettingsAdded}, 404: {"model": ModelSettingsExpired}})
+    def add_imported_model_settings_route(body: ModelSettingsTokenBody) -> dict[str, Any] | JSONResponse:
+        # 作者点了「把包里的模型设置加到这台电脑上」（单 34）：加，不覆盖已有档案（同 id 换新 id）。领取码不认得 / 过期 / 用过 404。只动全局设置。
+        from .settings import add_imported_model_settings
+        value = app.state.pending_model_settings.take(body.token)
+        if value is None:
+            return JSONResponse(status_code=404, content={"error": "model_settings_expired",
+                                                          "detail": "包里的模型设置已经过期了，重新导入一次再加"})
+        return add_imported_model_settings(value)
 
     @app.post("/import/manuscript/preview", response_model=None, responses={200: {"model": TxtPreviewResponse}})
     def preview_manuscript(body: ManuscriptPreviewBody, package: str | None = None) -> dict[str, Any]:
@@ -2423,6 +2519,50 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             raise HTTPException(status_code=404, detail="thread not found") from exc
         except InvalidCollaborationHistoryError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    # 压缩（单 33 第二步 ⑤，合同 contracts/long-chat-2.json）：只动协作库（`history_write_guard` 跳过），不碰书；只读锁定、全局锁定不影响。
+    def _shown_thread(selected: Path, thread_id: str) -> None:
+        from .collab import thread_status
+        if thread_status(str(selected), thread_id) in (None, "deleted"):
+            raise HTTPException(status_code=404, detail="thread not found")
+
+    @app.post("/agent/threads/{thread_id}/compress", response_model=None,
+              responses={200: {"model": CompactionStarted}, 409: {"model": CompactionRefusal}})
+    def compress_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        # 作者点「压缩」：后台压一次（`compaction.start`），回包不等它；前端照 `GET …/length` 的 `compaction` 看在不在压、最近一次的结果。
+        # 正在回答时不行（409 `round_running`）。
+        from . import compaction
+        from .collab import running_rounds
+        selected = selected_package(package)
+        package_db_path(selected)
+        _shown_thread(selected, thread_id)
+        if running_rounds(str(selected), thread_id):
+            return JSONResponse(status_code=409, content={"error": "round_running", "detail": "这条对话还在回答，等它说完再压缩"})
+        return {"status": "started" if compaction.start(str(selected), thread_id, "manual") else "running"}
+
+    @app.post("/agent/threads/{thread_id}/compress/undo", response_model=None,
+              responses={200: {"model": CompactionUndone}, 409: {"model": CompactionRefusal}})
+    def undo_agent_thread_compress(thread_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        # 撤回压缩：正在用的那一份不用了，下一轮又整段发（屏幕上本来就是全部轮次）。没压过 409 `not_compressed`。
+        from . import compaction
+        selected = selected_package(package)
+        package_db_path(selected)
+        _shown_thread(selected, thread_id)
+        if not compaction.undo(str(selected), thread_id):
+            return JSONResponse(status_code=409, content={"error": "not_compressed", "detail": "这条对话现在没有压缩"})
+        return {"undone": True}
+
+    @app.get("/agent/threads/{thread_id}/summary", response_model=None, responses={200: {"model": ThreadSummaryView}})
+    def get_agent_thread_summary(thread_id: str, package: str | None = None) -> dict[str, Any]:
+        # 查看摘要（只读）：正在用的那一份；没有 404。
+        from . import compaction
+        selected = selected_package(package)
+        package_db_path(selected)
+        _shown_thread(selected, thread_id)
+        view = compaction.summary_view(str(selected), thread_id)
+        if view is None:
+            raise HTTPException(status_code=404, detail="summary not found")
+        return view
 
     @app.get(
         "/agent/threads/{thread_id}", response_model=None,
@@ -3467,11 +3607,14 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def put_chapter_location(chapter_id: str, body: ChapterLocation, package: str | None = None) -> dict[str, int]:
         return relocate_chapter(str(selected_package(package)), chapter_id, volume_id=body.volumeId, ordered_sibling_ids=body.orderedSiblingIds)
 
+    # 422 不另声明模型：声明了 FastAPI 就不再给这条记参数校验那一种 422（HTTPValidationError），可那一种照样会回。invalid_beat_ranges 那一种写在
+    # `ChapterTextBody.beatRanges` 的说明和合同 `contracts/text-with-ranges.json` 里。
     @app.put("/chapters/{chapter_id}/text", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_chapter_text(
-        chapter_id: str, body: TextBody, package: str | None = None
+        chapter_id: str, body: ChapterTextBody, package: str | None = None
     ) -> dict[str, Any]:
-        return _manuscript.save_chapter_text(str(selected_package(package)), chapter_id, body.text)
+        ranges = None if body.beatRanges is None else [item.model_dump() for item in body.beatRanges]
+        return _manuscript.save_chapter_text(str(selected_package(package)), chapter_id, body.text, ranges)
 
     @app.put("/volumes/{volume_id}/outline", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_volume_outline(

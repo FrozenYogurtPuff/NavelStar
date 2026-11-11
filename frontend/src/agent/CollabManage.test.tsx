@@ -78,6 +78,8 @@ function backend() {
     roundCount: thread.rounds.filter((round) => round.deletedAt === null).length,
     deletedRoundCount: thread.rounds.filter((round) => round.deletedAt !== null).length,
     firstMessage: thread.rounds[0]?.userMessage ?? null,
+    // 同后端 `_MANAGED_SELECT`：最新一轮没单删的那一句（整条删了的那一条照样有）。
+    lastMessage: [...thread.rounds].reverse().find((round) => round.deletedAt === null)?.userMessage ?? null,
   });
 
   vi.stubGlobal(
@@ -181,14 +183,15 @@ const rows = (dialog: HTMLElement) => [...dialog.querySelectorAll<HTMLElement>("
 const roundOf = (dialog: HTMLElement, roundId: string) => dialog.querySelector<HTMLElement>(`[data-manage-round="${roundId}"]`);
 
 describe("协作对话管理", () => {
-  it("列表：三种状态都在；按状态筛只列那一种（问后端带 status）；按第一句搜停手才问、带 q", async () => {
+  it("列表：三种状态都在；按状态筛只列那一种（问后端带 status）；搜索停手才问、带 q", async () => {
     const { sent } = backend();
     const { dialog } = open();
     await waitFor(() => expect(rows(dialog)).toEqual(["t-shown", "t-arch", "t-gone"]));
     const shownRow = dialog.querySelector<HTMLElement>('[data-manage-thread="t-shown"]')!;
-    expect(shownRow).toHaveTextContent("显示中");
-    expect(shownRow).toHaveTextContent("1 轮");
-    expect(shownRow).toHaveTextContent("另删掉 1 轮");
+    // 单 37：「显示中」不标；轮数、「已删除 N 轮」在右边那一栏。
+    expect(shownRow).not.toHaveTextContent("显示中");
+    expect(shownRow.querySelector("[data-manage-side] [data-manage-rounds]")).toHaveTextContent("1 轮");
+    expect(shownRow.querySelector("[data-manage-side] [data-manage-deleted-rounds]")).toHaveTextContent("已删除 1 轮");
 
     const filters = within(dialog).getByRole("group", { name: "按状态筛" });
     expect(within(filters).getByRole("button", { name: "全部" })).toHaveAttribute("aria-pressed", "true");
@@ -202,11 +205,44 @@ describe("协作对话管理", () => {
     await waitFor(() => expect(rows(dialog)).toHaveLength(3));
 
     const before = sent.length;
-    fireEvent.change(within(dialog).getByRole("searchbox", { name: "按第一句搜" }), { target: { value: "整条" } });
+    fireEvent.change(within(dialog).getByRole("searchbox", { name: "搜索对话" }), { target: { value: "整条" } });
     // 敲完那一下不问：停手 250 ms 才问。
     expect(sent.length).toBe(before);
     await waitFor(() => expect(rows(dialog)).toEqual(["t-gone"]));
     expect(sent.at(-1)?.url).toBe(`/agent/manage/threads?q=${encodeURIComponent("整条")}`);
+  });
+
+  it("外层每一行（单 37）：左边标题是第一轮那句、小字是最新一轮没单删的那句；只有一轮、或者和标题一样时没有小字；状态只标已归档 / 已删除", async () => {
+    const { threads } = backend();
+    // t-shown 再添一轮（三轮：第 1 轮单删过）：小字是最新那一轮。
+    threads[0].rounds.push({ id: "r6", userMessage: "第 3 轮：最后一句再收紧", deletedAt: null, itemIds: [] });
+    const { dialog } = open();
+    await waitFor(() => expect(rows(dialog)).toHaveLength(3));
+    const rowOf = (id: string) => dialog.querySelector<HTMLElement>(`[data-manage-thread="${id}"]`)!;
+    expect(rowOf("t-shown").querySelector("[data-manage-title]")).toHaveTextContent("第 1 轮：删掉三年前");
+    expect(rowOf("t-shown").querySelector("[data-manage-subtitle]")).toHaveTextContent("第 3 轮：最后一句再收紧");
+    expect(rowOf("t-shown").querySelector("[data-manage-rounds]")).toHaveTextContent("2 轮");
+    // 只有一轮的：没有小字。
+    expect(rowOf("t-arch").querySelector("[data-manage-subtitle]")).toBeNull();
+    // 状态：显示中不标；已归档、已删除标。
+    expect(rowOf("t-shown")).not.toHaveTextContent(/显示中/);
+    expect(rowOf("t-arch")).toHaveTextContent("已归档");
+    expect(rowOf("t-gone")).toHaveTextContent("已删除");
+    // 弹窗里没有那几句旧话。
+    expect(dialog.textContent ?? "").not.toMatch(/另删掉|正在读|没能读到|还没说过话|按第一句搜/);
+  });
+
+  it("小字和标题一样（两轮说的同一句）时不显示；一轮都没有的标题写「新对话」", async () => {
+    const { threads } = backend();
+    threads[1].rounds = [
+      { id: "r7", userMessage: "同一句", deletedAt: null, itemIds: [] },
+      { id: "r8", userMessage: "同一句", deletedAt: null, itemIds: [] },
+    ];
+    threads.push({ threadId: "t-empty", status: "shown", rounds: [] });
+    const { dialog } = open();
+    await waitFor(() => expect(rows(dialog)).toHaveLength(4));
+    expect(dialog.querySelector('[data-manage-thread="t-arch"] [data-manage-subtitle]')).toBeNull();
+    expect(dialog.querySelector('[data-manage-thread="t-empty"] [data-manage-title]')).toHaveTextContent("新对话");
   });
 
   it("点进一条：全部轮次都在，删掉的那一轮标「已删除」、有「撤回删除」；每一轮下面是它自己的卡，按提的先后（连删掉那一轮的卡一起读）", async () => {
@@ -242,20 +278,22 @@ describe("协作对话管理", () => {
     await waitFor(() => expect(roundOf(dialog, "r1")).toHaveAttribute("data-manage-round-deleted", "false"));
     expect(sent.filter((one) => one.method === "POST").map((one) => one.url)).toEqual(["/agent/manage/threads/t-shown/rounds/r1/restore"]);
     expect(onChanged).toHaveBeenCalledWith("t-shown");
-    expect(within(dialog).getByRole("status")).toHaveTextContent("撤回删除了");
+    expect(within(dialog).getByRole("status")).toHaveTextContent("已撤回删除");
   });
 
-  it("整条已删除的那一条：没有「在协作栏打开」，只有「恢复」；整条删时一起删的那一轮不另给「撤回删除」，之前单删的那一轮有；恢复 → 显示中", async () => {
+  it("整条已删除的那一条：没有「在协作栏打开」，只有「撤回删除」（单 37：~~「恢复」~~）；整条删时一起删的那一轮不另给，之前单删的那一轮有；撤回删除 → 显示中", async () => {
     backend();
     const { dialog, onChanged } = open({ threadId: "t-gone" });
     await waitFor(() => expect(dialog.querySelector("[data-manage-thread-status]")).toHaveTextContent("已删除"));
     expect(within(dialog).queryByRole("button", { name: "在协作栏打开" })).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "归档" })).toBeNull();
     expect(within(roundOf(dialog, "r4")!).queryByRole("button", { name: "撤回删除" })).toBeNull();
-    expect(roundOf(dialog, "r4")).toHaveTextContent("整条恢复时一起回来");
+    expect(roundOf(dialog, "r4")).toHaveTextContent("撤回整条删除时一并恢复");
     expect(within(roundOf(dialog, "r5")!).getByRole("button", { name: "撤回删除" })).toBeInTheDocument();
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "恢复" }));
+    expect(within(dialog).queryByRole("button", { name: "恢复" })).toBeNull();
+    fireEvent.click(dialog.querySelector<HTMLElement>('[data-manage-action="restore"]')!);
+    expect(dialog.querySelector('[data-manage-action="restore"]')).toHaveTextContent("撤回删除");
     await waitFor(() => expect(dialog.querySelector("[data-manage-thread-status]")).toHaveTextContent("显示中"));
     expect(onChanged).toHaveBeenCalledWith("t-gone");
     expect(within(dialog).getByRole("button", { name: "在协作栏打开" })).toBeEnabled();

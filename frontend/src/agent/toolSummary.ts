@@ -343,6 +343,11 @@ function summaryOf(
     // 同一处的每一版（作者 10-28，单子 order-be-ai-sees-versions）：参数只有一条提议的 id，印不出名字，一句话；看了哪几版在「过程」那一步底下。
     case "read_proposal_versions":
       return "看了同一处的几个版本";
+    // 按轮号读这条对话前面的对话（单 33 第二步）：第几轮到第几轮；不给 to_round 只读那一轮。轮号坏了 → `null`。读到了什么在「过程」那一步底下。
+    case "read_earlier_rounds": {
+      const range = earlierRoundsRange(args);
+      return range === null ? null : `查看了${range}的对话`;
+    }
     /*
       读卡那一族（T7 R3，`read_setting_card` + `read_card_versions` + `read_appearances`
       + `read_aliases_terms` 四合一）。**`include` 要进句子**：四合一之后它是唯一能分辨
@@ -940,6 +945,11 @@ function basisPartOf(
     // 同一处的几个版本（单子 order-be-ai-sees-versions）：读的是这条对话里的提议，不是书里哪一样；点了跳到「过程」里那一步。
     case "read_proposal_versions":
       return { main: "同一处的几个版本", kind: PROPOSAL_VERSIONS_KIND };
+    // 前面的对话（单 33 第二步）：「第 3–5 轮（对话）」——读的是这条对话自己前面的几轮，不是书里哪一样；点了跳到「过程」里那一步。
+    case "read_earlier_rounds": {
+      const range = earlierRoundsRange(args);
+      return range === null ? null : { main: range, kind: EARLIER_ROUNDS_KIND };
+    }
     /*
       读卡那一支（T7 R3 四合一）。「参考了」那一排列的是**这一轮读到手的东西**，而四种读法
       读的都是**同一张卡**——所以这里只报那张卡，类别照旧「设定卡」。
@@ -1237,6 +1247,22 @@ const BOOK_MAP_KIND = "地图";
 const OPEN_THREADS_KIND = "未回收的事";
 /** 「参考了」里同一处几个版本那一格的类别字（「同一处的几个版本（提议）」）。 */
 const PROPOSAL_VERSIONS_KIND = "提议";
+/** 「参考了」里前面几轮那一格的类别字（「第 3–5 轮（对话）」，单 33 第二步）。 */
+const EARLIER_ROUNDS_KIND = "对话";
+
+/**
+ * `read_earlier_rounds` 读的是第几轮到第几轮：「第 3–5 轮」；不给 `to_round`、或者和 `from_round` 一样是「第 3 轮」。轮号不是正整数、
+ * 读到的比读起的小（参数坏了）→ `null`。一次最多 5 轮是后端管的（多了它只回前 5 轮），这里照 AI 要的说。
+ */
+function earlierRoundsRange(args: Record<string, unknown>): string | null {
+  const whole = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 1;
+  const from = args.from_round;
+  const to = args.to_round;
+  if (!whole(from)) return null;
+  if (to === undefined || to === null || to === from) return `第 ${from} 轮`;
+  if (!whole(to) || to < from) return null;
+  return `第 ${from}–${to} 轮`;
+}
 
 /**
  * `read_open_threads` 问的是什么：到第几章为止（不给 → `null`，后端按账记到的那一章）、要不要最近回收的几件（不给、0 → 0）。

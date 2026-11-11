@@ -105,7 +105,7 @@ def test_importing_a_book_closes_every_connection_it_opened(tmp_path: Path, open
     target = tmp_path / "target.navelstar"
     create_package(target, {**SEED, "title": "旧书"})
     opened.clear()
-    assert import_package(target, artifact.read_bytes()) == {"imported": True}
+    assert import_package(target, artifact.read_bytes()) == {"imported": True, "modelSettings": None}  # 单 34：包里没带模型设置是 null
     artifact.unlink()
     assert _still_open(opened) == []
 
