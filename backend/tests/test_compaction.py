@@ -383,8 +383,12 @@ def test_too_long_because_of_the_thread_says_so_and_compresses_right_away(
     """判据：一轮因为对话本身太长失败 → 那一句新的话（thread_too_long：不叫作者缩小范围），后端马上在后台压；压完前端重发那一句，发出去的是摘要 +
     尾巴；重发还是太长 → 还是那一句。变异点：太长失败不说新话。"""
     client = TestClient(create_app(seeded))
+    # 先把自动线调到够不着，再说那三轮大段话：缺省的线（128k 的 70%）下第三轮说完就过线，后台会按 auto 自己先压一次，和后面「太长」那一下抢
+    # （gate 满负载时 auto 那一下先压完，这一条看到的 reason 是 auto；EXPICK gate-2 红过一次）。
+    monkeypatch.setenv(LINES, f"{10**9},{10**9},{10**9}")
     for index in range(3):
         _say(seeded, script, f"第 {index + 1} 轮原话：" + "长段落。" * 8_000, [f"第 {index + 1} 轮回答"])
+    assert _c().wait_idle(seeded, T)
     rounds = collab_module.load_history_rounds(seeded, T, with_summary=False)
     from backend.context_length import estimate_messages
     monkeypatch.setenv(LINES, f"{10**9},{10**9},{estimate_messages(rounds[-1]) + 10}")
