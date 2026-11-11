@@ -6291,7 +6291,7 @@ export interface components {
             /** Locked */
             locked: boolean;
             /** Skipreason */
-            skipReason: ("chapter_title_invalid" | "alias_blank" | "alias_duplicate") | null;
+            skipReason: ("chapter_title_invalid" | "title_blank" | "alias_blank" | "alias_duplicate") | null;
         };
         /** ReplaceRowRef */
         ReplaceRowRef: {
