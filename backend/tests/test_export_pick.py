@@ -68,6 +68,8 @@ def book(seeded: Path) -> dict[str, Any]:
         conn.commit()
     settings.write_provider("http://relay.invalid/v1", FAKE_KEY, ["m-one"], "p1", name="甲")
     settings.write_agent(None, profile_id="p1", model="m-one", reasoning_effort="high")
+    # 索引模型也选上：包里才有这一格，「另一台电脑上已经选了的不被盖」那一支才走得到（knives-1 K11 NO-RED 时没选）。
+    settings.write_organizer("p1", "m-one", "low")
     assert list((seeded / "history").glob("*.sqlite3"))
     return {"client": client, "item": str(adopted["id"]), "adopted_tombstone": adopted_tombstone,
             "own_tombstone": str(own.json()["tombstoneId"])}
@@ -203,7 +205,7 @@ def test_model_settings_in_a_package_are_added_only_when_asked_and_never_overwri
     assert (mine["id"], mine["apiKey"], mine["name"]) == ("p1", OTHER_KEY, "乙")
     assert theirs["id"] != "p1" and (theirs["apiKey"], theirs["name"], theirs["enabledModels"]) == (FAKE_KEY, "甲", ["m-one"])
     assert stored["agent"]["profileId"] == theirs["id"] and stored["agent"]["model"] == "m-one"
-    assert stored["organizer"]["profileId"] == "p1" and stored["organizer"]["model"] == "m-two"
+    assert stored["organizer"]["profileId"] == "p1" and stored["organizer"]["model"] == "m-two"  # 包里也有索引模型那一格，照样没盖
     again = client.post("/packages/import/model-settings", json={"token": offer["token"]})
     assert again.status_code == 404 and again.json()["error"] == "model_settings_expired"
 
