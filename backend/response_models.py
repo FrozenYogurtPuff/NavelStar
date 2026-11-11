@@ -642,6 +642,8 @@ class ProviderProfileView(ResponseModel):
     enabled: bool
     # 这一档走哪种协议（作者 10-05）；旧档没有这一格的读出来是 `openai`（`settings.profile_protocol`）。
     protocol: Literal["openai", "anthropic"]
+    # 作者给这一档哪几个模型填了「能接多长」（单 33 第一步 ②，`settings.CONTEXT_WINDOWS_KEY`）：模型名 → token；没填过是空的。
+    context_windows: dict[str, int] | None = None
 
 
 class ModelStatus(ResponseModel):
@@ -649,11 +651,31 @@ class ModelStatus(ResponseModel):
     reason: str | None
 
 
+# 「能接多长」那个数是哪来的（单 33 第一步 ②）。
+ContextWindowSource = Literal["setting", "table", "default", "learned"]
+
+
 class ModelOption(ResponseModel):
     qualified: str
     provider_id: str
     provider_name: str
     model: str
+    # 这个模型能接多长（单 33 第一步 ②，`context_length.effective_context_window`）：token 数，和这个数是哪来的——setting 作者在设置里填的、
+    # table 内置的表、default 不知道（按 128k）、learned 撞过一次「太长」记下的（比上面那个小）。
+    context_window: int | None = None
+    context_window_source: ContextWindowSource | None = None
+
+
+class ThreadLength(ResponseModel):
+    """这条对话现在多长（`GET /agent/threads/{thread_id}/length`，单 33 第一步 ②，`context_length.thread_length`）。"""
+
+    tokens: int = Field(description="现在多长：最近那一轮最后一次请求服务商报了就是它的输入 + 输出，没报是按字估、校准过的。")
+    source: Literal["reported", "estimated"] = Field(description="reported 服务商报的；estimated 按字估的。")
+    estimated_tokens: int = Field(description="按字估的下一次请求大约多大（固定那一截 + 重发的历史，乘过校准）。")
+    calibration: float = Field(description="校准：最近那一轮最后一次请求的真数 ÷ 按字估的；没真数是 1。")
+    round_tokens: list[int] = Field(description="重发的历史里每一轮多大（显示中的轮次、按先后，瘦身、指针之后，乘过校准）。")
+    limit: int = Field(description="模型能接多长（token）。")
+    limit_source: ContextWindowSource = Field(description="limit 是哪来的：setting / table / default（128k）/ learned。")
 
 
 class ModelSettingsResponse(ResponseModel):

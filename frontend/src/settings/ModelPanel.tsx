@@ -11,6 +11,7 @@ import {
 import { PROVIDER_PROTOCOLS, type ProviderProtocol } from "../api/providerProtocol";
 import { Glyph } from "../ui";
 import { imeComposing } from "../ime";
+import { ContextWindowSection } from "./ContextWindowSection";
 import { IndexSection } from "./IndexSection";
 import { ProtocolIcon } from "./ProtocolIcon";
 import {
@@ -1012,6 +1013,12 @@ export function ModelPanel({
               </button>
             </div>
           </div>
+
+          {/*
+            每个模型的上下文窗口设置（单 33 第一步）：挨着勾模型那一块，说的是同一批模型；每一行自己保存，不跟下面那颗「保存」走（`ContextWindowSection`）。
+            列的是存下来的那几个（`selected`，不是草稿 `enabled`）。
+          */}
+          {load !== null && <ContextWindowSection profile={selected} models={load.models} />}
 
           <div className="flex items-center justify-between gap-3 border-t border-[#e1d8ce] pt-4">
             {/*

@@ -362,6 +362,7 @@ function profile(id: string, name: string): ProviderProfile {
     keyless: false,
     enabled: true,
     protocol: "openai",
+    contextWindows: {},
   };
 }
 

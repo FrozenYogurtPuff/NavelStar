@@ -3272,3 +3272,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 单 35（be 6091692…0bd2506，fe …b2e8e7e，EXP-BATCH15，盖住 R13）：删轮 / 删对话挪进已删除，不真删、不过期、没有彻底删除；显示中 / 已归档 / 已删除；删了不给 AI 看（load_history、提议结局、待处理、交接单、页边卡、红点）；「协作对话管理」弹窗（筛、搜、撤回删除、已采纳的撤回、撤不了灰着写原因）；接着说已归档的自动取消归档、已删除的 409；新确认框「可以在「协作对话管理」里找回」。截图作者看过。
   - 门槛 @b2e8e7e gate-3 PASS（ruff 0 / mypy 0 / pytest 4756 / verify 8076+1 / e2e 694）。刀：单 32 be 8/8 · fe 3/3、单 36 4/4、单 35 be 11/11 · fe 5/5。
   - 合入：quiet-8000 08:54:46 OK；backup-books-stop-8000 before-collab-status-open-thread（四本 integrity ok，ts 20261111-085459）；ff 08:55:08；8000 照原命令 08:55:15 起，OpenAPI 有 open-thread / manage/threads，GET /agent/open-thread 200；开着的那本协作库已补表补列、integrity ok（另三本下次打开时补）；5174 发 CollabManage.tsx；两个地址 200。
+- **11-11 合入 `8f92480`（单 33 第一步：重发的那一份瘦身 + 量长度 + 设置里「上下文窗口设置」）**：作者 11-11 直接说「合并」（看过 shots-v2；CONTROL 讲明等 be 返修 a/b 并进来、门槛过了直接合）。**改协作库**：新表 `round_request_size`（打开时补）。
+  - 后端（be 8d3a3fd…b680224，EXP-BATCH13 单 33 ①②）：处理完的提议在旧轮次里换成一行（放弃的带理由原话），待定 / 最近 2 轮 / 撤回回待定不动，只换 content、part 数和 tool_call_id 不动、逐字节稳定；`GET /agent/threads/{id}/length`；模型能接多长（设置 > 内置表 > 128k，撞过太长往下调）、`PUT /settings/provider/profiles/{id}/context-window`。真书量过：book2 估 141 万 token，瘦身再省约 40%、最大那条 28 万 → 5 万。
+  - 返修（be 6d5a8a4 + 9a78ed7，EXP-BATCH20 a/b）：内置表对官方数（deepseek-v4 / deepseek-flash 1M、Claude 文档点名九个 1M、gpt-5 按输入上限 272k，出处逐行）；工具参数整格是「N 字，已省」就不执行、ModelRetry 让它写全（共用入口 `_before_tool`，嵌套也查），系统提示补一句。
+  - 前端（fe …af6a71d、5c1518b、8f92480，EXP-BATCH18 文案作者「单33微调采纳」照原句）：档案详情里「上下文窗口设置」一节（说明、来源「默认值 / 未识别的模型，默认 128k / 自定义 / 请求超长，已自动调低」、编辑 / 保存 / 恢复默认 / 取消、保存失败：{原因}）。截图作者看过。
+  - 门槛 @8f92480 gate-4 PASS（ruff 0 / mypy 0 / pytest 4806 / verify 8091+1 / e2e 695）。刀：be 第一步 15/15、返修 10/10，fe 第一步 1/1、文案 2/2。
+  - 合入：quiet-8000 14:14:21 OK；backup-books-stop-8000 before-round-request-size（四本 integrity ok，ts 20261111-141440）；ff 14:14:54；8000 照原命令 14:15:05 起、OpenAPI 有 context-window / length；开着那本协作库已补 round_request_size、integrity ok；5174 发「上下文窗口设置」；两个地址 200。

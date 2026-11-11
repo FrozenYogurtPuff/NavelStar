@@ -215,6 +215,9 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/agent/chat"): ("Response", set()),
         # 交接单（作者 10-26 再改，单子 order-be-writer-model）：整条对话顶层也带一份。
         ("get", "/agent/threads/{thread_id}"): ("AgentThread", {"threadId", "focus", "rounds", "handoffs"}),
+        # 这条对话现在多长（单 33 第一步 ②，合同 contracts/long-chat-1.json）。
+        ("get", "/agent/threads/{thread_id}/length"): ("ThreadLength", {
+            "tokens", "source", "estimatedTokens", "calibration", "roundTokens", "limit", "limitSource"}),
         ("get", "/agent/threads/{thread_id}/handoffs"): ("AgentHandoff", {
             "id", "threadId", "version", "editedBy", "status", "createdRoundId", "updatedRoundId", "handoff", "proposalItemId", "lastError",
             "unrecordedProse",
@@ -463,6 +466,8 @@ def test_write_responses_describe_contract_shapes(
         # ~~("get" / "put", "/settings/collaboration")~~：作者 11-10 取消「跨章 + 超时另开」（EXP-BATCH13 单 32），整条路由拿掉了。
         ("put", "/settings/provider"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/provider/profiles/{profile_id}/enabled"): ("SettingsSavedResponse", {"saved"}),
+        # 这一档的这个模型能接多长（单 33 第一步 ②，合同 contracts/long-chat-1.json）。
+        ("put", "/settings/provider/profiles/{profile_id}/context-window"): ("SettingsSavedResponse", {"saved"}),
         ("patch", "/settings/provider/profiles/{profile_id}"): ("SettingsSavedResponse", {"saved"}),
         ("delete", "/settings/provider/profiles/{profile_id}"): ("ProfileDeletedResponse", {"saved"}),
         ("post", "/settings/provider/models"): ("ProviderModelsResponse", {"models"}),

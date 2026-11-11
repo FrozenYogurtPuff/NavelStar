@@ -1,14 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  CONTEXT_WINDOW_SAVE_FAILED,
   deleteProviderProfile,
   fetchModelSettings,
   fetchProviderModels,
   fetchWorksRoot,
   PROFILE_ENABLE_FAILED,
   PROFILE_ENABLE_MISSING,
+  PROFILE_RENAME_MISSING,
   saveOrganizerModel,
   saveWorksRoot,
   saveWriterModel,
+  setContextWindow,
   setProviderProfileEnabled,
 } from "./settings";
 
@@ -38,6 +41,9 @@ const WELL_FORMED = {
       profileId: "profile-1",
       providerName: "OpenAI",
       model: "gpt-4o-mini",
+      // 单 33 第一步起每一项都带（`contracts/model-settings-golden.json`）。
+      contextWindow: 128000,
+      contextWindowSource: "table",
     },
   ],
   model: "profile-1:gpt-4o-mini",
@@ -356,6 +362,8 @@ const A_PROFILE = {
   keyless: false,
   enabled: true,
   protocol: "openai",
+  // 单 33 第一步起每一档都带；作者没填过是空的。
+  contextWindows: {},
 };
 
 describe("档案列表：畸形就拒整份，缺席不算畸形", () => {
@@ -760,5 +768,58 @@ describe("作品文件夹", () => {
       ok: false,
       failure: { kind: "invalid_works_root", detail: "作品文件夹要填一条绝对路径。" },
     });
+  });
+});
+
+describe("每个模型的上下文窗口（单 33 第一步，合同 `contracts/long-chat-1.json`）", () => {
+  it("读：`models[]` 每一项的数和来历、每一档作者填过的那几个原样落地", async () => {
+    stubModelResponse({
+      ...WELL_FORMED,
+      models: [{ ...WELL_FORMED.models[0], contextWindow: 64000, contextWindowSource: "setting" }],
+      profiles: [{ ...A_PROFILE, contextWindows: { "gpt-4o": 64000 } }],
+    });
+    const result = await fetchModelSettings();
+    if (!result.ok) throw new Error("应当读得出来");
+    expect(result.settings.models[0]).toMatchObject({ contextWindow: 64000, contextWindowSource: "setting" });
+    expect(result.settings.profiles[0].contextWindows).toEqual({ "gpt-4o": 64000 });
+  });
+
+  it("老回包缺这几格：数是 `null`、填过的是 `{}`——不是畸形，也不猜一个 128k", async () => {
+    const bare = { qualified: "profile-1:gpt-4o-mini", profileId: "profile-1", providerName: "OpenAI", model: "gpt-4o-mini" };
+    const bareProfile = Object.fromEntries(Object.entries(A_PROFILE).filter(([key]) => key !== "contextWindows"));
+    stubModelResponse({ ...WELL_FORMED, models: [bare], profiles: [bareProfile] });
+    const result = await fetchModelSettings();
+    if (!result.ok) throw new Error("应当读得出来");
+    expect(result.settings.models[0]).toMatchObject({ contextWindow: null, contextWindowSource: null });
+    expect(result.settings.profiles[0].contextWindows).toEqual({});
+  });
+
+  it("在但认不出来就拒绝整份：来历不是那四种、数不是正数、填过的那张表里混了字符串", async () => {
+    for (const payload of [
+      { ...WELL_FORMED, models: [{ ...WELL_FORMED.models[0], contextWindowSource: "guessed" }] },
+      { ...WELL_FORMED, models: [{ ...WELL_FORMED.models[0], contextWindow: "128k" }] },
+      { ...WELL_FORMED, models: [{ ...WELL_FORMED.models[0], contextWindow: 0 }] },
+      { ...WELL_FORMED, profiles: [{ ...A_PROFILE, contextWindows: { "gpt-4o": "64000" } }] },
+    ]) {
+      stubModelResponse(payload);
+      expect((await fetchModelSettings()).ok, JSON.stringify(payload).slice(0, 200)).toBe(false);
+    }
+  });
+
+  it("写：路径带转义的档 id，整个请求体只有 `{model, tokens}`；`null` 照发（清掉）", async () => {
+    const seen = stubWrite("/settings/provider/profiles/a%2Fb/context-window", "PUT", { saved: true });
+    expect(await setContextWindow("a/b", "gpt-4o", 64000)).toEqual({ ok: true });
+    expect(JSON.parse(seen[0].body ?? "null")).toEqual({ model: "gpt-4o", tokens: 64000 });
+    await setContextWindow("a/b", "gpt-4o", null);
+    expect(JSON.parse(seen[1].body ?? "null")).toEqual({ model: "gpt-4o", tokens: null });
+  });
+
+  it("档里没这个模型（400）：后端那一句原样往上带；没这一档（404）换成前端那句人话；`saved` 不是 true 不算存上", async () => {
+    stubWrite("/settings/provider/profiles/profile-1/context-window", "PUT", { detail: "这个档案里没有这个模型" }, 400);
+    expect(await setContextWindow("profile-1", "nope", 64000)).toEqual({ ok: false, reason: "这个档案里没有这个模型" });
+    stubWrite("/settings/provider/profiles/profile-gone/context-window", "PUT", { detail: "profile not found" }, 404);
+    expect(await setContextWindow("profile-gone", "gpt-4o", 64000)).toEqual({ ok: false, reason: PROFILE_RENAME_MISSING });
+    stubWrite("/settings/provider/profiles/profile-1/context-window", "PUT", { saved: false });
+    expect(await setContextWindow("profile-1", "gpt-4o", 64000)).toEqual({ ok: false, reason: CONTEXT_WINDOW_SAVE_FAILED });
   });
 });

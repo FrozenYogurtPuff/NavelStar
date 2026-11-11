@@ -321,6 +321,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/provider/profiles/{profile_id}/context-window": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Provider Context Window */
+        put: operations["set_provider_context_window_settings_provider_profiles__profile_id__context_window_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/provider/profiles/{profile_id}": {
         parameters: {
             query?: never;
@@ -668,6 +685,23 @@ export interface paths {
         };
         /** List Agent Threads */
         get: operations["list_agent_threads_agent_threads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/threads/{thread_id}/length": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Thread Length */
+        get: operations["get_agent_thread_length_agent_threads__thread_id__length_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4222,6 +4256,17 @@ export interface components {
             included: boolean;
         };
         /**
+         * ContextWindowBody
+         * @description `PUT /settings/provider/profiles/{profile_id}/context-window`（单 33 第一步 ②）：这一档里哪个模型（同 `enabledModels` 里那一个名字），
+         *     能接多长（token）；`null` 清掉。
+         */
+        ContextWindowBody: {
+            /** Model */
+            model: string;
+            /** Tokens */
+            tokens: number | null;
+        };
+        /**
          * DataExportPrepared
          * @description 数据迁移导出第一步（打包）回的编号：拿它去 `GET /data-migration/export/{token}` 取那份做好的 zip（保留两分钟，重复取都是同一份）。
          */
@@ -5286,6 +5331,10 @@ export interface components {
             providerName: string;
             /** Model */
             model: string;
+            /** Contextwindow */
+            contextWindow?: number | null;
+            /** Contextwindowsource */
+            contextWindowSource?: ("setting" | "table" | "default" | "learned") | null;
         };
         /** ModelSettingsResponse */
         ModelSettingsResponse: {
@@ -5883,6 +5932,10 @@ export interface components {
              * @enum {string}
              */
             protocol: "openai" | "anthropic";
+            /** Contextwindows */
+            contextWindows?: {
+                [key: string]: number;
+            } | null;
         };
         /** ProviderSettingsBody */
         ProviderSettingsBody: {
@@ -6485,6 +6538,49 @@ export interface components {
             kind: "note" | "candidate" | "analysis";
             /** Text */
             text: string;
+        };
+        /**
+         * ThreadLength
+         * @description 这条对话现在多长（`GET /agent/threads/{thread_id}/length`，单 33 第一步 ②，`context_length.thread_length`）。
+         */
+        ThreadLength: {
+            /**
+             * Tokens
+             * @description 现在多长：最近那一轮最后一次请求服务商报了就是它的输入 + 输出，没报是按字估、校准过的。
+             */
+            tokens: number;
+            /**
+             * Source
+             * @description reported 服务商报的；estimated 按字估的。
+             * @enum {string}
+             */
+            source: "reported" | "estimated";
+            /**
+             * Estimatedtokens
+             * @description 按字估的下一次请求大约多大（固定那一截 + 重发的历史，乘过校准）。
+             */
+            estimatedTokens: number;
+            /**
+             * Calibration
+             * @description 校准：最近那一轮最后一次请求的真数 ÷ 按字估的；没真数是 1。
+             */
+            calibration: number;
+            /**
+             * Roundtokens
+             * @description 重发的历史里每一轮多大（显示中的轮次、按先后，瘦身、指针之后，乘过校准）。
+             */
+            roundTokens: number[];
+            /**
+             * Limit
+             * @description 模型能接多长（token）。
+             */
+            limit: number;
+            /**
+             * Limitsource
+             * @description limit 是哪来的：setting / table / default（128k）/ learned。
+             * @enum {string}
+             */
+            limitSource: "setting" | "table" | "default" | "learned";
         };
         /**
          * ThreadStatusRefusal
@@ -7536,6 +7632,41 @@ export interface operations {
             };
         };
     };
+    set_provider_context_window_settings_provider_profiles__profile_id__context_window_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContextWindowBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsSavedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     delete_provider_profile_settings_provider_profiles__profile_id__delete: {
         parameters: {
             query?: never;
@@ -8252,6 +8383,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentThreadSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_thread_length_agent_threads__thread_id__length_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadLength"];
                 };
             };
             /** @description Validation Error */
