@@ -4088,6 +4088,19 @@ export interface components {
              */
             unplacedBeatIds: string[];
         };
+        /**
+         * ChapterTextBody
+         * @description `PUT /chapters/{chapter_id}/text`：存一章正文；`beatRanges` 可选（BEATUNDO，order-be-text-with-ranges）。
+         */
+        ChapterTextBody: {
+            /** Text */
+            text: string;
+            /**
+             * Beatranges
+             * @description 这一章全部节拍按新正文的范围（每一项同 PUT /chapters/{chapter_id}/beat-ranges 的 ranges 那一项）。带了就和正文在同一个写事务里写完；按新正文核，越界、重叠、不是恰好这一章的那几个节拍 → 422 invalid_beat_ranges，正文、范围都不动。不带只写正文（照旧）。
+             */
+            beatRanges?: components["schemas"]["BeatRangeUpdate"][] | null;
+        };
         /** Cleared */
         Cleared: {
             /** Plannodes */
@@ -11829,7 +11842,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TextBody"];
+                "application/json": components["schemas"]["ChapterTextBody"];
             };
         };
         responses: {
