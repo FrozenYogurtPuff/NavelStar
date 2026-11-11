@@ -652,6 +652,35 @@ export function mergeRounds(stored: readonly Round[], live: readonly Round[]): R
   return rounds;
 }
 
+const NO_RESENT_NOTES: ReadonlyMap<string, never> = new Map<string, never>();
+
+/**
+ * 太长 → 自动压缩 → 重发成了（单 33 第二步返修 c，作者 11-11 批）：失败的那一次收起来，重发那一轮前面留一行小字（「已自动压缩第 1–N 轮并重新发送」）。
+ * - `resent`：失败那一轮的 id → 记在那一行上的东西（这次压到哪几轮）。重发那一刻记下（`CollabThread` 太长那一路）。
+ * - 收的条件：紧跟着失败那一轮的下一轮是同一句话的重发，而且答完了、没失败。还在跑、又失败了（`failed`，或者最后一轮的那一句失败还挂着
+ *   `lastFailed`——失败那一句先落地、那一轮的 `failed` 后一拍才到）都照旧摆着。
+ * - 收起来的那一轮**不在轮次里**（不只是不画）：刷新以后库里也没有它，轮次的号、跳转条、数都要和刷新以后一样。
+ * 没收的时候交回原来那一个数组（身份不变，`RoundList` 照它 memo）。
+ */
+export function collapseResent<T>(
+  rounds: readonly Round[],
+  resent: ReadonlyMap<string, T>,
+  lastFailed: boolean,
+): { rounds: readonly Round[]; notes: ReadonlyMap<string, T> } {
+  if (resent.size === 0) return { rounds, notes: NO_RESENT_NOTES };
+  const hidden = new Set<string>();
+  const notes = new Map<string, T>();
+  rounds.forEach((round, index) => {
+    const over = resent.get(round.id);
+    const next = rounds[index + 1];
+    if (over === undefined || next === undefined || next.question !== round.question) return;
+    if (next.running || next.failed === true || (index + 1 === rounds.length - 1 && lastFailed)) return;
+    hidden.add(round.id);
+    notes.set(next.id, over);
+  });
+  return hidden.size === 0 ? { rounds, notes: NO_RESENT_NOTES } : { rounds: rounds.filter((round) => !hidden.has(round.id)), notes };
+}
+
 /**
  * `GET /agent/threads/{threadId}` 的四种结果。
  *

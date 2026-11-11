@@ -16,17 +16,24 @@ import { startSampleWorld, type World } from "./lib/world";
  *   历史里是摘要（第 1 句的中段不在了），不是全部。
  * - 太长失败：那句新话（不叫作者缩小范围）+「压缩」「＋ 新对话」两颗按钮；后台压成了就把那一句重发一次（只一次），重发那一轮答上来。
  *
+ * 返修 a–d（`orders/order-longchat2-fix.md`，作者 11-11 批，原句照落）：
+ * - a 压缩写摘要出错：「压缩未完成：模型返回错误。」，前缀只一次（假服务商 `failSummary`）。
+ * - b 太长那一句换成「对话长度已超出模型的上下文窗口。请压缩之前的轮次，或新建对话继续。」（`TOO_LONG_SENTENCE`）。
+ * - c 重发成了：失败的那一次收起来，原地一行「已自动压缩第 1–N 轮并重新发送」，刷新前后轮数一样；重发又失败：报错那句 + 两颗都在。
+ * - d 摘要框标题下「以下内容会代替第 1–N 轮发送给 AI」，两块正文和 `GET …/summary` 逐字一样。
+ *
  * **三条线按这一份书真量出来的大小放**：线是后端开机时读的环境变量（`NAVELSTAR_CHAT_LINES=提示,自动,控制`），而「这条对话多长」里系统提示、工具说明
  * 那一截多大跟着后端改，写死的数会跟着漂。所以先照缺省的线说两轮，读 `GET …/length` 的总数和每一轮多大，再带着算出来的线把后端原地起回来
  * （`world.startBackend(extraEnv)`），刷新，接着说。
  *
- * 截图在仓库的 `.tmp/long-chat-compress/`：提示条、分隔线、摘要、太长失败那一句、正在压。
+ * 截图在仓库的 `.tmp/long-chat-compress/`：提示条、分隔线、摘要（d）、太长失败那一句（b）、正在压、重发成了（c）、压缩没成（a）。
  */
 
 const MODELS = ["model-a"];
 const RECEIVED = "收到（model-a）。";
 const HINT_TEXT = "这条对话已经很长了，建议";
-const TOO_LONG_SENTENCE = "这条对话已经太长了，模型接不下。压缩一下前面的轮次，或者开一个新对话接着聊。";
+// 返修 b（作者批的原句，合同 run-errors.json 跟着改）；~~「这条对话已经太长了，模型接不下。压缩一下前面的轮次，或者开一个新对话接着聊。」~~
+const TOO_LONG_SENTENCE = "对话长度已超出模型的上下文窗口。请压缩之前的轮次，或新建对话继续。";
 const CONTEXT_ERROR = {
   status: 400,
   body: {
@@ -220,6 +227,11 @@ test("过提示线 → 提示条和两颗按钮（回答中「压缩」灰着）
   await expect(summary).toBeVisible();
   await expect(summary.locator('[data-summary-block="program"]')).toContainText("第1句：砚在司里翻名册");
   await expect(summary.locator('[data-summary-block="ai"]')).toContainText(RECEIVED);
+  // 返修 d：标题下一行说替哪几轮（轮号同分隔线）；两块正文和 GET …/summary 逐字一样（一个字不改）。
+  await expect(summary.locator("[data-summary-replaces]")).toHaveText("以下内容会代替第 1–2 轮发送给 AI");
+  const stored = (await api(world, "GET", `/agent/threads/${encodeURIComponent(threadId)}/summary`)) as { programBlock: string; aiBlock: string };
+  expect(await summary.locator('[data-summary-block="program"] > div').evaluate((node) => node.textContent)).toBe(stored.programBlock);
+  expect(await summary.locator('[data-summary-block="ai"] > div').evaluate((node) => node.textContent)).toBe(stored.aiBlock);
   await expect(summary.locator("textarea, input, [contenteditable='true']")).toHaveCount(0);
   await shoot(page, summary, "3-summary.png");
   await summary.getByRole("button", { name: "关闭" }).click();
@@ -332,32 +344,122 @@ test("太长失败、这次压不了：那句新话 +「压缩」「＋ 新对�
   await expect(composer(page)).toBeVisible();
 });
 
-test("太长失败、后台压成了：自动把那一句重发一次，重发那一轮答上来；分隔线在", async ({ page, world, provider }) => {
-  test.setTimeout(300_000);
+/** 太长那两条（压成了）：线放好、说到重发的历史占大头，再让对话那一次报「太长」、发一句。失败那一句挂着、在压（压那一下慢一点，看得见）。 */
+async function tooLongThenCompressing(page: Page, world: World, provider: FakeChatProvider): Promise<{ threadId: string; count: number; before: number }> {
   // 提示线、自动线够不着；控制线一轮 12000 字装不下两轮 → 太长那一下后台压掉最新那一轮之前的全部。
   await world.stopBackend();
   await world.startBackend({ NAVELSTAR_CHAT_LINES: "100000000,100000000,15000" });
   await setUp(world, provider);
   await page.goto("/");
   await openWrite(page);
-  const { count } = await growUntilHistoryDominates(page, world);
-
-  // 压那一下慢一点：失败那一句挂着、「正在压缩……自动重新发送」那一句看得见；重发之前把服务商放回正常。
+  const { threadId, count } = await growUntilHistoryDominates(page, world);
   provider.pace(0, 2500);
   provider.fail(CONTEXT_ERROR);
   const before = provider.seen.filter((one) => one.tools.length > 0).length;
-  await composer(page).fill("再收紧一点");
+  await composer(page).fill(TIGHTEN);
   await sendButton(page).click();
   await expect(rounds(page).nth(count).locator("[data-round-failure]")).toContainText(TOO_LONG_SENTENCE, { timeout: 30_000 });
   await expect(sidebar(page).locator('[data-thread-too-long="waiting"]')).toHaveText("正在压缩前面的轮次，完成后自动重新发送。");
+  return { threadId, count, before };
+}
+const TIGHTEN = "再收紧一点";
+const chatCalls = (provider: FakeChatProvider): number => provider.seen.filter((one) => one.tools.length > 0).length;
+
+test("太长失败、后台压成了：自动把那一句重发一次，答上来以后失败的那一次收起来，原地一行「已自动压缩第 1–N 轮并重新发送」；刷新前后轮数一样", async ({
+  page,
+  world,
+  provider,
+}) => {
+  test.setTimeout(300_000);
+  const { threadId, count, before } = await tooLongThenCompressing(page, world, provider);
   provider.fail(null);
 
-  // 重发的那一轮：同一句话，答上来了；失败的那一轮原样留着。
-  await expect(rounds(page)).toHaveCount(count + 2, { timeout: 60_000 });
-  await expect(rounds(page).nth(count + 1)).toContainText("再收紧一点");
-  await expect(rounds(page).nth(count + 1).getByText(RECEIVED, { exact: true })).toBeVisible({ timeout: 30_000 });
+  // 重发的那一轮答上来了：失败的那一次不在了（同一句话只出现一次、没有报错那句），重发那一轮前面一行小字（N = 这次压到的最后一轮）。
+  await expect(rounds(page).nth(count).getByText(RECEIVED, { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(rounds(page)).toHaveCount(count + 1);
+  await expect(rounds(page).filter({ hasText: TIGHTEN })).toHaveCount(1);
+  await expect(sidebar(page).locator("[data-round-failure]")).toHaveCount(0);
+  await expect(sidebar(page).getByText(TOO_LONG_SENTENCE)).toHaveCount(0);
+  const active = (await lengthOf(world, threadId)).compaction.active;
+  expect(active).not.toBeNull();
+  await expect(sidebar(page).locator("[data-auto-resent]")).toHaveText(`已自动压缩第 1–${active!.lastRound} 轮并重新发送`);
   await expect(sidebar(page).locator("[data-thread-too-long]")).toHaveCount(0);
   await expect(divider(page)).toBeVisible();
   // 对话那一次：失败一下、重发一下，不多。
-  expect(provider.seen.filter((one) => one.tools.length > 0).length - before).toBe(2);
+  expect(chatCalls(provider) - before).toBe(2);
+  await rounds(page).nth(count).scrollIntoViewIfNeeded();
+  await shoot(page, sidebar(page), "6-resent.png");
+
+  // 刷新：库里只有答上来的那一轮，轮数和刷新之前一样。
+  await openThreadSaved(world, threadId);
+  await page.reload();
+  await openWrite(page);
+  await expect(rounds(page)).toHaveCount(count + 1);
+  await expect(rounds(page).filter({ hasText: TIGHTEN })).toHaveCount(1);
+});
+
+test("太长失败、后台压成了、重发出去又是太长：报错那句和「压缩」「＋ 新对话」两颗都在，不再重发", async ({ page, world, provider }) => {
+  test.setTimeout(420_000);
+  /*
+    重发出去还要被后端认成「对话本身太长」（`thread_is_the_cause`：重发的历史占那一次请求的一半以上）：~~同上一条的线（控制线一轮装不下两轮）~~——
+    压到只剩最新一轮以后历史不再是大头，重发那一次后端认成「这一轮带的太多」（`context_too_long`，摆「重试」），不是这一条要看的。所以先不压、
+    说到历史占四分之三，再把控制线放到「留得下第 2 轮往后全部」：太长那一下只压掉第 1 轮，剩下的历史照样是大头。
+  */
+  await world.stopBackend();
+  await world.startBackend({ NAVELSTAR_CHAT_LINES: "100000000,100000000,100000000" });
+  await setUp(world, provider);
+  await page.goto("/");
+  await openWrite(page);
+  let threadId: string | null = null;
+  let count = 0;
+  let length: Length | null = null;
+  for (let n = 1; n <= 12; n += 1) {
+    await sendAndSettle(page, longSay(n, 16_000), n);
+    threadId ??= await threadIdStarting(world, "第1句：");
+    length = await lengthOf(world, threadId);
+    count = n;
+    const history = length.roundTokens.reduce((sum, one) => sum + one, 0);
+    if (n >= 3 && history >= length.tokens * 0.75) break;
+  }
+  expect(threadId).not.toBeNull();
+  const keep = length!.roundTokens.slice(1).reduce((sum, one) => sum + one, 0);
+  await restartWithLines(page, world, { prompt: 100000000, auto: 100000000, control: Math.round(keep * 1.05) }, threadId, count);
+
+  // 服务商一直报太长：第一次、压完重发那一次都失败。
+  provider.pace(0, 2500);
+  provider.fail(CONTEXT_ERROR);
+  const before = chatCalls(provider);
+  await composer(page).fill(TIGHTEN);
+  await sendButton(page).click();
+  await expect(rounds(page).nth(count).locator("[data-round-failure]")).toContainText(TOO_LONG_SENTENCE, { timeout: 30_000 });
+  const actions = sidebar(page).locator('[data-thread-too-long="gave_up"]');
+  await expect(actions).toBeVisible({ timeout: 90_000 });
+  // 压成了（分隔线在），重发过一次、又是太长：报错那句 + 两颗都在，失败的那一次没收、没有那一行小字。
+  expect((await lengthOf(world, threadId!)).compaction.active).not.toBeNull();
+  await expect(actions.getByRole("button", { name: "压缩", exact: true })).toBeVisible();
+  await expect(actions.getByRole("button", { name: "＋ 新对话", exact: true })).toBeVisible();
+  await expect(rounds(page)).toHaveCount(count + 2);
+  await expect(rounds(page).last().locator("[data-round-failure]")).toContainText(TOO_LONG_SENTENCE);
+  await expect(sidebar(page).locator("[data-auto-resent]")).toHaveCount(0);
+  await page.waitForTimeout(1500);
+  expect(chatCalls(provider) - before).toBe(2);
+  provider.fail(null);
+});
+
+test("压缩写摘要出错：「压缩未完成：模型返回错误。」，前缀只一次", async ({ page, world, provider }) => {
+  test.setTimeout(240_000);
+  await setUp(world, provider);
+  await page.goto("/");
+  await openWrite(page);
+  const { threadId, total, round } = await twoRoundsMeasured(page, world, 4000);
+  // 提示线、自动线够不着；控制线只留得下最新那一轮（前面那一轮有得压，压的时候要问模型写摘要）。
+  await restartWithLines(page, world, { prompt: total * 100, auto: total * 100, control: Math.round(round * 1.2) }, threadId, 2);
+  provider.failSummary(true);
+  await headerCompress(page).click();
+  const notDone = sidebar(page).locator("[data-long-thread-not-done]");
+  await expect(notDone).toHaveText("压缩未完成：模型返回错误。", { timeout: 30_000 });
+  await expect(sidebar(page)).not.toContainText("压缩没做成");
+  await expect(divider(page)).toHaveCount(0);
+  await shoot(page, sidebar(page), "7-compress-failed.png");
+  provider.failSummary(false);
 });

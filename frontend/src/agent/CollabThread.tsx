@@ -57,6 +57,7 @@ import type { AgentFocus } from "./focus";
 import { directionMarks, quoteHome, sentQuote, type QuoteTarget, type RoundQuote } from "./quote";
 import {
   buildRounds,
+  collapseResent,
   mergeRounds,
   showsFocusAt,
   type Round,
@@ -75,8 +76,8 @@ import { countItems, deleteRoundMessage } from "./collabDelete";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
 import { autoRetriedLine, type AutoRetryNote } from "./autoRetry";
 import type { ActiveSummary } from "../api/compaction";
-import { refreshAfterRound, refreshThreadLength, useThreadCompaction, waitCompactionSettled, waitForAttemptSince } from "./compactionStore";
-import { CompactedDivider, LongThreadNotes, TooLongNote } from "./CompactionBits";
+import { refreshAfterRound, refreshThreadLength, threadLengthNow, useThreadCompaction, waitCompactionSettled, waitForAttemptSince } from "./compactionStore";
+import { autoResentLine, CompactedDivider, LongThreadNotes, TooLongNote } from "./CompactionBits";
 import {
   AGENT_CHAT_URL,
   deleteRound,
@@ -1345,10 +1346,18 @@ function PinnedThread({
   const [deletedRounds, setDeletedRounds] = useState<ReadonlySet<string>>(() => new Set());
   const allRounds = mergeRounds(storedRounds, liveRounds);
   // 删过几轮：过滤出来的那一份也按这两样记（`RoundList` 照它 memo，单子 order-fe-small-leftovers 第 4 条）。
-  const rounds = useMemo(
+  const keptRounds = useMemo(
     () => (deletedRounds.size === 0 ? allRounds : allRounds.filter((round) => !deletedRounds.has(round.id))),
     [allRounds, deletedRounds],
   );
+  /**
+   * 太长 → 自动压缩 → 重发（单 33 第二步返修 c）：失败的那一轮（键）和这次压到哪几轮，重发那一刻记下（太长那一路的 effect）。重发那一轮答完了、
+   * 没失败，失败那一次从轮次里收起来，重发那一轮前面一行小字（`collapseResent`）。
+   */
+  const [resentOver, setResentOver] = useState<ReadonlyMap<string, Pick<ActiveSummary, "firstRound" | "lastRound">>>(() => new Map());
+  const lastFailed = failure !== null;
+  const resent = useMemo(() => collapseResent(keptRounds, resentOver, lastFailed), [keptRounds, resentOver, lastFailed]);
+  const rounds = resent.rounds;
   /** 每一块方向最近那一次选的是哪一个（库里读回来的和本次发的一起按先后算，`quote.ts`）：刷新之后方向块上的记号照它标（作者 10-11）。 */
   const marksNow = useMemo(() => directionMarks(rounds), [rounds]);
   /*
@@ -1634,6 +1643,12 @@ function PinnedThread({
         return;
       }
       tooLongResentAt.current = sentForwarded.current.length;
+      // 返修 c：记下失败的是哪一轮、这次压到哪几轮；重发那一轮答上了，失败那一次收起来、原地一行「已自动压缩第 1–N 轮并重新发送」。
+      const active = threadLengthNow(threadId)?.compaction.active ?? null;
+      if (round !== null && active !== null) {
+        const over = { firstRound: active.firstRound, lastRound: active.lastRound };
+        setResentOver((was) => new Map(was).set(round.id, over));
+      }
       again();
     });
     return () => {
@@ -2472,6 +2487,7 @@ function PinnedThread({
                 retryLast={tooLongFailure !== null ? undefined : retryLast}
                 threadId={threadId}
                 compacted={compaction.length?.compaction.active ?? null}
+                resentNotes={resent.notes}
               />
               </div>
               </VersionThreadContext.Provider>
@@ -2754,6 +2770,8 @@ type RoundListProps = {
   threadId: string | null;
   /** 正在用的那一份压缩摘要（单 33 第二步）：分隔线画在它管到的最后一轮后面。没压过、撤回了是 `null`。 */
   compacted: ActiveSummary | null;
+  /** 太长 → 自动压缩 → 重发成了的那几轮（返修 c，`collapseResent`）：键是重发那一轮，前面一行「已自动压缩第 1–N 轮并重新发送」。 */
+  resentNotes: ReadonlyMap<string, Pick<ActiveSummary, "firstRound" | "lastRound">>;
 };
 
 /**
@@ -2787,6 +2805,7 @@ const RoundList = memo(function RoundListBody({
   retryLast,
   threadId,
   compacted,
+  resentNotes,
 }: RoundListProps) {
   /*
     压到的位置（单 33 第二步，合同 `compaction.active`）：分隔线画在 `lastRoundId` 那一轮后面。本次会话里跑出来的轮次屏幕上是另一个 id（`serverRoundIdOf`），
@@ -2857,6 +2876,12 @@ const RoundList = memo(function RoundListBody({
         ))}
         {/* 同一处两轮之间既换了档又换了模型：换档那一行在上，换模型那一行紧挨着这一轮（单子 order-fe-model-change-line）。 */}
         {modelLines.has(index) && <ModelChangeLine text={modelLines.get(index) as string} />}
+        {/* 返修 c：失败的那一次收起来了，原地这一行小字（同自动重试「已自动重试」那一行的小字）。 */}
+        {resentNotes.has(round.id) && (
+          <p data-auto-resent="" className="text-[11px] leading-4 text-[#b3a89c]">
+            {autoResentLine(resentNotes.get(round.id) as Pick<ActiveSummary, "firstRound" | "lastRound">)}
+          </p>
+        )}
         <CollabRound
           round={round}
           ordinal={index + 1}

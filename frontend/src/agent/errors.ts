@@ -57,7 +57,8 @@ export const RUN_ERROR_SENTENCES: Readonly<Record<RunErrorCode, string>> = {
   provider_not_found: "服务商找不到这个模型：模型名可能不对，或者这个接口没开通它。去「项目设置 · 模型」看一眼。",
   provider_rate_limit: "请求太频繁或额度用完了，稍等再试。",
   provider_unavailable: "服务商那边出错或超时了，稍后再问一次。",
-  thread_too_long: "这条对话已经太长了，模型接不下。压缩一下前面的轮次，或者开一个新对话接着聊。",
+  // 单 33 第二步返修 b（作者 11-11 批的原句，be `run_errors.py` / 合同 run-errors.json 同一句）；~~「这条对话已经太长了，模型接不下。压缩一下前面的轮次，或者开一个新对话接着聊。」~~
+  thread_too_long: "对话长度已超出模型的上下文窗口。请压缩之前的轮次，或新建对话继续。",
 };
 
 /** 流的格式不对（`@ag-ui/client` 校验器报的 `AGUIError`，上一单交错工具调用就是这种）：后端好好的，再问一次通常就好。 */

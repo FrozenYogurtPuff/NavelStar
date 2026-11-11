@@ -36,9 +36,24 @@ export const SUMMARY_LOADING = "加载中…";
 /** 太长失败、后台在压：压完会把那一句重发一次（只一次）。 */
 export const TOO_LONG_WAITING = "正在压缩前面的轮次，完成后自动重新发送。";
 
+/** 「第 1–40 轮」；只压了一轮是「第 1 轮」。 */
+function roundSpan(active: Pick<ActiveSummary, "firstRound" | "lastRound">): string {
+  return active.firstRound === active.lastRound ? `第 ${active.firstRound} 轮` : `第 ${active.firstRound}–${active.lastRound} 轮`;
+}
+
 /** 「第 1–40 轮已压缩」；只压了一轮是「第 1 轮已压缩」。 */
 export function compactedLabel(active: Pick<ActiveSummary, "firstRound" | "lastRound">): string {
-  return active.firstRound === active.lastRound ? `第 ${active.firstRound} 轮已压缩` : `第 ${active.firstRound}–${active.lastRound} 轮已压缩`;
+  return `${roundSpan(active)}已压缩`;
+}
+
+/** 摘要框标题下那一行（单 33 第二步返修 d，作者批的原句）：「以下内容会代替第 1–N 轮发送给 AI」，轮号同分隔线。 */
+export function summaryReplacesLine(active: Pick<ActiveSummary, "firstRound" | "lastRound">): string {
+  return `以下内容会代替${roundSpan(active)}发送给 AI`;
+}
+
+/** 太长 → 自动压缩 → 重发成了以后，失败的那一次收起来，原地留这一行小字（返修 c，作者批的原句）：「已自动压缩第 1–N 轮并重新发送」。 */
+export function autoResentLine(active: Pick<ActiveSummary, "firstRound" | "lastRound">): string {
+  return `已自动压缩${roundSpan(active)}并重新发送`;
 }
 
 /** 压缩没成的那一句（`last.detail`，后端给的人话）。 */
@@ -249,9 +264,16 @@ function SummaryDialog({ threadId, onClose }: { threadId: string; onClose: () =>
         onClick={(event) => event.stopPropagation()}
         className="flex max-h-[80vh] w-[560px] max-w-full flex-col rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] shadow-2xl"
       >
-        <div className="flex items-baseline gap-2 border-b border-[#e6ddd2] px-6 py-4">
+        {/*
+          标题下一行说这份摘要拿去替哪几轮（返修 d）。~~标题右边「第 a–b 轮已压缩」~~：和这一行说的是同一个轮号，留一处。
+        */}
+        <div className="border-b border-[#e6ddd2] px-6 py-4">
           <div className="font-serif text-[15px] font-semibold text-[#273331]">{SUMMARY_TITLE}</div>
-          {load.kind === "ok" && <div className="text-[12px] text-[#8d8277]">{compactedLabel(load.summary)}</div>}
+          {load.kind === "ok" && (
+            <p data-summary-replaces="" className="mt-1 text-[12px] leading-5 text-[#8d8277]">
+              {summaryReplacesLine(load.summary)}
+            </p>
+          )}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4 text-[13px] leading-6 text-[#3f3934]">
           {load.kind === "loading" && <p className="text-[#a0958a]">{SUMMARY_LOADING}</p>}

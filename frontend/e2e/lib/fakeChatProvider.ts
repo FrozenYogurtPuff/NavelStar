@@ -213,6 +213,8 @@ export type FakeChatProvider = {
    * 对话那一次照出错的样子回（`null` 还原）。`times`：只错这么多次，之后自己还原（自动重试一次那一单：第一次 503、第二次照常；不给 = 一直错）。
    */
   fail(how: ChatFailureMode | null, times?: number): void;
+  /** 压缩写摘要那一次（不流式、不带工具）出错，后端记成模型出错、这次不换（单 33 第二步返修 a）；对话那一次照常。`false` 还原。 */
+  failSummary(on: boolean): void;
   /** 对话那一次（带工具的）回这一段话（`null` 还原成「收到（模型名）。」）。 */
   say(text: string | null): void;
   /** 替身那几次按先后回的那几份（换掉还没用的）。 */
@@ -352,6 +354,7 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
   let failing: ChatFailureMode | null = null;
   /** `fail(how, times)` 还剩几次；`null` = 不限。 */
   let failsLeft: number | null = null;
+  let summaryFailing = false;
   let writerFailing: { status: number; body: unknown } | null = null;
   let breaking: string | null = null;
   let saying: string | null = null;
@@ -448,6 +451,14 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
       单 33 第二步）。照不流式回一份 `chat.completion`，话同对话那一次缺省的「收到（模型名）。」，用量照 `usage` 给的带。~~落到最下面那一支回流式~~：
       不流式的客户端读不了 SSE，后端记成「模型那边出错了」、这次不换。`pace` 的那一截照样停（e2e 要看得见「正在压」）。不进 `seen`（那是对话那几次）。
     */
+    if (body.stream !== true && tools.length === 0 && summaryFailing) {
+      // `failSummary(true)`：压缩写摘要那一次出错（单 33 第二步返修 a）——照上面说的那种回法（流式回给不流式的客户端，后端读不了），对话那一次照常。
+      await pause(rhythm.speaking);
+      if (response.destroyed) return;
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      response.end("data: [DONE]\n\n");
+      return;
+    }
     if (body.stream !== true && tools.length === 0) {
       await pause(rhythm.speaking);
       if (response.destroyed) return;
@@ -648,6 +659,9 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     fail: (how, times) => {
       failing = how;
       failsLeft = how === null || times === undefined ? null : times;
+    },
+    failSummary: (on) => {
+      summaryFailing = on;
     },
     say: (text) => {
       saying = text;
