@@ -7103,6 +7103,22 @@ export interface components {
             why: string | null;
             /** Restoredat */
             restoredAt: string | null;
+            /** Dependson */
+            dependsOn: components["schemas"]["TimelineDependency"][];
+        };
+        /**
+         * TimelineDependency
+         * @description 拿回这一条之前得先拿回的另一块墓碑（依赖也被删了，CONTROL 11-11 补）：作者勾上、先拿回它。
+         */
+        TimelineDependency: {
+            /** Tombstoneid */
+            tombstoneId: string;
+            /** Kind */
+            kind: string;
+            /** Title */
+            title: string;
+            /** Restorable */
+            restorable: boolean;
         };
         /**
          * TimelineProposal
