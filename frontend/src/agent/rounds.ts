@@ -24,6 +24,7 @@ import { isChangeItemView, type ChangeItemView } from "../api/writes";
 import { parseModeChanges, parseRoundMode, type ModeChange, type RoundMode } from "../api/aiMode";
 import { parseAutoSteps, parseRoundAuto, type AutoStepRecord, type RoundAuto } from "./autoMode";
 import { AUTO_RETRY_EVENT, parseAutoRetry, type AutoRetry } from "./autoRetry";
+import type { RoundPersona } from "./persona";
 import { parseFocus, sameFocus, type AgentFocus } from "./focus";
 import { parseForcedSkills, type ForcedSkill } from "./forcedSkills";
 import { parseRoundQuote, type RoundQuote } from "./quote";
@@ -244,6 +245,11 @@ export type Round = {
    * `answered`：重试之后又流来了字或工具调用（这一次重试成了）。本次会话里的轮次才有；库里读回来的没有（流里那一条不进库）。
    */
   readonly autoRetries?: readonly RoundAutoRetry[];
+  /**
+   * 这一轮用的 AI 人设（单子 order-fe-persona，`persona.ts`）：「回复」那一栏画改写后的字、抬头带「人设：{名称}」。没有这一格 / `null` = 没用人设
+   * （关着、开着没选、旧轮），画法和现在一模一样。IFACE 之前没有哪一处填它；到了照合同从流里那一条事件、读回来的那一轮填。
+   */
+  readonly persona?: RoundPersona | null;
   /**
    * 这一轮是自动模式替作者发的（作者 10-21，`autoMode.ts`）：哪一次开跑、第几步。气泡换颜色、抬头「AI 自动 · 第 N 步」。库里读回来的轮次从
    * 服务端那一轮的 `auto` 认（刷新以后照样）；本次会话里的轮次用发送那一刻带出去的那一份（`buildRounds` 的 `sentAuto`，同 `contextText` 按

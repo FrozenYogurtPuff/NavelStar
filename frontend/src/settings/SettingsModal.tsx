@@ -4,6 +4,7 @@ import { Glyph } from "../ui";
 import { focusables, trapTarget } from "./focusTrap";
 import { LAYER } from "../layers";
 import { ModelPanel } from "./ModelPanel";
+import { PersonaPanel } from "./PersonaPanel";
 import { SkillsPanel } from "./SkillsPanel";
 import { WorksRootPanel } from "./WorksRootPanel";
 import { WritingRulesPanel } from "./WritingRulesPanel";
@@ -170,6 +171,7 @@ export function SettingsModal({ initialCategory = "model", scope = "work", onClo
               把写作守则从技能列表里拿掉了（在「写作守则」那一栏管），那一项和那颗按钮都不在了，这一栏也就不用分主页、书里。
             */}
             {active === "skills" && <SkillsPanel />}
+            {active === "persona" && <PersonaPanel />}
           </div>
         </div>
       </div>

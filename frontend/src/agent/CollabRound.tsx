@@ -22,6 +22,7 @@ import { focusLabel } from "./focus";
 import { forcedSkillsLine, type ForcedSkill } from "./forcedSkills";
 import { scrollPaneOf, useFoldAnchor } from "./foldAnchor";
 import { Markdown, markdownPlainText } from "./markdown";
+import { PERSONA_PENDING, SHOW_ORIGINAL, SHOW_PERSONA, personaFallbackNote, personaHead, showsPersonaText } from "./persona";
 import { CopyButton } from "../CopyButton";
 import { directionsQuote, quoteText, type DirectionMark, type QuoteTarget, type RoundQuote } from "./quote";
 import type { Round, RoundAutoRetry, RoundSegment, ToolTrace } from "./rounds";
@@ -624,6 +625,12 @@ export const CollabRound = memo(function CollabRoundBody({
               {` · ${time}`}
             </span>
           )}
+          {/* 这一轮用了 AI 人设（单子 order-fe-persona）：抬头带「人设：{名称}」。没用人设的轮这一格不画（DOM 同从前）。 */}
+          {round.persona != null && (
+            <span data-round-persona="" className="shrink-0 whitespace-pre">
+              {` · ${personaHead(round.persona.name)}`}
+            </span>
+          )}
         </span>
         {(modeTag !== null || modelText !== null) && (
           // `grow`（只放大，基础宽照内容算）：~~`flex-1`~~ 是 `flex: 1 1 0%`，基础宽 0，折不折行按 0 算、永远「放得下」，这一段就从不折到第二行，硬挤在
@@ -1105,6 +1112,14 @@ function Reply({
   failure: ChatFailure | null;
   onRetry: (() => void) | undefined;
 }) {
+  /*
+    AI 人设（单子 order-fe-persona）：改写成了 / 还在流，「回复」那一栏画改写后的字，原回复里的文字段不画（提议卡、方向、交接单照原位置画）；
+    作者按「查看原回复」切回原样（文字段和卡交错，同没用人设）。退回原回复的两种画原样、底下说一句。没用人设（`round.persona` 空）这一段什么都不多。
+  */
+  const [showOriginal, setShowOriginal] = useState(false);
+  const persona = round.persona ?? null;
+  const personaShown = showsPersonaText(persona) && !showOriginal;
+  const personaNote = personaFallbackNote(persona);
   return (
     <div>
       {/* 自动重试过的那几次（作者 11-11「重试的话，上一次也提示」）：这一轮的回答之前发生的，摆在最上面。 */}
@@ -1150,7 +1165,19 @@ function Reply({
         **还要真有工具段**（EXP-BATCH3 单 13 · U7）：~~一句人话都没有就说「只提了改动」~~——流还没开始就按了停止的那一轮一段都没有，说它「只提了改动」是假话
         （它只是「已停止」，底下那一句）。
       */}
-      {!round.answerUnavailable &&
+      {personaShown && (
+        <div data-persona-reply="" className="mt-1 text-[13px] leading-6 text-[#3f3934]">
+          {persona.status === "pending" && persona.text === "" ? (
+            <p data-persona-pending="" className="text-[#a09585]">
+              {PERSONA_PENDING}
+            </p>
+          ) : (
+            <Markdown text={persona.text} />
+          )}
+        </div>
+      )}
+      {!personaShown &&
+        !round.answerUnavailable &&
         round.segments.some((segment) => segment.kind === "tool") &&
         !round.segments.some(
           (segment) => segment.kind === "text" && segment.text.trim() !== "",
@@ -1164,10 +1191,12 @@ function Reply({
         )}
       {round.segments.map((segment, index) =>
         segment.kind === "text" ? (
-          // 位置本身就是唯一的，`key` 用下标。
-          <div key={index} className="mt-1 text-[13px] leading-6 text-[#3f3934]">
-            <Markdown text={segment.text} />
-          </div>
+          // 位置本身就是唯一的，`key` 用下标。画着人设回复时原回复的文字段不画。
+          personaShown ? null : (
+            <div key={index} className="mt-1 text-[13px] leading-6 text-[#3f3934]">
+              <Markdown text={segment.text} />
+            </div>
+          )
         ) : segment.kind === "tool" && segment.tool.name === OFFER_DIRECTIONS ? (
           /*
             「先给方向，再写全文」（T8）。**挂在它被调用的那个位置**，和提议卡同一个
@@ -1242,7 +1271,26 @@ function Reply({
           )
         ) : null,
       )}
-      {round.running && <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">正在读作品…</p>}
+      {/* 人设回复退回原回复的两种（改写没生成出来、改动了引用的原文）：原回复照样画在上面，这一句说为什么。 */}
+      {personaNote !== null && (
+        <p data-persona-note="" className="mt-1 text-[12px] leading-5 text-[#a0958a]">
+          {personaNote}
+        </p>
+      )}
+      {/* 改写成了：小字按钮在改写后的字和原回复之间来回切。 */}
+      {persona !== null && persona.status === "ok" && (
+        <button
+          type="button"
+          data-persona-toggle=""
+          aria-pressed={showOriginal}
+          onClick={() => setShowOriginal((was) => !was)}
+          className="mt-1 rounded-md px-1 text-[12px] text-[#8b5716] transition hover:bg-[#f5f1eb]"
+        >
+          {showOriginal ? SHOW_PERSONA : SHOW_ORIGINAL}
+        </button>
+      )}
+      {/* 人设改写还在流：主请求已经跑完，「正在生成回复…」那一句在上面，不再说「正在读作品…」。 */}
+      {round.running && persona?.status !== "pending" && <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">正在读作品…</p>}
       {/*
         作者点了「停止回复」停下的这一轮（作者 2026-10-15）：说到一半的那段话照旧摆在上面，底下一句「已停止」——不写的话，一段没说完的话看着
         像 AI 自己就说到这儿。已经记进清单的提议照旧在、照旧能应用。
