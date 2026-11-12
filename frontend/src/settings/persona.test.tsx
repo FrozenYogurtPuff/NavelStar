@@ -7,6 +7,7 @@ import {
   PERSONA_MODEL_LABEL,
   PERSONA_MODEL_NONE,
   PERSONA_NO_MODELS,
+  PERSONA_SHOW_ORIGINAL_LABEL,
   LIMITS,
   PERSONA_EMPTY,
   PERSONA_ENABLE_LABEL,
@@ -31,6 +32,7 @@ type State = {
   personas: Persona[];
   rewriteModel?: string | null;
   rewriteModelStatus?: { usable: boolean; reason: string | null };
+  showOriginalWhileRewriting?: boolean;
 };
 
 /**
@@ -76,6 +78,10 @@ function personaServer(initial: State) {
         state.activeId = body.activeId;
         return json(200, state);
       }
+      if (url.endsWith("/settings/personas/show-original") && method === "PUT") {
+        state.showOriginalWhileRewriting = body.showOriginalWhileRewriting;
+        return json(200, state);
+      }
       if (url.endsWith("/settings/personas/model") && method === "PUT") {
         state.rewriteModel = body.model;
         state.rewriteModelStatus = { usable: true, reason: null };
@@ -90,7 +96,7 @@ function personaServer(initial: State) {
           return json(200, { ...state, id });
         }
       }
-      if (one !== undefined && one !== "enabled" && one !== "active" && one !== "model") {
+      if (one !== undefined && one !== "enabled" && one !== "active" && one !== "model" && one !== "show-original") {
         const id = decodeURIComponent(one);
         if (method === "PUT") {
           const at = state.personas.findIndex((p) => p.id === id);
@@ -343,5 +349,18 @@ describe("设置里「智能体人设」那一类", () => {
     fireEvent.click(save);
     await waitFor(() => expect(state.personas.map((one) => one.name)).toEqual(["长篇"]));
     expect(state.personas[0].description).toBe(long);
+  });
+
+  it("「未改写完成前显示原文」（作者 11-12，单子 order-persona-3）：缺省勾上（后端没带这一格也当勾上）；点掉 → PUT /settings/personas/show-original，照回包画", async () => {
+    const { state, calls } = personaServer({ enabled: true, activeId: null, personas: [SHEN] });
+    render(<PersonaPanel />);
+    const box = await screen.findByRole("checkbox", { name: PERSONA_SHOW_ORIGINAL_LABEL });
+    expect(box).toBeChecked();
+    fireEvent.click(box);
+    await waitFor(() => expect(state.showOriginalWhileRewriting).toBe(false));
+    await waitFor(() => expect(box).not.toBeChecked());
+    expect(calls.filter((call) => call.method === "PUT").map((call) => [call.url.replace(/^.*\/api/, ""), call.body])).toEqual([
+      ["/settings/personas/show-original", { showOriginalWhileRewriting: false }],
+    ]);
   });
 });

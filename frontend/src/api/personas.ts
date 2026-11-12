@@ -32,6 +32,11 @@ export type PersonaSettings = {
    */
   readonly rewriteModel: string | null;
   readonly rewriteModelStatus: PersonaModelStatus;
+  /**
+   * 「未改写完成前显示原文」（作者 11-12，单子 order-persona-3；be PERSONA3 6c35d0d 的 `showOriginalWhileRewriting`，缺省 `true`）：勾上时一轮里先显示原回复、
+   * 改写开始后切到人设回复；没勾时一直是人设回复（主请求期间「正在生成回复…」）。每一轮开跑时后端把那一刻的值带在 `waiting` 那一块里。
+   */
+  readonly showOriginalWhileRewriting: boolean;
 };
 
 /** 新建 / 编辑表单发出去的那几格。 */
@@ -72,7 +77,17 @@ export function parsePersonaSettings(value: unknown): PersonaSettings | null {
   if (rewriteModel !== undefined && rewriteModel !== null && typeof rewriteModel !== "string") return null;
   const rewriteModelStatus = parseModelStatus(value.rewriteModelStatus);
   if (rewriteModelStatus === null) return null;
-  return { enabled, activeId, personas: parsed as Persona[], rewriteModel: typeof rewriteModel === "string" ? rewriteModel : null, rewriteModelStatus };
+  // 「未改写完成前显示原文」：没带这一格（老后端）当缺省值勾上；带了不是布尔就是形状不对。
+  const showOriginal = value.showOriginalWhileRewriting;
+  if (showOriginal !== undefined && typeof showOriginal !== "boolean") return null;
+  return {
+    enabled,
+    activeId,
+    personas: parsed as Persona[],
+    rewriteModel: typeof rewriteModel === "string" ? rewriteModel : null,
+    rewriteModelStatus,
+    showOriginalWhileRewriting: showOriginal ?? true,
+  };
 }
 
 export async function fetchPersonas(): Promise<Fetched<PersonaSettings>> {
@@ -90,6 +105,11 @@ async function settingsOf(answered: Awaited<ReturnType<typeof request>>): Promis
   if (!answered.ok) return answered;
   const parsed = parsePersonaSettings(answered.payload);
   return parsed === null ? { ok: false, failure: MALFORMED } : { ok: true, value: parsed };
+}
+
+/** 「未改写完成前显示原文」那一格（be 6c35d0d：`PUT /settings/personas/show-original {showOriginalWhileRewriting}`，回包整份）。 */
+export async function setPersonaShowOriginal(showOriginalWhileRewriting: boolean): Promise<Fetched<PersonaSettings>> {
+  return settingsOf(await request("/settings/personas/show-original", "PUT", { showOriginalWhileRewriting }));
 }
 
 /** 开关：关掉不删人设，也不清选中的那一个。 */

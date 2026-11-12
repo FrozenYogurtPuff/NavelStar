@@ -25,16 +25,18 @@ import { Markdown, markdownPlainText } from "./markdown";
 import {
   PERSONA_PENDING,
   PERSONA_USAGE_LABEL,
-  SHOW_ORIGINAL,
-  SHOW_PERSONA,
   personaFallbackNote,
   personaHead,
   personaOriginalText,
+  personaView,
   showsPersonaText,
+  VIEW_GLYPH,
+  VIEW_TITLE,
+  type PersonaView,
   type PersonaUsage,
   type RoundPersona,
 } from "./persona";
-import { CopyButton } from "../CopyButton";
+import { CopyButton, QUIET_ICON_BUTTON } from "../CopyButton";
 import { directionsQuote, quoteText, type DirectionMark, type QuoteTarget, type RoundQuote } from "./quote";
 import type { Round, RoundAutoRetry, RoundSegment, ToolTrace } from "./rounds";
 import { autoRetriedLine, autoRetryingLine } from "./autoRetry";
@@ -565,11 +567,16 @@ export const CollabRound = memo(function CollabRoundBody({
   const modeTag =
     roundMode === null || roundMode === "auto" || auto !== null ? null : { mode: roundMode, text: MODE_LABEL[roundMode] };
 
-  /** AI 人设：作者按了「查看原回复」（单子 order-fe-persona）。「回复」那一栏和「复制」读同一份。 */
-  const [showOriginal, setShowOriginal] = useState(false);
+  /*
+    智能体人设「原 / 设」（作者 11-12，单子 order-persona-3）：作者在这个气泡上点过哪一版（`manualView`）；没点过照这一轮的样子自动定（`personaView`：
+    开跑时勾了「未改写完成前显示原文」，主请求期间先是原文，改写一开始切到人设那一版）。**只记在这一个气泡上**：别的轮、别的对话不跟着切，刷新后回到人设那一版。
+    ~~`showOriginal`：「查看原回复」那颗文字按钮~~。「回复」那一栏和「复制」读同一份。
+  */
+  const [manualView, setManualView] = useState<PersonaView | null>(null);
+  const view = personaView(round.persona, manualView);
   // 「复制」用的纯文字按这一轮记（EXP-BATCH3 单 14 · U3）：这一轮对象没换就不再走一遍 markdown（~~每画一次每一轮重算~~）。
   // 用了人设：复制的是画出来的那一份（改写的字，或者切到的原回复）。
-  const replyText = useMemo(() => (round.running ? null : replyCopyText(round, showOriginal)), [round, showOriginal]);
+  const replyText = useMemo(() => (round.running ? null : replyCopyText(round, view === "original")), [round, view]);
 
   return (
     <article
@@ -721,8 +728,7 @@ export const CollabRound = memo(function CollabRoundBody({
             renderHandoff={renderHandoff}
             failure={failure}
             onRetry={onRetry}
-            showOriginal={showOriginal}
-            onShowOriginal={setShowOriginal}
+            view={view}
           />
         )}
       </div>
@@ -749,6 +755,22 @@ export const CollabRound = memo(function CollabRoundBody({
             <LiveUsageLine live={round.live} running={round.running} />
           ) : null}
         </div>
+        {/*
+          「原 / 设」（作者 11-12「在右下角拷贝的旁边加个「原」字icon」）：人设那一版上是「原」、点了显示原文；原文那一版上是「设」、点了切回人设回复。
+          改写还在流的时候也在（作者可以先点「原」看正在流的原文）；改写没成那一轮没有（原回复就是正式答案，`view` 是 `null`）。
+        */}
+        {view !== null && (
+          <button
+            type="button"
+            data-persona-view={view}
+            aria-label={VIEW_TITLE[view]}
+            title={VIEW_TITLE[view]}
+            onClick={() => setManualView(view === "persona" ? "original" : "persona")}
+            className={`${QUIET_ICON_BUTTON} -mb-1.5 mt-1 text-[12px] font-medium ${replyText === null ? "-mr-1.5" : ""}`}
+          >
+            {VIEW_GLYPH[view]}
+          </button>
+        )}
         {replyText !== null && (
           <CopyButton text={() => replyText} label="复制 AI 的回答" className="-mb-1.5 -mr-1.5 mt-1" />
         )}
@@ -1144,8 +1166,7 @@ function Reply({
   renderHandoff,
   failure,
   onRetry,
-  showOriginal,
-  onShowOriginal,
+  view,
 }: {
   round: Round;
   renderProposedItem: RenderProposedItem | undefined;
@@ -1158,9 +1179,8 @@ function Reply({
   renderHandoff: RenderHandoff | undefined;
   failure: ChatFailure | null;
   onRetry: (() => void) | undefined;
-  /** AI 人设：作者按了「查看原回复」（状态在 `CollabRound`，「复制」读同一份）。 */
-  showOriginal: boolean;
-  onShowOriginal: (next: boolean) => void;
+  /** 智能体人设此刻画哪一版（`personaView`，状态在 `CollabRound`，「复制」读同一份）；`null` = 没有可切的，照原样画。 */
+  view: PersonaView | null;
 }) {
   /*
     AI 人设（单子 order-fe-persona）：改写成了 / 还在流，「回复」那一栏画改写后的字，原回复里的文字段不画（提议卡、方向、交接单照原位置画）；
@@ -1170,10 +1190,15 @@ function Reply({
     摆一段（`personaOriginalText`），卡照旧在下面原来的先后。读回来的轮次 `segments` 里就是原回复，照原样交错画。
   */
   const persona: RoundPersona | null = round.persona ?? null;
-  const personaShown = showsPersonaText(persona) && !showOriginal;
+  const personaShown = view === "persona" && showsPersonaText(persona);
   const personaNote = personaFallbackNote(persona);
   const segmentsSay = round.segments.some((segment) => segment.kind === "text" && segment.text.trim() !== "");
   const originalBlock = persona !== null && !personaShown && !segmentsSay ? personaOriginalText(persona) : "";
+  /*
+    「原」那一版的字用次一级的颜色（作者 11-12「「原」模式显示的字应比「设」模式稍暗（灰？），以体现出非应显示的标准回答」）：协作栏里现成那一档灰
+    （同「这一轮只提了改动」那一句）。改写没成那一轮（`view` 是 `null`）原回复就是正式答案，照正常颜色。这个应用没有深色主题。
+  */
+  const replyInk = view === "original" ? "text-[#8b8177]" : "text-[#3f3934]";
   return (
     <div>
       {/* 自动重试过的那几次（作者 11-11「重试的话，上一次也提示」）：这一轮的回答之前发生的，摆在最上面。 */}
@@ -1231,7 +1256,7 @@ function Reply({
         </div>
       )}
       {originalBlock !== "" && (
-        <div data-persona-original="" className="mt-1 text-[13px] leading-6 text-[#3f3934]">
+        <div data-persona-original="" className={`mt-1 text-[13px] leading-6 ${replyInk}`}>
           <Markdown text={originalBlock} />
         </div>
       )}
@@ -1253,7 +1278,7 @@ function Reply({
         segment.kind === "text" ? (
           // 位置本身就是唯一的，`key` 用下标。画着人设回复时原回复的文字段不画。
           personaShown ? null : (
-            <div key={index} className="mt-1 text-[13px] leading-6 text-[#3f3934]">
+            <div key={index} data-reply-text={view === "original" ? "original" : undefined} className={`mt-1 text-[13px] leading-6 ${replyInk}`}>
               <Markdown text={segment.text} />
             </div>
           )
@@ -1337,18 +1362,7 @@ function Reply({
           {personaNote}
         </p>
       )}
-      {/* 改写成了：小字按钮在改写后的字和原回复之间来回切。 */}
-      {persona !== null && persona.status === "ok" && (
-        <button
-          type="button"
-          data-persona-toggle=""
-          aria-pressed={showOriginal}
-          onClick={() => onShowOriginal(!showOriginal)}
-          className="mt-1 rounded-md px-1 text-[12px] text-[#8b5716] transition hover:bg-[#f5f1eb]"
-        >
-          {showOriginal ? SHOW_PERSONA : SHOW_ORIGINAL}
-        </button>
-      )}
+      {/* ~~改写成了：小字按钮「查看原回复 / 查看人设回复」在改写后的字和原回复之间来回切~~——作者 11-12 换成气泡右下角「原 / 设」那一颗（`CollabRound` 底下那一行）。 */}
       {/* 人设改写还在流：主请求已经跑完，「正在生成回复…」那一句在上面，不再说「正在读作品…」。 */}
       {round.running && persona?.status !== "pending" && <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">正在读作品…</p>}
       {/*

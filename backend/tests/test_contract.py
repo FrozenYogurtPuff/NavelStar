@@ -510,6 +510,8 @@ def test_write_responses_describe_contract_shapes(
         ("put", "/settings/personas/active"): ("PersonaSettingsResponse", {"enabled", "activeId", "personas"}),
         # 改写用哪一个模型（作者 11-12 补）：回包同上，多那两格改写模型。
         ("put", "/settings/personas/model"): ("PersonaSettingsResponse", {"enabled", "activeId", "personas", "rewriteModel", "rewriteModelStatus"}),
+        # 「未改写完成前显示原文」（作者 11-12，单子 order-persona-3）：回包同上，多这一格。
+        ("put", "/settings/personas/show-original"): ("PersonaSettingsResponse", {"enabled", "activeId", "personas", "showOriginalWhileRewriting"}),
         ("post", "/packages"): ("PackageNameResponse", {"name"}),
         ("get", "/packages"): ("PackageListResponse", {"packages", "current", "details"}),
         ("post", "/packages/select"): ("PackageSelectionResponse", {"name", "generation"}),
