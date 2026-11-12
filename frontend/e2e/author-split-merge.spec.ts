@@ -66,10 +66,13 @@ const splitLine = (page: Page): Locator => page.locator("[data-split-line]");
 async function openChapter(page: Page, title: string) {
   await page.goto("/");
   await page.getByRole("button", { name: "创作", exact: true }).click();
-  // 按章那一行的按钮找（名字「· 2 名册」）：只按字找，第 1 章底下那个节拍也叫「名册」。
-  await tree(page).getByRole("button", { name: new RegExp(`^· \\d+ ${title}$`) }).click();
+  // 按章 id 找那一行（`data-chapter-block`）：只按字找，第 1 章底下那个节拍也叫「名册」；按「· 2 名册」那个名字找，有节拍的章行首是展开钮、名字不一样。
+  await tree(page).locator(`[data-chapter-block="${CHAPTER_ID[title]}"] [data-chapter-row] button`).first().click();
   await expect(editor(page)).toBeVisible();
 }
+
+/** 样例书里这几章的 id（`backend/seed/sample_work.json`）。 */
+const CHAPTER_ID: Record<string, string> = { 入司: "c1", 名册: "c2", 青绫纸: "c3", 南市: "c4", 旧档重启: "c7", 认纸: "c8" };
 
 /** 正文里 `needle` 第一个字 / 最后一个字的矩形（先把那一行滚到正文滚动区上三分之一处，同 `no-overwrite.spec.ts`）。 */
 async function charBox(page: Page, needle: string, which: "first" | "last") {
