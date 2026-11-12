@@ -132,6 +132,8 @@ def _connect(package: str | Path) -> sqlite3.Connection:
     # 人设改写那一次没生成出来的原因（单子 order-be-persona 作者 11-12 补：选的改写模型用不了）：这一张还没进 main 时开过的库补上这一列。
     if "round_persona" in tables:
         _add_column(conn, "round_persona", "failure_reason", "TEXT")
+        # 改写请求发出去了没有（CONTROL 11-12：选的改写模型用不了时根本没发，用量那一格是 null、不是 0 秒）。
+        _add_column(conn, "round_persona", "sent", "INTEGER NOT NULL DEFAULT 1")
     # 只在不是 2 的时候写（11-02 门槛开头那几个 500）：~~每连一次都 `PRAGMA user_version = 2`~~——同一个值也是一次写、要整库的独占锁，
     # 协作库是回滚日志模式，于是每一笔读都得等所有别的连接读完、写完；排过 5 秒（sqlite3 默认忙等）就 `database is locked`。
     # 下面那一串 `CREATE … IF NOT EXISTS` 表都在的时候不拿写锁。
@@ -327,7 +329,8 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER,
           elapsed_ms INTEGER NOT NULL,
           created_at TEXT NOT NULL,
-          failure_reason TEXT
+          failure_reason TEXT,
+          sent INTEGER NOT NULL DEFAULT 1
         );
         """
     )
@@ -613,15 +616,18 @@ def _persona_view(conn: sqlite3.Connection, round_id: str) -> dict[str, Any] | N
 
 
 def save_round_persona(package: str | Path, *, thread_id: str, round_id: str, persona_id: str, name: str, status: str,
-                       rewritten_text: str, original_text: str, usage: Mapping[str, Any], reason: str | None = None) -> dict[str, Any]:
-    """记下这一轮按人设改写的那一次（主请求那一轮已经存进 `round` 以后），回读一轮时那一格（`persona.round_view`）。同一轮只记一次。"""
+                       rewritten_text: str, original_text: str, usage: Mapping[str, Any] | None, reason: str | None = None) -> dict[str, Any]:
+    """记下这一轮按人设改写的那一次（主请求那一轮已经存进 `round` 以后），回读一轮时那一格（`persona.round_view`）。同一轮只记一次。
+    `usage` 是 `None` = 改写请求根本没发（选的改写模型用不了）：`sent` 记 0，读出来的 `usage` 是 null。"""
+    sent = usage is not None
+    usage = usage or {}
     with closed_after(_connect(package)) as conn:
         conn.execute(
             "INSERT OR REPLACE INTO round_persona(round_id,thread_id,persona_id,name,status,rewritten_text,original_text,profile_name,model,"
-            "input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,elapsed_ms,created_at,failure_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,elapsed_ms,created_at,failure_reason,sent) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (round_id, thread_id, persona_id, name, status, rewritten_text, original_text, usage.get("profileName"), usage.get("model"),
              usage.get("inputTokens"), usage.get("outputTokens"), usage.get("cacheReadTokens"), usage.get("cacheWriteTokens"),
-             int(usage.get("elapsedMs") or 0), _now(), reason),
+             int(usage.get("elapsedMs") or 0), _now(), reason, 1 if sent else 0),
         )
         conn.commit()
         view = _persona_view(conn, round_id)

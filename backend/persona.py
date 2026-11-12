@@ -370,7 +370,7 @@ class PersonaRound:
                 "cacheReadTokens": tokens["cacheReadTokens"], "cacheWriteTokens": tokens["cacheWriteTokens"],
                 "elapsedMs": elapsed_ms}
 
-    def _record(self, status: str, rewritten: str, original: str, usage: dict[str, Any], reason: str | None = None) -> dict[str, Any]:
+    def _record(self, status: str, rewritten: str, original: str, usage: dict[str, Any] | None, reason: str | None = None) -> dict[str, Any]:
         from .collab import save_round_persona
 
         return save_round_persona(self.package, thread_id=self.thread_id, round_id=self.round_id, persona_id=self.persona["id"],
@@ -392,7 +392,8 @@ class PersonaRound:
             return
         if self.problem is not None:
             # 选的改写模型用不了：不发请求、不换成对话模型，记 failed 带原因，显示原回复（作者 11-12 补）。
-            yield event({"phase": "done", **self._record(FAILED, "", original, self._usage([], 0), self.problem)})
+            # 没发请求：用量是 null（CONTROL 11-12：~~空的那一份~~，前端画出「人设回复 · 0.0 s」）。
+            yield event({"phase": "done", **self._record(FAILED, "", original, None, self.problem)})
             return
         yield event({"phase": "writing"})
         # 没选改写模型时用的是这一轮的对话模型（`configured_model` 每一轮新造一个）。这一轮已经存进库了（`on_complete` 在这之前），这一次真发出去的
@@ -477,8 +478,10 @@ def round_view(row: Mapping[str, Any] | None) -> dict[str, Any] | None:
         "text": str(row["rewritten_text"]) if status == OK else original,
         "originalText": original,
         "message": FAILED_BECAUSE.format(reason=row["failure_reason"]) if status == FAILED and row["failure_reason"] else STATUS_MESSAGES.get(status),
-        "usage": {"profileName": row["profile_name"], "model": row["model"],
-                  "inputTokens": row["input_tokens"], "outputTokens": row["output_tokens"],
-                  "cacheReadTokens": row["cache_read_tokens"], "cacheWriteTokens": row["cache_write_tokens"],
-                  "elapsedMs": row["elapsed_ms"]},
+        # 改写请求根本没发（选的改写模型用不了）：`null`，同 skipped 那一条事件。
+        "usage": None if not row["sent"] else {
+            "profileName": row["profile_name"], "model": row["model"],
+            "inputTokens": row["input_tokens"], "outputTokens": row["output_tokens"],
+            "cacheReadTokens": row["cache_read_tokens"], "cacheWriteTokens": row["cache_write_tokens"],
+            "elapsedMs": row["elapsed_ms"]},
     }

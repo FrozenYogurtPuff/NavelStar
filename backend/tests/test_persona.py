@@ -973,7 +973,7 @@ def test_a_chosen_rewrite_model_that_cannot_be_used_fails_with_the_reason_and_ne
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, break_it: str, reason: str,
 ) -> None:
     """判据（补 3）：选了的那一档删了 / 停用了 → 不换成对话模型、一次改写请求都不发，这一轮记 failed，上屏那一句带原因，显示原回复；
-    设置里的状态也说那一句。"""
+    设置里的状态也说那一句。没发请求，用量是 null（CONTROL 11-12：~~空的那一份~~，前端画出「人设回复 · 0.0 s」）。变异点：给一份空用量。"""
     _two_profiles()
     package = _book(tmp_path)
     client = TestClient(create_app(package))
@@ -993,11 +993,11 @@ def test_a_chosen_rewrite_model_that_cannot_be_used_fails_with_the_reason_and_ne
     message = persona.FAILED_BECAUSE.format(reason=reason)
     values = _persona_events(events)
     assert [one["phase"] for one in values] == ["waiting", "done"]
-    assert (values[-1]["status"], values[-1]["text"], values[-1]["message"]) == ("failed", ORIGINAL, message)
+    assert (values[-1]["status"], values[-1]["text"], values[-1]["message"], values[-1]["usage"]) == ("failed", ORIGINAL, message, None)
     assert events[-1]["type"] == "RUN_FINISHED"
     stored = _rounds(client)[0]["persona"]
-    assert (stored["status"], stored["text"], stored["message"]) == ("failed", ORIGINAL, message)
-    assert (stored["usage"]["profileName"], stored["usage"]["model"]) == ("档案乙", PEN)
+    assert (stored["status"], stored["text"], stored["message"], stored["usage"]) == ("failed", ORIGINAL, message, None)
+    assert client.get(f"/agent/threads/{THREAD}/runs/run-1/meta").json()["persona"]["usage"] is None
 
 
 def test_the_rewrite_model_setting_is_set_cleared_and_kept_by_other_writes(tmp_path: Path) -> None:
