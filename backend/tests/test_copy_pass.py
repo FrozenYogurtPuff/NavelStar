@@ -156,15 +156,16 @@ def test_the_retired_words_are_gone_from_what_these_files_put_on_screen() -> Non
     变异点：任一句改回原话；`plain_reasons` 又加回「撤回删除失败：」。"""
     found = {word: [one for one in _screen_strings_with(word) if one.split(":", 1)[0] in B_FILES] for word in RETIRED}
     assert {word: hits for word, hits in found.items() if hits} == {}
-    # 撤回删除这一路只回原因句、不带动作前缀（CONTROL 11-12：前缀一律前端加）：拿不回的原因、时间线、404 / 409 那几句里没有「…失败：」。
-    restore_files = ("tombstone.py", "tombstone_more.py", "history_timeline.py")
+    # 撤回删除、只恢复当前项这两路只回原因句、不带动作前缀（CONTROL 11-12：前缀一律前端加）：拿不回的原因、时间线、404 / 409、预览里
+    # 恢复不了的那一句、cannot_take_back / needs_more 的 detail 里没有「…失败：」。
+    restore_files = ("tombstone.py", "tombstone_more.py", "history_timeline.py", "history_item.py")
     assert [one for one in _screen_strings_with("失败：") if one.split(":", 1)[0] in restore_files] == []
     from backend.tombstone import plain_reasons
     assert plain_reasons("relationRemove", ["relation endpoint is missing", "relation still exists"]) == (
         "这张关系卡另一端的设定卡已被删除。这张关系卡的 id 已被其他关系卡占用。")
     # 守卫自己认得出：同一套扫法扫新话，几份里都扫得到。
     assert any(one.startswith("tombstone.py:") for one in _screen_strings_with("已被删除。"))
-    assert any(one.startswith("history_item.py:") for one in _screen_strings_with("恢复失败"))
+    assert any(one.startswith("history_item.py:") for one in _screen_strings_with("不是恢复当前项所需的。"))
     assert any(one.startswith("autosave.py:") for one in _screen_strings_with("每小时自动保存"))
 
 
@@ -182,8 +183,8 @@ def test_ticking_something_not_needed_says_its_name_not_its_id(client: TestClien
         return client.post(f"/history/{version}/take-back", json={"kind": "relation", "id": "rel2", "also": also})
 
     named = take_back([*needed, {"kind": "chapter", "id": "c1"}])
-    assert (named.status_code, named.json()["error"], named.json()["detail"]) == (409, "cannot_take_back", f"恢复失败：勾选的「{chapter}」不是恢复当前项所需的。")
+    assert (named.status_code, named.json()["error"], named.json()["detail"]) == (409, "cannot_take_back", f"勾选的「{chapter}」不是恢复当前项所需的。")
     unnamed = take_back([*needed, {"kind": "chapter", "id": "c1"}, {"kind": "chapter", "id": "no-such-chapter"}])
-    assert (unnamed.status_code, unnamed.json()["detail"]) == (409, "恢复失败：勾选的 2 项不是恢复当前项所需的。")
+    assert (unnamed.status_code, unnamed.json()["detail"]) == (409, "勾选的 2 项不是恢复当前项所需的。")
     for refused in (named, unnamed):
         assert not re.search(r"[A-Za-z]", str(refused.json()["detail"]).replace(str(chapter), ""))

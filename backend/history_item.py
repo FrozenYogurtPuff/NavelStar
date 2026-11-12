@@ -405,7 +405,8 @@ def _plan(package: str, version_id: str, kind: HistoryKind, item_id: str) -> _Pl
     missing = [one for one in listed if not one["available"]]
     refused: str | None = None
     if missing:
-        refused = "恢复失败：" + "".join(f"{one['why']}{_quoted(one['name'])}在此版本中也不存在。" for one in missing)
+        # 只放原因句、不带「恢复失败：」（CONTROL 11-12：前缀一律前端加，同撤回删除那一路）。
+        refused = "".join(f"{one['why']}{_quoted(one['name'])}在此版本中也不存在。" for one in missing)
     return _Plan(version_id, kind, item_id, name, action, detail, listed, order, raws, refused)
 
 
@@ -425,9 +426,9 @@ def _not_needed(package: str, version_id: str, keys: list[Key]) -> str:
         found = (now.items.get(kind, {}).get(item_id)  # type: ignore[call-overload]
                  or then.items.get(kind, {}).get(item_id))  # type: ignore[call-overload]
         if found is None or not found.name:
-            return f"恢复失败：勾选的 {len(keys)} 项不是恢复当前项所需的。"
+            return f"勾选的 {len(keys)} 项不是恢复当前项所需的。"
         names.append(f"「{found.name}」")
-    return f"恢复失败：勾选的{'、'.join(names)}不是恢复当前项所需的。"
+    return f"勾选的{'、'.join(names)}不是恢复当前项所需的。"
 
 
 def take_back_preview(package: str, version_id: str, kind: HistoryKind, item_id: str) -> dict[str, Any]:
@@ -709,7 +710,7 @@ def take_back_item(package: str, version_id: str, kind: HistoryKind, item_id: st
                 raw = plan.raws[key]
                 table = _PARENTED.get(key[0])
                 if table is not None and _cycle(conn, table, key[1], raw.row.get("parent_id")):
-                    raise TakeBackRefused("cannot_take_back", "恢复失败：原来的上一级现在位于当前项之下。")
+                    raise TakeBackRefused("cannot_take_back", "原来的上一级现在位于当前项之下。")
                 _write(conn, key, raw, unplaced)
             revision = _bump_revision(conn)
             conn.commit()
