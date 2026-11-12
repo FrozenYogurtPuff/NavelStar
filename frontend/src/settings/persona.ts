@@ -34,6 +34,13 @@ export const personaDeleteMessage = (name: string): string => `确定删除人�
 export const personaLoadFailed = (reason: string): string => `无法读取人设：${reason}`;
 export const personaWriteFailed = (reason: string): string => `保存失败：${reason}`;
 
+/** 「改写用的模型」那一节（作者 11-12 补；照「正文模型」那一节 `WriterSection.tsx` 的写法）。 */
+export const PERSONA_MODEL_TITLE = "改写用的模型";
+export const PERSONA_MODEL_PURPOSE = "按人设改写回复时用哪个模型。不选就用这一轮的对话模型。";
+export const PERSONA_MODEL_NONE = "不选（使用对话模型）";
+export const PERSONA_MODEL_LABEL = "改写模型";
+export const personaModelFailed = (reason: string): string => `更换改写模型失败：${reason}`;
+
 export type PersonaField = "name" | "description";
 
 export const FIELD_LABELS: Readonly<Record<PersonaField, string>> = {

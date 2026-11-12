@@ -1,8 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { PersonaPanel } from "./PersonaPanel";
+import type { SettingsSnapshot } from "./store";
 import {
   DESCRIPTION_PLACEHOLDER,
+  PERSONA_MODEL_LABEL,
+  PERSONA_MODEL_NONE,
   LIMITS,
   PERSONA_EMPTY,
   PERSONA_ENABLE_LABEL,
@@ -21,7 +24,32 @@ import {
  */
 
 type Persona = { id: string; name: string; description: string; updatedAt: string };
-type State = { enabled: boolean; activeId: string | null; personas: Persona[] };
+type State = {
+  enabled: boolean;
+  activeId: string | null;
+  personas: Persona[];
+  model?: string | null;
+  modelStatus?: { usable: boolean; reason: string | null };
+};
+
+/**
+ * 「改写用的模型」那一节读模型设置里摊平的那张表（`useModelSettings`，同正文模型那一节）：这里只给它两档两个模型，别的格子不读。
+ * 读那张表的 GET 不进下面这个假服务（那一份有自己的形状和测试，`writerSection.test.tsx`）。
+ */
+const MODEL_SNAPSHOT = {
+  state: "ready",
+  settings: {
+    models: [
+      { qualified: "p1:deepseek-chat", profileId: "p1", providerName: "主力", model: "deepseek-chat" },
+      { qualified: "p2:qwen-turbo", profileId: "p2", providerName: "便宜", model: "qwen-turbo" },
+    ],
+    profiles: [
+      { id: "p1", baseUrl: "https://api.deepseek.com" },
+      { id: "p2", baseUrl: "https://dashscope.example" },
+    ],
+  },
+} as unknown as SettingsSnapshot;
+vi.mock("./store", async (original) => ({ ...(await original<typeof import("./store")>()), useModelSettings: () => MODEL_SNAPSHOT }));
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -45,6 +73,11 @@ function personaServer(initial: State) {
         state.activeId = body.activeId;
         return json(200, state);
       }
+      if (url.endsWith("/settings/personas/model") && method === "PUT") {
+        state.model = body.model;
+        state.modelStatus = { usable: true, reason: null };
+        return json(200, state);
+      }
       if (url.endsWith("/settings/personas")) {
         if (method === "GET") return json(200, state);
         if (method === "POST") {
@@ -54,7 +87,7 @@ function personaServer(initial: State) {
           return json(200, { ...state, id });
         }
       }
-      if (one !== undefined && one !== "enabled" && one !== "active") {
+      if (one !== undefined && one !== "enabled" && one !== "active" && one !== "model") {
         const id = decodeURIComponent(one);
         if (method === "PUT") {
           const at = state.personas.findIndex((p) => p.id === id);
@@ -243,5 +276,32 @@ describe("设置里「AI 人设」那一类", () => {
     await waitFor(() => expect(row("p-shen")).toBeNull());
     expect(state.activeId).toBeNull();
     expect(await screen.findByText(PERSONA_NONE_SELECTED)).toBeInTheDocument();
+  });
+
+  it("改写用的模型：缺省「不选（使用对话模型）」、不印警告；选一个 → PUT /settings/personas/model 带限定名，照回包画、旁边说请求发往哪", async () => {
+    const { state, calls } = personaServer({ enabled: true, activeId: null, personas: [SHEN] });
+    render(<PersonaPanel />);
+    const select = await screen.findByRole("combobox", { name: PERSONA_MODEL_LABEL });
+    expect(select).toHaveValue("");
+    expect(within(select).getAllByRole("option").map((one) => one.textContent)).toEqual([PERSONA_MODEL_NONE, "主力 · deepseek-chat", "便宜 · qwen-turbo"]);
+    expect(document.querySelector("[data-persona-model-line]")).toBeNull();
+    fireEvent.change(select, { target: { value: "p2:qwen-turbo" } });
+    await waitFor(() => expect(state.model).toBe("p2:qwen-turbo"));
+    expect(calls.filter((call) => call.method === "PUT").map((call) => [call.url.replace(/^.*\/api/, ""), call.body])).toEqual([["/settings/personas/model", { model: "p2:qwen-turbo" }]]);
+    await waitFor(() => expect(select).toHaveValue("p2:qwen-turbo"));
+    expect(screen.getByText("改写请求发往：https://dashscope.example")).toBeInTheDocument();
+    // 选回「不选」：发 null。
+    fireEvent.change(select, { target: { value: "" } });
+    await waitFor(() => expect(state.model).toBeNull());
+  });
+
+  it("选了却用不了（档案删了）：后端那一句原样摆，落库的那个不在表里也照实列出来、标签用那一句", async () => {
+    const reason = "「旧档案」已经删除，人设改写不会使用它。";
+    personaServer({ enabled: true, activeId: null, personas: [SHEN], model: "p9:gone", modelStatus: { usable: false, reason } });
+    render(<PersonaPanel />);
+    const select = await screen.findByRole("combobox", { name: PERSONA_MODEL_LABEL });
+    expect(select).toHaveValue("p9:gone");
+    expect(within(select).getByRole("option", { name: reason })).toBeInTheDocument();
+    expect(document.querySelector("[data-persona-model-line]")).toHaveTextContent(reason);
   });
 });

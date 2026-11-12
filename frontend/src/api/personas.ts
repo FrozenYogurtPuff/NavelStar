@@ -19,10 +19,19 @@ export type Persona = {
   readonly updatedAt: string;
 };
 
+/** 改写用的模型那一格的状态（同正文模型 `writerModelStatus`）：选了却用不了时 `usable: false`、`reason` 是后端那一句。 */
+export type PersonaModelStatus = { readonly usable: boolean; readonly reason: string | null };
+
 export type PersonaSettings = {
   readonly enabled: boolean;
   readonly activeId: string | null;
   readonly personas: readonly Persona[];
+  /**
+   * 改写用的模型（作者 11-12 补：「重写部分可以设置一个单独的模型，不设置的话也是用默认对话的模型」）：限定名（档案:模型），`null` = 不选、用这一轮的对话模型。
+   * 键名、路由照 be 新 IFACE（接到之前按正文模型那一套先搭）。
+   */
+  readonly model: string | null;
+  readonly modelStatus: PersonaModelStatus;
 };
 
 /** 新建 / 编辑表单发出去的那几格。 */
@@ -41,15 +50,29 @@ function parsePersona(value: unknown): Persona | null {
   return { id, name, description, updatedAt: typeof updatedAt === "string" ? updatedAt : "" };
 }
 
+const USABLE: PersonaModelStatus = { usable: true, reason: null };
+
+function parseModelStatus(value: unknown): PersonaModelStatus | null {
+  if (value === undefined || value === null) return USABLE;
+  if (!isObject(value) || typeof value.usable !== "boolean") return null;
+  const reason = value.reason;
+  if (reason !== null && reason !== undefined && typeof reason !== "string") return null;
+  return { usable: value.usable, reason: typeof reason === "string" ? reason : null };
+}
+
 export function parsePersonaSettings(value: unknown): PersonaSettings | null {
   if (!isObject(value)) return null;
-  const { enabled, activeId, personas } = value;
+  const { enabled, activeId, personas, model } = value;
   if (typeof enabled !== "boolean") return null;
   if (activeId !== null && typeof activeId !== "string") return null;
   if (!Array.isArray(personas)) return null;
   const parsed = personas.map(parsePersona);
   if (parsed.some((one) => one === null)) return null;
-  return { enabled, activeId, personas: parsed as Persona[] };
+  // 改写用的模型：没带这一格（老后端）当不选、能用。
+  if (model !== undefined && model !== null && typeof model !== "string") return null;
+  const modelStatus = parseModelStatus(value.modelStatus);
+  if (modelStatus === null) return null;
+  return { enabled, activeId, personas: parsed as Persona[], model: typeof model === "string" ? model : null, modelStatus };
 }
 
 export async function fetchPersonas(): Promise<Fetched<PersonaSettings>> {
@@ -87,6 +110,11 @@ export async function createPersona(draft: PersonaDraft): Promise<Fetched<Person
 /** 编辑：整份换成这一次给的（id 不变）。 */
 export async function updatePersona(id: string, draft: PersonaDraft): Promise<Fetched<PersonaSettings>> {
   return settingsOf(await request(`/settings/personas/${encodeURIComponent(id)}`, "PUT", { name: draft.name, description: draft.description }));
+}
+
+/** 改写用的模型：限定名或 `null`（不选、用对话模型）。回包同样是整份。 */
+export async function setPersonaModel(model: string | null): Promise<Fetched<PersonaSettings>> {
+  return settingsOf(await request("/settings/personas/model", "PUT", { model }));
 }
 
 /** 删掉正在用的那一个 → `activeId` 变 `null`（开关不动）。 */

@@ -142,6 +142,13 @@ describe("一轮的人设回复：画法", () => {
     expect(document.querySelector("[data-persona-note]")).toHaveTextContent(PERSONA_QUOTE_NOTE);
   });
 
+  it("改写因为模型用不了没生成（作者 11-12 补：改写可以单独选模型）：小字照后端那一句，不换成前端的", () => {
+    const said = "人设改写使用的模型不可用，已显示原回复。";
+    renderRound(makeRound({ persona: persona("failed", ORIGINAL, { message: said }) }));
+    expect(document.querySelector("[data-persona-note]")).toHaveTextContent(said);
+    expect(document.querySelector("[data-persona-note]")).not.toHaveTextContent(PERSONA_FAILED_NOTE);
+  });
+
   it("用量那一行：人设改写那一次单记一份「人设回复 · ↑ · ↓ · 耗时」，对话那一份打头写「对话」；没用人设照旧一行", () => {
     const usage = { requests: 2, inputTokens: 9000, outputTokens: 400, cacheReadTokens: null, cacheWriteTokens: null, elapsedMs: 8000, firstTokenMs: null, tps: null };
     const { unmount } = renderRound(makeRound({ usage, persona: persona("ok", REWRITE, { usage: USAGE }) }));
