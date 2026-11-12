@@ -3371,7 +3371,7 @@ export interface components {
             originalText: string;
             /** Message */
             message: string | null;
-            usage: components["schemas"]["AgentRoundPersonaUsage"];
+            usage: components["schemas"]["AgentRoundPersonaUsage"] | null;
         };
         /**
          * AgentRoundPersonaUsage
