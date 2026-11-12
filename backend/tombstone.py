@@ -513,7 +513,11 @@ def validate_time(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str
         current = conn.execute(f"SELECT exists_from,exists_until FROM {row['cardKind']} WHERE id=?", (row["id"],)).fetchone()
         # The deletion cleared these fields.  Any later non-empty value is a
         # modification, even when it points at a different surviving moment.
-        if current is None or any(current[0 if field == "exists_from" else 1] is not None for field, _ in row["fields"]):
+        # ~~`current is None` 也算改过~~：卡删了下面那一圈报「card is missing」，这里再报一条，屏幕上就成了「……存在时间后来改过；
+        # ……卡已被删除」两句打架（单 COPYA A 段 1）。
+        if current is None:
+            continue
+        if any(current[0 if field == "exists_from" else 1] is not None for field, _ in row["fields"]):
             reasons.append("card existence reference changed")
     for row in refs["existence"]:
         if conn.execute(f"SELECT 1 FROM {row['cardKind']} WHERE id=?", (row["id"],)).fetchone() is None:
