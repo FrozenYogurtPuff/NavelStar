@@ -18,6 +18,10 @@ AI、压缩摘要用的一律是原回复（`round.messages_json` 一个字不�
 - **引文守卫**（`missing_quotes`）：原回复里「」『』“”里的字、以 > 开头的行，改写里必须一字不差都在；少了或改了 → 这一轮显示原回复，状态 `quote_changed`。
 - **改写没生成出来**（服务商出错——自动重试那一套照用、重试后还失败——、超时、交回来是空的、作者停在这一下）：显示原回复，状态 `failed`。主请求成功的这一轮
   照样算成功。
+- **原回复照常推给前端**（作者 11-12「先显示原回复，改写好了再换掉」，单子 orders/order-persona-3.md）：开着人设时主请求的回复文字和关着时一样以
+  `TEXT_MESSAGE_*` 推，同时攒一份给改写用；改写的字照旧走 `navelstar.persona` 的 writing / delta / done。显示哪一版前端定：设置里
+  `showOriginalWhileRewriting`（「未改写完成前显示原文」，缺省开着），开跑那一刻取一次，放在 waiting 那一块里（作者中途改设置不影响已经在跑的那一轮）。
+  ~~原回复的字不推、只攒着~~：作者要先看到原回复。
 """
 from __future__ import annotations
 
@@ -115,8 +119,10 @@ def _stored_item(raw: Any) -> dict[str, Any] | None:
 
 
 def normalized(raw: Any) -> dict[str, Any]:
-    """`personas` 那一格整理成认得的形状：`{enabled, activeId, items, rewriteModel}`。没存过、存坏了：关着、一个都没有、改写用对话模型。`activeId`
-    指的那一个不在了：`None`。`rewriteModel`（作者 11-12 补）：改写用的模型那一格（`settings.model_slot` 的形状），没指定是 `None`。"""
+    """`personas` 那一格整理成认得的形状：`{enabled, activeId, items, rewriteModel, showOriginalWhileRewriting}`。没存过、存坏了：关着、一个都没有、
+    改写用对话模型、改写完成前显示原文。`activeId` 指的那一个不在了：`None`。`rewriteModel`（作者 11-12 补）：改写用的模型那一格
+    （`settings.model_slot` 的形状），没指定是 `None`。`showOriginalWhileRewriting`（作者 11-12「可以默认启用这个」，单子 order-persona-3）：
+    只有存着 `false` 才是关着，没存过（这一格出现之前的设置）、存坏了都是开着。"""
     block = raw if isinstance(raw, Mapping) else {}
     items = [one for one in (_stored_item(item) for item in block.get("items", []) if isinstance(block.get("items"), list)) if one]
     active = block.get("activeId")
@@ -126,6 +132,7 @@ def normalized(raw: Any) -> dict[str, Any]:
         "activeId": active if isinstance(active, str) and any(one["id"] == active for one in items) else None,
         "items": items,
         "rewriteModel": dict(model) if isinstance(model, Mapping) and isinstance(model.get("model"), str) and model["model"] else None,
+        "showOriginalWhileRewriting": block.get("showOriginalWhileRewriting") is not False,
     }
 
 
@@ -134,7 +141,8 @@ def view_of(block: Mapping[str, Any]) -> dict[str, Any]:
     `writerModel`），没指定是 `None`；`rewriteModelStatus` 同 `writerModelStatus`：没指定也是能用（用这一轮的对话模型），指定了却用不了带那句话。"""
     model = settings_module.model_slot_view(block["rewriteModel"], settings_module.PERSONA_MODEL_SUBJECT)
     return {"enabled": block["enabled"], "activeId": block["activeId"], "personas": [dict(one) for one in block["items"]],
-            "rewriteModel": model["value"], "rewriteModelStatus": model["status"]}
+            "rewriteModel": model["value"], "rewriteModelStatus": model["status"],
+            "showOriginalWhileRewriting": block["showOriginalWhileRewriting"]}
 
 
 def personas_view() -> dict[str, Any]:
@@ -239,6 +247,18 @@ def set_rewrite_model(profile_id: str | None, model: str | None) -> dict[str, An
     return view_of(settings_module.update_personas(change))
 
 
+def set_show_original(value: bool) -> dict[str, Any]:
+    """「未改写完成前显示原文」（作者 11-12，单子 order-persona-3）：开着时前端在主请求期间先显示原回复，改写一开始换成人设回复；关着时主请求期间
+    只说「正在生成回复…」。只管前端怎么显示，后端两种都照常推原回复。正在跑的那一轮照开跑时那一份（waiting 里带着），下一轮起用新的。"""
+
+    def change(raw: Any) -> dict[str, Any]:
+        block = normalized(raw)
+        block["showOriginalWhileRewriting"] = value
+        return block
+
+    return view_of(settings_module.update_personas(change))
+
+
 def set_active(persona_id: str | None) -> dict[str, Any]:
     """选用哪一个（同一时间只用一个）；`None` = 不用任何一个。"""
 
@@ -319,7 +339,8 @@ def event(payload: dict[str, Any]) -> Any:
 
 @dataclass
 class PersonaRound:
-    """这一轮的人设（开跑那一刻取的那一份，`active_persona`）和改写要用的几样。主请求的回复文字由事件流那一层交过来（`take_text`），不推给前端。"""
+    """这一轮的人设（开跑那一刻取的那一份，`active_persona`）和改写要用的几样。主请求的回复文字由事件流那一层交过来（`take_text`）攒着给改写用，
+    同时照常推给前端（单子 order-persona-3；~~不推给前端~~）。"""
 
     persona: dict[str, Any]
     # 改写用的模型（作者 11-12 补）：选了改写模型且能用就是它，没选是这一轮的对话模型；选了却用不了是 `None`，`problem` 是那句话。
@@ -335,6 +356,8 @@ class PersonaRound:
     pieces: list[str] = field(default_factory=list)
     # 改写那一次正在流的那一条（`settings.live_stream_sink` 交过来的）：停在半路时拿它那时的用量。
     streaming: Any | None = None
+    # 「未改写完成前显示原文」，开跑那一刻的设置（单子 order-persona-3 补）：waiting 那一块带着它，作者中途改设置不影响这一轮。
+    show_original: bool = True
 
     def take_text(self, text: str, *, new: bool) -> None:
         if new or not self.pieces:
@@ -346,8 +369,10 @@ class PersonaRound:
         return "\n\n".join(one.strip() for one in self.pieces if one.strip())
 
     def waiting(self) -> Any:
-        """开跑那一下：这一轮的回复按人设生成，主请求的回复文字不会以 TEXT_MESSAGE 推过来。"""
-        return event({"phase": "waiting", "personaId": self.persona["id"], "personaName": self.persona["name"]})
+        """开跑那一下：这一轮的回复按人设生成。主请求的回复文字照常以 TEXT_MESSAGE 推过来（单子 order-persona-3；~~不会推过来~~），
+        `showOriginalWhileRewriting` 是开跑那一刻的设置：前端按它决定主请求期间先显示原回复还是「正在生成回复…」，不另读设置。"""
+        return event({"phase": "waiting", "personaId": self.persona["id"], "personaName": self.persona["name"],
+                      "showOriginalWhileRewriting": self.show_original})
 
     def skipped(self) -> Any:
         """不改写的这一轮（没有回复文字、主请求出错了）：前端照原回复显示。不落库。"""
@@ -463,7 +488,7 @@ def persona_round(*, model: Any, user_message: str, package: str, thread_id: str
             if rewrite_model is None:
                 problem = MODEL_HAS_NO_ADDRESS
     return PersonaRound(persona=persona, model=rewrite_model, user_message=user_message, package=package, thread_id=thread_id,
-                        round_id=round_id, used=used, problem=problem)
+                        round_id=round_id, used=used, problem=problem, show_original=block["showOriginalWhileRewriting"])
 
 
 def round_view(row: Mapping[str, Any] | None) -> dict[str, Any] | None:
