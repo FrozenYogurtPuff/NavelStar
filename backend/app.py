@@ -13,7 +13,7 @@ import sqlite3
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
-from typing import Annotated, Any, Literal, cast
+from typing import Annotated, Any, Literal, cast, get_args
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -879,12 +879,21 @@ class HistoryCreate(StrictRequest):
         return self
 
 
+# 读回来的那一份是哪一种：放宽成字符串（CONTROL 11-12 退回旧版本不坏）。~~`HistorySource` 那几种~~——更新的版本可能往索引里写进这一版
+# 不认识的种类，退回这一版时照样列出来（`history._needs_rebuild` 不迁移、`_cleanup` 不删），前端认不出的兜底一个名字。
+# 这一版自己写下的只有 `HistorySource` 那几种；`POST /history` 收哪几种见 `HistoryCreate`。
+StoredHistorySource = Annotated[
+    str,
+    Field(description=" / ".join(get_args(HistorySource)) + "；更新的版本写下的别的种类也照样列出来。"),
+]
+
+
 class HistoryVersion(ResponseModel):
     id: str
     created_at: str
     label: str
     package_title: str
-    source: HistorySource
+    source: StoredHistorySource
 
 
 class HistoryKindCount(ResponseModel):
@@ -1101,7 +1110,7 @@ class ChapterHistoryEntry(ResponseModel):
     version_id: str
     created_at: str
     label: str
-    source: HistorySource
+    source: StoredHistorySource
     presence: Literal["present", "absent"]
     title: str | None
     length: int | None
@@ -1203,7 +1212,7 @@ class HistoryItemVersion(HistoryItemChange):
     version_id: str
     created_at: str
     label: str
-    source: HistorySource
+    source: StoredHistorySource
     readable: bool
     presence: Literal["present", "absent"] | None = Field(description="读不了为空。")
     name: str | None = Field(description="这一份里它叫什么；那一份里没有它、或者读不了，为空。")

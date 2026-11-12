@@ -89,19 +89,22 @@ def _history_dir(package: str | Path) -> Path:
     return root
 
 
-def _source_check_sql() -> str:
-    values = ",".join("'" + source.replace("'", "''") + "'" for source in sorted(SOURCES))
+def _source_check_sql(sources: set[str] | None = None) -> str:
+    values = ",".join("'" + source.replace("'", "''") + "'" for source in sorted(SOURCES if sources is None else sources))
     return f"CHECK(source IN ({values}))"
 
 
-def _create_version_table(conn: sqlite3.Connection) -> None:
-    conn.execute(
-        f"""CREATE TABLE IF NOT EXISTS version (
+def _version_table_sql(name: str, sources: set[str] | None = None, *, if_not_exists: bool = True) -> str:
+    guard = "IF NOT EXISTS " if if_not_exists else ""
+    return f"""CREATE TABLE {guard}{name} (
           id TEXT PRIMARY KEY, created_at TEXT NOT NULL, label TEXT NOT NULL,
           package_title TEXT NOT NULL DEFAULT '',
-          source TEXT NOT NULL {_source_check_sql()}
+          source TEXT NOT NULL {_source_check_sql(sources)}
         )"""
-    )
+
+
+def _create_version_table(conn: sqlite3.Connection) -> None:
+    conn.execute(_version_table_sql("version"))
 
 
 def _source_values_from_schema(sql: str | None) -> set[str]:
@@ -111,33 +114,99 @@ def _source_values_from_schema(sql: str | None) -> set[str]:
     return {value.strip().strip("'") for value in fragment.split(",")}
 
 
-def _migrate_source_check(conn: sqlite3.Connection) -> None:
-    row = conn.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='version'"
-    ).fetchone()
-    if _source_values_from_schema(row[0] if row else None) == SOURCES:
-        return
-    conn.execute("ALTER TABLE version RENAME TO version_before_source_migration")
-    _create_version_table(conn)
+# 换 CHECK 时老版本用过的中转表（local-39 及以前：RENAME 成它 → 建新表 → 搬行 → DROP 它，**不在一个事务里**——Python 的 sqlite3 不给
+# DDL 开事务，RENAME / CREATE 各自当场提交）。搬行半路撞了 CHECK，它就留下来，行全在它里面、`version` 是空的（CONTROL 11-12 实测：
+# local-40 的索引多了 hourly，退回 local-39 时 hourly 那几行搬不进它的 CHECK；再升回来 RENAME 撞「已有同名表」，历史打不开）。
+# 见到它就把行并回 `version` 再删掉它（`_rebuild_version_table`）。
+LEFTOVER_TABLE = "version_before_source_migration"
+# 这一版自己重建时先建的新表：整段在一个事务里（`_migrate_source_check`），提交之后它已改名成 `version`，中途出错整段回滚、它也不在。
+_REBUILD_TABLE = "version_rebuilding"
+_CORE_COLUMNS = ("id", "created_at", "label", "package_title", "source")
+
+
+def _table_sql(conn: sqlite3.Connection, name: str) -> str | None:
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()
+    return None if row is None else str(row[0])
+
+
+def _needs_rebuild(conn: sqlite3.Connection) -> bool:
+    """上一回换 CHECK 半路坏了、留下了中转表；或者 CHECK 里**缺**这一版要写的种类。
+
+    CHECK **多**出来几种不算缺（更新的版本建的表）：照用、不迁移——~~CHECK 和这一版的种类不一样就重建~~，重建成这一版的窄 CHECK，
+    更新的版本写下的那几种就搬不进来（local-39 坏的正是这一步）。不认识的种类照样列出来，回包里 `source` 是字符串（`app.HistoryVersion`）。
+    """
+    if _table_sql(conn, LEFTOVER_TABLE) is not None:
+        return True
+    return not SOURCES <= _source_values_from_schema(_table_sql(conn, "version"))
+
+
+def _move_rows(conn: sqlite3.Connection, table: str) -> None:
+    """一张旧表（`version`，或老版本留下的中转表）的行搬进新表（`_REBUILD_TABLE`；id 新表里已经有的跳过：先搬的 `version` 那一行算数），
+    搬完删掉这张旧表。
+
+    只搬那五格：摘要缓存（`summary_json` / `summary_base_id`）跟着丢掉，`_add_summary_columns` 补回空的两格，下回列出来重算——
+    并回来几行之后「紧挨在下面的那一份」也变了，旧缓存本来就不能用。
+    """
+    # 老版本留下的中转表一定有这五格：换 CHECK 的迁移（09-04 起）从第一版起就从它里面选 `package_title`，那一格 08-28 就有了。
+    columns = ", ".join(_CORE_COLUMNS)
     conn.execute(
-        """INSERT INTO version(id, created_at, label, package_title, source)
-           SELECT id, created_at, label, package_title, source
-           FROM version_before_source_migration"""
+        f"""INSERT INTO {_REBUILD_TABLE}({columns})
+            SELECT {columns} FROM {table} WHERE id NOT IN (SELECT id FROM {_REBUILD_TABLE})"""
     )
-    conn.execute("DROP TABLE version_before_source_migration")
+    conn.execute(f"DROP TABLE {table}")
+
+
+def _rebuild_version_table(conn: sqlite3.Connection) -> None:
+    """`version`（和老版本留下的中转表）搬进一张 CHECK 认全的新表，再改名成 `version`。只在 `_migrate_source_check` 的事务里调。
+
+    新 CHECK 是这一版的种类**加上两张表里已有的每一种**：更新的版本写下的、这一版不认识的那几行也搬得进来，一行不丢。
+    """
+    tables = [name for name in ("version", LEFTOVER_TABLE) if _table_sql(conn, name) is not None]
+    sources = set(SOURCES)
+    for table in tables:
+        sources.update(str(row[0]) for row in conn.execute(f"SELECT DISTINCT source FROM {table}"))
+    # 新表不带 IF NOT EXISTS：同名的表要是已经在（不该有），宁可这一回整段回滚报错，也不往一张来历不明的表里搬。
+    conn.execute(_version_table_sql(_REBUILD_TABLE, sources, if_not_exists=False))
+    for table in tables:
+        _move_rows(conn, table)
+    conn.execute(f"ALTER TABLE {_REBUILD_TABLE} RENAME TO version")
+
+
+def _migrate_source_check(conn: sqlite3.Connection) -> None:
+    """表的 CHECK 缺这一版要写的种类、或者老版本迁移半路坏了留下中转表：重建 `version`。
+
+    **整段一个显式事务**（`BEGIN IMMEDIATE` … COMMIT，出错 ROLLBACK）：DDL 在 SQLite 里也进事务，半路出什么错（盘满、被杀）原表原样、
+    中转表也不留；~~RENAME / CREATE / INSERT / DROP 一句句各自提交~~（local-39 那样，坏在半路就是空表 + 一张中转表）。
+    IMMEDIATE：一开始就拿写锁，两个请求同时第一次打开旧表时后到的那个在锁上等，拿到锁再看一遍——前一个已经迁完就什么都不做。
+    """
+    if not _needs_rebuild(conn):
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if _needs_rebuild(conn):
+            _rebuild_version_table(conn)
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
 
 
 def _index(package: str | Path) -> sqlite3.Connection:
     path = _history_dir(package) / INDEX_FILENAME
     conn = sqlite3.connect(path)
-    conn.row_factory = sqlite3.Row
-    _create_version_table(conn)
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(version)")}
-    if "package_title" not in columns:
-        conn.execute("ALTER TABLE version ADD COLUMN package_title TEXT NOT NULL DEFAULT ''")
-    _migrate_source_check(conn)
-    _add_summary_columns(conn)
-    conn.commit()
+    try:
+        conn.row_factory = sqlite3.Row
+        _create_version_table(conn)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(version)")}
+        if "package_title" not in columns:
+            conn.execute("ALTER TABLE version ADD COLUMN package_title TEXT NOT NULL DEFAULT ''")
+        _migrate_source_check(conn)
+        _add_summary_columns(conn)
+        conn.commit()
+    except BaseException:
+        # 打开半路出错（迁移失败已经回滚）：连接当场关掉，别等 GC 才放开文件和锁。
+        conn.close()
+        raise
     return conn
 
 
@@ -183,9 +252,14 @@ def _cleanup(conn: sqlite3.Connection, now: datetime) -> list[str]:
 
     「每天 / 每周」按**本地日历**切（`LOCAL_ZONE`，CONTROL 09-30）：~~按 UTC 日子~~，东八区早上 8 点前后存的两份算两天，面板上
     同一个日期段里却留下两份「每天一份」。几天几周的「多久以前」（`age`）是两刻之差，不看时区。
+
+    **只清这一版认识的那几种自动存档**（`AUTOMATIC_SOURCES`，CONTROL 11-12 退回旧版本不坏）：~~除了 manual 都清~~——更新的版本写下的、
+    这一版不认识的种类不知道该留多久（可能是要一直留着的那种），退回这一版时一份不删，原样列出来，升回去由认识它的版本管。
     """
+    automatic = sorted(AUTOMATIC_SOURCES)
     rows = conn.execute(
-        "SELECT id, created_at, source FROM version WHERE source <> 'manual' ORDER BY created_at DESC"
+        f"SELECT id, created_at, source FROM version WHERE source IN ({','.join('?' for _ in automatic)}) ORDER BY created_at DESC",
+        automatic,
     ).fetchall()
     keep: set[str] = set()
     daily: dict[str, str] = {}
@@ -210,14 +284,8 @@ def _cleanup(conn: sqlite3.Connection, now: datetime) -> list[str]:
     keep.update(daily.values())
     keep.update(weekly.values())
     removed = [row[0] for row in rows if row[0] not in keep]
-    if keep:
-        marks = ",".join("?" for _ in keep)
-        conn.execute(
-            f"DELETE FROM version WHERE source <> 'manual' AND id NOT IN ({marks})",
-            tuple(keep),
-        )
-    elif rows:
-        conn.execute("DELETE FROM version WHERE source <> 'manual'")
+    # 按挑出来的那几行删：~~source <> 'manual' 且不在 keep 里的全删~~，那样会连不认识的种类一起删掉。
+    conn.executemany("DELETE FROM version WHERE id = ?", [(version_id,) for version_id in removed])
     # Delete the index rows first. If the process dies while unlinking, the
     # result is only an orphan file, which can be cleaned later; the inverse
     # order would leave an index row pointing at an unusable snapshot.
