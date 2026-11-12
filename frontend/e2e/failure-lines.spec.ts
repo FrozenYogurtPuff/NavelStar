@@ -11,6 +11,8 @@ import { startSampleWorld, type World } from "./lib/world";
  * 真后端、样书；只有失败的那一下用 `page.route` 回同一个 409 / 404（回包形状照后端 `{"error", "detail"}`）：三处要的是**同一个**失败，
  * 真后端在三条路上造不出同一句。
  *
+ * 404 带中文 detail 三处各一条（撤回删除那一条带截图）：A 段补 1 之后只有这一种分得出三处走没走同一个函数。
+ *
  * 截图在仓库的 `.tmp/failure-lines/`：同一个 409 在三处的失败句、撤回时 404 的那一句。
  */
 
@@ -140,4 +142,40 @@ test("撤回时那一条删除记录已经不在了（404）：没能撤回：{�
   await expect(note).toHaveText(`没能撤回：${GONE_SENTENCE}`);
   await expect(note).not.toContainText("墓碑");
   await shoot(undoBar(page), "4-404-undo-bar.png");
+});
+
+/*
+  404 带中文 detail（单 copy-pass A 段补 1 之后）：`reasonOf` 对中文 409 也原样了，只有 409 分不出三处走没走 `actionFailedLine`（刀 k1 9aa3c7a 那一轮没红）。
+  404 那一支两条路说的不一样：走那个函数是「{前缀}{后端那一句}」，不走是 `reasonOf` 的「它已经不在了」。时间线、只拿回这一样各钉一条（撤回删除那一条在上面）。
+*/
+test("404 带中文 detail，时间线「拿回」：没能拿回：{后端那一句}（不是「它已经不在了」）", async ({ page, world }) => {
+  await api(world, "DELETE", "/chapters/c2?tombstone=1");
+  await failRestore(page, { status: 404, contentType: "application/json", body: JSON.stringify({ error: "not_found", detail: GONE_SENTENCE }) });
+  await page.goto("/");
+  const history = await openHistory(page);
+  await history.locator("[data-deletion-id]").filter({ hasText: "名册" }).click();
+  await history.locator("[data-deletion-restore]").click();
+  await expect(history.getByRole("status").first()).toHaveText(`没能拿回：${GONE_SENTENCE}`);
+});
+
+test("404 带中文 detail，「只拿回这一样」：没能拿回：{后端那一句}（不是「它已经不在了」）", async ({ page, world }) => {
+  // 后端这一路 404 现在回的是英文；这里注一句中文，钉的是「前缀 + 后端那一句」这一种拼法。
+  const gone = "那一份存档已经不在了。";
+  await api(world, "PUT", "/cards/concept/k1/text", { timePointId: null, text: "早上的说明。" });
+  await api(world, "POST", "/history", { label: "早上" });
+  await api(world, "PUT", "/cards/concept/k1/text", { timePointId: null, text: "现在的说明。" });
+  await page.route("**/api/history/*/take-back*", async (route) => {
+    if (route.request().method() === "POST") await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "not_found", detail: gone }) });
+    else await route.fallback();
+  });
+  await page.goto("/");
+  const history = await openHistory(page);
+  await history.locator("[data-version-id]:not([data-version-id='current'])").filter({ hasText: "早上" }).first().click();
+  await history.getByRole("button", { name: "和当前比", exact: true }).click();
+  await history.locator('[data-change-row="concept:k1"]').click();
+  await history.locator('[data-take-back-item="concept:k1"]').click();
+  const dialog = page.getByRole("dialog", { name: "只拿回这一样" });
+  await expect(dialog.locator("[data-take-back-action]")).toBeVisible();
+  await dialog.locator("[data-take-back-run]").click();
+  await expect(dialog.locator("[data-take-back-note]")).toHaveText(`没能拿回：${gone}`);
 });
