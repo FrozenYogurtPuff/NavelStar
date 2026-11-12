@@ -8,16 +8,14 @@ import { request, type Fetched, type WriteFailure } from "./writes";
  *   新状态——删掉正在用的那一个以后 `activeId` 变成 `null`、名称去重、上限，都只有后端说得准。
  * - 写的几条走 `request`（同 `api/settings.ts` 那几条）：设置不是作品内容，没有 `revision`，也不重读 `/work`。
  *
- * 路由照合同 `contracts/persona.json`（be PERSONA IFACE 28febd2）。
+ * 路由照合同 `contracts/persona.json`（be PERSONA IFACE 28febd2）。作者 11-12 改「不要写死字段」：一个人设只有名称 + 人设描述（自由写的一段）。
  */
 
 export type Persona = {
   readonly id: string;
   readonly name: string;
-  readonly personality: string;
-  readonly tone: string;
-  readonly catchphrases: readonly string[];
-  readonly notes: string;
+  /** 人设描述：性格、语气、口头禅……都写在这一段里，作者自由写。 */
+  readonly description: string;
   readonly updatedAt: string;
 };
 
@@ -30,10 +28,7 @@ export type PersonaSettings = {
 /** 新建 / 编辑表单发出去的那几格。 */
 export type PersonaDraft = {
   readonly name: string;
-  readonly personality: string;
-  readonly tone: string;
-  readonly catchphrases: readonly string[];
-  readonly notes: string;
+  readonly description: string;
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -41,11 +36,9 @@ const MALFORMED: WriteFailure = { kind: "invalid_response", detail: "人设设�
 
 function parsePersona(value: unknown): Persona | null {
   if (!isObject(value)) return null;
-  const { id, name, personality, tone, catchphrases, notes, updatedAt } = value;
-  if (typeof id !== "string" || typeof name !== "string") return null;
-  if (typeof personality !== "string" || typeof tone !== "string" || typeof notes !== "string") return null;
-  if (!Array.isArray(catchphrases) || !catchphrases.every((one) => typeof one === "string")) return null;
-  return { id, name, personality, tone, catchphrases, notes, updatedAt: typeof updatedAt === "string" ? updatedAt : "" };
+  const { id, name, description, updatedAt } = value;
+  if (typeof id !== "string" || typeof name !== "string" || typeof description !== "string") return null;
+  return { id, name, description, updatedAt: typeof updatedAt === "string" ? updatedAt : "" };
 }
 
 export function parsePersonaSettings(value: unknown): PersonaSettings | null {
@@ -88,12 +81,12 @@ export async function setActivePersona(activeId: string | null): Promise<Fetched
 
 /** 新建：不自动选用、不动开关。 */
 export async function createPersona(draft: PersonaDraft): Promise<Fetched<PersonaSettings>> {
-  return settingsOf(await request("/settings/personas", "POST", { ...draft, catchphrases: [...draft.catchphrases] }));
+  return settingsOf(await request("/settings/personas", "POST", { name: draft.name, description: draft.description }));
 }
 
 /** 编辑：整份换成这一次给的（id 不变）。 */
 export async function updatePersona(id: string, draft: PersonaDraft): Promise<Fetched<PersonaSettings>> {
-  return settingsOf(await request(`/settings/personas/${encodeURIComponent(id)}`, "PUT", { ...draft, catchphrases: [...draft.catchphrases] }));
+  return settingsOf(await request(`/settings/personas/${encodeURIComponent(id)}`, "PUT", { name: draft.name, description: draft.description }));
 }
 
 /** 删掉正在用的那一个 → `activeId` 变 `null`（开关不动）。 */

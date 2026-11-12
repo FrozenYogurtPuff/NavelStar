@@ -857,6 +857,7 @@ export function parseStoredThread(payload: unknown): StoredThread {
         auto?: unknown;
         autoSteps?: unknown;
         mode?: unknown;
+        persona?: unknown;
       };
       const toolCalls = Array.isArray(record.toolCalls) ? record.toolCalls : [];
       const assistantText = typeof record.assistantText === "string" ? record.assistantText : "";

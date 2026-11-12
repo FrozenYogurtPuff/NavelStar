@@ -13,8 +13,9 @@ import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
 import type { Fetched, WriteFailure } from "../api/writes";
 import { reasonOf } from "../history/versions";
 import {
+  DESCRIPTION_HINT,
+  DESCRIPTION_PLACEHOLDER,
   EMPTY_FORM,
-  FIELD_HINTS,
   FIELD_LABELS,
   PERSONA_CANCEL,
   PERSONA_DELETE,
@@ -52,7 +53,8 @@ import {
  * - 人设跟着人走（用户设置），主页和书里都画。
  * - **后端回的那一份说了算**：每改一样（开关、使用、新建、编辑、删除）照回包那一整份画（`api/personas.ts` 文件头）。
  * - 关着时列表照常能编辑，只说一句「关闭时 AI 按默认方式回复」；开着没选人设，顶上说「未选择人设，AI 按默认方式回复」。
- * - 表单：字数计数、上限同后端，超了那一格下面说、保存灰掉；后端 422 的那一句照常摆在表单里，输入的字一个不清。
+ * - 表单（作者 11-12「不要写死字段」）：名称 + 人设描述（一个大的多行框）；字数计数、上限同后端，超了那一格下面说、保存灰掉；
+ *   后端 422 的那一句照常摆在表单里，输入的字一个不清。
  */
 
 /** 失败那一句：后端给了中文（422 重名、超长……）就是它，英文 / 空的照 `reasonOf`（同单 copy-pass 的规矩）。 */
@@ -63,15 +65,17 @@ type Load = { state: "loading" } | { state: "ready"; settings: PersonaSettings }
 /** 表单开着时是新建还是编辑哪一个。 */
 type Editing = { mode: "new" } | { mode: "edit"; persona: Persona };
 
-const FIELDS: readonly PersonaField[] = ["name", "personality", "tone", "catchphrases", "notes"];
-const MULTILINE: ReadonlySet<PersonaField> = new Set(["personality", "tone", "catchphrases", "notes"]);
+const FIELDS: readonly PersonaField[] = ["name", "description"];
 
 export function PersonaPanel() {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  /** 列表上方那一句：「已保存。」（灰字）或者「保存失败：…」（醒目的颜色）。 */
+  const [notice, setNotice] = useState<{ text: string; failed: boolean } | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [deleting, setDeleting] = useState<Persona | null>(null);
+  /** 开关点下去、回包还没到的那一下：先画成点过的样子（不然勾一下又弹回去、回包到了才勾上）；回包到了照回包画，失败弹回原样。 */
+  const [enabling, setEnabling] = useState<boolean | null>(null);
 
   const reload = async () => {
     const answered = await fetchPersonas();
@@ -88,7 +92,7 @@ export function PersonaPanel() {
     setNotice(null);
     const result = await send();
     if (result.ok) setLoad({ state: "ready", settings: result.value });
-    else setNotice(personaWriteFailed(reasonFor(result.failure)));
+    else setNotice({ text: personaWriteFailed(reasonFor(result.failure)), failed: true });
     setBusy(false);
     return result;
   };
@@ -125,9 +129,13 @@ export function PersonaPanel() {
           <input
             type="checkbox"
             data-persona-enabled=""
-            checked={settings.enabled}
+            checked={enabling ?? settings.enabled}
             disabled={busy}
-            onChange={(event) => void write(() => setPersonaEnabled(event.target.checked))}
+            onChange={(event) => {
+              const next = event.target.checked;
+              setEnabling(next);
+              void write(() => setPersonaEnabled(next)).then(() => setEnabling(null));
+            }}
           />
           {PERSONA_ENABLE_LABEL}
         </label>
@@ -135,8 +143,8 @@ export function PersonaPanel() {
       </div>
 
       {notice !== null && (
-        <p role="status" className="text-[13px] leading-5 text-[#9a5a00]">
-          {notice}
+        <p role="status" data-persona-notice={notice.failed ? "failed" : "saved"} className={`text-[13px] leading-5 ${notice.failed ? "text-[#9a5a00]" : "text-[#8d8277]"}`}>
+          {notice.text}
         </p>
       )}
 
@@ -153,7 +161,7 @@ export function PersonaPanel() {
             if (result.ok) {
               setLoad({ state: "ready", settings: result.value });
               setEditing(null);
-              setNotice(PERSONA_SAVED);
+              setNotice({ text: PERSONA_SAVED, failed: false });
             }
             setBusy(false);
             return result;
@@ -288,8 +296,8 @@ function PersonaEditor({
       {FIELDS.map((field) => {
         const id = `persona-${field}`;
         const problem = problems[field];
-        // 名称空着时不在一打开就标红：「请填写名称。」只在打过字又删光时说（保存照样灰着）。
-        const shown = problem !== null && !(field === "name" && form.name === "") ? problem : null;
+        // 一格什么都没填时不标红（一打开就满屏红字不像话；保存照样灰着）；只填了空白才说「请输入…」。
+        const shown = problem !== null && form[field] !== "" ? problem : null;
         const common = {
           id,
           value: form[field],
@@ -307,8 +315,8 @@ function PersonaEditor({
                 {counterOf(field, form)}
               </span>
             </div>
-            {MULTILINE.has(field) ? <textarea rows={field === "notes" ? 4 : field === "catchphrases" ? 3 : 2} {...common} /> : <input {...common} />}
-            {FIELD_HINTS[field] !== undefined && shown === null && <p className="mt-1 text-[11px] text-[#a09585]">{FIELD_HINTS[field]}</p>}
+            {field === "description" ? <textarea rows={8} placeholder={DESCRIPTION_PLACEHOLDER} {...common} /> : <input {...common} />}
+            {field === "description" && shown === null && <p className="mt-1 text-[11px] text-[#a09585]">{DESCRIPTION_HINT}</p>}
             {shown !== null && <p className="mt-1 text-[11px] text-[#a0524a]">{shown}</p>}
           </div>
         );

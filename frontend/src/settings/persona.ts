@@ -3,7 +3,8 @@ import type { Persona, PersonaDraft, PersonaSettings } from "../api/personas";
 /**
  * 「AI 人设」那一类的话和判断（单子 `orders/order-fe-persona.md`），一条 React 都不含。文案照 preamble「界面文案用常见软件的说法」。
  *
- * 上限同后端（be 单子「存储和接口」）：名称 1–20 字、性格 ≤200、语气 ≤200、口头禅 ≤10 条 × 每条 ≤30 字、补充说明 ≤1000。
+ * 作者 11-12 改「不要写死字段」：一个人设只有「名称」+「人设描述」（一个大的多行框，性格、语气、口头禅……都写在里面）。
+ * 两格都必填，上限同后端（be PERSONA IFACE 第二版 00ff70c）：名称 1–20 字、人设描述 1–2000 字。
  * 字数按字符数算（`Array.from`，同 Python `len`：一个汉字、一个 emoji 都算一个），前端先拦一道；后端还会拦，422 的话照样摆在表单里。
  * 前端拦的那几句和后端 422 `invalid_persona` 的 detail 一字不差（合同 `contracts/persona.json` 的 `settings.errors`）。
  */
@@ -33,75 +34,43 @@ export const personaDeleteMessage = (name: string): string => `确定删除人�
 export const personaLoadFailed = (reason: string): string => `无法读取人设：${reason}`;
 export const personaWriteFailed = (reason: string): string => `保存失败：${reason}`;
 
-export type PersonaField = "name" | "personality" | "tone" | "catchphrases" | "notes";
+export type PersonaField = "name" | "description";
 
 export const FIELD_LABELS: Readonly<Record<PersonaField, string>> = {
   name: "名称",
-  personality: "性格",
-  tone: "语气",
-  catchphrases: "口头禅",
-  notes: "补充说明",
+  description: "人设描述",
 };
 
-/** 输入框底下那一行灰字（只有要说明格式的那几格）。 */
-export const FIELD_HINTS: Readonly<Partial<Record<PersonaField, string>>> = {
-  catchphrases: "每行一个。",
-  notes: "其他想让 AI 注意的说话习惯。",
-};
+/** 人设描述那一格的占位文字：举个例子，告诉作者什么都能往里写。 */
+export const DESCRIPTION_PLACEHOLDER = "例如：说话冷静、话少，回答简短，偶尔反问；常说「且看」「罢了」。";
+/** 人设描述那一格底下那一行灰字。 */
+export const DESCRIPTION_HINT = "性格、语气、口头禅等都可以写在这里。";
 
 export const LIMITS = {
   name: 20,
-  personality: 200,
-  tone: 200,
-  catchphraseCount: 10,
-  catchphraseLength: 30,
-  notes: 1000,
+  description: 2000,
 } as const;
 
 /** 字数：按字符算（同后端 Python `len`）。 */
 export const charCount = (text: string): number => Array.from(text).length;
 
-/** 口头禅那一格（每行一个）拆成一条条：去掉首尾空白，空行不算。 */
-export function catchphrasesOf(text: string): string[] {
-  return text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "");
-}
+/** 表单里两格的原样。 */
+export type PersonaForm = { name: string; description: string };
 
-/** 表单里各格的原样（口头禅那一格是一整段字，每行一个）。 */
-export type PersonaForm = { name: string; personality: string; tone: string; catchphrases: string; notes: string };
+export const EMPTY_FORM: PersonaForm = { name: "", description: "" };
 
-export const EMPTY_FORM: PersonaForm = { name: "", personality: "", tone: "", catchphrases: "", notes: "" };
+export const formOf = (persona: Persona): PersonaForm => ({ name: persona.name, description: persona.description });
 
-export function formOf(persona: Persona): PersonaForm {
-  return {
-    name: persona.name,
-    personality: persona.personality,
-    tone: persona.tone,
-    catchphrases: persona.catchphrases.join("\n"),
-    notes: persona.notes,
-  };
-}
-
-export function draftOf(form: PersonaForm): PersonaDraft {
-  return {
-    name: form.name.trim(),
-    personality: form.personality.trim(),
-    tone: form.tone.trim(),
-    catchphrases: catchphrasesOf(form.catchphrases),
-    notes: form.notes.trim(),
-  };
-}
+/** 发出去的那一份：两格都去掉首尾空白（同后端）。 */
+export const draftOf = (form: PersonaForm): PersonaDraft => ({ name: form.name.trim(), description: form.description.trim() });
 
 /**
- * 每一格超没超、缺没缺：`null` 是这一格没问题。保存按钮在有任何一格不对时灰掉；后端照样会拦（重名只有后端知道）。
+ * 每一格超没超、缺没缺：`null` 是这一格没问题。保存按钮在有任何一格不对时灰掉；后端照样会拦（重名以后端那一份为准）。
  * `others`：别的人设的名称（编辑时不含自己），重名先在前端说一声。
  */
 export function formProblems(form: PersonaForm, others: readonly string[] = []): Readonly<Record<PersonaField, string | null>> {
   const draft = draftOf(form);
   const nameLength = charCount(draft.name);
-  const longPhrase = draft.catchphrases.find((one) => charCount(one) > LIMITS.catchphraseLength);
   return {
     name:
       nameLength === 0
@@ -111,30 +80,22 @@ export function formProblems(form: PersonaForm, others: readonly string[] = []):
           : others.includes(draft.name)
             ? "已有同名的人设。"
             : null,
-    personality: charCount(draft.personality) > LIMITS.personality ? `性格不能超过 ${LIMITS.personality} 个字。` : null,
-    tone: charCount(draft.tone) > LIMITS.tone ? `语气不能超过 ${LIMITS.tone} 个字。` : null,
-    catchphrases:
-      draft.catchphrases.length > LIMITS.catchphraseCount
-        ? `口头禅最多 ${LIMITS.catchphraseCount} 条。`
-        : longPhrase !== undefined
-          ? `每条口头禅不能超过 ${LIMITS.catchphraseLength} 个字。`
+    description:
+      draft.description === ""
+        ? "请输入人设描述。"
+        : charCount(draft.description) > LIMITS.description
+          ? `人设描述不能超过 ${LIMITS.description} 个字。`
           : null,
-    notes: charCount(draft.notes) > LIMITS.notes ? `补充说明不能超过 ${LIMITS.notes} 个字。` : null,
   };
 }
 
-/** 计数那一行：「12/200」；口头禅说条数「3/10 条」。 */
-export function counterOf(field: PersonaField, form: PersonaForm): string {
-  if (field === "catchphrases") return `${catchphrasesOf(form.catchphrases).length}/${LIMITS.catchphraseCount} 条`;
-  const limit = field === "name" ? LIMITS.name : field === "notes" ? LIMITS.notes : LIMITS[field];
-  return `${charCount(form[field].trim())}/${limit}`;
-}
+/** 计数那一行：「12/2000」。 */
+export const counterOf = (field: PersonaField, form: PersonaForm): string => `${charCount(form[field].trim())}/${LIMITS[field]}`;
 
-/** 列表里每一行名称下面那一句：性格 · 语气，空的那一格不写；都空写「未填写性格和语气」。太长截断。 */
-export function personaSummary(persona: Pick<Persona, "personality" | "tone">, max = 40): string {
-  const parts = [persona.personality.trim(), persona.tone.trim()].filter((one) => one !== "");
-  if (parts.length === 0) return "未填写性格和语气";
-  const text = parts.join(" · ");
+/** 列表里每一行名称下面那一句：人设描述开头一截（换行当空格），太长截断；空的写「未填写人设描述」。 */
+export function personaSummary(persona: Pick<Persona, "description">, max = 40): string {
+  const text = persona.description.replace(/\s+/g, " ").trim();
+  if (text === "") return "未填写人设描述";
   const chars = Array.from(text);
   return chars.length > max ? `${chars.slice(0, max).join("")}…` : text;
 }

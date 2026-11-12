@@ -115,34 +115,32 @@ export function parseStoredPersona(value: unknown): RoundPersona | null {
  * - done：收尾，`text` 换掉 delta 拼的字；`skipped`（这一轮没有回复文字、主请求出错）当没用人设——不改写、不落库，刷新以后也没有这一格。
  */
 export function scanPersona(values: readonly unknown[]): RoundPersona | null {
-  let held: RoundPersona | null = null;
-  for (const value of values) {
-    if (!isObject(value)) continue;
-    const phase = str(value.phase);
-    if (phase === "waiting") {
-      held = { name: str(value.personaName) ?? "", status: "pending", text: "", original: "", message: null, usage: null };
-    } else if (phase === "writing") {
-      held = held ?? { name: "", status: "pending", text: "", original: "", message: null, usage: null };
-    } else if (phase === "delta") {
-      const delta = str(value.delta) ?? "";
-      held = held === null ? { name: "", status: "pending", text: delta, original: "", message: null, usage: null } : { ...held, text: held.text + delta };
-    } else if (phase === "done") {
-      const status = str(value.status);
-      if (status === "skipped" || status === null || !STORED_STATUSES.has(status)) {
-        held = null;
-        continue;
-      }
-      held = {
-        name: str(value.name) ?? held?.name ?? "",
-        status: status as RoundPersonaStatus,
-        text: str(value.text) ?? held?.text ?? "",
-        original: str(value.originalText) ?? "",
-        message: str(value.message),
-        usage: parsePersonaUsage(value.usage),
-      };
-    }
+  return values.reduce<RoundPersona | null>(stepPersona, null);
+}
+
+const pendingPersona = (name: string, text: string): RoundPersona => ({ name, status: "pending", text, original: "", message: null, usage: null });
+
+/** 一块 `navelstar.persona` 落到这一刻的样子上（认不出的块原样跳过）。 */
+function stepPersona(held: RoundPersona | null, value: unknown): RoundPersona | null {
+  if (!isObject(value)) return held;
+  const phase = str(value.phase);
+  if (phase === "waiting") return pendingPersona(str(value.personaName) ?? "", "");
+  if (phase === "writing") return held ?? pendingPersona("", "");
+  if (phase === "delta") {
+    const delta = str(value.delta) ?? "";
+    return held === null ? pendingPersona("", delta) : { ...held, text: held.text + delta };
   }
-  return held;
+  if (phase !== "done") return held;
+  const status = str(value.status);
+  if (status === null || !STORED_STATUSES.has(status)) return null;
+  return {
+    name: str(value.name) ?? held?.name ?? "",
+    status: status as RoundPersonaStatus,
+    text: str(value.text) ?? held?.text ?? "",
+    original: str(value.originalText) ?? "",
+    message: str(value.message),
+    usage: parsePersonaUsage(value.usage),
+  };
 }
 
 /** 原回复那一段（「查看原回复」、退回的两种画它）：先看后端给的 `originalText`，没有时退回的那两种 `text` 就是原回复。 */

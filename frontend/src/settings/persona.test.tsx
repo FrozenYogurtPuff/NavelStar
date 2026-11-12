@@ -2,12 +2,12 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { describe, expect, it, vi } from "vitest";
 import { PersonaPanel } from "./PersonaPanel";
 import {
+  DESCRIPTION_PLACEHOLDER,
   LIMITS,
   PERSONA_EMPTY,
   PERSONA_ENABLE_LABEL,
   PERSONA_NONE_SELECTED,
   PERSONA_OFF_NOTE,
-  catchphrasesOf,
   charCount,
   counterOf,
   formProblems,
@@ -16,11 +16,11 @@ import {
 } from "./persona";
 
 /**
- * 设置里「AI 人设」那一类（单子 `orders/order-fe-persona.md`）。假服务照合同 `contracts/persona.json` 的路由和规矩：回包整份、同一时间只用一个、
- * 删掉正在用的那一个 activeId 变 null、关开关不删人设、重名 422 `invalid_persona`。
+ * 设置里「AI 人设」那一类（单子 `orders/order-fe-persona.md`；作者 11-12 改成名称 + 人设描述）。假服务照合同 `contracts/persona.json` 的路由和规矩：
+ * 回包整份、同一时间只用一个、删掉正在用的那一个 activeId 变 null、关开关不删人设、重名 422 `invalid_persona`。
  */
 
-type Persona = { id: string; name: string; personality: string; tone: string; catchphrases: string[]; notes: string; updatedAt: string };
+type Persona = { id: string; name: string; description: string; updatedAt: string };
 type State = { enabled: boolean; activeId: string | null; personas: Persona[] };
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -74,46 +74,38 @@ function personaServer(initial: State) {
   return { state, calls };
 }
 
-const SHEN: Persona = {
-  id: "p-shen",
-  name: "沈砚",
-  personality: "冷静、话少",
-  tone: "简短，偶尔反问",
-  catchphrases: ["且看", "罢了"],
-  notes: "",
-  updatedAt: "2026-11-12T09:00:00Z",
-};
-const QING: Persona = { id: "p-qing", name: "青绫", personality: "活泼", tone: "带笑", catchphrases: [], notes: "", updatedAt: "2026-11-12T09:00:00Z" };
+const SHEN_DESCRIPTION = "冷静、话少，回答简短，偶尔反问。\n口头禅：且看、罢了。";
+const SHEN: Persona = { id: "p-shen", name: "沈砚", description: SHEN_DESCRIPTION, updatedAt: "2026-11-12T09:00:00Z" };
+const QING: Persona = { id: "p-qing", name: "青绫", description: "活泼，说话带笑。", updatedAt: "2026-11-12T09:00:00Z" };
 
 const row = (id: string) => document.querySelector<HTMLElement>(`[data-persona-row="${id}"]`);
 const enabled = () => screen.getByRole("checkbox", { name: PERSONA_ENABLE_LABEL });
 
 describe("人设的话和判断（persona.ts）", () => {
-  it("字数按字符算（同后端 Python len），口头禅每行一条、空行不算", () => {
+  it("字数按字符算（同后端 Python len）", () => {
     expect(charCount("沈砚👀")).toBe(3);
-    expect(catchphrasesOf(" 且看 \n\n罢了\n")).toEqual(["且看", "罢了"]);
   });
 
-  it("上限同后端：名称 1–20、性格 / 语气 ≤200、口头禅 ≤10 条 × ≤30、补充说明 ≤1000；重名先在前端说", () => {
-    const form = (patch: Partial<PersonaForm>): PersonaForm => ({ name: "沈砚", personality: "", tone: "", catchphrases: "", notes: "", ...patch });
+  it("两格都必填、上限同后端（00ff70c 那五句）：名称 1–20、人设描述 1–2000；重名先在前端说；首尾空白不算", () => {
+    const form = (patch: Partial<PersonaForm>): PersonaForm => ({ name: "沈砚", description: "冷静。", ...patch });
     expect(Object.values(formProblems(form({}))).every((one) => one === null)).toBe(true);
     expect(formProblems(form({ name: "" })).name).toBe("请输入人设名称。");
+    expect(formProblems(form({ name: "   " })).name).toBe("请输入人设名称。");
     expect(formProblems(form({ name: "字".repeat(LIMITS.name + 1) })).name).toBe("人设名称不能超过 20 个字。");
     expect(formProblems(form({ name: "字".repeat(LIMITS.name) })).name).toBeNull();
-    expect(formProblems(form({ personality: "字".repeat(201) })).personality).toBe("性格不能超过 200 个字。");
-    expect(formProblems(form({ tone: "字".repeat(201) })).tone).toBe("语气不能超过 200 个字。");
-    expect(formProblems(form({ catchphrases: Array.from({ length: 11 }, (_, i) => `第${i}句`).join("\n") })).catchphrases).toBe("口头禅最多 10 条。");
-    expect(formProblems(form({ catchphrases: "字".repeat(31) })).catchphrases).toBe("每条口头禅不能超过 30 个字。");
-    expect(formProblems(form({ notes: "字".repeat(1001) })).notes).toBe("补充说明不能超过 1000 个字。");
+    expect(formProblems(form({ description: "" })).description).toBe("请输入人设描述。");
+    expect(formProblems(form({ description: " \n " })).description).toBe("请输入人设描述。");
+    expect(formProblems(form({ description: "字".repeat(LIMITS.description + 1) })).description).toBe("人设描述不能超过 2000 个字。");
+    expect(formProblems(form({ description: ` ${"字".repeat(LIMITS.description)}\n` })).description).toBeNull();
     expect(formProblems(form({}), ["沈砚"]).name).toBe("已有同名的人设。");
   });
 
-  it("计数那一行、列表里那一句摘要", () => {
-    const form: PersonaForm = { name: "沈砚", personality: "冷静", tone: "", catchphrases: "且看\n罢了", notes: "" };
-    expect(counterOf("name", form)).toBe("2/20");
-    expect(counterOf("catchphrases", form)).toBe("2/10 条");
-    expect(personaSummary(SHEN)).toBe("冷静、话少 · 简短，偶尔反问");
-    expect(personaSummary({ personality: "", tone: "" })).toBe("未填写性格和语气");
+  it("计数那一行、列表里那一句摘要（描述开头一截，换行当空格）", () => {
+    expect(counterOf("name", { name: "沈砚", description: "" })).toBe("2/20");
+    expect(counterOf("description", { name: "", description: SHEN_DESCRIPTION })).toBe(`${charCount(SHEN_DESCRIPTION)}/2000`);
+    expect(personaSummary(SHEN)).toBe("冷静、话少，回答简短，偶尔反问。 口头禅：且看、罢了。");
+    expect(personaSummary({ description: "字".repeat(41) })).toBe(`${"字".repeat(40)}…`);
+    expect(personaSummary({ description: " \n" })).toBe("未填写人设描述");
   });
 });
 
@@ -160,6 +152,30 @@ describe("设置里「AI 人设」那一类", () => {
     ]);
   });
 
+  it("开关点下去回包还没到：先画成勾上的样子（不弹回去）；回包是失败 → 弹回原样、说一句", async () => {
+    let answer: (response: Response) => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (method === "GET") return json(200, { enabled: false, activeId: null, personas: [SHEN] });
+        expect(String(input)).toMatch(/\/settings\/personas\/enabled$/);
+        return new Promise<Response>((resolve) => {
+          answer = resolve;
+        });
+      }),
+    );
+    render(<PersonaPanel />);
+    await waitFor(() => expect(enabled()).not.toBeChecked());
+    fireEvent.click(enabled());
+    expect(enabled()).toBeChecked();
+    expect(enabled()).toBeDisabled();
+    answer(json(500, { error: "settings_write_failed", detail: "写设置失败。" }));
+    await waitFor(() => expect(enabled()).not.toBeChecked());
+    expect(enabled()).toBeEnabled();
+    expect(screen.getByText(/^保存失败：/)).toBeInTheDocument();
+  });
+
   it("新建：字数计数、超长时保存灰掉；后端 422（重名）那一句摆在表单里，字不清", async () => {
     const { state } = personaServer({ enabled: true, activeId: null, personas: [SHEN] });
     render(<PersonaPanel />);
@@ -175,34 +191,45 @@ describe("设置里「AI 人设」那一类", () => {
     // 前端认得出重名：先说一句、保存灰着。
     expect(within(form).getByText("已有同名的人设。")).toBeInTheDocument();
     fireEvent.change(within(form).getByLabelText("名称"), { target: { value: "程录事" } });
-    fireEvent.change(within(form).getByLabelText("口头禅"), { target: { value: "且慢\n此事有蹊跷" } });
-    expect(form.querySelector('[data-persona-counter="catchphrases"]')).toHaveTextContent("2/10 条");
+    fireEvent.change(within(form).getByLabelText("人设描述"), { target: { value: "谨慎。\n口头禅：且慢、此事有蹊跷。" } });
+    expect(form.querySelector('[data-persona-counter="description"]')).toHaveTextContent("17/2000");
     // 后端那一份里这会儿已经有了同名的（前端那一份是旧的）：422 那一句摆在表单里。
     state.personas.push({ ...QING, id: "p-x", name: "程录事" });
     fireEvent.click(save);
     expect(await within(form).findByRole("alert")).toHaveTextContent("保存失败：已有同名的人设。");
     expect(within(form).getByLabelText("名称")).toHaveValue("程录事");
-    expect(within(form).getByLabelText("口头禅")).toHaveValue("且慢\n此事有蹊跷");
+    expect(within(form).getByLabelText("人设描述")).toHaveValue("谨慎。\n口头禅：且慢、此事有蹊跷。");
   });
 
-  it("新建成了：回到列表、多了这一条；编辑：改名存下", async () => {
-    const { state } = personaServer({ enabled: true, activeId: null, personas: [SHEN] });
+  it("表单只有名称 + 人设描述两格；描述是多行框、带占位的例子", async () => {
+    personaServer({ enabled: true, activeId: null, personas: [] });
     render(<PersonaPanel />);
     fireEvent.click(await screen.findByRole("button", { name: /新建人设/ }));
     const form = screen.getByRole("form", { name: "新建人设" });
-    fireEvent.change(within(form).getByLabelText("名称"), { target: { value: "程录事" } });
-    fireEvent.change(within(form).getByLabelText("性格"), { target: { value: "谨慎" } });
-    fireEvent.change(within(form).getByLabelText("口头禅"), { target: { value: "且慢\n\n此事有蹊跷" } });
+    expect([...form.querySelectorAll("[data-persona-field]")].map((one) => one.getAttribute("data-persona-field"))).toEqual(["name", "description"]);
+    const description = within(form).getByLabelText("人设描述");
+    expect(description.tagName).toBe("TEXTAREA");
+    expect(description).toHaveAttribute("placeholder", DESCRIPTION_PLACEHOLDER);
+  });
+
+  it("新建成了：回到列表、多了这一条（发出去的是去掉首尾空白的两格）；编辑：改名存下", async () => {
+    const { state, calls } = personaServer({ enabled: true, activeId: null, personas: [SHEN] });
+    render(<PersonaPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: /新建人设/ }));
+    const form = screen.getByRole("form", { name: "新建人设" });
+    fireEvent.change(within(form).getByLabelText("名称"), { target: { value: " 程录事 " } });
+    fireEvent.change(within(form).getByLabelText("人设描述"), { target: { value: "谨慎。\n\n口头禅：且慢。\n" } });
     fireEvent.click(within(form).getByRole("button", { name: "保存" }));
     await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
-    expect(state.personas.find((p) => p.name === "程录事")).toMatchObject({ personality: "谨慎", catchphrases: ["且慢", "此事有蹊跷"] });
+    expect(calls.find((call) => call.method === "POST")?.body).toEqual({ name: "程录事", description: "谨慎。\n\n口头禅：且慢。" });
+    expect(state.personas.find((p) => p.name === "程录事")).toMatchObject({ description: "谨慎。\n\n口头禅：且慢。" });
     fireEvent.click(within(row("p-shen")!).getByRole("button", { name: "编辑" }));
     const edit = screen.getByRole("form", { name: "编辑人设" });
-    expect(within(edit).getByLabelText("口头禅")).toHaveValue("且看\n罢了");
+    expect(within(edit).getByLabelText("人设描述")).toHaveValue(SHEN_DESCRIPTION);
     fireEvent.change(within(edit).getByLabelText("名称"), { target: { value: "沈砚之" } });
     fireEvent.click(within(edit).getByRole("button", { name: "保存" }));
     await waitFor(() => expect(row("p-shen")).toHaveTextContent("沈砚之"));
-    expect(state.personas.find((p) => p.id === "p-shen")?.name).toBe("沈砚之");
+    expect(state.personas.find((p) => p.id === "p-shen")).toMatchObject({ name: "沈砚之", description: SHEN_DESCRIPTION });
   });
 
   it("删正在用的那一个：先问一句；删了以后没选人设，顶上说「未选择人设」", async () => {
