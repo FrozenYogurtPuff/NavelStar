@@ -139,12 +139,12 @@ test("探针 B：新建一章、写字、加一拍，删掉 → 时间线上那�
   await expect(detail).toContainText("连带删除");
   await shoot(history, "1-timeline-deletion.png");
   await detail.locator("[data-deletion-restore]").click();
-  await expect(history.getByRole("status").first()).toContainText("已拿回");
+  await expect(history.getByRole("status").first()).toContainText("已撤回删除");
   const back = (await book(world)).chapters.find((one) => one.id === CHAPTER.id);
   expect(back?.text).toBe(before.text);
   expect(back?.beats.map((beat) => [beat.id, beat.title, beat.range])).toEqual(before.beats.map((beat) => [beat.id, beat.title, beat.range]));
   // 拿回过的那一条还在时间线上，标「已拿回」。
-  await expect(row).toContainText("已拿回");
+  await expect(row).toContainText("已撤回删除");
 });
 
 test("探针 C：删时间点「青绫抵司」（t3）→ 拿回 → 沈砚在 t3 那一刻的说明回来了", async ({ page, world }) => {
@@ -159,7 +159,7 @@ test("探针 C：删时间点「青绫抵司」（t3）→ 拿回 → 沈砚在 
   const history = await openHistory(page);
   await deletionRow(history, "青绫抵司").click();
   await history.locator("[data-deletion-restore]").click();
-  await expect(history.getByRole("status").first()).toContainText("已拿回");
+  await expect(history.getByRole("status").first()).toContainText("已撤回删除");
   const now = await book(world);
   expect(now.timeNodes.some((one) => one.id === "t3")).toBe(true);
   expect(now.concepts.find((one) => one.id === "k1")?.snapshots?.t3).toBe(said);
@@ -178,7 +178,7 @@ test("删章：删完当场 ⌘Z 回到删之前", async ({ page, world }) => {
   await page.mouse.move(2, 2);
   await page.screenshot({ path: resolve(SHOTS, "2-undo-bar-after-delete.png"), animations: "disabled" });
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(undoBar(page)).toContainText("已恢复");
+  await expect(undoBar(page)).toContainText("已撤回删除");
   const back = (await book(world)).chapters.find((one) => one.id === "c2");
   expect(back?.text).toBe(before.text);
   expect(back?.beats.map((beat) => beat.id)).toEqual(before.beats.map((beat) => beat.id));
@@ -193,7 +193,7 @@ test("删时间点：删完当场 ⌘Z 回到删之前", async ({ page, world })
   await deleteTimePoint(page, "t3");
   await expect.poll(async () => (await book(world)).timeNodes.some((one) => one.id === "t3")).toBe(false);
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(undoBar(page)).toContainText("已恢复");
+  await expect(undoBar(page)).toContainText("已撤回删除");
   const now = await book(world);
   expect(now.timeNodes.some((one) => one.id === "t3")).toBe(true);
   expect(now.concepts.find((one) => one.id === "k1")?.snapshots?.t3).toBe(said);
@@ -206,7 +206,7 @@ test("删关系卡：删完当场 ⌘Z 回到删之前", async ({ page, world })
   await deleteWorldRow(page, "rel1");
   await expect.poll(async () => (await book(world)).relations.some((one) => one.id === "rel1")).toBe(false);
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(undoBar(page)).toContainText("已恢复");
+  await expect(undoBar(page)).toContainText("已撤回删除");
   expect((await book(world)).relations.find((one) => one.id === "rel1")).toEqual(before);
 });
 
@@ -235,7 +235,7 @@ test("关系卡：先删关系卡、再删它一头的设定卡 → 拿回关系
   await expect(depends.getByRole("checkbox")).toBeChecked();
   await shoot(history, "3-cannot-restore-depends.png");
   await depends.locator("[data-deletion-restore-with]").click();
-  await expect(history.getByRole("status").first()).toContainText("已拿回");
+  await expect(history.getByRole("status").first()).toContainText("已撤回删除");
   const now = await book(world);
   expect(now.concepts.some((one) => one.id === end)).toBe(true);
   expect(now.relations.find((one) => one.id === "rel1")).toEqual(relation);
@@ -275,7 +275,7 @@ test("拿回时有一笔刚打的字没存上：先等它存上才拿回，那�
   await page.waitForTimeout(1500);
   expect((await book(world)).chapters.some((one) => one.id === "c2")).toBe(false);
   release();
-  await expect(history.getByRole("status").first()).toContainText("已拿回", { timeout: 15_000 });
+  await expect(history.getByRole("status").first()).toContainText("已撤回删除", { timeout: 15_000 });
   const now = await book(world);
   expect(now.chapters.some((one) => one.id === "c2")).toBe(true);
   expect(now.chapters.find((one) => one.id === "c1")?.text).toContain(words);

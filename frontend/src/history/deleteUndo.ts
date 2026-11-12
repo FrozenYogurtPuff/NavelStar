@@ -89,8 +89,9 @@ export function useLatestDelete(): DeleteUndoEntry | null {
 /** 删完那一刻底下那一句：「已删除「X」」（常见软件的说法）。 */
 export const deletedLine = (label: string): string => `已删除「${label}」`;
 export const undoDeleteLabel = (label: string): string => `撤回删除「${label}」`;
-export const undoneLine = (label: string): string => `「${label}」已恢复。`;
+/** 撤回成了（单 copy-pass B 段：「已撤回删除「X」。」，~~「X」已恢复。~~）。 */
+export const undoneLine = (label: string): string => `已撤回删除「${label}」。`;
 /** 删除那一笔没存上（回滚了）：东西本来就还在。 */
-export const notDeletedLine = (label: string): string => `删除「${label}」没有保存成功，它还在。`;
+export const notDeletedLine = (label: string): string => `删除「${label}」保存失败，内容仍在。`;
 /** 撤回失败那一句的前缀（同 `timeline.ts` 的 `RESTORE_FAILED`，后面接 `actionFailedLine` 那一句原因）。 */
-export const UNDO_FAILED = "没能撤回：";
+export const UNDO_FAILED = "撤回删除失败：";

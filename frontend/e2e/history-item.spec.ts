@@ -7,12 +7,12 @@ import { startSampleWorld, type World } from "./lib/world";
 /**
  * 每样单独拿回、按样东西查（EXP-BATCH12 单 31 第二步；单子 `orders/order-fe-history-tm.md` 第二步，合同 `contracts/history-item.json`）。真后端、样书。
  *
- * 1. 探针 A：早上存过一份（c5 有字）；之后改了 c1、删了 c5 →「早上」那一份「和当前比」里点开 c5「只拿回这一样」→ 确认框说会放回原来的位置
+ * 1. 探针 A：早上存过一份（c5 有字）；之后改了 c1、删了 c5 →「早上」那一份「和当前比」里点开 c5「只恢复当前项」→ 确认框说会放回原来的位置
  *    → 拿回：c5 回来、字在；今天 c1 那一笔还在；多了一份「还原前」（拿回本身能从历史退回去）。
- * 2. 沈砚的历史：早上、中午各存一份，说明各不同 → 设定卡那一栏「这张卡的历史」→ 列出各份里的样子 → 从早上那一份「只拿回这一版」→ 说明回到早上那样。
+ * 2. 沈砚的历史：早上、中午各存一份，说明各不同 → 设定卡那一栏「此卡历史」→ 列出各份里的样子 → 从早上那一份「恢复到此版本」→ 说明回到早上那样。
  * 3. 比对里搜和筛：下午那一份相比早上删了一章（第 5 章「火班」）、改了沈砚、加了一章 → 搜「沈砚」只剩沈砚那一条；只看「删掉」只剩删掉的那一章。
  * 4. 拿回时有一笔刚打的字没存上（那一笔存档压在半路）：先等它存上才拿回，那几个字还在。
- * 5. 时间点、计划节点也从自己身上看历史：时间轴详情「这个时间点的历史」、节点详情抬头「这个节点的历史」（章走面板原来的「本章」那一档）。
+ * 5. 时间点、计划节点也从自己身上看历史：时间轴详情「此时间点历史」、节点详情抬头「此节点历史」（章走面板原来的「本章」那一档）。
  *
  * 截图在仓库的 `.tmp/history-item/`：拿回一样的确认、一样东西的历史、搜和筛；时间点、计划节点那两个入口的位置。
  */
@@ -69,7 +69,7 @@ async function openHistory(page: Page): Promise<Locator> {
   return history;
 }
 
-/** 点存下的那一份。「当前」那一行不算：它底下那句会写「和「下午」一样」，按字找会先找到它。 */
+/** 点存下的那一份。「当前」那一行不算：它底下那句会写「与「下午」相同」，按字找会先找到它。 */
 async function pickVersion(history: Locator, label: string) {
   await history.locator("[data-version-id]:not([data-version-id='current'])").filter({ hasText: label }).first().click();
 }
@@ -98,7 +98,7 @@ async function takeBackC5FromMorning(page: Page, history: Locator) {
   await history.getByRole("button", { name: "和当前比", exact: true }).click();
   await history.locator('[data-change-row="chapter:c5"]').click();
   await history.locator('[data-take-back-item="chapter:c5"]').click();
-  const dialog = page.getByRole("dialog", { name: "只拿回这一样" });
+  const dialog = page.getByRole("dialog", { name: "只恢复当前项" });
   await expect(dialog.locator("[data-take-back-action]")).toContainText("放回原来的位置");
   return dialog;
 }
@@ -112,14 +112,14 @@ test("探针 A：早上那一份里「只拿回」被删的 c5 → 回来、字�
   await shoot(dialog, "1-take-back-confirm.png");
   await dialog.locator("[data-take-back-run]").click();
   await expect(dialog).toHaveCount(0);
-  await expect(history.getByRole("status").first()).toContainText("已拿回");
+  await expect(history.getByRole("status").first()).toContainText("已恢复");
   const now = await book(world);
   expect(now.chapters.find((one) => one.id === "c5")?.text).toBe(C5_TEXT);
   expect(now.chapters.find((one) => one.id === "c1")?.text).toBe(c1);
   expect((await versions(world)).filter((one) => one.source === "before-restore").length).toBe(before + 1);
 });
 
-test("沈砚的历史：设定卡那一栏「这张卡的历史」列出各份里的样子，从早上那一份「只拿回这一版」", async ({ page, world }) => {
+test("沈砚的历史：设定卡那一栏「此卡历史」列出各份里的样子，从早上那一份「恢复到此版本」", async ({ page, world }) => {
   await setDescription(world, "早上的说明。");
   await save(world, "早上");
   await setDescription(world, "中午的说明。");
@@ -137,11 +137,11 @@ test("沈砚的历史：设定卡那一栏「这张卡的历史」列出各份�
   const morning = view.locator("[data-item-version]").filter({ hasText: "早上" });
   const noon = view.locator("[data-item-version]").filter({ hasText: "中午" });
   await expect(morning).toBeVisible();
-  await expect(noon).toContainText("改过");
+  await expect(noon).toContainText("此版本修改");
   await shoot(history, "2-item-history.png");
   await morning.locator("[data-item-take-back]").click();
-  const dialog = page.getByRole("dialog", { name: "只拿回这一样" });
-  await expect(dialog.locator("[data-take-back-action]")).toContainText("换回这一份里的样子");
+  const dialog = page.getByRole("dialog", { name: "只恢复当前项" });
+  await expect(dialog.locator("[data-take-back-action]")).toContainText("将恢复为此版本中的内容");
   await dialog.locator("[data-take-back-run]").click();
   await expect(dialog).toHaveCount(0);
   expect((await book(world)).concepts.find((one) => one.id === "k1")?.description).toBe("早上的说明。");
@@ -167,7 +167,7 @@ test("比对里搜和筛：搜「沈砚」只剩沈砚那一条；只看「删�
   await shoot(history, "3-search-filter.png");
 
   await history.locator("[data-compare-search]").fill("");
-  await history.getByRole("group", { name: "只看" }).getByRole("button", { name: "删掉", exact: true }).click();
+  await history.getByRole("group", { name: "只看" }).getByRole("button", { name: "删除", exact: true }).click();
   await expect(rows.filter({ hasText: "火班" })).toBeVisible();
   await expect(rows.filter({ hasText: "沈砚" })).toHaveCount(0);
   await expect(rows.filter({ hasText: "雨夜追查" })).toHaveCount(0);
@@ -210,7 +210,7 @@ test("拿回时有一笔刚打的字没存上：先等它存上才拿回，那�
   expect(now.chapters.find((one) => one.id === "c3")?.text).toContain(words);
 });
 
-test("时间点从自己身上看历史：时间轴详情「这个时间点的历史」→ 右边是 t3 在各份里的样子", async ({ page, world }) => {
+test("时间点从自己身上看历史：时间轴详情「此时间点历史」→ 右边是 t3 在各份里的样子", async ({ page, world }) => {
   await save(world, "早上");
   await page.goto("/");
   await page.getByRole("button", { name: "故事计划", exact: true }).click();
@@ -219,7 +219,7 @@ test("时间点从自己身上看历史：时间轴详情「这个时间点的�
   if (!(await row.isVisible())) await page.locator('[data-row-id="sf3"] button').first().click();
   await row.click();
   const entry = page.locator('[data-item-history-entry="timeNode:t3"]');
-  await expect(entry).toHaveText("这个时间点的历史");
+  await expect(entry).toHaveText("此时间点历史");
   await shoot(entry.locator("xpath=ancestor::div[contains(@class,'rounded-2xl')][1]"), "4-time-point-entry.png");
   await entry.click();
   const view = page.getByRole("dialog", { name: "历史版本" }).locator('[data-item-history-view="timeNode:t3"]');
@@ -227,7 +227,7 @@ test("时间点从自己身上看历史：时间轴详情「这个时间点的�
   await expect(view.locator("[data-item-version]").filter({ hasText: "早上" })).toBeVisible();
 });
 
-test("计划节点从自己身上看历史：节点详情抬头「这个节点的历史」→ 右边是这个节点在各份里的样子", async ({ page, world }) => {
+test("计划节点从自己身上看历史：节点详情抬头「此节点历史」→ 右边是这个节点在各份里的样子", async ({ page, world }) => {
   await save(world, "早上");
   await page.goto("/");
   await page.getByRole("button", { name: "故事计划", exact: true }).click();
@@ -236,7 +236,7 @@ test("计划节点从自己身上看历史：节点详情抬头「这个节点�
   await outline.getByRole("region", { name: "主线", exact: true }).getByRole("textbox", { name: "1 标题", exact: true }).click();
   const details = page.getByRole("complementary", { name: "节点详情" });
   const entry = details.locator('[data-item-history-entry^="planNode:"]');
-  await expect(entry).toHaveText("这个节点的历史");
+  await expect(entry).toHaveText("此节点历史");
   await shoot(details, "5-plan-node-entry.png");
   await entry.click();
   const view = page.getByRole("dialog", { name: "历史版本" }).locator('[data-item-history-view^="planNode:"]');

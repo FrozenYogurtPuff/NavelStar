@@ -139,13 +139,13 @@ export type SummaryLine = { text: string; faint: boolean };
  * 这一份自己的文件没了（还原它也会失败），后者是它下面那一份没了——说成「前一份不在了」是句假话（H1 报告第 8 节）。
  */
 const STATUS_SENTENCE: Record<Exclude<HistorySummary["status"], "ok">, string> = {
-  first: "最早的一份",
-  "base-missing": "前一份已经不在了，看不出改了什么",
-  missing: "这一份的文件不在了",
+  first: "最早的版本",
+  "base-missing": "上一版本已不存在，无法比较",
+  missing: "此版本的文件已不存在",
 };
 
 /** `ok` 但一样都没变。 */
-export const NOTHING_CHANGED = "和上一份没有差别";
+export const NOTHING_CHANGED = "与上一版本没有差别";
 
 /**
  * 一份的摘要写成一行：「3 章 · +1,240 / −86 字 · 设定卡 2 · 计划节点 1」。
@@ -181,12 +181,12 @@ export function currentSummaryLine(
   latestTitle: string | null,
 ): SummaryLine | null {
   if (load === null) return null;
-  if (!load.ok) return { text: `看不出比最近一份改了什么：${reasonOf(load.failure)}`, faint: true };
+  if (!load.ok) return { text: `与最近的版本比较失败：${reasonOf(load.failure)}`, faint: true };
   const current = load.value;
   if (current.identical) {
-    return { text: `和「${latestTitle ?? "最近一份"}」一样`, faint: true };
+    return { text: latestTitle === null ? "与最近的版本相同" : `与「${latestTitle}」相同`, faint: true };
   }
-  if (current.summary.status === "first") return { text: "还没有存下任何一份", faint: true };
+  if (current.summary.status === "first") return { text: "还没有保存任何版本", faint: true };
   return summaryLine(current.summary);
 }
 
@@ -198,15 +198,16 @@ export function currentSummaryLine(
 export type ChangeDirection = "since" | "restore";
 
 const CHANGE_VERBS: Record<ChangeDirection, Record<HistoryChange["change"], string>> = {
-  since: { added: "新增", deleted: "删掉", changed: "改了" },
-  // from=current → to=这一份：`added` 是这一份有、现在没有的——还原之后它会回来。
-  restore: { added: "还原后会多出", deleted: "还原后会没了", changed: "会改回" },
+  // 单 copy-pass B 段：比对筛选、每一条前面的动词统一成「新增 / 修改 / 删除」（~~新增 / 删掉 / 改了~~）。
+  since: { added: "新增", deleted: "删除", changed: "修改" },
+  // from=current → to=这一份：`added` 是这一份有、现在没有的——还原之后它会回来。~~还原后会多出 / 还原后会没了 / 会改回~~
+  restore: { added: "还原后新增", deleted: "还原后删除", changed: "还原后修改" },
 };
 
 /** 详情里那一节的抬头。 */
 export const SECTION_TITLE: Record<ChangeDirection, string> = {
-  since: "这一份相比上一份改了什么",
-  restore: "还原到这一份会改掉什么",
+  since: "此版本相比上一版本的修改",
+  restore: "还原到此版本后的变化",
 };
 
 export type ChangeRow = {
@@ -290,16 +291,16 @@ function changeRow(change: HistoryChange, direction: ChangeDirection): ChangeRow
 }
 
 /** 两份之间一样都没变。 */
-export const NO_CHANGES = "和上一份没有差别。";
+export const NO_CHANGES = "与上一版本没有差别。";
 /** 「和当前比」一样都没变：还原到这一份什么都不会变。 */
-export const NO_CHANGES_TO_RESTORE = "和现在一模一样，还原到这一份什么都不会变。";
+export const NO_CHANGES_TO_RESTORE = "与当前内容相同，还原到此版本不会有任何变化。";
 
 /**
  * 详情那一节比不出来时说什么（这一份的摘要不是 `ok`）：照列表那一行的话说，不报错。`first` 那一份没有「上一份」，
  * 要说清是没得比，不是出了错。
  */
 export function sectionStatusSentence(status: Exclude<HistorySummary["status"], "ok">): string {
-  if (status === "first") return "这是最早的一份，没有更早的可比。";
+  if (status === "first") return "这是最早的版本，没有更早的版本可比较。";
   return `${STATUS_SENTENCE[status]}。`;
 }
 
@@ -387,8 +388,9 @@ function hasValue(field: HistoryFieldName, value: HistoryFieldValue): boolean {
 
 function fieldView(kind: HistoryKind, field: HistoryFieldDetail, index: number): FieldView {
   const word = fieldWord(kind, field.field);
+  // 卡在某一刻那一版：照单 copy-pass B 段「设定卡「{卡}」（时间点：{时间点}）」的写法，格名后面括号写时间点（~~描述 · 青绫抵司~~）。
   const label =
-    field.field === "snapshots" ? `${word} · ${field.timePointName ?? "初始"}` : word;
+    field.field === "snapshots" ? (field.timePointName === null ? `${word}（初始）` : `${word}（时间点：${field.timePointName}）`) : word;
   const key = `${field.field}:${field.timePointId ?? ""}:${index}`;
   if (field.long && field.diff !== null) {
     return {
@@ -467,7 +469,7 @@ export function foldDiff(parts: readonly HistoryDiffPart[]): {
 
 /** 折起来的那一段写什么。 */
 export function gapText(characters: number): string {
-  return `⋯ 这里 ${grouped(characters)} 字没变 ⋯`;
+  return `⋯ 此处 ${grouped(characters)} 字未修改 ⋯`;
 }
 
 const EMPTY = "（空）";
@@ -512,12 +514,12 @@ export function valueText(
     case "order":
       return value.number === null ? EMPTY : `第 ${grouped(value.number)} 个`;
     case "range":
-      return value.range === null ? "没落在正文里" : `「${value.text ?? ""}」`;
+      return value.range === null ? "未定位到正文" : `「${value.text ?? ""}」`;
     case "location":
       if (value.text !== null && value.text !== "") return value.text;
       return value.ref === null ? (kind === "chapter" ? "未分卷" : "最外层") : "（找不到）";
     case "timePointId":
-      return value.text !== null && value.text !== "" ? value.text : "没有指定";
+      return value.text !== null && value.text !== "" ? value.text : "未指定";
     case "existsFrom":
       return value.text !== null && value.text !== "" ? value.text : "一开始就在";
     case "existsUntil":

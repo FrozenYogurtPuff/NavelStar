@@ -92,7 +92,7 @@ describe("SessionProvider · reading the work at startup", () => {
       </SessionProvider>,
     );
     await waitFor(() =>
-      expect(screen.getByText("连不上本机服务")).toBeInTheDocument(),
+      expect(screen.getByText("无法连接本机服务")).toBeInTheDocument(),
     );
     expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
     expect(screen.queryByText(/^作品：/)).not.toBeInTheDocument();
@@ -500,7 +500,7 @@ describe("SessionProvider · 改了设定描述，刷新之后还在", () => {
     await settleWrites();
 
     expect(held.session().planWork.concepts[0].description).toBe("包里那一份");
-    expect(held.session().writeError).toContain("连不上本机服务");
+    expect(held.session().writeError).toContain("无法连接本机服务");
   });
 });
 
@@ -771,7 +771,7 @@ describe("SessionProvider · 卡片的写入真的发出去了", () => {
     // 先问「有没有报」再问「报的是什么」：只写后一句的话，一个 null 会让断言
     // 红在 chai 的参数类型上，而不是红在「它没报」这件事上。
     expect(session().writeError).not.toBeNull();
-    expect(session().writeError).toContain("服务返回了错误");
+    expect(session().writeError).toContain("服务端删掉的是 k1");
     // 回滚把它们放回来了。
     expect(session().planWork.concepts.some((card) => card.id === "k1")).toBe(true);
     expect(session().planWork.relations).toHaveLength(work.relations.length);

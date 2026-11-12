@@ -78,7 +78,7 @@ describe("时间线上的删除条目", () => {
     const versions = [{ id: "v1", createdAt: "2026-11-11T11:00:00Z" }, { id: "v0", createdAt: "2026-11-10T08:00:00Z" }];
     const sections = mergeTimeline(versions, [deletion({ at: "2026-11-11T10:30:00Z" }), deletion({ tombstoneId: "t0", at: "2026-11-09T08:00:00Z" })], now);
     expect(sections.map((one) => one.items.map((item) => (item.type === "version" ? item.row.id : item.entry.tombstoneId)))).toEqual([["v1", "t1"], ["v0"], ["t0"]]);
-    expect(sectionCountLine(sections[0].items)).toBe("1 份 · 1 次删除");
+    expect(sectionCountLine(sections[0].items)).toBe("1 个版本 · 1 次删除");
     expect(sectionCountLine(sections[2].items)).toBe("1 次删除");
   });
 

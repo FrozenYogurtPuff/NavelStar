@@ -506,7 +506,7 @@ describe("失败", () => {
 
     expect(
       await within(panel).findByText(
-        "没能切分这份稿子：服务返回了错误：切分的时候炸了。什么都还没导进去。",
+        "切分稿子失败：切分的时候炸了。尚未导入任何内容。",
       ),
     ).toBeInTheDocument();
     // 确认那颗按钮不该在这时候能按——没有预览就没有要导的东西。
@@ -530,7 +530,7 @@ describe("失败", () => {
     choose(panel, chosen(MANUSCRIPT));
 
     expect(
-      await within(panel).findByText(/没能切分这份稿子：服务返回了 500：/),
+      await within(panel).findByText(/切分稿子失败：请求失败（500），请重试。/),
     ).toBeInTheDocument();
   });
 
@@ -546,7 +546,7 @@ describe("失败", () => {
 
     expect(
       await within(panel).findByText(
-        "没能切分这份稿子：连不上本机服务（后端没起来？）。什么都还没导进去。",
+        "切分稿子失败：无法连接本机服务。尚未导入任何内容。",
       ),
     ).toBeInTheDocument();
   });
@@ -579,7 +579,7 @@ describe("失败", () => {
 
     // `package_not_found` 这一支后端那句话已经是给作者看的，原样端上去、不加壳。
     expect(
-      await within(panel).findByText("没能导入：这个作品包已经不在原来的位置。"),
+      await within(panel).findByText("导入失败：这个作品包已经不在原来的位置。"),
     ).toBeInTheDocument();
     // 关掉的话，作者刚改好的那一堆判定就跟着没了，只能从选文件重来一遍。
     expect(panel).toBeInTheDocument();

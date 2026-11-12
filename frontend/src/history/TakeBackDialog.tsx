@@ -43,7 +43,7 @@ export function TakeBackDialog({
 }) {
   const session = useOptionalSession();
   const lock = useLiveLock();
-  const askBlocked = useAskBlocked("拿回");
+  const askBlocked = useAskBlocked("恢复");
   const [load, setLoad] = useState<Fetched<TakeBackPreview> | null>(null);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -62,13 +62,13 @@ export function TakeBackDialog({
   }, [versionId, kind, itemId]);
 
   const preview = load !== null && load.ok ? load.value : null;
-  const blocked = session?.liveLocked === true ? lock.step("拿回") : askBlocked;
+  const blocked = session?.liveLocked === true ? lock.step("恢复") : askBlocked;
   const allTicked = preview !== null && preview.needs.every((need) => ticked.has(`${need.kind}:${need.id}`));
   const canGo = preview !== null && preview.canTakeBack && preview.action !== "none" && allTicked && !busy && blocked === null;
 
   const go = async () => {
     if (preview === null || !canGo || session === null) return;
-    const stopped = askBlockedNow("拿回");
+    const stopped = askBlockedNow("恢复");
     if (stopped !== null) {
       setNote(stopped);
       return;
@@ -82,7 +82,7 @@ export function TakeBackDialog({
     });
     if (leave === "stop") {
       setBusy(false);
-      setNote(blockedBefore("拿回"));
+      setNote(blockedBefore("恢复"));
       return;
     }
     const also = preview.needs.filter((need) => ticked.has(`${need.kind}:${need.id}`)).map((need) => ({ kind: need.kind, id: need.id }));

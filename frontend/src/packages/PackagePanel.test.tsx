@@ -175,7 +175,7 @@ describe("名单", () => {
     openPanel();
 
     await waitFor(() =>
-      expect(notice()).toHaveTextContent("没能列出这台机器上的作品"),
+      expect(notice()).toHaveTextContent("读取作品列表失败"),
     );
     // 一行都画不出来的时候也得有话说：空着的名单和「还没读回来」在屏幕上一模一样。
     expect(screen.getByText(ROSTER_EMPTY)).toBeInTheDocument();
@@ -601,7 +601,7 @@ describe("新建之后紧跟的切换：等的途中这本书被整个换过一�
 });
 
 describe("切换失败", () => {
-  it("盘上没有这一部了：给下一步，而且点明作品没有变", async () => {
+  it("盘上没有这一部了：给下一步，而且点明仍停留在当前作品", async () => {
     stubPackages({
       onSelect: () => json(404, { error: "package_not_found", detail: "no such package" }),
     });
@@ -614,7 +614,7 @@ describe("切换失败", () => {
     // 名单是打开面板那一刻读的，所以下一步是「关掉再打开一次」。
     expect(notice()).toHaveTextContent("关掉这块面板再打开一次");
     // 屏幕上那一部没有变，这句话得说出来——不然作者不知道自己现在在哪一部里。
-    expect(notice()).toHaveTextContent("作品没有变");
+    expect(notice()).toHaveTextContent("仍停留在当前作品");
     expect(notice().textContent ?? "").not.toContain("no such package");
     expect(onSwitched).not.toHaveBeenCalled();
     // 按钮活过来了，作者可以再试一次。

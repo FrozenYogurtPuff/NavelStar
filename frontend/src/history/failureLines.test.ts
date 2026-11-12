@@ -19,7 +19,7 @@ import {
 
 /**
  * 失败句（单 copy-pass A 段第 1–3 条）：
- * - 拿回删掉的东西 / 撤回删除 / 只拿回这一样三处走同一个函数（`actionFailedLine`）：前缀 + 后端那一句，不叠「服务返回了错误：」。
+ * - 拿回删掉的东西 / 撤回删除 / 只恢复当前项三处走同一个函数（`actionFailedLine`）：前缀 + 后端那一句，不叠「服务返回了错误：」。
  * - 两个句号的守卫：原因句自带「。」时不再补一个。拼出来的每一句里都没有「。。」。
  * - 英文不上屏：`invalid_request` / `invalid_package` 的 detail 纯 ASCII 时说通用一句。
  */
@@ -37,24 +37,24 @@ describe("三处的失败原因：后端那一句原样", () => {
 
   it("三处同一个 409：只差前缀", () => {
     const failure = fail("already_modified", SENTENCE);
-    expect(actionFailedLine(RESTORE_FAILED, failure)).toBe(`没能拿回：${SENTENCE}。`);
-    expect(actionFailedLine(UNDO_FAILED, failure)).toBe(`没能撤回：${SENTENCE}。`);
-    expect(actionFailedLine(TAKE_BACK_FAILED, failure)).toBe(`没能拿回：${SENTENCE}。`);
+    expect(actionFailedLine(RESTORE_FAILED, failure)).toBe(`撤回删除失败：${SENTENCE}。`);
+    expect(actionFailedLine(UNDO_FAILED, failure)).toBe(`撤回删除失败：${SENTENCE}。`);
+    expect(actionFailedLine(TAKE_BACK_FAILED, failure)).toBe(`恢复失败：${SENTENCE}。`);
   });
 
-  it("404 后端给了中文（这条删除记录已经不在了）：原样；给的是英文：「它已经不在了」", () => {
-    expect(actionFailedLine(UNDO_FAILED, fail("not_found", "这条删除记录已经不在了。"))).toBe("没能撤回：这条删除记录已经不在了。");
-    expect(actionFailedLine(RESTORE_FAILED, fail("not_found", "history version does not exist"))).toBe("没能拿回：它已经不在了。");
+  it("404 后端给了中文（这条删除记录已经不在了）：原样；给的是英文：「内容已不存在。」", () => {
+    expect(actionFailedLine(UNDO_FAILED, fail("not_found", "这条删除记录已经不在了。"))).toBe("撤回删除失败：这条删除记录已经不在了。");
+    expect(actionFailedLine(RESTORE_FAILED, fail("not_found", "history version does not exist"))).toBe("撤回删除失败：内容已不存在。");
   });
 
   it("后端说的是英文、或者什么都没说：通用一句，不摆英文", () => {
-    expect(actionFailedLine(TAKE_BACK_FAILED, fail("invalid_package", "beat ranges must not overlap"))).toBe(`没能拿回：${GENERIC_FAILURE_SENTENCE}`);
-    expect(actionFailedLine(UNDO_FAILED, fail("http_500", ""))).toBe("没能撤回：请求失败（500），请重试。");
-    expect(actionFailedLine(UNDO_FAILED, fail("already_modified", "conflict"))).toBe(`没能撤回：${GENERIC_FAILURE_SENTENCE}`);
+    expect(actionFailedLine(TAKE_BACK_FAILED, fail("invalid_package", "beat ranges must not overlap"))).toBe(`恢复失败：${GENERIC_FAILURE_SENTENCE}`);
+    expect(actionFailedLine(UNDO_FAILED, fail("http_500", ""))).toBe("撤回删除失败：请求失败（500），请重试。");
+    expect(actionFailedLine(UNDO_FAILED, fail("already_modified", "conflict"))).toBe(`撤回删除失败：${GENERIC_FAILURE_SENTENCE}`);
   });
 
   it("连不上：照 reasonOf 那一句", () => {
-    expect(actionFailedLine(RESTORE_FAILED, fail("unreachable", "Failed to fetch"))).toBe("没能拿回：连不上本机服务（后端没起来？）。");
+    expect(actionFailedLine(RESTORE_FAILED, fail("unreachable", "Failed to fetch"))).toBe("撤回删除失败：无法连接本机服务。");
   });
 });
 
@@ -87,15 +87,15 @@ describe("英文不上屏：reasonOf 的 invalid_request / invalid_package", () 
 
 describe("两个句号的守卫", () => {
   it("endSentence：没有句末标点补一个，有了就不补", () => {
-    expect(endSentence("它已经不在了")).toBe("它已经不在了。");
+    expect(endSentence("内容已不存在。")).toBe("内容已不存在。");
     expect(endSentence("时间线的响应形状不对。")).toBe("时间线的响应形状不对。");
     expect(endSentence("真的吗？")).toBe("真的吗？");
-    expect(failedLine("删除记录暂时读不出来：", "时间线的响应形状不对。")).toBe("删除记录暂时读不出来：时间线的响应形状不对。");
+    expect(failedLine("读取删除记录失败：", "时间线的响应形状不对。")).toBe("读取删除记录失败：时间线的响应形状不对。");
   });
 
   /** 各种失败喂给每一个拼失败句的地方：原因句自带句号的（回包形状不对、通用一句）、不带的、后端中文的、英文的。 */
   const FAILURES: WriteFailure[] = [
-    fail("invalid_response", "这一样的历史的响应形状不对。"),
+    fail("invalid_response", "此项历史的响应形状不对。"),
     fail("invalid_package", "manual history label is required"),
     fail("not_found", "no such version"),
     fail("not_found", "这条删除记录已经不在了。"),
@@ -103,7 +103,7 @@ describe("两个句号的守卫", () => {
     fail("http_500", "Internal Server Error"),
     fail("unreachable", ""),
   ];
-  const INLINE_PREFIXES = ["没能改名：", "没能删掉这一份：", "看不出比最近一份改了什么：", "删除记录暂时读不出来：", "读不出这一条的前后：", "比不出来：", "读不出这一样的历史：", "预览失败："];
+  const INLINE_PREFIXES = ["重命名失败：", "删除版本失败：", "与最近的版本比较失败：", "读取删除记录失败：", "读取修改内容失败：", "比较失败：", "读取此项历史失败：", "预览失败："];
 
   it("拼出来的失败句里没有「。。」", () => {
     const lines: string[] = [];

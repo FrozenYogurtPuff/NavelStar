@@ -7,6 +7,7 @@ import type {
   HistoryVersion,
   WriteFailure,
 } from "../api/writes";
+import { endSentence, failedLine, failureReason, GENERIC_FAILURE_SENTENCE, isAscii } from "../failureReason";
 
 /**
  * 历史版本面板背后的全部判断，一条 React 都不含。
@@ -25,8 +26,9 @@ import type {
  *    读者靠词形就能分开，所以这里一个时间点名都不许出现——`packageTitle` 也不显示，
  *    见 `versionTitle`。
  *  - **「还原」这个动词只属于历史版本。** 版本轴那边是「选取时间节点」。
- *  - **不许单独用「版本」二字。** 要么「历史版本」，要么按份数说「这一份」。
- *    行级文案一律用「份」，这样单独的「版本」二字根本没有出现的机会。
+ *  - ~~不许单独用「版本」二字。要么「历史版本」，要么按份数说「这一份」。行级文案一律用「份」。~~——作者 11-12 采纳文案统一叫法
+ *    （单 copy-pass B 段）：存下来的一份就叫**版本**（删除此版本 / 还原到此版本 / 此版本有修改……），「一份 / 这一份 / 存档」不再上屏。
+ *    和版本轴分得开靠的是上面两条（真实时钟、「还原」只属于这里），不靠躲开这两个字。
  */
 
 // ---------------------------------------------------------------------------
@@ -65,7 +67,7 @@ const AUTOMATIC_REASON: Record<Exclude<HistorySource, "manual">, string> = {
  * 「本章历史」H2b 并进了这张面板），所以这句兜底没有第二个地方可以漂。曾经导出过一次，是给章级那份自己的标题函数用
  * 的——那份已经删了。
  */
-const UNNAMED = "未命名的一份";
+const UNNAMED = "未命名版本";
 
 /** 名字里带着事实（删的是哪个文件夹、应用 / 撤回的是哪几条提议）的那几种：印后端那句标签，空的才退回 `AUTOMATIC_REASON`。 */
 const SERVER_LABELLED = ["before-delete", "before-apply", "before-revert"] as const;
@@ -397,49 +399,24 @@ export function reasonOf(failure: WriteFailure): string {
   // `/history` 前缀），而且就算后端回了它，`writes.ts` 的 `request()` 把 502-504
   // 一律判成 `unreachable`，这个 kind 根本走不到这里。**留一支到不了的分支，
   // 下一个人会以为它是活的**，而拿它当测试输入就是拿一个不可能的状态当验过。
+  // 原因写成正常句子、带句号（单 copy-pass B 段「出错」那一行：「{操作}失败：{原因}」，原因是一句完整的话）。
   switch (failure.kind) {
-    case "unreachable":
-      return "连不上本机服务（后端没起来？）";
     case "not_found":
-      return "它已经不在了";
+      return "内容已不存在。";
     case "invalid_snapshot":
-      return "它的快照读不出来，文件可能损坏";
-    case "invalid_request":
-    case "invalid_package":
-      // 后端这两种的 detail 多半是英文（`manual history label is required` 之类）：纯 ASCII 的不上屏，换通用一句（单 copy-pass A 段第 3 条）。
-      return isAscii(failure.detail) ? GENERIC_FAILURE_SENTENCE : failure.detail;
-    case "invalid_response":
-      return failure.detail;
-    default: {
+      return "版本文件无法读取，可能已损坏。";
+    default:
       /*
-        单 copy-pass A 段补 1：~~「服务返回了错误：{detail}」「服务返回了 {码}：{detail}」~~——detail 是英文时英文上屏，是中文时前面又叠一层前缀
-        （同 A 段 1，失败句只有一个前缀）。中文的原样用；纯 ASCII（英文、空的）说通用一句，有状态码带上码。
+        连不上、认不出的那几种走共用那一份（`failureReason.ts`，单 copy-pass A 段补 2：导出 / 搜索 / 导入 / 迁移 / 作品包 / 写入队列同一个函数）：
+        中文 detail 原样；纯 ASCII（`invalid_request` / `invalid_package` 那几句英文、空的）说通用一句，有状态码带上码。
+        ~~「服务返回了错误：{detail}」「服务返回了 {码}：{detail}」~~（A 段补 1）。
       */
-      if (!isAscii(failure.detail)) return failure.detail;
-      const status = /^http_(\d+)$/.exec(failure.kind)?.[1];
-      return status === undefined ? GENERIC_FAILURE_SENTENCE : `请求失败（${status}），请重试。`;
-    }
+      return failureReason(failure);
   }
 }
 
-/** 一个字都不是中文（全在 ASCII 里）：后端那句英文原样摆出来作者看不懂。 */
-export const isAscii = (text: string): boolean => /^[\x00-\x7f]*$/.test(text);
-
-/** 认不出、又没有中文可说时的那一句（单 copy-pass A 段第 3 条的例句）。协作栏那一侧同一句（`agent/errors.ts`）。 */
-export const GENERIC_FAILURE_SENTENCE = "请求失败，请重试。";
-
-/**
- * 句末补一个句号；已经有句末标点就不补（单 copy-pass A 段第 2 条：两个句号）。
- * 原因句有的自带「。」（回包形状不对那一类 `…的响应形状不对。`、上面那句通用的），有的不带（「它已经不在了」、后端那几句）：拼的那一处不该猜。
- */
-export function endSentence(text: string): string {
-  return /[。！？]$/.test(text) ? text : `${text}。`;
-}
-
-/** 失败句：「{前缀}{原因}」收成一句，句号只有一个（`endSentence`）。 */
-export function failedLine(prefix: string, reason: string): string {
-  return endSentence(`${prefix}${reason}`);
-}
+// 共用那一份搬去了 `failureReason.ts`（单 copy-pass A 段补 2），这里照旧导出，原来从这里引的不用改。
+export { endSentence, failedLine, GENERIC_FAILURE_SENTENCE, isAscii };
 
 /**
  * 拿回删掉的东西 / 撤回删除 / 只拿回这一样失败时的原因（单 copy-pass A 段第 1 条：三处走同一个函数）：后端那一句原样，
@@ -452,7 +429,7 @@ export function actionFailureReason(failure: WriteFailure): string {
   return reasonOf(failure);
 }
 
-/** 那三处的失败句：「{前缀}{后端那一句}。」前缀照各处的动作（「没能拿回：」「没能撤回：」）。 */
+/** 那三处的失败句：「{前缀}{后端那一句}。」前缀照各处的动作（「撤回删除失败：」「恢复失败：」）。 */
 export function actionFailedLine(prefix: string, failure: WriteFailure): string {
   return failedLine(prefix, actionFailureReason(failure));
 }
@@ -474,19 +451,22 @@ export type HistoryListView =
  * 没了、刚存还没读回摘要），那几份挑不出来，数目分开说，不吞成「没改过」。
  */
 function chapterEmptyMessage(rows: readonly HistoryRow[]): string {
-  if (rows.length === 0) return "还没有存下任何一份。";
+  if (rows.length === 0) return NO_VERSIONS;
   const unknown = rows.filter(
     (row) =>
       row.summary === null ||
       row.summary.status === "base-missing" ||
       row.summary.status === "missing",
   ).length;
-  if (unknown === 0) return "存下的这几份里，没有一份改过这一章。";
+  if (unknown === 0) return "没有修改过这一章的版本。";
   if (unknown === rows.length) {
-    return `这 ${unknown} 份都看不出改了什么，挑不出改过这一章的。`;
+    return `这 ${unknown} 个版本都无法比较修改内容，找不到修改过这一章的版本。`;
   }
-  return `存下的这几份里没有改过这一章的；另有 ${unknown} 份看不出改了什么。`;
+  return `没有修改过这一章的版本；另有 ${unknown} 个版本无法比较修改内容。`;
 }
+
+/** 一个版本都还没保存过（「全部」「本章」两档空着时同一句）。 */
+const NO_VERSIONS = "还没有保存任何版本。";
 
 /**
  * 列表这一屏该显示什么。`null` 表示还没回来。
@@ -508,17 +488,17 @@ export function historyListView(
   if (!load.ok) {
     return {
       state: "unavailable",
-      message: `${failedLine(`${HISTORY_TITLE}暂时不可用：`, reasonOf(load.failure))}你照常写，写入不受影响。`,
+      message: `${failedLine(`读取${HISTORY_TITLE}失败：`, reasonOf(load.failure))}不影响继续写作和保存。`,
     };
   }
   const sections = historyTimeline(load.value, now, filter, chapterId);
   if (sections.length === 0) {
     const message =
       filter === "manual"
-        ? "还没有手动保存过。"
+        ? "还没有手动保存的版本。"
         : filter === "chapter"
           ? chapterEmptyMessage(load.value)
-          : "还没有存下任何一份。";
+          : NO_VERSIONS;
     return { state: "empty", message };
   }
   return { state: "ready", sections };
@@ -531,7 +511,7 @@ export function historyListView(
  * 那一份 30 天内不清）。作者翻到底发现上个月只剩一周一份时，这一句就是回答。
  */
 export const RETENTION_NOTE =
-  "自动存下的：7 天内都在，之后每天留一份，一个月后每周一份。手动保存的一直留着。删除文件夹前那一份留 30 天。";
+  "自动保存的版本：7 天内全部保留，之后每天保留一个，一个月后每周保留一个。手动保存的版本一直保留。删除文件夹前的版本保留 30 天。";
 
 // ---------------------------------------------------------------------------
 // 手动保存
@@ -557,7 +537,7 @@ export function canSave(label: string): boolean {
  * 要说为什么——输入框还开着、名字还在，作者改一改或者再按一次就是。
  */
 export function saveOutcomeMessage(result: Fetched<HistoryVersion>): string {
-  return result.ok ? "存好了。" : failedLine("没能存下这一份：", reasonOf(result.failure));
+  return result.ok ? "已保存。" : failedLine("保存失败：", reasonOf(result.failure));
 }
 
 // ---------------------------------------------------------------------------
@@ -602,12 +582,12 @@ export function restoreConfirmView(
     if (load.failure.kind === "not_found") {
       return {
         state: "gone",
-        message: "这一份刚刚被自动清理掉了，已经没法还原到它。列表马上会刷新。",
+        message: "此版本刚被自动清理，无法还原。列表即将刷新。",
       };
     }
     return {
       state: "unavailable",
-      message: `${failedLine("读不出这一份的情况：", reasonOf(load.failure))}没有还原，作品没有变。`,
+      message: `${failedLine("检查此版本失败：", reasonOf(load.failure))}没有还原，作品未改动。`,
     };
   }
 
@@ -620,16 +600,16 @@ export function restoreConfirmView(
       state: "ready",
       workTitle,
       clock,
-      prompt: `${clock}存下的这一份读不出来。`,
+      prompt: `无法读取${clock}保存的版本。`,
       canRestore: false,
-      warning: "它的快照文件可能已经损坏，不能用它还原。作品保持现在的样子。",
+      warning: "版本文件可能已损坏，无法用它还原。作品未改动。",
     };
   }
   return {
     state: "ready",
     workTitle,
     clock,
-    prompt: `要把《${workTitle}》整个换回${clock}存下的那一份吗？`,
+    prompt: `要将《${workTitle}》整体还原为${clock}保存的版本吗？`,
     canRestore: true,
     warning: null,
   };
@@ -637,7 +617,7 @@ export function restoreConfirmView(
 
 /** 确认框里那句「不会是单向门」。设计第 5.4 节的第 1 步就是为了这句话成立。 */
 export const RESTORE_REASSURANCE =
-  "换回去之前会先把现在的样子存下来，所以还能再撤销回来。";
+  "还原前会先将当前内容保存为版本「还原前」，之后可以再还原回来。";
 
 // ---------------------------------------------------------------------------
 // 还原：结果
@@ -681,12 +661,12 @@ export function restoreOutcomeMessage(
   if (result.ok) {
     const target = `已还原到「${versionTitle(restored)}」`;
     if (beforeRestore === null) {
-      return `${target}。还原前的样子也存下来了，可以再撤销回去。`;
+      return `${target}。还原前的内容已保存为版本，可以再还原回来。`;
     }
-    return `${target}，还原前的样子存在${listedAs(beforeRestore, now)}。`;
+    return `${target}。还原前的内容已保存为版本${listedAs(beforeRestore, now)}。`;
   }
   if (result.failure.kind === "not_found") {
-    return "这一份刚刚被自动清理掉了，没能还原。作品没有变。";
+    return "还原失败：此版本刚被自动清理。作品未改动。";
   }
-  return `${failedLine("没能还原：", reasonOf(result.failure))}作品一个字都没动。`;
+  return `${failedLine("还原失败：", reasonOf(result.failure))}作品未改动。`;
 }

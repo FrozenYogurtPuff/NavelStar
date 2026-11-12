@@ -34,7 +34,7 @@ const MODELS = ["model-a"];
 const THREAD = "e2e-auto-mode";
 const ORIGINAL = "雨落到第三更才停";
 const PROPOSED = "雨下到三更才歇";
-const RUNNING_TITLE = "全自动模式进行中，点右下角的停止就停";
+const RUNNING_TITLE = "全自动模式进行中，可点击右下角的停止按钮停止。";
 
 const test = base.extend<{ world: World; provider: FakeChatProvider }>({
   world: async ({}, use) => {

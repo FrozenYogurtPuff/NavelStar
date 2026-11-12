@@ -16,7 +16,7 @@ import { startSampleWorld, type World } from "./lib/world";
  */
 
 const MODELS = ["model-a"];
-const UNREACHABLE_REMEDY = "再问一次；一直这样就先看看后端还在不在。";
+const UNREACHABLE_REMEDY = "请重试；如果一直出现，请检查本机服务是否在运行。";
 
 const test = base.extend<{ world: World; provider: FakeChatProvider }>({
   world: async ({}, use) => {
@@ -111,7 +111,7 @@ test("后端停掉再发：只有这一类说「一直这样就先看看后端�
   await open(page, world, provider);
   await world.stopBackend();
   await send(page, "说一句");
-  await expect(sidebar(page).getByText("连不上本机后端。", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(sidebar(page).getByText("无法连接本机服务。", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(sidebar(page).getByText(UNREACHABLE_REMEDY, { exact: true })).toBeVisible();
 });
 
@@ -150,7 +150,7 @@ test("流的格式不对（前端校验器报错那一类）：摆「格式乱�
   });
   try {
     await send(page, "说一句");
-    await expect(sidebar(page).getByText("这一轮回复的格式乱了，再问一次通常就好；一直这样请把详情发给我们。", { exact: true }))
+    await expect(sidebar(page).getByText("回复格式错误，重试通常可以解决；如果一直出现，请将详情反馈给我们。", { exact: true }))
       .toBeVisible({ timeout: 30_000 });
     await expect(failure(page)).not.toContainText("后端还在不在");
     expect(await detailOf(page)).toContain("Cannot send 'TEXT_MESSAGE_CONTENT' event");
@@ -169,13 +169,13 @@ test("端口上答话的不是这个后端（2xx 回一页网页）：同连不�
   try {
     await send(page, "说一句");
     await expect(sidebar(page).getByText(UNREACHABLE_REMEDY, { exact: true })).toBeVisible({ timeout: 30_000 });
-    expect(await detailOf(page)).toContain("收到的不是对话流（text/html; charset=utf-8）");
+    expect(await detailOf(page)).toContain("返回的内容不是对话流（text/html; charset=utf-8）。");
   } finally {
     await closed(server);
   }
 });
 
-test("流到一半连接断了：算连不上后端那一类，「连接中途断了。再问一次；一直这样就先看看后端还在不在。」", async ({ page, world, provider }) => {
+test("流到一半连接断了：算连不上后端那一类，「连接中断。请重试；如果一直出现，请检查本机服务是否在运行。」", async ({ page, world, provider }) => {
   test.setTimeout(90_000);
   await open(page, world, provider);
   // 答话的那一端写了开头、半句字，然后把连接掐断（分块传输没写完）。经 vite 反代过来：反代要把浏览器那头也断掉（vite.config.ts），
@@ -189,7 +189,7 @@ test("流到一半连接断了：算连不上后端那一类，「连接中途�
   });
   try {
     await send(page, "说一句");
-    await expect(failure(page)).toContainText("连接中途断了。", { timeout: 30_000 });
+    await expect(failure(page)).toContainText("连接中断。", { timeout: 30_000 });
     await expect(failure(page)).toContainText(UNREACHABLE_REMEDY);
   } finally {
     await closed(server);

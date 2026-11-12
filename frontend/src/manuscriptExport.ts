@@ -1,4 +1,5 @@
 import type { Fetched, ManuscriptArtifact, WriteFailure } from "./api/writes";
+import { failedLine, failureReason } from "./failureReason";
 
 /**
  * 「导出整书」背后的那点判断：这颗按钮叫什么、成功和失败各说哪一句。一条 React
@@ -30,18 +31,11 @@ export const MANUSCRIPT_EXPORT_ACTION = "导出整书";
  * 原样交出去——它们说的是**作者机器上此刻的那个包**怎么了，他照着能去看。
  */
 function reasonOf(failure: WriteFailure): string {
-  switch (failure.kind) {
-    case "unreachable":
-      return "连不上本机服务（后端没起来？）";
-    case "package_not_found":
-    case "unsupported_schema":
-      return failure.detail;
-    default: {
-      const status = /^http_(\d+)$/.exec(failure.kind)?.[1];
-      if (status === undefined) return `服务返回了错误：${failure.detail}`;
-      return `服务返回了 ${status}：${failure.detail}`;
-    }
-  }
+  /*
+    单 copy-pass A 段补 2：~~各支各说、兜底「服务返回了错误：{detail}」「服务返回了 {码}：{detail}」~~——并进共用那一份（`failureReason.ts`）：
+    `package_not_found` / `unsupported_schema` 那两句中文照旧原样，连不上同各处一句，英文 / 空的说通用一句。
+  */
+  return failureReason(failure);
 }
 
 /**
@@ -59,5 +53,5 @@ export function manuscriptExportMessage(
 ): string {
   return result.ok
     ? `已经把整书交给浏览器下载：${result.value.filename}。`
-    : `没能导出整书：${reasonOf(result.failure)}。作品没有变。`;
+    : `${failedLine("导出整书失败：", reasonOf(result.failure))}作品未改动。`;
 }

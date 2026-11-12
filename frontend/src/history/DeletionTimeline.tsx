@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from "react";
 import {
   ALREADY_RESTORED,
+  CANNOT_RESTORE_NOW,
+  DEPENDENCY_UNRESTORABLE,
   RESTORE_DELETION,
   RESTORING_DELETION,
   DEPENDS_ON_HEAD,
   carriedLine,
   deletionByLine,
-  deletionKindLabel,
   deletionTitle,
   dependenciesOf,
   restoreWithDependencies,
@@ -109,13 +110,13 @@ export function DeletionDetail({
             >
               {busy ? RESTORING_DELETION : RESTORE_DELETION}
             </button>
-            {proposal && <span className="text-[12px] text-[#8d8277]">同提议卡上的「撤回」</span>}
+            {proposal && <span className="text-[12px] text-[#8d8277]">与提议卡上的「撤回」相同</span>}
             {blocked !== null && (typeof blocked === "string" ? <span className="text-[12px] leading-5 text-[#a1968b]">{blocked}</span> : blocked)}
           </>
         ) : (
           <div className="w-full">
             <p data-deletion-why="" className="text-[13px] leading-6 text-[#9a5a00]">
-              {entry.why ?? "现在拿不回来。"}
+              {entry.why ?? CANNOT_RESTORE_NOW}
             </p>
             {pending && (
               <div data-deletion-depends="" className="mt-3 rounded-lg border border-[#ece5dc] bg-white/60 px-3 py-2">
@@ -135,8 +136,8 @@ export function DeletionDetail({
                         })
                       }
                     />
-                    {deletionKindLabel(one.kind)}「{one.title}」
-                    {!one.restorable && <span className="text-[12px] text-[#a1968b]">（也拿不回）</span>}
+                    {deletionTitle(one)}
+                    {!one.restorable && <span className="text-[12px] text-[#a1968b]">{DEPENDENCY_UNRESTORABLE}</span>}
                   </label>
                 ))}
                 <button

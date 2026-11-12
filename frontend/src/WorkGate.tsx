@@ -1,4 +1,5 @@
 import type { WorkLoadFailure } from "./api/client";
+import { serverFailureReason } from "./failureReason";
 
 /**
  * What the app shows before it has a work, and what it shows when it cannot
@@ -42,7 +43,8 @@ function explain(failure: WorkLoadFailure): Explanation {
   switch (failure.kind) {
     case "unreachable":
       return {
-        title: "连不上本机服务",
+        // 同各处连不上那一句（`failureReason.ts` 的 `UNREACHABLE_REASON`，单 copy-pass B 段）：~~连不上本机服务~~
+        title: "无法连接本机服务",
         body: "作品在磁盘上的项目包里，要由本机服务读出来。现在没有服务在应答。",
         // ~~在仓库根运行：python3 -m backend <你的包>.navelstar --port 8000~~ ——133-BE 之后包路径
         // 可以不给：不给就打开作品文件夹里上次选的那一部，一部都没选过就进作品选择主页。
@@ -70,9 +72,10 @@ function explain(failure: WorkLoadFailure): Explanation {
         body: "本机服务现在没有开着任何一部作品。",
       };
     case "unexpected":
+      // 单 copy-pass A 段补 2：~~标题「服务返回了 {码}」、正文 detail 原样（英文也上屏）~~——标题说打开失败，正文中文原样、英文说带码的通用一句。
       return {
-        title: `服务返回了 ${failure.status}`,
-        body: failure.detail,
+        title: "打开作品失败",
+        body: serverFailureReason({ kind: `http_${failure.status}`, detail: failure.detail }),
       };
   }
 }

@@ -1335,7 +1335,7 @@ describe("失败交给最后一轮；「重试」走同一个 send", () => {
     };
   }
 
-  it("失败挂在最后那一轮上：「无响应」+ 服务端那句话 + 「重试」", async () => {
+  it("失败挂在最后那一轮上：「请求失败」+ 服务端那句话 + 「重试」", async () => {
     const leak = absorbRunRejection();
     try {
       stubBackend({ chat: answers([2]) });
@@ -1345,9 +1345,9 @@ describe("失败交给最后一轮；「重试」走同一个 send", () => {
       await waitFor(() => expect(screen.getByText("沈砚是少年剑客。")).toBeInTheDocument());
       await send("那程录事呢？");
 
-      await waitFor(() => expect(screen.getByText("无响应")).toBeInTheDocument());
-      const failed = screen.getByText("无响应").closest("article");
-      if (failed === null) throw new Error("「无响应」没挂在某一轮上");
+      await waitFor(() => expect(screen.getByText("请求失败")).toBeInTheDocument());
+      const failed = screen.getByText("请求失败").closest("article");
+      if (failed === null) throw new Error("「请求失败」没挂在某一轮上");
       expect(failed.getAttribute("data-round-index")).toBe("1");
       expect(within(failed).getByText("那程录事呢？")).toBeInTheDocument();
       expect(within(failed).getByText(TIMEOUT)).toBeInTheDocument();
@@ -1382,9 +1382,9 @@ describe("失败交给最后一轮；「重试」走同一个 send", () => {
       // 新起一轮：问句在屏幕上两处（失败那一轮、重试这一轮）。~~失败清掉了~~：失败那一轮照样带着它那一句「无响应」（EXP-BATCH3 单 13 · U5：
       // 下一轮一发就清掉，截断的半句看着像说完了），只是不再摆「重试」（重试的是最后一轮）；重试这一轮好好说完，底下没有那一块。
       expect(screen.getAllByText("沈砚是谁？")).toHaveLength(2);
-      expect(screen.getAllByText("无响应")).toHaveLength(1);
+      expect(screen.getAllByText("请求失败")).toHaveLength(1);
       expect(screen.queryByRole("button", { name: "重试" })).not.toBeInTheDocument();
-      const failedRound = screen.getByText("无响应").closest("article");
+      const failedRound = screen.getByText("请求失败").closest("article");
       expect(failedRound?.textContent ?? "").not.toContain("沈砚是少年剑客。");
       await expectOneLeak(leak.absorbed);
     } finally {
@@ -1458,7 +1458,7 @@ describe("失败交给最后一轮；「重试」走同一个 send", () => {
         await waitFor(() => expect(box()).toBeInTheDocument());
 
         await send("沈砚是谁？");
-        await waitFor(() => expect(screen.getByText("无响应")).toBeInTheDocument());
+        await waitFor(() => expect(screen.getByText("请求失败")).toBeInTheDocument());
         await waitFor(() => expect(onRoundEnd).toHaveBeenCalledTimes(1));
         // 「停了」和「这一轮没有说完」两下都会来，谁先到算谁，第二下不再报。
         await tick();
@@ -1477,7 +1477,7 @@ describe("失败交给最后一轮；「重试」走同一个 send", () => {
         await waitFor(() => expect(box()).toBeInTheDocument());
 
         await send("沈砚是谁？");
-        await waitFor(() => expect(screen.getByText("无响应")).toBeInTheDocument());
+        await waitFor(() => expect(screen.getByText("请求失败")).toBeInTheDocument());
         /*
           变异点：`setFailure` 里不报结束**并且**结束只认「在跑 → 停了」（拿掉 `answeredAfter`），这里一次都等不到——「轮播中」就一直挂着。
           单拿掉前一样照样绿：失败那一轮 runtime 也挂一条 assistant 的回复，`answeredAfter` 先认出来了（两道是冗余的，见 `setFailure` 那一段）。

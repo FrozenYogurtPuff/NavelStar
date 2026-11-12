@@ -162,4 +162,18 @@ describe("内部词不上屏", () => {
     }
     expect(hits).toEqual([]);
   });
+
+  /*
+    单 copy-pass A 段补 2：失败句只有一个前缀（「{操作}失败：{原因}」），认不出的原因走共用那一份（`failureReason.ts`：中文原样、英文说通用一句）。
+    ~~导出 / 搜索 / 导入 / 迁移 / 作品包 / 写入队列各自兜底「服务返回了错误：{detail}」「服务返回了 {码}：{detail}」~~——哪一处再写回来，这一条红。
+  */
+  it("前端产品源码的字符串字面量里没有「服务返回了」", () => {
+    const hits: string[] = [];
+    for (const path of productFiles(SRC)) {
+      for (const literal of stringLiterals(readFileSync(path, "utf8"))) {
+        if (literal.text.includes("服务返回了")) hits.push(`src/${relative(SRC, path)}:${literal.line}  ${literal.text}`);
+      }
+    }
+    expect(hits).toEqual([]);
+  });
 });

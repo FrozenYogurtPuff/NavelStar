@@ -342,7 +342,7 @@ describe("versionTitle", () => {
 
   it("手动的没名字时不显示空白", () => {
     expect(versionTitle(version({ id: "m", source: "manual", label: "   " }))).toBe(
-      "未命名的一份",
+      "未命名版本",
     );
   });
 
@@ -415,7 +415,7 @@ describe("historyListView", () => {
     expect(historyListView(null, now, "all")).toEqual({ state: "loading" });
   });
 
-  it("history/ 读不出来时说「暂时不可用」，并且明说写入不受影响", () => {
+  it("history/ 读不出来时说「读取历史版本失败」，并且明说不影响写作和保存", () => {
     const view = historyListView(
       failed<HistoryRow[]>("http_500", "history index unreadable"),
       now,
@@ -423,22 +423,22 @@ describe("historyListView", () => {
     );
     expect(view.state).toBe("unavailable");
     if (view.state !== "unavailable") throw new Error("unreachable");
-    expect(view.message).toContain(`${HISTORY_TITLE}暂时不可用`);
+    expect(view.message).toContain(`读取${HISTORY_TITLE}失败`);
     // 这一格最贵的不变量：历史面 500 不是卡点，作者照常写字（交接第 7 条）。
-    expect(view.message).toContain("写入不受影响");
+    expect(view.message).toContain("不影响继续写作和保存");
   });
 
   it("一份都没有时是 empty，不是 unavailable；两档筛选各说各的", () => {
     expect(historyListView({ ok: true, value: [] }, now, "all")).toEqual({
       state: "empty",
-      message: "还没有存下任何一份。",
+      message: "还没有保存任何版本。",
     });
     // 有自动的、没有手动的：「全部」那一档不空，「手动保存」那一档空。
     const onlyAutomatic = { ok: true as const, value: [row({ id: "a" })] };
     expect(historyListView(onlyAutomatic, now, "all").state).toBe("ready");
     expect(historyListView(onlyAutomatic, now, "manual")).toEqual({
       state: "empty",
-      message: "还没有手动保存过。",
+      message: "还没有手动保存的版本。",
     });
   });
 
@@ -450,11 +450,11 @@ describe("historyListView", () => {
   it("「本章」那一档一份都没有：一份没存过、存过但没改过这一章、有几份看不出改了什么——三句话", () => {
     expect(historyListView({ ok: true, value: [] }, now, "chapter", "c3")).toEqual({
       state: "empty",
-      message: "还没有存下任何一份。",
+      message: "还没有保存任何版本。",
     });
     expect(
       historyListView({ ok: true, value: [row({ id: "a" }, summary(["c1"]))] }, now, "chapter", "c3"),
-    ).toEqual({ state: "empty", message: "存下的这几份里，没有一份改过这一章。" });
+    ).toEqual({ state: "empty", message: "没有修改过这一章的版本。" });
     expect(
       historyListView(
         {
@@ -469,7 +469,7 @@ describe("historyListView", () => {
         "chapter",
         "c3",
       ),
-    ).toEqual({ state: "empty", message: "存下的这几份里没有改过这一章的；另有 2 份看不出改了什么。" });
+    ).toEqual({ state: "empty", message: "没有修改过这一章的版本；另有 2 个版本无法比较修改内容。" });
     expect(
       historyListView(
         { ok: true, value: [row({ id: "b" }, summary([], "missing")), row({ id: "c" }, null)] },
@@ -477,7 +477,7 @@ describe("historyListView", () => {
         "chapter",
         "c3",
       ),
-    ).toEqual({ state: "empty", message: "这 2 份都看不出改了什么，挑不出改过这一章的。" });
+    ).toEqual({ state: "empty", message: "这 2 个版本都无法比较修改内容，找不到修改过这一章的版本。" });
   });
 
   it("有东西时把日期段交出来，不是来源分组", () => {
@@ -523,12 +523,12 @@ describe("restoreConfirmView", () => {
     expect(view.prompt).toContain("今天 14:02");
   });
 
-  it("能还原时给出「还能再撤销回来」的保证", () => {
+  it("能还原时给出「之后可以再还原回来」的保证", () => {
     const view = restoreConfirmView(impact(), now);
     if (view.state !== "ready") throw new Error("unreachable");
     expect(view.canRestore).toBe(true);
     expect(view.warning).toBeNull();
-    expect(RESTORE_REASSURANCE).toContain("撤销");
+    expect(RESTORE_REASSURANCE).toContain("之后可以再还原回来");
   });
 
   it("integrityOk 为假时不许还原，并说清为什么", () => {
@@ -552,7 +552,7 @@ describe("restoreConfirmView", () => {
     expect(view.state).toBe("unavailable");
     if (view.state !== "unavailable") throw new Error("unreachable");
     expect(view.message).not.toContain("自动清理");
-    expect(view.message).toContain("作品没有变");
+    expect(view.message).toContain("作品未改动");
   });
 
   it("快照里作品名是空串时给个说法，不显示空白", () => {
@@ -583,7 +583,7 @@ describe("restoreOutcomeMessage", () => {
   it("成功那句点名还原到哪一份、还原前的样子存在列表里哪一行（名字 · 时分）", () => {
     // 作者 09-30 那句的原样：面板不关，「还原前」那一份就在「当前」下面，这句话要能拿去列表里对上那一行。
     expect(restoreOutcomeMessage(done, restoredTo, beforeRestore, now)).toBe(
-      "已还原到「开工那一版」，还原前的样子存在「还原前 · 01:22」。",
+      "已还原到「开工那一版」。还原前的内容已保存为版本「还原前 · 01:22」。",
     );
   });
 
@@ -594,10 +594,10 @@ describe("restoreOutcomeMessage", () => {
     );
   });
 
-  it("「还原前」那一行没找回来（重读失败）：不点名，照样告诉作者还能撤销回去", () => {
+  it("「还原前」那一行没找回来（重读失败）：不点名，照样告诉作者还能再还原回来", () => {
     const message = restoreOutcomeMessage(done, restoredTo, null, now);
     expect(message).toContain("已还原到「开工那一版」");
-    expect(message).toContain("可以再撤销回去");
+    expect(message).toContain("可以再还原回来");
     expect(message).not.toContain("「还原前 ·");
   });
 
@@ -612,7 +612,7 @@ describe("restoreOutcomeMessage", () => {
     );
   });
 
-  it("还原时才发现被清理掉了，说清是被清理，且作品没有变", () => {
+  it("还原时才发现被清理掉了，说清是被清理，且作品未改动", () => {
     const message = restoreOutcomeMessage(
       failed<HistoryRestoreResponse>("not_found"),
       restoredTo,
@@ -620,17 +620,17 @@ describe("restoreOutcomeMessage", () => {
       now,
     );
     expect(message).toContain("自动清理");
-    expect(message).toContain("作品没有变");
+    expect(message).toContain("作品未改动");
   });
 
-  it("快照损坏时明说一个字都没动——后端在替换之前就拦住了", () => {
+  it("快照损坏时明说作品未改动——后端在替换之前就拦住了", () => {
     const message = restoreOutcomeMessage(
       failed<HistoryRestoreResponse>("invalid_snapshot"),
       restoredTo,
       null,
       now,
     );
-    expect(message).toContain("一个字都没动");
+    expect(message).toContain("作品未改动");
   });
 });
 
@@ -650,15 +650,15 @@ describe("手动保存", () => {
     expect(canSave("改结局之前")).toBe(true);
   });
 
-  it("存成功就一句「存好了」，失败说出原因", () => {
+  it("存成功就一句「已保存。」，失败说出原因", () => {
     expect(
       saveOutcomeMessage({
         ok: true,
         value: version({ id: "m", source: "manual", label: "改结局之前" }),
       }),
-    ).toBe("存好了。");
+    ).toBe("已保存。");
     expect(saveOutcomeMessage(failed<HistoryVersion>("unreachable"))).toContain(
-      "连不上本机服务",
+      "无法连接本机服务",
     );
   });
 });
@@ -671,7 +671,7 @@ describe("手动保存", () => {
  * 无条件通过，而这棵树正是被这个形状咬过的。
  */
 /**
- * 「改了什么」（`historyChanges.ts`）和「只拿回这一章」（`chapterVersions.ts`）两个模块能说出口的每一句话（H2b）——防混那几条
+ * 「改了什么」（`historyChanges.ts`）和「只恢复当前章」（`chapterVersions.ts`）两个模块能说出口的每一句话（H2b）——防混那几条
  * 扫的集合扩到它们。**喂的名字全是中性的**（卡叫「某张卡」、时间点叫「某个时间点」）：这里扫的是模块自己的措辞；设定卡随时间
  * 点变的描述抬头上印的那个时间点名是书里的内容（`fieldViews` 头上写了为什么），不是这边的时钟。
  */
@@ -883,13 +883,15 @@ describe("防混（design 6）", () => {
     ].filter((sentence) => sentence !== "");
   };
 
-  it("第 4 条：不许单独用「版本」二字，只能是「历史版本」", () => {
+  /*
+    ~~第 4 条：不许单独用「版本」二字，只能是「历史版本」~~——作者 11-12 采纳文案统一叫法（单 copy-pass B 段）：存下来的一份就叫「版本」
+    （删除此版本 / 还原到此版本 / 此版本有修改……）。反过来守：「一份 / 这一份 / 存档」那几种老叫法一句都不再出现。
+  */
+  it("第 4 条（作者 11-12 改）：存下来的一份叫「版本」，「一份 / 这一份 / 存档」不再出现", () => {
     const sentences = everySentence();
     expect(sentences.length).toBeGreaterThan(20);
-    const bare = sentences.filter((sentence) =>
-      sentence.split(HISTORY_TITLE).join("").includes("版本"),
-    );
-    expect(bare).toEqual([]);
+    expect(sentences.filter((sentence) => /一份|存档/.test(sentence))).toEqual([]);
+    expect(sentences.some((sentence) => sentence.split(HISTORY_TITLE).join("").includes("版本"))).toBe(true);
   });
 
   it("第 5 条：一个时间点名都不许出现——那是版本轴的词汇", () => {

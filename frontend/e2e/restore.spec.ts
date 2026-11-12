@@ -35,7 +35,7 @@ async function openHistory(page: Page) {
 
 /**
  * 列表里叫这个名字的那一行。**认名字那一格、整句相等**：按无障碍名找是子串，H2b 起「当前」那一行的摘要
- * 「和「开工那一版」一样」里也有这个名字。
+ * 「与「开工那一版」相同」里也有这个名字。
  */
 function versionRow(history: Locator, label: string): Locator {
   return history.getByRole("option").filter({
@@ -64,7 +64,7 @@ test("存一份、再改、还原回去，屏幕和库里都停在还原出来�
   // ② 手动保存一份，起个名字（~~「存一份」~~——2026-09-30 面板重做：顶栏「手动保存」就地展开起名框，回车就存）。
   const history = await openHistory(page);
   await history.locator("header").getByRole("button", { name: "手动保存" }).click();
-  const name = history.getByRole("textbox", { name: "这一份叫什么" });
+  const name = history.getByRole("textbox", { name: "版本名称" });
   await name.fill(label);
   await name.press("Enter");
   // 面板自己的回执——存这件事结没结束由它说，不由计时器说。
@@ -85,16 +85,16 @@ test("存一份、再改、还原回去，屏幕和库里都停在还原出来�
   await waitSaved(page);
   await expect(manuscript).toContainText(second);
 
-  // ④ 还原到刚才那一份。认的是作者给它起的名字所在的那一行，不是第几行；点它，详情里「还原到这一份」。
+  // ④ 还原到刚才那一份。认的是作者给它起的名字所在的那一行，不是第几行；点它，详情里「还原到此版本」。
   const reopened = await openHistory(page);
   await versionRow(reopened, label).click();
-  await reopened.getByRole("button", { name: "还原到这一份" }).click();
+  await reopened.getByRole("button", { name: "还原到此版本" }).click();
   const confirm = page.getByRole("dialog", { name: "还原确认" });
   await confirm.getByRole("button", { name: "还原" }).click();
 
   // 面板不关（作者 09-30）：那句话点名「还原前」那一份，它就在「当前」下面。看完关掉，回到正文。
   await expect(reopened.getByRole("status")).toContainText(
-    `已还原到「${label}」，还原前的样子存在「还原前 · `,
+    `已还原到「${label}」。还原前的内容已保存为版本「还原前 · `,
   );
   await expect(reopened.getByRole("listbox").getByRole("option").nth(1)).toContainText("还原前");
   await reopened.getByRole("button", { name: "关闭历史版本" }).click();

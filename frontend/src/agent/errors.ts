@@ -1,4 +1,4 @@
-import { GENERIC_FAILURE_SENTENCE, isAscii } from "../history/versions";
+import { GENERIC_FAILURE_SENTENCE, isAscii, serverFailureReason, UNREACHABLE_REASON } from "../failureReason";
 import { AUTO_RETRIED_PREFIX } from "./autoRetry";
 
 /**
@@ -63,15 +63,21 @@ export const RUN_ERROR_SENTENCES: Readonly<Record<RunErrorCode, string>> = {
 };
 
 /** 流的格式不对（`@ag-ui/client` 校验器报的 `AGUIError`，上一单交错工具调用就是这种）：后端好好的，再问一次通常就好。 */
-export const STREAM_MALFORMED_SENTENCE = "这一轮回复的格式乱了，再问一次通常就好；一直这样请把详情发给我们。";
-/** 连不上后端：**只有这一类**说「看看后端还在不在」。 */
-export const UNREACHABLE_SENTENCE = "连不上本机后端。";
-export const UNREACHABLE_REMEDY = "再问一次；一直这样就先看看后端还在不在。";
+/*
+  单 copy-pass B 段（常见软件说法，合同 `contracts/run-errors.json` 的 `frontend` 同步改）：~~这一轮回复的格式乱了，再问一次通常就好；一直这样请把详情发给我们。~~
+  ~~连不上本机后端。~~ ~~再问一次；一直这样就先看看后端还在不在。~~ ~~连接中途断了。~~ ~~这一轮没有说完：~~ ~~再问一次。~~
+*/
+/** 一轮失败那一块的标题（单 copy-pass B 段，~~无响应~~）。 */
+export const FAILED_ROUND_TITLE = "请求失败";
+export const STREAM_MALFORMED_SENTENCE ="回复格式错误，重试通常可以解决；如果一直出现，请将详情反馈给我们。";
+/** 连不上后端：**只有这一类**说「检查本机服务是否在运行」。和历史面板那一句（`history/versions.ts` 的 `reasonOf`）同一句。 */
+export const UNREACHABLE_SENTENCE = UNREACHABLE_REASON;
+export const UNREACHABLE_REMEDY = "请重试；如果一直出现，请检查本机服务是否在运行。";
 /** 流到一半连接断了（读流时的网络错误，CONTROL 10-21 定）：也算连不上后端那一类，补救同一句。 */
-export const STREAM_INTERRUPTED_SENTENCE = "连接中途断了。";
+export const STREAM_INTERRUPTED_SENTENCE = "连接中断。";
 /** 认不出的：原文照旧摆在这一句后面。 */
-export const UNKNOWN_FAILURE_PREFIX = "这一轮没有说完：";
-export const UNKNOWN_FAILURE_REMEDY = "再问一次。";
+export const UNKNOWN_FAILURE_PREFIX = "回复未完成：";
+export const UNKNOWN_FAILURE_REMEDY = "请重试。";
 
 export type ChatFailure = {
   readonly kind: ChatFailureKind;
@@ -109,7 +115,10 @@ const HISTORY_UNREADABLE_PREFIX = "协作历史无法读取";
  * 按钮，而不是去改一个 shell 配置。
  */
 export const MODEL_NOT_CONFIGURED_SENTENCE =
-  "还没配模型。在「项目设置 · 模型」里填好 Base URL 和 API key，再挑一个要用的模型。";
+  "尚未配置模型。请在「项目设置 · 模型」中填写 Base URL 和 API key，并选择要使用的模型。";
+
+/** 状态码失败、后端一句话都没给时那一句（同 `failureReason.ts` 的 `serverFailureReason` 那一句；单 copy-pass A 段补 2：上屏的失败句里不再有「服务返回了」）。 */
+export const statusFailureSentence = (status: number): string => serverFailureReason({ kind: `http_${status}`, detail: "" });
 
 type ErrorBody = { error?: unknown; detail?: unknown };
 
@@ -140,7 +149,7 @@ export function classifyChatFailure(status: number | null, body: unknown): ChatF
       message: UNREACHABLE_SENTENCE,
       remedy: UNREACHABLE_REMEDY,
       disablesChat: false,
-      detail: status === null ? null : detailOf(body) ?? `服务返回了 ${status}。`,
+      detail: status === null ? null : detailOf(body) ?? statusFailureSentence(status),
     };
   }
 
@@ -166,7 +175,7 @@ export function classifyChatFailure(status: number | null, body: unknown): ChatF
     return {
       kind: "model_unavailable",
       // 服务端那句「这本书指定的模型本机没有，去设置里选」原样用。
-      message: detailOf(body) ?? "这本书指定的模型在这台机器上没有启用。",
+      message: detailOf(body) ?? "此作品指定的模型在本机未启用。",
       // 下一步是界面上那个「去设置里配」的按钮，不是一句话。写成 remedy 会在
       // 停用态里被 `Notice` 丢掉（它只渲染 message），等于什么都没说。
       remedy: null,
@@ -188,7 +197,7 @@ export function classifyChatFailure(status: number | null, body: unknown): ChatF
   const code = errorCodeOf(body);
   return {
     kind: "other",
-    message: detail ?? (code !== null ? GENERIC_FAILURE_SENTENCE : `服务返回了 ${status}。`),
+    message: detail ?? (code !== null ? GENERIC_FAILURE_SENTENCE : statusFailureSentence(status)),
     remedy: null,
     disablesChat: false,
     detail: detail === null && code !== null ? code : undefined,
@@ -207,7 +216,7 @@ export function notEventStream(contentType: string | null): ChatFailure | null {
     message: UNREACHABLE_SENTENCE,
     remedy: UNREACHABLE_REMEDY,
     disablesChat: false,
-    detail: `收到的不是对话流（${contentType}）`,
+    detail: `返回的内容不是对话流（${contentType}）。`,
   };
 }
 

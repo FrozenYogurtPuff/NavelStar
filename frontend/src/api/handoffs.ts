@@ -299,7 +299,7 @@ export function approveHandoffText(version: number): string {
 export const APPROVE_BLOCKED_BY_GLOBAL_LOCK = "只读锁定中，AI 不能写正文。换到「允许修改」再开始撰写。";
 
 /** 这一轮还在跑时「开始撰写」点不了：那是另发一轮，等这一轮说完。 */
-export const APPROVE_BLOCKED_BY_RUNNING = "这一轮还没说完，等它说完再开始撰写。";
+export const APPROVE_BLOCKED_BY_RUNNING = "AI 正在回复，回复完成后才能开始撰写。";
 
 /** 409 时那一句：作者照着改的那一版已经不是现在的了；作者改的没丢。 */
 export function handoffConflictLine(mine: number, current: number | null): string {

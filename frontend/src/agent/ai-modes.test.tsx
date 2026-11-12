@@ -208,9 +208,9 @@ describe("左下角那个下拉", () => {
   });
 
   it("全自动模式在跑：按钮灰着，悬停说怎么停；点不开", () => {
-    menu("auto", { disabled: true, disabledTitle: "全自动模式进行中，点右下角的停止就停" });
+    menu("auto", { disabled: true, disabledTitle: "全自动模式进行中，可点击右下角的停止按钮停止。" });
     expect(trigger()).toBeDisabled();
-    expect(trigger()).toHaveAttribute("title", "全自动模式进行中，点右下角的停止就停");
+    expect(trigger()).toHaveAttribute("title", "全自动模式进行中，可点击右下角的停止按钮停止。");
     fireEvent.click(trigger());
     expect(screen.queryByRole("menu")).toBeNull();
   });
@@ -346,7 +346,7 @@ describe("下拉的样子", () => {
     const view = render(<ModeMenu value="auto" editMode="review" onChoose={() => {}} />);
     expect(view.container.querySelector("[data-mode-trigger] .motion-safe\\:animate-pulse")).toBeNull();
     view.unmount();
-    menu("auto", { disabled: true, disabledTitle: "全自动模式进行中，点右下角的停止就停" });
+    menu("auto", { disabled: true, disabledTitle: "全自动模式进行中，可点击右下角的停止按钮停止。" });
     const glyph = trigger().querySelector("svg[data-icon='sparkle']")?.parentElement as HTMLElement;
     expect(glyph.classList).toContain("motion-safe:animate-pulse");
   });

@@ -834,7 +834,7 @@ describe("正文 · 写不进去的时候", () => {
     await waitFor(() => expect(session().saveStatus).toBe("error"));
     expect(textOf(session)).toBe(longer);
     expect(session().writeError).toContain("你写的字还在，没有丢");
-    expect(session().writeError).toContain("连不上本机服务");
+    expect(session().writeError).toContain("无法连接本机服务");
     /**
      * **正文没存住就一步也不许往下走。** 范围是拿**已存的**正文长度校验的；
      * 正文失败之后还发范围，服务端拿的就是上一版正文——只看文本、错误句与顶栏

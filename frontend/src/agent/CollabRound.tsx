@@ -16,7 +16,7 @@ import {
   type PickDirection,
 } from "./directions";
 import type { ChangeItemView } from "../api/writes";
-import type { ChatFailure } from "./errors";
+import { FAILED_ROUND_TITLE, type ChatFailure } from "./errors";
 import { FailureDetail } from "./FailureDetail";
 import { focusLabel } from "./focus";
 import { forcedSkillsLine, type ForcedSkill } from "./forcedSkills";
@@ -1503,7 +1503,8 @@ function FoldedRow({
 function FailedReply({ failure, onRetry }: { failure: ChatFailure; onRetry: (() => void) | undefined }) {
   return (
     <div data-round-failure="" className="mt-2 rounded-xl border border-[#ecd2cc] bg-[#fbf1ee] px-3 py-2 text-[12px] leading-5">
-      <div className="font-medium text-[#9c4c4c]">无响应</div>
+      {/* 单 copy-pass B 段：一轮失败那一块的标题叫「请求失败」（~~无响应~~）。 */}
+      <div className="font-medium text-[#9c4c4c]">{FAILED_ROUND_TITLE}</div>
       <div className="text-[#8a5a52]">{failure.message}</div>
       {failure.remedy !== null && <div className="text-[#a0958a]">{failure.remedy}</div>}
       <FailureDetail detail={failure.detail} />

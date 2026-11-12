@@ -49,7 +49,8 @@ const ELSEWHERE = "这本书在另一个页面里开着，这一页只能看。�
 const NODE = "青绫私信";
 const BUSY = "这本书这会儿正忙着存别的东西，过一会儿再试就好，不用刷新。";
 /** 同 `packages/library.ts` 的 `blockedBefore`（切换书那一句也是它）。 */
-const blocked = (verb: "导出" | "导入" | "还原", again: string, now: string) => `没有${verb}：有改动没保存成功。先把它保存好再${again}——${now}。`;
+// 单 copy-pass B 段：~~「没有{verb}：有改动没保存成功。先把它保存好再{again}——{now}。」~~
+const blocked = (verb: "导出" | "导入" | "还原", now: string) => `无法${verb}：有改动未保存。请先保存再${verb}，${now}。`;
 /** 后端每次失败后重试的退避最长 30 秒：等「自己存上」给到 45 秒。 */
 const RETRY_WAIT = 45_000;
 
@@ -410,7 +411,7 @@ test("有一笔存失败挂着时：导出整书、导出作品包、导入作�
     // 导出整书（作品菜单里那一颗）。
     await page.getByRole("button", { name: "作品菜单" }).click();
     await page.getByRole("button", { name: "导出整书", exact: true }).click();
-    await expect(page.getByText(blocked("导出", "导出", "现在导出，导出的文件里没有那一笔"), { exact: true })).toBeVisible();
+    await expect(page.getByText(blocked("导出", "否则导出的文件中不会有这些改动"), { exact: true })).toBeVisible();
     await shoot(page, "b8-export-manuscript-blocked.png");
 
     // 导出作品包、导入作品包。
@@ -418,7 +419,7 @@ test("有一笔存失败挂着时：导出整书、导出作品包、导入作�
     await box.getByRole("button", { name: "导出作品包" }).click();
     // 单 34 起先勾带哪几样（这里照缺省），按框里那颗「导出」那一下才拦。
     await box.getByRole("dialog", { name: "导出作品包" }).getByRole("button", { name: "导出", exact: true }).click();
-    const exportBlocked = blocked("导出", "导出", "现在导出，导出的文件里没有那一笔");
+    const exportBlocked = blocked("导出", "否则导出的文件中不会有这些改动");
     await expect(box.getByText(exportBlocked, { exact: true })).toBeVisible();
     await shoot(page, "b8-export-package-blocked.png");
     const zip = join(world.dir, "别处的作品包.zip");
@@ -426,7 +427,7 @@ test("有一笔存失败挂着时：导出整书、导出作品包、导入作�
     await box.getByLabel("要导入的作品包文件").setInputFiles(zip);
     await box.getByRole("button", { name: "导入并覆盖" }).click();
     await page.getByRole("dialog", { name: "导入确认" }).getByRole("button", { name: "导入", exact: true }).click();
-    await expect(box.getByText(blocked("导入", "导入", "现在导入，那一笔会被盖掉，「导入前」那一份里也没有它"), { exact: true })).toBeVisible();
+    await expect(box.getByText(blocked("导入", "否则未保存的改动会被覆盖，版本「导入前」中也不会有这些改动"), { exact: true })).toBeVisible();
     await expect(page.getByRole("dialog", { name: "导入确认" })).toHaveCount(0);
     await shoot(page, "b8-import-blocked.png");
     await box.getByRole("button", { name: "关闭导出 / 导入作品包" }).click();
@@ -437,9 +438,9 @@ test("有一笔存失败挂着时：导出整书、导出作品包、导入作�
     const history = page.getByRole("dialog", { name: "历史版本" });
     // 认名字那一格、整句相等（同 `restore-confirmed-state.spec.ts` 的 `versionRow`：「当前」那一行的摘要里也可能有这个名字）。
     await history.getByRole("option").filter({ has: page.locator("[data-row-title]").getByText("开工那一版", { exact: true }) }).click();
-    await history.getByRole("button", { name: "还原到这一份" }).click();
+    await history.getByRole("button", { name: "还原到此版本" }).click();
     await page.getByRole("dialog", { name: "还原确认" }).getByRole("button", { name: "还原" }).click();
-    await expect(history.getByText(blocked("还原", "还原", "现在还原，那一笔会被盖掉，「还原前」那一份里也没有它"), { exact: true })).toBeVisible();
+    await expect(history.getByText(blocked("还原", "否则未保存的改动会被覆盖，版本「还原前」中也不会有这些改动"), { exact: true })).toBeVisible();
     await shoot(page, "b8-restore-blocked.png");
     await history.getByRole("button", { name: "关闭历史版本" }).click();
     expect(downloads).toBe(0);

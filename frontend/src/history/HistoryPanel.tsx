@@ -49,6 +49,7 @@ import { LeaveBlockedNotice } from "../packages/LeaveNotice";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import { Glyph } from "../ui";
 import {
+  TAKE_BACK_CHAPTER,
   chapterRestoreConfirmView,
   chapterTakeBackOutcomeMessage,
   chapterTakeBackView,
@@ -181,9 +182,9 @@ function Chip({ children, tone = "paper" }: { children: ReactNode; tone?: "paper
 /** 手动保存的那几行名字后面的别针：这一份一直留着（不参加自动清理）。 */
 function Pin() {
   return (
-    <span title="手动保存的一直留着" className="inline-flex shrink-0 text-[12px] text-[#b07a2e]">
+    <span title="手动保存的版本一直保留" className="inline-flex shrink-0 text-[12px] text-[#b07a2e]">
       <Glyph name="pin" />
-      <span className="sr-only">一直留着</span>
+      <span className="sr-only">一直保留</span>
     </span>
   );
 }
@@ -301,7 +302,7 @@ function SaveForm({
       }}
     >
       <label htmlFor="history-save-label" className="block text-[12px] text-[#8d8277]">
-        这一份叫什么
+        版本名称
       </label>
       <input
         id="history-save-label"
@@ -323,7 +324,7 @@ function SaveForm({
           disabled={!canSave(label) || busy}
           className="rounded-lg bg-[#172c2a] px-3.5 py-1.5 text-[12px] text-[#f6e7b0] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
         >
-          {busy ? "正在存…" : "存下来"}
+          {busy ? "正在保存…" : "保存"}
         </button>
       </div>
     </form>
@@ -454,7 +455,7 @@ function RestoreDialog({
           : null
       }
     >
-      {view.state === "loading" && <p className="text-[13px] text-[#6b6058]">正在核对这一份…</p>}
+      {view.state === "loading" && <p className="text-[13px] text-[#6b6058]">正在检查此版本…</p>}
       {(view.state === "gone" || view.state === "unavailable") && (
         <p className="text-[13px] leading-6 text-[#6b6058]">{view.message}</p>
       )}
@@ -565,7 +566,7 @@ function VersionDetail({
   const summary = row.summary;
   const section = comparing ? (
     summary !== null && summary.status === "missing" ? (
-      <p className="mt-6 text-[13px] text-[#a1968b]">这一份的文件不在了，比不出还原会改掉什么。</p>
+      <p className="mt-6 text-[13px] text-[#a1968b]">此版本的文件已不存在，无法比较还原后的变化。</p>
     ) : (
       <ChangeSection
         key={`restore:${generation}`}
@@ -581,7 +582,7 @@ function VersionDetail({
       />
     )
   ) : summary === null ? (
-    <p className="mt-6 text-[13px] text-[#a1968b]">刚存下，正在比这一份改了什么…</p>
+    <p className="mt-6 text-[13px] text-[#a1968b]">刚保存，正在比较此版本的修改…</p>
   ) : summary.status !== "ok" ? (
     <section aria-label={SECTION_TITLE.since} className="mt-6">
       <h4 className="text-[12px] font-semibold text-[#766b60]">{SECTION_TITLE.since}</h4>
@@ -616,7 +617,7 @@ function VersionDetail({
               >
                 <input
                   ref={renameInput}
-                  aria-label="这一份的新名字"
+                  aria-label="版本的新名称"
                   value={draft}
                   onChange={(event) => setDraft(event.target.value)}
                   onKeyDown={(event) => {
@@ -638,8 +639,8 @@ function VersionDetail({
                     <button
                       ref={renameButton}
                       type="button"
-                      title="点一下改名"
-                      aria-label={`改名：${versionTitle(row)}`}
+                      title="点击重命名"
+                      aria-label={`重命名：${versionTitle(row)}`}
                       onClick={() => setDraft(versionTitle(row))}
                       className="rounded-md text-left decoration-[#d8cfc4] decoration-dotted underline-offset-4 transition hover:underline"
                     >
@@ -680,8 +681,8 @@ function VersionDetail({
           <input
             type="search"
             data-compare-search=""
-            aria-label="在这一份里搜索"
-            placeholder="在这一份里搜索"
+            aria-label="在此版本中搜索"
+            placeholder="在此版本中搜索"
             value={compare.q}
             onChange={(event) => onCompare({ ...compare, q: event.target.value })}
             className="w-[160px] rounded-lg border border-[#e1d8ce] bg-white px-2.5 py-1 text-[12px] text-[#3f3934] outline-none focus:border-[#b9a98f]"
@@ -725,7 +726,7 @@ function VersionDetail({
             onClick={onAskDelete}
             className="rounded-lg px-3 py-2 text-[13px] text-[#9c4c4c] transition hover:bg-[#f6e0e0]/60"
           >
-            删除这一份
+            删除此版本
           </button>
         )}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
@@ -746,11 +747,11 @@ function VersionDetail({
             onClick={onAskRestore}
             className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            还原到这一份
+            还原到此版本
           </button>
         </div>
         {liveLocked && (
-          <LiveLockedReason what={takeBackChapter === null ? "还原" : "还原、拿回这一章"} className="w-full text-right" />
+          <LiveLockedReason what={takeBackChapter === null ? "还原" : "还原、恢复当前章"} className="w-full text-right" />
         )}
       </div>
     </>
@@ -802,7 +803,7 @@ function TakeBack({
   if (currentText === null) {
     return (
       <span className="flex items-center gap-2">
-        <span className="max-w-[220px] truncate text-[12px] text-[#a1968b]">{chapter.label}（现在不在书里了）</span>
+        <span className="max-w-[220px] truncate text-[12px] text-[#a1968b]">{chapter.label}（已从作品中删除）</span>
         <button
           type="button"
           data-put-back-chapter=""
@@ -810,7 +811,7 @@ function TakeBack({
           onClick={onPutBack}
           className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:opacity-60"
         >
-          只拿回这一章
+          {TAKE_BACK_CHAPTER}
         </button>
       </span>
     );
@@ -824,7 +825,7 @@ function TakeBack({
         onClick={() => onAsk(chapter, view.text, currentText)}
         className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:opacity-60"
       >
-        只拿回这一章
+        {TAKE_BACK_CHAPTER}
       </button>
     </span>
   );
@@ -879,7 +880,8 @@ export function HistoryPanel({
   const [query, setQuery] = useState("");
   /** 选中的那一条删除（墓碑 id）；选中存档 / 「当前」时是 `null`。 */
   const [pickedDeletion, setPickedDeletion] = useState<string | null>(null);
-  const askBlocked = useAskBlocked("拿回");
+  // 时间线上那一条删除的「撤回删除」：回答中 / 全自动在跑时按不下去那一句里的动作（单 copy-pass B 段，~~拿回~~）。
+  const askBlocked = useAskBlocked("撤回删除");
   /** 比对清单的筛选（单 31 第二步 ③）：在这一份里按名字搜、只看哪一种变化、哪一类。换一份照旧带着。 */
   const [compareShape, setCompareShape] = useState<CompareFilter>(NO_COMPARE_FILTER);
   /** 「只拿回这一样」那个框开着拿的是哪一份里的哪一样。 */
@@ -907,7 +909,7 @@ export function HistoryPanel({
   */
   const session = useOptionalSession();
   /** 被拦下的是哪一样（整书还原 / 只拿回这一章，EXP-BATCH4 B2 同一道）；没拦是 `null`。 */
-  const [blockedVerb, setBlockedVerb] = useState<"还原" | "拿回" | "拿回删除" | null>(null);
+  const [blockedVerb, setBlockedVerb] = useState<"还原" | "恢复" | "撤回删除" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   /** 每做成一次改动加一：详情里那几节（清单、那一份里的这一章）照它重读。 */
@@ -1143,7 +1145,7 @@ export function HistoryPanel({
    */
   const restoreDeletion = async (entry: TimelineDeletion, dependencies: readonly string[] = []) => {
     if (busy || liveLocked || session === null) return;
-    const blocked = askBlockedNow("拿回");
+    const blocked = askBlockedNow("撤回删除");
     if (blocked !== null) {
       setNotice(blocked);
       return;
@@ -1157,7 +1159,7 @@ export function HistoryPanel({
       retryable: () => session.retryWrite !== null,
     });
     if (leave === "stop") {
-      setBlockedVerb("拿回删除");
+      setBlockedVerb("撤回删除");
       setBusy(false);
       return;
     }
@@ -1165,7 +1167,7 @@ export function HistoryPanel({
     if (proposal !== null) {
       const end = await session.undoRemote(proposal.itemId, []);
       if (!end.sent) setNotice(failedLine(RESTORE_FAILED, "refusal" in end ? end.refusal.why : end.failure));
-      else if (end.response.outcome !== "reverted") setNotice(failedLine(RESTORE_FAILED, end.response.why ?? "撤不回这一条。"));
+      else if (end.response.outcome !== "reverted") setNotice(failedLine(RESTORE_FAILED, end.response.why ?? "无法撤回这一条。"));
       else setNotice(restoredLine(title));
     } else {
       // 先拿回作者勾上的那几条依赖（按列出来的先后），一条没成就停，说那一句；都成了再拿回这一条。拿回过一条就整份重读。
@@ -1189,7 +1191,7 @@ export function HistoryPanel({
   const rename = async (version: HistoryRow, label: string): Promise<boolean> => {
     const result = await renameHistoryVersion(version.id, label);
     if (!result.ok) {
-      setNotice(failedLine("没能改名：", reasonOf(result.failure)));
+      setNotice(failedLine("重命名失败：", reasonOf(result.failure)));
       return false;
     }
     setLoad((held) =>
@@ -1213,12 +1215,12 @@ export function HistoryPanel({
     const result = await deleteHistoryVersion(version.id);
     setConfirming(null);
     if (!result.ok) {
-      setNotice(failedLine("没能删掉这一份：", reasonOf(result.failure)));
+      setNotice(failedLine("删除版本失败：", reasonOf(result.failure)));
       setBusy(false);
       await reload();
       return;
     }
-    setNotice(`删掉了「${versionTitle(version)}」。`);
+    setNotice(`已删除版本「${versionTitle(version)}」。`);
     revealSelected.current = true;
     setSelectedId(next === null ? null : next.id);
     setLoad((held) =>
@@ -1255,7 +1257,7 @@ export function HistoryPanel({
         retryable: () => session.retryWrite !== null,
       });
       if (leave === "stop") {
-        setBlockedVerb("拿回");
+        setBlockedVerb("恢复");
         setConfirming(null);
         setBusy(false);
         return;
@@ -1373,18 +1375,18 @@ export function HistoryPanel({
           <h3 className="font-serif text-[20px] font-semibold text-[#273331]">当前</h3>
           <Chip tone="accent">未保存</Chip>
         </div>
-        <p className="mt-2 text-[13px] leading-6 text-[#8d8277]">作品现在的样子，还没存成一份。</p>
+        <p className="mt-2 text-[13px] leading-6 text-[#8d8277]">作品当前内容，尚未保存为版本。</p>
         {current === null ? (
-          <p className="mt-6 text-[13px] text-[#a1968b]">正在比现在和最近一份…</p>
+          <p className="mt-6 text-[13px] text-[#a1968b]">正在与最近的版本比较…</p>
         ) : !current.ok ? (
           <p className="mt-6 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-6 text-[#9a5a00]">
-            {failedLine("看不出比最近一份改了什么：", reasonOf(current.failure))}存还是照常能存。
+            {failedLine("与最近的版本比较失败：", reasonOf(current.failure))}仍可正常保存。
           </p>
         ) : current.value.latestId === null ? (
-          <p className="mt-6 text-[13px] text-[#a1968b]">还没有存下任何一份，没有可比的。</p>
+          <p className="mt-6 text-[13px] text-[#a1968b]">还没有保存任何版本，无可比较。</p>
         ) : current.value.identical ? (
           <p className="mt-6 text-[13px] text-[#a1968b]">
-            和「{latestTitle ?? "最近一份"}」一模一样，没有要存的新东西。
+            {latestTitle === null ? "与最近的版本相同" : `与「${latestTitle}」相同`}，没有需要保存的修改。
           </p>
         ) : current.value.summary.status !== "ok" ? (
           <p className="mt-6 text-[13px] text-[#a1968b]">
@@ -1396,8 +1398,8 @@ export function HistoryPanel({
             from={current.value.latestId}
             to={CURRENT_BOOK}
             direction="since"
-            title="自最近一份以来改了什么"
-            emptySentence="和最近一份没有差别。"
+            title="自最近的版本以来的修改"
+            emptySentence="与最近的版本没有差别。"
           />
         )}
       </div>
@@ -1412,12 +1414,12 @@ export function HistoryPanel({
             origin="detail"
             open={naming?.origin === "detail"}
             disabled={identical}
-            hint="和最近一份一模一样，不用再存"
+            hint="与最近的版本相同，无需保存"
             buttonRef={detailSaveRef}
             onClick={() => openNaming("detail")}
           />
           {identical && (
-            <span className="text-[12px] text-[#a1968b]">和最近一份一模一样，不用再存。</span>
+            <span className="text-[12px] text-[#a1968b]">与最近的版本相同，无需保存。</span>
           )}
         </div>
       </div>
@@ -1630,7 +1632,7 @@ export function HistoryPanel({
                       }}
                       className="mt-2 rounded-lg border border-[#e6d8c2] bg-white px-3 py-1.5 text-[12px] text-[#8b5716] transition hover:bg-[#fffdf9]"
                     >
-                      再试一次
+                      重试
                     </button>
                   </div>
                 )}
@@ -1641,7 +1643,7 @@ export function HistoryPanel({
                 )}
                 {deletions !== null && !deletions.ok && (filter === "all" || filter === "deleted") && (
                   <p className="mx-4 mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[12px] leading-5 text-[#9a5a00]">
-                    {failedLine("删除记录暂时读不出来：", reasonOf(deletions.failure))}
+                    {failedLine("读取删除记录失败：", reasonOf(deletions.failure))}
                   </p>
                 )}
                 {(view.state === "ready" || view.state === "empty") && (
@@ -1671,7 +1673,7 @@ export function HistoryPanel({
                   entry={pickedEntry}
                   now={now}
                   busy={busy}
-                  blocked={liveLocked ? <LiveLockedReason what="拿回" /> : askBlocked}
+                  blocked={liveLocked ? <LiveLockedReason what="撤回删除" /> : askBlocked}
                   onRestore={(dependencies) => void restoreDeletion(pickedEntry, dependencies)}
                 />
               ) : selected === null ? (
@@ -1735,17 +1737,17 @@ export function HistoryPanel({
             dialogRef={confirmRef}
             onCancel={() => setConfirming(null)}
             action={{
-              text: busy ? "正在删…" : "删掉",
+              text: busy ? "正在删除…" : "删除",
               disabled: busy,
               danger: true,
               onClick: () => void remove(confirming.version),
             }}
           >
             <p className="text-[14px] leading-6 text-[#3f3934]">
-              要删掉「{versionTitle(confirming.version)}」这一份吗？
+              要删除版本「{versionTitle(confirming.version)}」吗？
             </p>
             <p className="mt-2 text-[13px] leading-6 text-[#8d8277]">
-              删掉之后就找不回来了。作品本身一个字都不动。
+              删除后无法恢复。作品内容不受影响。
             </p>
           </Dialog>
         )}
@@ -1754,11 +1756,11 @@ export function HistoryPanel({
           const takeBackView = chapterRestoreConfirmView(confirming.text, confirming.currentText, clock);
           return (
             <Dialog
-              label="拿回这一章确认"
+              label="恢复当前章确认"
               dialogRef={confirmRef}
               onCancel={() => setConfirming(null)}
               action={{
-                text: busy ? "正在换回…" : "拿回这一章",
+                text: busy ? "正在恢复…" : TAKE_BACK_CHAPTER,
                 disabled: busy || liveLocked,
                 onClick: () => void takeBack(confirming.version, confirming.chapter),
               }}
@@ -1770,7 +1772,7 @@ export function HistoryPanel({
                 {takeBackView.cost}
               </p>
               <p className="mt-2 text-[13px] leading-6 text-[#8d8277]">{takeBackView.reassurance}</p>
-              {liveLocked && <LiveLockedReason what="拿回这一章" className="mt-2" />}
+              {liveLocked && <LiveLockedReason what="恢复当前章" className="mt-2" />}
             </Dialog>
           );
         })()}

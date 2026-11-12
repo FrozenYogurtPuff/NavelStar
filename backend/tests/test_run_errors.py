@@ -31,7 +31,8 @@ ROOT = Path(__file__).resolve().parents[2]
 THREAD = "run-errors-thread"
 MODEL = "gemini-4-argon"
 SECRET = "sk-run-errors-secret-0123456789"
-BACKEND_SAYS_CHECK = "后端还在不在"
+# 单 copy-pass B 段（CONTROL 11-12 让 fe 和合同 frontend 那几句同一笔改）：~~后端还在不在~~
+BACKEND_SAYS_CHECK = "本机服务是否在运行"
 
 
 @pytest.fixture(autouse=True)

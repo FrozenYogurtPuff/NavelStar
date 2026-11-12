@@ -68,11 +68,11 @@ describe("历史面板多出的一类、四格（contracts/history-take-back.jso
 });
 
 /**
- * 「只拿回这一章」那一条（EXP-BATCH4 B2 前端那一半，合同 `takeBack`）：拿合同里写的方法、路径、回包那几格去打真的 `takeBackChapter`——发出去的就是
+ * 「只恢复当前章」那一条（EXP-BATCH4 B2 前端那一半，合同 `takeBack`）：拿合同里写的方法、路径、回包那几格去打真的 `takeBackChapter`——发出去的就是
  * 合同那一条（不带请求体）；回包照合同的格子齐了才算成功，少一格当读不懂（`invalid_response`）。只动合同（改路径 / 改一格的名字）红在这里；
  * 只动代码（`writes.ts` 换路径 / 校验换一格）这里红，`HistoryPanel.test` 断的路径也红。
  */
-describe("只拿回这一章那一条（contracts/history-take-back.json 的 takeBack）", () => {
+describe("只恢复当前章那一条（contracts/history-take-back.json 的 takeBack）", () => {
   type TakeBack = { method: string; path: string; response: string[] };
   const takeBack = (JSON.parse(contractRaw) as { takeBack: TakeBack }).takeBack;
   const answer: Record<string, unknown> = { revision: 7, beforeRestoreId: "before-1", unplacedBeatIds: ["b9"] };

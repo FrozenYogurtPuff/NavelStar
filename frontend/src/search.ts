@@ -1,4 +1,5 @@
 import type { SearchHitKind, WriteFailure } from "./api/writes";
+import { failedLine, failureReason } from "./failureReason";
 import { nodeById, timeNodeById } from "./model";
 import type { Session } from "./session";
 import type { Work } from "./types";
@@ -73,41 +74,11 @@ export const SEARCH_STRANDED_NOTICE =
  * 到得了，合成一份就得留一个到不了的分支，下一个人会以为它是活的。
  */
 export function searchFailureMessage(failure: WriteFailure): string {
-  return `没能搜：${reasonOf(failure)}。`;
-}
-
-/**
- * 一次失败的「为什么」。句末那个句号归上面那一句管，这里只说原因。
- *
- * 分成两半（同 `manuscriptExport.ts`）是因为句号只能有一个来源：拼在各支里，早晚
- * 有一支忘了写。
- */
-function reasonOf(failure: WriteFailure): string {
-  switch (failure.kind) {
-    case "unreachable":
-      return "连不上本机服务（后端没起来？）";
-    // 后端自己那几句中文已经说清楚是哪个包出了什么事，原样交出去。
-    case "package_not_found":
-    case "unsupported_schema":
-    case "invalid_response":
-      return said(failure.detail);
-    default: {
-      const status = /^http_(\d+)$/.exec(failure.kind)?.[1];
-      if (status === undefined) return `服务返回了错误：${said(failure.detail)}`;
-      return `服务返回了 ${status}：${said(failure.detail)}`;
-    }
-  }
-}
-
-/**
- * 后端那句话原样用，只把句末那个「。」摘掉。
- *
- * 两种 `detail` 的标点不一致：后端 `{error, detail}` 里那句不带句号（「这个作品包
- * 已经不在原来的位置」），而 `checked()` 自己造的那句带（「全书搜索的响应形状不
- * 对。」）。不摘，后一种就会写成「……形状不对。。」。
- */
-function said(detail: string): string {
-  return detail.replace(/。$/, "");
+  /*
+    单 copy-pass A 段补 2：~~自己那一份 `reasonOf`（兜底「服务返回了错误：{detail}」）+ `said` 摘句号~~——原因走共用那一份（`failureReason.ts`：
+    中文 detail 原样，`invalid_response` 那句也是中文，英文 / 空的说通用一句），句号由 `failedLine` 管（只有一个）。
+  */
+  return failedLine("搜索失败：", failureReason(failure));
 }
 
 // ~~按意思找的那一段（`SEMANTIC_HEADING` / `SEMANTIC_DEBOUNCE_MS` / `SEMANTIC_TRUNCATED_NOTICE` / `SEMANTIC_SILENT_NOTICE` /

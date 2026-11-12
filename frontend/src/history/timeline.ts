@@ -55,8 +55,10 @@ const KIND_LABELS: Readonly<Record<string, string>> = {
   conceptRemove: "设定卡",
   planNodeRemove: "计划节点",
   volumeDissolve: "卷",
-  timeFolderDissolve: "时间段",
-  cardVersionClear: "卡的某一版",
+  // 单 copy-pass B 段：时间轴上的文件夹统一叫「时间文件夹」（~~时间段~~）。
+  timeFolderDissolve: "时间文件夹",
+  // 卡在某一刻那一版：名字整句是后端拼的（B 段「设定卡「{卡}」（时间点：{时间点}）」），`deletionTitle` 原样印、不再套「{种类}「…」」；这一格只给认种类的地方用。
+  cardVersionClear: "设定卡版本",
   cardCategoryRemove: "分类",
   storyLineRemove: "故事线",
   materialRemove: "参考资料",
@@ -78,12 +80,16 @@ const CARRIED_LABELS: Readonly<Record<string, string>> = {
   note: "笔记",
   noteFolder: "笔记文件夹",
   fieldValue: "字段值",
-  snapshot: "卡的版本",
+  snapshot: "设定卡版本",
 };
 const carriedLabel = (kind: string): string => CARRIED_LABELS[kind] ?? kind;
 
-/** 列表那一行的名字：「章「青绫纸」」。 */
-export const deletionTitle = (entry: Pick<TimelineDeletion, "kind" | "title">): string => `${deletionKindLabel(entry.kind)}「${entry.title}」`;
+/** 名字整句由后端拼好的那几种（卡在某一刻那一版：「设定卡「X」（时间点：Y）」），前端不再套「{种类}「…」」。 */
+const WHOLE_TITLE_KINDS: ReadonlySet<string> = new Set(["cardVersionClear"]);
+
+/** 列表那一行的名字：「章「青绫纸」」；卡在某一刻那一版照后端那一整句。 */
+export const deletionTitle = (entry: Pick<TimelineDeletion, "kind" | "title">): string =>
+  WHOLE_TITLE_KINDS.has(entry.kind) ? entry.title : `${deletionKindLabel(entry.kind)}「${entry.title}」`;
 
 /** 「连带删除：2 个节拍（夜试、名册）、1 条对应正文」；没有连带的是 `null`。 */
 export function carriedLine(carried: readonly TimelineCarried[]): string | null {
@@ -103,12 +109,17 @@ export function deletionByLine(entry: Pick<TimelineDeletion, "by" | "proposal">)
   return thread === null || thread === "" ? "AI 提议、你采纳" : `AI 提议、你采纳（对话「${thread}」）`;
 }
 
-export const RESTORE_DELETION = "拿回";
-export const RESTORING_DELETION = "正在拿回…";
-export const restoredLine = (title: string): string => `${title}已拿回。`;
-/** 拿回失败那一句的前缀（单 copy-pass A 段第 1 条：后面接 `actionFailedLine` 那一句原因，三处同一个函数）。 */
-export const RESTORE_FAILED = "没能拿回：";
-export const ALREADY_RESTORED = "已拿回";
+/*
+  单 copy-pass B 段：把删掉的东西找回来一律叫**撤回删除**（~~拿回 / 复原 / 恢复~~），成功「已撤回删除{名字}。」，失败「撤回删除失败：{原因}」——
+  时间线上这一颗和底下那一条（`deleteUndo.ts`）同一套话。
+*/
+export const RESTORE_DELETION = "撤回删除";
+export const RESTORING_DELETION = "正在撤回删除…";
+/** `title` 是 `deletionTitle` 那一句（「章「青绫纸」」）。 */
+export const restoredLine = (title: string): string => `已撤回删除${title}。`;
+/** 撤回删除失败那一句的前缀（单 copy-pass A 段第 1 条：后面接 `actionFailedLine` 那一句原因，三处同一个函数）。 */
+export const RESTORE_FAILED = "撤回删除失败：";
+export const ALREADY_RESTORED = "已撤回删除";
 /** 按名字搜那一格（存档的名字、删除的名字和连带删掉的名字）。 */
 export const TIMELINE_SEARCH_PLACEHOLDER = "按名字搜索";
 export const NO_DELETIONS = "还没有删除记录。";
@@ -157,7 +168,7 @@ export function mergeTimeline<V extends { createdAt: string }>(
 export function sectionCountLine<V>(items: readonly TimelineItem<V>[]): string {
   const versions = items.filter((one) => one.type === "version").length;
   const deletions = items.length - versions;
-  return [versions > 0 ? `${versions} 份` : null, deletions > 0 ? `${deletions} 次删除` : null].filter((one) => one !== null).join(" · ");
+  return [versions > 0 ? `${versions} 个版本` : null, deletions > 0 ? `${deletions} 次删除` : null].filter((one) => one !== null).join(" · ");
 }
 
 /**
@@ -176,5 +187,9 @@ export function dependenciesOf(entry: { readonly dependsOn?: unknown }): Deletio
 }
 
 /** 依赖那几条的抬头、按钮上的字。 */
-export const DEPENDS_ON_HEAD = "要先拿回：";
-export const restoreWithDependencies = (count: number): string => `拿回所选的 ${count} 项和这一条`;
+export const DEPENDS_ON_HEAD = "需要先撤回删除：";
+export const restoreWithDependencies = (count: number): string => `撤回删除所选的 ${count} 项和这一条`;
+/** 依赖自己也撤回不了时，勾选框后面那一句。 */
+export const DEPENDENCY_UNRESTORABLE = "（无法撤回删除）";
+/** 拿不回、后端又没说为什么时那一句。 */
+export const CANNOT_RESTORE_NOW = "现在无法撤回删除。";

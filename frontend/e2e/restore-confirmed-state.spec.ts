@@ -28,7 +28,7 @@ import type { World } from "./lib/world";
  * `/api` 那一端。请求照旧走同一个地址、同一条反代，反代自己在 `vite.config.ts` 的
  * `proxy.on("error")` 里回 503 `backend_unreachable`——那是产品的配置，不是这一层
  * 写的；前端照 `api/writes.ts` 把 502–504 翻成 `unreachable`，作者读到的是产品自己
- * 那句「连不上本机服务（后端没起来？）」。从头到尾没有一行测试代码站在请求路上。
+ * 那句「无法连接本机服务。」。从头到尾没有一行测试代码站在请求路上。
  * 两个动作在 `lib/world.ts` 的 `stopBackend()` / `startBackend()`，那里写了为什么。
  */
 
@@ -49,9 +49,9 @@ const THIRD = "这一段是后端关掉之后打的，它一次都没能进包�
  * 「正文「新的一章」…」~~，那是章号还不上屏的时候；2026-09-10 起章号是系统管的派生字段
  * （作者：「就不允许章名写第几章。直接替章名做主。」），空包上建出来的第一章就是「第1章」。
  */
-const MANUSCRIPT_KEPT = `正文「第1章 ${CHAPTER_TITLE}」还没存进包里——你写的字还在，没有丢。原因：连不上本机服务（后端没起来？）`;
+const MANUSCRIPT_KEPT = `正文「第1章 ${CHAPTER_TITLE}」还没存进包里——你写的字还在，没有丢。原因：无法连接本机服务。`;
 const titleRolledBack = (title: string) =>
-  `作品「${title}」的改动没能存进包里，刚才的改动已经还原。原因：连不上本机服务（后端没起来？）`;
+  `作品「${title}」的改动没能存进包里，刚才的改动已经还原。原因：无法连接本机服务。`;
 
 // 下面三个助手是从 `restore.spec.ts` 原样抄过来的。**故意抄而不是抽出去共用**：
 // 抽出去要改那条已经在跑的用例，而这一单要拿它当「我没碰现有那四条」的字节证据。
@@ -74,7 +74,7 @@ async function openHistory(page: Page) {
 
 /**
  * 列表里叫这个名字的那一行。**认名字那一格、整句相等**：按无障碍名找是子串，H2b 起「当前」那一行的摘要
- * 「和「开工那一版」一样」里也有这个名字。
+ * 「与「开工那一版」相同」里也有这个名字。
  */
 function versionRow(history: Locator, label: string): Locator {
   return history.getByRole("option").filter({
@@ -108,7 +108,7 @@ async function parkAFailedParagraph(page: Page, world: World) {
   // ② 手动保存一份，起个名字（~~「存一份」~~，2026-09-30 面板重做：顶栏「手动保存」就地起名，回车就存）。
   const history = await openHistory(page);
   await history.locator("header").getByRole("button", { name: "手动保存" }).click();
-  const name = history.getByRole("textbox", { name: "这一份叫什么" });
+  const name = history.getByRole("textbox", { name: "版本名称" });
   await name.fill(LABEL);
   await name.press("Enter");
   await expect(history.getByRole("status")).toBeVisible();
@@ -161,7 +161,7 @@ async function parkAFailedParagraph(page: Page, world: World) {
 }
 
 /**
- * 开历史版本、把那个名字的那一行还原回来：点那一行，详情里「还原到这一份」，确认。
+ * 开历史版本、把那个名字的那一行还原回来：点那一行，详情里「还原到此版本」，确认。
  *
  * 2026-09-30 起还原之后面板不关：等面板里那句回执出来（还原落了地、列表刷新了、「当前」下面多出「还原前」），再把面板
  * 关掉——后面那几步要点正文、点顶栏，面板开着会挡住。
@@ -169,7 +169,7 @@ async function parkAFailedParagraph(page: Page, world: World) {
 async function restoreTo(page: Page, label: string) {
   const history = await openHistory(page);
   await versionRow(history, label).click();
-  await history.getByRole("button", { name: "还原到这一份" }).click();
+  await history.getByRole("button", { name: "还原到此版本" }).click();
   const confirm = page.getByRole("dialog", { name: "还原确认" });
   await confirm.getByRole("button", { name: "还原" }).click();
   await expect(history.getByRole("status")).toContainText(`已还原到「${label}」`);

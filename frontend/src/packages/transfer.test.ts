@@ -147,8 +147,8 @@ describe("exportOutcomeMessage", () => {
     const message = exportOutcomeMessage(
       failed<PackageArtifact>({ kind: "invalid_package", detail: "导出产物打包失败" }),
     );
-    expect(message).toContain("没能导出");
-    expect(message).toContain("作品没有变");
+    expect(message).toContain("导出失败");
+    expect(message).toContain("作品未改动");
   });
 });
 
@@ -194,7 +194,7 @@ describe("importOutcomeMessage", () => {
     const message = importOutcomeMessage(
       failed<PackageImported>({ kind: "unreachable", detail: "Failed to fetch" }),
     );
-    expect(message).toContain("连不上本机服务");
+    expect(message).toContain("无法连接本机服务");
     expect(message).not.toContain("Failed to fetch");
   });
 
@@ -203,7 +203,8 @@ describe("importOutcomeMessage", () => {
       failed<PackageImported>({ kind: "http_500", detail: "Internal Server Error" }),
     );
     expect(message).toContain("500");
-    expect(message).toContain("Internal Server Error");
+    // 单 copy-pass A 段补 2：英文 detail 不上屏（~~原样带上「Internal Server Error」~~），说带码的通用一句。
+    expect(message).toBe("导入失败：请求失败（500），请重试。");
   });
 
   /**

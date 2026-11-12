@@ -5,7 +5,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
- * 失败句（单 copy-pass A 段第 1、6 条）：同一个后端失败，在时间线「拿回」、删完底下那一条「撤回删除」、「只拿回这一样」三处，说的是同一种话——
+ * 失败句（单 copy-pass A 段第 1、6 条）：同一个后端失败，在时间线「拿回」、删完底下那一条「撤回删除」、「只恢复当前项」三处，说的是同一种话——
  * 「{前缀}{后端那一句}。」，不叠「服务返回了错误：」。撤回时后端回 404，说后端那一句（不带内部词）。
  *
  * 真后端、样书；只有失败的那一下用 `page.route` 回同一个 409 / 404（回包形状照后端 `{"error", "detail"}`）：三处要的是**同一个**失败，
@@ -95,22 +95,22 @@ test("同一个 409，时间线「拿回」：没能拿回：{后端那一句}�
   await history.locator("[data-deletion-id]").filter({ hasText: "名册" }).click();
   await history.locator("[data-deletion-restore]").click();
   const notice = history.getByRole("status").first();
-  await expect(notice).toHaveText(`没能拿回：${SENTENCE}。`);
+  await expect(notice).toHaveText(`撤回删除失败：${SENTENCE}。`);
   await shoot(history, "1-409-timeline.png");
 });
 
-test("同一个 409，删完底下那一条「撤回删除」：没能撤回：{后端那一句}。", async ({ page, world }) => {
+test("同一个 409，删完底下那一条「撤回删除」：撤回删除失败：{后端那一句}。", async ({ page, world }) => {
   acceptDialogs(page);
   await openWrite(page);
   await deleteChapterInTree(page, "c2");
   await expect.poll(async () => ((await api(world, "GET", "/work")) as { chapters: { id: string }[] }).chapters.some((one) => one.id === "c2")).toBe(false);
   await failRestore(page, CONFLICT("already_modified"));
   await undoBar(page).getByRole("button", { name: "撤回删除「第2章 名册」", exact: true }).click();
-  await expect(undoBar(page).locator("[data-delete-undo-note]")).toHaveText(`没能撤回：${SENTENCE}。`);
+  await expect(undoBar(page).locator("[data-delete-undo-note]")).toHaveText(`撤回删除失败：${SENTENCE}。`);
   await shoot(undoBar(page), "2-409-undo-bar.png");
 });
 
-test("同一个 409，「只拿回这一样」：没能拿回：{后端那一句}。", async ({ page, world }) => {
+test("同一个 409，「只恢复当前项」：没能拿回：{后端那一句}。", async ({ page, world }) => {
   await api(world, "PUT", "/cards/concept/k1/text", { timePointId: null, text: "早上的说明。" });
   await api(world, "POST", "/history", { label: "早上" });
   await api(world, "PUT", "/cards/concept/k1/text", { timePointId: null, text: "现在的说明。" });
@@ -124,14 +124,14 @@ test("同一个 409，「只拿回这一样」：没能拿回：{后端那一句
   await history.getByRole("button", { name: "和当前比", exact: true }).click();
   await history.locator('[data-change-row="concept:k1"]').click();
   await history.locator('[data-take-back-item="concept:k1"]').click();
-  const dialog = page.getByRole("dialog", { name: "只拿回这一样" });
+  const dialog = page.getByRole("dialog", { name: "只恢复当前项" });
   await expect(dialog.locator("[data-take-back-action]")).toBeVisible();
   await dialog.locator("[data-take-back-run]").click();
-  await expect(dialog.locator("[data-take-back-note]")).toHaveText(`没能拿回：${SENTENCE}。`);
+  await expect(dialog.locator("[data-take-back-note]")).toHaveText(`恢复失败：${SENTENCE}。`);
   await shoot(dialog, "3-409-take-back.png");
 });
 
-test("撤回时那一条删除记录已经不在了（404）：没能撤回：{后端那一句}", async ({ page, world }) => {
+test("撤回时那一条删除记录已经不在了（404）：撤回删除失败：{后端那一句}", async ({ page, world }) => {
   acceptDialogs(page);
   await openWrite(page);
   await deleteChapterInTree(page, "c2");
@@ -139,26 +139,26 @@ test("撤回时那一条删除记录已经不在了（404）：没能撤回：{�
   await failRestore(page, { status: 404, contentType: "application/json", body: JSON.stringify({ error: "not_found", detail: GONE_SENTENCE }) });
   await undoBar(page).getByRole("button", { name: "撤回删除「第2章 名册」", exact: true }).click();
   const note = undoBar(page).locator("[data-delete-undo-note]");
-  await expect(note).toHaveText(`没能撤回：${GONE_SENTENCE}`);
+  await expect(note).toHaveText(`撤回删除失败：${GONE_SENTENCE}`);
   await expect(note).not.toContainText("墓碑");
   await shoot(undoBar(page), "4-404-undo-bar.png");
 });
 
 /*
   404 带中文 detail（单 copy-pass A 段补 1 之后）：`reasonOf` 对中文 409 也原样了，只有 409 分不出三处走没走 `actionFailedLine`（刀 k1 9aa3c7a 那一轮没红）。
-  404 那一支两条路说的不一样：走那个函数是「{前缀}{后端那一句}」，不走是 `reasonOf` 的「它已经不在了」。时间线、只拿回这一样各钉一条（撤回删除那一条在上面）。
+  404 那一支两条路说的不一样：走那个函数是「{前缀}{后端那一句}」，不走是 `reasonOf` 的「内容已不存在。」。时间线、只恢复当前项各钉一条（撤回删除那一条在上面）。
 */
-test("404 带中文 detail，时间线「拿回」：没能拿回：{后端那一句}（不是「它已经不在了」）", async ({ page, world }) => {
+test("404 带中文 detail，时间线「拿回」：没能拿回：{后端那一句}（不是「内容已不存在。」）", async ({ page, world }) => {
   await api(world, "DELETE", "/chapters/c2?tombstone=1");
   await failRestore(page, { status: 404, contentType: "application/json", body: JSON.stringify({ error: "not_found", detail: GONE_SENTENCE }) });
   await page.goto("/");
   const history = await openHistory(page);
   await history.locator("[data-deletion-id]").filter({ hasText: "名册" }).click();
   await history.locator("[data-deletion-restore]").click();
-  await expect(history.getByRole("status").first()).toHaveText(`没能拿回：${GONE_SENTENCE}`);
+  await expect(history.getByRole("status").first()).toHaveText(`撤回删除失败：${GONE_SENTENCE}`);
 });
 
-test("404 带中文 detail，「只拿回这一样」：没能拿回：{后端那一句}（不是「它已经不在了」）", async ({ page, world }) => {
+test("404 带中文 detail，「只恢复当前项」：没能拿回：{后端那一句}（不是「内容已不存在。」）", async ({ page, world }) => {
   // 后端这一路 404 现在回的是英文；这里注一句中文，钉的是「前缀 + 后端那一句」这一种拼法。
   const gone = "那一份存档已经不在了。";
   await api(world, "PUT", "/cards/concept/k1/text", { timePointId: null, text: "早上的说明。" });
@@ -174,8 +174,8 @@ test("404 带中文 detail，「只拿回这一样」：没能拿回：{后端�
   await history.getByRole("button", { name: "和当前比", exact: true }).click();
   await history.locator('[data-change-row="concept:k1"]').click();
   await history.locator('[data-take-back-item="concept:k1"]').click();
-  const dialog = page.getByRole("dialog", { name: "只拿回这一样" });
+  const dialog = page.getByRole("dialog", { name: "只恢复当前项" });
   await expect(dialog.locator("[data-take-back-action]")).toBeVisible();
   await dialog.locator("[data-take-back-run]").click();
-  await expect(dialog.locator("[data-take-back-note]")).toHaveText(`没能拿回：${gone}`);
+  await expect(dialog.locator("[data-take-back-note]")).toHaveText(`恢复失败：${gone}`);
 });

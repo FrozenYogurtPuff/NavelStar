@@ -181,13 +181,13 @@ describe("失败分流", () => {
   });
 
   it("响应体解析不出来也要有话说", () => {
-    expect(classifyChatFailure(500, null).message).toBe("服务返回了 500。");
+    expect(classifyChatFailure(500, null).message).toBe("请求失败（500），请重试。");
   });
 });
 
 /** 单 copy-pass A 段第 3 条：英文不上屏。后端一句话都没给、只给了英文 error 码的那两处说通用一句，原文收进「详情」。 */
 describe("英文不上屏", () => {
-  it("RUN_ERROR 一句话都没带：通用一句（~~「这一轮没有说完：Run failed」~~），不再叫作者「再问一次」两遍", () => {
+  it("RUN_ERROR 一句话都没带：通用一句（~~「回复未完成：Run failed」~~），不再叫作者「再问一次」两遍", () => {
     const failure = classifyRunError({ code: "something_new" });
     expect(failure.message).toBe(GENERIC_FAILURE_SENTENCE);
     expect(failure.message).not.toMatch(/[A-Za-z]/);

@@ -173,7 +173,7 @@ describe("导出整书 · 从菜单点到底", () => {
 
     expect(
       await screen.findByText(
-        "没能导出整书：这个作品包已经不在原来的位置。作品没有变。",
+        "导出整书失败：这个作品包已经不在原来的位置。作品未改动。",
       ),
     ).toBeInTheDocument();
     // 走 `<a href="/api/export/manuscript">` 直接下载的话，作者这时手里会多一个装着
@@ -189,7 +189,7 @@ describe("导出整书 · 那句话怎么说", () => {
 
   it("连不上的时候说的是「后端没起来」，不是把异常原文倒给作者", () => {
     expect(failed("unreachable", "Failed to fetch")).toBe(
-      "没能导出整书：连不上本机服务（后端没起来？）。作品没有变。",
+      "导出整书失败：无法连接本机服务。作品未改动。",
     );
   });
 
@@ -201,7 +201,7 @@ describe("导出整书 · 那句话怎么说", () => {
 
   it("没见过的错也带上状态码——那是作者唯一能拿去问的东西", () => {
     expect(failed("http_500", "Internal Server Error")).toBe(
-      "没能导出整书：服务返回了 500：Internal Server Error。作品没有变。",
+      "导出整书失败：请求失败（500），请重试。作品未改动。",
     );
   });
 });

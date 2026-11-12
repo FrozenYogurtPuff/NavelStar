@@ -76,11 +76,11 @@ export function chapterTakeBackView(
   if (load === null) return { state: "loading" };
   if (!load.ok) {
     if (load.failure.kind === "not_found") {
-      return { state: "nothing", message: "这一份找不到了，拿不回这一章。你的稿子没有变。" };
+      return { state: "nothing", message: "找不到此版本，无法恢复当前章。作品未改动。" };
     }
     return {
       state: "unavailable",
-      message: `${failedLine("读不出这一份里的这一章：", reasonOf(load.failure))}你的稿子没有变。`,
+      message: `${failedLine("读取此版本中的当前章失败：", reasonOf(load.failure))}作品未改动。`,
     };
   }
 
@@ -88,14 +88,14 @@ export function chapterTakeBackView(
   if (!detail.readable) {
     return {
       state: "nothing",
-      message: "这一份读不出来，拿不回这一章。你的稿子没有变。",
+      message: "此版本无法读取，无法恢复当前章。作品未改动。",
     };
   }
   if (detail.presence === "absent") {
-    return { state: "nothing", message: "那时还没有这一章，没有可拿回的正文。" };
+    return { state: "nothing", message: "此版本中还没有这一章，没有可恢复的正文。" };
   }
   if (detail.text === null) {
-    return { state: "nothing", message: "这一份里没有这一章的正文，读不出来。" };
+    return { state: "nothing", message: "此版本中这一章的正文无法读取。" };
   }
   return { state: "ready", text: detail.text };
 }
@@ -128,8 +128,8 @@ export function chapterRestoreConfirmView(
   clock: string,
 ): ChapterRestoreConfirm {
   return {
-    prompt: `要把这一章换回${clock}存下的那一份吗？`,
-    cost: `现在这一章的 ${countOf(currentText)} 字会被整段覆盖，换成那一份的 ${countOf(versionText)} 字。`,
+    prompt: `要将当前章恢复为${clock}保存的版本吗？`,
+    cost: `当前章的 ${countOf(currentText)} 字将被整章覆盖，替换为该版本的 ${countOf(versionText)} 字。`,
     reassurance: CHAPTER_RESTORE_REASSURANCE,
   };
 }
@@ -144,7 +144,9 @@ export function chapterRestoreConfirmView(
  * ~~「换回去和你自己改一次正文没有区别：这一下本身也会留在历史里，之后还能再换回来。」~~——前半句说的是「这一下」会进
  * 以后的存档，那救不回被覆盖掉的字；「之后还能再换回来」直到先存一份才是真的（CONTROL 2026-09-30）。
  */
-export const CHAPTER_RESTORE_REASSURANCE = "拿回之前会先把现在的样子存一份「还原前」，之后还能再换回来。";
+/** 按钮、确认框的确定钮（单 copy-pass B 段「只恢复这一x -> 只恢复当前x」，~~只拿回这一章~~）。 */
+export const TAKE_BACK_CHAPTER = "只恢复当前章";
+export const CHAPTER_RESTORE_REASSURANCE ="恢复前会先将当前内容保存为版本「还原前」，之后可以再还原回来。";
 
 /**
  * 拿回以后有节拍没落位时，回执里多的那一句（`unplacedBeatIds` 不空；建议字见 be 的 `report-be-history.md`「新出现的屏幕字」末尾）。那一份之后才建的节拍，
@@ -154,9 +156,9 @@ export const CHAPTER_RESTORE_REASSURANCE = "拿回之前会先把现在的样子
 export function unplacedBeatsSentence(titles: readonly (string | null)[]): string {
   if (titles.length === 0) return "";
   const named = titles.every((title) => title !== null && title !== "");
-  if (titles.length === 1) return named ? `节拍「${titles[0]}」那时还没有它圈的字，没有落位。` : "有 1 个节拍那时还没有它圈的字，没有落位。";
+  if (titles.length === 1) return named ? `节拍「${titles[0]}」在该版本中没有对应的正文，未定位。` : "有 1 个节拍在该版本中没有对应的正文，未定位。";
   const names = named ? `：${titles.map((title) => `「${title}」`).join("")}` : "";
-  return `有 ${titles.length} 个节拍那时还没有它们圈的字，没有落位${names}。`;
+  return `有 ${titles.length} 个节拍在该版本中没有对应的正文，未定位${names}。`;
 }
 
 /**
@@ -177,16 +179,16 @@ export function chapterTakeBackOutcomeMessage(
   now: Date,
 ): string {
   if (!result.ok) {
-    if (result.failure.kind === "not_found") return "没能拿回：那一份或者这一章已经不在了。这一章一个字都没动。";
+    if (result.failure.kind === "not_found") return "恢复失败：该版本或这一章已不存在。当前章未改动。";
     if (result.failure.kind === "invalid_response") {
-      return `拿回那一下的回包读不懂（${reasonOf(result.failure).replace(/。$/, "")}），说不准拿回了没有；屏幕上已经照书里现在的样子重读。`;
+      return `无法确认是否已恢复（${reasonOf(result.failure).replace(/。$/, "")}）；已按作品当前内容重新载入。`;
     }
-    return `${failedLine("没能拿回：", reasonOf(result.failure))}这一章一个字都没动。`;
+    return `${failedLine("恢复失败：", reasonOf(result.failure))}当前章未改动。`;
   }
-  const target = `已拿回「${versionTitle(restored)}」里的这一章`;
+  const target = `已从「${versionTitle(restored)}」恢复当前章`;
   const said =
     beforeRestore === null
-      ? `${target}。拿回之前的样子也存下来了，可以再换回去。`
-      : `${target}，拿回之前的样子存在${listedAs(beforeRestore, now)}。`;
+      ? `${target}。恢复前的内容已保存为版本，可以再还原回来。`
+      : `${target}。恢复前的内容已保存为版本${listedAs(beforeRestore, now)}。`;
   return `${said}${unplacedBeatsSentence(unplacedTitles)}`;
 }

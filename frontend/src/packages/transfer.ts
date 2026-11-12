@@ -10,6 +10,7 @@ import type {
   WriteFailure,
 } from "../api/writes";
 import { HISTORY_TITLE } from "../history/versions";
+import { failedLine, failureReason } from "../failureReason";
 
 /**
  * 「导出 / 导入作品包」背后的全部判断，一条 React 都不含。
@@ -102,24 +103,13 @@ export const IMPORT_SAFETY_NET =
  * 里的一份，这一格根本没有那个东西。同一个函数说两件不同的事，比两句话更贵。
  */
 function reasonOf(failure: WriteFailure): string {
-  switch (failure.kind) {
-    case "unreachable":
-      return "连不上本机服务（后端没起来？）";
-    // `invalid_package` 是后端 `PackageError` 那一族（导出、导入都归它）；
-    // `invalid_response` 是 200 但形状不对，`writes.ts` 的 `checked()` 拼的那句。
-    // 没有 `invalid_request` 一支：这两条路由都不收 JSON body，凑不出那种失败，
-    // 而留一支到不了的分支，下一个人会以为它是活的。
-    case "invalid_package":
-    case "invalid_response":
-    // 包里模型设置的领取码过期了（30 分钟）/ 用过了（单 34，`POST /packages/import/model-settings` 回 404）：后端那一句是给作者的，原样给。
-    case "model_settings_expired":
-      return failure.detail;
-    default: {
-      const status = /^http_(\d+)$/.exec(failure.kind)?.[1];
-      if (status === undefined) return `服务返回了错误：${failure.detail}`;
-      return `服务返回了 ${status}：${failure.detail}`;
-    }
-  }
+  /*
+    单 copy-pass A 段补 2：~~各支各说，兜底「服务返回了错误：{detail}」「服务返回了 {码}：{detail}」~~——走共用那一份（`failureReason.ts`）。
+    `invalid_package`（后端 `PackageError` 那几句中文）、`invalid_response`（`checked()` 拼的中文）、`model_settings_expired`（领取码过期 / 用过了）
+    都是中文，照旧原样交出去；英文 / 空的说通用一句，不上屏。上面那段「不复用 history 那个同名函数」的理由照旧成立：那边多 `not_found` /
+    `invalid_snapshot` 两句历史版本的话，这里共用的只是兜底。
+  */
+  return failureReason(failure);
 }
 
 // ---------------------------------------------------------------------------
@@ -129,7 +119,7 @@ function reasonOf(failure: WriteFailure): string {
 export function exportOutcomeMessage(result: Fetched<PackageArtifact>): string {
   return result.ok
     ? `已经把作品包交给浏览器下载：${result.value.filename}。`
-    : `没能导出：${reasonOf(result.failure)}。作品没有变。`;
+    : `${failedLine("导出失败：", reasonOf(result.failure))}作品未改动。`;
 }
 
 // ---------------------------------------------------------------------------
@@ -181,7 +171,7 @@ export function importConfirmPrompt(fileName: string, workTitle: string): string
 export function importOutcomeMessage(result: Fetched<PackageImported>): string {
   return result.ok
     ? `已经导入这个作品包。原来那部作品整个留成了一份备份，就在同一个文件夹里，名字是原名后面多一截「${BACKUP_SUFFIX}」加上存下来的时间——要回到它，把名字改回原来的就行。`
-    : `没能导入：${reasonOf(result.failure)}。`;
+    : failedLine("导入失败：", reasonOf(result.failure));
 }
 
 // ---------------------------------------------------------------------------
@@ -268,7 +258,7 @@ export const EXPORT_PICK_PROMPT = "选择要包含的内容";
 export const EXPORT_PARTS_LOADING = "正在计算大小…";
 
 export function exportPartsFailedNote(failure: WriteFailure): string {
-  return `无法获取各项大小：${reasonOf(failure)}。仍可正常导出。`;
+  return `${failedLine("获取各项大小失败：", reasonOf(failure))}仍可正常导出。`;
 }
 
 // ---------------------------------------------------------------------------
@@ -299,7 +289,7 @@ const CHOICE_NAMES: Readonly<Record<ImportedModelSettingsAdded["choices"][number
 
 /** 加完（或没加成）说的那一句：加了几个、几个换了 id、补上了哪几个选择，照实说。 */
 export function modelSettingsAddedMessage(result: Fetched<ImportedModelSettingsAdded>): string {
-  if (!result.ok) return `添加模型设置失败：${reasonOf(result.failure)}。本机的模型设置未改动。`;
+  if (!result.ok) return `${failedLine("添加模型设置失败：", reasonOf(result.failure))}本机的模型设置未改动。`;
   const { added, renamed, choices } = result.value;
   if (added === 0 && choices.length === 0) return "作品包中没有可添加的模型档案，本机的模型设置未改动。";
   const parts = [`已将 ${added} 个模型档案添加到本机`];

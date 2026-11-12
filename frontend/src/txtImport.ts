@@ -10,6 +10,7 @@ import type {
   WriteFailure,
 } from "./api/writes";
 import { HISTORY_TITLE, versionTitle } from "./history/versions";
+import { failedLine, failureReason, serverFailureReason } from "./failureReason";
 
 /**
  * 「导入 TXT」背后的那点判断：字节怎么解成中文、那一行总账怎么说、每颗按钮叫什么、
@@ -316,40 +317,10 @@ export const TXT_IMPORT_SAFETY_NET =
 // 失败怎么说
 // ---------------------------------------------------------------------------
 
-/**
- * 一次失败的「为什么」。
- *
- * 不复用 `manuscriptExport.ts` 那一份：那条路回的是纯文本，`invalid_response`
- * 在它那里产生不出来。这两条路回的是 JSON、而且形状是这一层**自己声明**的（后端
- * 的 `TxtPreviewResponse` 三个字段都是 `list[dict[str, object]]`，生成的类型里一
- * 个条目字段都没有），所以「200 但读不懂」这一支在这里是真到得了的，而且必须说
- * 话——静悄悄显示成「一章都没认出来」，作者会以为是他的稿子有问题。
- */
-function reasonOf(failure: WriteFailure): string {
-  switch (failure.kind) {
-    case "unreachable":
-      return "连不上本机服务（后端没起来？）";
-    case "package_not_found":
-    case "unsupported_schema":
-    case "invalid_response":
-      return said(failure.detail);
-    default: {
-      const status = /^http_(\d+)$/.exec(failure.kind)?.[1];
-      if (status === undefined) return `服务返回了错误：${said(failure.detail)}`;
-      return `服务返回了 ${status}：${said(failure.detail)}`;
-    }
-  }
-}
-
-/**
- * 后端那句话原样用，只把句末那个「。」摘掉。
- *
- * 来源的标点不齐：`checked()` 自己拼的那句是带句号的，后端 `{error, detail}` 里的
- * 不带。这一层末尾统一补一个，不摘就会出现「。。」。同 `search.ts` 里那一份。
- */
-function said(detail: string): string {
-  return detail.replace(/。$/, "");
-}
+/*
+  一次失败的「为什么」：单 copy-pass A 段补 2 起走共用那一份（`failureReason.ts` 的 `failureReason`），~~自己那一份 `reasonOf`（兜底「服务返回了错误：{detail}」）
+  + `said` 摘句号~~。「200 但读不懂」那一支（`invalid_response`）照旧说话——那句是 `checked()` 拼的中文，原样过；句号由 `failedLine` 管。
+*/
 
 /**
  * 预览切不出来。
@@ -359,7 +330,7 @@ function said(detail: string): string {
  * ~~「没能切分这份 TXT」~~ → 「这份稿子」：Word 读出来的字走的也是这一条，对着一份 .docx 说「这份 TXT」是句错话。
  */
 export function txtPreviewFailureMessage(failure: WriteFailure): string {
-  return `没能切分这份稿子：${reasonOf(failure)}。什么都还没导进去。`;
+  return `${failedLine("切分稿子失败：", failureReason(failure))}尚未导入任何内容。`;
 }
 
 /**
@@ -377,8 +348,9 @@ export function wordReadFailureMessage(failure: WriteFailure): string {
     failure.kind === "unreachable" ||
     failure.kind === "invalid_response" ||
     /^http_\d+$/.test(failure.kind);
-  if (!ours) return failure.detail;
-  return `没能读取这份 Word 文档：${reasonOf(failure)}。什么都还没导进去。`;
+  // 后端那句是英文（以后哪一种没写中文）时也不原样上屏（单 copy-pass A 段补 2）。
+  if (!ours) return serverFailureReason(failure);
+  return `${failedLine("读取 Word 文档失败：", failureReason(failure))}尚未导入任何内容。`;
 }
 
 /**
@@ -396,7 +368,7 @@ export function wordReadFailureMessage(failure: WriteFailure): string {
 export function txtImportOutcomeMessage(result: Fetched<ManuscriptImported>): string {
   return result.ok
     ? `已经接进来 ${result.value.volumes} 卷 ${result.value.chapters} 章。导入前的样子存在${HISTORY_TITLE}里那条「${BEFORE_IMPORT_TITLE}」，可以再撤销回去。`
-    : `没能导入：${reasonOf(result.failure)}。`;
+    : failedLine("导入失败：", failureReason(result.failure));
 }
 
 // ---------------------------------------------------------------------------

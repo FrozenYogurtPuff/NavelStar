@@ -81,7 +81,7 @@ function DiffText({ parts }: { parts: HistoryDiffPart[] }) {
           onClick={() => setWhole(!whole)}
           className="mt-1 rounded-md px-1.5 py-0.5 text-[12px] text-[#8b5716] transition hover:bg-[#f5f1eb]"
         >
-          {whole ? "只看改过的地方" : "展开全文"}
+          {whole ? "只看修改的部分" : "展开全文"}
         </button>
       )}
     </div>
@@ -147,7 +147,7 @@ function EntryDetail({ from, to, change }: { from: string; to: string; change: H
       {load === null && <Bars count={2} />}
       {load !== null && !load.ok && (
         <p className="py-1 text-[13px] leading-6 text-[#9a5a00]">
-          {failedLine("读不出这一条的前后：", reasonOf(load.failure))}
+          {failedLine("读取修改内容失败：", reasonOf(load.failure))}
         </p>
       )}
       {load !== null && load.ok && load.value.change === "unchanged" && (
@@ -233,7 +233,7 @@ export function ChangeSection({
       {load === null && <Bars count={4} />}
       {load !== null && !load.ok && (
         <p className="mt-3 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-6 text-[#9a5a00]">
-          {failedLine("比不出来：", reasonOf(load.failure))}
+          {failedLine("比较失败：", reasonOf(load.failure))}
         </p>
       )}
       {load !== null && load.ok && load.value.changes.length === 0 && (

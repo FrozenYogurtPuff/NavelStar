@@ -4,7 +4,7 @@ import { startSampleWorld, type World } from "./lib/world";
 
 /**
  * 模型一次回复并行调几个工具、参数片段交错着流回来（作者 10-21 转来另一位用户的包：`gemini-4-argon` 走第三方中转，第一步一口气并行调 5 个——
- * 4 个读技能、1 个读章节目录；协作栏反复报「这一轮没有说完：Cannot send 'TOOL_CALL_ARGS' event: No active tool call found with ID …」，整轮断掉）。
+ * 4 个读技能、1 个读章节目录；协作栏反复报「回复未完成：Cannot send 'TOOL_CALL_ARGS' event: No active tool call found with ID …」，整轮断掉）。
  *
  * 真浏览器、产品原样的后端（`startSampleWorld`），不拦网络（README 第 1 条）。服务商是这条用例自己起的本机 OpenAI 兼容服务
  * （`lib/fakeChatProvider.ts` 的 `parallelTools`）：照中转那样先把 5 个调用都开起来，再把参数切成 3 截倒着轮着发。浏览器里收流、校验

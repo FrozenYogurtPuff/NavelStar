@@ -132,7 +132,7 @@ describe("连不上后端：只有这一类说「一直这样就先看看后端�
 
   it("2xx 却是网页、JSON：同连不上；流、没写类型的不算", () => {
     expect(notEventStream("text/html; charset=utf-8")?.kind).toBe("unreachable");
-    expect(notEventStream("application/json")?.detail).toBe("收到的不是对话流（application/json）");
+    expect(notEventStream("application/json")?.detail).toBe("返回的内容不是对话流（application/json）。");
     expect(notEventStream("text/event-stream")).toBeNull();
     expect(notEventStream("text/plain;charset=UTF-8")).toBeNull();
     expect(notEventStream(null)).toBeNull();
@@ -229,7 +229,7 @@ describe("流到一半连接断了（CONTROL 10-21 定：算连不上后端那�
     expect(seen).toEqual([
       { kind: "unreachable", message: STREAM_INTERRUPTED_SENTENCE, remedy: UNREACHABLE_REMEDY, disablesChat: false, detail: "TypeError: network error" },
     ]);
-    expect(`${seen[0].message}${seen[0].remedy}`).toBe("连接中途断了。再问一次；一直这样就先看看后端还在不在。");
+    expect(`${seen[0].message}${seen[0].remedy}`).toBe("连接中断。请重试；如果一直出现，请检查本机服务是否在运行。");
   });
 
   it("作者点了停止（请求被 abort）不算", async () => {

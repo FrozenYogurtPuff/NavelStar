@@ -307,11 +307,11 @@ test("正文工具栏只一颗复制（在「字」后面，和粘贴一套）�
   expect(copied).toBe(`${CHAPTER}他推开门。`);
   await expect.poll(() => readChapterTextFromDisk(world.packagePath, "青绫纸"), { timeout: 15_000 }).toBe(copied);
 
-  // 历史版本：「当前」自最近一份以来改了什么，展开这一章，正文那一格右上角那一颗复制的是改完以后（现在）的那一份。
+  // 历史版本：「当前」自最近的版本以来的修改，展开这一章，正文那一格右上角那一颗复制的是改完以后（现在）的那一份。
   await toolbar.getByRole("button", { name: "查看历史版本" }).click();
   const history = page.getByRole("dialog", { name: "历史版本" });
   await expect(history).toBeVisible();
-  const since = history.getByRole("region", { name: "自最近一份以来改了什么" });
+  const since = history.getByRole("region", { name: "自最近的版本以来的修改" });
   await since.getByRole("button", { name: /第3章 青绫纸/ }).click();
   const field = history.locator("[data-field-view]").first();
   const fieldCopy = field.locator("[data-copy-button]");

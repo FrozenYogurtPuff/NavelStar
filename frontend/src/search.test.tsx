@@ -245,7 +245,7 @@ describe("全书搜索 · 从左栏点开搜到底", () => {
 
     // 一个搜不成的搜索显示成「没找到」，作者会以为全书里真的没有这个词。
     expect(
-      await screen.findByText("没能搜：连不上本机服务（后端没起来？）。"),
+      await screen.findByText("搜索失败：无法连接本机服务。"),
     ).toBeInTheDocument();
     expect(screen.queryByText(/没有找到/)).not.toBeInTheDocument();
   });
@@ -596,13 +596,13 @@ describe("全书搜索 · 那几句话怎么说", () => {
       detail: "全书搜索的响应形状不对。",
     });
 
-    expect(said).toBe("没能搜：全书搜索的响应形状不对。");
+    expect(said).toBe("搜索失败：全书搜索的响应形状不对。");
     expect(said).not.toContain("。。");
   });
 
   it("没见过的错也带上状态码——那是作者唯一能拿去问的东西", () => {
     expect(searchFailureMessage({ kind: "http_500", detail: "Internal Server Error" })).toBe(
-      "没能搜：服务返回了 500：Internal Server Error。",
+      "搜索失败：请求失败（500），请重试。",
     );
   });
 });

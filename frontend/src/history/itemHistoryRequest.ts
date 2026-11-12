@@ -39,9 +39,10 @@ export function useItemHistoryRequest(): ItemHistoryRequest | null {
   return useSyncExternalStore(subscribe, read, read);
 }
 
-export const CARD_HISTORY = "这张卡的历史";
+// 单 copy-pass B 段：同「此项历史」（`itemTakeBack.ts` 的 `ITEM_HISTORY`）一个说法；时间轴上的文件夹叫「时间文件夹」。~~这张卡的历史 / 这个…的历史~~
+export const CARD_HISTORY = "此卡历史";
 /** 时间轴详情那一栏抬头（`TimelineWorkbench`）：时间点 / 文件夹（都是 `timeNode`）。 */
-export const TIME_POINT_HISTORY = "这个时间点的历史";
-export const FOLDER_HISTORY = "这个文件夹的历史";
+export const TIME_POINT_HISTORY = "此时间点历史";
+export const FOLDER_HISTORY = "此时间文件夹历史";
 /** 大纲节点详情抬头（`OutlineDetails`）。 */
-export const PLAN_NODE_HISTORY = "这个节点的历史";
+export const PLAN_NODE_HISTORY = "此节点历史";

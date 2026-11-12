@@ -235,7 +235,7 @@ describe("判据二 · 读不出来", () => {
 
     expect(
       await within(panel).findByText(
-        "没能读取这份 Word 文档：连不上本机服务（后端没起来？）。什么都还没导进去。",
+        "读取 Word 文档失败：无法连接本机服务。尚未导入任何内容。",
       ),
     ).toBeInTheDocument();
   });

@@ -172,18 +172,18 @@ describe("离开这一部之前：等、停、走（退出和切换共用 leaveG
 
   it("被拦下时那两句说的是没存上，不是「等一下就好」——等下去它不会自己好", () => {
     for (const said of [EXIT_BLOCKED, SWITCH_BLOCKED]) {
-      expect(said).toContain("有改动没保存成功");
+      expect(said).toContain("有改动未保存");
       expect(said).not.toContain("等它保存好");
     }
   });
 
   // EXP-BATCH4 B8：导入、整书还原、两种导出拦下时的话和切换书是同一句（同一个 `blockedBefore`，不另写一份），只换动作和后果；切换那一句一字没变。
   it("导入 / 还原 / 导出被拦下时，话和切换书是同一句、只换动作和后果；切换那一句一字没变", () => {
-    expect(SWITCH_BLOCKED).toBe("没有切换：有改动没保存成功。先把它保存好再切——现在切过去，那一笔磁盘上没有，屏幕上也不再剩下。");
+    expect(SWITCH_BLOCKED).toBe("无法切换：有改动未保存。请先保存再切换，否则未保存的改动不会保留。");
     expect(blockedBefore("切换")).toBe(SWITCH_BLOCKED);
-    expect(blockedBefore("导入")).toBe("没有导入：有改动没保存成功。先把它保存好再导入——现在导入，那一笔会被盖掉，「导入前」那一份里也没有它。");
-    expect(blockedBefore("还原")).toBe("没有还原：有改动没保存成功。先把它保存好再还原——现在还原，那一笔会被盖掉，「还原前」那一份里也没有它。");
-    expect(blockedBefore("导出")).toBe("没有导出：有改动没保存成功。先把它保存好再导出——现在导出，导出的文件里没有那一笔。");
+    expect(blockedBefore("导入")).toBe("无法导入：有改动未保存。请先保存再导入，否则未保存的改动会被覆盖，版本「导入前」中也不会有这些改动。");
+    expect(blockedBefore("还原")).toBe("无法还原：有改动未保存。请先保存再还原，否则未保存的改动会被覆盖，版本「还原前」中也不会有这些改动。");
+    expect(blockedBefore("导出")).toBe("无法导出：有改动未保存。请先保存再导出，否则导出的文件中不会有这些改动。");
   });
 });
 
@@ -338,9 +338,9 @@ describe("三条路由失败时怎么说", () => {
   });
 
   it("三句话各自说清是哪一步没成，不许三条路共用一句「失败了」", () => {
-    expect(rosterFailureMessage(failed("unreachable", ""))).toContain("没能列出");
-    expect(createFailureMessage(failed("unreachable", ""))).toContain("没能新建");
-    expect(switchFailureMessage(failed("unreachable", ""))).toContain("没能切换");
+    expect(rosterFailureMessage(failed("unreachable", ""))).toContain("读取作品列表失败");
+    expect(createFailureMessage(failed("unreachable", ""))).toContain("新建失败");
+    expect(switchFailureMessage(failed("unreachable", ""))).toContain("切换失败");
   });
 
   it("400 的英文内部话一个字都不许上屏，新建和切换都是", () => {
@@ -348,8 +348,8 @@ describe("三条路由失败时怎么说", () => {
     const switched = switchFailureMessage(failed("http_400", ENGLISH));
     expect(created).not.toContain(ENGLISH);
     expect(switched).not.toContain(ENGLISH);
-    expect(created).toContain("后端没有收下这个名字");
-    expect(switched).toContain("后端没有收下这个名字");
+    expect(created).toContain("服务未接受这个名称");
+    expect(switched).toContain("服务未接受这个名称");
   });
 
   it("重名那一条说人话，也不搬后端那句英文", () => {
@@ -362,7 +362,7 @@ describe("三条路由失败时怎么说", () => {
     // CONTROL 10-11：指定出来的作品文件夹不在，后端拒绝新建、不建文件夹；那句话说了路径和先改哪儿。选书页那时新建已经
     // 灰着，这一句是兜底（比如书里的「作品包」对话框，或者文件夹刚被挪走）。
     const detail = "作品文件夹 /Volumes/旧U盘/NavelStar/data 找不到了。先在「设置」里的「作品文件夹」换一个已有的文件夹，或者改回用 data，再新建。";
-    expect(createFailureMessage(failed("works_root_missing", detail))).toBe(`没能新建：${detail}`);
+    expect(createFailureMessage(failed("works_root_missing", detail))).toBe(`新建失败：${detail}`);
   });
 
   it("盘上没有这一部时给的是下一步，不是让他对着灰按钮反复按", () => {
@@ -386,14 +386,14 @@ describe("三条路由失败时怎么说", () => {
       "某个没人见过的 slug",
     ];
     for (const kind of kinds) {
-      expect(switchFailureMessage(failed(kind, "随便什么"))).toContain("作品没有变");
+      expect(switchFailureMessage(failed(kind, "随便什么"))).toContain("仍停留在当前作品");
     }
   });
 
   it("连不上本机服务，三条路说的是同一件事", () => {
-    expect(rosterFailureMessage(failed("unreachable", ""))).toContain("连不上本机服务");
-    expect(createFailureMessage(failed("unreachable", ""))).toContain("连不上本机服务");
-    expect(switchFailureMessage(failed("unreachable", ""))).toContain("连不上本机服务");
+    expect(rosterFailureMessage(failed("unreachable", ""))).toContain("无法连接本机服务");
+    expect(createFailureMessage(failed("unreachable", ""))).toContain("无法连接本机服务");
+    expect(switchFailureMessage(failed("unreachable", ""))).toContain("无法连接本机服务");
   });
 
   it("200 但形状不对时，把 `checked()` 拼的那句中文原样带上", () => {
@@ -408,7 +408,7 @@ describe("三条路由失败时怎么说", () => {
    */
   it("名单读不回来时不搬另外两条路的话——这条路由不收名字", () => {
     expect(rosterFailureMessage(failed("http_400", ENGLISH))).not.toContain(
-      "后端没有收下这个名字",
+      "服务未接受这个名称",
     );
     expect(rosterFailureMessage(failed("package_not_found", ENGLISH))).not.toContain(
       "名单可能是旧的",

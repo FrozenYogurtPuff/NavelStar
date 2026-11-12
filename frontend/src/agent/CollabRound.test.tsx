@@ -1020,15 +1020,15 @@ describe("一轮 · 定位到提议卡：盯到排版定下来再放手（CONTRO
 describe("一轮 · 失败与重试（D15）", () => {
   const FAILURE: ChatFailure = {
     kind: "other",
-    message: "这一轮没有说完：network error",
-    remedy: "再问一次；一直这样就先看看后端还在不在。",
+    message: "回复未完成：network error",
+    remedy: "请重试；如果一直出现，请检查本机服务是否在运行。",
     disablesChat: false,
   };
 
-  it("「无响应」+ 那句话 + 能做的事，「重试」按下去调 onRetry", () => {
+  it("「请求失败」（~~无响应~~）+ 那句话 + 能做的事，「重试」按下去调 onRetry", () => {
     const onRetry = vi.fn();
     renderRound(makeRound([]), { failure: FAILURE, onRetry });
-    expect(screen.getByText("无响应")).toBeInTheDocument();
+    expect(screen.getByText("请求失败")).toBeInTheDocument();
     expect(screen.getByText(FAILURE.message)).toBeInTheDocument();
     expect(screen.getByText(FAILURE.remedy as string)).toBeInTheDocument();
 
@@ -1038,14 +1038,14 @@ describe("一轮 · 失败与重试（D15）", () => {
 
   it("不给 onRetry（历史）就没有「重试」", () => {
     renderRound(makeRound([]), { failure: FAILURE });
-    expect(screen.getByText("无响应")).toBeInTheDocument();
+    expect(screen.getByText("请求失败")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
   });
 
   it("有过程的一轮失败了：失败在回复页签里", () => {
     renderRound(makeRound([call(READ_CHAPTER)]), { failure: FAILURE, onRetry: () => {} });
     expect(replyTab()).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("无响应")).toBeInTheDocument();
+    expect(screen.getByText("请求失败")).toBeInTheDocument();
   });
 });
 

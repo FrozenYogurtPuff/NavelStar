@@ -9,7 +9,7 @@ import { VariantA } from "../variants/VariantA";
  * 入口那一格的验收：**防混第 1 条与第 3 条**（`08-25-the-agent-proposes/design.md` 第 6 节）。
  *
  *  - 历史版本只有一个入口，在作品级（顶栏的作品菜单）；**不出现在世界观页面内**，
- *    那里是设定卡与关系卡的版本轴。
+ *    那里是设定卡与关系设定卡版本轴。
  *  - 「还原」这个动词只属于历史版本。版本轴那边的动作是「选取时间节点」。
  *
  * 这两条在别处只能靠人看一眼，所以钉在这里。
@@ -100,7 +100,7 @@ describe("作品级入口", () => {
  * 这里模拟的是重载**之后**那一次挂载，也就是作者真正会看到的那一屏。
  */
 describe("还原之后的回执", () => {
-  const RECEIPT = "已还原到「改结局之前」，还原前的样子存在「还原前 · 14:02」。";
+  const RECEIPT = "已还原到「改结局之前」。还原前的内容已保存为版本「还原前 · 14:02」。";
 
   afterEach(() => {
     window.sessionStorage.clear();
@@ -112,7 +112,7 @@ describe("还原之后的回执", () => {
     openWorld();
 
     const notice = screen.getByRole("status");
-    expect(notice).toHaveTextContent("还原前的样子存在「还原前 · 14:02」");
+    expect(notice).toHaveTextContent("还原前的内容已保存为版本「还原前 · 14:02」");
 
     // 这条横幅的文案在 `VariantA` 里，面板那条扫描盖不到它。防混第 4 条同样适用。
     const words = `${notice.textContent ?? ""} ${[...notice.querySelectorAll("[aria-label]")]
@@ -132,7 +132,7 @@ describe("还原之后的回执", () => {
     window.sessionStorage.setItem(RESTORE_NOTICE_KEY, RECEIPT);
     stubHistory();
     openWorld();
-    expect(screen.getByRole("status")).toHaveTextContent("还原前的样子存在");
+    expect(screen.getByRole("status")).toHaveTextContent("还原前的内容已保存为版本");
     // 读是纯的、清在 effect 里，所以 StrictMode 下跑两次也还是这个结果。
     expect(window.sessionStorage.getItem(RESTORE_NOTICE_KEY)).toBeNull();
 
@@ -248,13 +248,13 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
     return reload;
   }
 
-  /** 从作品菜单一路点到「还原」按下去为止：开面板 → 点那一行 → 详情里「还原到这一份」→ 确认。几条测试走的是同一串动作。 */
+  /** 从作品菜单一路点到「还原」按下去为止：开面板 → 点那一行 → 详情里「还原到此版本」→ 确认。几条测试走的是同一串动作。 */
   async function restoreTheOnlyVersion() {
     openWorld();
     fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
     fireEvent.click(screen.getByRole("button", { name: /历史版本/ }));
     fireEvent.click(await screen.findByRole("option", { name: /改结局之前/ }));
-    fireEvent.click(screen.getByRole("button", { name: "还原到这一份" }));
+    fireEvent.click(screen.getByRole("button", { name: "还原到此版本" }));
 
     const confirm = await screen.findByRole("dialog", { name: "还原确认" });
     const go = await within(confirm).findByRole("button", { name: "还原" });
@@ -290,7 +290,7 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
     //    点名的是列表里那一行。
     const notice = screen.getByRole("status");
     expect(panel.contains(notice)).toBe(true);
-    expect(notice).toHaveTextContent("已还原到「改结局之前」，还原前的样子存在「还原前 ·");
+    expect(notice).toHaveTextContent("已还原到「改结局之前」。还原前的内容已保存为版本「还原前 ·");
 
     // ④ 上面几条成立的前提：**没有重载**。真重载了，jsdom 里什么都不会发生，这一屏
     //    照样绿——而在真浏览器里作者失去的是整棵树和他没进包的一切。
@@ -343,7 +343,7 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
     await restoreTheOnlyVersion();
 
     const panel = screen.getByRole("dialog", { name: "历史版本" });
-    await within(panel).findByText(/还原前的样子存在/);
+    await within(panel).findByText(/还原前的内容已保存为版本/);
     fireEvent.click(within(panel).getByRole("button", { name: "关闭历史版本" }));
 
     release();
@@ -366,6 +366,6 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
     // 重载会把面板连同它自己那句提示一起带走，所以回执必须在重载之前已经在这里了。
     const stashed = window.sessionStorage.getItem(RESTORE_NOTICE_KEY);
     expect(stashed).not.toBeNull();
-    expect(stashed ?? "").toContain("已还原到「改结局之前」，还原前的样子存在「还原前 ·");
+    expect(stashed ?? "").toContain("已还原到「改结局之前」。还原前的内容已保存为版本「还原前 ·");
   });
 });

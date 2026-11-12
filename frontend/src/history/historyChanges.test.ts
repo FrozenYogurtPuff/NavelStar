@@ -89,21 +89,21 @@ describe("摘要那一行", () => {
 
   it("比不出来的三种各说各的；`missing` 和 `base-missing` 不是同一句", () => {
     expect(summaryLine(summary({ status: "first", baseId: null }))).toEqual({
-      text: "最早的一份",
+      text: "最早的版本",
       faint: false,
     });
     expect(summaryLine(summary({ status: "base-missing" }))).toEqual({
-      text: "前一份已经不在了，看不出改了什么",
+      text: "上一版本已不存在，无法比较",
       faint: false,
     });
     expect(summaryLine(summary({ status: "missing" }))).toEqual({
-      text: "这一份的文件不在了",
+      text: "此版本的文件已不存在",
       faint: false,
     });
   });
 
-  it("一样都没变：「和上一份没有差别」，再淡一档", () => {
-    expect(summaryLine(summary())).toEqual({ text: "和上一份没有差别", faint: true });
+  it("一样都没变：「与上一版本没有差别」，再淡一档", () => {
+    expect(summaryLine(summary())).toEqual({ text: "与上一版本没有差别", faint: true });
   });
 });
 
@@ -117,15 +117,15 @@ describe("「当前」那一行", () => {
     expect(currentSummaryLine(null, "开工那一版")).toBeNull();
     expect(
       currentSummaryLine({ ok: false, failure: { kind: "unreachable", detail: "x" } }, "开工那一版"),
-    ).toEqual({ text: "看不出比最近一份改了什么：连不上本机服务（后端没起来？）", faint: true });
+    ).toEqual({ text: "与最近的版本比较失败：无法连接本机服务。", faint: true });
   });
 
-  it("identical 为真：「和「<最近那一份的名字>」一样」；名字还不知道时退回「最近一份」", () => {
+  it("identical 为真：「与「<最近那一份的名字>」相同」；名字还不知道时退回「最近一份」", () => {
     expect(currentSummaryLine(current({ identical: true }), "开工那一版")).toEqual({
-      text: "和「开工那一版」一样",
+      text: "与「开工那一版」相同",
       faint: true,
     });
-    expect(currentSummaryLine(current({ identical: true }), null)?.text).toBe("和「最近一份」一样");
+    expect(currentSummaryLine(current({ identical: true }), null)?.text).toBe("与最近的版本相同");
   });
 
   it("identical 为假：摘要照常，和列表行同一种写法", () => {
@@ -137,12 +137,12 @@ describe("「当前」那一行", () => {
     ).toEqual({ text: "1 章 · +18 / −0 字", faint: false });
   });
 
-  it("一份都没存过：「还没有存下任何一份」；最近那一份读不了（base-missing）照常说——不拦着存", () => {
+  it("一份都没存过：「还没有保存任何版本」；最近那一份读不了（base-missing）照常说——不拦着存", () => {
     expect(
       currentSummaryLine(current({ latestId: null, summary: summary({ status: "first", baseId: null }) }), null),
-    ).toEqual({ text: "还没有存下任何一份", faint: true });
+    ).toEqual({ text: "还没有保存任何版本", faint: true });
     expect(currentSummaryLine(current({ summary: summary({ status: "base-missing" }) }), "x")?.text).toBe(
-      "前一份已经不在了，看不出改了什么",
+      "上一版本已不存在，无法比较",
     );
   });
 });
@@ -193,11 +193,11 @@ describe("详情：按类分块", () => {
       [null, "第3章 青绫纸", "+120 / −5 字"],
       ["新增", "第9章 未命名", "+1,200 / −0 字"],
       [null, "第4章 夜渡", "+0 / −0 字 · 名字、位置"],
-      ["改了", "青绫纸", "名字、描述"],
-      ["删掉", "巡夜司", null],
+      ["修改", "青绫纸", "名字、描述"],
+      ["删除", "巡夜司", null],
       // 关系卡两端各一格，读起来都是「两端」，只写一次。
       // `type` 是分类（作者 10-06；~~「类型」~~）。
-      ["改了", "沈砚 → 伍长", "两端、分类"],
+      ["修改", "沈砚 → 伍长", "两端、分类"],
       // 笔记没有名字，界面别处叫它「新笔记」。
       ["新增", "新笔记", null],
     ]);
@@ -211,22 +211,23 @@ describe("详情：按类分块", () => {
     const blocks = changeBlocks(comparison(changes), "restore");
     const verbs = blocks.flatMap((block) => block.rows.map((row) => [row.label, row.verb]));
     expect(verbs).toEqual([
-      ["第3章 青绫纸", "会改回"],
-      ["第9章 未命名", "还原后会多出"],
-      ["第4章 夜渡", "会改回"],
-      ["青绫纸", "会改回"],
-      ["巡夜司", "还原后会没了"],
-      ["沈砚 → 伍长", "会改回"],
-      ["新笔记", "还原后会多出"],
+      ["第3章 青绫纸", "还原后修改"],
+      ["第9章 未命名", "还原后新增"],
+      ["第4章 夜渡", "还原后修改"],
+      ["青绫纸", "还原后修改"],
+      ["巡夜司", "还原后删除"],
+      ["沈砚 → 伍长", "还原后修改"],
+      ["新笔记", "还原后新增"],
     ]);
     expect(verbs.flat()).not.toContain("新增");
-    expect(verbs.flat()).not.toContain("删掉");
+    expect(verbs.flat()).not.toContain("删除");
+    expect(verbs.flat()).not.toContain("修改");
   });
 
   it("比不出来时照列表那一行的话说，不报错；最早那一份说清是没得比", () => {
-    expect(sectionStatusSentence("first")).toBe("这是最早的一份，没有更早的可比。");
-    expect(sectionStatusSentence("base-missing")).toBe("前一份已经不在了，看不出改了什么。");
-    expect(sectionStatusSentence("missing")).toBe("这一份的文件不在了。");
+    expect(sectionStatusSentence("first")).toBe("这是最早的版本，没有更早的版本可比较。");
+    expect(sectionStatusSentence("base-missing")).toBe("上一版本已不存在，无法比较。");
+    expect(sectionStatusSentence("missing")).toBe("此版本的文件已不存在。");
   });
 
   it("字数那一截：千分位、减号是 U+2212", () => {
@@ -318,7 +319,7 @@ describe("点开一条：每一格的前后", () => {
         ],
       }),
     );
-    expect(views.map((view) => view.label)).toEqual(["描述 · 青绫抵司", "描述 · 结案前夜"]);
+    expect(views.map((view) => view.label)).toEqual(["描述（时间点：青绫抵司）", "描述（时间点：结案前夜）"]);
   });
 
   it("新增的那一条：只画有值的几格（空的、「顺序」不画）", () => {
@@ -346,7 +347,7 @@ describe("点开一条：每一格的前后", () => {
     expect(valueText("order", value({ number: 3 }))).toBe("第 3 个");
     expect(valueText("enabled", value({ flag: false }))).toBe("停用");
     expect(valueText("directed", value({ flag: true }))).toBe("有向 →");
-    expect(valueText("timePointId", value())).toBe("没有指定");
+    expect(valueText("timePointId", value())).toBe("未指定");
     expect(valueText("existsFrom", value())).toBe("一开始就在");
     expect(valueText("existsUntil", value())).toBe("一直在");
     expect(valueText("aliases", value({ items: ["阿绫", "青姑娘"] }))).toBe("阿绫、青姑娘");
@@ -409,7 +410,7 @@ describe("逐字对照：没变的长段折起来", () => {
       120,
       1,
     ]);
-    expect(gapText(1234)).toBe("⋯ 这里 1,234 字没变 ⋯");
+    expect(gapText(1234)).toBe("⋯ 此处 1,234 字未修改 ⋯");
   });
 
   it("短的不折", () => {

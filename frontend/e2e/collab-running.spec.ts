@@ -50,8 +50,8 @@ const test = base.extend<{ world: World; provider: FakeChatProvider }>({
 });
 test.use({ viewport: { width: 1440, height: 1300 } });
 
-const RUNNING = (act: string) => `这一轮还没说完，等它说完再${act}。`;
-const AUTO_RUNNING = "全自动模式进行中，点右下角的停止就停";
+const RUNNING = (act: string) => `AI 正在回复，回复完成后才能${act}。`;
+const AUTO_RUNNING = "全自动模式进行中，可点击右下角的停止按钮停止。";
 
 /** 样书第 3 章「青绫纸」的第 2、3 段（同 `no-overwrite.spec.ts`）。 */
 const P2 = "信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。";
@@ -416,7 +416,7 @@ test("U5 · 半路出错的那一轮：刷新前有「无响应 · 这一轮没�
   const sent = chatRequests(page);
   await say(page, "这一句会出错");
   const failure = sidebar(page).locator("[data-round-failure]");
-  await expect(failure).toContainText("无响应", { timeout: 30_000 });
+  await expect(failure).toContainText("请求失败", { timeout: 30_000 });
   await expect(failure.getByRole("button", { name: "重试" })).toBeVisible();
   const thread = { threadId: String(sent[0].body.threadId) };
   // ~~`timeout: 15_000`~~：比缺省（20 秒）还短，照缺省等（CONTROL 11-07 再补）。
@@ -431,10 +431,10 @@ test("U5 · 半路出错的那一轮：刷新前有「无响应 · 这一轮没�
   await enterFromDirectory(page, sidebar(page), row);
   await expect(rounds(page)).toHaveCount(1, { timeout: 30_000 });
   const after = rounds(page).last().locator("[data-round-failure]");
-  await expect(after).toContainText("无响应");
+  await expect(after).toContainText("请求失败");
   await expect(after).toContainText("这一轮没有说完");
   // 整句逐字（作者 11-07 定）：~~「……半路出错了，当时的原话没有留下来。」~~
-  await expect(after).toContainText("这一轮没有说完：半路出错了，错误原因未知。");
+  await expect(after).toContainText("回复未完成：半路出错了，错误原因未知。");
   await shoot(rounds(page).last(), "u5-failed-reloaded.png");
   await expect(rounds(page).last()).toContainText("先说半句，再说半句，");
   provider.breakAfter(null);
@@ -565,7 +565,7 @@ test("U7 · 后端还没开流就按停止：只有「已停止」，没有「�
   const last = rounds(page).last();
   await expect(last.locator("[data-round-stopped]")).toHaveText("已停止");
   await page.waitForTimeout(1_000);
-  await expect.soft(last).not.toContainText("连不上本机后端");
+  await expect.soft(last).not.toContainText("无法连接本机服务");
   await expect.soft(last.locator("[data-round-failure]")).toHaveCount(0);
   await expect.soft(last.locator("[data-reply-silent]")).toHaveCount(0);
   await shoot(last, "u7-early-stop.png");

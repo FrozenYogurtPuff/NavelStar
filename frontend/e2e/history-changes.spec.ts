@@ -15,7 +15,7 @@ import { seedHistory, startSampleWorld, type World } from "./lib/world";
  * 「历史版本」面板 H2b（后端 H1 的摘要 / 对照，作者 2026-09-30）在真浏览器、真后端上走一遍。
  *
  * 第一条是单子那条：改一章 → 打开「历史版本」→「当前」那一行的摘要写着这一章 → 手动保存 → 再改 → 选中刚存的那一份 → 详情里
- * 展开那一章看到逐字对照 → 打开「和当前比」→ 还原 → 多出「还原前」；再切「本章」→ 只拿回这一章 → 别的章没动；改名一份手动
+ * 展开那一章看到逐字对照 → 打开「和当前比」→ 还原 → 多出「还原前」；再切「本章」→ 只恢复当前章 → 别的章没动；改名一份手动
  * 的、删掉它。第二条造齐几种摘要（有改动、没差别、最早那一份、前一份不在了、自己的文件不在了）截图。判断层和组件层的判据在
  * `src/history/historyChanges.test.ts` / `HistoryPanel.test.tsx`。
  *
@@ -82,7 +82,7 @@ async function closeHistory(history: Locator) {
 const row = (history: Locator, id: string) => history.locator(`[role='option'][data-version-id='${id}']`);
 const summaryOf = (history: Locator, id: string) => row(history, id).locator("[data-row-summary]");
 /**
- * 按行名找一份。**认名字那一格、整句相等**：按无障碍名找是子串，「当前」那一行的摘要「和「第一稿」一样」里也有「第一稿」。
+ * 按行名找一份。**认名字那一格、整句相等**：按无障碍名找是子串，「当前」那一行的摘要「与「第一稿」相同」里也有「第一稿」。
  */
 const option = (history: Locator, title: string) =>
   history.getByRole("option").filter({
@@ -92,7 +92,7 @@ const idOf = async (target: Locator) => (await target.getAttribute("data-version
 
 async function saveManually(history: Locator, label: string) {
   await history.locator("header").getByRole("button", { name: "手动保存" }).click();
-  const name = history.getByRole("textbox", { name: "这一份叫什么" });
+  const name = history.getByRole("textbox", { name: "版本名称" });
   await name.fill(label);
   await name.press("Enter");
   await expect(option(history, label)).toHaveAttribute("aria-selected", "true");
@@ -112,7 +112,7 @@ function minutesAgo(daysAgo: number, hour: number, minute: number): number {
   return sinceMidnight + (daysAgo - 1) * 1440 + (1440 - (hour * 60 + minute));
 }
 
-test("改一章 → 「当前」写着这一章 → 手动保存 → 再改 → 看刚存那一份的逐字对照 → 和当前比 → 还原 → 「本章」只拿回这一章、别的章没动 → 改名、删掉", async ({
+test("改一章 → 「当前」写着这一章 → 手动保存 → 再改 → 看刚存那一份的逐字对照 → 和当前比 → 还原 → 「本章」只恢复当前章、别的章没动 → 改名、删掉", async ({
   page,
 }) => {
   await withSampleWorld(async (world) => {
@@ -124,19 +124,19 @@ test("改一章 → 「当前」写着这一章 → 手动保存 → 再改 → 
     // 「当前」那一行：比最近一份（「当天第一次改动前」）改了一章、多了五个字；详情里写着是哪一章。
     let history = await openHistory(page);
     await expect(summaryOf(history, "current")).toHaveText("1 章 · +5 / −0 字");
-    const since = history.getByRole("region", { name: "自最近一份以来改了什么" });
+    const since = history.getByRole("region", { name: "自最近的版本以来的修改" });
     await expect(since.getByRole("button", { name: /第1章 入司/ })).toContainText("+5 / −0 字");
 
-    // 手动保存（默认名）。存好之后「当前」和它一模一样：那一行写「和「…」一样」，它自己那一行是比上一份多的那五个字。
+    // 手动保存（默认名）。存好之后「当前」和它一模一样：那一行写「与「…」相同」，它自己那一行是比上一份多的那五个字。
     await history.locator("header").getByRole("button", { name: "手动保存" }).click();
-    const name = history.getByRole("textbox", { name: "这一份叫什么" });
+    const name = history.getByRole("textbox", { name: "版本名称" });
     const label = await name.inputValue();
     await name.press("Enter");
-    await expect(history.getByRole("status")).toHaveText("存好了。");
+    await expect(history.getByRole("status")).toHaveText("已保存。");
     const saved = history.getByRole("listbox").getByRole("option").nth(1);
     await expect(saved).toContainText(label);
     const savedId = await idOf(saved);
-    await expect(summaryOf(history, "current")).toHaveText(`和「${label}」一样`);
+    await expect(summaryOf(history, "current")).toHaveText(`与「${label}」相同`);
     await expect(summaryOf(history, savedId)).toHaveText("1 章 · +5 / −0 字");
     await closeHistory(history);
 
@@ -147,23 +147,23 @@ test("改一章 → 「当前」写着这一章 → 手动保存 → 再改 → 
     history = await openHistory(page);
     await expect(summaryOf(history, "current")).toHaveText("1 章 · +5 / −0 字");
     await row(history, savedId).click();
-    const changed = history.getByRole("region", { name: "这一份相比上一份改了什么" });
+    const changed = history.getByRole("region", { name: "此版本相比上一版本的修改" });
     await changed.getByRole("button", { name: /第1章 入司/ }).click();
     const diff = history.locator("[data-entry-diff]");
     await expect(diff).toHaveText("沈砚入司的那个晚上没有月亮。他推开门。");
     await expect(diff.locator("span[class*='bg-']")).toHaveText(["他推开门。"]);
 
-    // 和当前比：还原到这一份会改掉什么——那一章会改回去，「海风停了。」那五个字会没了。
+    // 和当前比：还原到此版本后的变化——那一章会改回去，「海风停了。」那五个字会没了。
     await history.getByRole("button", { name: "和当前比" }).click();
-    const restoring = history.getByRole("region", { name: "还原到这一份会改掉什么" });
+    const restoring = history.getByRole("region", { name: "还原到此版本后的变化" });
     const restoringChapter = restoring.getByRole("button", { name: /第1章 入司/ });
-    await expect(restoringChapter).toContainText("会改回");
+    await expect(restoringChapter).toContainText("还原后修改");
     await expect(restoringChapter).toContainText("+0 / −5 字");
 
     // 还原：面板还开着，「当前」下面多出「还原前」。
-    await history.getByRole("button", { name: "还原到这一份" }).click();
+    await history.getByRole("button", { name: "还原到此版本" }).click();
     await page.getByRole("dialog", { name: "还原确认" }).getByRole("button", { name: "还原" }).click();
-    await expect(history.getByRole("status")).toContainText(`已还原到「${label}」，还原前的样子存在「还原前 · `);
+    await expect(history.getByRole("status")).toContainText(`已还原到「${label}」。还原前的内容已保存为版本「还原前 · `);
     const beforeRestore = history.getByRole("listbox").getByRole("option").nth(1);
     await expect(beforeRestore).toContainText("还原前");
     const beforeRestoreId = await idOf(beforeRestore);
@@ -183,7 +183,7 @@ test("改一章 → 「当前」写着这一章 → 手动保存 → 再改 → 
     await expect(row(history, savedId)).toBeVisible();
     await expect(option(history, "当天第一次改动前")).toHaveCount(0);
 
-    // 选「还原前」那一份，只拿回这一章：先存一份「还原前」（CONTROL 09-30 返修），再只写这一章，别的章一个请求都没发。EXP-BATCH4 B2 起这两步在后端
+    // 选「还原前」那一份，只恢复当前章：先存一份「还原前」（CONTROL 09-30 返修），再只写这一章，别的章一个请求都没发。EXP-BATCH4 B2 起这两步在后端
     // 一趟里（`POST /history/{v}/chapters/{id}/take-back`，正文和节拍一起回），前端就发这一条。
     await row(history, beforeRestoreId).click();
     const restorePointsBefore = readHistoryIndexFromDisk(world.packagePath).filter(
@@ -194,11 +194,11 @@ test("改一章 → 「当前」写着这一章 → 手动保存 → 再改 → 
       if (request.method() !== "GET" && new URL(request.url()).pathname.startsWith("/api/")) writes.push(request);
     };
     page.on("request", listen);
-    await history.getByRole("button", { name: "只拿回这一章" }).click();
-    const confirm = page.getByRole("dialog", { name: "拿回这一章确认" });
+    await history.getByRole("button", { name: "只恢复当前章" }).click();
+    const confirm = page.getByRole("dialog", { name: "恢复当前章确认" });
     await expect(confirm.getByRole("button", { name: "取消" })).toBeFocused();
-    await confirm.getByRole("button", { name: "拿回这一章" }).click();
-    await expect(history.getByRole("status")).toContainText("已拿回「还原前」里的这一章，拿回之前的样子存在「还原前 · ");
+    await confirm.getByRole("button", { name: "只恢复当前章" }).click();
+    await expect(history.getByRole("status")).toContainText("已从「还原前」恢复当前章。恢复前的内容已保存为版本「还原前 · ");
     // 写入是异步出门的：等网络静下来再数，别在「还没来得及」的那一拍数到一个。
     await page.waitForLoadState("networkidle");
     page.off("request", listen);
@@ -217,14 +217,14 @@ test("改一章 → 「当前」写着这一章 → 手动保存 → 再改 → 
     await expect(takenBackPoint).toHaveAttribute("data-version-id", restorePoints[restorePoints.length - 1].id);
     const takenBackClock = ((await takenBackPoint.locator("[data-row-clock]").textContent()) ?? "").trim();
     await expect(history.getByRole("status")).toHaveText(
-      `已拿回「还原前」里的这一章，拿回之前的样子存在「还原前 · ${takenBackClock}」。`,
+      `已从「还原前」恢复当前章。恢复前的内容已保存为版本「还原前 · ${takenBackClock}」。`,
     );
 
     // 改名一份手动的。
     await history.getByRole("group", { name: "筛选" }).getByRole("button", { name: "全部" }).click();
     await row(history, savedId).click();
-    await history.getByRole("button", { name: `改名：${label}` }).click();
-    const rename = history.getByRole("textbox", { name: "这一份的新名字" });
+    await history.getByRole("button", { name: `重命名：${label}` }).click();
+    const rename = history.getByRole("textbox", { name: "版本的新名称" });
     await rename.fill("开工那一版");
     await rename.press("Enter");
     await expect(option(history, "开工那一版")).toHaveAttribute("aria-selected", "true");
@@ -239,11 +239,11 @@ test("改一章 → 「当前」写着这一章 → 手动保存 → 再改 → 
       .evaluateAll((options) => options.map((element) => element.getAttribute("data-version-id")));
     const belowId = order[order.indexOf(savedId) + 1] ?? "";
     expect(belowId).not.toBe("");
-    await history.getByRole("button", { name: "删除这一份" }).click();
+    await history.getByRole("button", { name: "删除此版本" }).click();
     const deleting = page.getByRole("dialog", { name: "删除确认" });
     await expect(deleting.getByRole("button", { name: "取消" })).toBeFocused();
-    await deleting.getByRole("button", { name: "删掉" }).click();
-    await expect(history.getByRole("status")).toHaveText("删掉了「开工那一版」。");
+    await deleting.getByRole("button", { name: "删除" }).click();
+    await expect(history.getByRole("status")).toHaveText("已删除版本「开工那一版」。");
     await expect(option(history, "开工那一版")).toHaveCount(0);
     await expect(row(history, belowId)).toHaveAttribute("aria-selected", "true");
     expect(readHistoryIndexFromDisk(world.packagePath).some((version) => version.id === savedId)).toBe(false);
@@ -285,22 +285,22 @@ test("几种摘要各一行（有改动、没差别、最早那一份、前一�
     history = await openHistory(page);
     await saveManually(history, "第二稿");
 
-    await expect(summaryOf(history, "current")).toHaveText("和「第二稿」一样");
+    await expect(summaryOf(history, "current")).toHaveText("与「第二稿」相同");
     await expect(summaryOf(history, await idOf(option(history, "第二稿")))).toHaveText("书名 1 · 2 章 · +14 / −0 字");
     await expect(summaryOf(history, await idOf(option(history, "第一稿")))).toHaveText("1 章 · +19 / −0 字");
-    await expect(summaryOf(history, lost.id)).toHaveText("这一份的文件不在了");
-    await expect(summaryOf(history, await idOf(option(history, "开书")))).toHaveText("最早的一份");
+    await expect(summaryOf(history, lost.id)).toHaveText("此版本的文件已不存在");
+    await expect(summaryOf(history, await idOf(option(history, "开书")))).toHaveText("最早的版本");
     const sessions = option(history, "当天第一次改动前");
     await expect(sessions).toHaveCount(2);
     // 今天那一份紧挨在「导入前」上面，比的正是那一份丢了文件的；前天那一份和「开书」一字不差。
-    await expect(sessions.nth(0).locator("[data-row-summary]")).toHaveText("前一份已经不在了，看不出改了什么");
-    await expect(sessions.nth(1).locator("[data-row-summary]")).toHaveText("和上一份没有差别");
+    await expect(sessions.nth(0).locator("[data-row-summary]")).toHaveText("上一版本已不存在，无法比较");
+    await expect(sessions.nth(1).locator("[data-row-summary]")).toHaveText("与上一版本没有差别");
     await shoot(page, page, "1-list-summaries.png");
 
     // 详情：第二稿相比第一稿，展开第1章看逐字对照。
     await option(history, "第二稿").click();
     await history
-      .getByRole("region", { name: "这一份相比上一份改了什么" })
+      .getByRole("region", { name: "此版本相比上一版本的修改" })
       .getByRole("button", { name: /第1章 入司/ })
       .click();
     await expect(history.locator("[data-entry-diff] span[class*='bg-']")).toHaveText(["后来他把门关上了。"]);
@@ -309,23 +309,23 @@ test("几种摘要各一行（有改动、没差别、最早那一份、前一�
     // 和当前比：选第一稿 → 还原到它会改掉什么（书名改回、两章改回）。
     await option(history, "第一稿").click();
     await history.getByRole("button", { name: "和当前比" }).click();
-    const restoring = history.getByRole("region", { name: "还原到这一份会改掉什么" });
-    await expect(restoring.getByRole("button", { name: /第1章 入司/ })).toContainText("会改回");
-    await expect(restoring.getByRole("button", { name: /第2章 名册/ })).toContainText("会改回");
-    await expect(restoring.locator("[data-change-block='work']")).toContainText("会改回");
+    const restoring = history.getByRole("region", { name: "还原到此版本后的变化" });
+    await expect(restoring.getByRole("button", { name: /第1章 入司/ })).toContainText("还原后修改");
+    await expect(restoring.getByRole("button", { name: /第2章 名册/ })).toContainText("还原后修改");
+    await expect(restoring.locator("[data-change-block='work']")).toContainText("还原后修改");
     await shoot(page, history, "3-compare-with-current.png");
 
-    // 「本章」：只剩改过第1章的那几份，底部「只拿回这一章」。
+    // 「本章」：只剩改过第1章的那几份，底部「只恢复当前章」。
     await history.getByRole("group", { name: "筛选" }).getByRole("button", { name: "本章 · 第1章 入司" }).click();
     await option(history, "第一稿").click();
-    await expect(history.getByRole("button", { name: "只拿回这一章" })).toBeVisible();
+    await expect(history.getByRole("button", { name: "只恢复当前章" })).toBeVisible();
     await shoot(page, history, "4-chapter-filter.png");
 
     // 窄屏（700）：单栏，点一行进它的详情。
     await page.setViewportSize({ width: 700, height: 900 });
     await expect(history).toHaveAttribute("data-layout", "single");
     await option(history, "第一稿").click();
-    await expect(history.getByRole("region", { name: "这一份相比上一份改了什么" })).toBeVisible();
+    await expect(history.getByRole("region", { name: "此版本相比上一版本的修改" })).toBeVisible();
     await expect(history.getByRole("button", { name: "回到列表" })).toBeVisible();
     await shoot(page, history, "5-narrow-detail.png");
   });

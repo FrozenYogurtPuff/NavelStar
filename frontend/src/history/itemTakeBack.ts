@@ -39,7 +39,7 @@ export async function previewTakeBack(versionId: string, kind: HistoryKind, item
   const query = new URLSearchParams({ kind, id: itemId });
   const answered = await request(`/history/${id(versionId)}/take-back?${query.toString()}`, "GET");
   if (!answered.ok) return answered;
-  return isPreview(answered.payload) ? { ok: true, value: answered.payload } : { ok: false, failure: misshapen("拿回预览") };
+  return isPreview(answered.payload) ? { ok: true, value: answered.payload } : { ok: false, failure: misshapen("恢复预览") };
 }
 
 /**
@@ -63,7 +63,7 @@ export async function takeBack(
     const payload = answered.payload;
     return isObject(payload) && typeof payload.revision === "number" && typeof payload.beforeRestoreId === "string" && Array.isArray(payload.restored)
       ? { kind: "done", done: payload as TakeBackDone }
-      : { kind: "failed", failure: misshapen("拿回") };
+      : { kind: "failed", failure: misshapen("恢复") };
   }
   if (answered.failure.kind === "needs_more") return { kind: "needsMore", detail: answered.failure.detail };
   if (answered.failure.kind === "cannot_take_back") return { kind: "cannot", failure: answered.failure };
@@ -78,7 +78,7 @@ export async function fetchItemHistory(kind: HistoryKind, itemId: string): Promi
   const payload = answered.payload;
   return isObject(payload) && typeof payload.name === "string" && isObject(payload.current) && Array.isArray(payload.versions)
     ? { ok: true, value: payload as ItemHistory }
-    : { ok: false, failure: misshapen("这一样的历史") };
+    : { ok: false, failure: misshapen("此项历史") };
 }
 
 /** 比对清单的筛选（`GET /history/compare` 的 `q` / `change` / `kind`，后端筛；counts 照旧整份）。拼查询串在 `api/writes.ts` 的 `compareHistory`。 */
@@ -90,56 +90,60 @@ export const filtering = (filter: CompareFilter): boolean => filter.q.trim() !==
 // 话
 // ---------------------------------------------------------------------------
 
-export const TAKE_BACK_ITEM = "只拿回这一样";
-export const TAKE_BACK_VERSION = "只拿回这一版";
-export const TAKING_BACK = "正在拿回…";
-export const ITEM_HISTORY = "这一样的历史";
+/*
+  单 copy-pass B 段（作者 11-12「只恢复这一x -> 只恢复当前x」）：从某个版本里只拿回一样叫**只恢复当前项**，「这一样的历史」里那颗叫
+  **恢复到此版本**；~~只拿回这一样 / 只拿回这一版 / 这一样的历史 / 正在拿回…~~。
+*/
+export const TAKE_BACK_ITEM = "只恢复当前项";
+export const TAKE_BACK_VERSION = "恢复到此版本";
+export const TAKING_BACK = "正在恢复…";
+export const ITEM_HISTORY = "此项历史";
 /** 比对清单筛过以后一条都没剩。 */
-export const COMPARE_FILTERED_EMPTY = "没有符合筛选条件的改动。";
+export const COMPARE_FILTERED_EMPTY = "没有符合筛选条件的修改。";
 
-/** 预览抬头那一句：会怎么拿回。 */
+/** 预览抬头那一句：会怎么恢复。 */
 export function takeBackActionLine(preview: Pick<TakeBackPreview, "action" | "name">): string {
   switch (preview.action) {
     case "replace":
-      return `「${preview.name}」会换回这一份里的样子。`;
+      return `「${preview.name}」将恢复为此版本中的内容。`;
     case "putBack":
-      return `「${preview.name}」现在已经不在了，会照这一份里的样子放回原来的位置。`;
+      return `「${preview.name}」已删除，将按此版本中的内容放回原位置。`;
     case "none":
-      return `「${preview.name}」和现在一样，没有可拿回的。`;
+      return `「${preview.name}」与当前内容相同，无需恢复。`;
   }
 }
 
-export const NEEDS_HEAD = "拿回它还要一起拿回：";
-export const needUnavailable = (need: Pick<TakeBackNeed, "why">): string => `这一份里也没有（${need.why}）`;
-/** 拿回成了：「已拿回「X」（连同 2 样）。拿回之前的样子存在历史里「还原前」那一份。」 */
+export const NEEDS_HEAD = "恢复它需要一起恢复：";
+export const needUnavailable = (need: Pick<TakeBackNeed, "why">): string => `此版本中也没有（${need.why}）`;
+/** 恢复成了：「已恢复「X」（连同 2 项）。恢复前的内容已保存为版本「还原前」。」 */
 export function takenBackLine(name: string, also: number): string {
-  return `已拿回「${name}」${also > 0 ? `（连同 ${also} 样）` : ""}。拿回之前的样子存在历史里「还原前」那一份。`;
+  return `已恢复「${name}」${also > 0 ? `（连同 ${also} 项）` : ""}。恢复前的内容已保存为版本「还原前」。`;
 }
-/** 拿回失败那一句的前缀（同 `timeline.ts` 的 `RESTORE_FAILED`，后面接 `actionFailedLine` 那一句原因）。 */
-export const TAKE_BACK_FAILED = "没能拿回：";
+/** 恢复失败那一句的前缀（后面接 `actionFailedLine` 那一句原因）。 */
+export const TAKE_BACK_FAILED = "恢复失败：";
 
-/** 「这一样的历史」里每一份那一行的状态。 */
+/** 「此项历史」里每一个版本那一行的状态。 */
 export function itemVersionLine(version: Pick<ItemVersion, "readable" | "presence" | "change">): string {
-  if (!version.readable) return "这一份读不出来";
-  if (version.presence === "absent") return "这一份里没有它";
+  if (!version.readable) return "此版本无法读取";
+  if (version.presence === "absent") return "此版本中没有";
   switch (version.change) {
     case "added":
-      return "这一份里新加的";
+      return "此版本新增";
     case "deleted":
-      return "这一份里删掉了";
+      return "此版本删除";
     case "changed":
-      return "这一份里改过";
+      return "此版本修改";
     case "unchanged":
-      return "和更早那一份一样";
+      return "与上一版本相同";
     default:
-      return "最早的一份";
+      return "最早的版本";
   }
 }
 
-/** 比对筛选那几颗：全部 / 新增 / 改过 / 删掉。 */
+/** 比对筛选那几颗：全部 / 新增 / 修改 / 删除（单 copy-pass B 段；~~改过 / 删掉~~）。 */
 export const CHANGE_FILTERS: readonly { readonly key: "all" | "added" | "changed" | "deleted"; readonly label: string }[] = [
   { key: "all", label: "全部" },
   { key: "added", label: "新增" },
-  { key: "changed", label: "改过" },
-  { key: "deleted", label: "删掉" },
+  { key: "changed", label: "修改" },
+  { key: "deleted", label: "删除" },
 ];

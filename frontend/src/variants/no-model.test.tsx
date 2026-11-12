@@ -166,7 +166,7 @@ describe("没配生成模型：除了对话那一格，四样照常能用", () =
     );
   });
 
-  it("存历史版本：「手动保存」按得下，起名之后「存下来」，POST /history 照样发出去", async () => {
+  it("存历史版本：「手动保存」按得下，起名之后「保存」，POST /history 照样发出去", async () => {
     const calls = await openWriteWithoutModel();
 
     openWorkMenu();
@@ -180,8 +180,8 @@ describe("没配生成模型：除了对话那一格，四样照常能用", () =
     fireEvent.click(manualSave as HTMLButtonElement);
 
     const label = "没配模型时存的一份";
-    fireEvent.change(within(panel).getByLabelText("这一份叫什么"), { target: { value: label } });
-    const save = within(panel).getByRole("button", { name: "存下来" });
+    fireEvent.change(within(panel).getByLabelText("版本名称"), { target: { value: label } });
+    const save = within(panel).getByRole("button", { name: "保存" });
     expect(save).toBeEnabled();
     fireEvent.click(save);
 

@@ -8,6 +8,7 @@ import type {
 } from "../api/writes";
 import type { WorksRoot } from "../api/settings";
 import { HISTORY_TITLE } from "../history/versions";
+import { failedLine, failureReason } from "../failureReason";
 import { liveLockedStep } from "../liveMode";
 import { GENERAL_SETTINGS_TITLE, SETTINGS_TITLE, WORKS_CATEGORY_LABEL } from "../settings/panel";
 
@@ -158,20 +159,11 @@ export function switchReplacedNotice(name: string): string {
  * 的：这一侧真的不知道。`packageNameProblem` 已经把这一侧知道的四条挡在前面了，走到
  * 这里的是它没料到的那一种，而唯一能说清楚的那句话是英文。
  */
-function sharedReason(failure: WriteFailure): string | null {
-  switch (failure.kind) {
-    case "unreachable":
-      return "连不上本机服务（后端没起来？）";
-    // 200 但形状不对，`writes.ts` 的 `checked()` 拼的那句中文。
-    case "invalid_response":
-      return failure.detail;
-    default: {
-      if (/^http_4\d\d$/.test(failure.kind)) return "后端没有收下这个名字。";
-      const status = /^http_(\d+)$/.exec(failure.kind)?.[1];
-      if (status === undefined) return null;
-      return `服务返回了 ${status}：${failure.detail}`;
-    }
-  }
+function sharedReason(failure: WriteFailure): string {
+  // 400 / 422 那一支照旧咽下 detail（英文内部话）。别的走共用那一份（`failureReason.ts`，单 copy-pass A 段补 2）：连不上同各处一句，
+  // `invalid_response`（`checked()` 拼的中文）原样，~~「服务返回了 {码}：{detail}」「服务返回了错误：{detail}」~~ 换成中文原样 / 英文说通用一句。
+  if (/^http_4\d\d$/.test(failure.kind)) return "服务未接受这个名称。";
+  return failureReason(failure);
 }
 
 /**
@@ -189,7 +181,7 @@ function createReason(failure: WriteFailure): string {
   }
   // 指定出来的作品文件夹不在（CONTROL 10-11）：后端那句已经是人话（路径、先改哪儿），原样用。
   if (failure.kind === "works_root_missing") return failure.detail;
-  return sharedReason(failure) ?? `服务返回了错误：${failure.detail}`;
+  return sharedReason(failure);
 }
 
 /**
@@ -203,7 +195,7 @@ function switchReason(failure: WriteFailure): string {
   if (failure.kind === "package_not_found") {
     return "盘上没有这一部作品了。名单可能是旧的——关掉这块面板再打开一次。";
   }
-  return sharedReason(failure) ?? `服务返回了错误：${failure.detail}`;
+  return sharedReason(failure);
 }
 
 /**
@@ -212,13 +204,8 @@ function switchReason(failure: WriteFailure): string {
  */
 export function rosterFailureMessage(result: Fetched<PackageList>): string | null {
   if (result.ok) return null;
-  // 这条路由不收名字，所以 `sharedReason` 里那句「后端没有收下这个名字」在这里说不
-  // 通；它只可能连不上、或者回一个形状不对的 200。兜底走通用那句。
-  const reason =
-    result.failure.kind === "unreachable" || result.failure.kind === "invalid_response"
-      ? (sharedReason(result.failure) ?? result.failure.detail)
-      : `服务返回了错误：${result.failure.detail}`;
-  return `没能列出这台机器上的作品：${reason}`;
+  // 这条路由不收名字，所以 `sharedReason` 里那句「服务未接受这个名称」在这里说不通：直接走共用那一份（单 copy-pass A 段补 2）。
+  return failedLine("读取作品列表失败：", failureReason(result.failure));
 }
 
 /**
@@ -228,7 +215,7 @@ export function rosterFailureMessage(result: Fetched<PackageList>): string | nul
  */
 export function createFailureMessage(result: Fetched<PackageName>): string | null {
   if (result.ok) return null;
-  return `没能新建：${createReason(result.failure)}`;
+  return failedLine("新建失败：", createReason(result.failure));
 }
 
 /** 切换失败时说什么。理由同上：成功那句在横幅上。 */
@@ -236,7 +223,7 @@ export function switchFailureMessage(
   result: Fetched<PackageSelection>,
 ): string | null {
   if (result.ok) return null;
-  return `没能切换：${switchReason(result.failure)}作品没有变，还是刚才那一部。`;
+  return `${failedLine("切换失败：", switchReason(result.failure))}仍停留在当前作品。`;
 }
 
 // ---------------------------------------------------------------------------
@@ -489,8 +476,8 @@ export const EXIT_SAVING = "正在保存…保存好就回到作品列表。";
  * 带一颗「重试保存」，见 `LeaveNotice.tsx`。）理由和~~ `canSwitchTo` 第 5 条~~ `leaveGate` 里 `stop`
  * 同一件事：带着没存上的东西退出去，那一笔磁盘上没有，回主页之后屏幕上也不再剩下。
  */
-export const EXIT_BLOCKED =
-  "没有退出：有改动没保存成功。先把它保存好再退——现在退出去，那一笔磁盘上没有，屏幕上也不再剩下。";
+// 单 copy-pass B 段：同 `blockedBefore` 那一个说法（~~没有退出：有改动没保存成功。先把它保存好再退——现在退出去，那一笔磁盘上没有，屏幕上也不再剩下。~~）。
+export const EXIT_BLOCKED = "无法退出：有改动未保存。请先保存再退出，否则未保存的改动不会保留。";
 
 /**
  * 切到另一部时还有改动在保存（作者 2026-09-12：「没存完就显示『正在保存…』，存完自动切过去」）。
@@ -504,24 +491,24 @@ export const SWITCH_SAVING = "正在保存…保存好就切过去。";
  * 只换做的是什么、现在做了会怎样。~~导入 / 还原 / 导出不拦~~：导入、还原以后屏幕和写入链换成新的那一份，那几笔没存上的字跟着没了、「导入前」「还原前」那一份
  * 里也没有它们；导出照样报成功、少了它们。
  */
-export type LeaveVerb = "切换" | "导入" | "还原" | "导出" | "拿回" | "替换" | "撤回删除" | "拿回删除";
-/** `head`：开头那半句不是「没有{verb}」时给（「拿回删除」那一种说「没有拿回」）。 */
-const LEAVE_BLOCKED: Record<LeaveVerb, { again: string; now: string; head?: string }> = {
-  // 删完当场「撤回删除」/ ⌘Z（单 31 第一步，`DeleteUndoBar`）：撤回以后整份重读，没存上的那一笔跟着没了。
-  撤回删除: { again: "撤回", now: "现在撤回，那一笔会被盖掉" },
-  // 历史时间线上那一条删除「拿回」（单 31 第一步）：同上，拿回以后整份重读。
-  拿回删除: { head: "没有拿回", again: "拿回", now: "现在拿回，那一笔会被盖掉" },
-  切换: { again: "切", now: "现在切过去，那一笔磁盘上没有，屏幕上也不再剩下" },
-  导入: { again: "导入", now: "现在导入，那一笔会被盖掉，「导入前」那一份里也没有它" },
-  还原: { again: "还原", now: "现在还原，那一笔会被盖掉，「还原前」那一份里也没有它" },
-  导出: { again: "导出", now: "现在导出，导出的文件里没有那一笔" },
-  // 「只拿回这一章」（EXP-BATCH4 B2）：同还原——拿回以后屏幕和写入链换成拿回来的那一份，没存上的那一笔跟着没了，拿回之前先存的「还原前」里也没有它。
-  拿回: { again: "拿回", now: "现在拿回，那一笔会被盖掉，「还原前」那一份里也没有它" },
+export type LeaveVerb = "切换" | "导入" | "还原" | "导出" | "恢复" | "替换" | "撤回删除";
+/**
+ * 单 copy-pass B 段（作者 11-12 采纳的统一叫法 + preamble 常见软件说法）：~~「没有{verb}：有改动没保存成功。先把它保存好再{again}——{now}。」~~
+ * → 「无法{verb}：有改动未保存。请先保存再{verb}，{后果}。」；~~「拿回」「拿回删除」~~ 跟着叫法并成「恢复」（只恢复当前章 / 当前项）、「撤回删除」（底下那一条、时间线上那一条）。
+ */
+const LEAVE_BLOCKED: Record<LeaveVerb, string> = {
+  // 删完当场「撤回删除」/ ⌘Z（单 31 第一步，`DeleteUndoBar`），历史时间线上那一条删除也是这一颗：撤回以后整份重读，没存上的那一笔跟着没了。
+  撤回删除: "否则未保存的改动会被覆盖",
+  切换: "否则未保存的改动不会保留",
+  导入: "否则未保存的改动会被覆盖，版本「导入前」中也不会有这些改动",
+  还原: "否则未保存的改动会被覆盖，版本「还原前」中也不会有这些改动",
+  导出: "否则导出的文件中不会有这些改动",
+  // 「只恢复当前章 / 当前项」（EXP-BATCH4 B2）：同还原——恢复以后屏幕和写入链换成恢复来的那一份，没存上的那一笔跟着没了，恢复之前先存的「还原前」里也没有它。
+  恢复: "否则未保存的改动会被覆盖，版本「还原前」中也不会有这些改动",
   // 全书替换（EXP-BATCH11 单 30）：换完整份重读，没存上的那一笔跟着没了，「替换前」那一份里也没有它。
-  替换: { again: "替换", now: "现在替换，那一笔会被盖掉，「替换前」那一份里也没有它" },
+  替换: "否则未保存的改动会被覆盖，版本「替换前」中也不会有这些改动",
 };
-export const blockedBefore = (verb: LeaveVerb): string =>
-  `${LEAVE_BLOCKED[verb].head ?? `没有${verb}`}：有改动没保存成功。先把它保存好再${LEAVE_BLOCKED[verb].again}——${LEAVE_BLOCKED[verb].now}。`;
+export const blockedBefore = (verb: LeaveVerb): string => `无法${verb}：有改动未保存。请先保存再${verb}，${LEAVE_BLOCKED[verb]}。`;
 
 export const SWITCH_BLOCKED = blockedBefore("切换");
 
@@ -613,7 +600,7 @@ export async function settleBeforeLeaving(hands: {
 /** 主页上打开一部失败时说什么。理由那半句和切换失败是同一套（`switchReason`）。 */
 export function openFailureMessage(result: Fetched<PackageSelection>): string | null {
   if (result.ok) return null;
-  return `没能打开：${switchReason(result.failure)}`;
+  return failedLine("打开失败：", switchReason(result.failure));
 }
 
 // ---------------------------------------------------------------------------

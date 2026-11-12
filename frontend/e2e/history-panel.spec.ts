@@ -153,7 +153,7 @@ test("从正文按钮条 ▤ 打开 → 手动保存（默认名）→ 新行选
 
   // 手动保存：就地展开，默认名字填好、全选着，光标在里面。
   await history.locator("header").getByRole("button", { name: "手动保存" }).click();
-  const name = history.getByRole("textbox", { name: "这一份叫什么" });
+  const name = history.getByRole("textbox", { name: "版本名称" });
   await expect(name).toBeFocused();
   const label = await name.inputValue();
   expect(label).toMatch(/^手动保存 · \d{1,2}月\d{1,2}日 \d{2}:\d{2}$/);
@@ -168,22 +168,22 @@ test("从正文按钮条 ▤ 打开 → 手动保存（默认名）→ 新行选
   );
   await name.press("Enter");
   expect((await posted).postDataJSON()).toEqual({ label, source: "manual" });
-  await expect(history.getByRole("status")).toHaveText("存好了。");
+  await expect(history.getByRole("status")).toHaveText("已保存。");
   // 新的一行在「当前」下面，选中着。
   await expect(rows.nth(1)).toContainText(label);
   await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
   await expect(name).toBeHidden();
 
-  // 选更早那一份 → 还原到这一份 → 确认。
+  // 选更早那一份 → 还原到此版本 → 确认。
   await earlier.click();
   await expect(earlier).toHaveAttribute("aria-selected", "true");
-  await history.getByRole("button", { name: "还原到这一份" }).click();
+  await history.getByRole("button", { name: "还原到此版本" }).click();
   const confirm = page.getByRole("dialog", { name: "还原确认" });
   await confirm.getByRole("button", { name: "还原" }).click();
 
   // 面板还开着、确认框收了；「当前」下面多出「还原前」；那句话点名的就是那一行（名字 · 时分）。
   const status = history.getByRole("status");
-  await expect(status).toContainText("已还原到「当天第一次改动前」，还原前的样子存在「还原前 · ");
+  await expect(status).toContainText("已还原到「当天第一次改动前」。还原前的内容已保存为版本「还原前 · ");
   await expect(confirm).toBeHidden();
   await expect(history).toBeVisible();
   const before = rows.nth(1);
@@ -192,7 +192,7 @@ test("从正文按钮条 ▤ 打开 → 手动保存（默认名）→ 新行选
   // 成了「08:30还原前」（09-30 在最终 sha 上这样红过）。
   const clock = ((await before.locator("[data-row-clock]").textContent()) ?? "").trim();
   expect(clock).toMatch(/^\d{2}:\d{2}$/);
-  await expect(status).toHaveText(`已还原到「当天第一次改动前」，还原前的样子存在「还原前 · ${clock}」。`);
+  await expect(status).toHaveText(`已还原到「当天第一次改动前」。还原前的内容已保存为版本「还原前 · ${clock}」。`);
   // 顶栏没有另挂一条同样的话：同一句话一个显示点。
   await expect(page.getByRole("status").filter({ hasText: "已还原到" })).toHaveCount(1);
 });
@@ -227,10 +227,10 @@ test("几天的历史：日期分段、抬头吸顶（量位置）、键盘走�
 
   // 手动保存的起名框展开：截图（不存，Esc 收起）。
   await history.locator("header").getByRole("button", { name: "手动保存" }).click();
-  await expect(history.getByRole("textbox", { name: "这一份叫什么" })).toBeFocused();
+  await expect(history.getByRole("textbox", { name: "版本名称" })).toBeFocused();
   await shoot(page, history, "3-save-form-open.png");
   await page.keyboard.press("Escape");
-  await expect(history.getByRole("textbox", { name: "这一份叫什么" })).toBeHidden();
+  await expect(history.getByRole("textbox", { name: "版本名称" })).toBeHidden();
   await expect(history).toBeVisible();
 
   /*

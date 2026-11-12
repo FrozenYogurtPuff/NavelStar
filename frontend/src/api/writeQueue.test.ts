@@ -982,7 +982,7 @@ describe("写入链 · 失败那句话在一处组装", () => {
     expect(
       failureSentence(card, { kind: "unreachable", detail: "x" }, "rollback"),
     ).toBe(
-      "设定卡「青绫」的改动没能存进包里，刚才的改动已经还原。原因：连不上本机服务（后端没起来？）",
+      "设定卡「青绫」的改动没能存进包里，刚才的改动已经还原。原因：无法连接本机服务。",
     );
   });
 
@@ -994,7 +994,7 @@ describe("写入链 · 失败那句话在一处组装", () => {
         "keep",
       ),
     ).toBe(
-      "正文「第三章」还没存进包里——你写的字还在，没有丢。原因：连不上本机服务（后端没起来？）",
+      "正文「第三章」还没存进包里——你写的字还在，没有丢。原因：无法连接本机服务。",
     );
   });
 
@@ -1050,7 +1050,7 @@ describe("写入链 · 失败那句话在一处组装", () => {
         { kind: "unreachable", detail: "x" },
         "rollback",
       ),
-    ).toBe("设定卡没能建进包里，刚才的改动已经还原。原因：连不上本机服务（后端没起来？）");
+    ).toBe("设定卡没能建进包里，刚才的改动已经还原。原因：无法连接本机服务。");
   });
 
   it("translates each failure kind rather than dumping the server's English", () => {
@@ -1062,8 +1062,8 @@ describe("写入链 · 失败那句话在一处组装", () => {
     expect(reason("duplicate_id")).toContain("这是程序的 bug");
     // 忙要说忙、用屏幕上的词，不缀后端那句英文（EXP-BATCH2 单 4 · L4；~~「包正被别的写入占着」~~）。
     expect(reason("write_busy")).toBe("这本书这会儿正忙着存别的东西，过一会儿再试就好，不用刷新。");
-    expect(reason("http_500")).toBe("服务返回了 500：boom");
-    expect(reason("cascade_mismatch")).toBe("服务返回了错误：boom");
+    expect(reason("http_500")).toBe("请求失败（500），请重试。");
+    expect(reason("cascade_mismatch")).toBe("请求失败，请重试。");
   });
 
   /**
@@ -1096,7 +1096,7 @@ describe("写入链 · 失败那句话在一处组装", () => {
       { kind: "unreachable", detail: "connect ECONNREFUSED 127.0.0.1:8000" },
       "rollback",
     );
-    expect(sentence).toContain("连不上本机服务");
+    expect(sentence).toContain("无法连接本机服务");
     expect(sentence).not.toContain("ECONNREFUSED");
   });
 });

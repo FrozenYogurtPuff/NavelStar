@@ -656,7 +656,7 @@ describe("资料 · when the write does not land", () => {
     fireEvent.blur(body());
 
     await waitFor(() =>
-      expect(screen.getByRole("alert").textContent).toContain("连不上本机服务"),
+      expect(screen.getByRole("alert").textContent).toContain("无法连接本机服务"),
     );
     expect(screen.getByRole("alert").textContent).not.toContain("Failed to fetch");
   });
@@ -676,7 +676,7 @@ describe("资料 · when the write does not land", () => {
     fireEvent.blur(body());
 
     await waitFor(() =>
-      expect(screen.getByRole("alert").textContent).toContain("连不上本机服务"),
+      expect(screen.getByRole("alert").textContent).toContain("无法连接本机服务"),
     );
     expect(screen.getByRole("alert").textContent).not.toContain("ECONNREFUSED");
   });

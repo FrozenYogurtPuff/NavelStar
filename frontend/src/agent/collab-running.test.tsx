@@ -335,14 +335,14 @@ describe("U5：读回来那一轮记着半路出错（ended: failed）", () => {
     rounds: [{ id: "srv-1", userMessage: "这一句会出错", assistantText: "先说半句，再说半句，", toolCalls: [], ended: "failed", ...round }],
   });
 
-  it("气泡底下「无响应 · 这一轮没有说完」（截断的半句不再看着像说完了），最后一轮带「重试」，按下去重发那句话", async () => {
+  it("气泡底下「请求失败 · 回复未完成」（截断的半句不再看着像说完了），最后一轮带「重试」，按下去重发那句话", async () => {
     const chats = stub((threadId, n) => answered(threadId, n), storedFailed({}));
     render(thread());
-    const failure = await screen.findByText("无响应");
+    const failure = await screen.findByText("请求失败");
     const block = failure.closest("[data-round-failure]");
-    expect(block?.textContent ?? "").toContain("这一轮没有说完");
+    expect(block?.textContent ?? "").toContain("回复未完成");
     // 整句逐字（作者 11-07 定）：~~「……半路出错了，当时的原话没有留下来。」~~
-    expect(block?.textContent ?? "").toContain("这一轮没有说完：半路出错了，错误原因未知。");
+    expect(block?.textContent ?? "").toContain("回复未完成：半路出错了，错误原因未知。");
     expect(block?.textContent ?? "").not.toContain("当时的原话");
     expect(screen.getByText("先说半句，再说半句，")).toBeInTheDocument();
     await act(async () => {
@@ -370,7 +370,7 @@ describe("U5：读回来那一轮记着半路出错（ended: failed）", () => {
   it("读回来那一轮是批准交接单：库里没记批的是哪一张，不摆「重试」（照普通的话发会白花一轮），说去交接单上再点「开始撰写」", async () => {
     stub((threadId, n) => answered(threadId, n), storedFailed({ userMessage: "批准交接单（第 2 版），开始写" }));
     render(thread());
-    const block = (await screen.findByText("无响应")).closest("[data-round-failure]");
+    const block = (await screen.findByText("请求失败")).closest("[data-round-failure]");
     expect(block?.textContent ?? "").toContain("在交接单上再点一次「开始撰写」");
     expect(screen.queryByRole("button", { name: "重试" })).not.toBeInTheDocument();
   });
@@ -379,6 +379,6 @@ describe("U5：读回来那一轮记着半路出错（ended: failed）", () => {
     stub((threadId, n) => answered(threadId, n), storedFailed({ ended: null }));
     render(thread());
     await screen.findByText("先说半句，再说半句，");
-    expect(screen.queryByText("无响应")).not.toBeInTheDocument();
+    expect(screen.queryByText("请求失败")).not.toBeInTheDocument();
   });
 });

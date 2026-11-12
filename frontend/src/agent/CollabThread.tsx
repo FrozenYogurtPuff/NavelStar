@@ -2194,9 +2194,9 @@ function PinnedThread({
   /** 「AI 自动」气泡上那一行：本次会话里那一步记着的结局；刷新以后照读回来的那一步算（再照此刻的状态核一遍，`tallyOfRecord`）。 */
   const autoLineOf = (auto: RoundAuto): string | null => {
     const live = autoTallies.get(`${auto.runId}:${auto.step}`);
-    // 替身那一次自动重试过：那一步的结局后面接一句「替身第一次请求失败（…），已自动重试」（本次会话里的；读回来的那几步不带这一格）。
+    // 替身那一次自动重试过：那一步的结局后面接一句「全自动模式第一次请求失败（…），已自动重试」（单 copy-pass B 段，~~替身第一次请求失败~~；本次会话里的，读回来的那几步不带这一格）。
     const retried = autoRetryNotes.get(`${auto.runId}:${auto.step}`);
-    const retryLine = retried === undefined ? null : `替身${autoRetriedLine(retried)}`;
+    const retryLine = retried === undefined ? null : `全自动模式${autoRetriedLine(retried)}`;
     if (live !== undefined) {
       const line = tallyLine(live);
       return line === null ? retryLine : retryLine === null ? line : `${line}；${retryLine}`;

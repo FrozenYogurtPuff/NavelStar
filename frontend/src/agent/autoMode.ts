@@ -27,7 +27,7 @@ export const AUTO_PLACEHOLDER = "写下要做成的事，AI 会替你一步步�
  * 跑着的时候，作者点不了的那几颗上悬停的那一句。~~「关掉『自动模式』就停」~~：10-26 起没有那颗开关了（左下角是三个模式那个下拉，跑着时灰着），
  * 停在发送键那个位置（跑着时它是停止）。
  */
-export const AUTO_RUNNING_TITLE = "全自动模式进行中，点右下角的停止就停";
+export const AUTO_RUNNING_TITLE = "全自动模式进行中，可点击右下角的停止按钮停止。";
 /** 开跑前那一份快照没存上（同卡上「打不成点」那一句的说法，`ChangeListPanel` 的 `NO_POINT`）。 */
 export const AUTO_SNAPSHOT_FAILED =
   "开跑前要先存一份「全自动模式开始前」的历史版本，这一步没成功，所以全自动模式没有开始。可以再按一次发送。";

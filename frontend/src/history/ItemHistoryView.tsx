@@ -47,12 +47,12 @@ export function ItemHistoryView({
         {ITEM_HISTORY}
         {item !== null && <span className="ml-2 text-[15px] font-normal text-[#5c554e]">「{item.name}」</span>}
       </h3>
-      {load === null && <p className="mt-4 text-[13px] text-[#a1968b]">正在读…</p>}
-      {load !== null && !load.ok && <p className="mt-4 text-[13px] text-[#9a5a00]">{failedLine("读不出这一样的历史：", reasonOf(load.failure))}</p>}
+      {load === null && <p className="mt-4 text-[13px] text-[#a1968b]">正在加载…</p>}
+      {load !== null && !load.ok && <p className="mt-4 text-[13px] text-[#9a5a00]">{failedLine(`读取${ITEM_HISTORY}失败：`, reasonOf(load.failure))}</p>}
       {item !== null && (
         <>
           <p data-item-current="" className="mt-2 text-[13px] leading-6 text-[#8d8277]">
-            现在：{item.current.presence === "absent" ? "已经不在了" : (item.current.name ?? item.name)}
+            当前：{item.current.presence === "absent" ? "已删除" : (item.current.name ?? item.name)}
           </p>
           <ol className="mt-4 space-y-1.5">
             {item.versions.map((version) => (
@@ -66,7 +66,7 @@ export function ItemHistoryView({
                   {versionTitle(version)}
                   <span className="ml-2 text-[12px] text-[#8d8277]">{itemVersionLine(version)}</span>
                   {version.presence === "present" && version.name !== null && version.name !== item.name && (
-                    <span className="ml-2 text-[12px] text-[#a1968b]">（那时叫「{version.name}」）</span>
+                    <span className="ml-2 text-[12px] text-[#a1968b]">（当时名为「{version.name}」）</span>
                   )}
                 </span>
                 {version.readable && version.presence === "present" && (

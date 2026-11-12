@@ -42,7 +42,8 @@ export function useRoundRunning(): boolean {
 }
 
 /** 回答中那几颗悬停说的那一句：`act` 是这一颗要做的事（「继续抽卡」「选方向」……），同「开始撰写」那一句（`APPROVE_BLOCKED_BY_RUNNING`）的说法。 */
-export const roundRunningTitle = (act: string): string => `这一轮还没说完，等它说完再${act}。`;
+// 单 copy-pass B 段（常见软件说法）：~~这一轮还没说完，等它说完再{act}。~~
+export const roundRunningTitle = (act: string): string => `AI 正在回复，回复完成后才能${act}。`;
 
 /**
  * 会往对话里再发一轮的那一颗此刻按不按得下去：全自动模式在跑（`AUTO_RUNNING_TITLE`，单 23 那几处的说法）、有一轮还在回答（`roundRunningTitle`）

@@ -1,4 +1,5 @@
 import type { DataArtifact, DataImported, DataImportSummary, Fetched, WriteFailure } from "../api/writes";
+import { failedLine, failureReason } from "../failureReason";
 
 /**
  * 「数据迁移」背后的全部判断和字，一条 React 都不含（同 `transfer.ts` 的分法）。
@@ -62,10 +63,8 @@ export const UNSAVED_BEFORE_IMPORT = "这部作品还有改动没保存成功，
  * 原样交出去；只有连不上和没认出来的状态码要这里自己说。
  */
 function reasonOf(failure: WriteFailure): string {
-  if (failure.kind === "unreachable") return "连不上本机服务（后端没起来？）。";
-  const status = /^http_(\d+)$/.exec(failure.kind)?.[1];
-  if (status !== undefined) return `服务返回了 ${status}：${failure.detail}`;
-  return failure.detail;
+  // 单 copy-pass A 段补 2：~~兜底「服务返回了 {码}：{detail}」、别的 detail 原样（英文也上屏）~~——走共用那一份（`failureReason.ts`）：中文原样，英文 / 空的说通用一句。
+  return failureReason(failure);
 }
 
 /**
@@ -84,15 +83,15 @@ export function closedTheBook(failure: WriteFailure): boolean {
 export function exportAllOutcome(result: Fetched<DataArtifact>): string {
   return result.ok
     ? `已经交给浏览器下载：${result.value.filename}。`
-    : `没能导出：${reasonOf(result.failure)}`;
+    : failedLine("导出失败：", reasonOf(result.failure));
 }
 
 export function stageFailureMessage(failure: WriteFailure): string {
-  return `没能读这个文件：${reasonOf(failure)}`;
+  return failedLine("读取文件失败：", reasonOf(failure));
 }
 
 export function importFailureMessage(failure: WriteFailure): string {
-  return `没能导入：${reasonOf(failure)}`;
+  return failedLine("导入失败：", reasonOf(failure));
 }
 
 /** 导入做完说的那一句：几本书、备份在哪（完整路径，作者照着去文件夹里找）。 */

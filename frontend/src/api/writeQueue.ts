@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { WRITE_DELAY } from "./writeDelay";
 import type { WriteFailure, WriteResult } from "./writes";
+import { serverFailureReason, UNREACHABLE_REASON } from "../failureReason";
 
 /**
  * 全应用**唯一**一条写入链。
@@ -446,7 +447,7 @@ function threwMessage(error: unknown): string {
 function reasonOf(failure: WriteFailure): string {
   switch (failure.kind) {
     case "unreachable":
-      return "连不上本机服务（后端没起来？）";
+      return UNREACHABLE_REASON;
     case "not_found":
       return `包里已经没有这个对象了，可能在别处被删过。建议重新载入。${serviceSaid(failure.detail)}`;
     case TIME_POINT_GONE:
@@ -464,12 +465,9 @@ function reasonOf(failure: WriteFailure): string {
     case LOCAL_THROW_KIND:
       // 这次服务什么都没返回——落到 default 那句「服务返回了错误」是栽赃。
       return `这一步是程序自己出错，不是服务拒绝的——这是程序的 bug，请记下当时在做什么。${programSaid(failure.detail)}`;
-    default: {
-      const status = /^http_(\d+)$/.exec(failure.kind)?.[1];
-      return status === undefined
-        ? `服务返回了错误：${failure.detail}`
-        : `服务返回了 ${status}：${failure.detail}`;
-    }
+    default:
+      // 单 copy-pass A 段补 2：~~「服务返回了错误：{detail}」「服务返回了 {码}：{detail}」~~——走共用那一份（中文原样，英文 / 空的说通用一句）。
+      return serverFailureReason(failure);
   }
 }
 

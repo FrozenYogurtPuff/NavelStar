@@ -189,7 +189,7 @@ describe("导出：勾选带哪几样", () => {
     const calls = stubBackend({ parts: () => json(500, { detail: "量不出来" }) });
     const { panel } = openPanel();
     const dialog = await openExport(panel);
-    await waitFor(() => expect(dialog).toHaveTextContent("无法获取各项大小"));
+    await waitFor(() => expect(dialog).toHaveTextContent("获取各项大小失败"));
     expect(dialog.querySelector("[data-export-size]")).toBeNull();
     expect(box(dialog, "包含协作对话")).toBeChecked();
     fireEvent.click(within(dialog).getByRole("button", { name: EXPORT_PICK_CONFIRM }));

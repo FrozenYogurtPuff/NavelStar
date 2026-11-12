@@ -336,7 +336,7 @@ describe("导入", () => {
     fireEvent.click(await chooseFile(panel));
     expect(await screen.findByText(HOME_TITLE)).toBeInTheDocument();
     const reopened = await screen.findByRole("dialog", { name: MIGRATION_TITLE });
-    expect(within(reopened).getByText(`没能导入：${detail}`)).toBeInTheDocument();
+    expect(within(reopened).getByText(`导入失败：${detail}`)).toBeInTheDocument();
   });
 
   it("什么都没动的失败（有协作轮在跑）：留在原地，摘要还在，可以再点", async () => {
@@ -345,7 +345,7 @@ describe("导入", () => {
     openApp();
     const panel = await openFromMenu();
     fireEvent.click(await chooseFile(panel));
-    expect(await within(panel).findByText(`没能导入：${detail}`)).toBeInTheDocument();
+    expect(await within(panel).findByText(`导入失败：${detail}`)).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: COMMIT_IMPORT_ACTION })).toBeEnabled();
     expect(screen.queryByText(HOME_TITLE)).not.toBeInTheDocument();
   });
