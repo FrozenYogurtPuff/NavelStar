@@ -239,7 +239,8 @@ describe("一轮的人设回复：认流里的事件、读回来的那一格", (
 
 describe("「原 / 设」（作者 11-12，单子 order-persona-3）：流式过程、只管这一个气泡", () => {
   // 主请求还在跑（改写没开始）：原回复照常以 TEXT_MESSAGE 推过来，segments 里流到哪是哪。
-  const STREAMED = "这一章和前面";
+  // 不能是作者那句问话里有的字（「这一章和前面对得上吗？」）：否定式会被问话那一行撞上。
+  const STREAMED = "原回复流到这里";
   const live = (p: RoundPersona, said = STREAMED) =>
     makeRound({ id: "live-1", running: true, source: "live", segments: [text(said)], answer: said, persona: p });
   const rerenderWith = (rerender: (ui: React.ReactElement) => void, round: Round) =>
