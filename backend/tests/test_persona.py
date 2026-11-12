@@ -82,19 +82,24 @@ def _status(status: int) -> httpx2.Response:
 
 
 class _Stalls(httpx2.AsyncByteStream):
-    """流了一块以后再也不来下一块（超时那一条）。"""
+    """流了一块以后停 `STALL_SECONDS` 秒才把剩下的流完（超时那一条：等待时间调到比它短，等不到就算超时；不设超时的话会等到它流完、改写成了）。"""
 
-    def __init__(self, first: str) -> None:
-        self.first = first
+    def __init__(self, first: str, rest: str) -> None:
+        self.first, self.rest = first, rest
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         yield self.first.encode()
-        await asyncio.sleep(3600)
+        await asyncio.sleep(STALL_SECONDS)
+        yield self.rest.encode()
 
 
-def _stalls_after(text: str) -> httpx2.Response:
+STALL_SECONDS = 5.0
+
+
+def _stalls_after(text: str, rest: str) -> httpx2.Response:
     first = _chunk({"role": "assistant", "content": ""}) + _chunk({"content": text})
-    return httpx2.Response(200, headers={"content-type": "text/event-stream"}, stream=_Stalls(first))
+    tail = _chunk({"content": rest}) + _chunk({}, "stop") + "data: [DONE]\n\n"
+    return httpx2.Response(200, headers={"content-type": "text/event-stream"}, stream=_Stalls(first, tail))
 
 
 # 一次回复：一句话（str）/ 一次调几个工具（list[(名, 参数)]）/ 先说一句再调工具（(str, list)）/ 原样回（httpx2.Response）/ 照请求体现算（callable）。
@@ -562,7 +567,7 @@ def test_a_rewrite_that_stops_coming_times_out_and_shows_the_original(tmp_path: 
     package = _book(tmp_path)
     client = TestClient(create_app(package))
     _use_persona(client)
-    provider = _Provider(_tool_then_text(), [_stalls_after("且听我一言")])
+    provider = _Provider(_tool_then_text(), [_stalls_after("且听我一言", REWRITTEN.removeprefix("且听我一言"))])
     provider.install(monkeypatch)
     events = _chat(client)
     done = _persona_events(events)[-1]
@@ -585,7 +590,7 @@ def test_stopping_during_the_rewrite_keeps_the_round_and_records_the_rewrite_as_
     package = _book(tmp_path)
     client = TestClient(create_app(package))
     _use_persona(client)
-    provider = _Provider(_tool_then_text(), [_stalls_after("且听我一言")])
+    provider = _Provider(_tool_then_text(), [_stalls_after("且听我一言", REWRITTEN.removeprefix("且听我一言"))])
     provider.install(monkeypatch)
     body = json.dumps({"threadId": THREAD, "runId": "run-1", "messages": [{"id": "m", "role": "user", "content": AUTHOR}],
                        "tools": [], "context": [], "forwardedProps": {"contextText": ""}}, ensure_ascii=False).encode()

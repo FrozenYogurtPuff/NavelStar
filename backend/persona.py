@@ -390,10 +390,9 @@ class PersonaRound:
             yield self.skipped()
             return
         yield event({"phase": "writing"})
+        # 用的是这一轮的对话模型（`configured_model` 每一轮新造一个）。这一轮已经存进库了（`on_complete` 在这之前），这一次真发出去的思考深度不会记进
+        # 这一轮的 `round_model`；~~照 `writer.stream_prose` 那样事后把它从 `sent_efforts` 里删掉~~：那边是在存之前跑的，这边删了也没人看得见。
         writer = Agent(self.model, instructions=REWRITE_INSTRUCTIONS, output_type=str, retries=0)
-        # 用的是这一轮的对话模型：这一次真发出去的思考深度不记进对话那一轮的 `round_model`（同 `writer.stream_prose`）。
-        efforts = self.model.__dict__.setdefault("sent_efforts", []) if hasattr(self.model, "__dict__") else None
-        sent_before = len(efforts) if efforts is not None else 0
         started = time.monotonic()
         pieces: list[str] = []
         responses: list[Any] = []
@@ -417,7 +416,6 @@ class PersonaRound:
             rewritten = "".join(pieces).strip()
             status = (FAILED if not rewritten else QUOTE_CHANGED if missing_quotes(original, rewritten) else OK)
         except asyncio.CancelledError:
-            self._finish(efforts, sent_before)
             self._record(FAILED, "".join(pieces).strip(), original, self._usage(responses, _ms(started)))
             raise
         except Exception as error:  # noqa: BLE001 —— 服务商报的错、超时、回得不合格的，一律当没生成出来、显示原回复
@@ -426,14 +424,8 @@ class PersonaRound:
             _LOG.warning("persona rewrite failed: thread=%s round=%s code=%s error=%s", self.thread_id, self.round_id,
                          run_error_code(error), type(error).__name__)
             status = FAILED
-        self._finish(efforts, sent_before)
         view = self._record(status, "".join(pieces).strip(), original, self._usage(responses, _ms(started)))
         yield event({"phase": "done", **view})
-
-    @staticmethod
-    def _finish(efforts: list[Any] | None, sent_before: int) -> None:
-        if efforts is not None:
-            del efforts[sent_before:]
 
 
 def _ms(started: float) -> int:
