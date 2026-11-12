@@ -685,7 +685,7 @@ class SkillEnabledBody(StrictRequest):
 
 
 class PersonaBody(StrictRequest):
-    """新建 / 编辑一个人设（`persona.checked_fields`）：名称、人设描述两格都给。前后空白去掉再核：空着、超上限 422 `invalid_persona`（合同 `settings.limits`）。"""
+    """新建 / 编辑一个人设（`persona.checked_fields`）：名称、人设描述两格都给。前后空白去掉再核：空着、名称超上限 422 `invalid_persona`（合同 `settings.limits`；人设描述不设上限）。"""
 
     name: str
     description: str
@@ -2574,8 +2574,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         from .settings import write_writer
         return write_writer(body.profileId, body.model, body.reasoningEffort)
 
-    # AI 人设（作者 11-12，单子 order-be-persona，合同 contracts/persona.json）：存在这台电脑的全局设置里（同模型档案），不碰书。写入一律回整份
-    # （新建另带 `id`）。没有这个 id 404 `persona_not_found`；名称空着 / 重名、超上限 422 `invalid_persona`，detail 是上屏的那一句。
+    # 智能体人设（作者 11-12，单子 order-be-persona，合同 contracts/persona.json）：存在这台电脑的全局设置里（同模型档案），不碰书。写入一律回整份
+    # （新建另带 `id`）。没有这个 id 404 `persona_not_found`；名称空着 / 重名 / 超上限、描述空着 422 `invalid_persona`（描述不设上限），detail 是上屏的那一句。
     def persona_write(write: Callable[[], dict[str, Any]]) -> dict[str, Any] | JSONResponse:
         from . import persona
         try:
