@@ -233,10 +233,10 @@ describe("拿回这一章", () => {
       );
     });
 
-    it("回 200 却读不懂回包：说不准拿回了没有，不说「一个字都没动」", () => {
+    it("回 200 却读不懂回包：说不准恢复了没有，不说「当前章未改动」（~~一个字都没动~~）", () => {
       const said = chapterTakeBackOutcomeMessage(failed<ChapterTakeBackResponse>("invalid_response"), takenFrom, null, [], today);
       expect(said).toMatch(/^无法确认是否已恢复（.*）；已按作品当前内容重新载入。$/);
-      expect(said).not.toContain("一个字都没动");
+      expect(said).not.toContain("未改动");
     });
   });
 });

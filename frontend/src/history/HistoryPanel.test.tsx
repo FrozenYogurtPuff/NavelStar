@@ -358,7 +358,8 @@ describe("列表", () => {
     // 分组的样子（手动的在上）是 ["current", "m1", "a1"]；自动那一组折着是 ["current", "m1"]。
     expect(rowIds()).toEqual(["current", "a1", "m1"]);
     // 没有折叠条，也没有按来源起的组名。
-    expect(within(panel()).queryByRole("button", { name: /自动存下的/ })).not.toBeInTheDocument();
+    // 折叠那一组的按钮老叫法「自动存下的」、单 copy-pass B 段起的叫法「自动保存的版本」都不许出现（否定式要守住新话，不然扫旧词扫空）。
+    expect(within(panel()).queryByRole("button", { name: /自动存下的|自动保存的版本/ })).not.toBeInTheDocument();
     expect(panel().textContent ?? "").not.toContain("你自己存的");
   });
 
@@ -1591,7 +1592,8 @@ describe("本章（原「本章历史」）", () => {
     expect(chapterFilter()).toHaveAttribute("aria-pressed", "true");
     // 自动的那一份比手动的新，照样排在上面——不按来源分组，也没有折叠条。
     expect(rowIds()).toEqual(["current", "touch-auto", "touch-manual"]);
-    expect(within(panel()).queryByRole("button", { name: /自动存下的/ })).not.toBeInTheDocument();
+    // 折叠那一组的按钮老叫法「自动存下的」、单 copy-pass B 段起的叫法「自动保存的版本」都不许出现（否定式要守住新话，不然扫旧词扫空）。
+    expect(within(panel()).queryByRole("button", { name: /自动存下的|自动保存的版本/ })).not.toBeInTheDocument();
     expect(calls.some((call) => /\/chapters\/[^/]+\/history$/.test(new URL(call.url, "http://test").pathname))).toBe(false);
   });
 
@@ -1863,7 +1865,8 @@ describe("本章（原「本章历史」）", () => {
     await waitFor(() => expect(onChapterRestored).toHaveBeenCalledTimes(1));
     const status = within(panel()).getByRole("status");
     expect(status.textContent).toMatch(/^无法确认是否已恢复（.+）；已按作品当前内容重新载入。$/);
-    expect(status.textContent).not.toContain("一个字都没动");
+    // 说不准写没写进去：不说「未改动」（单 copy-pass B 段，~~一个字都没动~~）。
+    expect(status.textContent).not.toContain("未改动");
   });
 
   /** 拿回那几条要的会话格子：冲写入链那三样（同整本还原那一道 `settleBeforeLeaving`）、节拍名字从 `bookWork` 取。 */
