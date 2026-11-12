@@ -6,7 +6,7 @@
 - 墓碑不存在 404；
 - 已经复原过 409；状态对不上（id 被占、上级没了、线没了、兄弟次序变过……）409，`detail` 是人话；
 - ~~先只开放 `planNodeRemove`~~ 收 `planNodeRemove`、`conceptRemove`（作者在设定页删卡，单子 order-be-concept-restore，那一份的判据在
-  `test_concept_restore.py`），别的种类 409「这一种不能这样复原」；采纳 AI 提议时打的墓碑一律 409 `adopted_proposal`。
+  `test_concept_restore.py`），别的种类 409「这类删除不支持撤回。」；采纳 AI 提议时打的墓碑一律 409 `adopted_proposal`。
 
 样例书《巡夜录》：l1「主线」n1（底下 n2，n2 底下 n7）、n3（底下 n4）、n6。
 """
@@ -77,7 +77,7 @@ def test_restoring_twice_is_409(seeded: Path, client: TestClient) -> None:
     before = _dump(seeded)
     again = client.post(f"/tombstones/{tombstone_id}/restore")
     assert again.status_code == 409
-    assert again.json() == {"error": "already_restored", "detail": "这一份已经复原过了"}
+    assert again.json() == {"error": "already_restored", "detail": "这条删除已撤回。"}
     assert _dump(seeded) == before
 
 
@@ -100,7 +100,7 @@ def test_parent_deleted_afterwards_is_409_in_plain_words(seeded: Path, client: T
     before = _dump(seeded)
     response = client.post(f"/tombstones/{tombstone_id}/restore")
     assert response.status_code == 409
-    assert response.json() == {"error": "already_modified", "detail": "复原不了：它原来的上级节点已经没了", "dependsOn": []}
+    assert response.json() == {"error": "already_modified", "detail": "撤回删除失败：原来的上级节点已被删除。", "dependsOn": []}
     assert _dump(seeded) == before
 
 
@@ -110,7 +110,7 @@ def test_sibling_order_changed_afterwards_is_409_in_plain_words(seeded: Path, cl
     assert moved.status_code == 200
     response = client.post(f"/tombstones/{tombstone_id}/restore")
     assert response.status_code == 409
-    assert response.json() == {"error": "already_modified", "detail": "复原不了：它原来那一组兄弟的次序变过了", "dependsOn": []}
+    assert response.json() == {"error": "already_modified", "detail": "撤回删除失败：同级节点的顺序已被修改。", "dependsOn": []}
 
 
 def test_missing_tombstone_is_404(seeded: Path, client: TestClient) -> None:
@@ -118,7 +118,7 @@ def test_missing_tombstone_is_404(seeded: Path, client: TestClient) -> None:
     before = _dump(seeded)
     response = client.post("/tombstones/no-such-tombstone/restore")
     assert response.status_code == 404
-    assert response.json() == {"error": "not_found", "detail": "这条删除记录已经不在了。"}
+    assert response.json() == {"error": "not_found", "detail": "这条删除记录不存在。"}
     assert _dump(seeded) == before
 
 

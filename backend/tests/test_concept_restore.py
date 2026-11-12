@@ -30,7 +30,7 @@ from backend.change_set import get_item
 from backend.storage import LOCK_TABLE, closed_after, connect
 
 THREAD = "work~01CONCEPTRESTORE000000001"
-REFUSED = {"error": "adopted_proposal", "detail": "这一笔是采纳 AI 提议时删的，到那张提议卡上撤回"}
+REFUSED = {"error": "adopted_proposal", "detail": "这条删除来自采纳的 AI 提议，请在那张提议卡上撤回。"}
 
 
 def u(n: int) -> str:
@@ -233,22 +233,22 @@ CONFLICTS: dict[str, tuple[str, Step | None, Step, str]] = {
     "card-id-taken": (
         NEW, _new_card_with_a_relation,
         lambda c: _ok(c.post("/concepts", json={"id": NEW, "title": "另一个夜巡人", "type": "人物"})),
-        "复原不了：这张卡的 id 已经被别的卡占了",
+        "撤回删除失败：这张设定卡的 id 已被其他设定卡占用。",
     ),
     "relation-id-taken": (
         NEW, _new_card_with_a_relation,
         lambda c: _ok(c.post("/relations", json={"id": NEW_RELATION, "aId": "k2", "bId": "k3", "type": "", "value": "收存"})),
-        "复原不了：连带删掉的关系卡，id 已经被别的关系卡占了",
+        "撤回删除失败：一并删除的关系卡的 id 已被其他关系卡占用。",
     ),
-    "other-end-gone": ("k1", None, lambda c: _ok(c.delete("/concepts/k5")), "复原不了：连带删掉的关系卡，另一头的卡已经没了"),
-    "version-time-gone": ("k1", None, lambda c: _ok(c.delete("/time-nodes/t5")), "复原不了：有一版描述记在的时间点已经没了"),
-    "field-value-time-gone": ("k1", None, lambda c: _ok(c.delete("/time-nodes/t4")), "复原不了：有一格字段值记在的时间点已经没了"),
+    "other-end-gone": ("k1", None, lambda c: _ok(c.delete("/concepts/k5")), "撤回删除失败：一并删除的关系卡另一端的设定卡已被删除。"),
+    "version-time-gone": ("k1", None, lambda c: _ok(c.delete("/time-nodes/t5")), "撤回删除失败：设定卡有一个版本所在的时间点已被删除。"),
+    "field-value-time-gone": ("k1", None, lambda c: _ok(c.delete("/time-nodes/t4")), "撤回删除失败：设定卡有一个字段值所在的时间点已被删除。"),
     "relation-existence-time-gone": (
-        "k1", None, lambda c: _ok(c.delete("/time-nodes/t1")), "复原不了：连带删掉的关系卡，存在时间定在的时间点已经没了",
+        "k1", None, lambda c: _ok(c.delete("/time-nodes/t1")), "撤回删除失败：一并删除的关系卡的登场或退场时间点已被删除。",
     ),
     "card-existence-time-gone": (
         "k1", lambda c: _ok(c.patch("/cards/concept/k1/existence", json={"existsFrom": "t0"})),
-        lambda c: _ok(c.delete("/time-nodes/t0")), "复原不了：它的存在时间定在的时间点已经没了",
+        lambda c: _ok(c.delete("/time-nodes/t0")), "撤回删除失败：设定卡的登场或退场时间点已被删除。",
     ),
 }
 

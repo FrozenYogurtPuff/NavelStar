@@ -29,37 +29,37 @@ KINDS = frozenset({"volumeDissolve", "timeFolderDissolve", "cardVersionClear", "
                    "materialRemove", "noteRemove", "noteFolderRemove", "writingRuleRemove"})
 
 PLAIN_REASONS = {
-    "volume still exists": "这个卷的 id 已经被别的卷占了",
-    "volume chapters moved": "原来卷里的那几章后来挪过、删过",
-    "folder still exists": "这个时间段的 id 已经被占了",
-    "folder parent is missing": "它原来在的上一级时间段已经没了",
-    "folder children moved": "原来在它里面的那几个时间点后来挪过、删过",
-    "card is missing": "这张卡已经没了",
-    "snapshot exists again": "这张卡在那一刻又有了一版",
-    "category still exists": "这个分类的 id 已经被占了",
-    "category name taken": "已经有一个同名的分类了",
-    "story line still exists": "这条故事线的 id 已经被占了",
-    "plan node ids are no longer absent": "线上那些节点的 id 已经被别的节点占了",
-    "text reference ids are no longer absent": "线上那些对应正文的 id 已经被占了",
-    "material still exists": "这份资料的 id 已经被占了",
-    "note still exists": "这条笔记的 id 已经被占了",
-    "note folder is missing": "它原来在的笔记文件夹已经没了",
-    "note folder still exists": "这个文件夹（或它里面的）的 id 已经被占了",
-    "note folder parent is missing": "它原来在的上一级文件夹已经没了",
-    "writing rule still exists": "这条守则的 id 已经被占了",
+    "volume still exists": "这个卷的 id 已被其他卷占用。",
+    "volume chapters moved": "原来在卷里的章已被移动或删除。",
+    "folder still exists": "这个时间文件夹的 id 已被占用。",
+    "folder parent is missing": "原来的上一级时间文件夹已被删除。",
+    "folder children moved": "原来在其中的时间点已被移动或删除。",
+    "card is missing": "这张设定卡已被删除。",
+    "snapshot exists again": "这张设定卡在此时间点已有新的版本。",
+    "category still exists": "这个分类的 id 已被占用。",
+    "category name taken": "已有同名的分类。",
+    "story line still exists": "这条故事线的 id 已被占用。",
+    "plan node ids are no longer absent": "故事线上节点的 id 已被其他节点占用。",
+    "text reference ids are no longer absent": "故事线上对应正文的 id 已被占用。",
+    "material still exists": "这份参考资料的 id 已被占用。",
+    "note still exists": "这条笔记的 id 已被占用。",
+    "note folder is missing": "原来所在的笔记文件夹已被删除。",
+    "note folder still exists": "这个文件夹或其中内容的 id 已被占用。",
+    "note folder parent is missing": "原来的上一级文件夹已被删除。",
+    "writing rule still exists": "这条写作守则的 id 已被占用。",
 }
 
 # 这几个短语 `tombstone._PLAIN_REASONS` 里也有，说的是计划节点 / 设定卡本身（「它挂的对应正文……」「有一版描述……」）。~~两张平铺、先查
 # tombstone.py 那张~~：这几句永远轮不到，拿回故事线说成了节点的话（be-strings「看到的问题」1）。按种类挑：`tombstone.plain_reason` 先查这里。
 PLAIN_REASONS_BY_KIND: dict[str, dict[str, str]] = {
     "storyLineRemove": {
-        "text reference chapter is missing": "线上节点的对应正文指着的章已经没了",
-        "text reference beat is missing": "线上节点的对应正文指着的节拍已经没了，或者挪到了别的章",
-        "text reference time point is missing": "线上节点的对应正文定在的时间点已经没了",
-        "plan node time point is missing": "线上节点定在的时间点已经没了",
+        "text reference chapter is missing": "故事线上节点的对应正文指向的章已被删除。",
+        "text reference beat is missing": "故事线上节点的对应正文指向的节拍已被删除或移到了其他章。",
+        "text reference time point is missing": "故事线上节点的对应正文所在的时间点已被删除。",
+        "plan node time point is missing": "故事线上节点所在的时间点已被删除。",
     },
     "cardVersionClear": {
-        "snapshot time point is missing": "这一版记在的时间点已经没了",
+        "snapshot time point is missing": "这个版本所在的时间点已被删除。",
     },
 }
 
@@ -425,7 +425,7 @@ def describe(kind: str, payload: dict[str, Any]) -> tuple[str, list[dict[str, An
     if kind == "timeFolderDissolve":
         return _first_line(payload["folder"].get("title")), []
     if kind == "cardVersionClear":
-        return f"「{payload.get('cardTitle') or ''}」在「{payload.get('timeTitle') or ''}」的那一版", []
+        return f"设定卡「{payload.get('cardTitle') or ''}」（时间点：{payload.get('timeTitle') or ''}）", []
     if kind == "cardCategoryRemove":
         return _first_line(payload["category"].get("name")), []
     if kind == "storyLineRemove":

@@ -169,8 +169,8 @@ LONG_FIELDS: frozenset[HistoryField] = frozenset(
     {"text", "outline", "body", "description", "useWhen", "snapshots", "fieldValues", "fields", "template"}
 )
 # 字段值那一格里认不出的东西怎么写（库里只会有校验过的值，这两句是兜底）。
-UNKNOWN_TIME_POINT = "（找不到的时间点）"
-UNREADABLE_VALUE = "（认不出的值）"
+UNKNOWN_TIME_POINT = "（时间点不存在）"
+UNREADABLE_VALUE = "（无法识别的值）"
 EMPTY_VALUE = "（空）"
 CURRENT = "current"
 
@@ -266,7 +266,7 @@ def _template_text(fields: list[dict[str, Any]]) -> str:
         if kind == "text":
             lines.append(f"{one.get('name', '')}（{word}）")
         else:
-            labels = " / ".join(str(option.get("label", "")) for option in one.get("options", [])) or "还没有选项"
+            labels = " / ".join(str(option.get("label", "")) for option in one.get("options", [])) or "无选项"
             lines.append(f"{one.get('name', '')}（{word}：{labels}）")
     return "\n".join(lines)
 

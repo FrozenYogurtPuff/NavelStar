@@ -142,14 +142,14 @@ def test_a_relation_whose_card_is_gone_needs_the_card_ticked(client: TestClient)
     version = _version(client)
     _ok(client.delete("/concepts/k2"))
     assert "rel2" not in {one["id"] for one in _work(client)["relations"]}
-    needs = [{"kind": "concept", "id": "k2", "name": "巡夜司", "why": "关系卡的一头", "available": True},
-             {"kind": "cardCategory", "id": "concept:势力", "name": "势力", "why": "它的分类", "available": True}]
+    needs = [{"kind": "concept", "id": "k2", "name": "巡夜司", "why": "关系卡一端的设定卡", "available": True},
+             {"kind": "cardCategory", "id": "concept:势力", "name": "势力", "why": "所属的分类", "available": True}]
     preview = _preview(client, version, "relation", "rel2")
     assert (preview["action"], preview["needs"], preview["canTakeBack"]) == ("putBack", needs, True)
     before, saved = _work(client), len(_ok(client.get("/history")))
     refused = _take_back(client, version, "relation", "rel2")
     assert refused.status_code == 409 and refused.json()["error"] == "needs_more" and refused.json()["needs"] == needs
-    assert "关系卡的一头「巡夜司」、它的分类「势力」" in refused.json()["detail"]
+    assert "关系卡一端的设定卡「巡夜司」、所属的分类「势力」" in refused.json()["detail"]
     partly = _take_back(client, version, "relation", "rel2", [{"kind": "concept", "id": "k2"}])
     assert (partly.status_code, partly.json()["error"]) == (409, "needs_more") and "「巡夜司」" not in partly.json()["detail"]
     assert (_work(client), len(_ok(client.get("/history")))) == (before, saved)
