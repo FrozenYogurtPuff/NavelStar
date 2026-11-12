@@ -184,6 +184,14 @@ export type HandoffPlan = {
 /** 正文那一边的一次请求：问的哪个模型、带没带工具、整份请求里的字（说明、交接包都在里面），断没断。 */
 export type WriterSeen = { at: number; model: string; effort: string | null; tools: string[]; text: string; closed: boolean };
 
+/**
+ * AI 人设改写那一次（单子 order-fe-persona；后端 `backend/persona.py`：不带工具、流式，user 那一条「【人设】…【作者这一轮说的话】…【原回复】…」）。
+ * `reply`：改写交回的那段话（缺省：原回复前面加「（人设）」，引文原样在）；`fail`：照出错的样子回（`"empty"` = 一个字都不交）；`pieces`：切几块流。
+ */
+export type PersonaPlan = { reply?: string; fail?: "empty" | { status: number; body: unknown }; pieces?: number };
+/** 人设改写那几次请求：`text` 是整份消息拼起来，`tools` 应该是空的。 */
+export type PersonaSeen = { at: number; model: string; tools: string[]; text: string };
+
 /** 写交接单那一次工具调用的 id（对话那一边认「这条对话里写过交接单没有」）。 */
 const HANDOFF_CALL_ID = "call-draft-handoff";
 
@@ -253,6 +261,14 @@ export type FakeChatProvider = {
   breakAfter(text: string | null): void;
   /** 放闸：停着的正文那几次吐完，之后的也不再停。 */
   releaseWriter(): void;
+  /** 人设改写那一次怎么回（`null` 还原成缺省：原回复前面加「（人设）」）。 */
+  persona(plan: PersonaPlan | null): void;
+  /** 人设改写那几次请求，按到达先后（不进 `seen`：那是对话那几次）。 */
+  readonly personaSeen: PersonaSeen[];
+  /** 之后到的人设改写那一次先停在闸上（一个字都还没交：屏幕上是「正在生成回复…」）。 */
+  holdPersona(): void;
+  /** 放闸：停着的人设改写那几次接着说。 */
+  releasePersona(): void;
   /** 放闸：停着的索引那几次回话，之后的也不再停。 */
   releaseOrganizer(): void;
   close(): Promise<void>;
@@ -363,6 +379,10 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
   const writerSeen: WriterSeen[] = [];
   let holdingWriter = false;
   const writerWaiting: (() => void)[] = [];
+  let personaPlan: PersonaPlan | null = null;
+  const personaSeen: PersonaSeen[] = [];
+  let holdingPersona = false;
+  const personaWaiting: (() => void)[] = [];
 
   const answer = async (request: IncomingMessage, response: ServerResponse, raw: string) => {
     const body = JSON.parse(raw) as {
@@ -483,6 +503,40 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
     const everything = (body.messages ?? [])
       .map((message) => (typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "")))
       .join("\n");
+    /*
+      人设改写那一次（`backend/persona.py` 的 `rewrite_prompt`）：不带工具，user 那一条里有「【人设】」「【原回复】」。排在正文那一支、对话那一支前面——它不进 `seen`
+      （那是对话那几次，「关着人设时请求次数和现在一样」比的就是 `seen`）。流式，一块一块吐；停在闸上时一个字都还没交。
+    */
+    if (tools.length === 0 && everything.includes("【人设】") && everything.includes("【原回复】")) {
+      personaSeen.push({ at: Date.now(), model: body.model, tools, text: everything });
+      const plan = personaPlan ?? {};
+      if (holdingPersona) await new Promise<void>((done) => personaWaiting.push(done));
+      if (response.destroyed) return;
+      if (plan.fail !== undefined) {
+        if (plan.fail === "empty") {
+          response.writeHead(200, { "Content-Type": "text/event-stream" });
+          response.end("data: [DONE]\n\n");
+        } else {
+          response.writeHead(plan.fail.status, { "Content-Type": "application/json" });
+          response.end(JSON.stringify(plan.fail.body));
+        }
+        return;
+      }
+      const original = everything.split("【原回复】").at(-1)?.replace(/^\n/, "") ?? "";
+      const reply = plan.reply ?? `（人设）${original}`;
+      const name = served ?? body.model;
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      const parts = slices(reply, Math.max(1, plan.pieces ?? 3));
+      response.write(chunk(name, { role: "assistant", content: parts[0] }));
+      for (let at = 1; at < parts.length; at += 1) {
+        await pause(rhythm.speaking);
+        if (response.destroyed) return;
+        response.write(chunk(name, { content: parts[at] }));
+      }
+      response.write(chunk(name, {}, "stop", usage));
+      response.end("data: [DONE]\n\n");
+      return;
+    }
     if (handing !== null && tools.length === 0 && everything.includes(handing.marker)) {
       const plan = handing;
       const asked: WriterSeen = { at: Date.now(), model: body.model, effort: body.reasoning_effort ?? null, tools, text: everything, closed: false };
@@ -709,12 +763,24 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
       holdingWriter = false;
       for (const done of writerWaiting.splice(0)) done();
     },
+    persona: (plan) => {
+      personaPlan = plan;
+    },
+    personaSeen,
+    holdPersona: () => {
+      holdingPersona = true;
+    },
+    releasePersona: () => {
+      holdingPersona = false;
+      for (const done of personaWaiting.splice(0)) done();
+    },
     close: () =>
       new Promise<void>((done) => {
         for (const go of waiting.splice(0)) go();
         for (const go of standInWaiting.splice(0)) go();
         for (const go of organizerWaiting.splice(0)) go();
         for (const go of writerWaiting.splice(0)) go();
+        for (const go of personaWaiting.splice(0)) go();
         server.closeAllConnections();
         server.close(() => done());
       }),

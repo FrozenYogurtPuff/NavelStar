@@ -1,0 +1,113 @@
+import type { Persona, PersonaDraft, PersonaSettings } from "../api/personas";
+
+/**
+ * 「AI 人设」那一类的话和判断（单子 `orders/order-fe-persona.md`），一条 React 都不含。文案照 preamble「界面文案用常见软件的说法」。
+ *
+ * 作者 11-12 改「不要写死字段」：一个人设只有「名称」+「人设描述」（一个大的多行框，性格、语气、口头禅……都写在里面）。
+ * 两格都必填，上限同后端（be PERSONA IFACE 第二版 00ff70c）：名称 1–20 字、人设描述 1–2000 字。
+ * 字数按字符数算（`Array.from`，同 Python `len`：一个汉字、一个 emoji 都算一个），前端先拦一道；后端还会拦，422 的话照样摆在表单里。
+ * 前端拦的那几句和后端 422 `invalid_persona` 的 detail 一字不差（合同 `contracts/persona.json` 的 `settings.errors`）。
+ */
+
+export const PERSONA_CATEGORY_LABEL = "AI 人设";
+
+export const PERSONA_ENABLE_LABEL = "启用 AI 人设";
+export const PERSONA_EXPLANATION = "开启后，AI 会按选中的人设语气回复。人设只影响回复的说话方式，不会写进修改建议和正文。";
+/** 开关关着：列表照常能编辑，说一句现在不起作用。 */
+export const PERSONA_OFF_NOTE = "关闭时 AI 按默认方式回复。";
+/** 开着但一个都没选（也包括删掉了正在用的那一个）。 */
+export const PERSONA_NONE_SELECTED = "未选择人设，AI 按默认方式回复。";
+export const PERSONA_EMPTY = "还没有人设。";
+export const PERSONA_NEW = "新建人设";
+export const PERSONA_USE = "使用";
+export const PERSONA_IN_USE = "使用中";
+export const PERSONA_EDIT = "编辑";
+export const PERSONA_DELETE = "删除";
+export const PERSONA_SAVE = "保存";
+export const PERSONA_CANCEL = "取消";
+export const PERSONA_LIST_LABEL = "人设列表";
+export const PERSONA_FORM_NEW_TITLE = "新建人设";
+export const PERSONA_FORM_EDIT_TITLE = "编辑人设";
+export const PERSONA_SAVED = "已保存。";
+export const personaDeleteTitle = "删除人设";
+export const personaDeleteMessage = (name: string): string => `确定删除人设「${name}」吗？删除后无法恢复。`;
+export const personaLoadFailed = (reason: string): string => `无法读取人设：${reason}`;
+export const personaWriteFailed = (reason: string): string => `保存失败：${reason}`;
+
+/** 「改写用的模型」那一节（作者 11-12 补；照「正文模型」那一节 `WriterSection.tsx` 的写法）。 */
+export const PERSONA_MODEL_TITLE = "改写用的模型";
+export const PERSONA_MODEL_PURPOSE = "按人设改写回复时用哪个模型。不选就用这一轮的对话模型。";
+export const PERSONA_MODEL_NONE = "不选（使用对话模型）";
+export const PERSONA_MODEL_LABEL = "改写模型";
+export const personaModelFailed = (reason: string): string => `更换改写模型失败：${reason}`;
+
+export type PersonaField = "name" | "description";
+
+export const FIELD_LABELS: Readonly<Record<PersonaField, string>> = {
+  name: "名称",
+  description: "人设描述",
+};
+
+/** 人设描述那一格的占位文字：举个例子，告诉作者什么都能往里写。 */
+export const DESCRIPTION_PLACEHOLDER = "例如：说话冷静、话少，回答简短，偶尔反问；常说「且看」「罢了」。";
+/** 人设描述那一格底下那一行灰字。 */
+export const DESCRIPTION_HINT = "性格、语气、口头禅等都可以写在这里。";
+
+export const LIMITS = {
+  name: 20,
+  description: 2000,
+} as const;
+
+/** 字数：按字符算（同后端 Python `len`）。 */
+export const charCount = (text: string): number => Array.from(text).length;
+
+/** 表单里两格的原样。 */
+export type PersonaForm = { name: string; description: string };
+
+export const EMPTY_FORM: PersonaForm = { name: "", description: "" };
+
+export const formOf = (persona: Persona): PersonaForm => ({ name: persona.name, description: persona.description });
+
+/** 发出去的那一份：两格都去掉首尾空白（同后端）。 */
+export const draftOf = (form: PersonaForm): PersonaDraft => ({ name: form.name.trim(), description: form.description.trim() });
+
+/**
+ * 每一格超没超、缺没缺：`null` 是这一格没问题。保存按钮在有任何一格不对时灰掉；后端照样会拦（重名以后端那一份为准）。
+ * `others`：别的人设的名称（编辑时不含自己），重名先在前端说一声。
+ */
+export function formProblems(form: PersonaForm, others: readonly string[] = []): Readonly<Record<PersonaField, string | null>> {
+  const draft = draftOf(form);
+  const nameLength = charCount(draft.name);
+  return {
+    name:
+      nameLength === 0
+        ? "请输入人设名称。"
+        : nameLength > LIMITS.name
+          ? `人设名称不能超过 ${LIMITS.name} 个字。`
+          : others.includes(draft.name)
+            ? "已有同名的人设。"
+            : null,
+    description:
+      draft.description === ""
+        ? "请输入人设描述。"
+        : charCount(draft.description) > LIMITS.description
+          ? `人设描述不能超过 ${LIMITS.description} 个字。`
+          : null,
+  };
+}
+
+/** 计数那一行：「12/2000」。 */
+export const counterOf = (field: PersonaField, form: PersonaForm): string => `${charCount(form[field].trim())}/${LIMITS[field]}`;
+
+/** 列表里每一行名称下面那一句：人设描述开头一截（换行当空格），太长截断；空的写「未填写人设描述」。 */
+export function personaSummary(persona: Pick<Persona, "description">, max = 40): string {
+  const text = persona.description.replace(/\s+/g, " ").trim();
+  if (text === "") return "未填写人设描述";
+  const chars = Array.from(text);
+  return chars.length > max ? `${chars.slice(0, max).join("")}…` : text;
+}
+
+/** 顶上那一句：开着没选（也包括选中的那一个已经不在列表里）说「未选择人设」；关着不在顶上说（列表上方那一句管）。 */
+export function noneSelected(settings: PersonaSettings): boolean {
+  return settings.enabled && (settings.activeId === null || !settings.personas.some((one) => one.id === settings.activeId));
+}

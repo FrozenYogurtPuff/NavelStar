@@ -129,6 +129,9 @@ def _connect(package: str | Path) -> sqlite3.Connection:
         _add_column(conn, "handoff", "approved_by", "TEXT")
         # 正文模型写好了、加入提议列表失败时那一份正文（单子 order-be-keep-unrecorded-prose）：同 `approved_by`，只加一列、不升版本号，旧的几张是空的。
         _add_column(conn, "handoff", "unrecorded_prose", "TEXT")
+    # 人设改写那一次没生成出来的原因（单子 order-be-persona 作者 11-12 补：选的改写模型用不了）：这一张还没进 main 时开过的库补上这一列。
+    if "round_persona" in tables:
+        _add_column(conn, "round_persona", "failure_reason", "TEXT")
     # 只在不是 2 的时候写（11-02 门槛开头那几个 500）：~~每连一次都 `PRAGMA user_version = 2`~~——同一个值也是一次写、要整库的独占锁，
     # 协作库是回滚日志模式，于是每一笔读都得等所有别的连接读完、写完；排过 5 秒（sqlite3 默认忙等）就 `database is locked`。
     # 下面那一串 `CREATE … IF NOT EXISTS` 表都在的时候不拿写锁。
@@ -309,6 +312,22 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           id INTEGER PRIMARY KEY CHECK (id = 1),
           kind TEXT NOT NULL, thread_id TEXT,
           updated_at TEXT NOT NULL
+        );
+        -- AI 人设（作者 11-12，单子 order-be-persona，`persona.py`）：这一轮主请求跑完以后按人设改写的那一次。`persona_id` / `name` 是开跑那一刻用的那一个
+        -- （以后改名、删掉照旧显示当时的）；`status` 是 ok / quote_changed（引文被改，显示原回复）/ failed（没生成出来，显示原回复）；`rewritten_text`
+        -- 是改写交回来的字（没生成出来的是到断掉为止那一截，可能是空的），`original_text` 是改写时用的原回复（这一轮所有回复文字按先后拼起来）。
+        -- 用量单记（同 round_writer：四样 token NULL = 不知道），`round_usage` 照旧只算主请求。**`round.messages_json` 一个字不动**：存进历史、下一轮
+        -- 发给 AI、压缩摘要用的都是原回复。关着人设、开着没选的轮、没有回复文字的轮没有这一行。同 round_forced_skill：只加一张表、不升版本号。
+        CREATE TABLE IF NOT EXISTS round_persona (
+          round_id TEXT PRIMARY KEY REFERENCES round(id),
+          thread_id TEXT NOT NULL,
+          persona_id TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL,
+          rewritten_text TEXT NOT NULL, original_text TEXT NOT NULL,
+          profile_name TEXT, model TEXT,
+          input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER,
+          elapsed_ms INTEGER NOT NULL,
+          created_at TEXT NOT NULL,
+          failure_reason TEXT
         );
         """
     )
@@ -586,6 +605,30 @@ def _writer_view(conn: sqlite3.Connection, round_id: str) -> dict[str, Any] | No
     }
 
 
+def _persona_view(conn: sqlite3.Connection, round_id: str) -> dict[str, Any] | None:
+    """这一轮按人设改写的那一次（`round_persona`，`persona.round_view` 那个形状）；没改写过（关着、没选、没有回复文字、这一张出现之前的旧轮）是 `None`。"""
+    from .persona import round_view
+
+    return round_view(conn.execute("SELECT * FROM round_persona WHERE round_id=?", (round_id,)).fetchone())
+
+
+def save_round_persona(package: str | Path, *, thread_id: str, round_id: str, persona_id: str, name: str, status: str,
+                       rewritten_text: str, original_text: str, usage: Mapping[str, Any], reason: str | None = None) -> dict[str, Any]:
+    """记下这一轮按人设改写的那一次（主请求那一轮已经存进 `round` 以后），回读一轮时那一格（`persona.round_view`）。同一轮只记一次。"""
+    with closed_after(_connect(package)) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO round_persona(round_id,thread_id,persona_id,name,status,rewritten_text,original_text,profile_name,model,"
+            "input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,elapsed_ms,created_at,failure_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (round_id, thread_id, persona_id, name, status, rewritten_text, original_text, usage.get("profileName"), usage.get("model"),
+             usage.get("inputTokens"), usage.get("outputTokens"), usage.get("cacheReadTokens"), usage.get("cacheWriteTokens"),
+             int(usage.get("elapsedMs") or 0), _now(), reason),
+        )
+        conn.commit()
+        view = _persona_view(conn, round_id)
+    assert view is not None
+    return view
+
+
 def load_round_meta(package: str | Path, thread_id: str, run_id: str) -> dict[str, Any] | None:
     """这一条对话里前端带着 `run_id` 发的那一轮存下了没有、用了多少、用的哪个模型、怎么结束的（`GET /agent/threads/{thread_id}/runs/{run_id}/meta`）。
 
@@ -609,6 +652,8 @@ def load_round_meta(package: str | Path, thread_id: str, run_id: str) -> dict[st
             "writer": _writer_view(conn, round_id),
             # 这一轮开跑时是哪一档（单子 order-be-ai-modes）：同整条对话里那一轮的 `mode`。
             "mode": _round_mode_view(conn, round_id),
+            # 按人设改写的那一次（作者 11-12，单子 order-be-persona）：同整条对话里那一轮的 `persona`，用量在它的 `usage` 里、和上面那一份分开。
+            "persona": _persona_view(conn, round_id),
         }
 
 
@@ -732,6 +777,9 @@ def load_thread(package: str | Path, thread_id: str, *, include_deleted: bool = 
                     "autoSteps": auto_steps,
                     # 这一轮开跑时是哪一档（单子 order-be-ai-modes，气泡上标出来）；旧轮是 `None`。
                     "mode": _round_mode_view(conn, row["id"]),
+                    # 按人设改写的那一次（作者 11-12，单子 order-be-persona）：显示用的字、人设名字、原回复（「查看原回复」）、状态、上屏那一句、单记的用量；
+                    # 没改写过的轮是 `None`。`segments` / `assistantText` 照旧是原回复（替身、压缩读的都是它们）。
+                    "persona": _persona_view(conn, row["id"]),
                     # 「协作对话管理」才带（单 35）：这一轮看不见（单删的，或者整条已删除）；`deletedAt` 是单删那一刻，整条删的是 `None`、看 `status`。
                     **({"deleted": row["deleted_at"] is not None or thread["status"] == "deleted", "deletedAt": row["deleted_at"]}
                        if include_deleted else {}),

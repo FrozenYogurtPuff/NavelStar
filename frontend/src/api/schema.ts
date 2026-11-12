@@ -509,6 +509,105 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/personas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Personas */
+        get: operations["get_personas_settings_personas_get"];
+        put?: never;
+        /** Post Persona */
+        post: operations["post_persona_settings_personas_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/personas/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Personas Enabled
+         * @description 开关：关掉不删人设、不清选用的那一个。关着时协作那一轮和没有这个功能时完全一样。
+         */
+        put: operations["put_personas_enabled_settings_personas_enabled_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/personas/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Personas Active
+         * @description 选用哪一个（同一时间只用一个；`null` = 不用）。正在回答的那一轮照开跑时那一个，下一轮起用新的。
+         */
+        put: operations["put_personas_active_settings_personas_active_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/personas/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Personas Model
+         * @description 改写用哪一个模型（作者 11-12 补）。档案不在 422 `invalid_persona`；停用了、模型没勾的照存，回包的 `rewriteModelStatus` 说（同正文模型）。
+         */
+        put: operations["put_personas_model_settings_personas_model_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/personas/{persona_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Persona */
+        put: operations["put_persona_settings_personas__persona_id__put"];
+        post?: never;
+        /**
+         * Delete Persona Route
+         * @description 删一个；删的是正在用的那一个，`activeId` 变 `null`（开关不动）。
+         */
+        delete: operations["delete_persona_route_settings_personas__persona_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/skills": {
         parameters: {
             query?: never;
@@ -3197,6 +3296,7 @@ export interface components {
             autoSteps: components["schemas"]["AgentAutoStep"][];
             /** Mode */
             mode: ("readonly" | "review" | "continuous" | "auto") | null;
+            persona: components["schemas"]["AgentRoundPersona"] | null;
         };
         /**
          * AgentRoundAuto
@@ -3220,6 +3320,7 @@ export interface components {
             writer: components["schemas"]["AgentRoundWriter"] | null;
             /** Mode */
             mode: ("readonly" | "review" | "continuous" | "auto") | null;
+            persona: components["schemas"]["AgentRoundPersona"] | null;
         };
         /**
          * AgentRoundModel
@@ -3245,6 +3346,53 @@ export interface components {
             sentEfforts: (string | null)[];
             /** Responded */
             responded: components["schemas"]["AgentRespondedModel"][];
+        };
+        /**
+         * AgentRoundPersona
+         * @description 这一轮按人设改写的那一次（作者 11-12，单子 order-be-persona，合同 contracts/persona.json `round`）。
+         *
+         *     `text` 是「回复」那一栏显示的字：`status` 是 `ok` 时是改写的，`quote_changed`（引文被改）/ `failed`（没生成出来）时是原回复，`message` 是那一句
+         *     上屏的话（`ok` 是 `null`）。`originalText` 是原回复（这一轮所有回复文字按先后拼起来，「查看原回复」）。`name` 是开跑那一刻用的那个人设的名字
+         *     （以后改名、删掉照旧显示当时的）。`segments` / `assistantText` 照旧是原回复。
+         */
+        AgentRoundPersona: {
+            /** Personaid */
+            personaId: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "quote_changed" | "failed";
+            /** Text */
+            text: string;
+            /** Originaltext */
+            originalText: string;
+            /** Message */
+            message: string | null;
+            usage: components["schemas"]["AgentRoundPersonaUsage"];
+        };
+        /**
+         * AgentRoundPersonaUsage
+         * @description 按人设改写那一次用了多少（`collab.round_persona`）：用的是这一轮的对话模型（`profileName` / `model` 同 `model` 那一格选的那一个），四样 token
+         *     `null` = 不知道（同 `usage`），`elapsedMs` 是改写那一次花了多久。`usage` 照旧只算主请求，两样分开画、作者看得出多花了多少。
+         */
+        AgentRoundPersonaUsage: {
+            /** Profilename */
+            profileName: string | null;
+            /** Model */
+            model: string | null;
+            /** Inputtokens */
+            inputTokens: number | null;
+            /** Outputtokens */
+            outputTokens: number | null;
+            /** Cachereadtokens */
+            cacheReadTokens: number | null;
+            /** Cachewritetokens */
+            cacheWriteTokens: number | null;
+            /** Elapsedms */
+            elapsedMs: number;
         };
         /**
          * AgentRoundQuote
@@ -5885,6 +6033,7 @@ export interface components {
             autoSteps: components["schemas"]["AgentAutoStep"][];
             /** Mode */
             mode: ("readonly" | "review" | "continuous" | "auto") | null;
+            persona: components["schemas"]["AgentRoundPersona"] | null;
             /** Deleted */
             deleted: boolean;
             /** Deletedat */
@@ -6574,6 +6723,87 @@ export interface components {
             name: string;
             /** Generation */
             generation: number;
+        };
+        /**
+         * PersonaActiveBody
+         * @description 选用哪一个；`null` = 不用任何一个。
+         */
+        PersonaActiveBody: {
+            /** Activeid */
+            activeId: string | null;
+        };
+        /**
+         * PersonaBody
+         * @description 新建 / 编辑一个人设（`persona.checked_fields`）：名称、人设描述两格都给。前后空白去掉再核：空着、超上限 422 `invalid_persona`（合同 `settings.limits`）。
+         */
+        PersonaBody: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+        };
+        /**
+         * PersonaCreatedResponse
+         * @description 新建：同上，另带新建那一个的 `id`（不自动选用）。
+         */
+        PersonaCreatedResponse: {
+            /** Enabled */
+            enabled: boolean;
+            /** Activeid */
+            activeId: string | null;
+            /** Personas */
+            personas: components["schemas"]["PersonaItem"][];
+            /** Rewritemodel */
+            rewriteModel: string | null;
+            rewriteModelStatus: components["schemas"]["ModelStatus"];
+            /** Id */
+            id: string;
+        };
+        /** PersonaEnabledBody */
+        PersonaEnabledBody: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /**
+         * PersonaItem
+         * @description 一个人设：名称、人设描述（作者自由填写；作者 11-12 改：~~性格 / 语气 / 口头禅 / 补充说明~~ 不分固定字段）。`updatedAt` 是最近一次新建 / 编辑那一刻
+         *     （ISO，UTC）。
+         */
+        PersonaItem: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Updatedat */
+            updatedAt: string;
+        };
+        /**
+         * PersonaModelBody
+         * @description 改写用哪一个模型（作者 11-12 补，认法同 `PUT /settings/writer`）：档案 id + 模型名，或者限定名（`档案 id:模型名`）放在 `model`；`model` 空着 /
+         *     `null` = 不指定，改写用这一轮的对话模型。
+         */
+        PersonaModelBody: {
+            /** Profileid */
+            profileId?: string | null;
+            /** Model */
+            model?: string | null;
+        };
+        /**
+         * PersonaSettingsResponse
+         * @description `GET /settings/personas` 和几样写入的回包：开关、选用哪一个（`null` = 没选；删掉正在用的那一个也变 `null`）、全部人设（按新建的先后）。
+         */
+        PersonaSettingsResponse: {
+            /** Enabled */
+            enabled: boolean;
+            /** Activeid */
+            activeId: string | null;
+            /** Personas */
+            personas: components["schemas"]["PersonaItem"][];
+            /** Rewritemodel */
+            rewriteModel: string | null;
+            rewriteModelStatus: components["schemas"]["ModelStatus"];
         };
         /** PlanDeletionResponse */
         PlanDeletionResponse: {
@@ -9087,6 +9317,224 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingsSavedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_personas_settings_personas_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaSettingsResponse"];
+                };
+            };
+        };
+    };
+    post_persona_settings_personas_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonaBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaCreatedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_personas_enabled_settings_personas_enabled_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonaEnabledBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_personas_active_settings_personas_active_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonaActiveBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_personas_model_settings_personas_model_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonaModelBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_persona_settings_personas__persona_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                persona_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonaBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_persona_route_settings_personas__persona_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                persona_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaSettingsResponse"];
                 };
             };
             /** @description Validation Error */

@@ -816,6 +816,34 @@ class SettingsSavedResponse(ResponseModel):
     saved: bool
 
 
+# AI 人设（作者 11-12，单子 order-be-persona，`backend/persona.py`，合同 contracts/persona.json `settings`）。
+class PersonaItem(ResponseModel):
+    """一个人设：名称、人设描述（作者自由填写；作者 11-12 改：~~性格 / 语气 / 口头禅 / 补充说明~~ 不分固定字段）。`updatedAt` 是最近一次新建 / 编辑那一刻
+    （ISO，UTC）。"""
+
+    id: str
+    name: str
+    description: str
+    updated_at: str
+
+
+class PersonaSettingsResponse(ResponseModel):
+    """`GET /settings/personas` 和几样写入的回包：开关、选用哪一个（`null` = 没选；删掉正在用的那一个也变 `null`）、全部人设（按新建的先后）。"""
+
+    enabled: bool
+    active_id: str | None
+    personas: list[PersonaItem]
+    # 改写用的模型（作者 11-12 补）：限定名（`档案 id:模型名`，同 `writerModel`），没指定是 `null`（用这一轮的对话模型）；状态同 `writerModelStatus`。
+    rewrite_model: str | None
+    rewrite_model_status: ModelStatus
+
+
+class PersonaCreatedResponse(PersonaSettingsResponse):
+    """新建：同上，另带新建那一个的 `id`（不自动选用）。"""
+
+    id: str
+
+
 # 后台整理器（作者 10-26，`backend/organizer.py`）：进度和只读翻看。界面（1c）照这几个做。
 class OrganizerBlocked(ResponseModel):
     """停下了（密钥被拒、找不到模型、连着两章错满三次……）：等作者改索引模型的设置或者点「继续」。"""

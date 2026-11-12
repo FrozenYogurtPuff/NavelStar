@@ -177,6 +177,7 @@ from .index_reading import (
     summary_reader,
 )
 from .locks import LockState, lock_line
+from .persona import PersonaRound, persona_round
 from .rule_scopes import (
     RULE_SCOPES,
     RuleScopeError,
@@ -4189,7 +4190,8 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
                              live: _LiveRound | None = None,
                              describe: Callable[[BaseException], str] = describe_run_error,
                              local_call: Callable[[Any], bool] = lambda _call_id: False,
-                             refine_code: Callable[[str | None, Exception], str | None] = lambda code, _error: code) -> Any:
+                             refine_code: Callable[[str | None, Exception], str | None] = lambda code, _error: code,
+                             persona: PersonaRound | None = None) -> Any:
     """AG-UI 的适配器换成「出错时先 `report` 再照旧发 RUN_ERROR」的那一个：异常只有在事件流的 `on_error` 里还拿得到原物。
 
     出错说人话（作者 10-21 转来的使用意见第 5 条，`run_errors`）：认得出的几类，RUN_ERROR 的 `message` 换成那一句中文、带上 `code`；认不出的
@@ -4212,6 +4214,11 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
     （`after_response`）发；出错时 pydantic-ai 给开着的那一块补一个收尾（`next_part_kind` 也是 `None`），那时一块都没开着的（我们自己的钩子在两块
     之间抛了），`on_error` 在 RUN_ERROR 之前发——`@ag-ui/client` 在 RUN_ERROR 之后一个事件都不收，`RUN_FINISHED` 时还开着工具调用也不收。作者点
     停止是浏览器掐断连接，之后什么都不发，不用管。存进库的那一份不经过这里。
+
+    `persona`：这一轮开着人设、选了一个（作者 11-12，单子 order-be-persona，`persona.PersonaRound`）。主请求本身一个字不变；只是它的回复文字**不当成回复
+    推给前端**（`TEXT_MESSAGE_*` 不发，字交给 `persona.take_text` 攒着；思考、工具调用照常推），开跑那一下推一条 `PERSONA_EVENT`（waiting）。主请求跑完、
+    这一轮存好以后，`RUN_FINISHED` 之前接着跑人设改写那一次，改写的字流式推出去（writing → delta → done，`persona.rewrite`）；改写那一次自动重试的提示
+    走同一个旁路（`source` 是 persona）。主请求出错：`RUN_ERROR` 之前补一条 done（skipped），前端照原回复显示那一截。没开人设（`None`）：和原来逐条一样。
     """
     from pydantic_ai.messages import BaseToolCallPart
     from pydantic_ai.ui.ag_ui import AGUIAdapter, AGUIEventStream
@@ -4255,6 +4262,10 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
             report(error)
             async for one in self.release_tool_call_ends():
                 yield one
+            # 开着人设：主请求的回复文字一直没推出去，RUN_ERROR 之后什么都不收了——之前补一条 done（skipped），前端照原回复显示已经说出来的那一截。
+            if persona is not None:
+                async for one in self.persona_events(persona.skipped()):
+                    yield one
             # 认出来的那一类；`refine_code` 再看一眼（`dispatch` 给的：对话本身太长换成 `THREAD_TOO_LONG`，单 33 第二步）。
             code = refine_code(run_error_code(error), error)
             async for event in super().on_error(error):
@@ -4278,6 +4289,46 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
             if live is not None:
                 async for one in self.live_events():
                     yield one
+            if persona is not None:
+                async for one in self.persona_events(persona.waiting()):
+                    yield one
+
+        async def persona_events(self, event: Any) -> Any:
+            async for one in self.handle_custom_event(event):
+                if one.timestamp is None:
+                    one.timestamp = self._get_timestamp()
+                yield one
+
+        async def after_stream(self) -> Any:
+            # 开着人设、主请求好好跑完了（这一轮已经存进库，`on_complete`）：RUN_FINISHED 之前接着跑人设改写那一次。出错的已经在 `on_error` 补过 done。
+            # 改写那一次在旁路里跑（`auto_retry.with_side_events`）：服务商临时出错自动重试的提示当场推出去，标成 persona。
+            if persona is not None and not self._error and not self._cancelled_run:
+                with auto_retry.writing_as("persona"):
+                    async for event in auto_retry.with_side_events(persona.rewrite()):
+                        async for one in self.persona_events(event):
+                            yield one
+            async for event in super().after_stream():
+                yield event
+
+        async def handle_text_start(self, part: Any, follows_text: bool = False) -> Any:
+            if persona is None:
+                async for event in super().handle_text_start(part, follows_text):
+                    yield event
+                return
+            # 开着人设：回复文字不推（不发 TEXT_MESSAGE_START，也不占这一条消息的 id——后面调工具那一下照「这一次回复没有字」补一对空的开头收尾）。
+            persona.take_text(part.content, new=not follows_text)
+
+        async def handle_text_delta(self, delta: Any) -> Any:
+            if persona is None:
+                async for event in super().handle_text_delta(delta):
+                    yield event
+                return
+            persona.take_text(delta.content_delta or "", new=False)
+
+        async def handle_text_end(self, part: Any, followed_by_text: bool = False) -> Any:
+            if persona is None:
+                async for event in super().handle_text_end(part, followed_by_text):
+                    yield event
 
         async def before_response(self) -> Any:
             async for event in super().before_response():
@@ -4486,6 +4537,10 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
     # 这一轮选的是哪一个（请求里带的 / 读的设置），开跑之前记下：跑到一半作者又换了模型、设置变了，这一轮记的还是它发出去时用的那一个。
     selection = chat_selection(choice)
     deps.chat_selection = selection
+    # AI 人设（作者 11-12，单子 order-be-persona）：开跑这一刻取一次，整轮用这一份（中途改设置只影响下一轮）。关着、开着没选是 `None`：这一轮和没有这个
+    # 功能时完全一样。有的话主请求照样一字不变，只在事件流那一层把回复文字攒下来、跑完以后另发一次改写（`_failure_logging_adapter` 的 `persona`）。
+    persona = persona_round(model=model, user_message=user_message, package=package, thread_id=thread_id, round_id=round_id,
+                            selection=selection)
     # 作者点了批准交接单（作者 10-26 再改）：对话模型开口之前先核，核过了这一轮先交给正文模型写（`_approve`）；不行就不写，开场那一段说为什么。
     approval_line: str | None = None
     if approve_ask is not None:
@@ -4626,6 +4681,7 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         lambda error: describe_run_error(error, secrets),
         local_call=lambda call_id: deps.approval is not None and call_id == deps.approval.call_id,
         refine_code=refine_code,
+        persona=persona,
     )
     # 这一轮可能交给正文模型写：作者批准了一张（开跑时就挂上了），或者这一档起草了就写（允许修改·连贯、全自动模式）。
     writes = deps.approval is not None or mode in WRITE_ON_DRAFT_MODES

@@ -217,11 +217,13 @@ describe("左侧分类", () => {
     // 「跨章 + 超时另开」整条删了。
     // **「模型」在前这一条是承重的**，见上面那段：`initialCategory` 缺省是它，停用态那句
     // 「去设置里配」也落在它上面。
+    // ~~四项~~ 11-12 加了「AI 人设」（单子 order-fe-persona）。
     expect(SETTINGS_CATEGORIES.map((category) => category.id)).toEqual([
       "model",
       "works",
       "rules",
       "skills",
+      "persona",
     ]);
     expect(SETTINGS_CATEGORIES.map((category) => category.label)).not.toContain("协作");
     expect(SETTINGS_CATEGORIES[1].label).toBe(WORKS_CATEGORY_LABEL);
@@ -253,10 +255,12 @@ describe("左侧分类", () => {
    */
   it("主页上滤掉跟着书走的那几类，在书里面一类不少", () => {
     // 「技能」留着：技能跟着人走。~~只有清单里写作守则那一项跟着书走~~：作者 10-11 把那一项从技能列表里拿掉了（`skillsShown`）。
+    // 「AI 人设」也留着：人设存在用户设置里，跟着人走。
     expect(categoriesFor("home").map((category) => category.id)).toEqual([
       "model",
       "works",
       "skills",
+      "persona",
     ]);
     expect(categoriesFor("work").map((category) => category.id)).toEqual(
       SETTINGS_CATEGORIES.map((category) => category.id),

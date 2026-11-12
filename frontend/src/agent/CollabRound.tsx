@@ -22,6 +22,18 @@ import { focusLabel } from "./focus";
 import { forcedSkillsLine, type ForcedSkill } from "./forcedSkills";
 import { scrollPaneOf, useFoldAnchor } from "./foldAnchor";
 import { Markdown, markdownPlainText } from "./markdown";
+import {
+  PERSONA_PENDING,
+  PERSONA_USAGE_LABEL,
+  SHOW_ORIGINAL,
+  SHOW_PERSONA,
+  personaFallbackNote,
+  personaHead,
+  personaOriginalText,
+  showsPersonaText,
+  type PersonaUsage,
+  type RoundPersona,
+} from "./persona";
 import { CopyButton } from "../CopyButton";
 import { directionsQuote, quoteText, type DirectionMark, type QuoteTarget, type RoundQuote } from "./quote";
 import type { Round, RoundAutoRetry, RoundSegment, ToolTrace } from "./rounds";
@@ -553,8 +565,11 @@ export const CollabRound = memo(function CollabRoundBody({
   const modeTag =
     roundMode === null || roundMode === "auto" || auto !== null ? null : { mode: roundMode, text: MODE_LABEL[roundMode] };
 
+  /** AI 人设：作者按了「查看原回复」（单子 order-fe-persona）。「回复」那一栏和「复制」读同一份。 */
+  const [showOriginal, setShowOriginal] = useState(false);
   // 「复制」用的纯文字按这一轮记（EXP-BATCH3 单 14 · U3）：这一轮对象没换就不再走一遍 markdown（~~每画一次每一轮重算~~）。
-  const replyText = useMemo(() => (round.running ? null : replyCopyText(round)), [round]);
+  // 用了人设：复制的是画出来的那一份（改写的字，或者切到的原回复）。
+  const replyText = useMemo(() => (round.running ? null : replyCopyText(round, showOriginal)), [round, showOriginal]);
 
   return (
     <article
@@ -622,6 +637,12 @@ export const CollabRound = memo(function CollabRoundBody({
           {time !== null && (
             <span data-round-time="" className="shrink-0 whitespace-pre">
               {` · ${time}`}
+            </span>
+          )}
+          {/* 这一轮用了 AI 人设（单子 order-fe-persona）：抬头带「人设：{名称}」。没用人设的轮这一格不画（DOM 同从前）。 */}
+          {round.persona != null && (
+            <span data-round-persona="" className="shrink-0 whitespace-pre">
+              {` · ${personaHead(round.persona.name)}`}
             </span>
           )}
         </span>
@@ -700,6 +721,8 @@ export const CollabRound = memo(function CollabRoundBody({
             renderHandoff={renderHandoff}
             failure={failure}
             onRetry={onRetry}
+            showOriginal={showOriginal}
+            onShowOriginal={setShowOriginal}
           />
         )}
       </div>
@@ -717,8 +740,8 @@ export const CollabRound = memo(function CollabRoundBody({
       <div data-round-foot="" className="flex items-end gap-x-1">
         <div className="min-w-0 flex-1">
           {round.usage != null && !round.running ? (
-            round.writer != null ? (
-              <SplitUsage chat={usageCells(round.usage)} writer={round.writer} />
+            round.writer != null || round.persona?.usage != null ? (
+              <SplitUsage chat={usageCells(round.usage)} writer={round.writer ?? null} persona={round.persona?.usage ?? null} />
             ) : (
               <UsageLine cells={usageCells(round.usage)} />
             )
@@ -738,11 +761,21 @@ export const CollabRound = memo(function CollabRoundBody({
  * AI 回答底下那颗「复制」复制的字（单子 order-fe-copy-everywhere 第 4 条）：「回复」里 AI 说的那几段话，画出来的样子（`markdownPlainText`：标记吃掉、
  * 段落之间空一行），段与段之间也空一行；提议卡、交接单、方向那一块、「过程」都不算。一句话都没说（只提了改动）、读不出来：`null`，不画那一颗。
  */
-export function replyCopyText(round: Pick<Round, "segments" | "answerUnavailable">): string | null {
+export function replyCopyText(round: Pick<Round, "segments" | "answerUnavailable" | "persona">, showOriginal = false): string | null {
   if (round.answerUnavailable) return null;
+  const persona = round.persona ?? null;
+  if (showsPersonaText(persona) && !showOriginal) {
+    const text = markdownPlainText(persona.text).trim();
+    return text === "" ? null : text;
+  }
   const said = round.segments
     .flatMap((segment) => (segment.kind === "text" ? [markdownPlainText(segment.text).trim()] : []))
     .filter((text) => text !== "");
+  if (said.length === 0 && persona !== null) {
+    // 本次会话里用了人设的轮次：原回复的字不在 segments 里（开着人设时没以 TEXT_MESSAGE 推过来），在后端给的 originalText 里。
+    const original = markdownPlainText(personaOriginalText(persona)).trim();
+    return original === "" ? null : original;
+  }
   return said.length === 0 ? null : said.join("\n\n");
 }
 
@@ -780,13 +813,14 @@ function UsageLine({
 }: {
   cells: readonly UsageCell[];
   live?: boolean;
-  /** 分两份写时打头那几个字（`SplitUsage`）：「对话」/「正文 · 模型名」。不给就没有（没交接的那一轮，和改之前一模一样）。 */
-  who?: { readonly key: "chat" | "writer"; readonly text: string; readonly title?: string } | null;
+  /** 分几份写时打头那几个字（`SplitUsage`）：「对话」/「正文 · 模型名」/「人设回复」。不给就没有（没交接、没用人设的那一轮，和改之前一模一样）。 */
+  who?: { readonly key: "chat" | "writer" | "persona"; readonly text: string; readonly title?: string } | null;
 }) {
   return (
     <p
-      data-round-usage={who?.key === "writer" ? undefined : ""}
+      data-round-usage={who === null || who.key === "chat" ? "" : undefined}
       data-round-writer-usage={who?.key === "writer" ? "" : undefined}
+      data-round-persona-usage={who?.key === "persona" ? "" : undefined}
       data-round-usage-live={live ? "" : undefined}
       className={`${who?.key === "writer" ? "mt-0.5" : "mt-2"} flex flex-wrap gap-x-1.5 text-[11px] leading-4 text-[#b3a89c] tabular-nums`}
     >
@@ -812,13 +846,31 @@ function UsageLine({
  * ↑ · ↓ · 缓存 · 耗时 · TPS」，下一行「正文 · 模型名 · ↑ · ↓ · 缓存 · 耗时」（交了不止一次再写「交了 N 次」）。**分开写，不加在一起**：对话那一份照旧只算
  * 对话模型自己的（be 单子第 4 条）。没选正文模型时下一行写「正文（用对话模型）」，同一个模型用了两回也照样分两份（作者 10-26 改）。
  */
-function SplitUsage({ chat, writer }: { chat: readonly UsageCell[]; writer: RoundWriter }) {
+function SplitUsage({ chat, writer, persona = null }: { chat: readonly UsageCell[]; writer: RoundWriter | null; persona?: PersonaUsage | null }) {
   return (
     <div data-round-usage-split="">
       <UsageLine cells={chat} who={{ key: "chat", text: CHAT_SHARE_LABEL }} />
-      <UsageLine cells={writerCells(writer)} who={{ key: "writer", text: writerLabel(writer), title: writerTitle(writer) }} />
+      {writer !== null && <UsageLine cells={writerCells(writer)} who={{ key: "writer", text: writerLabel(writer), title: writerTitle(writer) }} />}
+      {/* AI 人设改写那一次（单子 order-fe-persona，合同 `stored.usage`）：单记的一份，和对话那一份分开、不加在一起。 */}
+      {persona !== null && (
+        <UsageLine cells={personaUsageCells(persona)} who={{ key: "persona", text: PERSONA_USAGE_LABEL, title: persona.model ?? undefined }} />
+      )}
     </div>
   );
+}
+
+/** 人设改写那一份照对话那一行的格子画（↑ · ↓ · 缓存 · 耗时）；没有首字、TPS。 */
+function personaUsageCells(usage: PersonaUsage): UsageCell[] {
+  return usageCells({
+    requests: 1,
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    cacheReadTokens: usage.cacheReadTokens,
+    cacheWriteTokens: usage.cacheWriteTokens,
+    elapsedMs: usage.elapsedMs,
+    firstTokenMs: null,
+    tps: null,
+  });
 }
 
 /**
@@ -1092,6 +1144,8 @@ function Reply({
   renderHandoff,
   failure,
   onRetry,
+  showOriginal,
+  onShowOriginal,
 }: {
   round: Round;
   renderProposedItem: RenderProposedItem | undefined;
@@ -1104,7 +1158,22 @@ function Reply({
   renderHandoff: RenderHandoff | undefined;
   failure: ChatFailure | null;
   onRetry: (() => void) | undefined;
+  /** AI 人设：作者按了「查看原回复」（状态在 `CollabRound`，「复制」读同一份）。 */
+  showOriginal: boolean;
+  onShowOriginal: (next: boolean) => void;
 }) {
+  /*
+    AI 人设（单子 order-fe-persona）：改写成了 / 还在流，「回复」那一栏画改写后的字，原回复里的文字段不画（提议卡、方向、交接单照原位置画）；
+    作者按「查看原回复」切回原样（文字段和卡交错，同没用人设）。退回原回复的两种画原样、底下说一句。没用人设（`round.persona` 空）这一段什么都不多。
+
+    本次会话里用了人设的轮次，原回复的字不在 `segments` 里（开着人设时主请求的回复字没以 TEXT_MESSAGE 推过来）：画原回复时用后端给的 originalText
+    摆一段（`personaOriginalText`），卡照旧在下面原来的先后。读回来的轮次 `segments` 里就是原回复，照原样交错画。
+  */
+  const persona: RoundPersona | null = round.persona ?? null;
+  const personaShown = showsPersonaText(persona) && !showOriginal;
+  const personaNote = personaFallbackNote(persona);
+  const segmentsSay = round.segments.some((segment) => segment.kind === "text" && segment.text.trim() !== "");
+  const originalBlock = persona !== null && !personaShown && !segmentsSay ? personaOriginalText(persona) : "";
   return (
     <div>
       {/* 自动重试过的那几次（作者 11-11「重试的话，上一次也提示」）：这一轮的回答之前发生的，摆在最上面。 */}
@@ -1150,7 +1219,25 @@ function Reply({
         **还要真有工具段**（EXP-BATCH3 单 13 · U7）：~~一句人话都没有就说「只提了改动」~~——流还没开始就按了停止的那一轮一段都没有，说它「只提了改动」是假话
         （它只是「已停止」，底下那一句）。
       */}
-      {!round.answerUnavailable &&
+      {personaShown && (
+        <div data-persona-reply="" className="mt-1 text-[13px] leading-6 text-[#3f3934]">
+          {persona.status === "pending" && persona.text === "" ? (
+            <p data-persona-pending="" className="text-[#a09585]">
+              {PERSONA_PENDING}
+            </p>
+          ) : (
+            <Markdown text={persona.text} />
+          )}
+        </div>
+      )}
+      {originalBlock !== "" && (
+        <div data-persona-original="" className="mt-1 text-[13px] leading-6 text-[#3f3934]">
+          <Markdown text={originalBlock} />
+        </div>
+      )}
+      {!personaShown &&
+        originalBlock === "" &&
+        !round.answerUnavailable &&
         round.segments.some((segment) => segment.kind === "tool") &&
         !round.segments.some(
           (segment) => segment.kind === "text" && segment.text.trim() !== "",
@@ -1164,10 +1251,12 @@ function Reply({
         )}
       {round.segments.map((segment, index) =>
         segment.kind === "text" ? (
-          // 位置本身就是唯一的，`key` 用下标。
-          <div key={index} className="mt-1 text-[13px] leading-6 text-[#3f3934]">
-            <Markdown text={segment.text} />
-          </div>
+          // 位置本身就是唯一的，`key` 用下标。画着人设回复时原回复的文字段不画。
+          personaShown ? null : (
+            <div key={index} className="mt-1 text-[13px] leading-6 text-[#3f3934]">
+              <Markdown text={segment.text} />
+            </div>
+          )
         ) : segment.kind === "tool" && segment.tool.name === OFFER_DIRECTIONS ? (
           /*
             「先给方向，再写全文」（T8）。**挂在它被调用的那个位置**，和提议卡同一个
@@ -1242,7 +1331,26 @@ function Reply({
           )
         ) : null,
       )}
-      {round.running && <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">正在读作品…</p>}
+      {/* 人设回复退回原回复的两种（改写没生成出来、改动了引用的原文）：原回复照样画在上面，这一句说为什么。 */}
+      {personaNote !== null && (
+        <p data-persona-note="" className="mt-1 text-[12px] leading-5 text-[#a0958a]">
+          {personaNote}
+        </p>
+      )}
+      {/* 改写成了：小字按钮在改写后的字和原回复之间来回切。 */}
+      {persona !== null && persona.status === "ok" && (
+        <button
+          type="button"
+          data-persona-toggle=""
+          aria-pressed={showOriginal}
+          onClick={() => onShowOriginal(!showOriginal)}
+          className="mt-1 rounded-md px-1 text-[12px] text-[#8b5716] transition hover:bg-[#f5f1eb]"
+        >
+          {showOriginal ? SHOW_PERSONA : SHOW_ORIGINAL}
+        </button>
+      )}
+      {/* 人设改写还在流：主请求已经跑完，「正在生成回复…」那一句在上面，不再说「正在读作品…」。 */}
+      {round.running && persona?.status !== "pending" && <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">正在读作品…</p>}
       {/*
         作者点了「停止回复」停下的这一轮（作者 2026-10-15）：说到一半的那段话照旧摆在上面，底下一句「已停止」——不写的话，一段没说完的话看着
         像 AI 自己就说到这儿。已经记进清单的提议照旧在、照旧能应用。

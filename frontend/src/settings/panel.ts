@@ -1,3 +1,4 @@
+import { PERSONA_CATEGORY_LABEL } from "./persona";
 import {
   REASONING_EFFORTS,
   type MaskedApiKey,
@@ -56,7 +57,7 @@ export type SettingsScope = "work" | "home";
 
 /** 左侧分类。**由数组驱动**：加一项是加数据，不是改结构（design 8.7）。 */
 // ~~`"collab"`~~：「协作」那一类单 32 整个拿掉了（里面只有那两项设置）。
-export type SettingsCategoryId = "model" | "works" | "rules" | "skills";
+export type SettingsCategoryId = "model" | "works" | "rules" | "skills" | "persona";
 
 export type SettingsCategory = {
   id: SettingsCategoryId;
@@ -115,6 +116,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   { id: "works", label: WORKS_CATEGORY_LABEL },
   { id: "rules", label: RULES_CATEGORY_LABEL, bookBound: true },
   { id: "skills", label: SKILLS_CATEGORY_LABEL },
+  // AI 人设（单子 order-fe-persona，作者 11-12）：存在用户设置里，跟着人走，主页和书里都画。
+  { id: "persona", label: PERSONA_CATEGORY_LABEL },
 ];
 
 /**

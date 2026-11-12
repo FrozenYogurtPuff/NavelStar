@@ -1,0 +1,215 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { CollabRound, replyCopyText, type RoundLookups } from "./CollabRound";
+import {
+  PERSONA_EVENT,
+  PERSONA_FAILED_NOTE,
+  PERSONA_PENDING,
+  PERSONA_QUOTE_NOTE,
+  SHOW_ORIGINAL,
+  SHOW_PERSONA,
+  parseStoredPersona,
+  scanPersona,
+  type RoundPersona,
+} from "./persona";
+import { buildRounds, type Round, type RoundMessage, type RoundSegment, type ToolTrace } from "./rounds";
+
+/**
+ * 协作栏里一轮的人设回复（单子 order-fe-persona「协作栏里」，合同 `contracts/persona.json`）：抬头「人设：{名称}」、「回复」那一栏是改写后的字、
+ * 「查看原回复」来回切、进行中「正在生成回复…」、退回原回复的两种各一句、用量那一行多一份「人设回复」；**没用人设的轮 DOM 和现在一模一样**。
+ */
+
+const LOOKUPS: RoundLookups = {
+  lookupChapterName: () => null,
+  lookupTimePointTitle: () => null,
+  lookupCardLabel: () => null,
+  lookupBeatTitle: () => null,
+  lookupPlanNodeDescendantCount: () => null,
+};
+
+const PROPOSAL: ToolTrace = {
+  id: "t-prop",
+  name: "propose_text_change",
+  args: JSON.stringify({ chapter_id: "c3", anchored_text: "雨停了", new_text: "雨没有停", rationale: "上一段刚说雨大" }),
+  result: '{"found":true}',
+  proposedItemId: "item-9",
+  proposedKind: null,
+  proposedItem: null,
+  missed: false,
+};
+
+const text = (value: string): RoundSegment => ({ kind: "text", text: value });
+const call = (trace: ToolTrace): RoundSegment => ({ kind: "tool", tool: trace });
+const ORIGINAL = "这一章和前面对得上。第三段「雨停了」和上一段冲突，我提了一处改动。";
+const REWRITE = "且看——这一章大体对得上。第三段「雨停了」和上一段冲突，改了一处，罢了。";
+const USAGE = { profileName: "主力", model: "deepseek-chat", inputTokens: 1200, outputTokens: 80, cacheReadTokens: null, cacheWriteTokens: null, elapsedMs: 2300 };
+
+function makeRound(overrides: Partial<Round> = {}): Round {
+  const segments = [text(ORIGINAL), call(PROPOSAL)];
+  return {
+    id: "r1",
+    question: "这一章和前面对得上吗？",
+    contextText: "",
+    segments,
+    tools: [PROPOSAL],
+    answer: ORIGINAL,
+    answerUnavailable: false,
+    running: false,
+    createdAt: null,
+    focus: null,
+    source: "stored",
+    ...overrides,
+  };
+}
+
+const CARD = (itemId: string) => <div data-test-card={itemId}>提议卡</div>;
+const renderRound = (round: Round) => render(<CollabRound round={round} ordinal={2} nowTimeId="t3" lookups={LOOKUPS} renderProposedItem={CARD} />);
+const persona = (status: RoundPersona["status"], textValue = REWRITE, extra: Partial<RoundPersona> = {}): RoundPersona => ({
+  name: "沈砚",
+  status,
+  text: textValue,
+  original: ORIGINAL,
+  message: null,
+  usage: null,
+  ...extra,
+});
+const reply = () => document.querySelector<HTMLElement>("[data-persona-reply]");
+
+describe("一轮的人设回复：画法", () => {
+  it("没用人设：抬头没有「人设：」、回复是原回复、没有切换按钮——DOM 和不带这一格时一模一样", () => {
+    const { container: withNull } = renderRound(makeRound({ persona: null }));
+    // `useId` 的 id 跨两次渲染会递增（「:r3:」「:r7:」），比之前抹平。
+    const plain = (html: string) => html.replace(/:r[0-9a-z]+:/g, ":id:");
+    const htmlNull = plain(withNull.innerHTML);
+    expect(withNull.querySelector("[data-round-persona]")).toBeNull();
+    expect(withNull.querySelector("[data-persona-toggle]")).toBeNull();
+    expect(withNull).toHaveTextContent(ORIGINAL);
+    const { container: without } = renderRound(makeRound());
+    expect(plain(without.innerHTML)).toBe(htmlNull);
+  });
+
+  it("改写成了：抬头「人设：沈砚」，回复是改写后的字、原回复的字不画，提议卡照旧在；「查看原回复」来回切；复制的是画出来的那一份", () => {
+    const round = makeRound({ persona: persona("ok") });
+    renderRound(round);
+    expect(document.querySelector("[data-round-persona]")).toHaveTextContent("人设：沈砚");
+    expect(reply()).toHaveTextContent(REWRITE);
+    expect(document.body).not.toHaveTextContent(ORIGINAL);
+    expect(document.querySelector('[data-test-card="item-9"]')).not.toBeNull();
+    expect(replyCopyText(round)).toBe(REWRITE);
+    fireEvent.click(screen.getByRole("button", { name: SHOW_ORIGINAL }));
+    expect(reply()).toBeNull();
+    expect(document.body).toHaveTextContent(ORIGINAL);
+    expect(document.querySelector('[data-test-card="item-9"]')).not.toBeNull();
+    expect(replyCopyText(round, true)).toBe(ORIGINAL);
+    fireEvent.click(screen.getByRole("button", { name: SHOW_PERSONA }));
+    expect(reply()).toHaveTextContent(REWRITE);
+  });
+
+  it("本次会话里的轮次：segments 里没有原回复的字（没推过来），「查看原回复」画后端给的 originalText，卡照旧在", () => {
+    const round = makeRound({ source: "live", segments: [call(PROPOSAL)], answer: "", persona: persona("ok") });
+    renderRound(round);
+    expect(reply()).toHaveTextContent(REWRITE);
+    expect(document.querySelector("[data-reply-silent]")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: SHOW_ORIGINAL }));
+    expect(document.querySelector("[data-persona-original]")).toHaveTextContent(ORIGINAL);
+    expect(document.querySelector('[data-test-card="item-9"]')).not.toBeNull();
+    expect(replyCopyText(round, true)).toBe(ORIGINAL);
+  });
+
+  it("改写进行中：还没流出字时「正在生成回复…」，不说「正在读作品…」；流出来多少画多少", () => {
+    const pending = (textValue: string) => makeRound({ running: true, source: "live", segments: [call(PROPOSAL)], answer: "", persona: persona("pending", textValue, { original: "" }) });
+    const { rerender } = renderRound(pending(""));
+    expect(reply()).toHaveTextContent(PERSONA_PENDING);
+    expect(document.body).not.toHaveTextContent("正在读作品…");
+    expect(screen.queryByRole("button", { name: SHOW_ORIGINAL })).toBeNull();
+    rerender(<CollabRound round={pending("且看——")} ordinal={2} nowTimeId="t3" lookups={LOOKUPS} renderProposedItem={CARD} />);
+    expect(reply()).toHaveTextContent("且看——");
+    expect(reply()).not.toHaveTextContent(PERSONA_PENDING);
+  });
+
+  it("退回原回复两种：没生成出来 / 改动了引用的原文——画原回复，底下说后端那一句（没带就用同一句），没有切换按钮", () => {
+    const { unmount } = renderRound(makeRound({ persona: persona("failed", ORIGINAL, { message: "人设回复生成失败，已显示原回复。" }) }));
+    expect(reply()).toBeNull();
+    expect(document.body).toHaveTextContent(ORIGINAL);
+    expect(document.querySelector("[data-persona-note]")).toHaveTextContent(PERSONA_FAILED_NOTE);
+    expect(screen.queryByRole("button", { name: SHOW_ORIGINAL })).toBeNull();
+    expect(document.querySelector("[data-round-persona]")).toHaveTextContent("人设：沈砚");
+    unmount();
+    // 本次会话里的轮次退回：原回复不在 segments 里，画 done 的 text（就是原回复）。
+    renderRound(makeRound({ source: "live", segments: [call(PROPOSAL)], answer: "", persona: persona("quote_changed", ORIGINAL, { original: ORIGINAL }) }));
+    expect(document.querySelector("[data-persona-original]")).toHaveTextContent(ORIGINAL);
+    expect(document.body).not.toHaveTextContent(REWRITE);
+    expect(document.querySelector("[data-persona-note]")).toHaveTextContent(PERSONA_QUOTE_NOTE);
+  });
+
+  it("改写因为模型用不了没生成（作者 11-12 补：改写可以单独选模型）：小字照后端那一句，不换成前端的", () => {
+    // 合同 `contracts/persona.json` 的 `round.statuses.failed`：选的改写模型用不了时「人设回复生成失败：{reason}。已显示原回复。」。
+    const said = "人设回复生成失败：人设改写模型所在的档案已删除。已显示原回复。";
+    renderRound(makeRound({ persona: persona("failed", ORIGINAL, { message: said }) }));
+    expect(document.querySelector("[data-persona-note]")).toHaveTextContent(said);
+    expect(document.querySelector("[data-persona-note]")).not.toHaveTextContent(PERSONA_FAILED_NOTE);
+  });
+
+  it("用量那一行：人设改写那一次单记一份「人设回复 · ↑ · ↓ · 耗时」，对话那一份打头写「对话」；没用人设照旧一行", () => {
+    const usage = { requests: 2, inputTokens: 9000, outputTokens: 400, cacheReadTokens: null, cacheWriteTokens: null, elapsedMs: 8000, firstTokenMs: null, tps: null };
+    const { unmount } = renderRound(makeRound({ usage, persona: persona("ok", REWRITE, { usage: USAGE }) }));
+    const line = document.querySelector("[data-round-persona-usage]");
+    expect(line).toHaveTextContent("人设回复");
+    expect(line).toHaveTextContent("↑ 1.2k");
+    expect(document.querySelectorAll("[data-round-usage]")).toHaveLength(1);
+    expect(document.querySelector('[data-usage-who="chat"]')).toHaveTextContent("对话");
+    unmount();
+    renderRound(makeRound({ usage }));
+    expect(document.querySelector("[data-round-persona-usage]")).toBeNull();
+    expect(document.querySelector("[data-usage-who]")).toBeNull();
+  });
+});
+
+describe("一轮的人设回复：认流里的事件、读回来的那一格", () => {
+  it("waiting → writing → delta… → done：done 的 text 换掉 delta 拼的字，原回复、用量从 done 拿", () => {
+    expect(scanPersona([])).toBeNull();
+    const waiting = { phase: "waiting", personaId: "p1", personaName: "沈砚" };
+    expect(scanPersona([waiting])).toEqual({ name: "沈砚", status: "pending", text: "", original: "", message: null, usage: null });
+    const streaming = scanPersona([waiting, { phase: "writing" }, { phase: "delta", delta: "且看" }, { phase: "delta", delta: "——" }]);
+    expect(streaming).toMatchObject({ status: "pending", text: "且看——" });
+    const done = scanPersona([waiting, { phase: "writing" }, { phase: "delta", delta: "且看" }, { phase: "done", personaId: "p1", name: "沈砚", status: "ok", text: REWRITE, originalText: ORIGINAL, message: null, usage: USAGE }]);
+    expect(done).toEqual({ name: "沈砚", status: "ok", text: REWRITE, original: ORIGINAL, message: null, usage: USAGE });
+  });
+
+  it("done skipped（没有回复文字、主请求出错）：当没用人设", () => {
+    expect(scanPersona([{ phase: "waiting", personaName: "沈砚" }, { phase: "done", status: "skipped", text: "", originalText: "", message: null, usage: null }])).toBeNull();
+  });
+
+  it("读回来的一轮那一格 persona：null、状态认不出都当没用", () => {
+    expect(parseStoredPersona(null)).toBeNull();
+    expect(parseStoredPersona({ name: "沈砚", status: "weird", text: "x" })).toBeNull();
+    expect(parseStoredPersona({ personaId: "p1", name: "沈砚", status: "quote_changed", text: ORIGINAL, originalText: ORIGINAL, message: PERSONA_QUOTE_NOTE, usage: USAGE })).toEqual({
+      name: "沈砚",
+      status: "quote_changed",
+      text: ORIGINAL,
+      original: ORIGINAL,
+      message: PERSONA_QUOTE_NOTE,
+      usage: USAGE,
+    });
+  });
+
+  it("buildRounds：流里那几块 navelstar.persona 拼进这一轮的 persona；没有那几块的轮是 null", () => {
+    const messages = [
+      { role: "user", content: [{ type: "text", text: "这一章和前面对得上吗？" }] },
+      {
+        role: "assistant",
+        content: [
+          { type: "data", name: PERSONA_EVENT, data: { phase: "waiting", personaId: "p1", personaName: "沈砚" } },
+          { type: "data", name: PERSONA_EVENT, data: { phase: "writing" } },
+          { type: "data", name: PERSONA_EVENT, data: { phase: "delta", delta: "且看" } },
+          { type: "data", name: PERSONA_EVENT, data: { phase: "done", name: "沈砚", status: "ok", text: REWRITE, originalText: ORIGINAL, message: null, usage: null } },
+        ],
+      },
+      { role: "user", content: [{ type: "text", text: "下一句" }] },
+      { role: "assistant", content: [{ type: "text", text: "好的。" }] },
+    ] as unknown as RoundMessage[];
+    const rounds = buildRounds(messages);
+    expect(rounds[0].persona).toMatchObject({ name: "沈砚", status: "ok", text: REWRITE, original: ORIGINAL });
+    expect(rounds[1].persona).toBeNull();
+  });
+});
