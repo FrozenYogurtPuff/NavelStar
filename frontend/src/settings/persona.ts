@@ -39,6 +39,8 @@ export const PERSONA_MODEL_TITLE = "改写用的模型";
 export const PERSONA_MODEL_PURPOSE = "按人设改写回复时用哪个模型。不选就用这一轮的对话模型。";
 export const PERSONA_MODEL_NONE = "不选（使用对话模型）";
 export const PERSONA_MODEL_LABEL = "改写模型";
+/** 「AI 人设」那一页没有可用的模型时那一句：档案不在这一页的上方，在「模型」那一类里（CONTROL 11-12：共用那一句的「上面」在这里指错了地方）。 */
+export const PERSONA_NO_MODELS = "暂无可用的模型。请先在「模型」中启用档案并勾选要用的模型。";
 export const personaModelFailed = (reason: string): string => `更换改写模型失败：${reason}`;
 
 export type PersonaField = "name" | "description";

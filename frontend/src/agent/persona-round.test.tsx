@@ -150,6 +150,14 @@ describe("一轮的人设回复：画法", () => {
     expect(document.querySelector("[data-persona-note]")).not.toHaveTextContent(PERSONA_FAILED_NOTE);
   });
 
+  it("改写那一次没发（选的改写模型用不了，be 给 usage: null）：不画「人设回复」那一行，对话那一行照旧一行、不打头「对话」", () => {
+    const usage = { requests: 1, inputTokens: 1200, outputTokens: 80, cacheReadTokens: null, cacheWriteTokens: null, elapsedMs: 200, firstTokenMs: null, tps: null };
+    renderRound(makeRound({ usage, persona: persona("failed", ORIGINAL, { message: "人设回复生成失败：人设改写模型所在的档案已删除。已显示原回复。", usage: null }) }));
+    expect(document.querySelector("[data-round-persona-usage]")).toBeNull();
+    expect(document.querySelectorAll("[data-round-usage]")).toHaveLength(1);
+    expect(document.querySelector("[data-usage-who]")).toBeNull();
+  });
+
   it("用量那一行：人设改写那一次单记一份「人设回复 · ↑ · ↓ · 耗时」，对话那一份打头写「对话」；没用人设照旧一行", () => {
     const usage = { requests: 2, inputTokens: 9000, outputTokens: 400, cacheReadTokens: null, cacheWriteTokens: null, elapsedMs: 8000, firstTokenMs: null, tps: null };
     const { unmount } = renderRound(makeRound({ usage, persona: persona("ok", REWRITE, { usage: USAGE }) }));

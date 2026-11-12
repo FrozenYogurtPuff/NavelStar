@@ -711,7 +711,8 @@ export function newProfile(profiles: readonly ProviderProfile[]): DraftProfile {
  * **不许只留一个空下拉框。** 空下拉在作者眼里是「这儿坏了」，不是「我还没配」——而这两种情况下他该做的事完全不同。话里说的是接下来做什么，
  * 空这件事他自己看得见。~~`NO_MODELS_FOR_EMBEDDING`~~（嵌入模型那个下拉先用的，第 2f 步删了那一节，改了名）。
  */
-export const NO_MODELS_TO_CHOOSE = "还没有可用的模型。先在上面启用一个档案、勾上要用的模型，这里才选得到。";
+// 「模型」那一页里的几处下拉（索引模型、正文模型）：档案就在上方（CONTROL 11-12，~~还没有可用的模型。先在上面启用一个档案、勾上要用的模型，这里才选得到。~~）。
+export const NO_MODELS_TO_CHOOSE = "暂无可用的模型。请先在上方启用档案并勾选要用的模型。";
 
 /**
  * 选中的这个模型，请求会发到哪个地址（索引模型旁边那一行「索引请求发往：…」）。
