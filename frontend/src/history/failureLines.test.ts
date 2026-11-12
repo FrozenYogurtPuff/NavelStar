@@ -49,11 +49,31 @@ describe("三处的失败原因：后端那一句原样", () => {
 
   it("后端说的是英文、或者什么都没说：通用一句，不摆英文", () => {
     expect(actionFailedLine(TAKE_BACK_FAILED, fail("invalid_package", "beat ranges must not overlap"))).toBe(`没能拿回：${GENERIC_FAILURE_SENTENCE}`);
-    expect(actionFailedLine(UNDO_FAILED, fail("http_500", ""))).toBe(`没能撤回：${GENERIC_FAILURE_SENTENCE}`);
+    expect(actionFailedLine(UNDO_FAILED, fail("http_500", ""))).toBe("没能撤回：请求失败（500），请重试。");
+    expect(actionFailedLine(UNDO_FAILED, fail("already_modified", "conflict"))).toBe(`没能撤回：${GENERIC_FAILURE_SENTENCE}`);
   });
 
   it("连不上：照 reasonOf 那一句", () => {
     expect(actionFailedLine(RESTORE_FAILED, fail("unreachable", "Failed to fetch"))).toBe("没能拿回：连不上本机服务（后端没起来？）。");
+  });
+});
+
+describe("英文不上屏：reasonOf 兜底那两支（单 copy-pass A 段补 1）", () => {
+  it("带 error 码的：英文 detail 说通用一句，中文 detail 原样，不叠「服务返回了错误：」", () => {
+    expect(reasonOf(fail("constraint_violated", "only manually saved history versions can be renamed or deleted"))).toBe(GENERIC_FAILURE_SENTENCE);
+    expect(reasonOf(fail("already_modified", SENTENCE))).toBe(SENTENCE);
+  });
+
+  it("没有 error 码（http_{码}）：英文 / 空的说「请求失败（{码}），请重试。」，中文原样，不叠「服务返回了 {码}：」", () => {
+    expect(reasonOf(fail("http_500", "Internal Server Error"))).toBe("请求失败（500），请重试。");
+    expect(reasonOf(fail("http_409", ""))).toBe("请求失败（409），请重试。");
+    expect(reasonOf(fail("http_500", "存的时候盘满了"))).toBe("存的时候盘满了");
+  });
+
+  it("历史面板这一份 reasonOf 拼出来的话里不再有「服务返回了」", () => {
+    for (const failure of [fail("http_500", "boom"), fail("constraint_violated", "x"), fail("http_422", "这一份名字重了"), fail("weird_code", "")]) {
+      expect(reasonOf(failure)).not.toContain("服务返回了");
+    }
   });
 });
 

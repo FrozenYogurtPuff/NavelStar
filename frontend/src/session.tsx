@@ -5222,7 +5222,7 @@ function SessionState({
         // 写入链是一条一条发的：删除那一笔排在前面，轮到这里时它已经落定、墓碑 id 已经交回来了（`onTombstone`）。
         const tombstoneId = typeof tombstone === "string" ? tombstone : tombstone();
         if (tombstoneId === null) {
-          return { ok: false, failure: { kind: "no_tombstone", detail: "那一次删除没拿到墓碑，撤不回来。" } };
+          return { ok: false, failure: { kind: "no_tombstone", detail: "这次删除没有留下记录，无法撤回。" } };
         }
         const answered = await restoreTombstone(tombstoneId);
         if (!answered.ok) {
@@ -6987,7 +6987,7 @@ function SessionState({
         // 写入链是一条一条发的：删除那一笔排在前面，轮到这里时它已经落定、墓碑 id 已经交回来了（`onTombstone`）。
         const tombstoneId = typeof tombstone === "string" ? tombstone : tombstone();
         if (tombstoneId === null) {
-          return { ok: false, failure: { kind: "no_tombstone", detail: "那一次删除没拿到墓碑，撤不回来。" } };
+          return { ok: false, failure: { kind: "no_tombstone", detail: "这次删除没有留下记录，无法撤回。" } };
         }
         const answered = await restoreTombstone(tombstoneId);
         if (!answered.ok) {

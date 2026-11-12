@@ -2,6 +2,7 @@ import { AGUIError } from "@ag-ui/client";
 import { describe, expect, it } from "vitest";
 // 合同正文：仓库根 contracts/ 下那一份，后端 `backend/tests/test_run_errors.py` 读同一个文件逐字比。
 import contractRaw from "../../../contracts/run-errors.json?raw";
+import { GENERIC_FAILURE_SENTENCE } from "../history/versions";
 import {
   classifyChatFailure,
   classifyRunError,
@@ -60,13 +61,20 @@ describe("流里那一条 RUN_ERROR", () => {
     expect(failure).toEqual({ kind: code, message: sentence, remedy: null, disablesChat: false, detail: "error=X status=401 detail=原文" });
   });
 
-  it("认不出的 code、没有 code：摆原文，不说「看看后端还在不在」", () => {
+  it("认不出的 code、没有 code：英文原话不上屏（单 copy-pass A 段补 2）——通用一句，原话进详情；不说「看看后端还在不在」", () => {
     for (const event of [{ message: "Unsupported parameter: 'top_k'" }, { message: "Unsupported parameter: 'top_k'", code: "something_new" }]) {
       const failure = classifyRunError(event);
       expect(failure.kind).toBe("other");
-      expect(failure.message).toBe(`${UNKNOWN_FAILURE_PREFIX}Unsupported parameter: 'top_k'`);
-      expect(failure.remedy).toBe(UNKNOWN_FAILURE_REMEDY);
+      expect(failure.message).toBe(GENERIC_FAILURE_SENTENCE);
+      expect(failure.remedy).toBeNull();
+      expect(failure.detail).toBe("Unsupported parameter: 'top_k'");
     }
+  });
+
+  it("认不出的 code，原话是中文：照旧摆原文", () => {
+    const failure = classifyRunError({ message: "参数不对：top_k", code: "something_new" });
+    expect(failure.message).toBe(`${UNKNOWN_FAILURE_PREFIX}参数不对：top_k`);
+    expect(failure.remedy).toBe(UNKNOWN_FAILURE_REMEDY);
   });
 });
 
@@ -84,11 +92,22 @@ describe("onError 里认的那几种", () => {
     expect(classifyRunFailure(new Error("First event must be 'RUN_STARTED'"), () => false).kind).toBe("stream_malformed");
   });
 
-  it("别的认不出：摆原文，不说「看看后端还在不在」", () => {
+  it("别的认不出、原话是英文：通用一句，原话进详情（单 copy-pass A 段补 2）；不说「看看后端还在不在」", () => {
     const failure = classifyRunFailure(new Error("network error"), () => false);
     expect(failure).toEqual({
       kind: "other",
-      message: `${UNKNOWN_FAILURE_PREFIX}network error`,
+      message: GENERIC_FAILURE_SENTENCE,
+      remedy: null,
+      disablesChat: false,
+      detail: "network error",
+    });
+  });
+
+  it("别的认不出、原话是中文：照旧摆原文", () => {
+    const failure = classifyRunFailure(new Error("半路断了"), () => false);
+    expect(failure).toEqual({
+      kind: "other",
+      message: `${UNKNOWN_FAILURE_PREFIX}半路断了`,
       remedy: UNKNOWN_FAILURE_REMEDY,
       disablesChat: false,
       detail: null,

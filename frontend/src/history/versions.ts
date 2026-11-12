@@ -411,10 +411,13 @@ export function reasonOf(failure: WriteFailure): string {
     case "invalid_response":
       return failure.detail;
     default: {
+      /*
+        单 copy-pass A 段补 1：~~「服务返回了错误：{detail}」「服务返回了 {码}：{detail}」~~——detail 是英文时英文上屏，是中文时前面又叠一层前缀
+        （同 A 段 1，失败句只有一个前缀）。中文的原样用；纯 ASCII（英文、空的）说通用一句，有状态码带上码。
+      */
+      if (!isAscii(failure.detail)) return failure.detail;
       const status = /^http_(\d+)$/.exec(failure.kind)?.[1];
-      return status === undefined
-        ? `服务返回了错误：${failure.detail}`
-        : `服务返回了 ${status}：${failure.detail}`;
+      return status === undefined ? GENERIC_FAILURE_SENTENCE : `请求失败（${status}），请重试。`;
     }
   }
 }
@@ -444,10 +447,9 @@ export function failedLine(prefix: string, reason: string): string {
  * 后端没给中文的（英文、空的）不原样摆，退到 `reasonOf` 那几句通用的。
  */
 export function actionFailureReason(failure: WriteFailure): string {
-  if (failure.kind === "unreachable") return reasonOf(failure);
-  if (failure.detail !== "" && !isAscii(failure.detail)) return failure.detail;
-  if (failure.kind === "not_found" || failure.kind === "invalid_snapshot" || failure.kind === "invalid_response") return reasonOf(failure);
-  return GENERIC_FAILURE_SENTENCE;
+  // 后端给了中文就是它（404「这条删除记录已经不在了。」也算，不换成「它已经不在了」）；别的照 `reasonOf`（英文、空的那几支已经是通用一句）。
+  if (failure.kind !== "unreachable" && !isAscii(failure.detail)) return failure.detail;
+  return reasonOf(failure);
 }
 
 /** 那三处的失败句：「{前缀}{后端那一句}。」前缀照各处的动作（「没能拿回：」「没能撤回：」）。 */

@@ -3090,7 +3090,8 @@ function isTombstoneView(value: unknown): value is TombstoneView {
 /** 撤回前判定删除三类要读的墓碑内容（§4.2.4 末段）。只读，不过写入守卫。 */
 export async function getTombstone(tombstoneId: string): Promise<Fetched<TombstoneView>> {
   const answered = await request(`/tombstones/${id(tombstoneId)}`, "GET");
-  return checked(answered, isTombstoneView, "墓碑");
+  // 「{what}的响应形状不对。」会上屏：不用内部词「墓碑」（单 copy-pass A 段补 3）。
+  return checked(answered, isTombstoneView, "删除记录");
 }
 
 /**

@@ -218,8 +218,12 @@ describe("拿回这一章", () => {
       expect(chapterTakeBackOutcomeMessage(failed<ChapterTakeBackResponse>("unreachable"), takenFrom, null, [], today)).toBe(
         "没能拿回：连不上本机服务（后端没起来？）。这一章一个字都没动。",
       );
-      expect(chapterTakeBackOutcomeMessage(failed<ChapterTakeBackResponse>("http_500"), takenFrom, null, [], today)).toMatch(
-        /^没能拿回：服务返回了 500：.*。这一章一个字都没动。$/,
+      // 单 copy-pass A 段补 1：~~「服务返回了 500：{英文}」~~——英文的 detail 不上屏，说通用一句带上状态码；中文的原样，不叠前缀。
+      expect(chapterTakeBackOutcomeMessage(failed<ChapterTakeBackResponse>("http_500"), takenFrom, null, [], today)).toBe(
+        "没能拿回：请求失败（500），请重试。这一章一个字都没动。",
+      );
+      expect(chapterTakeBackOutcomeMessage(failed<ChapterTakeBackResponse>("http_500", "存还原前那一份时盘满了"), takenFrom, null, [], today)).toBe(
+        "没能拿回：存还原前那一份时盘满了。这一章一个字都没动。",
       );
     });
 

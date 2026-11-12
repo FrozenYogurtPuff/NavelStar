@@ -1,4 +1,4 @@
-import { GENERIC_FAILURE_SENTENCE } from "../history/versions";
+import { GENERIC_FAILURE_SENTENCE, isAscii } from "../history/versions";
 import { AUTO_RETRIED_PREFIX } from "./autoRetry";
 
 /**
@@ -240,8 +240,9 @@ export function classifyRunError(event: { message?: unknown; code?: unknown; raw
   if (isRunErrorCode(event.code)) {
     return { kind: event.code, message: `${retried}${RUN_ERROR_SENTENCES[event.code]}`, remedy: null, disablesChat: false, detail: detail ?? said };
   }
-  // 后端一句话都没给：说通用一句（单 copy-pass A 段第 3 条，~~「这一轮没有说完：Run failed」~~）。给了的照旧摆原文（认不出的不编）。
-  if (said === null) return { kind: "other", message: `${retried}${GENERIC_FAILURE_SENTENCE}`, remedy: null, disablesChat: false, detail };
+  // 后端一句话都没给（单 copy-pass A 段第 3 条，~~「这一轮没有说完：Run failed」~~）、给的是英文（A 段补 2）：说通用一句，原文收进「详情」。
+  // 给了中文的照旧摆原文（认不出的不编）。
+  if (said === null || isAscii(said)) return { kind: "other", message: `${retried}${GENERIC_FAILURE_SENTENCE}`, remedy: null, disablesChat: false, detail: detail ?? said };
   return { kind: "other", message: `${retried}${UNKNOWN_FAILURE_PREFIX}${said}`, remedy: UNKNOWN_FAILURE_REMEDY, disablesChat: false, detail };
 }
 
@@ -257,6 +258,8 @@ export function classifyRunFailure(error: unknown, isVerifierError: (error: unkn
   if (isVerifierError(error) || VERIFIER_PREFIXES.some((prefix) => message.startsWith(prefix))) {
     return { kind: "stream_malformed", message: STREAM_MALFORMED_SENTENCE, remedy: null, disablesChat: false, detail: message };
   }
+  // 英文的（`network error` 之类）不上屏（单 copy-pass A 段补 2）：说通用一句，原文收进「详情」；中文的照旧接在「这一轮没有说完：」后面。
+  if (isAscii(message)) return { kind: "other", message: GENERIC_FAILURE_SENTENCE, remedy: null, disablesChat: false, detail: message };
   return { kind: "other", message: `${UNKNOWN_FAILURE_PREFIX}${message}`, remedy: UNKNOWN_FAILURE_REMEDY, disablesChat: false, detail: null };
 }
 
