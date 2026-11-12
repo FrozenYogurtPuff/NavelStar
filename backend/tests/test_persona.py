@@ -44,7 +44,7 @@ CHAT = "gemini-4-argon"
 REWRITE_HEAD = persona.REWRITE_INSTRUCTIONS.splitlines()[0]
 # 一个人设两格：名称、人设描述（作者 11-12 改：不分固定字段）。描述里写了性格、语气、口头禅、称呼。
 PERSONA: dict[str, Any] = {"name": "星野编辑",
-                           "description": "嘴硬心软的老编辑，挑刺很准。说话慢悠悠，爱用反问句。口头禅：且听我一言、妙哉妙哉。称呼作者为掌柜。"}
+                           "description": "嘴硬心软的老编辑，挑刺很准。说话慢悠悠，爱用反问句。口头禅：且听我一言、妙哉妙哉；称呼作者为掌柜。"}
 # 人设那几格（判据 2：主请求里一个都找不到，改写那一次里都在）。
 # 判据 2「主请求里找不到名称和描述」：名称、整段描述，再加描述里的几截（只塞进去一部分也认得出）。
 PERSONA_WORDS: list[str] = [str(PERSONA["name"]), str(PERSONA["description"]), "嘴硬心软的老编辑", "爱用反问句", "且听我一言",
@@ -56,7 +56,7 @@ AFTER_TOOL = "第三章那句「灯先别吹」可以留着，中段节奏偏慢
 ORIGINAL = f"{BEFORE_TOOL}\n\n{AFTER_TOOL}"
 # 改写成了的那一份：带着人设的口头禅、称呼，引文和 > 那一行原样。
 REWRITTEN = "且听我一言，掌柜：章节清单翻过了。那句「灯先别吹」留着便是，中段嘛，是不是慢了些？\n> 雨声一阵紧一阵\n妙哉妙哉。"
-# 只在改写出来的字里有的记号（判据 3、7：改写的字不能进历史、不能进别的那几路）。
+# 只在改写出来的字里有的记号（判据 3、7：改写的字不能进历史、不能进别的那几路）。人设描述里那一处后面是「；」，这一串只有改写里有。
 MARK = "妙哉妙哉。"
 
 
@@ -429,6 +429,8 @@ def test_the_next_round_is_sent_the_original_reply_and_a_mid_round_change_waits_
     history = json.dumps([message.model_dump(mode="json") if hasattr(message, "model_dump") else str(message)
                           for message in load_history(str(package), THREAD)], ensure_ascii=False, default=str)
     assert AFTER_TOOL.splitlines()[0] in history and MARK not in history
+    # 存下的历史里（连每一次请求记下的 instructions）也找不到人设的名称和描述。
+    assert _found(history, PERSONA_WORDS) == []
 
 
 # ---------------------------------------------------------------------------
