@@ -714,6 +714,27 @@ def set_skill_disabled(skill_id: str, disabled: bool) -> None:
     _write(user_settings_path(), _canonical_settings(existing, profiles))
 
 
+# AI 人设（作者 11-12，单子 order-be-persona，合同 contracts/persona.json）：跟着人走，存在这台电脑的全局设置里（同模型档案），不进书、不进作品包导出
+# （`model_settings_for_export` 只带档案和三个选择）。整块的形状、校验、上限都在 `persona.py`，这里只管读和「读 → 改 → 写」拿锁。
+PERSONAS_KEY = "personas"
+
+
+def stored_personas() -> Any:
+    """全局设置里 `personas` 那一格的原样（没存过是 `None`）；整理成认得的形状归 `persona.normalized`。"""
+    return user_settings().get(PERSONAS_KEY)
+
+
+@_one_writer_at_a_time
+def update_personas(change: Callable[[Any], dict[str, Any]]) -> dict[str, Any]:
+    """拿着锁读出 `personas` 那一格、交给 `change` 算出新的一整块、写回去；设置里别的格子原样留着。`change` 抛的错（校验没过、找不到）照抛，
+    一个字节不写。回写进去的那一块。"""
+    existing, profiles = _settings_for_write()
+    block = change(existing.get(PERSONAS_KEY))
+    existing[PERSONAS_KEY] = block
+    _write(user_settings_path(), _canonical_settings(existing, profiles))
+    return block
+
+
 @_one_writer_at_a_time
 def write_provider(base_url: str, api_key: str | None, enabled_models: list[str], profile_id: str,
                    name: str | None = None, keyless: bool = False, protocol: str | None = None) -> dict[str, Any]:

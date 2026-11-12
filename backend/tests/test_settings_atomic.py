@@ -578,6 +578,8 @@ _WRITERS: dict[str, Callable[[Path], object]] = {
     "learn_context_window": lambda book: settings.learn_context_window("base", "m1", 30_000),
     # 导入作品包、作者点了「把包里的模型设置加进来」（单 34）。
     "add_imported_model_settings": lambda book: settings.add_imported_model_settings({"profiles": [{"id": "base", "name": "包里的"}]}),
+    # AI 人设（作者 11-12，单子 order-be-persona）：新建 / 编辑 / 删 / 开关 / 选用都走这一个。
+    "update_personas": lambda book: settings.update_personas(lambda raw: {"enabled": True, "activeId": None, "items": []}),
 }
 
 

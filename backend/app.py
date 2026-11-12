@@ -10,7 +10,7 @@ import logging
 import os
 import re
 import sqlite3
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
@@ -253,6 +253,8 @@ from .response_models import (
     PackageListResponse,
     PackageNameResponse,
     PackageSelectionResponse,
+    PersonaCreatedResponse,
+    PersonaSettingsResponse,
     PlanDeletionResponse,
     ProfileDeletedResponse,
     ProviderModelsResponse,
@@ -680,6 +682,26 @@ class ContextWindowBody(StrictRequest):
 
 class SkillEnabledBody(StrictRequest):
     enabled: bool
+
+
+class PersonaBody(StrictRequest):
+    """新建 / 编辑一个人设（`persona.checked_fields`）：整份给。前后空白去掉、空的口头禅去掉再核上限，超了 422 `invalid_persona`（合同 `settings.limits`）。"""
+
+    name: str
+    personality: str = ""
+    tone: str = ""
+    catchphrases: list[str] = Field(default_factory=list)
+    notes: str = ""
+
+
+class PersonaEnabledBody(StrictRequest):
+    enabled: bool
+
+
+class PersonaActiveBody(StrictRequest):
+    """选用哪一个；`null` = 不用任何一个。"""
+
+    activeId: str | None
 
 
 class AgentSettingsBody(StrictRequest):
@@ -1295,6 +1317,35 @@ class AgentRoundWriter(ResponseModel):
     elapsed_ms: int
 
 
+class AgentRoundPersonaUsage(ResponseModel):
+    """按人设改写那一次用了多少（`collab.round_persona`）：用的是这一轮的对话模型（`profileName` / `model` 同 `model` 那一格选的那一个），四样 token
+    `null` = 不知道（同 `usage`），`elapsedMs` 是改写那一次花了多久。`usage` 照旧只算主请求，两样分开画、作者看得出多花了多少。"""
+
+    profile_name: str | None
+    model: str | None
+    input_tokens: int | None
+    output_tokens: int | None
+    cache_read_tokens: int | None
+    cache_write_tokens: int | None
+    elapsed_ms: int
+
+
+class AgentRoundPersona(ResponseModel):
+    """这一轮按人设改写的那一次（作者 11-12，单子 order-be-persona，合同 contracts/persona.json `round`）。
+
+    `text` 是「回复」那一栏显示的字：`status` 是 `ok` 时是改写的，`quote_changed`（引文被改）/ `failed`（没生成出来）时是原回复，`message` 是那一句
+    上屏的话（`ok` 是 `null`）。`originalText` 是原回复（这一轮所有回复文字按先后拼起来，「查看原回复」）。`name` 是开跑那一刻用的那个人设的名字
+    （以后改名、删掉照旧显示当时的）。`segments` / `assistantText` 照旧是原回复。"""
+
+    persona_id: str
+    name: str
+    status: Literal["ok", "quote_changed", "failed"]
+    text: str
+    original_text: str
+    message: str | None
+    usage: AgentRoundPersonaUsage
+
+
 # 一轮开跑时是哪一档（单子 order-be-ai-modes，`collab.round_mode`）：书里存的那三档，加全自动模式那几轮的 auto。
 RoundMode = Literal["readonly", "review", "continuous", "auto"]
 
@@ -1309,6 +1360,8 @@ class AgentRoundMeta(ResponseModel):
     writer: AgentRoundWriter | None
     # 这一轮开跑时是哪一档（单子 order-be-ai-modes）：同整条对话里那一轮的 `mode`。
     mode: RoundMode | None
+    # 按人设改写的那一次（单子 order-be-persona）：同整条对话里那一轮的 `persona`；没改写过是 `null`。
+    persona: AgentRoundPersona | None
 
 
 class AgentRoundAuto(ResponseModel):
@@ -1462,6 +1515,9 @@ class AgentRound(ResponseModel):
     # 这一轮开跑时是哪一档（单子 order-be-ai-modes，气泡上标出来）：readonly / review / continuous / auto（全自动模式那几轮，不管书里存的是哪一档）；
     # 这一格出现之前的旧轮是 `null`。
     mode: RoundMode | None
+    # 按人设改写的那一次（作者 11-12，单子 order-be-persona）：「回复」那一栏显示它的 `text`、「查看原回复」读 `originalText`；关着人设、没选、没有回复
+    # 文字的轮、这一格出现之前的旧轮是 `null`。
+    persona: AgentRoundPersona | None
 
 
 class HandoffRefShape(BaseModel):
@@ -2511,6 +2567,50 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def put_writer_settings(body: WriterSettingsBody) -> dict[str, Any]:
         from .settings import write_writer
         return write_writer(body.profileId, body.model, body.reasoningEffort)
+
+    # AI 人设（作者 11-12，单子 order-be-persona，合同 contracts/persona.json）：存在这台电脑的全局设置里（同模型档案），不碰书。写入一律回整份
+    # （新建另带 `id`）。没有这个 id 404 `persona_not_found`；名称空着 / 重名、超上限 422 `invalid_persona`，detail 是上屏的那一句。
+    def persona_write(write: Callable[[], dict[str, Any]]) -> dict[str, Any] | JSONResponse:
+        from . import persona
+        try:
+            return write()
+        except persona.PersonaNotFound:
+            return JSONResponse(status_code=404, content={"error": "persona_not_found", "detail": persona.NOT_FOUND})
+        except persona.PersonaError as exc:
+            return JSONResponse(status_code=422, content={"error": "invalid_persona", "detail": str(exc)})
+
+    @app.get("/settings/personas", response_model=None, responses={200: {"model": PersonaSettingsResponse}})
+    def get_personas() -> dict[str, Any]:
+        from .persona import personas_view
+        return personas_view()
+
+    @app.post("/settings/personas", response_model=None, responses={200: {"model": PersonaCreatedResponse}})
+    def post_persona(body: PersonaBody) -> dict[str, Any] | JSONResponse:
+        from .persona import create_persona
+        return persona_write(lambda: create_persona(body.model_dump()))
+
+    @app.put("/settings/personas/enabled", response_model=None, responses={200: {"model": PersonaSettingsResponse}})
+    def put_personas_enabled(body: PersonaEnabledBody) -> dict[str, Any] | JSONResponse:
+        """开关：关掉不删人设、不清选用的那一个。关着时协作那一轮和没有这个功能时完全一样。"""
+        from .persona import set_enabled
+        return persona_write(lambda: set_enabled(body.enabled))
+
+    @app.put("/settings/personas/active", response_model=None, responses={200: {"model": PersonaSettingsResponse}})
+    def put_personas_active(body: PersonaActiveBody) -> dict[str, Any] | JSONResponse:
+        """选用哪一个（同一时间只用一个；`null` = 不用）。正在回答的那一轮照开跑时那一个，下一轮起用新的。"""
+        from .persona import set_active
+        return persona_write(lambda: set_active(body.activeId))
+
+    @app.put("/settings/personas/{persona_id}", response_model=None, responses={200: {"model": PersonaSettingsResponse}})
+    def put_persona(persona_id: str, body: PersonaBody) -> dict[str, Any] | JSONResponse:
+        from .persona import update_persona
+        return persona_write(lambda: update_persona(persona_id, body.model_dump()))
+
+    @app.delete("/settings/personas/{persona_id}", response_model=None, responses={200: {"model": PersonaSettingsResponse}})
+    def delete_persona_route(persona_id: str) -> dict[str, Any] | JSONResponse:
+        """删一个；删的是正在用的那一个，`activeId` 变 `null`（开关不动）。"""
+        from .persona import delete_persona
+        return persona_write(lambda: delete_persona(persona_id))
 
     # 技能（`docs/skills-design.md` §5）。技能跟着人走（`data/skills` + 全局设置），写作守则那一项跟着书走：
     # 开着书才有，主页上要不要露出来由前端定（后端手里还开着刚才那一本时照样回）。

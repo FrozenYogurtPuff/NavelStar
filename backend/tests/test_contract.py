@@ -266,7 +266,7 @@ def test_write_responses_describe_contract_shapes(
         # AI 照作者的话采纳的那一条，前端没采纳成：报给后端那一次 decide_proposals（作者 10-11）。
         ("post", "/agent/threads/{thread_id}/decisions/{call_id}"): ("AiDecisionReport", {"accepted"}),
         # 本次会话里刚回完的那一轮按前端的 runId 要用量和模型（作者 10-15）。
-        ("get", "/agent/threads/{thread_id}/runs/{run_id}/meta"): ("AgentRoundMeta", {"usage", "model", "ended", "writer"}),
+        ("get", "/agent/threads/{thread_id}/runs/{run_id}/meta"): ("AgentRoundMeta", {"usage", "model", "ended", "writer", "persona"}),
         # 自动模式：替作者走下一步（作者 10-21）——拍板了什么、滤掉了什么、下一步说什么或为什么停。
         ("post", "/agent/threads/{thread_id}/auto-step"): ("AutoStepResponse", {"runId", "step", "decisions", "dropped", "next", "autoRetry"}),
         # 全自动模式点了停止（单子 order-be-auto-stop）：停了没有、停下生效之前已经写进书的那几条。
@@ -499,6 +499,13 @@ def test_write_responses_describe_contract_shapes(
         ("put", "/settings/agent"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/organizer"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/writer"): ("SettingsSavedResponse", {"saved"}),
+        # AI 人设（作者 11-12，单子 order-be-persona，合同 contracts/persona.json）：读、新建、编辑、删、开关、选用哪一个，写入一律回整份。
+        ("get", "/settings/personas"): ("PersonaSettingsResponse", {"enabled", "activeId", "personas"}),
+        ("post", "/settings/personas"): ("PersonaCreatedResponse", {"enabled", "activeId", "personas", "id"}),
+        ("put", "/settings/personas/{persona_id}"): ("PersonaSettingsResponse", {"enabled", "activeId", "personas"}),
+        ("delete", "/settings/personas/{persona_id}"): ("PersonaSettingsResponse", {"enabled", "activeId", "personas"}),
+        ("put", "/settings/personas/enabled"): ("PersonaSettingsResponse", {"enabled", "activeId", "personas"}),
+        ("put", "/settings/personas/active"): ("PersonaSettingsResponse", {"enabled", "activeId", "personas"}),
         ("post", "/packages"): ("PackageNameResponse", {"name"}),
         ("get", "/packages"): ("PackageListResponse", {"packages", "current", "details"}),
         ("post", "/packages/select"): ("PackageSelectionResponse", {"name", "generation"}),
