@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type {
   ChapterTakeBackResponse,
@@ -41,7 +43,9 @@ import {
   historyListView,
   historyTimeline,
   HISTORY_TITLE,
+  isKnownSource,
   isManual,
+  KNOWN_SOURCES,
   restoreConfirmView,
   restoreOutcomeMessage,
   RESTORE_REASSURANCE,
@@ -275,7 +279,7 @@ describe("rowClock / fullClock", () => {
 
 describe("来源小签", () => {
   it("九种来源各有一个词，和应用里别处对作者说的一致", () => {
-    // 集合先钉住：九种一种不少（`Record<HistorySource, string>` 是编译期那一道，这一句是运行时那一道）。~~八种~~：单 31 ④ 加了每小时自动保存。
+    // 集合先钉住：九种一种不少（`Record<KnownSource, string>` 是编译期那一道，这一句是运行时那一道）。~~八种~~：单 31 ④ 加了每小时自动保存。
     expect(SOURCE_TAG).toEqual({
       manual: "手动",
       session: "自动",
@@ -933,5 +937,24 @@ describe("防混（design 6）", () => {
     // 真实时钟长成什么样：一定带 hh:mm。
     expect(clocks.every((clock) => /\d{2}:\d{2}$/.test(clock))).toBe(true);
     expect(clocks).toEqual(["今天 14:02", "昨天 21:14", "8月20日 09:31"]);
+  });
+});
+
+describe("KNOWN_SOURCES：这一版认得的种类和后端那张清单一样（be 533c1ee 起回包 source 是 string，编译期那一道没了，CONTROL 11-12 让补回来）", () => {
+  it("schema.ts 里 source 那一句说明（后端 `get_args(HistorySource)` 拼的）列的种类 = KNOWN_SOURCES，一种不多一种不少；两张表的键也是这几种", () => {
+    // 那一句是后端照它自己的清单拼的（`backend/app.py`：「manual / before-apply / … / hourly；更新的版本写下的别的种类也照样列出来。」），
+    // `schema.ts` 跟着后端重新生成（`api:check` 守着）。后端加一种、这里没跟上，这一条红。
+    const schema = readFileSync(join(import.meta.dirname, "../api/schema.ts"), "utf8");
+    const lists = [...schema.matchAll(/@description ([a-z -/]+)；更新的版本写下的别的种类也照样列出来。/g)].map((match) =>
+      match[1].split(" / ").map((one) => one.trim()),
+    );
+    expect(lists.length).toBeGreaterThan(0);
+    for (const list of lists) expect([...list].sort()).toEqual([...KNOWN_SOURCES].sort());
+    expect(Object.keys(SOURCE_TAG).sort()).toEqual([...KNOWN_SOURCES].sort());
+  });
+
+  it("isKnownSource 只认清单里的字：nightly、空串、原型链上的 toString / constructor 都不认", () => {
+    expect(KNOWN_SOURCES.every((one) => isKnownSource(one))).toBe(true);
+    for (const stranger of ["nightly", "", "toString", "constructor", "__proto__", "Manual"]) expect(isKnownSource(stranger)).toBe(false);
   });
 });

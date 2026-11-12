@@ -39,13 +39,40 @@ import { endSentence, failedLine, failureReason, GENERIC_FAILURE_SENTENCE, isAsc
 export const HISTORY_TITLE = "历史版本";
 
 /**
+ * 这一版认得的那几种 `source`。
+ *
+ * 回包里的 `source` 从 be 533c1ee 起放宽成 `string`（单 be-history-downgrade-safe：退回旧版本时，更新的版本建的种类照样列出来），`schema.ts` 里不再是
+ * 一张枚举，`Record<HistorySource, …>` 那道「一种不少」的编译期检查跟着没了（CONTROL 11-12）。补回来分两层：
+ * - 编译期：下面两张表写成 `Record<KnownSource, …>`，这里多列一种、两张表少写一句当场类型红。
+ * - 和后端对：后端那张清单（`backend/history.py` 的 `HistorySource`）拼进了 `schema.ts` 里 `source` 那一句说明，`versions.test.ts` 拿那一句比这一张——
+ *   后端加一种、`schema.ts` 重新生成（`api:check` 守着），这里没跟上就红。
+ */
+export const KNOWN_SOURCES = [
+  "manual",
+  "before-apply",
+  "before-import",
+  "before-restore",
+  "before-revert",
+  "session",
+  "before-auto",
+  "before-delete",
+  "hourly",
+] as const satisfies readonly HistorySource[];
+export type KnownSource = (typeof KNOWN_SOURCES)[number];
+
+/** 运行时这一格是不是这一版认得的那几种之一（回包放行任意字符串，见 `api/writes.ts` 的 `isSourceString`）。只比清单里的字，原型链上的 `toString` 之类不算。 */
+export function isKnownSource(source: string): source is KnownSource {
+  return (KNOWN_SOURCES as readonly string[]).includes(source);
+}
+
+/**
  * 自动存下的那几种，为什么存。
  *
- * 写成 `Record<自动的那几种, string>` 而不是 `switch`：后端往 `source` 枚举里加一
+ * 写成 `Record<自动的那几种, string>` 而不是 `switch`：`KNOWN_SOURCES` 里加一
  * 种，这里会红。`switch` 加 `default` 的话不会红，界面会悄悄给新来的那种显示一句
  * 兜底的话，而没有任何东西会告诉你。
  */
-const AUTOMATIC_REASON: Record<Exclude<HistorySource, "manual">, string> = {
+const AUTOMATIC_REASON: Record<Exclude<KnownSource, "manual">, string> = {
   "before-apply": "应用变更前",
   "before-import": "导入前",
   "before-restore": "还原前",
@@ -65,14 +92,12 @@ const AUTOMATIC_REASON: Record<Exclude<HistorySource, "manual">, string> = {
  * 单 be-history-downgrade-safe（CONTROL 11-12）：照样列出来，名字「自动保存」、签「自动」，不报错——后端只会自己打手动以外的那几种，
  * 不认识的一定是程序自动存的。
  *
- * 和上面 `AUTOMATIC_REASON` 那段「不写 `default`」不打架：认得的那几种照旧靠 `Record` 穷尽（`schema.ts` 加一种，这里当场类型红）；
- * 这两句只接**运行时**才出现、编译期根本看不见的那几种。
+ * 和上面 `AUTOMATIC_REASON` 那段「不写 `default`」不打架：认得的那几种照旧靠 `Record<KnownSource, …>` 穷尽（`KNOWN_SOURCES` 那一段）；
+ * 这两句只接**运行时**才出现、这一版不认得的那几种。
  */
 const UNKNOWN_SOURCE_TITLE = "自动保存";
 const UNKNOWN_SOURCE_TAG = "自动";
 
-/** 运行时这一格是不是这张表认得的那几种之一（回包放行任意字符串，见 `api/writes.ts` 的 `isSourceString`）。 */
-const knows = (table: object, source: string): boolean => Object.prototype.hasOwnProperty.call(table, source);
 
 /**
  * 手动那条没名字时显示什么。后端拒收空名，所以这是给历史数据兜底的。
@@ -139,7 +164,7 @@ export function versionTitle<V extends { source: HistorySource; label: string }>
     const named = version.label.trim();
     return named === "" ? AUTOMATIC_REASON[version.source] : named;
   }
-  return knows(AUTOMATIC_REASON, version.source) ? AUTOMATIC_REASON[version.source] : UNKNOWN_SOURCE_TITLE;
+  return isKnownSource(version.source) ? AUTOMATIC_REASON[version.source] : UNKNOWN_SOURCE_TITLE;
 }
 
 /** 手动的是作者存的，自动的是程序存的。筛选「手动保存」、小签上那枚别针、只有手动的能改名 / 删除，都按这一条分。 */
@@ -157,15 +182,15 @@ export function isManual(version: { source: HistorySource }): boolean {
  * 作者 2026-09-30：「用户并不关心按照「自动存下的」等等进行分类，这个字段可以写在历史记录条目上，但不应该用于第一层分类，
  * 更不应该折叠。」——分组拆了（列表只按日期分段），来源落到每一行上，就是这一张表。
  *
- * 写成 `Record<HistorySource, string>`，理由同 `AUTOMATIC_REASON`：后端往 `source` 里加一种、`schema.ts` 跟着重新生成，
- * 这里当场类型红（`npm run verify` 的 typecheck 那一步），而不是给新来的那种悄悄画一枚兜底的签。
+ * 写成 `Record<KnownSource, string>`，理由同 `AUTOMATIC_REASON`：`KNOWN_SOURCES` 里加一种，这里当场类型红（`npm run verify` 的 typecheck 那一步），
+ * 而不是给新来的那种悄悄画一枚兜底的签；后端加一种、这里没跟上，`versions.test.ts` 比 `schema.ts` 那一句说明时红（见 `KNOWN_SOURCES`）。
  *
  * 用词对齐应用里别处对作者说的：协作栏提议卡上那两颗按钮是「应用」「撤回」，行名「应用变更前」「撤回变更前」也是这两个词，
  * 所以是「应用前」「撤回前」（~~「采纳前」~~：CONTROL 2026-09-30 改——作者点的那颗按钮上写的是「应用」，和行名同一个词）；
  * 「导入前」「还原前」和 `AUTOMATIC_REASON`、TXT 导入那句回执（`txtImport.ts`）一字不差；删的是笔记文件夹，行上的名字
  * 已经写明是哪个文件夹，签上只说「删除前」。
  */
-export const SOURCE_TAG: Record<HistorySource, string> = {
+export const SOURCE_TAG: Record<KnownSource, string> = {
   manual: "手动",
   session: "自动",
   "before-apply": "应用前",
@@ -189,7 +214,7 @@ export const SOURCE_TAG: Record<HistorySource, string> = {
 export function sourceTag<V extends { source: HistorySource; label: string }>(
   version: V,
 ): string | null {
-  const tag = knows(SOURCE_TAG, version.source) ? SOURCE_TAG[version.source] : UNKNOWN_SOURCE_TAG;
+  const tag = isKnownSource(version.source) ? SOURCE_TAG[version.source] : UNKNOWN_SOURCE_TAG;
   return tag === versionTitle(version) ? null : tag;
 }
 

@@ -1038,7 +1038,8 @@ export type Fetched<T> = { ok: true; value: T } | { ok: false; failure: WriteFai
  * 读不回来；列表是 `every`，有一条就整张历史列表都读不回来（`before-delete` / `before-auto` / `hourly` 加进来时各撞过一次这条线）。
  * 退回旧版本之后更躲不开：更新的版本建的种类（local-40 的 `hourly` 退回 local-39）这一版的清单里本来就没有，旧版本没法提前列上。
  * 所以这里放行任意字符串，不认识的那几种照样列出来，叫什么由 `history/versions.ts` 兜底（名字「自动保存」、签「自动」）。
- * 认得的那几种的穷尽检查在 `versions.ts` 的 `Record<HistorySource, …>` 上（`schema.ts` 加一种，那边当场类型红）。
+ * 认得的那几种列在 `history/versions.ts` 的 `KNOWN_SOURCES`：那边两张表照它穷尽（编译期），和后端那张清单对不对由 `versions.test.ts` 比 `schema.ts` 那一句说明
+ * （be 533c1ee 起回包 `source` 是 `string`，`schema.ts` 里不再是枚举）。
  */
 const isSourceString = (value: unknown): boolean => typeof field(value, "source") === "string";
 
