@@ -1166,8 +1166,7 @@ function Reply({
   renderHandoff,
   failure,
   onRetry,
-  showOriginal,
-  onShowOriginal,
+  view,
 }: {
   round: Round;
   renderProposedItem: RenderProposedItem | undefined;
