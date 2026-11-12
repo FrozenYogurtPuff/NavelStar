@@ -169,7 +169,7 @@ export function stubPlanServer(work: Work) {
     }
     if (method === "POST" && (hit = /^\/tombstones\/([^/]+)\/restore$/.exec(path)) !== null) {
       const held = tombstones.get(decodeURIComponent(hit[1]));
-      if (held === undefined) return json(404, { error: "not_found", detail: "没有这一份墓碑" });
+      if (held === undefined) return json(404, { error: "not_found", detail: "这条删除记录已经不在了。" });
       if (held.restored) return json(409, { error: "already_restored", detail: "这一份已经复原过了" });
       const ids = new Set(held.removed.map((node) => node.id));
       const root = held.removed.find((node) => node.parentId === null || !ids.has(node.parentId))!;

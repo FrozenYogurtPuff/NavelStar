@@ -200,7 +200,7 @@ export function stubCardServer(work: Work) {
     }
     if (method === "POST" && (hit = /^\/tombstones\/([^/]+)\/restore$/.exec(path)) !== null) {
       const held = tombstones.get(decodeURIComponent(hit[1]));
-      if (held === undefined) return json(404, { detail: "没有这一份墓碑" });
+      if (held === undefined) return json(404, { detail: "这条删除记录已经不在了。" });
       if (held.spent) return json(409, { error: "already_restored", detail: "这一份已经复原过了" });
       if (concepts.some((card) => card.id === held.concept.id)) {
         return json(409, { error: "already_modified", detail: "复原不了：这张卡的 id 已经被别的卡占了" });
