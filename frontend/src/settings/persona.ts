@@ -1,17 +1,18 @@
 import type { Persona, PersonaDraft, PersonaSettings } from "../api/personas";
 
 /**
- * 「AI 人设」那一类的话和判断（单子 `orders/order-fe-persona.md`），一条 React 都不含。文案照 preamble「界面文案用常见软件的说法」。
+ * 「智能体人设」那一类的话和判断（单子 `orders/order-fe-persona.md`；作者 11-12 改名，~~AI 人设~~，单子 `orders/order-persona-2.md`），一条 React 都不含。文案照 preamble「界面文案用常见软件的说法」。
  *
  * 作者 11-12 改「不要写死字段」：一个人设只有「名称」+「人设描述」（一个大的多行框，性格、语气、口头禅……都写在里面）。
- * 两格都必填，上限同后端（be PERSONA IFACE 第二版 00ff70c）：名称 1–20 字、人设描述 1–2000 字。
- * 字数按字符数算（`Array.from`，同 Python `len`：一个汉字、一个 emoji 都算一个），前端先拦一道；后端还会拦，422 的话照样摆在表单里。
+ * 两格都必填。名称 1–20 字；人设描述**不设上限**（作者 11-12「人设应该允许长文本，不设置人设上限」，~~1–2000 字~~，单子 order-persona-2）。
+ * 字数按字符数算（`Array.from`，同 Python `len`：一个汉字、一个 emoji 都算一个），名称前端先拦一道；后端还会拦，422 的话照样摆在表单里。
  * 前端拦的那几句和后端 422 `invalid_persona` 的 detail 一字不差（合同 `contracts/persona.json` 的 `settings.errors`）。
  */
 
-export const PERSONA_CATEGORY_LABEL = "AI 人设";
+// 作者 11-12「AI 人设改名为：智能体人设」（单子 order-persona-2）：设置里那一类和开关跟着改；说明那一句里的「AI」不动。
+export const PERSONA_CATEGORY_LABEL = "智能体人设";
 
-export const PERSONA_ENABLE_LABEL = "启用 AI 人设";
+export const PERSONA_ENABLE_LABEL = "启用智能体人设";
 export const PERSONA_EXPLANATION = "开启后，AI 会按选中的人设语气回复。人设只影响回复的说话方式，不会写进修改建议和正文。";
 /** 开关关着：列表照常能编辑，说一句现在不起作用。 */
 export const PERSONA_OFF_NOTE = "关闭时 AI 按默认方式回复。";
@@ -39,7 +40,7 @@ export const PERSONA_MODEL_TITLE = "改写用的模型";
 export const PERSONA_MODEL_PURPOSE = "按人设改写回复时用哪个模型。不选就用这一轮的对话模型。";
 export const PERSONA_MODEL_NONE = "不选（使用对话模型）";
 export const PERSONA_MODEL_LABEL = "改写模型";
-/** 「AI 人设」那一页没有可用的模型时那一句：档案不在这一页的上方，在「模型」那一类里（CONTROL 11-12：共用那一句的「上面」在这里指错了地方）。 */
+/** 「智能体人设」那一页没有可用的模型时那一句：档案不在这一页的上方，在「模型」那一类里（CONTROL 11-12：共用那一句的「上面」在这里指错了地方）。 */
 export const PERSONA_NO_MODELS = "暂无可用的模型。请先在「模型」中启用档案并勾选要用的模型。";
 export const personaModelFailed = (reason: string): string => `更换改写模型失败：${reason}`;
 
@@ -55,9 +56,9 @@ export const DESCRIPTION_PLACEHOLDER = "例如：说话冷静、话少，回答�
 /** 人设描述那一格底下那一行灰字。 */
 export const DESCRIPTION_HINT = "性格、语气、口头禅等都可以写在这里。";
 
+/** 只有名称有上限；人设描述不设上限（作者 11-12，~~description: 2000~~）。 */
 export const LIMITS = {
   name: 20,
-  description: 2000,
 } as const;
 
 /** 字数：按字符算（同后端 Python `len`）。 */
@@ -89,17 +90,16 @@ export function formProblems(form: PersonaForm, others: readonly string[] = []):
           : others.includes(draft.name)
             ? "已有同名的人设。"
             : null,
-    description:
-      draft.description === ""
-        ? "请输入人设描述。"
-        : charCount(draft.description) > LIMITS.description
-          ? `人设描述不能超过 ${LIMITS.description} 个字。`
-          : null,
+    // 不设上限，只管必填（作者 11-12，~~「人设描述不能超过 2000 个字。」~~）。
+    description: draft.description === "" ? "请输入人设描述。" : null,
   };
 }
 
-/** 计数那一行：「12/2000」。 */
-export const counterOf = (field: PersonaField, form: PersonaForm): string => `${charCount(form[field].trim())}/${LIMITS[field]}`;
+/** 计数那一行：名称「3/20」；人设描述不设上限，只显示字数「1234 字」（~~「12/2000」~~，作者 11-12）。 */
+export const counterOf = (field: PersonaField, form: PersonaForm): string => {
+  const count = charCount(form[field].trim());
+  return field === "name" ? `${count}/${LIMITS.name}` : `${count} 字`;
+};
 
 /** 列表里每一行名称下面那一句：人设描述开头一截（换行当空格），太长截断；空的写「未填写人设描述」。 */
 export function personaSummary(persona: Pick<Persona, "description">, max = 40): string {
