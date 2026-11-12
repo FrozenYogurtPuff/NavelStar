@@ -240,7 +240,15 @@ for (const fallback of [false, true]) {
     await first.hover();
     const bubble = page.getByRole("tooltip");
     await expect(bubble.getByRole("button", { name: "撤销这一处" })).toBeVisible();
-    if (!fallback) await shoot(page, "3-undo-bubble.png");
+    if (!fallback) {
+      await shoot(page, "3-undo-bubble.png");
+      /*
+        `shoot` 先把鼠标挪到角上（截图不带悬停态），离开那一处 220 ms 气泡就收起（`variants/diffEditing.tsx` 的 `hideSoon`）：截图慢过 220 ms 时
+        气泡已经没了，下面那一下点空、一直等到超时（gate-2 @f400cea：截图那一步 0.3 s，红在 :245）。截完移回那一处、等气泡出来再点。
+      */
+      await first.hover();
+      await expect(bubble.getByRole("button", { name: "撤销这一处" })).toBeVisible();
+    }
     const undone = page.waitForResponse((response) => response.url().includes(`/change-items/${itemId}/payload`) && response.request().method() === "PATCH");
     await bubble.getByRole("button", { name: "撤销这一处" }).click();
     expect((await undone).status()).toBe(200);
