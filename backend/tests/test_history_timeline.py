@@ -349,7 +349,11 @@ def test_the_routes_match_the_contract(client: TestClient) -> None:
     assert set(schemas["TimelineCarried"]["properties"]) == set(contract["timeline"]["carried"])
     assert set(schemas["TimelineProposal"]["properties"]) == set(contract["timeline"]["proposal"])
     assert set(schemas["TimelineDependency"]["properties"]) == set(contract["timeline"]["dependsOn"])
-    assert "hourly" in schemas["HistoryVersion"]["properties"]["source"]["enum"]
+    # 读回来的 `source` 是字符串（CONTROL 11-12 退回旧版本不坏：更新的版本写下的种类照样列出来，`test_history_downgrade`）；这一版写的那几种列在说明里，
+    # 每小时自动保存在里面。~~在 enum 里~~。
+    source = schemas["HistoryVersion"]["properties"]["source"]
+    assert source["type"] == "string" and "enum" not in source
+    assert "hourly" in source["description"].split("；")[0].split(" / ")
     from backend.tombstone import GENERIC_RESTORE_KINDS
     kinds = {value.split("（")[0] for value in contract["tombstones"]["routes"].values()}
     assert kinds == set(GENERIC_RESTORE_KINDS)

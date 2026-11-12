@@ -86,9 +86,10 @@ SERVER_ONLY_SOURCES = {"before-delete", "hourly"}
 def test_history_source_models_share_one_runtime_type() -> None:
     create_source = get_type_hints(HistoryCreate)["source"]
     version_source = get_type_hints(HistoryVersion)["source"]
-    # 读回来的认全部；请求能要的是全部减去只由后端打的那几种（2026-09-29 删文件夹之前那一份起）。
+    # 请求能要的是全部减去只由后端打的那几种（2026-09-29 删文件夹之前那一份起）。
     assert frozenset(get_args(create_source)) == SOURCES - SERVER_ONLY_SOURCES
-    assert frozenset(get_args(version_source)) == SOURCES
+    # 读回来的是字符串（CONTROL 11-12 退回旧版本不坏：更新的版本写下的种类照样列出来，`test_history_downgrade`）；~~认全部 SOURCES 那几种~~。
+    assert version_source is str
     assert SERVER_ONLY_SOURCES < SOURCES
     assert AUTOMATIC_SOURCES == SOURCES - {"manual"}
 

@@ -4515,9 +4515,9 @@ export interface components {
             label: string;
             /**
              * Source
-             * @enum {string}
+             * @description manual / before-apply / before-import / before-restore / before-revert / session / before-auto / before-delete / hourly；更新的版本写下的别的种类也照样列出来。
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete" | "hourly";
+            source: string;
             /**
              * Presence
              * @enum {string}
@@ -4542,9 +4542,9 @@ export interface components {
             label: string;
             /**
              * Source
-             * @enum {string}
+             * @description manual / before-apply / before-import / before-restore / before-revert / session / before-auto / before-delete / hourly；更新的版本写下的别的种类也照样列出来。
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete" | "hourly";
+            source: string;
             /**
              * Presence
              * @enum {string}
@@ -5476,9 +5476,9 @@ export interface components {
             label: string;
             /**
              * Source
-             * @enum {string}
+             * @description manual / before-apply / before-import / before-restore / before-revert / session / before-auto / before-delete / hourly；更新的版本写下的别的种类也照样列出来。
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete" | "hourly";
+            source: string;
             /** Readable */
             readable: boolean;
             /**
@@ -5521,9 +5521,9 @@ export interface components {
             packageTitle: string;
             /**
              * Source
-             * @enum {string}
+             * @description manual / before-apply / before-import / before-restore / before-revert / session / before-auto / before-delete / hourly；更新的版本写下的别的种类也照样列出来。
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete" | "hourly";
+            source: string;
             summary: components["schemas"]["HistorySummary"];
         };
         /** HistoryRename */
@@ -5712,9 +5712,9 @@ export interface components {
             packageTitle: string;
             /**
              * Source
-             * @enum {string}
+             * @description manual / before-apply / before-import / before-restore / before-revert / session / before-auto / before-delete / hourly；更新的版本写下的别的种类也照样列出来。
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-auto" | "before-delete" | "hourly";
+            source: string;
         };
         /** ImportedModelSettingsAdded */
         ImportedModelSettingsAdded: {
