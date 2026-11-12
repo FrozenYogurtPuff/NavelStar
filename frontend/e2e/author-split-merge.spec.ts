@@ -5,12 +5,15 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
- * 作者自己拆章、合章、撤回一步（EXP-BATCH10 单 29，作者 11-10「允许作者自己合拆章」；单子 order-fe-author-split-merge）。真后端、真浏览器。
+ * 作者自己拆章、合章、撤销一步（EXP-BATCH10 单 29；作者 11-12 重做，单子 `orders/order-split-merge-redesign.md`）。真后端、真浏览器。
  *
- * 样例书第 3 章「青绫纸」三拍：雨停 [0,37)、未拆的信 [39,103)、南市火光 [105,242)，后面还有一截不在节拍里的字。拆在正文工具条那一颗（「从光标处拆成两章」），
- * 合在章树那一行（「把下一章并进「…」」），撤回在工具条底下那一行（「撤回拆章 / 撤回合并」）。每一条都问书里变成了什么（`GET /api/work`）。
+ * 样例书第 3 章「青绫纸」七段三拍：雨停 [0,37)、未拆的信 [39,103)、南市火光 [105,242)（跨第 3–5 段），后面两段不在节拍里。段首在 39 / 105 / 152 / 178 / 244 / 295。
+ * 拆：工具条拆章那一颗按下去选一种 → 正文里鼠标停在两段之间出那条线 → 点线开小确认。合：拆章旁边那一颗的下拉。撤销：工具条底下那一行「撤销」或 ⌘Z。
+ * 每一条都问书里变成了什么（`GET /api/work`），撤销以后和拆 / 合之前逐章比。
+ * ~~光标停在哪儿从哪儿拆、光标在节拍中间拦着、章树上「和下一章合并」、「撤回拆章 / 撤回合并」~~：作者 11-12 取消。~~UTF-16 那一条（光标停在 emoji 后面拆）~~：
+ * 拆点只在段首，落不到一个字中间了。
  *
- * 截图在仓库的 `.tmp/author-split-merge/`：入口（工具条那一颗、章树那一颗）、灰着那一句、确认框（起名窗、合并那一问）、撤回那一行（单子要的四样）。
+ * 截图在仓库的 `.tmp/author-split-merge/`：拆章下拉、按下状态 + 细线、两种确认框（独立成章那一张带跨节拍那一句）、合并下拉、撤销那一行。
  */
 
 const test = base.extend<{ world: World }>({
@@ -53,9 +56,12 @@ async function volume(page: Page, world: World, volumeId = "v1") {
 }
 
 const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
-const splitButton = (page: Page): Locator => page.getByRole("button", { name: "从光标处拆成两章", exact: true });
+const toolbar = (page: Page): Locator => page.getByRole("toolbar", { name: "正文编辑" });
+const splitButton = (page: Page): Locator => toolbar(page).getByRole("button", { name: "拆分章节", exact: true });
+const mergeButton = (page: Page): Locator => toolbar(page).getByRole("button", { name: "合并章节", exact: true });
 const tree = (page: Page): Locator => page.getByRole("complementary").first();
 const undoRow = (page: Page): Locator => page.locator("[data-structure-undo]");
+const splitLine = (page: Page): Locator => page.locator("[data-split-line]");
 
 async function openChapter(page: Page, title: string) {
   await page.goto("/");
@@ -64,156 +70,241 @@ async function openChapter(page: Page, title: string) {
   await expect(editor(page)).toBeVisible();
 }
 
-/** 光标放到正文里 `needle` 那几个字后面（同 `no-overwrite.spec.ts`：先把那一行滚到正文滚动区上三分之一处）。 */
-async function clickAfter(page: Page, needle: string) {
-  const box = await editor(page).evaluate((root, needle) => {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-      const at = (node.textContent ?? "").indexOf(needle);
-      if (at < 0) continue;
-      const range = document.createRange();
-      range.setStart(node, at + needle.length - 1);
-      range.setEnd(node, at + needle.length);
-      let scroller = (root as HTMLElement).parentElement;
-      while (scroller !== null && scroller.scrollHeight <= scroller.clientHeight) scroller = scroller.parentElement;
-      if (scroller !== null) {
-        const frame = scroller.getBoundingClientRect();
-        scroller.scrollTop += range.getBoundingClientRect().top - (frame.top + frame.height / 3);
+/** 正文里 `needle` 第一个字 / 最后一个字的矩形（先把那一行滚到正文滚动区上三分之一处，同 `no-overwrite.spec.ts`）。 */
+async function charBox(page: Page, needle: string, which: "first" | "last") {
+  return editor(page).evaluate(
+    (root, { needle, which }) => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        const at = (node.textContent ?? "").indexOf(needle);
+        if (at < 0) continue;
+        const from = which === "first" ? at : at + needle.length - 1;
+        const range = document.createRange();
+        range.setStart(node, from);
+        range.setEnd(node, from + 1);
+        let scroller = (root as HTMLElement).parentElement;
+        while (scroller !== null && scroller.scrollHeight <= scroller.clientHeight) scroller = scroller.parentElement;
+        if (scroller !== null) {
+          const frame = scroller.getBoundingClientRect();
+          scroller.scrollTop += range.getBoundingClientRect().top - (frame.top + frame.height / 3);
+        }
+        const rect = [...range.getClientRects()].find((one) => one.width > 0)!;
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
       }
-      const rect = [...range.getClientRects()].find((one) => one.width > 0)!;
-      return { x: rect.right - 1, y: rect.top + rect.height / 2 };
-    }
-    throw new Error(`正文里没有「${needle}」`);
-  }, needle);
-  await page.mouse.click(box.x, box.y);
-  await expect(editor(page)).toBeFocused();
+      throw new Error(`正文里没有「${needle}」`);
+    },
+    { needle, which },
+  );
+}
+
+/** 鼠标停到「上一段以 `above` 结尾、下一段以 `below` 开头」那两段之间，等那条线出来（拆章要先按着）。 */
+async function hoverBetween(page: Page, above: string, below: string) {
+  const top = await charBox(page, above, "last");
+  const bottom = await charBox(page, below, "first");
+  const frame = (await editor(page).boundingBox())!;
+  await page.mouse.move(frame.x + frame.width / 2, (top.bottom + bottom.top) / 2);
+  await expect(splitLine(page)).toBeVisible();
 }
 
 async function shoot(page: Page, target: Locator, name: string) {
   mkdirSync(SHOTS, { recursive: true });
   await target.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
 }
-
-/** 第 3 章正文、第二拍末尾那几个字（光标停在它后面 = 第二、三拍之间）和第二拍中间那几个字。 */
-async function c3(page: Page, world: World) {
-  const chapter = (await book(page, world)).find((one) => one.id === "c3") as Chapter;
-  const [, second, third] = [...chapter.beats].sort((a, b) => a.position - b.position);
-  const secondRange = second.range as { start: number; end: number };
-  const thirdRange = third.range as { start: number; end: number };
-  return {
-    chapter,
-    second,
-    third,
-    endOfSecond: chapter.text.slice(secondRange.end - 6, secondRange.end),
-    insideSecond: chapter.text.slice(secondRange.start + 10, secondRange.start + 16),
-    cut: thirdRange.start,
-  };
+/** 截一块屏幕（下拉是挂在 body 上的浮层，不在工具条里）：从 `anchor` 左上角起，宽 `width`、高 `height`。 */
+async function shootArea(page: Page, anchor: Locator, name: string, width: number, height: number) {
+  mkdirSync(SHOTS, { recursive: true });
+  const box = (await anchor.boundingBox())!;
+  await page.screenshot({ path: resolve(SHOTS, name), clip: { x: Math.max(0, box.x - 8), y: Math.max(0, box.y - 8), width, height }, animations: "disabled" });
 }
 
-/** 光标停在第二、三拍之间，点拆章那一颗，起名、确认，等它拆好（章树上出现新那一章）。 */
-async function splitBetweenSecondAndThird(page: Page, world: World, name: string, shots = false) {
-  const { endOfSecond } = await c3(page, world);
-  await clickAfter(page, endOfSecond);
-  await expect(splitButton(page)).toHaveAttribute("aria-disabled", "false");
-  if (shots) await shoot(page, page.getByRole("toolbar", { name: "正文编辑" }), "1-entry-toolbar.png");
+/** 按下拆章那一颗、选一种（`label` 是下拉里那一项的字）。 */
+async function pressSplit(page: Page, label: "拆分内容并入下一章" | "拆分内容独立成章") {
   await splitButton(page).click();
-  const dialog = page.getByRole("dialog", { name: "从光标处拆成两章" });
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole("textbox", { name: "新章名" }).fill(name);
-  if (shots) await shoot(page, dialog, "3-confirm-split.png");
-  await dialog.getByRole("button", { name: "拆成两章", exact: true }).click();
-  await expect(dialog).toHaveCount(0);
-  await expect(tree(page).getByText(name, { exact: true })).toBeVisible();
+  const menu = page.getByRole("menu", { name: "拆分章节" });
+  await expect(menu).toBeVisible();
+  await menu.getByRole("menuitem", { name: label }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(splitButton(page)).toHaveAttribute("aria-pressed", "true");
 }
 
-test("拆：光标停在第二、三拍之间 → 拆成两章：前一章留前两拍和前面的字，新的一章带第三拍和后面的字，章名是作者填的，排在它后面", async ({ page, world }) => {
-  const before = await c3(page, world);
-  await openChapter(page, "青绫纸");
-  await splitBetweenSecondAndThird(page, world, "火光", true);
+// 第 3 章几处段落边界：第 3、4 段之间（在「南市火光」中间）、第 2、3 段之间（「未拆的信」和「南市火光」之间）。
+const P3_END = "该报我们。」";
+const P4_HEAD = "「报。」沈砚把信";
+const P2_END = "同样的一批。";
+const P3_HEAD = "「大人。」值夜的";
+const CUT_IN_BEAT = 152;
+const CUT_BETWEEN_BEATS = 105;
 
-  await expect
-    .poll(async () => (await volume(page, world)).map((one) => one.title))
-    .toEqual(["入司", "名册", "青绫纸", "火光", "南市", "火班", "对质"]);
+test("独立成章，拆点在节拍中间：按下 → 选「拆分内容独立成章」→ 两段之间那条线 → 小确认（默认「青绫纸（下）」、说节拍会拆成两段）→ 改名「火起」拆分；节拍拆成两段各跟各的字；撤销一次回原样", async ({ page, world }) => {
+  test.setTimeout(120_000);
+  const original = await volume(page, world);
+  const c3Text = original.find((one) => one.title === "青绫纸")!.text;
+  await openChapter(page, "青绫纸");
+
+  await splitButton(page).click();
+  await expect(page.getByRole("menu", { name: "拆分章节" })).toBeVisible();
+  await shootArea(page, splitButton(page), "1-split-menu.png", 420, 190);
+  await page.getByRole("menu", { name: "拆分章节" }).getByRole("menuitem", { name: "拆分内容独立成章" }).click();
+  await expect(splitButton(page)).toHaveAttribute("aria-pressed", "true");
+  await expect(toolbar(page).locator("[data-split-mode]")).toHaveText("独立成章");
+
+  await hoverBetween(page, P3_END, P4_HEAD);
+  await expect(splitLine(page)).toHaveAttribute("data-split-line", String(CUT_IN_BEAT));
+  await expect(splitLine(page)).toContainText("✂ 在这里拆分章节");
+  await expect(page.locator("[data-split-preview]")).toHaveAttribute("data-split-preview", String(CUT_IN_BEAT));
+  await shoot(page, page.locator("main").first(), "2-pressed-line.png");
+
+  await splitLine(page).click();
+  const confirm = page.getByRole("dialog", { name: "拆分为新章节" });
+  await expect(confirm).toBeVisible();
+  const name = confirm.getByRole("textbox", { name: "新章节名" });
+  await expect(name).toHaveValue("青绫纸（下）");
+  await expect(name).toBeFocused();
+  await expect(confirm).toContainText("拆分处在节拍「南市火光」中间：这个节拍会拆成两段，后半段叫「南市火光（续）」。");
+  await shoot(page, confirm, "3-confirm-independent.png");
+  await name.fill("火起");
+  await confirm.getByRole("button", { name: "拆分", exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(tree(page).getByText("火起", { exact: true })).toBeVisible();
+  // 拆完一次自动松开。
+  await expect(splitButton(page)).toHaveAttribute("aria-pressed", "false");
+
   const after = await volume(page, world);
-  const kept = after.find((one) => one.title === "青绫纸");
-  const fresh = after.find((one) => one.title === "火光");
-  expect(kept?.text).toBe(before.chapter.text.slice(0, before.cut));
-  expect(kept?.beats.map((beat) => beat.title)).toEqual(["雨停", "未拆的信"]);
-  expect(fresh?.text).toBe(before.chapter.text.slice(before.cut));
-  expect(fresh?.beats).toEqual([{ title: before.third.title, range: { start: 0, end: (before.third.range as { end: number }).end - before.cut } }]);
-  // 撤回那一行在、说的是刚才那一下。
-  await expect(undoRow(page)).toContainText("已从光标处把「青绫纸」拆成两章，后面那一段成为「火光」。");
+  expect(after.map((one) => one.title)).toEqual(["入司", "名册", "青绫纸", "火起", "南市", "火班", "对质"]);
+  const kept = after[2];
+  const fresh = after[3];
+  expect(kept.text).toBe(c3Text.slice(0, CUT_IN_BEAT));
+  expect(fresh.text).toBe(c3Text.slice(CUT_IN_BEAT));
+  expect(kept.beats.map((beat) => beat.title)).toEqual(["雨停", "未拆的信", "南市火光"]);
+  expect(fresh.beats.map((beat) => beat.title)).toEqual(["南市火光（续）"]);
+  // 两半各在各章、范围都落在各自的正文里：上半从原来的起点到拆点为止，下半从新章开头起、到原来的终点（换算到新章）为止。
+  expect(kept.beats[2].range?.start).toBe(105);
+  expect(kept.beats[2].range?.end ?? 0).toBeLessThanOrEqual(CUT_IN_BEAT);
+  expect(fresh.beats[0].range).toEqual({ start: 0, end: 242 - CUT_IN_BEAT });
+
+  await expect(undoRow(page)).toContainText("已拆分为「青绫纸」和「火起」。");
+  await shoot(page, undoRow(page), "6-undo-row.png");
+  await undoRow(page).getByRole("button", { name: "撤销", exact: true }).click();
+  await expect(undoRow(page)).toContainText("已撤销拆分：「青绫纸」和「火起」合回原来那一章。");
+  await expect.poll(async () => volume(page, world), { timeout: 30_000 }).toEqual(original);
 });
 
-test("撤回拆章：拆完点「撤回拆章」一次，书回到拆之前（章、字、节拍都一样）", async ({ page, world }) => {
+test("并入下一章：按下 → 选「拆分内容并入下一章」→ 第 2、3 段之间那条线 → 小确认「后面 N 字将移到「第4章 南市」开头。」→ 移动；⌘Z 一次回原样", async ({ page, world }) => {
+  test.setTimeout(120_000);
+  const original = await volume(page, world);
+  const c3Text = original.find((one) => one.title === "青绫纸")!.text;
+  const moving = c3Text.slice(CUT_BETWEEN_BEATS);
+  await openChapter(page, "青绫纸");
+  await pressSplit(page, "拆分内容并入下一章");
+  await expect(toolbar(page).locator("[data-split-mode]")).toHaveText("并入下一章");
+
+  await hoverBetween(page, P2_END, P3_HEAD);
+  await splitLine(page).click();
+  const confirm = page.getByRole("dialog", { name: "拆分内容并入下一章" });
+  await expect(confirm).toBeVisible();
+  await expect(confirm).toContainText(`后面 ${[...moving.replace(/\s/g, "")].length} 字将移到「第4章 南市」开头。`);
+  // 拆点正好在两拍之间：不说节拍拆两段。
+  await expect(confirm.locator("[data-split-confirm-crossing]")).toHaveCount(0);
+  await shoot(page, confirm, "4-confirm-into-next.png");
+  await confirm.getByRole("button", { name: "移动", exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(splitButton(page)).toHaveAttribute("aria-pressed", "false");
+
+  const after = await volume(page, world);
+  expect(after.map((one) => one.title)).toEqual(original.map((one) => one.title));
+  const source = after.find((one) => one.title === "青绫纸")!;
+  const target = after.find((one) => one.title === "南市")!;
+  expect(source.text).toBe(c3Text.slice(0, CUT_BETWEEN_BEATS));
+  expect(target.text.startsWith(moving)).toBe(true);
+  expect(source.beats.map((beat) => beat.title)).toEqual(["雨停", "未拆的信"]);
+  expect(target.beats.map((beat) => beat.title)).toEqual(["南市火光"]);
+  expect(target.beats[0].range).toEqual({ start: 0, end: 242 - CUT_BETWEEN_BEATS });
+  await expect(undoRow(page)).toContainText("「南市」开头");
+
+  // ⌘Z：刚移完还没打过字，撤的是这一步（光标先放回正文里，不打字）。
+  await charBox(page, "气浸透一角。", "last").then((box) => page.mouse.click(box.right - 1, (box.top + box.bottom) / 2));
+  await expect(editor(page)).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(undoRow(page)).toContainText("已撤销移动");
+  await expect.poll(async () => volume(page, world), { timeout: 30_000 }).toEqual(original);
+});
+
+test("与上一章合并：第 3 章下拉选「与上一章合并」→ 直接合（不确认），留「名册」、第 3 章的字接在后面；点「撤销」回原样", async ({ page, world }) => {
+  test.setTimeout(120_000);
   const original = await volume(page, world);
   await openChapter(page, "青绫纸");
-  await splitBetweenSecondAndThird(page, world, "火光");
-  await expect.poll(async () => (await volume(page, world)).length).toBe(original.length + 1);
-  await shoot(page, undoRow(page), "4-undo-row.png");
-  await undoRow(page).getByRole("button", { name: "撤回拆章", exact: true }).click();
-  await expect(undoRow(page)).toContainText("撤回了：「青绫纸」和「火光」合回原来那一章。");
-  await expect.poll(() => volume(page, world)).toEqual(original);
-  await expect(tree(page).getByText("火光", { exact: true })).toHaveCount(0);
+  await mergeButton(page).click();
+  const menu = page.getByRole("menu", { name: "合并章节" });
+  await expect(menu).toBeVisible();
+  await shootArea(page, mergeButton(page), "5-merge-menu.png", 360, 160);
+  await menu.getByRole("menuitem", { name: "与上一章合并" }).click();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(undoRow(page)).toContainText("已合并为「名册」。");
+  const after = await volume(page, world);
+  expect(after.map((one) => one.title)).toEqual(["入司", "名册", "南市", "火班", "对质"]);
+  expect(after[1].text.startsWith(original[1].text)).toBe(true);
+  expect(after[1].text.endsWith(original[2].text)).toBe(true);
+  expect(after[1].beats.map((beat) => beat.title)).toEqual(["旧档", "雨停", "未拆的信", "南市火光"]);
+  await undoRow(page).getByRole("button", { name: "撤销", exact: true }).click();
+  await expect(undoRow(page)).toContainText("已撤销合并");
+  await expect.poll(async () => volume(page, world), { timeout: 30_000 }).toEqual(original);
 });
 
-test("光标停在第二拍中间：拆的那一颗灰着，悬停、点它都说是「未拆的信」那个节拍挡着、怎么办；点「挪到「未拆的信」结尾」以后能拆", async ({ page, world }) => {
-  const { insideSecond, second } = await c3(page, world);
-  await openChapter(page, "青绫纸");
-  await clickAfter(page, insideSecond);
-  await expect(splitButton(page)).toHaveAttribute("aria-disabled", "true");
-  await expect(splitButton(page)).toHaveAttribute("title", `光标在节拍「${second.title}」中间：一个节拍不能拆到两章里。把光标挪到这个节拍的开头或结尾再拆。`);
-  const books = await volume(page, world);
-  // 灰着也点得动（`aria-disabled`，不是 `disabled`）：作者点了说为什么。Playwright 把 `aria-disabled` 当成按不下去、一直等，所以 `force`。
-  await splitButton(page).click({ force: true });
-  const note = page.locator("[data-split-note]");
-  await expect(note).toContainText(`光标在节拍「${second.title}」中间`);
-  await expect(page.getByRole("dialog", { name: "从光标处拆成两章" })).toHaveCount(0);
-  await shoot(page, page.locator("[data-split-note]"), "2-blocked-note.png");
-  // 一笔都没发：书没动。
-  expect(await volume(page, world)).toEqual(books);
-  await note.getByRole("button", { name: `挪到「${second.title}」结尾`, exact: true }).click();
-  await expect(splitButton(page)).toHaveAttribute("aria-disabled", "false");
-});
-
-test("合：拆完从章树上把刚拆出来的两章合回去 → 字、节拍、章纲和拆之前一样（换行照合章那一路）", async ({ page, world }) => {
+test("与下一章合并：第 2 章下拉选「与下一章合并」→ 直接合，留「名册」；⌘Z 回原样", async ({ page, world }) => {
+  test.setTimeout(120_000);
   const original = await volume(page, world);
-  await openChapter(page, "青绫纸");
-  await splitBetweenSecondAndThird(page, world, "火光");
-  await expect.poll(async () => (await volume(page, world)).length).toBe(original.length + 1);
-
-  const row = tree(page).locator("[data-chapter-row]").filter({ hasText: "青绫纸" });
-  await row.hover();
-  await shoot(page, row, "1-entry-tree-merge.png");
-  await row.getByRole("button", { name: "把下一章并进「第3章 青绫纸」", exact: true }).click();
-  const ask = page.getByRole("alertdialog", { name: "和下一章合并" });
-  await expect(ask).toContainText("把「第4章 火光」并进「第3章 青绫纸」？");
-  await shoot(page, ask, "3-confirm-merge.png");
-  await ask.getByRole("button", { name: "合并", exact: true }).click();
-  await expect(ask).toHaveCount(0);
-  await expect.poll(() => volume(page, world)).toEqual(original);
-  await expect(undoRow(page)).toContainText("已把「火光」并进「青绫纸」。");
+  await openChapter(page, "名册");
+  await mergeButton(page).click();
+  await page.getByRole("menu", { name: "合并章节" }).getByRole("menuitem", { name: "与下一章合并" }).click();
+  await expect(undoRow(page)).toContainText("已合并为「名册」。");
+  const after = await volume(page, world);
+  expect(after.map((one) => one.title)).toEqual(["入司", "名册", "南市", "火班", "对质"]);
+  expect(after[1].text.endsWith(original[2].text)).toBe(true);
+  await charBox(page, "行被墨点过。", "last").then((box) => page.mouse.click(box.right - 1, (box.top + box.bottom) / 2));
+  await expect(editor(page)).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(undoRow(page)).toContainText("已撤销合并");
+  await expect.poll(async () => volume(page, world), { timeout: 30_000 }).toEqual(original);
 });
 
-test("撤回合并：拆完、合回去，再点「撤回合并」一次 → 回到合之前（两章、各自的字和节拍）", async ({ page, world }) => {
+test("全书最后一章：「拆分内容并入下一章」灰着、说没有下一章，点了不按下；卷里第一章「与上一章合并」灰着；Esc 松开按下状态、线不再出", async ({ page, world }) => {
+  test.setTimeout(120_000);
+  await openChapter(page, "认纸");
+  await splitButton(page).click();
+  const menu = page.getByRole("menu", { name: "拆分章节" });
+  const intoNext = menu.getByRole("menuitem", { name: /拆分内容并入下一章/ });
+  await expect(intoNext).toHaveAttribute("aria-disabled", "true");
+  await expect(intoNext).toContainText("这是全书最后一章，后面没有下一章。");
+  await intoNext.click();
+  await expect(splitButton(page)).not.toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+
+  await openChapter(page, "旧档重启");
+  await mergeButton(page).click();
+  const merge = page.getByRole("menu", { name: "合并章节" });
+  await expect(merge.getByRole("menuitem", { name: /与上一章合并/ })).toHaveAttribute("aria-disabled", "true");
+  await expect(merge.getByRole("menuitem", { name: /与上一章合并/ })).toContainText("这是这一卷的第一章，前面没有上一章可合（不跨卷合并）。");
+  await page.keyboard.press("Escape");
+
+  // Esc 松开：第 3 章按下 → 线出得来 → Esc → 松开、同一处再停也不出线。
   await openChapter(page, "青绫纸");
-  await splitBetweenSecondAndThird(page, world, "火光");
-  await expect.poll(async () => (await volume(page, world)).map((one) => one.title)).toContain("火光");
-  const splitState = await volume(page, world);
-  const row = tree(page).locator("[data-chapter-row]").filter({ hasText: "青绫纸" });
-  await row.hover();
-  await row.getByRole("button", { name: "把下一章并进「第3章 青绫纸」", exact: true }).click();
-  await page.getByRole("alertdialog", { name: "和下一章合并" }).getByRole("button", { name: "合并", exact: true }).click();
-  await expect.poll(async () => (await volume(page, world)).map((one) => one.title)).not.toContain("火光");
-  await undoRow(page).getByRole("button", { name: "撤回合并", exact: true }).click();
-  await expect(undoRow(page)).toContainText("撤回了：「火光」从「青绫纸」里拆回来，回到原来的位置。");
-  await expect.poll(() => volume(page, world)).toEqual(splitState);
+  await pressSplit(page, "拆分内容独立成章");
+  await hoverBetween(page, P2_END, P3_HEAD);
+  await page.keyboard.press("Escape");
+  await expect(splitButton(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(toolbar(page).locator("[data-split-mode]")).toHaveCount(0);
+  const top = await charBox(page, P2_END, "last");
+  const bottom = await charBox(page, P3_HEAD, "first");
+  const frame = (await editor(page).boundingBox())!;
+  await page.mouse.move(frame.x + frame.width / 2 + 5, (top.bottom + bottom.top) / 2);
+  await expect(splitLine(page)).toHaveCount(0);
 });
 
 test("有没存上的字时拆：那几个字还存不上就先不拆、说一句，一笔拆都不发；存上了再拆，那几个字在拆完的新章里，前一章不多一个字", async ({ page, world }) => {
   test.setTimeout(120_000);
-  const before = await c3(page, world);
   const original = await volume(page, world);
+  const c3Text = original.find((one) => one.title === "青绫纸")!.text;
   const words = "（拆之前刚补、还没存上的一句）";
   await openChapter(page, "青绫纸");
   // 正文那一笔存不上（后端忙）：打的字留在写入链的合并器里等重发。
@@ -229,76 +320,47 @@ test("有没存上的字时拆：那几个字还存不上就先不拆、说一�
   page.on("request", (request) => {
     if (request.method() === "POST" && /^\/api\/chapters\/[^/]+\/split$/.test(new URL(request.url()).pathname)) splits.push(request.url());
   });
-  const tail = before.chapter.text.slice(-6);
-  await clickAfter(page, tail);
+  await charBox(page, "光已经亮了。", "last").then((box) => page.mouse.click(box.right - 1, (box.top + box.bottom) / 2));
+  await expect(editor(page)).toBeFocused();
   await page.keyboard.insertText(words);
   await expect(page.getByRole("alert")).toContainText("正忙着存别的东西");
-  /*
-    后端还忙着就点拆、起名、确认。点「拆成两章」那一下起名框失焦，失焦那一冲（`session.tsx` 的「离开一个字段就是一次提交」）照样存不上，字回到合并器里——
-    拆之前那一道（`settleBeforeStructure`）等到的是「没存上」，不拆。~~起完名先放开 busy 再点确认~~：那样失焦那一冲先把字存好了，那一道拿掉这条也照绿
-    （刀 k3 第一轮：`worker-out/splitmerge/knife-675fad2/`；请求先后见 `probe-k3a/`）。
-  */
-  await clickAfter(page, before.endOfSecond);
-  await splitButton(page).click();
-  const dialog = page.getByRole("dialog", { name: "从光标处拆成两章" });
-  await dialog.getByRole("textbox", { name: "新章名" }).fill("火光");
-  await dialog.getByRole("button", { name: "拆成两章", exact: true }).click();
-  // 拆不拆，确认框都在那一下落定之后才收（`confirmSplit` 等 `splitChapterHere` 回来）：收了再数，拆那一笔要发早发了。
-  await expect(dialog).toHaveCount(0);
+  // 后端还忙着就按下、点线、确认：拆之前那一道（`settleBeforeStructure`）等到的是「没存上」，不拆。
+  await pressSplit(page, "拆分内容独立成章");
+  await hoverBetween(page, P2_END, P3_HEAD);
+  await splitLine(page).click();
+  const confirm = page.getByRole("dialog", { name: "拆分为新章节" });
+  await confirm.getByRole("textbox", { name: "新章节名" }).fill("火光");
+  await confirm.getByRole("button", { name: "拆分", exact: true }).click();
+  // 拆不拆，确认都在那一下落定之后才收：收了再数，拆那一笔要发早发了。
+  await expect(confirm).toHaveCount(0);
   await expect.soft(page.locator("[data-split-note]")).toContainText("还有改动没存上");
   expect.soft(splits).toEqual([]);
   expect.soft((await volume(page, world)).map((one) => one.title)).toEqual(original.map((one) => one.title));
-  // 后端好了：那一笔存上（「重试保存」在就点；自动重试先到也行——等的是书里那一笔，不是那颗按钮，同 `history-take-back.spec.ts`）。
+  // 后端好了：那一笔存上（「重试保存」在就点；自动重试先到也行——等的是书里那一笔，不是那颗按钮）。
   busy = false;
   const retry = page.getByRole("alert").getByRole("button", { name: "重试保存" });
   await expect
     .poll(
       async () => {
         const text = (await volume(page, world)).find((one) => one.title === "青绫纸")?.text;
-        if (text !== `${before.chapter.text}${words}` && (await retry.isVisible())) await retry.click({ timeout: 2_000 }).catch(() => undefined);
+        if (text !== `${c3Text}${words}` && (await retry.isVisible())) await retry.click({ timeout: 2_000 }).catch(() => undefined);
         return text;
       },
       { timeout: 30_000 },
     )
-    .toBe(`${before.chapter.text}${words}`);
-  // 再拆：那几个字在拆出来的新章里。
-  await splitBetweenSecondAndThird(page, world, "火光");
+    .toBe(`${c3Text}${words}`);
+  // 再拆：那几个字在拆出来的新章里（拆没成时按钮还按着，接着点线）。
+  await expect(splitButton(page)).toHaveAttribute("aria-pressed", "true");
+  await hoverBetween(page, P2_END, P3_HEAD);
+  await splitLine(page).click();
+  const again = page.getByRole("dialog", { name: "拆分为新章节" });
+  await again.getByRole("textbox", { name: "新章节名" }).fill("火光");
+  await again.getByRole("button", { name: "拆分", exact: true }).click();
   await expect
     .poll(async () => (await volume(page, world)).find((one) => one.title === "火光")?.text ?? "（还没有这一章）", { timeout: 30_000 })
-    .toBe(`${before.chapter.text.slice(before.cut)}${words}`);
+    .toBe(`${c3Text.slice(CUT_BETWEEN_BEATS)}${words}`);
   expect(splits).toHaveLength(1);
   // 等自动重试那一拍过去：前一章照样只有拆点前那一截（~~重发的那一笔把整章——连同拆走的后半——存回前一章~~）。
   await page.waitForTimeout(5_000);
-  expect((await volume(page, world)).find((one) => one.title === "青绫纸")?.text).toBe(before.chapter.text.slice(0, before.cut));
-});
-
-test("卷里最后一章：「和下一章合并」灰着，悬停、点它都说为什么（不跨卷），一笔不发", async ({ page, world }) => {
-  const original = await volume(page, world);
-  await openChapter(page, "对质");
-  const row = tree(page).locator("[data-chapter-row]").filter({ hasText: "对质" });
-  await row.hover();
-  const merge = row.getByRole("button", { name: "把下一章并进「第6章 对质」", exact: true });
-  await expect(merge).toHaveAttribute("aria-disabled", "true");
-  await expect(merge).toHaveAttribute("title", "这是这一卷的最后一章，后面没有下一章可合（不跨卷合并）。");
-  // 灰着也点得动（同拆章那一颗）。
-  await merge.click({ force: true });
-  await expect(page.locator("[data-merge-note]")).toHaveText(/这是这一卷的最后一章，后面没有下一章可合（不跨卷合并）。/);
-  await expect(page.getByRole("alertdialog", { name: "和下一章合并" })).toHaveCount(0);
-  expect(await volume(page, world)).toEqual(original);
-});
-
-test("UTF-16：emoji、生僻字前后拆——光标停在「前😀后」后面，书里切在那儿（一个字不多不少、不劈字）", async ({ page, world }) => {
-  const text = "前😀后𠀀尾\n第二段";
-  const put = await page.request.put(`${world.baseURL}/api/chapters/c4/text`, { data: { text } });
-  expect(put.ok(), await put.text()).toBe(true);
-  await openChapter(page, "南市");
-  await clickAfter(page, "前😀后");
-  await splitButton(page).click();
-  const dialog = page.getByRole("dialog", { name: "从光标处拆成两章" });
-  await expect(dialog).toContainText("「…前😀后｜𠀀尾 第二段…」");
-  await dialog.getByRole("textbox", { name: "新章名" }).fill("后半");
-  await dialog.getByRole("button", { name: "拆成两章", exact: true }).click();
-  await expect
-    .poll(async () => (await volume(page, world)).filter((one) => one.title === "南市" || one.title === "后半").map((one) => one.text))
-    .toEqual(["前😀后", "𠀀尾\n第二段"]);
+  expect((await volume(page, world)).find((one) => one.title === "青绫纸")?.text).toBe(c3Text.slice(0, CUT_BETWEEN_BEATS));
 });

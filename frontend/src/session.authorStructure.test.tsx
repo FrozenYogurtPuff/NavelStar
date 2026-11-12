@@ -7,7 +7,7 @@ import { chapterStructureOf, manuscriptOf, plannedChapterMerge, plannedChapterSp
 import type { Work } from "./types";
 
 /*
- * 作者自己拆章、合章、撤回一步（EXP-BATCH10 单 29，作者 11-10「允许作者自己合拆章」）——会话那一层（`splitChapterHere` / `mergeWithNextChapter` /
+ * 作者自己拆章、合章、撤回一步（EXP-BATCH10 单 29，作者 11-10「允许作者自己合拆章」）——会话那一层（`splitChapterHere` / `mergeChapterWith`（~~`mergeWithNextChapter`~~，作者 11-12 重做）/
  * `undoAuthorStructure`）。书是 `structureSplit.testkit.ts` 那一本：卷「拆章卷」（vs）里雨夜 sA（三拍）、两段 sB、空章 sC。
  * 后端照请求体现算拆完 / 合完的结构回（新章 id 是会话这一头铸的）。
  */
@@ -142,13 +142,13 @@ describe("作者拆章（splitChapterHere）", () => {
   });
 });
 
-describe("作者合章（mergeWithNextChapter）", () => {
-  it("同一卷里留这一章、下一章接在后面：chapterIds 两章按先后、keepChapterId 是这一章；合成了记成 authorStructureStep", async () => {
+describe("作者合章（mergeChapterWith；作者 11-12 重做，~~mergeWithNextChapter~~）", () => {
+  it("与下一章合并：同一卷里留这一章、下一章接在后面：chapterIds 两章按先后、keepChapterId 是这一章；合成了记成 authorStructureStep", async () => {
     const spy = backend(mergeAnswer);
     const session = live(book);
     let result: AuthorStructureResult | null = null;
     await act(async () => {
-      result = await session().mergeWithNextChapter("sA");
+      result = await session().mergeChapterWith("sA", "next");
     });
     expect((result as AuthorStructureResult | null)?.ok).toBe(true);
     const merge = traffic(spy).find((call) => call.method === "POST" && call.url === "/api/chapters/merge");
@@ -157,12 +157,34 @@ describe("作者合章（mergeWithNextChapter）", () => {
     expect(session().authorStructureStep?.kind).toBe("chapterMerge");
   });
 
-  it("卷里最后一章：不发，交回为什么（不跨卷）", async () => {
+  it("与上一章合并：留前面那一章（上一章），这一章接在它后面：chapterIds [上一章, 这一章]、keepChapterId 是上一章", async () => {
+    const spy = backend(mergeAnswer);
+    const session = live(book);
+    await act(async () => {
+      await session().mergeChapterWith("sB", "previous");
+    });
+    const merge = traffic(spy).find((call) => call.method === "POST" && call.url === "/api/chapters/merge");
+    expect(merge?.body).toEqual({ chapterIds: ["sA", "sB"], keepChapterId: "sA" });
+    expect(session().authorStructureStep?.kind).toBe("chapterMerge");
+  });
+
+  it("卷里第一章「与上一章合并」：不发，交回为什么", async () => {
     const spy = backend(() => undefined);
     const session = live(book);
     let result: AuthorStructureResult | null = null;
     await act(async () => {
-      result = await session().mergeWithNextChapter("sC");
+      result = await session().mergeChapterWith("sA", "previous");
+    });
+    expect(result).toEqual({ ok: false, why: "这是这一卷的第一章，前面没有上一章可合（不跨卷合并）。" });
+    expect(traffic(spy).some((call) => call.url.endsWith("/chapters/merge"))).toBe(false);
+  });
+
+  it("卷里最后一章「与下一章合并」：不发，交回为什么（不跨卷）", async () => {
+    const spy = backend(() => undefined);
+    const session = live(book);
+    let result: AuthorStructureResult | null = null;
+    await act(async () => {
+      result = await session().mergeChapterWith("sC", "next");
     });
     expect(result).toEqual({ ok: false, why: lastInGroupWhy(false) });
     expect(traffic(spy).some((call) => call.url.endsWith("/chapters/merge"))).toBe(false);
@@ -191,7 +213,7 @@ describe("撤回一步（undoAuthorStructure）", () => {
     const spy = backend((url, method) => mergeAnswer(url, method) ?? undoAnswer(200, { revision: 8, restored: mergeBefore })(url, method));
     const session = live(book);
     await act(async () => {
-      await session().mergeWithNextChapter("sA");
+      await session().mergeChapterWith("sA", "next");
     });
     const step = session().authorStructureStep;
     if (step === null) throw new Error("没记下合章那一步");

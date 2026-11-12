@@ -44,6 +44,8 @@ export const DRAFT_HISTORY_LIMIT = 200;
 type Stack = {
   /** 这摞快照是哪一章的。换章整摞重来——撤销撤到别的章去是最坏的一种「有反应」。 */
   chapterId: string | null;
+  /** 同 `useDraftHistory` 的 `resetKey`：变了整摞重来。 */
+  resetKey: number;
   entries: readonly string[];
   index: number;
   /** 最近一次落格的时刻。撤销 / 重做之后归 `NEVER`，让下一次输入必定另起一格。 */
@@ -60,6 +62,7 @@ export type DraftHistory = {
 export function useDraftHistory({
   chapterId,
   text,
+  resetKey = 0,
   onRestore,
   pauseMs = DRAFT_HISTORY_PAUSE_MS,
   limit = DRAFT_HISTORY_LIMIT,
@@ -67,6 +70,11 @@ export function useDraftHistory({
 }: {
   chapterId: string | null;
   text: string;
+  /**
+   * 变一次就把这一摞清成只剩眼前这一份（同换章）。拆章 / 合章 / 撤销它们落地时用（作者 11-12 重做拆合，单子 order-split-merge-redesign）：那几下是
+   * 「结构」的一步，撤销走拆合自己那一条（`/chapters/structure-undo`）；留在这一摞里的话 ⌘Z 会把合进来的字当一次打字撤掉，书里那一章却已经没了。
+   */
+  resetKey?: number;
   /** 把这一格的文本交回去。唯一的写入口仍然是 `session.setDraftText`。 */
   onRestore: (text: string) => void;
   pauseMs?: number;
@@ -75,6 +83,7 @@ export function useDraftHistory({
 }): DraftHistory {
   const [stack, setStack] = useState<Stack>(() => ({
     chapterId,
+    resetKey,
     entries: [text],
     index: 0,
     lastAt: NEVER,
@@ -91,8 +100,8 @@ export function useDraftHistory({
 
   useEffect(() => {
     setStack((previous) => {
-      if (previous.chapterId !== chapterId) {
-        return { chapterId, entries: [text], index: 0, lastAt: NEVER };
+      if (previous.chapterId !== chapterId || previous.resetKey !== resetKey) {
+        return { chapterId, resetKey, entries: [text], index: 0, lastAt: NEVER };
       }
       // 撤销 / 重做自己造成的那一次变化在这里止步：当前这一格就是它。
       if (previous.entries[previous.index] === text) return previous;
@@ -112,12 +121,13 @@ export function useDraftHistory({
       const trimmed = overflow > 0 ? entries.slice(overflow) : entries;
       return {
         chapterId,
+        resetKey,
         entries: trimmed,
         index: trimmed.length - 1,
         lastAt: at,
       };
     });
-  }, [chapterId, limit, pauseMs, text]);
+  }, [chapterId, limit, pauseMs, resetKey, text]);
 
   /**
    * 走一格。**先置状态再交文本**，两句都在事件处理里而不是在 `setStack` 的更新函数
