@@ -52,12 +52,13 @@ export type RunErrorCode =
 
 /** 每一类那一句（同 `contracts/run-errors.json` 的 `backend`，`errors.test.ts` 逐字比）。界面照 code 摆这一句，不用后端 `message` 那一份。 */
 export const RUN_ERROR_SENTENCES: Readonly<Record<RunErrorCode, string>> = {
-  empty_reply: "这一轮模型没有给出回复，常见于一轮读的内容太多。可以缩小范围（少读几章、先不读设定卡）再问一次。",
-  context_too_long: "这一轮带的内容超过了模型能接受的长度。缩小范围再问，或换一个长上下文的模型。",
-  provider_auth: "服务商拒绝了这次请求：密钥可能不对、过期，或这个模型没开通。去「项目设置 · 模型」看一眼。",
-  provider_not_found: "服务商找不到这个模型：模型名可能不对，或者这个接口没开通它。去「项目设置 · 模型」看一眼。",
-  provider_rate_limit: "请求太频繁或额度用完了，稍等再试。",
-  provider_unavailable: "服务商那边出错或超时了，稍后再问一次。",
+  // 单 copy-pass B 段（be COPYB ae783eb 改了合同 backend 那一节，这里照抄）。
+  empty_reply: "模型未返回回复，常见原因是读取的内容过多。请缩小范围（少读几章、先不读设定卡）后重试。",
+  context_too_long: "本轮内容超出了模型可接受的长度。请缩小范围后重试，或换用上下文更长的模型。",
+  provider_auth: "服务商拒绝了请求：密钥可能有误或已过期，或该模型未开通。请在「项目设置 · 模型」中检查。",
+  provider_not_found: "服务商找不到该模型：模型名称可能有误，或该接口未开通此模型。请在「项目设置 · 模型」中检查。",
+  provider_rate_limit: "请求过于频繁或额度已用完，请稍后重试。",
+  provider_unavailable: "服务暂时无法响应，请稍后重试。",
   // 单 33 第二步返修 b（作者 11-11 批的原句，be `run_errors.py` / 合同 run-errors.json 同一句）；~~「这条对话已经太长了，模型接不下。压缩一下前面的轮次，或者开一个新对话接着聊。」~~
   thread_too_long: "对话长度已超出模型的上下文窗口。请压缩之前的轮次，或新建对话继续。",
 };

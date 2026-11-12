@@ -364,7 +364,7 @@ describe("大纲 · 撤回（发反向的真写入）", () => {
     fireEvent.keyDown(screen.getByRole("tree", { name: "故事线大纲" }), { key: "z", metaKey: true });
     await settle();
     expect(server.log.at(-1)).toEqual({ method: "POST", path: "/tombstones/tomb-1/restore", body: undefined });
-    expect(screen.getByRole("status")).toHaveTextContent("复原不了：它原来的上级节点已经没了");
+    expect(screen.getByRole("status")).toHaveTextContent("撤回删除失败：原来的上级节点已被删除。");
     expect(titles()).toEqual(before);
     expect(server.node("n4")).toBeUndefined();
   });

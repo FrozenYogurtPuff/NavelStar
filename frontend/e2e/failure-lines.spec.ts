@@ -34,11 +34,11 @@ const test = base.extend<{ world: World }>({
 });
 test.use({ viewport: { width: 1440, height: 1000 } });
 
-/** 同一个 409：后端拿不回时那一句（be-strings 第五节的原话）。 */
-const SENTENCE = "复原不了：连带删掉的关系卡，另一头的卡已经没了";
-const CONFLICT = (error: string) => ({ status: 409, contentType: "application/json", body: JSON.stringify({ error, detail: SENTENCE }) });
-/** 撤回时那一条删除记录已经不在了：后端 404 的那一句（单 copy-pass A 段 be 第 2 条，不带「墓碑」）。 */
-const GONE_SENTENCE = "这条删除记录已经不在了。";
+/** 后端拿不回时那一句：只放原因句、不带前缀（CONTROL 11-12：前缀一律前端加；~~「复原不了：……」~~）。 */
+const SENTENCE = "一并删除的关系卡另一端的设定卡已被删除。";
+const CONFLICT = (error: string, detail: string) => ({ status: 409, contentType: "application/json", body: JSON.stringify({ error, detail }) });
+/** 撤回时那一条删除记录已经不在了：后端 404 的那一句（单 copy-pass A 段 be 第 2 条不带「墓碑」；B 段 be COPYB 改成这一句）。 */
+const GONE_SENTENCE = "这条删除记录不存在。";
 
 async function api(world: World, method: string, route: string, body?: unknown): Promise<unknown> {
   const response = await fetch(`${world.backendBase}${route}`, {
@@ -89,13 +89,13 @@ async function failRestore(page: Page, answer: { status: number; contentType: st
 
 test("同一个 409，时间线「拿回」：没能拿回：{后端那一句}。", async ({ page, world }) => {
   await api(world, "DELETE", "/chapters/c2?tombstone=1");
-  await failRestore(page, CONFLICT("already_modified"));
+  await failRestore(page, CONFLICT("already_modified", SENTENCE));
   await page.goto("/");
   const history = await openHistory(page);
   await history.locator("[data-deletion-id]").filter({ hasText: "名册" }).click();
   await history.locator("[data-deletion-restore]").click();
   const notice = history.getByRole("status").first();
-  await expect(notice).toHaveText(`撤回删除失败：${SENTENCE}。`);
+  await expect(notice).toHaveText(`撤回删除失败：${SENTENCE}`);
   await shoot(history, "1-409-timeline.png");
 });
 
@@ -104,9 +104,9 @@ test("同一个 409，删完底下那一条「撤回删除」：撤回删除失�
   await openWrite(page);
   await deleteChapterInTree(page, "c2");
   await expect.poll(async () => ((await api(world, "GET", "/work")) as { chapters: { id: string }[] }).chapters.some((one) => one.id === "c2")).toBe(false);
-  await failRestore(page, CONFLICT("already_modified"));
+  await failRestore(page, CONFLICT("already_modified", SENTENCE));
   await undoBar(page).getByRole("button", { name: "撤回删除「第2章 名册」", exact: true }).click();
-  await expect(undoBar(page).locator("[data-delete-undo-note]")).toHaveText(`撤回删除失败：${SENTENCE}。`);
+  await expect(undoBar(page).locator("[data-delete-undo-note]")).toHaveText(`撤回删除失败：${SENTENCE}`);
   await shoot(undoBar(page), "2-409-undo-bar.png");
 });
 
@@ -115,7 +115,7 @@ test("同一个 409，「只恢复当前项」：没能拿回：{后端那一句
   await api(world, "POST", "/history", { label: "早上" });
   await api(world, "PUT", "/cards/concept/k1/text", { timePointId: null, text: "现在的说明。" });
   await page.route("**/api/history/*/take-back*", async (route) => {
-    if (route.request().method() === "POST") await route.fulfill(CONFLICT("cannot_take_back"));
+    if (route.request().method() === "POST") await route.fulfill(CONFLICT("cannot_take_back", SENTENCE));
     else await route.fallback();
   });
   await page.goto("/");
@@ -127,7 +127,7 @@ test("同一个 409，「只恢复当前项」：没能拿回：{后端那一句
   const dialog = page.getByRole("dialog", { name: "只恢复当前项" });
   await expect(dialog.locator("[data-take-back-action]")).toBeVisible();
   await dialog.locator("[data-take-back-run]").click();
-  await expect(dialog.locator("[data-take-back-note]")).toHaveText(`恢复失败：${SENTENCE}。`);
+  await expect(dialog.locator("[data-take-back-note]")).toHaveText(`恢复失败：${SENTENCE}`);
   await shoot(dialog, "3-409-take-back.png");
 });
 

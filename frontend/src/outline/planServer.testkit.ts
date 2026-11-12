@@ -169,15 +169,15 @@ export function stubPlanServer(work: Work) {
     }
     if (method === "POST" && (hit = /^\/tombstones\/([^/]+)\/restore$/.exec(path)) !== null) {
       const held = tombstones.get(decodeURIComponent(hit[1]));
-      if (held === undefined) return json(404, { error: "not_found", detail: "这条删除记录已经不在了。" });
+      if (held === undefined) return json(404, { error: "not_found", detail: "这条删除记录不存在。" });
       if (held.restored) return json(409, { error: "already_restored", detail: "这一份已经复原过了" });
       const ids = new Set(held.removed.map((node) => node.id));
       const root = held.removed.find((node) => node.parentId === null || !ids.has(node.parentId))!;
       if (nodes.some((node) => ids.has(node.id))) {
-        return json(409, { error: "already_modified", detail: "复原不了：这些节点的 id 已经被别的节点占了" });
+        return json(409, { error: "already_modified", detail: "这些计划节点的 id 已被其他节点占用。" });
       }
       if (root.parentId !== null && !nodes.some((node) => node.id === root.parentId)) {
-        return json(409, { error: "already_modified", detail: "复原不了：它原来的上级节点已经没了" });
+        return json(409, { error: "already_modified", detail: "原来的上级节点已被删除。" });
       }
       held.restored = true;
       nodes = [...insertNodeAt(nodes, { ...root }, root.position), ...held.removed.filter((node) => node.id !== root.id)];

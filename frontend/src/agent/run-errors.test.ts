@@ -34,7 +34,8 @@ const contract = JSON.parse(contractRaw) as {
   };
 };
 
-const CHECK_THE_BACKEND = "后端还在不在";
+// 单 copy-pass B 段：~~后端还在不在~~（合同 frontend 那几句同一笔改）。
+const CHECK_THE_BACKEND = "本机服务是否在运行";
 
 describe("几句话和合同逐字一样（contracts/run-errors.json）", () => {
   it("后端那几类", () => {
@@ -147,6 +148,8 @@ describe("连不上后端：只有这一类说「一直这样就先看看后端�
       classifyChatFailure(409, { detail: "服务端拒绝了这次协作请求" }),
       classifyChatFailure(500, null),
     ];
+    // 这个词确实在连不上那一句里（不然下面那条否定式扫到什么都说合规）。
+    expect(UNREACHABLE_REMEDY).toContain(CHECK_THE_BACKEND);
     for (const failure of others) {
       expect(`${failure.message}${failure.remedy ?? ""}`, failure.kind).not.toContain(CHECK_THE_BACKEND);
     }

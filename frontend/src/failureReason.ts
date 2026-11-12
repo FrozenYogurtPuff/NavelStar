@@ -27,7 +27,10 @@ export function endSentence(text: string): string {
   return /[。！？]$/.test(text) ? text : `${text}。`;
 }
 
-/** 失败句：「{前缀}{原因}」收成一句，句号只有一个（`endSentence`）。 */
+/**
+ * 失败句：「{前缀}{原因}」收成一句，句号只有一个（`endSentence`）。前缀一律这里加，后端那句只放原因（CONTROL 11-12）——
+ * ~~原因已带同一个前缀就不叠~~（下游补丁不留，be 在源头去掉了 detail / why / plain 里的「撤回删除失败：」）。
+ */
 export function failedLine(prefix: string, reason: string): string {
   return endSentence(`${prefix}${reason}`);
 }

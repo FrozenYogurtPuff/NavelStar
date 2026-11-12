@@ -100,7 +100,7 @@ test("两次都 503：报错那一句前面带「已自动重试 1 次。」、�
   await composer(page).fill("把青绫抵司那一段收紧一点");
   await page.getByRole("button", { name: "发送", exact: true }).click();
   const failure = rounds(page).first().locator("[data-round-failure]");
-  await expect(failure).toContainText("已自动重试 1 次。服务商那边出错或超时了，稍后再问一次。", { timeout: 30_000 });
+  await expect(failure).toContainText("已自动重试 1 次。服务暂时无法响应，请稍后重试。", { timeout: 30_000 });
   await expect(rounds(page).first().getByRole("button", { name: "重试", exact: true })).toBeVisible();
   // 「正在自动重试」那一行收了（失败那一句已经说了重试过）。
   await expect(rounds(page).first().locator('[data-auto-retry="retrying"]')).toHaveCount(0);

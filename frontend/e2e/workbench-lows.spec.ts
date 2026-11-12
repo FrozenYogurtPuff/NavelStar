@@ -167,7 +167,7 @@ test("B7 ⌘Z：删一张带 2 条关系的卡 → ⌘Z → 卡、描述版本�
 
   await row.hover();
   await page.getByRole("button", { name: "删除 沈砚", exact: true }).click();
-  await expect(undoLine).toContainText("删掉了「沈砚」，连带 2 张关系卡。");
+  await expect(undoLine).toContainText("已删除「沈砚」（连同 2 张关系卡）。");
   await expect.poll(() => readConceptSetFromDisk(world.packagePath, "k1", related).concept).toBeNull();
   const gone = readConceptSetFromDisk(world.packagePath, "k1", related);
   expect([gone.snapshots, gone.fieldValues, gone.relations, gone.relationSnapshots, gone.relationFieldValues].every((rows) => rows.length === 0)).toBe(true);
@@ -176,7 +176,7 @@ test("B7 ⌘Z：删一张带 2 条关系的卡 → ⌘Z → 卡、描述版本�
 
   await pressUndo();
   await expect.poll(() => readConceptSetFromDisk(world.packagePath, "k1", related)).toEqual(before);
-  await expect(undoLine).toContainText("「沈砚」回来了，连同 2 张关系卡。");
+  await expect(undoLine).toContainText("已撤回删除「沈砚」（连同 2 张关系卡）。");
   await expect(row).toBeVisible();
   await page.screenshot({ path: resolve(SHOTS, "b7-undo-restored.png") });
 

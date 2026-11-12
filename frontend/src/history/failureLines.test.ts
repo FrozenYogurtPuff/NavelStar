@@ -25,7 +25,8 @@ import {
  */
 
 const fail = (kind: string, detail: string): WriteFailure => ({ kind, detail });
-const SENTENCE = "复原不了：连带删掉的关系卡，另一头的卡已经没了";
+/** 后端一条原因：只放原因句、不带前缀（CONTROL 11-12：撤回删除、只恢复当前项都是这样，前缀前端加）。 */
+const SENTENCE = "一并删除的关系卡另一端的设定卡已被删除。";
 const NOW = new Date("2026-11-12T10:00:00");
 
 describe("三处的失败原因：后端那一句原样", () => {
@@ -37,13 +38,13 @@ describe("三处的失败原因：后端那一句原样", () => {
 
   it("三处同一个 409：只差前缀", () => {
     const failure = fail("already_modified", SENTENCE);
-    expect(actionFailedLine(RESTORE_FAILED, failure)).toBe(`撤回删除失败：${SENTENCE}。`);
-    expect(actionFailedLine(UNDO_FAILED, failure)).toBe(`撤回删除失败：${SENTENCE}。`);
-    expect(actionFailedLine(TAKE_BACK_FAILED, failure)).toBe(`恢复失败：${SENTENCE}。`);
+    expect(actionFailedLine(RESTORE_FAILED, failure)).toBe(`撤回删除失败：${SENTENCE}`);
+    expect(actionFailedLine(UNDO_FAILED, failure)).toBe(`撤回删除失败：${SENTENCE}`);
+    expect(actionFailedLine(TAKE_BACK_FAILED, failure)).toBe(`恢复失败：${SENTENCE}`);
   });
 
-  it("404 后端给了中文（这条删除记录已经不在了）：原样；给的是英文：「内容已不存在。」", () => {
-    expect(actionFailedLine(UNDO_FAILED, fail("not_found", "这条删除记录已经不在了。"))).toBe("撤回删除失败：这条删除记录已经不在了。");
+  it("404 后端给了中文（这条删除记录不存在。）：原样；给的是英文：「内容已不存在。」", () => {
+    expect(actionFailedLine(UNDO_FAILED, fail("not_found", "这条删除记录不存在。"))).toBe("撤回删除失败：这条删除记录不存在。");
     expect(actionFailedLine(RESTORE_FAILED, fail("not_found", "history version does not exist"))).toBe("撤回删除失败：内容已不存在。");
   });
 
@@ -98,7 +99,7 @@ describe("两个句号的守卫", () => {
     fail("invalid_response", "此项历史的响应形状不对。"),
     fail("invalid_package", "manual history label is required"),
     fail("not_found", "no such version"),
-    fail("not_found", "这条删除记录已经不在了。"),
+    fail("not_found", "这条删除记录不存在。"),
     fail("already_modified", SENTENCE),
     fail("http_500", "Internal Server Error"),
     fail("unreachable", ""),

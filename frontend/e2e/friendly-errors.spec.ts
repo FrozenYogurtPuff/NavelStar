@@ -85,9 +85,9 @@ test("服务商回一块都没有的流：摆「模型没有给出回复」那�
   provider.fail("empty");
   await open(page, world, provider);
   await send(page, "审一下这几章");
-  await expect(sidebar(page).getByText("这一轮模型没有给出回复，常见于一轮读的内容太多。可以缩小范围（少读几章、先不读设定卡）再问一次。", { exact: true }))
+  await expect(sidebar(page).getByText("模型未返回回复，常见原因是读取的内容过多。请缩小范围（少读几章、先不读设定卡）后重试。", { exact: true }))
     .toBeVisible({ timeout: 30_000 });
-  await expect(failure(page)).not.toContainText("后端还在不在");
+  await expect(failure(page)).not.toContainText("本机服务是否在运行");
   // 原文收在「详情」里：点开之前看不见。
   await expect(sidebar(page).getByText("Streamed response ended without content or tool calls")).toBeHidden();
   expect(await detailOf(page)).toContain("Streamed response ended without content or tool calls");
@@ -98,9 +98,9 @@ test("服务商回 401：摆密钥那一句，详情里是 401 和服务商的�
   provider.fail({ status: 401, body: { error: { message: "Incorrect API key provided: sk-…", type: "invalid_request_error", code: "invalid_api_key" } } });
   await open(page, world, provider);
   await send(page, "说一句");
-  await expect(sidebar(page).getByText("服务商拒绝了这次请求：密钥可能不对、过期，或这个模型没开通。去「项目设置 · 模型」看一眼。", { exact: true }))
+  await expect(sidebar(page).getByText("服务商拒绝了请求：密钥可能有误或已过期，或该模型未开通。请在「项目设置 · 模型」中检查。", { exact: true }))
     .toBeVisible({ timeout: 30_000 });
-  await expect(failure(page)).not.toContainText("后端还在不在");
+  await expect(failure(page)).not.toContainText("本机服务是否在运行");
   const detail = await detailOf(page);
   expect(detail).toContain("status=401");
   expect(detail).toContain("Incorrect API key provided");
@@ -152,7 +152,7 @@ test("流的格式不对（前端校验器报错那一类）：摆「格式乱�
     await send(page, "说一句");
     await expect(sidebar(page).getByText("回复格式错误，重试通常可以解决；如果一直出现，请将详情反馈给我们。", { exact: true }))
       .toBeVisible({ timeout: 30_000 });
-    await expect(failure(page)).not.toContainText("后端还在不在");
+    await expect(failure(page)).not.toContainText("本机服务是否在运行");
     expect(await detailOf(page)).toContain("Cannot send 'TEXT_MESSAGE_CONTENT' event");
   } finally {
     await closed(server);

@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { deleteWithUndo } from "../history/deleteUndo";
+import { failedLine } from "../failureReason";
 import { fetchCardCategoryDeleteImpact, type CardCategoryDeleteImpact, type CardCategoryFieldsImpact } from "../api/writes";
 import { setAppearance, useWorldNowOnly } from "../appearance";
 import { liveCategoryAddOf, liveCategoryChanges, type LiveCategoryAdd, type LiveCategoryChange } from "../cardCategoryLive";
@@ -175,17 +176,19 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
     if (top === null || session.liveLocked) return;
     setDeletes((held) => held.slice(0, -1));
     const { concept, relations } = top.removed;
-    // 删除那一笔没存上、回滚了：卡本来就还在，没有东西要复原（同大纲「那次删除没有存上，节点还在。」）。
+    // 删除那一笔没存上、回滚了：卡本来就还在，没有东西要复原（同大纲「删除未保存，节点仍在。」）。
     if (session.bookWork.concepts.some((card) => card.id === concept.id)) {
-      setNote("那次删除没有存上，卡还在。");
+      setNote("删除未保存，卡仍在。");
       return;
     }
     const tombstone = top.tombstone;
     session.restoreConcept(() => tombstone.id ?? null, top.removed, (outcome, detail) => {
+      // 单 copy-pass B 段：同底下那一条（`history/deleteUndo.ts`）——成功「已撤回删除「X」。」，失败「撤回删除失败：{原因}」，后端那句只是原因、前缀这里加。
+      // ~~「X」回来了，连同 N 张关系卡。~~ ~~删掉之后这几张卡又被改过，没法原样撤回。~~
       setNote(
         outcome === "restored"
-          ? `「${concept.title}」回来了${relations.length > 0 ? `，连同 ${relations.length} 张关系卡` : ""}。`
-          : detail || "删掉之后这几张卡又被改过，没法原样撤回。",
+          ? `已撤回删除「${concept.title}」${relations.length > 0 ? `（连同 ${relations.length} 张关系卡）` : ""}。`
+          : failedLine("撤回删除失败：", detail || "删除之后这几张卡又被修改过。"),
       );
     });
   };
@@ -216,8 +219,9 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
         },
       });
       setDeletes((held) => [...held, { at: nextUndoStamp(), removed, tombstone }]);
-      const also = removed.relations.length > 0 ? `，连带 ${removed.relations.length} 张关系卡` : "";
-      setNote(`删掉了「${removed.concept.title}」${also}。`);
+      // 单 copy-pass B 段：同底下那一条「已删除「X」」（~~删掉了「X」，连带 N 张关系卡。~~）。
+      const also = removed.relations.length > 0 ? `（连同 ${removed.relations.length} 张关系卡）` : "";
+      setNote(`已删除「${removed.concept.title}」${also}。`);
     } else if (window.confirm(`删除「${relationLabel(currentWork, row.card)}」？`)) {
       // 关系卡带墓碑删、记一笔（单 31 第一步，~~不带墓碑、没有撤回~~：findings R10）：删完底下「撤回删除」/ ⌘Z。
       const card = row.card;

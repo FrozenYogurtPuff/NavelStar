@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import {
   ALREADY_RESTORED,
   CANNOT_RESTORE_NOW,
+  CANNOT_RESTORE_PREFIX,
   DEPENDENCY_UNRESTORABLE,
   RESTORE_DELETION,
   RESTORING_DELETION,
@@ -13,7 +14,7 @@ import {
   restoreWithDependencies,
   type TimelineDeletion,
 } from "./timeline";
-import { clockLabel, rowClock } from "./versions";
+import { clockLabel, failedLine, rowClock } from "./versions";
 
 /**
  * 时间线上的删除那一种（单 31 第一步；话在 `timeline.ts`）：列表里一行、右边的详情。
@@ -116,7 +117,8 @@ export function DeletionDetail({
         ) : (
           <div className="w-full">
             <p data-deletion-why="" className="text-[13px] leading-6 text-[#9a5a00]">
-              {entry.why ?? CANNOT_RESTORE_NOW}
+              {/* 后端那句只是原因（CONTROL 11-12：前缀一律前端加），这里说「无法撤回删除：{原因}」；后端没说为什么时那一句。 */}
+              {entry.why === null ? CANNOT_RESTORE_NOW : failedLine(CANNOT_RESTORE_PREFIX, entry.why)}
             </p>
             {pending && (
               <div data-deletion-depends="" className="mt-3 rounded-lg border border-[#ece5dc] bg-white/60 px-3 py-2">

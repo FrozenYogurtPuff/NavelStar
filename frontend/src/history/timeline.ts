@@ -193,3 +193,5 @@ export const restoreWithDependencies = (count: number): string => `撤回删除�
 export const DEPENDENCY_UNRESTORABLE = "（无法撤回删除）";
 /** 拿不回、后端又没说为什么时那一句。 */
 export const CANNOT_RESTORE_NOW = "现在无法撤回删除。";
+/** 拿不回、后端说了为什么时那一句的前缀：「无法撤回删除：{原因}」（后端 `why` 只放原因句，CONTROL 11-12）。 */
+export const CANNOT_RESTORE_PREFIX = "无法撤回删除：";

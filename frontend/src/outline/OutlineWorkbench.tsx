@@ -1,4 +1,5 @@
 import { deleteWithUndo, deleteWithUndoAsync } from "../history/deleteUndo";
+import { failedLine } from "../failureReason";
 import {
   createContext,
   Fragment,
@@ -1414,7 +1415,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       return;
     }
     remember({ kind: "delete", root: { ...node }, removed, tombstone, focus: { id: node.id, field: "title", caret: "end" } });
-    say(`删掉了「${node.title.trim() || "未命名节点"}」。⌘Z 撤回。`);
+    // 单 copy-pass B 段：~~删掉了「X」。⌘Z 撤回。~~
+    say(`已删除「${node.title.trim() || "未命名节点"}」。按 ⌘Z 撤回删除。`);
     keepKeyboard();
   };
 
@@ -1437,11 +1439,11 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       case "delete": {
         if (direction === "undo") {
           // 删除那一笔没存上、回滚了：节点本来就还在，没有东西要复原。
-          if (model.findNode(present, step.root.id) !== undefined) return refusal("那次删除没有存上，节点还在。");
+          if (model.findNode(present, step.root.id) !== undefined) return refusal("删除未保存，节点仍在。");
           const hold = step.tombstone;
           session.restorePlanNode(() => hold.id ?? null, step.removed, (outcome, detail) => {
-            // 后端那句是人话（「复原不了：它原来那一组兄弟的次序变过了」）；没带话才用这一句顶上。
-            if (outcome === "modified") say(detail || "删掉之后这一块又被改过，没法原样撤回。");
+            // 后端那句是整句（单 copy-pass B 段起「撤回删除失败：{原因}。」，~~「复原不了：……」~~）；没带话才用这一句顶上。
+            if (outcome === "modified") say(failedLine("撤回删除失败：", detail || "删除之后这一项又被修改过。"));
           });
           return undefined;
         }

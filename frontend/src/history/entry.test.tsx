@@ -114,12 +114,13 @@ describe("还原之后的回执", () => {
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent("还原前的内容已保存为版本「还原前 · 14:02」");
 
-    // 这条横幅的文案在 `VariantA` 里，面板那条扫描盖不到它。防混第 4 条同样适用。
+    // 这条横幅的文案在 `VariantA` 里，面板那条扫描盖不到它。防混第 4 条同样适用——作者 11-12 改（单 copy-pass B 段）：~~不许单独的「版本」~~，
+    // 存下来的一份就叫「版本」，反过来守「一份 / 存档」那几种老叫法不再出现。
     const words = `${notice.textContent ?? ""} ${[...notice.querySelectorAll("[aria-label]")]
       .map((node) => node.getAttribute("aria-label") ?? "")
       .join(" ")}`;
     expect(words).toContain("历史版本");
-    expect(words.split("历史版本").join("").includes("版本")).toBe(false);
+    expect(words).not.toMatch(/一份|存档/);
 
     // 撤销就在那个面板里，别让作者自己想起来去哪儿找。
     fireEvent.click(within(notice).getByRole("button", { name: "打开历史版本" }));

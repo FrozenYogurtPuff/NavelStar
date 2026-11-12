@@ -1404,7 +1404,7 @@ describe("卡片那一列删掉的概念卡 ⌘Z 拿回来（EXP-BATCH4 单 20 �
 
     deleteFromList("沈砚");
     expect(rowNames()).not.toContain("沈砚");
-    expect(undoLine()).toHaveTextContent("删掉了「沈砚」，连带 2 张关系卡。");
+    expect(undoLine()).toHaveTextContent("已删除「沈砚」（连同 2 张关系卡）。");
     expect(within(undoLine()!).getByRole("button", { name: "撤回删除「沈砚」" })).toBeTruthy();
     // 撤回那一笔排在删除后面：轮到它时墓碑 id 已经交回来了（`onTombstone`）。
     undoKey();
@@ -1416,11 +1416,11 @@ describe("卡片那一列删掉的概念卡 ⌘Z 拿回来（EXP-BATCH4 单 20 �
     expect(related.map((id) => server.relation(id))).toEqual(relationsBefore);
     expect(snapshot()).toEqual(before);
     expect(rowNames()).toContain("沈砚");
-    expect(undoLine()).toHaveTextContent("「沈砚」回来了，连同 2 张关系卡。");
+    expect(undoLine()).toHaveTextContent("已撤回删除「沈砚」（连同 2 张关系卡）。");
     expect(session().writeError).toBeNull();
   });
 
-  it("复原不了（删掉之后这张卡的 id 又被占了）：说后端那句人话，一张不放、书不变，不算写失败", async () => {
+  it("撤回删除失败（删掉之后这张卡的 id 又被占了）：说「撤回删除失败：{后端那句原因}」，一张不放、书不变，不算写失败", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const { server } = open();
     deleteFromList("沈砚");
@@ -1433,7 +1433,7 @@ describe("卡片那一列删掉的概念卡 ⌘Z 拿回来（EXP-BATCH4 单 20 �
     undoKey();
     await settle();
     expect(restores(server)).toHaveLength(1);
-    expect(undoLine()).toHaveTextContent("复原不了：这张卡的 id 已经被别的卡占了");
+    expect(undoLine()).toHaveTextContent("撤回删除失败：这张设定卡的 id 已被其他设定卡占用。");
     expect(snapshot()).toEqual(after);
     expect(server.concept("k1")?.title).toBe("占位");
     expect(server.relation("rel1")).toBeUndefined();
@@ -1444,7 +1444,7 @@ describe("卡片那一列删掉的概念卡 ⌘Z 拿回来（EXP-BATCH4 单 20 �
     expect(restores(server)).toHaveLength(1);
   });
 
-  it("删除那一笔没存上（回滚了）：⌘Z 说「那次删除没有存上，卡还在。」、不发复原", async () => {
+  it("删除那一笔没存上（回滚了）：⌘Z 说「删除未保存，卡仍在。」、不发复原", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const { server } = open();
     server.fail((one) => one.method === "DELETE" && one.path === "/concepts/k1");
@@ -1454,7 +1454,7 @@ describe("卡片那一列删掉的概念卡 ⌘Z 拿回来（EXP-BATCH4 单 20 �
     undoKey();
     await settle();
     expect(restores(server)).toHaveLength(0);
-    expect(undoLine()).toHaveTextContent("那次删除没有存上，卡还在。");
+    expect(undoLine()).toHaveTextContent("删除未保存，卡仍在。");
   });
 
   it("一叠：先删程录事、再删北衙 → ⌘Z 先拿回北衙，再按一下拿回程录事；焦点在打字的框里按 ⌘Z 不撤", async () => {

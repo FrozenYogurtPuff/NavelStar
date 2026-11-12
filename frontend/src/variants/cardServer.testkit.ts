@@ -200,14 +200,14 @@ export function stubCardServer(work: Work) {
     }
     if (method === "POST" && (hit = /^\/tombstones\/([^/]+)\/restore$/.exec(path)) !== null) {
       const held = tombstones.get(decodeURIComponent(hit[1]));
-      if (held === undefined) return json(404, { detail: "这条删除记录已经不在了。" });
+      if (held === undefined) return json(404, { detail: "这条删除记录不存在。" });
       if (held.spent) return json(409, { error: "already_restored", detail: "这一份已经复原过了" });
       if (concepts.some((card) => card.id === held.concept.id)) {
-        return json(409, { error: "already_modified", detail: "复原不了：这张卡的 id 已经被别的卡占了" });
+        return json(409, { error: "already_modified", detail: "这张设定卡的 id 已被其他设定卡占用。" });
       }
       const ends = new Set([held.concept.id, ...concepts.map((card) => card.id)]);
       if (held.relations.some((card) => !ends.has(card.aId) || !ends.has(card.bId))) {
-        return json(409, { error: "already_modified", detail: "复原不了：连带删掉的关系卡，另一头的卡已经没了" });
+        return json(409, { error: "already_modified", detail: "一并删除的关系卡另一端的设定卡已被删除。" });
       }
       held.spent = true;
       concepts = [...concepts, clone(held.concept)];
