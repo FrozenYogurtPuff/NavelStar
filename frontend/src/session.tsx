@@ -90,6 +90,9 @@ import {
   mergeChapters as mergeChaptersWrite,
   splitBeat as splitBeatWrite,
   splitChapter as splitChapterWrite,
+  splitChapterIntoNext as splitChapterIntoNextWrite,
+  type ChapterSplitIntoNextChange,
+  type ChapterStructureUndoResponse,
   type BeatMergeBody,
   type BeatSplitBody,
   type ChapterMergeBody,
@@ -136,7 +139,10 @@ import {
   isChapterShaped,
   landBeatGroups,
   landChapters,
+  landPairBeatGroups,
+  landPairChapters,
   landTextRefs,
+  type ChapterPairStructure,
   type Structure,
 } from "./manuscriptStructure";
 import {
@@ -148,7 +154,7 @@ import {
   type WriteDescription,
   type WriteStatus,
 } from "./api/writeQueue";
-import { mergeTarget } from "./chapterSplit";
+import { chaptersInBookOrder, mergeTargets, nextInBook, type MergeSide } from "./chapterSplit";
 import { work as sampleWork } from "./fixture";
 import { ulid } from "./ids";
 import {
@@ -1734,12 +1740,20 @@ export type Session = {
    */
   authorStructureStep: AuthorStructureStep | null;
   /**
-   * 作者从光标处把一章拆成两章（`chapterSplit.ts` 的 `splitPointAt` 算拆点）：先等全应用的写入落定（没存上就不拆，交回为什么），核屏幕上的正文还是算拆点时
+   * 作者把一章拆成两章（拆点是作者点的那条线、两段之间，`chapterSplit.ts` 的 `splitCandidates`）：先等全应用的写入落定（没存上就不拆，交回为什么），核屏幕上的正文还是点线时
    * 那一份（`expectText`），再走 `splitChapter` 那一条（新章 id 这里铸）。拆成了记成 `authorStructureStep`，交回那一下的回包。
    */
   splitChapterHere: (chapterId: string, offset: number, newTitle: string, expectText: string) => Promise<AuthorStructureResult>;
-  /** 作者把一章和同一卷里的下一章合并（留这一章，下一章的字接在后面，`chapterSplit.ts` 的 `mergeTarget`）。同 `splitChapterHere`：先等写入落定，记成 `authorStructureStep`。 */
-  mergeWithNextChapter: (chapterId: string) => Promise<AuthorStructureResult>;
+  /**
+   * 作者把一章和同一卷里的上一章 / 下一章合并（作者 11-12 重做；~~只和下一章合，`mergeWithNextChapter`~~）：一律留前面那一章，后面那一章的字接在后面
+   * （`chapterSplit.ts` 的 `mergeTargets`）。同 `splitChapterHere`：先等写入落定，记成 `authorStructureStep`。
+   */
+  mergeChapterWith: (chapterId: string, side: MergeSide) => Promise<AuthorStructureResult>;
+  /**
+   * 作者 11-12「拆分内容并入下一章」：拆点（段落边界）后面那一截挪到下一章（全书顺序）开头。同 `splitChapterHere`：先等写入落定、核屏幕上的正文还是点线时那一份，
+   * 记成 `authorStructureStep`（kind `chapterSplitIntoNext`）。
+   */
+  moveTailToNextChapter: (chapterId: string, offset: number, expectText: string) => Promise<AuthorStructureResult>;
   /** 撤回 `authorStructureStep`（`/chapters/structure-undo`）。`outcome: "modified"` = 书在那之后被动过，后端一笔没写。 */
   undoAuthorStructure: () => Promise<AuthorUndoOutcome>;
   dismissAuthorStructureStep: () => void;
@@ -2008,10 +2022,17 @@ export type RemovedConcept = {
  *
  * 作者自己在界面上操作时调用方照旧不看这个返回值（签名从 `void` 放宽成它，没有调用点要改）。
  */
+/** 「拆分内容并入下一章」那一份（两章那一种）：键集合里既没有章那一种的 `siblings`，也没有节拍那一种的 `chapterId`。 */
+const isPairShaped = (structure: Structure | ChapterPairStructure): structure is ChapterPairStructure =>
+  !("siblings" in structure) && !("chapterId" in structure);
+
 /** 作者自己拆 / 合的那一下（`Session.authorStructureStep`）：哪一种、后端回的那一份 `before` / `after`（撤回原样带回去）。 */
-export type AuthorStructureStep = { kind: "chapterSplit" | "chapterMerge"; change: ChapterStructureChange };
-/** `splitChapterHere` / `mergeWithNextChapter` 交回的：成了是那一下的回包；没做是为什么（给作者看）。 */
-export type AuthorStructureResult = { ok: true; change: ChapterStructureChange } | { ok: false; why: string };
+export type AuthorStructureStep =
+  | { kind: "chapterSplit" | "chapterMerge"; change: ChapterStructureChange }
+  /** 拆分内容并入下一章（作者 11-12，be 82a1bbd）：回包是两章那一份，撤销带 kind `chapterSplitIntoNext`。 */
+  | { kind: "chapterSplitIntoNext"; change: ChapterSplitIntoNextChange };
+/** `splitChapterHere` / `moveTailToNextChapter` / `mergeChapterWith` 交回的：成了是那一下的回包；没做是为什么（给作者看）。 */
+export type AuthorStructureResult = { ok: true; change: ChapterStructureChange | ChapterSplitIntoNextChange } | { ok: false; why: string };
 /** `undoAuthorStructure` 交回的。 */
 export type AuthorUndoOutcome = { ok: true; outcome: "restored" | "modified"; step: AuthorStructureStep } | { ok: false; why: string };
 
@@ -8898,7 +8919,9 @@ function SessionState({
    */
   const restoreStructureVia = (
     after: Structure,
-    run: () => Promise<Fetched<RestoreStructureResponse>>,
+    // 采纳的撤回（`restoreStructureChange`）回的是章 / 节拍两种；作者自己那一下的撤销（`undoChapterStructure`）回的是章那一种或两章那一份——两章那一份走
+    // `restorePairVia`，到这里来就是回包和那一下对不上。
+    run: () => Promise<Fetched<RestoreStructureResponse | ChapterStructureUndoResponse>>,
     onOutcome: (outcome: "restored" | "modified") => void,
     describe: WriteDescription,
   ): WriteRefusal | undefined => {
@@ -8917,18 +8940,76 @@ function SessionState({
           onOutcome("modified");
           return { ok: true, revision: revisionRef.current };
         }
-        if (isChapterShaped(answered.value.restored) !== isChapterShaped(after)) {
+        const back = answered.value.restored;
+        if (isPairShaped(back) || isChapterShaped(back) !== isChapterShaped(after)) {
           return {
             ok: false,
             failure: { kind: "invalid_response", detail: "复原结构的回包和采纳记录不是同一种结构。" },
           };
         }
-        restored = answered.value.restored;
+        restored = back;
         return { ok: true, revision: answered.value.revision };
       },
       confirm: () => {
         if (restored === null) return;
         landStructure(after, restored, since);
+        onOutcome("restored");
+      },
+      settled: () => thawChapters(participants),
+      describe,
+    });
+  };
+
+  /**
+   * 「拆分内容并入下一章」那一份（`ChapterPairStructure`，作者 11-12）落进本地：两章的正文、节拍整组、碰到的引用；不增删章（同 `landStructure`
+   * 章那一支，只是换成两章那几个落地函数）。本地状态和写入链已存值用同一组函数落。
+   */
+  const landPairStructure = (next: ChapterPairStructure, since: EditMarks) => {
+    const nextBeats = landPairBeatGroups(beatsByChapterRef.current, next);
+    beatsByChapterRef.current = nextBeats;
+    setBeatsByChapter(nextBeats);
+    beatSlot.amend((held) => landPairBeatGroups(held, next));
+    setPlanNodes(landTextRefs(nodesRef.current, next));
+    planSlot.amend((held) => landTextRefs(held, next));
+    setChapters(landPairChapters(chaptersRef.current, next));
+    chapterSlot.amend((held) => landPairChapters(held, next));
+    landChapterRows(next.chapters, since);
+    const liveBeats = new Set(Object.values(nextBeats).flatMap((beats) => beats.map((beat) => beat.id)));
+    setBeatId((current) => (current !== null && !liveBeats.has(current) ? null : current));
+  };
+
+  /** 撤销「拆分内容并入下一章」：同 `restoreStructureVia`，参与的是两章，回包那一份是两章那一种（不是就不落）。 */
+  const restorePairVia = (
+    after: ChapterPairStructure,
+    run: () => Promise<Fetched<ChapterStructureUndoResponse>>,
+    onOutcome: (outcome: "restored" | "modified") => void,
+    describe: WriteDescription,
+  ): WriteRefusal | undefined => {
+    const participants = after.chapters.map((row) => row.id);
+    const frozen = firstFrozenRefusal(participants);
+    if (frozen !== undefined) return frozen;
+    queue.flush();
+    const since = editMarks();
+    freezeChapters(participants, "正在撤销…", "这一章正在撤销上一次拆分", true);
+    let restored: ChapterPairStructure | null = null;
+    queue.write({
+      send: async () => {
+        const answered = await run();
+        if (!answered.ok) {
+          if (answered.failure.kind !== "already_modified") return answered;
+          onOutcome("modified");
+          return { ok: true, revision: revisionRef.current };
+        }
+        const back = answered.value.restored;
+        if (!isPairShaped(back)) {
+          return { ok: false, failure: { kind: "invalid_response", detail: "撤销的回包和那一下不是同一种结构。" } };
+        }
+        restored = back;
+        return { ok: true, revision: answered.value.revision };
+      },
+      confirm: () => {
+        if (restored === null) return;
+        landPairStructure(restored, since);
         onOutcome("restored");
       },
       settled: () => thawChapters(participants),
@@ -8967,10 +9048,11 @@ function SessionState({
   const splitChapterHere = async (chapterId: string, offset: number, newTitle: string, expectText: string): Promise<AuthorStructureResult> => {
     const unsaved = await settleBeforeStructure("拆");
     if (unsaved !== null) return { ok: false, why: unsaved };
-    // 冲完才发：拆点照屏幕上那一份正文算（`chapterSplit.ts` 的 `splitPointAt`），落定以后包里就是它。这一刻屏幕上要还是算拆点时那一份。
+    // 冲完才发：拆点照屏幕上那一份正文算（作者点的那条线），落定以后包里就是它。这一刻屏幕上要还是点线时那一份。
     if (chapterTextOnScreen(chapterId) !== expectText) return { ok: false, why: "正文刚刚变过，拆点对不上了：重新点一下要拆开的地方再拆。" };
     const got: { change: ChapterStructureChange | null } = { change: null };
-    const sent = splitChapter(chapterId, { newChapterId: ulid(), offset, newTitle }, (change) => {
+    // 每次都铸一个 `newBeatId`（be 82a1bbd）：拆点落在节拍中间时后端用它拆出「{名}（续）」，不落在中间就不用它。
+    const sent = splitChapter(chapterId, { newChapterId: ulid(), offset, newTitle, newBeatId: ulid() }, (change) => {
       got.change = change;
     });
     if (sent !== true) return { ok: false, why: sent === false ? "这一章已经不在了。" : sent.why };
@@ -8981,13 +9063,15 @@ function SessionState({
     return { ok: true, change: got.change };
   };
 
-  const mergeWithNextChapter = async (chapterId: string): Promise<AuthorStructureResult> => {
-    const target = mergeTarget(chaptersRef.current, chapterId);
+  /** 作者把一章和上一章 / 下一章合并（作者 11-12 重做，同一卷里挨着的那一章，`chapterSplit.ts` 的 `mergeTargets`）：一律留前面那一章（名字、时间点用它的）。 */
+  const mergeChapterWith = async (chapterId: string, side: MergeSide): Promise<AuthorStructureResult> => {
+    const target = mergeTargets(chaptersInBookOrder(planWork), chapterId)[side];
     if (!target.ok) return { ok: false, why: target.why };
     const unsaved = await settleBeforeStructure("合并");
     if (unsaved !== null) return { ok: false, why: unsaved };
+    const [first, second] = side === "previous" ? [target.other.id, chapterId] : [chapterId, target.other.id];
     const got: { change: ChapterStructureChange | null } = { change: null };
-    const sent = mergeChapters({ chapterIds: [chapterId, target.next.id], keepChapterId: chapterId }, (change) => {
+    const sent = mergeChapters({ chapterIds: [first, second], keepChapterId: first }, (change) => {
       got.change = change;
     });
     if (sent !== true) return { ok: false, why: sent === false ? "要合并的那两章里有一章已经不在了。" : sent.why };
@@ -8999,21 +9083,77 @@ function SessionState({
   };
 
   /**
+   * 拆分内容并入下一章（作者 11-12，be 82a1bbd `POST /chapters/{id}/split-into-next`）：同 `splitChapterHere` 那一套——先等写入落定、核屏幕上的正文还是
+   * 点线时那一份，再冻结这一章和全书顺序的下一章、发、回包落地（两章那一份，`landPairStructure`），记成 `authorStructureStep`。全书最后一章不发
+   * （`chapterSplit.ts` 的 `nextInBook`，后端也会回 409 `no_next_chapter`）。
+   */
+  const moveTailToNextChapter = async (chapterId: string, offset: number, expectText: string): Promise<AuthorStructureResult> => {
+    const target = nextInBook(chaptersInBookOrder(planWork), chapterId);
+    if (!target.ok) return { ok: false, why: target.why };
+    const unsaved = await settleBeforeStructure("拆分");
+    if (unsaved !== null) return { ok: false, why: unsaved };
+    if (chapterTextOnScreen(chapterId) !== expectText) return { ok: false, why: "正文刚刚变过，拆分的位置对不上了：重新点一下要拆开的地方再拆。" };
+    const participants = [chapterId, target.next.id];
+    const frozen = firstFrozenRefusal(participants);
+    if (frozen !== undefined) return { ok: false, why: frozen.why };
+    const source = chaptersRef.current.find((one) => one.id === chapterId);
+    if (source === undefined) return { ok: false, why: "这一章已经不在了。" };
+    queue.flush();
+    const since = editMarks();
+    freezeChapters(participants, "正在拆分这一章…", "这一章正在拆分", true);
+    const got: { change: ChapterSplitIntoNextChange | null } = { change: null };
+    queue.write({
+      send: async () => {
+        // 每次都铸一个 `newBeatId`：拆点落在节拍中间时后端用它拆出「{名}（续）」跟着挪过去。
+        const answered = await splitChapterIntoNextWrite(chapterId, { offset, newBeatId: ulid() });
+        if (!answered.ok) return answered;
+        got.change = answered.value;
+        return { ok: true, revision: answered.value.revision };
+      },
+      confirm: () => {
+        if (got.change === null) return;
+        landPairStructure(got.change.after, since);
+      },
+      settled: () => thawChapters(participants),
+      describe: { scope: "卷章", subject: source.title, action: "update" },
+    });
+    const landed = queue.settle();
+    if (landed !== null) await landed;
+    if (got.change === null) return { ok: false, why: "没拆成，横条上说了为什么。" };
+    setAuthorStructureStep({ kind: "chapterSplitIntoNext", change: got.change });
+    return { ok: true, change: got.change };
+  };
+
+  /**
    * 撤回作者自己拆 / 合的最后那一下（`authorStructureStep`）：`/chapters/structure-undo` 带那一下回包的 `before` / `after`。撤成了、书在那之后被动过
    * （409 `already_modified`，后端一笔不写）都把这一步收掉——前一种撤完了，后一种撤不回原样了，不硬撤。别的失败（连不上……）照写入链的规矩挂横条，这一步留着。
    */
   const undoAuthorStructure = async (): Promise<AuthorUndoOutcome> => {
     const step = authorStructureStepRef.current;
-    if (step === null) return { ok: false, why: "没有可以撤回的拆章 / 合章。" };
+    if (step === null) return { ok: false, why: "没有可以撤销的拆分 / 合并。" };
     const got: { outcome: "restored" | "modified" | null } = { outcome: null };
-    const refused = restoreStructureVia(
-      step.change.after,
-      () => undoChapterStructure({ kind: step.kind, before: step.change.before, after: step.change.after }),
-      (outcome) => {
-        got.outcome = outcome;
-      },
-      { scope: "卷章", subject: step.kind === "chapterSplit" ? "撤回拆章" : "撤回合章", action: "update" },
-    );
+    const onOutcome = (outcome: "restored" | "modified") => {
+      got.outcome = outcome;
+    };
+    const describe: WriteDescription = {
+      scope: "卷章",
+      subject: step.kind === "chapterSplit" ? "撤销拆分" : step.kind === "chapterSplitIntoNext" ? "撤销移动" : "撤销合并",
+      action: "update",
+    };
+    const refused =
+      step.kind === "chapterSplitIntoNext"
+        ? restorePairVia(
+            step.change.after,
+            () => undoChapterStructure({ kind: "chapterSplitIntoNext", before: step.change.before, after: step.change.after }),
+            onOutcome,
+            describe,
+          )
+        : restoreStructureVia(
+            step.change.after,
+            () => undoChapterStructure({ kind: step.kind, before: step.change.before, after: step.change.after }),
+            onOutcome,
+            describe,
+          );
     if (refused !== undefined) return { ok: false, why: refused.why };
     const landed = queue.settle();
     if (landed !== null) await landed;
@@ -10709,7 +10849,8 @@ function SessionState({
       restoreStructure,
       authorStructureStep,
       splitChapterHere,
-      mergeWithNextChapter,
+      mergeChapterWith,
+      moveTailToNextChapter,
       undoAuthorStructure,
       dismissAuthorStructureStep: () => setAuthorStructureStep(null),
       insertMaterial,

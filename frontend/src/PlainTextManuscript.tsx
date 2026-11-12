@@ -6,6 +6,8 @@ import {
   useState,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -648,6 +650,160 @@ function ParagraphFlash({ rects, onDone }: { rects: readonly RelativeRect[]; onD
   );
 }
 
+/**
+ * 拆章按着的时候（作者 11-12「鼠标停在两段之间，会出现一条细线和「✂ 在这里拆分章节」，点它就进入拆分」，单子 `orders/order-split-merge-redesign.md`）：
+ * 段与段之间那条线。拆点只在段落边界（`chapterSplit.ts` 的 `splitCandidates`，外面算好交进来）。
+ */
+export type ManuscriptSplitLine = {
+  /** 能拆的那几处（UTF-16 偏移，每一处是一段的段首）。 */
+  candidates: readonly number[];
+  /** 线上那几个字（「✂ 在这里拆分章节」）。 */
+  label: string;
+  /** 点了那条线：外面开小确认（`pending` 换成这一处）。 */
+  onPick: (offset: number) => void;
+  /** 小确认开着的那一处：线和下半截的淡色底一直画着，确认挂在线下面（`confirm`）。 */
+  pending: number | null;
+  confirm: ReactNode;
+};
+
+type SplitBoundary = { offset: number; y: number };
+
+/**
+ * 段与段之间那条线（`ManuscriptSplitLine`）。每一处的高度量一次（正文变了、排版宽度变了再量），指针移动时只找最近的那一处——一章几百段，
+ * 每动一下量几百个 Range 会卡。量的口径同别的浮层（`rangeRects`：相对滚动区内容的坐标，跟着正文一起卷）。
+ *
+ * 线的位置 = 上一段最后一行的底和这一段第一行的顶正中间。指针离那一处不到 `SPLIT_HOVER_SLOP` 才出线；线本身是一条 14px 高、点得到的带子
+ * （只在按着拆章时有，平常不抢光标），带子上那颗「✂ 在这里拆分章节」。线出着时，线以下到正文末尾铺一层淡色底：那一截是要拆走的。
+ * 量不到矩形（jsdom、字还没排完）的那几处不画。
+ */
+const SPLIT_HOVER_SLOP = 14;
+
+function SplitLineLayer({
+  line,
+  text,
+  scrollRef,
+  editorRef,
+}: {
+  line: ManuscriptSplitLine;
+  text: string;
+  scrollRef: RefObject<HTMLDivElement | null>;
+  editorRef: RefObject<HTMLDivElement | null>;
+}) {
+  const [boundaries, setBoundaries] = useState<readonly SplitBoundary[]>([]);
+  const [box, setBox] = useState<{ left: number; width: number; bottom: number } | null>(null);
+  const [hover, setHover] = useState<number | null>(null);
+  const candidatesKey = line.candidates.join(",");
+
+  const measure = useCallback(() => {
+    const scroll = scrollRef.current;
+    const editor = editorRef.current;
+    if (scroll === null || editor === null) return;
+    const ranges = manuscriptParagraphRanges(text);
+    const wanted = new Set(line.candidates);
+    const found: SplitBoundary[] = [];
+    ranges.forEach((range, index) => {
+      if (index === 0 || !wanted.has(range.from)) return;
+      const previous = ranges[index - 1];
+      const above = rangeRects(editor, scroll, Math.max(previous.from, previous.to - 1), previous.to);
+      const below = startRect(editor, scroll, range.from, text.length);
+      if (above.length === 0 || below === null) return;
+      const bottom = Math.max(...above.map((rect) => rect.top + rect.height));
+      found.push({ offset: range.from, y: (bottom + below.top) / 2 });
+    });
+    setBoundaries(found);
+    const scrollRect = scroll.getBoundingClientRect();
+    const editorRect = editor.getBoundingClientRect();
+    const style = window.getComputedStyle(editor);
+    const padLeft = Number.parseFloat(style.paddingLeft) || 0;
+    const padRight = Number.parseFloat(style.paddingRight) || 0;
+    const last = text.length > 0 ? rangeRects(editor, scroll, text.length - 1, text.length) : [];
+    const textBottom = last.length > 0 ? Math.max(...last.map((rect) => rect.top + rect.height)) : editorRect.bottom - scrollRect.top + scroll.scrollTop;
+    setBox({
+      left: editorRect.left - scrollRect.left + scroll.scrollLeft + padLeft,
+      width: Math.max(0, editorRect.width - padLeft - padRight),
+      bottom: textBottom + 6,
+    });
+    // `candidatesKey` 代 `line.candidates`：外面每一拍给的是新数组，内容一样就不重量。
+  }, [candidatesKey, editorRef, scrollRef, text]);
+
+  useLayoutEffect(() => {
+    measure();
+    const editor = editorRef.current;
+    if (editor === null || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => measure());
+    observer.observe(editor);
+    return () => observer.disconnect();
+  }, [editorRef, measure]);
+
+  useEffect(() => {
+    const scroll = scrollRef.current;
+    if (scroll === null) return;
+    const onMove = (event: PointerEvent) => {
+      const scrollRect = scroll.getBoundingClientRect();
+      const y = event.clientY - scrollRect.top + scroll.scrollTop;
+      let best: SplitBoundary | null = null;
+      for (const one of boundaries) {
+        if (best === null || Math.abs(one.y - y) < Math.abs(best.y - y)) best = one;
+      }
+      setHover(best !== null && Math.abs(best.y - y) <= SPLIT_HOVER_SLOP ? best.offset : null);
+    };
+    const onLeave = () => setHover(null);
+    scroll.addEventListener("pointermove", onMove);
+    scroll.addEventListener("pointerleave", onLeave);
+    return () => {
+      scroll.removeEventListener("pointermove", onMove);
+      scroll.removeEventListener("pointerleave", onLeave);
+    };
+  }, [boundaries, scrollRef]);
+
+  const shown = line.pending ?? hover;
+  const at = shown === null ? null : (boundaries.find((one) => one.offset === shown) ?? null);
+  if (box === null) return null;
+  return (
+    <>
+      {at !== null && (
+        /*
+          要拆走的那一截：线以下到正文末尾一层淡色底（作者看得出拆走的是哪些）。**画在字底下**（`z-[1]`，正文是 `z-[2]`，同选区浮层）：
+          ~~和线同一层（`z-[6]`）、块上挂 `mix-blend-multiply`~~——那一层带 `z-index` 自成层叠上下文，块只跟透明的那一层混，盖在字上就是一层半透明色，
+          把下半截的字洗浅了（c3 截图 2 看到的）。
+        */
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[1]">
+          <div
+            data-split-preview={at.offset}
+            className="absolute rounded-[4px] bg-[#f6ead8]"
+            style={{ top: at.y, left: box.left - 8, width: box.width + 16, height: Math.max(0, box.bottom - at.y) }}
+          />
+        </div>
+      )}
+    <div data-split-line-layer="" className="pointer-events-none absolute inset-0 z-[6]">
+      {at !== null && (
+        <>
+          <button
+            type="button"
+            data-split-line={at.offset}
+            aria-label={`${line.label}（第 ${boundaries.indexOf(at) + 2} 段前）`}
+            onClick={() => line.onPick(at.offset)}
+            className="pointer-events-auto absolute flex cursor-pointer items-center"
+            style={{ top: at.y - 7, left: box.left - 8, width: box.width + 16, height: 14 }}
+          >
+            <span aria-hidden="true" className="h-px flex-1 bg-[#c58b3c]" />
+            <span className="mx-2 shrink-0 rounded-full border border-[#e2c79f] bg-[#fffaf1] px-2 py-0.5 text-[12px] leading-4 text-[#8a5a1c] shadow-[0_1px_3px_rgba(73,58,43,0.12)]">
+              {line.label}
+            </span>
+            <span aria-hidden="true" className="h-px w-6 shrink-0 bg-[#c58b3c]" />
+          </button>
+          {line.pending === at.offset && line.confirm !== null && (
+            <div data-split-confirm-anchor="" className="pointer-events-auto absolute z-[7]" style={{ top: at.y + 12, left: box.left }}>
+              {line.confirm}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+    </>
+  );
+}
+
 type PlainTextManuscriptProps = {
   /**
    * **嵌进浮窗那张章卡里**（设计 `docs/float-cards-design.md` §5，F3′）。不给就是主界面那一份，样子、行为一个字节不变。给了：
@@ -663,6 +819,8 @@ type PlainTextManuscriptProps = {
    * 字不跟（字在外面那一层按自己的数淡）。不给就是整色，主界面不给。
    */
   surfaceAlpha?: string;
+  /** 拆章按着时段与段之间那条线（`ManuscriptSplitLine`）；不给 / `null` = 不画，平常的样子一个字节不变。 */
+  splitLine?: ManuscriptSplitLine | null;
   /**
    * 正文只读：这一章正在被拆 / 合（`session.frozenChapters`）。**真的闸在会话那一层**（`setDraftText` 不收冻结那一章
    * 的字），这里是让作者一眼看出来、光标也落不进去。
@@ -1308,6 +1466,7 @@ export function PlainTextManuscript({
   readOnly = false,
   embedded = false,
   surfaceAlpha,
+  splitLine = null,
 }: PlainTextManuscriptProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
@@ -3272,6 +3431,7 @@ export function PlainTextManuscript({
           ))}
         </div>
       )}
+      {splitLine !== null && <SplitLineLayer line={splitLine} text={text} scrollRef={scrollRef} editorRef={editorRef} />}
       {jumpFlash !== null && (
         <ParagraphFlash
           key={jumpFlash.requestId}

@@ -333,6 +333,8 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/chapters"): ("RevisionResponse", {"revision"}),
         ("post", "/chapters/merge"): ("ChapterStructureChange", {"revision", "before", "after"}),
         ("post", "/chapters/{chapter_id}/split"): ("ChapterStructureChange", {"revision", "before", "after"}),
+        # 拆分内容并入下一章（作者 11-12 拆章重做，合同 contracts/structure-ops.json `chapterSplitIntoNext`）。
+        ("post", "/chapters/{chapter_id}/split-into-next"): ("ChapterSplitIntoNextChange", {"revision", "before", "after"}),
         ("post", "/beats/{beat_id}/split"): ("BeatStructureChange", {"revision", "before", "after"}),
         ("post", "/beats/merge"): ("BeatStructureChange", {"revision", "before", "after"}),
         ("patch", "/chapters/{chapter_id}"): ("RevisionResponse", {"revision"}),
@@ -434,8 +436,8 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/change-items/{item_id}/reject-versions"): ("RejectVersionsResponse", {"count", "items"}),
         ("post", "/change-items/{item_id}/restore-removed"): ("RestoreRemovedResponse", {"revision", "restored"}),
         ("post", "/change-items/{item_id}/restore-structure"): ("RestoreStructureResponse", {"revision", "restored"}),
-        # 作者自己拆章 / 合章之后撤回一步（EXP-BATCH10 单 29）：回包同上面那一条。
-        ("post", "/chapters/structure-undo"): ("RestoreStructureResponse", {"revision", "restored"}),
+        # 作者自己拆章 / 合章 / 并入下一章之后撤销一步（EXP-BATCH10 单 29；作者 11-12 拆章重做）：~~回包同上面那一条~~，`restored` 多一种两章的结构。
+        ("post", "/chapters/structure-undo"): ("ChapterStructureUndoResponse", {"revision", "restored"}),
         # 采纳 / 撤回搬到后端（设计 docs/ai-decide/design-adopt-on-backend.md 3.1、第七节）：卡上「应用」那一路。
         ("post", "/change-items/adopt"): ("AdoptResponse", {"results", "stoppedAt", "revision", "historyVersionId"}),
         ("post", "/change-items/{item_id}/undo"): (

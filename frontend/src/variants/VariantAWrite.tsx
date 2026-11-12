@@ -79,7 +79,20 @@ import { fetchCardCategoryFieldsImpact, fetchStoryLineFieldsImpact } from "../ap
 import { normalizeTemplate } from "../fieldTemplates";
 import { aiDropWhy, dropsAny } from "../settingsDropImpact";
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
-import { beatEdges, lastInGroupWhy, mergeTarget, splitPointAt, type SplitBeat, type SplitPoint } from "../chapterSplit";
+import {
+  chaptersInBookOrder,
+  charactersAfter,
+  crossingBeat,
+  crossingSentence,
+  defaultSplitTitle,
+  mergeTargets,
+  nextInBook,
+  SPLIT_HERE_LABEL,
+  splitCandidates,
+  type MergeSide,
+  type SplitMode,
+} from "../chapterSplit";
+import { SplitConfirm } from "../ChapterStructureControls";
 import { fieldDropMessage } from "./WorldSettingRail";
 import { nodeDropMessage } from "../outline/StoryLineSettings";
 import { HISTORY_WORD, STATUS_WORD } from "../statusWords";
@@ -380,17 +393,13 @@ function OutlineJump({
   title,
   onJump,
   onDelete,
-  merge,
 }: {
   scope: "volume" | "chapter";
   title: string;
   /** ↗ 那一下（`session.openOutlineAt`）。~~这一格自己订阅会话~~：章树一章一颗，由那一层递（EXP-BATCH2 单 5 · M4）。 */
   onJump: () => void;
   onDelete?: () => void;
-  /**
-   * 「和下一章合并」（EXP-BATCH10 单 29，只有章那一行给）：`blocked` 是合不了的那一句（卷里最后一章……），灰着、点了在树上头说那一句；`null` 是能合。
-   */
-  merge?: { blocked: string | null; onClick: () => void };
+  // ~~`merge`：「和下一章合并」那一颗（EXP-BATCH10 单 29）~~——作者 11-12 取消，合并挪到正文工具条拆章那一颗旁边（`ChapterStructureControls.tsx`）。
 }) {
   const jump = (
     <button
@@ -460,25 +469,6 @@ function OutlineJump({
       一次作废：横排之后它们在行里竖直居中，纲目把行撑高也不会把两颗拉开。
     */
     <span className="flex shrink-0 items-center gap-0.5">
-      {/*
-        「和下一章合并」（单 29）排在 × 左边，同 × 那一套：平时是淡的，指到这一行才实；键盘走到它身上也实。合不了（卷里最后一章）时灰着
-        （`aria-disabled`，不是 `disabled`——点得动，点了说为什么，悬停也说）。
-      */}
-      {merge !== undefined && (
-        <button
-          type="button"
-          data-merge-next=""
-          aria-label={`把下一章并进「${title}」`}
-          aria-disabled={merge.blocked !== null}
-          title={merge.blocked ?? "和下一章合并：下一章的字接在这一章后面"}
-          onClick={merge.onClick}
-          className={`grid h-4 w-4 shrink-0 place-items-center rounded text-[13px] leading-none opacity-0 transition focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100 ${
-            merge.blocked !== null ? "text-[#d6ccc1]" : "text-[#bdb1a5] hover:bg-white hover:text-[#9a5a00]"
-          }`}
-        >
-          <Glyph name="mergeChapter" />
-        </button>
-      )}
       {/* × 排在 ↗ 左边：右边那一颗要和卷那一行的 ↗ 对齐。
 
           平时是淡的，指到这一行才实：删章不该是一行里第二显眼的东西。
@@ -754,8 +744,6 @@ type TreeRowCtx = {
     beginDrag: (id: string, event: ReactPointerEvent<HTMLElement>) => void;
     jump: (id: string) => void;
     remove: (id: string) => void;
-    /** 「和下一章合并」那一颗（单 29）：合得了开确认框，合不了在树上头说为什么。 */
-    merge: (id: string) => void;
     toggleLock: (target: LockTarget) => void;
   };
   layers: readonly LiveLayer[];
@@ -794,7 +782,6 @@ const ChapterRow = memo(function ChapterRow({
   rename,
   beats,
   ghosts,
-  mergeBlocked,
 }: {
   item: Chapter;
   number: string;
@@ -811,8 +798,6 @@ const ChapterRow = memo(function ChapterRow({
   rename: ReactNode;
   beats: ReactNode;
   ghosts: ReactNode;
-  /** 这一章为什么不能和下一章合并（卷里最后一章那一句）；`null` 是能合（单 29）。 */
-  mergeBlocked: string | null;
 }) {
   const ctx = useTreeRowContext();
   const lockTarget = useMemo<LockTarget>(() => ({ kind: "chapter", id: item.id }), [item.id]);
@@ -1040,7 +1025,6 @@ const ChapterRow = memo(function ChapterRow({
              了地方，那条裁决没跟着挪走。 */
           // 画着影子的时候删不掉章（判据只有会话的 `liveLocked` 一个），见 `TreeRowContext.acts.remove`。
           onDelete={() => ctx.acts.remove(item.id)}
-          merge={{ blocked: mergeBlocked, onClick: () => ctx.acts.merge(item.id) }}
         />
         {/* 锁定（作者 10-21）：这一行最右边那一格，同卷那一行。 */}
         <LockButton
@@ -1116,13 +1100,7 @@ function StructureTree({
    * 已有的章在左栏照旧是点一下切过去，改名在正文抬头。
    */
   const [renamingChapterId, setRenamingChapterId] = useState<string | null>(null);
-  /*
-    「和下一章合并」（EXP-BATCH10 单 29）：确认框（`mergeAsk`：哪一章、两章叫什么、留下那一章的名字）、确认了等它落定（`mergeBusy`）、合不了 / 没合成的那一句
-    （`mergeNote`，摆在「作品结构」底下、树的上头，× 收）。
-  */
-  const [mergeAsk, setMergeAsk] = useState<{ id: string; label: string; nextLabel: string; keptName: string } | null>(null);
-  const [mergeBusy, setMergeBusy] = useState(false);
-  const [mergeNote, setMergeNote] = useState<string | null>(null);
+  // ~~「和下一章合并」那一套（`mergeAsk` 确认框、`mergeBusy`、`mergeNote`，EXP-BATCH10 单 29）~~：作者 11-12 取消，合并挪到正文工具条（不再确认）。
   const [chapterDraft, setChapterDraft] = useState("");
   const chapterNameRef = useRef<HTMLInputElement>(null);
   const treeRef = useRef<HTMLDivElement | null>(null);
@@ -1467,28 +1445,6 @@ function StructureTree({
       const label = modelChapterLabel(session.planWork, id);
       void deleteWithUndoAsync(label, async (option) => (await session.deleteChapter(id, (impact) => confirmDeleteChapter(label, impact), option)) === true);
     },
-    /*
-      「和下一章合并」（EXP-BATCH10 单 29）：画着影子的时候合不了（判据同删章、建章，只有 `session.liveLocked`；说一句，同那一句）。卷里最后一章：在树上头说为什么。
-      合得了：开确认框（`mergeAsk`），确认了走 `session.mergeWithNextChapter`。
-    */
-    merge: (id: string) => {
-      if (treeLocked) {
-        setMergeNote(rowLiveLock.step("合并章"));
-        return;
-      }
-      const target = mergeTarget(session.planWork.chapters, id);
-      if (!target.ok) {
-        setMergeNote(target.why);
-        return;
-      }
-      setMergeNote(null);
-      setMergeAsk({
-        id,
-        label: modelChapterLabel(session.planWork, id),
-        nextLabel: modelChapterLabel(session.planWork, target.next.id),
-        keptName: chapterHeading(session.planWork, id).name,
-      });
-    },
     // 同 `LockToggle` 的那一下：看历史修改时按不下去；照点下去那一刻最新的书算锁着没有。
     toggleLock: (target: LockTarget) => {
       if (rowLockBlocked !== null) return;
@@ -1513,7 +1469,6 @@ function StructureTree({
         beginDrag: (id, event) => rowActsRef.current.beginDrag(id, event),
         jump: (id) => rowActsRef.current.jump(id),
         remove: (id) => rowActsRef.current.remove(id),
-        merge: (id) => rowActsRef.current.merge(id),
         toggleLock: (target) => rowActsRef.current.toggleLock(target),
       },
       layers: liveLayers,
@@ -1600,44 +1555,6 @@ function StructureTree({
           + 新增卷
         </TinyButton>
       </div>
-      {/* 合不了 / 没合成的那一句（单 29）：树的上头，× 收。 */}
-      {mergeNote !== null && (
-        <div role="status" data-merge-note="" className="mx-3 mb-2 flex items-start gap-2 rounded-lg bg-white/70 px-2.5 py-1.5 text-[12px] leading-5 text-[#8a6a3c]">
-          <span className="min-w-0 flex-1">{mergeNote}</span>
-          <button type="button" aria-label="收起这一句" onClick={() => setMergeNote(null)} className="shrink-0 text-[#a99e93] hover:text-[#6f6459]">
-            ×
-          </button>
-        </div>
-      )}
-      {mergeAsk !== null && (
-        <ConfirmDeleteDialog
-          title="和下一章合并"
-          tone="plain"
-          confirmLabel="合并"
-          busy={mergeBusy}
-          message={`把「${mergeAsk.nextLabel}」并进「${mergeAsk.label}」？下一章的正文接在这一章后面，节拍、对应正文跟着过来，章纲接在后面；章名留「${mergeAsk.keptName}」。合完可以撤回一步。`}
-          onCancel={() => {
-            if (!mergeBusy) setMergeAsk(null);
-          }}
-          onConfirm={() => {
-            if (mergeBusy) return;
-            const ask = mergeAsk;
-            setMergeBusy(true);
-            void session.mergeWithNextChapter(ask.id).then((result) => {
-              setMergeBusy(false);
-              setMergeAsk(null);
-              if (!result.ok) {
-                setMergeNote(result.why);
-                return;
-              }
-              // 合完停在留下的那一章（作者可能正看着别的章：落过去看结果）。
-              session.setChapterId(ask.id);
-              session.setParagraph(null);
-              session.setBeatId(null);
-            });
-          }}
-        />
-      )}
       {/* `relative`：拖章那条插入线（`dropLine`）按树的内容定位、跟着内容一起滚。 */}
       {/* 底边 ~~`pb-6`~~ 垫到浮窗按钮上面（`RAIL_SCROLL_END`）：书长了，最后一卷的「＋ 添加章」滚到底时停在按钮上面，不被它盖住。 */}
       <div ref={treeRef} className={`relative min-h-0 flex-1 overflow-y-auto px-2 ${RAIL_SCROLL_END.tree}`}>
@@ -2243,7 +2160,6 @@ function StructureTree({
                   rename={rename}
                   beats={beats}
                   ghosts={ghosts}
-                  mergeBlocked={item.id === bucket.chapters[bucket.chapters.length - 1]?.id ? lastInGroupWhy(bucket.volume === null) : null}
                 />
               );
             })}
@@ -6345,13 +6261,7 @@ const UNDER_TOOLBAR_ROW =
 const UNDER_TOOLBAR_ACTION =
   "shrink-0 rounded-md px-2 py-0.5 font-medium text-[#9a5a00] hover:bg-[#f3e8d6] disabled:cursor-not-allowed disabled:opacity-50";
 
-/**
- * 拆章那个起名窗抬头底下那一句（单 29）：从哪儿断开（前后几个字）、前面多少字和哪几拍留在这一章、后面多少字和哪几拍成为新的一章、能撤回。
- */
-function splitExplanation(label: string, point: Extract<SplitPoint, { ok: true }>): string {
-  const beatsOf = (names: readonly string[]) => (names.length === 0 ? "" : `（节拍${names.map((name) => `「${name}」`).join("")}）`);
-  return `「${label}」从光标处断开（「…${point.before}｜${point.after}…」）：前面 ${point.beforeCount} 字${beatsOf(point.staying)}留在这一章；后面 ${point.afterCount} 字${beatsOf(point.moving)}成为新的一章，排在它后面。拆完可以撤回一步。`;
-}
+// ~~`splitExplanation`：拆章那个起名窗抬头底下那一句（单 29）~~——作者 11-12 重做，起名的大框换成线下面的小确认（`SplitConfirm`）。
 
 /** 抬头底下那条状态格子的外观。两支共用，别让它们长得不一样。 */
 const STATUS_ROW =
@@ -7410,9 +7320,27 @@ export function WriteSurface() {
    * 的时候它拿到的是一摞空的，`canUndo` / `canRedo` 都是 false，而那一屏本来也没有
    * 按钮条。
    */
+  /*
+    拆章 / 合章 / 撤销它们落地那一下（作者 11-12 重做拆合，单子 order-split-merge-redesign「⌘Z 同样能撤销」）：
+    - 这一章的撤销摞清掉（`structureEpoch` → `useDraftHistory` 的 `resetKey`）：合进来、拆走的字不是一次打字，⌘Z 不该一格一格把它们撤回去。
+    - 刚做完那一下、还没打过字（`structureUndoArmed`）：⌘Z / 工具条上的撤销撤的是那一步（走 `undoAuthorStructure`，同底下那一行「撤销」）。打了字就先撤字。
+  */
+  const [structureEpoch, setStructureEpoch] = useState(0);
+  const [structureUndoArmed, setStructureUndoArmed] = useState(false);
+  const seenStructureStep = useRef(session.authorStructureStep);
+  useEffect(() => {
+    if (seenStructureStep.current === session.authorStructureStep) return;
+    seenStructureStep.current = session.authorStructureStep;
+    if (session.authorStructureStep === null) return;
+    setStructureEpoch((epoch) => epoch + 1);
+    setStructureUndoArmed(true);
+  }, [session.authorStructureStep]);
+  /** ⌘Z / 工具条撤销先问这一下：撤了拆合那一步就交回 `true`（不再撤字）。闸后面那一段填（要用到 `undoStep`）。 */
+  const structureUndoRef = useRef<() => boolean>(() => false);
   const history = useDraftHistory({
     chapterId: chapter?.id ?? null,
     text: text ?? "",
+    resetKey: structureEpoch,
     onRestore: (restored) => {
       if (chapter === null) return;
       session.setDraftText(chapter.id, restored);
@@ -7535,7 +7463,7 @@ export function WriteSurface() {
       if (accel && (event.key === "z" || event.key === "Z")) {
         event.preventDefault();
         if (event.shiftKey) redo();
-        else undo();
+        else if (!structureUndoRef.current()) undo();
         return;
       }
       // Windows / Linux 上重做的第二个说法。Mac 上 ⌘Y 不是重做，但那边按不出
@@ -7563,21 +7491,48 @@ export function WriteSurface() {
   const revealLive = useRevealLiveItem();
 
   /*
-    作者自己拆章（EXP-BATCH10 单 29）：灰着的拆章那一颗被点了说为什么（`splitNote`，工具条下面那一行；光标在节拍里时多两颗「挪到节拍开头 / 结尾」）、起名的那个窗
-    （`splitAsk`：点下去那一刻算好的拆点和那一刻的正文）、窗里点了「拆成两章」等它落定（`splitBusy`）。拆 / 合完了的那一句和撤回（`structureNote`）。
+    作者自己拆章、合章（EXP-BATCH10 单 29；作者 11-12 重做，单子 `orders/order-split-merge-redesign.md`）：
+    - `structureMode`：工具条上拆章那一颗按着、是哪一种（并入下一章 / 独立成章）。只认按下去时的那一章：换章就松开。
+    - `splitPending`：点了正文里那条线、小确认开着的那一处（那一刻的正文一起记下，发之前核屏幕上还是它）；`splitName` 是确认框里的新章节名。
+    - `blockNote`：按不下去 / 没拆成 / 没合成时工具条下面那一句。`structureNote`：撤销之后那一句。
+    ~~`splitNote`（光标在节拍中间那一条拦截提示 +「挪到节拍开头 / 结尾」）、`splitAsk`（起名的大框）~~：作者 11-12 取消。
     hook 摆在 `chapter === null` 那道闸前面（同上一段）。
   */
   const liveLock = useLiveLock();
-  const [splitNote, setSplitNote] = useState<{ chapterId: string; why: string; beat: SplitBeat | null } | null>(null);
-  const [splitAsk, setSplitAsk] = useState<{ chapterId: string; label: string; text: string; point: Extract<SplitPoint, { ok: true }> } | null>(null);
+  const [structureMode, setStructureMode] = useState<{ chapterId: string; mode: SplitMode } | null>(null);
+  const [splitPending, setSplitPending] = useState<{ chapterId: string; offset: number; text: string } | null>(null);
+  const [splitName, setSplitName] = useState("");
   const [splitBusy, setSplitBusy] = useState(false);
+  const [blockNote, setBlockNote] = useState<{ chapterId: string; why: string } | null>(null);
   const [structureNote, setStructureNote] = useState<string | null>(null);
   const [undoBusy, setUndoBusy] = useState(false);
-  // 光标挪了（作者照那一句挪到节拍边上、点到别处）、换了章：「为什么拆不了」那一句说的已经不是此刻，收掉。
-  const splitNoteKey = `${chapter?.id ?? ""}:${selection?.from ?? ""}:${selection?.to ?? ""}`;
+  // 换了章：按着的拆章松开、开着的确认收掉、那一句收掉（说的已经不是这一章）。
+  const structureChapterKey = chapter?.id ?? "";
   useEffect(() => {
-    setSplitNote(null);
-  }, [splitNoteKey]);
+    setStructureMode(null);
+    setSplitPending(null);
+    setBlockNote(null);
+  }, [structureChapterKey]);
+  // Esc：先收开着的确认，再按一次松开拆章（作者 11-12「再按一次按钮或 Esc 退出」）。下拉开着时那一下归下拉（它在捕获阶段先接、不往下传）。
+  const splitEscapeArmed = structureMode !== null;
+  useEffect(() => {
+    if (!splitEscapeArmed) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      if (splitBusyRef.current) return;
+      if (splitPendingRef.current !== null) {
+        setSplitPending(null);
+        return;
+      }
+      setStructureMode(null);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [splitEscapeArmed]);
+  const splitPendingRef = useRef(splitPending);
+  splitPendingRef.current = splitPending;
+  const splitBusyRef = useRef(splitBusy);
+  splitBusyRef.current = splitBusy;
 
   /**
    * A package with no chapters has nothing to type into: the column below is
@@ -7732,39 +7687,51 @@ export function WriteSurface() {
    * 作者粘完一段还得自己再点一下才能接着写。
    */
   /*
-    作者自己拆章（EXP-BATCH10 单 29）：此刻能不能拆、拆在哪儿（`chapterSplit.ts`）。画着 AI 影子的时候不拆（同删章、建章，判据只有 `session.liveLocked`）；这一章
-    冻着（拆 / 合 / 撤回在路上）不拆。
+    作者自己拆章、合章（单 29；作者 11-12 重做，单子 `orders/order-split-merge-redesign.md`）：两颗按不按得下去、下拉里每一项选不选得了（`chapterSplit.ts`）。
+    画着 AI 影子的时候都不行（同删章、建章，判据只有 `session.liveLocked`）；这一章冻着（拆 / 合 / 撤销在路上）不行。
+    ~~光标停在哪儿就从哪儿拆（`splitPointAt`）、光标在节拍中间就拦（「挪到节拍开头 / 结尾」）~~：拆点只在两段之间（那条线），跨节拍不拦、后端把节拍拆成两段。
   */
-  const splitPoint = splitPointAt(text, selection, chapter.beats);
   const frozenNote = session.frozenChapters[chapter.id];
-  const splitBlocked = session.liveLocked
-    ? liveLock.step("拆章")
+  const structureBlocked = session.liveLocked
+    ? liveLock.step("拆分或合并章节")
     : frozenNote !== undefined
-      ? `${frozenNote}好了再拆。`
-      : splitPoint.ok
-        ? null
-        : splitPoint.why;
-  const onSplitClick = () => {
+      ? `${frozenNote}好了再拆分或合并。`
+      : null;
+  const splitPoints = splitCandidates(text);
+  const noSplitPoint = splitPoints.length === 0 ? "这一章没有可以拆开的地方：拆分只在两段之间，先在要拆开的地方回车分段。" : null;
+  const nextChapter = nextInBook(chaptersInBookOrder(session.planWork), chapter.id);
+  const merges = mergeTargets(chaptersInBookOrder(session.planWork), chapter.id);
+  const splitMode = structureMode?.chapterId === chapter.id ? structureMode.mode : null;
+  const pending = splitPending?.chapterId === chapter.id ? splitPending : null;
+  const pendingBeat = pending === null ? null : crossingBeat(chapter.beats, pending.offset);
+  const nameProblem = splitName.trim() === "" ? "写一个章名。" : normalizeChapterTitle(splitName) === "" ? "只写了章号：章号是自动排的，写一个名字。" : null;
+
+  /** 点了正文里那条线：开小确认（独立成章时新章节名先填「{原章名}（下）」）。 */
+  const pickSplit = (offset: number) => {
+    setBlockNote(null);
     setStructureNote(null);
-    if (splitBlocked !== null || !splitPoint.ok) {
-      setSplitNote({ chapterId: chapter.id, why: splitBlocked ?? "", beat: !splitPoint.ok && !session.liveLocked && frozenNote === undefined ? splitPoint.beat : null });
-      return;
-    }
-    setSplitNote(null);
-    setSplitAsk({ chapterId: chapter.id, label: modelChapterLabel(session.planWork, chapter.id), text, point: splitPoint });
+    setSplitName(defaultSplitTitle(chapterName));
+    setSplitPending({ chapterId: chapter.id, offset, text });
   };
-  const confirmSplit = async (value: string) => {
-    const ask = splitAsk;
-    if (ask === null || splitBusy) return;
+  const confirmSplit = async () => {
+    const ask = pending;
+    if (ask === null || splitMode === null || splitBusy) return;
+    if (splitMode === "independent" && nameProblem !== null) return;
     setSplitBusy(true);
-    const result = await session.splitChapterHere(ask.chapterId, ask.point.offset, normalizeChapterTitle(value), ask.text);
+    const result =
+      splitMode === "independent"
+        ? await session.splitChapterHere(ask.chapterId, ask.offset, normalizeChapterTitle(splitName), ask.text)
+        : await session.moveTailToNextChapter(ask.chapterId, ask.offset, ask.text);
     setSplitBusy(false);
-    setSplitAsk(null);
+    setSplitPending(null);
     if (!result.ok) {
-      setSplitNote({ chapterId: ask.chapterId, why: result.why, beat: null });
+      setBlockNote({ chapterId: ask.chapterId, why: result.why });
       return;
     }
-    // 拆完跟去新的那一章、光标落在它开头（作者看着的光标后面那一段就是它；章树上它排在原来那一章底下）。
+    // 拆完一次自动松开（CONTROL 补定）。
+    setStructureMode(null);
+    if (splitMode !== "independent") return;
+    // 独立成章：跟去新的那一章、光标落在它开头（拆走的就是作者看着的那条线下面那一截；章树上它排在原来那一章底下）。
     const fresh = result.change.after.chapters.find((row) => row.id !== ask.chapterId);
     if (fresh !== undefined) {
       session.setChapterId(fresh.id);
@@ -7773,14 +7740,36 @@ export function WriteSurface() {
       showMatch({ start: 0, end: 0 });
     }
   };
-  /** 撤回那一行上那一句：刚才那一下做了什么。 */
+  /** 合并下拉里点了一项：直接合（不再确认，CONTROL 补定），留前面那一章；和上一章合时跟过去（这一章并进它了）。 */
+  const mergeWith = async (side: MergeSide) => {
+    setBlockNote(null);
+    setStructureNote(null);
+    setStructureMode(null);
+    setSplitPending(null);
+    const result = await session.mergeChapterWith(chapter.id, side);
+    if (!result.ok) {
+      setBlockNote({ chapterId: chapter.id, why: result.why });
+      return;
+    }
+    const kept = result.change.after.chapters[0];
+    if (kept !== undefined && kept.id !== chapter.id) {
+      session.setChapterId(kept.id);
+      session.setParagraph(null);
+      session.setBeatId(null);
+    }
+  };
+  /** 撤销那一行上那一句：刚才那一下做了什么（CONTROL 补定的说法）。 */
   const stepSentence = (step: AuthorStructureStep): string => {
     if (step.kind === "chapterSplit") {
       const [kept, fresh] = step.change.after.chapters;
-      return `已从光标处把「${kept?.title ?? ""}」拆成两章，后面那一段成为「${fresh?.title ?? ""}」。`;
+      return `已拆分为「${kept?.title ?? ""}」和「${fresh?.title ?? ""}」。`;
     }
-    const [kept, gone] = step.change.before.chapters;
-    return `已把「${gone?.title ?? ""}」并进「${kept?.title ?? ""}」。`;
+    if (step.kind === "chapterSplitIntoNext") {
+      const [source, target] = step.change.after.chapters;
+      return `已将「${source?.title ?? ""}」拆出的内容移入「${target?.title ?? ""}」开头。`;
+    }
+    const [kept] = step.change.after.chapters;
+    return `已合并为「${kept?.title ?? ""}」。`;
   };
   const undoStep = async () => {
     const step = session.authorStructureStep;
@@ -7788,24 +7777,36 @@ export function WriteSurface() {
     setUndoBusy(true);
     const result = await session.undoAuthorStructure();
     setUndoBusy(false);
+    setStructureUndoArmed(false);
     if (!result.ok) {
       setStructureNote(result.why);
       return;
     }
-    const split = result.step.kind === "chapterSplit";
+    // 撤销那一下也是结构的一步：这一章的撤销摞清掉（`structureEpoch`）。
+    setStructureEpoch((epoch) => epoch + 1);
+    const kind = result.step.kind;
     if (result.outcome === "restored") {
-      const [first, second] = split ? result.step.change.after.chapters : result.step.change.before.chapters;
-      setStructureNote(
-        split
-          ? `撤回了：「${first?.title ?? ""}」和「${second?.title ?? ""}」合回原来那一章。`
-          : `撤回了：「${second?.title ?? ""}」从「${first?.title ?? ""}」里拆回来，回到原来的位置。`,
-      );
+      if (kind === "chapterSplit") {
+        const [first, second] = result.step.change.after.chapters;
+        setStructureNote(`已撤销拆分：「${first?.title ?? ""}」和「${second?.title ?? ""}」合回原来那一章。`);
+      } else if (kind === "chapterSplitIntoNext") {
+        const [source, target] = result.step.change.before.chapters;
+        setStructureNote(`已撤销移动：移入「${target?.title ?? ""}」的内容回到「${source?.title ?? ""}」末尾。`);
+      } else {
+        const [first, second] = result.step.change.before.chapters;
+        setStructureNote(`已撤销合并：「${second?.title ?? ""}」从「${first?.title ?? ""}」里拆回来，回到原来的位置。`);
+      }
       return;
     }
-    // 书在那之后被动过（409 `already_modified`，后端一笔没写）：照实说，不硬撤（单子第 3 条）。
-    setStructureNote(
-      `${split ? "拆完" : "合完"}之后这几章又改过（正文、节拍、章纲或章名），没法原样撤回；书照现在的样子留着。`,
-    );
+    // 书在那之后被动过（409 `already_modified`，后端一笔没写）：照实说，不硬撤（单 29 第 3 条）。
+    const what = kind === "chapterSplit" ? "拆分" : kind === "chapterSplitIntoNext" ? "移动" : "合并";
+    setStructureNote(`${what}之后这几章又改过（正文、节拍、章纲或章名），没法原样撤销；书照现在的样子留着。`);
+  };
+  // ⌘Z / 工具条撤销：刚拆完、合完还没打过字，撤的是那一步（同底下那一行「撤销」）。画着 AI 影子时不撤（同那一行按不下去）。
+  structureUndoRef.current = () => {
+    if (!structureUndoArmed || session.authorStructureStep === null || undoBusy || session.liveLocked) return false;
+    void undoStep();
+    return true;
   };
 
   const pasteAtCaret = (raw: string) => {
@@ -8231,9 +8232,12 @@ export function WriteSurface() {
             }`}
           >
             <ManuscriptToolbar
-              canUndo={history.canUndo}
+              // 刚拆完、合完还没打过字：撤销那一颗撤的是那一步（`structureUndoRef`），所以它也算「能撤销」。
+              canUndo={history.canUndo || (structureUndoArmed && session.authorStructureStep !== null)}
               canRedo={history.canRedo}
-              onUndo={undo}
+              onUndo={() => {
+                if (!structureUndoRef.current()) undo();
+              }}
               onRedo={redo}
               finding={finding}
               onToggleFind={() => (finding ? closeFind() : setFinding(true))}
@@ -8251,43 +8255,37 @@ export function WriteSurface() {
                 // 反应」那一件）：框照开、能翻能看，还原、只拿回这一章在框里按不下去（`HistoryPanel` 的 `liveLocked`）。
                 session.setVersionsOpen(true);
               }}
-              split={{ blocked: splitBlocked, onClick: onSplitClick }}
+              structure={{
+                blocked: structureBlocked,
+                onBlocked: (why) => setBlockNote({ chapterId: chapter.id, why }),
+                splitMode,
+                onSplitMode: (mode) => {
+                  setSplitPending(null);
+                  setBlockNote(null);
+                  setStructureMode(mode === null ? null : { chapterId: chapter.id, mode });
+                },
+                // 全书最后一章先说没有下一章（那一项根本没处并），再说没有可拆的地方。
+                splitBlocked: { intoNext: nextChapter.ok ? noSplitPoint : nextChapter.why, independent: noSplitPoint },
+                mergeBlocked: { previous: merges.previous.ok ? null : merges.previous.why, next: merges.next.ok ? null : merges.next.why },
+                onMerge: (side) => void mergeWith(side),
+              }}
             />
           </div>
         )}
         {/*
-          拆章那一颗灰着被点了（单 29）：为什么拆不了，一句话；光标停在一个节拍中间时多两颗「挪到节拍开头 / 结尾」（挪过去也拆不了的那一头不给，
-          `chapterSplit.ts` 的 `beatEdges`）。光标一挪、换一章就收（`splitNoteKey`）。
+          拆章、合章按不下去 / 没拆成 / 没合成（单 29；作者 11-12 重做）：为什么，一句话。换一章就收。~~光标停在节拍中间那一条拦截 +「挪到节拍开头 / 结尾」~~：
+          作者 11-12 取消（跨节拍不拦了，拆点只在两段之间）。
         */}
-        {splitNote !== null && splitNote.chapterId === chapter.id && (
+        {blockNote !== null && blockNote.chapterId === chapter.id && (
           <div role="status" data-split-note="" className={UNDER_TOOLBAR_ROW}>
-            {/* 那句话占剩下的地方、自己折行（`flex-1 min-w-[12em]`；~~`min-w-0` 按字长~~：话 + 两颗「挪到」一行放不下时，被挤到第二行的是最右那颗 ×）。 */}
-            <span className="min-w-[12em] flex-1">{splitNote.why}</span>
-            {splitNote.beat !== null &&
-              (() => {
-                const edges = beatEdges(text, splitNote.beat, chapter.beats);
-                return (
-                  <>
-                    {edges.start !== null && (
-                      <button type="button" className={UNDER_TOOLBAR_ACTION} onClick={() => showMatch({ start: edges.start as number, end: edges.start as number })}>
-                        挪到「{splitNote.beat.title}」开头
-                      </button>
-                    )}
-                    {edges.end !== null && (
-                      <button type="button" className={UNDER_TOOLBAR_ACTION} onClick={() => showMatch({ start: edges.end as number, end: edges.end as number })}>
-                        挪到「{splitNote.beat.title}」结尾
-                      </button>
-                    )}
-                  </>
-                );
-              })()}
-            <button type="button" aria-label="收起这一句" onClick={() => setSplitNote(null)} className="ml-auto shrink-0 text-[#a99e93] hover:text-[#6f6459]">
+            <span className="min-w-[12em] flex-1">{blockNote.why}</span>
+            <button type="button" aria-label="收起这一句" onClick={() => setBlockNote(null)} className="ml-auto shrink-0 text-[#a99e93] hover:text-[#6f6459]">
               ×
             </button>
           </div>
         )}
         {/*
-          作者自己拆 / 合的最后那一下（`session.authorStructureStep`，单 29）：一句做了什么 +「撤回拆章 / 撤回合并」（一步）+「知道了」。撤回之后那一句
+          作者自己拆 / 合的最后那一下（`session.authorStructureStep`，单 29）：一句做了什么 +「撤销」（一步，~~「撤回拆章 / 撤回合并」~~，作者 11-12 重做）+「知道了」。撤销之后那一句
           （撤回了 / 书又改过撤不回了 / 为什么没撤成）也在这一行（`structureNote`）。拆在正文这里、合在章树上，撤回都在这一行：作者拆完、合完正看着的
           就是正文这一栏。
         */}
@@ -8305,7 +8303,8 @@ export function WriteSurface() {
                 className={UNDER_TOOLBAR_ACTION}
                 onClick={() => void undoStep()}
               >
-                {session.authorStructureStep.kind === "chapterSplit" ? "撤回拆章" : "撤回合并"}
+                {/* ~~撤回拆章 / 撤回合并~~：作者 11-12 重做，同常见软件说「撤销」。 */}
+                撤销
               </button>
             )}
             <button
@@ -8314,29 +8313,12 @@ export function WriteSurface() {
               onClick={() => {
                 session.dismissAuthorStructureStep();
                 setStructureNote(null);
+                setStructureUndoArmed(false);
               }}
             >
               知道了
             </button>
           </div>
-        )}
-        {splitAsk !== null && (
-          <NameDialog
-            title="从光标处拆成两章"
-            explanation={splitExplanation(splitAsk.label, splitAsk.point)}
-            fieldLabel="新章名"
-            placeholder="新的一章叫什么"
-            confirmLabel="拆成两章"
-            showProblem
-            busy={splitBusy}
-            problem={(value) =>
-              value.trim() === "" ? "写一个章名。" : normalizeChapterTitle(value) === "" ? "只写了章号：章号是自动排的，写一个名字。" : null
-            }
-            onCancel={() => {
-              if (!splitBusy) setSplitAsk(null);
-            }}
-            onConfirm={(value) => void confirmSplit(value)}
-          />
         )}
         {finding && !previewing && !viewingHistory && !typingLocked && (
           // 抬头底下、正文上头，占一条自己的横格——**不浮在正文上**。预览的时候不
@@ -8416,7 +8398,39 @@ export function WriteSurface() {
               restore: session.manuscriptRestore?.chapterId === chapter.id ? session.manuscriptRestore : null,
             }}
             // 编辑器认得出改在哪儿就一起交上去（单 36 · R14）：节拍交界上回车、接着打、粘贴的那一句照位置归节拍（`shiftBeatRangesAtEdits`）。
-            onTextChange={(next, edits) => session.setDraftText(chapter.id, next, edits, edits === undefined ? undefined : "located")}
+            onTextChange={(next, edits) => {
+              // 打了字：⌘Z 先撤字，不再直接撤刚才那一下拆合（`structureUndoArmed`）。
+              setStructureUndoArmed(false);
+              session.setDraftText(chapter.id, next, edits, edits === undefined ? undefined : "located");
+            }}
+            /*
+              拆章按着（作者 11-12）：段与段之间那条线 +「✂ 在这里拆分章节」，点了在线下面开小确认（`SplitConfirm`）。按不下去了（画上 AI 影子、这一章冻住）就不画。
+            */
+            splitLine={
+              splitMode !== null && structureBlocked === null
+                ? {
+                    candidates: splitPoints,
+                    label: SPLIT_HERE_LABEL,
+                    onPick: pickSplit,
+                    pending: pending?.offset ?? null,
+                    confirm:
+                      pending === null ? null : (
+                        <SplitConfirm
+                          mode={splitMode}
+                          characters={charactersAfter(pending.text, pending.offset)}
+                          nextLabel={nextChapter.ok ? modelChapterLabel(session.planWork, nextChapter.next.id) : ""}
+                          crossing={pendingBeat === null ? null : crossingSentence(pendingBeat)}
+                          name={splitName}
+                          onName={setSplitName}
+                          problem={nameProblem}
+                          busy={splitBusy}
+                          onConfirm={() => void confirmSplit()}
+                          onCancel={() => setSplitPending(null)}
+                        />
+                      ),
+                  }
+                : null
+            }
             onBeatRangesDraft={(updates) => session.setBeatRanges(updates)}
             onBeatRangesCommit={(updates, reason, activeBeatId) => {
               session.setBeatRanges(updates);

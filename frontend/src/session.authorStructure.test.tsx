@@ -1,13 +1,13 @@
 import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { lastInGroupWhy } from "./chapterSplit";
+import { chaptersInBookOrder, mergeTargets } from "./chapterSplit";
 import { chapterStructureNow, type ChapterStructure } from "./manuscriptStructure";
 import { SessionProvider, useSession, type AuthorStructureResult, type AuthorUndoOutcome, type Session } from "./session";
 import { chapterStructureOf, manuscriptOf, plannedChapterMerge, plannedChapterSplit, SA_TEXT, splitBook } from "./structureSplit.testkit";
 import type { Work } from "./types";
 
 /*
- * 作者自己拆章、合章、撤回一步（EXP-BATCH10 单 29，作者 11-10「允许作者自己合拆章」）——会话那一层（`splitChapterHere` / `mergeWithNextChapter` /
+ * 作者自己拆章、合章、撤回一步（EXP-BATCH10 单 29，作者 11-10「允许作者自己合拆章」）——会话那一层（`splitChapterHere` / `mergeChapterWith`（~~`mergeWithNextChapter`~~，作者 11-12 重做）/
  * `undoAuthorStructure`）。书是 `structureSplit.testkit.ts` 那一本：卷「拆章卷」（vs）里雨夜 sA（三拍）、两段 sB、空章 sC。
  * 后端照请求体现算拆完 / 合完的结构回（新章 id 是会话这一头铸的）。
  */
@@ -114,8 +114,10 @@ describe("作者拆章（splitChapterHere）", () => {
     expect(textAt, "没存的字那一笔没发").toBeGreaterThan(-1);
     expect(textAt).toBeLessThan(splitAt);
     expect((calls[textAt].body as { text?: string }).text).toBe(typed);
-    const body = calls[splitAt].body as { newChapterId: string; offset: number; newTitle: string };
-    expect(body).toEqual({ newChapterId: expect.stringMatching(ULID), offset: 11, newTitle: "火起" });
+    const body = calls[splitAt].body as { newChapterId: string; offset: number; newTitle: string; newBeatId: string };
+    // 每次都带一个新铸的 newBeatId（be 82a1bbd：拆点落在节拍中间时用它拆出「{名}（续）」）。
+    expect(body).toEqual({ newChapterId: expect.stringMatching(ULID), offset: 11, newTitle: "火起", newBeatId: expect.stringMatching(ULID) });
+    expect(body.newBeatId).not.toBe(body.newChapterId);
     expect(titles(session)).toEqual(["雨夜", "火起", "两段", "空章"]);
     expect(session().authorStructureStep?.kind).toBe("chapterSplit");
   });
@@ -142,13 +144,13 @@ describe("作者拆章（splitChapterHere）", () => {
   });
 });
 
-describe("作者合章（mergeWithNextChapter）", () => {
-  it("同一卷里留这一章、下一章接在后面：chapterIds 两章按先后、keepChapterId 是这一章；合成了记成 authorStructureStep", async () => {
+describe("作者合章（mergeChapterWith；作者 11-12 重做，~~mergeWithNextChapter~~）", () => {
+  it("与下一章合并：同一卷里留这一章、下一章接在后面：chapterIds 两章按先后、keepChapterId 是这一章；合成了记成 authorStructureStep", async () => {
     const spy = backend(mergeAnswer);
     const session = live(book);
     let result: AuthorStructureResult | null = null;
     await act(async () => {
-      result = await session().mergeWithNextChapter("sA");
+      result = await session().mergeChapterWith("sA", "next");
     });
     expect((result as AuthorStructureResult | null)?.ok).toBe(true);
     const merge = traffic(spy).find((call) => call.method === "POST" && call.url === "/api/chapters/merge");
@@ -157,14 +159,39 @@ describe("作者合章（mergeWithNextChapter）", () => {
     expect(session().authorStructureStep?.kind).toBe("chapterMerge");
   });
 
-  it("卷里最后一章：不发，交回为什么（不跨卷）", async () => {
+  it("与上一章合并：留前面那一章（上一章），这一章接在它后面：chapterIds [上一章, 这一章]、keepChapterId 是上一章", async () => {
+    const spy = backend(mergeAnswer);
+    const session = live(book);
+    await act(async () => {
+      await session().mergeChapterWith("sB", "previous");
+    });
+    const merge = traffic(spy).find((call) => call.method === "POST" && call.url === "/api/chapters/merge");
+    expect(merge?.body).toEqual({ chapterIds: ["sA", "sB"], keepChapterId: "sA" });
+    expect(session().authorStructureStep?.kind).toBe("chapterMerge");
+  });
+
+  it("卷里第一章「与上一章合并」（上一章在另一卷）：不发，交回为什么", async () => {
     const spy = backend(() => undefined);
     const session = live(book);
     let result: AuthorStructureResult | null = null;
     await act(async () => {
-      result = await session().mergeWithNextChapter("sC");
+      result = await session().mergeChapterWith("sA", "previous");
     });
-    expect(result).toEqual({ ok: false, why: lastInGroupWhy(false) });
+    // 「拆章卷」排在样例书那几卷后面：sA 的上一章是前一卷最后一章，在另一卷。
+    expect(result).toEqual({ ok: false, why: "上一章在另一卷，不能合并。" });
+    expect(traffic(spy).some((call) => call.url.endsWith("/chapters/merge"))).toBe(false);
+  });
+
+  it("卷里最后一章「与下一章合并」：不发，交回为什么（全书顺序里的下一章不在这一卷，或者没有下一章）", async () => {
+    const spy = backend(() => undefined);
+    const session = live(book);
+    let result: AuthorStructureResult | null = null;
+    await act(async () => {
+      result = await session().mergeChapterWith("sC", "next");
+    });
+    const expected = mergeTargets(chaptersInBookOrder(book), "sC").next;
+    expect(expected.ok).toBe(false);
+    expect(result).toEqual({ ok: false, why: expected.ok ? "" : expected.why });
     expect(traffic(spy).some((call) => call.url.endsWith("/chapters/merge"))).toBe(false);
   });
 });
@@ -191,7 +218,7 @@ describe("撤回一步（undoAuthorStructure）", () => {
     const spy = backend((url, method) => mergeAnswer(url, method) ?? undoAnswer(200, { revision: 8, restored: mergeBefore })(url, method));
     const session = live(book);
     await act(async () => {
-      await session().mergeWithNextChapter("sA");
+      await session().mergeChapterWith("sA", "next");
     });
     const step = session().authorStructureStep;
     if (step === null) throw new Error("没记下合章那一步");
@@ -221,5 +248,20 @@ describe("撤回一步（undoAuthorStructure）", () => {
     expect(session().authorStructureStep).toBeNull();
     await waitFor(() => expect(session().saveStatus).toBe("saved"));
     expect(session().writeError).toBeNull();
+  });
+});
+
+describe("拆分内容并入下一章（moveTailToNextChapter，作者 11-12，be 82a1bbd）", () => {
+  it("全书最后一章：不发，交回为什么（同后端 409 那一句）", async () => {
+    const spy = backend(() => undefined);
+    const session = live(book);
+    const last = chaptersInBookOrder(book).at(-1)!;
+    let result: AuthorStructureResult | null = null;
+    await act(async () => {
+      result = await session().moveTailToNextChapter(last.id, 1, last.text);
+    });
+    expect(result).toEqual({ ok: false, why: "已是全书最后一章，没有下一章。" });
+    expect(traffic(spy).some((call) => call.url.endsWith("/split-into-next"))).toBe(false);
+    expect(session().authorStructureStep).toBeNull();
   });
 });

@@ -24,6 +24,12 @@ export type TextRefRow = components["schemas"]["TextRefRow"];
 export type ChapterStructure = components["schemas"]["ChapterStructure"];
 export type BeatStructure = components["schemas"]["BeatStructure"];
 export type Structure = ChapterStructure | BeatStructure;
+/**
+ * 「拆分内容并入下一章」那一下的前后（作者 11-12 拆章重做，be 82a1bbd `ChapterPairStructure`）：这一章、全书顺序的下一章（可以不在同一卷），两章的节拍、
+ * 碰到两章的对应正文。**不进 `Structure` 那个联合**：它没有 `siblings`，`isChapterShaped` 会把它当成节拍那一种落；落地走自己那几个函数（`landPairChapters` /
+ * `landPairBeatGroups`，引用照 `landTextRefs`）。
+ */
+export type ChapterPairStructure = components["schemas"]["ChapterPairStructure"];
 
 // ---------------------------------------------------------------------------
 // 验型：键**恰好**这些（后端 `_exact_keys`），多一个少一个都不认
@@ -134,6 +140,18 @@ export function isBeatStructure(value: unknown): value is BeatStructure {
   if (!isString(chapterId)) return false;
   if (!Array.isArray(beats) || !beats.every(isBeatRow)) return false;
   if (beats.some((row) => row.chapterId !== chapterId)) return false;
+  return Array.isArray(textRefs) && textRefs.every(isTextRefRow);
+}
+
+/** `ChapterPairStructure`：三个键；两章、不重复；节拍都挂在这两章上（后端 `capture_chapter_pair`）。键集合和另外两种都不一样。 */
+export function isChapterPairStructure(value: unknown): value is ChapterPairStructure {
+  if (!hasExactKeys(value, ["chapters", "beats", "textRefs"])) return false;
+  const { chapters, beats, textRefs } = value;
+  if (!Array.isArray(chapters) || chapters.length !== 2 || !chapters.every(isChapterRow)) return false;
+  const chapterIds = new Set(chapters.map((row) => row.id));
+  if (chapterIds.size !== 2) return false;
+  if (!Array.isArray(beats) || !beats.every(isBeatRow)) return false;
+  if (beats.some((row) => !chapterIds.has(row.chapterId))) return false;
   return Array.isArray(textRefs) && textRefs.every(isTextRefRow);
 }
 
@@ -320,7 +338,7 @@ export function beatOfRow(row: BeatRow): Beat {
 }
 
 /** 一组里节拍按 `position` 排（`Chapter.beats` 的数组先后不作数，同 `beatMove`）。 */
-const beatsOfChapter = (structure: ChapterStructure, chapterId: string): Beat[] =>
+const beatsOfChapter = (structure: Pick<ChapterStructure, "beats">, chapterId: string): Beat[] =>
   structure.beats
     .filter((row) => row.chapterId === chapterId)
     .sort((a, b) => a.position - b.position)
@@ -418,9 +436,39 @@ export function landBeatGroups(
 }
 
 /**
- * 引用落地：**按 id 覆盖到 `nodeId` 那个计划节点下**，号照回包、不重编；那一组按号排（同 `applyRestored` 里引用那一段）。
+ * 「拆分内容并入下一章」那一份的章表落地（`ChapterPairStructure`）：两章按 id 覆盖正文、名字、章纲、钉的时间点，节拍跟着它那一组；不增删章、不挪章
+ * （位置照回包写，回包里就是原来那个）。字数、`version` 的口径同 `landChapters`。本地状态和写入链已存值用这同一个函数落。
  */
-export function landTextRefs(nodes: readonly PlanNode[], next: Structure): PlanNode[] {
+export function landPairChapters(chapters: readonly Chapter[], next: ChapterPairStructure): Chapter[] {
+  const rows = new Map(next.chapters.map((row) => [row.id, row] as const));
+  return chapters.map((chapter) => {
+    const row = rows.get(chapter.id);
+    if (row === undefined) return chapter;
+    return {
+      ...chapter,
+      volumeId: row.volumeId,
+      position: row.position,
+      title: row.title,
+      text: row.text,
+      outline: row.outline,
+      timePointId: row.timePointId,
+      wordCount: manuscriptCharacterCount(row.text, 0, row.text.length),
+      beats: beatsOfChapter(next, row.id),
+    };
+  });
+}
+
+/** 「拆分内容并入下一章」那一份的节拍落地：两章各自那一组整组换成回包里的（挪过去的那几拍从这一章那一组没了、进了下一章那一组）。 */
+export function landPairBeatGroups(groups: Readonly<Record<string, Beat[]>>, next: ChapterPairStructure): Record<string, Beat[]> {
+  const landed: Record<string, Beat[]> = { ...groups };
+  for (const row of next.chapters) landed[row.id] = beatsOfChapter(next, row.id);
+  return landed;
+}
+
+/**
+ * 引用落地：**按 id 覆盖到 `nodeId` 那个计划节点下**，号照回包、不重编；那一组按号排（同 `applyRestored` 里引用那一段）。三种结构（含「并入下一章」那一份）都走它。
+ */
+export function landTextRefs(nodes: readonly PlanNode[], next: Pick<Structure, "textRefs"> | ChapterPairStructure): PlanNode[] {
   const rows = new Map(next.textRefs.map((row) => [row.id, row] as const));
   if (rows.size === 0) return [...nodes];
   return nodes.map((node) => {
