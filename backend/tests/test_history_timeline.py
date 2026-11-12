@@ -164,7 +164,7 @@ def test_a_relation_whose_card_is_gone_points_at_the_card_to_bring_back_first(cl
     relation = _ok(client.delete("/relations/rel2?tombstone=1"))["tombstoneId"]
     card = _ok(client.delete("/concepts/k2?tombstone=1"))["tombstoneId"]
     refused = _restore(client, relation)
-    assert (refused.status_code, refused.json()["detail"]) == (409, "撤回删除失败：这张关系卡另一端的设定卡已被删除。")
+    assert (refused.status_code, refused.json()["detail"]) == (409, "这张关系卡另一端的设定卡已被删除。")
     pointed = [{"tombstoneId": card, "kind": "conceptRemove", "title": "巡夜司", "restorable": True}]
     assert refused.json()["dependsOn"] == pointed
     entry = _deletion(client, relation)
@@ -176,8 +176,8 @@ def test_a_relation_whose_card_is_gone_points_at_the_card_to_bring_back_first(cl
 
 
 @pytest.mark.parametrize(("child", "parent", "kind", "title", "detail"), [
-    pytest.param("/beats/b1", "/chapters/c1", "chapterRemove", "入司", "撤回删除失败：节拍原来所在的章已被删除。", id="beat-needs-its-chapter"),
-    pytest.param("/text-refs/ref-n1-1", "/plan-nodes/n1", "planNodeRemove", "沈砚入巡夜司", "撤回删除失败：对应正文所属的计划节点已被删除。",
+    pytest.param("/beats/b1", "/chapters/c1", "chapterRemove", "入司", "节拍原来所在的章已被删除。", id="beat-needs-its-chapter"),
+    pytest.param("/text-refs/ref-n1-1", "/plan-nodes/n1", "planNodeRemove", "沈砚入巡夜司", "对应正文所属的计划节点已被删除。",
                  id="text-ref-needs-its-plan-node"),
 ])
 def test_a_beat_or_text_ref_whose_parent_is_gone_points_at_the_parent(client: TestClient, child: str, parent: str, kind: str, title: str,

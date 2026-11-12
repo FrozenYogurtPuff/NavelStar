@@ -216,7 +216,7 @@ def test_an_adopted_change_edited_later_says_it_cannot_be_undone_and_why(seeded:
 
     check = client.get(f"/change-items/{removal}/undo-check").json()
     assert check["canUndo"] is False and check["code"] == "modified" and check["why"] == "已经修改，无法撤回"
-    assert "sibling order changed" in check["reasons"] and check["plain"] == "撤回删除失败：同级节点的顺序已被修改。"
+    assert "sibling order changed" in check["reasons"] and check["plain"] == "同级节点的顺序已被修改。"
     book = client.get("/work").json()
     undone = client.post(f"/change-items/{removal}/undo").json()
     assert (undone["outcome"], undone["code"], undone["why"]) == ("refused", "modified", check["why"])

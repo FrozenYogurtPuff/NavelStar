@@ -233,22 +233,22 @@ CONFLICTS: dict[str, tuple[str, Step | None, Step, str]] = {
     "card-id-taken": (
         NEW, _new_card_with_a_relation,
         lambda c: _ok(c.post("/concepts", json={"id": NEW, "title": "另一个夜巡人", "type": "人物"})),
-        "撤回删除失败：这张设定卡的 id 已被其他设定卡占用。",
+        "这张设定卡的 id 已被其他设定卡占用。",
     ),
     "relation-id-taken": (
         NEW, _new_card_with_a_relation,
         lambda c: _ok(c.post("/relations", json={"id": NEW_RELATION, "aId": "k2", "bId": "k3", "type": "", "value": "收存"})),
-        "撤回删除失败：一并删除的关系卡的 id 已被其他关系卡占用。",
+        "一并删除的关系卡的 id 已被其他关系卡占用。",
     ),
-    "other-end-gone": ("k1", None, lambda c: _ok(c.delete("/concepts/k5")), "撤回删除失败：一并删除的关系卡另一端的设定卡已被删除。"),
-    "version-time-gone": ("k1", None, lambda c: _ok(c.delete("/time-nodes/t5")), "撤回删除失败：设定卡有一个版本所在的时间点已被删除。"),
-    "field-value-time-gone": ("k1", None, lambda c: _ok(c.delete("/time-nodes/t4")), "撤回删除失败：设定卡有一个字段值所在的时间点已被删除。"),
+    "other-end-gone": ("k1", None, lambda c: _ok(c.delete("/concepts/k5")), "一并删除的关系卡另一端的设定卡已被删除。"),
+    "version-time-gone": ("k1", None, lambda c: _ok(c.delete("/time-nodes/t5")), "设定卡有一个版本所在的时间点已被删除。"),
+    "field-value-time-gone": ("k1", None, lambda c: _ok(c.delete("/time-nodes/t4")), "设定卡有一个字段值所在的时间点已被删除。"),
     "relation-existence-time-gone": (
-        "k1", None, lambda c: _ok(c.delete("/time-nodes/t1")), "撤回删除失败：一并删除的关系卡的登场或退场时间点已被删除。",
+        "k1", None, lambda c: _ok(c.delete("/time-nodes/t1")), "一并删除的关系卡的登场或退场时间点已被删除。",
     ),
     "card-existence-time-gone": (
         "k1", lambda c: _ok(c.patch("/cards/concept/k1/existence", json={"existsFrom": "t0"})),
-        lambda c: _ok(c.delete("/time-nodes/t0")), "撤回删除失败：设定卡的登场或退场时间点已被删除。",
+        lambda c: _ok(c.delete("/time-nodes/t0")), "设定卡的登场或退场时间点已被删除。",
     ),
 }
 
