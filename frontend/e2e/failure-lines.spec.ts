@@ -87,7 +87,7 @@ async function failRestore(page: Page, answer: { status: number; contentType: st
   });
 }
 
-test("同一个 409，时间线「拿回」：没能拿回：{后端那一句}。", async ({ page, world }) => {
+test("同一个 409，时间线「撤回删除」：撤回删除失败：{后端那一句原因}", async ({ page, world }) => {
   await api(world, "DELETE", "/chapters/c2?tombstone=1");
   await failRestore(page, CONFLICT("already_modified", SENTENCE));
   await page.goto("/");
@@ -99,7 +99,7 @@ test("同一个 409，时间线「拿回」：没能拿回：{后端那一句}�
   await shoot(history, "1-409-timeline.png");
 });
 
-test("同一个 409，删完底下那一条「撤回删除」：撤回删除失败：{后端那一句}。", async ({ page, world }) => {
+test("同一个 409，删完底下那一条「撤回删除」：撤回删除失败：{后端那一句原因}", async ({ page, world }) => {
   acceptDialogs(page);
   await openWrite(page);
   await deleteChapterInTree(page, "c2");
@@ -110,7 +110,7 @@ test("同一个 409，删完底下那一条「撤回删除」：撤回删除失�
   await shoot(undoBar(page), "2-409-undo-bar.png");
 });
 
-test("同一个 409，「只恢复当前项」：没能拿回：{后端那一句}。", async ({ page, world }) => {
+test("同一个 409，「只恢复当前项」：恢复失败：{后端那一句原因}", async ({ page, world }) => {
   await api(world, "PUT", "/cards/concept/k1/text", { timePointId: null, text: "早上的说明。" });
   await api(world, "POST", "/history", { label: "早上" });
   await api(world, "PUT", "/cards/concept/k1/text", { timePointId: null, text: "现在的说明。" });
@@ -148,7 +148,7 @@ test("撤回时那一条删除记录已经不在了（404）：撤回删除失�
   404 带中文 detail（单 copy-pass A 段补 1 之后）：`reasonOf` 对中文 409 也原样了，只有 409 分不出三处走没走 `actionFailedLine`（刀 k1 9aa3c7a 那一轮没红）。
   404 那一支两条路说的不一样：走那个函数是「{前缀}{后端那一句}」，不走是 `reasonOf` 的「内容已不存在。」。时间线、只恢复当前项各钉一条（撤回删除那一条在上面）。
 */
-test("404 带中文 detail，时间线「拿回」：没能拿回：{后端那一句}（不是「内容已不存在。」）", async ({ page, world }) => {
+test("404 带中文 detail，时间线「撤回删除」：撤回删除失败：{后端那一句}（不是「内容已不存在。」）", async ({ page, world }) => {
   await api(world, "DELETE", "/chapters/c2?tombstone=1");
   await failRestore(page, { status: 404, contentType: "application/json", body: JSON.stringify({ error: "not_found", detail: GONE_SENTENCE }) });
   await page.goto("/");
@@ -158,7 +158,7 @@ test("404 带中文 detail，时间线「拿回」：没能拿回：{后端那�
   await expect(history.getByRole("status").first()).toHaveText(`撤回删除失败：${GONE_SENTENCE}`);
 });
 
-test("404 带中文 detail，「只恢复当前项」：没能拿回：{后端那一句}（不是「内容已不存在。」）", async ({ page, world }) => {
+test("404 带中文 detail，「只恢复当前项」：恢复失败：{后端那一句}（不是「内容已不存在。」）", async ({ page, world }) => {
   // 后端这一路 404 现在回的是英文；这里注一句中文，钉的是「前缀 + 后端那一句」这一种拼法。
   const gone = "那一份存档已经不在了。";
   await api(world, "PUT", "/cards/concept/k1/text", { timePointId: null, text: "早上的说明。" });

@@ -99,7 +99,7 @@ async function takeBackC5FromMorning(page: Page, history: Locator) {
   await history.locator('[data-change-row="chapter:c5"]').click();
   await history.locator('[data-take-back-item="chapter:c5"]').click();
   const dialog = page.getByRole("dialog", { name: "只恢复当前项" });
-  await expect(dialog.locator("[data-take-back-action]")).toContainText("放回原来的位置");
+  await expect(dialog.locator("[data-take-back-action]")).toContainText("放回原位置");
   return dialog;
 }
 

@@ -384,7 +384,7 @@ test("库正被别的写入占着时改计划节点摘要：横条说「忙」�
     await appendTo(page, body, words);
     const alert = page.getByRole("alert");
     await expect(alert).toContainText(BUSY);
-    await expect(alert).not.toContainText("连不上");
+    await expect(alert).not.toContainText("无法连接本机服务");
     await expect(body).toHaveValue(`${before}${words}`);
     await shoot(page, "l4-busy.png");
   } finally {

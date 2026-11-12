@@ -403,7 +403,7 @@ test("U2 · 回答中、全自动开着时历史里别的行点不进（灰、�
 // U5 / U6 / U7
 // ---------------------------------------------------------------------------------------------------------------------------------------
 
-test("U5 · 半路出错的那一轮：刷新前有「无响应 · 这一轮没有说完」和「重试」；刷新后照样有「没有说完」那一块、最后一轮照样有「重试」，按下去重发", async ({
+test("U5 · 半路出错的那一轮：刷新前有「请求失败 · 回复未完成」和「重试」；刷新后照样有「回复未完成」那一块、最后一轮照样有「重试」，按下去重发", async ({
   page,
   world,
   provider,
@@ -432,7 +432,7 @@ test("U5 · 半路出错的那一轮：刷新前有「无响应 · 这一轮没�
   await expect(rounds(page)).toHaveCount(1, { timeout: 30_000 });
   const after = rounds(page).last().locator("[data-round-failure]");
   await expect(after).toContainText("请求失败");
-  await expect(after).toContainText("这一轮没有说完");
+  await expect(after).toContainText("回复未完成");
   // 整句逐字（作者 11-07 定）：~~「……半路出错了，当时的原话没有留下来。」~~
   await expect(after).toContainText("回复未完成：半路出错了，错误原因未知。");
   await shoot(rounds(page).last(), "u5-failed-reloaded.png");
