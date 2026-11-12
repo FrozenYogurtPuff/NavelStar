@@ -970,7 +970,7 @@ describe("计划树 · 失败之后屏幕不许撒谎", () => {
     expect(nodeOf(session, id)).toBeUndefined();
     expect(idsOf(session, "l1", null)).toEqual(["n1", "n3", "n6"]);
     expect(session().writeError).toBe(
-      "计划树「新节点」没能建进包里，刚才的改动已经还原。原因：服务拒绝了这次写入：position is outside the sibling insertion range",
+      "计划树「新节点」没能建进包里，刚才的改动已经还原。原因：服务拒绝了这次写入。",
     );
     expect(session().saveStatus).toBe("error");
   });

@@ -605,7 +605,8 @@ describe("资料 · when the write does not land", () => {
     fireEvent.blur(body());
 
     await waitFor(() => expect(writes(calls, "PATCH")).toHaveLength(1));
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("body too long"));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("服务拒绝了这次写入。"));
+    expect(screen.getByRole("alert").textContent).not.toContain("body too long");
     expect(body()).toHaveValue("存不下去的改动");
     expect(body()).not.toHaveValue(original);
     expect(screen.getByRole("alert").textContent).toContain("你写的字还在");
@@ -625,7 +626,8 @@ describe("资料 · when the write does not land", () => {
 
     await waitFor(() => expect(writes(calls, "POST")).toHaveLength(1));
     await waitFor(() => expect(listed()).toHaveLength(before));
-    expect(screen.getByRole("alert").textContent).toContain("id already exists");
+    expect(screen.getByRole("alert").textContent).toContain("这是程序的 bug");
+    expect(screen.getByRole("alert").textContent).not.toContain("id already exists");
   });
 
   it("brings a deleted card back when the delete did not happen", async () => {

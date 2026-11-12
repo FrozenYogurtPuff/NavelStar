@@ -706,7 +706,8 @@ describe("节拍 · 结构性变更", () => {
     await waitFor(() => expect(of(calls, "/beats").length).toBe(1));
     await waitFor(() => expect(beatsOf(session)).toHaveLength(before));
     expect(session().writeError).toContain("已经还原");
-    expect(session().writeError).toContain("id already exists");
+    expect(session().writeError).toContain("这是程序的 bug");
+    expect(session().writeError).not.toContain("id already exists");
     expect(session().saveStatus).toBe("error");
   });
 
@@ -794,7 +795,8 @@ describe("节拍 · 结构性变更", () => {
     expect(beatsOf(session)[1].title).toBe("改不进去的名字");
 
     await waitFor(() => expect(calls).toHaveLength(1));
-    await waitFor(() => expect(session().writeError).toContain("title too long"));
+    await waitFor(() => expect(session().writeError).toContain("服务拒绝了这次写入。"));
+    expect(session().writeError).not.toContain("title too long");
     expect(beatsOf(session)[1].title).toBe("改不进去的名字");
     expect(beatsOf(session)[1].title).not.toBe(before);
     expect(session().writeError).toContain("你写的字还在");
@@ -813,7 +815,8 @@ describe("节拍 · 结构性变更", () => {
 
     await waitFor(() => expect(calls.length).toBe(1));
     await waitFor(() => expect(beatsOf(session)[1].color).toBe(before));
-    expect(session().writeError).toContain("no such beat");
+    expect(session().writeError).toContain("包里已经没有这个对象了");
+    expect(session().writeError).not.toContain("no such beat");
   });
 });
 
