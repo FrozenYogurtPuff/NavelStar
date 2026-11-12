@@ -85,11 +85,13 @@ def bs() -> dict[str, Any]:
 
 
 def _seed_split_route_case(seeded: Path) -> None:
-    """Give the route one beat on each side and one reference spanning them."""
+    """Give the route one beat on each side and one reference spanning them.
+
+    两段（作者 11-12 拆章重做：只拆在两段之间，~~一整段「甲乙丙丁戊己」拆在 3~~），拆在第二段段首 4。"""
     with connect(seeded) as conn:
-        conn.execute("UPDATE chapter SET text='甲乙丙丁戊己' WHERE id='c1'")
+        conn.execute("UPDATE chapter SET text='甲乙丙\n丁戊己' WHERE id='c1'")
         conn.execute("UPDATE beat SET range_start=0, range_end=2 WHERE id='b1'")
-        conn.execute("UPDATE beat SET range_start=3, range_end=6 WHERE id='b2'")
+        conn.execute("UPDATE beat SET range_start=4, range_end=7 WHERE id='b2'")
         conn.execute(
             "UPDATE text_ref SET from_chapter_id='c1', from_beat_id='b1', "
             "to_chapter_id='c1', to_beat_id='b2' WHERE id='ref-n8-1'"
@@ -196,7 +198,7 @@ def _structure_from_work(work: dict[str, Any], chapter_ids: list[str]) -> dict[s
 
 
 def _post_split(client: TestClient, **body: Any) -> Any:
-    payload = {"newChapterId": ROUTE_NEW, "offset": 3, "newTitle": "分章"}
+    payload = {"newChapterId": ROUTE_NEW, "offset": 4, "newTitle": "分章"}
     payload.update(body)
     return client.post("/chapters/c1/split", json=payload)
 
@@ -262,7 +264,7 @@ def test_chapter_split_route_writes_plan(seeded: Path) -> None:
     after_chapters = {chapter["id"]: chapter for chapter in body["after"]["chapters"]}
     after_beats = {beat["id"]: beat for beat in body["after"]["beats"]}
     after_refs = {ref["id"]: ref for ref in body["after"]["textRefs"]}
-    assert after_chapters["c1"]["text"] == "甲乙丙"
+    assert after_chapters["c1"]["text"] == "甲乙丙\n"
     assert after_chapters[ROUTE_NEW]["text"] == "丁戊己"
     assert after_beats["b2"]["chapterId"] == ROUTE_NEW
     assert (after_beats["b2"]["rangeStart"], after_beats["b2"]["rangeEnd"]) == (0, 3)
@@ -682,7 +684,8 @@ def test_beat_split_write_mismatch_is_500(seeded: Path, monkeypatch: pytest.Monk
 def test_chapter_split_rejects_beat_crossing_offset(seeded: Path) -> None:
     _seed_split_route_case(seeded)
     with connect(seeded) as conn:
-        conn.execute("UPDATE beat SET range_end=4 WHERE id='b1'")
+        # 跨过拆分点 4（不带 newBeatId，同 AI 提议那一路）：照旧不收。
+        conn.execute("UPDATE beat SET range_end=5 WHERE id='b1'")
         conn.commit()
     client = TestClient(create_app(seeded))
     before = _get_work(client)
@@ -895,7 +898,7 @@ def test_split_transaction_rolls_back(seeded: Path, monkeypatch: pytest.MonkeyPa
     assert response.status_code == 500
     after = _get_work(client)
     assert after["revision"] == before["revision"]
-    assert next(c["text"] for c in after["chapters"] if c["id"] == "c1") == "甲乙丙丁戊己"
+    assert next(c["text"] for c in after["chapters"] if c["id"] == "c1") == "甲乙丙\n丁戊己"
     assert all(c["id"] != ROUTE_NEW for c in after["chapters"])
 
 

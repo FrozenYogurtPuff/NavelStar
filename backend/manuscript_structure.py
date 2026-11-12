@@ -199,13 +199,47 @@ def _renumber(rows: list[dict[str, Any]]) -> None:
         row["position"] = position
 
 
-def plan_chapter_split(structure: dict[str, Any], offset: int, new_chapter_id: str, new_title: str) -> dict[str, Any]:
+# 拆章拆在一个节拍中间时，下半那一段节拍的名字（作者 11-12 拆章重做，CONTROL 补定「上半留原名，下半叫「{原节拍名}（续）」」）。
+CONTINUED_BEAT_SUFFIX = "（续）"
+
+
+def _crossing_beat(beats: list[dict[str, Any]], offset: int) -> dict[str, Any] | None:
+    """范围跨过 `offset` 的那一拍（起点在它前面、终点在它后面）。同一章的节拍范围不重叠（`manuscript._validate_no_overlap`），至多一拍。"""
+    return next((beat for beat in beats if beat["rangeStart"] is not None and beat["rangeStart"] < offset < beat["rangeEnd"]), None)
+
+
+def _paragraph_split(text: str, offset: int) -> tuple[str, str]:
+    """拆章只拆在两段之间（CONTROL 11-12 补定：想从一段中间拆，作者自己先回车）：`offset` 前一个字是换行，否则 `not_paragraph_start`（422）。"""
+    left, right = _split_text(text, offset)
+    if not left.endswith("\n"):
+        raise StructureRuleError("not_paragraph_start")
+    return left, right
+
+
+def _split_crossing_beat(after: dict[str, Any], chapter: Mapping[str, Any], offset: int, new_beat_id: str | None) -> None:
+    """拆在一个节拍中间：带了 `new_beat_id` 就把那一拍在 `offset` 拆成两段（`plan_beat_split` 那一套：上半留原名、`tailFollowing` 关掉，下半
+    「{原名}（续）」接着原来的颜色和 `tailFollowing`，「到这一拍」的对应正文跟着去下半），改在 `after` 上；没带照旧 `beat_crosses_offset`（422）——
+    AI 提议拆章那一路（`agent_tools.propose_chapter_split`、按提议调 `POST /chapters/{id}/split`）不带，跨节拍照旧不收。~~跨节拍一律拦~~：作者自己拆
+    （作者 11-12 拆章重做）前端每次都带一个新 id，用不上就不用。"""
+    beat = _crossing_beat(after["beats"], offset)
+    if beat is None:
+        return
+    if new_beat_id is None:
+        raise StructureRuleError("beat_crosses_offset")
+    split = plan_beat_split(
+        {"chapterId": chapter["id"], "beats": after["beats"], "textRefs": after["textRefs"]},
+        beat["id"], chapter["text"], offset, new_beat_id, f"{beat['title']}{CONTINUED_BEAT_SUFFIX}",
+    )
+    after["beats"], after["textRefs"] = split["beats"], split["textRefs"]
+
+
+def plan_chapter_split(
+    structure: dict[str, Any], offset: int, new_chapter_id: str, new_title: str, *, new_beat_id: str | None = None,
+) -> dict[str, Any]:
     after = deepcopy(structure)
     current = after["chapters"][0]
-    left, right = _split_text(current["text"], offset)
-    for beat in after["beats"]:
-        if beat["rangeStart"] is not None and beat["rangeStart"] < offset < beat["rangeEnd"]:
-            raise StructureRuleError("beat_crosses_offset")
+    left, right = _paragraph_split(current["text"], offset)
+    _split_crossing_beat(after, current, offset, new_beat_id)
     title = _split_title(new_title, chapter=True)
     _new_id(new_chapter_id, after["siblings"])
     current["text"] = left
@@ -237,6 +271,17 @@ def plan_chapter_split(structure: dict[str, Any], offset: int, new_chapter_id: s
         if ref["toChapterId"] == current["id"] and ref["toBeatId"] is None:
             ref["toChapterId"] = new_chapter_id
     return after
+
+
+def _delete_created_beats(conn: sqlite3.Connection, before_beats: list[dict[str, Any]], after_beats: list[dict[str, Any]]) -> None:
+    """撤销时删掉那一下新拆出来的节拍（`after` 里有、`before` 里没有的）。还指着它的对应正文：书在那之后被动过，前面整份比 `after` 已经挡住了，
+    这里再挡一道（写错了宁可整笔回滚）。"""
+    kept = {beat["id"] for beat in before_beats}
+    created = [beat["id"] for beat in after_beats if beat["id"] not in kept]
+    for beat_id in created:
+        if conn.execute("SELECT 1 FROM text_ref WHERE from_beat_id=? OR to_beat_id=? LIMIT 1", (beat_id, beat_id)).fetchone() is not None:
+            raise RuntimeError(f"beat still has text references: {beat_id}")
+    conn.executemany("DELETE FROM beat WHERE id=?", [(beat_id,) for beat_id in created])
 
 
 def restore_chapter_split(package_path: str, application: Mapping[str, Any]) -> dict[str, Any]:
@@ -314,6 +359,8 @@ def restore_chapter_split(package_path: str, application: Mapping[str, Any]) -> 
                 for ref in before["textRefs"]
             ],
         )
+        # 拆在节拍中间时拆出来的「（续）」那一拍（`_split_crossing_beat`）：拆之前没有它，删掉；指着它的对应正文上面已经照 `before` 改回去了。
+        _delete_created_beats(conn, before["beats"], after["beats"])
         for chapter_id in new_ids:
             if conn.execute("SELECT 1 FROM beat WHERE chapter_id=? LIMIT 1", (chapter_id,)).fetchone() is not None:
                 raise RuntimeError(f"chapter still has beats: {chapter_id}")
@@ -602,7 +649,18 @@ def restore_structure(package_path: str, application: Mapping[str, Any]) -> dict
         return restore_chapter_merge(package_path, application)
     if kind == "chapterSplit":
         return restore_chapter_split(package_path, application)
+    if kind == "chapterSplitIntoNext":
+        return restore_split_into_next(package_path, application)
     raise ValueError(f"not a structure change: {kind}")
+
+
+def _created_beat_id(before: Mapping[str, Any], after: Mapping[str, Any]) -> str | None:
+    """那一下拆在节拍中间时新拆出来的那一拍（`after` 里有、`before` 里没有的）；没有是 `None`，多于一拍对不上（`not_this_change`）。"""
+    existing = {beat["id"] for beat in before["beats"]}
+    created = [beat["id"] for beat in after["beats"] if beat["id"] not in existing]
+    if len(created) > 1:
+        raise StructureRuleError("not_this_change")
+    return created[0] if created else None
 
 
 def chapter_change_application(kind: str, before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
@@ -618,7 +676,14 @@ def chapter_change_application(kind: str, before: dict[str, Any], after: dict[st
             if len(before["chapters"]) != 1 or len(after["chapters"]) != 2:
                 raise StructureRuleError("not_this_change")
             kept, created = after["chapters"]
-            planned = plan_chapter_split(before, utf16_len(kept["text"]), created["id"], created["title"])
+            planned = plan_chapter_split(
+                before, utf16_len(kept["text"]), created["id"], created["title"], new_beat_id=_created_beat_id(before, after),
+            )
+            application = {"kind": kind, "before": before, "after": after}
+        elif kind == "chapterSplitIntoNext":
+            if len(before["chapters"]) != 2 or [row["id"] for row in before["chapters"]] != [row["id"] for row in after["chapters"]]:
+                raise StructureRuleError("not_this_change")
+            planned = plan_split_into_next(before, utf16_len(after["chapters"][0]["text"]), new_beat_id=_created_beat_id(before, after))
             application = {"kind": kind, "before": before, "after": after}
         elif kind == "chapterMerge":
             if len(before["chapters"]) < 2 or len(after["chapters"]) != 1:
@@ -637,7 +702,38 @@ def chapter_change_application(kind: str, before: dict[str, Any], after: dict[st
     return application
 
 
-def split_chapter(package_path: str, chapter_id: str, offset: int, new_chapter_id: str, new_title: str) -> dict[str, Any]:
+def _check_new_beat_id(conn: sqlite3.Connection, beats: list[dict[str, Any]], offset: int, new_beat_id: str | None) -> None:
+    """拆在节拍中间、要用上 `new_beat_id` 时，全书查重（`plan_beat_split` 只查这一章的）：撞了 409 `duplicate_id`。用不上就不查。"""
+    if new_beat_id is not None and _crossing_beat(beats, offset) is not None:
+        _new_id(new_beat_id, [str(row[0]) for row in conn.execute("SELECT id FROM beat")])
+
+
+def _write_beats(conn: sqlite3.Connection, before_beats: list[dict[str, Any]], planned_beats: list[dict[str, Any]]) -> None:
+    """拆在节拍中间那几条路共用：先把参与的节拍挪到负的位置（UNIQUE(chapter_id, position)），新拆出来的那一拍 INSERT，其余照 `planned` 改
+    章、范围、`tailFollowing`，最后每章按 `planned` 的先后编号。"""
+    existing = {beat["id"] for beat in before_beats}
+    conn.executemany("UPDATE beat SET position=? WHERE id=?", [(-i - 1, beat["id"]) for i, beat in enumerate(before_beats)])
+    staging = -len(before_beats) - 1
+    for beat in planned_beats:
+        if beat["id"] in existing:
+            conn.execute(
+                "UPDATE beat SET chapter_id=?, title=?, range_start=?, range_end=?, color=?, tail_following=? WHERE id=?",
+                (beat["chapterId"], beat["title"], beat["rangeStart"], beat["rangeEnd"], beat["color"], int(beat["tailFollowing"]), beat["id"]),
+            )
+            continue
+        conn.execute(
+            "INSERT INTO beat(id, chapter_id, position, title, range_start, range_end, color, tail_following) VALUES(?,?,?,?,?,?,?,?)",
+            (beat["id"], beat["chapterId"], staging, beat["title"], beat["rangeStart"], beat["rangeEnd"], beat["color"], int(beat["tailFollowing"])),
+        )
+        staging -= 1
+    for chapter in dict.fromkeys(beat["chapterId"] for beat in planned_beats):
+        rows = [beat for beat in planned_beats if beat["chapterId"] == chapter]
+        conn.executemany("UPDATE beat SET position=? WHERE id=?", [(beat["position"], beat["id"]) for beat in rows])
+
+
+def split_chapter(
+    package_path: str, chapter_id: str, offset: int, new_chapter_id: str, new_title: str, new_beat_id: str | None = None,
+) -> dict[str, Any]:
     """Apply a planned chapter split atomically and verify the persisted result."""
     from .plan import _bump, _write_package
 
@@ -647,7 +743,8 @@ def split_chapter(package_path: str, chapter_id: str, offset: int, new_chapter_i
             new_chapter_id,
             [str(row[0]) for row in conn.execute("SELECT id FROM chapter")],
         )
-        planned = plan_chapter_split(before, offset, new_chapter_id, new_title)
+        _check_new_beat_id(conn, before["beats"], offset, new_beat_id)
+        planned = plan_chapter_split(before, offset, new_chapter_id, new_title, new_beat_id=new_beat_id)
         original = planned["chapters"][0]
         created = planned["chapters"][1]
         siblings = before["siblings"]
@@ -661,18 +758,7 @@ def split_chapter(package_path: str, chapter_id: str, offset: int, new_chapter_i
             (created["id"], created["volumeId"], created["position"], created["title"], created["text"], created["outline"], created["timePointId"]),
         )
         conn.executemany("UPDATE chapter SET position=? WHERE id=?", [(i, cid) for i, cid in enumerate(planned["siblings"])])
-        affected_beats = [b["id"] for b in before["beats"]]
-        conn.executemany(
-            "UPDATE beat SET position=? WHERE id=?",
-            [(-i - 1, beat_id) for i, beat_id in enumerate(affected_beats)],
-        )
-        conn.executemany(
-            "UPDATE beat SET position=?, chapter_id=?, range_start=?, range_end=? WHERE id=?",
-            [(b["position"], b["chapterId"], b["rangeStart"], b["rangeEnd"], b["id"]) for b in planned["beats"]],
-        )
-        for chapter in (chapter_id, new_chapter_id):
-            rows = [b for b in planned["beats"] if b["chapterId"] == chapter]
-            conn.executemany("UPDATE beat SET position=? WHERE id=?", [(i, b["id"]) for i, b in enumerate(rows)])
+        _write_beats(conn, before["beats"], planned["beats"])
         conn.executemany(
             "UPDATE text_ref SET from_chapter_id=?, from_beat_id=?, to_chapter_id=?, to_beat_id=? WHERE id=?",
             [(r["fromChapterId"], r["fromBeatId"], r["toChapterId"], r["toBeatId"], r["id"]) for r in planned["textRefs"]],
@@ -747,6 +833,170 @@ def merge_chapters(package_path: str, chapter_ids: list[str], keep_id: str) -> d
             raise RuntimeError("chapter merge write mismatch")
         revision = _bump(conn)
         return {"revision": revision, "before": before, "after": after}
+
+
+# —— 拆分内容并入下一章（作者 11-12 拆章重做：「拆分内容并入下一章」）——————————————————————————————————————————————
+# 拆分点之后的正文挪到**全书顺序**的下一章开头（可以是下一卷第一章，CONTROL 11-12 补定），一个事务：两章正文、节拍（挪过去的改章、改偏移，
+# 下一章原有的整体后移）、对应正文跟着走。不增删章、不挪章。撤销走 `POST /chapters/structure-undo`（kind `chapterSplitIntoNext`）。
+
+NO_NEXT_CHAPTER = "已是全书最后一章，没有下一章。"
+# 全书顺序：同 `storage.load_work`（卷按卷的位置、没有卷的章排最后、卷里按章的位置），即前端 `buildNarrativeOrder`。
+_BOOK_ORDER_SQL = (
+    "SELECT c.id FROM chapter c LEFT JOIN volume v ON v.id = c.volume_id "
+    "ORDER BY (v.position IS NULL), v.position, c.position, c.id"
+)
+
+
+class NoNextChapterError(PackageError):
+    """全书最后一章没有下一章可以并入：409 `no_next_chapter`，`detail` 是 `NO_NEXT_CHAPTER` 那一句。"""
+
+    def __init__(self) -> None:
+        super().__init__(NO_NEXT_CHAPTER)
+
+
+def next_chapter_id(conn: sqlite3.Connection, chapter_id: str) -> str | None:
+    """全书顺序里紧挨在 `chapter_id` 后面的那一章；它是最后一章是 `None`；章不在 `NotFoundError`。"""
+    order = [str(row[0]) for row in conn.execute(_BOOK_ORDER_SQL)]
+    if chapter_id not in order:
+        raise NotFoundError("no such chapter")
+    at = order.index(chapter_id)
+    return order[at + 1] if at + 1 < len(order) else None
+
+
+def capture_chapter_pair(conn: sqlite3.Connection, chapter_ids: list[str]) -> dict[str, Any]:
+    """并入下一章那一下的前后：两章（这一章、下一章，可以不在同一卷；每章带着自己的卷和位置）、两章的节拍（先这一章、再下一章，各按先后）、
+    碰到两章任一章的对应正文（按 id）。没有同卷的先后（`siblings`）：这一下不增删章、不挪章。"""
+    marks = ",".join("?" for _ in chapter_ids)
+    by_id = {str(row["id"]): chapter_row(dict(row)) for row in conn.execute(f"SELECT * FROM chapter WHERE id IN ({marks})", chapter_ids)}
+    if any(chapter_id not in by_id for chapter_id in chapter_ids):
+        raise NotFoundError("no such chapter")
+    ranks = {chapter_id: index for index, chapter_id in enumerate(chapter_ids)}
+    beats = [beat_row(dict(row)) for row in conn.execute(f"SELECT * FROM beat WHERE chapter_id IN ({marks})", chapter_ids)]
+    beats.sort(key=lambda row: (ranks[row["chapterId"]], row["position"]))
+    refs = [
+        text_ref_row(dict(row))
+        for row in conn.execute(
+            f"SELECT * FROM text_ref WHERE from_chapter_id IN ({marks}) OR to_chapter_id IN ({marks}) ORDER BY id", [*chapter_ids, *chapter_ids],
+        )
+    ]
+    return {"chapters": [by_id[chapter_id] for chapter_id in chapter_ids], "beats": beats, "textRefs": refs}
+
+
+def plan_split_into_next(structure: dict[str, Any], offset: int, *, new_beat_id: str | None = None) -> dict[str, Any]:
+    """`structure` 是 `capture_chapter_pair` 那一份（这一章、下一章）。拆分点同独立成章（`_paragraph_split`：只在两段之间；跨节拍照
+    `_split_crossing_beat` 拆成两段，下半「（续）」跟着挪过去）。
+
+    - 正文：这一章留 `offset` 前面那一截；挪过去的那一截接在下一章开头，交界同合章（`MERGE_TEXT_JOINER`：挪过去的不以换行结尾、下一章也不空，
+      中间补一个换行）。
+    - 节拍：这一章 `offset` 之后起的（有范围的）改到下一章、偏移减 `offset`，排在下一章原有节拍前面；下一章原有的有范围的整体后移挪过去的长度。
+      挪过去的那几拍后面还有下一章原来的字时 `tailFollowing` 放下（章尾接着写的字不该归它们）；下一章原来是空的照留。没有范围的留在原章。
+    - 对应正文：落在挪过去的节拍上的那一端改到下一章；「到这一章章尾」（没有节拍）的那一端锚到挪过去的最后一拍——挪过去的一拍都没有就照旧
+      （只少盖挪走那一截，不多盖从没引用过的字）；「从下一章章首」（没有节拍）的那一端锚到下一章原来的第一拍（有范围的），它一拍都没有就照旧
+      （同合章那一面，`plan_chapter_merge`）。
+    """
+    after = deepcopy(structure)
+    current, following = after["chapters"]
+    left, right = _paragraph_split(current["text"], offset)
+    _split_crossing_beat(after, current, offset, new_beat_id)
+    joiner = MERGE_TEXT_JOINER if right and following["text"] and not right.endswith("\n") else ""
+    shift = utf16_len(right + joiner)
+    keeps_tail = not following["text"]
+    current["text"] = left
+    following["text"] = right + joiner + following["text"]
+    staying: list[dict[str, Any]] = []
+    moved: list[dict[str, Any]] = []
+    theirs: list[dict[str, Any]] = []
+    for beat in after["beats"]:
+        if beat["chapterId"] == following["id"]:
+            if beat["rangeStart"] is not None:
+                beat["rangeStart"] += shift
+                beat["rangeEnd"] += shift
+            theirs.append(beat)
+        elif beat["rangeStart"] is not None and beat["rangeStart"] >= offset:
+            beat["chapterId"] = following["id"]
+            beat["rangeStart"] -= offset
+            beat["rangeEnd"] -= offset
+            beat["tailFollowing"] = beat["tailFollowing"] and keeps_tail
+            moved.append(beat)
+        else:
+            staying.append(beat)
+    arriving = moved + theirs
+    _renumber(staying)
+    _renumber(arriving)
+    after["beats"] = staying + arriving
+    moved_ids = {beat["id"] for beat in moved}
+    their_first = next((beat for beat in theirs if beat["rangeStart"] is not None), None)
+    for ref in after["textRefs"]:
+        for end in ("from", "to"):
+            if ref[f"{end}BeatId"] in moved_ids:
+                ref[f"{end}ChapterId"] = following["id"]
+        if ref["toChapterId"] == current["id"] and ref["toBeatId"] is None and moved:
+            ref["toChapterId"], ref["toBeatId"] = following["id"], moved[-1]["id"]
+        if ref["fromChapterId"] == following["id"] and ref["fromBeatId"] is None and their_first is not None:
+            ref["fromBeatId"] = their_first["id"]
+    return after
+
+
+def split_into_next(package_path: str, chapter_id: str, offset: int, new_beat_id: str | None = None) -> dict[str, Any]:
+    """`POST /chapters/{id}/split-into-next`：照 `plan_split_into_next` 一个事务写完、写完整份比一遍。回 `{revision, before, after}`
+    （两份都是 `capture_chapter_pair` 那一份）。全书最后一章 `NoNextChapterError`（409），一笔不写。"""
+    from .plan import _bump, _write_package
+
+    with _write_package(package_path) as conn:
+        following_id = next_chapter_id(conn, chapter_id)
+        if following_id is None:
+            raise NoNextChapterError
+        before = capture_chapter_pair(conn, [chapter_id, following_id])
+        _check_new_beat_id(conn, [beat for beat in before["beats"] if beat["chapterId"] == chapter_id], offset, new_beat_id)
+        planned = plan_split_into_next(before, offset, new_beat_id=new_beat_id)
+        conn.executemany(
+            "UPDATE chapter SET text=?, version=version+1 WHERE id=?",
+            [(chapter["text"], chapter["id"]) for chapter in planned["chapters"]],
+        )
+        _write_beats(conn, before["beats"], planned["beats"])
+        conn.executemany(
+            "UPDATE text_ref SET from_chapter_id=?, from_beat_id=?, to_chapter_id=?, to_beat_id=? WHERE id=?",
+            [(r["fromChapterId"], r["fromBeatId"], r["toChapterId"], r["toBeatId"], r["id"]) for r in planned["textRefs"]],
+        )
+        after = capture_chapter_pair(conn, [chapter_id, following_id])
+        if after != planned:
+            raise RuntimeError("chapter split into next write mismatch")
+        revision = _bump(conn)
+        return {"revision": revision, "before": before, "after": after}
+
+
+def restore_split_into_next(package_path: str, application: Mapping[str, Any]) -> dict[str, Any]:
+    """撤销一下「并入下一章」：书现在得还是 `after`（两章、两章的节拍、对应正文整份比），不是就 `StructureModified`（409），一笔不写；
+    是就照 `before` 写回去，拆出来的「（续）」那一拍删掉。两章正文都动了，version 各加一。"""
+    from .plan import _bump, _write_package
+
+    before = application["before"]
+    after = application["after"]
+    chapter_ids = [chapter["id"] for chapter in after["chapters"]]
+    with _write_package(package_path) as conn:
+        try:
+            current = capture_chapter_pair(conn, chapter_ids)
+        except NotFoundError:
+            raise StructureModified("chapter missing") from None
+        if current != after:
+            raise StructureModified("chapter structure changed")
+        conn.executemany(
+            "UPDATE chapter SET text=?, version=version+1 WHERE id=?",
+            [(chapter["text"], chapter["id"]) for chapter in before["chapters"]],
+        )
+        conn.executemany(
+            "UPDATE text_ref SET from_chapter_id=?, from_beat_id=?, to_chapter_id=?, to_beat_id=? WHERE id=?",
+            [(r["fromChapterId"], r["fromBeatId"], r["toChapterId"], r["toBeatId"], r["id"]) for r in before["textRefs"]],
+        )
+        # 先删新拆出来的那一拍（它还占着下一章的一个位置），剩下的照 `before` 改回去、编号。
+        _delete_created_beats(conn, before["beats"], after["beats"])
+        remaining = {beat["id"] for beat in before["beats"]}
+        _write_beats(conn, [beat for beat in after["beats"] if beat["id"] in remaining], before["beats"])
+        restored = capture_chapter_pair(conn, chapter_ids)
+        if restored != before:
+            raise RuntimeError("chapter split into next restore write mismatch")
+        revision = _bump(conn)
+        return {"revision": revision, "restored": restored}
 
 
 def chapter_merge_plan(structure: dict[str, Any], chapter_ids: list[str], keep_id: str) -> dict[str, Any]:

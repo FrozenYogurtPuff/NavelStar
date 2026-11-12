@@ -84,5 +84,63 @@
   "textRefs": {
     "split": "拆章：落在挪走的节拍上的那一端跟着去新章（原来就这样）；「到章尾」那一端（to 是被拆那一章、没有节拍）也去新章——整章引用盖住两半，「从某一拍到章尾」不再反。「从章首」那一端（from 是被拆那一章、没有节拍）照旧留在前半章。",
     "merge": "合章：一端落在参与的某一章上、没有节拍的，那一章在这一组里不是开头（from）/ 不是结尾（to）时，锚到那一章的第一拍（from）/ 最后一拍（to），只盖原来那一章那一截；那一章一拍都没有就照旧算到合出来的整章（没有可锚的）。"
+  },
+  "chapterSplit": {
+    "why": "拆章重做（作者 11-12「拆章的功能非常难用，不知所云」；单子 orders/order-split-merge-redesign.md）：拆分内容独立成章。",
+    "method": "post",
+    "path": "/chapters/{chapter_id}/split",
+    "body": [
+      "newChapterId",
+      "offset",
+      "newTitle",
+      "newBeatId"
+    ],
+    "response": [
+      "revision",
+      "before",
+      "after"
+    ],
+    "paragraph": "offset 只能落在两段之间：offset 前一个字是换行（UTF-16 偏移），否则 422 {error: constraint_violated, detail: not_paragraph_start}，一笔不写。AI 提议拆章（propose_chapter_split）同一条规矩。",
+    "beat": "拆在一个节拍中间（rangeStart < offset < rangeEnd，同一章至多一拍）：带了 newBeatId → 那一拍拆成两段，上半留原名、范围到 offset、tailFollowing 关掉，下半叫「{原名}（续）」、id 是 newBeatId、颜色和 tailFollowing 接原来的、跟着去新章；「到这一拍」的对应正文跟着去下半。没带 newBeatId → 422 beat_crosses_offset（AI 提议拆章那一路不带，照旧不收）。没拆在节拍中间时 newBeatId 不用、不查。newBeatId 全书已有 → 409 duplicate_id。",
+    "continuedSuffix": "（续）",
+    "undo": "POST /chapters/structure-undo {kind: chapterSplit, before, after}（原来那一套）：拆出来的那一章和「（续）」那一拍都删掉，别的照 before 写回。"
+  },
+  "chapterSplitIntoNext": {
+    "why": "拆分内容并入下一章（作者 11-12）：拆分点之后的正文挪到全书顺序的下一章开头。",
+    "method": "post",
+    "path": "/chapters/{chapter_id}/split-into-next",
+    "body": [
+      "offset",
+      "newBeatId"
+    ],
+    "bodyNote": "offset、newBeatId 的规矩同 chapterSplit（只在两段之间；拆在节拍中间带 newBeatId 就拆成两段，下半「（续）」跟着挪过去）。",
+    "next": "全书顺序：卷按卷的位置、卷里按章的位置、没有卷的章排最后（同 GET /work 的 chapters，前端 buildNarrativeOrder）。下一章可以是下一卷第一章。",
+    "noNext": {
+      "status": 409,
+      "error": "no_next_chapter",
+      "detail": "已是全书最后一章，没有下一章。",
+      "note": "一笔不写。detail 是上屏的那一句（只有原因，不带动作前缀）。"
+    },
+    "response": [
+      "revision",
+      "before",
+      "after"
+    ],
+    "structure": [
+      "chapters",
+      "beats",
+      "textRefs"
+    ],
+    "structureNote": "before / after 都是 ChapterPairStructure：chapters 是 [这一章, 下一章]（ChapterRow，各带自己的 volumeId、position），beats 是两章的节拍（先这一章、再下一章，各按先后），textRefs 是碰到两章任一章的对应正文（按 id）。没有 volumeId / siblings：这一下不增删章、不挪章。",
+    "text": "这一章留 offset 前面那一截；挪过去的那一截接在下一章开头，交界同合章（textJoiner：挪过去的不以换行结尾、下一章也不空，中间补一个换行）。两章 version 各加一。",
+    "beats": "这一章 offset 之后起的（有范围的）改到下一章、偏移减 offset，排在下一章原有节拍前面；下一章原有的有范围的整体后移挪过去的长度（含补的换行）。挪过去的那几拍后面还有下一章原来的字时 tailFollowing 放下；下一章原来是空的照留。没有范围的节拍留在原章。",
+    "textRefs": "落在挪过去的节拍上的那一端改到下一章；「到这一章章尾」（没有节拍）的那一端锚到挪过去的最后一拍，挪过去的一拍都没有就照旧（只少盖挪走那一截，不多盖）；「从下一章章首」（没有节拍）的那一端锚到下一章原来的第一拍（有范围的），它一拍都没有就照旧（同合章那一面）。",
+    "undo": "POST /chapters/structure-undo {kind: chapterSplitIntoNext, before, after}：书现在得还是 after（两章、两章的节拍、对应正文整份比），不是 → 409 already_modified；before / after 不是同一下 → 422 not_this_change。回包 ChapterStructureUndoResponse（{revision, restored}，restored 是 ChapterPairStructure，== before；拆 / 合撤销的回包也是它，restored 是 ChapterStructure）。AI 采纳的撤回（POST /change-items/{id}/restore-structure）照旧回 RestoreStructureResponse，没有这一种。"
+  },
+  "authorMerge": {
+    "why": "与上一章 / 与下一章合并（作者 11-12）：走原来的 POST /chapters/merge，后端不变。",
+    "keep": "前端带 chapterIds = [前面那一章, 后面那一章]、keepChapterId = 前面那一章：合完用前面那一章的名字、时间点；章纲照 chapterMerge 的拼法（前面那一章的在前）；节拍全部保留。",
+    "sameVolume": "合的两章得在同一卷（原来的规矩，422 not_same_group）：一卷第一章没有「上一章」、最后一章没有「下一章」可合。",
+    "undo": "POST /chapters/structure-undo {kind: chapterMerge, before, after}（原来那一套）。"
   }
 }

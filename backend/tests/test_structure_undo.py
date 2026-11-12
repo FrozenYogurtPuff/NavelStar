@@ -160,8 +160,8 @@ def test_undo_refuses_a_before_and_after_that_are_not_one_change(seeded: Path) -
         assert client.get("/work").content == book, kind
 
 
-def test_undo_only_takes_the_two_chapter_kinds(seeded: Path) -> None:
-    """`kind` 只认章的拆 / 合两种：节拍的拆合、别的名字 → 422（请求体不对），一笔不写。"""
+def test_undo_only_takes_the_chapter_kinds(seeded: Path) -> None:
+    """`kind` 只认章的那几种（拆分内容独立成章、并入下一章、合并）：节拍的拆合、别的名字 → 422（请求体不对），一笔不写。"""
     client = TestClient(create_app(seeded))
     split = _split(client)
     book = client.get("/work").content
@@ -187,7 +187,9 @@ def test_undo_takes_the_session_point_like_other_writes(seeded: Path) -> None:
 
 
 def test_undo_route_is_in_the_openapi_with_its_answers(seeded: Path) -> None:
-    """OpenAPI 写清（`schema.ts` 从这里生成）：请求体三格、`kind` 恰好两种；200 同 AI 那一条的 `RestoreStructureResponse`；409 `already_modified`。"""
+    """OpenAPI 写清（`schema.ts` 从这里生成）：请求体按 `kind` 分两种（作者 11-12 拆章重做加了「并入下一章」，~~一种、`kind` 恰好两种~~），
+    各三格；拆 / 合带 `ChapterStructure`，并入下一章带 `ChapterPairStructure`；200 `ChapterStructureUndoResponse`（~~同 AI 那一条的
+    `RestoreStructureResponse`~~，`restored` 多一种两章的结构）；409 `already_modified`。"""
     spec = TestClient(create_app(seeded)).get("/openapi.json").json()
     schemas = spec["components"]["schemas"]
     op = spec["paths"][UNDO]["post"]
@@ -195,11 +197,20 @@ def test_undo_route_is_in_the_openapi_with_its_answers(seeded: Path) -> None:
     def named(ref: dict[str, Any]) -> str:
         return str(ref["$ref"]).rsplit("/", 1)[-1]
 
-    body = schemas[named(op["requestBody"]["content"]["application/json"]["schema"])]
-    assert set(body["required"]) == {"kind", "before", "after"}
-    assert set(body["properties"]["kind"]["enum"]) == {"chapterSplit", "chapterMerge"}
-    assert named(body["properties"]["before"]) == named(body["properties"]["after"]) == "ChapterStructure"
-    assert named(op["responses"]["200"]["content"]["application/json"]["schema"]) == "RestoreStructureResponse"
+    union = op["requestBody"]["content"]["application/json"]["schema"]
+    assert union["discriminator"]["propertyName"] == "kind"
+    structures: dict[str, str] = {}
+    for ref in union["oneOf"]:
+        body = schemas[named(ref)]
+        assert set(body["required"]) == {"kind", "before", "after"}
+        assert named(body["properties"]["before"]) == named(body["properties"]["after"])
+        kind = body["properties"]["kind"]  # 只有一个值的 Literal 写成 `const`（有的版本另带 `enum`）
+        for value in kind.get("enum", [kind.get("const")]):
+            structures[value] = named(body["properties"]["before"])
+    assert structures == {"chapterSplit": "ChapterStructure", "chapterMerge": "ChapterStructure", "chapterSplitIntoNext": "ChapterPairStructure"}
+    assert named(op["responses"]["200"]["content"]["application/json"]["schema"]) == "ChapterStructureUndoResponse"
+    restored = schemas["ChapterStructureUndoResponse"]["properties"]["restored"]
+    assert {named(one) for one in restored["anyOf"]} == {"ChapterStructure", "ChapterPairStructure"}
     refusal = schemas[named(op["responses"]["409"]["content"]["application/json"]["schema"])]
     error = refusal["properties"]["error"]  # 只有一个值的 Literal，pydantic 写成 `const`（有的版本另带 `enum`）
     assert error.get("enum", [error.get("const")]) == ["already_modified"]

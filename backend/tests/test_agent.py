@@ -1754,7 +1754,8 @@ def test_split_proposal_preview_matches_the_real_beat_split_write(seeded: Path) 
 
 def test_split_proposal_uses_utf16_offsets_and_rejects_crossing_beat(seeded: Path) -> None:
     with agent_tools_module.connect(seeded) as conn:
-        conn.execute("UPDATE chapter SET text=? WHERE id='c2'", ("𠀀甲乙\n丙丁",))
+        # 拆在第二段段首（作者 11-12 拆章重做：只拆在两段之间，~~「𠀀甲乙\n丙丁」拆在「乙」~~）；𠀀 照样占两个 UTF-16。
+        conn.execute("UPDATE chapter SET text=? WHERE id='c2'", ("𠀀甲\n乙丙丁",))
         conn.execute("UPDATE beat SET range_start=NULL, range_end=NULL WHERE id='b3'")
         conn.commit()
 
@@ -1765,21 +1766,23 @@ def test_split_proposal_uses_utf16_offsets_and_rejects_crossing_beat(seeded: Pat
     result = _chapter_structure_tool(
         cast(Any, SimpleNamespace(deps=deps)), "c2", "乙", "后半章", "验证 UTF-16",
     )
-    assert result["item"]["payload"]["offset"] == 3
+    assert result["item"]["payload"]["offset"] == 4
 
     invalid_deps = agent_module.AgentDeps(
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
         thread_id="split-invalid", round_id="split-invalid-round",
     )
     invalid = _chapter_structure_tool(
-        cast(Any, SimpleNamespace(deps=invalid_deps)), "c3", "手里", "不应写入", "跨节拍",
+        cast(Any, SimpleNamespace(deps=invalid_deps)), "c3", "「报。」沈砚", "不应写入", "跨节拍",
     )
+    # 「「报。」沈砚」是 b6 中间那一段的段首（~~「手里」~~ 在一段中间，现在先撞「只拆在两段之间」）：AI 那一路不带 newBeatId，跨节拍照旧不收。
     assert invalid["error"] == "invalid_target"
+    assert "节拍" in invalid["message"]
     assert list_items(seeded) == [result["item"]]
     assert invalid_deps.tool_calls == [{
         "name": "propose_chapter_structure",
         "arguments": {
-            "action": "split", "ids": ["c3"], "split_at_text": "手里", "new_title": "不应写入", "keep_id": None, "rationale": "跨节拍",
+            "action": "split", "ids": ["c3"], "split_at_text": "「报。」沈砚", "new_title": "不应写入", "keep_id": None, "rationale": "跨节拍",
             "version_of": None,
         },
         "result": invalid,

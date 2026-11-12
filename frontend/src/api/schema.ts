@@ -1735,10 +1735,10 @@ export interface paths {
         put?: never;
         /**
          * Post Chapter Structure Undo
-         * @description 撤回作者自己拆的一章 / 合的几章：`kind` 是 `chapterSplit`（拆）或 `chapterMerge`（合），`before` / `after` 原样带那一下回包里的两格。
-         *     回包同 AI 采纳的撤回（`RestoreStructureResponse`：新的 revision、还原后的那一份结构，等于 `before`）。书在那之后被动过（那几章、它们的节拍、
-         *     对应正文、同卷的先后，哪一样不再是 `after`）→ 409 `already_modified`，一笔不写。`before` / `after` 不是同一下拆合的前后 → 422
-         *     `constraint_violated`（`detail` 是 `not_this_change`），一笔不写。
+         * @description 撤回作者自己拆的一章 / 合的几章 / 并入下一章的那一下：`kind` 是 `chapterSplit`（拆分内容独立成章）、`chapterMerge`（合）或
+         *     `chapterSplitIntoNext`（拆分内容并入下一章），`before` / `after` 原样带那一下回包里的两格。回包 `ChapterStructureUndoResponse`（新的 revision、
+         *     还原后的那一份结构，等于 `before`；~~同 AI 采纳的撤回 `RestoreStructureResponse`~~，那一条不回并入下一章那一种）。书在那之后被动过（那几章、它们的节拍、对应正文、同卷的先后，哪一样不再是 `after`）→
+         *     409 `already_modified`，一笔不写。`before` / `after` 不是同一下拆合的前后 → 422 `constraint_violated`（`detail` 是 `not_this_change`），一笔不写。
          */
         post: operations["post_chapter_structure_undo_chapters_structure_undo_post"];
         delete?: never;
@@ -2484,8 +2484,34 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Post Chapter Split */
+        /**
+         * Post Chapter Split
+         * @description 拆分内容独立成章（作者 11-12 拆章重做；合同 contracts/structure-ops.json `chapterSplit`）。只拆在两段之间；拆在节拍中间时带了
+         *     `newBeatId` 就把那一拍拆成两段。撤销把回包的 `before` / `after` 带给 `POST /chapters/structure-undo`（kind `chapterSplit`）。
+         */
         post: operations["post_chapter_split_chapters__chapter_id__split_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chapters/{chapter_id}/split-into-next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Chapter Split Into Next
+         * @description 拆分内容并入下一章（作者 11-12 拆章重做；合同 contracts/structure-ops.json `chapterSplitIntoNext`）：`offset` 之后的正文挪到全书顺序的
+         *     下一章开头（可以是下一卷第一章），两章正文、节拍、对应正文一个事务改完。全书最后一章 409 `no_next_chapter`。撤销把回包的 `before` /
+         *     `after` 带给 `POST /chapters/structure-undo`（kind `chapterSplitIntoNext`）。
+         */
+        post: operations["post_chapter_split_into_next_chapters__chapter_id__split_into_next_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4571,6 +4597,19 @@ export interface components {
             /** Keepchapterid */
             keepChapterId: string;
         };
+        /**
+         * ChapterPairStructure
+         * @description 「拆分内容并入下一章」那一下的前后（作者 11-12 拆章重做，`manuscript_structure.capture_chapter_pair`）：这一章、全书顺序的下一章（可以不在
+         *     同一卷，每章带着自己的卷和位置），两章的节拍（先这一章、再下一章，各按先后），碰到两章任一章的对应正文。没有 `siblings`：这一下不增删章、不挪章。
+         */
+        ChapterPairStructure: {
+            /** Chapters */
+            chapters: components["schemas"]["ChapterRow"][];
+            /** Beats */
+            beats: components["schemas"]["BeatRow"][];
+            /** Textrefs */
+            textRefs: components["schemas"]["TextRefRow"][];
+        };
         /** ChapterPatch */
         ChapterPatch: {
             /** Title */
@@ -4593,7 +4632,11 @@ export interface components {
             /** Timepointid */
             timePointId: string | null;
         };
-        /** ChapterSplitBody */
+        /**
+         * ChapterSplitBody
+         * @description 拆分内容独立成章。`offset` 只能落在两段之间（前一个字是换行），否则 422 `not_paragraph_start`。拆在一个节拍中间：带了 `newBeatId`
+         *     就把那一拍拆成两段（上半留原名，下半「{原名}（续）」用这个 id、跟着去新章）；没带 422 `beat_crosses_offset`（AI 提议拆章那一路不带）。
+         */
         ChapterSplitBody: {
             /** Newchapterid */
             newChapterId: string;
@@ -4601,6 +4644,42 @@ export interface components {
             offset: number;
             /** Newtitle */
             newTitle: string;
+            /** Newbeatid */
+            newBeatId?: string | null;
+        };
+        /**
+         * ChapterSplitIntoNextBody
+         * @description 拆分内容并入下一章（作者 11-12 拆章重做）：`offset` 之后的正文挪到全书顺序的下一章开头。`offset`、`newBeatId` 的规矩同
+         *     `ChapterSplitBody`。
+         */
+        ChapterSplitIntoNextBody: {
+            /** Offset */
+            offset: number;
+            /** Newbeatid */
+            newBeatId?: string | null;
+        };
+        /**
+         * ChapterSplitIntoNextChange
+         * @description `POST /chapters/{id}/split-into-next` 的回包；撤销把 `before` / `after` 原样带给 `POST /chapters/structure-undo`（kind `chapterSplitIntoNext`）。
+         */
+        ChapterSplitIntoNextChange: {
+            /** Revision */
+            revision: number;
+            before: components["schemas"]["ChapterPairStructure"];
+            after: components["schemas"]["ChapterPairStructure"];
+        };
+        /**
+         * ChapterSplitIntoNextUndoBody
+         * @description 撤销一下「拆分内容并入下一章」：`before` / `after` 原样带那一下回包（`ChapterSplitIntoNextChange`）里的两格。
+         */
+        ChapterSplitIntoNextUndoBody: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "chapterSplitIntoNext";
+            before: components["schemas"]["ChapterPairStructure"];
+            after: components["schemas"]["ChapterPairStructure"];
         };
         /** ChapterStructure */
         ChapterStructure: {
@@ -4629,12 +4708,24 @@ export interface components {
          */
         ChapterStructureUndoBody: {
             /**
-             * Kind
+             * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
             kind: "chapterSplit" | "chapterMerge";
             before: components["schemas"]["ChapterStructure"];
             after: components["schemas"]["ChapterStructure"];
+        };
+        /**
+         * ChapterStructureUndoResponse
+         * @description `POST /chapters/structure-undo`（作者自己拆 / 合 / 并入下一章之后撤销）的回包：新的 revision、还原后的那一份结构（等于 `before`）。拆分内容
+         *     独立成章、合并是 `ChapterStructure`，并入下一章是 `ChapterPairStructure`。~~同 AI 采纳的撤回 `RestoreStructureResponse`~~：作者 11-12 拆章重做
+         *     加了并入下一章，那一条（AI 采纳的撤回）照旧只回章 / 节拍两种。
+         */
+        ChapterStructureUndoResponse: {
+            /** Revision */
+            revision: number;
+            /** Restored */
+            restored: components["schemas"]["ChapterStructure"] | components["schemas"]["ChapterPairStructure"];
         };
         /**
          * ChapterTakeBackResponse
@@ -6315,6 +6406,19 @@ export interface components {
             chapterId: string;
             /** Beatid */
             beatId: string | null;
+        };
+        /**
+         * NoNextChapter
+         * @description 全书最后一章「拆分内容并入下一章」：409，一笔不写。`detail` 是上屏的那一句（「已是全书最后一章，没有下一章。」）。
+         */
+        NoNextChapter: {
+            /**
+             * Error
+             * @constant
+             */
+            error: "no_next_chapter";
+            /** Detail */
+            detail: string;
         };
         /** NodeFieldImpactField */
         NodeFieldImpactField: {
@@ -11857,7 +11961,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ChapterStructureUndoBody"];
+                "application/json": components["schemas"]["ChapterStructureUndoBody"] | components["schemas"]["ChapterSplitIntoNextUndoBody"];
             };
         };
         responses: {
@@ -11867,7 +11971,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RestoreStructureResponse"];
+                    "application/json": components["schemas"]["ChapterStructureUndoResponse"];
                 };
             };
             /** @description Conflict */
@@ -13720,6 +13824,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChapterStructureChange"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_chapter_split_into_next_chapters__chapter_id__split_into_next_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                chapter_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChapterSplitIntoNextBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChapterSplitIntoNextChange"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoNextChapter"];
                 };
             };
             /** @description Validation Error */

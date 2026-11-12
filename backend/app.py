@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, model_validator
@@ -149,7 +149,14 @@ from .manuscript import (
     update_volume,
 )
 from .manuscript_export import export_manuscript_text
-from .manuscript_structure import merge_beats, merge_chapters, split_beat, split_chapter
+from .manuscript_structure import (
+    NoNextChapterError,
+    merge_beats,
+    merge_chapters,
+    split_beat,
+    split_chapter,
+    split_into_next,
+)
 from .materials import (
     MaterialConstraintError,
     create_material,
@@ -229,8 +236,11 @@ from .response_models import (
     ChangeSetView,
     ChapterCascadeDeletionResponse,
     ChapterDeleteImpact,
+    ChapterPairStructure,
+    ChapterSplitIntoNextChange,
     ChapterStructure,
     ChapterStructureChange,
+    ChapterStructureUndoResponse,
     CollabDeleteResponse,
     CompactionStarted,
     CompactionUndone,
@@ -246,6 +256,7 @@ from .response_models import (
     LedgerThreadList,
     LockToggleResponse,
     ModelSettingsResponse,
+    NoNextChapter,
     NoteFolderDeletionResponse,
     OpenThreadState,
     OrganizerChapters,
@@ -411,9 +422,21 @@ class WorksRootBody(StrictRequest):
 
 
 class ChapterSplitBody(StrictRequest):
+    """拆分内容独立成章。`offset` 只能落在两段之间（前一个字是换行），否则 422 `not_paragraph_start`。拆在一个节拍中间：带了 `newBeatId`
+    就把那一拍拆成两段（上半留原名，下半「{原名}（续）」用这个 id、跟着去新章）；没带 422 `beat_crosses_offset`（AI 提议拆章那一路不带）。"""
+
     newChapterId: str
     offset: int
     newTitle: str
+    newBeatId: str | None = None
+
+
+class ChapterSplitIntoNextBody(StrictRequest):
+    """拆分内容并入下一章（作者 11-12 拆章重做）：`offset` 之后的正文挪到全书顺序的下一章开头。`offset`、`newBeatId` 的规矩同
+    `ChapterSplitBody`。"""
+
+    offset: int
+    newBeatId: str | None = None
 
 
 class ChapterMergeBody(StrictRequest):
@@ -428,6 +451,14 @@ class ChapterStructureUndoBody(StrictRequest):
     kind: Literal["chapterSplit", "chapterMerge"]
     before: ChapterStructure
     after: ChapterStructure
+
+
+class ChapterSplitIntoNextUndoBody(StrictRequest):
+    """撤销一下「拆分内容并入下一章」：`before` / `after` 原样带那一下回包（`ChapterSplitIntoNextChange`）里的两格。"""
+
+    kind: Literal["chapterSplitIntoNext"]
+    before: ChapterPairStructure
+    after: ChapterPairStructure
 
 
 class BeatSplitBody(StrictRequest):
@@ -2088,6 +2119,10 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     async def duplicate_id_handler(_: Any, exc: DuplicateIdError) -> JSONResponse:
         return JSONResponse(status_code=409, content={"error": "duplicate_id", "detail": str(exc)})
 
+    @app.exception_handler(NoNextChapterError)
+    async def no_next_chapter_handler(_: Any, exc: NoNextChapterError) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"error": "no_next_chapter", "detail": str(exc)})
+
     @app.exception_handler(DuplicateTimeNodeError)
     @app.exception_handler(DuplicatePlanIdError)
     async def duplicate_entity_handler(_: Any, exc: PackageError) -> JSONResponse:
@@ -3585,13 +3620,16 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     # （`chapter_change_application`），再走上面那一份还原。路径不以 `/restore-structure` 结尾：照普通写入打「当天第一次改动前」那个点（`history_write_guard`）。
     @app.post(
         "/chapters/structure-undo", response_model=None,
-        responses={200: {"model": RestoreStructureResponse}, 409: {"model": StructureAlreadyModified}},
+        responses={200: {"model": ChapterStructureUndoResponse}, 409: {"model": StructureAlreadyModified}},
     )
-    def post_chapter_structure_undo(body: ChapterStructureUndoBody, package: str | None = None) -> dict[str, Any] | JSONResponse:
-        """撤回作者自己拆的一章 / 合的几章：`kind` 是 `chapterSplit`（拆）或 `chapterMerge`（合），`before` / `after` 原样带那一下回包里的两格。
-        回包同 AI 采纳的撤回（`RestoreStructureResponse`：新的 revision、还原后的那一份结构，等于 `before`）。书在那之后被动过（那几章、它们的节拍、
-        对应正文、同卷的先后，哪一样不再是 `after`）→ 409 `already_modified`，一笔不写。`before` / `after` 不是同一下拆合的前后 → 422
-        `constraint_violated`（`detail` 是 `not_this_change`），一笔不写。"""
+    def post_chapter_structure_undo(
+        body: Annotated[ChapterStructureUndoBody | ChapterSplitIntoNextUndoBody, Body(discriminator="kind")],
+        package: str | None = None,
+    ) -> dict[str, Any] | JSONResponse:
+        """撤回作者自己拆的一章 / 合的几章 / 并入下一章的那一下：`kind` 是 `chapterSplit`（拆分内容独立成章）、`chapterMerge`（合）或
+        `chapterSplitIntoNext`（拆分内容并入下一章），`before` / `after` 原样带那一下回包里的两格。回包 `ChapterStructureUndoResponse`（新的 revision、
+        还原后的那一份结构，等于 `before`；~~同 AI 采纳的撤回 `RestoreStructureResponse`~~，那一条不回并入下一章那一种）。书在那之后被动过（那几章、它们的节拍、对应正文、同卷的先后，哪一样不再是 `after`）→
+        409 `already_modified`，一笔不写。`before` / `after` 不是同一下拆合的前后 → 422 `constraint_violated`（`detail` 是 `not_this_change`），一笔不写。"""
         from .manuscript_structure import chapter_change_application
 
         application = chapter_change_application(
@@ -3931,7 +3969,21 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     @app.post("/chapters/{chapter_id}/split", response_model=None, responses={200: {"model": ChapterStructureChange}})
     def post_chapter_split(chapter_id: str, body: ChapterSplitBody, package: str | None = None) -> dict[str, Any]:
-        return split_chapter(str(selected_package(package)), chapter_id, body.offset, body.newChapterId, body.newTitle)
+        """拆分内容独立成章（作者 11-12 拆章重做；合同 contracts/structure-ops.json `chapterSplit`）。只拆在两段之间；拆在节拍中间时带了
+        `newBeatId` 就把那一拍拆成两段。撤销把回包的 `before` / `after` 带给 `POST /chapters/structure-undo`（kind `chapterSplit`）。"""
+        return split_chapter(
+            str(selected_package(package)), chapter_id, body.offset, body.newChapterId, body.newTitle, body.newBeatId,
+        )
+
+    @app.post(
+        "/chapters/{chapter_id}/split-into-next", response_model=None,
+        responses={200: {"model": ChapterSplitIntoNextChange}, 409: {"model": NoNextChapter}},
+    )
+    def post_chapter_split_into_next(chapter_id: str, body: ChapterSplitIntoNextBody, package: str | None = None) -> dict[str, Any]:
+        """拆分内容并入下一章（作者 11-12 拆章重做；合同 contracts/structure-ops.json `chapterSplitIntoNext`）：`offset` 之后的正文挪到全书顺序的
+        下一章开头（可以是下一卷第一章），两章正文、节拍、对应正文一个事务改完。全书最后一章 409 `no_next_chapter`。撤销把回包的 `before` /
+        `after` 带给 `POST /chapters/structure-undo`（kind `chapterSplitIntoNext`）。"""
+        return split_into_next(str(selected_package(package)), chapter_id, body.offset, body.newBeatId)
 
     @app.post("/beats/merge", response_model=None, responses={200: {"model": BeatStructureChange}})
     def post_beat_merge(body: BeatMergeBody, package: str | None = None) -> dict[str, Any]:
