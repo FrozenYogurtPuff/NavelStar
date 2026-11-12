@@ -8,8 +8,11 @@
  *
  * 两条来路，填同一个形状：
  * - 本次会话里的轮次：流里的 CUSTOM `navelstar.persona`（落进这一轮 assistant 消息里是一块块 `data`，`scanPersona`）：waiting → writing → delta… → done。
- *   开着人设时主请求的回复字不以 TEXT_MESSAGE 推过来，所以这一轮的 `segments` 里没有原回复的字——原回复从 done 的 `originalText` 拿。
+ *   开着人设时主请求的回复字照常以 TEXT_MESSAGE 推过来（单子 order-persona-3，be PERSONA3），这一轮的 `segments` 里就是原回复，流到哪画到哪；
+ *   ~~开着人设时主请求的回复字不以 TEXT_MESSAGE 推过来~~（旧后端那样，`segments` 里没有原回复时照旧从 done 的 `originalText` 拿）。
  * - 读回来的轮次：一轮多一格 `persona`（`parseStoredPersona`），`segments` 照旧是原回复。
+ *
+ * 「原 / 设」（作者 11-12，单子 order-persona-3）：气泡右下角一颗单字图标在原回复和人设回复之间切，只管这一个气泡（`personaView`）。
  */
 
 export const PERSONA_EVENT = "navelstar.persona";
@@ -37,6 +40,13 @@ export type RoundPersona = {
   /** 开跑那一刻用的人设的名字（以后改名、删掉照旧是当时的）。 */
   readonly name: string;
   readonly status: RoundPersonaStatus;
+  /** 改写开始了没有（流里到了 writing / delta）。`pending` 时才有意义：没开始是主请求还在跑，开始了是改写在流。读回来的轮次一律 `true`。 */
+  readonly writing: boolean;
+  /**
+   * 这一轮开跑那一刻「未改写完成前显示原文」勾没勾（waiting 那一块带的 `showOriginalWhileRewriting`，缺省勾上）。作者中途改设置不影响已经在跑的这一轮。
+   * 读回来的轮次用不上（早就不在跑了），记 `true`。
+   */
+  readonly showOriginalFirst: boolean;
   /** 「回复」那一栏的字：`ok` 是改写的，退回的两种是原回复，`pending` 是改写流到这会儿的那一截（还没流就是空的）。 */
   readonly text: string;
   /** 原回复（「查看原回复」画它）；还没到（流里还没收尾）是空的。 */
@@ -48,8 +58,12 @@ export type RoundPersona = {
 
 export const personaHead = (name: string): string => `人设：${name}`;
 export const PERSONA_PENDING = "正在生成回复…";
-export const SHOW_ORIGINAL = "查看原回复";
-export const SHOW_PERSONA = "查看人设回复";
+/**
+ * 「原 / 设」那一颗（作者 11-12「在右下角拷贝的旁边加个「原」字icon」）：人设回复那一版上画「原」、点了显示原文；原文那一版上画「设」、点了切回人设回复。
+ * 提示文字照 CONTROL 补定。~~「查看原回复 / 查看人设回复」文字按钮~~：换成这一颗。
+ */
+export const VIEW_GLYPH = { persona: "原", original: "设" } as const;
+export const VIEW_TITLE = { persona: "显示原文", original: "显示人设回复" } as const;
 /** 后端没带 `message` 时顶上的那两句（同合同 `round.statuses` 里的原话）。 */
 export const PERSONA_FAILED_NOTE = "人设回复生成失败，已显示原回复。";
 export const PERSONA_QUOTE_NOTE = "人设回复改动了引用的原文，已显示原回复。";
@@ -59,6 +73,26 @@ export const PERSONA_USAGE_LABEL = "人设回复";
 /** 这一轮「回复」那一栏画不画改写的字：改写成了（作者没切到原回复）、进行中。退回的两种画原回复。 */
 export const showsPersonaText = (persona: RoundPersona | null | undefined): persona is RoundPersona =>
   persona != null && (persona.status === "ok" || persona.status === "pending");
+
+/** 「原 / 设」哪一版：人设回复 / 原文。 */
+export type PersonaView = "persona" | "original";
+
+/**
+ * 这一轮此刻画哪一版（作者 11-12，单子 order-persona-3）；`null` = 没有可切的（没用人设、改写没成——原回复就是正式答案，照正常颜色画、不摆「原 / 设」）。
+ *
+ * - 作者在这个气泡上点过（`manual`）：照他点的，不再自动切。
+ * - 主请求还在跑、改写还没开始：开跑那一刻勾了「未改写完成前显示原文」（`showOriginalFirst`）就是原文（流式、次一级颜色），没勾就是人设那一版
+ *   （「正在生成回复…」；作者点「原」才看得到正在流的原文）。
+ * - 改写开始了 / 改写成了：人设那一版。
+ *
+ * 只管这一个气泡：`manual` 是这一轮自己的状态，不跨轮、不存（刷新后一律回到人设那一版）。
+ */
+export function personaView(persona: RoundPersona | null | undefined, manual: PersonaView | null): PersonaView | null {
+  if (!showsPersonaText(persona)) return null;
+  if (manual !== null) return manual;
+  if (persona.status === "pending" && !persona.writing) return persona.showOriginalFirst ? "original" : "persona";
+  return "persona";
+}
 
 /** 退回原回复时那一句；不退回是 `null`。后端带了就用后端的。 */
 export function personaFallbackNote(persona: RoundPersona | null | undefined): string | null {
@@ -101,6 +135,8 @@ export function parseStoredPersona(value: unknown): RoundPersona | null {
   return {
     name,
     status: status as RoundPersonaStatus,
+    writing: true,
+    showOriginalFirst: true,
     text,
     original: str(value.originalText) ?? "",
     message: str(value.message),
@@ -118,17 +154,27 @@ export function scanPersona(values: readonly unknown[]): RoundPersona | null {
   return values.reduce<RoundPersona | null>(stepPersona, null);
 }
 
-const pendingPersona = (name: string, text: string): RoundPersona => ({ name, status: "pending", text, original: "", message: null, usage: null });
+const pendingPersona = (name: string, text: string, writing: boolean, showOriginalFirst = true): RoundPersona => ({
+  name,
+  status: "pending",
+  writing,
+  showOriginalFirst,
+  text,
+  original: "",
+  message: null,
+  usage: null,
+});
 
 /** 一块 `navelstar.persona` 落到这一刻的样子上（认不出的块原样跳过）。 */
 function stepPersona(held: RoundPersona | null, value: unknown): RoundPersona | null {
   if (!isObject(value)) return held;
   const phase = str(value.phase);
-  if (phase === "waiting") return pendingPersona(str(value.personaName) ?? "", "");
-  if (phase === "writing") return held ?? pendingPersona("", "");
+  // 开跑那一刻的「未改写完成前显示原文」：后端没带（旧后端）当勾上（缺省值）。
+  if (phase === "waiting") return pendingPersona(str(value.personaName) ?? "", "", false, value.showOriginalWhileRewriting !== false);
+  if (phase === "writing") return held === null ? pendingPersona("", "", true) : { ...held, writing: true };
   if (phase === "delta") {
     const delta = str(value.delta) ?? "";
-    return held === null ? pendingPersona("", delta) : { ...held, text: held.text + delta };
+    return held === null ? pendingPersona("", delta, true) : { ...held, writing: true, text: held.text + delta };
   }
   if (phase !== "done") return held;
   const status = str(value.status);
@@ -136,6 +182,8 @@ function stepPersona(held: RoundPersona | null, value: unknown): RoundPersona | 
   return {
     name: str(value.name) ?? held?.name ?? "",
     status: status as RoundPersonaStatus,
+    writing: true,
+    showOriginalFirst: held?.showOriginalFirst ?? true,
     text: str(value.text) ?? held?.text ?? "",
     original: str(value.originalText) ?? "",
     message: str(value.message),
@@ -143,7 +191,7 @@ function stepPersona(held: RoundPersona | null, value: unknown): RoundPersona | 
   };
 }
 
-/** 原回复那一段（「查看原回复」、退回的两种画它）：先看后端给的 `originalText`，没有时退回的那两种 `text` 就是原回复。 */
+/** 原回复那一段（`segments` 里没有原回复的字时用：旧后端开着人设不推原回复；退回的两种）：先看后端给的 `originalText`，没有时退回的那两种 `text` 就是原回复。 */
 export function personaOriginalText(persona: RoundPersona): string {
   if (persona.original !== "") return persona.original;
   return persona.status === "quote_changed" || persona.status === "failed" ? persona.text : "";
