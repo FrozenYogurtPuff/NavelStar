@@ -163,6 +163,9 @@ test("设置页：新建、使用、开关、编辑，刷新后都在；删正�
   await panel.getByRole("checkbox", { name: "启用 AI 人设" }).check();
   await expect(panel.getByRole("checkbox", { name: "启用 AI 人设" })).toBeChecked();
   await expect(panel).not.toContainText("未选择人设");
+  // 这一条没配档案：「改写用的模型」那一节是这一页自己那一句（档案在「模型」那一类里，~~共用那一句的「上方」~~，CONTROL 11-12）。
+  await expect(settings.locator("[data-persona-model-section] [data-persona-no-models]")).toHaveText("暂无可用的模型。请先在「模型」中启用档案并勾选要用的模型。");
+  await expect(settings.locator("[data-persona-model-section]")).not.toContainText("上方");
   await shoot(settings, "2-settings-on.png");
 
   await shen.getByRole("button", { name: "编辑", exact: true }).click();
@@ -317,8 +320,12 @@ test("改写用的模型：设置页选一个 → 改写那一次发到它、主
 
   // 档案里不再勾 model-b：改写模型用不了——不发改写、不换成对话模型，显示原回复，小字照后端那一句。
   await api(world, "PUT", "/settings/provider", { profileId: "p1", name: "桩", baseUrl: provider.baseUrl, keyless: true, apiKey: null, enabledModels: ["model-a"] });
+  provider.usage({ prompt_tokens: 1200, completion_tokens: 80, total_tokens: 1280 });
   const second = await send(page, provider);
   await done(page);
+  // 改写那一次没发：后端给 usage: null（be 7fb4c30），不画「人设回复」那一行；对话那一行照旧（CONTROL 11-12）。
+  await expect(second.locator("[data-round-usage]")).toHaveCount(1);
+  await expect(second.locator("[data-round-persona-usage]")).toHaveCount(0);
   await expect(second.locator("[data-persona-note]")).toHaveText(/^人设回复生成失败：人设改写模型.*model-b.*。已显示原回复。$/);
   await expect(second).toContainText(LEAD);
   await expect(second.locator("[data-persona-reply]")).toHaveCount(0);
