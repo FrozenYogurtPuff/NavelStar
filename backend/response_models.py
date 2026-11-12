@@ -69,6 +69,30 @@ class ChapterStructureChange(ResponseModel):
     after: ChapterStructure
 
 
+class ChapterPairStructure(ResponseModel):
+    """「拆分内容并入下一章」那一下的前后（作者 11-12 拆章重做，`manuscript_structure.capture_chapter_pair`）：这一章、全书顺序的下一章（可以不在
+    同一卷，每章带着自己的卷和位置），两章的节拍（先这一章、再下一章，各按先后），碰到两章任一章的对应正文。没有 `siblings`：这一下不增删章、不挪章。"""
+
+    chapters: list[ChapterRow]
+    beats: list[BeatRow]
+    text_refs: list[TextRefRow]
+
+
+class ChapterSplitIntoNextChange(ResponseModel):
+    """`POST /chapters/{id}/split-into-next` 的回包；撤销把 `before` / `after` 原样带给 `POST /chapters/structure-undo`（kind `chapterSplitIntoNext`）。"""
+
+    revision: int
+    before: ChapterPairStructure
+    after: ChapterPairStructure
+
+
+class NoNextChapter(ResponseModel):
+    """全书最后一章「拆分内容并入下一章」：409，一笔不写。`detail` 是上屏的那一句（「已是全书最后一章，没有下一章。」）。"""
+
+    error: Literal["no_next_chapter"]
+    detail: str
+
+
 class BeatStructure(ResponseModel):
     chapter_id: str
     beats: list[BeatRow]
@@ -78,6 +102,15 @@ class BeatStructure(ResponseModel):
 class RestoreStructureResponse(ResponseModel):
     revision: int
     restored: ChapterStructure | BeatStructure
+
+
+class ChapterStructureUndoResponse(ResponseModel):
+    """`POST /chapters/structure-undo`（作者自己拆 / 合 / 并入下一章之后撤销）的回包：新的 revision、还原后的那一份结构（等于 `before`）。拆分内容
+    独立成章、合并是 `ChapterStructure`，并入下一章是 `ChapterPairStructure`。~~同 AI 采纳的撤回 `RestoreStructureResponse`~~：作者 11-12 拆章重做
+    加了并入下一章，那一条（AI 采纳的撤回）照旧只回章 / 节拍两种。"""
+
+    revision: int
+    restored: ChapterStructure | ChapterPairStructure
 
 
 class StructureAlreadyModified(ResponseModel):
