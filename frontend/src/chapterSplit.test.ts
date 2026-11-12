@@ -4,7 +4,6 @@ import {
   crossingBeat,
   crossingSentence,
   defaultSplitTitle,
-  lastInGroupWhy,
   mergeTargets,
   nextInBook,
   splitCandidates,
@@ -59,20 +58,23 @@ describe("拆章 / 合章重做（作者 11-12，单子 order-split-merge-redesi
   it("nextInBook：按全书顺序（跨卷）；全书最后一章说为什么", () => {
     const order = [chapter("a", "v1", 0), chapter("b", "v1", 1), chapter("c", "v2", 0)];
     expect(nextInBook(order, "b")).toEqual({ ok: true, next: order[2] });
-    expect(nextInBook(order, "c")).toEqual({ ok: false, why: "这是全书最后一章，后面没有下一章。" });
+    // 同后端 409 `no_next_chapter` 那一句。
+    expect(nextInBook(order, "c")).toEqual({ ok: false, why: "已是全书最后一章，没有下一章。" });
     expect(nextInBook(order, "x")).toEqual({ ok: false, why: "这一章已经不在了。" });
   });
 
-  it("mergeTargets：同一卷（未分卷那一组也是一组）里挨着的上一章 / 下一章；没有的那一项说为什么（不跨卷）", () => {
-    const chapters = [chapter("b", "v1", 1), chapter("a", "v1", 0), chapter("c", "v2", 0), chapter("u", null, 0)];
-    expect(mergeTargets(chapters, "b")).toEqual({ previous: { ok: true, other: chapters[1] }, next: { ok: false, why: lastInGroupWhy(false) } });
-    expect(mergeTargets(chapters, "a")).toEqual({
-      previous: { ok: false, why: "这是这一卷的第一章，前面没有上一章可合（不跨卷合并）。" },
-      next: { ok: true, other: chapters[0] },
+  it("mergeTargets：全书顺序里挨着的上一章 / 下一章；在另一卷的灰着（只能同一卷里合，CONTROL 11-12）；全书第一章 / 最后一章没有那一边", () => {
+    // 全书顺序：卷一 a、b，卷二 c，未分卷 u。
+    const order = [chapter("a", "v1", 0), chapter("b", "v1", 1), chapter("c", "v2", 0), chapter("u", null, 0)];
+    expect(mergeTargets(order, "a")).toEqual({ previous: { ok: false, why: "已是全书第一章，没有上一章。" }, next: { ok: true, other: order[1] } });
+    expect(mergeTargets(order, "b")).toEqual({ previous: { ok: true, other: order[0] }, next: { ok: false, why: "下一章在另一卷，不能合并。" } });
+    expect(mergeTargets(order, "c")).toEqual({
+      previous: { ok: false, why: "上一章在另一卷，不能合并。" },
+      next: { ok: false, why: "下一章不在同一卷，不能合并。" },
     });
-    expect(mergeTargets(chapters, "u")).toEqual({
-      previous: { ok: false, why: "这是未分卷里的第一章，前面没有上一章可合。" },
-      next: { ok: false, why: lastInGroupWhy(true) },
+    expect(mergeTargets(order, "u")).toEqual({
+      previous: { ok: false, why: "上一章不在同一卷，不能合并。" },
+      next: { ok: false, why: "已是全书最后一章，没有下一章。" },
     });
   });
 });

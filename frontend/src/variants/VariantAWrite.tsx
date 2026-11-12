@@ -7700,7 +7700,7 @@ export function WriteSurface() {
   const splitPoints = splitCandidates(text);
   const noSplitPoint = splitPoints.length === 0 ? "这一章没有可以拆开的地方：拆分只在两段之间，先在要拆开的地方回车分段。" : null;
   const nextChapter = nextInBook(chaptersInBookOrder(session.planWork), chapter.id);
-  const merges = mergeTargets(session.planWork.chapters, chapter.id);
+  const merges = mergeTargets(chaptersInBookOrder(session.planWork), chapter.id);
   const splitMode = structureMode?.chapterId === chapter.id ? structureMode.mode : null;
   const pending = splitPending?.chapterId === chapter.id ? splitPending : null;
   const pendingBeat = pending === null ? null : crossingBeat(chapter.beats, pending.offset);
@@ -7764,7 +7764,7 @@ export function WriteSurface() {
       const [kept, fresh] = step.change.after.chapters;
       return `已拆分为「${kept?.title ?? ""}」和「${fresh?.title ?? ""}」。`;
     }
-    if (step.kind === "chapterMoveToNext") {
+    if (step.kind === "chapterSplitIntoNext") {
       const [source, target] = step.change.after.chapters;
       return `已将「${source?.title ?? ""}」拆出的内容移入「${target?.title ?? ""}」开头。`;
     }
@@ -7789,7 +7789,7 @@ export function WriteSurface() {
       if (kind === "chapterSplit") {
         const [first, second] = result.step.change.after.chapters;
         setStructureNote(`已撤销拆分：「${first?.title ?? ""}」和「${second?.title ?? ""}」合回原来那一章。`);
-      } else if (kind === "chapterMoveToNext") {
+      } else if (kind === "chapterSplitIntoNext") {
         const [source, target] = result.step.change.before.chapters;
         setStructureNote(`已撤销移动：移入「${target?.title ?? ""}」的内容回到「${source?.title ?? ""}」末尾。`);
       } else {
@@ -7799,7 +7799,7 @@ export function WriteSurface() {
       return;
     }
     // 书在那之后被动过（409 `already_modified`，后端一笔没写）：照实说，不硬撤（单 29 第 3 条）。
-    const what = kind === "chapterSplit" ? "拆分" : kind === "chapterMoveToNext" ? "移动" : "合并";
+    const what = kind === "chapterSplit" ? "拆分" : kind === "chapterSplitIntoNext" ? "移动" : "合并";
     setStructureNote(`${what}之后这几章又改过（正文、节拍、章纲或章名），没法原样撤销；书照现在的样子留着。`);
   };
   // ⌘Z / 工具条撤销：刚拆完、合完还没打过字，撤的是那一步（同底下那一行「撤销」）。画着 AI 影子时不撤（同那一行按不下去）。

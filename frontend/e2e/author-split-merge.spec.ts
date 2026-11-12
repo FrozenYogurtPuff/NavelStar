@@ -267,14 +267,15 @@ test("与下一章合并：第 2 章下拉选「与下一章合并」→ 直接�
   await expect.poll(async () => volume(page, world), { timeout: 30_000 }).toEqual(original);
 });
 
-test("全书最后一章：「拆分内容并入下一章」灰着、说没有下一章，点了不按下；卷里第一章「与上一章合并」灰着；Esc 松开按下状态、线不再出", async ({ page, world }) => {
+test("全书最后一章：「拆分内容并入下一章」灰着、说没有下一章，点了不按下；卷二第一章「与上一章合并」灰着（上一章在另一卷）；Esc 松开按下状态、线不再出", async ({ page, world }) => {
   test.setTimeout(120_000);
   await openChapter(page, "认纸");
   await splitButton(page).click();
   const menu = page.getByRole("menu", { name: "拆分章节" });
   const intoNext = menu.getByRole("menuitem", { name: /拆分内容并入下一章/ });
   await expect(intoNext).toHaveAttribute("aria-disabled", "true");
-  await expect(intoNext).toContainText("这是全书最后一章，后面没有下一章。");
+  // 同后端 409 `no_next_chapter` 那一句。
+  await expect(intoNext).toContainText("已是全书最后一章，没有下一章。");
   await intoNext.click();
   await expect(splitButton(page)).not.toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Escape");
@@ -284,7 +285,8 @@ test("全书最后一章：「拆分内容并入下一章」灰着、说没有�
   await mergeButton(page).click();
   const merge = page.getByRole("menu", { name: "合并章节" });
   await expect(merge.getByRole("menuitem", { name: /与上一章合并/ })).toHaveAttribute("aria-disabled", "true");
-  await expect(merge.getByRole("menuitem", { name: /与上一章合并/ })).toContainText("这是这一卷的第一章，前面没有上一章可合（不跨卷合并）。");
+  // 合并只能同一卷：第 7 章的上一章是卷一最后一章（CONTROL 11-12）。
+  await expect(merge.getByRole("menuitem", { name: /与上一章合并/ })).toContainText("上一章在另一卷，不能合并。");
   await page.keyboard.press("Escape");
 
   // Esc 松开：第 3 章按下 → 线出得来 → Esc → 松开、同一处再停也不出线。

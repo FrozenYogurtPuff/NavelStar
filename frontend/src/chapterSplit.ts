@@ -14,10 +14,7 @@ import type { Beat, Chapter, Work } from "./types";
 /** 拆走的那一截有多少字（空白不算）。 */
 const counted = (text: string) => [...text.replace(/\s/g, "")].length;
 
-/** 一组（一卷，或者未分卷那一组）的最后一章为什么不能和下一章合并：章树那一行灰着那一颗、点了说的都是这一句。 */
-export function lastInGroupWhy(unvolumed: boolean): string {
-  return unvolumed ? "这是未分卷里的最后一章，后面没有下一章可合。" : "这是这一卷的最后一章，后面没有下一章可合（不跨卷合并）。";
-}
+// ~~`lastInGroupWhy`（一组的最后一章为什么不能和下一章合并）~~：合并按全书顺序找上一章 / 下一章以后不用了（`mergeTargets`）。
 
 // ---------------------------------------------------------------------------
 // 拆章 / 合章重做（作者 11-12「拆章的功能非常难用，不知所云」，单子 `orders/order-split-merge-redesign.md`）
@@ -91,6 +88,10 @@ export function chaptersInBookOrder(work: Work): Chapter[] {
   return ordered;
 }
 
+/** 全书最后一章 / 第一章那一句（最后一章那一句同后端 409 `no_next_chapter` 的 detail）。 */
+export const LAST_IN_BOOK = "已是全书最后一章，没有下一章。";
+export const FIRST_IN_BOOK = "已是全书第一章，没有上一章。";
+
 export type NextInBook = { ok: true; next: Chapter } | { ok: false; why: string };
 
 /**
@@ -101,7 +102,8 @@ export function nextInBook(order: readonly Chapter[], chapterId: string): NextIn
   const at = order.findIndex((one) => one.id === chapterId);
   if (at < 0) return { ok: false, why: "这一章已经不在了。" };
   const next = order[at + 1];
-  return next === undefined ? { ok: false, why: "这是全书最后一章，后面没有下一章。" } : { ok: true, next };
+  // 同后端 409 `no_next_chapter` 那一句（be 82a1bbd）。
+  return next === undefined ? { ok: false, why: LAST_IN_BOOK } : { ok: true, next };
 }
 
 export type MergeSide = "previous" | "next";
@@ -116,25 +118,24 @@ export const MERGE_SIDE_LABEL: Readonly<Record<MergeSide, string>> = {
 };
 
 /**
- * 「与上一章合并」「与下一章合并」各合谁：同一卷里挨着的那一章（未分卷那一组也是一组；后端只合同一卷里挨着的，`not_same_group`）。
- * 没有的那一项灰着、说为什么。合并后一律留前面那一章（名字、时间点用它的，CONTROL 补定）。
+ * 「与上一章合并」「与下一章合并」各合谁：**全书顺序**里挨着的那一章（`order` 是 `chaptersInBookOrder`）。合并只能在同一卷里（后端 `not_same_group`，
+ * CONTROL 11-12）：挨着的那一章在另一卷时那一项灰着、说「上一章在另一卷，不能合并。」；全书第一章 / 最后一章没有那一边。合并后一律留前面那一章
+ * （名字、时间点用它的，CONTROL 补定）。~~只看同一卷里的先后、「这是这一卷的最后一章」~~：作者看到的是全书顺序。
  */
-export function mergeTargets(chapters: readonly Chapter[], chapterId: string): MergeTargets {
-  const self = chapters.find((one) => one.id === chapterId);
-  if (self === undefined) {
+export function mergeTargets(order: readonly Chapter[], chapterId: string): MergeTargets {
+  const at = order.findIndex((one) => one.id === chapterId);
+  if (at < 0) {
     const gone: MergeOption = { ok: false, why: "这一章已经不在了。" };
     return { previous: gone, next: gone };
   }
-  const group = chapters.filter((one) => one.volumeId === self.volumeId).sort((a, b) => a.position - b.position);
-  const at = group.findIndex((one) => one.id === chapterId);
-  const unvolumed = self.volumeId === null;
-  const previous = group[at - 1];
-  const next = group[at + 1];
-  return {
-    previous:
-      previous === undefined
-        ? { ok: false, why: unvolumed ? "这是未分卷里的第一章，前面没有上一章可合。" : "这是这一卷的第一章，前面没有上一章可合（不跨卷合并）。" }
-        : { ok: true, other: previous },
-    next: next === undefined ? { ok: false, why: lastInGroupWhy(unvolumed) } : { ok: true, other: next },
+  const self = order[at];
+  const option = (other: Chapter | undefined, side: MergeSide): MergeOption => {
+    if (other === undefined) return { ok: false, why: side === "previous" ? FIRST_IN_BOOK : LAST_IN_BOOK };
+    if (other.volumeId !== self.volumeId) {
+      const which = side === "previous" ? "上一章" : "下一章";
+      return { ok: false, why: self.volumeId === null || other.volumeId === null ? `${which}不在同一卷，不能合并。` : `${which}在另一卷，不能合并。` };
+    }
+    return { ok: true, other };
   };
+  return { previous: option(order[at - 1], "previous"), next: option(order[at + 1], "next") };
 }

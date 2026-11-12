@@ -12,7 +12,7 @@ import type {
   RuleScope,
   WritingRule,
 } from "../types";
-import { isBeatStructure, isChapterStructure } from "../manuscriptStructure";
+import { isBeatStructure, isChapterPairStructure, isChapterStructure } from "../manuscriptStructure";
 import {
   API_BASE,
   PACKAGE_GENERATION_HEADER,
@@ -2306,6 +2306,30 @@ export async function splitChapter(
   return checked(answered, isChapterStructureChange, "拆章");
 }
 
+export type ChapterSplitIntoNextBody = components["schemas"]["ChapterSplitIntoNextBody"];
+export type ChapterSplitIntoNextChange = components["schemas"]["ChapterSplitIntoNextChange"];
+
+/** `{revision, before, after}` 三个键，两侧都是逐键验过的 `ChapterPairStructure`（`manuscriptStructure.ts`）。 */
+function isChapterSplitIntoNextChange(value: unknown): value is ChapterSplitIntoNextChange {
+  return (
+    isObject(value) &&
+    Object.keys(value as object).length === 3 &&
+    typeof field(value, "revision") === "number" &&
+    isChapterPairStructure(field(value, "before")) &&
+    isChapterPairStructure(field(value, "after"))
+  );
+}
+
+/**
+ * 拆分内容并入下一章（作者 11-12 拆章重做，be 82a1bbd `POST /chapters/{id}/split-into-next`）：`offset`（两段之间）后面那一截挪到全书顺序的下一章开头。
+ * 拆在节拍中间时用 `newBeatId` 拆出「{名}（续）」（调用方每次都铸一个）。全书最后一章 409 `no_next_chapter`（「已是全书最后一章，没有下一章。」）；
+ * 不在两段之间 422 `not_paragraph_start`。回包 `before` / `after` 是两章那一份（`ChapterPairStructure`），逐键验，理由同 `splitChapter`。
+ */
+export async function splitChapterIntoNext(chapterId: string, body: ChapterSplitIntoNextBody): Promise<Fetched<ChapterSplitIntoNextChange>> {
+  const answered = await request(`/chapters/${id(chapterId)}/split-into-next`, "POST", body);
+  return checked(answered, isChapterSplitIntoNextChange, "拆分内容并入下一章");
+}
+
 export type ChapterMergeBody = Body<"post_chapter_merge_chapters_merge_post">;
 
 /**
@@ -3313,16 +3337,31 @@ export async function restoreStructureChange(itemId: string): Promise<Fetched<Re
 }
 
 export type ChapterStructureUndoBody = components["schemas"]["ChapterStructureUndoBody"];
+export type ChapterSplitIntoNextUndoBody = components["schemas"]["ChapterSplitIntoNextUndoBody"];
+export type ChapterStructureUndoResponse = components["schemas"]["ChapterStructureUndoResponse"];
+
+/** `{revision, restored}` 两个键；`restored` 是拆 / 合那一种（`ChapterStructure`）或并入下一章那一种（`ChapterPairStructure`），逐键验（键集合不相交）。 */
+function isChapterStructureUndoResponse(value: unknown): value is ChapterStructureUndoResponse {
+  const restored = field(value, "restored");
+  return (
+    isObject(value) &&
+    Object.keys(value as object).length === 2 &&
+    typeof field(value, "revision") === "number" &&
+    (isChapterStructure(restored) || isChapterPairStructure(restored))
+  );
+}
 
 /**
- * 撤回作者自己拆 / 合的那一下（EXP-BATCH10 单 29，be 328707e `POST /chapters/structure-undo`）：不经采纳记录，`before` / `after` 原样带拆 / 合那一下
- * 回包（`ChapterStructureChange`）里的两格（**不带 `revision`**，多带 422；合章不带 `keepChapterId`）。回包同 `restoreStructureChange`
- * （`{revision, restored}`，`restored` 就是 `before`），验型同一个。书在那之后被动过回 409 `already_modified`（一笔不写；`detail` 是后端的英文原因，
- * 不给作者看）；`before` / `after` 不是同一下回 422 `constraint_violated`。
+ * 撤销作者自己拆 / 合 / 并入下一章的那一下（EXP-BATCH10 单 29，be 328707e `POST /chapters/structure-undo`；作者 11-12 重做多了 kind `chapterSplitIntoNext`，
+ * be 82a1bbd）：不经采纳记录，`before` / `after` 原样带那一下回包里的两格（**不带 `revision`**，多带 422；合章不带 `keepChapterId`）。回包
+ * `ChapterStructureUndoResponse`（`{revision, restored}`，`restored` 就是 `before`：拆 / 合是章那一种，并入下一章是两章那一份；~~同 `restoreStructureChange`~~）。
+ * 书在那之后被动过回 409 `already_modified`（一笔不写；`detail` 是后端的英文原因，不给作者看）；`before` / `after` 不是同一下回 422。
  */
-export async function undoChapterStructure(body: ChapterStructureUndoBody): Promise<Fetched<RestoreStructureResponse>> {
+export async function undoChapterStructure(
+  body: ChapterStructureUndoBody | ChapterSplitIntoNextUndoBody,
+): Promise<Fetched<ChapterStructureUndoResponse>> {
   const answered = await request("/chapters/structure-undo", "POST", body);
-  return checked(answered, isRestoreStructureResponse, "撤回拆章 / 合章");
+  return checked(answered, isChapterStructureUndoResponse, "撤销拆分 / 合并");
 }
 
 // ---------------------------------------------------------------------------
