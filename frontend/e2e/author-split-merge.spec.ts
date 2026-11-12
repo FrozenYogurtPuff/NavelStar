@@ -192,6 +192,9 @@ test("独立成章，拆点在节拍中间：按下 → 选「拆分内容独立
   await expect(name).toBeFocused();
   await expect(confirm).toContainText("拆分处在节拍「南市火光」中间：这个节拍会拆成两段，后半段叫「南市火光（续）」。");
   await shoot(page, confirm, "3-confirm-independent.png");
+  // 同一刻带上下文：确认挂在那条线下面、下半截淡色底（作者看的是这一张）。
+  await page.mouse.move(2, 2);
+  await shoot(page, page.locator("main").first(), "3b-confirm-in-place.png");
   await name.fill("火起");
   await confirm.getByRole("button", { name: "拆分", exact: true }).click();
   await expect(confirm).toHaveCount(0);

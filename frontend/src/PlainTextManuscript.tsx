@@ -760,16 +760,24 @@ function SplitLineLayer({
   const at = shown === null ? null : (boundaries.find((one) => one.offset === shown) ?? null);
   if (box === null) return null;
   return (
+    <>
+      {at !== null && (
+        /*
+          要拆走的那一截：线以下到正文末尾一层淡色底（作者看得出拆走的是哪些）。**画在字底下**（`z-[1]`，正文是 `z-[2]`，同选区浮层）：
+          ~~和线同一层（`z-[6]`）、块上挂 `mix-blend-multiply`~~——那一层带 `z-index` 自成层叠上下文，块只跟透明的那一层混，盖在字上就是一层半透明色，
+          把下半截的字洗浅了（c3 截图 2 看到的）。
+        */
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[1]">
+          <div
+            data-split-preview={at.offset}
+            className="absolute rounded-[4px] bg-[#f6ead8]"
+            style={{ top: at.y, left: box.left - 8, width: box.width + 16, height: Math.max(0, box.bottom - at.y) }}
+          />
+        </div>
+      )}
     <div data-split-line-layer="" className="pointer-events-none absolute inset-0 z-[6]">
       {at !== null && (
         <>
-          {/* 要拆走的那一截：线以下到正文末尾一层淡色底（作者看得出拆走的是哪些）。 */}
-          <div
-            data-split-preview={at.offset}
-            aria-hidden="true"
-            className="absolute rounded-[4px] bg-[#f3e3c8]/45 mix-blend-multiply"
-            style={{ top: at.y, left: box.left - 8, width: box.width + 16, height: Math.max(0, box.bottom - at.y) }}
-          />
           <button
             type="button"
             data-split-line={at.offset}
@@ -792,6 +800,7 @@ function SplitLineLayer({
         </>
       )}
     </div>
+    </>
   );
 }
 
