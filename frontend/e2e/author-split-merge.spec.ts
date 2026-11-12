@@ -66,7 +66,8 @@ const splitLine = (page: Page): Locator => page.locator("[data-split-line]");
 async function openChapter(page: Page, title: string) {
   await page.goto("/");
   await page.getByRole("button", { name: "创作", exact: true }).click();
-  await tree(page).getByText(title, { exact: true }).click();
+  // 按章那一行的按钮找（名字「· 2 名册」）：只按字找，第 1 章底下那个节拍也叫「名册」。
+  await tree(page).getByRole("button", { name: new RegExp(`^· \\d+ ${title}$`) }).click();
   await expect(editor(page)).toBeVisible();
 }
 
@@ -97,12 +98,38 @@ async function charBox(page: Page, needle: string, which: "first" | "last") {
   );
 }
 
-/** 鼠标停到「上一段以 `above` 结尾、下一段以 `below` 开头」那两段之间，等那条线出来（拆章要先按着）。 */
+/**
+ * 「上一段以 `above` 结尾、下一段以 `below` 开头」那两段之间的屏幕坐标：先把下一段滚到滚动区上三分之一处，**滚完再一起量两头**（~~分两次 `charBox`~~：
+ * 每次都会滚一下，先量的那一头就作废了，c1 第一轮三条红在这里）。
+ */
+async function gapBetween(page: Page, above: string, below: string) {
+  await charBox(page, below, "first");
+  return editor(page).evaluate(
+    (root, { above, below }) => {
+      const rectOf = (needle: string, which: "first" | "last") => {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+          const at = (node.textContent ?? "").indexOf(needle);
+          if (at < 0) continue;
+          const from = which === "first" ? at : at + needle.length - 1;
+          const range = document.createRange();
+          range.setStart(node, from);
+          range.setEnd(node, from + 1);
+          return [...range.getClientRects()].find((one) => one.width > 0)!;
+        }
+        throw new Error(`正文里没有「${needle}」`);
+      };
+      const frame = (root as HTMLElement).getBoundingClientRect();
+      return { x: frame.left + frame.width / 2, y: (rectOf(above, "last").bottom + rectOf(below, "first").top) / 2 };
+    },
+    { above, below },
+  );
+}
+
+/** 鼠标停到那两段之间，等那条线出来（拆章要先按着）。 */
 async function hoverBetween(page: Page, above: string, below: string) {
-  const top = await charBox(page, above, "last");
-  const bottom = await charBox(page, below, "first");
-  const frame = (await editor(page).boundingBox())!;
-  await page.mouse.move(frame.x + frame.width / 2, (top.bottom + bottom.top) / 2);
+  const at = await gapBetween(page, above, below);
+  await page.mouse.move(at.x, at.y);
   await expect(splitLine(page)).toBeVisible();
 }
 
@@ -276,7 +303,8 @@ test("全书最后一章：「拆分内容并入下一章」灰着、说没有�
   await expect(intoNext).toHaveAttribute("aria-disabled", "true");
   // 同后端 409 `no_next_chapter` 那一句。
   await expect(intoNext).toContainText("已是全书最后一章，没有下一章。");
-  await intoNext.click();
+  // 灰着的那一项点了什么都不做（`aria-disabled`：Playwright 会等它变可点，`force` 跳过等待照样点下去）。
+  await intoNext.click({ force: true });
   await expect(splitButton(page)).not.toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
@@ -296,10 +324,10 @@ test("全书最后一章：「拆分内容并入下一章」灰着、说没有�
   await page.keyboard.press("Escape");
   await expect(splitButton(page)).toHaveAttribute("aria-pressed", "false");
   await expect(toolbar(page).locator("[data-split-mode]")).toHaveCount(0);
-  const top = await charBox(page, P2_END, "last");
-  const bottom = await charBox(page, P3_HEAD, "first");
-  const frame = (await editor(page).boundingBox())!;
-  await page.mouse.move(frame.x + frame.width / 2 + 5, (top.bottom + bottom.top) / 2);
+  const gap = await gapBetween(page, P2_END, P3_HEAD);
+  await page.mouse.move(gap.x + 5, gap.y);
+  // 数 0 条先放空一拍（指针移动之后那一拍才画）。
+  await page.waitForTimeout(300);
   await expect(splitLine(page)).toHaveCount(0);
 });
 
