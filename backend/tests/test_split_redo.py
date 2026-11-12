@@ -25,9 +25,11 @@ from backend.storage import closed_after, connect
 NEW_CHAPTER = "01J00000000000000000000000"
 NEW_BEAT = "01J00000000000000000000001"
 UNDO = "/chapters/structure-undo"
-# c3（青绫纸）第三拍 b6「南市火光」是 [105, 242)；152 是它中间一段的段首（前一个字是换行），140 在一段中间。
+# c3（青绫纸）第三拍 b6「南市火光」是 [105, 242)；152 是它中间一段的段首（前一个字是换行）。段中间的两处：140 在 b6 里，260 不在哪一拍里
+# （b6 之后那一段 [244, 293]）——拆节拍那一步自己也查段首，只拿 140 测，拿掉「只拆在两段之间」那一道照样绿。
 INSIDE_B6 = 152
-MID_PARAGRAPH = 140
+MID_PARAGRAPH_IN_A_BEAT = 140
+MID_PARAGRAPH_OUTSIDE_BEATS = 260
 C4_TEXT = "米铺的火是半夜烧起来的。\n\n火班到得很快。"
 C4_BEAT_TEXT = "米铺的火是半夜烧起来的。"
 
@@ -197,12 +199,13 @@ def test_the_last_chapter_of_the_book_has_no_next_chapter_and_nothing_is_written
 # ---------------------------------------------------------------------------- 拆在哪
 
 
+@pytest.mark.parametrize("offset", [MID_PARAGRAPH_IN_A_BEAT, MID_PARAGRAPH_OUTSIDE_BEATS])
 @pytest.mark.parametrize("route", ["split", "into-next"])
-def test_a_split_only_happens_between_two_paragraphs(seeded: Path, route: str) -> None:
-    """拆分点在一段中间 → 422 `not_paragraph_start`，一笔不写（两条路都是）。"""
+def test_a_split_only_happens_between_two_paragraphs(seeded: Path, route: str, offset: int) -> None:
+    """拆分点在一段中间 → 422 `not_paragraph_start`，一笔不写（两条路、在不在节拍里都是）。"""
     tables = _tables(seeded)
     client = TestClient(create_app(seeded))
-    response = (_split if route == "split" else _into_next)(client, offset=MID_PARAGRAPH, newBeatId=NEW_BEAT)
+    response = (_split if route == "split" else _into_next)(client, offset=offset, newBeatId=NEW_BEAT)
     assert (response.status_code, response.json()) == (422, {"error": "constraint_violated", "detail": "not_paragraph_start"})
     assert _tables(seeded) == tables
 
