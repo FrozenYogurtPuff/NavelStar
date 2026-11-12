@@ -818,14 +818,12 @@ class SettingsSavedResponse(ResponseModel):
 
 # AI 人设（作者 11-12，单子 order-be-persona，`backend/persona.py`，合同 contracts/persona.json `settings`）。
 class PersonaItem(ResponseModel):
-    """一个人设。`catchphrases` 按作者填的先后；`updatedAt` 是最近一次新建 / 编辑那一刻（ISO，UTC）。"""
+    """一个人设：名称、人设描述（作者自由填写；作者 11-12 改：~~性格 / 语气 / 口头禅 / 补充说明~~ 不分固定字段）。`updatedAt` 是最近一次新建 / 编辑那一刻
+    （ISO，UTC）。"""
 
     id: str
     name: str
-    personality: str
-    tone: str
-    catchphrases: list[str]
-    notes: str
+    description: str
     updated_at: str
 
 

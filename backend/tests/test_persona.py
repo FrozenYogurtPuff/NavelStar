@@ -7,7 +7,7 @@
 
 判据（单子「判据」1–8）：
 1. 关着、开着没选：发给模型的请求和没有人设那一格时逐字节相同、次数相同，事件流里没有人设那一条，`round_persona` 没写。
-2. 开着选了一个：主请求（每一步、含调工具那几步）里人设的名称、性格、语气、口头禅、补充说明一个都找不到；改写那一次里都在，且不带 tools。
+2. 开着选了一个：主请求（每一步、含调工具那几步）里人设的名称和描述一个字都找不到；改写那一次里都在，且不带 tools（作者 11-12 改：人设只有名称 + 人设描述两格）。
 3. 下一轮的历史里是原回复，改写的字找不到。
 4. 主请求提了提议：开人设和关人设各跑一遍，存下的提议逐字相同。
 5. 引文守卫：改写把「」里的字改了 → 显示原回复、状态 quote_changed。
@@ -42,11 +42,13 @@ CONTRACT: dict[str, Any] = json.loads((ROOT / "contracts" / "persona.json").read
 THREAD = "persona-thread"
 CHAT = "gemini-4-argon"
 REWRITE_HEAD = persona.REWRITE_INSTRUCTIONS.splitlines()[0]
-PERSONA: dict[str, Any] = {"name": "星野编辑", "personality": "嘴硬心软的老编辑，挑刺很准", "tone": "慢悠悠，爱用反问句",
-           "catchphrases": ["且听我一言", "妙哉妙哉"], "notes": "称呼作者为掌柜"}
+# 一个人设两格：名称、人设描述（作者 11-12 改：不分固定字段）。描述里写了性格、语气、口头禅、称呼。
+PERSONA: dict[str, Any] = {"name": "星野编辑",
+                           "description": "嘴硬心软的老编辑，挑刺很准。说话慢悠悠，爱用反问句。口头禅：且听我一言、妙哉妙哉。称呼作者为掌柜。"}
 # 人设那几格（判据 2：主请求里一个都找不到，改写那一次里都在）。
-PERSONA_WORDS: list[str] = [str(PERSONA["name"]), str(PERSONA["personality"]), str(PERSONA["tone"]),
-                            *(str(one) for one in PERSONA["catchphrases"]), str(PERSONA["notes"])]
+# 判据 2「主请求里找不到名称和描述」：名称、整段描述，再加描述里的几截（只塞进去一部分也认得出）。
+PERSONA_WORDS: list[str] = [str(PERSONA["name"]), str(PERSONA["description"]), "嘴硬心软的老编辑", "爱用反问句", "且听我一言",
+                            "称呼作者为掌柜"]
 AUTHOR = "看看第三章的节奏"
 # 原回复两块：调工具那一次回复里先说的一句、拿到结果以后那一段（引文、> 开头的行各一处）。
 BEFORE_TOOL = "我先翻一下章节清单。"
@@ -817,11 +819,8 @@ def test_the_organizer_never_sees_the_persona(tmp_path: Path, monkeypatch: pytes
 @pytest.mark.parametrize(("change", "detail"), [
     ({"name": "   "}, persona.NAME_EMPTY),
     ({"name": "名" * 21}, persona.NAME_TOO_LONG),
-    ({"personality": "性" * 201}, persona.PERSONALITY_TOO_LONG),
-    ({"tone": "语" * 201}, persona.TONE_TOO_LONG),
-    ({"catchphrases": [f"第{n}句" for n in range(11)]}, persona.TOO_MANY_CATCHPHRASES),
-    ({"catchphrases": ["口" * 31]}, persona.CATCHPHRASE_TOO_LONG),
-    ({"notes": "补" * 1001}, persona.NOTES_TOO_LONG),
+    ({"description": " \n "}, persona.DESCRIPTION_EMPTY),
+    ({"description": "描" * 2001}, persona.DESCRIPTION_TOO_LONG),
 ])
 def test_a_persona_over_a_limit_is_refused_and_nothing_is_saved(tmp_path: Path, change: dict[str, Any], detail: str) -> None:
     """判据 8（上限）。变异点：不核上限。"""
@@ -831,38 +830,43 @@ def test_a_persona_over_a_limit_is_refused_and_nothing_is_saved(tmp_path: Path, 
     assert client.get("/settings/personas").json()["personas"] == []
 
 
-def test_the_limits_themselves_are_accepted_and_blank_catchphrases_are_dropped(tmp_path: Path) -> None:
+def test_the_limits_themselves_are_accepted_and_the_edges_are_trimmed(tmp_path: Path) -> None:
     client = TestClient(create_app(_book(tmp_path)))
-    full = {"name": " " + "名" * 20 + " ", "personality": "性" * 200, "tone": "语" * 200,
-            "catchphrases": [*("口" * 30 for _ in range(10)), "  ", ""], "notes": "补" * 1000}
-    response = client.post("/settings/personas", json=full)
+    response = client.post("/settings/personas", json={"name": " " + "名" * 20 + " ", "description": "\n" + "描" * 2000 + "  "})
     assert response.status_code == 200, response.text
     [saved] = response.json()["personas"]
-    assert saved["name"] == "名" * 20 and len(saved["catchphrases"]) == 10
-    assert CONTRACT["settings"]["limits"] == {"name": [1, persona.NAME_MAX], "personality": persona.PERSONALITY_MAX,
-                                              "tone": persona.TONE_MAX, "catchphrases": persona.CATCHPHRASES_MAX,
-                                              "catchphrase": persona.CATCHPHRASE_MAX, "notes": persona.NOTES_MAX}
+    assert (saved["name"], saved["description"]) == ("名" * 20, "描" * 2000)
+    assert set(saved) == {"id", "name", "description", "updatedAt"}
+    assert CONTRACT["settings"]["limits"] == {"name": [1, persona.NAME_MAX], "description": [1, persona.DESCRIPTION_MAX]}
+
+
+def test_the_two_fields_are_both_required_and_old_fields_are_refused(tmp_path: Path) -> None:
+    """名称、人设描述两格都要给；~~性格 / 语气 / 口头禅 / 补充说明~~ 那几格不收（StrictRequest，FastAPI 的 422）。"""
+    client = TestClient(create_app(_book(tmp_path)))
+    assert client.post("/settings/personas", json={"name": "只有名称"}).status_code == 422
+    assert client.post("/settings/personas", json={**PERSONA, "tone": "慢悠悠"}).status_code == 422
+    assert client.get("/settings/personas").json()["personas"] == []
 
 
 def test_names_are_unique_but_a_persona_keeps_its_own_name_when_edited(tmp_path: Path) -> None:
     """判据 8（重名）。"""
     client = TestClient(create_app(_book(tmp_path)))
     first = client.post("/settings/personas", json=PERSONA).json()["id"]
-    again = client.post("/settings/personas", json={"name": PERSONA["name"]})
+    again = client.post("/settings/personas", json={"name": PERSONA["name"], "description": "另一段描述"})
     assert (again.status_code, again.json()) == (422, {"error": "invalid_persona", "detail": persona.NAME_TAKEN})
-    second = client.post("/settings/personas", json={"name": "第二位"}).json()["id"]
-    clash = client.put(f"/settings/personas/{second}", json={"name": PERSONA["name"]})
+    second = client.post("/settings/personas", json={"name": "第二位", "description": "第二段描述"}).json()["id"]
+    clash = client.put(f"/settings/personas/{second}", json={"name": PERSONA["name"], "description": "第二段描述"})
     assert (clash.status_code, clash.json()["detail"]) == (422, persona.NAME_TAKEN)
-    kept = client.put(f"/settings/personas/{first}", json={**PERSONA, "tone": "改过的语气"})
+    kept = client.put(f"/settings/personas/{first}", json={**PERSONA, "description": "改过的描述"})
     assert kept.status_code == 200, kept.text
-    assert [one["tone"] for one in kept.json()["personas"]] == ["改过的语气", ""]
+    assert [one["description"] for one in kept.json()["personas"]] == ["改过的描述", "第二段描述"]
 
 
 def test_deleting_the_active_persona_clears_the_pick_and_switching_off_keeps_everything(tmp_path: Path) -> None:
     """判据 8（删正在用的 → activeId null；关开关不删人设）。"""
     client = TestClient(create_app(_book(tmp_path)))
     first = _use_persona(client)
-    second = client.post("/settings/personas", json={"name": "第二位"}).json()["id"]
+    second = client.post("/settings/personas", json={"name": "第二位", "description": "第二段描述"}).json()["id"]
     off = client.put("/settings/personas/enabled", json={"enabled": False}).json()
     assert (off["enabled"], off["activeId"], [one["id"] for one in off["personas"]]) == (False, first, [first, second])
     assert persona.active_persona() is None
@@ -875,7 +879,7 @@ def test_deleting_the_active_persona_clears_the_pick_and_switching_off_keeps_eve
 
 def test_an_unknown_persona_is_404(tmp_path: Path) -> None:
     client = TestClient(create_app(_book(tmp_path)))
-    for response in (client.put("/settings/personas/nope", json={"name": "甲"}), client.delete("/settings/personas/nope"),
+    for response in (client.put("/settings/personas/nope", json={"name": "甲", "description": "乙"}), client.delete("/settings/personas/nope"),
                      client.put("/settings/personas/active", json={"activeId": "nope"})):
         assert (response.status_code, response.json()) == (404, {"error": "persona_not_found", "detail": persona.NOT_FOUND})
 

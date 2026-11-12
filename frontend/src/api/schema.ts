@@ -6714,28 +6714,13 @@ export interface components {
         };
         /**
          * PersonaBody
-         * @description 新建 / 编辑一个人设（`persona.checked_fields`）：整份给。前后空白去掉、空的口头禅去掉再核上限，超了 422 `invalid_persona`（合同 `settings.limits`）。
+         * @description 新建 / 编辑一个人设（`persona.checked_fields`）：名称、人设描述两格都给。前后空白去掉再核：空着、超上限 422 `invalid_persona`（合同 `settings.limits`）。
          */
         PersonaBody: {
             /** Name */
             name: string;
-            /**
-             * Personality
-             * @default
-             */
-            personality: string;
-            /**
-             * Tone
-             * @default
-             */
-            tone: string;
-            /** Catchphrases */
-            catchphrases?: string[];
-            /**
-             * Notes
-             * @default
-             */
-            notes: string;
+            /** Description */
+            description: string;
         };
         /**
          * PersonaCreatedResponse
@@ -6758,21 +6743,16 @@ export interface components {
         };
         /**
          * PersonaItem
-         * @description 一个人设。`catchphrases` 按作者填的先后；`updatedAt` 是最近一次新建 / 编辑那一刻（ISO，UTC）。
+         * @description 一个人设：名称、人设描述（作者自由填写；作者 11-12 改：~~性格 / 语气 / 口头禅 / 补充说明~~ 不分固定字段）。`updatedAt` 是最近一次新建 / 编辑那一刻
+         *     （ISO，UTC）。
          */
         PersonaItem: {
             /** Id */
             id: string;
             /** Name */
             name: string;
-            /** Personality */
-            personality: string;
-            /** Tone */
-            tone: string;
-            /** Catchphrases */
-            catchphrases: string[];
-            /** Notes */
-            notes: string;
+            /** Description */
+            description: string;
             /** Updatedat */
             updatedAt: string;
         };
