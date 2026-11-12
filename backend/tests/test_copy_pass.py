@@ -46,30 +46,30 @@ CASES: dict[str, tuple[str, Step | None, Step, str]] = {
     # 单子点名的三种。
     "story-line": (
         "/story-lines/l2", None, lambda c: _ok(c.delete("/time-nodes/t0")),
-        "撤回删除失败：故事线上节点所在的时间点已被删除。故事线上节点的对应正文所在的时间点已被删除。",
+        "故事线上节点所在的时间点已被删除。故事线上节点的对应正文所在的时间点已被删除。",
     ),
     "card-version": (
         "/cards/concept/k1/snapshots/t3", None, lambda c: _ok(c.delete("/time-nodes/t3")),
-        "撤回删除失败：这个版本所在的时间点已被删除。",
+        "这个版本所在的时间点已被删除。",
     ),
     "relation-deleted-on-its-own": (
         "/relations/rel2", None, lambda c: _ok(c.delete("/concepts/k2")),
-        "撤回删除失败：这张关系卡另一端的设定卡已被删除。",
+        "这张关系卡另一端的设定卡已被删除。",
     ),
     # 同一条规矩（「它」原来说错了东西），CONTROL 11-12 留着的那几种。
     "chapter-whose-text-ref-node-is-gone": (
         "/chapters/c1", None, lambda c: _ok(c.delete("/plan-nodes/n1")),
-        "撤回删除失败：这一章的对应正文所属的计划节点已被删除。",
+        "这一章的对应正文所属的计划节点已被删除。",
     ),
     "text-ref-whose-chapter-is-gone": (
         "/text-refs/ref-n1-1", None, lambda c: _ok(c.delete("/chapters/c1")),
-        "撤回删除失败：这条对应正文指向的章已被删除。",
+        "这条对应正文指向的章已被删除。",
     ),
     # k4 没有关系卡、没有哪一刻的描述：删了它，没了的只有「存在时间设在 t3 上的那张卡」这一样（k5 也从 t3 起，但它还在）。
     "time-point-whose-card-is-gone": (
         "/time-nodes/t3", lambda c: _ok(c.patch("/cards/concept/k4/existence", json={"existsFrom": "t3"})),
         lambda c: _ok(c.delete("/concepts/k4")),
-        "撤回删除失败：登场或退场设在此时间点的设定卡已被删除。",
+        "登场或退场设在此时间点的设定卡已被删除。",
     ),
 }
 
@@ -100,7 +100,7 @@ def test_undoing_an_ai_deleted_relation_reads_in_its_own_words(seeded: Path, cli
     update_status(seeded, item["id"], "adopted", {"kind": "relationRemove", "targetId": "rel2", "tombstoneId": tombstone_id})
     _ok(client.delete("/concepts/k2"))
     check = _ok(client.get(f"/change-items/{item['id']}/undo-check"))
-    assert (check["canUndo"], check["reasons"], check["plain"]) == (False, ["relation endpoint is missing"], "撤回删除失败：这张关系卡另一端的设定卡已被删除。")
+    assert (check["canUndo"], check["reasons"], check["plain"]) == (False, ["relation endpoint is missing"], "这张关系卡另一端的设定卡已被删除。")
 
 
 def _screen_strings_with(word: str) -> list[str]:
@@ -152,11 +152,18 @@ RETIRED = ("复原", "拿回", "拿不回", "那一份", "这一份", "存档", 
 
 
 def test_the_retired_words_are_gone_from_what_these_files_put_on_screen() -> None:
-    """判据（B 段）：这几份回给前端的字串里，表里换掉的叫法一处都没有（同 A 段那条守卫的扫法，只扫 B 段管的这几份）。变异点：任一句改回原话。"""
+    """判据（B 段）：这几份回给前端的字串里，表里换掉的叫法一处都没有（同 A 段那条守卫的扫法，只扫 B 段管的这几份）；撤回删除那一路不带动作前缀。
+    变异点：任一句改回原话；`plain_reasons` 又加回「撤回删除失败：」。"""
     found = {word: [one for one in _screen_strings_with(word) if one.split(":", 1)[0] in B_FILES] for word in RETIRED}
     assert {word: hits for word, hits in found.items() if hits} == {}
+    # 撤回删除这一路只回原因句、不带动作前缀（CONTROL 11-12：前缀一律前端加）：拿不回的原因、时间线、404 / 409 那几句里没有「…失败：」。
+    restore_files = ("tombstone.py", "tombstone_more.py", "history_timeline.py")
+    assert [one for one in _screen_strings_with("失败：") if one.split(":", 1)[0] in restore_files] == []
+    from backend.tombstone import plain_reasons
+    assert plain_reasons("relationRemove", ["relation endpoint is missing", "relation still exists"]) == (
+        "这张关系卡另一端的设定卡已被删除。这张关系卡的 id 已被其他关系卡占用。")
     # 守卫自己认得出：同一套扫法扫新话，几份里都扫得到。
-    assert {one.split(":", 1)[0] for one in _screen_strings_with("撤回删除失败")} == {"tombstone.py"}
+    assert any(one.startswith("tombstone.py:") for one in _screen_strings_with("已被删除。"))
     assert any(one.startswith("history_item.py:") for one in _screen_strings_with("恢复失败"))
     assert any(one.startswith("autosave.py:") for one in _screen_strings_with("每小时自动保存"))
 

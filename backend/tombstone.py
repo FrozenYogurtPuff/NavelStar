@@ -184,10 +184,12 @@ def _sentence(word: str) -> str:
 
 
 def plain_reasons(kind: str, reasons: list[str]) -> str:
-    """撤回删除失败的那几条原因，说成一句（`kind` 是墓碑的种类：同一个短语在不同种类下说法不同）。文案单 B 段（作者 11-12 采纳）：
-    ~~「复原不了：A；B」~~ →「撤回删除失败：A。B。」——出错一律「{操作}失败：{原因}」、只一个前缀，原因各自是一句。"""
+    """撤回删除不行的那几条原因，说成句子（`kind` 是墓碑的种类：同一个短语在不同种类下说法不同），按先后接着排、重复的只说一次：「A。B。」。
+    **只放原因句、不带动作前缀**（CONTROL 11-12）：409 的 detail、时间线上那一条的 why、提议卡 undo-check 的 plain 都是这一份，前缀
+    （「撤回删除失败：」这一类）一律前端加。~~「复原不了：A；B」~~（A 段）、~~「撤回删除失败：A。B。」~~（B 段第一版，前端只好去重，时间线和
+    undo-check 也带上了「失败」）。"""
     words = list(dict.fromkeys(plain_reason(kind, reason) for reason in reasons))
-    return "撤回删除失败：" + "".join(_sentence(word) for word in words)
+    return "".join(_sentence(word) for word in words)
 
 
 def _ensure_spent_table(conn: sqlite3.Connection) -> None:

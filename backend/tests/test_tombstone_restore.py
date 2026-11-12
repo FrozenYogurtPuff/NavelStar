@@ -100,7 +100,7 @@ def test_parent_deleted_afterwards_is_409_in_plain_words(seeded: Path, client: T
     before = _dump(seeded)
     response = client.post(f"/tombstones/{tombstone_id}/restore")
     assert response.status_code == 409
-    assert response.json() == {"error": "already_modified", "detail": "撤回删除失败：原来的上级节点已被删除。", "dependsOn": []}
+    assert response.json() == {"error": "already_modified", "detail": "原来的上级节点已被删除。", "dependsOn": []}
     assert _dump(seeded) == before
 
 
@@ -110,7 +110,7 @@ def test_sibling_order_changed_afterwards_is_409_in_plain_words(seeded: Path, cl
     assert moved.status_code == 200
     response = client.post(f"/tombstones/{tombstone_id}/restore")
     assert response.status_code == 409
-    assert response.json() == {"error": "already_modified", "detail": "撤回删除失败：同级节点的顺序已被修改。", "dependsOn": []}
+    assert response.json() == {"error": "already_modified", "detail": "同级节点的顺序已被修改。", "dependsOn": []}
 
 
 def test_missing_tombstone_is_404(seeded: Path, client: TestClient) -> None:
