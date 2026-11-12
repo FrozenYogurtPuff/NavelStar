@@ -119,8 +119,10 @@ export const needUnavailable = (need: Pick<TakeBackNeed, "why">): string => `此
 export function takenBackLine(name: string, also: number): string {
   return `已恢复「${name}」${also > 0 ? `（连同 ${also} 项）` : ""}。恢复前的内容已保存为版本「还原前」。`;
 }
-/** 恢复失败那一句的前缀（后面接 `actionFailedLine` 那一句原因）。 */
+/** 恢复失败那一句的前缀（后面接 `actionFailedLine` 那一句原因）。后端那几句只放原因（be 1b266ff），前缀一律这里加。 */
 export const TAKE_BACK_FAILED = "恢复失败：";
+/** 预览就看得出拿不回时那一句的前缀：「无法恢复：{原因}」（同时间线「无法撤回删除：{原因}」）。 */
+export const CANNOT_TAKE_BACK_PREFIX = "无法恢复：";
 
 /** 「此项历史」里每一个版本那一行的状态。 */
 export function itemVersionLine(version: Pick<ItemVersion, "readable" | "presence" | "change">): string {

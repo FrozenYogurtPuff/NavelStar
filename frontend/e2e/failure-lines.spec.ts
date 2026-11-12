@@ -131,6 +131,50 @@ test("同一个 409，「只恢复当前项」：恢复失败：{后端那一句
   await shoot(dialog, "3-409-take-back.png");
 });
 
+/** 打开「只恢复当前项」那个框（早上那一份、设定卡 k1）：几条共用。 */
+async function openTakeBack(page: Page, world: World) {
+  await api(world, "PUT", "/cards/concept/k1/text", { timePointId: null, text: "早上的说明。" });
+  await api(world, "POST", "/history", { label: "早上" });
+  await api(world, "PUT", "/cards/concept/k1/text", { timePointId: null, text: "现在的说明。" });
+  await page.goto("/");
+  const history = await openHistory(page);
+  await history.locator("[data-version-id]:not([data-version-id='current'])").filter({ hasText: "早上" }).first().click();
+  await history.getByRole("button", { name: "和当前比", exact: true }).click();
+  await history.locator('[data-change-row="concept:k1"]').click();
+  await history.locator('[data-take-back-item="concept:k1"]').click();
+  return page.getByRole("dialog", { name: "只恢复当前项" });
+}
+
+/*
+  只恢复当前项那几句后端只回原因句（be 1b266ff，CONTROL 11-12：前缀一律前端加）：预览就看得出拿不回时「无法恢复：{原因}」（同时间线「无法撤回删除：」）；
+  牵连没勾全 409 `needs_more` 时「恢复失败：{原因}」（同拿不回那一路）。两句都只一层前缀。
+*/
+test("预览就看得出拿不回：无法恢复：{后端那一句原因}", async ({ page, world }) => {
+  const why = "原来的上一级现在位于当前项之下。";
+  await page.route("**/api/history/*/take-back*", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), canTakeBack: false, why } });
+  });
+  const dialog = await openTakeBack(page, world);
+  await expect(dialog.locator("[data-take-back-why]")).toHaveText(`无法恢复：${why}`);
+  await expect(dialog.locator("[data-take-back-run]")).toBeDisabled();
+  await shoot(dialog, "6-preview-cannot.png");
+});
+
+test("牵连没勾全（409 needs_more）：恢复失败：{后端那一句原因}，框重新预览", async ({ page, world }) => {
+  const detail = "勾选的「巡夜司」不是恢复当前项所需的。";
+  await page.route("**/api/history/*/take-back*", async (route) => {
+    if (route.request().method() === "POST") await route.fulfill(CONFLICT("needs_more", detail));
+    else await route.fallback();
+  });
+  const dialog = await openTakeBack(page, world);
+  await expect(dialog.locator("[data-take-back-action]")).toBeVisible();
+  await dialog.locator("[data-take-back-run]").click();
+  await expect(dialog.locator("[data-take-back-note]")).toHaveText(`恢复失败：${detail}`);
+  await expect(dialog.locator("[data-take-back-note]")).not.toContainText("恢复失败：恢复失败：");
+});
+
 test("撤回时那一条删除记录已经不在了（404）：撤回删除失败：{后端那一句}", async ({ page, world }) => {
   acceptDialogs(page);
   await openWrite(page);

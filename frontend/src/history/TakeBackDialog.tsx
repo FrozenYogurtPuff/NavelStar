@@ -14,6 +14,7 @@ import {
   previewTakeBack,
   takeBack,
   takeBackActionLine,
+  CANNOT_TAKE_BACK_PREFIX,
   TAKE_BACK_FAILED,
   takenBackLine,
   type HistoryKind,
@@ -95,7 +96,8 @@ export function TakeBackDialog({
     }
     setBusy(false);
     if (outcome.kind === "needsMore") {
-      setNote(outcome.detail);
+      // 后端那句只是原因（be 1b266ff，CONTROL 11-12：前缀一律前端加），同拿不回那一路「恢复失败：{原因}」。
+      setNote(failedLine(TAKE_BACK_FAILED, outcome.detail));
       await refresh();
       return;
     }
@@ -152,7 +154,8 @@ export function TakeBackDialog({
           )}
           {preview !== null && !preview.canTakeBack && preview.why !== null && (
             <p data-take-back-why="" className="mt-4 text-[13px] leading-6 text-[#9a5a00]">
-              {preview.why}
+              {/* 预览就看得出拿不回：照时间线拿不回那一行的写法「无法恢复：{原因}」（后端 `why` 只放原因）。 */}
+              {failedLine(CANNOT_TAKE_BACK_PREFIX, preview.why)}
             </p>
           )}
           {note !== null && (
