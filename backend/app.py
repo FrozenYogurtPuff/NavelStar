@@ -1348,7 +1348,8 @@ class AgentRoundPersona(ResponseModel):
     text: str
     original_text: str
     message: str | None
-    usage: AgentRoundPersonaUsage
+    # 改写请求根本没发（选的改写模型用不了）是 `null`（CONTROL 11-12）；发了就有，四样 token 照旧 `null` = 不知道。
+    usage: AgentRoundPersonaUsage | None
 
 
 # 一轮开跑时是哪一档（单子 order-be-ai-modes，`collab.round_mode`）：书里存的那三档，加全自动模式那几轮的 auto。

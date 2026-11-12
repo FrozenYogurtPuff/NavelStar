@@ -13,10 +13,11 @@ import {
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
 import type { Fetched, WriteFailure } from "../api/writes";
 import { reasonOf } from "../history/versions";
-import { modelEndpoint, NO_MODELS_TO_CHOOSE } from "./panel";
+import { modelEndpoint } from "./panel";
 import { useModelSettings } from "./store";
 import {
   PERSONA_MODEL_LABEL,
+  PERSONA_NO_MODELS,
   PERSONA_MODEL_NONE,
   PERSONA_MODEL_PURPOSE,
   PERSONA_MODEL_TITLE,
@@ -315,7 +316,7 @@ function PersonaModelSection({
       <p className="mb-3 text-[12px] leading-5 text-[#a09585]">{PERSONA_MODEL_PURPOSE}</p>
       {models !== null &&
         (models.length === 0 ? (
-          <p className="text-[13px] leading-5 text-[#a1968b]">{NO_MODELS_TO_CHOOSE}</p>
+          <p data-persona-no-models="" className="text-[13px] leading-5 text-[#a1968b]">{PERSONA_NO_MODELS}</p>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-1.5">

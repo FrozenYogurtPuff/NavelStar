@@ -53,7 +53,7 @@
       "waiting": {"value": ["phase", "personaId", "personaName"], "when": "RUN_STARTED（和第一份 navelstar.round_live）之后马上一条：这一轮的回复按人设生成，主请求的回复文字不会以 TEXT_MESSAGE 推过来。"},
       "writing": {"value": ["phase"], "when": "主请求跑完、开始改写那一刻（原回复是空的就没有这一条，直接 done skipped；选的改写模型用不了也没有，直接 done failed）。"},
       "delta": {"value": ["phase", "delta"], "when": "改写流过来的一块字，按先后拼起来就是改写到这一刻的全文。"},
-      "done": {"value": ["phase", "personaId", "name", "status", "text", "originalText", "message", "usage"], "when": "改写收尾（RUN_FINISHED 之前）；主请求出错时在 RUN_ERROR 之前（status skipped）。text 是这一轮「回复」那一栏最后显示的字（ok 是改写的，别的是原回复），前端拿它换掉流过来的 delta。usage 同 round.usage，skipped 是 null。"}
+      "done": {"value": ["phase", "personaId", "name", "status", "text", "originalText", "message", "usage"], "when": "改写收尾（RUN_FINISHED 之前）；主请求出错时在 RUN_ERROR 之前（status skipped）。text 是这一轮「回复」那一栏最后显示的字（ok 是改写的，别的是原回复），前端拿它换掉流过来的 delta。usage 同 round.usage；skipped、选的改写模型用不了（没发请求）是 null。"}
     },
     "order": "RUN_STARTED → navelstar.round_live → navelstar.persona(waiting) → ……主请求的思考、工具调用…… → navelstar.persona(writing) → navelstar.persona(delta)… → navelstar.persona(done) → RUN_FINISHED。"
   },
@@ -63,6 +63,6 @@
     "where": ["GET /agent/threads/{thread_id} 每一轮的 persona", "GET /agent/threads/{thread_id}/runs/{run_id}/meta 的 persona"],
     "view": ["personaId", "name", "status", "text", "originalText", "message", "usage"],
     "usage": ["profileName", "model", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "elapsedMs"],
-    "note": "没改写过的轮（关着、没选、没有回复文字、主请求出错、这一格出现之前的旧轮）是 null。usage 是改写那一次单记的（token null = 不知道），和这一轮的 usage（只算主请求）分开。name 是开跑那一刻用的那个人设的名字，以后改名、删掉照旧显示当时的。"
+    "note": "没改写过的轮（关着、没选、没有回复文字、主请求出错、这一格出现之前的旧轮）是 null。usage 是改写那一次单记的（token null = 不知道）；改写请求根本没发（选的改写模型用不了）usage 是 null（CONTROL 11-12），和这一轮的 usage（只算主请求）分开。name 是开跑那一刻用的那个人设的名字，以后改名、删掉照旧显示当时的。"
   }
 }

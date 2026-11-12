@@ -6,6 +6,7 @@ import {
   DESCRIPTION_PLACEHOLDER,
   PERSONA_MODEL_LABEL,
   PERSONA_MODEL_NONE,
+  PERSONA_NO_MODELS,
   LIMITS,
   PERSONA_EMPTY,
   PERSONA_ENABLE_LABEL,
@@ -49,7 +50,9 @@ const MODEL_SNAPSHOT = {
     ],
   },
 } as unknown as SettingsSnapshot;
-vi.mock("./store", async (original) => ({ ...(await original<typeof import("./store")>()), useModelSettings: () => MODEL_SNAPSHOT }));
+/** 这一条用哪一份模型设置（缺省 `MODEL_SNAPSHOT`；「没有可用的模型」那一条换成空表）。 */
+const modelHolder = vi.hoisted(() => ({ current: null as SettingsSnapshot | null }));
+vi.mock("./store", async (original) => ({ ...(await original<typeof import("./store")>()), useModelSettings: () => modelHolder.current ?? MODEL_SNAPSHOT }));
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -304,5 +307,18 @@ describe("设置里「AI 人设」那一类", () => {
     expect(select).toHaveValue("p9:gone");
     expect(within(select).getByRole("option", { name: reason })).toBeInTheDocument();
     expect(document.querySelector("[data-persona-model-line]")).toHaveTextContent(reason);
+  });
+
+  it("没有可用的模型：这一页自己那一句（「模型」那一类里启用，~~共用那一句的「上方」~~在这一页指错了地方），没有下拉", async () => {
+    modelHolder.current = { state: "ready", settings: { models: [], profiles: [] } } as unknown as SettingsSnapshot;
+    try {
+      personaServer({ enabled: true, activeId: null, personas: [SHEN] });
+      render(<PersonaPanel />);
+      expect(await screen.findByText(PERSONA_NO_MODELS)).toBeInTheDocument();
+      expect(screen.queryByRole("combobox", { name: PERSONA_MODEL_LABEL })).toBeNull();
+      expect(screen.queryByText(/上方/)).toBeNull();
+    } finally {
+      modelHolder.current = null;
+    }
   });
 });
