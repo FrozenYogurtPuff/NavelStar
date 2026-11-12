@@ -158,16 +158,17 @@ def test_probe_c_a_deleted_time_point_brings_the_card_description_at_it_back(cli
 
 
 def test_a_relation_whose_card_is_gone_points_at_the_card_to_bring_back_first(client: TestClient) -> None:
-    """判据（CONTROL 11-11 补）：删关系卡、再删它一头的卡 → 只拿关系卡 → 拿不回（说清另一头的卡没了），dependsOn 指着那张卡的墓碑（时间线上和
-    409 回包里一样）；先拿卡、再拿关系卡 → 成。每条墓碑整块拿回。变异点：不列 dependsOn。"""
+    """判据（CONTROL 11-11 补）：删关系卡、再删它一头的卡 → 只拿关系卡 → 拿不回（说清一端的卡没了），dependsOn 指着那张卡的墓碑（时间线上和
+    409 回包里一样）；先拿卡、再拿关系卡 → 成。每条墓碑整块拿回。变异点：不列 dependsOn。
+    直接删的关系卡不说「连带删掉的关系卡，……」（单 COPYA A 段 1，~~「另一头的卡已经没了」只比子串~~：整句比）。"""
     relation = _ok(client.delete("/relations/rel2?tombstone=1"))["tombstoneId"]
     card = _ok(client.delete("/concepts/k2?tombstone=1"))["tombstoneId"]
     refused = _restore(client, relation)
-    assert refused.status_code == 409 and "另一头的卡已经没了" in refused.json()["detail"]
+    assert (refused.status_code, refused.json()["detail"]) == (409, "复原不了：关系卡一端的设定卡已被删除")
     pointed = [{"tombstoneId": card, "kind": "conceptRemove", "title": "巡夜司", "restorable": True}]
     assert refused.json()["dependsOn"] == pointed
     entry = _deletion(client, relation)
-    assert (entry["restorable"], entry["dependsOn"]) == (False, pointed) and "另一头的卡已经没了" in str(entry["why"])
+    assert (entry["restorable"], entry["dependsOn"], entry["why"]) == (False, pointed, refused.json()["detail"])
     assert _deletion(client, card)["dependsOn"] == []
     _ok(_restore(client, card))
     _ok(_restore(client, relation))
@@ -224,10 +225,12 @@ def _refusal_reasons() -> tuple[set[str], set[str], set[str]]:
 
 def test_every_reason_a_restore_can_be_refused_for_reads_as_plain_words() -> None:
     """通用口子收了全部十六种：哪一种拿不回，409 和时间线上那一句都是人话，不漏英文短语（CONTROL 10-06 那条规矩）。原因按 AST 收齐，
-    新加一条原因忘了配人话这里就红。变异点：人话表缺一句。"""
+    新加一条原因忘了配人话这里就红。变异点：人话表缺一句。
+    单 COPYA 起按种类挑句子：十六种 × 每一条原因都过一遍；按种类另写的那几句，种类和原因都得是真有的（写错一个字就永远轮不到）。"""
     import re
 
-    from backend.tombstone import plain_reasons
+    from backend import tombstone
+    from backend.tombstone import GENERIC_RESTORE_KINDS, plain_reasons
 
     literals, templates, tables = _refusal_reasons()
     assert templates == {"f'{table} ids are no longer absent'", "f'{table} reference changed'"}
@@ -235,9 +238,12 @@ def test_every_reason_a_restore_can_be_refused_for_reads_as_plain_words() -> Non
     reasons = literals | {f"{table} ids are no longer absent" for table in tables} | {
         f"{table} reference changed" for table in ("plan_node", "text_ref", "chapter")}
     assert len(reasons) >= 40 and {"time_node", "plan_node", "chapter", "beat", "text_ref"} <= tables
-    english = {reason: plain_reasons([reason]) for reason in sorted(reasons)
-               if re.search(r"[A-Za-z]", plain_reasons([reason]).replace("id", ""))}
+    english = {(kind, reason): plain_reasons(kind, [reason]) for kind in sorted(GENERIC_RESTORE_KINDS) for reason in sorted(reasons)
+               if re.search(r"[A-Za-z]", plain_reasons(kind, [reason]).replace("id", ""))}
     assert english == {}
+    by_kind = tombstone._PLAIN_REASONS_BY_KIND
+    assert set(by_kind) <= GENERIC_RESTORE_KINDS
+    assert {reason for table in by_kind.values() for reason in table} <= reasons
 
 
 # —— 时间线 ——

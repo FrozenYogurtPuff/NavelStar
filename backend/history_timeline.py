@@ -90,7 +90,7 @@ def _deletions(package: str) -> list[dict[str, Any]]:
                     reasons = tombstone.validate(conn, str(kind), payload)
                 except (KeyError, TypeError, ValueError, sqlite3.Error):
                     reasons = ["这一块记录读不出来"]
-                restorable, why = (not reasons), (tombstone.plain_reasons(reasons) if reasons else None)
+                restorable, why = (not reasons), (tombstone.plain_reasons(str(kind), reasons) if reasons else None)
                 provided[str(tombstone_id)] = tombstone_more.provides(str(kind), payload)
                 if reasons:
                     missing[str(tombstone_id)] = tombstone_more.missing(conn, tombstone_more.needs(str(kind), payload))

@@ -16,7 +16,8 @@
 
 三件一套，同 `tombstone`：`capture`（删之前在同一个写事务里记下那几行，原样）、`validate`（拿回之前核：id 空着、上一级还在……回短语）、`restore`
 （核过了照原样放回，回放回了什么）。位置照原来那一格：先把现在的兄弟挪开，放回去，再整组重排（`tombstone._restore_sibling_order`）。
-拿回不了的短语在 `PLAIN_REASONS`，通用口子的 409 说人话（`tombstone.plain_reasons` 合进去）。
+拿回不了的短语在 `PLAIN_REASONS`，通用口子的 409 说人话（`tombstone.plain_reasons` 合进去）；同一个短语在 `tombstone._PLAIN_REASONS`
+里另有一句的，按种类写在 `PLAIN_REASONS_BY_KIND`（单 COPYA A 段 1）。
 """
 from __future__ import annotations
 
@@ -34,23 +35,32 @@ PLAIN_REASONS = {
     "folder parent is missing": "它原来在的上一级时间段已经没了",
     "folder children moved": "原来在它里面的那几个时间点后来挪过、删过",
     "card is missing": "这张卡已经没了",
-    "snapshot time point is missing": "这一版记在的时间点已经没了",
     "snapshot exists again": "这张卡在那一刻又有了一版",
     "category still exists": "这个分类的 id 已经被占了",
     "category name taken": "已经有一个同名的分类了",
     "story line still exists": "这条故事线的 id 已经被占了",
     "plan node ids are no longer absent": "线上那些节点的 id 已经被别的节点占了",
     "text reference ids are no longer absent": "线上那些对应正文的 id 已经被占了",
-    "text reference chapter is missing": "线上节点的对应正文指着的章已经没了",
-    "text reference beat is missing": "线上节点的对应正文指着的节拍已经没了，或者挪到了别的章",
-    "text reference time point is missing": "线上节点的对应正文定在的时间点已经没了",
-    "plan node time point is missing": "线上节点定在的时间点已经没了",
     "material still exists": "这份资料的 id 已经被占了",
     "note still exists": "这条笔记的 id 已经被占了",
     "note folder is missing": "它原来在的笔记文件夹已经没了",
     "note folder still exists": "这个文件夹（或它里面的）的 id 已经被占了",
     "note folder parent is missing": "它原来在的上一级文件夹已经没了",
     "writing rule still exists": "这条守则的 id 已经被占了",
+}
+
+# 这几个短语 `tombstone._PLAIN_REASONS` 里也有，说的是计划节点 / 设定卡本身（「它挂的对应正文……」「有一版描述……」）。~~两张平铺、先查
+# tombstone.py 那张~~：这几句永远轮不到，拿回故事线说成了节点的话（be-strings「看到的问题」1）。按种类挑：`tombstone.plain_reason` 先查这里。
+PLAIN_REASONS_BY_KIND: dict[str, dict[str, str]] = {
+    "storyLineRemove": {
+        "text reference chapter is missing": "线上节点的对应正文指着的章已经没了",
+        "text reference beat is missing": "线上节点的对应正文指着的节拍已经没了，或者挪到了别的章",
+        "text reference time point is missing": "线上节点的对应正文定在的时间点已经没了",
+        "plan node time point is missing": "线上节点定在的时间点已经没了",
+    },
+    "cardVersionClear": {
+        "snapshot time point is missing": "这一版记在的时间点已经没了",
+    },
 }
 
 

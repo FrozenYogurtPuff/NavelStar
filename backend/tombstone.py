@@ -140,10 +140,46 @@ _PLAIN_REASONS = {
     "beat range overlaps existing beat": "这一拍原来的范围已经被别的节拍占了",
 }
 
+# 同一个短语放在不同种类的删除里，「它」说的不是同一样东西（单 COPYA A 段 1，be-strings「看到的问题」1、2）：按墓碑的种类另写一句，
+# `plain_reason` 先查这里、再查上面那张通用的。新写的句子照常见软件的说法（preamble）；叫法（对应正文、时间点……）先不动，等 B 段统一。
+_PLAIN_REASONS_BY_KIND: dict[str, dict[str, str]] = {
+    # 作者直接删的关系卡（单 31 第一步起能拿回）、采纳 AI 提议删的关系卡：不是「连带删掉的」（那是删设定卡那一种，用上面那三句）。
+    "relationRemove": {
+        "relation still exists": "这张关系卡的 id 已被其他关系卡占用",
+        "relation endpoint is missing": "关系卡一端的设定卡已被删除",
+        "relation existence time point is missing": "它的存在时间所在的时间点已被删除",
+    },
+    # 删章：「它」是这一章，对应正文是跟着这一章一起删的那几条（上面那几句说的是节点「挂的」对应正文）。
+    "chapterRemove": {
+        "text reference plan node is missing": "这一章的对应正文所属的计划节点已被删除",
+        "text reference position is occupied": "这一章的对应正文在计划节点里的原位置已被其他对应正文占用",
+        "text reference chapter is missing": "这一章的对应正文指向的另一章已被删除",
+        "text reference beat is missing": "这一章的对应正文指向的节拍已被删除或移到了其他章",
+        "text reference time point is missing": "这一章的对应正文所在的时间点已被删除",
+    },
+    # 删一条对应正文：「它」就是这一条，不是哪个节点「挂的」。
+    "planNodeRefRemove": {
+        "text reference chapter is missing": "它指向的章已被删除",
+        "text reference beat is missing": "它指向的节拍已被删除或移到了其他章",
+        "text reference time point is missing": "它所在的时间点已被删除",
+    },
+    # 删时间点：没了的是存在时间设在这个时间点上的那张卡（`validate_time` 的 `refs["existence"]`），不是「这张卡」。
+    "timePointRemove": {
+        "card is missing": "存在时间设在它上面的卡已被删除",
+    },
+    **tombstone_more.PLAIN_REASONS_BY_KIND,
+}
 
-def plain_reasons(reasons: list[str]) -> str:
-    """复原不了的那几条原因，说成一句人话。"""
-    words = list(dict.fromkeys(_PLAIN_REASONS.get(reason) or tombstone_more.PLAIN_REASONS.get(reason, reason) for reason in reasons))
+
+def plain_reason(kind: str, reason: str) -> str:
+    """一条原因说成人话：先按这块墓碑的种类挑，再查通用的那两张；都认不出的原样带上，不编。"""
+    return (_PLAIN_REASONS_BY_KIND.get(kind, {}).get(reason) or _PLAIN_REASONS.get(reason)
+            or tombstone_more.PLAIN_REASONS.get(reason, reason))
+
+
+def plain_reasons(kind: str, reasons: list[str]) -> str:
+    """复原不了的那几条原因，说成一句人话（`kind` 是墓碑的种类：同一个短语在不同种类下说法不同）。"""
+    words = list(dict.fromkeys(plain_reason(kind, reason) for reason in reasons))
     return "复原不了：" + "；".join(words)
 
 

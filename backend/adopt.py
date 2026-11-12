@@ -606,9 +606,12 @@ def undo_check(package: str | Path, item_id: str) -> dict[str, Any]:
     plan = _plan_undo(str(package), item_id)
     if isinstance(plan, _UndoPlan):
         return {"canUndo": True, "code": None, "why": None, "reasons": [], "plain": None}
-    code, why, _item, reasons = plan
+    code, why, item, reasons = plan
+    # 有原因就是 `adopt_undo.assess` 照这一条的墓碑核出来的：种类就是采纳记录的那一种（按种类挑那一句，单 COPYA A 段 1）。
+    application = adopt_undo.parse_application(item) if item is not None and reasons else None
+    kind = str(application["kind"]) if application is not None else ""
     return {"canUndo": None if code == "not_on_backend" else False, "code": code, "why": why, "reasons": reasons,
-            "plain": tombstone_module.plain_reasons(reasons) if reasons else None}
+            "plain": tombstone_module.plain_reasons(kind, reasons) if reasons else None}
 
 
 def undo_item(package: str | Path, item_id: str, *, still_open: Callable[[], bool] | None = None) -> UndoOutcome:

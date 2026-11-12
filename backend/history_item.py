@@ -413,6 +413,23 @@ def _quoted(name: str) -> str:
     return f"「{name}」" if name else ""
 
 
+def _not_needed(package: str, version_id: str, keys: list[Key]) -> str:
+    """勾了拿回这一样用不到的东西（预览之后牵连变了、前端传错了）：说屏幕上的名字，现在的书里找、那一份里找（同牵连清单的名字）；有一样找不到
+    名字就只说几项。~~「勾上的那几样不是拿回它要用到的：concept k2」~~：内部类名和 id 不进话（单 COPYA A 段 3）。"""
+    from .history import _state
+
+    now, then = load_current_state(package), _state(package, version_id)
+    names: list[str] = []
+    for kind, item_id in keys:
+        # `kind` 是请求里那一格（路由按 HistoryKind 收过），同上面牵连那几处的 `items[dep[0]]`。
+        found = (now.items.get(kind, {}).get(item_id)  # type: ignore[call-overload]
+                 or then.items.get(kind, {}).get(item_id))  # type: ignore[call-overload]
+        if found is None or not found.name:
+            return f"勾选的有 {len(keys)} 项不是恢复它需要的"
+        names.append(f"「{found.name}」")
+    return f"勾选的{'、'.join(names)}不是恢复它需要的"
+
+
 def take_back_preview(package: str, version_id: str, kind: HistoryKind, item_id: str) -> dict[str, Any]:
     plan = _plan(package, version_id, kind, item_id)
     detail = {key: value for key, value in plan.detail.items()}
@@ -678,7 +695,7 @@ def take_back_item(package: str, version_id: str, kind: HistoryKind, item_id: st
     ticked = set(also)
     extra = ticked - wanted
     if extra:
-        raise TakeBackRefused("cannot_take_back", "勾上的那几样不是拿回它要用到的：" + "、".join(f"{k} {i}" for k, i in sorted(extra)))
+        raise TakeBackRefused("cannot_take_back", _not_needed(package, version_id, sorted(extra)))
     left = [one for one in plan.needs if (one["kind"], one["id"]) not in ticked]
     if left:
         words = "、".join(f"{one['why']}{_quoted(one['name'])}" for one in left)
