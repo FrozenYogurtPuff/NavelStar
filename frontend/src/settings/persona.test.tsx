@@ -16,8 +16,8 @@ import {
 } from "./persona";
 
 /**
- * 设置里「AI 人设」那一类（单子 `orders/order-fe-persona.md`）。假服务照 be 单子「存储和接口」那一段的规矩：同一时间只用一个、删掉正在用的那一个
- * activeId 变 null、关开关不删人设、重名 422。IFACE 到了照合同对一遍路由。
+ * 设置里「AI 人设」那一类（单子 `orders/order-fe-persona.md`）。假服务照合同 `contracts/persona.json` 的路由和规矩：回包整份、同一时间只用一个、
+ * 删掉正在用的那一个 activeId 变 null、关开关不删人设、重名 422 `invalid_persona`。
  */
 
 type Persona = { id: string; name: string; personality: string; tone: string; catchphrases: string[]; notes: string; updatedAt: string };
@@ -37,24 +37,28 @@ function personaServer(initial: State) {
       const body = init?.body === undefined ? null : JSON.parse(String(init.body));
       calls.push({ method, url, body });
       const one = /\/settings\/personas\/([^/?]+)$/.exec(url)?.[1];
+      if (url.endsWith("/settings/personas/enabled") && method === "PUT") {
+        state.enabled = body.enabled;
+        return json(200, state);
+      }
+      if (url.endsWith("/settings/personas/active") && method === "PUT") {
+        state.activeId = body.activeId;
+        return json(200, state);
+      }
       if (url.endsWith("/settings/personas")) {
         if (method === "GET") return json(200, state);
-        if (method === "PUT") {
-          if ("enabled" in body) state.enabled = body.enabled;
-          if ("activeId" in body) state.activeId = body.activeId;
-          return json(200, state);
-        }
         if (method === "POST") {
-          if (state.personas.some((p) => p.name === body.name)) return json(422, { error: "invalid_request", detail: "已有同名的人设。" });
-          state.personas.push({ id: `p${next++}`, updatedAt: "2026-11-12T10:00:00Z", ...body });
-          return json(200, state);
+          if (state.personas.some((p) => p.name === body.name)) return json(422, { error: "invalid_persona", detail: "已有同名的人设。" });
+          const id = `p${next++}`;
+          state.personas.push({ id, updatedAt: "2026-11-12T10:00:00Z", ...body });
+          return json(200, { ...state, id });
         }
       }
-      if (one !== undefined) {
+      if (one !== undefined && one !== "enabled" && one !== "active") {
         const id = decodeURIComponent(one);
         if (method === "PUT") {
           const at = state.personas.findIndex((p) => p.id === id);
-          if (state.personas.some((p) => p.id !== id && p.name === body.name)) return json(422, { error: "invalid_request", detail: "已有同名的人设。" });
+          if (state.personas.some((p) => p.id !== id && p.name === body.name)) return json(422, { error: "invalid_persona", detail: "已有同名的人设。" });
           state.personas[at] = { ...state.personas[at], ...body };
           return json(200, state);
         }
@@ -93,8 +97,8 @@ describe("人设的话和判断（persona.ts）", () => {
   it("上限同后端：名称 1–20、性格 / 语气 ≤200、口头禅 ≤10 条 × ≤30、补充说明 ≤1000；重名先在前端说", () => {
     const form = (patch: Partial<PersonaForm>): PersonaForm => ({ name: "沈砚", personality: "", tone: "", catchphrases: "", notes: "", ...patch });
     expect(Object.values(formProblems(form({}))).every((one) => one === null)).toBe(true);
-    expect(formProblems(form({ name: "" })).name).toBe("请填写名称。");
-    expect(formProblems(form({ name: "字".repeat(LIMITS.name + 1) })).name).toBe("名称不能超过 20 个字。");
+    expect(formProblems(form({ name: "" })).name).toBe("请输入人设名称。");
+    expect(formProblems(form({ name: "字".repeat(LIMITS.name + 1) })).name).toBe("人设名称不能超过 20 个字。");
     expect(formProblems(form({ name: "字".repeat(LIMITS.name) })).name).toBeNull();
     expect(formProblems(form({ personality: "字".repeat(201) })).personality).toBe("性格不能超过 200 个字。");
     expect(formProblems(form({ tone: "字".repeat(201) })).tone).toBe("语气不能超过 200 个字。");
@@ -131,7 +135,7 @@ describe("设置里「AI 人设」那一类", () => {
     expect(screen.getByRole("button", { name: /新建人设/ })).toBeInTheDocument();
   });
 
-  it("开关、使用：每改一样整份重读；同一时间只用一个", async () => {
+  it("开关、使用：照回包那一整份画（不另读一遍）；同一时间只用一个", async () => {
     const { state, calls } = personaServer({ enabled: false, activeId: null, personas: [SHEN, QING] });
     render(<PersonaPanel />);
     await waitFor(() => expect(enabled()).not.toBeChecked());
@@ -147,9 +151,13 @@ describe("设置里「AI 人设」那一类", () => {
     await waitFor(() => expect(row("p-qing")).toHaveTextContent("使用中"));
     expect(row("p-shen")).not.toHaveTextContent("使用中");
     expect(state.activeId).toBe("p-qing");
-    // 每一下写之后都跟着一次 GET。
-    const writes = calls.filter((call) => call.method !== "GET").length;
-    expect(calls.filter((call) => call.method === "GET").length).toBe(writes + 1);
+    // 写的回包是整份：打开时读一次，之后不再另读。路由照合同。
+    expect(calls.filter((call) => call.method === "GET").length).toBe(1);
+    expect(calls.filter((call) => call.method === "PUT").map((call) => call.url.replace(/^.*\/api/, ""))).toEqual([
+      "/settings/personas/enabled",
+      "/settings/personas/active",
+      "/settings/personas/active",
+    ]);
   });
 
   it("新建：字数计数、超长时保存灰掉；后端 422（重名）那一句摆在表单里，字不清", async () => {
@@ -161,7 +169,7 @@ describe("设置里「AI 人设」那一类", () => {
     expect(save).toBeDisabled();
     fireEvent.change(within(form).getByLabelText("名称"), { target: { value: "字".repeat(21) } });
     expect(form.querySelector('[data-persona-counter="name"]')).toHaveTextContent("21/20");
-    expect(within(form).getByText("名称不能超过 20 个字。")).toBeInTheDocument();
+    expect(within(form).getByText("人设名称不能超过 20 个字。")).toBeInTheDocument();
     expect(save).toBeDisabled();
     fireEvent.change(within(form).getByLabelText("名称"), { target: { value: "沈砚" } });
     // 前端认得出重名：先说一句、保存灰着。

@@ -12,8 +12,11 @@
 
 export const AUTO_RETRY_EVENT = "navelstar.auto_retry";
 
-/** 重试那一次是谁的请求：对话模型那一次（`chat`）、正文模型（`writer`，交接写正文那一路，也进对话那一轮的流）。 */
-export type AutoRetrySource = "chat" | "writer";
+/**
+ * 重试那一次是谁的请求：对话模型那一次（`chat`）、正文模型（`writer`，交接写正文那一路，也进对话那一轮的流）、AI 人设改写那一次（`persona`，
+ * 合同 `contracts/persona.json` 的 `round.rewrite`）。
+ */
+export type AutoRetrySource = "chat" | "writer" | "persona";
 
 /** 流里那一条的值（合同 `event.value`）。`message` 是 `contracts/run-errors.json` backend 那一句，悬停时给全句。 */
 export type AutoRetry = {
@@ -30,7 +33,7 @@ export function parseAutoRetry(value: unknown): AutoRetry | null {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
   if (typeof record.code !== "string" || typeof record.message !== "string" || typeof record.waitSeconds !== "number") return null;
-  const source: AutoRetrySource = record.source === "writer" ? "writer" : "chat";
+  const source: AutoRetrySource = record.source === "writer" ? "writer" : record.source === "persona" ? "persona" : "chat";
   return { code: record.code, message: record.message, waitSeconds: record.waitSeconds, source };
 }
 
@@ -46,7 +49,7 @@ const SHORT_REASONS: Readonly<Record<string, string>> = {
 };
 export const autoRetryReason = (code: string): string => SHORT_REASONS[code] ?? "服务商出错";
 
-const whose = (source: AutoRetrySource | null): string => (source === "writer" ? "正文模型" : "");
+const whose = (source: AutoRetrySource | null): string => (source === "writer" ? "正文模型" : source === "persona" ? "人设回复" : "");
 
 /** 正在重试那一行：「请求失败（服务商暂时不可用），正在自动重试…」；正文模型那一次「正文模型请求失败（…），正在自动重试…」。 */
 export function autoRetryingLine(retry: Pick<AutoRetry, "code"> & { readonly source?: AutoRetrySource | null }): string {

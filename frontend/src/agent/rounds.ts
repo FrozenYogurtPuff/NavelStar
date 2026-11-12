@@ -24,7 +24,7 @@ import { isChangeItemView, type ChangeItemView } from "../api/writes";
 import { parseModeChanges, parseRoundMode, type ModeChange, type RoundMode } from "../api/aiMode";
 import { parseAutoSteps, parseRoundAuto, type AutoStepRecord, type RoundAuto } from "./autoMode";
 import { AUTO_RETRY_EVENT, parseAutoRetry, type AutoRetry } from "./autoRetry";
-import type { RoundPersona } from "./persona";
+import { PERSONA_EVENT, parseStoredPersona, scanPersona, type RoundPersona } from "./persona";
 import { parseFocus, sameFocus, type AgentFocus } from "./focus";
 import { parseForcedSkills, type ForcedSkill } from "./forcedSkills";
 import { parseRoundQuote, type RoundQuote } from "./quote";
@@ -471,6 +471,16 @@ function scanRetries(message: RoundMessage, held: RoundAutoRetry[]): RoundAutoRe
   return out;
 }
 
+/** 消息里人设那几块（`PERSONA_EVENT` 的 `data`，合同 `contracts/persona.json` 的 `event`），按先后。拼成什么样由 `scanPersona` 认。 */
+function personaValuesOf(message: RoundMessage): unknown[] {
+  const found: unknown[] = [];
+  for (const part of message.content) {
+    const data = part as { type: string; name?: unknown; data?: unknown };
+    if (data.type === "data" && data.name === PERSONA_EVENT) found.push(data.data);
+  }
+  return found;
+}
+
 /** 消息里后端插的进行中那几份（`LIVE_USAGE_EVENT` 那一块 `data`）。认不出的跳过。 */
 function liveOf(message: RoundMessage): RoundLive[] {
   const found: RoundLive[] = [];
@@ -581,6 +591,8 @@ export function buildRounds(
   let open = false;
   let live: RoundLive | null = null;
   let retries: RoundAutoRetry[] = [];
+  /** 这一轮流里人设那几块（`navelstar.persona`），收尾时拼成 `Round.persona`。 */
+  let personaValues: unknown[] = [];
 
   const close = () => {
     if (!open) return;
@@ -602,6 +614,7 @@ export function buildRounds(
       auto: sentAuto[index] ?? null,
       live,
       autoRetries: retries,
+      persona: scanPersona(personaValues),
       segments,
       tools: toolsOfSegments(segments),
       answer: textOfSegments(segments),
@@ -615,6 +628,7 @@ export function buildRounds(
     open = false;
     live = null;
     retries = [];
+    personaValues = [];
   };
 
   for (const message of messages) {
@@ -637,6 +651,7 @@ export function buildRounds(
       if (live === null || found.seq > live.seq) live = found;
     }
     retries = scanRetries(message, retries);
+    personaValues = [...personaValues, ...personaValuesOf(message)];
   }
   close();
 
@@ -865,6 +880,8 @@ export function parseStoredThread(payload: unknown): StoredThread {
         // 了）按「读得出来」算——把一段正常的回答标成「读不出来」，作者会去查一
         // 个根本不存在的损坏。
         answerUnavailable: record.assistantTextUnavailable === true,
+        // 这一轮用过 AI 人设（合同 `stored.view`）：显示用的字、名字、原回复、用量。没改写过的轮是 `null`；`segments` 照旧是原回复。
+        persona: parseStoredPersona(record.persona),
         running: false,
         // 空串和非字符串都当没给：界面上宁可只写「第 N 轮」，也不印一个读不出来的时间。
         createdAt:

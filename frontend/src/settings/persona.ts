@@ -5,6 +5,7 @@ import type { Persona, PersonaDraft, PersonaSettings } from "../api/personas";
  *
  * 上限同后端（be 单子「存储和接口」）：名称 1–20 字、性格 ≤200、语气 ≤200、口头禅 ≤10 条 × 每条 ≤30 字、补充说明 ≤1000。
  * 字数按字符数算（`Array.from`，同 Python `len`：一个汉字、一个 emoji 都算一个），前端先拦一道；后端还会拦，422 的话照样摆在表单里。
+ * 前端拦的那几句和后端 422 `invalid_persona` 的 detail 一字不差（合同 `contracts/persona.json` 的 `settings.errors`）。
  */
 
 export const PERSONA_CATEGORY_LABEL = "AI 人设";
@@ -104,9 +105,9 @@ export function formProblems(form: PersonaForm, others: readonly string[] = []):
   return {
     name:
       nameLength === 0
-        ? "请填写名称。"
+        ? "请输入人设名称。"
         : nameLength > LIMITS.name
-          ? `名称不能超过 ${LIMITS.name} 个字。`
+          ? `人设名称不能超过 ${LIMITS.name} 个字。`
           : others.includes(draft.name)
             ? "已有同名的人设。"
             : null,

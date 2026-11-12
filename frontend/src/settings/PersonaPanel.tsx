@@ -8,10 +8,9 @@ import {
   updatePersona,
   type Persona,
   type PersonaSettings,
-  type PersonaWrite,
 } from "../api/personas";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
-import type { WriteFailure } from "../api/writes";
+import type { Fetched, WriteFailure } from "../api/writes";
 import { reasonOf } from "../history/versions";
 import {
   EMPTY_FORM,
@@ -51,7 +50,7 @@ import {
  * 设置里「AI 人设」那一类（单子 `orders/order-fe-persona.md`，作者 11-12）：从上到下开关、人设列表、新建 / 编辑表单。
  *
  * - 人设跟着人走（用户设置），主页和书里都画。
- * - **读回来的那一份说了算**：每改一样（开关、使用、新建、编辑、删除）都整份重读（`api/personas.ts` 文件头）。
+ * - **后端回的那一份说了算**：每改一样（开关、使用、新建、编辑、删除）照回包那一整份画（`api/personas.ts` 文件头）。
  * - 关着时列表照常能编辑，只说一句「关闭时 AI 按默认方式回复」；开着没选人设，顶上说「未选择人设，AI 按默认方式回复」。
  * - 表单：字数计数、上限同后端，超了那一格下面说、保存灰掉；后端 422 的那一句照常摆在表单里，输入的字一个不清。
  */
@@ -83,12 +82,12 @@ export function PersonaPanel() {
     void reload();
   }, []);
 
-  /** 改一样：成了整份重读；失败说那一句、不重读（屏幕上留着改之前的样子）。 */
-  const write = async (send: () => Promise<PersonaWrite>): Promise<PersonaWrite> => {
+  /** 改一样：成了照回包那一整份画；失败说那一句（屏幕上留着改之前的样子）。 */
+  const write = async (send: () => Promise<Fetched<PersonaSettings>>): Promise<Fetched<PersonaSettings>> => {
     setBusy(true);
     setNotice(null);
     const result = await send();
-    if (result.ok) await reload();
+    if (result.ok) setLoad({ state: "ready", settings: result.value });
     else setNotice(personaWriteFailed(reasonFor(result.failure)));
     setBusy(false);
     return result;
@@ -152,7 +151,7 @@ export function PersonaPanel() {
             setBusy(true);
             const result = editing.mode === "edit" ? await updatePersona(editing.persona.id, draft) : await createPersona(draft);
             if (result.ok) {
-              await reload();
+              setLoad({ state: "ready", settings: result.value });
               setEditing(null);
               setNotice(PERSONA_SAVED);
             }
@@ -264,7 +263,7 @@ function PersonaEditor({
   others: readonly string[];
   busy: boolean;
   onCancel: () => void;
-  onSave: (draft: ReturnType<typeof draftOf>) => Promise<PersonaWrite>;
+  onSave: (draft: ReturnType<typeof draftOf>) => Promise<Fetched<PersonaSettings>>;
 }) {
   const [form, setForm] = useState<PersonaForm>(editing.mode === "edit" ? formOf(editing.persona) : EMPTY_FORM);
   const [refused, setRefused] = useState<string | null>(null);
