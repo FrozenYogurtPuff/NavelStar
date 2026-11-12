@@ -1058,7 +1058,10 @@ describe("写入链 · 失败那句话在一处组装", () => {
       failureSentence(card, { kind, detail }, "rollback").split("原因：")[1];
 
     expect(reason("not_found")).toContain("包里已经没有这个对象了");
-    expect(reason("invalid_request")).toBe("服务拒绝了这次写入：boom");
+    // 照 A 段补 2（CONTROL 11-12）：后端那句纯 ASCII 不上屏（~~服务拒绝了这次写入：boom~~），有中文照旧接在这一个前缀后面。
+    expect(reason("invalid_request")).toBe("服务拒绝了这次写入。");
+    expect(reason("invalid_package")).toBe("服务拒绝了这次写入。");
+    expect(reason("invalid_request", "标题不能超过 200 个字。")).toBe("服务拒绝了这次写入：标题不能超过 200 个字。");
     expect(reason("duplicate_id")).toContain("这是程序的 bug");
     // 忙要说忙、用屏幕上的词，不缀后端那句英文（EXP-BATCH2 单 4 · L4；~~「包正被别的写入占着」~~）。
     expect(reason("write_busy")).toBe("这本书这会儿正忙着存别的东西，过一会儿再试就好，不用刷新。");
@@ -1067,18 +1070,24 @@ describe("写入链 · 失败那句话在一处组装", () => {
   });
 
   /**
-   * 人话是主句，但服务端那句话得跟在后面——**只有它说得出是哪一个、为什么**。
-   * 丢掉它，「可能在别处被删过」和「这是程序的 bug」就都成了不可证伪的安慰话。
+   * 人话是主句；服务端那句话有中文才跟在后面（「服务说：」一个前缀）。纯 ASCII 的（英文内部话）照 A 段补 2 不上屏（CONTROL 11-12，
+   * ~~服务说：no such material~~ / ~~服务说：id already exists~~）。
    */
-  it("keeps the service's own words after the plain-language reason", () => {
+  it("keeps the service's own words after the plain-language reason only when they are not English", () => {
     const reason = (kind: string, detail: string) =>
       failureSentence(card, { kind, detail }, "rollback").split("原因：")[1];
 
     expect(reason("not_found", "no such material")).toBe(
-      "包里已经没有这个对象了，可能在别处被删过。建议重新载入。服务说：no such material",
+      "包里已经没有这个对象了，可能在别处被删过。建议重新载入。",
     );
     expect(reason("duplicate_id", "id already exists")).toBe(
-      "这个 id 在包里已经存在——这是程序的 bug，请记下当时在做什么。服务说：id already exists",
+      "这个 id 在包里已经存在——这是程序的 bug，请记下当时在做什么。",
+    );
+    expect(reason("not_found", "设定卡「青岚」不在书里。")).toBe(
+      "包里已经没有这个对象了，可能在别处被删过。建议重新载入。服务说：设定卡「青岚」不在书里。",
+    );
+    expect(reason("duplicate_id", "设定卡 id 重复。")).toBe(
+      "这个 id 在包里已经存在——这是程序的 bug，请记下当时在做什么。服务说：设定卡 id 重复。",
     );
     // 没有 detail 的时候不要留一个空的「服务说：」挂在句尾。
     expect(reason("not_found", "")).toBe(

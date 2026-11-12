@@ -703,7 +703,7 @@ describe("时间轴 · 失败之后屏幕不许撒谎", () => {
     expect(childIdsOf(session, "sf2")).toEqual(["t1", "t2", "sf3"]);
     // 哪一样 · 什么状态 · 为什么，三件都要在这一句里。
     expect(session().writeError).toBe(
-      "时间轴「新时间点」没能建进包里，刚才的改动已经还原。原因：服务拒绝了这次写入：nope",
+      "时间轴「新时间点」没能建进包里，刚才的改动已经还原。原因：服务拒绝了这次写入。",
     );
     expect(session().saveStatus).toBe("error");
   });

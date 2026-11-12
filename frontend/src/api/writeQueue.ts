@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { WRITE_DELAY } from "./writeDelay";
 import type { WriteFailure, WriteResult } from "./writes";
-import { serverFailureReason, UNREACHABLE_REASON } from "../failureReason";
+import { isAscii, serverFailureReason, UNREACHABLE_REASON } from "../failureReason";
 
 /**
  * 全应用**唯一**一条写入链。
@@ -401,7 +401,8 @@ function stateClauseOf(
  * 资料那一片搬上链之前一直是这么说的，收编不该让作者少知道一件事。
  */
 function serviceSaid(detail: string): string {
-  return detail === "" ? "" : `服务说：${detail}`;
+  // 照 A 段补 2（CONTROL 11-12）：纯 ASCII（英文内部话「no such material」之类、空的）不上屏、不缀；有中文照旧接在后面。
+  return isAscii(detail) ? "" : `服务说：${detail}`;
 }
 
 /**
@@ -455,7 +456,8 @@ function reasonOf(failure: WriteFailure): string {
       return "要写的那个时间点已经不在书里了（可能刚被 AI 或在别处删掉）。";
     case "invalid_request":
     case "invalid_package":
-      return `服务拒绝了这次写入：${failure.detail}`;
+      // 照 A 段补 2（CONTROL 11-12）：后端那句纯 ASCII 不上屏，只说拒绝了；有中文照旧接在这一个前缀后面。~~服务拒绝了这次写入：{英文}~~
+      return isAscii(failure.detail) ? "服务拒绝了这次写入。" : `服务拒绝了这次写入：${failure.detail}`;
     case "duplicate_id":
       return `这个 id 在包里已经存在——这是程序的 bug，请记下当时在做什么。${serviceSaid(failure.detail)}`;
     case "write_busy":
