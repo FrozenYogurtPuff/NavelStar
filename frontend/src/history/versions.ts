@@ -164,7 +164,8 @@ export function versionTitle<V extends { source: HistorySource; label: string }>
     const named = version.label.trim();
     return named === "" ? AUTOMATIC_REASON[version.source] : named;
   }
-  return isKnownSource(version.source) ? AUTOMATIC_REASON[version.source] : UNKNOWN_SOURCE_TITLE;
+  // `source` 是 `string`（be 533c1ee）：上面 `=== "manual"` 那一支收窄不掉它，这里再说一遍（手动的早就交回了，这一句只给类型看）。
+  return isKnownSource(version.source) && version.source !== "manual" ? AUTOMATIC_REASON[version.source] : UNKNOWN_SOURCE_TITLE;
 }
 
 /** 手动的是作者存的，自动的是程序存的。筛选「手动保存」、小签上那枚别针、只有手动的能改名 / 删除，都按这一条分。 */
