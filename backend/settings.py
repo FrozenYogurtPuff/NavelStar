@@ -714,7 +714,7 @@ def set_skill_disabled(skill_id: str, disabled: bool) -> None:
     _write(user_settings_path(), _canonical_settings(existing, profiles))
 
 
-# AI 人设（作者 11-12，单子 order-be-persona，合同 contracts/persona.json）：跟着人走，存在这台电脑的全局设置里（同模型档案），不进书、不进作品包导出
+# 智能体人设（作者 11-12，单子 order-be-persona，合同 contracts/persona.json）：跟着人走，存在这台电脑的全局设置里（同模型档案），不进书、不进作品包导出
 # （`model_settings_for_export` 只带档案和三个选择）。整块的形状、校验、上限都在 `persona.py`，这里只管读和「读 → 改 → 写」拿锁。
 PERSONAS_KEY = "personas"
 

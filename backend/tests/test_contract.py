@@ -499,7 +499,7 @@ def test_write_responses_describe_contract_shapes(
         ("put", "/settings/agent"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/organizer"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/writer"): ("SettingsSavedResponse", {"saved"}),
-        # AI 人设（作者 11-12，单子 order-be-persona，合同 contracts/persona.json）：读、新建、编辑、删、开关、选用哪一个，写入一律回整份。
+        # 智能体人设（作者 11-12，单子 order-be-persona，合同 contracts/persona.json）：读、新建、编辑、删、开关、选用哪一个，写入一律回整份。
         ("get", "/settings/personas"): ("PersonaSettingsResponse", {"enabled", "activeId", "personas"}),
         ("post", "/settings/personas"): ("PersonaCreatedResponse", {"enabled", "activeId", "personas", "id"}),
         ("put", "/settings/personas/{persona_id}"): ("PersonaSettingsResponse", {"enabled", "activeId", "personas"}),

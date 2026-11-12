@@ -6734,7 +6734,7 @@ export interface components {
         };
         /**
          * PersonaBody
-         * @description 新建 / 编辑一个人设（`persona.checked_fields`）：名称、人设描述两格都给。前后空白去掉再核：空着、超上限 422 `invalid_persona`（合同 `settings.limits`）。
+         * @description 新建 / 编辑一个人设（`persona.checked_fields`）：名称、人设描述两格都给。前后空白去掉再核：空着、名称超上限 422 `invalid_persona`（合同 `settings.limits`；人设描述不设上限）。
          */
         PersonaBody: {
             /** Name */

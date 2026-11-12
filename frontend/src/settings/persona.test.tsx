@@ -20,7 +20,7 @@ import {
 } from "./persona";
 
 /**
- * 设置里「AI 人设」那一类（单子 `orders/order-fe-persona.md`；作者 11-12 改成名称 + 人设描述）。假服务照合同 `contracts/persona.json` 的路由和规矩：
+ * 设置里「智能体人设」那一类（~~AI 人设~~，作者 11-12 改名；单子 `orders/order-fe-persona.md`；作者 11-12 改成名称 + 人设描述）。假服务照合同 `contracts/persona.json` 的路由和规矩：
  * 回包整份、同一时间只用一个、删掉正在用的那一个 activeId 变 null、关开关不删人设、重名 422 `invalid_persona`。
  */
 
@@ -122,7 +122,7 @@ describe("人设的话和判断（persona.ts）", () => {
     expect(charCount("沈砚👀")).toBe(3);
   });
 
-  it("两格都必填、上限同后端（00ff70c 那五句）：名称 1–20、人设描述 1–2000；重名先在前端说；首尾空白不算", () => {
+  it("两格都必填：名称 1–20、人设描述不设上限（作者 11-12，~~1–2000~~）；重名先在前端说；首尾空白不算", () => {
     const form = (patch: Partial<PersonaForm>): PersonaForm => ({ name: "沈砚", description: "冷静。", ...patch });
     expect(Object.values(formProblems(form({}))).every((one) => one === null)).toBe(true);
     expect(formProblems(form({ name: "" })).name).toBe("请输入人设名称。");
@@ -131,21 +131,26 @@ describe("人设的话和判断（persona.ts）", () => {
     expect(formProblems(form({ name: "字".repeat(LIMITS.name) })).name).toBeNull();
     expect(formProblems(form({ description: "" })).description).toBe("请输入人设描述。");
     expect(formProblems(form({ description: " \n " })).description).toBe("请输入人设描述。");
-    expect(formProblems(form({ description: "字".repeat(LIMITS.description + 1) })).description).toBe("人设描述不能超过 2000 个字。");
-    expect(formProblems(form({ description: ` ${"字".repeat(LIMITS.description)}\n` })).description).toBeNull();
+    // 不设上限：2001 字、5 万字、10 万字都不拦（~~「人设描述不能超过 2000 个字。」~~）。
+    expect(formProblems(form({ description: "字".repeat(2001) })).description).toBeNull();
+    expect(formProblems(form({ description: "字".repeat(50_000) })).description).toBeNull();
+    expect(formProblems(form({ description: ` ${"字".repeat(100_000)}\n` })).description).toBeNull();
+    expect(Object.keys(LIMITS)).toEqual(["name"]);
     expect(formProblems(form({}), ["沈砚"]).name).toBe("已有同名的人设。");
   });
 
   it("计数那一行、列表里那一句摘要（描述开头一截，换行当空格）", () => {
     expect(counterOf("name", { name: "沈砚", description: "" })).toBe("2/20");
-    expect(counterOf("description", { name: "", description: SHEN_DESCRIPTION })).toBe(`${charCount(SHEN_DESCRIPTION)}/2000`);
+    // 人设描述只显示字数（~~「n/2000」~~）。
+    expect(counterOf("description", { name: "", description: SHEN_DESCRIPTION })).toBe(`${charCount(SHEN_DESCRIPTION)} 字`);
+    expect(counterOf("description", { name: "", description: "字".repeat(50_000) })).toBe("50000 字");
     expect(personaSummary(SHEN)).toBe("冷静、话少，回答简短，偶尔反问。 口头禅：且看、罢了。");
     expect(personaSummary({ description: "字".repeat(41) })).toBe(`${"字".repeat(40)}…`);
     expect(personaSummary({ description: " \n" })).toBe("未填写人设描述");
   });
 });
 
-describe("设置里「AI 人设」那一类", () => {
+describe("设置里「智能体人设」那一类", () => {
   it("关着：列表照常画、能编辑，说一句「关闭时 AI 按默认方式回复」；顶上不说「未选择人设」", async () => {
     personaServer({ enabled: false, activeId: null, personas: [SHEN] });
     render(<PersonaPanel />);
@@ -228,7 +233,7 @@ describe("设置里「AI 人设」那一类", () => {
     expect(within(form).getByText("已有同名的人设。")).toBeInTheDocument();
     fireEvent.change(within(form).getByLabelText("名称"), { target: { value: "程录事" } });
     fireEvent.change(within(form).getByLabelText("人设描述"), { target: { value: "谨慎。\n口头禅：且慢、此事有蹊跷。" } });
-    expect(form.querySelector('[data-persona-counter="description"]')).toHaveTextContent("17/2000");
+    expect(form.querySelector('[data-persona-counter="description"]')).toHaveTextContent("17 字");
     // 后端那一份里这会儿已经有了同名的（前端那一份是旧的）：422 那一句摆在表单里。
     state.personas.push({ ...QING, id: "p-x", name: "程录事" });
     fireEvent.click(save);
@@ -320,5 +325,23 @@ describe("设置里「AI 人设」那一类", () => {
     } finally {
       modelHolder.current = null;
     }
+  });
+
+  it("长描述（5 万字）：保存不灰、不说超长，计数只显示字数；发出去的是整段（作者 11-12「不设置人设上限」）", async () => {
+    const { state } = personaServer({ enabled: true, activeId: null, personas: [] });
+    render(<PersonaPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: /新建人设/ }));
+    const form = screen.getByRole("form", { name: "新建人设" });
+    const long = `${"长".repeat(49_990)}结尾这一句不许丢。`;
+    fireEvent.change(within(form).getByLabelText("名称"), { target: { value: "长篇" } });
+    fireEvent.change(within(form).getByLabelText("人设描述"), { target: { value: long } });
+    expect(form.querySelector('[data-persona-counter="description"]')).toHaveTextContent(`${charCount(long)} 字`);
+    expect(form.querySelector('[data-persona-counter="description"]')?.textContent ?? "").not.toContain("/");
+    expect(within(form).queryByText(/不能超过/)).toBeNull();
+    const save = within(form).getByRole("button", { name: "保存" });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await waitFor(() => expect(state.personas.map((one) => one.name)).toEqual(["长篇"]));
+    expect(state.personas[0].description).toBe(long);
   });
 });
