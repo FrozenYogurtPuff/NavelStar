@@ -41,6 +41,7 @@ import {
   historyListView,
   historyTimeline,
   HISTORY_TITLE,
+  isManual,
   restoreConfirmView,
   restoreOutcomeMessage,
   RESTORE_REASSURANCE,
@@ -303,6 +304,17 @@ describe("来源小签", () => {
     // 全自动模式开跑前那一份（10-28 跟着模式改名）：行名按来源印、不印存下的标签——改名之前存下的那几份标签还是旧字，屏幕上照样是新名。
     expect(versionTitle(version({ id: "u", source: "before-auto", label: "自动模式开始前" }))).toBe("全自动模式开始前");
     expect(sourceTag(version({ id: "u", source: "before-auto", label: "自动模式开始前" }))).toBe("全自动模式前");
+  });
+
+  it("这一版不认识的 source（更新的版本建的种类，退回旧版本后读到）：名字「自动保存」、签「自动」，不印后端那句标签、不抛", () => {
+    // 单 be-history-downgrade-safe（CONTROL 11-12）。类型上没有这一种——它只在运行时、从更新的版本建的索引里来。
+    const future = version({ id: "f", source: "nightly" as HistorySource, label: "Nightly snapshot" });
+    expect(versionTitle(future)).toBe("自动保存");
+    expect(sourceTag(future)).toBe("自动");
+    expect(isManual(future)).toBe(false);
+    // 原型链上的名字也不算认得（`AUTOMATIC_REASON["toString"]` 那种是函数，不是一句话）。
+    expect(versionTitle(version({ id: "p", source: "toString" as HistorySource }))).toBe("自动保存");
+    expect(sourceTag(version({ id: "p", source: "constructor" as HistorySource }))).toBe("自动");
   });
 });
 

@@ -61,6 +61,20 @@ const AUTOMATIC_REASON: Record<Exclude<HistorySource, "manual">, string> = {
 };
 
 /**
+ * 这一版不认识的 `source`（更新的版本建的种类，退回旧版本之后读到的：local-40 的 `hourly` 退回 local-39 那种）叫什么、签上写什么。
+ * 单 be-history-downgrade-safe（CONTROL 11-12）：照样列出来，名字「自动保存」、签「自动」，不报错——后端只会自己打手动以外的那几种，
+ * 不认识的一定是程序自动存的。
+ *
+ * 和上面 `AUTOMATIC_REASON` 那段「不写 `default`」不打架：认得的那几种照旧靠 `Record` 穷尽（`schema.ts` 加一种，这里当场类型红）；
+ * 这两句只接**运行时**才出现、编译期根本看不见的那几种。
+ */
+const UNKNOWN_SOURCE_TITLE = "自动保存";
+const UNKNOWN_SOURCE_TAG = "自动";
+
+/** 运行时这一格是不是这张表认得的那几种之一（回包放行任意字符串，见 `api/writes.ts` 的 `isSourceString`）。 */
+const knows = (table: object, source: string): boolean => Object.prototype.hasOwnProperty.call(table, source);
+
+/**
  * 手动那条没名字时显示什么。后端拒收空名，所以这是给历史数据兜底的。
  *
  * **全仓只有这一处，而且不导出。** 一行叫什么只走 `versionTitle` 一个函数（~~作品级和「本章历史」两张面板共用~~——
@@ -125,7 +139,7 @@ export function versionTitle<V extends { source: HistorySource; label: string }>
     const named = version.label.trim();
     return named === "" ? AUTOMATIC_REASON[version.source] : named;
   }
-  return AUTOMATIC_REASON[version.source];
+  return knows(AUTOMATIC_REASON, version.source) ? AUTOMATIC_REASON[version.source] : UNKNOWN_SOURCE_TITLE;
 }
 
 /** 手动的是作者存的，自动的是程序存的。筛选「手动保存」、小签上那枚别针、只有手动的能改名 / 删除，都按这一条分。 */
@@ -175,7 +189,7 @@ export const SOURCE_TAG: Record<HistorySource, string> = {
 export function sourceTag<V extends { source: HistorySource; label: string }>(
   version: V,
 ): string | null {
-  const tag = SOURCE_TAG[version.source];
+  const tag = knows(SOURCE_TAG, version.source) ? SOURCE_TAG[version.source] : UNKNOWN_SOURCE_TAG;
   return tag === versionTitle(version) ? null : tag;
 }
 

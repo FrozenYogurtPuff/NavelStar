@@ -1032,23 +1032,15 @@ export type HistoryCreateBody = components["schemas"]["HistoryCreate"];
 export type Fetched<T> = { ok: true; value: T } | { ok: false; failure: WriteFailure };
 
 /**
- * 回包里认得的 source。**不是编译期的清单**：`isHistoryVersion` 靠它判回包，漏一种，那一种版本的回包整条读不回来
- * （撤回之前打的那一份点 `before-revert` 漏了的话，每一次撤回都会停在「打不成点」那一步）。
+ * 回包里的 `source` 只判是不是字符串，**不按清单判**（单 be-history-downgrade-safe，CONTROL 11-12）。
+ *
+ * ~~回包里认得的 source 列成一张运行时清单（`HISTORY_SOURCES`），`isHistoryVersion` 靠它判回包~~——漏一种，那一种版本的回包整条
+ * 读不回来；列表是 `every`，有一条就整张历史列表都读不回来（`before-delete` / `before-auto` / `hourly` 加进来时各撞过一次这条线）。
+ * 退回旧版本之后更躲不开：更新的版本建的种类（local-40 的 `hourly` 退回 local-39）这一版的清单里本来就没有，旧版本没法提前列上。
+ * 所以这里放行任意字符串，不认识的那几种照样列出来，叫什么由 `history/versions.ts` 兜底（名字「自动保存」、签「自动」）。
+ * 认得的那几种的穷尽检查在 `versions.ts` 的 `Record<HistorySource, …>` 上（`schema.ts` 加一种，那边当场类型红）。
  */
-const HISTORY_SOURCES: readonly HistorySource[] = [
-  "manual",
-  "before-apply",
-  "before-import",
-  "before-restore",
-  "before-revert",
-  "session",
-  // 删一个非空的笔记文件夹之前后端自己打的那一份（2026-09-29）。漏了它，删过一次文件夹之后整张历史列表都读不回来（`every`）。
-  "before-delete",
-  // 自动模式开跑之前打的那一份（作者 10-21）。漏了它，自动模式跑过一次之后整张历史列表都读不回来（`every`）。
-  "before-auto",
-  // 写作中每小时自动存的那一份（单 31 ④）。漏了它，存过一份之后整张历史列表都读不回来（`every`）。
-  "hourly",
-];
+const isSourceString = (value: unknown): boolean => typeof field(value, "source") === "string";
 
 function field(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null
@@ -1062,7 +1054,7 @@ function isHistoryVersion(value: unknown): value is HistoryVersion {
     typeof field(value, "createdAt") === "string" &&
     typeof field(value, "label") === "string" &&
     typeof field(value, "packageTitle") === "string" &&
-    HISTORY_SOURCES.includes(field(value, "source") as HistorySource)
+    isSourceString(value)
   );
 }
 
@@ -1555,7 +1547,7 @@ function isChapterHistoryEntry(value: unknown): value is ChapterHistoryEntry {
     typeof field(value, "versionId") === "string" &&
     typeof field(value, "createdAt") === "string" &&
     typeof field(value, "label") === "string" &&
-    HISTORY_SOURCES.includes(field(value, "source") as HistorySource) &&
+    isSourceString(value) &&
     (presence === "present" || presence === "absent") &&
     isNullableString(value, "title") &&
     (length === null || typeof length === "number") &&
@@ -2870,7 +2862,7 @@ export type ChangeStatusBody = components["schemas"]["ChangeStatusBody"];
 export type ChangePayloadBody = components["schemas"]["ChangePayloadBody"];
 
 /**
- * 回包里认得的条目状态。同 `HISTORY_SOURCES`：这是运行时的判别，漏一种，清单里只要有一条那种状态，整份就读不回来。
+ * 回包里认得的条目状态。同从前的 `HISTORY_SOURCES`（~~历史版本的 source 清单~~，11-12 起那边放行任意字符串）：这是运行时的判别，漏一种，清单里只要有一条那种状态，整份就读不回来。
  */
 const CHANGE_STATUSES: readonly ChangeStatus[] = [
   "pending",

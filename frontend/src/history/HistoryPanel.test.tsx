@@ -406,6 +406,29 @@ describe("列表", () => {
     expect(row(/应用变更前/).textContent ?? "").not.toContain("一直保留");
   });
 
+  it("更新的版本建的种类（这一版不认识的 source，退回旧版本后读到）：整张列表照样读回来，那一行叫「自动保存」、签「自动」、没有别针", async () => {
+    // 单 be-history-downgrade-safe（CONTROL 11-12）：~~回包按 source 清单判，有一条不认识的整张列表读不回来~~。走真的读包那一层（`api/writes.ts`）。
+    const future = version({
+      id: "f1",
+      source: "nightly" as HistoryRow["source"],
+      label: "Nightly snapshot",
+      createdAt: at(9, 29, 11, 0),
+    });
+    service(() => null, [manual, auto, future]);
+    open();
+    await loaded();
+
+    expect(rowIds()).toContain("f1");
+    expect(rowIds()).toContain("a1");
+    const title = listPane()?.querySelector("[data-version-id='f1'] [data-row-title]")?.textContent ?? null;
+    expect(title).toBe("自动保存");
+    const line = listPane()?.querySelector("[data-version-id='f1']")?.textContent ?? "";
+    expect(line).toContain("自动");
+    expect(line).not.toContain("Nightly");
+    expect(line).not.toContain("一直保留");
+    expect(panel()).not.toHaveTextContent(/读取历史版本失败/);
+  });
+
   it("应用 / 撤回之前那一份，名字印后端那句（带着动的是哪几条）；改之前存下的照旧印「应用变更前」", async () => {
     // 名字由后端按条目 id 查出来拼（CONTROL 2026-09-30）。`auto` 是改之前存下的那种（标签空着），`legacy` 是后端从前写死的那一句。
     const named = version({ id: "a2", source: "before-apply", label: "应用变更前 · 第3章 正文", createdAt: at(9, 29, 11, 30) });
