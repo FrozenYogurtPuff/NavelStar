@@ -6,6 +6,11 @@
 - 二（M5）：`read_context_list` 一次调用只建一次叙事先后——608 章、3606 个节拍的书看最后一章不到 1 秒。~~每看一章都重建一遍全书次序~~：
   exp 子代理在 b0f3444 上量过 86.5 秒，线程里跑、停止也停不下；单 15 的 `StoryTimes` 之后（main 6d224db）还剩每章两次、一共 1213 次重建。
 
+两条「不到 1 秒」量的都是这条线程用掉的 CPU 时间（`time.thread_time()`），1 秒照旧（CONTROL 11-12）。~~墙钟（`time.perf_counter()`）~~：全量
+`-n auto` 会把 10 个核挤到 load 115，worker 排队等核的时间也算进墙钟——fe-integ5 gate-1 上 608 章那一条墙钟 1.10 秒红过一次，单跑是 10 毫秒，
+同一棵树再跑一遍全量是 22.6 毫秒（worker-out/integ5/perf-608.md）。CPU 时间不算排队，真变慢照样算进去（刀：计时那段里空转 1.2 秒，两条都红）；
+代价是这一路以后要是加了读盘、等锁，等的那一段不算。
+
 书都在手上现造（样例书读进来，再往第二卷后面接几百回；不写盘），照 exp-batch2-evidence/b/probe_big_book.py 的造法：每回 40 段、6 个节拍，
 每段都有「沈砚」。工具都走注册的那个工具函数（`agent.*_tool`）。
 """
@@ -74,12 +79,12 @@ def test_appearances_on_a_long_book_come_back_bounded_with_a_total_and_where_to_
 
 
 def test_appearances_on_a_400_chapter_book_take_under_a_second(seeded: Path) -> None:
-    """去重用集合（同 `search.concept_mentions`）。变异点：去重照旧逐条比——1.6 万处要比上亿次，十几秒。"""
+    """去重用集合（同 `search.concept_mentions`）。变异点：去重照旧逐条比——1.6 万处要比上亿次，十几秒。计时量 CPU 时间，见文件开头。"""
     work = _long_book(seeded, 392)
     ctx = _ctx(seeded, work)
-    started = time.perf_counter()
+    started = time.thread_time()
     found = _appearances(ctx)
-    spent = time.perf_counter() - started
+    spent = time.thread_time() - started
     assert found["total"] == 4 + 392 * 40
     assert spent < 1.0, f"{spent:.2f} s"
 
@@ -130,9 +135,10 @@ def test_context_list_on_the_last_chapter_of_a_608_chapter_book_takes_under_a_se
         return real(book)
 
     monkeypatch.setattr(context_list, "_narrative", counted)
-    started = time.perf_counter()
+    # 计时量 CPU 时间，见文件开头。
+    started = time.thread_time()
     listing = agent_module.read_context_list_tool(ctx, chapter_id="big599")
-    spent = time.perf_counter() - started
+    spent = time.thread_time() - started
     text = next(section for section in listing["sections"] if section["id"] == "text")
     assert text["entries"][0]["title"] == "第608章 第599回（当前章）"
     assert len(built) == 1, f"叙事先后建了 {len(built)} 次"
