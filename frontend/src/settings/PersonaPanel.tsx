@@ -5,6 +5,7 @@ import {
   fetchPersonas,
   setActivePersona,
   setPersonaEnabled,
+  setPersonaShowOriginal,
   setPersonaModel,
   updatePersona,
   type Persona,
@@ -32,6 +33,8 @@ import {
   PERSONA_EMPTY,
   PERSONA_ENABLE_LABEL,
   PERSONA_EXPLANATION,
+  PERSONA_SHOW_ORIGINAL_HINT,
+  PERSONA_SHOW_ORIGINAL_LABEL,
   PERSONA_FORM_EDIT_TITLE,
   PERSONA_FORM_NEW_TITLE,
   PERSONA_IN_USE,
@@ -85,6 +88,8 @@ export function PersonaPanel() {
   const [deleting, setDeleting] = useState<Persona | null>(null);
   /** 开关点下去、回包还没到的那一下：先画成点过的样子（不然勾一下又弹回去、回包到了才勾上）；回包到了照回包画，失败弹回原样。 */
   const [enabling, setEnabling] = useState<boolean | null>(null);
+  /** 「未改写完成前显示原文」点下去、回包还没到的那一下（同 `enabling`）。 */
+  const [showingOriginal, setShowingOriginal] = useState<boolean | null>(null);
 
   const reload = async () => {
     const answered = await fetchPersonas();
@@ -149,6 +154,22 @@ export function PersonaPanel() {
           {PERSONA_ENABLE_LABEL}
         </label>
         <p className="mt-1 text-[12px] leading-5 text-[#a09585]">{PERSONA_EXPLANATION}</p>
+        {/* 「未改写完成前显示原文」（作者 11-12，缺省勾上）：开关关着也能改（同列表照常能编辑），下一轮起照它。 */}
+        <label className="mt-3 flex items-center gap-2 text-[13px] text-[#3f3934]">
+          <input
+            type="checkbox"
+            data-persona-show-original=""
+            checked={showingOriginal ?? settings.showOriginalWhileRewriting}
+            disabled={busy}
+            onChange={(event) => {
+              const next = event.target.checked;
+              setShowingOriginal(next);
+              void write(() => setPersonaShowOriginal(next)).then(() => setShowingOriginal(null));
+            }}
+          />
+          {PERSONA_SHOW_ORIGINAL_LABEL}
+        </label>
+        <p className="mt-1 text-[12px] leading-5 text-[#a09585]">{PERSONA_SHOW_ORIGINAL_HINT}</p>
       </div>
 
       {notice !== null && (
