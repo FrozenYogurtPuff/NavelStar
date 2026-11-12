@@ -506,6 +506,8 @@ def test_write_responses_describe_contract_shapes(
         ("delete", "/settings/personas/{persona_id}"): ("PersonaSettingsResponse", {"enabled", "activeId", "personas"}),
         ("put", "/settings/personas/enabled"): ("PersonaSettingsResponse", {"enabled", "activeId", "personas"}),
         ("put", "/settings/personas/active"): ("PersonaSettingsResponse", {"enabled", "activeId", "personas"}),
+        # 改写用哪一个模型（作者 11-12 补）：回包同上，多那两格改写模型。
+        ("put", "/settings/personas/model"): ("PersonaSettingsResponse", {"enabled", "activeId", "personas", "rewriteModel", "rewriteModelStatus"}),
         ("post", "/packages"): ("PackageNameResponse", {"name"}),
         ("get", "/packages"): ("PackageListResponse", {"packages", "current", "details"}),
         ("post", "/packages/select"): ("PackageSelectionResponse", {"name", "generation"}),

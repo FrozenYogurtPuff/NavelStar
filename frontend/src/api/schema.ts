@@ -567,6 +567,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/personas/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Personas Model
+         * @description 改写用哪一个模型（作者 11-12 补）。档案不在 422 `invalid_persona`；停用了、模型没勾的照存，回包的 `rewriteModelStatus` 说（同正文模型）。
+         */
+        put: operations["put_personas_model_settings_personas_model_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/personas/{persona_id}": {
         parameters: {
             query?: never;
@@ -6733,6 +6753,9 @@ export interface components {
             activeId: string | null;
             /** Personas */
             personas: components["schemas"]["PersonaItem"][];
+            /** Rewritemodel */
+            rewriteModel: string | null;
+            rewriteModelStatus: components["schemas"]["ModelStatus"];
             /** Id */
             id: string;
         };
@@ -6757,6 +6780,17 @@ export interface components {
             updatedAt: string;
         };
         /**
+         * PersonaModelBody
+         * @description 改写用哪一个模型（作者 11-12 补，认法同 `PUT /settings/writer`）：档案 id + 模型名，或者限定名（`档案 id:模型名`）放在 `model`；`model` 空着 /
+         *     `null` = 不指定，改写用这一轮的对话模型。
+         */
+        PersonaModelBody: {
+            /** Profileid */
+            profileId?: string | null;
+            /** Model */
+            model?: string | null;
+        };
+        /**
          * PersonaSettingsResponse
          * @description `GET /settings/personas` 和几样写入的回包：开关、选用哪一个（`null` = 没选；删掉正在用的那一个也变 `null`）、全部人设（按新建的先后）。
          */
@@ -6767,6 +6801,9 @@ export interface components {
             activeId: string | null;
             /** Personas */
             personas: components["schemas"]["PersonaItem"][];
+            /** Rewritemodel */
+            rewriteModel: string | null;
+            rewriteModelStatus: components["schemas"]["ModelStatus"];
         };
         /** PlanDeletionResponse */
         PlanDeletionResponse: {
@@ -9389,6 +9426,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PersonaActiveBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_personas_model_settings_personas_model_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonaModelBody"];
             };
         };
         responses: {

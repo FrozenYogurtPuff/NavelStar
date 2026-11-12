@@ -701,6 +701,14 @@ class PersonaActiveBody(StrictRequest):
     activeId: str | None
 
 
+class PersonaModelBody(StrictRequest):
+    """改写用哪一个模型（作者 11-12 补，认法同 `PUT /settings/writer`）：档案 id + 模型名，或者限定名（`档案 id:模型名`）放在 `model`；`model` 空着 /
+    `null` = 不指定，改写用这一轮的对话模型。"""
+
+    profileId: str | None = None
+    model: str | None = None
+
+
 class AgentSettingsBody(StrictRequest):
     profileId: str | None = None
     profileName: str | None = None
@@ -2597,6 +2605,16 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         """选用哪一个（同一时间只用一个；`null` = 不用）。正在回答的那一轮照开跑时那一个，下一轮起用新的。"""
         from .persona import set_active
         return persona_write(lambda: set_active(body.activeId))
+
+    @app.put("/settings/personas/model", response_model=None, responses={200: {"model": PersonaSettingsResponse}})
+    def put_personas_model(body: PersonaModelBody) -> dict[str, Any] | JSONResponse:
+        """改写用哪一个模型（作者 11-12 补）。档案不在 422 `invalid_persona`；停用了、模型没勾的照存，回包的 `rewriteModelStatus` 说（同正文模型）。"""
+        from .persona import set_rewrite_model
+        from .settings import ModelUnavailableError
+        try:
+            return persona_write(lambda: set_rewrite_model(body.profileId, body.model))
+        except ModelUnavailableError as exc:
+            return JSONResponse(status_code=422, content={"error": "invalid_persona", "detail": f"{exc}。"})
 
     @app.put("/settings/personas/{persona_id}", response_model=None, responses={200: {"model": PersonaSettingsResponse}})
     def put_persona(persona_id: str, body: PersonaBody) -> dict[str, Any] | JSONResponse:
