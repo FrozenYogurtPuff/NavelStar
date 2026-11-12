@@ -5,6 +5,7 @@ import {
   fetchPersonas,
   setActivePersona,
   setPersonaEnabled,
+  setPersonaModel,
   updatePersona,
   type Persona,
   type PersonaSettings,
@@ -12,7 +13,14 @@ import {
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
 import type { Fetched, WriteFailure } from "../api/writes";
 import { reasonOf } from "../history/versions";
+import { modelEndpoint, NO_MODELS_TO_CHOOSE } from "./panel";
+import { useModelSettings } from "./store";
 import {
+  PERSONA_MODEL_LABEL,
+  PERSONA_MODEL_NONE,
+  PERSONA_MODEL_PURPOSE,
+  PERSONA_MODEL_TITLE,
+  personaModelFailed,
   DESCRIPTION_HINT,
   DESCRIPTION_PLACEHOLDER,
   EMPTY_FORM,
@@ -243,6 +251,8 @@ export function PersonaPanel() {
         </section>
       )}
 
+      {editing === null && <PersonaModelSection settings={settings} disabled={busy} onSaved={(next) => setLoad({ state: "ready", settings: next })} />}
+
       {deleting !== null && (
         <ConfirmDeleteDialog
           title={personaDeleteTitle}
@@ -256,6 +266,90 @@ export function PersonaPanel() {
         />
       )}
     </div>
+  );
+}
+
+/**
+ * 「改写用的模型」那一节（作者 11-12 补：「AI人设的重写部分可以设置一个单独的模型，不设置的话也是用默认对话的模型」），照「正文模型」那一节
+ * （`WriterSection.tsx`）的写法：
+ * - **不选是正常的一种**：缺省「不选（使用对话模型）」，不替作者预选；后端这时说能用，这一节不印警告。
+ * - **选了却用不了**（档案删了 / 停用了 / 模型没勾）：后端那一句原样（`modelStatus.reason`）；落库的那个不在表里也照实列出来，标签用后端那一句。
+ * - 列的是模型设置里摊平的那张表（`useModelSettings`，同正文模型、索引模型那两个下拉），选中的那一个和状态照人设设置那一份回包。
+ * - 思考深度不给选：改写那一次照后端定的 low（be 单子「跑的时候」）。
+ */
+function PersonaModelSection({
+  settings,
+  disabled,
+  onSaved,
+}: {
+  settings: PersonaSettings;
+  disabled: boolean;
+  onSaved: (next: PersonaSettings) => void;
+}) {
+  const snapshot = useModelSettings();
+  const models = snapshot.state === "ready" ? snapshot.settings.models : null;
+  const profiles = snapshot.state === "ready" ? snapshot.settings.profiles : [];
+  /** 刚选下去、回包还没到的那一个（`undefined` = 没在换）。 */
+  const [pending, setPending] = useState<string | null | undefined>(undefined);
+  const [failed, setFailed] = useState<string | null>(null);
+
+  const model = pending === undefined ? settings.model : pending;
+  const orphan = models !== null && model !== null && !models.some((one) => one.qualified === model) ? model : null;
+  const orphanLabel = settings.modelStatus.reason ?? orphan;
+  const endpoint = modelEndpoint(model, models ?? [], profiles);
+  // 「用不了」那一句看后端确认过的那一份（`settings`），不是下拉里刚点下去的那个；不选时后端说能用，一句都不印。
+  const modelLine = settings.modelStatus.usable ? null : settings.modelStatus.reason;
+
+  const choose = async (next: string | null) => {
+    setPending(next);
+    setFailed(null);
+    const result = await setPersonaModel(next);
+    setPending(undefined);
+    if (result.ok) onSaved(result.value);
+    else setFailed(personaModelFailed(reasonFor(result.failure)));
+  };
+
+  return (
+    <section data-persona-model-section="" aria-label={PERSONA_MODEL_TITLE} className="border-t border-[#e1d8ce] pt-4">
+      <div className="mb-1.5 text-[13px] font-medium text-[#3f3934]">{PERSONA_MODEL_TITLE}</div>
+      <p className="mb-3 text-[12px] leading-5 text-[#a09585]">{PERSONA_MODEL_PURPOSE}</p>
+      {models !== null &&
+        (models.length === 0 ? (
+          <p className="text-[13px] leading-5 text-[#a1968b]">{NO_MODELS_TO_CHOOSE}</p>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1.5">
+              <span className="text-[12px] text-[#8d8277]">{PERSONA_MODEL_LABEL}</span>
+              <select
+                aria-label={PERSONA_MODEL_LABEL}
+                value={model ?? ""}
+                disabled={disabled || pending !== undefined}
+                onChange={(event) => void choose(event.target.value === "" ? null : event.target.value)}
+                className="max-w-[220px] rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[13px] text-[#3f3934]"
+              >
+                <option value="">{PERSONA_MODEL_NONE}</option>
+                {models.map((one) => (
+                  <option key={one.qualified} value={one.qualified}>
+                    {one.providerName} · {one.model}
+                  </option>
+                ))}
+                {orphan !== null && <option value={orphan}>{orphanLabel}</option>}
+              </select>
+            </label>
+            {endpoint !== null && <span className="text-[12px] text-[#8d8277]">改写请求发往：{endpoint}</span>}
+          </div>
+        ))}
+      {failed !== null && (
+        <p role="status" className="mt-2 text-[13px] leading-5 text-[#9a5a00]">
+          {failed}
+        </p>
+      )}
+      {modelLine !== null && (
+        <p data-persona-model-line="" className="mt-2 text-[13px] leading-5 text-[#9a5a00]">
+          {modelLine}
+        </p>
+      )}
+    </section>
   );
 }
 
