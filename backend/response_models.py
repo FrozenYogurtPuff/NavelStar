@@ -833,6 +833,9 @@ class PersonaSettingsResponse(ResponseModel):
     enabled: bool
     active_id: str | None
     personas: list[PersonaItem]
+    # 改写用的模型（作者 11-12 补）：限定名（`档案 id:模型名`，同 `writerModel`），没指定是 `null`（用这一轮的对话模型）；状态同 `writerModelStatus`。
+    rewrite_model: str | None
+    rewrite_model_status: ModelStatus
 
 
 class PersonaCreatedResponse(PersonaSettingsResponse):

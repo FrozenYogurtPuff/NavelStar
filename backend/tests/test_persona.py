@@ -886,6 +886,134 @@ def test_an_unknown_persona_is_404(tmp_path: Path) -> None:
         assert (response.status_code, response.json()) == (404, {"error": "persona_not_found", "detail": persona.NOT_FOUND})
 
 
+# ---------------------------------------------------------------------------
+# 作者 11-12 补：改写可以单独选模型（照正文模型那一套）
+# ---------------------------------------------------------------------------
+
+PEN = "pen-rewriter"
+
+
+def _two_profiles(*, pen_enabled: bool = True) -> None:
+    """档案甲开着对话模型 `CHAT`（选着），档案乙开着 `PEN`（改写用的那一个就选它）。"""
+    path = user_settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "version": 3,
+        "profiles": [
+            {"id": "a", "name": "档案甲", "baseUrl": "http://chat/v1", "apiKey": "sk-persona-test", "enabled": True, "enabledModels": [CHAT]},
+            {"id": "b", "name": "档案乙", "baseUrl": "http://pen/v1", "apiKey": "sk-pen-test", "enabled": pen_enabled, "enabledModels": [PEN]},
+        ],
+        "agent": {"profileId": "a", "profileName": "档案甲", "model": CHAT, "reasoningEffort": "high"},
+    }, ensure_ascii=False), encoding="utf-8")
+
+
+def _pen_installed(monkeypatch: pytest.MonkeyPatch) -> tuple[_Provider, list[tuple[str, str]]]:
+    """`settings.build_model` 换成档案乙那个假服务商（记下要的是哪一档的哪个模型）；对话模型照旧是 `_Provider.install` 那一个。"""
+    pen = _Provider(rewrite=[REWRITTEN])
+    built: list[tuple[str, str]] = []
+
+    def build(provider: dict[str, Any], model_name: str) -> Any:
+        built.append((str(provider.get("id")), model_name))
+        return pen.model(model_name)
+
+    monkeypatch.setattr(settings_module, "build_model", build)
+    return pen, built
+
+
+def test_without_a_rewrite_model_the_rewrite_goes_to_the_chat_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """判据（补 1）：不选改写模型 → 改写请求发到这一轮的对话模型，另一个档案一次都没被要过；用量记对话模型那一档。"""
+    _two_profiles()
+    package = _book(tmp_path)
+    client = TestClient(create_app(package))
+    _use_persona(client)
+    view = client.get("/settings/personas").json()
+    assert (view["rewriteModel"], view["rewriteModelStatus"]) == (None, {"usable": True, "reason": None})
+    chat = _Provider(_tool_then_text())
+    chat.install(monkeypatch)
+    pen, built = _pen_installed(monkeypatch)
+    _chat(client)
+    assert [kind for kind, _ in chat.log] == ["main", "main", "rewrite"]
+    assert (pen.log, built) == ([], [])
+    usage = _rounds(client)[0]["persona"]["usage"]
+    assert (usage["profileName"], usage["model"]) == ("档案甲", CHAT)
+
+
+def test_a_chosen_rewrite_model_gets_the_rewrite_and_the_main_request_stays_on_the_chat_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """判据（补 2）：选了档案乙的 `PEN` → 改写请求发到它（思考深度照旧 low、不带工具），主请求每一步照旧是对话模型；用量记档案乙。
+    变异点：选了也用对话模型。"""
+    _two_profiles()
+    package = _book(tmp_path)
+    client = TestClient(create_app(package))
+    _use_persona(client)
+    chosen = client.put("/settings/personas/model", json={"profileId": "b", "model": PEN})
+    assert chosen.status_code == 200, chosen.text
+    assert (chosen.json()["rewriteModel"], chosen.json()["rewriteModelStatus"]) == (f"b:{PEN}", {"usable": True, "reason": None})
+    chat = _Provider(_tool_then_text())
+    chat.install(monkeypatch)
+    pen, built = _pen_installed(monkeypatch)
+    events = _chat(client)
+    assert [kind for kind, _ in chat.log] == ["main", "main"]
+    assert [kind for kind, _ in pen.log] == ["rewrite"] and built == [("b", PEN)]
+    [sent] = pen.bodies("rewrite")
+    assert (sent["model"], sent["reasoning_effort"], "tools" in sent) == (PEN, persona.REWRITE_EFFORT, False)
+    assert all(body["model"] == CHAT for body in chat.bodies("main"))
+    done = _persona_events(events)[-1]
+    assert (done["status"], done["text"]) == ("ok", REWRITTEN)
+    usage = _rounds(client)[0]["persona"]["usage"]
+    assert (usage["profileName"], usage["model"]) == ("档案乙", PEN)
+
+
+@pytest.mark.parametrize(("break_it", "reason"), [
+    ("delete", f"{settings_module.PERSONA_MODEL_SUBJECT}所在的档案已删除"),
+    ("disable", f"{settings_module.PERSONA_MODEL_SUBJECT}“{PEN}”所在的档案“档案乙”已停用"),
+], ids=["profile-deleted", "profile-disabled"])
+def test_a_chosen_rewrite_model_that_cannot_be_used_fails_with_the_reason_and_never_falls_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, break_it: str, reason: str,
+) -> None:
+    """判据（补 3）：选了的那一档删了 / 停用了 → 不换成对话模型、一次改写请求都不发，这一轮记 failed，上屏那一句带原因，显示原回复；
+    设置里的状态也说那一句。"""
+    _two_profiles()
+    package = _book(tmp_path)
+    client = TestClient(create_app(package))
+    _use_persona(client)
+    assert client.put("/settings/personas/model", json={"profileId": "b", "model": PEN}).status_code == 200
+    if break_it == "delete":
+        assert client.delete("/settings/provider/profiles/b").json() == {"saved": True}
+    else:
+        assert client.put("/settings/provider/profiles/b/enabled", json={"enabled": False}).json() == {"saved": True}
+    view = client.get("/settings/personas").json()
+    assert view["rewriteModelStatus"] == {"usable": False, "reason": reason}
+    chat = _Provider(_tool_then_text())
+    chat.install(monkeypatch)
+    pen, built = _pen_installed(monkeypatch)
+    events = _chat(client)
+    assert [kind for kind, _ in chat.log] == ["main", "main"] and (pen.log, built) == ([], [])
+    message = persona.FAILED_BECAUSE.format(reason=reason)
+    values = _persona_events(events)
+    assert [one["phase"] for one in values] == ["waiting", "done"]
+    assert (values[-1]["status"], values[-1]["text"], values[-1]["message"]) == ("failed", ORIGINAL, message)
+    assert events[-1]["type"] == "RUN_FINISHED"
+    stored = _rounds(client)[0]["persona"]
+    assert (stored["status"], stored["text"], stored["message"]) == ("failed", ORIGINAL, message)
+    assert (stored["usage"]["profileName"], stored["usage"]["model"]) == ("档案乙", PEN)
+
+
+def test_the_rewrite_model_setting_is_set_cleared_and_kept_by_other_writes(tmp_path: Path) -> None:
+    """接口：选、清（`model: null`），档案不在 422；别的人设写入（新建、开关）不动它。"""
+    _two_profiles()
+    client = TestClient(create_app(_book(tmp_path)))
+    assert client.put("/settings/personas/model", json={"model": f"b:{PEN}"}).json()["rewriteModel"] == f"b:{PEN}"
+    _use_persona(client)
+    assert client.get("/settings/personas").json()["rewriteModel"] == f"b:{PEN}"
+    missing = client.put("/settings/personas/model", json={"profileId": "nope", "model": PEN})
+    assert (missing.status_code, missing.json()["error"]) == (422, "invalid_persona")
+    assert client.get("/settings/personas").json()["rewriteModel"] == f"b:{PEN}"
+    cleared = client.put("/settings/personas/model", json={"model": None}).json()
+    assert (cleared["rewriteModel"], cleared["rewriteModelStatus"]) == (None, {"usable": True, "reason": None})
+
+
 def test_personas_live_in_the_global_settings_and_stay_out_of_the_package_export(tmp_path: Path) -> None:
     """跟着人走：存在全局设置（别的格子原样留着），书里的设置、作品包的模型设置导出里都没有。"""
     _model_settings()

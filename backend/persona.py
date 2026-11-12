@@ -53,6 +53,9 @@ STATUS_MESSAGES: dict[str, str] = {
     QUOTE_CHANGED: "人设回复改动了引用的原文，已显示原回复。",
     FAILED: "人设回复生成失败，已显示原回复。",
 }
+# 选的改写模型用不了（作者 11-12 补：不悄悄换成对话模型）：`failed`，上屏那一句带上原因（`settings._organizer_found` 那几句，主语是「人设改写模型」）。
+FAILED_BECAUSE = "人设回复生成失败：{reason}。已显示原回复。"
+MODEL_HAS_NO_ADDRESS = f"{settings_module.PERSONA_MODEL_SUBJECT}所在的档案未填写地址"
 
 # 接口上屏的话（422 / 404 的 detail）。
 NAME_EMPTY = "请输入人设名称。"
@@ -111,20 +114,26 @@ def _stored_item(raw: Any) -> dict[str, Any] | None:
 
 
 def normalized(raw: Any) -> dict[str, Any]:
-    """`personas` 那一格整理成认得的形状：`{enabled, activeId, items}`。没存过、存坏了：关着、一个都没有。`activeId` 指的那一个不在了：`None`。"""
+    """`personas` 那一格整理成认得的形状：`{enabled, activeId, items, rewriteModel}`。没存过、存坏了：关着、一个都没有、改写用对话模型。`activeId`
+    指的那一个不在了：`None`。`rewriteModel`（作者 11-12 补）：改写用的模型那一格（`settings.model_slot` 的形状），没指定是 `None`。"""
     block = raw if isinstance(raw, Mapping) else {}
     items = [one for one in (_stored_item(item) for item in block.get("items", []) if isinstance(block.get("items"), list)) if one]
     active = block.get("activeId")
+    model = block.get("rewriteModel")
     return {
         "enabled": block.get("enabled") is True,
         "activeId": active if isinstance(active, str) and any(one["id"] == active for one in items) else None,
         "items": items,
+        "rewriteModel": dict(model) if isinstance(model, Mapping) and isinstance(model.get("model"), str) and model["model"] else None,
     }
 
 
 def view_of(block: Mapping[str, Any]) -> dict[str, Any]:
-    """接口回的那一份（`GET /settings/personas`，合同 `settings.response`）。"""
-    return {"enabled": block["enabled"], "activeId": block["activeId"], "personas": [dict(one) for one in block["items"]]}
+    """接口回的那一份（`GET /settings/personas`，合同 `settings.response`）。`rewriteModel` 是限定名（`档案 id:模型名`，同 `GET /settings/model` 的
+    `writerModel`），没指定是 `None`；`rewriteModelStatus` 同 `writerModelStatus`：没指定也是能用（用这一轮的对话模型），指定了却用不了带那句话。"""
+    model = settings_module.model_slot_view(block["rewriteModel"], settings_module.PERSONA_MODEL_SUBJECT)
+    return {"enabled": block["enabled"], "activeId": block["activeId"], "personas": [dict(one) for one in block["items"]],
+            "rewriteModel": model["value"], "rewriteModelStatus": model["status"]}
 
 
 def personas_view() -> dict[str, Any]:
@@ -133,7 +142,10 @@ def personas_view() -> dict[str, Any]:
 
 def active_persona() -> dict[str, Any] | None:
     """这一轮用哪一个：开着、选了、选的那一个还在才有；否则 `None`（这一轮和没有这个功能时完全一样）。"""
-    block = normalized(settings_module.stored_personas())
+    return _active(normalized(settings_module.stored_personas()))
+
+
+def _active(block: Mapping[str, Any]) -> dict[str, Any] | None:
     if not block["enabled"] or block["activeId"] is None:
         return None
     return next((dict(one) for one in block["items"] if one["id"] == block["activeId"]), None)
@@ -210,6 +222,19 @@ def set_enabled(enabled: bool) -> dict[str, Any]:
     def change(raw: Any) -> dict[str, Any]:
         block = normalized(raw)
         block["enabled"] = enabled
+        return block
+
+    return view_of(settings_module.update_personas(change))
+
+
+def set_rewrite_model(profile_id: str | None, model: str | None) -> dict[str, Any]:
+    """改写用哪一个模型（作者 11-12 补）：档案 + 模型，认法同正文模型（限定名或档案 id + 裸名）；`model` 空着 = 不指定，改写用这一轮的对话模型。
+    档案不在抛 `settings.ModelUnavailableError`（路由回 422）。存进去的不核「能不能用」：停用了、没勾的照存，状态里说（同正文模型）。"""
+    slot = settings_module.model_slot(profile_id, model)
+
+    def change(raw: Any) -> dict[str, Any]:
+        block = normalized(raw)
+        block["rewriteModel"] = slot
         return block
 
     return view_of(settings_module.update_personas(change))
@@ -298,12 +323,15 @@ class PersonaRound:
     """这一轮的人设（开跑那一刻取的那一份，`active_persona`）和改写要用的几样。主请求的回复文字由事件流那一层交过来（`take_text`），不推给前端。"""
 
     persona: dict[str, Any]
+    # 改写用的模型（作者 11-12 补）：选了改写模型且能用就是它，没选是这一轮的对话模型；选了却用不了是 `None`，`problem` 是那句话。
     model: Any
     user_message: str
     package: str
     thread_id: str
     round_id: str
-    selection: Mapping[str, Any]
+    # 用量那一格记的：真用的那一档的名字、模型名（没选改写模型是这一轮的对话模型）。
+    used: Mapping[str, Any]
+    problem: str | None = None
     # 主请求这一轮的回复文字，一块（AG-UI 的一条消息）一段，按先后。
     pieces: list[str] = field(default_factory=list)
     # 改写那一次正在流的那一条（`settings.live_stream_sink` 交过来的）：停在半路时拿它那时的用量。
@@ -337,17 +365,17 @@ class PersonaRound:
         if not got and self.streaming is not None:
             got = [ModelResponse(parts=[], usage=self.streaming.usage)]
         tokens = round_token_usage(got)
-        return {"profileName": self.selection.get("profileName"), "model": self.selection.get("model"),
+        return {"profileName": self.used.get("profileName"), "model": self.used.get("model"),
                 "inputTokens": tokens["inputTokens"], "outputTokens": tokens["outputTokens"],
                 "cacheReadTokens": tokens["cacheReadTokens"], "cacheWriteTokens": tokens["cacheWriteTokens"],
                 "elapsedMs": elapsed_ms}
 
-    def _record(self, status: str, rewritten: str, original: str, usage: dict[str, Any]) -> dict[str, Any]:
+    def _record(self, status: str, rewritten: str, original: str, usage: dict[str, Any], reason: str | None = None) -> dict[str, Any]:
         from .collab import save_round_persona
 
         return save_round_persona(self.package, thread_id=self.thread_id, round_id=self.round_id, persona_id=self.persona["id"],
                                   name=self.persona["name"], status=status, rewritten_text=rewritten, original_text=original,
-                                  usage=usage)
+                                  usage=usage, reason=reason)
 
     async def rewrite(self) -> AsyncIterator[Any]:
         """主请求跑完以后的改写那一次（事件流在 RUN_FINISHED 之前接着推）：writing → delta…… → done。不挂工具、输出是文字。
@@ -362,9 +390,13 @@ class PersonaRound:
         if not original:
             yield self.skipped()
             return
+        if self.problem is not None:
+            # 选的改写模型用不了：不发请求、不换成对话模型，记 failed 带原因，显示原回复（作者 11-12 补）。
+            yield event({"phase": "done", **self._record(FAILED, "", original, self._usage([], 0), self.problem)})
+            return
         yield event({"phase": "writing"})
-        # 用的是这一轮的对话模型（`configured_model` 每一轮新造一个）。这一轮已经存进库了（`on_complete` 在这之前），这一次真发出去的思考深度不会记进
-        # 这一轮的 `round_model`；~~照 `writer.stream_prose` 那样事后把它从 `sent_efforts` 里删掉~~：那边是在存之前跑的，这边删了也没人看得见。
+        # 没选改写模型时用的是这一轮的对话模型（`configured_model` 每一轮新造一个）。这一轮已经存进库了（`on_complete` 在这之前），这一次真发出去的
+        # 思考深度不会记进这一轮的 `round_model`；~~照 `writer.stream_prose` 那样事后把它从 `sent_efforts` 里删掉~~：那边是在存之前跑的，这边删了也没人看得见。
         writer = Agent(self.model, instructions=REWRITE_INSTRUCTIONS, output_type=str, retries=0)
         started = time.monotonic()
         pieces: list[str] = []
@@ -407,12 +439,31 @@ def _ms(started: float) -> int:
 
 def persona_round(*, model: Any, user_message: str, package: str, thread_id: str, round_id: str,
                   selection: Mapping[str, Any]) -> PersonaRound | None:
-    """开跑那一刻取一次人设：没开、没选就是 `None`（这一轮照没有这个功能走）。"""
-    persona = active_persona()
+    """开跑那一刻取一次人设（连改写用哪个模型）：没开、没选就是 `None`（这一轮照没有这个功能走）。
+
+    改写用的模型（作者 11-12 补）：没选是这一轮的对话模型（`model`，用量记 `selection` 那一档）；选了且能用是它（`settings.build_model`，同正文模型
+    打开自动重试一次）；选了却用不了（档案删了 / 停用了 / 模型没勾 / 档案没填地址）不换成对话模型，`problem` 是那句话，改写那一步记 failed。"""
+    block = normalized(settings_module.stored_personas())
+    persona = _active(block)
     if persona is None:
         return None
-    return PersonaRound(persona=persona, model=model, user_message=user_message, package=package, thread_id=thread_id,
-                        round_id=round_id, selection=selection)
+    rewrite_model, problem = model, None
+    used: dict[str, Any] = {"profileName": selection.get("profileName"), "model": selection.get("model")}
+    slot = block["rewriteModel"]
+    if slot is not None:
+        used = {"profileName": slot.get("profileName"), "model": slot.get("model")}
+        try:
+            chosen = settings_module.model_slot_selection(slot, settings_module.PERSONA_MODEL_SUBJECT)
+        except settings_module.ModelUnavailableError as exc:
+            chosen, rewrite_model, problem = None, None, str(exc)
+        if chosen is not None:
+            provider, model_name = chosen
+            used = {"profileName": str(provider.get("name", "")) or None, "model": model_name}
+            rewrite_model = settings_module.with_auto_retry(settings_module.build_model(provider, model_name))
+            if rewrite_model is None:
+                problem = MODEL_HAS_NO_ADDRESS
+    return PersonaRound(persona=persona, model=rewrite_model, user_message=user_message, package=package, thread_id=thread_id,
+                        round_id=round_id, used=used, problem=problem)
 
 
 def round_view(row: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -424,7 +475,8 @@ def round_view(row: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return {
         "personaId": row["persona_id"], "name": row["name"], "status": status,
         "text": str(row["rewritten_text"]) if status == OK else original,
-        "originalText": original, "message": STATUS_MESSAGES.get(status),
+        "originalText": original,
+        "message": FAILED_BECAUSE.format(reason=row["failure_reason"]) if status == FAILED and row["failure_reason"] else STATUS_MESSAGES.get(status),
         "usage": {"profileName": row["profile_name"], "model": row["model"],
                   "inputTokens": row["input_tokens"], "outputTokens": row["output_tokens"],
                   "cacheReadTokens": row["cache_read_tokens"], "cacheWriteTokens": row["cache_write_tokens"],

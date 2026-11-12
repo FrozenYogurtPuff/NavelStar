@@ -1942,6 +1942,39 @@ def write_writer(profile_id: str | None = None, model: str | None = None,
     return {"saved": True}
 
 
+# 人设改写用的模型（作者 11-12「AI人设的重写部分可以设置一个单独的模型，不设置的话也是用默认对话的模型」，单子 order-be-persona 末尾）：照正文模型
+# 那一套——存在 `personas` 那一格里的 `rewriteModel`（`{profileId, profileName, model}`，形状同 `writer` 那一格，不带思考深度：改写照旧发 low）。
+# 没指定 = 用这一轮的对话模型（能用）；指定了却用不了（档案删了 / 停用了 / 模型没勾）回那句话，**不悄悄换成对话模型**。
+PERSONA_MODEL_SUBJECT = "人设改写模型"
+
+
+def model_slot(profile_id: str | None, model: str | None) -> dict[str, Any] | None:
+    """作者选的那一个认成要存的那一格（认法同 `_with_model_slot`：限定名或档案 id + 裸名）；`model` 空着 = 不指定，回 `None`。档案不在抛
+    `ModelUnavailableError`。"""
+    user = user_settings()
+    return _with_model_slot(user, _profile_list(user), "slot", profile_id, model, None).get("slot")
+
+
+def model_slot_view(setting: Any, subject: str) -> dict[str, Any]:
+    """存着的那一格 → `{value, status}`：`value` 是限定名（没指定是 `None`），`status` 同 `writerModelStatus`（没指定也是能用）。"""
+    value = _organizer_value(dict(setting) if isinstance(setting, dict) else {})
+    status: dict[str, Any] = {"usable": True, "reason": None}
+    if value is not None:
+        try:
+            _organizer_found(value, _profile_list(user_settings()), subject)
+        except ModelUnavailableError as exc:
+            status = {"usable": False, "reason": str(exc)}
+    return {"value": value, "status": status}
+
+
+def model_slot_selection(setting: Any, subject: str) -> tuple[dict[str, Any], str] | None:
+    """这一次用哪一档的哪个模型：没指定是 `None`；指定了却用不了抛 `ModelUnavailableError`（那句话的主语是 `subject`）。每次现读全局设置。"""
+    value = _organizer_value(dict(setting) if isinstance(setting, dict) else {})
+    if value is None:
+        return None
+    return _organizer_found(value, _profile_list(user_settings()), subject)
+
+
 class ModelUnavailableError(Exception):
     """The package model is configured but not enabled on this machine."""
 
