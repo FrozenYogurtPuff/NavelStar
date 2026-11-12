@@ -273,7 +273,7 @@ export function PersonaPanel() {
  * 「改写用的模型」那一节（作者 11-12 补：「AI人设的重写部分可以设置一个单独的模型，不设置的话也是用默认对话的模型」），照「正文模型」那一节
  * （`WriterSection.tsx`）的写法：
  * - **不选是正常的一种**：缺省「不选（使用对话模型）」，不替作者预选；后端这时说能用，这一节不印警告。
- * - **选了却用不了**（档案删了 / 停用了 / 模型没勾）：后端那一句原样（`modelStatus.reason`）；落库的那个不在表里也照实列出来，标签用后端那一句。
+ * - **选了却用不了**（档案删了 / 停用了 / 模型没勾）：后端那一句原样（`rewriteModelStatus.reason`）；落库的那个不在表里也照实列出来，标签用后端那一句。
  * - 列的是模型设置里摊平的那张表（`useModelSettings`，同正文模型、索引模型那两个下拉），选中的那一个和状态照人设设置那一份回包。
  * - 思考深度不给选：改写那一次照后端定的 low（be 单子「跑的时候」）。
  */
@@ -293,12 +293,12 @@ function PersonaModelSection({
   const [pending, setPending] = useState<string | null | undefined>(undefined);
   const [failed, setFailed] = useState<string | null>(null);
 
-  const model = pending === undefined ? settings.model : pending;
+  const model = pending === undefined ? settings.rewriteModel : pending;
   const orphan = models !== null && model !== null && !models.some((one) => one.qualified === model) ? model : null;
-  const orphanLabel = settings.modelStatus.reason ?? orphan;
+  const orphanLabel = settings.rewriteModelStatus.reason ?? orphan;
   const endpoint = modelEndpoint(model, models ?? [], profiles);
   // 「用不了」那一句看后端确认过的那一份（`settings`），不是下拉里刚点下去的那个；不选时后端说能用，一句都不印。
-  const modelLine = settings.modelStatus.usable ? null : settings.modelStatus.reason;
+  const modelLine = settings.rewriteModelStatus.usable ? null : settings.rewriteModelStatus.reason;
 
   const choose = async (next: string | null) => {
     setPending(next);

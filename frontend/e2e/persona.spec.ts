@@ -14,11 +14,13 @@ import { startSampleWorld, type World } from "./lib/world";
  * 3. 先开着发一轮，再关掉开关发同一句 → 没有人设那几样、没有改写那一次请求、对话请求次数和开着时一样、两轮的提议逐字相同。
  *    （刀：开着时显示原回复 → 红在 2；关着也画「人设：」抬头 → 红在 3。）
  * 4. 退回原回复两种：改写改动了引用的原文 / 改写没生成出来。
+ * 5. 改写用的模型（作者 11-12 补）：设置页选一个 → 改写那一次发到它、主请求照旧对话模型；选的那一个不勾了 → 不发改写、显示原回复 + 后端那一句；设置页那一节也说。
  *
  * 截图在仓库的 `.tmp/persona/`：设置页关 / 开、编辑表单、人设回复 + 抬头、查看原回复、正在生成回复、两种退回。
  */
 
-const MODELS = ["model-a"];
+// 两个模型：对话用 model-a；「改写用的模型」那一条选 model-b（作者 11-12 补）。
+const MODELS = ["model-a", "model-b"];
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/persona");
 
@@ -89,7 +91,13 @@ async function openPersonaSettings(page: Page): Promise<Locator> {
   return settings;
 }
 
-type PersonaSettings = { enabled: boolean; activeId: string | null; personas: { id: string; name: string; description: string }[] };
+type PersonaSettings = {
+  enabled: boolean;
+  activeId: string | null;
+  personas: { id: string; name: string; description: string }[];
+  rewriteModel: string | null;
+  rewriteModelStatus: { usable: boolean; reason: string | null };
+};
 const personas = async (world: World) => (await api(world, "GET", "/settings/personas")) as PersonaSettings;
 
 const SHEN_DESCRIPTION = "冷静、话少，回答简短，偶尔反问。\n口头禅：且看、罢了。";
@@ -276,4 +284,52 @@ test("退回原回复：改写没生成出来 → 显示原回复 + 那一句", 
   await expect(round).toContainText(LEAD);
   await expect(round.locator("[data-persona-toggle]")).toHaveCount(0);
   await shoot(round, "8-fallback-failed.png");
+});
+
+test("改写用的模型：设置页选一个 → 改写那一次发到它、主请求照旧对话模型；选的那一个不勾了 → 显示原回复 + 后端那一句", async ({ page, world, provider }) => {
+  test.setTimeout(150_000);
+  await useProvider(world, provider);
+  await useShen(world);
+  await openWrite(page);
+
+  // 设置页：缺省「不选（使用对话模型）」，选 model-b → 存进人设设置。
+  let settings = await openPersonaSettings(page);
+  let section = settings.locator("[data-persona-model-section]");
+  const select = section.getByRole("combobox", { name: "改写模型" });
+  await expect(select).toHaveValue("");
+  await expect(select.locator("option").first()).toHaveText("不选（使用对话模型）");
+  await select.selectOption("p1:model-b");
+  await expect.poll(async () => (await personas(world)).rewriteModel).toBe("p1:model-b");
+  await expect(select).toHaveValue("p1:model-b");
+  await expect(section.locator("[data-persona-model-line]")).toHaveCount(0);
+  await shoot(settings, "9-rewrite-model.png");
+  await settings.getByRole("button", { name: "关闭项目设置" }).click();
+  // 关框时作品菜单不收（焦点还回那一行，同 float-layers.spec 的 closeSettings）：自己收掉，下面再开设置才点得到「项目设置」。
+  await page.getByRole("button", { name: "作品菜单" }).click();
+  await expect(page.getByRole("button", { name: "项目设置" })).toBeHidden();
+
+  // 发一句：改写那一次发到 model-b，对话那几次照旧 model-a。
+  const first = await send(page, provider);
+  await done(page);
+  await expect(first.locator("[data-persona-reply]")).toContainText(`（人设）${LEAD}`);
+  expect(provider.personaSeen.map((one) => one.model)).toEqual(["model-b"]);
+  expect(provider.seen.filter((one) => one.tools.length > 0).map((one) => one.model)).not.toContain("model-b");
+
+  // 档案里不再勾 model-b：改写模型用不了——不发改写、不换成对话模型，显示原回复，小字照后端那一句。
+  await api(world, "PUT", "/settings/provider", { profileId: "p1", name: "桩", baseUrl: provider.baseUrl, keyless: true, apiKey: null, enabledModels: ["model-a"] });
+  const second = await send(page, provider);
+  await done(page);
+  await expect(second.locator("[data-persona-note]")).toHaveText(/^人设回复生成失败：人设改写模型.*model-b.*。已显示原回复。$/);
+  await expect(second).toContainText(LEAD);
+  await expect(second.locator("[data-persona-reply]")).toHaveCount(0);
+  expect(provider.personaSeen).toHaveLength(1);
+  await shoot(second, "10-rewrite-model-unusable.png");
+
+  // 设置页那一节说同一件事（后端 rewriteModelStatus 那一句原样）。
+  const status = (await personas(world)).rewriteModelStatus;
+  expect(status.usable).toBe(false);
+  settings = await openPersonaSettings(page);
+  section = settings.locator("[data-persona-model-section]");
+  await expect(section.locator("[data-persona-model-line]")).toHaveText(status.reason ?? "");
+  await shoot(settings, "11-rewrite-model-unusable-settings.png");
 });

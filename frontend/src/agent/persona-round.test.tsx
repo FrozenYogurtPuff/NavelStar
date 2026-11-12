@@ -143,7 +143,8 @@ describe("一轮的人设回复：画法", () => {
   });
 
   it("改写因为模型用不了没生成（作者 11-12 补：改写可以单独选模型）：小字照后端那一句，不换成前端的", () => {
-    const said = "人设改写使用的模型不可用，已显示原回复。";
+    // 合同 `contracts/persona.json` 的 `round.statuses.failed`：选的改写模型用不了时「人设回复生成失败：{reason}。已显示原回复。」。
+    const said = "人设回复生成失败：人设改写模型所在的档案已删除。已显示原回复。";
     renderRound(makeRound({ persona: persona("failed", ORIGINAL, { message: said }) }));
     expect(document.querySelector("[data-persona-note]")).toHaveTextContent(said);
     expect(document.querySelector("[data-persona-note]")).not.toHaveTextContent(PERSONA_FAILED_NOTE);

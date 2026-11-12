@@ -27,11 +27,11 @@ export type PersonaSettings = {
   readonly activeId: string | null;
   readonly personas: readonly Persona[];
   /**
-   * 改写用的模型（作者 11-12 补：「重写部分可以设置一个单独的模型，不设置的话也是用默认对话的模型」）：限定名（档案:模型），`null` = 不选、用这一轮的对话模型。
-   * 键名、路由照 be 新 IFACE（接到之前按正文模型那一套先搭）。
+   * 改写用的模型（作者 11-12 补：「重写部分可以设置一个单独的模型，不设置的话也是用默认对话的模型」）：限定名（档案 id:模型名，同 `writerModel`），
+   * `null` = 不选、用这一轮的对话模型（合同 `contracts/persona.json` 的 `settings.rewriteModel`，be IFACE 第三版 81f9256）。
    */
-  readonly model: string | null;
-  readonly modelStatus: PersonaModelStatus;
+  readonly rewriteModel: string | null;
+  readonly rewriteModelStatus: PersonaModelStatus;
 };
 
 /** 新建 / 编辑表单发出去的那几格。 */
@@ -62,17 +62,17 @@ function parseModelStatus(value: unknown): PersonaModelStatus | null {
 
 export function parsePersonaSettings(value: unknown): PersonaSettings | null {
   if (!isObject(value)) return null;
-  const { enabled, activeId, personas, model } = value;
+  const { enabled, activeId, personas, rewriteModel } = value;
   if (typeof enabled !== "boolean") return null;
   if (activeId !== null && typeof activeId !== "string") return null;
   if (!Array.isArray(personas)) return null;
   const parsed = personas.map(parsePersona);
   if (parsed.some((one) => one === null)) return null;
   // 改写用的模型：没带这一格（老后端）当不选、能用。
-  if (model !== undefined && model !== null && typeof model !== "string") return null;
-  const modelStatus = parseModelStatus(value.modelStatus);
-  if (modelStatus === null) return null;
-  return { enabled, activeId, personas: parsed as Persona[], model: typeof model === "string" ? model : null, modelStatus };
+  if (rewriteModel !== undefined && rewriteModel !== null && typeof rewriteModel !== "string") return null;
+  const rewriteModelStatus = parseModelStatus(value.rewriteModelStatus);
+  if (rewriteModelStatus === null) return null;
+  return { enabled, activeId, personas: parsed as Persona[], rewriteModel: typeof rewriteModel === "string" ? rewriteModel : null, rewriteModelStatus };
 }
 
 export async function fetchPersonas(): Promise<Fetched<PersonaSettings>> {
@@ -112,7 +112,7 @@ export async function updatePersona(id: string, draft: PersonaDraft): Promise<Fe
   return settingsOf(await request(`/settings/personas/${encodeURIComponent(id)}`, "PUT", { name: draft.name, description: draft.description }));
 }
 
-/** 改写用的模型：限定名或 `null`（不选、用对话模型）。回包同样是整份。 */
+/** 改写用的模型：限定名放在 `model`（认法同 `PUT /settings/writer`）或 `null`（不选、用对话模型）。回包同样是整份。 */
 export async function setPersonaModel(model: string | null): Promise<Fetched<PersonaSettings>> {
   return settingsOf(await request("/settings/personas/model", "PUT", { model }));
 }

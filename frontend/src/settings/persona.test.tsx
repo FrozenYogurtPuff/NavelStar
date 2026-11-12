@@ -28,8 +28,8 @@ type State = {
   enabled: boolean;
   activeId: string | null;
   personas: Persona[];
-  model?: string | null;
-  modelStatus?: { usable: boolean; reason: string | null };
+  rewriteModel?: string | null;
+  rewriteModelStatus?: { usable: boolean; reason: string | null };
 };
 
 /**
@@ -74,8 +74,8 @@ function personaServer(initial: State) {
         return json(200, state);
       }
       if (url.endsWith("/settings/personas/model") && method === "PUT") {
-        state.model = body.model;
-        state.modelStatus = { usable: true, reason: null };
+        state.rewriteModel = body.model;
+        state.rewriteModelStatus = { usable: true, reason: null };
         return json(200, state);
       }
       if (url.endsWith("/settings/personas")) {
@@ -286,18 +286,19 @@ describe("设置里「AI 人设」那一类", () => {
     expect(within(select).getAllByRole("option").map((one) => one.textContent)).toEqual([PERSONA_MODEL_NONE, "主力 · deepseek-chat", "便宜 · qwen-turbo"]);
     expect(document.querySelector("[data-persona-model-line]")).toBeNull();
     fireEvent.change(select, { target: { value: "p2:qwen-turbo" } });
-    await waitFor(() => expect(state.model).toBe("p2:qwen-turbo"));
+    await waitFor(() => expect(state.rewriteModel).toBe("p2:qwen-turbo"));
     expect(calls.filter((call) => call.method === "PUT").map((call) => [call.url.replace(/^.*\/api/, ""), call.body])).toEqual([["/settings/personas/model", { model: "p2:qwen-turbo" }]]);
     await waitFor(() => expect(select).toHaveValue("p2:qwen-turbo"));
     expect(screen.getByText("改写请求发往：https://dashscope.example")).toBeInTheDocument();
     // 选回「不选」：发 null。
     fireEvent.change(select, { target: { value: "" } });
-    await waitFor(() => expect(state.model).toBeNull());
+    await waitFor(() => expect(state.rewriteModel).toBeNull());
   });
 
   it("选了却用不了（档案删了）：后端那一句原样摆，落库的那个不在表里也照实列出来、标签用那一句", async () => {
-    const reason = "「旧档案」已经删除，人设改写不会使用它。";
-    personaServer({ enabled: true, activeId: null, personas: [SHEN], model: "p9:gone", modelStatus: { usable: false, reason } });
+    // 合同 `settings.rewriteModel.statusNote` 那三句之一。
+    const reason = "人设改写模型所在的档案已删除";
+    personaServer({ enabled: true, activeId: null, personas: [SHEN], rewriteModel: "p9:gone", rewriteModelStatus: { usable: false, reason } });
     render(<PersonaPanel />);
     const select = await screen.findByRole("combobox", { name: PERSONA_MODEL_LABEL });
     expect(select).toHaveValue("p9:gone");
