@@ -8,6 +8,8 @@
 不挂任何工具，输入只有人设、作者这一轮那句话、这一轮的原回复，让它用人设的口吻把原回复说一遍。屏幕上「回复」那一栏显示改写后的；存进历史、下一轮发给
 AI、压缩摘要用的一律是原回复（`round.messages_json` 一个字不动，改写的字另存在 `collab.round_persona`）。
 
+- **一个人设两格**（作者 11-12 改：「这个不用这么细，简单一点就好，不要写死字段」）：名称（1–20 字，不重名）+ 人设描述（自由填写，1–2000 字，必填）。
+  ~~性格 / 语气 / 口头禅 / 补充说明四格~~：还没合进 main 就改了，没有旧数据要迁。
 - **存哪**：这台电脑的全局设置里 `personas` 那一格（`settings.update_personas`，同模型档案，跟着人走、不跟着书走），不进书、不进作品包导出。
 - **一轮里**：开跑那一刻取一次（`active_persona`），整轮用这一份；关着、开着没选、选的那一个找不到：`None`，这一轮和没有这个功能时完全一样
   （不多发请求、主请求一字不变、不写 `round_persona`）。
@@ -37,11 +39,7 @@ PERSONA_EVENT = "navelstar.persona"
 
 # 上限（单子「存储和接口」）：超了 422 `invalid_persona`。按字数（Python 的字符个数）算，前后空白不算。
 NAME_MAX = 20
-PERSONALITY_MAX = 200
-TONE_MAX = 200
-CATCHPHRASES_MAX = 10
-CATCHPHRASE_MAX = 30
-NOTES_MAX = 1000
+DESCRIPTION_MAX = 2000
 
 # 一轮的人设改写落库的状态（`collab.round_persona.status`）。`skipped` 只在事件里出现：这一轮没有回复文字、或者主请求出错了，不改写、不落库。
 OK = "ok"
@@ -60,11 +58,8 @@ STATUS_MESSAGES: dict[str, str] = {
 NAME_EMPTY = "请输入人设名称。"
 NAME_TOO_LONG = f"人设名称不能超过 {NAME_MAX} 个字。"
 NAME_TAKEN = "已有同名的人设。"
-PERSONALITY_TOO_LONG = f"性格不能超过 {PERSONALITY_MAX} 个字。"
-TONE_TOO_LONG = f"语气不能超过 {TONE_MAX} 个字。"
-TOO_MANY_CATCHPHRASES = f"口头禅最多 {CATCHPHRASES_MAX} 条。"
-CATCHPHRASE_TOO_LONG = f"每条口头禅不能超过 {CATCHPHRASE_MAX} 个字。"
-NOTES_TOO_LONG = f"补充说明不能超过 {NOTES_MAX} 个字。"
+DESCRIPTION_EMPTY = "请输入人设描述。"
+DESCRIPTION_TOO_LONG = f"人设描述不能超过 {DESCRIPTION_MAX} 个字。"
 NOT_FOUND = "找不到这个人设，可能已被删除。"
 
 # 改写那一次：等服务商开口、等下一块字，各最多等这么久（秒），过了算超时（`failed`）。不设总时长：原回复长、改写也长，只要一直在出字就等。
@@ -79,7 +74,7 @@ REWRITE_INSTRUCTIONS = """你负责给写作软件里的 AI 协作助手换一�
 1. 只改说法，不改内容。原回复里的事实、判断、建议、步骤、数字、人名、地名、章节名和段号，一样都不能增加、删去或改动；原回复没说的事不要补，原回复没说做过的事不要说成做过。
 2. 原回复里用「」『』“”括起来的文字，以及以 > 开头的行，是引用的原文或界面上的名称，必须一字不差地照抄，连标点都不能改。
 3. 不要写作品正文，不要替作者改稿。原回复里如果有作品正文的片段，照原样保留。
-4. 口头禅自然地用上一两处即可，不要每句都加；性格和语气体现在措辞和语气上。
+4. 人设描述里提到的口头禅、语气词，自然地用上一两处即可，不要每句都加；性格和语气体现在措辞上。
 5. 不要提到人设、扮演或改写这件事，不要加开场白或结束语，直接给出改写后的回复。
 6. 沿用原回复的格式（分段、列表、标题）。"""
 
@@ -109,12 +104,8 @@ def _stored_item(raw: Any) -> dict[str, Any] | None:
     """存着的一个人设，只留认得的几格（手改坏了的、缺 id / 名称的整个不要）。"""
     if not isinstance(raw, Mapping) or not isinstance(raw.get("id"), str) or not raw["id"] or not _text(raw.get("name")):
         return None
-    phrases = raw.get("catchphrases")
     return {
-        "id": raw["id"], "name": _text(raw.get("name")),
-        "personality": _text(raw.get("personality")), "tone": _text(raw.get("tone")),
-        "catchphrases": [one.strip() for one in phrases if isinstance(one, str) and one.strip()] if isinstance(phrases, list) else [],
-        "notes": _text(raw.get("notes")),
+        "id": raw["id"], "name": _text(raw.get("name")), "description": _text(raw.get("description")),
         "updatedAt": raw["updatedAt"] if isinstance(raw.get("updatedAt"), str) else "",
     }
 
@@ -149,26 +140,17 @@ def active_persona() -> dict[str, Any] | None:
 
 
 def checked_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
-    """新建 / 编辑时作者填的那几格：去掉前后空白、口头禅去掉空的那几条，再核上限。不过关抛 `PersonaError`（上屏的那一句）。"""
-    name = _text(fields.get("name"))
-    phrases = [one.strip() for one in fields.get("catchphrases") or [] if isinstance(one, str) and one.strip()]
-    values = {"name": name, "personality": _text(fields.get("personality")), "tone": _text(fields.get("tone")),
-              "catchphrases": phrases, "notes": _text(fields.get("notes"))}
+    """新建 / 编辑时作者填的两格（名称、人设描述）：去掉前后空白再核（都必填、有上限）。不过关抛 `PersonaError`（上屏的那一句）。"""
+    name, description = _text(fields.get("name")), _text(fields.get("description"))
     if not name:
         raise PersonaError(NAME_EMPTY)
     if len(name) > NAME_MAX:
         raise PersonaError(NAME_TOO_LONG)
-    if len(values["personality"]) > PERSONALITY_MAX:
-        raise PersonaError(PERSONALITY_TOO_LONG)
-    if len(values["tone"]) > TONE_MAX:
-        raise PersonaError(TONE_TOO_LONG)
-    if len(phrases) > CATCHPHRASES_MAX:
-        raise PersonaError(TOO_MANY_CATCHPHRASES)
-    if any(len(one) > CATCHPHRASE_MAX for one in phrases):
-        raise PersonaError(CATCHPHRASE_TOO_LONG)
-    if len(values["notes"]) > NOTES_MAX:
-        raise PersonaError(NOTES_TOO_LONG)
-    return values
+    if not description:
+        raise PersonaError(DESCRIPTION_EMPTY)
+    if len(description) > DESCRIPTION_MAX:
+        raise PersonaError(DESCRIPTION_TOO_LONG)
+    return {"name": name, "description": description}
 
 
 def _name_taken(items: Sequence[Mapping[str, Any]], name: str, except_id: str | None = None) -> bool:
@@ -287,18 +269,9 @@ def missing_quotes(original: str, rewritten: str) -> list[str]:
 
 
 def rewrite_prompt(persona: Mapping[str, Any], user_message: str, original: str) -> str:
-    """改写那一次 user 那一条：人设（空的那几格不写）、作者这一轮那句话、原回复。"""
-    lines = ["【人设】", f"名称：{persona['name']}"]
-    if persona.get("personality"):
-        lines.append(f"性格：{persona['personality']}")
-    if persona.get("tone"):
-        lines.append(f"语气：{persona['tone']}")
-    if persona.get("catchphrases"):
-        lines.append("口头禅：" + "；".join(persona["catchphrases"]))
-    if persona.get("notes"):
-        lines.append(f"补充说明：{persona['notes']}")
-    lines += ["", "【作者这一轮说的话】", user_message, "", "【原回复】", original]
-    return "\n".join(lines)
+    """改写那一次 user 那一条：人设（名称、人设描述）、作者这一轮那句话、原回复。"""
+    return "\n".join(["【人设】", f"名称：{persona['name']}", "人设描述：", str(persona.get("description") or ""), "",
+                      "【作者这一轮说的话】", user_message, "", "【原回复】", original])
 
 
 @cache
@@ -390,10 +363,9 @@ class PersonaRound:
             yield self.skipped()
             return
         yield event({"phase": "writing"})
+        # 用的是这一轮的对话模型（`configured_model` 每一轮新造一个）。这一轮已经存进库了（`on_complete` 在这之前），这一次真发出去的思考深度不会记进
+        # 这一轮的 `round_model`；~~照 `writer.stream_prose` 那样事后把它从 `sent_efforts` 里删掉~~：那边是在存之前跑的，这边删了也没人看得见。
         writer = Agent(self.model, instructions=REWRITE_INSTRUCTIONS, output_type=str, retries=0)
-        # 用的是这一轮的对话模型：这一次真发出去的思考深度不记进对话那一轮的 `round_model`（同 `writer.stream_prose`）。
-        efforts = self.model.__dict__.setdefault("sent_efforts", []) if hasattr(self.model, "__dict__") else None
-        sent_before = len(efforts) if efforts is not None else 0
         started = time.monotonic()
         pieces: list[str] = []
         responses: list[Any] = []
@@ -417,7 +389,6 @@ class PersonaRound:
             rewritten = "".join(pieces).strip()
             status = (FAILED if not rewritten else QUOTE_CHANGED if missing_quotes(original, rewritten) else OK)
         except asyncio.CancelledError:
-            self._finish(efforts, sent_before)
             self._record(FAILED, "".join(pieces).strip(), original, self._usage(responses, _ms(started)))
             raise
         except Exception as error:  # noqa: BLE001 —— 服务商报的错、超时、回得不合格的，一律当没生成出来、显示原回复
@@ -426,14 +397,8 @@ class PersonaRound:
             _LOG.warning("persona rewrite failed: thread=%s round=%s code=%s error=%s", self.thread_id, self.round_id,
                          run_error_code(error), type(error).__name__)
             status = FAILED
-        self._finish(efforts, sent_before)
         view = self._record(status, "".join(pieces).strip(), original, self._usage(responses, _ms(started)))
         yield event({"phase": "done", **view})
-
-    @staticmethod
-    def _finish(efforts: list[Any] | None, sent_before: int) -> None:
-        if efforts is not None:
-            del efforts[sent_before:]
 
 
 def _ms(started: float) -> int:

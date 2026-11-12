@@ -685,13 +685,10 @@ class SkillEnabledBody(StrictRequest):
 
 
 class PersonaBody(StrictRequest):
-    """新建 / 编辑一个人设（`persona.checked_fields`）：整份给。前后空白去掉、空的口头禅去掉再核上限，超了 422 `invalid_persona`（合同 `settings.limits`）。"""
+    """新建 / 编辑一个人设（`persona.checked_fields`）：名称、人设描述两格都给。前后空白去掉再核：空着、超上限 422 `invalid_persona`（合同 `settings.limits`）。"""
 
     name: str
-    personality: str = ""
-    tone: str = ""
-    catchphrases: list[str] = Field(default_factory=list)
-    notes: str = ""
+    description: str
 
 
 class PersonaEnabledBody(StrictRequest):

@@ -12,13 +12,14 @@
     ],
     "response": ["enabled", "activeId", "personas"],
     "created": ["enabled", "activeId", "personas", "id"],
-    "persona": ["id", "name", "personality", "tone", "catchphrases", "notes", "updatedAt"],
-    "body": {"PersonaBody": ["name", "personality", "tone", "catchphrases", "notes"], "PersonaEnabledBody": ["enabled"], "PersonaActiveBody": ["activeId"]},
-    "bodyNote": "PersonaBody 只有 name 必填，别的不给是空的。前后空白去掉、空的口头禅去掉以后再核上限；多给别的格 422（StrictRequest）。",
-    "limits": {"name": [1, 20], "personality": 200, "tone": 200, "catchphrases": 10, "catchphrase": 30, "notes": 1000},
+    "persona": ["id", "name", "description", "updatedAt"],
+    "personaNote": "作者 11-12 改：人设不分固定字段，只有名称 + 人设描述（自由填写）。~~personality / tone / catchphrases / notes~~。",
+    "body": {"PersonaBody": ["name", "description"], "PersonaEnabledBody": ["enabled"], "PersonaActiveBody": ["activeId"]},
+    "bodyNote": "PersonaBody 两格都必填。前后空白去掉以后再核：空着、超上限 422 invalid_persona；多给别的格 422（StrictRequest，FastAPI 的校验回包）。",
+    "limits": {"name": [1, 20], "description": [1, 2000]},
     "limitsNote": "按字数（字符个数）算。名称不能重复（编辑时和自己同名不算）。",
     "errors": {
-      "422": {"error": "invalid_persona", "detail": ["请输入人设名称。", "人设名称不能超过 20 个字。", "已有同名的人设。", "性格不能超过 200 个字。", "语气不能超过 200 个字。", "口头禅最多 10 条。", "每条口头禅不能超过 30 个字。", "补充说明不能超过 1000 个字。"]},
+      "422": {"error": "invalid_persona", "detail": ["请输入人设名称。", "人设名称不能超过 20 个字。", "已有同名的人设。", "请输入人设描述。", "人设描述不能超过 2000 个字。"]},
       "404": {"error": "persona_not_found", "detail": "找不到这个人设，可能已被删除。"},
       "note": "detail 是上屏的那一句，前端原样显示。"
     }
