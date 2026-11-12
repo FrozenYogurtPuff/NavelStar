@@ -192,8 +192,9 @@ test("B7 ⌘Z：删一张带 2 条关系的卡 → ⌘Z → 卡、描述版本�
   expect(stuckOther.concept).toBeNull();
   await pressUndo();
   // 文案单 B 段（作者 11-12 采纳的叫法表）：~~「复原不了：连带删掉的关系卡，另一头的卡已经没了」~~ → 后端 409 detail 的原因句（只改断言）。
-  // 后端只回原因句、不带动作前缀（CONTROL 11-12：前缀一律前端加），这里只比原因句。
-  await expect(undoLine).toContainText("一并删除的关系卡另一端的设定卡已被删除。");
+  // 后端只回原因句、不带动作前缀（CONTROL 11-12：前缀一律前端加）——屏幕上是前端拼的整句「撤回删除失败：{原因}」，前缀只一层。
+  await expect(undoLine).toContainText("撤回删除失败：一并删除的关系卡另一端的设定卡已被删除。");
+  await expect(undoLine).not.toContainText("撤回删除失败：撤回删除失败：");
   expect(readConceptSetFromDisk(world.packagePath, "k1", related)).toEqual(stuck);
   expect(readConceptSetFromDisk(world.packagePath, "k5", []).concept).toBeNull();
   await expect(row).toHaveCount(0);
