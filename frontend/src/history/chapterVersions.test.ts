@@ -113,7 +113,7 @@ describe("那一份里有没有这一章", () => {
 
   it("契约说在场却没带正文时如实说，不拿空串去写（那会把这一章写成空的）", () => {
     const view = chapterTakeBackView(loaded(detail({ versionId: "v1", text: null })));
-    expect(view).toEqual({ state: "nothing", message: "这一份里没有回这一章的正文，读不出来。" });
+    expect(view).toEqual({ state: "nothing", message: "这一份里没有这一章的正文，读不出来。" });
   });
 
   /**

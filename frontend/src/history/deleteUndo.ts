@@ -92,4 +92,5 @@ export const undoDeleteLabel = (label: string): string => `撤回删除「${labe
 export const undoneLine = (label: string): string => `「${label}」已恢复。`;
 /** 删除那一笔没存上（回滚了）：东西本来就还在。 */
 export const notDeletedLine = (label: string): string => `删除「${label}」没有保存成功，它还在。`;
-export const undoFailedLine = (detail: string): string => `没能撤回：${detail}`;
+/** 撤回失败那一句的前缀（同 `timeline.ts` 的 `RESTORE_FAILED`，后面接 `actionFailedLine` 那一句原因）。 */
+export const UNDO_FAILED = "没能撤回：";

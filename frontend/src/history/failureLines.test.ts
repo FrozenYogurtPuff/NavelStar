@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+import type { WriteFailure } from "../api/writes";
+import { chapterTakeBackOutcomeMessage, chapterTakeBackView } from "./chapterVersions";
+import { UNDO_FAILED } from "./deleteUndo";
+import { TAKE_BACK_FAILED } from "./itemTakeBack";
+import { RESTORE_FAILED } from "./timeline";
+import {
+  actionFailedLine,
+  actionFailureReason,
+  endSentence,
+  failedLine,
+  GENERIC_FAILURE_SENTENCE,
+  historyListView,
+  reasonOf,
+  restoreConfirmView,
+  restoreOutcomeMessage,
+  saveOutcomeMessage,
+} from "./versions";
+
+/**
+ * 失败句（单 copy-pass A 段第 1–3 条）：
+ * - 拿回删掉的东西 / 撤回删除 / 只拿回这一样三处走同一个函数（`actionFailedLine`）：前缀 + 后端那一句，不叠「服务返回了错误：」。
+ * - 两个句号的守卫：原因句自带「。」时不再补一个。拼出来的每一句里都没有「。。」。
+ * - 英文不上屏：`invalid_request` / `invalid_package` 的 detail 纯 ASCII 时说通用一句。
+ */
+
+const fail = (kind: string, detail: string): WriteFailure => ({ kind, detail });
+const SENTENCE = "复原不了：连带删掉的关系卡，另一头的卡已经没了";
+const NOW = new Date("2026-11-12T10:00:00");
+
+describe("三处的失败原因：后端那一句原样", () => {
+  it("409 带中文 detail：原样，不叠「服务返回了错误：」", () => {
+    for (const kind of ["already_modified", "cannot_take_back", "already_restored", "http_409"]) {
+      expect(actionFailureReason(fail(kind, SENTENCE))).toBe(SENTENCE);
+    }
+  });
+
+  it("三处同一个 409：只差前缀", () => {
+    const failure = fail("already_modified", SENTENCE);
+    expect(actionFailedLine(RESTORE_FAILED, failure)).toBe(`没能拿回：${SENTENCE}。`);
+    expect(actionFailedLine(UNDO_FAILED, failure)).toBe(`没能撤回：${SENTENCE}。`);
+    expect(actionFailedLine(TAKE_BACK_FAILED, failure)).toBe(`没能拿回：${SENTENCE}。`);
+  });
+
+  it("404 后端给了中文（这条删除记录已经不在了）：原样；给的是英文：「它已经不在了」", () => {
+    expect(actionFailedLine(UNDO_FAILED, fail("not_found", "这条删除记录已经不在了。"))).toBe("没能撤回：这条删除记录已经不在了。");
+    expect(actionFailedLine(RESTORE_FAILED, fail("not_found", "history version does not exist"))).toBe("没能拿回：它已经不在了。");
+  });
+
+  it("后端说的是英文、或者什么都没说：通用一句，不摆英文", () => {
+    expect(actionFailedLine(TAKE_BACK_FAILED, fail("invalid_package", "beat ranges must not overlap"))).toBe(`没能拿回：${GENERIC_FAILURE_SENTENCE}`);
+    expect(actionFailedLine(UNDO_FAILED, fail("http_500", ""))).toBe(`没能撤回：${GENERIC_FAILURE_SENTENCE}`);
+  });
+
+  it("连不上：照 reasonOf 那一句", () => {
+    expect(actionFailedLine(RESTORE_FAILED, fail("unreachable", "Failed to fetch"))).toBe("没能拿回：连不上本机服务（后端没起来？）。");
+  });
+});
+
+describe("英文不上屏：reasonOf 的 invalid_request / invalid_package", () => {
+  it("纯 ASCII 的 detail 换通用一句；有中文的照旧原样", () => {
+    expect(reasonOf(fail("invalid_package", "manual history label is required"))).toBe(GENERIC_FAILURE_SENTENCE);
+    expect(reasonOf(fail("invalid_request", "bad request"))).toBe(GENERIC_FAILURE_SENTENCE);
+    expect(reasonOf(fail("invalid_package", "这一份的快照里没有书"))).toBe("这一份的快照里没有书");
+  });
+});
+
+describe("两个句号的守卫", () => {
+  it("endSentence：没有句末标点补一个，有了就不补", () => {
+    expect(endSentence("它已经不在了")).toBe("它已经不在了。");
+    expect(endSentence("时间线的响应形状不对。")).toBe("时间线的响应形状不对。");
+    expect(endSentence("真的吗？")).toBe("真的吗？");
+    expect(failedLine("删除记录暂时读不出来：", "时间线的响应形状不对。")).toBe("删除记录暂时读不出来：时间线的响应形状不对。");
+  });
+
+  /** 各种失败喂给每一个拼失败句的地方：原因句自带句号的（回包形状不对、通用一句）、不带的、后端中文的、英文的。 */
+  const FAILURES: WriteFailure[] = [
+    fail("invalid_response", "这一样的历史的响应形状不对。"),
+    fail("invalid_package", "manual history label is required"),
+    fail("not_found", "no such version"),
+    fail("not_found", "这条删除记录已经不在了。"),
+    fail("already_modified", SENTENCE),
+    fail("http_500", "Internal Server Error"),
+    fail("unreachable", ""),
+  ];
+  const INLINE_PREFIXES = ["没能改名：", "没能删掉这一份：", "看不出比最近一份改了什么：", "删除记录暂时读不出来：", "读不出这一条的前后：", "比不出来：", "读不出这一样的历史：", "预览失败："];
+
+  it("拼出来的失败句里没有「。。」", () => {
+    const lines: string[] = [];
+    for (const failure of FAILURES) {
+      const failed = { ok: false as const, failure };
+      for (const prefix of [RESTORE_FAILED, UNDO_FAILED, TAKE_BACK_FAILED]) lines.push(actionFailedLine(prefix, failure));
+      for (const prefix of INLINE_PREFIXES) lines.push(failedLine(prefix, reasonOf(failure)));
+      lines.push(saveOutcomeMessage(failed));
+      lines.push(restoreOutcomeMessage(failed, { source: "manual", label: "早上" }, null, NOW));
+      const list = historyListView(failed, NOW, "all");
+      if (list.state === "unavailable") lines.push(list.message);
+      const confirm = restoreConfirmView(failed, NOW);
+      if (confirm.state === "gone" || confirm.state === "unavailable") lines.push(confirm.message);
+      const chapter = chapterTakeBackView(failed);
+      if (chapter.state !== "loading" && chapter.state !== "ready") lines.push(chapter.message);
+      lines.push(chapterTakeBackOutcomeMessage(failed, { source: "manual", label: "早上" }, null, [], NOW));
+    }
+    expect(lines.length).toBeGreaterThan(100);
+    expect(lines.filter((line) => line.includes("。。"))).toEqual([]);
+  });
+});

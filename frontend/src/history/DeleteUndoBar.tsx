@@ -7,13 +7,14 @@ import { blockedBefore, settleBeforeLeaving } from "../packages/library";
 import { useLiveLock, useSession } from "../session";
 import { useCollabDockRoot } from "../variants/collabDockRoot";
 import { useWorldUndo } from "../variants/worldUndo";
+import { actionFailedLine } from "./versions";
 import {
   deletedLine,
   dropDeleteUndo,
   notDeletedLine,
   resetDeleteUndo,
   undoDeleteLabel,
-  undoFailedLine,
+  UNDO_FAILED,
   undoneLine,
   useLatestDelete,
   type DeleteUndoEntry,
@@ -75,7 +76,7 @@ export function DeleteUndoBar() {
     const answered = await restoreTombstone(id);
     if (!answered.ok) {
       setBusy(false);
-      setNote(undoFailedLine(answered.failure.detail));
+      setNote(actionFailedLine(UNDO_FAILED, answered.failure));
       return;
     }
     await session.reloadWork();

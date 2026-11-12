@@ -1,6 +1,6 @@
 import type { ChapterHistoryDetail, ChapterTakeBackResponse, Fetched, HistorySource } from "../api/writes";
 import { manuscriptCharacterCount } from "../manuscript";
-import { listedAs, reasonOf, versionTitle } from "./versions";
+import { failedLine, listedAs, reasonOf, versionTitle } from "./versions";
 
 /**
  * 「只拿回这一章」背后的判断，一条 React 都不含——和 `versions.ts` 同一个分法、同一个理由：界面点得动、判断验不动。
@@ -80,7 +80,7 @@ export function chapterTakeBackView(
     }
     return {
       state: "unavailable",
-      message: `读不出这一份里的这一章：${reasonOf(load.failure)}。你的稿子没有变。`,
+      message: `${failedLine("读不出这一份里的这一章：", reasonOf(load.failure))}你的稿子没有变。`,
     };
   }
 
@@ -95,7 +95,7 @@ export function chapterTakeBackView(
     return { state: "nothing", message: "那时还没有这一章，没有可拿回的正文。" };
   }
   if (detail.text === null) {
-    return { state: "nothing", message: "这一份里没有回这一章的正文，读不出来。" };
+    return { state: "nothing", message: "这一份里没有这一章的正文，读不出来。" };
   }
   return { state: "ready", text: detail.text };
 }
@@ -179,9 +179,9 @@ export function chapterTakeBackOutcomeMessage(
   if (!result.ok) {
     if (result.failure.kind === "not_found") return "没能拿回：那一份或者这一章已经不在了。这一章一个字都没动。";
     if (result.failure.kind === "invalid_response") {
-      return `拿回那一下的回包读不懂（${reasonOf(result.failure)}），说不准拿回了没有；屏幕上已经照书里现在的样子重读。`;
+      return `拿回那一下的回包读不懂（${reasonOf(result.failure).replace(/。$/, "")}），说不准拿回了没有；屏幕上已经照书里现在的样子重读。`;
     }
-    return `没能拿回：${reasonOf(result.failure)}。这一章一个字都没动。`;
+    return `${failedLine("没能拿回：", reasonOf(result.failure))}这一章一个字都没动。`;
   }
   const target = `已拿回「${versionTitle(restored)}」里的这一章`;
   const said =

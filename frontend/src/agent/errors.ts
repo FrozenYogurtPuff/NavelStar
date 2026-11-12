@@ -1,3 +1,4 @@
+import { GENERIC_FAILURE_SENTENCE } from "../history/versions";
 import { AUTO_RETRIED_PREFIX } from "./autoRetry";
 
 /**
@@ -183,11 +184,14 @@ export function classifyChatFailure(status: number | null, body: unknown): ChatF
     };
   }
 
+  // 没有 detail 时不摆后端那个英文 error 码（单 copy-pass A 段第 3 条），说通用一句、码收进「详情」；连码都没有才说状态码。
+  const code = errorCodeOf(body);
   return {
     kind: "other",
-    message: detail ?? errorCodeOf(body) ?? `服务返回了 ${status}。`,
+    message: detail ?? (code !== null ? GENERIC_FAILURE_SENTENCE : `服务返回了 ${status}。`),
     remedy: null,
     disablesChat: false,
+    detail: detail === null && code !== null ? code : undefined,
   };
 }
 
@@ -231,12 +235,14 @@ function rawAutoRetried(event: { rawEvent?: unknown }): boolean {
  */
 export function classifyRunError(event: { message?: unknown; code?: unknown; rawEvent?: unknown }): ChatFailure {
   const detail = rawDetailOf(event);
-  const message = typeof event.message === "string" && event.message !== "" ? event.message : "Run failed";
+  const said = typeof event.message === "string" && event.message !== "" ? event.message : null;
   const retried = rawAutoRetried(event) ? AUTO_RETRIED_PREFIX : "";
   if (isRunErrorCode(event.code)) {
-    return { kind: event.code, message: `${retried}${RUN_ERROR_SENTENCES[event.code]}`, remedy: null, disablesChat: false, detail: detail ?? message };
+    return { kind: event.code, message: `${retried}${RUN_ERROR_SENTENCES[event.code]}`, remedy: null, disablesChat: false, detail: detail ?? said };
   }
-  return { kind: "other", message: `${retried}${UNKNOWN_FAILURE_PREFIX}${message}`, remedy: UNKNOWN_FAILURE_REMEDY, disablesChat: false, detail };
+  // 后端一句话都没给：说通用一句（单 copy-pass A 段第 3 条，~~「这一轮没有说完：Run failed」~~）。给了的照旧摆原文（认不出的不编）。
+  if (said === null) return { kind: "other", message: `${retried}${GENERIC_FAILURE_SENTENCE}`, remedy: null, disablesChat: false, detail };
+  return { kind: "other", message: `${retried}${UNKNOWN_FAILURE_PREFIX}${said}`, remedy: UNKNOWN_FAILURE_REMEDY, disablesChat: false, detail };
 }
 
 /** `@ag-ui/client` 校验器那几句的开头（`verifyEvents`）：同一份包里没认出 `AGUIError` 的类时，照话认。 */

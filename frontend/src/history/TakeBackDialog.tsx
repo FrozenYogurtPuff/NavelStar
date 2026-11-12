@@ -14,12 +14,12 @@ import {
   previewTakeBack,
   takeBack,
   takeBackActionLine,
-  takeBackFailedLine,
+  TAKE_BACK_FAILED,
   takenBackLine,
   type HistoryKind,
   type TakeBackPreview,
 } from "./itemTakeBack";
-import { reasonOf } from "./versions";
+import { actionFailedLine, failedLine, reasonOf } from "./versions";
 
 /**
  * 「只拿回这一样」的确认框（单 31 第二步 ②；话和路在 `itemTakeBack.ts`）：先给作者看会变什么（同「只拿回这一章」的确认），牵连的那几样列出来让作者勾。
@@ -99,7 +99,7 @@ export function TakeBackDialog({
       await refresh();
       return;
     }
-    setNote(takeBackFailedLine(outcome.kind === "cannot" ? outcome.detail : reasonOf(outcome.failure)));
+    setNote(actionFailedLine(TAKE_BACK_FAILED, outcome.failure));
   };
 
   return createPortal(
@@ -118,7 +118,7 @@ export function TakeBackDialog({
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
           {load === null && <p className="text-[13px] text-[#a0958a]">正在预览…</p>}
-          {load !== null && !load.ok && <p className="text-[13px] text-[#9a5a00]">预览失败：{reasonOf(load.failure)}</p>}
+          {load !== null && !load.ok && <p className="text-[13px] text-[#9a5a00]">{failedLine("预览失败：", reasonOf(load.failure))}</p>}
           {preview !== null && preview.action !== "none" && <DetailFields detail={preview.detail} />}
           {preview !== null && preview.needs.length > 0 && (
             <div data-take-back-needs="" className="mt-4 rounded-lg border border-[#ece5dc] bg-white/60 px-3 py-2">

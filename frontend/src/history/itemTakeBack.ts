@@ -49,7 +49,7 @@ export async function previewTakeBack(versionId: string, kind: HistoryKind, item
 export type TakeBackOutcome =
   | { kind: "done"; done: TakeBackDone }
   | { kind: "needsMore"; detail: string }
-  | { kind: "cannot"; detail: string }
+  | { kind: "cannot"; failure: WriteFailure }
   | { kind: "failed"; failure: WriteFailure };
 
 export async function takeBack(
@@ -66,7 +66,7 @@ export async function takeBack(
       : { kind: "failed", failure: misshapen("拿回") };
   }
   if (answered.failure.kind === "needs_more") return { kind: "needsMore", detail: answered.failure.detail };
-  if (answered.failure.kind === "cannot_take_back") return { kind: "cannot", detail: answered.failure.detail };
+  if (answered.failure.kind === "cannot_take_back") return { kind: "cannot", failure: answered.failure };
   return { kind: "failed", failure: answered.failure };
 }
 
@@ -115,7 +115,8 @@ export const needUnavailable = (need: Pick<TakeBackNeed, "why">): string => `这
 export function takenBackLine(name: string, also: number): string {
   return `已拿回「${name}」${also > 0 ? `（连同 ${also} 样）` : ""}。拿回之前的样子存在历史里「还原前」那一份。`;
 }
-export const takeBackFailedLine = (detail: string): string => `没能拿回：${detail}`;
+/** 拿回失败那一句的前缀（同 `timeline.ts` 的 `RESTORE_FAILED`，后面接 `actionFailedLine` 那一句原因）。 */
+export const TAKE_BACK_FAILED = "没能拿回：";
 
 /** 「这一样的历史」里每一份那一行的状态。 */
 export function itemVersionLine(version: Pick<ItemVersion, "readable" | "presence" | "change">): string {

@@ -106,7 +106,8 @@ export function deletionByLine(entry: Pick<TimelineDeletion, "by" | "proposal">)
 export const RESTORE_DELETION = "拿回";
 export const RESTORING_DELETION = "正在拿回…";
 export const restoredLine = (title: string): string => `${title}已拿回。`;
-export const restoreFailedLine = (detail: string): string => `没能拿回：${detail}`;
+/** 拿回失败那一句的前缀（单 copy-pass A 段第 1 条：后面接 `actionFailedLine` 那一句原因，三处同一个函数）。 */
+export const RESTORE_FAILED = "没能拿回：";
 export const ALREADY_RESTORED = "已拿回";
 /** 按名字搜那一格（存档的名字、删除的名字和连带删掉的名字）。 */
 export const TIMELINE_SEARCH_PLACEHOLDER = "按名字搜索";

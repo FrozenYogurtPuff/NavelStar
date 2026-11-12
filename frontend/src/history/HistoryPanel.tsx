@@ -25,6 +25,7 @@ import {
   type HistoryRestoreImpact,
   type HistoryChange,
   type HistoryRestoreResponse,
+  type WriteFailure,
   restoreTombstone,
 } from "../api/writes";
 import { UNDO_CONFIRM } from "../agent/ChangeListPanel";
@@ -37,7 +38,7 @@ import {
   deletionTitle,
   fetchDeletions,
   mergeTimeline,
-  restoreFailedLine,
+  RESTORE_FAILED,
   restoredLine,
   sectionCountLine,
   type TimelineDeletion,
@@ -74,9 +75,11 @@ import {
   type SummaryLine,
 } from "./historyChanges";
 import {
+  actionFailedLine,
   canSave,
   clockLabel,
   defaultSaveLabel,
+  failedLine,
   fullClock,
   historyListView,
   HISTORY_TITLE,
@@ -1161,23 +1164,23 @@ export function HistoryPanel({
     const title = deletionTitle(entry);
     if (proposal !== null) {
       const end = await session.undoRemote(proposal.itemId, []);
-      if (!end.sent) setNotice(restoreFailedLine("refusal" in end ? end.refusal.why : end.failure));
-      else if (end.response.outcome !== "reverted") setNotice(restoreFailedLine(end.response.why ?? "撤不回这一条。"));
+      if (!end.sent) setNotice(failedLine(RESTORE_FAILED, "refusal" in end ? end.refusal.why : end.failure));
+      else if (end.response.outcome !== "reverted") setNotice(failedLine(RESTORE_FAILED, end.response.why ?? "撤不回这一条。"));
       else setNotice(restoredLine(title));
     } else {
       // 先拿回作者勾上的那几条依赖（按列出来的先后），一条没成就停，说那一句；都成了再拿回这一条。拿回过一条就整份重读。
-      let failed: string | null = null;
+      let failed: WriteFailure | null = null;
       let restoredAny = false;
       for (const id of [...dependencies, entry.tombstoneId]) {
         const answered = await restoreTombstone(id);
         if (!answered.ok) {
-          failed = reasonOf(answered.failure);
+          failed = answered.failure;
           break;
         }
         restoredAny = true;
       }
       if (restoredAny) await session.reloadWork();
-      setNotice(failed === null ? restoredLine(title) : restoreFailedLine(failed));
+      setNotice(failed === null ? restoredLine(title) : actionFailedLine(RESTORE_FAILED, failed));
     }
     await refreshAfterChange();
     setBusy(false);
@@ -1186,7 +1189,7 @@ export function HistoryPanel({
   const rename = async (version: HistoryRow, label: string): Promise<boolean> => {
     const result = await renameHistoryVersion(version.id, label);
     if (!result.ok) {
-      setNotice(`没能改名：${reasonOf(result.failure)}。`);
+      setNotice(failedLine("没能改名：", reasonOf(result.failure)));
       return false;
     }
     setLoad((held) =>
@@ -1210,7 +1213,7 @@ export function HistoryPanel({
     const result = await deleteHistoryVersion(version.id);
     setConfirming(null);
     if (!result.ok) {
-      setNotice(`没能删掉这一份：${reasonOf(result.failure)}。`);
+      setNotice(failedLine("没能删掉这一份：", reasonOf(result.failure)));
       setBusy(false);
       await reload();
       return;
@@ -1375,7 +1378,7 @@ export function HistoryPanel({
           <p className="mt-6 text-[13px] text-[#a1968b]">正在比现在和最近一份…</p>
         ) : !current.ok ? (
           <p className="mt-6 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-6 text-[#9a5a00]">
-            看不出比最近一份改了什么：{reasonOf(current.failure)}。存还是照常能存。
+            {failedLine("看不出比最近一份改了什么：", reasonOf(current.failure))}存还是照常能存。
           </p>
         ) : current.value.latestId === null ? (
           <p className="mt-6 text-[13px] text-[#a1968b]">还没有存下任何一份，没有可比的。</p>
@@ -1597,7 +1600,6 @@ export function HistoryPanel({
                             <DeletionRow
                               key={`deletion:${item.entry.tombstoneId}`}
                               entry={item.entry}
-                              now={now}
                               selected={pickedEntry?.tombstoneId === item.entry.tombstoneId}
                               onPick={() => {
                                 setItemView(null);
@@ -1639,7 +1641,7 @@ export function HistoryPanel({
                 )}
                 {deletions !== null && !deletions.ok && (filter === "all" || filter === "deleted") && (
                   <p className="mx-4 mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[12px] leading-5 text-[#9a5a00]">
-                    删除记录暂时读不出来：{reasonOf(deletions.failure)}。
+                    {failedLine("删除记录暂时读不出来：", reasonOf(deletions.failure))}
                   </p>
                 )}
                 {(view.state === "ready" || view.state === "empty") && (

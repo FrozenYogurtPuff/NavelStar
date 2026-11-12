@@ -12,7 +12,7 @@ import {
   restoreWithDependencies,
   type TimelineDeletion,
 } from "./timeline";
-import { clockLabel } from "./versions";
+import { clockLabel, rowClock } from "./versions";
 
 /**
  * 时间线上的删除那一种（单 31 第一步；话在 `timeline.ts`）：列表里一行、右边的详情。
@@ -21,12 +21,10 @@ import { clockLabel } from "./versions";
  */
 export function DeletionRow({
   entry,
-  now,
   selected,
   onPick,
 }: {
   entry: TimelineDeletion;
-  now: Date;
   selected: boolean;
   onPick: () => void;
 }) {
@@ -39,7 +37,8 @@ export function DeletionRow({
       className={`mx-2 mb-1 block rounded-lg px-2.5 py-2 transition ${selected ? "bg-white ring-1 ring-[#e6d8c2]" : "cursor-pointer hover:bg-white/70"}`}
     >
       <span className="flex items-center gap-2">
-        <span className="w-10 shrink-0 text-[12px] tabular-nums text-[#a1968b]">{clockLabel(entry.at, now)}</span>
+        {/* 同存档那一行只写钟点（`rowClock`）：日期在这一段的抬头上（单 copy-pass A 段第 5 条，~~`clockLabel`「今天 02:10」，窄栏里折成两行~~）。 */}
+        <span className="w-10 shrink-0 text-[12px] tabular-nums text-[#a1968b]">{rowClock(entry.at)}</span>
         <span data-row-title className="min-w-0 truncate text-[13px] text-[#3f3934]">
           <span className="text-[#a66060]">已删除</span> · {deletionTitle(entry)}
         </span>

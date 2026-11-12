@@ -406,7 +406,8 @@ export function reasonOf(failure: WriteFailure): string {
       return "它的快照读不出来，文件可能损坏";
     case "invalid_request":
     case "invalid_package":
-      return failure.detail;
+      // 后端这两种的 detail 多半是英文（`manual history label is required` 之类）：纯 ASCII 的不上屏，换通用一句（单 copy-pass A 段第 3 条）。
+      return isAscii(failure.detail) ? GENERIC_FAILURE_SENTENCE : failure.detail;
     case "invalid_response":
       return failure.detail;
     default: {
@@ -416,6 +417,42 @@ export function reasonOf(failure: WriteFailure): string {
         : `服务返回了 ${status}：${failure.detail}`;
     }
   }
+}
+
+/** 一个字都不是中文（全在 ASCII 里）：后端那句英文原样摆出来作者看不懂。 */
+export const isAscii = (text: string): boolean => /^[\x00-\x7f]*$/.test(text);
+
+/** 认不出、又没有中文可说时的那一句（单 copy-pass A 段第 3 条的例句）。协作栏那一侧同一句（`agent/errors.ts`）。 */
+export const GENERIC_FAILURE_SENTENCE = "请求失败，请重试。";
+
+/**
+ * 句末补一个句号；已经有句末标点就不补（单 copy-pass A 段第 2 条：两个句号）。
+ * 原因句有的自带「。」（回包形状不对那一类 `…的响应形状不对。`、上面那句通用的），有的不带（「它已经不在了」、后端那几句）：拼的那一处不该猜。
+ */
+export function endSentence(text: string): string {
+  return /[。！？]$/.test(text) ? text : `${text}。`;
+}
+
+/** 失败句：「{前缀}{原因}」收成一句，句号只有一个（`endSentence`）。 */
+export function failedLine(prefix: string, reason: string): string {
+  return endSentence(`${prefix}${reason}`);
+}
+
+/**
+ * 拿回删掉的东西 / 撤回删除 / 只拿回这一样失败时的原因（单 copy-pass A 段第 1 条：三处走同一个函数）：后端那一句原样，
+ * **不叠「服务返回了错误：」**——那三处的 409（`already_modified`、`cannot_take_back`……）detail 本来就是一句给作者看的话。
+ * 后端没给中文的（英文、空的）不原样摆，退到 `reasonOf` 那几句通用的。
+ */
+export function actionFailureReason(failure: WriteFailure): string {
+  if (failure.kind === "unreachable") return reasonOf(failure);
+  if (failure.detail !== "" && !isAscii(failure.detail)) return failure.detail;
+  if (failure.kind === "not_found" || failure.kind === "invalid_snapshot" || failure.kind === "invalid_response") return reasonOf(failure);
+  return GENERIC_FAILURE_SENTENCE;
+}
+
+/** 那三处的失败句：「{前缀}{后端那一句}。」前缀照各处的动作（「没能拿回：」「没能撤回：」）。 */
+export function actionFailedLine(prefix: string, failure: WriteFailure): string {
+  return failedLine(prefix, actionFailureReason(failure));
 }
 
 // ---------------------------------------------------------------------------
@@ -469,7 +506,7 @@ export function historyListView(
   if (!load.ok) {
     return {
       state: "unavailable",
-      message: `${HISTORY_TITLE}暂时不可用：${reasonOf(load.failure)}。你照常写，写入不受影响。`,
+      message: `${failedLine(`${HISTORY_TITLE}暂时不可用：`, reasonOf(load.failure))}你照常写，写入不受影响。`,
     };
   }
   const sections = historyTimeline(load.value, now, filter, chapterId);
@@ -518,7 +555,7 @@ export function canSave(label: string): boolean {
  * 要说为什么——输入框还开着、名字还在，作者改一改或者再按一次就是。
  */
 export function saveOutcomeMessage(result: Fetched<HistoryVersion>): string {
-  return result.ok ? "存好了。" : `没能存下这一份：${reasonOf(result.failure)}。`;
+  return result.ok ? "存好了。" : failedLine("没能存下这一份：", reasonOf(result.failure));
 }
 
 // ---------------------------------------------------------------------------
@@ -568,7 +605,7 @@ export function restoreConfirmView(
     }
     return {
       state: "unavailable",
-      message: `读不出这一份的情况：${reasonOf(load.failure)}。没有还原，作品没有变。`,
+      message: `${failedLine("读不出这一份的情况：", reasonOf(load.failure))}没有还原，作品没有变。`,
     };
   }
 
@@ -649,5 +686,5 @@ export function restoreOutcomeMessage(
   if (result.failure.kind === "not_found") {
     return "这一份刚刚被自动清理掉了，没能还原。作品没有变。";
   }
-  return `没能还原：${reasonOf(result.failure)}。作品一个字都没动。`;
+  return `${failedLine("没能还原：", reasonOf(result.failure))}作品一个字都没动。`;
 }

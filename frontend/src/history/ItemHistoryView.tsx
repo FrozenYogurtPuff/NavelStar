@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { Fetched } from "../api/writes";
 import { Glyph } from "../ui";
 import { ITEM_HISTORY, TAKE_BACK_VERSION, fetchItemHistory, itemVersionLine, type HistoryKind, type ItemHistory } from "./itemTakeBack";
-import { clockLabel, reasonOf, versionTitle } from "./versions";
+import { clockLabel, failedLine, reasonOf, versionTitle } from "./versions";
 
 /**
  * 一样东西的历史（单 31 第二步 ③：「每一章、每张卡、每个时间点、每个计划节点……能看自己在各份里的样子」）：`GET /history/item`，新的在前；
@@ -48,7 +48,7 @@ export function ItemHistoryView({
         {item !== null && <span className="ml-2 text-[15px] font-normal text-[#5c554e]">「{item.name}」</span>}
       </h3>
       {load === null && <p className="mt-4 text-[13px] text-[#a1968b]">正在读…</p>}
-      {load !== null && !load.ok && <p className="mt-4 text-[13px] text-[#9a5a00]">读不出这一样的历史：{reasonOf(load.failure)}。</p>}
+      {load !== null && !load.ok && <p className="mt-4 text-[13px] text-[#9a5a00]">{failedLine("读不出这一样的历史：", reasonOf(load.failure))}</p>}
       {item !== null && (
         <>
           <p data-item-current="" className="mt-2 text-[13px] leading-6 text-[#8d8277]">

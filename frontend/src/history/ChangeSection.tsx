@@ -23,7 +23,7 @@ import {
   gapText,
   type ChangeDirection,
 } from "./historyChanges";
-import { reasonOf } from "./versions";
+import { failedLine, reasonOf } from "./versions";
 
 /**
  * 详情里「改了什么」那一节（H2b）：取两份之间的清单（`GET /history/compare`），按类分块、块内一条一行全部摊开；点一行
@@ -147,7 +147,7 @@ function EntryDetail({ from, to, change }: { from: string; to: string; change: H
       {load === null && <Bars count={2} />}
       {load !== null && !load.ok && (
         <p className="py-1 text-[13px] leading-6 text-[#9a5a00]">
-          读不出这一条的前后：{reasonOf(load.failure)}。
+          {failedLine("读不出这一条的前后：", reasonOf(load.failure))}
         </p>
       )}
       {load !== null && load.ok && load.value.change === "unchanged" && (
@@ -233,7 +233,7 @@ export function ChangeSection({
       {load === null && <Bars count={4} />}
       {load !== null && !load.ok && (
         <p className="mt-3 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-6 text-[#9a5a00]">
-          比不出来：{reasonOf(load.failure)}。
+          {failedLine("比不出来：", reasonOf(load.failure))}
         </p>
       )}
       {load !== null && load.ok && load.value.changes.length === 0 && (

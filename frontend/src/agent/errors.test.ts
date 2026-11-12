@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { GENERIC_FAILURE_SENTENCE } from "../history/versions";
 import {
   classifyChatFailure,
+  classifyRunError,
   MODEL_NOT_CONFIGURED_SENTENCE,
   type ChatFailureKind,
 } from "./errors";
@@ -180,5 +182,29 @@ describe("失败分流", () => {
 
   it("响应体解析不出来也要有话说", () => {
     expect(classifyChatFailure(500, null).message).toBe("服务返回了 500。");
+  });
+});
+
+/** 单 copy-pass A 段第 3 条：英文不上屏。后端一句话都没给、只给了英文 error 码的那两处说通用一句，原文收进「详情」。 */
+describe("英文不上屏", () => {
+  it("RUN_ERROR 一句话都没带：通用一句（~~「这一轮没有说完：Run failed」~~），不再叫作者「再问一次」两遍", () => {
+    const failure = classifyRunError({ code: "something_new" });
+    expect(failure.message).toBe(GENERIC_FAILURE_SENTENCE);
+    expect(failure.message).not.toMatch(/[A-Za-z]/);
+    expect(failure.remedy).toBeNull();
+  });
+
+  it("自动重试过又失败、一句话都没带：前面照旧加「已自动重试 1 次。」", () => {
+    expect(classifyRunError({ rawEvent: { autoRetried: true } }).message).toBe(`已自动重试 1 次。${GENERIC_FAILURE_SENTENCE}`);
+  });
+
+  it("HTTP 失败只有 error 码、没有 detail：通用一句，码进「详情」", () => {
+    const failure = classifyChatFailure(500, { error: "internal_error" });
+    expect(failure.message).toBe(GENERIC_FAILURE_SENTENCE);
+    expect(failure.detail).toBe("internal_error");
+  });
+
+  it("后端给了 detail：照旧原样（认不出的不编）", () => {
+    expect(classifyChatFailure(409, { error: "conflict", detail: CONFLICT_SENTENCE }).message).toBe(CONFLICT_SENTENCE);
   });
 });

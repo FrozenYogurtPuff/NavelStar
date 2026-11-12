@@ -1,0 +1,143 @@
+import { mkdir } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { startSampleWorld, type World } from "./lib/world";
+
+/**
+ * 失败句（单 copy-pass A 段第 1、6 条）：同一个后端失败，在时间线「拿回」、删完底下那一条「撤回删除」、「只拿回这一样」三处，说的是同一种话——
+ * 「{前缀}{后端那一句}。」，不叠「服务返回了错误：」。撤回时后端回 404，说后端那一句（不带内部词）。
+ *
+ * 真后端、样书；只有失败的那一下用 `page.route` 回同一个 409 / 404（回包形状照后端 `{"error", "detail"}`）：三处要的是**同一个**失败，
+ * 真后端在三条路上造不出同一句。
+ *
+ * 截图在仓库的 `.tmp/failure-lines/`：同一个 409 在三处的失败句、撤回时 404 的那一句。
+ */
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SHOTS = resolve(HERE, "../../.tmp/failure-lines");
+
+const test = base.extend<{ world: World }>({
+  world: async ({}, use) => {
+    const world = await startSampleWorld();
+    try {
+      await use(world);
+    } finally {
+      await world.dispose();
+    }
+  },
+  baseURL: async ({ world }, use) => {
+    await use(world.baseURL);
+  },
+});
+test.use({ viewport: { width: 1440, height: 1000 } });
+
+/** 同一个 409：后端拿不回时那一句（be-strings 第五节的原话）。 */
+const SENTENCE = "复原不了：连带删掉的关系卡，另一头的卡已经没了";
+const CONFLICT = (error: string) => ({ status: 409, contentType: "application/json", body: JSON.stringify({ error, detail: SENTENCE }) });
+/** 撤回时那一条删除记录已经不在了：后端 404 的那一句（单 copy-pass A 段 be 第 2 条，不带「墓碑」）。 */
+const GONE_SENTENCE = "这条删除记录已经不在了。";
+
+async function api(world: World, method: string, route: string, body?: unknown): Promise<unknown> {
+  const response = await fetch(`${world.backendBase}${route}`, {
+    method,
+    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  expect(response.ok, `${method} ${route} → ${response.status} ${await response.clone().text()}`).toBe(true);
+  return response.json();
+}
+
+const acceptDialogs = (page: Page) => page.on("dialog", (dialog) => void dialog.accept());
+const undoBar = (page: Page): Locator => page.locator("[data-delete-undo]");
+
+async function openWrite(page: Page) {
+  await page.goto("/");
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await expect(page.getByRole("complementary").first()).toBeVisible();
+}
+
+async function deleteChapterInTree(page: Page, id: string) {
+  const row = page.locator(`[data-chapter-block="${id}"] [data-chapter-row]`).first();
+  await row.hover();
+  await row.getByRole("button", { name: /^删除「/ }).click();
+}
+
+async function openHistory(page: Page): Promise<Locator> {
+  if ((await page.getByRole("button", { name: "查看历史版本" }).count()) === 0) await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByRole("button", { name: "查看历史版本" }).click();
+  const history = page.getByRole("dialog", { name: "历史版本" });
+  await expect(history).toBeVisible();
+  return history;
+}
+
+async function shoot(target: Locator, name: string) {
+  await mkdir(SHOTS, { recursive: true });
+  await target.page().mouse.move(2, 2);
+  await target.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
+}
+
+/** 拿回删除那条口子（`POST /tombstones/{id}/restore`）这一下回 `answer`。 */
+async function failRestore(page: Page, answer: { status: number; contentType: string; body: string }) {
+  await page.route("**/api/tombstones/*/restore", async (route) => {
+    if (route.request().method() === "POST") await route.fulfill(answer);
+    else await route.fallback();
+  });
+}
+
+test("同一个 409，时间线「拿回」：没能拿回：{后端那一句}。", async ({ page, world }) => {
+  await api(world, "DELETE", "/chapters/c2?tombstone=1");
+  await failRestore(page, CONFLICT("already_modified"));
+  await page.goto("/");
+  const history = await openHistory(page);
+  await history.locator("[data-deletion-id]").filter({ hasText: "名册" }).click();
+  await history.locator("[data-deletion-restore]").click();
+  const notice = history.getByRole("status").first();
+  await expect(notice).toHaveText(`没能拿回：${SENTENCE}。`);
+  await shoot(history, "1-409-timeline.png");
+});
+
+test("同一个 409，删完底下那一条「撤回删除」：没能撤回：{后端那一句}。", async ({ page, world }) => {
+  acceptDialogs(page);
+  await openWrite(page);
+  await deleteChapterInTree(page, "c2");
+  await expect.poll(async () => ((await api(world, "GET", "/work")) as { chapters: { id: string }[] }).chapters.some((one) => one.id === "c2")).toBe(false);
+  await failRestore(page, CONFLICT("already_modified"));
+  await undoBar(page).getByRole("button", { name: "撤回删除「第2章 名册」", exact: true }).click();
+  await expect(undoBar(page).locator("[data-delete-undo-note]")).toHaveText(`没能撤回：${SENTENCE}。`);
+  await shoot(undoBar(page), "2-409-undo-bar.png");
+});
+
+test("同一个 409，「只拿回这一样」：没能拿回：{后端那一句}。", async ({ page, world }) => {
+  await api(world, "PUT", "/cards/concept/k1/text", { timePointId: null, text: "早上的说明。" });
+  await api(world, "POST", "/history", { label: "早上" });
+  await api(world, "PUT", "/cards/concept/k1/text", { timePointId: null, text: "现在的说明。" });
+  await page.route("**/api/history/*/take-back*", async (route) => {
+    if (route.request().method() === "POST") await route.fulfill(CONFLICT("cannot_take_back"));
+    else await route.fallback();
+  });
+  await page.goto("/");
+  const history = await openHistory(page);
+  await history.locator("[data-version-id]:not([data-version-id='current'])").filter({ hasText: "早上" }).first().click();
+  await history.getByRole("button", { name: "和当前比", exact: true }).click();
+  await history.locator('[data-change-row="concept:k1"]').click();
+  await history.locator('[data-take-back-item="concept:k1"]').click();
+  const dialog = page.getByRole("dialog", { name: "只拿回这一样" });
+  await expect(dialog.locator("[data-take-back-action]")).toBeVisible();
+  await dialog.locator("[data-take-back-run]").click();
+  await expect(dialog.locator("[data-take-back-note]")).toHaveText(`没能拿回：${SENTENCE}。`);
+  await shoot(dialog, "3-409-take-back.png");
+});
+
+test("撤回时那一条删除记录已经不在了（404）：没能撤回：{后端那一句}", async ({ page, world }) => {
+  acceptDialogs(page);
+  await openWrite(page);
+  await deleteChapterInTree(page, "c2");
+  await expect.poll(async () => ((await api(world, "GET", "/work")) as { chapters: { id: string }[] }).chapters.some((one) => one.id === "c2")).toBe(false);
+  await failRestore(page, { status: 404, contentType: "application/json", body: JSON.stringify({ error: "not_found", detail: GONE_SENTENCE }) });
+  await undoBar(page).getByRole("button", { name: "撤回删除「第2章 名册」", exact: true }).click();
+  const note = undoBar(page).locator("[data-delete-undo-note]");
+  await expect(note).toHaveText(`没能撤回：${GONE_SENTENCE}`);
+  await expect(note).not.toContainText("墓碑");
+  await shoot(undoBar(page), "4-404-undo-bar.png");
+});
