@@ -4215,8 +4215,9 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
     之间抛了），`on_error` 在 RUN_ERROR 之前发——`@ag-ui/client` 在 RUN_ERROR 之后一个事件都不收，`RUN_FINISHED` 时还开着工具调用也不收。作者点
     停止是浏览器掐断连接，之后什么都不发，不用管。存进库的那一份不经过这里。
 
-    `persona`：这一轮开着人设、选了一个（作者 11-12，单子 order-be-persona，`persona.PersonaRound`）。主请求本身一个字不变；只是它的回复文字**不当成回复
-    推给前端**（`TEXT_MESSAGE_*` 不发，字交给 `persona.take_text` 攒着；思考、工具调用照常推），开跑那一下推一条 `PERSONA_EVENT`（waiting）。主请求跑完、
+    `persona`：这一轮开着人设、选了一个（作者 11-12，单子 order-be-persona，`persona.PersonaRound`）。主请求本身一个字不变，它的回复文字照常以
+    `TEXT_MESSAGE_*` 推给前端、和没开人设时一样（作者 11-12「先显示原回复，改写好了再换掉」，单子 order-persona-3），同时交给 `persona.take_text`
+    攒一份给改写用；开跑那一下推一条 `PERSONA_EVENT`（waiting，带开跑那一刻的 `showOriginalWhileRewriting`）。~~回复文字不推、只攒着~~。主请求跑完、
     这一轮存好以后，`RUN_FINISHED` 之前接着跑人设改写那一次，改写的字流式推出去（writing → delta → done，`persona.rewrite`）；改写那一次自动重试的提示
     走同一个旁路（`source` 是 persona）。主请求出错：`RUN_ERROR` 之前补一条 done（skipped），前端照原回复显示那一截。没开人设（`None`）：和原来逐条一样。
     """
@@ -4310,25 +4311,19 @@ def _failure_logging_adapter(report: Callable[[Exception], None], on_output: Cal
             async for event in super().after_stream():
                 yield event
 
+        # 开着人设：回复文字照常推（TEXT_MESSAGE_START / CONTENT / END 和没开人设时逐条一样，单子 order-persona-3），同时攒一份给改写用。
+        # ~~不推、也不占这一条消息的 id，调工具那一下照「这一次回复没有字」补一对空的开头收尾~~：作者要先看到原回复，显示哪一版前端定。
         async def handle_text_start(self, part: Any, follows_text: bool = False) -> Any:
-            if persona is None:
-                async for event in super().handle_text_start(part, follows_text):
-                    yield event
-                return
-            # 开着人设：回复文字不推（不发 TEXT_MESSAGE_START，也不占这一条消息的 id——后面调工具那一下照「这一次回复没有字」补一对空的开头收尾）。
-            persona.take_text(part.content, new=not follows_text)
+            if persona is not None:
+                persona.take_text(part.content, new=not follows_text)
+            async for event in super().handle_text_start(part, follows_text):
+                yield event
 
         async def handle_text_delta(self, delta: Any) -> Any:
-            if persona is None:
-                async for event in super().handle_text_delta(delta):
-                    yield event
-                return
-            persona.take_text(delta.content_delta or "", new=False)
-
-        async def handle_text_end(self, part: Any, followed_by_text: bool = False) -> Any:
-            if persona is None:
-                async for event in super().handle_text_end(part, followed_by_text):
-                    yield event
+            if persona is not None:
+                persona.take_text(delta.content_delta or "", new=False)
+            async for event in super().handle_text_delta(delta):
+                yield event
 
         async def before_response(self) -> Any:
             async for event in super().before_response():

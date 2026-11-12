@@ -1,7 +1,7 @@
 {
   "why": "智能体人设（作者 11-12「加一个AI个性化（AI人设）功能……严禁、绝对绝对不允许这个扮演污染文章的修改，在proposal中出现等」；单子 orders/order-be-persona.md）。人设只在主请求跑完以后的「回复改写」那一次出现：主请求（instructions、历史、工具）、提议、交接写正文、全自动替身、压缩摘要、整理索引一个字都不带人设。后端 backend/persona.py，test_persona.py 走真路由比这里。",
   "settings": {
-    "storage": "这台电脑的全局设置（settings.user_settings_path() 那一份，同模型档案）里 personas 那一格：{enabled, activeId, items}。跟着人走、不跟着书走；不进书、不进作品包导出（「包含模型设置」只带档案和三个选择）。数据迁移（整台电脑搬家）照全局设置一起带走。",
+    "storage": "这台电脑的全局设置（settings.user_settings_path() 那一份，同模型档案）里 personas 那一格：{enabled, activeId, items, rewriteModel, showOriginalWhileRewriting}。跟着人走、不跟着书走；不进书、不进作品包导出（「包含模型设置」只带档案和三个选择）。数据迁移（整台电脑搬家）照全局设置一起带走。",
     "routes": [
       {"method": "get", "path": "/settings/personas", "body": null, "response": "PersonaSettingsResponse"},
       {"method": "post", "path": "/settings/personas", "body": "PersonaBody", "response": "PersonaCreatedResponse", "note": "新建；不自动选用、不动开关。回包另带新建那一个的 id。"},
@@ -9,16 +9,24 @@
       {"method": "delete", "path": "/settings/personas/{persona_id}", "body": null, "response": "PersonaSettingsResponse", "note": "删掉正在用的那一个 → activeId 变 null（开关不动）。"},
       {"method": "put", "path": "/settings/personas/enabled", "body": "PersonaEnabledBody", "response": "PersonaSettingsResponse", "note": "开关。关掉不删人设、不清 activeId。"},
       {"method": "put", "path": "/settings/personas/active", "body": "PersonaActiveBody", "response": "PersonaSettingsResponse", "note": "选用哪一个（同一时间只用一个）；activeId: null = 不用。"},
-      {"method": "put", "path": "/settings/personas/model", "body": "PersonaModelBody", "response": "PersonaSettingsResponse", "note": "改写用哪一个模型（作者 11-12 补）：档案 id + 模型名或限定名；model 空着 / null = 不指定，用这一轮的对话模型。档案不在 422 invalid_persona；停用了、没勾的照存，rewriteModelStatus 说。"}
+      {"method": "put", "path": "/settings/personas/model", "body": "PersonaModelBody", "response": "PersonaSettingsResponse", "note": "改写用哪一个模型（作者 11-12 补）：档案 id + 模型名或限定名；model 空着 / null = 不指定，用这一轮的对话模型。档案不在 422 invalid_persona；停用了、没勾的照存，rewriteModelStatus 说。"},
+      {"method": "put", "path": "/settings/personas/show-original", "body": "PersonaShowOriginalBody", "response": "PersonaSettingsResponse", "note": "「未改写完成前显示原文」（作者 11-12，单子 order-persona-3），见 showOriginalWhileRewriting。"}
     ],
-    "response": ["enabled", "activeId", "personas", "rewriteModel", "rewriteModelStatus"],
-    "created": ["enabled", "activeId", "personas", "rewriteModel", "rewriteModelStatus", "id"],
+    "response": ["enabled", "activeId", "personas", "rewriteModel", "rewriteModelStatus", "showOriginalWhileRewriting"],
+    "created": ["enabled", "activeId", "personas", "rewriteModel", "rewriteModelStatus", "showOriginalWhileRewriting", "id"],
     "persona": ["id", "name", "description", "updatedAt"],
     "personaNote": "作者 11-12 改：人设不分固定字段，只有名称 + 人设描述（自由填写）。~~personality / tone / catchphrases / notes~~。",
-    "body": {"PersonaBody": ["name", "description"], "PersonaEnabledBody": ["enabled"], "PersonaActiveBody": ["activeId"], "PersonaModelBody": ["profileId", "model"]},
+    "body": {"PersonaBody": ["name", "description"], "PersonaEnabledBody": ["enabled"], "PersonaActiveBody": ["activeId"], "PersonaModelBody": ["profileId", "model"], "PersonaShowOriginalBody": ["showOriginalWhileRewriting"]},
     "bodyNote": "PersonaBody 两格都必填。前后空白去掉以后再核：空着、名称超上限 422 invalid_persona；多给别的格 422（StrictRequest，FastAPI 的校验回包）。",
     "limits": {"name": [1, 20], "description": [1, null]},
     "limitsNote": "按字数（字符个数）算。名称不能重复（编辑时和自己同名不算）。人设描述不设上限（null）：作者 11-12「人设应该允许长文本，不设置人设上限。」~~[1, 2000]~~；改写请求里照旧带整段，不截断。",
+    "showOriginalWhileRewriting": {
+      "why": "作者 11-12「先显示原回复，改写好了再换掉。可以默认启用这个。在智能体人设的选项里是个checkbox：未改写完成前显示原文。」单子 orders/order-persona-3.md。",
+      "default": true,
+      "stored": "存在 personas 那一格的 showOriginalWhileRewriting；只有存着 false 才是关着，没存过（这一格出现之前的设置）、存坏了都是 true。GET 和所有写入的回包都带。",
+      "effect": "只管前端在主请求期间显示什么：true 先显示原回复（次一级颜色），改写一开始换成人设回复；false 主请求期间显示「正在生成回复…」。后端两种都照常把原回复以 TEXT_MESSAGE 推过去（见 round.mainRequest）。",
+      "atRound": "开跑那一刻取一次，放在 navelstar.persona 的 waiting 那一块里；前端按 waiting 里的这一格决定这一轮，不另读设置。作者中途改设置不影响已经在跑的那一轮，下一轮起用新的。"
+    },
     "rewriteModel": {
       "why": "作者 11-12「AI人设的重写部分可以设置一个单独的模型，不设置的话也是用默认对话的模型。」照正文模型那一套（settings.py 的 writer 那一格）：存在 personas 那一格的 rewriteModel（{profileId, profileName, model}），不带思考深度（改写照旧发 low）。改写那一次不和主线放同一段上下文（CONTROL 定）：照旧只带人设、作者这一句、原回复。",
       "value": "回包的 rewriteModel 是限定名（档案 id:模型名，同 GET /settings/model 的 writerModel）；没指定是 null。",
@@ -35,7 +43,7 @@
   },
   "round": {
     "when": "这一轮开跑时取一次（开关 + 选中的那一个），整轮用这一份；中途改设置只影响下一轮。关着、开着没选、选的那一个已经删了：和没有这个功能时完全一样（不多发请求、主请求一字不变、事件流里没有 navelstar.persona、不写 round_persona）。全自动模式里 AI 的每一轮照样改写；替身（auto-step）那一次不带人设。",
-    "mainRequest": "主请求一字不变。开着人设时它的回复文字不以 TEXT_MESSAGE_* 推给前端（调工具那一下照「这一次回复没有字」那样补一对空的 TEXT_MESSAGE_START / END，同原来只调工具的回复）；思考（THINKING_* / REASONING_*）、工具调用（TOOL_CALL_*）、navelstar.round_live、navelstar.auto_retry 照常推。",
+    "mainRequest": "主请求一字不变。开着人设时它的回复文字照常以 TEXT_MESSAGE_START / CONTENT / END 推给前端，和关着人设时逐条一样（作者 11-12「先显示原回复，改写好了再换掉」，单子 orders/order-persona-3.md）；后端同时攒一份当原回复给改写用。显示哪一版前端定（waiting 里的 showOriginalWhileRewriting、作者点的「原 / 设」）。思考（THINKING_* / REASONING_*）、工具调用（TOOL_CALL_*）、navelstar.round_live、navelstar.auto_retry 照常推。~~开着人设时回复文字不以 TEXT_MESSAGE_* 推~~。",
     "rewrite": "主请求好好跑完、这一轮存进库以后，RUN_FINISHED 之前接着发一次「人设改写」请求：不挂任何工具，输入只有人设、作者这一轮那句话、这一轮的原回复（这一轮所有回复文字按先后拼起来，块与块之间空一行），用的是人设设置里选的改写模型（没选是这一轮的对话模型，见 settings.rewriteModel）、思考深度 low。改写那一次服务商临时出错照 contracts/auto-retry.json 自动重试一次，提示事件的 source 是 persona。等开口、等下一块字各最多 60 秒，过了算没生成出来。主请求出错（RUN_ERROR）、作者停掉：不改写。",
     "history": "存进历史（round.messages_json）、下一轮发给 AI、压缩摘要、替身读的一律是原回复；改写的字只在 round_persona。读一轮时 segments / assistantText 照旧是原回复。",
     "quoteGuard": "原回复里「」『』“”里的字（套着的按最外层取，里面那一层另算）、以 > 开头的行（去掉 > 和前后空白），改写里必须一字不差都在；少了或改了 → status quote_changed，显示原回复。",
@@ -50,12 +58,12 @@
     "type": "CUSTOM",
     "name": "navelstar.persona",
     "phases": {
-      "waiting": {"value": ["phase", "personaId", "personaName"], "when": "RUN_STARTED（和第一份 navelstar.round_live）之后马上一条：这一轮的回复按人设生成，主请求的回复文字不会以 TEXT_MESSAGE 推过来。"},
+      "waiting": {"value": ["phase", "personaId", "personaName", "showOriginalWhileRewriting"], "when": "RUN_STARTED（和第一份 navelstar.round_live）之后马上一条：这一轮的回复按人设生成。主请求的回复文字照常以 TEXT_MESSAGE 推过来（~~不会推过来~~）；showOriginalWhileRewriting 是开跑那一刻的设置，前端按它决定主请求期间先显示原回复还是「正在生成回复…」，跑的途中改设置这一格不变。"},
       "writing": {"value": ["phase"], "when": "主请求跑完、开始改写那一刻（原回复是空的就没有这一条，直接 done skipped；选的改写模型用不了也没有，直接 done failed）。"},
       "delta": {"value": ["phase", "delta"], "when": "改写流过来的一块字，按先后拼起来就是改写到这一刻的全文。"},
       "done": {"value": ["phase", "personaId", "name", "status", "text", "originalText", "message", "usage"], "when": "改写收尾（RUN_FINISHED 之前）；主请求出错时在 RUN_ERROR 之前（status skipped）。text 是这一轮「回复」那一栏最后显示的字（ok 是改写的，别的是原回复），前端拿它换掉流过来的 delta。usage 同 round.usage；skipped、选的改写模型用不了（没发请求）是 null。"}
     },
-    "order": "RUN_STARTED → navelstar.round_live → navelstar.persona(waiting) → ……主请求的思考、工具调用…… → navelstar.persona(writing) → navelstar.persona(delta)… → navelstar.persona(done) → RUN_FINISHED。"
+    "order": "RUN_STARTED → navelstar.round_live → navelstar.persona(waiting) → ……主请求的思考、回复文字（TEXT_MESSAGE_*）、工具调用…… → navelstar.persona(writing) → navelstar.persona(delta)… → navelstar.persona(done) → RUN_FINISHED。"
   },
   "stored": {
     "table": "collab.sqlite3 的 round_persona：round_id、thread_id、persona_id、name、status（ok / quote_changed / failed）、rewritten_text、original_text、profile_name、model、四样 token、elapsed_ms、created_at。",

@@ -14,6 +14,11 @@
 6. 改写两次都 503 → 显示原回复、状态 failed，这一轮其它照常。（另：等不到下一块字算超时，同样 failed。）
 7. 压缩摘要、替身、交接写正文、整理索引那几路请求里找不到人设的字（连改写出来的字也找不到）。
 8. 接口：上限、重名 422；删正在用的那一个 → activeId null；关开关不删人设。
+
+单子 orders/order-persona-3.md（作者 11-12「先显示原回复，改写好了再换掉」）：
+9. 开着人设：主请求的回复文字照常以 TEXT_MESSAGE 推，和关着人设时逐条一样，拼起来是原回复；改写的 delta 照旧。
+10. 设置多一格 `showOriginalWhileRewriting`：缺省 true、能改、读回来对，GET 和所有写入的回包都带。
+11. waiting 那一块带开跑那一刻的 `showOriginalWhileRewriting`：跑的途中改设置，这一轮那一格不变，下一轮起用新的。
 """
 from __future__ import annotations
 
@@ -253,6 +258,14 @@ def _persona_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [event["value"] for event in events if event["type"] == "CUSTOM" and event.get("name") == persona.PERSONA_EVENT]
 
 
+def _text_messages(events: list[dict[str, Any]]) -> list[str]:
+    """流里每一条回复文字消息（TEXT_MESSAGE_START 开、按 messageId 收 CONTENT）的全文，按开头的先后。START / END 要成对。"""
+    order = [event["messageId"] for event in events if event["type"] == "TEXT_MESSAGE_START"]
+    assert order == [event["messageId"] for event in events if event["type"] == "TEXT_MESSAGE_END"]
+    return ["".join(event["delta"] for event in events if event["type"] == "TEXT_MESSAGE_CONTENT" and event["messageId"] == one)
+            for one in order]
+
+
 def _kinds(events: list[dict[str, Any]]) -> list[str]:
     return [event["type"] if event["type"] != "CUSTOM" else f"{event.get('name')}:{event['value'].get('phase', '')}" for event in events]
 
@@ -352,14 +365,16 @@ def test_the_persona_reaches_only_the_rewrite_request_which_carries_no_tools(tmp
         {**PERSONA, "id": persona_id}, AUTHOR, ORIGINAL)
     assert rewrite["reasoning_effort"] == persona.REWRITE_EFFORT
 
-    # 事件：主请求的回复文字一个字都没以 TEXT_MESSAGE 推；waiting 紧跟着开头那一份进行中；改写的字一块块推，done 在 RUN_FINISHED 之前。
-    assert [event for event in events if event["type"] == "TEXT_MESSAGE_CONTENT"] == []
+    # 事件：主请求的回复文字照常以 TEXT_MESSAGE 推，两块、拼起来就是原回复（单子 order-persona-3；~~一个字都没以 TEXT_MESSAGE 推~~）；waiting 紧跟着
+    # 开头那一份进行中，带开跑那一刻的「未改写完成前显示原文」（缺省开着）；改写的字一块块推，在原回复的字都推完以后，done 在 RUN_FINISHED 之前。
+    assert _text_messages(events) == [BEFORE_TOOL, AFTER_TOOL]
     kinds = _kinds(events)
     assert kinds[:3] == ["RUN_STARTED", "navelstar.round_live:", f"{persona.PERSONA_EVENT}:waiting"]
     assert kinds[-2:] == [f"{persona.PERSONA_EVENT}:done", "RUN_FINISHED"]
     assert kinds.index(f"{persona.PERSONA_EVENT}:writing") > kinds.index("TOOL_CALL_RESULT")
+    assert kinds.index(f"{persona.PERSONA_EVENT}:writing") > max(index for index, kind in enumerate(kinds) if kind == "TEXT_MESSAGE_END")
     values = _persona_events(events)
-    assert values[0] == {"phase": "waiting", "personaId": persona_id, "personaName": PERSONA["name"]}
+    assert values[0] == {"phase": "waiting", "personaId": persona_id, "personaName": PERSONA["name"], "showOriginalWhileRewriting": True}
     assert "".join(one["delta"] for one in values if one["phase"] == "delta") == REWRITTEN
     done = values[-1]
     assert {key: done[key] for key in ("status", "text", "originalText", "message", "name")} == {
@@ -1080,3 +1095,105 @@ def test_the_event_and_round_shapes_match_the_contract(tmp_path: Path, monkeypat
     assert set(stored_round) == set(CONTRACT["stored"]["view"])
     assert set(stored_round["usage"]) == set(CONTRACT["stored"]["usage"])
     assert set(values[-1]) - {"phase"} == set(CONTRACT["stored"]["view"])
+
+
+# ---------------------------------------------------------------------------
+# 单子 order-persona-3：原回复照常推、「未改写完成前显示原文」
+# ---------------------------------------------------------------------------
+
+
+def _text_events(events: list[dict[str, Any]]) -> list[tuple[str, str | None]]:
+    """回复文字那几条事件（类型 + 那一块字），不带 messageId（两次跑各自新铸）。"""
+    return [(event["type"], event.get("delta")) for event in events if event["type"].startswith("TEXT_MESSAGE_")]
+
+
+def test_with_a_persona_on_the_reply_text_streams_exactly_as_with_it_off(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """判据 9。两本一样的书、同一份脚本（先说一句再调工具、拿到结果再说一段）：人设关着 / 开着。开着时 TEXT_MESSAGE_START / CONTENT / END 和关着时
+    逐条一样，两块字拼起来就是这一轮的原回复（done 里的 originalText）；改写的 delta 照旧拼出改写的字。变异点：开着人设时照旧不推原回复。"""
+    _model_settings()
+    _, off_events, _ = _one_round(tmp_path / "off", monkeypatch, lambda client: _use_persona(client, enabled=False))
+    _, on_events, _ = _one_round(tmp_path / "on", monkeypatch, lambda client: client.put("/settings/personas/enabled", json={"enabled": True}))
+    assert _persona_events(off_events) == []
+    assert _text_messages(off_events) == [BEFORE_TOOL, AFTER_TOOL]
+    assert _text_events(on_events) == _text_events(off_events)
+    values = _persona_events(on_events)
+    assert values[0]["phase"] == "waiting"
+    done = values[-1]
+    assert done["status"] == "ok" and done["originalText"] == ORIGINAL == "\n\n".join(_text_messages(on_events))
+    assert "".join(one["delta"] for one in values if one["phase"] == "delta") == REWRITTEN == done["text"]
+
+
+def test_show_original_while_rewriting_is_on_by_default_can_be_turned_off_and_reads_back(tmp_path: Path) -> None:
+    """判据 10。设置文件里没有人设那一格（这个功能出现之前）：开着。改成关着：回包、读回来、设置文件里都是关着；新建 / 编辑 / 删 / 开关 / 选用 / 改写模型
+    那几样写入的回包都带这一格、不把它改回去。存坏了（不是 true / false）算开着；请求体不对 422、一个字节不写。变异点：缺省关着；写入回包不带这一格。"""
+    _model_settings()
+    client = TestClient(create_app(_book(tmp_path)))
+    assert client.get("/settings/personas").json()["showOriginalWhileRewriting"] is True
+    persona_id = _use_persona(client)
+    turned = client.put("/settings/personas/show-original", json={"showOriginalWhileRewriting": False})
+    assert turned.status_code == 200, turned.text
+    assert set(turned.json()) == set(CONTRACT["settings"]["response"])
+    assert turned.json()["showOriginalWhileRewriting"] is False
+    assert client.get("/settings/personas").json()["showOriginalWhileRewriting"] is False
+    stored = json.loads(user_settings_path().read_text(encoding="utf-8"))
+    assert stored["personas"]["showOriginalWhileRewriting"] is False
+    writes = {
+        "create": client.post("/settings/personas", json={"name": "另一个", "description": "话少。"}),
+        "edit": client.put(f"/settings/personas/{persona_id}", json=PERSONA),
+        "enabled": client.put("/settings/personas/enabled", json={"enabled": True}),
+        "active": client.put("/settings/personas/active", json={"activeId": persona_id}),
+        "model": client.put("/settings/personas/model", json={"model": None}),
+    }
+    other_id = writes["create"].json()["id"]
+    writes["delete"] = client.delete(f"/settings/personas/{other_id}")
+    for name, response in writes.items():
+        assert response.status_code == 200, (name, response.text)
+        assert response.json()["showOriginalWhileRewriting"] is False, name
+    assert set(writes["create"].json()) == set(CONTRACT["settings"]["created"])
+    back = client.put("/settings/personas/show-original", json={"showOriginalWhileRewriting": True})
+    assert back.json()["showOriginalWhileRewriting"] is True and client.get("/settings/personas").json()["showOriginalWhileRewriting"] is True
+    # 请求体不对：422，设置文件一个字节不变。
+    before = user_settings_path().read_bytes()
+    for body in ({}, {"showOriginalWhileRewriting": "maybe"}, {"showOriginalWhileRewriting": False, "extra": 1}, {"value": False}):
+        assert client.put("/settings/personas/show-original", json=body).status_code == 422, body
+    assert user_settings_path().read_bytes() == before
+    # 存坏了：算开着（只有存着 false 才是关着）。
+    stored = json.loads(user_settings_path().read_text(encoding="utf-8"))
+    stored["personas"]["showOriginalWhileRewriting"] = "no"
+    user_settings_path().write_text(json.dumps(stored, ensure_ascii=False), encoding="utf-8")
+    assert client.get("/settings/personas").json()["showOriginalWhileRewriting"] is True
+
+
+def test_waiting_carries_the_setting_from_when_the_round_started_and_a_change_mid_round_waits_for_the_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """判据 11（单子补的那一格）。第一轮开跑时关着：waiting 里是 false；主请求跑到一半作者把它打开，这一轮照旧是 false（原回复照常推、改写照常）；
+    第二轮开跑时是开着：true。另：这一轮取好人设以后改设置，再出的 waiting 照旧是取的那一刻的。变异点：waiting 出的时候现读设置；取人设时不带这一格。"""
+    _model_settings()
+    package = _book(tmp_path)
+    client = TestClient(create_app(package))
+    persona_id = _use_persona(client)
+    assert client.put("/settings/personas/show-original", json={"showOriginalWhileRewriting": False}).status_code == 200
+
+    def turn_on(number: int) -> None:
+        if number == 1:
+            persona.set_show_original(True)
+
+    provider = _Provider([*_tool_then_text(), "第二轮的回答。"], before_main=turn_on)
+    provider.install(monkeypatch)
+    first = _chat(client)
+    assert client.get("/settings/personas").json()["showOriginalWhileRewriting"] is True
+    [waiting] = [one for one in _persona_events(first) if one["phase"] == "waiting"]
+    assert waiting == {"phase": "waiting", "personaId": persona_id, "personaName": PERSONA["name"], "showOriginalWhileRewriting": False}
+    assert _text_messages(first) == [BEFORE_TOOL, AFTER_TOOL]
+    assert _persona_events(first)[-1]["status"] == "ok"
+    second = _chat(client, words="再看看第四章", run="run-2")
+    assert [one["showOriginalWhileRewriting"] for one in _persona_events(second) if one["phase"] == "waiting"] == [True]
+
+    # 取人设那一刻（开跑那一刻）是开着；取好以后关掉，这一轮的 waiting 照旧是开着。
+    taken = persona.persona_round(model=object(), user_message=AUTHOR, package=str(package), thread_id=THREAD, round_id="r-later", selection={})
+    assert taken is not None
+    persona.set_show_original(False)
+    assert taken.waiting().payload["showOriginalWhileRewriting"] is True
+    later = persona.persona_round(model=object(), user_message=AUTHOR, package=str(package), thread_id=THREAD, round_id="r-later-2", selection={})
+    assert later is not None and later.waiting().payload["showOriginalWhileRewriting"] is False

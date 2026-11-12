@@ -587,6 +587,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/personas/show-original": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Personas Show Original
+         * @description 「未改写完成前显示原文」（作者 11-12，单子 order-persona-3）：开着时主请求期间前端先显示原回复，改写一开始换成人设回复；关着时主请求期间只说
+         *     「正在生成回复…」。后端两种都照常推原回复。正在回答的那一轮照开跑时那一份（`navelstar.persona` 的 waiting 里带着），下一轮起用新的。
+         */
+        put: operations["put_personas_show_original_settings_personas_show_original_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/personas/{persona_id}": {
         parameters: {
             query?: never;
@@ -6756,6 +6777,8 @@ export interface components {
             /** Rewritemodel */
             rewriteModel: string | null;
             rewriteModelStatus: components["schemas"]["ModelStatus"];
+            /** Showoriginalwhilerewriting */
+            showOriginalWhileRewriting: boolean;
             /** Id */
             id: string;
         };
@@ -6804,6 +6827,16 @@ export interface components {
             /** Rewritemodel */
             rewriteModel: string | null;
             rewriteModelStatus: components["schemas"]["ModelStatus"];
+            /** Showoriginalwhilerewriting */
+            showOriginalWhileRewriting: boolean;
+        };
+        /**
+         * PersonaShowOriginalBody
+         * @description 「未改写完成前显示原文」（作者 11-12，单子 order-persona-3）：格名同 `GET /settings/personas` 回包里那一格。
+         */
+        PersonaShowOriginalBody: {
+            /** Showoriginalwhilerewriting */
+            showOriginalWhileRewriting: boolean;
         };
         /** PlanDeletionResponse */
         PlanDeletionResponse: {
@@ -9459,6 +9492,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PersonaModelBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonaSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_personas_show_original_settings_personas_show_original_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonaShowOriginalBody"];
             };
         };
         responses: {

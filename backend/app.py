@@ -709,6 +709,12 @@ class PersonaModelBody(StrictRequest):
     model: str | None = None
 
 
+class PersonaShowOriginalBody(StrictRequest):
+    """「未改写完成前显示原文」（作者 11-12，单子 order-persona-3）：格名同 `GET /settings/personas` 回包里那一格。"""
+
+    showOriginalWhileRewriting: bool
+
+
 class AgentSettingsBody(StrictRequest):
     profileId: str | None = None
     profileName: str | None = None
@@ -2616,6 +2622,13 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             return persona_write(lambda: set_rewrite_model(body.profileId, body.model))
         except ModelUnavailableError as exc:
             return JSONResponse(status_code=422, content={"error": "invalid_persona", "detail": f"{exc}。"})
+
+    @app.put("/settings/personas/show-original", response_model=None, responses={200: {"model": PersonaSettingsResponse}})
+    def put_personas_show_original(body: PersonaShowOriginalBody) -> dict[str, Any] | JSONResponse:
+        """「未改写完成前显示原文」（作者 11-12，单子 order-persona-3）：开着时主请求期间前端先显示原回复，改写一开始换成人设回复；关着时主请求期间只说
+        「正在生成回复…」。后端两种都照常推原回复。正在回答的那一轮照开跑时那一份（`navelstar.persona` 的 waiting 里带着），下一轮起用新的。"""
+        from .persona import set_show_original
+        return persona_write(lambda: set_show_original(body.showOriginalWhileRewriting))
 
     @app.put("/settings/personas/{persona_id}", response_model=None, responses={200: {"model": PersonaSettingsResponse}})
     def put_persona(persona_id: str, body: PersonaBody) -> dict[str, Any] | JSONResponse:
