@@ -1,4 +1,4 @@
-"""AI 人设（作者 11-12；单子 orders/order-be-persona.md，合同 contracts/persona.json，`backend/persona.py`）。
+"""智能体人设（作者 11-12；单子 orders/order-be-persona.md，合同 contracts/persona.json，`backend/persona.py`）。
 
 作者要的是「严禁、绝对绝对不允许这个扮演污染文章的修改，在proposal中出现」：人设只在主请求跑完以后的「回复改写」那一次出现。这里每一条都走产品入口
 （`POST /agent/chat`、`/settings/personas…`、`/agent/threads/{id}/auto-step`、压缩、整理器），模型是产品的那一类（`EffortRetryModel`，OpenAI 协议，
@@ -822,10 +822,9 @@ def test_the_organizer_never_sees_the_persona(tmp_path: Path, monkeypatch: pytes
     ({"name": "   "}, persona.NAME_EMPTY),
     ({"name": "名" * 21}, persona.NAME_TOO_LONG),
     ({"description": " \n "}, persona.DESCRIPTION_EMPTY),
-    ({"description": "描" * 2001}, persona.DESCRIPTION_TOO_LONG),
 ])
 def test_a_persona_over_a_limit_is_refused_and_nothing_is_saved(tmp_path: Path, change: dict[str, Any], detail: str) -> None:
-    """判据 8（上限）。变异点：不核上限。"""
+    """判据 8（上限）。变异点：不核上限。~~描述 2001 字 422~~：作者 11-12 人设描述不设上限（单子 order-persona-2）。"""
     client = TestClient(create_app(_book(tmp_path)))
     response = client.post("/settings/personas", json={**PERSONA, **change})
     assert (response.status_code, response.json()) == (422, {"error": "invalid_persona", "detail": detail})
@@ -834,12 +833,47 @@ def test_a_persona_over_a_limit_is_refused_and_nothing_is_saved(tmp_path: Path, 
 
 def test_the_limits_themselves_are_accepted_and_the_edges_are_trimmed(tmp_path: Path) -> None:
     client = TestClient(create_app(_book(tmp_path)))
-    response = client.post("/settings/personas", json={"name": " " + "名" * 20 + " ", "description": "\n" + "描" * 2000 + "  "})
+    response = client.post("/settings/personas", json={"name": " " + "名" * 20 + " ", "description": "\n" + "描" * 2001 + "  "})
     assert response.status_code == 200, response.text
     [saved] = response.json()["personas"]
-    assert (saved["name"], saved["description"]) == ("名" * 20, "描" * 2000)
+    assert (saved["name"], saved["description"]) == ("名" * 20, "描" * 2001)
     assert set(saved) == {"id", "name", "description", "updatedAt"}
-    assert CONTRACT["settings"]["limits"] == {"name": [1, persona.NAME_MAX], "description": [1, persona.DESCRIPTION_MAX]}
+    assert CONTRACT["settings"]["limits"] == {"name": [1, persona.NAME_MAX], "description": [1, None]}
+    # 合同里 422 的那几句就是后端会回的那几句：~~「人设描述不能超过 2000 个字。」~~ 去掉了（order-persona-2）。
+    assert CONTRACT["settings"]["errors"]["422"]["detail"] == [
+        persona.NAME_EMPTY, persona.NAME_TOO_LONG, persona.NAME_TAKEN, persona.DESCRIPTION_EMPTY]
+
+
+# 十万字的人设描述（单子 order-persona-2 判据）：一段段不一样（换行、引号都在里面），截断、去掉中间的空白、改了哪一截都比得出来；末尾不是空白（不会被去前后空白吃掉）。
+LONG_DESCRIPTION = "".join(f"第{index}条：说话慢条斯理，「妙」字收尾，偶尔反问一句。\n" for index in range(5000))[:99_999] + "。"
+
+
+def test_a_hundred_thousand_character_description_is_kept_word_for_word_and_sent_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """单子 order-persona-2 判据：10 万字的描述能存、读回逐字相同（新建、编辑都是）、改写请求里是整段；空描述照旧 422（上面那条参数化）。
+    变异点：照旧按 2000 拦、存的时候截断、改写请求里截断。"""
+    assert len(LONG_DESCRIPTION) == 100_000
+    _model_settings()
+    client = TestClient(create_app(_book(tmp_path)))
+    created = client.post("/settings/personas", json={"name": "长描述", "description": LONG_DESCRIPTION[::-1]})
+    assert created.status_code == 200, created.text
+    persona_id = str(created.json()["id"])
+    edited = client.put(f"/settings/personas/{persona_id}", json={"name": "长描述", "description": LONG_DESCRIPTION})
+    assert edited.status_code == 200, edited.text
+    assert client.put("/settings/personas/active", json={"activeId": persona_id}).status_code == 200
+    assert client.put("/settings/personas/enabled", json={"enabled": True}).status_code == 200
+
+    [saved] = client.get("/settings/personas").json()["personas"]
+    assert saved["description"] == LONG_DESCRIPTION
+    assert persona.active_persona() == {"id": persona_id, "name": "长描述", "description": LONG_DESCRIPTION,
+                                        "updatedAt": saved["updatedAt"]}
+
+    provider = _Provider()
+    provider.install(monkeypatch)
+    _chat(client)
+    [rewrite] = provider.bodies("rewrite")
+    assert f"人设描述：\n{LONG_DESCRIPTION}\n\n【作者这一轮说的话】" in rewrite["messages"][1]["content"]
 
 
 def test_the_two_fields_are_both_required_and_old_fields_are_refused(tmp_path: Path) -> None:

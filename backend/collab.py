@@ -315,7 +315,7 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           kind TEXT NOT NULL, thread_id TEXT,
           updated_at TEXT NOT NULL
         );
-        -- AI 人设（作者 11-12，单子 order-be-persona，`persona.py`）：这一轮主请求跑完以后按人设改写的那一次。`persona_id` / `name` 是开跑那一刻用的那一个
+        -- 智能体人设（作者 11-12，单子 order-be-persona，`persona.py`）：这一轮主请求跑完以后按人设改写的那一次。`persona_id` / `name` 是开跑那一刻用的那一个
         -- （以后改名、删掉照旧显示当时的）；`status` 是 ok / quote_changed（引文被改，显示原回复）/ failed（没生成出来，显示原回复）；`rewritten_text`
         -- 是改写交回来的字（没生成出来的是到断掉为止那一截，可能是空的），`original_text` 是改写时用的原回复（这一轮所有回复文字按先后拼起来）。
         -- 用量单记（同 round_writer：四样 token NULL = 不知道），`round_usage` 照旧只算主请求。**`round.messages_json` 一个字不动**：存进历史、下一轮

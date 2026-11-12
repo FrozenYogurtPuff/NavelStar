@@ -1,4 +1,5 @@
-"""AI 人设（作者 11-12；单子 orders/order-be-persona.md，合同 contracts/persona.json）。
+"""智能体人设（作者 11-12；单子 orders/order-be-persona.md、orders/order-persona-2.md，合同 contracts/persona.json）。~~AI 人设~~：作者 11-12 改名
+「AI 人设改名为：智能体人设。」
 
 作者原话：「该人设功能会注入提示词，在协作输出的内容中进行一定程度的角色扮演（如口头禅、性格、语气等），但严禁、绝对绝对不允许这个扮演污染文章的修改，
 在proposal中出现等。」
@@ -8,7 +9,8 @@
 不挂任何工具，输入只有人设、作者这一轮那句话、这一轮的原回复，让它用人设的口吻把原回复说一遍。屏幕上「回复」那一栏显示改写后的；存进历史、下一轮发给
 AI、压缩摘要用的一律是原回复（`round.messages_json` 一个字不动，改写的字另存在 `collab.round_persona`）。
 
-- **一个人设两格**（作者 11-12 改：「这个不用这么细，简单一点就好，不要写死字段」）：名称（1–20 字，不重名）+ 人设描述（自由填写，1–2000 字，必填）。
+- **一个人设两格**（作者 11-12 改：「这个不用这么细，简单一点就好，不要写死字段」）：名称（1–20 字，不重名）+ 人设描述（自由填写，必填，**不设字数上限**——作者 11-12「人设应该允许长文本，不设置人设上限。」~~1–2000 字~~；
+  改写请求里照旧带整段，不截断）。
   ~~性格 / 语气 / 口头禅 / 补充说明四格~~：还没合进 main 就改了，没有旧数据要迁。
 - **存哪**：这台电脑的全局设置里 `personas` 那一格（`settings.update_personas`，同模型档案，跟着人走、不跟着书走），不进书、不进作品包导出。
 - **一轮里**：开跑那一刻取一次（`active_persona`），整轮用这一份；关着、开着没选、选的那一个找不到：`None`，这一轮和没有这个功能时完全一样
@@ -37,9 +39,9 @@ _LOG = logging.getLogger("uvicorn.error")
 # 事件流里那一条 CUSTOM 事件的名字（合同 `event.name`）：`value.phase` 是 waiting / writing / delta / done。
 PERSONA_EVENT = "navelstar.persona"
 
-# 上限（单子「存储和接口」）：超了 422 `invalid_persona`。按字数（Python 的字符个数）算，前后空白不算。
+# 名称的上限（单子「存储和接口」）：超了 422 `invalid_persona`。按字数（Python 的字符个数）算，前后空白不算。人设描述不设上限（作者 11-12，
+# ~~DESCRIPTION_MAX = 2000~~）：名称不是长文本，照旧 1–20。
 NAME_MAX = 20
-DESCRIPTION_MAX = 2000
 
 # 一轮的人设改写落库的状态（`collab.round_persona.status`）。`skipped` 只在事件里出现：这一轮没有回复文字、或者主请求出错了，不改写、不落库。
 OK = "ok"
@@ -62,7 +64,6 @@ NAME_EMPTY = "请输入人设名称。"
 NAME_TOO_LONG = f"人设名称不能超过 {NAME_MAX} 个字。"
 NAME_TAKEN = "已有同名的人设。"
 DESCRIPTION_EMPTY = "请输入人设描述。"
-DESCRIPTION_TOO_LONG = f"人设描述不能超过 {DESCRIPTION_MAX} 个字。"
 NOT_FOUND = "找不到这个人设，可能已被删除。"
 
 # 改写那一次：等服务商开口、等下一块字，各最多等这么久（秒），过了算超时（`failed`）。不设总时长：原回复长、改写也长，只要一直在出字就等。
@@ -152,7 +153,7 @@ def _active(block: Mapping[str, Any]) -> dict[str, Any] | None:
 
 
 def checked_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
-    """新建 / 编辑时作者填的两格（名称、人设描述）：去掉前后空白再核（都必填、有上限）。不过关抛 `PersonaError`（上屏的那一句）。"""
+    """新建 / 编辑时作者填的两格（名称、人设描述）：去掉前后空白再核（都必填；名称有上限，描述不设上限）。不过关抛 `PersonaError`（上屏的那一句）。"""
     name, description = _text(fields.get("name")), _text(fields.get("description"))
     if not name:
         raise PersonaError(NAME_EMPTY)
@@ -160,8 +161,6 @@ def checked_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
         raise PersonaError(NAME_TOO_LONG)
     if not description:
         raise PersonaError(DESCRIPTION_EMPTY)
-    if len(description) > DESCRIPTION_MAX:
-        raise PersonaError(DESCRIPTION_TOO_LONG)
     return {"name": name, "description": description}
 
 

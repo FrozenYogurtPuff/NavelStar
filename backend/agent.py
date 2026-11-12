@@ -4537,7 +4537,7 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
     # 这一轮选的是哪一个（请求里带的 / 读的设置），开跑之前记下：跑到一半作者又换了模型、设置变了，这一轮记的还是它发出去时用的那一个。
     selection = chat_selection(choice)
     deps.chat_selection = selection
-    # AI 人设（作者 11-12，单子 order-be-persona）：开跑这一刻取一次，整轮用这一份（中途改设置只影响下一轮）。关着、开着没选是 `None`：这一轮和没有这个
+    # 智能体人设（作者 11-12，单子 order-be-persona）：开跑这一刻取一次，整轮用这一份（中途改设置只影响下一轮）。关着、开着没选是 `None`：这一轮和没有这个
     # 功能时完全一样。有的话主请求照样一字不变，只在事件流那一层把回复文字攒下来、跑完以后另发一次改写（`_failure_logging_adapter` 的 `persona`）。
     persona = persona_round(model=model, user_message=user_message, package=package, thread_id=thread_id, round_id=round_id,
                             selection=selection)
