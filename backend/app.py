@@ -3413,11 +3413,11 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         tombstone = get(selected, tombstone_id)
         if tombstone is None:
             # ~~没有这一份墓碑~~：「墓碑」是内部词，不上屏（单 COPYA A 段 2）。
-            raise NotFoundError("这条删除记录已经不在了。")
+            raise NotFoundError("这条删除记录不存在。")
         if tombstone["kind"] not in GENERIC_RESTORE_KINDS:
-            return JSONResponse(status_code=409, content={"error": "unsupported_kind", "detail": "这一种不能这样复原"})
+            return JSONResponse(status_code=409, content={"error": "unsupported_kind", "detail": "这类删除不支持撤回。"})
         if is_spent(selected, tombstone_id):
-            return JSONResponse(status_code=409, content={"error": "already_restored", "detail": "这一份已经复原过了"})
+            return JSONResponse(status_code=409, content={"error": "already_restored", "detail": "这条删除已撤回。"})
         # 采纳 AI 提议时打的那一份归那张提议卡（`GENERIC_RESTORE_KINDS` 头上）：一个字不写。排在「复原过了」后面：卡上撤回过的照旧说复原过了。
         if adopted_by(selected, tombstone_id) is not None:
             return JSONResponse(status_code=409, content={"error": "adopted_proposal", "detail": ADOPTED_BY_PROPOSAL})

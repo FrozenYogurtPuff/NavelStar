@@ -18,7 +18,7 @@ from pathlib import Path
 
 _LOG = logging.getLogger(__name__)
 AFTER_WRITE_SECONDS = 1.0
-LABEL = "每小时自动存档"
+LABEL = "每小时自动保存"
 clock = time.time
 _LOCK = threading.Lock()
 _PENDING: dict[str, threading.Thread] = {}

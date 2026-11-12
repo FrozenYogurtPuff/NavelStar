@@ -191,7 +191,8 @@ test("B7 ⌘Z：删一张带 2 条关系的卡 → ⌘Z → 卡、描述版本�
   const stuckOther = readConceptSetFromDisk(world.packagePath, "k5", []);
   expect(stuckOther.concept).toBeNull();
   await pressUndo();
-  await expect(undoLine).toContainText("复原不了：连带删掉的关系卡，另一头的卡已经没了");
+  // 文案单 B 段（作者 11-12 采纳的叫法表）：~~「复原不了：连带删掉的关系卡，另一头的卡已经没了」~~ → 后端 409 detail 这一句（只改断言）。
+  await expect(undoLine).toContainText("撤回删除失败：一并删除的关系卡另一端的设定卡已被删除。");
   expect(readConceptSetFromDisk(world.packagePath, "k1", related)).toEqual(stuck);
   expect(readConceptSetFromDisk(world.packagePath, "k5", []).concept).toBeNull();
   await expect(row).toHaveCount(0);

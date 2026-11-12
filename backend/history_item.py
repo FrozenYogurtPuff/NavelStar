@@ -85,8 +85,8 @@ from .storage import (
 Key = tuple[str, str]
 Row = dict[str, Any]
 
-NOT_IN_VERSION = "那一份里还没有它（是那之后新加的）：要去掉它，直接删掉就行"
-UNCHANGED = "它和那一份里一样，不用拿回"
+NOT_IN_VERSION = "此版本中还没有当前项（是之后新增的）。如需去掉，请直接删除。"
+UNCHANGED = "当前项与此版本相同，无需恢复。"
 
 
 class TakeBackRefused(Exception):
@@ -309,40 +309,40 @@ def _needs_of(kind: str, raw: _Raw) -> list[tuple[Key, str]]:
             out.append(((dep_kind, str(dep_id)), why))
 
     if kind == "chapter":
-        add("volume", row["volume_id"], "它在的那一卷")
-        add("timeNode", row["time_point_id"], "它定在的时间点")
+        add("volume", row["volume_id"], "所在的卷")
+        add("timeNode", row["time_point_id"], "所在的时间点")
     elif kind == "chapterOutline":
-        add("chapter", row["id"], "这份章纲所在的那一章")
+        add("chapter", row["id"], "章纲所属的章")
     elif kind == "beat":
-        add("chapter", row["chapter_id"], "它在的那一章")
+        add("chapter", row["chapter_id"], "所在的章")
     elif kind == "planNode":
-        add("storyLine", row["line_id"], "它在的故事线")
-        add("planNode", row["parent_id"], "它的上级节点")
-        add("timeNode", row["time_point_id"], "它定在的时间点")
+        add("storyLine", row["line_id"], "所在的故事线")
+        add("planNode", row["parent_id"], "上级节点")
+        add("timeNode", row["time_point_id"], "所在的时间点")
         for ref in raw.children.get("textRefs", []):
-            add("chapter", ref["from_chapter_id"], "它的对应正文指着的章")
-            add("chapter", ref["to_chapter_id"], "它的对应正文指着的章")
-            add("beat", ref["from_beat_id"], "它的对应正文指着的节拍")
-            add("beat", ref["to_beat_id"], "它的对应正文指着的节拍")
-            add("timeNode", ref["time_point_id"], "它的对应正文定在的时间点")
+            add("chapter", ref["from_chapter_id"], "对应正文指向的章")
+            add("chapter", ref["to_chapter_id"], "对应正文指向的章")
+            add("beat", ref["from_beat_id"], "对应正文指向的节拍")
+            add("beat", ref["to_beat_id"], "对应正文指向的节拍")
+            add("timeNode", ref["time_point_id"], "对应正文所在的时间点")
     elif kind == "timeNode":
-        add("timeNode", row["parent_id"], "它在的时间文件夹")
+        add("timeNode", row["parent_id"], "所在的时间文件夹")
     elif kind in ("concept", "relation"):
         if kind == "relation":
-            add("concept", row["a_id"], "关系卡的一头")
-            add("concept", row["b_id"], "关系卡的一头")
-        add("timeNode", row["exists_from"], "它的存在时间定在的时间点")
-        add("timeNode", row["exists_until"], "它的存在时间定在的时间点")
+            add("concept", row["a_id"], "关系卡一端的设定卡")
+            add("concept", row["b_id"], "关系卡一端的设定卡")
+        add("timeNode", row["exists_from"], "登场时间点")
+        add("timeNode", row["exists_until"], "退场时间点")
         for one in raw.children.get("snapshots", []):
-            add("timeNode", one["time_point_id"], "它有一版说明记在的时间点")
+            add("timeNode", one["time_point_id"], "某个版本所在的时间点")
         for one in raw.children.get("fieldValues", []):
-            add("timeNode", one["time_point_id"], "它有一格字段值记在的时间点")
+            add("timeNode", one["time_point_id"], "某个字段值所在的时间点")
         if str(row["type"]):
-            add("cardCategory", f"{kind}:{row['type']}", "它的分类")
+            add("cardCategory", f"{kind}:{row['type']}", "所属的分类")
     elif kind == "note":
-        add("noteFolder", row["folder_id"], "它在的文件夹")
+        add("noteFolder", row["folder_id"], "所在的文件夹")
     elif kind == "noteFolder":
-        add("noteFolder", row["parent_id"], "它的上一级文件夹")
+        add("noteFolder", row["parent_id"], "上一级文件夹")
     return out
 
 
@@ -405,7 +405,7 @@ def _plan(package: str, version_id: str, kind: HistoryKind, item_id: str) -> _Pl
     missing = [one for one in listed if not one["available"]]
     refused: str | None = None
     if missing:
-        refused = "拿不回：" + "；".join(f"{one['why']}{_quoted(one['name'])}那一份里也没有" for one in missing)
+        refused = "恢复失败：" + "".join(f"{one['why']}{_quoted(one['name'])}在此版本中也不存在。" for one in missing)
     return _Plan(version_id, kind, item_id, name, action, detail, listed, order, raws, refused)
 
 
@@ -425,9 +425,9 @@ def _not_needed(package: str, version_id: str, keys: list[Key]) -> str:
         found = (now.items.get(kind, {}).get(item_id)  # type: ignore[call-overload]
                  or then.items.get(kind, {}).get(item_id))  # type: ignore[call-overload]
         if found is None or not found.name:
-            return f"勾选的有 {len(keys)} 项不是恢复它需要的"
+            return f"恢复失败：勾选的 {len(keys)} 项不是恢复当前项所需的。"
         names.append(f"「{found.name}」")
-    return f"勾选的{'、'.join(names)}不是恢复它需要的"
+    return f"恢复失败：勾选的{'、'.join(names)}不是恢复当前项所需的。"
 
 
 def take_back_preview(package: str, version_id: str, kind: HistoryKind, item_id: str) -> dict[str, Any]:
@@ -699,7 +699,7 @@ def take_back_item(package: str, version_id: str, kind: HistoryKind, item_id: st
     left = [one for one in plan.needs if (one["kind"], one["id"]) not in ticked]
     if left:
         words = "、".join(f"{one['why']}{_quoted(one['name'])}" for one in left)
-        raise TakeBackRefused("needs_more", f"拿回它要先有{words}，现在书里没有了：勾上一起拿回", plan.needs)
+        raise TakeBackRefused("needs_more", f"恢复当前项需要{words}，作品中已没有。请勾选后一起恢复。", plan.needs)
     before = before_restore(package)
     unplaced: list[str] = []
     with open_package(package) as conn:
@@ -709,7 +709,7 @@ def take_back_item(package: str, version_id: str, kind: HistoryKind, item_id: st
                 raw = plan.raws[key]
                 table = _PARENTED.get(key[0])
                 if table is not None and _cycle(conn, table, key[1], raw.row.get("parent_id")):
-                    raise TakeBackRefused("cannot_take_back", "拿不回：它原来的上一级现在在它里面")
+                    raise TakeBackRefused("cannot_take_back", "恢复失败：原来的上一级现在位于当前项之下。")
                 _write(conn, key, raw, unplaced)
             revision = _bump_revision(conn)
             conn.commit()

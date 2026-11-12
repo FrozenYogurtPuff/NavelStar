@@ -46,30 +46,30 @@ CASES: dict[str, tuple[str, Step | None, Step, str]] = {
     # 单子点名的三种。
     "story-line": (
         "/story-lines/l2", None, lambda c: _ok(c.delete("/time-nodes/t0")),
-        "复原不了：线上节点定在的时间点已经没了；线上节点的对应正文定在的时间点已经没了",
+        "撤回删除失败：故事线上节点所在的时间点已被删除。故事线上节点的对应正文所在的时间点已被删除。",
     ),
     "card-version": (
         "/cards/concept/k1/snapshots/t3", None, lambda c: _ok(c.delete("/time-nodes/t3")),
-        "复原不了：这一版记在的时间点已经没了",
+        "撤回删除失败：这个版本所在的时间点已被删除。",
     ),
     "relation-deleted-on-its-own": (
         "/relations/rel2", None, lambda c: _ok(c.delete("/concepts/k2")),
-        "复原不了：关系卡一端的设定卡已被删除",
+        "撤回删除失败：这张关系卡另一端的设定卡已被删除。",
     ),
     # 同一条规矩（「它」原来说错了东西），CONTROL 11-12 留着的那几种。
     "chapter-whose-text-ref-node-is-gone": (
         "/chapters/c1", None, lambda c: _ok(c.delete("/plan-nodes/n1")),
-        "复原不了：这一章的对应正文所属的计划节点已被删除",
+        "撤回删除失败：这一章的对应正文所属的计划节点已被删除。",
     ),
     "text-ref-whose-chapter-is-gone": (
         "/text-refs/ref-n1-1", None, lambda c: _ok(c.delete("/chapters/c1")),
-        "复原不了：它指向的章已被删除",
+        "撤回删除失败：这条对应正文指向的章已被删除。",
     ),
     # k4 没有关系卡、没有哪一刻的描述：删了它，没了的只有「存在时间设在 t3 上的那张卡」这一样（k5 也从 t3 起，但它还在）。
     "time-point-whose-card-is-gone": (
         "/time-nodes/t3", lambda c: _ok(c.patch("/cards/concept/k4/existence", json={"existsFrom": "t3"})),
         lambda c: _ok(c.delete("/concepts/k4")),
-        "复原不了：存在时间设在它上面的卡已被删除",
+        "撤回删除失败：登场或退场设在此时间点的设定卡已被删除。",
     ),
 }
 
@@ -100,7 +100,7 @@ def test_undoing_an_ai_deleted_relation_reads_in_its_own_words(seeded: Path, cli
     update_status(seeded, item["id"], "adopted", {"kind": "relationRemove", "targetId": "rel2", "tombstoneId": tombstone_id})
     _ok(client.delete("/concepts/k2"))
     check = _ok(client.get(f"/change-items/{item['id']}/undo-check"))
-    assert (check["canUndo"], check["reasons"], check["plain"]) == (False, ["relation endpoint is missing"], "复原不了：关系卡一端的设定卡已被删除")
+    assert (check["canUndo"], check["reasons"], check["plain"]) == (False, ["relation endpoint is missing"], "撤回删除失败：这张关系卡另一端的设定卡已被删除。")
 
 
 def _screen_strings_with(word: str) -> list[str]:
@@ -134,13 +134,31 @@ def _screen_strings_with(word: str) -> list[str]:
 
 
 def test_the_word_tombstone_never_reaches_the_screen(client: TestClient) -> None:
-    """判据（A 段 2）：「墓碑」是内部词。拿回一条不在了的删除记录 404 说「这条删除记录已经不在了。」；全后端回给前端的字串里「墓碑」0 处。
+    """判据（A 段 2）：「墓碑」是内部词。撤回一条不存在的删除记录 404 说「这条删除记录不存在。」；全后端回给前端的字串里「墓碑」0 处。
     变异点：404 改回「没有这一份墓碑」。"""
     missing = client.post("/tombstones/no-such-record/restore")
-    assert (missing.status_code, missing.json()) == (404, {"error": "not_found", "detail": "这条删除记录已经不在了。"})
+    assert (missing.status_code, missing.json()) == (404, {"error": "not_found", "detail": "这条删除记录不存在。"})
     assert _screen_strings_with("墓碑") == []
     # 守卫自己认得出：同一套扫法扫一个确实上屏的词，扫得到。
-    assert any(one.startswith("app.py:") for one in _screen_strings_with("这条删除记录已经不在了"))
+    assert any(one.startswith("app.py:") for one in _screen_strings_with("这条删除记录不存在"))
+
+
+# 文案单 B 段（作者 11-12 采纳的叫法表）管的那几份：历史、撤回删除、只恢复当前项、每小时自动保存、模型出错那几句。
+B_FILES = ("tombstone.py", "tombstone_more.py", "history.py", "history_compare.py", "history_item.py", "history_labels.py", "history_timeline.py",
+           "autosave.py", "run_errors.py")
+# 表里换掉的叫法和顺手改掉的口语：复原 / 拿回 → 撤回删除、恢复；一份 / 那一份 → 版本；存档 → 保存；时间段 / 分组 → 时间文件夹；存在时间 → 登场 / 退场；
+# 书里 → 作品中；已经没了 → 已被删除；再问一次 / 看一眼 / 没能 / 这一样 / 删掉 → 常见软件的说法。
+RETIRED = ("复原", "拿回", "拿不回", "那一份", "这一份", "存档", "时间段", "分组", "存在时间", "书里", "已经没了", "再问一次", "看一眼", "没能", "这一样", "删掉")
+
+
+def test_the_retired_words_are_gone_from_what_these_files_put_on_screen() -> None:
+    """判据（B 段）：这几份回给前端的字串里，表里换掉的叫法一处都没有（同 A 段那条守卫的扫法，只扫 B 段管的这几份）。变异点：任一句改回原话。"""
+    found = {word: [one for one in _screen_strings_with(word) if one.split(":", 1)[0] in B_FILES] for word in RETIRED}
+    assert {word: hits for word, hits in found.items() if hits} == {}
+    # 守卫自己认得出：同一套扫法扫新话，几份里都扫得到。
+    assert {one.split(":", 1)[0] for one in _screen_strings_with("撤回删除失败")} == {"tombstone.py"}
+    assert any(one.startswith("history_item.py:") for one in _screen_strings_with("恢复失败"))
+    assert any(one.startswith("autosave.py:") for one in _screen_strings_with("每小时自动保存"))
 
 
 def test_ticking_something_not_needed_says_its_name_not_its_id(client: TestClient) -> None:
@@ -157,8 +175,8 @@ def test_ticking_something_not_needed_says_its_name_not_its_id(client: TestClien
         return client.post(f"/history/{version}/take-back", json={"kind": "relation", "id": "rel2", "also": also})
 
     named = take_back([*needed, {"kind": "chapter", "id": "c1"}])
-    assert (named.status_code, named.json()["error"], named.json()["detail"]) == (409, "cannot_take_back", f"勾选的「{chapter}」不是恢复它需要的")
+    assert (named.status_code, named.json()["error"], named.json()["detail"]) == (409, "cannot_take_back", f"恢复失败：勾选的「{chapter}」不是恢复当前项所需的。")
     unnamed = take_back([*needed, {"kind": "chapter", "id": "c1"}, {"kind": "chapter", "id": "no-such-chapter"}])
-    assert (unnamed.status_code, unnamed.json()["detail"]) == (409, "勾选的有 2 项不是恢复它需要的")
+    assert (unnamed.status_code, unnamed.json()["detail"]) == (409, "恢复失败：勾选的 2 项不是恢复当前项所需的。")
     for refused in (named, unnamed):
         assert not re.search(r"[A-Za-z]", str(refused.json()["detail"]).replace(str(chapter), ""))

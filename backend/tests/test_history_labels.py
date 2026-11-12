@@ -320,10 +320,10 @@ CASES: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], str]] = [
      {"chapterId": "c3", "before": {"tailFollowing": False}}, "节拍「落纸」接着写"),
     ("time.folder.add", {"parentId": None, "afterId": None},
      {"folderId": "tf9", "parentId": None, "afterId": None, "title": "卷三", "description": ""},
-     {"exists": False, "folderId": "tf9", "siblings": ["t1"]}, "新分组「卷三」"),
+     {"exists": False, "folderId": "tf9", "siblings": ["t1"]}, "新时间文件夹「卷三」"),
     ("time.folder.dissolve", {"folderId": "tf-gone"}, {"folderId": "tf-gone"},
      {"exists": True, "title": "解散的分组", "description": "", "parentId": None, "position": 0, "childIds": ["t1"],
-      "children": [{"id": "t1", "title": "青绫抵司"}]}, "分组「解散的分组」"),
+      "children": [{"id": "t1", "title": "青绫抵司"}]}, "时间文件夹「解散的分组」"),
     # 写作守则改一格 / 删、改书名（F 单，10-15）：样书里没有守则，这几条说的是书里没有了的那一条——用提议那一刻记下的正文（base）；
     # 改的说是哪一样（正文 / 停用 / 启用）。书里还在的按现在的正文叫，见 `test_a_rule_is_named_by_its_text_now`。
     ("writing.rule.edit", {"ruleId": "wr-gone"}, {"ruleId": "wr-gone", "before": {"text": "第三人称叙事。"}, "after": {"text": "第一人称叙事。"}},
@@ -335,7 +335,7 @@ CASES: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], str]] = [
     ("writing.rule.remove", {"ruleId": "wr-gone"}, {"ruleId": "wr-gone"},
      {"exists": True, "text": "不写心理独白。", "enabled": False, "createdAt": "2026-10-01T08:00:00.000000Z",
       "updatedAt": "2026-10-01T08:00:00.000000Z", "sourceChangeItemId": None}, "写作守则「不写心理独白。」"),
-    ("work.title", {}, {"title": "夜巡录"}, {"exists": True, "title": "巡夜录"}, "书名"),
+    ("work.title", {}, {"title": "夜巡录"}, {"exists": True, "title": "巡夜录"}, "作品名"),
 ]
 
 

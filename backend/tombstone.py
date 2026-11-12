@@ -94,78 +94,79 @@ GENERIC_RESTORE_KINDS: frozenset[str] = frozenset({"planNodeRemove", "conceptRem
                                                    "beatRemove", "planNodeRefRemove"}) | tombstone_more.KINDS
 
 # 通用口子拒「采纳 AI 提议时打的墓碑」那一句（409 `adopted_proposal` 的 `detail`）。
-ADOPTED_BY_PROPOSAL = "这一笔是采纳 AI 提议时删的，到那张提议卡上撤回"
+ADOPTED_BY_PROPOSAL = "这条删除来自采纳的 AI 提议，请在那张提议卡上撤回。"
 
 # `validate` 的原因是给日志、测试看的短语；通用口子的 409 要说人话（CONTROL 10-06）。认不出的原样带上，不编。
 _PLAIN_REASONS = {
-    "plan_node ids are no longer absent": "这些节点的 id 已经被别的节点占了",
-    "story line is missing": "它原来在的那条故事线已经没了",
-    "plan parent is missing": "它原来的上级节点已经没了",
-    "sibling order changed": "它原来那一组兄弟的次序变过了",
-    "text reference chapter is missing": "它挂的对应正文指着的章已经没了",
+    "plan_node ids are no longer absent": "这些计划节点的 id 已被其他节点占用。",
+    "story line is missing": "原来所在的故事线已被删除。",
+    "plan parent is missing": "原来的上级节点已被删除。",
+    "sibling order changed": "同级节点的顺序已被修改。",
+    "text reference chapter is missing": "节点的对应正文指向的章已被删除。",
     # 单子 order-be-restore-checks 第二条（exp T5）：节拍、时间点同 `validate_text_ref` / `validate_chapter` 那样核。
-    "text reference beat is missing": "它挂的对应正文指着的节拍已经没了，或者挪到了别的章",
-    "text reference time point is missing": "它挂的对应正文定在的时间点已经没了",
-    "plan node time point is missing": "它定在的时间点已经没了",
+    "text reference beat is missing": "节点的对应正文指向的节拍已被删除或移到了其他章。",
+    "text reference time point is missing": "节点的对应正文所在的时间点已被删除。",
+    "plan node time point is missing": "节点所在的时间点已被删除。",
     # 第一条（exp T3）：删节拍的撤回。
-    "beat text changed": "这一拍原来盖着的那段正文改过了",
+    "beat text changed": "节拍原来覆盖的正文已被修改。",
     # 删概念卡（`conceptRemove`，单子 order-be-concept-restore）：`validate_concept` 和它连带的关系卡那几条（`validate_relation`）。
-    "concept still exists": "这张卡的 id 已经被别的卡占了",
-    "concept existence time point is missing": "它的存在时间定在的时间点已经没了",
-    "snapshot time point is missing": "有一版描述记在的时间点已经没了",
-    "field value time point is missing": "有一格字段值记在的时间点已经没了",
-    "relation still exists": "连带删掉的关系卡，id 已经被别的关系卡占了",
-    "relation endpoint is missing": "连带删掉的关系卡，另一头的卡已经没了",
-    "relation existence time point is missing": "连带删掉的关系卡，存在时间定在的时间点已经没了",
+    "concept still exists": "这张设定卡的 id 已被其他设定卡占用。",
+    "concept existence time point is missing": "设定卡的登场或退场时间点已被删除。",
+    "snapshot time point is missing": "设定卡有一个版本所在的时间点已被删除。",
+    "field value time point is missing": "设定卡有一个字段值所在的时间点已被删除。",
+    "relation still exists": "一并删除的关系卡的 id 已被其他关系卡占用。",
+    "relation endpoint is missing": "一并删除的关系卡另一端的设定卡已被删除。",
+    "relation existence time point is missing": "一并删除的关系卡的登场或退场时间点已被删除。",
     # 单 31 第一步 ①：章、节拍、时间点、关系卡、对应正文作者删了也走通用口子（原来只从提议卡上撤回、这几句不上屏），每一条原因都要有人话
     # （`test_history_timeline.py` 按 AST 收齐 `validate` 能报的每一条来比）。
-    "time_node ids are no longer absent": "这些时间点的 id 已经被占了",
-    "chapter ids are no longer absent": "这一章的 id 已经被别的章占了",
-    "beat ids are no longer absent": "节拍的 id 已经被占了",
-    "text_ref ids are no longer absent": "对应正文的 id 已经被占了",
-    "time parent is missing": "它原来在的时间段已经没了",
-    "plan_node reference changed": "原来定在它上面的计划节点后来改过、删过",
-    "text_ref reference changed": "原来定在它上面的对应正文后来改过、删过",
-    "chapter reference changed": "原来定在它上面的章后来改过、删过",
-    "card snapshot reference changed": "有张卡在这一刻又有了一版描述",
-    "card snapshot card is missing": "在这一刻有描述的那张卡已经没了",
-    "card field value card is missing": "在这一刻有字段值的那张卡已经没了",
-    "card existence reference changed": "存在时间定在它上面的那张卡，存在时间后来改过",
-    "chapter volume is missing": "它原来在的那一卷已经没了",
-    "chapter time point is missing": "它定在的时间点已经没了",
-    "text reference plan node is missing": "它挂在的计划节点已经没了",
-    "text reference position is occupied": "它在那个节点里原来的位置已经被别的对应正文占了",
-    "beat chapter is missing": "它原来在的那一章已经没了",
-    "beat range is outside chapter text": "那一章的正文变短了，这一拍原来的范围已经超出正文",
-    "beat range overlaps existing beat": "这一拍原来的范围已经被别的节拍占了",
+    "time_node ids are no longer absent": "这些时间点的 id 已被占用。",
+    "chapter ids are no longer absent": "这一章的 id 已被其他章占用。",
+    "beat ids are no longer absent": "节拍的 id 已被占用。",
+    "text_ref ids are no longer absent": "对应正文的 id 已被占用。",
+    "time parent is missing": "原来所在的时间文件夹已被删除。",
+    "plan_node reference changed": "原来设在此时间点的计划节点已被修改或删除。",
+    "text_ref reference changed": "原来设在此时间点的对应正文已被修改或删除。",
+    "chapter reference changed": "原来设在此时间点的章已被修改或删除。",
+    "card snapshot reference changed": "有设定卡在此时间点新增了版本。",
+    "card snapshot card is missing": "在此时间点有版本的设定卡已被删除。",
+    "card field value card is missing": "在此时间点有字段值的设定卡已被删除。",
+    "card existence reference changed": "登场或退场设在此时间点的设定卡，登场或退场已被修改。",
+    "chapter volume is missing": "原来所在的卷已被删除。",
+    "chapter time point is missing": "章所在的时间点已被删除。",
+    "text reference plan node is missing": "对应正文所属的计划节点已被删除。",
+    "text reference position is occupied": "对应正文在计划节点里的原位置已被其他对应正文占用。",
+    "beat chapter is missing": "节拍原来所在的章已被删除。",
+    "beat range is outside chapter text": "章的正文已变短，节拍原来的范围超出了正文。",
+    "beat range overlaps existing beat": "节拍原来的范围已被其他节拍占用。",
 }
 
 # 同一个短语放在不同种类的删除里，「它」说的不是同一样东西（单 COPYA A 段 1，be-strings「看到的问题」1、2）：按墓碑的种类另写一句，
-# `plain_reason` 先查这里、再查上面那张通用的。新写的句子照常见软件的说法（preamble）；叫法（对应正文、时间点……）先不动，等 B 段统一。
+# `plain_reason` 先查这里、再查上面那张通用的。新写的句子照常见软件的说法（preamble）。B 段（作者 11-12 采纳的叫法表）统一过：句号收尾、
+# 已经没了 → 已被删除、占了 → 已被……占用、存在时间 → 登场或退场、时间段 / 分组 → 时间文件夹。
 _PLAIN_REASONS_BY_KIND: dict[str, dict[str, str]] = {
     # 作者直接删的关系卡（单 31 第一步起能拿回）、采纳 AI 提议删的关系卡：不是「连带删掉的」（那是删设定卡那一种，用上面那三句）。
     "relationRemove": {
-        "relation still exists": "这张关系卡的 id 已被其他关系卡占用",
-        "relation endpoint is missing": "关系卡一端的设定卡已被删除",
-        "relation existence time point is missing": "它的存在时间所在的时间点已被删除",
+        "relation still exists": "这张关系卡的 id 已被其他关系卡占用。",
+        "relation endpoint is missing": "这张关系卡另一端的设定卡已被删除。",
+        "relation existence time point is missing": "这张关系卡的登场或退场时间点已被删除。",
     },
     # 删章：「它」是这一章，对应正文是跟着这一章一起删的那几条（上面那几句说的是节点「挂的」对应正文）。
     "chapterRemove": {
-        "text reference plan node is missing": "这一章的对应正文所属的计划节点已被删除",
-        "text reference position is occupied": "这一章的对应正文在计划节点里的原位置已被其他对应正文占用",
-        "text reference chapter is missing": "这一章的对应正文指向的另一章已被删除",
-        "text reference beat is missing": "这一章的对应正文指向的节拍已被删除或移到了其他章",
-        "text reference time point is missing": "这一章的对应正文所在的时间点已被删除",
+        "text reference plan node is missing": "这一章的对应正文所属的计划节点已被删除。",
+        "text reference position is occupied": "这一章的对应正文在计划节点里的原位置已被其他对应正文占用。",
+        "text reference chapter is missing": "这一章的对应正文指向的另一章已被删除。",
+        "text reference beat is missing": "这一章的对应正文指向的节拍已被删除或移到了其他章。",
+        "text reference time point is missing": "这一章的对应正文所在的时间点已被删除。",
     },
     # 删一条对应正文：「它」就是这一条，不是哪个节点「挂的」。
     "planNodeRefRemove": {
-        "text reference chapter is missing": "它指向的章已被删除",
-        "text reference beat is missing": "它指向的节拍已被删除或移到了其他章",
-        "text reference time point is missing": "它所在的时间点已被删除",
+        "text reference chapter is missing": "这条对应正文指向的章已被删除。",
+        "text reference beat is missing": "这条对应正文指向的节拍已被删除或移到了其他章。",
+        "text reference time point is missing": "这条对应正文所在的时间点已被删除。",
     },
     # 删时间点：没了的是存在时间设在这个时间点上的那张卡（`validate_time` 的 `refs["existence"]`），不是「这张卡」。
     "timePointRemove": {
-        "card is missing": "存在时间设在它上面的卡已被删除",
+        "card is missing": "登场或退场设在此时间点的设定卡已被删除。",
     },
     **tombstone_more.PLAIN_REASONS_BY_KIND,
 }
@@ -177,10 +178,16 @@ def plain_reason(kind: str, reason: str) -> str:
             or tombstone_more.PLAIN_REASONS.get(reason, reason))
 
 
+def _sentence(word: str) -> str:
+    """一条原因收成一句（认不出原样带上的英文短语没有句号，补一个）。"""
+    return word if word.endswith(("。", "！", "？")) else f"{word}。"
+
+
 def plain_reasons(kind: str, reasons: list[str]) -> str:
-    """复原不了的那几条原因，说成一句人话（`kind` 是墓碑的种类：同一个短语在不同种类下说法不同）。"""
+    """撤回删除失败的那几条原因，说成一句（`kind` 是墓碑的种类：同一个短语在不同种类下说法不同）。文案单 B 段（作者 11-12 采纳）：
+    ~~「复原不了：A；B」~~ →「撤回删除失败：A。B。」——出错一律「{操作}失败：{原因}」、只一个前缀，原因各自是一句。"""
     words = list(dict.fromkeys(plain_reason(kind, reason) for reason in reasons))
-    return "复原不了：" + "；".join(words)
+    return "撤回删除失败：" + "".join(_sentence(word) for word in words)
 
 
 def _ensure_spent_table(conn: sqlite3.Connection) -> None:

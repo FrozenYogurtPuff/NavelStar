@@ -227,8 +227,8 @@ SUBJECTS: dict[str, Subject] = {
         _existing(s, "beat", "节拍", t.get("beatId"), None),
         "标题" if "title" in _mapping(p.get("after")) else "颜色" if "color" in _mapping(p.get("after")) else "接着写",
     ),
-    "time.folder.add": _new("分组"),
-    "time.folder.dissolve": lambda t, p, b, s: _existing(s, "timeNode", "分组", t.get("folderId"), _str(b, "title")),
+    "time.folder.add": _new("时间文件夹"),
+    "time.folder.dissolve": lambda t, p, b, s: _existing(s, "timeNode", "时间文件夹", t.get("folderId"), _str(b, "title")),
     # 写作守则改字 / 停用启用 / 删、改书名（F 单，10-15）。守则的名字是正文第一行（同面板），按现在的书翻，删了的用提议那一刻记下的正文
     # （`base.text`）；改的说是哪一样（正文 / 停用 / 启用）。书名就叫「书名」。
     "writing.rule.edit": lambda t, p, b, s: _aspect(
@@ -236,7 +236,7 @@ SUBJECTS: dict[str, Subject] = {
         "正文" if "enabled" not in _mapping(p.get("after")) else "启用" if _mapping(p.get("after"))["enabled"] else "停用",
     ),
     "writing.rule.remove": lambda t, p, b, s: _writing_rule(s, t.get("ruleId"), _str(b, "text")),
-    "work.title": lambda t, p, b, s: "书名",
+    "work.title": lambda t, p, b, s: "作品名",
 }
 
 

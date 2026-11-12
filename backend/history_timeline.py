@@ -84,12 +84,12 @@ def _deletions(package: str) -> list[dict[str, Any]]:
             restored_at = spent.get(str(tombstone_id))
             why: str | None
             if restored_at is not None:
-                restorable, why = False, "已经拿回过了"
+                restorable, why = False, "这条删除已撤回。"
             else:
                 try:
                     reasons = tombstone.validate(conn, str(kind), payload)
                 except (KeyError, TypeError, ValueError, sqlite3.Error):
-                    reasons = ["这一块记录读不出来"]
+                    reasons = ["删除记录无法读取。"]
                 restorable, why = (not reasons), (tombstone.plain_reasons(str(kind), reasons) if reasons else None)
                 provided[str(tombstone_id)] = tombstone_more.provides(str(kind), payload)
                 if reasons:
