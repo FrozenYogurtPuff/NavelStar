@@ -114,10 +114,11 @@ def test_sibling_order_changed_afterwards_is_409_in_plain_words(seeded: Path, cl
 
 
 def test_missing_tombstone_is_404(seeded: Path, client: TestClient) -> None:
+    """~~「没有这一份墓碑」~~：「墓碑」是内部词，不上屏（单 COPYA A 段 2）。"""
     before = _dump(seeded)
     response = client.post("/tombstones/no-such-tombstone/restore")
     assert response.status_code == 404
-    assert response.json() == {"error": "not_found", "detail": "没有这一份墓碑"}
+    assert response.json() == {"error": "not_found", "detail": "这条删除记录已经不在了。"}
     assert _dump(seeded) == before
 
 

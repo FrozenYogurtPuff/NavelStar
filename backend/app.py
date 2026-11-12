@@ -3412,7 +3412,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         selected = str(selected_package(package))
         tombstone = get(selected, tombstone_id)
         if tombstone is None:
-            raise NotFoundError("没有这一份墓碑")
+            # ~~没有这一份墓碑~~：「墓碑」是内部词，不上屏（单 COPYA A 段 2）。
+            raise NotFoundError("这条删除记录已经不在了。")
         if tombstone["kind"] not in GENERIC_RESTORE_KINDS:
             return JSONResponse(status_code=409, content={"error": "unsupported_kind", "detail": "这一种不能这样复原"})
         if is_spent(selected, tombstone_id):
@@ -3426,7 +3427,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             # 拿不回是因为依赖也被删了（单 31 第一步，CONTROL 11-11 补）：列出得先拿回的那几块墓碑（`history_timeline.depends_on`），没有是空。
             from .history_timeline import depends_on
 
-            return JSONResponse(status_code=409, content={"error": "already_modified", "detail": plain_reasons(exc.reasons),
+            return JSONResponse(status_code=409, content={"error": "already_modified",
+                                                          "detail": plain_reasons(str(tombstone["kind"]), exc.reasons),
                                                           "dependsOn": depends_on(str(selected), tombstone_id)})
         return {"revision": revision}
 
