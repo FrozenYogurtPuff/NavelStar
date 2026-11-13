@@ -22,8 +22,9 @@ export const QUIET_ICON_BUTTON = `inline-grid h-7 w-7 shrink-0 place-items-cente
 
 /**
  * 同一档、上面是几个字的那一种（AI 回答底下「设定 / 原始」，单子 order-persona-3b）：和图标那一档同高（28px）、字不换行、宽度跟着字走（最窄也是 28px）。
+ * 字后面可以跟一颗线条图标（`CycleIcon`），中间留 4px；悬停 / 焦点那一块浅底是整颗按钮的，字和图标一起盖住。
  */
-export const QUIET_TEXT_BUTTON = `inline-flex h-7 min-w-7 shrink-0 items-center justify-center whitespace-nowrap px-1.5 ${QUIET_INK}`;
+export const QUIET_TEXT_BUTTON = `inline-flex h-7 min-w-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap px-1.5 ${QUIET_INK}`;
 
 /** ✓ / ✕ 停多久再换回复制图标。 */
 export const COPY_FEEDBACK_MS = 1500;
@@ -117,6 +118,22 @@ export function PasteIcon() {
     <LineIcon name="paste">
       <path d="M10.5 2.75h1.4a1.6 1.6 0 0 1 1.6 1.6v8.55a1.6 1.6 0 0 1-1.6 1.6H4.1a1.6 1.6 0 0 1-1.6-1.6V4.35a1.6 1.6 0 0 1 1.6-1.6h1.4" />
       <rect x="5.5" y="1.5" width="5" height="2.5" rx="0.8" />
+    </LineIcon>
+  );
+}
+
+/**
+ * 循环（切换）：两道弯箭头首尾相接、围成一圈，两颗箭头都顺时针（作者 11-13「原始和设定两个字后面再加个循环（切换）icon 一体吧，就是有两个箭头的那种，
+ * 表示这整个是clickable的」，单子 order-persona-3b 补）。AI 回答底下「设定 / 原始」那颗按钮里、字后面那一颗；两种状态同一颗，不转、不换方向。
+ * 照复制那一颗的画法画：同一个 16×16、线宽 1.5。和提议卡上「继续抽卡」那一颗（`ui.tsx` 的 `reroll`：一整个环、只有一颗箭头）分得开。
+ */
+export function CycleIcon() {
+  return (
+    <LineIcon name="cycle">
+      <path d="M2.5 8a5.5 5.5 0 0 1 10.1-3" />
+      <path d="M12.6 2v3h-3" />
+      <path d="M13.5 8a5.5 5.5 0 0 1-10.1 3" />
+      <path d="M3.4 14v-3h3" />
     </LineIcon>
   );
 }

@@ -341,4 +341,22 @@ describe("「设定 / 原始」（作者 11-12 加、11-13 改名，单子 order
     expect(button).not.toHaveClass("w-7");
     expect(document.querySelector("[data-copy-button]")).toHaveClass("h-7");
   });
+
+  it("字后面跟一颗循环图标（作者 11-13 补）：在同一颗按钮里、排在字后面、不读出来；点图标那一块也能切；两种状态同一颗", () => {
+    renderRound(makeRound({ persona: persona("ok") }));
+    const button = () => document.querySelector("[data-persona-view]") as HTMLElement;
+    const icon = () => button().querySelector('svg[data-icon="cycle"]');
+    expect(icon()).not.toBeNull();
+    expect(icon()).toHaveAttribute("aria-hidden", "true");
+    // 字在前、图标在后，名字照旧是那一句（图标不进名字）。
+    expect(button().firstChild?.textContent).toBe("设定");
+    expect(button().lastElementChild).toBe(icon());
+    expect(screen.getByRole("button", { name: SHOWING_PERSONA })).toBe(button());
+    const drawn = icon()?.outerHTML;
+    fireEvent.click(icon() as Element);
+    expect(viewGlyph()).toBe("原始");
+    expect(icon()?.outerHTML).toBe(drawn);
+    fireEvent.click(icon() as Element);
+    expect(viewGlyph()).toBe("设定");
+  });
 });
