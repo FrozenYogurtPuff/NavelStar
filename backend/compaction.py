@@ -1,7 +1,8 @@
 """长对话压缩（单 33 第二步 ③ 三条线 + ⑤ 压缩，作者 11-10 批；方案原文 `orders/exp-batch13-plan.md`「单 33」③⑤，合同 `contracts/long-chat-2.json`）。
 
-- **三条线**（`lines_for`）：提示线 = 模型能接多长的 50%（不超过 8 万）；自动线 = 70%（不超过 12 万）；控制线 = 25%（不超过 4 万）。测试里改常数调小；
-  e2e 起后端时用 `NAVELSTAR_CHAT_LINES=提示,自动,控制`（token）。
+- **三条线**（`lines_for`）：提示线 = 留给历史的空间（窗口 − 固定那一截）的 50%（不超过 8 万）；自动线 = 70%（不超过 12 万）；控制线 = 25%（不超过
+  4 万）。拿来比的是能压的那几轮（`context_length.thread_length` 的 `tokens`），提示 / 自动压还要真能压掉几轮（作者 11-14，单子 order-compaction-fix）。
+  ~~基数是整个窗口、比整份请求~~。测试里改常数调小；e2e 起后端时用 `NAVELSTAR_CHAT_LINES=提示,自动,控制`（token）。
 - **什么时候压**（`start`）：一轮说完、这条对话过了自动线 → 后台压（`after_round`，作者看回答时做完，下一句不等）；全自动模式同一条路（前端在两步之间看
   `compaction.running` 等它）；一轮因为对话本身太长失败（`run_errors.THREAD_TOO_LONG`）→ 马上压（前端等它压完把那一句重发一次，只一次）；作者手动随时
   （正在回答时不行）。同一条对话同时只压一次（`_RUNNING`）；开压之前等这条对话正在跑的那一轮跑完（同 `agent._settle_previous_rounds` 那一类等法），
@@ -38,7 +39,14 @@ from .collab import (
     running_rounds,
     summary_text,
 )
-from .context_length import calibration, context_window, estimate_messages, estimate_tokens
+from .context_length import (
+    RequestSize,
+    calibration,
+    context_window,
+    estimate_messages,
+    estimate_tokens,
+    history_budget,
+)
 from .history_pointers import ItemState, item_line
 from .storage import closed_after
 
@@ -61,6 +69,9 @@ TRANSCRIPT_RESULT_CHARS = 300
 EARLIER_MAX_ROUNDS = 5
 EARLIER_TEXT_CHARS = 6_000
 OUTCOMES = ("replaced", "nothing", "not_shorter", "mismatch", "failed", "interrupted")
+# 压不了（`choose_cut` 回 0：最新一轮一定留、前面几轮加起来还没到控制线，或者只有一轮）时记下、前端照原样说的那一句（作者 11-14，单子
+# order-compaction-fix 第 6 条）。~~「对话较短，暂无可压缩的轮次。」~~：固定那一截大时作者明明觉得很长，「较短」不是实话。
+NOTHING_TO_COMPRESS = "暂无可压缩的轮次：之前的对话内容还不多。"
 REASONS = ("auto", "manual", "too_long")
 
 _RUNNING: set[tuple[str, str]] = set()
@@ -76,8 +87,11 @@ SUMMARY_INSTRUCTIONS = (
 )
 
 
-def lines_for(limit: int) -> dict[str, int]:
-    """三条线（token）：`{prompt, auto, control}`。`NAVELSTAR_CHAT_LINES` 给了（三个整数，逗号隔开）就用它。"""
+def lines_for(space: int) -> dict[str, int]:
+    """三条线（token）：`{prompt, auto, control}`。`NAVELSTAR_CHAT_LINES` 给了（三个整数，逗号隔开）就用它。
+
+    基数是窗口里**留给历史的空间**（窗口 − 固定那一截，`context_length.history_budget`；作者 11-14，单子 order-compaction-fix），比的是能压的
+    那几轮（`thread_length` 的 `tokens`）。~~基数是整个窗口、比的是整份请求~~：固定那一截压缩动不了，算进去就会提示一个压不了的按钮。"""
     override = os.getenv(LINES_ENV)
     if override:
         try:
@@ -85,8 +99,8 @@ def lines_for(limit: int) -> dict[str, int]:
             return {"prompt": prompt, "auto": auto, "control": control}
         except ValueError:
             pass
-    return {"prompt": min(int(limit * PROMPT_RATIO), PROMPT_CAP), "auto": min(int(limit * AUTO_RATIO), AUTO_CAP),
-            "control": min(int(limit * CONTROL_RATIO), CONTROL_CAP)}
+    return {"prompt": min(int(space * PROMPT_RATIO), PROMPT_CAP), "auto": min(int(space * AUTO_RATIO), AUTO_CAP),
+            "control": min(int(space * CONTROL_RATIO), CONTROL_CAP)}
 
 
 def choose_cut(sizes: Sequence[int], control: int) -> int:
@@ -334,12 +348,13 @@ async def _compact(package: str | Path, thread_id: str, reason: str) -> dict[str
         return _record(package, thread_id, "interrupted", reason, "压缩期间对话有变动，未能压缩。")
     from .collab import first_request_size
 
-    factor = calibration(first_request_size(package, thread_id))
+    record = first_request_size(package, thread_id)
+    factor = calibration(record)
     sizes = [math.ceil(factor * estimate_messages(one)) for one in rounds]
-    lines = lines_for(_limit(package, thread_id))
+    lines = history_budget(_window(package, thread_id), record, factor)["lines"]
     cut = choose_cut(sizes[len(old_covered):], lines["control"])
     if cut == 0:
-        return _record(package, thread_id, "nothing", reason, "对话较短，暂无可压缩的轮次。")
+        return _record(package, thread_id, "nothing", reason, NOTHING_TO_COMPRESS)
     covered = snapshot[:len(old_covered) + cut]
     fresh = range(len(old_covered), len(covered))
     program = program_block(package, thread_id, covered)
@@ -376,11 +391,18 @@ async def _compact(package: str | Path, thread_id: str, reason: str) -> dict[str
     return _record(package, thread_id, "replaced", reason, None)
 
 
-def _limit(package: str | Path, thread_id: str) -> int:
+def _window(package: str | Path, thread_id: str) -> dict[str, Any]:
     from .collab import round_model_of_latest
 
     used = round_model_of_latest(package, thread_id)
-    return int(context_window(*(used or (None, None)))["tokens"])
+    return context_window(*(used or (None, None)))
+
+
+def worth_auto(length: Mapping[str, Any]) -> bool:
+    """后台自动压值不值得起（单子 order-compaction-fix 第 3、4 条）：能压的那几轮过了自动线，**而且**真能压掉几轮，**而且**窗口不是快被固定那一截
+    占满（`tightWindow`）。~~只看过没过自动线~~：压不了的也起一次线程、记一次「nothing」。窗口快占满时三条线都几乎是 0，每一轮都会起一次 AI 摘要，
+    问题在窗口不在对话——这时同提示一样不自动压，作者手动压、因为对话本身太长失败那一路（reason too_long）照旧。"""
+    return bool(length["tokens"] >= length["lines"]["auto"] and length["compressibleRounds"] > 0 and length["tightWindow"] is None)
 
 
 def start(package: str | Path, thread_id: str, reason: str) -> bool:
@@ -391,12 +413,18 @@ def start(package: str | Path, thread_id: str, reason: str) -> bool:
     return True
 
 
-def after_round(package: str | Path, thread_id: str, last_request_tokens: int, selection: Mapping[str, Any] | None) -> None:
-    """一轮说完（划掉在跑之后）：这条对话过了自动线就在后台压（细量、判、压都在那个线程里，不挡这一轮收尾）。先拿这一轮最后一次请求按字估的
-    （`last_request_tokens`，内存里现成的，它比下一轮第一次请求只大不小）粗看一眼：连自动线的一半都不到就不起线程、不读库。"""
+def after_round(package: str | Path, thread_id: str, last_request: RequestSize | None, selection: Mapping[str, Any] | None) -> None:
+    """一轮说完（划掉在跑之后）：这条对话能压的那几轮过了自动线、又真能压掉几轮，就在后台压（细量、判、压都在那个线程里，不挡这一轮收尾）。
+
+    先拿这一轮最后一次请求按字估的（`last_request`，内存里现成的）粗看一眼：它不是固定那一截的部分（`total − fixed`）比下一轮能压的那几轮只大不小，
+    连自动线的一半都不到就不起线程、不读库。线的基数（留给历史的空间）这里按固定那一截的两倍扣——校准可能把固定那一截放大，扣多了线只会更低、
+    只会多起线程，不会漏压。"""
+    if last_request is None:
+        return
     profile_id = selection.get("profileId") if selection else None
     model = selection.get("model") if selection else None
-    if last_request_tokens * 2 < lines_for(int(context_window(profile_id, model)["tokens"]))["auto"]:
+    limit = int(context_window(profile_id, model)["tokens"])
+    if (last_request.total - last_request.fixed) * 2 < lines_for(max(0, limit - 2 * last_request.fixed))["auto"]:
         return
 
     def check() -> None:
@@ -406,10 +434,9 @@ def after_round(package: str | Path, thread_id: str, last_request_tokens: int, s
             length = thread_length(package, thread_id)
         except Exception:  # noqa: BLE001 - 量不出来（对话刚删了之类）就不压
             return
-        if length["tokens"] >= length["lines"]["auto"]:
+        if worth_auto(length):
             # 拿到「正在压」以后再量一次（LENFIX）：量完到真压之间别处刚压完（手动、太长那一路）的，这一次不再压。
-            compact_now(package, thread_id, "auto",
-                        still_needed=lambda: (now := thread_length(package, thread_id))["tokens"] >= now["lines"]["auto"])
+            compact_now(package, thread_id, "auto", still_needed=lambda: worth_auto(thread_length(package, thread_id)))
 
     if not is_running(package, thread_id):
         threading.Thread(target=check, daemon=True, name=f"compact-check-{thread_id}").start()

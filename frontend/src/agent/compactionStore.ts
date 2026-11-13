@@ -82,6 +82,8 @@ export function refreshThreadLength(threadId: string): Promise<ThreadLength | nu
  * 一轮说完读的那一次（`CollabThread` 每一轮结束时调）。过了自动线的话，后端是在这一轮收尾**之后**另起线程量、压（`compaction.after_round`），刚说完那一下
  * 读到的多半还是「不在压」——那就隔一秒再读，直到看见它在压（之后照常每秒读到它停）、或者有了这一轮之后的那一次结果、或者已经不过自动线、或者等满
  * `followMs`（后端没压：比如这一条已经在压别的、量不出来）。不过自动线就只读这一次。
+ * 过了自动线、但现在没有能压的轮次（`compressibleRounds` 是 0）或者窗口小到只剩说明（`tightWindow`）：后端不起线程（单子 order-compaction-fix，合同
+ * `length.compactionFix.auto`），也只读这一次。
  */
 export async function refreshAfterRound(threadId: string, alive: () => boolean, followMs = 10_000): Promise<void> {
   const since = Date.now() - 1000;
@@ -90,7 +92,7 @@ export async function refreshAfterRound(threadId: string, alive: () => boolean, 
     const length = await refreshThreadLength(threadId);
     if (length === null || !alive()) return;
     const { running, last } = length.compaction;
-    if (running || length.tokens < length.lines.auto) return;
+    if (running || length.tokens < length.lines.auto || length.compressibleRounds === 0 || length.tightWindow !== null) return;
     if (last !== null && Date.parse(last.at) >= since) return;
     if (Date.now() >= until) return;
     await new Promise((resolve) => setTimeout(resolve, COMPACTION_POLL_MS));
@@ -178,9 +180,13 @@ export function threadLengthNow(threadId: string): ThreadLength | null {
   return entryOf(threadId).length;
 }
 
-/** 过没过提示线（「这条对话已经很长了」那一条出不出）。 */
-export function overPromptLine(length: ThreadLength | null): boolean {
-  return length !== null && length.tokens >= length.lines.prompt;
+/**
+ * 「这条对话已经很长了」那一条出不出（单子 order-compaction-fix fe 第 1 条）：**照后端的 `suggestCompress`**——过提示线、而且现在真有能压的轮次、
+ * 而且窗口没有小到只剩说明，后端一处判（合同 `length.compactionFix.suggestCompress`），这一侧不再拼条件。
+ * ~~只看过没过提示线~~（`overPromptLine`）：固定那一截大、窗口被调低时每一轮连新对话都提示，点了压缩永远回「对话较短」。
+ */
+export function shouldHintCompaction(length: ThreadLength | null): boolean {
+  return length !== null && length.suggestCompress;
 }
 
 /** 测试用：清掉全部记着的、停掉全部轮询。 */

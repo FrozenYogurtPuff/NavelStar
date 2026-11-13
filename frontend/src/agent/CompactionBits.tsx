@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { fetchThreadSummary, type ActiveSummary, type ThreadSummaryView } from "../api/compaction";
+import { fetchThreadSummary, type ActiveSummary, type ThreadSummaryView, type TightWindow } from "../api/compaction";
 import { LAYER } from "../layers";
+import { formatTokens } from "../settings/ContextWindowSection";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import { Glyph } from "../ui";
-import { compressThread, overPromptLine, undoThreadCompress, useThreadCompaction } from "./compactionStore";
+import { compressThread, shouldHintCompaction, undoThreadCompress, useThreadCompaction } from "./compactionStore";
 import { usageCells } from "./roundUsage";
 
 /**
  * 长对话第二步（EXP-BATCH13 单 33 ④ 提示、⑤ 压缩，作者 11-10 批；合同 `contracts/long-chat-2.json`）屏幕上那几样：
  *
- * - 过提示线：对话底下一条「这条对话已经很长了，建议 （图标）压缩 或 ＋ 新对话」（作者原话），两颗都是按钮；正在回答、正在压时「压缩」灰着。
+ * - 过提示线、而且现在真有能压的轮次（`compressibleRounds > 0`，单子 order-compaction-fix）：对话底下一条「这条对话已经很长了，建议 （图标）压缩 或
+ *   ＋ 新对话」（作者原话），两颗都是按钮；正在回答、正在压时「压缩」灰着。
+ * - 窗口小到只剩说明（`tightWindow`：固定那一截占了窗口八成以上）：不提示压缩，改说一句窗口太小 +「前往设置」（落到设置里「上下文窗口设置」那一节）。
  * - 抬头那颗「压缩」（`CompressButton`，`CollabPane` 摆）。
  * - 压到的位置一条分隔线「第 1–40 轮已压缩 · 查看摘要 · 撤回压缩」，底下一行压那一下用了多少（同每轮气泡底下那一行，`usageCells`）。屏幕上照旧显示全部轮次。
  * - 摘要只读能看（`SummaryDialog`）：程序整理的一块、AI 归纳的一块。
@@ -33,6 +36,8 @@ export const SUMMARY_TITLE = "压缩摘要";
 export const PROGRAM_BLOCK_TITLE = "程序整理";
 export const AI_BLOCK_TITLE = "AI 归纳";
 export const SUMMARY_LOADING = "加载中…";
+/** 窗口太小那一句后面那颗（打开设置，落到「上下文窗口设置」那一节）。 */
+export const TIGHT_WINDOW_SETTINGS_LABEL = "前往设置";
 /** 太长失败、后台在压：压完会把那一句重发一次（只一次）。 */
 export const TOO_LONG_WAITING = "正在压缩前面的轮次，完成后自动重新发送。";
 
@@ -56,9 +61,30 @@ export function autoResentLine(active: Pick<ActiveSummary, "firstRound" | "lastR
   return `已自动压缩${roundSpan(active)}并重新发送`;
 }
 
-/** 压缩没成的那一句（`last.detail`，后端给的人话）。 */
-export function compressNotDoneLine(detail: string): string {
-  return `压缩未完成：${detail}`;
+/**
+ * 窗口太小那一句（单子 order-compaction-fix fe 第 2 条，文案照常见软件、截图给作者定）：「这个模型的上下文窗口为 32k（请求超长后自动调低），每次请求固定要带约
+ * 38k 的说明，留给对话的空间很少。」——括号那半句只在窗口是请求超长后自动调低的（`limitSource` 是 `learned`）时有。窗口照设置里那一格的写法（`formatTokens`），
+ * 固定那一截取整到 k（前面有「约」）。
+ */
+export function tightWindowLine(tight: TightWindow): string {
+  const learned = tight.limitSource === "learned" ? "（请求超长后自动调低）" : "";
+  const fixed = tight.fixed >= 1000 ? `${Math.round(tight.fixed / 1000)}k` : formatTokens(tight.fixed);
+  return `这个模型的上下文窗口为 ${formatTokens(tight.limit)}${learned}，每次请求固定要带约 ${fixed} 的说明，留给对话的空间很少。`;
+}
+
+/**
+ * 压缩没成的那一句（`last.detail`，后端给的人话；前缀由这一侧按 outcome 加）。
+ * - `nothing`（没有能压的轮次，单子 order-compaction-fix「补」CONTROL 11-14）：那不是失败，就说后端那一句「暂无可压缩的轮次：之前的对话内容还不多。」，
+ *   不带前缀、用平常说明的颜色（`notDoneTone`）。~~「压缩未完成：暂无可压缩的轮次：…」~~。
+ * - 其余（failed / mismatch / not_shorter / interrupted）：「压缩未完成：{原因}」，深一点的颜色。
+ */
+export function compressNotDoneLine(outcome: string, detail: string): string {
+  return outcome === "nothing" ? detail : `压缩未完成：${detail}`;
+}
+
+/** 那一句的字色：`nothing` 是平常说明那一档灰（同「正在压缩前面的轮次…」），别的是提示条那一档深色。 */
+export function notDoneTone(outcome: string): string {
+  return outcome === "nothing" ? "text-[#a0958a]" : "text-[#8b5716]";
 }
 
 const LINK = "text-[#8b5716] underline-offset-2 transition hover:underline disabled:cursor-default disabled:text-[#c4bab0] disabled:no-underline";
@@ -106,26 +132,33 @@ function NewThreadButton({ newThread }: { newThread: { blocked: boolean; onNew: 
 }
 
 /**
- * 对话底下那一块：过提示线的那一条（作者原话 + 两颗按钮）、正在压那一句、压缩没成那一句、点「压缩」/「撤回压缩」没发出去那一句。都没有就不画。
+ * 对话底下那一块：该提示压缩时那一条（作者原话 + 两颗按钮）、窗口太小那一句（+「前往设置」）、正在压那一句、压缩没成那一句、点「压缩」/「撤回压缩」没发出去
+ * 那一句。都没有就不画。`onOpenContextSettings`：「前往设置」那一下（`CollabThread` 开设置框、落到「上下文窗口设置」）；没给就不画那一颗。
  */
 export function LongThreadNotes({
   threadId,
   answering,
   newThread,
+  onOpenContextSettings,
 }: {
   threadId: string | null;
   answering: boolean;
   newThread: { blocked: boolean; onNew: () => void } | undefined;
+  onOpenContextSettings?: () => void;
 }) {
   const { length, error, clickedAt } = useThreadCompaction(threadId);
   if (threadId === null || length === null) return error === null ? null : <p className="text-[12px] leading-5 text-[#8b5716]">{error}</p>;
   const running = length.compaction.running;
-  const over = overPromptLine(length);
+  const over = shouldHintCompaction(length);
+  const tight = length.tightWindow;
   const last = length.compaction.last;
   // 按时刻比，不按字串比：后端的 `at` 和本机记的那一刻写法（时区、毫秒）不一定一样。
   const clickedThisTime = clickedAt !== null && last !== null && Date.parse(last.at) >= Date.parse(clickedAt) - 1000;
-  const notDone = !running && last !== null && last.outcome !== "replaced" && last.detail !== null && (over || clickedThisTime) ? last.detail : null;
-  if (!over && !running && notDone === null && error === null) return null;
+  const notDone =
+    !running && last !== null && last.outcome !== "replaced" && last.detail !== null && (over || clickedThisTime)
+      ? { outcome: last.outcome, detail: last.detail }
+      : null;
+  if (!over && tight === null && !running && notDone === null && error === null) return null;
   return (
     <div data-long-thread="" className="space-y-1.5">
       {over && (
@@ -136,14 +169,29 @@ export function LongThreadNotes({
           <NewThreadButton newThread={newThread} />
         </div>
       )}
+      {tight !== null && (
+        <div data-tight-window={tight.limitSource} className="flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-xl border border-[#e0c9a6] bg-[#fbf3e6] px-3 py-2 text-[12px] leading-5 text-[#8b5716]">
+          <span>{tightWindowLine(tight)}</span>
+          {onOpenContextSettings !== undefined && (
+            <button
+              type="button"
+              data-tight-window-settings=""
+              onClick={onOpenContextSettings}
+              className="inline-flex items-center rounded-md border border-[#e0c9a6] bg-white px-2 py-0.5 text-[12px] text-[#8b5716] transition hover:bg-[#fff8ee]"
+            >
+              {TIGHT_WINDOW_SETTINGS_LABEL}
+            </button>
+          )}
+        </div>
+      )}
       {running && (
         <p role="status" data-long-thread-running="" className="text-[12px] leading-5 text-[#a0958a]">
           {COMPACTING_NOTE}
         </p>
       )}
       {notDone !== null && (
-        <p role="status" data-long-thread-not-done="" className="text-[12px] leading-5 text-[#8b5716]">
-          {compressNotDoneLine(notDone)}
+        <p role="status" data-long-thread-not-done={notDone.outcome} className={`text-[12px] leading-5 ${notDoneTone(notDone.outcome)}`}>
+          {compressNotDoneLine(notDone.outcome, notDone.detail)}
         </p>
       )}
       {error !== null && (
