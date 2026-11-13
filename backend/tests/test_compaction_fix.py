@@ -276,6 +276,23 @@ def test_whatever_suggests_or_auto_compresses_can_really_cut_rounds(
         assert length["tokens"] >= length["lines"]["prompt"] and length["compressibleRounds"] == 0 and not length["suggestCompress"]
 
 
+def test_a_thread_without_a_first_request_record_counts_the_fixed_part_estimated_now(seeded: Path) -> None:
+    """最近那一轮没记第一次请求（这一格出现之前的旧轮次）：固定那一截按这一刻估一份（系统提示 + 技能 + 全部工具说明），留给历史的空间照它扣；
+    窗口 4 万时这一份就快占满了 → `tightWindow`。变异点：没记录就当固定那一截是 0（窗口 4 万还当宽裕，照旧提示）。"""
+    client = TestClient(create_app(seeded))
+    _settings(client, contextWindows={MODEL: 40_000})
+    for index, size in enumerate([9_000, 9_000, 9_000]):
+        save_round(seeded, thread_id=T, round_id=f"old{index}", focus={}, user_message="接着", context_text="",
+                   messages=[ModelResponse(parts=[TextPart("字" * size)])], tool_calls=[],
+                   model_record={"source": "settings", "profileId": PROFILE, "model": MODEL})
+    assert first_request_size(seeded, T) is None
+    length = client.get(LENGTH.format(T)).json()
+    now = agent_module.current_fixed_tokens()
+    assert length["fixedTokens"] == now > 30_000
+    assert length["historySpace"] == max(0, 40_000 - now) and length["tightWindow"] == {"limit": 40_000, "fixed": now, "limitSource": "setting"}
+    assert length["suggestCompress"] is False and not _c().worth_auto(length)
+
+
 # ---------------------------------------------------------------------------
 # 判据 4：系统提示进固定那一截
 # ---------------------------------------------------------------------------
