@@ -194,7 +194,8 @@ def test_a_really_long_history_is_suggested_and_compressing_removes_those_rounds
     seeded: Path, monkeypatch: pytest.MonkeyPatch, summary: list[str],
 ) -> None:
     """窗口 64k：一轮一轮往下聊、每轮回一大段（留给历史的空间的 8% 左右），直到能压的那几轮过了提示线（还没到自动线）：提示、`compressibleRounds` > 0；
-    点「压缩」→ 真压掉了那几轮（摘要管到第 compressibleRounds 轮），之后不再提示。变异点：线的基数还是整个窗口（这么长也不提示）。"""
+    点「压缩」→ 真压掉了那几轮（摘要管到第 compressibleRounds 轮），之后不再提示。变异点：线的基数还是整个窗口（钉在 `lines` 那一句：这一条
+    按回包的线找过线的那一轮，光看「提示了、压掉了」挡不住它——刀 K3 第一跑时这里没红）；压缩那一下切的和长度回包说的不是同一处。"""
     client = TestClient(create_app(seeded))
     _settings(client, contextWindows={MODEL: 64_000})
     _round(seeded, monkeypatch, *ROUNDS[0], "run-1")
@@ -208,6 +209,7 @@ def test_a_really_long_history_is_suggested_and_compressing_removes_those_rounds
         if length["tokens"] >= length["lines"]["prompt"]:
             break
     lines = length["lines"]
+    assert length["historySpace"] == 64_000 - length["fixedTokens"] and lines == _c().lines_for(length["historySpace"])
     assert lines["prompt"] <= length["tokens"] < lines["auto"], (length["tokens"], lines)
     assert length["compaction"]["last"] is None  # 还没到自动线，没自动压过
     assert length["tightWindow"] is None and length["suggestCompress"] is True
@@ -274,6 +276,23 @@ def test_whatever_suggests_or_auto_compresses_can_really_cut_rounds(
         assert not length["suggestCompress"] and not _c().worth_auto(length)
     if history == "one-huge":
         assert length["tokens"] >= length["lines"]["prompt"] and length["compressibleRounds"] == 0 and not length["suggestCompress"]
+
+
+def test_a_thread_without_a_first_request_record_counts_the_fixed_part_estimated_now(seeded: Path) -> None:
+    """最近那一轮没记第一次请求（这一格出现之前的旧轮次）：固定那一截按这一刻估一份（系统提示 + 技能 + 全部工具说明），留给历史的空间照它扣；
+    窗口 4 万时这一份就快占满了 → `tightWindow`。变异点：没记录就当固定那一截是 0（窗口 4 万还当宽裕，照旧提示）。"""
+    client = TestClient(create_app(seeded))
+    _settings(client, contextWindows={MODEL: 40_000})
+    for index, size in enumerate([9_000, 9_000, 9_000]):
+        save_round(seeded, thread_id=T, round_id=f"old{index}", focus={}, user_message="接着", context_text="",
+                   messages=[ModelResponse(parts=[TextPart("字" * size)])], tool_calls=[],
+                   model_record={"source": "settings", "profileId": PROFILE, "model": MODEL})
+    assert first_request_size(seeded, T) is None
+    length = client.get(LENGTH.format(T)).json()
+    now = agent_module.current_fixed_tokens()
+    assert length["fixedTokens"] == now > 30_000
+    assert length["historySpace"] == max(0, 40_000 - now) and length["tightWindow"] == {"limit": 40_000, "fixed": now, "limitSource": "setting"}
+    assert length["suggestCompress"] is False and not _c().worth_auto(length)
 
 
 # ---------------------------------------------------------------------------
