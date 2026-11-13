@@ -1350,6 +1350,12 @@ class UpdateStatus(ResponseModel):
     result: UpdateResult | None
 
 
+class AppVersionResponse(ResponseModel):
+    """`GET /app/version`（单子 order-stale-page-cache）：服务这边是哪一版。便携版是版本号（`日期-短 sha`，同打包时页面里记下的那一个），开发时是 `dev`。"""
+
+    version: str
+
+
 class UpdateSeenResponse(ResponseModel):
     """`POST /update/seen`：记成看过了；没有结果可记时 ``seen`` 是 ``false``（什么都没写）。"""
 

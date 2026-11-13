@@ -45,6 +45,7 @@ import webbrowser
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from . import updater
 from .data_tmp import private_dir, private_tmp
@@ -352,6 +353,19 @@ def wait_ready(url: str, service: Service, timeout: float = READY_TIMEOUT) -> No
     raise LaunchError(f"{int(timeout)} 秒内服务没有答话")
 
 
+def page_url(url: str) -> str:
+    """开浏览器用的地址：后面带上这一版的版本号 ``?v=<版本>``（开发时 ``dev``）。屏幕上、窗口里给作者看的那行地址照旧不带。
+
+    作者 11-13 升级后还在用旧页面（单子 order-stale-page-cache）：升级前那一版出页面时没带 ``Cache-Control``，浏览器自己估一段新鲜期、这段时间里
+    直接用缓存不问服务；端口不变就是同一个缓存条目。新版本出页面带了 ``no-cache``，可旧的那一条还在缓存里——换一个地址才绕得开。页面打开以后会把
+    ``?v=`` 从地址栏去掉，书签里不留。"""
+    from .data_migration import app_version
+
+    parts = urlsplit(url)
+    query = "&".join(one for one in (parts.query, urlencode({"v": app_version()})) if one)
+    return urlunsplit(parts._replace(query=query))
+
+
 def open_browser(url: str) -> None:
     webbrowser.open(url)
 
@@ -446,7 +460,7 @@ def run(home: Path, *, open_page: bool = True, web_dir: Path | None = None, roll
             LOG.info("already running at %s (pid=%s)", existing["url"], existing["pid"])
             say(f"NavelStar 已经在运行，页面地址：{existing['url']}")
             if open_page:
-                open_browser(str(existing["url"]))
+                open_browser(page_url(str(existing["url"])))
             return 0
         # 已经开着一个时上面就回去了：开着的时候不升级。还没开起来、可另一个窗口正在升级（或者新版本第一次真启动还没答话）：这个窗口不跟着做。
         if not updater.claim(home):
@@ -473,7 +487,7 @@ def run(home: Path, *, open_page: bool = True, web_dir: Path | None = None, roll
             updater.release(home)
             banner(url, home)
             if open_page:
-                open_browser(url)
+                open_browser(page_url(url))
             wait_until_stopped()
             say("正在退出……")
         finally:

@@ -408,11 +408,13 @@ def version_prefix(build_version: str) -> str:
     return f"{manifests.VERSIONS}/{build_version}"
 
 
-def build_web(npm_ci: bool) -> Path:
+def build_web(npm_ci: bool, build_version: str) -> Path:
     frontend = ROOT / "frontend"
     npm = tool("npm")
     env = os.environ.copy()
     env.pop("VITE_API_BASE", None)  # 同源出界面：前端走相对的 /api
+    # 页面自己知道是哪一版（单子 order-stale-page-cache）：和 `GET /app/version` 比，对不上就是浏览器给的旧页面，刷新一次。开发时不设。
+    env["VITE_APP_VERSION"] = build_version
     if npm_ci:
         if (frontend / "node_modules").is_symlink():
             raise BuildError("frontend/node_modules 是软链（和别的检出共用）：npm ci 会把它清掉。加 --no-npm-ci")
@@ -786,7 +788,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         build_version = version()
         committed = commit_time()
-        web_dist = build_web(npm_ci=not args.no_npm_ci)
+        web_dist = build_web(npm_ci=not args.no_npm_ci, build_version=build_version)
         for name in names:
             build(TARGETS[name], web_dist, build_version, committed, chosen_signing)
     except BuildError as exc:
