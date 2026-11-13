@@ -1,4 +1,5 @@
 import { fetchAppVersion } from "./api/appVersion";
+import { pageHasUnsavedWork } from "./unsavedWork";
 
 /**
  * 升级以后浏览器还在用旧页面（作者 11-13「为什么20261113的版本，朋友用的时候发现没有智能体人设？」「看着好像回到了一个更早的版本，但是versions里
@@ -16,6 +17,9 @@ import { fetchAppVersion } from "./api/appVersion";
  *    - 不一样：自己刷新一次，刷之前在 sessionStorage 记「为版本 X 刷过」（`RELOADED_FOR_KEY`）。
  *    - 为同一个 X 已经刷过、还是不一样：不再刷（防死循环），顶上出一条「页面不是最新版本，请刷新页面。」+「刷新」（`StaleVersionNotice`）。
  *    - 记不上（sessionStorage 被禁）：也不刷，直接出那一条——刷了以后记不住刷过，就会一直刷下去。
+ *    - 这一页还有没存上的字（`unsavedWork.ts` 的 `pageHasUnsavedWork`，和关页那一问同一个条件；单子「补」，CONTROL 11-13）：也不自动刷，直接出那一条，
+ *      作者点「刷新」时浏览器那一问照常。这时**不记**刷过：字存上了以后再切回前台，照样自动刷一次。~~不一样就刷~~：撞上关页那一问，作者切回窗口时会凭空
+ *      弹一个「确定离开」。
  *    管的场景：升级重启时旧标签页没关，切回去还是旧页面。
  */
 
@@ -91,6 +95,7 @@ function rememberReload(version: string): boolean {
 /**
  * 比一次，该刷就刷（先记刷过、再刷）。返回比的结果：`stale` 时调用的那一方出顶上那一条。
  * 页面自己没有可比的版本（开发、e2e）就直接 `skip`，不发请求。
+ * 该刷、但这一页还有没存上的字，或记不上刷过：不刷，也回 `stale`（出那一条）。
  */
 export async function checkPageVersion(): Promise<VersionCheck> {
   const page = pageVersion();
@@ -98,6 +103,7 @@ export async function checkPageVersion(): Promise<VersionCheck> {
   const server = await fetchAppVersion();
   const verdict = judgeVersion(page, server, reloadedFor());
   if (verdict !== "reload") return verdict;
+  if (pageHasUnsavedWork()) return "stale";
   if (server === null || !rememberReload(server)) return "stale";
   pageActions.reload();
   return "reload";

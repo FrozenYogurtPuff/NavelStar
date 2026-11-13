@@ -2,10 +2,12 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { StaleVersionNotice } from "./StaleVersionNotice";
 import { checkPageVersion, judgeVersion, pageActions, RELOADED_FOR_KEY, stripVersionParam } from "./staleVersion";
+import { hasUnsavedWork, pageHasUnsavedWork, registerUnsavedProbe } from "./unsavedWork";
 
 /**
  * 升级后浏览器还在用旧页面（作者 11-13，单子 order-stale-page-cache fe 段第 3 条判据）：去 `?v=`、一样不刷、不一样刷一次、刷过还不一样出那一条、
- * `dev` 不比、切回前台再比一次。刀：不比版本 → 「不一样刷一次」红；不记刷过 → 「刷过还不一样」（防死循环）红。
+ * `dev` 不比、切回前台再比一次；补（CONTROL 11-13）：有没存上的字时不自动刷、字存上了以后切回前台刷一次。
+ * 刀：不比版本 → 「不一样刷一次」红；不记刷过 → 「刷过还不一样」（防死循环）红；去掉没存上的字那一道判断 → 「有没存上的字」红。
  *
  * 页面的版本用 `vi.stubEnv("VITE_APP_VERSION", …)` 换；服务的版本是假的 `fetch`（`GET /api/app/version`）；刷新是 `pageActions.reload` 的探针
  * （jsdom 不会真的刷新）。「刷新以后」= 记下的那一格还在、页面重新挂一次。
@@ -44,7 +46,16 @@ beforeEach(() => {
   reload = vi.spyOn(pageActions, "reload").mockImplementation(() => {});
 });
 
+let unregister: (() => void) | null = null;
+/** 会话那一层登记的「现在有没有没存上的字」（产品里是 `session.tsx` 挂上时登记的那一份）。 */
+const unsavedNow = (answer: () => boolean) => {
+  unregister?.();
+  unregister = registerUnsavedProbe(answer);
+};
+
 afterEach(() => {
+  unregister?.();
+  unregister = null;
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   reload.mockRestore();
@@ -200,5 +211,53 @@ describe("比版本：GET /app/version 和页面打包时记下的 VITE_APP_VERS
     setVisibility("visible");
     await settle(2);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("有没存上的字时版本不同：不自动刷（不撞关页那一问），直接出那一条；也不记刷过", async () => {
+    serverVersion = "local-43";
+    unsavedNow(() => true);
+    render(<StaleVersionNotice />);
+    await settle(1);
+    expect(reload).not.toHaveBeenCalled();
+    expect(await screen.findByRole("alert")).toHaveTextContent(STALE_TEXT);
+    expect(window.sessionStorage.getItem(RELOADED_FOR_KEY)).toBeNull();
+  });
+
+  it("字存上了以后再切回前台：刷一次", async () => {
+    serverVersion = "local-43";
+    let unsaved = true;
+    unsavedNow(() => unsaved);
+    render(<StaleVersionNotice />);
+    await settle(1);
+    expect(reload).not.toHaveBeenCalled();
+    expect(await screen.findByRole("alert")).toHaveTextContent(STALE_TEXT);
+    // 字存进去了；作者切到别处再切回来。
+    unsaved = false;
+    setVisibility("visible");
+    await settle(2);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(window.sessionStorage.getItem(RELOADED_FOR_KEY)).toBe("local-43");
+  });
+});
+
+describe("没存上的字（关页那一问和自动刷新共用的那一份条件，unsavedWork.ts）", () => {
+  const base = { readOnly: false, catchingUp: false, queueUnsaved: false, heldGone: 0 };
+  it("写入链里还有没进包的、那一块「没存进去的字」还在：算；只能看的那一页、刚拿到书还在重读：不算", () => {
+    expect(hasUnsavedWork(base)).toBe(false);
+    expect(hasUnsavedWork({ ...base, queueUnsaved: true })).toBe(true);
+    expect(hasUnsavedWork({ ...base, heldGone: 2 })).toBe(true);
+    expect(hasUnsavedWork({ ...base, queueUnsaved: true, readOnly: true })).toBe(false);
+    expect(hasUnsavedWork({ ...base, heldGone: 1, catchingUp: true })).toBe(false);
+  });
+
+  it("没登记（还没开书）就是没有；撤销登记只撤自己那一份", () => {
+    expect(pageHasUnsavedWork()).toBe(false);
+    // 换书 / StrictMode 先卸再挂：新的那一份先登记、旧的那一份后撤，撤的不能是新的那一份。
+    const older = registerUnsavedProbe(() => false);
+    const newer = registerUnsavedProbe(() => true);
+    older();
+    expect(pageHasUnsavedWork()).toBe(true);
+    newer();
+    expect(pageHasUnsavedWork()).toBe(false);
   });
 });
