@@ -491,12 +491,11 @@ def _no_chapters(ctx: RunContext[AgentDeps], shape: str, *chapter_ids: str | Non
 
 # 参数说明：模型看到的 JSON schema 里每一格都带一句「这一格是干什么的」。写给模型，不写给程序员。
 # 下面几种在很多工具里意思完全一样，写一次；意思有出入的就地写。
-Rationale = Annotated[str, Field(description="给作者看的一句话：为什么这样提。作者看这一句决定采不采纳。")]
+Rationale = Annotated[str, Field(description="给作者看的一句话：为什么这样提。")]
 # 记成提议的 propose_* 都带这一格（作者 10-28「用户说，版本2的xx点和上一版的yy融合一下，AI应该能知道不同版本的内容，取长补短」；单子
 # order-be-ai-sees-versions）：照 `_versionable` 设上 `change_set.version_of_item`，记下的那一条成为那一家的下一版，同作者点「继续抽卡」。
 VersionOf = Annotated[str | None, Field(description=(
-    "作者要你在某一版的基础上改、或者把几版融合成一版时，用 version_of 指向其中一版（它的提议 id），新的这一条会成为同一处的下一个版本，"
-    "和前面几版并列，作者挑一版。要和那一版是同一种改动、改同一处（正文是同一章同一处）。不是哪一条的新版本就不填。"
+    "同一处的新版本才填（见系统提示）。"
 ))]
 
 
@@ -608,6 +607,10 @@ def _get_agent() -> Any:
             "清单里的东西要作者逐条采纳才会落进作品，不许声称已经修改作品（如‘我已经改好了’）。"
             "调用完 propose_* 后，必须给作者一两句可决定是否采纳的说明：说清本轮做了什么、为什么这样提、有没有不确定；不是复述工具参数。"
             "不许拿 propose_* 试参数——参数不确定先看工具说明或报错里列出的合法值。"
+            # 工具说明瘦身（作者 11-14「工具说明可以瘦身，但是要保证依然可用」，单子 order-tool-slim）：这三条原来在每个 propose_* 的参数说明里各写一遍。
+            "propose_* 共用的几格：rationale 是给作者看的一句话，说为什么这样提，作者看它决定采不采纳；version_of 只在作者要你在某一版的基础上改、"
+            "或者把几版融合成一版时填，指向其中一版（它的提议 id），新的这一条成为同一处的下一个版本、和前面几版并列给作者挑，要和那一版是同一种改动、"
+            "改同一处（正文是同一章同一处），不是哪一条的新版本就不填；参数说明写着「X 用：」的那一格只在那几种 action 里填，别的 action 不填。"
             "改已有章节 / 卷的章纲、卷纲用 propose_outline；propose_chapter 的 outline 只在新增章节时用。"
             # 调整大纲那一句（作者 10-07）原在总说明「常见的几种做法」里；10-26 第 1b 步那里加了「审稿、续写读前文先看章索引」一条，总说明
             # 要守 1500 字（`test_system_prompt_overview`），这一句原样挪到这里，字一个没改。
@@ -733,9 +736,9 @@ def _register_tools(target: Any) -> None:
 
 def offer_directions_tool(
     ctx: RunContext[AgentDeps],
-    directions: Annotated[list[dict[str, str]], Field(description="2 到 3 个改写方向，每项 {id, title, note}：id 在这一轮里不重复（如 d1、d2）；title 一行说清这个方向；note 可空，一两句说明怎么改。")],
+    directions: Annotated[list[dict[str, str]], Field(description="2–3 个方向，每项 {id, title, note}：id 本轮不重复（如 d1）；title 一行说清方向；note 可空，一两句怎么改。")],
 ) -> dict[str, Any]:
-    """开放式、改法见仁见智的请求，先给作者 2–3 个简短的改写方向让作者选；不写正文，也不记进变更清单。作者选定之后下一轮再照那个方向写。作者也可以不选、自己写要求（界面自带这一项），所以方向给 2–3 个就够，不用凑一个「其他」。"""
+    """开放式、见仁见智的改写请求：先给 2–3 个简短方向让作者选，不写正文、不记进变更清单；选定后下一轮照那个方向写。作者也可以不选、自己写要求（界面自带这一项），所以方向给 2–3 个就够，不用凑一个「其他」。"""
     args = {"directions": directions}
     if not 2 <= len(directions) <= 3:
         result = {"error": "invalid_directions", "message": "方向数量必须是 2 到 3 个"}
@@ -946,10 +949,8 @@ async def decide_proposals_tool(
 - 只在作者这句话明确指向某几条时才用：「可以」「就这个」「接着这个写」，而你说得出是哪几条 → 采纳；「太差了」「不要这个」「换掉」 → 拒绝。
 - 指不清是哪几条（这条对话里待处理的不止一组，作者没说是哪一个），就别动，先问作者。
 - 作者说「你改成 xxx」：先用这个工具拒绝旧的那几条，再按他的话提新的。
-- 采纳以真写进作品为准。结果里每一条写明「已采纳」「已拒绝」或为什么没成；没写「已采纳」的一律当没采纳，别跟作者说已经改好了。
-- 要在采纳之后的作品上接着写：先单独调这个工具、等它回来，再读、再提议。和它同一次回复一起提的，是照采纳之前的作品写的。
-
-item_id 是提议的 id：提议工具回给你的 item.id，或者开场「还在待定的提议」那一段里写着的 id。decision 只能是 adopt（采纳）或 reject（拒绝）。"""
+- 采纳以真写进作品为准：结果里没写「已采纳」的一律当没采纳，别跟作者说已经改好了。
+- 要在采纳之后的作品上接着写：先单独调这个工具、等它回来，再读、再提议。和它同一次回复一起提的，是照采纳之前的作品写的。"""
     given = [one if isinstance(one, DecisionArg) else DecisionArg.model_validate(one) for one in decisions]
     args = {"decisions": [one.model_dump() for one in given]}
     deps = ctx.deps
@@ -1130,13 +1131,13 @@ def _read_appearances_result(ctx: RunContext[AgentDeps], card_id_or_title: str, 
 
 def find_style_examples_tool(
     ctx: RunContext[AgentDeps],
-    name: Annotated[str | None, Field(description="要看谁怎么说话 / 怎么写他：人物的名字或任一种叫法（卡名、别名、书里别的叫法都行），经名字表认成同一个人，拿他的全部叫法去找。")] = None,
-    viewpoint_card_id: Annotated[str | None, Field(description="人物的设定卡 id（旧用法，照样认）：给了就按这张卡认人，比 name 优先。")] = None,
-    keywords: Annotated[str | None, Field(description="场面的几个词，空格隔开，同一段里都要有（同 search_manuscript 的 keyword）。和人物一起给时，只要这个人那几段附近（同一段或前后一段）有这些词的。")] = None,
-    kind: Annotated[str, _choices("dialogue 对白（带引号的段）；narration 叙述（不带引号的段）；any 都要；auto（缺省）给了人物算 dialogue，没给算 any。", list(STYLE_KINDS))] = "auto",
-    limit: Annotated[int, Field(description="最多回几条，默认 3，最多 10。同一章最多一条，从此刻往前、近的章在前。")] = 3,
+    name: Annotated[str | None, Field(description="要看谁怎么说话 / 怎么写他：名字或任一种叫法（卡名、别名、书里别的叫法），经名字表认成同一个人。")] = None,
+    viewpoint_card_id: Annotated[str | None, Field(description="人物的设定卡 id（旧用法，照样认）；给了按这张卡认人，比 name 优先。")] = None,
+    keywords: Annotated[str | None, Field(description="场面的几个词，空格隔开，同一段里都要有；和人物一起给时，只要他那几段附近（同一段或前后一段）有这些词的。")] = None,
+    kind: Annotated[str, _choices("dialogue 对白（带引号的段）；narration 叙述；any 都要；auto（缺省）给了人物算 dialogue，没给算 any。", list(STYLE_KINDS))] = "auto",
+    limit: Annotated[int, Field(description="最多回几条，默认 3，最多 10。")] = 3,
 ) -> dict[str, Any]:
-    """找作者自己写过的样子当文风参照：某个人以前怎么说话（给 name：只回他的对白段——带引号、他的叫法在同一段或上一段），某种场面作者以前怎么写（给 keywords），或者两样一起（他那几段附近有这些词的）。人物走名字表（名字表里没有就按字面找这个名字），关键词走全文检索；回包 mode 照实说走了哪几路（name_index / card / literal，fulltext / substring），找不到时 reason 说为什么。只从此刻之前的章里取（按故事时间；同一个时间点上按书里的先后，此刻所在那一章算），近的章在前，同一章最多一条——此刻之后的章不取；此刻空着时按章的先后截到作者所在那一章（不在哪一章就全书都取、书里靠后的在前）。每条是命中那一段连同上下文的一块（excerpt，不超过约 400 字，不切开一段）：paragraph_no 是命中那一段，1 起，同 propose_text_change；read_from / read_to 原样填进 read_chapter 的 paragraph_start / paragraph_end（0 起、左闭右开）就读到这一块。样例只是参照，学句式、用词、段落长短和对白怎么起头，别照抄原句。"""
+    """找作者自己写过的样子当文风参照：某个人以前怎么说话（给 name：只回他的对白段——带引号、他的叫法在同一段或上一段）、某种场面以前怎么写（给 keywords），或两样一起（他那几段附近有这些词的）。人物走名字表（没有就按字面找），关键词走全文检索；回包 mode 照实说走了哪几路，找不到时 reason 说为什么。只从此刻之前的章里取（按故事时间，此刻所在那一章算；此刻空着时截到作者所在那一章），近的章在前，同一章最多一条。每条是命中那一段连同上下文的一块（excerpt，约 400 字内）：paragraph_no 是命中那一段（1 起），read_from / read_to 原样填进 read_chapter 读这一块。样例只是参照：学句式、用词、段落长短和对白怎么起头，别照抄原句。"""
     args = {"name": name, "viewpoint_card_id": viewpoint_card_id, "keywords": keywords, "kind": kind, "limit": limit}
     # 照此刻截（单子 order-be-no-spoilers，EXP-BATCH4 单 15 · I4）：此刻、作者所在那一章（焦点不在章上就只比时间）之前的章里取，近的在前。
     # ~~章按书序从后往前~~：作者在第 3 章，拿到第 8 章「人也是你杀的」当「他怎么说话」。
@@ -1162,11 +1163,11 @@ def read_timeline_tool(
 
 async def read_chapter_tool(
     ctx: RunContext[AgentDeps],
-    chapter_id: Annotated[str, Field(description="章 id（从 list_chapters 或上下文清单取）；给不出 id 时可以给准确的章名。")],
-    paragraph_start: Annotated[int | None, Field(description="从第几段读起，0 起（0 是第 1 段）。不填从头读。")] = None,
-    paragraph_end: Annotated[int | None, Field(description="读到第几段之前为止（这一段不读），0 起。不填就从起点往后读 100 段。")] = None,
+    chapter_id: Annotated[str, Field(description="章 id（list_chapters 或上下文清单里有）；给不出 id 时可以给准确的章名。")],
+    paragraph_start: Annotated[int | None, Field(description="从第几段读起，0 起（0 是第 1 段）；不填从头读。")] = None,
+    paragraph_end: Annotated[int | None, Field(description="读到第几段之前（不含），0 起；不填读 100 段。")] = None,
 ) -> dict[str, Any]:
-    """读一章的正文段落，附这一章的章纲和摘要（摘要来自索引、只给你看，作者看不到；不当证据，以正文为准）。paragraphs 每一条行首的 [N] 是这一段在全章里的段号（1 起；一个换行就是一段，空行不算一段）：说第几段、填 propose_text_change 的 after_paragraph / from_paragraph / to_paragraph 都照它，不要自己数。[N] 不是正文：head 抄 [N] 后面那段的开头，new_text 里不带它。total 是全章段数。time 是这一章的故事时间（同此刻那一套推法），推不出来是「未标注」；比此刻晚的章写了也还没发生。"""
+    """读一章的正文段落，附章纲和摘要（摘要来自索引、只给你看，不当证据，以正文为准）。paragraphs 每条行首的 [N] 是这一段在全章的段号（1 起；一个换行一段，空行不算）：说第几段、填 propose_text_change 的 after_paragraph / from_paragraph / to_paragraph 都照它，不要自己数。[N] 不是正文：head 抄 [N] 后面那段的开头，new_text 里不带它。total 是全章段数。time 是这一章的故事时间（推不出是「未标注」）；比此刻晚的章写了也还没发生。"""
     if paragraph_start is None and paragraph_end is None:
         paragraph_range = None
     else:
@@ -1200,9 +1201,9 @@ def _read_chapter_result(deps: AgentDeps, chapter_id: str, paragraph_range: tupl
 
 def lookup_name_tool(
     ctx: RunContext[AgentDeps],
-    name: Annotated[str, Field(description="要查的名字或叫法（人名、地名、物件名……），照书里的写法；设定卡的卡名、别名都认。")],
+    name: Annotated[str, Field(description="要查的名字或叫法，照书里的写法；卡名、别名都认。")],
 ) -> dict[str, Any]:
-    """查一个名字（第 2a 步的名字索引）：它归在哪个「谁」下面（规范名、全部叫法、人物 / 地点 / 物品 / 其他、有没有设定卡），到此刻为止（按故事时间；同一个时间点上按书里的先后，此刻所在那一章算；此刻空着时按章的先后算到作者所在那一章，不在哪一章就是全书）首次和最近一次出现在哪章第几段、一共出现在几段（count 是全书的），最多给 30 处到此刻为止的出现（每处带章、paragraph_no（1 起，同 propose_text_change）、read_from / read_to 和那一段的开头；此刻之后的章里的不列，later_count 说有几处）。查不到会给几个字面相近的名字。名字表是派生的：设定卡的名字和别名照卡，别的叫法是索引模型猜着并的，可能并错；出现位置按字面找，一个字的叫法不算、两个字的可能误命中。要下定论、要引用，按 read_from / read_to 用 read_chapter 读原文。回包里说这个名字出现了很多次还没有设定卡时，可以提议作者建卡（propose_card），作者采纳才进书。"""
+    """查一个名字（名字索引）：它归在哪个「谁」下面（规范名、全部叫法、人物 / 地点 / 物品 / 其他、有没有设定卡），到此刻为止首次和最近一次出现在哪章第几段、一共几段（count 是全书的），最多列 30 处此刻之前的出现（每处带章、paragraph_no（1 起）、read_from / read_to 和那一段开头；此刻之后的不列，later_count 说有几处）。「到此刻」按故事时间，同一时间点按书里先后；此刻空着时算到作者所在那一章。查不到会给几个字面相近的名字。名字表是派生的：卡名和别名照卡，别的叫法是索引模型猜着并的，可能并错；出现位置按字面找，一个字的叫法不算、两个字的可能误命中。要下定论、要引用，用 read_chapter 读原文。出现很多次还没有设定卡的，可以提议建卡（propose_card）。"""
     from .name_index import lookup, view
 
     args = {"name": name}
@@ -1215,10 +1216,10 @@ def lookup_name_tool(
 
 def read_chapter_index_tool(
     ctx: RunContext[AgentDeps],
-    from_chapter: Annotated[int, Field(description="从书序第几章读起（1 起，含这一章）。第几章同 list_chapters 不分卷时的先后：第 1 章是全书第一章。")] = 1,
-    to_chapter: Annotated[int | None, Field(description=f"读到第几章（含）；不填就从 from_chapter 往后 {CHAPTER_INDEX_LIMIT} 章。一次最多 {CHAPTER_INDEX_LIMIT} 章。")] = None,
+    from_chapter: Annotated[int, Field(description="从书序第几章读起（1 起，含这一章；不分卷数，第 1 章是全书第一章）。")] = 1,
+    to_chapter: Annotated[int | None, Field(description=f"读到第几章（含）；不填读 {CHAPTER_INDEX_LIMIT} 章，一次最多 {CHAPTER_INDEX_LIMIT} 章。")] = None,
 ) -> dict[str, Any]:
-    """按书序读一段章节的索引（一次最多 30 章）：每章的摘要、关键事件（「第 a—b 段」，1 起，同 propose_text_change）、出场名字（人物 / 地点 / 物品 / 其他）、这一章埋下 / 回收的事，以及索引状态（已索引 / 过期 / 待索引 / 失败 / 空章）。要找前面某件事在哪一章、哪几段，先用它定位，再用 read_chapter 读原文：事件、埋下、回收各带 read_from / read_to，原样填进 read_chapter 的 paragraph_start / paragraph_end。摘要不当证据，引用、改稿一律回到原文；过期的那几章正文改过了，段号以 read_chapter 为准。"""
+    """按书序读一段章节的索引（一次最多 30 章）：每章的摘要、关键事件（「第 a—b 段」，1 起）、出场名字（人物 / 地点 / 物品 / 其他）、埋下 / 回收的事、索引状态（已索引 / 过期 / 待索引 / 失败 / 空章）。找前面某件事在哪一章哪几段，先用它定位，再用 read_chapter 读原文：事件、埋下、回收各带 read_from / read_to，原样填进 read_chapter。摘要不当证据，引用、改稿回到原文；过期的章正文改过了，段号以 read_chapter 为准。"""
     args = {"from_chapter": from_chapter, "to_chapter": to_chapter}
     return ctx.deps.call(
         "read_chapter_index", args,
@@ -1227,16 +1228,16 @@ def read_chapter_index_tool(
 
 
 def read_book_map_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
-    """读全书地图（第 2b 步）：按书序每一卷、或者连着的十来章一段的摘要，每段带章号范围（from_chapter / to_chapter，书序第几章，同 read_chapter_index）、卷名和状态（done 已做 / stale 过期：后来有章改过 / pending 还没做）。整份不超过 6000 字，超了长的几段截短（标 cut）。要先知道整本书走到哪、某件事大概在哪一段，先看它，再按章号用 read_chapter_index 看那几章，用 read_chapter 读原文。地图是派生的：AI 拿各章的索引摘要缩写的，可能漏、可能错，不当证据，引用、下定论一律回原文；作者自己的卷纲、章纲、计划节点才是定稿。"""
+    """读全书地图：按书序每一卷、或连着的十来章一段的摘要，每段带章号范围（from_chapter / to_chapter，同 read_chapter_index）、卷名和状态（done 已做 / stale 过期：后来有章改过 / pending 还没做），整份不超过 6000 字（超了截短，标 cut）。先看它知道全书走到哪、某件事大概在哪一段，再用 read_chapter_index 看那几章、read_chapter 读原文。地图是派生的：AI 从各章索引摘要缩写的，可能漏、可能错，不当证据，引用、下定论回原文；作者的卷纲、章纲、计划节点才是定稿。"""
     return ctx.deps.call("read_book_map", {}, book_map_view(ctx.deps.work, ctx.deps.package))
 
 
 def read_open_threads_tool(
     ctx: RunContext[AgentDeps],
-    up_to_chapter: Annotated[int | None, Field(description="到书序第几章为止（含这一章，1 起，同 read_chapter_index）还开着的事；不填按此刻：到此刻所在那一章为止（从第一章起、一路都不在此刻之后的那几章），此刻之后才埋的不算；此刻空着时按章的先后到作者所在那一章，不在哪一章就是到账记到的那一章。")] = None,
-    recent_resolved: Annotated[int | None, Field(description="再带上到那一章为止最近回收的几件（最多 30）；不填或 0 就不带。")] = None,
+    up_to_chapter: Annotated[int | None, Field(description="到书序第几章为止（含，1 起）；不填按此刻：到此刻所在那一章，此刻之后才埋的不算（此刻空着时到作者所在那一章）。填了更后面的章，此刻之后埋下的标 status: after_now。")] = None,
+    recent_resolved: Annotated[int | None, Field(description="再带最近回收的几件（最多 30）；不填或 0 不带。")] = None,
 ) -> dict[str, Any]:
-    """读未回收事项账（第 2b 步）：到第几章为止还开着（埋下了、还没回收）的事（不填章号按此刻截，此刻之后才埋的不算；填了更后面的章号，此刻之后埋下的那几件标 status: after_now），每件一句话，带埋下的章、paragraph_no（1 起，同 propose_text_change）和 read_from / read_to；可选再带最近回收的几件（带回收在哪）。回包写清账记到第几章：账按书序一章一章记，中间有一章的索引没好就停在它前一章，后面的章还没算进去。审稿、续写前看一眼，免得前面埋下的事被忘掉、写岔。这本账是派生的：AI 读各章索引记的，可能漏记、错记，要下定论、要引用，按 read_from / read_to 用 read_chapter 读原文。作者的期待账（期待卡、计划节点）才是定稿：作者那边没记、你觉得该记的，用现有的提议提给作者，作者采纳才进书。"""
+    """读未回收事项账：到某一章为止还开着（埋下了、还没回收）的事，每件一句话，带埋下的章、paragraph_no（1 起）和 read_from / read_to；可选再带最近回收的几件。回包写清账记到第几章（按书序一章章记，中间有一章索引没好就停在它前一章）。审稿、续写前看一眼，免得前面埋下的事被忘掉、写岔。账是派生的：AI 读各章索引记的，可能漏记、错记，要下定论、要引用就用 read_chapter 读原文。作者的期待账（期待卡、计划节点）才是定稿：作者没记、你觉得该记的，用现有的提议提给作者。"""
     args = {"up_to_chapter": up_to_chapter, "recent_resolved": recent_resolved}
     # 照此刻截（单子 order-be-no-spoilers）：~~不填就到账记到的那一章~~。
     cut = StoryClock(ctx.deps.work).cut(ctx.deps.now_time_id, focus_chapter(ctx.deps.focus))
@@ -1268,7 +1269,7 @@ def read_plan_node_tool(
     ctx: RunContext[AgentDeps],
     title_or_id: Annotated[str, Field(description="计划节点 id；给不出 id 时可以给准确的节点标题（重名会被打回来）。")],
 ) -> dict[str, Any]:
-    """读一个计划节点：正文、所在故事线（连作用描述和节点模板）、字段值（fields：按那条线的模板，字段名 → 值；单选是选项文字，多选是选项文字的数组，没填是空）、上级和下级节点、挂的时间点（time_point_id 和名字 time_point_title，没挂就是 null）、写进了哪几章。message 会说明它是否已写进正文、它的时刻在此刻之前还是之后；没写进正文的仍只是计划，不当成已经发生的事。这条对话里提议要删、还没采纳的（连同它所在的上级要删的）标着待删除（pending_removal）。"""
+    """读一个计划节点：正文、所在故事线（作用描述、节点模板）、字段值（fields，按模板：单选是选项文字，多选是数组，没填是空）、上级和下级、挂的时间点（time_point_id、time_point_title，没挂是 null）、写进了哪几章。message 说明它写进正文没有、时刻在此刻之前还是之后；没写进正文的只是计划，不当成已经发生。这条对话里提议要删、还没采纳的（连同上级要删的）标着待删除（pending_removal）。"""
     args = {"title_or_id": title_or_id}
     return ctx.deps.call("read_plan_node", args, read_plan_node(ctx.deps.work, title_or_id, ctx.deps.now_time_id, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
 
@@ -1284,9 +1285,9 @@ def read_material_tool(
 
 def read_note_tool(
     ctx: RunContext[AgentDeps],
-    title_or_id: Annotated[str | None, Field(description="笔记 id；给不出 id 时可以给笔记的标题（正文第一行，重名会被打回来）。不填：列出全部笔记（标题、所在文件夹）和文件夹。")] = None,
+    title_or_id: Annotated[str | None, Field(description="笔记 id；给不出 id 时可以给标题（正文第一行，重名会被打回来）。不填：列出全部笔记和文件夹。")] = None,
 ) -> dict[str, Any]:
-    """读作者的笔记：作者随手记的草稿本（想法、待办、摘抄），没有单独的标题，正文第一行就是标题，可以放在文件夹里。笔记不是设定，也不是正文，不当成已经写进作品的事。不填参数列出全部笔记和文件夹（各自的 id、所在路径）；填 id 或标题读一条的正文。要新建、改、挪、删笔记或文件夹用 propose_note：放进 / 挪进文件夹之前先不填参数读一次，看有哪些文件夹。"""
+    """读作者的笔记（草稿本：想法、待办、摘抄；正文第一行就是标题，可以放在文件夹里）。笔记不是设定也不是正文，不当成已经写进作品的事。不填参数列出全部笔记和文件夹（id、路径）；填 id 或标题读一条。新建、改、挪、删笔记或文件夹用 propose_note，放进 / 挪进文件夹之前先不填参数读一次。"""
     args = {"title_or_id": title_or_id}
     return ctx.deps.call("read_note", args, read_note(ctx.deps.work, title_or_id, ctx.deps.now_time_id))
 
@@ -1379,9 +1380,9 @@ def read_proposal_versions(work: dict[str, Any], package: str, thread_id: str, i
 
 def read_proposal_versions_tool(
     ctx: RunContext[AgentDeps],
-    item_id: Annotated[str, Field(description="这一家里任何一版的提议 id：开场「还在待定的提议」那一段里写着的 id，或者提议工具回给你的 item.id。")],
+    item_id: Annotated[str, Field(description="这一家任何一版的提议 id：开场「还在待定的提议」里写着的，或提议工具回给你的 item.id。")],
 ) -> dict[str, Any]:
-    """读同一处的每一版提议（作者点「继续抽卡」出来的几版，或者你用 version_of 标成同一处新版本的）：作者说「版本几」「上一版」「把几版融合一下」时，先用它看各版内容再动手。给这一家任何一版的 id，回这一家所有版本，按第几版排，已拒绝、已采纳的也在：每一版的状态和结局、改的是什么、内容（正文类是 new_text，加上改动前后那几段，行首 [N] 是段号，同 read_chapter；别的类是提议里的那几格）、是怎么来的（在第几版上出的、那一轮作者的话）。字太长的截断了，标着 truncated。要在其中一版的基础上改、或把几版融成一版，提议时用 version_of 指向其中一版。只读，不改作品、不记提议。"""
+    """读同一处的每一版提议（作者点「继续抽卡」出来的、或你用 version_of 标成新版本的）：作者说「版本几」「上一版」「几版融合一下」时先用它看各版内容。给任何一版的 id，回这一家所有版本，按第几版排，已拒绝、已采纳的也在：状态和结局、改的是什么、内容（正文类是 new_text 加前后那几段，行首 [N] 是段号；别的是提议里的那几格）、怎么来的（在第几版上出的、那一轮作者的话）。太长的截断，标 truncated。要在某一版上改或融成一版，提议时用 version_of 指向其中一版。只读。"""
     args = {"item_id": item_id}
     deps = ctx.deps
     return deps.call("read_proposal_versions", args, read_proposal_versions(deps.work, deps.package, deps.thread_id, item_id, deps.now_time_id))
@@ -1432,7 +1433,7 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "merge": "ids 放至少两个相邻的节拍、按先后排；要填 keep_id，是 ids 里留下的那一个",
     }),
     "propose_plan_node": ("计划节点", {
-        "add": "要填 line_id、title、body；line_id 是故事线 id，不是章 id，先用 list_story_lines 查；不给 id；parent_id、after_id 定落点，after_id 为空排在同级最前；三格都可以填这条对话里刚提议、还没采纳的新故事线 / 新节点，一轮里能一层层搭下去；fields 可选，是那条线节点模板的字段值",
+        "add": "要填 line_id、title、body；line_id 是故事线 id、不是章 id；不给 id；parent_id、after_id 定落点，after_id 为空排在同级最前；三格都能填这条对话里刚提议的新线 / 新节点，一轮里能一层层搭下去；fields 可选",
         "edit_body": "要填 id、body",
         "move": "要填 id；只在同一层里换先后，不收 line_id、parent_id；after_id 为空排在同级最前",
         "indent": "要填 id；缩进：变成它前一个兄弟的最后一个子节点，连同它下面的节点",
@@ -1458,7 +1459,7 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "dissolve": "要填 id；只对分组：拿掉这个分组，里面的时间点和分组原样接到它原来的位置；空分组用 remove 删掉",
     }),
     "propose_card": ("卡片", {
-        "add": "要填 title；card_type 是分类，可空，空着就是未分类，先用 list_card_categories 看有哪些、沿用已有的名字；不给 id；description、exists_from、exists_until 可选，description 不填而分类有模板时照模板填；fields 可选，是这个分类的字段值",
+        "add": "要填 title；card_type 可空，空着是未分类；不给 id；description、exists_from、exists_until、fields 可选",
         "set_description": "要填 id、at、description；at 写 now、origin 或时间点 id",
         "set_existence": "要填 id、at；exists_from、exists_until 至少改一端，不改的那端写 unchanged",
         "set_type": "要填 id、card_type；id 是概念卡或关系卡；card_type 是新分类，写空串改成未分类；不填 at",
@@ -1487,7 +1488,7 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "remove_folder": "要填 id；只对空文件夹开放，里面还有笔记或子文件夹要先挪走或删掉",
     }),
     "propose_relation": ("关系", {
-        "add": "要填 a_id、b_id、value；a_id、b_id 是两张概念卡的 id；不给 id；value 是关系线上的字；card_type 是分类，和 description、directed 一样可选，description 不填而分类有模板时照模板填；fields 可选，是这个分类的字段值",
+        "add": "要填 a_id、b_id、value；a_id、b_id 是两张概念卡的 id；不给 id；card_type、description、directed、fields 可选",
         "remove": "要填 id，是关系 id，不用 a_id、b_id 推断",
         "set_value": "要填 id、value；id 是关系 id；value 是关系线上的新字。改关系卡的分类用 propose_card 的 set_type",
         # E 单：改两端、方向、别名。
@@ -1496,15 +1497,15 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "set_aliases": "要填 id、aliases；id 是关系 id；aliases 是改完之后的整份别名，给 [] 是清空",
     }),
     "propose_story_line": ("故事线", {
-        "add": "要填 title；不给 id；color 可选，写成 #RRGGBB，不给就按调色板轮流分配；after_id 为空排在最前；description 写这条线管什么，template 是节点模板，给预设名或字段表，两个都可选；期待卡、故事卡想做成选项，读对应技能里的字段表——期待卡技能 refs/期待账字段表.md、故事卡技能 refs/单元故事字段表.md——整份传给 template",
+        "add": "要填 title；不给 id；color、description、template 可选；after_id 为空排在最前；期待卡、故事卡的字段表在技能里：refs/期待账字段表.md、refs/单元故事字段表.md，整份传给 template",
         "rename": "要填 id、title",
         "move": "要填 id；after_id 为空排在最前",
         "remove": "要填 id；只有这条线下面一个计划节点都没有时才能删",
-        "set_template": "要填 id、template；template 是预设名：情绪折线、期待账、单元故事，或整份字段表 [{name, type, options}]；同名同类型的字段、同样文字的选项原样沿用，给 [] 是去掉模板；期待卡、故事卡想做成选项，读对应技能里的字段表——期待卡技能 refs/期待账字段表.md、故事卡技能 refs/单元故事字段表.md——整份传给 template",
+        "set_template": "要填 id、template；template 是预设名：情绪折线、期待账、单元故事，或整份字段表；同名同类型的字段、同样文字的选项原样沿用，给 [] 是去掉模板；期待卡、故事卡的字段表：refs/期待账字段表.md、refs/单元故事字段表.md",
         "set_description": "要填 id、description；description 是这条线管什么，整段替换",
     }),
     "propose_card_category": ("设定卡分类", {
-        "add": "要填 kind、name；不给 id；after_id 可选，同一类里排在哪个分类后面，不给排在最前；description、template、fields 都可选，template 是正文模板、一段字，fields 是字段表 [{name, type, options}]",
+        "add": "要填 kind、name；不给 id；after_id 为空排在最前；description、template、fields 可选",
         "rename": "要填 id、name；这一类里用旧名的卡跟着改",
         "move": "要填 id；after_id 为空排在最前",
         "remove": "要填 id；只有一张卡都没用这个分类时才能删，有卡在用就先用 propose_card / propose_relation 的 set_type 把卡换走",
@@ -1588,18 +1589,18 @@ def _versionable(function: _Tool) -> _Tool:
 @_versionable
 def propose_chapter_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新增一章；rename 改章名；move 挪位置，也用来把章移进或移出卷；remove 删掉一章。", list(PROPOSE_ACTIONS["propose_chapter"][1]))],
+    action: Annotated[str, _choices("要做哪一种，见工具说明的 action 列表。", list(PROPOSE_ACTIONS["propose_chapter"][1]))],
     *,
     id: Annotated[str | None, Field(description="rename / move / remove 用：章 id；add 时不填。")] = None,
-    volume_id: Annotated[str | None, Field(description="add / move 用：放进哪一卷（卷 id）；不填表示放在不分卷的那一组。move 时给另一卷的 id，就是把这一章移进那一卷。")] = None,
-    after_id: Annotated[str | None, Field(description="add / move 用：排在同一卷里哪一章后面（章 id）；不填排在卷首。")] = None,
+    volume_id: Annotated[str | None, Field(description="add / move 用：放进哪一卷（卷 id）；不填是不分卷的那一组。")] = None,
+    after_id: Annotated[str | None, Field(description="add / move 用：排在同一卷哪一章后面；不填排在卷首。")] = None,
     title: Annotated[str | None, Field(description="add / rename 用：章名。")] = None,
-    text: Annotated[str | None, Field(description="add 用：新章的正文，可空。改已有章节的正文用 propose_text_change。")] = None,
+    text: Annotated[str | None, Field(description="add 用：新章正文，可空。改已有章的正文用 propose_text_change。")] = None,
     outline: Annotated[str | None, Field(description="add 用：新章的章纲（这一章要写什么），可空。")] = None,
     rationale: Rationale,
     version_of: VersionOf = None,
 ) -> dict[str, Any]:
-    """提议新增、改名、移动或删除章节，只记进变更清单。move 带 volume_id 就是把章移进另一卷，volume_id 不填就是移到不分卷的那一组。text、outline 只在 add 新增章节时用；改已有章节的章纲用 propose_outline。"""
+    """提议新增、改名、移动或删除章节，只记进变更清单。move 带 volume_id 是移进那一卷，不填是移到不分卷的那一组。text、outline 只在 add 时用；改已有章的章纲用 propose_outline。"""
     args = {"action": action, "id": id, "volume_id": volume_id, "after_id": after_id, "title": title, "text": text, "outline": outline, "rationale": rationale, "version_of": version_of}
     id, volume_id, after_id, title, text, outline = (value or None for value in (id, volume_id, after_id, title, text, outline))
     text = _unescaped("propose_chapter", "text", text)
@@ -1650,8 +1651,8 @@ def propose_chapter_tool(
 def propose_outline_tool(
     ctx: RunContext[AgentDeps],
     scope: Annotated[str, _choices("改哪一种纲：chapter 章纲；volume 卷纲。", ["chapter", "volume"])],
-    id: Annotated[str, Field(description="scope 为 chapter 时是章 id，为 volume 时是卷 id；两种都在 list_chapters 的回包里。")],
-    outline: Annotated[str, Field(description="改完之后的整份纲，整份替换、不是追加。改之前先读现在的：章纲在 read_chapter 回包的 outline 里，卷纲在 list_chapters 回包的 volumes 里。")],
+    id: Annotated[str, Field(description="scope 为 chapter 是章 id，为 volume 是卷 id（list_chapters 里都有）。")],
+    outline: Annotated[str, Field(description="改完之后的整份纲（整份替换、不是追加）。先读现在的：章纲在 read_chapter 回包的 outline，卷纲在 list_chapters 的 volumes。")],
     rationale: Rationale,
     version_of: VersionOf = None,
 ) -> dict[str, Any]:
@@ -1669,7 +1670,10 @@ def propose_outline_tool(
 
 
 class TemplateFieldArg(BaseModel):
-    """`propose_story_line` 的 template 写成字段表时的一项（C2 B 步）。type 不用 Literal：写错了交给工具回一句列出合法值的话（`_choices`）。"""
+    """字段表的一项：{name, type, options}。"""
+
+    # 类说明会原样进模型看到的 schema，写给模型；这一句写给人：`propose_story_line` 的 template 写成字段表时的一项（C2 B 步），type 不用 Literal，
+    # 写错了交给工具回一句列出合法值的话（`_choices`）。~~这一句原来就是类说明~~：两个工具的 schema 里各带一份（单子 order-tool-slim）。
 
     name: Annotated[str, Field(description="字段名，如方向、作用、阶段。")]
     type: Annotated[str, _choices("text 任意值（一段字）；single 单选（从 options 里选一个）；multi 多选（选零到多个）。", ["text", "single", "multi"])]
@@ -1680,20 +1684,20 @@ class TemplateFieldArg(BaseModel):
 @_versionable
 def propose_story_line_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新建一条故事线；rename 改名；move 挪位置；remove 删掉一条空线；set_template 设 / 换 / 改节点模板；set_description 改作用描述。", list(PROPOSE_ACTIONS["propose_story_line"][1]))],
+    action: Annotated[str, _choices("要做哪一种，见工具说明的 action 列表。", list(PROPOSE_ACTIONS["propose_story_line"][1]))],
     *,
-    id: Annotated[str | None, Field(description="rename / move / remove / set_template / set_description 用：故事线 id（用 list_story_lines 查）；add 时不填。")] = None,
-    title: Annotated[str | None, Field(description="add / rename 用：故事线的名字，如主线、一条感情线、一桩旧案。")] = None,
-    color: Annotated[str | None, Field(description="add 用：这条线在界面上的颜色，#RRGGBB；不填按调色板轮流分配。")] = None,
+    id: Annotated[str | None, Field(description="除 add 以外都要填：故事线 id（list_story_lines 查）。")] = None,
+    title: Annotated[str | None, Field(description="add / rename 用：线名，如主线、一条感情线。")] = None,
+    color: Annotated[str | None, Field(description="add 用：界面上的颜色，#RRGGBB；不填按调色板轮流。")] = None,
     after_id: Annotated[str | None, Field(description="add / move 用：排在哪条故事线后面；不填排在最前。")] = None,
     rationale: Rationale,
-    description: Annotated[str | None, Field(description="add / set_description 用：作用描述，这条线管什么，如「期待账：记每个期待的埋和兑现」。")] = None,
-    template: Annotated[str | list[TemplateFieldArg] | None, Field(description="add / set_template 用：节点模板，线上每个计划节点按它填字段值。写预设名（情绪折线 / 期待账 / 单元故事），或整份字段表 [{name, type, options}]。期待卡、故事卡想做成选项，读对应技能里的字段表（期待卡 refs/期待账字段表.md、故事卡 refs/单元故事字段表.md），整份传给 template。set_template 时同名同类型的字段、同样文字的选项原样沿用（值不丢），别的算删了重建；给 [] 是去掉模板。")] = None,
+    description: Annotated[str | None, Field(description="add / set_description 用：这条线管什么，如「期待账：记每个期待的埋和兑现」。")] = None,
+    template: Annotated[str | list[TemplateFieldArg] | None, Field(description="add / set_template 用：节点模板：预设名（情绪折线 / 期待账 / 单元故事）或整份字段表 [{name, type, options}]；期待卡、故事卡的字段表在技能里（refs/期待账字段表.md、refs/单元故事字段表.md），整份传。set_template 时同名同类型的字段、同样文字的选项原样沿用（值不丢），别的算删了重建；给 [] 是去掉模板。")] = None,
     version_of: VersionOf = None,
 ) -> dict[str, Any]:
-    """提议新建、改名、挪动或删除故事线，或改一条线的作用描述、节点模板，只记进变更清单。故事线是贯穿全书的一条情节线，计划节点都挂在故事线上；书里一条线都没有时，先提一条。删线只对下面一个计划节点都没有的线开放。
+    """提议新建、改名、挪动或删除故事线，或改一条线的作用描述、节点模板，只记进变更清单。故事线是贯穿全书的一条情节线，计划节点都挂在上面；书里一条线都没有时先提一条。删线只对下面没有计划节点的线开放。
 
-线可以带作用描述（这条线管什么）和节点模板（如「情绪折线」：方向、作用两个单选）：模板定了线上每个计划节点能填哪些字段，节点的值用 propose_plan_node 的 fields（add）/ set_fields 填。预设三套：情绪折线、期待账、单元故事，字段和选项文字见回包或 list_story_lines。换模板时删掉的字段、选项上已经填了的值会跟着清掉，回包会说清几处，要照实告诉作者。"""
+节点模板（如「情绪折线」：方向、作用两个单选）定了线上每个计划节点能填哪些字段，值用 propose_plan_node 的 fields / set_fields 填。预设三套：情绪折线、期待账、单元故事。期待卡、故事卡想做成选项，读对应技能里的字段表（refs/期待账字段表.md、refs/单元故事字段表.md）整份传给 template。换模板时删掉的字段、选项上已经填的值会跟着清掉，回包会说几处，要照实告诉作者。"""
     template_spec: Any = [field.model_dump() for field in template] if isinstance(template, list) else template
     args = {"action": action, "id": id, "title": title, "color": color, "after_id": after_id, "description": description, "template": template_spec, "rationale": rationale, "version_of": version_of}
     # 空串当没填（同别的格子，10-09 那 6 次）：template 写 "" 不是叫「」的预设，description 写 "" 不是要清掉。
@@ -1719,21 +1723,19 @@ def propose_story_line_tool(
 @_versionable
 def propose_card_category_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新建一个分类；rename 改名；move 挪位置；remove 删掉一个没卡在用的分类；set_description 改描述；set_template 改正文模板；set_fields 改字段表。", list(PROPOSE_ACTIONS["propose_card_category"][1]))],
+    action: Annotated[str, _choices("要做哪一种，见工具说明的 action 列表。", list(PROPOSE_ACTIONS["propose_card_category"][1]))],
     *,
-    kind: Annotated[str | None, Field(description="add 用：新分类是哪一类卡的，concept 概念卡、relation 关系卡；别的动作不用填（按 id 认）。")] = None,
-    id: Annotated[str | None, Field(description="rename / move / remove / set_* 用：分类 id（用 list_card_categories 查）；add 时不填。")] = None,
-    name: Annotated[str | None, Field(description="add / rename 用：分类名，如人物、势力、地点、师徒。卡上写的就是这个名字。")] = None,
-    after_id: Annotated[str | None, Field(description="add / move 用：同一类里排在哪个分类后面（分类 id）；不填排在最前。")] = None,
+    kind: Annotated[str | None, Field(description="add 用：concept 概念卡 / relation 关系卡。")] = None,
+    id: Annotated[str | None, Field(description="除 add 以外都要填：分类 id（list_card_categories 查）。")] = None,
+    name: Annotated[str | None, Field(description="add / rename 用：分类名，如人物、势力、师徒（卡上写的就是它）。")] = None,
+    after_id: Annotated[str | None, Field(description="add / move 用：同一类里排在哪个分类后面；不填排最前。")] = None,
     rationale: Rationale,
-    description: Annotated[str | None, Field(description="add / set_description 用：这个分类是什么、收哪些卡，如「书里有名有姓、会再出场的人」。")] = None,
-    template: Annotated[str | None, Field(description="add / set_template 用：正文模板，新建这一类卡时正文先填成的那一段字（一段字，不是字段表），如「出身：\n性格：\n秘密：」；给空串是去掉。")] = None,
-    fields: Annotated[list[TemplateFieldArg] | None, Field(description="add / set_fields 用：字段表 [{name, type, options}]，这一类卡能填哪些字段。set_fields 时整份替换：同名同类型的字段、同样文字的选项原样沿用（值不丢），别的算删了重建；删掉的字段、选项上已经填了的值会跟着清掉；给 [] 是去掉全部字段。")] = None,
+    description: Annotated[str | None, Field(description="add / set_description 用：这个分类收哪些卡，如「书里有名有姓、会再出场的人」。")] = None,
+    template: Annotated[str | None, Field(description="add / set_template 用：正文模板，一段字（不是字段表），如「出身：\n性格：\n秘密：」；给空串是去掉。")] = None,
+    fields: Annotated[list[TemplateFieldArg] | None, Field(description="add / set_fields 用：字段表 [{name, type, options}]。set_fields 整份替换：同名同类型的字段、同样文字的选项原样沿用（值不丢），别的算删了重建，删掉的值跟着清掉；给 [] 是去掉全部字段。")] = None,
     version_of: VersionOf = None,
 ) -> dict[str, Any]:
-    """提议新建、改名、挪动或删除设定卡的分类，或改一个分类的描述、正文模板、字段表，只记进变更清单。概念卡、关系卡各有自己的一套分类；卡上标的是分类名。
-
-分类可以带描述（这个分类收哪些卡）、正文模板（新建这一类卡时正文先填成的那一段字）、字段表（这一类卡能填哪些字段，卡上的值用 propose_card / propose_relation 的 set_fields 填）。改名时这一类里用旧名的卡跟着改；删分类只对一张卡都没用它的分类开放；改字段表时删掉的字段、选项上已经填了的值会跟着清掉（各时间点的一起），回包会说清几张卡，要照实告诉作者。动手前先用 list_card_categories 看现在有哪些分类、各自的 id。"""
+    """提议新建、改名、挪动或删除设定卡的分类，或改分类的描述、正文模板、字段表，只记进变更清单。概念卡、关系卡各有一套分类，卡上标的是分类名。正文模板是新建这一类卡时正文先填成的那一段字；字段表定这一类卡能填哪些字段（卡上的值用 propose_card / propose_relation 的 set_fields 填）。改名时用旧名的卡跟着改；删分类只对没卡在用的分类开放；改字段表时删掉的字段、选项上已经填的值会跟着清掉，回包会说几张卡，要照实告诉作者。动手前先用 list_card_categories 看现有分类和 id。"""
     fields_spec: Any = [field.model_dump() for field in fields] if isinstance(fields, list) else fields
     args = {"action": action, "kind": kind, "id": id, "name": name, "after_id": after_id, "description": description,
             "template": template, "fields": fields_spec, "rationale": rationale, "version_of": version_of}
@@ -1763,16 +1765,16 @@ def propose_card_category_tool(
 @_versionable
 def propose_volume_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新建一卷；rename 改卷名；move 挪位置；remove 删掉一卷空卷。", list(PROPOSE_ACTIONS["propose_volume"][1]))],
+    action: Annotated[str, _choices("要做哪一种，见工具说明的 action 列表。", list(PROPOSE_ACTIONS["propose_volume"][1]))],
     *,
-    id: Annotated[str | None, Field(description="rename / move / remove 用：卷 id（在 list_chapters 回包的 volumes 里）；add 时不填。")] = None,
+    id: Annotated[str | None, Field(description="除 add 以外都要填：卷 id（list_chapters 回包的 volumes 里）。")] = None,
     title: Annotated[str | None, Field(description="add / rename 用：卷名，如「卷一 · 青绫」。")] = None,
-    outline: Annotated[str | None, Field(description="add 用：新卷的卷纲（这一卷要讲什么），可空。改已有卷的卷纲用 propose_outline。")] = None,
+    outline: Annotated[str | None, Field(description="add 用：新卷的卷纲，可空；改已有卷的卷纲用 propose_outline。")] = None,
     after_id: Annotated[str | None, Field(description="add / move 用：排在哪一卷后面；不填排在最前。")] = None,
     rationale: Rationale,
     version_of: VersionOf = None,
 ) -> dict[str, Any]:
-    """提议新建、改名、挪动或删除卷，只记进变更清单。卷把章分成几大段；把章移进或移出卷用 propose_chapter 的 move（带 volume_id）。删卷只对一章都没有的卷开放。"""
+    """提议新建、改名、挪动或删除卷，只记进变更清单。卷把章分成几大段；把章移进移出卷用 propose_chapter 的 move（带 volume_id）。删卷只对空卷开放。"""
     args = {"action": action, "id": id, "title": title, "outline": outline, "after_id": after_id, "rationale": rationale, "version_of": version_of}
     id, title, outline, after_id = (value or None for value in (id, title, outline, after_id))
     outline = _unescaped("propose_volume", "outline", outline)
@@ -1794,20 +1796,20 @@ def propose_volume_tool(
 @_versionable
 def propose_writing_rule_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 加一条；edit 改一条的正文；set_enabled 停用或启用一条；remove 删掉一条。不填就是 add。", list(PROPOSE_ACTIONS["propose_writing_rule"][1]))] = "add",
+    action: Annotated[str, _choices("要做哪一种，见工具说明的 action 列表。", list(PROPOSE_ACTIONS["propose_writing_rule"][1]))] = "add",
     *,
-    id: Annotated[str | None, Field(description="edit / set_enabled / remove 用：守则 id（用 read_writing_rules 查：启用的在 rules 里，停用的在 disabled 里）；add 时不填。")] = None,
-    text: Annotated[str | None, Field(description="add / edit 用：守则原文，一句话说清要怎么写或不许怎么写；edit 时是改完之后的整条守则。")] = None,
-    enabled: Annotated[bool | None, Field(description="set_enabled 用：true 是启用、false 是停用。别的动作不填。")] = None,
+    id: Annotated[str | None, Field(description="add 以外都要填：守则 id（read_writing_rules 查：启用的在 rules，停用的在 disabled）。")] = None,
+    text: Annotated[str | None, Field(description="add / edit 用：守则原文，一句话说清怎么写或不许怎么写；edit 时是改完的整条。")] = None,
+    enabled: Annotated[bool | None, Field(description="set_enabled 用：true 启用、false 停用。")] = None,
     scope: Annotated[list[str] | None, Field(
         description="add / set_scope 用：适用范围，多选——text 正文；outline 大纲（卷纲、章纲、节拍）；plan 故事计划（故事线、计划节点、时间轴）；"
-                    "setting 设定（设定卡、关系卡、参考资料）。add 时不给就是全部；set_scope 时是改完之后的整份，给 [] 是改回全部。别的动作不填。",
+                    "setting 设定（设定卡、关系卡、参考资料）。add 不给是全部；set_scope 是改完的整份，给 [] 改回全部。",
         json_schema_extra={"items": {"type": "string", "enum": list(RULE_SCOPES)}},
     )] = None,
     rationale: Rationale,
     version_of: VersionOf = None,
 ) -> dict[str, Any]:
-    """提议给全书加一条写作守则（全书都要守的规矩，如人称、用词、禁忌），或者改一条的正文、停用 / 启用一条、改它的适用范围、删掉一条。只记进变更清单，作者采纳后才生效。停用的守则不进开场清单、不用照做，但还留在书里，要用时 set_enabled 启用回来。适用范围只勾了某几类的守则，只在写那几类内容时照做。"""
+    """提议给全书加一条写作守则（人称、用词、禁忌这类全书都要守的规矩），或改正文、停用 / 启用、改适用范围、删掉一条，只记进变更清单。停用的守则不进开场清单、不用照做，但还留在书里，要用时 set_enabled 启用回来；适用范围只勾了某几类的，只在写那几类内容时照做。"""
     args = {"action": action, "id": id, "text": text, "enabled": enabled, "scope": scope, "rationale": rationale, "version_of": version_of}
     action = action or "add"
     id, text = (value or None for value in (id, text))
@@ -1876,16 +1878,16 @@ def propose_work_title_tool(
 @_versionable
 def propose_chapter_structure_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：split 把一章从某一句开始拆成两章；merge 把相邻的几章合成一章。", list(PROPOSE_ACTIONS["propose_chapter_structure"][1]))],
+    action: Annotated[str, _choices("要做哪一种，见工具说明的 action 列表。", list(PROPOSE_ACTIONS["propose_chapter_structure"][1]))],
     ids: Annotated[list[str], Field(description="split：只放要拆的那一章的 id；merge：放至少两个相邻章的 id，按先后排。")],
     *,
-    split_at_text: Annotated[str | None, Field(description="split 用：正文里恰好出现一次、从段首开始的一段原文，新章从这里开始。")] = None,
+    split_at_text: Annotated[str | None, Field(description="split 用：正文里恰好出现一次、从段首开始的原文，新章从这里开始。")] = None,
     new_title: Annotated[str | None, Field(description="split 用：拆出来那一章的章名。")] = None,
-    keep_id: Annotated[str | None, Field(description="merge 用：合并后留下哪一章（章 id，必须在 ids 里），章名和位置用它的。")] = None,
+    keep_id: Annotated[str | None, Field(description="merge 用：留下哪一章（要在 ids 里），章名和位置用它的。")] = None,
     rationale: Rationale,
     version_of: VersionOf = None,
 ) -> dict[str, Any]:
-    """提议拆章或合章，只记进变更清单。节拍和计划节点对正文的引用会跟着调整。"""
+    """提议拆章或合章，只记进变更清单；节拍和计划节点对正文的引用会跟着调整。"""
     args = {"action": action, "ids": ids, "split_at_text": split_at_text, "new_title": new_title, "keep_id": keep_id, "rationale": rationale, "version_of": version_of}
     split_at_text, new_title, keep_id = (value or None for value in (split_at_text, new_title, keep_id))
     split_at_text = _unescaped("propose_chapter_structure", "split_at_text", split_at_text)
@@ -1922,17 +1924,17 @@ def propose_beat_tool(
     ctx: RunContext[AgentDeps],
     action: Annotated[str, _choices("要做哪一种：add 新增节拍；move 挪位置（只对没定范围的节拍）；set_range 改它覆盖的正文范围；remove 删掉；rename 改标题；set_color 改颜色；set_tail_following 开关接着写。", list(PROPOSE_ACTIONS["propose_beat"][1]))],
     *,
-    id: Annotated[str | None, Field(description="move / set_range / remove / rename / set_color / set_tail_following 用：节拍 id；add 时不填。")] = None,
+    id: Annotated[str | None, Field(description="除 add 以外都要填：节拍 id。")] = None,
     chapter_id: Annotated[str | None, Field(description="add 用：节拍所在的章 id。")] = None,
-    after_id: Annotated[str | None, Field(description="add / move 用：排在同一章里哪个已有节拍后面，只能填这一章已经有的节拍 id；本轮刚提、还没采纳的节拍填不了。不填排在最前。节拍在界面上按它盖的正文先后显示，一次划整章时新节拍都不填。有范围的节拍按它在正文里的位置排，move 只对没定范围的节拍有用；要调有范围节拍的先后，用 set_range 改它的范围。")] = None,
-    title: Annotated[str | None, Field(description="add / rename 用：节拍标题，一句话说清这一段在这一章里起什么作用；rename 时是改完之后的整个标题。")] = None,
-    range_text: Annotated[str | None, Field(description="add / set_range 用：节拍覆盖的那段正文原文，从它第一段的段首抄到最后一段的段尾，必须在这一章里恰好出现一次。一次划整章时按正文先后提：相邻两个节拍首尾相接，中间不留没有归属的段落；第一个节拍从这一章第一段开始，最后一个到这一章最后一段结束。set_range 时给 null 表示清掉范围；add 时可不填，但划整章时每个节拍都要填。")] = None,
-    color: Annotated[str | None, Field(description="add / set_color 用：节拍的颜色，#RRGGBB；add 时不填就从节拍调色板里随机挑一个这一章还没用过的颜色。")] = None,
-    tail_following: Annotated[bool | None, Field(description="add / set_tail_following 用：为真时，作者接着往下写的正文会自动算进这个节拍（只对这一章最后一个有范围的节拍有意义，set_tail_following 为真也只对它开放）。add 时不填为假。")] = None,
+    after_id: Annotated[str | None, Field(description="add / move 用：排在同一章哪个已有节拍后面（本轮刚提、还没采纳的填不了）；不填排最前。有范围的节拍按它在正文里的位置排，move 只对没定范围的节拍有用；要调有范围节拍的先后，用 set_range 改它的范围。一次划整章时新节拍都不填。")] = None,
+    title: Annotated[str | None, Field(description="add / rename 用：节拍标题，一句话说清这一段起什么作用；rename 时是改完的整个标题。")] = None,
+    range_text: Annotated[str | None, Field(description="add / set_range 用：节拍覆盖的正文原文，从第一段段首抄到最后一段段尾，在这一章里恰好出现一次。一次划整章时按正文先后提：相邻两个节拍首尾相接，中间不留没有归属的段落；第一个节拍从这一章第一段开始，最后一个到这一章最后一段结束。set_range 给 null 是清掉范围；add 可不填，但划整章时每个都要填。")] = None,
+    color: Annotated[str | None, Field(description="add / set_color 用：#RRGGBB；add 不填就随机挑一个这一章没用过的。")] = None,
+    tail_following: Annotated[bool | None, Field(description="add / set_tail_following 用：为真时作者接着往下写的正文自动算进这个节拍（只对这一章最后一个有范围的节拍开放）；add 不填为假。")] = None,
     rationale: Rationale,
     version_of: VersionOf = None,
 ) -> dict[str, Any]:
-    """提议新增、移动、改范围、删除节拍，或者改一个节拍的标题、颜色、接着写，只记进变更清单。节拍是一章里的节奏段落，每个节拍标出一段连续的正文。提了范围之后，这一章要是还有空着或重叠的段落，返回里会提醒是第几段，照着补齐。rename、set_color、set_tail_following 一条只改一格。"""
+    """提议新增、移动、改范围、删除节拍，或改节拍的标题、颜色、接着写，只记进变更清单。节拍是一章里的节奏段落，每个标出一段连续的正文。提了范围以后，这一章要是还有空着或重叠的段落，回包会提醒第几段，照着补齐。rename、set_color、set_tail_following 一条只改一格。"""
     args = {"action": action, "id": id, "chapter_id": chapter_id, "after_id": after_id, "title": title, "range_text": range_text, "color": color, "tail_following": tail_following, "rationale": rationale, "version_of": version_of}
     id, chapter_id, after_id, title, range_text, color = (value or None for value in (id, chapter_id, after_id, title, range_text, color))
     range_text = _unescaped("propose_beat", "range_text", range_text)
@@ -1979,10 +1981,10 @@ def propose_beat_tool(
 @_versionable
 def propose_beat_structure_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：split 把一个节拍从某一句开始拆成两个；merge 把相邻的几个节拍合成一个。", list(PROPOSE_ACTIONS["propose_beat_structure"][1]))],
+    action: Annotated[str, _choices("要做哪一种，见工具说明的 action 列表。", list(PROPOSE_ACTIONS["propose_beat_structure"][1]))],
     ids: Annotated[list[str], Field(description="split：只放要拆的那一个节拍 id；merge：放至少两个相邻节拍的 id，按先后排。")],
     *,
-    split_at_text: Annotated[str | None, Field(description="split 用：这个节拍范围里恰好出现一次、从段首开始的一段原文，新节拍从这里开始。")] = None,
+    split_at_text: Annotated[str | None, Field(description="split 用：这个节拍里恰好出现一次、从段首开始的原文，新节拍从这里开始。")] = None,
     new_title: Annotated[str | None, Field(description="split 用：拆出来那个节拍的标题。")] = None,
     keep_id: Annotated[str | None, Field(description="merge 用：合并后留下哪个节拍（节拍 id，必须在 ids 里）。")] = None,
     rationale: Rationale,
@@ -2025,11 +2027,11 @@ def _note_section_miss(result: dict[str, Any], key: str, section: dict[str, Any]
 def read_card_tool(
     ctx: RunContext[AgentDeps],
     id: Annotated[str, Field(description="设定卡 id（概念卡或关系卡）；给不出 id 时可以给准确的卡名。")],
-    at: Annotated[str, Field(description='按哪一刻读：时间点 id、"now"（此刻）或 "origin"（故事开始之前）。设定卡随时间变化，同一张卡不同时刻的描述可能不同。')],
-    include: Annotated[list[Annotated[str, Field(json_schema_extra={"enum": ["current", "versions", "appearances", "aliases_terms"]})]] | None, Field(description=f"要读哪几样，可多选：current 这一刻的描述和在场状态（不填就是它）；versions 历次改版，另有字段值在各时间点的变化（field_changes：每一处是那一刻起写了哪几格、写成什么，空值是从那一刻起清掉）；每一版、每一处带 status 和此刻比：before_now 此刻之前（初始那一份也算），now 就在此刻，after_now 此刻之后——还没发生，不当成现状用，now_unset 此刻空着、分不出发生没有；appearances 在正文里出场的位置（按故事里的先后，最多列 {APPEARANCE_LIMIT} 处；total 是一共几处，first / latest 是此刻之前最早 / 最近那一次，按全部出场算；此刻之后的标 after_now，不当成已经发生）；aliases_terms 别名。")] = None,
-    version_at_ids: Annotated[list[str] | None, Field(description="include 含 versions 时，只看这几个时间点的版本（时间点 id 列表）；不填看全部。")] = None,
+    at: Annotated[str, Field(description='按哪一刻读：时间点 id、"now"（此刻）或 "origin"（故事开始前）；同一张卡不同时刻的描述可能不同。')],
+    include: Annotated[list[Annotated[str, Field(json_schema_extra={"enum": ["current", "versions", "appearances", "aliases_terms"]})]] | None, Field(description=f"要读哪几样，可多选：current 这一刻的描述和在场状态（不填就是它）；versions 历次改版和字段值变化（field_changes：那一刻起写了哪几格、写成什么，空值是清掉）；appearances 正文出场（按故事先后最多列 {APPEARANCE_LIMIT} 处；total 一共几处，first / latest 是此刻之前最早 / 最近一次，按全部出场算）；aliases_terms 别名。各版、各处带 status：before_now 此刻之前（初始那一份也算）、now 就在此刻、after_now 此刻之后（还没发生，不当成现状用）、now_unset 此刻空着。")] = None,
+    version_at_ids: Annotated[list[str] | None, Field(description="include 含 versions 时只看这几个时间点的版本；不填看全部。")] = None,
 ) -> dict[str, Any]:
-    """读一张设定卡：某一刻的描述、分类（关系卡另有线上的字）、历次改版、正文出场、别名，按 include 组合。回包总带 now（此刻），带 current 时 at 是读的那一刻；读的那一刻还没有的关系、还没登场的卡（找不到时的候选）不列，只说有几条——要看按以后的时刻读。按此刻之后的时刻读到的样子正文里还没发生：各版、字段变化里标 after_now 的那几处也是，不当成现状写进正文、提议。"""
+    """读一张设定卡：某一刻的描述、分类（关系卡另有线上的字）、历次改版、正文出场、别名，按 include 组合。回包总带 now（此刻），带 current 时 at 是读的那一刻；那一刻还没有的关系、还没登场的卡不列，只说有几条。按此刻之后的时刻读到的样子正文里还没发生：标 after_now 的各版、字段变化也是，不当成现状写进正文、提议。"""
     includes = ["current"] if include is None else include
     allowed = {"current", "versions", "appearances", "aliases_terms"}
     result: dict[str, Any]
@@ -2098,12 +2100,12 @@ def _search_truncation_note(result: dict[str, Any], limit: int) -> tuple[int, bo
 
 def search_manuscript_tool(
     ctx: RunContext[AgentDeps],
-    query: Annotated[str, Field(description="要找的词。空格隔开几个词，表示同一段里这几个词都要有。")],
-    mode: Annotated[str, _choices("只有 keyword（按字面找）一种，可以不填；semantic 那一档已经删了。", list(SEARCH_MODES))] = "keyword",
-    chapter_ids: Annotated[list[str] | None, Field(description="只在这几章里找（章 id 列表，从 list_chapters 取）；不填找全书。")] = None,
+    query: Annotated[str, Field(description="要找的词；空格隔开几个词表示同一段里都要有。")],
+    mode: Annotated[str, _choices("只有 keyword 一种，可以不填。", list(SEARCH_MODES))] = "keyword",
+    chapter_ids: Annotated[list[str] | None, Field(description="只在这几章里找（章 id）；不填找全书。")] = None,
     limit: Annotated[int, Field(description="最多回几条命中，默认 8。")] = 8,
 ) -> dict[str, Any]:
-    """在正文里按关键词找内容。一个换行就是一段，同 read_chapter。一段含这个词算一条（空格隔开几个词时，同一段里每个词都有才算），同一章几段各算一条。三个字以上的词走全文索引、按相关度排（回包 order 是 relevance）；只有一两个字的词（比如两个字的人名）逐段比字面、按书序排（order 是 book）。回包 mode 是 fulltext，全文索引用不了时是 substring（逐段比字面、按书序，fallback_reason 说为什么），找到的段一样。每条命中带两种段号：paragraph_no 是第几段，1 起，同 propose_text_change 和回复里的段落链接；read_from / read_to 原样填进 read_chapter 的 paragraph_start / paragraph_end（0 起、左闭右开）就读到这一条的全文。paragraph 是命中那一段（原样），before / after 是前后各一段，三段合起来超过 600 字时截短 before / after、截掉处写「…」。回包 truncated 为真时说明还有没回来的命中，照提示提高 limit、换词或缩小章节范围继续查，不能把这一页当成全书。要知道有哪些章用 list_chapters；要找某个人以前怎么说话、某种场面作者怎么写，用 find_style_examples。每条的 time 是那一章的故事时间（同此刻那一套推法：计划引用、章标注、继承、顺延），推不出来是「未标注」；比此刻晚的那几章正文里写了也还没发生。"""
+    """按关键词找正文段落（一个换行一段，同 read_chapter）：一段含这个词算一条；空格隔开几个词时同一段里都要有。三个字以上的词走全文索引、按相关度排（order: relevance）；一两个字的逐段比字面、按书序排（order: book）。回包 mode 是 fulltext，索引用不了时是 substring（fallback_reason 说为什么），找到的段一样。每条带 paragraph_no（第几段，1 起，同 propose_text_change）和 read_from / read_to（原样填进 read_chapter 的 paragraph_start / paragraph_end 读全文）；paragraph 是命中那一段，before / after 是前后各一段，太长会截短、截处写「…」。truncated 为真说明还有没回来的：照提示提高 limit、换词或缩小章节范围，不能把这一页当成全书。time 是那一章的故事时间（推不出是「未标注」）；比此刻晚的章里写了也还没发生。找某人以前怎么说话、某种场面怎么写用 find_style_examples。"""
     args = {"query": query, "mode": mode, "chapter_ids": chapter_ids, "limit": limit}
     # ~~semantic 按意思找（语义索引用不了时退回关键词）~~：作者 10-26 定删掉嵌入模型（第 2f 步）。`mode` 这一格留着、只认 keyword：老对话的历史里
     # 模型照着从前的调用传 mode，整格拿掉的话每一次都是参数校验失败（连错几次整轮中断，见 `_choices`）；传 semantic 由这里说一句为什么。
@@ -2125,8 +2127,8 @@ def search_manuscript_tool(
 
 def list_chapters_tool(
     ctx: RunContext[AgentDeps],
-    volume_id: Annotated[str | None, Field(description="只列这一卷的章（卷 id，即各章的 volume_id）；不填列全书。")] = None,
-    offset: Annotated[int, Field(description="从第几章开始列，0 起；翻页时照回包的 next_offset 填。")] = 0,
+    volume_id: Annotated[str | None, Field(description="只列这一卷（卷 id）；不填列全书。")] = None,
+    offset: Annotated[int, Field(description="从第几章列起，0 起；翻页照回包的 next_offset 填。")] = 0,
     limit: Annotated[int, Field(description="这一页最多列几章，1 到 100，默认 50。")] = CHAPTER_CATALOG_DEFAULT_LIMIT,
 ) -> dict[str, Any]:
     """按卷序和章序分页列出章节目录：每章的 id、所在卷、字数、有没有章纲。回包的 volumes 是全书每一卷（空卷也在）：id、卷名、几章、卷纲。回包 truncated 为真时照 pagination_note 翻页。"""
@@ -2255,12 +2257,12 @@ def list_chapters_tool(
 
 
 def list_card_categories_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
-    """列出设定卡的分类：概念卡、关系卡两类各有哪些分类，每个分类的描述（这一类卡记什么、怎么写）、正文模板全文、字段（名字、类型 text 任意值 / single 单选 / multi 多选、选项文字）、有几张卡用它，外加各有几张未分类。新建设定卡、换分类、填字段值之前先看一眼：沿用已有的分类名；那个分类有模板、你又没写正文，记进变更清单时会照模板填上；字段名和选项文字要一字不差。"""
+    """列出设定卡的分类：概念卡、关系卡各有哪些分类，每个分类的描述、正文模板全文、字段（名字、类型 text 任意值 / single 单选 / multi 多选、选项文字）、几张卡在用，外加各有几张未分类。新建设定卡、换分类、填字段值之前先看：沿用已有的分类名；分类有模板而你没写正文时，记进清单会照模板填上；字段名和选项文字一字不差。"""
     return ctx.deps.call("list_card_categories", {}, list_card_categories(ctx.deps.work))
 
 
 def list_story_lines_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
-    """列出全书的故事线：id、标题、作用描述（description，这条线管什么）、节点模板（template：字段名、类型 text 任意值 / single 单选 / multi 多选、选项文字）、各挂着几个计划节点，每条线最上层的节点按先后排（各有几个子节点；线有模板时带着各自的字段值 fields；再往下用 read_plan_node 读）。这条对话里刚提议、还没采纳的新线、新节点也摆在里面，标着待定；提议要删、还没采纳的节点标着待删除（pending_removal）。新增计划节点要的 line_id 从这里取，它不是章 id；填节点的 fields 照这里的模板，字段名和选项文字一字不差。"""
+    """列出全书的故事线：id、标题、作用描述（description）、节点模板（template：字段名、类型 text 任意值 / single 单选 / multi 多选、选项文字）、计划节点数，每条线最上层的节点按先后排（有模板的带字段值 fields；再往下用 read_plan_node 读）。这条对话里刚提议、还没采纳的新线、新节点标着待定，提议要删的标着待删除（pending_removal）。新增计划节点的 line_id 从这里取，不是章 id；节点的 fields 照这里的模板，字段名和选项文字一字不差。"""
     return ctx.deps.call("list_story_lines", {}, list_story_lines(ctx.deps.work, ctx.deps.package, ctx.deps.thread_id))
 
 
@@ -2268,17 +2270,17 @@ def list_story_lines_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
 @_versionable
 def propose_material_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新增一份参考资料；edit 改已有参考资料的标题、正文或使用提示；move 挪位置；remove 删掉一份。", list(PROPOSE_ACTIONS["propose_material"][1]))],
+    action: Annotated[str, _choices("要做哪一种，见工具说明的 action 列表。", list(PROPOSE_ACTIONS["propose_material"][1]))],
     *,
-    id: Annotated[str | None, Field(description="edit / move / remove 用：参考资料 id（用 read_material 查）；add 时不填。")] = None,
-    title: Annotated[str | None, Field(description="add / edit 用：参考资料的标题。edit 时不改就不填。")] = None,
+    id: Annotated[str | None, Field(description="edit / move / remove 用：参考资料 id（read_material 查）。")] = None,
+    title: Annotated[str | None, Field(description="add / edit 用：标题；edit 不改就不填。")] = None,
     body: Annotated[str | None, Field(description="参考资料的正文。edit 时不改就不填。")] = None,
-    use_when: Annotated[str | None, Field(description="什么时候该拿出来参考，一句话，如「写到北衙内库时」。edit 时不改就不填。")] = None,
-    after_id: Annotated[str | None, Field(description="add / move 用：排在哪份参考资料后面；不填放在最前。")] = None,
+    use_when: Annotated[str | None, Field(description="什么时候拿出来参考，一句话，如「写到北衙内库时」；edit 不改就不填。")] = None,
+    after_id: Annotated[str | None, Field(description="add / move 用：排在哪份后面；不填放最前。")] = None,
     rationale: Rationale,
     version_of: VersionOf = None,
 ) -> dict[str, Any]:
-    """新增或编辑参考资料，也能挪位置、删掉一份，只记进变更清单。参考资料是不随故事时间变化的写作参考；随时间变化的人物、地点、物件、势力和关系是设定卡。设定卡用 propose_card。after_id 为空表示放在最前。"""
+    """新增或编辑参考资料，也能挪位置、删掉一份，只记进变更清单。参考资料是不随故事时间变化的写作参考；随时间变化的人物、地点、物件、势力和关系是设定卡。"""
     args = {"action": action, "id": id, "title": title, "body": body, "use_when": use_when, "after_id": after_id, "rationale": rationale, "version_of": version_of}
     id, title, body, use_when, after_id = (value or None for value in (id, title, body, use_when, after_id))
     body = _unescaped("propose_material", "body", body)
@@ -2322,20 +2324,19 @@ _NOTE_ID_NEEDED: dict[str, str] = {
 def propose_note_tool(
     ctx: RunContext[AgentDeps],
     action: Annotated[str, _choices(
-        "要做哪一种：add 新建一条笔记；edit 整段改一条笔记的正文；move 把笔记挪进别的文件夹或挪回最外层；remove 删掉一条笔记；"
-        "add_folder 新建文件夹；rename_folder 给文件夹改名；move_folder 把文件夹挂到别的文件夹下或挪回最外层；remove_folder 删掉一个空文件夹。",
+        "要做哪一种，见工具说明的 action 列表。",
         list(PROPOSE_ACTIONS["propose_note"][1]),
     )],
     *,
-    id: Annotated[str | None, Field(description="edit / move / remove 用：笔记 id；rename_folder / move_folder / remove_folder 用：文件夹 id。都用 read_note 不填参数查。add、add_folder 时不填。")] = None,
-    body: Annotated[str | None, Field(description="add / edit 用：笔记的整段正文，第一行就是标题；edit 时整段替换。")] = None,
-    folder_id: Annotated[str | None, Field(description="add / move 用：笔记放进 / 挪进哪个文件夹（文件夹 id）；不填是最外层。")] = None,
+    id: Annotated[str | None, Field(description="edit / move / remove 用笔记 id；rename_folder / move_folder / remove_folder 用文件夹 id（read_note 不填参数查）。")] = None,
+    body: Annotated[str | None, Field(description="add / edit 用：整段正文，第一行就是标题；edit 整段替换。")] = None,
+    folder_id: Annotated[str | None, Field(description="add / move 用：放进哪个文件夹；不填是最外层。")] = None,
     title: Annotated[str | None, Field(description="add_folder / rename_folder 用：文件夹的名字。")] = None,
-    parent_id: Annotated[str | None, Field(description="add_folder / move_folder 用：文件夹挂在哪个文件夹下（文件夹 id）；不填是最外层。")] = None,
+    parent_id: Annotated[str | None, Field(description="add_folder / move_folder 用：挂在哪个文件夹下；不填是最外层。")] = None,
     rationale: Rationale,
     version_of: VersionOf = None,
 ) -> dict[str, Any]:
-    """提议新建、改正文、挪动或删除作者的笔记，或者新建、改名、挪动、删除笔记文件夹，只记进变更清单，作者采纳后才写进笔记。笔记是作者的草稿本（想法、待办、摘抄），没有单独的标题，正文第一行就是标题；不是设定也不是正文。要放进 / 挪进文件夹、挪文件夹之前，先用 read_note 不填参数看有哪些文件夹（id、路径）；改正文之前先用 read_note 读这一条现在的正文。删文件夹只对空文件夹开放：里面还有笔记或子文件夹，先把它们挪走或删掉。"""
+    """提议新建、改、挪、删作者的笔记，或新建、改名、挪、删笔记文件夹，只记进变更清单。笔记是作者的草稿本（想法、待办、摘抄），正文第一行就是标题，不是设定也不是正文。放进 / 挪进文件夹、挪文件夹之前，先用 read_note 不填参数看有哪些文件夹；改正文之前先读这一条现在的正文。删文件夹只对空文件夹开放。"""
     args = {"action": action, "id": id, "body": body, "folder_id": folder_id, "title": title, "parent_id": parent_id, "rationale": rationale, "version_of": version_of}
     # 空串当没填（同别的 propose_*）：folder_id / parent_id 写 "" 就是最外层。
     id, body, folder_id, title, parent_id = (value or None for value in (id, body, folder_id, title, parent_id))
@@ -2377,17 +2378,17 @@ def propose_note_tool(
 def propose_text_change_tool(
     ctx: RunContext[AgentDeps],
     chapter_id: Annotated[str, Field(description="要改的那一章的 id。")],
-    action: Annotated[str, _choices("要做哪一种：insert_after 在某一段后面插入；replace_range 替换连续几段；delete_range 删掉连续几段；replace_exact 把正文里恰好出现一次的一段原文换掉。", list(PROPOSE_ACTIONS["propose_text_change"][1]))],
-    new_text: Annotated[str, Field(description="改完之后的文字：insert_after 是要插进去的段落，replace_range / replace_exact 是换进去的文字，delete_range 填空串。段落之间用换行分开；不带 read_chapter 每段行首的 [N]（那是段号，不是正文）。")],
+    action: Annotated[str, _choices("要做哪一种，见工具说明的 action 列表。", list(PROPOSE_ACTIONS["propose_text_change"][1]))],
+    new_text: Annotated[str, Field(description="改完之后的文字：insert_after 是插进去的段落，replace_range / replace_exact 是换进去的，delete_range 填空串。段落之间换行分开；不带行首的 [N]。")],
     rationale: Rationale,
-    after_paragraph: Annotated[int | None, Field(description="insert_after 用：插在第几段后面，1 起；0 表示插在最前。")] = None,
+    after_paragraph: Annotated[int | None, Field(description="insert_after 用：插在第几段后，1 起；0 是插在最前。")] = None,
     from_paragraph: Annotated[int | None, Field(description="replace_range / delete_range 用：从第几段起，1 起，含这一段。")] = None,
     to_paragraph: Annotated[int | None, Field(description="replace_range / delete_range 用：到第几段止，1 起，含这一段。")] = None,
-    head: Annotated[str | None, Field(description=f"段号核对：after_paragraph 或 from_paragraph 那一段开头的 {TEXT_PROPOSAL_HEAD_LENGTH} 个字（行首 [N] 后面的正文，不带 [N]），照 read_chapter 读到的原样抄；after_paragraph 为 0 时给空串。对不上说明正文变了，先重读这一章。")] = None,
-    exact_text: Annotated[str | None, Field(description="replace_exact 用：正文里恰好出现一次的一段原文（不带 read_chapter 每段行首的 [N]），会整段换成 new_text。")] = None,
+    head: Annotated[str | None, Field(description=f"段号核对：after_paragraph 或 from_paragraph 那一段开头 {TEXT_PROPOSAL_HEAD_LENGTH} 个字（[N] 后面的正文），照 read_chapter 原样抄；after_paragraph 为 0 时给空串。对不上说明正文变了，先重读。")] = None,
+    exact_text: Annotated[str | None, Field(description="replace_exact 用：正文里恰好出现一次的原文（不带 [N]），整段换成 new_text。")] = None,
     version_of: VersionOf = None,
 ) -> dict[str, Any]:
-    """提议改一章的正文，只记进变更清单，作者采纳后才改作品。段号照 read_chapter 每段行首的 [N]（1 起）：read_chapter 读到的那一份叠着这条对话里还没采纳的提议，段号照它算。同一章刚提议改过一处、还要再改，先重读这一章再定段号和 head。同一处的新版本（作者点「继续抽卡」的那一轮、或者带了 version_of）记下时会自动对回书里原来那几段，你照 read_chapter 看到的段号给就行。"""
+    """提议改一章的正文，只记进变更清单，作者采纳后才改。段号照 read_chapter 每段行首的 [N]（1 起）：那一份叠着这条对话里还没采纳的提议，段号照它算；同一章刚提议改过一处还要再改，先重读这一章再定段号和 head。同一处的新版本（作者点「继续抽卡」那一轮、或带了 version_of）记下时会自动对回书里原来那几段，照 read_chapter 看到的段号给就行。"""
     args = {
         "chapter_id": chapter_id, "action": action, "new_text": new_text,
         "rationale": rationale, "after_paragraph": after_paragraph,
@@ -2493,19 +2494,19 @@ NOT_WRITTEN_ON_DRAFT = "交接单存下了（{id}，第 {version} 版），可�
 
 
 class ProseRef(BaseModel):
-    """要照应的一处前文：哪一章、哪几段。只写位置，后端照位置取原文附进交接包。"""
+    """要照应的一处前文的位置（后端照位置取原文附进交接包）。"""
 
     chapter_id: Annotated[str, Field(description="章 id。")]
-    paragraph_start: Annotated[int, Field(description="从第几段起，0 起（0 是第 1 段），含这一段；同 read_chapter 的 paragraph_start。")]
-    paragraph_end: Annotated[int, Field(description="到第几段之前为止，0 起，不含这一段；同 read_chapter 的 paragraph_end。")]
+    paragraph_start: Annotated[int, Field(description="从第几段起，0 起，含；同 read_chapter。")]
+    paragraph_end: Annotated[int, Field(description="到第几段之前，0 起，不含；同 read_chapter。")]
 
 
 class HandoffNotes(BaseModel):
-    """交接笔记：动笔之前先写下的思路和要保持一致的细节。正文模型只看得到交接包，没写进交接单和笔记的，它不知道。"""
+    """交接笔记：动笔前写下的思路和要保持一致的细节；正文模型只看得到交接包。"""
 
     approach: Annotated[str, Field(description="这一段怎么写：从哪里起、怎么推进、情绪怎么起落、收在哪里。")]
-    details: Annotated[list[str], Field(description="要保持一致的细节，一条一件，至少一条：人物此刻的状态和情绪、彼此怎么叫对方、物件和它在哪、时间和天气、前文写过的事实、埋着的伏笔。")]
-    open_questions: Annotated[list[str], Field(default_factory=list, description="拿不准的地方，一条一件；正文模型会挑最稳妥的写法，不替作者拍板。没有就给 []。")]
+    details: Annotated[list[str], Field(description="要保持一致的细节，一条一件，至少一条：人物状态和情绪、彼此的叫法、物件在哪、时间天气、前文写过的事实、埋着的伏笔。")]
+    open_questions: Annotated[list[str], Field(default_factory=list, description="拿不准的地方，一条一件（正文模型会挑最稳妥的写法）；没有给 []。")]
 
 
 @dataclass
@@ -2689,31 +2690,31 @@ def _save_draft(deps: AgentDeps, handoff: Handoff, handoff_id: str | None) -> di
 @_lists_actions("draft_handoff", WRITE_ACTIONS)
 def draft_handoff_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("写在哪：insert_after 插在某一段后面（续写、补一段）；replace_range 换掉连续几段（重写一段）；new_chapter 写新的一章。", list(WRITE_ACTIONS))],
+    action: Annotated[str, _choices("写在哪：insert_after 插在某段后（续写、补一段）；replace_range 换掉连续几段（重写）；new_chapter 写新的一章。", list(WRITE_ACTIONS))],
     *,
-    handoff_id: Annotated[str | None, Field(description="不填：新起一张交接单。填：改这条对话里还待批准的那一张（draft_handoff 回给你的 handoff_id，或者开场里「还在等作者批准的交接单」那一段写着的 id），版本加一。")] = None,
-    chapter_id: Annotated[str | None, Field(description="insert_after / replace_range 用：写进哪一章（章 id）；new_chapter 不填。")] = None,
-    after_paragraph: Annotated[int | None, Field(description="insert_after 用：插在第几段后面，1 起；0 表示插在最前。同 propose_text_change。")] = None,
+    handoff_id: Annotated[str | None, Field(description="不填：新起一张。填：改这条对话里还待批准的那一张（draft_handoff 回给你的、或开场「还在等作者批准的交接单」里写着的 id），版本加一。")] = None,
+    chapter_id: Annotated[str | None, Field(description="insert_after / replace_range 用：写进哪一章；new_chapter 不填。")] = None,
+    after_paragraph: Annotated[int | None, Field(description="insert_after 用：插在第几段后，1 起；0 是最前。")] = None,
     from_paragraph: Annotated[int | None, Field(description="replace_range 用：从第几段起，1 起，含这一段。")] = None,
     to_paragraph: Annotated[int | None, Field(description="replace_range 用：到第几段止，1 起，含这一段。")] = None,
-    head: Annotated[str | None, Field(description=f"段号核对：after_paragraph 或 from_paragraph 那一段开头的 {TEXT_PROPOSAL_HEAD_LENGTH} 个字（行首 [N] 后面的正文，不带 [N]），照 read_chapter 读到的原样抄；after_paragraph 为 0 时给空串。")] = None,
-    volume_id: Annotated[str | None, Field(description="new_chapter 用：放进哪一卷（卷 id）；不填表示不分卷的那一组。")] = None,
-    after_id: Annotated[str | None, Field(description="new_chapter 用：排在同一卷里哪一章后面（章 id）；不填排在卷首。")] = None,
-    title: Annotated[str | None, Field(description="new_chapter 用：新一章的章名，不写「第X章」这种号。")] = None,
+    head: Annotated[str | None, Field(description=f"段号核对：after_paragraph 或 from_paragraph 那一段开头 {TEXT_PROPOSAL_HEAD_LENGTH} 个字（[N] 后面的正文），照 read_chapter 原样抄；after_paragraph 为 0 时给空串。")] = None,
+    volume_id: Annotated[str | None, Field(description="new_chapter 用：放进哪一卷；不填是不分卷的那一组。")] = None,
+    after_id: Annotated[str | None, Field(description="new_chapter 用：排在同一卷哪一章后面；不填排在卷首。")] = None,
+    title: Annotated[str | None, Field(description="new_chapter 用：章名，不写「第X章」。")] = None,
     goal: Annotated[str, Field(description="这一段要完成什么：几个信息团、几拍、情绪怎么起落、收在哪。")],
     viewpoint: Annotated[str | None, Field(description="视点人物（名字）。")] = None,
-    characters: Annotated[list[str] | None, Field(description="出场的人（名字或任一种叫法），后端按名字找他们以前怎么说话附上。")] = None,
+    characters: Annotated[list[str] | None, Field(description="出场的人（名字或叫法），后端按名字附上他们以前怎么说话。")] = None,
     length: Annotated[int | None, Field(description="大约写多少字。")] = None,
-    avoid: Annotated[list[str] | None, Field(description="不许写的，一条一件：比如此刻之后才发生的事、作者说过不要的。")] = None,
-    refs: Annotated[list[ProseRef] | None, Field(description=f"要照应的前文，最多 {PROSE_REFS_LIMIT} 处，每处 {{chapter_id, paragraph_start, paragraph_end}}（0 起、左闭右开，同 read_chapter）；只写位置，不抄原文。")] = None,
-    notes: Annotated[HandoffNotes, Field(description="交接笔记，必填：{approach 思路, details 要保持一致的细节（至少一条）, open_questions 拿不准的}。正文模型只看得到交接包，动笔前先把思路和细节写进这里。")],
+    avoid: Annotated[list[str] | None, Field(description="不许写的，一条一件，如此刻之后才发生的事、作者说过不要的。")] = None,
+    refs: Annotated[list[ProseRef] | None, Field(description=f"要照应的前文，最多 {PROSE_REFS_LIMIT} 处，每处 {{chapter_id, paragraph_start, paragraph_end}}（0 起、左闭右开）；只写位置，不抄原文。")] = None,
+    notes: Annotated[HandoffNotes, Field(description="交接笔记，必填：{approach 思路, details 要保持一致的细节（至少一条）, open_questions 拿不准的}。")],
     rationale: Rationale,
 ) -> dict[str, Any]:
-    """起草或改一张交接单，给作者看（写一段长的新正文：续写、扩写、重写一段、写新的一章）。不写正文：作者在界面上看过、改过、点了批准，那一轮才把这一版原样交给正文模型写（作者没选正文模型时交给这一轮的对话模型；这本书设成「允许修改·连贯」、或者全自动模式跑的时候，起草成功了这一轮就接着写、不等批准，开场那一段会说），写回来照 propose_text_change（新的一章照 propose_chapter 的 add）记进变更清单。
-- 写超过 800 字的新正文用它；改一句、删几段、小修小补照旧用 propose_text_change（那里一次最多收 800 字的新正文）。
-- 动笔前先把思路和要保持一致的细节写进交接笔记（notes）：正文模型只看得到交接包（写法要点、写正文的守则、开场清单、写的位置前后的原文、你点名要照应的前文、出场的人以前怎么说话、交接单、交接笔记、作者的原话），看不到你和作者的对话、你读过的东西；没写进交接单和笔记的它不知道。笔记空着不收。
-- 段号和 head 同 propose_text_change：照 read_chapter 读到的那一份（叠着这条对话里还没采纳的提议，1 起，head 是那一段开头的字），同一章刚提议改过一处、还要再写，先重读这一章；refs 的区间同 read_chapter（0 起、左闭右开）。
-- 存下以后作者批准之前不要写这一段正文；作者说要改，带 handoff_id 改同一张（只能改还待批准的），每改一次版本加一。"""
+    """起草或改一张交接单给作者看，用来写长的新正文（续写、扩写、重写一段、写新的一章）。不写正文：作者在界面上看过、改过、点了批准，那一轮才把这一版原样交给正文模型写（没选正文模型时交给对话模型；书设成「允许修改·连贯」或全自动模式时，起草成功就接着写、不等批准，开场那一段会说），写回来照 propose_text_change（新的一章照 propose_chapter 的 add）记进变更清单。
+- 写超过 800 字的新正文用它；改一句、删几段照旧用 propose_text_change（那里一次最多收 800 字）。
+- 动笔前先把思路和要保持一致的细节写进交接笔记（notes，空着不收）：正文模型只看得到交接包（写法要点、守则、开场清单、写的位置前后的原文、你点名照应的前文、出场的人以前怎么说话、交接单和笔记、作者原话），看不到你和作者的对话、你读过的东西。
+- 段号和 head 同 propose_text_change（照 read_chapter，叠着这条对话还没采纳的提议；同一章刚提议改过要先重读）；refs 的区间同 read_chapter（0 起、左闭右开）。
+- 作者批准之前不要写这一段正文；作者说要改，带 handoff_id 改同一张（只能改还待批准的），版本加一。"""
     handoff, args = _handoff_from_args(action, chapter_id, after_paragraph, from_paragraph, to_paragraph, head, volume_id, after_id,
                                        title, goal, viewpoint, characters, length, avoid, refs, notes, rationale)
     args = {"handoff_id": handoff_id, **args}
@@ -2921,22 +2922,20 @@ def _approve(package: str, thread_id: str, round_id: str, ask: dict[str, Any], u
 @_versionable
 def propose_plan_node_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新增计划节点；edit_body 改写节点正文；move 在同一层里换先后；indent 缩进成前一个兄弟的子节点；outdent 提级到上级后面；relocate 挪到指定的线、上级、位置；set_title 改标题；set_time 改挂的时间点；set_fields 改字段值；remove 删掉（连同它下面的节点）。", list(PROPOSE_ACTIONS["propose_plan_node"][1]))],
+    action: Annotated[str, _choices("要做哪一种，见工具说明的 action 列表。", list(PROPOSE_ACTIONS["propose_plan_node"][1]))],
     *,
-    id: Annotated[str | None, Field(description="除 add 以外都要填：要动的计划节点 id，用 read_plan_node 查；add 时不填。")] = None,
-    line_id: Annotated[str | None, Field(description="add / relocate 用：故事线 id（用 list_story_lines 查），不是章 id。add 是挂在哪条线上，relocate 是挪到哪条线上，同一条线里挪也要填。add 时也可以填这条对话里刚提议、还没采纳的新故事线的 id。")] = None,
-    parent_id: Annotated[str | None, Field(description="add / relocate 用：挂在哪个计划节点下面（计划节点 id）；不填挂在那条线的最上层。add 时也可以填这条对话里刚提议、还没采纳的新节点的 id，它得在同一条线上。")] = None,
-    after_id: Annotated[str | None, Field(description="add / move / relocate 用：排在那一层哪个计划节点后面；不填排在那一层最前。add 时也可以填这条对话里刚提议、还没采纳的同一层的新节点。")] = None,
-    title: Annotated[str | None, Field(description="add / set_title 用：节点标题，一句话说清这件事。set_title 时是改完之后的整个标题。")] = None,
-    body: Annotated[str | None, Field(description="add / edit_body 用：节点正文，写这段情节具体要发生什么、要埋或要回收什么。edit_body 时是改完之后的整段。")] = None,
+    id: Annotated[str | None, Field(description="除 add 以外都要填：计划节点 id（read_plan_node 查）。")] = None,
+    line_id: Annotated[str | None, Field(description="add / relocate 用：故事线 id（list_story_lines 查），不是章 id；同一条线里 relocate 也要填。add 可以填这条对话里刚提议、还没采纳的新线。")] = None,
+    parent_id: Annotated[str | None, Field(description="add / relocate 用：挂在哪个节点下；不填挂在线的最上层。add 可以填这条对话里刚提议的新节点（要在同一条线上）。")] = None,
+    after_id: Annotated[str | None, Field(description="add / move / relocate 用：排在那一层哪个节点后面；不填排最前。add 可以填这条对话里刚提议的同一层新节点。")] = None,
+    title: Annotated[str | None, Field(description="add / set_title 用：节点标题，一句话说清这件事；set_title 时是改完的整个标题。")] = None,
+    body: Annotated[str | None, Field(description="add / edit_body 用：这段情节具体要发生什么、要埋或回收什么；edit_body 时是改完的整段。")] = None,
     rationale: Rationale,
-    time_point_id: Annotated[str | None, Field(description="set_time 用：挂到哪个时间点上（时间点 id，用 read_timeline 查；read_plan_node 回包里的 time_point_id 是现在挂的那一个）；不填或给 null 是清掉。")] = None,
-    fields: Annotated[dict[str, str | list[str] | None] | None, Field(description="add / set_fields 用：字段值，字段名 → 值。字段是节点所在那条线的节点模板（list_story_lines 里每条线的 template）：任意值给一段字；单选给一个选项文字；多选给选项文字的数组。只能用那条线模板里的字段名和选项文字，一字不差。挂在这条对话里刚提议的新线上，照那条提议的模板填。set_fields 时只给要改的那几格，给 null 或空串是清掉那一格。")] = None,
+    time_point_id: Annotated[str | None, Field(description="set_time 用：挂到哪个时间点（read_timeline 查）；给 null 是清掉。")] = None,
+    fields: Annotated[dict[str, str | list[str] | None] | None, Field(description="add / set_fields 用：字段名 → 值，照所在那条线的节点模板（list_story_lines 的 template；挂在刚提议的新线上照那条提议的模板）：任意值给一段字，单选给一个选项文字，多选给数组，一字不差。set_fields 只给要改的几格，给 null 或空串是清掉。")] = None,
     version_of: VersionOf = None,
 ) -> dict[str, Any]:
-    """提议新增、改写、移动或删除计划节点，只记进变更清单。计划节点是挂在故事线上的情节安排，可以一层层往下细分；没写进正文的只是计划。调整大纲（缩进、提级、挪到别的上级或别的线）、改标题、改挂的时间点、改字段值也用它；挪一个节点，它下面的节点跟着一起挪。
-
-故事线可以带节点模板（如情绪折线的方向、作用）：新增节点时用 fields 填值，之后改用 set_fields。字段名、选项文字照那条线的模板一字不差，不在里面的会被拒；线的模板用 propose_story_line 的 set_template 改。"""
+    """提议新增、改写、移动或删除计划节点，只记进变更清单。计划节点是挂在故事线上的情节安排，可以一层层细分；没写进正文的只是计划。调大纲（缩进、提级、换上级或换线）、改标题、改挂的时间点、改字段值也用它；挪一个节点，下面的跟着挪。故事线有节点模板时，add 用 fields 填值，之后用 set_fields 改；字段名、选项文字照那条线的模板一字不差，不在里面的会被拒；模板用 propose_story_line 的 set_template 改。"""
     args = {"action": action, "id": id, "line_id": line_id, "parent_id": parent_id, "after_id": after_id, "title": title, "body": body, "rationale": rationale, "time_point_id": time_point_id, "fields": fields, "version_of": version_of}
     # ~~挪动、改标题 / 时间这几支里几格 id 当没填，add / edit_body / remove 照旧~~：全族一个口径（`_proposal_error` 下面那段）。
     id, line_id, parent_id, after_id, title, body, time_point_id = (
@@ -3000,19 +2999,19 @@ def propose_plan_node_tool(
 @_versionable
 def propose_text_ref_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 给计划节点加一段对应正文；update 改一段对应正文的起止或对应时间；remove 删掉一段对应正文。", list(PROPOSE_ACTIONS["propose_text_ref"][1]))],
+    action: Annotated[str, _choices("要做哪一种，见工具说明的 action 列表。", list(PROPOSE_ACTIONS["propose_text_ref"][1]))],
     *,
-    node_id: Annotated[str | None, Field(description="三种都要填：哪个计划节点（计划节点 id，用 read_plan_node 查）。")] = None,
-    ref_id: Annotated[str | None, Field(description="update / remove 用：哪一段对应正文，从 read_plan_node 回包的 text_refs 里取 id；add 时不填。")] = None,
-    from_chapter_id: Annotated[str | None, Field(description="add / update 用：起点在哪一章（章 id，用 list_chapters 查）。")] = None,
-    from_beat_id: Annotated[str | None, Field(description="add / update 用：起点在那一章的哪个节拍（节拍 id，用 read_chapter 查）；从这一章开头算起就不填。")] = None,
-    to_chapter_id: Annotated[str | None, Field(description="add / update 用：终点在哪一章；只对上一章就和 from_chapter_id 填同一个。")] = None,
-    to_beat_id: Annotated[str | None, Field(description="add / update 用：终点在那一章的哪个节拍；到这一章结尾就不填。")] = None,
-    time_point_id: Annotated[str | None, Field(description="add / update 用：这一段在故事里对应哪个时间点（时间点 id，用 read_timeline 查）；不挂对应时间就不填。")] = None,
+    node_id: Annotated[str | None, Field(description="三种都要填：计划节点 id（read_plan_node 查）。")] = None,
+    ref_id: Annotated[str | None, Field(description="update / remove 用：哪一段对应正文（read_plan_node 回包 text_refs 里的 id）。")] = None,
+    from_chapter_id: Annotated[str | None, Field(description="add / update 用：起点章 id。")] = None,
+    from_beat_id: Annotated[str | None, Field(description="add / update 用：起点那一章的节拍 id（read_chapter 查）；从章开头算就不填。")] = None,
+    to_chapter_id: Annotated[str | None, Field(description="add / update 用：终点章 id；只对一章就和起点填同一个。")] = None,
+    to_beat_id: Annotated[str | None, Field(description="add / update 用：终点那一章的节拍 id；到章结尾就不填。")] = None,
+    time_point_id: Annotated[str | None, Field(description="add / update 用：对应哪个时间点（read_timeline 查）；不挂就不填。")] = None,
     rationale: Rationale,
     version_of: VersionOf = None,
 ) -> dict[str, Any]:
-    """提议给计划节点加、改、删「对应正文」，只记进变更清单。对应正文说的是这个节点落在书稿哪里：从哪一章（哪个节拍）到哪一章（哪个节拍），可以带一个对应时间；一个节点可以有好几段。它和 propose_plan_node 的 edit_body 是两回事：那个改的是节点自己的说明，不动它落在书稿哪里。"""
+    """提议给计划节点加、改、删「对应正文」，只记进变更清单。对应正文是这个节点落在书稿哪里：从哪一章（哪个节拍）到哪一章（哪个节拍），可带一个对应时间；一个节点可以有好几段。它和 propose_plan_node 的 edit_body 是两回事：那个改节点自己的说明。"""
     args = {"action": action, "node_id": node_id, "ref_id": ref_id, "from_chapter_id": from_chapter_id, "from_beat_id": from_beat_id, "to_chapter_id": to_chapter_id, "to_beat_id": to_beat_id, "time_point_id": time_point_id, "rationale": rationale, "version_of": version_of}
     # 空串是模型「这一格不填」的写法，同 `propose_chapter` 那一段。
     node, ref, from_chapter, from_beat, to_chapter, to_beat, time_point = (
@@ -3048,27 +3047,25 @@ def propose_text_ref_tool(
 @_versionable
 def propose_card_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新建一张概念卡；set_description 改某一刻起的描述；set_existence 改它从哪一刻出现、到哪一刻退场；set_type 换分类；set_fields 改某一刻起的字段值；rename 给概念卡改名；set_aliases 改别名；remove 删掉一张概念卡。", list(PROPOSE_ACTIONS["propose_card"][1]))],
+    action: Annotated[str, _choices("要做哪一种，见工具说明的 action 列表。", list(PROPOSE_ACTIONS["propose_card"][1]))],
     *,
-    id: Annotated[str | None, Field(description="除 add 以外都要填：要改的设定卡 id；set_description / set_existence / set_type / set_fields / set_aliases 是概念卡或关系卡，rename / remove 只能是概念卡；add 时不填。")] = None,
-    at: Annotated[str | None, Field(description='set_description / set_existence / set_fields 用：从哪一刻起生效，时间点 id、"now"（此刻）或 "origin"（故事开始时，也就是初始描述、最初的字段值）。')] = None,
+    id: Annotated[str | None, Field(description="除 add 以外都要填：设定卡 id；rename / remove 只能是概念卡，别的也可以是关系卡。")] = None,
+    at: Annotated[str | None, Field(description='set_description / set_existence / set_fields 用：从哪一刻起生效：时间点 id、"now" 或 "origin"（初始那一份）。')] = None,
     description: Annotated[str | None, Field(description="add / set_description 用：从这一刻起的完整描述，整段替换。add 时可不填。")] = None,
-    exists_from: Annotated[str | None, Field(description='出现的时刻：时间点 id、"now" 或 "origin"（一开始就在）。set_existence 时不改这一端写 unchanged；add 时可不填。')] = None,
-    exists_until: Annotated[str | None, Field(description='退场的时刻：时间点 id、"now" 或 "forever"（一直都在）。set_existence 时不改这一端写 unchanged；add 时可不填。')] = None,
+    exists_from: Annotated[str | None, Field(description='出现的时刻：时间点 id、"now" 或 "origin"（一开始就在）；set_existence 不改这一端写 unchanged，add 可不填。')] = None,
+    exists_until: Annotated[str | None, Field(description='退场的时刻：时间点 id、"now" 或 "forever"（一直在）；set_existence 不改这一端写 unchanged，add 可不填。')] = None,
     rationale: Rationale,
-    title: Annotated[str | None, Field(description="add / rename 用：卡的名字，如人名、地名；rename 时是新名字。")] = None,
-    card_type: Annotated[str | None, Field(description="add / set_type 用：分类，就是卡上的小标签，如人物、地点、物件、势力；可以空着（未分类）。先用 list_card_categories 看现在有哪些分类，沿用已有的名字。set_type 时写空串就是改成未分类。")] = None,
-    fields: Annotated[dict[str, str | list[str] | None] | None, Field(description="add / set_fields 用：字段值，字段名 → 值。字段是分类上的（list_card_categories 里每个分类的 fields）：任意值给一段字；单选给一个选项文字；多选给选项文字的数组。只能用那个分类里有的字段名和选项文字，一字不差。set_fields 时只给要改的那几格，给 null 或空串是从这一刻起清掉。")] = None,
-    aliases: Annotated[list[str] | None, Field(description="set_aliases 用：改完之后的整份别名，如外号、旧称、简称；给 [] 是清空别名。")] = None,
+    title: Annotated[str | None, Field(description="add / rename 用：卡名；rename 时是新名字。")] = None,
+    card_type: Annotated[str | None, Field(description="add / set_type 用：分类（卡上的小标签，如人物、地点），可空；沿用 list_card_categories 里已有的名字。set_type 写空串是改成未分类。")] = None,
+    fields: Annotated[dict[str, str | list[str] | None] | None, Field(description="add / set_fields 用：字段名 → 值，照分类的字段（list_card_categories）：任意值给一段字，单选给一个选项文字，多选给数组，一字不差。set_fields 只给要改的几格，给 null 或空串是从这一刻起清掉。")] = None,
+    aliases: Annotated[list[str] | None, Field(description="set_aliases 用：改完之后的整份别名（外号、旧称、简称）；给 [] 是清空。")] = None,
     version_of: VersionOf = None,
 ) -> dict[str, Any]:
-    """提议新建设定卡，或改已有设定卡在某一刻的描述、在场区间、分类，给概念卡改名、改别名、删卡，只记进变更清单。设定卡随故事时间变化：同一个人在不同时刻可以有不同的描述，也有出场和退场的时刻，所以改描述和在场区间都要写明是哪一刻，修改已有卡要给卡的 id。正文里出现了还没有卡的人物、地点、物件、势力，用 add 先建卡。
+    """提议新建设定卡，或改已有卡某一刻的描述、在场区间、分类、字段值，给概念卡改名、改别名、删卡，只记进变更清单。设定卡随故事时间变化：同一个人在不同时刻可以有不同的描述，也有出场和退场的时刻，所以改描述和在场区间都要写明是哪一刻，修改已有卡要给卡的 id。正文里出现了还没有卡的人物、地点、物件、势力，用 add 先建卡。
 
-改名只改卡上的名字（正文里提到这张卡不靠名字），旧名不会自动进别名，要留着就另提 set_aliases。别名是整份替换（作者读正文时认这张卡用的另几个叫法）。删概念卡时它两端的关系卡会跟着删掉，正文不动；回包会说清连带删了哪几张、正文里还有几处出场，要照实告诉作者。改完和现在一模一样的提议会被拒，不用提。
+改名只改卡上的名字，旧名不会自动进别名，要留着另提 set_aliases；别名给的是改完之后的整份别名。删概念卡时它两端的关系卡跟着删、正文不动；回包会说清连带删了哪几张、正文里还有几处出场，要照实告诉作者。和现在一模一样的提议会被拒。
 
-分类可以带正文模板（list_card_categories 里能看到）。新建卡时分类有模板、你没写 description，记进变更清单时正文照模板填上；换分类（set_type）时卡的初始描述是空的、或者还是旧分类的模板原样，正文跟着换成新分类的模板，同一条提议里一起给作者看；描述改过的不动。
-
-分类还可以带字段（如「阵营」单选、「境界」任意值），字段值和描述一样随故事时间变：add 时用 fields 填最初的值；之后某一刻起变了，用 set_fields 写明从哪一刻起改哪几格。字段名、选项文字照 list_card_categories 一字不差，不在里面的会被拒。分类本身（新建、改名、挪动、删除，改描述、正文模板、字段）用 propose_card_category 提。"""
+分类可带正文模板和字段（list_card_categories 里看）：新建卡没写 description 时照模板填；换分类时初始描述是空的或还是旧模板原样，就跟着换成新分类的模板。字段值和描述一样随时间变：add 用 fields 填最初的值，之后用 set_fields 写明从哪一刻起改哪几格；字段名、选项文字一字不差，不在里面的会被拒。分类本身的增删改用 propose_card_category。"""
     resolved_at = resolve_at_alias(at, ctx.deps.now_time_id)
     resolved_from = resolve_at_alias(exists_from, ctx.deps.now_time_id) if exists_from not in (None, "unchanged", "forever") else exists_from
     resolved_until = resolve_at_alias(exists_until, ctx.deps.now_time_id) if exists_until not in (None, "unchanged", "forever") else exists_until
@@ -3150,17 +3147,17 @@ def propose_card_tool(
 @_versionable
 def propose_time_point_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新增时间点；move 挪位置；edit 改名字或说明；remove 删掉；add_folder 新建分组；dissolve 解散分组（只拿掉分组，里面的接到它原来的位置）。", list(PROPOSE_ACTIONS["propose_time_point"][1]))],
+    action: Annotated[str, _choices("要做哪一种，见工具说明的 action 列表。", list(PROPOSE_ACTIONS["propose_time_point"][1]))],
     *,
     id: Annotated[str | None, Field(description="move / edit / remove / dissolve 用：时间点或分组 id；add、add_folder 时不填。")] = None,
-    parent_id: Annotated[str | None, Field(description="add / add_folder / move 用：放进时间轴上哪个分组（分组 id，read_timeline 里 kind 是 folder 的那种）；不填放在最上层。时间点底下不能再挂时间点。")] = None,
-    after_id: Annotated[str | None, Field(description="add / add_folder / move 用：排在同一层哪个时间点（或分组）后面；不填排在最前。add 时也可以填这条对话里刚提议、还没采纳的同一层的新时间点（add_folder 不行）。")] = None,
-    title: Annotated[str | None, Field(description="add / add_folder / edit 用：时间点或分组的名字，如「青绫抵司」。edit 时不改就不填。")] = None,
-    description: Annotated[str | None, Field(description="add / add_folder / edit 用：这一刻发生了什么、这个分组管什么，可空。edit 时不改就不填，给空串是清掉说明。")] = None,
+    parent_id: Annotated[str | None, Field(description="add / add_folder / move 用：放进哪个分组（read_timeline 里 kind 是 folder 的）；不填放最上层。时间点下面不能挂时间点。")] = None,
+    after_id: Annotated[str | None, Field(description="add / add_folder / move 用：排在同一层哪个时间点或分组后面；不填排最前。add 可以填这条对话里刚提议的同一层新时间点（add_folder 不行）。")] = None,
+    title: Annotated[str | None, Field(description="add / add_folder / edit 用：名字，如「青绫抵司」；edit 不改就不填。")] = None,
+    description: Annotated[str | None, Field(description="add / add_folder / edit 用：这一刻发生了什么、这个分组管什么，可空；edit 不改就不填，给空串是清掉。")] = None,
     rationale: Rationale,
     version_of: VersionOf = None,
 ) -> dict[str, Any]:
-    """提议新增、移动、编辑或删除时间点，新建分组、解散分组，只记进变更清单。时间轴是故事内部的先后顺序，由时间点组成，可以分组；章、计划节点、设定卡的变化都挂在时间点上。move / edit / remove 对分组也管用（删分组连同里面的一起删）；dissolve 只拿掉分组，里面的原样留下。"""
+    """提议新增、移动、编辑、删除时间点，新建、解散分组，只记进变更清单。时间轴是故事内部的先后，由时间点组成、可以分组；章、计划节点、设定卡的变化都挂在时间点上。move / edit / remove 对分组也管用（删分组连里面一起删）；dissolve 只拿掉分组，里面的原样留下。"""
     args = {"action": action, "id": id, "parent_id": parent_id, "after_id": after_id, "title": title, "description": description, "rationale": rationale, "version_of": version_of}
     # ~~description 也走 `or None`~~：edit 给空串是要清掉说明，当成没给就永远清不掉（单子 fe-deferred-batch 第 3 条）。只有它例外，别的
     # 几格照旧「空串当没填」（C1 1.1）；add 那边空串和不给一样，都是没有说明。
@@ -3208,21 +3205,21 @@ def propose_time_point_tool(
 @_versionable
 def propose_relation_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新增一张关系卡；remove 删掉一张关系卡；set_value 改关系线上的字；set_ends 改两端是哪两张概念卡；set_directed 改有没有方向、谁指向谁；set_aliases 改别名。", list(PROPOSE_ACTIONS["propose_relation"][1]))],
+    action: Annotated[str, _choices("要做哪一种，见工具说明的 action 列表。", list(PROPOSE_ACTIONS["propose_relation"][1]))],
     *,
-    id: Annotated[str | None, Field(description="除 add 以外都要填：关系卡 id（不能用两端的概念卡代替）；add 时不填。")] = None,
-    a_id: Annotated[str | None, Field(description="add / set_ends 用：关系一端（有方向时是起点）的概念卡 id。set_directed 用：可选，起点那张概念卡，要是现在的一端。")] = None,
+    id: Annotated[str | None, Field(description="除 add 以外都要填：关系卡 id（不能用两端的概念卡代替）。")] = None,
+    a_id: Annotated[str | None, Field(description="add / set_ends 用：一端（有方向时是起点）的概念卡 id；set_directed 可选：起点那张，要是现在的一端。")] = None,
     b_id: Annotated[str | None, Field(description="add / set_ends 用：关系另一端的概念卡 id。")] = None,
     value: Annotated[str | None, Field(description="add / set_value 用：关系线上写的字，如师徒、隶属、怀疑、仇敌。")] = None,
-    card_type: Annotated[str | None, Field(description="add 用：关系卡的分类，就是卡上的小标签，如人物关系、势力关系；可以空着（未分类）。它和 value 是两回事：分类给关系卡归类，value 是线上那个字。先用 list_card_categories 看关系有哪些分类。")] = None,
+    card_type: Annotated[str | None, Field(description="add 用：关系卡的分类（卡上的小标签，如人物关系），可空；和 value 是两回事。list_card_categories 看有哪些。")] = None,
     description: Annotated[str | None, Field(description="add 用：这段关系的说明；不填而分类有模板时照模板填。")] = None,
-    directed: Annotated[bool | None, Field(description="add / set_directed 用：为真时关系有方向，从 a 指向 b（如 a 隶属 b）；add 时不填为无方向，set_directed 时必填。")] = None,
+    directed: Annotated[bool | None, Field(description="add / set_directed 用：为真是有方向，从 a 指向 b（如 a 隶属 b）；add 不填为无方向，set_directed 必填。")] = None,
     rationale: Rationale,
-    fields: Annotated[dict[str, str | list[str] | None] | None, Field(description="add 用：字段值，字段名 → 值。字段是关系分类上的（list_card_categories 里关系那一类每个分类的 fields）：任意值给一段字；单选给一个选项文字；多选给选项文字的数组。只能用那个分类里有的字段名和选项文字，一字不差。建好之后改用 propose_card 的 set_fields。")] = None,
+    fields: Annotated[dict[str, str | list[str] | None] | None, Field(description="add 用：字段名 → 值，照关系分类的字段（list_card_categories）：任意值给一段字，单选给一个选项文字，多选给数组，一字不差；建好之后用 propose_card 的 set_fields 改。")] = None,
     aliases: Annotated[list[str] | None, Field(description="set_aliases 用：改完之后的整份别名；给 [] 是清空别名。")] = None,
     version_of: VersionOf = None,
 ) -> dict[str, Any]:
-    """提议新增或删除一张关系卡、改关系线上的字、两端、方向、别名，只记进变更清单。关系卡连着两张概念卡，说明它们之间的关系，也随时间变化。关系卡有两样不同的东西：分类（卡上的小标签，如人物关系，可空）和值（关系线上的字，如怀疑）。改关系卡的分类、描述用 propose_card 的 set_type、set_description；分类带字段时，add 可以用 fields 填最初的值，之后某一刻起变了用 propose_card 的 set_fields。改完和现在一模一样的提议会被拒，不用提。"""
+    """提议新增或删除关系卡，改关系线上的字、两端、方向、别名，只记进变更清单。关系卡连着两张概念卡、说明它们的关系，也随时间变化。分类（卡上的小标签，如人物关系，可空）和值（线上的字，如怀疑）是两回事；改关系卡的分类、描述用 propose_card 的 set_type、set_description；分类带字段时 add 可用 fields 填最初的值，之后用 propose_card 的 set_fields。和现在一模一样的提议会被拒。"""
     args = {"action": action, "id": id, "a_id": a_id, "b_id": b_id, "value": value, "card_type": card_type, "description": description, "directed": directed, "rationale": rationale, "fields": fields, "aliases": aliases, "version_of": version_of}
     id, a_id, b_id, value, card_type, description = (slot or None for slot in (id, a_id, b_id, value, card_type, description))
     description = _unescaped("propose_relation", "description", description)
