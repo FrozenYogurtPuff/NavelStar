@@ -80,10 +80,12 @@ def _reading(*_args: Any) -> FunctionModel:
     return FunctionModel(stream_function=stream)
 
 
-def test_the_length_is_the_next_first_request_calibrated_by_the_same_request(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """判据（CONTROL 11-11 定的认法）：「现在多长」估的是下一轮第一次请求——最近那一轮第一次请求里不是历史的那一截（系统提示、工具说明、
+def test_the_request_size_is_the_next_first_request_and_the_length_is_only_the_history(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """判据（CONTROL 11-11 定的认法）：`requestTokens` 估的是下一轮第一次请求——最近那一轮第一次请求里不是历史的那一截（系统提示、工具说明、
     instructions、作者那一句）+ 现在重发的历史；校准 = 同一次请求（那一轮第一次）的真数 ÷ 按同样口径估的那一次整份。最后一次请求（带着这一轮
-    自己读回来的那一章）的真数不当长度。变异点：真数被丢掉；拿最后一次请求的真数当长度（不扣那一轮的历史那一截）。"""
+    自己读回来的那一章）的真数不当长度。变异点：真数被丢掉；拿最后一次请求的真数当长度（不扣那一轮的历史那一截）。
+    「对话多长」（`tokens`）只是能压的那几轮（作者 11-14，单子 order-compaction-fix）：~~`tokens` 就是下一轮第一次请求~~，那一份挪到 `requestTokens`；
+    不是历史的那一截乘校准是 `fixedTokens`。"""
     monkeypatch.setattr(agent_module, "configured_model", _reading)
     assert run_agui_dispatch(seeded, T, "run-1", "第一句")[0] == 200
     assert _first_request_row(seeded)[1] == 0  # 第一轮没有历史
@@ -94,12 +96,19 @@ def test_the_length_is_the_next_first_request_calibrated_by_the_same_request(see
     # 记下的是这一轮第一次回复的用量（脚本模型自己估的用量两次一样大，比不出谁大，只比是哪一次的）。
     assert (reported_in, reported_out) == (first_in, first_out) and first_in > 0
     length = TestClient(create_app(seeded)).get(LENGTH).json()
-    from backend.collab import load_history
+    from backend.collab import load_history, load_history_rounds
     from backend.context_length import estimate_messages
-    now = estimated - history + estimate_messages(load_history(seeded, T))
-    assert (length["estimatedTokens"], length["source"], length["calibration"]) == (now, "reported", round(first_in / estimated, 4))
-    assert length["tokens"] == math.ceil(first_in / estimated * now)
+    factor = first_in / estimated
+    sent = estimate_messages(load_history(seeded, T))
+    now = estimated - history + sent
+    assert (length["source"], length["calibration"]) == ("reported", round(factor, 4))
+    assert length["requestTokens"] == math.ceil(factor * now)
+    sizes = [estimate_messages(one) for one in load_history_rounds(seeded, T)]
+    assert sum(sizes) == sent and length["estimatedTokens"] == sent
+    assert length["tokens"] == sum(math.ceil(factor * size) for size in sizes) == sum(length["roundTokens"])
+    assert length["fixedTokens"] == math.ceil(factor * (estimated - history))
     assert (length["limit"], length["limitSource"]) == (DEFAULT_CONTEXT_WINDOW, "default")
+    assert length["historySpace"] == DEFAULT_CONTEXT_WINDOW - length["fixedTokens"]
     assert set(length["lines"]) == {"prompt", "auto", "control"} and length["compaction"]["active"] is None
 
 
@@ -110,7 +119,8 @@ def test_without_a_reported_number_chinese_counts_at_least_one_token_a_character
                                               "outputTokens": None})
     length = TestClient(create_app(seeded)).get(LENGTH).json()
     assert length["source"] == "estimated" and length["calibration"] == 1
-    assert length["tokens"] == length["estimatedTokens"] >= 900 + len(said) + len(answer)
+    assert length["tokens"] == length["estimatedTokens"] == estimate_tokens(said) + estimate_tokens(answer) >= len(said) + len(answer)
+    assert length["requestTokens"] == 900 + length["tokens"] and length["fixedTokens"] == 900
     assert length["roundTokens"] == [estimate_tokens(said) + estimate_tokens(answer)]
     assert estimate_tokens("中" * 300) == 300 and estimate_tokens("abcdef") == 2 and estimate_tokens("，。「」") == 4
 
@@ -122,8 +132,9 @@ def test_a_reported_number_calibrates_the_character_estimate(seeded: Path) -> No
     client = TestClient(create_app(seeded))
     length = client.get(LENGTH).json()
     one = estimate_tokens("第一句") + estimate_tokens("回答一")
-    assert (length["source"], length["calibration"], length["estimatedTokens"]) == ("reported", 2.0, 1000 + one)
-    assert length["tokens"] == 2 * (1000 + one) and length["roundTokens"] == [2 * one]
+    assert (length["source"], length["calibration"], length["estimatedTokens"]) == ("reported", 2.0, one)
+    assert length["tokens"] == 2 * one and length["roundTokens"] == [2 * one]
+    assert length["requestTokens"] == 2 * (1000 + one) and length["fixedTokens"] == 2000
     _plain_round(seeded, "r2", "第二句", "回答二", None)
     later = client.get(LENGTH).json()
     assert later["source"] == "estimated" and later["calibration"] == 1

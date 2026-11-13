@@ -26,11 +26,12 @@
   "threadLength": {
     "method": "get",
     "path": "/agent/threads/{thread_id}/length",
-    "response": ["tokens", "source", "estimatedTokens", "calibration", "roundTokens", "limit", "limitSource", "lines", "compaction"],
+    "response": ["tokens", "source", "estimatedTokens", "calibration", "roundTokens", "requestTokens", "fixedTokens", "historySpace", "limit", "limitSource", "lines", "compressibleRounds", "suggestCompress", "tightWindow", "compaction"],
     "source": {"reported": "校准用的真数有（最近那一轮第一次请求服务商报了）", "estimated": "没真数：按字估、不乘校准"},
     "meaningChangedInStep2": "第二步（contracts/long-chat-2.json 的 length）：~~tokens 是最近那一轮最后一次请求服务商报的输入 + 输出~~（CONTROL 11-11：最后一次带着这一轮自己读回来的大块，报大）→ 估下一轮第一次请求要发的那一份、乘校准；lines、compaction 两格是第二步加的。",
+    "meaningChangedForCompaction": "作者 11-14（单子 order-compaction-fix，contracts/long-chat-2.json 的 length.compactionFix）：~~tokens 是下一轮第一次请求的整份~~ → 能压的那几轮（上次摘要之后、重发的历史，乘校准），整份挪到 requestTokens；加 fixedTokens、historySpace、compressibleRounds、suggestCompress、tightWindow。",
     "errors": {"404": "没有这条对话，或者整条已删除"},
-    "note": "只读。tokens 是「现在多长」（意思见 meaningChangedInStep2）；estimatedTokens 是按字估、没乘校准的那一份（calibration：同一次请求的真数 ÷ 同一口径按字估的整份，没真数是 1）；roundTokens 是重发的历史里每一轮多大（显示中的轮次、按先后，瘦身之后）；limit / limitSource 同上（用这条对话最近那一轮的模型）。第二步的三条线按 tokens 和 limit 算。"
+    "note": "只读。tokens 是「对话多长」（意思见 meaningChangedForCompaction；~~见 meaningChangedInStep2~~）；estimatedTokens 是 tokens 按字估、没乘校准的那一份（calibration：同一次请求的真数 ÷ 同一口径按字估的整份，没真数是 1）；roundTokens 是重发的历史里每一轮多大（显示中的轮次、按先后，瘦身之后）；limit / limitSource 同上（用这条对话最近那一轮的模型）。三条线按 tokens 和留给历史的空间（historySpace）算（~~按 tokens 和 limit 算~~）。"
   },
   "slimming": {
     "visibleToFrontend": false,

@@ -4,14 +4,26 @@
     "path": "GET /agent/threads/{thread_id}/length",
     "shapeChange": "第一步 IFACE 的那几格一格不少，加了 lines、compaction 两格。",
     "meaningChange": "CONTROL 11-11 定的认法：tokens = 估「下一轮第一次请求要发的那一份」（瘦身、指针、压缩摘要之后的历史 + 系统提示 / 工具说明 / 当次 instructions 那一截），乘校准；~~最近那一轮最后一次请求的真数直接当长度~~。source：reported = 校准用的真数有（最近那一轮第一次请求服务商报了）/ estimated = 没真数、按字估不乘。estimatedTokens 是没乘校准的那一份；calibration = 同一次请求的真数 ÷ 同一口径按字估的整份。roundTokens 是现在发出去的那几轮各多大（压过的，第一轮里带着摘要）。",
-    "lines": {"fields": ["prompt", "auto", "control"], "initial": "提示 = limit 的 50%（≤ 80000）；自动 = 70%（≤ 120000）；控制 = 25%（≤ 40000）", "e2e": "后端进程带 NAVELSTAR_CHAT_LINES=提示,自动,控制（三个整数，token）就用它，测试里调小用"},
+    "lines": {"fields": ["prompt", "auto", "control"], "initial": "提示 = historySpace 的 50%（≤ 80000）；自动 = 70%（≤ 120000）；控制 = 25%（≤ 40000）。~~基数是 limit~~（作者 11-14，见 compactionFix）", "e2e": "后端进程带 NAVELSTAR_CHAT_LINES=提示,自动,控制（三个整数，token）就用它，测试里调小用"},
+    "compactionFix": {
+      "why": "作者 11-14「只计算可压缩的轮次内容，固定使用的token不要算在压缩的判断里。」单子 orders/order-compaction-fix.md；起因 worker-out/compaction-hint-be/report.md：固定那一截（系统提示、工具说明、技能、开场上下文、作者那一句）约 3.7–4.4 万、压缩动不了它，算进对话长度就会提示一个压不了的按钮，窗口被「请求超长」调小后每一轮、连新对话都提示，点了又说「对话较短」。",
+      "tokens": "能压的那几轮一共多大：上次摘要之后、重发的历史（瘦身、指针之后），乘校准。三条线都拿它比。~~下一轮第一次请求的整份（固定那一截 + 历史）~~：那一份挪到 requestTokens，只给看。estimatedTokens 是 tokens 没乘校准的那一份。",
+      "fields": ["requestTokens", "fixedTokens", "historySpace", "compressibleRounds", "suggestCompress", "tightWindow"],
+      "fixedTokens": "每次请求固定要带的那一截：最近那一轮第一次请求里不是历史的那一截（整份 − 重发的历史），乘校准；这条对话还没记过（新对话、旧轮次）就按这一刻估一份（系统提示 + 可用技能 + 全部工具说明，不含开场上下文和作者那一句）。系统提示那两段（约 2.5k）现在算进去了（~~estimate_request 漏了它们~~）。",
+      "historySpace": "limit − fixedTokens，不小于 0。三条线的基数。",
+      "compressibleRounds": "现在按控制线切（choose_cut）会压掉几轮；0 = 没什么可压。",
+      "suggestCompress": "该不该出「这条对话已经很长了」那一条：tokens ≥ lines.prompt 而且 compressibleRounds > 0 而且 tightWindow 是 null。前端照这一格出（等价于自己比这三样）。",
+      "auto": "一轮说完后台自动压：tokens ≥ lines.auto 而且 compressibleRounds > 0 才起（~~只看过没过自动线~~：压不了也起一次、记一次 nothing）。tightWindow 时也不自动压（三条线都几乎是 0，每一轮都会起一次 AI 摘要；问题在窗口不在对话）；作者手动压、因为对话本身太长失败那一路（reason too_long）照旧。",
+      "tightWindow": {"fields": ["limit", "fixed", "limitSource"], "when": "historySpace < limit × 0.2（固定那一截快把窗口占满了，常见于窗口被请求超长调低：limitSource 是 learned）。这时 suggestCompress 一律 false、后台也不自动压，前端改出「留给对话的空间很少」那一句和「前往设置」。不是这样是 null。"},
+      "invariant": "suggestCompress 为 true、或者后台自动压起了的，choose_cut 一定 > 0（test_compaction_fix.py 参数化扫窗口 × 历史大小）。"
+    },
     "compaction": {
       "fields": ["running", "active", "last"],
       "active": ["summaryId", "firstRound", "lastRound", "lastRoundId", "reason", "createdAt", "model", "inputTokens", "outputTokens", "cacheReadTokens"],
       "last": ["outcome", "reason", "detail", "at"],
       "outcomes": {
         "replaced": "换上了",
-        "nothing": "最近这几轮加起来还不到要留的那么多，没什么可压",
+        "nothing": "最近这几轮加起来还不到要留的那么多（或者只有一轮），没什么可压；detail 是「暂无可压缩的轮次：之前的对话内容还不多。」（~~「对话较短，暂无可压缩的轮次。」~~，作者 11-14）",
         "not_shorter": "压出来的没明显变短，没换",
         "mismatch": "AI 写的那一块里提议编号或章名对不上书，没换",
         "failed": "生成失败或超时，没换（detail 是人话）",
