@@ -72,9 +72,19 @@ export function tightWindowLine(tight: TightWindow): string {
   return `这个模型的上下文窗口为 ${formatTokens(tight.limit)}${learned}，每次请求固定要带约 ${fixed} 的说明，留给对话的空间很少。`;
 }
 
-/** 压缩没成的那一句（`last.detail`，后端给的人话）。 */
-export function compressNotDoneLine(detail: string): string {
-  return `压缩未完成：${detail}`;
+/**
+ * 压缩没成的那一句（`last.detail`，后端给的人话；前缀由这一侧按 outcome 加）。
+ * - `nothing`（没有能压的轮次，单子 order-compaction-fix「补」CONTROL 11-14）：那不是失败，就说后端那一句「暂无可压缩的轮次：之前的对话内容还不多。」，
+ *   不带前缀、用平常说明的颜色（`notDoneTone`）。~~「压缩未完成：暂无可压缩的轮次：…」~~。
+ * - 其余（failed / mismatch / not_shorter / interrupted）：「压缩未完成：{原因}」，深一点的颜色。
+ */
+export function compressNotDoneLine(outcome: string, detail: string): string {
+  return outcome === "nothing" ? detail : `压缩未完成：${detail}`;
+}
+
+/** 那一句的字色：`nothing` 是平常说明那一档灰（同「正在压缩前面的轮次…」），别的是提示条那一档深色。 */
+export function notDoneTone(outcome: string): string {
+  return outcome === "nothing" ? "text-[#a0958a]" : "text-[#8b5716]";
 }
 
 const LINK = "text-[#8b5716] underline-offset-2 transition hover:underline disabled:cursor-default disabled:text-[#c4bab0] disabled:no-underline";
@@ -144,7 +154,10 @@ export function LongThreadNotes({
   const last = length.compaction.last;
   // 按时刻比，不按字串比：后端的 `at` 和本机记的那一刻写法（时区、毫秒）不一定一样。
   const clickedThisTime = clickedAt !== null && last !== null && Date.parse(last.at) >= Date.parse(clickedAt) - 1000;
-  const notDone = !running && last !== null && last.outcome !== "replaced" && last.detail !== null && (over || clickedThisTime) ? last.detail : null;
+  const notDone =
+    !running && last !== null && last.outcome !== "replaced" && last.detail !== null && (over || clickedThisTime)
+      ? { outcome: last.outcome, detail: last.detail }
+      : null;
   if (!over && tight === null && !running && notDone === null && error === null) return null;
   return (
     <div data-long-thread="" className="space-y-1.5">
@@ -177,8 +190,8 @@ export function LongThreadNotes({
         </p>
       )}
       {notDone !== null && (
-        <p role="status" data-long-thread-not-done="" className="text-[12px] leading-5 text-[#8b5716]">
-          {compressNotDoneLine(notDone)}
+        <p role="status" data-long-thread-not-done={notDone.outcome} className={`text-[12px] leading-5 ${notDoneTone(notDone.outcome)}`}>
+          {compressNotDoneLine(notDone.outcome, notDone.detail)}
         </p>
       )}
       {error !== null && (

@@ -13,6 +13,7 @@ import {
   TooLongNote,
   autoResentLine,
   compactedLabel,
+  compressNotDoneLine,
   summaryReplacesLine,
   tightWindowLine,
 } from "./CompactionBits";
@@ -373,6 +374,30 @@ describe("压缩只按能压的那几轮判断（单子 order-compaction-fix）"
     const sent = backend({ lengths: [lengthBody({ tokens: 25000, compressibleRounds: 0 })] });
     await refreshAfterRound(THREAD, () => true);
     expect(sent.filter((one) => one.path.endsWith("/length"))).toHaveLength(1);
+  });
+});
+
+describe("手动点「压缩」压不了（outcome nothing，单子 order-compaction-fix「补」CONTROL 11-14）", () => {
+  const NOTHING = "暂无可压缩的轮次：之前的对话内容还不多。";
+
+  it("就说后端那一句，不带「压缩未完成：」前缀，平常说明的颜色；别的 outcome 照旧带前缀、深色", async () => {
+    const nothing: Attempt = { outcome: "nothing", reason: "manual", detail: NOTHING, at: new Date(Date.now() + 1000).toISOString() };
+    backend({ lengths: [lengthBody({ compressibleRounds: 0, last: nothing })] });
+    render(<LongThreadNotes threadId={THREAD} answering={false} newThread={undefined} />);
+    await act(async () => {
+      await compressThread(THREAD);
+    });
+    const line = document.querySelector("[data-long-thread-not-done]") as HTMLElement;
+    expect(line).toHaveAttribute("data-long-thread-not-done", "nothing");
+    expect(line.textContent).toBe(NOTHING);
+    expect(line.textContent).not.toContain("压缩未完成");
+    expect(line).toHaveClass("text-[#a0958a]");
+    expect(line).not.toHaveClass("text-[#8b5716]");
+
+    expect(compressNotDoneLine("nothing", NOTHING)).toBe(NOTHING);
+    for (const outcome of ["failed", "mismatch", "not_shorter", "interrupted"]) {
+      expect(compressNotDoneLine(outcome, "摘要没有明显缩短，已保留原对话。")).toBe("压缩未完成：摘要没有明显缩短，已保留原对话。");
+    }
   });
 });
 
