@@ -136,8 +136,9 @@ def test_four_ordinary_rounds_never_suggest_compressing_whatever_the_window(
     _four_rounds(seeded, monkeypatch)
     length = client.get(LENGTH.format(T)).json()
     fixed, limit = length["fixedTokens"], window or 128_000
-    # 前提：固定那一截照 COMPACTHINT 量的那么大（工具说明 3 万多、系统提示、技能、开场上下文）——工具说明瘦身以后按新数改这一行。
-    assert 30_000 < fixed < 0.8 * 64_000, fixed
+    # 前提：32k 那一种快占满（32k − 固定那一截 < 32k 的 20%，固定那一截 > 25,600）、64k 那一种不算（< 51,200）。COMPACTHINT 量的是约 3.7 万，
+    # 工具说明瘦身（单子 order-tool-slim，be-toolslim e6ed436）以后约 3.1 万，两头都还在。~~30_000 < fixed~~：瘦身以后贴着线，按道理的范围写。
+    assert 0.8 * 32_000 < fixed < 0.8 * 64_000, fixed
     assert (length["limit"], length["historySpace"]) == (limit, max(0, limit - fixed))
     assert length["lines"] == _c().lines_for(max(0, limit - fixed))
     history = _open_history(seeded)
@@ -280,9 +281,11 @@ def test_whatever_suggests_or_auto_compresses_can_really_cut_rounds(
 
 def test_a_thread_without_a_first_request_record_counts_the_fixed_part_estimated_now(seeded: Path) -> None:
     """最近那一轮没记第一次请求（这一格出现之前的旧轮次）：固定那一截按这一刻估一份（系统提示 + 技能 + 全部工具说明），留给历史的空间照它扣；
-    窗口 4 万时这一份就快占满了 → `tightWindow`。变异点：没记录就当固定那一截是 0（窗口 4 万还当宽裕，照旧提示）。"""
+    窗口只比这一份大 15% 时就快占满了 → `tightWindow`。变异点：没记录就当固定那一截是 0（那个窗口还当宽裕，照旧提示）。~~窗口写死 4 万~~：工具说明
+    瘦身（单子 order-tool-slim）以后这一份约 3.1 万，4 万就不算快占满了，窗口按这一份定。"""
+    window = int(agent_module.current_fixed_tokens() * 1.15)
     client = TestClient(create_app(seeded))
-    _settings(client, contextWindows={MODEL: 40_000})
+    _settings(client, contextWindows={MODEL: window})
     for index, size in enumerate([9_000, 9_000, 9_000]):
         save_round(seeded, thread_id=T, round_id=f"old{index}", focus={}, user_message="接着", context_text="",
                    messages=[ModelResponse(parts=[TextPart("字" * size)])], tool_calls=[],
@@ -290,8 +293,8 @@ def test_a_thread_without_a_first_request_record_counts_the_fixed_part_estimated
     assert first_request_size(seeded, T) is None
     length = client.get(LENGTH.format(T)).json()
     now = agent_module.current_fixed_tokens()
-    assert length["fixedTokens"] == now > 30_000
-    assert length["historySpace"] == max(0, 40_000 - now) and length["tightWindow"] == {"limit": 40_000, "fixed": now, "limitSource": "setting"}
+    assert length["fixedTokens"] == now > 20_000
+    assert length["historySpace"] == max(0, window - now) and length["tightWindow"] == {"limit": window, "fixed": now, "limitSource": "setting"}
     assert length["suggestCompress"] is False and not _c().worth_auto(length)
 
 
