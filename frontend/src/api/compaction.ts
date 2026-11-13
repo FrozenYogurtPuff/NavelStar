@@ -49,6 +49,9 @@ function isAttempt(value: unknown): value is CompactionAttempt {
 
 function isLength(value: unknown): value is ThreadLength {
   if (!isObject(value) || !isNumber(value.tokens) || !isNumber(value.limit)) return false;
+  // COMPACTFIX 那几格（be 8796875）：少一格就是「响应形状不对」，不拿缺省值补——补出来的 `suggestCompress: false` 会悄悄把提示条关掉。
+  if (![value.requestTokens, value.fixedTokens, value.historySpace, value.compressibleRounds].every(isNumber)) return false;
+  if (typeof value.suggestCompress !== "boolean" || !(value.tightWindow === null || isTightWindow(value.tightWindow))) return false;
   const lines = value.lines;
   const compaction = value.compaction;
   return (
@@ -74,24 +77,18 @@ function shaped<T>(answered: Awaited<ReturnType<typeof request>>, guard: (value:
 }
 
 /**
- * 压缩只按「能压的那几轮」判断（作者 11-14「只计算可压缩的轮次内容，固定使用的token不要算在压缩的判断里」，单子 order-compaction-fix）：`…/length`
- * 多回两格——
- * - `compressibleRounds`：现在按控制线会压掉几轮。过提示线**且**它 > 0 才提示（`compactionStore.ts` 的 `shouldHintCompaction`）；
- * - `tightWindow`：固定那一截（系统提示、工具说明……）快把窗口占满了，留给对话的空间不到窗口的两成——这时不提示压缩，改说一句窗口太小（`CompactionBits.tsx`）。
- * 老后端没有这两格：`compressibleRounds` 当 `null`（不提示——提示了也压不了，正是这一单要治的），`tightWindow` 当 `null`。
- * 两格只在这里读；be COMPACTFIX IFACE 到了以后换成生成的类型。
+ * 压缩只按「能压的那几轮」判断（作者 11-14「只计算可压缩的轮次内容，固定使用的token不要算在压缩的判断里」，单子 order-compaction-fix；be 8796875，合同
+ * `contracts/long-chat-2.json` 的 `length.compactionFix`）：`tokens` 现在只量能压的那几轮（上次摘要之后重发的历史），整份请求挪到 `requestTokens`（只给看）；
+ * 多回 `fixedTokens`、`historySpace`、`compressibleRounds`、`suggestCompress`、`tightWindow`。
+ * - 「这条对话已经很长了」那一条**照 `suggestCompress`**（后端一处判，`compactionStore.ts` 的 `shouldHintCompaction`），这一侧不再拼条件。
+ * - `tightWindow`：固定那一截快把窗口占满了（留给对话的空间不到窗口的两成）——不提示压缩，改说一句窗口太小（`CompactionBits.tsx`）。
  */
-export type TightWindow = { readonly limit: number; readonly fixed: number; readonly limitSource: string };
+export type TightWindow = NonNullable<ThreadLength["tightWindow"]>;
 
-export function compressibleRoundsOf(length: ThreadLength): number | null {
-  const value = (length as { compressibleRounds?: unknown }).compressibleRounds;
-  return isNumber(value) ? value : null;
-}
+const LIMIT_SOURCES: readonly string[] = ["setting", "table", "default", "learned"];
 
-export function tightWindowOf(length: ThreadLength): TightWindow | null {
-  const value = (length as { tightWindow?: unknown }).tightWindow;
-  if (!isObject(value) || !isNumber(value.limit) || !isNumber(value.fixed) || typeof value.limitSource !== "string") return null;
-  return { limit: value.limit, fixed: value.fixed, limitSource: value.limitSource };
+function isTightWindow(value: unknown): value is TightWindow {
+  return isObject(value) && isNumber(value.limit) && isNumber(value.fixed) && LIMIT_SOURCES.includes(value.limitSource as string);
 }
 
 /** 这条对话现在多长、三条线、压缩的状态（`GET …/length`）。还没说过话的新对话后端回 404，调用方当「不知道」。 */

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { fetchThreadSummary, tightWindowOf, type ActiveSummary, type ThreadSummaryView, type TightWindow } from "../api/compaction";
+import { fetchThreadSummary, type ActiveSummary, type ThreadSummaryView, type TightWindow } from "../api/compaction";
 import { LAYER } from "../layers";
 import { formatTokens } from "../settings/ContextWindowSection";
 import { focusables, trapTarget } from "../settings/focusTrap";
@@ -150,7 +150,7 @@ export function LongThreadNotes({
   if (threadId === null || length === null) return error === null ? null : <p className="text-[12px] leading-5 text-[#8b5716]">{error}</p>;
   const running = length.compaction.running;
   const over = shouldHintCompaction(length);
-  const tight = tightWindowOf(length);
+  const tight = length.tightWindow;
   const last = length.compaction.last;
   // 按时刻比，不按字串比：后端的 `at` 和本机记的那一刻写法（时区、毫秒）不一定一样。
   const clickedThisTime = clickedAt !== null && last !== null && Date.parse(last.at) >= Date.parse(clickedAt) - 1000;
