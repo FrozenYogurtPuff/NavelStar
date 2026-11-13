@@ -36,7 +36,7 @@ import {
   type PersonaUsage,
   type RoundPersona,
 } from "./persona";
-import { CopyButton, QUIET_ICON_BUTTON } from "../CopyButton";
+import { CopyButton, QUIET_TEXT_BUTTON } from "../CopyButton";
 import { directionsQuote, quoteText, type DirectionMark, type QuoteTarget, type RoundQuote } from "./quote";
 import type { Round, RoundAutoRetry, RoundSegment, ToolTrace } from "./rounds";
 import { autoRetriedLine, autoRetryingLine } from "./autoRetry";
@@ -568,7 +568,7 @@ export const CollabRound = memo(function CollabRoundBody({
     roundMode === null || roundMode === "auto" || auto !== null ? null : { mode: roundMode, text: MODE_LABEL[roundMode] };
 
   /*
-    智能体人设「原 / 设」（作者 11-12，单子 order-persona-3）：作者在这个气泡上点过哪一版（`manualView`）；没点过照这一轮的样子自动定（`personaView`：
+    智能体人设「设定 / 原始」（作者 11-12，单子 order-persona-3 / 3b）：作者在这个气泡上点过哪一版（`manualView`）；没点过照这一轮的样子自动定（`personaView`：
     开跑时勾了「未改写完成前显示原文」，主请求期间先是原文，改写一开始切到人设那一版）。**只记在这一个气泡上**：别的轮、别的对话不跟着切，刷新后回到人设那一版。
     ~~`showOriginal`：「查看原回复」那颗文字按钮~~。「回复」那一栏和「复制」读同一份。
   */
@@ -756,8 +756,9 @@ export const CollabRound = memo(function CollabRoundBody({
           ) : null}
         </div>
         {/*
-          「原 / 设」（作者 11-12「在右下角拷贝的旁边加个「原」字icon」）：人设那一版上是「原」、点了显示原文；原文那一版上是「设」、点了切回人设回复。
-          改写还在流的时候也在（作者可以先点「原」看正在流的原文）；改写没成那一轮没有（原回复就是正式答案，`view` 是 `null`）。
+          「设定 / 原始」（作者 11-12 加在右下角「复制」旁边，11-13 改名、改意思，单子 order-persona-3b；~~「原 / 设」~~）：按钮上的字是**现在显示的那一版**——
+          显示人设回复时「设定」、显示原始回复时「原始」；提示文字说点了会怎样。和「复制」同高、字不换行、宽度跟着字走（`QUIET_TEXT_BUTTON`）。
+          改写还在流的时候也在（没勾「未改写完成前显示原文」时作者点一下就看得到正在流的原文）；改写没成那一轮没有（原回复就是正式答案，`view` 是 `null`）。
         */}
         {view !== null && (
           <button
@@ -766,7 +767,7 @@ export const CollabRound = memo(function CollabRoundBody({
             aria-label={VIEW_TITLE[view]}
             title={VIEW_TITLE[view]}
             onClick={() => setManualView(view === "persona" ? "original" : "persona")}
-            className={`${QUIET_ICON_BUTTON} -mb-1.5 mt-1 text-[12px] font-medium ${replyText === null ? "-mr-1.5" : ""}`}
+            className={`${QUIET_TEXT_BUTTON} -mb-1.5 mt-1 text-[12px] font-medium ${replyText === null ? "-mr-1.5" : ""}`}
           >
             {VIEW_GLYPH[view]}
           </button>
@@ -1195,7 +1196,7 @@ function Reply({
   const segmentsSay = round.segments.some((segment) => segment.kind === "text" && segment.text.trim() !== "");
   const originalBlock = persona !== null && !personaShown && !segmentsSay ? personaOriginalText(persona) : "";
   /*
-    「原」那一版的字用次一级的颜色（作者 11-12「「原」模式显示的字应比「设」模式稍暗（灰？），以体现出非应显示的标准回答」）：协作栏里现成那一档灰
+    原始回复那一版（按钮「原始」）的字用次一级的颜色（作者 11-12：原文那一版要比人设那一版稍暗、偏灰，看得出不是该显示的那一份回答）：协作栏里现成那一档灰
     （同「这一轮只提了改动」那一句）。改写没成那一轮（`view` 是 `null`）原回复就是正式答案，照正常颜色。这个应用没有深色主题。
   */
   const replyInk = view === "original" ? "text-[#8b8177]" : "text-[#3f3934]";
@@ -1362,7 +1363,7 @@ function Reply({
           {personaNote}
         </p>
       )}
-      {/* ~~改写成了：小字按钮「查看原回复 / 查看人设回复」在改写后的字和原回复之间来回切~~——作者 11-12 换成气泡右下角「原 / 设」那一颗（`CollabRound` 底下那一行）。 */}
+      {/* ~~改写成了：小字按钮「查看原回复 / 查看人设回复」在改写后的字和原回复之间来回切~~——作者 11-12 换成气泡右下角那一颗（11-13 起叫「设定 / 原始」，`CollabRound` 底下那一行）。 */}
       {/* 人设改写还在流：主请求已经跑完，「正在生成回复…」那一句在上面，不再说「正在读作品…」。 */}
       {round.running && persona?.status !== "pending" && <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">正在读作品…</p>}
       {/*

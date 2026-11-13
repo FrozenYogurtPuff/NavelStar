@@ -13,9 +13,17 @@ import { copyText } from "./copy";
  * - 点它不冒泡：它多半长在一块点了会展开 / 收起的东西上（提议卡、交接单卡），复制不是展开。
  */
 
+/** 淡色按钮那一档的颜色：平时淡、悬停 / 焦点加深带浅底。图标那一档和字那一档共用。 */
+const QUIET_INK =
+  "rounded-md text-[#a0958a] transition hover:bg-[#f1e7d6] hover:text-[#3f3934] focus-visible:bg-[#f1e7d6] focus-visible:text-[#3f3934] focus-visible:outline-none";
+
 /** 这一类淡色图标按钮的样子（交接单抬头那颗放大图标、提议卡卡头的 ↗ 同一档）。不含外边距：各处按自己那一行对齐。 */
-export const QUIET_ICON_BUTTON =
-  "inline-grid h-7 w-7 shrink-0 place-items-center rounded-md text-[#a0958a] transition hover:bg-[#f1e7d6] hover:text-[#3f3934] focus-visible:bg-[#f1e7d6] focus-visible:text-[#3f3934] focus-visible:outline-none";
+export const QUIET_ICON_BUTTON = `inline-grid h-7 w-7 shrink-0 place-items-center ${QUIET_INK}`;
+
+/**
+ * 同一档、上面是几个字的那一种（AI 回答底下「设定 / 原始」，单子 order-persona-3b）：和图标那一档同高（28px）、字不换行、宽度跟着字走（最窄也是 28px）。
+ */
+export const QUIET_TEXT_BUTTON = `inline-flex h-7 min-w-7 shrink-0 items-center justify-center whitespace-nowrap px-1.5 ${QUIET_INK}`;
 
 /** ✓ / ✕ 停多久再换回复制图标。 */
 export const COPY_FEEDBACK_MS = 1500;
