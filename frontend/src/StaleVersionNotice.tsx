@@ -1,0 +1,52 @@
+import { useEffect, useState } from "react";
+import { LAYER } from "./layers";
+import { checkPageVersion, pageActions, STALE_PAGE_ACTION, STALE_PAGE_TEXT } from "./staleVersion";
+
+/**
+ * 页面不是最新版本时顶上那一条（单子 order-stale-page-cache fe 段第 2 条；怎么比、什么时候自己刷新见 `staleVersion.ts`）。
+ *
+ * - 页面打开时比一次；从后台切回前台（`visibilitychange` → `visible`）再比一次——升级重启时旧标签页没关，作者切回来那一下就是要管的时候。
+ * - 不一样就先自己刷新一次；为同一版刷过还是不一样，才在顶上出这一条：「页面不是最新版本，请刷新页面。」+「刷新」。
+ * - 后来再比一次一样了（比如作者在别处刷过、服务换回来了），这一条收起来。
+ * - 放在会话外面（同 `UpdateNotice`）：作品选择主页上（还没开书）也出得来。顶上居中一条，层级 `LAYER.dock`（常驻浮层那一档），
+ *   字色比升级提示深一点，看得出要处理；不弹框、不抢焦点。
+ */
+export function StaleVersionNotice() {
+  const [stale, setStale] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const check = () => {
+      void checkPageVersion().then((verdict) => {
+        if (!alive) return;
+        if (verdict === "stale") setStale(true);
+        else if (verdict === "same") setStale(false);
+      });
+    };
+    check();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") check();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      alive = false;
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+  if (!stale) return null;
+  return (
+    <div
+      role="alert"
+      data-stale-page=""
+      className={`pointer-events-auto fixed left-1/2 top-3 ${LAYER.dock} flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-3 rounded-xl border border-[#e3cfb4] bg-[#fff8ee] py-1.5 pl-3.5 pr-1.5 text-[13px] leading-6 text-[#6b4a2b] shadow-[0_2px_10px_rgba(60,40,20,0.10)]`}
+    >
+      <span>{STALE_PAGE_TEXT}</span>
+      <button
+        type="button"
+        onClick={() => pageActions.reload()}
+        className="shrink-0 rounded-md border border-[#d9c2a3] bg-[#fffdf9] px-2.5 text-[12.5px] leading-6 text-[#5c4630] transition hover:bg-[#f6ead8] focus-visible:bg-[#f6ead8] focus-visible:outline-none"
+      >
+        {STALE_PAGE_ACTION}
+      </button>
+    </div>
+  );
+}

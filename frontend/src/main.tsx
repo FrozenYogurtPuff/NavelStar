@@ -22,6 +22,7 @@ import { Agentation } from "agentation";
 import "@fontsource-variable/noto-sans-sc/wght.css";
 import "@fontsource-variable/noto-serif-sc/wght.css";
 import { App } from "./App";
+import { stripVersionParam } from "./staleVersion";
 import "./index.css";
 // diff 三种看法（显示对照 / 显示新版 + / 显示旧版 −）的那几条规则：放在 Tailwind 的层外面，压得过红绿那几串类（文件头写了为什么）。
 import "./diffView.css";
@@ -34,6 +35,9 @@ import "./diffView.css";
 // `localhost:4747/sessions`、`/health`——那是本机的第三个端口，不是这套世界的前后端，
 // `e2e/no-outbound.spec.ts`「除了本机的前后端一个请求都不往外发」会把它记成外发。关掉之后 e2e 看到的就是
 // 生产构建的样子（那里这一段本来就被摇掉了）。
+//
+// 地址里的 `?v=<版本>`（启动器开浏览器时加的，只为换一个缓存条目，单子 order-stale-page-cache）挂页面之前先去掉：书签里不留。
+stripVersionParam();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />
