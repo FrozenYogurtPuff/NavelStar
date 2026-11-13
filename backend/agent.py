@@ -951,7 +951,9 @@ async def decide_proposals_tool(
 - 指不清是哪几条（这条对话里待处理的不止一组，作者没说是哪一个），就别动，先问作者。
 - 作者说「你改成 xxx」：先用这个工具拒绝旧的那几条，再按他的话提新的。
 - 采纳以真写进作品为准：结果里没写「已采纳」的一律当没采纳，别跟作者说已经改好了。
-- 要在采纳之后的作品上接着写：先单独调这个工具、等它回来，再读、再提议。和它同一次回复一起提的，是照采纳之前的作品写的。"""
+- 要在采纳之后的作品上接着写：先单独调这个工具、等它回来，再读、再提议。和它同一次回复一起提的，是照采纳之前的作品写的。
+
+decision 只能是 adopt（采纳）或 reject（拒绝）。"""
     given = [one if isinstance(one, DecisionArg) else DecisionArg.model_validate(one) for one in decisions]
     args = {"decisions": [one.model_dump() for one in given]}
     deps = ctx.deps
