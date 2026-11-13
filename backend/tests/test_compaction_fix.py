@@ -194,7 +194,8 @@ def test_a_really_long_history_is_suggested_and_compressing_removes_those_rounds
     seeded: Path, monkeypatch: pytest.MonkeyPatch, summary: list[str],
 ) -> None:
     """窗口 64k：一轮一轮往下聊、每轮回一大段（留给历史的空间的 8% 左右），直到能压的那几轮过了提示线（还没到自动线）：提示、`compressibleRounds` > 0；
-    点「压缩」→ 真压掉了那几轮（摘要管到第 compressibleRounds 轮），之后不再提示。变异点：线的基数还是整个窗口（这么长也不提示）。"""
+    点「压缩」→ 真压掉了那几轮（摘要管到第 compressibleRounds 轮），之后不再提示。变异点：线的基数还是整个窗口（钉在 `lines` 那一句：这一条
+    按回包的线找过线的那一轮，光看「提示了、压掉了」挡不住它——刀 K3 第一跑时这里没红）；压缩那一下切的和长度回包说的不是同一处。"""
     client = TestClient(create_app(seeded))
     _settings(client, contextWindows={MODEL: 64_000})
     _round(seeded, monkeypatch, *ROUNDS[0], "run-1")
@@ -208,6 +209,7 @@ def test_a_really_long_history_is_suggested_and_compressing_removes_those_rounds
         if length["tokens"] >= length["lines"]["prompt"]:
             break
     lines = length["lines"]
+    assert length["historySpace"] == 64_000 - length["fixedTokens"] and lines == _c().lines_for(length["historySpace"])
     assert lines["prompt"] <= length["tokens"] < lines["auto"], (length["tokens"], lines)
     assert length["compaction"]["last"] is None  # 还没到自动线，没自动压过
     assert length["tightWindow"] is None and length["suggestCompress"] is True
