@@ -21,8 +21,8 @@ import { startSampleWorld, type World } from "./lib/world";
  * 7. 「设定 / 原始」（作者 11-12 加、11-13 改名，单子 order-persona-3 / 3b，~~「原 / 设」~~；be 6c35d0d 起开人设时原回复照常以 TEXT_MESSAGE 推过来）：
  *    **按钮上的字 = 现在显示的那一版**（人设回复「设定」、原始回复「原始」），提示文字说点了会怎样。勾上「未改写完成前显示原文」时主请求期间原始回复流式、
  *    颜色比人设回复浅、按钮「原始」，改写开始自动切到人设回复、按钮「设定」；没勾时主请求期间是「正在生成回复…」、按钮「设定」，点一下看得到原文、按钮「原始」；
- *    两个气泡各切各的；刷新后都是「设定」；侧栏最窄 260px 时和「复制」并排不相交、同高、字一行。
- *    （刀：字改回两格对调 → 红在这几条；没勾也自动进原始回复 → 红在「没勾」那一条；切换影响到别的气泡 → 红在「两个气泡」那一条。）
+ *    两个气泡各切各的；刷新后都是「设定」；侧栏最窄 260px 时和「复制」并排不相交、同高、字一行。字后面跟一颗循环图标（作者 11-13 补），和字是同一颗按钮、点图标也能切。
+ *    （刀：字改回两格对调 → 红在这几条；没勾也自动进原始回复 → 红在「没勾」那一条；切换影响到别的气泡 → 红在「两个气泡」那一条；去掉图标 → 红在这几条。）
  *
  * 截图在仓库的 `.tmp/persona/`：设置页关 / 开、编辑表单、人设回复 + 抬头、看原回复、正在生成回复、两种退回；改写用的模型 9–11；新名字 12、长描述 13；
  * 设置勾选框 p3-1；「设定 / 原始」p3b-1 – p3b-6（勾上时原始回复流式中、改写开始自动切到「设定」、同一个气泡手动点成「原始」、两个气泡一个「原始」一个「设定」、
@@ -320,6 +320,8 @@ async function lightness(target: Locator): Promise<number> {
 const SHOWING_PERSONA = "正在显示人设回复，点击切换为原始回复";
 const SHOWING_ORIGINAL = "正在显示原始回复，点击切换为人设回复";
 const toggleOf = (round: Locator): Locator => round.locator("[data-persona-view]");
+/** 字后面那颗循环图标（作者 11-13 补；`CycleIcon`，`data-icon="cycle"`），在那颗按钮里面。 */
+const cycleOf = (round: Locator): Locator => toggleOf(round).locator('svg[data-icon="cycle"]');
 /** 截图前把焦点拿走：刚点过的那一颗还带着焦点，抬头那一行会多出焦点时才有的那几样。 */
 const blur = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 /** 这一颗现在的样子：显示哪一版、按钮上的字、名字；三样一起比，对不上一眼看得出是哪一样。 */
@@ -329,6 +331,7 @@ async function expectToggle(round: Locator, view: "persona" | "original", option
   await expect(toggle).toHaveText(view === "persona" ? "设定" : "原始");
   await expect(toggle).toHaveAttribute("aria-label", view === "persona" ? SHOWING_PERSONA : SHOWING_ORIGINAL);
   await expect(toggle).toHaveAttribute("title", view === "persona" ? SHOWING_PERSONA : SHOWING_ORIGINAL);
+  await expect(cycleOf(round)).toHaveCount(1);
 }
 
 test("「设定 / 原始」勾上（缺省）：主请求期间原始回复流式、颜色比人设回复浅、按钮「原始」；改写开始后自动切到人设回复、按钮「设定」；同一个气泡手动点回「原始」", async ({ page, world, provider }) => {
@@ -404,7 +407,8 @@ test("「设定 / 原始」没勾：主请求期间一直是「正在生成回�
   await toggleOf(round).click();
   await expect(round.locator('[data-reply-text="original"]').first()).toContainText(LEAD.slice(0, 6));
   await expectToggle(round, "original");
-  await toggleOf(round).click();
+  // 再点一下，这次点在后面那颗图标上：字和图标是同一颗按钮，效果一样。
+  await cycleOf(round).click();
   await expectToggle(round, "persona");
   await expect(round.locator("[data-persona-pending]")).toHaveText("正在生成回复…");
   await expect(round.locator('[data-reply-text="original"]')).toHaveCount(0);
@@ -450,7 +454,7 @@ test("「设定 / 原始」只管这一个气泡：两轮里第一轮点成「�
   }
 });
 
-test("「设定 / 原始」侧栏最窄 260px：和「复制」并排、两颗不相交、同高、字一行，都在气泡里；两种字都量", async ({ page, world, provider }) => {
+test("「设定 / 原始」侧栏最窄 260px：按钮（含循环图标）和「复制」并排、两颗不相交、同高、字一行，都在气泡里；两种字都量、图标同一颗不转", async ({ page, world, provider }) => {
   test.setTimeout(120_000);
   await page.addInitScript(() => {
     window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ rightWidth: 260 }));
@@ -475,16 +479,39 @@ test("「设定 / 原始」侧栏最窄 260px：和「复制」并排、两颗�
       };
       const toggle = article.querySelector("[data-persona-view]") as HTMLElement;
       const copy = article.querySelector("[data-round-foot] [data-copy-button]") as HTMLElement;
+      const icon = toggle.querySelector('svg[data-icon="cycle"]') as SVGElement;
+      // 字占几行：只量字那一段（图标不算），按字的框顶边分组数（折成两行就是 2）。
+      const words = Array.from(toggle.childNodes).find((node) => node.nodeType === Node.TEXT_NODE) as Text;
       const range = document.createRange();
-      range.selectNodeContents(toggle);
-      // 字占几行：按字的框顶边分组数（折成两行就是 2）。
+      range.selectNodeContents(words);
       const lines = new Set(Array.from(range.getClientRects()).map((rect) => Math.round(rect.top))).size;
-      return { article: box(article), toggle: box(toggle), copy: box(copy), lines, spill: toggle.scrollWidth - toggle.clientWidth };
+      const wordsBox = range.getBoundingClientRect();
+      return {
+        article: box(article),
+        toggle: box(toggle),
+        copy: box(copy),
+        icon: box(icon),
+        words: { x: wordsBox.x, y: wordsBox.y, width: wordsBox.width, height: wordsBox.height },
+        drawn: icon.outerHTML,
+        turned: getComputedStyle(icon).transform,
+        lines,
+        spill: toggle.scrollWidth - toggle.clientWidth,
+      };
     });
+  const drawn: string[] = [];
   for (const view of ["persona", "original"] as const) {
     if (view === "original") await toggleOf(round).click();
     await expectToggle(round, view);
     const m = await measure();
+    drawn.push(m.drawn);
+    expect(m.turned, view).toBe("none");
+    // 图标在按钮里、排在字后面、和字同一行（竖向中线对齐到 2px 以内），中间有一点空。
+    const within = (inner: Box, outer: Box) =>
+      inner.x >= outer.x - 0.5 && inner.x + inner.width <= outer.x + outer.width + 0.5 && inner.y >= outer.y - 0.5 && inner.y + inner.height <= outer.y + outer.height + 0.5;
+    expect(within(m.icon, m.toggle), view).toBe(true);
+    expect(m.icon.width, view).toBe(16);
+    expect(m.icon.x - (m.words.x + m.words.width), view).toBeGreaterThan(1);
+    expect(Math.abs(m.icon.y + m.icon.height / 2 - (m.words.y + m.words.height / 2)), view).toBeLessThanOrEqual(2);
     expect(m.lines, view).toBe(1);
     expect(m.spill, view).toBeLessThanOrEqual(0);
     expect(m.toggle.height, view).toBe(m.copy.height);
@@ -495,6 +522,8 @@ test("「设定 / 原始」侧栏最窄 260px：和「复制」并排、两颗�
     expect(inside(m.copy, m.article), view).toBe(true);
     if (view === "persona") await shoot(round, "p3b-6-narrow.png");
   }
+  // 两种状态同一颗图标（不换样子、不换方向）。
+  expect(drawn[1]).toBe(drawn[0]);
   const [scrollWidth, clientWidth] = await sidebar(page)
     .locator('[data-collab-scroll="live"]')
     .evaluate((element) => [element.scrollWidth, element.clientWidth]);

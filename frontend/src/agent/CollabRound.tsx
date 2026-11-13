@@ -36,7 +36,7 @@ import {
   type PersonaUsage,
   type RoundPersona,
 } from "./persona";
-import { CopyButton, QUIET_TEXT_BUTTON } from "../CopyButton";
+import { CopyButton, CycleIcon, QUIET_TEXT_BUTTON } from "../CopyButton";
 import { directionsQuote, quoteText, type DirectionMark, type QuoteTarget, type RoundQuote } from "./quote";
 import type { Round, RoundAutoRetry, RoundSegment, ToolTrace } from "./rounds";
 import { autoRetriedLine, autoRetryingLine } from "./autoRetry";
@@ -758,6 +758,7 @@ export const CollabRound = memo(function CollabRoundBody({
         {/*
           「设定 / 原始」（作者 11-12 加在右下角「复制」旁边，11-13 改名、改意思，单子 order-persona-3b；~~「原 / 设」~~）：按钮上的字是**现在显示的那一版**——
           显示人设回复时「设定」、显示原始回复时「原始」；提示文字说点了会怎样。和「复制」同高、字不换行、宽度跟着字走（`QUIET_TEXT_BUTTON`）。
+          字后面跟一颗循环图标（`CycleIcon`，作者 11-13 补「表示这整个是clickable的」）：字和图标是同一颗按钮，点哪儿都一样；图标 `aria-hidden`，两种状态同一颗。
           改写还在流的时候也在（没勾「未改写完成前显示原文」时作者点一下就看得到正在流的原文）；改写没成那一轮没有（原回复就是正式答案，`view` 是 `null`）。
         */}
         {view !== null && (
@@ -770,6 +771,7 @@ export const CollabRound = memo(function CollabRoundBody({
             className={`${QUIET_TEXT_BUTTON} -mb-1.5 mt-1 text-[12px] font-medium ${replyText === null ? "-mr-1.5" : ""}`}
           >
             {VIEW_GLYPH[view]}
+            <CycleIcon />
           </button>
         )}
         {replyText !== null && (
