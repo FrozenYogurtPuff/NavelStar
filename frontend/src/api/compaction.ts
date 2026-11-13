@@ -73,6 +73,27 @@ function shaped<T>(answered: Awaited<ReturnType<typeof request>>, guard: (value:
   return { ok: true, value: answered.payload };
 }
 
+/**
+ * 压缩只按「能压的那几轮」判断（作者 11-14「只计算可压缩的轮次内容，固定使用的token不要算在压缩的判断里」，单子 order-compaction-fix）：`…/length`
+ * 多回两格——
+ * - `compressibleRounds`：现在按控制线会压掉几轮。过提示线**且**它 > 0 才提示（`compactionStore.ts` 的 `shouldHintCompaction`）；
+ * - `tightWindow`：固定那一截（系统提示、工具说明……）快把窗口占满了，留给对话的空间不到窗口的两成——这时不提示压缩，改说一句窗口太小（`CompactionBits.tsx`）。
+ * 老后端没有这两格：`compressibleRounds` 当 `null`（不提示——提示了也压不了，正是这一单要治的），`tightWindow` 当 `null`。
+ * 两格只在这里读；be COMPACTFIX IFACE 到了以后换成生成的类型。
+ */
+export type TightWindow = { readonly limit: number; readonly fixed: number; readonly limitSource: string };
+
+export function compressibleRoundsOf(length: ThreadLength): number | null {
+  const value = (length as { compressibleRounds?: unknown }).compressibleRounds;
+  return isNumber(value) ? value : null;
+}
+
+export function tightWindowOf(length: ThreadLength): TightWindow | null {
+  const value = (length as { tightWindow?: unknown }).tightWindow;
+  if (!isObject(value) || !isNumber(value.limit) || !isNumber(value.fixed) || typeof value.limitSource !== "string") return null;
+  return { limit: value.limit, fixed: value.fixed, limitSource: value.limitSource };
+}
+
 /** 这条对话现在多长、三条线、压缩的状态（`GET …/length`）。还没说过话的新对话后端回 404，调用方当「不知道」。 */
 export async function fetchThreadLength(threadId: string): Promise<Fetched<ThreadLength>> {
   return shaped(await request(`${base(threadId)}/length`, "GET"), isLength, "对话长度");

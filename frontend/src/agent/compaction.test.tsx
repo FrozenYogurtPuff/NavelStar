@@ -8,11 +8,13 @@ import {
   CompressButton,
   LONG_THREAD_HINT,
   LongThreadNotes,
+  TIGHT_WINDOW_SETTINGS_LABEL,
   TOO_LONG_WAITING,
   TooLongNote,
   autoResentLine,
   compactedLabel,
   summaryReplacesLine,
+  tightWindowLine,
 } from "./CompactionBits";
 import { collapseResent, type Round } from "./rounds";
 import {
@@ -20,6 +22,7 @@ import {
   refreshAfterRound,
   refreshThreadLength,
   resetCompactionStore,
+  shouldHintCompaction,
   undoThreadCompress,
   waitForAttemptSince,
 } from "./compactionStore";
@@ -35,9 +38,19 @@ const AT = "2026-11-11T08:00:00+00:00";
 
 type Attempt = { outcome: string; reason: string; detail: string | null; at: string };
 type Active = ActiveSummary;
+type Tight = { limit: number; fixed: number; limitSource: string };
 
-function lengthBody(over: { tokens?: number; running?: boolean; active?: Active | null; last?: Attempt | null } = {}) {
+/**
+ * `…/length` 的回包。`compressibleRounds`、`tightWindow` 是 be COMPACTFIX 多回的两格（单子 order-compaction-fix）：缺省按「有三轮能压、窗口够用」，
+ * `compressibleRounds: undefined` 是老后端（没有这一格）。
+ */
+function lengthBody(
+  over: { tokens?: number; running?: boolean; active?: Active | null; last?: Attempt | null; compressibleRounds?: number | undefined; tightWindow?: Tight | null } = {},
+) {
+  const compressible = "compressibleRounds" in over ? over.compressibleRounds : 3;
   return {
+    ...(compressible === undefined ? {} : { compressibleRounds: compressible }),
+    tightWindow: over.tightWindow ?? null,
     tokens: over.tokens ?? 5000,
     source: "estimated",
     estimatedTokens: over.tokens ?? 5000,
@@ -279,6 +292,87 @@ describe("对话底下那一块（LongThreadNotes）", () => {
       await compressThread(THREAD);
     });
     expect(screen.getByText("压缩未完成：摘要没有明显缩短，已保留原对话。")).toBeInTheDocument();
+  });
+});
+
+describe("压缩只按能压的那几轮判断（单子 order-compaction-fix）", () => {
+  const newThread = { blocked: false, onNew: vi.fn() };
+  const notes = (onOpen?: () => void) => render(<LongThreadNotes threadId={THREAD} answering={false} newThread={newThread} onOpenContextSettings={onOpen} />);
+  const read = async () => {
+    await act(async () => {
+      await refreshThreadLength(THREAD);
+    });
+  };
+  const LEARNED: Tight = { limit: 36000, fixed: 38412, limitSource: "learned" };
+
+  it("过了提示线、但现在没有能压的轮次（compressibleRounds 0）：不提示", async () => {
+    backend({ lengths: [lengthBody({ tokens: 12000, compressibleRounds: 0 })] });
+    const { container } = notes();
+    await read();
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByText(LONG_THREAD_HINT)).toBeNull();
+  });
+
+  it("过了提示线、有能压的轮次：提示（作者那句话 +「压缩」「＋ 新对话」）", async () => {
+    backend({ lengths: [lengthBody({ tokens: 12000, compressibleRounds: 2 })] });
+    notes();
+    await read();
+    expect(document.querySelector("[data-long-thread-hint]")?.textContent).toBe(`${LONG_THREAD_HINT}压缩或＋ 新对话`);
+    expect(document.querySelector("[data-tight-window]")).toBeNull();
+  });
+
+  it("没过提示线：有能压的轮次也不提示", async () => {
+    backend({ lengths: [lengthBody({ tokens: 9999, compressibleRounds: 5 })] });
+    const { container } = notes();
+    await read();
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("老后端（没有 compressibleRounds 这一格）：不提示——提示了也压不了", async () => {
+    backend({ lengths: [lengthBody({ tokens: 12000, compressibleRounds: undefined })] });
+    const { container } = notes();
+    await read();
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("判法本身：过线且 > 0 才算；窗口太小时不算；没读到不算", () => {
+    const of = (body: ReturnType<typeof lengthBody>) => body as unknown as Parameters<typeof shouldHintCompaction>[0];
+    expect(shouldHintCompaction(null)).toBe(false);
+    expect(shouldHintCompaction(of(lengthBody({ tokens: 10000, compressibleRounds: 1 })))).toBe(true);
+    expect(shouldHintCompaction(of(lengthBody({ tokens: 10000, compressibleRounds: 0 })))).toBe(false);
+    expect(shouldHintCompaction(of(lengthBody({ tokens: 10000, compressibleRounds: 3, tightWindow: LEARNED })))).toBe(false);
+  });
+
+  it("窗口太小（tightWindow）：不提示压缩，改说窗口太小那一句 +「前往设置」；请求超长调低的多半句「（请求超长后自动调低）」", async () => {
+    const onOpen = vi.fn();
+    backend({ lengths: [lengthBody({ tokens: 12000, compressibleRounds: 3, tightWindow: LEARNED })] });
+    notes(onOpen);
+    await read();
+    expect(document.querySelector("[data-long-thread-hint]")).toBeNull();
+    const tight = document.querySelector("[data-tight-window]") as HTMLElement;
+    expect(tight).toHaveAttribute("data-tight-window", "learned");
+    expect(tight.textContent).toBe(
+      `这个模型的上下文窗口为 36k（请求超长后自动调低），每次请求固定要带约 38k 的说明，留给对话的空间很少。${TIGHT_WINDOW_SETTINGS_LABEL}`,
+    );
+    fireEvent.click(within(tight).getByRole("button", { name: "前往设置" }));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("窗口太小那一句：窗口是自定义 / 默认的，不带括号那半句；没过提示线也说（新对话也可能撞上）", async () => {
+    expect(tightWindowLine({ limit: 32000, fixed: 37600, limitSource: "setting" })).toBe(
+      "这个模型的上下文窗口为 32k，每次请求固定要带约 38k 的说明，留给对话的空间很少。",
+    );
+    backend({ lengths: [lengthBody({ tokens: 300, compressibleRounds: 0, tightWindow: { limit: 32000, fixed: 37600, limitSource: "table" } })] });
+    notes(vi.fn());
+    await read();
+    expect(document.querySelector("[data-tight-window]")?.textContent).toContain("这个模型的上下文窗口为 32k，每次请求");
+  });
+
+  it("一轮说完过了自动线、但没有能压的轮次：后端不压，只读这一次", async () => {
+    vi.useFakeTimers();
+    const sent = backend({ lengths: [lengthBody({ tokens: 25000, compressibleRounds: 0 })] });
+    await refreshAfterRound(THREAD, () => true);
+    expect(sent.filter((one) => one.path.endsWith("/length"))).toHaveLength(1);
   });
 });
 

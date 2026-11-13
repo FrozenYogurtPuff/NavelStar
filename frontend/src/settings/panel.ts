@@ -59,6 +59,13 @@ export type SettingsScope = "work" | "home";
 // ~~`"collab"`~~：「协作」那一类单 32 整个拿掉了（里面只有那两项设置）。
 export type SettingsCategoryId = "model" | "works" | "rules" | "skills" | "persona";
 
+/**
+ * 打开设置框以后落到哪一节（单子 order-compaction-fix：对话底下「窗口太小」那一句的「前往设置」）。
+ * - `context-windows`：「模型」那一类里某一档的「上下文窗口设置」。那一节只在作者点开一档以后才画（作者 10-04「只有点击已有档案……才会显示下面的模型列表」），
+ *   所以带上是哪一档（`profileId`：这本书对话用的那个模型所在的档；找不到是 `null`，那就只落到「模型」那一类，不替作者挑一档）。
+ */
+export type SettingsLanding = { section: "context-windows"; profileId: string | null };
+
 export type SettingsCategory = {
   id: SettingsCategoryId;
   label: string;
