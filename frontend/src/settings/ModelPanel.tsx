@@ -103,10 +103,16 @@ export type { SettingsScope };
 export function ModelPanel({
   scope = "work",
   onLeave,
+  initialProfileId = null,
 }: {
   scope?: SettingsScope;
   /** 设置框的「关掉」：索引层翻看里点段号跳到正文之前，连设置框一起关（`IndexViewer`）。 */
   onLeave?: () => void;
+  /**
+   * 打开时先看哪一档（只读看，同作者点那一行；单子 order-compaction-fix：「窗口太小」那一句的「前往设置」要落到这一档的「上下文窗口设置」）。
+   * 是作者点「前往设置」那一下要的，不是替他挑：没有这一格时照旧谁都不选（下面 `shown` 那一段）。
+   */
+  initialProfileId?: string | null;
 }) {
   const snapshot = useModelSettings();
   const load = snapshot.state === "ready" ? snapshot.settings : null;
@@ -126,7 +132,7 @@ export function ModelPanel({
     只由他点出来。现在 `null` 就是谁都没选，详情整块不画；**不许再补一个退路**——点哪一档、
     看还是编辑，只有作者的点击说了算（见 `Shown`）。
   */
-  const [shown, setShown] = useState<Shown>(null);
+  const [shown, setShown] = useState<Shown>(() => (initialProfileId === null ? null : { id: initialProfileId, mode: "view" }));
   const selected =
     load === null || shown === null
       ? null

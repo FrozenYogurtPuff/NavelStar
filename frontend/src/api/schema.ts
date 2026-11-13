@@ -1871,6 +1871,27 @@ export interface paths {
         patch: operations["patch_work_work_patch"];
         trace?: never;
     };
+    "/app/version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get App Version
+         * @description 服务这边是哪一版（单子 order-stale-page-cache）：便携版是版本号（如 `20261113-1a89081`），开发时是 `dev`。页面拿它和自己打包时记下的版本比，
+         *     对不上就是浏览器给的旧页面，刷新一次。
+         */
+        get: operations["get_app_version_app_version_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/update/status": {
         parameters: {
             query?: never;
@@ -3677,6 +3698,14 @@ export interface components {
             body: string;
             /** Evidence */
             evidence: string;
+        };
+        /**
+         * AppVersionResponse
+         * @description `GET /app/version`（单子 order-stale-page-cache）：服务这边是哪一版。便携版是版本号（`日期-短 sha`，同打包时页面里记下的那一个），开发时是 `dev`。
+         */
+        AppVersionResponse: {
+            /** Version */
+            version: string;
         };
         /**
          * AutoRetryNote
@@ -7770,34 +7799,52 @@ export interface components {
         /**
          * ThreadLength
          * @description 这条对话现在多长（`GET /agent/threads/{thread_id}/length`，单 33 第一步 ②，`context_length.thread_length`）。
+         *
+         *     压缩只按能压的那几轮判断（作者 11-14「只计算可压缩的轮次内容，固定使用的token不要算在压缩的判断里」，单子 order-compaction-fix）：`tokens` 是上次
+         *     摘要之后、重发的那几轮，三条线的基数是窗口里留给历史的空间；提示看 `suggestCompress`。
          */
         ThreadLength: {
             /**
              * Tokens
-             * @description 现在多长：最近那一轮最后一次请求服务商报了就是它的输入 + 输出，没报是按字估、校准过的。
+             * @description 能压的那几轮一共多大：上次摘要之后、重发的历史（瘦身、指针之后），乘过校准。三条线都拿它比。
              */
             tokens: number;
             /**
              * Source
-             * @description reported 服务商报的；estimated 按字估的。
+             * @description reported 校准用的真数有（最近那一轮第一次请求服务商报了）；estimated 按字估、没校准。
              * @enum {string}
              */
             source: "reported" | "estimated";
             /**
              * Estimatedtokens
-             * @description 按字估的下一次请求大约多大（固定那一截 + 重发的历史，乘过校准）。
+             * @description tokens 没乘校准的那一份（按字估）。
              */
             estimatedTokens: number;
             /**
              * Calibration
-             * @description 校准：最近那一轮最后一次请求的真数 ÷ 按字估的；没真数是 1。
+             * @description 校准：最近那一轮第一次请求的真数 ÷ 按字估的那一次整份；没真数是 1。
              */
             calibration: number;
             /**
              * Roundtokens
-             * @description 重发的历史里每一轮多大（显示中的轮次、按先后，瘦身、指针之后，乘过校准）。
+             * @description 重发的历史里每一轮多大（发出去的那几轮、按先后，瘦身、指针之后；压过的，第一轮里带着摘要），乘过校准。
              */
             roundTokens: number[];
+            /**
+             * Requesttokens
+             * @description 下一轮第一次请求大约多大（固定那一截 + 重发的历史，乘过校准）。只给看，不拿它判断。
+             */
+            requestTokens: number;
+            /**
+             * Fixedtokens
+             * @description 每次请求固定要带的那一截（系统提示、工具说明、技能、开场上下文、作者那一句），乘过校准；这条对话还没记过就按这一刻估。
+             */
+            fixedTokens: number;
+            /**
+             * Historyspace
+             * @description 窗口里留给历史的空间：limit − fixedTokens（不小于 0）。三条线的基数。
+             */
+            historySpace: number;
             /**
              * Limit
              * @description 模型能接多长（token）。
@@ -7809,8 +7856,20 @@ export interface components {
              * @enum {string}
              */
             limitSource: "setting" | "table" | "default" | "learned";
-            /** @description 三条线（token）：提示 / 自动 / 控制（单 33 第二步，compaction.lines_for）。 */
+            /** @description 三条线（token）：提示 / 自动 / 控制，基数是 historySpace（compaction.lines_for）。 */
             lines: components["schemas"]["ChatLines"];
+            /**
+             * Compressiblerounds
+             * @description 现在按控制线切会压掉几轮（compaction.choose_cut）；0 = 没什么可压。
+             */
+            compressibleRounds: number;
+            /**
+             * Suggestcompress
+             * @description 该不该提示「这条对话已经很长了」：tokens 过提示线、compressibleRounds > 0、不是 tightWindow。
+             */
+            suggestCompress: boolean;
+            /** @description 留给历史的空间不到窗口的 20% 时是那一份说明，否则 null。这时不提示压缩。 */
+            tightWindow: components["schemas"]["TightWindow"] | null;
             /** @description 压缩的状态：在不在压、正在用的那一份摘要、最近一次试的结果。 */
             compaction: components["schemas"]["CompactionState"];
         };
@@ -7877,6 +7936,29 @@ export interface components {
              * @description 重发时放进留下的第一轮里的那一段全文（开头那一行、两块）。
              */
             text: string;
+        };
+        /**
+         * TightWindow
+         * @description 固定那一截快把窗口占满了（留给对话的空间不到窗口的 20%，单子 order-compaction-fix 第 4 条）：前端出「留给对话的空间很少」那一句、
+         *     「前往设置」。`limit_source` 是 learned 时是请求超长后自动调低的。
+         */
+        TightWindow: {
+            /**
+             * Limit
+             * @description 模型能接多长（token）。
+             */
+            limit: number;
+            /**
+             * Fixed
+             * @description 每次请求固定要带的那一截（token）：系统提示、工具说明、技能、开场上下文、作者那一句。
+             */
+            fixed: number;
+            /**
+             * Limitsource
+             * @description limit 是哪来的：setting / table / default（128k）/ learned。
+             * @enum {string}
+             */
+            limitSource: "setting" | "table" | "default" | "learned";
         };
         /** TimeNode */
         TimeNode: {
@@ -12294,6 +12376,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_app_version_app_version_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppVersionResponse"];
                 };
             };
         };

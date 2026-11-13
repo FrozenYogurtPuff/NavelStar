@@ -13,6 +13,7 @@ import {
   GENERAL_SETTINGS_TITLE,
   SETTINGS_TITLE,
   type SettingsCategoryId,
+  type SettingsLanding,
   type SettingsScope,
 } from "./panel";
 
@@ -43,10 +44,22 @@ export type SettingsModalProps = {
    * 主页传 `"home"`：框叫「设置」，跟某一本书绑定的那一节不画（见 `ModelPanel`）。
    */
   scope?: SettingsScope;
+  /**
+   * 打开以后落到哪一节（`panel.ts` 的 `SettingsLanding`）：「上下文窗口设置」要先点开那一档（`ModelPanel` 的 `initialProfileId`），那一节画出来以后滚到它。
+   * 只在打开的那一下用；作者之后自己换分类、换档照常。
+   */
+  landing?: SettingsLanding;
   onClose: () => void;
 };
 
-export function SettingsModal({ initialCategory = "model", scope = "work", onClose }: SettingsModalProps) {
+/** 每一节在面板里认哪一个元素。 */
+const LANDING_TARGET: Readonly<Record<SettingsLanding["section"], string>> = {
+  "context-windows": "[data-context-windows]",
+};
+/** 那一节等多久还没画出来就不等了（设置要从后端读回来）。 */
+const LANDING_WAIT_MS = 10_000;
+
+export function SettingsModal({ initialCategory = "model", scope = "work", landing, onClose }: SettingsModalProps) {
   const title = scope === "home" ? GENERAL_SETTINGS_TITLE : SETTINGS_TITLE;
   /*
     左边那一列**按 scope 挑过**（写作守则那一栏跟着书走，主页上没有打开的书）。判断在
@@ -54,6 +67,8 @@ export function SettingsModal({ initialCategory = "model", scope = "work", onClo
   */
   const categories = categoriesFor(scope);
   const [active, setActive] = useState<SettingsCategoryId>(initialCategory);
+  /** 落到哪一档（`landing.profileId`）：作者自己点过左边任何一类就不再带（换回「模型」照旧谁都不选）。 */
+  const [landingProfile, setLandingProfile] = useState<string | null>(landing?.profileId ?? null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
   /*
@@ -76,6 +91,34 @@ export function SettingsModal({ initialCategory = "model", scope = "work", onClo
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
   }, []);
+
+  /*
+    落到那一节（`landing`）：那一节要等设置读回来、那一档点开才画，所以先看一眼、没有就盯着框里的变化，画出来那一下滚过去（只滚一次），等满
+    `LANDING_WAIT_MS` 不等了。~~挂上时找一次~~：那一刻多半还没读回来，找不到就再也不找了。
+  */
+  const landingSection = landing?.section;
+  useEffect(() => {
+    if (landingSection === undefined) return;
+    const dialog = dialogRef.current;
+    if (dialog === null) return;
+    const land = (): boolean => {
+      const target = dialog.querySelector<HTMLElement>(LANDING_TARGET[landingSection]);
+      if (target === null) return false;
+      target.scrollIntoView?.({ block: "start" });
+      target.setAttribute("data-settings-landed", "");
+      return true;
+    };
+    if (land()) return;
+    const observer = new MutationObserver(() => {
+      if (land()) observer.disconnect();
+    });
+    observer.observe(dialog, { childList: true, subtree: true });
+    const giveUp = setTimeout(() => observer.disconnect(), LANDING_WAIT_MS);
+    return () => {
+      observer.disconnect();
+      clearTimeout(giveUp);
+    };
+  }, [landingSection]);
 
   /*
     Esc 与 Tab。**挂在 `document` 上，不是挂在对话框上**：焦点有可能不在对话框里
@@ -141,7 +184,10 @@ export function SettingsModal({ initialCategory = "model", scope = "work", onClo
                 key={category.id}
                 type="button"
                 aria-current={category.id === active ? "page" : undefined}
-                onClick={() => setActive(category.id)}
+                onClick={() => {
+                  setActive(category.id);
+                  setLandingProfile(null);
+                }}
                 className={`flex w-full items-center rounded-lg px-2.5 py-2 text-left text-[13px] transition ${
                   category.id === active
                     ? "bg-white text-[#273331] shadow-sm"
@@ -154,7 +200,7 @@ export function SettingsModal({ initialCategory = "model", scope = "work", onClo
           </nav>
 
           <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
-            {active === "model" && <ModelPanel scope={scope} onLeave={onClose} />}
+            {active === "model" && <ModelPanel scope={scope} onLeave={onClose} initialProfileId={landingProfile} />}
             {/*
               和上面一行同一个形状：**右边这一半由 `active` 选，左边那一列由
               `SETTINGS_CATEGORIES` 生成。** 加一类是加一行，不是改结构（design 8.7）。

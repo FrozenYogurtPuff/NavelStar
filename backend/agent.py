@@ -12,6 +12,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Annotated, Any, TypeVar, cast
 from uuid import uuid4
 
@@ -3923,10 +3924,29 @@ async def _measure_request(ctx: Any, request_context: Any) -> Any:
         try:
             params = request_context.model_request_parameters
             tools = [*(params.function_tools or ()), *(params.output_tools or ())]
-            sizes.append(estimate_request(request_context.messages, params.instruction_parts or (), tools))
+            sizes.append(estimate_request(request_context.messages, params.instruction_parts or (), tools,
+                                          _system_prompts_not_in(request_context.messages)))
         except Exception:  # noqa: BLE001 - 只是量，什么错都不该挡这一次请求
             _USAGE_LOG.debug("量这一次请求没量成", exc_info=True)
     return request_context
+
+
+def _system_prompts_not_in(messages: Sequence[Any]) -> tuple[str, ...]:
+    """agent 自己的那两段系统提示（`Agent(system_prompt=…)`），钩子看到的消息里没有时才另算（单子 order-compaction-fix 第 5 条）：AG-UI 那一路
+    它们是在服务商那一侧放回去的（`ReinjectSystemPrompt`），钩子这时还看不到，可每一次请求都真发了（COMPACTHINT 拿服务商收到的请求体核过）。
+    消息里已经带着（别的路）就不重复算——那时它们在消息里，照消息算。"""
+    if any(getattr(part, "part_kind", None) == "system-prompt" for message in messages for part in getattr(message, "parts", ())):
+        return ()
+    return tuple(str(prompt) for prompt in _get_agent()._system_prompts)
+
+
+def current_fixed_tokens() -> int:
+    """这一刻按字估一份「每一次请求都带的那一截」（`context_length.history_budget` 在这条对话还没有第一次请求的记录时用：新对话、旧轮次）：
+    系统提示、可用技能那一段、全部登记的工具说明。开场上下文和作者那一句这时还不知道，不算；全局锁定时实际发的工具少几个，这里照全部算（宁多勿少）。"""
+    agent = _get_agent()
+    skills = skills_prompt_section()
+    tools = [tool.tool_def for tool in agent._function_toolset.tools.values()]
+    return estimate_request([], [SimpleNamespace(content=skills)] if skills else [], tools, agent._system_prompts).fixed
 
 
 def first_request_record(sizes: Sequence[RequestSize], messages: Sequence[Any], history_tokens: int) -> dict[str, Any] | None:
@@ -4737,7 +4757,7 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
     def cleared() -> None:
         clear_round_running(package, thread_id, round_id)
         # 划掉以后看这条对话过没过自动线，过了就在后台压（单 33 第二步，`compaction.after_round`：作者看回答时做完，下一句不等）。
-        compaction_module.after_round(package, thread_id, deps.request_sizes[-1].total if deps.request_sizes else 0, selection)
+        compaction_module.after_round(package, thread_id, deps.request_sizes[-1] if deps.request_sizes else None, selection)
 
     async def scoped_body():
         # 一轮中途断掉（工具抛异常、模型报错、连接断）时 on_complete 不来。~~原来这里存 `[]`~~：清单里

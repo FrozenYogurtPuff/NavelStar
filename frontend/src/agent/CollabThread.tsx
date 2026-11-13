@@ -29,7 +29,8 @@ import {
 import { useNoticeSlot } from "./noticeSlot";
 import { LeaveBlockedNotice } from "../packages/LeaveNotice";
 import { SettingsModal } from "../settings/SettingsModal";
-import { useAgentWrites, useModelSettings } from "../settings/store";
+import { chosenAgent, useAgentWrites, useModelSettings } from "../settings/store";
+import type { SettingsLanding } from "../settings/panel";
 import { Glyph } from "../ui";
 import { imeComposing } from "../ime";
 import {
@@ -815,6 +816,8 @@ function PinnedThread({
   }, []);
   const [probe, setProbe] = useState<ModelProbe | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** 设置框打开以后落到哪一节：只有「窗口太小」那一句的「前往设置」带（`openContextSettings`）；「去设置里配」照旧只落到「模型」那一类。 */
+  const [settingsLanding, setSettingsLanding] = useState<SettingsLanding | undefined>(undefined);
   const [stored, setStored] = useState<StoredThread | null>(null);
   /*
     输入框里的字**不住在这一层**（EXP-BATCH3 单 14 · U3 / U4，`chatDrafts.ts`）：~~`useState` 提到这一层来管~~——框和画全部轮的是同一个组件，作者每打一个字
@@ -2402,7 +2405,12 @@ function PinnedThread({
         把它删掉，停用态该说的话、该藏的输入框一个都不变——所以老那条
         「没配模型时优雅停用」不会因为这个按钮的存废而红。
       */}
-      <SettingsLink onClick={() => setSettingsOpen(true)} />
+      <SettingsLink
+        onClick={() => {
+          setSettingsLanding(undefined);
+          setSettingsOpen(true);
+        }}
+      />
       <AgentPicker />
     </>
   );
@@ -2512,7 +2520,26 @@ function PinnedThread({
             {/* 太长失败（单 33 第二步）：在压、压完自动重发一次 / 重发过还是太长时的两颗按钮。 */}
             {tooLong !== null && <TooLongNote phase={tooLong} threadId={threadId} answering={running} newThread={newThread} />}
             {/* 长对话（单 33 第二步）：过提示线那一条、正在压、压缩没成那一句。太长失败那一段挂着时不另说。 */}
-            {tooLong === null && <LongThreadNotes threadId={threadId} answering={running} newThread={newThread} />}
+            {/*
+              窗口太小那一句（单子 order-compaction-fix）的「前往设置」：打开设置框，落到这本书对话用的那个模型所在那一档的「上下文窗口设置」
+              （`chosenAgent` 是选择器上此刻那一个；在设置里找它属于哪一档，找不到只落到「模型」那一类）。
+            */}
+            {tooLong === null && (
+              <LongThreadNotes
+                threadId={threadId}
+                answering={running}
+                newThread={newThread}
+                onOpenContextSettings={() => {
+                  const model = chosenAgent()?.model ?? null;
+                  const profileId =
+                    model === null || modelSettings.state !== "ready"
+                      ? null
+                      : (modelSettings.settings.models.find((one) => one.qualified === model)?.profileId ?? null);
+                  setSettingsLanding({ section: "context-windows", profileId });
+                  setSettingsOpen(true);
+                }}
+              />
+            )}
           </div>
         )}
         {/*
@@ -2566,7 +2593,10 @@ function PinnedThread({
               onQuoteReveal={composerSlotRevealsQuote ? onQuoteReveal : undefined}
               onCollapse={composerSlotCollapse ?? undefined}
               disabledReason={disabledMessage}
-              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenSettings={() => {
+                setSettingsLanding(undefined);
+                setSettingsOpen(true);
+              }}
             />,
             composerSlot,
           )
@@ -2603,7 +2633,14 @@ function PinnedThread({
         {settingsOpen && (
           // 直接落在「模型」那一类：从「对话停用」点进来的人要找的就是它，
           // 让他再在左侧挑一次分类等于把刚给的路又收回去一半。
-          <SettingsModal initialCategory="model" onClose={() => setSettingsOpen(false)} />
+          <SettingsModal
+            initialCategory="model"
+            landing={settingsLanding}
+            onClose={() => {
+              setSettingsOpen(false);
+              setSettingsLanding(undefined);
+            }}
+          />
         )}
       </div>
     </AssistantRuntimeProvider>

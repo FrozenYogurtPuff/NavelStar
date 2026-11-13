@@ -8,11 +8,14 @@ import {
   CompressButton,
   LONG_THREAD_HINT,
   LongThreadNotes,
+  TIGHT_WINDOW_SETTINGS_LABEL,
   TOO_LONG_WAITING,
   TooLongNote,
   autoResentLine,
   compactedLabel,
+  compressNotDoneLine,
   summaryReplacesLine,
+  tightWindowLine,
 } from "./CompactionBits";
 import { collapseResent, type Round } from "./rounds";
 import {
@@ -20,6 +23,7 @@ import {
   refreshAfterRound,
   refreshThreadLength,
   resetCompactionStore,
+  shouldHintCompaction,
   undoThreadCompress,
   waitForAttemptSince,
 } from "./compactionStore";
@@ -35,17 +39,42 @@ const AT = "2026-11-11T08:00:00+00:00";
 
 type Attempt = { outcome: string; reason: string; detail: string | null; at: string };
 type Active = ActiveSummary;
+type Tight = { limit: number; fixed: number; limitSource: string };
 
-function lengthBody(over: { tokens?: number; running?: boolean; active?: Active | null; last?: Attempt | null } = {}) {
+/**
+ * `…/length` 的回包（合同 long-chat-2.json；COMPACTFIX 那几格 be 8796875，`length.compactionFix`）：`tokens` 只量能压的那几轮，整份请求在 `requestTokens`。
+ * `suggestCompress` 缺省照后端的判法算（过提示线、有能压的轮次、窗口够用），一条一条也能直接给。
+ */
+function lengthBody(
+  over: {
+    tokens?: number;
+    running?: boolean;
+    active?: Active | null;
+    last?: Attempt | null;
+    compressibleRounds?: number;
+    suggestCompress?: boolean;
+    tightWindow?: Tight | null;
+  } = {},
+) {
+  const tokens = over.tokens ?? 5000;
+  const prompt = 10000;
+  const compressibleRounds = over.compressibleRounds ?? 3;
+  const tightWindow = over.tightWindow ?? null;
   return {
-    tokens: over.tokens ?? 5000,
+    tokens,
     source: "estimated",
-    estimatedTokens: over.tokens ?? 5000,
+    estimatedTokens: tokens,
     calibration: 1,
     roundTokens: [2000, 3000],
+    requestTokens: tokens + 40000,
+    fixedTokens: 40000,
+    historySpace: 88000,
     limit: 128000,
     limitSource: "default",
-    lines: { prompt: 10000, auto: 20000, control: 4000 },
+    lines: { prompt, auto: 20000, control: 4000 },
+    compressibleRounds,
+    suggestCompress: over.suggestCompress ?? (tokens >= prompt && compressibleRounds > 0 && tightWindow === null),
+    tightWindow,
     compaction: { running: over.running ?? false, active: over.active ?? null, last: over.last ?? null },
   };
 }
@@ -103,13 +132,24 @@ afterEach(() => {
 });
 
 describe("四条路认回包形状（合同 long-chat-2.json）", () => {
-  it("长度：三条线、压缩状态都在才认；少一格是「响应形状不对」", async () => {
+  it("长度：三条线、压缩状态、COMPACTFIX 那几格都在才认；少一格是「响应形状不对」", async () => {
     backend({ lengths: [lengthBody({ active: ACTIVE, last: { outcome: "replaced", reason: "manual", detail: null, at: AT } })] });
     const read = await fetchThreadLength(THREAD);
     expect(read.ok && read.value.compaction.active?.lastRound).toBe(40);
     backend({ lengths: [{ ...lengthBody(), lines: { prompt: 1 } }] });
     const bad = await fetchThreadLength(THREAD);
     expect(bad.ok ? null : bad.failure.kind).toBe("invalid_response");
+    // be 8796875 之前的回包（没有 requestTokens / suggestCompress / tightWindow 那几格）：认不出，不拿缺省值补。
+    for (const missing of ["requestTokens", "fixedTokens", "historySpace", "compressibleRounds", "suggestCompress", "tightWindow"]) {
+      const body: Record<string, unknown> = { ...lengthBody() };
+      delete body[missing];
+      backend({ lengths: [body] });
+      const old = await fetchThreadLength(THREAD);
+      expect(old.ok ? missing : old.failure.kind).toBe("invalid_response");
+    }
+    backend({ lengths: [lengthBody({ tightWindow: { limit: 36000, fixed: 38000, limitSource: "learned" } })] });
+    const tight = await fetchThreadLength(THREAD);
+    expect(tight.ok && tight.value.tightWindow?.limitSource).toBe("learned");
   });
 
   it("开压 started / running 都算发出去了；正在回答 409 round_running 交回后端那一句", async () => {
@@ -279,6 +319,109 @@ describe("对话底下那一块（LongThreadNotes）", () => {
       await compressThread(THREAD);
     });
     expect(screen.getByText("压缩未完成：摘要没有明显缩短，已保留原对话。")).toBeInTheDocument();
+  });
+});
+
+describe("压缩只按能压的那几轮判断（单子 order-compaction-fix）：提示照后端的 suggestCompress", () => {
+  const newThread = { blocked: false, onNew: vi.fn() };
+  const notes = (onOpen?: () => void) => render(<LongThreadNotes threadId={THREAD} answering={false} newThread={newThread} onOpenContextSettings={onOpen} />);
+  const read = async () => {
+    await act(async () => {
+      await refreshThreadLength(THREAD);
+    });
+  };
+  const LEARNED: Tight = { limit: 36000, fixed: 38412, limitSource: "learned" };
+
+  it("过了提示线、但没有能压的轮次（后端 suggestCompress false）：不提示", async () => {
+    backend({ lengths: [lengthBody({ tokens: 12000, compressibleRounds: 0 })] });
+    const { container } = notes();
+    await read();
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByText(LONG_THREAD_HINT)).toBeNull();
+  });
+
+  it("后端说该提示（suggestCompress true）：提示（作者那句话 +「压缩」「＋ 新对话」）", async () => {
+    backend({ lengths: [lengthBody({ tokens: 12000, compressibleRounds: 2 })] });
+    notes();
+    await read();
+    expect(document.querySelector("[data-long-thread-hint]")?.textContent).toBe(`${LONG_THREAD_HINT}压缩或＋ 新对话`);
+    expect(document.querySelector("[data-tight-window]")).toBeNull();
+  });
+
+  it("单一来源：只照 suggestCompress，这一侧不自己拼条件（过线、有得压，后端说 false 就不提示；后端说 true 就提示）", async () => {
+    backend({ lengths: [lengthBody({ tokens: 12000, compressibleRounds: 5, suggestCompress: false })] });
+    const first = notes();
+    await read();
+    expect(first.container).toBeEmptyDOMElement();
+    first.unmount();
+    resetCompactionStore();
+    backend({ lengths: [lengthBody({ tokens: 3000, compressibleRounds: 1, suggestCompress: true })] });
+    notes();
+    await read();
+    expect(document.querySelector("[data-long-thread-hint]")).not.toBeNull();
+    const of = (body: ReturnType<typeof lengthBody>) => body as unknown as Parameters<typeof shouldHintCompaction>[0];
+    expect(shouldHintCompaction(null)).toBe(false);
+    expect(shouldHintCompaction(of(lengthBody({ tokens: 12000, compressibleRounds: 0 })))).toBe(false);
+  });
+
+  it("窗口太小（tightWindow）：不提示压缩，改说窗口太小那一句 +「前往设置」；请求超长调低的多半句「（请求超长后自动调低）」", async () => {
+    const onOpen = vi.fn();
+    backend({ lengths: [lengthBody({ tokens: 12000, compressibleRounds: 3, tightWindow: LEARNED })] });
+    notes(onOpen);
+    await read();
+    expect(document.querySelector("[data-long-thread-hint]")).toBeNull();
+    const tight = document.querySelector("[data-tight-window]") as HTMLElement;
+    expect(tight).toHaveAttribute("data-tight-window", "learned");
+    expect(tight.textContent).toBe(
+      `这个模型的上下文窗口为 36k（请求超长后自动调低），每次请求固定要带约 38k 的说明，留给对话的空间很少。${TIGHT_WINDOW_SETTINGS_LABEL}`,
+    );
+    fireEvent.click(within(tight).getByRole("button", { name: "前往设置" }));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("窗口太小那一句：窗口是自定义 / 默认的，不带括号那半句；没过提示线也说（新对话也可能撞上）", async () => {
+    expect(tightWindowLine({ limit: 32000, fixed: 37600, limitSource: "setting" })).toBe(
+      "这个模型的上下文窗口为 32k，每次请求固定要带约 38k 的说明，留给对话的空间很少。",
+    );
+    backend({ lengths: [lengthBody({ tokens: 300, compressibleRounds: 0, tightWindow: { limit: 32000, fixed: 37600, limitSource: "table" } })] });
+    notes(vi.fn());
+    await read();
+    expect(document.querySelector("[data-tight-window]")?.textContent).toContain("这个模型的上下文窗口为 32k，每次请求");
+  });
+
+  it("一轮说完过了自动线、但没有能压的轮次 / 窗口太小：后端不压，只读这一次", async () => {
+    vi.useFakeTimers();
+    const sent = backend({ lengths: [lengthBody({ tokens: 25000, compressibleRounds: 0 })] });
+    await refreshAfterRound(THREAD, () => true);
+    expect(sent.filter((one) => one.path.endsWith("/length"))).toHaveLength(1);
+    resetCompactionStore();
+    const tight = backend({ lengths: [lengthBody({ tokens: 25000, compressibleRounds: 2, tightWindow: { limit: 36000, fixed: 38000, limitSource: "learned" } })] });
+    await refreshAfterRound(THREAD, () => true);
+    expect(tight.filter((one) => one.path.endsWith("/length"))).toHaveLength(1);
+  });
+});
+
+describe("手动点「压缩」压不了（outcome nothing，单子 order-compaction-fix「补」CONTROL 11-14）", () => {
+  const NOTHING = "暂无可压缩的轮次：之前的对话内容还不多。";
+
+  it("就说后端那一句，不带「压缩未完成：」前缀，平常说明的颜色；别的 outcome 照旧带前缀、深色", async () => {
+    const nothing: Attempt = { outcome: "nothing", reason: "manual", detail: NOTHING, at: new Date(Date.now() + 1000).toISOString() };
+    backend({ lengths: [lengthBody({ compressibleRounds: 0, last: nothing })] });
+    render(<LongThreadNotes threadId={THREAD} answering={false} newThread={undefined} />);
+    await act(async () => {
+      await compressThread(THREAD);
+    });
+    const line = document.querySelector("[data-long-thread-not-done]") as HTMLElement;
+    expect(line).toHaveAttribute("data-long-thread-not-done", "nothing");
+    expect(line.textContent).toBe(NOTHING);
+    expect(line.textContent).not.toContain("压缩未完成");
+    expect(line).toHaveClass("text-[#a0958a]");
+    expect(line).not.toHaveClass("text-[#8b5716]");
+
+    expect(compressNotDoneLine("nothing", NOTHING)).toBe(NOTHING);
+    for (const outcome of ["failed", "mismatch", "not_shorter", "interrupted"]) {
+      expect(compressNotDoneLine(outcome, "摘要没有明显缩短，已保留原对话。")).toBe("压缩未完成：摘要没有明显缩短，已保留原对话。");
+    }
   });
 });
 

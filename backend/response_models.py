@@ -761,17 +761,35 @@ class CompactionUndone(ResponseModel):
     undone: bool
 
 
-class ThreadLength(ResponseModel):
-    """这条对话现在多长（`GET /agent/threads/{thread_id}/length`，单 33 第一步 ②，`context_length.thread_length`）。"""
+class TightWindow(ResponseModel):
+    """固定那一截快把窗口占满了（留给对话的空间不到窗口的 20%，单子 order-compaction-fix 第 4 条）：前端出「留给对话的空间很少」那一句、
+    「前往设置」。`limit_source` 是 learned 时是请求超长后自动调低的。"""
 
-    tokens: int = Field(description="现在多长：最近那一轮最后一次请求服务商报了就是它的输入 + 输出，没报是按字估、校准过的。")
-    source: Literal["reported", "estimated"] = Field(description="reported 服务商报的；estimated 按字估的。")
-    estimated_tokens: int = Field(description="按字估的下一次请求大约多大（固定那一截 + 重发的历史，乘过校准）。")
-    calibration: float = Field(description="校准：最近那一轮最后一次请求的真数 ÷ 按字估的；没真数是 1。")
-    round_tokens: list[int] = Field(description="重发的历史里每一轮多大（显示中的轮次、按先后，瘦身、指针之后，乘过校准）。")
+    limit: int = Field(description="模型能接多长（token）。")
+    fixed: int = Field(description="每次请求固定要带的那一截（token）：系统提示、工具说明、技能、开场上下文、作者那一句。")
+    limit_source: ContextWindowSource = Field(description="limit 是哪来的：setting / table / default（128k）/ learned。")
+
+
+class ThreadLength(ResponseModel):
+    """这条对话现在多长（`GET /agent/threads/{thread_id}/length`，单 33 第一步 ②，`context_length.thread_length`）。
+
+    压缩只按能压的那几轮判断（作者 11-14「只计算可压缩的轮次内容，固定使用的token不要算在压缩的判断里」，单子 order-compaction-fix）：`tokens` 是上次
+    摘要之后、重发的那几轮，三条线的基数是窗口里留给历史的空间；提示看 `suggestCompress`。"""
+
+    tokens: int = Field(description="能压的那几轮一共多大：上次摘要之后、重发的历史（瘦身、指针之后），乘过校准。三条线都拿它比。")
+    source: Literal["reported", "estimated"] = Field(description="reported 校准用的真数有（最近那一轮第一次请求服务商报了）；estimated 按字估、没校准。")
+    estimated_tokens: int = Field(description="tokens 没乘校准的那一份（按字估）。")
+    calibration: float = Field(description="校准：最近那一轮第一次请求的真数 ÷ 按字估的那一次整份；没真数是 1。")
+    round_tokens: list[int] = Field(description="重发的历史里每一轮多大（发出去的那几轮、按先后，瘦身、指针之后；压过的，第一轮里带着摘要），乘过校准。")
+    request_tokens: int = Field(description="下一轮第一次请求大约多大（固定那一截 + 重发的历史，乘过校准）。只给看，不拿它判断。")
+    fixed_tokens: int = Field(description="每次请求固定要带的那一截（系统提示、工具说明、技能、开场上下文、作者那一句），乘过校准；这条对话还没记过就按这一刻估。")
+    history_space: int = Field(description="窗口里留给历史的空间：limit − fixedTokens（不小于 0）。三条线的基数。")
     limit: int = Field(description="模型能接多长（token）。")
     limit_source: ContextWindowSource = Field(description="limit 是哪来的：setting / table / default（128k）/ learned。")
-    lines: ChatLines = Field(description="三条线（token）：提示 / 自动 / 控制（单 33 第二步，compaction.lines_for）。")
+    lines: ChatLines = Field(description="三条线（token）：提示 / 自动 / 控制，基数是 historySpace（compaction.lines_for）。")
+    compressible_rounds: int = Field(description="现在按控制线切会压掉几轮（compaction.choose_cut）；0 = 没什么可压。")
+    suggest_compress: bool = Field(description="该不该提示「这条对话已经很长了」：tokens 过提示线、compressibleRounds > 0、不是 tightWindow。")
+    tight_window: TightWindow | None = Field(description="留给历史的空间不到窗口的 20% 时是那一份说明，否则 null。这时不提示压缩。")
     compaction: CompactionState = Field(description="压缩的状态：在不在压、正在用的那一份摘要、最近一次试的结果。")
 
 
@@ -1348,6 +1366,12 @@ class UpdateStatus(ResponseModel):
     """`GET /update/status`：最近一次升级的结果，没有（从没升级过、开发时）是 ``null``。"""
 
     result: UpdateResult | None
+
+
+class AppVersionResponse(ResponseModel):
+    """`GET /app/version`（单子 order-stale-page-cache）：服务这边是哪一版。便携版是版本号（`日期-短 sha`，同打包时页面里记下的那一个），开发时是 `dev`。"""
+
+    version: str
 
 
 class UpdateSeenResponse(ResponseModel):

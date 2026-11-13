@@ -228,7 +228,7 @@ def test_the_official_public_key_file_holds_the_one_key_control_generated() -> N
 
 
 def test_building_without_saying_how_to_sign_is_refused(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(build, "build_web", lambda npm_ci: pytest.fail("不签就不该走到构建前端"))
+    monkeypatch.setattr(build, "build_web", lambda **_kwargs: pytest.fail("不签就不该走到构建前端"))
     assert build.main(["--target", "macos-arm64"]) == 1
     err = capsys.readouterr().err
     assert "--sign-key" in err and "--test-signing" in err

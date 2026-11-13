@@ -165,6 +165,7 @@ import {
   orderNoteFolders,
 } from "./noteFolders";
 import { WorkLoading, WorkUnavailable } from "./WorkGate";
+import { hasUnsavedWork, registerUnsavedProbe } from "./unsavedWork";
 import { WorkHome } from "./packages/WorkHome";
 import type { TextEdit } from "./findReplace";
 import {
@@ -9631,8 +9632,19 @@ function SessionState({
       的内存里，关了就没了；作者点了那一块的「知道了」就不问（作者 11-06 定 B）。~~只看写入链 `unsaved`~~：扔掉的那一笔不算没存上（存不进去了），
       写入链那一侧是假的，那一块里的字照样会跟着页一起没。
     */
+    /*
+      条件只有一份（`unsavedWork.ts` 的 `hasUnsavedWork`）：版本对不上时那一下自动刷新（`staleVersion.ts`，单子 order-stale-page-cache「补」）也用它——
+      有没存上的字就不自动刷。会话挂上时登记在那里（`registerUnsavedProbe`），那一边在会话外面读不到这几个 ref。
+    */
+    const unsaved = () =>
+      hasUnsavedWork({
+        readOnly: leaseRef.current === "elsewhere",
+        catchingUp: catchingUpRef.current,
+        queueUnsaved: queue.unsaved(),
+        heldGone: heldGoneRef.current.length,
+      });
     const ask = (event: BeforeUnloadEvent) => {
-      if (leaseRef.current === "elsewhere" || catchingUpRef.current || (!queue.unsaved() && heldGoneRef.current.length === 0)) return;
+      if (!unsaved()) return;
       backupNowRef.current();
       event.preventDefault();
       event.returnValue = "";
@@ -9642,9 +9654,11 @@ function SessionState({
     const leaving = () => backupNowRef.current();
     window.addEventListener("beforeunload", ask);
     window.addEventListener("pagehide", leaving);
+    const unregister = registerUnsavedProbe(unsaved);
     return () => {
       window.removeEventListener("beforeunload", ask);
       window.removeEventListener("pagehide", leaving);
+      unregister();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 挂一次；读的都是 ref
   }, []);

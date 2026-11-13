@@ -5,6 +5,7 @@ import { SessionProvider } from "./session";
 import { VariantA } from "./variants/VariantA";
 import { ParagraphLinkHost } from "./agent/paragraphLinkHost";
 import { UpdateNotice } from "./UpdateNotice";
+import { StaleVersionNotice } from "./StaleVersionNotice";
 
 /**
  * 三个页面 + 盖在上面的全书搜索。
@@ -47,6 +48,8 @@ export function App() {
       </SessionProvider>
       {/* 升级之后提示一次（本地更新包自动升级，作者 10-27）：放在会话外面，作品选择主页上（还没开书）也出得来。 */}
       <UpdateNotice />
+      {/* 页面不是最新版本（升级后浏览器还在用缓存里的旧页面，作者 11-13）：先自己刷新一次，还不行顶上出一条。同样放在会话外面。 */}
+      <StaleVersionNotice />
     </>
   );
 }

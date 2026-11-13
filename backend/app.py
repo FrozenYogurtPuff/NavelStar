@@ -12,6 +12,7 @@ import re
 import sqlite3
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager, suppress
+from email.utils import parsedate
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast, get_args
 from urllib.parse import quote
@@ -21,6 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, model_validator
 from starlette.background import BackgroundTask
+from starlette.staticfiles import NotModifiedResponse
 
 from . import agent as _agent
 from . import auto_retry, autosave
@@ -95,6 +97,7 @@ from .collab import (
 from .context_length import MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW
 from .data_migration import (
     MigrationRefused,
+    app_version,
     begin_upload,
     cancel_import,
     checked_works_root,
@@ -219,6 +222,7 @@ from .response_models import (
     AdoptResult,
     AiDecisionReport,
     AiModeState,
+    AppVersionResponse,
     BeatDeletionResponse,
     BeatStructureChange,
     BeatTextRange,
@@ -2054,22 +2058,45 @@ def _portable_web_dir(web_dir: str | Path | None) -> Path | None:
     return root if (root / "index.html").is_file() else None
 
 
+# 页面怎么缓存（作者 11-13「为什么20261113的版本，朋友用的时候发现没有智能体人设？」，单子 order-stale-page-cache）。~~只带 last-modified + etag~~：
+# 浏览器按「文件年龄的 10%」自己估一段新鲜期，这段时间里直接用缓存、不问服务；升级后端口不变 → 同一个缓存条目 → 还是旧页面，时有时无。
+# index.html 和别的文件每次都问服务（etag 对得上回 304）；`assets/` 下是 vite 产物，文件名带内容哈希，内容变了文件名就变，放心久存。
+WEB_NO_CACHE = "no-cache"
+WEB_IMMUTABLE = "public, max-age=31536000, immutable"
+
+
+def _not_modified(request: Request, response: FileResponse) -> bool:
+    """浏览器手里那一份还是这一份（同 Starlette `StaticFiles.is_not_modified`：先比 etag，没带 etag 再比 last-modified）。"""
+    tags = request.headers.get("if-none-match")
+    if tags:
+        return response.headers["etag"] in [tag.strip().removeprefix("W/") for tag in tags.split(",")]
+    since = parsedate(request.headers.get("if-modified-since") or "")
+    modified = parsedate(response.headers.get("last-modified") or "")
+    return since is not None and modified is not None and since >= modified
+
+
 def _serve_web(app: FastAPI, root: Path) -> None:
     """Windows 解压即用版：后端同源出前端产物（作者 09-29）。只在给了产物目录时装上。
 
     接口的路由先匹配；接口没有的 GET，是文件就出文件，不认识的一律回落 index.html（前端自己管路由）。
+    缓存（单子 order-stale-page-cache）：`assets/` 下的文件 `WEB_IMMUTABLE`；index.html（`/`、`/index.html`、回落的那些路径）和别的文件
+    `WEB_NO_CACHE`，浏览器带着 etag 来问、没变就回 304。
     """
     app.add_middleware(_StripApiPrefix)
     index = root / "index.html"
+    assets = root / "assets"
 
     @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
-    async def web_page(path: str, request: Request) -> FileResponse:
+    async def web_page(path: str, request: Request) -> Response:
         if request.scope.get(_API_SCOPE_KEY):
             raise HTTPException(status_code=404, detail="Not Found")
         candidate = (root / path).resolve()
-        if path and candidate.is_relative_to(root) and candidate.is_file():
-            return FileResponse(candidate)
-        return FileResponse(index)
+        found = candidate if path and candidate.is_relative_to(root) and candidate.is_file() else index
+        hashed = found != index and found.is_relative_to(assets)
+        response = FileResponse(found, headers={"Cache-Control": WEB_IMMUTABLE if hashed else WEB_NO_CACHE}, stat_result=found.stat())
+        if _not_modified(request, response):
+            return NotModifiedResponse(response.headers)
+        return response
 
 
 def create_app(default_package: str | Path | None = None, web_dir: str | Path | None = None) -> FastAPI:
@@ -3729,6 +3756,12 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     # ~~全局锁定一个开关（`GET` / `PUT /global-lock`）~~：10-26 起是三个模式（作者 10-26，调研报告第十一节；单子 order-be-ai-modes），界面换成
     # 下拉以后前端不再调它，10-27 拿掉（单子 order-fe-ai-modes）。书里那一格 `global_lock` 照旧跟着写（`collab.set_ai_mode`），旧版本程序认它。
+
+    @app.get("/app/version", response_model=None, responses={200: {"model": AppVersionResponse}})
+    def get_app_version() -> dict[str, Any]:
+        """服务这边是哪一版（单子 order-stale-page-cache）：便携版是版本号（如 `20261113-1a89081`），开发时是 `dev`。页面拿它和自己打包时记下的版本比，
+        对不上就是浏览器给的旧页面，刷新一次。"""
+        return {"version": app_version()}
 
     # 本地更新包自动升级（作者 10-27，`backend/updater.py`）：页面打开后读最近一次的结果，作者还没看过就提示一次；关掉提示记成看过了。
     # 结果在运行文件夹的 data/update-result.json（跟人走，不跟书走）；开发时没有这个文件，读出来是 null、记看过什么都不写。

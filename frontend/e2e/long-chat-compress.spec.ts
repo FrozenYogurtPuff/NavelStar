@@ -22,9 +22,11 @@ import { startSampleWorld, type World } from "./lib/world";
  * - c 重发成了：失败的那一次收起来，原地一行「已自动压缩第 1–N 轮并重新发送」，刷新前后轮数一样；重发又失败：报错那句 + 两颗都在。
  * - d 摘要框标题下「以下内容会代替第 1–N 轮发送给 AI」，两块正文和 `GET …/summary` 逐字一样。
  *
- * **三条线按这一份书真量出来的大小放**：线是后端开机时读的环境变量（`NAVELSTAR_CHAT_LINES=提示,自动,控制`），而「这条对话多长」里系统提示、工具说明
- * 那一截多大跟着后端改，写死的数会跟着漂。所以先照缺省的线说两轮，读 `GET …/length` 的总数和每一轮多大，再带着算出来的线把后端原地起回来
- * （`world.startBackend(extraEnv)`），刷新，接着说。
+ * **三条线按这一份书真量出来的大小放**：线是后端开机时读的环境变量（`NAVELSTAR_CHAT_LINES=提示,自动,控制`），而每一轮多大跟着后端的瘦身、校准走，
+ * 写死的数会跟着漂。所以先照缺省的线说两轮，读 `GET …/length` 的 `tokens` 和每一轮多大，再带着算出来的线把后端原地起回来
+ * （`world.startBackend(extraEnv)`），刷新，接着说。**`tokens` 只量能压的那几轮**（上次摘要之后重发的历史；be COMPACTFIX 8796875，单子
+ * order-compaction-fix）：线拿它比，所以线也只按历史放，~~按整份请求（含系统提示、工具说明那一截）放~~。整份请求在 `requestTokens`，只有「重发的历史占
+ * 那一次请求的大头」那两处（后端认「对话本身太长」那一道）拿它比。提示条照后端的 `suggestCompress`（过提示线、有能压的轮次、窗口够用）。
  *
  * 截图在仓库的 `.tmp/long-chat-compress/`：提示条、分隔线、摘要（d）、太长失败那一句（b）、正在压、重发成了（c）、压缩没成（a）。
  */
@@ -80,8 +82,17 @@ const hint = (page: Page): Locator => sidebar(page).locator("[data-long-thread-h
 const divider = (page: Page): Locator => sidebar(page).locator("[data-compacted-divider]");
 
 type Length = {
+  /** 能压的那几轮一共多大（上次摘要之后重发的历史）：三条线拿它比。 */
   tokens: number;
+  /** 整份请求（固定那一截 + 历史）：只在「历史占不占大头」那两处用。 */
+  requestTokens: number;
   roundTokens: number[];
+  /** 窗口 − 固定那一截：留给历史的空间，三条线的基数。 */
+  historySpace: number;
+  compressibleRounds: number;
+  suggestCompress: boolean;
+  /** 固定那一截快把窗口占满了（留给历史的不到两成）：那一句「留给对话的空间很少」。 */
+  tightWindow: { limit: number; fixed: number; limitSource: string } | null;
   lines: { prompt: number; auto: number; control: number };
   compaction: { running: boolean; active: { firstRound: number; lastRound: number } | null; last: { outcome: string; reason: string } | null };
 };
@@ -197,6 +208,10 @@ test("过提示线 → 提示条和两颗按钮（回答中「压缩」灰着）
   await expect(hint(page).getByRole("button", { name: "压缩", exact: true })).toBeEnabled();
   await expect(hint(page).getByRole("button", { name: "＋ 新对话", exact: true })).toBeEnabled();
   await expect(hint(page)).toHaveText(/这条对话已经很长了，建议\s*压缩\s*或\s*＋ 新对话/);
+  // 提示条照后端的 suggestCompress 出（单子 order-compaction-fix）：后端也说该提示、而且真有能压的轮次。
+  const hinted = await lengthOf(world, threadId);
+  expect(hinted.suggestCompress).toBe(true);
+  expect(hinted.compressibleRounds).toBeGreaterThan(0);
   await shoot(page, sidebar(page), "1-hint.png");
 
   // 点「压缩」（压那一下服务商报用量：分隔线底下那一行画得出来）。
@@ -305,7 +320,8 @@ async function growUntilHistoryDominates(page: Page, world: World): Promise<{ th
     threadId ??= await threadIdStarting(world, "第1句：");
     const length = await lengthOf(world, threadId);
     const history = length.roundTokens.reduce((sum, one) => sum + one, 0);
-    if (history > length.tokens * 0.65) return { threadId, count: n };
+    // 比的是整份请求（`requestTokens`）：~~`tokens`~~ 现在只量历史，比它第一轮就算「占大头」。
+    if (history > length.requestTokens * 0.65) return { threadId, count: n };
   }
   throw new Error("说了 8 轮，重发的历史还没占到大头");
 }
@@ -419,7 +435,7 @@ test("太长失败、后台压成了、重发出去又是太长：报错那句�
     length = await lengthOf(world, threadId);
     count = n;
     const history = length.roundTokens.reduce((sum, one) => sum + one, 0);
-    if (n >= 3 && history >= length.tokens * 0.75) break;
+    if (n >= 3 && history >= length.requestTokens * 0.75) break;
   }
   expect(threadId).not.toBeNull();
   const keep = length!.roundTokens.slice(1).reduce((sum, one) => sum + one, 0);
@@ -462,4 +478,93 @@ test("压缩写摘要出错：「压缩未完成：模型返回错误。」，�
   await expect(divider(page)).toHaveCount(0);
   await shoot(page, sidebar(page), "7-compress-failed.png");
   provider.failSummary(false);
+});
+
+/*
+ * 压缩只按「能压的那几轮」判断（作者 11-14「只计算可压缩的轮次内容，固定使用的token不要算在压缩的判断里」，单子 order-compaction-fix；be 8796875）。
+ * 截图在 `.tmp/long-chat-compress/`：cf-2 窗口太小那一句、cf-3 点「前往设置」落到的那一节、cf-4 手动压缩压不了那一句（真该压缩时的提示是上面的 1-hint）。
+ */
+const tightNote = (page: Page): Locator => sidebar(page).locator("[data-tight-window]");
+
+test("4 轮普通对话（缺省的线）：不提示压缩、不出窗口太小那一句；后端也说不该提示", async ({ page, world, provider }) => {
+  test.setTimeout(180_000);
+  await setUp(world, provider);
+  await page.goto("/");
+  await openWrite(page);
+  for (let n = 1; n <= 4; n += 1) await sendAndSettle(page, `第${n}句：雨夜那一场再紧一点，沈砚的话少一点。`, n);
+  const threadId = await threadIdStarting(world, "第1句：");
+  const length = await lengthOf(world, threadId);
+  expect(length.suggestCompress).toBe(false);
+  expect(length.tokens).toBeLessThan(length.lines.prompt);
+  // 整份请求（含系统提示、工具说明那一截）比只量历史的 tokens 大得多：那一截不算进「对话多长」。
+  expect(length.requestTokens).toBeGreaterThan(length.tokens * 2);
+  await page.waitForTimeout(1000);
+  await expect(hint(page)).toHaveCount(0);
+  await expect(tightNote(page)).toHaveCount(0);
+});
+
+test("窗口被请求超长调低（learned）后：不提示压缩，说窗口太小那一句；点「前往设置」→ 落到这一档的「上下文窗口设置」", async ({ page, world, provider }) => {
+  test.setTimeout(180_000);
+  await setUp(world, provider);
+  await page.goto("/");
+  await openWrite(page);
+  await sendAndSettle(page, "第1句：雨夜那一场再紧一点。", 1);
+  // 服务商回一次「请求超长」：后端照那一次请求的大小记下这个模型的窗口（learned，比缺省的 128k 小得多），固定那一截快把它占满。
+  provider.fail(CONTEXT_ERROR);
+  await composer(page).fill("第2句：再收紧一点");
+  await sendButton(page).click();
+  await expect(rounds(page).nth(1).locator("[data-round-failure]")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "停止回复" })).toHaveCount(0);
+  const threadId = await threadIdStarting(world, "第1句：");
+  const length = await lengthOf(world, threadId);
+  const tight = length.tightWindow;
+  expect(tight).not.toBeNull();
+  expect(tight!.limitSource).toBe("learned");
+  expect(tight!.limit).toBeLessThan(128_000);
+  expect(length.historySpace).toBeLessThan(tight!.limit * 0.2);
+  expect(length.suggestCompress).toBe(false);
+  // 屏幕上的写法同设置里那一格（`formatTokens`：千以上按 k、一位小数去掉末尾的 0）。
+  const limitText = `${Number((tight!.limit / 1000).toFixed(1))}k`;
+
+  // 刷新一次再看（页面读长度是一轮说完、换到这一条时）：窗口太小那一句在，提示条不在。
+  await page.reload();
+  await openWrite(page);
+  await expect(tightNote(page)).toBeVisible({ timeout: 30_000 });
+  await expect(tightNote(page)).toHaveAttribute("data-tight-window", "learned");
+  const fixed = `${Math.round(tight!.fixed / 1000)}k`;
+  await expect(tightNote(page)).toContainText(
+    `这个模型的上下文窗口为 ${limitText}（请求超长后自动调低），每次请求固定要带约 ${fixed} 的说明，留给对话的空间很少。`,
+  );
+  await expect(hint(page)).toHaveCount(0);
+  await shoot(page, sidebar(page), "cf-2-tight-window.png");
+
+  await tightNote(page).getByRole("button", { name: "前往设置", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "项目设置" });
+  await expect(settings).toBeVisible();
+  const section = settings.locator("[data-context-windows][data-settings-landed]");
+  await expect(section).toBeVisible({ timeout: 15_000 });
+  await expect(section).toBeInViewport();
+  await expect(section).toContainText("上下文窗口设置");
+  const row = section.locator('[data-context-window="model-a"]');
+  await expect(row).toContainText(`${limitText} token`);
+  await expect(row).toContainText("请求超长，已自动调低");
+  await shoot(page, settings, "cf-3-tight-window-settings.png");
+});
+
+test("手动点「压缩」、没有能压的轮次：就说「暂无可压缩的轮次：之前的对话内容还不多。」，不带「压缩未完成：」前缀、平常说明的颜色", async ({ page, world, provider }) => {
+  test.setTimeout(180_000);
+  await setUp(world, provider);
+  await page.goto("/");
+  await openWrite(page);
+  await sendAndSettle(page, "第1句：雨夜那一场再紧一点。", 1);
+  await expect(headerCompress(page)).toBeEnabled();
+  await headerCompress(page).click();
+  const notDone = sidebar(page).locator("[data-long-thread-not-done]");
+  await expect(notDone).toHaveText("暂无可压缩的轮次：之前的对话内容还不多。", { timeout: 30_000 });
+  await expect(notDone).toHaveAttribute("data-long-thread-not-done", "nothing");
+  await expect(notDone).not.toContainText("压缩未完成");
+  // 平常说明那一档灰（同「正在压缩前面的轮次…」），不是出错那一档深色。
+  expect(await notDone.evaluate((element) => getComputedStyle(element).color)).toBe("rgb(160, 149, 138)");
+  await expect(divider(page)).toHaveCount(0);
+  await shoot(page, sidebar(page), "cf-4-nothing.png");
 });
