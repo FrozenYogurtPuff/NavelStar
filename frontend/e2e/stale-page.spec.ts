@@ -143,3 +143,16 @@ test("旧标签页没关、服务升级了：切回前台再比一次 → 自己
   expect(loads()).toBe(2);
   expect(await reloadedFor(page)).toBe("local-43");
 });
+
+test("真后端（不拦网络）：GET /api/app/version 走到 be 的路由（be 6a3079f），开发起的服务回 dev → 不比、不刷、不出那一条", async ({ page }) => {
+  const loads = countLoads(page);
+  const answered = page.waitForResponse((response) => response.url().endsWith("/api/app/version"));
+  await page.goto("/");
+  const response = await answered;
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toEqual({ version: "dev" });
+  await page.waitForTimeout(1500);
+  expect(loads()).toBe(1);
+  await expect(page.getByText(STALE_TEXT)).toHaveCount(0);
+  expect(await reloadedFor(page)).toBeNull();
+});

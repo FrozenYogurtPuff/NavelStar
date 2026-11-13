@@ -1,7 +1,10 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { StaleVersionNotice } from "./StaleVersionNotice";
-import { checkPageVersion, judgeVersion, pageActions, RELOADED_FOR_KEY, stripVersionParam } from "./staleVersion";
+import { parseAppVersion } from "./api/appVersion";
+import { checkPageVersion, judgeVersion, pageActions, RELOADED_FOR_KEY, stripVersionParam, VERSION_PARAM } from "./staleVersion";
 import { hasUnsavedWork, pageHasUnsavedWork, registerUnsavedProbe } from "./unsavedWork";
 
 /**
@@ -259,5 +262,29 @@ describe("没存上的字（关页那一问和自动刷新共用的那一份条�
     expect(pageHasUnsavedWork()).toBe(true);
     newer();
     expect(pageHasUnsavedWork()).toBe(false);
+  });
+});
+
+describe("和 be 的合同对得上（contracts/app-version.json，be 6a3079f）", () => {
+  const contract = JSON.parse(readFileSync(join(import.meta.dirname, "../../contracts/app-version.json"), "utf-8")) as {
+    route: { method: string; path: string };
+    response: string[];
+    launcher: { query: string };
+    pageVersion: { env: string };
+  };
+  it("问的是 GET /app/version，回包只有 version；启动器加的是 ?v=；页面的版本叫 VITE_APP_VERSION", () => {
+    expect(contract.route).toMatchObject({ method: "get", path: "/app/version" });
+    expect(contract.response).toEqual(["version"]);
+    expect(contract.launcher.query).toBe(VERSION_PARAM);
+    expect(contract.pageVersion.env).toBe("VITE_APP_VERSION");
+  });
+
+  it("回包认法：有字的 version 才算，别的都当读不到（不比）", () => {
+    expect(parseAppVersion({ version: "20261113-1a89081" })).toBe("20261113-1a89081");
+    expect(parseAppVersion({ version: "dev" })).toBe("dev");
+    expect(parseAppVersion({ version: "" })).toBeNull();
+    expect(parseAppVersion({ version: 42 })).toBeNull();
+    expect(parseAppVersion({})).toBeNull();
+    expect(parseAppVersion(null)).toBeNull();
   });
 });
