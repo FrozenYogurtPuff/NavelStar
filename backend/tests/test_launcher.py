@@ -26,7 +26,7 @@ from typing import Any
 
 import pytest
 
-from backend import launcher
+from backend import data_migration, launcher
 
 
 @pytest.fixture(autouse=True)
@@ -47,6 +47,12 @@ def restore_process_state(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 @pytest.fixture
 def opened(restore_process_state: list[str]) -> list[str]:
     return restore_process_state
+
+
+def _page(url: str) -> str:
+    """浏览器打开的是带版本号的地址（单子 order-stale-page-cache，`launcher.page_url`）；这里不是便携版的布局，版本号是 `dev`。
+    带真版本号的那两处在 test_stale_cache.py。"""
+    return f"{url}?v=dev"
 
 
 def _wait(condition: Callable[[], bool], timeout: float = 20.0) -> None:
@@ -86,11 +92,11 @@ def test_it_opens_the_page_once_and_stays_up_however_long_nobody_asks(
         url = record["url"]
         assert record["pid"] == os.getpid() and url == f"http://127.0.0.1:{record['port']}/"
         _wait(lambda: bool(opened))
-        assert opened == [url]
+        assert opened == [_page(url)]
         time.sleep(1.5)  # 这段时间里一个请求都不发
         assert thread.is_alive() and "code" not in result
         assert launcher.answers(url)
-        assert opened == [url]
+        assert opened == [_page(url)]
     finally:
         _stop(thread)
     assert result == {"code": 0}
@@ -186,7 +192,7 @@ def test_a_second_launch_only_opens_the_page_again(tmp_path: Path, monkeypatch: 
         assert not second.is_alive(), "第二次启动又常驻了一个服务"
         assert second_result == {"code": 0}
         assert started == []
-        assert opened == [record["url"]]
+        assert opened == [_page(record["url"])]
         assert _running(home) == record
     finally:
         _stop(first)
@@ -283,7 +289,7 @@ def test_a_live_record_copied_over_from_another_folder_does_not_get_the_page(
             assert mine is not None and mine["home"] == str(home.resolve())
             assert launcher.answers(mine["url"])
             _wait(lambda: bool(opened))
-            assert opened == [mine["url"]]
+            assert opened == [_page(mine["url"])]
         finally:
             _stop(thread)
         assert result == {"code": 0} and _running(home) is None
@@ -308,7 +314,7 @@ def test_a_record_of_this_same_folder_spelled_another_way_still_gets_the_page(
         monkeypatch.setattr(launcher, "start_service", lambda *args: started.append("service"))
         assert launcher.run(home) == 0
         assert started == []
-        assert opened == [url]
+        assert opened == [_page(url)]
         assert _running(home) == record
     finally:
         running.shutdown()
@@ -612,3 +618,70 @@ def test_the_last_book_opens_by_itself(tmp_path: Path, monkeypatch: pytest.Monke
     finally:
         _stop(thread)
     assert result == {"code": 0}
+
+
+# ---------------------------------------------------------------------------
+# 升级后浏览器还在用旧页面（作者 11-13，单子 order-stale-page-cache）：开浏览器的地址带 ?v=<版本>，两处都带；窗口里那行地址照旧不带。
+# ---------------------------------------------------------------------------
+STALE_VERSION = "20261113-abc1234"
+
+
+def _packaged_version(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """便携版的新布局：代码在 `<home>/versions/<版本>/app/`，VERSION 在 `versions/<版本>/`，运行文件夹根上没有。"""
+    app_dir = home / "versions" / STALE_VERSION / "app"
+    app_dir.mkdir(parents=True)
+    (app_dir.parent / "VERSION").write_text(STALE_VERSION + "\n", encoding="utf-8")
+    monkeypatch.setattr(data_migration, "_APP_DIR", app_dir)
+
+
+def test_a_fresh_launch_opens_the_page_at_an_address_with_this_version_and_shows_the_plain_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: list[str], capsys: pytest.CaptureFixture[str],
+) -> None:
+    """新起服务那一处。从 local-41（含）以前升上来的那一次：旧页面在缓存里没有 no-cache，同一个地址照旧拿缓存，换一个地址才绕得开。
+    记下的地址（.running.json）、窗口里那行照旧不带。变异点：开浏览器不带 ?v=。"""
+    home = tmp_path / "NavelStar"
+    _packaged_version(home, monkeypatch)
+    thread, result = _start(home)
+    try:
+        record = _running(home)
+        assert record is not None
+        url = record["url"]
+        assert url == f"http://127.0.0.1:{record['port']}/"
+        _wait(lambda: bool(opened))
+        assert opened == [f"{url}?v={STALE_VERSION}"]
+    finally:
+        _stop(thread)
+    assert result == {"code": 0}
+    shown = capsys.readouterr().out
+    assert f"页面地址：{url}（" in shown and "?v=" not in shown
+
+
+def test_a_second_launch_opens_the_running_one_at_an_address_with_this_version_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: list[str], capsys: pytest.CaptureFixture[str],
+) -> None:
+    """「已经开着一个」那一处：不起服务，只开页面，地址同样带 ?v=；窗口里那句照旧不带。变异点：这一处漏了。"""
+    home = tmp_path / "NavelStar"
+    (home / "data").mkdir(parents=True)
+    _packaged_version(home, monkeypatch)
+    running = _answering_server()
+    try:
+        url = f"http://127.0.0.1:{running.server_address[1]}/"
+        record = {"pid": os.getpid(), "port": running.server_address[1], "url": url, "home": str(home.resolve())}
+        (home / "data" / ".running.json").write_text(json.dumps(record), encoding="utf-8")
+        monkeypatch.setattr(launcher, "start_service", lambda *args: pytest.fail("已经开着一个，不该再起服务"))
+        assert launcher.run(home) == 0
+        assert opened == [f"{url}?v={STALE_VERSION}"]
+        assert _running(home) == record
+    finally:
+        running.shutdown()
+        running.server_close()
+    shown = capsys.readouterr().out
+    assert f"页面地址：{url}" in shown and "?v=" not in shown
+
+
+@pytest.mark.parametrize(("url", "expected"), [
+    ("http://127.0.0.1:7461/", "http://127.0.0.1:7461/?v=dev"),
+    ("http://127.0.0.1:7461/?from=launcher", "http://127.0.0.1:7461/?from=launcher&v=dev"),
+])
+def test_the_version_is_added_to_whatever_address_was_recorded(url: str, expected: str) -> None:
+    assert launcher.page_url(url) == expected
