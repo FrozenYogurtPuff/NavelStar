@@ -10,6 +10,7 @@ import { checkPageVersion, pageActions, STALE_PAGE_ACTION, STALE_PAGE_TEXT } fro
  * - 后来再比一次一样了（比如作者在别处刷过、服务换回来了），这一条收起来。
  * - 放在会话外面（同 `UpdateNotice`）：作品选择主页上（还没开书）也出得来。顶上居中一条，层级 `LAYER.dock`（常驻浮层那一档），
  *   字色比升级提示深一点，看得出要处理；不弹框、不抢焦点。
+ * - 落在切页按钮**下面**（`top-14` = 56px：顶栏正中那一排切页按钮底边约 54px，截图量的；e2e 断言它在切页按钮下面）：~~`top-3`~~ 压在顶栏正中那一排切页按钮上，刷新也不管用时会一直挡着。
  */
 export function StaleVersionNotice() {
   const [stale, setStale] = useState(false);
@@ -37,7 +38,7 @@ export function StaleVersionNotice() {
     <div
       role="alert"
       data-stale-page=""
-      className={`pointer-events-auto fixed left-1/2 top-3 ${LAYER.dock} flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-3 rounded-xl border border-[#e3cfb4] bg-[#fff8ee] py-1.5 pl-3.5 pr-1.5 text-[13px] leading-6 text-[#6b4a2b] shadow-[0_2px_10px_rgba(60,40,20,0.10)]`}
+      className={`pointer-events-auto fixed left-1/2 top-14 ${LAYER.dock} flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-3 rounded-xl border border-[#e3cfb4] bg-[#fff8ee] py-1.5 pl-3.5 pr-1.5 text-[13px] leading-6 text-[#6b4a2b] shadow-[0_2px_10px_rgba(60,40,20,0.10)]`}
     >
       <span>{STALE_PAGE_TEXT}</span>
       <button
