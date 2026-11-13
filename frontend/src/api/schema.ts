@@ -1871,6 +1871,27 @@ export interface paths {
         patch: operations["patch_work_work_patch"];
         trace?: never;
     };
+    "/app/version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get App Version
+         * @description 服务这边是哪一版（单子 order-stale-page-cache）：便携版是版本号（如 `20261113-1a89081`），开发时是 `dev`。页面拿它和自己打包时记下的版本比，
+         *     对不上就是浏览器给的旧页面，刷新一次。
+         */
+        get: operations["get_app_version_app_version_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/update/status": {
         parameters: {
             query?: never;
@@ -3677,6 +3698,14 @@ export interface components {
             body: string;
             /** Evidence */
             evidence: string;
+        };
+        /**
+         * AppVersionResponse
+         * @description `GET /app/version`（单子 order-stale-page-cache）：服务这边是哪一版。便携版是版本号（`日期-短 sha`，同打包时页面里记下的那一个），开发时是 `dev`。
+         */
+        AppVersionResponse: {
+            /** Version */
+            version: string;
         };
         /**
          * AutoRetryNote
@@ -12294,6 +12323,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_app_version_app_version_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppVersionResponse"];
                 };
             };
         };

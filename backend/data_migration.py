@@ -148,13 +148,26 @@ def checked_works_root(then: str) -> Path:
     return root
 
 
+# 这份代码所在的 ``app/`` 文件夹（便携版：``…/app/backend/data_migration.py`` 的上两层）。测试换成造出来的布局。
+_APP_DIR = Path(__file__).resolve().parents[1]
+
+
 def app_version() -> str:
-    """运行文件夹里 ``VERSION`` 的内容（便携版有，如 ``20260929-0000000``）；没有就是 ``dev``。"""
-    try:
-        text = (app_root() / "VERSION").read_text(encoding="utf-8").strip()
-    except OSError:
-        return "dev"
-    return text or "dev"
+    """这一份程序是哪一版（便携版，如 ``20260929-0000000``）；开发时没有，是 ``dev``。
+
+    便携版的代码在 ``…/app/backend/``，``VERSION`` 在 ``app`` 的上一层：新布局是 ``versions/<版本>/VERSION``，老布局（``app/`` 直接在运行文件夹下）
+    就是运行文件夹根上那一份。代码不在 ``app/`` 下（开发、测试）就看运行文件夹（``NAVELSTAR_HOME``）里的 ``VERSION``。
+    ~~只看运行文件夹里的 ``VERSION``~~：新布局的运行文件夹根上没有 ``VERSION``（启动器把 ``NAVELSTAR_HOME`` 设成根），便携版一直读出 ``dev``——
+    11-13 拿 local-41 的包实测（单子 order-stale-page-cache）；数据迁移导出里的 ``appVersion`` 也跟着一直是 ``dev``。"""
+    places = ([_APP_DIR.parent / "VERSION"] if _APP_DIR.name == "app" else []) + [app_root() / "VERSION"]
+    for place in places:
+        try:
+            text = place.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if text:
+            return text
+    return "dev"
 
 
 def _is_junk(name: str) -> bool:
