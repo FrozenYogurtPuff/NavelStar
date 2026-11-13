@@ -15,11 +15,16 @@ import { buildRounds, type Round, type RoundMessage, type RoundSegment, type Too
 
 /**
  * 协作栏里一轮的人设回复（单子 order-fe-persona「协作栏里」，合同 `contracts/persona.json`）：抬头「人设：{名称}」、「回复」那一栏是改写后的字、
- * 「原 / 设」来回切（作者 11-12，单子 order-persona-3；~~「查看原回复」文字按钮~~）、进行中「正在生成回复…」、退回原回复的两种各一句、用量那一行多一份「人设回复」；
- * **没用人设的轮 DOM 和现在一模一样**。
+ * 「设定 / 原始」来回切（作者 11-12 加、11-13 改名，单子 order-persona-3 / 3b；~~「查看原回复」文字按钮~~、~~「原 / 设」~~）、进行中「正在生成回复…」、
+ * 退回原回复的两种各一句、用量那一行多一份「人设回复」；**没用人设的轮 DOM 和现在一模一样**。
+ *
+ * 按钮上的字 = 现在显示的那一版（单子 order-persona-3b）：显示人设回复时「设定」、显示原始回复时「原始」；名字（提示文字）说点了会怎样。
+ * 下面按字面断言，不读 `VIEW_GLYPH`（刀：两格对调要红在这里）。
  */
-const SHOW_ORIGINAL = VIEW_TITLE.persona;
-const SHOW_PERSONA = VIEW_TITLE.original;
+const SHOWING_PERSONA = "正在显示人设回复，点击切换为原始回复";
+const SHOWING_ORIGINAL = "正在显示原始回复，点击切换为人设回复";
+/** 此刻那一颗按钮上的字；没有那一颗是 `null`。 */
+const viewGlyph = () => document.querySelector("[data-persona-view]")?.textContent ?? null;
 
 const LOOKUPS: RoundLookups = {
   lookupChapterName: () => null,
@@ -92,7 +97,7 @@ describe("一轮的人设回复：画法", () => {
     expect(plain(without.innerHTML)).toBe(htmlNull);
   });
 
-  it("改写成了：抬头「人设：沈砚」，回复是改写后的字、原回复的字不画，提议卡照旧在；「原 / 设」来回切（原文那一版次一级颜色）；复制的是画出来的那一份", () => {
+  it("改写成了：抬头「人设：沈砚」，回复是改写后的字、原回复的字不画，提议卡照旧在；「设定 / 原始」来回切（原始那一版次一级颜色）；复制的是画出来的那一份", () => {
     const round = makeRound({ persona: persona("ok") });
     renderRound(round);
     expect(document.querySelector("[data-round-persona]")).toHaveTextContent("人设：沈砚");
@@ -100,17 +105,22 @@ describe("一轮的人设回复：画法", () => {
     expect(document.body).not.toHaveTextContent(ORIGINAL);
     expect(document.querySelector('[data-test-card="item-9"]')).not.toBeNull();
     expect(replyCopyText(round)).toBe(REWRITE);
-    // 气泡右下角那一颗：人设那一版上是「原」。
-    expect(screen.getByRole("button", { name: SHOW_ORIGINAL })).toHaveTextContent("原");
-    fireEvent.click(screen.getByRole("button", { name: SHOW_ORIGINAL }));
+    // 气泡右下角那一颗：显示的是人设回复，按钮写「设定」；名字说点了切到原始回复。
+    expect(VIEW_TITLE).toEqual({ persona: SHOWING_PERSONA, original: SHOWING_ORIGINAL });
+    expect(screen.getByRole("button", { name: SHOWING_PERSONA })).toHaveTextContent(/^设定$/);
+    expect(screen.getByRole("button", { name: SHOWING_PERSONA })).toHaveAttribute("title", SHOWING_PERSONA);
+    fireEvent.click(screen.getByRole("button", { name: SHOWING_PERSONA }));
     expect(reply()).toBeNull();
     expect(document.body).toHaveTextContent(ORIGINAL);
     expect(document.querySelector('[data-reply-text="original"]')).toHaveClass("text-[#8b8177]");
     expect(document.querySelector('[data-test-card="item-9"]')).not.toBeNull();
     expect(replyCopyText(round, true)).toBe(ORIGINAL);
-    expect(screen.getByRole("button", { name: SHOW_PERSONA })).toHaveTextContent("设");
-    fireEvent.click(screen.getByRole("button", { name: SHOW_PERSONA }));
+    // 显示的是原始回复：按钮变「原始」，名字说点了切回人设回复。
+    expect(screen.getByRole("button", { name: SHOWING_ORIGINAL })).toHaveTextContent(/^原始$/);
+    expect(screen.getByRole("button", { name: SHOWING_ORIGINAL })).toHaveAttribute("title", SHOWING_ORIGINAL);
+    fireEvent.click(screen.getByRole("button", { name: SHOWING_ORIGINAL }));
     expect(reply()).toHaveTextContent(REWRITE);
+    expect(viewGlyph()).toBe("设定");
   });
 
   it("旧后端（开着人设不推原回复）：segments 里没有原回复的字，切到原文画后端给的 originalText，卡照旧在", () => {
@@ -118,18 +128,19 @@ describe("一轮的人设回复：画法", () => {
     renderRound(round);
     expect(reply()).toHaveTextContent(REWRITE);
     expect(document.querySelector("[data-reply-silent]")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: SHOW_ORIGINAL }));
+    fireEvent.click(screen.getByRole("button", { name: SHOWING_PERSONA }));
+    expect(viewGlyph()).toBe("原始");
     expect(document.querySelector("[data-persona-original]")).toHaveTextContent(ORIGINAL);
     expect(document.querySelector('[data-test-card="item-9"]')).not.toBeNull();
     expect(replyCopyText(round, true)).toBe(ORIGINAL);
   });
 
-  it("改写进行中：还没流出字时「正在生成回复…」，不说「正在读作品…」；流出来多少画多少；「原」那一颗在（可以先看原文）", () => {
+  it("改写进行中：还没流出字时「正在生成回复…」，不说「正在读作品…」；流出来多少画多少；那一颗在、写「设定」（可以点一下先看原始回复）", () => {
     const pending = (textValue: string) => makeRound({ running: true, source: "live", segments: [call(PROPOSAL)], answer: "", persona: persona("pending", textValue, { original: "" }) });
     const { rerender } = renderRound(pending(""));
     expect(reply()).toHaveTextContent(PERSONA_PENDING);
     expect(document.body).not.toHaveTextContent("正在读作品…");
-    expect(screen.getByRole("button", { name: SHOW_ORIGINAL })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: SHOWING_PERSONA })).toHaveTextContent(/^设定$/);
     rerender(<CollabRound round={pending("且看——")} ordinal={2} nowTimeId="t3" lookups={LOOKUPS} renderProposedItem={CARD} />);
     expect(reply()).toHaveTextContent("且看——");
     expect(reply()).not.toHaveTextContent(PERSONA_PENDING);
@@ -237,7 +248,7 @@ describe("一轮的人设回复：认流里的事件、读回来的那一格", (
   });
 });
 
-describe("「原 / 设」（作者 11-12，单子 order-persona-3）：流式过程、只管这一个气泡", () => {
+describe("「设定 / 原始」（作者 11-12 加、11-13 改名，单子 order-persona-3 / 3b）：流式过程、只管这一个气泡；按钮上的字是现在显示的那一版", () => {
   // 主请求还在跑（改写没开始）：原回复照常以 TEXT_MESSAGE 推过来，segments 里流到哪是哪。
   // 不能是作者那句问话里有的字（「这一章和前面对得上吗？」）：否定式会被问话那一行撞上。
   const STREAMED = "原回复流到这里";
@@ -246,46 +257,59 @@ describe("「原 / 设」（作者 11-12，单子 order-persona-3）：流式过
   const rerenderWith = (rerender: (ui: React.ReactElement) => void, round: Round) =>
     rerender(<CollabRound round={round} ordinal={2} nowTimeId="t3" lookups={LOOKUPS} renderProposedItem={CARD} />);
   const view = () => document.querySelector("[data-persona-view]")?.getAttribute("data-persona-view") ?? null;
+  const press = () => fireEvent.click(document.querySelector("[data-persona-view]") as HTMLElement);
 
-  it("勾上（缺省）：主请求期间原文流式、次一级颜色、图标是「设」；改写一开始自动切到人设那一版、原文消失", () => {
+  it("勾上（缺省）：主请求期间原始回复流式、次一级颜色、按钮「原始」；改写一开始自动切到人设回复、按钮「设定」、原文消失", () => {
     const { rerender } = renderRound(live(persona("pending", "", { writing: false, showOriginalFirst: true, original: "" })));
     expect(view()).toBe("original");
     expect(document.querySelector('[data-reply-text="original"]')).toHaveTextContent(STREAMED);
     expect(document.querySelector('[data-reply-text="original"]')).toHaveClass("text-[#8b8177]");
     expect(reply()).toBeNull();
-    expect(screen.getByRole("button", { name: SHOW_PERSONA })).toHaveTextContent("设");
+    expect(screen.getByRole("button", { name: SHOWING_ORIGINAL })).toHaveTextContent(/^原始$/);
     rerenderWith(rerender, live(persona("pending", "且看", { writing: true, showOriginalFirst: true, original: "" }), ORIGINAL));
     expect(view()).toBe("persona");
+    expect(screen.getByRole("button", { name: SHOWING_PERSONA })).toHaveTextContent(/^设定$/);
     expect(reply()).toHaveTextContent("且看");
     expect(document.body).not.toHaveTextContent(ORIGINAL);
   });
 
-  it("没勾：主请求期间一直是人设那一版「正在生成回复…」，不自动进「原」；作者点「原」看得到正在流的原文", () => {
+  it("没勾：主请求期间一直是人设那一版「正在生成回复…」、按钮「设定」，不自动进原始回复；点一下看得到正在流的原文、按钮「原始」；再点回「设定」", () => {
     const { rerender } = renderRound(live(persona("pending", "", { writing: false, showOriginalFirst: false, original: "" })));
     expect(view()).toBe("persona");
+    expect(viewGlyph()).toBe("设定");
     expect(reply()).toHaveTextContent(PERSONA_PENDING);
     expect(document.body).not.toHaveTextContent(STREAMED);
     rerenderWith(rerender, live(persona("pending", "", { writing: false, showOriginalFirst: false, original: "" }), `${STREAMED}对得上`));
     expect(view()).toBe("persona");
-    fireEvent.click(screen.getByRole("button", { name: SHOW_ORIGINAL }));
+    expect(viewGlyph()).toBe("设定");
+    fireEvent.click(screen.getByRole("button", { name: SHOWING_PERSONA }));
     expect(view()).toBe("original");
+    expect(viewGlyph()).toBe("原始");
     expect(document.querySelector('[data-reply-text="original"]')).toHaveTextContent(`${STREAMED}对得上`);
+    fireEvent.click(screen.getByRole("button", { name: SHOWING_ORIGINAL }));
+    expect(view()).toBe("persona");
+    expect(viewGlyph()).toBe("设定");
+    expect(reply()).toHaveTextContent(PERSONA_PENDING);
   });
 
-  it("作者手动点过的照他点的：勾上时主请求期间点「设」，改写开始后也不再自动切；改写期间点「原」，改写接着流也留在原文", () => {
+  it("作者手动点过的照他点的：勾上时主请求期间点成「设定」，改写开始后也不再自动切；改写期间点成「原始」，改写接着流也留在原始回复", () => {
     const { rerender } = renderRound(live(persona("pending", "", { writing: false, showOriginalFirst: true, original: "" })));
-    fireEvent.click(screen.getByRole("button", { name: SHOW_PERSONA }));
+    expect(viewGlyph()).toBe("原始");
+    press();
     expect(view()).toBe("persona");
+    expect(viewGlyph()).toBe("设定");
     rerenderWith(rerender, live(persona("pending", "且看", { writing: true, showOriginalFirst: true, original: "" }), ORIGINAL));
     expect(view()).toBe("persona");
-    fireEvent.click(screen.getByRole("button", { name: SHOW_ORIGINAL }));
+    press();
+    expect(viewGlyph()).toBe("原始");
     rerenderWith(rerender, live(persona("pending", "且看——这一章", { writing: true, showOriginalFirst: true, original: "" }), ORIGINAL));
     expect(view()).toBe("original");
+    expect(viewGlyph()).toBe("原始");
     expect(document.querySelector('[data-reply-text="original"]')).toHaveTextContent(ORIGINAL);
   });
 
-  it("两个气泡各切各的：在一个上点「原」，另一个照旧是人设那一版", () => {
-    render(
+  it("两个气泡各切各的：第一个点成「原始」，第二个照旧「设定」；重新挂上（刷新）后都是「设定」", () => {
+    const both = () => (
       <div>
         <div data-test-round="a">
           <CollabRound round={makeRound({ id: "a", persona: persona("ok") })} ordinal={1} nowTimeId="t3" lookups={LOOKUPS} renderProposedItem={CARD} />
@@ -293,12 +317,28 @@ describe("「原 / 设」（作者 11-12，单子 order-persona-3）：流式过
         <div data-test-round="b">
           <CollabRound round={makeRound({ id: "b", persona: persona("ok") })} ordinal={2} nowTimeId="t3" lookups={LOOKUPS} renderProposedItem={CARD} />
         </div>
-      </div>,
+      </div>
     );
+    const { unmount } = render(both());
     const inRound = (key: string, selector: string) => document.querySelector(`[data-test-round="${key}"] ${selector}`);
+    expect(inRound("a", "[data-persona-view]")).toHaveTextContent(/^设定$/);
     fireEvent.click(inRound("a", "[data-persona-view]") as HTMLElement);
     expect(inRound("a", "[data-persona-view]")).toHaveAttribute("data-persona-view", "original");
+    expect(inRound("a", "[data-persona-view]")).toHaveTextContent(/^原始$/);
     expect(inRound("b", "[data-persona-view]")).toHaveAttribute("data-persona-view", "persona");
+    expect(inRound("b", "[data-persona-view]")).toHaveTextContent(/^设定$/);
     expect(inRound("b", "[data-persona-reply]")).toHaveTextContent(REWRITE);
+    unmount();
+    render(both());
+    expect(inRound("a", "[data-persona-view]")).toHaveTextContent(/^设定$/);
+    expect(inRound("b", "[data-persona-view]")).toHaveTextContent(/^设定$/);
+  });
+
+  it("按钮和「复制」同高（28px 那一档）、字不换行、宽度跟着字走", () => {
+    renderRound(makeRound({ persona: persona("ok") }));
+    const button = document.querySelector("[data-persona-view]") as HTMLElement;
+    expect(button).toHaveClass("h-7", "whitespace-nowrap", "min-w-7", "shrink-0");
+    expect(button).not.toHaveClass("w-7");
+    expect(document.querySelector("[data-copy-button]")).toHaveClass("h-7");
   });
 });

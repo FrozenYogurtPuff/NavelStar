@@ -16,10 +16,10 @@ export const PERSONA_ENABLE_LABEL = "启用智能体人设";
 export const PERSONA_EXPLANATION = "开启后，AI 会按选中的人设语气回复。人设只影响回复的说话方式，不会写进修改建议和正文。";
 /**
  * 「未改写完成前显示原文」（作者 11-12「在智能体人设的选项里是个checkbox：未改写完成前显示原文」，缺省勾上）和它底下那一行灰字。
- * 原文那一版字色稍浅、气泡右下角「原 / 设」能切（`agent/persona.ts` 的 `personaView`）。
+ * 原始回复那一版字色稍浅、气泡右下角「设定 / 原始」能切（`agent/persona.ts` 的 `personaView`；11-13 改名，单子 order-persona-3b）。勾选框那几个字不变。
  */
 export const PERSONA_SHOW_ORIGINAL_LABEL = "未改写完成前显示原文";
-export const PERSONA_SHOW_ORIGINAL_HINT = "人设回复还没生成时先显示原回复（字色稍浅），开始改写后换成人设回复。回复右下角的「原 / 设」可以随时切换。";
+export const PERSONA_SHOW_ORIGINAL_HINT = "人设回复还没生成时先显示原始回复（字色稍浅），开始改写后换成人设回复。点回复右下角的「设定 / 原始」可以随时切换。";
 /** 开关关着：列表照常能编辑，说一句现在不起作用。 */
 export const PERSONA_OFF_NOTE = "关闭时 AI 按默认方式回复。";
 /** 开着但一个都没选（也包括删掉了正在用的那一个）。 */

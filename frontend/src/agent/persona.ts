@@ -12,7 +12,8 @@
  *   ~~开着人设时主请求的回复字不以 TEXT_MESSAGE 推过来~~（旧后端那样，`segments` 里没有原回复时照旧从 done 的 `originalText` 拿）。
  * - 读回来的轮次：一轮多一格 `persona`（`parseStoredPersona`），`segments` 照旧是原回复。
  *
- * 「原 / 设」（作者 11-12，单子 order-persona-3）：气泡右下角一颗单字图标在原回复和人设回复之间切，只管这一个气泡（`personaView`）。
+ * 「设定 / 原始」（作者 11-12 加、11-13 改名，单子 order-persona-3 / order-persona-3b；~~「原 / 设」~~）：气泡右下角一颗两字按钮在人设回复和原始回复之间切，
+ * 按钮上的字是现在显示的那一版，只管这一个气泡（`personaView`）。
  */
 
 export const PERSONA_EVENT = "navelstar.persona";
@@ -59,11 +60,15 @@ export type RoundPersona = {
 export const personaHead = (name: string): string => `人设：${name}`;
 export const PERSONA_PENDING = "正在生成回复…";
 /**
- * 「原 / 设」那一颗（作者 11-12「在右下角拷贝的旁边加个「原」字icon」）：人设回复那一版上画「原」、点了显示原文；原文那一版上画「设」、点了切回人设回复。
- * 提示文字照 CONTROL 补定。~~「查看原回复 / 查看人设回复」文字按钮~~：换成这一颗。
+ * 「设定 / 原始」那一颗（作者 11-12 在右下角「复制」旁边加的字按钮；11-13 改名、改意思，单子 order-persona-3b）：**按钮上的字 = 现在显示的是哪一版**——
+ * 显示人设回复时写「设定」、显示原始回复时写「原始」。提示文字（`aria-label` / `title`）说点了会怎样。
+ * ~~「查看原回复 / 查看人设回复」文字按钮~~、~~「原 / 设」~~：换成这一颗。
  */
-export const VIEW_GLYPH = { persona: "原", original: "设" } as const;
-export const VIEW_TITLE = { persona: "显示原文", original: "显示人设回复" } as const;
+export const VIEW_GLYPH = { persona: "设定", original: "原始" } as const;
+export const VIEW_TITLE = {
+  persona: "正在显示人设回复，点击切换为原始回复",
+  original: "正在显示原始回复，点击切换为人设回复",
+} as const;
 /** 后端没带 `message` 时顶上的那两句（同合同 `round.statuses` 里的原话）。 */
 export const PERSONA_FAILED_NOTE = "人设回复生成失败，已显示原回复。";
 export const PERSONA_QUOTE_NOTE = "人设回复改动了引用的原文，已显示原回复。";
@@ -74,15 +79,15 @@ export const PERSONA_USAGE_LABEL = "人设回复";
 export const showsPersonaText = (persona: RoundPersona | null | undefined): persona is RoundPersona =>
   persona != null && (persona.status === "ok" || persona.status === "pending");
 
-/** 「原 / 设」哪一版：人设回复 / 原文。 */
+/** 现在显示哪一版：人设回复（按钮「设定」）/ 原始回复（按钮「原始」）。 */
 export type PersonaView = "persona" | "original";
 
 /**
- * 这一轮此刻画哪一版（作者 11-12，单子 order-persona-3）；`null` = 没有可切的（没用人设、改写没成——原回复就是正式答案，照正常颜色画、不摆「原 / 设」）。
+ * 这一轮此刻画哪一版（作者 11-12，单子 order-persona-3）；`null` = 没有可切的（没用人设、改写没成——原回复就是正式答案，照正常颜色画、不摆「设定 / 原始」那一颗）。
  *
  * - 作者在这个气泡上点过（`manual`）：照他点的，不再自动切。
  * - 主请求还在跑、改写还没开始：开跑那一刻勾了「未改写完成前显示原文」（`showOriginalFirst`）就是原文（流式、次一级颜色），没勾就是人设那一版
- *   （「正在生成回复…」；作者点「原」才看得到正在流的原文）。
+ *   （「正在生成回复…」、按钮「设定」；作者点一下才看得到正在流的原文，按钮变「原始」）。
  * - 改写开始了 / 改写成了：人设那一版。
  *
  * 只管这一个气泡：`manual` 是这一轮自己的状态，不跨轮、不存（刷新后一律回到人设那一版）。

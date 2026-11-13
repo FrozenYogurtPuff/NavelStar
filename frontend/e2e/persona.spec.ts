@@ -9,8 +9,8 @@ import { startSampleWorld, type World } from "./lib/world";
  * 智能体人设（~~AI 人设~~，作者 11-12 改名，单子 `orders/order-persona-2.md`；单子 `orders/order-fe-persona.md`，作者 11-12；合同 `contracts/persona.json`）。真后端、脚本服务商（`fakeChatProvider` 的 `persona` 那一支回改写那一次）。
  *
  * 1. 设置页（作者 11-12 改成名称 + 人设描述）：新建（表单）、使用、开关、编辑；刷新后都在；删正在用的那一个 → 「未选择人设，AI 按默认方式回复。」
- * 2. 开人设、选一个 → 发一句（先说一句带引文的话、再提一处改动）→ 「回复」那一栏是改写的字、抬头「人设：沈砚」、用量多一行「人设回复」；点「原」是原回复（次一级颜色）；
- *    改写还没交字时是「正在生成回复…」。
+ * 2. 开人设、选一个 → 发一句（先说一句带引文的话、再提一处改动）→ 「回复」那一栏是改写的字、抬头「人设：沈砚」、用量多一行「人设回复」；点右下角「设定」
+ *    切到原始回复（次一级颜色、按钮变「原始」）；改写还没交字时是「正在生成回复…」。
  * 3. 先开着发一轮，再关掉开关发同一句 → 没有人设那几样、没有改写那一次请求、对话请求次数和开着时一样、两轮的提议逐字相同。
  *    （刀：开着时显示原回复 → 红在 2；关着也画「人设：」抬头 → 红在 3。）
  * 4. 退回原回复两种：改写改动了引用的原文 / 改写没生成出来。
@@ -18,12 +18,15 @@ import { startSampleWorld, type World } from "./lib/world";
  * 6. 人设描述不设上限（作者 11-12「人设应该允许长文本，不设置人设上限」，单子 order-persona-2）：设置那一类和开关是新名字「智能体人设」；
  *    贴进 5 万字能保存、刷新后逐字还在，计数只显示字数，输入框能滚动。（刀：前端照旧按 2000 拦 → 红在这一条。）
  *
- * 7. 「原 / 设」（作者 11-12，单子 order-persona-3；be 6c35d0d 起开人设时原回复照常以 TEXT_MESSAGE 推过来）：勾上「未改写完成前显示原文」时主请求期间原文流式、
- *    颜色比人设回复浅、改写开始自动切到人设回复；没勾时主请求期间是「正在生成回复…」、点「原」看得到原文；两个气泡各切各的；刷新后都是人设回复。
- *    （刀：没勾也自动进「原」→ 红在「没勾」那一条；切换影响到别的气泡 → 红在「两个气泡」那一条。）
+ * 7. 「设定 / 原始」（作者 11-12 加、11-13 改名，单子 order-persona-3 / 3b，~~「原 / 设」~~；be 6c35d0d 起开人设时原回复照常以 TEXT_MESSAGE 推过来）：
+ *    **按钮上的字 = 现在显示的那一版**（人设回复「设定」、原始回复「原始」），提示文字说点了会怎样。勾上「未改写完成前显示原文」时主请求期间原始回复流式、
+ *    颜色比人设回复浅、按钮「原始」，改写开始自动切到人设回复、按钮「设定」；没勾时主请求期间是「正在生成回复…」、按钮「设定」，点一下看得到原文、按钮「原始」；
+ *    两个气泡各切各的；刷新后都是「设定」；侧栏最窄 260px 时和「复制」并排不相交、同高、字一行。
+ *    （刀：字改回两格对调 → 红在这几条；没勾也自动进原始回复 → 红在「没勾」那一条；切换影响到别的气泡 → 红在「两个气泡」那一条。）
  *
  * 截图在仓库的 `.tmp/persona/`：设置页关 / 开、编辑表单、人设回复 + 抬头、看原回复、正在生成回复、两种退回；改写用的模型 9–11；新名字 12、长描述 13；
- * 「原 / 设」p3-1 – p3-5（设置勾选框、原文流式中、自动切到人设回复、手动切换的图标两种状态）。
+ * 设置勾选框 p3-1；「设定 / 原始」p3b-1 – p3b-6（勾上时原始回复流式中、改写开始自动切到「设定」、同一个气泡手动点成「原始」、两个气泡一个「原始」一个「设定」、
+ * 改写失败那一轮没有按钮、侧栏最窄时和「复制」并排）。
  */
 
 // 两个模型：对话用 model-a；「改写用的模型」那一条选 model-b（作者 11-12 补）。
@@ -264,7 +267,7 @@ test("人设描述不设上限：设置那一类和开关是新名字「智能�
   await shoot(edit, "13-long-description.png");
 });
 
-test("开人设选一个：改写还没交字时「正在生成回复…」；回复是改写的字、抬头有名字、用量多一行；点「原」是原回复", async ({ page, world, provider }) => {
+test("开人设选一个：改写还没交字时「正在生成回复…」；回复是改写的字、抬头有名字、用量多一行；点「设定」切到原始回复、按钮变「原始」", async ({ page, world, provider }) => {
   test.setTimeout(120_000);
   await useProvider(world, provider);
   await useShen(world);
@@ -288,62 +291,96 @@ test("开人设选一个：改写还没交字时「正在生成回复…」；�
   expect(provider.personaSeen[0].text).toContain("【原回复】");
   await shoot(first, "4-persona-reply.png");
 
-  // 气泡右下角「原」（~~「查看原回复」文字按钮~~）：原回复照常以 TEXT_MESSAGE 推过来（be 6c35d0d），画的是这一轮自己的文字段（两段：先说的那句、收尾那句）。
-  await first.getByRole("button", { name: "显示原文" }).click();
+  // 气泡右下角那一颗（~~「查看原回复」文字按钮~~）：显示人设回复时写「设定」，点了切到原始回复、按钮变「原始」。
+  // 原回复照常以 TEXT_MESSAGE 推过来（be 6c35d0d），画的是这一轮自己的文字段（两段：先说的那句、收尾那句）。
+  await expect(first.getByRole("button", { name: SHOWING_PERSONA })).toHaveText("设定");
+  await first.getByRole("button", { name: SHOWING_PERSONA }).click();
   await expect(first.locator("[data-persona-reply]")).toHaveCount(0);
   await expect(first.locator('[data-reply-text="original"]').first()).toContainText(LEAD);
   await expect(first).toContainText("收到（model-a）。");
   await expect(first).not.toContainText("（人设）");
+  await expect(first.getByRole("button", { name: SHOWING_ORIGINAL })).toHaveText("原始");
   await shoot(first, "6-view-original.png");
-  await first.getByRole("button", { name: "显示人设回复" }).click();
+  await first.getByRole("button", { name: SHOWING_ORIGINAL }).click();
   await expect(first.locator("[data-persona-reply]")).toContainText("（人设）");
+  await expect(first.locator("[data-persona-view]")).toHaveText("设定");
 });
 
-/** 一处的字色（`rgb(r, g, b)`）→ 亮度（0–255，越大越浅）。「原」那一版要比人设回复浅。 */
+/** 一处的字色（`rgb(r, g, b)`）→ 亮度（0–255，越大越浅）。原始回复那一版要比人设回复浅。 */
 async function lightness(target: Locator): Promise<number> {
   const color = await target.evaluate((element) => getComputedStyle(element).color);
   const [r, g, b] = (color.match(/\d+/g) ?? ["0", "0", "0"]).map(Number);
   return 0.299 * r + 0.587 * g + 0.114 * b;
 }
 
-test("「原 / 设」勾上（缺省）：主请求期间原文流式、颜色比人设回复浅、右下角是「设」；改写开始后自动切到人设回复、原文消失", async ({ page, world, provider }) => {
+/**
+ * 「设定 / 原始」那一颗的名字（提示文字）：说点了会怎样（单子 order-persona-3b）。按钮上的字按字面断言（「设定」「原始」），不读产品里的常量——
+ * 刀「两格对调」要红在这里。
+ */
+const SHOWING_PERSONA = "正在显示人设回复，点击切换为原始回复";
+const SHOWING_ORIGINAL = "正在显示原始回复，点击切换为人设回复";
+const toggleOf = (round: Locator): Locator => round.locator("[data-persona-view]");
+/** 截图前把焦点拿走：刚点过的那一颗还带着焦点，抬头那一行会多出焦点时才有的那几样。 */
+const blur = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+/** 这一颗现在的样子：显示哪一版、按钮上的字、名字；三样一起比，对不上一眼看得出是哪一样。 */
+async function expectToggle(round: Locator, view: "persona" | "original", options?: { timeout?: number }): Promise<void> {
+  const toggle = toggleOf(round);
+  await expect(toggle).toHaveAttribute("data-persona-view", view, options);
+  await expect(toggle).toHaveText(view === "persona" ? "设定" : "原始");
+  await expect(toggle).toHaveAttribute("aria-label", view === "persona" ? SHOWING_PERSONA : SHOWING_ORIGINAL);
+  await expect(toggle).toHaveAttribute("title", view === "persona" ? SHOWING_PERSONA : SHOWING_ORIGINAL);
+}
+
+test("「设定 / 原始」勾上（缺省）：主请求期间原始回复流式、颜色比人设回复浅、按钮「原始」；改写开始后自动切到人设回复、按钮「设定」；同一个气泡手动点回「原始」", async ({ page, world, provider }) => {
   test.setTimeout(120_000);
   await useProvider(world, provider);
   await useShen(world);
   expect((await personas(world)).showOriginalWhileRewriting).toBe(true);
   await openWrite(page);
-  // 设置页那一格：缺省勾上。
+  // 设置页那一格：缺省勾上，字样不变（作者原话）。
   const settings = await openPersonaSettings(page);
   await expect(settings.getByRole("checkbox", { name: "未改写完成前显示原文" })).toBeChecked();
   await shoot(settings, "p3-1-setting-checkbox.png");
   await settings.getByRole("button", { name: "关闭项目设置" }).click();
   await page.getByRole("button", { name: "作品菜单" }).click();
 
-  // 主请求停在闸上（吐完头一句）：原文那一句已经在气泡里、浅色，右下角「设」。
+  // 主请求停在闸上（吐完头一句）：原文那一句已经在气泡里、浅色，按钮「原始」。
   provider.hold();
   provider.holdPersona();
   const round = await send(page, provider);
   const original = round.locator('[data-reply-text="original"]').first();
   await expect(original).toContainText(LEAD.slice(0, 6), { timeout: 30_000 });
-  await expect(round.locator("[data-persona-view]")).toHaveAttribute("data-persona-view", "original");
-  await expect(round.getByRole("button", { name: "显示人设回复" })).toHaveText("设");
+  await expectToggle(round, "original");
   await expect(round.locator("[data-persona-reply]")).toHaveCount(0);
   const originalLight = await lightness(original);
-  await shoot(round, "p3-2-original-streaming.png");
+  await shoot(round, "p3b-1-original-streaming.png");
 
-  // 主请求说完、改写开始：自动切到人设回复（改写那一次还停在闸上时是「正在生成回复…」），原文消失。
+  // 主请求说完、改写开始：自动切到人设回复（改写那一次还停在闸上，是「正在生成回复…」），原文消失，按钮「设定」。
   provider.release();
-  await expect(round.locator("[data-persona-view]")).toHaveAttribute("data-persona-view", "persona", { timeout: 30_000 });
+  await expectToggle(round, "persona", { timeout: 30_000 });
   await expect(round.locator('[data-reply-text="original"]')).toHaveCount(0);
+  await expect(round.locator("[data-persona-pending]")).toHaveText("正在生成回复…");
+  await shoot(round, "p3b-2-auto-persona.png");
   provider.releasePersona();
   await done(page);
   await expect(round.locator("[data-persona-reply]")).toContainText("（人设）");
-  await expect(round.getByRole("button", { name: "显示原文" })).toHaveText("原");
-  expect(originalLight).toBeGreaterThan((await lightness(round.locator("[data-persona-reply]"))) + 20);
-  await shoot(round, "p3-3-auto-persona.png");
+  await expectToggle(round, "persona");
+  const personaLight = await lightness(round.locator("[data-persona-reply]"));
+  expect(originalLight).toBeGreaterThan(personaLight + 20);
+
+  // 同一个气泡手动点一下：原始回复、浅色、按钮「原始」；再点回「设定」。
+  await toggleOf(round).click();
+  await expectToggle(round, "original");
+  await expect(round.locator("[data-persona-reply]")).toHaveCount(0);
+  expect(await lightness(round.locator('[data-reply-text="original"]').first())).toBeGreaterThan(personaLight + 20);
+  await blur(page);
+  await shoot(round, "p3b-3-manual-original.png");
+  await toggleOf(round).click();
+  await expectToggle(round, "persona");
+  await expect(round.locator("[data-persona-reply]")).toContainText("（人设）");
 });
 
-test("「原 / 设」没勾：主请求期间一直是「正在生成回复…」、不自动进「原」；点「原」看得到正在流的原文；作者点过的照他点的，改写开始也不自动切", async ({ page, world, provider }) => {
+test("「设定 / 原始」没勾：主请求期间一直是「正在生成回复…」、按钮「设定」、不自动进原始回复；点了「原始」、再点「设定」；作者点过的照他点的，改写开始也不自动切", async ({ page, world, provider }) => {
   test.setTimeout(120_000);
   await useProvider(world, provider);
   await useShen(world);
@@ -359,28 +396,35 @@ test("「原 / 设」没勾：主请求期间一直是「正在生成回复…�
   provider.holdPersona();
   const round = await send(page, provider);
   await expect(round.locator("[data-persona-pending]")).toHaveText("正在生成回复…", { timeout: 30_000 });
-  // 原文那一句其实已经流过来了，只是不显示（不自动进「原」）。
+  // 原文那一句其实已经流过来了，只是不显示（不自动进原始回复）。
   await page.waitForTimeout(500);
-  await expect(round.locator("[data-persona-view]")).toHaveAttribute("data-persona-view", "persona");
+  await expectToggle(round, "persona");
   await expect(round.locator('[data-reply-text="original"]')).toHaveCount(0);
-  await round.getByRole("button", { name: "显示原文" }).click();
+  // 点一下：看得到正在流的原文、按钮「原始」；再点：回到「正在生成回复…」、按钮「设定」。
+  await toggleOf(round).click();
   await expect(round.locator('[data-reply-text="original"]').first()).toContainText(LEAD.slice(0, 6));
-  await expect(round.getByRole("button", { name: "显示人设回复" })).toHaveText("设");
-  await shoot(round, "p3-4-icon-original.png");
+  await expectToggle(round, "original");
+  await toggleOf(round).click();
+  await expectToggle(round, "persona");
+  await expect(round.locator("[data-persona-pending]")).toHaveText("正在生成回复…");
+  await expect(round.locator('[data-reply-text="original"]')).toHaveCount(0);
 
-  // 作者点过「原」：主请求说完、改写开始也留在原文。
+  // 作者点成「原始」：主请求说完、改写开始也留在原始回复。
+  await toggleOf(round).click();
+  await expectToggle(round, "original");
   provider.release();
   provider.releasePersona();
   await done(page);
-  await expect(round.locator("[data-persona-view]")).toHaveAttribute("data-persona-view", "original");
-  await round.getByRole("button", { name: "显示人设回复" }).click();
+  await expectToggle(round, "original");
+  await toggleOf(round).click();
   await expect(round.locator("[data-persona-reply]")).toContainText("（人设）");
-  await expect(round.getByRole("button", { name: "显示原文" })).toHaveText("原");
-  await shoot(round, "p3-5-icon-persona.png");
+  await expectToggle(round, "persona");
 });
 
-test("「原 / 设」只管这一个气泡：两轮里在第一轮点「原」，第二轮照旧是人设回复；刷新后都回到人设回复", async ({ page, world, provider }) => {
+test("「设定 / 原始」只管这一个气泡：两轮里第一轮点成「原始」，第二轮照旧「设定」；刷新后都回到「设定」", async ({ page, world, provider }) => {
   test.setTimeout(150_000);
+  // 截图 p3b-4 要两个气泡整个都在：侧栏顶上提议列表、上下文那两块占了大半高，这一条把窗口拉高，两轮不用滚就都在。
+  await page.setViewportSize({ width: 1440, height: 2400 });
   await useProvider(world, provider);
   await useShen(world);
   await openWrite(page);
@@ -388,18 +432,73 @@ test("「原 / 设」只管这一个气泡：两轮里在第一轮点「原」�
   await done(page);
   const second = await send(page, provider, "再看看第三章那一句");
   await done(page);
-  await first.getByRole("button", { name: "显示原文" }).click();
-  await expect(first.locator("[data-persona-view]")).toHaveAttribute("data-persona-view", "original");
-  await expect(second.locator("[data-persona-view]")).toHaveAttribute("data-persona-view", "persona");
+  await expectToggle(first, "persona");
+  await expectToggle(second, "persona");
+  await toggleOf(first).click();
+  await expectToggle(first, "original");
+  await expectToggle(second, "persona");
   await expect(second.locator("[data-persona-reply]")).toContainText("（人设）");
+  await blur(page);
+  await shoot(sidebar(page).locator('[data-collab-view="live"]'), "p3b-4-two-bubbles.png");
 
   await openWrite(page);
   const after = rounds(page);
   await expect(after).toHaveCount(2, { timeout: 30_000 });
   for (const one of [after.nth(0), after.nth(1)]) {
-    await expect(one.locator("[data-persona-view]")).toHaveAttribute("data-persona-view", "persona");
+    await expectToggle(one, "persona");
     await expect(one.locator("[data-persona-reply]")).toContainText("（人设）");
   }
+});
+
+test("「设定 / 原始」侧栏最窄 260px：和「复制」并排、两颗不相交、同高、字一行，都在气泡里；两种字都量", async ({ page, world, provider }) => {
+  test.setTimeout(120_000);
+  await page.addInitScript(() => {
+    window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ rightWidth: 260 }));
+  });
+  await useProvider(world, provider);
+  await useShen(world);
+  provider.usage({ prompt_tokens: 1200, completion_tokens: 80, total_tokens: 1280 });
+  await openWrite(page);
+  const round = await send(page, provider);
+  await done(page);
+  await expect(round.locator("[data-persona-reply]")).toContainText("（人设）");
+  expect(Math.round((await sidebar(page).boundingBox())?.width ?? 0)).toBe(260);
+
+  type Box = { x: number; y: number; width: number; height: number };
+  const overlap = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  const inside = (inner: Box, outer: Box) => inner.x >= outer.x - 0.5 && inner.x + inner.width <= outer.x + outer.width + 0.5;
+  const measure = async () =>
+    round.evaluate((article) => {
+      const box = (element: Element) => {
+        const rect = element.getBoundingClientRect();
+        return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+      };
+      const toggle = article.querySelector("[data-persona-view]") as HTMLElement;
+      const copy = article.querySelector("[data-round-foot] [data-copy-button]") as HTMLElement;
+      const range = document.createRange();
+      range.selectNodeContents(toggle);
+      // 字占几行：按字的框顶边分组数（折成两行就是 2）。
+      const lines = new Set(Array.from(range.getClientRects()).map((rect) => Math.round(rect.top))).size;
+      return { article: box(article), toggle: box(toggle), copy: box(copy), lines, spill: toggle.scrollWidth - toggle.clientWidth };
+    });
+  for (const view of ["persona", "original"] as const) {
+    if (view === "original") await toggleOf(round).click();
+    await expectToggle(round, view);
+    const m = await measure();
+    expect(m.lines, view).toBe(1);
+    expect(m.spill, view).toBeLessThanOrEqual(0);
+    expect(m.toggle.height, view).toBe(m.copy.height);
+    expect(m.toggle.width, view).toBeGreaterThanOrEqual(m.copy.width);
+    expect(overlap(m.toggle, m.copy), view).toBe(false);
+    expect(m.toggle.x + m.toggle.width, view).toBeLessThanOrEqual(m.copy.x);
+    expect(inside(m.toggle, m.article), view).toBe(true);
+    expect(inside(m.copy, m.article), view).toBe(true);
+    if (view === "persona") await shoot(round, "p3b-6-narrow.png");
+  }
+  const [scrollWidth, clientWidth] = await sidebar(page)
+    .locator('[data-collab-scroll="live"]')
+    .evaluate((element) => [element.scrollWidth, element.clientWidth]);
+  expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
 });
 
 test("关掉开关再发同一句：没有人设那几样、没有改写那一次、对话请求次数和开着时一样、两轮的提议逐字相同", async ({ page, world, provider }) => {
@@ -456,11 +555,14 @@ test("退回原回复：改写没生成出来 → 显示原回复 + 那一句", 
   await done(page);
   await expect(round.locator("[data-persona-note]")).toHaveText("人设回复生成失败，已显示原回复。");
   await expect(round).toContainText(LEAD);
-  // 改写没成：原回复就是正式答案，正常颜色、没有「原 / 设」（CONTROL 补定）。
+  // 改写没成：原回复就是正式答案，正常颜色、没有「设定 / 原始」那一颗（CONTROL 补定）。
   await expect(round.locator("[data-persona-view]")).toHaveCount(0);
   await expect(round.locator('[data-reply-text="original"]')).toHaveCount(0);
+  await expect(round.getByRole("button", { name: SHOWING_PERSONA })).toHaveCount(0);
+  await expect(round.getByRole("button", { name: SHOWING_ORIGINAL })).toHaveCount(0);
   expect(await lightness(round.getByText(LEAD.slice(0, 6)).first())).toBeLessThan(100);
   await shoot(round, "8-fallback-failed.png");
+  await shoot(round, "p3b-5-rewrite-failed.png");
 });
 
 test("改写用的模型：设置页选一个 → 改写那一次发到它、主请求照旧对话模型；选的那一个不勾了 → 显示原回复 + 后端那一句", async ({ page, world, provider }) => {
