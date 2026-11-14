@@ -886,7 +886,8 @@ export function VolumesSurface({
           显示全部节拍
         </label>
         <div ref={laneRef} className={`min-h-0 flex-1 overflow-y-auto ${RAIL_SCROLL_END.lane}`}>
-          {buckets.length === 0 && volumeShadow.ghosts.length === 0 && <ListNote>{NO_VOLUMES_OR_CHAPTERS_YET}</ListNote>}
+          {/* 空书一句短的：中间那一块说全句（`NO_VOLUMES_OR_CHAPTERS_YET`，第一章从哪儿建），这里不重复那一长句。 */}
+          {buckets.length === 0 && volumeShadow.ghosts.length === 0 && <ListNote>还没有卷和章。</ListNote>}
           {/* 树里那一卷绿影是一个分组标题（`RailGhostGroup`）。 */}
           {ghostsAfter(volumeShadow, null).map((ghost, at) => railGhost(ghost, `volume-row-ghost-front-${at}`))}
           {buckets.map((bucket) => {

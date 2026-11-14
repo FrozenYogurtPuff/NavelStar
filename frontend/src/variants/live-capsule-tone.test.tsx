@@ -176,8 +176,9 @@ const spoken = () => capsule().querySelector("[data-live-status]")?.textContent 
  * 刚进 live 时整段不是白的。~~胶囊改之前那一串（白底、描边、投影）~~ / ~~2026-10-05 卡的抬头那一行（没有自己的底色）~~——10-14 挪到页面顶上的
  * 胶囊条：这一串是那一段的形。
  */
+// ~~`border-l border-[#ece5db]`~~ → `flex-1`：作者 11-14 批的左侧导航，这一条挪进协作栏最上面那一行，左边那条线是协作栏自己的边（`LiveHead.tsx` 的 `LIVE_BAR_CLASS`）。
 const PLAIN_BEFORE =
-  "flex h-full min-w-0 items-center border-l border-[#ece5db] transition-colors duration-300 motion-reduce:transition-none gap-1 pl-3 pr-2";
+  "flex h-full min-w-0 flex-1 items-center transition-colors duration-300 motion-reduce:transition-none gap-1 pl-3 pr-2";
 const PLAIN_LIVE = "rgb(243, 230, 207)";
 
 /**

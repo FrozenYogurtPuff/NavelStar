@@ -427,7 +427,7 @@ describe("live mode 永远开着；退出只结束这一次预览（作者 2026-
  * 守的换成：**不管窗多宽、改不改窗宽，live 的导航只有一行，是 `TopBar` 底下副标题那一行里的胶囊条（`LiveBar`），卡里一份都没有**。哪天又在卡里
  * 或者页面上别处另摆一份，「live mode 导航」就数出两行。真浏览器里胶囊条和右边那一格一样宽、三页常驻在 `e2e/live-capsule-bar.spec.ts`。
  */
-describe("live 导航只在顶栏那一条胶囊条里（~~够宽才浮~~、~~在协作栏那张卡里~~）", () => {
+describe("live 导航只在那一条胶囊条里（~~顶栏~~ 协作栏最上面那一行；~~够宽才浮~~、~~在协作栏那张卡里~~）", () => {
   const setWidth = (width: number) => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
   };
@@ -436,7 +436,8 @@ describe("live 导航只在顶栏那一条胶囊条里（~~够宽才浮~~、~~�
   const expectOnlyInBar = () => {
     expect(navs()).toHaveLength(1);
     const bar = navs()[0];
-    expect(bar.closest("header [data-subtitle-row] [data-live-bar]"), "那一行不是顶栏副标题那一行里的胶囊条").toBe(bar);
+    // ~~顶栏副标题那一行（`header [data-subtitle-row]`）~~：作者 11-14 批的左侧导航拆了顶栏，胶囊条挪进协作栏最上面那一行（`data-collab-head`）。
+    expect(bar.closest("[data-collab-head] [data-live-bar]"), "那一行不是协作栏最上面那一行里的胶囊条").toBe(bar);
     // ~~那一行在 live 卡里、那张卡在协作栏那一格里~~（10-14 挪到顶上）。
     expect(bar.closest("[data-live-panel]"), "那一行还在「提议列表」那张卡里").toBeNull();
     // 计数也只有一格（「n/N」只说一遍）。
@@ -444,7 +445,7 @@ describe("live 导航只在顶栏那一条胶囊条里（~~够宽才浮~~、~~�
   };
 
   for (const width of [1440, 1024]) {
-    it(`窗宽 ${width}：live 的导航只有一行，在顶栏副标题那一行的胶囊条上（~~在协作栏那张卡的抬头上~~）`, () => {
+    it(`窗宽 ${width}：live 的导航只有一行，在协作栏最上面那一行的胶囊条上（~~顶栏副标题那一行~~、~~在协作栏那张卡的抬头上~~）`, () => {
       setWidth(width);
       open();
       enterLiveThread();

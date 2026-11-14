@@ -14,7 +14,6 @@ import { createPortal } from "react-dom";
 import { FloatLauncherHost, RAIL_ITEM_CLASS, RAIL_ITEM_OFF, RailItemBody } from "./IconRail";
 import { useAppearance } from "../appearance";
 import { cardGlyph, cardTitle, refKey, sameRef, type CardRef, type CardSource } from "../cardTemplates";
-import { clampFab, FAB_SIZE, useFabDrag, useViewportSize, type FabPosition } from "../fabDrag";
 import {
   FLOAT_DRAG_THRESHOLD,
   FLOAT_MIN_OPACITY,
@@ -30,7 +29,6 @@ import {
   createWindow,
   detachTab,
   fitRect,
-  floatListPlacement,
   floatOpacities,
   focusWindow,
   forgetFloatBack,
@@ -51,7 +49,6 @@ import {
   updateFloatLayout,
   useFloatLayout,
   type Edges,
-  type FloatListPlacement,
   type FloatTab,
   type FloatWindow,
   type Rect,
@@ -60,7 +57,7 @@ import {
 import { LAYER } from "../layers";
 import { useSession } from "../session";
 import type { Work } from "../types";
-import { ACTION_FAB_CLASS, Glyph } from "../ui";
+import { Glyph } from "../ui";
 import { FloatPanel, type CardEditing, type OpenGesture } from "./FloatCard";
 import type { NoteTreeActions } from "./FloatSidebar";
 
@@ -75,7 +72,9 @@ import type { NoteTreeActions } from "./FloatSidebar";
  *
  * ## 摆在哪、盖在谁上面
  *
- * - **按钮**（没拖过时）：**窗口左下角**，离窗口左边 24px、离窗口底 24px，几页都一样（作者 10-11：「浮窗那个action button，默认初始化
+ * - **按钮**：~~（没拖过时）窗口左下角……能拖~~ → **图标栏左下角那一组里的一项**（作者 11-14 批的左侧导航：「浮窗不再使用圆钮，而是改动到最左侧边栏，
+ *   放到最左下角」；`FloatLauncher`）。下面这一段是原来那颗圆钮的摆法，留着看来由：
+ *   ~~**窗口左下角**，离窗口左边 24px、离窗口底 24px，几页都一样（作者 10-11：「浮窗那个action button，默认初始化
  *   位置在界面左下角吧，现在在正文区域左下角还是有点遮挡，应默认移动到左侧栏左下角」）。有左栏的页它落在左栏的左下角；年表那一格没有
  *   左栏，也是窗口左下角。底部协作栏在中间那一格、协作栏收起后那颗在右下角（`CollabDock` 的 `defaultFab`）、live 胶囊在顶上正中，和
  *   左下角都不叠；协作栏收起时和那颗一左一右、同样离底 24，看得出是同一类按钮。
@@ -87,7 +86,7 @@ import type { NoteTreeActions } from "./FloatSidebar";
  *   ~~这一页主内容区的左下角，离**这一页的左栏**（`[data-float-rail]`，各页宽度不同，量出来）右沿 24px；没有左栏的那一格（年表）离窗口
  *   左边 24px。底边在底部协作栏上方 24px（`--collab-dock-space`，11-14 起没有这个变量了），协作栏收起时就落到离窗口底 24px；中间那一格挤小糊上了跟着底栏去右边
  *   那一格。横着挪到协作栏左边也不行——正文窄的时候协作栏左沿离这一列左边只有 56px，放不下一颗 44px 的按钮再各留一道缝，所以竖着让到
- *   协作栏上面。~~——作者 10-11 嫌它在正文左下角还是挡字。
+ *   协作栏上面。~~——作者 10-11 嫌它在正文左下角还是挡字。（上面「窗口左下角」那一整段 11-14 起也不成立了，见这一条开头。~~）
  * - **层级**（几档都在 `layers.ts` 的 `LAYER`，那里有整张次序）：浮窗那一整层是 `LAYER.float`——**压在页面上那些常驻的浮层上面**
  *   （底部协作栏、它收起后那颗、这颗浮窗按钮、live 胶囊，都是 `LAYER.dock`），**在所有临时弹出、要作者当下处理的东西下面**（下拉菜单、
  *   弹层、提示条是 `popup`，各种框是 `modal` / `confirm`，拖动时跟手的那一样是 `drag`）。CONTROL 09-30 定的：浮窗是作者自己摆的。
@@ -115,36 +114,10 @@ import type { NoteTreeActions } from "./FloatSidebar";
 const LIST_CLOSE_DELAY = 250;
 /** 从列表点开 / 新建之后，窗口那一圈提示亮多久。 */
 const FLASH_MS = 900;
-/**
- * 没拖过时按钮离窗口左边、离窗口底各多远（~~离这一页左栏右沿、离底部协作栏~~，作者 10-11 改到窗口左下角）；往上让的时候也离要让开的那一样
- * 这么远。同 `CollabDock` 的 `FAB_MARGIN`。
- */
-const LAUNCHER_MARGIN = 24;
-
-/**
- * 没拖过时按钮要让开的东西（文件头「摆在哪」）：左栏底下那一排常驻的控件（`data-float-rail-foot`，时间轴清单底下「新建时间点 / 新建文件夹」
- * 那一排）、底部协作栏（`data-collab-dock`）。
- */
-const LAUNCHER_OBSTACLES = "[data-float-rail-foot], [data-collab-dock]";
-
-/**
- * 按钮往上让多少：要让开的那几样里，横着和按钮那一竖条（窗口左边 `LAUNCHER_MARGIN` 起、一颗按钮宽）有交叠的，取最高的那一样的上沿离窗口底
- * 多远。一样都不交叠是 0（底边离窗口底 `LAUNCHER_MARGIN`）。
- *
- * 藏着的（收起的协作栏是 0 高、`hidden`）和没排版的（jsdom）`offsetHeight` 是 0，不去量矩形：有的测试拿「第一个被量矩形的元素」当滚到的
- * 那一行（`scrollProbe.ts`），这颗按钮挂在三页上，每一页都会抢在前面量一下。
- */
-function launcherLift(obstacles: readonly HTMLElement[]): number {
-  let lift = 0;
-  for (const node of obstacles) {
-    if (!node.isConnected || node.offsetHeight === 0) continue;
-    const box = node.getBoundingClientRect();
-    if (box.right <= LAUNCHER_MARGIN || box.left >= LAUNCHER_MARGIN + FAB_SIZE) continue;
-    // 不取整：那一排的上沿可能落在半像素上，取整了按钮离它就是 23 或 25。
-    lift = Math.max(lift, window.innerHeight - box.top);
-  }
-  return lift;
-}
+/*
+  ~~`LAUNCHER_MARGIN`、`LAUNCHER_OBSTACLES`、`launcherLift`（浮窗按钮没拖过时离窗口左下角 24、往上让开左栏底下那一排和协作栏）~~——作者 11-14
+  批的左侧导航：浮窗挪进了图标栏左下角那一组（`FloatLauncher`），不浮、不让。
+*/
 
 function viewportNow(): Viewport {
   return { width: window.innerWidth, height: window.innerHeight };
@@ -859,19 +832,23 @@ function StripButton({ label, glyph, onClick }: { label: string; glyph: string; 
 }
 
 /**
- * 常驻那颗按钮 + 悬停出来的窗口列表（作者第 3 段：「hover 在上面时会弹出 tooltip 显示所有浮窗窗口的情况，参考 windows 的任务栏折叠
+ * 浮窗那一项 + 悬停出来的窗口列表（作者第 3 段：「hover 在上面时会弹出 tooltip 显示所有浮窗窗口的情况，参考 windows 的任务栏折叠
  * 显示同一应用的 item」）。
  *
- * - 鼠标停上去（键盘 Tab 到它也算）→ 列表出来；鼠标离开按钮和列表 `LIST_CLOSE_DELAY` 之后收起；Esc 收起；点列表外面收起。
- *   列表和按钮之间那道缝是列表自己的 `pb-2`：鼠标从按钮往上挪，一路都在这一格里，不会中途收起。
- * - **点按钮 = 开 / 收列表**（给键盘和触控用）。触控的「悬停」不算：那一下紧跟着就是点，算了的话一点就开了又关。
+ * **在图标栏左下角那一组里**（作者 11-14 批的左侧导航：「浮窗不再使用圆钮，而是改动到最左侧边栏，放到最左下角。最左下角有：浮窗、设置和更多」）：
+ * portal 进 `IconRail` 给的那一格（`FloatLauncherHost`），样子同图标栏别的项。~~常驻那颗圆钮：没拖过时在窗口左下角（作者 10-11）、左栏底下那一排
+ * 和协作栏横着盖过来时往上让（`launcherLift`）；能拖（作者 09-29「浮窗的action button也应该像协作的一样能随意拖动」，`useFabDrag`，拖过的那一下
+ * 不算点）；列表贴着按钮弹、上面放不下翻到下面（`floatListPlacement`）~~——单子：「圆钮原来会的（点开、悬停弹出全部浮窗的列表）都搬过来；
+ * 不再能拖」。没有那一格（单挂 `FloatWindows`）就原地画同一样，不浮、不拖。
+ *
+ * - 鼠标停上去（键盘 Tab 到它也算）→ 列表出来；鼠标离开这一项和列表 `LIST_CLOSE_DELAY` 之后收起；Esc 收起；点列表外面收起。
+ *   列表和这一项之间那道缝是列表自己的 `pl-2`：鼠标从这一项往右挪，一路都在这一格里，不会中途收起。
+ * - **点一下 = 开 / 收列表**（给键盘和触控用）。触控的「悬停」不算：那一下紧跟着就是点，算了的话一点就开了又关。
  * - 每一行：`(这个窗口有几个标签页) 当前那个标签页的名字`，后面「最小化」（开着时）/「放大」（最小化了时）和「关闭」。点这一行本身
  *   → 最小化了的先打开，放到最上面、亮一下那一圈。最下面固定一行「新建窗口」。
  * - 行序是建的先后，不跟着上下层变：点一下哪个窗口，列表里的行不跳。
- * - **按钮能拖**（作者 09-29：「浮窗的action button也应该像协作的一样能随意拖动」）：拖法和协作栏收起后那颗是同一份（`fabDrag.ts` 的
- *   `useFabDrag`）——按住拖到哪都行、拖动中和窗口缩放后夹回可视区、拖过的那一下不算点（点一下照旧是开 / 收列表）。拖起来那一刻
- *   列表收起（拖着走的时候它不该挂在旁边晃）。位置同那一颗：只在内存里，刷新回默认那一处。没拖过时照旧摆在默认那一处（`LAUNCHER_MARGIN`）。
- * - **列表跟着按钮**：贴着按钮弹，不出可视区（`floatListPlacement`：上面放不下翻到下面，右边放不下往左长）。
+ * - **列表往右弹、底边对齐**：这一项在图标栏左下角，往右是页面、往上有地方长；图标栏不裁它（`IconRail` 那一条不写 `overflow`）。
+ * - 列表开着时连这一项一起抬到 `popup`：列表压着浮窗（文件头「层级」）。
  */
 function FloatLauncher({
   windows,
@@ -888,43 +865,12 @@ function FloatLauncher({
   onMinimize: (windowId: string) => void;
   onClose: (windowId: string) => void;
 }) {
-  const appearance = useAppearance();
-  const session = useSession();
-  /**
-   * 图标栏里「浮窗」那一格（作者 11-14：「浮窗不再使用圆钮，而是改动到最左侧边栏，放到最左下角」，`IconRail.tsx`）。有它时按钮画成图标栏
-   * 里的一项、列表往右弹，不浮、不能拖；悬停出列表、点开 / 收、Esc、点外面收起、键盘那几样一个不少（作者 09-29「参考 windows 的任务栏折叠」）。
-   * 没有它（单挂 `FloatWindows` 的测试）照原来浮在窗口左下角、能拖。
-   */
   const railHost = useContext(FloatLauncherHost);
   const listId = useId();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  /** 拖到了哪（按钮左上角）。`null` = 没拖过，摆在默认那一处。 */
-  const [position, setPosition] = useState<FabPosition | null>(null);
-  const viewport = useViewportSize();
-  const at = position === null ? null : clampFab(position, viewport.width, viewport.height);
-  const [placement, setPlacement] = useState<FloatListPlacement>({ vertical: "above", horizontal: "start" });
-  /*
-    ~~没拖过时按钮从这一页左栏（`[data-float-rail]`）的右沿算起（量 `railRight`）；中间那一格挤小糊上了跟着底栏去右边那一格
-    （`useCenterSqueezed` → `mainLeft`）~~——作者 10-11：「浮窗那个action button，默认初始化位置在界面左下角吧，现在在正文区域左下角
-    还是有点遮挡，应默认移动到左侧栏左下角」。现在摆在窗口左下角（文件头「摆在哪」），不看左栏多宽、不跟中间那一格，那两段量法拿掉了。
-
-    还要量的只有「要不要往上让」（`launcherLift`）：左下角那一竖条里有左栏底下那一排常驻控件、或者协作栏横着盖过来时，让到它上面 24px。
-    要让开的东西换页才挂上（时间轴那一排）、窗口和栏宽一变就挪（时间轴居中、换位置），所以这些一变就重量；它自己变高（折行、底栏长出
-    告示）由 `ResizeObserver` 接。
-  */
-  const [lift, setLift] = useState(0);
-  useLayoutEffect(() => {
-    const obstacles = [...document.querySelectorAll<HTMLElement>(LAUNCHER_OBSTACLES)];
-    const measure = () => setLift(launcherLift(obstacles));
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    obstacles.forEach((node) => observer.observe(node));
-    return () => observer.disconnect();
-  }, [session.surface, session.planPane, session.worldPane, appearance, viewport]);
   const hovering = useRef(false);
   const quietFocus = useRef(false);
   const closeTimer = useRef<number | null>(null);
@@ -936,40 +882,13 @@ function FloatLauncher({
   };
   useEffect(() => cancelClose, []);
 
-  const drag = useFabDrag({
-    origin: () => {
-      if (at !== null) return at;
-      const box = buttonRef.current?.getBoundingClientRect();
-      return { left: box?.left ?? 0, top: box?.top ?? 0 };
-    },
-    onMove: (next) => {
-      cancelClose();
-      setOpen(false);
-      setPosition(next);
-    },
-    onPress: () => {
-      cancelClose();
-      setOpen((was) => !was);
-    },
-  });
-
-  // 列表开着：量按钮和列表，定它在哪一边弹（按钮挪了、窗口缩放了、行数变了都重量）。
-  useLayoutEffect(() => {
-    if (!open) return;
-    const button = buttonRef.current?.getBoundingClientRect();
-    const list = listRef.current;
-    if (button === undefined || list === null) return;
-    const next = floatListPlacement(button, { width: list.offsetWidth, height: list.offsetHeight }, viewport);
-    setPlacement((was) => (was.vertical === next.vertical && was.horizontal === next.horizontal ? was : next));
-  }, [open, at?.left, at?.top, viewport, windows.length]);
-
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       setOpen(false);
       if (rootRef.current?.contains(document.activeElement) !== true) return;
-      // 焦点在列表里时还给按钮。还给它这一下别又把列表开起来（下面 `onFocus`）。
+      // 焦点在列表里时还给这一项。还给它这一下别又把列表开起来（下面 `onFocus`）。
       quietFocus.current = true;
       buttonRef.current?.focus();
       quietFocus.current = false;
@@ -986,7 +905,6 @@ function FloatLauncher({
     };
   }, [open]);
 
-  // 列表那一块（两种摆法共用）：在按钮**后面**（DOM 里），键盘从按钮按 Tab 下去就进列表。
   const listBox = (
           <div
             ref={listRef}
@@ -1051,77 +969,12 @@ function FloatLauncher({
             </button>
           </div>
   );
-  if (railHost !== null)
-    return createPortal(
-      <div
-        ref={rootRef}
-        data-float-launcher=""
-        data-float-launcher-place="rail"
-        // 列表开着时连按钮一起抬到 `popup`：列表压着浮窗（文件头「层级」）。
-        className={`relative ${open ? LAYER.popup : ""}`}
-        onPointerEnter={(event) => {
-          if (event.pointerType !== "mouse") return;
-          hovering.current = true;
-          cancelClose();
-          setOpen(true);
-        }}
-        onPointerLeave={(event) => {
-          if (event.pointerType !== "mouse") return;
-          hovering.current = false;
-          cancelClose();
-          closeTimer.current = window.setTimeout(() => {
-            closeTimer.current = null;
-            setOpen(false);
-          }, LIST_CLOSE_DELAY);
-        }}
-        onFocus={() => {
-          if (quietFocus.current) return;
-          cancelClose();
-          setOpen(true);
-        }}
-        onBlur={(event) => {
-          if (event.relatedTarget instanceof Node && rootRef.current?.contains(event.relatedTarget) === true) return;
-          if (!hovering.current) setOpen(false);
-        }}
-        onMouseDown={keepFocus}
-      >
-        <button
-          ref={buttonRef}
-          type="button"
-          data-float-launcher-button=""
-          aria-label="浮窗"
-          title="浮窗"
-          aria-expanded={open}
-          aria-controls={open ? listId : undefined}
-          onClick={() => {
-            cancelClose();
-            setOpen((was) => !was);
-          }}
-          className={`${RAIL_ITEM_CLASS} ${RAIL_ITEM_OFF}`}
-        >
-          <RailItemBody glyph="railWindows" label="浮窗" on={false} />
-        </button>
-        {/* 往右弹、底边对齐（这一项在图标栏左下角，往上长）。 */}
-        {open && (
-          <div data-float-list-placement="beside" className="absolute bottom-0 left-full pl-2">
-            {listBox}
-          </div>
-        )}
-      </div>,
-      railHost,
-    );
-  return (
+  const body = (
     <div
       ref={rootRef}
       data-float-launcher=""
-      style={
-        at === null
-          ? // ~~`left: mainLeft + 24`、`bottom: calc(var(--collab-dock-space) + 24px)`~~（作者 10-11 改到窗口左下角）。
-            { left: LAUNCHER_MARGIN, bottom: LAUNCHER_MARGIN + lift }
-          : { left: at.left, top: at.top }
-      }
-      // 平时在浮窗底下；列表开着时连按钮一起抬到 `popup`，列表压着浮窗（文件头「层级」）。
-      className={`fixed ${open ? LAYER.popup : LAYER.dock}`}
+      data-float-launcher-place={railHost === null ? "inline" : "rail"}
+      className={`relative ${open ? LAYER.popup : ""}`}
       onPointerEnter={(event) => {
         if (event.pointerType !== "mouse") return;
         hovering.current = true;
@@ -1153,29 +1006,26 @@ function FloatLauncher({
         type="button"
         data-float-launcher-button=""
         aria-label="浮窗"
-        title="浮窗（按住可以拖开）"
+        title="浮窗"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
-        {...drag}
-        style={{ touchAction: "none" }}
-        // 那一身皮和底部协作栏收起后那颗是同一份（`ACTION_FAB_CLASS`）；能拖，光标同那一颗。
-        className={`cursor-grab active:cursor-grabbing ${ACTION_FAB_CLASS}`}
+        onClick={() => {
+          cancelClose();
+          setOpen((was) => !was);
+        }}
+        className={`${RAIL_ITEM_CLASS} ${RAIL_ITEM_OFF}`}
       >
-        <Glyph name="floatWindow" />
+        <RailItemBody glyph="railWindows" label="浮窗" on={false} />
       </button>
-      {/* 列表画出来在按钮上方（`bottom-full`）或下方，看放不放得下。 */}
+      {/* 往右弹、底边对齐（这一项在图标栏左下角，往上长）。 */}
       {open && (
-        <div
-          data-float-list-placement={`${placement.vertical} ${placement.horizontal}`}
-          className={`absolute ${placement.vertical === "above" ? "bottom-full pb-2" : "top-full pt-2"} ${
-            placement.horizontal === "start" ? "left-0" : "right-0"
-          }`}
-        >
+        <div data-float-list-placement="beside" className="absolute bottom-0 left-full pl-2">
           {listBox}
         </div>
       )}
     </div>
   );
+  return railHost === null ? body : createPortal(body, railHost);
 }
 
 function RowButton({ label, glyph, onClick }: { label: string; glyph: string; onClick: () => void }) {

@@ -926,10 +926,10 @@ describe("胶囊跟到三页", () => {
     expect(session().surface).toBe("world");
     expect(screen.getByRole("button", { name: "参考资料" })).toBeTruthy();
 
-    // 它是顶栏副标题那一行里的一段，不是浮在谁上面的。~~它是协作栏那张卡里流着的一行~~（10-14 挪到顶上）。
+    // 它是协作栏最上面那一行里的一段（~~顶栏副标题那一行~~：作者 11-14 批的左侧导航拆了顶栏），不是浮在谁上面的。~~它是协作栏那张卡里流着的一行~~（10-14 挪到顶上）。
     const bar = capsule();
-    const row = bar.closest<HTMLElement>("header [data-subtitle-row]");
-    expect(row, "胶囊条不在顶栏的副标题那一行里").not.toBeNull();
+    const row = bar.closest<HTMLElement>("[data-collab-head]");
+    expect(row, "胶囊条不在协作栏最上面那一行里").not.toBeNull();
     for (const box of [bar, row!]) expect(["fixed", "absolute"]).not.toContain(getComputedStyle(box).position);
   });
 });

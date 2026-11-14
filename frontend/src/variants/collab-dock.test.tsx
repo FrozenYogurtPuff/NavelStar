@@ -558,7 +558,7 @@ describe("回答到一半换页，这一轮不断（L0 探针那五问）", () =
 async function goToPane(label: string) {
   await act(async () => {
     fireEvent.click(
-      within(screen.getAllByRole("banner")[0]).getByRole("button", { name: new RegExp(`^${label}$`) }),
+      railButton(railLabel(label)),
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
   });

@@ -252,31 +252,10 @@ export function isOutsideTabStrip(rect: Rect, x: number, y: number): boolean {
   return Math.hypot(dx, dy) > FLOAT_DETACH_DISTANCE;
 }
 
-/** 常驻那颗按钮和它的窗口列表之间留多宽的缝（列表那一格的 `pb-2` / `pt-2`）。 */
-export const FLOAT_LIST_GAP = 8;
-
-/** 窗口列表在按钮哪一边弹出：上 / 下，左边齐（往右长）/ 右边齐（往左长）。 */
-export type FloatListPlacement = { readonly vertical: "above" | "below"; readonly horizontal: "start" | "end" };
-
-/**
- * 按钮被拖到哪都行（作者 09-29），列表跟着它、贴着它弹，**不出可视区**：上面放得下就在上面（默认那一处——左下角——永远是上面），
- * 放不下就翻到下面；右边放得下就左边对齐往右长，放不下（拖到右边了）就右边对齐往左长。两边都放不下时挑地方大的那边。
- */
-export function floatListPlacement(
-  button: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number },
-  list: { readonly width: number; readonly height: number },
-  viewport: Viewport,
-): FloatListPlacement {
-  const need = list.height + FLOAT_LIST_GAP;
-  const above = button.top;
-  const below = viewport.height - button.bottom;
-  const vertical = above >= need ? "above" : below >= need ? "below" : above >= below ? "above" : "below";
-  const rightward = viewport.width - button.left;
-  const leftward = button.right;
-  const horizontal =
-    rightward >= list.width ? "start" : leftward >= list.width ? "end" : rightward >= leftward ? "start" : "end";
-  return { vertical, horizontal };
-}
+/*
+  ~~`FLOAT_LIST_GAP`、`FloatListPlacement`、`floatListPlacement`（浮窗按钮被拖到哪，窗口列表跟着它在上 / 下、往左 / 往右弹，不出可视区）~~——作者 11-14
+  批的左侧导航：浮窗那一项挪进图标栏左下角、不能拖了，列表固定往右弹、底边对齐（`FloatWindows.tsx` 的 `FloatLauncher`），这一算法没人用了。
+*/
 
 /* ———————————————————————————— 改法 ———————————————————————————— */
 

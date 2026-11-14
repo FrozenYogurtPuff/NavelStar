@@ -2351,7 +2351,8 @@ describe("资料卡：每一格的 diff 画在它平时显示的地方", () => {
     pickThree();
     const line = row();
     // 标题那一格：「摘」删、「辑」增，画在名字的位置上。
-    const title = line.querySelector(".font-medium");
+    // ~~`.font-medium`~~：作者 11-14 批的左侧导航换了这一行的样子（选中才加粗），认那一格自己的记号（同下面何时参考那一格）。
+    const title = line.querySelector("[data-material-title-line]");
     expect(title, "名字那一格不在").not.toBeNull();
     expect(marked(title as Element, "removed")).toBe("摘");
     expect(marked(title as Element, "added")).toBe("辑");

@@ -5,6 +5,7 @@ import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { enterLiveThread } from "../test-setup";
 import { VariantA } from "./VariantA";
+import { railButton, railLabel } from "./railTestKit";
 
 /**
  * 删一章 —— 创作页左栏那棵结构树上的入口，和它背后那四步。
@@ -157,9 +158,7 @@ function openVolumes() {
 /** 顶栏那一排。限定在顶栏里：页面内同名的按钮不止一颗。 */
 function goToPane(label: string) {
   fireEvent.click(
-    within(screen.getAllByRole("banner")[0]).getByRole("button", {
-      name: label,
-    }),
+    railButton(railLabel(label)),
   );
 }
 

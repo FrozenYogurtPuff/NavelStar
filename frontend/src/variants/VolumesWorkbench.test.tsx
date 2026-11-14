@@ -125,7 +125,8 @@ describe("VolumesSurface · 章纲文档态", () => {
     });
     const editor = documentEditor(2);
 
-    expect(screen.getByRole("banner")).toBeInTheDocument();
+    // ~~顶栏（`banner`）还在~~：作者 11-14 批的左侧导航拆了顶栏，换页那一条是最左边的图标栏，照样还在。
+    expect(screen.getByRole("navigation", { name: "页面" })).toBeInTheDocument();
     // 章纲与参考资料正文都必须落到同一个共享文档态骨架，不能各复制一份 header/退出控制。
     expect(document).toHaveAttribute("data-document-editor-mode", "");
     expect(document).toHaveTextContent("第 2 章 · 章纲");

@@ -586,17 +586,18 @@ describe("退出作品", () => {
    * 走的是菜单里那一项同一个 `beginExit`（等保存那几条下面用菜单那条路钉着，这里只钉「这一颗也通」）。
    * 同一处还钉「书名底下那一行包名没了」（作者同一天：「下面那行「xxx.navelstar」删掉」）。
    */
-  it("顶栏左边那颗「回到书架」是唯一的退出入口：直接回主页；书名底下不再印包名", async () => {
+  // ~~顶栏左边那颗~~：作者 11-14 批的左侧导航拆了顶栏，「回到书架」是图标栏最上面那一项（同一个 `beginExit`），书名挪到列表栏最上面那一行。
+  it("图标栏最上面那颗「回到书架」是唯一的退出入口：直接回主页；书名那一行不印包名", async () => {
     stubBackend({ current: work.packageName });
     openApp();
     await cardTitle();
-    const topBar = screen.getAllByRole("banner")[0];
-    expect(within(topBar).queryByText(work.packageName)).toBeNull();
-    // 作品菜单里不再有「退出作品」（作者 2026-09-14：「「回到书架」按钮就是它的唯一入口」）。
-    fireEvent.click(within(topBar).getByRole("button", { name: "作品菜单" }));
+    const titleRow = document.querySelector<HTMLElement>("[data-book-title-row]")!;
+    expect(within(titleRow).queryByText(work.packageName)).toBeNull();
+    // 「更多」（~~作品菜单~~）里没有「退出作品」（作者 2026-09-14：「「回到书架」按钮就是它的唯一入口」）。
+    fireEvent.click(railButton("更多"));
     expect(screen.queryByRole("button", { name: EXIT_ACTION })).toBeNull();
 
-    fireEvent.click(within(topBar).getByRole("button", { name: "回到书架" }));
+    fireEvent.click(railButton("回到书架"));
 
     expect(await screen.findByText(HOME_TITLE)).toBeInTheDocument();
   });

@@ -115,6 +115,11 @@ const chapterAdd = (volumeId: string | null) =>
   });
 
 const lane = () => screen.queryByRole("complementary", { name: "卷与章" });
+/** 空书时快速道那一栏：在（列表栏常驻），只有那一句「还没有卷和章。」，没有一卷、一章、一条绿影。 */
+const laneIsEmpty = () => {
+  const found = lane();
+  return found !== null && found.textContent?.includes("还没有卷和章。") === true && found.querySelector("[data-live-ghost], section") === null;
+};
 
 /**
  * 退出 live：回到点 ↗ 之前那一处（作者 10-29：「同时应该进live mode，这样退出之后又回到正常正文或者之前的界面」）——这几条都是在创作页点的卡，回到创作页；
@@ -150,7 +155,8 @@ describe("live · 空书上新添一卷（带卷纲）", () => {
       - 「新卷卷纲不画」（总览那一块不画 / 不带纲）——红在 `expectAllGreen`。
     */
     await open(emptyWork);
-    expect(lane()).toBeNull();
+    // ~~空书时快速道整条不画~~：作者 11-14 批的左侧导航，列表栏常驻，空书这一栏照样在，只说一句「还没有卷和章。」、一条绿影都没有。
+    expect(laneIsEmpty()).toBe(true);
     queue([volumeAdd(null, [])]);
     await waitFor(() => expect(session().planPane).toBe("volumes"));
 
@@ -168,7 +174,7 @@ describe("live · 空书上新添一卷（带卷纲）", () => {
 
     await exitThenVisit("volumes");
     await waitFor(() => expect(newBlock(`volume:${VOLUME_ID}`)).toBeNull());
-    expect(lane()).toBeNull();
+    expect(laneIsEmpty()).toBe(true);
     expect(screen.getByText(NO_VOLUMES_OR_CHAPTERS_YET)).toBeInTheDocument();
     expect(session().planWork.volumes).toEqual([]);
   });
@@ -189,7 +195,7 @@ describe("live · 空书上新添一卷（带卷纲）", () => {
 
     await exitThenVisit("volumes");
     await waitFor(() => expect(screen.queryByRole("region", { name: `${VOLUME_TITLE}卷纲文档` })).toBeNull());
-    expect(lane()).toBeNull();
+    expect(laneIsEmpty()).toBe(true);
     expect(screen.getByText(NO_VOLUMES_OR_CHAPTERS_YET)).toBeInTheDocument();
   });
 });
@@ -301,22 +307,26 @@ describe("live · 空线上新添第一个节点（故事线大纲）", () => {
   ~~又一条胶囊样的绿影（`LiveGhostRow`）~~。照真卷的样子改：上面一颗胶囊，树里一个分组标题（圆点 + 卷名 + 章数，下面「还没有章。」），
   绿底、带「提议新增」；点标题 / 胶囊打开只读单编。
 */
-describe("live · 快速道上新添的那一卷：上面一颗胶囊，树里一个分组标题（不是两颗一样的胶囊）", () => {
+/*
+  作者 11-14 批的左侧导航：快速道上面那一排卷胶囊并进了分组标题（单子「原来顶上那排卷的小标签改成分组」）——~~上面一颗胶囊 + 树里一个分组标题~~，
+  新添、挪动的那一卷在快速道里只剩树里那一个分组标题（作者 10-05 那一条「别画两颗一样的」照样守着：一处，不是两处）。
+*/
+describe("live · 快速道上新添的那一卷：树里一个分组标题（~~上面一颗胶囊~~），不是两颗一样的胶囊", () => {
   /** 快速道里画这一卷的那几处：上面那颗胶囊、树里那个分组标题。 */
   const railMarks = (title: string) =>
     Array.from(lane()?.querySelectorAll<HTMLElement>(`[data-live-ghost="${title}"]`) ?? []);
   const isCapsule = (one: HTMLElement) => one.className.includes("rounded-full");
 
-  it("空书：胶囊一颗、分组标题一个（不是胶囊样），标题带「提议新增」、章数 0、「还没有章。」；点标题进只读单编", async () => {
+  it("空书：分组标题一个（不是胶囊样、~~上面另有一颗胶囊~~），标题带「提议新增」、章数 0、「还没有章。」；点标题进只读单编", async () => {
     /*
-      证伪：「树里照旧画胶囊样那一条」（`railGhost` 换回 `LiveGhostRow`）——红在「恰好一颗胶囊」那一句（两颗）。
+      证伪：「树里照旧画胶囊样那一条」（`railGhost` 换回 `LiveGhostRow`）——红在「没有胶囊」那一句。
     */
     await open(emptyWork);
     queue([volumeAdd(null, [])]);
-    await waitFor(() => expect(railMarks(VOLUME_TITLE)).toHaveLength(2));
+    await waitFor(() => expect(railMarks(VOLUME_TITLE)).toHaveLength(1));
 
     const marks = railMarks(VOLUME_TITLE);
-    expect(marks.filter(isCapsule)).toHaveLength(1);
+    expect(marks.filter(isCapsule)).toHaveLength(0);
     const heading = marks.find((one) => !isCapsule(one));
     expect(heading).toBeDefined();
     expect(heading?.closest("[data-live-ghost-group]")).not.toBeNull();
@@ -333,21 +343,24 @@ describe("live · 快速道上新添的那一卷：上面一颗胶囊，树里�
     expect(within(pane).queryByRole("textbox")).toBeNull();
   });
 
-  it("点上面那颗胶囊：也进只读单编", async () => {
+  /*
+    ~~「点上面那颗胶囊：也进只读单编」~~——上面那一排卷胶囊没了（作者 11-14 批的左侧导航），只剩分组标题那一处，点它进只读单编（上一条）。这一条反过来守：
+    快速道里新添的那一卷只有一处、没有胶囊样的那一颗。
+  */
+  it("快速道里新添的那一卷只有分组标题那一处，没有胶囊（~~上面那颗胶囊也进只读单编~~）", async () => {
     await open(emptyWork);
     queue([volumeAdd(null, [])]);
-    await waitFor(() => expect(railMarks(VOLUME_TITLE)).toHaveLength(2));
-    const capsule = railMarks(VOLUME_TITLE).find(isCapsule);
-    fireEvent.click(capsule as HTMLElement);
-    expect(await screen.findByRole("region", { name: `${VOLUME_TITLE}卷纲文档` })).toBeInTheDocument();
+    await waitFor(() => expect(railMarks(VOLUME_TITLE)).toHaveLength(1));
+    expect(railMarks(VOLUME_TITLE).filter(isCapsule)).toHaveLength(0);
+    expect(railMarks(VOLUME_TITLE)[0].closest("[data-live-ghost-group]")).not.toBeNull();
   });
 
   it("有卷的书、新卷排在第二卷后面：树里那个分组标题紧跟在第二卷那一组后面；退出 live 回到创作页，两处都没了", async () => {
     await open(sample);
     queue([volumeAdd("v2", sample.volumes.map((one) => one.id))]);
-    await waitFor(() => expect(railMarks(VOLUME_TITLE)).toHaveLength(2));
+    await waitFor(() => expect(railMarks(VOLUME_TITLE)).toHaveLength(1));
 
-    expect(railMarks(VOLUME_TITLE).filter(isCapsule)).toHaveLength(1);
+    expect(railMarks(VOLUME_TITLE).filter(isCapsule)).toHaveLength(0);
     const group = lane()?.querySelector<HTMLElement>(`[data-live-ghost-group="${VOLUME_TITLE}"]`);
     // 树里一组一个 `<section>`：新卷那一组的前一组就是第二卷。
     const previous = group?.previousElementSibling as HTMLElement | null;
@@ -358,7 +371,7 @@ describe("live · 快速道上新添的那一卷：上面一颗胶囊，树里�
     expect(lane()?.querySelector("[data-live-ghost-group]")).toBeNull();
   });
 
-  it("挪一卷（同一个毛病）：上面「挪到这里」一颗胶囊，树里是分组标题、不是又一颗胶囊", async () => {
+  it("挪一卷（同一个毛病）：树里是分组标题「挪到这里」、没有胶囊（~~上面「挪到这里」一颗胶囊~~）", async () => {
     await open(sample);
     queue([
       item("vm", {
@@ -371,7 +384,7 @@ describe("live · 快速道上新添的那一卷：上面一颗胶囊，树里�
     const title = sample.volumes[1].title;
     await waitFor(() => expect(railMarks(title).length).toBeGreaterThan(0));
     const marks = railMarks(title);
-    expect(marks.filter(isCapsule)).toHaveLength(1);
+    expect(marks.filter(isCapsule)).toHaveLength(0);
     const heading = marks.find((one) => !isCapsule(one));
     expect(heading?.textContent).toContain("挪到这里");
     expect(heading?.closest("[data-live-ghost-group]")).not.toBeNull();

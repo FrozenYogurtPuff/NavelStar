@@ -7,6 +7,7 @@ import { SessionProvider, useSession, type Session } from "./session";
 import type { LiveTarget } from "./liveTarget";
 import type { Work } from "./types";
 import { VariantA } from "./variants/VariantA";
+import { railButton, railLabel } from "./variants/railTestKit";
 
 /**
  * 资料 is the first slice that actually reaches disk (parent design 3.4 stage
@@ -228,7 +229,8 @@ describe("资料 · 文档态入口", () => {
       name: "参考资料正文文档",
     });
     const editor = materialDocumentEditor();
-    expect(screen.getByRole("banner")).toBeInTheDocument();
+    // ~~顶栏（`banner`）还在~~：作者 11-14 批的左侧导航拆了顶栏，换页那一条是最左边的图标栏，照样还在。
+    expect(screen.getByRole("navigation", { name: "页面" })).toBeInTheDocument();
     expect(documentMode).toHaveAttribute("data-document-editor-mode", "");
     expect(documentMode).toHaveTextContent("参考资料 · 正文");
     expect(documentMode).toHaveTextContent(materialTitle);
@@ -384,7 +386,8 @@ describe("资料 · 文档态入口", () => {
     calls.length = 0;
 
     writeMaterialDocument(`去${destination}之前保存。`);
-    fireEvent.click(screen.getByRole("button", { name: destination }));
+    // 换页 / 换格走图标栏那一项（作者 11-14 批的左侧导航；「故事计划」→ 那一页缺省那一格）。
+    fireEvent.click(railButton(railLabel(destination)));
     await settleWithoutAdvancingTimers();
 
     expect(writes(calls, "PATCH").map((call) => call.body)).toEqual([

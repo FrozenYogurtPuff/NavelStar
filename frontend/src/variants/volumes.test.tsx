@@ -7,7 +7,7 @@ import { enterLiveThread } from "../test-setup";
 import type { Work } from "../types";
 import { recordScrolls, restoreScrollProbe, scrolledRow } from "./scrollProbe";
 import { VariantA } from "./VariantA";
-import { railButton } from "./railTestKit";
+import { railButton, railLabel } from "./railTestKit";
 
 /**
  * 卷纲与章纲这一单的三处落点，作者的原话是一句：「故事计划里可以编辑，写作页的卷
@@ -213,9 +213,7 @@ function openOutlinePane(source: Work = work) {
     </SessionProvider>,
   );
   fireEvent.click(
-    within(screen.getAllByRole("banner")[0]).getByRole("button", {
-      name: "大纲",
-    }),
+    railButton(railLabel("大纲")),
   );
 }
 

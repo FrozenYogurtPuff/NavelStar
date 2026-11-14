@@ -583,7 +583,8 @@ describe("timeline dragging", () => {
         .getAllByRole("button")
         // The exact token, not a substring: `hover:bg-white/60` — the CSS
         // version this replaced — sits on every row and would match.
-        .filter((button) => button.className.split(" ").includes("bg-white/60"))
+        // ~~`bg-white/60`~~ → `bg-[#fffdf9]/60`：作者 11-14 批的左侧导航，这一栏换成七页同一个骨架（悬停那一档半透明的暖白）。
+        .filter((button) => button.className.split(" ").includes("bg-[#fffdf9]/60"))
         .map((button) => button.textContent?.replace(/\d+节点.*/, "").trim());
 
     const move = (name: RegExp, clientX: number) =>

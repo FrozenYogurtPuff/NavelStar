@@ -18,9 +18,16 @@ import { railButton, railLabel } from "./railTestKit";
  * - 拖动边挂在三页外面那一层（`LeftRail.tsx`「拖动边不在这一栏里面」）：不在这一栏里面，糊（`inert`）连左栏一起盖时也盖不到它。
  *
  * jsdom 不排版，问的是每一栏 `style.width` 写的是不是共用的那个数；真浏览器里量 `aside` 的矩形在 `e2e/float-fab-corner.spec.ts`。
+ *
+ * 作者 11-14 批的左侧导航（单子 order-left-rail）：各页的左栏住进**常驻的列表栏**（`LeftRail.tsx` 的 `ListColumn`），宽度写在列表栏那一层上
+ * （~~每一栏自己的 `style.width`~~），拖动边就在列表栏右沿上（~~portal 到三页外面那一层~~：列表栏本来就不在任何一页里，糊盖不到它）。缺省
+ * ~~232~~ 240，时间轴最窄 ~~300~~ 220。
  */
 
-const TIMELINE_FLOOR = 300;
+/** 时间轴清单最窄画多宽（`TimelineWorkbench` 的 `TIMELINE_RAIL_FLOOR`，~~300~~ 作者 11-14 批的左侧导航改成 220）。 */
+const TIMELINE_FLOOR = 220;
+/** 列表栏（常驻，宽度写在它上面）。 */
+const column = () => document.querySelector<HTMLElement>("[data-list-column]")!;
 
 function open(surface: "write" | "plan" = "write") {
   render(
@@ -64,16 +71,16 @@ const railHasHandle = () => {
 function widths(): Record<string, string> {
   const seen: Record<string, string> = {};
   go("创作");
-  seen["章树"] = rail().style.width;
+  seen["章树"] = column().style.width;
   go("故事计划");
   for (const name of ["故事线", "大纲", "时间轴"] as const) {
     pane(name);
-    seen[name] = rail().style.width;
+    seen[name] = column().style.width;
   }
   world("单编");
-  seen["世界观单编"] = rail().style.width;
+  seen["世界观单编"] = column().style.width;
   world("总览");
-  seen["世界观总览"] = rail().style.width;
+  seen["世界观总览"] = column().style.width;
   return seen;
 }
 /** 共用的宽是 `px` 时六处各画多宽：时间轴夹到它的最窄（世界观 ~~224~~ 不夹了）。 */
@@ -108,18 +115,23 @@ function drag(node: HTMLElement, by: number) {
 }
 
 describe("几页的左栏共用一个宽度", () => {
-  it("缺省：章树、故事线、卷与章、世界观总览和单编都是 232（世界观 ~~340~~）；时间轴夹到 300", () => {
+  it("缺省：章树、故事线、卷与章、时间轴、世界观总览和单编都是 240（~~232，时间轴夹到 300~~：作者 11-14 批的左侧导航，切页不跳宽）", () => {
     open();
-    expect(widths()).toEqual({ 章树: "232px", 故事线: "232px", 大纲: "232px", 时间轴: `${TIMELINE_FLOOR}px`, 世界观单编: "232px", 世界观总览: "232px" });
-    expect(DEFAULT_APPEARANCE.leftWidth).toBe(232);
+    expect(widths()).toEqual(all(240));
+    expect(DEFAULT_APPEARANCE.leftWidth).toBe(240);
   });
 
-  it("拖动边不在这一栏里面，挂在三页外面那一层（糊连左栏一起盖时盖不到它）", () => {
+  /*
+    ~~「拖动边不在这一栏里面，挂在三页外面那一层（糊连左栏一起盖时盖不到它）」~~——作者 11-14 批的左侧导航：左栏住进常驻的列表栏，拖动边就在列表栏右沿上；
+    列表栏不在任何一页里（不在主区那一列里），哪一页糊都盖不到它——守的还是那件事，换了个摆法。
+  */
+  it("拖动边在列表栏右沿上：列表栏常驻、不在任何一页里（糊盖不到它），不在这一页的左栏里面", () => {
     open();
     const outside = (name: string) => {
       expect(rail().contains(handle()), `${name}：拖动边又进了这一栏`).toBe(false);
-      expect(handle().closest("[data-rail-handle-host]"), `${name}：拖动边不在三页外面那一层`).not.toBeNull();
-      expect(handle().closest("[data-workbench] > [data-rail-handle-host]"), `${name}：那一层不在三页外面`).not.toBeNull();
+      expect(handle().closest("[data-list-column]"), `${name}：拖动边不在列表栏上`).toBe(column());
+      expect(handle().closest("[data-main-column]"), `${name}：拖动边跑进了主区`).toBeNull();
+      expect(column().closest("[data-main-column]"), `${name}：列表栏跑进了主区`).toBeNull();
     };
     go("创作");
     outside("章树");
@@ -152,16 +164,16 @@ describe("几页的左栏共用一个宽度", () => {
   it("创作页拖到 300 → 故事线、卷与章、时间轴都是 300；在卷与章拖到 260 → 回创作页是 260；刷新后还是 260", () => {
     open();
     go("创作");
-    drag(handle(), 300 - 232);
+    drag(handle(), 300 - 240);
     expect(getAppearance().leftWidth).toBe(300);
     expect(widths()).toEqual(all(300));
 
     go("故事计划");
     pane("大纲");
     drag(handle(), 260 - 300);
-    expect(rail().style.width).toBe("260px");
+    expect(column().style.width).toBe("260px");
     go("创作");
-    expect(rail().style.width).toBe("260px");
+    expect(column().style.width).toBe("260px");
 
     reloadAppearanceStore();
     expect(getAppearance().leftWidth).toBe(260);
@@ -170,17 +182,17 @@ describe("几页的左栏共用一个宽度", () => {
   it("在世界观总览拖到 260 → 创作页、故事线是 260；在单编再拖到 280 → 总览、创作页跟着；刷新后还是", () => {
     open();
     world("总览");
-    drag(handle(), 260 - 232);
-    expect(rail().style.width).toBe("260px");
+    drag(handle(), 260 - 240);
+    expect(column().style.width).toBe("260px");
     expect(widths()).toEqual(all(260));
 
     world("单编");
     drag(handle(), 280 - 260);
-    expect(rail().style.width).toBe("280px");
+    expect(column().style.width).toBe("280px");
     world("总览");
-    expect(rail().style.width).toBe("280px");
+    expect(column().style.width).toBe("280px");
     go("创作");
-    expect(rail().style.width).toBe("280px");
+    expect(column().style.width).toBe("280px");
 
     reloadAppearanceStore();
     expect(getAppearance().leftWidth).toBe(280);
@@ -190,14 +202,14 @@ describe("几页的左栏共用一个宽度", () => {
     act(() => setAppearance({ panesSwapped: true }));
     open("plan");
     pane("故事线");
-    drag(handle(), 340 - 232);
-    expect(rail().style.width).toBe("340px");
+    drag(handle(), 340 - 240);
+    expect(column().style.width).toBe("340px");
     expect(widths()).toEqual(all(340));
 
     // 换过位置在世界观总览、单编各拖一次，照样共用。
     world("总览");
     drag(handle(), 300 - 340);
-    expect(rail().style.width).toBe("300px");
+    expect(column().style.width).toBe("300px");
     expect(widths()).toEqual(all(300));
     world("单编");
     drag(handle(), 360 - 300);
@@ -205,15 +217,15 @@ describe("几页的左栏共用一个宽度", () => {
   });
 });
 
-describe("时间轴清单最窄画 300：只在画的时候夹，存的数不改（世界观 ~~224~~ 不夹）", () => {
-  it("共用的宽是 180：时间轴画 300，别的页（世界观总览、单编也是）照旧 180", () => {
+describe("时间轴清单最窄画 220（~~300~~）：只在画的时候夹，存的数不改（世界观 ~~224~~ 不夹）", () => {
+  it("共用的宽是 180：时间轴画 220（~~300~~），别的页（世界观总览、单编也是）照旧 180", () => {
     act(() => setAppearance({ leftWidth: 180 }));
     open();
     expect(widths()).toEqual({ 章树: "180px", 故事线: "180px", 大纲: "180px", 时间轴: `${TIMELINE_FLOOR}px`, 世界观单编: "180px", 世界观总览: "180px" });
     expect(getAppearance().leftWidth).toBe(180);
   });
 
-  it("在时间轴上往窄里拖、按 ←：夹在 300 上没动，不写（存的 180 留着）；往宽里拖从画出来的 300 起算", () => {
+  it("在时间轴上往窄里拖、按 ←：夹在 220（~~300~~）上没动，不写（存的 180 留着）；往宽里拖从画出来的 220 起算", () => {
     act(() => setAppearance({ leftWidth: 180 }));
     open("plan");
     pane("时间轴");
@@ -222,11 +234,11 @@ describe("时间轴清单最窄画 300：只在画的时候夹，存的数不改
     drag(handle(), -60);
     fireEvent.keyDown(handle(), { key: "ArrowLeft" });
     expect(getAppearance().leftWidth).toBe(180);
-    expect(rail().style.width).toBe(`${TIMELINE_FLOOR}px`);
+    expect(column().style.width).toBe(`${TIMELINE_FLOOR}px`);
 
     drag(handle(), 20);
     expect(getAppearance().leftWidth).toBe(TIMELINE_FLOOR + 20);
-    // 再往回拖过头：停在 300，不回到 180。
+    // 再往回拖过头：停在 220（~~300~~），不回到 180。
     drag(handle(), -100);
     expect(getAppearance().leftWidth).toBe(TIMELINE_FLOOR);
   });
@@ -238,7 +250,7 @@ describe("时间轴清单最窄画 300：只在画的时候夹，存的数不改
       expect(handle(), mode).toHaveAttribute("aria-valuemin", "180");
       drag(handle(), -200);
       expect(getAppearance().leftWidth, mode).toBe(180);
-      expect(rail().style.width, mode).toBe("180px");
+      expect(column().style.width, mode).toBe("180px");
       drag(handle(), 52);
       expect(getAppearance().leftWidth, mode).toBe(232);
     }
@@ -249,6 +261,6 @@ describe("时间轴清单最窄画 300：只在画的时候夹，存的数不改
     pane("故事线");
     drag(handle(), -200);
     expect(getAppearance().leftWidth).toBe(180);
-    expect(rail().style.width).toBe("180px");
+    expect(column().style.width).toBe("180px");
   });
 });

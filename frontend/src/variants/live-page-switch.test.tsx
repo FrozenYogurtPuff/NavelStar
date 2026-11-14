@@ -8,6 +8,7 @@ import { enterLiveThread } from "../test-setup";
 import type { Surface } from "../types";
 import { VariantA } from "./VariantA";
 import { workTextOf } from "./VariantAWrite";
+import { railButton, railLabel } from "./railTestKit";
 
 /**
  * ~~生成中作者自己换页，算接手本轮（CONTROL 10-13 问「你自己换了页，live 还会把你拽回提议那一页。要不要把自己换页也算接手？」，作者答
@@ -120,14 +121,12 @@ const here = () => {
 };
 const showing = () => session().liveTarget?.itemId ?? null;
 
-/** 顶部导航那一颗（「创作」「故事计划」「世界观」）：顶栏是页面上第一个 `header`（浮窗卡那几层各有自己的抬头）。 */
-const topNav = (name: string) => {
-  const bar = document.querySelector("header");
-  if (bar === null) throw new Error("顶栏不在");
-  return within(bar).getByRole("button", { name });
-};
-/** 当前这一页下面那一排分页签（`aria-label="版图"`）。 */
-const paneTab = (name: string) => within(screen.getByRole("navigation", { name: "版图" })).getByRole("button", { name });
+/**
+ * 换页那一颗：~~顶部导航（顶栏是页面上第一个 `header`）~~ → 最左边图标栏里那一项（作者 11-14 批的左侧导航；「创作」→ 正文）。
+ */
+const topNav = (name: string) => railButton(railLabel(name));
+/** 分页签那一项：~~当前这一页下面那一排（`aria-label="版图"`）~~ → 也在图标栏里。 */
+const paneTab = (name: string) => railButton(name);
 /** 顶栏上那一段胶囊条里的一颗（`LiveBar`，作者 10-14 挪到顶上）。 */
 const capsuleButton = (name: string) => within(screen.getByRole("group", { name: "live mode 导航" })).getByRole("button", { name });
 

@@ -6,6 +6,7 @@ import { chapterPickerRows } from "../pickers";
 import { SessionProvider, useSession, type Session } from "../session";
 import type { Work } from "../types";
 import { VariantA } from "./VariantA";
+import { railButton, railLabel } from "./railTestKit";
 
 /**
  * 没起名的章在屏幕上是什么样。
@@ -127,9 +128,7 @@ function openOutlinePane(source: Work) {
     </SessionProvider>,
   );
   fireEvent.click(
-    within(screen.getAllByRole("banner")[0]).getByRole("button", {
-      name: "大纲",
-    }),
+    railButton(railLabel("大纲")),
   );
 }
 

@@ -56,6 +56,11 @@ const rowIn = (variant: "rail" | "card" | "strip", beatId: string) => {
   return row;
 };
 const rail = () => screen.getByRole("complementary", { name: "卷与章" });
+/**
+ * 大纲左栏一章那一行叫什么：那一行按钮的可访问名（「第3章 青绫纸」）。~~按那一行的字~~：作者 11-14 批的左侧导航把这一行换成列表栏骨架——左边一格
+ * 号、中间名字、右边字数（「3」「青绫纸」「291」），屏幕上的字不再拼成「第3章 青绫纸」，名字照旧是它（`aria-label`）。
+ */
+const chapterRowName = (row: Element | null | undefined) => row?.querySelector("button")?.getAttribute("aria-label") ?? row?.getAttribute("aria-label") ?? "";
 const inOrder = (chapterId: string) =>
   beatsInTextOrder(work.chapters.find((one) => one.id === chapterId)?.beats ?? []).map((beat) => beat.id);
 
@@ -74,7 +79,7 @@ describe("大纲 · 当前章的节拍", () => {
     expect(rowIn("rail", "b5").textContent).toBe("2未拆的信");
     expect(rowIn("card", "b5").textContent).toMatch(/^2未拆的信\d+$/); // 章卡右边多一格字数
     // 列在第 3 章那一行底下、那张章卡里。
-    expect(lists("rail")[0].previousElementSibling?.textContent).toContain("第3章 青绫纸");
+    expect(chapterRowName(lists("rail")[0].previousElementSibling)).toBe("第3章 青绫纸");
     expect(lists("card")[0].closest("[data-outline-row]")?.getAttribute("data-outline-row")).toBe("c3");
   });
 
@@ -99,7 +104,7 @@ describe("大纲 · 当前章的节拍", () => {
     openOutline("c3");
     const marks = [...document.querySelectorAll<HTMLElement>("[data-writing-now]")];
     expect(marks).toHaveLength(2);
-    expect(within(rail()).getByText("正在写").previousElementSibling?.textContent).toBe("第3章 青绫纸");
+    expect(within(rail()).getByText("正在写").previousElementSibling?.getAttribute("aria-label")).toBe("第3章 青绫纸");
     expect(marks.find((mark) => !rail().contains(mark))?.closest("[data-outline-row]")?.getAttribute("data-outline-row")).toBe("c3");
     // 按钮名字不带它：按章名认这一行照旧认得出。
     expect(within(rail()).getByRole("button", { name: "第3章 青绫纸" })).toBeInTheDocument();
@@ -304,7 +309,7 @@ describe("大纲 · 当前章的节拍 · live", () => {
 describe("大纲 · 「显示全部节拍」勾选框", () => {
   const box = () => within(rail()).getByRole("checkbox", { name: "显示全部节拍" }) as HTMLInputElement;
   /** 列了节拍的是哪几章（章树那一处按它前面那一行的章名、章卡那一处按卡认）。 */
-  const railChapters = () => lists("rail").map((list) => list.previousElementSibling?.textContent?.replace("正在写", "") ?? "");
+  const railChapters = () => lists("rail").map((list) => chapterRowName(list.previousElementSibling));
   const cardChapters = () => lists("card").map((list) => list.closest("[data-outline-row]")?.getAttribute("data-outline-row"));
   /** 某一章的章纲单编里列没列那一条。 */
   const stripShown = (number: number) => {
@@ -316,24 +321,23 @@ describe("大纲 · 「显示全部节拍」勾选框", () => {
 
   /**
    * 作者 10-07：「显示节拍移动到胶囊下面，也就是我画绿色线的位置」——截图那条线画在最后一排卷胶囊和「卷一 · 青绫」分组标题之间。
-   * ~~卷那一排上面~~。证伪：挪回上面——红在「排在最后一颗胶囊之后」那一句。
+   * ~~卷那一排上面~~。~~证伪：挪回上面——红在「排在最后一颗胶囊之后」那一句。~~
+   * 作者 11-14 批的左侧导航：卷胶囊那一排并进了分组标题（单子「原来顶上那排卷的小标签改成分组」），这一格摆在上面那一套控件（「全部 / 有章纲 /
+   * 没章纲」分段）下面、第一卷的分组标题上面——同一个位置关系。证伪：挪到分段上面——红在「排在分段之后」那一句。
    */
-  it("摆在卷胶囊那一排下面、第一卷的分组标题上面，不在胶囊那一排里", () => {
+  it("摆在筛选那一条分段下面、第一卷的分组标题上面（~~卷胶囊那一排下面~~）", () => {
     openOutline("c3");
     const label = box().closest("label");
     if (label === null) throw new Error("勾选框不在 label 里");
-    const capsuleRow = within(rail()).getByText("卷", { exact: true }).parentElement;
-    if (capsuleRow === null) throw new Error("找不到卷胶囊那一排");
-    const capsules = [...capsuleRow.querySelectorAll("button")];
-    expect(capsules.length).toBeGreaterThan(1);
-    const lastCapsule = capsules[capsules.length - 1];
+    const segments = rail().querySelector("[data-list-segments]");
+    if (segments === null) throw new Error("找不到「全部 / 有章纲 / 没章纲」那一条");
     const firstGroup = rail().querySelector("section");
     if (firstGroup === null) throw new Error("找不到第一卷的分组");
     expect(firstGroup.textContent).toContain("卷一");
     const after = (a: Node, b: Node) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-    expect(after(lastCapsule, label), "勾选框得排在最后一颗卷胶囊之后").toBe(true);
+    expect(after(segments, label), "勾选框得排在分段之后").toBe(true);
     expect(after(label, firstGroup), "勾选框得排在第一卷的分组标题之前").toBe(true);
-    expect(capsuleRow.contains(label)).toBe(false);
+    expect(segments.contains(label)).toBe(false);
   });
 
   it("名字是「显示全部节拍」（~~「显示节拍」~~）；缺省不勾：章树、章卡、单编三处只列当前章", () => {

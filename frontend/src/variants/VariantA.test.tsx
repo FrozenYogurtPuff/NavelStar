@@ -517,10 +517,15 @@ describe("节点详情（故事线大纲右边那一栏）", () => {
  * 这一组问三件事：名字与顺序是不是作者给的那一份、点下去**换的是屏幕上那一格**
  * 而不只是按钮的高亮、以及三页的二级项不同框（创作页一条都不出）。
  */
-describe("顶栏二级项 · 版图切换", () => {
-  /** 顶栏那一行二级项，自左至右。它有自己的 `aria-label`，不会撞上主导航那一排。 */
-  const topPanes = () =>
-    within(screen.getByRole("navigation", { name: "版图" }))
+/*
+ * ~~顶栏底下那一行二级项（`nav[aria-label="版图"]`），只出当前这一页的那一组~~——作者 11-14 批的左侧导航：「故事大纲下面的四个子项目、世界观的两个
+ * 子项目都合并到最左侧栏里，可以把这两个原本的母标题改为分割线+类别说明」。现在三组都在图标栏里、一直都在，「创作」「故事计划」「世界观」是那三组
+ * 的名字（`role="group"`）。名字和顺序照旧是作者 09-07 给的那一份；点下去换的照旧是屏幕上那一格。
+ */
+describe("图标栏 · 版图切换（~~顶栏二级项~~）", () => {
+  /** 图标栏里那一组的几项，自上至下。 */
+  const topPanes = (group: "创作" | "故事计划" | "世界观") =>
+    within(within(screen.getByRole("navigation", { name: "页面" })).getByRole("group", { name: group }))
       .getAllByRole("button")
       .map((button) => button.textContent ?? "");
 
@@ -532,7 +537,7 @@ describe("顶栏二级项 · 版图切换", () => {
     openPlan();
 
     // 时间轴排在时序图前面，和原来那一排不一样——顺序也是作者给的。
-    expect(topPanes()).toEqual(["故事线", "大纲", "时间轴", "时序图"]);
+    expect(topPanes("故事计划")).toEqual(["故事线", "大纲", "时间轴", "时序图"]);
     expect(screen.queryByRole("button", { name: "节点树" })).toBeNull();
     expect(screen.queryByRole("button", { name: "卷与章" })).toBeNull();
   });
@@ -561,7 +566,7 @@ describe("顶栏二级项 · 版图切换", () => {
     openPlan();
     goTo("世界观");
 
-    expect(topPanes()).toEqual(["设定卡", "参考资料"]);
+    expect(topPanes("世界观")).toEqual(["设定卡", "参考资料"]);
 
     // 左列顶上原来摆着〔设定 N｜资料 N〕。搬上顶栏之后左列里一颗都不该剩——
     // 分清左列和顶栏，问的是「左列里没有」，不是「整页上没有」。
@@ -589,14 +594,20 @@ describe("顶栏二级项 · 版图切换", () => {
     expect(screen.getByLabelText("参考资料正文")).toBeInTheDocument();
   });
 
-  it("创作页没有版图，那一行整条不出现", () => {
+  /*
+    ~~「创作页没有版图，那一行整条不出现」~~：作者 11-14 批的左侧导航，三组一直都在图标栏里；「创作」那一组只有一项「正文」（作者：「创作上面也加一个
+    section叫-创作-，然后创作按钮改名叫正文」）。在哪一页，亮的就是哪一项。
+  */
+  it("「创作」那一组只有「正文」一项；七项一直都在，亮着的只有当前这一页那一项", () => {
     openPlan();
     goTo("创作");
 
-    // 三页的二级项不同框：创作页上一条都不该有，别页那几颗也不该跟过来。
-    expect(screen.queryByRole("navigation", { name: "版图" })).toBeNull();
-    for (const label of ["故事线", "大纲", "时序图", "设定卡", "参考资料"]) {
-      expect(screen.queryByRole("button", { name: label })).toBeNull();
+    expect(topPanes("创作")).toEqual(["正文"]);
+    const nav = screen.getByRole("navigation", { name: "页面" });
+    expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    expect(within(nav).getByRole("button", { name: "正文" })).toHaveAttribute("aria-current", "page");
+    for (const label of ["故事线", "大纲", "时间轴", "时序图", "设定卡", "参考资料"]) {
+      expect(within(nav).getByRole("button", { name: label })).not.toHaveAttribute("aria-current");
     }
   });
 });
