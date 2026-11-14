@@ -11,7 +11,8 @@ export type RailPage = "正文" | "故事线" | "大纲" | "时间轴" | "时序
 
 export const rail = (page: Page): Locator => page.getByRole("navigation", { name: "页面", exact: true });
 
-export const railItem = (page: Page, label: RailPage | "浮窗" | "设置" | "更多"): Locator =>
+/** 图标栏左下那一组（作者 11-15：历史 / 浮窗 / 设置 / 更多；历史、设置是「页」）。 */
+export const railItem = (page: Page, label: RailPage | "历史" | "浮窗" | "设置" | "更多"): Locator =>
   rail(page).getByRole("button", { name: label, exact: true });
 
 export async function goTo(page: Page, label: RailPage): Promise<void> {
@@ -41,7 +42,17 @@ export async function openMore(page: Page, item: string | RegExp): Promise<void>
   await page.locator("[data-rail-more-menu]").getByRole("button", { name: item }).click();
 }
 
-/** 「设置」（原来作品菜单里的「项目设置」）：开同一个设置框。 */
+/** 「设置」（原来作品菜单里的「项目设置」）：~~开同一个设置框~~ 换到设置页（作者 11-15「设置也做成全局页面吧」）。 */
 export async function openSettings(page: Page): Promise<void> {
   await railItem(page, "设置").click();
 }
+
+/** 「历史」（~~「更多」里的「历史版本…」~~，作者 11-15：历史是图标栏里的一页）。 */
+export async function openHistory(page: Page): Promise<void> {
+  await railItem(page, "历史").click();
+}
+
+/** 设置页的中间那一块（`SettingsPage`）。 */
+export const settingsPage = (page: Page): Locator => page.locator("[data-settings-page]");
+/** 设置页列表栏里某一类（`data-settings-category`）。 */
+export const settingsCategory = (page: Page, id: string): Locator => page.locator(`[data-settings-category="${id}"]`);

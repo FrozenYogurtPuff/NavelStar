@@ -42,6 +42,10 @@ export type ItemGroup = { readonly key: string; readonly title: string; readonly
 
 export const itemKey = (item: { kind: HistoryKind; id: string }) => `${item.kind}:${item.id}`;
 
+/** 卷、故事线、时间文件夹那几行：灰字小一号的分组小标题（同原型；~~同章那一行一样大~~），照样点得到（它们也是一样东西）。 */
+const MUTED_ROW = "relative mx-[10px] flex h-[24px] items-center gap-2 rounded-lg border px-2 text-[11.5px]";
+const MUTED_ROW_OFF = "border-transparent text-[#81766d] hover:bg-[#fffdf9]/60";
+
 /** 这一样在 `work` 里属于哪一章（章、章纲、节拍）；别的类是 `null`。章下面的章纲、节拍只在这一章是「打开的」那一章时列。 */
 function chapterOf(work: Work, item: { kind: HistoryKind; id: string } | null): string | null {
   if (item === null) return null;
@@ -202,7 +206,7 @@ export function ItemTree({
                         title={row.name}
                         onClick={() => onPick({ kind: row.kind, id: row.id })}
                         style={{ paddingLeft: 8 + row.depth * 14 }}
-                        className={`${LIST_ROW} ${on ? LIST_ROW_ON : LIST_ROW_OFF} text-left ${row.muted === true ? "h-[24px] text-[11.5px] text-[#81766d]" : ""} ${
+                        className={`${row.muted === true ? MUTED_ROW : LIST_ROW} ${on ? LIST_ROW_ON : row.muted === true ? MUTED_ROW_OFF : LIST_ROW_OFF} text-left ${
                           row.child === true ? "ml-[24px] border-l-[#e1d8ce]" : ""
                         }`}
                       >
@@ -270,9 +274,12 @@ export function ItemTimeline({
   restoreButton,
   onShowInBook,
   onOpen,
+  kicker,
 }: {
   kind: HistoryKind;
   itemId: string;
+  /** 抬头上那一行小字（章是「第3章」，同截图 08）；不给就是类名（`KIND_WORD`）。 */
+  kicker?: string;
   now: Date;
   generation: number;
   /** 点开了哪几格（版本 id；`current` 是「当前 · 未保存」那一格）；`null` = 作者还没动过，照缺省（最新那一份和「当前」展开）。 */
@@ -323,7 +330,7 @@ export function ItemTimeline({
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
             <p data-item-kind="" className="text-[12px] text-[#a1968b]">
-              {KIND_WORD[kind]}
+              {kicker ?? KIND_WORD[kind]}
               {item !== null && item.current.presence === "absent" && " · 已删除"}
             </p>
             <h1 className="mt-1 break-words font-serif text-[26px] font-semibold text-[#38332e]">{heading}</h1>

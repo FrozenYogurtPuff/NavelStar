@@ -1750,6 +1750,7 @@ export function HistoryPage({
                 restoreButton={restoreButton}
                 onShowInBook={showInBook}
                 onOpen={openWordOf(item.kind) === null ? null : () => openItem(item)}
+                kicker={item.kind === "chapter" && work !== null && work.chapters.some((one) => one.id === item.id) ? (chapterLabel(work, item.id).split(" ")[0] ?? undefined) : undefined}
               />
             )
           ) : pickedEntry !== null ? (

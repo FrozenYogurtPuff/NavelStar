@@ -255,12 +255,17 @@ export function ChangeSection({
                 const expanded = open.has(row.key);
                 return (
                   <li key={row.key}>
+                    {/*
+                      那一行：点开 / 收起，右边一颗「此项历史 ›」（作者 11-15 批的历史页：切到单项、选中那一样）——~~点开以后才有「此项历史」~~，不点开也看得见。
+                      两颗是兄弟，不套：按钮里不能套按钮。
+                    */}
+                    <div className="flex items-baseline gap-2">
                     <button
                       type="button"
                       aria-expanded={expanded}
                       data-change-row={row.key}
                       onClick={() => toggle(row.key, row.change)}
-                      className="flex w-full items-baseline gap-2 rounded-md px-1 py-1.5 text-left text-[13px] transition hover:bg-[#f5f1eb]"
+                      className="flex min-w-0 flex-1 items-baseline gap-2 rounded-md px-1 py-1.5 text-left text-[13px] transition hover:bg-[#f5f1eb]"
                     >
                       <span className="shrink-0 self-center text-[#b3a89c]">
                         <Caret open={expanded} />
@@ -275,29 +280,28 @@ export function ChangeSection({
                         </span>
                       )}
                     </button>
+                    {onItemHistory !== undefined && (
+                      <button
+                        type="button"
+                        data-item-history={row.key}
+                        onClick={() => onItemHistory(row.change)}
+                        className="shrink-0 rounded-md px-1.5 py-1 text-[12px] text-[#8b5716] transition hover:bg-[#f7f3ec]"
+                      >
+                        {ITEM_HISTORY} ›
+                      </button>
+                    )}
+                    </div>
                     {expanded && <EntryDetail from={from} to={to} kind={row.change.kind} id={row.change.id} />}
-                    {expanded && (onTakeBack !== undefined || onItemHistory !== undefined) && (
+                    {expanded && onTakeBack !== undefined && (
                       <div className="mb-2 ml-1 flex flex-wrap gap-2">
-                        {onTakeBack !== undefined && (
-                          <button
-                            type="button"
-                            data-take-back-item={row.key}
-                            onClick={() => onTakeBack(row.change)}
-                            className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
-                          >
-                            {TAKE_BACK_ITEM}
-                          </button>
-                        )}
-                        {onItemHistory !== undefined && (
-                          <button
-                            type="button"
-                            data-item-history={row.key}
-                            onClick={() => onItemHistory(row.change)}
-                            className="rounded-lg px-3 py-1 text-[12px] text-[#8b5716] transition hover:bg-[#f7f3ec]"
-                          >
-                            {ITEM_HISTORY}
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          data-take-back-item={row.key}
+                          onClick={() => onTakeBack(row.change)}
+                          className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+                        >
+                          {TAKE_BACK_ITEM}
+                        </button>
                       </div>
                     )}
                   </li>

@@ -136,7 +136,9 @@ export function SettingsPage({ mainStyle }: { mainStyle?: CSSProperties }) {
                         className={`${LIST_ROW} ${on ? LIST_ROW_ON : LIST_ROW_OFF} text-left`}
                       >
                         <Glyph name={CATEGORY_GLYPH[category.id]} className="shrink-0 text-[13px] text-[#a1968b]" />
-                        <span className={`${LIST_ROW_NAME} ${on ? "font-semibold" : ""}`}>{category.label}</span>
+                        <span data-settings-name="" className={`${LIST_ROW_NAME} ${on ? "font-semibold" : ""}`}>
+                          {category.label}
+                        </span>
                       </button>
                     );
                   })}

@@ -94,6 +94,19 @@ for (const [width, height] of [
       await expect.soft(page.locator("[data-squeezed]"), `${label} 糊了`).toHaveCount(0);
       await shoot(page, `${width}-${index}-${label}.png`);
     }
+    // 历史、设置两页（作者 11-15 批，单子 order-history-settings-pages：「1440×900、1280×800 两种窗口下，历史页、设置页和别的七页一样不挤」）。
+    for (const label of ["历史", "设置"] as const) {
+      await railItem(page, label).click();
+      await expect(railItem(page, label)).toHaveAttribute("aria-current", "page");
+      await expect(rail(page).locator('[aria-current="page"]')).toHaveCount(1);
+      await page.waitForTimeout(400);
+      await expect.soft(page.locator("[data-squeezed]"), `${label} 糊了`).toHaveCount(0);
+      // 中间那一块不横滚、不被挤到比 360 还窄（同各页「最少要多宽」那一档）。
+      const main = page.locator(label === "历史" ? "[data-history-page]" : "[data-settings-page]");
+      const box = (await main.boundingBox())!;
+      expect.soft(box.width, `${label} 中间那一块 ${box.width}`).toBeGreaterThan(360);
+      expect.soft(await main.evaluate((el) => el.scrollWidth - el.clientWidth), `${label} 中间那一块横着滚了`).toBeLessThanOrEqual(1);
+    }
   });
 }
 
@@ -153,15 +166,20 @@ test("顶上没有顶栏：书名在列表栏最上面、能改名；「已保�
   await expect(rail(page)).toHaveCount(0);
 });
 
-test("原来「···」里每一项，世界观页上从「设置 / 更多」都打得开", async ({ page }) => {
+/*
+  作者 11-15 批的单子（order-history-settings-pages）：~~「设置」开设置框、「更多」里有「历史版本…」~~——设置、历史都是图标栏里的一页，「更多」里只剩
+  作品包 / 导入 / 导出 / 数据迁移。这一条守的照旧是「原来「···」里每一项都还找得到」。
+*/
+test("原来「···」里每一项，世界观页上从「设置 / 历史 / 更多」都打得开", async ({ page }) => {
   await page.goto("/");
   await goTo(page, "设定卡");
   await railItem(page, "设置").click();
-  await expect(page.getByRole("dialog", { name: "设置" })).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-settings-page]")).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await railItem(page, "历史").click();
+  await expect(page.locator("[data-history-page]")).toBeVisible();
+  await goTo(page, "设定卡");
   for (const [item, dialog] of [
-    ["历史版本…", "历史版本"],
     ["导出 / 导入作品包…", "导出 / 导入作品包"],
     ["导入 TXT / Word", "导入 TXT / Word"],
     ["数据迁移…", "数据迁移"],
@@ -181,7 +199,6 @@ test("原来「···」里每一项，世界观页上从「设置 / 更多」�
   // 「项目设置」不在「更多」里了（挪成了「设置」那一项）。
   await railItem(page, "更多").click();
   await expect(page.locator("[data-rail-more-menu]").getByRole("button")).toHaveText([
-    /历史版本…/,
     /导出 \/ 导入作品包…/,
     /导入 TXT \/ Word/,
     /导出整书/,
