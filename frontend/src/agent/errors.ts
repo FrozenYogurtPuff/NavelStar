@@ -115,8 +115,9 @@ const HISTORY_UNREADABLE_PREFIX = "协作历史无法读取";
  * 这句话里**不许出现任何环境变量名**。作者接下来该按的是那个「去设置里配」的
  * 按钮，而不是去改一个 shell 配置。
  */
+// ~~「项目设置 · 模型」~~——作者 11-15：书里的设置是图标栏「设置」那一页，「项目设置」那个名字没了（前端自己的这一句先改；合同里那几句见 HISTPAGE 报告）。
 export const MODEL_NOT_CONFIGURED_SENTENCE =
-  "尚未配置模型。请在「项目设置 · 模型」中填写 Base URL 和 API key，并选择要使用的模型。";
+  "尚未配置模型。请在「设置 · 模型」中填写 Base URL 和 API key，并选择要使用的模型。";
 
 /** 状态码失败、后端一句话都没给时那一句（同 `failureReason.ts` 的 `serverFailureReason` 那一句；单 copy-pass A 段补 2：上屏的失败句里不再有「服务返回了」）。 */
 export const statusFailureSentence = (status: number): string => serverFailureReason({ kind: `http_${status}`, detail: "" });

@@ -116,8 +116,13 @@ describe("失败分流", () => {
       }
     });
 
-    it("指的是设置面板", () => {
-      expect(MODEL_NOT_CONFIGURED_SENTENCE).toContain("项目设置");
+    /*
+      ~~指的是「项目设置」~~——作者 11-15「设置也做成全局页面吧」：书里的入口是图标栏「设置」那一页、列表里「模型」那一类，「项目设置」那个名字屏幕上没有了；
+      还写它就是把作者指去一个不存在的名字。
+    */
+    it("指的是设置页「模型」那一类（图标栏「设置」），不提「项目设置」", () => {
+      expect(MODEL_NOT_CONFIGURED_SENTENCE).toContain("「设置 · 模型」");
+      expect(MODEL_NOT_CONFIGURED_SENTENCE).not.toContain("项目设置");
     });
   });
 
