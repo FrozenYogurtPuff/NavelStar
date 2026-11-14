@@ -279,7 +279,78 @@ describe("world page: existence range", () => {
       expect(screen.getByText("此刻这个设定尚未登场")).toBeInTheDocument(),
     );
     expect(screen.queryByLabelText("描述")).toBeNull();
-    expect(screen.getByText(/登场时间是「南市火后」/)).toBeInTheDocument();
+    // ~~`getByText(/登场时间是「南市火后」/)`~~：时间点名字现在是一颗按钮（作者 11-14，下面那一组），那一句的字分在两个元素里，按整句量。
+    expect(screen.getByText(/登场时间是「/)).toHaveTextContent("登场时间是「南市火后」");
+  });
+});
+
+/**
+ * 卡此刻不在场时虚线框里那个时间点能点（作者 11-14：「这个「」中的时间应该能够点击，点击的话直接跳转到这个时间点的版本去看。同理也要处理已经退场的
+ * 条目，点击「」中内容转回最后一个版本。」，单子 order-history-tabs-item-filter 末节「补」）：点了把正在看的那一刻移过去——同版本轴上点一下
+ * （`session.setWorldTimeId`）——卡照旧开着，虚线框换成那一刻的描述。
+ *
+ * 沈砚（k1）的描述：初始一版、青绫抵司（t3）一版。退场那一支判「最后一版」靠的就是这一点：退场定在青绫抵司，移到它前一刻（名册被点）读到的是初始那一版。
+ */
+describe("world page: the moment named in the shut box", () => {
+  const T3_WORDS = work.concepts.find((one) => one.id === "k1")!.snapshots.t3;
+  const INITIAL_WORDS = work.concepts.find((one) => one.id === "k1")!.description;
+
+  /** 虚线框（抬头那一句往上一格是框里那一块）。 */
+  const shutBox = (headline: string): HTMLElement => screen.getByText(headline).parentElement!;
+
+  async function pick(boundary: "登场时间" | "退场时间", moment: string) {
+    fireEvent.click(screen.getByLabelText(boundary));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: `选择 ${moment}` }));
+    await waitFor(() => expect(screen.getByLabelText(boundary)).toHaveTextContent(moment));
+  }
+
+  it("尚未登场：点「」里的登场时间 → 正在看的就是登场那一刻，虚线框没了，出那一刻的描述", async () => {
+    openWorld();
+    await pick("登场时间", "青绫抵司");
+    view("入司夜");
+    const jump = within(shutBox("此刻这个设定尚未登场")).getByRole("button", { name: "青绫抵司" });
+    expect(jump).toHaveAttribute("data-existence-jump", "from");
+    expect(jump.closest("div")).toHaveTextContent("登场时间是「青绫抵司」");
+
+    fireEvent.click(jump);
+    expect(viewing()).toBe("青绫抵司");
+    expect(screen.queryByText("此刻这个设定尚未登场")).toBeNull();
+    expect(description()).toHaveValue(T3_WORDS);
+    // 卡照旧开着：还是沈砚。
+    expect(screen.getByLabelText("设定标题")).toHaveValue("沈砚");
+  });
+
+  it("已经退场：点「」里的退场时间 → 正在看的就是退场那一刻，出这张卡最后一版的描述", async () => {
+    openWorld();
+    await pick("退场时间", "青绫抵司");
+    view("南市火后");
+    const jump = within(shutBox("此刻这个设定已经退场")).getByRole("button", { name: "青绫抵司" });
+    expect(jump).toHaveAttribute("data-existence-jump", "until");
+    expect(jump.closest("div")).toHaveTextContent("退场时间是「青绫抵司」");
+
+    fireEvent.click(jump);
+    // 最后一版：青绫抵司那一版，不是更早那一刻读到的初始那一版。先比这一句（K5 移到退场之前那一刻要红在这里，不被下面「正在看哪一刻」先拦住）。
+    expect(screen.queryByText("此刻这个设定已经退场")).toBeNull();
+    expect(description()).toHaveValue(T3_WORDS);
+    expect(description()).not.toHaveValue(INITIAL_WORDS);
+    expect(viewing()).toBe("青绫抵司");
+    expect(screen.getByLabelText("设定标题")).toHaveValue("沈砚");
+  });
+
+  it("时间点找不到（被删了）：只写名字，不做成按钮", async () => {
+    // 退场时间指着一个不在了的时间点：`pointRank` 认不出记成最早，此刻一律算已经退场。
+    const orphan = { ...work, concepts: work.concepts.map((one) => (one.id === "k1" ? { ...one, existsUntil: "gone" } : one)) };
+    render(
+      <SessionProvider work={orphan}>
+        <VariantA />
+      </SessionProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^·\s*3\s*青绫纸/ }));
+    fireEvent.click(screen.getByRole("button", { name: "世界观" }));
+    const box = shutBox("此刻这个设定已经退场");
+    expect(box).toHaveTextContent("退场时间是「未知时点」");
+    expect(within(box).queryByRole("button")).toBeNull();
+    expect(document.querySelector("[data-existence-jump]")).toBeNull();
   });
 });
 

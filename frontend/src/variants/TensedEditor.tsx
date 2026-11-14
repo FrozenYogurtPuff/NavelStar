@@ -464,6 +464,41 @@ function LiveExistence({
   );
 }
 
+/**
+ * 卡此刻不在场时虚线框里那个时间点（作者 11-14：「登场时间是「…」。这个「」中的时间应该能够点击，点击的话直接跳转到这个时间点的版本去看。同理也要处理
+ * 已经退场的条目，点击「」中内容转回最后一个版本。」，单子 order-history-tabs-item-filter 末节「补」）。
+ * - 点了把「此刻」移到那一刻：走 `onView`——卡上递进来的就是 `session.setWorldTimeId`，和版本轴上点一个时间点、时间轴上点一张卡是同一个动作
+ *   （只换正在看的那一刻，不写作品）。卡照旧开着，那一刻卡在场（`model.ts` `standingAt`：在场区间两头都算在场），虚线框换成那一刻的描述。
+ * - 尚未登场 → 登场那一刻；已经退场 → 退场那一刻，也就是这张卡最后一版所在的那一刻。
+ * - 时间点找不到（被删了、起止为空）不做成可点：照旧只写名字（`timeTitle` 的「未知时点」/「初始」）。
+ */
+function BoundaryMoment({
+  currentWork,
+  side,
+  timeId,
+  onView,
+}: {
+  currentWork: Work;
+  side: "from" | "until";
+  timeId: string | null;
+  onView: (timeId: string | null) => void;
+}) {
+  const title = timeTitle(currentWork, timeId);
+  const reachable = timeId !== null && currentWork.timeNodes.some((node) => node.id === timeId && node.kind === "point");
+  if (!reachable) return <>{title}</>;
+  return (
+    <button
+      type="button"
+      data-existence-jump={side}
+      title={`跳转到「${title}」`}
+      onClick={() => onView(timeId)}
+      className="rounded-sm text-[#8b5716] underline-offset-2 transition hover:underline focus-visible:underline focus-visible:outline-none"
+    >
+      {title}
+    </button>
+  );
+}
+
 export function TensedEditor({
   currentWork,
   kind,
@@ -688,9 +723,14 @@ export function TensedEditor({
               }`}
             </div>
             <div className="mt-1.5 text-[13px] text-[#b0a498]">
-              {state === "not-yet"
-                ? `登场时间是「${timeTitle(currentWork, card.existsFrom)}」`
-                : `退场时间是「${timeTitle(currentWork, card.existsUntil)}」`}
+              {state === "not-yet" ? "登场时间是「" : "退场时间是「"}
+              <BoundaryMoment
+                currentWork={currentWork}
+                side={state === "not-yet" ? "from" : "until"}
+                timeId={state === "not-yet" ? card.existsFrom : card.existsUntil}
+                onView={onView}
+              />
+              」
             </div>
           </div>
         </div>

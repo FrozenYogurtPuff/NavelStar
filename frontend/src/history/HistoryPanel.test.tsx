@@ -1552,6 +1552,33 @@ describe("本章（原「本章历史」）", () => {
     return mask;
   };
 
+  /**
+   * 筛选那一行（作者 11-14「上面四个选项卡显示不全」，单子 order-history-tabs-item-filter 第 1 条）：章名一长，~~四颗一起被压成「全… / 删… / 手动…」~~。
+   * 「全部」「删除」「手动保存」不收缩、不省略；「本章 · 章名」那一颗收、只省略尾巴，鼠标停上去是全名。jsdom 不排版（`scrollWidth` / `clientWidth`
+   * 永远是 0），这里钉类名和 title；默认宽度、最窄宽度下真量 `scrollWidth ≤ clientWidth` 在 e2e `history-filter-item.spec.ts`。
+   */
+  it("章名很长：前三颗不收缩、不省略；「本章」那一颗收、省略尾巴，title 是全名", async () => {
+    const long: ChapterRef = { id: "c3", label: "第3章 青绫纸从北衙内库一路流到巡夜司案头的那一夜" };
+    service();
+    open({ chapter: long });
+    await loaded();
+    const group = within(panel()).getByRole("group", { name: "筛选" });
+    const tabs = within(group).getAllByRole("button");
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["全部", "删除", "手动保存", `本章 · ${long.label}`]);
+    for (const tab of tabs.slice(0, 3)) {
+      const classes = tab.className.split(/\s+/);
+      expect(classes).toEqual(expect.arrayContaining(["shrink-0", "whitespace-nowrap"]));
+      expect(classes).not.toContain("truncate");
+      expect(classes).not.toContain("min-w-0");
+      expect(tab).not.toHaveAttribute("title");
+    }
+    const chapterTab = tabs[3];
+    expect(chapterTab.className.split(/\s+/)).toEqual(expect.arrayContaining(["min-w-0", "truncate", "grow"]));
+    expect(chapterTab).toHaveAttribute("title", `本章 · ${long.label}`);
+    // 「本章」那一颗摆不下时换行，不把前三颗挤扁。
+    expect(group.className.split(/\s+/)).toContain("flex-wrap");
+  });
+
   // 从前：壳子的形状 › 点遮罩那一层，面板关得掉
   it("点遮罩那一层，面板关得掉", async () => {
     const onClose = vi.fn();
