@@ -91,11 +91,11 @@ export const filtering = (filter: CompareFilter): boolean => filter.q.trim() !==
 // ---------------------------------------------------------------------------
 
 /*
-  单 copy-pass B 段（作者 11-12「只恢复这一x -> 只恢复当前x」）：从某个版本里只拿回一样叫**只恢复当前项**，「这一样的历史」里那颗叫
-  **恢复到此版本**；~~只拿回这一样 / 只拿回这一版 / 这一样的历史 / 正在拿回…~~。
+  单 copy-pass B 段（作者 11-12「只恢复这一x -> 只恢复当前x」）：从某个版本里只拿回一样叫**只恢复当前项**；~~「这一样的历史」里那颗叫**恢复到此版本**
+  （`TAKE_BACK_VERSION`）~~——作者 11-15 批的单子 order-history-settings-pages：历史页单项那一半每张卡片上是「只恢复当前项」，同一个说法一颗按钮；原来那一栏
+  （`ItemHistoryView`）删了。~~只拿回这一样 / 只拿回这一版 / 这一样的历史 / 正在拿回…~~。
 */
 export const TAKE_BACK_ITEM = "只恢复当前项";
-export const TAKE_BACK_VERSION = "恢复到此版本";
 export const TAKING_BACK = "正在恢复…";
 export const ITEM_HISTORY = "此项历史";
 /** 比对清单筛过以后一条都没剩。 */

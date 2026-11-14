@@ -1534,7 +1534,7 @@ export function HistoryPage({
         列表栏那一截（作者 11-15 批：历史是图标栏里的一页，同 RAIL 的骨架）：书名行下面「历史」+ 主按钮「手动保存」（存整本书）；「全书 | 单项」；下面按那一半列。
         ~~弹窗：遮罩、Esc 关、焦点陷阱、单栏 / 两栏~~——拿掉了；列表、详情、对照、确认框这些本事都在（确认框照旧是弹出确认）。
       */}
-      <LeftRail aria-label="历史" className="flex min-h-0 flex-col">
+      <LeftRail aria-label="历史" data-history-pane="list" className="flex min-h-0 flex-col">
         <ListHead
           title="历史"
           action={
@@ -1739,6 +1739,9 @@ export function HistoryPage({
                 在左边选一样，看它的历史。
               </p>
             ) : (
+              <>
+              {/* live 正画着 diff：卡片上「只恢复当前项」灰着，这里说为什么（同全书详情底下「还原」那一句；CONTROL 10-14：按不下去的那一步旁边说为什么）。 */}
+              {liveLocked && <LiveLockedReason what="恢复" className="mx-10 mt-4 shrink-0" />}
               <ItemTimeline
                 key={`${item.kind}:${item.id}`}
                 kind={item.kind}
@@ -1752,6 +1755,7 @@ export function HistoryPage({
                 onOpen={openWordOf(item.kind) === null ? null : () => openItem(item)}
                 kicker={item.kind === "chapter" && work !== null && work.chapters.some((one) => one.id === item.id) ? (chapterLabel(work, item.id).split(" ")[0] ?? undefined) : undefined}
               />
+              </>
             )
           ) : pickedEntry !== null ? (
             <DeletionDetail

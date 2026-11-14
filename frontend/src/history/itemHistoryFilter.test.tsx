@@ -1,6 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ItemHistoryView } from "./ItemHistoryView";
+import { fieldWord } from "./historyChanges";
+import { ItemTimeline } from "./ItemHistoryPage";
 import { ITEM_HISTORY_EMPTY, changedItemVersions, itemVersionLine, type ItemHistory, type ItemVersion } from "./itemTakeBack";
 
 /**
@@ -98,17 +99,21 @@ describe("itemVersionLine：留下来的每一行怎么说", () => {
   });
 });
 
-describe("ItemHistoryView：画出来的只有有变化的那几行", () => {
+/*
+  ~~ItemHistoryView（面板右边那一栏）~~——作者 11-15 起「此项历史」在历史页单项那一半，画的是 `ItemTimeline`（各个版本一张卡片，单子 order-history-settings-pages）；
+  原来那个组件没人挂了，删掉。判据原样搬过来：画出来的只有有变化的那几张、每一张怎么说、一张不剩时那一句。
+*/
+describe("ItemTimeline（历史页单项）：画出来的只有有变化的那几张，每一张照「此项历史」那一套说", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  function serve(versions: ItemVersion[]) {
+  function serve(versions: ItemVersion[], current: Partial<ItemHistory["current"]> = {}) {
     const body: ItemHistory = {
       kind: "concept",
       id: "k1",
       name: "沈砚",
-      current: { presence: "present", name: "沈砚", change: "unchanged", fields: [], plus: null, minus: null },
+      current: { presence: "present", name: "沈砚", change: "unchanged", fields: [], plus: null, minus: null, ...current },
       versions,
     };
     vi.stubGlobal(
@@ -121,22 +126,37 @@ describe("ItemHistoryView：画出来的只有有变化的那几行", () => {
     );
   }
 
+  // 一张都不点开（`expanded={[]}`）：点开的那张要读对照，这里只问列哪几张、怎么说。
   const show = () =>
-    render(<ItemHistoryView kind="concept" itemId="k1" now={new Date("2026-11-14T12:00:00Z")} generation={0} onBack={vi.fn()} onTakeBack={vi.fn()} />);
-  const rows = () => Array.from(document.querySelectorAll<HTMLElement>("[data-item-version]"));
+    render(
+      <ItemTimeline
+        kind="concept"
+        itemId="k1"
+        now={new Date("2026-11-14T12:00:00Z")}
+        generation={0}
+        expanded={[]}
+        onExpanded={vi.fn()}
+        restoreButton={() => null}
+        onShowInBook={vi.fn()}
+        onOpen={null}
+      />,
+    );
+  const rows = () => Array.from(document.querySelectorAll<HTMLElement>("[data-item-card]:not([data-item-card='current'])"));
   const lineOf = (row: HTMLElement) => row.querySelector("[data-item-version-line]")?.textContent;
 
-  it("和上一版本一样的那几行不出（「与上一版本相同」全屏没有）；修改 / 删除 / 新增照出，各说各的", async () => {
+  it("和上一版本一样的那几张不出（「与上一版本相同」全屏没有）；修改 / 删除 / 新增照出，各说各的", async () => {
     serve(MIXED);
     show();
-    await screen.findByText(/当前：/);
-    expect(rows().map((row) => row.dataset.itemVersion)).toEqual(["v8", "v6", "v4"]);
+    await screen.findByRole("heading", { name: "沈砚" });
+    expect(rows().map((row) => row.dataset.itemCard)).toEqual(["v8", "v6", "v4"]);
     expect(rows().map(lineOf)).toEqual(["此版本修改", "此版本删除", "此版本新增"]);
     expect(screen.queryByText("与上一版本相同")).toBeNull();
     expect(document.querySelector("[data-item-history-empty]")).toBeNull();
+    // 「当前」和最新那个版本一样：没有「当前 · 未保存」那一张。
+    expect(document.querySelector("[data-item-card='current']")).toBeNull();
   });
 
-  it("最早那一份里有它：留着、说「最早的版本」；读不了的那一份照出", async () => {
+  it("最早那一份里有它：留着、说「最早的版本」；读不了的那一份照出；比不了上一版本的说「无法与上一版本比较」（不说「相同」）", async () => {
     // v2 读不了：v3 比不了 v2、v2 比不了 v1，后端两行都回 change 为空；v1 是最早的那一份。
     serve([
       version("v4", "unchanged"),
@@ -145,17 +165,37 @@ describe("ItemHistoryView：画出来的只有有变化的那几行", () => {
       version("v1", null),
     ]);
     show();
-    await screen.findByText(/当前：/);
-    expect(rows().map((row) => row.dataset.itemVersion)).toEqual(["v3", "v2", "v1"]);
+    await screen.findByRole("heading", { name: "沈砚" });
+    expect(rows().map((row) => row.dataset.itemCard)).toEqual(["v3", "v2", "v1"]);
     expect(rows().map(lineOf)).toEqual(["无法与上一版本比较", "此版本无法读取", "最早的版本"]);
   });
 
-  it("过滤完一行都不剩：说一句「历史版本中还没有这一项。」；「当前」那一行照旧", async () => {
+  it("修改那一张说改了哪几格（原型上那一行）；「当前 · 未保存」那一张比的是最新那个版本，说「改了 …」/「新增」，不说「此版本」", async () => {
+    serve([version("v3", "changed", { fields: ["description"] }), version("v2", "unchanged"), version("v1", null)], {
+      change: "changed",
+      fields: ["title"],
+    });
+    show();
+    await screen.findByRole("heading", { name: "沈砚" });
+    expect(lineOf(rows()[0])).toBe(`改了 ${fieldWord("concept", "description")}`);
+    const current = document.querySelector<HTMLElement>("[data-item-card='current']");
+    expect(current).not.toBeNull();
+    expect(lineOf(current!)).toBe(`改了 ${fieldWord("concept", "title")}`);
+    cleanup();
+
+    serve([version("v1", null, { presence: "absent", name: null })], { change: "added" });
+    show();
+    await screen.findByRole("heading", { name: "沈砚" });
+    expect(lineOf(document.querySelector<HTMLElement>("[data-item-card='current']")!)).toBe("新增");
+  });
+
+  it("过滤完一张都不剩：说一句「历史版本中还没有这一项。」；抬头照旧是它的名字", async () => {
     serve([version("v2", "unchanged", { presence: "absent", name: null }), version("v1", null, { presence: "absent", name: null })]);
     show();
     expect(await screen.findByText(ITEM_HISTORY_EMPTY)).toBeInTheDocument();
     expect(ITEM_HISTORY_EMPTY).toBe("历史版本中还没有这一项。");
     expect(rows()).toHaveLength(0);
-    expect(document.querySelector("[data-item-current]")).toHaveTextContent("当前：沈砚");
+    // ~~「当前：沈砚」那一行~~：抬头就是名字。
+    expect(screen.getByRole("heading", { name: "沈砚" })).toBeInTheDocument();
   });
 });

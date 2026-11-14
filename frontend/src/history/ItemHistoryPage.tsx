@@ -10,6 +10,7 @@ import {
   changedItemVersions,
   fetchItemHistory,
   ITEM_HISTORY_EMPTY,
+  itemVersionLine,
   TAKE_BACK_ITEM,
   type HistoryKind,
   type ItemHistory,
@@ -229,19 +230,26 @@ export function ItemTree({
 }
 
 /**
- * 卡片上「改了什么」那一行：新增 / 删除 / 改了 某几格（正文那一格带字数）；此版本中没有它、读不出来、和上一版本一样各一句。用词照作者 11-12 的统一叫法
- * （单 copy-pass B 段：存下来的一份叫「版本」，~~一份 / 存档~~；`HistoryPanel.test` 防混那一条扫每一屏），~~原型上的「最早的一份」「与上一份相同」~~。
+ * 卡片上「改了什么」那一行。版本那几张照「此项历史」原来那一套说法（`itemVersionLine`：此版本新增 / 此版本删除 / 最早的版本 / 无法与上一版本比较 / 此版本中没有 /
+ * 此版本无法读取——作者 11-12 的统一叫法，存下来的一份叫「版本」，~~一份 / 存档~~），只有「此版本修改」换成说改了哪几格（正文那一格带字数，原型上那一行）。
+ * ~~自己另写一套（先看「此版本中没有」、比不了上一版本的说「与上一版本相同」）~~：删掉它的那个版本成了「此版本中没有」、比不了的成了「相同」——
+ * `itemTakeBack.ts` 那一段早记过前一个坑。
+ * 「当前 · 未保存」那一张（`current`）：比的是最新那个版本，说「新增 / 删除 / 改了 …」，不说「此版本」。
  */
-export function itemChangeLine(kind: HistoryKind, version: Pick<ItemVersion, "change" | "fields" | "plus" | "minus" | "presence" | "readable">, earliest: boolean): string {
-  if (!version.readable) return "此版本无法读取";
-  if (version.presence === "absent") return "此版本中没有";
-  if (earliest) return "最早的版本";
-  if (version.change === "added") return "新增";
-  if (version.change === "deleted") return "删除";
-  if (version.change === "unchanged" || version.change === null) return "与上一版本相同";
-  const words = version.fields.map((field) => fieldWord(kind, field)).join("、");
-  const counted = version.plus !== null && version.minus !== null && (version.plus !== 0 || version.minus !== 0);
-  return `改了 ${words}${counted ? ` ${characterDelta(version.plus ?? 0, version.minus ?? 0)}` : ""}`;
+export function itemChangeLine(
+  kind: HistoryKind,
+  version: Pick<ItemVersion, "change" | "fields" | "plus" | "minus" | "presence" | "readable">,
+  earliest: boolean,
+  current = false,
+): string {
+  if (version.readable && version.change === "changed" && version.fields.length > 0) {
+    const words = version.fields.map((field) => fieldWord(kind, field)).join("、");
+    const counted = version.plus !== null && version.minus !== null && (version.plus !== 0 || version.minus !== 0);
+    return `改了 ${words}${counted ? ` ${characterDelta(version.plus ?? 0, version.minus ?? 0)}` : ""}`;
+  }
+  if (current && version.change === "added") return "新增";
+  if (current && version.change === "deleted") return "删除";
+  return itemVersionLine(version, earliest);
 }
 
 /** 这一样在中间抬头上那一行小字和「只列……」那一句里怎么叫。 */
@@ -366,7 +374,7 @@ export function ItemTimeline({
                   clock="现在"
                   title="当前"
                   chip="未保存"
-                  line={itemChangeLine(kind, { ...item.current, readable: true }, false)}
+                  line={itemChangeLine(kind, { ...item.current, readable: true }, false, true)}
                   diff={<EntryDetail from={latestId} to={CURRENT_BOOK} kind={kind} id={itemId} />}
                   actions={null}
                 />
