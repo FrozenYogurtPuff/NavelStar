@@ -256,12 +256,17 @@ async function measureStart(start: Locator): Promise<void> {
   await expect(start).toHaveText("开始撰写");
 }
 
-test("待批准的摘要卡（缺省 316 宽）：收起时三段每段首字缩进、最多三行、整张不超过 320px；放大图标看得见、点了开对话框；「展开全部」/ 点卡身在卡里摊开四组、不开对话框", async ({
+test("待批准的摘要卡（316 宽，11-14 之前的缺省）：收起时三段每段首字缩进、最多三行、整张不超过 320px；放大图标看得见、点了开对话框；「展开全部」/ 点卡身在卡里摊开四组、不开对话框", async ({
   page,
   world,
   provider,
 }) => {
   test.setTimeout(150_000);
+  /*
+    按 316 宽量（11-14 之前的缺省）：右栏缺省 11-14 起是 400（作者，单子 order-collab-layout-abcf · A），这一条量的是这个宽度下的排法，照旧摆成 316。
+    带迁移记号：没记号的 316 会被读成 400（`appearance.ts` 的 `rightWidthMigrated`）。
+  */
+  await page.addInitScript(() => window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ rightWidth: 316, rightWidthMigrated: true })));
   const card = await draft(page, world, provider, "review", "pending");
   expect(Math.round((await sidebar(page).boundingBox())?.width ?? 0)).toBe(316);
   await measureCard(card);

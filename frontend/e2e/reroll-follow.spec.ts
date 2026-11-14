@@ -74,11 +74,17 @@ async function freezeFlash(page: Page) {
 }
 
 /** 这张卡在协作历史那个滚动容器里看不看得全：卡的上下沿都落在容器可视范围里（差 1px 以内）。 */
+/**
+ * 卡落在对话那个滚动区看得见的那一截里：量卡头那一截（最多 40px，同 `lib/landing.ts` 量改动开头那一截）。~~整张卡都在里面~~——输入框挪进
+ * 协作栏最底下以后（作者 11-14，单子 order-collab-layout-abcf · A），预览中、样书又没配模型（框里多一张停用告示）时，对话那一片只剩一百
+ * 多像素，比一张提议卡矮；跟着滚落的是卡头（`revealProposedItem` 把卡顶摆到可视区顶上），整张装不下不等于没跟。
+ */
 async function inPane(page: Page, card: Locator) {
   const paneBox = await pane(page).boundingBox();
   const cardBox = await card.boundingBox();
   if (paneBox === null || cardBox === null) return { inside: false, paneBox, cardBox };
-  const inside = cardBox.y >= paneBox.y - 1 && cardBox.y + cardBox.height <= paneBox.y + paneBox.height + 1;
+  const head = Math.min(cardBox.height, 40);
+  const inside = cardBox.y >= paneBox.y - 1 && cardBox.y + head <= paneBox.y + paneBox.height + 1;
   return { inside, paneBox, cardBox };
 }
 

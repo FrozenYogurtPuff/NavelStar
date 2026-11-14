@@ -3165,7 +3165,8 @@ function Composer({
             //
             // 作者 11-14（单子 order-collab-layout-abcf · A）：挪进协作栏最底下、不再浮在正文上——白胶囊、圆角、描边、里面每一样照旧，
             // ~~`shadow-[0_10px_28px_rgba(73,58,43,0.14)]`~~ 那层浮起来的影子拿掉（底下没有东西从它下面滚过去了），同原型。
-            "group pointer-events-auto relative rounded-[26px] border border-[#e4ddd3] bg-white px-4 py-3"
+            // 左右内边距 ~~`px-4`~~ `px-3`：400 宽的协作栏里底下那一排（模式 · 模型 · 思考深度 · 发送）差 5px 放不进一行（量过：346 > 341），收 4px × 2。
+            "group pointer-events-auto relative rounded-[26px] border border-[#e4ddd3] bg-white px-3 py-3"
           : "rounded-xl border border-[#d8cfc4] bg-white p-2"
       }
     >
@@ -3181,6 +3182,12 @@ function Composer({
         `quote.trim()` 为空就整条不挂——和清单那一格（`renderEntry` 只在 `text.trim()` 有字时
         才印 `选区：…`）是同一个条件，所以「屏幕上没有引用条」和「请求体里没有那一行」一起成立。
       */}
+      {/*
+        框上面那一块（还没存上那一句、停用告示、上下文标签、引用条）包一层：挪进协作栏以后（作者 11-14（单子 order-collab-layout-abcf · A））它们和对话、目录分同一栏的高度，
+        窗口矮又没配模型时能高到把对话、目录挤得只剩一两行。所以在协作栏里那一种（`floating`）最多 22vh、超出的在这一层里滚。框和底下那一排
+        不在这一层里：一直看得见，底下那一排弹出来的模式菜单、子菜单也不被这一层裁（~~整截输入框最多 55%、`overflow-y-auto`~~，gate-1 红过）。
+      */}
+      <div data-composer-upper="" className={floating ? "max-h-[22vh] overflow-y-auto" : undefined}>
       {notice}
       {/*
         停用着那一张，**画在这条栏自己里面**（作者 2026-09-21）：那句话、那颗「去设置里配」
@@ -3230,6 +3237,7 @@ function Composer({
           </button>
         </div>
       )}
+      </div>
       {/*
         最小化那一颗摆在**输入框左边**，也就是这个白盒子的左上角（作者 2026-09-19）。
 

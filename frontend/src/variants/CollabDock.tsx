@@ -217,7 +217,6 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
   const [fab, setFab] = useState<FabPosition | null>(null);
   const scroll = useRef(new Map<string, number>());
   const slotRef = useRef<HTMLDivElement>(null);
-  const dockRef = useRef<HTMLDivElement>(null);
 
   const shown = paneSlots > 0;
   const collapse = useCallback(() => setCollapsed(true), []);
@@ -275,22 +274,7 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
     ~~底栏此刻多高 → `--collab-dock-space`~~、~~换过位置时量中间那一格的左边（底栏摆在哪）~~：底栏不浮了（作者 11-14 · A），
     各页不用再让出它的高度，它也不用再找自己该横在哪。
 
-    输入框那一截碰到 55% 的上限、在自己里面滚的时候，**一直贴底**：里面长高了（告示出来、标签多了一行、框里打到第五行）就再滚到底，框和
-    发送键始终露着。没碰到上限时 `scrollHeight` 等于 `clientHeight`，写 0 也不动。jsdom 没有 `ResizeObserver`，那里不挂。
   */
-  useLayoutEffect(() => {
-    const dockBox = dockRef.current;
-    const slot = slotRef.current;
-    if (dockBox === null || slot === null || typeof ResizeObserver === "undefined") return;
-    const stick = () => {
-      const bottom = dockBox.scrollHeight - dockBox.clientHeight;
-      if (bottom > 0 && dockBox.scrollTop !== bottom) dockBox.scrollTop = bottom;
-    };
-    const observer = new ResizeObserver(stick);
-    observer.observe(slot);
-    observer.observe(dockBox);
-    return () => observer.disconnect();
-  }, []);
 
   /*
     换页重读一遍清单（见文件头「搬节点的两个代价」第二条）。认的是**上一次见到的那一页**，不是「第一次跑不算」：
@@ -358,15 +342,14 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
             框里的字都还在）。
           */}
           {/*
-            **最高占协作格的 55%**：窗口矮（e2e 量的 1440 × 560）又没配模型时，停用告示 + 标签那一排 + 框 + 底下那一排能高到 350px，把对话、目录
-            挤得只剩一两行、点不到。超出的在这一截里自己滚，并且一直贴底（下面那个贴底的 effect）——框和发送键始终看得见，先被滚出去的是告示和标签。
-            窗口够高时碰不到这个上限，和没有一样。
+            ~~最高占协作格的 55%、超出的在这一截里自己滚、一直贴底~~（gate-1 红在这儿：`overflow-y-auto` 把框底下那一排弹出来的模式菜单、子菜单一起
+            裁了）——窗口矮时让出地方改在框里头做：框上面那一块（停用告示、标签、引用条）最多 22vh、在自己里面滚（`CollabThread` 的 `Composer`），
+            框和底下那一排不在滚的那一层里，菜单不被裁。
           */}
           <div
-            ref={dockRef}
             data-collab-dock=""
             hidden={collapsed}
-            className="max-h-[55%] shrink-0 overflow-y-auto border-t border-[#e6ddd2] bg-[#f7f4ef] px-3 pb-3 pt-2.5"
+            className="shrink-0 border-t border-[#e6ddd2] bg-[#f7f4ef] px-2 pb-2 pt-2"
           >
             <div ref={slotRef} data-collab-slot="composer" />
           </div>

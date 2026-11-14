@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { proposeDescriptionChange, startSampleWorld, type World } from "./lib/world";
 
 /**
@@ -14,7 +15,8 @@ import { proposeDescriptionChange, startSampleWorld, type World } from "./lib/wo
  *   提示语跟着页面走（可访问名不变）；没有待处理时「提议列表」那张卡不画。
  * - **B 段顺带**：协作历史三个筛选，数是 0 时不画数字（空书一张、有一条待处理一张截图）。
  *
- * 截图在仓库的 `.tmp/collab-layout/`（`VITE_AGENTATION=off` 由 `lib/world.ts` 起 vite 时带上），1440 × 900。
+ * 截图在仓库的 `.tmp/collab-layout/`（`VITE_AGENTATION=off` 由 `lib/world.ts` 起 vite 时带上），1440 × 900。每条开头配好一个假服务商的模型
+ * （`lib/fakeChatProvider.ts`，不出网）：作者那一边模型是配好的，框上没有「对话暂时停用」那一张，截图照作者看到的样子截。
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -22,13 +24,23 @@ const SHOTS = resolve(HERE, "../../.tmp/collab-layout");
 const WIDTH = 1440;
 const HEIGHT = 900;
 
-const test = base.extend<{ world: World }>({
+const MODELS = ["model-a"];
+
+const test = base.extend<{ world: World; provider: FakeChatProvider }>({
   world: async ({}, use) => {
     const world = await startSampleWorld();
     try {
       await use(world);
     } finally {
       await world.dispose();
+    }
+  },
+  provider: async ({}, use) => {
+    const provider = await startFakeChatProvider(MODELS);
+    try {
+      await use(provider);
+    } finally {
+      await provider.close();
     }
   },
   baseURL: async ({ world }, use) => {
@@ -43,11 +55,22 @@ const composer = (page: Page): Locator => page.getByRole("textbox", { name: "对
 const capsule = (page: Page): Locator => page.locator('[data-collab-dock] div.group').first();
 const chips = (page: Page): Locator => page.locator("[data-context-chips]");
 
-async function api(world: World, method: string, route: string): Promise<unknown> {
-  const response = await fetch(`${world.backendBase}${route}`, { method });
+async function api(world: World, method: string, route: string, body?: unknown): Promise<unknown> {
+  const response = await fetch(`${world.backendBase}${route}`, {
+    method,
+    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
   expect(response.ok, `${method} ${route} → ${response.status}`).toBe(true);
   return response.json();
 }
+
+test.beforeEach(async ({ world, provider }) => {
+  await api(world, "PUT", "/settings/provider", {
+    profileId: "p1", name: "桩", baseUrl: provider.baseUrl, keyless: true, apiKey: null, enabledModels: MODELS,
+  });
+  await api(world, "PUT", "/settings/agent", { model: "p1:model-a", reasoningEffort: "medium" });
+});
 
 async function shoot(page: Page, name: string): Promise<void> {
   await mkdir(SHOTS, { recursive: true });

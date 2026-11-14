@@ -176,8 +176,9 @@ async function shoot(round: Locator, name: string): Promise<void> {
 /** 这一宽度下四种组合各发一轮、各量一遍。`rightWidth` 为 `null` 是缺省宽（不写）。 */
 async function runWidth(page: Page, world: World, provider: FakeChatProvider, rightWidth: number | null, expected: number) {
   if (rightWidth !== null) {
+    // 带迁移记号：没记号的 316 会被读成 400（作者 11-14，单子 order-collab-layout-abcf · A；`appearance.ts` 的 `rightWidthMigrated`）。
     await page.addInitScript((width) => {
-      window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ rightWidth: width }));
+      window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ rightWidth: width, rightWidthMigrated: true }));
     }, rightWidth);
   }
   const results: Record<string, Measured> = {};
@@ -208,9 +209,10 @@ test("侧栏最窄 260px：长章名截成省略号、title 是全名；模型�
   expect(results[`260px · 作者那一章 · ${CLAUDE}`].modelTruncated).toBe(true);
 });
 
-test("缺省宽 316px：同样不冲出、最多两行；作者那一章的名字在第一行放得下就不截", async ({ page, world, provider }) => {
+test("316px（11-14 之前的缺省宽）：同样不冲出、最多两行；作者那一章的名字在第一行放得下就不截", async ({ page, world, provider }) => {
   test.setTimeout(180_000);
-  const results = await runWidth(page, world, provider, null, 316);
+  // ~~`null`（缺省宽，不写）~~：缺省 11-14 起是 400，这一条照旧量 316。
+  const results = await runWidth(page, world, provider, 316, 316);
   expect(results[`316px · 作者那一章 · ${GEMINI}`].focusTruncated).toBe(false);
   expect(results[`316px · 作者那一章 · ${GEMINI}`].modelTruncated).toBe(false);
   expect(results[`316px · 长章名 · ${GEMINI}`].focusTruncated).toBe(true);

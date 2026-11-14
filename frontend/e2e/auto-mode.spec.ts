@@ -151,7 +151,9 @@ test("最大步数 2：快照多一份「全自动模式开始前」→ 第 0 �
   ]);
   const before = (await beforeAutoVersions(world)).length;
   expect(await chapterText(world, "c3")).toContain(ORIGINAL);
-  // 左下角：下拉在模型那一格左边、和发送同一行（右下角那一排一个零件没挪）。没换过档的书停在「允许修改·复核」。
+  // 左下角：下拉在模型那一格左边、落在最下面那一行（右下角那一排一个零件没挪）。没换过档的书停在「允许修改·复核」。
+  // ~~和发送同一行~~——作者 11-14（单子 order-collab-layout-abcf · A）：输入框挪进 400 宽的协作栏，配好模型（「桩 · model-a」、思考深度 medium）时那一排放不进一行，
+  // 折成两行：模式在下面那一行最左边，模型、思考深度、发送在上面那一行靠右（`flex-wrap-reverse`）。
   await expect(modeTrigger(page)).toHaveAttribute("data-mode-trigger", "review");
   const at = async (locator: Locator) => {
     const found = await locator.boundingBox();
@@ -162,7 +164,7 @@ test("最大步数 2：快照多一份「全自动模式开始前」→ 第 0 �
   const modelBox = await at(page.getByRole("combobox", { name: "这本书用哪个模型", exact: true }).filter({ visible: true }).first());
   const sendBox = await at(page.getByRole("button", { name: "发送", exact: true }));
   expect(switchBox.x + switchBox.width).toBeLessThan(modelBox.x);
-  expect(Math.abs(switchBox.y + switchBox.height / 2 - (sendBox.y + sendBox.height / 2))).toBeLessThanOrEqual(4);
+  expect(switchBox.y + switchBox.height / 2).toBeGreaterThanOrEqual(sendBox.y + sendBox.height / 2 - 4);
 
   await startAuto(page, "把第三章雨夜那一段收紧", "2");
   await expect(endLine(page)).toHaveText("到了最大步数（2 步）", { timeout: 90_000 });

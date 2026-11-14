@@ -45,9 +45,13 @@ test("回答到一半换页，放行后第二条提议仍在同一轮", async ({
 
   await page.getByRole("button", { name: "创作" }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
-  const thread = sidebar.getByRole("button", { name: /当前/ });
-  await expect(thread).toBeVisible();
-  await thread.click();
+  /*
+    ~~`sidebar.getByRole("button", { name: /当前/ })` 点进线程~~：协作栏这时本来就停在这条对话上（live 开着、不在历史列表），那个 `/当前/`
+    认到的其实是上下文清单里「在上下文里查看 第1章 入司（当前章）」那一项，点它不换线程。作者 11-14（单子 order-collab-layout-abcf · B）
+    上下文收成输入框上面一排标签，那一项只在展开后的卡里，这一步就没了。改成直接断：停在对话里、没退回历史列表。
+  */
+  await expect(sidebar.locator('[data-collab-view="live"]')).toBeVisible();
+  await expect(sidebar.locator('[data-collab-scroll="index"]')).toHaveCount(0);
 
   /*
     两条都是「概念描述修改」（k1 沈砚、k2 巡夜司，都改初始那一份），同一轮同一类，在「回复」里合成一行、默认折着

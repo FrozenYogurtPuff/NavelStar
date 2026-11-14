@@ -165,7 +165,18 @@ async function expectBlurredWithNoticeInView(page: Page, cell: Locator, label: s
   expect(await notice(page).evaluate((el) => getComputedStyle(el).pointerEvents)).toBe("none");
 }
 
-test("世界观换过位置：右边那一格滚下去超过一屏再挤窄 → 看得见的那一截糊着、牌子在它正中；糊着时再滚牌子不动；拖宽回来清楚、滚动位置照旧", async ({ page }) => {
+test("世界观换过位置：右边那一格滚下去超过一屏再挤窄 → 看得见的那一截糊着、牌子在它正中；糊着时再滚牌子不动；拖宽回来清楚、滚动位置照旧", async ({ page, world }) => {
+  /*
+    「沈砚」那张卡的描述写长一截（真写进这份临时包，同作者打进去的一样）：世界观主体不再为浮着的输入框垫那一截（作者 11-14（单子 order-collab-layout-abcf · A）），原来那张卡
+    在 340 宽时差 35px 滚不过一屏，下面「滚过一整格高」那个前提立不住。~~窗口调矮~~：换过位置时右边那一格的高跟着窗口反着变，调矮更滚不动。
+  */
+  const long = Array.from({ length: 24 }, (_, index) => `第${index + 1}句：沈砚在巡夜司值夜，记下廊下的每一个脚步。`).join("");
+  const put = await fetch(`${world.backendBase}/cards/concept/k1/text`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ timePointId: null, text: long }),
+  });
+  expect(put.ok, `PUT 描述 → ${put.status}`).toBe(true);
   await page.goto("/");
   await page.getByRole("button", { name: "世界观", exact: true }).click();
   await page.getByRole("button", { name: "设定卡", exact: true }).click();
