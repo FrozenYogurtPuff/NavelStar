@@ -286,8 +286,12 @@ test("故事线大纲（节点标题）：作者停在大纲的下面一截，�
 });
 
 test("故事线大纲（往上挪一个节点）：镜头落到排在前面的新位置那一行绿影离顶 72，原位那一行也在第一屏", async ({ page, world }) => {
-  // ~~700~~ 630：作者 11-14 批的左侧导航拆了 68 高的顶栏，大纲高了 69，700 时滚到底那一行绿影已经整个看得见，落点照规矩不动（量到离顶 93.5）。
-  await page.setViewportSize({ width: 1440, height: 630 });
+  /*
+    ~~700~~ 520：绿影插在第 1 个节点后面、靠上，要滚到底时它在视野上面才问得出落没落。作者 11-14 批的左侧导航拆了 68 高的顶栏、中间那一列窄了 76，
+    700 / 630 时滚到底只滚得动二百来像素，绿影还在视野里（离顶 93.5 / 23.5），落点照规矩不动这一层——探针（每帧位置 + `scrollTop` 写入栈）量过：
+    点卡之后一笔 `scrollTop` 都没写，不是落错了。窗口高只是这个前提要的。
+  */
+  await page.setViewportSize({ width: 1440, height: 520 });
   await proposeToolRounds(world, {
     threadId: "e2e-rails-node-move",
     chapterId: "c3",
@@ -298,6 +302,8 @@ test("故事线大纲（往上挪一个节点）：镜头落到排在前面的�
   const outline = page.getByRole("tree", { name: "故事线大纲" });
   await scrollAllToBottom(page);
   const before = await scrollOf(outline);
+  // 前提：第 1 个节点那一行（绿影就插在它后面）滚到了视野上面。
+  expect(await inView(outline, outline.locator('[data-outline-row="n1"]')), "滚到底了第 1 个节点还看得见：窗口太高，问不出落没落").toBe(false);
   await card(sidebar, "plan.node.move").click();
   const ghost = outline.locator('[data-live-ghost="当众揭穿"] [data-live-current]');
   await expect(ghost).toContainText("挪到这里");

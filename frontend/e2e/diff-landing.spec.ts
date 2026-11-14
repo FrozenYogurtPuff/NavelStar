@@ -213,7 +213,8 @@ test("同一张卡上前一条改过的那一格还画着：胶囊从描述那�
   // ~~560~~ 400：关系那一段要在第一屏以外才问得出落没落。原来 560 时它被浮着的输入框盖着、算看不见；输入框挪进协作栏（作者 11-14（单子 order-collab-layout-abcf · A））以后
   // 560、460 时它都整个看得见（离那一栏顶 316），落点照规矩不动这一层。窗口高只是这个前提要的。
   // 作者 11-14 批的左侧导航又拆了 68 高的顶栏，那一栏高了 69，400 时又整个看得见；~~窗口再矮 70~~（330 时协作栏装不下那一轮的卡——胶囊条挪进了
-  // 协作栏最上面那一行，协作栏比那一栏矮 36）——给沈砚先挂两条关系（关系那一段长一截，新添那一条的绿影排在最后，挤到第一屏以外）。
+  // 协作栏最上面那一行，协作栏比那一栏矮 36）——给沈砚先挂两条关系（卡长一截），进了 live、第一条落完以后作者把那一栏滚到底：新添那一条的绿影
+  // 排在关系那一段最前面（~~排在最后~~，量到离顶照旧 316），滚到底时它在视野上面。
   await page.setViewportSize({ width: 1440, height: 400 });
   for (const [id, other, value] of [
     ["01M3TNMY2N3FBYJEHS6M3VQR11", "k3", "持有"],
@@ -239,6 +240,12 @@ test("同一张卡上前一条改过的那一格还画着：胶囊从描述那�
   await expect(panel.page().getByText("待处理 2 条", { exact: true })).toBeVisible({ timeout: 60_000 });
   await panel.page().getByRole("button", { name: "进入 live mode" }).click();
   await expect(page.locator("[data-world-main] [data-live-card-text]")).toBeVisible();
+  await settle(page);
+  const scrolledTo = await page.getByTestId("world-list-scroll").evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+    return node.scrollTop;
+  });
+  expect(scrolledTo, "那一栏滚不过绿影（离顶 316）：卡不够长，问不出落没落").toBeGreaterThan(320);
   await page.getByRole("button", { name: "下一处" }).click();
   const ghost = page.locator("[data-world-main] [data-live-ghost]").first();
   await expect(ghost).toContainText("北衙");
