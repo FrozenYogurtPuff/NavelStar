@@ -80,7 +80,8 @@ async function takeBack(page: Page): Promise<Locator> {
   await railItem(page, "正文").click();
   await page.getByRole("button", { name: "本章历史", exact: true }).click();
   const timeline = historyPage(page).locator("[data-item-timeline='chapter:c3']");
-  const card = timeline.locator("[data-item-card]").filter({ has: page.getByText(LABEL, { exact: true }) });
+  // 认抬头那一行里的标题（展开的那一张里还有逐字对照，按字找可能撞上）。
+  const card = timeline.locator("[data-item-card]").filter({ has: page.locator("button[aria-expanded]").getByText(LABEL, { exact: true }) });
   await card.locator("[data-take-back-chapter]").click();
   const confirm = page.getByRole("dialog", { name: "恢复当前章确认" });
   await confirm.getByRole("button", { name: "只恢复当前章" }).click();

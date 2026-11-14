@@ -224,7 +224,7 @@ test("历史页：照进得去、列表和对照看得到；全书「还原到�
     await row.getByRole("button", { name: "此项历史 ›" }).click();
     const card = historyPage(page)
       .locator("[data-item-timeline='chapter:c1'] [data-item-card]")
-      .filter({ has: page.getByText("开工那一版", { exact: true }) });
+      .filter({ has: page.locator("button[aria-expanded]").getByText("开工那一版", { exact: true }) });
     return card.locator("[data-take-back-chapter]");
   };
 
