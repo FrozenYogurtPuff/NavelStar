@@ -158,7 +158,7 @@ test.describe("协作栏正常宽（316）", () => {
       // —— 进入：胶囊条上一行放得下，按钮都在这一行里；~~导航在卡里~~，卡里没有它。收起箭头在卡的抬头上。——
       await enter(page);
       expect(await card(page).getByRole("group", { name: "live mode 导航" }).count()).toBe(0);
-      expect(await page.locator("[data-subtitle-row]").getByRole("group", { name: "live mode 导航" }).count()).toBe(1);
+      expect(await page.locator("[data-collab-head]").getByRole("group", { name: "live mode 导航" }).count()).toBe(1);
       for (const name of ["上一处", "下一处", "应用", "连同前面的一起同意", "放弃", "继续抽卡", "退出 live mode"]) {
         await expect(head(page).getByRole("button", { name, exact: true }), name).toBeVisible();
       }

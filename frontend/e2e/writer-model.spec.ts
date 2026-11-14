@@ -89,9 +89,7 @@ const cellsOf = (line: Locator) => line.locator("[data-usage-cell]").evaluateAll
  * 截图：先把作品菜单那一层收起来，再把要看的那一处滚到侧栏可见那一截的底边（顶上钉着提议列表、上下文那两块，轮次从它们底下滚过去），截整条侧栏。
  */
 async function shot(page: Page, target: Locator, name: string): Promise<void> {
-  // 作品菜单关了设置框以后还开着（Esc 只关设置框）：再点一下那颗按钮收起来。
-  if (await railItem(page, "设置").isVisible()) await railItem(page, "更多").click();
-  await expect(railItem(page, "设置")).toBeHidden();
+  // ~~关框时作品菜单还开着，自己收掉~~：作者 11-14 批的左侧导航，「设置」是图标栏里一项、不在菜单里，关了框没有要收的。
   await target.evaluate((element) => element.scrollIntoView({ block: "end" }));
   await sidebar(page).screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
 }

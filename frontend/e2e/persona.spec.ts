@@ -612,9 +612,7 @@ test("改写用的模型：设置页选一个 → 改写那一次发到它、主
   await expect(section.locator("[data-persona-model-line]")).toHaveCount(0);
   await shoot(settings, "9-rewrite-model.png");
   await settings.getByRole("button", { name: "关闭项目设置" }).click();
-  // 关框时作品菜单不收（焦点还回那一行，同 float-layers.spec 的 closeSettings）：自己收掉，下面再开设置才点得到「项目设置」。
-  await railItem(page, "更多").click();
-  await expect(railItem(page, "设置")).toBeHidden();
+  // ~~关框时作品菜单还开着，自己收掉~~：作者 11-14 批的左侧导航，「设置」是图标栏里一项、不在菜单里，关了框没有要收的。
 
   // 发一句：改写那一次发到 model-b，对话那几次照旧 model-a。
   const first = await send(page, provider);

@@ -152,7 +152,7 @@ test("浮窗压在胶囊条和底部协作栏上面：↗ 和缩放角那一点�
   const head = page.getByRole("group", { name: "live mode 导航" });
   // 前提：只有一份，~~在协作栏那张卡里~~——作者 2026-10-14 挪到页面顶上，在副标题那一行里（胶囊条，`LiveBar`）。顶栏没有自己的层级，浮窗照样压着它。
   await expect(page.getByRole("group", { name: "live mode 导航" })).toHaveCount(1);
-  await expect(page.locator("[data-subtitle-row]").getByRole("group", { name: "live mode 导航" })).toHaveCount(1);
+  await expect(page.locator("[data-collab-head]").getByRole("group", { name: "live mode 导航" })).toHaveCount(1);
   const composer = page.getByRole("textbox", { name: "对这一章说点什么" });
 
   const id = await newWindow(page);
@@ -242,8 +242,7 @@ async function openSettings(page: Page): Promise<Locator> {
 async function closeSettings(page: Page, settings: Locator) {
   await page.keyboard.press("Escape");
   await expect(settings).toBeHidden();
-  await railItem(page, "更多").click();
-  await expect(railItem(page, "设置")).toBeHidden();
+  // ~~关框时作品菜单还开着，自己收掉~~：作者 11-14 批的左侧导航，「设置」是图标栏里一项、不在菜单里，关了框没有要收的。
 }
 
 test("临时弹出的东西压在浮窗上：设置框、选择框（同一处）、浮窗按钮悬停出来的列表、顶栏作品菜单", async ({ page }) => {

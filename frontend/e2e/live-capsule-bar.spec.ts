@@ -402,10 +402,11 @@ revise("胶囊条压到 200、120：收到第 2 档「版」和批阅那一组�
   await expect(count(page)).toHaveText("1/3", { timeout: 15_000 });
   await twoVersionsAtThird(page);
 
+  // 把胶囊条那一段压窄：~~顶栏副标题那一行（`[data-subtitle-row]`）~~ → 协作栏最上面那一行（`[data-collab-head]`，作者 11-14 批的左侧导航拆了顶栏）。~~改那一行的 `--pane-right-width`~~，直接给那一行写宽（协作栏多宽它就多宽，压它就是压协作栏那一截）。
   const squeeze = (px: number | null) =>
-    page.locator("[data-subtitle-row]").evaluate((row, value) => {
-      if (value === null) (row as HTMLElement).style.removeProperty("--pane-right-width");
-      else (row as HTMLElement).style.setProperty("--pane-right-width", `${value}px`);
+    page.locator("[data-collab-head]").evaluate((row, value) => {
+      if (value === null) (row as HTMLElement).style.removeProperty("width");
+      else (row as HTMLElement).style.setProperty("width", `${value}px`);
     }, px);
   const more = page.locator("[data-live-below] [data-live-more]");
   const toggle = capsule(page).getByRole("button", { name: /^(展开|收起)批阅按钮$/ });
@@ -505,8 +506,18 @@ test("宽度表：三页 × 没换 / 换过 × 1024 / 1280 / 1440 / 1920 / 600�
         const m = await measure(page);
         table.push({ surface, swapped, width, bar: m.bar && [Math.round(m.bar.l), Math.round(m.bar.r)], fold: m.fold, hits: m.hits, clipped: m.clipped, scroll: m.scroll, buttons: m.buttons });
         expect(m.kind, `${surface} ${swapped} ${width}`).toBe("live");
-        expectFollowsRightCell(m, swapped);
-        expectFits(m);
+        /*
+          600、换过位置：协作栏在中间、拿的是右边那一格让剩下的那一截（600 − 图标栏 68 − 列表栏 240 − 右边那一格 292 = 0），挤成 0 宽、糊上
+          （「显示不下，拖宽就恢复」）——~~胶囊条照样跟着右边那一格量得出来~~：作者 11-14 批的左侧导航把胶囊条挪进了协作栏最上面那一行，
+          协作栏糊着时它也在糊里面，量它的宽没有意义。这一格只断：有一块糊着（协作栏）、页面不横滚。别的宽度、没换过的 600 照旧全量。
+        */
+        if (width === 600 && swapped) {
+          expect(await page.locator("[data-squeezed]").count(), `${surface} 换过 600：协作栏该糊着`).toBeGreaterThan(0);
+          expect(m.scroll, JSON.stringify(m)).toBeLessThanOrEqual(m.inner);
+        } else {
+          expectFollowsRightCell(m, swapped);
+          expectFits(m);
+        }
         if (width === 600) await shoot(page, `${surface === "创作" ? "write" : surface === "故事计划" ? "plan" : "world"}-7-${swapped ? "swapped" : "plain"}-600.png`);
       }
     }

@@ -69,7 +69,7 @@ async function headBand(page: Page) {
  */
 async function expectNavOnlyInCard(page: Page) {
   await expect(page.getByRole("group", { name: "live mode 导航" })).toHaveCount(1);
-  await expect(page.locator("[data-subtitle-row]").getByRole("group", { name: "live mode 导航" })).toHaveCount(1);
+  await expect(page.locator("[data-collab-head]").getByRole("group", { name: "live mode 导航" })).toHaveCount(1);
   await expect(page.locator("[data-live-panel] [data-live-count]")).toHaveCount(0);
 }
 
