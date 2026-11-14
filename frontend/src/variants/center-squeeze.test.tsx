@@ -336,7 +336,8 @@ describe("故事计划、世界观：按那一块自己的宽度糊，中间、�
     return [...row.children].find((child) => child !== collab()) as HTMLElement;
   }
 
-  it("故事计划页没换位置：四个视图各按自己那一块的数糊整个中间那一格（左栏一起），底栏挪去右边；拉回来恢复", () => {
+  // ~~糊整个中间那一格（左栏一起）~~：作者 11-14 批的左侧导航，各页左栏住进了常驻的列表栏，不在中间那一格里，糊不到它。
+  it("故事计划页没换位置：四个视图各按自己那一块的数糊整个中间那一格（左栏在列表栏里、不糊），输入框不挪；拉回来恢复", () => {
     mount("plan");
     for (const view of PLAN_VIEWS) {
       fireEvent.click(screen.getByRole("button", { name: view.tab }));
@@ -354,7 +355,7 @@ describe("故事计划、世界观：按那一块自己的宽度糊，中间、�
       expect(collab(), view.tab).toContainElement(bar());
       expect(bar().closest("[inert]"), view.tab).toBeNull();
       expect(separator().closest("[inert]")).toBeNull();
-      if (view.rail !== null) expect(screen.getByRole("complementary", { name: view.rail }).closest("[inert]")).toBe(center);
+      if (view.rail !== null) expect(screen.getByRole("complementary", { name: view.rail }).closest("[inert]"), `${view.tab}：左栏被糊进去了`).toBeNull();
 
       resize(pane, view.min + 200);
       isClear(center);

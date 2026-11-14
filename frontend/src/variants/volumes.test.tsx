@@ -299,13 +299,14 @@ describe("故事计划 · 大纲 · 卷可以折叠", () => {
 });
 
 describe("故事计划 · 大纲 · 左边那条快速道", () => {
-  it("一卷一颗胶囊、一条标题，卷底下的章各一行", () => {
+  // ~~一卷一颗胶囊、一条标题~~：作者 11-14 批的左侧导航，上面那排卷胶囊并进了分组标题（单子「原来顶上那排卷的小标签改成分组」），一卷一条标题。
+  it("一卷一条分组标题（~~上面另有一颗胶囊~~），卷底下的章各一行", () => {
     openOutlinePane();
 
-    // 胶囊和标题同名，一卷两颗：上面那排一颗，下面那棵树的抬头一颗。
+    // 一卷一颗：树里那一组的标题（点下去做的就是原来那颗胶囊做的事，同一个 `pickVolume`）。
     expect(
       within(rail()).getAllByRole("button", { name: "卷一 · 青绫" }),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
     expect(
       within(rail()).getByRole("button", { name: "第1章 入司" }),
     ).toBeInTheDocument();
@@ -413,13 +414,17 @@ describe("故事计划 · 大纲 · 左边那条快速道", () => {
     ).toBeInTheDocument();
   });
 
-  /** 一个卷一个章都没有的包不画这条道：一条空的快速道比没有更像坏了。 */
-  it("包里什么都没有的时候整条不画", () => {
+  /*
+    ~~一个卷一个章都没有的包不画这条道：一条空的快速道比没有更像坏了。~~——作者 11-14 批的左侧导航：列表栏常驻、七页一个骨架，这一栏照样在（页名
+    「大纲」+「＋ 新增卷」），清单那一截只说一句「还没有卷和章。」——说清是空的，不像坏了；中间那一长句不在这里重复。
+  */
+  it("包里什么都没有：这一栏照样在，只说一句「还没有卷和章。」，一卷一章都不画", () => {
     openOutlinePane({ ...work, volumes: [], chapters: [] });
 
-    expect(
-      screen.queryByRole("complementary", { name: "卷与章" }),
-    ).toBeNull();
+    const lane = screen.getByRole("complementary", { name: "卷与章" });
+    expect(within(lane).getByText("还没有卷和章。")).toBeInTheDocument();
+    expect(within(lane).getByRole("button", { name: "新增卷" })).toBeInTheDocument();
+    expect(lane.querySelector("section")).toBeNull();
   });
 });
 

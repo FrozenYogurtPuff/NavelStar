@@ -1641,15 +1641,14 @@ function StructureTree({
                 }`}
               >
                 <Caret open={!foldedVolumes.has(bucket.key)} className="text-[#d79a35]" />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="flex min-w-0 items-baseline gap-1.5">
-                    <span className="truncate text-[11.5px] font-semibold text-[#6b6058]">
-                      {bucket.title}
-                    </span>
-                    <span className="shrink-0 text-[11.5px] text-[#a1968b]">{bucket.chapters.length} 章</span>
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate text-[11.5px] font-semibold text-[#6b6058]">
+                    {bucket.title}
                   </span>
                   <OutlinePreview outline={bucket.volume?.outline ?? ""} layers={liveLayers} side={rowPreviewSide} />
                 </span>
+                {/* 「N 章」（骨架的分组标题带条数，作者 11-14 批的左侧导航）：摆在卷名那一格外面、紧跟着它，卷名那一格里照旧只有卷名和纲目那一行。 */}
+                <span className="mr-auto shrink-0 self-start text-[11.5px] leading-[1.6] text-[#a1968b]">{bucket.chapters.length} 章</span>
               </button>
               {/* 「未分卷」是一个虚构的分组、不是一个卷：它没有大纲，也就没有
                   「去改它的大纲」这个地方可以跳。这里判的是 `bucket.volume`，
