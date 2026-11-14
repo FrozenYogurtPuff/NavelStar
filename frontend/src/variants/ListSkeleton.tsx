@@ -36,12 +36,14 @@ export function ListAction({ children, className = "", ...rest }: ComponentProps
   );
 }
 
-/** 搜索 / 筛选框：放大镜、输入框、右边可选的键帽（「⌘K」这一类）。 */
+/**
+ * 搜索 / 筛选框：放大镜、输入框。~~右边可选的键帽（「⌘K」这一类）~~：快捷键只在创作页「搜索全书」那一颗上（它是按钮、自己印 `accelLabel`），
+ * 别的页这一格没有接键，不印——印着按了没反应（09-29 修过的「印着 ⌘ K 却没接键」）。
+ */
 export function ListSearch({
-  shortcut,
   className = "",
   ...input
-}: ComponentPropsWithoutRef<"input"> & { shortcut?: string }) {
+}: ComponentPropsWithoutRef<"input">) {
   return (
     <label
       data-list-search=""
@@ -49,11 +51,6 @@ export function ListSearch({
     >
       <Glyph name="search" className="text-[14px]" />
       <input {...input} className="min-w-0 flex-1 bg-transparent text-[#4d4540] outline-none placeholder:text-[#a1968b]" />
-      {shortcut !== undefined && (
-        <kbd className="ml-auto rounded-[5px] border border-b-2 border-[#e1d8ce] bg-white px-1 font-sans text-[10.5px] leading-[15px] text-[#81766d]">
-          {shortcut}
-        </kbd>
-      )}
     </label>
   );
 }

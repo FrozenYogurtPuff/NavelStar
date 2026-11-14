@@ -1896,7 +1896,8 @@ function WorldWorkbench() {
   const listBody = (
     <>{/*
                 七页同一个骨架（作者 11-14 批的左侧导航，`ListSkeleton.tsx`）：~~搜索框在最上面、底下一行「＋ 新建」和「≡」~~ → 页名（设定卡 / 参考资料）+
-                主按钮「＋ 新建设定 / 新建参考资料」+「≡」、搜索框（键帽「⌘K」）、「分类 / 卡片」分段、清单。
+                主按钮「＋ 新建设定 / 新建参考资料」+「≡」、搜索框、「分类 / 卡片」分段、清单。搜索框**不画键帽**（~~「⌘K」~~）：⌘K 只在创作页接着
+                （开「搜索全书」，`VariantAWrite.tsx`「按钮在哪儿、键就在哪儿」），这里印上它按了没反应——09-29 修过的就是「印着 ⌘ K 却没接键」。
                 「＋ 新建」2026-09-20 从右栏那一节搬到这里（作者：「即，最左侧侧边栏添加「+ 新建」」）。**建完就选中它**——右边那一栏画的是「正开着的
                 那一条」，不选中的话作者按完这颗按钮屏幕上什么都不会变，他会以为没建出来。两侧各建各的，按当前这一格是设定还是资料分。
                 分类那一段不摆这一颗：「＋ 新建」建的是卡，分类在两组各自的「＋ 新建分类」里建（一个分类要先说是概念的还是关系的）。
@@ -1926,7 +1927,7 @@ function WorldWorkbench() {
                     <TinyButton className="h-[26px] w-[26px] rounded-[7px] p-0 text-[#8b5716]"><Glyph name="filter" /></TinyButton>
                   </span>
                 }
-              /><ListSearch aria-label="搜索设定与参考资料" placeholder="搜索设定与参考资料" shortcut="⌘K" value={query} onChange={(event) => setQuery(event.target.value)} />{session.worldPane === "setting" && <ListSegments kind="tabs" label="设定" options={SETTING_SEGMENTS} value={settingSegment} onChange={openSegment} />}<div data-world-list="" className="flex flex-col gap-[2px]">{session.worldPane === "setting" ? (settingSegment === "category" ? <CategoryList currentWork={currentWork} query={query} /> : <CardList currentWork={currentWork} query={query} />) : <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark, session.liveRecalled !== null) ?? liveChangedLabel(mark, ["title", "useWhen"]); return <Fragment key={item.id}>{/*
+              /><ListSearch aria-label="搜索设定与参考资料" placeholder="搜索设定与参考资料" value={query} onChange={(event) => setQuery(event.target.value)} />{session.worldPane === "setting" && <ListSegments kind="tabs" label="设定" options={SETTING_SEGMENTS} value={settingSegment} onChange={openSegment} />}<div data-world-list="" className="flex flex-col gap-[2px]">{session.worldPane === "setting" ? (settingSegment === "category" ? <CategoryList currentWork={currentWork} query={query} /> : <CardList currentWork={currentWork} query={query} />) : <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark, session.liveRecalled !== null) ?? liveChangedLabel(mark, ["title", "useWhen"]); return <Fragment key={item.id}>{/*
                     删除从右栏那一节搬到**每一行自己身上**（作者 2026-09-20：「移动到
                     已有条目上hover有删除按钮」）。照的是这一页设定那一侧早就有的那一套
                     （`SettingList` 的 `row`，`:1997`）：行本身是跳转，×  是它的**兄弟
