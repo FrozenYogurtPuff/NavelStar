@@ -2,7 +2,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 
 import { startFakeChatProvider, type ChatSeen, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { openSettingsCategory, railItem, settingsPage } from "./lib/nav";
 
 /**
  * 写作守则的适用范围（作者 10-21 使用意见第 8 条：「可以加一个适用范围字段，然后定向注入」；CONTROL 10-22 定按作者发这一轮时在哪一页带）：
@@ -68,9 +68,8 @@ async function useFakeModel(world: World, provider: FakeChatProvider) {
 }
 
 async function openRules(page: Page): Promise<Locator> {
-  await railItem(page, "设置").click();
-  const settings = page.getByRole("dialog", { name: "项目设置" });
-  await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "写作守则" }).click();
+  // ~~作品菜单 →「项目设置」框 → 左边那一类~~：设置是图标栏里的一页（作者 11-15），换到设置页、点列表栏里那一类。
+  const settings = await openSettingsCategory(page, "写作守则");
   return settings;
 }
 
@@ -108,11 +107,11 @@ test("守则勾上「正文」：刷新还在、在「正文」那一组；创�
   await expect(scopes().getByRole("button", { name: "正文", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(settings.getByRole("region", { name: "写作守则 · 正文" }).locator('[data-rule-row="rule-text"]')).toBeVisible();
   await expect(settings.getByRole("region", { name: "写作守则 · 全部" }).locator('[data-rule-row="rule-all"]')).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(settings).toHaveCount(0);
+  // ~~按 Esc 关设置框~~：设置是一页，点图标栏「正文」离开它。
 
   // ③ 创作页发一轮：开场里这一条是全文（标着只对正文），全部那一条照旧全文。
   await railItem(page, "正文").click();
+  await expect(settingsPage(page)).toHaveCount(0);
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const writing = await send(page, provider, "看看这一章");
   expect(writing.userText).toContain(`rule-text · （只对正文）${TEXT_ONLY}`);

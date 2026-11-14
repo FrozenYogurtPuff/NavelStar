@@ -6,7 +6,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { readSettingsFile } from "./lib/settingsFile";
 import type { World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { openSettingsCategory, railItem, settingsPage } from "./lib/nav";
 
 /**
  * 服务商档案的「协议」——真后端那一头（作者 2026-10-05：「需要支持 anthropic 格式的 api，在编辑 provider 的时候加个
@@ -56,9 +56,8 @@ function onDisk(world: World, id: string): StoredProfile {
 
 /** 作品菜单 →「项目设置」→ 左边「模型」。 */
 async function openModelSettings(page: Page): Promise<Locator> {
-  await railItem(page, "设置").click();
-  const settings = page.getByRole("dialog", { name: "项目设置" });
-  await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "模型", exact: true }).click();
+  // ~~作品菜单 →「项目设置」框 → 左边那一类~~：设置是图标栏里的一页（作者 11-15），换到设置页、点列表栏里那一类。
+  const settings = await openSettingsCategory(page, "模型");
   return settings;
 }
 
@@ -160,7 +159,7 @@ test("协议：编辑切成 Anthropic、没存就拉列表（请求体带 anthro
   await expect(mark(RELAY.name)).toHaveAttribute("data-mark", "claude");
   await expect(mark(OFFICIAL.name)).toHaveAttribute("data-mark", "openai");
   await expect(settings.getByText(/Anthropic 填|中转站给的地址|一般以 \/v1 结尾/)).toHaveCount(0);
-  await shoot(settings, page, "1-view.png");
+  await shoot(settingsPage(page), page, "1-view.png");
 
   await editProfile().click();
   await expect(radio("Anthropic")).toBeEnabled();
@@ -171,7 +170,7 @@ test("协议：编辑切成 Anthropic、没存就拉列表（请求体带 anthro
   */
   await expect(settings.getByText(/Anthropic 填|中转站给的地址|一般以 \/v1 结尾/)).toHaveCount(0);
   await expect(settings.getByLabel("Base URL", { exact: true })).toHaveAttribute("placeholder", "https://api.example.com");
-  await shoot(settings, page, "2-edit.png");
+  await shoot(settingsPage(page), page, "2-edit.png");
   await settings.getByRole("button", { name: "取消", exact: true }).click();
   await expect(editProfile()).toBeVisible();
 

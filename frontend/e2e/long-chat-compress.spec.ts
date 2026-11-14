@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { railItem, settingsArea, settingsPage } from "./lib/nav";
 
 /**
  * 长对话第二步（EXP-BATCH13 单 33 ④ 提示、⑤ 压缩，作者 11-10 批；合同 `contracts/long-chat-2.json`；单子 `orders/order-fe-long-chat.md` 第二步）。
@@ -540,8 +540,9 @@ test("窗口被请求超长调低（learned）后：不提示压缩，说窗口�
   await shoot(page, sidebar(page), "cf-2-tight-window.png");
 
   await tightNote(page).getByRole("button", { name: "前往设置", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "项目设置" });
-  await expect(settings).toBeVisible();
+  // ~~开「项目设置」框~~：换到设置页（作者 11-15），落在「模型」那一类、滚到上下文窗口那一节。
+  const settings = settingsArea(page);
+  await expect(settingsPage(page)).toBeVisible();
   const section = settings.locator("[data-context-windows][data-settings-landed]");
   await expect(section).toBeVisible({ timeout: 15_000 });
   await expect(section).toBeInViewport();
@@ -549,7 +550,7 @@ test("窗口被请求超长调低（learned）后：不提示压缩，说窗口�
   const row = section.locator('[data-context-window="model-a"]');
   await expect(row).toContainText(`${limitText} token`);
   await expect(row).toContainText("请求超长，已自动调低");
-  await shoot(page, settings, "cf-3-tight-window-settings.png");
+  await shoot(page, settingsPage(page), "cf-3-tight-window-settings.png");
 });
 
 test("手动点「压缩」、没有能压的轮次：就说「暂无可压缩的轮次：之前的对话内容还不多。」，不带「压缩未完成：」前缀、平常说明的颜色", async ({ page, world, provider }) => {

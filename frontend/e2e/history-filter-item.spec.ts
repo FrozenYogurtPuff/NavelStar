@@ -3,14 +3,14 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { historyPage, openBookHistory, railItem } from "./lib/nav";
 
 /**
  * 历史版本面板两处 + 设定卡虚线框里的时间点（作者 11-14，单子 order-history-tabs-item-filter；附图 ref/history-tabs-item-1114.png）。真后端、样书。
  *
- * 1. 筛选那一行：章名很长时「全部」「删除」「手动保存」完整显示、「本章 · 章名」只省略章名（默认宽度一行摆下；窗口最窄时「本章」那一颗换到第二行）。
+ * 1. 筛选那一行：「全部」「手动保存」「删除」完整显示、一行摆下（~~「本章 · 章名」只省略章名、最窄时换到第二行~~：作者 11-15 拿掉了「本章」那一档）。
  *    jsdom 不排版，宽度在这里真量（`scrollWidth ≤ clientWidth`）。
- * 2. 此项历史只列有变化的版本：沈砚跨四份只改过一次 → 只剩「此版本修改」那一行和「最早的版本」那一行；一张没进过任何版本的新卡 → 那一句。
+ * 2. 此项历史只列有变化的版本：沈砚跨四份只改过一次 → 只剩「改了…」那一张和「最早的版本」那一张（11-15 起在历史页单项那一半）；一张没进过任何版本的新卡 → 那一句。
  * 3. 补：卡此刻不在场时虚线框里的时间点能点——尚未登场点登场时间、已经退场点退场时间，正在看的那一刻移过去，虚线框换成那一刻的描述。
  *
  * 截图在仓库的 `.tmp/history-filter-item/`（`VITE_AGENTATION=off` 由 `lib/world.ts` 起 vite 时带上）。不读 ./data。
@@ -52,10 +52,9 @@ const setText = (world: World, id: string, text: string) => api(world, "PUT", `/
 const setDescription = (world: World, text: string) => api(world, "PUT", "/cards/concept/k1/text", { timePointId: null, text });
 
 async function openHistory(page: Page): Promise<Locator> {
-  if ((await page.getByRole("button", { name: "查看历史版本" }).count()) === 0) await railItem(page, "正文").click();
-  await page.getByRole("button", { name: "查看历史版本" }).click();
-  const history = page.getByRole("dialog", { name: "历史版本" });
-  await expect(history).toBeVisible();
+  // ~~正文按钮条 ▤「查看历史版本」开面板~~：▤ 换成「本章历史」（落到单项 · 这一章，作者 11-15）；看版本列表从图标栏「历史」进「全书」。
+  const history = await openBookHistory(page);
+  await expect(historyPage(page)).toBeVisible();
   return history;
 }
 
@@ -108,18 +107,12 @@ async function shoot(page: Page, target: Locator, name: string, maxHeight = 900)
 // 1. 筛选那一行
 // ---------------------------------------------------------------------------
 
-const LONG_TITLE = "青绫纸从北衙内库一路流到巡夜司案头的那一夜";
+type Tab = { text: string; title: string; scroll: number; client: number; left: number; right: number; top: number };
 
-type Tab = { text: string; title: string; scroll: number; client: number; left: number; right: number; top: number; prefix: number };
-
-/** 量四颗：字有没有被截（`scrollWidth > clientWidth`）、在哪一行、「本章 · …」要多宽（按那一颗的字体量）。 */
+/** 量那几颗：字有没有被截（`scrollWidth > clientWidth`）、在哪一行。 */
 async function measureTabs(group: Locator): Promise<{ tabs: Tab[]; group: { left: number; right: number; scroll: number; client: number } }> {
   return group.evaluate((element) => {
-    const canvas = document.createElement("canvas").getContext("2d")!;
     const tabs = Array.from(element.querySelectorAll<HTMLButtonElement>("button")).map((button) => {
-      const style = getComputedStyle(button);
-      canvas.font = style.font;
-      const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
       const rect = button.getBoundingClientRect();
       return {
         text: button.textContent ?? "",
@@ -129,7 +122,6 @@ async function measureTabs(group: Locator): Promise<{ tabs: Tab[]; group: { left
         left: rect.left,
         right: rect.right,
         top: Math.round(rect.top),
-        prefix: canvas.measureText("本章 · …").width + padding,
       };
     });
     const rect = element.getBoundingClientRect();
@@ -137,46 +129,24 @@ async function measureTabs(group: Locator): Promise<{ tabs: Tab[]; group: { left
   });
 }
 
-function expectRow(measured: Awaited<ReturnType<typeof measureTabs>>, label: string) {
-  const { tabs, group } = measured;
-  expect(tabs.map((tab) => tab.text)).toEqual(["全部", "删除", "手动保存", `本章 · ${label}`]);
-  for (const tab of tabs.slice(0, 3)) expect(tab.scroll, `「${tab.text}」被截了`).toBeLessThanOrEqual(tab.client);
-  const chapter = tabs[3];
-  expect(chapter.title).toBe(`本章 · ${label}`);
-  // 章名长到摆不下：省略的只是尾巴——「本章 · …」那一截摆得下。
-  expect(chapter.scroll).toBeGreaterThan(chapter.client);
-  expect(chapter.client + 1).toBeGreaterThanOrEqual(chapter.prefix);
-  // 四颗都在那块底色里，不溢出去。
-  expect(group.scroll).toBeLessThanOrEqual(group.client);
-  for (const tab of tabs) {
-    expect(tab.left).toBeGreaterThanOrEqual(group.left - 0.5);
-    expect(tab.right).toBeLessThanOrEqual(group.right + 0.5);
-  }
-}
-
-test("筛选那一行：章名很长时前三颗完整、「本章」只省略章名；窗口最窄时「本章」那一颗换到第二行", async ({ page, world }) => {
-  await api(world, "PATCH", "/chapters/c1", { title: LONG_TITLE });
+/*
+  ~~章名很长时前三颗完整、「本章 · 章名」只省略章名；窗口最窄时「本章」那一颗换到第二行~~——作者 11-15（单子 order-history-settings-pages）：「本章」那一档拿掉了
+  （并进单项 · 章），面板也不再有单栏。剩下那三颗还是作者 11-14 要的那件事：「上面四个选项卡显示不全」——三颗都完整、一行摆下、不溢出那块底色。
+*/
+test("筛选那一行：「全部」「手动保存」「删除」三颗完整显示、一行摆下，不溢出", async ({ page }) => {
   await page.goto("/");
   const history = await openHistory(page);
   const group = history.getByRole("group", { name: "筛选" });
-  const label = ((await group.locator('[data-history-filter="chapter"]').textContent()) ?? "").replace(/^本章 · /, "");
-  expect(label, "「本章」那一颗该是改过名的第 1 章").toContain(LONG_TITLE);
-
-  const wide = await measureTabs(group);
-  expectRow(wide, label);
-  // 默认宽度：一行摆下，「本章」那一颗占了剩下的宽度。
-  expect(new Set(wide.tabs.map((tab) => tab.top)).size).toBe(1);
-  expect(wide.tabs[3].right).toBeGreaterThan(wide.group.right - 4);
-  await shoot(page, history.locator('[data-history-pane="list"]'), "hf-1-filter-default.png", 260);
-
-  // 最窄：320 宽的窗口（面板单栏、列表占满）。前三颗照旧完整，「本章」那一颗换到第二行、照旧只省略章名。
-  await page.setViewportSize({ width: 320, height: 800 });
-  await expect(page.getByRole("dialog", { name: "历史版本" })).toHaveAttribute("data-layout", "single");
-  const narrow = await measureTabs(group);
-  expectRow(narrow, label);
-  expect(narrow.tabs[3].top).toBeGreaterThan(narrow.tabs[0].top);
-  expect(new Set(narrow.tabs.slice(0, 3).map((tab) => tab.top)).size).toBe(1);
-  await shoot(page, history.locator('[data-history-pane="list"]'), "hf-2-filter-narrow.png", 260);
+  const { tabs, group: box } = await measureTabs(group);
+  expect(tabs.map((tab) => tab.text)).toEqual(["全部", "手动保存", "删除"]);
+  for (const tab of tabs) expect(tab.scroll, `「${tab.text}」被截了`).toBeLessThanOrEqual(tab.client);
+  expect(new Set(tabs.map((tab) => tab.top)).size).toBe(1);
+  expect(box.scroll).toBeLessThanOrEqual(box.client);
+  for (const tab of tabs) {
+    expect(tab.left).toBeGreaterThanOrEqual(box.left - 0.5);
+    expect(tab.right).toBeLessThanOrEqual(box.right + 0.5);
+  }
+  await shoot(page, page.locator('[data-history-pane="list"]'), "hf-1-filter-default.png", 260);
 });
 
 // ---------------------------------------------------------------------------
@@ -186,13 +156,14 @@ test("筛选那一行：章名很长时前三颗完整、「本章」只省略�
 async function openCardHistory(page: Page, id: string): Promise<Locator> {
   await openCard(page, id);
   await page.locator(`[data-card-history="${id}"]`).click();
-  const view = page.getByRole("dialog", { name: "历史版本" }).locator(`[data-item-history-view="concept:${id}"]`);
+  // 换到历史页「单项」、选中那张卡，中间是它各个版本的卡片（~~面板右边那一栏 `[data-item-history-view]`~~，作者 11-15）。
+  const view = historyPage(page).locator(`[data-item-timeline="concept:${id}"]`);
   await expect(view).toBeVisible();
-  await expect(view.locator("[data-item-current]")).toBeVisible();
+  await expect(view.locator("h1")).toBeVisible();
   return view;
 }
 
-test("此项历史：沈砚跨四份只改过一次 → 只剩「此版本修改」那一行和「最早的版本」那一行", async ({ page, world }) => {
+test("此项历史：沈砚跨四个版本只改过一次 → 只剩「改了…」那一张和「最早的版本」那一张", async ({ page, world }) => {
   const c1 = await chapterText(world, "c1");
   await save(world, "第一份");
   await setText(world, "c1", `${c1}（一）`);
@@ -208,17 +179,20 @@ test("此项历史：沈砚跨四份只改过一次 → 只剩「此版本修改
 
   await page.goto("/");
   const view = await openCardHistory(page, "k1");
-  const rows = view.locator("[data-item-version]");
+  // 版本卡片（「当前 · 未保存」那一张不算：第四份之后没再改，它本来也不该在）。
+  const rows = view.locator("[data-item-card]:not([data-item-card='current'])");
+  await expect(view.locator("[data-item-card='current']")).toHaveCount(0);
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toContainText("第三份");
-  await expect(rows.nth(0).locator("[data-item-version-line]")).toHaveText("此版本修改");
+  // ~~「此版本修改」~~：卡片上那一行写改了哪几格（`itemChangeLine`）。
+  await expect(rows.nth(0).locator("[data-item-version-line]")).toHaveText(/^改了 /);
   await expect(rows.nth(1).locator("[data-item-version-line]")).toHaveText("最早的版本");
-  await expect(rows.nth(1)).toHaveAttribute("data-item-version", all[all.length - 1].versionId);
+  await expect(rows.nth(1)).toHaveAttribute("data-item-card", all[all.length - 1].versionId);
   await expect(view).not.toContainText("与上一版本相同");
   await expect(view.locator("[data-item-history-empty]")).toHaveCount(0);
   // 恢复按钮照旧：两行都有。
   await expect(view.locator("[data-item-take-back]")).toHaveCount(2);
-  await shoot(page, page.getByRole("dialog", { name: "历史版本" }), "hf-3-item-history-filtered.png");
+  await shoot(page, page.locator("[data-workbench]"), "hf-3-item-history-filtered.png");
 });
 
 test("此项历史：一张没进过任何版本的新卡 → 一行都不剩，说一句「历史版本中还没有这一项。」", async ({ page, world }) => {
@@ -228,9 +202,10 @@ test("此项历史：一张没进过任何版本的新卡 → 一行都不剩，
   await page.goto("/");
   const view = await openCardHistory(page, id);
   await expect(view.locator("[data-item-history-empty]")).toHaveText("历史版本中还没有这一项。");
-  await expect(view.locator("[data-item-version]")).toHaveCount(0);
-  await expect(view.locator("[data-item-current]")).toHaveText("当前：新来的人");
-  await shoot(page, page.getByRole("dialog", { name: "历史版本" }), "hf-4-item-history-empty.png", 420);
+  await expect(view.locator("[data-item-card]")).toHaveCount(0);
+  // ~~「当前：新来的人」那一行~~：抬头就是它的名字。
+  await expect(view.locator("h1")).toHaveText("新来的人");
+  await shoot(page, page.locator("[data-workbench]"), "hf-4-item-history-empty.png", 420);
 });
 
 // ---------------------------------------------------------------------------

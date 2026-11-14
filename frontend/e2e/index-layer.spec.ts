@@ -1,7 +1,7 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startOrganizerWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { openSettingsCategory, railItem, settingsPage } from "./lib/nav";
 
 /**
  * 设置里的索引层（作者 10-26：「添加一个整理模型，在设置里需要指定。整理出来的内容用户能翻看，但是目前仅只读即可，也要显示进度」；「整理模型
@@ -77,9 +77,8 @@ async function indexedBook(world: World, provider: FakeChatProvider) {
 
 /** 作品菜单 →「项目设置」→ 左边「模型」，回「索引层」那一节。 */
 async function openIndexSection(page: Page): Promise<{ settings: Locator; section: Locator }> {
-  await railItem(page, "设置").click();
-  const settings = page.getByRole("dialog", { name: "项目设置" });
-  await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "模型", exact: true }).click();
+  // ~~作品菜单 →「项目设置」框 → 左边那一类~~：设置是图标栏里的一页（作者 11-15），换到设置页、点列表栏里那一类。
+  const settings = await openSettingsCategory(page, "模型");
   const section = settings.locator("[data-index-layer-section]");
   await expect(section.locator("[data-organizer-progress-line]")).toBeVisible();
   return { settings, section };
@@ -147,7 +146,7 @@ test("指定索引模型 → 进度从 0 走到全部 → 翻看里看得到摘�
   // 点关键事件「第 1—2 段」：翻看那一窗、设置框都关，正文切到第 3 章，滚到第 1—2 段（同回复里段落链接那一套）。
   await detail.getByRole("list", { name: "关键事件" }).getByRole("button", { name: "第 1—2 段", exact: true }).click();
   await expect(viewer).toBeHidden();
-  await expect(settings).toBeHidden();
+  await expect(settingsPage(page)).toBeHidden();
   await expect(editor(page)).toContainText(CHAPTER3[0]);
   await expect(page.locator("[data-paragraph-jump]")).toHaveAttribute("data-paragraph-jump", span(CHAPTER3, 1, 2));
 });

@@ -10,7 +10,7 @@ import {
   readWorkFromDisk,
 } from "./lib/db";
 import { proposeDescriptionChange } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { historyPage, openBookHistory, railItem } from "./lib/nav";
 
 /**
  * 丙 #5：**`before_apply` 真实应用变更集整链**。
@@ -233,10 +233,9 @@ test("在浏览器里点「应用」，磁盘上多出的那个点存的是应�
   expect(inSnapshot?.description).toBe(before);
 
   // 五、打开「历史版本」：那一行的名字带着这一条的摘要，名字后面照旧是「应用前」那枚小签。
-  await railItem(page, "更多").click();
-  await page.getByRole("button", { name: "历史版本…" }).click();
-  const history = page.getByRole("dialog", { name: "历史版本" });
-  await expect(history).toBeVisible();
+  // ~~「更多」→「历史版本…」开面板~~：历史是图标栏里的一页（作者 11-15），进「全书」那一半。
+  const history = await openBookHistory(page);
+  await expect(historyPage(page)).toBeVisible();
   const row = history.locator(`[data-version-id="${points[0]!.id}"]`);
   await expect(row.locator("[data-row-title]")).toHaveText(`应用变更前 · 设定卡「${cardTitle}」`);
   await expect(row).toContainText("应用前");

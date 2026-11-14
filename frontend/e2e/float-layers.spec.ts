@@ -5,7 +5,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
 import { openContextCard } from "./lib/contextCard";
-import { railItem } from "./lib/nav";
+import { openMore, railItem } from "./lib/nav";
 
 /**
  * 浮窗压在谁上面、在谁下面（CONTROL 09-30：「浮窗是作者自己摆的，它压在页面上这些常驻的浮层上面（协作栏、live 胶囊、浮窗按钮、
@@ -240,22 +240,24 @@ test("浮窗压在胶囊条和底部协作栏上面：↗ 和缩放角那一点�
   expect(await topmostIs(page, onHead, `[data-float-window="${id}"]`)).toBe("yes");
 });
 
-/** 作品菜单 →「项目设置」开设置框；交回那个框。 */
-async function openSettings(page: Page): Promise<Locator> {
-  await railItem(page, "设置").click();
-  const settings = page.getByRole("dialog");
-  await expect(settings).toBeVisible();
-  return settings;
+/**
+ * 开一个模态框；交回那个框。~~作品菜单 →「项目设置」开设置框~~——作者 11-15「设置也做成全局页面吧」：书里的设置是一页、不弹框了。模态框那一层换成
+ * 「更多」→「导出 / 导入作品包…」那一个（同一层 `LAYER.modal`，同一种遮罩），问的还是「模态框压在浮窗上」。
+ */
+async function openModal(page: Page): Promise<Locator> {
+  await openMore(page, "导出 / 导入作品包…");
+  const modal = page.getByRole("dialog", { name: "导出 / 导入作品包" });
+  await expect(modal).toBeVisible();
+  return modal;
 }
 
-/** Esc 关设置框；开框时作品菜单不收（关框时焦点还回那一行，见 `VariantA` 那一段），自己收掉——它盖着右栏上头。 */
-async function closeSettings(page: Page, settings: Locator) {
-  await page.keyboard.press("Escape");
-  await expect(settings).toBeHidden();
-  // ~~关框时作品菜单还开着，自己收掉~~：作者 11-14 批的左侧导航，「设置」是图标栏里一项、不在菜单里，关了框没有要收的。
+/** 点框上的关闭（~~Esc 关设置框~~）。 */
+async function closeModal(page: Page, modal: Locator) {
+  await modal.getByRole("button", { name: "关闭导出 / 导入作品包" }).click();
+  await expect(modal).toBeHidden();
 }
 
-test("临时弹出的东西压在浮窗上：设置框、选择框（同一处）、浮窗按钮悬停出来的列表、顶栏作品菜单", async ({ page }) => {
+test("临时弹出的东西压在浮窗上：模态框（作品包）、选择框（同一处）、浮窗按钮悬停出来的列表、顶栏作品菜单", async ({ page }) => {
   const world = await startSampleWorld();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
@@ -280,11 +282,11 @@ test("临时弹出的东西压在浮窗上：设置框、选择框（同一处�
   expect(await topmostIs(page, reveal, ownReveal)).toBe("yes");
   expect(await topmostIs(page, corner, ownCorner)).toBe("yes");
 
-  // —— 设置框（模态框）：那两点上最上面的是它那一层。——
-  let settings = await openSettings(page);
-  expect(await dialogLayerOnTop(page, settings, reveal)).toBe("yes");
-  expect(await dialogLayerOnTop(page, settings, corner)).toBe("yes");
-  await closeSettings(page, settings);
+  // —— 模态框（~~设置框~~，11-15 起换成作品包那一个）：那两点上最上面的是它那一层。——
+  let modal = await openModal(page);
+  expect(await dialogLayerOnTop(page, modal, reveal)).toBe("yes");
+  expect(await dialogLayerOnTop(page, modal, corner)).toBe("yes");
+  await closeModal(page, modal);
 
   // —— 选择框（`PickerHost`）：从「上下文」里「＋ 添加正文」开。——
   // 「上下文」那张卡（作者 11-14 · B 起默认收成输入框上面一排标签）：进正在说的那一条、点「共 N 项」摊开（`lib/contextCard.ts`）。
@@ -330,7 +332,7 @@ test("临时弹出的东西压在浮窗上：设置框、选择框（同一处�
   await page.mouse.move(REST.x, REST.y);
   expect(await box(win)).toEqual(home);
 
-  // —— 截图：往左拉宽（拖左边，右沿、底边不动），设置框开着时窗口左半截露在遮罩底下，看得出框压着它。宽过 520 之后卡片顶上那一条换成宽的
+  // —— 截图：往左拉宽（拖左边，右沿、底边不动），模态框开着时窗口左半截露在遮罩底下，看得出框压着它。宽过 520 之后卡片顶上那一条换成宽的
   // 那一种（↗ 前面多出「在主界面打开」几个字），↗ 往左挪了一截——重新量一次，还在顶上正中那一带；缩放角不动。——
   const edge = center(await box(win.locator('[data-float-resize="left"]')));
   await drag(page, edge, { x: edge.x - 360, y: edge.y });
@@ -341,12 +343,12 @@ test("临时弹出的东西压在浮窗上：设置框、选择框（同一处�
   reveal = center(await box(revealOf(win)));
   expect(Math.abs(reveal.x - revealBefore.x)).toBeLessThan(60);
   expect(await topmostIs(page, reveal, ownReveal)).toBe("yes");
-  settings = await openSettings(page);
-  expect(await dialogLayerOnTop(page, settings, reveal)).toBe("yes");
-  expect(await dialogLayerOnTop(page, settings, corner)).toBe("yes");
+  modal = await openModal(page);
+  expect(await dialogLayerOnTop(page, modal, reveal)).toBe("yes");
+  expect(await dialogLayerOnTop(page, modal, corner)).toBe("yes");
   await page.mouse.move(1300, 450);
   await page.screenshot({ path: resolve(SHOTS, "2-modal-over-float.png"), animations: "disabled" });
-  await closeSettings(page, settings);
+  await closeModal(page, modal);
 
   /*
     —— 「更多」弹出来的菜单（~~顶栏「作品菜单」，窗口挪到右上角~~）：作者 11-14 批的左侧导航，「更多」在图标栏左下、菜单往右弹、往上长。先看菜单

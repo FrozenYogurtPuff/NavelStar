@@ -5,7 +5,7 @@ import type { Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
 import { seedHistory, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { historyPage, openBookHistory, railItem } from "./lib/nav";
 
 /**
  * 「历史版本」面板重做（H2a，作者 2026-09-30）在真浏览器里的样子。
@@ -35,10 +35,9 @@ async function waitSaved(page: Page) {
 }
 
 async function openFromMenu(page: Page): Promise<Locator> {
-  await railItem(page, "更多").click();
-  await page.getByRole("button", { name: "历史版本…" }).click();
-  const history = page.getByRole("dialog", { name: "历史版本" });
-  await expect(history).toBeVisible();
+  // ~~「更多」→「历史版本…」开面板~~：历史是图标栏里的一页（作者 11-15），进「全书」那一半。
+  const history = await openBookHistory(page);
+  await expect(historyPage(page)).toBeVisible();
   return history;
 }
 
@@ -116,7 +115,7 @@ function seedSeveralDays(now: Date) {
   ];
 }
 
-test("从正文按钮条 ▤ 打开 → 手动保存（默认名）→ 新行选中 → 选更早那一份 → 还原 → 面板还开着、多出「还原前」、那句话在", async ({
+test("从图标栏「历史」进全书（~~正文按钮条 ▤ 打开~~）→ 手动保存（默认名）→ 新行选中 → 选更早那一份 → 还原 → 还在历史页上、多出「还原前」、那句话在", async ({
   page,
 }) => {
   await page.goto("/");
@@ -127,22 +126,19 @@ test("从正文按钮条 ▤ 打开 → 手动保存（默认名）→ 新行选
   await manuscript.pressSequentially(FIRST);
   await waitSaved(page);
 
-  // 从正文按钮条 ▤ 打开（不是作品菜单那一项）。
-  await page.getByRole("button", { name: "查看历史版本" }).click();
-  const history = page.getByRole("dialog", { name: "历史版本" });
-  await expect(history).toBeVisible();
+  // ~~正文按钮条 ▤「查看历史版本」开面板~~：▤ 换成「本章历史」（落到单项 · 这一章，作者 11-15）；看版本列表从图标栏「历史」进「全书」。
+  const history = await openBookHistory(page);
+  await expect(historyPage(page)).toBeVisible();
 
-  // 1440×900：模态 min(1040, 100vw − 48) × min(760, 100vh − 48) = 1040 × 760，两栏：左边列表 360、右边详情紧挨着。
-  const box = await history.boundingBox();
-  const list = await history.locator("[data-history-pane='list']").boundingBox();
+  /*
+    ~~1440×900：模态 min(1040, 100vw − 48) × min(760, 100vh − 48) = 1040 × 760，两栏：左边列表 360、右边详情紧挨着~~——历史 11-15 起是一页（作者「和其它按钮
+    层次一样，不要modal了」）：列表那一截在左边列表栏里（同各页的骨架），详情在中间那一块，在它右边、不叠着、够宽。1440 / 1280 不挤另守在 `left-rail.spec.ts`。
+  */
+  const list = await page.locator("[data-history-pane='list']") /* 列表栏那一截本身（`historyArea` 的一个根，往里找找不到它自己） */.boundingBox();
   const detail = await history.locator("[data-history-pane='detail']").boundingBox();
-  if (box === null || list === null || detail === null) throw new Error("面板或两栏没画出来");
-  expect(Math.round(box.width)).toBe(1040);
-  expect(Math.round(box.height)).toBe(760);
-  expect(Math.round(list.width)).toBe(360);
-  expect(Math.round(detail.x)).toBe(Math.round(list.x + list.width));
+  if (list === null || detail === null) throw new Error("列表那一截或详情没画出来");
+  expect(detail.x).toBeGreaterThanOrEqual(list.x + list.width - 1);
   expect(detail.width).toBeGreaterThan(600);
-  expect(Math.abs(list.y - detail.y)).toBeLessThan(1);
 
   // 第一行永远是「当前」、带「未保存」；「当天第一次改动前」在它下面。
   // 只数列表（`listbox`）里的行：详情里「只看哪一类」那个下拉框的 `<option>` 也是 option（单 31 第二步 ③）。
@@ -153,7 +149,7 @@ test("从正文按钮条 ▤ 打开 → 手动保存（默认名）→ 新行选
   await expect(earlier).toBeVisible();
 
   // 手动保存：就地展开，默认名字填好、全选着，光标在里面。
-  await history.locator("header").getByRole("button", { name: "手动保存" }).click();
+  await history.locator("[data-save-origin='header']") /* 列表栏抬头那颗「手动保存」（~~面板顶栏 header~~） */.click();
   const name = history.getByRole("textbox", { name: "版本名称" });
   await expect(name).toBeFocused();
   const label = await name.inputValue();
@@ -182,11 +178,11 @@ test("从正文按钮条 ▤ 打开 → 手动保存（默认名）→ 新行选
   const confirm = page.getByRole("dialog", { name: "还原确认" });
   await confirm.getByRole("button", { name: "还原" }).click();
 
-  // 面板还开着、确认框收了；「当前」下面多出「还原前」；那句话点名的就是那一行（名字 · 时分）。
+  // 还在历史页上（~~面板还开着~~）、确认框收了；「当前」下面多出「还原前」；那句话点名的就是那一行（名字 · 时分）。
   const status = history.getByRole("status");
   await expect(status).toContainText("已还原到「当天第一次改动前」。还原前的内容已保存为版本「还原前 · ");
   await expect(confirm).toBeHidden();
-  await expect(history).toBeVisible();
+  await expect(historyPage(page)).toBeVisible();
   const before = rows.nth(1);
   await expect(before).toContainText("还原前");
   // 认时分那一格（`data-row-clock`），不认「第一个 span」：H2b 给每一行加了摘要，名字那一行包进了一层 span，第一个 span
@@ -227,12 +223,12 @@ test("几天的历史：日期分段、抬头吸顶（量位置）、键盘走�
   await shoot(page, page, "1-split-selected.png");
 
   // 手动保存的起名框展开：截图（不存，Esc 收起）。
-  await history.locator("header").getByRole("button", { name: "手动保存" }).click();
+  await history.locator("[data-save-origin='header']") /* 列表栏抬头那颗「手动保存」（~~面板顶栏 header~~） */.click();
   await expect(history.getByRole("textbox", { name: "版本名称" })).toBeFocused();
-  await shoot(page, history, "3-save-form-open.png");
+  await shoot(page, page.locator("[data-workbench]"), "3-save-form-open.png");
   await page.keyboard.press("Escape");
   await expect(history.getByRole("textbox", { name: "版本名称" })).toBeHidden();
-  await expect(history).toBeVisible();
+  await expect(historyPage(page)).toBeVisible();
 
   /*
     吸顶：滚到一半，贴在列表顶上的那一个抬头，它所在的那一段的开头已经滚到列表顶上面去了——不吸顶的话，抬头跟着那一段的
@@ -258,7 +254,7 @@ test("几天的历史：日期分段、抬头吸顶（量位置）、键盘走�
   expect(pinned).toHaveLength(1);
   expect(pinned[0].sectionTop).toBeLessThan(-10);
   expect(pinned[0].sectionBottom).toBeGreaterThan(40);
-  await shoot(page, history, "4-sticky-heading-mid-scroll.png");
+  await shoot(page, page.locator("[data-workbench]"), "4-sticky-heading-mid-scroll.png");
 
   /*
     键盘：焦点回到列表上，↓ 一路走到底，最后那一行整个在可视区里；再 ↑ 往回走十步，那一行也在可视区里，而且没被吸在顶上的
@@ -295,43 +291,41 @@ test("几天的历史：日期分段、抬头吸顶（量位置）、键盘走�
   for (const text of texts.slice(1)) expect(text).toContain("手动");
 });
 
-test("700 宽单栏：点一行进详情、「←」回列表；键盘回车进详情、Esc 一层一层收", async ({ page, world }) => {
+/*
+  ~~「700 宽单栏：点一行进详情、「←」回列表；键盘回车进详情、Esc 一层一层收」~~——那是弹框的本事（窗口窄了框自己换成单栏）。历史 11-15 起是一页（作者「和其它
+  按钮层次一样，不要modal了」）：没有单栏 / 两栏，没有「回到列表」，Esc 不关页面（换页走图标栏）。留下的本事：窄一些的窗口（1280）列表那一截和详情都在、
+  不挤；键盘在列表上 ↓ / ↑ 走、详情跟着换；Esc 不把作者从历史页上踢走。
+*/
+test("1280 宽：列表那一截和详情都在；列表上 ↓ 选下一行、详情跟着换；Esc 不离开历史页", async ({ page, world }) => {
   const now = historyNow();
+  await page.setViewportSize({ width: 1280, height: 800 });
   await openWithHistory(page, world, seedSeveralDays(now).slice(0, 6), now);
   const history = await openFromMenu(page);
   await expect(history.getByRole("option", { name: /改结局之前/ })).toBeVisible();
-
-  // 面板开着把窗口缩到 700：面板自己换成单栏，宽度是 700 − 48。
-  await page.setViewportSize({ width: 700, height: 900 });
-  await expect(history).toHaveAttribute("data-layout", "single");
-  const box = await history.boundingBox();
-  expect(Math.round(box?.width ?? 0)).toBe(652);
-  const listPane = history.locator("[data-history-pane='list']");
+  const listPane = page.locator("[data-history-pane='list']") /* 列表栏那一截本身（`historyArea` 的一个根，往里找找不到它自己） */;
   const detailPane = history.locator("[data-history-pane='detail']");
   await expect(listPane).toBeVisible();
-  await expect(detailPane).toHaveCount(0);
-  expect(Math.round((await listPane.boundingBox())?.width ?? 0)).toBe(650);
-  await shoot(page, history, "2a-single-list.png");
+  await expect(detailPane).toBeVisible();
+  const [listBox, detailBox] = [await listPane.boundingBox(), await detailPane.boundingBox()];
+  if (listBox === null || detailBox === null) throw new Error("列表那一截或详情没画出来");
+  expect(detailBox.x).toBeGreaterThanOrEqual(listBox.x + listBox.width - 1);
+  expect(detailBox.width).toBeGreaterThan(360);
+  await shoot(page, page.locator("[data-workbench]"), "2a-1280-list-detail.png");
 
-  // 点一行进详情，列表收起；左上「←」回来，选中还在那一行。
+  // 点一行：详情换成它。焦点在列表上，↓ 选下一行，详情跟着换。
   await history.getByRole("option", { name: /改结局之前/ }).click();
   await expect(detailPane.getByRole("heading", { name: "改结局之前" })).toBeVisible();
-  await expect(listPane).toHaveCount(0);
-  await shoot(page, history, "2b-single-detail.png");
-  await history.getByRole("button", { name: "回到列表" }).click();
-  await expect(detailPane).toHaveCount(0);
-  await expect(history.getByRole("option", { name: /改结局之前/ })).toHaveAttribute("aria-selected", "true");
-
-  // 键盘：焦点回到列表上；↓ 选下一行，回车进它的详情，Esc 回列表，再 Esc 关面板。
-  await expect(history.getByRole("listbox")).toBeFocused();
+  const listbox = history.getByRole("listbox");
+  await listbox.focus();
   await page.keyboard.press("ArrowDown");
   const selected = history.locator("[role='option'][aria-selected='true']");
   const title = ((await selected.locator("[data-row-title]").textContent()) ?? "").trim();
-  await page.keyboard.press("Enter");
+  expect(title).not.toBe("改结局之前");
   await expect(detailPane.getByRole("heading", { name: title })).toBeVisible();
+  await shoot(page, page.locator("[data-workbench]"), "2b-1280-keyboard.png");
+
+  // Esc：没有框要收，历史页还在、选中不变。
   await page.keyboard.press("Escape");
-  await expect(detailPane).toHaveCount(0);
-  await expect(history).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(history).toBeHidden();
+  await expect(historyPage(page)).toBeVisible();
+  await expect(selected.locator("[data-row-title]")).toHaveText(title);
 });

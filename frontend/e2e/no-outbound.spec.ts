@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures";
-import { railItem } from "./lib/nav";
+import { openSettingsCategory, railItem, settingsPage } from "./lib/nav";
 
 /**
  * 08-21 / 08-25 两份 PRD 的那一条：**断网（没配模型）时，整个应用从打开到稳定，除了本机的前后端，
@@ -55,13 +55,13 @@ test("没配模型的整机：从打开到稳定，页面发出去的每一个�
   // `GET /search/index`~~，那一节第 2f 步删了）。
   // 「模型」圈在左边「设置分类」那一栏里认：面板里另有一颗同名的按钮（拉模型列表那一颗），
   // 不圈的话认不准是哪一颗。
-  await railItem(page, "设置").click();
-  const settings = page.getByRole("dialog", { name: "项目设置" });
-  await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "模型" }).click();
+  // ~~作品菜单 →「项目设置」框 → 左边那一类~~：设置是图标栏里的一页（作者 11-15），换到设置页、点列表栏里那一类。
+  const settings = await openSettingsCategory(page, "模型");
   await expect(settings.locator("[data-organizer-counts]")).toBeVisible();
   await expect(settings.getByText("嵌入模型")).toHaveCount(0);
-  await settings.getByRole("button", { name: "关闭项目设置" }).click();
-  await expect(settings).toBeHidden();
+  // ~~关掉设置框~~：设置是一页，回正文页。
+  await railItem(page, "正文").click();
+  await expect(settingsPage(page)).toBeHidden();
 
   // 回到正文，等网络静下来。
   await page.getByRole("textbox", { name: "章节正文" }).click();

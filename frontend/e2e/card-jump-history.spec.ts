@@ -6,7 +6,7 @@ import { expect, test as base, type Locator, type Page, type Request } from "@pl
 import { WRITE_DELAY } from "../src/api/writeDelay";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { railItem, settingsCategory, settingsPage } from "./lib/nav";
 
 /**
  * 已采纳的卡每一类都画 ↗、看历史修改（作者 10-29：「其它卡片同理」「所以点击↗ 的时候应该跳转到当时的diff」；单子 order-fe-card-jump-diff-fix1）：
@@ -211,7 +211,10 @@ test("已采纳的改参考资料：↗ 到参考资料那一页，画当时的�
   });
 });
 
-test("已采纳的改写作守则：↗ 开项目设置的写作守则，画当时的前 → 后；退出回到第 3 章，书没变、没写", async ({ page, world, provider }) => {
+/*
+  ~~↗ 开项目设置框的写作守则（盖在正文页上，`overlay`）~~——作者 11-15「设置也做成全局页面吧」：↗ 换到设置页、落在「写作守则」；退出回到第 3 章照旧。
+*/
+test("已采纳的改写作守则：↗ 换到设置页的写作守则，画当时的前 → 后；退出回到第 3 章，书没变、没写", async ({ page, world, provider }) => {
   test.setTimeout(150_000);
   await api(world, "POST", "/writing-rules", { text: "别写回忆杀。" });
   const rule = (await book(world)).writingRules[0];
@@ -219,17 +222,13 @@ test("已采纳的改写作守则：↗ 开项目设置的写作守则，画当�
     name: "propose_writing_rule",
     args: { action: "edit", id: rule.id, text: "别写回忆杀，倒叙也少用。", rationale: "说全一点" },
   });
-  await lookBack(
-    page,
-    world,
-    "3-rule-edit.png",
-    async () => {
-      const dialog = page.getByRole("dialog");
-      await expect(dialog.locator('[data-diff="added"]').first()).toBeVisible();
-      expect((await dialog.locator('[data-diff="added"]').allTextContents()).join("")).toContain("倒叙");
-    },
-    { overlay: true },
-  );
+  await lookBack(page, world, "3-rule-edit.png", async () => {
+    const settings = settingsPage(page);
+    await expect(settingsCategory(page, "rules")).toHaveAttribute("aria-current", "page");
+    await expect(settings.locator('[data-diff="added"]').first()).toBeVisible();
+    expect((await settings.locator('[data-diff="added"]').allTextContents()).join("")).toContain("倒叙");
+  });
+  await expect(settingsPage(page)).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 

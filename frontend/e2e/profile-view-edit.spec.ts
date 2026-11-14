@@ -8,7 +8,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { readSettingsFile } from "./lib/settingsFile";
 import type { World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { openSettingsCategory, railItem, settingsPage } from "./lib/nav";
 
 /**
  * 项目设置「模型」——服务商档案的「看」和「编辑」（作者 2026-10-04）。
@@ -77,9 +77,8 @@ function profilesOnDisk(world: World): StoredProfile[] {
 
 /** 作品菜单 →「项目设置」→ 左边「模型」。 */
 async function openModelSettings(page: Page): Promise<Locator> {
-  await railItem(page, "设置").click();
-  const settings = page.getByRole("dialog", { name: "项目设置" });
-  await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "模型", exact: true }).click();
+  // ~~作品菜单 →「项目设置」框 → 左边那一类~~：设置是图标栏里的一页（作者 11-15），换到设置页、点列表栏里那一类。
+  const settings = await openSettingsCategory(page, "模型");
   return settings;
 }
 
@@ -175,7 +174,7 @@ test("服务商档案：新建落在编辑 → 存完回到看（锁着）→ �
     await expect(row()).not.toBeChecked();
     await expect(baseUrl()).toHaveCount(0);
     await expect(settings.getByRole("list", { name: "启用哪些模型", exact: true })).toHaveCount(0);
-    await shoot(settings, page, "01-none-selected.png");
+    await shoot(settingsPage(page), page, "01-none-selected.png");
 
     await row().click();
     await expect(detail()).toBeVisible();
@@ -186,13 +185,13 @@ test("服务商档案：新建落在编辑 → 存完回到看（锁着）→ �
     await expect(beta).toBeChecked();
     await expect(alpha).not.toBeChecked();
     await expect(beta).toBeEnabled();
-    await shoot(settings, page, "02-view.png");
+    await shoot(settingsPage(page), page, "02-view.png");
 
     await editProfile().click();
     await expect(baseUrl()).toBeEnabled();
     await expect(apiKey()).toBeEnabled();
     await expect(cancel()).toBeVisible();
-    await shoot(settings, page, "03-edit.png");
+    await shoot(settingsPage(page), page, "03-edit.png");
     await cancel().click();
     await expect(baseUrl()).toBeDisabled();
   } finally {

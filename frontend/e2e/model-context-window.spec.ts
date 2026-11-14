@@ -6,7 +6,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { readSettingsFile } from "./lib/settingsFile";
 import type { World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { openSettingsCategory, railItem, settingsArea, settingsPage } from "./lib/nav";
 
 /**
  * 设置 → 模型 → 一档里每个模型的「上下文窗口设置」（EXP-BATCH13 单 33 第一步，作者 11-10 批；合同 `contracts/long-chat-1.json`；
@@ -60,9 +60,8 @@ function learnTooLong(world: World, model: string, tokens: number): void {
 
 /** 作品菜单 →「项目设置」→ 左边「模型」→ 点「桩」那一档。 */
 async function openProfile(page: Page): Promise<Locator> {
-  await railItem(page, "设置").click();
-  const settings = page.getByRole("dialog", { name: "项目设置" });
-  await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "模型", exact: true }).click();
+  // ~~作品菜单 →「项目设置」框 → 左边那一类~~：设置是图标栏里的一页（作者 11-15），换到设置页、点列表栏里那一类。
+  const settings = await openSettingsCategory(page, "模型");
   await settings.getByRole("radio", { name: "桩", exact: true }).click();
   const detail = settings.getByRole("region", { name: "档案「桩」", exact: true });
   await expect(detail).toBeVisible();
@@ -120,7 +119,8 @@ test("上下文窗口设置：默认值 / 未识别 / 自动调低照后端写�
   await shoot(detail, "7-in-panel.png");
 
   // 旧说法：页面上没有，读屏标签里也没有（按钮名 exact）。
-  const dialog = page.getByRole("dialog", { name: "项目设置" });
+  // ~~设置框里~~：设置页两截（列表栏 + 中间那一块）。
+  const dialog = settingsArea(page);
   for (const word of OLD_WORDS) await expect.soft(dialog.getByText(word), `页面上还有「${word}」`).toHaveCount(0);
   for (const name of OLD_BUTTONS) await expect.soft(dialog.getByRole("button", { name, exact: true }), `还有一颗按钮叫「${name}」`).toHaveCount(0);
   await expect.soft(dialog.locator(OLD_WORDS.map((word) => `[aria-label*="${word}"]`).join(", ")), "读屏标签里还有旧说法").toHaveCount(0);

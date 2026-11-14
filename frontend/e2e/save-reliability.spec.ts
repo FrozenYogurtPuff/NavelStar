@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readChapterPlacesFromDisk, readChapterTextFromDisk, readPlanNodeFromDisk } from "./lib/db";
 import { makeSamplePackage, seedHistory, startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { leaveHistory, openBookHistory, railItem } from "./lib/nav";
 
 /**
  * 保存可靠性（EXP-BATCH2 单 4 · H5 / M1 / M2 / L3 / L4 + EXP-BATCH4 B8，单子 order-fe-save-reliability）。
@@ -430,16 +430,15 @@ test("有一笔存失败挂着时：导出整书、导出作品包、导入作�
     await box.getByRole("button", { name: "关闭导出 / 导入作品包" }).click();
 
     // 整书还原。
-    await railItem(page, "更多").click();
-    await page.getByRole("button", { name: "历史版本…" }).click();
-    const history = page.getByRole("dialog", { name: "历史版本" });
+    // ~~「更多」→「历史版本…」开面板~~：历史是图标栏里的一页（作者 11-15），进「全书」那一半。
+    const history = await openBookHistory(page);
     // 认名字那一格、整句相等（同 `restore-confirmed-state.spec.ts` 的 `versionRow`：「当前」那一行的摘要里也可能有这个名字）。
     await history.getByRole("option").filter({ has: page.locator("[data-row-title]").getByText("开工那一版", { exact: true }) }).click();
     await history.getByRole("button", { name: "还原到此版本" }).click();
     await page.getByRole("dialog", { name: "还原确认" }).getByRole("button", { name: "还原" }).click();
     await expect(history.getByText(blocked("还原", "否则未保存的改动会被覆盖，版本「还原前」中也不会有这些改动"), { exact: true })).toBeVisible();
     await shoot(page, "b8-restore-blocked.png");
-    await history.getByRole("button", { name: "关闭历史版本" }).click();
+    await leaveHistory(page); // ~~关掉面板~~：离开历史页
     expect(downloads).toBe(0);
   } finally {
     release();

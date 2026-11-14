@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { openSettingsCategory, railItem, settingsPage } from "./lib/nav";
 
 /*
   F 单（作者 10-15「建议做的全做」）：AI 提议改写作守则的正文、停用 / 启用、删，改书名。真浏览器、真后端、不拦网络：
@@ -96,11 +96,10 @@ async function undoCard(page: Page, kind: string) {
   await expect(card(page, kind).getByRole("button", { name: "应用", exact: true })).toBeVisible({ timeout: 15_000 });
 }
 
-/** 作品菜单 →「项目设置」→ 左边「写作守则」（同 `skills.spec.ts`）。看完按 Esc 关掉，回到协作栏。 */
+/** 图标栏「设置」→ 列表栏「写作守则」（同 `skills.spec.ts`；~~作品菜单 →「项目设置」框~~）。看完点图标栏「正文」回去（~~按 Esc 关框~~：设置是一页），协作栏一直在。 */
 async function openRules(page: Page): Promise<Locator> {
-  await railItem(page, "设置").click();
-  const settings = page.getByRole("dialog", { name: "项目设置" });
-  await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "写作守则" }).click();
+  // ~~作品菜单 →「项目设置」框 → 左边那一类~~：设置是图标栏里的一页（作者 11-15），换到设置页、点列表栏里那一类。
+  const settings = await openSettingsCategory(page, "写作守则");
   return settings;
 }
 
@@ -137,7 +136,7 @@ const CASES: readonly Case[] = [
       expect(findRule(work, RULE)?.["text"]).toBe("e2e守则：对话再多些。");
       const settings = await openRules(page);
       await expect(ruleRow(settings, RULE).getByRole("textbox")).toHaveValue("e2e守则：对话再多些。");
-      await page.keyboard.press("Escape");
+      await railItem(page, "正文").click();
     },
   },
   {
@@ -150,7 +149,7 @@ const CASES: readonly Case[] = [
       expect(findRule(work, RULE)?.["enabled"]).toBe(false);
       const settings = await openRules(page);
       await expect(ruleRow(settings, RULE).getByRole("checkbox")).not.toBeChecked();
-      await page.keyboard.press("Escape");
+      await railItem(page, "正文").click();
     },
   },
   {
@@ -163,7 +162,7 @@ const CASES: readonly Case[] = [
       expect(findRule(work, PAUSED)?.["enabled"]).toBe(true);
       const settings = await openRules(page);
       await expect(ruleRow(settings, PAUSED).getByRole("checkbox")).toBeChecked();
-      await page.keyboard.press("Escape");
+      await railItem(page, "正文").click();
     },
   },
   {
@@ -177,7 +176,7 @@ const CASES: readonly Case[] = [
       const settings = await openRules(page);
       await expect(ruleRow(settings, RULE)).toBeVisible();
       await expect(ruleRow(settings, PAUSED)).toHaveCount(0);
-      await page.keyboard.press("Escape");
+      await railItem(page, "正文").click();
     },
   },
   {
@@ -250,8 +249,9 @@ test("live mode：改守则正文、删守则、改书名，各落到它平时�
     框跟着 live 走、live 条点一下就生效（CONTROL 10-15）：落到守则那两条时开的是「项目设置」框，框开着时点 live 条上的「下一处 / 上一处 /
     退出」**只点一下、不按 Esc**，就到了那一处——框里的下一条守则（框留着、换一行画），或者框关掉换了地方。~~先按 Esc 关框再翻~~：F 单那一版
     照「点第一下只关了框」写的。这里每一步都只点一次、不包重试：包了重试，「要点两下」会被第二下悄悄补上。
+    11-15 起设置是一页（作者「设置也做成全局页面吧」）：~~框~~ 读成设置页——落到守则换到设置页，下一处还在设置页里就留着，不在就换到那一处；退出 live
+    回到原来那一页。判据照旧「只点一下」。
   */
-  const settings = page.getByRole("dialog", { name: "项目设置" });
   const edited = page.locator(`[data-rule-row="${RULE}"] [data-live-rule-text]`);
   const removed = page.locator(`[data-rule-row="${PAUSED}"][data-live-mark="removed"]`, { hasText: "要删掉" });
   const title = page.locator("[data-live-work-title]");
@@ -260,30 +260,30 @@ test("live mode：改守则正文、删守则、改书名，各落到它平时�
     await expect(count).toHaveText(at);
   };
 
-  // 1/3 改守则正文：框开着，那一条正文那一框画逐字 diff（拿掉删掉的几段，剩下的是改完的整句）。
-  await expect(settings).toBeVisible();
+  // 1/3 改守则正文：换到了设置页，那一条正文那一框画逐字 diff（拿掉删掉的几段，剩下的是改完的整句）。
+  await expect(settingsPage(page)).toBeVisible();
   await expect.poll(() => afterText(edited.first())).toBe("e2e守则：对话再多些。");
   await page.screenshot({ path: resolve(SHOTS, "live-1.png"), animations: "disabled" });
 
-  // 2/3 删守则：下一处也在框里——框留着，换到那一行画红。
+  // 2/3 删守则：下一处也在设置页里——留在设置页，换到那一行画红。
   await step("下一处", "2/3");
-  await expect(settings).toBeVisible();
+  await expect(settingsPage(page)).toBeVisible();
   await expect(removed).toBeVisible();
   await page.screenshot({ path: resolve(SHOTS, "live-2.png"), animations: "disabled" });
 
-  // 3/3 改书名：不在框里——框关掉，顶栏书名画 diff。
+  // 3/3 改书名：不在设置页里——离开设置页，顶栏书名画 diff。
   await step("下一处", "3/3");
-  await expect(settings).toHaveCount(0);
+  await expect(settingsPage(page)).toHaveCount(0);
   await expect.poll(() => afterText(title.first())).toBe("e2e夜巡记");
   await page.mouse.move(2, 2);
   await page.screenshot({ path: resolve(SHOTS, "live-3.png"), animations: "disabled" });
 
-  // 往回一处：又落进框里，框重新打开；框开着时点「退出」，退出 live、框跟着收掉。
+  // 往回一处：又落进设置页；在设置页上点「退出」，退出 live、离开设置页。
   await step("上一处", "2/3");
-  await expect(settings).toBeVisible();
+  await expect(settingsPage(page)).toBeVisible();
   await nav.getByRole("button", { name: "退出 live mode", exact: true }).click();
   await expect(nav).toHaveCount(0);
-  await expect(settings).toHaveCount(0);
+  await expect(settingsPage(page)).toHaveCount(0);
 
   // 书里一样都没变。
   const now = await saved(world);

@@ -7,7 +7,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 
 import { startEchoWorld, type World } from "./lib/world";
 import { contextToggle } from "./lib/contextCard";
-import { railItem } from "./lib/nav";
+import { openSettingsCategory, railItem, settingsPage } from "./lib/nav";
 
 /**
  * 技能分「内置 / 外部」两类（作者 10-11）：
@@ -169,9 +169,8 @@ test("内置 / 外部两颗各开各的框、各带上一项；外部框空着�
   await expect(sidebar(page).getByText(`收到：${Q}（这一轮钉在整本书上）（读到技能正文：卷纲规划、打斗场面、审稿）`)).toBeVisible();
 
   // —— 项目设置「技能」：缺省「内置技能」，「内置技能总览」第一个，没有写作守则；点「外部技能」只列外部的 ——
-  await railItem(page, "设置").click();
-  const settings = page.getByRole("dialog", { name: "项目设置" });
-  await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "技能" }).click();
+  // ~~作品菜单 →「项目设置」框 → 左边那一类~~：设置是图标栏里的一页（作者 11-15），换到设置页、点列表栏里那一类。
+  const settings = await openSettingsCategory(page, "技能");
   const list = settings.getByRole("list", { name: "技能清单" });
   await expect(kindTab(settings, "内置技能")).toHaveAttribute("aria-selected", "true");
   await expect(kindTab(settings, "外部技能")).toHaveAttribute("aria-selected", "false");
@@ -185,12 +184,12 @@ test("内置 / 外部两颗各开各的框、各带上一项；外部框空着�
     .evaluateAll((tabs) => tabs.map((tab) => Math.round(tab.getBoundingClientRect().width)));
   expect(widths).toHaveLength(2);
   expect(Math.abs(widths[0] - widths[1])).toBeLessThanOrEqual(1);
-  await shoot(settings, page, "8-settings-builtin.png");
+  await shoot(settingsPage(page), page, "8-settings-builtin.png");
 
   await kindTab(settings, "外部技能").click();
   await expect(kindTab(settings, "外部技能")).toHaveAttribute("aria-selected", "true");
   // 拼音：打 < 对。
   await expect(list.getByRole("listitem")).toHaveText([/^打斗场面/, /^对白节奏/]);
   await expect(list.getByRole("listitem").first()).toContainText("skills/fight-scenes");
-  await shoot(settings, page, "9-settings-external.png");
+  await shoot(settingsPage(page), page, "9-settings-external.png");
 });

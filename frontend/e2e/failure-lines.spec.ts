@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { historyPage, openBookHistory, railItem } from "./lib/nav";
 
 /**
  * 失败句（单 copy-pass A 段第 1、6 条）：同一个后端失败，在时间线「拿回」、删完底下那一条「撤回删除」、「只恢复当前项」三处，说的是同一种话——
@@ -67,10 +67,9 @@ async function deleteChapterInTree(page: Page, id: string) {
 }
 
 async function openHistory(page: Page): Promise<Locator> {
-  if ((await page.getByRole("button", { name: "查看历史版本" }).count()) === 0) await railItem(page, "正文").click();
-  await page.getByRole("button", { name: "查看历史版本" }).click();
-  const history = page.getByRole("dialog", { name: "历史版本" });
-  await expect(history).toBeVisible();
+  // ~~正文按钮条 ▤「查看历史版本」开面板~~：▤ 换成「本章历史」（落到单项 · 这一章，作者 11-15）；看版本列表从图标栏「历史」进「全书」。
+  const history = await openBookHistory(page);
+  await expect(historyPage(page)).toBeVisible();
   return history;
 }
 
@@ -97,7 +96,7 @@ test("同一个 409，时间线「撤回删除」：撤回删除失败：{后端
   await history.locator("[data-deletion-restore]").click();
   const notice = history.getByRole("status").first();
   await expect(notice).toHaveText(`撤回删除失败：${SENTENCE}`);
-  await shoot(history, "1-409-timeline.png");
+  await shoot(page.locator("[data-workbench]"), "1-409-timeline.png");
 });
 
 test("同一个 409，删完底下那一条「撤回删除」：撤回删除失败：{后端那一句原因}", async ({ page, world }) => {

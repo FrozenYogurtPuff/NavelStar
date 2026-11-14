@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { historyPage, openBookHistory, railItem } from "./lib/nav";
 
 /**
  * 删了找得回（EXP-BATCH12 单 31 第一步；单子 `orders/order-fe-history-tm.md`，CONTROL 11-10 改：「最近删除」并进历史那一条时间线、不过期；合同
@@ -99,10 +99,9 @@ async function deleteWorldRow(page: Page, id: string) {
 
 /** 「查看历史版本」在创作页那一栏：别的页上删完先回创作页。 */
 async function openHistory(page: Page): Promise<Locator> {
-  if ((await page.getByRole("button", { name: "查看历史版本" }).count()) === 0) await railItem(page, "正文").click();
-  await page.getByRole("button", { name: "查看历史版本" }).click();
-  const history = page.getByRole("dialog", { name: "历史版本" });
-  await expect(history).toBeVisible();
+  // ~~正文按钮条 ▤「查看历史版本」开面板~~：▤ 换成「本章历史」（落到单项 · 这一章，作者 11-15）；看版本列表从图标栏「历史」进「全书」。
+  const history = await openBookHistory(page);
+  await expect(historyPage(page)).toBeVisible();
   return history;
 }
 
@@ -136,7 +135,7 @@ test("探针 B：新建一章、写字、加一拍，删掉 → 时间线上那�
   await expect(detail).toContainText(`章「${CHAPTER.title}」`);
   await expect(detail).toContainText("你删除的");
   await expect(detail).toContainText("连带删除");
-  await shoot(history, "1-timeline-deletion.png");
+  await shoot(page.locator("[data-workbench]"), "1-timeline-deletion.png");
   await detail.locator("[data-deletion-restore]").click();
   await expect(history.getByRole("status").first()).toContainText("已撤回删除");
   const back = (await book(world)).chapters.find((one) => one.id === CHAPTER.id);
@@ -232,7 +231,7 @@ test("关系卡：先删关系卡、再删它一头的设定卡 → 拿回关系
   const depends = detail.locator("[data-deletion-depends]");
   await expect(depends).toContainText(`设定卡「${endTitle}」`);
   await expect(depends.getByRole("checkbox")).toBeChecked();
-  await shoot(history, "3-cannot-restore-depends.png");
+  await shoot(page.locator("[data-workbench]"), "3-cannot-restore-depends.png");
   await depends.locator("[data-deletion-restore-with]").click();
   await expect(history.getByRole("status").first()).toContainText("已撤回删除");
   const now = await book(world);
@@ -333,7 +332,7 @@ test("新的那种自动存档：面板上叫「每小时自动保存」、签�
   await expect(row.getByText("每小时", { exact: true })).toBeVisible();
   await row.click();
   await expect(history.locator("[data-history-pane='detail']").getByRole("heading", { name: "每小时自动保存" })).toBeVisible();
-  await shoot(history, "4-hourly-name.png");
+  await shoot(page.locator("[data-workbench]"), "4-hourly-name.png");
 });
 
 /**

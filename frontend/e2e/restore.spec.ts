@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
 import { readChapterTextFromDisk } from "./lib/db";
-import { railItem } from "./lib/nav";
+import { leaveHistory, openBookHistory, railItem } from "./lib/nav";
 
 /**
  * 丙 #7：**打字 → 存一份 → 再打一段不一样的字 → 还原到那一份 → 正文回到第一段**，
@@ -29,9 +29,8 @@ async function waitSaved(page: Page) {
 }
 
 async function openHistory(page: Page) {
-  await railItem(page, "更多").click();
-  await page.getByRole("button", { name: "历史版本…" }).click();
-  return page.getByRole("dialog", { name: "历史版本" });
+  // ~~「更多」→「历史版本…」开面板~~：历史是图标栏里的一页（作者 11-15），进「全书」那一半。
+  return await openBookHistory(page);
 }
 
 /**
@@ -64,7 +63,7 @@ test("存一份、再改、还原回去，屏幕和库里都停在还原出来�
 
   // ② 手动保存一份，起个名字（~~「存一份」~~——2026-09-30 面板重做：顶栏「手动保存」就地展开起名框，回车就存）。
   const history = await openHistory(page);
-  await history.locator("header").getByRole("button", { name: "手动保存" }).click();
+  await history.locator("[data-save-origin='header']") /* 列表栏抬头那颗「手动保存」（~~面板顶栏 header~~） */.click();
   const name = history.getByRole("textbox", { name: "版本名称" });
   await name.fill(label);
   await name.press("Enter");
@@ -75,8 +74,8 @@ test("存一份、再改、还原回去，屏幕和库里都停在还原出来�
     "aria-selected",
     "true",
   );
-  await history.getByRole("button", { name: "关闭历史版本" }).click();
-  await expect(history).toBeHidden();
+  // ~~关掉面板~~：离开历史页。
+  await leaveHistory(page);
 
   // ③ 再打一段不一样的字。接在后面，于是「还原有没有真的换回去」有一个明确的答案：
   // 第二段在不在。
@@ -98,7 +97,7 @@ test("存一份、再改、还原回去，屏幕和库里都停在还原出来�
     `已还原到「${label}」。还原前的内容已保存为版本「还原前 · `,
   );
   await expect(reopened.getByRole("listbox").getByRole("option").nth(1)).toContainText("还原前");
-  await reopened.getByRole("button", { name: "关闭历史版本" }).click();
+  await leaveHistory(page); // ~~关掉面板~~：离开历史页
   await expect(reopened).toBeHidden();
 
   // ⑤ 正文回到第一段。

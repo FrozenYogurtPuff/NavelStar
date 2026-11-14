@@ -5,10 +5,11 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readBeatsFromDisk, readChapterTextFromDisk } from "./lib/db";
 import { startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { historyArea, historyPage, leaveHistory, openBookHistory, railItem } from "./lib/nav";
 
 /**
  * 「只恢复当前章」走后端一趟（EXP-BATCH4 B2 前端那一半，单子 order-fe-history-takeback；后端 be-history 3276d62，合同 `contracts/history-take-back.json`）。
+ * 作者 11-15 起那一颗并进历史页单项 · 章卡片上的「只恢复当前项」（单子 order-history-settings-pages），从正文按钮条「本章历史」进去；本事、确认框、回执一样不少。
  *
  * ~~前端两步：`POST /history` 存「还原前」→ `PUT /chapters/{id}/text`~~——那一路不经节拍：exp 第四批的场景，「青绫纸」开头写三段再拿回存的那一份，正文回去了，
  * 节拍还停在新稿的位置上（「雨停」从下一段中间开始）。现在一条 `POST /history/{v}/chapters/{id}/take-back`，正文和节拍一趟写回那一份的样子。
@@ -49,27 +50,21 @@ async function openChapter3(page: Page) {
   await expect(beatRow(page, "b4")).toBeVisible();
 }
 
+/** 历史页「全书」那一半（存版本用）。~~正文按钮条 ▤「查看历史版本」开面板~~：▤ 换成「本章历史」（落到单项 · 这一章，作者 11-15）。 */
 async function openHistory(page: Page): Promise<Locator> {
-  await page.getByRole("button", { name: "查看历史版本" }).click();
-  const history = page.getByRole("dialog", { name: "历史版本" });
-  await expect(history).toBeVisible();
-  return history;
+  return openBookHistory(page);
 }
 
 /**
- * 关掉「历史版本」：按 Esc 直到它关上。面板在存 / 拿回的路上不收 Esc（那句回执还没说完，`handleKey` 里 `busy` 那一道）——「已保存。」画出来的时候
- * 后面那一次重读还在路上，满负载时那一下 Esc 被吞掉（11-06 门槛 gate-1、打刀的对照都这样红过：`toBeHidden` 等满 20 秒）。关上了就停，不多按。
+ * 离开历史页：点图标栏「正文」回去。~~按 Esc 直到它关上（面板在存 / 拿回的路上不收 Esc，满负载时那一下被吞掉）~~——历史 11-15 起是一页，换页没有那一道闸。
  */
-async function closeHistory(page: Page, history: Locator) {
-  await expect(async () => {
-    await page.keyboard.press("Escape");
-    await expect(history).toBeHidden({ timeout: 1_000 });
-  }).toPass({ timeout: 20_000 });
+async function closeHistory(page: Page) {
+  await leaveHistory(page);
 }
 
-/** 手动保存一份，名字照给的写。 */
+/** 手动保存一个版本，名字照给的写（列表栏抬头那颗「手动保存」；~~面板顶栏 `header` 里那颗~~）。 */
 async function saveManual(history: Locator, label: string) {
-  await history.locator("header").getByRole("button", { name: "手动保存" }).click();
+  await history.locator("[data-save-origin='header']").click();
   const name = history.getByRole("textbox", { name: "版本名称" });
   await name.fill(label);
   await name.press("Enter");
@@ -77,15 +72,20 @@ async function saveManual(history: Locator, label: string) {
 }
 
 /**
- * 在面板里选中那一份、按「只恢复当前章」（「本章」那一档，跟的是第 3 章）、确认。「当前」那一行的名字里也可能带着那一份的名字（「与「…」相同」），排开它。
+ * 回正文页（还停在第 3 章）、点正文按钮条「本章历史」→ 历史页单项 · 第 3 章；在那个版本的卡片上按「只恢复当前项」、确认；回 `historyArea`。
+ * ~~在面板里切到「本章」那一档、选中那一份、按底下「只恢复当前章」~~——作者 11-15：「本章」那一档拿掉，「只拿回这一章」并进单项 · 章卡片上的「只恢复当前项」；
+ * 走的还是那一条（确认框照旧是「恢复当前章确认」，`POST /history/{v}/chapters/{id}/take-back`）。卡片按标题认（手动保存的版本标题就是它的名字）。
  */
-async function takeBack(page: Page, history: Locator) {
-  await history.getByRole("group", { name: "筛选" }).getByRole("button", { name: `本章 · 第3章 ${CHAPTER}` }).click();
-  await history.getByRole("option").filter({ hasText: LABEL }).filter({ hasNotText: "当前" }).click();
-  await history.getByRole("button", { name: "只恢复当前章" }).click();
+async function takeBack(page: Page): Promise<Locator> {
+  await railItem(page, "正文").click();
+  await page.getByRole("button", { name: "本章历史", exact: true }).click();
+  const timeline = historyPage(page).locator("[data-item-timeline='chapter:c3']");
+  const card = timeline.locator("[data-item-card]").filter({ has: page.getByText(LABEL, { exact: true }) });
+  await card.locator("[data-take-back-chapter]").click();
   const confirm = page.getByRole("dialog", { name: "恢复当前章确认" });
   await confirm.getByRole("button", { name: "只恢复当前章" }).click();
   await expect(confirm).toBeHidden();
+  return historyArea(page);
 }
 
 /** 磁盘上这一章此刻的正文，和每个节拍盖的字（范围是 UTF-16 下标，同 JS 的 `slice`）；没落位是 `null`。 */
@@ -169,7 +169,7 @@ test("「青绫纸」开头写三段再拿回存的那一份：三个节拍盖�
 
   let history = await openHistory(page);
   await saveManual(history, LABEL);
-  await closeHistory(page, history);
+  await closeHistory(page);
 
   // 开头另起三段（exp 第四批 B2 那个场景）：先在最前面回车空出一行、挪上去再写。
   // ~~字落在「雨停」前面、不归它，节拍跟着往后挪，盖的字照旧~~——单 36（EXP-BATCH16 · R14，作者 11-10）起「在一个节拍第一段段首回车、再回上一行打的，
@@ -230,8 +230,7 @@ test("「青绫纸」开头写三段再拿回存的那一份：三个节拍盖�
   await openChapter3(page);
   await expect(beatCount(page, LATER_BEAT)).toBeVisible();
 
-  history = await openHistory(page);
-  await takeBack(page, history);
+  history = await takeBack(page);
 
   // 回执：拿回的是哪一份、「还原前」存在哪一行，再说那一拍没落位。
   const status = history.getByRole("status");
@@ -245,8 +244,8 @@ test("「青绫纸」开头写三段再拿回存的那一份：三个节拍盖�
   expect(after.beats.filter((beat) => beat.id !== LATER_BEAT)).toEqual(saved.beats);
   expect(after.beats.find((beat) => beat.id === LATER_BEAT)).toEqual({ id: LATER_BEAT, title: "新开头", words: null });
 
-  // 屏幕：关掉面板，章树里那一拍还在、不报字数（没落位）；三拍照旧报。
-  await closeHistory(page, history);
+  // 屏幕：离开历史页（~~关掉面板~~），章树里那一拍还在、不报字数（没落位）；三拍照旧报。
+  await closeHistory(page);
   await expect(beatRow(page, LATER_BEAT)).toBeVisible();
   await expect(beatCount(page, LATER_BEAT)).toHaveCount(0);
   for (const id of ["b4", "b5", "b6"]) await expect(beatCount(page, id)).toBeVisible();
@@ -270,7 +269,7 @@ test("拿回之前有一笔没存上（写锁占着，刚打的字存失败挂�
   const saved = coveredOnDisk(world);
   let history = await openHistory(page);
   await saveManual(history, LABEL);
-  await closeHistory(page, history);
+  await closeHistory(page);
 
   const words = "这一句还没存进去。";
   const release = holdWriteLock(world);
@@ -280,8 +279,7 @@ test("拿回之前有一笔没存上（写锁占着，刚打的字存失败挂�
     // 正文这一路撞上写锁，等 1 秒回 503 `write_busy`（单 7 · L6；~~回 500，不是 503 write_busy~~）：横条说没存进包里；前端写队列按「忙」挂着、过一会儿自己再试（2、4、8 秒退避）。
     await expect(page.getByRole("alert")).toContainText(`正文「第3章 ${CHAPTER}」还没存进包里`, { timeout: 20_000 });
 
-    history = await openHistory(page);
-    await takeBack(page, history);
+    history = await takeBack(page);
     await expect(
       history.getByText("无法恢复：有改动未保存。请先保存再恢复，否则未保存的改动会被覆盖，版本「还原前」中也不会有这些改动。"),
     ).toBeVisible();
@@ -310,7 +308,7 @@ test("拿回之前有一笔没存上（写锁占着，刚打的字存失败挂�
       { timeout: 60_000 },
     )
     .toBe(`${saved.text}${words}`);
-  await takeBack(page, history);
+  history = await takeBack(page);
   await expect(history.getByRole("status")).toContainText(`已从「${LABEL}」恢复当前章`);
   expect(takeBacks).toHaveLength(1);
   expect(readChapterTextFromDisk(world.packagePath, CHAPTER)).toBe(saved.text);
@@ -318,6 +316,6 @@ test("拿回之前有一笔没存上（写锁占着，刚打的字存失败挂�
   await page.waitForTimeout(7_000);
   expect(readChapterTextFromDisk(world.packagePath, CHAPTER)).toBe(saved.text);
   expect(coveredOnDisk(world).beats).toEqual(saved.beats);
-  await closeHistory(page, history);
+  await closeHistory(page);
   await expect(editor(page)).not.toContainText(words);
 });

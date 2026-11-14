@@ -86,3 +86,21 @@ export async function openHistoryPage(page: Page): Promise<Locator> {
   await expect(historyPage(page)).toBeVisible();
   return historyArea(page);
 }
+
+/**
+ * 图标栏「历史」→ 列表栏「全书」那一半（版本列表 + 详情）；回 `historyArea`。~~「更多」→「历史版本…」/ 正文按钮条 ▤「查看历史版本」开面板~~——作者 11-15：
+ * 历史是一页；▤ 换成「本章历史」，落到单项 · 这一章，要看版本列表从图标栏进、切到「全书」。
+ */
+export async function openBookHistory(page: Page): Promise<Locator> {
+  const history = await openHistoryPage(page);
+  const tab = page.getByRole("tablist", { name: "全书或单项" }).getByRole("tab", { name: "全书", exact: true });
+  if ((await tab.getAttribute("aria-selected")) !== "true") await tab.click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  return history;
+}
+
+/** 离开历史页（~~关掉面板：「关闭历史版本」~~）：点图标栏「正文」，等历史页卸掉。 */
+export async function leaveHistory(page: Page): Promise<void> {
+  await railItem(page, "正文").click();
+  await expect(historyPage(page)).toHaveCount(0);
+}

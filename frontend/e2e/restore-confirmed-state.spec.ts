@@ -3,7 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { readChapterTextFromDisk } from "./lib/db";
 import type { World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { leaveHistory, openBookHistory, railItem } from "./lib/nav";
 
 /**
  * 丙 #7 的后一半：**还原之后，写入链手上那份「已确认状态」有没有跟着换世界。**
@@ -68,9 +68,8 @@ async function waitSaved(page: Page) {
 }
 
 async function openHistory(page: Page) {
-  await railItem(page, "更多").click();
-  await page.getByRole("button", { name: "历史版本…" }).click();
-  return page.getByRole("dialog", { name: "历史版本" });
+  // ~~「更多」→「历史版本…」开面板~~：历史是图标栏里的一页（作者 11-15），进「全书」那一半。
+  return await openBookHistory(page);
 }
 
 /**
@@ -108,14 +107,14 @@ async function parkAFailedParagraph(page: Page, world: World) {
 
   // ② 手动保存一份，起个名字（~~「存一份」~~，2026-09-30 面板重做：顶栏「手动保存」就地起名，回车就存）。
   const history = await openHistory(page);
-  await history.locator("header").getByRole("button", { name: "手动保存" }).click();
+  await history.locator("[data-save-origin='header']") /* 列表栏抬头那颗「手动保存」（~~面板顶栏 header~~） */.click();
   const name = history.getByRole("textbox", { name: "版本名称" });
   await name.fill(LABEL);
   await name.press("Enter");
   await expect(history.getByRole("status")).toBeVisible();
   await expect(versionRow(history, LABEL)).toBeVisible();
-  await history.getByRole("button", { name: "关闭历史版本" }).click();
-  await expect(history).toBeHidden();
+  // ~~关掉面板~~：离开历史页。
+  await leaveHistory(page);
 
   /**
    * ③ 第二段，**也存住**。
@@ -176,8 +175,8 @@ async function restoreTo(page: Page, label: string) {
   await confirm.getByRole("button", { name: "还原" }).click();
   await expect(history.getByRole("status")).toContainText(`已还原到「${label}」`);
   await expect(history.getByRole("listbox").getByRole("option").nth(1)).toContainText("还原前");
-  await history.getByRole("button", { name: "关闭历史版本" }).click();
-  await expect(history).toBeHidden();
+  // ~~关掉面板~~：离开历史页。
+  await leaveHistory(page);
 }
 
 test("还原前那批发不出去的字，还原之后不会再钻进包里", async ({ page, world }) => {
@@ -212,7 +211,7 @@ test("还原前那批发不出去的字，还原之后不会再钻进包里", as
    */
   await manuscript.click();
   const reopened = await openHistory(page);
-  await reopened.getByRole("button", { name: "关闭历史版本" }).click();
+  await leaveHistory(page); // ~~关掉面板~~：离开历史页
   await expect(reopened).toBeHidden();
 
   /**

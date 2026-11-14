@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { historyPage, openBookHistory, railItem } from "./lib/nav";
 
 /**
  * 每样单独拿回、按样东西查（EXP-BATCH12 单 31 第二步；单子 `orders/order-fe-history-tm.md` 第二步，合同 `contracts/history-item.json`）。真后端、样书。
@@ -13,7 +13,10 @@ import { railItem } from "./lib/nav";
  * 2. 沈砚的历史：早上、中午各存一份，说明各不同 → 设定卡那一栏「此卡历史」→ 列出各份里的样子 → 从早上那一份「恢复到此版本」→ 说明回到早上那样。
  * 3. 比对里搜和筛：下午那一份相比早上删了一章（第 5 章「火班」）、改了沈砚、加了一章 → 搜「沈砚」只剩沈砚那一条；只看「删掉」只剩删掉的那一章。
  * 4. 拿回时有一笔刚打的字没存上（那一笔存档压在半路）：先等它存上才拿回，那几个字还在。
- * 5. 时间点、计划节点也从自己身上看历史：时间轴详情「此时间点历史」、节点详情抬头「此节点历史」（章走面板原来的「本章」那一档）。
+ * 5. 时间点、计划节点也从自己身上看历史：时间轴详情「此时间点历史」、节点详情抬头「此节点历史」（~~章走面板原来的「本章」那一档~~：章走正文按钮条「本章历史」）。
+ *
+ * 作者 11-15（单子 order-history-settings-pages）：历史是图标栏里的一页；「此…历史」落到历史页「单项」那一半、选中那一样，中间是它各个版本的卡片
+ * （`[data-item-timeline]` / `[data-item-card]`；~~面板右边那一栏 `[data-item-history-view]` / `[data-item-version]`~~）。本事一样不少。
  *
  * 截图在仓库的 `.tmp/history-item/`：拿回一样的确认、一样东西的历史、搜和筛；时间点、计划节点那两个入口的位置。
  */
@@ -63,10 +66,9 @@ const setDescription = (world: World, text: string) => api(world, "PUT", "/cards
 const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
 
 async function openHistory(page: Page): Promise<Locator> {
-  if ((await page.getByRole("button", { name: "查看历史版本" }).count()) === 0) await railItem(page, "正文").click();
-  await page.getByRole("button", { name: "查看历史版本" }).click();
-  const history = page.getByRole("dialog", { name: "历史版本" });
-  await expect(history).toBeVisible();
+  // ~~正文按钮条 ▤「查看历史版本」开面板~~：▤ 换成「本章历史」（落到单项 · 这一章，作者 11-15）；看版本列表从图标栏「历史」进「全书」。
+  const history = await openBookHistory(page);
+  await expect(historyPage(page)).toBeVisible();
   return history;
 }
 
@@ -120,7 +122,7 @@ test("探针 A：早上那一份里「只拿回」被删的 c5 → 回来、字�
   expect((await versions(world)).filter((one) => one.source === "before-restore").length).toBe(before + 1);
 });
 
-test("沈砚的历史：设定卡那一栏「此卡历史」列出各份里的样子，从早上那一份「恢复到此版本」", async ({ page, world }) => {
+test("沈砚的历史：设定卡那一栏「此卡历史」→ 历史页单项、列出各个版本里的样子，从早上那一份「恢复到此版本」", async ({ page, world }) => {
   await setDescription(world, "早上的说明。");
   await save(world, "早上");
   await setDescription(world, "中午的说明。");
@@ -130,15 +132,18 @@ test("沈砚的历史：设定卡那一栏「此卡历史」列出各份里的�
   await page.getByRole("button", { name: "设定卡", exact: true }).click();
   await page.locator('[data-world-list] [data-setting-row="k1"]').click();
   await page.locator('[data-card-history="k1"]').click();
-  const history = page.getByRole("dialog", { name: "历史版本" });
-  const view = history.locator('[data-item-history-view="concept:k1"]');
+  // 换到历史页「单项」、选中沈砚（~~开「历史版本」面板、右边那一栏~~）。
+  await expect(page.getByRole("tab", { name: "单项", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("[data-history-item='concept:k1']")).toHaveAttribute("aria-selected", "true");
+  const view = historyPage(page).locator('[data-item-timeline="concept:k1"]');
   await expect(view).toBeVisible();
   await expect(view).toContainText("沈砚");
-  const morning = view.locator("[data-item-version]").filter({ hasText: "早上" });
-  const noon = view.locator("[data-item-version]").filter({ hasText: "中午" });
+  const morning = view.locator("[data-item-card]").filter({ hasText: "早上" });
+  const noon = view.locator("[data-item-card]").filter({ hasText: "中午" });
   await expect(morning).toBeVisible();
-  await expect(noon).toContainText("此版本修改");
-  await shoot(history, "2-item-history.png");
+  // ~~「此版本修改」~~：卡片上那一行写改了哪几格（「改了 描述」，`itemChangeLine`）。
+  await expect(noon.locator("[data-item-version-line]")).toContainText("改了");
+  await shoot(page.locator("[data-workbench]"), "2-item-history.png");
   await morning.locator("[data-item-take-back]").click();
   const dialog = page.getByRole("dialog", { name: "只恢复当前项" });
   await expect(dialog.locator("[data-take-back-action]")).toContainText("将恢复为此版本中的内容");
@@ -164,7 +169,7 @@ test("比对里搜和筛：搜「沈砚」只剩沈砚那一条；只看「删�
   await history.locator("[data-compare-search]").fill("沈砚");
   await expect(rows.filter({ hasText: "火班" })).toHaveCount(0);
   await expect(rows.filter({ hasText: "沈砚" })).toBeVisible();
-  await shoot(history, "3-search-filter.png");
+  await shoot(page.locator("[data-workbench]"), "3-search-filter.png");
 
   await history.locator("[data-compare-search]").fill("");
   await history.getByRole("group", { name: "只看" }).getByRole("button", { name: "删除", exact: true }).click();
@@ -210,7 +215,7 @@ test("拿回时有一笔刚打的字没存上：先等它存上才拿回，那�
   expect(now.chapters.find((one) => one.id === "c3")?.text).toContain(words);
 });
 
-test("时间点从自己身上看历史：时间轴详情「此时间点历史」→ 右边是 t3 在各份里的样子", async ({ page, world }) => {
+test("时间点从自己身上看历史：时间轴详情「此时间点历史」→ 历史页单项、中间是 t3 在各个版本里的样子", async ({ page, world }) => {
   await save(world, "早上");
   await page.goto("/");
   await page.getByRole("button", { name: "时间轴", exact: true }).click();
@@ -221,12 +226,14 @@ test("时间点从自己身上看历史：时间轴详情「此时间点历史�
   await expect(entry).toHaveText("此时间点历史");
   await shoot(entry.locator("xpath=ancestor::div[contains(@class,'rounded-2xl')][1]"), "4-time-point-entry.png");
   await entry.click();
-  const view = page.getByRole("dialog", { name: "历史版本" }).locator('[data-item-history-view="timeNode:t3"]');
+  // 历史页「单项」、选中 t3（~~面板右边那一栏~~）。
+  await expect(page.locator("[data-history-item='timeNode:t3']")).toHaveAttribute("aria-selected", "true");
+  const view = historyPage(page).locator('[data-item-timeline="timeNode:t3"]');
   await expect(view).toContainText("青绫抵司");
-  await expect(view.locator("[data-item-version]").filter({ hasText: "早上" })).toBeVisible();
+  await expect(view.locator("[data-item-card]").filter({ hasText: "早上" })).toBeVisible();
 });
 
-test("计划节点从自己身上看历史：节点详情抬头「此节点历史」→ 右边是这个节点在各份里的样子", async ({ page, world }) => {
+test("计划节点从自己身上看历史：节点详情抬头「此节点历史」→ 历史页单项、中间是这个节点在各个版本里的样子", async ({ page, world }) => {
   await save(world, "早上");
   await page.goto("/");
   await page.getByRole("button", { name: "故事线", exact: true }).click();
@@ -237,7 +244,9 @@ test("计划节点从自己身上看历史：节点详情抬头「此节点历�
   await expect(entry).toHaveText("此节点历史");
   await shoot(details, "5-plan-node-entry.png");
   await entry.click();
-  const view = page.getByRole("dialog", { name: "历史版本" }).locator('[data-item-history-view^="planNode:"]');
+  // 历史页「单项」、选中那个节点（~~面板右边那一栏~~）。
+  await expect(page.locator("[data-history-item^='planNode:'][aria-selected='true']")).toHaveCount(1);
+  const view = historyPage(page).locator('[data-item-timeline^="planNode:"]');
   await expect(view).toContainText("沈砚入巡夜司");
-  await expect(view.locator("[data-item-version]").filter({ hasText: "早上" })).toBeVisible();
+  await expect(view.locator("[data-item-card]").filter({ hasText: "早上" })).toBeVisible();
 });

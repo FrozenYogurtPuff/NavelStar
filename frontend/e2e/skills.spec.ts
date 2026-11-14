@@ -7,7 +7,7 @@ import { expect, test } from "./fixtures";
 import { readWritingRulesFromDisk } from "./lib/db";
 import { readSettingsFile } from "./lib/settingsFile";
 import type { World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { openSettingsCategory, railItem, settingsPage } from "./lib/nav";
 
 /**
  * 项目设置「技能」一栏在真后端上（`docs/skills-design.md` §4 §5）。
@@ -89,9 +89,8 @@ async function shoot(target: Locator, page: Page, name: string) {
 
 /** 作品菜单 →「项目设置」→ 左边「技能」。 */
 async function openSkills(page: Page): Promise<Locator> {
-  await railItem(page, "设置").click();
-  const settings = page.getByRole("dialog", { name: "项目设置" });
-  await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "技能" }).click();
+  // ~~作品菜单 →「项目设置」框 → 左边那一类~~：设置是图标栏里的一页（作者 11-15），换到设置页、点列表栏里那一类。
+  const settings = await openSettingsCategory(page, "技能");
   return settings;
 }
 
@@ -177,7 +176,7 @@ test("技能：放进文件夹 → 重新读取、外部那一类列出来 → �
   await expect(skillList(settings).getByRole("listitem")).toHaveText([/^打斗场面/, /^对话/, /^旧笔记/]);
   await expect(settings.getByRole("button", { name: "去管理" })).toHaveCount(0);
   await expect(settings.locator('[data-skill="managed:writing-rules"]')).toHaveCount(0);
-  await shoot(settings, page, "skills-list.png");
+  await shoot(settingsPage(page), page, "skills-list.png");
 
   // —— 点一行看正文：开头那段去掉了，文件夹里别的文件列出来 ——
   const fight = fileRow(settings, "打斗场面");
@@ -185,12 +184,13 @@ test("技能：放进文件夹 → 重新读取、外部那一类列出来 → �
   await expect(fight.getByText("一招一行，动作写结果。", { exact: false })).toBeVisible();
   await expect(fight).not.toContainText("description:");
   await expect(fight.getByText("refs/招式.md", { exact: true })).toBeVisible();
-  await shoot(settings, page, "skills-expanded.png");
+  await shoot(settingsPage(page), page, "skills-expanded.png");
   await fight.getByRole("button", { name: /^打斗场面/ }).click();
 
   // —— 主页：后端手里还开着这本书、照样回写作守则那一项，屏幕上不许有 ——
-  await page.keyboard.press("Escape");
-  await expect(settings).toBeHidden();
+  // ~~按 Esc 关设置框~~：设置是一页，先回正文页。
+  await railItem(page, "正文").click();
+  await expect(settingsPage(page)).toBeHidden();
   await page.getByRole("button", { name: "回到书架" }).click();
   await page.getByRole("button", { name: /^⚙?\s*设置$/ }).click();
   const general = page.getByRole("dialog", { name: "设置" });
@@ -273,7 +273,7 @@ test("内置技能：来源写「内置」、能关能开、展开看得到参�
   await opening.getByRole("button", { name: /^开书构思/ }).click();
   await expect(opening.getByText("先写一句话卖点，再定主角要什么。")).toBeVisible();
   await expect(opening.getByText("refs/卖点.md", { exact: true })).toBeVisible();
-  await shoot(settings, page, "skills-builtin.png");
+  await shoot(settingsPage(page), page, "skills-builtin.png");
   await opening.getByRole("button", { name: /^开书构思/ }).click();
 
   // —— 关掉内置的「开书构思」：按 id 落进全局设置；重读还是关着 ——

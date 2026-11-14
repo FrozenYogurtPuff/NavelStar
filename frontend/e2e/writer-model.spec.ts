@@ -4,7 +4,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { startFakeChatProvider, type FakeChatProvider, type HandoffPlan } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
-import { railItem } from "./lib/nav";
+import { openSettingsCategory, railItem, settingsPage } from "./lib/nav";
 
 /**
  * 正文模型（单子 order-fe-writer-model；调研 `docs/调研-正文模型与交接-20261026.md` 第 2 步、第九节、第十节）：作者 10-26 认了，同日又改了两回——不选正文模型也走交接
@@ -114,9 +114,8 @@ async function configure(world: World, provider: FakeChatProvider): Promise<void
 
 /** 作品菜单 →「项目设置」→ 左边「模型」，回「正文模型」那一节。 */
 async function openWriterSection(page: Page): Promise<Locator> {
-  await railItem(page, "设置").click();
-  const settings = page.getByRole("dialog", { name: "项目设置" });
-  await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "模型", exact: true }).click();
+  // ~~作品菜单 →「项目设置」框 → 左边那一类~~：设置是图标栏里的一页（作者 11-15），换到设置页、点列表栏里那一类。
+  const settings = await openSettingsCategory(page, "模型");
   const section = settings.locator("[data-writer-model-section]");
   await expect(section.getByLabel("正文模型")).toBeVisible();
   return section;

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { makeTitledPackage, proposeTextRounds, seedHistory, startSampleWorld, type World } from "./lib/world";
 import { previewJumps } from "./lib/cardJump";
-import { railItem } from "./lib/nav";
+import { historyPage, leaveHistory, openBookHistory, railItem } from "./lib/nav";
 
 /*
   live mode 画着 diff 时，作品菜单那四项（作者 10-14：「为什么现在点数据迁移毫无反应」）。~~闸放在开框之前，框都不该出来~~（L8，09-18）：
@@ -189,13 +189,17 @@ test("作品包：框照开、导出拿到下载；导入并覆盖、切换、�
   await confirm.getByRole("button", { name: "取消" }).click();
 });
 
-test("历史版本：框照开、列表和对照看得到；还原到此版本、只恢复当前章灰着说为什么；退出 live mode 再开，同两颗按得下去", async ({ page, world }) => {
+/*
+  ~~「历史版本：框照开……」~~——作者 11-15：历史是图标栏里的一页（不再从「更多」开框）；「只恢复当前章」并进单项 · 章卡片上的「只恢复当前项」。判据照旧：
+  页照进、列表和对照看得到；换掉作品里的字的那两步（全书「还原到此版本」、单项 · 章「只恢复当前项」）灰着、旁边说为什么；退出 live mode 再进，同两颗按得下去。
+*/
+test("历史页：照进得去、列表和对照看得到；全书「还原到此版本」、单项 · 章「只恢复当前项」灰着说为什么；退出 live mode 再进，同两颗按得下去", async ({ page, world }) => {
   test.setTimeout(120_000);
   await seedHistory(world, [{ source: "manual", label: "开工那一版", minutesAgo: 30 }]);
   await propose(world);
   await page.goto("/");
 
-  // 第 1 章末尾多打几个字：「开工那一版」和现在比，那一章有不一样，「和当前比」里点开它才有「只恢复当前章」。
+  // 第 1 章末尾多打几个字：「开工那一版」和现在比，那一章有不一样，「和当前比」里点开它才看得到那几个字，单项 · 第1章里才有那个版本的卡片。
   await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("入司", { exact: true }).first().click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("入司");
@@ -206,35 +210,49 @@ test("历史版本：框照开、列表和对照看得到；还原到此版本�
   await expect(page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/)).toHaveText("已保存", { timeout: 15_000 });
   await stopOnProposal(page);
 
-  const look = async (box: Locator) => {
-    await box.getByRole("option").filter({ has: page.locator("[data-row-title]", { hasText: /^开工那一版$/ }) }).click();
-    await box.getByRole("button", { name: "和当前比" }).click();
-    const restoring = box.getByRole("region", { name: "还原到此版本后的变化" });
+  /** 全书：选「开工那一版」、和当前比、点开第1章看到那几个字；回那一行（去单项用）。 */
+  const look = async (history: Locator) => {
+    await history.getByRole("option").filter({ has: page.locator("[data-row-title]", { hasText: /^开工那一版$/ }) }).click();
+    await history.getByRole("button", { name: "和当前比" }).click();
+    const restoring = history.getByRole("region", { name: "还原到此版本后的变化" });
     await restoring.getByRole("button", { name: /第1章 入司/ }).click();
-    await expect(box.locator("[data-entry-diff]")).toContainText("他推开门。");
+    await expect(history.locator("[data-entry-diff]")).toContainText("他推开门。");
+    return restoring.locator("li").filter({ hasText: "第1章 入司" });
+  };
+  /** 从那一行后面那颗「此项历史 ›」进单项 · 第1章，回「开工那一版」那一张卡片上的「只恢复当前项」。 */
+  const itemTakeBack = async (row: Locator) => {
+    await row.getByRole("button", { name: "此项历史 ›" }).click();
+    const card = historyPage(page)
+      .locator("[data-item-timeline='chapter:c1'] [data-item-card]")
+      .filter({ has: page.getByText("开工那一版", { exact: true }) });
+    return card.locator("[data-take-back-chapter]");
   };
 
-  let box = await openFromMenu(page, "历史版本…", "历史版本");
-  await look(box);
-  await expect(box.getByRole("button", { name: "还原到此版本" })).toBeDisabled();
-  await expect(box.getByRole("button", { name: "只恢复当前章" })).toBeDisabled();
-  await expect(box.getByText(reason("还原、恢复当前章"), { exact: true })).toBeVisible();
+  let history = await openBookHistory(page);
+  let row = await look(history);
+  await expect(history.getByRole("button", { name: "还原到此版本" })).toBeDisabled();
+  await expect(history.getByText(reason("还原"), { exact: true })).toBeVisible();
   await shoot(page, "3-history-locked.png");
+  let takeBack = await itemTakeBack(row);
+  await expect(takeBack).toBeDisabled();
+  await expect(historyPage(page).getByText(reason("恢复"), { exact: true })).toBeVisible();
+  await shoot(page, "3b-history-item-locked.png");
 
-  await box.getByRole("button", { name: "关闭历史版本" }).click();
-  await expect(box).toBeHidden();
+  await leaveHistory(page);
   await exitLive(page);
-  box = await openFromMenu(page, "历史版本…", "历史版本");
-  await look(box);
-  await expect(box.getByText(/正在预览提议/)).toHaveCount(0);
-  await box.getByRole("button", { name: "只恢复当前章" }).click();
-  const takeBack = page.getByRole("dialog", { name: "恢复当前章确认" });
-  await expect(takeBack.getByRole("button", { name: "只恢复当前章" })).toBeEnabled();
-  await takeBack.getByRole("button", { name: "取消" }).click();
-  await box.getByRole("button", { name: "还原到此版本" }).click();
+  history = await openBookHistory(page);
+  row = await look(history);
+  await expect(history.getByText(/正在预览提议/)).toHaveCount(0);
+  await history.getByRole("button", { name: "还原到此版本" }).click();
   const restore = page.getByRole("dialog", { name: "还原确认" });
   await expect(restore.getByRole("button", { name: "还原", exact: true })).toBeEnabled({ timeout: 15_000 });
   await restore.getByRole("button", { name: "取消" }).click();
+  takeBack = await itemTakeBack(row);
+  await expect(takeBack).toBeEnabled();
+  await takeBack.click();
+  const confirm = page.getByRole("dialog", { name: "恢复当前章确认" });
+  await expect(confirm.getByRole("button", { name: "只恢复当前章" })).toBeEnabled();
+  await confirm.getByRole("button", { name: "取消" }).click();
 });
 
 test("导入 TXT：框照开、选文件切得出预览；最后那一颗灰着说为什么；退出 live mode 再开，同一颗按得下去、真接上去", async ({ page, world }) => {

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider, type ParallelCall } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { openSettingsCategory, railItem, settingsPage } from "./lib/nav";
 
 /**
  * 智能体人设（~~AI 人设~~，作者 11-12 改名，单子 `orders/order-persona-2.md`；单子 `orders/order-fe-persona.md`，作者 11-12；合同 `contracts/persona.json`）。真后端、脚本服务商（`fakeChatProvider` 的 `persona` 那一支回改写那一次）。
@@ -93,10 +93,8 @@ async function openWrite(page: Page): Promise<void> {
 }
 
 async function openPersonaSettings(page: Page): Promise<Locator> {
-  await railItem(page, "设置").click();
-  const settings = page.getByRole("dialog", { name: "项目设置" });
-  await expect(settings).toBeVisible();
-  await settings.getByRole("button", { name: "智能体人设", exact: true }).click();
+  // ~~作品菜单 →「项目设置」框 →「智能体人设」~~：设置是图标栏里的一页（作者 11-15）。
+  const settings = await openSettingsCategory(page, "智能体人设");
   await expect(settings.locator("[data-persona-panel]")).toBeVisible();
   return settings;
 }
@@ -154,20 +152,20 @@ test("设置页：新建、使用、开关、编辑，刷新后都在；删正�
   await expect(panel.getByRole("checkbox", { name: "启用智能体人设" })).not.toBeChecked();
   await expect(panel).toContainText("还没有人设。");
   await expect(panel).toContainText("关闭时 AI 按默认方式回复。");
-  await shoot(settings, "1-settings-off.png");
+  await shoot(settingsPage(page), "1-settings-off.png");
 
   await panel.getByRole("button", { name: /新建人设/ }).click();
   const form = panel.getByRole("form", { name: "新建人设" });
   await form.getByLabel("名称").fill("沈砚");
   await form.getByLabel("人设描述").fill(SHEN_DESCRIPTION);
   await expect(form.locator('[data-persona-counter="description"]')).toHaveText(`${Array.from(SHEN_DESCRIPTION).length} 字`);
-  await shoot(settings, "3-edit-form.png");
+  await shoot(settingsPage(page), "3-edit-form.png");
   await form.getByRole("button", { name: "保存" }).click();
   await expect(panel.getByRole("form")).toHaveCount(0);
   const shen = panel.locator("[data-persona-row]").filter({ hasText: "沈砚" });
   await expect(shen).toContainText("冷静、话少，回答简短，偶尔反问。 口头禅：且看、罢了。");
   await expect(panel.locator("[data-persona-off]")).toHaveText("关闭时 AI 按默认方式回复。");
-  await shoot(settings, "1b-settings-off-list.png");
+  await shoot(settingsPage(page), "1b-settings-off-list.png");
 
   await shen.getByRole("button", { name: "使用", exact: true }).click();
   await expect(shen).toContainText("使用中");
@@ -177,7 +175,7 @@ test("设置页：新建、使用、开关、编辑，刷新后都在；删正�
   // 这一条没配档案：「改写用的模型」那一节是这一页自己那一句（档案在「模型」那一类里，~~共用那一句的「上方」~~，CONTROL 11-12）。
   await expect(settings.locator("[data-persona-model-section] [data-persona-no-models]")).toHaveText("暂无可用的模型。请先在「模型」中启用档案并勾选要用的模型。");
   await expect(settings.locator("[data-persona-model-section]")).not.toContainText("上方");
-  await shoot(settings, "2-settings-on.png");
+  await shoot(settingsPage(page), "2-settings-on.png");
 
   await shen.getByRole("button", { name: "编辑", exact: true }).click();
   const edit = panel.getByRole("form", { name: "编辑人设" });
@@ -228,8 +226,8 @@ test("人设描述不设上限：设置那一类和开关是新名字「智能�
   const panel = settings.locator("[data-persona-panel]");
   await expect(panel.getByRole("checkbox", { name: "启用智能体人设" })).toBeVisible();
   await expect(panel).toContainText("开启后，AI 会按选中的人设语气回复。");
-  await expect(settings).not.toContainText("AI 人设");
-  await shoot(settings, "12-renamed-settings.png");
+  await expect(settingsPage(page)).not.toContainText("AI 人设");
+  await shoot(settingsPage(page), "12-renamed-settings.png");
 
   await panel.getByRole("button", { name: /新建人设/ }).click();
   const form = panel.getByRole("form", { name: "新建人设" });
@@ -343,8 +341,9 @@ test("「设定 / 原始」勾上（缺省）：主请求期间原始回复流�
   // 设置页那一格：缺省勾上，字样不变（作者原话）。
   const settings = await openPersonaSettings(page);
   await expect(settings.getByRole("checkbox", { name: "未改写完成前显示原文" })).toBeChecked();
-  await shoot(settings, "p3-1-setting-checkbox.png");
-  await settings.getByRole("button", { name: "关闭项目设置" }).click();
+  await shoot(settingsPage(page), "p3-1-setting-checkbox.png");
+  // ~~关掉设置框~~：设置是一页，回正文页。
+  await railItem(page, "正文").click();
   await railItem(page, "更多").click();
 
   // 主请求停在闸上（吐完头一句）：原文那一句已经在气泡里、浅色，按钮「原始」。
@@ -392,7 +391,8 @@ test("「设定 / 原始」没勾：主请求期间一直是「正在生成回�
   const settings = await openPersonaSettings(page);
   await settings.getByRole("checkbox", { name: "未改写完成前显示原文" }).uncheck();
   await expect.poll(async () => (await personas(world)).showOriginalWhileRewriting).toBe(false);
-  await settings.getByRole("button", { name: "关闭项目设置" }).click();
+  // ~~关掉设置框~~：设置是一页，回正文页。
+  await railItem(page, "正文").click();
   await railItem(page, "更多").click();
 
   provider.hold();
@@ -610,8 +610,9 @@ test("改写用的模型：设置页选一个 → 改写那一次发到它、主
   await expect.poll(async () => (await personas(world)).rewriteModel).toBe("p1:model-b");
   await expect(select).toHaveValue("p1:model-b");
   await expect(section.locator("[data-persona-model-line]")).toHaveCount(0);
-  await shoot(settings, "9-rewrite-model.png");
-  await settings.getByRole("button", { name: "关闭项目设置" }).click();
+  await shoot(settingsPage(page), "9-rewrite-model.png");
+  // ~~关掉设置框~~：设置是一页，回正文页。
+  await railItem(page, "正文").click();
   // ~~关框时作品菜单还开着，自己收掉~~：作者 11-14 批的左侧导航，「设置」是图标栏里一项、不在菜单里，关了框没有要收的。
 
   // 发一句：改写那一次发到 model-b，对话那几次照旧 model-a。
@@ -641,5 +642,5 @@ test("改写用的模型：设置页选一个 → 改写那一次发到它、主
   settings = await openPersonaSettings(page);
   section = settings.locator("[data-persona-model-section]");
   await expect(section.locator("[data-persona-model-line]")).toHaveText(status.reason ?? "");
-  await shoot(settings, "11-rewrite-model-unusable-settings.png");
+  await shoot(settingsPage(page), "11-rewrite-model-unusable-settings.png");
 });

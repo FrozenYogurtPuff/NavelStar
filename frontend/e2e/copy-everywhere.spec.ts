@@ -5,7 +5,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { readChapterTextFromDisk } from "./lib/db";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { historyPage, openBookHistory, railItem } from "./lib/nav";
 
 /**
  * 「复制全部」那一颗（作者 10-28：「所有的卡片，所有交接单，所有的用户气泡右下角，所有的AI回答右下角，所有正文工具栏，都要添加一个复制全部的icon……历史版本的
@@ -264,7 +264,8 @@ test("正文工具栏只一颗复制（在「字」后面，和粘贴一套）�
   await expect(copy).toHaveAccessibleName("复制本章全文");
   await expect(copy).toBeEnabled();
   const at = names.indexOf("排版设置");
-  expect(names.slice(at)).toEqual(["排版设置", "复制本章全文", "粘贴", "拆分章节", "合并章节", "查看历史版本"]);
+  // ~~「查看历史版本」~~：▤ 换成钟表图标「本章历史」（作者 11-15），还在最后一颗。
+  expect(names.slice(at)).toEqual(["排版设置", "复制本章全文", "粘贴", "拆分章节", "合并章节", "本章历史"]);
   // 两颗一样大、同一排（竖直中心差不过 1px），都在「字」右边；同一排别的按钮也是这么大（36px）。
   const [copyBox, pasteBox, typeBox, undoBox] = await Promise.all(
     [copy, paste, toolbar.getByRole("button", { name: "排版设置" }), toolbar.getByRole("button", { name: "撤销" })].map(async (one) => (await one.boundingBox())!),
@@ -310,9 +311,8 @@ test("正文工具栏只一颗复制（在「字」后面，和粘贴一套）�
   await expect.poll(() => readChapterTextFromDisk(world.packagePath, "青绫纸"), { timeout: 15_000 }).toBe(copied);
 
   // 历史版本：「当前」自最近的版本以来的修改，展开这一章，正文那一格右上角那一颗复制的是改完以后（现在）的那一份。
-  await toolbar.getByRole("button", { name: "查看历史版本" }).click();
-  const history = page.getByRole("dialog", { name: "历史版本" });
-  await expect(history).toBeVisible();
+  // ~~正文按钮条 ▤「查看历史版本」开面板~~：▤ 换成「本章历史」（落到单项 · 这一章，作者 11-15）；看版本列表从图标栏「历史」进「全书」。
+  const history = await openBookHistory(page);
   const since = history.getByRole("region", { name: "自最近的版本以来的修改" });
   await since.getByRole("button", { name: /第3章 青绫纸/ }).click();
   const field = history.locator("[data-field-view]").first();
