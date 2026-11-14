@@ -10,7 +10,9 @@ import type {
   HistoryVersion,
 } from "../api/writes";
 import { copyText } from "../copy";
-import { HistoryPanel, type ChapterRef } from "./HistoryPanel";
+import { HistoryPage } from "./HistoryPanel";
+import { clearItemHistoryRequest, requestBookHistory, requestItemHistory } from "./itemHistoryRequest";
+import type { ItemHistory } from "./itemTakeBack";
 import type { HistoryRow } from "./versions";
 
 /**
@@ -76,11 +78,11 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   sessionStub.current = null;
-  // 单栏那几条把窗口改窄了；jsdom 的缺省是 1024。
-  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
+  // 跳到历史页的那一笔请求是模块里的一格（`itemHistoryRequest.ts`）：一条用例留下的，别带进下一条。
+  clearItemHistoryRequest();
 });
 
-const narrow = () => Object.defineProperty(window, "innerWidth", { configurable: true, value: 700 });
+// ~~`narrow()`：把窗口改到 700 宽、面板换单栏~~——历史是一页以后（作者 11-15），列表在列表栏、详情在中间，没有单栏那一种。
 
 const at = (month: number, day: number, hour: number, minute: number): string =>
   new Date(2026, month - 1, day, hour, minute).toISOString();
@@ -158,6 +160,8 @@ const comparisonOf = (from: string, to: string, over: Partial<HistoryComparison>
 
 /** 服务那一头各条读路由回什么。缺省：当前多一张卡、两份之间一样都没变、那一份里这一章在场。 */
 type Answers = {
+  /** 单项那一半：`GET /history/item?kind=&id=`（缺省见 `itemOf`：第 3 章，「应用变更前」改过、最早那一份「改结局之前」）。 */
+  item?: (kind: string, id: string) => ItemHistory;
   current?: () => HistoryCurrent;
   compare?: (from: string, to: string) => HistoryComparison;
   entry?: (from: string, to: string, kind: string, id: string) => HistoryChangeDetail;
@@ -166,6 +170,22 @@ type Answers = {
 
 /** 请求里的查询参数。 */
 const query = (url: string) => new URL(url, "http://test").searchParams;
+
+/**
+ * 单项那一半缺省的回包：问的那一样（缺省是第 3 章）在「应用变更前」（a1）里改过正文，最早那一份「改结局之前」（m1）里就有它。新的在前，同后端。
+ */
+function itemOf(kind: string, id: string): ItemHistory {
+  return {
+    kind: kind as ItemHistory["kind"],
+    id,
+    name: "青绫纸",
+    current: { change: "unchanged", fields: [], plus: null, minus: null, presence: "present", name: "青绫纸" },
+    versions: [
+      { versionId: "a1", createdAt: at(9, 29, 10, 30), label: "", source: "before-apply", readable: true, presence: "present", name: "青绫纸", change: "changed", fields: ["text"], plus: 12, minus: 3 },
+      { versionId: "m1", createdAt: at(9, 29, 9, 30), label: "改结局之前", source: "manual", readable: true, presence: "present", name: "青绫纸", change: null, fields: [], plus: null, minus: null },
+    ],
+  };
+}
 
 /**
  * 默认服务：列表两条，预检说好，还原成功。**列表是活的**：存一份、改名、删掉、还原之后再读，读到的是跟着变了的列表——面板
@@ -184,6 +204,10 @@ function service(
     if (call.method === "GET" && path.endsWith("/history")) return json(200, rows);
     if (call.method === "GET" && path.endsWith("/history/current")) {
       return json(200, answers.current?.() ?? currentOf());
+    }
+    if (call.method === "GET" && path.endsWith("/history/item")) {
+      const params = query(call.url);
+      return json(200, (answers.item ?? itemOf)(params.get("kind") ?? "", params.get("id") ?? ""));
     }
     // `/compare/entry` 要排在 `/compare` 前面：前者以后者打头。
     if (call.method === "GET" && path.endsWith("/history/compare/entry")) {
@@ -273,23 +297,27 @@ function service(
   });
 }
 
+/**
+ * 挂上历史页（作者 11-15：~~`HistoryPanel` 那个弹窗~~ 历史是图标栏里的一页）。没挂列表栏（`ListColumn`）时列表那一截原地画成一条 `aside`，和中间那一块
+ * 并排放在 `history-page` 这一格里。`item` 给了就先记一笔「跳到单项、选中这一样」（同正文按钮条「本章历史」、各处「此…历史」走的那一条）。
+ */
 function open(
   props: {
-    onClose?: () => void;
     onRestored?: (restored: HistoryRestoreResponse, message: string) => void;
-    chapter?: ChapterRef | null;
     chapterText?: (id: string) => string | null;
     onChapterRestored?: (message: string) => void;
+    item?: { kind: ItemHistory["kind"]; id: string };
   } = {},
 ) {
+  if (props.item !== undefined) requestItemHistory(props.item.kind, props.item.id);
   render(
-    <HistoryPanel
-      onClose={props.onClose ?? (() => {})}
-      onRestored={props.onRestored ?? (() => {})}
-      chapter={props.chapter ?? null}
-      chapterText={props.chapterText ?? (() => "现在的正文，屏幕上的这一份。")}
-      onChapterRestored={props.onChapterRestored ?? (() => {})}
-    />,
+    <div data-testid="history-page">
+      <HistoryPage
+        onRestored={props.onRestored ?? (() => {})}
+        chapterText={props.chapterText ?? (() => "现在的正文，屏幕上的这一份。")}
+        onChapterRestored={props.onChapterRestored ?? (() => {})}
+      />
+    </div>,
   );
 }
 
@@ -311,24 +339,26 @@ function holdList(): (response: Response) => void {
   return (response) => release(response);
 }
 
-const panel = () => screen.getByRole("dialog", { name: "历史版本" });
+/** 整一页（列表栏那一截 + 中间那一块）。~~`role="dialog"` 那个弹窗~~。 */
+const panel = () => screen.getByTestId("history-page");
 const list = () => within(panel()).getByRole("listbox");
 /** 列表里的行。只数 `listbox` 里的：详情里「只看哪一类」那个下拉框的 `<option>` 也是 option（单 31 第二步 ③）。 */
 const options = () => within(list()).getAllByRole("option");
 const rowIds = () => options().map((option) => option.getAttribute("data-version-id"));
 const loaded = () => screen.findByRole("option", { name: /改结局之前/ });
 const row = (name: RegExp) => screen.getByRole("option", { name });
-const listPane = () => panel().querySelector<HTMLElement>("[data-history-pane='list']");
+/** 列表栏那一截（没挂列表栏时原地那一条 `aside`）。 */
+const listPane = () => panel().querySelector<HTMLElement>("aside[aria-label='历史']");
 const detail = () => panel().querySelector<HTMLElement>("[data-history-pane='detail']");
 const detailPane = () => {
   const pane = detail();
   if (pane === null) throw new Error("详情那一栏不在屏幕上");
   return within(pane);
 };
-/** 顶栏那颗「手动保存」。选中「当前」时详情里另有一颗、筛选里还有一颗同名的，按位置认。 */
+/** 列表栏页头那颗「手动保存」（~~顶栏那颗~~）。选中「当前」时详情里另有一颗，按 `data-save-origin` 认。 */
 const headerSave = () => {
-  const button = panel().querySelector<HTMLButtonElement>("header [data-save-origin='header']");
-  if (button === null) throw new Error("顶栏没有「手动保存」");
+  const button = panel().querySelector<HTMLButtonElement>("[data-save-origin='header']");
+  if (button === null) throw new Error("列表栏页头没有「手动保存」");
   return button;
 };
 const filter = (name: string) =>
@@ -529,13 +559,17 @@ describe("列表", () => {
   });
 });
 
-describe("两栏 / 单栏", () => {
-  it("宽窗口两栏：列表和详情同时在；打开时选中「当前」，点一行右边换成那一份（名字、完整时间、来源小签）", async () => {
+/*
+  ~~两栏 / 单栏：宽窗口列表和详情并排；窄窗口（700 宽）单栏，点一行进详情、「←」回列表~~——作者 11-15 批的单子：历史是图标栏里的一页（不要 modal 了），
+  列表在常驻的列表栏里、详情在中间，两边一直都在，没有单栏那一种（单栏是弹窗在窄窗口里的摆法）。下面这一条守「两边一直都在」；窄窗口下
+  1280×800 不挤由 e2e `left-rail.spec.ts` 量。
+*/
+describe("列表栏 · 中间那一块", () => {
+  it("列表在列表栏那一截、详情在中间，两边一直都在；打开时选中「当前」，点一行中间换成那一份（名字、完整时间、来源小签）", async () => {
     service();
     open();
     await loaded();
 
-    expect(panel()).toHaveAttribute("data-layout", "split");
     expect(listPane()).not.toBeNull();
     expect(options()[0]).toHaveAttribute("aria-selected", "true");
     expect(detailPane().getByRole("heading", { name: "当前" })).toBeInTheDocument();
@@ -547,29 +581,11 @@ describe("两栏 / 单栏", () => {
     expect(detailPane().getByText("2026-09-29 09:30")).toBeInTheDocument();
     expect(detailPane().getByText("手动")).toBeInTheDocument();
     expect(detailPane().getByRole("button", { name: "还原到此版本" })).toBeInTheDocument();
-    // 列表还在：两栏时点一行不离开列表。
+    // 列表还在：点一行不离开列表；没有「回到列表」那一颗（没有单栏）。
     expect(listPane()).not.toBeNull();
-  });
-
-  it("窄窗口（700 宽）单栏：先只有列表；点一行进详情、列表收起；左上「←」回列表，选中还在那一行", async () => {
-    narrow();
-    service();
-    open();
-    await loaded();
-
-    expect(panel()).toHaveAttribute("data-layout", "single");
-    expect(detail()).toBeNull();
     expect(within(panel()).queryByRole("button", { name: "回到列表" })).not.toBeInTheDocument();
-
-    fireEvent.click(row(/改结局之前/));
-    expect(listPane()).toBeNull();
-    expect(detailPane().getByRole("heading", { name: "改结局之前" })).toBeInTheDocument();
-
-    fireEvent.click(within(panel()).getByRole("button", { name: "回到列表" }));
-    expect(detail()).toBeNull();
-    expect(row(/改结局之前/)).toHaveAttribute("aria-selected", "true");
-    // 列表是重新挂上的，焦点回到它身上，↑ / ↓ 接着走。
-    await waitFor(() => expect(document.activeElement).toBe(list()));
+    // 不是弹窗：没有 `role="dialog"`、没有遮罩那一层。
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
 
@@ -640,9 +656,8 @@ describe("手动保存", () => {
   });
 
   it("Esc 收起、一个请求都不发，面板还开着，焦点回到那颗按钮", async () => {
-    const onClose = vi.fn();
     const calls = service();
-    open({ onClose });
+    open();
     await loaded();
     /*
       **计数起点放在打开面板那几条读都落地之后**（10-05）。~~`loaded()` 一出来就数~~：「当前」那一格的「自最近一份以来改了
@@ -660,7 +675,7 @@ describe("手动保存", () => {
 
     expect(nameBox()).not.toBeInTheDocument();
     expect(headerSave()).toHaveAttribute("aria-expanded", "false");
-    expect(onClose).not.toHaveBeenCalled();
+    expect(listPane()).not.toBeNull(); // ~~面板不关~~：历史是一页，没有「关」
     expect(document.activeElement).toBe(headerSave());
     // 让一个可能发出去的请求有机会发出去，再数。
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -771,9 +786,8 @@ describe("还原", () => {
 
   it("确认之后打 POST /history/{id}/restore；面板不关、列表刷新、「当前」下面多出「还原前」、那句话在，回执交给调用点", async () => {
     const onRestored = vi.fn();
-    const onClose = vi.fn();
     const calls = service();
-    open({ onRestored, onClose });
+    open({ onRestored });
     await clickRestore();
     await confirmRestore();
 
@@ -786,7 +800,7 @@ describe("还原", () => {
     // 回执**交到调用点手上**：读不回来要整页重载的那条兜底路、还原在路上面板被关了的那一次，都靠它（`VariantA`）。
     expect(onRestored).toHaveBeenCalledWith(restored, sentence);
     // 面板不关，确认框收了。
-    expect(onClose).not.toHaveBeenCalled();
+    expect(listPane()).not.toBeNull(); // ~~面板不关~~：历史是一页，没有「关」
     expect(panel()).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "还原确认" })).not.toBeInTheDocument();
     // 列表重读了：「当前」下面就是那一份「还原前」，那句话点名的就是它。
@@ -929,39 +943,31 @@ describe("键盘", () => {
     expect(options()[0]).toHaveAttribute("aria-selected", "true");
   });
 
-  it("单栏时回车进详情", async () => {
-    narrow();
+  // ~~单栏时回车进详情~~：历史是一页（作者 11-15），没有单栏。
+
+  it("回车不换什么：详情本来就在中间，列表、选中都照旧", async () => {
     service();
     open();
     await loaded();
 
     fireEvent.keyDown(list(), { key: "ArrowDown" });
-    expect(detail()).toBeNull();
     fireEvent.keyDown(list(), { key: "Enter" });
-    expect(detailPane().getByRole("heading", { name: "应用变更前" })).toBeInTheDocument();
-    expect(listPane()).toBeNull();
-  });
-
-  it("两栏时回车不换什么：详情本来就在右边，列表、选中、面板都照旧", async () => {
-    const onClose = vi.fn();
-    service();
-    open({ onClose });
-    await loaded();
-
-    fireEvent.keyDown(list(), { key: "ArrowDown" });
-    fireEvent.keyDown(list(), { key: "Enter" });
-    expect(panel()).toHaveAttribute("data-layout", "split");
     expect(listPane()).not.toBeNull();
     expect(options()[1]).toHaveAttribute("aria-selected", "true");
     expect(detailPane().getByRole("heading", { name: "应用变更前" })).toBeInTheDocument();
-    expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("Esc 一层一层收（单栏）：起名框 → 详情回列表 → 关面板", async () => {
-    narrow();
-    const onClose = vi.fn();
+  it("焦点不在列表里时 ↑ / ↓ 不动列表的选中（历史是一页：焦点在协作栏、页面别处时那两个键是那边的）", async () => {
     service();
-    open({ onClose });
+    open();
+    await loaded();
+    fireEvent.keyDown(document.body, { key: "ArrowDown" });
+    expect(options()[0]).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("Esc 一层一层收：起名框收起；~~→ 详情回列表 → 关面板~~ 没有起名框、确认框时什么都不做（历史是一页，没有要关的）", async () => {
+    service();
+    open();
     await loaded();
 
     fireEvent.click(row(/改结局之前/));
@@ -970,36 +976,39 @@ describe("键盘", () => {
 
     fireEvent.keyDown(nameBox() as HTMLInputElement, { key: "Escape" });
     expect(nameBox()).not.toBeInTheDocument();
-    expect(detail()).not.toBeNull();
-    expect(onClose).not.toHaveBeenCalled();
+    expect(detailPane().getByRole("heading", { name: "改结局之前" })).toBeInTheDocument();
 
     fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(detail()).toBeNull();
     expect(listPane()).not.toBeNull();
-    expect(onClose).not.toHaveBeenCalled();
-
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(detailPane().getByRole("heading", { name: "改结局之前" })).toBeInTheDocument();
+    expect(row(/改结局之前/)).toHaveAttribute("aria-selected", "true");
   });
 
-  it("Tab 圈在面板里：最后一个往后回到第一个，第一个往前到最后一个（同 `SettingsModal` 那一套）", async () => {
+  it("Tab 只在确认框开着时圈在框里（~~整个面板一圈~~：历史是一页，Tab 照页面走）", async () => {
     service();
     open();
     await loaded();
 
-    // 选中「当前」时，面板里第一个能停的是顶栏那颗「手动保存」，最后一个是详情里那颗。
+    // 没有确认框：最后一颗往后按 Tab 不被拽回第一颗（浏览器自己走，这里不接管）。
     const detailSave = detailPane().getByRole("button", { name: "手动保存" });
     detailSave.focus();
-    fireEvent.keyDown(detailSave, { key: "Tab" });
-    expect(document.activeElement).toBe(headerSave());
-    fireEvent.keyDown(headerSave(), { key: "Tab", shiftKey: true });
+    expect(fireEvent.keyDown(detailSave, { key: "Tab" })).toBe(true);
     expect(document.activeElement).toBe(detailSave);
+
+    // 确认框开着：圈在框里。
+    fireEvent.click(row(/改结局之前/));
+    fireEvent.click(detailPane().getByRole("button", { name: "还原到此版本" }));
+    const confirm = await screen.findByRole("dialog", { name: "还原确认" });
+    const buttons = within(confirm).getAllByRole("button");
+    const last = buttons[buttons.length - 1];
+    last.focus();
+    fireEvent.keyDown(last, { key: "Tab" });
+    expect(confirm.contains(document.activeElement)).toBe(true);
   });
 
-  it("Esc：还原确认框开着时先收确认框；两栏时没有别的可收就关面板", async () => {
-    const onClose = vi.fn();
+  it("Esc：还原确认框开着时先收确认框；没有别的可收就什么都不做", async () => {
     service();
-    open({ onClose });
+    open();
     await loaded();
     fireEvent.click(row(/改结局之前/));
     fireEvent.click(detailPane().getByRole("button", { name: "还原到此版本" }));
@@ -1007,10 +1016,10 @@ describe("键盘", () => {
 
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "还原确认" })).not.toBeInTheDocument();
-    expect(onClose).not.toHaveBeenCalled();
+    expect(listPane()).not.toBeNull();
 
     fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(detailPane().getByRole("heading", { name: "改结局之前" })).toBeInTheDocument();
   });
 });
 
@@ -1464,9 +1473,8 @@ describe("改名 / 删除（只有手动的）", () => {
   });
 
   it("改名框 Esc 取消、一个请求都不发（面板不关）；清空了回车也不存", async () => {
-    const onClose = vi.fn();
     const calls = service(() => null, three);
-    open({ onClose });
+    open();
     await screen.findByRole("option", { name: /第二份/ });
     fireEvent.click(row(/第二份/));
     fireEvent.click(detailPane().getByRole("button", { name: "重命名：第二份" }));
@@ -1474,7 +1482,7 @@ describe("改名 / 删除（只有手动的）", () => {
     fireEvent.change(input, { target: { value: "不要了" } });
     fireEvent.keyDown(input, { key: "Escape" });
     expect(detailPane().queryByRole("textbox", { name: "版本的新名称" })).not.toBeInTheDocument();
-    expect(onClose).not.toHaveBeenCalled();
+    expect(listPane()).not.toBeNull(); // ~~面板不关~~：历史是一页，没有「关」
 
     fireEvent.click(detailPane().getByRole("button", { name: "重命名：第二份" }));
     const again = detailPane().getByRole("textbox", { name: "版本的新名称" }) as HTMLInputElement;
@@ -1541,138 +1549,44 @@ describe("改名 / 删除（只有手动的）", () => {
  * 「历史版本」按钮」——抽屉和它的组件拆了，旧测试改判据、不删）。每一条注明从前是哪一条；它守的本事（只看这一章、前后
  * 对照、只恢复当前章）在新面板里各有一条。
  */
-describe("本章（原「本章历史」）", () => {
-  const chapter: ChapterRef = { id: "c3", label: "第3章 青绫纸" };
-  const chapterFilter = () => filter("本章 · 第3章 青绫纸");
-
-  /** 遮罩是面板外面那一层（从 `role="dialog"` 往上走一格），同旧测试的 `maskOf`。 */
-  const maskOf = (dialog: HTMLElement): HTMLElement => {
-    const mask = dialog.parentElement;
-    if (mask === null) throw new Error("面板外面没有遮罩那一层");
-    return mask;
+/*
+  ~~本章（原「本章历史」）：全书筛选里「本章 · 章名」那一档 + 详情底部「只拿回这一章」~~——作者 11-15 批的单子（order-history-settings-pages）：「本章」那一档拿掉
+  （「全部和本章有什么区别」），看一章去单项里点那一章；「只拿回这一章」并进单项 · 章那一格的「只恢复当前项」，屏幕上只剩那一颗，本事一样不少（原来那几条
+  逐条搬到下面，各自在单项那一格上守）。拿掉的几条：遮罩那三条（点遮罩关、点里面不关、遮罩盖整屏——历史是一页，没有遮罩）；「本章那一档只剩改过这一章的
+  那几份 / 一份都没有是两句话」（单项那一半只列有变化的那几份，守在 `itemHistoryFilter.test.tsx` 和下面第二条）；「底部那颗跟点开的那一章」两条（全书
+  详情里没有那一颗了，下面「全书详情里没有……」一条守反过来那一面）；「本章那一档的行和全部里是同一句」（换成单项那一格和全书那一行是同一句）。
+*/
+describe("单项 · 章（原「本章」那一档 + 底部「只拿回这一章」）", () => {
+  /** 单项那一半里某一份那一格。 */
+  const card = (versionId: string) => {
+    const node = panel().querySelector<HTMLElement>(`[data-item-card="${versionId}"]`);
+    if (node === null) throw new Error(`单项里没有 ${versionId} 那一格`);
+    return within(node);
+  };
+  const chapterItem = { kind: "chapter" as const, id: "c3" };
+  /** 「应用变更前」（a1）那一格上的「只恢复当前项」（章还在书里：原来「只拿回这一章」那一条）。 */
+  const restoreOnA1 = async () => {
+    await waitFor(() => card("a1"));
+    return card("a1").findByRole("button", { name: "只恢复当前项" });
   };
 
-  /**
-   * 筛选那一行（作者 11-14「上面四个选项卡显示不全」，单子 order-history-tabs-item-filter 第 1 条）：章名一长，~~四颗一起被压成「全… / 删… / 手动…」~~。
-   * 「全部」「删除」「手动保存」不收缩、不省略；「本章 · 章名」那一颗收、只省略尾巴，鼠标停上去是全名。jsdom 不排版（`scrollWidth` / `clientWidth`
-   * 永远是 0），这里钉类名和 title；默认宽度、最窄宽度下真量 `scrollWidth ≤ clientWidth` 在 e2e `history-filter-item.spec.ts`。
-   */
-  it("章名很长：前三颗不收缩、不省略；「本章」那一颗收、省略尾巴，title 是全名", async () => {
-    const long: ChapterRef = { id: "c3", label: "第3章 青绫纸从北衙内库一路流到巡夜司案头的那一夜" };
+  it("全书的筛选只剩三档：全部 / 手动保存 / 删除，都不收缩、不省略；没有「本章」那一档", async () => {
     service();
-    open({ chapter: long });
+    open();
     await loaded();
     const group = within(panel()).getByRole("group", { name: "筛选" });
     const tabs = within(group).getAllByRole("button");
-    expect(tabs.map((tab) => tab.textContent)).toEqual(["全部", "删除", "手动保存", `本章 · ${long.label}`]);
-    for (const tab of tabs.slice(0, 3)) {
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["全部", "手动保存", "删除"]);
+    for (const tab of tabs) {
       const classes = tab.className.split(/\s+/);
       expect(classes).toEqual(expect.arrayContaining(["shrink-0", "whitespace-nowrap"]));
       expect(classes).not.toContain("truncate");
-      expect(classes).not.toContain("min-w-0");
-      expect(tab).not.toHaveAttribute("title");
     }
-    const chapterTab = tabs[3];
-    expect(chapterTab.className.split(/\s+/)).toEqual(expect.arrayContaining(["min-w-0", "truncate", "grow"]));
-    expect(chapterTab).toHaveAttribute("title", `本章 · ${long.label}`);
-    // 「本章」那一颗摆不下时换行，不把前三颗挤扁。
-    expect(group.className.split(/\s+/)).toContain("flex-wrap");
+    expect(within(panel()).queryByRole("button", { name: /^本章/ })).not.toBeInTheDocument();
   });
 
-  // 从前：壳子的形状 › 点遮罩那一层，面板关得掉
-  it("点遮罩那一层，面板关得掉", async () => {
-    const onClose = vi.fn();
-    service();
-    open({ onClose, chapter });
-    await loaded();
-    fireEvent.click(maskOf(panel()));
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  // 从前：壳子的形状 › 点面板里面不会把自己关掉
-  it("点面板里面不会把自己关掉", async () => {
-    const onClose = vi.fn();
-    service();
-    open({ onClose, chapter });
-    await loaded();
-    fireEvent.click(within(panel()).getByRole("heading", { name: "历史版本" }));
-    expect(onClose).not.toHaveBeenCalled();
-  });
-
-  // 从前：壳子的形状 › 遮罩盖的是整屏，不是正文那一片——「本章」开着的时候也换不了章，看的就一直是那一章。
-  it("遮罩盖的是整屏，不是正文那一片", async () => {
-    service();
-    open({ chapter });
-    await loaded();
-    const mask = maskOf(panel()).className;
-    expect(mask).toContain("fixed");
-    expect(mask).toContain("inset-0");
-    expect(mask).not.toContain("absolute");
-  });
-
-  /**
-   * 从前：壳子的形状 › 是右贴边那具抽屉，不是居中模态（作者 2026-09-10「我想保留现在这个右侧抽屉的版本」）。
-   * **这一条的判据被作者 09-30 的话换掉了**：抽屉拆了，只看这一章是作品级那张面板上的一档筛选——这里钉的是反过来的那一面：
-   * 「本章」在居中的那张面板里，不再有一张叫「本章历史」的右贴边抽屉（正文区那颗入口不在了，见 `VariantAWrite.test.tsx`）。
-   */
-  it("只看这一章是「历史版本」面板上的一档筛选，不再有「本章历史」那具右贴边抽屉", async () => {
-    service();
-    open({ chapter });
-    await loaded();
-    expect(chapterFilter()).toHaveAttribute("aria-pressed", "false");
-    expect(screen.queryByRole("dialog", { name: "本章历史" })).not.toBeInTheDocument();
-    expect(maskOf(panel()).className).toContain("place-items-center");
-  });
-
-  /**
-   * 从前：列表 › 开面板就去问本章历史，手动的画出来、自动的默认折叠。现在：切到「本章 · 第3章 青绫纸」，只剩摘要里改过这一章
-   * 的那几份（`chapterIds`），不分组、不折叠，「当前」照旧在最上面；**不再去问 `/chapters/{id}/history` 那张清单**——哪几份改过
-   * 这一章，摘要已经说了。
-   */
-  it("切到「本章」：只剩改过这一章的那几份，不分组不折叠，「当前」照旧在最上面", async () => {
-    const calls = service(() => null, [
-      version({ id: "touch-auto", source: "session", createdAt: at(9, 29, 12, 0), summary: summaryOf({ counts: [{ kind: "chapter", added: 0, deleted: 0, changed: 1 }], plus: 5, chapterIds: ["c3"] }) }),
-      version({ id: "other", source: "manual", label: "改别的章", createdAt: at(9, 29, 11, 0), summary: summaryOf({ counts: [{ kind: "chapter", added: 0, deleted: 0, changed: 1 }], plus: 5, chapterIds: ["c1"] }) }),
-      version({ id: "touch-manual", source: "manual", label: "改这一章", createdAt: at(9, 29, 10, 0), summary: summaryOf({ counts: [{ kind: "chapter", added: 0, deleted: 0, changed: 1 }], plus: 5, chapterIds: ["c1", "c3"] }) }),
-    ]);
-    open({ chapter });
-    await screen.findByRole("option", { name: /改这一章/ });
-
-    fireEvent.click(chapterFilter());
-    expect(chapterFilter()).toHaveAttribute("aria-pressed", "true");
-    // 自动的那一份比手动的新，照样排在上面——不按来源分组，也没有折叠条。
-    expect(rowIds()).toEqual(["current", "touch-auto", "touch-manual"]);
-    // 折叠那一组的按钮老叫法「自动存下的」、单 copy-pass B 段起的叫法「自动保存的版本」都不许出现（否定式要守住新话，不然扫旧词扫空）。
-    expect(within(panel()).queryByRole("button", { name: /自动存下的|自动保存的版本/ })).not.toBeInTheDocument();
-    expect(calls.some((call) => /\/chapters\/[^/]+\/history$/.test(new URL(call.url, "http://test").pathname))).toBe(false);
-  });
-
-  // 从前：列表 › 一份存档都没有和「都没有这一章」是两屏，后者照画列表
-  it("「本章」那一档一份都没有：一份没存过和「存过、可没有一份改过这一章」是两句话", async () => {
-    service(() => null, [manual, version({ ...auto, summary: summaryOf({ chapterIds: ["c1"], counts: [{ kind: "chapter", added: 0, deleted: 0, changed: 1 }] }) })]);
-    open({ chapter });
-    await loaded();
-    fireEvent.click(chapterFilter());
-    expect(within(panel()).getByText("没有修改过这一章的版本。")).toBeInTheDocument();
-    cleanup();
-
-    service(() => null, []);
-    open({ chapter });
-    await waitFor(() => expect(within(panel()).getByText("还没有保存任何版本。")).toBeInTheDocument());
-    fireEvent.click(chapterFilter());
-    expect(within(panel()).getByText("还没有保存任何版本。")).toBeInTheDocument();
-  });
-
-  /**
-   * 从前：差在哪 › 点开一行才去取那一份的正文，取回来画成同一种对照。现在：点开那一章才去取它的前后（`compare/entry`），画的
-   * 是后端的 `diff`、同一对底色（`markClass`）——没点开之前一条 entry 请求都不发。
-   */
-  it("点开那一章才去取它的前后，取回来画成同一种对照底色", async () => {
+  it("单项 · 章：只列这一章有变化的那几份（「应用变更前」改过、最早那一份「改结局之前」）；最新那一格缺省展开，问的是它和整串里紧挨着的上一份（compare/entry）", async () => {
     const calls = service(() => null, [manual, auto], {
-      compare: (from, to) =>
-        comparisonOf(from, to, {
-          changes: from === "m1" ? [changeOf({ kind: "chapter", id: "c3", name: "青绫纸", number: 3, fields: ["text"], plus: 2, minus: 1 })] : [],
-        }),
       entry: (from, to, kind, id) => ({
         from,
         to,
@@ -1681,32 +1595,18 @@ describe("本章（原「本章历史」）", () => {
         name: "青绫纸",
         number: 3,
         change: "changed",
-        fields: [
-          fieldOf({
-            field: "text",
-            long: true,
-            diff: [
-              { text: "海风", kind: "same" },
-              { text: "吹", kind: "removed" },
-              { text: "翻了", kind: "added" },
-              { text: "纸", kind: "same" },
-            ],
-            plus: 2,
-            minus: 1,
-          }),
-        ],
+        fields: [fieldOf({ field: "text", long: true, diff: [{ text: "吹", kind: "removed" }, { text: "翻了", kind: "added" }], plus: 2, minus: 1 })],
       }),
     });
-    open({ chapter });
-    await loaded();
-    fireEvent.click(row(/应用变更前/));
-    const chapterRow = await detailPane().findByRole("button", { name: /第3章 青绫纸/ });
-    expect(calls.some((call) => call.url.includes("/history/compare/entry"))).toBe(false);
-
-    fireEvent.click(chapterRow);
-    expect(chapterRow).toHaveAttribute("aria-expanded", "true");
+    open({ item: chapterItem });
+    await waitFor(() => card("a1"));
+    expect([...panel().querySelectorAll("[data-item-card]")].map((node) => node.getAttribute("data-item-card"))).toEqual(["a1", "m1"]);
+    expect(within(panel()).getByText("只列这一章有变化的版本 · 共 2 个")).toBeInTheDocument();
+    expect(card("m1").getByText("最早的版本")).toBeInTheDocument();
+    expect(card("a1").getByRole("button", { name: /应用变更前/ })).toHaveAttribute("aria-expanded", "true");
+    expect(card("m1").getByRole("button", { name: /改结局之前/ })).toHaveAttribute("aria-expanded", "false");
     const diff = await waitFor(() => {
-      const node = panel().querySelector("[data-entry-diff]");
+      const node = panel().querySelector("[data-item-card='a1'] [data-entry-diff]");
       if (node === null) throw new Error("对照还没画出来");
       return node;
     });
@@ -1714,10 +1614,14 @@ describe("本章（原「本章历史」）", () => {
       ["吹", true],
       ["翻了", false],
     ]);
+    expect(asked(calls, "/history/compare/entry", "m1", "a1")).toBe(true);
+    // 最早那一份没有上一份：点开也不去要对照。
+    fireEvent.click(card("m1").getByRole("button", { name: /改结局之前/ }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls.filter((call) => call.url.includes("/history/compare/entry")).every((call) => query(call.url).get("to") !== "m1")).toBe(true);
   });
 
-  // 从前：差在哪 › 那一份读不出来时说读不出来，且不给「拿回这一章」
-  it("那一份读不出来：底部说为什么，不给「只恢复当前章」", async () => {
+  it("那一份读不出来：那一格说为什么，不给「只恢复当前项」", async () => {
     service(() => null, [manual, auto], {
       chapter: (chapterId, versionId) => ({
         versionId,
@@ -1731,20 +1635,18 @@ describe("本章（原「本章历史」）", () => {
         text: null,
       }),
     });
-    open({ chapter });
-    await loaded();
-    fireEvent.click(chapterFilter());
-    fireEvent.click(row(/应用变更前/));
+    open({ item: chapterItem });
+    await waitFor(() => card("a1"));
     const note = await waitFor(() => {
-      const node = panel().querySelector("[data-take-back-note]");
+      const node = panel().querySelector("[data-item-card='a1'] [data-take-back-note]");
       if (node === null) throw new Error("那一句还没出来");
       return node;
     });
-    expect(note.textContent).toBe("第3章 青绫纸：此版本无法读取，无法恢复当前章。作品未改动。");
-    expect(detailPane().queryByRole("button", { name: "只恢复当前章" })).not.toBeInTheDocument();
+    expect(note.textContent).toBe("此版本无法读取，无法恢复当前章。作品未改动。");
+    expect(card("a1").queryByRole("button", { name: "只恢复当前项" })).not.toBeInTheDocument();
   });
 
-  it("那一份里没有这一章：按钮不出，说一句为什么；这一章现在不在书里了也不出", async () => {
+  it("那一份里没有这一章：按钮不出，说一句为什么；这一章现在不在书里了：按钮照出，走「只恢复当前项」那个框（放回原来的位置）", async () => {
     service(() => null, [manual, auto], {
       chapter: (chapterId, versionId) => ({
         versionId,
@@ -1758,46 +1660,29 @@ describe("本章（原「本章历史」）", () => {
         text: null,
       }),
     });
-    open({ chapter });
-    await loaded();
-    fireEvent.click(chapterFilter());
-    fireEvent.click(row(/应用变更前/));
+    open({ item: chapterItem });
+    await waitFor(() => card("a1"));
     await waitFor(() =>
-      expect(panel().querySelector("[data-take-back-note]")?.textContent).toBe(
-        "第3章 青绫纸：此版本中还没有这一章，没有可恢复的正文。",
-      ),
+      expect(panel().querySelector("[data-item-card='a1'] [data-take-back-note]")?.textContent).toBe("此版本中还没有这一章，没有可恢复的正文。"),
     );
-    expect(detailPane().queryByRole("button", { name: "只恢复当前章" })).not.toBeInTheDocument();
+    expect(card("a1").queryByRole("button", { name: "只恢复当前项" })).not.toBeInTheDocument();
     cleanup();
+    clearItemHistoryRequest();
 
-    service();
-    open({ chapter, chapterText: () => null });
-    await loaded();
-    fireEvent.click(chapterFilter());
-    fireEvent.click(row(/应用变更前/));
-    // 这一章现在不在书里了（单 31 第二步 ②）：~~「这一章现在不在书里了，拿不回来。」、不出按钮~~——按钮照出，走「只恢复当前项」那个框（放回原来的位置）。
-    await waitFor(() => expect(panel().querySelector("[data-put-back-chapter]")).not.toBeNull());
-    expect(detail()?.textContent).toContain("第3章 青绫纸（已从作品中删除）");
+    service(() => null, [manual, auto], {
+      chapter: () => ({ versionId: "a1", createdAt: at(9, 29, 10, 30), label: "", source: "before-apply", presence: "present", title: "青绫纸", length: 6, readable: true, text: "那时的正文。" }),
+    });
+    open({ item: chapterItem, chapterText: () => null });
+    await waitFor(() => card("a1"));
+    await waitFor(() => expect(panel().querySelector("[data-item-card='a1'] [data-put-back-chapter]")).not.toBeNull());
+    expect(panel().querySelector("[data-item-card='a1'] [data-put-back-chapter]")?.textContent).toBe("只恢复当前项");
   });
 
-  /**
-   * 从前：拿回这一章 › 确认之后真的走 saveChapterText，body 里装的是那一份的正文。另加单子的判据：**只写这一章的正文**——
-   * 别的章一个请求都不发；成功之后把回执交给调用点（它换本地状态），面板不关。
-   *
-   * CONTROL 2026-09-30 返修：**写之前先存一份「还原前」**——~~前端先 `POST /history`（`source: "before-restore"`）、再 `PUT /chapters/c3/text`，先后要断言~~：
-   * EXP-BATCH4 B2 起后端一趟做完（`POST /history/{v}/chapters/{id}/take-back`：先读、再存「还原前」、再写正文和节拍），先存后写守在
-   * `backend/tests/test_take_back.py`；这里断的是**只发这一条**（两步那一路不经节拍，拿回以后节拍停在新稿的位置上）。列表当场多出那一份，回执点名它
-   * （名字 · 时分，和列表那一行上画的对得上）；按着「本章」时切回「全部」（同整本还原：那一份不一定在「本章」里）。
-   */
-  it("只恢复当前章：确认（焦点默认在「取消」）之后只发一条 POST /history/a1/chapters/c3/take-back（~~先 POST /history、再 PUT 正文~~）；列表多出那一份「还原前」、回执点名它；别的章一个请求都不发", async () => {
+  it("只恢复当前项（章）：确认（焦点默认在「取消」）之后只发一条 POST /history/a1/chapters/c3/take-back；列表多出那一份「还原前」、回执点名它；别的章一个请求都不发", async () => {
     const onChapterRestored = vi.fn();
-    const onClose = vi.fn();
     const calls = service();
-    open({ chapter, onChapterRestored, onClose });
-    await loaded();
-    fireEvent.click(chapterFilter());
-    fireEvent.click(row(/应用变更前/));
-    fireEvent.click(await detailPane().findByRole("button", { name: "只恢复当前章" }));
+    open({ item: chapterItem, onChapterRestored });
+    fireEvent.click(await restoreOnA1());
 
     const confirm = await screen.findByRole("dialog", { name: "恢复当前章确认" });
     expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: "取消" }));
@@ -1808,30 +1693,24 @@ describe("本章（原「本章历史」）", () => {
 
     await waitFor(() => expect(onChapterRestored).toHaveBeenCalledTimes(1));
     const writes = calls.filter((call) => call.method !== "GET");
-    // 就这一条：拿回哪一份（a1，「应用变更前」）的哪一章（c3），不带请求体（正文、节拍由后端照那一份写）。
     expect(writes.map((call) => [call.method, new URL(call.url, "http://test").pathname])).toEqual([
       ["POST", "/api/history/a1/chapters/c3/take-back"],
     ]);
     expect(writes[0].body ?? null).toBeNull();
 
-    // 列表多出那一份「还原前」（「当前」下面第一行），筛选回到「全部」。
+    // 回执点名列表里那一份「还原前」：换到全书看，它在「当前」下面第一行，筛选在「全部」。
+    fireEvent.click(screen.getByRole("tab", { name: "全书" }));
     await waitFor(() => expect(rowIds()[1]).toBe("new-2"));
     expect(filter("全部")).toHaveAttribute("aria-pressed", "true");
     const fresh = panel().querySelector<HTMLElement>("[role='option'][data-version-id='new-2']");
     expect(fresh?.querySelector("[data-row-title]")?.textContent).toBe("还原前");
     const clock = fresh?.querySelector("[data-row-clock]")?.textContent ?? "";
     expect(clock).toMatch(/^\d{2}:\d{2}$/);
-    // 回执点名的就是那一行：名字 · 时分照那一行上画的写。
     const message = `已从「应用变更前」恢复当前章。恢复前的内容已保存为版本「还原前 · ${clock}」。`;
     expect(within(panel()).getByRole("status")).toHaveTextContent(message);
     expect(onChapterRestored).toHaveBeenCalledWith(message);
-    expect(onClose).not.toHaveBeenCalled();
   });
 
-  /**
-   * CONTROL 2026-09-30 返修：**先存的那一份没存下，就不拿回**（同整本还原：存不下来不动作品）。~~前端先存、存不下来不发 `PUT`~~：B2 起这一步在
-   * 后端那一趟里，存「还原前」失败回 5xx、一个字没写（合同 `takeBack.errors`）；前端分不出是哪一步，两种都说「这一章一个字都没动」。
-   */
   it("那一趟回 5xx（存「还原前」失败之类）：说原因、说这一章一个字都没动，不通知外面去换本地状态；只发过那一条", async () => {
     const onChapterRestored = vi.fn();
     const calls = service((call) =>
@@ -1839,11 +1718,8 @@ describe("本章（原「本章历史」）", () => {
         ? json(500, { error: "invalid_package", detail: "history index unwritable" })
         : null,
     );
-    open({ chapter, onChapterRestored });
-    await loaded();
-    fireEvent.click(chapterFilter());
-    fireEvent.click(row(/应用变更前/));
-    fireEvent.click(await detailPane().findByRole("button", { name: "只恢复当前章" }));
+    open({ item: chapterItem, onChapterRestored });
+    fireEvent.click(await restoreOnA1());
     fireEvent.click(within(await screen.findByRole("dialog", { name: "恢复当前章确认" })).getByRole("button", { name: "只恢复当前章" }));
 
     const status = await within(panel()).findByRole("status");
@@ -1863,11 +1739,8 @@ describe("本章（原「本章历史」）", () => {
         ? json(404, { error: "not_found", detail: "this chapter is not in that history version" })
         : null,
     );
-    open({ chapter, onChapterRestored });
-    await loaded();
-    fireEvent.click(chapterFilter());
-    fireEvent.click(row(/应用变更前/));
-    fireEvent.click(await detailPane().findByRole("button", { name: "只恢复当前章" }));
+    open({ item: chapterItem, onChapterRestored });
+    fireEvent.click(await restoreOnA1());
     const listReads = () => calls.filter((call) => call.method === "GET" && new URL(call.url, "http://test").pathname === "/api/history").length;
     const readsBefore = listReads();
     fireEvent.click(within(await screen.findByRole("dialog", { name: "恢复当前章确认" })).getByRole("button", { name: "只恢复当前章" }));
@@ -1884,15 +1757,11 @@ describe("本章（原「本章历史」）", () => {
         ? json(200, { revision: 7, beforeRestoreId: "before-x", unplacedBeatIds: ["b8", "b9"] })
         : null,
     );
-    open({ chapter, onChapterRestored });
-    await loaded();
-    fireEvent.click(chapterFilter());
-    fireEvent.click(row(/应用变更前/));
-    fireEvent.click(await detailPane().findByRole("button", { name: "只恢复当前章" }));
+    open({ item: chapterItem, onChapterRestored });
+    fireEvent.click(await restoreOnA1());
     fireEvent.click(within(await screen.findByRole("dialog", { name: "恢复当前章确认" })).getByRole("button", { name: "只恢复当前章" }));
 
     await waitFor(() => expect(onChapterRestored).toHaveBeenCalledTimes(1));
-    // 面板外面没有会话（这一组测试不挂），叫不出名字：只说个数。点名那一种在 chapterVersions.test、e2e history-take-back。
     const message = "已从「应用变更前」恢复当前章。恢复前的内容已保存为版本，可以再还原回来。有 2 个节拍在该版本中没有对应的正文，未定位。";
     expect(within(panel()).getByRole("status")).toHaveTextContent(message);
     expect(onChapterRestored).toHaveBeenCalledWith(message);
@@ -1901,21 +1770,15 @@ describe("本章（原「本章历史」）", () => {
   it("那一趟回 200 却读不懂回包：不说「一个字都没动」（可能已经拿回了），照样通知外面整份重读", async () => {
     const onChapterRestored = vi.fn();
     service((call) =>
-      call.method === "POST" && new URL(call.url, "http://test").pathname.endsWith("/take-back")
-        ? json(200, { revision: 7 })
-        : null,
+      call.method === "POST" && new URL(call.url, "http://test").pathname.endsWith("/take-back") ? json(200, { revision: 7 }) : null,
     );
-    open({ chapter, onChapterRestored });
-    await loaded();
-    fireEvent.click(chapterFilter());
-    fireEvent.click(row(/应用变更前/));
-    fireEvent.click(await detailPane().findByRole("button", { name: "只恢复当前章" }));
+    open({ item: chapterItem, onChapterRestored });
+    fireEvent.click(await restoreOnA1());
     fireEvent.click(within(await screen.findByRole("dialog", { name: "恢复当前章确认" })).getByRole("button", { name: "只恢复当前章" }));
 
     await waitFor(() => expect(onChapterRestored).toHaveBeenCalledTimes(1));
     const status = within(panel()).getByRole("status");
     expect(status.textContent).toMatch(/^无法确认是否已恢复（.+）；已按作品当前内容重新载入。$/);
-    // 说不准写没写进去：不说「未改动」（单 copy-pass B 段，~~一个字都没动~~）。
     expect(status.textContent).not.toContain("未改动");
   });
 
@@ -1942,22 +1805,15 @@ describe("本章（原「本章历史」）", () => {
   const takeBacksIn = (calls: Call[]) => calls.filter((call) => call.method === "POST" && call.url.includes("/take-back"));
 
   async function confirmTakeBack() {
-    await loaded();
-    fireEvent.click(chapterFilter());
-    fireEvent.click(row(/应用变更前/));
-    fireEvent.click(await detailPane().findByRole("button", { name: "只恢复当前章" }));
+    fireEvent.click(await restoreOnA1());
     fireEvent.click(within(await screen.findByRole("dialog", { name: "恢复当前章确认" })).getByRole("button", { name: "只恢复当前章" }));
   }
 
-  /**
-   * 拿回那一条不经写入链（EXP-BATCH4 B2，合同 `takeBack.frontendNotes` 第 2 条）：这一章还有没落盘的字 / 节拍改动的话，排在后面的那一笔会在拿回之后
-   * 发出去、把拿回来的盖掉。所以**先冲写入链、等它落定，才发**。
-   */
   it("发之前先冲写入链：先 flushAllWrites，settleWrites 落定之前拿回那一条不发；落定了才发", async () => {
     let settle: (ok: boolean) => void = () => undefined;
     const session = fakeSession({ settle: () => new Promise<boolean>((resolve) => (settle = resolve)) });
     const calls = service();
-    open({ chapter });
+    open({ item: chapterItem });
     await confirmTakeBack();
 
     await waitFor(() => expect(session.settleWrites).toHaveBeenCalledTimes(1));
@@ -1969,16 +1825,14 @@ describe("本章（原「本章历史」）", () => {
     await waitFor(() => expect(takeBacksIn(calls)).toHaveLength(1));
   });
 
-  it("冲不掉（有一笔存失败挂着、能重试）：拦住，说「没有拿回：…」（同 B8 拦导入 / 还原那一句的判断），拿回那一条不发", async () => {
+  it("冲不掉（有一笔存失败挂着、能重试）：拦住，说「无法恢复：…」（同 B8 拦导入 / 还原那一句的判断），拿回那一条不发", async () => {
     fakeSession({ settle: async () => false, retryWrite: () => undefined, saveStatus: "error" });
     const calls = service();
-    open({ chapter });
+    open({ item: chapterItem });
     await confirmTakeBack();
 
     expect(
-      await within(panel()).findByText(
-        "无法恢复：有改动未保存。请先保存再恢复，否则未保存的改动会被覆盖，版本「还原前」中也不会有这些改动。",
-      ),
+      await within(panel()).findByText("无法恢复：有改动未保存。请先保存再恢复，否则未保存的改动会被覆盖，版本「还原前」中也不会有这些改动。"),
     ).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(takeBacksIn(calls)).toHaveLength(0);
@@ -1992,133 +1846,57 @@ describe("本章（原「本章历史」）", () => {
         ? json(200, { revision: 7, beforeRestoreId: "before-x", unplacedBeatIds: ["b9"] })
         : null,
     );
-    open({ chapter });
+    open({ item: chapterItem });
     await confirmTakeBack();
     expect(await within(panel()).findByRole("status")).toHaveTextContent("节拍「雨夜」在该版本中没有对应的正文，未定位。");
   });
 
-  // 从前：拿回这一章 › 不确认就一个字都不动。返修之后多一句：也不先存那一份——一个请求都不发。
   it("不确认就一个字都不动，一个请求都不发（不存、不写）", async () => {
     const onChapterRestored = vi.fn();
     const calls = service();
-    open({ chapter, onChapterRestored });
-    await loaded();
-    fireEvent.click(chapterFilter());
-    fireEvent.click(row(/应用变更前/));
-    fireEvent.click(await detailPane().findByRole("button", { name: "只恢复当前章" }));
+    open({ item: chapterItem, onChapterRestored });
+    fireEvent.click(await restoreOnA1());
     fireEvent.click(within(await screen.findByRole("dialog", { name: "恢复当前章确认" })).getByRole("button", { name: "取消" }));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
     expect(onChapterRestored).not.toHaveBeenCalled();
   });
 
-  // 从前：拿回这一章 › 没换成时说清一个字都没动，也不通知外面去换本地状态。~~`PUT` 回 500~~：B2 起只有那一趟，守在上面「回 5xx」「回 404」两条。
-
-  it("不在「本章」那一档时，详情里点开的是哪一章，底部的「只恢复当前章」就跟哪一章", async () => {
-    const calls = service(() => null, [manual, auto], {
+  it("全书详情里没有「只恢复当前章」那一颗（并进单项）；每条改动后面「此项历史 ›」不点开也在，点了切到单项、选中那一样", async () => {
+    service(() => null, [manual, auto], {
       compare: (from, to) =>
         comparisonOf(from, to, {
           changes: from === "m1" ? [changeOf({ kind: "chapter", id: "c7", name: "夜渡", number: 7, fields: ["text"], plus: 1, minus: 0 })] : [],
         }),
-      entry: (from, to, kind, id) => ({
-        from,
-        to,
-        kind: kind as HistoryChangeDetail["kind"],
-        id,
-        name: "夜渡",
-        number: 7,
-        change: "changed",
-        fields: [fieldOf({ field: "text", long: true, diff: [{ text: "一", kind: "added" }], plus: 1, minus: 0 })],
-      }),
     });
-    open({ chapter });
+    open();
     await loaded();
     fireEvent.click(row(/应用变更前/));
-    // 没点开任何一章、也不在「本章」那一档：底部没有这一颗。
     await detailPane().findByRole("button", { name: /第7章 夜渡/ });
     expect(detailPane().queryByRole("button", { name: "只恢复当前章" })).not.toBeInTheDocument();
-
-    fireEvent.click(detailPane().getByRole("button", { name: /第7章 夜渡/ }));
-    fireEvent.click(await detailPane().findByRole("button", { name: "只恢复当前章" }));
-    fireEvent.click(within(await screen.findByRole("dialog", { name: "恢复当前章确认" })).getByRole("button", { name: "只恢复当前章" }));
-    // 写去哪一章看拿回那一条的路径（~~`PUT /chapters/c7/text`~~，B2）。
-    const takeBacks = () => calls.filter((call) => call.method === "POST" && call.url.includes("/take-back"));
-    await waitFor(() => expect(takeBacks().length).toBe(1));
-    expect(takeBacks().map((call) => new URL(call.url, "http://test").pathname)).toEqual(["/api/history/a1/chapters/c7/take-back"]);
+    const link = panel().querySelector<HTMLElement>("[data-item-history='chapter:c7']");
+    expect(link?.textContent).toBe("此项历史 ›");
+    fireEvent.click(link as HTMLElement);
+    expect(screen.getByRole("tab", { name: "单项" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(panel().querySelector("[data-item-timeline='chapter:c7']")).not.toBeNull());
   });
 
-  /**
-   * 在「本章」那一档里又点开了**另一章**：底部那颗跟点开的那一章（作者正看着它的对照），不跟筛选那一章；收起它，回到筛选
-   * 那一章。按钮旁边那格章名和真正写去哪一章是同一个来源，两样都要对。
-   *
-   * 红过：`takeBackChapter` 反过来取（筛选那一章优先），点开第 7 章之后旁边照旧写「第3章 青绫纸」
-   * （`expected '第3章 青绫纸' to be '第7章 夜渡'`）。
-   */
-  it("在「本章」那一档里点开另一章：底部跟点开的那一章（旁边写的、写去的都是它），收起之后回到筛选那一章", async () => {
-    const calls = service(() => null, [manual, auto], {
-      compare: (from, to) =>
-        comparisonOf(from, to, {
-          changes: from === "m1" ? [changeOf({ kind: "chapter", id: "c7", name: "夜渡", number: 7, fields: ["text"], plus: 1, minus: 0 })] : [],
-        }),
-      entry: (from, to, kind, id) => ({
-        from,
-        to,
-        kind: kind as HistoryChangeDetail["kind"],
-        id,
-        name: "夜渡",
-        number: 7,
-        change: "changed",
-        fields: [fieldOf({ field: "text", long: true, diff: [{ text: "一", kind: "added" }], plus: 1, minus: 0 })],
+  it("单项那一格的名字和全书那一行是同一句：翻译过的 source，不是后端存下来的 label", async () => {
+    service(() => null, [version({ id: "v1", source: "session", label: "会话开始前", createdAt: at(9, 29, 9, 0) })], {
+      item: (kind, id) => ({
+        ...itemOf(kind, id),
+        versions: [{ versionId: "v1", createdAt: at(9, 29, 9, 0), label: "会话开始前", source: "session", readable: true, presence: "present", name: "青绫纸", change: null, fields: [], plus: null, minus: null }],
       }),
     });
-    open({ chapter });
-    await loaded();
-    fireEvent.click(chapterFilter());
-    fireEvent.click(row(/应用变更前/));
-    /** 底部「只恢复当前章」旁边那一格写的章名。 */
-    const takeBackLabel = async () =>
-      (await detailPane().findByRole("button", { name: "只恢复当前章" })).previousElementSibling?.textContent;
-    expect(await takeBackLabel()).toBe("第3章 青绫纸");
-
-    const other = await detailPane().findByRole("button", { name: /第7章 夜渡/ });
-    fireEvent.click(other);
-    await waitFor(async () => expect(await takeBackLabel()).toBe("第7章 夜渡"));
-    fireEvent.click(other);
-    await waitFor(async () => expect(await takeBackLabel()).toBe("第3章 青绫纸"));
-
-    fireEvent.click(other);
-    await waitFor(async () => expect(await takeBackLabel()).toBe("第7章 夜渡"));
-    fireEvent.click(await detailPane().findByRole("button", { name: "只恢复当前章" }));
-    fireEvent.click(within(await screen.findByRole("dialog", { name: "恢复当前章确认" })).getByRole("button", { name: "只恢复当前章" }));
-    // 写去哪一章看拿回那一条的路径（~~`PUT /chapters/c7/text`~~，B2）。
-    const takeBacks = () => calls.filter((call) => call.method === "POST" && call.url.includes("/take-back"));
-    await waitFor(() => expect(takeBacks().length).toBe(1));
-    expect(takeBacks().map((call) => new URL(call.url, "http://test").pathname)).toEqual(["/api/history/a1/chapters/c7/take-back"]);
-  });
-
-  /**
-   * 从前：两张面板同一句 › 同一条存档，作品级和章级显示的是同一句（`versionTitle` 一个函数，章级不许改回显示后端那句
-   * `label`）。章级那张拆了；这一条守的那件事——同一份存档**翻译过的** `source`、不是后端存下来的「会话开始前」——现在落在
-   * 「本章」那一档的行和「全部」那一档的行是同一句上。
-   */
-  it("「本章」那一档的行和「全部」里是同一句：翻译过的 source，不是后端存下来的 label", async () => {
-    service(() => null, [
-      version({
-        id: "v1",
-        source: "session",
-        label: "会话开始前",
-        createdAt: at(9, 29, 9, 0),
-        summary: summaryOf({ counts: [{ kind: "chapter", added: 0, deleted: 0, changed: 1 }], plus: 1, chapterIds: ["c3"] }),
-      }),
-    ]);
-    open({ chapter });
-    const titleOf = () =>
-      panel().querySelector("[role='option'][data-version-id='v1'] [data-row-title]")?.textContent ?? "";
+    open();
+    const titleOf = () => panel().querySelector("[role='option'][data-version-id='v1'] [data-row-title]")?.textContent ?? "";
     await waitFor(() => expect(titleOf()).not.toBe(""));
-    const inAll = titleOf();
-    fireEvent.click(chapterFilter());
-    expect(titleOf()).toBe(inAll);
     expect(titleOf()).toBe("当天第一次改动前");
+    cleanup();
+    clearItemHistoryRequest();
+    open({ item: chapterItem });
+    await waitFor(() => card("v1"));
+    expect(card("v1").getByRole("button", { name: /当天第一次改动前/ })).toBeInTheDocument();
   });
 });
 
@@ -2197,15 +1975,15 @@ describe("防混第 4 条 · 组件层文案", () => {
     seen.damaged = wordsOnScreen();
     cleanup();
 
-    // 十 · 单栏的列表；十一 · 单栏的详情。
-    narrow();
+    // ~~十 · 单栏的列表；十一 · 单栏的详情~~（历史是一页，没有单栏）→ 十 · 单项那一半（第 3 章的时间线）；十一 · 单项那一格点开。
     service();
-    open();
-    await loaded();
-    seen.singleList = wordsOnScreen();
-    fireEvent.click(row(/改结局之前/));
-    seen.singleDetail = wordsOnScreen();
+    open({ item: { kind: "chapter", id: "c3" } });
+    await waitFor(() => expect(panel().querySelector("[data-item-card='m1']")).not.toBeNull());
+    seen.itemTimeline = wordsOnScreen();
+    fireEvent.click(within(panel().querySelector<HTMLElement>("[data-item-card='m1']") as HTMLElement).getByRole("button", { name: /改结局之前/ }));
+    seen.itemExpanded = wordsOnScreen();
     cleanup();
+    clearItemHistoryRequest();
 
     // 十二 · 历史面不可用。
     service((call) =>
@@ -2217,8 +1995,6 @@ describe("防混第 4 条 · 组件层文案", () => {
     await screen.findByText(/读取历史版本失败/);
     seen.unavailable = wordsOnScreen();
     cleanup();
-    // 上面十、十一两屏把窗口改窄了；下面这几屏要在两栏下截。
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
 
     /*
       H2b 新画的那几屏：十三 · 列表带摘要 +「当前」的详情（自最近的版本以来的修改）；十四 · 一份的详情按类分块、点开一章的逐字
@@ -2245,7 +2021,7 @@ describe("防混第 4 条 · 组件层文案", () => {
         ],
       }),
     });
-    open({ chapter: { id: "c3", label: "第3章 青绫纸" } });
+    open();
     await loaded();
     await detailPane().findByRole("region", { name: "自最近的版本以来的修改" });
     await waitFor(() => expect(detailPane().getAllByRole("button", { name: /第3章 青绫纸/ }).length).toBeGreaterThan(0));
@@ -2271,9 +2047,12 @@ describe("防混第 4 条 · 组件层文案", () => {
     seen.deleting = wordsOnScreen();
     fireEvent.click(within(screen.getByRole("dialog", { name: "删除确认" })).getByRole("button", { name: "取消" }));
 
-    fireEvent.click(filter("本章 · 第3章 青绫纸"));
-    fireEvent.click(row(/应用变更前/));
-    fireEvent.click(await detailPane().findByRole("button", { name: "只恢复当前章" }));
+    // ~~「本章」那一档 + 底部「只恢复当前章」~~ → 单项 · 章那一格的「只恢复当前项」（作者 11-15）。
+    fireEvent.click(screen.getByRole("tab", { name: "单项" }));
+    cleanup();
+    open({ item: { kind: "chapter", id: "c3" } });
+    await waitFor(() => expect(panel().querySelector("[data-item-card='a1']")).not.toBeNull());
+    fireEvent.click(await within(panel().querySelector<HTMLElement>("[data-item-card='a1']") as HTMLElement).findByRole("button", { name: "只恢复当前项" }));
     await screen.findByRole("dialog", { name: "恢复当前章确认" });
     seen.takeBack = wordsOnScreen();
 
@@ -2287,7 +2066,7 @@ describe("防混第 4 条 · 组件层文案", () => {
     expect(seen.renaming).toContain("版本的新名称");
     expect(seen.deleting).toContain("删除后无法恢复");
     expect(seen.takeBack).toContain("将被整章覆盖");
-    expect(seen.takeBack).toContain("本章 · 第3章 青绫纸");
+    expect(seen.takeBack).toContain("只恢复当前项");
     expect(seen.loading).toContain("正在读");
     expect(seen.empty).toContain("还没有保存任何版本");
     expect(seen.emptyManual).toContain("还没有手动保存的版本");
@@ -2299,12 +2078,12 @@ describe("防混第 4 条 · 组件层文案", () => {
     expect(seen.confirm).toContain("之后可以再还原回来");
     expect(seen.restored).toContain("还原前的内容已保存为版本");
     expect(seen.damaged).toContain("损坏");
-    expect(seen.singleList).toContain("当前");
-    expect(seen.singleDetail).toContain("回到列表");
+    expect(seen.itemTimeline).toContain("只列这一章有变化的版本");
+    expect(seen.itemExpanded).toContain("最早的版本");
     expect(seen.unavailable).toContain("不影响继续写作和保存");
-    // 每一屏都确实被扫到了，而且这个扫描看得见「版本」二字——面板标题就含它。没有这一句，下面那条过滤器在扫到空串时
-    // 也会说「合规」。
-    expect(Object.values(seen).every((text) => text.includes("历史版本"))).toBe(true);
+    // 每一屏都确实被扫到了，而且这个扫描看得见「历史」二字——页头就是它（~~面板标题「历史版本」~~：历史是一页，页头叫「历史」）。没有这一句，下面那条
+    // 过滤器在扫到空串时也会说「合规」。
+    expect(Object.values(seen).every((text) => text.includes("历史"))).toBe(true);
 
     expect(Object.entries(seen).filter(([, text]) => oldWordIn(text))).toEqual([]);
   });

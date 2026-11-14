@@ -178,7 +178,7 @@ describe("正文按钮条 · 摆在哪、有哪几颗", () => {
       // 作者 11-12 重做：拆章那一颗在原来那一格（~~「从光标处拆成两章」~~），旁边加合并那一颗（~~章树每一行「和下一章合并」~~）。
       "拆分章节",
       "合并章节",
-      "查看历史版本",
+      "本章历史",
     ]);
 
     /*
@@ -493,12 +493,18 @@ describe("正文按钮条 · 查找 / ✦ / 历史版本", () => {
     expect(screen.queryByRole("button", { name: "AI 辅助 ✦" })).toBeNull();
   });
 
-  it("查看历史版本 开的是作品级那一个面板，不是另起一套", async () => {
+  /*
+    ~~查看历史版本 开的是作品级那一个面板~~——作者 11-15：「正文按钮上的▤：改成历史时间的icon，点击变成打开本章的历史，应该切换到历史按钮的界面里」。
+    换到历史页（图标栏亮「历史」）、单项、选中这一章；不弹框。
+  */
+  it("本章历史：换到历史页（图标栏亮「历史」）、单项、选中这一章；钟形图标，不弹框", async () => {
     openWriteSurface();
-    fireEvent.click(key("查看历史版本"));
+    expect(key("本章历史").querySelector("[data-icon='rail-history']")).not.toBeNull();
+    fireEvent.click(key("本章历史"));
 
-    await waitFor(() => {
-      expect(screen.getByRole("dialog", { name: "历史版本" })).toBeInTheDocument();
-    });
+    await waitFor(() => expect(screen.getByRole("navigation", { name: "页面" }).querySelector("[data-rail-item='history']")).toHaveAttribute("aria-current", "page"));
+    expect(screen.getByRole("tab", { name: "单项" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(document.querySelector("[data-history-item='chapter:c3']")).toHaveAttribute("aria-selected", "true"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

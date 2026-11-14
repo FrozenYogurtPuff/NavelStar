@@ -7,6 +7,15 @@ import { enterLiveThread } from "../test-setup";
 import { VariantA } from "../variants/VariantA";
 import { MODEL_NOT_CONFIGURED_SENTENCE } from "./errors";
 
+/** 设置页中间那一块（`SettingsPage`，~~「项目设置」那个框~~）。 */
+async function settingsPage(): Promise<HTMLElement> {
+  return waitFor(() => {
+    const page = document.querySelector<HTMLElement>("[data-settings-page]");
+    if (page === null) throw new Error("没换到设置页");
+    return page;
+  });
+}
+
 /**
  * 「对话暂时停用」那张告示**在哪、看不看得见**，以及停用时那条栏还在不在。
  *
@@ -197,8 +206,10 @@ describe("对话停用的告示挂在底栏那一条里，目录上也看得见"
     expect(go).toBeVisible();
     fireEvent.click(go);
 
-    const dialog = await screen.findByRole("dialog", { name: "项目设置" });
-    expect(within(dialog).getByRole("button", { name: "模型" })).toHaveAttribute(
+    // ~~打开项目设置框~~——作者 11-15「设置也做成全局页面吧」：换到设置页、落在「模型」那一类，不弹框。
+    const dialog = await settingsPage();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(screen.getByRole("navigation", { name: "设置分类" })).getByRole("button", { name: /模型/ })).toHaveAttribute(
       "aria-current",
       "page",
     );
@@ -273,7 +284,8 @@ describe("对话停用的告示挂在底栏那一条里，目录上也看得见"
     expect(sendButton()).toBeDisabled();
 
     fireEvent.click(within(dock()).getByRole("button", { name: "去设置里配" }));
-    const dialog = await screen.findByRole("dialog", { name: "项目设置" });
+    // 设置页（作者 11-15，~~项目设置框~~）：协作栏在设置页上照旧在，配好以后同一条栏当场能发。
+    const dialog = await settingsPage();
     // 点开那一档、按「编辑档案」：地址和 key 只在「编辑」里填得进（2026-10-04）。
     fireEvent.click(await within(dialog).findByRole("radio", { name: "本机" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "编辑档案" }));

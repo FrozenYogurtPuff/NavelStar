@@ -70,26 +70,27 @@ describe("作品级入口", () => {
     expect(screen.queryByText(/还原/)).not.toBeInTheDocument();
   });
 
-  it("入口在顶栏的作品菜单里，点开才有", () => {
+  /*
+    ~~入口在顶栏的作品菜单里（「更多」里的「历史版本…」）~~——作者 11-15：「历史也做到左侧边栏里一个按钮吧，点击直接在页中显示，和其它按钮层次一样，不要modal了」。
+    入口是图标栏里的「历史」那一项，「更多」里不再有；点了换到历史页，不弹框。
+  */
+  it("入口是图标栏里的「历史」，「更多」里不再有「历史版本…」", () => {
     stubHistory();
     openWorld();
 
+    expect(railButton("历史")).toBeInTheDocument();
     fireEvent.click(railButton("更多"));
-    expect(screen.getByRole("button", { name: /历史版本/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /历史版本/ })).not.toBeInTheDocument();
   });
 
-  it("从作品菜单进去开的是历史版本面板", async () => {
+  it("点图标栏「历史」换到历史页（图标栏亮它），不弹框", async () => {
     stubHistory();
     openWorld();
 
-    fireEvent.click(railButton("更多"));
-    fireEvent.click(screen.getByRole("button", { name: /历史版本/ }));
-
-    await waitFor(() => {
-      expect(screen.getByRole("dialog", { name: "历史版本" })).toBeInTheDocument();
-    });
-    // 打开之后菜单收起来了：入口是一次性的，不留一个悬着的浮层。
-    expect(screen.queryByText("导出整书")).not.toBeInTheDocument();
+    fireEvent.click(railButton("历史"));
+    await waitFor(() => expect(document.querySelector("[data-history-page]")).not.toBeNull());
+    expect(railButton("历史")).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
 
@@ -123,11 +124,10 @@ describe("还原之后的回执", () => {
     expect(words).toContain("历史版本");
     expect(words).not.toMatch(/一份|存档/);
 
-    // 撤销就在那个面板里，别让作者自己想起来去哪儿找。
+    // 撤销就在历史页里，别让作者自己想起来去哪儿找（~~开那个面板~~：换到历史页「全书」，作者 11-15）。
     fireEvent.click(within(notice).getByRole("button", { name: "打开历史版本" }));
-    await waitFor(() => {
-      expect(screen.getByRole("dialog", { name: "历史版本" })).toBeInTheDocument();
-    });
+    await waitFor(() => expect(document.querySelector("[data-history-page]")).not.toBeNull());
+    expect(screen.getByRole("tab", { name: "全书" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("只显示一次：读完就清掉，下一次挂载不再出现", () => {
@@ -250,11 +250,10 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
     return reload;
   }
 
-  /** 从作品菜单一路点到「还原」按下去为止：开面板 → 点那一行 → 详情里「还原到此版本」→ 确认。几条测试走的是同一串动作。 */
+  /** 从图标栏「历史」一路点到「还原」按下去为止（~~从作品菜单开面板~~）：换到历史页 → 点那一行 → 详情里「还原到此版本」→ 确认。 */
   async function restoreTheOnlyVersion() {
     openWorld();
-    fireEvent.click(railButton("更多"));
-    fireEvent.click(screen.getByRole("button", { name: /历史版本/ }));
+    fireEvent.click(railButton("历史"));
     fireEvent.click(await screen.findByRole("option", { name: /改结局之前/ }));
     fireEvent.click(screen.getByRole("button", { name: "还原到此版本" }));
 
@@ -280,11 +279,12 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
       ),
     );
 
-    // ② 面板还开着（作者 09-30），「当前」下面多出那一份「还原前」。
-    const panel = screen.getByRole("dialog", { name: "历史版本" });
-    // 只数列表那一栏：详情里「只看哪一类」那个下拉框的 `<option>` 也是 option（单 31 第二步 ③）。
-    const list = panel.querySelector<HTMLElement>("[data-history-pane='list']");
-    if (list === null) throw new Error("列表那一栏不在屏幕上");
+    // ② 还在历史页上（作者 09-30 面板不关；11-15 起历史是一页），「当前」下面多出那一份「还原前」。
+    const panel = document.querySelector<HTMLElement>("[data-history-page]");
+    if (panel === null) throw new Error("不在历史页上");
+    // 只数列表那一截（列表栏里那条 `aside`）：详情里「只看哪一类」那个下拉框的 `<option>` 也是 option（单 31 第二步 ③）。
+    const list = document.querySelector<HTMLElement>("aside[aria-label='历史']");
+    if (list === null) throw new Error("列表那一截不在屏幕上");
     const rows = within(list).getAllByRole("option");
     expect(rows.map((row) => row.getAttribute("data-version-id"))).toEqual(["current", "b1", "m1"]);
 
@@ -315,10 +315,9 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
     stubRestoreFlow(() => json(200, RESTORED), held);
     await restoreTheOnlyVersion();
 
-    // POST 还在路上，作者点了面板外面那一圈遮罩。
-    const panel = screen.getByRole("dialog", { name: "历史版本" });
-    fireEvent.click(panel.parentElement as HTMLElement);
-    expect(screen.queryByRole("dialog", { name: "历史版本" })).not.toBeInTheDocument();
+    // POST 还在路上，作者换到了别的页（~~点了面板外面那一圈遮罩~~：历史是一页，离开它就是换到别的页）。
+    fireEvent.click(railButton("设定卡"));
+    expect(document.querySelector("[data-history-page]")).toBeNull();
 
     release();
     await waitFor(() =>
@@ -329,9 +328,7 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
     const notice = await screen.findByRole("status");
     expect(notice).toHaveTextContent("已还原到「改结局之前」");
     fireEvent.click(within(notice).getByRole("button", { name: "打开历史版本" }));
-    await waitFor(() => {
-      expect(screen.getByRole("dialog", { name: "历史版本" })).toBeInTheDocument();
-    });
+    await waitFor(() => expect(document.querySelector("[data-history-page]")).not.toBeNull());
   });
 
   /**
@@ -344,9 +341,9 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
     stubRestoreFlow(() => held.then(() => json(200, RESTORED)));
     await restoreTheOnlyVersion();
 
-    const panel = screen.getByRole("dialog", { name: "历史版本" });
-    await within(panel).findByText(/还原前的内容已保存为版本/);
-    fireEvent.click(within(panel).getByRole("button", { name: "关闭历史版本" }));
+    await screen.findByText(/还原前的内容已保存为版本/);
+    // ~~关掉面板~~：换到别的页（历史是一页）。
+    fireEvent.click(railButton("设定卡"));
 
     release();
     await waitFor(() =>

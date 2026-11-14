@@ -1,9 +1,21 @@
 import { StrictMode, useState, type ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COMPOSING } from "../ime.testkit";
 import { RETRY_SAVE_ACTION } from "../packages/library";
 import { CollabThread, UNSAVED_BEFORE_ASK, type PendingAsk } from "./CollabThread";
+
+/*
+  设置入口要的那一个会话格子（`openSettingsAt`，作者 11-15：设置是一页）。缺省 `null`——同不挂会话（这一格单挂）；只有问设置入口的那一条塞一个假的进去。
+*/
+const sessionStub = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock("../session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../session")>()),
+  useOptionalSession: () => sessionStub.current,
+}));
+afterEach(() => {
+  sessionStub.current = null;
+});
 import { MODEL_NOT_CONFIGURED_SENTENCE } from "./errors";
 import { threadIdForFocus, type AgentFocus } from "./focus";
 import { organizerStatus } from "../settings/organizerStatus.fixture";
@@ -1736,8 +1748,14 @@ describe("没配模型时优雅停用", () => {
 });
 
 describe("停用时有一条去得到设置的路", () => {
-  it("「去设置里配」直接打开项目设置，并落在「模型」那一类", async () => {
+  /*
+    ~~「去设置里配」直接打开项目设置框~~——作者 11-15「设置也做成全局页面吧」：换到设置页、落在「模型」那一类（`session.openSettingsAt("model")`）。这一格单挂、
+    没有会话，问的是它要的那一下：落到「模型」、不带落到哪一节。设置页真落到模型、右边真是模型面板，在挂着整个主界面的 `disabled-notice.test.tsx` 守。
+  */
+  it("「去设置里配」换到设置页，并落在「模型」那一类（不弹框）", async () => {
     const { fireEvent } = await import("@testing-library/react");
+    const openSettingsAt = vi.fn();
+    sessionStub.current = { openSettingsAt };
     stubBackend({
       probe: () => json(503, { error: "model_not_configured", detail: STALE_MODEL_SENTENCE }),
     });
@@ -1745,19 +1763,8 @@ describe("停用时有一条去得到设置的路", () => {
 
     await waitFor(() => expect(screen.getByText("对话暂时停用")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "去设置里配" }));
-
-    const dialog = await screen.findByRole("dialog", { name: "项目设置" });
-    // 从「对话停用」点进来的人要找的就是模型。让他再挑一次分类，等于把刚给的
-    // 那条路又收回去一半。
-    expect(within(dialog).getByRole("button", { name: "模型" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    // 右边真的是模型面板：档案列表在，点开那一档就是地址那一格。（2026-10-04 起谁都没选时
-    // 那一格不画，要先点一行。）
-    expect(await within(dialog).findByRole("list", { name: "服务商档案" })).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("radio", { name: "OpenAI 正式" }));
-    expect(within(dialog).getByLabelText("Base URL")).toBeInTheDocument();
+    expect(openSettingsAt).toHaveBeenCalledWith("model", undefined);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("这个入口是**增量**：把它拿掉，停用态该说的话、该藏的输入框一个都不变", async () => {

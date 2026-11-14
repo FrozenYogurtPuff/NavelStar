@@ -1052,8 +1052,11 @@ describe("current story time badge", () => {
  * 停着的那一章**、**抬头那一句跟不跟着当前这一章走**（现在是「本章」那一颗上的字）。第二件仍是唯一会悄悄坏掉的：面板自己不
  * 知道当前是哪一章，是这一屏（`VariantA`）传过去的；传错一章，面板照开、列表照画，作者拿回来的是别人的正文。所以断言落在
  * **那一笔请求的路径**上。
+ *
+ * 作者 11-15 再改一次（单子 order-history-settings-pages）：▤ 换成钟表图标「本章历史」，点了换到历史页「单项」、选中这一章；「本章」那一档拿掉，「只恢复
+ * 当前章」并进单项 · 章卡片上的「只恢复当前项」。三件事照问：格子上摆什么、落到的是不是光标停着的那一章（断言照旧落在请求路径上）、换一章跟不跟着换。
  */
-describe("本章历史 · 拆了：本事在「历史版本」面板里", () => {
+describe("本章历史 · 正文按钮条那一颗进历史页单项 · 这一章", () => {
   const summary = (chapterIds: string[]) => ({
     status: "ok",
     baseId: "below",
@@ -1094,6 +1097,33 @@ describe("本章历史 · 拆了：本事在「历史版本」面板里", () => 
           const query = new URL(url, "http://test").searchParams;
           return reply({ from: query.get("from"), to: query.get("to"), changes: [], counts: [], plus: 0, minus: 0, chapterIds: [] });
         }
+        // 历史页单项 · 章（作者 11-15）：这一章在各个版本里的样子。第三章只在 v3 改过，第一章只在 v1 改过；两个版本里都有这两章。
+        if (method === "GET" && path === "/api/history/item") {
+          const query = new URL(url, "http://test").searchParams;
+          const chapterId = query.get("id") ?? "";
+          const name = chapterId === "c1" ? "入司" : "青绫纸";
+          const changedIn = chapterId === "c1" ? "v1" : "v3";
+          const version = (versionId: string, hour: number, label: string) => ({
+            versionId,
+            createdAt: new Date(2026, 8, 29, hour, 0).toISOString(),
+            label,
+            source: "manual",
+            readable: true,
+            presence: "present",
+            name,
+            change: versionId === changedIn ? "changed" : "unchanged",
+            fields: versionId === changedIn ? ["text"] : [],
+            plus: versionId === changedIn ? 3 : null,
+            minus: versionId === changedIn ? 1 : null,
+          });
+          return reply({
+            kind: "chapter",
+            id: chapterId,
+            name,
+            current: { change: "unchanged", fields: [], plus: null, minus: null, presence: "present", name },
+            versions: [version("v3", 10, "改青绫纸"), version("v1", 9, "改入司")],
+          });
+        }
         const one = /^\/api\/chapters\/([^/]+)\/history\/([^/]+)$/.exec(path);
         if (method === "GET" && one !== null) {
           return reply({
@@ -1114,80 +1144,80 @@ describe("本章历史 · 拆了：本事在「历史版本」面板里", () => 
     return seen;
   }
 
-  /** 从正文按钮条 ▤ 打开「历史版本」。 */
-  async function openHistory() {
-    fireEvent.click(screen.getByRole("button", { name: "查看历史版本" }));
-    return screen.findByRole("dialog", { name: "历史版本" });
+  /**
+   * 从正文按钮条那颗「本章历史」进历史页（~~▤「查看历史版本」开「历史版本」面板~~——作者 11-15「改成历史时间的icon，点击变成打开本章的历史」）：
+   * 换到历史页「单项」、选中光标停着的那一章，等那一章的版本卡片画出来。
+   */
+  async function openChapterHistory() {
+    fireEvent.click(screen.getByRole("button", { name: "本章历史" }));
+    await waitFor(() => expect(document.querySelector("[data-history-page]")).not.toBeNull());
   }
 
+  /** 单项那一栏里选中的是哪一样（`data-history-item`）。 */
+  const selectedItem = () => document.querySelector("[data-history-item][aria-selected='true']")?.getAttribute("data-history-item") ?? null;
+
   /**
-   * 从前：摆在「自动保存」旁边，点开问的是光标停着的那一章。现在：那条格子上不再摆它；▤ 打开的面板里「本章」是光标停着的
-   * 那一章——切到「本章」、点那一份，「只恢复当前章」去问的是 `/chapters/c3/history/<那一份>`。
+   * 从前：摆在「自动保存」旁边，点开问的是光标停着的那一章；后来：▤ 打开的面板里「本章」是光标停着的那一章。现在（作者 11-15）：那条格子上照旧不摆；
+   * 正文按钮条上「本章历史」换到历史页「单项」、选中光标停着的那一章——那一章各个版本卡片上的「只恢复当前项」（~~只恢复当前章~~，并进来了）去问的
+   * 是 `/chapters/c3/history/<那个版本>`。
    *
-   * `chapter={historyChapter}` 传成书里第一章的话（手滑写成 `planWork.chapters[0]`），面板照开、列表照画，这一条红在请求
-   * 路径上——屏幕上看不出来的那种错。
+   * `requestItemHistory("chapter", …)` 传成书里第一章的话（手滑写成 `planWork.chapters[0]`），历史页照开、卡片照画，这一条红在请求路径上——屏幕上看不
+   * 出来的那种错。
    */
-  it("「自动保存」旁边不再有它；▤ 打开的面板里「本章」问的是光标停着的那一章", async () => {
+  it("「自动保存」旁边不再有它；「本章历史」落到的是光标停着的那一章，恢复问的也是这一章", async () => {
     const seen = watchHistoryCalls();
     openWrite();
 
     const row = screen.getByText("自动保存").closest("div");
     expect(row).not.toBeNull();
     expect(within(row!).queryByRole("button")).toBeNull();
-    expect(screen.queryByRole("button", { name: "本章历史" })).toBeNull();
 
-    const history = await openHistory();
-    const chapterFilter = within(within(history).getByRole("group", { name: "筛选" })).getByRole("button", {
-      name: "本章 · 第3章 青绫纸",
+    await openChapterHistory();
+    expect(screen.getByRole("tab", { name: "单项" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(selectedItem()).toBe("chapter:c3"));
+    const timeline = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>("[data-item-timeline]");
+      if (found === null) throw new Error("那一章的版本还没画出来");
+      return found;
     });
-    fireEvent.click(chapterFilter);
-    // 只剩改过第三章的那一份。
-    await waitFor(() =>
-      expect(within(within(history).getByRole("listbox")).getAllByRole("option").map((option) => option.getAttribute("data-version-id"))).toEqual([
-        "current",
-        "v3",
-      ]),
-    );
-    fireEvent.click(within(history).getByRole("option", { name: /改青绫纸/ }));
-    await within(history).findByRole("button", { name: "只恢复当前章" });
-    expect(seen.filter((call) => /\/chapters\/[^/]+\/history\//.test(call))).toEqual([
-      "GET /api/chapters/c3/history/v3",
-    ]);
+    await waitFor(() => expect(within(timeline).getAllByRole("button", { name: "只恢复当前项" }).length).toBeGreaterThan(0));
+    const chapterCalls = seen.filter((call) => /\/chapters\/[^/]+\/history\//.test(call));
+    expect(chapterCalls).toContain("GET /api/chapters/c3/history/v3");
+    expect(chapterCalls.every((call) => call.startsWith("GET /api/chapters/c3/history/"))).toBe(true);
   });
 
   /**
-   * 从前：这条格子上只剩一颗，「修订历史」四个字全屏没有。现在那一颗也没了：格子上一颗按钮都不剩，「修订历史」「本章历史」
-   * 全屏都没有——哪天谁把它们加回原处，这一条当场红。
+   * 从前：这条格子上只剩一颗，「修订历史」四个字全屏没有；后来那一颗也没了，「本章历史」全屏没有。现在（作者 11-15）「本章历史」回来了，但只在正文按钮条上
+   * 那一颗（一枚钟表图标，名字在 `aria-label` / `title` 上）：这条格子上照旧一颗按钮都不剩，「修订历史」全屏没有——哪天谁把它们加回原处，这一条当场红。
    */
-  it("这条格子上一颗按钮都不剩，「修订历史」「本章历史」全屏没有", () => {
+  it("这条格子上一颗按钮都不剩，「修订历史」全屏没有，「本章历史」只在正文按钮条上那一颗", () => {
     openWrite();
 
     const row = screen.getByText("自动保存").closest("div")!;
     expect(within(row).queryAllByRole("button")).toHaveLength(0);
     expect(screen.queryByText("修订历史")).toBeNull();
     expect(screen.queryByText("本章历史")).toBeNull();
+    const buttons = screen.getAllByRole("button", { name: "本章历史" });
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].querySelector("[data-icon='rail-history']")).not.toBeNull();
   });
 
   /**
-   * 从前：抬头第二行跟着当前这一章走，两章各是各的（那具被删掉的壳子写死过「第三章的修订」）。现在那一句在「本章」那一颗上：
-   * 喂两章，比两次——一句永远对着某一章说的话，喂一章是看不出来的。名字是 `model.ts` 的 `chapterLabel` 一处拼的。
+   * 从前：抬头第二行跟着当前这一章走（那具被删掉的壳子写死过「第三章的修订」）；后来是「本章」那一颗上的字。现在「本章」那一档拿掉了（作者 11-15），
+   * 跟着走的是「本章历史」落到哪一样：喂两章，比两次——永远落到某一章的话，喂一章是看不出来的。
    */
-  it("「本章」那一颗跟着当前这一章走，两章各是各的", async () => {
+  it("「本章历史」跟着当前这一章走，两章各是各的", async () => {
     watchHistoryCalls();
     openWrite();
 
-    const onThree = await openHistory();
-    const filters = () =>
-      within(within(screen.getByRole("dialog", { name: "历史版本" })).getByRole("group", { name: "筛选" }))
-        .getAllByRole("button")
-        .map((button) => button.textContent);
-    expect(filters()).toEqual(["全部", "删除", "手动保存", "本章 · 第3章 青绫纸"]);
+    await openChapterHistory();
+    await waitFor(() => expect(selectedItem()).toBe("chapter:c3"));
 
-    // 换一章再开一次。先关：面板开着的时候是一层盖满屏幕的遮罩，作者也点不到侧栏。
-    fireEvent.click(within(onThree).getByRole("button", { name: "关闭历史版本" }));
+    // 换一章再进一次：先回正文页（图标栏「正文」，回到原来那一章），换到第一章，再点「本章历史」。
+    fireEvent.click(railButton("正文"));
     goToChapter("入司");
-    await openHistory();
-    expect(filters()).toEqual(["全部", "删除", "手动保存", "本章 · 第1章 入司"]);
+    await openChapterHistory();
+    await waitFor(() => expect(selectedItem()).toBe("chapter:c1"));
   });
 });
 
@@ -1628,11 +1658,14 @@ describe("写作守则 · 会话这一头", () => {
     if (rules === null) throw new Error("摊开的卡里没有「写作守则」那一段");
     fireEvent.click(within(rules).getByRole("button", { name: "管理写作守则" }));
 
-    const dialog = screen.getByRole("dialog", { name: "项目设置" });
-    expect(
-      within(dialog).getByRole("button", { name: "写作守则" }),
-    ).toHaveAttribute("aria-current", "page");
-    expect(within(dialog).getByText(RULES_EXPLANATION)).toBeInTheDocument();
+    // ~~开「项目设置」框~~——作者 11-15：设置是图标栏里的一页。换到设置页（图标栏亮「设置」），停在「写作守则」那一类，中间那一块是它的说明。
+    expect(screen.queryByRole("dialog", { name: "项目设置" })).toBeNull();
+    expect(railButton("设置")).toHaveAttribute("aria-current", "page");
+    const nav = screen.getByRole("navigation", { name: "设置分类" });
+    expect(within(nav).getByRole("button", { name: /写作守则/ })).toHaveAttribute("aria-current", "page");
+    const page = document.querySelector<HTMLElement>("[data-settings-page]");
+    if (page === null) throw new Error("没换到设置页");
+    expect(within(page).getByText(RULES_EXPLANATION)).toBeInTheDocument();
   });
 
   /*
@@ -4254,7 +4287,8 @@ describe("变更清单 · 点一条就在正文上看", () => {
     await act(async () => undefined);
     const session = openWriteWithSession();
     // ~~`await waitFor(() => expect(session().liveEnabled).toBe(true))`~~：live mode 永远开着（作者 2026-10-15）。
-    fireEvent.click(screen.getByRole("button", { name: "历史" }));
+    // 协作栏左上那颗「‹ 历史」（图标栏也有一颗「历史」了，作者 11-15：认在侧栏里那一颗）。
+    enterDirectory();
     const historyRow = await screen.findByRole("button", { name: /历史三条待处理/ });
     fireEvent.click(historyRow);
 

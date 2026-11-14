@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
-import { HISTORY_TITLE } from "../history/versions";
 import { MANUSCRIPT_EXPORT_ACTION } from "../manuscriptExport";
 import { SessionProvider } from "../session";
 import { TXT_CHOOSE_LABEL, TXT_IMPORT_ACTION } from "../txtImport";
@@ -170,12 +169,13 @@ describe("没配生成模型：除了对话那一格，四样照常能用", () =
   it("存历史版本：「手动保存」按得下，起名之后「保存」，POST /history 照样发出去", async () => {
     const calls = await openWriteWithoutModel();
 
-    openWorkMenu();
-    fireEvent.click(screen.getByRole("button", { name: /^历史版本…$/ }));
-    const panel = await screen.findByRole("dialog", { name: HISTORY_TITLE });
+    // ~~作品菜单 →「历史版本…」开面板~~——作者 11-15：历史是图标栏里的一页。
+    fireEvent.click(railButton("历史"));
+    await waitFor(() => expect(document.querySelector("[data-history-page]")).not.toBeNull());
+    const panel = document.body;
 
-    // 顶栏那颗（筛选里另有一颗同名的「手动保存」，选中「当前」时详情里还有一颗）。
-    const manualSave = panel.querySelector<HTMLButtonElement>("header [data-save-origin='header']");
+    // 列表栏抬头那颗（筛选里另有一颗同名的「手动保存」，选中「当前」时详情里还有一颗）。
+    const manualSave = panel.querySelector<HTMLButtonElement>("aside[aria-label='历史'] [data-save-origin='header']");
     expect(manualSave).not.toBeNull();
     expect(manualSave).toBeEnabled();
     fireEvent.click(manualSave as HTMLButtonElement);

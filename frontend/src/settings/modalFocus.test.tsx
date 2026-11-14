@@ -1,12 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { work } from "../fixture";
-import { SessionProvider } from "../session";
-import { VariantA } from "../variants/VariantA";
 import { organizerStatus } from "./organizerStatus.fixture";
 import { SettingsModal } from "./SettingsModal";
 import { focusables } from "./focusTrap";
-import { railButton } from "../variants/railTestKit";
 
 /**
  * 只有键盘的作者能不能进得去、出得来。
@@ -92,16 +89,29 @@ async function mountModal(onClose = vi.fn()) {
   return { dialog, onClose };
 }
 
-/** 走真实的那条路：作品菜单 → 「项目设置」。返回的 `trigger` 就是被点的那个按钮。 */
-async function openFromWorkMenu() {
-  render(
-    <SessionProvider work={work}>
-      <VariantA />
-    </SessionProvider>,
+/**
+ * 书架上那颗「设置」：点了开设置框（`scope="home"`，框叫「设置」），框外还有别的按钮。~~走真实的那条路：书里的作品菜单 / 图标栏「设置」~~——作者 11-15
+ * 「设置也做成全局页面吧」：书里的设置是一页，设置框只剩书架上那一处（`WorkHome`），焦点那几条照它摆。返回的 `trigger` 就是被点的那个按钮。
+ */
+function ShelfOpener() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        设置
+      </button>
+      <button type="button">打开作品</button>
+      {open && <SettingsModal scope="home" onClose={() => setOpen(false)} />}
+    </>
   );
-  const trigger = railButton("设置");
+}
+
+async function openFromShelf() {
+  render(<ShelfOpener />);
+  const trigger = screen.getByRole("button", { name: "设置" });
+  trigger.focus();
   fireEvent.click(trigger);
-  const dialog = await screen.findByRole("dialog", { name: "项目设置" });
+  const dialog = await screen.findByRole("dialog", { name: "设置" });
   // 设置读回来了：档案那一行出现。（2026-10-04 起谁都没选时没有 Base URL 那一格，不能再拿它当信号。）
   await screen.findByRole("radio", { name: "OpenAI 正式" });
   return { trigger, dialog };
@@ -141,7 +151,7 @@ describe("模态框的键盘出入口", () => {
 
   it("关闭时焦点回到打开它的那个按钮", async () => {
     stubBackend();
-    const { trigger, dialog } = await openFromWorkMenu();
+    const { trigger, dialog } = await openFromShelf();
 
     // 先钉住「焦点确实离开过它」——否则「回到它」是白送的。
     expect(document.activeElement).not.toBe(trigger);
@@ -149,20 +159,19 @@ describe("模态框的键盘出入口", () => {
 
     press("Escape");
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "项目设置" })).toBeNull(),
+      expect(screen.queryByRole("dialog", { name: "设置" })).toBeNull(),
     );
 
     // 断言的是**那一个按钮**，不是「有某个元素被聚焦了」：焦点掉回 `<body>` 时
     // 也有一个「被聚焦的元素」，而那正是要防的情况。
     expect(document.activeElement).toBe(trigger);
-    expect(document.activeElement).toBe(railButton("设置"));
   });
 
   it("Tab 绕回对话框内部，走不到框外的控件上", async () => {
     stubBackend();
-    const { dialog } = await openFromWorkMenu();
+    const { dialog } = await openFromShelf();
 
-    const outside = railButton("更多");
+    const outside = screen.getByRole("button", { name: "打开作品" });
     expect(dialog.contains(outside)).toBe(false);
 
     const inside = focusables(dialog);

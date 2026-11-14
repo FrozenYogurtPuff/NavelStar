@@ -558,7 +558,11 @@ describe("在主界面打开 ↗", () => {
     expect(at().settingsCategory).toBe("rules");
   });
 
-  it("挂着主界面、从创作页点：写作守则那张卡 → 设置框弹出来、落在「写作守则」，人还在创作页（不换页的那一类也要落到）", () => {
+  /*
+    ~~设置框弹出来、人还在创作页~~——作者 11-15「设置也做成全局页面吧」：换到设置页、落在「写作守则」；正文页那一格（`surface`）不动，图标栏点「正文」回去
+    还是原来那样（设置页是叠在它上面的那一页，`session.page`）。
+  */
+  it("挂着主界面、从创作页点：写作守则那张卡 → 换到设置页、落在「写作守则」，不弹框", () => {
     let captured: Session | null = null;
     function Probe() {
       captured = useSession();
@@ -573,8 +577,10 @@ describe("在主界面打开 ↗", () => {
     const frame = newWindow();
     revealFrom(frame, { kind: "writingRule", id: "r1" });
     expect(captured!.surface).toBe("write");
-    const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByRole("button", { name: "写作守则" })).toHaveAttribute("aria-current", "page");
+    expect(captured!.page).toBe("settings");
+    expect(screen.queryByRole("dialog", { name: "项目设置" })).toBeNull();
+    const nav = screen.getByRole("navigation", { name: "设置分类" });
+    expect(within(nav).getByRole("button", { name: /写作守则/ })).toHaveAttribute("aria-current", "page");
   });
 
   // ~~「浮窗那一层跟着创作页卸掉」~~——作者 09-29 要浮窗跨页（F3′ 追加 3）：跳过去浮窗照样在，还是那张卡。

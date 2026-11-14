@@ -2768,59 +2768,63 @@ describe("写作守则", () => {
       .planWork.writingRules.map((one) => `${one.id}/${one.text}/${one.enabled}`)
       .sort();
 
-  it("落点：打开设置框并落到「写作守则」那一栏，人还停在原来那一页", () => {
+  /** 设置页上「设置分类」那一列里亮着的是哪一类（`data-settings-category`）；不在设置页上是 `null`。 */
+  const settingsOn = () =>
+    document.querySelector("[data-settings-category][aria-current='page']")?.getAttribute("data-settings-category") ?? null;
+
+  /*
+    ~~打开设置框并落到「写作守则」那一栏~~——作者 11-15「设置也做成全局页面吧」：设置是图标栏里的一页。落点换成：**换到设置页、落在「写作守则」那一类，
+    不弹框**；原来那一页（`surface`）不动，设置页是叠在它上面的那一页（`session.page`），离开设置页回到的还是它。
+  */
+  it("落点：换到设置页并落到「写作守则」那一类，不弹框；原来那一页不动", () => {
     open("world");
     pick(ruleItem());
-    /*
-      **设置框不算一个页面**（prd）：它 portal 到 body、盖在当前那一页上面。所以
-      `surface` 一格不动，框关掉之后作者还在世界观页上。
-    */
     expect(session().surface).toBe("world");
+    expect(session().page).toBe("settings");
     expect(session().settingsCategory).toBe("rules");
-    expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "写作守则" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(settingsOn()).toBe("rules");
+    expect(railButton("设置")).toHaveAttribute("aria-current", "page");
   });
 
-  it("设置框不算一个页面：从创作页点进来，人还停在创作页", () => {
+  it("设置页叠在原来那一页上：从创作页点进来，离开设置页回到的是创作页", () => {
     /*
       **判据必须从别的页起步。** 从世界观页起步断言「还在世界观页」两头结论一样——
       插一句 `setSurface("world")` 进去照样绿（CONTROL 2026-09-18 拆出来的洞）。
-      prd 那句「设置框不算一个页面」说的是：它 portal 到 body、盖在当前那一页上面，
-      框关掉之后作者还在原来那一页。
+      ~~prd 那句「设置框不算一个页面」~~：设置现在是一页（作者 11-15），问的换成「叠在原来那一页上、离开回到原来那一页」。
     */
     open("write");
     pick(ruleItem());
     expect(session().surface).toBe("write");
-    expect(session().settingsCategory).toBe("rules");
-    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(session().page).toBe("settings");
+    act(() => session().closeSettings());
+    expect(session().page).toBe("write");
   });
 
   /*
-    框跟着 live 走（CONTROL 10-15）：下一处还在框里，框留着；不在框里，框收掉、照常换页；退出 live，live 开的框也收掉。作者自己从顶栏开的
-    那一份不归 live 管（`settingsOpen` 是壳组件的局部状态）。
+    跟着 live 走（CONTROL 10-15；~~框~~ 11-15 起是设置页）：下一处还在设置页里，留在设置页；不在，离开设置页、照常换页；退出 live，回到 ↗ 之前那一页。
   */
-  it("框跟着 live 走：换到一条不在框里的（改章名），框收掉、照常落到那一处；再落回守则，框又打开", () => {
+  it("跟着 live 走：换到一条不在设置页里的（改章名），离开设置页、照常落到那一处；再落回守则，又换到设置页", () => {
     open("world");
     pick(ruleItem());
-    expect(session().settingsCategory).toBe("rules");
+    expect(session().page).toBe("settings");
     pick(renameItem);
     expect(session().settingsCategory).toBeNull();
-    expect(screen.queryByRole("dialog", { name: "项目设置" })).toBeNull();
+    expect(session().page).not.toBe("settings");
+    expect(document.querySelector("[data-settings-page]")).toBeNull();
     pick(ruleItem());
-    expect(session().settingsCategory).toBe("rules");
-    expect(screen.getByRole("dialog", { name: "项目设置" })).toBeInTheDocument();
+    expect(session().page).toBe("settings");
+    expect(settingsOn()).toBe("rules");
   });
 
-  it("退出 live：live 打开的框跟着收掉，人还停在原来那一页", () => {
+  it("退出 live：离开 live 换去的设置页，回到原来那一页", () => {
     open("plan");
     pick(ruleItem());
-    expect(screen.getByRole("dialog", { name: "项目设置" })).toBeInTheDocument();
+    expect(session().page).toBe("settings");
     act(() => session().liveExit());
     expect(session().settingsCategory).toBeNull();
-    expect(screen.queryByRole("dialog", { name: "项目设置" })).toBeNull();
+    expect(document.querySelector("[data-settings-page]")).toBeNull();
+    expect(session().page).toBe("plan");
     expect(session().surface).toBe("plan");
   });
 
@@ -3202,17 +3206,22 @@ describe("画着影子的时候，整本那几个入口也写不出去", () => {
   const openMenu = () => fireEvent.click(railButton("更多"));
 
   // ~~「历史版本、作品包、TXT 导入：三个框一个都开不出来」~~：闸搬进框里了（见上面那段）。
-  it("历史版本、作品包、TXT 导入、数据迁移：画着影子也四个框都开得出来", () => {
+  // ~~四个框~~：历史 11-15 起是图标栏里的一页（作者「不要modal了」），这里剩三个框，历史页照样进得去。
+  it("作品包、TXT 导入、数据迁移：画着影子也三个框都开得出来；历史页照样进得去", () => {
     open("plan");
     pick(renameItem());
     /*
-      **四颗按钮各点各的，名字写死。** 头一版这里用的是 `/导入/` 这种宽正则，结果
+      **三颗按钮各点各的，名字写死。** 头一版这里用的是 `/导入/` 这种宽正则，结果
       「导入 TXT」那一颗从没被点到——拆掉它那道闸这条照样绿（试过）。按钮上的字就是
       `TRANSFER_TITLE`（「导出 / 导入作品包」）和 `TXT_IMPORT_ACTION`（~~「导入 TXT」~~ 09-29 加了 Word 之后是「导入 TXT / Word」）。
-      框的名字和关框那一颗照各自的 `aria-label`；开一个关一个，不叠着。
+      框的名字和关框那一颗照各自的 `aria-label`；开一个关一个，不叠着。~~「历史版本…」~~：「更多」里不再有。
     */
+    fireEvent.click(railButton("历史"));
+    expect(session().page).toBe("history");
+    expect(document.querySelector("[data-history-page]")).not.toBeNull();
+    fireEvent.click(railButton("故事线"));
+    expect(session().page).toBe("plan");
     for (const [name, title] of [
-      ["历史版本…", "历史版本"],
       ["导出 / 导入作品包…", "导出 / 导入作品包"],
       ["导入 TXT / Word", "导入 TXT / Word"],
       ["数据迁移…", "数据迁移"],
@@ -3467,8 +3476,8 @@ describe("创作页 · 空包上那一颗「建第一章」", () => {
   /**
    * 一章都没有的包上，树里只剩这一颗按钮——**作者第一次打开软件时唯一的入口**。
    *
-   * 用的是一条落在**设置框**里的提议（写作守则）：它不换 `surface`（设置框不算一个
-   * 页面），人还停在创作页上，那一颗才在屏幕上。换成别的族会把人带走。
+   * 用的是一条落在**设置**里的提议（写作守则）：它不换 `surface`，换成别的族会把人带到别处去。~~设置框不算一个页面，人还停在创作页上~~——
+   * 设置 11-15 起是一页（作者），落到守则会换到设置页；作者点图标栏「正文」回来，影子照样画着（`liveLocked`），那一颗在屏幕上。
    */
   it("画着影子的时候按下去，一章都建不出来", async () => {
     current = null;
@@ -3490,6 +3499,10 @@ describe("创作页 · 空包上那一颗「建第一章」", () => {
       }),
     );
     expect(session().surface).toBe("write");
+    expect(session().page).toBe("settings");
+    fireEvent.click(railButton("正文"));
+    expect(session().page).toBe("write");
+    expect(session().liveLocked).toBe(true);
 
     fireEvent.click(screen.getByRole("button", { name: "建第一章" }));
     await settleWrites();

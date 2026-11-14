@@ -228,14 +228,17 @@ export function ItemTree({
   );
 }
 
-/** 卡片上「改了什么」那一行：新增 / 删除 / 改了 某几格（正文那一格带字数）；这一份里没有它、读不出来、和上一份一样各一句。 */
+/**
+ * 卡片上「改了什么」那一行：新增 / 删除 / 改了 某几格（正文那一格带字数）；此版本中没有它、读不出来、和上一版本一样各一句。用词照作者 11-12 的统一叫法
+ * （单 copy-pass B 段：存下来的一份叫「版本」，~~一份 / 存档~~；`HistoryPanel.test` 防混那一条扫每一屏），~~原型上的「最早的一份」「与上一份相同」~~。
+ */
 export function itemChangeLine(kind: HistoryKind, version: Pick<ItemVersion, "change" | "fields" | "plus" | "minus" | "presence" | "readable">, earliest: boolean): string {
-  if (!version.readable) return "这一份读不出来";
-  if (version.presence === "absent") return earliest ? "最早的一份 · 这一份里还没有它" : "这一份里没有它";
-  if (earliest) return "最早的一份";
+  if (!version.readable) return "此版本无法读取";
+  if (version.presence === "absent") return "此版本中没有";
+  if (earliest) return "最早的版本";
   if (version.change === "added") return "新增";
   if (version.change === "deleted") return "删除";
-  if (version.change === "unchanged" || version.change === null) return "与上一份相同";
+  if (version.change === "unchanged" || version.change === null) return "与上一版本相同";
   const words = version.fields.map((field) => fieldWord(kind, field)).join("、");
   const counted = version.plus !== null && version.minus !== null && (version.plus !== 0 || version.minus !== 0);
   return `改了 ${words}${counted ? ` ${characterDelta(version.plus ?? 0, version.minus ?? 0)}` : ""}`;
@@ -346,7 +349,7 @@ export function ItemTimeline({
         {item !== null && (
           <>
             <p data-item-count="" className="mt-2 text-[13px] text-[#81766d]">
-              只列{nounOf(kind)}有变化的那几份 · 共 {shown.length} 份
+              只列{nounOf(kind)}有变化的版本 · 共 {shown.length} 个
             </p>
             {shown.length === 0 && !currentDiffers && (
               <p data-item-history-empty="" className="mt-6 text-[13px] text-[#a1968b]">
@@ -395,7 +398,7 @@ export function ItemTimeline({
                           onClick={() => onShowInBook(version.versionId)}
                           className="text-[12.5px] text-[#8b5716] hover:underline"
                         >
-                          在全书里看这一份 ›
+                          在全书里看这个版本 ›
                         </button>
                       </>
                     }
