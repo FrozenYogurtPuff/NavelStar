@@ -153,7 +153,8 @@ export function WorkHome({
 
             ~~字是「项目设置」（`SETTINGS_TITLE`）。~~ 作者 2026-09-12：「这个不应该是项目设置，应该是通用的
             吧？修改为设置即可」——主页上这一颗改叫「设置」（`HOME_SETTINGS_LABEL`），空名单那句也跟着指
-            去「设置」（`rosterEmptySentence` 传的是主页上这颗的名字）。作品菜单里那一项仍叫「项目设置」。
+            去「设置」（`rosterEmptySentence` 传的是主页上这颗的名字）。~~作品菜单里那一项仍叫「项目设置」~~——作者 11-15 起书里的设置是图标栏「设置」那一页，
+            书架上这一颗照旧开框（只有通用那几类）。
           */}
           <div className="flex shrink-0 items-center gap-1">
             <button

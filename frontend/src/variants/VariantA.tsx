@@ -647,7 +647,8 @@ function TopBar({
     - 书名（点了改名）、保存状态 → 列表栏最上面一行（`BookTitleRow`）；
     - 三个页签和版图那一排 → 图标栏（`IconRail.tsx`）；
     - 「目前无待处理」那条（live 胶囊条 `LiveBar`）→ 协作栏最上面一行（`CollabDock` 的 `head`）；
-    - 「···」作品菜单：「项目设置」→ 图标栏左下「设置」（开同一个框），别的几项 → 「更多」，项目、分隔线、各自的闸和原来一样。
+    - 「···」作品菜单：「项目设置」→ 图标栏左下「设置」（~~开同一个框~~ 作者 11-15 起是一页，`SettingsWorkbench`），「历史版本…」→ 图标栏「历史」那一页
+      （`HistoryWorkbench`），别的几项 → 「更多」，项目、分隔线、各自的闸和原来一样。
     这一层剩下的：图标栏、几张框、几条横幅（portal 到主区顶上 `noticeHost`：原来就画在顶栏底下、横跨三栏）、退出时盖的那一层。
   */
   const menuItem = "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]";
