@@ -348,17 +348,25 @@ test("临时弹出的东西压在浮窗上：设置框、选择框（同一处�
   await page.screenshot({ path: resolve(SHOTS, "2-modal-over-float.png"), animations: "disabled" });
   await closeSettings(page, settings);
 
-  // —— 顶栏「作品菜单」（下拉菜单）：窗口挪到右上角、压着菜单弹出来的那一块（按钮本身露着），菜单开着时那一块是菜单的。——
+  /*
+    —— 「更多」弹出来的菜单（~~顶栏「作品菜单」，窗口挪到右上角~~）：作者 11-14 批的左侧导航，「更多」在图标栏左下、菜单往右弹、往上长。先看菜单
+    弹在哪，把窗口挪过去压在那一块底下（左上角离菜单左边 40、比菜单顶高 40；按钮本身露着），菜单开着时那一块是菜单的。——
+  */
   const menuButton = railItem(page, "更多");
   const buttonBox = await box(menuButton);
+  const menu = page.locator("[data-rail-more-menu]");
+  await menuButton.click();
+  await expect(menu).toBeVisible();
+  const menuAt = await box(menu);
+  await menuButton.click();
+  await expect(menu).toBeHidden();
   const start = await box(win);
   const grip = center(await box(win.locator("[data-float-drag]")));
-  await drag(page, grip, { x: grip.x + (1440 - start.x), y: grip.y + (buttonBox.y + buttonBox.height + 8 - start.y) });
+  await drag(page, grip, { x: grip.x + (menuAt.x + 40 - start.x), y: grip.y + (menuAt.y - 40 - start.y) });
   await page.mouse.move(1300, 600);
   const cornerWin = await box(win);
-  expect(cornerWin.y).toBeGreaterThan(buttonBox.y + buttonBox.height);
+  expect(cornerWin.x, "窗口压住了「更多」那颗按钮").toBeGreaterThan(buttonBox.x + buttonBox.width);
   await menuButton.click();
-  const menu = railItem(page, "设置").locator("..");
   await expect(menu).toBeVisible();
   const menuBox = await box(menu);
   const onMenu = { x: Math.max(menuBox.x, cornerWin.x) + 16, y: menuBox.y + menuBox.height / 2 };

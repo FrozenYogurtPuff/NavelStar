@@ -301,16 +301,17 @@ test("故事计划页：换过去，各视图自己的左栏留在最左边，�
   await page.mouse.move(700, 450);
   await shoot(page, "3-plan-swapped.png");
 
-  // 另三个视图：大纲、时间轴的左栏贴着左边；时序图没有左栏，协作栏从窗口左边起。右边那一格都是 720。
+  // 另三个视图：~~大纲、时间轴的左栏贴着左边；时序图没有左栏，协作栏从窗口左边起~~——作者 11-14 批的左侧导航：左栏都在列表栏里（图标栏右边，x 68），
+  // 时序图的左栏是线的图例；协作栏都从列表栏右沿起。右边那一格都是 720。
   for (const [pane, railName] of [["大纲", "卷与章"], ["时间轴", null], ["时序图", null]] as const) {
     await page.getByRole("button", { name: pane, exact: true }).click();
     const cell = await box(page.locator('[data-swap-cell="center"], [data-testid="volumes-list-scroll"]').first());
     expect(Math.round(right(cell)), pane).toBe(WIDTH);
     const sideNow = await box(collab(page));
     expect(Math.round(right(sideNow)), pane).toBe(WIDTH - SWAPPED);
-    if (railName !== null) expect(Math.round((await box(page.getByRole("complementary", { name: railName }))).x), pane).toBe(0);
+    if (railName !== null) expect(Math.round((await box(page.getByRole("complementary", { name: railName }))).x), pane).toBe(68);
     if (pane === "时间轴") expect(Math.round((await box(page.getByRole("textbox", { name: "筛选时间点" }))).x), pane).toBeLessThan(sideNow.x);
-    if (pane === "时序图") expect(Math.round(sideNow.x), pane).toBe(0);
+    expect(Math.round(sideNow.x), pane).toBe(Math.round(right(await box(page.locator("[data-list-column]")))));
     await page.mouse.move(700, 450);
     await shoot(page, `3-plan-swapped-${pane}.png`);
   }

@@ -210,10 +210,22 @@ test("关系删除（只在清单那一行上罩红）：作者滚到了下面�
 });
 
 test("同一张卡上前一条改过的那一格还画着：胶囊从描述那一条换到这张卡的关系新增——落到下面关系那一段，不停在前一条的描述上", async ({ page, world }) => {
-  // ~~560~~ ~~400~~ 330：关系那一段要在第一屏以外才问得出落没落。原来 560 时它被浮着的输入框盖着、算看不见；输入框挪进协作栏（作者 11-14（单子 order-collab-layout-abcf · A））以后
-  // 560、460 时它都整个看得见（离那一栏顶 316），落点照规矩不动这一层。作者 11-14 批的左侧导航又拆了 68 高的顶栏，那一栏高了 69，400 时又整个
-  // 看得见——跟着矮 70。窗口高只是这个前提要的。
-  await page.setViewportSize({ width: 1440, height: 330 });
+  // ~~560~~ 400：关系那一段要在第一屏以外才问得出落没落。原来 560 时它被浮着的输入框盖着、算看不见；输入框挪进协作栏（作者 11-14（单子 order-collab-layout-abcf · A））以后
+  // 560、460 时它都整个看得见（离那一栏顶 316），落点照规矩不动这一层。窗口高只是这个前提要的。
+  // 作者 11-14 批的左侧导航又拆了 68 高的顶栏，那一栏高了 69，400 时又整个看得见；~~窗口再矮 70~~（330 时协作栏装不下那一轮的卡——胶囊条挪进了
+  // 协作栏最上面那一行，协作栏比那一栏矮 36）——给沈砚先挂两条关系（关系那一段长一截，新添那一条的绿影排在最后，挤到第一屏以外）。
+  await page.setViewportSize({ width: 1440, height: 400 });
+  for (const [id, other, value] of [
+    ["01M3TNMY2N3FBYJEHS6M3VQR11", "k3", "持有"],
+    ["01M3TNMY2N3FBYJEHS6M3VQR12", "k5", "旧债"],
+  ] as const) {
+    const made = await fetch(`${world.backendBase}/relations`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id, aId: "k1", bId: other, type: "", value, description: "先挂上的一条，让关系那一段长一截。" }),
+    });
+    expect(made.ok, `POST /relations → ${made.status}`).toBe(true);
+  }
   await proposeToolRounds(world, {
     threadId: "e2e-landing-same-card",
     chapterId: "c3",

@@ -380,8 +380,11 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
   const controls = (
     <div data-card-controls="">
       <ListSegments label="排法" options={SORTS} value={sortBy} onChange={setSortBy} className="mb-1.5" />
-      {/* 「此刻」那一格退成一个勾选框（作者 10-06 第 4 条）。样子同大纲页「显示全部节拍」、节点详情「选取范围」那几个勾选框。 */}
-      <label data-now-only="" className="mx-[18px] mb-1 ml-auto flex w-fit cursor-pointer items-center gap-1.5 text-[12px] text-[#81766d]">
+      {/*
+        「此刻」那一格退成一个勾选框（作者 10-06 第 4 条）。样子同大纲页「显示全部节拍」、节点详情「选取范围」那几个勾选框。右边和上面那一条分段
+        齐（同 `ListSegments` 的 `mx-[10px]`）——~~`mx-[18px]`~~ 差出 8px。
+      */}
+      <label data-now-only="" className="mb-1 ml-auto mr-[10px] flex w-fit cursor-pointer items-center gap-1.5 text-[12px] text-[#81766d]">
         <input
           type="checkbox"
           checked={nowOnly}
