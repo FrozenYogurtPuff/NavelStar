@@ -150,8 +150,10 @@ describe("分界线上那颗交换按钮", () => {
     expect(side.parentElement).toBe(row);
     const domBefore = [...row.children];
 
-    // 起点：正文那一列在中间、占剩下的；协作栏在右边、360 宽。
-    expect(visualOrder(row).indexOf(column)).toBe(1);
+    // 起点：正文那一列在中间、占剩下的；协作栏在右边、360 宽。~~正文那一列排第二（第一是章树）~~：作者 11-14 批的左侧导航，章树住进了常驻的列表栏，
+    // 不在这一行里，正文那一列排第一。
+    expect(row.contains(document.querySelector("aside[data-float-rail]"))).toBe(false);
+    expect(visualOrder(row).indexOf(column)).toBe(0);
     expect(visualOrder(row).at(-1)).toBe(side);
     expect(side.style.width).toBe("360px");
     expect(column.style.width).toBe("");
@@ -160,9 +162,9 @@ describe("分界线上那颗交换按钮", () => {
     fireEvent.click(swapButton(), { detail: 1 });
 
     expect(getAppearance().panesSwapped).toBe(true);
-    // 左栏（章树）照旧第一，协作栏第二，正文那一列最后。
+    // ~~左栏（章树）照旧第一，协作栏第二~~，协作栏第一（章树在列表栏里，不在这一行），正文那一列最后。
     const order = visualOrder(row);
-    expect(order.indexOf(side)).toBe(1);
+    expect(order.indexOf(side)).toBe(0);
     expect(order.at(-1)).toBe(column);
     // 宽度跟着位置走，不跟着内容走：协作栏占剩下那一大块，正文那一列是右边那一格——换过时那一个宽，不是没换时的 360。
     takesTheRest(side);
@@ -178,7 +180,7 @@ describe("分界线上那颗交换按钮", () => {
 
     fireEvent.click(swapButton(), { detail: 1 });
     expect(getAppearance().panesSwapped).toBe(false);
-    expect(visualOrder(row).indexOf(column)).toBe(1);
+    expect(visualOrder(row).indexOf(column)).toBe(0);
     expect(visualOrder(row).at(-1)).toBe(side);
     expect(side.style.width).toBe("360px");
     expect(column.style.width).toBe("");
@@ -425,37 +427,35 @@ describe("三页都换：故事计划页、世界观页的左栏留在最左边�
     isSwappedGrid(row);
     expect(rightVar(row)).toBe("700px");
 
-    // 故事线：那一条左栏留在左边；主列 + 详情是右边那一格（格子里面那一层是「这一块」，按它的宽度排，`paneFit.ts`）。
-    // ~~左栏 272 宽~~：2026-10-06 故事线换成竖向大纲，左栏只剩线的胶囊和建线框，收到 208（`VariantA` 的 `PlanWorkbench`）。
-    const lines = screen.getByRole("complementary", { name: "故事线" });
-    expect(cellOf(lines)).toBe("rail");
-    // ~~208~~：10-12 起和创作页章树共用 `leftWidth`（`LeftRail`）。
-    expect(lines.style.width).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
-    flattenedUpTo(lines, row);
+    /*
+      ~~各视图那一条左栏留在左边，认 rail 那一格~~——作者 11-14 批的左侧导航：几页的左栏都住进了常驻的列表栏（`LeftRail.tsx` 的 `ListColumn`），不在这一行
+      里；这一行里只剩协作栏（中间）和主体（右边那一格，认 center）。宽度是共用的 `leftWidth`，写在列表栏上。
+    */
+    const inColumn = (rail: HTMLElement) => {
+      expect(rail.closest("[data-list-column]"), "左栏不在列表栏里").not.toBeNull();
+      expect(row.contains(rail), "左栏还在这一行里").toBe(false);
+    };
+    expect(document.querySelector<HTMLElement>("[data-list-column]")!.style.width).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
+    // 故事线：主列 + 详情是右边那一格（格子里面那一层是「这一块」，按它的宽度排，`paneFit.ts`）。
+    inColumn(screen.getByRole("complementary", { name: "故事线" }));
     const main = screen.getByRole("main");
     expect(cellOf(main)).toBe("center");
     flattenedUpTo(main.closest<HTMLElement>('[data-swap-cell="center"]')!, row);
 
-    // 大纲：「卷与章」那条左栏留在左边，下面那一块是右边那一格（~~「大纲 · N 字」抬头在右边那一格顶上~~：10-06 去掉了）。
+    // 大纲：下面那一块是右边那一格。
     fireEvent.click(screen.getByRole("button", { name: "大纲" }));
-    const volumesRail = screen.getByRole("complementary", { name: "卷与章" });
-    expect(cellOf(volumesRail)).toBe("rail");
-    flattenedUpTo(volumesRail, row);
+    inColumn(screen.getByRole("complementary", { name: "卷与章" }));
     expect(cellOf(screen.getByTestId("volumes-list-scroll"))).toBe("center");
 
-    // 时间轴：清单留在左边，详情是右边那一格。~~那一格 320 宽~~：10-12 起清单自己说多宽——共用的 `leftWidth`，比 300 窄就画 300
-    // （`TimelineWorkbench` 的 `TIMELINE_RAIL_FLOOR`），那一格跟着它。
+    // 时间轴：清单在列表栏里（~~留在左边那一格~~），详情是右边那一格。
     fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
-    const timelineRail = row.querySelector<HTMLElement>('[data-swap-cell="rail"]')!;
-    expect(timelineRail.style.width).toBe("");
-    expect(timelineRail.querySelector<HTMLElement>("aside[data-float-rail]")!.style.width).toBe(`${Math.max(DEFAULT_APPEARANCE.leftWidth, 300)}px`);
-    expect(within(timelineRail).getByRole("textbox", { name: "筛选时间点" })).toBeInTheDocument();
-    flattenedUpTo(timelineRail, row);
+    inColumn(screen.getByRole("textbox", { name: "筛选时间点" }).closest<HTMLElement>("aside[data-float-rail]")!);
     expect(row.querySelector<HTMLElement>('[data-swap-cell="center"]')!.style.gridArea).toBe("center");
 
-    // 时序图：没有左栏，整块是右边那一格。
+    // 时序图：~~没有左栏~~ 左栏是线的清单（图例，在列表栏里），整块是右边那一格。
     fireEvent.click(screen.getByRole("button", { name: "时序图" }));
     expect(row.querySelector('[data-swap-cell="rail"]')).toBeNull();
+    inColumn(screen.getByRole("complementary", { name: "时序图" }));
     const chronology = row.querySelector<HTMLElement>('[data-swap-cell="center"]')!;
     expect(chronology.style.gridArea).toBe("center");
     flattenedUpTo(chronology, row);
@@ -469,13 +469,11 @@ describe("三页都换：故事计划页、世界观页的左栏留在最左边�
     expect(rightVar(row)).toBe("700px");
     const listScroll = screen.getByTestId("world-list-scroll");
     expect(listScroll.style.display).toBe("contents");
-    const rail = listScroll.querySelector<HTMLElement>('[data-swap-cell="rail"]')!;
-    expect(rail.style.gridArea).toBe("rail");
-    // ~~340px、那一格自己滚（`overflow: hidden auto`）~~：10-12 起清单是 `LeftRail`（作者：「世界观的页面也这样改下啊」）——宽度是共用的
-    // `leftWidth`，那一栏自己不滚（拖动边骑在右沿上），里面装清单那一层滚。
-    expect(rail.matches("aside[data-float-rail]")).toBe(true);
-    expect(rail.style.width).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
-    expect(rail.style.overflow).toBe("");
+    // ~~清单认 rail 那一格、`aside` 自己写宽~~：作者 11-14 批的左侧导航，清单住进常驻的列表栏，不在这一行里；宽度写在列表栏上，里面装清单那一层滚。
+    const rail = document.querySelector<HTMLElement>("aside[data-float-rail]")!;
+    expect(rail.closest("[data-list-column]")).not.toBeNull();
+    expect(row.contains(rail)).toBe(false);
+    expect(document.querySelector<HTMLElement>("[data-list-column]")!.style.width).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
     const listLayer = rail.querySelector<HTMLElement>(":scope > :not([data-resize-handle])")!;
     expect(listLayer.className).toContain("overflow-y-auto");
     expect(within(listLayer).getByPlaceholderText("搜索设定与参考资料")).toBeInTheDocument();
@@ -557,15 +555,13 @@ describe("底下那几样浮层跟着中间那一格", () => {
   });
 
   // ~~「浮窗按钮（没拖过时）：跟着底栏、在中间那一格的左下角——换没换都从左栏右沿算起」~~——作者 10-11 挪到了窗口左下角（「应默认移动到
-  // 左侧栏左下角」），不再跟着中间那一格。
-  it("浮窗按钮（没拖过时）：窗口左下角，换没换位置都一样", () => {
+  // 左侧栏左下角」），不再跟着中间那一格。~~「窗口左下角，换没换位置都一样」~~——作者 11-14 批的左侧导航，浮窗挪进了图标栏左下角那一组。
+  it("浮窗那一项在图标栏里，换没换位置都一样（图标栏不跟着换）", () => {
     mount("write");
     const launcher = document.querySelector<HTMLElement>("[data-float-launcher]")!;
-    expect(launcher.style.left).toBe("24px");
-    expect(launcher.style.bottom).toBe("24px");
-
+    expect(launcher.closest("[data-icon-rail]")).not.toBeNull();
     act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 640 }));
-    expect(launcher.style.left).toBe("24px");
-    expect(launcher.style.bottom).toBe("24px");
+    expect(document.querySelector<HTMLElement>("[data-float-launcher]")).toBe(launcher);
+    expect(launcher.closest("[data-icon-rail]")).not.toBeNull();
   });
 });
