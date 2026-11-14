@@ -2,7 +2,7 @@ import { createContext, useEffect, useRef, useState, type ReactNode } from "reac
 import { ICON_RAIL_WIDTH } from "../appearance";
 import { LAYER } from "../layers";
 import { useSession } from "../session";
-import type { PlanPane, Surface, WorldPane } from "../types";
+import type { Page, PlanPane, Surface, WorldPane } from "../types";
 import { Glyph } from "../ui";
 
 /**
@@ -13,7 +13,12 @@ import { Glyph } from "../ui";
  * - 「顶栏也拆掉吧，左上角返回按钮做到最左侧边栏左上角。剩下几个按钮可以按照板块划分稍微隔开一点」
  * - 「创作上面也加一个section叫-创作-，然后创作按钮改名叫正文。」
  *
- * 从上到下：书架（下面一条短线）· ─创作─ 正文 · ─故事计划─ 故事线 / 大纲 / 时间轴 / 时序图 · ─世界观─ 设定卡 / 参考资料 · （空）· 细线 · 浮窗 / 设置 / 更多。
+ * 从上到下：书架（下面一条短线）· ─创作─ 正文 · ─故事计划─ 故事线 / 大纲 / 时间轴 / 时序图 · ─世界观─ 设定卡 / 参考资料 · （空）· 细线 ·
+ * 历史 / 浮窗 / 设置 / 更多（~~浮窗 / 设置 / 更多~~：作者 11-15「历史在浮窗的上面」「设置也做成全局页面吧」，单子 order-history-settings-pages）。
+ *
+ * **两种按钮**（作者 11-15「每个按钮（除了会出modal的那几个，比如更多还有浮窗），剩下出主界面的会记录当前的页面状态……在哪个界面里，最左侧栏的那个
+ * 按钮应该有状态区分」）：打开一页的——七个内容页、历史、设置——眼前是哪一页那一颗是选中的样子（`aria-current="page"`，认 `session.page`）；
+ * 弹出来的——浮窗、更多——从来不显示选中。
  * 组里各项隔 2px，组和组隔 12px。「创作」「故事计划」「世界观」三处是细线夹一行小字，不能点（读屏读成那一组的名字，`role="group"`）。
  *
  * - **常驻**：挂在 `Workbench` 最外面那一层（`VariantA.tsx`），三页外面只挂一份，换页不重挂（单子判据「图标栏和右边协作栏不重新挂载」）。
@@ -94,24 +99,37 @@ function Divider({ label }: { label: string }) {
 
 export function IconRail({
   exit,
-  onSettings,
   moreMenu,
   floatSlot,
 }: {
   /** 回到书架（`TopBar` 原来那一颗的 `beginExit`：先等保存落地再走）。`null` = 外面没挂书架（单挂 `VariantA` 的测试），这一项不画。 */
   exit: (() => void) | null;
-  /** 「设置」：开设置框（原来作品菜单里的「项目设置」，同一个框）。 */
-  onSettings: () => void;
   /** 「更多」弹出来的那几项（原来作品菜单里除了「项目设置」的那几项，由外面那一层画好递进来）。`close` 收起菜单。 */
   moreMenu: (close: () => void) => ReactNode;
   /** 「浮窗」那一项的挂点：浮窗按钮和它悬停出来的列表 portal 进这里（`FloatWindows.tsx` 的 `FloatLauncher`）。 */
   floatSlot: (node: HTMLElement | null) => void;
 }) {
   const session = useSession();
+  // 认 `page`，不认 `surface`：在历史 / 设置页上 `surface` 还是进来之前那个内容页，那一颗不亮。
   const isOn = (item: RailItem) =>
-    session.surface === item.surface &&
+    session.page === item.surface &&
     (item.pane === undefined ||
       (item.surface === "plan" ? session.planPane === item.pane : session.worldPane === item.pane));
+  /** 历史 / 设置那两颗（打开一页的，同内容页那几颗一身皮、一样亮）。 */
+  const pageButton = (key: "history" | "settings", label: string, glyph: string) => {
+    const on = session.page === key;
+    return (
+      <button
+        type="button"
+        data-rail-item={key}
+        aria-current={on ? "page" : undefined}
+        onClick={() => session.setPage(key satisfies Page)}
+        className={`${ITEM_CLASS} ${on ? ITEM_ON : ITEM_OFF}`}
+      >
+        <ItemBody glyph={glyph} label={label} on={on} />
+      </button>
+    );
+  };
   const go = (item: RailItem) => {
     session.setSurface(item.surface);
     if (item.surface === "plan" && item.pane !== undefined) session.setPlanPane(item.pane as PlanPane);
@@ -169,20 +187,11 @@ export function IconRail({
       ))}
       </div>
       <div className="mt-3 flex w-14 shrink-0 flex-col items-center gap-[2px] border-t border-[#ded4c9] pt-2">
+        {pageButton("history", "历史", "railHistory")}
         {/* 浮窗：那颗按钮由 `FloatWindows` 画、portal 进来（它的列表、开关都在那边，这里只给个位置）。 */}
         <div ref={floatSlot} data-rail-float-slot="" className="contents" />
-        <button
-          type="button"
-          data-rail-item="settings"
-          onClick={(event) => {
-            // Safari 点按钮不给它焦点：关框时焦点要还得回来（同原来菜单里那一项）。
-            event.currentTarget.focus();
-            onSettings();
-          }}
-          className={`${ITEM_CLASS} ${ITEM_OFF}`}
-        >
-          <ItemBody glyph="railSliders" label="设置" on={false} />
-        </button>
+        {/* 设置：~~开设置框（原来作品菜单里的「项目设置」）~~——作者 11-15「设置也做成全局页面吧」：换到设置页。 */}
+        {pageButton("settings", "设置", "railSliders")}
         <MoreButton menu={moreMenu} />
       </div>
     </nav>

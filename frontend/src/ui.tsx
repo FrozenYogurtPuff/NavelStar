@@ -142,6 +142,17 @@ const drawnGlyphs: Record<string, ReactNode> = {
       <path d="M8 4.2v9.4" />
     </svg>
   ),
+  /*
+    历史：带逆时针箭头的钟（作者 11-15「历史在浮窗的上面；正文按钮上的▤：改成历史时间的icon」，exp 原型 `rail5-inject.mjs` 的 I.history）。图标栏「历史」、
+    正文按钮条「本章历史」同一个。
+  */
+  railHistory: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-history" className="h-[1em] w-[1em]">
+      <path d="M3.3 5.4A5.3 5.3 0 1 1 2.7 8.3" />
+      <path d="M2.9 2.8v2.8h2.8" />
+      <path d="M8 5.1v3.1l2.1 1.4" />
+    </svg>
+  ),
   railWindows: (
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-windows" className="h-[1em] w-[1em]">
       <rect x="2.4" y="5.4" width="8.2" height="8.2" rx="1.5" />

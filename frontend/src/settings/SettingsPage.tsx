@@ -1,0 +1,177 @@
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { usePageMemoryPeek, usePageMemoryWrite, useRemembered, useRestorePageScroll } from "../pageMemory";
+import { useSession } from "../session";
+import { Glyph } from "../ui";
+import { LeftRail } from "../variants/LeftRail";
+import { LIST_ROW, LIST_ROW_NAME, LIST_ROW_OFF, LIST_ROW_ON, ListHead, ListNote, ListSearch, ListSection } from "../variants/ListSkeleton";
+import { ModelPanel } from "./ModelPanel";
+import {
+  categoriesFor,
+  GENERAL_SETTINGS_TITLE,
+  SETTINGS_PAGE_GROUPS,
+  settingsCategoryMatches,
+  type SettingsCategory,
+  type SettingsCategoryId,
+} from "./panel";
+import { PersonaPanel } from "./PersonaPanel";
+import { LANDING_TARGET, LANDING_WAIT_MS } from "./SettingsModal";
+import { SkillsPanel } from "./SkillsPanel";
+import { WorksRootPanel } from "./WorksRootPanel";
+import { WritingRulesPanel } from "./WritingRulesPanel";
+
+/** 列表栏里每一类前面那一枚小图标（已有的 `Glyph`，不新画）。 */
+const CATEGORY_GLYPH: Readonly<Record<SettingsCategoryId, string>> = {
+  rules: "file",
+  model: "sparkle",
+  skills: "pen",
+  persona: "thought",
+  works: "folder",
+};
+
+/** 中间那一块抬头上那一行小字：这一类跟着书走还是所有书一份。 */
+const SCOPE_LINE: Readonly<Record<"book" | "general", string>> = {
+  book: "本书",
+  general: "通用 · 所有书都用这一份",
+};
+
+/**
+ * 设置页（作者 11-15 批，单子 order-history-settings-pages：「设置也做成全局页面吧」；exp 截图 10 / 11）。~~书里的设置框（`SettingsModal`，「项目设置」）~~——
+ * 书架上那颗照旧是框（只有通用那几类），书里一律是这一页。
+ *
+ * - 列表栏（同各页的骨架）：「设置」+ 搜索框（按分类名和每一类里的小节标题筛，`settingsCategoryMatches`）+ 两组：本书 · 写作守则；通用 · 所有书都用
+ *   这一份 · 模型、技能、智能体人设、作品文件夹（`SETTINGS_PAGE_GROUPS`）。
+ * - 中间：一行小字（本书 / 通用 · …）+ 衬线大字分类名 + 那一类原来的面板，内容一个字不改。
+ * - 别处要落到某一类 / 某一节（「去设置里配」「前往设置」、上下文清单里写作守则那一行、live 落到写作守则）走 `session.openSettingsAt`：换到这一页，
+ *   照 `session.settingsRequest` 落一次（认 `requestId`，落过的不再落）；「上下文窗口设置」那一节先点开那一档、画出来以后滚到它（同原来设置框）。
+ * - 换到别的页再回来：停在原来那一类、搜的词还在、滚到的位置还在（`pageMemory.tsx`）。
+ */
+export function SettingsPage({ mainStyle }: { mainStyle?: CSSProperties }) {
+  const session = useSession();
+  const categories = categoriesFor("work");
+  const byId = new Map(categories.map((category) => [category.id, category] as const));
+  const [active, setActive] = useRemembered<SettingsCategoryId>("settings:category", "model");
+  const [query, setQuery] = useRemembered("settings:query", "");
+  /** 落到哪一档（「上下文窗口设置」那一节要先点开那一档）：作者自己点过左边任何一类就不再带。 */
+  const [landingProfile, setLandingProfile] = useRemembered<string | null>("settings:landing-profile", null);
+  /** 这一次要滚到的那一节（落一次就清）。 */
+  const [landingSection, setLandingSection] = useState<keyof typeof LANDING_TARGET | null>(null);
+  const peek = usePageMemoryPeek();
+  const remember = usePageMemoryWrite();
+  const mainRef = useRef<HTMLDivElement>(null);
+  useRestorePageScroll("settings");
+
+  // 别处要求落到某一类：新号落一次（挂上时也看一眼——从别处跳过来时这一页正好是刚挂上的）。
+  const request = session.settingsRequest;
+  useEffect(() => {
+    if (request === null || peek("settings:request") === request.requestId) return;
+    remember("settings:request", request.requestId);
+    setActive(request.category);
+    setLandingProfile(request.landing?.profileId ?? null);
+    setLandingSection(request.landing?.section ?? null);
+  }, [request, peek, remember, setActive, setLandingProfile]);
+
+  /*
+    落到那一节：那一节要等设置读回来、那一档点开才画，先看一眼、没有就盯着中间那一块的变化，画出来那一下滚过去（只滚一次），等满 `LANDING_WAIT_MS` 不等了
+    （同原来设置框那一段）。
+  */
+  useEffect(() => {
+    if (landingSection === null) return;
+    const main = mainRef.current;
+    if (main === null) return;
+    const land = (): boolean => {
+      const target = main.querySelector<HTMLElement>(LANDING_TARGET[landingSection]);
+      if (target === null) return false;
+      target.scrollIntoView?.({ block: "start" });
+      target.setAttribute("data-settings-landed", "");
+      setLandingSection(null);
+      return true;
+    };
+    if (land()) return;
+    const observer = new MutationObserver(() => {
+      if (land()) observer.disconnect();
+    });
+    observer.observe(main, { childList: true, subtree: true });
+    const giveUp = setTimeout(() => observer.disconnect(), LANDING_WAIT_MS);
+    return () => {
+      observer.disconnect();
+      clearTimeout(giveUp);
+    };
+  }, [landingSection, active]);
+
+  const pick = (id: SettingsCategoryId) => {
+    setActive(id);
+    setLandingProfile(null);
+  };
+
+  const groups = SETTINGS_PAGE_GROUPS.map((group) => ({
+    ...group,
+    shown: group.ids
+      .map((id) => byId.get(id))
+      .filter((category): category is SettingsCategory => category !== undefined && settingsCategoryMatches(category, query)),
+  }));
+  const nothing = groups.every((group) => group.shown.length === 0);
+  const activeCategory = byId.get(active) ?? categories[0];
+  const activeGroup = SETTINGS_PAGE_GROUPS.find((group) => group.ids.includes(activeCategory.id))?.key ?? "general";
+
+  return (
+    <>
+      <LeftRail aria-label={GENERAL_SETTINGS_TITLE} className="flex min-h-0 flex-col">
+        <ListHead title={GENERAL_SETTINGS_TITLE} />
+        <ListSearch aria-label="搜索设置" placeholder="搜索设置" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <nav aria-label="设置分类" data-page-scroll="settings:list" className="min-h-0 flex-1 overflow-y-auto pb-3">
+          {groups.map((group) =>
+            group.shown.length === 0 ? null : (
+              <div key={group.key} role="group" aria-label={group.title} data-settings-group={group.key}>
+                <ListSection title={group.title} />
+                <div className="flex flex-col gap-[2px]">
+                  {group.shown.map((category) => {
+                    const on = category.id === activeCategory.id;
+                    return (
+                      <button
+                        key={category.id}
+                        type="button"
+                        aria-current={on ? "page" : undefined}
+                        data-settings-category={category.id}
+                        onClick={() => pick(category.id)}
+                        className={`${LIST_ROW} ${on ? LIST_ROW_ON : LIST_ROW_OFF} text-left`}
+                      >
+                        <Glyph name={CATEGORY_GLYPH[category.id]} className="shrink-0 text-[13px] text-[#a1968b]" />
+                        <span className={`${LIST_ROW_NAME} ${on ? "font-semibold" : ""}`}>{category.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ),
+          )}
+          {nothing && <ListNote>没有找到「{query.trim()}」。</ListNote>}
+        </nav>
+      </LeftRail>
+      <div
+        ref={mainRef}
+        data-settings-page=""
+        data-page-scroll={`settings:main:${activeCategory.id}`}
+        style={mainStyle}
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-[#fffdf9]"
+      >
+        <div className="mx-auto max-w-[760px] px-10 pb-12 pt-9">
+          <p data-settings-scope="" className="text-[12px] text-[#a1968b]">
+            {SCOPE_LINE[activeGroup]}
+          </p>
+          <h1 className="mt-1 font-serif text-[26px] font-semibold text-[#38332e]">{activeCategory.label}</h1>
+          <div className="mt-6">
+            {/*
+              五类原来的面板，原样放进来（单子：「内容一个字不改」）。`ModelPanel` 的 `onLeave`：索引层查看窗里「跳到正文」那一下——~~先关查看窗、再关设置框、
+              再跳~~，现在关查看窗、切到正文页再跳（切页是跳那一步自己做的，`session.jumpToParagraphs`），设置页的状态留着，这里什么都不用做。
+            */}
+            {activeCategory.id === "model" && <ModelPanel scope="work" onLeave={() => undefined} initialProfileId={landingProfile} />}
+            {activeCategory.id === "works" && <WorksRootPanel />}
+            {activeCategory.id === "rules" && <WritingRulesPanel />}
+            {activeCategory.id === "skills" && <SkillsPanel />}
+            {activeCategory.id === "persona" && <PersonaPanel />}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

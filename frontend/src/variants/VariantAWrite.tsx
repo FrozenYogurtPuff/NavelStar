@@ -1,3 +1,4 @@
+import { requestItemHistory } from "../history/itemHistoryRequest";
 import { deleteWithUndo, deleteWithUndoAsync } from "../history/deleteUndo";
 import {
   createContext,
@@ -111,7 +112,6 @@ import { useExistenceGate } from "./ExistenceHost";
 import { useTimeMoveGate } from "./TimeMoveHost";
 import { usePicker } from "./PickerHost";
 import { focusables, trapTarget } from "../settings/focusTrap";
-import { SettingsModal } from "../settings/SettingsModal";
 import {
   assembleContextList,
   buildContextList,
@@ -5850,11 +5850,11 @@ function NextRoundCard({
   onClose: () => void;
 }) {
   const skillsSlot: ForcedSkillsSlot = { picked: forcedSkills, onChange: onForcedSkills };
-  /**
-   * 「管理写作守则」点开的那个设置框。~~入口在收起态「写作守则（N 条）」那一行~~——那一行收成标签了（作者 11-14 · B），入口挪到摊开后「写作守则」
-   * 那一段底下（`ContextPanel` → `ContextSectionBlock` 的 `onManageRules`），框照旧挂在这张卡上。
-   */
-  const [rulesOpen, setRulesOpen] = useState(false);
+  /*
+    「管理写作守则」：~~点开挂在这张卡上的那个设置框（`rulesOpen` + `SettingsModal initialCategory="rules"`）~~——作者 11-15「设置也做成全局页面吧」：换到设置页、
+    落到「写作守则」那一类（`session.openSettingsAt`）。入口照旧在摊开后「写作守则」那一段底下（`ContextPanel` → `ContextSectionBlock` 的 `onManageRules`）。
+  */
+  const session = useSession();
   /* 点名的技能也算进 N（作者 10-10 23:4x「像其他部分一样」），同标签上「共 N 项」那个数。 */
   const count = sendableCount(list) + forcedSkills.length;
 
@@ -5886,12 +5886,9 @@ function NextRoundCard({
         </button>
       </div>
       <div className="border-t border-[#ece3d8] px-3 pb-3 pt-3">
-        <ContextPanel list={list} skills={skillsSlot} onManageRules={() => setRulesOpen(true)} />
+        {/* 直接落在「写作守则」那一类：从守则那一段点进来的人要找的就是它。 */}
+        <ContextPanel list={list} skills={skillsSlot} onManageRules={() => session.openSettingsAt("rules")} />
       </div>
-      {rulesOpen && (
-        // 直接落在「写作守则」那一栏：从守则那一段点进来的人要找的就是它。
-        <SettingsModal initialCategory="rules" onClose={() => setRulesOpen(false)} />
-      )}
     </section>
   );
 }
@@ -8209,9 +8206,9 @@ export function WriteSurface() {
               // 没选的时候那颗复制复制的全文（~~「复制本章全文」那一颗~~，10-29 两颗合成一颗）：屏幕上这一章此刻的那一份（`useChapter` 的 `text`，草稿优先），点的那一刻取。
               chapterText={() => text}
               onOpenVersions={() => {
-                // ~~画着影子的时候不开（L8）：还原换掉的是整部作品，理由同顶栏那三颗。~~ 同顶栏作品菜单那几颗（作者 10-14「毫无
-                // 反应」那一件）：框照开、能翻能看，还原、只拿回这一章在框里按不下去（`HistoryPanel` 的 `liveLocked`）。
-                session.setVersionsOpen(true);
+                // ~~画着影子的时候不开（L8）~~ 照开、能翻能看，恢复那几步在页里按不下去（`HistoryPage` 的 `liveLocked`）。
+                // ~~`session.setVersionsOpen(true)`：开历史版本面板~~——作者 11-15：换到历史页、单项、选中这一章（`Workbench` 看到请求就换页）。
+                requestItemHistory("chapter", chapter.id);
               }}
               structure={{
                 blocked: structureBlocked,

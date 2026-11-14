@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -48,6 +49,12 @@ import { blockedBefore, settleBeforeLeaving } from "../packages/library";
 import { LeaveBlockedNotice } from "../packages/LeaveNotice";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import { Glyph } from "../ui";
+import { chapterLabel } from "../model";
+import { usePageMemoryPeek, usePageMemoryWrite, useRemembered, useRestorePageScroll } from "../pageMemory";
+import { LeftRail } from "../variants/LeftRail";
+import { ListHead, ListSearch, ListSegments } from "../variants/ListSkeleton";
+import { useHistoryRequest } from "./itemHistoryRequest";
+import { ItemRestoreButton, ItemTimeline, ItemTree, openWordOf } from "./ItemHistoryPage";
 import {
   TAKE_BACK_CHAPTER,
   chapterRestoreConfirmView,
@@ -56,14 +63,15 @@ import {
 } from "./chapterVersions";
 import { ChangeSection } from "./ChangeSection";
 import { TakeBackDialog } from "./TakeBackDialog";
-import { ItemHistoryView } from "./ItemHistoryView";
 import {
   CHANGE_FILTERS,
   COMPARE_FILTERED_EMPTY,
   NO_COMPARE_FILTER,
   filtering,
+  TAKE_BACK_ITEM,
   type CompareFilter,
   type HistoryKind as HistoryKindName,
+  type ItemVersion,
 } from "./itemTakeBack";
 import {
   currentSummaryLine,
@@ -117,26 +125,8 @@ import {
  * （`HistoryPanel.test.tsx` 扫每一屏）。
  */
 
-/** 可视区窄于这个宽度就单栏（设计第 2 节）。量的是窗口，不是面板：面板自己的宽是从窗口算出来的。 */
-const SINGLE_COLUMN_BELOW = 760;
-
-/** 筛选那一行的「全部」「删除」「手动保存」：不收缩、不折行、不省略（作者 11-14）。 */
+/** 筛选那一行每一颗：不收缩、不省略（作者 11-14「上面四个选项卡显示不全」；「本章」那一档 11-15 拿掉以后三颗都是这样）。 */
 const FIXED_FILTER_TAB = "shrink-0 whitespace-nowrap";
-/**
- * 「本章 · 章名」那一颗：占剩下的宽度（`grow`，最多到字的全宽 `max-w-max`），省略号在尾巴上（`truncate`）——省的只是章名。`basis` 是摆得下
- * 「本章 · …」的宽（12px 字五个字宽 + 左右内边距）：剩下的不到这么宽就整颗换到第二行，「本章」两个字始终看得见。
- */
-const CHAPTER_FILTER_TAB = "min-w-0 max-w-max grow basis-[calc(5em+1.5rem)] truncate";
-
-function useSingleColumn(): boolean {
-  const [single, setSingle] = useState(() => window.innerWidth < SINGLE_COLUMN_BELOW);
-  useEffect(() => {
-    const onResize = () => setSingle(window.innerWidth < SINGLE_COLUMN_BELOW);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-  return single;
-}
 
 /** 一章：「本章」筛选的那一章、详情里点开的那一章。`label` 是「第3章 青绫纸」（`model.ts` 的 `chapterLabel` 那一种）。 */
 export type ChapterRef = { id: string; label: string };
@@ -152,13 +142,20 @@ type Confirming =
   | { kind: "delete"; version: HistoryRow }
   | {
       kind: "takeBack";
-      version: HistoryRow;
+      /** 拿回哪一份（全书那一行，或单项那一格——两边只要这几样）。 */
+      version: VersionRef;
       chapter: ChapterRef;
       /** 那一份里这一章的正文（`chapterTakeBackView` 判过 `ready` 才拿得到）。 */
       text: string;
       /** 屏幕上这一章此刻的样子，草稿优先——确认框要说「现在的多少字会被覆盖」。 */
       currentText: string;
     };
+
+/**
+ * 「只恢复当前项」拿章时那一份（作者 11-15 批的单子：「只拿回这一章」并进单项 · 章的「只恢复当前项」）：全书列表那一行（`HistoryRow`）和单项那一格
+ * （`ItemVersion`，`id` 是 `versionId`）都给得出这几样，确认框、回执只用它们。
+ */
+type VersionRef = { id: string; createdAt: string; source: HistoryRow["source"]; label: string };
 
 /** 起名框开在哪一颗「手动保存」下面：顶栏那颗，或者选中「当前」时详情底部那颗。一次只开一个。 */
 type Naming = { origin: "header" | "detail"; label: string };
@@ -348,6 +345,7 @@ function SaveButton({
   buttonRef,
   onClick,
 }: {
+  /** `header`：列表栏页头那一颗（列表栏骨架的主按钮那一身，作者 11-15 批的历史页）；`detail`：选中「当前」时详情底部那一颗。 */
   origin: Naming["origin"];
   open: boolean;
   disabled?: boolean;
@@ -365,7 +363,11 @@ function SaveButton({
       disabled={disabled}
       title={disabled ? hint : undefined}
       onClick={onClick}
-      className="shrink-0 rounded-lg bg-[#172c2a] px-4 py-2 text-[13px] text-[#f6e7b0] transition hover:bg-[#22403c] disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+      className={
+        origin === "header"
+          ? "inline-flex h-[26px] shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] border border-[#e6d3ae] bg-[#fbf3e6] px-[9px] text-[12px] text-[#8b5716] shadow-sm transition-colors hover:bg-[#fdf7ec] disabled:cursor-not-allowed disabled:opacity-50"
+          : "shrink-0 rounded-lg bg-[#172c2a] px-4 py-2 text-[13px] text-[#f6e7b0] transition hover:bg-[#22403c] disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+      }
     >
       手动保存
     </button>
@@ -505,45 +507,35 @@ function LiveLockedReason({ what, className = "" }: { what: string; className?: 
  */
 function VersionDetail({
   row,
-  busy,
   liveLocked,
-  filterChapter,
-  chapterText,
   generation,
   onRename,
   onAskDelete,
   onAskRestore,
-  onAskTakeBack,
   compare,
   onCompare,
   onTakeBackItem,
   onItemHistory,
 }: {
   row: HistoryRow;
-  busy: boolean;
-  /** live mode 正画着 diff：底部「只拿回这一章」「还原到这一份」灰着，底下说为什么。 */
+  /** live mode 正画着 diff：底部「还原到这一份」灰着，底下说为什么（~~「只拿回这一章」~~那一颗挪到单项 · 章那一格）。 */
   liveLocked: boolean;
-  /** 筛选在「本章」时是哪一章（底部「只拿回这一章」默认跟它）；别的筛选是 `null`。 */
-  filterChapter: ChapterRef | null;
-  chapterText: (chapterId: string) => string | null;
   /** 面板每做成一次改动（存、还原、拿回、改名、删除）加一：清单、那一份里这一章的正文都重读。 */
   generation: number;
   onRename: (label: string) => Promise<boolean>;
   onAskDelete: () => void;
   onAskRestore: () => void;
-  onAskTakeBack: (chapter: ChapterRef, text: string, currentText: string) => void;
   /** 比对清单的筛选（单 31 第二步 ③：在这一份里按名字搜、只看哪一种变化、哪一类）。 */
   compare: CompareFilter;
   onCompare: (next: CompareFilter) => void;
-  /** 清单里点开的那一条「只拿回这一样」（这一份里的样子）；现在不在书里的那一章底部那颗也走它。 */
+  /** 清单里点开的那一条「只拿回这一样」（这一份里的样子）。 */
   onTakeBackItem: (target: { kind: HistoryKindName; id: string }) => void;
-  /** 清单里点开的那一条「这一样的历史」。 */
+  /** 清单里点开的那一条「此项历史 ›」：切到单项、选中那一样（作者 11-15 批的单子）。 */
   onItemHistory: (change: HistoryChange) => void;
 }) {
   const manual = isManual(row);
   const [comparing, setComparing] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
-  const [openedChapter, setOpenedChapter] = useState<ChapterRef | null>(null);
   const renameInput = useRef<HTMLInputElement>(null);
   const renameButton = useRef<HTMLButtonElement>(null);
 
@@ -568,8 +560,6 @@ function VersionDetail({
     if (await onRename(draft.trim())) setDraft(null);
   };
 
-  // 底部「只拿回这一章」跟哪一章：点开的那一章优先（作者正看着它），没有就是「本章」筛选的那一章。
-  const takeBackChapter = openedChapter ?? filterChapter;
 
   const summary = row.summary;
   const section = comparing ? (
@@ -583,7 +573,6 @@ function VersionDetail({
         direction="restore"
         title={SECTION_TITLE.restore}
         emptySentence={filtering(compare) ? COMPARE_FILTERED_EMPTY : NO_CHANGES_TO_RESTORE}
-        onChapterOpened={setOpenedChapter}
         filter={compare}
         onTakeBack={onTakeBackItem}
         onItemHistory={onItemHistory}
@@ -604,7 +593,6 @@ function VersionDetail({
       direction="since"
       title={SECTION_TITLE.since}
       emptySentence={filtering(compare) ? COMPARE_FILTERED_EMPTY : NO_CHANGES}
-      onChapterOpened={setOpenedChapter}
       filter={compare}
       onTakeBack={onTakeBackItem}
       onItemHistory={onItemHistory}
@@ -668,10 +656,7 @@ function VersionDetail({
           <button
             type="button"
             aria-pressed={comparing}
-            onClick={() => {
-              setComparing(!comparing);
-              setOpenedChapter(null);
-            }}
+            onClick={() => setComparing(!comparing)}
             className={`mt-1 shrink-0 rounded-full border px-3 py-1 text-[12px] transition ${
               comparing
                 ? "border-transparent bg-[#172c2a] text-[#f6e7b0]"
@@ -738,17 +723,7 @@ function VersionDetail({
           </button>
         )}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          {takeBackChapter !== null && (
-            <TakeBack
-              key={`${takeBackChapter.id}:${generation}`}
-              row={row}
-              chapter={takeBackChapter}
-              chapterText={chapterText}
-              disabled={busy || liveLocked}
-              onAsk={onAskTakeBack}
-              onPutBack={() => onTakeBackItem({ kind: "chapter", id: takeBackChapter.id })}
-            />
-          )}
+          {/* ~~「只拿回这一章」（`TakeBack`）~~——作者 11-15 批：并进历史页单项 · 章那一格的「只恢复当前项」，这里不再有。 */}
           <button
             type="button"
             disabled={liveLocked}
@@ -759,34 +734,48 @@ function VersionDetail({
           </button>
         </div>
         {liveLocked && (
-          <LiveLockedReason what={takeBackChapter === null ? "还原" : "还原、恢复当前章"} className="w-full text-right" />
+          <LiveLockedReason what="还原" className="w-full text-right" />
         )}
       </div>
     </>
   );
 }
 
+const FULL_TAKE_BACK =
+  "rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:opacity-60";
+/** 单项那一格里的那一颗，同 `ItemRestoreButton` 一身。 */
+const COMPACT_TAKE_BACK =
+  "rounded-lg border border-[#d8cfc4] bg-white px-3 py-1 text-[12.5px] text-[#4d4540] transition hover:bg-[#f5f1eb] disabled:cursor-not-allowed disabled:opacity-60";
+
 /**
- * 底部那颗「只拿回这一章」（原「本章历史」那一颗搬过来的）。先问那一份里这一章是什么样（`GET /chapters/{id}/history/{v}`）：
+ * ~~底部那颗「只拿回这一章」（原「本章历史」那一颗搬过来的）~~——作者 11-15 批的单子：「只拿回这一章」并进历史页单项 · 章那一格的「只恢复当前项」，屏幕上只剩
+ * 那一颗；全书详情底部这一颗拿掉了。下面说的本事一样没少，搬到单项那一格（`HistoryPage` 的 `restoreButton`）。先问那一份里这一章是什么样（`GET /chapters/{id}/history/{v}`）：
  * 拿得到正文才出按钮；那一份里没有这一章、读不出来、刚被清理掉——按钮不出，说一句为什么（`chapterTakeBackView`）。
  * 这一章现在已经不在书里了（单 31 第二步 ②）：按钮照出，走「只拿回这一样」那个框（`onPutBack`，照那一份里的样子放回原来的位置、牵连的列出来勾）。
  * ~~「这一章现在不在书里了，拿不回来。」、不出按钮~~：那时只有写正文这一条路，写回去必然 404。
  */
-function TakeBack({
+export function TakeBack({
   row,
   chapter,
   chapterText,
   disabled,
   onAsk,
   onPutBack,
+  label = TAKE_BACK_CHAPTER,
+  compact = false,
 }: {
-  row: HistoryRow;
+  /** 拿哪一份（只要 id）。 */
+  row: { id: string };
   chapter: ChapterRef;
   chapterText: (chapterId: string) => string | null;
   disabled: boolean;
   onAsk: (chapter: ChapterRef, text: string, currentText: string) => void;
   /** 这一章现在不在书里了：拿回走「只拿回这一样」那个框（放回原来的位置）。 */
   onPutBack: () => void;
+  /** 按钮上的字。历史页单项 · 章那一格写「只恢复当前项」（作者 11-15 批：「只拿回这一章」并进那一颗，屏幕上只剩一颗按钮）。 */
+  label?: string;
+  /** 单项那一格里：不另写章名（抬头上就是这一章）。 */
+  compact?: boolean;
 }) {
   const [load, setLoad] = useState<Fetched<ChapterHistoryDetail> | null>(null);
   useEffect(() => {
@@ -803,7 +792,7 @@ function TakeBack({
   const currentText = chapterText(chapter.id);
   const note = (text: string) => (
     <span data-take-back-note className="max-w-[320px] text-[12px] leading-5 text-[#a1968b]">
-      {chapter.label}：{text}
+      {compact ? text : `${chapter.label}：${text}`}
     </span>
   );
   if (view.state === "loading") return null;
@@ -811,46 +800,44 @@ function TakeBack({
   if (currentText === null) {
     return (
       <span className="flex items-center gap-2">
-        <span className="max-w-[220px] truncate text-[12px] text-[#a1968b]">{chapter.label}（已从作品中删除）</span>
+        {!compact && <span className="max-w-[220px] truncate text-[12px] text-[#a1968b]">{chapter.label}（已从作品中删除）</span>}
         <button
           type="button"
           data-put-back-chapter=""
           disabled={disabled}
           onClick={onPutBack}
-          className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:opacity-60"
+          className={compact ? COMPACT_TAKE_BACK : FULL_TAKE_BACK}
         >
-          {TAKE_BACK_CHAPTER}
+          {label}
         </button>
       </span>
     );
   }
   return (
     <span className="flex items-center gap-2">
-      <span className="max-w-[220px] truncate text-[12px] text-[#a1968b]">{chapter.label}</span>
+      {!compact && <span className="max-w-[220px] truncate text-[12px] text-[#a1968b]">{chapter.label}</span>}
       <button
         type="button"
+        data-take-back-chapter=""
         disabled={disabled}
         onClick={() => onAsk(chapter, view.text, currentText)}
-        className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:opacity-60"
+        className={compact ? COMPACT_TAKE_BACK : FULL_TAKE_BACK}
       >
-        {TAKE_BACK_CHAPTER}
+        {label}
       </button>
     </span>
   );
 }
 
-export function HistoryPanel({
-  onClose,
+export function HistoryPage({
   onRestored,
-  chapter = null,
   chapterText = () => null,
   onChapterRestored = () => {},
   liveLocked = false,
-  initialItem = null,
+  mainStyle,
 }: {
-  onClose: () => void;
-  /** 从那一样自己身上打开（「这张卡的历史」，单 31 第二步 ③）：右边直接摆它的历史。换了一样（`at` 变了）跟着换。 */
-  initialItem?: { readonly kind: HistoryKindName; readonly id: string; readonly at: number } | null;
+  /** 中间那一块的行内样式（交换位置时 `order` 换到右边，`paneSwap.ts`；由 `HistoryWorkbench` 递进来）。 */
+  mainStyle?: CSSProperties;
   /**
    * 还原成功之后。**调用点必须把整个应用的状态换掉**——理由见 `VariantA` 里
    * `afterWorkReplaced` 那段注释，那是这条不变量今天唯一的落点。
@@ -860,8 +847,6 @@ export function HistoryPanel({
    * （重载会把面板连同这句话一起带走，见 `restoreNotice.ts`），以及还原在路上时作者已经把面板关了。
    */
   onRestored: (restored: HistoryRestoreResponse, message: string) => void;
-  /** 当前那一章（「本章」筛选、默认拿回的那一章）；书里一章都没有是 `null`，那时不画「本章」。 */
-  chapter?: ChapterRef | null;
   /** 屏幕上某一章此刻的正文，**草稿优先**；这一章不在书里了是 `null`。确认框要数「现在的多少字会被覆盖」。 */
   chapterText?: (chapterId: string) => string | null;
   /**
@@ -880,35 +865,39 @@ export function HistoryPanel({
 }) {
   const [load, setLoad] = useState<Fetched<HistoryRow[]> | null>(null);
   const [current, setCurrent] = useState<Fetched<HistoryCurrent> | null>(null);
-  /** 筛选（单 31 第一步：全部 / 删除 / 手动保存，另有「本章」）。「删除」那一档存档一份不列。 */
-  const [filter, setFilter] = useState<PanelFilter>("all");
+  /*
+    作者 11-15 批的单子：历史是图标栏里的一页（~~弹窗~~）。九页各记各的状态（`pageMemory.tsx`）：下面这几格切走再切回来原样还在——全书 / 单项、筛选、
+    搜的词、选中的那一份 / 那一条删除、比对清单的筛选、单项选中的那一样、单项里搜的词、收起的组、点开的那几格。
+  */
+  /** 「全书 | 单项」（作者 11-15「最好这页面里面能选全书的，也能选单项的」）。 */
+  const [mode, setMode] = useRemembered<"book" | "item">("history:mode", "book");
+  /** 筛选（单 31 第一步：全部 / 手动保存 / 删除；~~另有「本章」~~——作者 11-15：看一章去单项里点那一章）。「删除」那一档存档一份不列。 */
+  const [filter, setFilter] = useRemembered<PanelFilter>("history:filter", "all");
   /** 时间线上的删除条目（`GET /history/timeline?show=deleted`，`timeline.ts`）；没读回来是 `null`。 */
   const [deletions, setDeletions] = useState<Fetched<TimelineDeletion[]> | null>(null);
   /** 按名字搜（存档的名字、删除的名字和连带删掉的名字）。 */
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useRemembered("history:query", "");
   /** 选中的那一条删除（墓碑 id）；选中存档 / 「当前」时是 `null`。 */
-  const [pickedDeletion, setPickedDeletion] = useState<string | null>(null);
+  const [pickedDeletion, setPickedDeletion] = useRemembered<string | null>("history:deletion", null);
   // 时间线上那一条删除的「撤回删除」：回答中 / 全自动在跑时按不下去那一句里的动作（单 copy-pass B 段，~~拿回~~）。
   const askBlocked = useAskBlocked("撤回删除");
   /** 比对清单的筛选（单 31 第二步 ③）：在这一份里按名字搜、只看哪一种变化、哪一类。换一份照旧带着。 */
-  const [compareShape, setCompareShape] = useState<CompareFilter>(NO_COMPARE_FILTER);
+  const [compareShape, setCompareShape] = useRemembered<CompareFilter>("history:compare", NO_COMPARE_FILTER);
   /** 「只拿回这一样」那个框开着拿的是哪一份里的哪一样。 */
   const [takingBack, setTakingBack] = useState<{ versionId: string; kind: HistoryKindName; id: string } | null>(null);
-  /** 右边那一栏在看哪一样的历史（单 31 第二步 ③）；`null` = 照常看选中的那一份。 */
-  const [itemView, setItemView] = useState<{ kind: HistoryKindName; id: string } | null>(
-    initialItem === null ? null : { kind: initialItem.kind, id: initialItem.id },
-  );
-  // 面板开着时又从别的卡点了「这张卡的历史」：换成那一样。
-  const [seenItemAt, setSeenItemAt] = useState(initialItem?.at ?? 0);
-  if (initialItem !== null && initialItem.at !== seenItemAt) {
-    setSeenItemAt(initialItem.at);
-    setItemView({ kind: initialItem.kind, id: initialItem.id });
-    setPickedDeletion(null);
-  }
-  /** 选中的那一份的 id；`null` 是「当前」那一行。打开时选中「当前」。 */
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  /** 单栏时在看详情（`true`）还是列表。两栏时不用它：两边都在。 */
-  const [detailOpen, setDetailOpen] = useState(false);
+  /*
+    ~~右边那一栏在看哪一样的历史（`itemView`，单 31 第二步 ③：比对里点开「这一样的历史」、从那一样自己身上打开）~~——作者 11-15：「单项」那一半（`ItemTree` /
+    `ItemTimeline`）；详情里每一条改动后面那颗「此项历史 ›」切到单项、选中那一样。
+  */
+  /** 单项那一半选中的那一样；`null` = 还没选过。 */
+  const [item, setItem] = useRemembered<{ kind: HistoryKindName; id: string } | null>("history:item", null);
+  const [itemQuery, setItemQuery] = useRemembered("history:item-query", "");
+  /** 单项列表栏收着的那几组（缺省只摊开正文，同截图 08）。 */
+  const [itemCollapsed, setItemCollapsed] = useRemembered<readonly string[]>("history:item-collapsed", ["plan", "timeline", "cards", "materials", "others"]);
+  /** 单项每一样点开了哪几格（`ItemTimeline` 的 `expanded`，按那一样记）。 */
+  const [itemExpanded, setItemExpanded] = useRemembered<Readonly<Record<string, readonly string[]>>>("history:item-expanded", {});
+  /** 选中的那一份的 id；`null` 是「当前」那一行。第一次打开时选中「当前」。 */
+  const [selectedId, setSelectedId] = useRemembered<string | null>("history:selected", null);
   const [naming, setNaming] = useState<Naming | null>(null);
   const [busy, setBusy] = useState(false);
   /*
@@ -922,9 +911,34 @@ export function HistoryPanel({
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   /** 每做成一次改动加一：详情里那几节（清单、那一份里的这一章）照它重读。 */
   const [generation, setGeneration] = useState(0);
-  const single = useSingleColumn();
+  /*
+    ~~`single`：窄窗口里列表、详情二选一（`SINGLE_COLUMN_BELOW`）~~——历史是一页以后列表在常驻的列表栏里、详情在中间，两边一直都在。
+  */
+  const work = useOptionalSession()?.planWork ?? null;
+  const peek = usePageMemoryPeek();
+  const remember = usePageMemoryWrite();
+  useRestorePageScroll("history");
+  /*
+    别处跳过来（此卡历史、此节点历史、此时间点历史、本章历史、还原回执；`itemHistoryRequest.ts`）：换到那一半、选中那一样 / 那一份；那一半别的东西照旧
+    （单子：「历史页「全书」那边选中的那一份不因为跳进单项而丢」）。认 `at`：一笔只摆一次（挂上时也看——从别处跳过来时这一页正好是刚挂上的）。
+  */
+  const request = useHistoryRequest();
+  useEffect(() => {
+    if (request === null || peek("history:request") === request.at) return;
+    remember("history:request", request.at);
+    if (request.mode === "item") {
+      setMode("item");
+      setItem({ kind: request.kind, id: request.id });
+      return;
+    }
+    setMode("book");
+    if (request.versionId !== null) {
+      setPickedDeletion(null);
+      setSelectedId(request.versionId);
+      revealSelected.current = true;
+    }
+  }, [request, peek, remember, setMode, setItem, setPickedDeletion, setSelectedId]);
 
-  const dialogRef = useRef<HTMLDivElement>(null);
   const confirmRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const headerSaveRef = useRef<HTMLButtonElement>(null);
@@ -958,16 +972,9 @@ export function HistoryPanel({
     void reloadDeletions();
   }, [reload, reloadCurrent, reloadDeletions]);
 
-  // 打开时焦点进列表（↑ / ↓ 当场就能走），关掉时还给打开它的那颗按钮。同 `SettingsModal`。
-  useEffect(() => {
-    const opener = document.activeElement;
-    listRef.current?.focus();
-    return () => {
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-    };
-  }, []);
+  // ~~打开时焦点进列表，关掉时还给打开它的那颗按钮（同 `SettingsModal`）~~——历史是一页，不抢焦点、也没有「关掉」那一下；点一下列表就能 ↑ / ↓ 走。
 
-  const view = historyListView(load, now, filter === "deleted" ? "all" : filter, chapter?.id ?? null);
+  const view = historyListView(load, now, filter === "deleted" ? "all" : filter, null);
   const needle = query.trim();
   /** 列出来的存档（筛过、搜过）。「删除」那一档一份不列。 */
   const rows =
@@ -981,8 +988,6 @@ export function HistoryPanel({
   const pickedEntry = pickedDeletion === null ? null : (deletionList.find((entry) => entry.tombstoneId === pickedDeletion) ?? null);
   /** 选中的那一份此刻不在列表里（筛掉了、被自动清理掉了、还没读回来）：当作「当前」。 */
   const selected = rows.find((row) => row.id === selectedId) ?? null;
-  const showList = !single || !detailOpen;
-  const showDetail = !single || detailOpen;
   const allRows = load !== null && load.ok ? load.value : [];
   const latestTitle = (() => {
     if (current === null || !current.ok || current.value.latestId === null) return null;
@@ -992,7 +997,7 @@ export function HistoryPanel({
   const identical = current !== null && current.ok && current.value.identical;
 
   useEffect(() => {
-    if (!showList) return;
+    if (mode !== "book") return;
     if (refocusList.current) {
       refocusList.current = false;
       listRef.current?.focus();
@@ -1002,7 +1007,7 @@ export function HistoryPanel({
     const option = document.getElementById(optionDomId(selected?.id ?? null));
     // jsdom 没有 `scrollIntoView`。
     option?.scrollIntoView?.({ block: "nearest" });
-  }, [selected, showList]);
+  }, [selected, mode]);
 
   /** 做成了一次改动：列表、「当前」都重读，详情里那几节跟着 `generation` 重读。 */
   const refreshAfterChange = async () => {
@@ -1012,16 +1017,22 @@ export function HistoryPanel({
 
   const pick = (id: string | null) => {
     setPickedDeletion(null);
-    setItemView(null);
     setSelectedId(id);
-    // 单栏时点一行就是进它的详情；两栏时详情本来就在右边。
-    if (single) setDetailOpen(true);
   };
 
-  const backToList = () => {
-    setDetailOpen(false);
+  /** 「此项历史 ›」：切到单项、选中那一样（~~右边那一栏换成那一样的历史~~）。 */
+  const showItem = (target: { kind: HistoryKindName; id: string }) => {
+    setItem(target);
+    setMode("item");
+  };
+
+  /** 「在全书里看这一份 ›」：切到全书、选中那一份（筛着「删除」那一档时它不在列表里，回到「全部」）。 */
+  const showInBook = (versionId: string) => {
+    setPickedDeletion(null);
+    if (filter === "deleted") setFilter("all");
+    setSelectedId(versionId);
     revealSelected.current = true;
-    refocusList.current = true;
+    setMode("book");
   };
 
   const move = (delta: number) => {
@@ -1034,7 +1045,7 @@ export function HistoryPanel({
 
   const changeFilter = (next: PanelFilter) => {
     setFilter(next);
-    // 选中的那一条删除在「手动保存」「本章」里不列：回到「当前」。
+    // 选中的那一条删除在「手动保存」里不列：回到「当前」。
     if (next !== "all" && next !== "deleted") setPickedDeletion(null);
     // 选中的那一份在新的这一档里不在了，就回到「当前」——详情里不画一份列表里找不到的。
     if (selected === null) return;
@@ -1042,7 +1053,7 @@ export function HistoryPanel({
       setSelectedId(null);
       return;
     }
-    const kept = historyListView(load, now, next, chapter?.id ?? null);
+    const kept = historyListView(load, now, next, null);
     const stays =
       kept.state === "ready" &&
       kept.sections.some((section) => section.rows.some((row) => row.id === selected.id));
@@ -1248,7 +1259,7 @@ export function HistoryPanel({
     return null;
   };
 
-  const takeBack = async (version: HistoryRow, target: ChapterRef) => {
+  const takeBack = async (version: VersionRef, target: ChapterRef) => {
     if (busy || liveLocked) return;
     setBusy(true);
     /*
@@ -1309,17 +1320,17 @@ export function HistoryPanel({
   const handleKey = (event: KeyboardEvent) => {
     const target = event.target instanceof HTMLElement ? event.target : null;
     if (event.key === "Escape") {
-      // 一层一层收：确认框 → 起名框 → 单栏的详情 → 面板。还原 / 存 / 删 / 拿回在路上时不收：那句回执还没说出来。
+      // 一层一层收：确认框 → 起名框。~~→ 单栏的详情 → 面板~~：历史是一页（作者 11-15），没有要关的面板。还原 / 存 / 删 / 拿回在路上时不收：那句回执还没说出来。
+      if (confirming === null && naming === null) return;
       event.preventDefault();
       if (busy) return;
       if (confirming !== null) setConfirming(null);
-      else if (naming !== null) closeNaming();
-      else if (single && detailOpen) backToList();
-      else onClose();
+      else closeNaming();
       return;
     }
     if (event.key === "Tab") {
-      const root = confirmRef.current ?? dialogRef.current;
+      // 只在确认框开着时把 Tab 圈在框里（它是盖在页面上的那一层）；~~整个面板一圈~~——历史是一页，Tab 照页面走。
+      const root = confirmRef.current;
       if (root === null) return;
       const next = trapTarget(focusables(root), document.activeElement, event.shiftKey);
       if (next === null) return;
@@ -1330,17 +1341,12 @@ export function HistoryPanel({
     if (confirming !== null) return;
     // 在输入框里：↑ / ↓ 是挪光标、回车是存（表单自己接），都不归列表。
     if (target !== null && (target.isContentEditable || target.closest("input, textarea") !== null)) return;
-    // 单栏看详情时列表不在屏幕上；两栏时焦点在详情里（长长的对照要滚），↑ / ↓ 也留给它。
-    if (!showList || target?.closest("[data-history-pane='detail']") != null) return;
+    // 只在焦点在全书那一串列表里时归它（~~焦点在详情里之外都归列表~~：历史是一页，焦点在协作栏、单项那一半时 ↑ / ↓ 是那边的）。
+    if (mode !== "book" || target === null || listRef.current === null || !listRef.current.contains(target)) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       move(event.key === "ArrowDown" ? 1 : -1);
       return;
-    }
-    // 回车在单栏时进详情。焦点在一颗按钮上时回车是按那颗按钮，不归这里。
-    if (event.key === "Enter" && single && target?.closest("button") == null) {
-      event.preventDefault();
-      setDetailOpen(true);
     }
   };
   // 换处理函数用 layout effect，不用 `useEffect`：被动 effect 排在提交之后的下一个宏任务上，这中间按下的键用的是上一次
@@ -1366,13 +1372,101 @@ export function HistoryPanel({
       />
     ) : null;
 
+  /*
+    全部 / 手动保存 / 删除（exp 截图 07 的先后）。~~「本章 · 章名」那一档~~——作者 11-15 拿掉（「全部和本章有什么区别」）：看一章去单项里点那一章。
+    「删除」只看删除（单 31 第一步，CONTROL 11-10 改：「最近删除」并进时间线）。
+  */
   const filters: [PanelFilter, string][] = [
     ["all", "全部"],
-    // 只看删除（单 31 第一步，CONTROL 11-10 改：「最近删除」并进时间线）。
-    ["deleted", "删除"],
     ["manual", "手动保存"],
-    ...(chapter === null ? [] : ([["chapter", `本章 · ${chapter.label}`]] as [PanelFilter, string][])),
+    ["deleted", "删除"],
   ];
+
+  /**
+   * 单项那一格的「只恢复当前项」。章还在书里：走原来「只拿回这一章」那一条（`TakeBack` → 确认框数现在多少字会被覆盖 → 冲写入链 → `POST …/chapters/{id}/take-back`
+   * → 回执点名「还原前」和没落位的节拍 → 整份重读；live 闸、问答在跑的闸照旧）；章已经删掉了：走「只拿回这一样」放回原位（同原来那颗）。别的类走
+   * 「只拿回这一样」那个框（`TakeBackDialog`）。对照见 HISTPAGE 报告：通用那一条（`/history/{v}/take-back`）对章还会把章名、卷、先后、时间点一起换回，
+   * 原来「只拿回这一章」不换，这里照原来。
+   */
+  const restoreButton = (version: ItemVersion) => {
+    if (item === null) return null;
+    const disabled = busy || liveLocked;
+    if (item.kind === "chapter") {
+      const inWork = work !== null && work.chapters.some((one) => one.id === item.id);
+      const target: ChapterRef = { id: item.id, label: inWork && work !== null ? chapterLabel(work, item.id) : "这一章" };
+      return (
+        <TakeBack
+          key={`${version.versionId}:${generation}`}
+          row={{ id: version.versionId }}
+          chapter={target}
+          chapterText={chapterText}
+          disabled={disabled}
+          label={TAKE_BACK_ITEM}
+          compact
+          onAsk={(chapterRef, text, currentText) => {
+            if (liveLocked) return;
+            setConfirming({
+              kind: "takeBack",
+              version: { id: version.versionId, createdAt: version.createdAt, source: version.source as HistoryRow["source"], label: version.label },
+              chapter: chapterRef,
+              text,
+              currentText,
+            });
+          }}
+          onPutBack={() => setTakingBack({ versionId: version.versionId, kind: "chapter", id: item.id })}
+        />
+      );
+    }
+    return <ItemRestoreButton disabled={disabled} onClick={() => setTakingBack({ versionId: version.versionId, kind: item.kind, id: item.id })} />;
+  };
+
+  /** 「打开这一章 ↗ / 打开这张卡 ↗」：切到那一页、选中它。 */
+  const openItem = (target: { kind: HistoryKindName; id: string }) => {
+    if (session === null) return;
+    const { kind, id } = target;
+    if (kind === "chapter" || kind === "chapterOutline") {
+      session.setSurface("write");
+      session.setChapterId(id);
+      return;
+    }
+    if (kind === "beat") {
+      const owner = session.planWork.chapters.find((one) => one.beats.some((beat) => beat.id === id));
+      if (owner === undefined) return;
+      session.setSurface("write");
+      session.setChapterId(owner.id);
+      session.setBeatId(id);
+      return;
+    }
+    if (kind === "concept" || kind === "relation") {
+      session.setSurface("world");
+      session.setWorldPane("setting");
+      if (kind === "concept") {
+        session.setSettingView("concept");
+        session.setConceptId(id);
+      } else {
+        session.setSettingView("relation");
+        session.setRelationId(id);
+      }
+      return;
+    }
+    if (kind === "planNode") {
+      session.setSurface("plan");
+      session.setPlanPane("tree");
+      session.setNodeId(id);
+      return;
+    }
+    if (kind === "timeNode") {
+      session.setSurface("plan");
+      session.setPlanPane("timeline");
+      session.setTimeNodeId(id);
+      return;
+    }
+    if (kind === "material") {
+      session.setSurface("world");
+      session.setWorldPane("material");
+      session.setMaterialId(id);
+    }
+  };
 
   const currentLine = currentSummaryLine(current, latestTitle);
 
@@ -1435,364 +1529,330 @@ export function HistoryPanel({
   );
 
   return (
-    <div
-      className="fixed inset-0 z-40 grid place-items-center bg-[#172c2a]/35 backdrop-blur-[2px]"
-      onClick={onClose}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={HISTORY_TITLE}
-        data-layout={single ? "single" : "split"}
-        className="relative flex h-[min(760px,calc(100vh-48px))] w-[min(1040px,calc(100vw-48px))] flex-col overflow-hidden rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] shadow-2xl"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <header className="relative z-20 flex shrink-0 items-center gap-3 border-b border-[#e1d8ce] px-6 py-4">
-          {single && detailOpen && (
-            <button
-              type="button"
-              aria-label="回到列表"
-              onClick={backToList}
-              className="-ml-2 rounded-lg px-2 py-1 text-[15px] text-[#8d8277] transition hover:bg-[#f5f1eb]"
-            >
-              <Glyph name="back" />
-            </button>
-          )}
-          <h2 className="min-w-0 flex-1 truncate font-serif text-[17px] font-semibold text-[#273331]">
-            {HISTORY_TITLE}
-          </h2>
-          <div className="relative">
-            <SaveButton
-              origin="header"
-              open={naming?.origin === "header"}
-              buttonRef={headerSaveRef}
-              onClick={() => openNaming("header")}
+    <>
+      {/*
+        列表栏那一截（作者 11-15 批：历史是图标栏里的一页，同 RAIL 的骨架）：书名行下面「历史」+ 主按钮「手动保存」（存整本书）；「全书 | 单项」；下面按那一半列。
+        ~~弹窗：遮罩、Esc 关、焦点陷阱、单栏 / 两栏~~——拿掉了；列表、详情、对照、确认框这些本事都在（确认框照旧是弹出确认）。
+      */}
+      <LeftRail aria-label="历史" className="flex min-h-0 flex-col">
+        <ListHead
+          title="历史"
+          action={
+            <div className="relative">
+              <SaveButton origin="header" open={naming?.origin === "header"} buttonRef={headerSaveRef} onClick={() => openNaming("header")} />
+              {naming?.origin === "header" && (
+                <div className="absolute left-0 top-full z-20 mt-2 w-[300px] max-w-[calc(100vw-120px)] rounded-xl border border-[#d8cfc4] bg-[#fffdf9] p-4 shadow-xl">
+                  {saveForm("header")}
+                </div>
+              )}
+            </div>
+          }
+        />
+        <ListSegments
+          kind="tabs"
+          label="全书或单项"
+          options={[
+            { id: "book", label: "全书" },
+            { id: "item", label: "单项" },
+          ]}
+          value={mode}
+          onChange={setMode}
+        />
+        {mode === "book" ? (
+          <>
+            <div className="shrink-0 px-[10px]">
+              {/*
+                筛选那一行（作者 11-14「上面四个选项卡显示不全」——~~四颗、「本章 · 章名」那一颗占剩下的宽度~~：「本章」那一档作者 11-15 拿掉了，三颗都不收缩、
+                不省略），样子同列表栏骨架的分段（`ListSegments`；选中的那段白底浮起）。
+              */}
+              <div role="group" aria-label="筛选" data-list-segments="" className="mb-2 flex gap-[2px] rounded-[9px] bg-[#ece5db] p-[2px]">
+                {filters.map(([id, text]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={filter === id}
+                    data-history-filter={id}
+                    onClick={() => changeFilter(id)}
+                    className={`${FIXED_FILTER_TAB} h-[26px] flex-1 rounded-[7px] text-[12px] transition-colors ${
+                      filter === id ? "bg-[#fffdf9] font-medium text-[#38332e] shadow-sm" : "text-[#81766d] hover:text-[#38332e]"
+                    }`}
+                  >
+                    {text}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <ListSearch
+              type="search"
+              data-history-search=""
+              aria-label={TIMELINE_SEARCH_PLACEHOLDER}
+              placeholder={TIMELINE_SEARCH_PLACEHOLDER}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
             />
-            {naming?.origin === "header" && (
-              <div className="absolute right-0 top-full mt-2 w-[320px] max-w-[calc(100vw-72px)] rounded-xl border border-[#d8cfc4] bg-[#fffdf9] p-4 shadow-xl">
-                {saveForm("header")}
+          <div data-history-scroll data-page-scroll="history:book" className="min-h-0 flex-1 overflow-y-auto pb-2">
+            <div
+              ref={listRef}
+              role="listbox"
+              aria-label={`${HISTORY_TITLE}列表`}
+              aria-activedescendant={optionDomId(selected?.id ?? null)}
+              aria-busy={view.state === "loading"}
+              tabIndex={0}
+              className="outline-none"
+            >
+              {/*
+                「当前」：一份逻辑上的，不是存下来的（作者 09-30：「当前的版本应该插入到历史版本列表中（尽管可能并不是一个
+                已保存的版本），只是一个逻辑版本」）。永远第一行，在所有日期段上面；每一档筛选都在。名字下面那一行是它
+                比最近一份多了什么（`GET /history/current`）。
+              */}
+              <div
+                role="option"
+                id={optionDomId(null)}
+                aria-selected={selected === null}
+                data-version-id="current"
+                onClick={() => pick(null)}
+                className={`mx-2 mb-1 block rounded-lg px-2.5 py-2 transition ${
+                  selected === null ? "bg-white ring-1 ring-[#e6d8c2]" : "cursor-pointer hover:bg-white/70"
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <span aria-hidden="true" className="flex w-10 shrink-0 items-center">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#c59a62]" />
+                  </span>
+                  <span data-row-title className="min-w-0 truncate text-[13px] font-medium text-[#3f3934]">
+                    当前
+                  </span>
+                  <Chip tone="accent">未保存</Chip>
+                </span>
+                <SummaryText line={currentLine} />
+              </div>
+              {timeline.map((section) => (
+                  <div
+                    key={section.key}
+                    role="group"
+                    aria-labelledby={`history-day-${section.key}`}
+                    data-day={section.key}
+                  >
+                    {/* 日期抬头吸顶：滚动时贴在列表顶上，永远摊开，不折。 */}
+                    <div
+                      id={`history-day-${section.key}`}
+                      data-day-heading
+                      className="sticky top-0 z-10 mb-1 flex items-baseline gap-2 border-y border-[#ece5dc] bg-[#f7f4ef] px-4 py-1.5"
+                    >
+                      <span className="min-w-0 truncate text-[12px] font-semibold text-[#766b60]">
+                        {section.heading}
+                      </span>
+                      <span className="ml-auto shrink-0 text-[11px] tabular-nums text-[#b3a89c]">
+                        {sectionCountLine(section.items)}
+                      </span>
+                    </div>
+                    {section.items.map((item) =>
+                      item.type === "version" ? (
+                        <Row
+                          key={item.row.id}
+                          version={item.row}
+                          selected={pickedEntry === null && selected?.id === item.row.id}
+                          onPick={() => pick(item.row.id)}
+                        />
+                      ) : (
+                        <DeletionRow
+                          key={`deletion:${item.entry.tombstoneId}`}
+                          entry={item.entry}
+                          selected={pickedEntry?.tombstoneId === item.entry.tombstoneId}
+                          onPick={() => setPickedDeletion(item.entry.tombstoneId)}
+                        />
+                      ),
+                    )}
+                  </div>
+                ))}
+            </div>
+            {view.state === "loading" && (
+              <>
+                <span className="sr-only">正在读{HISTORY_TITLE}…</span>
+                <Skeleton />
+              </>
+            )}
+            {view.state === "unavailable" && (
+              <div className="mx-4 mt-2 rounded-lg bg-[#fdf1e6] px-3 py-3">
+                <p className="text-[13px] leading-6 text-[#9a5a00]">{view.message}</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoad(null);
+                    void reload();
+                    void reloadCurrent();
+                  }}
+                  className="mt-2 rounded-lg border border-[#e6d8c2] bg-white px-3 py-1.5 text-[12px] text-[#8b5716] transition hover:bg-[#fffdf9]"
+                >
+                  重试
+                </button>
               </div>
             )}
+            {timeline.length === 0 && (view.state === "empty" || view.state === "ready") && (
+              <p data-history-empty="" className="px-4 py-6 text-center text-[13px] leading-6 text-[#a1968b]">
+                {needle !== "" ? `没有找到「${needle}」。` : filter === "deleted" ? NO_DELETIONS : view.state === "empty" ? view.message : NO_DELETIONS}
+              </p>
+            )}
+            {deletions !== null && !deletions.ok && (filter === "all" || filter === "deleted") && (
+              <p className="mx-4 mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[12px] leading-5 text-[#9a5a00]">
+                {failedLine("读取删除记录失败：", reasonOf(deletions.failure))}
+              </p>
+            )}
+            {(view.state === "ready" || view.state === "empty") && (
+              <p data-retention-note className="px-4 pt-4 text-[11px] leading-5 text-[#a0958a]">
+                {RETENTION_NOTE}
+              </p>
+            )}
           </div>
-          <button
-            type="button"
-            aria-label={`关闭${HISTORY_TITLE}`}
-            onClick={onClose}
-            className="-mr-2 rounded-lg px-2 py-1 text-[#8d8277] transition hover:bg-[#f5f1eb]"
-          >
-            <Glyph name="close" />
-          </button>
-        </header>
+          </>
+        ) : work !== null ? (
+          <ItemTree
+            work={work}
+            selected={item}
+            onPick={setItem}
+            query={itemQuery}
+            onQuery={setItemQuery}
+            collapsed={itemCollapsed}
+            onToggle={(key) => setItemCollapsed((held) => (held.includes(key) ? held.filter((one) => one !== key) : [...held, key]))}
+          />
+        ) : null}
+      </LeftRail>
 
+      <div data-history-page="" style={mainStyle} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#fffdf9]">
         {notice !== null && (
-          <p
-            role="status"
-            className="shrink-0 border-b border-[#ece5dc] bg-[#f0ece6] px-6 py-2 text-[13px] leading-6 text-[#5c554e]"
-          >
+          <p role="status" className="shrink-0 border-b border-[#ece5dc] bg-[#f0ece6] px-8 py-2 text-[13px] leading-6 text-[#5c554e]">
             {notice}
           </p>
         )}
         {blockedVerb !== null && session !== null && session.saveStatus === "error" && (
           <LeaveBlockedNotice
-            className="mx-6 my-2 shrink-0"
+            className="mx-8 my-2 shrink-0"
             message={blockedBefore(blockedVerb)}
             retryWrite={session.retryWrite}
             onDismiss={() => setBlockedVerb(null)}
           />
         )}
-
-        <div className="flex min-h-0 flex-1">
-          {showList && (
-            <div
-              data-history-pane="list"
-              className={`flex min-h-0 flex-col bg-[#f7f4ef] ${
-                single ? "w-full" : "w-[360px] shrink-0 border-r border-[#e1d8ce]"
-              }`}
-            >
-              <div className="shrink-0 px-4 py-3">
-                {/*
-                  筛选那一行（作者 11-14「上面四个选项卡显示不全」，单子 order-history-tabs-item-filter）：~~四颗都 `min-w-0 truncate`~~——章名一长四颗一起被压，
-                  前三颗成了「全… / 删… / 手动…」。现在「全部」「删除」「手动保存」不收缩、不省略（`FIXED_FILTER_TAB`）；「本章 · 章名」那一颗占剩下的宽度、
-                  只省略章名的尾巴（`CHAPTER_FILTER_TAB`：省略号在尾巴上，「本章 · 」在头上），鼠标停上去看全名。剩下的连「本章 · …」都摆不下（窗口很窄）时
-                  那一颗换到第二行（`flex-wrap`，那一颗的 `basis` 就是「摆得下『本章 · …』」那么宽）。宽度在真浏览器里量（e2e `history-filter-item.spec.ts`）。
-                */}
-                <div
-                  role="group"
-                  aria-label="筛选"
-                  className="inline-flex max-w-full flex-wrap rounded-lg bg-[#ece5dc] p-0.5"
-                >
-                  {filters.map(([id, text]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      aria-pressed={filter === id}
-                      data-history-filter={id}
-                      title={id === "chapter" ? text : undefined}
-                      onClick={() => changeFilter(id)}
-                      className={`${id === "chapter" ? CHAPTER_FILTER_TAB : FIXED_FILTER_TAB} rounded-md px-3 py-1 text-[12px] transition ${
-                        filter === id
-                          ? "bg-white text-[#3f3934] shadow-sm"
-                          : "text-[#766b60] hover:text-[#3f3934]"
-                      }`}
-                    >
-                      {text}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  type="search"
-                  data-history-search=""
-                  aria-label={TIMELINE_SEARCH_PLACEHOLDER}
-                  placeholder={TIMELINE_SEARCH_PLACEHOLDER}
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  className="mt-2 block w-full rounded-lg border border-[#e1d8ce] bg-white px-3 py-1.5 text-[13px] text-[#3f3934] outline-none focus:border-[#b9a98f]"
-                />
-              </div>
-              <div data-history-scroll className="min-h-0 flex-1 overflow-y-auto pb-2">
-                <div
-                  ref={listRef}
-                  role="listbox"
-                  aria-label={`${HISTORY_TITLE}列表`}
-                  aria-activedescendant={optionDomId(selected?.id ?? null)}
-                  aria-busy={view.state === "loading"}
-                  tabIndex={0}
-                  className="outline-none"
-                >
-                  {/*
-                    「当前」：一份逻辑上的，不是存下来的（作者 09-30：「当前的版本应该插入到历史版本列表中（尽管可能并不是一个
-                    已保存的版本），只是一个逻辑版本」）。永远第一行，在所有日期段上面；每一档筛选都在。名字下面那一行是它
-                    比最近一份多了什么（`GET /history/current`）。
-                  */}
-                  <div
-                    role="option"
-                    id={optionDomId(null)}
-                    aria-selected={selected === null}
-                    data-version-id="current"
-                    onClick={() => pick(null)}
-                    className={`mx-2 mb-1 block rounded-lg px-2.5 py-2 transition ${
-                      selected === null ? "bg-white ring-1 ring-[#e6d8c2]" : "cursor-pointer hover:bg-white/70"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <span aria-hidden="true" className="flex w-10 shrink-0 items-center">
-                        <span className="h-1.5 w-1.5 rounded-full bg-[#c59a62]" />
-                      </span>
-                      <span data-row-title className="min-w-0 truncate text-[13px] font-medium text-[#3f3934]">
-                        当前
-                      </span>
-                      <Chip tone="accent">未保存</Chip>
-                    </span>
-                    <SummaryText line={currentLine} />
-                  </div>
-                  {timeline.map((section) => (
-                      <div
-                        key={section.key}
-                        role="group"
-                        aria-labelledby={`history-day-${section.key}`}
-                        data-day={section.key}
-                      >
-                        {/* 日期抬头吸顶：滚动时贴在列表顶上，永远摊开，不折。 */}
-                        <div
-                          id={`history-day-${section.key}`}
-                          data-day-heading
-                          className="sticky top-0 z-10 mb-1 flex items-baseline gap-2 border-y border-[#ece5dc] bg-[#f7f4ef] px-4 py-1.5"
-                        >
-                          <span className="min-w-0 truncate text-[12px] font-semibold text-[#766b60]">
-                            {section.heading}
-                          </span>
-                          <span className="ml-auto shrink-0 text-[11px] tabular-nums text-[#b3a89c]">
-                            {sectionCountLine(section.items)}
-                          </span>
-                        </div>
-                        {section.items.map((item) =>
-                          item.type === "version" ? (
-                            <Row
-                              key={item.row.id}
-                              version={item.row}
-                              selected={pickedEntry === null && selected?.id === item.row.id}
-                              onPick={() => pick(item.row.id)}
-                            />
-                          ) : (
-                            <DeletionRow
-                              key={`deletion:${item.entry.tombstoneId}`}
-                              entry={item.entry}
-                              selected={pickedEntry?.tombstoneId === item.entry.tombstoneId}
-                              onPick={() => {
-                                setItemView(null);
-                                setPickedDeletion(item.entry.tombstoneId);
-                                if (single) setDetailOpen(true);
-                              }}
-                            />
-                          ),
-                        )}
-                      </div>
-                    ))}
-                </div>
-                {view.state === "loading" && (
-                  <>
-                    <span className="sr-only">正在读{HISTORY_TITLE}…</span>
-                    <Skeleton />
-                  </>
-                )}
-                {view.state === "unavailable" && (
-                  <div className="mx-4 mt-2 rounded-lg bg-[#fdf1e6] px-3 py-3">
-                    <p className="text-[13px] leading-6 text-[#9a5a00]">{view.message}</p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLoad(null);
-                        void reload();
-                        void reloadCurrent();
-                      }}
-                      className="mt-2 rounded-lg border border-[#e6d8c2] bg-white px-3 py-1.5 text-[12px] text-[#8b5716] transition hover:bg-[#fffdf9]"
-                    >
-                      重试
-                    </button>
-                  </div>
-                )}
-                {timeline.length === 0 && (view.state === "empty" || view.state === "ready") && (
-                  <p data-history-empty="" className="px-4 py-6 text-center text-[13px] leading-6 text-[#a1968b]">
-                    {needle !== "" ? `没有找到「${needle}」。` : filter === "deleted" ? NO_DELETIONS : view.state === "empty" ? view.message : NO_DELETIONS}
-                  </p>
-                )}
-                {deletions !== null && !deletions.ok && (filter === "all" || filter === "deleted") && (
-                  <p className="mx-4 mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[12px] leading-5 text-[#9a5a00]">
-                    {failedLine("读取删除记录失败：", reasonOf(deletions.failure))}
-                  </p>
-                )}
-                {(view.state === "ready" || view.state === "empty") && (
-                  <p data-retention-note className="px-4 pt-4 text-[11px] leading-5 text-[#a0958a]">
-                    {RETENTION_NOTE}
-                  </p>
-                )}
-              </div>
-            </div>
-          )}
-
-          {showDetail && (
-            <div data-history-pane="detail" className="flex min-w-0 flex-1 flex-col">
-              {itemView !== null ? (
-                <ItemHistoryView
-                  key={`${itemView.kind}:${itemView.id}`}
-                  kind={itemView.kind}
-                  itemId={itemView.id}
-                  now={now}
-                  generation={generation}
-                  onBack={() => setItemView(null)}
-                  onTakeBack={(versionId) => setTakingBack({ versionId, kind: itemView.kind, id: itemView.id })}
-                />
-              ) : pickedEntry !== null ? (
-                <DeletionDetail
-                  key={pickedEntry.tombstoneId}
-                  entry={pickedEntry}
-                  now={now}
-                  busy={busy}
-                  blocked={liveLocked ? <LiveLockedReason what="撤回删除" /> : askBlocked}
-                  onRestore={(dependencies) => void restoreDeletion(pickedEntry, dependencies)}
-                />
-              ) : selected === null ? (
-                currentDetail
-              ) : (
-                <VersionDetail
-                  key={selected.id}
-                  row={selected}
-                  busy={busy}
-                  liveLocked={liveLocked}
-                  filterChapter={filter === "chapter" ? chapter : null}
-                  chapterText={chapterText}
-                  generation={generation}
-                  onRename={(label) => rename(selected, label)}
-                  onAskDelete={() => setConfirming({ kind: "delete", version: selected })}
-                  onAskRestore={() => void askRestore(selected)}
-                  onAskTakeBack={(target, text, currentText) => {
-                    if (liveLocked) return;
-                    setConfirming({ kind: "takeBack", version: selected, chapter: target, text, currentText });
-                  }}
-                  compare={compareShape}
-                  onCompare={setCompareShape}
-                  onTakeBackItem={(target) => setTakingBack({ versionId: selected.id, kind: target.kind, id: target.id })}
-                  onItemHistory={(change: HistoryChange) => setItemView({ kind: change.kind, id: change.id })}
-                />
-              )}
-            </div>
+        <div data-history-pane="detail" className="flex min-h-0 flex-1 flex-col">
+          {mode === "item" ? (
+            item === null ? (
+              <p data-item-none="" className="px-10 pt-9 text-[13px] text-[#a1968b]">
+                在左边选一样，看它的历史。
+              </p>
+            ) : (
+              <ItemTimeline
+                key={`${item.kind}:${item.id}`}
+                kind={item.kind}
+                itemId={item.id}
+                now={now}
+                generation={generation}
+                expanded={itemExpanded[`${item.kind}:${item.id}`] ?? null}
+                onExpanded={(next) => setItemExpanded((held) => ({ ...held, [`${item.kind}:${item.id}`]: next }))}
+                restoreButton={restoreButton}
+                onShowInBook={showInBook}
+                onOpen={openWordOf(item.kind) === null ? null : () => openItem(item)}
+              />
+            )
+          ) : pickedEntry !== null ? (
+            <DeletionDetail
+              key={pickedEntry.tombstoneId}
+              entry={pickedEntry}
+              now={now}
+              busy={busy}
+              blocked={liveLocked ? <LiveLockedReason what="撤回删除" /> : askBlocked}
+              onRestore={(dependencies) => void restoreDeletion(pickedEntry, dependencies)}
+            />
+          ) : selected === null ? (
+            currentDetail
+          ) : (
+            <VersionDetail
+              key={selected.id}
+              row={selected}
+              liveLocked={liveLocked}
+              generation={generation}
+              onRename={(label) => rename(selected, label)}
+              onAskDelete={() => setConfirming({ kind: "delete", version: selected })}
+              onAskRestore={() => void askRestore(selected)}
+              compare={compareShape}
+              onCompare={setCompareShape}
+              onTakeBackItem={(target) => setTakingBack({ versionId: selected.id, kind: target.kind, id: target.id })}
+              onItemHistory={(change: HistoryChange) => showItem({ kind: change.kind, id: change.id })}
+            />
           )}
         </div>
 
-        {takingBack !== null && (
-          <TakeBackDialog
-            key={`${takingBack.versionId}:${takingBack.kind}:${takingBack.id}`}
-            versionId={takingBack.versionId}
-            kind={takingBack.kind}
-            itemId={takingBack.id}
-            onClose={() => setTakingBack(null)}
-            onDone={(message) => {
-              setTakingBack(null);
-              setNotice(message);
-              // 拿回先存了「还原前」：列表、「当前」、清单都重读；回执说的那一份在「全部」里。
-              setFilter("all");
-              void refreshAfterChange();
-            }}
-          />
-        )}
-        {confirming !== null && confirming.kind === "restore" && (
-          <RestoreDialog
-            impact={confirming.impact}
-            now={now}
-            restoring={busy}
-            liveLocked={liveLocked}
-            dialogRef={confirmRef}
-            onCancel={() => setConfirming(null)}
-            onConfirm={() => void restore(confirming.version)}
-          />
-        )}
-        {confirming !== null && confirming.kind === "delete" && (
+      {takingBack !== null && (
+        <TakeBackDialog
+          key={`${takingBack.versionId}:${takingBack.kind}:${takingBack.id}`}
+          versionId={takingBack.versionId}
+          kind={takingBack.kind}
+          itemId={takingBack.id}
+          onClose={() => setTakingBack(null)}
+          onDone={(message) => {
+            setTakingBack(null);
+            setNotice(message);
+            // 拿回先存了「还原前」：列表、「当前」、清单都重读；回执说的那一份在「全部」里。
+            setFilter("all");
+            void refreshAfterChange();
+          }}
+        />
+      )}
+      {confirming !== null && confirming.kind === "restore" && (
+        <RestoreDialog
+          impact={confirming.impact}
+          now={now}
+          restoring={busy}
+          liveLocked={liveLocked}
+          dialogRef={confirmRef}
+          onCancel={() => setConfirming(null)}
+          onConfirm={() => void restore(confirming.version)}
+        />
+      )}
+      {confirming !== null && confirming.kind === "delete" && (
+        <Dialog
+          label="删除确认"
+          dialogRef={confirmRef}
+          onCancel={() => setConfirming(null)}
+          action={{
+            text: busy ? "正在删除…" : "删除",
+            disabled: busy,
+            danger: true,
+            onClick: () => void remove(confirming.version),
+          }}
+        >
+          <p className="text-[14px] leading-6 text-[#3f3934]">
+            要删除版本「{versionTitle(confirming.version)}」吗？
+          </p>
+          <p className="mt-2 text-[13px] leading-6 text-[#8d8277]">
+            删除后无法恢复。作品内容不受影响。
+          </p>
+        </Dialog>
+      )}
+      {confirming !== null && confirming.kind === "takeBack" && (() => {
+        const clock = clockLabel(confirming.version.createdAt, now);
+        const takeBackView = chapterRestoreConfirmView(confirming.text, confirming.currentText, clock);
+        return (
           <Dialog
-            label="删除确认"
+            label="恢复当前章确认"
             dialogRef={confirmRef}
             onCancel={() => setConfirming(null)}
             action={{
-              text: busy ? "正在删除…" : "删除",
-              disabled: busy,
-              danger: true,
-              onClick: () => void remove(confirming.version),
+              text: busy ? "正在恢复…" : TAKE_BACK_CHAPTER,
+              disabled: busy || liveLocked,
+              onClick: () => void takeBack(confirming.version, confirming.chapter),
             }}
           >
-            <p className="text-[14px] leading-6 text-[#3f3934]">
-              要删除版本「{versionTitle(confirming.version)}」吗？
+            <p className="text-[12px] text-[#a1968b]">{confirming.chapter.label}</p>
+            <p className="mt-1 text-[14px] leading-6 text-[#3f3934]">{takeBackView.prompt}</p>
+            {/* 覆盖多少字：这一句是作者真正要判断的那一句，所以给它自己的一块底色。 */}
+            <p className="mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-6 text-[#9a5a00]">
+              {takeBackView.cost}
             </p>
-            <p className="mt-2 text-[13px] leading-6 text-[#8d8277]">
-              删除后无法恢复。作品内容不受影响。
-            </p>
+            <p className="mt-2 text-[13px] leading-6 text-[#8d8277]">{takeBackView.reassurance}</p>
+            {liveLocked && <LiveLockedReason what="恢复当前章" className="mt-2" />}
           </Dialog>
-        )}
-        {confirming !== null && confirming.kind === "takeBack" && (() => {
-          const clock = clockLabel(confirming.version.createdAt, now);
-          const takeBackView = chapterRestoreConfirmView(confirming.text, confirming.currentText, clock);
-          return (
-            <Dialog
-              label="恢复当前章确认"
-              dialogRef={confirmRef}
-              onCancel={() => setConfirming(null)}
-              action={{
-                text: busy ? "正在恢复…" : TAKE_BACK_CHAPTER,
-                disabled: busy || liveLocked,
-                onClick: () => void takeBack(confirming.version, confirming.chapter),
-              }}
-            >
-              <p className="text-[12px] text-[#a1968b]">{confirming.chapter.label}</p>
-              <p className="mt-1 text-[14px] leading-6 text-[#3f3934]">{takeBackView.prompt}</p>
-              {/* 覆盖多少字：这一句是作者真正要判断的那一句，所以给它自己的一块底色。 */}
-              <p className="mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-6 text-[#9a5a00]">
-                {takeBackView.cost}
-              </p>
-              <p className="mt-2 text-[13px] leading-6 text-[#8d8277]">{takeBackView.reassurance}</p>
-              {liveLocked && <LiveLockedReason what="恢复当前章" className="mt-2" />}
-            </Dialog>
-          );
-        })()}
+        );
+      })()}
       </div>
-    </div>
+    </>
   );
 }

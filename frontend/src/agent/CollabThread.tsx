@@ -28,7 +28,6 @@ import {
 } from "./composerSlot";
 import { useNoticeSlot } from "./noticeSlot";
 import { LeaveBlockedNotice } from "../packages/LeaveNotice";
-import { SettingsModal } from "../settings/SettingsModal";
 import { chosenAgent, useAgentWrites, useModelSettings } from "../settings/store";
 import type { SettingsLanding } from "../settings/panel";
 import { Glyph } from "../ui";
@@ -99,7 +98,7 @@ import type { ForcedSkill } from "./forcedSkills";
 import type { RoundMeta } from "./roundUsage";
 import { adoptedByAi, adoptedInStoppedRounds, waitingAdoptions } from "./aiDecisions";
 import { landStoppedRound, stopAutoRun } from "./autoStop";
-import type { StoppedLanding } from "../session";
+import { useOptionalSession, type StoppedLanding } from "../session";
 import { createHistoryVersion } from "../api/writes";
 import {
   AUTHOR_STOPPED,
@@ -827,9 +826,12 @@ function PinnedThread({
     onPendingAskDoneRef.current?.(id, outcome);
   }, []);
   const [probe, setProbe] = useState<ModelProbe | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  /** 设置框打开以后落到哪一节：只有「窗口太小」那一句的「前往设置」带（`openContextSettings`）；「去设置里配」照旧只落到「模型」那一类。 */
-  const [settingsLanding, setSettingsLanding] = useState<SettingsLanding | undefined>(undefined);
+  /*
+    ~~`settingsOpen` / `settingsLanding`：这一格自己开的那个设置框~~——作者 11-15「设置也做成全局页面吧」：「去设置里配」、输入框旁边那颗设置入口、「窗口太小」那一句的
+    「前往设置」一律换到设置页、落到「模型」那一类；「前往设置」再落到那一档的「上下文窗口设置」（`landing`，同原来）。
+  */
+  const session = useOptionalSession();
+  const openModelSettings = (landing?: SettingsLanding) => session?.openSettingsAt("model", landing);
   const [stored, setStored] = useState<StoredThread | null>(null);
   /*
     输入框里的字**不住在这一层**（EXP-BATCH3 单 14 · U3 / U4，`chatDrafts.ts`）：~~`useState` 提到这一层来管~~——框和画全部轮的是同一个组件，作者每打一个字
@@ -2419,12 +2421,7 @@ function PinnedThread({
         把它删掉，停用态该说的话、该藏的输入框一个都不变——所以老那条
         「没配模型时优雅停用」不会因为这个按钮的存废而红。
       */}
-      <SettingsLink
-        onClick={() => {
-          setSettingsLanding(undefined);
-          setSettingsOpen(true);
-        }}
-      />
+      <SettingsLink onClick={() => openModelSettings()} />
       <AgentPicker />
     </>
   );
@@ -2549,8 +2546,7 @@ function PinnedThread({
                     model === null || modelSettings.state !== "ready"
                       ? null
                       : (modelSettings.settings.models.find((one) => one.qualified === model)?.profileId ?? null);
-                  setSettingsLanding({ section: "context-windows", profileId });
-                  setSettingsOpen(true);
+                  openModelSettings({ section: "context-windows", profileId });
                 }}
               />
             )}
@@ -2607,10 +2603,7 @@ function PinnedThread({
               onQuoteReveal={composerSlotRevealsQuote ? onQuoteReveal : undefined}
               onCollapse={composerSlotCollapse ?? undefined}
               disabledReason={disabledMessage}
-              onOpenSettings={() => {
-                setSettingsLanding(undefined);
-                setSettingsOpen(true);
-              }}
+              onOpenSettings={() => openModelSettings()}
             />,
             composerSlot,
           )
@@ -2636,26 +2629,14 @@ function PinnedThread({
             正在说的那一条一起被藏住，作者打开页面看不到对话为什么用不了。挂点在两种视图外面，所以目录上、进了一条对话里
             都是这同一张，这里不再另挂。两个下拉跟着一起走：停用态恰恰是最需要它们的时候（见上面那段）。
 
-            `SettingsModal` 不跟：它自己 portal 到 `body`，藏着的地方开出来照样看得见；而且配好模型那一下这一支就卸了，
-            框要是长在这一支里会当场被一起卸掉。
+            ~~`SettingsModal` 不跟：它自己 portal 到 `body`~~——设置是一页（作者 11-15），这一支里没有框了。
 
             **2026-09-21 起这一支只在没有挂点时走得到**（单独挂这一格）：有挂点时停用态在底栏那一条里，
             不再往这个挂点里画第二份——同一句话挂在两个地方，早晚各漂各的。
           */
           createPortal(disabledNotice(disabledMessage), noticeSlot)
         )}
-        {settingsOpen && (
-          // 直接落在「模型」那一类：从「对话停用」点进来的人要找的就是它，
-          // 让他再在左侧挑一次分类等于把刚给的路又收回去一半。
-          <SettingsModal
-            initialCategory="model"
-            landing={settingsLanding}
-            onClose={() => {
-              setSettingsOpen(false);
-              setSettingsLanding(undefined);
-            }}
-          />
-        )}
+        {/* ~~`SettingsModal`（直接落在「模型」那一类）~~——设置是一页（作者 11-15），落到「模型」那一类在 `openModelSettings` 里。 */}
       </div>
     </AssistantRuntimeProvider>
   );

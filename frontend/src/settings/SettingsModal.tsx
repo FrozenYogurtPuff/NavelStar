@@ -53,11 +53,11 @@ export type SettingsModalProps = {
 };
 
 /** 每一节在面板里认哪一个元素。 */
-const LANDING_TARGET: Readonly<Record<SettingsLanding["section"], string>> = {
+export const LANDING_TARGET: Readonly<Record<SettingsLanding["section"], string>> = {
   "context-windows": "[data-context-windows]",
 };
 /** 那一节等多久还没画出来就不等了（设置要从后端读回来）。 */
-const LANDING_WAIT_MS = 10_000;
+export const LANDING_WAIT_MS = 10_000;
 
 export function SettingsModal({ initialCategory = "model", scope = "work", landing, onClose }: SettingsModalProps) {
   const title = scope === "home" ? GENERAL_SETTINGS_TITLE : SETTINGS_TITLE;

@@ -404,7 +404,7 @@ export function LiveBar() {
   }, [more]);
 
   // 正看着一张已处理的卡当时的改动：只能看那一档（不摆批阅、不摆 ‹ ›，队列里没有它）。
-  if (recalled !== null) return <RecalledBar barRef={barRef} recalled={recalled} onExit={session.liveExit} raised={session.settingsCategory !== null} />;
+  if (recalled !== null) return <RecalledBar barRef={barRef} recalled={recalled} onExit={session.liveExit} />;
 
   if (!previewing || nav === null) {
     const pending = session.livePending;
@@ -562,11 +562,10 @@ export function LiveBar() {
       role="group"
       aria-label="live mode 导航"
       /*
-        live 自己要求开着「项目设置」框时（落到写作守则那几类，`settingsCategory`），这一行叠在遮罩上面（`LAYER.liveBar`），按钮点一下就生效
-        （CONTROL 10-15）。**平常不带层级**：浮窗压在它上面、它弹出的拖动条压在浮窗上面（`layers.ts`，`float-layers.spec.ts` 守着）——
-        ~~一直抬着~~，门槛红在那两条上。
+        ~~live 自己要求开着「项目设置」框时（落到写作守则那几类，`settingsCategory`），这一行叠在遮罩上面（`LAYER.liveBar`）~~——作者 11-15「设置也做成全局页面吧」：
+        设置是一页，没有遮罩要叠。**不带层级**：浮窗压在它上面、它弹出的拖动条压在浮窗上面（`layers.ts`，`float-layers.spec.ts` 守着）——~~一直抬着~~，门槛红在那两条上。
       */
-      className={session.settingsCategory !== null ? `relative ${LAYER.liveBar} ${LIVE_BAR_LIVE_CLASS}` : LIVE_BAR_LIVE_CLASS}
+      className={LIVE_BAR_LIVE_CLASS}
       style={{ backgroundColor: liveBarColor(tone) }}
     >
       {/*
@@ -1143,13 +1142,11 @@ function RecalledBar({
   barRef,
   recalled,
   onExit,
-  raised,
 }: {
   barRef: RefObject<HTMLDivElement | null>;
   recalled: { outcome: Exclude<CardStatus, "pending" | "failed">; moved: boolean };
   onExit: () => void;
-  /** live 要求开着「项目设置」框（写作守则那几类）：叠在遮罩上面，同平常那一段。 */
-  raised: boolean;
+  // ~~`raised`：live 要求开着「项目设置」框时叠在遮罩上面~~——设置是一页（作者 11-15），没有遮罩。
 }) {
   const tone = headTone(false, recalled.outcome);
   return (
@@ -1161,7 +1158,7 @@ function RecalledBar({
       data-live-tone={tone}
       role="group"
       aria-label="live mode 导航"
-      className={raised ? `relative ${LAYER.liveBar} ${LIVE_BAR_LIVE_CLASS}` : LIVE_BAR_LIVE_CLASS}
+      className={LIVE_BAR_LIVE_CLASS}
       style={{ backgroundColor: liveBarColor(tone) }}
     >
       <div data-live-capsule-slot="" className="flex min-w-0 flex-1 items-center overflow-x-clip [contain:inline-size]">

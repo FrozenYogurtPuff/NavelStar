@@ -1,4 +1,5 @@
-import { clearItemHistoryRequest, useItemHistoryRequest } from "../history/itemHistoryRequest";
+import { requestBookHistory, useHistoryRequest } from "../history/itemHistoryRequest";
+import { PageMemoryProvider } from "../pageMemory";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { deleteWithUndo } from "../history/deleteUndo";
 import { createPortal } from "react-dom";
@@ -10,7 +11,8 @@ import {
   timePointsOf,
 } from "../model";
 import { exportManuscriptText } from "../api/writes";
-import { HistoryPanel } from "../history/HistoryPanel";
+import { HistoryWorkbench } from "./HistoryWorkbench";
+import { SettingsWorkbench } from "./SettingsWorkbench";
 import { CHARACTER_COUNT_RULE, manuscriptCharacterCount } from "../manuscript";
 import {
   MANUSCRIPT_EXPORT_ACTION,
@@ -23,7 +25,6 @@ import { PackagePanel } from "../packages/PackagePanel";
 import { DataMigrationPanel } from "../packages/DataMigrationPanel";
 import { MIGRATION_TITLE } from "../packages/migration";
 import { TRANSFER_TITLE } from "../packages/transfer";
-import { SettingsModal } from "../settings/SettingsModal";
 import { TxtImportPanel } from "../TxtImportPanel";
 import { TXT_IMPORT_ACTION } from "../txtImport";
 import {
@@ -295,107 +296,24 @@ function SidebarRowButton({
 */
 
 /**
- * ~~顶栏~~：作者 11-14 拆了（见下面 `return` 上面那一段），剩下图标栏、几张框、几条横幅和退出那一套。名字照旧叫 `TopBar`
- * 不改：一路上的注释、报告都这样叫它。
+ * 「整本书被换掉之后」那一套（还原、导入、切包、TXT 导入的回执和换状态）。~~全在 `TopBar` 里~~——作者 11-15 批的单子把历史做成一页
+ * （`HistoryWorkbench`，在主区里、不在 `TopBar` 那一层），还原回执那一头也要用它，所以提到 `Workbench`、两头各递一份。里面一个字没改。
  */
-function TopBar({
-  floatSlot,
-  noticeHost,
-}: {
-  /** 图标栏里「浮窗」那一项的挂点（交给 `IconRail`，`FloatWindows` 的按钮 portal 进去）。 */
-  floatSlot: (node: HTMLElement | null) => void;
-  /** 主区最上面那一格：几条横幅 portal 到这里（原来画在顶栏底下）。 */
-  noticeHost: HTMLElement | null;
-}) {
+type WorkReplaced = {
+  workNotice: WorkReplacedNotice | null;
+  setWorkNotice: (notice: WorkReplacedNotice | null) => void;
+  afterWorkReplaced: (notice: WorkReplacedNotice, settle: () => void) => void;
+  afterRestore: (restored: unknown, message: string) => void;
+  afterChapterTakenBack: (message: string) => void;
+};
+
+function useWorkReplaced(): WorkReplaced {
   const session = useSession();
-  /**
-   * 历史版本面板开着没有。**这一格在 session 上，不在这里**：作品菜单里那一项之外，
-   * 正文上头那条按钮条也有一颗「查看历史版本」，两处隔着整棵组件树。各存各的话，
-   * 屏幕上会有两个长得一样的面板，而「还原之后面板还开没开着」那一问（`afterRestore`）
-   * 只问得到自己那一个。理由与形状写在 `session.tsx` 的 `versionsOpen` 头上。
-   */
-  const versionsOpen = session.versionsOpen;
-  const setVersionsOpen = session.setVersionsOpen;
-  /**
-   * 同一个值，给异步回来的那一刻读：面板交出还原回执时（`afterRestore`），闭包里的 `versionsOpen` 还是按下「还原」那一刻
-   * 的真（面板是开着才按得到的），而还原在路上时作者可能已经把面板关了。
-   */
-  const versionsOpenNow = useRef(versionsOpen);
+  /** 这一刻作者眼前是哪一页：还原回执交出来时问「历史页还在不在眼前」（异步回来那一刻读，闭包里的是按下「还原」那一刻的）。 */
+  const pageNow = useRef(session.page);
   useEffect(() => {
-    versionsOpenNow.current = versionsOpen;
-  }, [versionsOpen]);
-  /** 「这张卡的历史」那一类请求（单 31 第二步 ③，`itemHistoryRequest.ts`）：来了就打开面板、右边直接摆那一样的历史。 */
-  const itemRequest = useItemHistoryRequest();
-  useEffect(() => {
-    if (itemRequest !== null) setVersionsOpen(true);
-  }, [itemRequest, setVersionsOpen]);
-  /**
-   * 「历史版本」面板的「本章」筛选、「只拿回这一章」默认的那一章：作者在正文页上那一章（`session.chapterId`，换页不丢）。
-   * 书里一章都没有（或者那一章刚被删了）就没有「本章」。名字照 `model.ts` 的 `chapterLabel`（「第3章 青绫纸」）。
-   */
-  const historyChapter =
-    session.chapterId !== null &&
-    session.planWork.chapters.some((item) => item.id === session.chapterId)
-      ? { id: session.chapterId, label: chapterLabel(session.planWork, session.chapterId) }
-      : null;
-  /** 某一章此刻屏幕上的样子，草稿优先（同 `useChapter()` 的 `text`）；这一章不在书里了是 `null`。 */
-  const historyChapterText = (id: string): string | null => {
-    const found = session.planWork.chapters.find((item) => item.id === id);
-    return found === undefined ? null : (session.drafts[id] ?? found.text);
-  };
-  const [transferOpen, setTransferOpen] = useState(false);
-  const [txtOpen, setTxtOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [migrationOpen, setMigrationOpen] = useState(false);
-
-  /**
-   * 「退出作品」（作者 2026-09-12：「若未保存完成的作品退出时会loading等待保存完成后退出到主界面」）。
-   *
-   * 三拍，和「作品包」对话框切换前那次排空同一个办法（`PackagePanel` 的 `draining`）：
-   *
-   * 1. 按下去：`flushAllWrites()` 把合并器里等着的推出去，同一次点击里 `setExiting(true)`；
-   * 2. 下一次渲染起问 ~~`exitGate(saveStatus)`~~ `leaveGate`：`wait` 就盖一层「正在保存…」等档位变；
-   * 3. 落回来：`go` 回主页（`session.exitWork`）；`stop`（保存失败、那一笔还等着重发）**停下，留在这本
-   *    书里**，另挂一句为什么没退，句子里自带一颗「重试保存」（同一个 `session.retryWrite`）——**绝不
-   *    带着没存上的东西退出**。
-   *
-   * 「保存完成」为什么能拿 `saveStatus` 当信号、为什么不必「先见到 `saving`」，写在 `leaveGate` 头上。
-   *
-   * ~~作品包对话框里的切换**没改**：那边还是「保存没完成不让切」（作者 2026-09-08）。现在一处是
-   * 「等」、一处是「拦」，要不要统一由调度端去问作者。~~ 作者 2026-09-12 选「都改成『等存完再走』」：
-   * 切换现在也问这同一个 `leaveGate`（`PackagePanel` 的排空那一拍）。
-   */
-  const [exiting, setExiting] = useState(false);
-  const [exitBlocked, setExitBlocked] = useState(false);
-  const exitWork = session.exitWork;
-  /** 这一次退出已经等过一次 `saving` 没有（见 `leaveGate`：途中失败的一律停）。每次按下清零。 */
-  const exitWaitedRef = useRef(false);
-  const retryable = session.retryWrite !== null;
-  useEffect(() => {
-    if (!exiting) return;
-    const gate = leaveGate({
-      saveStatus: session.saveStatus,
-      retryable,
-      waited: exitWaitedRef.current,
-    });
-    if (gate === "wait") {
-      exitWaitedRef.current = true;
-      return;
-    }
-    setExiting(false);
-    if (gate === "stop") {
-      setExitBlocked(true);
-      return;
-    }
-    exitWork?.();
-  }, [exiting, session.saveStatus, retryable, exitWork]);
-  const beginExit = () => {
-    setExitBlocked(false);
-    exitWaitedRef.current = false;
-    session.flushAllWrites();
-    setExiting(true);
-  };
-
+    pageNow.current = session.page;
+  }, [session.page]);
   /**
    * 还原回执那句话。**初值仍然从 `sessionStorage` 里读**——那是兜底重载（见下面
    * `afterWorkReplaced` 读不回来那一支）之后作者看到它的唯一来源。
@@ -410,49 +328,6 @@ function TopBar({
   useEffect(() => {
     clearRestoreNotice();
   }, []);
-
-  /**
-   * 那句话交给哪一条横幅。**二选一**——同一句话只能有一个显示点，两条各说各的的话，
-   * 作者会同时看到两条一模一样的横幅，其中一条多一颗按钮。
-   */
-  const noticeWithUndo =
-    workNotice !== null && workNotice.undoInHistory ? workNotice.message : null;
-  const noticeWithoutUndo =
-    workNotice !== null && !workNotice.undoInHistory ? workNotice.message : null;
-
-  /**
-   * 「导出整书」的回执。不进 `sessionStorage`——那一路是给「页面会重载一次」准备的，
-   * 导出不重载任何东西。
-   */
-  const [manuscriptNotice, setManuscriptNotice] = useState<string | null>(null);
-
-  /**
-   * 整书导出。**直接调 `writes.ts`，不经过 `session.*`**——和
-   * `PackagePanel` 里的 `exportPackage()` 是同一条路，理由也是同一条：「组件不许直
-   * 接调 `writes.ts`」管的是**改作品的那些函数**（唯一调用者必须是 `session` 上的
-   * 变更函数，否则写入链就不再是唯一那一条了）。这条路只读，取回来的字节直接交给
-   * 浏览器，一个字节都不进应用状态，也没有 revision 要对。
-   *
-   * **没有 busy 闸。** 按下去菜单就收了，作者要再按一次得重新点开菜单——那时候他要
-   * 的就是再导一份。加一道闸的结果是第二次点击悄悄没反应，而按钮那时已经不在屏幕上
-   * 了，没有地方能把「正在导」这件事说给他听。
-   */
-  const runManuscriptExport = async () => {
-    // 有改动没保存成功就不导出（EXP-BATCH4 B8，同切换书那一道、那一句）：~~照样导出、报成功~~——导出的文字里少了那一笔。
-    const leave = await settleBeforeLeaving({
-      flushAllWrites: session.flushAllWrites,
-      settleWrites: session.settleWrites,
-      retryable: () => session.retryWrite !== null,
-    });
-    if (leave === "stop") {
-      setManuscriptNotice(blockedBefore("导出"));
-      return;
-    }
-    const result = await exportManuscriptText();
-    // 取回来了才交给浏览器；失败那一路什么都不存，只说话。同 `PackagePanel`。
-    if (result.ok) saveBlob(result.value.blob, result.value.filename);
-    setManuscriptNotice(manuscriptExportMessage(result));
-  };
 
   /**
    * 磁盘上那部作品被**整个换掉**之后，应用必须换掉手里那份状态。**只有这一份。**
@@ -545,7 +420,8 @@ function TopBar({
     // 面板在还原路上被关掉了，那句话没处说，才把它挂到横幅上，带那颗「打开历史版本」。
     // **按交出回执这一刻判**，不按 `reloadWork()` 落地那一刻：面板是在这一刻之前把话画上的，作者看完之后
     // 顺手关掉面板，不该再冒出一条一模一样的横幅。
-    const shownInPanel = versionsOpenNow.current;
+    // ~~`versionsOpenNow`~~：历史是一页（作者 11-15），问的是这一刻作者眼前是不是历史页。
+    const shownInPanel = pageNow.current === "history";
     const notice = { message, undoInHistory: true };
     afterWorkReplaced(notice, () => {
       if (!shownInPanel) setWorkNotice(notice);
@@ -563,6 +439,127 @@ function TopBar({
    * 历史」里、不在作品级面板里。抽屉拆了之后「本章」就在作品级面板里，那颗按钮指的地方是对的，兜底照整本还原那一套存。
    */
   const afterChapterTakenBack = (message: string) => afterRestore(null, message);
+
+  return { workNotice, setWorkNotice, afterWorkReplaced, afterRestore, afterChapterTakenBack };
+}
+
+/**
+ * ~~顶栏~~：作者 11-14 拆了（见下面 `return` 上面那一段），剩下图标栏、几张框、几条横幅和退出那一套。名字照旧叫 `TopBar`
+ * 不改：一路上的注释、报告都这样叫它。
+ */
+function TopBar({
+  floatSlot,
+  noticeHost,
+  replaced,
+}: {
+  /** 图标栏里「浮窗」那一项的挂点（交给 `IconRail`，`FloatWindows` 的按钮 portal 进去）。 */
+  floatSlot: (node: HTMLElement | null) => void;
+  /** 主区最上面那一格：几条横幅 portal 到这里（原来画在顶栏底下）。 */
+  noticeHost: HTMLElement | null;
+  /** 「整本书被换掉之后」那一套（`useWorkReplaced`，`Workbench` 里一份，历史页也用它）。 */
+  replaced: WorkReplaced;
+}) {
+  const session = useSession();
+  const { workNotice, setWorkNotice, afterWorkReplaced } = replaced;
+  /*
+    ~~历史版本面板开着没有（`session.versionsOpen`）、`versionsOpenNow`、「这张卡的历史」请求来了就开面板、面板的「本章」那一章~~——作者 11-15 批的单子
+    把历史做成图标栏里的一页（`HistoryWorkbench`）：开哪一页是 `session.page`，请求来了换页在 `Workbench`，「本章」那一档拿掉了。
+    ~~`settingsOpen`：图标栏「设置」开设置框~~——设置也是一页（`SettingsWorkbench`）。
+  */
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [txtOpen, setTxtOpen] = useState(false);
+  const [migrationOpen, setMigrationOpen] = useState(false);
+
+  /**
+   * 「退出作品」（作者 2026-09-12：「若未保存完成的作品退出时会loading等待保存完成后退出到主界面」）。
+   *
+   * 三拍，和「作品包」对话框切换前那次排空同一个办法（`PackagePanel` 的 `draining`）：
+   *
+   * 1. 按下去：`flushAllWrites()` 把合并器里等着的推出去，同一次点击里 `setExiting(true)`；
+   * 2. 下一次渲染起问 ~~`exitGate(saveStatus)`~~ `leaveGate`：`wait` 就盖一层「正在保存…」等档位变；
+   * 3. 落回来：`go` 回主页（`session.exitWork`）；`stop`（保存失败、那一笔还等着重发）**停下，留在这本
+   *    书里**，另挂一句为什么没退，句子里自带一颗「重试保存」（同一个 `session.retryWrite`）——**绝不
+   *    带着没存上的东西退出**。
+   *
+   * 「保存完成」为什么能拿 `saveStatus` 当信号、为什么不必「先见到 `saving`」，写在 `leaveGate` 头上。
+   *
+   * ~~作品包对话框里的切换**没改**：那边还是「保存没完成不让切」（作者 2026-09-08）。现在一处是
+   * 「等」、一处是「拦」，要不要统一由调度端去问作者。~~ 作者 2026-09-12 选「都改成『等存完再走』」：
+   * 切换现在也问这同一个 `leaveGate`（`PackagePanel` 的排空那一拍）。
+   */
+  const [exiting, setExiting] = useState(false);
+  const [exitBlocked, setExitBlocked] = useState(false);
+  const exitWork = session.exitWork;
+  /** 这一次退出已经等过一次 `saving` 没有（见 `leaveGate`：途中失败的一律停）。每次按下清零。 */
+  const exitWaitedRef = useRef(false);
+  const retryable = session.retryWrite !== null;
+  useEffect(() => {
+    if (!exiting) return;
+    const gate = leaveGate({
+      saveStatus: session.saveStatus,
+      retryable,
+      waited: exitWaitedRef.current,
+    });
+    if (gate === "wait") {
+      exitWaitedRef.current = true;
+      return;
+    }
+    setExiting(false);
+    if (gate === "stop") {
+      setExitBlocked(true);
+      return;
+    }
+    exitWork?.();
+  }, [exiting, session.saveStatus, retryable, exitWork]);
+  const beginExit = () => {
+    setExitBlocked(false);
+    exitWaitedRef.current = false;
+    session.flushAllWrites();
+    setExiting(true);
+  };
+
+  /**
+   * 那句话交给哪一条横幅。**二选一**——同一句话只能有一个显示点，两条各说各的的话，
+   * 作者会同时看到两条一模一样的横幅，其中一条多一颗按钮。
+   */
+  const noticeWithUndo =
+    workNotice !== null && workNotice.undoInHistory ? workNotice.message : null;
+  const noticeWithoutUndo =
+    workNotice !== null && !workNotice.undoInHistory ? workNotice.message : null;
+
+  /**
+   * 「导出整书」的回执。不进 `sessionStorage`——那一路是给「页面会重载一次」准备的，
+   * 导出不重载任何东西。
+   */
+  const [manuscriptNotice, setManuscriptNotice] = useState<string | null>(null);
+
+  /**
+   * 整书导出。**直接调 `writes.ts`，不经过 `session.*`**——和
+   * `PackagePanel` 里的 `exportPackage()` 是同一条路，理由也是同一条：「组件不许直
+   * 接调 `writes.ts`」管的是**改作品的那些函数**（唯一调用者必须是 `session` 上的
+   * 变更函数，否则写入链就不再是唯一那一条了）。这条路只读，取回来的字节直接交给
+   * 浏览器，一个字节都不进应用状态，也没有 revision 要对。
+   *
+   * **没有 busy 闸。** 按下去菜单就收了，作者要再按一次得重新点开菜单——那时候他要
+   * 的就是再导一份。加一道闸的结果是第二次点击悄悄没反应，而按钮那时已经不在屏幕上
+   * 了，没有地方能把「正在导」这件事说给他听。
+   */
+  const runManuscriptExport = async () => {
+    // 有改动没保存成功就不导出（EXP-BATCH4 B8，同切换书那一道、那一句）：~~照样导出、报成功~~——导出的文字里少了那一笔。
+    const leave = await settleBeforeLeaving({
+      flushAllWrites: session.flushAllWrites,
+      settleWrites: session.settleWrites,
+      retryable: () => session.retryWrite !== null,
+    });
+    if (leave === "stop") {
+      setManuscriptNotice(blockedBefore("导出"));
+      return;
+    }
+    const result = await exportManuscriptText();
+    // 取回来了才交给浏览器；失败那一路什么都不存，只说话。同 `PackagePanel`。
+    if (result.ok) saveBlob(result.value.blob, result.value.filename);
+    setManuscriptNotice(manuscriptExportMessage(result));
+  };
 
   const afterImport = (message: string) => {
     // 旧的那部不在面板里，它在文件夹里、名字后面多一截「_backup」。
@@ -659,8 +656,9 @@ function TopBar({
       <RestoreNotice
         message={noticeWithUndo}
         onOpen={() => {
-          // ~~`if (session.liveLocked) return;`~~ 同「更多」里「历史版本…」：框照开，还原那几步在框里按不下去。
-          setVersionsOpen(true);
+          // ~~`if (session.liveLocked) return;`~~ 框照开，还原那几步在框里按不下去。~~开历史面板~~——换到历史页「全书」（作者 11-15，历史是一页）。
+          requestBookHistory();
+          session.setPage("history");
         }}
         onDismiss={() => setWorkNotice(null)}
       />
@@ -687,33 +685,17 @@ function TopBar({
     <>
       <IconRail
         exit={exitWork !== null ? beginExit : null}
-        onSettings={() => setSettingsOpen(true)}
         floatSlot={floatSlot}
         moreMenu={(close) => (
           <>
             {/*
-              ~~作品级的唯一入口（design 6.1）。**不出现在世界观页面内**——那里是设定卡与关系卡的版本轴，两者不同框。~~ 作者 11-14 批的左侧导航
-              要每一页一样（「最左下角有：浮窗、设置和更多」），世界观页也有「更多」。原来那条理由（作品级的历史和卡自己的版本轴别挤在一个框里）
-              照样守得住：「更多」在图标栏里、在页面内容外面，这一项照旧叫「历史版本…」（整部作品），卡自己的那一条叫「此卡历史」，分得开
-              （CONTROL 11-14 看过，会跟作者说一句）。
+              ~~「历史版本…」：作品级的唯一入口（design 6.1）。**不出现在世界观页面内**——那里是设定卡与关系卡的版本轴，两者不同框。~~ 作者 11-14 批的
+              左侧导航要每一页一样（世界观页也有「更多」）；~~那条理由照样守得住：「更多」在图标栏里……~~——作者 11-15 批的单子把历史做成图标栏里的一页
+              （「历史也做到左侧边栏里一个按钮吧……不要modal了」），这一项从「更多」里拿掉。原来那条理由（作品级的历史和卡自己的版本轴别挤在一个框里）
+              现在自然守住：历史是单独一页，不和设定卡自己的版本轴挤在一起。
             */}
-            <button
-              type="button"
-              onClick={() => {
-                close();
-                // ~~画着影子的时候不开（L8）……闸放在开框之前——框都不该出来。~~ 理由没变：这几颗换掉的是**整部作品**，
-                // 而 live 手上那一条提议指着的是这一份里的某个 id，换完之后它指向何处说不准，屏幕上还画着它的红绿。变的是闸
-                // 的位置（作者 10-14：「为什么现在点数据迁移毫无反应」——框不开、一个字不说，连导出、翻历史这些只读的也一起
-                // 挡了）。CONTROL 定：**框照开，只读的照常用，只有换掉 / 追加作品的那一步按不下去，旁边写明为什么**——闸搬
-                // 进四个框里各自那一步（`liveLocked`，按下那一刻再问一次），这里不拦。
-                setVersionsOpen(true);
-              }}
-              className={menuItem}
-            >
-              <Glyph name="file" />历史版本…
-            </button>
-            {/* 摆在「历史版本…」**紧挨着**，同一组里：两颗按钮换掉的都是整部作品，
-                而这一颗的撤销路正是上一颗那个面板。菜单本身就是那道距离——覆盖整部
+            {/* ~~摆在「历史版本…」**紧挨着**，同一组里~~（「历史版本…」挪成了图标栏里的「历史」那一页）：这一颗换掉的是整部作品，
+                它的撤销路在历史页。菜单本身就是那道距离——覆盖整部
                 作品这种事不该在任何一个作者每天要点几十次的地方伸手就够得着，它躲在
                 一个菜单、一个对话框、一次选文件、一次确认后面。 */}
             <button
@@ -784,22 +766,7 @@ function TopBar({
       {/* 退出时还有改动在保存：盖满屏幕、挡住手，等链见底。只在真的要等时才画——链本来就是空的
           那一下直接回主页，不闪这一层。 */}
       {exiting && session.saveStatus === "saving" && <LeaveSavingOverlay message={EXIT_SAVING} />}
-      {versionsOpen &&
-        createPortal(
-          <HistoryPanel
-            onClose={() => {
-              setVersionsOpen(false);
-              clearItemHistoryRequest();
-            }}
-            initialItem={itemRequest}
-            onRestored={afterRestore}
-            chapter={historyChapter}
-            chapterText={historyChapterText}
-            onChapterRestored={afterChapterTakenBack}
-            liveLocked={session.liveLocked}
-          />,
-          document.body,
-        )}
+      {/* ~~历史版本面板（`HistoryPanel` portal 到 body）~~——作者 11-15：历史是图标栏里的一页，画在主区里（`HistoryWorkbench`）。 */}
       {transferOpen &&
         createPortal(
           <PackagePanel
@@ -842,21 +809,10 @@ function TopBar({
           />,
           document.body,
         )}
-      {/* `SettingsModal` 自己 portal 到 body——两个入口共用同一份挂载方式。 */}
       {/*
-        两个来源共用这一处挂载：作者从顶栏点开（`settingsOpen`），和 live 跳到某一栏
-        （`session.settingsCategory`，L7）。`initialCategory` 只喂初值——框已经开着的
-        时候 live 再来一条别的栏目不会把它切过去，那是这一版的已知边界，记在这里。
+        ~~`SettingsModal`：两个来源共用这一处挂载——作者从顶栏点开（`settingsOpen`），和 live 跳到某一栏（`session.settingsCategory`，L7）~~——作者 11-15
+        「设置也做成全局页面吧」：设置是图标栏里的一页（`SettingsWorkbench`），live 落到写作守则那一支换到那一页。书架上那颗照旧开 `SettingsModal`。
       */}
-      {(settingsOpen || session.settingsCategory !== null) && (
-        <SettingsModal
-          initialCategory={session.settingsCategory ?? undefined}
-          onClose={() => {
-            setSettingsOpen(false);
-            session.closeSettings();
-          }}
-        />
-      )}
     </>
   );
 }
@@ -2163,9 +2119,20 @@ function Workbench() {
   */
   const [floatHost, setFloatHost] = useState<HTMLElement | null>(null);
   const [noticeHost, setNoticeHost] = useState<HTMLElement | null>(null);
+  const replaced = useWorkReplaced();
+  /*
+    别处跳到历史页（此卡历史、此节点历史、此时间点历史、本章历史、还原回执上那颗；`itemHistoryRequest.ts`）：来一笔新请求就换到历史页，历史页挂上时照它摆。
+    ~~来了就打开历史面板~~（作者 11-15：历史是一页）。
+  */
+  const historyRequest = useHistoryRequest();
+  const setPage = session.setPage;
+  useEffect(() => {
+    if (historyRequest !== null) setPage("history");
+  }, [historyRequest, setPage]);
   return (
+    <PageMemoryProvider>
     <div data-workbench="" className="flex h-full bg-[#f7f3ee] text-[#38332e]">
-      <TopBar floatSlot={setFloatHost} noticeHost={noticeHost} />
+      <TopBar floatSlot={setFloatHost} noticeHost={noticeHost} replaced={replaced} />
       <ListColumn head={<BookTitleRow />}>
       <div data-main-column="" className="flex min-w-0 flex-1 flex-col">
       <div ref={setNoticeHost} data-notice-host="" className="contents" />
@@ -2195,9 +2162,15 @@ function Workbench() {
         这条边都在糊外面，照样拖得回来。
       */}
       <LeftRailHandleHost>
-        {session.surface === "write" && <WriteWorkbench />}
-        {session.surface === "plan" && <PlanWorkbench />}
-        {session.surface === "world" && <WorldWorkbench />}
+        {/*
+          画哪一页认 `page`（作者 11-15：历史、设置也是一页），不认 `surface`——在历史 / 设置页上 `surface` 还是进来之前那一页。
+          各页切走就卸掉，要记的状态记在 `PageMemoryProvider` 里（`pageMemory.tsx` 头上写了为什么不常挂）。
+        */}
+        {session.page === "write" && <WriteWorkbench />}
+        {session.page === "plan" && <PlanWorkbench />}
+        {session.page === "world" && <WorldWorkbench />}
+        {session.page === "history" && <HistoryWorkbench onRestored={replaced.afterRestore} onChapterRestored={replaced.afterChapterTakenBack} />}
+        {session.page === "settings" && <SettingsWorkbench />}
       </LeftRailHandleHost>
       </div>
       </ListColumn>
@@ -2210,6 +2183,7 @@ function Workbench() {
         <FloatWindows />
       </FloatLauncherHost.Provider>
     </div>
+    </PageMemoryProvider>
   );
 }
 

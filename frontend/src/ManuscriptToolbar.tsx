@@ -1,3 +1,4 @@
+import { CHAPTER_HISTORY } from "./history/itemHistoryRequest";
 import { useState } from "react";
 import { usePanesSwapped } from "./appearance";
 import { ChapterStructureButtons, type ChapterStructureControls } from "./ChapterStructureControls";
@@ -28,10 +29,10 @@ import { TypographyPanel } from "./TypographyPanel";
  * - **每一颗都带 `aria-label`（中文名）和 `title`（中文名＋快捷键）。** 鼠标停上去
  *   就报名字，读屏器也报得出来。猜这件事因此有一个一秒钟就问得到的答案；从前七颗
  *   里只有三颗有 `title`，那时候「先猜」才是真的没处问。
- * - **记号尽量复用，不新编。** 查找用现成的 `search`，历史版本用现成的 `file`——
- *   顶栏菜单里「历史版本…」用的就是它，而且两颗按钮开的是同一个面板
- *   （`session.versionsOpen`），同一件事同一个记号。
- * - **躲开同屏上已经有主的记号。** 历史版本没有用 `history` 那个 `↺`：创作页上
+ * - **记号尽量复用，不新编。** 查找用现成的 `search`；~~历史版本用现成的 `file`——顶栏菜单里「历史版本…」用的就是它~~，本章历史用图标栏
+ *   「历史」那一颗同一个钟形图标（`railHistory`，作者 11-15「正文按钮上的▤：改成历史时间的icon，点击变成打开本章的历史，应该切换到历史按钮的界面里」）——
+ *   点下去去的就是那一页，同一件事同一个记号。
+ * - **躲开同屏上已经有主的记号。** 本章历史没有用 `history` 那个 `↺`：创作页上
  *   「重置上下文清单」和「退回默认时点」已经在用它，一个记号两个意思比新编一个还贵。
  *
  * ✦ 那一颗仍旧是 ✦：那是作者自己在正文里认得的那个记号，也是这颗按钮要打开的那张
@@ -137,6 +138,7 @@ export function ManuscriptToolbar({
   hasCaret: boolean;
   /** 剪贴板里读到的字，交给上层往光标处插。这一层不碰正文。 */
   onPaste: (text: string) => void;
+  /** 「本章历史」：换到历史页、单项、选中这一章（~~开历史版本面板~~，作者 11-15）。 */
   onOpenVersions: () => void;
   /** 这一章此刻在编辑器里的全文（含没存下去的字）：没选的时候复制它，点的那一刻取。 */
   chapterText: () => string;
@@ -271,10 +273,10 @@ export function ManuscriptToolbar({
           type="button"
           onClick={onOpenVersions}
           className={`${action} ml-auto`}
-          aria-label="查看历史版本"
-          title="查看历史版本"
+          aria-label={CHAPTER_HISTORY}
+          title={CHAPTER_HISTORY}
         >
-          <Glyph name="file" />
+          <Glyph name="railHistory" />
         </button>
       </div>
       {notice !== null && (

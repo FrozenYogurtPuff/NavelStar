@@ -128,6 +128,35 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
 ];
 
 /**
+ * 设置页列表栏的分组和先后（作者 11-15 批，单子 order-history-settings-pages，exp 截图 10 / 11）：「本书」写作守则；「通用 · 所有书都用这一份」模型、技能、
+ * 人设、作品文件夹。~~设置框左边一列按 `SETTINGS_CATEGORIES` 的先后~~（书架上那个框照旧按它）。名字照 `SETTINGS_CATEGORIES`（人设那一类叫「智能体人设」，
+ * 单子：照 panel.ts 现在的名字）。
+ */
+export const SETTINGS_PAGE_GROUPS: readonly { readonly key: "book" | "general"; readonly title: string; readonly ids: readonly SettingsCategoryId[] }[] = [
+  { key: "book", title: "本书", ids: ["rules"] },
+  { key: "general", title: "通用 · 所有书都用这一份", ids: ["model", "skills", "persona", "works"] },
+];
+
+/**
+ * 设置页的搜索（单子：「按分类名和每一类里的小节标题筛，例搜「上下文窗口」剩「模型」」）：每一类里屏幕上那几节的标题。字照各面板里画的那几个
+ * （改了面板里的标题这里跟着改；设置页的单元测试按几个常用词查）。
+ */
+export const SETTINGS_SECTION_TITLES: Readonly<Record<SettingsCategoryId, readonly string[]>> = {
+  model: ["服务商档案", "对话模型", "正文模型", "索引层", "上下文窗口设置", "启用的模型", "思考深度"],
+  rules: ["适用范围", "新的写作守则"],
+  skills: ["技能文件夹", "重新读取"],
+  persona: ["人设列表", "改写用的模型", "新建人设"],
+  works: ["作品文件夹的路径", "现在去这儿找"],
+};
+
+/** 这一类搜得到 `query` 没有（分类名或小节标题里有它；不分大小写；空的算搜得到）。 */
+export function settingsCategoryMatches(category: SettingsCategory, query: string): boolean {
+  const needle = query.trim().toLowerCase();
+  if (needle === "") return true;
+  return [category.label, ...SETTINGS_SECTION_TITLES[category.id]].some((title) => title.toLowerCase().includes(needle));
+}
+
+/**
  * 这一次打开该列哪几类。
  *
  * **判断落在这里，不落在 `SettingsModal` 的 JSX 里**：同 `SETTINGS_CATEGORIES` 头上那条

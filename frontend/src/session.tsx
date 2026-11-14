@@ -211,7 +211,7 @@ import type { LiveThen } from "./liveThen";
 import { sectionOf, type LiveSection } from "./liveScrubber";
 import type { CardStatus } from "./statusWords";
 import type { LiveLayer } from "./liveShadow";
-import type { SettingsCategoryId } from "./settings/panel";
+import type { SettingsCategoryId, SettingsLanding } from "./settings/panel";
 // ~~`currentLiveModeEnabled` / `useCollabSettingsQuiet`（`./settings/collabStore`）~~：live mode 的开关 10-15 拿掉了，会话不再读那一份设置。
 import {
   liveAllHandled,
@@ -293,6 +293,7 @@ import type {
   Relation,
   SettingView,
   StoryLine,
+  Page,
   Surface,
   Tensed,
   TextRef,
@@ -441,8 +442,17 @@ export type LiveProgressRow = {
  */
 export type TypingLock = { kind: string; chapterIds: readonly string[]; outlineChapterIds: readonly string[] };
 
+/**
+ * 要设置页落到哪一类 / 哪一节（「去设置里配」「前往设置」、上下文清单里写作守则那一行、live 落到写作守则）。设置页认 `requestId`：每来一个新号落一次，
+ * 落完作者自己点别的类照旧（作者 11-15 批，单子 order-history-settings-pages）。
+ */
+export type SettingsRequest = { category: SettingsCategoryId; landing: SettingsLanding | null; requestId: number };
+
 export type Session = {
+  /** 最近一个内容页（创作 / 故事计划 / 世界观）。在「历史」「设置」页上照旧是进来之前那一页——协作栏的上下文、live 都认它；画哪一页认 `page`。 */
   surface: Surface;
+  /** 作者眼前是哪一页（`Page`，作者 11-15）：`surface` 之外多了「历史」「设置」两页。主区按它画、图标栏按它亮。 */
+  page: Page;
   /**
    * Which chapter the author is on, or null when the work has none — 没有选中
    * is a state the surfaces render, not a value that failed to arrive. The
@@ -828,11 +838,10 @@ export type Session = {
   /** 📌 — entries added by hand, in the order they were added. */
   contextAdditions: ContextAddition[];
   /**
-   * 作品级那个「历史版本」面板（`history/HistoryPanel.tsx`）开着没有。
+   * ~~作品级那个「历史版本」面板（`history/HistoryPanel.tsx`）开着没有~~——作者 11-15 批的单子把历史做成图标栏里的一页：这一格就是
+   * `page === "history"`（派生，不另存）。留着这个名字是因为还原回执那一头（`afterRestore`）问的就是「历史还在不在作者眼前」。
    *
-   * 它原来是 `TopBar` 里的一个 `useState`，因为当时只有一个入口去开它（作品菜单里
-   * 那一项）。现在正文上头那条按钮条也有一颗「查看历史版本」，而这两处隔着整棵组件
-   * 树——**开的必须是同一个面板**，不是各画一个。所以这一格搬到 session 上来。
+   * 原来的理由（搬到 session 上）照旧成立：作品菜单、正文按钮条、各处「此…历史」隔着整棵组件树，开的必须是同一个。
    */
   versionsOpen: boolean;
   searchOpen: boolean;
@@ -892,6 +901,8 @@ export type Session = {
    * `authorTurn`~~——10-15 起 live 不拽人（作者：「live mode不自动跳转，只要用户不点击，永远停留在第一条」），`authorTurn` 拿掉了。
    */
   setSurface: (surface: Surface) => void;
+  /** 换到某一页（图标栏那几颗、跳过来的入口）：内容页同 `setSurface`；「历史」「设置」只换 `page`，`surface` 留着进来之前那一页。 */
+  setPage: (page: Page) => void;
   setChapterId: (id: string) => void;
   /** 回复里的段落链接点过来（见 `jumpToParagraphs`）：正文那一格照它滚、闪。 */
   manuscriptJump: { chapterId: string; from: number; to: number; requestId: number } | null;
@@ -1229,17 +1240,17 @@ export type Session = {
   /** 重置 — back to the purely automatic list. */
   resetContext: () => void;
 
+  /** 打开 / 离开「历史」那一页（`true` = `setPage("history")`；`false` 只在眼前就是历史页时回到 `surface`）。 */
   setVersionsOpen: (open: boolean) => void;
   /**
-   * 设置框该开在哪一栏；`null` = 这一头没在要求打开它（**不是**「框没开」——框也可以
-   * 是作者自己从顶栏点开的，那一份仍是壳组件自己的局部状态）。
-   *
-   * 有这一格是因为 live 要跳到「写作守则」那一栏（L7），而设置框开没开本来是顶栏和
-   * 上下文卡两处**各自**的局部状态，编排器够不着。**设置框不算一个页面**（prd）：
-   * 落到这一格不换 `surface`，框关掉之后 live 还停在原来那一页。
+   * 设置页眼前落在哪一类；不在设置页是 `null`。~~设置框该开在哪一栏；**设置框不算一个页面**（prd）：落到这一格不换 `surface`~~——作者 11-15 批：
+   * 「设置也做成全局页面吧」。live 跳到「写作守则」那一栏（L7）照旧走这里：换到设置页、落到那一类；离开那一处（落到别的页、退出 live）回到原来那一页。
    */
   settingsCategory: SettingsCategoryId | null;
-  openSettingsAt: (category: SettingsCategoryId) => void;
+  /** 设置页要落到哪一类 / 哪一节（见 `SettingsRequest`）；没人要求过是 `null`。 */
+  settingsRequest: SettingsRequest | null;
+  openSettingsAt: (category: SettingsCategoryId, landing?: SettingsLanding) => void;
+  /** 离开设置页（眼前就是设置页时回到 `surface`）。 */
   closeSettings: () => void;
   setSearchOpen: (open: boolean) => void;
   setPlanFocus: (id: string | null) => void;
@@ -2421,6 +2432,8 @@ function sameManuscript(
  */
 type ReturnPoint = {
   surface: Surface;
+  /** 那一刻眼前是哪一页（在「历史」「设置」页上按的 ↗，回去回到那一页）。 */
+  page: Page;
   chapterId: string | null;
   paragraph: number | null;
   beatId: string | null;
@@ -2689,7 +2702,17 @@ function SessionState({
    * ~~`surfaceRef` / `planPaneRef` / `worldPaneRef`：作者眼前是哪一页，每换一次当场记下，`authorTurn` 拿它比（`7744d77`，作者 10-13）~~——10-15
    * `authorTurn` 拿掉了（作者：「live mode不自动跳转，只要用户不点击，永远停留在第一条」），三个 ref 没人读，setter 回到原样。
    */
-  const [surface, setSurface] = useState<Surface>(initialSurface);
+  const [surface, setSurfaceState] = useState<Surface>(initialSurface);
+  /**
+   * 「历史」「设置」那两页（作者 11-15 批，单子 order-history-settings-pages）：开着就是作者眼前那一页，`surface` 留着进来之前那个内容页（协作栏的上下文、
+   * live 都认它）。换到内容页（`setSurface`）一律收掉。
+   */
+  const [detour, setDetour] = useState<"history" | "settings" | null>(null);
+  const setSurface = useCallback((next: Surface) => {
+    setSurfaceState(next);
+    setDetour(null);
+  }, []);
+  const page: Page = detour ?? surface;
   const [initial] = useState(() => initialSelection(work));
   const [chapterId, setChapterId] = useState<string | null>(initial.chapterId);
   /**
@@ -3826,8 +3849,33 @@ function SessionState({
   const [contextAdditions, setContextAdditions] = useState<ContextAddition[]>(
     [],
   );
-  const [versionsOpen, setVersionsOpen] = useState(false);
-  const [settingsCategory, setSettingsCategory] = useState<SettingsCategoryId | null>(null);
+  /** ~~`useState(false)`~~：历史是一页（作者 11-15），开着就是眼前那一页。 */
+  const versionsOpen = detour === "history";
+  const setVersionsOpen = useCallback((open: boolean) => {
+    setDetour((held) => (open ? "history" : held === "history" ? null : held));
+  }, []);
+  /**
+   * 设置页要落到哪一类（`SettingsRequest`）。~~`settingsCategory` 一格：设置框开在哪一栏~~——设置是一页（作者 11-15）：`setSettingsCategory(类)` = 换到
+   * 设置页、落到那一类（来一个新号，设置页落一次）；`setSettingsCategory(null)` = 眼前是设置页就回到原来那一页。live 那几处（落到写作守则、落到别处、
+   * 退出 live）照旧调它，意思跟着换。
+   */
+  const [settingsRequest, setSettingsRequest] = useState<SettingsRequest | null>(null);
+  const settingsCategory = detour === "settings" ? (settingsRequest?.category ?? "model") : null;
+  const setSettingsCategory = useCallback((category: SettingsCategoryId | null, landing: SettingsLanding | null = null) => {
+    if (category === null) {
+      setDetour((held) => (held === "settings" ? null : held));
+      return;
+    }
+    setDetour("settings");
+    setSettingsRequest((held) => ({ category, landing, requestId: (held?.requestId ?? 0) + 1 }));
+  }, []);
+  const setPage = useCallback(
+    (next: Page) => {
+      if (next === "history" || next === "settings") setDetour(next);
+      else setSurface(next);
+    },
+    [setSurface],
+  );
   const [searchOpen, setSearchOpen] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [nodes, setNodesState] = useState<PlanNode[]>(() =>
@@ -7557,6 +7605,7 @@ function SessionState({
     const read = manuscriptScrollRef.current;
     returnRef.current = {
       surface,
+      page,
       chapterId,
       paragraph,
       beatId,
@@ -7591,7 +7640,7 @@ function SessionState({
   const goBack = (back: ReturnPoint | null) => {
     if (back === null) return;
     queue.flush();
-    setSettingsCategory(back.settingsCategory);
+    // ~~`setSettingsCategory(back.settingsCategory)`~~：设置是一页，回到哪一页在最后（`back.page`）。
     setPlanPane(back.planPane);
     setLineId(back.lineId);
     setNodeId(back.nodeId);
@@ -7612,6 +7661,9 @@ function SessionState({
       setManuscriptRestore((held) => ({ chapterId: at, top, requestId: (held?.requestId ?? 0) + 1 }));
     }
     setSurface(back.surface);
+    // 按 ↗ 那一刻在「历史」「设置」页上：回到那一页（`setSurface` 收掉了，这里摆回来；同一次批里排在它后面）。
+    if (back.page === "history") setDetour("history");
+    if (back.page === "settings") setSettingsCategory(back.settingsCategory ?? "model");
   };
 
   /**
@@ -10259,6 +10311,9 @@ function SessionState({
   const value = useMemo<Session>(
     () => ({
       surface,
+      page,
+      setPage,
+      settingsRequest,
       chapterId,
       beatId,
       writingTarget,
@@ -10784,7 +10839,7 @@ function SessionState({
       },
       setVersionsOpen,
       settingsCategory,
-      openSettingsAt: (category: SettingsCategoryId) => setSettingsCategory(category),
+      openSettingsAt: (category: SettingsCategoryId, landing?: SettingsLanding) => setSettingsCategory(category, landing ?? null),
       closeSettings: () => setSettingsCategory(null),
       setSearchOpen,
       setPlanFocus: setPlanFocusId,
@@ -11409,6 +11464,9 @@ function SessionState({
     }),
     [
       surface,
+      page,
+      setPage,
+      settingsRequest,
       chapterId,
       beatId,
       writingTarget,

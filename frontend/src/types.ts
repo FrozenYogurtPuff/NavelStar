@@ -8,6 +8,12 @@ import type { QuoteTarget } from "./agent/quote";
 import type { LiveTarget } from "./liveTarget";
 
 export type Surface = "write" | "plan" | "world";
+/**
+ * 作者眼前是哪一页（作者 11-15 批，单子 order-history-settings-pages）：三个内容页之外，「历史」「设置」也是图标栏里的一页（~~历史面板、设置框是盖在页面上的弹窗~~）。
+ * `Surface` 照旧只有三个内容页——协作栏的上下文、live 的落点、`pageRuleScopes` 认的都是「最近一个内容页」，在历史 / 设置页上照旧是进来之前那一页
+ * （截图上协作栏的那几枚签照旧是「本章 …」）。主区画哪一页、图标栏亮哪一颗认 `Page`。
+ */
+export type Page = Surface | "history" | "settings";
 export type WorldPane = "setting" | "material";
 /**
  * How the setting list is enumerated. A relation is the second kind of setting

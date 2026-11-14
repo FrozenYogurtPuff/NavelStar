@@ -82,10 +82,10 @@ export function DiffViewPicker() {
             data-diff-view-menu=""
             style={{ left: place.left, top: place.top }}
             /*
-              live 自己开着「项目设置」框时（写作守则那几类）胶囊条叠在遮罩上面（`LAYER.liveBar`），这一块跟着叠上去：守则的 diff 就画在那个框里，
-              作者正是要在那时候换看法。平常是弹出来的那一档（同胶囊下面那一格）。
+              弹出来的那一档（同胶囊下面那一格）。~~live 自己开着「项目设置」框时（写作守则那几类）胶囊条叠在遮罩上面（`LAYER.liveBar`），这一块跟着叠上去~~——
+              设置是一页（作者 11-15），没有遮罩。
             */
-            className={`fixed ${session.settingsCategory !== null ? LAYER.liveBar : LAYER.popup} flex min-w-[8.5rem] flex-col rounded-xl border border-[#e4d9cb] bg-[#fbf8f3] p-1 shadow-[0_10px_28px_rgba(73,58,43,0.18)]`}
+            className={`fixed ${LAYER.popup} flex min-w-[8.5rem] flex-col rounded-xl border border-[#e4d9cb] bg-[#fbf8f3] p-1 shadow-[0_10px_28px_rgba(73,58,43,0.18)]`}
           >
             {DIFF_VIEWS.map((one) => (
               <button

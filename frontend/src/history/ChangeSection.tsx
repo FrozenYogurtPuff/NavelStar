@@ -126,22 +126,25 @@ export function DetailFields({ detail }: { detail: HistoryChangeDetail }) {
   );
 }
 
-/** 点开的那一条：每一格的前后。每一格抬头那一行右边一颗「复制」，复制这一格改完以后的样子（`fieldCopyText`，单子 order-fe-copy-everywhere 第 6 条）。 */
-function EntryDetail({ from, to, change }: { from: string; to: string; change: HistoryChange }) {
+/**
+ * 点开的那一条：每一格的前后。每一格抬头那一行右边一颗「复制」，复制这一格改完以后的样子（`fieldCopyText`，单子 order-fe-copy-everywhere 第 6 条）。
+ * 历史页「单项」那一半每一格的逐字对照也是它（`ItemHistoryPage.tsx`，那一份和整串里紧挨着的上一份比）——~~只收一条 `HistoryChange`~~，收类和 id 就够。
+ */
+export function EntryDetail({ from, to, kind, id }: { from: string; to: string; kind: HistoryChange["kind"]; id: string }) {
   const [load, setLoad] = useState<Fetched<HistoryChangeDetail> | null>(null);
   useEffect(() => {
     let live = true;
-    void fetchHistoryChange(from, to, change.kind, change.id).then((answer) => {
+    void fetchHistoryChange(from, to, kind, id).then((answer) => {
       if (live) setLoad(answer);
     });
     return () => {
       live = false;
     };
-  }, [from, to, change.kind, change.id]);
+  }, [from, to, kind, id]);
 
   return (
     <div
-      data-entry-detail={`${change.kind}:${change.id}`}
+      data-entry-detail={`${kind}:${id}`}
       className="mb-2 ml-1 rounded-lg border border-[#ece5dc] bg-white/70 px-3 py-2"
     >
       {load === null && <Bars count={2} />}
@@ -272,7 +275,7 @@ export function ChangeSection({
                         </span>
                       )}
                     </button>
-                    {expanded && <EntryDetail from={from} to={to} change={row.change} />}
+                    {expanded && <EntryDetail from={from} to={to} kind={row.change.kind} id={row.change.id} />}
                     {expanded && (onTakeBack !== undefined || onItemHistory !== undefined) && (
                       <div className="mb-2 ml-1 flex flex-wrap gap-2">
                         {onTakeBack !== undefined && (
