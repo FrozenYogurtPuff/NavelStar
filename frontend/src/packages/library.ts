@@ -10,7 +10,7 @@ import type { WorksRoot } from "../api/settings";
 import { HISTORY_TITLE } from "../history/versions";
 import { failedLine, failureReason } from "../failureReason";
 import { liveLockedStep } from "../liveMode";
-import { GENERAL_SETTINGS_TITLE, SETTINGS_TITLE, WORKS_CATEGORY_LABEL } from "../settings/panel";
+import { GENERAL_SETTINGS_TITLE, WORKS_CATEGORY_LABEL } from "../settings/panel";
 
 /**
  * 「当前作品」这一格背后的全部判断，一条 React 都不含。
@@ -92,13 +92,14 @@ export function rosterEmptySentence(settingsEntry: string): string {
 }
 
 /**
- * 书里面（「作品包」对话框）那一句：那里的入口是作品菜单里的「项目设置」。
+ * 书里面（「作品包」对话框）那一句：那里的入口是图标栏左下的「设置」那一页（作者 11-15「设置也做成全局页面吧」）。~~作品菜单里的「项目设置」~~——
+ * 那一项没了，这句再说「去『项目设置』里……」就指向一个屏幕上不存在的名字。
  *
  * **入口的名字是参数，句子只有上面那一份**（2026-09-12）：主页上那颗改叫「设置」之后（见
- * `HOME_SETTINGS_LABEL`），同一句话在主页上得说「去『设置』里……」，在书里面仍说「去『项目设置』
- * 里……」。调度端 136：「别复制成两句几乎一样的字」——复制出来的第二句，下一次改措辞只会改到一句。
+ * `HOME_SETTINGS_LABEL`），同一句话在主页上得说「去『设置』里……」；11-15 起书里面也叫「设置」，两处同一句。调度端 136：「别复制成两句几乎
+ * 一样的字」——复制出来的第二句，下一次改措辞只会改到一句。
  */
-export const ROSTER_EMPTY = rosterEmptySentence(SETTINGS_TITLE);
+export const ROSTER_EMPTY = rosterEmptySentence(GENERAL_SETTINGS_TITLE);
 
 /**
  * 主页（书架）上那颗设置的字，也是它的可访问名。

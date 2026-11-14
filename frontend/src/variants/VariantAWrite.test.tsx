@@ -1219,6 +1219,28 @@ describe("本章历史 · 正文按钮条那一颗进历史页单项 · 这一�
     await openChapterHistory();
     await waitFor(() => expect(selectedItem()).toBe("chapter:c1"));
   });
+
+  /**
+   * 跳转请求放在模块里（`itemHistoryRequest.ts`），书换了它还在。这一本卸掉（回书架、换一本书）时不清的话，下一本一挂上就被那一笔带到历史页、去选上一本
+   * 那一章的 id——换书在这里就是整个卸掉再挂一次（`cleanup` + `render`）。拿掉 `Workbench` 里清它的那一句，这一条红在「挂上就是历史页」上。
+   */
+  it("点过「本章历史」再换一本书：新挂上的那一本停在正文页，不被那一笔带到历史页", async () => {
+    watchHistoryCalls();
+    openWrite();
+    await openChapterHistory();
+    await waitFor(() => expect(selectedItem()).toBe("chapter:c3"));
+
+    cleanup();
+    render(
+      <SessionProvider work={work} initialSurface="write">
+        <VariantA />
+      </SessionProvider>,
+    );
+    // 留一拍：跳页那一下在 effect 里。
+    await act(async () => undefined);
+    expect(document.querySelector("[data-history-page]")).toBeNull();
+    expect(railButton("正文")).toHaveAttribute("aria-current", "page");
+  });
 });
 
 describe("current story time badge · conflict", () => {

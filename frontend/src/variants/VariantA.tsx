@@ -1,4 +1,4 @@
-import { requestBookHistory, useHistoryRequest } from "../history/itemHistoryRequest";
+import { clearItemHistoryRequest, requestBookHistory, useHistoryRequest } from "../history/itemHistoryRequest";
 import { PageMemoryProvider, useRemembered, useRestorePageScroll } from "../pageMemory";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { deleteWithUndo } from "../history/deleteUndo";
@@ -2140,6 +2140,11 @@ function Workbench() {
   useEffect(() => {
     if (historyRequest !== null) setPage("history");
   }, [historyRequest, setPage]);
+  /*
+    一笔跳转请求只归这本书（请求放在模块里，书换了它还在）：这一层卸掉（回书架、换一本书）就清掉。不清的话，在甲书点过「本章历史」再开乙书，乙书一挂上
+    就被那一笔带到历史页、还要去选甲书那一章的 id。
+  */
+  useEffect(() => () => clearItemHistoryRequest(), []);
   return (
     <PageMemoryProvider>
     <div data-workbench="" className="flex h-full bg-[#f7f3ee] text-[#38332e]">

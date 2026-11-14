@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /**
  * 换页（作者 11-14 批的左侧导航，单子 order-left-rail）：~~顶栏三个页签「创作 / 故事计划 / 世界观」+ 底下「版图」那一排~~ → 最左边图标栏
@@ -52,7 +52,37 @@ export async function openHistory(page: Page): Promise<void> {
   await railItem(page, "历史").click();
 }
 
-/** 设置页的中间那一块（`SettingsPage`）。 */
+/** 设置页的中间那一块（`SettingsPage`）。看「换到设置页了」、截图、`toBeHidden` 用它（一个元素）。 */
 export const settingsPage = (page: Page): Locator => page.locator("[data-settings-page]");
 /** 设置页列表栏里某一类（`data-settings-category`）。 */
 export const settingsCategory = (page: Page, id: string): Locator => page.locator(`[data-settings-category="${id}"]`);
+
+/**
+ * 设置页的两截：列表栏（「设置」+ 搜索 +「设置分类」，`LeftRail` portal 进左边那一栏）和中间那一块。~~设置框（dialog「项目设置」）~~：框里两截在
+ * 一个元素里，换成页以后不在了，往里找东西（`getByRole`、`locator`）要两截都包。**是两个元素**：别拿它 `toBeVisible` / 截图——那几处用 `settingsPage`。
+ */
+export const settingsArea = (page: Page): Locator => page.locator("aside[aria-label='设置'], [data-settings-page]");
+
+/** 图标栏「设置」→ 列表栏里点那一类（~~作品菜单 →「项目设置」→ 左边那一类~~），等中间那一块换成它；回 `settingsArea`。 */
+export async function openSettingsCategory(page: Page, label: string): Promise<Locator> {
+  await railItem(page, "设置").click();
+  await page.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: label, exact: true }).click();
+  await expect(settingsPage(page).locator("h1")).toHaveText(label);
+  return settingsArea(page);
+}
+
+/** 历史页的中间那一块（`[data-history-page]`）。 */
+export const historyPage = (page: Page): Locator => page.locator("[data-history-page]");
+
+/**
+ * 历史页的两截：列表栏（「历史」+「手动保存」+ 全书 | 单项 + 筛选 / 搜索 / 列表，或者单项那棵树）和中间那一块（详情 / 卡片）。~~「历史版本」面板（dialog）~~：
+ * 同 `settingsArea`，是两个元素，看「换到历史页了」、截图用 `historyPage`。
+ */
+export const historyArea = (page: Page): Locator => page.locator("aside[aria-label='历史'], [data-history-page]");
+
+/** 图标栏「历史」（停在作者上次看的那一样：全书或单项）；等历史页画出来，回 `historyArea`。 */
+export async function openHistoryPage(page: Page): Promise<Locator> {
+  await railItem(page, "历史").click();
+  await expect(historyPage(page)).toBeVisible();
+  return historyArea(page);
+}

@@ -25,7 +25,7 @@ import {
   switchFailureMessage,
   type SwitchGateInput,
 } from "./library";
-import { SETTINGS_TITLE, WORKS_CATEGORY_LABEL } from "../settings/panel";
+import { GENERAL_SETTINGS_TITLE, SETTINGS_TITLE, WORKS_CATEGORY_LABEL } from "../settings/panel";
 import { IMPORT_OVERWRITE_WARNING } from "./transfer";
 
 /**
@@ -430,13 +430,17 @@ describe("名单是空的那一句", () => {
    * 书里面作品菜单那一项仍叫「项目设置」。句子只有一份（`rosterEmptySentence`），入口名是参数；两种
    * 场合各断一次。
    */
-  it("空名单那句在书里面把作者送到「项目设置 › 作品文件夹」去", () => {
-    expect(ROSTER_EMPTY).toBe(rosterEmptySentence(SETTINGS_TITLE));
-    expect(ROSTER_EMPTY).toContain(`「${SETTINGS_TITLE}」`);
+  /*
+    ~~书里面送到「项目设置 › 作品文件夹」去~~——作者 11-15「设置也做成全局页面吧」：书里的入口是图标栏左下「设置」那一页，作品菜单里的「项目设置」
+    没了。句子还指着「项目设置」就是指向一个不存在的名字（下面那一条的反面）。
+  */
+  it("空名单那句在书里面把作者送到「设置 › 作品文件夹」去（图标栏那一页），不提「项目设置」", () => {
+    expect(ROSTER_EMPTY).toBe(rosterEmptySentence(GENERAL_SETTINGS_TITLE));
+    expect(ROSTER_EMPTY).toContain(`「${GENERAL_SETTINGS_TITLE}」`);
     expect(ROSTER_EMPTY).toContain(`「${WORKS_CATEGORY_LABEL}」`);
-    // 屏幕上的字，不是常量名：这两个词必须是作者在设置面板里真能看见的那两个。书里面那个入口仍然
-    // 叫这个名字——改了它，这句话就指向一个不存在的名字。
-    expect(SETTINGS_TITLE).toBe("项目设置");
+    expect(ROSTER_EMPTY).not.toContain(SETTINGS_TITLE);
+    // 屏幕上的字，不是常量名：这两个词必须是作者真能看见的那两个（图标栏那颗「设置」、设置页列表里那一类「作品文件夹」）。
+    expect(GENERAL_SETTINGS_TITLE).toBe("设置");
     expect(WORKS_CATEGORY_LABEL).toBe("作品文件夹");
   });
 

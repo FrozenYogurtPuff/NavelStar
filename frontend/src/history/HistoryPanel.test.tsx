@@ -868,7 +868,10 @@ describe("键盘", () => {
       service();
       open();
       await loaded();
-      // 打开时焦点就在列表上：不用先点一下。
+      // ~~打开时焦点就在列表上：不用先点一下~~——那是弹框的规矩（开框把焦点搬进框里）。历史 11-15 起是一页（作者「和其它按钮层次一样」），换页不抢焦点
+      // （焦点留在图标栏点的那一颗上，同别的页）；↓ / ↑ 只在焦点在列表上时走，先点进列表。
+      expect(document.activeElement).not.toBe(list());
+      list().focus();
       expect(document.activeElement).toBe(list());
 
       fireEvent.keyDown(list(), { key: "ArrowDown" });
@@ -1226,10 +1229,12 @@ describe("详情：此版本相比上一版本的修改", () => {
       "concept",
       "note",
     ]);
-    const lines = within(section)
-      .getAllByRole("button")
-      .map((button) => (button.textContent ?? "").replace(/\s+/g, " ").trim());
+    // 一条一行：那一行本身（点了摊开）。~~块里的按钮就是那几行~~——作者 11-15 起每一行后面还跟一颗「此项历史 ›」（去单项看这一样），分开数。
+    const lines = [...section.querySelectorAll<HTMLElement>("[data-change-row]")].map((button) =>
+      (button.textContent ?? "").replace(/\s+/g, " ").trim(),
+    );
     expect(lines).toEqual(["第3章 青绫纸· +12 / −3 字", "修改巡夜司· 名字、描述", "删除新笔记"]);
+    expect(within(section).getAllByRole("button", { name: "此项历史 ›" })).toHaveLength(3);
   });
 
   it("一样都没变：「与上一版本没有差别。」", async () => {
@@ -1425,9 +1430,10 @@ describe("和当前比", () => {
     const section = await detailPane().findByRole("region", { name: "还原到此版本后的变化" });
     await waitFor(() => expect(section.querySelectorAll("[data-change-block]")).toHaveLength(3));
     expect(asked(calls, "/history/compare", "current", "a1")).toBe(true);
-    const lines = within(section)
-      .getAllByRole("button")
-      .map((button) => (button.textContent ?? "").replace(/\s+/g, " ").trim());
+    // 只数那几行（每行后面那颗「此项历史 ›」另算，同上一条）。
+    const lines = [...section.querySelectorAll<HTMLElement>("[data-change-row]")].map((button) =>
+      (button.textContent ?? "").replace(/\s+/g, " ").trim(),
+    );
     expect(lines).toEqual([
       "还原后修改第3章 青绫纸· +3 / −12 字",
       "还原后新增旧卡",
