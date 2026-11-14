@@ -120,6 +120,14 @@ import {
 /** 可视区窄于这个宽度就单栏（设计第 2 节）。量的是窗口，不是面板：面板自己的宽是从窗口算出来的。 */
 const SINGLE_COLUMN_BELOW = 760;
 
+/** 筛选那一行的「全部」「删除」「手动保存」：不收缩、不折行、不省略（作者 11-14）。 */
+const FIXED_FILTER_TAB = "shrink-0 whitespace-nowrap";
+/**
+ * 「本章 · 章名」那一颗：占剩下的宽度（`grow`，最多到字的全宽 `max-w-max`），省略号在尾巴上（`truncate`）——省的只是章名。`basis` 是摆得下
+ * 「本章 · …」的宽（12px 字五个字宽 + 左右内边距）：剩下的不到这么宽就整颗换到第二行，「本章」两个字始终看得见。
+ */
+const CHAPTER_FILTER_TAB = "min-w-0 max-w-max grow basis-[calc(5em+1.5rem)] truncate";
+
 function useSingleColumn(): boolean {
   const [single, setSingle] = useState(() => window.innerWidth < SINGLE_COLUMN_BELOW);
   useEffect(() => {
@@ -1503,18 +1511,26 @@ export function HistoryPanel({
               }`}
             >
               <div className="shrink-0 px-4 py-3">
+                {/*
+                  筛选那一行（作者 11-14「上面四个选项卡显示不全」，单子 order-history-tabs-item-filter）：~~四颗都 `min-w-0 truncate`~~——章名一长四颗一起被压，
+                  前三颗成了「全… / 删… / 手动…」。现在「全部」「删除」「手动保存」不收缩、不省略（`FIXED_FILTER_TAB`）；「本章 · 章名」那一颗占剩下的宽度、
+                  只省略章名的尾巴（`CHAPTER_FILTER_TAB`：省略号在尾巴上，「本章 · 」在头上），鼠标停上去看全名。剩下的连「本章 · …」都摆不下（窗口很窄）时
+                  那一颗换到第二行（`flex-wrap`，那一颗的 `basis` 就是「摆得下『本章 · …』」那么宽）。宽度在真浏览器里量（e2e `history-filter-item.spec.ts`）。
+                */}
                 <div
                   role="group"
                   aria-label="筛选"
-                  className="inline-flex max-w-full rounded-lg bg-[#ece5dc] p-0.5"
+                  className="inline-flex max-w-full flex-wrap rounded-lg bg-[#ece5dc] p-0.5"
                 >
                   {filters.map(([id, text]) => (
                     <button
                       key={id}
                       type="button"
                       aria-pressed={filter === id}
+                      data-history-filter={id}
+                      title={id === "chapter" ? text : undefined}
                       onClick={() => changeFilter(id)}
-                      className={`min-w-0 truncate rounded-md px-3 py-1 text-[12px] transition ${
+                      className={`${id === "chapter" ? CHAPTER_FILTER_TAB : FIXED_FILTER_TAB} rounded-md px-3 py-1 text-[12px] transition ${
                         filter === id
                           ? "bg-white text-[#3f3934] shadow-sm"
                           : "text-[#766b60] hover:text-[#3f3934]"

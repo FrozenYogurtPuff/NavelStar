@@ -124,10 +124,37 @@ export const TAKE_BACK_FAILED = "恢复失败：";
 /** 预览就看得出拿不回时那一句的前缀：「无法恢复：{原因}」（同时间线「无法撤回删除：{原因}」）。 */
 export const CANNOT_TAKE_BACK_PREFIX = "无法恢复：";
 
-/** 「此项历史」里每一个版本那一行的状态。 */
-export function itemVersionLine(version: Pick<ItemVersion, "readable" | "presence" | "change">): string {
+type VersionState = Pick<ItemVersion, "readable" | "presence" | "change">;
+
+/**
+ * 「此项历史」只列这一项**有变化**的版本（作者 11-14：「「此项历史」中应该只显示当前条目发生变化的版本，不发生变化的条目直接过滤掉不显示」，单子
+ * order-history-tabs-item-filter）。后端（`backend/history_item.py` `item_history`）照旧一次回全部版本、新的在前，筛在这一侧：
+ * - **不列**：和上一版本一样（`unchanged`，两边都没有也算）；最早那一份里本来就没有这一项（最后一份、`absent`）。
+ * - **照列**：新增 / 修改 / 删除；最早那一份里有它（「最早的版本」，这一项最初的样子）；读不了的那一份，和它上下因此比不了（`change` 为空）的那几行
+ *   ——不知道变没变，宁可列。
+ * 一行都不剩只有一种情形：这一项不在任何一个历史版本里（刚建、还没保存过版本），那时说 `ITEM_HISTORY_EMPTY`。
+ */
+export function changedItemVersions<V extends VersionState>(versions: readonly V[]): V[] {
+  const earliest = versions.length - 1;
+  return versions.filter((version, index) => {
+    if (!version.readable) return true;
+    if (version.change === "unchanged") return false;
+    return !(index === earliest && version.presence === "absent");
+  });
+}
+
+/** 「此项历史」过滤完一行都不剩（`changedItemVersions`）：这一项不在任何一个历史版本里。 */
+export const ITEM_HISTORY_EMPTY = "历史版本中还没有这一项。";
+
+/**
+ * 「此项历史」里每一个版本那一行的状态。`earliest`：这是不是最早的那一份（后端新的在前，最后一份）。
+ * - ~~先看 `presence === "absent"`~~：删掉这一项的那一份里它自然不在，「此版本删除」那一支永远走不到，删除那一行写成「此版本中没有」（过滤以后
+ *   删除那一行要照列、要认得出，单子 order-history-tabs-item-filter）。现在先看 `change`。
+ * - ~~`change` 为空一律「最早的版本」~~：读不了的那一份上下两行 `change` 也为空，那两行不是最早的版本。现在只有最早那一份说「最早的版本」，
+ *   别的说「无法与上一版本比较」。
+ */
+export function itemVersionLine(version: VersionState, earliest: boolean): string {
   if (!version.readable) return "此版本无法读取";
-  if (version.presence === "absent") return "此版本中没有";
   switch (version.change) {
     case "added":
       return "此版本新增";
@@ -138,7 +165,8 @@ export function itemVersionLine(version: Pick<ItemVersion, "readable" | "presenc
     case "unchanged":
       return "与上一版本相同";
     default:
-      return "最早的版本";
+      if (version.presence === "absent") return "此版本中没有";
+      return earliest ? "最早的版本" : "无法与上一版本比较";
   }
 }
 
