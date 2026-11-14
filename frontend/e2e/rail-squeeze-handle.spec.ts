@@ -176,7 +176,8 @@ for (const where of ["世界观", "故事线"] as const) {
     // 焦点挪开（拖的时候按下去，焦点落在那条边上了），从页面开头按 Tab。
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     let reached = false;
-    for (let step = 0; step < 60 && !reached; step += 1) {
+    // ~~60 下~~ 200 下：图标栏十来项、书名那一行、列表栏里整张清单（每行带 ↗ ×）都排在那条边前面（作者 11-14 批的左侧导航）。
+    for (let step = 0; step < 200 && !reached; step += 1) {
       await page.keyboard.press("Tab");
       reached = await page.evaluate(() => document.activeElement?.getAttribute("data-resize-handle") === "left");
     }
@@ -184,7 +185,8 @@ for (const where of ["世界观", "故事线"] as const) {
 
     await page.keyboard.press("ArrowLeft");
     expect(await storedLeft(page)).toBe(420 - 16);
-    expect((await veil(page)).holdsRail, `${where}：窄 16 还该糊着`).toBe(true);
+    // ~~`holdsRail`~~：左栏在列表栏里、不在糊里面，问中间那一格还糊着没有。
+    expect((await veil(page)).count, `${where}：窄 16 还该糊着`).toBeGreaterThan(0);
     await page.keyboard.press("Shift+ArrowLeft");
     await page.keyboard.press("Shift+ArrowLeft");
     expect(await storedLeft(page)).toBe(420 - 16 - 128);

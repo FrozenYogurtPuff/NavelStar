@@ -218,10 +218,15 @@ async function checkArrangement(page: Page, view: View, width: number, where: st
     expect(stacked, `${where}：主列和详情${width < 700 ? "该上下排" : "该并排"}`).toBe(width < 700);
   }
   if (view.name === "时序图") {
-    const select = await box(fit.getByRole("combobox", { name: "故事线" }));
-    const legend = await box(fit.getByText("补间", { exact: true }));
-    const wrapped = legend.y >= select.y + select.height - 1;
-    expect(wrapped, `${where}：工具条${width < 600 ? "该折行" : "该一行"}`).toBe(width < 600);
+    /*
+      ~~600 以下折行（图例掉到选线下拉那一行下面）~~：选线的下拉挪进左栏当图例以后（作者 11-14 批的左侧导航），工具条只剩排法两颗 + 图例三个字，
+      窄了折不折看字多宽、不是一条规矩。剩下的规矩：600 起三格一行（排法在正中）；多窄都不拆字、不出这一块（上面 `overflow` / `outside` / `clipped`）。
+    */
+    if (width >= 600) {
+      const mode = await box(fit.getByRole("button", { name: "计划节点序", exact: true }));
+      const legend = await box(fit.getByText("补间", { exact: true }));
+      expect(legend.y < mode.y + mode.height - 1, `${where}：工具条该一行`).toBe(true);
+    }
   }
   if (view.name === "世界观") {
     const title = await box(fit.getByRole("textbox", { name: "设定标题" }));
@@ -238,11 +243,12 @@ type Layout = { swapped: boolean; width: number };
  * 让出剩下的——1200 时右栏最宽 840，中间最窄 360）。写进程序设置那一份，刷新。
  */
 async function layOut(page: Page, layout: Layout) {
-  const viewport = layout.swapped ? WIDTH : 1200;
+  // 没换：~~窗口 1200~~ 1508——作者 11-14 批的左侧导航，最左边是 68 宽的图标栏 + 240 宽的列表栏（各页左栏都住在里面），中间那一格 = 窗口 − 308 − 右栏。
+  const viewport = layout.swapped ? WIDTH : 1200 + 68 + 240;
   await page.setViewportSize({ width: viewport, height: 900 });
   const settings = layout.swapped
     ? { panesSwapped: true, rightWidthSwapped: layout.width }
-    : { panesSwapped: false, rightWidth: viewport - layout.width };
+    : { panesSwapped: false, rightWidth: 1200 - layout.width };
   await page.evaluate((value) => window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify(value)), settings);
   await page.reload();
 }
@@ -252,7 +258,7 @@ async function checkAt(page: Page, layout: Layout) {
     await open(page, view);
     const where = `${view.name}（${layout.swapped ? "换过去在右边" : "没换在中间"} ${layout.width}）`;
     const seen = await inspectSettled(page, view.name, view.min, where);
-    // 量的是这一块自己：换过去就是那一格的宽，没换是中间那一格减掉这一页自己的左栏。
+    // 量的是这一块自己：换过去就是那一格的宽，没换是中间那一格减掉这一页自己留在那一格里的（只有时间轴两条边线）。
     const expected = layout.swapped ? layout.width : layout.width - view.rail;
     expect(Math.abs(seen.width - expected), `${where}：那一块 ${seen.width}，该是 ${expected}`).toBeLessThanOrEqual(3);
     // 不管糊没糊，页面和那一块往上的每一层都不横滚。
@@ -376,7 +382,8 @@ test("故事计划页换过去、把右边那一格拖到 480：详情排到主�
   // 左栏照常点得动：点「北衙旧案」那颗胶囊（~~「1 沈砚入巡夜司」那一行~~），右边（糊着）那一块只画这一条线。糊着的那一块 inert，读屏
   // 树里没有它，按 DOM 认。
   expect(await lines.evaluate((el) => el.closest("[inert]") === null)).toBe(true);
-  await lines.getByRole("button", { name: /^北衙旧案\s*\d*$/ }).click();
+  // 线那一行的名字后面跟着「N 个节点」（作者 11-14 批的左侧导航，列表栏骨架）。
+  await lines.getByRole("button", { name: /^北衙旧案\s*\d*( \d+ 个节点)?$/ }).click();
   await expect(fit.locator('section[aria-label="北衙旧案"]')).toHaveCount(1);
   await expect(fit.locator('section[aria-label="主线"]')).toHaveCount(0);
   await shoot(page, "糊着-故事线-280.png");
@@ -395,7 +402,7 @@ test("故事计划页换过去、把右边那一格拖到 480：详情排到主�
 
 test("时序图拖窄：图在自己的滚动区里横着滚得动，页面不横滚；工具条折行，每颗按钮都在", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "时序图", exact: true }).click();
+  await railItem(page, "时序图").click();
   const grip = await box(line(page));
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 4);
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2, { steps: 4 });
@@ -426,14 +433,18 @@ test("时序图拖窄：图在自己的滚动区里横着滚得动，页面不�
   expect(await page.evaluate(() => document.documentElement.scrollLeft)).toBe(0);
   expect(chartBox.width).toBeLessThanOrEqual(400);
 
-  // 工具条折行：图例掉到线和排法那一行下面；两种排法的按钮一个字都没拆开。
-  const select = await box(fit.getByRole("combobox", { name: "故事线" }));
-  const legend = await box(fit.getByText("补间", { exact: true }));
-  expect(legend.y).toBeGreaterThanOrEqual(select.y + select.height - 1);
+  // 工具条：~~折行：图例掉到线和排法那一行下面~~（选线的下拉挪进左栏当图例以后——作者 11-14 批的左侧导航——折不折看字多宽）；两种排法的按钮、
+  // 图例三个字一个字都没拆开，都在这一块里。
+  const block = await box(fit);
   for (const mode of ["计划节点序", "全书章序"]) {
     const button = fit.getByRole("button", { name: mode, exact: true });
     const at = await box(button);
     expect(at.height, mode).toBeLessThan(44);
-    expect(right(at), mode).toBeLessThanOrEqual(WIDTH);
+    expect(right(at), mode).toBeLessThanOrEqual(right(block) + 0.5);
+  }
+  for (const word of ["声明", "继承", "补间"]) {
+    const at = await box(fit.getByText(word, { exact: true }));
+    expect(at.height, word).toBeLessThan(24);
+    expect(right(at), word).toBeLessThanOrEqual(right(block) + 0.5);
   }
 });

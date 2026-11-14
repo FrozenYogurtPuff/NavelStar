@@ -169,8 +169,9 @@ test("世界观换过位置：右边那一格滚下去超过一屏再挤窄 → 
   /*
     「沈砚」那张卡的描述写长一截（真写进这份临时包，同作者打进去的一样）：世界观主体不再为浮着的输入框垫那一截（作者 11-14（单子 order-collab-layout-abcf · A）），原来那张卡
     在 340 宽时差 35px 滚不过一屏，下面「滚过一整格高」那个前提立不住。~~窗口调矮~~：换过位置时右边那一格的高跟着窗口反着变，调矮更滚不动。
+    ~~24 句~~ 36 句：作者 11-14 批的左侧导航拆了 68 高的顶栏，那一格高了 69，24 句时差 85px（量到滚得到 555、一格高 640）。
   */
-  const long = Array.from({ length: 24 }, (_, index) => `第${index + 1}句：沈砚在巡夜司值夜，记下廊下的每一个脚步。`).join("");
+  const long = Array.from({ length: 36 }, (_, index) => `第${index + 1}句：沈砚在巡夜司值夜，记下廊下的每一个脚步。`).join("");
   const put = await fetch(`${world.backendBase}/cards/concept/k1/text`, {
     method: "PUT",
     headers: { "content-type": "application/json" },

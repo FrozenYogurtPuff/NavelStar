@@ -294,8 +294,10 @@ test("换过位置：在世界观总览、单编各拖一次，宽度照样共�
   await page.screenshot({ path: resolve(SHOTS, "2-swapped-世界观总览-250.png"), animations: "disabled" });
 });
 
-test("没换位置：总览滚下去一截再拖——拖动边在看得见的那一截上抓得到，拖的时候跟着鼠标，宽度照样变，滚动位置不动", async ({ page }) => {
-  // 矮一点的窗口、协作栏拖宽到 700（设定卡那一块窄、卡长），「沈砚」那张卡挂着两条关系；清单用搜索筛到只剩「沈砚」那几行（短）。滚到底时
+test("没换位置：设定卡那一栏滚下去一截再拖——清单和拖动边不跟着滚走，拖的时候跟着鼠标，宽度照样变，滚动位置不动", async ({ page }) => {
+  // ~~总览滚下去、清单整个滚到视口上面去，拖动边在看得见的那一截上抓得到~~——作者 11-14 批的左侧导航：清单住在常驻的列表栏里，不再和设定卡一起在
+  // `world-list-scroll` 里滚；这一条改问「设定卡那一栏滚下去，清单和拖动边都不跟着走」。下面原来的布置（矮窗口、协作栏 700、筛到「沈砚」）照旧。
+  // 原来的说法：矮一点的窗口、协作栏拖宽到 700（设定卡那一块窄、卡长），「沈砚」那张卡挂着两条关系；清单用搜索筛到只剩「沈砚」那几行（短）。滚到底时
   // 清单整个在视口上面、看得见的那一截里只有设定卡——拖动边要是只和清单一样高（那一栏没撑满那一行），这时就抓不到。~~滚到六成~~：清单
   // 比滚过的那一截长，还露着一截，这一条没撑满也照样绿（刀 K5 量出来的）。
   await page.setViewportSize({ width: 1440, height: 640 });
@@ -326,20 +328,18 @@ test("没换位置：总览滚下去一截再拖——拖动边在看得见的�
     if (el.scrollTop !== from) await scrolled;
     return { top: el.scrollTop, height: el.clientHeight, range: el.scrollHeight - el.clientHeight };
   });
-  expect(before.top, `总览滚不动：${JSON.stringify(before)}`).toBeGreaterThan(200);
-  // 清单整个滚到视口上面去了（书改了、卡变短，会红在这一句，不会悄悄变成「清单还露着、没撑满也绿」）。
-  const listBottom = await page.locator("[data-world-list]").evaluate((el) => el.getBoundingClientRect().bottom);
-  const scrollerTop = (await box(scroller)).y;
-  expect(listBottom, "清单还露在视口里，滚得不够").toBeLessThan(scrollerTop);
-  // 拖动边就是这一栏看得见的那一截那么高：从外面那一层（滚动区）的顶到底。~~比视口高、顶上那一截滚到视口外面~~：10-12 返修起它挂在糊外面
-  // 那一层（`src/variants/LeftRail.tsx`「拖动边不在这一栏里面」），按量出来的看得见的那一截摆。
+  expect(before.top, `设定卡那一栏滚不动：${JSON.stringify(before)}`).toBeGreaterThan(200);
+  // ~~清单整个滚到视口上面去了~~：清单的顶还在列表栏里看得见的那一截上（没跟着设定卡滚走）。
+  const column = await box(page.locator("[data-list-column]"));
+  const listTop = await page.locator("[data-world-list]").evaluate((el) => el.getBoundingClientRect().top);
+  expect(listTop >= column.y && listTop < column.y + column.height, `清单跟着设定卡滚走了：${listTop}`).toBe(true);
+  // 拖动边从列表栏的顶到底（~~从外面那一层（滚动区）的顶到底，按量出来的看得见的那一截摆~~）。
   const edge0 = await box(handle(page));
-  const area = await box(scroller);
-  expect(Math.abs(edge0.y - area.y), "拖动边的顶不在滚动区的顶上").toBeLessThanOrEqual(1);
-  expect(Math.abs(edge0.y + edge0.height - (area.y + area.height)), "拖动边的底不在滚动区的底上").toBeLessThanOrEqual(1);
+  expect(Math.abs(edge0.y - column.y), "拖动边的顶不在列表栏的顶上").toBeLessThanOrEqual(1);
+  expect(Math.abs(edge0.y + edge0.height - (column.y + column.height)), "拖动边的底不在列表栏的底上").toBeLessThanOrEqual(1);
 
   const start = await railWidth(page);
-  expect(start).toBe(232);
+  expect(start).toBe(240);
   const { x, y } = await grabPoint(page);
   await page.mouse.move(x, y);
   await page.mouse.down();
@@ -431,7 +431,7 @@ for (const swapped of [false, true]) {
   });
 }
 
-test("关系那一行：缺省 232、最窄 180、340——两头全名都看得见、没截，和箭头、分类标签、↗ × 两两不相交；放不下就折行，340 时照旧一行。四个字的分类标签在 180 也不压 ↗ ×", async ({ page }) => {
+test("关系那一行：缺省 240、最窄 180、340——两头全名都看得见、没截，和箭头、分类标签、↗ × 两两不相交；放不下就折行，340 时照旧一行。四个字的分类标签在 180 也不压 ↗ ×", async ({ page }) => {
   test.setTimeout(180_000);
   await mkdir(FIX1_SHOTS, { recursive: true });
   // 给「沈砚 —怀疑→ 程录事」那一行挂上分类标签（样例书里关系都没分类，不挂就量不到「和标签不相交」）。
@@ -441,7 +441,8 @@ test("关系那一行：缺省 232、最窄 180、340——两头全名都看得
   expect((await page.request.patch(`${world.baseURL}/api/concepts/k4`, { data: { type: "组织机构" } })).ok()).toBe(true);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
-  for (const width of [232, RAIL_MIN, 340]) {
+  // ~~232~~ 240：作者 11-14 批的左侧导航，缺省 240（存着没记号的 232 会被读成 240——旧缺省迁移，`appearance.ts`）。
+  for (const width of [240, RAIL_MIN, 340]) {
     await setStored(page, { leftWidth: width });
     await go(page, "世界观总览");
     await page.getByRole("tab", { name: "卡片", exact: true }).click();
@@ -519,14 +520,14 @@ test("关系那一行：缺省 232、最窄 180、340——两头全名都看得
       }
     }
     expect(rightOf(conceptParts[1][1]), `${width} 宽，k4：分类标签伸出那一行的字那一格`).toBeLessThanOrEqual(rightOf(textCell) + 0.5);
-    if ((await rows.count()) > 0 && width === 232) {
+    if ((await rows.count()) > 0 && width === 240) {
       await rows.first().hover();
       const railBox = await box(rail(page));
       const listTop = (await box(rows.first())).y;
       await page.screenshot({
         path: resolve(FIX1_SHOTS, "3-relation-rows-232.png"),
         animations: "disabled",
-        clip: { x: 0, y: Math.max(0, listTop - 160), width: railBox.width + 40, height: 420 },
+        clip: { x: 0, y: Math.max(0, listTop - 160), width: rightOf(railBox) + 40, height: 420 },
       });
     }
   }

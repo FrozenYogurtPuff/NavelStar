@@ -140,7 +140,8 @@ test("创作页：指到分界线出交换按钮，点了协作栏换到中间�
   await expect(manuscript).toBeVisible();
 
   // 起点：协作栏在右边、默认宽（~~316~~ 400），正文那一列在中间。按钮平时看不见、不挡指针。
-  const tree = await box(page.getByRole("complementary").first());
+  // 左边那一栏量列表栏那一整栏（作者 11-14 批的左侧导航：各页左栏住在常驻的列表栏里，里面那个 `aside` 比它窄 1px——栏右边那条线；栏从图标栏 68 右边起）。
+  const tree = await box(page.locator("[data-list-column]"));
   const before = { side: await box(collab(page)), column: await box(writeColumn(page)) };
   expect(Math.round(before.side.width)).toBe(DEFAULT_RIGHT);
   expect(Math.round(right(before.side))).toBe(WIDTH);
@@ -173,7 +174,7 @@ test("创作页：指到分界线出交换按钮，点了协作栏换到中间�
   expect(Math.round(right(swapped.column))).toBe(WIDTH);
   expect(Math.round(swapped.column.width)).toBe(SWAPPED);
   expect((await stored(page)).rightWidthSwapped ?? null).toBeNull();
-  expect(Math.round(swapped.side.width)).toBe(WIDTH - Math.round(tree.width) - SWAPPED);
+  expect(Math.round(swapped.side.width)).toBe(WIDTH - Math.round(right(tree)) - SWAPPED);
   // 线跟着右边那一格挪到了新位置；按钮说的是「换回去」。
   // （热区 9px 骑在协作栏右边线上，中心和右边那一格的左边差那 1px 边线。）
   const lineNow = await box(line(page));
@@ -268,14 +269,15 @@ test("故事计划页：换过去，各视图自己的左栏留在最左边，�
   await swapButton(page).click();
   await expect.poll(async () => (await stored(page)).panesSwapped).toBe(true);
 
-  // 故事线：那条左栏 ~~208~~ 232（~~272~~：2026-10-06 换成大纲，左栏只剩线胶囊；10-12 起和创作页章树共用 `leftWidth`，缺省 232）宽贴着
-  // 窗口左边，协作栏从它右沿铺到右边那一格，右边那一格 720 宽贴着窗口右边。
-  const rail = await box(lines);
+  // 故事线：那条左栏 ~~208~~ ~~232~~ 240（~~272~~：2026-10-06 换成大纲，左栏只剩线胶囊；10-12 起和创作页章树共用 `leftWidth`，缺省 240）宽贴着
+  // ~~窗口左边~~ 图标栏右边（作者 11-14 批的左侧导航），协作栏从它右沿铺到右边那一格，右边那一格 720 宽贴着窗口右边。
+  // 量列表栏那一整栏（作者 11-14 批的左侧导航：线的清单住在常驻的列表栏里，从图标栏 68 右边起、缺省 240）。
+  const rail = await box(page.locator("[data-list-column]"));
   const side = await box(collab(page));
   const center = page.locator('[data-swap-cell="center"]');
   const body = await box(center);
-  expect(Math.round(rail.x)).toBe(0);
-  expect(Math.round(rail.width)).toBe(232);
+  expect(Math.round(rail.x)).toBe(68);
+  expect(Math.round(rail.width)).toBe(240);
   expect(Math.round(side.x)).toBe(Math.round(right(rail)));
   expect(Math.round(right(side))).toBe(Math.round(body.x));
   expect(Math.round(right(body))).toBe(WIDTH);
@@ -325,12 +327,13 @@ test("世界观页：换过去，清单留在最左边，协作栏在中间，�
   await swapButton(page).click();
   await expect.poll(async () => (await stored(page)).panesSwapped).toBe(true);
 
-  const list = await box(page.locator('[data-swap-cell="rail"]'));
+  // 量列表栏那一整栏（作者 11-14 批的左侧导航：清单住在常驻的列表栏里，从图标栏 68 右边起、缺省 240）。
+  const list = await box(page.locator("[data-list-column]"));
   const side = await box(collab(page));
   const body = await box(page.locator('[data-swap-cell="center"]'));
-  expect(Math.round(list.x)).toBe(0);
-  // ~~340~~：10-12 起世界观清单和别的页左栏共用 `leftWidth`（作者：「世界观的页面也这样改下啊」），这里没设过，是缺省 232。
-  expect(Math.round(list.width)).toBe(232);
+  expect(Math.round(list.x)).toBe(68);
+  // ~~340~~：10-12 起世界观清单和别的页左栏共用 `leftWidth`（作者：「世界观的页面也这样改下啊」），这里没设过，是缺省 ~~232~~ 240。
+  expect(Math.round(list.width)).toBe(240);
   expect(Math.round(side.x)).toBe(Math.round(right(list)));
   expect(Math.round(right(side))).toBe(Math.round(body.x));
   expect(Math.round(right(body))).toBe(WIDTH);
@@ -369,7 +372,8 @@ test("协作栏换到中间照常用：进一段对话、展开提议卡、滚�
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
   // 协作栏在中间那一大块。
-  const tree = await box(page.getByRole("complementary").first());
+  // 左边那一栏量列表栏那一整栏（作者 11-14 批的左侧导航：各页左栏住在常驻的列表栏里，里面那个 `aside` 比它窄 1px——栏右边那条线；栏从图标栏 68 右边起）。
+  const tree = await box(page.locator("[data-list-column]"));
   const side = await box(collab(page));
   expect(Math.round(side.x)).toBe(Math.round(right(tree)));
   expect(Math.round(right(side))).toBe(Math.round((await box(writeColumn(page))).x));
@@ -425,7 +429,8 @@ test("右栏拖到 70% 停住；中间那一格挤小了糊上、点不动、内
   await manuscript.click({ position: { x: 80, y: 40 } });
   await manuscript.pressSequentially("风起");
   await expect(saveStatus(page)).toHaveText("已保存");
-  const tree = await box(page.getByRole("complementary").first());
+  // 左边那一栏量列表栏那一整栏（作者 11-14 批的左侧导航：各页左栏住在常驻的列表栏里，里面那个 `aside` 比它窄 1px——栏右边那条线；栏从图标栏 68 右边起）。
+  const tree = await box(page.locator("[data-list-column]"));
   const column = writeColumn(page);
   const veil = async (locator: Locator) =>
     locator.evaluate((el) => ({ filter: getComputedStyle(el).filter, inert: el.hasAttribute("inert") }));
@@ -454,8 +459,8 @@ test("右栏拖到 70% 停住；中间那一格挤小了糊上、点不动、内
   expect((await stored(page)).rightWidth).toBe(1008);
   expect(Math.round((await box(collab(page))).width)).toBe(1008);
 
-  // 中间只剩 1440 − 232 − 1008 = 200，窄过 520：糊上、inert，里面刚打的字还在。
-  expect(Math.round((await box(column)).width)).toBe(WIDTH - Math.round(tree.width) - 1008);
+  // 中间只剩 1440 − 68（图标栏）− 240（列表栏）− 1008 = 124，窄过 520：糊上、inert，里面刚打的字还在。
+  expect(Math.round((await box(column)).width)).toBe(WIDTH - Math.round(right(tree)) - 1008);
   const squeezed = await veil(column);
   expect(squeezed.filter).toContain("blur(");
   expect(squeezed.inert).toBe(true);
@@ -473,7 +478,7 @@ test("右栏拖到 70% 停住；中间那一格挤小了糊上、点不动、内
   await page.mouse.move(700, 450);
   await shoot(page, "5-center-squeezed-blur.png");
 
-  // 拉回来：右栏 1008 − 700 = 308，中间 900：模糊没了、不 inert；点进去打字，存下去。
+  // 拉回来：右栏 1008 − 700 = 308，中间 ~~900~~ 824：模糊没了、不 inert；点进去打字，存下去。
   await dragLine(page, 700);
   await expect.poll(async () => (await stored(page)).rightWidth).toBe(308);
   const clear = await veil(column);
@@ -486,7 +491,7 @@ test("右栏拖到 70% 停住；中间那一格挤小了糊上、点不动、内
   await expect.poll(() => readChapterTextFromDisk(world.packagePath, "青绫纸")).toContain("云涌");
   expect(readChapterTextFromDisk(world.packagePath, "青绫纸")).toContain("风起");
 
-  // 换过位置：右边那一格是正文，拉到 70%，中间的协作栏被挤到 200 < 260，糊上；拉回来恢复。
+  // 换过位置：右边那一格是正文，拉到 70%，中间的协作栏被挤到 ~~200~~ 124 < 260，糊上；拉回来恢复。
   await hoverLineMiddle(page);
   await swapButton(page).click();
   await expect.poll(async () => (await stored(page)).panesSwapped).toBe(true);

@@ -92,7 +92,7 @@ test("空书 + 新添一卷（带长卷纲）：快速道有绿色新卷、总�
   ]);
   await enterLive(page, 1);
 
-  // —— 落到故事计划 → 大纲：快速道出来了，第一颗就是那颗绿影胶囊 ——
+  // —— 落到故事计划 → 大纲：快速道出来了，第一处就是新卷那一组的绿影标题（~~那颗绿影胶囊~~：作者 11-14 批的左侧导航，卷胶囊那一行并进了分组标题）——
   const lane = page.getByRole("complementary", { name: "卷与章" });
   await expect(lane).toBeVisible();
   await expect(lane.locator(`[data-live-ghost="${VOLUME_TITLE}"]`).first()).toContainText("提议新增");
@@ -121,11 +121,13 @@ test("空书 + 新添一卷（带长卷纲）：快速道有绿色新卷、总�
   expectStacked(await topsOf(preview, ["不肯按剧本退场", "抢了主角的台词", "观众第一次记住"]));
   await shoot(page, "2-empty-book-new-volume-document.png");
 
-  // —— 退出 live：单编收起，快速道没了，空书原样，盘上一卷都没有 ——
+  // —— 退出 live：单编收起，绿影没了，空书原样，盘上一卷都没有 ——
+  // ~~快速道没了~~：作者 11-14 批的左侧导航，列表栏七页一个骨架，空书的大纲左栏也画（页头「大纲 ＋新增卷」+「还没有卷和章。」）。
   await page.getByRole("button", { name: "退出 live mode" }).first().click();
   await expect(doc).toHaveCount(0);
   await expect(page.locator("[data-live-new]")).toHaveCount(0);
-  await expect(page.getByRole("complementary", { name: "卷与章" })).toHaveCount(0);
+  await expect(page.getByRole("complementary", { name: "卷与章" }).locator("[data-live-ghost]")).toHaveCount(0);
+  await expect(page.getByRole("complementary", { name: "卷与章" })).toContainText("还没有卷和章。");
   const work = (await (await fetch(`${world.backendBase}/work`)).json()) as { volumes: unknown[]; chapters: unknown[] };
   expect(work.volumes).toEqual([]);
   expect(work.chapters).toEqual([]);
@@ -221,6 +223,8 @@ test("空卷 + 新添一章（带章纲）：创作页那一卷底下一行绿�
   作者 10-05 看了上面那一套合进 main 之后：「侧边栏现在会显示两条一模一样的新增」——快速道上面一颗绿胶囊，下面那棵按卷分的树里
   ~~又一条胶囊样的绿影~~。改成照真卷的样子：上面一颗胶囊，树里一个分组标题（绿底、「提议新增」、章数 0、「还没有章。」），点标题 /
   胶囊进只读单编。截图放 `.tmp/rail-ghost-dup/`：空书、有卷的书各一张。
+  作者 11-14 批的左侧导航（单子 order-left-rail，列表栏七页一个骨架）：大纲左栏顶上那一行卷胶囊并进了各卷的分组标题（标题带「N 章」），
+  ~~上面一颗胶囊~~——新卷只剩树里那一个分组标题，一处，照样不重复。
 */
 const RAIL_SHOTS = resolve(HERE, "../../.tmp/rail-ghost-dup");
 
@@ -230,13 +234,11 @@ async function shootRail(page: Page, name: string) {
   await page.screenshot({ path: resolve(RAIL_SHOTS, name), animations: "disabled" });
 }
 
-/** 快速道里画这一卷的那几处：恰好一颗胶囊（`rounded-full`）、一个分组标题（在 `data-live-ghost-group` 那一组里）。 */
-async function expectOneCapsuleOneHeading(page: Page, title: string) {
+/** 快速道里画这一卷的那几处：恰好一处——分组标题（在 `data-live-ghost-group` 那一组里）；~~一颗胶囊（`rounded-full`）~~（胶囊那一行没了）。 */
+async function expectOneHeading(page: Page, title: string) {
   const lane = page.getByRole("complementary", { name: "卷与章" });
   const marks = lane.locator(`[data-live-ghost="${title}"]`);
-  await expect(marks).toHaveCount(2);
-  const classes = await marks.evaluateAll((all) => all.map((one) => one.className));
-  expect(classes.filter((one) => one.includes("rounded-full"))).toHaveLength(1);
+  await expect(marks).toHaveCount(1);
   const heading = lane.locator(`[data-live-ghost-group="${title}"] [data-live-ghost="${title}"]`);
   await expect(heading).toHaveCount(1);
   expect(await heading.evaluate((node) => node.className.includes("rounded-full"))).toBe(false);
@@ -245,7 +247,7 @@ async function expectOneCapsuleOneHeading(page: Page, title: string) {
   return heading;
 }
 
-test("快速道：空书上新添的那一卷是一颗胶囊 + 一个分组标题（不是两颗一样的），点标题进只读单编；退出 live 两处都没了", async ({
+test("快速道：空书上新添的那一卷是一个分组标题（~~一颗胶囊 +~~ 不重复），点标题进只读单编；退出 live 没了", async ({
   page,
   world,
 }) => {
@@ -256,7 +258,7 @@ test("快速道：空书上新添的那一卷是一颗胶囊 + 一个分组标�
     },
   ]);
   await enterLive(page, 1);
-  const heading = await expectOneCapsuleOneHeading(page, VOLUME_TITLE);
+  const heading = await expectOneHeading(page, VOLUME_TITLE);
   await shootRail(page, "1-empty-book.png");
 
   await heading.getByRole("button", { name: VOLUME_TITLE, exact: true }).click();
@@ -269,7 +271,7 @@ test("快速道：空书上新添的那一卷是一颗胶囊 + 一个分组标�
   await expect(page.locator("[data-live-ghost-group]")).toHaveCount(0);
 });
 
-test("快速道：有卷的书、新卷排在第二卷后面——分组标题紧跟在第二卷那一组后面，胶囊一颗", async ({ page, world }) => {
+test("快速道：有卷的书、新卷排在第二卷后面——分组标题紧跟在第二卷那一组后面，只这一处（~~胶囊一颗~~）", async ({ page, world }) => {
   const volumes = [
     { id: "01M3TNMY2N3FBYJEHS6M3VQX11", title: "第一卷 · 开播" },
     { id: "01M3TNMY2N3FBYJEHS6M3VQX12", title: "第二卷 · 收视" },
@@ -295,7 +297,7 @@ test("快速道：有卷的书、新卷排在第二卷后面——分组标题�
   await expect(panel.page().getByText("待处理 1 条")).toBeVisible({ timeout: 60_000 });
   await panel.page().getByRole("button", { name: "进入 live mode" }).click();
 
-  await expectOneCapsuleOneHeading(page, VOLUME_TITLE);
+  await expectOneHeading(page, VOLUME_TITLE);
   const lane = page.getByRole("complementary", { name: "卷与章" });
   const previous = lane.locator(`[data-live-ghost-group="${VOLUME_TITLE}"]`).locator("xpath=preceding-sibling::section[1]");
   await expect(previous).toContainText(volumes[1].title);

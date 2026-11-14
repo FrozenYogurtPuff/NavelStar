@@ -545,10 +545,11 @@ export function ChronologySurface() {
         一行、图例另起一行，再窄排法也另起一行。每颗按钮、每个图例的字都不拆开（`whitespace-nowrap`），宁可整颗换行。
       */}
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-[#e2d9cf] px-4 py-3 @min-[600px]:grid @min-[600px]:grid-cols-[1fr_auto_1fr] @min-[600px]:gap-4 @min-[600px]:px-6">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="hidden @min-[600px]:block">
           {/*
             ~~选线的下拉（色点 +「主线 ▾」）~~——作者 11-14 批的左侧导航：「时序图左栏按你说的，放线清单当图例」，左栏那张线的清单
-            （`ChronologyLegend`）点哪条图上就显示哪条，代替这个下拉。这一格留着空，排法那两颗照旧在正中。
+            （`ChronologyLegend`）点哪条图上就显示哪条，代替这个下拉。这一格留着空，排法那两颗照旧在正中；窄了（折行的那一种排法）不画，
+            不然它在排法前面白占一道缝。
           */}
         </div>
 
