@@ -399,6 +399,8 @@ test("章名被截断时，那一行右边没有剩下的空间", async ({ page 
       // 行自己的内容右沿（去掉它的右内边距）。
       contentRight: Math.round(lineBox.right - Number.parseFloat(style.paddingRight)),
       buttonRight: Math.round(button.getBoundingClientRect().right),
+      // 不取整的两条右沿：列表栏从 68（图标栏宽）起、栏宽 240 时行的右沿落在半个像素上，两边各自取整会差出 1（作者 11-14 批的左侧导航之后量到 293 / 292）。
+      exact: { content: lineBox.right - Number.parseFloat(style.paddingRight), button: button.getBoundingClientRect().right },
     };
   }, "爱吃瓜的大西瓜");
 
@@ -415,8 +417,8 @@ test("章名被截断时，那一行右边没有剩下的空间", async ({ page 
    */
   expect(seen.contentRight - seen.countRight).toBeLessThan(seen.fontSize);
 
-  // 那颗按钮一直铺到行的内容右沿：↗ × 那一摞叠在它上面，不再从它身上切走 24px。
-  expect(seen.buttonRight).toBe(seen.contentRight);
+  // 那颗按钮一直铺到行的内容右沿：↗ × 那一摞叠在它上面，不再从它身上切走 24px。~~`buttonRight` 等于 `contentRight`（各自取整）~~：比不取整的，差不过半个像素。
+  expect(Math.abs(seen.exact.button - seen.exact.content), JSON.stringify(seen.exact)).toBeLessThanOrEqual(0.5);
 });
 
 /**

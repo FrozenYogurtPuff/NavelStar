@@ -339,8 +339,9 @@ test("大纲节点标题：不认 field-sizing 时（注入样式压成 fixed）
   // 窄到 117，宽一点的窗口里它不跟着变，两枚小签占着位置~~）：折的行多了，框跟着长、照样整条看得见（字没变，靠 `ResizeObserver` 看着宽度重写）。
   const before = now.clientHeight;
   const wide = await titleField(page, "2").evaluate((node) => node.clientWidth);
-  // ~~760~~ 844：右栏缺省 11-14 起宽了 84（316 → 400，作者，单子 order-collab-layout-abcf · A），窗口跟着宽 84，大纲那一格和原来 760 时一样宽。
-  await page.setViewportSize({ width: 844, height: 900 });
+  // ~~760~~ ~~844~~ 920：右栏缺省 11-14 起宽了 84（316 → 400，作者，单子 order-collab-layout-abcf · A）；作者 11-14 批的左侧导航又在最左边加了一条
+  // 68 宽的图标栏、左栏缺省 232 → 240（多 8）——窗口跟着宽 84 + 76，大纲那一格和原来 760 时一样宽。
+  await page.setViewportSize({ width: 920, height: 900 });
   await expect.poll(() => titleField(page, "2").evaluate((node) => node.clientWidth)).toBeLessThan(wide);
   await expect.poll(async () => (await titleBox(page, "2")).clientHeight).toBeGreaterThan(before);
   now = await titleBox(page, "2");

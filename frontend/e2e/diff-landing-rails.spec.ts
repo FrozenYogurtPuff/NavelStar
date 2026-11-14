@@ -137,7 +137,8 @@ test("章树（拆章）：作者停在树的下面一截，点「拆章」那�
 });
 
 test("章树（节拍）：作者停在树的下面一截，点「删一拍」那条提议——树落回第 3 章第一拍那一行", async ({ page, world }) => {
-  await page.setViewportSize({ width: 1440, height: 700 });
+  // ~~700~~ 630：作者 11-14 批的左侧导航拆了 68 高的顶栏，章树高了 69，700 时滚到底那一拍还看得见，问不出落没落。窗口高只是这个前提要的。
+  await page.setViewportSize({ width: 1440, height: 630 });
   await proposeToolRounds(world, { threadId: "e2e-rails-beat", chapterId: "c3", rounds: [[BEAT_REMOVE]] });
   const sidebar = await openRound(page);
   const tree = chapterTree(page);

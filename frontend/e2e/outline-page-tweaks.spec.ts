@@ -61,7 +61,11 @@ test("顶上那一条抬头没了；「显示全部节拍」缺省不勾、只�
   // —— 1. 抬头没了：这一格里没有「大纲」两个字、没有全书字数；最上面直接是快速道那一行 ——
   await expect(surface(page).getByText("大纲", { exact: true })).toHaveCount(0);
   await expect(surface(page).getByText(/^\d+ 字$/)).toHaveCount(0);
-  expect(await surface(page).evaluate((el) => el.firstElementChild?.querySelector('aside[aria-label="卷与章"]') !== null)).toBe(true);
+  /*
+    ~~这一格最上面直接是「卷与章」那条快速道~~：作者 11-14 批的左侧导航把它挪进常驻的列表栏（列表栏顶上「大纲 ＋新增卷」那一行是七页同一个骨架的
+    页头，单子 order-left-rail；全书字数没回来）。这一格里照旧没有抬头（上面两句）。
+  */
+  await expect(page.locator('[data-list-column] aside[aria-label="卷与章"]')).toHaveCount(1);
   await shoot(page, "1-no-header.png");
 
   // —— 2. 缺省不勾：章树、章卡里只列当前章（第 3 章）那三拍 ——

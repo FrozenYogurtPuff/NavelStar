@@ -126,7 +126,11 @@ export function useLandOnReveal(
       const mark = box === null ? null : findRef.current(box);
       if (box !== null && mark !== null && mark.getBoundingClientRect().height > 0) {
         handled.current = token;
-        landOn(mark, box);
+        /*
+          `find` 可能从 `root` 外面找回来一块：左栏 portal 进常驻的列表栏以后（作者 11-14 批的左侧导航），世界观页清单里那一行不在这一页
+          那一层里。那就落到列表栏为止——`stop` 不是它的祖先，一路往上会把外面每一层都当成「`stop` 以内」。
+        */
+        landOn(mark, box.contains(mark) ? box : (mark.closest<HTMLElement>("[data-list-column]") ?? box));
         return;
       }
       if (waited >= LANDING_WAIT_FRAMES) {

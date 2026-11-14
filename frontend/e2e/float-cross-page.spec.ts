@@ -76,20 +76,22 @@ async function openFromDirectory(win: Locator, key: string) {
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 
 /**
- * 按钮没拖过时：窗口左下角，离左边、离底各 24px（~~在这一页左栏右边 24px，不压左栏~~，作者 10-11 挪到左栏的左下角），不压底部协作栏，
- * 整个在窗口里。这三页在 1440 × 900 下左下角都没有要让开的东西。
+ * 按钮在图标栏下面那一组里（作者 11-14 批的左侧导航：「浮窗」是图标栏的一项、不能拖）——~~没拖过时窗口左下角，离左边、离底各 24px
+ * （~~在这一页左栏右边 24px，不压左栏~~，作者 10-11 挪到左栏的左下角）~~。整个在图标栏里、不压列表栏和输入框，整个在窗口里。
  */
 async function launcherSitsClear(page: Page) {
   const button = await box(launcher(page));
   const viewport = page.viewportSize()!;
-  expect(Math.round(button.x)).toBe(24);
-  expect(Math.round(viewport.height - (button.y + button.height))).toBe(24);
+  const rail = await box(page.locator("[data-icon-rail]"));
+  expect(button.x >= rail.x - 0.5 && button.x + button.width <= rail.x + rail.width + 0.5, "浮窗按钮不在图标栏里（横着）").toBe(true);
+  expect(button.y >= rail.y - 0.5 && button.y + button.height <= rail.y + rail.height + 0.5, "浮窗按钮不在图标栏里（竖着）").toBe(true);
+  expect(overlaps(button, await box(page.locator("[data-list-column]")))).toBe(false);
   const composer = page.getByRole("textbox", { name: "对这一章说点什么" });
   if (await composer.isVisible()) expect(overlaps(button, await box(composer))).toBe(false);
   expect(button.x >= 0 && button.y >= 0 && button.x + button.width <= viewport.width && button.y + button.height <= viewport.height).toBe(true);
 }
 
-test("跨页：创作页开卡 → 世界观页窗口和卡都在（原处）→ 世界观页再开一张 → 故事计划、创作页两张都在；各页按钮在窗口左下角；书架上没有", async ({
+test("跨页：创作页开卡 → 世界观页窗口和卡都在（原处）→ 世界观页再开一张 → 故事计划、创作页两张都在；各页按钮在图标栏里；书架上没有", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });

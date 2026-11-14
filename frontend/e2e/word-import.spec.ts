@@ -43,8 +43,9 @@ test("选一份 docx：预览认出卷和章，导进来之后章在目录里", 
 
   // 目录里：两卷，三章按顺序编号（导完跳到新进来的第一章，创作页左边就是目录）。目录那一行的名字是「▼ 1 青绫纸 93」这样
   // 的——前面那个记号跟着展开 / 收起变，后面是字数，所以只钉「序号 + 章名」。
+  // 卷那一行的折叠按钮：~~名字就是卷名（exact）~~——作者 11-14 批的左侧导航，卷名后面跟着「N 章」（骨架的分组标题带条数），按卷名那一截找。
   for (const volume of ["雨夜", "火起"]) {
-    await expect(page.getByRole("button", { name: volume, exact: true })).toBeVisible();
+    await expect(page.locator("[data-tree-head] button[aria-expanded]", { hasText: volume })).toBeVisible();
   }
   for (const [index, title] of ["青绫纸", "逃（上）", "逃（下）"].entries()) {
     await expect(

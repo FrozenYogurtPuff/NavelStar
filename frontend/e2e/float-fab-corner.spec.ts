@@ -200,7 +200,7 @@ test("浮窗那一项在图标栏左下角（浮窗 / 设置 / 更多）：每�
   ~~「浮窗按钮拖到别处：换页、换到要让开的那一页都待在拖到的地方」~~（作者 09-29「浮窗的action button也应该像协作的一样能随意拖动」）——作者 11-14
   批的左侧导航把它挪进了图标栏，单子：「圆钮原来会的（点开、悬停弹出全部浮窗的列表）都搬过来；不再能拖」。下面这一条反过来守：按住拖它不跟着走。
 */
-test("浮窗那一项不能拖：按住往外拖，它待在图标栏里原处；点一下照旧开 / 收列表", async ({ page }) => {
+test("浮窗那一项不能拖：按住往外拖，它待在图标栏里原处；悬停照旧出列表，点一下收、再点开", async ({ page }) => {
   await page.setViewportSize({ width: 1180, height: 760 });
   await page.goto(world.baseURL);
   await go(page, "创作");
@@ -214,12 +214,13 @@ test("浮窗那一项不能拖：按住往外拖，它待在图标栏里原处�
   await page.mouse.move(600, 380);
   const after = await box(launcher(page));
   expect({ x: Math.round(after.x), y: Math.round(after.y) }).toEqual({ x: Math.round(from.x), y: Math.round(from.y) });
-  // 鼠标不在上面（不算悬停）：点一下开、再点一下收。
-  await launcher(page).focus();
-  await page.keyboard.press("Escape");
+  // ~~鼠标不在上面（不算悬停）：点一下开、再点一下收~~——真鼠标点之前先移上去，移上去就开了（悬停），点是开 / 收来回换（圆钮那时候起就是这样）。
+  await expect(page.locator("[data-float-list]")).toHaveCount(0);
+  await launcher(page).hover();
+  await expect(page.locator("[data-float-list]")).toBeVisible();
+  await launcher(page).click();
   await expect(page.locator("[data-float-list]")).toHaveCount(0);
   await launcher(page).click();
-  await page.mouse.move(600, 380);
   await expect(page.locator("[data-float-list]")).toBeVisible();
 });
 

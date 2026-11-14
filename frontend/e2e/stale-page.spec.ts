@@ -91,10 +91,14 @@ test("服务已经是新版：带 ?v= 打开 → 地址里的 v 去掉；自己�
   await page.waitForTimeout(1500);
   expect(loads()).toBe(2);
   await expect(banner(page).getByRole("button", { name: "刷新" })).toBeVisible();
-  // 不压着顶栏正中那一排切页按钮（刷新也不管用时这一条一直在，不能挡路）。
+  // 不压着切页按钮（刷新也不管用时这一条一直在，不能挡路）：~~顶栏正中那一排，那一条在它下面~~——作者 11-14 批的左侧导航把切页挪进最左边的图标栏，
+  // 书名那一行在列表栏顶上；那一条不压这两样。
   const bar = (await banner(page).boundingBox())!;
-  const tab = (await railItem(page, "正文").boundingBox())!;
-  expect(bar.y, "那一条在切页按钮下面").toBeGreaterThanOrEqual(tab.y + tab.height);
+  for (const [what, locator] of [["图标栏", page.locator("[data-icon-rail]")], ["书名那一行", page.locator("[data-book-title-row]")]] as const) {
+    const other = (await locator.boundingBox())!;
+    const hits = bar.x < other.x + other.width && bar.x + bar.width > other.x && bar.y < other.y + other.height && bar.y + bar.height > other.y;
+    expect(hits, `那一条压着${what}`).toBe(false);
+  }
   await shoot(page, "stale-1-banner.png");
   await banner(page).screenshot({ path: resolve(SHOTS, "stale-2-banner-close.png"), animations: "disabled" });
 

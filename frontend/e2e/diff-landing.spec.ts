@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { card, landed, openRound, settle } from "./lib/landing";
 import { proposeToolRounds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
 import { railItem } from "./lib/nav";
@@ -125,6 +125,21 @@ test("参考资料单编（正文全屏）：开着全屏点那张卡，正文�
   expect(await landed(page, mark, "单编"), "正文预览没滚").toBeGreaterThan(0);
 });
 
+/** `row` 有没有整个落在离它最近的那一层会滚的容器看得见的那一截里（量「点之前它不在」用：不在才问得出落没落）。没有会滚的那一层算在。 */
+async function inItsScroller(row: Locator): Promise<boolean> {
+  return row.evaluate((node) => {
+    const r = node.getBoundingClientRect();
+    for (let at = node.parentElement; at !== null; at = at.parentElement) {
+      const style = getComputedStyle(at);
+      if ((style.overflowY === "auto" || style.overflowY === "scroll") && at.scrollHeight > at.clientHeight + 1) {
+        const box = at.getBoundingClientRect();
+        return r.top >= box.top + at.clientTop - 0.5 && r.bottom <= box.top + at.clientTop + at.clientHeight + 0.5;
+      }
+    }
+    return true;
+  });
+}
+
 /** 世界观页、设定卡那一段，开着 `id` 那一张卡，整栏滚到底（作者正在看卡的下面那一截）。回滚到底时的 `scrollTop`。 */
 async function worldScrolledDown(page: Page, id: string): Promise<number> {
   await page.getByRole("button", { name: "设定卡", exact: true }).click();
@@ -156,7 +171,11 @@ test("设定卡（描述）：作者在世界观页滚到了卡的下面一截�
 });
 
 test("新添的卡：作者在世界观页滚到了卡的下面一截，点「新添一张卡」那条提议——那一栏回到新卡那一张的顶上", async ({ page, world }) => {
-  await page.setViewportSize({ width: 1440, height: 560 });
+  /*
+    ~~560~~ 360：作者 11-14 批的左侧导航把清单挪进常驻的列表栏，`world-list-scroll` 里只剩中间那张卡（原来清单和卡一起在这一层里滚，清单把它撑得
+    比窗口高）；新添的那一张不长，560 时这一层不会滚，问不出「回没回到顶上」。窗口高只是这个前提要的。
+  */
+  await page.setViewportSize({ width: 1440, height: 360 });
   await proposeToolRounds(world, {
     threadId: "e2e-landing-new-card",
     chapterId: "c3",
@@ -171,24 +190,30 @@ test("新添的卡：作者在世界观页滚到了卡的下面一截，点「�
 });
 
 test("关系删除（只在清单那一行上罩红）：作者滚到了下面，点那条提议——落到清单里那一行", async ({ page, world }) => {
-  await page.setViewportSize({ width: 1440, height: 560 });
+  /*
+    作者 11-14 批的左侧导航：清单在常驻的列表栏里、自己滚，不再和设定卡一起在 `world-list-scroll` 里滚。~~量 `world-list-scroll` 滚回来没有~~
+    ——量列表栏落没落到那一行。~~560~~ 400：样书清单只有 5 张卡 2 条关系，560 时关系那一行在列表栏第一屏里，问不出落没落。
+  */
+  await page.setViewportSize({ width: 1440, height: 400 });
   await proposeToolRounds(world, {
     threadId: "e2e-landing-relation-remove",
     chapterId: "c3",
     rounds: [[{ tool: "propose_relation", args: { action: "remove", id: "rel1", a_id: null, b_id: null, value: null, card_type: null, description: null, directed: null, rationale: "关系删除" } }]],
   });
   const sidebar = await openRound(page);
-  const before = await worldScrolledDown(page, "k1");
-  await card(sidebar, "relation.remove").click();
+  await worldScrolledDown(page, "k1");
   const row = page.locator('[data-world-list] [data-setting-row="rel1"]');
+  expect(await inItsScroller(row), "点之前那一行就在列表栏第一屏里：窗口太高，问不出落没落").toBe(false);
+  await card(sidebar, "relation.remove").click();
   await expect(row).toHaveAttribute("data-live-mark", "removed");
-  expect(await landed(page, row, "关系删除"), "那一栏没动").toBeLessThan(before);
+  expect(await landed(page, row, "关系删除"), "列表栏没动").toBeGreaterThan(0);
 });
 
 test("同一张卡上前一条改过的那一格还画着：胶囊从描述那一条换到这张卡的关系新增——落到下面关系那一段，不停在前一条的描述上", async ({ page, world }) => {
-  // ~~560~~ 400：关系那一段要在第一屏以外才问得出落没落。原来 560 时它被浮着的输入框盖着、算看不见；输入框挪进协作栏（作者 11-14（单子 order-collab-layout-abcf · A））以后
-  // 560、460 时它都整个看得见（离那一栏顶 316），落点照规矩不动这一层。窗口高只是这个前提要的。
-  await page.setViewportSize({ width: 1440, height: 400 });
+  // ~~560~~ ~~400~~ 330：关系那一段要在第一屏以外才问得出落没落。原来 560 时它被浮着的输入框盖着、算看不见；输入框挪进协作栏（作者 11-14（单子 order-collab-layout-abcf · A））以后
+  // 560、460 时它都整个看得见（离那一栏顶 316），落点照规矩不动这一层。作者 11-14 批的左侧导航又拆了 68 高的顶栏，那一栏高了 69，400 时又整个
+  // 看得见——跟着矮 70。窗口高只是这个前提要的。
+  await page.setViewportSize({ width: 1440, height: 330 });
   await proposeToolRounds(world, {
     threadId: "e2e-landing-same-card",
     chapterId: "c3",
@@ -286,8 +311,9 @@ gated("生成中：落过一次以后作者接管、把改动滚出视野，后�
       ~~640~~ → 560：作者 10-15 起设定卡改描述时只画 diff、文本框不画（`TensedEditor.tsx`），那一栏比原来短了一截（少了文本框、版本说明、对照上一版），
       640 高的窗口滚到底改动还在视野里，下面「滚出视野」那个前提立不住。窗口高只是这个前提要的，不是这一条要问的东西。
       ~~560~~ → 460：各滚动区不再为浮着的输入框垫那一截（作者 11-14，单子 order-collab-layout-abcf · A），那一栏又短了一截，同一个理由。
+      ~~460~~ → 390：作者 11-14 批的左侧导航拆了 68 高的顶栏，那一栏高了 69，同一个理由。
     */
-    await page.setViewportSize({ width: 1440, height: 460 });
+    await page.setViewportSize({ width: 1440, height: 390 });
     await page.goto("/");
     await railItem(page, "正文").click();
     await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("请分两步处理这一段");

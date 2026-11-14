@@ -66,10 +66,10 @@ function countOrderWrites(page: Page): () => number {
  * 共用的左栏宽缺省多宽（`src/appearance.ts` 的 `DEFAULT_APPEARANCE.leftWidth`）。~~世界观清单最窄画 224（`WORLD_RAIL_FLOOR`）~~：10-12 返修关系
  * 那一行放不下就折行，那个夹拿掉了，世界观跟别的页一样画到 180。
  */
-const DEFAULT_RAIL = 232;
+const DEFAULT_RAIL = 240; // ~~232~~：作者 11-14 批的左侧导航，左栏缺省 240
 
 /**
- * 把共用的左栏宽设成 `width`（`null` = 不设，缺省 232），刷新、回到世界观页，等那一栏真画成这个宽（比最窄窄时画最窄）。
+ * 把共用的左栏宽设成 `width`（`null` = 不设，缺省 ~~232~~ 240），刷新、回到世界观页，等那一栏真画成这个宽（比最窄窄时画最窄）。
  *
  * ~~把世界观左栏那一格**人为**压到 `width` px。产品里这一栏定宽 340（`VariantA.tsx` 的 `grid-cols-[340px_…]` / `w-[340px]`），拖不窄——
  * 外观设置的 `leftWidth` 只管创作页的章树。单子要「栏拖窄放不下一行时……不重叠、不横滚」，这里直接给那一栏的 `aside` 写一个宽，看这一行窄下来
@@ -88,7 +88,8 @@ async function setRail(page: Page, width: number | null) {
     await expect(page.locator("[data-world-main]")).toBeVisible();
   }
   const painted = width ?? DEFAULT_RAIL;
-  await expect.poll(() => page.locator("aside[data-float-rail]").evaluate((element) => Math.round(element.getBoundingClientRect().width))).toBe(painted);
+  // 量列表栏那一整栏（作者 11-14 批的左侧导航，常驻）：里面那个 `aside` 比它窄 1px（栏右边那条线）。
+  await expect.poll(() => page.locator("[data-list-column]").evaluate((element) => Math.round(element.getBoundingClientRect().width))).toBe(painted);
 }
 
 /** 用例标题里那一截：这一条量的是多宽的栏。 */
@@ -340,7 +341,7 @@ for (const width of [340, null, 180] as const) {
       // 关系那一行（rel1「沈砚 —怀疑→ 程录事」）放不下、折成两行——10-12 返修：放不下就折行、名字照全名摆（~~两头 `truncate` 成「沈·· —怀疑→
       // 程···」，照样一行~~）。180 时都可能折，不断行数。行变高了 ↗ × 照样上下居中、不叠。
       if (width === 340 || (width === null && id === "k4")) expect(rowBox.height, `${id} 该一行`).toBeLessThanOrEqual(46);
-      if (width === null && id === "rel1") expect(rowBox.height, "rel1 在 232 时该折行").toBeGreaterThan(46);
+      if (width === null && id === "rel1") expect(rowBox.height, "rel1 在缺省宽时该折行").toBeGreaterThan(46);
       const text = await boxOf(row.locator(":scope > span").nth(1), `${id} 的字`);
       const arrowBox = await boxOf(arrow, "↗");
       const removeBox = await boxOf(remove, "×");

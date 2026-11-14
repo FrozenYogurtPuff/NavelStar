@@ -1824,7 +1824,11 @@ function WorldWorkbench() {
     const id = livePlace.worldPane === "material" ? livePlace.materialId : (livePlace.relationId ?? livePlace.conceptId);
     if (id === null) return null;
     const row = livePlace.worldPane === "material" ? `[data-material-row="${CSS.escape(id)}"]` : `[data-setting-row="${CSS.escape(id)}"]`;
-    return root.querySelector<HTMLElement>(`[data-world-list] ${row}`);
+    /*
+      清单不一定在这一层里：作者 11-14 批的左侧导航把各页左栏挪进常驻的列表栏（`LeftRail` portal 进 `ListColumn`），~~只在 `root` 里找~~
+      那样找不到、一处都不落（关系删除只在清单那一行上罩红，作者点了提议、清单停在原处）。这一层里没有就去列表栏里找。
+    */
+    return root.querySelector<HTMLElement>(`[data-world-list] ${row}`) ?? root.ownerDocument.querySelector<HTMLElement>(`[data-list-column] [data-world-list] ${row}`);
   });
 
   /** 这一条现在叫什么：概念卡、参考资料合起来查。绿影上的名字照书里这一份走。 */
