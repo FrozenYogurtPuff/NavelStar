@@ -138,8 +138,10 @@ test("沈砚的历史：设定卡那一栏「此卡历史」→ 历史页单项�
   const view = historyPage(page).locator('[data-item-timeline="concept:k1"]');
   await expect(view).toBeVisible();
   await expect(view).toContainText("沈砚");
-  const morning = view.locator("[data-item-card]").filter({ hasText: "早上" });
-  const noon = view.locator("[data-item-card]").filter({ hasText: "中午" });
+  // 按卡片标题全等认（版本名就是标题）：最新那一张缺省展开，对照里有「早上的说明。」，按字找会撞上它（h5 红过）。
+  const card = (title: string) => view.locator("[data-item-card]").filter({ has: page.getByText(title, { exact: true }) });
+  const morning = card("早上");
+  const noon = card("中午");
   await expect(morning).toBeVisible();
   // ~~「此版本修改」~~：卡片上那一行写改了哪几格（「改了 描述」，`itemChangeLine`）。
   await expect(noon.locator("[data-item-version-line]")).toContainText("改了");
@@ -230,7 +232,7 @@ test("时间点从自己身上看历史：时间轴详情「此时间点历史�
   await expect(page.locator("[data-history-item='timeNode:t3']")).toHaveAttribute("aria-selected", "true");
   const view = historyPage(page).locator('[data-item-timeline="timeNode:t3"]');
   await expect(view).toContainText("青绫抵司");
-  await expect(view.locator("[data-item-card]").filter({ hasText: "早上" })).toBeVisible();
+  await expect(view.locator("[data-item-card]").filter({ has: page.getByText("早上", { exact: true }) })).toBeVisible();
 });
 
 test("计划节点从自己身上看历史：节点详情抬头「此节点历史」→ 历史页单项、中间是这个节点在各个版本里的样子", async ({ page, world }) => {
@@ -248,5 +250,5 @@ test("计划节点从自己身上看历史：节点详情抬头「此节点历�
   await expect(page.locator("[data-history-item^='planNode:'][aria-selected='true']")).toHaveCount(1);
   const view = historyPage(page).locator('[data-item-timeline^="planNode:"]');
   await expect(view).toContainText("沈砚入巡夜司");
-  await expect(view.locator("[data-item-card]").filter({ hasText: "早上" })).toBeVisible();
+  await expect(view.locator("[data-item-card]").filter({ has: page.getByText("早上", { exact: true }) })).toBeVisible();
 });

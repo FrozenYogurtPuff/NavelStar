@@ -183,10 +183,13 @@ describe("ItemTimeline（历史页单项）：画出来的只有有变化的那�
     expect(lineOf(current!)).toBe(`改了 ${fieldWord("concept", "title")}`);
     cleanup();
 
+    // 刚建、还没保存过版本的新卡：「当前 · 未保存 · 新增」那一张在，「历史版本中还没有这一项。」那一句也在（两样都是真的）。
     serve([version("v1", null, { presence: "absent", name: null })], { change: "added" });
     show();
     await screen.findByRole("heading", { name: "沈砚" });
     expect(lineOf(document.querySelector<HTMLElement>("[data-item-card='current']")!)).toBe("新增");
+    expect(rows()).toHaveLength(0);
+    expect(document.querySelector("[data-item-history-empty]")).toHaveTextContent(ITEM_HISTORY_EMPTY);
   });
 
   it("过滤完一张都不剩：说一句「历史版本中还没有这一项。」；抬头照旧是它的名字", async () => {

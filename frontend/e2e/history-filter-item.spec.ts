@@ -202,7 +202,9 @@ test("此项历史：一张没进过任何版本的新卡 → 一行都不剩，
   await page.goto("/");
   const view = await openCardHistory(page, id);
   await expect(view.locator("[data-item-history-empty]")).toHaveText("历史版本中还没有这一项。");
-  await expect(view.locator("[data-item-card]")).toHaveCount(0);
+  // 版本卡片一张没有；「当前 · 未保存」那一张在、说「新增」（它和最新那个版本比是新加的）。
+  await expect(view.locator("[data-item-card]:not([data-item-card='current'])")).toHaveCount(0);
+  await expect(view.locator("[data-item-card='current'] [data-item-version-line]")).toHaveText("新增");
   // ~~「当前：新来的人」那一行~~：抬头就是它的名字。
   await expect(view.locator("h1")).toHaveText("新来的人");
   await shoot(page, page.locator("[data-workbench]"), "hf-4-item-history-empty.png", 420);

@@ -1,7 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { work } from "../fixture";
+import { PageMemoryProvider } from "../pageMemory";
+import { SessionProvider, useSession, type Session } from "../session";
 import { organizerStatus } from "./organizerStatus.fixture";
 import { SettingsModal } from "./SettingsModal";
+import { SettingsPage } from "./SettingsPage";
 import { resetModelSettingsStore } from "./store";
 
 /**
@@ -102,5 +106,50 @@ describe("设置框落到「上下文窗口设置」（landing）", () => {
     fireEvent.click(within(nav).getByRole("button", { name: "模型" }));
     await screen.findByText("桩 B");
     expect(document.querySelector("[data-context-windows]")).toBeNull();
+  });
+});
+
+/*
+  设置页（作者 11-15「设置也做成全局页面吧」）上同一件事：「前往设置」走 `session.openSettingsAt("model", landing)`，换到设置页、点开那一档、滚到那一节。
+  ~~设置框每次打开都是新挂的，`ModelPanel` 挂上时就拿到 `initialProfileId`~~——设置页先画、请求在 effect 里才落；作者人在设置页上又从协作栏点「前往设置」时
+  面板也早就挂着。两种都要落到（e2e long-chat-compress「前往设置」那一条红过：那一档没点开、那一节一直不出来）。
+*/
+describe("设置页落到「上下文窗口设置」（landing）", () => {
+  let session: Session | null = null;
+  function Harness() {
+    session = useSession();
+    return session.page === "settings" ? <SettingsPage /> : null;
+  }
+  const mount = () =>
+    render(
+      <SessionProvider work={work}>
+        <PageMemoryProvider>
+          <Harness />
+        </PageMemoryProvider>
+      </SessionProvider>,
+    );
+  const landed = () =>
+    waitFor(() => {
+      const found = document.querySelector<HTMLElement>("[data-context-windows][data-settings-landed]");
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+
+  it("从别的页来：换到设置页、开在「模型」、点开那一档、那一节画出来并记成落到了", async () => {
+    mount();
+    act(() => session!.openSettingsAt("model", { section: "context-windows", profileId: "pb" }));
+    const section = await landed();
+    expect(within(section).getByText("model-b")).toBeInTheDocument();
+    expect(section.querySelector('[data-context-window="model-a"]')).toBeNull();
+  });
+
+  it("人已经在设置页的「模型」上（谁都没点开）：再来一笔，照样点开那一档、落到那一节", async () => {
+    mount();
+    act(() => session!.openSettingsAt("model"));
+    await screen.findByText("桩 B");
+    expect(document.querySelector("[data-context-windows]")).toBeNull();
+    act(() => session!.openSettingsAt("model", { section: "context-windows", profileId: "pb" }));
+    const section = await landed();
+    expect(within(section).getByText("model-b")).toBeInTheDocument();
   });
 });

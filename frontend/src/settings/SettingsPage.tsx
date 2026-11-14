@@ -55,6 +55,12 @@ export function SettingsPage({ mainStyle }: { mainStyle?: CSSProperties }) {
   const [landingProfile, setLandingProfile] = useRemembered<string | null>("settings:landing-profile", null);
   /** 这一次要滚到的那一节（落一次就清）。 */
   const [landingSection, setLandingSection] = useState<keyof typeof LANDING_TARGET | null>(null);
+  /**
+   * 「模型」那一类面板的挂载号：来一笔要点开某一档的请求就换一个，面板重挂、照 `initialProfileId` 点开那一档。`ModelPanel` 只在挂上时读一次
+   * `initialProfileId`，~~设置框每次打开都是新挂的~~：设置页先画、请求在 effect 里才落，作者人在设置页上又从协作栏点「前往设置」时面板也早就挂着了——
+   * 不换号那一档点不开、那一节永远画不出来（e2e long-chat-compress「前往设置」那一条红过）。
+   */
+  const [landingKey, setLandingKey] = useRemembered("settings:landing-key", 0);
   const peek = usePageMemoryPeek();
   const remember = usePageMemoryWrite();
   const mainRef = useRef<HTMLDivElement>(null);
@@ -68,7 +74,8 @@ export function SettingsPage({ mainStyle }: { mainStyle?: CSSProperties }) {
     setActive(request.category);
     setLandingProfile(request.landing?.profileId ?? null);
     setLandingSection(request.landing?.section ?? null);
-  }, [request, peek, remember, setActive, setLandingProfile]);
+    if (typeof request.landing?.profileId === "string") setLandingKey(request.requestId);
+  }, [request, peek, remember, setActive, setLandingProfile, setLandingKey]);
 
   /*
     落到那一节：那一节要等设置读回来、那一档点开才画，先看一眼、没有就盯着中间那一块的变化，画出来那一下滚过去（只滚一次），等满 `LANDING_WAIT_MS` 不等了
@@ -166,7 +173,7 @@ export function SettingsPage({ mainStyle }: { mainStyle?: CSSProperties }) {
               五类原来的面板，原样放进来（单子：「内容一个字不改」）。`ModelPanel` 的 `onLeave`：索引层查看窗里「跳到正文」那一下——~~先关查看窗、再关设置框、
               再跳~~，现在关查看窗、切到正文页再跳（切页是跳那一步自己做的，`session.jumpToParagraphs`），设置页的状态留着，这里什么都不用做。
             */}
-            {activeCategory.id === "model" && <ModelPanel scope="work" onLeave={() => undefined} initialProfileId={landingProfile} />}
+            {activeCategory.id === "model" && <ModelPanel key={landingKey} scope="work" onLeave={() => undefined} initialProfileId={landingProfile} />}
             {activeCategory.id === "works" && <WorksRootPanel />}
             {activeCategory.id === "rules" && <WritingRulesPanel />}
             {activeCategory.id === "skills" && <SkillsPanel />}

@@ -359,7 +359,11 @@ export function ItemTimeline({
             <p data-item-count="" className="mt-2 text-[13px] text-[#81766d]">
               只列{nounOf(kind)}有变化的版本 · 共 {shown.length} 个
             </p>
-            {shown.length === 0 && !currentDiffers && (
+            {/*
+              一个版本都不剩就说那一句。~~「当前」和最新版本不一样时不说~~：刚建、还没保存过版本的新卡正是这样（「当前 · 未保存 · 新增」那一张在），那一句
+              照样是真的，两样都出（e2e history-filter-item「一张没进过任何版本的新卡」红过）。
+            */}
+            {shown.length === 0 && (
               <p data-item-history-empty="" className="mt-6 text-[13px] text-[#a1968b]">
                 {ITEM_HISTORY_EMPTY}
               </p>
