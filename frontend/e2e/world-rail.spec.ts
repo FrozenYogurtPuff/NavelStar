@@ -87,7 +87,8 @@ async function go(page: Page, where: Where) {
 
 /** 左栏右边那一格：创作页是章树后面那一列，故事线是那一块，世界观总览是设定卡那一块，单编是正文那一块。 */
 function rightCell(page: Page, where: Where): Locator {
-  if (where === "创作") return page.locator("aside[data-float-rail] + *");
+  // ~~创作页是章树后面那一列（`aside + *`）~~：作者 11-14 批的左侧导航，章树住进常驻的列表栏，右边是主区那一整列。
+  if (where === "创作") return page.locator("[data-main-column]");
   if (where === "故事线") return page.locator('[data-pane-fit="故事线"]');
   if (where === "世界观总览") return page.locator('[data-pane-fit="世界观"]');
   return page.getByRole("region", { name: "参考资料正文文档" });
@@ -97,8 +98,9 @@ async function settle(page: Page) {
   await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 }
 
+/** 左栏多宽：量列表栏那一整栏（作者 11-14 起常驻，里面那个 `aside` 比它窄 1px——栏右边那条线）。 */
 async function railWidth(page: Page): Promise<number> {
-  return Math.round((await box(rail(page))).width);
+  return Math.round((await box(page.locator("[data-list-column]"))).width);
 }
 
 async function storedLeft(page: Page): Promise<number | undefined> {
@@ -211,10 +213,10 @@ test("创作页拖到 300 → 世界观总览、单编都是 300；在世界观�
   await go(page, "创作");
   await modelProbeSettled(page);
 
-  // —— 缺省：世界观也是 232（~~340~~），挂着拖动边。——
+  // —— 缺省：世界观也是 ~~232~~ 240（~~340~~；作者 11-14 批的左侧导航，七页缺省 240），挂着拖动边。——
   for (const where of ["世界观总览", "世界观单编"] as const) {
     await go(page, where);
-    expect(await railWidth(page), where).toBe(232);
+    expect(await railWidth(page), where).toBe(240);
     await expect(handle(page), `${where}：左栏有拖动边`).toBeVisible();
   }
 
@@ -264,13 +266,14 @@ test("换过位置：在世界观总览、单编各拖一次，宽度照样共�
   await page.goto(world.baseURL);
   await setStored(page, { panesSwapped: true });
   await go(page, "世界观总览");
-  expect(await railWidth(page)).toBe(232);
+  expect(await railWidth(page)).toBe(240);
 
   await dragRailTo(page, 320);
   expect(await railWidth(page)).toBe(320);
-  const list = await box(rail(page));
+  // ~~清单贴着窗口左边（x = 0）~~：作者 11-14 批的左侧导航，最左边是图标栏（68 宽），列表栏紧贴着它；协作栏从列表栏右沿起。
+  const list = await box(page.locator("[data-list-column]"));
   const collab = await box(page.getByRole("complementary", { name: "统一侧边栏" }));
-  expect(Math.round(list.x)).toBe(0);
+  expect(Math.round(list.x)).toBe(68);
   expect(Math.round(collab.x)).toBe(Math.round(rightOf(list)));
   for (const where of ["创作", "故事线", "世界观单编"] as const) {
     await go(page, where);

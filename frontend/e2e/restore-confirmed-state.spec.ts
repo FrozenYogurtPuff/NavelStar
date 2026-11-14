@@ -153,8 +153,9 @@ async function parkAFailedParagraph(page: Page, world: World) {
    * 上面那句断言已经证明前一轮失败落了地（`handleFailure` 是先把这一项放回合并器
    * 再喊那句话的），所以这里点下去的时候链上确实还压着东西。
    */
+  // ~~顶栏（`banner`）那颗保存状态~~：作者 11-14 批的左侧导航拆了顶栏，保存状态挪到列表栏最上面那一行（书名右边）。
   await page
-    .getByRole("banner")
+    .locator("[data-book-title-row]")
     .getByRole("button", { name: "未保存——去看是哪一笔没存住" })
     .click();
 

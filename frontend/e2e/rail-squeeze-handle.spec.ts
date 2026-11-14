@@ -19,6 +19,10 @@ import { railItem } from "./lib/nav";
  * - 键盘：糊着时从头按 Tab 停得到那条边上，← 一下窄 16，Shift+← 一下窄 64，窄到放得下糊自己撤掉，焦点还在边上。
  *
  * 截图 `.tmp/fe-world-rail-fix1/`。
+ *
+ * 作者 11-14 批的左侧导航（单子 order-left-rail）：各页的左栏住进**常驻的列表栏**（`LeftRail.tsx` 的 `ListColumn`），不在中间那一格里了——~~糊的
+ * 那一层里有左栏、糊着点清单那一行照旧点不动~~：中间糊上时列表栏不糊，清单照常点得动（点了右边那一块跟着换，只是它还糊着）；拖动边就在列表栏右沿上，
+ * 糊着照样抓得到、拖得回来（这一条要守的那件事没变）。
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -68,8 +72,9 @@ async function storedLeft(page: Page): Promise<number | undefined> {
   return page.evaluate((key) => JSON.parse(window.localStorage.getItem(key) ?? "{}").leftWidth, KEY);
 }
 
+/** 左栏多宽：量列表栏那一整栏（作者 11-14 起常驻，里面那个 `aside` 比它窄 1px——栏右边那条线）。 */
 async function railWidth(page: Page): Promise<number> {
-  return Math.round((await box(rail(page))).width);
+  return Math.round((await box(page.locator("[data-list-column]"))).width);
 }
 
 /** 拖动边看得见的那一截正中，并问那一点打到的是不是它（糊着的话打到的要还是它，不是糊的那一层、也不是它后面的东西）。 */
@@ -110,7 +115,8 @@ function listRow(page: Page, where: Where) {
 }
 
 async function squeezeByDragging(page: Page, where: Where) {
-  expect(await railWidth(page)).toBe(232);
+  // ~~232~~：缺省 240（作者 11-14 批的左侧导航）。量的是列表栏那一整栏（`railWidth`）。
+  expect(await railWidth(page)).toBe(240);
   expect((await veil(page)).count, `${where}：开头就糊着`).toBe(0);
   const { x, y } = await grabPoint(page);
   await page.mouse.move(x, y);
@@ -120,9 +126,9 @@ async function squeezeByDragging(page: Page, where: Where) {
   await page.mouse.up();
   await page.mouse.move(700, 5);
   expect(await storedLeft(page)).toBe(420);
-  // 糊上了，糊的那一层连左栏一起、`inert`（规矩照旧）。
-  await expect.poll(async () => (await veil(page)).holdsRail, { message: `${where}：拖到 420 没把中间连左栏一起糊上` }).toBe(true);
-  expect((await veil(page)).inert, `${where}：糊了但不是 inert`).toBe(true);
+  // 糊上了；~~糊的那一层连左栏一起~~——左栏在列表栏里，不在糊里面。
+  await expect.poll(async () => (await veil(page)).count, { message: `${where}：拖到 420 没把中间糊上` }).toBeGreaterThan(0);
+  expect((await veil(page)).holdsRail, `${where}：左栏被糊进去了`).toBe(false);
 }
 
 for (const where of ["世界观", "故事线"] as const) {
@@ -130,7 +136,7 @@ for (const where of ["世界观", "故事线"] as const) {
     await open(page, where);
     await squeezeByDragging(page, where);
 
-    // 糊着点清单里的一行：照旧点不动。按坐标点（inert 的东西 Playwright 不让按元素点），右边那一块不换。
+    // 糊着点清单里的一行：~~照旧点不动~~ 列表栏不糊、点得动，右边那一块跟着换（它还糊着）。按坐标点，同原来。
     const { row, state } = listRow(page, where);
     const before = await state();
     const at = await row.evaluate((el) => {
@@ -140,14 +146,14 @@ for (const where of ["世界观", "故事线"] as const) {
     await page.mouse.click(at.x, at.y);
     await page.mouse.move(700, 5);
     await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-    expect(await state(), `${where}：糊着点了清单那一行，右边换了`).toBe(before);
+    await expect.poll(state, { message: `${where}：糊着点了清单那一行，右边没跟着换（列表栏不该糊）` }).not.toBe(before);
 
     // 抓左栏那条边往窄里拖：糊着也抓得到；拖到半路（还糊着）截一张。
     const { x, y } = await grabPoint(page);
     await page.mouse.move(x, y);
     await page.mouse.down();
     await page.mouse.move(x - 12, y, { steps: 3 });
-    expect((await veil(page)).holdsRail, `${where}：拖到半路该还糊着（截图要的是糊着抓着边的那一下）`).toBe(true);
+    expect((await veil(page)).count, `${where}：拖到半路该还糊着（截图要的是糊着抓着边的那一下）`).toBeGreaterThan(0);
     await page.screenshot({ path: resolve(SHOTS, `1-${where}-squeezed-dragging-back.png`), animations: "disabled" });
     await page.mouse.move(x - 100, y, { steps: 4 });
     await page.mouse.move(x - 160, y, { steps: 6 });

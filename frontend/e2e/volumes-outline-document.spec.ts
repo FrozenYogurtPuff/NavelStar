@@ -127,7 +127,9 @@ test("参考资料正文展开按钮与共享文档态在真浏览器中完整�
   const shrink = page.getByRole("button", {
     name: "退出参考资料正文全屏编辑",
   });
-  await expect(page.getByRole("banner")).toBeInViewport();
+  // ~~顶栏还在屏幕上~~：作者 11-14 批的左侧导航拆了顶栏——换页那一条（图标栏）、书名那一行照旧在屏幕上。
+  await expect(page.getByRole("navigation", { name: "页面", exact: true })).toBeInViewport();
+  await expect(page.locator("[data-book-title-row]")).toBeInViewport();
   await expect(editor).toBeVisible();
   await expect(editor).toHaveAttribute("contenteditable", "true");
   await expect(shrink).toBeVisible();
