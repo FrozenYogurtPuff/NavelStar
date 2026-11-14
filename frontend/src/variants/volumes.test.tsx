@@ -560,7 +560,10 @@ describe("故事计划 · 大纲 · 顶上那一条抬头", () => {
     expect(within(surface).queryByText("大纲")).toBeNull();
     const total = work.chapters.reduce((sum, chapter) => sum + manuscriptCharacterCount(chapter.text, 0, chapter.text.length), 0);
     expect(within(surface).queryByText(`${total} 字`)).toBeNull();
-    // 这一格最上面直接是快速道那一行（左边「卷与章」），不是一条抬头。
-    expect(surface.firstElementChild?.querySelector('aside[aria-label="卷与章"]')).not.toBeNull();
+    // ~~这一格最上面直接是快速道那一行（左边「卷与章」），不是一条抬头~~：作者 11-14 批的左侧导航，快速道住进了常驻的列表栏（页名「大纲」在那一栏
+    // 最上面），这一格里只剩右边那一块，最上面也不是一条抬头。
+    expect(surface.querySelector('aside[aria-label="卷与章"]')).toBeNull();
+    expect(document.querySelector('[data-list-column] aside[aria-label="卷与章"]')).not.toBeNull();
+    expect(surface.querySelector("header")).toBeNull();
   });
 });

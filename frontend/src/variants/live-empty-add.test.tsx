@@ -155,8 +155,8 @@ describe("live · 空书上新添一卷（带卷纲）", () => {
       - 「新卷卷纲不画」（总览那一块不画 / 不带纲）——红在 `expectAllGreen`。
     */
     await open(emptyWork);
-    // ~~空书时快速道整条不画~~：作者 11-14 批的左侧导航，列表栏常驻，空书这一栏照样在，只说一句「还没有卷和章。」、一条绿影都没有。
-    expect(laneIsEmpty()).toBe(true);
+    // 还在创作页：大纲那一栏不在（列表栏里这时是章树）。
+    expect(lane()).toBeNull();
     queue([volumeAdd(null, [])]);
     await waitFor(() => expect(session().planPane).toBe("volumes"));
 

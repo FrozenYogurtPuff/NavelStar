@@ -477,17 +477,19 @@ describe("三页都换：故事计划页、世界观页的左栏留在最左边�
     const listLayer = rail.querySelector<HTMLElement>(":scope > :not([data-resize-handle])")!;
     expect(listLayer.className).toContain("overflow-y-auto");
     expect(within(listLayer).getByPlaceholderText("搜索设定与参考资料")).toBeInTheDocument();
-    flattenedUpTo(rail, row);
+    // ~~`flattenedUpTo(rail, row)`~~：清单不在这一行里了（列表栏），往上走不到这一行。
     const card = row.querySelector<HTMLElement>("[data-world-main]")!;
     expect(cellOf(card)).toBe("center");
 
     fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
     fireEvent.click(screen.getByRole("button", { name: "展开参考资料正文全屏编辑" }));
     const doc = screen.getByRole("region", { name: "参考资料正文文档" });
-    // 单编那一栏也是 `LeftRail`，滚的是它里面那一层（`world-list-rail`）；排在那一行里的是那一栏。
+    // 单编那一栏也是 `LeftRail`，滚的是它里面那一层（`world-list-rail`）。~~排在那一行里的是那一栏~~：它住在列表栏里（作者 11-14 批的左侧导航），
+    // 这一行里只剩协作栏｜单编。
     const list = screen.getByTestId("world-list-rail").closest<HTMLElement>("aside[data-float-rail]")!;
-    expect(list.style.width).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
-    expect(visualOrder(collab().parentElement!)).toEqual([list, collab(), doc]);
+    expect(list.closest("[data-list-column]")).not.toBeNull();
+    expect(document.querySelector<HTMLElement>("[data-list-column]")!.style.width).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
+    expect(visualOrder(collab().parentElement!)).toEqual([collab(), doc]);
     takesTheRest(collab());
     isRightWidth(doc, 700);
   });

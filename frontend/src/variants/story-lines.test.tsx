@@ -411,6 +411,8 @@ describe("故事计划 · 左栏 · 线胶囊按线收窄", () => {
     fireEvent.click(capsule("北衙旧案"));
     expect(lineSections()).toHaveLength(1);
 
+    // 「新建故事线」进了列表栏的主按钮（作者 11-14 批的左侧导航）：点了才出那一格。
+    fireEvent.click(within(rail()).getByRole("button", { name: "新建故事线" }));
     const field = within(rail()).getByRole("textbox", { name: "新建故事线" });
     fireEvent.change(field, { target: { value: "京兆府那条" } });
     fireEvent.keyDown(field, { key: "Enter" });

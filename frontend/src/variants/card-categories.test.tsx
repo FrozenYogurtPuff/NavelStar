@@ -124,7 +124,8 @@ describe("设定卡分类 · 左栏两段", () => {
     const concepts = ["沈砚", "巡夜司", "青绫纸", "北衙", "程录事"].sort((a, b) => a.localeCompare(b, "zh"));
     const relations = ["沈砚 →怀疑→ 程录事", "沈砚 →隶属→ 巡夜司"].sort((a, b) => a.localeCompare(b, "zh"));
     expect(names).toEqual([...concepts, ...relations]);
-    const sections = [...list().querySelectorAll("[data-list-section]")].map((one) => one.textContent);
+    // 分组标题：名字 + 条数（「＋」那一颗另算）。
+    const sections = [...list().querySelectorAll("[data-list-section]")].map((one) => `${one.querySelector("b")?.textContent}${one.querySelector("b + span")?.textContent}`);
     expect(sections).toEqual(["设定卡5", "关系2"]);
     // 点关系那一行，中间开的是那条关系。
     fireEvent.click(row("rel1"));

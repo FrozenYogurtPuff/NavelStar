@@ -805,8 +805,9 @@ describe("胶囊跟到三页", () => {
   const capsule = () => {
     expect(capsules()).toHaveLength(1);
     const found = capsules()[0] as HTMLElement;
-    // 它是顶栏上那一段胶囊条（`TopBar` 在三页外面只挂一份）；~~它在协作栏那张卡里~~（10-14 挪到顶上），卡里一份都不该再有。
-    expect(found.closest("header [data-live-bar]")).toBe(found);
+    // 它是~~顶栏上~~协作栏最上面那一行里那一段胶囊条（作者 11-14 批的左侧导航拆了顶栏；协作栏常驻，三页外面只一份）；~~它在协作栏那张卡里~~
+    // （10-14 挪到顶上），卡里一份都不该再有。
+    expect(found.closest("[data-collab-head] [data-live-bar]")).toBe(found);
     expect(found.closest("[data-live-panel]")).toBeNull();
     return found;
   };

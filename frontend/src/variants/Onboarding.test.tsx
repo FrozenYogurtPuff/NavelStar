@@ -299,7 +299,8 @@ describe("空包开工引导 · 输入法选字时回车不提交", () => {
     fireEvent.keyDown(field, { key: "Enter" });
     await settleWrites();
     expect(requestsTo("/story-lines")).toHaveLength(1);
-    expect(field).toHaveValue("");
+    // ~~框里清空~~：建出第一条线以后这一格收回去（作者 11-14 批的左侧导航：「新建故事线」进了列表栏的主按钮，一条线都没有时才一直摆着）。
+    expect(field).not.toBeInTheDocument();
   });
 
   it.each(COMPOSING)("作品名（%s）：选字时回车不落名，不带选字标记的回车落名", async (_name, composing) => {
