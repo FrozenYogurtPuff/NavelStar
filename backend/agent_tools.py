@@ -2807,18 +2807,53 @@ def propose_beat_move(package: str, thread_id: str, round_id: str, beat_id: str,
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="beat.move", target={"beatId": beat_id}, payload=payload, rationale=rationale, base={"chapterId": chapter["id"], "siblings": before})
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
+
+# 节拍的 range_text 按「段」认（作者 11-14「修你说的划节拍的问题」，单子 order-beat-range-paragraphs）：~~逐字 `text.find(range_text)`~~——正文段与段
+# 之间存的可能是空行，也可能是一个换行，read_chapter 交出去的段落看不出是哪一种；AI 用一个换行拼了两段，就被拒「恰好出现一次」，要重写一次才过
+# （TOOLSLIM 真模型瘦身前、后两遍都撞）。add、set_range 两处都用这一个。
+# - 切段同 `_paragraph_ranges`（read_chapter 的段号就建在它上面）：一个换行一段，只有空格、制表符的行算进分隔；一行里段首段尾的空格（含全角空格）
+#   算这一段的字，比的时候一字不差，不去空白。range_text 照同一套切，再丢掉只有空白的段（含全角空格），所以开头结尾多带的换行、段与段之间隔几个
+#   换行都不要紧。正文那一边只有全角空格的行切段时算一段（分隔只认空格、制表符），比的时候也一样跳过：range_text 抄没抄那一行都认，范围照真实
+#   起止把它算进去。
+# - 在正文的段序列里找连续的这几段：中间几段整段相等，第一段对得上那一段的结尾、最后一段对得上那一段的开头（只有一段时对得上某一段里的一截）。
+#   只抄了半段的也算「找到」，这样才好照旧报「从段首开始」/「到段尾结束」；顺序同原来：先判出现次数，再判段首段尾。
+# - 范围按正文里的真实起止算（UTF-16，同 `utf16_len`）：起点 = 第一段段首，终点 = 最后一段段尾，段与段之间正文里隔几个换行就算进几个。
+def _beat_range_span(text: str, range_text: str) -> tuple[int, int]:
+    """range_text 在这一章正文 `text` 里覆盖的 UTF-16 [起, 止)；找不到、不止一处、不从段首起、不到段尾止都抛 InvalidTarget。"""
+    wanted = [piece for piece in _addressable_paragraphs(range_text) if piece.strip()]
+    ranges = [(start, end) for start, end in _paragraph_ranges(text) if text[start:end].strip()]
+    paragraphs = [text[start:end] for start, end in ranges]
+    hits: list[tuple[int, int]] = []
+    if len(wanted) == 1:
+        piece = wanted[0]
+        for start, end in ranges:
+            at = text.find(piece, start, end)
+            while at >= 0:
+                hits.append((at, at + len(piece)))
+                at = text.find(piece, at + 1, end)
+    elif wanted:
+        head, middle, tail = wanted[0], wanted[1:-1], wanted[-1]
+        for index in range(len(ranges) - len(wanted) + 1):
+            run = paragraphs[index:index + len(wanted)]
+            if run[0].endswith(head) and run[1:-1] == middle and run[-1].startswith(tail):
+                hits.append((ranges[index][1] - len(head), ranges[index + len(wanted) - 1][0] + len(tail)))
+    if len(hits) != 1:
+        raise InvalidTarget("范围必须在正文中恰好出现一次")
+    first, last = hits[0]
+    if all(first != start for start, _ in ranges):
+        raise InvalidTarget("范围必须从段首开始")
+    if all(last != end for _, end in ranges):
+        raise InvalidTarget("范围必须到段尾结束")
+    start = utf16_len(text[:first])
+    return start, start + utf16_len(text[first:last])
+
+
 def propose_beat_range(package: str, thread_id: str, round_id: str, beat_id: str, range_text: str | None, rationale: str) -> dict[str, Any]:
     chapter, beat = _beat(package, beat_id)
     current = beat.get("range")
     start = end = None
     if range_text is not None:
-        text = str(chapter.get("text", "")); first = text.find(range_text)
-        if first < 0 or first != text.rfind(range_text): raise InvalidTarget("范围必须在正文中恰好出现一次")
-        last = first + len(range_text)
-        if first and text[first - 1] != "\n": raise InvalidTarget("范围必须从段首开始")
-        if last != len(text) and text[last] != "\n": raise InvalidTarget("范围必须到段尾结束")
-        start = utf16_len(text[:first])
-        end = start + utf16_len(range_text)
+        start, end = _beat_range_span(str(chapter.get("text", "")), range_text)
         for other in chapter.get("beats", []):
             rng = other.get("range")
             if other["id"] != beat_id and rng and start < rng.get("end", 0) and end > rng.get("start", 0): raise InvalidTarget("范围与现有节拍重叠")
@@ -4067,17 +4102,7 @@ def propose_beat_add(package: str, thread_id: str, round_id: str, chapter_id: st
         raise InvalidTarget("颜色格式无效")
     start = end = None
     if range_text is not None:
-        text = str(chapter.get("text", ""))
-        first = text.find(range_text)
-        if first < 0 or first != text.rfind(range_text):
-            raise InvalidTarget("范围必须在正文中恰好出现一次")
-        last = first + len(range_text)
-        if first and text[first - 1] != "\n":
-            raise InvalidTarget("范围必须从段首开始")
-        if last != len(text) and text[last] != "\n":
-            raise InvalidTarget("范围必须到段尾结束")
-        start = utf16_len(text[:first])
-        end = start + utf16_len(range_text)
+        start, end = _beat_range_span(str(chapter.get("text", "")), range_text)
         for beat in beats:
             rng = beat.get("range")
             if rng and start < rng.get("end", 0) and end > rng.get("start", 0):

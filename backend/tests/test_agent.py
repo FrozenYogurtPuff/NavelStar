@@ -6,6 +6,7 @@ import inspect
 import json
 import re
 import sqlite3
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -4325,3 +4326,99 @@ def test_beat_range_tool_requires_paragraph_aligned_unique_text(seeded: Path, te
         items = list_items(seeded)
         assert len(items) == 1
         assert items[0]["payload"] == {"beatId": "b1", "rangeStart": 4, "rangeEnd": 7}
+
+
+# range_text 按「段」认（作者 11-14，单子 order-beat-range-paragraphs）：段与段之间隔一个换行还是空行都行，add、set_range 两处一样。
+# 都走注册的那个 propose_beat（`_beat_add_tool` / `_beat_range_tool`）、样书副本；改正文的用 save_chapter_text 改副本里的章。
+def _propose_range(seeded: Path, action: str, chapter_id: str, beat_id: str, range_text: str, tag: str) -> dict[str, Any]:
+    """`action` 是 add（在 `chapter_id` 新增一个带范围的节拍）或 set_range（改 `beat_id` 的范围）；每一次另起一条对话、一轮。"""
+    deps = cast(Any, _proposal_deps(seeded, thread=tag, round_id=tag))
+    if action == "add":
+        return _beat_add_tool(deps, chapter_id, None, f"节拍{tag}", range_text=range_text, rationale="r")
+    return _beat_range_tool(deps, beat_id, range_text, "r")
+
+
+def _clear_ranges(seeded: Path, chapter_id: str) -> str:
+    """这一章的节拍范围全清掉（不留重叠干扰），返回这一章的正文。"""
+    client = TestClient(create_app(seeded))
+    chapter = next(chapter for chapter in load_work(seeded)["chapters"] if chapter["id"] == chapter_id)
+    for beat in chapter["beats"]:
+        if beat.get("range"):
+            response = client.patch(f"/beats/{beat['id']}", json={"range": None})
+            assert response.status_code == 200, response.json()
+    return str(chapter["text"])
+
+
+def _sample_c3_paragraphs(seeded: Path) -> list[str]:
+    """样书第三章，范围清掉；它的段与段之间隔的是空行（先核这一点，不然「一个换行」那条比的是空对空）。"""
+    text = _clear_ranges(seeded, "c3")
+    paragraphs = text.split("\n\n")
+    assert len(paragraphs) == 7 and all("\n" not in paragraph for paragraph in paragraphs), "样书第三章应是 7 段、段与段之间隔空行"
+    return paragraphs
+
+
+def _recorded_range(result: dict[str, Any]) -> tuple[int, int]:
+    assert "error" not in result, result
+    return result["item"]["payload"]["rangeStart"], result["item"]["payload"]["rangeEnd"]
+
+
+@pytest.mark.parametrize("action", ["add", "set_range"])
+def test_beat_range_text_joined_by_one_newline_matches_blank_line_paragraphs(seeded: Path, action: str) -> None:
+    paragraphs = _sample_c3_paragraphs(seeded)
+    single = _recorded_range(_propose_range(seeded, action, "c3", "b4", "\n".join(paragraphs[:2]), "single"))
+    double = _recorded_range(_propose_range(seeded, action, "c3", "b4", "\n\n".join(paragraphs[:2]), "double"))
+    assert single == double == (0, utf16_len(paragraphs[0] + "\n\n" + paragraphs[1]))
+    assert len(list_items(seeded)) == 2
+
+
+@pytest.mark.parametrize("action", ["add", "set_range"])
+def test_beat_range_text_joined_by_blank_line_matches_single_newline_paragraphs(seeded: Path, action: str) -> None:
+    from backend.manuscript import save_chapter_text
+    save_chapter_text(str(seeded), "c1", "甲段一\n乙段二\n丙段三")
+    _clear_ranges(seeded, "c1")
+    double = _recorded_range(_propose_range(seeded, action, "c1", "b1", "甲段一\n\n乙段二", "double"))
+    single = _recorded_range(_propose_range(seeded, action, "c1", "b1", "甲段一\n乙段二", "single"))
+    assert double == single == (0, 7)
+    assert len(list_items(seeded)) == 2
+
+
+@pytest.mark.parametrize("action", ["add", "set_range"])
+def test_beat_range_text_skips_full_width_blank_line(seeded: Path, action: str) -> None:
+    # 只有全角空格的行切段时算一段（分隔只认空格、制表符）：range_text 抄不抄它都认，范围照真实起止把它算进去。
+    from backend.manuscript import save_chapter_text
+    save_chapter_text(str(seeded), "c1", "甲段一\n\u3000\u3000\n乙段二\n丙段三")
+    _clear_ranges(seeded, "c1")
+    skipped = _recorded_range(_propose_range(seeded, action, "c1", "b1", "甲段一\n乙段二", "skipped"))
+    copied = _recorded_range(_propose_range(seeded, action, "c1", "b1", "甲段一\n\u3000\u3000\n乙段二", "copied"))
+    assert skipped == copied == (0, 10)
+
+
+@pytest.mark.parametrize("action", ["add", "set_range"])
+@pytest.mark.parametrize("text,range_text", [
+    ("甲\n乙\n丙\n甲\n乙", "甲\n乙"),
+    ("甲\n乙\n丙\n甲\n乙", "甲\n\n乙"),
+    ("甲\n\n乙\n\n丙\n\n甲\n\n乙", "甲\n乙"),
+])
+def test_beat_range_text_repeated_run_is_rejected(seeded: Path, action: str, text: str, range_text: str) -> None:
+    from backend.manuscript import save_chapter_text
+    save_chapter_text(str(seeded), "c1", text)
+    _clear_ranges(seeded, "c1")
+    result = _propose_range(seeded, action, "c1", "b1", range_text, "repeated")
+    assert result.get("error") == "invalid_target", result
+    assert result["message"] == "范围必须在正文中恰好出现一次"
+    assert list_items(seeded) == []
+
+
+@pytest.mark.parametrize("action", ["add", "set_range"])
+@pytest.mark.parametrize("pick,message", [
+    (lambda p: p[0][3:] + "\n" + p[1], "范围必须从段首开始"),
+    (lambda p: p[0] + "\n" + p[1][:-3], "范围必须到段尾结束"),
+    (lambda p: p[0][2:] + "\n" + p[1] + "\n" + p[2][:5], "范围必须从段首开始"),
+    (lambda p: p[0] + "\n" + p[1][:-3] + "\n" + p[2], "范围必须在正文中恰好出现一次"),
+])
+def test_beat_range_text_half_paragraph_is_rejected(seeded: Path, action: str, pick: Callable[[list[str]], str], message: str) -> None:
+    paragraphs = _sample_c3_paragraphs(seeded)
+    result = _propose_range(seeded, action, "c3", "b4", pick(paragraphs), "half")
+    assert result.get("error") == "invalid_target", result
+    assert result["message"] == message
+    assert list_items(seeded) == []
