@@ -3323,3 +3323,7 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 门槛 @a6c2012 control-gate PASS（ruff 0 / mypy 0 / pytest 5058 / verify 8239+1 / schema.ts 对得上 / e2e 752）；9357976 对 a6c2012 只改 agent.py 说明字符串 +3/−1，be ruff 0 / mypy 0 / pytest 5058，不再跑 e2e。
   - 合入：quiet-8000 12:17:01 OK；backup-books-stop-8000 before-toolslim（四本 integrity ok，ts 20261114-121714）；ff 12:17；8000 照原命令 12:17:27 起，OpenAPI 有 compressibleRounds；GET /work 200；5174 发 /src/main.tsx；四本每个 sqlite3 quick_check ok、历史索引 8 / 8 / 9 / 22。
   - 接着：划节拍范围按段认（order-beat-range-paragraphs.md，be-beatrange 从 9357976 起）。
+- **11-14 合入 `ab4022c`（划节拍范围按段认 BEATRANGE）**：作者 11-14「合，然后修你说的划节拍的问题」，看完结果「合」——只合、不出包、不推。只改后端，界面、回包形状不变。
+  - BEATRANGE（be ab4022c）：TOOLSLIM 真跑前后两遍都撞——AI 用一个换行拼两段 range_text，正文隔的是空行，被拒「范围必须在正文中恰好出现一次」，改双换行才过。修：propose_beat 的 add / set_range 共用 `_beat_range_span`，按 `_paragraph_ranges` 切段口径在正文段序列里找连续几段（首段对段尾、末段对段首、中间整段相等），段与段之间隔几个换行都认；只有空白（含全角空格）的行两边都跳过；范围按正文真实起止算（UTF-16）。两处相同 / 不止一处照旧拒「恰好出现一次」，半段照旧拒「从段首开始 / 到段尾结束」。没改、不另开：exact_text 跨段同病（跨段改走 replace_range）、split_at_text 少见、range_text 带 `[N]` 段号会拒（真跑没出现）。报告 worker-out/beatrange-be/report.md。
+  - 门槛 @ab4022c control-gate PASS（ruff 0 / mypy 0 / pytest 5078 / verify 8239+1 / schema.ts 对得上 / e2e 752）。刀（be 游离树）：K1 逐字 find 12 红、K2a 只改 set_range → [add] 6 红、K2b 只改 add → [set_range] 6 红、K3 去掉「不止一处」8 红。
+  - 合入：quiet-8000 14:15:57 OK；backup-books-stop-8000 before-beatrange（四本 integrity ok，ts 20261114-141617）；ff 14:16；8000 照原命令 14:16:30 起；OpenAPI 正常、GET /work 200；5174 发 /src/main.tsx；四本每个 sqlite3 quick_check ok、历史索引 8 / 8 / 9 / 22。
