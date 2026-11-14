@@ -172,33 +172,27 @@ describe("常驻按钮", () => {
     return () => captured!;
   }
 
-  it("创作页上常驻、默认一个浮窗都没有；图标是线框窗口", () => {
+  // 图标：~~线框窗口（`floatWindow`）~~ → 图标栏那一套里的「两个叠窗」（`railWindows`，作者 11-14 批的左侧导航，原型 `proto-rail4.mjs` 的 `I.windows`）。
+  it("创作页上常驻、默认一个浮窗都没有；图标是图标栏那一套里的两个叠窗", () => {
     openWrite();
     expect(launcher()).toBeVisible();
     expect(frames()).toEqual([]);
     const drawn = launcher().querySelector("svg");
-    const wanted = render(<Glyph name="floatWindow" />).container.querySelector("svg");
+    const wanted = render(<Glyph name="railWindows" />).container.querySelector("svg");
     expect(drawn?.innerHTML).toBe(wanted?.innerHTML);
   });
 
-  it("皮和底部协作栏收起后那颗是同一份（`ACTION_FAB_CLASS`），不是另抄的一份", async () => {
+  /*
+    ~~「皮和底部协作栏收起后那颗是同一份（`ACTION_FAB_CLASS`）」~~——作者 11-14 批的左侧导航：浮窗不再是圆钮，是图标栏里的一项，皮同图标栏别的项
+    （`RAIL_ITEM_CLASS` + 没选中那一档），不是另抄的一份；协作栏收起后那颗照旧是圆钮（这一单不动它）。
+  */
+  it("皮和图标栏别的项（设置那一项）是同一份，不是另抄的一份；没有圆钮那一身", () => {
     openWrite();
-    fireEvent.click(screen.getByLabelText("收起协作栏"));
-    const collabFab = await screen.findByRole("button", { name: "展开协作栏" });
-    const skin = ACTION_FAB_CLASS.split(/\s+/);
-    // 两颗都带着那一身皮的每一个类：换底色 / 尺寸 / 投影改的是同一处，两颗一起变。
-    for (const token of skin) {
-      expect(collabFab.classList.contains(token), `协作栏那颗缺 ${token}`).toBe(true);
-      expect(launcher().classList.contains(token), `浮窗按钮缺 ${token}`).toBe(true);
+    const settings = document.querySelector<HTMLElement>('[data-rail-item="settings"]')!;
+    expect([...launcher().classList].sort()).toEqual([...settings.classList].sort());
+    for (const token of ACTION_FAB_CLASS.split(/\s+/).filter((one) => one.startsWith("rounded-full") || one.startsWith("h-11"))) {
+      expect(launcher().classList.contains(token), `浮窗那一项还带着圆钮的 ${token}`).toBe(false);
     }
-    // 各自多出来的只有定位 / 光标，不许另带一套颜色、尺寸、投影把那一身皮盖掉。~~浮窗按钮一个都不多~~——作者 09-29 要它「像协作的
-    // 一样能随意拖动」，多了同那一颗的两个光标类（定位在外面那一格上）。
-    const extras = [...launcher().classList].filter((token) => !skin.includes(token));
-    expect(extras.every((token) => /^(cursor-grab|active:cursor-grabbing)$/.test(token))).toBe(true);
-    expect(extras).toHaveLength(2);
-    const fabExtras = [...collabFab.classList].filter((token) => !skin.includes(token));
-    // 层级是 `LAYER.dock` 那一档（~~`z-30`~~，09-30 起收成具名的几档，见 `layers.ts`）。
-    expect(fabExtras.every((token) => ["fixed", LAYER.dock, "cursor-grab", "active:cursor-grabbing"].includes(token))).toBe(true);
   });
 
   // ~~「只挂在创作页上（正文界面）；故事计划页没有」~~——作者 09-29：「action button 跨页面，在其他页面也应该显示按钮和浮窗，就像AI
@@ -209,15 +203,15 @@ describe("常驻按钮", () => {
   });
 
   // ~~「离这一页左栏 24px（创作页是左边章树，多宽就从哪算起）、底边在协作栏之上 24px」~~——作者 10-11：「浮窗那个action button，默认初始化
-  // 位置在界面左下角吧，现在在正文区域左下角还是有点遮挡，应默认移动到左侧栏左下角」。
-  it("没拖过时在窗口左下角：离窗口左边 24px、离窗口底 24px（不看左栏多宽、不垫协作栏）", () => {
+  // 位置在界面左下角吧，现在在正文区域左下角还是有点遮挡，应默认移动到左侧栏左下角」。~~「没拖过时在窗口左下角：离窗口左边 24px、离窗口底 24px」~~
+  // ——作者 11-14 批的左侧导航：「最左下角有：浮窗、设置和更多」。它是图标栏底下那一组的第一项。
+  it("在图标栏左下角那一组里：浮窗、设置、更多从上到下；不带行内位置（左栏拖宽了也不动）", () => {
     openWrite();
-    expect(launcherRoot().style.left).toBe("24px");
-    expect(launcherRoot().style.bottom).toBe("24px");
-    // 章树拖宽了也不动。
+    const group = launcherRoot().closest("[data-icon-rail]")!.querySelectorAll("[data-float-launcher-button], [data-rail-item=\"settings\"], [data-rail-item=\"more\"]");
+    expect([...group].map((one) => one.textContent)).toEqual(["浮窗", "设置", "更多"]);
+    expect(launcherRoot().style.left + launcherRoot().style.bottom).toBe("");
     act(() => setAppearance({ leftWidth: 300 }));
-    expect(launcherRoot().style.left).toBe("24px");
-    expect(launcherRoot().style.bottom).toBe("24px");
+    expect(launcherRoot().style.left + launcherRoot().style.bottom).toBe("");
   });
 });
 
@@ -300,27 +294,28 @@ describe("窗口列表", () => {
     层级（CONTROL 09-30，`layers.ts`）：浮窗压在这颗按钮上面，但在它弹出来的列表下面。按钮那一格是 `fixed`、自成层叠上下文，列表长在
     它里面跑不出它那一档，所以列表开着时整颗抬到 `popup`，收了落回 `dock`。真浏览器里「那一点上是谁」在 `e2e/float-layers.spec.ts`。
   */
-  it("层级：浮窗那一层是 `float`；按钮平时 `dock`（在浮窗底下），列表开着时整颗抬到 `popup`（压着浮窗），收了落回去", () => {
+  // ~~按钮平时 `dock`~~：作者 11-14 批的左侧导航，浮窗那一项在图标栏里，平时不带层级（图标栏是页面本身，在浮窗底下）；列表开着时照旧整格抬到 `popup`。
+  it("层级：浮窗那一层是 `float`；那一项平时不带层级（在浮窗底下），列表开着时整格抬到 `popup`（压着浮窗），收了落回去", () => {
     vi.useFakeTimers();
     renderFloat();
     const layer = document.querySelector<HTMLElement>("[data-float-layer]")!;
     expect(layer.classList.contains(LAYER.float)).toBe(true);
     const tier = () => [LAYER.dock, LAYER.popup].filter((token) => launcherRoot().classList.contains(token));
-    expect(tier()).toEqual([LAYER.dock]);
+    expect(tier()).toEqual([]);
     hover();
     expect(list()).not.toBeNull();
     expect(tier()).toEqual([LAYER.popup]);
     unhover();
     act(() => vi.advanceTimersByTime(300));
     expect(list()).toBeNull();
-    expect(tier()).toEqual([LAYER.dock]);
+    expect(tier()).toEqual([]);
     // 键盘 Tab 到按钮也开列表，也抬上来；Esc 收起就落回去。
     fireEvent.focus(launcher());
     expect(list()).not.toBeNull();
     expect(tier()).toEqual([LAYER.popup]);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(list()).toBeNull();
-    expect(tier()).toEqual([LAYER.dock]);
+    expect(tier()).toEqual([]);
   });
 });
 

@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { describe, expect, it } from "vitest";
 import { setAppearance } from "../appearance";
 import { refKey, type CardRef } from "../cardTemplates";
 import { cardsBook } from "../cardTemplates.testkit";
@@ -104,16 +104,18 @@ describe("三页都有浮窗按钮和浮窗，换页不卸", () => {
     expect(cardOf(frame)).toBe("concept:k1");
   });
 
-  it("按钮拖到的位置换页也不变", () => {
+  /*
+    ~~「按钮拖到的位置换页也不变」~~——作者 11-14 批的左侧导航：浮窗那一项进了图标栏、不能拖了（单子「不再能拖」）。守的换成：换页它还是图标栏里同一个
+    节点（图标栏常驻，不重挂）。
+  */
+  it("浮窗那一项换页还是图标栏里同一个节点", () => {
     open("write");
-    const button = launcher()!;
-    fireEvent.pointerDown(button, { pointerId: 3, button: 0, clientX: 100, clientY: 100 });
-    fireEvent.pointerMove(button, { pointerId: 3, clientX: 400, clientY: 300 });
-    fireEvent.pointerUp(button, { pointerId: 3, clientX: 400, clientY: 300 });
-    fireEvent.click(button, { detail: 1 });
-    const dragged = { left: launcherRoot().style.left, top: launcherRoot().style.top };
+    const before = launcherRoot();
+    expect(before.closest("[data-icon-rail]")).not.toBeNull();
     go("故事计划");
-    expect({ left: launcherRoot().style.left, top: launcherRoot().style.top }).toEqual(dragged);
+    expect(launcherRoot()).toBe(before);
+    go("世界观");
+    expect(launcherRoot()).toBe(before);
   });
 
   it("在故事计划 / 世界观页时主界面没有在写哪一章：浮窗开主界面那一章能写；回到创作页那一章变只读镜像", () => {
@@ -128,75 +130,28 @@ describe("三页都有浮窗按钮和浮窗，换页不卸", () => {
 });
 
 /*
-  ~~「按钮没拖过时的默认位置：离这一页的左栏 24px（各页左栏宽度不同，量出来）」~~——作者 10-11：「浮窗那个action button，默认初始化位置在
-  界面左下角吧，现在在正文区域左下角还是有点遮挡，应默认移动到左侧栏左下角」。现在是窗口左下角，几页都一样；只在左下角那一竖条里有要让开
-  的东西时往上让（`FloatWindows.tsx` 的 `launcherLift`）。真浏览器里那一遍在 `e2e/float-fab-corner.spec.ts`。
+  ~~「按钮没拖过时的默认位置：离这一页的左栏 24px」~~（作者 10-11 改成窗口左下角 24 / 24；左下角那一竖条里有时间轴清单底下那一排、横着铺过来的
+  协作栏就往上让，`launcherLift`）——作者 11-14 批的左侧导航：「浮窗不再使用圆钮，而是改动到最左侧边栏，放到最左下角」。它是图标栏底下那一组的一项，
+  不浮、不带行内位置，也就没有「让」这件事。真浏览器里那一遍在 `e2e/float-fab-corner.spec.ts`（`sitsInRail`）。
 */
-describe("按钮没拖过时的默认位置：窗口左下角 24 / 24，各页一样；左下角那一竖条里有要让开的东西就让到它上面 24px", () => {
-  const corner = () => ({ left: launcherRoot().style.left, bottom: launcherRoot().style.bottom });
-
-  it("创作页、故事计划各视图、世界观页：都是离窗口左边 24、离窗口底 24；左栏拖宽了也不动", () => {
+describe("浮窗那一项在图标栏左下角那一组里：每一页都在、不浮、不带行内位置；左栏拖宽了也不动", () => {
+  it("创作页、故事计划各视图、世界观页：都在图标栏底下那一组里（浮窗 / 设置 / 更多），没有行内位置", () => {
+    const check = (where: string) => {
+      const root = launcherRoot();
+      expect(root.closest("[data-icon-rail]"), `${where}：不在图标栏里`).not.toBeNull();
+      expect(root.style.left + root.style.bottom + root.style.top, `${where}：又带上了行内位置`).toBe("");
+      expect(root.className, `${where}：又浮起来了`).not.toContain("fixed");
+    };
     open("write");
-    expect(corner()).toEqual({ left: "24px", bottom: "24px" });
+    check("创作");
     act(() => setAppearance({ leftWidth: 300 }));
-    expect(corner()).toEqual({ left: "24px", bottom: "24px" });
+    check("创作（左栏 300）");
     go("故事计划");
     for (const pane of ["故事线", "大纲", "时间轴", "时序图"]) {
       fireEvent.click(screen.getByRole("button", { name: pane }));
-      expect(corner(), pane).toEqual({ left: "24px", bottom: "24px" });
+      check(pane);
     }
     go("世界观");
-    expect(corner()).toEqual({ left: "24px", bottom: "24px" });
-  });
-
-  /** jsdom 不排版：给要让开的那几样桩一个高和矩形（`offsetHeight` 是 0 的不量，见 `launcherLift`）。 */
-  let rects: MockInstance;
-  let heights: MockInstance;
-  let place: (node: HTMLElement) => DOMRect | null;
-  beforeEach(() => {
-    place = () => null;
-    const originalRect = HTMLElement.prototype.getBoundingClientRect;
-    rects = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      return place(this) ?? originalRect.call(this);
-    });
-    heights = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
-      return place(this)?.height ?? 0;
-    });
-  });
-  afterEach(() => {
-    rects.mockRestore();
-    heights.mockRestore();
-  });
-  const relayout = () => act(() => void window.dispatchEvent(new Event("resize")));
-
-  it("时间轴清单底下那一排（新建时间点 / 新建文件夹）横着挡在那一竖条里：底边让到它上面 24px；清单居中、离窗口左边远了就不让", () => {
-    const bottom = window.innerHeight;
-    let footLeft = 0;
-    place = (node) => (node.hasAttribute("data-float-rail-foot") ? new DOMRect(footLeft, bottom - 57, 300, 57) : null);
-    open("plan");
-    fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
-    expect(document.querySelector("[data-float-rail-foot]")).not.toBeNull();
-    expect(corner()).toEqual({ left: "24px", bottom: `${24 + 57}px` });
-
-    // 清单居中（窗口宽、离左边 73）：那一排不在按钮那一竖条里。
-    footLeft = 73;
-    relayout();
-    expect(corner()).toEqual({ left: "24px", bottom: "24px" });
-
-    // 换到别的视图：那一排不在了。
-    footLeft = 0;
-    fireEvent.click(screen.getByRole("button", { name: "故事线" }));
-    expect(corner()).toEqual({ left: "24px", bottom: "24px" });
-  });
-
-  it("协作栏横着盖到那一竖条（年表换过位置，协作栏从窗口左边铺起）：让到协作栏上面 24px；协作栏从左栏右沿起就不让", () => {
-    const bottom = window.innerHeight;
-    let dockLeft = 0;
-    place = (node) => (node.hasAttribute("data-collab-dock") ? new DOMRect(dockLeft, bottom - 229, 600, 229) : null);
-    open("plan");
-    expect(corner()).toEqual({ left: "24px", bottom: `${24 + 229}px` });
-    dockLeft = 232;
-    relayout();
-    expect(corner()).toEqual({ left: "24px", bottom: "24px" });
+    check("世界观");
   });
 });
