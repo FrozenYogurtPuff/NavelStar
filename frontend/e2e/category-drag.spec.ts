@@ -274,38 +274,46 @@ test("手柄平时不实、位置留着；指到这一行才实（截一张）�
 /** 「卡片」那一段排法那一行：分段控件、排法第一颗、勾选框、这一行里每一个能点的东西。 */
 async function sortRow(page: Page) {
   const tabs = await boxOf(page.getByRole("tablist", { name: "设定" }), "分段控件");
-  const sorts = page.locator("[data-card-sorts] button");
-  const first = await boxOf(sorts.first(), "排法第一颗");
+  const group = page.getByRole("group", { name: "排法" });
+  const sorts = group.getByRole("button");
+  const segments = await boxOf(group, "排法那一条分段");
   const label = await boxOf(page.locator("[data-now-only]"), "仅显示此刻");
-  const clickable = [...(await Promise.all((await sorts.all()).map((one, at) => boxOf(one, `排法第 ${at + 1} 颗`)))), label];
+  const buttons = await Promise.all((await sorts.all()).map((one, at) => boxOf(one, `排法第 ${at + 1} 颗`)));
+  const clipped = await sorts.evaluateAll((all) => all.filter((one) => one.scrollWidth > one.clientWidth + 1).map((one) => one.textContent));
   const list = page.locator("[data-world-list]");
   const scroll = await list.evaluate((element) => ({ scroll: element.scrollWidth, client: element.clientWidth }));
-  return { tabs, first, label, clickable, scroll };
+  return { tabs, segments, label, buttons, clickable: [...buttons, label], clipped, scroll };
 }
 
-// ~~缺省（定宽 340）一行、人为压到 260 / 180 折行~~：10-12 起缺省是共用的 232，排法那一行放不下、折行；340 是作者拖得到的宽，一行。
-for (const [width, oneLine, shot] of [
-  [340, true, "3-sort-row-340.png"],
-  [null, false, "3-sort-row-default.png"],
-  [260, false, "4-sort-row-260.png"],
-  [180, false, "5-sort-row-180.png"],
+/*
+  ~~排法和「仅显示此刻」一行：排法左边对齐分段控件左边、勾选框右边对齐它右边，放不下时勾选框折到下一行照样靠右~~（作者 10-07）——作者 11-14 批的
+  左侧导航（单子：「按标题 / 按分类 / 按登场时间做成分段选择器……「仅显示此刻」……照旧，换成同一套样子」）：排法是一条分段、和「分类 / 卡片」那一条
+  同宽左右齐，「仅显示此刻」在它下面一行、右边对齐。四种宽各量一遍：三段字不截、不相交、都在那一条里，清单不横滚。
+*/
+for (const [width, shot] of [
+  [340, "3-sort-row-340.png"],
+  [null, "3-sort-row-default.png"],
+  [260, "4-sort-row-260.png"],
+  [180, "5-sort-row-180.png"],
 ] as const) {
-  test(`卡片那一段：排法和「仅显示此刻」一行——排法左边对齐分段控件左边、勾选框右边对齐它右边${oneLine ? "、两者上下居中" : "；放不下时勾选框折到下一行照样靠右"}；不重叠、不横滚（${railLabel(width)}）`, async ({
-    page,
-  }) => {
+  test(`卡片那一段：排法一条分段和「分类 / 卡片」同宽左右齐，「仅显示此刻」在下一行靠右；字不截、不重叠、不横滚（${railLabel(width)}）`, async ({ page }) => {
     await openWorld(page);
     await setRail(page, width);
     await segment(page, "卡片").click();
     await expect(page.locator("[data-now-only]")).toBeVisible();
     const row = await sortRow(page);
-    expect(Math.abs(row.first.x - row.tabs.x)).toBeLessThanOrEqual(1);
-    expect(Math.abs(row.label.x + row.label.width - (row.tabs.x + row.tabs.width))).toBeLessThanOrEqual(1);
-    if (oneLine) expect(Math.abs(centerY(row.first) - centerY(row.label))).toBeLessThanOrEqual(1);
-    else expect(row.label.y).toBeGreaterThanOrEqual(row.first.y);
+    expect(Math.abs(row.segments.x - row.tabs.x), "排法那一条左边没和「分类 / 卡片」齐").toBeLessThanOrEqual(1);
+    expect(Math.abs(row.segments.x + row.segments.width - (row.tabs.x + row.tabs.width)), "排法那一条右边没和「分类 / 卡片」齐").toBeLessThanOrEqual(1);
+    expect(Math.abs(row.label.x + row.label.width - (row.tabs.x + row.tabs.width)), "勾选框右边没对齐").toBeLessThanOrEqual(1);
+    expect(row.label.y, "勾选框该在排法下面一行").toBeGreaterThanOrEqual(row.segments.y + row.segments.height - 1);
+    expect(row.clipped, "排法的字被截了").toEqual([]);
     for (let a = 0; a < row.clickable.length; a += 1) {
       for (let b = a + 1; b < row.clickable.length; b += 1) expect(overlaps(row.clickable[a], row.clickable[b]), `第 ${a + 1}、${b + 1} 个相交`).toBe(false);
     }
-    for (const one of row.clickable) expect(one.x + one.width).toBeLessThanOrEqual(row.tabs.x + row.tabs.width + 1);
+    for (const one of row.buttons) {
+      expect(one.x, "排法那一颗伸出那一条").toBeGreaterThanOrEqual(row.segments.x - 0.5);
+      expect(one.x + one.width, "排法那一颗伸出那一条").toBeLessThanOrEqual(row.segments.x + row.segments.width + 0.5);
+    }
     expect(row.scroll.scroll).toBeLessThanOrEqual(row.scroll.client);
     await page.mouse.move(2, 2);
     const union = {
@@ -337,11 +345,10 @@ for (const width of [340, null, 180] as const) {
       await expect.poll(() => opacityOf(remove)).toBe("1");
       await expect.poll(() => opacityOf(arrow)).toBe("1");
       const rowBox = await boxOf(row, `${id} 那一行`);
-      // 340 时两行都是单行：这一行就是 44 高（`min-h-[44px]`），没被撑成两行（~~定宽 340 时~~）。缺省 232 时概念那一行（k4「北衙」）照旧一行，
-      // 关系那一行（rel1「沈砚 —怀疑→ 程录事」）放不下、折成两行——10-12 返修：放不下就折行、名字照全名摆（~~两头 `truncate` 成「沈·· —怀疑→
-      // 程···」，照样一行~~）。180 时都可能折，不断行数。行变高了 ↗ × 照样上下居中、不叠。
+      // 340 时两行都是单行：这一行没被撑成两行（~~定宽 340 时~~、~~44 高（`min-h-[44px]`）~~：作者 11-14 批的左侧导航，行照骨架 30 来高）。缺省时
+      // 概念那一行（k4「北衙」）照旧一行。~~关系那一行（rel1「沈砚 —怀疑→ 程录事」）缺省 232 时放不下、折成两行~~——行照骨架换了皮（字小一号、
+      // 箭头那一格窄了），240 时一行放得下；放不下就折行、名字照全名摆（10-12 返修）照旧，180 时都可能折，不断行数。行变高了 ↗ × 照样上下居中、不叠。
       if (width === 340 || (width === null && id === "k4")) expect(rowBox.height, `${id} 该一行`).toBeLessThanOrEqual(46);
-      if (width === null && id === "rel1") expect(rowBox.height, "rel1 在缺省宽时该折行").toBeGreaterThan(46);
       const text = await boxOf(row.locator(":scope > span").nth(1), `${id} 的字`);
       const arrowBox = await boxOf(arrow, "↗");
       const removeBox = await boxOf(remove, "×");

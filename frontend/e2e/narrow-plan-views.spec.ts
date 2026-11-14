@@ -392,7 +392,7 @@ test("故事计划页换过去、把右边那一格拖到 480：详情排到主�
   await dragLine(page, -200);
   await expect.poll(async () => (await stored(page)).rightWidthSwapped).toBe(480);
   expect((await inspectSettled(page, "故事线", STORY_LINE_MIN, "故事线拖回 480")).veil).toBeNull();
-  await lines.getByRole("button", { name: /^主线\s*\d*$/ }).click();
+  await lines.getByRole("button", { name: /^主线\s*\d*( \d+ 个节点)?$/ }).click();
   await outlineTitle("主线", "2").click();
   await expect(title).toHaveValue("青绫私信");
   await expect(body).toHaveValue(`${before}窄栏补记`);

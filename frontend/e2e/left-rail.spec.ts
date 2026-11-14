@@ -12,7 +12,8 @@ import { startSampleWorld, type World } from "./lib/world";
  * - 七页之间来回切：图标栏、列表栏、协作栏是同一个 DOM 节点，对话滚到的位置、输入框没发的字都在；
  * - 顶上没有顶栏：书名能改名、「已保存」照常、回书架能用；
  * - 原来「···」里每一项都从「设置 / 更多」打得开，世界观页也能；
- * - 时序图左栏点线，图上换成那一条的节点。
+ * - 时序图左栏点线，图上换成那一条的节点；
+ * - 窗口矮过整条图标栏：中间换页那几组自己滚、每一项滚得到点得到，书架、浮窗 / 设置 / 更多整颗在窗口里，「更多」弹出来的菜单不被裁。
  */
 const test = base.extend<{ world: World; provider: FakeChatProvider }>({
   world: async ({}, use) => {
@@ -207,4 +208,38 @@ test("时序图：左栏线的清单当图例，点哪条线图上就换成哪�
     const others = work.nodes.filter((node) => node.lineId !== line.id && node.parentId === null).map((node) => node.title);
     for (const title of others) await expect(chart).not.toContainText(title);
   }
+});
+
+/*
+  窗口矮过整条图标栏（约 600px）：原来整条不滚，中间那几组被挤出窗口、点不到（e2e 在 330～480 高的窗口里量到「设定卡」在视口外，`diff-landing.spec.ts`
+  点它点满 3 分钟）。现在只有中间那几组自己滚（`data-rail-pages`）：每一项滚进来以后整颗在窗口里、点得到；书架钉在顶上、浮窗 / 设置 / 更多钉在
+  底下，整颗在窗口里；「更多」弹出来的菜单整个在窗口里、点得到（不经过会裁的那一层）。
+*/
+test("窗口矮（1440×400）：图标栏中间那几组自己滚，七页每一项滚得到、点得到；书架、浮窗 / 设置 / 更多整颗在窗口里；「更多」的菜单不被裁", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 400 });
+  await page.goto("/");
+  const inWindow = (box: { y: number; height: number } | null) => box !== null && box.y >= -0.5 && box.y + box.height <= 400.5;
+  for (const label of ["书架", "浮窗", "设置", "更多"] as const) {
+    const item = label === "书架" ? page.getByRole("button", { name: "回到书架", exact: true }) : railItem(page, label);
+    expect(inWindow(await item.boundingBox()), `${label}不整颗在窗口里`).toBe(true);
+  }
+  for (const label of PAGES) {
+    const item = railItem(page, label);
+    // 不靠 Playwright 自己滚：先照浏览器的办法滚进来（`scrollIntoView`），再量它在不在窗口里——中间那一层不滚的话这一步滚不动，量出来在窗口外。
+    await item.evaluate((node) => node.scrollIntoView({ block: "nearest" }));
+    expect(inWindow(await item.boundingBox()), `${label}滚不进窗口`).toBe(true);
+    await item.click({ trial: true, timeout: 5_000 });
+  }
+  await goTo(page, "参考资料");
+  await expect(railItem(page, "参考资料")).toHaveAttribute("aria-current", "page");
+  await railItem(page, "更多").click();
+  const menu = page.locator("[data-rail-more-menu]");
+  await expect(menu).toBeVisible();
+  expect(inWindow(await menu.boundingBox()), "「更多」的菜单出了窗口").toBe(true);
+  const last = menu.getByRole("button").last();
+  expect(await last.evaluate((node) => {
+    const r = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+  }), "「更多」菜单最后一项被盖着 / 裁着").toBe(true);
+  await shoot(page, "short-window-400.png");
 });

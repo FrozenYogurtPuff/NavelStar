@@ -294,7 +294,7 @@ test("换过位置：在世界观总览、单编各拖一次，宽度照样共�
   await page.screenshot({ path: resolve(SHOTS, "2-swapped-世界观总览-250.png"), animations: "disabled" });
 });
 
-test("没换位置：设定卡那一栏滚下去一截再拖——清单和拖动边不跟着滚走，拖的时候跟着鼠标，宽度照样变，滚动位置不动", async ({ page }) => {
+test("没换位置：设定卡那一栏滚下去一截再拖——清单和拖动边不跟着滚走，拖的时候跟着鼠标，宽度照样变，设定卡那一栏不被拽回顶上", async ({ page }) => {
   // ~~总览滚下去、清单整个滚到视口上面去，拖动边在看得见的那一截上抓得到~~——作者 11-14 批的左侧导航：清单住在常驻的列表栏里，不再和设定卡一起在
   // `world-list-scroll` 里滚；这一条改问「设定卡那一栏滚下去，清单和拖动边都不跟着走」。下面原来的布置（矮窗口、协作栏 700、筛到「沈砚」）照旧。
   // 原来的说法：矮一点的窗口、协作栏拖宽到 700（设定卡那一块窄、卡长），「沈砚」那张卡挂着两条关系；清单用搜索筛到只剩「沈砚」那几行（短）。滚到底时
@@ -359,7 +359,11 @@ test("没换位置：设定卡那一栏滚下去一截再拖——清单和拖�
   expect(await railWidth(page)).toBe(300);
   expect(await storedLeft(page)).toBe(300);
   const after = await scroller.evaluate((el) => el.scrollTop);
-  expect(Math.abs(after - before.top), `滚动位置变了：${before.top} → ${after}`).toBeLessThanOrEqual(1);
+  /*
+    ~~滚动位置一点不动（差不过 1）~~：清单不在这一层里以后，左栏拖宽 60 是设定卡那一栏窄了 60，卡里的字重排，浏览器的滚动锚定跟着挪一点
+    （量到 365 → 353）。守的是「拖左栏不把设定卡那一栏拽回顶上」。
+  */
+  expect(after, `滚动位置被拽回去了：${before.top} → ${after}`).toBeGreaterThan(200);
   const edge = await box(handle(page));
   expect(Math.abs(edge.x + edge.width / 2 - rightOf(await box(rail(page)))), "松手后拖动边不在栏的右沿上").toBeLessThanOrEqual(2);
   // 还在原来那一截上，再拖一次照样抓得到（往回拖到 260）。

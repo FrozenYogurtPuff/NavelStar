@@ -296,8 +296,8 @@ test("故事计划页：换过去，各视图自己的左栏留在最左边，�
   expect(details.x).toBeGreaterThanOrEqual(body.x);
   expect(right(details)).toBeLessThanOrEqual(WIDTH);
   // 胶囊上带着节点数（「主线 6」），名字按开头认。
-  await lines.getByRole("button", { name: /^主线\s*\d*$/ }).click();
-  await expect(lines.getByRole("button", { name: /^主线\s*\d*$/ })).toHaveAttribute("aria-pressed", "true");
+  await lines.getByRole("button", { name: /^主线\s*\d*( \d+ 个节点)?$/ }).click();
+  await expect(lines.getByRole("button", { name: /^主线\s*\d*( \d+ 个节点)?$/ })).toHaveAttribute("aria-pressed", "true");
   await page.mouse.move(700, 450);
   await shoot(page, "3-plan-swapped.png");
 

@@ -177,11 +177,21 @@ test("浮窗压在胶囊条和底部协作栏上面：↗ 和缩放角那一点�
   expect(after.x).toBe(before.x);
   expect(after.y).toBe(before.y);
 
-  // —— 二、↗ 压在胶囊条上（~~侧栏 live 卡的抬头上~~）：那一点上是浮窗自己的 ↗，真鼠标点得到。——
+  /*
+    —— 二、窗口压在胶囊条上（~~↗ 摆在胶囊条上~~）：胶囊条上被窗口盖着的那一点是浮窗自己的；↗ 也是浮窗自己的，真鼠标点得到。——
+    ~~把 ↗ 摆进胶囊条~~：作者 11-14 批的左侧导航把胶囊条挪进协作栏最上面那一行、贴着窗口顶（36 高）；浮窗上沿不出窗口顶 16px、↗ 在标签条
+    下面一行（离窗口上沿 48），摆不进去。照旧按「↗ 对着胶囊条正中」去摆，上沿被夹住，窗口顶上那一截压着胶囊条。
+  */
   const headBox = await box(head);
   await place(page, win, center(headBox), headBox.y + headBox.height + 260);
+  const covering = await box(win);
+  const overlapTop = Math.max(covering.y, headBox.y);
+  const overlapBottom = Math.min(covering.y + covering.height, headBox.y + headBox.height);
+  expect(overlapBottom - overlapTop, `窗口没压到胶囊条：${JSON.stringify({ covering, headBox })}`).toBeGreaterThan(4);
+  const onHeadFirst = { x: center(headBox).x, y: (overlapTop + overlapBottom) / 2 };
+  expect(inside(onHeadFirst, covering), "胶囊条正中那一点不在窗口上").toBe(true);
+  expect(await topmostIs(page, onHeadFirst, `[data-float-window="${id}"]`)).toBe("yes");
   const reveal = center(await box(revealOf(win)));
-  expect(inside(reveal, await box(head)), "↗ 没摆进胶囊条里").toBe(true);
   expect(await topmostIs(page, reveal, `[data-float-window="${id}"] [data-float-reveal]`)).toBe("yes");
   // 截图前等新建时亮的那一圈褪掉（`FLASH_MS`），截的是平常的样子。
   await expect(win).not.toHaveAttribute("data-flash", "");
@@ -290,13 +300,20 @@ test("临时弹出的东西压在浮窗上：设置框、选择框（同一处�
   expect(await topmostIs(page, corner, ownCorner)).toBe("yes");
   expect(await topmostIs(page, reveal, ownReveal)).toBe("yes");
 
-  // —— 浮窗按钮悬停出来的列表：按钮没被盖住，列表弹出来那一块压着窗口。~~按钮没拖过时在章树右边，列表往上弹正好叠到窗口左半截~~：
-  // 10-12 起它没拖过时在窗口左下角（作者 10-11），列表够不着摆在中间的这扇窗。先把按钮拖到窗口左边、紧挨着它（整颗露着，离窗口 8px；
-  // 高度在窗口上半截——下半截旁边是协作栏的输入框），列表往上、往右弹，压着窗口左半截。
-  const winBox = await box(win);
-  await drag(page, center(await box(page.getByRole("button", { name: "浮窗", exact: true }))), { x: winBox.x - 8 - 22, y: winBox.y + 200 });
+  /*
+    —— 浮窗按钮悬停出来的列表：按钮没被盖住，列表弹出来那一块压着窗口。~~按钮没拖过时在章树右边，列表往上弹正好叠到窗口左半截~~；~~10-12 起
+    先把按钮拖到窗口左边、紧挨着它，列表往上、往右弹，压着窗口左半截~~——作者 11-14 批的左侧导航：按钮是图标栏里一项、不能拖，列表往右弹在
+    列表栏上面。反过来：先看列表弹在哪，把窗口挪过去压在那一块底下（左上角离列表左边 40、比列表顶高 40），量完挪回原处，后面照旧。——
+  */
+  const home = await box(win);
+  await openFloatList(page, REST);
+  const listAt = await box(list(page));
   await page.mouse.move(REST.x, REST.y);
   await expect(list(page)).toBeHidden();
+  const grab = center(await box(win.locator("[data-float-drag]")));
+  await drag(page, grab, { x: grab.x + (listAt.x + 40 - home.x), y: grab.y + (listAt.y - 40 - home.y) });
+  await page.mouse.move(REST.x, REST.y);
+  const winBox = await box(win);
   await openFloatList(page, REST);
   const listBox = await box(list(page));
   const onList = { x: Math.max(listBox.x, winBox.x) + 16, y: listBox.y + listBox.height / 2 };
@@ -306,6 +323,12 @@ test("临时弹出的东西压在浮窗上：设置框、选择框（同一处�
   await page.mouse.move(1300, 450);
   await expect(list(page)).toBeHidden();
   expect(await topmostIs(page, onList, `[data-float-window="${id}"]`)).toBe("yes");
+  // 挪回原处：后面量缩放角、↗ 用的是原来那几个点。
+  const away = await box(win);
+  const grabBack = center(await box(win.locator("[data-float-drag]")));
+  await drag(page, grabBack, { x: grabBack.x + (home.x - away.x), y: grabBack.y + (home.y - away.y) });
+  await page.mouse.move(REST.x, REST.y);
+  expect(await box(win)).toEqual(home);
 
   // —— 截图：往左拉宽（拖左边，右沿、底边不动），设置框开着时窗口左半截露在遮罩底下，看得出框压着它。宽过 520 之后卡片顶上那一条换成宽的
   // 那一种（↗ 前面多出「在主界面打开」几个字），↗ 往左挪了一截——重新量一次，还在顶上正中那一带；缩放角不动。——

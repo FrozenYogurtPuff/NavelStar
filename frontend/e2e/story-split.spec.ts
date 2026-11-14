@@ -575,7 +575,8 @@ test.describe("左右排对照", () => {
   });
 
   test("两列都到底：大纲、详情各滚到底，最后一项落在各自那一列里（~~底部协作栏上方~~，作者 11-14（单子 order-collab-layout-abcf · A））", async ({ page }) => {
-    await page.setViewportSize({ width: W, height: 700 });
+    // 高 ~~700~~ 630：作者 11-14 批的左侧导航拆了 68 高的顶栏，两列高了 69，700 时详情那一列装得下、不用滚，问不出滚到底落在哪。
+    await page.setViewportSize({ width: W, height: 630 });
     await page.goto(world.baseURL);
     await go(page, "故事线");
     await pick(page, BUSY_LINE, "2", BUSY_NODE);
@@ -622,14 +623,15 @@ test.describe("左右排对照", () => {
 });
 
 test("换过位置（故事线在右边那一格）：左右排拖一次照样生效，存的是同一个数——换回来详情就是那个宽", async ({ page }) => {
-  await page.setViewportSize({ width: W, height: 900 });
+  // 这一条照旧 1440（不用 `W`）：换过去没拖过时右边那一格是窗口一半，和图标栏、左栏多宽无关。
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
   await setStored(page, { panesSwapped: true });
   await go(page, "故事线");
   const before = await sizes(page);
   // 换过去、没拖过：右边那一格是窗口一半，720，左右排。
   expect(Math.round(before.pane.width)).toBe(720);
-  expect(Math.round(right(before.pane))).toBe(W);
+  expect(Math.round(right(before.pane))).toBe(1440);
   expect(before.detailsWidth).toBe(DETAILS_DEFAULT);
 
   // 720 宽时详情最宽 720 − 352 = 368：往左拖不了多少，往右拖 20 → 328。

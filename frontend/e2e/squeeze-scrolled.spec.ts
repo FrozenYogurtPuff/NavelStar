@@ -169,15 +169,27 @@ test("世界观换过位置：右边那一格滚下去超过一屏再挤窄 → 
   /*
     「沈砚」那张卡的描述写长一截（真写进这份临时包，同作者打进去的一样）：世界观主体不再为浮着的输入框垫那一截（作者 11-14（单子 order-collab-layout-abcf · A）），原来那张卡
     在 340 宽时差 35px 滚不过一屏，下面「滚过一整格高」那个前提立不住。~~窗口调矮~~：换过位置时右边那一格的高跟着窗口反着变，调矮更滚不动。
-    ~~24 句~~ 36 句：作者 11-14 批的左侧导航拆了 68 高的顶栏，那一格高了 69，24 句时差 85px（量到滚得到 555、一格高 640）。
+    作者 11-14 批的左侧导航拆了 68 高的顶栏，那一格高了 69，又差 85px（量到滚得到 555、一格高 640）。~~描述再写长~~（36 句照样 555：描述框
+    定高、自己滚）——给沈砚再挂两条关系（关系那一段不定高，一条七十来高），卡长一截。
   */
-  const long = Array.from({ length: 36 }, (_, index) => `第${index + 1}句：沈砚在巡夜司值夜，记下廊下的每一个脚步。`).join("");
+  const long = Array.from({ length: 24 }, (_, index) => `第${index + 1}句：沈砚在巡夜司值夜，记下廊下的每一个脚步。`).join("");
   const put = await fetch(`${world.backendBase}/cards/concept/k1/text`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ timePointId: null, text: long }),
   });
   expect(put.ok, `PUT 描述 → ${put.status}`).toBe(true);
+  for (const [id, other, value] of [
+    ["01M3TNMY2N3FBYJEHS6M3VQR01", "k3", "持有"],
+    ["01M3TNMY2N3FBYJEHS6M3VQR02", "k4", "旧识"],
+  ] as const) {
+    const made = await fetch(`${world.backendBase}/relations`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id, aId: "k1", bId: other, type: "", value, description: `沈砚和${other}之间的一条关系，写长一点好让卡长一截。` }),
+    });
+    expect(made.ok, `POST /relations → ${made.status}`).toBe(true);
+  }
   await page.goto("/");
   await page.getByRole("button", { name: "设定卡", exact: true }).click();
   // 换位置：交换按钮在分隔线正中，鼠标悬上去才出来。

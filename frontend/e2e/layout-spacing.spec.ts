@@ -399,8 +399,12 @@ test("章名被截断时，那一行右边没有剩下的空间", async ({ page 
       // 行自己的内容右沿（去掉它的右内边距）。
       contentRight: Math.round(lineBox.right - Number.parseFloat(style.paddingRight)),
       buttonRight: Math.round(button.getBoundingClientRect().right),
-      // 不取整的两条右沿：列表栏从 68（图标栏宽）起、栏宽 240 时行的右沿落在半个像素上，两边各自取整会差出 1（作者 11-14 批的左侧导航之后量到 293 / 292）。
-      exact: { content: lineBox.right - Number.parseFloat(style.paddingRight), button: button.getBoundingClientRect().right },
+      // 不取整的两条右沿，内容右沿再扣掉右边框：作者 11-14 批的左侧导航，章那一行照骨架带一圈 1px 边（选中时是细边框，平时透明），
+      // ~~只扣内边距~~ 量出来差 1（293 / 292）。
+      exact: {
+        content: lineBox.right - Number.parseFloat(style.paddingRight) - Number.parseFloat(style.borderRightWidth),
+        button: button.getBoundingClientRect().right,
+      },
     };
   }, "爱吃瓜的大西瓜");
 

@@ -122,8 +122,11 @@ export function IconRail({
       aria-label={RAIL_NAV_LABEL}
       data-icon-rail=""
       style={{ width: ICON_RAIL_WIDTH }}
-      // 不滚（不写 `overflow`）：「更多」菜单、浮窗列表都从这一条往右弹出去，`overflow` 不是 `visible` 会把它们裁掉。整条约 600px 高，
-      // 1280×800 放得下。
+      /*
+        整条不滚（不写 `overflow`）：「更多」菜单、浮窗列表都从底下那一组往右弹出去，`overflow` 不是 `visible` 会把它们裁掉。~~整条约 600px 高，
+        1280×800 放得下~~——窗口矮过整条（约 600px），中间那几组换页的会被挤出窗口、点不到（e2e 在 330～480 高的窗口里量到「设定卡」在视口外）。
+        所以只让中间那几组自己竖着滚（`data-rail-pages`，不显滚动条），书架钉在顶上、浮窗 / 设置 / 更多钉在底下，弹出去的东西不经过会裁的那一层。
+      */
       className="flex h-full shrink-0 flex-col items-center border-r border-[#ded4c9] bg-[#ece5dc] py-3"
     >
       {exit !== null && (
@@ -138,12 +141,13 @@ export function IconRail({
           <div aria-hidden="true" className="mt-[10px] h-px w-9 bg-[#d8cfc4]" />
         </>
       )}
+      <div data-rail-pages="" className="flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto py-px [scrollbar-width:none]">
       {RAIL_GROUPS.map((group, index) => (
         <div
           key={group.label}
           role="group"
           aria-label={group.label}
-          className={`flex flex-col items-center gap-[2px] ${index === 0 ? (exit !== null ? "mt-1.5" : "") : "mt-3"}`}
+          className={`flex shrink-0 flex-col items-center gap-[2px] ${index === 0 ? (exit !== null ? "mt-1.5" : "") : "mt-3"}`}
         >
           <Divider label={group.label} />
           {group.items.map((item) => {
@@ -163,7 +167,8 @@ export function IconRail({
           })}
         </div>
       ))}
-      <div className="mt-auto flex w-14 flex-col items-center gap-[2px] border-t border-[#ded4c9] pt-2">
+      </div>
+      <div className="mt-3 flex w-14 shrink-0 flex-col items-center gap-[2px] border-t border-[#ded4c9] pt-2">
         {/* 浮窗：那颗按钮由 `FloatWindows` 画、portal 进来（它的列表、开关都在那边，这里只给个位置）。 */}
         <div ref={floatSlot} data-rail-float-slot="" className="contents" />
         <button

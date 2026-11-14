@@ -286,7 +286,8 @@ test("故事线大纲（节点标题）：作者停在大纲的下面一截，�
 });
 
 test("故事线大纲（往上挪一个节点）：镜头落到排在前面的新位置那一行绿影离顶 72，原位那一行也在第一屏", async ({ page, world }) => {
-  await page.setViewportSize({ width: 1440, height: 700 });
+  // ~~700~~ 630：作者 11-14 批的左侧导航拆了 68 高的顶栏，大纲高了 69，700 时滚到底那一行绿影已经整个看得见，落点照规矩不动（量到离顶 93.5）。
+  await page.setViewportSize({ width: 1440, height: 630 });
   await proposeToolRounds(world, {
     threadId: "e2e-rails-node-move",
     chapterId: "c3",
