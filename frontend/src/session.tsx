@@ -903,6 +903,8 @@ export type Session = {
   setSurface: (surface: Surface) => void;
   /** 换到某一页（图标栏那几颗、跳过来的入口）：内容页同 `setSurface`；「历史」「设置」只换 `page`，`surface` 留着进来之前那一页。 */
   setPage: (page: Page) => void;
+  /** 图标栏点一页回去：同 `setPage`，回创作页时正文滚回离开时的位置（还是那一章的话；作者 11-15「九页各记各的状态」）。 */
+  resumePage: (page: Page) => void;
   setChapterId: (id: string) => void;
   /** 回复里的段落链接点过来（见 `jumpToParagraphs`）：正文那一格照它滚、闪。 */
   manuscriptJump: { chapterId: string; from: number; to: number; requestId: number } | null;
@@ -2708,13 +2710,31 @@ function SessionState({
    * live 都认它）。换到内容页（`setSurface`）一律收掉。
    */
   const [detour, setDetour] = useState<"history" | "settings" | null>(null);
+  const page: Page = detour ?? surface;
+  /**
+   * 离开创作页那一刻正文那一格滚到哪（作者 11-15：「我在正文里是xx章……我点正文按钮回去仍然是之前的位置之前的状态」）。在换页的那一下记（正文那一格
+   * 还挂着，`manuscriptScrollRef` 读得到）；点图标栏「正文」回来时（`resumePage`）照它滚回去（同 ↗ 回去那一条 `manuscriptRestore`，正文挂上来那一刻吃）。
+   * 别的路回到创作页（跳到某一段、live 落点）各有各的落点，不吃这一份。
+   */
+  const leftWriteRef = useRef<{ chapterId: string; top: number } | null>(null);
+  const pageNowRef = useRef<Page>(page);
+  pageNowRef.current = page;
+  const noteLeaving = (next: Page) => {
+    if (pageNowRef.current !== "write" || next === "write") return;
+    const read = manuscriptScrollRef.current;
+    const at = chapterIdNowRef.current;
+    if (read !== null && at !== null) leftWriteRef.current = { chapterId: at, top: read() };
+  };
   const setSurface = useCallback((next: Surface) => {
+    noteLeaving(next);
     setSurfaceState(next);
     setDetour(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 读的都是 ref
   }, []);
-  const page: Page = detour ?? surface;
   const [initial] = useState(() => initialSelection(work));
   const [chapterId, setChapterId] = useState<string | null>(initial.chapterId);
+  const chapterIdNowRef = useRef(chapterId);
+  chapterIdNowRef.current = chapterId;
   /**
    * 回复里的段落链接点过来（作者 10-21 转来的使用意见第 7 条，`agent/paragraphLinks.tsx`）：跳到哪一章的第几到第几段（段号同 `read_chapter`，1 起）。
    * `requestId` 每点一次加一：同一处连点两次也滚两次、闪两次。正文那一格照它滚、闪（`PlainTextManuscript` 的 `jump`）。
@@ -3871,10 +3891,23 @@ function SessionState({
   }, []);
   const setPage = useCallback(
     (next: Page) => {
-      if (next === "history" || next === "settings") setDetour(next);
-      else setSurface(next);
+      if (next === "history" || next === "settings") {
+        noteLeaving(next);
+        setDetour(next);
+      } else setSurface(next);
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `noteLeaving` 读的都是 ref
     [setSurface],
+  );
+  /** 图标栏点一页回去（`resumePage`）：同 `setPage`；回创作页、还是离开时那一章，正文滚回离开时的位置。 */
+  const resumePage = useCallback(
+    (next: Page) => {
+      setPage(next);
+      const left = leftWriteRef.current;
+      if (next !== "write" || left === null || left.chapterId !== chapterIdNowRef.current) return;
+      setManuscriptRestore((held) => ({ chapterId: left.chapterId, top: left.top, requestId: (held?.requestId ?? 0) + 1 }));
+    },
+    [setPage],
   );
   const [searchOpen, setSearchOpen] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -10313,6 +10346,7 @@ function SessionState({
       surface,
       page,
       setPage,
+      resumePage,
       settingsRequest,
       chapterId,
       beatId,
@@ -11466,6 +11500,7 @@ function SessionState({
       surface,
       page,
       setPage,
+      resumePage,
       settingsRequest,
       chapterId,
       beatId,

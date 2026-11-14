@@ -1,5 +1,5 @@
 import { requestBookHistory, useHistoryRequest } from "../history/itemHistoryRequest";
-import { PageMemoryProvider } from "../pageMemory";
+import { PageMemoryProvider, useRemembered, useRestorePageScroll } from "../pageMemory";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { deleteWithUndo } from "../history/deleteUndo";
 import { createPortal } from "react-dom";
@@ -1687,7 +1687,9 @@ function WorldWorkbench() {
   const centerStyle = centerPaneStyle(panesSwapped);
   const openPicker = usePicker();
   const currentWork = session.planWork;
-  const [query, setQuery] = useState("");
+  // 切走再切回来原样还在（作者 11-15「九页各记各的状态」，`pageMemory.tsx`）：搜的词（设定卡、参考资料共用这一格，同原来）、滚到哪（`data-page-scroll`）。
+  const [query, setQuery] = useRemembered("world:query", "");
+  useRestorePageScroll(`world-${session.worldPane}`);
   // `.find() ?? [0]` is undefined once the last card is gone — reachable by
   // deleting them all, and the state a package with no cards in it starts in.
   const concept: Concept | undefined = currentWork.concepts.find((item) => item.id === session.conceptId) ?? currentWork.concepts[0];
@@ -1925,6 +1927,7 @@ function WorldWorkbench() {
       >
         <div
           data-testid={overview ? undefined : "world-list-rail"}
+          data-page-scroll={scrolls ? `world-${session.worldPane}:list` : undefined}
           // ~~`p-6`~~：骨架那几样自己带左右的边（作者 11-14 批的左侧导航）。
           className={`flex-1 ${scrolls ? "min-h-0 overflow-y-auto" : ""} ${RAIL_SCROLL_END.world}`}
         >
@@ -2027,6 +2030,7 @@ function WorldWorkbench() {
         key="list-scroll"
         ref={worldListScroll}
         data-testid="world-list-scroll"
+        data-page-scroll={`world-${session.worldPane}:main:${session.worldPane === "setting" ? (session.conceptId ?? "") : (session.materialId ?? "")}`}
         // 换过位置时这一层（和下面那个网格）是 `contents`：清单、设定卡直接排进那一行的网格，各自滚。
         style={swapThroughStyle(panesSwapped)}
         {...squeezeProps(fit.squeezed && overviewInCenter)}
@@ -2106,6 +2110,13 @@ export function VariantA() {
   );
 }
 
+/** 记「滚到哪」用的那一页的名字（`data-page-scroll` 的前一半，`pageMemory.tsx`）：故事计划、世界观按那一格分。 */
+function pageScrollKey(session: { page: string; planPane: string; worldPane: string }): string {
+  if (session.page === "plan") return `plan-${session.planPane}`;
+  if (session.page === "world") return `world-${session.worldPane}`;
+  return session.page;
+}
+
 function Workbench() {
   const session = useSession();
   /*
@@ -2133,7 +2144,7 @@ function Workbench() {
     <PageMemoryProvider>
     <div data-workbench="" className="flex h-full bg-[#f7f3ee] text-[#38332e]">
       <TopBar floatSlot={setFloatHost} noticeHost={noticeHost} replaced={replaced} />
-      <ListColumn head={<BookTitleRow />}>
+      <ListColumn head={<BookTitleRow />} scrollKey={pageScrollKey(session)}>
       <div data-main-column="" className="flex min-w-0 flex-1 flex-col">
       <div ref={setNoticeHost} data-notice-host="" className="contents" />
       <BookElsewhereNotice />

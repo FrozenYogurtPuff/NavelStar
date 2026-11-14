@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useRemembered } from "../pageMemory";
 import { deleteWithUndo } from "../history/deleteUndo";
 import { failedLine } from "../failureReason";
 import { fetchCardCategoryDeleteImpact, type CardCategoryDeleteImpact, type CardCategoryFieldsImpact } from "../api/writes";
@@ -105,8 +106,9 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
   const session = useSession();
   const at = session.worldTimeId;
   const nowOnly = useWorldNowOnly();
-  const [sortBy, setSortBy] = useState<SortId>("title");
-  const [shut, setShut] = useState<Set<string>>(new Set());
+  // 切走再切回来原样还在（作者 11-15「九页各记各的状态」，`pageMemory.tsx`）：排法、收起的那几组。
+  const [sortBy, setSortBy] = useRemembered<SortId>("world-setting:sort", "title");
+  const [shut, setShut] = useRemembered<Set<string>>("world-setting:shut", () => new Set());
   const toggleGroup = (name: string) =>
     setShut((held) => {
       const next = new Set(held);

@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type MouseEvent } from "react";
+import { useRemembered, useRestorePageScroll } from "../pageMemory";
 import {
   chronologyAxis,
   defaultChapterExpansion,
@@ -184,7 +185,7 @@ function Chart({
 
   return (
     // 图在自己的滚动区里横着滚、竖着滚（`data-scrolls-x`）：这一块被挤窄时（`paneFit.ts`）图不缩，页面本身不横滚。
-    <div data-scrolls-x="" className="min-h-0 flex-1 overflow-auto">
+    <div data-scrolls-x="" data-page-scroll="plan-chronology:chart" className="min-h-0 flex-1 overflow-auto">
       <svg
         ref={frame}
         width={width}
@@ -438,19 +439,21 @@ function Chart({
 export function ChronologySurface() {
   const session = useSession();
   const currentWork = session.planWork;
-  const [mode, setMode] = useState<ChronologyMode>("node");
-  const [nodeExpanded, setNodeExpanded] = useState<Set<string>>(new Set());
-  const [chapterExpanded, setChapterExpanded] = useState<Set<string>>(() =>
+  // 切走再切回来原样还在（作者 11-15「九页各记各的状态」，`pageMemory.tsx`）：排法、展开的列和行、图滚到哪（`data-page-scroll`）。
+  const [mode, setMode] = useRemembered<ChronologyMode>("plan-chronology:mode", "node");
+  const [nodeExpanded, setNodeExpanded] = useRemembered<Set<string>>("plan-chronology:node-expanded", () => new Set());
+  const [chapterExpanded, setChapterExpanded] = useRemembered<Set<string>>("plan-chronology:chapter-expanded", () =>
     defaultChapterExpansion(currentWork),
   );
   // Each mode keeps its own vertical fold: the timeline is the same, but how
   // much of it you want open differs between reading a line and reading the book.
-  const [nodeRows, setNodeRows] = useState<Set<string>>(() =>
+  const [nodeRows, setNodeRows] = useRemembered<Set<string>>("plan-chronology:node-rows", () =>
     defaultRowExpansion(currentWork),
   );
-  const [chapterRows, setChapterRows] = useState<Set<string>>(() =>
+  const [chapterRows, setChapterRows] = useRemembered<Set<string>>("plan-chronology:chapter-rows", () =>
     defaultRowExpansion(currentWork),
   );
+  useRestorePageScroll("plan-chronology");
 
   const expanded = mode === "node" ? nodeExpanded : chapterExpanded;
   const setExpanded = mode === "node" ? setNodeExpanded : setChapterExpanded;
@@ -638,7 +641,7 @@ export function ChronologySurface() {
 function ChronologyLegend({ mode }: { mode: ChronologyMode }) {
   const session = useSession();
   const currentWork = session.planWork;
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useRemembered("plan-chronology:line-query", "");
   const wanted = query.trim();
   const lines = currentWork.lines.filter((line) => wanted === "" || line.title.includes(wanted));
   return (

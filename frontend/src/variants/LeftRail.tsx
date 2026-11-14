@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { usePageScrollPeek } from "../pageMemory";
 import { createPortal } from "react-dom";
 import { railWidth, useLeftWidth } from "../appearance";
 import { ResizeHandle } from "./ResizeHandle";
@@ -146,8 +147,27 @@ export function useRailInListColumn(): boolean {
   return useContext(ListColumnContext) !== null;
 }
 
-export function ListColumn({ head, children }: { head: ReactNode; children: ReactNode }) {
+export function ListColumn({
+  head,
+  children,
+  scrollKey,
+}: {
+  head: ReactNode;
+  children: ReactNode;
+  /**
+   * 眼前是哪一页（`页:slot` 那个键的前一半，`pageMemory.tsx`）：槽这一层几页共用，自己不滚的那几页（世界观清单）靠它滚——各页各记各的滚到哪
+   * （作者 11-15「九页各记各的状态」），换页时摆成那一页记下的位置，没记过就回到顶上（不带着上一页的位置）。
+   */
+  scrollKey?: string;
+}) {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
+  const peekScroll = usePageScrollPeek();
+  const slotKey = scrollKey === undefined ? undefined : `${scrollKey}:slot`;
+  useLayoutEffect(() => {
+    if (host === null || slotKey === undefined) return;
+    const top = peekScroll(slotKey) ?? 0;
+    if (host.scrollTop !== top) host.scrollTop = top;
+  }, [host, slotKey, peekScroll]);
   const [owner, setOwner] = useState<{ id: string; floor?: number } | null>(null);
   const claim = useCallback((next: { id: string; floor?: number } | null, leaving?: string) => {
     setOwner((was) => {
@@ -166,7 +186,7 @@ export function ListColumn({ head, children }: { head: ReactNode; children: Reac
       >
         {head}
         {/* 这一页的左栏 portal 进来的地方。会滚的那一层由各页自己给（章树、清单）；自己不滚的那几页（世界观清单）在这一层滚。 */}
-        <div ref={setHost} data-list-column-slot="" className="flex min-h-0 flex-1 flex-col overflow-y-auto" />
+        <div ref={setHost} data-list-column-slot="" data-page-scroll={slotKey} className="flex min-h-0 flex-1 flex-col overflow-y-auto" />
         <ResizeHandle side="left" floor={owner?.floor} controls={owner?.id} />
       </div>
       {children}

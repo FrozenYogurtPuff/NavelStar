@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { useRemembered, useRestorePageScroll } from "../pageMemory";
 import { deleteWithUndo } from "../history/deleteUndo";
 import { FOLDER_HISTORY, TIME_POINT_HISTORY, requestItemHistory } from "../history/itemHistoryRequest";
 import {
@@ -180,8 +181,10 @@ function TimelineList({
   const session = useSession();
   // 挪时间点那道门（EXP-BATCH3 单 10 · T6）：会让卡的在场区间颠倒的，先问作者。
   const moveGate = useTimeMoveGate();
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<Filter>("all");
+  // 切走再切回来原样还在（作者 11-15「九页各记各的状态」，`pageMemory.tsx`）：筛选、那一段、收起的文件夹、滚到哪（`data-page-scroll`）。
+  const [query, setQuery] = useRemembered("plan-timeline:query", "");
+  const [filter, setFilter] = useRemembered<Filter>("plan-timeline:filter", "all");
+  useRestorePageScroll("plan-timeline");
   /**
    * The row ⟳此刻 asked for. It cannot scroll in the click handler: the row may
    * still be inside a folded folder or filtered out at that moment, and only
@@ -532,6 +535,7 @@ function TimelineList({
 
       <div
         ref={listRef}
+        data-page-scroll="plan-timeline:list"
         // 底边垫到浮窗按钮上面（`RAIL_SCROLL_END`）：清单贴着窗口左边时按钮让到底下那一排上面，正好在这一片的最下面。
         className={`min-h-0 flex-1 overflow-y-auto px-2 ${RAIL_SCROLL_END.timeline}`}
         onMouseMove={trackHover}
@@ -986,7 +990,7 @@ function TimelineDetail({
 
   return (
     // 这一栏按它拿到的宽度排（`paneFit.ts`，容器在外面那一层）：窄了两层内边距收一收，抬头那一行（种类 + 删除 / 解散）放不下就折行。
-    <section ref={detailRef} className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-3 pt-4 pb-5 @min-[400px]:px-5 @min-[400px]:pt-5">
+    <section ref={detailRef} data-page-scroll={`plan-timeline:detail:${node.id}`} className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-3 pt-4 pb-5 @min-[400px]:px-5 @min-[400px]:pt-5">
       <div className="rounded-2xl border border-[#ddd4ca] bg-[#fffdf9] p-4 shadow-sm @min-[400px]:p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <Kicker className="text-[#a0958a]">
@@ -1180,7 +1184,7 @@ export function TimelineSurface({
   /** 协作栏和主体换没换位置（`paneSwap.ts`）：换了清单留在最左边，详情去右边那一格。只订阅这一位。 */
   const panesSwapped = usePanesSwapped();
   const currentWork = session.planWork;
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [collapsed, setCollapsed] = useRemembered<Set<string>>("plan-timeline:collapsed", () => new Set());
   const selected = session.timeNodeId
     ? timeNodeById(currentWork, session.timeNodeId)
     : undefined;

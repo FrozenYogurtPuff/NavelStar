@@ -123,15 +123,16 @@ export function IconRail({
         type="button"
         data-rail-item={key}
         aria-current={on ? "page" : undefined}
-        onClick={() => session.setPage(key satisfies Page)}
+        onClick={() => session.resumePage(key satisfies Page)}
         className={`${ITEM_CLASS} ${on ? ITEM_ON : ITEM_OFF}`}
       >
         <ItemBody glyph={glyph} label={label} on={on} />
       </button>
     );
   };
+  // `resumePage`：回到一页「原来的样子」（作者 11-15「九页各记各的状态」）——回创作页时正文滚回离开时的位置；别的页自己记（`pageMemory.tsx`）。
   const go = (item: RailItem) => {
-    session.setSurface(item.surface);
+    session.resumePage(item.surface);
     if (item.surface === "plan" && item.pane !== undefined) session.setPlanPane(item.pane as PlanPane);
     if (item.surface === "world" && item.pane !== undefined) session.setWorldPane(item.pane as WorldPane);
   };

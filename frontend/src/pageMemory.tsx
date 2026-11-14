@@ -82,6 +82,12 @@ export function usePageMemoryPeek(): (key: string) => unknown {
   return useCallback((key: string) => memory?.values.get(key), [memory]);
 }
 
+/** 读记下的某一层滚到哪（`data-page-scroll` 的键）；没记过 / 没挂这一层是 `undefined`。给几页共用的那一层（列表栏的槽）换页时自己摆用。 */
+export function usePageScrollPeek(): (key: string) => number | undefined {
+  const memory = useContext(PageMemoryContext);
+  return useCallback((key: string) => memory?.scrolls.get(key), [memory]);
+}
+
 /** 往这本书的记忆里写一格（不触发重画）。 */
 export function usePageMemoryWrite(): (key: string, value: unknown) => void {
   const memory = useContext(PageMemoryContext);

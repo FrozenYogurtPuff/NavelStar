@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { useRemembered, useRestorePageScroll } from "../pageMemory";
 import { ParagraphDiff } from "../diffMarks";
 import { CHARACTER_COUNT_RULE, manuscriptCharacterCount } from "../manuscript";
 import { chapterHeading, chapterLabel, UNNAMED_CHAPTER } from "../model";
@@ -395,9 +396,11 @@ export function VolumesSurface({
   */
   const laneRef = useRef<HTMLDivElement | null>(null);
   /** 列表栏「筛选章节」那一格里的字（作者 11-14 批的左侧导航，原型上有）：按「第3章 青绫纸」这样的名字筛。 */
-  const [chapterQuery, setChapterQuery] = useState("");
+  const [chapterQuery, setChapterQuery] = useRemembered("plan-volumes:chapter-query", "");
   /** 列表栏「全部 / 有章纲 / 没章纲」那一段（原型上有）。章纲去掉首尾空白还有字才算有。 */
-  const [outlineFilter, setOutlineFilter] = useState<OutlineFilter>("all");
+  const [outlineFilter, setOutlineFilter] = useRemembered<OutlineFilter>("plan-volumes:outline-filter", "all");
+  // 切走再切回来原样还在（作者 11-15「九页各记各的状态」，`pageMemory.tsx`）：上面两格、下面收起的那几卷、滚到哪（`data-page-scroll`）。
+  useRestorePageScroll("plan-volumes");
   /** 列表栏上「＋ 新增卷」那个小窗开着没有。 */
   const [creatingVolume, setCreatingVolume] = useState(false);
   const keepChapter = (chapter: Chapter) => {
@@ -497,9 +500,7 @@ export function VolumesSurface({
    * **记的是折起来的那几个、不是展开的那几个**：这一格默认全展开，作者不动它就该
    * 是原来的样子；记展开的那一份，新建一卷会默认折着，而作者刚建完卷正是要往里写。
    */
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const [collapsed, setCollapsed] = useRemembered<ReadonlySet<string>>("plan-volumes:collapsed", () => new Set());
   const toggle = (key: string) =>
     setCollapsed((held) => {
       const next = new Set(held);
@@ -885,7 +886,7 @@ export function VolumesSurface({
           />
           显示全部节拍
         </label>
-        <div ref={laneRef} className={`min-h-0 flex-1 overflow-y-auto ${RAIL_SCROLL_END.lane}`}>
+        <div ref={laneRef} data-page-scroll="plan-volumes:lane" className={`min-h-0 flex-1 overflow-y-auto ${RAIL_SCROLL_END.lane}`}>
           {/* 空书一句短的：中间那一块说全句（`NO_VOLUMES_OR_CHAPTERS_YET`，第一章从哪儿建），这里不重复那一长句。 */}
           {buckets.length === 0 && volumeShadow.ghosts.length === 0 && <ListNote>还没有卷和章。</ListNote>}
           {/* 树里那一卷绿影是一个分组标题（`RailGhostGroup`）。 */}
@@ -993,6 +994,7 @@ export function VolumesSurface({
       <div
         ref={listRef}
         data-testid="volumes-list-scroll"
+        data-page-scroll="plan-volumes:main"
         className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 pb-5 @min-[400px]:px-6 @min-[400px]:pt-5"
       >
         {/* 「还没有卷章」只在什么都不画的时候说：live 正画着一卷新添的，这一格画的是它（下面），不是这一句。 */}

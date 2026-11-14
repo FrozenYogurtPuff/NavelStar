@@ -1,3 +1,4 @@
+import { useRemembered, useRestorePageScroll } from "../pageMemory";
 import { requestItemHistory } from "../history/itemHistoryRequest";
 import { deleteWithUndo, deleteWithUndoAsync } from "../history/deleteUndo";
 import {
@@ -1134,7 +1135,9 @@ function StructureTree({
    * 一本书先看见一排折着的卷，是悄悄换了一种样子。存在这棵树上、不进 session：折不折是这一格的
    * 看法，别的页面用不着知道（component-guidelines「Per-view state should be per view」）。
    */
-  const [foldedVolumes, setFoldedVolumes] = useState<ReadonlySet<string>>(() => new Set());
+  // 切走再切回来原样还在（作者 11-15「九页各记各的状态」，`pageMemory.tsx`）：折起的卷、收起节拍的那一章、章树滚到哪（`data-page-scroll`）。
+  const [foldedVolumes, setFoldedVolumes] = useRemembered<ReadonlySet<string>>("write:folded-volumes", () => new Set());
+  useRestorePageScroll("write");
   const toggleVolume = (key: string) =>
     setFoldedVolumes((held) => {
       const next = new Set(held);
@@ -1152,7 +1155,7 @@ function StructureTree({
    *
    * 存 id 的理由：换了章，这个 id 对不上新的当前章，那一章自己就是展开的，不用再写一个 effect 去清。
    */
-  const [beatsFoldedFor, setBeatsFoldedFor] = useState<string | null>(null);
+  const [beatsFoldedFor, setBeatsFoldedFor] = useRemembered<string | null>("write:beats-folded", null);
 
   /**
    * ~~建完把树滚到最后——新的一章就在那儿（落点是全书最后一格，见 `session.tsx` 的
@@ -1534,7 +1537,7 @@ function StructureTree({
       </div>
       {/* `relative`：拖章那条插入线（`dropLine`）按树的内容定位、跟着内容一起滚。 */}
       {/* 底边 ~~`pb-6`~~ 垫到浮窗按钮上面（`RAIL_SCROLL_END`）：书长了，最后一卷的「＋ 添加章」滚到底时停在按钮上面，不被它盖住。 */}
-      <div ref={treeRef} className={`relative min-h-0 flex-1 overflow-y-auto px-[10px] ${RAIL_SCROLL_END.tree}`}>
+      <div ref={treeRef} data-page-scroll="write:tree" className={`relative min-h-0 flex-1 overflow-y-auto px-[10px] ${RAIL_SCROLL_END.tree}`}>
         {/* A package with nothing in it yet is the first one an author makes,
             so the tree says so rather than going blank and reading as a
             failure to load.

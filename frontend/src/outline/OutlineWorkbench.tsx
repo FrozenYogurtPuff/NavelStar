@@ -1,4 +1,5 @@
 import { deleteWithUndo, deleteWithUndoAsync } from "../history/deleteUndo";
+import { useRemembered, useRestorePageScroll } from "../pageMemory";
 import { failedLine } from "../failureReason";
 import {
   createContext,
@@ -1062,8 +1063,12 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   };
   const remember = (step: UndoStep, typing: string | null = null) => setUndo(record(undoRef.current, step, typing));
 
-  const [lineFilter, setLineFilter] = useState<string | null>(null);
-  const [fold, setFold] = useState<model.FoldState>(() => ({ nodes: new Set(), lines: new Set() }));
+  /*
+    下面几格切走再切回来原样还在（作者 11-15「九页各记各的状态」，`pageMemory.tsx`）：看哪一条线、收起了哪些、显示哪几样、搜的词。滚到哪见 `data-page-scroll`。
+  */
+  const [lineFilter, setLineFilter] = useRemembered<string | null>("plan-tree:line-filter", null);
+  const [fold, setFold] = useRemembered<model.FoldState>("plan-tree:fold", () => ({ nodes: new Set(), lines: new Set() }));
+  useRestorePageScroll("plan-tree");
   /*
     live mode（作者 10-06 第二步：「合并前必须补齐 live mode 的对比」）。影子照原来那棵节点树的算法（`liveShadowOf`，按线 + 上级认一组
     兄弟），一次渲染里同一组只算一遍。没在 live 时 `liveShadowOf` 交回空的那一份，什么都不画。
@@ -1104,8 +1109,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   */
   const viewLines: readonly string[] | null =
     lineFilter === null ? null : cameraLines.length === 0 || cameraLines.every((id) => id === lineFilter) ? [lineFilter] : cameraLines;
-  const [show, setShow] = useState<Show>({ summary: true, time: true, refs: true });
-  const [query, setQuery] = useState("");
+  const [show, setShow] = useRemembered<Show>("plan-tree:show", { summary: true, time: true, refs: true });
+  const [query, setQuery] = useRemembered("plan-tree:query", "");
   const [pinned, setPinned] = useState<ReadonlySet<string>>(() => new Set());
   const [editingSummaryId, setEditingSummaryId] = useState<string | null>(null);
   const [hint, setHint] = useState<{ text: string; nonce: number } | null>(null);
@@ -1982,7 +1987,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   /** 列表栏上点了「＋ 新建故事线」：清单底下出那一格（`NewStoryLineField`），用完收回去。 */
   const [creatingLine, setCreatingLine] = useState(false);
   /** 列表栏上那一格筛选框里的字（按名字筛线，作者 11-14 批的原型上有）。 */
-  const [lineQuery, setLineQuery] = useState("");
+  const [lineQuery, setLineQuery] = useRemembered("plan-tree:line-query", "");
   const countOf = (lineId: string) => present.nodes.filter((node) => node.lineId === lineId).length;
   const lineShadow = liveShadowOf(layers, { in: "storyLines" }, (id) => present.lines.find((one) => one.id === id)?.title);
   /** 线那一栏的绿影胶囊：排在一条真线（或最前）后面的，连同排在这几颗新线后面的（同一轮连着提了两条新线，C1 1.2）。 */
@@ -2007,7 +2012,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     <>
       <ListHead title="故事线" action={<ListAction onClick={() => setCreatingLine(true)}>新建故事线</ListAction>} />
       <ListSearch aria-label="筛选故事线" placeholder="筛选故事线" value={lineQuery} onChange={(event) => setLineQuery(event.target.value)} />
-      <div className={`min-h-0 flex-1 overflow-y-auto ${RAIL_SCROLL_END.lane}`}>
+      <div data-page-scroll="plan-tree:lines" className={`min-h-0 flex-1 overflow-y-auto ${RAIL_SCROLL_END.lane}`}>
         <ListSection title="线" count={lines.length} add={{ label: "新建一条故事线", onClick: () => setCreatingLine(true) }} />
         <div className="flex flex-col gap-[2px]">
           <button type="button" aria-pressed={viewLines === null} onClick={() => setLineFilter(null)} className={lineRow(viewLines === null)}>
@@ -2247,6 +2252,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
           role="tree"
           aria-label="故事线大纲"
           tabIndex={-1}
+          data-page-scroll="plan-tree:outline"
           className="relative min-h-0 flex-1 overflow-y-auto px-4 pt-3 outline-none @min-[480px]/outline:px-7"
         >
           {(
@@ -2297,6 +2303,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       */
       <div
         data-plan-details=""
+        data-page-scroll={`plan-tree:details:${selectedNode?.id ?? ""}`}
         className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-3 pt-4 @min-[480px]:px-5 @min-[480px]:pt-5"
       >
         {selectedNode !== undefined ? (
