@@ -25,7 +25,7 @@ import { DIFF_VIEWS, type DiffView } from "./diff";
  * ## 为什么是模块级 store 而不是 context
  *
  * 读它的人分散在三页：左栏在 `VariantAWrite` 的 `StructureTree`，右栏在 `UnifiedSidebar`，
- * 底栏那一条在 `CollabDock`（它挂在三页**外面**），正文在 `PlainTextManuscript`。能同时盖住
+ * 协作那一格在 `CollabDock`（它挂在三页**外面**），正文在 `PlainTextManuscript`。能同时盖住
  * 这四处的 provider 只有根，而根上并没有一个「设置」该待的组件。同一个理由写在
  * `settings/store.ts` 头上，这里照它。
  */
@@ -144,8 +144,14 @@ export type Appearance = {
    * 的清单（总览、单编）也读它（作者 10-12：「故事计划几页的左栏能拖宽，并且和创作页共用同一个宽度：世界观的页面也这样改下啊」）。
    */
   leftWidth: number;
-  /** 右边侧栏多宽（px）。 */
+  /** 右边侧栏多宽（px）。缺省 ~~316~~ 400（作者 11-14 · A：输入框挪进协作栏最底下，右栏跟着加宽）。 */
   rightWidth: number;
+  /**
+   * 「缺省右栏宽 316 → 400」那一次换过没有（CONTROL 11-14）。外观设置是**整份**存的：作者只要改过字号之类，没拖过的那个 316 也一起存下了，
+   * 分不出「拖到 316」和「没拖过」。所以读到存着的正好是旧缺省 316、又没有这个记号的，当没拖过、换成 400，**只换一次**：换完记上它
+   * 并当场写回去，以后作者自己拖回 316 也不再被改。别的数一律不动（`sanitize`、`load`）。新存的、新开的一份一开始就是 `true`。
+   */
+  rightWidthMigrated: boolean;
   font: FontId;
   fontSize: number;
   measure: Measure;
@@ -214,7 +220,8 @@ export type Appearance = {
 
 export const DEFAULT_APPEARANCE: Appearance = {
   leftWidth: 232,
-  rightWidth: 316,
+  rightWidth: 400,
+  rightWidthMigrated: true,
   font: "serif",
   fontSize: 20,
   measure: "standard",
@@ -297,6 +304,9 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, Math.round(value)));
 }
 
+/** 改成 400 之前的右栏缺省（`rightWidthMigrated`）：存着的正好是它、又没有记号，就当没拖过。 */
+export const OLD_DEFAULT_RIGHT_WIDTH = 316;
+
 /**
  * 读回来的那一份要**逐项过筛**，不是 `{...DEFAULT, ...parsed}` 了事。
  *
@@ -320,10 +330,10 @@ function sanitize(raw: unknown): Appearance {
         ? clamp(value.leftWidth, LEFT_RANGE.min, LEFT_RANGE.max)
         : DEFAULT_APPEARANCE.leftWidth,
     // 右栏只夹下限：上限跟着窗口走，读的时候还不知道窗口多宽——画的时候按那一刻的窗口夹（`effectiveRightWidth`）。
-    rightWidth:
-      typeof value.rightWidth === "number" && Number.isFinite(value.rightWidth)
-        ? Math.max(RIGHT_RANGE.min, Math.round(value.rightWidth))
-        : DEFAULT_APPEARANCE.rightWidth,
+    // 存着的正好是旧缺省 316、又没换过（`rightWidthMigrated`）：当没拖过，换成新的缺省（只这一次，见那一格）。
+    rightWidth: widenedRightWidth(value),
+    // 过了这一遍就是换过了：没换的那种上面已经换成 400，别的数本来就不动。
+    rightWidthMigrated: true,
     font: pick(
       "font",
       FONTS.map((one) => one.id),
@@ -391,6 +401,23 @@ function sanitize(raw: unknown): Appearance {
   };
 }
 
+function widenedRightWidth(value: Record<string, unknown>): number {
+  if (typeof value.rightWidth !== "number" || !Number.isFinite(value.rightWidth)) return DEFAULT_APPEARANCE.rightWidth;
+  const stored = Math.max(RIGHT_RANGE.min, Math.round(value.rightWidth));
+  return value.rightWidthMigrated !== true && stored === OLD_DEFAULT_RIGHT_WIDTH ? DEFAULT_APPEARANCE.rightWidth : stored;
+}
+
+/** 存着的那一份还没换过右栏缺省（没有 `rightWidthMigrated: true`）：读完要当场写回去，把记号记上（只换一次）。 */
+function storedBeforeMigration(raw: string | null): boolean {
+  if (raw === null) return false;
+  try {
+    const value: unknown = JSON.parse(raw);
+    return typeof value === "object" && value !== null && (value as Record<string, unknown>).rightWidthMigrated !== true;
+  } catch {
+    return false;
+  }
+}
+
 /** 存下的那串字落成一份：没存过（`null`）、不是 JSON 都是默认。开页时读（`load`）和别的窗口写了之后重读（`onStorage`）都走它。 */
 function parseStored(raw: string | null): Appearance {
   if (raw === null) return DEFAULT_APPEARANCE;
@@ -405,7 +432,10 @@ function load(): void {
   if (loaded) return;
   loaded = true;
   try {
-    current = parseStored(window.localStorage.getItem(KEY));
+    const raw = window.localStorage.getItem(KEY);
+    current = parseStored(raw);
+    // 右栏缺省换成 400 那一次（`rightWidthMigrated`）：换没换都把记号写回去，下次读就不再动这个数。
+    if (storedBeforeMigration(raw)) save();
   } catch {
     // 读不到（隐私模式、配额、坏掉的 JSON）就用默认值。**不报错**：作者没做错什么，
     // 屏幕上照旧是一份能用的默认排版。
@@ -454,6 +484,7 @@ export function setAppearance(patch: Partial<Appearance>): void {
   if (
     next.leftWidth === current.leftWidth &&
     next.rightWidth === current.rightWidth &&
+    next.rightWidthMigrated === current.rightWidthMigrated &&
     next.font === current.font &&
     next.fontSize === current.fontSize &&
     next.measure === current.measure &&

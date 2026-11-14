@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
+import { openContextCard } from "./lib/contextCard";
 
 /**
  * 矮浮窗里的目录（C3 浮窗那一单量到的：作者 10-10「浮窗现在最后一行显示不全」，CONTROL 定修）。
@@ -234,15 +235,8 @@ test("上下文「＋ 添加…」十一把挑选框照旧：清单露出不止�
   await floatSidebar.getByRole("menu", { name: "新建", exact: true }).getByRole("menuitem", { name: "新建笔记" }).click();
   await expect(win.locator('[data-float-body] [data-card^="note:"] textarea')).toBeFocused();
   await win.getByRole("button", { name: "最小化", exact: true }).click();
-  const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
-  const card = page.getByRole("region", { name: "上下文" });
-  if (!(await card.isVisible())) {
-    const current = sidebar.locator('[data-collab-scroll="index"] button[aria-current="true"]');
-    if ((await current.count()) > 0) await current.first().click();
-    else await sidebar.getByRole("button", { name: /新对话/ }).filter({ visible: true }).first().click();
-  }
-  const toggle = card.getByRole("button", { name: /^上下文/ });
-  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+  // 「上下文」那张卡（作者 11-14 · B 起默认收成输入框上面一排标签）：进正在说的那一条、点「共 N 项」摊开（`lib/contextCard.ts`）。
+  const card = await openContextCard(page);
   // 卡上的「＋ 添加…」正好是这十一把：多一把少一把都要有人来补这张单子。
   await expect(card.getByRole("button", { name: /^＋ 添加/ })).toHaveText(CONTEXT_PICKERS);
   for (const [index, name] of CONTEXT_PICKERS.entries()) {

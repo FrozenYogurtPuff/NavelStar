@@ -458,7 +458,8 @@ describe("PlainTextManuscript：不给 embedded 就是主界面那一份，样�
     const column = editor.parentElement!;
     const scroll = column.parentElement!.parentElement!;
     expect(scroll.className).toBe("relative min-h-0 flex-1 overflow-y-auto");
-    expect(column.className).toBe("mx-auto px-14 pb-52 pt-7");
+    // 底边 ~~`pb-52`（为浮着的输入框留的那一段）~~ `pb-16`：作者 11-14（单子 order-collab-layout-abcf · A）输入框挪进协作栏，不再压正文。
+    expect(column.className).toBe("mx-auto px-14 pb-16 pt-7");
     expect(editor.className).toBe(
       "relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 tracking-[0.01em] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-[attr(data-placeholder)] [&>div:not([data-tight])]:mt-[var(--paragraph-gap)]",
     );

@@ -141,6 +141,15 @@ test("改登场：那一头只有 diff（初始 划掉、名册被点 绿），�
   world,
 }) => {
   await propose(world, "e2e-nodup-existence", { action: "set_existence", id: "k1", at: "t2", exists_from: "t2", exists_until: "unchanged" });
+  /*
+    这一条量「diff 那一格和退场那颗钮在同一行」，按右栏 316 时的宽量：右栏缺省 11-14 起是 400（作者，单子 order-collab-layout-abcf · A），1440 时中间
+    窄了 84，有 diff 的那一行（「初始 名册被点」比一颗钮宽）会折成两行——那是右栏加宽的后果，报告里给作者看了截图；这里照旧问排法本身。
+    带迁移记号：没记号的 316 会被读成 400。
+  */
+  await page.addInitScript(
+    (key) => window.localStorage.setItem(key, JSON.stringify({ rightWidth: 316, rightWidthMigrated: true })),
+    "navelstar.appearance.v1",
+  );
   await enterLive(page);
 
   const from = main(page).locator('[data-live-existence="existsFrom"]');

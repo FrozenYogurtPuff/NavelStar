@@ -229,7 +229,7 @@ function PreviewBody({
 
   return (
     <div ref={scrollRef} style={look.surface} className="relative min-h-0 flex-1 overflow-y-auto">
-      <div style={look.column} className="mx-auto min-h-full px-14 pb-52 pt-7">
+      <div style={look.column} className="mx-auto min-h-full px-14 pb-16 pt-7">
         <EditFailure state={edit?.state ?? null} />
         <article
           key={host.key}

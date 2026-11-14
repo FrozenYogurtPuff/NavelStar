@@ -219,7 +219,7 @@ test("正文：「字」里的段距三档——宽 > 标准 > 窄，窄也比�
  * `getBoundingClientRect` 都是 0，`cursor` 是一个不生效的类。所以真按住拖、真量这四条边
  * 的活，只能落在这里。
  */
-test("按住分割线拖：左栏、正文、右栏、底栏两条边一起跟着动", async ({ page }) => {
+test("按住分割线拖：左栏、正文、右栏一起跟着动，输入框那一截跟着右栏", async ({ page }) => {
   await page.goto(world.baseURL);
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
@@ -249,9 +249,9 @@ test("按住分割线拖：左栏、正文、右栏、底栏两条边一起跟�
   expect(before.right).not.toBeNull();
   // 前提：底栏这一刻真的挂着。不挂的话下面那两条「跟着走」是在 null 上问，永远绿。
   expect(before.dockLeft).not.toBeNull();
-  // 底栏两条边本来就该等于两栏的宽——这是它们「同一组数」的起点。
-  expect(before.dockLeft).toBe(before.left);
-  expect(before.dockRight).toBe(before.right);
+  // ~~底栏两条边本来就该等于两栏的宽~~——作者 11-14（单子 order-collab-layout-abcf · A）：输入框那一截在右栏（协作栏）最底下，横着就是右栏那么宽（左边差一道 1px 的分界线）。
+  expect(Math.abs((before.dockLeft as number) - (1440 - (before.right as number)))).toBeLessThanOrEqual(1);
+  expect(before.dockRight).toBe(0);
 
   /** 按住某一条分割线，往右拖 `by` 像素。 */
   const dragHandle = async (side: "left" | "right", by: number) => {
@@ -273,8 +273,8 @@ test("按住分割线拖：左栏、正文、右栏、底栏两条边一起跟�
   await dragHandle("left", 60);
   const afterLeft = await frame();
   expect(afterLeft.left).toBe((before.left as number) + 60);
-  // 底栏左边跟着走。这一条就是从前写死 `left-[232px]` 的那一处。
-  expect(afterLeft.dockLeft).toBe(afterLeft.left);
+  // 拖左边不碰输入框那一截（~~底栏左边跟着走，从前写死 `left-[232px]` 的那一处~~）。
+  expect(afterLeft.dockLeft).toBe(before.dockLeft);
   // 右栏一个像素没动——拖左边不该把右边也带走。
   expect(afterLeft.right).toBe(before.right);
 
@@ -282,7 +282,9 @@ test("按住分割线拖：左栏、正文、右栏、底栏两条边一起跟�
   const afterRight = await frame();
   // 右栏在正文右边：鼠标往右走，它让出去的是自己的宽度。
   expect(afterRight.right).toBe((before.right as number) - 40);
-  expect(afterRight.dockRight).toBe(afterRight.right);
+  // 输入框那一截跟着右栏变宽（~~底栏右边等于右栏宽~~）。
+  expect(Math.abs((afterRight.dockLeft as number) - (1440 - (afterRight.right as number)))).toBeLessThanOrEqual(1);
+  expect(afterRight.dockRight).toBe(0);
   expect(afterRight.left).toBe(afterLeft.left);
 
   /*

@@ -511,29 +511,31 @@ describe("三页都换：故事计划页、世界观页的左栏留在最左边�
  * 了才挪去右边（`center-squeeze.test.tsx`）。
  */
 describe("底下那几样浮层跟着中间那一格", () => {
-  it("底部协作栏：没换时在正文底下；换了在协作栏（中间）底下——右边让出的是换过时那一个右栏宽", () => {
+  it("输入框那一截在协作栏最底下：没换时在右边那一格里，换了在中间那一格（协作栏）里，换不换都是同一个节点、不带行内的左右", () => {
+    // ~~「底部协作栏：没换时在正文底下；换了在协作栏（中间）底下——右边让出的是换过时那一个右栏宽」~~——作者 11-14（单子 order-collab-layout-abcf · A）。
     mount("write");
     const bar = document.querySelector<HTMLElement>("[data-collab-dock]")!;
-    expect(bar.style.left).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
-    expect(bar.style.right).toBe(`${DEFAULT_APPEARANCE.rightWidth}px`);
+    const collabPane = () => screen.getByRole("complementary", { name: "统一侧边栏" });
+    expect(collabPane()).toContainElement(bar);
+    expect(bar.style.left).toBe("");
 
     act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 640 }));
-    expect(bar.style.left).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
-    expect(bar.style.right).toBe("640px");
-    expect(bar.style.width).toBe("");
+    expect(document.querySelector("[data-collab-dock]")).toBe(bar);
+    expect(collabPane()).toContainElement(bar);
+    expect(bar.style.right).toBe("");
 
     act(() => setAppearance({ panesSwapped: false }));
-    expect(bar.style.left).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
-    expect(bar.style.right).toBe(`${DEFAULT_APPEARANCE.rightWidth}px`);
+    expect(collabPane()).toContainElement(bar);
   });
 
-  it("底栏收起后那颗按钮（没拖过时）：在中间那一格的右下角——换了就是协作栏的右下角", async () => {
+  it("收起后那颗按钮（没拖过时）：在协作栏的右下角——没换时是窗口右下角，换了是中间那一格的右下角", async () => {
     mount("write");
     const collapse = await screen.findByRole("button", { name: "收起协作栏" });
     fireEvent.click(collapse);
     const fab = () => screen.getByRole("button", { name: "展开协作栏" });
-    // 44 是按钮的边长，24 是离边的那道缝（`CollabDock` 的 `FAB_SIZE` / `FAB_MARGIN`）。
-    expect(fab().style.left).toBe(`${1600 - DEFAULT_APPEARANCE.rightWidth - 24 - 44}px`);
+    // 44 是按钮的边长，24 是离边的那道缝（`CollabDock` 的 `FAB_SIZE` / `FAB_MARGIN`）。~~没换时在中间那一格（正文）的右下角~~——作者 11-14（单子 order-collab-layout-abcf · A）：
+    // 输入框原来在的那一角，协作栏的右下角。
+    expect(fab().style.left).toBe(`${1600 - 24 - 44}px`);
 
     act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 640 }));
     expect(fab().style.left).toBe(`${1600 - 640 - 24 - 44}px`);

@@ -987,7 +987,7 @@ function TimelineDetail({
 
   return (
     // 这一栏按它拿到的宽度排（`paneFit.ts`，容器在外面那一层）：窄了两层内边距收一收，抬头那一行（种类 + 删除 / 解散）放不下就折行。
-    <section ref={detailRef} className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-3 pt-4 pb-[calc(1.25rem+var(--collab-dock-space,0px))] @min-[400px]:px-5 @min-[400px]:pt-5">
+    <section ref={detailRef} className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-3 pt-4 pb-5 @min-[400px]:px-5 @min-[400px]:pt-5">
       <div className="rounded-2xl border border-[#ddd4ca] bg-[#fffdf9] p-4 shadow-sm @min-[400px]:p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <Kicker className="text-[#a0958a]">
@@ -1236,7 +1236,7 @@ export function TimelineSurface({
           {selected ? (
             <TimelineDetail currentWork={currentWork} node={selected} />
           ) : (
-            <section className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-5 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]">
+            <section className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-5 pt-5 pb-5">
               {/* 一个都没有时没有可选的：不说「选一个」，说第一个从哪儿来（`TIMELINE_EMPTY_DETAIL`）。 */}
               <p className="text-[13px] leading-5 text-[#a0958a]">
                 {currentWork.timeNodes.length === 0

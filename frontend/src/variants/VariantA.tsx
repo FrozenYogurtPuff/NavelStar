@@ -1180,8 +1180,8 @@ function PlanWorkbench() {
       {/* 换过位置时这一行是网格（`swapRowStyle`）：左栏｜协作栏｜右边那一格，见 `paneSwap.ts`。 */}
       <div style={swapRowStyle(panesSwapped)} className="flex min-h-0 flex-1 overflow-hidden">
       {/*
-        底部协作栏浮在这一页上面（`CollabDock.tsx`），不占这里的版面：四格照旧满高。各个滚动区底边多留底栏那么高
-        （`--collab-dock-space`），滚到底时最后一项落在底栏上方。
+        ~~底部协作栏浮在这一页上面（`CollabDock.tsx`），不占这里的版面；各个滚动区底边多留底栏那么高（`--collab-dock-space`）~~——
+        作者 11-14 · A：输入框挪进协作栏最底下，不再浮在中间那一栏上，各滚动区只留自己的底边。
 
         换过位置时这一块是 `contents`（`swapThroughStyle`）：里面那一视图的左栏和主体直接排进上面那一行的网格。
       */}
@@ -2090,7 +2090,7 @@ function WorldWorkbench() {
    *   拖动边会跟着内容滚走、右沿探出去的那 4px 被那一格裁掉）。
    *
    * 内边距和底边（`RAIL_SCROLL_END.world`：至少垫到浮窗按钮上面，原来 `pb-[calc(1.5rem+var(--collab-dock-space,0px))]`）在里面那一层上：
-   * 那一层自己滚时内边距要在滚的那一层里，滚到底最后一行才停在底栏、浮窗按钮上面。
+   * 那一层自己滚时内边距要在滚的那一层里，滚到底最后一行才停在浮窗按钮上面（~~底栏~~，作者 11-14 · A：输入框挪进协作栏最底下，不再浮在中间那一栏上）。
    *
    * 单编那一处的 `key` 见下面单编那一段。
    */
@@ -2192,8 +2192,8 @@ function WorldWorkbench() {
     // 换过位置时这一行是网格（`swapRowStyle`）：清单｜协作栏｜设定卡 / 资料那一块，见 `paneSwap.ts`。
     <div ref={landingRoot} style={swapRowStyle(panesSwapped)} className="flex min-h-0 flex-1 overflow-hidden">
       {/*
-        底部协作栏浮在这一页上面（`CollabDock.tsx`），不占这里的版面。这一页整栏一起滚：底边多留底栏那么高
-        （`--collab-dock-space`），最后一张卡、最后一个输入框能滚到底栏上方。
+        ~~底部协作栏浮在这一页上面（`CollabDock.tsx`），不占这里的版面。这一页整栏一起滚：底边多留底栏那么高
+        （`--collab-dock-space`），最后一张卡、最后一个输入框能滚到底栏上方。~~——作者 11-14 · A：输入框挪进协作栏最底下，不再浮在中间那一栏上，下面这段说的余量跟着拿掉了。
 
         **那段余量留在下面两列各自身上，不留在这一层**（作者 2026-09-19：「主界面仍然不是全高，
         被底栏狠狠切走了一大块」）。~~原来这一层带着 `pb-[var(--collab-dock-space)]`。~~ 挂在这里
@@ -2223,7 +2223,7 @@ function WorldWorkbench() {
           **糊的是外面这一格，不是它**（作者 10-11：「侧边栏滚动到较下方位置，空间缩窄后显示无内容」）：换过位置时滚的是这一格
           （`scroll: "cell"`），里面那一块只有一格高、卡溢出它往下长。~~糊也糊它~~：糊挂在它身上，`clip-path` 把第一屏以外全裁掉、牌子按它
           的框摆，滚过一屏再挤窄，看得见的那一截一片空白、牌子在视口外面。这一格不比窗口高、滚到哪都在原处，糊它、牌子摆它的正中。
-        */}<div ref={fit.ref} data-pane-fit="世界观" className="@container grid min-w-0 grid-cols-[minmax(0,1fr)] overflow-x-clip"><section data-world-main="" className="bg-[#fffdf9] px-4 pt-6 pb-[calc(2.25rem+var(--collab-dock-space,0px))] @min-[560px]:px-12 @min-[560px]:pt-9"><div className="mx-auto max-w-[760px]">{proposedCard !== null ? <ProposedCard family={proposedIn === "concepts" ? "concept" : "material"} before={proposedCard.before} after={proposedCard.after} recalled={session.liveRecalled?.outcome ?? null} /> : session.worldPane === "setting" ? (session.settingView === "category" ? (category === undefined ? <EmptyCategoryPane /> : <CategoryEditor currentWork={currentWork} category={category} />) : session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <><ConceptCard currentWork={currentWork} concept={concept} /><RelationSection currentWork={currentWork} concept={concept} viewingId={session.worldTimeId} /></>) : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} documentMode={materialDocumentMode} />}</div></section></div></div></div>
+        */}<div ref={fit.ref} data-pane-fit="世界观" className="@container grid min-w-0 grid-cols-[minmax(0,1fr)] overflow-x-clip"><section data-world-main="" className="bg-[#fffdf9] px-4 pt-6 pb-9 @min-[560px]:px-12 @min-[560px]:pt-9"><div className="mx-auto max-w-[760px]">{proposedCard !== null ? <ProposedCard family={proposedIn === "concepts" ? "concept" : "material"} before={proposedCard.before} after={proposedCard.after} recalled={session.liveRecalled?.outcome ?? null} /> : session.worldPane === "setting" ? (session.settingView === "category" ? (category === undefined ? <EmptyCategoryPane /> : <CategoryEditor currentWork={currentWork} category={category} />) : session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <><ConceptCard currentWork={currentWork} concept={concept} /><RelationSection currentWork={currentWork} concept={concept} viewingId={session.worldTimeId} /></>) : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} documentMode={materialDocumentMode} />}</div></section></div></div></div>
       </div>
       {/* ~~这一栏原来有一块 `header`：`SidebarHeader kicker="此刻"` 里摆着
           `ChangePreviewBanner` 和 `NowSidebarBlock`。~~ 2026-09-20 作者整块裁掉

@@ -156,6 +156,8 @@ describe("live mode 进度面板", () => {
     stub(threeInTwoRounds());
     open();
     await cards(3);
+    // 「上下文」卡作者 11-14（单子 order-collab-layout-abcf · B） 起默认收成输入框上面那一排标签：摊开了它才在面板下面。
+    fireEvent.click(screen.getByRole("button", { name: /^上下文 · 共 \d+ 项$/ }));
     const context = screen.getByRole("region", { name: "上下文" });
     expect(panel().nextElementSibling).toBe(context);
     expect(panel().compareDocumentPosition(context) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -257,7 +259,7 @@ describe("live mode 进度面板", () => {
     expect(capsule()?.querySelector("[data-live-note]")).toBeNull();
   });
 
-  it("没有待处理的（唯一那一条用不上）：「没有待处理的提议」，不摆按钮", async () => {
+  it("没有待处理的（唯一那一条用不上）：退出之后「提议列表」那张卡不画（~~卡上说「没有待处理的提议」~~），不摆按钮", async () => {
     stub([rewrite("a", "s1", 0, "被潮气浸透一角", "被雨气浸透了半边"), { ...rewrite("g", "s1", 1, "浆色也对不上", "换掉"), target: { chapter_id: "c3", anchor: "这一句早就删掉了" } }]);
     open();
     await waitFor(() => expect(screen.getByText("待处理 1 条")).toBeInTheDocument());
@@ -267,11 +269,11 @@ describe("live mode 进度面板", () => {
     await waitFor(() => expect(counts()).toBe("待处理 0 · 已采纳 1 · 已拒绝 0 · 失败 0"));
     fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "退出 live mode" }));
     await waitFor(() => expect(capsule()).toBeNull());
-    // 剩下那一条找不到了（失败），不算待处理：胶囊条是第 1 种样子（一行「目前无待处理」，作者 2026-10-16；~~什么都不画~~），卡上说这段对话里没有
-    // 待处理的。~~卡的抬头「没有待处理的提议」~~（作者 10-14 / 10-15：卡的抬头只有「提议列表」和收起箭头）。
+    // 剩下那一条找不到了（失败），不算待处理：胶囊条是第 1 种样子（一行「目前无待处理」，作者 2026-10-16；~~什么都不画~~）。「提议列表」那张卡
+    // 不画了（作者 11-14（单子 order-collab-layout-abcf · B）：「没有待处理提议时『提议列表』那张卡不显示（抬头『目前无待处理』已经说了）」；~~卡上说这段对话里没有待处理的~~）。
     expect(document.querySelector("[data-live-bar]")).toHaveAttribute("data-live-bar", "none");
     expect(document.querySelector("[data-live-bar]")?.textContent).toBe("目前无待处理");
-    expect(panel().querySelector("[data-live-panel-idle]")?.textContent).toBe("这段对话里没有待处理的提议。");
+    expect(screen.queryByRole("region", { name: "提议列表" })).toBeNull();
     expect(screen.queryByRole("button", { name: "进入 live mode" })).toBeNull();
   });
 

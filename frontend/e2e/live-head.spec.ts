@@ -231,14 +231,14 @@ test.describe("协作栏正常宽（316）", () => {
       await expect(card(page).locator("[data-live-panel-counts]")).toHaveText("待处理 0 · 已采纳 1 · 已拒绝 0 · 失败 0");
       await shootCard(page, "3-all-done.png");
 
-      // —— 退出：真的退了；胶囊条回到第 1 种样子（没有待处理的了，一行「目前无待处理」，作者 2026-10-16；~~什么都不画~~），卡上说这段对话里没有
-      // 待处理的（~~卡的抬头「没有待处理的提议」~~）。——
+      // —— 退出：真的退了；胶囊条回到第 1 种样子（没有待处理的了，一行「目前无待处理」，作者 2026-10-16；~~什么都不画~~），「提议列表」那张卡
+      // 不画了（作者 11-14，单子 order-collab-layout-abcf · B：「没有待处理提议时『提议列表』那张卡不显示（抬头『目前无待处理』已经说了）」；
+      // ~~卡上说「这段对话里没有待处理的提议。」~~）。——
       await head(page).getByRole("button", { name: "退出 live mode", exact: true }).click();
       await expect(head(page)).toHaveCount(0);
       await expect(bar(page)).toHaveAttribute("data-live-bar", "none");
       await expect(bar(page)).toHaveText("目前无待处理");
-      await expect(card(page).locator("[data-live-head]")).toHaveText("提议列表");
-      await expect(card(page).locator("[data-live-panel-idle]")).toHaveText("这段对话里没有待处理的提议。");
+      await expect(card(page)).toHaveCount(0);
     } finally {
       await world.dispose();
     }

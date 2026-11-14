@@ -5,6 +5,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { floatLayoutKey } from "../src/floatLayout";
 import { disposeAllWorlds, startGatedWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
+import { enterLiveThread as enterLive, openContextCard as openCard } from "./lib/contextCard";
 
 /**
  * 浮窗里开着的卡进协作上下文（F5，设计 `docs/float-cards-design.md` §7、§12），在真浏览器里走一遍：
@@ -78,19 +79,13 @@ const rowOf = (page: Page, id: string): Locator => contextCard(page).locator(`[d
  * 抬头上那颗「＋ 新对话」；已经有了就点标「当前」的那一行。点的都是屏幕上真有的按钮。
  */
 async function enterLiveThread(page: Page) {
-  if (await contextCard(page).isVisible()) return;
-  const current = sidebar(page).locator('[data-collab-scroll="index"] button[aria-current="true"]');
-  if ((await current.count()) > 0) await current.first().click();
-  // 正在说的那一条抬头上也有一颗同名的，看目录时它连同那一片一起 `hidden`：只点看得见的那一颗（目录抬头上的）。
-  else await sidebar(page).getByRole("button", { name: /新对话/ }).filter({ visible: true }).first().click();
-  await expect(contextCard(page)).toBeVisible();
+  // ~~卡在就当已经在那一条里~~：作者 11-14 · B 起卡默认收着、不画，认正在说的那一片（`lib/contextCard.ts`）。
+  await enterLive(page);
 }
 
 async function openContextCard(page: Page) {
-  await enterLiveThread(page);
-  const toggle = contextCard(page).getByRole("button", { name: /^上下文/ });
-  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  // 「上下文」那张卡（作者 11-14 · B 起默认收成输入框上面一排标签）：进正在说的那一条、点「共 N 项」摊开（`lib/contextCard.ts`）。
+  await openCard(page);
 }
 
 async function send(page: Page, text: string): Promise<string> {
@@ -164,7 +159,7 @@ test("浮窗里开着的设定卡、最小化窗口里的一章：两行带「�
   expect(second).toContain(cheng.description);
 });
 
-test("截图：浮窗开着的一章超过 3 万字，「上下文」抬头下面提醒一句", async ({ page }) => {
+test("截图：浮窗开着的一章超过 3 万字，输入框上面那一排标签上面提醒一句（~~「上下文」抬头下面~~）", async ({ page }) => {
   // 样例书里没有那么长的章：开页之前用真的写入端点把第 4 章「南市」（空章，在当前章后面、自动那一半不带）写成三万多字。
   // 不拦网络：这是一笔真写进这份临时包里的正文，同作者打进去的一样。
   const long = Array.from({ length: 31 }, (_, index) => `南市第${index + 1}段。` + "巡".repeat(1000)).join("\n");
@@ -177,9 +172,9 @@ test("截图：浮窗开着的一章超过 3 万字，「上下文」抬头下�
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await page.getByRole("complementary").first().getByText("入司", { exact: true }).first().click();
 
-  // 窗口还最小化着：它照样算，提醒已经在了。
+  // 窗口还最小化着：它照样算，提醒已经在了。作者 11-14（单子 order-collab-layout-abcf · B）起提醒在输入框上面那一排标签上面，卡收着也看得见。
   await enterLiveThread(page);
-  const warning = contextCard(page).locator("[data-context-long]");
+  const warning = page.locator("[data-context-chips] [data-context-long]");
   await expect(warning).toBeVisible();
   await expect(warning).toContainText(/上下文约 3\.\d 万字，有点长/);
   await openFromList(page, "wc-long");

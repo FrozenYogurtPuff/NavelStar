@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
+import { openContextCard } from "./lib/contextCard";
 
 /**
  * 笔记卡（N2，作者 09-29：「再加一个额外的笔记卡……类似草稿本，参考 Apple Notes，目前只显示在浮窗里」），真浏览器里走一遍：
@@ -165,16 +166,8 @@ test("笔记：新建 → 打两行 → 目录和标签名是第一行 → 改�
   await w.getByRole("button", { name: "从目录另挑一张" }).click();
   await sidebar(w).locator(`button[data-row-id="${secondId}"]`).click();
   await expect(w.locator(`[data-float-body] [data-card="${secondId}"]`)).toBeVisible();
-  const side = page.getByRole("complementary", { name: "统一侧边栏" });
-  const context = page.getByRole("region", { name: "上下文" });
-  if (!(await context.isVisible())) {
-    const current = side.locator('[data-collab-scroll="index"] button[aria-current="true"]');
-    if ((await current.count()) > 0) await current.first().click();
-    else await side.getByRole("button", { name: /新对话/ }).filter({ visible: true }).first().click();
-  }
-  await expect(context).toBeVisible();
-  const toggle = context.getByRole("button", { name: /^上下文/ });
-  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+  // 「上下文」那张卡（作者 11-14 · B 起默认收成输入框上面一排标签）：进正在说的那一条、点「共 N 项」摊开（`lib/contextCard.ts`）。
+  const context = await openContextCard(page);
   const row = context.locator(`[data-context-entry="${secondId}"]`);
   await expect(row).toBeVisible();
   // ~~「笔记 · 程录事知道多少」，在「参考资料」那一段~~：09-30 笔记单开一段「笔记」，标题不再缀「笔记 · 」。

@@ -1393,17 +1393,12 @@ function typedEdits(editor: HTMLElement, before: string, next: string): readonly
 }
 
 /**
- * 正文滚动区此刻**看得见**的上下沿（client 坐标）。创作页底下浮着协作栏（`CollabDock` 的 `[data-collab-dock]`），横着压在正文这一
- * 列上时正文下半截被它盖着，作者眼里正文的下沿是它的上沿：拖到它上面就是「拖到正文下沿外」了。收着、没有、或者换过位置不压在
- * 这一列上，就是滚动区自己的下沿。
+ * 正文滚动区此刻**看得见**的上下沿（client 坐标）：就是滚动区自己的上下沿。~~创作页底下浮着协作栏（`[data-collab-dock]`），横着压在
+ * 正文这一列上时作者眼里正文的下沿是它的上沿~~——作者 11-14 · A：输入框挪进协作栏最底下，不再浮在中间那一栏上，谁也不压正文。
  */
-function manuscriptViewport(container: HTMLElement, column: DOMRect): { top: number; bottom: number } {
+function manuscriptViewport(container: HTMLElement): { top: number; bottom: number } {
   const box = container.getBoundingClientRect();
-  const dock = container.closest("[data-collab-dock-root]")?.querySelector<HTMLElement>("[data-collab-dock]");
-  if (dock === null || dock === undefined || dock.hidden) return { top: box.top, bottom: box.bottom };
-  const bar = dock.getBoundingClientRect();
-  const covers = bar.height > 0 && bar.left < column.right && bar.right > column.left && bar.top < box.bottom;
-  return { top: box.top, bottom: covers ? Math.max(box.top, bar.top) : box.bottom };
+  return { top: box.top, bottom: box.bottom };
 }
 
 function closestParagraphIndex(
@@ -2477,7 +2472,7 @@ export function PlainTextManuscript({
       const container = scrollRef.current;
       if (at === null || editor === null || container === null) return null;
       const column = editor.getBoundingClientRect();
-      const view = manuscriptViewport(container, column);
+      const view = manuscriptViewport(container);
       const top = Math.max(view.top, column.top) + 1;
       const bottom = Math.min(view.bottom, column.bottom) - 1;
       if (bottom < top) return null;
@@ -2498,12 +2493,7 @@ export function PlainTextManuscript({
       if (embedded || container === null) return () => undefined;
       const stopScrolling = startAutoScroll({
         container,
-        viewport: () => {
-          const editor = editorRef.current;
-          return editor === null
-            ? container.getBoundingClientRect()
-            : manuscriptViewport(container, editor.getBoundingClientRect());
-        },
+        viewport: () => manuscriptViewport(container),
         pointer: () => dragPointerRef.current,
         onEdgeFrame,
       });
@@ -3124,12 +3114,15 @@ export function PlainTextManuscript({
           760 是「标准」那一档，同一个数。三档各自的理由写在 `appearance.ts` 的
           `MEASURE_WIDTH` 上。
 
-          **底栏那个输入框也读同一个数**（`CollabDock` 的 composer 位）：这两处从来就是
-          「和正文同宽」的一对，各写一个的话，作者把正文调窄之后输入框会比正文宽出一截。
+          ~~**底栏那个输入框也读同一个数**（`CollabDock` 的 composer 位）：这两处从来就是
+          「和正文同宽」的一对~~——作者 11-14 · A：输入框挪进协作栏最底下，不再浮在中间那一栏上，不再和正文同宽。
+
+          底边 ~~`pb-52`（208px，为浮在下面的输入框留的那段空）~~ 收成 `pb-16`：输入框不压正文了（作者 11-14 · A：输入框挪进协作栏最底下），
+          留的只是章末一段呼吸的地方。
         */}
         <div
           style={look.column}
-          className={embedded ? "mx-auto px-1 pb-3 pt-1" : "mx-auto px-14 pb-52 pt-7"}
+          className={embedded ? "mx-auto px-1 pb-3 pt-1" : "mx-auto px-14 pb-16 pt-7"}
         >
           <div
             ref={editorRef}

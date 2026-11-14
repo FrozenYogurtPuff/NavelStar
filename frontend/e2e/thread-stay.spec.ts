@@ -11,15 +11,17 @@ import { startSampleWorld, type World } from "./lib/world";
  * - 进哪条 = 眼下开着的那一条；只有「停在对话目录上发」「点了＋ 新对话」两种另起。~~跨章且离上一句超过超时时间 → 另开 / 弹「接着哪条对话」~~ 删了。
  * - 刷新、退出作品再打开：回到原来开着的那一条（记在后端协作库，`GET` / `PUT /agent/open-thread`）；记着的那一条没了 → 目录、不报错；原来开着的是
  *   一条还没说过话的新对话 → 新对话界面，框里没发的字还在。
- * - 停在目录上：框上写着「在这里发，会开一条新对话」。设置里没有「协作」那一类（超时时间、跨章直接开新对话）了。
+ * - 停在目录上：~~框上写着「在这里发，会开一条新对话」~~——作者 11-14：「+在这里发，会开一条新对话 这行小字去掉。」那一行**不在**，在那里发照旧新开一条。设置里没有「协作」那一类
+ *   （超时时间、跨章直接开新对话）了。
  *
  * 真浏览器、产品原样的后端（`startSampleWorld`），模型是本机的假服务商（`lib/fakeChatProvider.ts`，回「收到（model-a）。」）。每一轮去了哪条对话，
  * 判据落在后端的对话目录上（`GET /agent/threads` 的轮数），不只看屏幕。
  *
- * 截图在仓库的 `.tmp/thread-stay/`：刷新后停在那一条、目录上那句提示、设置页没了那两项（单子要的三张）。
+ * 截图在仓库的 `.tmp/thread-stay/`：刷新后停在那一条、目录上（~~那句提示~~ 11-14 起没有那句了）、设置页没了那两项（单子要的三张）。
  */
 
 const MODELS = ["model-a"];
+/** 停在目录上时框上面原来那一句（单 32）；作者 11-14：「+在这里发，会开一条新对话 这行小字去掉。」这里只用来断言它**不在**。 */
 const HINT = "在这里发，会开一条新对话";
 
 const test = base.extend<{ world: World; provider: FakeChatProvider }>({
@@ -199,16 +201,18 @@ test.describe("开着哪条对话就发进哪条（EXP-BATCH13 单 32）", () =>
     expect(await threads(world)).toHaveLength(2);
   });
 
-  test("停在目录上问 → 新开一条，框上写着「在这里发，会开一条新对话」", async ({ page, world }) => {
+  test("停在目录上问 → 新开一条；框上没有「在这里发，会开一条新对话」那一行（作者 11-14 去掉）", async ({ page, world }) => {
     const first = "目录那一条：先说过话的";
     await sendAndSettle(page, first, 1);
     await sidebar(page).getByRole("button", { name: "历史", exact: true }).click();
     await expect(directory(page)).toBeVisible();
-    await expect.soft(hint(page)).toBeVisible();
-    // 整个窗口：目录在侧栏里、那句提示在正文下沿那个框上，一张里两样都看得见。
+    // ~~框上写着那一句~~（单 32）——作者 11-14：「+在这里发，会开一条新对话 这行小字去掉。」
+    await expect.soft(page.locator("[data-new-thread-hint]")).toHaveCount(0);
+    await expect.soft(hint(page)).toHaveCount(0);
+    // 整个窗口：目录在侧栏里、底下输入框上面没有那一行，一张里两样都看得见。
     await page.mouse.move(2, 2);
     await mkdir(SHOTS, { recursive: true });
-    await page.screenshot({ path: resolve(SHOTS, "2-directory-hint.png"), animations: "disabled" });
+    await page.screenshot({ path: resolve(SHOTS, "2-directory-no-hint.png"), animations: "disabled" });
 
     const fresh = "目录那一条：在目录上问的";
     await composer(page).fill(fresh);
@@ -260,7 +264,8 @@ test.describe("开着哪条对话就发进哪条（EXP-BATCH13 单 32）", () =>
     await openWrite(page);
     await expect.soft(directory(page)).toBeVisible();
     await expect.soft(rounds(page)).toHaveCount(0);
-    await expect.soft(hint(page)).toBeVisible();
+    // ~~框上写着「在这里发，会开一条新对话」~~（作者 11-14：「+在这里发，会开一条新对话 这行小字去掉。」）
+    await expect.soft(hint(page)).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 });

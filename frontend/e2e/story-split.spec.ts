@@ -189,8 +189,8 @@ async function tagsApart(tags: Locator) {
   }
 }
 
-/** 1440 × 900、没换位置：这一块 = 1440 − 左栏 232 − 协作栏 316 = 892，左右排。 */
-const SIDE_PANE = 892;
+/** 1440 × 900、没换位置：这一块 = 1440 − 左栏 232 − 协作栏 ~~316~~ 400（作者 11-14 · A：右栏缺省加宽）= ~~892~~ 808，左右排。 */
+const SIDE_PANE = 1440 - 232 - 400;
 
 test("左右排：拖竖线——详情变宽、大纲变窄，加起来不变；拖的时候不选字、换光标；刷新、换到大纲再回来还是拖过的宽", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -311,6 +311,9 @@ test("左右排：往两头拖到底——大纲停在 352、详情停在 260，
 test("左右排：拖宽以后把这一块挤窄（左栏拖宽、窗口变窄），详情跟着夹、存的数不改；放宽回到拖过的宽", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
+  // 这一条的数（724、372……）按右栏 316 算：右栏缺省 11-14 起是 400（单子 order-collab-layout-abcf · A），这里照旧摆成 316，问的是夹不夹，和右栏缺省多宽无关。
+  // 带上迁移记号：没记号的 316 会被当成没拖过、读成 400（`appearance.ts` 的 `rightWidthMigrated`）。
+  await setStored(page, { rightWidth: 316, rightWidthMigrated: true });
   await go(page, "故事线");
   await drag(page, widthLine(page), -152, 0);
   expect((await sizes(page)).detailsWidth).toBe(500);
@@ -346,9 +349,9 @@ test("左右排：拖宽以后把这一块挤窄（左栏拖宽、窗口变窄�
   await page.mouse.move(5, 300);
   await settle(page);
   const restored = await sizes(page);
-  expect(Math.round(restored.pane.width)).toBe(SIDE_PANE);
+  expect(Math.round(restored.pane.width)).toBe(1440 - 232 - 316);
   expect(restored.detailsWidth).toBe(500);
-  expect(restored.outlineWidth).toBe(SIDE_PANE - 500);
+  expect(restored.outlineWidth).toBe(1440 - 232 - 316 - 500);
 
   // 窗口变窄到 1300：这一块 752，详情夹到 400；放回 1440，又是 500。
   await page.setViewportSize({ width: 1300, height: 900 });
@@ -452,15 +455,12 @@ test("上下排：往两头拖到底停在下限——大纲露出工具条和�
   const low = await sizes(page);
   const head = details(page).getByRole("button", { name: "删除", exact: true });
   const title = details(page).getByRole("textbox", { name: "节点标题" });
-  const dock = await box(page.locator("[data-collab-dock]"));
   for (const [name, one] of [["抬头那颗删除", head], ["标题框", title]] as const) {
     const at = await box(one);
     expect(inside(at, low.details), `${name}露出详情`).toBe(true);
-    // 底部协作栏横着压在这一块上：要露出的那几样都在它上沿上面。
-    if (dock.x < right(low.pane) && right(dock) > low.pane.x) expect(bottom(at), `${name}压在底部协作栏底下`).toBeLessThanOrEqual(dock.y);
   }
-  // 同样停在下限上：详情再矮 30 标题框就进协作栏底下了。
-  expect(dock.y - bottom(await box(title))).toBeLessThan(30);
+  // 同样停在下限上：详情再矮 30 标题框就露不全了。~~进协作栏底下~~——作者 11-14（单子 order-collab-layout-abcf · A）：输入框不再横压这一块，下限就是详情自己的下沿。
+  expect(bottom(low.details) - bottom(await box(title))).toBeLessThan(30);
   const lowShare = (await stored(page)).storyOutlineShare;
   await drag(page, heightLine(page), 0, 100);
   expect((await sizes(page)).outlineHeight).toBe(low.outlineHeight);
@@ -479,12 +479,12 @@ test("上下排：往两头拖到底停在下限——大纲露出工具条和�
  */
 const SPILL_SHOTS = resolve(HERE, "../../.tmp/fe-story-split-overlap");
 
-/** 原来树的上下内边距（`pt-3` + `pb` 里的 `2.5rem`），不算协作栏那一截。 */
-const OLD_TREE_PADDING = 12 + 40;
+/* ~~`OLD_TREE_PADDING`：原来树的上下内边距（`pt-3` + `pb` 里的 `2.5rem`）~~——只给下面拿掉的那两处前提用。 */
 
-async function dockSpace(page: Page): Promise<number> {
-  return pane(page).evaluate((el) => parseFloat(getComputedStyle(el).getPropertyValue("--collab-dock-space")) || 0);
-}
+/*
+  ~~`dockSpace`：这一块上 `--collab-dock-space` 的值（协作栏多高）~~——作者 11-14（单子 order-collab-layout-abcf · A）：那个变量拿掉了。下面两处「这一档按原来那一手撑得出来」的前提是
+  「树底下垫着协作栏那么高」，现在没有那一截，原来那一手也撑不出来了；前提跟着拿掉，留下的判据照旧问树在不在 `<main>` 里、抬头压没压。
+*/
 
 /**
  * 大纲那一块装在 `<main>` 里、详情的抬头没被压：树的下沿 ≤ `<main>` 的下沿；详情抬头那一行（线名 · 编号 · 删除）中点打到的是详情里的东西。
@@ -494,9 +494,7 @@ async function dockSpace(page: Page): Promise<number> {
 async function outlineStaysInMain(page: Page) {
   const main = await box(outline(page));
   const toolbar = await box(outline(page).locator(":scope > :first-child"));
-  const space = await dockSpace(page);
-  // 按高度比，不按下沿：撑出来时有的改法会让 `<main>` 自己被滚上去，工具条的下沿跟着挪。
-  expect(OLD_TREE_PADDING + space, "协作栏不够高，这一档按原来那一手也撑不出来，问不出修没修").toBeGreaterThan(main.height - toolbar.height);
+  void toolbar;
   const tree = await box(outline(page).getByRole("tree", { name: "故事线大纲" }));
   expect.soft(bottom(tree), "大纲那棵树伸出了 <main> 的下沿").toBeLessThanOrEqual(bottom(main) + 0.5);
   const head = await box(details(page).locator('aside[aria-label="节点详情"] > header'));
@@ -569,7 +567,7 @@ test.describe("左右排对照", () => {
     await mkdir(SPILL_SHOTS, { recursive: true });
   });
 
-  test("两列都到底：大纲、详情各滚到底，最后一项落在底部协作栏上方（垫块里协作栏那一截还在）", async ({ page }) => {
+  test("两列都到底：大纲、详情各滚到底，最后一项落在各自那一列里（~~底部协作栏上方~~，作者 11-14（单子 order-collab-layout-abcf · A））", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 700 });
     await page.goto(world.baseURL);
     await go(page, "故事线");
@@ -577,9 +575,10 @@ test.describe("左右排对照", () => {
     const now = await sizes(page);
     expect(Math.round(now.pane.width)).toBe(SIDE_PANE);
     expect(now.details.x, "该左右排").toBeGreaterThanOrEqual(right(now.outline) - 1);
+    // 输入框不横压这两列（作者 11-14（单子 order-collab-layout-abcf · A））：~~先断言底部协作栏横压在这一列上~~。
     const dock = await box(page.locator("[data-collab-dock]"));
     for (const column of [now.outline, now.details]) {
-      expect(dock.x < right(column) && right(dock) > column.x && dock.y < bottom(column), "底部协作栏没横压在这一列上，问不出垫没垫").toBe(true);
+      expect(dock.x >= right(column) || right(dock) <= column.x, "输入框那一截横压在这一列上").toBe(true);
     }
     const tree = outline(page).getByRole("tree", { name: "故事线大纲" });
     const lasts = [
@@ -593,7 +592,8 @@ test.describe("左右排对照", () => {
       });
       expect(room, `${one.name}所在那一列装得下、不用滚，问不出滚到底落在哪`).toBeGreaterThan(0);
       await settle(page);
-      expect.soft(bottom(await box(one.last)), `${one.name}滚到底还压在底部协作栏底下`).toBeLessThanOrEqual(dock.y);
+      const column = one.scroller === tree ? now.outline : now.details;
+      expect.soft(bottom(await box(one.last)), `${one.name}滚到底还在那一列下沿外`).toBeLessThanOrEqual(bottom(column) + 0.5);
     }
     await spillShot(page, "side-by-side-bottom-892x700.png");
   });
@@ -607,8 +607,6 @@ test.describe("左右排对照", () => {
     const now = await sizes(page);
     expect(now.details.x, "该左右排").toBeGreaterThanOrEqual(right(now.outline) - 1);
     const toolbar = await box(outline(page).locator(":scope > :first-child"));
-    const space = await dockSpace(page);
-    expect(OLD_TREE_PADDING + space, "协作栏不够高，这一档按原来那一手也撑不出来").toBeGreaterThan(now.outline.height - toolbar.height);
     const tree = await box(outline(page).getByRole("tree", { name: "故事线大纲" }));
     expect.soft(bottom(tree), "大纲那棵树伸出了这一块的下沿").toBeLessThanOrEqual(bottom(now.pane) + 0.5);
     expect.soft(await pane(page).evaluate((el) => el.scrollHeight - el.clientHeight), "这一块的外框被撑出了能滚的余量").toBeLessThanOrEqual(0);

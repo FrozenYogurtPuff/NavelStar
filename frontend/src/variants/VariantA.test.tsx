@@ -667,8 +667,10 @@ describe("此刻：抬头撤掉之后，剩下的那几句话", () => {
     for (const surface of ["创作", "故事计划", "世界观"]) {
       goTo(surface);
       const sidebar = screen.getByRole("complementary", { name: "统一侧边栏" });
-      // 连那个 kicker 都不该在：整块没了，不是藏起来。
-      expect(within(sidebar).queryByText("此刻")).toBeNull();
+      // 连那个 kicker 都不该在：整块没了，不是藏起来。输入框上面那一排上下文标签里「此刻 时间点」那一枚（作者 11-14（单子 order-collab-layout-abcf · B））不是那块抬头，
+      // 不算——它在输入框那一截里（`[data-context-chips]`）。
+      const kicker = within(sidebar).queryAllByText("此刻").filter((one) => one.closest("[data-context-chips]") === null);
+      expect(kicker).toEqual([]);
       expect(within(sidebar).queryByText(/正在查看/)).toBeNull();
     }
   });

@@ -37,10 +37,26 @@ import { useLiveDeckUi } from "./liveDeckUi";
  * 光标那一条，多选开着时作用于选中的那几条。多选的状态（开没开、选了哪几条、一趟走没走完）~~记在整张卡上~~ 记在 `liveDeckUi.tsx`（胶囊和
  * 这张卡共同的上一层），胶囊和下面的选择框读同一份。
  */
+/**
+ * 「提议列表」那张卡画不画（作者 11-14，单子 order-collab-layout-abcf · B：「没有待处理提议时『提议列表』那张卡不显示（抬头『目前无待处理』已经说了）；
+ * 有待处理时照旧」）。不画的时候正是顶上那一条是「目前无待处理」的时候（`LiveHead` 第 1 种：不在 live 里、`livePending` 是 0），同一个判法，
+ * 两处不会一处说有一处说没有。`CollabTab` 也照它判「抬头下面那一格空不空」，所以写成一个 hook 两处共用。
+ */
+export function useProposalListShown(): boolean {
+  const session = useSession();
+  /*
+    「在预览里」照 `LiveHead` 那一个判法：`liveActive` 且停在某一处（`liveNav`）或正看着一张已处理的卡（`liveRecalled`）。~~只看 `liveActive`~~：
+    live mode 10-15 起永远开着（`liveInit` 的 `active` 一开始就是 `true`），只看它等于永远画。
+  */
+  const previewing = session.liveActive && (session.liveNav !== null || session.liveRecalled !== null);
+  return previewing || session.livePending > 0;
+}
+
 export function LiveProgressCard() {
   const session = useSession();
   const ui = useLiveDeckUi();
   const [open, setOpen] = useState(true);
+  const shown = useProposalListShown();
   const nav = session.liveNav;
   const rows = session.liveProgress;
   const previewing = session.liveActive && nav !== null && rows !== null;
@@ -48,6 +64,9 @@ export function LiveProgressCard() {
 
   const queue = rows ?? [];
   const at = nav?.at ?? 0;
+
+  // ~~没有待处理时也照样占位，里面一句「这段对话里没有待处理的提议。」~~——作者 11-14 · B（`useProposalListShown`）。
+  if (!shown) return null;
 
   return (
     <section
@@ -67,7 +86,8 @@ export function LiveProgressCard() {
       {!previewing && open && (
         <p data-live-panel-idle="" className="border-t border-[#ece3d8] px-3 py-2 text-[12px] leading-5 text-[#81766d]">
           {session.livePending === 0
-            ? "这段对话里没有待处理的提议。"
+            ? // 在 live 里、一条待处理的都没有（处理完了还没退出）。不在 live 里又是 0 时整张卡不画（`useProposalListShown`）。
+              "这段对话里没有待处理的提议。"
             : // ~~「还没进入 live mode：点右边栏正上方那一条里的「进入」，这里就列出要看的每一处。」~~（作者 10-29 文案自查，CONTROL 定）
               "还没进入 live mode。点协作栏顶上的「进入」，这里列出要看的每一处。"}
         </p>

@@ -150,20 +150,30 @@ function open(book: Work = work) {
 }
 
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
+/** 「上下文」那张卡：作者 11-14（单子 order-collab-layout-abcf · B） 起收着时不画，摊开才有。 */
 const card = () => within(sidebar()).getByRole("region", { name: "上下文" });
-const toggle = () => within(card()).getByRole("button", { name: /^上下文/ });
-const count = () => Number(/^上下文 · (\d+) 项/.exec(toggle().textContent ?? "")?.[1] ?? NaN);
+const queryCard = () => within(sidebar()).queryByRole("region", { name: "上下文" });
+/** 输入框上面那一排上下文标签（收着时就是它）。 */
+const chipRow = () => {
+  const found = document.querySelector<HTMLElement>("[data-context-chips]");
+  if (found === null) throw new Error("输入框上面没有那一排标签");
+  return found;
+};
+/** 「共 N 项」那一枚：摊开 / 收回整张卡。~~卡抬头「上下文 · N 项」那一行~~。 */
+const toggle = () => within(chipRow()).getByRole("button", { name: /^上下文 · 共 \d+ 项$/ });
+const count = () => Number(/共 (\d+) 项/.exec(toggle().textContent ?? "")?.[1] ?? NaN);
 function openCard() {
-  if (toggle().getAttribute("aria-expanded") === "false") fireEvent.click(toggle());
+  if (queryCard() === null) fireEvent.click(toggle());
 }
 function closeCard() {
-  if (toggle().getAttribute("aria-expanded") === "true") fireEvent.click(toggle());
+  const shown = queryCard();
+  if (shown !== null) fireEvent.click(within(shown).getByRole("button", { name: "收起上下文" }));
 }
 /** 摊开时技能那一块（收着时没有）。 */
-const block = () => card().querySelector<HTMLElement>("[data-forced-skills]");
+const block = () => document.querySelector<HTMLElement>("[data-forced-skills]");
 const chips = () => [...(block()?.querySelectorAll<HTMLElement>("[data-forced-skill]") ?? [])].map((one) => one.dataset.forcedSkill);
-/** 收着时摘要里技能那一行。 */
-const summaryLine = () => card().querySelector<HTMLElement>('[data-context-summary="skills"]');
+/** 收着时标签那一排里技能那一枚（~~收着时摘要里技能那一行~~，作者 11-14（单子 order-collab-layout-abcf · B））。 */
+const skillChip = () => document.querySelector<HTMLElement>('[data-context-chip="skills"]');
 const region = (name: string) => within(card()).getByRole("region", { name });
 
 type Kind = "builtin" | "file";
@@ -373,34 +383,37 @@ describe("「技能」跟别的部分一个摆法", () => {
     expect(block()).toBeNull();
   });
 
-  it("收着：点了两项（一项内置、一项外部），摘要里一行「技能（2 条）：卷纲规划、审稿」，紧跟在「写作守则」那一行下面；抬头的 N 多 2；没有添加技能那两颗", async () => {
+  it("收着：点了两项（一项内置、一项外部），标签那一排多一枚「技能 2」，紧跟在「写作守则」那一枚后面；「共 N 项」多 2；卡收着、没有添加技能那两颗", async () => {
     stubBackend();
     open(RULED);
     const before = count();
-    expect(summaryLine()).toBeNull();
+    expect(skillChip()).toBeNull();
     openCard();
     await pick("卷纲规划");
     await pick("审稿");
     closeCard();
-    const line = summaryLine()!;
-    expect(line.textContent).toBe("技能（2 条）：卷纲规划、审稿");
-    expect(line.querySelector("[data-context-summary-label]")?.textContent).toBe("技能（2 条）");
-    expect(line.previousElementSibling?.getAttribute("data-context-summary")).toBe("rule");
+    // ~~摘要里一行「技能（2 条）：卷纲规划、审稿」，紧跟在「写作守则」那一行下面~~——作者 11-14（单子 order-collab-layout-abcf · B） 起是标签，位置同摊开时（「写作守则」后面）。
+    const chip = skillChip()!;
+    expect(chip.textContent).toBe("技能2");
+    expect(chip.dataset.contextCount).toBe("2");
+    expect(chip.previousElementSibling?.getAttribute("data-context-chip")).toBe("rule");
     expect(count()).toBe(before + 2);
-    expect(within(card()).queryByRole("button", { name: /添加.*技能/ })).toBeNull();
-    expect(card().querySelector("[data-forced-skill]")).toBeNull();
+    expect(queryCard()).toBeNull();
+    expect(screen.queryByRole("button", { name: /添加.*技能/ })).toBeNull();
+    expect(document.querySelector("[data-forced-skill]")).toBeNull();
 
-    // 点名字：摊开，技能那一块在。
-    fireEvent.click(within(line).getByRole("button", { name: "在上下文里查看技能「审稿」" }));
+    // 点那一枚：摊开，技能那一块在。
+    fireEvent.click(chip);
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
     expect(chips()).toEqual(["卷纲规划", "审稿"]);
   });
 
-  it("收着时点摘要里技能的名字：摊开，并且把技能那一块滚进卡那一格的可视区（滚的只有卡自己那一格，对话那一片不动）", async () => {
+  it("收着时点技能那一枚：摊开，并且把技能那一块滚进卡那一格的可视区（滚的只有卡自己那一格，对话那一片不动）", async () => {
     /*
-      同别的系那一条（`VariantAWrite.test.tsx`「点折叠态里的条目：摊开，并且滚到那一条」）的测法。jsdom 不排版、矩形全是 0——不装尺寸
-      就量不出落点，判据会退化成「点了、摊开了」（CONTROL 复打 S1：删掉 `setRevealing({ kind: "skills" })` 只留 `setOpen(true)`，
-      原来那几条全绿）。所以装上：卡那一格顶 100、高 300、原本已经滚到 500；技能那一块（摊开后才挂上来）顶 700。量的是那一块本身。
+      同别的段那一条（`VariantAWrite.test.tsx`「点哪一枚标签：摊开，并且滚到那一段」）的测法。jsdom 不排版、矩形全是 0——不装尺寸
+      就量不出落点，判据会退化成「点了、摊开了」（CONTROL 复打 S1：删掉 reveal 那一句只留摊开，原来那几条全绿）。所以装上：卡那一格顶 100、
+      高 300、原本已经滚到 500；技能那一块（摊开后才挂上来）顶 700。卡那一格也是摊开那一下才挂上来（作者 11-14（单子 order-collab-layout-abcf · B）：收着时整格不画），
+      尺寸装在原型上。
     */
     stubBackend();
     open();
@@ -409,30 +422,34 @@ describe("「技能」跟别的部分一个摆法", () => {
     await pick("审稿");
     closeCard();
 
-    const pane = card().closest<HTMLElement>("[data-collab-scroll]")!;
-    expect(pane.dataset.collabScroll).toBe("context");
     const talk = document.querySelector<HTMLElement>('[data-collab-scroll="live"]');
     if (talk === null) throw new Error("对话那一片不在");
     talk.scrollTop = 123;
     let scrollTop = 500;
-    Object.defineProperty(pane, "scrollTop", {
+    // `scrollTop` 长在 `Element.prototype` 上：在 `HTMLElement.prototype` 上盖一层，用完删掉那一层就回到原样。
+    const scrollTopOf = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
+    Object.defineProperty(HTMLElement.prototype, "scrollTop", {
       configurable: true,
-      get: () => scrollTop,
-      set: (value: number) => {
-        scrollTop = value;
+      get(this: HTMLElement) {
+        return this.dataset.collabScroll === "context" ? scrollTop : scrollTopOf.get!.call(this);
+      },
+      set(this: HTMLElement, value: number) {
+        if (this.dataset.collabScroll === "context") scrollTop = value;
+        else scrollTopOf.set!.call(this, value);
       },
     });
-    pane.getBoundingClientRect = () => ({ top: 100, bottom: 400, height: 300 }) as DOMRect;
     const rect = HTMLElement.prototype.getBoundingClientRect;
     HTMLElement.prototype.getBoundingClientRect = function getRect(this: HTMLElement) {
+      if (this.dataset.collabScroll === "context") return { top: 100, bottom: 400, height: 300 } as DOMRect;
       if (this.dataset.forcedSkills !== undefined) return { top: 700, bottom: 760, height: 60 } as DOMRect;
       return rect.call(this);
     };
 
     try {
-      fireEvent.click(within(summaryLine()!).getByRole("button", { name: "在上下文里查看技能「审稿」" }));
+      fireEvent.click(skillChip()!);
 
       expect(toggle()).toHaveAttribute("aria-expanded", "true");
+      expect(card().closest<HTMLElement>("[data-collab-scroll]")?.dataset.collabScroll).toBe("context");
       // 技能那一块在卡那一格里的位置（内容坐标）：块顶 - 格顶 + 点之前的 scrollTop。滚完之后它要落在 [scrollTop, scrollTop + 格高) 里。
       const blockTop = 700 - 100 + 500;
       expect(blockTop).toBeGreaterThanOrEqual(scrollTop);
@@ -443,14 +460,15 @@ describe("「技能」跟别的部分一个摆法", () => {
       expect(talk.scrollTop).toBe(123);
     } finally {
       HTMLElement.prototype.getBoundingClientRect = rect;
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollTop");
     }
   });
 
-  it("没点：收着时没有技能那一行，抬头的 N 不算", () => {
+  it("没点：标签那一排没有技能那一枚，「共 N 项」不算", () => {
     stubBackend();
     open();
-    expect(summaryLine()).toBeNull();
-    expect(card().textContent).not.toContain("技能");
+    expect(skillChip()).toBeNull();
+    expect(chipRow().textContent).not.toContain("技能");
   });
 });
 

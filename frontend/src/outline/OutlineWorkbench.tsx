@@ -35,7 +35,6 @@ import { LockButton, LockToggle } from "../variants/LockToggle";
 import { lockKey } from "../locks";
 import { lockStateOf, type LockTarget } from "../lockTouches";
 import { lockViewOf, type LockView } from "../lockView";
-import { collabDockCover } from "../variants/collabDockCover";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
 import { liveAddedWord, LiveGhostCapsule, liveGhostTone, LiveHit, LiveName, liveMarkClass, liveMarkLabel, LiveValuePreviewOf, useLiveRecalled, type LivePreviewSide } from "../variants/liveShadowUi";
 import { useShownDiffView } from "../variants/DiffViewPicker";
@@ -1916,8 +1915,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         const container = treeRef.current;
         if (container !== null) {
           /*
-            贴边自动滚（和拖节拍同一份，`dragAutoScroll.ts`）：看得见的下沿是树的下沿减去底部协作栏**此刻真压住**这棵树的那一截
-            （`collabDockCover`，每一帧重量：拖的时候协作栏可能长高、收起）；每滚一帧按滚完的位置重算落点。
+            贴边自动滚（和拖节拍同一份，`dragAutoScroll.ts`）：看得见的下沿就是树的下沿；每滚一帧按滚完的位置重算落点。
+            ~~减去底部协作栏此刻真压住这棵树的那一截（`collabDockCover`）~~——（作者 11-14 · A：输入框挪进协作栏最底下，不再浮在中间那一栏上），谁也不压这棵树。
             ~~`box.bottom − --collab-dock-space`~~（10-14 fe 查出、CONTROL 定修）：协作栏多高就整截扣，前提是它一定盖在树底下——
             左右排成立；上下排时它压的是下面的详情（1440 × 900、这一块 556：贴边带从可见范围往下 17% 处就开始，按住把手停在大纲中间
             偏上，大纲自己往下滚），换过位置时它在中间那一格底下、横着根本不压这一块，也照样扣。
@@ -1926,7 +1925,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             container,
             viewport: () => {
               const box = container.getBoundingClientRect();
-              return { top: box.top, bottom: box.bottom - collabDockCover(box) };
+              return { top: box.top, bottom: box.bottom };
             },
             pointer: () => (dragLive.current === null ? null : { x: dragLive.current.x, y: dragLive.current.y }),
             onEdgeFrame: () => dragFns.current.refreshDrag(),
@@ -2169,7 +2168,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     (ghost) => !newLinesAfter(null).includes(ghost) && !shownLines.some((line) => newLinesAfter(line.id).includes(ghost)),
   );
   const pane = lines.length === 0 && shownNewLines.length === 0 ? (
-    <div className="min-h-0 flex-1 overflow-y-auto bg-[#f8f5f0] px-4 pt-4 pb-[calc(1.25rem+var(--collab-dock-space,0px))] @min-[480px]:px-6 @min-[480px]:pt-5">
+    <div className="min-h-0 flex-1 overflow-y-auto bg-[#f8f5f0] px-4 pt-4 pb-5 @min-[480px]:px-6 @min-[480px]:pt-5">
       <p className="max-w-[520px] rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 px-5 py-4 text-[13px] leading-6 text-[#8a7f74]">{NO_STORY_LINES_YET}</p>
     </div>
   ) : (
@@ -2210,7 +2209,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
           )}
         </div>
         {/*
-          底边那段余量（`2.5rem` + 底部协作栏那么高）是滚动内容最后那一格垫块（`data-scroll-end`），不挂在这一层的 `pb` 上。
+          底边那段余量（`2.5rem`；~~+ 底部协作栏那么高~~，（作者 11-14 · A：输入框挪进协作栏最底下，不再浮在中间那一栏上））是滚动内容最后那一格垫块（`data-scroll-end`），不挂在这一层的 `pb` 上。
           ~~`pb-[calc(2.5rem+var(--collab-dock-space,0px))]`~~（作者 10-13：「这里UI显示有点交错」）：内边距算在盒子的最小高里，`min-h-0`
           压不掉它，协作栏一高（样例世界 229～249）树最矮就是 12 + 40 + 那么高。上下排时 `<main>` 装不下它，树从 `<main>` 底下伸出去，
           滚动内容画在下面节点详情的抬头上，两层字交错；左右排窗口矮时同样伸出这一块，外框（`PANE_FIT_CLASS` 的 `overflow-hidden`）多出
@@ -2247,7 +2246,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
               ))}
             </div>
           )}
-          <div aria-hidden="true" data-scroll-end="" className="h-[calc(2.5rem+var(--collab-dock-space,0px))]" />
+          <div aria-hidden="true" data-scroll-end="" className="h-10" />
           {drag?.line != null && (
             // 插入线：左端缩进到将要落下的那一层，旁边一句话说清会变成什么。
             <div
@@ -2268,7 +2267,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       }
       details={
       /*
-        底边那段余量同大纲那棵树，是最后那一格垫块（~~`pb-[calc(1.25rem+var(--collab-dock-space,0px))]`~~）：上下排时详情在最底下，大纲
+        底边那段余量同大纲那棵树，是最后那一格垫块（~~`pb-[calc(1.25rem+var(--collab-dock-space,0px))]`~~；~~+ 底部协作栏那么高~~，（作者 11-14 · A：输入框挪进协作栏最底下，不再浮在中间那一栏上））：上下排时详情在最底下，大纲
         拖得高、协作栏又高，内边距撑出这一块的底，外框多出能滚的高，选节点时整块被滚上去、工具条顶上被切。
       */
       <div
@@ -2291,7 +2290,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             点大纲里的一个节点，这里显示它的详情。
           </div>
         )}
-        <div aria-hidden="true" data-scroll-end="" className="h-[calc(1.25rem+var(--collab-dock-space,0px))]" />
+        <div aria-hidden="true" data-scroll-end="" className="h-5" />
       </div>
       }
     />

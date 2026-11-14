@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
+import { openContextCard } from "./lib/contextCard";
 
 /**
  * 浮窗压在谁上面、在谁下面（CONTROL 09-30：「浮窗是作者自己摆的，它压在页面上这些常驻的浮层上面（协作栏、live 胶囊、浮窗按钮、
@@ -253,11 +254,15 @@ test("临时弹出的东西压在浮窗上：设置框、选择框（同一处�
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   const composer = page.getByRole("textbox", { name: "对这一章说点什么" });
 
-  // 摆在同一处：↗ 在顶上正中（从前 live 胶囊浮着时的位置），缩放角压在协作栏的输入框上。
+  // 摆在同一处：↗ 在顶上，缩放角压在协作栏的输入框上。~~↗ 在顶上正中（x 720，从前 live 胶囊浮着时的位置）~~——输入框 11-14 起在右边协作栏最底下
+  // （作者，单子 order-collab-layout-abcf · A）：窗口右下那个缩放角摆到输入框左边沿往里一点，窗口往左铺在中间那一栏上，不盖住输入框上面那一排
+  // 标签和协作栏里那张「上下文」卡（下面要从那儿开选择框）。
   const id = await newWindow(page);
   const win = frame(page, id);
   await openFromDirectory(win, "concept:k1");
-  await place(page, win, { x: 720, y: 100 }, center(await box(composer)).y);
+  const box0 = await box(composer);
+  const cornerToReveal = center(await box(cornerOf(win))).x - center(await box(revealOf(win))).x;
+  await place(page, win, { x: box0.x + 8 - cornerToReveal, y: 100 }, center(box0).y);
   let reveal = center(await box(revealOf(win)));
   const corner = center(await box(cornerOf(win)));
   expect(inside(corner, await box(composer))).toBe(true);
@@ -273,16 +278,8 @@ test("临时弹出的东西压在浮窗上：设置框、选择框（同一处�
   await closeSettings(page, settings);
 
   // —— 选择框（`PickerHost`）：从「上下文」里「＋ 添加正文」开。——
-  const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
-  const context = page.getByRole("region", { name: "上下文" });
-  if (!(await context.isVisible())) {
-    const current = sidebar.locator('[data-collab-scroll="index"] button[aria-current="true"]');
-    if ((await current.count()) > 0) await current.first().click();
-    else await sidebar.getByRole("button", { name: /新对话/ }).filter({ visible: true }).first().click();
-  }
-  await expect(context).toBeVisible();
-  const toggle = context.getByRole("button", { name: /^上下文/ });
-  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+  // 「上下文」那张卡（作者 11-14 · B 起默认收成输入框上面一排标签）：进正在说的那一条、点「共 N 项」摊开（`lib/contextCard.ts`）。
+  const context = await openContextCard(page);
   await context.getByRole("button", { name: "＋ 添加正文", exact: true }).click();
   const picker = page.getByRole("dialog", { name: "添加哪一章正文" });
   await expect(picker).toBeVisible();
@@ -317,8 +314,10 @@ test("临时弹出的东西压在浮窗上：设置框、选择框（同一处�
   await drag(page, edge, { x: edge.x - 360, y: edge.y });
   await page.mouse.move(1300, 450);
   expect(center(await box(cornerOf(win)))).toEqual(corner);
+  // ↗ 只往左挪了一截（~~还在顶上正中那一带，x 720~~：摆法换了，比的是拉宽之前它在哪）。
+  const revealBefore = reveal;
   reveal = center(await box(revealOf(win)));
-  expect(Math.abs(reveal.x - 720)).toBeLessThan(60);
+  expect(Math.abs(reveal.x - revealBefore.x)).toBeLessThan(60);
   expect(await topmostIs(page, reveal, ownReveal)).toBe("yes");
   settings = await openSettings(page);
   expect(await dialogLayerOnTop(page, settings, reveal)).toBe("yes");

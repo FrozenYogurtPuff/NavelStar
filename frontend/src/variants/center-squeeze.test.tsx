@@ -135,7 +135,8 @@ describe("右栏最宽到窗口宽的 70%", () => {
 
     fireEvent.pointerDown(separator(), { button: 0, clientX: 1200, pointerId: 1 });
     fireEvent.pointerMove(separator(), { clientX: 1200 - 700, pointerId: 1 });
-    expect(getAppearance().rightWidth).toBe(1016);
+    // 从缺省宽往左拖 700（缺省 ~~316~~ 400，作者 11-14（单子 order-collab-layout-abcf · A））。
+    expect(getAppearance().rightWidth).toBe(DEFAULT_APPEARANCE.rightWidth + 700);
     fireEvent.pointerMove(separator(), { clientX: 1200 - 804, pointerId: 1 });
     expect(getAppearance().rightWidth).toBe(1120);
     fireEvent.pointerMove(separator(), { clientX: 1200 - 1100, pointerId: 1 });
@@ -213,18 +214,22 @@ describe("中间那一格挤小了：盖一层、不卸", () => {
     expect(document.activeElement).toBe(separator());
   });
 
-  it("底栏、收起后那颗：中间糊上时挪到右边那一格（协作栏）底下；拉回来回到中间", () => {
+  /*
+    ~~「底栏、收起后那颗：中间糊上时挪到右边那一格（协作栏）底下；拉回来回到中间」~~——作者 11-14（单子 order-collab-layout-abcf · A）：输入框就在协作栏最底下，中间糊不糊
+    它都不挪，也不带行内的左右。
+  */
+  it("输入框在协作栏最底下：中间那一列糊上、拉回来，它都在协作栏里不挪、不糊", () => {
     mount("write");
     const column = writeColumn();
-    expect(bar().style.left).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
+    expect(collab()).toContainElement(bar());
     resize(column, 300);
+    isVeiled(column);
+    expect(collab()).toContainElement(bar());
+    expect(bar().closest("[inert]")).toBeNull();
     expect(bar().style.left).toBe("");
-    expect(bar().style.right).toBe("0px");
-    expect(bar().style.width).toBe(`${DEFAULT_APPEARANCE.rightWidth}px`);
-    // 协作栏两个滚动区垫的底边（`--collab-pane-dock-space`）在 jsdom 里量不出（底栏高 0），在真浏览器里量（e2e）。
+    expect(bar().style.right).toBe("");
     resize(column, 900);
-    expect(bar().style.left).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
-    expect(bar().style.right).toBe(`${DEFAULT_APPEARANCE.rightWidth}px`);
+    expect(collab()).toContainElement(bar());
   });
 
   it(`换过位置：中间的协作栏窄过 ${MIN_VISIBLE_COLLAB_WIDTH} 糊上；那一条对话还是原来那个节点`, () => {
@@ -264,14 +269,14 @@ describe("中间那一格挤小了：盖一层、不卸", () => {
     右边那一格也糊（CONTROL 2026-10-01「窄了换紧凑摆法，窄到放不下再糊……右边那一格也适用」）：换过位置以后正文在右边那一格，作者把那一格
     拖窄，窄过同一个数（`MIN_VISIBLE_CENTER_WIDTH`）一样糊、一样不卸。它不在中间，**不报给底栏**：底栏照旧在协作栏底下。
   */
-  it(`换过位置：正文在右边那一格窄过 ${MIN_VISIBLE_CENTER_WIDTH} 一样糊上、不卸；底栏不挪（它跟着中间那一格，中间是协作栏、没糊）`, () => {
+  it(`换过位置：正文在右边那一格窄过 ${MIN_VISIBLE_CENTER_WIDTH} 一样糊上、不卸；输入框在中间的协作栏里不挪`, () => {
     act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 700 }));
     mount("write");
     const column = writeColumn();
     const text = editor();
     const before = text.textContent;
     expect(watched(column)).toBe(true);
-    expect(bar().style.right).toBe("700px");
+    expect(collab()).toContainElement(bar());
 
     resize(column, MIN_VISIBLE_CENTER_WIDTH);
     isClear(column);
@@ -281,28 +286,27 @@ describe("中间那一格挤小了：盖一层、不卸", () => {
     expect(text.textContent).toBe(before);
     isClear(collabBody());
     expect(separator().closest("[inert]")).toBeNull();
-    // 底栏还在中间那一格（协作栏）底下：没挪去右边。
-    expect(bar().style.right).toBe("700px");
-    expect(bar().style.width).toBe("");
+    // 输入框还在中间那一格（协作栏）最底下、没糊。
+    expect(collab()).toContainElement(bar());
+    expect(bar().closest("[inert]")).toBeNull();
 
     resize(column, 700);
     isClear(column);
   });
 
-  it("故事计划页换过位置：管的是中间的协作栏，不是主体；协作栏糊上时底栏挪到右边那一格", () => {
+  it("故事计划页换过位置：管的是中间的协作栏，不是主体；协作栏糊上时输入框跟着它一起糊（~~挪到右边那一格~~）", () => {
     act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 700 }));
     mount("plan");
     const body = collabBody();
     expect(watched(body)).toBe(true);
-    expect(bar().style.right).toBe("700px");
+    expect(body).toContainElement(bar());
     resize(body, MIN_VISIBLE_COLLAB_WIDTH - 1);
     isVeiled(body);
-    expect(bar().style.left).toBe("");
-    expect(bar().style.right).toBe("0px");
-    expect(bar().style.width).toBe("700px");
+    // 作者 11-14（单子 order-collab-layout-abcf · A）：输入框是协作栏最底下那一截，协作栏糊上它就在糊着的那一层里；拉宽就回来（「显示不下，拖宽就恢复」）。
+    expect(bar().closest("[inert]")).toBe(body);
     resize(body, 500);
     isClear(body);
-    expect(bar().style.right).toBe("700px");
+    expect(bar().closest("[inert]")).toBeNull();
   });
 
 });
@@ -346,13 +350,15 @@ describe("故事计划、世界观：按那一块自己的宽度糊，中间、�
       resize(pane, view.min - 1);
       isVeiled(center);
       isClear(pane);
-      expect(bar().style.right, view.tab).toBe("0px");
+      // 输入框在协作栏最底下，中间糊了它不挪、不糊（~~底栏挪去右边~~，作者 11-14（单子 order-collab-layout-abcf · A））。
+      expect(collab(), view.tab).toContainElement(bar());
+      expect(bar().closest("[inert]"), view.tab).toBeNull();
       expect(separator().closest("[inert]")).toBeNull();
       if (view.rail !== null) expect(screen.getByRole("complementary", { name: view.rail }).closest("[inert]")).toBe(center);
 
       resize(pane, view.min + 200);
       isClear(center);
-      expect(bar().style.right, view.tab).toBe(`${DEFAULT_APPEARANCE.rightWidth}px`);
+      expect(collab(), view.tab).toContainElement(bar());
     }
   });
 
@@ -372,8 +378,9 @@ describe("故事计划、世界观：按那一块自己的宽度糊，中间、�
       if (view.rail !== null) expect(screen.getByRole("complementary", { name: view.rail }).closest("[inert]")).toBeNull();
       expect(collab().closest("[inert]")).toBeNull();
       isClear(collabBody());
-      // 底栏跟着中间那一格（协作栏，没糊）：还是「右边让出右栏宽」，没挪去右边。
-      expect(bar().style.right, view.tab).toBe("700px");
+      // 输入框在中间的协作栏（没糊）最底下。
+      expect(collab(), view.tab).toContainElement(bar());
+      expect(bar().closest("[inert]"), view.tab).toBeNull();
 
       resize(pane, view.min + 200);
       isClear(pane);
@@ -413,7 +420,7 @@ describe("故事计划、世界观：按那一块自己的宽度糊，中间、�
     resize(pane, WORLD_OVERVIEW_MIN_WIDTH - 1);
     isVeiled(overview);
     isClear(pane);
-    expect(bar().style.right).toBe("0px");
+    expect(collab()).toContainElement(bar());
     resize(pane, 700);
     isClear(overview);
 
@@ -430,7 +437,7 @@ describe("故事计划、世界观：按那一块自己的宽度糊，中间、�
     isClear(swappedPane);
     isClear(screen.getByTestId("world-list-scroll"));
     expect(document.querySelector('[data-swap-cell="rail"]')!.closest("[inert]")).toBeNull();
-    expect(bar().style.right).toBe("700px");
+    expect(collab()).toContainElement(bar());
     resize(swappedPane, WORLD_OVERVIEW_MIN_WIDTH);
     isClear(rightCell);
   });
@@ -451,7 +458,8 @@ describe("故事计划、世界观：按那一块自己的宽度糊，中间、�
       isClear(doc);
       resize(doc, DOCUMENT_MIN_WIDTH - 1);
       isVeiled(doc);
-      expect(bar().style.right).toBe(swapped ? "700px" : "0px");
+      expect(collab()).toContainElement(bar());
+      expect(bar().closest("[inert]")).toBeNull();
       resize(doc, 700);
       isClear(doc);
       view.unmount();

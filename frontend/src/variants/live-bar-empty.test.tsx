@@ -100,11 +100,16 @@ async function cards(n: number) {
   await act(async () => undefined);
 }
 
-/** 等提议列表读回来、说「这段对话里没有待处理的提议」：清单到了，而且确实一条待处理的都没有（不是还没读回来）。 */
-async function noneLeft() {
-  const panel = screen.getByRole("region", { name: "提议列表" });
-  await waitFor(() => expect(panel.querySelector("[data-live-panel-idle]")?.textContent).toBe("这段对话里没有待处理的提议。"));
+/**
+ * 等这条对话的 `n` 张提议卡都画出来、报给了会话（清单到了），并且确实一条待处理的都没有：「提议列表」那张卡不画。~~等那张卡上说「这段对话里
+ * 没有待处理的提议」~~——作者 11-14（单子 order-collab-layout-abcf · B）：没有待处理时那张卡整个不画，「清单到了」改由卡都画出来了来认（不是还没读回来）。
+ */
+async function noneLeft(n: number) {
+  // 处理过的卡没有「↗」（进不了预览，`cards` 认不到）：认卡上那一枚已处理的小签。
+  const sidebar = screen.getByRole("complementary", { name: "统一侧边栏" });
+  await waitFor(() => expect(sidebar.querySelectorAll("[data-settled-tag]")).toHaveLength(n));
   await act(async () => undefined);
+  expect(screen.queryByRole("region", { name: "提议列表" })).toBeNull();
 }
 
 const bar = () => document.querySelector<HTMLElement>("[data-live-bar]")!;
@@ -126,7 +131,7 @@ describe("胶囊条空着的时候：「目前无待处理」", () => {
     stub(twoItems("rejected"));
     mount();
     openConversation();
-    await noneLeft();
+    await noneLeft(2);
     expect(bar()).toHaveAttribute("data-live-bar", "none");
     expect(bar().textContent).toBe("目前无待处理");
     expect(within(bar()).queryByRole("button", { name: "进入 live mode" })).toBeNull();

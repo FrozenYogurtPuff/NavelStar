@@ -107,7 +107,7 @@ describe("live 预览里的 diff 跟着「字」走（真组合）", () => {
     expect(plain.gaps.length).toBeGreaterThan(0);
 
     // 进 live，看那一条正文改动。
-    const panel = screen.getByRole("region", { name: "提议列表" });
+    // ~~先拿「提议列表」那张卡~~：作者 11-14（单子 order-collab-layout-abcf · B） 起清单读回来之前（还没有待处理的）那张卡不画，等「待处理 1 条」就是等清单到。
     await waitFor(() => expect(screen.getByText("待处理 1 条")).toBeInTheDocument());
     await act(async () => undefined);
     fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));

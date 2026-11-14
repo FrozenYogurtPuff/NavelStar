@@ -186,8 +186,10 @@ describe("对话停用的告示挂在底栏那一条里，目录上也看得见"
 
     await waitFor(() => expect(within(dock()).getByText("对话暂时停用")).toBeVisible());
     expect(within(dock()).getByText(MODEL_NOT_CONFIGURED_SENTENCE)).toBeVisible();
-    // 侧栏里**不再**有第二份：同一句话挂两个地方，早晚各漂各的。
-    expect(within(sidebar()).queryByText("对话暂时停用")).toBeNull();
+    // **只有这一份**：同一句话挂两个地方，早晚各漂各的。~~侧栏里不再有第二份~~——作者 11-14（单子 order-collab-layout-abcf · A） 起输入框那一截就在侧栏（协作栏）最底下，
+    // 按「整页只有一份、就是输入框那一截里那一份」问。
+    expect(screen.getAllByText("对话暂时停用")).toHaveLength(1);
+    expect(sidebar().querySelector('[data-collab-notice]')?.textContent ?? "").not.toContain("对话暂时停用");
     // 还在目录上：没有谁替作者点进哪一条去。
     expect(within(sidebar()).getByRole("group", { name: "筛选" })).toBeVisible();
 
@@ -216,8 +218,9 @@ describe("对话停用的告示挂在底栏那一条里，目录上也看得见"
     // 结构照【守卫那一笔】同一种断法：爬 DOM 父链，不问「它在不在屏幕上」。
     const host = box.closest('[data-collab-host="composer"]');
     expect(host, "停用时输入框不在那个常驻挂点里").not.toBeNull();
-    expect(host?.closest("[data-collab-dock]"), "挂点自己不在底栏那一条里").not.toBeNull();
-    expect(box.closest('[data-collab-host="pane"]'), "停用时输入框退回侧栏那一格了").toBeNull();
+    expect(host?.closest("[data-collab-dock]"), "挂点自己不在协作栏最底下那一截里").not.toBeNull();
+    // 退回去的那个去处：画在对话那一片里原地（没有挂点时 `CollabThread` 的画法）。~~不在侧栏那一格里~~——作者 11-14（单子 order-collab-layout-abcf · A） 起那一截就在协作格里。
+    expect(box.closest('[data-collab-view="live"]'), "停用时输入框退回对话那一片里了").toBeNull();
 
     /*
       **发不出去断的是「一条请求都没出门」**，不是按钮看着灰：按钮的 `disabled` 和 Enter

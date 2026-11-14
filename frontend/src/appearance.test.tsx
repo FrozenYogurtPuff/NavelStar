@@ -380,6 +380,42 @@ describe("排版与栏宽 · 跟着人走，不跟着书走", () => {
     }
   });
 
+  /*
+    右栏缺省 316 → 400 那一次（CONTROL 11-14）：外观设置是整份存的，改过字号就会把没拖过的 316 一起存下，分不出「拖到 316」和「没拖过」。
+    存着的正好是 316、又没有记号（`rightWidthMigrated`）→ 当没拖过、读出来 400、当场写回去并记上记号；有记号的 316 是作者自己拖的，照旧 316；
+    别的数一律不动（只补记号）。
+  */
+  it("右栏缺省换成 400：存着 316 且没有记号 → 读出来 400，并当场写上记号（只换这一次）", () => {
+    const key = "navelstar.appearance.v1";
+    window.localStorage.setItem(key, JSON.stringify({ rightWidth: 316, fontSize: 22 }));
+    reloadAppearanceStore();
+    expect(getAppearance().rightWidth).toBe(400);
+    // 别的照旧：只动了右栏。
+    expect(getAppearance().fontSize).toBe(22);
+    const stored = JSON.parse(window.localStorage.getItem(key) as string);
+    expect(stored.rightWidth, "换完没写回去：下次开页又从 316 读起").toBe(400);
+    expect(stored.rightWidthMigrated, "换完没记记号：作者以后拖回 316 会被再改成 400").toBe(true);
+    // 记号记上以后作者自己拖回 316：再读还是 316。
+    setAppearance({ rightWidth: 316 });
+    reloadAppearanceStore();
+    expect(getAppearance().rightWidth).toBe(316);
+  });
+
+  it("右栏缺省换成 400：有记号的 316 照旧 316；没有记号、但不是 316 的照旧那个数（只补记号）", () => {
+    const key = "navelstar.appearance.v1";
+    window.localStorage.setItem(key, JSON.stringify({ rightWidth: 316, rightWidthMigrated: true }));
+    reloadAppearanceStore();
+    expect(getAppearance().rightWidth).toBe(316);
+    expect(JSON.parse(window.localStorage.getItem(key) as string).rightWidth).toBe(316);
+
+    window.localStorage.setItem(key, JSON.stringify({ rightWidth: 350 }));
+    reloadAppearanceStore();
+    expect(getAppearance().rightWidth).toBe(350);
+    const stored = JSON.parse(window.localStorage.getItem(key) as string);
+    expect(stored.rightWidth).toBe(350);
+    expect(stored.rightWidthMigrated).toBe(true);
+  });
+
   it("读回来的那一份要过筛：越界的宽度、不认识的字体，都掉回默认", () => {
     window.localStorage.setItem(
       "navelstar.appearance.v1",
@@ -569,11 +605,11 @@ describe("两栏宽度 · 上下限", () => {
     expect(tiny.right).toBe(RIGHT_RANGE.min);
   });
 
-  it("默认那两个数就是从前写死在类里的那两个", () => {
+  it("默认那两个数：左栏 232（从前写死在类里的那个）；右栏 ~~316~~ 400（作者 11-14 · A：输入框挪进协作栏，右栏跟着加宽）", () => {
     // 232 / 316 从前写在 `w-[232px]` / `w-[316px]` 和底栏的 `left-[232px] right-[316px]`
-    // 上。改成可拖之后它们只是**默认值**——这一条钉住「默认没有顺手变过」。
+    // 上。改成可拖之后它们只是**默认值**——这一条钉住「默认没有顺手变过」。右栏 11-14 起是 400（单子 order-collab-layout-abcf）。
     expect(DEFAULT_APPEARANCE.leftWidth).toBe(232);
-    expect(DEFAULT_APPEARANCE.rightWidth).toBe(316);
+    expect(DEFAULT_APPEARANCE.rightWidth).toBe(400);
   });
 });
 

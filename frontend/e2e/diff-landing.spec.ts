@@ -187,7 +187,9 @@ test("关系删除（只在清单那一行上罩红）：作者滚到了下面�
 });
 
 test("同一张卡上前一条改过的那一格还画着：胶囊从描述那一条换到这张卡的关系新增——落到下面关系那一段，不停在前一条的描述上", async ({ page, world }) => {
-  await page.setViewportSize({ width: 1440, height: 560 });
+  // ~~560~~ 400：关系那一段要在第一屏以外才问得出落没落。原来 560 时它被浮着的输入框盖着、算看不见；输入框挪进协作栏（作者 11-14（单子 order-collab-layout-abcf · A））以后
+  // 560、460 时它都整个看得见（离那一栏顶 316），落点照规矩不动这一层。窗口高只是这个前提要的。
+  await page.setViewportSize({ width: 1440, height: 400 });
   await proposeToolRounds(world, {
     threadId: "e2e-landing-same-card",
     chapterId: "c3",
@@ -284,8 +286,9 @@ gated("生成中：落过一次以后作者接管、把改动滚出视野，后�
     /*
       ~~640~~ → 560：作者 10-15 起设定卡改描述时只画 diff、文本框不画（`TensedEditor.tsx`），那一栏比原来短了一截（少了文本框、版本说明、对照上一版），
       640 高的窗口滚到底改动还在视野里，下面「滚出视野」那个前提立不住。窗口高只是这个前提要的，不是这一条要问的东西。
+      ~~560~~ → 460：各滚动区不再为浮着的输入框垫那一截（作者 11-14，单子 order-collab-layout-abcf · A），那一栏又短了一截，同一个理由。
     */
-    await page.setViewportSize({ width: 1440, height: 560 });
+    await page.setViewportSize({ width: 1440, height: 460 });
     await page.goto("/");
     await page.getByRole("button", { name: "创作" }).click();
     await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("请分两步处理这一段");

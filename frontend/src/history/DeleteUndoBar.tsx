@@ -28,10 +28,10 @@ import {
  * - `POST /tombstones/{id}/restore`，成了整份重读；拿不回照后端那一句说（409 `already_modified` 的 detail 是一句人话）。
  *
  * 摆在哪（CONTROL 11-12 定）：~~贴着窗口底边居中（`bottom-5`）~~——压在协作栏输入框上，挡住模型那一格。有协作栏那一层时画进那一层
- * （`useCollabDockRoot`），底边 = `BAR_BOTTOM`，排到底栏上方；协作栏收起（`--collab-dock-space` 是 0）或没挂（画在原处，变量取不到）
- * 照旧贴底。
+ * （`useCollabDockRoot`），底边 = `BAR_BOTTOM`；没挂（画在原处）照旧贴底。~~排到底栏上方（`--collab-dock-space`）~~——作者 11-14 · A：输入框挪进协作栏最底下，不再浮在中间那一栏上，
+ * 这一行居中贴底也碰不到它。
  */
-const BAR_BOTTOM = "calc(1.25rem + var(--collab-dock-space, 0px))";
+const BAR_BOTTOM = "1.25rem";
 
 export function DeleteUndoBar() {
   const session = useSession();

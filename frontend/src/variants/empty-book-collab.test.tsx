@@ -284,7 +284,8 @@ function roundFocusByRound(): (string | null)[] {
 
 /** 「上下文」卡里此刻勾着的行的标题（同 `margin-panel.test.tsx` 的 `checkedTitles`）。 */
 function checkedTitles(): string[] {
-  const toggle = within(livePane()).getByRole("button", { name: /^上下文/ });
+  // 摊开那张卡：~~卡抬头那一行~~——作者 11-14 · B 起是输入框上面那一排里「共 N 项」那一枚（在输入框那一截里，不在对话那一片里）。
+  const toggle = screen.getByRole("button", { name: /^上下文 · 共 \d+ 项$/ });
   if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
   return within(livePane())
     .getAllByRole("group")

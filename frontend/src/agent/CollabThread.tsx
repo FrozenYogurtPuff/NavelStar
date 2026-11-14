@@ -557,6 +557,16 @@ export type CollabThreadProps = {
    * 部分」）。不传 = 这一页没有正文可滚，引用那一格画成一行字，不是按钮。
    */
   onQuoteReveal?: () => void;
+  /**
+   * 输入框上面那一排上下文标签（作者 11-14，单子 order-collab-layout-abcf · B：「上下文 · N 项」那张清单默认收起，换成输入框上面一排小标签）。
+   * **由外面画好递进来**：数从哪张清单来、点了展开哪张卡，都是 `CollabTab` 那一层的事，这一格只管摆在框里、引用条上面。不传 = 不画。
+   */
+  contextChips?: ReactNode;
+  /**
+   * 框里看得见的那句提示（作者 11-14 · B：跟着页面走——故事计划「对这个节点说点什么…」、世界观「对『卡名』这张卡说点什么…」）。
+   * **可访问名不跟着变**（CONTROL 定：aria-label「对这一章说点什么」不改，很多测试在用）。不传 = 照旧 `${label}…`。
+   */
+  placeholder?: string;
 };
 
 /** 没点名技能（`forcedSkills` 的缺省）：同一个空数组，免得每次渲染一个新的。 */
@@ -705,6 +715,8 @@ function PinnedThread({
   quote = "",
   onQuoteDismiss,
   onQuoteReveal,
+  contextChips,
+  placeholder,
   threadId,
   aiMode = DEFAULT_AI_MODE,
   onAiMode,
@@ -2385,11 +2397,13 @@ function PinnedThread({
     aiMode,
     onChooseMode: chooseMode,
     waiting,
-    // 停在对话目录上：在这里发会开一条新对话，框上写清（单 32，作者 11-10）。开着「全自动模式」不算——开跑走 `startAuto`，不走接续规则。
-    newThreadHint: transcriptHidden && !autoOn && !autoActive,
+    // ~~`newThreadHint`：停在对话目录上，框上写一句「在这里发，会开一条新对话」（单 32，作者 11-10）~~——作者 11-14（看完左侧导航原型）：「+在这里发，会开一条新对话 这行小字去掉。」停在目录上发照旧新开一条。
     notice: unsavedNotice ?? snapshotNotice,
     // 书里还没有章时没有「这一章」可言（作者 2026-10-01 那一单）：框上那句话跟着焦点说。
     label: focus.kind === "work" ? COMPOSER_LABEL_WHOLE_BOOK : COMPOSER_LABEL,
+    // 看得见的提示跟着页面走（作者 11-14 · B）；可访问名照旧是上面那一句。
+    placeholder,
+    contextChips,
   };
   /**
    * 停用那一张的**后备版**：告示、「去设置里配」、两个下拉。
@@ -2721,8 +2735,7 @@ const COMPOSER_MAX_LINES = 5;
 
 /** 输入框那句话（可访问名 + 占位字）。钉在某一章上时是这一句。 */
 const COMPOSER_LABEL = "对这一章说点什么";
-/** 停在对话目录上时框上面那一句（单 32）。 */
-export const NEW_THREAD_HINT = "在这里发，会开一条新对话";
+/* ~~`NEW_THREAD_HINT`：停在对话目录上时框上面那一句「在这里发，会开一条新对话」（单 32）~~——作者 11-14（看完左侧导航原型）：「+在这里发，会开一条新对话 这行小字去掉。」 */
 /** 钉在整本书上（书里还没有章）时那一句。 */
 const COMPOSER_LABEL_WHOLE_BOOK = "对这本书说点什么";
 
@@ -2955,7 +2968,6 @@ function Composer({
   onStop,
   running,
   waiting = false,
-  newThreadHint = false,
   notice = null,
   floating = false,
   quote = "",
@@ -2965,6 +2977,8 @@ function Composer({
   disabledReason = null,
   onOpenSettings,
   label = COMPOSER_LABEL,
+  placeholder,
+  contextChips = null,
   aiMode = DEFAULT_AI_MODE,
   onChooseMode,
   autoOn = false,
@@ -2972,6 +2986,10 @@ function Composer({
   onMaxStepsText,
   autoActive = false,
 }: {
+  /** 框里看得见的提示（跟着页面走，作者 11-14 · B）；不给 = `${label}…`。可访问名照旧是 `label`。 */
+  placeholder?: string;
+  /** 引用条上面那一排上下文标签（作者 11-14 · B，`CollabThreadProps.contextChips`）。 */
+  contextChips?: ReactNode;
   /**
    * 框里的字记在哪一格（`chatDrafts.ts`：哪一本书、哪一条对话）。**框自己订阅那一格**（EXP-BATCH3 单 14 · U3）：~~字由 `CollabThread` 拿着、从 props 递下来~~——
    * 那样每打一个字拿着字的那一层（连同它画的全部轮）都重画一遍。没发出去的那句话要落回框里时，那一层写同一格（`setChatDraft`）。
@@ -2991,8 +3009,6 @@ function Composer({
   /*
     ~~`deciding`：「接着哪条对话」那个框悬着，发送键按不下去~~——那个框单 32 拿掉了。
   */
-  /** 停在对话目录上：框上面写一句「在这里发，会开一条新对话」（`NEW_THREAD_HINT`）。 */
-  newThreadHint?: boolean;
   /** 挂在框上面的那一句（「还没存上，这句先没发」）。`null` 不挂。 */
   notice?: ReactNode;
   /** 浮在正文底栏上那一支。缺省是侧边栏里原来那个白盒子。 */
@@ -3129,7 +3145,7 @@ function Composer({
         }}
         rows={floating ? 1 : 3}
         // 开着「自动模式」：占位换成那一句（作者 10-21）；可访问名不变（`label`）。
-        placeholder={autoOn || autoActive ? AUTO_PLACEHOLDER : `${label}…`}
+        placeholder={autoOn || autoActive ? AUTO_PLACEHOLDER : (placeholder ?? `${label}…`)}
         className={`w-full resize-none bg-transparent text-[13px] leading-5 text-[#3f4844] outline-none disabled:cursor-not-allowed disabled:opacity-50${
           floating ? " overflow-y-auto" : ""
         }`}
@@ -3146,7 +3162,10 @@ function Composer({
             // `pointer-events-auto` 在这里而不在挂点上：挂点那一层是整条透明的横
             // 带（见 `VariantAWrite` 里那段注释），它要让点击穿过去落到正文上，
             // 只有这颗胶囊自己要接点击。
-            "group pointer-events-auto relative rounded-[26px] border border-[#e4ddd3] bg-white px-4 py-3 shadow-[0_10px_28px_rgba(73,58,43,0.14)]"
+            //
+            // 作者 11-14（单子 order-collab-layout-abcf · A）：挪进协作栏最底下、不再浮在正文上——白胶囊、圆角、描边、里面每一样照旧，
+            // ~~`shadow-[0_10px_28px_rgba(73,58,43,0.14)]`~~ 那层浮起来的影子拿掉（底下没有东西从它下面滚过去了），同原型。
+            "group pointer-events-auto relative rounded-[26px] border border-[#e4ddd3] bg-white px-4 py-3"
           : "rounded-xl border border-[#d8cfc4] bg-white p-2"
       }
     >
@@ -3177,6 +3196,8 @@ function Composer({
           {onOpenSettings !== undefined && <SettingsLink onClick={onOpenSettings} />}
         </div>
       )}
+      {/* 上下文那一排标签（作者 11-14 · B）：框里最上面一样东西、引用条上面——说的是「这一轮带着什么」，比「这一句引了哪一段」更靠前。 */}
+      {contextChips}
       {quote.trim() !== "" && (
         <div
           role="group"
@@ -3248,18 +3269,9 @@ function Composer({
         </button>
       )}
       {/*
-        停在对话目录上：在这里发，会开一条新对话（单 32，作者 11-10「停在目录上时，下面输入框写清」）。~~刷新后停在目录、在下面输入框发 = 悄悄另开
-        一条，框上一个字都没有~~（exp 复现）。摆在框正上方、胶囊里面：作者打字前一眼看得到，和框是同一件事。
-
-        **停用着不说**（上面那张「对话暂时停用」挂着时）：发不出去，「在这里发」不成立；而且告示 + 这一行一起把胶囊撑高，压过正文底下量好的那段空
-        （`PlainTextManuscript` 的 `pb-52`，208px），章末那一行被盖住、点不着（TSTAY gate-1 三条 e2e 红在这里：没配模型的世界里点章末那一行，焦点落不进正文）。
+        ~~停在对话目录上：框正上方、胶囊里面一行「＋ 在这里发，会开一条新对话」（单 32，作者 11-10「停在目录上时，下面输入框写清」；停用着不说）~~——
+        作者 11-14（看完左侧导航原型）：「+在这里发，会开一条新对话 这行小字去掉。」只拿掉这一行字：停在目录上发照旧新开一条对话（`CollabTab` 的接续规则，没动）。
       */}
-      {newThreadHint && disabledReason === null && (
-        <p data-new-thread-hint="" className="mb-1.5 flex items-center gap-1.5 text-[12px] leading-5 text-[#8a7f75]">
-          <Glyph name="plus" className="shrink-0 text-[#a0958a]" />
-          <span>{NEW_THREAD_HINT}</span>
-        </p>
-      )}
       {box}
       {/*
         底栏：~~**左边两个下拉，右边发送。**~~ 作者实测第四波说「模型和思维强度可以整合到

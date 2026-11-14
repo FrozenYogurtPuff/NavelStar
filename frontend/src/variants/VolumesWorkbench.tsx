@@ -993,7 +993,7 @@ export function VolumesSurface({
       <div
         ref={listRef}
         data-testid="volumes-list-scroll"
-        className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 pb-[calc(1.25rem+var(--collab-dock-space,0px))] @min-[400px]:px-6 @min-[400px]:pt-5"
+        className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 pb-5 @min-[400px]:px-6 @min-[400px]:pt-5"
       >
         {/* 「还没有卷章」只在什么都不画的时候说：live 正画着一卷新添的，这一格画的是它（下面），不是这一句。 */}
         {buckets.length === 0 && newVolumesAfter(null).length === 0 && (

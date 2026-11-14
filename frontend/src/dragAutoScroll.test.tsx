@@ -453,27 +453,17 @@ describe("起止把手", () => {
     expect(lastParagraph(view.commits.at(-1)?.ranges.B ?? null)).toBeGreaterThan(9);
   });
 
-  it("底下浮着协作栏：拖到它上面就算出了正文下沿，跟着滚，落点是它上面露出来的最后一段；它收着时同一处不滚", () => {
-    const covered = mount({ B: span(2, 3) }, "B", { dockTop: 150 });
+  /*
+    ~~「底下浮着协作栏：拖到它上面就算出了正文下沿，跟着滚，落点是它上面露出来的最后一段；它收着时同一处不滚」~~——作者 11-14（单子
+    order-collab-layout-abcf · A）：输入框挪进协作栏最底下、不再浮在正文上，`manuscriptViewport` 不再扣它。反过来钉住：页面上摆着那一截
+    （`[data-collab-dock]`，横着压在正文这一列上的位置）也不算，看得见的下沿就是正文滚动区自己的下沿。
+  */
+  it("页面上摆着协作栏那一截也不扣：看得见的下沿就是正文滚动区自己的下沿（离它 70px 不在边上，不滚）", () => {
+    const view = mount({ B: span(2, 3) }, "B", { dockTop: 150 });
     press(handle("结束"), 3 * LINE + LINE / 2);
-    moveTo(130); // 离协作栏上沿 20px：在边上那一条里
+    moveTo(130); // 原来离协作栏上沿 20px 就算贴边；现在离正文滚动区下沿 70px，不在边上
     frames(20);
-    expect(covered.container.scrollTop).toBeGreaterThan(0);
-    // 指针还在协作栏上面（看得见的正文里）：落点是指针底下那一段，跟着滚动往后走。
-    expect(lastParagraph(covered.current().B)).toBe(Math.floor((130 + covered.container.scrollTop) / LINE));
-    moveTo(VIEW - 10); // 拖到协作栏上：落点是它上面露出来的最后一段
-    frames(5);
-    expect(lastParagraph(covered.current().B)).toBe(Math.floor((150 - 1 + covered.container.scrollTop) / LINE));
-    release(VIEW - 10);
-    document.body.innerHTML = "";
-    restore.forEach((undo) => undo());
-    restore = [];
-
-    const collapsed = mount({ B: span(2, 3) }, "B", { dockTop: 150, dockHidden: true });
-    press(handle("结束"), 3 * LINE + LINE / 2);
-    moveTo(130); // 协作栏收着：离正文滚动区下沿 70px，不在边上
-    frames(20);
-    expect(collapsed.container.scrollTop).toBe(0);
+    expect(view.container.scrollTop).toBe(0);
     release(130);
   });
 

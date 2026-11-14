@@ -14,17 +14,27 @@ import {
 import { createPortal } from "react-dom";
 import { revealProposedItem } from "../agent/CollabRound";
 import { ComposerSlotProvider } from "../agent/composerSlot";
-import { effectiveRightWidth, useAppearance, MEASURE_WIDTH } from "../appearance";
+import { effectiveRightWidth, useAppearance } from "../appearance";
 import { clampFab, FAB_SIZE, useFabDrag, useViewportSize, type FabPosition } from "../fabDrag";
 import { LAYER } from "../layers";
-import { useCenterSqueezed } from "./centerSqueeze";
 import { setCollabDockRoot } from "./collabDockRoot";
-import { collabUnderDock, PANE_DOCK_SPACE_VAR, PANE_RIGHT_WIDTH_VAR } from "./paneSwap";
+import { PANE_RIGHT_WIDTH_VAR } from "./paneSwap";
 import { useSession } from "../session";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
 
 /**
- * 协作那一格常驻：**只挂一份，换页不卸**；底部协作栏三页只有**一条**，浮在页面最上层（live mode 第一块 LB）。
+ * 协作那一格常驻：**只挂一份，换页不卸**；输入框三页只有**一个**，~~浮在页面最上层（live mode 第一块 LB）~~。
+ *
+ * ## 输入框在协作栏最底下（作者 11-14，单子 order-collab-layout-abcf · A）
+ *
+ * ~~底栏浮在中间那一栏底部~~：浮着的白胶囊压在内容上——世界观「＋ 新建关系」被盖住、故事计划列表和详情底部被挡，正文底下为它空了
+ * 一大段（`pb-52`）。作者看过 exp 的原型（`exp-batch9-evidence/ui/proto.mjs`）后定了：输入框挪到协作栏最底下、排在对话下面，
+ * 占自己那一截高度，不再浮在中间那一栏上。所以下面「底栏为什么只有一条、放在三页外面」那一节里**横向位置、层级、各滚动区底边的余量、
+ * 量过的数**都只是历史：底栏不再浮，那几样一起拿掉了（`--collab-dock-space`、`--collab-pane-dock-space`、`collabDockCover`、正文的
+ * `pb-52`）。还成立的是：输入框那个节点**只有一个、常驻、换页一动不动**——它挂在协作格那个常驻节点（`paneHost`）的最底下，
+ * 跟着协作格一起被各页领走（换过位置时协作栏在中间，输入框就在中间那一栏底下）。
+ *
+ * 收起那颗 × 和收起后那颗能拖的圆钮照旧（作者 09-19）：收起藏的是协作栏底下那一截，圆钮没拖过时在协作栏的右下角。
  *
  * ## 为什么
  *
@@ -158,12 +168,12 @@ function restoreScroll(root: HTMLElement, offsets: Map<string, number>) {
   });
 }
 
-/** 刚收起、还没拖过时，按钮离主内容区右边、窗口底边各多远（同原来底栏的 `pb-6`）。 */
+/** 刚收起、还没拖过时，按钮离协作栏右边、窗口底边各多远。 */
 const FAB_MARGIN = 24;
 /**
- * 还没拖过时按钮在哪：主内容区右下角（CONTROL 2026-09-17 原定那一处）。`rightInset` 是主内容区的右边离窗口右边多远：
- * ~~`const SIDEBAR_WIDTH = 316`~~——2026-09-20 起是右栏宽度（作者拖出来的、按窗口夹过的那个数）；2026-10-01 起中间那一格挤小糊上、
- * 底栏挪到右边那一格时是 0，按钮在窗口右下角（`paneSwap.ts`「底下那几样浮层跟着中间那一格走」）。由 `CollabDock` 算好递进来。
+ * 还没拖过时按钮在哪：~~主内容区右下角（CONTROL 2026-09-17 原定那一处）~~——输入框挪进协作栏之后（作者 11-14 · A）是**协作栏的右下角**，
+ * 也就是输入框原来在的那一角。`rightInset` 是协作栏的右边离窗口右边多远：没换位置时协作栏就是右边那一格，0（窗口右下角）；换过位置
+ * 协作栏在中间，是右边那一格的宽。~~`const SIDEBAR_WIDTH = 316`~~、~~右栏宽 / 中间糊了是 0~~。由 `CollabDock` 算好递进来。
  */
 function defaultFab(width: number, height: number, rightInset: number): FabPosition {
   return clampFab(
@@ -183,11 +193,10 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
   const viewport = useViewportSize();
   /** 右边那一格此刻画多宽（存下的 `rightWidth` 按这一刻的窗口夹过，`appearance.ts` 的 `effectiveRightWidth`）。 */
   const rightWidth = effectiveRightWidth(appearance, viewport.width);
-  /**
-   * 底栏、收起后那颗跟着中间那一格；中间那一格挤小糊上了才挪到右边那一格（`paneSwap.ts`「底下那几样浮层跟着中间那一格走」）。
-   * 换没换位置不影响摆法：中间那一格不管是那一页的主体还是协作栏，都在左栏右沿和右边那一格之间。
-   */
-  const overRight = useCenterSqueezed();
+  /*
+    ~~底栏、收起后那颗跟着中间那一格；中间那一格挤小糊上了才挪到右边那一格（`useCenterSqueezed`）~~——输入框在协作栏里了（作者 11-14 · A），
+    协作栏在哪它就在哪，不再看中间糊没糊。
+  */
   const [paneHost] = useState(() => {
     const host = document.createElement("div");
     // 和 `CollabPane` 最外一层同一套：侧栏里那个空位置是 flex 列，协作格要占满它。
@@ -204,12 +213,11 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
   const notePaneSlot = useCallback((delta: 1 | -1) => setPaneSlots((count) => count + delta), []);
   /** 底栏收起着没有。**这次打开期间三页共用，不跨刷新**（CONTROL 2026-09-17）：状态就住在这一层，刷新就回到展开。 */
   const [collapsed, setCollapsed] = useState(false);
-  /** 浮动按钮拖到了哪（视口坐标）。`null` = 还没拖过，在主内容区右下角。同样只活这一次打开。 */
+  /** 浮动按钮拖到了哪（视口坐标）。`null` = 还没拖过，在协作栏右下角（~~主内容区右下角~~，作者 11-14 · A）。同样只活这一次打开。 */
   const [fab, setFab] = useState<FabPosition | null>(null);
-  const [space, setSpace] = useState(0);
   const scroll = useRef(new Map<string, number>());
-  const barRef = useRef<HTMLDivElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
 
   const shown = paneSlots > 0;
   const collapse = useCallback(() => setCollapsed(true), []);
@@ -250,7 +258,10 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
     locateItem(liveFollow.itemId);
   }, [liveFollow, locateItem]);
 
-  // 输入框那个常驻节点挂进底栏，只挂一次：底栏这一格自己就是常驻的。
+  /*
+    输入框那个常驻节点挂进协作栏最底下那一截（`data-collab-slot="composer"`），只挂一次：那一截和协作格画在同一个常驻节点里，跟着它
+    一起被各页领走，自己从不换爹——`createPortal` 的容器一换 React 会把框整棵重挂，框里的字、正在跑的那一轮照丢（文件头那一节）。
+  */
   useLayoutEffect(() => {
     const slot = slotRef.current;
     if (slot === null) return;
@@ -261,44 +272,25 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
   }, [composerHost]);
 
   /*
-    底栏此刻多高 → `--collab-dock-space`。展开时量底栏自己（白胶囊 + 底下 `pb-6`，框里字多了、挂了引用条都会长）；收着、或者
-    这一页没有协作格，是 0。jsdom 没有 `ResizeObserver`、也不排版：那里一直是 0，不影响任何判据。
-  */
-  useLayoutEffect(() => {
-    const bar = barRef.current;
-    if (bar === null) return;
-    const report = () => setSpace(shown && !collapsed ? bar.offsetHeight : 0);
-    report();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(report);
-    observer.observe(bar);
-    return () => observer.disconnect();
-  }, [shown, collapsed]);
+    ~~底栏此刻多高 → `--collab-dock-space`~~、~~换过位置时量中间那一格的左边（底栏摆在哪）~~：底栏不浮了（作者 11-14 · A），
+    各页不用再让出它的高度，它也不用再找自己该横在哪。
 
-  /*
-    换过位置时中间那一格（协作栏）的左边在哪。创作页是章树右沿（= `leftWidth`），故事计划 / 世界观页是那一页自己那条左栏的右沿
-    （~~故事线 272、时间轴清单 320~~ 10-12 起故事线 / 卷与章 / 时间轴和章树共用 `leftWidth`、时间轴最窄画 300；~~世界观清单 340~~ 同一天
-    世界观清单也共用了（作者：「世界观的页面也这样改下啊」）……，换过时
-    左栏留在最左边，`paneSwap.ts`），各页不一样，所以量：量的是协作格那个常驻
-    节点（`paneHost`），它在哪一页的侧栏里就是哪一页的协作栏。量不出来（jsdom、还没排版）是 `null`，底栏退回 `leftWidth`。
-    只量左边：右边是右栏宽（`rightWidth`，跟着拖线同一帧变），不等量。
+    输入框那一截碰到 55% 的上限、在自己里面滚的时候，**一直贴底**：里面长高了（告示出来、标签多了一行、框里打到第五行）就再滚到底，框和
+    发送键始终露着。没碰到上限时 `scrollHeight` 等于 `clientHeight`，写 0 也不动。jsdom 没有 `ResizeObserver`，那里不挂。
   */
-  const [middleLeft, setMiddleLeft] = useState<number | null>(null);
   useLayoutEffect(() => {
-    if (!appearance.panesSwapped) {
-      setMiddleLeft(null);
-      return;
-    }
-    const measure = () => {
-      const box = paneHost.getBoundingClientRect();
-      setMiddleLeft(box.width > 0 ? Math.round(box.left) : null);
+    const dockBox = dockRef.current;
+    const slot = slotRef.current;
+    if (dockBox === null || slot === null || typeof ResizeObserver === "undefined") return;
+    const stick = () => {
+      const bottom = dockBox.scrollHeight - dockBox.clientHeight;
+      if (bottom > 0 && dockBox.scrollTop !== bottom) dockBox.scrollTop = bottom;
     };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(paneHost);
+    const observer = new ResizeObserver(stick);
+    observer.observe(slot);
+    observer.observe(dockBox);
     return () => observer.disconnect();
-  }, [appearance.panesSwapped, appearance.leftWidth, paneHost, session.surface, session.planPane, session.worldPane, viewport.width]);
+  }, []);
 
   /*
     换页重读一遍清单（见文件头「搬节点的两个代价」第二条）。认的是**上一次见到的那一页**，不是「第一次跑不算」：
@@ -325,70 +317,60 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
         className="relative h-full"
         style={
           {
-            "--collab-dock-space": `${space}px`,
             // 协作栏和中间那一块换了位置时，右边那一格多宽（`paneSwap.ts`「右边那一格的宽度走 CSS 变量」）。
             [PANE_RIGHT_WIDTH_VAR]: `${rightWidth}px`,
-            // 底栏压在协作栏上时（换过且中间没糊、或者没换但中间糊了，`collabUnderDock`）协作栏两个滚动区垫这么高的底边；别的时候 0。
-            [PANE_DOCK_SPACE_VAR]: `${collabUnderDock(appearance.panesSwapped, overRight) ? space : 0}px`,
+            /*
+              ~~`--collab-dock-space`（底栏多高，各页滚动区垫底边）~~、~~`--collab-pane-dock-space`（底栏压在协作栏上时协作栏垫底边）~~：
+              底栏不浮了（作者 11-14 · A），没有谁再被它压着。
+            */
           } as CSSProperties
         }
       >
         {children}
         {/*
-          底栏。外面这一层 `pointer-events-none`：别把各栏最下面几行挡成点不着——吃点击的只有白胶囊自己（它自带
-          `pointer-events-auto`）。收着时里面那一格 `hidden`（藏不是卸：输入框那个节点和框里的字都还在）。
+          ~~底栏：这一层里绝对定位的一条（`absolute bottom-0 LAYER.dock`），横着跟中间那一格、`max-w` 和正文同宽~~——输入框挪进
+          协作栏最底下（作者 11-14 · A），下面 portal 里那一截。
         */}
-        <div
-          ref={barRef}
-          data-collab-dock=""
-          hidden={!shown}
-          /*
-            ~~`left-[232px] right-[316px]`~~：这两个数**和两栏的宽度是同一组数**，写死在
-            这里的后果是作者一拖侧栏，底栏那个输入框就和正文错开（这一处是 CONTROL
-            2026-09-20 点名要守住的）。现在两边都从 `appearance.ts` 读同一份。
-
-            2026-10-01：跟着中间那一格（`paneSwap.ts`「底下那几样浮层跟着中间那一格走」）。换过位置时中间是协作栏，底栏就在对话
-            底下；~~换过以后跟着正文那一列去右边~~（第一版，CONTROL 返修撤了：对话在中间、输入框在右下角一条窄栏里）。中间那一格
-            挤小糊上了（作者把右栏拖到很宽）：铺到右边那一格底下——留在中间是一条糊着的窄缝，输入框窄到打不了字。
-          */
-          style={
-            overRight
-              ? { right: 0, width: rightWidth }
-              : { left: middleLeft ?? appearance.leftWidth, right: rightWidth }
-          }
-          className={`pointer-events-none absolute bottom-0 ${LAYER.dock}`}
-        >
-          <div
-            ref={slotRef}
-            data-collab-slot="composer"
-            hidden={collapsed}
-            /* ~~`max-w-[760px]`~~：和正文那一列**同宽**是这一格从一开始就有的约定
-               （文件头「里面 `mx-auto max-w-[760px] px-14` 和正文同宽」）。正文那一列
-               2026-09-20 起有宽/标准/窄三档，这里跟着读同一个数，否则作者调窄正文之后
-               输入框会比正文宽出一截。 */
-            style={{ maxWidth: MEASURE_WIDTH[appearance.measure] }}
-            className="pointer-events-none mx-auto px-14 pb-6"
-          />
-        </div>
         {shown && collapsed && (
           <CollabFab
             position={fab}
-            rightInset={overRight ? 0 : rightWidth}
+            rightInset={appearance.panesSwapped ? rightWidth : 0}
             onMove={setFab}
             onRestore={() => setCollapsed(false)}
           />
         )}
       </div>
       {createPortal(
-        <ComposerSlotProvider
-          slot={composerHost}
-          floating
-          // 三页里只有创作页有正文可滚，引用条点得回来（`composerSlot.tsx` 的 `revealsQuote`）。
-          revealsQuote={surface === "write"}
-          onCollapse={collapse}
-        >
-          {body}
-        </ComposerSlotProvider>,
+        <>
+          <ComposerSlotProvider
+            slot={composerHost}
+            floating
+            // 三页里只有创作页有正文可滚，引用条点得回来（`composerSlot.tsx` 的 `revealsQuote`）。
+            revealsQuote={surface === "write"}
+            onCollapse={collapse}
+          >
+            {body}
+          </ComposerSlotProvider>
+          {/*
+            协作栏最底下那一截：输入框的挂点（作者 11-14 · A：「挪到右栏最底下、排在对话下面，占自己那一截高度」）。排在协作格后面、
+            同一个常驻节点里，所以对话那一片（`flex-1`）让出它的高度，滚到底最后一张卡落在它上面，谁也不压谁。
+            `data-collab-dock` 照旧是「输入框那一截」的名字（浮窗按钮让开它、e2e 认它）。收着时 `hidden`（藏不是卸：输入框那个节点和
+            框里的字都还在）。
+          */}
+          {/*
+            **最高占协作格的 55%**：窗口矮（e2e 量的 1440 × 560）又没配模型时，停用告示 + 标签那一排 + 框 + 底下那一排能高到 350px，把对话、目录
+            挤得只剩一两行、点不到。超出的在这一截里自己滚，并且一直贴底（下面那个贴底的 effect）——框和发送键始终看得见，先被滚出去的是告示和标签。
+            窗口够高时碰不到这个上限，和没有一样。
+          */}
+          <div
+            ref={dockRef}
+            data-collab-dock=""
+            hidden={collapsed}
+            className="max-h-[55%] shrink-0 overflow-y-auto border-t border-[#e6ddd2] bg-[#f7f4ef] px-3 pb-3 pt-2.5"
+          >
+            <div ref={slotRef} data-collab-slot="composer" />
+          </div>
+        </>,
         paneHost,
       )}
     </DockContext.Provider>

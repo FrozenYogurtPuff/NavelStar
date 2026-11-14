@@ -656,7 +656,9 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     await ask("先说一句，这条对话才建得起来。");
     // ~~「正在参考」折起来照旧卸掉~~——B8-4 起侧栏里没有「正在参考」那一段了（D64），它是正在说的那一条最后那张卡。
     expect(within(sidebar()).queryByRole("button", { name: /^正在参考/ })).toBeNull();
-    // ~~`within(live())`~~：卡 2026-09-17 起不在对话那个滚动区里，钉在抬头下面（整片还是这一片）。
+    // ~~`within(live())`~~：卡 2026-09-17 起不在对话那个滚动区里，钉在抬头下面（整片还是这一片）。作者 11-14（单子 order-collab-layout-abcf · B） 起卡默认收成输入框上面
+    // 那一排标签，先点「共 N 项」摊开。
+    fireEvent.click(screen.getByRole("button", { name: /^上下文 · 共 \d+ 项$/ }));
     const card = within(livePane()).getByRole("region", { name: "上下文" });
 
     fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));

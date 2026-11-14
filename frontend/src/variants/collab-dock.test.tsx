@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
-import { DEFAULT_APPEARANCE, setAppearance } from "../appearance";
+import { effectiveRightWidth, getAppearance, setAppearance } from "../appearance";
 import { work } from "../fixture";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread } from "../test-setup";
@@ -547,52 +547,11 @@ describe("回答到一半换页，这一轮不断（L0 探针那五问）", () =
   });
 });
 
-describe("给底栏留的那段空，留在哪一层", () => {
-  it("世界观页：留白在两列自己身上，不在包着它们的那个滚动容器上", async () => {
-    /*
-      作者 2026-09-19：「主界面仍然不是全高，被底栏狠狠切走了一大块」。根因是这段留白
-      挂在**包着左右两栏的那个滚动容器**上：里面那个 grid 是 `flex-1`，只长到**内容盒**
-      （窗口高减掉这段 padding），于是两列的底色提前断掉，padding 那一段露出外层底色。
-
-      **这一条管什么、不管什么，说清楚：**
-
-      - 管的是**那段留白挂在哪个元素上**——挂回容器就红。这是那次回归唯一的形态。
-      - **不管像素**。jsdom 不排版，「底色有没有铺到窗口底」在这里量不出来；那件事由真
-        浏览器量的数交付（三页 1440×900，各列底边 = 窗口高 900，数记在提交说明里）。
-
-      别的两页本来就是这么留的（故事计划页 `VariantA.tsx` 的 aside / 详情列各自留，创作页
-      正文列用量过的 `pb-52`），所以只钉这一页——它是唯一出过事的那个形状。
-    */
-    await openWithBar();
-    await act(async () => {
-      fireEvent.click(
-        within(screen.getAllByRole("banner")[0]).getByRole("button", { name: /^世界观$/ }),
-      );
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-
-    const reserve = "--collab-dock-space";
-    const scroller = [...workbench().querySelectorAll("div")].find(
-      (node) => node.className.includes("overflow-y-auto") && node.className.includes("bg-[#f7f3ee]"),
-    );
-    expect(scroller, "世界观页那个滚动容器不见了——选择器过期了，先核它还在不在").toBeDefined();
-    expect(
-      scroller!.className.includes(reserve),
-      "那段留白又挂回滚动容器了：里面的 grid 只会长到内容盒，两列底色会提前断掉",
-    ).toBe(false);
-
-    // 留白得在两列自己身上，否则「最后一项滚到底栏上方」这件事就没人做了。左边那一列 10-12 起是 `LeftRail`（能拖宽，作者：「世界观的页面
-    // 也这样改下啊」）：那一层只管宽度和拖动边、不滚，留白在它里面装清单的那一层上（单编、换过位置时滚的就是那一层），按那一层认。
-    const columns = [...scroller!.querySelectorAll<HTMLElement>("aside, section")].map((node) =>
-      node.matches("aside[data-float-rail]") ? node.querySelector<HTMLElement>(":scope > :not([data-resize-handle])")! : node,
-    );
-    expect(columns.length).toBeGreaterThan(1);
-    expect(
-      columns.filter((node) => node.className.includes(reserve)).length,
-      "两列里至少有一列没留底栏那段空，滚到底时最后一项会被底栏盖住",
-    ).toBe(columns.length);
-  });
-});
+/*
+  ~~「给底栏留的那段空，留在哪一层」：世界观页留白在两列自己身上、不在包着它们的那个滚动容器上（作者 2026-09-19「被底栏狠狠切走了一大块」）~~——
+  作者 11-14（单子 order-collab-layout-abcf · A）：输入框挪进协作栏最底下、不再浮在中间那一栏上，那段留白（`--collab-dock-space`）整个拿掉了，挂在哪一层的问题跟着没了。
+  现在钉的是反过来那一句：三页每一格都**不再**为它垫（下面「三页里没有一处为输入框垫的底边」）。
+*/
 
 /** 顶栏第二排那几格（故事计划四格、世界观两格）。 */
 async function goToPane(label: string) {
@@ -647,28 +606,17 @@ async function openWithBar(): Promise<() => Session> {
   return session;
 }
 
-describe("三页底部协作栏：浮在最上层、不占版面", () => {
+describe("三页的输入框：在协作栏最底下、排在对话下面（作者 11-14（单子 order-collab-layout-abcf · A））", () => {
   /**
-   * **输入框到底画在哪**——按 DOM 父链问，三页各问一次。
+   * **输入框到底画在哪**——按 DOM 父链问，三页各问一次（2026-09-21 补的那一条，理由照旧：portal 不改 React 的父子关系，只有 DOM 分得清）。
+   * ~~走到三页外面那一条浮着的底栏、不在侧栏那一格里~~——作者 11-14 · A 起反过来：**在**协作格那个常驻节点里、排在对话后面。
    *
-   * 这一条是 2026-09-21 补的，补的理由是它**本该一秒钟回答一个问题而当时没人问得出来**：
-   * 作者那天圈出「这个部分怎么又回去了」，而 portal **不改 React 的父子关系**——输入框
-   * 在底栏里还是在侧栏里，组件树看起来一模一样，只有 DOM 分得清。查那一次靠的是在真浏览
-   * 器里爬父链，本该是这里的一条断言。
-   *
-   * 和下面那条大的分开写，因为**它们红的方式不一样**：那一条走 `openWithBar()`，而那个
-   * 帮手等的是「收起协作栏」那颗按钮——那颗只长在 portal 那一支上（`onCollapse` 只在挂点
-   * 那一路递进去）。挂点一旦丢了，它红成**一次 5 秒超时**，读出来是「等不到按钮」，不是
-   * 「输入框回侧栏去了」。实测（挂点恒 `null` 的变异）：这一族 19 条全红，全是 5033–5043ms
-   * 的超时。所以这一条**不等那颗按钮**，只等输入框自己出现——两支都有输入框，于是红的是
-   * 断言本身。
+   * 不等「收起协作栏」那颗按钮，只等输入框自己出现（理由见旧版：挂点丢了时红成断言、不红成超时）。
    */
-  it("三页各一条：输入框的 DOM 父链走到那个常驻挂点，不在侧栏那一格里", async () => {
+  it("三页各一个：输入框在协作格那个常驻节点最底下（侧栏里、对话后面），三页是同一个挂点", async () => {
     stubBackend();
     openWrite();
     goToChapter("青绫纸");
-    // 只等输入框**存在**：有没有挂点它都画得出来（后备那一支见 `CollabThread.test`），
-    // 所以等到它之后，下面每一句问的都是「它画在哪」。
     await waitFor(() => expect(composer()).toBeInTheDocument());
 
     const hosts = new Set<HTMLElement>();
@@ -677,45 +625,48 @@ describe("三页底部协作栏：浮在最上层、不占版面", () => {
       const box = composer();
       const host = box.closest<HTMLElement>('[data-collab-host="composer"]');
       expect(host, `${surface}：输入框不在那个常驻挂点里`).not.toBeNull();
-      expect(
-        host?.closest("[data-collab-dock]"),
-        `${surface}：挂点自己不在底栏那一条里`,
-      ).not.toBeNull();
-      // 「回去了」的那个去处：协作那一格（侧栏里那一片）。
-      expect(
-        box.closest('[data-collab-host="pane"]'),
-        `${surface}：输入框回到侧栏那一格里去了`,
-      ).toBeNull();
-      expect(sidebar(), `${surface}：侧栏里有输入框`).not.toContainElement(box);
+      const dock = host?.closest<HTMLElement>("[data-collab-dock]");
+      expect(dock, `${surface}：挂点不在协作栏最底下那一截里`).not.toBeNull();
+      // 在协作格那个常驻节点里，而且是它最后一样东西：对话那一片在它上面。
+      const pane = box.closest<HTMLElement>('[data-collab-host="pane"]');
+      expect(pane, `${surface}：输入框不在协作格里`).not.toBeNull();
+      expect(pane?.lastElementChild, `${surface}：那一截不是协作格最底下那一样`).toBe(dock);
+      expect(sidebar(), `${surface}：输入框不在侧栏里`).toContainElement(box);
+      const talk = sidebar().querySelector('[data-collab-view="live"]');
+      if (talk === null) throw new Error("对话那一片不在");
+      expect(talk.compareDocumentPosition(dock as HTMLElement) & 4, `${surface}：输入框排在对话前面`).toBeTruthy();
       hosts.add(host as HTMLElement);
     }
     // 常驻的意思：三页是**同一个**节点，不是各页一个长得一样的。
     expect(hosts.size, "三页的挂点不是同一个节点").toBe(1);
   });
 
-  it("每一页每一格都是同一条底栏：在三页外面那一层、不在任何一页的布局流里；侧栏里没有输入框", async () => {
+  it("每一页每一格都是同一截：在协作栏里、不浮（不绝对定位）；三页里没有一处为输入框垫的底边", async () => {
     await openWithBar();
     const theBar = bar();
 
     const seen: string[] = [];
     await eachPane((where) => {
-      expect(bar(), `${where}：底栏换了一个`).toBe(theBar);
+      expect(bar(), `${where}：那一截换了一个`).toBe(theBar);
       expect(theBar).toContainElement(composer());
-      expect(composer(), `${where}：底栏看不见`).toBeVisible();
-      expect(sidebar(), `${where}：侧栏里有输入框`).not.toContainElement(composer());
-      expect(sidebar().querySelector('textarea[aria-label="对这一章说点什么"]')).toBeNull();
+      expect(composer(), `${where}：输入框看不见`).toBeVisible();
+      expect(sidebar(), `${where}：输入框不在侧栏里`).toContainElement(composer());
+      // 不浮：不绝对定位、不带层级（~~`absolute bottom-0 LAYER.dock`，浮在三页外面那一层~~）。
+      expect(theBar.className).not.toMatch(/\b(absolute|fixed)\b/);
+      expect(theBar.style.left).toBe("");
+      expect(theBar.style.right).toBe("");
       /*
-        「各栏满高、底栏不占版面」在 jsdom 里能问的那一半：底栏不在三页那一层（`data-workbench`）里面、是绝对定位的；
-        三页里面没有任何一处为底栏垫的底边留白或占位（09-18 作者圈出来的那一条底色，就是外框上一个 `paddingBottom`）。
-        各栏在真浏览器里满高、最后一项滚到底栏上方，量的数在 `CollabDock.tsx` 头上。
+        三页里没有一处为输入框垫的底边：没有行内的底边留白（09-18 作者圈出来的那一条底色，就是外框上一个 `paddingBottom`），
+        也没有哪一格的类名还带着那个变量（~~`--collab-dock-space`~~）或正文为它空的那一段（~~`pb-52`~~）。
       */
-      expect(theBar.closest("[data-workbench]")).toBeNull();
-      expect(theBar.className).toMatch(/\babsolute\b/);
       const padded = [...workbench().querySelectorAll<HTMLElement>("*")].filter(
         (node) => node.style.paddingBottom !== "" || node.style.marginBottom !== "",
       );
-      expect(padded, `${where}：三页里有为底栏垫的留白`).toEqual([]);
-      expect(workbench().querySelector("[data-collab-slot=composer]")).toBeNull();
+      expect(padded, `${where}：三页里有行内的底边留白`).toEqual([]);
+      const reserved = [...workbench().querySelectorAll<HTMLElement>("*")].filter((node) =>
+        /collab-dock-space|collab-pane-dock-space|\bpb-52\b/.test(node.getAttribute("class") ?? ""),
+      );
+      expect(reserved.map((node) => node.tagName), `${where}：还有为浮着的输入框垫的底边`).toEqual([]);
       seen.push(where);
     });
     expect(seen).toEqual([
@@ -729,7 +680,7 @@ describe("三页底部协作栏：浮在最上层、不占版面", () => {
     ]);
   });
 
-  it("引用条只在创作页点得回正文：故事计划页、世界观页也浮着，引用条是一行字", async () => {
+  it("引用条只在创作页点得回正文：故事计划页、世界观页也带着引用条，是一行字", async () => {
     const session = await openWithBar();
     act(() => {
       session().setSelection({ from: 24, to: 38, text: "外面仿得再像，浆色也对不上。", paragraphIndex: 0 });
@@ -747,6 +698,43 @@ describe("三页底部协作栏：浮在最上层、不占版面", () => {
     }
     // 回到创作页正文重挂、选区跟着清掉（原有行为，`VariantAWrite.test`「跨过换页还在『正在参考』里」最后那一句），引用条也就没了，
     // 这里不再往回问。创作页上是按钮那一半在上面开头已经问过。
+  });
+
+  /*
+    上下文标签那一排第一枚、框里那句提示跟着页面走（作者 11-14 · B）：创作页第一枚是「本章」、提示「对这一章说点什么…」；故事计划「故事线」
+    选中节点「节点 X」/「对这个节点说点什么…」，别的格「对故事计划说点什么…」；世界观「设定卡」打开的卡「设定卡 X」/「对『X』这张卡说点什么…」，
+    参考资料那一格「对设定说点什么…」。**可访问名一直是「对这一章说点什么」**（CONTROL 定，很多判据在用）。
+  */
+  it("标签那一排第一枚、框里的提示跟着页面走；可访问名不变", async () => {
+    const session = await openWithBar();
+    const focusChip = () => document.querySelector<HTMLElement>('[data-context-chip="focus"]');
+    const firstChip = () => document.querySelector<HTMLElement>("[data-context-chips] [data-context-chip]");
+    const node = work.nodes.find((one) => one.title.trim() !== "")!;
+    const card = work.concepts[0];
+
+    const seen: [string, string, string | null][] = [];
+    await eachPane((where) => {
+      if (where === "故事计划·故事线") act(() => session().setNodeId(node.id));
+      if (where === "世界观·设定卡") {
+        act(() => {
+          session().setSettingView("concept");
+          session().setConceptId(card.id);
+        });
+      }
+      expect(composer(), `${where}：可访问名变了`).toHaveAccessibleName("对这一章说点什么");
+      seen.push([where, composer().placeholder, focusChip()?.textContent ?? null]);
+      if (where === "创作") expect(firstChip()?.dataset.contextChip).toBe("selection");
+      else if (focusChip() !== null) expect(firstChip()).toBe(focusChip());
+    });
+    expect(seen).toEqual([
+      ["创作", "对这一章说点什么…", null],
+      ["故事计划·故事线", "对这个节点说点什么…", `节点${node.title}`],
+      ["故事计划·大纲", "对故事计划说点什么…", null],
+      ["故事计划·时间轴", "对故事计划说点什么…", null],
+      ["故事计划·时序图", "对故事计划说点什么…", null],
+      ["世界观·设定卡", `对『${card.title}』这张卡说点什么…`, `设定卡${card.title}`],
+      ["世界观·参考资料", "对设定说点什么…", null],
+    ]);
   });
 });
 
@@ -948,12 +936,20 @@ describe("浮动按钮：拖到哪都行，拖不算点，点了底栏回底部�
     expect(drawn!.querySelectorAll("g[fill] path")).toHaveLength(3);
   });
 
-  it("刚收起、还没拖过：在主内容区右下角", async () => {
+  it("刚收起、还没拖过：在协作栏右下角（没换位置时就是窗口右下角；换过位置协作栏在中间，就在它的右下角）", async () => {
     await openWithBar();
     fireEvent.click(collapseButton()!);
-    // 主内容区右边 = 窗口宽 − 侧栏 316；离右边、离底各 24；按钮 44 见方。
+    // ~~主内容区右下角：窗口宽 − 侧栏 316~~——作者 11-14（单子 order-collab-layout-abcf · A）：输入框原来在的那一角。离右边、离底各 24；按钮 44 见方。
     expect(place(fab()!)).toEqual({
-      left: `${window.innerWidth - 316 - 24 - 44}px`,
+      left: `${window.innerWidth - 24 - 44}px`,
+      top: `${window.innerHeight - 24 - 44}px`,
+    });
+
+    // 换过位置：协作栏在中间，右边是那一页的主体（宽 = 换过时那一格的宽，`effectiveRightWidth`）。
+    act(() => setAppearance({ panesSwapped: true }));
+    const right = effectiveRightWidth(getAppearance(), window.innerWidth);
+    expect(place(fab()!)).toEqual({
+      left: `${window.innerWidth - right - 24 - 44}px`,
       top: `${window.innerHeight - 24 - 44}px`,
     });
   });
@@ -983,30 +979,12 @@ describe("浮动按钮：拖到哪都行，拖不算点，点了底栏回底部�
     expect(composer()).toBeVisible();
   });
 
-  /**
-   * 底栏和两栏宽度**是同一组数**。
-   *
-   * 这一条是 CONTROL 2026-09-20 点名要守住的那一处：底栏那一条从前写死
-   * `left-[232px] right-[316px]`，而两栏宽度 2026-09-20 起是作者拖出来的。写死的话，
-   * 作者一拖侧栏，底栏那个输入框就和正文错开——**屏幕上是两条边不齐，不是报错**，
-   * 没有判据的话没人会发现。
-   */
-  it("侧栏拖宽之后，底栏跟着走", async () => {
-    await openWithBar();
-    const theBar = bar();
-    expect(theBar.style.left).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
+  /*
+    ~~「侧栏拖宽之后，底栏跟着走」：底栏那一条的 `left` / `right` 和两栏宽度是同一组数（CONTROL 2026-09-20 点名）~~——作者 11-14（单子 order-collab-layout-abcf · A）：输入框在
+    协作栏里，侧栏多宽它就多宽，没有自己的一组数要对齐了（上面「每一页每一格都是同一截」钉着它不带行内的左右）。
+  */
 
-    act(() => setAppearance({ leftWidth: 300, rightWidth: 420 }));
-
-    expect(theBar.style.left).toBe("300px");
-    expect(theBar.style.right).toBe("420px");
-    // 反过来也要钉一句：别让它只是「碰巧有个行内 left」。改回去就得跟着改回去。
-    act(() => setAppearance({ leftWidth: 200, rightWidth: 280 }));
-    expect(theBar.style.left).toBe("200px");
-    expect(theBar.style.right).toBe("280px");
-  });
-
-  it("拖开之后点一下：底栏在底部原来的位置恢复，不跟着按钮走；拖过的位置再收起时还在那里", async () => {
+  it("拖开之后点一下：输入框回到协作栏最底下原来的位置，不跟着按钮走；拖过的位置再收起时还在那里", async () => {
     await openWithBar();
     const theBar = bar();
     fireEvent.click(collapseButton()!);
@@ -1018,19 +996,12 @@ describe("浮动按钮：拖到哪都行，拖不算点，点了底栏回底部�
     expect(composer()).toBeVisible();
     expect(bar()).toBe(theBar);
     expect(theBar).toContainElement(composer());
-    /*
-      底栏的位置只由「贴底 + 横铺创作页正文那一列」定，**没有被按钮的坐标改写**。
-
-      `left` 从前断言的是空串——那时候左右两边写死在类里（`left-[232px] right-[316px]`）。
-      2026-09-20 起两栏宽度是作者拖出来的，这两个数从 `appearance.ts` 读，于是它们**本来
-      就该**出现在行内样式上。所以这一条改成断言它等于那一栏的宽度：既照旧拦住「跟着按钮
-      走」（按钮拖到了 -300/-400，左沿不是 232），又顺带钉住「底栏和侧栏用的是同一个数」。
-    */
-    expect(theBar.style.left).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
-    expect(theBar.style.right).toBe(`${DEFAULT_APPEARANCE.rightWidth}px`);
+    // 还在协作栏里、还是协作格最底下那一样（作者 11-14（单子 order-collab-layout-abcf · A））；~~贴底 + 横铺正文那一列，`left` 等于左栏宽~~。
+    expect(sidebar()).toContainElement(theBar);
+    expect(theBar.closest('[data-collab-host="pane"]')?.lastElementChild).toBe(theBar);
+    expect(theBar.style.left).toBe("");
     expect(theBar.style.top).toBe("");
     expect(theBar.style.transform).toBe("");
-    expect(theBar.className).toMatch(/\bbottom-0\b/);
 
     fireEvent.click(collapseButton()!);
     expect(place(fab()!)).toEqual(dragged);

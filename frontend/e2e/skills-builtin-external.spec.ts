@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 
 import { startEchoWorld, type World } from "./lib/world";
+import { contextToggle } from "./lib/contextCard";
 
 /**
  * 技能分「内置 / 外部」两类（作者 10-11）：
@@ -50,7 +51,8 @@ function putSkill(root: string, folder: string, name: string, description: strin
 
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
 const contextCard = (page: Page): Locator => sidebar(page).getByRole("region", { name: "上下文" });
-const toggleOf = (page: Page): Locator => contextCard(page).getByRole("button", { name: /^上下文/ });
+/** 输入框上面那一排里「共 N 项」那一枚（~~卡抬头那一行~~：作者 11-14 · B 起卡默认收成那一排标签，`lib/contextCard.ts`）。 */
+const toggleOf = (page: Page): Locator => contextToggle(page);
 const block = (page: Page): Locator => contextCard(page).locator("[data-forced-skills]");
 const BUILTIN = { button: "＋ 添加内置技能", title: "添加内置技能", placeholder: "搜索内置技能…" } as const;
 const EXTERNAL = { button: "＋ 添加外部技能", title: "添加外部技能", placeholder: "搜索外部技能…" } as const;

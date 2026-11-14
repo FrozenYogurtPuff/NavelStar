@@ -114,8 +114,13 @@ describe("landOn：从改动往外，每一层会滚的各落一次", () => {
     expect(outer.scrollTop).toBe(0);
   });
 
-  it("压在底部协作栏底下的那一截不算看得见：改动在那里就照样落", () => {
-    // 一层：那一栏窗口 100 起、600 高；改动直接在它内容里 560 处（窗口 660，栏底 700 以内），底部协作栏从 600 起压着。
+  /*
+    ~~「压在底部协作栏底下的那一截不算看得见：改动在那里就照样落」~~——作者 11-14（单子 order-collab-layout-abcf · A）：输入框挪进协作栏最底下、
+    不再浮，压不到任何一层滚动区，`visibleBand` 不再扣它。反过来钉住：页面上摆着那一截（`[data-collab-dock]`，就算横着落在改动那一竖条上）
+    也不算，改动整个在那一栏看得见的那一截里就不动。
+  */
+  it("页面上有协作栏那一截也不扣：改动整个在那一栏看得见的那一截里，就不动", () => {
+    // 一层：那一栏窗口 100 起、600 高；改动直接在它内容里 560 处（窗口 660，栏底 700 以内）。原来从 600 起压着的那一截现在不算。
     const outer = document.createElement("div");
     const plain = document.createElement("span");
     outer.append(plain);
@@ -126,11 +131,6 @@ describe("landOn：从改动往外，每一层会滚的各落一次", () => {
     dock.setAttribute("data-collab-dock", "");
     dock.getBoundingClientRect = () => rectOf({ top: 600, height: 120 });
     document.body.append(dock);
-    landOn(plain, outer);
-    expect(outer.scrollTop).toBe(560 - LANDING_TOP);
-    // 协作栏横着没压到它（不在同一竖条上）就不算。
-    outer.scrollTop = 0;
-    dock.getBoundingClientRect = () => rectOf({ top: 600, height: 120, left: 900, width: 200 });
     landOn(plain, outer);
     expect(outer.scrollTop).toBe(0);
   });

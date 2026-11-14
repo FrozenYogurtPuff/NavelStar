@@ -366,7 +366,12 @@ export function CollabSplitHandle({
   const minTop = () => {
     const box = dock.current;
     if (box === null || box.querySelector("[data-live-panel]") === null) return COLLAB_SPLIT_MIN_TOP;
-    const head = box.querySelector<HTMLElement>("[data-next-round] > button");
+    /*
+      上下文卡作者 11-14（单子 order-collab-layout-abcf · B） 起默认收成输入框上面那一排标签、摊开才画：不在时上半只有面板那一张，露它那一行抬头就够（同面板不在时那一档）。
+      卡抬头那一行 ~~`[data-next-round] > button`（整行是一颗开关）~~ 现在是一行字 + 收起那一颗，认 `data-next-round-head`。
+    */
+    if (box.querySelector("[data-next-round]") === null) return COLLAB_SPLIT_MIN_TOP;
+    const head = box.querySelector<HTMLElement>("[data-next-round] > [data-next-round-head]");
     if (head === null) return COLLAB_SPLIT_MIN_TOP_WITH_LIVE;
     const bottom = head.getBoundingClientRect().bottom - box.getBoundingClientRect().top + box.scrollTop;
     return bottom > 0 ? Math.max(COLLAB_SPLIT_MIN_TOP_WITH_LIVE, Math.ceil(bottom) + 4) : COLLAB_SPLIT_MIN_TOP_WITH_LIVE;

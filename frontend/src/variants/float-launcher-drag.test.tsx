@@ -60,8 +60,8 @@ describe("浮窗按钮能拖：拖法和协作栏那颗是同一份", () => {
     const calls = probe.mock.calls.map(([options]) => options);
     expect(calls.length).toBeGreaterThan(0);
 
-    // 协作栏那颗：还没拖过时按下去，起点是它默认那一处（主内容区右下角）。
-    const collabOrigin = { left: window.innerWidth - 316 - 24 - 44, top: window.innerHeight - 24 - 44 };
+    // 协作栏那颗：还没拖过时按下去，起点是它默认那一处（协作栏右下角；~~主内容区右下角，窗口宽 − 316~~，作者 11-14 · A：输入框挪进协作栏）。
+    const collabOrigin = { left: window.innerWidth - 24 - 44, top: window.innerHeight - 24 - 44 };
     expect(calls.some((options) => JSON.stringify(options.origin()) === JSON.stringify(collabOrigin))).toBe(true);
 
     // 浮窗那颗：它交出去的 `onPress` 就是开 / 收窗口列表。只调最后一次渲染交出去的那一份（闭包是最新的）。

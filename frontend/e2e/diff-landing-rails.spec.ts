@@ -211,7 +211,8 @@ test("正文那一条不拽章树：先改第 8 章名、再改第 3 章正文�
 });
 
 test("快速道（卷改名）：作者停在大纲页快速道的下面一截，点「卷改名」那条提议——快速道落回卷那一排", async ({ page, world }) => {
-  await page.setViewportSize({ width: 1440, height: 700 });
+  // ~~700~~ 520：各滚动区不再为浮着的输入框垫那一截（作者 11-14，单子 order-collab-layout-abcf · A），同一份内容在 700 高的窗口里滚不出「下面一截」。
+  await page.setViewportSize({ width: 1440, height: 520 });
   await proposeToolRounds(world, { threadId: "e2e-rails-volume", chapterId: "c3", rounds: [[VOLUME_RENAME]] });
   const sidebar = await openRound(page);
   await planPane(page, "大纲");
@@ -228,7 +229,8 @@ test("快速道（卷改名）：作者停在大纲页快速道的下面一截�
 });
 
 test("时间轴（时刻改名）：作者停在详情那一栏的下面一截，点「时刻改名」那条提议——详情落回名字框", async ({ page, world }) => {
-  await page.setViewportSize({ width: 1440, height: 700 });
+  // ~~700~~ 520：各滚动区不再为浮着的输入框垫那一截（作者 11-14，单子 order-collab-layout-abcf · A），同一份内容在 700 高的窗口里滚不出「下面一截」。
+  await page.setViewportSize({ width: 1440, height: 520 });
   await proposeToolRounds(world, { threadId: "e2e-rails-time", chapterId: "c3", rounds: [[TIME_RENAME]] });
   const sidebar = await openRound(page);
   await planPane(page, "时间轴");
@@ -264,7 +266,8 @@ test("时间轴（删一个时刻）：作者停在清单的下面一截，点�
 });
 
 test("故事线大纲（节点标题）：作者停在大纲的下面一截，点「改节点标题」那条提议——镜头落到那一行离大纲顶 72", async ({ page, world }) => {
-  await page.setViewportSize({ width: 1440, height: 700 });
+  // ~~700~~ 520：各滚动区不再为浮着的输入框垫那一截（作者 11-14，单子 order-collab-layout-abcf · A），同一份内容在 700 高的窗口里滚不出「下面一截」。
+  await page.setViewportSize({ width: 1440, height: 520 });
   await proposeToolRounds(world, { threadId: "e2e-rails-node", chapterId: "c3", rounds: [[NODE_TITLE]] });
   const sidebar = await openRound(page);
   await planPane(page, "故事线");

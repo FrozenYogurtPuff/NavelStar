@@ -82,17 +82,15 @@ async function openBeatMode(page: Page, title: string) {
 type View = { top: number; bottom: number; scrollTop: number; max: number; first: number; last: number };
 
 /**
- * 正文滚动区此刻的样子：它**看得见**的上下沿（下沿是滚动区下沿和协作栏上沿里靠上的那一个）、滚到哪儿，和露在这一截里的第一段 /
- * 最后一段（按每段第一个字的矩形算）。
+ * 正文滚动区此刻的样子：它**看得见**的上下沿（就是滚动区自己的上下沿；~~下沿是滚动区下沿和协作栏上沿里靠上的那一个~~——作者 11-14（单子 order-collab-layout-abcf · A）：输入框挪进
+ * 协作栏，不再压正文）、滚到哪儿，和露在这一截里的第一段 / 最后一段（按每段第一个字的矩形算）。
  */
 async function view(page: Page): Promise<View> {
   return page.evaluate((starts) => {
     const editor = document.querySelector<HTMLElement>('[role="textbox"][aria-label="章节正文"]')!;
     const scroll = editor.closest<HTMLElement>(".overflow-y-auto")!;
     const outer = scroll.getBoundingClientRect();
-    const dock = document.querySelector<HTMLElement>("[data-collab-dock]");
-    const bar = dock === null || dock.hidden ? null : dock.getBoundingClientRect();
-    const box = { top: outer.top, bottom: bar !== null && bar.height > 0 ? Math.min(outer.bottom, bar.top) : outer.bottom };
+    const box = { top: outer.top, bottom: outer.bottom };
     const point = (offset: number) => {
       const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
       let remaining = offset;
@@ -166,9 +164,10 @@ test("把终点把手拖到正文下沿外停住：正文自己往下滚，松�
   const x = grip.x;
   await page.mouse.move(x, grip.y);
   await page.mouse.down();
-  // 拖到正文看得见的下沿外 24px：那儿是浮着的协作栏。
-  const below = before.bottom + 24;
+  // 拖到正文看得见的下沿上（贴边那一条里最靠下的一行）。~~下沿外 24px：那儿是浮着的协作栏~~——作者 11-14（单子 order-collab-layout-abcf · A）：正文一直铺到窗口底，下沿外就出了窗口。
+  const below = Math.min(before.bottom + 24, 899);
   expect(below).toBeLessThan(900);
+  expect(below).toBeGreaterThan(before.bottom - 48);
   await page.mouse.move(x, below, { steps: 8 });
 
   // 鼠标停在那儿不再动：之后每一次 scrollTop 变大都是自动滚动那一圈滚的。

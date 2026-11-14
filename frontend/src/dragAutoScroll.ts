@@ -44,8 +44,8 @@ export function autoScrollSpeed(pointerY: number, top: number, bottom: number): 
 /**
  * 开始一轮拖动的自动滚动，回一个「停」。
  *
- * `container` 是滚的那一层；`viewport` 回它此刻**看得见**的上下沿（client 坐标）——不一定是它自己的矩形：创作页底下浮着协作栏，
- * 正文下半截被它盖着，作者眼里正文的下沿是协作栏的上沿（`PlainTextManuscript` 扣掉 `--collab-dock-space`）。
+ * `container` 是滚的那一层；`viewport` 回它此刻**看得见**的上下沿（client 坐标）——不一定是它自己的矩形，所以由调用的那一侧量。
+ * ~~创作页底下浮着协作栏，作者眼里正文的下沿是协作栏的上沿~~（作者 11-14 · A：输入框挪进协作栏最底下，不再浮在中间那一栏上）。
  * `pointer` 回指针最后一次在哪（拖动那一侧在按下、每个 pointermove 里记下来）；`onEdgeFrame` 在指针压在边上的每一帧、滚过之后
  * 调一次——拿同一个指针位置按新的滚动位置重算落点。拖到了头（滚不动了）也照样调：指针拖出滚动区外时，落点要落在看得见的最边
  * 上那一段。

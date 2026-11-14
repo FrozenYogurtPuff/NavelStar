@@ -117,8 +117,8 @@ export function UnifiedSidebar({
   };
 
   return (
-    /* 宽度 ~~`w-[316px]`~~ 现在从程序设置里读；316 是 `DEFAULT_APPEARANCE.rightWidth`，
-       同一个数，只是有了第二个来源（作者 2026-09-20 要的可拖动）。
+    /* 宽度 ~~`w-[316px]`~~ 现在从程序设置里读（作者 2026-09-20 要的可拖动）；缺省是 `DEFAULT_APPEARANCE.rightWidth`，~~316~~ 11-14 起
+       400（单子 order-collab-layout-abcf · A：输入框挪进这一栏最底下）。
        2026-10-01 起这一栏能和中间那一块换位置（`paneSwap.ts`）：换了它在中间、占剩下那一大块，`rightWidth` 归右边那一格。
        分界那条边跟着换边：没换时是左边线，换了是右边线（左边挨着的章树自己有右边线）。 */
     <aside

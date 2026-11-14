@@ -51,8 +51,11 @@ function putBuiltin(world: World, folder: string, name: string, description: str
 }
 
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
+/** 「上下文」那张卡：作者 11-14（单子 order-collab-layout-abcf · B） 起收着时不画，摊开才有。 */
 const contextCard = (page: Page): Locator => sidebar(page).getByRole("region", { name: "上下文" });
-const toggleOf = (page: Page): Locator => contextCard(page).getByRole("button", { name: /^上下文/ });
+/** 输入框上面那一排标签里「共 N 项」那一枚：摊开 / 收回整张卡（~~卡抬头那一行~~）。 */
+const chipRow = (page: Page): Locator => page.locator("[data-context-chips]");
+const toggleOf = (page: Page): Locator => chipRow(page).getByRole("button", { name: /^上下文 · 共 \d+ 项$/ });
 /** 摊开时技能那一块。 */
 const block = (page: Page): Locator => contextCard(page).locator("[data-forced-skills]");
 const regionOf = (page: Page, name: string): Locator => contextCard(page).getByRole("region", { name, exact: true });
@@ -197,13 +200,15 @@ test("技能像其他部分一样：摊开时在「写作守则」下面一块�
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await page.waitForLoadState("networkidle");
-  if (!(await contextCard(page).isVisible())) {
+  // 卡挂在正在说的那一条里（目录上没有）：停在目录上就先进一条。~~等卡自己出现~~——作者 11-14（单子 order-collab-layout-abcf · B） 起卡默认收着、不画，认那一片。
+  if (!(await sidebar(page).locator('[data-collab-view="live"]').isVisible())) {
     const current = sidebar(page).locator('[data-collab-scroll="index"] button[aria-current="true"]');
     if ((await current.count()) > 0) await current.first().click();
     else await sidebar(page).getByRole("button", { name: /新对话/ }).filter({ visible: true }).first().click();
   }
-  await expect(contextCard(page)).toBeVisible();
-  const countNow = async () => Number(/^上下文 · (\d+) 项/.exec((await toggleOf(page).textContent()) ?? "")?.[1] ?? NaN);
+  await expect(sidebar(page).locator('[data-collab-view="live"]')).toBeVisible();
+  await expect(toggleOf(page)).toBeVisible();
+  const countNow = async () => Number(/共 (\d+) 项/.exec((await toggleOf(page).textContent()) ?? "")?.[1] ?? NaN);
   const before = await countNow();
 
   // —— 摊开：「技能」那一块是「写作守则」的下一个兄弟（同一个容器，不在抬头下面）；「＋ 添加内置技能」在它里面，「计划」那一排照旧四颗 ——
@@ -265,31 +270,20 @@ test("技能像其他部分一样：摊开时在「写作守则」下面一块�
   await block(page).scrollIntoViewIfNeeded();
   await shoot(sidebar(page).locator('[data-collab-scroll="context"]'), page, "3-expanded-two.png", LAYOUT_SHOTS);
 
-  // —— 收着：摘要里「技能（2 条）：审稿、卷纲规划」紧跟在「写作守则」那一行下面，表题加重（量算出来的样式）；没有添加技能那两颗；N 多 2 ——
+  // —— 收着：标签那一排多一枚「技能 2」，紧跟在「写作守则」那一枚后面；卡不在（没有添加技能那两颗）；N 多 2 ——
+  // ~~摘要里「技能（2 条）：审稿、卷纲规划」紧跟在「写作守则」那一行下面、表题加重~~——作者 11-14（单子 order-collab-layout-abcf · B） 起收着时是标签。
   await setOpen(page, false);
-  const line = contextCard(page).locator('[data-context-summary="skills"]');
-  await expect(line).toHaveText("技能（2 条）：审稿、卷纲规划");
-  expect(await line.evaluate((node) => node.previousElementSibling?.getAttribute("data-context-summary") ?? null)).toBe("rule");
-  const looks = await line.evaluate((node) => {
-    const of = (element: HTMLElement | null | undefined) =>
-      element ? { weight: Number(getComputedStyle(element).fontWeight), color: getComputedStyle(element).color } : null;
-    return {
-      label: of(node.querySelector<HTMLElement>("[data-context-summary-label]")),
-      name: of(node.querySelector<HTMLElement>("[data-context-summary-item] button")),
-      rule: of(node.previousElementSibling?.querySelector<HTMLElement>("[data-context-summary-label]")),
-    };
-  });
-  expect(looks.label!.weight).toBeGreaterThan(looks.name!.weight);
-  expect(looks.label!.color).not.toBe(looks.name!.color);
-  // 和「写作守则」那一行的表题同一档。
-  expect(looks.rule).toEqual(looks.label);
-  await expect(contextCard(page).getByRole("button", { name: /^＋ 添加.*技能$/ })).toHaveCount(0);
+  await expect(contextCard(page)).toHaveCount(0);
+  const chip = chipRow(page).locator('[data-context-chip="skills"]');
+  await expect(chip).toHaveText("技能2");
+  expect(await chip.evaluate((node) => node.previousElementSibling?.getAttribute("data-context-chip") ?? null)).toBe("rule");
+  await expect(page.getByRole("button", { name: /^＋ 添加.*技能$/ })).toHaveCount(0);
   await expect(block(page)).toHaveCount(0);
   expect(await countNow()).toBe(before + 2);
-  await shoot(contextCard(page), page, "4-collapsed-two.png", LAYOUT_SHOTS);
+  await shoot(chipRow(page), page, "4-collapsed-two.png", LAYOUT_SHOTS);
 
-  // —— 点摘要里的名字：摊开，技能那一块在 ——
-  await line.getByRole("button", { name: "在上下文里查看技能「卷纲规划」" }).click();
+  // —— 点技能那一枚：摊开，技能那一块在 ——
+  await chip.click();
   await expect(toggleOf(page)).toHaveAttribute("aria-expanded", "true");
   await expect(block(page).locator("[data-forced-skill]")).toHaveText(["审稿×", "卷纲规划×"]);
 });

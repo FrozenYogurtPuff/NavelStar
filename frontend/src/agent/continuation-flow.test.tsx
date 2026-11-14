@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { VariantA } from "../variants/VariantA";
-import { NEW_THREAD_HINT } from "./CollabThread";
+/** 停在目录上时框上面原来那一句（单 32，~~`NEW_THREAD_HINT`~~）。作者 11-14：「+在这里发，会开一条新对话 这行小字去掉。」这里只用来断言它**不在**。 */
+const OLD_NEW_THREAD_HINT = "在这里发，会开一条新对话";
 
 /**
  * ⑤ 的接续规则，**整条路**（判定层自己在 `continuation.test.ts`），单 32（作者 11-10）以后：开着哪一条就进哪一条；只有停在目录上发、点了「＋ 新对话」
@@ -127,8 +128,8 @@ function openWrite() {
 
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
 const composer = () => screen.getByLabelText("对这一章说点什么");
-/** 框上那句提示。框可能浮在正文下沿（不在侧栏里），所以整页找。 */
-const hint = () => screen.queryByText(NEW_THREAD_HINT);
+/** 框上原来那句提示（11-14 去掉了）。整页找：在哪儿都不该有。 */
+const hint = () => screen.queryByText(OLD_NEW_THREAD_HINT);
 /** 目录那一片在不在眼前（筛选那一组只长在目录上）。 */
 const directoryShown = () => within(sidebar()).queryByRole("group", { name: "筛选" });
 
@@ -248,7 +249,7 @@ describe("这一句进哪条对话 · 整条路", () => {
     expect(openWrites(sent)).toEqual([]);
   });
 
-  it("后端记着的是目录（还没记过、或者记着的那一条已经没了，后端都回 list）：停在目录，框上写着「在这里发，会开一条新对话」，第一句不落进目录里任何一行", async () => {
+  it("后端记着的是目录（还没记过、或者记着的那一条已经没了，后端都回 list）：停在目录，框上没有「在这里发，会开一条新对话」那一行（作者 11-14 去掉），第一句不落进目录里任何一行", async () => {
     /*
       **「任何一行」要逐行比，而且开页那一刻的焦点章自己也得在目录里有一条说过话的**（原「重开之后停在目录」那一条留下的理由，照旧成立）：钉子若
       退回旧形状 id（`newThreadId` 直接回 `threadIdForFocus(focus)`），它是 `chapter:c1`——目录第一行，撞上；另起的那一条按发问时的焦点章铸，
@@ -271,7 +272,8 @@ describe("这一句进哪条对话 · 整条路", () => {
 
     await waitFor(() => expect(directoryShown()).toBeVisible());
     expect(within(sidebar()).queryByText("第三章那条答过的。")).toBeNull();
-    expect(hint()).toBeVisible();
+    // ~~`expect(hint()).toBeVisible()`~~——作者 11-14：「+在这里发，会开一条新对话 这行小字去掉。」
+    expect(hint()).toBeNull();
 
     await ask("停在目录上问一句。");
 
@@ -279,8 +281,9 @@ describe("这一句进哪条对话 · 整条路", () => {
     expect(listed.map((one) => one.threadId)).not.toContain(lastThreadId(sent));
     // 只断 id 不同不够：换了条对话但话没送到，也满足那一句。
     expect(chatRuns(sent)[0].body ?? "").toContain("停在目录上问一句。");
-    // 发出去就回到正在说的那一条：那句提示跟着目录一起收起。
-    await waitFor(() => expect(hint()).toBeNull());
+    // 发出去就回到正在说的那一条（目录收起）；那句提示前后都不在。
+    await waitFor(() => expect(directoryShown()).toBeNull());
+    expect(hint()).toBeNull();
   });
 
   it("后端记着的是一条还没说过话的新对话：开页在新对话界面（不是目录），发出去的那一句不落进目录里任何一行", async () => {

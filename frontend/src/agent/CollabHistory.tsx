@@ -829,7 +829,10 @@ function Directory({
                 }`}
               >
                 {item.label}
-                {count !== null && <span className={pressed ? "ml-1 opacity-80" : "ml-1 text-[#b3a89c]"}>{count}</span>}
+                {/* 是 0 就不画数字，只留字（作者 11-14：「空对话时『待你处理 0 / 已采纳 0 / 只讨论 0』：0 时可以不显示数字」）；按钮照旧按得下。 */}
+                {count !== null && count > 0 && (
+                  <span className={pressed ? "ml-1 opacity-80" : "ml-1 text-[#b3a89c]"}>{count}</span>
+                )}
               </button>
             );
           })}
@@ -847,8 +850,8 @@ function Directory({
         ref={scrollRef}
         data-collab-scroll="index"
         onScroll={(event) => onMemory({ top: event.currentTarget.scrollTop, key: anchorKey })}
-        // 底边垫 `--collab-pane-dock-space`：同 `CollabPane` 对话那一片（底栏挪到协作栏底下时才不是 0）。
-        className="min-h-0 flex-1 overflow-y-auto px-3 pb-[var(--collab-pane-dock-space,0px)]"
+        // ~~底边垫 `--collab-pane-dock-space`（底栏压在协作栏上时）~~：输入框在协作栏最底下占自己那一截（作者 11-14 · A），不用再垫。
+        className="min-h-0 flex-1 overflow-y-auto px-3"
       >
         <div>
           {threads.length === 0 && (

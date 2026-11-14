@@ -113,15 +113,19 @@ function openWrite(book: Work = work): { sent: Sent[]; session: () => Session } 
 }
 
 const card = () => screen.getByRole("region", { name: "上下文" });
-const toggle = () => within(card()).getByRole("button", { name: /^上下文/ });
+/** 「共 N 项」那一枚（输入框上面那一排标签里）：~~卡抬头「上下文 · N 项」那一行~~——作者 11-14 · B 起卡默认收成那一排标签。 */
+const toggle = () => screen.getByRole("button", { name: /^上下文 · 共 \d+ 项$/ });
 
 function openCard() {
-  if (toggle().getAttribute("aria-expanded") === "false") fireEvent.click(toggle());
+  if (screen.queryByRole("region", { name: "上下文" }) === null) fireEvent.click(toggle());
 }
 
+/** 过 3 万字那一句提醒：~~在「上下文」卡抬头下面~~——作者 11-14 · B 起在输入框上面那一排标签上面，卡收着也看得见。 */
+const longWarning = () => document.querySelector<HTMLElement>("[data-context-long]");
+
 function count(): number {
-  const match = /^上下文 · (\d+) 项/.exec(toggle().textContent ?? "");
-  if (match === null) throw new Error(`抬头不是「上下文 · N 项」：${toggle().textContent}`);
+  const match = /共 (\d+) 项/.exec(toggle().textContent ?? "");
+  if (match === null) throw new Error(`「共 N 项」那一枚写的是：${toggle().textContent}`);
   return Number(match[1]);
 }
 
@@ -309,24 +313,24 @@ describe("预算外那一章、长了提醒一句", () => {
     start(longBook);
     openCard();
     expect(checkbox("text:c1").checked).toBe(false);
-    expect(card().querySelector("[data-context-long]")).toBeNull();
+    expect(longWarning()).toBeNull();
 
     const windowId = putWindow([{ kind: "chapter", id: "c1" }]);
     expect(rowOf("text:c1")).not.toBeNull();
     expect(document.querySelectorAll('[data-context-entry="text:c1"]')).toHaveLength(1);
     expect(checkbox("text:c1").checked).toBe(true);
     expect(floatChip("text:c1")).not.toBeNull();
-    const warning = card().querySelector<HTMLElement>("[data-context-long]");
+    const warning = longWarning();
     expect(warning?.textContent).toMatch(/^上下文约 3\.\d 万字，有点长/);
     // 收起来也看得见（不用先摊开）。
     fireEvent.click(toggle());
-    expect(card().querySelector("[data-context-long]")).not.toBeNull();
+    expect(longWarning()).not.toBeNull();
 
     const sent = await ask("第一章太长了吗？");
     expect(sent).toContain(LONG);
 
     act(() => updateFloatLayout((layout) => closeTab(layout, windowId, tabsOf(windowId)[0].id)));
-    expect(card().querySelector("[data-context-long]")).toBeNull();
+    expect(longWarning()).toBeNull();
   });
 });
 
@@ -488,10 +492,10 @@ describe("笔记那一段：手动加的、浮窗开着的，一样东西一行�
     };
     const { session } = start(long);
     openCard();
-    expect(card().querySelector("[data-context-long]")).toBeNull();
+    expect(longWarning()).toBeNull();
     act(() => session().addContextEntry({ id: "note:nt-long", section: "note" }));
     expect(sectionOfRow("note:nt-long")).toBe("笔记");
-    expect(card().querySelector("[data-context-long]")?.textContent).toMatch(/^上下文约 3\.\d 万字，有点长/);
+    expect(longWarning()?.textContent).toMatch(/^上下文约 3\.\d 万字，有点长/);
   });
 });
 

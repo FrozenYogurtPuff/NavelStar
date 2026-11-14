@@ -218,14 +218,15 @@ test("浮窗按钮没拖过时在窗口左下角：各页离左边、离底各 2
   test.setTimeout(240_000);
   const VIEWS: View[] = ["创作", "故事线", "大纲", "时间轴", "时序图", "世界观"];
 
-  // —— 1440 × 900：时间轴那一格居中（清单离左边 70 多），左下角哪一页都没有要让开的。——
+  // —— 1440 × 900：~~时间轴那一格居中（清单离左边 70 多），左下角哪一页都没有要让开的~~——右栏缺省 11-14 起 400（作者 11-14（单子 order-collab-layout-abcf · A）），1440 时中间
+  // 那一格窄了 84，时间轴清单贴着左边了（同从前 1180 那一档）→ 让到它底下那一排上面；别的页左下角没有要让开的。——
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
   await go(page, "创作");
   await modelProbeSettled(page);
   for (const view of VIEWS) {
     await go(page, view);
-    await sitsInCorner(page, `1440 ${view}`, "none");
+    await sitsInCorner(page, `1440 ${view}`, view === "时间轴" ? "foot" : "none");
   }
   await go(page, "创作");
   await page.screenshot({ path: resolve(SHOTS, "1-write-corner.png"), animations: "disabled" });
@@ -240,7 +241,7 @@ test("浮窗按钮没拖过时在窗口左下角：各页离左边、离底各 2
   await expect(page.getByRole("button", { name: "展开协作栏" })).toBeVisible();
   for (const view of VIEWS) {
     await go(page, view);
-    await sitsInCorner(page, `1440 收起 ${view}`, "none");
+    await sitsInCorner(page, `1440 收起 ${view}`, view === "时间轴" ? "foot" : "none");
   }
   await page.getByRole("button", { name: "展开协作栏" }).click();
 

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startGatedWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
+import { openContextCard as openCard } from "./lib/contextCard";
 
 /**
  * 上下文补齐浮窗能开的每一类（作者 09-30：「笔记可以被当作上下文的一部分……侧边协作栏的上下文 section 中应该能显示并调整笔记选取……
@@ -53,15 +54,8 @@ const rowOf = (page: Page, id: string): Locator => contextCard(page).locator(`[d
 
 /** 进到正在说的那一条（「上下文」卡只挂在那里）：还没有对话时点目录抬头上那颗「＋ 新对话」。同 `float-context.spec.ts`。 */
 async function openContextCard(page: Page) {
-  if (!(await contextCard(page).isVisible())) {
-    const current = sidebar(page).locator('[data-collab-scroll="index"] button[aria-current="true"]');
-    if ((await current.count()) > 0) await current.first().click();
-    else await sidebar(page).getByRole("button", { name: /新对话/ }).filter({ visible: true }).first().click();
-  }
-  await expect(contextCard(page)).toBeVisible();
-  const toggle = contextCard(page).getByRole("button", { name: /^上下文/ });
-  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  // 「上下文」那张卡（作者 11-14 · B 起默认收成输入框上面一排标签）：进正在说的那一条、点「共 N 项」摊开（`lib/contextCard.ts`）。
+  await openCard(page);
 }
 
 async function send(page: Page, text: string): Promise<string> {

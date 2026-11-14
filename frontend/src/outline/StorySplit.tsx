@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { getAppearance, setAppearance, useStoryDetailsWidth, useStoryOutlineShare } from "../appearance";
-import { collabDockCover } from "../variants/collabDockCover";
 import { STORY_LINE_DETAILS_MIN_WIDTH, STORY_LINE_DETAILS_WIDTH, STORY_LINE_OUTLINE_MIN_WIDTH } from "../variants/paneFit";
 import { holdBody, releaseBody } from "../variants/ResizeHandle";
 
@@ -244,17 +243,17 @@ function DetailsWidthHandle({ width }: { width: number | null }) {
   );
 }
 
-/** 详情那一栏顶上要露出来的那一截（抬头 + 头一格）多高，含底部协作栏压住的那一截。量不到是 `null`。 */
+/** 详情那一栏顶上要露出来的那一截（抬头 + 头一格）多高。量不到是 `null`。~~含底部协作栏压住的那一截~~（作者 11-14 · A：输入框挪进协作栏最底下，不再浮在中间那一栏上）。 */
 function detailsHeadHeight(parts: NonNullable<ReturnType<typeof partsOf>>): number | null {
-  const { details, box } = parts;
+  const { details } = parts;
   // 选了节点：`OutlineDetails` 的第二格（标题框，或者 live 改标题时换上的那一格）；没选：那一张「点大纲里的一个节点……」。
   const head = details.querySelector<HTMLElement>('aside[aria-label="节点详情"] > :nth-child(2)') ?? (details.firstElementChild as HTMLElement | null);
   if (head === null) return null;
   const top = details.getBoundingClientRect().top;
   const end = head.getBoundingClientRect().bottom - top + details.scrollTop;
   if (end <= 0) return null;
-  // 底部协作栏（`CollabDock` 的白胶囊）浮在页面上，横着和这一块有交叠、又压到这一块底边以上时，压住的那一截也得让出来。
-  return Math.ceil(end + STORY_SPLIT_HEAD_GAP + collabDockCover(box));
+  // ~~底部协作栏（`CollabDock` 的白胶囊）浮在页面上、压住这一块的那一截也得让出来（`collabDockCover`）~~——不再浮了（作者 11-14 · A）。
+  return Math.ceil(end + STORY_SPLIT_HEAD_GAP);
 }
 
 /** 大纲那一块顶上要露出来的那一截（工具条 + 两三行）多高。量不到是 `null`。 */

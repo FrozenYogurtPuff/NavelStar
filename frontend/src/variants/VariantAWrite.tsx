@@ -98,6 +98,8 @@ import { nodeDropMessage } from "../outline/StoryLineSettings";
 import { HISTORY_WORD, STATUS_WORD } from "../statusWords";
 import { RECALLED_MOVED_NOTE } from "./LiveHead";
 import type { Volume } from "../types";
+// 标签那一排、输入框提示跟着页面走（作者 11-14 · B，`composerPlaceholder`）。
+import type { Surface } from "../types";
 import { chapterOrderAfterDrop, planNodesAnchoredAtBeat } from "../model";
 import { timeDeleteConfirmText, timeDeleteImpact } from "../timeDelete";
 import { invertedAfterMove } from "../timeMove";
@@ -209,7 +211,7 @@ import {
 } from "./liveShadowUi";
 import { useShownDiffView } from "./DiffViewPicker";
 import { CollabPaneSlot, useRevealItem } from "./CollabDock";
-import { LiveProgressCard } from "./LiveProgressCard";
+import { LiveProgressCard, useProposalListShown } from "./LiveProgressCard";
 import { collabFocus, focusChapterId, focusLabel, liveNowTimeId } from "../agent/focus";
 import { newThreadId } from "../agent/activeThread";
 import { moveChatDraft, NEW_CHAT_SLOT } from "../agent/chatDrafts";
@@ -2531,6 +2533,34 @@ function WriteSidebar({ dimmed }: { dimmed: boolean }) {
  * - **「此刻」先确认还活着**。服务端不校验这个 id，传一个已删的时间点不会报错，
  *   只会让五个工具一致地答「此刻尚未出现」。
  */
+/**
+ * 这一轮主要对着谁——标签那一排页面那一枚（作者 11-14 · B）。故事计划「故事线」那一格选中的节点、世界观「设定」那一格打开的卡；创作页、
+ * 别的那几格、没选中都是 `null`（第一枚就是「本章」）。读的是作者此刻在屏幕上选着的那一个（`session.nodeId` / `conceptId`）。
+ */
+function useContextFocusChip(): ContextFocusChip | null {
+  const session = useSession();
+  const work = session.bookWork;
+  if (session.surface === "plan" && session.planPane === "tree" && session.nodeId !== null) {
+    const node = nodeById(work, session.nodeId);
+    if (node !== undefined) return { label: "节点", name: node.title.trim() === "" ? "未命名节点" : node.title };
+  }
+  if (session.surface === "world" && session.worldPane === "setting" && session.settingView === "concept" && session.conceptId !== null) {
+    const card = work.concepts.find((one) => one.id === session.conceptId);
+    if (card !== undefined) return { label: "设定卡", name: card.title.trim() === "" ? "未命名设定" : card.title };
+  }
+  return null;
+}
+
+/**
+ * 框里看得见的那句提示，跟着页面走（作者 11-14 · B）。创作页不给（`undefined`）：照旧「对这一章说点什么…」/ 书里还没有章时「对这本书说点什么…」。
+ * 可访问名不跟着变（CONTROL 定，`CollabThreadProps.placeholder`）。
+ */
+function composerPlaceholder(surface: Surface, focus: ContextFocusChip | null): string | undefined {
+  if (surface === "plan") return focus?.label === "节点" ? "对这个节点说点什么…" : "对故事计划说点什么…";
+  if (surface === "world") return focus?.label === "设定卡" ? `对『${focus.name}』这张卡说点什么…` : "对设定说点什么…";
+  return undefined;
+}
+
 function CollabTab({
   selection,
   list,
@@ -2723,6 +2753,15 @@ function CollabTab({
    * 换一条对话再发，带的还是它们。后端收下那一轮之后，那一轮带的几项从这里拿掉（`onForcedSkillsAccepted`）。
    */
   const [forcedSkills, setForcedSkills] = useState<readonly ForcedSkill[]>([]);
+  /**
+   * 「上下文」那张清单摊没摊开（作者 11-14 · B：默认收起成输入框上面一排标签，点「共 N 项 ›」摊开）。记在这一格（常驻）：换章、换一条对话
+   * 不收回去，同原来卡自己记着的那一位。`contextReveal`：点的是哪一枚标签，摊开以后滚到那一段（`NextRoundCard`）。
+   */
+  const [contextOpen, setContextOpen] = useState(false);
+  const [contextReveal, setContextReveal] = useState<ContextReveal | null>(null);
+  const clearContextReveal = useCallback(() => setContextReveal(null), []);
+  const proposalListShown = useProposalListShown();
+  const focusChip = useContextFocusChip();
   /** 正在说的那一条要换的落点（`CollabPane`）：新的那一轮顶端 +10、最底下，或者顶上（「＋ 新对话」）。 */
   const [landing, setLanding] = useState<LiveLanding | null>(null);
   const land = useCallback((kind: LiveLanding["kind"], threadId?: string) => {
@@ -3211,10 +3250,25 @@ function CollabTab({
         上下文卡就是最上面那一张——卡上自带一截 `mt-2` 的话，那时顶上会空出一条边。
       */
       nextRound={
-        <div className="flex flex-col gap-2">
-          <LiveProgressCard />
-          <NextRoundCard list={list} basis={contextBasis} forcedSkills={forcedSkills} onForcedSkills={setForcedSkills} />
-        </div>
+        /*
+          两张卡都可能不画了（作者 11-14 · B）：「提议列表」没有待处理时不画（`useProposalListShown`），「上下文」默认收成输入框上面那一排标签、摊开才画。
+          两张都不画时这一格整个不给（`undefined`）：`CollabPane` 那一格带着边线、内边距和分割线，空着也占一条。
+        */
+        proposalListShown || contextOpen ? (
+          <div className="flex flex-col gap-2">
+            <LiveProgressCard />
+            {contextOpen && (
+              <NextRoundCard
+                list={list}
+                forcedSkills={forcedSkills}
+                onForcedSkills={setForcedSkills}
+                reveal={contextReveal}
+                onRevealed={clearContextReveal}
+                onClose={() => setContextOpen(false)}
+              />
+            )}
+          </div>
+        ) : undefined
       }
       history={
         view.kind === "live" ? null : (
@@ -3341,6 +3395,39 @@ function CollabTab({
         quote={selectionQuote(list)}
         onQuoteDismiss={() => session.requestSelection("dismiss")}
         onQuoteReveal={() => session.requestSelection("reveal")}
+        /* 输入框上面那一排上下文标签（作者 11-14 · B）：数从同一张清单（`list`）数，点了摊开上面那张卡（`contextOpen`）。 */
+        contextChips={
+          <ContextChips
+            list={list}
+            basis={contextBasis}
+            forcedSkills={forcedSkills}
+            focus={focusChip}
+            chapterName={chapter === null ? "" : chapterHeading(session.bookWork, chapter.id).name || UNNAMED_CHAPTER}
+            /*
+              卡只挂在正在说的那一条里（目录上没有），可标签那一排在输入框上、目录上也看得见。停在目录上点「共 N 项」或哪一枚：先回到正在说的那一条
+              再摊开（同目录上「返回当前」那一下），不然点了屏幕上什么都不变。所以「摊开着」只在那一条里算数。
+            */
+            open={contextOpen && view.kind === "live"}
+            onToggle={() => {
+              if (view.kind !== "live") {
+                setView({ kind: "live" });
+                session.noteCollabActivity();
+                setContextOpen(true);
+                return;
+              }
+              setContextOpen((was) => !was);
+            }}
+            onReveal={(target) => {
+              if (view.kind !== "live") {
+                setView({ kind: "live" });
+                session.noteCollabActivity();
+              }
+              setContextOpen(true);
+              setContextReveal(target);
+            }}
+          />
+        }
+        placeholder={composerPlaceholder(session.surface, focusChip)}
         focus={focus}
         contextText={send.text}
         contextTicks={send}
@@ -5593,280 +5680,257 @@ export function CollabBody() {
   );
 }
 
+/** 点了一枚标签之后，摊开的那张清单要滚到哪一段（`ContextChips` → `NextRoundCard`）。 */
+type ContextReveal = { readonly kind: "section"; readonly id: ContextSectionId } | { readonly kind: "skills" };
+
 /**
- * 「上下文」卡（B9-2）——~~「下一轮」卡（B8-4，`design.md` §13.4、D64）~~，再往前是~~侧栏里单独一段「正在参考」~~。
- *
- * 作者 2026-09-16 第二轮验收第 4 条：「下一轮会带上·10项 改名为 上下文·10项，整个条移动到所有记录最前，默认折叠；
- * 但是折叠状态并非所有内容都收起，而是会显示类似：计划 1条 / 关联设定与关系（3条）：xxx、xxx、xx……点击其中某一系
- * 的关联条目时展开并scroll到目标位置。在本次选区提问与上次已经完成、且都为本章的聊天发生变化时，变化新增或改变的
- * 部分在折叠状态时仍然显示展开后的完整卡片状态，在计划 （1条）\n关联设定与关系 （x条）……之下。」
- *
- * 所以折叠态是**两段**：
- *
- * - **上半段**：按 `contextSections` 的固定顺序，每一系一行「{系名}（N 条）：标题、标题…」。只列有条目的系；数的是
- *   **真的会发出去**的那些（同 `sendableCount` 的口径，和标题上那个 N 是同一把尺）。每个标题是一颗按钮：点它摊开
- *   整张卡，并滚到那一条。**名字一个不少地列出来**，放不下就换行：作者 2026-09-17「上下文·X项折叠的时候，也应该
- *   显示完整的条目名，如关联设定与关系（5条）：后面应该有完整的五条名字，不能只写两三条就……。」
- *   ~~放不下由 CSS 收成省略号~~——那正是作者看到的「只写两三条」：一行 `truncate` 把后面几条全吞了。
- *   一个名字尽量不从中间断开（`inline-block`：整颗挪到下一行），只有它自己比一行还宽时才在它里面断（`break-words`）。
- *   **点了技能就多一行「技能（N 条）：…」**（作者 10-10「技能也应像其他部分一样」），排在「写作守则」那一行下面——同摊开时技能
- *   那一块的位置（`SKILLS_AFTER`）；没点就没有这一行。
- * - ~~**下半段**：和上一轮比**变了的那几条**，画成摊开后的完整卡片（`ContextRow` 原样，能勾能改）。没有变化、或者
- *   判不出基准时，这一段不存在。~~ **作者 2026-09-26 撤掉了这一段**：「现在上下文修改的话也不在收缩状态显示卡片，收缩状态
- *   永远只显示现在的『当前选区（1 条）：第1章 …』『光标前后原文（3 条）：…』等一行一样的东西，卡片不再显示，不然太占地方。」
- *   所以折叠态**只有上半段**。变了的那几条只在它们那一行里、名字后面带一个小圆点（`data-context-changed-mark`）：不占第二行，
- *   摊开或点那个名字就看得到整张卡。
- *
- * 「变化」的基准是 `basis`：这一条脉络**上一次已经完成**的那一轮真的发出去的那一份，且那一轮与现在同为本章
- * （怎么挑、什么时候记，见 `CollabTab` 里 `sentPending` 那一段）。**`basis` 为 `null` 时一个圆点都不画**——判不出基准
- * （重开应用、本章第一轮、跑到一半换了页）不等于「全是新增」，满屏圆点就是在撒谎。
- *
- * 摊开：就是原来「正在参考」那一格（`ContextPanel` 原样），能改的照旧能改；发出去的仍然就是这一份（`CollabTab` 头上
- * 「作者确认的就是送出的」那一段照旧）。收起走 D59（`useFoldAnchor`）。
- *
- * ~~排在**所有记录最前**（`CollabPane`）~~——作者 2026-09-17 要它「和顶栏一起 float」，现在**钉在抬头下面、不随对话滚**，
- * 最高占协作那一格的一半，超出的在卡自己那一格里滚（怎么排、为什么，写在 `CollabPane` 的 `nextRound` 上）。
- * 只挂在正在说的那一条里：目录、只读那一条里没有；不进导航条。换章不收回去
- * （卡挂在协作这一格上，不跟着按 `threadId` 重挂的 `CollabThread` 走）。
+ * 这一轮主要对着谁——页面那一枚（作者 11-14 · B：「故事计划页选中节点『节点 节点名』；世界观页选中卡『设定卡 卡名』」）。创作页是 `null`
+ * （第一枚就是「本章」）。**不是清单里的条目**，见 `ContextChips`。
  */
-function NextRoundCard({
+type ContextFocusChip = { readonly label: "节点" | "设定卡"; readonly name: string };
+
+const CHIP = "inline-flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap rounded-full border px-2 text-[11.5px] leading-[18px]";
+const CHIP_PLAIN = "border-[#e4ddd3] bg-[#faf8f5] text-[#6b625a]";
+const CHIP_STRONG = "border-[#e0c9a6] bg-[#fbf3e6] text-[#8b5716]";
+const CHIP_PRESS = "transition hover:border-[#d1c2ae] hover:bg-white";
+
+/** 和上一轮比，这一段 / 这一条有新增或改过：标签末尾一个小圆点（原来在收起态那几行里名字后面，作者 09-26）。 */
+function ChangedMark() {
+  return (
+    <span data-context-changed-mark="" title="和上一轮比新增或改过" className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[#c98a3a]">
+      <span className="sr-only">（和上一轮比有变化）</span>
+    </span>
+  );
+}
+
+/**
+ * 输入框上面那一排上下文标签（作者 11-14，单子 order-collab-layout-abcf · B：「『上下文 · N 项』那张清单默认收起，换成输入框上面一排小标签」；
+ * 原型 `exp-batch9-evidence/ui/proto.mjs`）。画在白胶囊里最上面（`Composer` 的 `contextChips`）。从左到右：
+ *
+ * - **页面那一枚**（`focus`：故事计划选中的节点「节点 X」、世界观打开的卡「设定卡 X」）：说这一轮主要对着谁。**不是清单里的条目**——清单永远
+ *   按正文光标那一章算（`useContextList`），选中的节点、打开的卡不在里面——所以只是指一下：不带数、不进加总、不能点。创作页没有这一枚。
+ * - **「本章 章名」**：清单里「当前选区」那一条（光标所在那一章 / 那一拍），**算 1**。创作页它就是第一枚。书里还没有章时没有这一条，也就没有这一枚。
+ * - **「此刻 时间点」**：清单算在哪一刻（`list.now`）。不是条目，不进加总、不能点。
+ * - **清单其余各段一枚**：名字照段名（`contextSections`，同一个次序），只出非零的；数 = 那一段会发出去的条数（`sectionSummaries`：勾着、这一刻
+ *   出得来）。点名的技能一枚「技能 N」，排在「写作守则」后面（同摊开时，`withSkillsLine`）。点哪一枚 = 摊开清单、滚到那一段。
+ * - **「共 N 项 ›」**：点了摊开那张清单（`NextRoundCard`，原来能做的移除、手动加、改一样不少），再点收回。可访问名「上下文 · 共 N 项」。
+ *
+ * **口径**：本章（1）+ 各段的数 + 技能 = 「共 N 项」的 N = 卡抬头「上下文 · N 项」= `sendableCount(list) + 技能数`。都从同一张清单数，不另算。
+ *
+ * 原来收起态那几行（作者 09-16 / 09-26 / 09-30 / 10-10 那几版，~~`data-context-summary`~~）里的东西，去向：
+ * - 和上一轮比变了的小圆点 → 那一段的标签上（`ChangedMark`）；
+ * - 「管理」写作守则 → 摊开后「写作守则」那一段底下（`ContextSectionBlock` 的 `onManageRules`）；
+ * - 长度提醒（勾着的过 3 万字）→ 这一排上面，照旧不用摊开就看得见；
+ * - 「选区邻近」那几段原文 → **不再显示**：摊开的面板本来就不画那一段（作者 09-19），只剩「选区邻近 N」这一枚。字照旧送出去。
+ */
+function ContextChips({
   list,
   basis,
   forcedSkills,
-  onForcedSkills,
+  focus,
+  chapterName,
+  open,
+  onToggle,
+  onReveal,
 }: {
   list: ContextList;
   basis: Record<string, string> | null;
-  /**
-   * 这一轮直接带上的技能（作者 10-10）。和别的部分一个摆法（作者 10-10：「上下文展开时，技能也应像其他部分一样在内部显示」「应该在
-   * 写作守则的下面显示「技能」，然后下方一行有「＋ 添加技能」」）：摊开时是摊开那一段里的一块「技能」（`ForcedSkillsBlock`，紧跟在
-   * 「写作守则」下面，自己底下两颗「＋ 添加内置技能」「＋ 添加外部技能」，~~一颗「＋ 添加技能」~~），收着时摘要里一行「技能（N 条）：…」（`ForcedSkillsSummary`）；抬头的 N 也算它们。
-   *
-   * ~~收着摊开都在：一行「技能（本轮直接带上）」挂在抬头正下方，不跟着摊开收起走——点名带了什么，作者发送前得一眼看见（CONTROL
-   * 10-10）~~：作者 10-10 23:4x 那一句推翻了它。「发送前一眼看见」改走摘要那一行。
-   */
   forcedSkills: readonly ForcedSkill[];
-  onForcedSkills: Dispatch<SetStateAction<readonly ForcedSkill[]>>;
+  focus: ContextFocusChip | null;
+  /** 「本章」那一枚写的章名；书里还没有章时不用。 */
+  chapterName: string;
+  open: boolean;
+  onToggle: () => void;
+  onReveal: (target: ContextReveal) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const fold = useFoldAnchor<HTMLElement>(open);
-  /**
-   * 点了折叠态里的某一条：摊开之后要滚到它。摊开这一拍它还没挂上，所以记下来等下一拍。点的是技能那一行里的名字，滚到技能那一块
-   * （`skills`）。
-   */
-  const [revealing, setRevealing] = useState<{ kind: "entry"; id: string } | { kind: "skills" } | null>(null);
-  const skillsSlot: ForcedSkillsSlot = { picked: forcedSkills, onChange: onForcedSkills };
-  /**
-   * 「管理」点开的那个设置框（写作守则那一栏）。
-   *
-   * 入口落在这儿、不塞 `CollabPane` 抬头（§8.1 第 8 条）：抬头那一行已经是
-   * 「‹ 历史 · 章名 / 第一句 · ＋ 新对话」，再加一颗会挤；而作者正是在这张卡里看到守则被带
-   * 上，就近给入口。
-   */
-  const [rulesOpen, setRulesOpen] = useState(false);
-  /*
-    点名的技能也算进 N（作者 10-10 23:4x「像其他部分一样」）：它们也是这一轮真的发出去的东西，摘要里「技能（N 条）」和这个 N 是同一把尺。
-    只这一个数加：这个 N 只画在抬头上，别处不拿它判断；长度提醒量的是清单那一段的字（`sentSize`），技能正文由后端附上、前端手里
-    没有——原来就不算，这一单不动。
-  */
+  const summaries = sectionSummaries(list);
   const count = sendableCount(list) + forcedSkills.length;
   const size = useMemo(() => sentSize(list), [list]);
-  const summaries = withSkillsLine(sectionSummaries(list), forcedSkills.length > 0);
   const changed = new Set(changedEntries(list, basis).map((entry) => entry.id));
-
-  useEffect(() => {
-    if (!open || revealing === null) return;
-    // 按属性找，不按标题、不按行号：标题会重名，行号随清单重算而变（同 `CollabRound` 找步骤的那一处）。技能滚到那一块（块头连小签
-    // 一起露出来），不滚到某一个小签：小签挤在一两行里，滚到哪一个都一样。
-    const row =
-      revealing.kind === "skills"
-        ? (document.querySelector<HTMLElement>("[data-forced-skills]") ?? undefined)
-        : [...document.querySelectorAll<HTMLElement>("[data-context-entry]")].find(
-            (element) => element.dataset.contextEntry === revealing.id,
-          );
-    setRevealing(null);
-    if (row !== undefined) scrollRowIntoPane(row);
-  }, [open, revealing]);
-
+  const selection = summaries.find((summary) => summary.id === "selection");
+  const sections = withSkillsLine(
+    summaries.filter((summary) => summary.id !== "selection"),
+    forcedSkills.length > 0,
+  );
+  const now = list.now.title;
   return (
-    <section
-      ref={fold.ref}
-      data-fold-block
-      data-next-round
-      aria-label="上下文"
-      className="rounded-xl border border-[#e4d9cb] bg-[#fbf8f3]"
-    >
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => {
-          if (open) fold.willCollapse();
-          setOpen(!open);
-        }}
-        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left transition hover:bg-white/70"
-      >
-        <span className="min-w-0 flex-1 text-[12px] font-medium text-[#5b5047]">上下文 · {count} 项</span>
-        {/*
-          作者 2026-09-17：「上下文·X项旁边的展开按钮改成向下的箭头，收回改成向上的箭头，现在有点看不懂」。
-          收着朝下（点它往下摊开）、摊开朝上（点它收回去），画法是 `ui.tsx` 那一族（`DrawerCaret`），
-          尺寸与颜色照原来这一格。
-          ~~字符「▶」+ 摊开时 `rotate-90`（收着朝右、摊开朝下）~~：那是树那一族「这一行底下有东西」的
-          说法，放在一整块的开关上作者读不出点了往哪边动；而且是文字三角，这一族别处早换成了 SVG。
-          不加转动动画：两个朝向是两条路径，换的是形状不是角度。
-        */}
-        <DrawerCaret open={open} className="text-[11px] text-[#a79b8d]" />
-      </button>
+    <div data-context-chips="" className="mb-2">
       {size > LONG_CONTEXT && (
         /*
-          勾着的总量过 3 万字，抬头下面提醒一句（F5，设计 §7「长条目」、§12 第 2 条：浮窗开着的整章送全文，开三四章就是几万字）。
-          只提醒、不替作者拿掉什么——删哪一条是他的取舍；收着、摊开都在这儿，不用先摊开才看得见。
+          勾着的总量过 3 万字，提醒一句（F5，设计 §7「长条目」）。只提醒、不替作者拿掉什么。~~在「上下文」卡抬头下面，收着、摊开都在~~——
+          卡默认收起了（作者 11-14 · B），挪到这一排上面，照旧不用摊开就看得见。
         */
-        <p data-context-long="" className="-mt-1 px-3 pb-1.5 text-[11px] leading-4 text-[#9a5a00]">
+        <p data-context-long="" className="mb-1.5 text-[11px] leading-4 text-[#9a5a00]">
           上下文约 {(size / 10000).toFixed(1)} 万字，有点长：AI 要读很久，也更费钱。用不上的可以展开取消勾选。
         </p>
       )}
-      {!open && summaries.length > 0 && (
-        <div className="-mt-1 px-3 pb-2">
-          {summaries.map((summary) => {
-            if (summary === "skills") {
-              return (
-                <ForcedSkillsSummary
-                  key="skills"
-                  skills={forcedSkills}
-                  onReveal={() => {
-                    setOpen(true);
-                    setRevealing({ kind: "skills" });
-                  }}
-                />
-              );
-            }
-            // 列表型的那几系一条一行（作者 09-30，见 `LISTED_SUMMARIES`）；别的照旧「名字、名字、……」一路排下去。
-            const listed = LISTED_SUMMARIES.has(summary.id);
-            return (
-            <p
-              key={summary.id}
-              // 一系一个落点：判据按它取那一行。按文字取会连外面那一层容器一起命中（它的
-              // `textContent` 也以这一行开头），按行号取会随清单重算而变。
-              data-context-summary={summary.id}
-              // ~~`truncate`~~：那一行放不下就收成省略号，正是作者 2026-09-17 说的「不能只写两三条就……」。
-              // 现在名字列全、放不下换行（这一行、以及它在卡里的外层都不许再带任何一种截断）。
-              // `text-left` 写明：作者 09-30「每行居中」——名字是按钮，按钮默认居中，这一行和里面的名字一律左对齐。
-              className="text-left text-[11px] leading-5 text-[#8c7860]"
+      <div className="flex flex-wrap items-center gap-1.5">
+        {focus !== null && (
+          <span data-context-chip="focus" title={`${focus.label}「${focus.name}」`} className={`${CHIP} ${CHIP_STRONG}`}>
+            <span className="opacity-70">{focus.label}</span>
+            <b className="truncate font-semibold">{focus.name}</b>
+          </span>
+        )}
+        {selection !== undefined && (
+          <button
+            type="button"
+            data-context-chip="selection"
+            data-context-count={selection.entries.length}
+            aria-label={`在上下文里查看 本章 ${chapterName}`}
+            title={selection.entries[0]?.title}
+            onClick={() => onReveal({ kind: "section", id: "selection" })}
+            className={`${CHIP} ${focus === null ? CHIP_STRONG : CHIP_PLAIN} ${CHIP_PRESS}`}
+          >
+            <span className="opacity-70">本章</span>
+            <b className="truncate font-semibold">{chapterName}</b>
+            {selection.entries.some((entry) => changed.has(entry.id)) && <ChangedMark />}
+          </button>
+        )}
+        {now !== "" && (
+          <span data-context-chip="now" className={`${CHIP} ${CHIP_PLAIN}`}>
+            <span className="opacity-70">此刻</span>
+            <b className="truncate font-semibold">{now}</b>
+          </span>
+        )}
+        {sections.map((summary) =>
+          summary === "skills" ? (
+            <button
+              key="skills"
+              type="button"
+              data-context-chip="skills"
+              data-context-count={forcedSkills.length}
+              aria-label="在上下文里查看「技能」"
+              onClick={() => onReveal({ kind: "skills" })}
+              className={`${CHIP} ${CHIP_PLAIN} ${CHIP_PRESS}`}
             >
-              {/*
-                作者 2026-09-18：「上下文中，当前选区、关联正文等这些表题应该加重颜色，与后面的内容有区分度」。
-                所以「{系名}（N 条）：」比后面的名字深一档、字重加一档——深的那一档取的是这张卡抬头「上下文 · N 项」
-                那个颜色（`#5b5047`），不另造一个；后面的名字照旧 `#7a6a57`。
-                「管理」不在这一段里：它是一颗按钮，颜色照它自己的（作者说的是表题，不是按钮）。
-              */}
-              <span data-context-summary-label="" className="font-medium text-[#5b5047]">
-                {summary.title}（{summary.entries.length} 条）
-              </span>
-              {summary.id === "rule" && (
-                <>
-                  {" "}
-                  <button
-                    type="button"
-                    // 名字带上「写作守则」：这张卡里按钮不少，光一个「管理」读屏听不出管的是什么。
-                    aria-label="管理写作守则"
-                    onClick={() => setRulesOpen(true)}
-                    className="text-[#7a6a57] underline-offset-2 transition hover:text-[#8b5716] hover:underline"
-                  >
-                    管理
-                  </button>
-                </>
-              )}
-              {/* 冒号跟着表题深，不跟着名字浅：它是表题那一段的收尾。「管理」那一行的冒号在按钮之后，颜色同此。 */}
-              <span className="font-medium text-[#5b5047]">：</span>
-              {summary.id === "passage" ? (
-                // 「选区邻近」画那几段的原文，不是「第 3 段、第 4 段……」（作者 09-30）。
-                <PassageParagraphs entries={summary.entries} />
-              ) : (
-              summary.entries.map((entry, index) => (
-                <span
-                  key={entry.id}
-                  data-context-summary-item=""
-                  // 列表型：一条一个块（表题自己那一行在上面），名字折行时续行跟这一条对齐，不回到最左边。
-                  className={listed ? "block pl-2" : undefined}
-                >
-                  {!listed && index > 0 && "、"}
-                  <button
-                    type="button"
-                    /*
-                      名字要带上「在上下文里查看」，不能光是标题。
-                      两个理由，一个比一个硬：
-                      - **会撞**。协作那一格三页都挂，而这些标题就是作品里卡片、章节的名字——
-                        世界观页上「北衙」本来就是一颗按钮，折叠态再出一颗同名的，按名字取元素
-                        的判据当场变成「找到两个」（`WorldWorkbench.test.tsx` 那两条实测红过）。
-                      - 光一个「北衙」也说不清按下去会发生什么，读屏听到的就是个名词。
-                    */
-                    aria-label={`在上下文里查看 ${entry.title}`}
-                    onClick={() => {
-                      setOpen(true);
-                      setRevealing({ kind: "entry", id: entry.id });
-                    }}
-                    // `inline-block`：一个名字整颗挪到下一行，不从中间断开；`max-w-full` + `break-words` 只管
-                    // 它自己比一行还宽那一种（那时候不断就横着溢出去了）。`text-left`：它自己折成几行时，每一行靠左
-                    // （按钮默认居中——作者 09-30 看到的「每行居中」就是这个）。
-                    className="inline-block max-w-full break-words text-left text-[#7a6a57] underline-offset-2 transition hover:text-[#8b5716] hover:underline"
-                  >
-                    <SummaryName title={entry.title} />
-                  </button>
-                  {changed.has(entry.id) && (
-                    // 和上一轮比新增或改过：名字后面一个小圆点，不占行（作者 09-26：收起态「卡片不再显示，不然太占地方」）。
-                    <span
-                      data-context-changed-mark=""
-                      title="和上一轮比新增或改过"
-                      className="ml-0.5 inline-block h-1.5 w-1.5 rounded-full bg-[#c98a3a] align-middle"
-                    >
-                      <span className="sr-only">（和上一轮比有变化）</span>
-                    </span>
-                  )}
-                </span>
-              ))
-              )}
-            </p>
-            );
-          })}
-          {/*
-            ~~`changed.length > 0` 时这里还有一段 `data-context-changed`：变了的那几条画成摊开后的完整 `ContextRow`（作者 09-16 第 4 条
-            末句「变化新增或改变的部分在折叠状态时仍然显示展开后的完整卡片状态」）。~~ 作者 2026-09-26 撤了：「收缩状态永远只显示
-            …一行一样的东西，卡片不再显示，不然太占地方。」
-          */}
-        </div>
-      )}
-      {open && (
-        <div className="border-t border-[#ece3d8] px-3 pb-3 pt-3">
-          <ContextPanel list={list} skills={skillsSlot} />
-        </div>
-      )}
+              <span className="opacity-70">技能</span>
+              <b className="font-semibold">{forcedSkills.length}</b>
+            </button>
+          ) : (
+            <button
+              key={summary.id}
+              type="button"
+              data-context-chip={summary.id}
+              data-context-count={summary.entries.length}
+              aria-label={`在上下文里查看「${summary.title}」`}
+              onClick={() => onReveal({ kind: "section", id: summary.id })}
+              className={`${CHIP} ${CHIP_PLAIN} ${CHIP_PRESS}`}
+            >
+              <span className="opacity-70">{summary.title}</span>
+              <b className="font-semibold">{summary.entries.length}</b>
+              {summary.entries.some((entry) => changed.has(entry.id)) && <ChangedMark />}
+            </button>
+          ),
+        )}
+        <button
+          type="button"
+          data-context-chip="total"
+          aria-expanded={open}
+          aria-label={`上下文 · 共 ${count} 项`}
+          onClick={onToggle}
+          className={`${CHIP} ${CHIP_PLAIN} ${CHIP_PRESS} font-medium`}
+        >
+          共 {count} 项
+          <span aria-hidden="true">{open ? "‹" : "›"}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 「上下文」卡（B9-2）——~~「下一轮」卡（B8-4，`design.md` §13.4、D64）~~，再往前是~~侧栏里单独一段「正在参考」~~。
+ *
+ * **作者 11-14（单子 order-collab-layout-abcf · B）起默认收起成输入框上面那一排标签（`ContextChips`），这张卡只在摊开时画**：点「共 N 项 ›」
+ * 或哪一枚标签摊开，卡抬头右边那颗（「收起上下文」）或再点「共 N 项」收回。摊开的样子照旧（`ContextPanel`：能勾、能改、能移除、能手动加），
+ * 照旧钉在协作那一格抬头下面、不随对话滚、最高一半、分割线可拖（`CollabPane` 的 `nextRound`）。
+ *
+ * ~~收起态：抬头「上下文 · N 项」下面每一系一行「{系名}（N 条）：标题、标题…」（作者 09-16 第 4 条；09-26 撤掉下半段的整张卡、只留一行一样的
+ * 东西；09-30 列表型一条一行、「选区邻近」画原文；10-10 技能一行）~~——那几样的去向写在 `ContextChips` 头上。
+ *
+ * 发出去的仍然就是这一份（`CollabTab` 头上「作者确认的就是送出的」那一段照旧）。只挂在正在说的那一条里：目录里没有；不进导航条；换章不收回去
+ * （开没开记在 `CollabTab`，那一层常驻）。
+ */
+function NextRoundCard({
+  list,
+  forcedSkills,
+  onForcedSkills,
+  reveal,
+  onRevealed,
+  onClose,
+}: {
+  list: ContextList;
+  /**
+   * 这一轮直接带上的技能（作者 10-10）：摊开时是摊开那一段里的一块「技能」（`ForcedSkillsBlock`，紧跟在「写作守则」下面，自己底下两颗
+   * 「＋ 添加内置技能」「＋ 添加外部技能」）；抬头的 N 也算它们。
+   */
+  forcedSkills: readonly ForcedSkill[];
+  onForcedSkills: Dispatch<SetStateAction<readonly ForcedSkill[]>>;
+  /** 点了哪一枚标签摊开的：摊开之后滚到那一段；滚完交回 `onRevealed`。 */
+  reveal: ContextReveal | null;
+  onRevealed: () => void;
+  onClose: () => void;
+}) {
+  const skillsSlot: ForcedSkillsSlot = { picked: forcedSkills, onChange: onForcedSkills };
+  /**
+   * 「管理写作守则」点开的那个设置框。~~入口在收起态「写作守则（N 条）」那一行~~——那一行收成标签了（作者 11-14 · B），入口挪到摊开后「写作守则」
+   * 那一段底下（`ContextPanel` → `ContextSectionBlock` 的 `onManageRules`），框照旧挂在这张卡上。
+   */
+  const [rulesOpen, setRulesOpen] = useState(false);
+  /* 点名的技能也算进 N（作者 10-10 23:4x「像其他部分一样」），同标签上「共 N 项」那个数。 */
+  const count = sendableCount(list) + forcedSkills.length;
+
+  useEffect(() => {
+    if (reveal === null) return;
+    // 按属性找，不按标题、不按行号：标题会重名，行号随清单重算而变（同 `CollabRound` 找步骤的那一处）。
+    const target =
+      reveal.kind === "skills"
+        ? document.querySelector<HTMLElement>("[data-forced-skills]")
+        : document.querySelector<HTMLElement>(`[data-context-section="${reveal.id}"]`);
+    onRevealed();
+    if (target !== null) scrollRowIntoPane(target);
+  }, [reveal, onRevealed]);
+
+  return (
+    <section data-next-round aria-label="上下文" className="rounded-xl border border-[#e4d9cb] bg-[#fbf8f3]">
+      {/* 抬头那一行（分割线的下限量它的下沿，`ResizeHandle.tsx` 的 `minTop`）。 */}
+      <div data-next-round-head="" className="flex w-full items-center gap-2 px-3 py-2">
+        <span className="min-w-0 flex-1 text-[12px] font-medium text-[#5b5047]">上下文 · {count} 项</span>
+        {/* 收起朝上（作者 2026-09-17「收回改成向上的箭头」，`DrawerCaret`）。~~整行是一颗开关~~：收着时这张卡不画了，只剩收回这一颗。 */}
+        <button
+          type="button"
+          aria-label="收起上下文"
+          title="收起"
+          onClick={onClose}
+          className="grid h-6 w-6 shrink-0 place-items-center rounded-md transition hover:bg-white/70"
+        >
+          <DrawerCaret open className="text-[11px] text-[#a79b8d]" />
+        </button>
+      </div>
+      <div className="border-t border-[#ece3d8] px-3 pb-3 pt-3">
+        <ContextPanel list={list} skills={skillsSlot} onManageRules={() => setRulesOpen(true)} />
+      </div>
       {rulesOpen && (
-        // 直接落在「写作守则」那一栏：从守则那一行点进来的人要找的就是它。
-        <SettingsModal
-          initialCategory="rules"
-          onClose={() => setRulesOpen(false)}
-        />
+        // 直接落在「写作守则」那一栏：从守则那一段点进来的人要找的就是它。
+        <SettingsModal initialCategory="rules" onClose={() => setRulesOpen(false)} />
       )}
     </section>
   );
 }
 
-/**
- * 折叠态里**一条一行**的那几系（作者 09-30：「节拍进度（7 条）：铺垫：教室里的战力争论（225 字）、立人设：……上下文的节拍进度等字段
- * 显示现在是每行居中，并且auto wrap有问题，需要调整」）。列表型的——每条是「名字 + 字数」、名字又长——挤成一行「、」连着排，长名字
- * 整颗挪到下一行、行尾留一大截空，折开的那一截还居中。这几系改成表题一行在前、下面一条一行。别的系（章名、卡名这种短名字）照旧
- * 「名字、名字、……」一路排下去：作者 09-26 要的是收起时一系一行，不占地方。
- */
-const LISTED_SUMMARIES: ReadonlySet<ContextSectionId> = new Set(["beats"]);
+/*
+  ~~`LISTED_SUMMARIES`（收起态一条一行的那几系）、`ForcedSkillsSummary`（收起态技能那一行）、`SummaryName`（摘要里名字末尾的括号不拆开）、
+  `PassageParagraphs`（收起态「选区邻近」画原文）~~：收起态那几行收成标签了（作者 11-14 · B，`ContextChips`）。
+*/
 
 /**
- * 摊开时技能那一块排在哪一区后面；收着时技能那一行同一个位置：「写作守则」（作者 10-10：「应该在写作守则的下面显示「技能」」）。
+ * 摊开时技能那一块排在哪一区后面；标签那一排里技能那一枚同一个位置：「写作守则」（作者 10-10：「应该在写作守则的下面显示「技能」」）。
  * 这是「屏幕次序 = 送出次序」的例外，理由写在 `ForcedSkillsBlock` 上。
  */
 const SKILLS_AFTER: ContextSectionId = "rule";
 
 /**
- * 收着时那几行，技能那一行（`"skills"`）插在 `SKILLS_AFTER` 那一区后面——那一区自己没有条目、不出行，也照样排在它该在的位置。
+ * 标签那一排（`ContextChips`）里技能那一枚（`"skills"`）插在 `SKILLS_AFTER` 那一区后面——那一区自己没有条目、不出标签，也照样排在它该在的位置。
  * 没点技能就原样交回。
  */
 function withSkillsLine<T extends { id: ContextSectionId }>(summaries: T[], show: boolean): (T | "skills")[] {
@@ -5877,109 +5941,8 @@ function withSkillsLine<T extends { id: ContextSectionId }>(summaries: T[], show
 }
 
 /**
- * 收着时技能那一行：「技能（2 条）：卷纲规划、审稿」（作者 10-10 23:4x「像其他部分一样」）。长相照上面那几系的一行——表题连冒号深一档、
- * 字重加一档（作者 09-18「表题加重」那一档），名字是按钮：点了摊开整张卡、滚到技能那一块。
- *
- * 和上一轮比不打圆点：点名的技能只管这一轮，发出去就清空，没有「上一轮」可比。收着时没有添加技能那两颗：和别的部分一样，增删在摊开里做。
- */
-function ForcedSkillsSummary({ skills, onReveal }: { skills: readonly ForcedSkill[]; onReveal: () => void }) {
-  return (
-    <p data-context-summary="skills" className="text-left text-[11px] leading-5 text-[#8c7860]">
-      <span data-context-summary-label="" className="font-medium text-[#5b5047]">
-        技能（{skills.length} 条）
-      </span>
-      <span className="font-medium text-[#5b5047]">：</span>
-      {skills.map((skill, index) => (
-        <span key={skill.id} data-context-summary-item="">
-          {index > 0 && "、"}
-          <button
-            type="button"
-            // 带上「技能」两个字：一张设定卡也可能叫「审稿」，光写名字两颗按钮念出来一样。
-            aria-label={`在上下文里查看技能「${skill.name}」`}
-            onClick={onReveal}
-            className="inline-block max-w-full break-words text-left text-[#7a6a57] underline-offset-2 transition hover:text-[#8b5716] hover:underline"
-          >
-            {skill.name}
-          </button>
-        </span>
-      ))}
-    </p>
-  );
-}
-
-/**
- * 摘要里的一个名字。名字末尾的「（…）」（节拍的「（225 字）」、段的「（光标在这里）」）**连同它前面那一个字**不许拆开：名字太长折行时，
- * 括号那一截不单独落到下一行开头（作者 09-30 那一行里「（176 字）」就是这么被挤下去的）。只粘一个字，名字其余部分照常折。
- */
-function SummaryName({ title }: { title: string }) {
-  const match = /^(.*\S)(（[^（）]*）)$/su.exec(title);
-  if (match === null) return <>{title}</>;
-  const head = [...match[1]];
-  const last = head.pop() ?? "";
-  return (
-    <>
-      {head.join("")}
-      <span className="whitespace-nowrap">
-        {last}
-        {match[2]}
-      </span>
-    </>
-  );
-}
-
-/**
- * 「选区邻近」那一系在收起态里画的是**那几段的原文**（作者 09-30：「光标前后原文（5 条）：第 3 段、第 4 段、第 5 段（光标在这里）、
- * 第 6 段、第 7 段 / 改成选区邻近：显示选区文本，超过3行显示的时候截断（实际上不截断）」）——~~段号清单~~。
- *
- * - 一段一块，表题那一行在上面（同节拍进度那种列表型）；光标 / 选区落在的那一段左边一道线（`here`）。
- * - **屏幕上**每段最多 3 行（`line-clamp-3`，行尾「…」）；**实际不截**：DOM 里是整段，发出去的字（`renderContextList`）也是整段。
- * - 点那一段展开看全，再点收回（按钮，`aria-expanded`）。~~点它摊开整张卡、滚到那一条~~——摊开的面板上本来就不画这一块（作者
- *   09-19），滚过去什么都没有。
- * - 和上一轮比有没有变不打圆点：光标一挪、字一改，这几段就换，圆点会一直亮着，等于没说。
- */
-function PassageParagraphs({ entries }: { entries: ContextEntry[] }) {
-  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
-  const toggle = (id: string) =>
-    setUnfolded((held) => {
-      const next = new Set(held);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  return (
-    <>
-      {entries.map((entry) => {
-        if (entry.detail.kind !== "brief") return null;
-        const open = unfolded.has(entry.id);
-        const here = entry.detail.here === true;
-        return (
-          <span
-            key={entry.id}
-            data-context-summary-item=""
-            data-passage-here={here ? "" : undefined}
-            className={`mt-0.5 block border-l-2 pl-1.5 ${here ? "border-[#c69745]" : "border-transparent"}`}
-          >
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-label={`${open ? "收起" : "展开"} ${entry.title}`}
-              onClick={() => toggle(entry.id)}
-              className="block w-full text-left text-[#7a6a57] transition hover:text-[#5b5047]"
-            >
-              <span data-passage-text="" className={open ? "block" : "line-clamp-3"}>
-                {entry.detail.text}
-              </span>
-            </button>
-          </span>
-        );
-      })}
-    </>
-  );
-}
-
-/**
- * 折叠态上半段：每一系一行。**顺序照 `contextSections`**（送出顺序），不按清单里碰巧的次序；
- * 只列有条目的系；数的是真的会发出去的那些。
+ * 标签那一排（`ContextChips`）每一段一枚：~~折叠态上半段每一系一行~~（作者 11-14 · B）。**顺序照 `contextSections`**（送出顺序），不按清单里
+ * 碰巧的次序；只列有条目的系；数的是真的会发出去的那些。
  */
 export function sectionSummaries(
   list: ContextList,
@@ -6363,7 +6326,16 @@ function isCardPicker(section: AddSection): section is CardPicker {
  */
 type AddSection = "plan" | "outline" | "setting" | "material" | CardPicker | `skill:${SkillKind}`;
 
-function ContextPanel({ list, skills }: { list: ContextList; skills: ForcedSkillsSlot }) {
+function ContextPanel({
+  list,
+  skills,
+  onManageRules,
+}: {
+  list: ContextList;
+  skills: ForcedSkillsSlot;
+  /** 「写作守则」那一段底下那颗「管理写作守则」（作者 11-14 · B：原来在收起态那一行里）。不给就不摆。 */
+  onManageRules?: () => void;
+}) {
   const session = useSession();
   const [noting, setNoting] = useState<string | null>(null);
   const openAdd = useAddPicker(setNoting, skills);
@@ -6427,6 +6399,7 @@ function ContextPanel({ list, skills }: { list: ContextList; skills: ForcedSkill
             noting={noting}
             setNoting={setNoting}
             onAdd={openAdd}
+            onManageRules={onManageRules}
           />
           {section.id === SKILLS_AFTER && <ForcedSkillsBlock skills={skills} onAdd={(kind) => openAdd(`skill:${kind}`)} />}
         </Fragment>
@@ -6454,6 +6427,7 @@ function ContextSectionBlock({
   noting,
   setNoting,
   onAdd,
+  onManageRules,
 }: {
   section: ContextSection;
   /**
@@ -6468,12 +6442,14 @@ function ContextSectionBlock({
   noting: string | null;
   setNoting: (id: string | null) => void;
   onAdd: (section: AddSection) => void;
+  onManageRules?: () => void;
 }) {
   const session = useSession();
   const openPicker = usePicker();
 
   return (
-    <section aria-label={section.title} className="mb-4">
+    // `data-context-section`：点标签那一排里这一段那一枚，摊开后滚到这里（`NextRoundCard` 的 `reveal`）。
+    <section aria-label={section.title} data-context-section={section.id} className="mb-4">
       <SectionHeading title={section.title} hint={section.hint} />
 
       {section.id === "selection" ? (
@@ -6543,6 +6519,10 @@ function ContextSectionBlock({
           )}
           {section.id === "note" && (
             <AddButton label={CARD_PICKERS.note.button} onClick={() => onAdd("note")} />
+          )}
+          {section.id === "rule" && onManageRules !== undefined && (
+            // 可访问名照旧「管理写作守则」（原来收起态那一行里那一颗）；挪到这里以后看得见的字也写全，这张卡里按钮不少。
+            <AddButton label="管理写作守则" onClick={onManageRules} />
           )}
         </div>
       )}
@@ -8485,7 +8465,10 @@ export function WriteSurface() {
          * 仍然占据完整height，协作栏在低端居中且float」）起底栏是三页外面**唯一的一条**浮层（`CollabDock.tsx`），横向铺的就是这一列
          * （左边章树 232px、右边侧栏 316px），里面照旧 `mx-auto max-w-[760px] px-14`，和正文那一栏同宽：框的左右边正对着字的左右边。
          *
-         * **正文两处 `pb-52` 一个字没动，是量过之后决定的。** 2026-09-10 在
+         * **作者 11-14（单子 order-collab-layout-abcf · A）：输入框挪进协作栏最底下，不再浮在这一列上**，下面这一大段
+         * （横着铺在这一列、`pb-52` 为它留的那 208px）都是历史；正文两处的底边收成 `pb-16`（`PlainTextManuscript`、`PreviewManuscript`）。
+         *
+         * ~~**正文两处 `pb-52` 一个字没动，是量过之后决定的。**~~ 2026-09-10 在
          * 127.0.0.1:5174 上，窗口内高 1002、正文滚到底，量「正文最后一行的下沿」到
          * 「白药丸的上沿」：
          *
