@@ -3327,3 +3327,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - BEATRANGE（be ab4022c）：TOOLSLIM 真跑前后两遍都撞——AI 用一个换行拼两段 range_text，正文隔的是空行，被拒「范围必须在正文中恰好出现一次」，改双换行才过。修：propose_beat 的 add / set_range 共用 `_beat_range_span`，按 `_paragraph_ranges` 切段口径在正文段序列里找连续几段（首段对段尾、末段对段首、中间整段相等），段与段之间隔几个换行都认；只有空白（含全角空格）的行两边都跳过；范围按正文真实起止算（UTF-16）。两处相同 / 不止一处照旧拒「恰好出现一次」，半段照旧拒「从段首开始 / 到段尾结束」。没改、不另开：exact_text 跨段同病（跨段改走 replace_range）、split_at_text 少见、range_text 带 `[N]` 段号会拒（真跑没出现）。报告 worker-out/beatrange-be/report.md。
   - 门槛 @ab4022c control-gate PASS（ruff 0 / mypy 0 / pytest 5078 / verify 8239+1 / schema.ts 对得上 / e2e 752）。刀（be 游离树）：K1 逐字 find 12 红、K2a 只改 set_range → [add] 6 红、K2b 只改 add → [set_range] 6 红、K3 去掉「不止一处」8 红。
   - 合入：quiet-8000 14:15:57 OK；backup-books-stop-8000 before-beatrange（四本 integrity ok，ts 20261114-141617）；ff 14:16；8000 照原命令 14:16:30 起；OpenAPI 正常、GET /work 200；5174 发 /src/main.tsx；四本每个 sqlite3 quick_check ok、历史索引 8 / 8 / 9 / 22。
+- **11-15 合入 `0371562`（历史版本面板 HISTFIX）**：作者 11-14 截图「上面四个选项卡显示不全。以及「此项历史」中应该只显示当前条目发生变化的版本，不发生变化的条目直接过滤掉不显示。」+「这个「」中的时间应该能够点击……同理也要处理已经退场的条目」；看了 fe 截图后经 exp 转「c先合并。」——只合、不出包、不推。只改前端。
+  - 筛选那一行（HistoryPanel.tsx）：全部 / 删除 / 手动保存三颗不收缩，「本章 · 章名」只省略章名尾巴（title 全名），放不下整颗换第二行（作者认 hf-2）。
+  - 「此项历史」（itemTakeBack.ts `changedItemVersions`、ItemHistoryView.tsx）：不列 unchanged、最早那一份里本来没有的；照列新增 / 修改 / 删除、最早有、读不了的和它上下比不了的。一行不剩那句「历史版本中还没有这一项。」（作者认 hf-4）。顺手改两句行说明：删除那一行「此版本删除」（原来走不到）、读不了旁边那一行「无法与上一版本比较」。
+  - 设定 / 关系卡不在场时虚线框里「登场时间是「X」」/「退场时间是「Y」」的时间点能点（TensedEditor.tsx `BoundaryMoment`）：走 `session.setWorldTimeId`（同版本轴、时间轴点卡），只换正在看的那一刻、不写作品；退场那一刻仍在场 = 最后一版。
+  - 门槛 @0371562 control-gate PASS（ruff 0 / mypy 0 / pytest 5078 / verify 8253+1 / schema.ts 对得上 / e2e 757）。刀 K1–K5 + K2b 全 RED-AS-REQUIRED（fe 游离树）。
+  - 合入：只前端、不碰 backend，不停 8000；ff 00:2x；5174 发 itemTakeBack.ts 的 changedItemVersions、TensedEditor.tsx 的 BoundaryMoment；GET /work 200。exp 说后面有一单「历史改成图标栏里的一页」，历史面板这之前不再加东西。
