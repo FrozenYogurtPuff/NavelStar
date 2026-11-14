@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page, type Request, type Route } from "@playwright/test";
 import { failedShapes, watchStatusTrail } from "./lib/statusTrail";
 import { startDecideWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 采纳搬到后端 · 第 1 批（作者 11-01「按理说AI调用工具不需要走前端，你这样太耦合了」；单子 order-fe-adopt-b1，设计
@@ -56,7 +57,7 @@ const round = (page: Page, index: number): Locator => sidebar(page).locator(`art
 const cards = (page: Page, index: number): Locator => round(page, index).locator("[data-proposed-item-id] li[data-fold-block]");
 const composer = (page: Page): Locator => page.getByRole("textbox", { name: "对这一章说点什么" });
 const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
-const saveStatus = (page: Page): Locator => page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
+const saveStatus = (page: Page): Locator => page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/);
 
 type BookRow = { chapters: { id: string; title: string; text: string; beats: { id: string; title: string }[] }[] };
 async function book(world: World): Promise<BookRow> {
@@ -91,7 +92,7 @@ async function say(page: Page, words: string, answer: string | RegExp) {
 /** 站到这一章（对话钉在它上面）。删章那几条钉在「对质」上：「名册」既是章名又是第 1 章里一个节拍的名字，章树里认出两处。 */
 async function openChapter(page: Page, title: string) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await tree(page).getByText(title, { exact: true }).click();
   await expect(composer(page)).toBeVisible();
 }

@@ -1,6 +1,7 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readChapterTextFromDisk } from "./lib/db";
 import { startSampleEchoWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 按过回车以后的偏移（单子 order-fe-editor-b2 第三条；exp 11-03 审 main b0f3444 的 W3 / H3）。
@@ -34,7 +35,7 @@ const P2 = "乙段六七八九十。";
 const P3 = "丙段子丑寅卯辰巳。";
 
 const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
-const saveStatus = (page: Page): Locator => page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
+const saveStatus = (page: Page): Locator => page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/);
 const quote = (page: Page): Locator => page.locator("[data-quote-text]").filter({ visible: true }).first();
 
 async function openChapter(page: Page, title: string) {
@@ -50,7 +51,7 @@ async function savedIs(page: Page, world: World, want: string) {
 /** 空章「南市」里真按回车打三段：DOM 里是浏览器自己包的那两个 `<div>`（不是重铺过的平的样子）。 */
 async function typeThreeParagraphs(page: Page, world: World) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await openChapter(page, "南市");
   await editor(page).click();
   await editor(page).pressSequentially(P1);
@@ -142,7 +143,7 @@ test("中间夹一次多段的纯文字粘贴（⌘V）以后，选中最后一�
  */
 async function typeAroundBlankLine(page: Page, world: World) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await openChapter(page, "南市");
   await editor(page).click();
   await editor(page).pressSequentially(P1);

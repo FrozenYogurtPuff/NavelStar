@@ -24,7 +24,6 @@ test("章纲展开按钮真实 hover 可见；单编模式只换中间，两侧�
   page,
 }) => {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "大纲", exact: true }).click();
 
   const heading = page.locator('[data-chapter-heading="c2"]');
@@ -83,7 +82,6 @@ test("章纲展开按钮真实 hover 可见；单编模式只换中间，两侧�
     page.getByRole("button", { name: "展开第3章全屏编辑" }),
   ).toBeFocused();
   await page.reload();
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "大纲", exact: true }).click();
   await expect(
     page.getByRole("textbox", { name: "章纲 · 第2章 名册" }),
@@ -102,7 +100,6 @@ test("参考资料正文展开按钮与共享文档态在真浏览器中完整�
   page,
 }) => {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
   await page.getByRole("button", { name: "参考资料", exact: true }).click();
 
   const bodyGroup = page.locator('[data-material-body="m1"]');

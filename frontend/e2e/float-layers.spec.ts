@@ -5,6 +5,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
 import { openContextCard } from "./lib/contextCard";
+import { railItem } from "./lib/nav";
 
 /**
  * 浮窗压在谁上面、在谁下面（CONTROL 09-30：「浮窗是作者自己摆的，它压在页面上这些常驻的浮层上面（协作栏、live 胶囊、浮窗按钮、
@@ -126,7 +127,7 @@ async function dialogLayerOnTop(page: Page, dialog: Locator, at: Point): Promise
 
 /** 点亮 live：发一句话、放行闸（同 `live-capsule-float.spec.ts`）。亮了 = 胶囊条上出现导航（~~协作栏那张卡的抬头上~~、~~浮着的胶囊~~）。 */
 async function lightLive(page: Page, lit: World) {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   const composer = page.getByRole("textbox", { name: "对这一章说点什么" });
   await composer.fill("请分两步处理这一段");
   await page.getByRole("button", { name: "发送" }).click();
@@ -231,8 +232,7 @@ test("浮窗压在胶囊条和底部协作栏上面：↗ 和缩放角那一点�
 
 /** 作品菜单 →「项目设置」开设置框；交回那个框。 */
 async function openSettings(page: Page): Promise<Locator> {
-  await page.getByRole("button", { name: "作品菜单" }).click();
-  await page.getByRole("button", { name: "项目设置" }).click();
+  await railItem(page, "设置").click();
   const settings = page.getByRole("dialog");
   await expect(settings).toBeVisible();
   return settings;
@@ -242,15 +242,15 @@ async function openSettings(page: Page): Promise<Locator> {
 async function closeSettings(page: Page, settings: Locator) {
   await page.keyboard.press("Escape");
   await expect(settings).toBeHidden();
-  await page.getByRole("button", { name: "作品菜单" }).click();
-  await expect(page.getByRole("button", { name: "项目设置" })).toBeHidden();
+  await railItem(page, "更多").click();
+  await expect(railItem(page, "设置")).toBeHidden();
 }
 
 test("临时弹出的东西压在浮窗上：设置框、选择框（同一处）、浮窗按钮悬停出来的列表、顶栏作品菜单", async ({ page }) => {
   const world = await startSampleWorld();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   const composer = page.getByRole("textbox", { name: "对这一章说点什么" });
 
@@ -327,7 +327,7 @@ test("临时弹出的东西压在浮窗上：设置框、选择框（同一处�
   await closeSettings(page, settings);
 
   // —— 顶栏「作品菜单」（下拉菜单）：窗口挪到右上角、压着菜单弹出来的那一块（按钮本身露着），菜单开着时那一块是菜单的。——
-  const menuButton = page.getByRole("button", { name: "作品菜单" });
+  const menuButton = railItem(page, "更多");
   const buttonBox = await box(menuButton);
   const start = await box(win);
   const grip = center(await box(win.locator("[data-float-drag]")));
@@ -336,7 +336,7 @@ test("临时弹出的东西压在浮窗上：设置框、选择框（同一处�
   const cornerWin = await box(win);
   expect(cornerWin.y).toBeGreaterThan(buttonBox.y + buttonBox.height);
   await menuButton.click();
-  const menu = page.getByRole("button", { name: "项目设置" }).locator("..");
+  const menu = railItem(page, "设置").locator("..");
   await expect(menu).toBeVisible();
   const menuBox = await box(menu);
   const onMenu = { x: Math.max(menuBox.x, cornerWin.x) + 16, y: menuBox.y + menuBox.height / 2 };

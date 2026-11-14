@@ -2,6 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
 import { readChapterTextFromDisk } from "./lib/db";
+import { railItem } from "./lib/nav";
 
 /**
  * 丙 #7：**打字 → 存一份 → 再打一段不一样的字 → 还原到那一份 → 正文回到第一段**，
@@ -19,7 +20,7 @@ import { readChapterTextFromDisk } from "./lib/db";
 const CHAPTER_TITLE = "未命名";
 
 function saveStatus(page: Page) {
-  return page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
+  return page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/);
 }
 
 async function waitSaved(page: Page) {
@@ -28,7 +29,7 @@ async function waitSaved(page: Page) {
 }
 
 async function openHistory(page: Page) {
-  await page.getByRole("button", { name: "作品菜单" }).click();
+  await railItem(page, "更多").click();
   await page.getByRole("button", { name: "历史版本…" }).click();
   return page.getByRole("dialog", { name: "历史版本" });
 }

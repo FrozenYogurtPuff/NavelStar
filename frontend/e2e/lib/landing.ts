@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import { railItem } from "./nav";
 
 /**
  * 量「落到改动上」的那一套（`src/landing.ts`，作者 10-12：「diff mode里预览部分，直接移动到出现diff的部分」）。世界观那一页
@@ -76,7 +77,7 @@ export async function landed(page: Page, mark: Locator, what: string, exact = tr
 /** 创作页、第 3 章，打开那一轮（协作历史里那一条）。 */
 export async function openRound(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();

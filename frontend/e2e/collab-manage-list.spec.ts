@@ -5,6 +5,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { enterFromDirectory } from "./lib/openThread";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 协作对话管理的外层列表（EXP-BATCH19 单 37，作者 11-11：「最外层应是对话列表，包括标题是什么（默认可能是第一轮用户输入的截断）、小字是什么
@@ -115,7 +116,7 @@ test("外层列表：标题是第一句、小字是最新一句、右边轮数�
   await api(world, "PUT", "/settings/agent", { model: "p1:model-a", reasoningEffort: "medium" });
 
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("入司", { exact: true }).click();
   await expect(composer(page)).toBeVisible();
 

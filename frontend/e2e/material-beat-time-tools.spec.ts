@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /*
   H 单（作者 10-15「建议做的全做」）：AI 提议参考资料改标题 / 挪 / 删，节拍改名字 / 颜色 / 跟着正文长，时间轴新建分组 / 解散分组。真浏览器、
@@ -93,7 +94,7 @@ const card = (page: Page, kind: string): Locator => collab(page).locator(`li[dat
 
 async function openConversation(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await collab(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
 }
@@ -114,19 +115,17 @@ async function undoCard(page: Page, kind: string) {
 
 /** 资料页那一列，按先后：每一行的名字。 */
 async function materialRows(page: Page): Promise<string[]> {
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
   await page.getByRole("button", { name: "参考资料", exact: true }).click();
   return page.locator("[data-world-list] [data-material-row]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-material-row") ?? ""));
 }
 
 async function timelineRow(page: Page, id: string): Promise<Locator> {
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "时间轴", exact: true }).click();
   return page.locator(`[data-row-id="${id}"]`).first();
 }
 
 async function beatRow(page: Page, chapter: string, id: string): Promise<Locator> {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   const name = page.getByRole("complementary").first().getByText(chapter, { exact: true });
   await expect(name).toBeVisible();
   const row = page.locator(`[data-beat-row="${id}"]`).first();
@@ -293,7 +292,7 @@ for (const [index, one] of CASES.entries()) {
     await page.mouse.move(2, 2);
     await page.screenshot({ path: resolve(SHOTS, `${index + 1}-${one.kind}-${one.args["action"]}-applied.png`), animations: "disabled" });
 
-    await page.getByRole("button", { name: "创作", exact: true }).click();
+    await railItem(page, "正文").click();
     await undoCard(page, one.kind);
     await expect.poll(async () => saved(world)).toEqual(before);
   });

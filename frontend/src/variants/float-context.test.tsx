@@ -19,6 +19,7 @@ import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread } from "../test-setup";
 import type { Work } from "../types";
 import { VariantA } from "./VariantA";
+import { railButton } from "./railTestKit";
 
 /**
  * 浮窗里开着的卡进协作上下文（F5）——**屏幕上那一层**：右侧「上下文」卡里那几行长什么样、能做什么、不能做什么，以及一句话发出去
@@ -509,7 +510,7 @@ describe("笔记那一段：手动加的、浮窗开着的，一样东西一行�
 describe("故事线里选中的那个节点进「上下文」", () => {
   /** 去故事计划 → 故事线（大纲），在大纲里点进这个节点的标题。 */
   function selectInOutline(title: string) {
-    fireEvent.click(screen.getByRole("button", { name: "故事计划" }));
+    fireEvent.click(railButton("故事线"));
     const tree = screen.getByRole("tree", { name: "故事线大纲" });
     act(() => (within(tree).getByDisplayValue(title) as HTMLTextAreaElement).focus());
   }
@@ -533,7 +534,7 @@ describe("故事线里选中的那个节点进「上下文」", () => {
     expect(rowOf("plan:n6")).toBeNull();
     expect(row("plan:n5")).not.toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "创作" }));
+    fireEvent.click(railButton("正文"));
     expect(session().nodeId).toBe("n5");
     enterLiveThread();
     openCard();

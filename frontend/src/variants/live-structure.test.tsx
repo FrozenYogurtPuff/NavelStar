@@ -21,6 +21,7 @@ import { outlineLocked } from "../outline/OutlineWorkbench";
 import { VariantA } from "./VariantA";
 import { typingLockNote, workTextOf } from "./VariantAWrite";
 import { OUTLINE_LOCK_NOTE } from "./VolumesWorkbench";
+import { railButton } from "./railTestKit";
 
 /**
  * Live mode · L4：章那六类在**章树和大纲页上**画出来，期间那一片写不动。
@@ -1302,7 +1303,6 @@ describe("预览拆章 / 合章 / 节拍范围这几类时正文先不能打字�
     await at("c4");
     pick(mergeChapterItem());
     await settleWrites();
-    fireEvent.click(screen.getByRole("button", { name: "故事计划" }));
     fireEvent.click(screen.getByRole("button", { name: "大纲" }));
     const box = (label: string) => screen.getByRole("textbox", { name: `章纲 · ${label}` }) as HTMLTextAreaElement;
     const c5 = box("第5章 火班");
@@ -3198,7 +3198,7 @@ describe("画着影子的时候，整本那几个入口也写不出去", () => {
       base: { title: "入司" },
     });
 
-  const openMenu = () => fireEvent.click(screen.getByLabelText("作品菜单"));
+  const openMenu = () => fireEvent.click(railButton("更多"));
 
   // ~~「历史版本、作品包、TXT 导入：三个框一个都开不出来」~~：闸搬进框里了（见上面那段）。
   it("历史版本、作品包、TXT 导入、数据迁移：画着影子也四个框都开得出来", () => {

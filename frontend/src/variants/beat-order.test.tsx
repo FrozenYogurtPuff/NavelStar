@@ -5,6 +5,7 @@ import { narrativeIndex } from "../model";
 import { SessionProvider } from "../session";
 import type { Work } from "../types";
 import { VariantA } from "./VariantA";
+import { railButton } from "./railTestKit";
 
 /**
  * 章下节拍按正文里的次序摆（作者 2026-09-27：「章节下的节拍显示顺序调整，永远按照正文中的顺序显示，最早的文本区域显示第一个节拍，
@@ -83,7 +84,7 @@ describe("节拍的先后一律按正文（调度员 09-27）", () => {
     expect(tree).toEqual(["雨停", "未拆的信", "南市火光", "还没写的一拍"]);
 
     // 计划页上给节点挂一处正文，打开「选择对应正文位置」那棵树。
-    fireEvent.click(screen.getByRole("button", { name: "故事计划" }));
+    fireEvent.click(railButton("故事线"));
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加" }));
     fireEvent.click(screen.getByRole("button", { name: "选择对应正文位置" }));
     const dialog = screen.getByRole("dialog");

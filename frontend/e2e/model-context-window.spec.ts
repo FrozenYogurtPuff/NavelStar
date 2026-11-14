@@ -6,6 +6,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { readSettingsFile } from "./lib/settingsFile";
 import type { World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 设置 → 模型 → 一档里每个模型的「上下文窗口设置」（EXP-BATCH13 单 33 第一步，作者 11-10 批；合同 `contracts/long-chat-1.json`；
@@ -59,8 +60,7 @@ function learnTooLong(world: World, model: string, tokens: number): void {
 
 /** 作品菜单 →「项目设置」→ 左边「模型」→ 点「桩」那一档。 */
 async function openProfile(page: Page): Promise<Locator> {
-  await page.getByRole("button", { name: "作品菜单" }).click();
-  await page.getByRole("button", { name: "项目设置" }).click();
+  await railItem(page, "设置").click();
   const settings = page.getByRole("dialog", { name: "项目设置" });
   await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "模型", exact: true }).click();
   await settings.getByRole("radio", { name: "桩", exact: true }).click();

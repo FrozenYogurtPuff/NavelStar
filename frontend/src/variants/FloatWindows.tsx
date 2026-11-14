@@ -1,5 +1,6 @@
 import { deleteWithUndo } from "../history/deleteUndo";
 import {
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -9,6 +10,8 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { createPortal } from "react-dom";
+import { FloatLauncherHost, RAIL_ITEM_CLASS, RAIL_ITEM_OFF, RailItemBody } from "./IconRail";
 import { useAppearance } from "../appearance";
 import { cardGlyph, cardTitle, refKey, sameRef, type CardRef, type CardSource } from "../cardTemplates";
 import { clampFab, FAB_SIZE, useFabDrag, useViewportSize, type FabPosition } from "../fabDrag";
@@ -887,6 +890,12 @@ function FloatLauncher({
 }) {
   const appearance = useAppearance();
   const session = useSession();
+  /**
+   * 图标栏里「浮窗」那一格（作者 11-14：「浮窗不再使用圆钮，而是改动到最左侧边栏，放到最左下角」，`IconRail.tsx`）。有它时按钮画成图标栏
+   * 里的一项、列表往右弹，不浮、不能拖；悬停出列表、点开 / 收、Esc、点外面收起、键盘那几样一个不少（作者 09-29「参考 windows 的任务栏折叠」）。
+   * 没有它（单挂 `FloatWindows` 的测试）照原来浮在窗口左下角、能拖。
+   */
+  const railHost = useContext(FloatLauncherHost);
   const listId = useId();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -977,67 +986,8 @@ function FloatLauncher({
     };
   }, [open]);
 
-  return (
-    <div
-      ref={rootRef}
-      data-float-launcher=""
-      style={
-        at === null
-          ? // ~~`left: mainLeft + 24`、`bottom: calc(var(--collab-dock-space) + 24px)`~~（作者 10-11 改到窗口左下角）。
-            { left: LAUNCHER_MARGIN, bottom: LAUNCHER_MARGIN + lift }
-          : { left: at.left, top: at.top }
-      }
-      // 平时在浮窗底下；列表开着时连按钮一起抬到 `popup`，列表压着浮窗（文件头「层级」）。
-      className={`fixed ${open ? LAYER.popup : LAYER.dock}`}
-      onPointerEnter={(event) => {
-        if (event.pointerType !== "mouse") return;
-        hovering.current = true;
-        cancelClose();
-        setOpen(true);
-      }}
-      onPointerLeave={(event) => {
-        if (event.pointerType !== "mouse") return;
-        hovering.current = false;
-        cancelClose();
-        closeTimer.current = window.setTimeout(() => {
-          closeTimer.current = null;
-          setOpen(false);
-        }, LIST_CLOSE_DELAY);
-      }}
-      onFocus={() => {
-        if (quietFocus.current) return;
-        cancelClose();
-        setOpen(true);
-      }}
-      onBlur={(event) => {
-        if (event.relatedTarget instanceof Node && rootRef.current?.contains(event.relatedTarget) === true) return;
-        if (!hovering.current) setOpen(false);
-      }}
-      onMouseDown={keepFocus}
-    >
-      <button
-        ref={buttonRef}
-        type="button"
-        data-float-launcher-button=""
-        aria-label="浮窗"
-        title="浮窗（按住可以拖开）"
-        aria-expanded={open}
-        aria-controls={open ? listId : undefined}
-        {...drag}
-        style={{ touchAction: "none" }}
-        // 那一身皮和底部协作栏收起后那颗是同一份（`ACTION_FAB_CLASS`）；能拖，光标同那一颗。
-        className={`cursor-grab active:cursor-grabbing ${ACTION_FAB_CLASS}`}
-      >
-        <Glyph name="floatWindow" />
-      </button>
-      {/* 列表在按钮**后面**（DOM 里）：键盘从按钮按 Tab 下去就进列表，画出来它照样在按钮上方（`bottom-full`）。 */}
-      {open && (
-        <div
-          data-float-list-placement={`${placement.vertical} ${placement.horizontal}`}
-          className={`absolute ${placement.vertical === "above" ? "bottom-full pb-2" : "top-full pt-2"} ${
-            placement.horizontal === "start" ? "left-0" : "right-0"
-          }`}
-        >
+  // 列表那一块（两种摆法共用）：在按钮**后面**（DOM 里），键盘从按钮按 Tab 下去就进列表。
+  const listBox = (
           <div
             ref={listRef}
             id={listId}
@@ -1100,6 +1050,128 @@ function FloatLauncher({
               新建窗口
             </button>
           </div>
+  );
+  if (railHost !== null)
+    return createPortal(
+      <div
+        ref={rootRef}
+        data-float-launcher=""
+        data-float-launcher-place="rail"
+        // 列表开着时连按钮一起抬到 `popup`：列表压着浮窗（文件头「层级」）。
+        className={`relative ${open ? LAYER.popup : ""}`}
+        onPointerEnter={(event) => {
+          if (event.pointerType !== "mouse") return;
+          hovering.current = true;
+          cancelClose();
+          setOpen(true);
+        }}
+        onPointerLeave={(event) => {
+          if (event.pointerType !== "mouse") return;
+          hovering.current = false;
+          cancelClose();
+          closeTimer.current = window.setTimeout(() => {
+            closeTimer.current = null;
+            setOpen(false);
+          }, LIST_CLOSE_DELAY);
+        }}
+        onFocus={() => {
+          if (quietFocus.current) return;
+          cancelClose();
+          setOpen(true);
+        }}
+        onBlur={(event) => {
+          if (event.relatedTarget instanceof Node && rootRef.current?.contains(event.relatedTarget) === true) return;
+          if (!hovering.current) setOpen(false);
+        }}
+        onMouseDown={keepFocus}
+      >
+        <button
+          ref={buttonRef}
+          type="button"
+          data-float-launcher-button=""
+          aria-label="浮窗"
+          title="浮窗"
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          onClick={() => {
+            cancelClose();
+            setOpen((was) => !was);
+          }}
+          className={`${RAIL_ITEM_CLASS} ${RAIL_ITEM_OFF}`}
+        >
+          <RailItemBody glyph="railWindows" label="浮窗" on={false} />
+        </button>
+        {/* 往右弹、底边对齐（这一项在图标栏左下角，往上长）。 */}
+        {open && (
+          <div data-float-list-placement="beside" className="absolute bottom-0 left-full pl-2">
+            {listBox}
+          </div>
+        )}
+      </div>,
+      railHost,
+    );
+  return (
+    <div
+      ref={rootRef}
+      data-float-launcher=""
+      style={
+        at === null
+          ? // ~~`left: mainLeft + 24`、`bottom: calc(var(--collab-dock-space) + 24px)`~~（作者 10-11 改到窗口左下角）。
+            { left: LAUNCHER_MARGIN, bottom: LAUNCHER_MARGIN + lift }
+          : { left: at.left, top: at.top }
+      }
+      // 平时在浮窗底下；列表开着时连按钮一起抬到 `popup`，列表压着浮窗（文件头「层级」）。
+      className={`fixed ${open ? LAYER.popup : LAYER.dock}`}
+      onPointerEnter={(event) => {
+        if (event.pointerType !== "mouse") return;
+        hovering.current = true;
+        cancelClose();
+        setOpen(true);
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType !== "mouse") return;
+        hovering.current = false;
+        cancelClose();
+        closeTimer.current = window.setTimeout(() => {
+          closeTimer.current = null;
+          setOpen(false);
+        }, LIST_CLOSE_DELAY);
+      }}
+      onFocus={() => {
+        if (quietFocus.current) return;
+        cancelClose();
+        setOpen(true);
+      }}
+      onBlur={(event) => {
+        if (event.relatedTarget instanceof Node && rootRef.current?.contains(event.relatedTarget) === true) return;
+        if (!hovering.current) setOpen(false);
+      }}
+      onMouseDown={keepFocus}
+    >
+      <button
+        ref={buttonRef}
+        type="button"
+        data-float-launcher-button=""
+        aria-label="浮窗"
+        title="浮窗（按住可以拖开）"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        {...drag}
+        style={{ touchAction: "none" }}
+        // 那一身皮和底部协作栏收起后那颗是同一份（`ACTION_FAB_CLASS`）；能拖，光标同那一颗。
+        className={`cursor-grab active:cursor-grabbing ${ACTION_FAB_CLASS}`}
+      >
+        <Glyph name="floatWindow" />
+      </button>
+      {/* 列表画出来在按钮上方（`bottom-full`）或下方，看放不放得下。 */}
+      {open && (
+        <div
+          data-float-list-placement={`${placement.vertical} ${placement.horizontal}`}
+          className={`absolute ${placement.vertical === "above" ? "bottom-full pb-2" : "top-full pt-2"} ${
+            placement.horizontal === "start" ? "left-0" : "right-0"
+          }`}
+        >
+          {listBox}
         </div>
       )}
     </div>

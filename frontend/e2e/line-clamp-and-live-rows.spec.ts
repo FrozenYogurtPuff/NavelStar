@@ -2,6 +2,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * be 的 live 收尾报告 §4 那两条（10-05，CONTROL 定「都修」），真浏览器里量：
@@ -35,7 +36,7 @@ async function enterLive(page: Page, call: Call): Promise<World> {
   const world = await startSampleWorld();
   await proposeToolRounds(world, { threadId: `e2e-clamp-${call.tool}`, chapterId: "c3", rounds: [[call]] });
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
@@ -107,11 +108,10 @@ test.describe("line-clamp 压得住", () => {
     const world = await startSampleWorld();
     try {
       await page.goto(world.baseURL);
-      await page.getByRole("button", { name: "故事计划", exact: true }).click();
       await page.getByRole("button", { name: "时间轴", exact: true }).click();
       await page.locator('[data-row-id="t1"] button').click();
       const timeline = await sweep(page, "时间轴");
-      await page.getByRole("button", { name: "世界观", exact: true }).click();
+      await railItem(page, "设定卡").click();
       await page.locator('[data-setting-row="k1"]').click();
       const cards = await sweep(page, "世界观 · 设定卡");
       await page.getByRole("button", { name: "参考资料", exact: true }).click();

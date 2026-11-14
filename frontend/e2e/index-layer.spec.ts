@@ -1,6 +1,7 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startOrganizerWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 设置里的索引层（作者 10-26：「添加一个整理模型，在设置里需要指定。整理出来的内容用户能翻看，但是目前仅只读即可，也要显示进度」；「整理模型
@@ -76,8 +77,7 @@ async function indexedBook(world: World, provider: FakeChatProvider) {
 
 /** 作品菜单 →「项目设置」→ 左边「模型」，回「索引层」那一节。 */
 async function openIndexSection(page: Page): Promise<{ settings: Locator; section: Locator }> {
-  await page.getByRole("button", { name: "作品菜单" }).click();
-  await page.getByRole("button", { name: "项目设置" }).click();
+  await railItem(page, "设置").click();
   const settings = page.getByRole("dialog", { name: "项目设置" });
   await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "模型", exact: true }).click();
   const section = settings.locator("[data-index-layer-section]");

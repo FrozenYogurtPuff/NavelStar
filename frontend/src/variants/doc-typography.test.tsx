@@ -9,6 +9,7 @@ import { SessionProvider, useSession, type Session } from "../session";
 import { TypographyPanel } from "../TypographyPanel";
 import { VariantA } from "./VariantA";
 import { workTextOf } from "./VariantAWrite";
+import { railButton } from "./railTestKit";
 
 /**
  * 章纲 / 卷纲 / 参考资料正文的单编抬头上那颗「字」（作者 2026-10-01：「章纲卷纲、参考资料等编辑器页面也应该有工具栏上的那些
@@ -79,7 +80,7 @@ function pickSize24In(region: HTMLElement) {
 /** 回到创作页，正文编辑区的字号。 */
 function manuscriptFontSizeAfterGoingToWrite(): string {
   panelSpy.mockClear();
-  fireEvent.click(screen.getByRole("button", { name: "创作" }));
+  fireEvent.click(railButton("正文"));
   const manuscript = screen.getByRole("textbox", { name: "章节正文" });
   // 正文页那一颗也是同一个组件——两处各调一次，才算「同一颗」。
   expect(toolbarCalls().length).toBeGreaterThan(0);
@@ -144,7 +145,6 @@ describe("单编抬头上的「字」：同一个组件、同一份设置", () =
     fireEvent.click(within(toolbar).getByRole("button", { name: "排版设置" }));
     fireEvent.click(within(screen.getByRole("group", { name: "字号" })).getByRole("button", { name: "28" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "故事计划" }));
     fireEvent.click(screen.getByRole("button", { name: "大纲" }));
     fireEvent.click(screen.getByRole("button", { name: "展开第1章全屏编辑" }));
     const region = screen.getByRole("region", { name: "第1章章纲文档" });

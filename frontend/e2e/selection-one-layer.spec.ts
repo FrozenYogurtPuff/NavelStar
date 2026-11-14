@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openFloatList } from "./lib/floatList";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 正文里选中文字时，任何时刻屏幕上只有一层选区底色（作者 10-13：「现在选中文本，有两层阴影，能不能合并成一层，感觉是个 ui bug」）。
@@ -40,7 +41,7 @@ const editorOf = (page: Page, name = MAIN) => page.getByRole("textbox", { name, 
 async function openChapter(page: Page) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByText("青绫纸", { exact: true }).first().click();
   await expect(editorOf(page)).toContainText("雨落到第三更才停");
 }
@@ -310,7 +311,7 @@ test("4 · 章内查找停到一处命中：焦点在查找框里，命中由浮
 async function floatChapter(page: Page): Promise<Locator> {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.locator("[data-tree-row]").filter({ hasText: "火班" }).locator("button").first().click();
   const frames = page.locator("[data-float-window]");
   const before = await frames.count();
@@ -330,7 +331,6 @@ async function floatChapter(page: Page): Promise<Locator> {
 async function chapterOutline(page: Page): Promise<Locator> {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "大纲", exact: true }).click();
   await page.locator('[data-chapter-heading="c2"]').hover();
   await page.getByRole("button", { name: "展开第2章全屏编辑" }).click();
@@ -566,7 +566,7 @@ async function keptSelection(page: Page, night: boolean) {
     { night },
   );
   await page.reload();
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByText("青绫纸", { exact: true }).first().click();
   const editor = editorOf(page);
   await expect(editor).toContainText("雨落到第三更才停");

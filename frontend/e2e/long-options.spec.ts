@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 选项多的单选 / 多选改成能搜的下拉框（作者 10-21：「前端把选项多的单选、多选改成能搜的下拉框，这对所有字段都生效，不只这两种卡」），和期待卡、
@@ -93,7 +94,6 @@ const search = (page: Page) => list(page).getByRole("combobox");
 
 async function openOutline(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "故事线", exact: true }).click();
   await expect(page.getByRole("tree", { name: "故事线大纲" })).toBeVisible();
 }
@@ -147,7 +147,6 @@ test("期待卡那份字段表（85 个选项的单选）：节点详情里是�
 
   // 刷新还在。
   await page.reload();
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "故事线", exact: true }).click();
   await selectNode(page, "1");
   await expect(fieldGroup(page, "期待卡").getByRole("button", { name: "期待卡", exact: true })).toHaveText(/1\.5 冲突必爆/);
@@ -205,7 +204,7 @@ test("设定卡的分类字段放 15 个选项：也是能搜的下拉框；选�
   ]);
   await patch(page, world, `/card-categories/${people.id}`, { fields });
   await page.goto("/");
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   await page.locator('[data-world-list] [data-setting-row="k1"]').click();
   const main = page.locator("[data-world-main]");
   await expect(main.getByRole("combobox", { name: "阵营", exact: true })).toHaveJSProperty("tagName", "SELECT");
@@ -250,7 +249,7 @@ test("AI 照技能那份字段表建一条「期待账」线（假服务商）�
   await api("PUT", "/settings/agent", { model: "p1:model-a", reasoningEffort: "medium" });
   page.on("dialog", (dialog) => void dialog.accept());
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("建一条期待账线");
   await page.getByRole("button", { name: "发送", exact: true }).click();

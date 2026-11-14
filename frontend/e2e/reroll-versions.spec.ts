@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider, type ParallelCall } from "./lib/fakeChatProvider";
 import { startReviseWorld, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 继续抽卡的几版收进同一张卡组，横向翻「版本 1 / 2 / 3」（作者 10-28：「新版本与旧版本是并行的，而不是替代关系，改名叫版本1、版本2，取消新/旧的说法」
@@ -74,7 +75,7 @@ async function chapter3(world: World): Promise<string> {
 /** 第 1 轮：点名「浆色也对不上」，等这一轮回完，进 live。回版本 1 的 id。 */
 async function firstRound(page: Page, world: World): Promise<string> {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("改「浆色也对不上」");
   await page.getByRole("button", { name: "发送", exact: true }).click();
@@ -456,7 +457,7 @@ paced("「正在生成」只在第一个字到之前：先出字——那一块�
   // 第 1 轮：一开口就提版本 1（不说话），工具回来以后那一次照旧回「收到（model-a）」。
   provider.leadTools({ lead: "", calls: [proposeAt("call-v1", V1)] });
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("改「浆色也对不上」");
   await page.getByRole("button", { name: "发送", exact: true }).click();

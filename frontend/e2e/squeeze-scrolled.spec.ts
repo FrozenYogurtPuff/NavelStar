@@ -178,7 +178,6 @@ test("世界观换过位置：右边那一格滚下去超过一屏再挤窄 → 
   });
   expect(put.ok, `PUT 描述 → ${put.status}`).toBe(true);
   await page.goto("/");
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
   await page.getByRole("button", { name: "设定卡", exact: true }).click();
   // 换位置：交换按钮在分隔线正中，鼠标悬上去才出来。
   const b = (await line(page).boundingBox())!;

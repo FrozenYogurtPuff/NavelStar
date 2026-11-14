@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 判「改得碎不碎」的单位从一句缩到半句；括号里面不切（作者 2026-10-14：「之前说diff交错的话单独开一段：旧段红、新段绿。然后说粒度缩小到
@@ -48,7 +49,7 @@ const BRACKET = "（“你知道饺子皮先放哪一边吗？”“方案写得
 /** 同 `diff-stacked.spec.ts`：创作页上点第 3 章那根脉络、点开第 1 轮那张提议、从胶囊条上进 live mode（~~从 live 面板~~，10-15 挪到顶上）。 */
 async function enterLive(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();

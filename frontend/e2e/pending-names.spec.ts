@@ -100,6 +100,7 @@ with TestClient(create_app(package)) as client:
     items = client.get("/change-items", params={"threadId": thread}).json()
     print(json.dumps({"items": {item["payload"]["title"]: item["id"] for item in items if "title" in item["payload"]}, "node": minted("c-A")}, ensure_ascii=False))
 `;
+import { railItem } from "./lib/nav";
 
 const execFileAsync = promisify(execFile);
 
@@ -130,7 +131,7 @@ test("「过程」和提议卡指着同一轮刚提、还没应用的新节点�
   page.on("dialog", (dialog) => void dialog.accept());
 
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await sidebar(page).getByRole("button", { name: /规划第二卷的几个单元/ }).first().click();
 
   // —— 提议卡：同一轮同类两条合成一行，摊开；「第四单元」那一张「排在谁后面」写「第三单元占位」，整张没有编号。——

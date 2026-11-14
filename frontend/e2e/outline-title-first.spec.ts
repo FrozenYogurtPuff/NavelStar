@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 故事线大纲每一行：**标题先排，小标签跟在后面、靠右**（作者 10-21：「故事线节点的标题应该占满第一行，仅在确保第一行能放下的情况下，右侧再
@@ -116,7 +117,6 @@ const titleField = (page: Page, number: string) => mainLine(page).getByRole("tex
 
 async function openOutline(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "故事线", exact: true }).click();
   await expect(titleField(page, "1")).toHaveValue(MEDIUM);
 }
@@ -392,7 +392,7 @@ test("live：标题画逐字 diff 那一行、新添节点的绿影那一行，�
   });
   page.on("dialog", (dialog) => void dialog.accept());
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();

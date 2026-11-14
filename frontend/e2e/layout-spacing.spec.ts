@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 两件**只有真排版才量得出来**的事（作者 2026-09-20 提的四条里的两条）：
@@ -27,7 +28,7 @@ test.afterAll(async () => {
 
 test("侧栏章节行：章名那一格吃到的宽度，和字数右边那道空隙", async ({ page }) => {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
   const row = await page.evaluate(() => {
@@ -103,7 +104,7 @@ test("侧栏章节行：章名那一格吃到的宽度，和字数右边那道�
 
 test("正文：段与段之间，比一段之内两行之间更开", async ({ page }) => {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
 
   // 挑一章空的来写：自己铺文字，不去动样例书里已有的正文。
   await page.getByText("南市", { exact: true }).first().click();
@@ -159,7 +160,7 @@ test("正文：「字」里的段距三档——宽 > 标准 > 窄，窄也比�
     顶），只是每一档各量一次：从「字」面板上点那一档，不改设置里的字——作者就是这么点的。
   */
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByText("火班", { exact: true }).first().click();
   const editor = page.getByRole("textbox", { name: "章节正文" });
   await expect(editor).toBeVisible();
@@ -221,7 +222,7 @@ test("正文：「字」里的段距三档——宽 > 标准 > 窄，窄也比�
  */
 test("按住分割线拖：左栏、正文、右栏一起跟着动，输入框那一截跟着右栏", async ({ page }) => {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
   /** 三栏各自多宽，外加底栏那一条的左右两条边。 */
@@ -305,7 +306,7 @@ test("按住分割线拖：左栏、正文、右栏一起跟着动，输入框�
 
 test("拖动时鼠标形状对、不选中文字；松手就撤掉", async ({ page }) => {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
   const handle = page.locator("[data-resize-handle='left']");
@@ -349,7 +350,7 @@ test("拖动时鼠标形状对、不选中文字；松手就撤掉", async ({ pa
  */
 test("章名被截断时，那一行右边没有剩下的空间", async ({ page }) => {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByText("南市", { exact: true }).first().click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
@@ -430,7 +431,7 @@ test("章名被截断时，那一行右边没有剩下的空间", async ({ page 
  */
 test("章节行：↗ × 不越出自己那一行，相邻两行不重叠，选中与否行高一致", async ({ page }) => {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
   const rows = await page.evaluate(() => {
@@ -511,7 +512,7 @@ test("章节行：↗ × 不越出自己那一行，相邻两行不重叠，选�
  */
 test("字数那一格：选中不让位，hover 才让位", async ({ page }) => {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
   /**

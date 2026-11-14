@@ -22,6 +22,7 @@ import {
   IMPORT_SAFETY_NET,
   TRANSFER_TITLE,
 } from "./transfer";
+import { railButton } from "../variants/railTestKit";
 
 /**
  * 「导出 / 导入作品包」从入口点到底的验收。
@@ -234,7 +235,7 @@ function openWorld() {
 /** 从顶栏一路点到面板开着为止。 */
 async function openTransferPanel() {
   openWorld();
-  fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
+  fireEvent.click(railButton("更多"));
   fireEvent.click(screen.getByRole("button", { name: new RegExp(TRANSFER_TITLE) }));
   return await screen.findByRole("dialog", { name: TRANSFER_TITLE });
 }
@@ -259,7 +260,7 @@ describe("入口", () => {
     // 覆盖整部作品这件事，不该在任何一个高频界面上伸手就够得着。
     expect(screen.queryByText(new RegExp(TRANSFER_TITLE))).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
+    fireEvent.click(railButton("更多"));
     expect(
       screen.getByRole("button", { name: new RegExp(TRANSFER_TITLE) }),
     ).toBeInTheDocument();

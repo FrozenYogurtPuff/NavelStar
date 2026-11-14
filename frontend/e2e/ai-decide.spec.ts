@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startDecideWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * AI 照作者的话采纳 / 拒绝之前的提议（作者 2026-10-11：「ai交互应该可以调用工具放弃或采纳之前的proposal，比如用户如果说，可以，接着这个xx，
@@ -60,7 +61,7 @@ async function say(page: Page, words: string, answer: string) {
 /** 开书、到第 3 章、说第一句：那一处的卡流过来、还待处理。 */
 async function open(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await say(page, "把「被潮气浸透一角」那一句改一下", "提好了。");
   await expect(card(page).getByRole("button", { name: "应用" })).toBeVisible({ timeout: 15_000 });

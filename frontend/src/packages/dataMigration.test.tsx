@@ -22,6 +22,7 @@ import {
   summaryBooksTitle,
   UNSAVED_BEFORE_IMPORT,
 } from "./migration";
+import { railButton } from "../variants/railTestKit";
 
 /**
  * 「数据迁移」（作者 10-11）：两个入口开同一个框；导出打到导出接口、存文件；导入先摘要、点「导入」才打第二步；导入完回选书页、
@@ -172,7 +173,7 @@ async function openFromHome() {
 
 async function openFromMenu() {
   await screen.findByLabelText("设定标题");
-  fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
+  fireEvent.click(railButton("更多"));
   fireEvent.click(screen.getByRole("button", { name: `${MIGRATION_TITLE}…` }));
   return await screen.findByRole("dialog", { name: MIGRATION_TITLE });
 }
@@ -317,7 +318,7 @@ describe("导入", () => {
     const editor = await screen.findByRole("textbox", { name: "章节正文" });
     editor.textContent = `${editor.textContent ?? ""}没存上的一句`;
     fireEvent.input(editor);
-    fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
+    fireEvent.click(railButton("更多"));
     fireEvent.click(screen.getByRole("button", { name: `${MIGRATION_TITLE}…` }));
     const panel = await screen.findByRole("dialog", { name: MIGRATION_TITLE });
     fireEvent.click(await chooseFile(panel));

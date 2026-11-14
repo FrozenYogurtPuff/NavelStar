@@ -1,5 +1,6 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /*
   合成卡折着时的叠影（作者 2026-09-24：「合并状态的时候右上角可加一些堆叠效果和阴影，提示这是很多张卡片的堆叠」）。真浏览器量三件事：
@@ -38,7 +39,7 @@ async function collectionRow(page: Page, world: World) {
     ]],
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮/ }).first().click();

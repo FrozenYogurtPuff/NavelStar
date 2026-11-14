@@ -12,6 +12,7 @@ import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { PANE_RIGHT_WIDTH_VAR } from "./paneSwap";
 import { VariantA } from "./VariantA";
+import { railButton, railLabel } from "./railTestKit";
 
 /**
  * 协作栏和中间那一块交换位置（作者 2026-10-01：「移动到侧边协作栏与中心正文区域的边界线时，除了可以移动，中部再添加一个交换icon按钮，
@@ -366,7 +367,7 @@ describe("分界线上那颗交换按钮", () => {
 /** 点顶栏上那一页（同 `collab-dock.test.tsx` 的 `goToSurface`）。 */
 async function goToSurface(label: "创作" | "故事计划" | "世界观") {
   await act(async () => {
-    fireEvent.click(within(screen.getAllByRole("banner")[0]).getByRole("button", { name: label }));
+    fireEvent.click(railButton(railLabel(label)));
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }

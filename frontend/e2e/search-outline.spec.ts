@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 搜到的那句话在章纲里，点进去就落在章纲（大纲页「卷与章」那一章的章纲框），不进正文（作者 09-29 同意修）。
@@ -29,7 +30,7 @@ test("搜一个只在章纲里的词，点结果落到那一章的章纲，不�
   expect(saved.ok()).toBe(true);
 
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await page.getByRole("button", { name: /搜索全书/ }).click();
   await page.getByPlaceholder("搜正文、计划、设定、参考资料").fill(WORD);

@@ -1,5 +1,6 @@
 import { expect, test } from "./fixtures";
 import { readWorkFromDisk } from "./lib/db";
+import { railItem } from "./lib/nav";
 
 /**
  * 拿一份**没有任何章节标题**的 `我的小说.txt` 来导，那一章叫什么。
@@ -73,7 +74,7 @@ test("没有章节标题的稿子：那一章的名字就是作者选的那份�
   ]);
 
   await page.goto("/");
-  await page.getByRole("button", { name: "作品菜单" }).click();
+  await railItem(page, "更多").click();
   await page.getByRole("button", { name: "导入 TXT / Word" }).click();
   const panel = page.getByRole("dialog", { name: "导入 TXT / Word" });
 

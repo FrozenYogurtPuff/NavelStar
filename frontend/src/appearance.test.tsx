@@ -4,6 +4,7 @@ import {
   DEFAULT_APPEARANCE,
   FONTS,
   FONT_SIZES,
+  ICON_RAIL_WIDTH,
   LEFT_RANGE,
   MEASURE_WIDTH,
   MIN_VISIBLE_CENTER_WIDTH,
@@ -416,6 +417,37 @@ describe("排版与栏宽 · 跟着人走，不跟着书走", () => {
     expect(stored.rightWidthMigrated).toBe(true);
   });
 
+  /*
+    左栏缺省 232 → 240 那一次（作者 11-14 批的左侧导航，规矩同上面右栏那一条）：存着的正好是 232、又没有记号（`leftWidthMigrated`）→ 读出来 240、
+    当场写回去并记上记号；有记号的 232 照旧；别的数不动（只补记号）。两样记号各管各的：只差左栏那一个的，右栏不跟着动。
+  */
+  it("左栏缺省换成 240：存着 232 且没有记号 → 读出来 240，并当场写上记号（只换这一次）", () => {
+    const key = "navelstar.appearance.v1";
+    window.localStorage.setItem(key, JSON.stringify({ leftWidth: 232, rightWidth: 350, rightWidthMigrated: true }));
+    reloadAppearanceStore();
+    expect(getAppearance().leftWidth).toBe(240);
+    expect(getAppearance().rightWidth, "右栏那一条已经换过，不该跟着动").toBe(350);
+    const stored = JSON.parse(window.localStorage.getItem(key) as string);
+    expect(stored.leftWidth, "换完没写回去：下次开页又从 232 读起").toBe(240);
+    expect(stored.leftWidthMigrated, "换完没记记号：作者以后拖回 232 会被再改成 240").toBe(true);
+    setAppearance({ leftWidth: 232 });
+    reloadAppearanceStore();
+    expect(getAppearance().leftWidth).toBe(232);
+  });
+
+  it("左栏缺省换成 240：有记号的 232 照旧 232；没有记号、但不是 232 的照旧那个数（只补记号）", () => {
+    const key = "navelstar.appearance.v1";
+    window.localStorage.setItem(key, JSON.stringify({ leftWidth: 232, leftWidthMigrated: true, rightWidthMigrated: true }));
+    reloadAppearanceStore();
+    expect(getAppearance().leftWidth).toBe(232);
+    window.localStorage.setItem(key, JSON.stringify({ leftWidth: 300, rightWidthMigrated: true }));
+    reloadAppearanceStore();
+    expect(getAppearance().leftWidth).toBe(300);
+    const stored = JSON.parse(window.localStorage.getItem(key) as string);
+    expect(stored.leftWidth).toBe(300);
+    expect(stored.leftWidthMigrated).toBe(true);
+  });
+
   it("读回来的那一份要过筛：越界的宽度、不认识的字体，都掉回默认", () => {
     window.localStorage.setItem(
       "navelstar.appearance.v1",
@@ -587,9 +619,10 @@ describe("两栏宽度 · 上下限", () => {
     expect(fitWidths(232, 1009, 1440).right).toBe(1008);
   });
 
-  it("右栏也不超过「窗口减左栏」：这一行装不下就不给", () => {
-    // 1200 的 70% 是 840，但左栏 420 只剩 780。
-    expect(fitWidths(420, 9999, 1200)).toEqual({ left: 420, right: 780 });
+  it("右栏也不超过「窗口减图标栏、减左栏」：这一行装不下就不给", () => {
+    // 1200 的 70% 是 840，但左栏 420 ~~只剩 780~~、最左边还有一条图标栏（`ICON_RAIL_WIDTH`，作者 11-14 批的左侧导航）：只剩 1200 − 68 − 420 = 712。
+    expect(fitWidths(420, 9999, 1200)).toEqual({ left: 420, right: 1200 - ICON_RAIL_WIDTH - 420 });
+    expect(ICON_RAIL_WIDTH).toBe(68);
   });
 
   it("窗口变窄：存下的数不改，画的时候按这一刻的窗口夹回去；窗口拉回来，作者拖的那个宽度还在", () => {
@@ -605,10 +638,11 @@ describe("两栏宽度 · 上下限", () => {
     expect(tiny.right).toBe(RIGHT_RANGE.min);
   });
 
-  it("默认那两个数：左栏 232（从前写死在类里的那个）；右栏 ~~316~~ 400（作者 11-14 · A：输入框挪进协作栏，右栏跟着加宽）", () => {
+  it("默认那两个数：左栏 ~~232~~ 240（作者 11-14 批的左侧导航）；右栏 ~~316~~ 400（作者 11-14 · A：输入框挪进协作栏，右栏跟着加宽）", () => {
     // 232 / 316 从前写在 `w-[232px]` / `w-[316px]` 和底栏的 `left-[232px] right-[316px]`
-    // 上。改成可拖之后它们只是**默认值**——这一条钉住「默认没有顺手变过」。右栏 11-14 起是 400（单子 order-collab-layout-abcf）。
-    expect(DEFAULT_APPEARANCE.leftWidth).toBe(232);
+    // 上。改成可拖之后它们只是**默认值**——这一条钉住「默认没有顺手变过」。右栏 11-14 起是 400（单子 order-collab-layout-abcf），
+    // 左栏 11-14 起是 240（单子 order-left-rail：七页的列表栏同一个骨架，缺省 240）。
+    expect(DEFAULT_APPEARANCE.leftWidth).toBe(240);
     expect(DEFAULT_APPEARANCE.rightWidth).toBe(400);
   });
 });

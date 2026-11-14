@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { organizerDigest, recordAsIndexed, startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startOrganizerWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 「过程」那几步对着**真回包**画（单子 order-fe-steps-real-shape 第 3 条）：产品原样的后端（索引器调快了的那一档，样书）真跑常用的那几个读工具，「过程」里每一步
@@ -156,7 +157,7 @@ test("一轮把常用的读工具都调一遍：「过程」里每一步要画�
   provider.say("都读过了。");
 
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("把常用的读工具都调一遍");
   await page.getByRole("button", { name: "发送", exact: true }).click();

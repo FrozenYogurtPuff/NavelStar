@@ -4,6 +4,7 @@ import { expect, test as base, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { readSettingsFile } from "./lib/settingsFile";
 import { startSlowSettingsWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 对话中切换模型，这一轮用的就是屏幕上选着的那一个（作者 2026-10-15：「严格排查bug：现在对话过程中应当允许切换模型！目前偶现切换模型
@@ -62,7 +63,7 @@ async function open(page: Page, world: World, provider: FakeChatProvider): Promi
   });
   await api(world, "PUT", "/settings/agent", { model: "p1:model-a", reasoningEffort: "medium" });
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(picker(page)).toHaveValue("p1:model-a");
   await expect(effort(page)).toHaveAccessibleName("思考深度：mid");
 }

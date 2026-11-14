@@ -6,6 +6,7 @@ import { expect, test as base, type Locator, type Page, type Request } from "@pl
 import { WRITE_DELAY } from "../src/api/writeDelay";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 已采纳的卡每一类都画 ↗、看历史修改（作者 10-29：「其它卡片同理」「所以点击↗ 的时候应该跳转到当时的diff」；单子 order-fe-card-jump-diff-fix1）：
@@ -101,7 +102,7 @@ async function adopt(page: Page, world: World, provider: FakeChatProvider, tool:
   provider.parallelTools([{ id: "call_history", ...tool }], 1);
   provider.say("提了一条。");
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("改一处");
   await page.getByRole("button", { name: "发送", exact: true }).click();
@@ -111,7 +112,7 @@ async function adopt(page: Page, world: World, provider: FakeChatProvider, tool:
   await expect(card(page)).toHaveAttribute("data-settled", "adopted", { timeout: 15_000 });
   await leaveLive(page);
   // 采纳完 live 会把主界面切到那一条的正式页面：回到第 3 章，从这里点 ↗。
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 }

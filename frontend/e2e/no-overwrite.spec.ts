@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readChapterTextFromDisk } from "./lib/db";
 import { proposeToolRounds, startDecideWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * AI 改稿不盖作者后来写的字（EXP-BATCH2 单 2 · H1，单子 order-fe-h1-no-overwrite；合同 `contracts/no-overwrite.json`）。
@@ -53,7 +54,7 @@ const INSERTED = "沈砚把纸凑到灯下，又看了一遍封口。";
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
 const card = (page: Page): Locator => sidebar(page).locator('article[data-round-index="0"] [data-proposed-item-id] li[data-fold-block]').first();
 const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
-const saveStatus = (page: Page): Locator => page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
+const saveStatus = (page: Page): Locator => page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/);
 
 /**
  * AI 那一条：「替换第 2–3 段」（走产品的 `propose_text_change`，后端记下那两段原文）。同真模型先 `read_chapter` 读这一章：这一轮没读到第 2–3 段就提，
@@ -83,7 +84,7 @@ async function seed(world: World): Promise<string> {
 /** 开书、到第 3 章、从历史目录进这条对话：卡流过来（收着的卡上是理由和逐字对比，不写落点话）、还是照原样能「应用」。 */
 async function open(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   await expect(card(page)).toContainText("两段并成一段", { timeout: 30_000 });

@@ -387,7 +387,7 @@ describe("大纲 · live 的镜头", () => {
   it("只看「北衙旧案」时落点在主线：临时看主线；live 一收，回到作者选的「北衙旧案」", async () => {
     open();
     const rail = screen.getByRole("complementary", { name: "故事线" });
-    fireEvent.click(within(rail).getByRole("button", { name: /^北衙旧案\s*\d*$/ }));
+    fireEvent.click(within(rail).getByRole("button", { name: /^北衙旧案\s*\d*( 个节点)?$/ }));
     expect(within(tree()).queryByRole("region", { name: "主线" })).toBeNull();
 
     pick(moveN6());
@@ -406,7 +406,7 @@ describe("大纲 · live 的镜头", () => {
   it("只看「主线」时跨线挪到「北衙旧案」：两条线临时一起摆；目标线收着也临时摊开；live 一收回到只看主线", async () => {
     open();
     const rail = screen.getByRole("complementary", { name: "故事线" });
-    fireEvent.click(within(rail).getByRole("button", { name: /^主线\s*\d*$/ }));
+    fireEvent.click(within(rail).getByRole("button", { name: /^主线\s*\d*( 个节点)?$/ }));
     expect(within(tree()).queryByRole("region", { name: "北衙旧案" })).toBeNull();
 
     pick(moveTo("n6", { line_id: "l2", parent_id: null, after_id: "n5" }, { line_id: "l1", parent_id: null, after_id: "n3" }));
@@ -415,8 +415,8 @@ describe("大纲 · live 的镜头", () => {
     expect(moveTag("n6")).toBe("将挪到 北衙旧案 · 顶层");
     expect(order("北衙旧案")).toEqual(["n5", "+当众揭穿", "n8"]);
     // 胶囊上两条都按下（屏幕上摆着的就是这两条），「全部」没按下。
-    expect(within(rail).getByRole("button", { name: /^主线\s*\d*$/ })).toHaveAttribute("aria-pressed", "true");
-    expect(within(rail).getByRole("button", { name: /^北衙旧案\s*\d*$/ })).toHaveAttribute("aria-pressed", "true");
+    expect(within(rail).getByRole("button", { name: /^主线\s*\d*( 个节点)?$/ })).toHaveAttribute("aria-pressed", "true");
+    expect(within(rail).getByRole("button", { name: /^北衙旧案\s*\d*( 个节点)?$/ })).toHaveAttribute("aria-pressed", "true");
 
     act(() => session().liveExit());
     await waitFor(() => expect(within(tree()).queryByRole("region", { name: "北衙旧案" })).toBeNull());

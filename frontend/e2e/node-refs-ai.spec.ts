@@ -6,6 +6,7 @@ import { expect, test as base, type Page } from "@playwright/test";
 
 import { readTextRefsFromDisk } from "./lib/db";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * AI 给计划节点加一段「对应正文」（作者 10-05：问「现在ai工具支持添加、查询、修改、删除故事节点对应的正文映射吗？」→「要加上」）。
@@ -71,7 +72,7 @@ test("AI 加一段对应正文：卡上那一句 → live 里节点详情有绿�
 
   // —— 卡：标题是那个节点，badge 说「对应正文 · 新增」，那一行说的是这一段。——
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   await expect(livePanel(page).page().getByText("待处理 1 条")).toBeVisible({ timeout: 60_000 });

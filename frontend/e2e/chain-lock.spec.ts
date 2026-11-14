@@ -89,6 +89,7 @@ with TestClient(create_app(package)) as client:
     assert set(ids) == {first, second}, ids
     print(json.dumps([ids[first], ids[second]]))
 `;
+import { railItem } from "./lib/nav";
 
 const execFileAsync = promisify(execFile);
 
@@ -137,7 +138,7 @@ const card = (page: Page, itemId: string): Locator => sidebar(page).locator(`[da
 
 async function openThread(page: Page): Promise<void> {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await sidebar(page).getByRole("button", { name: /接着第1段往下写一段/ }).first().click();
 }
 

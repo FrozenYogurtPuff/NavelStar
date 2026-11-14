@@ -187,7 +187,7 @@ function defaultFab(width: number, height: number, rightInset: number): FabPosit
  * 包在三个页面外面（`VariantA`）。`body` 是协作格本身（`CollabBody`）——从外面递进来，不在这里 import：
  * `CollabBody` 住在 `VariantAWrite.tsx`，而那边要 import 这里的 `CollabPaneSlot`。
  */
-export function CollabDock({ body, children }: { body: ReactNode; children: ReactNode }) {
+export function CollabDock({ body, head, children }: { body: ReactNode; head?: ReactNode; children: ReactNode }) {
   const session = useSession();
   const appearance = useAppearance();
   const viewport = useViewportSize();
@@ -326,6 +326,15 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
       </div>
       {createPortal(
         <>
+          {/*
+            协作栏最上面那一行（作者 11-14 批的左侧导航）：live 胶囊条从拆掉的顶栏挪到这里（`VariantA` 递进来的 `head`）。画在常驻节点里，
+            同协作格、同输入框：换页不重挂。高同原来副标题那一行（`h-9`），底下一条细线。
+          */}
+          {head !== undefined && (
+            <div data-collab-head="" className="flex h-9 shrink-0 border-b border-[#ece5db]">
+              {head}
+            </div>
+          )}
           <ComposerSlotProvider
             slot={composerHost}
             floating

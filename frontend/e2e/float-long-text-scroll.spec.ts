@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
+import { railItem } from "./lib/nav";
 
 /**
  * 浮窗里的长文本框显示全、滚得到底（作者 10-10，新包实测：「浮窗内，卷纲等部分文本框的视图不能滚轮滚动且无侧边滚动条，导致显示不全」）。
@@ -83,7 +84,7 @@ async function openWrite(page: Page) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
   await page.addStyleTag({ content: FORCE_SCROLLBAR });
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 }
 

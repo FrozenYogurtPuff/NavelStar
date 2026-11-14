@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 关系卡抬头：值在箭头上就地改（作者 10-07：「删掉绿色框的部分，改为在黄色框中的部分可以点击文本修改；在无文本的时候黄色框中有淡色的
@@ -37,7 +38,7 @@ const arrowValue = (page: Page) => main(page).locator("h2 [data-relation-arrow] 
 
 async function openRel1(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   await page.locator('[data-world-list] [data-setting-row="rel1"]').click();
   await expect(main(page).locator("h2")).toBeVisible();
 }

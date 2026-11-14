@@ -1,6 +1,7 @@
 import { expect, test as base, type CDPSession, type Locator, type Page } from "@playwright/test";
 import { readChapterTextFromDisk } from "./lib/db";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 粘贴、拖放一律按纯文本插（单子 order-fe-editor-b2 第四条；exp 11-03 审 main b0f3444 的 W7 / M3）。
@@ -29,7 +30,7 @@ const test = base.extend<{ world: World }>({
 test.use({ viewport: { width: 1440, height: 900 }, permissions: ["clipboard-read", "clipboard-write"] });
 
 const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
-const saveStatus = (page: Page): Locator => page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
+const saveStatus = (page: Page): Locator => page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/);
 const PASTE = process.platform === "darwin" ? "Meta+v" : "Control+v";
 const UNDO = process.platform === "darwin" ? "Meta+z" : "Control+z";
 const HISTORY_PAUSE = 1_000;
@@ -41,7 +42,7 @@ const RICH_PLAIN = "第一段粗体字\n第二段图后";
 
 async function openEmpty(page: Page, title: string) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText(title, { exact: true }).first().click();
   await expect(editor(page)).toBeVisible();
   await editor(page).click();

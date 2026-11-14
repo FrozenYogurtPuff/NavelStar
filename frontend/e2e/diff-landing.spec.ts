@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Page } from "@playwright/test";
 import { card, landed, openRound, settle } from "./lib/landing";
 import { proposeToolRounds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 换到一条提议时，主界面落到那一条第一处改动上（作者 10-12：「diff mode里预览部分，直接移动到出现diff的部分：如参考资料中中间才出现diff，
@@ -114,7 +115,6 @@ test("参考资料单编（正文全屏）：开着全屏点那张卡，正文�
   await writeLongMaterial(world);
   await proposeToolRounds(world, { threadId: "e2e-landing-document", chapterId: "c3", rounds: [[MATERIAL_EDIT]] });
   const sidebar = await openRound(page);
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
   await page.getByRole("button", { name: "参考资料", exact: true }).click();
   await page.locator('[data-material-row="m1"]').click();
   await page.getByRole("button", { name: "展开参考资料正文全屏编辑" }).click();
@@ -127,7 +127,6 @@ test("参考资料单编（正文全屏）：开着全屏点那张卡，正文�
 
 /** 世界观页、设定卡那一段，开着 `id` 那一张卡，整栏滚到底（作者正在看卡的下面那一截）。回滚到底时的 `scrollTop`。 */
 async function worldScrolledDown(page: Page, id: string): Promise<number> {
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
   await page.getByRole("button", { name: "设定卡", exact: true }).click();
   await page.locator(`[data-world-list] [data-setting-row="${id}"]`).click();
   const scroller = page.getByTestId("world-list-scroll");
@@ -290,7 +289,7 @@ gated("生成中：落过一次以后作者接管、把改动滚出视野，后�
     */
     await page.setViewportSize({ width: 1440, height: 460 });
     await page.goto("/");
-    await page.getByRole("button", { name: "创作" }).click();
+    await railItem(page, "正文").click();
     await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("请分两步处理这一段");
     await page.getByRole("button", { name: "发送" }).click();
     await world.waitForGate!();

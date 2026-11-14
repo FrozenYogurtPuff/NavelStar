@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { disposeAllWorlds, startGatedWorld } from "./lib/world";
+import { railItem, railLabelOf } from "./lib/nav";
 
 /**
  * ~~胶囊浮起来**不许盖住三页抬头上的任何可点元素**（作者 2026-09-20 要它浮；CONTROL 裁的是「够宽就浮，窄了退回占一行」）~~——
@@ -79,7 +80,7 @@ for (const width of [1440, 1280]) {
     try {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(lit.baseURL);
-      await page.getByRole("button", { name: "创作", exact: true }).click();
+      await railItem(page, "正文").click();
       const composer = page.getByRole("textbox", { name: "对这一章说点什么" });
       await composer.fill("请分两步处理这一段");
       await page.getByRole("button", { name: "发送" }).click();
@@ -104,7 +105,7 @@ for (const width of [1440, 1280]) {
       // 亮着：三页各走一遍。
       const lightOn = new Map<string, Awaited<ReturnType<typeof headBand>>>();
       for (const surface of SURFACES) {
-        await page.getByRole("button", { name: surface.name, exact: true }).click();
+        await railItem(page, railLabelOf(surface.name)).click();
         await expect(surface.here(page)).toBeVisible();
         await expectNavOnlyInCard(page);
         const band = await headBand(page);
@@ -118,7 +119,7 @@ for (const width of [1440, 1280]) {
       await page.getByRole("button", { name: "退出 live mode" }).click();
       await expect(page.getByRole("group", { name: "live mode 导航" })).toHaveCount(0);
       for (const surface of SURFACES) {
-        await page.getByRole("button", { name: surface.name, exact: true }).click();
+        await railItem(page, railLabelOf(surface.name)).click();
         await expect(surface.here(page)).toBeVisible();
         const off = await headBand(page);
         const on = lightOn.get(surface.name) ?? [];

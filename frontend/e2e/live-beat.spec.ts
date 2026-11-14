@@ -1,5 +1,6 @@
 import { expect, test as base } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 节拍那几类的 live 预览在真浏览器里：正文里那一拍的小字标题画出来、正文滚到那一拍的开头（作者 2026-09-27：「节拍的 live mode
@@ -56,7 +57,7 @@ test("新添一拍进 live：正文里新范围开头画出一行绿标签，正
   });
 
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();

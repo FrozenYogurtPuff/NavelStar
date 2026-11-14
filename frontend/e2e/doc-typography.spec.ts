@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 章纲 / 卷纲 / 参考资料正文的单编抬头上那颗「字」（作者 2026-10-01：「章纲卷纲、参考资料等编辑器页面也应该有工具栏上的那些
@@ -39,7 +40,6 @@ async function width(target: Locator): Promise<number> {
 }
 
 async function openVolumeOutline(page: Page) {
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "大纲", exact: true }).click();
   await page.locator('[data-volume-heading="v1"]').hover();
   await page.getByRole("button", { name: "展开卷一 · 青绫卷纲全屏编辑" }).click();
@@ -59,7 +59,7 @@ async function shoot(page: Page, name: string) {
 
 test("卷纲单编里打开「字」换「宽」：编辑区那一列当场变宽，回到正文页那一列也是宽的，刷新还在", async ({ page }) => {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   const manuscript = page.getByRole("textbox", { name: "章节正文" });
   await expect(manuscript).toBeVisible();
   const manuscriptStandard = await width(manuscript);
@@ -96,7 +96,7 @@ test("卷纲单编里打开「字」换「宽」：编辑区那一列当场变�
   await shoot(page, "volume-outline-single.png");
 
   // 同一份设置：正文页那一列也是宽的。
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(manuscript).toBeVisible();
   expect(await width(manuscript)).toBe(900 - 2 * 56);
 
@@ -110,7 +110,6 @@ test("卷纲单编里打开「字」换「宽」：编辑区那一列当场变�
 
 test("章纲单编、参考资料单编的抬头上都有那颗「字」（截图）", async ({ page }) => {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "大纲", exact: true }).click();
   await page.locator('[data-chapter-heading="c2"]').hover();
   await page.getByRole("button", { name: "展开第2章全屏编辑" }).click();
@@ -122,7 +121,6 @@ test("章纲单编、参考资料单编的抬头上都有那颗「字」（截�
   await shoot(page, "chapter-outline-single.png");
   await page.getByRole("button", { name: "退出第2章全屏编辑" }).click();
 
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
   await page.getByRole("button", { name: "参考资料", exact: true }).click();
   await page.locator('[data-material-body="m1"]').hover();
   await page.getByRole("button", { name: "展开参考资料正文全屏编辑" }).click();

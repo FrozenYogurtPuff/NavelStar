@@ -1,6 +1,7 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readChapterTextFromDisk } from "./lib/db";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 屏幕上空几行，书里就存几行（单子 order-fe-editor-r 第一条；exp 11-04 审 main 355586f 的 R1）。
@@ -33,7 +34,7 @@ const LAST = "可火光已经亮了。";
 const PASTE = process.platform === "darwin" ? "Meta+v" : "Control+v";
 
 const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
-const saveStatus = (page: Page): Locator => page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
+const saveStatus = (page: Page): Locator => page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/);
 
 async function openChapter(page: Page, title: string) {
   await page.getByRole("complementary").first().getByText(title, { exact: true }).first().click();
@@ -42,7 +43,7 @@ async function openChapter(page: Page, title: string) {
 
 async function openWriting(page: Page, title: string) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await openChapter(page, title);
 }
 

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
+import { railItem } from "./lib/nav";
 
 /**
  * TXT / Word 导入以后章的先后和预览一样（EXP-BATCH3 单 8 · T2，作者 11-06 定 TXT PLAN「甲甲甲」；合同 `contracts/txt-import-placement.json`）。
@@ -80,7 +81,7 @@ async function drawnOrder(tree: Locator): Promise<Row[]> {
 
 async function openImport(page: Page, manuscript: string, name: string): Promise<Locator> {
   await page.goto("/");
-  await page.getByRole("button", { name: "作品菜单" }).click();
+  await railItem(page, "更多").click();
   await page.getByRole("button", { name: "导入 TXT / Word" }).click();
   const panel = page.getByRole("dialog", { name: "导入 TXT / Word" });
   await panel.getByLabel("要导入的 TXT 或 Word 文件").setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(manuscript, "utf-8") });

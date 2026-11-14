@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readChapterTextFromDisk } from "./lib/db";
 import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 协作栏和中间那一块交换位置（作者 2026-10-01：「移动到侧边协作栏与中心正文区域的边界线时，除了可以移动，中部再添加一个交换icon按钮，
@@ -124,7 +125,7 @@ async function composerBar(page: Page): Promise<{ box: Box; oneLine: boolean }> 
 }
 
 function saveStatus(page: Page) {
-  return page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
+  return page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/);
 }
 
 test("创作页：指到分界线出交换按钮，点了协作栏换到中间、正文换到右边；照常打字存盘；拖线、刷新、同一颗换回来；键盘回车也能换", async ({
@@ -133,7 +134,7 @@ test("创作页：指到分界线出交换按钮，点了协作栏换到中间�
 }) => {
   await mkdir(SHOTS, { recursive: true });
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const manuscript = page.getByRole("textbox", { name: "章节正文" });
   await expect(manuscript).toBeVisible();
@@ -258,7 +259,7 @@ test("创作页：指到分界线出交换按钮，点了协作栏换到中间�
 test("故事计划页：换过去，各视图自己的左栏留在最左边，协作栏在中间，主体在右边、是换过时那一个宽；故事线那一格不横滚、详情整张看得见", async ({ page }) => {
   await mkdir(SHOTS, { recursive: true });
   await page.goto("/");
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
+  await railItem(page, "故事线").click();
   const lines = page.getByRole("complementary", { name: "故事线" });
   await expect(lines).toBeVisible();
 
@@ -316,7 +317,7 @@ test("故事计划页：换过去，各视图自己的左栏留在最左边，�
 test("世界观页：换过去，清单留在最左边，协作栏在中间，设定卡在右边看得见、点得到", async ({ page }) => {
   await mkdir(SHOTS, { recursive: true });
   await page.goto("/");
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   const card = page.locator("[data-world-main]");
   await expect(card).toBeVisible();
 
@@ -363,7 +364,7 @@ test("协作栏换到中间照常用：进一段对话、展开提议卡、滚�
     window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ panesSwapped: true })),
   );
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
@@ -417,7 +418,7 @@ test("协作栏换到中间照常用：进一段对话、展开提议卡、滚�
 test("右栏拖到 70% 停住；中间那一格挤小了糊上、点不动、内容还在；拉回来能打字；换过位置协作栏被挤同样糊上", async ({ page, world }) => {
   await mkdir(SHOTS, { recursive: true });
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const manuscript = page.getByRole("textbox", { name: "章节正文" });
   await expect(manuscript).toBeVisible();
@@ -548,7 +549,7 @@ test("按住线中间那颗交换按钮左右拖 = 拖线：宽度跟手、按�
 }) => {
   await mkdir(SHOTS, { recursive: true });
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   expect(Math.round((await box(collab(page))).width)).toBe(DEFAULT_RIGHT);

@@ -6,6 +6,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { readSettingsFile } from "./lib/settingsFile";
 import type { World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 服务商档案的「协议」——真后端那一头（作者 2026-10-05：「需要支持 anthropic 格式的 api，在编辑 provider 的时候加个
@@ -55,8 +56,7 @@ function onDisk(world: World, id: string): StoredProfile {
 
 /** 作品菜单 →「项目设置」→ 左边「模型」。 */
 async function openModelSettings(page: Page): Promise<Locator> {
-  await page.getByRole("button", { name: "作品菜单" }).click();
-  await page.getByRole("button", { name: "项目设置" }).click();
+  await railItem(page, "设置").click();
   const settings = page.getByRole("dialog", { name: "项目设置" });
   await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "模型", exact: true }).click();
   return settings;

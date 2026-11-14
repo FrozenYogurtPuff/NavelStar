@@ -6,6 +6,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
 import { openContextCard } from "./lib/contextCard";
+import { railItem } from "./lib/nav";
 
 /**
  * 矮浮窗里的目录（C3 浮窗那一单量到的：作者 10-10「浮窗现在最后一行显示不全」，CONTROL 定修）。
@@ -46,7 +47,7 @@ test.afterAll(async () => {
 async function openWrite(page: Page) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 }
 

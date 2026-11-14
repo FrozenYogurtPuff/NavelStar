@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Page } from "@playwright/test";
 import { startCarousel4World, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /*
   live mode 不再自动跳（作者 2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条。」）。
@@ -91,7 +92,7 @@ const counts = (page: Page) => page.evaluate(() => (window as unknown as { __cou
 
 async function send(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作" }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("请把第三章这四处改一改");
   await page.getByRole("button", { name: "发送" }).click();
 }

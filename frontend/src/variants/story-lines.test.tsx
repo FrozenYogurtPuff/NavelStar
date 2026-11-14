@@ -143,12 +143,15 @@ const capsuleRow = (): HTMLElement => {
 const capsules = () =>
   within(capsuleRow()).getAllByRole("button") as HTMLButtonElement[];
 
-/** 胶囊的名字后面跟着这条线有几个节点（「主线6」），按名字开头认。 */
+/**
+ * 那一行的名字后面跟着这条线有几个节点（~~「主线6」~~ → 「主线6 个节点」：作者 11-14 批的左侧导航，列表行右边写「N 个节点」；「全部」那一行还是
+ * 只有数），按名字开头认。
+ */
 const capsule = (name: string) =>
-  within(capsuleRow()).getByRole("button", { name: new RegExp(`^${name}\\d*$`) });
+  within(capsuleRow()).getByRole("button", { name: new RegExp(`^${name}\\d*( 个节点)?$`) });
 
-/** 胶囊上印的线名（去掉后面那个数）。 */
-const capsuleName = (button: HTMLElement) => (button.textContent ?? "").replace(/\d+$/, "");
+/** 那一行印的线名（去掉后面那个数、「个节点」）。 */
+const capsuleName = (button: HTMLElement) => (button.textContent ?? "").replace(/\d+( 个节点)?$/, "");
 
 /** 大纲里这条线那一段的段头（那颗 × 就长在它上面）。 */
 const lineDelete = (title: string) =>

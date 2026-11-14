@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { readChapterPlacesFromDisk, readVolumesFromDisk } from "./lib/db";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 删卷（作者 2026-09-30：「参考侧边栏删除章节的方式，添加删除卷。鼠标hover到卷上的时候，↗ 旁边也出现一个 x，点击后可以删除卷。
@@ -23,7 +24,7 @@ test.afterAll(async () => {
 
 async function openWrite(page: Page, world: World) {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 }
 

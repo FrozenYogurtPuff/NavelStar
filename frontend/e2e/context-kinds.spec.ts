@@ -5,6 +5,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startGatedWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
 import { openContextCard as openCard } from "./lib/contextCard";
+import { railItem } from "./lib/nav";
 
 /**
  * 上下文补齐浮窗能开的每一类（作者 09-30：「笔记可以被当作上下文的一部分……侧边协作栏的上下文 section 中应该能显示并调整笔记选取……
@@ -114,7 +115,7 @@ test("上下文：「＋ 添加」挑一张笔记和一个时间点，各在自�
   await page.setViewportSize({ width: 1440, height: 1000 });
   await seedNotes(page);
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await page.waitForLoadState("networkidle");
   await openContextCard(page);

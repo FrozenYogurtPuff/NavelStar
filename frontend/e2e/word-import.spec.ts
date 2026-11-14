@@ -3,6 +3,7 @@ import path from "node:path";
 import { expect, test } from "./fixtures";
 import { readWorkFromDisk } from "./lib/db";
 import { REPO_ROOT } from "./lib/paths";
+import { railItem } from "./lib/nav";
 
 /**
  * 从 Word 导入，真浏览器 + 真后端走一遍（作者 2026-09-29：「做一个从word文档导入的功能，解析方案可以和txt保持类似」）。
@@ -19,7 +20,7 @@ const SAMPLE_DOCX = path.join(REPO_ROOT, "backend/tests/fixtures/word/sample.doc
 
 test("选一份 docx：预览认出卷和章，导进来之后章在目录里", async ({ page, world }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "作品菜单" }).click();
+  await railItem(page, "更多").click();
   await page.getByRole("button", { name: "导入 TXT / Word" }).click();
   const panel = page.getByRole("dialog", { name: "导入 TXT / Word" });
 

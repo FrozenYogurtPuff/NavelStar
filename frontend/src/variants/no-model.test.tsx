@@ -6,6 +6,7 @@ import { MANUSCRIPT_EXPORT_ACTION } from "../manuscriptExport";
 import { SessionProvider } from "../session";
 import { TXT_CHOOSE_LABEL, TXT_IMPORT_ACTION } from "../txtImport";
 import { VariantA } from "./VariantA";
+import { railButton } from "./railTestKit";
 
 /**
  * **没配生成模型的时候，除了对话那一格，别的都照常。**
@@ -138,7 +139,7 @@ async function openWriteWithoutModel(): Promise<Call[]> {
 }
 
 function openWorkMenu() {
-  fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
+  fireEvent.click(railButton("更多"));
 }
 
 describe("没配生成模型：除了对话那一格，四样照常能用", () => {

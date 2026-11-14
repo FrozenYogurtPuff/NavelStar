@@ -1,6 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 锁定（作者 10-21）的后端，在真后端上看一遍：「落锁后ai工具将在这些内容上面只读……并且ai工具在这些修改上的尝试都会回报错误。」
@@ -69,7 +70,7 @@ test("锁了第 3 章，AI 提议改它的章名：这一轮照常收尾，书�
   );
 
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("把这一章的章名改得醒目一点");
   await page.getByRole("button", { name: "发送", exact: true }).click();

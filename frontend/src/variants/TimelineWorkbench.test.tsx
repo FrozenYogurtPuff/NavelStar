@@ -7,6 +7,7 @@ import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { rowHalf } from "./TimelineWorkbench";
 import { NO_TIME_POINTS_YET, TIMELINE_EMPTY_DETAIL } from "./Onboarding";
 import { VariantA } from "./VariantA";
+import { railButton } from "./railTestKit";
 
 afterEach(restoreScrollProbe);
 
@@ -688,7 +689,7 @@ describe("timeline dragging", () => {
 
     // 第三章「未拆的信」这一节拍标的是三年前；它现在是最晚的时刻，
     // 徽章仍应报出同一个名字——页面顺序与解析结果是同一份数据。
-    fireEvent.click(screen.getByRole("button", { name: "创作" }));
+    fireEvent.click(railButton("正文"));
     // 作品打开时停在第一章，而这一节拍在第三章——先走过去。
     // 「·」开头的那一个才是结构树里的章行；页边面板也提到这一章。章名前面
     // 还有一个单独的章编号。

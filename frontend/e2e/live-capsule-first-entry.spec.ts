@@ -2,6 +2,7 @@ import { expect, test as base, type Page } from "@playwright/test";
 import { proposeTextRounds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
 import { previewJumps } from "./lib/cardJump";
 import { enterFromDirectory } from "./lib/openThread";
+import { railItem } from "./lib/nav";
 
 /*
   第一次进入 live mode，胶囊停在第一条上要有批阅按钮（作者 2026-09-24：「第一次进入livemode的时候，第一条的胶囊上经常没有决策
@@ -37,7 +38,7 @@ const C = { exact: "南市方向有火光", text: "南边坊里有火光" };
 const HEAD = "第3章 青绫纸";
 
 async function openConversation(page: Page) {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   // 重开页面以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
@@ -110,7 +111,7 @@ test("e · 第一条那一轮切到「过程」（卡卸掉了）：从胶囊条
 
 gated("d · AI 流式提出第一条，live 开着，自动进入预览", async ({ page, world }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作" }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("请分两步处理这一段");
   await page.getByRole("button", { name: "发送" }).click();
   try {

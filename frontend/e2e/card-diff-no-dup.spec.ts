@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /*
   live 预览设定卡时，改了的那一格只画 diff，原来的控件不再重复画（作者 10-15）：
@@ -61,7 +62,7 @@ async function propose(world: World, threadId: string, args: Record<string, unkn
 /** 到第 3 章、从历史目录进这段对话，在胶囊条上进 live；live 跳到世界观页那张卡。 */
 async function enterLive(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await page.getByRole("complementary", { name: "统一侧边栏" }).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const bar = page.locator("[data-live-bar]");
@@ -245,7 +246,7 @@ test("描述文本框：内容长时高到窗口高的六成（900 → 540，700
   const long = Array.from({ length: 40 }, (_, at) => `第 ${at + 1} 行：沈砚在巡夜司的第 ${at + 1} 件事。`).join("\n");
   await api(page, world, "PUT", "/cards/concept/k1/text", { timePointId: null, text: long });
   await page.goto("/");
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   await page.locator('[data-world-list] [data-setting-row="k1"]').click();
   const rail = main(page).getByRole("group", { name: "版本轴" });
   await rail.getByRole("button", { name: /^查看 初始/ }).click();

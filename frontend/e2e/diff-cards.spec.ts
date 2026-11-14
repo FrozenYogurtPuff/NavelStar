@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 协作栏改动卡也按句判（CONTROL 10-07，接作者那一句：「只有一小块改得很碎 可以这一小块（如当前句）先红后绿。」）。
@@ -47,7 +48,7 @@ const AFTER = LONG.replace("下去", "退下").replace(DRIP[0], DRIP[1]);
 /** 侧栏里那一轮的那张卡，展开。 */
 async function openCard(page: Page): Promise<Locator> {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();

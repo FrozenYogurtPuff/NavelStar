@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 「搜索全书」上印的 ⌘K、搜索框角上印的 Esc，真按键（作者 09-29 同意修）。
@@ -27,7 +28,7 @@ const editor = (page: Page) => page.getByRole("textbox", { name: "章节正文" 
 
 async function openWrite(page: Page) {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(editor(page)).toBeVisible();
   await expect(editor(page)).not.toHaveText("");
 }

@@ -44,7 +44,7 @@ import { ProposedCard } from "./ProposedCard";
 import { firstLiveMark, useLandOnReveal } from "../landing";
 import { useSession } from "../session";
 import { OutlineWorkbench } from "../outline/OutlineWorkbench";
-import type { Concept, Material, PlanPane, Relation, Surface, Work, WorldPane } from "../types";
+import type { Concept, Material, Relation, Work } from "../types";
 import { Glyph, Rule, TinyButton } from "../ui";
 import { LockToggle, lockLookOf } from "./LockToggle";
 import { ChronologySurface } from "./ChronologyWorkbench";
@@ -87,9 +87,11 @@ import {
   LiveDeckHost,
 } from "./VariantAWrite";
 import { SidebarBanner, UnifiedSidebar } from "./UnifiedSidebar";
-import { centerPaneStyle, PANE_RIGHT_WIDTH_VAR, swapCellStyle, swapPlaceStyle, swapRowStyle, swapThroughStyle } from "./paneSwap";
+import { centerPaneStyle, swapCellStyle, swapPlaceStyle, swapRowStyle, swapThroughStyle } from "./paneSwap";
 import { usePanesSwapped } from "../appearance";
-import { LeftRail, LeftRailHandleHost, RAIL_SCROLL_END } from "./LeftRail";
+import { LeftRail, LeftRailHandleHost, ListColumn, RAIL_SCROLL_END, useRailInListColumn } from "./LeftRail";
+import { FloatLauncherHost, IconRail } from "./IconRail";
+import { ListAction, ListHead, ListSearch, ListSegments } from "./ListSkeleton";
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
 import { SqueezeNotices } from "./SqueezeNotice";
 import { DOCUMENT_MIN_WIDTH, PANE_FIT_CLASS, planPaneMinWidth, WORLD_OVERVIEW_MIN_WIDTH } from "./paneFit";
@@ -285,66 +287,27 @@ function SidebarRowButton({
   );
 }
 
-/**
- * 故事计划下面的四格版图。
- *
- * **名字是作者给的，id 一个字没动**（作者 2026-09-07：「故事线（原节点树改名）、
- * 大纲（原卷与章）、时间轴、时序图」）。id 牵着会话状态、跳转（`search.ts` 的
- * `openOutlineAt` 那一路）和一堆测试，改名只该改屏幕上那几个字。
- *
- * 顺序也是作者给的：时间轴排在时序图前面，和原来那一排不一样。
- *
- * 不带图标：原来在侧栏那一排竖着的行里，只有「时间轴」挂了一个钟——四格并排成一
- * 行之后，一个有三个没有反而看着像它是另一类东西。
- */
-const PLAN_PANES: { id: PlanPane; label: string }[] = [
-  { id: "tree", label: "故事线" },
-  { id: "volumes", label: "大纲" },
-  { id: "timeline", label: "时间轴" },
-  { id: "chronology", label: "时序图" },
-];
-
-/** 世界观下面的两格。同上：只改 label，`setting` / `material` 原样。 */
-const WORLD_PANES: { id: WorldPane; label: string }[] = [
-  { id: "setting", label: "设定卡" },
-  { id: "material", label: "参考资料" },
-];
+/*
+  ~~故事计划下面的四格版图（`PLAN_PANES`）、世界观下面的两格（`WORLD_PANES`）、顶栏下面那一排二级项（`surfacePanes`）~~——作者 11-14 批的
+  左侧导航把它们并进最左边的图标栏（`IconRail.tsx` 的 `RAIL_GROUPS`）：「故事大纲下面的四个子项目、世界观的两个子项目都合并到最左侧栏里，
+  可以把这两个原本的母标题改为分割线+类别说明」。名字和先后照旧（作者 2026-09-07 给的：故事线、大纲、时间轴、时序图；设定卡、参考资料），
+  id 一个字没动（牵着会话状态、跳转和一堆测试）。
+*/
 
 /**
- * 顶栏那一排下面的二级项：当前这一页的版图。
- *
- * **只出现当前这一页的那一组。** 三页的二级项同框，作者按下去会跳页，而这一排
- * 说的是「这一页里看哪一格」——两件事挤在一行，屏幕上就没有一个地方还说得清
- * 「我现在在哪儿」。创作页没有版图，这一行整条不出现。
- *
- * **不带条数。** 原来那两颗设定/资料按钮上挂着数：设定那个是全书的，资料那个
- * 是**跟着左边搜索框变的命中条数**。两个数并排摆到顶栏上，后者会被读成「全书
- * 有这么多份资料」——一个在作者删掉搜索词之后就会变的数。宁可不带。
+ * ~~顶栏~~：作者 11-14 拆了（见下面 `return` 上面那一段），剩下图标栏、几张框、几条横幅和退出那一套。名字照旧叫 `TopBar`
+ * 不改：一路上的注释、报告都这样叫它。
  */
-function surfacePanes(
-  session: ReturnType<typeof useSession>,
-): { key: string; label: string; active: boolean; go: () => void }[] {
-  if (session.surface === "plan")
-    return PLAN_PANES.map((pane) => ({
-      key: pane.id,
-      label: pane.label,
-      active: session.planPane === pane.id,
-      go: () => session.setPlanPane(pane.id),
-    }));
-  if (session.surface === "world")
-    return WORLD_PANES.map((pane) => ({
-      key: pane.id,
-      label: pane.label,
-      active: session.worldPane === pane.id,
-      go: () => session.setWorldPane(pane.id),
-    }));
-  return [];
-}
-
-function TopBar() {
+function TopBar({
+  floatSlot,
+  noticeHost,
+}: {
+  /** 图标栏里「浮窗」那一项的挂点（交给 `IconRail`，`FloatWindows` 的按钮 portal 进去）。 */
+  floatSlot: (node: HTMLElement | null) => void;
+  /** 主区最上面那一格：几条横幅 portal 到这里（原来画在顶栏底下）。 */
+  noticeHost: HTMLElement | null;
+}) {
   const session = useSession();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const panes = surfacePanes(session);
   /**
    * 历史版本面板开着没有。**这一格在 session 上，不在这里**：作品菜单里那一项之外，
    * 正文上头那条按钮条也有一颗「查看历史版本」，两处隔着整棵组件树。各存各的话，
@@ -427,7 +390,6 @@ function TopBar() {
     exitWork?.();
   }, [exiting, session.saveStatus, retryable, exitWork]);
   const beginExit = () => {
-    setMenuOpen(false);
     setExitBlocked(false);
     exitWaitedRef.current = false;
     session.flushAllWrites();
@@ -680,238 +642,24 @@ function TopBar() {
     session.openWritingAt({ chapterId: fresh.id, beatId: null });
   }, [chaptersBeforeTxt, session]);
 
-  const nav: { id: Surface; label: string; icon: string }[] = [
-    { id: "write", label: "创作", icon: "write" },
-    { id: "plan", label: "故事计划", icon: "plan" },
-    { id: "world", label: "世界观", icon: "world" },
-  ];
-  return (
-    <header className="shrink-0 border-b border-[#d8cfc4] bg-[#fbfaf7]">
-      {/*
-        三列网格，不是 `justify-between`。
-        `justify-between` 把三个孩子摊到两端加中间，中间那一块落在**正中**的前提是
-        左右两块等宽——这里左边是书名 + 包名，右边只有一颗存盘点加一颗菜单，左边宽得多，
-        于是页签那一栏一直偏右。作者 2026-09-09 实测：「怎么感觉不居中了」。
-        两侧各占一个 `1fr`、中间按内容宽，页签那一栏就钉在容器正中，和两侧多宽无关。
-
-        用 `1fr` 不用 `minmax(0,1fr)`：`1fr` 的下限是内容宽，作品名长到撑破时它把页签
-        挤开，不会把书名截断。**截书名比页签偏一点贵**——书名是作者自己起的字。
-      */}
-      <div className="grid h-[68px] grid-cols-[1fr_auto_1fr] items-center px-6">
-        <div className="flex items-center gap-3">
-          {/*
-            ~~左边那一格是个装饰：深底方块里一个 ▥（`book`）。~~ 作者 2026-09-14：「TopBar 左侧那个
-            图标删掉，换成一个退出按钮（← 一类的图标），点了回到书架。」
-
-            走的是~~作品菜单里「退出作品」~~那一条 `beginExit`：先把合并器推出去，等保存落了地才走，
-            保存失败就停在这本书里（理由写在 `beginExit` 上面）。另写一条直接 `exitWork()` 的路，就是
-            带着没存上的字退出。~~菜单里那一项没撤——作者只说换掉这个图标。~~ 作者 2026-09-14 又把菜单
-            里那一项删了：「「回到书架」按钮就是它的唯一入口」。
-
-            ~~白底带框的方块~~ 作者同一天：「去掉边框，和头栏融为一体（悬停可以有轻微反馈，但静止时不要
-            框）」——静止时没有框、没有底、没有阴影，悬停铺一层页签那一条的浅底。
-
-            可访问名是「回到书架」。~~不是 `EXIT_ACTION`：两处同名……~~ 菜单那一项撤了之后不再撞名；名字
-            留着，它说的是按下去去哪儿。`exitWork` 是 `null`（外面没挂书架，比如单独挂 `VariantA` 的测试）
-            时没有地方可回，这一格不画。
-          */}
-          {exitWork !== null && (
-            <button
-              type="button"
-              aria-label="回到书架"
-              title="退出作品，回到书架"
-              onClick={beginExit}
-              className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-[18px] text-[#5c554e] transition hover:bg-[#f0ece6] hover:text-[#172c2a]"
-            >
-              <Glyph name="back" />
-            </button>
-          )}
-          {/* 书名点一下就能改（AC2）。**常驻**——岔路 C-甲 点名要避开的洞
-              就是「起名只在向导里，非空包改不了名」。空包的结构树里摆的是同
-              一个控件，不是它的复制品。
-
-              ~~书名底下那一行包名（`xxx.navelstar`）~~ 作者 2026-09-14 点名删掉，书名同时放大、
-              垂直居中。从前那一行不能删的理由是「它撑着左块的下半截」——现在左块只剩一行，外层
-              `items-center` 把它摆在 68px 的正中，那条理由跟着没了。 */}
-          <WorkTitleField className="font-serif text-[22px] font-semibold leading-tight tracking-tight text-[#273331]" inputClassName="w-[260px] border-b border-[#c9bcae] font-serif text-[22px] font-semibold leading-tight tracking-tight text-[#273331]" />
-        </div>
-        <nav className="flex items-center gap-1 rounded-xl bg-[#f0ece6] p-1">
-          {nav.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => session.setSurface(item.id)}
-              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-[14px] font-medium transition ${
-                session.surface === item.id
-                  ? "bg-white text-[#172c2a] shadow-sm"
-                  : "text-[#887e74] hover:text-[#384540]"
-              }`}
-            >
-              <Glyph name={item.icon} className="text-[16px]" />
-              {item.label}
-            </button>
-          ))}
-        </nav>
-        {/* 第三列，靠右收边：网格项默认拉伸满格，不收的话存盘点会飘到右列的左端。 */}
-        <div className="flex items-center gap-3 justify-self-end text-[13px] text-[#8d8277]">
-          <SaveDot />
-          <div className="relative">
-            <TinyButton aria-label="作品菜单" aria-expanded={menuOpen} className="border border-[#d8cfc4] bg-white text-[#5c554e]" onClick={() => setMenuOpen(!menuOpen)}>
-              <Glyph name="more" />
-            </TinyButton>
-            {menuOpen && (
-              <div className={`absolute right-0 top-9 ${LAYER.popup} w-52 rounded-xl border border-[#d8cfc4] bg-white p-1.5 text-[#4d4742] shadow-xl`}>
-                {/* 作品级的唯一入口（design 6.1）。**不出现在世界观页面内**——
-                    那里是设定卡与关系卡的版本轴，两者不同框。 */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    // ~~画着影子的时候不开（L8）……闸放在开框之前——框都不该出来。~~ 理由没变：这几颗换掉的是**整部作品**，
-                    // 而 live 手上那一条提议指着的是这一份里的某个 id，换完之后它指向何处说不准，屏幕上还画着它的红绿。变的是闸
-                    // 的位置（作者 10-14：「为什么现在点数据迁移毫无反应」——框不开、一个字不说，连导出、翻历史这些只读的也一起
-                    // 挡了）。CONTROL 定：**框照开，只读的照常用，只有换掉 / 追加作品的那一步按不下去，旁边写明为什么**——闸搬
-                    // 进四个框里各自那一步（`liveLocked`，按下那一刻再问一次），这里不拦。
-                    setVersionsOpen(true);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
-                >
-                  <Glyph name="file" />历史版本…
-                </button>
-                {/* 摆在「历史版本…」**紧挨着**，同一组里：两颗按钮换掉的都是整部作品，
-                    而这一颗的撤销路正是上一颗那个面板。菜单本身就是那道距离——覆盖整部
-                    作品这种事不该在任何一个作者每天要点几十次的地方伸手就够得着，它躲在
-                    一个菜单、一个对话框、一次选文件、一次确认后面。 */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    // ~~`if (session.liveLocked) return;`~~ 框照开，闸在框里导入 / 切换 / 新建那几步（见「历史版本…」那一颗）。
-                    setTransferOpen(true);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
-                >
-                  <Glyph name="export" />{TRANSFER_TITLE}…
-                </button>
-                <Rule className="my-1" />
-                {/* 和上面那颗「作品包」隔着一条分隔线：作品包是**覆盖**，这一颗是
-                    **追加**。同一个菜单里两件相反的事，摆在一组里迟早有人按错。
-                    措辞、判断、失败怎么说都在 `txtImport.ts`。 */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    // ~~`if (session.liveLocked) return;`~~ 框照开，闸在框里最后那一颗「导入」（见「历史版本…」那一颗）。
-                    setTxtOpen(true);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
-                >
-                  <Glyph name="import" />{TXT_IMPORT_ACTION}
-                </button>
-                {/* 整书是**交出去给人读的那一份** `.txt`：只有作品名、卷名、章名
-                    和正文。它和上面那颗「作品包」不是一件事，所以两颗都在——把
-                    `.zip` 当成「导出整书」，作者会把一个别人打不开的文件发出去；把
-                    `.txt` 当成备份，卡、计划、历史就全丢了。措辞见
-                    `manuscriptExport.ts` 开头那段。 */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    void runManuscriptExport();
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
-                >
-                  <Glyph name="export" />{MANUSCRIPT_EXPORT_ACTION}
-                </button>
-                <Rule className="my-1" />
-                {/* **开框时不收菜单。** 收了这一项就跟着卸载，关框时焦点没有能还回去的
-                    地方（`SettingsModal` 那道 `isConnected` 会拦下来，焦点掉回 `<body>`，
-                    只有键盘的作者得从整页第一个控件重新数）。菜单 `LAYER.popup`、遮罩 `LAYER.modal`，框开着
-                    的时候它本来就在遮罩底下；关掉之后作者回到的正是他点下去的那一行。
-                    `focus()` 一句是补浏览器的差：Safari 点按钮不给它焦点。 */}
-                <button type="button" onClick={(event) => { event.currentTarget.focus(); setSettingsOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="settings" />项目设置</button>
-                <Rule className="my-1" />
-                {/* 「数据迁移」（作者 10-11）管的是**整个程序**：所有的书、设置、技能，不是这一本——所以不和「作品包」那一组摆在一起
-                    （那一组换的是这一部），自成一组摆在最后，离每天要点的那几项最远。导入会关掉这一部、换掉整个 data，同那几颗开框项：
-                    ~~画着影子的时候不开（L8）~~ 画着影子的时候框照开、导出照常，只有「导入」按不下去（作者 10-14 点了它「毫无反应」，
-                    见「历史版本…」那一颗）。选书页右上角还有一颗，开同一个框（新版本第一次打开是选书页，没有这个菜单）。 */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setMigrationOpen(true);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
-                >
-                  <Glyph name="arrow" />{MIGRATION_TITLE}…
-                </button>
-                {/* ~~最后一项、隔一条线：「退出作品」~~ 作者 2026-09-14 删了：「「回到书架」按钮就是它的
-                    唯一入口」——见顶栏左边那一颗，同一个 `beginExit`。 */}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-      {/*
-        二级项：当前这一页的版图。作者 2026-09-07 要求把侧栏那两处切换搬上顶栏
-        （计划页的「视图」那一段、世界观页左列顶上那两颗）。
-
-        **摆成常驻的一行，不是点开才有的下拉。** 作者说的是「点击故事计划时，能
-        有下方选项」，呈现由这边定：这四格是作者一天里要来回切几十次的东西，藏进
-        下拉等于给每一次切换加一次点击，而收起来那颗还得替他记着现在在哪一格。摊
-        在顶栏底下这一行，「有哪几格」和「现在在哪一格」同时是看得见的。
-
-        高度正好是撤掉的那条「此刻」横栏让出来的 `h-9`：整条顶栏的净高没有比原来
-        更高。~~创作页没有版图，这一行整条不出现，那一页反而比原来矮了一条。~~（10-15 起三页常驻，见下面。）
-      */}
-      {/*
-        副标题那一行，切成两截：右边那一截是 live 的胶囊条（`LiveBar`），**和右边那一格一样宽**（`--pane-right-width`，`CollabDock` 根上写的、
-        按窗口夹过的那个数，换没换位置都是它），拖栏宽、换位置跟着走；左边那一截放版图那几格，在那一截里居中（放不下时靠左起排、不压到胶囊条
-        上：`safe center`），两截永远不相交。作者 10-14：「进入 live mode 后，live mode 胶囊显示位置改变：从上半栏中的顶栏（见图片绿框位置）
-        移动到此处（见图片红框位置）」；10-15：「现在胶囊条（也就是header下方那整个副标题条，按照当前右侧边栏的宽度对应切割的部分）变更相应
-        颜色」。
-
-        **三页常驻**（作者 10-15，CONTROL 问创作页怎么办，作者选「创作页也常驻这一行」）：~~创作页没有版图，这一行整条不出现~~，现在创作页
-        也有这一行，左边那一截空着。~~`flex justify-center`、`panes.length > 0` 才画~~。高度照旧是撤掉的那条「此刻」横栏让出来的 `h-9`。
-      */}
-      <div
-        data-subtitle-row=""
-        className="grid h-9 shrink-0 border-t border-[#ece5db]"
-        style={{ gridTemplateColumns: `minmax(0, 1fr) var(${PANE_RIGHT_WIDTH_VAR}, 316px)` }}
-      >
-        {/*
-          左边那一截窄了（换过位置时右边那一格占半个窗口，程序允许的最窄 600 下只剩 232）：版图那几格收紧内边距（`@max-[320px]:`，量的是这一截，
-          不是窗口）；真窄到收紧也放不下（换过位置又把右边那一格拖宽），这一截自己横着滚，几格照样够得着，不压到胶囊条上。
-        */}
-        <div className="@container flex h-full min-w-0 items-center overflow-x-auto [scrollbar-width:none]">
-          <div className="flex h-full w-full min-w-max items-center px-6 @max-[320px]:px-2 [justify-content:safe_center]">
-          {panes.length > 0 && (
-            <nav aria-label="版图" className="flex h-full shrink-0 items-center gap-1 @max-[320px]:gap-0">
-              {panes.map((pane) => (
-                <button
-                  key={pane.key}
-                  type="button"
-                  aria-current={pane.active ? "page" : undefined}
-                  onClick={pane.go}
-                  className={`flex h-full items-center gap-1.5 border-b-2 px-3 text-[13px] transition @max-[320px]:px-1.5 ${
-                    pane.active
-                      ? "border-[#c59a62] font-medium text-[#172c2a]"
-                      : "border-transparent text-[#8d8277] hover:text-[#4a4139]"
-                  }`}
-                >
-                  {pane.label}
-                </button>
-              ))}
-            </nav>
-          )}
-          </div>
-        </div>
-        <LiveBar />
-      </div>
+  /*
+    ~~顶栏（`<header>`）：左边 ← 和书名，中间创作 / 故事计划 / 世界观三个页签，右边保存状态和「···」作品菜单；底下一行左边版图那几格、右边
+    live 胶囊条~~——作者 11-14 批的左侧导航（单子 order-left-rail）：「顶栏也拆掉吧，左上角返回按钮做到最左侧边栏左上角」「右上角的「...」
+    不要了」。东西各归各位：
+    - ← 回到书架 → 图标栏最上面「书架」（同一个 `beginExit`）；
+    - 书名（点了改名）、保存状态 → 列表栏最上面一行（`BookTitleRow`）；
+    - 三个页签和版图那一排 → 图标栏（`IconRail.tsx`）；
+    - 「目前无待处理」那条（live 胶囊条 `LiveBar`）→ 协作栏最上面一行（`CollabDock` 的 `head`）；
+    - 「···」作品菜单：「项目设置」→ 图标栏左下「设置」（开同一个框），别的几项 → 「更多」，项目、分隔线、各自的闸和原来一样。
+    这一层剩下的：图标栏、几张框、几条横幅（portal 到主区顶上 `noticeHost`：原来就画在顶栏底下、横跨三栏）、退出时盖的那一层。
+  */
+  const menuItem = "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]";
+  const notices = (
+    <>
       <RestoreNotice
         message={noticeWithUndo}
         onOpen={() => {
-          // ~~`if (session.liveLocked) return;`~~ 同作品菜单「历史版本…」：框照开，还原那几步在框里按不下去。
+          // ~~`if (session.liveLocked) return;`~~ 同「更多」里「历史版本…」：框照开，还原那几步在框里按不下去。
           setVersionsOpen(true);
         }}
         onDismiss={() => setWorkNotice(null)}
@@ -933,6 +681,106 @@ function TopBar() {
           onDismiss={() => setExitBlocked(false)}
         />
       )}
+    </>
+  );
+  return (
+    <>
+      <IconRail
+        exit={exitWork !== null ? beginExit : null}
+        onSettings={() => setSettingsOpen(true)}
+        floatSlot={floatSlot}
+        moreMenu={(close) => (
+          <>
+            {/*
+              ~~作品级的唯一入口（design 6.1）。**不出现在世界观页面内**——那里是设定卡与关系卡的版本轴，两者不同框。~~ 作者 11-14 批的左侧导航
+              要每一页一样（「最左下角有：浮窗、设置和更多」），世界观页也有「更多」。原来那条理由（作品级的历史和卡自己的版本轴别挤在一个框里）
+              照样守得住：「更多」在图标栏里、在页面内容外面，这一项照旧叫「历史版本…」（整部作品），卡自己的那一条叫「此卡历史」，分得开
+              （CONTROL 11-14 看过，会跟作者说一句）。
+            */}
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                // ~~画着影子的时候不开（L8）……闸放在开框之前——框都不该出来。~~ 理由没变：这几颗换掉的是**整部作品**，
+                // 而 live 手上那一条提议指着的是这一份里的某个 id，换完之后它指向何处说不准，屏幕上还画着它的红绿。变的是闸
+                // 的位置（作者 10-14：「为什么现在点数据迁移毫无反应」——框不开、一个字不说，连导出、翻历史这些只读的也一起
+                // 挡了）。CONTROL 定：**框照开，只读的照常用，只有换掉 / 追加作品的那一步按不下去，旁边写明为什么**——闸搬
+                // 进四个框里各自那一步（`liveLocked`，按下那一刻再问一次），这里不拦。
+                setVersionsOpen(true);
+              }}
+              className={menuItem}
+            >
+              <Glyph name="file" />历史版本…
+            </button>
+            {/* 摆在「历史版本…」**紧挨着**，同一组里：两颗按钮换掉的都是整部作品，
+                而这一颗的撤销路正是上一颗那个面板。菜单本身就是那道距离——覆盖整部
+                作品这种事不该在任何一个作者每天要点几十次的地方伸手就够得着，它躲在
+                一个菜单、一个对话框、一次选文件、一次确认后面。 */}
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                // ~~`if (session.liveLocked) return;`~~ 框照开，闸在框里导入 / 切换 / 新建那几步（见「历史版本…」那一颗）。
+                setTransferOpen(true);
+              }}
+              className={menuItem}
+            >
+              <Glyph name="export" />{TRANSFER_TITLE}…
+            </button>
+            <Rule className="my-1" />
+            {/* 和上面那颗「作品包」隔着一条分隔线：作品包是**覆盖**，这一颗是
+                **追加**。同一个菜单里两件相反的事，摆在一组里迟早有人按错。
+                措辞、判断、失败怎么说都在 `txtImport.ts`。 */}
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                // ~~`if (session.liveLocked) return;`~~ 框照开，闸在框里最后那一颗「导入」（见「历史版本…」那一颗）。
+                setTxtOpen(true);
+              }}
+              className={menuItem}
+            >
+              <Glyph name="import" />{TXT_IMPORT_ACTION}
+            </button>
+            {/* 整书是**交出去给人读的那一份** `.txt`：只有作品名、卷名、章名
+                和正文。它和上面那颗「作品包」不是一件事，所以两颗都在——把
+                `.zip` 当成「导出整书」，作者会把一个别人打不开的文件发出去；把
+                `.txt` 当成备份，卡、计划、历史就全丢了。措辞见
+                `manuscriptExport.ts` 开头那段。 */}
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                void runManuscriptExport();
+              }}
+              className={menuItem}
+            >
+              <Glyph name="export" />{MANUSCRIPT_EXPORT_ACTION}
+            </button>
+            <Rule className="my-1" />
+            {/*
+              ~~「项目设置」（开框时不收菜单……）~~ 挪成图标栏左下角的「设置」（作者 11-14：「最左下角有：浮窗、设置和更多」），开的是同一个框。
+            */}
+            {/* 「数据迁移」（作者 10-11）管的是**整个程序**：所有的书、设置、技能，不是这一本——所以不和「作品包」那一组摆在一起
+                （那一组换的是这一部），自成一组摆在最后，离每天要点的那几项最远。导入会关掉这一部、换掉整个 data，同那几颗开框项：
+                ~~画着影子的时候不开（L8）~~ 画着影子的时候框照开、导出照常，只有「导入」按不下去（作者 10-14 点了它「毫无反应」，
+                见「历史版本…」那一颗）。选书页右上角还有一颗，开同一个框（新版本第一次打开是选书页，没有这个菜单）。 */}
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                setMigrationOpen(true);
+              }}
+              className={menuItem}
+            >
+              <Glyph name="arrow" />{MIGRATION_TITLE}…
+            </button>
+            {/* ~~最后一项、隔一条线：「退出作品」~~ 作者 2026-09-14 删了：「「回到书架」按钮就是它的
+                唯一入口」——见图标栏最上面那一颗，同一个 `beginExit`。 */}
+          </>
+        )}
+      />
+      {noticeHost !== null && createPortal(notices, noticeHost)}
       {/* 退出时还有改动在保存：盖满屏幕、挡住手，等链见底。只在真的要等时才画——链本来就是空的
           那一下直接回主页，不闪这一层。 */}
       {exiting && session.saveStatus === "saving" && <LeaveSavingOverlay message={EXIT_SAVING} />}
@@ -1009,7 +857,7 @@ function TopBar() {
           }}
         />
       )}
-    </header>
+    </>
   );
 }
 
@@ -1096,6 +944,8 @@ function WriteWorkbench() {
 
 function PlanWorkbench() {
   const session = useSession();
+  /** 左栏住在列表栏里（作者 11-14 批的左侧导航）：「左栏｜主体」那个网格只留主体一列（`useRailInListColumn`）。 */
+  const railInColumn = useRailInListColumn();
   /**
    * 换没换位置（`paneSwap.ts`）：换了这一页那一行是网格——各视图自己的左栏留在最左边，协作栏在中间，右边那一块是剩下的主体
    * （`rightWidthSwapped` 那个宽）。只订阅这一位（`usePanesSwapped`）。
@@ -1206,9 +1056,10 @@ function PlanWorkbench() {
               最窄 180 就放得下（线胶囊、建线框都在栏里，10-12 真浏览器量过），不夹。栏自己不滚（拖动边骑在它右沿上），里面那一层滚；
               底边垫到浮窗按钮上面（`RAIL_SCROLL_END`）。
             */
-            <div style={swapThroughStyle(panesSwapped)} className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden">
+            <div style={swapThroughStyle(panesSwapped)} className={`grid min-h-0 flex-1 ${railInColumn ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[auto_minmax(0,1fr)]"} grid-rows-[minmax(0,1fr)] overflow-hidden`}>
+              {/* ~~外面套一层会滚的、带内边距的~~：作者 11-14 批的左侧导航，这一栏是七页同一个骨架，页名、筛选框不滚、清单那一截自己滚（`rail` 里面）。 */}
               <LeftRail aria-label="故事线" style={swapPlaceStyle("rail", panesSwapped)} className="flex min-h-0 flex-col border-r border-[#ded5cb] bg-[#f4f0ea]">
-                <div className={`min-h-0 flex-1 overflow-y-auto px-4 pt-5 ${RAIL_SCROLL_END.lane}`}>{rail}</div>
+                {rail}
               </LeftRail>
               <div data-swap-cell="center" style={swapCellStyle("center", panesSwapped)}>
                 <div ref={fit.ref} data-pane-fit="故事线" {...squeezeProps(paneSqueezed)} className={`${PANE_FIT_CLASS} ${SQUEEZE_CLASS}`}>{pane}</div>
@@ -1870,6 +1721,8 @@ function MaterialCard({
 
 function WorldWorkbench() {
   const session = useSession();
+  /** 左栏住在列表栏里（作者 11-14 批的左侧导航）：「左栏｜主体」那个网格只留主体一列（`useRailInListColumn`）。 */
+  const railInColumn = useRailInListColumn();
   /**
    * 换没换位置（`paneSwap.ts`）：总览那一行换过时是网格——清单留在最左边，协作栏在中间，设定卡 / 资料那一块在右边；单编参考资料那一行
    * 本来就是「清单｜单编｜协作栏」三个兄弟，同创作页用 `order` 换（`centerStyle`）。只订阅这一位（`usePanesSwapped`）。
@@ -2037,34 +1890,39 @@ function WorldWorkbench() {
    * 写在装它的那一层上，那一层在单编、换过位置时自己滚，内边距要在滚的那一层里面。
    */
   const listBody = (
-    <><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与参考资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div>{/*
-                「＋ 新建」2026-09-20 从右栏那一节搬到这里（作者：「即，最左侧侧边栏添加
-                「+ 新建」」）。**建完就选中它**——右边那一栏画的是「正开着的那一条」，
-                不选中的话作者按完这颗按钮屏幕上什么都不会变，他会以为没建出来。
-                两侧各建各的，按当前这一格是设定还是资料分。
-              */}
-              <div className="mt-7 flex items-center justify-between gap-2">
-                {/* 分类那一段不摆这一颗：「＋ 新建」建的是卡，分类在两组各自的「＋ 新建分类」里建（一个分类要先说是概念的还是关系的）。 */}
-                {settingSegment === "category" && session.worldPane === "setting" ? <span /> : <TinyButton
-                  aria-label={session.worldPane === "setting" ? "新建设定" : "新建参考资料"}
-                  className="h-7 rounded-lg px-2 text-[#927044]"
-                  onClick={() => {
-                    if (worldLocked) return;
-                    if (session.worldPane === "setting") {
-                      session.setWorldPane("setting");
-                      session.setConceptId(session.insertConcept());
-                    } else {
-                      const created = session.insertMaterial();
-                      session.setMaterialId(created);
-                      // 单编模式里建完就接着编新那一份（总览里这一句什么都不做）。
-                      materialDocumentMode.switchDocument(created);
-                    }
-                  }}
-                >
-                  ＋ 新建
-                </TinyButton>}
-                <TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton>
-              </div>{session.worldPane === "setting" && <div role="tablist" aria-label="设定" className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_SEGMENTS.map((segment) => <button key={segment.id} type="button" role="tab" aria-selected={settingSegment === segment.id} onClick={() => openSegment(segment.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${settingSegment === segment.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{segment.label}</button>)}</div>}<div data-world-list="" className="mt-5 space-y-1">{session.worldPane === "setting" ? (settingSegment === "category" ? <CategoryList currentWork={currentWork} query={query} /> : <CardList currentWork={currentWork} query={query} />) : <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark, session.liveRecalled !== null) ?? liveChangedLabel(mark, ["title", "useWhen"]); return <Fragment key={item.id}>{/*
+    <>{/*
+                七页同一个骨架（作者 11-14 批的左侧导航，`ListSkeleton.tsx`）：~~搜索框在最上面、底下一行「＋ 新建」和「≡」~~ → 页名（设定卡 / 参考资料）+
+                主按钮「＋ 新建设定 / 新建参考资料」+「≡」、搜索框（键帽「⌘K」）、「分类 / 卡片」分段、清单。
+                「＋ 新建」2026-09-20 从右栏那一节搬到这里（作者：「即，最左侧侧边栏添加「+ 新建」」）。**建完就选中它**——右边那一栏画的是「正开着的
+                那一条」，不选中的话作者按完这颗按钮屏幕上什么都不会变，他会以为没建出来。两侧各建各的，按当前这一格是设定还是资料分。
+                分类那一段不摆这一颗：「＋ 新建」建的是卡，分类在两组各自的「＋ 新建分类」里建（一个分类要先说是概念的还是关系的）。
+                「≡」照旧（单子：「原来的……「≡」菜单照旧，换成同一套样子」）——它从 1427d33 起就没接任何事，点了什么都不发生；报告里问作者留不留。
+              */}<ListHead
+                title={session.worldPane === "setting" ? "设定卡" : "参考资料"}
+                action={
+                  <span className="flex shrink-0 items-center gap-1">
+                    {settingSegment === "category" && session.worldPane === "setting" ? null : (
+                      <ListAction
+                        onClick={() => {
+                          if (worldLocked) return;
+                          if (session.worldPane === "setting") {
+                            session.setWorldPane("setting");
+                            session.setConceptId(session.insertConcept());
+                          } else {
+                            const created = session.insertMaterial();
+                            session.setMaterialId(created);
+                            // 单编模式里建完就接着编新那一份（总览里这一句什么都不做）。
+                            materialDocumentMode.switchDocument(created);
+                          }
+                        }}
+                      >
+                        {session.worldPane === "setting" ? "新建设定" : "新建参考资料"}
+                      </ListAction>
+                    )}
+                    <TinyButton className="h-[26px] w-[26px] rounded-[7px] p-0 text-[#8b5716]"><Glyph name="filter" /></TinyButton>
+                  </span>
+                }
+              /><ListSearch aria-label="搜索设定与参考资料" placeholder="搜索设定与参考资料" shortcut="⌘K" value={query} onChange={(event) => setQuery(event.target.value)} />{session.worldPane === "setting" && <ListSegments kind="tabs" label="设定" options={SETTING_SEGMENTS} value={settingSegment} onChange={openSegment} />}<div data-world-list="" className="flex flex-col gap-[2px]">{session.worldPane === "setting" ? (settingSegment === "category" ? <CategoryList currentWork={currentWork} query={query} /> : <CardList currentWork={currentWork} query={query} />) : <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark, session.liveRecalled !== null) ?? liveChangedLabel(mark, ["title", "useWhen"]); return <Fragment key={item.id}>{/*
                     删除从右栏那一节搬到**每一行自己身上**（作者 2026-09-20：「移动到
                     已有条目上hover有删除按钮」）。照的是这一页设定那一侧早就有的那一套
                     （`SettingList` 的 `row`，`:1997`）：行本身是跳转，×  是它的**兄弟
@@ -2075,7 +1933,7 @@ function WorldWorkbench() {
                     指到它们时整行照样要亮着。
 
                     有 live 记号的时候只给记号那一套、不叠选中那一套（理由同 `SettingList` 的 `row`：叠在一起 `bg-white` 盖掉底色）。
-                  */}<div className="group relative"><button type="button" data-material-row={item.id} onClick={() => { session.setMaterialId(item.id); materialDocumentMode.switchDocument(item.id); }} className={`flex w-full items-start gap-3 rounded-xl py-3 pl-3 pr-9 text-left ${mark !== undefined ? liveMarkClass(mark) : item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}><span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#c59a62] transition-opacity ${lockLookOf(session, { kind: "material", id: item.id }) === "none" ? "group-hover:opacity-0" : "opacity-0"}`} /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]"><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span><span data-material-use-when-line="" className="mt-1 line-clamp-1 whitespace-pre-wrap text-[12px] text-[#a2978d]"><LiveCell mark={mark} field="useWhen">{item.useWhen}</LiveCell></span></span></button><Glyph name="arrow" className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" /><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) deleteWithUndo(item.title, (option) => { session.deleteMaterial(item.id, option); return true; }); }} className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100">×</button>{/* 锁定（作者 10-21）：画在最左边那颗色点那一格上、同色（色点让开），同设定卡那一行（`WorldSettingRail`）。~~标题那一行、↗ 左边一格，行的右内边距 `pr-9` → `pr-14`~~：缺省 232 宽时「唐代巡夜职掌摘录」被挤成两行。 */}<LockToggle target={{ kind: "material", id: item.id }} className="absolute left-1.5 top-3 !text-[#a87d45]" /></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></>
+                  */}<div className="group relative mx-[10px]"><button type="button" data-material-row={item.id} onClick={() => { session.setMaterialId(item.id); materialDocumentMode.switchDocument(item.id); }} className={`flex w-full items-start gap-2 rounded-lg border py-1.5 pl-3 pr-9 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : item.id === material?.id ? "border-[#e1d8ce] bg-[#fffdf9] shadow-sm" : "border-transparent group-hover:bg-[#fffdf9]/60"}`}><span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#c59a62] transition-opacity ${lockLookOf(session, { kind: "material", id: item.id }) === "none" ? "group-hover:opacity-0" : "opacity-0"}`} /><span className="min-w-0 flex-1"><span className={`block text-[13.5px] ${item.id === material?.id ? "font-semibold text-[#38332e]" : "text-[#4d4540]"}`}><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span><span data-material-use-when-line="" className="mt-0.5 line-clamp-1 whitespace-pre-wrap text-[11.5px] text-[#a1968b]"><LiveCell mark={mark} field="useWhen">{item.useWhen}</LiveCell></span></span></button><Glyph name="arrow" className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" /><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) deleteWithUndo(item.title, (option) => { session.deleteMaterial(item.id, option); return true; }); }} className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100">×</button>{/* 锁定（作者 10-21）：画在最左边那颗色点那一格上、同色（色点让开），同设定卡那一行（`WorldSettingRail`）。~~标题那一行、↗ 左边一格，行的右内边距 `pr-9` → `pr-14`~~：缺省 232 宽时「唐代巡夜职掌摘录」被挤成两行。 */}<LockToggle target={{ kind: "material", id: item.id }} className="absolute left-1.5 top-3 !text-[#a87d45]" /></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></>
   );
   /**
    * 世界观的左栏（总览、单编各一处）：`LeftRail`——宽度读共用的 `leftWidth`（同创作页章树、故事线 / 卷与章 / 时间轴，`LeftRail.tsx`），
@@ -2106,7 +1964,8 @@ function WorldWorkbench() {
       >
         <div
           data-testid={overview ? undefined : "world-list-rail"}
-          className={`flex-1 p-6 ${scrolls ? "min-h-0 overflow-y-auto" : ""} ${RAIL_SCROLL_END.world}`}
+          // ~~`p-6`~~：骨架那几样自己带左右的边（作者 11-14 批的左侧导航）。
+          className={`flex-1 ${scrolls ? "min-h-0 overflow-y-auto" : ""} ${RAIL_SCROLL_END.world}`}
         >
           {listBody}
         </div>
@@ -2217,7 +2076,7 @@ function WorldWorkbench() {
             设定/资料 切换后来（2026-09-07）也从左列顶上搬去了顶栏，这里剩下的
             〔概念 / 关系 / 此刻〕是设定卡自己的三格，留在原地。 */}
         {/* 左栏那一列 ~~`340px`~~ 是 `auto`：多宽由那一栏自己说（`worldRail`，共用的 `leftWidth`）。 */}
-        <div style={swapThroughStyle(panesSwapped)} className="grid flex-1 grid-cols-[auto_minmax(0,1fr)] gap-0">{worldRail("overview")}<div ref={overviewCell} data-swap-cell="center" style={swapCellStyle("center", panesSwapped, { scroll: "cell" })} {...squeezeProps(fit.squeezed && panesSwapped)} className={SQUEEZE_CLASS}>{/*
+        <div style={swapThroughStyle(panesSwapped)} className={`grid flex-1 ${railInColumn ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[auto_minmax(0,1fr)]"} gap-0`}>{worldRail("overview")}<div ref={overviewCell} data-swap-cell="center" style={swapCellStyle("center", panesSwapped, { scroll: "cell" })} {...squeezeProps(fit.squeezed && panesSwapped)} className={SQUEEZE_CLASS}>{/*
           设定卡 / 资料卡那一块是「这一块」（`paneFit.ts`）：按它自己的宽度排——窄了两边的白边收窄、登场 / 退场那一格排到标题下面
           （`TensedEditor`）。换过位置时它是右边那一格，量的是它。
           **糊的是外面这一格，不是它**（作者 10-11：「侧边栏滚动到较下方位置，空间缩窄后显示无内容」）：换过位置时滚的是这一格
@@ -2269,7 +2128,12 @@ export function VariantA() {
           读同一份，两处不在同一棵子树里（作者 10-14 胶囊挪到顶上，`liveDeckUi.tsx`）。
         */}
         <LiveDeckUiProvider>
-          <CollabDock body={<CollabBody />}>
+          {/*
+            `head`：协作栏最上面那一行，live 胶囊条（「目前无待处理」那条）。~~挂在顶栏副标题那一行右边、和右边那一格一样宽~~——作者 11-14 批的
+            左侧导航拆了顶栏，它挪进协作栏最上面（单子 order-left-rail「「目前无待处理」那条 → 挪到右边协作栏最上面一行」）：在协作栏里，天然
+            和它一样宽、跟着它换位置。
+          */}
+          <CollabDock body={<CollabBody />} head={<LiveBar />}>
             <Workbench />
           </CollabDock>
         </LiveDeckUiProvider>
@@ -2287,9 +2151,19 @@ function Workbench() {
     ~~那一份协作设置（含 live mode 那个全局开关）在这里读一次（`ensureCollabSettings`）~~——live mode 开关 10-15 拿掉了，剩下那两项（超时时间、
     跨章直接开新对话）单 32 也拿掉了，`/settings/collaboration` 前后端都没有了。
   */
+  /*
+    作者 11-14 批的左侧导航（单子 order-left-rail）：~~上面一条顶栏、下面三页~~ → 横着三段：最左图标栏（`TopBar` 画的 `IconRail`）｜列表栏
+    （`ListColumn`，最上面一行书名 + 保存状态，下面是这一页 portal 进来的左栏）｜主区（几条横幅 + 这一页）。图标栏、列表栏、协作栏都常驻，
+    换页只换列表栏里的内容和中间。浮窗按钮 portal 进图标栏「浮窗」那一格（`floatHost`），横幅 portal 进主区顶上（`noticeHost`）。
+  */
+  const [floatHost, setFloatHost] = useState<HTMLElement | null>(null);
+  const [noticeHost, setNoticeHost] = useState<HTMLElement | null>(null);
   return (
-    <div data-workbench="" className="flex h-full flex-col bg-[#f7f3ee] text-[#38332e]">
-      <TopBar />
+    <div data-workbench="" className="flex h-full bg-[#f7f3ee] text-[#38332e]">
+      <TopBar floatSlot={setFloatHost} noticeHost={noticeHost} />
+      <ListColumn head={<BookTitleRow />}>
+      <div data-main-column="" className="flex min-w-0 flex-1 flex-col">
+      <div ref={setNoticeHost} data-notice-host="" className="contents" />
       <BookElsewhereNotice />
       <DraftRecoveryNotice />
       <WriteErrorNotice />
@@ -2320,12 +2194,37 @@ function Workbench() {
         {session.surface === "plan" && <PlanWorkbench />}
         {session.surface === "world" && <WorldWorkbench />}
       </LeftRailHandleHost>
+      </div>
+      </ListColumn>
       {/*
         浮窗（按钮、窗口列表、一个个窗口）**也在三页外面只挂一份**，同底栏协作那一格、同 live 胶囊（作者 09-29：「action button 跨页面，
         在其他页面也应该显示按钮和浮窗，就像AI协作按钮一样」）。~~挂在创作页里，跳去故事计划 / 世界观页整层卸掉~~：换页时窗口、标签页、
         位置、透明度都不动（布局本来就在模块级 store 里，这下连组件都不重建）。书架上没有：没开书时这一整层 `VariantA` 都不在。
       */}
-      <FloatWindows />
+      <FloatLauncherHost.Provider value={floatHost}>
+        <FloatWindows />
+      </FloatLauncherHost.Provider>
+    </div>
+  );
+}
+
+/**
+ * 列表栏最上面那一行（作者 11-14 批的左侧导航：「书名（点了改名）→ 列表栏最上面一行，衬线字」「「已保存」那一格 → 同一行靠右」）：
+ * ~~顶栏左边那个书名、右边那颗保存状态~~。书名还是同一个 `WorkTitleField`（点了改名，常驻——空包的结构树里摆的是同一个控件），保存状态
+ * 还是同一个 `SaveDot`（三档、「未保存」可点去找那一句）。高 52、底下一条细线，七页一样。
+ */
+function BookTitleRow() {
+  return (
+    <div data-book-title-row="" className="flex h-[52px] shrink-0 items-center gap-2 border-b border-[#ece5db] pl-[18px] pr-3">
+      <div className="min-w-0 flex-1 truncate">
+        <WorkTitleField
+          className="max-w-full truncate font-serif text-[17px] font-semibold leading-tight text-[#38332e]"
+          inputClassName="w-full border-b border-[#c9bcae] bg-transparent font-serif text-[17px] font-semibold leading-tight text-[#38332e]"
+        />
+      </div>
+      <div className="shrink-0 text-[11.5px] text-[#8d8277]">
+        <SaveDot />
+      </div>
     </div>
   );
 }

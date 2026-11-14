@@ -104,11 +104,14 @@ import { useLiveDeckUi } from "./liveDeckUi";
  */
 
 /**
- * 胶囊条的形：占满副标题那一行里右边那一段（高同那一行），左边一道分隔线对着右边那一格的左沿。四种样子都是这一个形，不随状态变
- * （换色只换行内的底色，`liveBarColor`）；颜色进出有过渡，减少动态效果时不动。
+ * 胶囊条的形：占满~~副标题那一行里右边那一段~~协作栏最上面那一行（高同那一行，`CollabDock` 的 `data-collab-head`）。四种样子都是这一个形，
+ * 不随状态变（换色只换行内的底色，`liveBarColor`）；颜色进出有过渡，减少动态效果时不动。
+ *
+ * ~~左边一道分隔线对着右边那一格的左沿~~：作者 11-14 批的左侧导航拆了顶栏，这一条挪进协作栏最上面（单子 order-left-rail），左边那条线就是
+ * 协作栏自己的边，再画一道成了两道。拿掉 `border-l`，补 `flex-1` 占满那一行（原来是网格的一格，自己就满）。
  */
 export const LIVE_BAR_CLASS =
-  "flex h-full min-w-0 items-center border-l border-[#ece5db] transition-colors duration-300 motion-reduce:transition-none";
+  "flex h-full min-w-0 flex-1 items-center transition-colors duration-300 motion-reduce:transition-none";
 
 /** 在 live 里时那一段的类名（第 3 种样子）：形同上，里面按钮那一截靠左排、退出在最右。换色只换行内底色，这一串不变。 */
 export const LIVE_BAR_LIVE_CLASS = `${LIVE_BAR_CLASS} gap-1 pl-3 pr-2`;

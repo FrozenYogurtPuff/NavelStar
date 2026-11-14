@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 升级后浏览器还在用旧页面（作者 11-13，单子 order-stale-page-cache fe 段）：真浏览器里走一遍「页面比服务旧」那几步。
@@ -92,7 +93,7 @@ test("服务已经是新版：带 ?v= 打开 → 地址里的 v 去掉；自己�
   await expect(banner(page).getByRole("button", { name: "刷新" })).toBeVisible();
   // 不压着顶栏正中那一排切页按钮（刷新也不管用时这一条一直在，不能挡路）。
   const bar = (await banner(page).boundingBox())!;
-  const tab = (await page.getByRole("button", { name: "创作", exact: true }).boundingBox())!;
+  const tab = (await railItem(page, "正文").boundingBox())!;
   expect(bar.y, "那一条在切页按钮下面").toBeGreaterThanOrEqual(tab.y + tab.height);
   await shoot(page, "stale-1-banner.png");
   await banner(page).screenshot({ path: resolve(SHOTS, "stale-2-banner-close.png"), animations: "disabled" });

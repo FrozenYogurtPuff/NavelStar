@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startReviseWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 继续抽卡出来的几版并行（作者 2026-10-28：「新版本与旧版本是并行的，而不是替代关系」）：~~点「继续抽卡」后，新版本一到就把旧版本记成
@@ -74,7 +75,7 @@ function onDisk(world: World): Row[] {
 /** 第 1 轮：点名「浆色也对不上」，等这一轮回完，进 live（没自己进就从顶上那一条胶囊条点进去，同 `live-versions-tally.spec.ts`）。回 B 的 id。 */
 async function firstRound(page: Page, world: World): Promise<string> {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("改「浆色也对不上」");
   await page.getByRole("button", { name: "发送", exact: true }).click();

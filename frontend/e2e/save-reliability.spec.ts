@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readChapterPlacesFromDisk, readChapterTextFromDisk, readPlanNodeFromDisk } from "./lib/db";
 import { makeSamplePackage, seedHistory, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 保存可靠性（EXP-BATCH2 单 4 · H5 / M1 / M2 / L3 / L4 + EXP-BATCH4 B8，单子 order-fe-save-reliability）。
@@ -86,7 +87,7 @@ const backedUp = (page: Page, words: string): Promise<boolean> =>
 
 async function openChapter(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText(CHAPTER, { exact: true }).click();
   await expect(editor(page)).toBeVisible();
 }
@@ -138,7 +139,6 @@ function readChapterOutlineFromDisk(world: World, title: string): string {
 
 /** 故事计划 · 故事线：点大纲里「主线」第 2 个节点，详情里那一格「摘要」。 */
 async function openNodeBody(page: Page): Promise<Locator> {
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "故事线", exact: true }).click();
   const pane = page.locator('[data-pane-fit="故事线"]');
   await pane.getByRole("tree", { name: "故事线大纲" }).getByRole("region", { name: "主线", exact: true }).getByRole("textbox", { name: "2 标题", exact: true }).click();
@@ -148,7 +148,7 @@ async function openNodeBody(page: Page): Promise<Locator> {
 }
 
 async function openFromMenu(page: Page, item: string, title: string): Promise<Locator> {
-  await page.getByRole("button", { name: "作品菜单" }).click();
+  await railItem(page, "更多").click();
   await page.getByRole("button", { name: item, exact: true }).click();
   const box = page.getByRole("dialog", { name: title, exact: true });
   await expect(box).toBeVisible();
@@ -187,7 +187,6 @@ test("同一本书开两页：只开一页时那一句从没出现过；后开�
   expect(await editor(second).getAttribute("contenteditable")).toBe("false");
   // 不是正文的格子照旧能打，但一笔不发、退回去（同「别处开着」时）：发出去的话，那一笔落了库、屏幕被重读回来的那一份换掉。
   const outlineBefore = readChapterOutlineFromDisk(world, CHAPTER);
-  await second.getByRole("button", { name: "故事计划", exact: true }).click();
   await second.getByRole("button", { name: "大纲", exact: true }).click();
   const outline = second.getByRole("textbox", { name: `章纲 · 第3章 ${CHAPTER}`, exact: true });
   await appendTo(second, outline, "重读回来之前补的章纲。");
@@ -197,7 +196,7 @@ test("同一本书开两页：只开一页时那一句从没出现过；后开�
   // 放空一拍再问磁盘（发出去的那一笔这时也该落了）。
   await second.waitForTimeout(1_000);
   expect(readChapterOutlineFromDisk(world, CHAPTER)).toBe(outlineBefore);
-  await second.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(second, "正文").click();
   await second.getByRole("complementary").first().getByText(CHAPTER, { exact: true }).click();
   await expect(editor(second)).toHaveAttribute("contenteditable", "true");
   await typeAtEnd(second, "后开的那一页接着写。");
@@ -347,7 +346,6 @@ test("后端断开时在章纲里补一句：字还在、横条给「重试保�
   test.setTimeout(150_000);
   const words = "断网时补的章纲。";
   await page.goto("/");
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "大纲", exact: true }).click();
   const outline = page.getByRole("textbox", { name: `章纲 · 第3章 ${CHAPTER}`, exact: true });
   const before = readChapterOutlineFromDisk(world, CHAPTER);
@@ -360,11 +358,10 @@ test("后端断开时在章纲里补一句：字还在、横条给「重试保�
   await shoot(page, "m2-retry.png");
 
   // 别处一笔结构写入：创作页左栏「＋ 添加章」。后端还断着，建章失败、新那一章退回去。
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("button", { name: "在「卷一 · 青绫」末尾添加章", exact: true }).click();
   const added = page.getByRole("textbox", { name: "第7章章名", exact: true });
   await expect(added).toHaveCount(0, { timeout: 15_000 });
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "大纲", exact: true }).click();
   await expect(outline).toHaveValue(`${before}${words}`);
 
@@ -409,7 +406,7 @@ test("有一笔存失败挂着时：导出整书、导出作品包、导入作�
     });
 
     // 导出整书（作品菜单里那一颗）。
-    await page.getByRole("button", { name: "作品菜单" }).click();
+    await railItem(page, "更多").click();
     await page.getByRole("button", { name: "导出整书", exact: true }).click();
     await expect(page.getByText(blocked("导出", "否则导出的文件中不会有这些改动"), { exact: true })).toBeVisible();
     await shoot(page, "b8-export-manuscript-blocked.png");
@@ -433,7 +430,7 @@ test("有一笔存失败挂着时：导出整书、导出作品包、导入作�
     await box.getByRole("button", { name: "关闭导出 / 导入作品包" }).click();
 
     // 整书还原。
-    await page.getByRole("button", { name: "作品菜单" }).click();
+    await railItem(page, "更多").click();
     await page.getByRole("button", { name: "历史版本…" }).click();
     const history = page.getByRole("dialog", { name: "历史版本" });
     // 认名字那一格、整句相等（同 `restore-confirmed-state.spec.ts` 的 `versionRow`：「当前」那一行的摘要里也可能有这个名字）。
@@ -450,7 +447,7 @@ test("有一笔存失败挂着时：导出整书、导出作品包、导入作�
   // 放开以后那一笔自己存上，导出照常。
   await expect(page.getByRole("alert")).toHaveCount(0, { timeout: RETRY_WAIT });
   const downloading = page.waitForEvent("download");
-  await page.getByRole("button", { name: "作品菜单" }).click();
+  await railItem(page, "更多").click();
   await page.getByRole("button", { name: "导出整书", exact: true }).click();
   expect((await downloading).suggestedFilename()).toMatch(/\.txt$/);
 });

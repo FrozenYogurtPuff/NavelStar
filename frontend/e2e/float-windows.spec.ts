@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { FLOAT_TAB_STRIP_HEIGHT, floatLayoutKey } from "../src/floatLayout";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
+import { railItem } from "./lib/nav";
 
 /**
  * 正文界面的浮窗外壳（作者 2026-09-29），在真浏览器里从头走一遍：新建两个窗口 → 开标签 → 挪标签顺序 → 拖一个标签拆出去 →
@@ -82,7 +83,7 @@ async function shellOpacity(page: Page, windowId: string): Promise<number> {
 
 test("浮窗外壳：两个窗口、开标签、拆标签、拖、缩放、透明度、最小化、从列表点回来、刷新后还在原处", async ({ page }) => {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
   // 应用自己开页时会发几条（读设置、探模型那一次 `POST /agent/chat`），有的会晚到。等它们落定再开始记：

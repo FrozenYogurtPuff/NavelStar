@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 删了找得回（EXP-BATCH12 单 31 第一步；单子 `orders/order-fe-history-tm.md`，CONTROL 11-10 改：「最近删除」并进历史那一条时间线、不过期；合同
@@ -67,7 +68,7 @@ const acceptDialogs = (page: Page) => page.on("dialog", (dialog) => void dialog.
 
 async function openWrite(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(tree(page)).toBeVisible();
 }
 
@@ -80,7 +81,6 @@ async function deleteChapterInTree(page: Page, id: string) {
 
 /** 时间轴上选中那一个时间点，详情里「删除」。 */
 async function deleteTimePoint(page: Page, id: string) {
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "时间轴", exact: true }).click();
   const row = page.locator(`[data-row-id="${id}"]`).first();
   if (!(await row.isVisible())) await page.locator('[data-row-id="sf3"] button').first().click();
@@ -90,7 +90,6 @@ async function deleteTimePoint(page: Page, id: string) {
 
 /** 世界观页「设定卡」那一列（设定卡、关系卡在同一列）：那一行的 ×。 */
 async function deleteWorldRow(page: Page, id: string) {
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
   await page.getByRole("button", { name: "设定卡", exact: true }).click();
   // 「删除」那颗和那一行的按钮是兄弟（同在 `div.group` 里），不在 `[data-setting-row]` 里面（e2e-c2 红在这里）。
   const row = page.locator(`[data-world-list] [data-setting-row="${id}"]`);
@@ -100,7 +99,7 @@ async function deleteWorldRow(page: Page, id: string) {
 
 /** 「查看历史版本」在创作页那一栏：别的页上删完先回创作页。 */
 async function openHistory(page: Page): Promise<Locator> {
-  if ((await page.getByRole("button", { name: "查看历史版本" }).count()) === 0) await page.getByRole("button", { name: "创作", exact: true }).click();
+  if ((await page.getByRole("button", { name: "查看历史版本" }).count()) === 0) await railItem(page, "正文").click();
   await page.getByRole("button", { name: "查看历史版本" }).click();
   const history = page.getByRole("dialog", { name: "历史版本" });
   await expect(history).toBeVisible();
@@ -290,7 +289,7 @@ test("筛「删除」只剩删除条目；删除条目过了 30 天照样在（�
   // 拨时钟：面板里「今天 / 昨天」和列不列都按浏览器这一刻算，删除条目一条都不该因为老了被筛掉。
   await page.clock.install({ time: new Date(Date.now() + 40 * 24 * 3600 * 1000) });
   await page.reload();
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   const history = await openHistory(page);
   await expect(deletionRow(history, "名册")).toBeVisible();
   await expect(history.locator('[data-version-id]:not([data-version-id="current"])')).not.toHaveCount(0);

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * AI 提议增删改设定卡的分类（作者 10-14：「现在工具能增删改查分类卡的分类包括模板吗，不能的话加对应工具」）：`propose_card_category`。
@@ -91,7 +92,7 @@ async function propose(world: World, thread: string, args: Record<string, unknow
 /** 进创作页第 3 章、从历史目录进这段对话，回那张提议卡。 */
 async function openCard(page: Page, kind: string): Promise<Locator> {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const card = sidebar(page).locator(`li[data-card-kind="${kind}"]`);
@@ -111,13 +112,13 @@ async function undo(card: Locator) {
 
 /** 去世界观「分类」那一段（协作栏那条对话照旧开着）。 */
 async function openCategories(page: Page) {
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   await page.getByRole("tab", { name: "分类", exact: true }).click();
   await expect(page.getByRole("region", { name: "概念分类" })).toBeVisible();
 }
 
 async function backToWriting(page: Page) {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
 }
 
 test("新建分类（带描述、正文模板）：应用 → 左栏「分类」里多了它、编辑区是提议的模板 → 撤回 → 没了", async ({ page, world }) => {

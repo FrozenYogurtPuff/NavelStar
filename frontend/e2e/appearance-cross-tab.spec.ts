@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 同一个地址开着两页时，排版 / 栏宽设置互相盖掉（order-fe-appearance-cross-tab；作者 10-30 转来的用户反馈：「字体设置不同步，有时候切换了
@@ -54,7 +55,7 @@ async function openChapter(page: Page) {
 
 /** 进创作页、开第 3 章。 */
 async function toChapter(page: Page) {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await page.getByRole("button", { name: /青绫纸/ }).first().click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("青绫纸");

@@ -2,6 +2,7 @@ import { expect, test as base, type CDPSession, type Locator, type Page } from "
 import { readChapterTextFromDisk } from "./lib/db";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 拼字（输入法）中途正文被外面改了（单子 order-fe-editor-b2 第二条；exp 11-03 审 main b0f3444 的 W2 / H4）。
@@ -49,7 +50,7 @@ const test = base.extend<{ world: World; provider: FakeChatProvider }>({
 test.use({ viewport: { width: 1440, height: 1300 } });
 
 const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
-const saveStatus = (page: Page): Locator => page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
+const saveStatus = (page: Page): Locator => page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/);
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
 const composer = (page: Page): Locator => page.getByRole("textbox", { name: "对这一章说点什么" });
 const modeTrigger = (page: Page): Locator => page.getByRole("button", { name: /^AI 模式：/ }).filter({ visible: true }).first();
@@ -125,7 +126,7 @@ test("拼字中途全自动模式采纳了这一章开头那一句：组到一�
   provider.holdStandIn();
 
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await openChapter(page, "青绫纸");
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   await expect(seededCard(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 30_000 });
@@ -170,7 +171,7 @@ test("拼字中途全自动模式采纳了这一章开头那一句：组到一�
 test("拼字中途按 ⌘Z：什么都不撤，拼字照常上屏、存下", async ({ page, world }) => {
   test.setTimeout(90_000);
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await openChapter(page, "青绫纸");
   const before = readChapterTextFromDisk(world.packagePath, "青绫纸");
 
@@ -197,7 +198,7 @@ test("拼字中途按 ⌘Z：什么都不撤，拼字照常上屏、存下", asy
 test("拼字中途换了章（不经焦点）：浏览器丢掉这次组字、不发 compositionend；换过去以后打的字照样存下、顶栏不假说「已保存」", async ({ page, world }) => {
   test.setTimeout(90_000);
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await openChapter(page, "青绫纸");
   const before = readChapterTextFromDisk(world.packagePath, "青绫纸");
 

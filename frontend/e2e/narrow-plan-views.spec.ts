@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readPlanNodeFromDisk } from "./lib/db";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 故事线 / 大纲 / 时间轴 / 时序图（和世界观总览）被挤窄时也要能用（作者 2026-10-01：「故事线、大纲、时间轴、时序图在侧边栏的时候，没有
@@ -52,11 +53,13 @@ const VIEWS = [
   // ~~272~~：故事线 2026-10-06 换成大纲，左栏只剩线胶囊，~~208~~。10-12 起故事线 / 大纲 / 时间轴的左栏和创作页章树共用 `leftWidth`
   // （`src/variants/LeftRail.tsx`），这里没设过，是缺省 232；时间轴清单最窄画 300（`TIMELINE_RAIL_FLOOR`），~~320~~ + 两边各 1px 边线。
   // 世界观清单 ~~340~~ 同一天也共用了（作者：「世界观的页面也这样改下啊」），缺省 232（~~比它的最窄 224 宽，不夹~~：返修后世界观不夹了）。
-  { name: "故事线", page: "plan", tab: "故事线", rail: 232, min: 320 },
-  { name: "大纲", page: "plan", tab: "大纲", rail: 232, min: 280 },
-  { name: "时间轴", page: "plan", tab: "时间轴", rail: 302, min: 280 },
+  // 作者 11-14 批的左侧导航：各页的左栏都住进了常驻的列表栏（`LeftRail.tsx` 的 `ListColumn`），不在中间那一格里了——`rail` 都是 0，只剩时间轴
+  // 那一格两边各 1px 边线（~~232 / 302~~）。
+  { name: "故事线", page: "plan", tab: "故事线", rail: 0, min: 320 },
+  { name: "大纲", page: "plan", tab: "大纲", rail: 0, min: 280 },
+  { name: "时间轴", page: "plan", tab: "时间轴", rail: 2, min: 280 },
   { name: "时序图", page: "plan", tab: "时序图", rail: 0, min: 360 },
-  { name: "世界观", page: "world", tab: "设定卡", rail: 232, min: 300 },
+  { name: "世界观", page: "world", tab: "设定卡", rail: 0, min: 300 },
 ] as const;
 type View = (typeof VIEWS)[number];
 const minOf = (name: View["name"]): number => VIEWS.find((view) => view.name === name)!.min;
@@ -102,8 +105,8 @@ async function shoot(page: Page, name: string): Promise<void> {
 }
 
 async function open(page: Page, view: View) {
-  await page.getByRole("button", { name: view.page === "plan" ? "故事计划" : "世界观", exact: true }).click();
-  await page.getByRole("button", { name: view.tab, exact: true }).click();
+  // ~~先点「故事计划 / 世界观」页签、再点那一格~~：图标栏一项就是一格（作者 11-14 批的左侧导航，`lib/nav.ts`）。
+  await railItem(page, view.tab).click();
   await expect(pane(page, view.name)).toBeVisible();
 }
 
@@ -168,7 +171,8 @@ async function inspect(page: Page, name: string) {
               self: veil === el || veil === el.closest('[data-swap-cell="center"]'),
               inert: veil.hasAttribute("inert"),
               blurred: getComputedStyle(veil).filter.includes("blur("),
-              holdsRail: veil.querySelector('[data-swap-cell="rail"], aside[aria-label="故事线"], aside[aria-label="卷与章"]') !== null,
+              // 认真的那一栏（`data-float-rail`，`LeftRail` 那一层）：~~`[data-swap-cell="rail"]`~~ 时间轴那一格的空壳还在中间，左栏 portal 走了它是空的。
+              holdsRail: veil.querySelector("[data-float-rail]") !== null,
             },
     };
   });
@@ -259,7 +263,8 @@ async function checkAt(page: Page, layout: Layout) {
       expect(seen.veil!.blurred, `${where}：糊了但 filter 里没有 blur`).toBe(true);
       // 换过去糊的是右边那一格自己（左栏照常）；没换糊的是整个中间那一格（有左栏的连左栏一起）。
       expect(seen.veil!.self, `${where}：糊错了层`).toBe(layout.swapped);
-      if (view.rail > 0) expect(seen.veil!.holdsRail, `${where}：左栏糊没糊`).toBe(!layout.swapped);
+      // ~~没换时连左栏一起糊~~：左栏住进了列表栏（作者 11-14 批的左侧导航），哪一页糊都糊不到它，换没换都一样。
+      expect(seen.veil!.holdsRail, `${where}：左栏被糊进去了`).toBe(false);
       continue;
     }
     expect(seen.veil, `${where}：没窄过 ${view.min} 却糊了`).toBeNull();
@@ -296,7 +301,7 @@ test("没换、在中间那一格：360 / 480 / 640 / 800 各量一遍——同�
 test("故事计划页换过去、把右边那一格拖到 480：详情排到主列下面，选一个节点、改正文存下去；拖到最小可用宽度以下糊上；拖回来恢复", async ({ page, world }) => {
   await mkdir(SHOTS, { recursive: true });
   await page.goto("/");
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
+  await railItem(page, "故事线").click();
   const lines = page.getByRole("complementary", { name: "故事线" });
   await expect(lines).toBeVisible();
 
@@ -390,7 +395,6 @@ test("故事计划页换过去、把右边那一格拖到 480：详情排到主�
 
 test("时序图拖窄：图在自己的滚动区里横着滚得动，页面不横滚；工具条折行，每颗按钮都在", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "时序图", exact: true }).click();
   const grip = await box(line(page));
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 4);

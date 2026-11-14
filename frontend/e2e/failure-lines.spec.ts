@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 失败句（单 copy-pass A 段第 1、6 条）：同一个后端失败，在时间线「拿回」、删完底下那一条「撤回删除」、「只恢复当前项」三处，说的是同一种话——
@@ -55,7 +56,7 @@ const undoBar = (page: Page): Locator => page.locator("[data-delete-undo]");
 
 async function openWrite(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("complementary").first()).toBeVisible();
 }
 
@@ -66,7 +67,7 @@ async function deleteChapterInTree(page: Page, id: string) {
 }
 
 async function openHistory(page: Page): Promise<Locator> {
-  if ((await page.getByRole("button", { name: "查看历史版本" }).count()) === 0) await page.getByRole("button", { name: "创作", exact: true }).click();
+  if ((await page.getByRole("button", { name: "查看历史版本" }).count()) === 0) await railItem(page, "正文").click();
   await page.getByRole("button", { name: "查看历史版本" }).click();
   const history = page.getByRole("dialog", { name: "历史版本" });
   await expect(history).toBeVisible();

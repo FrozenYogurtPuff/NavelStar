@@ -4,6 +4,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { startFakeChatProvider, type FakeChatProvider, type HandoffPlan } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
+import { railItem } from "./lib/nav";
 
 /**
  * 正文模型（单子 order-fe-writer-model；调研 `docs/调研-正文模型与交接-20261026.md` 第 2 步、第九节、第十节）：作者 10-26 认了，同日又改了两回——不选正文模型也走交接
@@ -89,8 +90,8 @@ const cellsOf = (line: Locator) => line.locator("[data-usage-cell]").evaluateAll
  */
 async function shot(page: Page, target: Locator, name: string): Promise<void> {
   // 作品菜单关了设置框以后还开着（Esc 只关设置框）：再点一下那颗按钮收起来。
-  if (await page.getByRole("button", { name: "项目设置" }).isVisible()) await page.getByRole("button", { name: "作品菜单" }).click();
-  await expect(page.getByRole("button", { name: "项目设置" })).toBeHidden();
+  if (await railItem(page, "设置").isVisible()) await railItem(page, "更多").click();
+  await expect(railItem(page, "设置")).toBeHidden();
   await target.evaluate((element) => element.scrollIntoView({ block: "end" }));
   await sidebar(page).screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
 }
@@ -115,8 +116,7 @@ async function configure(world: World, provider: FakeChatProvider): Promise<void
 
 /** 作品菜单 →「项目设置」→ 左边「模型」，回「正文模型」那一节。 */
 async function openWriterSection(page: Page): Promise<Locator> {
-  await page.getByRole("button", { name: "作品菜单" }).click();
-  await page.getByRole("button", { name: "项目设置" }).click();
+  await railItem(page, "设置").click();
   const settings = page.getByRole("dialog", { name: "项目设置" });
   await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "模型", exact: true }).click();
   const section = settings.locator("[data-writer-model-section]");
@@ -125,7 +125,7 @@ async function openWriterSection(page: Page): Promise<Locator> {
 }
 
 async function openChapter(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
 }
 

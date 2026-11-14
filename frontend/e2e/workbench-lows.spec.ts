@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base } from "@playwright/test";
 import { readConceptSetFromDisk, readWorkFromDisk } from "./lib/db";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 工作台那几处（EXP-BATCH4 单 20）真浏览器里的几条：
@@ -60,7 +61,6 @@ test("B6 新增卷、在里面加一章：卷纲页上章卡抬头、展开按�
   const created = readWorkFromDisk(world.packagePath).chapters.find((one) => one.title === "新卷第一章");
   if (created === undefined) throw new Error("新章没落盘");
 
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "大纲", exact: true }).click();
 
   // 章树：大纲左边那条「卷与章」，同创作页的章树一个号。
@@ -101,7 +101,7 @@ test("B7 删一张带 2 条关系的概念卡：确认框照实说「连带删�
   expect(related).toHaveLength(2);
 
   await page.goto("/");
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   const row = page.locator('[data-world-list] [data-setting-row="k1"]');
   await row.hover();
   const remove = page.getByRole("button", { name: "删除 沈砚", exact: true });
@@ -156,7 +156,7 @@ test("B7 ⌘Z：删一张带 2 条关系的卡 → ⌘Z → 卡、描述版本�
 
   page.on("dialog", (one) => void one.accept());
   await page.goto("/");
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   const row = page.locator('[data-world-list] [data-setting-row="k1"]');
   const undoLine = page.locator("[data-card-undo]");
   const pressUndo = async () => {

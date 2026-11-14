@@ -1,6 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider, type ParallelCall } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 模型一次回复并行调几个工具、参数片段交错着流回来（作者 10-21 转来另一位用户的包：`gemini-4-argon` 走第三方中转，第一步一口气并行调 5 个——
@@ -75,7 +76,7 @@ async function open(page: Page, world: World, provider: FakeChatProvider): Promi
   });
   await api(world, "PUT", "/settings/agent", { model: "p1:model-a", reasoningEffort: "medium" });
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
 }
 

@@ -1,6 +1,7 @@
 import { expect, test as base, type Locator, type Page, type Request } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { proposeToolRounds, startAdoptGateWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 点了「停止」要停得住（EXP-BATCH5 单 23 · R3，单子 order-fe-auto-stop；后端那一半 be-auto-stop f36202f，合同 `contracts/auto-stop.json`）。
@@ -101,7 +102,7 @@ async function seedRemovals(world: World, provider: FakeChatProvider, ids: reado
 /** 打开「对质」、从历史目录点开第 1 轮，等卡上「应用」能按；南市、火班都在章树里。 */
 async function openSeededRound(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await tree(page).getByText("对质", { exact: true }).click();
   await expect(composer(page)).toBeVisible();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();

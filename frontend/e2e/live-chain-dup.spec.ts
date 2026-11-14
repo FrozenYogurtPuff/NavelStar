@@ -96,6 +96,7 @@ with TestClient(create_app(package)) as client:
     items = client.get("/change-items", params={"threadId": thread}).json()
     print(json.dumps({item["payload"]["title"]: item["id"] for item in items}, ensure_ascii=False))
 `;
+import { railItem } from "./lib/nav";
 
 const PLAN_STEPS = `
 steps = [
@@ -134,7 +135,7 @@ const outline = (page: Page): Locator => page.getByRole("tree", { name: "故事�
 /** 进那一条对话、进 live mode，停在 1/3。 */
 async function enterLive(page: Page, said: RegExp) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await sidebar(page).getByRole("button", { name: said }).first().click();
   await expect(panel(page).page().getByText("待处理 3 条")).toBeVisible({ timeout: 30_000 });
   await panel(page).page().getByRole("button", { name: "进入 live mode" }).click();

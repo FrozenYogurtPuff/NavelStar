@@ -2,6 +2,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { failedShapes, watchStatusTrail } from "./lib/statusTrail";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 采纳搬到后端 · 第 1 批（单子 order-fe-adopt-b1）——全自动模式的替身那一路：替身拍了采纳一条删章，后端在 `auto-step` 回包之前就把它采纳了
@@ -75,7 +76,7 @@ async function seedRemove(world: World, provider: FakeChatProvider): Promise<str
 /** 打开「对质」、从历史目录点开第 1 轮，等卡上「应用」能按。 */
 async function openSeededRound(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   // 「名册」既是章名又是第 1 章里一个节拍的名字：钉在「对质」上。
   await tree(page).getByText("对质", { exact: true }).click();
   await expect(composer(page)).toBeVisible();

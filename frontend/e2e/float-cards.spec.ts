@@ -5,6 +5,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { floatLayoutKey } from "../src/floatLayout";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
+import { railItem } from "./lib/nav";
 
 /**
  * 浮窗里的卡（F1，只读），在真浏览器里走一遍：开一个浮窗 → 从空白标签页开第 3 章的章卡 → 点「节拍」链到「未拆的信」那一拍 →
@@ -55,7 +56,7 @@ const allFrames = (page: Page) => page.locator("[data-float-window]");
 
 async function openWrite(page: Page) {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 }
 

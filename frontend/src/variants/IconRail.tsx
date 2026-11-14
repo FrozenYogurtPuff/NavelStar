@@ -1,0 +1,236 @@
+import { createContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { ICON_RAIL_WIDTH } from "../appearance";
+import { LAYER } from "../layers";
+import { useSession } from "../session";
+import type { PlanPane, Surface, WorldPane } from "../types";
+import { Glyph } from "../ui";
+
+/**
+ * 最左边那一条图标栏（作者 11-14，exp 原型 `proto-rail4.mjs` 定稿；单子 order-left-rail）。作者原话：
+ * - 「把创作 故事计划 世界观及对应的子类别改到左侧边栏里……这样做之后，感觉切换不同功能页的时候，好像只有中间页在变，两侧（列表与AI交互）不变。」
+ * - 「故事大纲下面的四个子项目、世界观的两个子项目都合并到最左侧栏里，可以把这两个原本的母标题改为分割线+类别说明」
+ * - 「浮窗不再使用圆钮，而是改动到最左侧边栏，放到最左下角。最左下角有：浮窗、设置和更多。」
+ * - 「顶栏也拆掉吧，左上角返回按钮做到最左侧边栏左上角。剩下几个按钮可以按照板块划分稍微隔开一点」
+ * - 「创作上面也加一个section叫-创作-，然后创作按钮改名叫正文。」
+ *
+ * 从上到下：书架（下面一条短线）· ─创作─ 正文 · ─故事计划─ 故事线 / 大纲 / 时间轴 / 时序图 · ─世界观─ 设定卡 / 参考资料 · （空）· 细线 · 浮窗 / 设置 / 更多。
+ * 组里各项隔 2px，组和组隔 12px。「创作」「故事计划」「世界观」三处是细线夹一行小字，不能点（读屏读成那一组的名字，`role="group"`）。
+ *
+ * - **常驻**：挂在 `Workbench` 最外面那一层（`VariantA.tsx`），三页外面只挂一份，换页不重挂（单子判据「图标栏和右边协作栏不重新挂载」）。
+ * - 点一项 = 换到那一页那一格（`setSurface` + `setPlanPane` / `setWorldPane`，同原来顶栏页签、版图那两排按下去做的事）。
+ * - 当前那一项：白底浮起 + 琥珀色字，`aria-current="page"`；悬停：半透明白底。键盘 Tab 得到每一项。
+ * - 颜色都是仓库里已有的色值（CONTROL 11-15：后面有一单「主题配色」，新写的界面不添新色）；原型里的色值对到了最近的已有色，表在 RAIL 报告里。
+ */
+export const RAIL_NAV_LABEL = "页面";
+
+type RailItem = {
+  key: string;
+  label: string;
+  glyph: string;
+  surface: Surface;
+  pane?: PlanPane | WorldPane;
+};
+
+const RAIL_GROUPS: { label: string; items: RailItem[] }[] = [
+  { label: "创作", items: [{ key: "write", label: "正文", glyph: "railWrite", surface: "write" }] },
+  {
+    label: "故事计划",
+    items: [
+      { key: "tree", label: "故事线", glyph: "railLines", surface: "plan", pane: "tree" },
+      { key: "volumes", label: "大纲", glyph: "railOutline", surface: "plan", pane: "volumes" },
+      { key: "timeline", label: "时间轴", glyph: "railTimeline", surface: "plan", pane: "timeline" },
+      { key: "chronology", label: "时序图", glyph: "railChart", surface: "plan", pane: "chronology" },
+    ],
+  },
+  {
+    label: "世界观",
+    items: [
+      { key: "setting", label: "设定卡", glyph: "railCards", surface: "world", pane: "setting" },
+      { key: "material", label: "参考资料", glyph: "railBook", surface: "world", pane: "material" },
+    ],
+  },
+];
+
+/**
+ * 每一项那一身皮：56 宽、图标在上字在下。选中 / 悬停 / 键盘焦点三样，颜色都是已有的（见文件头）。浮窗那一项（`FloatWindows.tsx`）也穿这一身。
+ * 弹出来的那两项（浮窗、更多）开着时**不**穿选中那一身：选中说的是「现在在哪一页」，它们不是页。
+ */
+export const RAIL_ITEM_CLASS =
+  "flex w-14 flex-col items-center gap-[3px] rounded-xl pb-[6px] pt-[7px] text-[#6f655c] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[#c59a62]";
+const ITEM_CLASS = RAIL_ITEM_CLASS;
+const ITEM_ON = "bg-[#fffdf9] text-[#8b5716] shadow-sm";
+export const RAIL_ITEM_OFF = "hover:bg-[#fffdf9]/55 hover:text-[#38332e]";
+const ITEM_OFF = RAIL_ITEM_OFF;
+
+/**
+ * 「浮窗」那一格的挂点（`IconRail` 里那个空 `div`，由 `Workbench` 递给 `FloatWindows`）：有它时浮窗按钮和它悬停出来的列表画进图标栏，
+ * 没有它（单挂 `FloatWindows` 的测试）照原来浮在窗口左下角。
+ */
+export const FloatLauncherHost = createContext<HTMLElement | null>(null);
+
+export function RailItemBody({ glyph, label, on }: { glyph: string; label: string; on: boolean }) {
+  return <ItemBody glyph={glyph} label={label} on={on} />;
+}
+
+function ItemBody({ glyph, label, on }: { glyph: string; label: string; on: boolean }) {
+  return (
+    <>
+      <Glyph name={glyph} className="text-[18px]" />
+      <span className={`text-[11px] leading-[13px] tracking-[0.02em] ${on ? "font-semibold" : ""}`}>{label}</span>
+    </>
+  );
+}
+
+/** 「创作」「故事计划」「世界观」那三处：细线中间一行小字，不能点。 */
+function Divider({ label }: { label: string }) {
+  return (
+    <div aria-hidden="true" className="mb-1 mt-[10px] flex w-14 items-center gap-1 text-[10px] tracking-[0.08em] text-[#a1968b]">
+      <i className="h-px flex-1 bg-[#d8cfc4]" />
+      <b className="whitespace-nowrap font-medium">{label}</b>
+      <i className="h-px flex-1 bg-[#d8cfc4]" />
+    </div>
+  );
+}
+
+export function IconRail({
+  exit,
+  onSettings,
+  moreMenu,
+  floatSlot,
+}: {
+  /** 回到书架（`TopBar` 原来那一颗的 `beginExit`：先等保存落地再走）。`null` = 外面没挂书架（单挂 `VariantA` 的测试），这一项不画。 */
+  exit: (() => void) | null;
+  /** 「设置」：开设置框（原来作品菜单里的「项目设置」，同一个框）。 */
+  onSettings: () => void;
+  /** 「更多」弹出来的那几项（原来作品菜单里除了「项目设置」的那几项，由外面那一层画好递进来）。`close` 收起菜单。 */
+  moreMenu: (close: () => void) => ReactNode;
+  /** 「浮窗」那一项的挂点：浮窗按钮和它悬停出来的列表 portal 进这里（`FloatWindows.tsx` 的 `FloatLauncher`）。 */
+  floatSlot: (node: HTMLElement | null) => void;
+}) {
+  const session = useSession();
+  const isOn = (item: RailItem) =>
+    session.surface === item.surface &&
+    (item.pane === undefined ||
+      (item.surface === "plan" ? session.planPane === item.pane : session.worldPane === item.pane));
+  const go = (item: RailItem) => {
+    session.setSurface(item.surface);
+    if (item.surface === "plan" && item.pane !== undefined) session.setPlanPane(item.pane as PlanPane);
+    if (item.surface === "world" && item.pane !== undefined) session.setWorldPane(item.pane as WorldPane);
+  };
+  return (
+    <nav
+      aria-label={RAIL_NAV_LABEL}
+      data-icon-rail=""
+      style={{ width: ICON_RAIL_WIDTH }}
+      // 不滚（不写 `overflow`）：「更多」菜单、浮窗列表都从这一条往右弹出去，`overflow` 不是 `visible` 会把它们裁掉。整条约 600px 高，
+      // 1280×800 放得下。
+      className="flex h-full shrink-0 flex-col items-center border-r border-[#ded4c9] bg-[#ece5dc] py-3"
+    >
+      {exit !== null && (
+        <>
+          {/*
+            ~~顶栏左上角那颗 ←~~（作者 11-14：「左上角返回按钮做到最左侧边栏左上角」）。同一个 `beginExit`：先把合并器推出去、等保存落地才走，
+            保存失败停在这本书里（理由写在 `VariantA.tsx` 的 `beginExit` 上面）。可访问名照旧「回到书架」——字是「书架」，名字里含着它。
+          */}
+          <button type="button" aria-label="回到书架" title="退出作品，回到书架" data-rail-item="shelf" onClick={exit} className={`${ITEM_CLASS} ${ITEM_OFF}`}>
+            <ItemBody glyph="railBack" label="书架" on={false} />
+          </button>
+          <div aria-hidden="true" className="mt-[10px] h-px w-9 bg-[#d8cfc4]" />
+        </>
+      )}
+      {RAIL_GROUPS.map((group, index) => (
+        <div
+          key={group.label}
+          role="group"
+          aria-label={group.label}
+          className={`flex flex-col items-center gap-[2px] ${index === 0 ? (exit !== null ? "mt-1.5" : "") : "mt-3"}`}
+        >
+          <Divider label={group.label} />
+          {group.items.map((item) => {
+            const on = isOn(item);
+            return (
+              <button
+                key={item.key}
+                type="button"
+                data-rail-item={item.key}
+                aria-current={on ? "page" : undefined}
+                onClick={() => go(item)}
+                className={`${ITEM_CLASS} ${on ? ITEM_ON : ITEM_OFF}`}
+              >
+                <ItemBody glyph={item.glyph} label={item.label} on={on} />
+              </button>
+            );
+          })}
+        </div>
+      ))}
+      <div className="mt-auto flex w-14 flex-col items-center gap-[2px] border-t border-[#ded4c9] pt-2">
+        {/* 浮窗：那颗按钮由 `FloatWindows` 画、portal 进来（它的列表、开关都在那边，这里只给个位置）。 */}
+        <div ref={floatSlot} data-rail-float-slot="" className="contents" />
+        <button
+          type="button"
+          data-rail-item="settings"
+          onClick={(event) => {
+            // Safari 点按钮不给它焦点：关框时焦点要还得回来（同原来菜单里那一项）。
+            event.currentTarget.focus();
+            onSettings();
+          }}
+          className={`${ITEM_CLASS} ${ITEM_OFF}`}
+        >
+          <ItemBody glyph="railSliders" label="设置" on={false} />
+        </button>
+        <MoreButton menu={moreMenu} />
+      </div>
+    </nav>
+  );
+}
+
+/**
+ * 「更多」：点开是一张弹出菜单，项目和原来右上角「···」作品菜单里一样（除了「项目设置」挪成了「设置」那一项）。菜单贴着这一项、往右弹、
+ * 底边对齐（这一项在左下角，往上长）。点菜单外面、按 Esc 收起；Esc 收起时焦点还给这一项。
+ */
+function MoreButton({ menu }: { menu: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && rootRef.current?.contains(event.target) === true) return;
+      setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        ref={buttonRef}
+        type="button"
+        data-rail-item="more"
+        aria-expanded={open}
+        onClick={() => setOpen((was) => !was)}
+        className={`${ITEM_CLASS} ${ITEM_OFF}`}
+      >
+        <ItemBody glyph="railMore" label="更多" on={false} />
+      </button>
+      {open && (
+        // 同原来作品菜单：一层普通的框，里面是按钮（不标 `role="menu"`：那要求里面是 `menuitem`、方向键走，原来那张也不是）。
+        <div
+          data-rail-more-menu=""
+          className={`absolute bottom-0 left-full ml-2 ${LAYER.popup} w-52 rounded-xl border border-[#d8cfc4] bg-white p-1.5 text-[#4d4742] shadow-xl`}
+        >
+          {menu(() => setOpen(false))}
+        </div>
+      )}
+    </div>
+  );
+}

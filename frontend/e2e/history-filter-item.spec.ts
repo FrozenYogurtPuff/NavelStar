@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 历史版本面板两处 + 设定卡虚线框里的时间点（作者 11-14，单子 order-history-tabs-item-filter；附图 ref/history-tabs-item-1114.png）。真后端、样书。
@@ -51,7 +52,7 @@ const setText = (world: World, id: string, text: string) => api(world, "PUT", `/
 const setDescription = (world: World, text: string) => api(world, "PUT", "/cards/concept/k1/text", { timePointId: null, text });
 
 async function openHistory(page: Page): Promise<Locator> {
-  if ((await page.getByRole("button", { name: "查看历史版本" }).count()) === 0) await page.getByRole("button", { name: "创作", exact: true }).click();
+  if ((await page.getByRole("button", { name: "查看历史版本" }).count()) === 0) await railItem(page, "正文").click();
   await page.getByRole("button", { name: "查看历史版本" }).click();
   const history = page.getByRole("dialog", { name: "历史版本" });
   await expect(history).toBeVisible();
@@ -62,7 +63,6 @@ const main = (page: Page) => page.locator("[data-world-main]");
 const rail = (page: Page) => main(page).getByRole("group", { name: "版本轴" });
 
 async function openCard(page: Page, id: string) {
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
   await page.getByRole("button", { name: "设定卡", exact: true }).click();
   await page.locator(`[data-world-list] [data-setting-row="${id}"]`).click();
   await expect(rail(page)).toBeVisible();

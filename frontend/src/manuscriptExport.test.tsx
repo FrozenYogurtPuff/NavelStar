@@ -4,6 +4,7 @@ import { work } from "./fixture";
 import { MANUSCRIPT_EXPORT_ACTION, manuscriptExportMessage } from "./manuscriptExport";
 import { SessionProvider } from "./session";
 import { VariantA } from "./variants/VariantA";
+import { railButton } from "./variants/railTestKit";
 
 /**
  * 「导出整书」从菜单里那颗按钮点到底的验收。
@@ -109,7 +110,7 @@ function exportFromMenu() {
       <VariantA />
     </SessionProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
+  fireEvent.click(railButton("更多"));
   fireEvent.click(
     screen.getByRole("button", { name: MANUSCRIPT_EXPORT_ACTION }),
   );

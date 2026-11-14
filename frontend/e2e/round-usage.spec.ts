@@ -4,6 +4,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
+import { railItem } from "./lib/nav";
 
 /**
  * 每一轮的气泡标出用的模型，底下一行 ↑ ↓ token、缓存、耗时、TPS（作者 2026-10-15：「在 ai 对话每一轮的回复气泡中，右上侧标注使用的模型。
@@ -75,7 +76,7 @@ async function open(page: Page, world: World, provider: FakeChatProvider): Promi
   await api(world, "PUT", "/settings/agent", { model: "p1:model-a", reasoningEffort: "medium" });
   provider.serve("served-x");
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
 }
 
@@ -87,7 +88,7 @@ async function send(page: Page, text: string): Promise<void> {
 /** 刷新、从目录点回这一条对话（库里读回来的那一路）。 */
 async function reopen(page: Page, first: string): Promise<void> {
   await page.reload();
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   // 刷新以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
   await enterFromDirectory(page, sidebar(page), sidebar(page).getByRole("button", { name: new RegExp(first) }).first());

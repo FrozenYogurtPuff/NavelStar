@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * AI 提议调整故事线大纲（作者 10-07，spec-plan-node-proposals）：真包、真后端、真浏览器，AI 真提（`proposeToolRounds` 走 `/agent/chat`，
@@ -77,7 +78,7 @@ async function shoot(page: Page, name: string) {
 /** 落在第三章（对话钉在这一章），点开第 1 轮，进 live mode。 */
 async function enterLive(page: Page, count: number) {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });
@@ -229,7 +230,7 @@ test("作者在提议之后又挪过它：卡上「原文已变」照给采纳�
 
   page.on("dialog", (dialog) => void dialog.accept());
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const card = sidebar(page).locator('li[data-card-kind="plan.node.move"]');
@@ -239,7 +240,6 @@ test("作者在提议之后又挪过它：卡上「原文已变」照给采纳�
   await expect(card.getByRole("button", { name: "撤回", exact: true })).toBeVisible();
 
   // 采纳之后作者在大纲里把它提了一级（Shift+Tab）：书里它不在采纳那一处了。
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "故事线", exact: true }).click();
   const field = tree(page).getByRole("region", { name: "主线", exact: true }).getByRole("textbox", { name: "2.2 标题", exact: true });
   await field.click();

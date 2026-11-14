@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeTextRounds, startDecideWorld, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 锁定（作者 10-21：「可以对卷、章节、节拍落锁，可以对故事计划落锁，可以对时间轴落锁，可以对卡片整体或某个版本落锁，可以对参考资料落锁。落锁后ai工具
@@ -99,7 +100,7 @@ async function clickLock(scope: Page | Locator, key: string) {
 
 /** 创作页、第 3 章「青绫纸」，节拍展开着。 */
 async function openChapter3(page: Page) {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await expect(page.locator('[data-beat-row="b4"]')).toBeVisible();
 }
@@ -166,7 +167,6 @@ sampleTest("三层：锁卷 → 点某章的某个节拍 → 卷、章都不锁�
 sampleTest("故事线 → 节点：锁上主线，它底下的节点显示继承锁 → 刷新还在", async ({ page, world }) => {
   sampleTest.setTimeout(90_000);
   const open = async () => {
-    await page.getByRole("button", { name: "故事计划", exact: true }).click();
     await page.getByRole("button", { name: "故事线", exact: true }).click();
     await expect(page.locator('[data-outline-row="n1"]')).toBeVisible();
   };
@@ -192,7 +192,6 @@ sampleTest("故事线 → 节点：锁上主线，它底下的节点显示继承
 sampleTest("时间点树：锁上分组「青绫案发」，底下的时间点显示继承锁、上一级分组显示部分锁定 → 刷新还在", async ({ page, world }) => {
   sampleTest.setTimeout(90_000);
   const open = async () => {
-    await page.getByRole("button", { name: "故事计划", exact: true }).click();
     await page.getByRole("button", { name: "时间轴", exact: true }).click();
     await expect(page.locator('[data-row-id="sf3"]').first()).toBeVisible();
     // 分组折着的话打开它，底下的时间点才在屏幕上。
@@ -222,7 +221,7 @@ sampleTest("卡 → 版本：列表里锁上「沈砚」，单编页抬头、两
   const list = page.locator("[data-world-list]");
   const rail = page.locator('[aria-label="版本轴"]');
   const openCard = async (id: string) => {
-    await page.getByRole("button", { name: "世界观", exact: true }).click();
+    await railItem(page, "设定卡").click();
     await list.locator(`[data-setting-row="${id}"]`).click();
     // t3 那一版在分组「青绫案发」里，版本轴上那一组缺省折着（`defaultFolded`）：打开它，t3 那一格才在。
     const fold = rail.getByRole("button", { name: "展开 青绫案发", exact: true });
@@ -260,7 +259,6 @@ sampleTest("参考资料：列表里锁上 m1，单编页抬头那一颗也是�
   sampleTest.setTimeout(90_000);
   const list = page.locator("[data-world-list]");
   const open = async () => {
-    await page.getByRole("button", { name: "世界观", exact: true }).click();
     await page.getByRole("button", { name: "参考资料", exact: true }).click();
     await list.locator('[data-material-row="m1"]').click();
   };

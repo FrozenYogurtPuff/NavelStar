@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 悬停「撤销这一处」时指着的那一处加深一档（作者 10-17：「移动到 diff 上，提示撤销这一处时，需要将 hover 的部分也高亮（红的更红、绿的更绿，也就是颜色
@@ -123,7 +124,7 @@ async function choose(page: Page, view: keyof typeof LABEL) {
 
 async function enterLive(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });

@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startDecideWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 挪时间点的确认框、合章卡和预览（EXP-BATCH3 单 10 · T6 + EXP-BATCH4 P3，单子 order-fe-structure-ops；后端那一半 be-structure ed471b2，合同
@@ -82,7 +83,6 @@ const cardOf = (page: Page, itemId: string): Locator => sidebar(page).locator(`[
 
 async function openTimeline(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "时间轴", exact: true }).click();
   await expect(page.locator('[data-row-id="t1"]')).toBeVisible();
 }
@@ -104,7 +104,7 @@ async function shoot(target: Locator, name: string) {
 /** 开书、到某一章、从历史目录进这条对话，等那张卡上「应用」能按。 */
 async function openRound(page: Page, chapter: string, itemId: string) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText(chapter, { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   await expect(cardOf(page, itemId).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 30_000 });

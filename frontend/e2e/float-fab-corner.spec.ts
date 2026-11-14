@@ -4,25 +4,27 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { modelProbeSettled } from "./lib/floatList";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
- * 布局两处（作者 10-11 / 10-12），真浏览器里量：
+ * 布局两处，真浏览器里量：
  *
- * 1. **浮窗那颗按钮没拖过时在窗口左下角**（「浮窗那个action button，默认初始化位置在界面左下角吧，现在在正文区域左下角还是有点遮挡，应默认
- *    移动到左侧栏左下角」）：各页离窗口左边 24、离窗口底 24；左下角那一竖条里有左栏底下那一排常驻控件（时间轴清单贴着窗口左边时的
- *    「新建时间点 / 新建文件夹」）、或者协作栏横着铺过来（年表换过位置）时，底边让到它上面 24px。和协作栏、收起后那颗、左栏底下那一排
- *    两两不相交（量矩形，「不横滚」看不出叠没叠）；左栏滚到底时左栏里的控件都不在它底下。拖到别处就待在拖到的地方。
- * 2. **故事计划几页的左栏能拖宽、和创作页共用一个宽**（「故事计划的系列页面中，左侧栏不像创作页中的左侧栏那样能够调整宽度，也不能在
- *    不同页面切换时继承现在的宽度」）：真鼠标拖那条边，换页量 `aside` 的宽；刷新还在；换过位置照样；拖到 180 时各页不横向溢出、不和
- *    右边那一格相交，时间轴夹在它的最窄 300。
+ * 1. **浮窗那一项在图标栏左下角**（作者 11-14 批的左侧导航：「浮窗不再使用圆钮，而是改动到最左侧边栏，放到最左下角。最左下角有：浮窗、设置和更多」）：
+ *    ~~浮窗那颗按钮没拖过时在窗口左下角、离左边离底各 24，左栏底下那一排、协作栏横着铺过来时让到它上面；拖到别处就待在拖到的地方~~（作者 10-11 /
+ *    09-29）——圆钮没了，它是图标栏底下那一组的第一项（浮窗 / 设置 / 更多），每一页、协作栏收起、换过位置都在同一处；悬停出来的列表往右弹、
+ *    在窗口里、不压着图标栏；不能拖（单子：「不再能拖」），点一下照旧开 / 收列表。
+ * 2. **故事计划几页的左栏能拖宽、和创作页共用一个宽**（作者 10-12；11-14 起是常驻的列表栏，`ListColumn`）：真鼠标拖那条边，换页量列表栏的宽；
+ *    刷新还在；换过位置照样；拖到 180 时各页不横向溢出、不和中间相交，时间轴夹在它的最窄 220。
  *
  * 截图 `.tmp/float-fab-corner/`。
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/float-fab-corner");
-/** 时间轴清单最窄画多宽（`src/variants/TimelineWorkbench.tsx` 的 `TIMELINE_RAIL_FLOOR`，e2e 不 import 产品代码，抄在这里）。 */
-const TIMELINE_FLOOR = 300;
+/** 时间轴清单最窄画多宽（`src/variants/TimelineWorkbench.tsx` 的 `TIMELINE_RAIL_FLOOR`，e2e 不 import 产品代码，抄在这里）。~~300~~（作者 11-14 批的左侧导航）。 */
+const TIMELINE_FLOOR = 220;
+/** 七页共用的左栏缺省宽（`DEFAULT_APPEARANCE.leftWidth`，~~232~~ 作者 11-14 批的左侧导航改成 240）。 */
+const LEFT_DEFAULT = 240;
 const KEY = "navelstar.appearance.v1";
 
 let world: World;
@@ -45,7 +47,6 @@ async function box(locator: Locator): Promise<Box> {
 }
 
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
-const bottomOf = (b: Box) => b.y + b.height;
 
 const launcher = (page: Page) => page.getByRole("button", { name: "浮窗", exact: true });
 const rail = (page: Page) => page.locator("aside[data-float-rail]");
@@ -56,16 +57,16 @@ const PLAN_VIEWS = ["故事线", "大纲", "时间轴"] as const;
 
 async function go(page: Page, view: View) {
   if (view === "创作") {
-    await page.getByRole("button", { name: "创作", exact: true }).click();
+    await railItem(page, "正文").click();
     await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
     return;
   }
   if (view === "世界观") {
-    await page.getByRole("button", { name: "世界观", exact: true }).click();
+    await railItem(page, "设定卡").click();
     await expect(page.getByPlaceholder("搜索设定与参考资料")).toBeVisible();
     return;
   }
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
+  await railItem(page, "故事线").click();
   await page.getByRole("button", { name: view, exact: true }).click();
   await expect(page.locator(`[data-pane-fit="${view}"]`)).toBeVisible();
 }
@@ -75,95 +76,18 @@ async function settle(page: Page) {
   await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 }
 
-/** 把左栏里每一个会滚的那一层滚到底（世界观清单是外面那一层在滚）。 */
-async function scrollRailsToEnd(page: Page) {
-  await page.evaluate(() => {
-    const rails = [...document.querySelectorAll<HTMLElement>("aside[data-float-rail]")];
-    for (const root of rails) {
-      for (let at: HTMLElement | null = root; at !== null; at = at.parentElement) {
-        if (/(auto|scroll)/.test(getComputedStyle(at).overflowY) && at.scrollHeight > at.clientHeight) at.scrollTop = at.scrollHeight;
-      }
-      for (const one of root.querySelectorAll<HTMLElement>("*")) {
-        if (/(auto|scroll)/.test(getComputedStyle(one).overflowY) && one.scrollHeight > one.clientHeight) one.scrollTop = one.scrollHeight;
-      }
-    }
-  });
-  await settle(page);
-}
-
-/** 左栏里看得见的每一个控件（按钮、输入框、勾选框），按钮自己那一层除外。 */
-async function railControls(page: Page): Promise<{ name: string; box: Box }[]> {
-  return page.evaluate(() => {
-    const out: { name: string; box: { x: number; y: number; width: number; height: number } }[] = [];
-    for (const root of document.querySelectorAll<HTMLElement>("aside[data-float-rail]")) {
-      for (const one of root.querySelectorAll<HTMLElement>("button, input, textarea, select, [role=button], [contenteditable=true]")) {
-        if (one.closest("[data-resize-handle]") !== null) continue;
-        const r = one.getBoundingClientRect();
-        if (r.width === 0 || r.height === 0) continue;
-        // 被它那一层滚动区裁掉、看不见的不算。
-        let visible = true;
-        for (let at = one.parentElement; at !== null && at !== document.body; at = at.parentElement) {
-          // `display: contents` 那几层不出盒子、矩形全是 0，不裁东西（~~照样当裁剪框~~：世界观换过位置时 `world-list-scroll` 是这样一层，
-          // 清单里每一样都被当成「看不见」，这一条在那一页什么都没量）。
-          const style = getComputedStyle(at);
-          if (style.overflowY === "visible" || style.display === "contents") continue;
-          const clip = at.getBoundingClientRect();
-          if (r.bottom <= clip.top || r.top >= clip.bottom) visible = false;
-        }
-        if (!visible || r.bottom <= 0 || r.top >= innerHeight) continue;
-        out.push({ name: `${one.tagName.toLowerCase()}「${(one.getAttribute("aria-label") ?? one.textContent ?? "").trim().slice(0, 16)}」`, box: { x: r.left, y: r.top, width: r.width, height: r.height } });
-      }
-    }
-    return out;
-  });
-}
-
-/**
- * 按钮没拖过时在哪、和谁叠不叠：
- *
- * - 左边离窗口 24；
- * - 底边：左下角那一竖条里有左栏底下那一排（`[data-float-rail-foot]`）横着挡着时在它上面 24px，否则离窗口底 24（`lifted` 说这一处该不该让）；
- * - 不和协作栏（输入框那一条）、收起后那颗、左栏底下那一排里的按钮相交；
- * - 左栏滚到底以后，左栏里看得见的控件一个都不在它底下（底边垫过 `RAIL_SCROLL_END`）。
- */
-async function sitsInCorner(page: Page, where: string, lifted: "none" | "foot" | "dock") {
-  await settle(page);
-  const viewport = page.viewportSize()!;
-  const button = await box(launcher(page));
-  expect(Math.round(button.x), `${where}：离窗口左边`).toBe(24);
-  if (lifted === "none") {
-    expect(Math.round(viewport.height - bottomOf(button)), `${where}：离窗口底`).toBe(24);
-  } else if (lifted === "foot") {
-    const foot = await box(page.locator("[data-float-rail-foot]"));
-    expect(foot.x, `${where}：那一排该在按钮那一竖条底下`).toBeLessThan(button.x + button.width);
-    expect(Math.round(foot.y - bottomOf(button)), `${where}：让到左栏底下那一排上面`).toBe(24);
-    for (const one of await page.locator("[data-float-rail-foot] button").all()) {
-      expect(overlaps(button, await box(one)), `${where}：盖着左栏底下那一排的按钮`).toBe(false);
-    }
-  } else {
-    const dock = await box(page.locator("[data-collab-dock]"));
-    expect(dock.x, `${where}：协作栏该横着铺到按钮底下`).toBeLessThan(button.x + button.width);
-    expect(Math.round(dock.y - bottomOf(button)), `${where}：让到协作栏上面`).toBe(24);
-  }
-  const composer = page.locator('[data-collab-slot="composer"]');
-  if (await composer.isVisible()) {
-    for (const one of await composer.locator("textarea, button, select, [role=combobox]").all()) {
-      if (await one.isVisible()) expect(overlaps(button, await box(one)), `${where}：盖着协作栏`).toBe(false);
-    }
-  }
-  const fab = page.getByRole("button", { name: "展开协作栏" });
-  if (await fab.isVisible()) expect(overlaps(button, await box(fab)), `${where}：和协作栏收起后那颗叠着`).toBe(false);
-  await scrollRailsToEnd(page);
-  const hidden = (await railControls(page)).filter((one) => overlaps(button, one.box)).map((one) => one.name);
-  expect(hidden, `${where}：左栏滚到底，这几样在按钮底下`).toEqual([]);
-}
+/*
+  ~~`scrollRailsToEnd`、`railControls`、`sitsInCorner`（浮窗按钮没拖过时在窗口左下角、让到左栏底下那一排 / 协作栏上面、左栏滚到底时它底下没有
+  控件）~~——作者 11-14 批的左侧导航把浮窗挪进了图标栏，量法换成下面的 `sitsInRail`。
+*/
 
 async function storedLeft(page: Page): Promise<number | undefined> {
   return page.evaluate((key) => JSON.parse(window.localStorage.getItem(key) ?? "{}").leftWidth, KEY);
 }
 
+/** 左栏多宽：量列表栏那一整栏（`[data-list-column]`，作者 11-14 起常驻）——里面那个 `aside` 比它窄 1px（栏右边那条线）。 */
 async function railWidth(page: Page): Promise<number> {
-  return Math.round((await box(rail(page))).width);
+  return Math.round((await box(page.locator("[data-list-column]"))).width);
 }
 
 /** 真鼠标把左栏那条边拖到 `width` 宽（按住热区正中，横着挪 `width − 现在的宽`）。 */
@@ -179,9 +103,9 @@ async function dragRailTo(page: Page, width: number) {
   await page.mouse.up();
 }
 
-/** 左栏右边那一格：创作页是章树后面那一列，故事计划各视图是那一块（`data-pane-fit`）。 */
-function rightCell(page: Page, view: View): Locator {
-  return view === "创作" ? page.locator("aside[data-float-rail] + *") : page.locator(`[data-pane-fit="${view}"]`);
+/** 左栏右边那一格：~~创作页是章树后面那一列，故事计划各视图是那一块~~——列表栏常驻以后，右边就是主区那一整列（`[data-main-column]`）。 */
+function rightCell(page: Page, _view: View): Locator {
+  return page.locator("[data-main-column]");
 }
 
 /** 这一页的左栏：不横向溢出（栏自己、里面会滚的那几层、页面），控件横向都在栏里、按钮上的字没被截，不和右边那一格相交。 */
@@ -212,84 +136,94 @@ async function railFits(page: Page, view: View, expected: number) {
   expect(overlaps(await box(rail(page)), await box(rightCell(page, view))), `${where}：和右边那一格相交`).toBe(false);
 }
 
-test("浮窗按钮没拖过时在窗口左下角：各页离左边、离底各 24；时间轴清单贴着左边时让到它底下那一排上面；和协作栏、收起后那颗、左栏控件都不叠", async ({
+/** 浮窗那一项在图标栏底下那一组里：设置、更多都在它下面一格；悬停出来的列表往右弹、在窗口里、左边不压进图标栏。 */
+async function sitsInRail(page: Page, where: string, at: Box | null): Promise<Box> {
+  await settle(page);
+  const button = await box(launcher(page));
+  const nav = await box(page.locator("[data-icon-rail]"));
+  expect(button.x >= nav.x && button.x + button.width <= nav.x + nav.width, `${where}：不在图标栏里`).toBe(true);
+  const settings = await box(page.locator('[data-rail-item="settings"]'));
+  const more = await box(page.locator('[data-rail-item="more"]'));
+  expect(button.y + button.height, `${where}：浮窗该在设置上面`).toBeLessThanOrEqual(settings.y + 0.5);
+  expect(settings.y + settings.height, `${where}：设置该在更多上面`).toBeLessThanOrEqual(more.y + 0.5);
+  if (at !== null) expect({ x: Math.round(button.x), y: Math.round(button.y) }, `${where}：换了位置`).toEqual({ x: Math.round(at.x), y: Math.round(at.y) });
+  await launcher(page).hover();
+  const list = page.locator("[data-float-list]");
+  await expect(list, `${where}：悬停没出列表`).toBeVisible();
+  const shown = await box(list);
+  const viewport = page.viewportSize()!;
+  expect(shown.x, `${where}：列表压进了图标栏`).toBeGreaterThanOrEqual(nav.x + nav.width);
+  expect(shown.y >= 0 && shown.y + shown.height <= viewport.height && shown.x + shown.width <= viewport.width, `${where}：列表出了窗口`).toBe(true);
+  await page.mouse.move(viewport.width / 2, viewport.height / 2);
+  await expect(list).toHaveCount(0, { timeout: 5_000 });
+  return button;
+}
+
+test("浮窗那一项在图标栏左下角（浮窗 / 设置 / 更多）：每一页、协作栏收起、换过位置都在同一处；悬停出来的列表往右弹、在窗口里", async ({
   page,
 }) => {
   test.setTimeout(240_000);
   const VIEWS: View[] = ["创作", "故事线", "大纲", "时间轴", "时序图", "世界观"];
-
-  // —— 1440 × 900：~~时间轴那一格居中（清单离左边 70 多），左下角哪一页都没有要让开的~~——右栏缺省 11-14 起 400（作者 11-14（单子 order-collab-layout-abcf · A）），1440 时中间
-  // 那一格窄了 84，时间轴清单贴着左边了（同从前 1180 那一档）→ 让到它底下那一排上面；别的页左下角没有要让开的。——
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
   await go(page, "创作");
   await modelProbeSettled(page);
+  let first: Box | null = null;
   for (const view of VIEWS) {
     await go(page, view);
-    await sitsInCorner(page, `1440 ${view}`, view === "时间轴" ? "foot" : "none");
+    first = await sitsInRail(page, `1440 ${view}`, first);
   }
-  await go(page, "创作");
-  await page.screenshot({ path: resolve(SHOTS, "1-write-corner.png"), animations: "disabled" });
-  await go(page, "故事线");
-  await page.screenshot({ path: resolve(SHOTS, "1-plan-corner.png"), animations: "disabled" });
-  await go(page, "世界观");
-  await page.screenshot({ path: resolve(SHOTS, "1-world-corner.png"), animations: "disabled" });
+  await page.screenshot({ path: resolve(SHOTS, "1-rail-float.png"), animations: "disabled" });
 
-  // —— 协作栏收起：右下角那一颗、左下角这一颗，一左一右。——
+  // 协作栏收起：右下角那一颗（`CollabFab`，这一单不动）和图标栏里这一项不相干。
   await go(page, "创作");
   await page.getByRole("button", { name: "收起协作栏" }).click();
   await expect(page.getByRole("button", { name: "展开协作栏" })).toBeVisible();
   for (const view of VIEWS) {
     await go(page, view);
-    await sitsInCorner(page, `1440 收起 ${view}`, view === "时间轴" ? "foot" : "none");
+    await sitsInRail(page, `1440 收起 ${view}`, first);
   }
   await page.getByRole("button", { name: "展开协作栏" }).click();
 
-  // —— 1180 × 760：时间轴那一格不居中了，清单贴着窗口左边，底下那一排正好在按钮底下 → 让到它上面。——
-  await page.setViewportSize({ width: 1180, height: 760 });
-  for (const view of VIEWS) {
-    await go(page, view);
-    await sitsInCorner(page, `1180 ${view}`, view === "时间轴" ? "foot" : "none");
-  }
-  await go(page, "时间轴");
-  await page.screenshot({ path: resolve(SHOTS, "1-timeline-1180-lifted.png"), animations: "disabled" });
-
-  // —— 换过位置：左栏留在最左边（时间轴清单也贴着左边了）；年表没有左栏，协作栏从窗口左边铺起 → 让到协作栏上面。——
-  await page.setViewportSize({ width: 1440, height: 900 });
+  // 换过位置：图标栏不跟着换，这一项照旧在左下角。
   await page.evaluate((key) => window.localStorage.setItem(key, JSON.stringify({ panesSwapped: true })), KEY);
   await page.reload();
   await go(page, "创作");
   await modelProbeSettled(page);
   for (const view of VIEWS) {
     await go(page, view);
-    await sitsInCorner(page, `换过 ${view}`, view === "时间轴" ? "foot" : view === "时序图" ? "dock" : "none");
+    await sitsInRail(page, `换过 ${view}`, first);
   }
-  await go(page, "时序图");
-  await page.screenshot({ path: resolve(SHOTS, "1-chronology-swapped-lifted.png"), animations: "disabled" });
 });
 
-test("浮窗按钮拖到别处：换页、换到要让开的那一页都待在拖到的地方", async ({ page }) => {
+/*
+  ~~「浮窗按钮拖到别处：换页、换到要让开的那一页都待在拖到的地方」~~（作者 09-29「浮窗的action button也应该像协作的一样能随意拖动」）——作者 11-14
+  批的左侧导航把它挪进了图标栏，单子：「圆钮原来会的（点开、悬停弹出全部浮窗的列表）都搬过来；不再能拖」。下面这一条反过来守：按住拖它不跟着走。
+*/
+test("浮窗那一项不能拖：按住往外拖，它待在图标栏里原处；点一下照旧开 / 收列表", async ({ page }) => {
   await page.setViewportSize({ width: 1180, height: 760 });
   await page.goto(world.baseURL);
   await go(page, "创作");
   await modelProbeSettled(page);
   const from = await box(launcher(page));
-  await page.mouse.move(from.x + 22, from.y + 22);
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
   await page.mouse.down();
   await page.mouse.move(from.x + 200, from.y - 100, { steps: 4 });
   await page.mouse.move(600, 300, { steps: 8 });
   await page.mouse.up();
-  const dragged = await box(launcher(page));
-  expect({ x: Math.round(dragged.x), y: Math.round(dragged.y) }).toEqual({ x: 600 - 22, y: 300 - 22 });
-  for (const view of ["故事线", "时间轴", "世界观", "创作"] as const) {
-    await go(page, view);
-    await settle(page);
-    const now = await box(launcher(page));
-    expect({ x: Math.round(now.x), y: Math.round(now.y) }, view).toEqual({ x: 600 - 22, y: 300 - 22 });
-  }
+  await page.mouse.move(600, 380);
+  const after = await box(launcher(page));
+  expect({ x: Math.round(after.x), y: Math.round(after.y) }).toEqual({ x: Math.round(from.x), y: Math.round(from.y) });
+  // 鼠标不在上面（不算悬停）：点一下开、再点一下收。
+  await launcher(page).focus();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-float-list]")).toHaveCount(0);
+  await launcher(page).click();
+  await page.mouse.move(600, 380);
+  await expect(page.locator("[data-float-list]")).toBeVisible();
 });
 
-test("故事计划几页的左栏和创作页共用一个宽：创作页拖到 300 → 各页 300；卷与章拖到 260 → 创作页 260，刷新还是；换过位置照样；拖到 180 各页放得下（时间轴夹在 300）", async ({
+test("故事计划几页的左栏和创作页共用一个宽：创作页拖到 300 → 各页 300；卷与章拖到 260 → 创作页 260，刷新还是；换过位置照样；拖到 180 各页放得下（时间轴夹在 220）", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -298,11 +232,11 @@ test("故事计划几页的左栏和创作页共用一个宽：创作页拖到 3
   await go(page, "创作");
   await modelProbeSettled(page);
 
-  // —— 缺省：章树、故事线、卷与章 232，时间轴夹到 300。——
-  expect(await railWidth(page)).toBe(232);
+  // —— 缺省：七页都是 240（~~章树、故事线、卷与章 232，时间轴夹到 300~~：作者 11-14 批的左侧导航，缺省 240、时间轴最窄 220，切页不跳宽）。——
+  expect(await railWidth(page)).toBe(LEFT_DEFAULT);
   for (const view of PLAN_VIEWS) {
     await go(page, view);
-    expect(await railWidth(page), view).toBe(view === "时间轴" ? TIMELINE_FLOOR : 232);
+    expect(await railWidth(page), view).toBe(LEFT_DEFAULT);
     await expect(handle(page), `${view}：左栏有拖动边`).toBeVisible();
   }
 
@@ -351,7 +285,7 @@ test("故事计划几页的左栏和创作页共用一个宽：创作页拖到 3
     expect(await railWidth(page), `换过 ${view}`).toBe(340);
   }
 
-  // —— 拖到 180（在创作页往左拖过头，停在 180）：各页放得下、不和右边那一格相交；时间轴画 300、存的还是 180。——
+  // —— 拖到 180（在创作页往左拖过头，停在 180）：各页放得下、不和右边那一格相交；时间轴画 220（~~300~~）、存的还是 180。——
   for (const swapped of [true, false]) {
     if (!swapped) {
       await page.evaluate((key) => {
@@ -375,5 +309,5 @@ test("故事计划几页的左栏和创作页共用一个宽：创作页拖到 3
     expect(await railWidth(page)).toBe(180);
   }
   await go(page, "时间轴");
-  await page.screenshot({ path: resolve(SHOTS, "2-timeline-floor-300.png"), animations: "disabled" });
+  await page.screenshot({ path: resolve(SHOTS, "2-timeline-floor-220.png"), animations: "disabled" });
 });

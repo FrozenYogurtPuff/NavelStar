@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
+import { railItem } from "./lib/nav";
 
 /**
  * 浮窗目录重新排（作者 09-29：「笔记移动到侧边栏的第一条，并且笔记和下面的内容有个简单的淡分割线。……重新组织侧边栏：章改名为正文
@@ -73,7 +74,7 @@ test("浮窗目录：笔记在最上面、底下一条和已有分隔线同色�
   await page.setViewportSize({ width: 1440, height: 3000 });
   await seedNotes(page);
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await page.waitForLoadState("networkidle");
 

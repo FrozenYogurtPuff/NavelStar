@@ -5,6 +5,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { startFakeChatProvider, type FakeChatProvider, type HandoffPlan } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
+import { railItem } from "./lib/nav";
 
 /**
  * 三个模式（作者 10-26，调研 `docs/调研-正文模型与交接-20261026.md` 第十一节；单子 order-fe-ai-modes）：只读锁定 / 允许修改 › 正文需复核、连贯修改 /
@@ -129,7 +130,7 @@ async function configure(world: World, provider: FakeChatProvider): Promise<void
 }
 
 async function openChapter(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await expect(page.getByRole("textbox", { name: "对这一章说点什么" })).toBeVisible();
 }

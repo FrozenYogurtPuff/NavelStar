@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 章内查找：作者的手在查找框里的时候（打字、输入法上屏、回车、↓ 键、点 ↓ 按钮、点「区分大小写」），焦点一直留在查找框里，正文一个字
@@ -28,7 +29,7 @@ const textOf = (page: Page) => editorOf(page).evaluate((node) => node.textConten
 async function openFind(page: Page): Promise<string> {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByText("青绫纸", { exact: true }).first().click();
   await expect(editorOf(page)).toContainText("这种纸只在北衙内库里有");
   const before = await textOf(page);

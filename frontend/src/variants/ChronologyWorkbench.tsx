@@ -12,6 +12,8 @@ import { useSession } from "../session";
 import type { Work } from "../types";
 import { Caret } from "../ui";
 import { CHRONOLOGY_NO_STORY_LINES, NO_VOLUMES_OR_CHAPTERS_YET } from "./Onboarding";
+import { LeftRail } from "./LeftRail";
+import { LIST_ROW, LIST_ROW_MARK, LIST_ROW_META, LIST_ROW_NAME, LIST_ROW_OFF, LIST_ROW_ON, ListDot, ListHead, ListNote, ListSearch, ListSection } from "./ListSkeleton";
 
 // Sized to the text they hold: every one of these grew when the labels did.
 const ROW_H = 30;
@@ -529,6 +531,7 @@ export function ChronologySurface() {
   if (noLines && noNarrative) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0] px-4 pt-4 @min-[600px]:px-6 @min-[600px]:pt-5">
+        <ChronologyLegend mode={mode} />
         <ChronologyEmpty text={CHRONOLOGY_NO_STORY_LINES} />
       </div>
     );
@@ -536,40 +539,17 @@ export function ChronologySurface() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0]">
+      <ChronologyLegend mode={mode} />
       {/*
         工具条按这一块拿到的宽度排（容器在外面那一层，`paneFit.ts`）：放得下是三格（线｜两种排法｜图例），放不下就折行——线和排法
         一行、图例另起一行，再窄排法也另起一行。每颗按钮、每个图例的字都不拆开（`whitespace-nowrap`），宁可整颗换行。
       */}
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-[#e2d9cf] px-4 py-3 @min-[600px]:grid @min-[600px]:grid-cols-[1fr_auto_1fr] @min-[600px]:gap-4 @min-[600px]:px-6">
         <div className="flex flex-wrap items-center gap-2">
-          {/* 没线就没有可选的：不画一个没有选项的下拉。 */}
-          {mode === "node" && !noLines && (
-            <>
-              <span
-                aria-hidden="true"
-                className="h-2.5 w-2.5 shrink-0 rounded-full"
-                style={{
-                  backgroundColor:
-                    currentWork.lines.find((line) => line.id === session.lineId)
-                      ?.color ?? NEUTRAL,
-                }}
-              />
-              <select
-                aria-label="故事线"
-                // ~~渲染边界：没有选中的线，空 `value` 正好就是「没选」。~~ —— 没线时这个下拉整个不画（`noLines`），走到这里
-                // `lineId` 一定有值；`?? ""` 只是让类型过。
-                value={session.lineId ?? ""}
-                onChange={(event) => session.setLineId(event.target.value)}
-                className="rounded-lg border border-[#ded4c9] bg-white px-2.5 py-1.5 text-[14px] text-[#504840] outline-none focus:border-[#c69745]"
-              >
-                {currentWork.lines.map((line) => (
-                  <option key={line.id} value={line.id}>
-                    {line.title}
-                  </option>
-                ))}
-              </select>
-            </>
-          )}
+          {/*
+            ~~选线的下拉（色点 +「主线 ▾」）~~——作者 11-14 批的左侧导航：「时序图左栏按你说的，放线清单当图例」，左栏那张线的清单
+            （`ChronologyLegend`）点哪条图上就显示哪条，代替这个下拉。这一格留着空，排法那两颗照旧在正中。
+          */}
         </div>
 
         <div className="flex items-center rounded-xl bg-[#eee9e2] p-1">
@@ -643,6 +623,60 @@ export function ChronologySurface() {
       </div>
       )}
     </div>
+  );
+}
+
+/**
+ * 时序图的左栏：线的清单当图例（作者 11-14 批的左侧导航：「时序图左栏按你说的，放线清单当图例」，单子 order-left-rail「点哪条线图上就显示
+ * 哪条，代替图上那个「主线 ▾」下拉框」）。点一行 = 原来下拉选那一条（`session.setLineId`，和故事线页共用的「选中的线」）；选中那一行白底
+ * 细边框。「计划节点序」靠线：图上画的就是选中那一条的节点；「全书章序」不按线排，这一列照旧是颜色图例（图上同色细线连着的是同一条线的
+ * 节点），点了换的是回「计划节点序」时看哪一条。
+ *
+ * 住在列表栏里（`LeftRail` portal 进去），样子是七页同一个骨架（`ListSkeleton.tsx`）。上面一格「筛选故事线」照原型：线多了按名字找。
+ */
+function ChronologyLegend({ mode }: { mode: ChronologyMode }) {
+  const session = useSession();
+  const currentWork = session.planWork;
+  const [query, setQuery] = useState("");
+  const wanted = query.trim();
+  const lines = currentWork.lines.filter((line) => wanted === "" || line.title.includes(wanted));
+  return (
+    <LeftRail aria-label="时序图" className="flex min-h-0 flex-col">
+      <ListHead title="时序图" />
+      {currentWork.lines.length > 0 && (
+        <ListSearch aria-label="筛选故事线" placeholder="筛选故事线" value={query} onChange={(event) => setQuery(event.target.value)} />
+      )}
+      <div className="min-h-0 flex-1 overflow-y-auto pb-4">
+        <ListSection title="线" count={currentWork.lines.length} />
+        {lines.map((line) => {
+          const on = line.id === session.lineId;
+          const nodes = currentWork.nodes.filter((node) => node.lineId === line.id).length;
+          return (
+            <button
+              key={line.id}
+              type="button"
+              data-chronology-line={line.id}
+              aria-pressed={on}
+              onClick={() => session.setLineId(line.id)}
+              className={`${LIST_ROW} w-[calc(100%-20px)] text-left ${on ? LIST_ROW_ON : LIST_ROW_OFF}`}
+            >
+              <span className={LIST_ROW_MARK}>
+                <ListDot color={lineColor(currentWork, line.id)} />
+              </span>
+              <span className={`${LIST_ROW_NAME} ${on ? "font-semibold" : ""}`}>{line.title}</span>
+              <span className={LIST_ROW_META}>{nodes} 个节点</span>
+            </button>
+          );
+        })}
+        {currentWork.lines.length === 0 ? (
+          <ListNote>还没有故事线。</ListNote>
+        ) : wanted !== "" && lines.length === 0 ? (
+          <ListNote>没有名字里带「{wanted}」的线。</ListNote>
+        ) : (
+          <ListNote>{mode === "node" ? "选一条线，图上显示它的节点。" : "颜色同图上的连线；换回「计划节点序」时，图上显示选中那一条。"}</ListNote>
+        )}
+      </div>
+    </LeftRail>
   );
 }
 

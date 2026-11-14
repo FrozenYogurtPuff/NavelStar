@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Page } from "@playwright/test";
 import { startCarouselWorld, startGatedWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /*
   生成中作者自己换页，live 不把他拽回去。~~算接手本轮（CONTROL 10-13 问：「生成中自己换页：你自己换了页，live 还会把你拽回提议那一页。要不要
@@ -51,7 +52,7 @@ const onWrite = (page: Page) => page.getByText("自动保存", { exact: true });
 const onWorld = (page: Page) => page.getByRole("button", { name: "参考资料", exact: true });
 
 /**
- * 从这一刻起记下屏幕上**出现过**的：胶囊计数的每一个值、到没到过世界观页 / 创作页（分页签那一排里有「设定卡」/ 有「自动保存」那几个字）。
+ * 从这一刻起记下屏幕上**出现过**的：胶囊计数的每一个值、到没到过世界观页 / 创作页（图标栏里亮着设定卡 / 参考资料那一项；有「自动保存」那几个字）。
  * 被拽回去、生成完又跳回来，中间那一下可能只停一两帧，按终态断看不见（瞬态用 MutationObserver）。
  */
 async function record(page: Page) {
@@ -61,7 +62,8 @@ async function record(page: Page) {
     const look = () => {
       const count = document.querySelector("[data-live-count]")?.textContent ?? null;
       if (count !== null && seen.counts[seen.counts.length - 1] !== count) seen.counts.push(count);
-      if (document.querySelector('nav[aria-label="版图"]')?.textContent?.includes("设定卡")) seen.world = true;
+      // ~~分页签那一排（`nav[aria-label="版图"]`）里有「设定卡」~~：作者 11-14 批的左侧导航，那一排并进了图标栏、一直都在；认图标栏里亮着的那一项。
+      if (["setting", "material"].includes(document.querySelector('[data-icon-rail] [aria-current="page"]')?.getAttribute("data-rail-item") ?? "")) seen.world = true;
       if (document.body.textContent?.includes("自动保存")) seen.write = true;
     };
     look();
@@ -74,7 +76,7 @@ const seen = (page: Page) =>
 
 async function send(page: Page, text: string) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill(text);
   await page.getByRole("button", { name: "发送" }).click();
 }
@@ -90,7 +92,7 @@ gated("A · 第一条落到世界观页后，作者点顶部导航到创作页�
     await expect(page.locator("[data-live-card-text]")).toContainText("闸前的第一条提议。", { timeout: 30_000 });
     await expect(page.locator("[data-live-count]")).toHaveText("1/1");
 
-    await page.getByRole("button", { name: "创作", exact: true }).click();
+    await railItem(page, "正文").click();
     await expect(onWrite(page)).toBeVisible();
     await record(page);
     // 「轮播中」不再有（作者 10-15）。
@@ -129,7 +131,7 @@ carousel("B · 第一条落到创作页（正文）后，作者点顶部导航�
     await world.waitForStep!(2);
     await expect(count).toHaveText("1/1", { timeout: 15_000 });
 
-    await page.getByRole("button", { name: "世界观", exact: true }).click();
+    await railItem(page, "设定卡").click();
     await expect(onWorld(page)).toBeVisible();
     await record(page);
     // 「轮播中」不再有（作者 10-15）。

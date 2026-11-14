@@ -10,6 +10,7 @@ import {
   isWordFile,
 } from "./txtImport";
 import { VariantA } from "./variants/VariantA";
+import { railButton } from "./variants/railTestKit";
 
 /**
  * 「导入 TXT / Word」里 Word 那一条（作者 2026-09-29：「做一个从word文档导入的功能，解析方案可以和txt保持类似。word文档包括
@@ -121,7 +122,7 @@ async function openPanel() {
       <VariantA />
     </SessionProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
+  fireEvent.click(railButton("更多"));
   fireEvent.click(screen.getByRole("button", { name: TXT_IMPORT_ACTION }));
   return await screen.findByRole("dialog", { name: TXT_IMPORT_ACTION });
 }

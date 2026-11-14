@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
+import { railItem } from "./lib/nav";
 
 /**
  * 浮窗最后一行显示全（作者 10-10：「浮窗现在最后一行显示不全」，skills agent 派单 C3 第 1 条）。
@@ -36,7 +37,7 @@ const allFrames = (page: Page) => page.locator("[data-float-window]");
 
 async function openWrite(page: Page) {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 }
 

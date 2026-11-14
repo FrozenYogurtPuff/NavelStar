@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { enterFromDirectory } from "./lib/openThread";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 协作对话管理里，已删除的轮次（单删的一轮、整条删掉的对话）里**待处理的卡只读**（DELETEDRO，CONTROL 11-11 看 MANAGELIST 截图发现，单 35 留下的；
@@ -50,7 +51,7 @@ async function api(world: World, method: string, route: string, body?: unknown):
 
 async function openChapter(page: Page): Promise<void> {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("入司", { exact: true }).click();
   await expect(composer(page)).toBeVisible();
 }

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
+import { railItem } from "./lib/nav";
 
 /**
  * 浮窗目录里笔记 / 文件夹的「移到…」（不用拖的挪法：触控板不好拖、键盘挪不了），删笔记的页面确认框，真浏览器里走一遍：
@@ -112,7 +113,7 @@ test("「移到…」：键盘走完整条挪一张笔记；挪文件夹时它�
   });
 
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
   // —— 开一个宽窗口（≥ 520，目录贴左挤内容），摊开「笔记」那一组。——

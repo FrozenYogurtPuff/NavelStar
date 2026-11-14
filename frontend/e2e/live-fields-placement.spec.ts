@@ -2,6 +2,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * live mode 的改动画在哪（作者 2026-10-05，世界观 → 参考资料）：「左侧参考资料列表应该只显示标题与何时参考的diff。正文部分要显示
@@ -70,7 +71,7 @@ function expectStacked(tops: readonly (number | null)[]) {
 
 async function enterLive(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
@@ -375,7 +376,7 @@ test("收尾 · 章纲：改章纲，章树那一行的预览有绿，还是一�
   });
   await enterLive(page);
   // 章纲那几类落在大纲页；章树那一行是作者走回创作页时看到的。
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   const preview = page.locator('[data-tree-row="c1"] [data-live-preview]');
   await expect(preview.locator('[data-diff="added"]').first()).toBeVisible();
   await expect(preview.locator('[data-diff="added"]').first()).toContainText("沈砚入巡夜司，第一次摸到青绫纸。");

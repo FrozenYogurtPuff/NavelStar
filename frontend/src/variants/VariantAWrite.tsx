@@ -174,7 +174,7 @@ import { readChangeList, wroteChangeList } from "../agent/changeListReads";
 import { AUTO_RUNNING_TITLE, useAutoRunning } from "../agent/autoMode";
 import { roundRunningTitle } from "../agent/roundRunning";
 import { needsAuthorMarks, type NeedsAuthorMark } from "../agent/needsAuthor";
-import { NameDialog } from "../NameDialog";
+import { NewVolumeDialog } from "./NewVolumeDialog";
 import { CollabHistory, type DirectoryMemory } from "../agent/CollabHistory";
 import { CollabManage, useCollabManageRequests } from "../agent/CollabManage";
 import { CollabPane, type LiveLanding, type PaneView } from "../agent/CollabPane";
@@ -489,36 +489,7 @@ function OutlineJump({
   );
 }
 
-/**
- * 「+ 新增卷」点开的那个小窗：输入卷名，确认 / 取消（作者 2026-09-12：「点击后弹出窗口新建卷名」）。
- *
- * ~~**不是第三种长相。** 仓库里的弹窗是两族，这里两族各照一半……~~ 那一整段（外壳和键盘照
- * `SettingsModal`、卡片和按钮照那几个确认框、为什么不整个照确认框）2026-09-12 随外壳一起搬进了
- * `NameDialog.tsx`：书架最后一格「新建作品」（136）要同一个窗的样子和键盘，调度端：「照 129 那个
- * 『+ 新增卷』弹窗的样子和键盘行为」。两处各写一份，改一处另一处就走样，所以外壳只有那一份，这里只给
- * 卷名自己的那几样。
- *
- * 卷名**只去首尾空白**，不剥「第X卷」：卷名今天没有规范化规则，作者没裁。去完为空确认按不下去，
- * 回车也不算数；会话那一头（`session.createVolume`）还有一道。
- */
-function NewVolumeDialog({
-  onCancel,
-  onConfirm,
-}: {
-  onCancel: () => void;
-  onConfirm: (title: string) => void;
-}) {
-  return (
-    <NameDialog
-      title="新增卷"
-      fieldLabel="卷名"
-      placeholder="卷名"
-      problem={(value) => (value.trim() === "" ? "卷名不能是空的。" : null)}
-      onCancel={onCancel}
-      onConfirm={(value) => onConfirm(value.trim())}
-    />
-  );
-}
+// ~~`NewVolumeDialog`~~ 搬到 `NewVolumeDialog.tsx`（作者 11-14 批的左侧导航：大纲页列表栏上也开它）。
 
 /**
  * 树里「＋ 添加节奏」「＋ 添加章」那两行的虚线外框。两行 10-04 起是两种东西（一个是输入框、一个是按钮），样子还是同一个：
@@ -823,16 +794,17 @@ const ChapterRow = memo(function ChapterRow({
            上**、不再占位（见那一处的注释）。 */
         /* 正拖着的就是这一行：它不吃悬停那一套（`group` 撤掉、悬停底色不给）。指针被捕获在它的「·」上，浏览器一路把它
            算作「指着」，不撤的话原地那个淡虚影上一直亮着 × ↗ 和悬停底色，字数也藏着。 */
-        className={`${dragging ? "" : "group "}relative mb-1 flex items-center gap-1 rounded-lg pr-1 transition ${
+        // 七页同一个骨架的列表行（作者 11-14 批的左侧导航）：选中白底细边框、悬停半透明白底；行高和行里那几格照旧（作者 09-20「行高和行内其它元素别动」）。
+        className={`${dragging ? "" : "group "}relative mb-[2px] flex items-center gap-1 rounded-lg border pr-1 transition ${
           dimmed ? "pointer-events-none opacity-35" : ""
         } ${
           mark !== undefined
-            ? liveMarkClass(mark)
+            ? `border-transparent ${liveMarkClass(mark)}`
             : current
-              ? "bg-white shadow-sm ring-1 ring-[#ded4c9]"
+              ? "border-[#e1d8ce] bg-[#fffdf9] shadow-sm"
               : dragging
-                ? ""
-                : "hover:bg-white/60"
+                ? "border-transparent"
+                : "border-transparent hover:bg-[#fffdf9]/60"
         }`}
       >
         {rename !== null ? (
@@ -926,10 +898,10 @@ const ChapterRow = memo(function ChapterRow({
               auto-stop、adopt-on-backend-auto 也点「对质」）。点的地方本来就在整行那一颗按钮里，收窄的只是这一格的盒子：切章、行高、截断都不变。
             */}
             <span
-              className={`max-w-full self-start truncate text-[14px] ${
+              className={`max-w-full self-start truncate text-[13.5px] ${
                 current
-                  ? "font-semibold text-[#2c3734]"
-                  : "text-[#645b53]"
+                  ? "font-semibold text-[#38332e]"
+                  : "text-[#4d4540]"
               }`}
             >
               {/* **只补名字这一半**，不走 `chapterLabel`：号已经由左
@@ -1499,36 +1471,14 @@ function StructureTree({
     */}
     <LeftRail className="flex min-h-0 shrink-0 flex-col border-r border-[#d8cfc4] bg-[#f4f0ea]">
       <div
-        className={`px-4 pt-4 transition ${
-          dimmed ? "pointer-events-none opacity-35" : ""
-        }`}
-      >
-        <button
-          type="button"
-          onClick={() => session.setSearchOpen(true)}
-          className="flex w-full items-center gap-2 rounded-lg bg-white px-3 py-2 text-left text-[13px] text-[#756b62] shadow-sm ring-1 ring-[#e3dbd2]"
-        >
-          <Glyph name="search" className="text-[18px]" />搜索全书
-          <span data-shortcut="" className="ml-auto text-[12px] text-[#b4a99e]">{accelLabel("k")}</span>
-        </button>
-        {/*
-          这里原来还有第二颗——「章内查找」，紧挨着上面那颗，因为在作者脑子里它们是
-          一对。作者 2026-09-09 实测把它裁掉了（原话：「因此可以删去左上角的章内查找
-          搜索框。」），因为查找搬去了正文上头那条编辑按钮条，那里离要找的字更近。
-
-          **裁掉的只是这个入口，功能一个字没少**：同一个 `FindReplaceBar`、同一条
-          ⌘F、同一条 Esc，改在 `WriteSurface` 里由按钮条那颗「查找」开。上面那颗
-          「搜索全书」留在原地——它问的是整本书，不属于哪一块正文。
-        */}
-      </div>
-      <div
-        className={`flex items-center justify-between px-4 pb-3 pt-4 transition ${
+        className={`flex items-center justify-between gap-2 pb-3 pl-[18px] pr-[10px] pt-[15px] transition ${
           dimmed ? "pointer-events-none opacity-35" : ""
         }`}
       >
         {/* ~~小号 `Kicker`「作品结构」+ 底下一行「卷与章」~~ 作者 2026-09-14：「结构树顶部只留「作品
             结构」四个字并放大；下面「卷与章」那行删掉。」 */}
-        <div className="text-[16px] font-semibold tracking-[0.04em] text-[#4f4842]">作品结构</div>
+        {/* 七页同一个骨架的页名那一行（作者 11-14 批的左侧导航）：~~16px~~ 15px、主字色，右边主按钮；~~搜索框在它上面~~，搜索框挪到它底下（原型）。 */}
+        <div className="text-[15px] font-semibold tracking-[0.01em] text-[#38332e]">作品结构</div>
         {/*
           ~~新建章从前是树底下那一颗常驻按钮。作者 2026-09-09 实测把它挪到了这里
           （原话：「最后，删掉这里的新建章，取而代之使用目前左侧右上角的 + 按钮实现
@@ -1552,14 +1502,39 @@ function StructureTree({
             if (treeLocked) return;
             setCreatingVolume(true);
           }}
-          className="h-7 rounded-lg bg-white px-2.5 py-0 text-[12px] text-[#977044] shadow-sm ring-1 ring-[#ded4c9]"
+          // 主按钮那一身（浅琥珀底、细边框，同 `ListAction`）；字照旧「+ 新增卷」——作者 09-12 写的就是这几个字，可访问名也是它。
+          className="h-[26px] rounded-[7px] border border-[#e6d3ae] bg-[#fbf3e6] px-2 py-0 text-[12px] text-[#8b5716] shadow-sm hover:bg-[#fdf7ec]"
         >
           + 新增卷
         </TinyButton>
       </div>
+      <div
+        className={`transition ${
+          dimmed ? "pointer-events-none opacity-35" : ""
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => session.setSearchOpen(true)}
+          // 七页同一个骨架的搜索框（作者 11-14 批的左侧导航，`ListSkeleton.tsx` 的 `ListSearch`）：这一页它是一颗按钮（开全书搜索），样子同那一格，快捷键画成键帽。
+          className="mx-[10px] mb-[10px] flex h-8 w-[calc(100%-20px)] items-center gap-[7px] rounded-[9px] border border-[#e1d8ce] bg-[#fffdf9] pl-[10px] pr-2 text-left text-[12.5px] text-[#a1968b] transition-colors hover:border-[#c59a62]"
+        >
+          <Glyph name="search" className="text-[14px]" />搜索全书
+          <kbd data-shortcut="" className="ml-auto rounded-[5px] border border-b-2 border-[#e1d8ce] bg-white px-1 font-sans text-[10.5px] leading-[15px] text-[#81766d]">{accelLabel("k")}</kbd>
+        </button>
+        {/*
+          这里原来还有第二颗——「章内查找」，紧挨着上面那颗，因为在作者脑子里它们是
+          一对。作者 2026-09-09 实测把它裁掉了（原话：「因此可以删去左上角的章内查找
+          搜索框。」），因为查找搬去了正文上头那条编辑按钮条，那里离要找的字更近。
+
+          **裁掉的只是这个入口，功能一个字没少**：同一个 `FindReplaceBar`、同一条
+          ⌘F、同一条 Esc，改在 `WriteSurface` 里由按钮条那颗「查找」开。上面那颗
+          「搜索全书」留在原地——它问的是整本书，不属于哪一块正文。
+        */}
+      </div>
       {/* `relative`：拖章那条插入线（`dropLine`）按树的内容定位、跟着内容一起滚。 */}
       {/* 底边 ~~`pb-6`~~ 垫到浮窗按钮上面（`RAIL_SCROLL_END`）：书长了，最后一卷的「＋ 添加章」滚到底时停在按钮上面，不被它盖住。 */}
-      <div ref={treeRef} className={`relative min-h-0 flex-1 overflow-y-auto px-2 ${RAIL_SCROLL_END.tree}`}>
+      <div ref={treeRef} className={`relative min-h-0 flex-1 overflow-y-auto px-[10px] ${RAIL_SCROLL_END.tree}`}>
         {/* A package with nothing in it yet is the first one an author makes,
             so the tree says so rather than going blank and reading as a
             failure to load.
@@ -1626,7 +1601,7 @@ function StructureTree({
           /* `data-tree-group`：一组（一卷，或「未分卷」那一组）从哪到哪。删卷、拖章的 e2e 按它读侧栏上每一组底下的号。
              `data-group-volume`：拖章落进这一组时落进哪一卷（空串 = 未分卷）；这一组里的 `data-tree-head` / `data-chapter-block`
              / `data-tree-tail` 是拖章认落点的那几样（`chapterDrag.ts` 头上）。 */
-          <div key={bucket.key} data-tree-group={bucket.key} data-group-volume={bucket.volume?.id ?? ""} className="mb-5">
+          <div key={bucket.key} data-tree-group={bucket.key} data-group-volume={bucket.volume?.id ?? ""} className="mb-3">
             {/*
               ~~`group`：卷上那颗 ↗ 靠 `group-hover:` 显形（见 `OutlineJump`），没有
               这个类它永久不可见——章那一行一直有，卷这一行是补的。~~ 2026-09-12 起卷上的
@@ -1644,7 +1619,8 @@ function StructureTree({
             <div
               data-tree-row={bucket.volume?.id}
               data-tree-head=""
-              className={`group flex items-center gap-2 pb-2 pl-2 pr-1 transition ${
+              // 卷那一行照骨架的分组标题（作者 11-14 批的左侧导航）：灰字小一号、加粗，后面「N 章」。折叠、↗、锁、拖章落点都照旧。
+              className={`group mb-1 mt-3 flex items-center gap-1.5 pl-1 pr-1 transition ${
                 dimmed ? "pointer-events-none opacity-35" : ""
               }`}
             >
@@ -1666,8 +1642,11 @@ function StructureTree({
               >
                 <Caret open={!foldedVolumes.has(bucket.key)} className="text-[#d79a35]" />
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-[13px] font-semibold text-[#766b60]">
-                    {bucket.title}
+                  <span className="flex min-w-0 items-baseline gap-1.5">
+                    <span className="truncate text-[11.5px] font-semibold text-[#6b6058]">
+                      {bucket.title}
+                    </span>
+                    <span className="shrink-0 text-[11.5px] text-[#a1968b]">{bucket.chapters.length} 章</span>
                   </span>
                   <OutlinePreview outline={bucket.volume?.outline ?? ""} layers={liveLayers} side={rowPreviewSide} />
                 </span>
@@ -1777,7 +1756,7 @@ function StructureTree({
                   : null;
               const beats =
                 beatShadow === null || chapter === null ? null : (
-                  <div className="mb-2 ml-5 border-l border-[#d8cfc4] pl-2">
+                  <div className="mb-2 ml-5 border-l border-[#e1d8ce] pl-2">
                     {/* 排在这一章最前面的那几拍绿影（`afterId` 为 null）。 */}
                     {ghostsAfter(beatShadow, null).map((ghost, at) => (
                       <LiveGhostRow key={`${ghost.title}-${at}`} ghost={ghost} indent="pl-2 pr-1" />

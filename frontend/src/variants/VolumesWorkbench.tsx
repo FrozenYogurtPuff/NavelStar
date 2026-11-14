@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { ParagraphDiff } from "../diffMarks";
 import { CHARACTER_COUNT_RULE, manuscriptCharacterCount } from "../manuscript";
-import { chapterHeading, chapterLabel } from "../model";
+import { chapterHeading, chapterLabel, UNNAMED_CHAPTER } from "../model";
 import type { Chapter, Volume, Work } from "../types";
 import { setAppearance, useOutlineAllBeats, usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
@@ -10,7 +10,7 @@ import { LeftRail, RAIL_SCROLL_END } from "./LeftRail";
 import { firstLiveMark, useLandOnReveal } from "../landing";
 import { PANE_FIT_CLASS } from "./paneFit";
 import { SQUEEZE_CLASS, squeezeProps } from "./centerSqueeze";
-import { Chevron, Kicker } from "../ui";
+import { Chevron } from "../ui";
 import {
   bucketsWithGhosts,
   ghostsAfter,
@@ -26,8 +26,11 @@ import {
   type DocumentEditorController,
 } from "./DocumentEditorMode";
 import { DIFF_SIDE } from "../diff";
-import { liveAddedClass, liveAddedWord, LiveGhostCapsule, liveGhostTone, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel, useLiveRecalled } from "./liveShadowUi";
+import { liveAddedClass, liveAddedWord, liveGhostTone, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel, useLiveRecalled } from "./liveShadowUi";
 import { NO_VOLUMES_OR_CHAPTERS_YET } from "./Onboarding";
+import { NewVolumeDialog } from "./NewVolumeDialog";
+import { chapterTextCount } from "../contextList";
+import { LIST_ROW, LIST_ROW_MARK, LIST_ROW_META, LIST_ROW_NAME, LIST_ROW_OFF, LIST_ROW_ON, ListAction, ListHead, ListNote, ListSearch, ListSegments } from "./ListSkeleton";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { OutlineBeats } from "./OutlineBeats";
 
@@ -249,6 +252,13 @@ function RailGhostGroup({
  * 为什么是第四格而不是节点树里的一层：节点树那一格的轴是「线 + 计划节点」，卷与
  * 章是另一根轴（成品的装订顺序）。两根轴挤进一格，箭头就没有一个确定的落点。
  */
+type OutlineFilter = "all" | "with" | "without";
+const OUTLINE_FILTERS: readonly { id: OutlineFilter; label: string }[] = [
+  { id: "all", label: "全部" },
+  { id: "with", label: "有章纲" },
+  { id: "without", label: "没章纲" },
+];
+
 export function VolumesSurface({
   documentMode,
   paneRef: fitRef,
@@ -384,6 +394,18 @@ export function VolumesSurface({
     只滚快速道自己那一层。章纲 / 卷纲那两类开的是单编（`outline` 不为 `null`），正文预览自己落（`outlinePreview` 递令牌）。
   */
   const laneRef = useRef<HTMLDivElement | null>(null);
+  /** 列表栏「筛选章节」那一格里的字（作者 11-14 批的左侧导航，原型上有）：按「第3章 青绫纸」这样的名字筛。 */
+  const [chapterQuery, setChapterQuery] = useState("");
+  /** 列表栏「全部 / 有章纲 / 没章纲」那一段（原型上有）。章纲去掉首尾空白还有字才算有。 */
+  const [outlineFilter, setOutlineFilter] = useState<OutlineFilter>("all");
+  /** 列表栏上「＋ 新增卷」那个小窗开着没有。 */
+  const [creatingVolume, setCreatingVolume] = useState(false);
+  const keepChapter = (chapter: Chapter) => {
+    const wanted = chapterQuery.trim();
+    if (wanted !== "" && !chapterLabel(work, chapter.id).includes(wanted)) return false;
+    if (outlineFilter === "all") return true;
+    return (outlineFilter === "with") === (chapter.outline.trim() !== "");
+  };
   const livePlace = liveTarget?.place ?? null;
   useLandOnReveal(
     laneRef,
@@ -431,17 +453,7 @@ export function VolumesSurface({
       />
     );
   };
-  /** 快速道上面那一排里的一颗绿胶囊：新添的那一卷点下去打开它的只读单编。 */
-  const railCapsule = (ghost: LiveGhost & LiveFaint, key: string) => {
-    const added = ghost.add;
-    return (
-      <LiveGhostCapsule
-        key={key}
-        ghost={ghost}
-        {...(added === undefined ? {} : { onOpen: () => openNewVolume(added.id) })}
-      />
-    );
-  };
+  // ~~`railCapsule`（快速道上面那一排里的一颗绿胶囊）~~：那一排并进了分组标题（作者 11-14 批的左侧导航），新添那一卷只画 `railGhost`。
   const chapterGhost = (ghost: LiveGhost & LiveFaint, at: number) => {
     const added = ghost.add;
     if (added === undefined) return <LiveGhostRow key={`${ghost.title}-${at}`} ghost={ghost} indent="px-3" />;
@@ -845,83 +857,56 @@ export function VolumesSurface({
         中的左侧栏那样能够调整宽度……」）。最窄 180 就放得下（卷胶囊折行、章名在栏里，10-12 真浏览器量过），不夹。栏自己不滚（拖动边
         骑在它右沿上），里面那一层滚；底边垫到浮窗按钮上面（`RAIL_SCROLL_END`）。
       */}
-      {(buckets.length > 0 || volumeShadow.ghosts.length > 0) && (
-        <LeftRail
-          aria-label="卷与章"
-          style={swapPlaceStyle("rail", panesSwapped)}
-          className="flex min-h-0 shrink-0 flex-col border-r border-[#ded5cb] bg-[#f4f0ea]"
-        >
-        <div ref={laneRef} className={`min-h-0 flex-1 overflow-y-auto px-4 pt-5 ${RAIL_SCROLL_END.lane}`}>
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <Kicker className="mr-1 text-[#a0958a]">卷</Kicker>
-            {/* 排在最前面的绿影（`afterId` 为 null）：第一卷前面。 */}
-            {ghostsAfter(volumeShadow, null).map((ghost, at) => railCapsule(ghost, `volume-ghost-front-${at}`))}
-            {buckets.map((bucket) => {
-              const mark = bucket.volume === null ? undefined : volumeShadow.rows[bucket.volume.id];
-              return (
-                <Fragment key={bucket.key}>
-                  <button
-                    type="button"
-                    data-live-mark={mark?.of}
-                    // 浅的那几层（本轮走过的那几处）：落到改动上时不认它（`landing.ts` 的 `firstLiveMark`）。
-                    data-live-faint={mark?.faint ? "" : undefined}
-                    disabled={documentKey !== null && bucket.volume === null}
-                    onClick={() => pickVolume(bucket.key, bucket.volume)}
-                    className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition disabled:cursor-default disabled:opacity-50 ${mark !== undefined ? `${liveMarkClass(mark)} text-[#756b62]` : collapsed.has(bucket.key) ? "bg-white/50 text-[#a99f95] ring-1 ring-[#e9e3db] hover:ring-[#c8b9a8]" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}
-                  >
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#d79a35]" />
-                    <LiveName mark={mark} title={bucket.title} />
-                    {liveMarkLabel(mark, session.liveRecalled !== null) !== undefined && (
-                      <span className="rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">{liveMarkLabel(mark, session.liveRecalled !== null)}</span>
-                    )}
-                  </button>
-                  {bucket.volume !== null &&
-                    ghostsAfter(volumeShadow, bucket.volume.id).map((ghost, at) =>
-                      railCapsule(ghost, `volume-ghost-${bucket.key}-${at}`),
-                    )}
-                </Fragment>
-              );
-            })}
-          </div>
-          {/*
-            「显示全部节拍」（作者 10-06 加的勾选框，10-07 改名、改成勾上列全部章，见 `showBeatsOf`）：单独一行，不和卷胶囊挤在一排（快速道只有
-            232 宽）。勾选框的样子同节点详情里「选取范围」那一个。
-            摆在**卷胶囊那一排下面**、第一卷的分组标题上面（作者 10-07：「显示节拍移动到胶囊下面」，截图画在最后一排胶囊和「卷一 · 青绫」
-            之间）。~~卷那一排上面~~。上下各留一点空：胶囊那一排 `mb-3`，这一行 `mb-4` 到分组标题。
-          */}
-          <label className="mb-4 flex w-fit cursor-pointer items-center gap-1.5 text-[12px] text-[#8d8176]">
-            <input
-              type="checkbox"
-              checked={allBeats}
-              onChange={(event) => setAppearance({ outlineAllBeats: event.target.checked })}
-              className="accent-[#b87819]"
-            />
-            显示全部节拍
-          </label>
-
-          {/* 树里那一卷绿影是一个分组标题，不是又一颗胶囊（`RailGhostGroup`）。 */}
+      {/*
+        左栏（作者 11-14 批的左侧导航，单子 order-left-rail：七页同一个骨架，`ListSkeleton.tsx`）：页名「大纲」+「＋ 新增卷」、筛选章节、
+        「全部 / 有章纲 / 没章纲」分段、「显示全部节拍」、按卷分组的章。
+        - ~~顶上那排卷的小胶囊（快速道，点了滚到那一卷）~~：单子「原来顶上那排卷的小标签改成分组」——分组标题点下去做的就是那颗胶囊做的事
+          （同一个 `pickVolume`），新添那一卷的绿影照旧是一个分组标题（`railGhost`）。
+        - 章那一行：号、名字、右边字数（同正文页章树那一格，`chapterTextCount`）；创作页开着的那一章右边是「正在写」。按钮的名字照旧是
+          「第3章 青绫纸」（`aria-label`，按章名认这一行的地方都认它）。
+        - 「＋ 新增卷」「筛选章节」「有章纲 / 没章纲」是 exp 原型上有、这一页原来没有的（作者「照它做，样子以截图为准」）：新增卷开的是
+          正文页那一个窗（`NewVolumeDialog`）。
+        - ~~书里一卷一章都没有时整条不画~~：列表栏常驻了，空着时这一栏照样有页名和「＋ 新增卷」，下面一句话。
+      */}
+      <LeftRail aria-label="卷与章" style={swapPlaceStyle("rail", panesSwapped)} className="flex min-h-0 flex-col">
+        <ListHead title="大纲" action={<ListAction onClick={() => { if (!session.liveLocked) setCreatingVolume(true); }}>新增卷</ListAction>} />
+        <ListSearch aria-label="筛选章节" placeholder="筛选章节" value={chapterQuery} onChange={(event) => setChapterQuery(event.target.value)} />
+        <ListSegments label="按章纲筛" options={OUTLINE_FILTERS} value={outlineFilter} onChange={setOutlineFilter} />
+        {/*
+          「显示全部节拍」（作者 10-06 加的勾选框，10-07 改名、改成勾上列全部章，见 `showBeatsOf`）：单独一行。~~摆在卷胶囊那一排下面~~（作者 10-07
+          「显示节拍移动到胶囊下面」）——胶囊那一排并进了分组标题，它摆在分段下面、第一卷的分组标题上面，同一个位置关系。
+        */}
+        <label className="mx-[18px] mb-1 flex w-fit cursor-pointer items-center gap-1.5 text-[12px] text-[#81766d]">
+          <input
+            type="checkbox"
+            checked={allBeats}
+            onChange={(event) => setAppearance({ outlineAllBeats: event.target.checked })}
+            className="accent-[#b87819]"
+          />
+          显示全部节拍
+        </label>
+        <div ref={laneRef} className={`min-h-0 flex-1 overflow-y-auto ${RAIL_SCROLL_END.lane}`}>
+          {buckets.length === 0 && volumeShadow.ghosts.length === 0 && <ListNote>{NO_VOLUMES_OR_CHAPTERS_YET}</ListNote>}
+          {/* 树里那一卷绿影是一个分组标题（`RailGhostGroup`）。 */}
           {ghostsAfter(volumeShadow, null).map((ghost, at) => railGhost(ghost, `volume-row-ghost-front-${at}`))}
           {buckets.map((bucket) => {
             const mark = bucket.volume === null ? undefined : volumeShadow.rows[bucket.volume.id];
+            const shown = bucket.chapters.filter(keepChapter);
+            const volumeOpen = bucket.volume !== null && isOpen("volume", bucket.volume.id);
             return (
             <Fragment key={bucket.key}>
-            <section className="mb-7">
+            <section className="mb-2">
               <div
                 data-live-mark={mark?.of}
                 data-live-faint={mark?.faint ? "" : undefined}
-                className={`mb-2.5 flex items-center gap-2 rounded-md px-1 text-[13px] font-semibold text-[#504840] ${liveMarkClass(mark)}`}
+                className={`mb-1 mt-3 flex h-[22px] items-center gap-1.5 rounded-md pl-[18px] pr-3 text-[11.5px] text-[#81766d] ${liveMarkClass(mark)}`}
               >
-                <span className="h-2 w-2 shrink-0 rounded-full bg-[#d79a35]" />
                 <button
                   type="button"
-                  aria-current={
-                    bucket.volume !== null && isOpen("volume", bucket.volume.id)
-                      ? "true"
-                      : undefined
-                  }
+                  aria-current={volumeOpen ? "true" : undefined}
                   disabled={documentKey !== null && bucket.volume === null}
                   onClick={() => pickVolume(bucket.key, bucket.volume)}
-                  className={`min-w-0 flex-1 truncate rounded-md text-left transition hover:text-[#9a5a00] disabled:cursor-default disabled:hover:text-inherit ${bucket.volume !== null && isOpen("volume", bucket.volume.id) ? "bg-white px-2 py-0.5 shadow-sm ring-1 ring-[#ded4c9]" : ""}`}
+                  className={`min-w-0 truncate rounded-md text-left font-semibold text-[#6b6058] transition hover:text-[#8b5716] disabled:cursor-default disabled:hover:text-inherit ${volumeOpen ? "bg-[#fffdf9] px-1.5 shadow-sm" : ""}`}
                 >
                   <LiveName mark={mark} title={bucket.title} />
                 </button>
@@ -930,27 +915,30 @@ export function VolumesSurface({
                     {liveMarkLabel(mark, session.liveRecalled !== null)}
                   </span>
                 )}
-                <span className="shrink-0 text-[11px] font-normal text-[#aaa095]">
-                  {bucket.chapters.length}
-                </span>
+                <span className="shrink-0 text-[#a1968b]">{bucket.chapters.length} 章</span>
               </div>
-              {bucket.chapters.map((chapter) => (
+              <div className="flex flex-col gap-[2px]">
+              {shown.map((chapter) => {
+                const open = isOpen("chapter", chapter.id);
+                const count = chapterTextCount(chapter.id, textOf(chapter));
+                const now = writingNow(chapter.id);
+                return (
                 <Fragment key={chapter.id}>
-                {/* 「正在写」摆在按钮外面、和它并排：放进按钮就成了这颗按钮名字的一部分（「第3章 青绫纸正在写」），按章名认这一行的
-                    地方全认不出来；读屏照样念得到它。 */}
-                <div className="flex min-w-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  aria-current={isOpen("chapter", chapter.id) ? "true" : undefined}
-                  onClick={() => pickChapter(bucket.key, chapter.id)}
-                  className={`block min-w-0 flex-1 truncate rounded-md px-2 py-1 text-left text-[13px] transition ${isOpen("chapter", chapter.id) ? "bg-white font-medium text-[#4f4842] shadow-sm ring-1 ring-[#ded4c9]" : "text-[#7b7168] hover:bg-white/70 hover:text-[#4f4842]"}`}
-                >
-                  {/* 这一行整行只有一个名字，旁边没有画号的格子，所以号拼在里边
-                      （`chapterLabel`）。空名的章在这里从前是一颗**点不出内容的空
-                      按钮**——一行高、什么字都没有。 */}
-                  {chapterLabel(work, chapter.id)}
-                </button>
-                {writingNow(chapter.id)}
+                {/* 「正在写」摆在按钮外面、和它并排：放进按钮就成了这颗按钮名字的一部分，按章名认这一行的地方全认不出来；读屏照样念得到它。 */}
+                <div className={`${LIST_ROW} ${open ? LIST_ROW_ON : LIST_ROW_OFF}`}>
+                  <button
+                    type="button"
+                    aria-current={open ? "true" : undefined}
+                    aria-label={chapterLabel(work, chapter.id)}
+                    onClick={() => pickChapter(bucket.key, chapter.id)}
+                    className="flex min-w-0 flex-1 items-center gap-2 self-stretch text-left"
+                  >
+                    <span className={`${LIST_ROW_MARK} tabular-nums`}>{chapterHeading(work, chapter.id).number}</span>
+                    {/* 空名的章照旧有字（`chapterLabel` 那一路的「未命名」），不是一颗点不出内容的空按钮。 */}
+                    <span className={`${LIST_ROW_NAME} ${open ? "font-semibold" : ""}`}>{chapter.title.trim() === "" ? UNNAMED_CHAPTER : chapter.title}</span>
+                    {now === null && count > 0 && <span className={LIST_ROW_META} title={CHARACTER_COUNT_RULE}>{count}</span>}
+                  </button>
+                  {now}
                 </div>
                 {showBeatsOf(chapter) && (
                   <OutlineBeats
@@ -962,10 +950,11 @@ export function VolumesSurface({
                   />
                 )}
                 </Fragment>
-              ))}
-              {bucket.chapters.length === 0 && (
-                <p className="px-2 text-[12px] text-[#a0958a]">还没有章。</p>
-              )}
+                );
+              })}
+              </div>
+              {bucket.chapters.length === 0 && <ListNote>还没有章。</ListNote>}
+              {bucket.chapters.length > 0 && shown.length === 0 && <ListNote>没有对得上的章。</ListNote>}
             </section>
             {bucket.volume !== null &&
               ghostsAfter(volumeShadow, bucket.volume.id).map((ghost, at) =>
@@ -975,8 +964,18 @@ export function VolumesSurface({
             );
           })}
         </div>
-        </LeftRail>
-      )}
+        {creatingVolume && (
+          <NewVolumeDialog
+            onCancel={() => setCreatingVolume(false)}
+            onConfirm={(title) => {
+              // 画着影子的时候建不了卷（同正文页那一颗，判据 `session.liveLocked`）。
+              if (session.liveLocked) return;
+              session.createVolume(title);
+              setCreatingVolume(false);
+            }}
+          />
+        )}
+      </LeftRail>
 
       {/*
         右边那一块（总览的滚动区 / 单编）是「这一块」（`paneFit.ts`）：换过位置时它认右边那一格（`centerPlace`），里面的东西按它的宽度排

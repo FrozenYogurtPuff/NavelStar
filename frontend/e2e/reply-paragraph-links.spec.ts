@@ -1,6 +1,7 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 回复里的「第N章第a—b段」点一下跳到正文那几段（作者 10-21 转来的使用意见第 7 条，单子 order-fe-reply-paragraph-links）。
@@ -102,7 +103,7 @@ async function replyWithLinks(page: Page, world: World, provider: FakeChatProvid
   await api(world, "PUT", "/chapters/c7/text", { text: CHAPTER7.join("\n") });
   provider.say(REPLY);
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("帮我看看节奏");
   await page.getByRole("button", { name: "发送", exact: true }).click();

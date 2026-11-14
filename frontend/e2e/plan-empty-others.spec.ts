@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
+import { railItem, railLabelOf } from "./lib/nav";
 
 /**
  * 故事计划页另两处空架子（作者 10-05 同意）：时序图没有故事线、时间轴一个时间点都没有。
@@ -42,9 +43,10 @@ async function shoot(page: Page, name: string) {
   await page.locator("body").screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
 }
 
-const pane = (page: Page, label: string) => page.getByRole("button", { name: label, exact: true });
+/** 换页 / 换格：~~顶栏、版图上那几颗~~ → 图标栏那一项（作者 11-14 批的左侧导航，`lib/nav.ts`）。 */
+const pane = (page: Page, label: string) => railItem(page, railLabelOf(label));
 
-test("空包的时序图只有一句话 → 建一条线 → 时序图出现选线下拉；时间轴空包「还没有时间点」→ 建一个 → 筛空是「没有符合的时间点」", async ({
+test("空包的时序图只有一句话 → 建一条线 → 时序图左栏（线的图例）出现这一条、选中着；时间轴空包「还没有时间点」→ 建一个 → 筛空是「没有符合的时间点」", async ({
   page,
   world,
 }) => {
@@ -56,7 +58,9 @@ test("空包的时序图只有一句话 → 建一条线 → 时序图出现选�
   await pane(page, "时序图").click();
   const chronology = page.locator('[data-pane-fit="时序图"]');
   await expect(chronology.getByText(CHRONOLOGY_EMPTY, { exact: true })).toBeVisible();
+  // ~~没有选线下拉~~：下拉拿掉了（作者 11-14 批的左侧导航：时序图左栏放线的清单当图例），空包时左栏说一句「还没有故事线。」。
   await expect(chronology.getByRole("combobox", { name: "故事线" })).toHaveCount(0);
+  await expect(page.locator("[data-list-column]").getByText("还没有故事线。", { exact: true })).toBeVisible();
   await expect(chronology.getByRole("button", { name: "计划节点序", exact: true })).toHaveCount(0);
   await expect(chronology.getByRole("button", { name: "全书章序", exact: true })).toHaveCount(0);
   await expect(chronology.getByText("声明", { exact: true })).toHaveCount(0);
@@ -65,15 +69,18 @@ test("空包的时序图只有一句话 → 建一条线 → 时序图出现选�
 
   // —— 去「故事线」建一条线，回时序图：选线下拉出现、停在这条线上，正文是「这条线上还没有节点。」——
   await pane(page, "故事线").click();
+  // 「新建故事线」进了列表栏的主按钮（作者 11-14 批的左侧导航）：点了才出那一格。`exact`：「确认新建故事线」也带这几个字。
+  await page.locator("[data-list-column]").getByRole("button", { name: "新建故事线", exact: true }).click();
   await page.getByRole("textbox", { name: "新建故事线" }).fill(LINE);
   await page.getByRole("button", { name: "确认新建故事线" }).click();
   await expect.poll(() => onDisk(world.packagePath).lines.map((line) => line.title)).toEqual([LINE]);
   const lineId = onDisk(world.packagePath).lines[0].id;
 
   await pane(page, "时序图").click();
-  const select = chronology.getByRole("combobox", { name: "故事线" });
-  await expect(select).toBeVisible();
-  await expect(select).toHaveValue(lineId);
+  // ~~选线下拉出现、停在这条线上~~ → 左栏线的清单里有这一条、按下着（`aria-pressed`，`ChronologyLegend`）。
+  const legendRow = page.locator(`[data-list-column] [data-chronology-line="${lineId}"]`);
+  await expect(legendRow).toBeVisible();
+  await expect(legendRow).toHaveAttribute("aria-pressed", "true");
   await expect(chronology.getByText(CHRONOLOGY_EMPTY, { exact: true })).toHaveCount(0);
   await expect(chronology.getByText("这条线上还没有节点。", { exact: true })).toBeVisible();
   await expect(chronology.getByText("声明", { exact: true })).toBeVisible();

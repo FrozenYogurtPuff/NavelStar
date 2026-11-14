@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 开着哪条对话就发进哪条，刷新 / 重开书后回到原来那一条（EXP-BATCH13 单 32，作者 11-10「派。刷新后，停在原来开着的那一条。」）。
@@ -83,7 +84,7 @@ async function setUp(world: World, provider: FakeChatProvider): Promise<void> {
 
 /** 进创作页、点开那一章：协作栏那个框出来。刷新以后也走这一遍。 */
 async function openWrite(page: Page, chapter = "青绫纸"): Promise<void> {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await goToChapter(page, chapter);
   await expect(composer(page)).toBeVisible();
 }
@@ -272,8 +273,7 @@ test.describe("开着哪条对话就发进哪条（EXP-BATCH13 单 32）", () =>
 
 test("设置里没有「协作」那一类（超时时间、跨章直接开新对话那两项拿掉了）", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "作品菜单" }).click();
-  await page.getByRole("button", { name: "项目设置" }).click();
+  await railItem(page, "设置").click();
   const settings = page.getByRole("dialog").first();
   await expect(settings.getByRole("button", { name: "模型", exact: true })).toBeVisible();
   await expect.soft(settings.getByRole("button", { name: "协作", exact: true })).toHaveCount(0);

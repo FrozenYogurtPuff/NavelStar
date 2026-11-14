@@ -5,6 +5,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
 import { openContextCard } from "./lib/contextCard";
+import { railItem } from "./lib/nav";
 
 /**
  * 笔记卡（N2，作者 09-29：「再加一个额外的笔记卡……类似草稿本，参考 Apple Notes，目前只显示在浮窗里」），真浏览器里走一遍：
@@ -75,7 +76,7 @@ async function newNote(w: Locator) {
 
 async function openWrite(page: Page) {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 }
 
@@ -135,7 +136,7 @@ test("笔记：新建 → 打两行 → 目录和标签名是第一行 → 改�
 
   // —— 刷新：窗口在列表里（读回来一律最小化），点开还是那张、字对；目录顺序照旧。——
   await page.reload();
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await (await openFloatList(page)).locator("[data-float-row-main]").first().click();
   await expect(w.locator(`[data-float-body] [data-card="${firstId}"]`)).toBeVisible();

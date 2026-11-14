@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 设定卡分类的结构化字段（作者 10-10，派单 C2 第二版 A 步）。真后端、真浏览器，不拦网络。
@@ -60,7 +61,7 @@ const rail = (page: Page) => main(page).getByRole("group", { name: "版本轴" }
 
 async function openWorld(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   await expect(main(page)).toBeVisible();
 }
 
@@ -225,7 +226,7 @@ test("删一个有值的字段：先确认、数对，取消值还在；改字�
     expect(response.ok()).toBe(true);
   }
   await page.reload();
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   await segment(page, "分类").click();
   await categoryRow(page, "人物").click();
   const editor = main(page).locator("[data-field-template-editor]");
@@ -279,7 +280,7 @@ test("AI 从某一刻起改字段值：live 里那一格旧的划掉、新的绿
   });
   expect(itemId).toBeTruthy();
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();

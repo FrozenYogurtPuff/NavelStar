@@ -26,6 +26,7 @@ import {
   WORKS_ROOT_BACK_TO_DATA,
 } from "./library";
 import { TRANSFER_TITLE } from "./transfer";
+import { railButton } from "../variants/railTestKit";
 
 /**
  * 作品选择主页 +「退出作品」（作者 2026-09-12）：
@@ -242,7 +243,7 @@ function coverTones(): string[] {
  */
 async function exitToShelf() {
   fireEvent.click(
-    within(screen.getAllByRole("banner")[0]).getByRole("button", { name: "回到书架" }),
+    railButton("回到书架"),
   );
 }
 
@@ -732,7 +733,7 @@ describe("在「作品包」里切到另一部（135：和退出一样，等存�
     openApp("write");
     await typeIntoManuscript("又添了一句。");
 
-    fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
+    fireEvent.click(railButton("更多"));
     fireEvent.click(screen.getByRole("button", { name: new RegExp(TRANSFER_TITLE) }));
     const panel = await screen.findByRole("dialog", { name: TRANSFER_TITLE });
     fireEvent.click(await within(panel).findByRole("radio", { name: "第二部" }));

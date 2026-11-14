@@ -4,6 +4,7 @@ import { work } from "../fixture";
 import { RESTORE_NOTICE_KEY } from "./restoreNotice";
 import { SessionProvider } from "../session";
 import { VariantA } from "../variants/VariantA";
+import { railButton } from "../variants/railTestKit";
 
 /**
  * 入口那一格的验收：**防混第 1 条与第 3 条**（`08-25-the-agent-proposes/design.md` 第 6 节）。
@@ -73,7 +74,7 @@ describe("作品级入口", () => {
     stubHistory();
     openWorld();
 
-    fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
+    fireEvent.click(railButton("更多"));
     expect(screen.getByRole("button", { name: /历史版本/ })).toBeInTheDocument();
   });
 
@@ -81,7 +82,7 @@ describe("作品级入口", () => {
     stubHistory();
     openWorld();
 
-    fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
+    fireEvent.click(railButton("更多"));
     fireEvent.click(screen.getByRole("button", { name: /历史版本/ }));
 
     await waitFor(() => {
@@ -252,7 +253,7 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
   /** 从作品菜单一路点到「还原」按下去为止：开面板 → 点那一行 → 详情里「还原到此版本」→ 确认。几条测试走的是同一串动作。 */
   async function restoreTheOnlyVersion() {
     openWorld();
-    fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
+    fireEvent.click(railButton("更多"));
     fireEvent.click(screen.getByRole("button", { name: /历史版本/ }));
     fireEvent.click(await screen.findByRole("option", { name: /改结局之前/ }));
     fireEvent.click(screen.getByRole("button", { name: "还原到此版本" }));

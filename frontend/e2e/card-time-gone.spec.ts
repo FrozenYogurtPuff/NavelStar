@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Page, type Route } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 卡在某一刻的描述正打着字，那个**时间点**（不是卡）被后端删了（EXP-BATCH8 单 26 · R6，单 25 没盖到的一种；exp 探针
@@ -66,7 +67,7 @@ test("设定卡「沈砚」在「青绫抵司」那一刻的描述补一句、�
   const path = `/api/cards/concept/${card.id}/text`;
 
   await page.goto("/");
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   await expect(main(page)).toBeVisible();
   await page.getByRole("tab", { name: "卡片", exact: true }).click();
   await page.locator(`[data-world-list] [data-setting-row="${card.id}"]`).click();
@@ -138,7 +139,7 @@ test("设定卡「沈砚」在「青绫抵司」那一刻的描述补一句、�
 
   // 导出整书照常导出（~~「没有导出：有改动没保存成功。先把它保存好再导出……」~~）。被拦就没有下载：等满 60 秒记一笔，接着往下走到关页那一句。
   const downloading = page.waitForEvent("download", { timeout: 60_000 }).catch(() => null);
-  await page.getByRole("button", { name: "作品菜单" }).click();
+  await railItem(page, "更多").click();
   await page.getByRole("button", { name: "导出整书", exact: true }).click();
   const exported = await downloading;
   expect.soft(exported?.suggestedFilename() ?? "导出被拦了，没有下载", "导出整书").toMatch(/\.txt$/);

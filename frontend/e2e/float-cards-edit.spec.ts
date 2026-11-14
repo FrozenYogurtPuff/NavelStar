@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
+import { railItem } from "./lib/nav";
 
 /**
  * 浮窗卡上改正文（F3′），在真浏览器里走一遍：
@@ -58,7 +59,7 @@ const mainEditor = (page: Page) => page.getByRole("textbox", { name: "章节正�
 
 async function openWrite(page: Page, base: string) {
   await page.goto(base);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(mainEditor(page)).toBeVisible();
 }
 
@@ -240,7 +241,7 @@ test("live 正画着 diff：浮窗卡上的正文一律只读，顶上一行说�
     // live 亮了：协作栏那张卡抬头上的导航那一行（~~浮着的胶囊 `data-live-capsule`~~，2026-10-05 并进卡里）。
     await expect(page.getByRole("group", { name: "live mode 导航" })).toBeVisible({ timeout: 30_000 });
     // 这一条提议落在世界观页（浮窗那一层只挂在创作页，跟着卸掉）；回创作页，live 还开着、diff 还画着。
-    await page.getByRole("button", { name: "创作", exact: true }).click();
+    await railItem(page, "正文").click();
     await expect(page.getByRole("group", { name: "live mode 导航" })).toBeVisible();
 
     await expect(win.locator('[data-card-lock="live"]')).toHaveText("正在预览提议，浮窗里先只能看。");

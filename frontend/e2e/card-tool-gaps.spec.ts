@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * AI 给概念卡改名、改别名、删卡，给关系卡改两端、方向、别名（E 单，作者 10-15「建议做的全做」）：`propose_card` 的 rename / set_aliases /
@@ -87,7 +88,7 @@ async function propose(world: World, thread: string, tool: "propose_card" | "pro
 /** 进创作页第 3 章、从历史目录进这段对话，回那张提议卡。 */
 async function openCard(page: Page, kind: string): Promise<Locator> {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const card = sidebar(page).locator(`li[data-card-kind="${kind}"]`);
@@ -107,13 +108,13 @@ async function undo(card: Locator) {
 
 /** 去世界观（协作栏那条对话照旧开着），打开那一张卡。 */
 async function openInWorld(page: Page, id: string) {
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   await expect(main(page)).toBeVisible();
   await cardRow(page, id).click();
 }
 
 async function backToWriting(page: Page) {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
 }
 
 /** 卡面上不印编号（作者 10-15「删除一切莫名其妙出现的编号」）：样书的 id 都是 k1 / rel1 这种。 */
@@ -191,7 +192,7 @@ test("删概念卡：卡上写清连带删掉哪张关系卡 → 应用 → 卡�
   await expect.poll(async () => (await conceptOf(page, world, "k5")) === undefined).toBe(true);
   expect(await relationOf(page, world, "rel1")).toBeUndefined();
 
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   await expect(main(page)).toBeVisible();
   await expect(cardRow(page, "k5")).toHaveCount(0);
   await backToWriting(page);

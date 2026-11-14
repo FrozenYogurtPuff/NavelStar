@@ -1,6 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { readChapterTextFromDisk } from "./lib/db";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 正文里按回车分段，存进书里的字（CONTROL 10-20：Firefox 里在正文中间按一次回车，书里多出两个空行——它把那一段前后两截各包进一个 `<div>`，
@@ -30,7 +31,7 @@ const P2 = "乙段六七八九十。";
 const P3 = "丙段子丑寅卯。";
 
 const editor = (page: Page) => page.getByRole("textbox", { name: "章节正文" });
-const saveStatus = (page: Page) => page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
+const saveStatus = (page: Page) => page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/);
 /** mac 上撤销是 ⌘Z，别处 Ctrl+Z。 */
 const UNDO = process.platform === "darwin" ? "Meta+z" : "Control+z";
 
@@ -66,7 +67,7 @@ async function savedIs(page: Page, world: World, want: string) {
 test("Chromium 里回车、Shift+回车、撤销、组字上屏：存的字正好多（少）那一个字，回车还是浏览器自己分的段", async ({ page, world }) => {
   test.setTimeout(120_000);
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
 
   // 空章「南市」里敲三段（真按回车），换走再换回来：单个换行分段、重铺过的样子（同作者打开一本已有的书）。
   await openChapter(page, "南市");

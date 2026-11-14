@@ -4,6 +4,7 @@ import { expect, test as base, type Page } from "@playwright/test";
 import { withIndent, withoutEachLine, withoutScrollEnd } from "./lib/browserFallbacks";
 import { readChapterTextFromDisk } from "./lib/db";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 浏览器支持按「caniuse 全球完整支持 ≥ 95%，不到就特性检测 + 兜底」补齐的那几处（作者 10-20：「验证下现在用的特性是否在 caniuse >= 95%
@@ -114,7 +115,7 @@ async function clickBefore(page: Page, at: number) {
 /** 回到行首：mac 上是 ⌘←（Home 在 mac 的 Chromium 里不保证挪光标），别处是 Home。Firefox 109 停错地方的就是这一下。 */
 const LINE_START = process.platform === "darwin" ? "Meta+ArrowLeft" : "Home";
 
-const saveStatus = (page: Page) => page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
+const saveStatus = (page: Page) => page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/);
 
 async function openChapter(page: Page, title: string) {
   await page.getByRole("complementary").first().getByText(title, { exact: true }).first().click();
@@ -130,7 +131,7 @@ for (const fallback of [false, true]) {
     await withIndent(page, 2);
     if (fallback) await withoutEachLine(page);
     await page.goto("/");
-    await page.getByRole("button", { name: "创作", exact: true }).click();
+    await railItem(page, "正文").click();
 
     // 空章「南市」里敲三段（真按回车），换走再换回来：走「重新铺一遍」那条路，单个换行分段。
     await openChapter(page, "南市");
@@ -256,7 +257,6 @@ const titleField = (page: Page, number: string) =>
 
 async function openOutline(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "故事线", exact: true }).click();
   await expect(tree(page)).toBeVisible();
   await expect(titleField(page, "2")).toHaveValue("青绫私信");
@@ -318,7 +318,6 @@ test("大纲节点标题：不认 field-sizing 时（注入样式压成 fixed）
     });
   });
   await page.reload();
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "故事线", exact: true }).click();
   await expect(titleField(page, "2")).toHaveValue(LONG);
   now = await titleBox(page, "2");
@@ -376,7 +375,7 @@ for (const fallback of [false, true]) {
     await proposeToolRounds(world, { threadId: "e2e-jump-settle", chapterId: "c3", rounds: Array.from({ length: 10 }, (_, i) => [material(`手札 ${i}`)]) });
     if (fallback) await withoutScrollEnd(page);
     await page.goto("/");
-    await page.getByRole("button", { name: "创作", exact: true }).click();
+    await railItem(page, "正文").click();
     await openChapter(page, "青绫纸");
     await sidebar(page).locator('[data-thread-row="e2e-jump-settle"] button').first().click();
     await expect(sidebar(page).locator("[data-round-index]")).toHaveCount(10, { timeout: 30_000 });

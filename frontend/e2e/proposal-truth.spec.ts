@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeTextRounds, proposeToolRounds, startDecideWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * AI 提议卡和预览照实说（EXP-BATCH4 单 19，单子 order-fe-proposal-truth）。真后端、真浏览器、不拦网络；提议走产品那一条提议路进库（`proposeToolRounds`）。
@@ -75,7 +76,7 @@ function acceptDialogs(page: Page) {
  */
 async function openThread(page: Page, chapter: string, pending: number | null) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText(chapter, { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   if (pending !== null) await expect(page.getByText(`待处理 ${pending} 条`, { exact: true })).toBeVisible({ timeout: 60_000 });
@@ -250,7 +251,6 @@ test("P7 · 预览合第 4、5 章：大纲页这两章的章纲只读、说为�
   const before = (await book(world)).chapters.find((one) => one.id === "c5")?.outline ?? "";
   await openThread(page, "南市", 1);
   await enterLive(page, 1);
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "大纲", exact: true }).click();
   const c5 = page.getByRole("textbox", { name: "章纲 · 第5章 火班" });
   await expect(c5).toHaveAttribute("readonly", "");

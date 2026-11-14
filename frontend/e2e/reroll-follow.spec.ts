@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, proposeTextRounds, startSampleEchoWorld, startSampleWorld } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 作者 2026-10-11 那一单（fe-reroll-reject）里要真浏览器才答得出的两件事：
@@ -39,7 +40,7 @@ const proposed = (page: Page, itemId: string) => sidebar(page).locator(`[data-pr
 
 /** 到创作页第 3 章、从历史目录进这段对话，等第 1 轮出来。 */
 async function openConversation(page: Page) {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   await expect(rounds(page).first()).toBeVisible({ timeout: 30_000 });

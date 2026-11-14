@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test as base, type Page } from "@playwright/test";
 import { startStopWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 发送后发送键变成「停止」，回答到一半能停下（作者 2026-10-15：「发送消息后，发送栏的按钮变成停止，实装回答中停止功能，可以停止回复。」）。
@@ -65,7 +66,7 @@ test("流到一半点停止：键变回发送、字留着、写「已停止」�
 }) => {
   try {
     await page.goto("/");
-    await page.getByRole("button", { name: "创作", exact: true }).click();
+    await railItem(page, "正文").click();
     await send(page, "提两条节拍");
 
     // 第一条节拍记好了、第二句说到一半，模型停在闸上：这一轮还在跑，发送键是「停止回复」。

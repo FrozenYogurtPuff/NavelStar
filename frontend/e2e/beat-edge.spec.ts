@@ -1,6 +1,7 @@
 import { expect, test as base, type CDPSession, type Locator, type Page } from "@playwright/test";
 import { enterFromDirectory } from "./lib/openThread";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 节拍交界上补的段落归哪个节拍（EXP-BATCH16 单 36 · R14，作者 11-10 批；EXP-BATCH17「单 36 补」，作者「可以」）。
@@ -96,7 +97,7 @@ const sidebar = (page: Page): Locator => page.getByRole("complementary", { name:
 
 async function openChapter(page: Page): Promise<void> {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText(CHAPTER, { exact: true }).click();
   await expect(editor(page)).toContainText("第二段A。");
 }

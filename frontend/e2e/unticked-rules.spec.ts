@@ -2,6 +2,7 @@ import { expect, test as base, type Locator, type Page, type Request } from "@pl
 import { startFakeChatProvider, type FakeChatProvider, type HandoffPlan, type WriterSeen } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
 import { openContextCard } from "./lib/contextCard";
+import { railItem } from "./lib/nav";
 
 /**
  * 作者取消勾选的守则不给 AI（EXP-BATCH4 单 16 · I2，单子 order-fe-unticked-rules；后端那一半 be-rules 4e490cf，合同 `contracts/context-ticks.json`）。
@@ -109,7 +110,7 @@ async function addRules(world: World, rules: readonly { id: string; text: string
 /** 开书、到第 3 章，摊开「上下文」卡（还没有对话时点「＋ 新对话」，同 `context-kinds.spec.ts`）。 */
 async function openThirdChapter(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   // 「上下文」那张卡（作者 11-14 · B 起默认收成输入框上面一排标签）：进正在说的那一条、点「共 N 项」摊开（`lib/contextCard.ts`）。
   await openContextCard(page);

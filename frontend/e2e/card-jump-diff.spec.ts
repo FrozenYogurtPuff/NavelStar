@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 提议卡 ↗ 一律跳到主界面看 diff（作者 10-29：「为什么正文修改卡片我点右上角的↗ 给我原地跳转卡片，而不是展示正文diff页面？其它卡片同理」「之前不是说，
@@ -87,7 +88,7 @@ async function propose(page: Page, world: World, provider: FakeChatProvider, too
   provider.parallelTools([{ id: "call_jump", ...tool }], 1);
   provider.say("提了一条。");
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("改一处");
   await page.getByRole("button", { name: "发送", exact: true }).click();
@@ -102,7 +103,7 @@ const TEXT_CHANGE = {
 
 /** 世界观那一页、设定卡「巡夜司」。 */
 async function onSettingCard(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   await page.locator("[data-world-list]").getByRole("button", { name: "巡夜司", exact: true }).click();
   await expect(page.locator('[data-world-main] [aria-label="设定标题"]')).toHaveValue("巡夜司");
 }
@@ -149,7 +150,7 @@ async function backMidChapterOne(page: Page, top: number): Promise<void> {
 
 /** 重开页面以后对话那一格回到这一条（历史里那一行）。 */
 async function reopenThread(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const thread = sidebar(page).getByRole("button", { name: /改一处/ });
   if (await thread.isVisible()) await thread.click();
@@ -279,7 +280,7 @@ test("待处理的正文卡照旧进预览；在设定卡那一页点 ↗、在�
   await backOnSettingCard(page);
 
   // 正文第 1 章中间点 ↗：到第 3 章；退出回到第 1 章、滚回原处。
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   const top = await midChapterOne(page);
   await jump.click();
   await expect(preview(page)).toBeVisible({ timeout: 15_000 });

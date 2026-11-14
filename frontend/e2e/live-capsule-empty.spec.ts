@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem, railLabelOf } from "./lib/nav";
 
 /**
  * 胶囊条空着的时候（作者 2026-10-16：「没有待审阅提议或者没有进对话的时候，右上角那个胶囊条就显示类似目前无待处理啊之类的」）。真包、真后端、真浏览器，
@@ -88,14 +89,14 @@ test("胶囊条空着时是一行「目前无待处理」：没有对话的书�
   // —— 1. 一本没有对话的书：三页的胶囊条那一段都是那一行淡字，不铺底、不描边、没有按钮、鼠标不变手形 ——
   let empty: Awaited<ReturnType<typeof lookOf>> | null = null;
   for (const surface of ["创作", "故事计划", "世界观"] as const) {
-    await page.getByRole("button", { name: surface, exact: true }).click();
+    await railItem(page, railLabelOf(surface)).click();
     await expect(bar(page)).toHaveAttribute("data-live-bar", "none");
     // 变异点：空着时照旧什么都不画。
     await expect(bar(page)).toHaveText("目前无待处理");
     empty = await lookOf(bar(page).locator("[data-live-empty]"));
     expect(empty).toMatchObject({ text: "目前无待处理", cursor: "default", border: "0px", background: CLEAR, barBackground: CLEAR, buttons: 0 });
   }
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await shoot(page, "1-no-conversation.png");
 
   // —— 2. AI 真提一条，进那段对话：「待处理 1 条」+ 进入钮，那一行没了；那一种描边、字更深 ——
@@ -112,7 +113,7 @@ test("胶囊条空着时是一行「目前无待处理」：没有对话的书�
     ],
   });
   await page.reload();
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   await expect(bar(page).locator("[data-live-pending]")).toHaveText("待处理 1 条", { timeout: 60_000 });

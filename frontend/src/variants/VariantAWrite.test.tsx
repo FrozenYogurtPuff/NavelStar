@@ -31,6 +31,7 @@ import { VariantA } from "./VariantA";
 import { changedEntries, sectionSummaries, sendableCount } from "./VariantAWrite";
 // 落点那个数只有一份：判据照它算，不在测试里另写一个 10。
 import { LANDING_MARGIN } from "../agent/roundTracking";
+import { railButton, railLabel } from "./railTestKit";
 
 /**
  * 关联正文 fills backwards until the word budget runs out, and the budget is a
@@ -1448,7 +1449,7 @@ function headerWordCount(name: string): number {
  */
 function goToSurface(label: "创作" | "故事计划" | "世界观") {
   fireEvent.click(
-    within(screen.getAllByRole("banner")[0]).getByRole("button", { name: label }),
+    railButton(railLabel(label)),
   );
   /*
     ~~换页那一下协作这一格是**卸掉重挂**的（三个页面各挂各的 `MarginPanel`），而「眼前是目录还是

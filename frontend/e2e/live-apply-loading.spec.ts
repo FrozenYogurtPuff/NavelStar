@@ -1,5 +1,6 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /*
   审批按钮的加载态、✓✓ 的进度、写完自动跳（作者 2026-09-28：「点击审批按钮应用时，应该有加载动画，尤其是前述全部应用按钮，应该在
@@ -46,7 +47,7 @@ function rounds(world: World, threadId: string, n: number) {
 /** 到创作页、站到第 3 章、从历史目录进这段对话，从胶囊条上进入 live mode（~~从 live 面板~~，作者 10-15 挪到顶上），落在 1/N。 */
 async function enterLive(page: Page, n: number) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();

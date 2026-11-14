@@ -2,6 +2,7 @@ import { createServer, type Server } from "node:http";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 一轮出错时说人话（作者 10-21 转来的使用意见第 5 条：「出错时把原因说成人话」）。
@@ -59,7 +60,7 @@ async function open(page: Page, world: World, provider: FakeChatProvider): Promi
   });
   await api(world, "PUT", "/settings/agent", { model: "p1:model-a", reasoningEffort: "medium" });
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await expect(page.getByRole("button", { name: "发送", exact: true })).toBeVisible();
 }

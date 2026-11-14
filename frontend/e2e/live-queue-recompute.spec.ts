@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startReviseWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * live 的队列随时重算（作者 10-12：「每一轮对话结束、生成了新的条目，以及每次一点击接受/拒绝导致旧的条目失效等等后，就重新计算live mode
@@ -157,7 +158,7 @@ test("两轮：第 1 轮采纳的那一条到第 2 轮就不在队里；第 2 �
 }) => {
   test.setTimeout(120_000);
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
 
   // —— 第 1 轮：A、B 两条，采纳 A ——

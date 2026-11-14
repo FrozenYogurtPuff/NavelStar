@@ -1,6 +1,7 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 全自动替身拍板之前就知道哪几条要作者自己定（H1 跟进单 order-fe-standin-needs-author；合同 `contracts/no-overwrite.json` 的 `autoStep.needsAuthor`）。
@@ -138,7 +139,7 @@ test("全自动替身那一路：两条名单外的提议作者都改过——�
   page.on("request", (request) => requests.push({ method: request.method(), path: new URL(request.url()).pathname.replace(/^\/api/, "") }));
 
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await expect(composer(page)).toBeVisible();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();

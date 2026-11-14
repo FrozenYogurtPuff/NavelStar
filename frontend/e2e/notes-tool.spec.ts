@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { openFloatList } from "./lib/floatList";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /*
   AI 提议新建 / 改 / 挪 / 删笔记和笔记文件夹（G 单，作者 10-15「建议做的全做」），真浏览器、真后端、不拦网络：
@@ -97,7 +98,7 @@ async function propose(world: World, threadId: string, calls: Record<string, unk
 /** 到第 3 章、从历史目录进这段对话。 */
 async function openConversation(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await collab(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
 }

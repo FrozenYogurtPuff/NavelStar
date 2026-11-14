@@ -5,6 +5,7 @@ import { refKey, type CardRef } from "../cardTemplates";
 import { cardsBook } from "../cardTemplates.testkit";
 import { SessionProvider, useSession, type Session } from "../session";
 import { VariantA } from "./VariantA";
+import { railButton, railLabel } from "./railTestKit";
 
 /**
  * 浮窗跨页（作者 09-29：「action button 跨页面，在其他页面也应该显示按钮和浮窗，就像AI协作按钮一样」）：协作按钮在哪几页，浮窗按钮和
@@ -32,7 +33,7 @@ function open(surface: "write" | "plan" | "world" = "write") {
   );
 }
 
-const go = (page: "创作" | "故事计划" | "世界观") => fireEvent.click(screen.getByRole("button", { name: page }));
+const go = (page: "创作" | "故事计划" | "世界观") => fireEvent.click(railButton(railLabel(page)));
 const launcher = () => screen.queryByRole("button", { name: "浮窗" });
 const launcherRoot = () => launcher()!.closest<HTMLElement>("[data-float-launcher]")!;
 const list = () => document.querySelector<HTMLElement>("[data-float-list]");

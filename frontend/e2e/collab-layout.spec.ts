@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
+import { railItem, railLabelOf } from "./lib/nav";
 import { proposeDescriptionChange, startSampleWorld, type World } from "./lib/world";
 
 /**
@@ -78,9 +79,12 @@ async function shoot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
 }
 
-/** 顶上那几颗换页 / 换格的按钮（创作 · 故事计划 · 世界观；故事线 · 大纲 · 时间轴 · 时序图；设定卡 · 参考资料）。 */
+/**
+ * 换页 / 换格：~~顶上那几颗按钮（创作 · 故事计划 · 世界观；故事线 · 大纲 · …）~~ → 图标栏里那一项（作者 11-14 批的左侧导航，`lib/nav.ts`）。
+ * 原来的名字照旧认（「创作」→ 正文，「故事计划」「世界观」→ 那一页缺省那一格）。
+ */
 async function goTo(page: Page, label: string): Promise<void> {
-  await page.getByRole("banner").first().getByRole("button", { name: label, exact: true }).click();
+  await railItem(page, railLabelOf(label)).click();
 }
 
 async function openWrite(page: Page, chapter = "入司"): Promise<void> {

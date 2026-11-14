@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readBeatsFromDisk, readChapterTextFromDisk } from "./lib/db";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 「只恢复当前章」走后端一趟（EXP-BATCH4 B2 前端那一半，单子 order-fe-history-takeback；后端 be-history 3276d62，合同 `contracts/history-take-back.json`）。
@@ -36,14 +37,14 @@ const test = base.extend<{ world: World }>({
 test.use({ viewport: { width: 1440, height: 900 } });
 
 const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
-const saveStatus = (page: Page): Locator => page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
+const saveStatus = (page: Page): Locator => page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/);
 const beatRow = (page: Page, id: string): Locator => page.locator(`[data-beat-row="${id}"]`);
 const CHARACTER_COUNT_RULE = "按字符数：去掉空格和换行，标点也算。";
 /** 章树里节拍那一行报的字数（`characterCount > 0` 才画那一格：没落位的节拍不报）。 */
 const beatCount = (page: Page, id: string): Locator => beatRow(page, id).locator(`button[title="${CHARACTER_COUNT_RULE}"]`);
 
 async function openChapter3(page: Page) {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText(CHAPTER, { exact: true }).click();
   await expect(beatRow(page, "b4")).toBeVisible();
 }

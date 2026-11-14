@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, proposeTextRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * ~~协作栏那张「live mode」卡的抬头那一行（2026-10-05，作者：「live mode的胶囊合并到侧边栏的 live mode section 中，拼到红框的地方里……」）~~——
@@ -54,7 +55,7 @@ const count = (page: Page) => head(page).locator("[data-live-count]");
 
 /** 到创作页第 3 章、从历史目录进这段对话，等卡上「待处理 3 条」。 */
 async function openConversation(page: Page) {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   await expect(card(page).page().getByText("待处理 3 条", { exact: true })).toBeVisible({ timeout: 30_000 });

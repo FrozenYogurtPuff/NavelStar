@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 改动预览按句判（作者 2026-10-07，CONTROL 问「一段很长、只有一小块地方改得比较碎的时候，要不要还是整段先红后绿」，作者答：「只有一小块
@@ -52,7 +53,7 @@ const LETTER_AFTER = "信封用的是陈年青绫笺。此纸唯北衙内库所�
 
 async function enterLive(page: Page): Promise<Locator> {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();

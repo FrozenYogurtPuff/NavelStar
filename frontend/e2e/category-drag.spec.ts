@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 世界观左栏（作者 10-07，order-be-category-drag-handle）：
@@ -83,7 +84,7 @@ async function setRail(page: Page, width: number | null) {
       window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ ...held, leftWidth: px }));
     }, width);
     await page.reload();
-    await page.getByRole("button", { name: "世界观", exact: true }).click();
+    await railItem(page, "设定卡").click();
     await expect(page.locator("[data-world-main]")).toBeVisible();
   }
   const painted = width ?? DEFAULT_RAIL;
@@ -95,7 +96,7 @@ const railLabel = (width: number | null) => (width === null ? `左栏缺省 ${DE
 
 async function openWorld(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   await expect(page.locator("[data-world-main]")).toBeVisible();
 }
 
@@ -201,7 +202,7 @@ test("按住六点手柄拖：书里的先后跟着变、刷新还在；只在�
 
   // 刷新：先后还在（读的是书）。
   await page.reload();
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   await segment(page, "分类").click();
   await expect.poll(() => shownOrder(page, "概念")).toEqual(["地点", "势力", "物件", "人物"]);
   await expect.poll(() => shownOrder(page, "关系")).toEqual(["师门", "宿敌"]);

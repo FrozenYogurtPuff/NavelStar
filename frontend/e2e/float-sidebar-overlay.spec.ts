@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
+import { railItem } from "./lib/nav";
 
 /**
  * 浮窗半透明时，窄窗口里盖在卡片上的侧栏底下，卡片的字不许透上来（作者 09-30：「当浮窗半透明时，展开侧栏应该保证：浮窗整体仍是半透明，
@@ -172,7 +173,7 @@ test("60% 透明、窄窗口开着侧栏：侧栏盖住的那一块卡片一点�
   const world = await startSampleWorld();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
   const win = await outlineWindow(page, { x: 300, y: 50 }, { width: 440, height: 800 });
@@ -246,7 +247,7 @@ test("100% 不透明时看起来和从前一样；侧栏收起整块都画；拉
   const world = await startSampleWorld();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
   const win = await outlineWindow(page, { x: 300, y: 50 }, { width: 440, height: 800 });

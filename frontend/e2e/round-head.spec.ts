@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 气泡抬头在窄侧栏里（作者 10-27：「侧边栏较窄的时候，第 1 轮 · 第1章 第十四级台阶与公款报销 · 刚刚 会超过容器，模型名 gemini-4-argon 会挤压到极大的
@@ -89,7 +90,7 @@ async function oneRound(page: Page, world: World, provider: FakeChatProvider, ti
   });
   await api(world, "PUT", "/settings/agent", { model: `p1:${model}`, reasoningEffort: "medium" });
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText(title, { exact: true }).click();
   await expect(page.getByRole("textbox", { name: "对这一章说点什么" })).toBeVisible();
   await sidebar(page).getByRole("button", { name: "＋ 新对话" }).click();

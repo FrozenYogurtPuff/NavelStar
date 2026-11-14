@@ -6,6 +6,7 @@ import { floatLayoutKey } from "../src/floatLayout";
 import { disposeAllWorlds, startGatedWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
 import { enterLiveThread as enterLive, openContextCard as openCard } from "./lib/contextCard";
+import { railItem } from "./lib/nav";
 
 /**
  * 浮窗里开着的卡进协作上下文（F5，设计 `docs/float-cards-design.md` §7、§12），在真浏览器里走一遍：
@@ -109,7 +110,7 @@ test("浮窗里开着的设定卡、最小化窗口里的一章：两行带「�
     floatWindow("wa-setting", 300, { kind: "concept", id: "k5" }, cheng.title),
     { ...floatWindow("wb-chapter", 760, { kind: "chapter", id: "c3" }, "第3章 青绫纸"), minimized: true },
   ]);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   // 主界面停在第 1 章（此刻「入司夜」：程录事还没登场、第 3 章在后面——两张卡自动那一半都不带）。
   await page.getByRole("complementary").first().getByText("入司", { exact: true }).first().click();
@@ -168,7 +169,7 @@ test("截图：浮窗开着的一章超过 3 万字，输入框上面那一排�
 
   await page.goto(world.baseURL);
   await seedFloats(page, [floatWindow("wc-long", 300, { kind: "chapter", id: "c4" }, "第4章 南市")]);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await page.getByRole("complementary").first().getByText("入司", { exact: true }).first().click();
 

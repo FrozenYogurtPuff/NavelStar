@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * **取出来的字，和写进去的一字不差。**
@@ -43,7 +44,7 @@ test.afterAll(async () => {
 /** 打开创作页，在空章「南市」里铺三段（中间真的按回车）。 */
 async function writeThreeParagraphs(page: Page) {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByText("南市", { exact: true }).first().click();
   const editor = page.getByRole("textbox", { name: "章节正文" });
   await expect(editor).toBeVisible();

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 「过程」里查出场那一步说得出一共几处（单子 order-fe-small-leftovers 第 3 条，接单 3 · AI 工具上限）：后端 `read_card(include=["appearances"])` 最多列 30 处、
@@ -75,7 +76,7 @@ test("查出场截了：「过程」里那一步先说一共几处、列了前�
   provider.say("看过出场了。");
 
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill(`看看${title}出场几次`);
   await page.getByRole("button", { name: "发送", exact: true }).click();

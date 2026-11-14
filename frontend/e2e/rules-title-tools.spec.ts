@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /*
   F 单（作者 10-15「建议做的全做」）：AI 提议改写作守则的正文、停用 / 启用、删，改书名。真浏览器、真后端、不拦网络：
@@ -76,7 +77,7 @@ const card = (page: Page, kind: string): Locator => collab(page).locator(`li[dat
 
 async function openConversation(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await collab(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
 }
@@ -97,8 +98,7 @@ async function undoCard(page: Page, kind: string) {
 
 /** 作品菜单 →「项目设置」→ 左边「写作守则」（同 `skills.spec.ts`）。看完按 Esc 关掉，回到协作栏。 */
 async function openRules(page: Page): Promise<Locator> {
-  await page.getByRole("button", { name: "作品菜单" }).click();
-  await page.getByRole("button", { name: "项目设置" }).click();
+  await railItem(page, "设置").click();
   const settings = page.getByRole("dialog", { name: "项目设置" });
   await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "写作守则" }).click();
   return settings;
@@ -219,7 +219,7 @@ for (const [index, one] of CASES.entries()) {
     await page.mouse.move(2, 2);
     await page.screenshot({ path: resolve(SHOTS, `${index + 1}-${one.kind}-applied.png`), animations: "disabled" });
 
-    await page.getByRole("button", { name: "创作", exact: true }).click();
+    await railItem(page, "正文").click();
     await undoCard(page, one.kind);
     await expect.poll(async () => saved(world)).toEqual(before);
   });

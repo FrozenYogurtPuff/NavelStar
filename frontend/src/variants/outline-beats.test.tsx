@@ -10,6 +10,7 @@ import { SessionProvider, useSession, type Session } from "../session";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 import { workTextOf } from "./VariantAWrite";
+import { railButton } from "./railTestKit";
 
 /**
  * 故事计划 →「大纲」里列出当前章的节拍（作者 10-06：「大纲界面现在应该也要在界面中列举显示当前章的节拍」）。
@@ -42,7 +43,7 @@ function openOutline(chapterId: string, book: Work = work) {
     </SessionProvider>,
   );
   act(() => session().setChapterId(chapterId));
-  fireEvent.click(within(screen.getAllByRole("banner")[0]).getByRole("button", { name: "大纲" }));
+  fireEvent.click(railButton("大纲"));
 }
 
 const lists = (variant: "rail" | "card" | "strip") => [...document.querySelectorAll<HTMLElement>(`[data-outline-beats="${variant}"]`)];
@@ -183,7 +184,7 @@ function item(overrides: Partial<ChangeItemView>): ChangeItemView {
 /** 节拍那几类的落点在创作页（会话换过去）：回到大纲来看这一处画了什么。 */
 function backToOutline() {
   act(() => session().setSurface("plan"));
-  fireEvent.click(within(screen.getAllByRole("banner")[0]).getByRole("button", { name: "大纲" }));
+  fireEvent.click(railButton("大纲"));
 }
 /** 改第 3 章「未拆的信」的范围（同 `live-structure.test.tsx` 那一条）。 */
 const rangeItem = item({

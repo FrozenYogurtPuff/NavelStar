@@ -2,6 +2,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 节拍调整态两侧那两块压暗的页边，内沿贴着正文那一列的两边（作者 09-30 截图：「节拍选区编辑时，两侧阴影区域未根据当前设置的宽度等
@@ -35,7 +36,7 @@ const LEFT_MARGIN = "退出节拍范围调整（左页边）";
 
 async function openChapter(page: Page) {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await page.getByRole("button", { name: new RegExp(CHAPTER) }).first().click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText(CHAPTER);

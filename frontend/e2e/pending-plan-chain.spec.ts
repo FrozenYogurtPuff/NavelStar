@@ -100,6 +100,7 @@ with TestClient(create_app(package)) as client:
     items = client.get("/change-items", params={"threadId": thread}).json()
     print(json.dumps({item["payload"]["title"]: item["id"] for item in items}, ensure_ascii=False))
 `;
+import { railItem } from "./lib/nav";
 
 const execFileAsync = promisify(execFile);
 
@@ -135,7 +136,7 @@ const card = (page: Page, itemId: string): Locator => sidebar(page).locator(`[da
 /** 进这一章那条对话，把「计划节点新增」那一行摊开（同一轮同类五条合成一行）。 */
 async function openRound(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await sidebar(page).getByRole("button", { name: /详细构建第一卷的感情线/ }).first().click();
   const row = sidebar(page).locator('[data-proposal-group="计划节点新增"]');
   await expect(row).toBeVisible();

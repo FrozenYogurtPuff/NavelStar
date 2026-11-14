@@ -5,6 +5,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { readChapterTextFromDisk } from "./lib/db";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 「复制全部」那一颗（作者 10-28：「所有的卡片，所有交接单，所有的用户气泡右下角，所有的AI回答右下角，所有正文工具栏，都要添加一个复制全部的icon……历史版本的
@@ -107,7 +108,7 @@ async function propose(page: Page, world: World, provider: FakeChatProvider): Pr
   );
   provider.say(SAID);
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill(ASK);
   await page.getByRole("button", { name: "发送", exact: true }).click();
@@ -166,7 +167,7 @@ test("提议卡：卡头「复制」「↗」；点卡身只展开 / 收起、�
   // 作者后来又改成 C（绕过页面写进包里，刷新一下，同作者在页面上改过的样子）。
   await api(world, "PUT", "/chapters/c3/text", { text: CHAPTER.replace(A, C) });
   await page.reload();
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toContainText(C);
   const thread = sidebar(page).getByRole("button", { name: /把第二段那半句改顺一点/ });
@@ -246,7 +247,7 @@ test("正文工具栏只一颗复制（在「字」后面，和粘贴一套）�
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await api(world, "PUT", "/chapters/c3/text", { text: CHAPTER });
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const editor = page.getByRole("textbox", { name: "章节正文" });
   await expect(editor).toContainText(CHAPTER.split("\n")[2]);

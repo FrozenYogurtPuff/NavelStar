@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 左栏拖宽到中间那一块糊上之后，左栏那条拖动边照样拖得回来（fe 10-12 报告 `report-fe-world-rail.md`「要你定的」第 1 条，CONTROL 定了修：
@@ -55,10 +56,9 @@ async function open(page: Page, where: Where) {
   await page.evaluate((key) => window.localStorage.setItem(key, JSON.stringify({ rightWidth: 760 })), KEY);
   await page.reload();
   if (where === "世界观") {
-    await page.getByRole("button", { name: "世界观", exact: true }).click();
+    await railItem(page, "设定卡").click();
     await expect(page.locator('[data-pane-fit="世界观"]')).toBeVisible();
   } else {
-    await page.getByRole("button", { name: "故事计划", exact: true }).click();
     await page.getByRole("button", { name: "故事线", exact: true }).click();
     await expect(page.locator('[data-pane-fit="故事线"]')).toBeVisible();
   }

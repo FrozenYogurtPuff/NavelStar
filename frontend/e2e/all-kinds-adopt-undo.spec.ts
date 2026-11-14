@@ -8,6 +8,7 @@ import { expect, test as base, type Page } from "@playwright/test";
 import { REPO_ROOT } from "./lib/paths";
 import { resolvePython } from "./lib/python";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 const execFileAsync = promisify(execFile);
 
@@ -409,7 +410,7 @@ function cardByTitle(page: Page, kind: string, title: string | RegExp, rationale
 
 async function openFixtureThread(page: Page): Promise<ReturnType<Page["getByRole"]>> {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作" }).click();
+  await railItem(page, "正文").click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar
     .getByRole("button", {

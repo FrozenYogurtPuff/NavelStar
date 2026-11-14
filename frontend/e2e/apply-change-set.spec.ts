@@ -10,6 +10,7 @@ import {
   readWorkFromDisk,
 } from "./lib/db";
 import { proposeDescriptionChange } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 丙 #5：**`before_apply` 真实应用变更集整链**。
@@ -43,7 +44,7 @@ import { proposeDescriptionChange } from "./lib/world";
 
 /** 顶栏那颗保存点。按**作者看得见的那个词**认，不按 DOM 顺序、不按位置。 */
 function saveStatus(page: Page) {
-  return page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
+  return page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/);
 }
 
 /**
@@ -82,7 +83,7 @@ test("在浏览器里点「应用」，磁盘上多出的那个点存的是应�
 
   // ② 起名 → 建线 → 建章。变更清单钉在**章**上（面板的焦点是章），所以这一步不是
   //    装饰：没有章，那一格只会说「还没有落在哪一章上」。
-  await page.getByRole("banner").getByRole("button", { name: "给作品起名" }).click();
+  await page.locator("[data-book-title-row]").getByRole("button", { name: "给作品起名" }).click();
   const titleInput = page.getByRole("textbox", { name: "作品名" });
   await titleInput.fill(workTitle);
   await titleInput.press("Enter");
@@ -104,7 +105,7 @@ test("在浏览器里点「应用」，磁盘上多出的那个点存的是应�
   //    这张卡走界面建，不换一个带样本的 seed：这一条链最后要问的是「快照里那张卡
   //    还是不是旧描述」，而只有作者自己敲进去的那一句才让「旧」这个字有确切所指。
   //    理由的全文在 `e2e/README.md`。
-  await page.getByRole("button", { name: "世界观" }).click();
+  await railItem(page, "设定卡").click();
   /*
     ~~右栏那一节「条目」里的「＋ 新建设定」~~：2026-09-20 作者让增删搬到最左那一列
     （「最左侧侧边栏添加「+ 新建」」）。屏幕上那颗现在写着「＋ 新建」，可及名字按当前
@@ -159,7 +160,7 @@ test("在浏览器里点「应用」，磁盘上多出的那个点存的是应�
   //    挂着——然后点目录里标「当前」的那一行回来。**回来那一下提议卡重新读一遍清单**（`VariantAWrite` 的
   //    `onBackToLive` → `noteCollabActivity`，接的正是原来折起再摊开那一下），所以这里只听不拦地等那一次
   //    `GET /change-sets?threadId=…` 真的发出去。走完这一趟才算真的确认「回来」把那条提议又拉了回来。
-  await page.getByRole("button", { name: "创作" }).click();
+  await railItem(page, "正文").click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   const directory = sidebar.getByRole("heading", { name: "历史", exact: true });
   const thread = sidebar.getByRole("button", { name: /请提出这项改动/ });
@@ -232,7 +233,7 @@ test("在浏览器里点「应用」，磁盘上多出的那个点存的是应�
   expect(inSnapshot?.description).toBe(before);
 
   // 五、打开「历史版本」：那一行的名字带着这一条的摘要，名字后面照旧是「应用前」那枚小签。
-  await page.getByRole("button", { name: "作品菜单" }).click();
+  await railItem(page, "更多").click();
   await page.getByRole("button", { name: "历史版本…" }).click();
   const history = page.getByRole("dialog", { name: "历史版本" });
   await expect(history).toBeVisible();

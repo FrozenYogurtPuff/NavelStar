@@ -5,6 +5,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { startFakeChatProvider, type FakeChatProvider, type HandoffPlan, type ParallelCall } from "./lib/fakeChatProvider";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
+import { railItem } from "./lib/nav";
 
 /**
  * 协作栏一轮还在回答时的规矩（EXP-BATCH3 单 13 · U1 / U2 / U5 / U6 / U7，单子 order-fe-collab-running；exp 复现在 `exp-batch3-evidence/d/`）。
@@ -115,7 +116,7 @@ async function shoot(target: Locator | Page, name: string) {
 
 async function openChapter(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await expect(composer(page)).toBeVisible();
 }
@@ -424,7 +425,7 @@ test("U5 · 半路出错的那一轮：刷新前有「请求失败 · 回复未�
   await shoot(rounds(page).last(), "u5-failed-live.png");
 
   await page.reload();
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   // ~~开页停在目录（⑤-3d）；停在某一条上的话先回目录~~：单 32 起开页回到原来开着的那一条——等开页那一下落定，眼前不是目录就先点「历史」（`lib/openThread.ts`）。
   // ~~`row.or(history)` 先到哪一个就按哪一个~~：读回来之前目录先露一拍，那一拍认成「在目录上」再去点行，紧接着换到那一条里，行跟着藏了。
   const row = sidebar(page).locator(`[data-thread-row="${thread.threadId}"] > button`).first();

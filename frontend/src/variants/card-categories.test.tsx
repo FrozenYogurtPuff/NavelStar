@@ -114,12 +114,18 @@ describe("设定卡分类 · 左栏两段", () => {
     expect(rowNames()).toContain("沈砚");
   });
 
-  it("卡片那一列：概念和关系合在一起，缺省按标题", () => {
+  /*
+    ~~「卡片那一列：概念和关系合在一起，缺省按标题」~~——作者 11-14 批的左侧导航（单子 order-left-rail：「设定卡：设定卡 + 关系两组」）：分成「设定卡」
+    「关系」两组，各自按标题排，设定卡那一组在前。
+  */
+  it("卡片那一列：设定卡、关系两组（设定卡在前），每组缺省按标题", () => {
     open();
     const names = rowNames();
-    expect(names).toEqual(expect.arrayContaining(["沈砚", "巡夜司", "青绫纸", "北衙", "程录事", "沈砚 →怀疑→ 程录事", "沈砚 →隶属→ 巡夜司"]));
-    expect(names).toHaveLength(7);
-    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b, "zh")));
+    const concepts = ["沈砚", "巡夜司", "青绫纸", "北衙", "程录事"].sort((a, b) => a.localeCompare(b, "zh"));
+    const relations = ["沈砚 →怀疑→ 程录事", "沈砚 →隶属→ 巡夜司"].sort((a, b) => a.localeCompare(b, "zh"));
+    expect(names).toEqual([...concepts, ...relations]);
+    const sections = [...list().querySelectorAll("[data-list-section]")].map((one) => one.textContent);
+    expect(sections).toEqual(["设定卡5", "关系2"]);
     // 点关系那一行，中间开的是那条关系。
     fireEvent.click(row("rel1"));
     expect(session().settingView).toBe("relation");
@@ -127,14 +133,15 @@ describe("设定卡分类 · 左栏两段", () => {
     expect(within(worldMain()).getByRole("button", { name: "关系的值：怀疑，点击修改" })).toBeInTheDocument();
   });
 
-  it("按登场时间：两种卡按同一把尺排", () => {
+  it("按登场时间：两组各按同一把尺排（设定卡那一组在前）", () => {
     open();
     sortTo("按登场时间");
     const names = rowNames();
-    // 初始那几张（四张概念）在前，rel2（入司夜）其次，青绫抵司那一刻的程录事、rel1 在最后。
-    expect(names.indexOf("沈砚 →隶属→ 巡夜司")).toBeGreaterThan(names.indexOf("北衙"));
-    expect(names.indexOf("沈砚 →隶属→ 巡夜司")).toBeLessThan(names.indexOf("程录事"));
-    expect(names.indexOf("沈砚 →怀疑→ 程录事")).toBeGreaterThan(names.indexOf("程录事"));
+    // 设定卡那一组：初始那四张在前，青绫抵司那一刻的程录事在最后；关系那一组：rel2（入司夜）在 rel1（青绫抵司）前面。
+    // ~~两种卡排在同一列里（rel2 夹在初始那几张和程录事中间）~~：作者 11-14 批的左侧导航分成两组。
+    expect(names.indexOf("程录事")).toBeGreaterThan(names.indexOf("北衙"));
+    expect(names.indexOf("程录事")).toBeLessThan(names.indexOf("沈砚 →隶属→ 巡夜司"));
+    expect(names.indexOf("沈砚 →隶属→ 巡夜司")).toBeLessThan(names.indexOf("沈砚 →怀疑→ 程录事"));
   });
 
   it("按分类：先后照分类清单，概念那几类在前、关系那几类在后；空分类那一组叫「未分类」，排最后", () => {
@@ -195,7 +202,8 @@ describe("设定卡分类 · 仅显示此刻", () => {
     const all = rowNames();
     fireEvent.click(screen.getByRole("checkbox", { name: "仅显示此刻" }));
     // 入司夜：程录事（青绫抵司起）、rel1（青绫抵司起）都还没登场；rel2（入司夜起）在。
-    expect(rowNames()).toEqual(["北衙", "青绫纸", "沈砚", "沈砚 →隶属→ 巡夜司", "巡夜司"]);
+    // 设定卡那一组在前、关系那一组在后（作者 11-14 批的左侧导航）。
+    expect(rowNames()).toEqual(["北衙", "青绫纸", "沈砚", "巡夜司", "沈砚 →隶属→ 巡夜司"]);
     act(() => session().setWorldTimeId("t3"));
     expect(rowNames()).toContain("程录事");
     expect(rowNames()).toContain("沈砚 →怀疑→ 程录事");
@@ -712,19 +720,22 @@ describe("设定卡分类 · 分类那一段：六点手柄拖动调先后", () 
  * ========================================================================== */
 
 describe("设定卡分类 · 卡片那一段的排法行、行右边的两颗", () => {
-  it("排法和「仅显示此刻」在同一个行容器里，排法在前、勾选框在后（作者 10-07）", () => {
+  /*
+    ~~「排法和「仅显示此刻」在同一个行容器里，排法在前、勾选框在后」（作者 10-07：放在同一行，前者左对齐、后者右对齐）~~——作者 11-14 批的左侧导航：
+    「按标题 / 按分类 / 按登场时间做成分段选择器」，分段占满那一栏的宽，勾选框放不进同一行，挪到它底下一行、照旧靠右。这一处改了作者 10-07 定的摆法，
+    RAIL 报告里列着。
+  */
+  it("排法是一条分段（按标题 / 按分类 / 按登场时间，选中那段按下着），「仅显示此刻」在它底下一行、靠右", () => {
     open();
     const controls = list().querySelector<HTMLElement>("[data-card-controls]")!;
     const kids = [...controls.children];
     expect(kids).toHaveLength(2);
-    expect(kids[0].matches("[data-card-sorts]")).toBe(true);
+    expect(kids[0].matches("[data-list-segments]")).toBe(true);
     expect(kids[1].matches("[data-now-only]")).toBe(true);
-    expect(within(kids[0] as HTMLElement).getAllByRole("button").map((one) => one.textContent)).toEqual(["按标题", "按分类", "按登场时间"]);
+    const sorts = within(kids[0] as HTMLElement).getAllByRole("button");
+    expect(sorts.map((one) => one.textContent)).toEqual(["按标题", "按分类", "按登场时间"]);
+    expect(sorts.map((one) => one.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
     expect(within(kids[1] as HTMLElement).getByRole("checkbox", { name: "仅显示此刻" })).toBeInTheDocument();
-    // 一行里横着排、放不下才折（不是两行各占一行）；勾选框靠右。
-    expect(controls.className).toContain("flex");
-    expect(controls.className).toContain("flex-wrap");
-    expect(controls.className).toContain("items-center");
     expect(kids[1].className).toContain("ml-auto");
   });
 

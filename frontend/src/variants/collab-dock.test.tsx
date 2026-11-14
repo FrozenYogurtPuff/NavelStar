@@ -7,6 +7,7 @@ import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread } from "../test-setup";
 import { Glyph } from "../ui";
 import { VariantA } from "./VariantA";
+import { railButton, railLabel } from "./railTestKit";
 
 /*
  * 协作那一格常驻（换页不卸）+ 三页底部协作栏 + 收成浮动按钮（live mode 第一块 LB，`CollabDock.tsx`）。
@@ -323,7 +324,7 @@ function goToChapter(shortTitle: string) {
 
 async function goToSurface(label: "创作" | "故事计划" | "世界观") {
   await act(async () => {
-    fireEvent.click(within(screen.getAllByRole("banner")[0]).getByRole("button", { name: label }));
+    fireEvent.click(railButton(railLabel(label)));
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }

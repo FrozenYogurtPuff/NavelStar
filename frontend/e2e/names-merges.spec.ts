@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Page } from "@playwright/test";
 import { proposeStackedRound, proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 类名统一 + 另 14 类进合成一行 + 同一处合并 / 连同依赖一起采纳搬到「回复」（CONTROL 2026-09-23）的真浏览器那一段：真后端、
@@ -39,7 +40,7 @@ const rewrite = (exact: string, text: string, why: string) => ({
 
 async function openConversation(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { disposeAllWorlds, proposeTextRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 正文的「宋体 / 黑体」用的是软件自带的思源宋体 / 思源黑体（作者 2026-09-29：「用自带思源宋体和思源黑体」）。
@@ -73,7 +74,7 @@ const loadedFaces = (page: Page, family: string) =>
 
 async function openChapter(page: Page) {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await page.getByRole("button", { name: /青绫纸/ }).first().click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("青绫纸");

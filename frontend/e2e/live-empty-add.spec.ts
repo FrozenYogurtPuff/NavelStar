@@ -150,7 +150,6 @@ test("空书 + 新添一章（带章纲）：创作页章树一行绿影；大�
   await expect(page.locator(`[data-tree-group] [data-live-ghost="${CHAPTER_TITLE}"]`).first()).toBeVisible();
 
   // —— 去大纲页：「未分卷」那一组里一张绿卡，章纲全文绿字、两段各在各的行上 ——
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "大纲", exact: true }).click();
   const card = page.locator('[data-live-new^="chapter:"]');
   await expect(card).toHaveCount(1);
@@ -200,7 +199,6 @@ test("空卷 + 新添一章（带章纲）：创作页那一卷底下一行绿�
     page.locator(`[data-tree-group="01M3TNMY2N3FBYJEHS6M3VQX02"] [data-live-ghost="${CHAPTER_TITLE}"]`),
   ).toBeVisible();
 
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "大纲", exact: true }).click();
   const card = page.locator('[data-live-new^="chapter:"]');
   await expect(card).toHaveCount(1);

@@ -2,6 +2,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 
 import { startFakeChatProvider, type ChatSeen, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 写作守则的适用范围（作者 10-21 使用意见第 8 条：「可以加一个适用范围字段，然后定向注入」；CONTROL 10-22 定按作者发这一轮时在哪一页带）：
@@ -67,8 +68,7 @@ async function useFakeModel(world: World, provider: FakeChatProvider) {
 }
 
 async function openRules(page: Page): Promise<Locator> {
-  await page.getByRole("button", { name: "作品菜单" }).click();
-  await page.getByRole("button", { name: "项目设置" }).click();
+  await railItem(page, "设置").click();
   const settings = page.getByRole("dialog", { name: "项目设置" });
   await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "写作守则" }).click();
   return settings;
@@ -112,14 +112,14 @@ test("守则勾上「正文」：刷新还在、在「正文」那一组；创�
   await expect(settings).toHaveCount(0);
 
   // ③ 创作页发一轮：开场里这一条是全文（标着只对正文），全部那一条照旧全文。
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const writing = await send(page, provider, "看看这一章");
   expect(writing.userText).toContain(`rule-text · （只对正文）${TEXT_ONLY}`);
   expect(writing.userText).toContain(`rule-all · ${EVERYWHERE}`);
 
   // ④ 换到世界观页再发：这一条只剩开头那一行，全文不在；全部那一条照旧全文。
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   const world_ = await send(page, provider, "看看这些设定");
   expect(world_.userText).toContain(`rule-text · （只对正文，写到这一类内容时会附上全文）${TEXT_ONLY_HEAD}`);
   expect(world_.userText).not.toContain(TEXT_ONLY);

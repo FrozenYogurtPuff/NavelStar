@@ -96,6 +96,7 @@ with TestClient(create_app(package)) as client:
                       "returns": {key: (json.loads(value) if isinstance(value, str) else value) for key, value in returns.items()}},
                      ensure_ascii=False))
 `;
+import { railItem } from "./lib/nav";
 
 const execFileAsync = promisify(execFile);
 
@@ -147,7 +148,6 @@ async function tags(target: Locator): Promise<[string, string, string][]> {
 }
 
 async function goToOutline(page: Page) {
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "故事线", exact: true }).click();
   await expect(tree(page)).toBeVisible();
 }
@@ -195,7 +195,7 @@ test("判据：一轮里提一条套「情绪折线」的新线 + 三个带方�
 
   // 进这一章那条对话，把「计划节点新增」那一行摊开（同一轮同类三条合成一行），在最后一个上点「连同……」。
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await sidebar(page).getByRole("button", { name: /按情绪折线排第一卷/ }).first().click();
   const group = sidebar(page).locator('[data-proposal-group="计划节点新增"]');
   await expect(group).toBeVisible();
@@ -317,7 +317,7 @@ test("AI 改节点的字段值、提一条带模板的新线：live 里那一行
   expect(newLine).toBeTruthy();
 
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });

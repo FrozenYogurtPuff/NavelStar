@@ -12,6 +12,7 @@ import {
   importActionLabel,
 } from "./txtImport";
 import { VariantA } from "./variants/VariantA";
+import { railButton } from "./variants/railTestKit";
 
 /**
  * 「导入 TXT」从菜单里那颗按钮点到底的验收。
@@ -228,7 +229,7 @@ function openWorld(book: typeof work = work) {
 /** 从顶栏一路点到面板开着为止。 */
 async function openTxtPanel(book: typeof work = work) {
   openWorld(book);
-  fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
+  fireEvent.click(railButton("更多"));
   fireEvent.click(screen.getByRole("button", { name: TXT_IMPORT_ACTION }));
   return await screen.findByRole("dialog", { name: TXT_IMPORT_ACTION });
 }
@@ -271,7 +272,7 @@ describe("入口", () => {
 
     expect(screen.queryByRole("dialog", { name: TXT_IMPORT_ACTION })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
+    fireEvent.click(railButton("更多"));
     fireEvent.click(screen.getByRole("button", { name: TXT_IMPORT_ACTION }));
 
     expect(

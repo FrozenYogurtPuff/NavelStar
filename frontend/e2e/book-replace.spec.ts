@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 全书替换（EXP-BATCH11 单 30；单子 `orders/order-fe-book-replace.md`，合同 `contracts/book-replace.json`）。真后端、样书，不拦网络（第三条只把
@@ -144,7 +145,7 @@ const rowBox = (page: Page, name: string | RegExp): Locator => page.getByRole("c
 
 async function openChapter(page: Page, title: string) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await tree(page).getByText(title, { exact: true }).click();
   await expect(editor(page)).toBeVisible();
 }

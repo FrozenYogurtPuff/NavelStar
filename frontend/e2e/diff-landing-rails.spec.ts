@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { card, landed, openRound, settle } from "./lib/landing";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 换到一条提议时落到它第一处改动上（作者 10-12：「diff mode里预览部分，直接移动到出现diff的部分」，`src/landing.ts`）——世界观那一页之外的
@@ -115,7 +116,7 @@ async function padTimeline(world: World, count: number) {
 }
 
 async function planPane(page: Page, pane: "大纲" | "时间轴" | "故事线") {
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
+  await railItem(page, "故事线").click();
   await page.getByRole("button", { name: pane, exact: true }).click();
 }
 

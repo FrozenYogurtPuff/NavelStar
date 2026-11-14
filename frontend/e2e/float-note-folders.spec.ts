@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
+import { railItem } from "./lib/nav";
 
 /**
  * 笔记文件夹（作者 09-29：「笔记支持文件夹，「+ 新建」点击后下面有下拉选项新建笔记和新建文件夹，可以多层次嵌套，可以拖动文件进行组织」），
@@ -79,7 +80,7 @@ async function saved(page: Page): Promise<SavedWork> {
 
 async function openWrite(page: Page) {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 }
 
@@ -169,7 +170,7 @@ test("笔记文件夹：新建「甲」→ 在里面「＋」新建「乙」→ 
 
   // —— 刷新：树还在（甲 → 乙 → 那张笔记）。——
   await page.reload();
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await (await openFloatList(page)).locator("[data-float-row-main]").first().click();
   await expect(w.locator(`[data-float-body] [data-card="${noteRef}"]`)).toBeVisible();
@@ -202,7 +203,7 @@ test("笔记文件夹：新建「甲」→ 在里面「＋」新建「乙」→ 
   expect(listed.ok()).toBe(true);
   const versions = (await listed.json()) as { source: string; label: string }[];
   expect(versions.filter((one) => one.source === "before-delete").map((one) => one.label)).toEqual(["删除文件夹「甲」前"]);
-  await page.getByRole("button", { name: "作品菜单" }).click();
+  await railItem(page, "更多").click();
   await page.getByRole("button", { name: "历史版本…" }).click();
   const history = page.getByRole("dialog", { name: "历史版本" });
   // ~~自动存的那几份收在「自动存下的（N 份）」底下~~：2026-09-30 起列表不按来源分组、不折叠（历史版本面板重做 H2a），删之前那一份

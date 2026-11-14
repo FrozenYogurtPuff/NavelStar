@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
+import { railItem } from "./lib/nav";
 
 /**
  * 浮窗目录文件夹行、笔记行上那颗 20px 的「···」：**三个点整个落在按钮框里，不压侧栏右边线**（CONTROL 09-30）。
@@ -92,7 +93,7 @@ test("文件夹行、笔记行上的「···」：三个点的外框都在按�
   expect(note.ok()).toBe(true);
 
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await (await openFloatList(page)).getByRole("button", { name: /新建窗口/ }).click();
   const w = page.locator("[data-float-window]").first();

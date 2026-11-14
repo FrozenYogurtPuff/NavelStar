@@ -80,6 +80,90 @@ const glyphs: Record<string, string> = {
  */
 const drawnGlyphs: Record<string, ReactNode> = {
   /*
+   * 最左边图标栏那十一个（作者 11-14 批的左侧导航，单子 order-left-rail；图形照 exp 原型 `proto-rail4.mjs` 的 `I` 那一段）：书架 左箭头、
+   * 正文 笔、故事线 两条交织的线、大纲 缩进列表、时间轴 竖线两节点、时序图 坐标轴折线、设定卡 叠卡、参考资料 翻开的书、浮窗 两个叠窗、
+   * 设置 滑块、更多 三点。规格同这一组别的（viewBox 16、stroke 1.4、圆头圆角）。
+   * 时间轴那两个节点是空心圈：~~原型拿图标栏底色填圈、竖线从圈底下穿过~~——那一项选中时是白底、悬停时是半透明白，填一种底色总有一种不对；
+   * 改成竖线在两个圈那里断开，什么底上都一样。
+   */
+  railBack: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-back" className="h-[1em] w-[1em]">
+      <path d="M9.6 3.4 5 8l4.6 4.6" />
+      <path d="M5.4 8h7.2" />
+    </svg>
+  ),
+  railWrite: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-write" className="h-[1em] w-[1em]">
+      <path d="M10.6 2.7l2.7 2.7-7.4 7.4-3.4.7.7-3.4z" />
+      <path d="M9.2 4.1l2.7 2.7" />
+    </svg>
+  ),
+  railLines: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-lines" className="h-[1em] w-[1em]">
+      <path d="M2.4 4.6h2.9c2.2 0 3.2 6.8 5.4 6.8h2.9" />
+      <path d="M2.4 11.4h2.9c2.2 0 3.2-6.8 5.4-6.8h2.9" />
+    </svg>
+  ),
+  railOutline: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-outline" className="h-[1em] w-[1em]">
+      <path d="M6 4h7.6" />
+      <path d="M8 8h5.6" />
+      <path d="M8 12h5.6" />
+      <circle cx="3.3" cy="4" r=".9" fill="currentColor" stroke="none" />
+      <circle cx="5.3" cy="8" r=".9" fill="currentColor" stroke="none" />
+      <circle cx="5.3" cy="12" r=".9" fill="currentColor" stroke="none" />
+    </svg>
+  ),
+  railTimeline: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-timeline" className="h-[1em] w-[1em]">
+      <path d="M4.6 2.4v.9M4.6 6.3v3.4M4.6 12.7v.9" />
+      <circle cx="4.6" cy="4.8" r="1.5" />
+      <circle cx="4.6" cy="11.2" r="1.5" />
+      <path d="M8 4.8h5.6" />
+      <path d="M8 11.2h4" />
+    </svg>
+  ),
+  railChart: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-chart" className="h-[1em] w-[1em]">
+      <path d="M2.6 2.6v10.8h10.8" />
+      <path d="M5 10.6l2.6-3.4 2.2 1.8 3-4.4" />
+    </svg>
+  ),
+  railCards: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-cards" className="h-[1em] w-[1em]">
+      <rect x="2.6" y="4.4" width="8.6" height="9.2" rx="1.6" />
+      <path d="M5.2 2.4h7.2a1.2 1.2 0 0 1 1.2 1.2v7.4" />
+      <path d="M4.8 8h4.2M4.8 10.6h2.8" />
+    </svg>
+  ),
+  railBook: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-book" className="h-[1em] w-[1em]">
+      <path d="M2.6 3.4c1.9-.8 3.7-.6 5.4.8 1.7-1.4 3.5-1.6 5.4-.8v9.4c-1.9-.8-3.7-.6-5.4.8-1.7-1.4-3.5-1.6-5.4-.8z" />
+      <path d="M8 4.2v9.4" />
+    </svg>
+  ),
+  railWindows: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-windows" className="h-[1em] w-[1em]">
+      <rect x="2.4" y="5.4" width="8.2" height="8.2" rx="1.5" />
+      <path d="M5.4 5.4V3.6a1.2 1.2 0 0 1 1.2-1.2h5.8a1.2 1.2 0 0 1 1.2 1.2v5.8a1.2 1.2 0 0 1-1.2 1.2h-1.8" />
+    </svg>
+  ),
+  railSliders: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-sliders" className="h-[1em] w-[1em]">
+      <path d="M2.6 4.6h5.2M11.6 4.6h1.8" />
+      <circle cx="9.7" cy="4.6" r="1.6" />
+      <path d="M2.6 11.4h1.8M8.2 11.4h5.2" />
+      <circle cx="6.3" cy="11.4" r="1.6" />
+    </svg>
+  ),
+  railMore: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-more" className="h-[1em] w-[1em]">
+      <circle cx="3.6" cy="8" r="1" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="8" r="1" fill="currentColor" stroke="none" />
+      <circle cx="12.4" cy="8" r="1" fill="currentColor" stroke="none" />
+    </svg>
+  ),
+  /*
    * 停止回复（作者 2026-10-15：「发送消息后，发送栏的按钮变成停止，实装回答中停止功能，可以停止回复」）：协作输入框那颗发送键一轮在跑时换成它
    * （`CollabThread` 的 `Composer`）。画的是一个实心圆角方块，各家「停止」都是这个样子；~~字符 `■`~~：字体里大小、基线各家不一，坐在 `↑`
    * 那颗圆钮里会偏。`currentColor`、`1em` 见方、居中，同下面那几颗。

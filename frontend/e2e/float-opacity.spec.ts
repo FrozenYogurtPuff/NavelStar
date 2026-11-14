@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
+import { railItem } from "./lib/nav";
 
 /**
  * 浮窗调透明度：文字衰减是背景的一半（作者 09-29：「都是100%，当调整滑块到80%的时候，浮窗背景是80%，而正文是90%」），真浏览器里量：
@@ -76,7 +77,7 @@ test("滑条 s：外壳（底色、描边、投影、标签条、按钮、侧栏
 }) => {
   await page.setViewportSize({ width: 1280, height: 860 });
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
   // 开一个窗口，挪到正文上面、拉宽到侧栏贴左挤内容（≥ 520），开第 3 章，目录开着。

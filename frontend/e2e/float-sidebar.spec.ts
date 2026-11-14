@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
+import { railItem } from "./lib/nav";
 
 /**
  * 浮窗的目录侧栏 +「在主界面打开」（F2），在真浏览器里走一遍：宽窗口里侧栏挤内容 → 从目录开第 3 章 → ⌘ 点、中键点各在后台开一张 →
@@ -94,7 +95,7 @@ async function directoryRow(win: Locator, id: string): Promise<Locator> {
 
 test("浮窗目录：宽窄两种侧栏、目录开卡、⌘ / 中键后台开、筛选搜索、连正文搜、卡上选字、空白页最近打开的、在主界面打开", async ({ page }) => {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await page.waitForLoadState("networkidle");
   const writes: string[] = [];
@@ -187,7 +188,7 @@ test("浮窗目录：宽窄两种侧栏、目录开卡、⌘ / 中键后台开�
   await win.getByRole("button", { name: "在主界面打开" }).click();
   await expect(page.getByRole("textbox", { name: "设定标题" })).toHaveValue("沈砚");
   await expect(allFrames(page)).toHaveCount(1);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await expect(allFrames(page)).toHaveCount(1);
 

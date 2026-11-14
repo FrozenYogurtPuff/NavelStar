@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { organizerDigest, recordAsIndexed, startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startOrganizerWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 翻看索引层的四块（第 2d 步，单子 order-fe-step2d-viewer-names-threads-map；作者 10-26：「整理出来的内容用户能翻看，但是目前仅只读即可，也要显示
@@ -67,8 +68,7 @@ const statusOf = async (world: World) => (await api(world, "GET", "/organizer/st
 
 /** 作品菜单 →「项目设置」→ 左边「模型」，回「索引层」那一节。 */
 async function openIndexSection(page: Page): Promise<Locator> {
-  await page.getByRole("button", { name: "作品菜单" }).click();
-  await page.getByRole("button", { name: "项目设置" }).click();
+  await railItem(page, "设置").click();
   const settings = page.getByRole("dialog", { name: "项目设置" });
   await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "模型", exact: true }).click();
   const section = settings.locator("[data-index-layer-section]");

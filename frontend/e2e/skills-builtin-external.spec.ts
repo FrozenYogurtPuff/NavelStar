@@ -7,6 +7,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 
 import { startEchoWorld, type World } from "./lib/world";
 import { contextToggle } from "./lib/contextCard";
+import { railItem } from "./lib/nav";
 
 /**
  * 技能分「内置 / 外部」两类（作者 10-11）：
@@ -168,8 +169,7 @@ test("内置 / 外部两颗各开各的框、各带上一项；外部框空着�
   await expect(sidebar(page).getByText(`收到：${Q}（这一轮钉在整本书上）（读到技能正文：卷纲规划、打斗场面、审稿）`)).toBeVisible();
 
   // —— 项目设置「技能」：缺省「内置技能」，「内置技能总览」第一个，没有写作守则；点「外部技能」只列外部的 ——
-  await page.getByRole("button", { name: "作品菜单" }).click();
-  await page.getByRole("button", { name: "项目设置" }).click();
+  await railItem(page, "设置").click();
   const settings = page.getByRole("dialog", { name: "项目设置" });
   await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "技能" }).click();
   const list = settings.getByRole("list", { name: "技能清单" });

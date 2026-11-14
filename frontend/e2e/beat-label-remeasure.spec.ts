@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 节拍标签跟着正文那一列的**实际排版**重量（作者 2026-09-29：「节奏在正文中的显示严重错位了……刷新了一下又对了」）。
@@ -80,7 +81,7 @@ async function worstOffset(page: Page, beats: BeatRef[]): Promise<number> {
 
 async function openChapter(page: Page) {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await page.getByRole("button", { name: new RegExp(CHAPTER) }).first().click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText(CHAPTER);

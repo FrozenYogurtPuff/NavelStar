@@ -1,6 +1,7 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 只读锁定（三个模式里的那一档，作者 10-26；单子 order-fe-ai-modes）：整本书、所有对话一个档，存在书里（`GET` / `PUT /ai-mode`）。从协作框左下角那个下拉换。
@@ -66,7 +67,7 @@ async function useFakeModel(world: World, provider: FakeChatProvider) {
 }
 
 async function openChapter3(page: Page) {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await expect(page.getByRole("textbox", { name: "对这一章说点什么" })).toBeVisible();
 }

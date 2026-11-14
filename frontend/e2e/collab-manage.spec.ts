@@ -5,6 +5,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { enterFromDirectory } from "./lib/openThread";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 协作对话管理（EXP-BATCH15 单 35，作者 11-10 批；盖住 R13）：删对话不再真删，所有对话都能找回、撤回删除。
@@ -73,7 +74,7 @@ async function useFakeModel(world: World, provider: FakeChatProvider): Promise<v
 
 async function openChapter(page: Page): Promise<void> {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("入司", { exact: true }).click();
   await expect(composer(page)).toBeVisible();
 }
@@ -265,7 +266,7 @@ test.describe("协作对话管理（单 35）", () => {
     expect(chapter.text).toContain("一点月光都没有");
     await api(world, "PUT", "/chapters/c1/text", { text: chapter.text.replace("一点月光都没有", "月亮被云遮住了") });
     await page.reload();
-    await page.getByRole("button", { name: "创作", exact: true }).click();
+    await railItem(page, "正文").click();
 
     const dialog = await openManage(page);
     await dialog.locator(`[data-manage-thread="${thread}"]`).click();

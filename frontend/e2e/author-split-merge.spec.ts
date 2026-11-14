@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 作者自己拆章、合章、撤销一步（EXP-BATCH10 单 29；作者 11-12 重做，单子 `orders/order-split-merge-redesign.md`）。真后端、真浏览器。
@@ -65,7 +66,7 @@ const splitLine = (page: Page): Locator => page.locator("[data-split-line]");
 
 async function openChapter(page: Page, title: string) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   // 按章 id 找那一行（`data-chapter-block`）：只按字找，第 1 章底下那个节拍也叫「名册」；按「· 2 名册」那个名字找，有节拍的章行首是展开钮、名字不一样。
   await tree(page).locator(`[data-chapter-block="${CHAPTER_ID[title]}"] [data-chapter-row] button`).first().click();
   await expect(editor(page)).toBeVisible();

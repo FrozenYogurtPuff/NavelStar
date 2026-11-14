@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 长对话第二步（EXP-BATCH13 单 33 ④ 提示、⑤ 压缩，作者 11-10 批；合同 `contracts/long-chat-2.json`；单子 `orders/order-fe-long-chat.md` 第二步）。
@@ -115,7 +116,7 @@ async function setUp(world: World, provider: FakeChatProvider): Promise<void> {
 
 /** 进创作页、点开第 1 章：协作栏那个框出来。刷新以后也走这一遍。 */
 async function openWrite(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("入司", { exact: true }).click();
   await expect(composer(page)).toBeVisible();
 }

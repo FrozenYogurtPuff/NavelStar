@@ -7,6 +7,7 @@ import { enterLiveThread } from "../test-setup";
 import type { Work } from "../types";
 import { recordScrolls, restoreScrollProbe, scrolledRow } from "./scrollProbe";
 import { VariantA } from "./VariantA";
+import { railButton } from "./railTestKit";
 
 /**
  * 卷纲与章纲这一单的三处落点，作者的原话是一句：「故事计划里可以编辑，写作页的卷
@@ -192,7 +193,7 @@ describe("创作页 → 故事计划 · 跳到那一段纲目", () => {
     elsewhere.focus();
     expect(document.activeElement).toBe(elsewhere);
 
-    fireEvent.click(screen.getByRole("button", { name: "创作" }));
+    fireEvent.click(railButton("正文"));
     jumpTo("去故事计划改「第1章 入司」的章纲");
     expect(document.activeElement).toBe(box("章纲 · 第1章 入司"));
   });

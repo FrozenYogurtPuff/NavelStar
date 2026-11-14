@@ -6,6 +6,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
+import { railItem } from "./lib/nav";
 
 /**
  * 自动模式（作者 10-21：开着开关写下要做成的事，AI 替作者一步步推进；单子 order-fe-auto-mode，后端 be 那一单）。10-26 起是三个模式里的「全自动模式」
@@ -111,7 +112,7 @@ async function seedAndOpen(page: Page, world: World, provider: FakeChatProvider)
 }
 
 async function openThread(page: Page) {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await expect(composer(page)).toBeVisible();
   // 刷新以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。

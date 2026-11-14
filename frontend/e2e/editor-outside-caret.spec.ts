@@ -2,6 +2,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { readChapterTextFromDisk } from "./lib/db";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 外面改了正在写的这一章之后，光标在哪（单子 order-fe-editor-b2 第一条；exp 11-03 审 main b0f3444 的 W1 / H2）。
@@ -43,7 +44,7 @@ const test = base.extend<{ world: World; provider: FakeChatProvider }>({
 test.use({ viewport: { width: 1440, height: 1300 } });
 
 const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
-const saveStatus = (page: Page): Locator => page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
+const saveStatus = (page: Page): Locator => page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/);
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
 const composer = (page: Page): Locator => page.getByRole("textbox", { name: "对这一章说点什么" });
 const modeTrigger = (page: Page): Locator => page.getByRole("button", { name: /^AI 模式：/ }).filter({ visible: true }).first();
@@ -113,7 +114,7 @@ test("长章末尾 ⌘Z 之后不点任何地方接着打：字在章末，章�
   const put = await page.request.put(`${world.backendBase}/chapters/c4/text`, { data: { text: LONG } });
   expect(put.ok()).toBe(true);
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await openChapter(page, "南市");
   await expect(editor(page)).toContainText("第300段");
 
@@ -159,7 +160,7 @@ test("光标停在最后一段中间，全自动模式里替身采纳了第一�
   provider.holdStandIn();
 
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await openChapter(page, "青绫纸");
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   await expect(seededCard(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 30_000 });
@@ -209,7 +210,7 @@ test("光标停在第二段中间，全自动模式里替身采纳了一条改�
   provider.holdStandIn();
 
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await openChapter(page, "青绫纸");
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   await expect(seededCard(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 30_000 });

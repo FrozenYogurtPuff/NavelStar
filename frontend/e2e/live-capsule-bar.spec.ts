@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeTextRounds, startCarouselWorld, startReviseWorld, startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
+import { railItem, railLabelOf } from "./lib/nav";
 
 /*
   live mode 的胶囊条（作者 2026-10-14 / 10-15）：
@@ -72,9 +73,10 @@ const barColor = (page: Page) => bar(page).evaluate((node) => getComputedStyle(n
 
 type Surface = "创作" | "故事计划" | "世界观";
 
+/** 换页：~~顶栏页签 + 等「版图」那一排出来~~ → 图标栏那一项（作者 11-14 批的左侧导航，`lib/nav.ts`；「故事计划」「世界观」去那一页缺省那一格）。 */
 async function goTo(page: Page, surface: Surface) {
-  await page.getByRole("button", { name: surface, exact: true }).click();
-  if (surface !== "创作") await expect(page.getByRole("navigation", { name: "版图" })).toBeVisible();
+  await railItem(page, railLabelOf(surface)).click();
+  await expect(railItem(page, railLabelOf(surface))).toHaveAttribute("aria-current", "page");
 }
 
 /** 到创作页第 3 章、从历史目录进这段对话，等胶囊条上「待处理 3 条」。 */
@@ -105,14 +107,13 @@ async function measure(page: Page) {
       const r = el.getBoundingClientRect();
       return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height };
     };
-    const header = document.querySelector("header")!;
-    const grid = header.firstElementChild as HTMLElement;
-    const [left, middle, right] = [...grid.children] as HTMLElement[];
+    /*
+      ~~顶栏那几样（← / 书名 / 三个页签 / 保存 / 作品菜单 / 版图那一排）~~：作者 11-14 批的左侧导航拆了顶栏，胶囊条挪进协作栏最上面那一行
+      （`data-collab-head`）。还能和它相交的只剩图标栏、列表栏那两条（不该相交：它在协作栏里）。
+    */
     const named: { name: string; rect: ReturnType<typeof box> }[] = [
-      ...[...left.children].map((el, i) => ({ name: i === 0 && left.children.length > 1 ? "back" : "title", rect: box(el) })),
-      { name: "surfaces", rect: box(middle) },
-      ...[...right.children].map((el, i) => ({ name: i === right.children.length - 1 ? "menu" : "save", rect: box(el) })),
-      ...[...header.querySelectorAll('nav[aria-label="版图"] button')].map((el) => ({ name: `pane:${el.textContent}`, rect: box(el) })),
+      { name: "icon-rail", rect: box(document.querySelector("[data-icon-rail]")) },
+      { name: "list-column", rect: box(document.querySelector("[data-list-column]")) },
     ];
     const barEl = document.querySelector("[data-live-bar]");
     const barRect = box(barEl);
@@ -131,7 +132,7 @@ async function measure(page: Page) {
       scroll: document.documentElement.scrollWidth,
       bar: barRect,
       side,
-      row: box(document.querySelector("[data-subtitle-row]")),
+      row: box(document.querySelector("[data-collab-head]")),
       fold: barEl?.getAttribute("data-live-fold") ?? null,
       kind: barEl?.getAttribute("data-live-bar") ?? null,
       hits,
@@ -141,17 +142,20 @@ async function measure(page: Page) {
   });
 }
 
-/** 胶囊条的左右沿跟着右边那一格（差不过 1px）。 */
-function expectFollowsRightCell(m: Awaited<ReturnType<typeof measure>>, swapped: boolean) {
+/**
+ * 胶囊条的左右沿跟着协作栏（差不过 1px）。~~跟着右边那一格：换过位置时是右边那一格（主体）~~——作者 11-14 批的左侧导航，胶囊条挪进了协作栏
+ * 最上面那一行，换没换位置都跟着协作栏走（换过位置时协作栏在中间，它也在中间）。
+ */
+function expectFollowsRightCell(m: Awaited<ReturnType<typeof measure>>, _swapped: boolean) {
   expect(m.bar, JSON.stringify(m)).not.toBeNull();
   expect(m.side, JSON.stringify(m)).not.toBeNull();
-  const left = swapped ? m.side!.r : m.side!.l;
-  const right = swapped ? m.inner : m.side!.r;
+  const left = m.side!.l;
+  const right = m.side!.r;
   expect(Math.abs(m.bar!.l - left), JSON.stringify(m)).toBeLessThanOrEqual(1);
   expect(Math.abs(m.bar!.r - right), JSON.stringify(m)).toBeLessThanOrEqual(1);
 }
 
-/** 在副标题那一行里、不和顶栏任何一样相交、按钮不被裁、页面不横滚。 */
+/** 在协作栏最上面那一行里（~~副标题那一行~~）、不和图标栏 / 列表栏相交、按钮不被裁、页面不横滚。 */
 function expectFits(m: Awaited<ReturnType<typeof measure>>) {
   expect(m.row, JSON.stringify(m)).not.toBeNull();
   expect(Math.abs(m.bar!.t - m.row!.t), JSON.stringify(m)).toBeLessThanOrEqual(1);
@@ -546,8 +550,7 @@ test("提议列表每一行最右边：待处理一个空心圈、已采纳 ✓�
 
 test("设置里找不到 live mode 开关", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "作品菜单" }).click();
-  await page.getByRole("button", { name: "项目设置" }).click();
+  await railItem(page, "设置").click();
   const settings = page.getByRole("dialog").first();
   /*
     ~~点「协作」那一类，等那一块出了结果（「超时时间」那个数字框，或「没能读到协作设置」那一句），再看没有 live mode 字样、没有叫它的勾选框~~（be 0cc5bab：

@@ -11,6 +11,7 @@ import type { Work } from "../types";
 import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 import { workTextOf } from "./VariantAWrite";
+import { railButton } from "./railTestKit";
 
 /**
  * 卡上 ↗ 进 live、退出以后**回到 ↗ 之前那一处**（作者 10-29：「同时应该进live mode，这样退出之后又回到正常正文或者之前的界面」；单子
@@ -302,7 +303,7 @@ describe("看历史修改时撤完那一份不许写回书：那几处只能看"
     // 卷与章那一页：故事计划顶上那一排里的「大纲」（同 `volumes.test.tsx` 的 `openOutlinePane`）。
     const openVolumes = () => {
       act(() => session().setSurface("plan"));
-      fireEvent.click(within(screen.getAllByRole("banner")[0]).getByRole("button", { name: "大纲" }));
+      fireEvent.click(railButton("大纲"));
     };
     openVolumes();
     const boxes = () => screen.getAllByRole("textbox").filter((one) => /^(章纲|卷纲) · /.test(one.getAttribute("aria-label") ?? ""));

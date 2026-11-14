@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readSettingsFile } from "./lib/settingsFile";
 import { collabCountsInZip, proposeToolRounds, startSampleWorld, zipEntryNames, zipEntryText, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 导出作品包勾选带哪几样、导入时问要不要加包里的模型设置（EXP-BATCH15 单 34，作者 11-10 批；合同 `contracts/export-pick.json`）。
@@ -86,7 +87,7 @@ async function furnish(world: World): Promise<void> {
 }
 
 async function openTransfer(page: Page): Promise<Locator> {
-  await page.getByRole("button", { name: "作品菜单" }).click();
+  await railItem(page, "更多").click();
   await page.getByRole("button", { name: "导出 / 导入作品包…" }).click();
   const box = page.getByRole("dialog", { name: "导出 / 导入作品包" });
   await expect(box).toBeVisible();
@@ -117,7 +118,7 @@ test("导出勾选：每一样单独去掉 / 勾上各导一次，zip 里那一�
   test.setTimeout(240_000);
   await furnish(world);
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   const box = await openTransfer(page);
 
   // —— 缺省（照后端：协作对话、历史、索引带，已删除的、模型设置不带）。框截一张：模型设置那一勾写几个档案、含 API 密钥。 ——
@@ -207,7 +208,7 @@ test("导入带模型设置的包：先问（几个档案、含 API 密钥），
   });
   const withSettings = await exportedWithSettings(world);
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   const box = await openTransfer(page);
 
   // —— 导入带模型设置的那个包。这台电脑上那一档先改个名、换个地址：导入不许把它盖成包里那一份 ——

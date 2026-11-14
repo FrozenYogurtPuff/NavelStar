@@ -12,6 +12,7 @@ import {
 } from "./ResizeHandle";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
+import { railButton, railLabel } from "./railTestKit";
 
 /**
  * 协作那一格上下两半之间的分割线可以上下拖（作者 2026-09-26：「这个上半部分和下半部分的栏之间的分割线，也变成可以上下拖拽调整
@@ -227,7 +228,7 @@ describe("协作那一格 · 上下两半的分割线", () => {
     expect(percent()).toBe(37.5);
 
     for (const page of ["故事计划", "世界观"]) {
-      fireEvent.click(screen.getByRole("button", { name: page }));
+      fireEvent.click(railButton(railLabel(page)));
       expect(percent()).toBe(37.5);
     }
   });

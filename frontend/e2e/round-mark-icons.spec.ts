@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { STATUS_INK } from "../src/statusWords";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 协作历史目录每一行「N 轮」后面那一排，每轮一颗状态图标（作者 10-19：「这个东西也改成更通俗易懂的icon，就是之前说的那个什么对错之类的。」
@@ -143,7 +144,7 @@ test("目录那一排每轮一颗：已采纳 ✓、已拒绝 ✕、部分采纳
   expect(crowded).toHaveLength(30);
 
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const row = threadRow(page, THREAD);
   // 还没拿主意：四颗都是待处理那个空心圈。

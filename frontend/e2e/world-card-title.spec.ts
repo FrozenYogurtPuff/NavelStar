@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 世界观卡的标题整条显示（作者 10-21：「世界观卡的标题应该显示全，修改」，截图里「木漏日漫画喫茶（网…」被右边登场 / 退场那一块挡住一半），
@@ -76,7 +77,7 @@ const tree = (page: Page) => page.getByRole("tree", { name: "故事线大纲" })
 const settingsDialog = (page: Page) => page.getByRole("dialog", { name: "故事线设置" });
 
 async function openConcept(page: Page, id: string) {
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   await cardRow(page, id).click();
 }
 
@@ -202,7 +203,6 @@ for (const fallback of [false, true]) {
 test("参考资料：长标题同一个框，整条、折行；「何时参考」底下一句怎么写", async ({ page, world }) => {
   await patch(page, world, "/materials/m1", { title: LONG });
   await page.goto("/");
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
   await page.getByRole("button", { name: "参考资料", exact: true }).click();
   await page.locator("[data-world-list]").getByText(LONG).first().click();
   const title = materialTitle(page);
@@ -235,7 +235,7 @@ test("live：AI 改名（设定卡、参考资料）那一格画前后，也整�
   });
   page.on("dialog", (dialog) => void dialog.accept());
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await page.getByRole("complementary", { name: "统一侧边栏" }).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const bar = page.locator("[data-live-bar]");
@@ -262,7 +262,7 @@ test("live：AI 改名（设定卡、参考资料）那一格画前后，也整�
 
 test("「N 字」悬停说怎么数：正文抬头、目录那一章", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const heading = page.getByRole("heading", { name: "青绫纸" });
   const header = heading.locator("xpath=..").locator("span").filter({ hasText: /^\d+ 字$/ });
@@ -277,7 +277,6 @@ test("「N 字」悬停说怎么数：正文抬头、目录那一章", async ({ 
 test("故事线模板入口：不悬停就看得到线名后面那枚小签 → 点开加一个字段 → 存下 → 刷新还在；进 live 再打开说一句为什么改不了", async ({ page, world }) => {
   test.setTimeout(180_000);
   await page.goto("/");
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "故事线", exact: true }).click();
   await expect(tree(page)).toBeVisible();
   await page.mouse.move(2, 2);
@@ -307,7 +306,6 @@ test("故事线模板入口：不悬停就看得到线名后面那枚小签 → 
 
   // 刷新：还在。
   await page.reload();
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "故事线", exact: true }).click();
   await expect(chip("l2")).toHaveText("自定义模板 · 1 个字段");
 
@@ -317,7 +315,7 @@ test("故事线模板入口：不悬停就看得到线名后面那枚小签 → 
     chapterId: "c3",
     rounds: [[{ tool: "propose_plan_node", args: { action: "edit_body", id: "n1", line_id: null, parent_id: null, after_id: null, title: null, body: "以夜试入职。", rationale: "e2e" } }]],
   });
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await page.getByRole("complementary", { name: "统一侧边栏" }).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const bar = page.locator("[data-live-bar]");

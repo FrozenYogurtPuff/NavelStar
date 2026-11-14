@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * live 停在「计划节点 新增」那一条时，故事线的节点详情画**这个新节点**（作者 10-15：「这种节点的 diff 界面，故事线的节点详情仍然不会显示
@@ -127,7 +128,7 @@ test("live 停在「计划节点 新增」：节点详情画这个新节点（�
   page.on("dialog", (dialog) => void dialog.accept());
 
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });

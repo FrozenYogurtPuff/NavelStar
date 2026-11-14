@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startDecideWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 删时间点要说清楚连带删什么（EXP-BATCH4 单 18 · B1 + P1，单子 order-fe-time-delete）。真后端、真浏览器、不拦网络。
@@ -110,7 +111,6 @@ async function shootConfirm(page: Page, message: string, name: string) {
 
 async function openTimeline(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "时间轴", exact: true }).click();
   await expect(page.locator('[data-row-id="t1"]')).toBeVisible();
 }
@@ -123,7 +123,7 @@ const cardOf = (page: Page, itemId: string): Locator => sidebar(page).locator(`[
 /** 开书、到某一章、从历史目录进这条对话，等那张卡上「应用」能按（同 `structure-ops.spec.ts`）。 */
 async function openRound(page: Page, chapter: string, itemId: string) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText(chapter, { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   await expect(cardOf(page, itemId).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 30_000 });

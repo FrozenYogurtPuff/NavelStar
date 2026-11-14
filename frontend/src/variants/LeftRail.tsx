@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { railWidth, useLeftWidth } from "../appearance";
 import { ResizeHandle } from "./ResizeHandle";
@@ -45,6 +45,7 @@ export function LeftRail({
 }: ComponentPropsWithoutRef<"aside"> & { floor?: number }) {
   const width = railWidth(useLeftWidth(), floor);
   const host = useContext(HandleHost);
+  const column = useContext(ListColumnContext);
   const ownId = useId();
   const railId = id ?? `left-rail-${ownId}`;
   const asideRef = useRef<HTMLElement | null>(null);
@@ -54,7 +55,7 @@ export function LeftRail({
     const slot = slotRef.current;
     // 没有 `ResizeObserver`（jsdom）就不量：没有排版，量出来全是 0；量了还会混进测试里记「量过谁」的探针（`scrollProbe.ts`，它拿「量过、
     // 不是容器」的那一个当被滚到的那一行）。同 `useSqueezeGuard` 的规矩。
-    if (host === null || aside === null || slot === null || typeof ResizeObserver === "undefined") return;
+    if (column !== null || host === null || aside === null || slot === null || typeof ResizeObserver === "undefined") return;
     const place = () => placeHandle(aside, slot, host);
     place();
     // 滚动不冒泡：在捕获阶段听整页，哪一层滚了（世界观总览那一层、窗口）都重摆。
@@ -67,7 +68,23 @@ export function LeftRail({
       window.removeEventListener("resize", place);
       observer.disconnect();
     };
-  }, [host]);
+  }, [host, column]);
+  // 列表栏在的时候（`ListColumn`）：这一页的左栏住进那一栏，报上自己是谁、最窄多少（那一栏照它夹宽、拖动边认它）。
+  const claim = column?.claim;
+  useLayoutEffect(() => {
+    if (claim === undefined) return;
+    claim({ id: railId, floor });
+    return () => claim(null, railId);
+  }, [claim, railId, floor]);
+  if (column !== null) {
+    if (column.host === null) return null;
+    return createPortal(
+      <aside ref={asideRef} id={railId} data-float-rail="" {...rest} className={inColumnClassName(className)}>
+        {children}
+      </aside>,
+      column.host,
+    );
+  }
   const handle = <ResizeHandle side="left" floor={floor} controls={railId} />;
   return (
     <aside ref={asideRef} id={railId} data-float-rail="" {...rest} style={{ ...style, width }} className={`relative ${className}`}>
@@ -100,6 +117,73 @@ export function LeftRailHandleHost({ children }: { children: ReactNode }) {
       {children}
     </HandleHost.Provider>
   );
+}
+
+/**
+ * 列表栏（作者 11-14 批的左侧导航，单子 order-left-rail）：图标栏右边那一栏，**常驻**——七页同一个骨架，最上面一行书名 + 保存状态，下面是
+ * 这一页的列表。作者原话：「感觉切换不同功能页的时候，好像只有中间页在变，两侧（列表与AI交互）不变。」
+ *
+ * - 各页照旧写自己的 `LeftRail`，它在这里面时（这一层的 context）**portal 进这一栏的槽**，不在页面里占位：换页时栏本身、书名那一行、
+ *   拖动边都不动，只有槽里的内容换。中间那一格挤小糊上（`centerSqueeze.ts`）糊不到它——它不在任何一页里面了。
+ * - 宽度：共用的 `leftWidth`，按这一页报上来的最窄夹（`floor`，同原来），拖动边就在这一栏右沿上（不用再 portal 到 `LeftRailHandleHost`：
+ *   这一栏不在糊里面）。
+ * - 这一页没有自己的左栏（目前七页都有）时槽空着，书名那一行照旧在。
+ */
+type ListColumnApi = {
+  host: HTMLElement | null;
+  /** 这一页的左栏报到 / 走了（`null`；`leaving` 是走的那一个的 id，只在还是它的时候清，免得清掉刚报到的下一个）。 */
+  claim: (next: { id: string; floor?: number } | null, leaving?: string) => void;
+};
+
+const ListColumnContext = createContext<ListColumnApi | null>(null);
+
+/**
+ * 这一页的左栏住在列表栏里没有（`ListColumn` 在外面）。几页原来是「左栏｜主体」两列的网格（`grid-cols-[auto_minmax(0,1fr)]`）：左栏
+ * portal 走了，第一列空出来，主体那一块（外面套的是 `display: contents`）就落进了 `auto` 那一列、只有内容那么宽，量出来窄过它的最少宽、
+ * 整块糊上（RAIL 第一轮 e2e 在故事线页量到的）。这几页问它：在列表栏里就只留主体那一列。
+ */
+export function useRailInListColumn(): boolean {
+  return useContext(ListColumnContext) !== null;
+}
+
+export function ListColumn({ head, children }: { head: ReactNode; children: ReactNode }) {
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  const [owner, setOwner] = useState<{ id: string; floor?: number } | null>(null);
+  const claim = useCallback((next: { id: string; floor?: number } | null, leaving?: string) => {
+    setOwner((was) => {
+      if (next !== null) return was !== null && was.id === next.id && was.floor === next.floor ? was : next;
+      return was !== null && was.id === leaving ? null : was;
+    });
+  }, []);
+  const api = useMemo<ListColumnApi>(() => ({ host, claim }), [host, claim]);
+  const width = railWidth(useLeftWidth(), owner?.floor);
+  return (
+    <ListColumnContext.Provider value={api}>
+      <div
+        data-list-column=""
+        style={{ width }}
+        className="relative flex h-full shrink-0 flex-col border-r border-[#d8cfc4] bg-[#f5f1eb]"
+      >
+        {head}
+        {/* 这一页的左栏 portal 进来的地方。会滚的那一层由各页自己给（章树、清单）；自己不滚的那几页（世界观清单）在这一层滚。 */}
+        <div ref={setHost} data-list-column-slot="" className="flex min-h-0 flex-1 flex-col overflow-y-auto" />
+        <ResizeHandle side="left" floor={owner?.floor} controls={owner?.id} />
+      </div>
+      {children}
+    </ListColumnContext.Provider>
+  );
+}
+
+/**
+ * 住进列表栏时那一栏的类名：各页原来给自己画的那条右边线、底色、`shrink-0` 拿掉——边和底是列表栏的（七页同一个），`shrink-0` 在竖着排的
+ * 槽里会让这一栏按内容撑高、里面那一层（章树、清单）就滚不起来了。补一个 `flex-1`：占满槽。原来没写 `min-h-0` 的（世界观清单，它跟着
+ * 外面滚）照旧不写，撑高了槽替它滚。
+ */
+function inColumnClassName(className: string): string {
+  const kept = className
+    .split(/\s+/)
+    .filter((token) => token !== "" && token !== "shrink-0" && token !== "border-r" && !/^border-\[#[0-9a-fA-F]+\]$/.test(token) && !/^bg-\[#[0-9a-fA-F]+\]$/.test(token));
+  return [...kept, "flex-1"].join(" ");
 }
 
 /**

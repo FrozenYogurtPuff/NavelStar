@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 每样单独拿回、按样东西查（EXP-BATCH12 单 31 第二步；单子 `orders/order-fe-history-tm.md` 第二步，合同 `contracts/history-item.json`）。真后端、样书。
@@ -62,7 +63,7 @@ const setDescription = (world: World, text: string) => api(world, "PUT", "/cards
 const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
 
 async function openHistory(page: Page): Promise<Locator> {
-  if ((await page.getByRole("button", { name: "查看历史版本" }).count()) === 0) await page.getByRole("button", { name: "创作", exact: true }).click();
+  if ((await page.getByRole("button", { name: "查看历史版本" }).count()) === 0) await railItem(page, "正文").click();
   await page.getByRole("button", { name: "查看历史版本" }).click();
   const history = page.getByRole("dialog", { name: "历史版本" });
   await expect(history).toBeVisible();
@@ -126,7 +127,6 @@ test("沈砚的历史：设定卡那一栏「此卡历史」列出各份里的�
   await save(world, "中午");
   await setDescription(world, "现在的说明。");
   await page.goto("/");
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
   await page.getByRole("button", { name: "设定卡", exact: true }).click();
   await page.locator('[data-world-list] [data-setting-row="k1"]').click();
   await page.locator('[data-card-history="k1"]').click();
@@ -176,7 +176,7 @@ test("比对里搜和筛：搜「沈砚」只剩沈砚那一条；只看「删�
 test("拿回时有一笔刚打的字没存上：先等它存上才拿回，那几个字还在", async ({ page, world }) => {
   await morningThenDeleteC5(world);
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await expect(editor(page)).toBeVisible();
   let release: () => void = () => undefined;
@@ -213,7 +213,6 @@ test("拿回时有一笔刚打的字没存上：先等它存上才拿回，那�
 test("时间点从自己身上看历史：时间轴详情「此时间点历史」→ 右边是 t3 在各份里的样子", async ({ page, world }) => {
   await save(world, "早上");
   await page.goto("/");
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "时间轴", exact: true }).click();
   const row = page.locator('[data-row-id="t3"]').first();
   if (!(await row.isVisible())) await page.locator('[data-row-id="sf3"] button').first().click();
@@ -230,7 +229,6 @@ test("时间点从自己身上看历史：时间轴详情「此时间点历史�
 test("计划节点从自己身上看历史：节点详情抬头「此节点历史」→ 右边是这个节点在各份里的样子", async ({ page, world }) => {
   await save(world, "早上");
   await page.goto("/");
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "故事线", exact: true }).click();
   const outline = page.getByRole("tree", { name: "故事线大纲" });
   await outline.getByRole("region", { name: "主线", exact: true }).getByRole("textbox", { name: "1 标题", exact: true }).click();

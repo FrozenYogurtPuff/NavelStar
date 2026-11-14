@@ -30,7 +30,7 @@ import { useFieldSizingFallback } from "../fieldSizingFallback";
 import { LAYER } from "../layers";
 import { landOn } from "../landing";
 import { ghostsAfter, liveShadowOf, liveValueMarkOf, type LiveFaint, type LiveGhost, type LiveLayer, type LiveRowMark, type LiveShadow } from "../liveShadow";
-import { Caret, Glyph, Kicker } from "../ui";
+import { Caret, Glyph } from "../ui";
 import { LockButton, LockToggle } from "../variants/LockToggle";
 import { lockKey } from "../locks";
 import { lockStateOf, type LockTarget } from "../lockTouches";
@@ -39,6 +39,8 @@ import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
 import { liveAddedWord, LiveGhostCapsule, liveGhostTone, LiveHit, LiveName, liveMarkClass, liveMarkLabel, LiveValuePreviewOf, useLiveRecalled, type LivePreviewSide } from "../variants/liveShadowUi";
 import { useShownDiffView } from "../variants/DiffViewPicker";
 import { NewStoryLineField, NO_STORY_LINES_YET } from "../variants/Onboarding";
+import { RAIL_SCROLL_END } from "../variants/LeftRail";
+import { LIST_ROW, LIST_ROW_MARK, LIST_ROW_META, LIST_ROW_NAME, LIST_ROW_OFF, LIST_ROW_ON, ListAction, ListDot, ListHead, ListNote, ListSearch, ListSection } from "../variants/ListSkeleton";
 import { cameraOf, liveMoveOf, liveNodeAddOf, liveNodeFieldsChange, liveRefsChange, moveTagText, type LiveMove } from "./liveOutline";
 import { CUSTOM_TEMPLATE, templateFieldsWords, templateTitle } from "../changeList";
 import { LineSettingsLive } from "./LineSettingsLive";
@@ -1974,8 +1976,13 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     if (dragLive.current !== null) dragFns.current.finishDrag(false);
   }, []);
 
-  const capsuleTone = (active: boolean) =>
-    active ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white/70 text-[#655a51] ring-1 ring-[#e4ddd5] hover:bg-white hover:ring-[#c8b9a8]";
+  /*
+    ~~`capsuleTone`：选中的胶囊深底琥珀字、没选的白底细圈~~——作者 11-14 批的左侧导航把这一栏换成七页同一个骨架（列表行，`ListSkeleton.tsx`）。
+  */
+  /** 列表栏上点了「＋ 新建故事线」：清单底下出那一格（`NewStoryLineField`），用完收回去。 */
+  const [creatingLine, setCreatingLine] = useState(false);
+  /** 列表栏上那一格筛选框里的字（按名字筛线，作者 11-14 批的原型上有）。 */
+  const [lineQuery, setLineQuery] = useState("");
   const countOf = (lineId: string) => present.nodes.filter((node) => node.lineId === lineId).length;
   const lineShadow = liveShadowOf(layers, { in: "storyLines" }, (id) => present.lines.find((one) => one.id === id)?.title);
   /** 线那一栏的绿影胶囊：排在一条真线（或最前）后面的，连同排在这几颗新线后面的（同一轮连着提了两条新线，C1 1.2）。 */
@@ -1986,59 +1993,77 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     capsulesAfter(afterId).filter((ghost): ghost is LiveGhost & LiveFaint & { newId: string } => ghost.newId !== undefined);
   const newLines = [null, ...lines.map((line) => line.id)].flatMap((afterId) => newLinesAfter(afterId));
 
+  /*
+    左栏（作者 11-14 批的左侧导航，单子 order-left-rail：七页同一个骨架，`ListSkeleton.tsx`）。~~小字「线」+ 一排胶囊 + 底下常驻的「新建故事线」
+    那一格~~ → 页名「故事线」+ 主按钮「＋ 新建故事线」、筛选框、分组「线 N ＋」、一行一条（全部 / 各条线，圆点、名字、「N 个节点」）。
+    - 「新建故事线」进主按钮（单子原话）：点了才在清单底下出那一格、拿着焦点，建好一条或者空着按 Esc 就收回去；建线还是同一个 `createLine`。
+    - 筛选框：exp 原型上有（作者「照它做，样子以截图为准」），按名字筛线；筛着时「全部」照旧在最上面。
+    - 选中那一行白底细边框；live 的影子（改名、删、加）照旧画在这一行上（`liveMarkClass`），绿影那几颗照旧插在它后面。
+  */
+  const wantedLine = lineQuery.trim();
+  const railLines = wantedLine === "" ? lines : lines.filter((line) => line.title.includes(wantedLine));
+  const lineRow = (active: boolean) => `${LIST_ROW} w-[calc(100%-20px)] text-left ${active ? LIST_ROW_ON : LIST_ROW_OFF}`;
   const rail = (
     <>
-      <Kicker className="mb-3 text-[#a0958a]">线</Kicker>
-      <div className="flex flex-col gap-1.5">
-        <button
-          type="button"
-          aria-pressed={viewLines === null}
-          onClick={() => setLineFilter(null)}
-          className={`flex items-center gap-2 rounded-full px-3.5 py-1.5 text-left text-[13px] transition ${capsuleTone(viewLines === null)}`}
-        >
-          <span className="min-w-0 flex-1 truncate">全部</span>
-          <span className="text-[11px] tabular-nums opacity-60">{present.nodes.length}</span>
-        </button>
+      <ListHead title="故事线" action={<ListAction onClick={() => setCreatingLine(true)}>新建故事线</ListAction>} />
+      <ListSearch aria-label="筛选故事线" placeholder="筛选故事线" value={lineQuery} onChange={(event) => setLineQuery(event.target.value)} />
+      <div className={`min-h-0 flex-1 overflow-y-auto ${RAIL_SCROLL_END.lane}`}>
+        <ListSection title="线" count={lines.length} add={{ label: "新建一条故事线", onClick: () => setCreatingLine(true) }} />
+        <div className="flex flex-col gap-[2px]">
+          <button type="button" aria-pressed={viewLines === null} onClick={() => setLineFilter(null)} className={lineRow(viewLines === null)}>
+            <span className={LIST_ROW_MARK} />
+            <span className={`${LIST_ROW_NAME} ${viewLines === null ? "font-semibold" : ""}`}>全部</span>
+            <span className={`${LIST_ROW_META} tabular-nums`}>{present.nodes.length}</span>
+          </button>
+          {/*
+            故事线那四类提议（加、删、改名、挪）的影子画在这一行上（同原来那一栏：原位那一行罩红 / 改名逐字，新位置插一颗绿影胶囊）。线的主显示处
+            就是这一行；大纲里那条线的抬头是同一个名字的回声，不追（CONTROL 10-05 定的口径）。
+          */}
+          {capsulesAfter(null).map((ghost, at) => (
+            <LiveGhostCapsule key={`line-ghost-head-${at}`} ghost={ghost} />
+          ))}
+          {railLines.map((line) => {
+            const mark = lineShadow.rows[line.id];
+            const label = liveMarkLabel(mark, session.liveRecalled !== null);
+            const active = viewLines !== null && viewLines.includes(line.id);
+            return (
+              <Fragment key={line.id}>
+                <button
+                  type="button"
+                  data-live-mark={mark?.of}
+                  data-live-faint={mark?.faint ? "" : undefined}
+                  aria-pressed={active}
+                  onClick={() => {
+                    setLineFilter(line.id);
+                    session.setLineId(line.id);
+                  }}
+                  className={mark === undefined ? lineRow(active) : `${LIST_ROW} w-[calc(100%-20px)] text-left ${liveMarkClass(mark)} text-[#4d4540]`}
+                >
+                  <span className={LIST_ROW_MARK}>
+                    <ListDot color={line.color} />
+                  </span>
+                  <span className={`${LIST_ROW_NAME} ${active ? "font-semibold" : ""}`}>
+                    <LiveName mark={mark} title={line.title} />
+                  </span>
+                  {label !== undefined && <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">{label}</span>}
+                  <span className={LIST_ROW_META}>{countOf(line.id)} 个节点</span>
+                </button>
+                {capsulesAfter(line.id).map((ghost, at) => (
+                  <LiveGhostCapsule key={`line-ghost-${line.id}-${at}`} ghost={ghost} />
+                ))}
+              </Fragment>
+            );
+          })}
+          {wantedLine !== "" && railLines.length === 0 && <ListNote>没有名字里带「{wantedLine}」的线。</ListNote>}
+        </div>
         {/*
-          故事线那四类提议（加、删、改名、挪）的影子画在胶囊上（同原来那一栏：原位那颗罩红 / 改名逐字，新位置插一颗绿影胶囊）。线的主显示处
-          就是这一颗；大纲里那条线的抬头是同一个名字的回声，不追（CONTROL 10-05 定的口径）。
+          一条线都没有时那一格一直摆着（不用先点主按钮）：中间那一句说「先在左边〔新建故事线〕建一条」，作者第一眼要找得到它；建出第一条以后它收回去，
+          再要就点「＋ 新建故事线」。
         */}
-        {capsulesAfter(null).map((ghost, at) => (
-          <LiveGhostCapsule key={`line-ghost-head-${at}`} ghost={ghost} />
-        ))}
-        {lines.map((line) => {
-          const mark = lineShadow.rows[line.id];
-          const label = liveMarkLabel(mark, session.liveRecalled !== null);
-          return (
-            <Fragment key={line.id}>
-              <button
-                type="button"
-                data-live-mark={mark?.of}
-                data-live-faint={mark?.faint ? "" : undefined}
-                aria-pressed={viewLines !== null && viewLines.includes(line.id)}
-                onClick={() => {
-                  setLineFilter(line.id);
-                  session.setLineId(line.id);
-                }}
-                className={`flex items-center gap-2 rounded-full px-3.5 py-1.5 text-left text-[13px] transition ${
-                  mark === undefined ? capsuleTone(viewLines !== null && viewLines.includes(line.id)) : `${liveMarkClass(mark)} text-[#655a51]`
-                }`}
-              >
-                <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: line.color }} />
-                <span className="min-w-0 flex-1 truncate">
-                  <LiveName mark={mark} title={line.title} />
-                </span>
-                {label !== undefined && <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">{label}</span>}
-                <span className="text-[11px] tabular-nums opacity-60">{countOf(line.id)}</span>
-              </button>
-              {capsulesAfter(line.id).map((ghost, at) => (
-                <LiveGhostCapsule key={`line-ghost-${line.id}-${at}`} ghost={ghost} />
-              ))}
-            </Fragment>
-          );
-        })}
+        {(creatingLine || lines.length === 0) && (
+          <NewStoryLineField className="mx-[10px] mt-2" autoFocus={creatingLine} onCreate={createLine} onDone={() => setCreatingLine(false)} />
+        )}
       </div>
-      <NewStoryLineField className="mt-4" onCreate={createLine} />
     </>
   );
 

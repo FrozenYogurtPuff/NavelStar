@@ -5,6 +5,7 @@ import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { VariantA } from "./VariantA";
+import { railButton } from "./railTestKit";
 
 /**
  * 收窄登场区间之前，先把「会有几份版本读不到」说给作者听。
@@ -74,7 +75,7 @@ function openRelation() {
     </SessionProvider>,
   );
   fireEvent.click(screen.getByRole("button", { name: /^·\s*3\s*青绫纸/ }));
-  fireEvent.click(screen.getByRole("button", { name: "世界观" }));
+  fireEvent.click(railButton("设定卡"));
   fireEvent.click(screen.getByRole("button", { name: /打开关系 怀疑 程录事/ }));
   // ⑤-3c 起开页停在目录；换页那一下协作这一格重挂，也停在目录。要看变更清单，先进正在说的
   // 那一条（理由见 `test-setup`），所以这一句排在换到世界观页之后。

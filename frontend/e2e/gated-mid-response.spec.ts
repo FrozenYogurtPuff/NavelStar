@@ -1,6 +1,7 @@
 import { expect, test as base } from "@playwright/test";
 
 import { startGatedWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 const test = base.extend<{ world: World }>({
   world: async ({}, use) => {
@@ -18,7 +19,7 @@ const test = base.extend<{ world: World }>({
 
 test("回答到一半换页，放行后第二条提议仍在同一轮", async ({ page, world }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作" }).click();
+  await railItem(page, "正文").click();
   const composer = page.getByRole("textbox", { name: "对这一章说点什么" });
   await composer.fill("请分两步处理这一段");
   await page.getByRole("button", { name: "发送" }).click();
@@ -30,7 +31,7 @@ test("回答到一半换页，放行后第二条提议仍在同一轮", async ({
     「进线程时预览落在这一轮的某一条上」那一句就没了。两种结果看谁先到。先等 live 落到 k1 上，再点「创作」：每次都真换一次页。
   */
   await expect(page.locator("[data-live-card-text]")).toContainText("闸前的第一条提议。", { timeout: 30_000 });
-  await page.getByRole("button", { name: "创作" }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByText("自动保存", { exact: true })).toBeVisible();
   world.releaseGate!();
 
@@ -43,7 +44,7 @@ test("回答到一半换页，放行后第二条提议仍在同一轮", async ({
     "闸前的第一条提议。", "放行后的第二条提议。",
   ]);
 
-  await page.getByRole("button", { name: "创作" }).click();
+  await railItem(page, "正文").click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   /*
     ~~`sidebar.getByRole("button", { name: /当前/ })` 点进线程~~：协作栏这时本来就停在这条对话上（live 开着、不在历史列表），那个 `/当前/`
@@ -76,7 +77,7 @@ test("回答到一半换页，放行后第二条提议仍在同一轮", async ({
 
     所以先回世界观页、等那块预览真出来再断：两处一定同时在屏，全页按字找的写法每次都红，不靠时序碰。
   */
-  await page.getByRole("button", { name: "世界观" }).click();
+  await railItem(page, "设定卡").click();
   await expect(page.locator("[data-live-card-text]")).toContainText("闸前的第一条提议。");
   await expect(row.getByText("闸前的第一条提议。", { exact: true })).toBeVisible();
   await expect(row.getByText("放行后的第二条提议。", { exact: true })).toBeVisible();

@@ -7,6 +7,7 @@ import { expect, test } from "./fixtures";
 import { readWritingRulesFromDisk } from "./lib/db";
 import { readSettingsFile } from "./lib/settingsFile";
 import type { World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 项目设置「技能」一栏在真后端上（`docs/skills-design.md` §4 §5）。
@@ -88,8 +89,7 @@ async function shoot(target: Locator, page: Page, name: string) {
 
 /** 作品菜单 →「项目设置」→ 左边「技能」。 */
 async function openSkills(page: Page): Promise<Locator> {
-  await page.getByRole("button", { name: "作品菜单" }).click();
-  await page.getByRole("button", { name: "项目设置" }).click();
+  await railItem(page, "设置").click();
   const settings = page.getByRole("dialog", { name: "项目设置" });
   await settings.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "技能" }).click();
   return settings;

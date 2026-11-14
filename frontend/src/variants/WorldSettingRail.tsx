@@ -24,6 +24,7 @@ import { conceptTitle, fieldValuesAt, pointRank, project, relationLabel, relatio
 import { useSession, type CardKind, type HeldCategoryChange, type RemovedConcept } from "../session";
 import type { CardCategory, Concept, FieldDef, Relation, Work } from "../types";
 import { Caret, Glyph } from "../ui";
+import { ListNote, ListSection, ListSegments } from "./ListSkeleton";
 import { LockToggle, lockLookOf } from "./LockToggle";
 import { CardFieldValues, fieldLiveDiffs, fieldLiveKey, LiveWholeDiff } from "./CardFieldValues";
 import { CategoryField, CategoryTag, RelationArrow, UNCATEGORIZED } from "./cardCategoryUi";
@@ -279,7 +280,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
       liveMarkLabel(mark, session.liveRecalled !== null) ??
       liveChangedLabel(mark, ["title", "cardType", "value", "ends", "direction", ...rowLive.map((diff) => diff.key)]);
     return (
-      <div key={`${row.kind}-${card.id}`} className="group relative">
+      <div key={`${row.kind}-${card.id}`} className="group relative mx-[10px]">
         <button
           type="button"
           aria-label={label}
@@ -290,7 +291,11 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
           // 浅的那几层（本轮走过的那几处）：落到改动上时不认它（`landing.ts` 的 `firstLiveMark`）。
           data-live-faint={mark?.faint ? "" : undefined}
           /* 有记号的时候**只给记号那一套**，不叠选中那一套（同章树、节拍那一行）：两套叠在一起时 `bg-white` 在样式表里排在后面、盖掉底色。 */
-          className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl py-2.5 pl-3 pr-14 text-left ${mark !== undefined ? liveMarkClass(mark) : selected ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}
+          /*
+            ~~`min-h-[44px] rounded-xl py-2.5 pl-3`、选中白底细圈~~ → 七页同一个骨架的列表行（作者 11-14 批的左侧导航，`ListSkeleton.tsx`）：一行字时 30 高、
+            选中白底细边框、悬停半透明白底；放不下一行（关系那一行折行）照旧长高。
+          */
+          className={`flex min-h-[30px] w-full items-center gap-2 rounded-lg border py-1 pl-3 pr-14 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : selected ? "border-[#e1d8ce] bg-[#fffdf9] shadow-sm" : "border-transparent group-hover:bg-[#fffdf9]/60"}`}
         >
           {/* 那颗分类色点：锁显出来时让给锁（锁画在它那一格上、同色，见这一行后面），没锁时指到这一行它也让开、换成淡淡一颗开着的锁。 */}
           <span
@@ -298,7 +303,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
               lockLookOf(session, { kind: "card", id: card.id }) === "none" ? "group-hover:opacity-0" : "opacity-0"
             }`}
           />
-          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 text-[14px] font-medium text-[#4d4540]">
+          <span className={`flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 text-[13.5px] ${selected ? "font-semibold text-[#38332e]" : "text-[#4d4540]"}`}>
             {row.kind === "concept" ? (
               <LiveName mark={mark} title={row.card.title} />
             ) : (
@@ -368,22 +373,15 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
     这一行和上面「分类 / 卡片」那一组同宽、不加内边距，排法第一颗的左边贴着那一组的左边，勾选框靠 `ml-auto` 贴着右边。栏拖窄了放不下一行，
     勾选框折到下一行、照样靠右；再窄排法自己也折（左栏最窄 180，三颗排法放不进一行）。
   */
+  /*
+    ~~排法那三颗小按钮和「仅显示此刻」挤一行~~（作者 10-07）→ 七页同一个骨架（作者 11-14 批的左侧导航：「按标题 / 按分类 / 按登场时间做成分段选择器……
+    「仅显示此刻」……照旧，换成同一套样子」）：排法一条分段，「仅显示此刻」底下一行靠右。
+  */
   const controls = (
-    <div data-card-controls="" className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-      <div data-card-sorts="" className="flex flex-wrap items-center gap-2 text-[12px] text-[#a0958a]">
-        {SORTS.map((option) => (
-          <button
-            key={option.id}
-            type="button"
-            onClick={() => setSortBy(option.id)}
-            className={`rounded px-1.5 py-0.5 transition ${sortBy === option.id ? "bg-white font-medium text-[#5a5149] shadow-sm" : "hover:text-[#5a5149]"}`}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
+    <div data-card-controls="">
+      <ListSegments label="排法" options={SORTS} value={sortBy} onChange={setSortBy} className="mb-1.5" />
       {/* 「此刻」那一格退成一个勾选框（作者 10-06 第 4 条）。样子同大纲页「显示全部节拍」、节点详情「选取范围」那几个勾选框。 */}
-      <label data-now-only="" className="ml-auto flex cursor-pointer items-center gap-1.5 text-[12px] text-[#8d8278]">
+      <label data-now-only="" className="mx-[18px] mb-1 ml-auto flex w-fit cursor-pointer items-center gap-1.5 text-[12px] text-[#81766d]">
         <input
           type="checkbox"
           checked={nowOnly}
@@ -396,9 +394,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
   );
 
   const empty = rows.length === 0 && (
-    <p className="px-3 py-6 text-[13px] text-[#b0a498]">
-      {nowOnly ? "这一刻没有在场的卡。" : query !== "" ? "没有对得上的卡。" : "还没有卡。"}
-    </p>
+    <ListNote>{nowOnly ? "这一刻没有在场的卡。" : query !== "" ? "没有对得上的卡。" : "还没有卡。"}</ListNote>
   );
 
   if (sortBy === "type") {
@@ -435,15 +431,16 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
                 type="button"
                 aria-label={`${shut.has(name) ? "展开" : "收起"}分类 ${title}`}
                 onClick={() => toggleGroup(name)}
-                className="mb-1 flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[13px] font-semibold text-[#8b8177] transition hover:bg-white/60"
+                // 分组标题照骨架那一样（作者 11-14 批的左侧导航）：灰字、加粗、条数淡一档；照旧点了收 / 开这一组。
+                className="mb-1 mt-3 flex h-[22px] w-full items-center gap-1.5 rounded-md pl-[18px] pr-3 text-left text-[11.5px] font-semibold text-[#6b6058] transition hover:text-[#38332e]"
               >
-                <Caret open={!shut.has(name)} className="text-[#a79b8d]" />
-                <span className="min-w-0 flex-1 truncate">{title}</span>
-                <span className="text-[12px] font-normal text-[#b0a498]">{held.length}</span>
+                <Caret open={!shut.has(name)} className="text-[#a1968b]" />
+                <span className="min-w-0 truncate">{title}</span>
+                <span className="font-normal text-[#a1968b]">{held.length}</span>
               </button>
               {/* 缩进在分组标题底下：只有这一档有标题压在卡上面，左对齐的话标题读起来像又一张卡。 */}
               {!shut.has(name) && (
-                <div role="group" aria-label={`${title} 条目`} className="pl-4">
+                <div role="group" aria-label={`${title} 条目`} className="flex flex-col gap-[2px] pl-4">
                   {held.map(draw)}
                 </div>
               )}
@@ -458,12 +455,35 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
     sortBy === "entrance"
       ? [...rows].sort((a, b) => pointRank(currentWork, existsFromOf(a)) - pointRank(currentWork, existsFromOf(b)))
       : [...rows].sort((a, b) => titleOf(a).localeCompare(titleOf(b), "zh"));
+  /*
+    按标题 / 按登场时间：~~概念、关系合成一列排~~ → 「设定卡」「关系」两组（作者 11-14 批的左侧导航：「设定卡：设定卡 + 关系两组」），每组照这一档排、
+    绿影照旧跟着排在它采纳后会在的地方（只会在设定卡那一组：提议新建的只有概念卡）。一组一张都没有（筛掉了）就不摆那一组的标题。
+    「设定卡」那一组标题右边的「＋」同页名那一行的「＋ 新建设定」（建一张、选中它）；关系要先挑两端，在卡上「＋ 新建关系」建，这里不摆。
+  */
+  const concepts = sorted.filter((row) => row.kind === "concept");
+  const relations = sorted.filter((row) => row.kind === "relation");
   return (
     <>
       {controls}
       {undoLine}
       {empty}
-      {sorted.map(draw)}
+      {concepts.length > 0 && (
+        <ListSection
+          title="设定卡"
+          count={concepts.length}
+          add={{
+            label: "新建一张设定卡",
+            disabled: session.liveLocked,
+            onClick: () => {
+              if (session.liveLocked) return;
+              session.setConceptId(session.insertConcept());
+            },
+          }}
+        />
+      )}
+      <div className="flex flex-col gap-[2px]">{concepts.map(draw)}</div>
+      {relations.length > 0 && <ListSection title="关系" count={relations.length} />}
+      <div className="flex flex-col gap-[2px]">{relations.map(draw)}</div>
     </>
   );
 }
@@ -701,11 +721,12 @@ function CategoryGroup({
       }}
       aria-label={`${KIND_WORD[kind]}分类`}
       data-category-group={kind}
-      className="relative mb-5"
+      // 七页同一个骨架（作者 11-14 批的左侧导航）：分组标题、行的样子照列表栏那一套（`ListSkeleton.tsx`）。
+      className="relative mx-[10px] mb-2"
     >
-      <div className="mb-1 flex items-center gap-2 px-2 text-[12px] font-semibold text-[#a0958a]">
+      <div className="mb-1 mt-3 flex h-[22px] items-center gap-1.5 px-2 text-[11.5px] font-semibold text-[#6b6058]">
         {KIND_WORD[kind]}
-        <span className="font-normal">{all.length}</span>
+        <span className="font-normal text-[#a1968b]">{all.length}</span>
       </div>
       {ghostRows(null)}
       {listed.map((category) => {
@@ -728,11 +749,11 @@ function CategoryGroup({
                 data-live-faint={mark?.faint ? "" : undefined}
                 onClick={() => open(category)}
                 /* 有记号的时候只给记号那一套，不叠选中那一套（同卡片那一列）。 */
-                className={`flex w-full items-center gap-2 rounded-xl py-2.5 pl-7 pr-3 text-left ${mark !== undefined ? liveMarkClass(mark) : selected ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}
+                className={`flex min-h-[30px] w-full items-center gap-2 rounded-lg border py-1 pl-7 pr-3 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : selected ? "border-[#e1d8ce] bg-[#fffdf9] shadow-sm" : "border-transparent group-hover:bg-[#fffdf9]/60"}`}
               >
                 <span className={`h-2 w-2 shrink-0 rounded-full ${kind === "concept" ? "bg-[#7aa28f]" : "bg-[#c59a62]"}`} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[14px] font-medium text-[#4d4540]">
+                  <span className={`block truncate text-[13.5px] ${selected ? "font-semibold text-[#38332e]" : "text-[#4d4540]"}`}>
                     {mark?.of === "changed" ? (
                       <LiveCell mark={mark} field="name">
                         {category.name}
@@ -787,7 +808,7 @@ function CategoryGroup({
       {/* 「未分类」不是一个分类（清单里没有它、改不了名、没有模板），只是一个数：分类那一格空着的卡几张。 */}
       <div
         data-uncategorized={kind}
-        className="flex items-center gap-2 rounded-xl py-2 pl-7 pr-3 text-[13px] text-[#8d8278]"
+        className="flex min-h-[30px] items-center gap-2 rounded-lg py-1 pl-7 pr-3 text-[13px] text-[#81766d]"
       >
         <span className="h-2 w-2 shrink-0 rounded-full border border-[#c2b6a9]" />
         <span className="min-w-0 flex-1">{UNCATEGORIZED}</span>

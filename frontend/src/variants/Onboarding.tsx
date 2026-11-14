@@ -147,12 +147,18 @@ export const TIMELINE_EMPTY_DETAIL = "先用左下〔新建时间点〕建一个
 export function NewStoryLineField({
   className = "",
   onCreate,
+  autoFocus = false,
+  onDone,
 }: {
   className?: string;
   /**
    * 建线交给调用方（大纲原型：建在页面内存里那一份，不写盘，`outline/OutlineWorkbench.tsx`）。不给就照旧走会话那一层。
    */
   onCreate?: (title: string) => void;
+  /** 一出来就拿焦点（故事线页：点了列表栏上「＋ 新建故事线」才出这一格，作者 11-14 批的左侧导航）。 */
+  autoFocus?: boolean;
+  /** 这一格用完了：建好一条、或者按 Esc 时框里已经空着（故事线页拿它把这一格收回去）。不给就一直摆着（空包引导里那一格）。 */
+  onDone?: () => void;
 }) {
   const session = useSession();
   const [title, setTitle] = useState("");
@@ -165,6 +171,7 @@ export function NewStoryLineField({
     else if (session.liveLocked) return;
     else session.createStoryLine(next);
     setTitle("");
+    onDone?.();
   };
 
   return (
@@ -183,8 +190,13 @@ export function NewStoryLineField({
             event.preventDefault();
             create();
           }
-          if (event.key === "Escape") setTitle("");
+          // 第一下 Esc 清掉打了的字；已经空着再按一下就收起这一格（`onDone`，故事线页）。
+          if (event.key === "Escape") {
+            if (title === "") onDone?.();
+            else setTitle("");
+          }
         }}
+        autoFocus={autoFocus}
         placeholder="新建故事线"
         className="min-w-0 flex-1 bg-transparent text-[12px] text-[#6f655c] outline-none placeholder:text-[#aa9e92]"
       />

@@ -10,6 +10,7 @@ import {
   readWorkFromDisk,
 } from "./lib/db";
 import { seedHistory, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 「历史版本」面板 H2b（后端 H1 的摘要 / 对照，作者 2026-09-30）在真浏览器、真后端上走一遍。
@@ -43,7 +44,7 @@ async function withSampleWorld(run: (world: World) => Promise<void>) {
 
 async function openWriting(page: Page, world: World) {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 }
 
@@ -63,7 +64,7 @@ async function typeAtEnd(page: Page, world: World, title: string, text: string) 
   await page.keyboard.press("End");
   await manuscript.pressSequentially(text);
   await expect.poll(() => readChapterTextFromDisk(world.packagePath, title).endsWith(text)).toBe(true);
-  await expect(page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/)).toHaveText("已保存");
+  await expect(page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/)).toHaveText("已保存");
 }
 
 /** 从正文按钮条 ▤ 打开。 */
@@ -277,7 +278,7 @@ test("几种摘要各一行（有改动、没差别、最早那一份、前一�
     await typeAtEnd(page, world, CHAPTER, "后来他把门关上了。");
     await goToChapter(page, OTHER);
     await typeAtEnd(page, world, OTHER, "新的一句。");
-    await page.getByRole("banner").getByRole("button", { name: "给作品起名" }).click();
+    await page.locator("[data-book-title-row]").getByRole("button", { name: "给作品起名" }).click();
     await page.getByRole("textbox", { name: "作品名" }).fill("巡夜录·改");
     await page.getByRole("textbox", { name: "作品名" }).press("Enter");
     await expect.poll(() => readWorkFromDisk(world.packagePath).title).toBe("巡夜录·改");

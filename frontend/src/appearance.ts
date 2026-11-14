@@ -144,6 +144,12 @@ export type Appearance = {
    * 的清单（总览、单编）也读它（作者 10-12：「故事计划几页的左栏能拖宽，并且和创作页共用同一个宽度：世界观的页面也这样改下啊」）。
    */
   leftWidth: number;
+  /**
+   * 「缺省左栏宽 232 → 240」那一次换过没有（作者 11-14 批的左侧导航：七页的列表栏同一个骨架，缺省 240，单子 order-left-rail）。规矩同
+   * `rightWidthMigrated`（CONTROL 11-14 为右栏定的那一条）：存着的正好是旧缺省 232、又没有这个记号的，当没拖过、换成 240，**只换一次**，
+   * 换完记上并当场写回去；作者以后自己拖回 232 不再被改；别的数一律不动。新存的、新开的一份一开始就是 `true`。
+   */
+  leftWidthMigrated: boolean;
   /** 右边侧栏多宽（px）。缺省 ~~316~~ 400（作者 11-14 · A：输入框挪进协作栏最底下，右栏跟着加宽）。 */
   rightWidth: number;
   /**
@@ -219,7 +225,9 @@ export type Appearance = {
 };
 
 export const DEFAULT_APPEARANCE: Appearance = {
-  leftWidth: 232,
+  // ~~232~~ 240（作者 11-14 批的左侧导航，`leftWidthMigrated`）。
+  leftWidth: 240,
+  leftWidthMigrated: true,
   rightWidth: 400,
   rightWidthMigrated: true,
   font: "serif",
@@ -271,6 +279,11 @@ export const RIGHT_RANGE = { min: 260 } as const;
 /** 右边那一格最宽占窗口宽的多少（作者 2026-10-01：「至少拖动到60%甚至70%左右」）。 */
 export const RIGHT_MAX_SHARE = 0.7;
 /**
+ * 最左边那一条图标栏多宽（作者 11-14：「把创作 故事计划 世界观及对应的子类别改到左侧边栏里」「顶栏也拆掉吧」，`variants/IconRail.tsx`）。
+ * 不能拖、不存，每一页都在：两栏的宽度账（`rightMaxWidth`、`fitWidths`）先从窗口里减掉它，剩下的才分给左栏、中间、右栏。
+ */
+export const ICON_RAIL_WIDTH = 68;
+/**
  * 正文那一列最少多宽才显示内容（在中间、换过位置在右边那一格都是这个数）；再窄就盖模糊（`variants/centerSqueeze.ts`）。~~计划 / 世界观
  * 那一块也是这个数~~：那几块各有自己的数（`variants/paneFit.ts`），单编章纲 / 卷纲 / 参考资料正文和正文是同一个编辑器，用这一个。
  *
@@ -306,6 +319,8 @@ function clamp(value: number, min: number, max: number): number {
 
 /** 改成 400 之前的右栏缺省（`rightWidthMigrated`）：存着的正好是它、又没有记号，就当没拖过。 */
 export const OLD_DEFAULT_RIGHT_WIDTH = 316;
+/** 改成 240 之前的左栏缺省（`leftWidthMigrated`）：同上。 */
+export const OLD_DEFAULT_LEFT_WIDTH = 232;
 
 /**
  * 读回来的那一份要**逐项过筛**，不是 `{...DEFAULT, ...parsed}` 了事。
@@ -325,10 +340,9 @@ function sanitize(raw: unknown): Appearance {
     return allowed.includes(got as T) ? (got as T) : fallback;
   };
   return {
-    leftWidth:
-      typeof value.leftWidth === "number"
-        ? clamp(value.leftWidth, LEFT_RANGE.min, LEFT_RANGE.max)
-        : DEFAULT_APPEARANCE.leftWidth,
+    // 存着的正好是旧缺省 232、又没换过（`leftWidthMigrated`）：当没拖过，换成新的缺省（只这一次，同右栏那一条）。
+    leftWidth: widenedLeftWidth(value),
+    leftWidthMigrated: true,
     // 右栏只夹下限：上限跟着窗口走，读的时候还不知道窗口多宽——画的时候按那一刻的窗口夹（`effectiveRightWidth`）。
     // 存着的正好是旧缺省 316、又没换过（`rightWidthMigrated`）：当没拖过，换成新的缺省（只这一次，见那一格）。
     rightWidth: widenedRightWidth(value),
@@ -407,12 +421,23 @@ function widenedRightWidth(value: Record<string, unknown>): number {
   return value.rightWidthMigrated !== true && stored === OLD_DEFAULT_RIGHT_WIDTH ? DEFAULT_APPEARANCE.rightWidth : stored;
 }
 
-/** 存着的那一份还没换过右栏缺省（没有 `rightWidthMigrated: true`）：读完要当场写回去，把记号记上（只换一次）。 */
+function widenedLeftWidth(value: Record<string, unknown>): number {
+  if (typeof value.leftWidth !== "number") return DEFAULT_APPEARANCE.leftWidth;
+  const stored = clamp(value.leftWidth, LEFT_RANGE.min, LEFT_RANGE.max);
+  return value.leftWidthMigrated !== true && stored === OLD_DEFAULT_LEFT_WIDTH ? DEFAULT_APPEARANCE.leftWidth : stored;
+}
+
+/**
+ * 存着的那一份还没换过右栏缺省（没有 `rightWidthMigrated: true`），或者还没换过左栏缺省（没有 `leftWidthMigrated: true`，作者 11-14
+ * 批的左侧导航加的）：读完要当场写回去，把记号记上（只换一次）。
+ */
 function storedBeforeMigration(raw: string | null): boolean {
   if (raw === null) return false;
   try {
     const value: unknown = JSON.parse(raw);
-    return typeof value === "object" && value !== null && (value as Record<string, unknown>).rightWidthMigrated !== true;
+    if (typeof value !== "object" || value === null) return false;
+    const record = value as Record<string, unknown>;
+    return record.rightWidthMigrated !== true || record.leftWidthMigrated !== true;
   } catch {
     return false;
   }
@@ -610,12 +635,15 @@ export function reloadAppearanceStore(): void {
   listeners.forEach((listener) => listener());
 }
 
-/** 右边那一格此刻最宽多少：窗口宽的 `RIGHT_MAX_SHARE`，也不超过「窗口减左栏」（再宽这一行装不下）；无论如何不低于下限。 */
+/**
+ * 右边那一格此刻最宽多少：窗口宽的 `RIGHT_MAX_SHARE`，也不超过「窗口减图标栏、减左栏」（再宽这一行装不下）；无论如何不低于下限。
+ * ~~「窗口减左栏」~~：作者 11-14 起最左边多一条图标栏（`ICON_RAIL_WIDTH`），这一行装得下的也少它那么宽。
+ */
 export function rightMaxWidth(windowWidth: number, leftWidth: number): number {
   return Math.max(
     RIGHT_RANGE.min,
     // `+ 1e-9`：1440 × 0.7 在浮点里是 1007.999…，不垫这一点会落成 1007。
-    Math.min(Math.floor(windowWidth * RIGHT_MAX_SHARE + 1e-9), Math.floor(windowWidth - leftWidth)),
+    Math.min(Math.floor(windowWidth * RIGHT_MAX_SHARE + 1e-9), Math.floor(windowWidth - ICON_RAIL_WIDTH - leftWidth)),
   );
 }
 
@@ -636,7 +664,8 @@ export function fitWidths(
   const fitLeft = clamp(
     left,
     LEFT_RANGE.min,
-    Math.max(LEFT_RANGE.min, Math.min(LEFT_RANGE.max, windowWidth - RIGHT_RANGE.min)),
+    // 图标栏也占着这一行（`ICON_RAIL_WIDTH`，作者 11-14）。
+    Math.max(LEFT_RANGE.min, Math.min(LEFT_RANGE.max, windowWidth - ICON_RAIL_WIDTH - RIGHT_RANGE.min)),
   );
   const fitRight = clamp(right, RIGHT_RANGE.min, rightMaxWidth(windowWidth, fitLeft));
   return { left: fitLeft, right: fitRight };

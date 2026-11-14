@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, proposeToolRounds, startSampleWorld, type World } from "./lib/world";
 import { openContextCard } from "./lib/contextCard";
+import { railItem } from "./lib/nav";
 
 /**
  * 故事计划「故事线」换成正式版大纲（作者 10-06：原型第二版「没问题，可以先合并了」；横向「当前层」卡片取消）。真包、真后端、真浏览器，
@@ -96,7 +97,6 @@ async function titles(page: Page, line = "主线"): Promise<string[]> {
 }
 
 async function goToOutline(page: Page) {
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "故事线", exact: true }).click();
   await expect(tree(page)).toBeVisible();
 }
@@ -231,7 +231,6 @@ test("删「青绫私信」：确认框说「连同 1 个子节点」→ 确认 
   // 「刷新没了」：另开一页从书里读（这一页不刷——刷了撤回那一叠就没了）。
   const other = await page.context().newPage();
   await other.goto(world.baseURL);
-  await other.getByRole("button", { name: "故事计划", exact: true }).click();
   await other.getByRole("button", { name: "故事线", exact: true }).click();
   await expect.poll(() => titles(other)).toEqual(["1:沈砚入巡夜司", "1.1:名册第三十七行", "1.1.1:墨点是谁点的", "2:当众揭穿"]);
   await other.close();
@@ -309,7 +308,7 @@ test("live：AI 一轮提新添 / 删除 / 挪动故事节点、故事线改名�
   });
 
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();

@@ -5,6 +5,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { startFakeChatProvider, type FakeChatProvider, type HandoffPlan } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
+import { railItem } from "./lib/nav";
 
 /**
  * 正文模型写好了、加入提议列表失败时（~~记进清单失败时~~），正文留在交接单卡上（单子 order-be-keep-unrecorded-prose）：卡上标题「写好了，还没放进提议列表」、原因另起一行（~~「写好了，但没能加入提议列表：原因」~~，返修 fix2）、一格「写好的
@@ -102,7 +103,7 @@ async function failedWrite(page: Page, world: World, provider: FakeChatProvider)
   await api(world, "PUT", "/ai-mode", { mode: "review" });
   provider.handoff(PLAN);
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await say(page, "接着写拆信之前那一下");
   const card = handoffCard(page);
@@ -193,7 +194,7 @@ test("写好了还没放进提议列表：卡上那一块和「写好的内容�
   // 第 3 章的锁是绕过页面、直接经后端锁上又解开的（作者在页面上点的话，页面手上就是新的）：刷新一下，同作者在页面上点过的样子。不能早刷：正文模型
   // 那一轮还停着。
   await page.reload();
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   // 刷新以后点回这条对话（那一行写着「1 条提议没处理」——「加入提议列表」记下的那一条；~~再记一次~~）。~~刷新以后侧栏停在「历史」那一列~~：单 32 起
   // 回到原来开着的那一条，眼前不是目录就先点「历史」（`lib/openThread.ts`）。

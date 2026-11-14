@@ -5,6 +5,7 @@ import { SessionProvider, useSession, type Session } from "../session";
 import type { PlanNode, Work } from "../types";
 import { NO_STORY_LINES_YET } from "./Onboarding";
 import { VariantA } from "./VariantA";
+import { railButton, railLabel } from "./railTestKit";
 
 /**
  * 计划页，光标停在第三章。
@@ -16,7 +17,7 @@ import { VariantA } from "./VariantA";
 function goToChapterThree() {
   // 「·」开头的那一个才是结构树里的章行；章名前面还有一个单独的章编号。
   fireEvent.click(screen.getByRole("button", { name: /^·\s*3\s*青绫纸/ }));
-  fireEvent.click(screen.getByRole("button", { name: "故事计划" }));
+  fireEvent.click(railButton("故事线"));
 }
 
 /** 故事线大纲（2026-10-06 起「故事线」那一格就是它，`outline/OutlineWorkbench.tsx`）。 */
@@ -637,13 +638,13 @@ function dialWorldAway() {
       <VariantA />
     </SessionProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "世界观" }));
+  fireEvent.click(railButton("设定卡"));
   const rail = screen.getByRole("button", { name: "上一个更新版本" });
   fireEvent.click(rail);
 }
 
 const goTo = (surface: string) =>
-  fireEvent.click(screen.getByRole("button", { name: surface }));
+  fireEvent.click(railButton(railLabel(surface)));
 
 describe("此刻：抬头撤掉之后，剩下的那几句话", () => {
   it("创作页读的是它自己那一份：当前故事时间", () => {

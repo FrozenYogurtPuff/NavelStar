@@ -23,7 +23,8 @@ import { useSession } from "../session";
 import { useTimeMoveGate } from "./TimeMoveHost";
 import type { TimeNode, Work } from "../types";
 import { swapCellStyle, swapThroughStyle } from "./paneSwap";
-import { LeftRail, RAIL_SCROLL_END } from "./LeftRail";
+import { LeftRail, RAIL_SCROLL_END, useRailInListColumn } from "./LeftRail";
+import { ListAction, ListHead, ListSearch, ListSegments } from "./ListSkeleton";
 import { firstLiveMark, useLandOnReveal } from "../landing";
 import { PANE_FIT_CLASS } from "./paneFit";
 import { SQUEEZE_CLASS, squeezeProps } from "./centerSqueeze";
@@ -157,8 +158,12 @@ function matchesFilter(work: Work, node: TimeNode, filter: Filter): boolean {
  * 300 是顶上筛选那一排「全部 / 有节点 / 有快照 / 无引用 ……⟳ 此刻」一行放得下的宽（10-12 真浏览器量的：292 时四颗按钮里的字各折成两行，
  * 296 一行放下；多留 4px 给别的机器上宽一点的字体）。再窄：180 时按钮折成一个字一行、「⟳ 此刻」露出栏外，深一层的行名被右边的
  * 「2节点·3快照·2登场/退场」挤成 0 宽。~~320~~ 是原来写死的宽。
+ *
+ * ~~300~~ → 220（作者 11-14 批的左侧导航）：「⟳ 此刻」挪到了页名那一行，四颗筛选做成一条分段（`ListSegments`，四段平分、11.5px），三个字一段
+ * 约 43、四段加缝加边约 200，220 一行放得下。七页共用的缺省宽是 240，所以平时切到这一页列表栏不跳宽（作者要的「两侧不动」）；作者自己拖到
+ * 220 以下，这一页才夹回 220。
  */
-const TIMELINE_RAIL_FLOOR = 300;
+const TIMELINE_RAIL_FLOOR = 220;
 
 function TimelineList({
   currentWork,
@@ -429,6 +434,18 @@ function TimelineList({
    * enough — the row may be inside a folded folder or filtered away, and a
    * selection nobody can see is the same as no answer.
    */
+  /** 「＋ 新建时间点」：建在最外一层的最后、选中它（~~清单底下那一排的那一颗~~，作者 11-14 批的左侧导航挪进页名那一行）。 */
+  const newTimePoint = () => {
+    if (timelineLocked) return;
+    const id = session.insertTimeNode(
+      "point",
+      null,
+      currentWork.timeNodes.filter((node) => node.parentId === null)
+        .length,
+    );
+    session.setTimeNodeId(id);
+  };
+
   const goToNow = () => {
     if (!nowId) return;
     // Only cleared when the row is actually being hidden: the button's job is
@@ -444,54 +461,45 @@ function TimelineList({
 
   return (
     // ~~320 宽写死在外面那一格的网格列上~~：10-12 起和创作页章树共用一个宽、挂同一条拖动边（`LeftRail`），这一栏自己说多宽。
-    <LeftRail floor={TIMELINE_RAIL_FLOOR} className="flex min-h-0 flex-col border-r border-[#ded5cb] bg-[#f4f0ea]">
+    <LeftRail floor={TIMELINE_RAIL_FLOOR} className="flex min-h-0 flex-col">
+      {/*
+        作者 11-14 批的左侧导航（单子 order-left-rail：「时间点树从中间区域挪进左栏」，七页同一个骨架 `ListSkeleton.tsx`）：这一栏住进列表栏，
+        上面换成页名「时间轴」+「⟳ 此刻」+ 主按钮「＋ 新建时间点」、筛选框、「全部 / 有节点 / 有快照 / 无引用」分段；筛选、此刻、新建时间点、
+        新建文件夹、拖动、锁、删光没引用的那一条都跟过来。~~「＋ 新建时间点」在清单底下那一排~~：进了页名那一行的主按钮（同一个插法）。
+      */}
+      <ListHead
+        title="时间轴"
+        action={
+          <span className="flex shrink-0 items-center gap-1">
+            {!none && (
+              <button
+                type="button"
+                aria-label="滚动到此刻"
+                disabled={nowId === null}
+                title={
+                  nowId === null
+                    ? "此刻还没有落在任何时间点上"
+                    : `此刻：${timeTitle(currentWork, nowId)}`
+                }
+                onClick={goToNow}
+                className={`shrink-0 whitespace-nowrap rounded-md px-1.5 py-1 text-[12px] transition ${
+                  nowId === null
+                    ? "cursor-default text-[#c2b6a9]"
+                    : "text-[#9a5a00] hover:bg-[#fffdf9]"
+                }`}
+              >
+                ⟳ 此刻
+              </button>
+            )}
+            <ListAction onClick={newTimePoint}>新建时间点</ListAction>
+          </span>
+        }
+      />
       {!none && (
-      <div className="shrink-0 px-4 pb-3 pt-4">
-        <div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2">
-          <Glyph name="search" className="text-[#a0958a]" />
-          <input
-            aria-label="筛选时间点"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="筛选…"
-            className="min-w-0 flex-1 bg-transparent text-[14px] outline-none"
-          />
-        </div>
-        <div className="mt-2 flex items-center gap-1">
-          {FILTERS.map((item) => (
-            <button
-              type="button"
-              key={item.id}
-              onClick={() => setFilter(item.id)}
-              className={`rounded-md px-2 py-1 text-[12px] transition ${
-                filter === item.id
-                  ? "bg-[#172c2a] text-[#f6e7b0]"
-                  : "bg-white text-[#8b8177] ring-1 ring-[#e3dbd2] hover:text-[#5a5149]"
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-          <button
-            type="button"
-            aria-label="滚动到此刻"
-            disabled={nowId === null}
-            title={
-              nowId === null
-                ? "此刻还没有落在任何时间点上"
-                : `此刻：${timeTitle(currentWork, nowId)}`
-            }
-            onClick={goToNow}
-            className={`ml-auto shrink-0 rounded-md px-2 py-1 text-[12px] transition ${
-              nowId === null
-                ? "cursor-default text-[#c2b6a9]"
-                : "text-[#9a5a00] hover:bg-white"
-            }`}
-          >
-            ⟳ 此刻
-          </button>
-        </div>
-      </div>
+        <>
+          <ListSearch aria-label="筛选时间点" placeholder="筛选时间点" value={query} onChange={(event) => setQuery(event.target.value)} />
+          <ListSegments label="按引用筛时间点" options={FILTERS} value={filter} onChange={setFilter} />
+        </>
       )}
 
       {filter === "unused" && unusedIds.length > 0 && (
@@ -602,16 +610,17 @@ function TimelineList({
                       `bg-white`、`bg-[#fff4dc]` 都排在记号那几色后面，落点就是选中这一行，真浏览器里量出来是白的、只剩一圈边（10-05）。
                       拖放目标那一档排在记号后面：live 时这一栏落不下去（`applyDrop` 看 `timelineLocked`），亮一下反而骗人。字色照选中与否给。
                     */
-                    className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[13px] font-semibold transition ${
+                    // 分组那一行照骨架的分组标题（作者 11-14 批的左侧导航）：灰字、小一号、加粗；选中 / 悬停 / 拖放目标照旧各有一档。
+                    className={`flex h-[26px] w-full items-center gap-1.5 rounded-lg border px-2 text-left text-[11.5px] font-semibold transition ${
                       mark !== undefined
-                        ? `${liveMarkClass(mark)} ${selected ? "text-[#4a4139]" : "text-[#766b60]"}`
+                        ? `border-transparent ${liveMarkClass(mark)} ${selected ? "text-[#38332e]" : "text-[#6b6058]"}`
                         : isTarget && canAccept
-                          ? "bg-[#fff4dc] ring-1 ring-[#c69745]"
+                          ? "border-transparent bg-[#fff4dc] ring-1 ring-[#c69745]"
                           : selected
-                            ? "bg-white text-[#4a4139] shadow-sm ring-1 ring-[#ded4c9]"
+                            ? "border-[#e1d8ce] bg-[#fffdf9] text-[#38332e] shadow-sm"
                             : hovered === node.id
-                              ? "bg-white/60 text-[#766b60]"
-                              : "text-[#766b60]"
+                              ? "border-transparent bg-[#fffdf9]/60 text-[#6b6058]"
+                              : "border-transparent text-[#6b6058]"
                     }`}
                   >
                     <Caret open={open} className="text-[#a79b8d]" />
@@ -726,14 +735,15 @@ function TimelineList({
                 data-live-mark={mark?.of}
                 data-live-faint={mark?.faint ? "" : undefined}
                 // 有 live 记号就只给记号那一套，同上面文件夹那一行（~~记号和选中那一套叠写~~：选中的 `bg-white` 在样式表里排在后面，盖掉底色）。
-                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                // 时间点那一行照骨架的列表行（作者 11-14 批的左侧导航）：30 高、选中白底细边框、悬停半透明白底。
+                className={`flex h-[30px] w-full items-center gap-2 rounded-lg border px-2 text-left transition ${
                   mark !== undefined
-                    ? liveMarkClass(mark)
+                    ? `border-transparent ${liveMarkClass(mark)}`
                     : selected
-                      ? "bg-white shadow-sm ring-1 ring-[#ded4c9]"
+                      ? "border-[#e1d8ce] bg-[#fffdf9] shadow-sm"
                       : hovered === node.id
-                        ? "bg-white/60"
-                        : ""
+                        ? "border-transparent bg-[#fffdf9]/60"
+                        : "border-transparent"
                 }`}
               >
                 {/*
@@ -741,7 +751,7 @@ function TimelineList({
                   收不下就省略号（悬停看全）。~~名字 `flex-1`、标签和统计都 `shrink-0`~~：标上「要删掉」、统计又长（「2节点·3快照·2登场/退场」）时，
                   宽度全从名字里扣，「入司夜」只剩「入…」、「青绫抵司」只剩「青·」（单 18 文件夹那张截图七行）。统计让到一个字都不剩，名字才开始截。
                 */}
-                <span data-time-name="" className="min-w-0 shrink truncate text-[14px] text-[#4f4842]">
+                <span data-time-name="" className={`min-w-0 shrink truncate text-[13.5px] ${selected ? "font-semibold text-[#38332e]" : "text-[#4d4540]"}`}>
                   <LiveName mark={mark} title={node.title} />
                 </span>
                 {markLabel !== undefined && (
@@ -749,7 +759,7 @@ function TimelineList({
                     {markLabel}
                   </span>
                 )}
-                <span title={countsOf(usage)} className="ml-auto min-w-0 shrink-[1000] truncate text-right text-[12px] text-[#b0a498]">
+                <span title={countsOf(usage)} className="ml-auto min-w-0 shrink-[1000] truncate text-right text-[11.5px] text-[#a1968b]">
                   {countsOf(usage)}
                 </span>
               </button>
@@ -766,24 +776,13 @@ function TimelineList({
         {slot({ kind: "end" }, "slot-end")}
       </div>
 
-      {/* 清单底下这一排常驻按钮：浮窗那颗按钮没拖过时让到它上面（`data-float-rail-foot`，`FloatWindows.tsx` 的 `launcherLift`）。 */}
-      <div data-float-rail-foot="" className="flex shrink-0 flex-wrap gap-2 border-t border-[#ded5cb] px-4 py-3">
-        <TinyButton
-          onClick={() => {
-            if (timelineLocked) return;
-            const id = session.insertTimeNode(
-              "point",
-              null,
-              currentWork.timeNodes.filter((node) => node.parentId === null)
-                .length,
-            );
-            session.setTimeNodeId(id);
-          }}
-          className="bg-white text-[#756b62] shadow-sm ring-1 ring-[#e3dbd2]"
-        >
-          <Glyph name="plus" />新建时间点
-        </TinyButton>
-        <TinyButton
+      {/*
+        清单底下那一行：「＋ 新建文件夹」。~~这一排还有「＋ 新建时间点」~~：进了页名那一行的主按钮（作者 11-14 批的左侧导航）。~~浮窗那颗按钮没拖过时
+        让到它上面（`data-float-rail-foot`）~~：浮窗挪进了图标栏，这一排不用再给谁让；记号留着（`FloatWindows.tsx` 不挂图标栏时照旧认它）。
+      */}
+      <div data-float-rail-foot="" className="flex shrink-0 items-center border-t border-[#ece5db] px-[10px] py-2">
+        <button
+          type="button"
           onClick={() => {
             if (timelineLocked) return;
             const id = session.insertTimeNode(
@@ -794,10 +793,10 @@ function TimelineList({
             );
             session.setTimeNodeId(id);
           }}
-          className="bg-white text-[#756b62] shadow-sm ring-1 ring-[#e3dbd2]"
+          className="flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-[#81766d] transition hover:bg-[#fffdf9] hover:text-[#4d4540]"
         >
           <Glyph name="plus" />新建文件夹
-        </TinyButton>
+        </button>
       </div>
     </LeftRail>
   );
@@ -1176,6 +1175,7 @@ export function TimelineSurface({
   /** 换过位置、右边那一格窄过「再窄就没法用」的数：这一块糊上、`inert`（没换位置时糊的是外面整个中间那一格，不在这里）。 */
   paneSqueezed?: boolean;
 } = {}) {
+  const railInColumn = useRailInListColumn();
   const session = useSession();
   /** 协作栏和主体换没换位置（`paneSwap.ts`）：换了清单留在最左边，详情去右边那一格。只订阅这一位。 */
   const panesSwapped = usePanesSwapped();
@@ -1222,7 +1222,8 @@ export function TimelineSurface({
     //
     // 清单那一列 ~~`320px`~~ 是 `auto`：跟着清单自己的宽（10-12 起作者拖得动，换页跟着创作页章树走）。
     <div style={swapThroughStyle(panesSwapped)} className="min-h-0 flex-1 overflow-hidden bg-[#efeae4]">
-      <div style={swapThroughStyle(panesSwapped)} className="mx-auto grid h-full max-w-[980px] grid-cols-[auto_minmax(0,1fr)] border-x border-[#e2d9cf]">
+      {/* 清单住进了列表栏（作者 11-14 批的左侧导航）：这里只剩详情那一列（`useRailInListColumn`，理由在那里）。 */}
+      <div style={swapThroughStyle(panesSwapped)} className={`mx-auto grid h-full max-w-[980px] ${railInColumn ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[auto_minmax(0,1fr)]"} border-x border-[#e2d9cf]`}>
         <div data-swap-cell="rail" style={swapCellStyle("rail", panesSwapped)}>
           <TimelineList
             currentWork={currentWork}

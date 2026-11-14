@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { modelProbeSettled } from "./lib/floatList";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 世界观页的左栏也能拖宽、和创作页 / 故事计划几页共用一个宽（作者 10-12：「故事计划几页的左栏能拖宽，并且和创作页共用同一个宽度：世界观的
@@ -60,17 +61,16 @@ type Where = "创作" | "故事线" | "世界观总览" | "世界观单编";
 
 async function go(page: Page, where: Where) {
   if (where === "创作") {
-    await page.getByRole("button", { name: "创作", exact: true }).click();
+    await railItem(page, "正文").click();
     await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
     return;
   }
   if (where === "故事线") {
-    await page.getByRole("button", { name: "故事计划", exact: true }).click();
     await page.getByRole("button", { name: "故事线", exact: true }).click();
     await expect(page.locator('[data-pane-fit="故事线"]')).toBeVisible();
     return;
   }
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   const exit = page.getByRole("button", { name: "退出参考资料正文全屏编辑" });
   if (where === "世界观总览") {
     if (await exit.isVisible()) await exit.click();

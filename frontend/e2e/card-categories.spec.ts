@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 设定卡分类（作者 10-06：分类清单与正文模板、关系的值写在箭头上；order-fe-card-categories 接真接口那一节）。真后端、真浏览器，不拦网络。
@@ -94,7 +95,7 @@ const cardRow = (page: Page, id: string) => page.locator(`[data-world-list] [dat
 
 async function openWorld(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   await expect(main(page)).toBeVisible();
 }
 
@@ -284,7 +285,7 @@ test("关系：分类、值两格分开写，值写在箭头上方；AI 提议�
   // 墓碑：AI 提议删 rel1 → 采纳 → 人物关系最后一张没了、模板空 → 清单里没了。先记下它这时的 id，撤回后要是同一个。
   const relationCategoryId = (await categoriesOf(page, world)).find((one) => one.kind === "relation" && one.name === "人物关系")?.id;
   expect(relationCategoryId).toBeTruthy();
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
@@ -327,7 +328,7 @@ test("AI 换分类（带模板正文）、改关系的值：live 里分类标签
     ],
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();

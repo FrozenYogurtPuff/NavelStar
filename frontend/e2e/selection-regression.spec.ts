@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { disposeAllWorlds, startGatedWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 let world: World;
 
@@ -12,7 +13,7 @@ test.afterAll(async () => {
 
 test("正文选区在 Composer 聚焦后仍可观察，并发送同一 contextText", async ({ page }) => {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   // 南市是空章；选取样本中确有正文的章节，避免测试在占位提示上伪造选区。
   await page.getByText("青绫纸", { exact: true }).first().click();
   const editor = page.getByRole("textbox", { name: "章节正文" });

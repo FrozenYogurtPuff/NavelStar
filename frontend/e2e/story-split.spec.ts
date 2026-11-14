@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 故事计划「故事线」那一块中间那条分隔线能拖（作者 10-12：「故事计划-故事线，中间区域的左侧显示各种故事线和右侧显示节点具体内容的分割线，
@@ -86,7 +87,7 @@ async function setStored(page: Page, patch: Record<string, unknown>) {
 }
 
 async function go(page: Page, tab: "故事线" | "大纲") {
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
+  await railItem(page, "故事线").click();
   await page.getByRole("button", { name: tab, exact: true }).click();
   if (tab === "故事线") await expect(pane(page)).toBeVisible();
   else await expect(page.locator('[data-pane-fit="大纲"]')).toBeVisible();

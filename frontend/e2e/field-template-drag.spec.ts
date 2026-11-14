@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 字段编辑器（`FieldTemplateEditor`，分类设置、故事线设置共用）的先后：六点手柄拖动（单子 fe-deferred-batch 第 5 条，照作者 10-07 对分类
@@ -117,7 +118,7 @@ test("分类设置：拖「称号」的六点手柄到最上面——拖着的�
   expect(written.ok(), await written.text()).toBe(true);
 
   await page.goto("/");
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   await page.getByRole("tab", { name: "分类", exact: true }).click();
   await page.getByRole("button", { name: "概念分类 人物", exact: true }).click();
   const editor = page.locator("[data-world-main] [data-field-template-editor]");
@@ -146,7 +147,6 @@ test("故事线设置：拖「方向」的「→ 平」到第一个、拖「作�
   expect(written.ok(), await written.text()).toBe(true);
 
   await page.goto("/");
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "故事线", exact: true }).click();
   await page.getByRole("button", { name: "设置故事线「主线」" }).click();
   const dialog = page.getByRole("dialog", { name: "故事线设置" });

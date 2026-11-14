@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 挤窄糊上的那一格正中一张不糊的牌子（作者 10-06：「在因为大小缩小而虚化玻璃的界面上标明当前区域显示不下，请放大以恢复显示」）。
@@ -120,7 +121,7 @@ async function shoot(page: Page, name: string) {
 
 test("创作页：正文那一列拖到最窄 → 糊着、正中一张不糊的牌子（和糊同一帧）；拖回来 → 牌子同一帧没了", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   const column = page.locator("main").filter({ has: page.getByRole("textbox", { name: "章节正文" }) });
   await expect(column).toBeVisible();
   await expect(notice(page)).toHaveCount(0);
@@ -141,7 +142,6 @@ test("创作页：正文那一列拖到最窄 → 糊着、正中一张不糊的
 
 test("故事计划页（故事线）：拖到最窄 → 整个中间那一格（连左栏）糊着、一张牌子；拖回来 → 没了", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "故事线", exact: true }).click();
   await expect(page.getByRole("tree", { name: "故事线大纲" })).toBeVisible();
 
@@ -157,7 +157,7 @@ test("故事计划页（故事线）：拖到最窄 → 整个中间那一格（
 
 test("换过位置：中间的协作栏被挤到最窄 → 糊着、同一张牌子；拖回来 → 没了", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   const b = (await line(page).boundingBox())!;
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 4);
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 4 });

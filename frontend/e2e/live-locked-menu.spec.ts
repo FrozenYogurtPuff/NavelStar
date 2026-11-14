@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { makeTitledPackage, proposeTextRounds, seedHistory, startSampleWorld, type World } from "./lib/world";
 import { previewJumps } from "./lib/cardJump";
+import { railItem } from "./lib/nav";
 
 /*
   live mode 画着 diff 时，作品菜单那四项（作者 10-14：「为什么现在点数据迁移毫无反应」）。~~闸放在开框之前，框都不该出来~~（L8，09-18）：
@@ -58,7 +59,7 @@ async function propose(world: World, rounds: { exact: string; text: string }[][]
 
 /** 在创作页点开第 3 章、点侧栏第一张卡卡头的 ↗（~~点那张卡~~，作者 10-28）：live 停在它上面（共 `total` 条），正文预览里画着增删。 */
 async function stopOnProposal(page: Page, total = 1) {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
@@ -80,7 +81,7 @@ async function exitLive(page: Page) {
 }
 
 async function openFromMenu(page: Page, item: string, title: string): Promise<Locator> {
-  await page.getByRole("button", { name: "作品菜单" }).click();
+  await railItem(page, "更多").click();
   await page.getByRole("button", { name: item, exact: true }).click();
   const box = page.getByRole("dialog", { name: title, exact: true });
   await expect(box).toBeVisible();
@@ -195,14 +196,14 @@ test("历史版本：框照开、列表和对照看得到；还原到此版本�
   await page.goto("/");
 
   // 第 1 章末尾多打几个字：「开工那一版」和现在比，那一章有不一样，「和当前比」里点开它才有「只恢复当前章」。
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("入司", { exact: true }).first().click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("入司");
   const manuscript = page.getByRole("textbox", { name: "章节正文" });
   await manuscript.click();
   await page.keyboard.press("End");
   await manuscript.pressSequentially("他推开门。");
-  await expect(page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/)).toHaveText("已保存", { timeout: 15_000 });
+  await expect(page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/)).toHaveText("已保存", { timeout: 15_000 });
   await stopOnProposal(page);
 
   const look = async (box: Locator) => {

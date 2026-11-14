@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 故事计划「大纲」页两处（作者 10-06 在 5174 上用 Agentation 圈的）：
@@ -40,7 +41,6 @@ async function lists(page: Page) {
 }
 
 async function goToOutline(page: Page) {
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "大纲", exact: true }).click();
   await expect(surface(page)).toBeVisible();
 }
@@ -53,7 +53,7 @@ async function shoot(page: Page, name: string) {
 
 test("顶上那一条抬头没了；「显示全部节拍」缺省不勾、只列当前章 → 勾上，三章都在 → 刷新还勾着 → 取消，只剩当前章", async ({ page }) => {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("青绫纸");
   await goToOutline(page);

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 章树里节拍那一行的删除按钮（作者 10-25：「侧边栏节拍hover上去显示删除按钮」，单子 order-fe-beat-delete-button）。
@@ -57,7 +58,7 @@ const beatCount = (page: Page, id: string): Locator => beatRow(page, id).locator
 const beatLock = (page: Page, id: string): Locator => page.locator(`[data-lock-target="beat:${id}"]`);
 
 async function openChapter3(page: Page) {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await expect(beatRow(page, "b4")).toBeVisible();
 }

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider, type ParallelCall } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 智能体人设（~~AI 人设~~，作者 11-12 改名，单子 `orders/order-persona-2.md`；单子 `orders/order-fe-persona.md`，作者 11-12；合同 `contracts/persona.json`）。真后端、脚本服务商（`fakeChatProvider` 的 `persona` 那一支回改写那一次）。
@@ -86,14 +87,13 @@ async function useProvider(world: World, provider: FakeChatProvider): Promise<vo
 
 async function openWrite(page: Page): Promise<void> {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("入司", { exact: true }).click();
   await expect(composer(page)).toBeVisible();
 }
 
 async function openPersonaSettings(page: Page): Promise<Locator> {
-  await page.getByRole("button", { name: "作品菜单" }).click();
-  await page.getByRole("button", { name: "项目设置" }).click();
+  await railItem(page, "设置").click();
   const settings = page.getByRole("dialog", { name: "项目设置" });
   await expect(settings).toBeVisible();
   await settings.getByRole("button", { name: "智能体人设", exact: true }).click();
@@ -345,7 +345,7 @@ test("「设定 / 原始」勾上（缺省）：主请求期间原始回复流�
   await expect(settings.getByRole("checkbox", { name: "未改写完成前显示原文" })).toBeChecked();
   await shoot(settings, "p3-1-setting-checkbox.png");
   await settings.getByRole("button", { name: "关闭项目设置" }).click();
-  await page.getByRole("button", { name: "作品菜单" }).click();
+  await railItem(page, "更多").click();
 
   // 主请求停在闸上（吐完头一句）：原文那一句已经在气泡里、浅色，按钮「原始」。
   provider.hold();
@@ -393,7 +393,7 @@ test("「设定 / 原始」没勾：主请求期间一直是「正在生成回�
   await settings.getByRole("checkbox", { name: "未改写完成前显示原文" }).uncheck();
   await expect.poll(async () => (await personas(world)).showOriginalWhileRewriting).toBe(false);
   await settings.getByRole("button", { name: "关闭项目设置" }).click();
-  await page.getByRole("button", { name: "作品菜单" }).click();
+  await railItem(page, "更多").click();
 
   provider.hold();
   provider.holdPersona();
@@ -613,8 +613,8 @@ test("改写用的模型：设置页选一个 → 改写那一次发到它、主
   await shoot(settings, "9-rewrite-model.png");
   await settings.getByRole("button", { name: "关闭项目设置" }).click();
   // 关框时作品菜单不收（焦点还回那一行，同 float-layers.spec 的 closeSettings）：自己收掉，下面再开设置才点得到「项目设置」。
-  await page.getByRole("button", { name: "作品菜单" }).click();
-  await expect(page.getByRole("button", { name: "项目设置" })).toBeHidden();
+  await railItem(page, "更多").click();
+  await expect(railItem(page, "设置")).toBeHidden();
 
   // 发一句：改写那一次发到 model-b，对话那几次照旧 model-a。
   const first = await send(page, provider);

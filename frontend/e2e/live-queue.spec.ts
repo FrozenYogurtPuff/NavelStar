@@ -6,6 +6,7 @@ import { expect, test as base, type Page } from "@playwright/test";
 import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
 import { previewJumps } from "./lib/cardJump";
 import { enterFromDirectory } from "./lib/openThread";
+import { railItem } from "./lib/nav";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp");
@@ -60,7 +61,7 @@ const HEAD = "第3章 青绫纸";
  * 那一行也不会自己收回去。
  */
 async function openConversation(page: Page) {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   // 重开页面以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
@@ -363,7 +364,7 @@ test("最后一条待处理的 ✓：没有下一条了，停在它的正式页�
     rounds: [[{ exact: "浆色也对不上", text: "浆色怎么也仿不出来" }]],
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   // 重开页面以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。

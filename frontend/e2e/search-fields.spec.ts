@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 全书搜索搜得到设定里的字（EXP-BATCH4 单 21 · B4；后端 be-search 5374f8a）。真后端、真界面，不拦网络。
@@ -69,7 +70,7 @@ const rail = (page: Page) => main(page).getByRole("group", { name: "版本轴" }
 /** 创作页左栏「搜索全书」，搜一个词，交回结果那一列。 */
 async function search(page: Page, word: string): Promise<Locator> {
   if ((await page.getByPlaceholder("搜正文、计划、设定、参考资料").count()) === 0) {
-    await page.getByRole("button", { name: "创作", exact: true }).click();
+    await railItem(page, "正文").click();
     await page.getByRole("button", { name: /搜索全书/ }).click();
   }
   await page.getByPlaceholder("搜正文、计划、设定、参考资料").fill(word);

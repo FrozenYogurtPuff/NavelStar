@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { readBeatsFromDisk } from "./lib/db";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 节拍模式里拖到正文上 / 下沿外，正文跟着滚（作者 10-06：「节拍编辑模式中，向上、向下拖动超出边界的时候，需要跟着滚动」）。
@@ -71,7 +72,7 @@ async function seed(page: Page, from: number, to: number): Promise<string> {
 
 async function openBeatMode(page: Page, title: string) {
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await page.getByRole("complementary").first().getByText(CHAPTER, { exact: true }).click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText(CHAPTER);
@@ -186,7 +187,7 @@ test("把终点把手拖到正文下沿外停住：正文自己往下滚，松�
     它（门槛里两次：终点第 1 段、第 5 段，都在松手那一屏之上）。「已保存」= 写入链空了（在途 0、合并器空）；拖着时合并器里一直压着
     草稿，松手之后要等最后那一份落下去它才回来。
   */
-  await expect(page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/)).toHaveText("已保存");
+  await expect(page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/)).toHaveText("已保存");
   const beat = readBeatsFromDisk(world.packagePath, CHAPTER)[0];
   // 盘上的就是屏幕上把手停的那一段（`aria-valuenow` 从 1 数）。
   const shownEnd = Number(await page.getByRole("slider", { name: `调整节拍「${title}」结束段落` }).getAttribute("aria-valuenow")) - 1;
@@ -228,7 +229,7 @@ test("把起点把手拖到正文上沿外停住：正文自己往上滚，松�
   await page.screenshot({ path: resolve(SHOTS, "2-dragged-up.png"), animations: "disabled" });
 
   // 同上一条：等松手那一份落盘（「已保存」），不是等盘上变了——中间那几份也会先落盘。
-  await expect(page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/)).toHaveText("已保存");
+  await expect(page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/)).toHaveText("已保存");
   const beat = readBeatsFromDisk(world.packagePath, CHAPTER)[0];
   expect(paragraphAt(beat.rangeStart!)).toBe(Number(await handle.getAttribute("aria-valuenow")) - 1);
   expect(beat.rangeEnd).toBe(spanOf(34, 37).end);

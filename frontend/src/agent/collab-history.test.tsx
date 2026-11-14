@@ -12,6 +12,7 @@ import type { Work } from "../types";
 import { VariantA } from "../variants/VariantA";
 import { CollabHistory, RoundMarks, type DirectoryMemory } from "./CollabHistory";
 import type { ThreadFilter } from "./collabOutcome";
+import { railButton, railLabel } from "../variants/railTestKit";
 
 /**
  * 协作历史 —— 整本书的协作脉络在协作那一格里摊开。
@@ -1106,7 +1107,7 @@ function composer() {
 /** 顶栏上那三页。同 `VariantAWrite.test.tsx` 的 `goToSurface`。 */
 function goToSurface(label: "创作" | "故事计划" | "世界观") {
   fireEvent.click(
-    within(screen.getAllByRole("banner")[0]).getByRole("button", { name: label }),
+    railButton(railLabel(label)),
   );
 }
 

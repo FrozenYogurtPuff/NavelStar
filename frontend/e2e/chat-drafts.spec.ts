@@ -2,6 +2,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
+import { railItem } from "./lib/nav";
 
 /**
  * 对话框里打了一半、没发出去的字不丢（EXP-BATCH3 单 14 · U4，exp `p3_switch_thread.mjs` 的 P4a / P4b；CONTROL 定的规矩）：
@@ -92,7 +93,7 @@ async function setUp(world: World, provider: FakeChatProvider): Promise<void> {
 
 /** 进创作页、点开那一章：协作栏那个框出来（这时手上是一条还没建的新对话）。刷新以后也走这一遍。 */
 async function openWrite(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText(CHAPTER, { exact: true }).click();
   await expect(composer(page)).toBeVisible();
 }

@@ -6,6 +6,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 
 import { startEchoWorld, type World } from "./lib/world";
 import { backToDirectory } from "./lib/openThread";
+import { railItem } from "./lib/nav";
 
 /**
  * 空书也能协作（作者 2026-10-01：「刚创建的书为什么不显示协作框，要求允许显示协作框进行协作哈，包括没有章节的时候，右侧也应该
@@ -83,11 +84,11 @@ test("空书：右栏在、发一句有回答、建第一章后同一条接着�
   await expect(sidebar(page).getByText(`收到：${Q2}（这一轮钉在整本书上）`)).toBeVisible();
 
   // 故事计划页：同一格协作跟过去（换页不卸），这一条对话还在。
-  await page.getByRole("button", { name: "故事计划" }).click();
+  await railItem(page, "故事线").click();
   await expect(sidebar(page).getByText(`收到：${Q2}（这一轮钉在整本书上）`)).toBeVisible();
   await expect(page.getByRole("textbox", { name: "对这本书说点什么" })).toBeVisible();
   await shoot(page, "2-empty-book-plan.png");
-  await page.getByRole("button", { name: "创作" }).click();
+  await railItem(page, "正文").click();
 
   // 建第一章（空书上唯一的建章入口）。光标落到这一章上，焦点跟着换：输入框说回「这一章」。
   await page.getByRole("button", { name: "建第一章" }).click();

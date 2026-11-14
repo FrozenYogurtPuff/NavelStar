@@ -46,7 +46,6 @@ async function open(page: Page, height: number, patch: Record<string, unknown>) 
     { key: KEY, patch },
   );
   await page.reload();
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
   await page.getByRole("button", { name: "故事线", exact: true }).click();
   await expect(tree(page).locator("[data-drag-handle]")).toHaveCount(8);
 }

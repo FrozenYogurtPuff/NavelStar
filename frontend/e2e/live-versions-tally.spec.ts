@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startReviseWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 同一处有两版、采纳一版另一版自动拒绝（作者 10-28；~~作废~~）之后，live 胶囊的计数、拖动条、各档的数不许乱（作者 10-11：「接纳新出的修改，导致旧修改作废之后，好像
@@ -121,7 +122,7 @@ async function goTo(page: Page, at: number, total: number, then?: () => Promise<
 /** 开书、到第 3 章、发第一句：三处（或点到的那几处）流过来，live 自己进预览。 */
 async function open(page: Page, words: string, total: number) {
   await page.goto("/");
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await say(page, words);
   // 流过来时 live 自己进预览；没进（设置里关着自动跳之类）就从面板上点进去。

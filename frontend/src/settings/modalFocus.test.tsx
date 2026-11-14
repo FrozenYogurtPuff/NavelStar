@@ -6,6 +6,7 @@ import { VariantA } from "../variants/VariantA";
 import { organizerStatus } from "./organizerStatus.fixture";
 import { SettingsModal } from "./SettingsModal";
 import { focusables } from "./focusTrap";
+import { railButton } from "../variants/railTestKit";
 
 /**
  * 只有键盘的作者能不能进得去、出得来。
@@ -98,8 +99,7 @@ async function openFromWorkMenu() {
       <VariantA />
     </SessionProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
-  const trigger = screen.getByRole("button", { name: "项目设置" });
+  const trigger = railButton("设置");
   fireEvent.click(trigger);
   const dialog = await screen.findByRole("dialog", { name: "项目设置" });
   // 设置读回来了：档案那一行出现。（2026-10-04 起谁都没选时没有 Base URL 那一格，不能再拿它当信号。）
@@ -155,14 +155,14 @@ describe("模态框的键盘出入口", () => {
     // 断言的是**那一个按钮**，不是「有某个元素被聚焦了」：焦点掉回 `<body>` 时
     // 也有一个「被聚焦的元素」，而那正是要防的情况。
     expect(document.activeElement).toBe(trigger);
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "项目设置" }));
+    expect(document.activeElement).toBe(railButton("设置"));
   });
 
   it("Tab 绕回对话框内部，走不到框外的控件上", async () => {
     stubBackend();
     const { dialog } = await openFromWorkMenu();
 
-    const outside = screen.getByRole("button", { name: "作品菜单" });
+    const outside = railButton("更多");
     expect(dialog.contains(outside)).toBe(false);
 
     const inside = focusables(dialog);

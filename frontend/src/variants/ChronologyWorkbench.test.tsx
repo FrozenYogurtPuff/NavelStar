@@ -15,6 +15,9 @@ function openChart() {
   fireEvent.click(screen.getByRole("button", { name: "时序图" }));
 }
 
+/** 左栏那张线的清单里的一行（`ChronologyLegend`，作者 11-14 批的左侧导航，代替原来的选线下拉）。 */
+const legendRow = (lineId: string) => document.querySelector<HTMLButtonElement>(`[data-chronology-line="${lineId}"]`);
+
 const chart = () => screen.getByRole("img", { name: "时序图" });
 
 /** Column labels along the bottom, in axis order. */
@@ -66,16 +69,23 @@ describe("chronology chart", () => {
     );
   });
 
-  it("picks the line from a dropdown rather than a row of pills", () => {
+  /*
+    ~~「picks the line from a dropdown rather than a row of pills」~~：作者 11-14 批的左侧导航——「时序图左栏按你说的，放线清单当图例」，单子：「点哪条线
+    图上就显示哪条，代替图上那个「主线 ▾」下拉框」。下拉拿掉了，选线在列表栏那一列（`ChronologyLegend`）。
+  */
+  it("选线在左栏那张线的清单（图例）里：一条线一行，点哪条图上就换成哪条；没有下拉了", () => {
     openChart();
-    const picker = screen.getByLabelText("故事线") as HTMLSelectElement;
-    expect([...picker.options].map((option) => option.textContent)).toEqual([
-      "主线",
-      "北衙旧案",
-    ]);
+    expect(screen.queryByRole("combobox", { name: "故事线" })).toBeNull();
+    const rows = [...document.querySelectorAll<HTMLButtonElement>("[data-chronology-line]")];
+    expect(rows.map((row) => row.getAttribute("data-chronology-line"))).toEqual(["l1", "l2"]);
+    expect(rows.map((row) => (row.textContent ?? "").replace(/\d+ 个节点$/, ""))).toEqual(["主线", "北衙旧案"]);
+    expect(legendRow("l1")).toHaveAttribute("aria-pressed", "true");
 
-    fireEvent.change(picker, { target: { value: "l2" } });
+    fireEvent.click(legendRow("l2")!);
+    expect(legendRow("l2")).toHaveAttribute("aria-pressed", "true");
+    expect(legendRow("l1")).toHaveAttribute("aria-pressed", "false");
     expect(columns()).toContain("2 核心诡计 · 青绫辨伪");
+    expect(columns()).not.toContain("1 沈砚入巡夜司");
   });
 
   it("starts on node order, showing the current line's root nodes", () => {
@@ -198,7 +208,8 @@ describe("chronology chart", () => {
   it("draws no such line in node order, and none for a node with a single place", () => {
     openChart();
     // 计划节点序（打开时的样子），切到核心诡计那条线上也一样：一条都没有。
-    fireEvent.change(screen.getByLabelText("故事线"), { target: { value: "l2" } });
+    // ~~选线下拉~~ → 左栏那张线的清单（作者 11-14 批的左侧导航）。
+    fireEvent.click(legendRow("l2")!);
     expect(columns().join()).toContain("核心诡计");
     expect(chart().querySelectorAll('[data-testid^="trace-"]')).toHaveLength(0);
 
@@ -525,12 +536,13 @@ describe("时序图 · 空着的时候", () => {
   /**
    * 证伪：「有线没节点也说没有线」（没线那一支的条件写成「这条线上没节点」也算）——红在第一句。
    */
-  it("有线、线上没节点：照旧「这条线上还没有节点。」，选线下拉和图例都在", () => {
+  it("有线、线上没节点：照旧「这条线上还没有节点。」，左栏线的清单和图例都在", () => {
     openWith({ ...emptyWork, lines: [LINE] });
 
     expect(screen.getByText("这条线上还没有节点。")).toBeInTheDocument();
     expect(screen.queryByText(CHRONOLOGY_NO_STORY_LINES)).toBeNull();
-    expect(lineSelect()).toHaveValue(LINE.id);
+    // ~~选线下拉停在这条线上~~ → 左栏那张线的清单里这一行按下着（作者 11-14 批的左侧导航）。
+    expect(legendRow(LINE.id)).toHaveAttribute("aria-pressed", "true");
     expect(legend()).toBeInTheDocument();
   });
 

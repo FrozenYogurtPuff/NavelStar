@@ -19,7 +19,7 @@ import { readWorkFromDisk } from "./lib/db";
  * 圈在 `banner` 里是为了把话说准：这三个词是顶栏在说的，不是页面上碰巧有的某段文字。
  */
 function saveStatus(page: Page) {
-  return page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
+  return page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/);
 }
 
 /**
@@ -53,11 +53,11 @@ test("空包上起名、建线、建章、打字，四样都进了磁盘上的�
   await expect(page.getByText("还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();
 
   // ① 起名。顶栏那个书名点一下就改；空包的树里摆的是同一个控件，所以圈在 banner 里。
-  await page.getByRole("banner").getByRole("button", { name: "给作品起名" }).click();
+  await page.locator("[data-book-title-row]").getByRole("button", { name: "给作品起名" }).click();
   const titleInput = page.getByRole("textbox", { name: "作品名" });
   await titleInput.fill(workTitle);
   await titleInput.press("Enter");
-  await expect(page.getByRole("banner").getByRole("button", { name: "给作品起名" })).toHaveText(workTitle);
+  await expect(page.locator("[data-book-title-row]").getByRole("button", { name: "给作品起名" })).toHaveText(workTitle);
 
   // ② 建一条故事线。
   const lineInput = page.getByRole("textbox", { name: "新建故事线" });

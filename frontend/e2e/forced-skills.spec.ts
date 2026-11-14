@@ -7,6 +7,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 
 import { disposeAllWorlds, startEchoWorld, startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
+import { railItem } from "./lib/nav";
 
 /**
  * 协作栏「上下文」里点名本轮直接带上的技能（作者 10-10：「在上下文中加一个可以选择本轮强制注入某个技能的入口……」）。
@@ -197,7 +198,7 @@ test("技能像其他部分一样：摊开时在「写作守则」下面一块�
   expect(ruled.ok()).toBe(true);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(sample.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await page.waitForLoadState("networkidle");
   // 卡挂在正在说的那一条里（目录上没有）：停在目录上就先进一条。~~等卡自己出现~~——作者 11-14（单子 order-collab-layout-abcf · B） 起卡默认收着、不画，认那一片。

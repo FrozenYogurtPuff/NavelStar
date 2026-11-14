@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
+import { railItem } from "./lib/nav";
 
 /**
  * 浮窗跨页（作者 09-29：「action button 跨页面，在其他页面也应该显示按钮和浮窗，就像AI协作按钮一样」），真浏览器里走一遍：
@@ -93,7 +94,7 @@ test("跨页：创作页开卡 → 世界观页窗口和卡都在（原处）→
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await launcherSitsClear(page);
 
@@ -103,7 +104,7 @@ test("跨页：创作页开卡 → 世界观页窗口和卡都在（原处）→
   const firstAt = await box(first);
 
   // —— 世界观页：窗口在原处、还是那张卡；按钮在，窗口左下角（~~离清单那一栏 24px~~）。——
-  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  await railItem(page, "设定卡").click();
   await expect(page.getByPlaceholder("搜索设定与参考资料")).toBeVisible();
   await expect(first).toBeVisible();
   expect(await box(first)).toEqual(firstAt);
@@ -116,7 +117,7 @@ test("跨页：创作页开卡 → 世界观页窗口和卡都在（原处）→
   await page.screenshot({ path: resolve(SHOTS, "6-world-page-two-windows.png") });
 
   // —— 故事计划页：两个都在；按钮在窗口左下角（~~离故事线那一栏 24px~~）。——
-  await page.getByRole("button", { name: "故事计划", exact: true }).click();
+  await railItem(page, "故事线").click();
   await expect(allFrames(page)).toHaveCount(2);
   await expect(first.locator('[data-float-body] [data-card="chapter:c3"]')).toBeVisible();
   await expect(second.locator('[data-float-body] [data-card="concept:k1"]')).toBeVisible();
@@ -124,7 +125,7 @@ test("跨页：创作页开卡 → 世界观页窗口和卡都在（原处）→
   await page.screenshot({ path: resolve(SHOTS, "7-plan-page-launcher.png") });
 
   // —— 回创作页：两个都在，各是各的卡。——
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await expect(allFrames(page)).toHaveCount(2);
   expect(await box(first)).toEqual(firstAt);

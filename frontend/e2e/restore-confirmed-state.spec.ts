@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { readChapterTextFromDisk } from "./lib/db";
 import type { World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 丙 #7 的后一半：**还原之后，写入链手上那份「已确认状态」有没有跟着换世界。**
@@ -58,7 +59,7 @@ const titleRolledBack = (title: string) =>
 // 它们认的是同一批作者看得见的文字，不是另起一套说法。
 
 function saveStatus(page: Page) {
-  return page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
+  return page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/);
 }
 
 async function waitSaved(page: Page) {
@@ -67,7 +68,7 @@ async function waitSaved(page: Page) {
 }
 
 async function openHistory(page: Page) {
-  await page.getByRole("button", { name: "作品菜单" }).click();
+  await railItem(page, "更多").click();
   await page.getByRole("button", { name: "历史版本…" }).click();
   return page.getByRole("dialog", { name: "历史版本" });
 }
@@ -234,7 +235,7 @@ test("还原把还原前那次失败的痕迹收起来，链手上那份已确�
   const RENAMED = "暂定的名字";
   const BEFORE_RESTORE = "还原前改的名字";
   const renameWork = async (title: string) => {
-    await page.getByRole("banner").getByRole("button", { name: "给作品起名" }).click();
+    await page.locator("[data-book-title-row]").getByRole("button", { name: "给作品起名" }).click();
     await page.getByRole("textbox", { name: "作品名" }).fill(title);
     await page.getByRole("textbox", { name: "作品名" }).press("Enter");
   };

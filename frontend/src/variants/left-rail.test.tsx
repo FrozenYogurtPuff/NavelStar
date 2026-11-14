@@ -4,6 +4,7 @@ import { DEFAULT_APPEARANCE, getAppearance, reloadAppearanceStore, setAppearance
 import { cardsBook } from "../cardTemplates.testkit";
 import { SessionProvider } from "../session";
 import { VariantA } from "./VariantA";
+import { railButton, railLabel } from "./railTestKit";
 
 /**
  * 创作页章树、故事计划几页（故事线、卷与章、时间轴）、世界观（总览、单编参考资料）的左栏共用一个宽度（作者 10-12：「故事计划的系列页面中，
@@ -29,7 +30,7 @@ function open(surface: "write" | "plan" = "write") {
   );
 }
 
-const go = (page: "创作" | "故事计划" | "世界观") => fireEvent.click(screen.getByRole("button", { name: page }));
+const go = (page: "创作" | "故事计划" | "世界观") => fireEvent.click(railButton(railLabel(page)));
 const pane = (name: "故事线" | "大纲" | "时间轴") => fireEvent.click(screen.getByRole("button", { name }));
 /** 世界观：总览（设定卡那一格）或单编一份参考资料的正文。先到世界观页。 */
 function world(mode: "总览" | "单编") {

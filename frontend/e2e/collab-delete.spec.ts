@@ -6,6 +6,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { readChapterTextFromDisk } from "./lib/db";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
+import { railItem } from "./lib/nav";
 
 /**
  * 删协作记录（作者 10-07：「历史协作可以删除单轮，或删除整个thread。在最外部thread list中可以删除 thread，删除x在右上角，hover可见；
@@ -41,7 +42,7 @@ const rounds = (page: Page) => sidebar(page).locator('[data-collab-view="live"] 
 const opacity = (target: Locator) => target.evaluate((node) => getComputedStyle(node).opacity);
 
 async function openConversation(page: Page) {
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   // 刷新以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
   await enterFromDirectory(page, sidebar(page), sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first());
@@ -164,7 +165,7 @@ test("删第二轮：刷新只剩第一轮、它那条待处理的没了、采�
   await expect(row).toHaveCount(0);
 
   await page.reload();
-  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await railItem(page, "正文").click();
   // 目录读回来了才问（三个筛选是读回来之后才画的那一层）。
   await expect(sidebar(page).getByRole("group", { name: "筛选" })).toBeVisible();
   await expect(sidebar(page).locator('[data-thread-row="e2e-collab-delete"]')).toHaveCount(0);

@@ -5,6 +5,7 @@ import type { Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
 import { seedHistory, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
 
 /**
  * 「历史版本」面板重做（H2a，作者 2026-09-30）在真浏览器里的样子。
@@ -25,7 +26,7 @@ const SHOTS = resolve(HERE, "../../.tmp/history-h2a");
 const FIRST = "他推开门，海风把桌上的纸吹得翻了个身。";
 
 function saveStatus(page: Page) {
-  return page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);
+  return page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/);
 }
 
 async function waitSaved(page: Page) {
@@ -34,7 +35,7 @@ async function waitSaved(page: Page) {
 }
 
 async function openFromMenu(page: Page): Promise<Locator> {
-  await page.getByRole("button", { name: "作品菜单" }).click();
+  await railItem(page, "更多").click();
   await page.getByRole("button", { name: "历史版本…" }).click();
   const history = page.getByRole("dialog", { name: "历史版本" });
   await expect(history).toBeVisible();
