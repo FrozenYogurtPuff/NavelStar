@@ -207,7 +207,8 @@ class _Where:
         return sorted({name for name, loop in self.calls if loop})
 
 
-ROUND_READS = ("load_work", "load_history", "_approve", "list_handoffs", "pending_text", "_proposal_outcomes", "_chapter_recap",
+# 读历史那一下是 `load_history_layout`（同 `load_history`，多交回按轮怎么切，调试页记第一次请求用，单子 order-debug-mode）。
+ROUND_READS = ("load_work", "load_history_layout", "_approve", "list_handoffs", "pending_text", "_proposal_outcomes", "_chapter_recap",
                "read_chapter", "summary_reader")
 
 

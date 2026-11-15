@@ -150,7 +150,7 @@ from .collab import (
     begin_round_on_thread,
     clear_round_running,
     first_request_size,
-    load_history,
+    load_history_layout,
     mark_round_running,
     model_replies,
     read_ai_mode,
@@ -179,6 +179,7 @@ from .index_reading import (
 )
 from .locks import LockState, lock_line
 from .persona import PersonaRound, persona_round
+from .request_record import NOT_SENT, recording_model
 from .rule_scopes import (
     RULE_SCOPES,
     RuleScopeError,
@@ -348,6 +349,12 @@ class AgentDeps:
     request_sizes: list[RequestSize] = field(default_factory=list, repr=False)
     # 这一轮重发的历史（`load_history` 那一份）按字估多大：第一次请求里不是历史的那一截 = 整份 − 它（`context_length.thread_length`）。
     history_tokens: int = 0
+    # 调试页（单子 order-debug-mode 第 3 节）：这一轮重发的历史按轮怎么切（`collab.HistoryLayout`），和第一次请求真发出去的那一份
+    # （`request_record.recording_model` 记下、换过 key；存这一轮时进 `round_request` 那几张）。`dispatch` 填；直接调工具的测试不填。
+    history_layout: Any = field(default=None, repr=False)
+    request_record: dict[str, Any] | None = field(default=None, repr=False)
+    # 这一轮那一段 instructions（`round_text`）是哪几块拼的（`[(名字, 字)]`，按先后，空的不在），同上记进 `round_request`。
+    round_parts: list[tuple[str, str]] = field(default_factory=list, repr=False)
     live: Any = field(default=None, repr=False)
     # 作者这一轮批准的那一张交接单（`_approve` 核过了的，`_Approval`）；平常的一轮是 `None`。`write_prose` 只认它。
     approval: Any = field(default=None, repr=False)
@@ -4546,7 +4553,9 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         # 交接写正文（`write_prose`）：作者原话、开场清单原样进交接包；没选正文模型时交接给这一轮的对话模型（选的那一个下面 `selection` 补上）。
         user_message=user_message, context_text=context_text, chat_model=model,
     )
-    history = await asyncio.to_thread(load_history, package, thread_id)
+    # 按轮切开的那一份（调试页记第一次请求时按它分轮，`request_record.sent_request`）；发出去的是摊平的，同 `load_history`。
+    deps.history_layout = await asyncio.to_thread(load_history_layout, package, thread_id)
+    history = deps.history_layout.messages
     deps.history_tokens = estimate_messages(history)
     # 这一轮选的是哪一个（请求里带的 / 读的设置），开跑之前记下：跑到一半作者又换了模型、设置变了，这一轮记的还是它发出去时用的那一个。
     selection = chat_selection(choice)
@@ -4596,35 +4605,38 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
     #
     # 两段都**不进存下的历史**：pydantic-ai 只把它们挂在这一轮最后那条请求上，`save_round` 存的是这一轮模型的回复起那几条（作者那句
     # 另存在 `round.user_message`），下一轮重放时前面那几轮和当时发出去的逐字一样。
-    round_text = "\n".join(filter(None, [
+    round_pieces: list[tuple[str, str | None]] = [
         # 书名（CONTROL 10-15）：作者说「帮我起个更好的书名」时 AI 得知道原名；~~只有改书名成功或被拒的回话里有~~。每一轮现读，改了书名下一轮
         # 就跟着变；在这一段（每轮都变的那一段）里，不碰固定段，缓存前缀照旧。
-        _work_title_line(work),
-        focus_line,
+        ("title", _work_title_line(work)),
+        ("focus", focus_line),
         # 锁定（作者 10-21）：书里有锁才说这一句（读工具给锁着的那几样标「定版」）；没锁的书开场一个字都不变。
-        lock_line(work),
+        ("lock", lock_line(work)),
         # 全局锁定开着才有这一句（工具清单那一头同时只给不改书的那几个，`_global_lock_tools`）。在这一段里、不在固定段里：关掉之后的下一轮
         # 开头照旧逐字一样，缓存前缀不作废。
-        GLOBAL_LOCK_LINE if global_lock else None,
+        ("global_lock", GLOBAL_LOCK_LINE if global_lock else None),
         # 允许修改·连贯、全自动模式那几轮（单子 order-be-ai-modes）：起草了交接单就接着写，不等作者批准（draft_handoff 的说明写的是平常那一档）。同上，
         # 在这一段里。
-        WRITE_ON_DRAFT_LINE.format(mode=WRITE_ON_DRAFT_MODES[mode]) if mode in WRITE_ON_DRAFT_MODES else None,
-        recap_text,
+        ("write_on_draft", WRITE_ON_DRAFT_LINE.format(mode=WRITE_ON_DRAFT_MODES[mode]) if mode in WRITE_ON_DRAFT_MODES else None),
+        ("recap", recap_text),
         # 段号那半句（单子 order-be-paragraph-markers）写在这一行、不写进 SYSTEM_OVERVIEW：总览有 1500 字的上限（`test_system_prompt_overview.py`）。
-        f"本轮开场上下文清单（作者已确认，原文如下；正文每段行首的 [N] 是那一段在那一章里的段号，说第几段照它、不要自己数，[N] 不是正文）：\n{context_text}" if context_text else None,
+        ("context", f"本轮开场上下文清单（作者已确认，原文如下；正文每段行首的 [N] 是那一段在那一章里的段号，说第几段照它、不要自己数，[N] 不是正文）：\n{context_text}" if context_text else None),
         # 作者在「上下文」里点名这一轮直接带上的技能（作者 10-10）：正文整段附上，**在这一段里、不在固定段里**——固定段（「可用技能」）
         # 和历史照旧逐字一样，缓存前缀不作废；下一轮不点名就没有。
-        forced_skills_section(picked_skills),
+        ("forced_skills", forced_skills_section(picked_skills)),
         # 两个都带时以「其他」为准：作者最后做的是自己写要求。
-        CUSTOM_DIRECTION_INSTRUCTION if _custom_direction(payload)
-        else f"作者这一轮选定的方向 id：{chosen_direction_id}" if chosen_direction_id else None,
+        ("direction", CUSTOM_DIRECTION_INSTRUCTION if _custom_direction(payload)
+         else f"作者这一轮选定的方向 id：{chosen_direction_id}" if chosen_direction_id else None),
         # 继续抽卡那一轮（作者 10-28 起几版并行）：这一条是哪一条的另一个版本。在这一段里、不碰固定段。
-        REROLL_LINE.format(item_id=derived_item_id) if derived_item_id is not None else None,
+        ("reroll", REROLL_LINE.format(item_id=derived_item_id) if derived_item_id is not None else None),
         # 交接单（作者 10-26 再改）：这一轮批准的那一张写了没有、为什么没写；还待批准的那几张。在这一段里、不碰固定段。
-        approval_line,
-        pending_line,
-        outcome_text,
-    ]))
+        ("approval", approval_line),
+        ("pending", pending_line),
+        ("outcomes", outcome_text),
+    ]
+    # 调试页（单子 order-debug-mode）：这一段按上面那几块分开记下（`round_request.round_parts_json`），拼回去就是发出去的那一段。
+    deps.round_parts = [(name, text) for name, text in round_pieces if text]
+    round_text = "\n".join(text for _, text in deps.round_parts)
     skills_text = skills_prompt_section()
     instructions: list[Any] = [
         *([skills_text] if skills_text else []),
@@ -4659,7 +4671,9 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
                    # 这一轮照哪一档放行（单子 order-be-ai-modes）：全自动模式那几轮记 auto。
                    mode=deps.mode,
                    # 这一轮第一次请求有多大（单 33 ②）：发出去那一刻按字估的（另记其中重发的历史那一截），和服务商给那一次报的。
-                   first_request=first_request_record(deps.request_sizes, messages, deps.history_tokens))
+                   first_request=first_request_record(deps.request_sizes, messages, deps.history_tokens),
+                   # 第一次请求真发出去的那一份（调试页，单子 order-debug-mode）：一次都没发出去是 `NOT_SENT`。
+                   request_record=deps.request_record or {"sent": NOT_SENT})
         round_saved = True
         # 存下去之后才落定的工具调用补记进这一轮（作者停掉时正在线程里写清单的那一条，见 `AgentDeps.close`）。
         deps.record_late(lambda entry: append_round_tool_call(package, round_id, entry))
@@ -4722,9 +4736,11 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
             # （对话 id 走查询参数就开得了一轮）。前端一律发 `application/json`（作者 10-16 升级依赖时留着它，见
             # `test_a_chat_request_that_is_not_json_is_refused_before_the_model_is_asked`）。
             # 可能交给正文模型写的那一轮：多挂一个 `write_prose`，挂上交接单的那一步由本地替对话模型发出（`_handoff_writing_model`）；别的轮两样都没有。
+            # 调试页要的「真发出去的那一份」在最里面那一层记（`request_record.recording_model`）：交接单那一层本地交回的那一步不经过它。
+            recorded = recording_model(model, deps)
             response = await adapter.dispatch_request(
                 filtered_request, agent=_get_agent(),
-                model=_handoff_writing_model(model, deps) if writes else model,
+                model=_handoff_writing_model(recorded, deps) if writes else recorded,
                 message_history=history, deps=deps,
                 instructions=instructions, on_complete=on_complete, conversation_id=thread_id,
                 model_settings=model_settings, run_id=round_id,

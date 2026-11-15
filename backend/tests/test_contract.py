@@ -254,6 +254,12 @@ def test_write_responses_describe_contract_shapes(
         # 「协作对话管理」（EXP-BATCH15 单 35，合同 contracts/collab-manage.json）。
         ("get", "/agent/manage/threads"): ("ManagedThreadSummary", MANAGED_SUMMARY),
         ("get", "/agent/manage/threads/{thread_id}"): ("ManagedThread", {"threadId", "status", "statusAt", "focus", "rounds", "handoffs", "modeChanges"}),
+        # 调试页（作者 11-15 开发者模式，单子 order-debug-mode 第 3 节）：只读三个。
+        ("get", "/agent/debug/threads"): ("DebugThreads", {"info", "threads"}),
+        ("get", "/agent/debug/rounds"): ("DebugRounds", {"threadId", "status", "rounds"}),
+        ("get", "/agent/debug/round"): ("DebugRound", {
+            "roundId", "threadId", "number", "deleted", "recorded", "recordNote", "overview", "systemPrompt", "tools", "context", "history",
+            "thisRound", "raw"}),
         ("post", "/agent/manage/threads/{thread_id}/archive"): ("ManagedThreadSummary", MANAGED_SUMMARY),
         ("post", "/agent/manage/threads/{thread_id}/unarchive"): ("ManagedThreadSummary", MANAGED_SUMMARY),
         ("post", "/agent/manage/threads/{thread_id}/restore"): ("ManagedThreadSummary", MANAGED_SUMMARY),

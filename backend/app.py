@@ -1702,6 +1702,215 @@ class ManagedThread(ResponseModel):
     mode_changes: list[AgentModeChange]
 
 
+# 调试页（作者 11-15「开发者模式……调试界面会显示现在的技术信息，包括执行过的轮次，AI上下文包括的所有内容，按照系统提示词、上下文部分、轮次等进行
+# 分割」，单子 order-debug-mode 第 3 节，`debug_view.py`）：只读。系统提示词、工具、历史是发的那一刻记下的那一份（`request_record`），这一层之前的
+# 旧轮是 `recorded: "before"`、那几格 `null`，不拿现在的代码补拼。回包里没有任何服务商密钥（换成 `request_record.KEY_MASK`）。
+# 发出去的那一份记下了没有：recorded 记下了 / before 这一层之前的旧轮 / not_sent 一次请求都没发出去 / unrecorded 发了、当时没记下来。
+DebugRecordState = Literal["recorded", "before", "not_sent", "unrecorded"]
+
+
+class DebugSized(ResponseModel):
+    """一块字：原文、字数、按字估的 token（`context_length.estimate_tokens`）。"""
+
+    text: str
+    chars: int
+    tokens: int
+
+
+class DebugNamedBlock(DebugSized):
+    """有名字的一块：上下文清单的一段（`id` 如 rule / passage / cast，`other` 是第一个抬头之前的字），或这一轮那一段 instructions 里的一块（focus / recap / forced_skills……）。"""
+
+    id: str
+    title: str
+
+
+class DebugInfo(ResponseModel):
+    """页面最上面那一行：程序版本（同 `GET /app/version`）、这本书（文件夹名）、协作记录一共几条对话、几轮、其中几轮记下了发出去的那一份。"""
+
+    version: str
+    book: str
+    thread_count: int
+    round_count: int
+    recorded_round_count: int
+
+
+class DebugThreads(ResponseModel):
+    """`GET /agent/debug/threads`：这本书的全部对话（显示中、已归档、已删除，最近说过的在前，同「协作对话管理」那一份）。"""
+
+    info: DebugInfo
+    threads: list[ManagedThreadSummary]
+
+
+class DebugRoundRow(ResponseModel):
+    """列表栏里的一轮。`number` 是显示中的第几轮（从 1 数，单删的是 `null`）；`userMessage` 截前 80 字；`compressed` 压进了正在用的那份摘要。"""
+
+    round_id: str
+    number: int | None
+    created_at: str
+    user_message: str
+    ended: Literal["stopped", "failed"] | None
+    deleted: bool
+    compressed: bool
+    recorded: DebugRecordState
+    record_note: str | None
+
+
+class DebugRounds(ResponseModel):
+    """`GET /agent/debug/rounds?thread=…`：一条对话的全部轮次（含已删除的），按先后。"""
+
+    thread_id: str
+    status: ThreadStatus
+    rounds: list[DebugRoundRow]
+
+
+class DebugFirstRequest(ResponseModel):
+    """这一轮第一次请求多大（`round_first_request`）：按字估的整份、其中历史那一截、固定那一截；服务商报的输入 / 输出，没报是 `null`。"""
+
+    estimated_tokens: int
+    history_tokens: int
+    fixed_tokens: int
+    input_tokens: int | None
+    output_tokens: int | None
+
+
+class DebugOverview(ResponseModel):
+    """第 1 块「概览」：模型、模式、用量、交接写正文、人设改写、自动模式、没说完的、第一次请求多大（各同协作栏那一轮的那一格）。"""
+
+    created_at: str
+    model: AgentRoundModel | None
+    mode: RoundMode | None
+    usage: AgentRoundUsage | None
+    writer: AgentRoundWriter | None
+    persona: AgentRoundPersona | None
+    auto: AgentRoundAuto | None
+    ended: Literal["stopped", "failed"] | None
+    first_request: DebugFirstRequest | None
+
+
+class DebugSystemPrompt(ResponseModel):
+    """第 2 块「系统提示词」：系统提示（`fixed`，按先后）、不随轮变的 instructions（「可用技能」那一段）、这一轮的 instructions，分开列。"""
+
+    fixed: list[DebugSized]
+    instructions: list[DebugSized]
+    round_instructions: list[DebugSized]
+
+
+class DebugTool(ResponseModel):
+    """第 3 块「工具」的一项：发给模型的名字、说明、参数（JSON Schema 原样），`strict` 发了才有。"""
+
+    name: str
+    description: str
+    parameters: dict[str, Any]
+    strict: bool | None = None
+    chars: int
+    tokens: int
+
+
+class DebugPart(ResponseModel):
+    """一条消息里的一块（pydantic-ai 的 `part_kind`：user-prompt / text / thinking / tool-call / tool-return / retry-prompt……）。`lead` 是历史第一段
+    作者那句话前面那一块（开场盘点，压过的接着摘要）。"""
+
+    kind: str
+    content: Any | None = None
+    tool_name: str | None = None
+    args: Any | None = None
+    call_id: str | None = None
+    lead: bool | None = None
+    chars: int
+    tokens: int
+
+
+class DebugMessage(ResponseModel):
+    """一条消息（`kind` 是 request / response）。"""
+
+    kind: str | None
+    parts: list[DebugPart]
+    chars: int
+    tokens: int
+
+
+class DebugHistoryRound(ResponseModel):
+    """重发的历史里的一轮（`roundId` 是 `null` 时分不出轮，整段一块）。"""
+
+    round_id: str | None
+    number: int | None
+    messages: list[DebugMessage]
+    chars: int
+    tokens: int
+
+
+class DebugSummary(ResponseModel):
+    """这一轮发的时候用的那份压缩摘要：压进去的是第几到第几轮、哪几轮；程序写的、模型归纳的两块原文；`sent` 是发出去的那一段（摘要那一行起）。"""
+
+    summary_id: str
+    first_round: int
+    last_round: int
+    covered_round_ids: list[str]
+    program_block: DebugSized
+    ai_block: DebugSized
+    sent: DebugSized | None
+
+
+class DebugHistory(ResponseModel):
+    """第 5 块「历史」：开场盘点、压缩摘要（没压过是 `null`）单列，重发的前几轮按轮分开。"""
+
+    opening: DebugSized | None
+    summary: DebugSummary | None
+    rounds: list[DebugHistoryRound]
+    chars: int
+    tokens: int
+
+
+class DebugContext(DebugSized):
+    """第 4 块「上下文」：这一轮的上下文清单（`text` 整份），按抬头分段（`sections`）；这一轮那一段 instructions 里别的几块（`roundParts`：焦点、
+    前情提要、点名的技能、选定的方向……，旧轮是空的）。"""
+
+    sections: list[DebugNamedBlock]
+    round_parts: list[DebugNamedBlock]
+
+
+class DebugProposal(ResponseModel):
+    """这一轮提进清单的一条：哪个工具、哪一条（id、种类）、回包那一句。"""
+
+    tool: str
+    item_id: str | None
+    kind: str | None
+    message: str | None
+
+
+class DebugThisRound(ResponseModel):
+    """第 6 块「这一轮」：作者的话（原话、引用、点名的技能；`request` 是第一次请求里发出去的那一条，旧轮是 `null`），模型每一步按先后（同协作栏的
+    `segments`：思考、工具调用和回包、回复文字），交接写正文那一块，提了哪几条。"""
+
+    user_message: str
+    quote: AgentRoundQuote | None
+    forced_skills: list[AgentForcedSkill]
+    request: list[DebugMessage] | None
+    segments: list[AgentSegment]
+    assistant_text: str
+    writer: AgentRoundWriter | None
+    proposals: list[DebugProposal]
+
+
+class DebugRound(ResponseModel):
+    """`GET /agent/debug/round?id=…`：一轮发给 AI 的全部内容，分七块。`systemPrompt` / `tools` / `history` 只在 `recorded` 是 recorded 时有，别的是
+    `null`、`recordNote` 是给作者看的那一句。`raw` 是这一轮整份（存下的各行原样，第 7 块「原始数据」）。"""
+
+    round_id: str
+    thread_id: str
+    number: int | None
+    deleted: bool
+    recorded: DebugRecordState
+    record_note: str | None
+    overview: DebugOverview
+    system_prompt: DebugSystemPrompt | None
+    tools: list[DebugTool] | None
+    context: DebugContext
+    history: DebugHistory | None
+    this_round: DebugThisRound
+    raw: dict[str, Any]
+
+
 class ThreadStatusRefusal(ResponseModel):
     """要换的状态跟它现在的对不上（409）：`detail` 是给作者的那一句。"""
 
@@ -3238,6 +3447,40 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except RoundStillRunning as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    # 调试页（作者 11-15 开发者模式，单子 order-debug-mode 第 3 节，`debug_view.py`）：只读、不建库；分段在后端做；回包里没有任何服务商密钥。
+    # 开发者模式只是前端的显示开关，这几个接口照常回。
+    @app.get("/agent/debug/threads", response_model=None, responses={200: {"model": DebugThreads}})
+    def get_debug_threads(package: str | None = None) -> dict[str, Any]:
+        """这本书的全部对话和「技术信息」那一行要的几个数。"""
+        from .debug_view import debug_threads
+        selected = selected_package(package)
+        package_db_path(selected)
+        return debug_threads(str(selected))
+
+    @app.get("/agent/debug/rounds", response_model=None, responses={200: {"model": DebugRounds}})
+    def get_debug_rounds(thread: str, package: str | None = None) -> dict[str, Any]:
+        """一条对话的全部轮次（含已删除的）。没有这条对话 404。"""
+        from .debug_view import debug_rounds
+        selected = selected_package(package)
+        package_db_path(selected)
+        try:
+            return debug_rounds(str(selected), thread)
+        except CollaborationNotFound as exc:
+            raise HTTPException(status_code=404, detail="没有这条对话") from exc
+
+    @app.get("/agent/debug/round", response_model=None, responses={200: {"model": DebugRound}})
+    def get_debug_round(round_id: Annotated[str, Query(alias="id")], package: str | None = None) -> dict[str, Any]:
+        """一轮发给 AI 的全部内容，分七块。没有这一轮 404；存下的消息读不出来 422。"""
+        from .debug_view import debug_round
+        selected = selected_package(package)
+        package_db_path(selected)
+        try:
+            return debug_round(str(selected), round_id)
+        except CollaborationNotFound as exc:
+            raise HTTPException(status_code=404, detail="没有这一轮") from exc
+        except InvalidCollaborationHistoryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     # 「协作对话管理」（作者 11-10，EXP-BATCH15 单 35；合同 `contracts/collab-manage.json`）：这本书所有的协作对话——显示中、已归档、已删除——按状态筛、
     # 按第一句搜；点进一条全部轮次都在（已删除的标出来）；归档、取消归档、撤回删除（整条 / 一轮）。没有「彻底删除」、不过期。只动协作库，不打
