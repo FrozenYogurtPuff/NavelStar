@@ -185,23 +185,26 @@ test("从总览回正文：光标和滚动位置都还在", async ({ page }) => 
       };
     });
   /*
-    等滚稳：隔 500ms 连着两次读到一样的才算。~~隔 100ms 读两次~~：点字、按键之后正文还会再自己滚一下（几百毫秒内滚到底，和总览无关——探针从中间一处开 / 收总览，
-    scrollTop 一格没动），读早了，那一下就落在开 / 收总览之后，看着像总览把它滚到了底。
+    等滚稳：隔 500ms 连着两次读到一样的才算（第一次只记、不比）。点字那一下浏览器把那一处**平滑地**滚进视野，要滚几百毫秒（探针录到 scrollTop 28 → 250 → 372 →
+    545 一路往下走，开 / 收总览那几下一格都没动）。~~读两次马上比~~：`expect.poll` 头一次是立刻调的，两次隔几毫秒，读到的是滚到半路的数，后面那半程就落在开 / 收总览
+    之后，看着像总览把正文滚到了底（第二、三版就是这样红的）。
   */
   const settle = async () => {
-    let last = await read();
+    // 放在一个对象里：回调里改的 `let`，TS 的收窄看不见。
+    const held: { last: Awaited<ReturnType<typeof read>> | null } = { last: null };
     await expect
       .poll(
         async () => {
           const now = await read();
-          const same = JSON.stringify(now) === JSON.stringify(last);
-          last = now;
+          const same = held.last !== null && JSON.stringify(now) === JSON.stringify(held.last);
+          held.last = now;
           return same;
         },
         { intervals: [500] },
       )
       .toBe(true);
-    return last;
+    if (held.last === null) throw new Error("没读到");
+    return held.last;
   };
   await settle();
   // 再滚到中间一处（不在顶、不在底）：滚到底那种毛病在底上看不出来。
