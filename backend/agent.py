@@ -2591,7 +2591,7 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_word
         choice = chosen if chosen is not None else writer_module.choose_writer(deps.chat_model, deps.chat_selection)
     except ModelUnavailableError as exc:
         # 选了正文模型却用不了：不写，**不悄悄换成对话模型**（作者 10-26 改；作者 10-15「看似生效实则还在用之前模型」）。
-        return {"error": "writer_unavailable", "message": f"{exc}，{writer_module.NOT_WRITTEN}去「项目设置 · 模型」换一个正文模型，"
+        return {"error": "writer_unavailable", "message": f"{exc}，{writer_module.NOT_WRITTEN}去「设置 · 模型」换一个正文模型，"
                                                           "或者把正文模型清空（清空就用对话模型写）。"}, None
     except writer_module.WriterModelMissing:
         return {"error": writer_module.MODEL_MISSING,
@@ -2751,7 +2751,7 @@ def _write_on_draft(deps: AgentDeps, saved: dict[str, Any]) -> dict[str, Any]:
     try:
         choice = writer_module.choose_writer(deps.chat_model, deps.chat_selection)
     except ModelUnavailableError as exc:
-        return not_written(f"{exc}，去「项目设置 · 模型」换一个正文模型，或者把正文模型清空（清空就用对话模型写）")
+        return not_written(f"{exc}，去「设置 · 模型」换一个正文模型，或者把正文模型清空（清空就用对话模型写）")
     except writer_module.WriterModelMissing:
         return not_written(writer_module.error_sentence(writer_module.MODEL_MISSING))
     try:
@@ -2903,7 +2903,7 @@ def _approve(package: str, thread_id: str, round_id: str, ask: dict[str, Any], u
     try:
         choice = writer_module.choose_writer(model, selection)
     except ModelUnavailableError as exc:
-        return refused(f"{exc}，去「项目设置 · 模型」换一个正文模型，或者把正文模型清空（清空就用对话模型写）")
+        return refused(f"{exc}，去「设置 · 模型」换一个正文模型，或者把正文模型清空（清空就用对话模型写）")
     except writer_module.WriterModelMissing:
         return refused(writer_module.error_sentence(writer_module.MODEL_MISSING))
     # 存着的那一份（连留底一起）。写在哪和书对不上不拦（单子 order-be-writer-auto-resolve：开写、记的时候对着现在的书放），锁、章没了照旧拦。
@@ -4442,7 +4442,7 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         from fastapi.responses import JSONResponse
         return JSONResponse(status_code=503, content={
             "error": "model_not_configured",
-            "detail": "未配置模型；请前往项目设置配置模型",
+            "detail": "未配置模型；请前往「设置 · 模型」配置模型",
         })
     if not raw_body:
         raise HTTPException(status_code=400, detail="request body must be non-empty JSON")

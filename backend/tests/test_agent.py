@@ -659,7 +659,7 @@ def test_agent_chat_reports_unconfigured_model_without_500(seeded: Path, monkeyp
     assert response.status_code == 503
     assert response.json() == {
         "error": "model_not_configured",
-        "detail": "未配置模型；请前往项目设置配置模型",
+        "detail": "未配置模型；请前往「设置 · 模型」配置模型",
     }
 
 

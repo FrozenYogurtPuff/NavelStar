@@ -368,7 +368,7 @@ async def _run_step(package: str, thread_id: str, *, goal: str, run_id: str, ste
     finally:
         reset_package(token)
     if not model:
-        raise AutoStepModelMissing("model_not_configured", "未配置模型；请前往项目设置配置模型")
+        raise AutoStepModelMissing("model_not_configured", "未配置模型；请前往「设置 · 模型」配置模型")
     def read_step() -> tuple[list[dict[str, str]], list[dict[str, Any]], str]:
         thread = load_thread(package, thread_id) or {"rounds": []}
         rounds = thread["rounds"]
