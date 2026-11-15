@@ -6275,7 +6275,8 @@ function NextRoundCard({
         aria-label="上下文"
         data-next-round=""
         data-context-dialog=""
-        className="flex max-h-[min(84vh,760px)] w-[min(560px,100%)] flex-col overflow-hidden rounded-2xl border border-[#e4d9cb] bg-[#fbf8f3] shadow-[0_18px_55px_rgba(70,56,41,0.22)]"
+        // ~~`overflow-hidden`~~：「此刻」那一颗点开的时间点设置往下弹、压在清单上面，裁边就被裁掉一截。里面几格都没有自己的底色，圆角不靠裁。
+        className="flex max-h-[min(84vh,760px)] w-[min(560px,100%)] flex-col rounded-2xl border border-[#e4d9cb] bg-[#fbf8f3] shadow-[0_18px_55px_rgba(70,56,41,0.22)]"
       >
         <div data-next-round-head="" className="flex shrink-0 items-center gap-2 border-b border-[#ece3d8] px-4 py-3">
           <h2 className="min-w-0 flex-1 text-[14px] font-semibold text-[#3f4844]">上下文 · {count} 项</h2>
@@ -6296,7 +6297,8 @@ function NextRoundCard({
         {chapter !== null && (
           <div data-context-now="" className="flex shrink-0 items-center justify-between gap-2 border-b border-[#ece3d8] px-4 py-2">
             <span className="text-[12px] font-medium text-[#81766d]">此刻</span>
-            <CurrentStoryTimePicker time={time} derived={derived} />
+            {/* ↺ 跟在后面占位（`rowLayout`）：这一行没有三颗箭头要对齐；绝对定位会伸进弹窗右边那 16px 内边距外面去。 */}
+            <CurrentStoryTimePicker time={time} derived={derived} rowLayout />
           </div>
         )}
         <div ref={bodyRef} data-collab-scroll="context" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-3">
