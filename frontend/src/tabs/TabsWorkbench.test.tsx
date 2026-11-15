@@ -70,6 +70,20 @@ describe("标签页接在工作台上", () => {
     expect(tree().querySelectorAll("[data-beat-row]")).toHaveLength(0);
   });
 
+  it("「本章历史」开「历史 · 3 青绫纸」、是单项那一章；图标栏「历史」开全书那一份、是全书（不被上一笔带成单项）；点回单项那个标签还是那一章", () => {
+    open();
+    clickChapter("青绫纸");
+    fireEvent.click(screen.getByRole("button", { name: "本章历史" }));
+    const mode = (name: "全书" | "单项") => within(screen.getByRole("tablist", { name: "全书或单项" })).getByRole("tab", { name });
+    expect(selected("left")).toBe("历史 · 3 青绫纸");
+    expect(mode("单项")).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(within(screen.getByRole("navigation", { name: "页面" })).getByRole("button", { name: "历史" }));
+    expect(selected("left")).toBe("历史");
+    expect(mode("全书")).toHaveAttribute("aria-selected", "true");
+    clickTab("历史 · 3 青绫纸");
+    expect(mode("单项")).toHaveAttribute("aria-selected", "true");
+  });
+
   it("每本书各记一份：A 书开的标签，换到 B 书是新书的样子，再换回 A 照记录摆（先后、当前那个）", async () => {
     const a: Work = { ...work, packageName: "甲.navelstar" };
     const b: Work = { ...work, packageName: "乙.navelstar" };
