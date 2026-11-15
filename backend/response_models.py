@@ -362,6 +362,9 @@ class AgentThreadSummary(ResponseModel):
     updatedAt: str
     roundCount: int
     firstMessage: str | None
+    # 最新一轮没单删的作者原话（多标签页第二期，CONTROL 11-16；同「协作对话管理」的 `lastMessage`，单 37）：截 200 字；一轮都没有是 null。
+    # 真可选（`X | None = None`）：生成的 schema.ts 里是可选的一格，旧前端不认它也照样读得动。
+    lastMessage: str | None = None
 
 
 class RevisionResponse(ResponseModel):

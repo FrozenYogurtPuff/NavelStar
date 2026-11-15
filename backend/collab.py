@@ -444,13 +444,18 @@ def _segments_projections(segments: list[dict[str, Any]]) -> tuple[list[dict[str
 
 
 def list_thread_summaries(package: str | Path) -> list[dict[str, Any]]:
-    """协作栏的对话列表：只列显示中的（单 35：~~全部~~，已归档、已删除的在「协作对话管理」里，`list_managed_threads`）；轮数、第一句只算显示中的轮次。"""
+    """协作栏的对话列表：只列显示中的（单 35：~~全部~~，已归档、已删除的在「协作对话管理」里，`list_managed_threads`）；轮数、第一句、最新一句只算显示中的轮次。
+
+    `lastMessage`（多标签页第二期要的，CONTROL 11-16）：最新一轮没单删的作者原话，截 200 字，一轮都没有是 None——同「协作对话管理」那一份（单 37，
+    `_MANAGED_SELECT` 的 `last_message`）。"""
     with closed_after(_connect(package)) as conn:
         rows = conn.execute("""
             SELECT t.id, t.focus_json, t.created_at, t.updated_at,
                    COUNT(r.id) AS round_count,
                    (SELECT user_message FROM round r2 WHERE r2.thread_id=t.id AND r2.deleted_at IS NULL
-                    ORDER BY r2.created_at, r2.rowid LIMIT 1) AS first_message
+                    ORDER BY r2.created_at, r2.rowid LIMIT 1) AS first_message,
+                   (SELECT user_message FROM round r3 WHERE r3.thread_id=t.id AND r3.deleted_at IS NULL
+                    ORDER BY r3.created_at DESC, r3.rowid DESC LIMIT 1) AS last_message
             FROM thread t LEFT JOIN round r ON r.thread_id=t.id AND r.deleted_at IS NULL
             WHERE t.status='shown'
             GROUP BY t.id ORDER BY t.updated_at DESC, t.rowid DESC
@@ -458,7 +463,8 @@ def list_thread_summaries(package: str | Path) -> list[dict[str, Any]]:
     return [{"threadId": row["id"], "focus": json.loads(row["focus_json"]),
              "createdAt": row["created_at"], "updatedAt": row["updated_at"],
              "roundCount": row["round_count"],
-             "firstMessage": row["first_message"][:200] if row["first_message"] is not None else None}
+             "firstMessage": row["first_message"][:200] if row["first_message"] is not None else None,
+             "lastMessage": row["last_message"][:200] if row["last_message"] is not None else None}
             for row in rows]
 
 
