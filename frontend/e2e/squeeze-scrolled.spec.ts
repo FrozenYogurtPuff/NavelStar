@@ -219,8 +219,13 @@ test("世界观在右组（~~换过位置~~）：那一页滚下去超过一屏�
   await dragCellTo(page, cell, 200); // 拖到 200：窄过 300 糊上（~~拖到底：右边那一格最窄 260~~：页面那一组挤得到 124）
   await expect(page.locator("[data-squeezed]")).toHaveCount(1);
   await sameFrame(page, "veil+", "notice+");
-  // 挤窄那一下不动滚动位置（卡在 260 宽下更长，没被夹）。
-  expect(Math.abs((await cell.evaluate((el) => el.scrollTop)) - before.top)).toBeLessThanOrEqual(1);
+  /*
+    挤窄那一下还停在滚过一屏的那一截：卡在 200 宽下更长，没被夹。~~一个像素都不动~~——那是原来右边那一格（`scroll: "cell"`）的样子；标签页里滚的是总览那一层，
+    挤窄时卡里的字重新折行、上面那几段变高，Chrome 的滚动锚定把 scrollTop 往下挪一截（让看得见的那几行不动，F1 后量到 54），挪得不多。
+  */
+  const squeezedTop = await cell.evaluate((el) => el.scrollTop);
+  expect(squeezedTop).toBeGreaterThan(before.height);
+  expect(Math.abs(squeezedTop - before.top)).toBeLessThanOrEqual(100);
   // 挤窄不卸内容：卡还挂着，只是糊着、点不动。
   await expect(title(page)).toHaveValue("沈砚");
   await mkdir(SHOTS, { recursive: true });
@@ -235,7 +240,7 @@ test("世界观在右组（~~换过位置~~）：那一页滚下去超过一屏�
   await expectBlurredWithNoticeInView(page, cell, "糊着时再滚");
   await cell.evaluate((el, top) => {
     el.scrollTop = top;
-  }, before.top);
+  }, squeezedTop);
 
   await record(page);
   await dragCellTo(page, cell, wide);
@@ -243,5 +248,6 @@ test("世界观在右组（~~换过位置~~）：那一页滚下去超过一屏�
   await expect(notice(page)).toHaveCount(0);
   await sameFrame(page, "veil-", "notice-");
   expect(await cell.evaluate((el) => getComputedStyle(el).filter)).toBe("none");
-  expect(Math.abs((await cell.evaluate((el) => el.scrollTop)) - before.top)).toBeLessThanOrEqual(1);
+  // 拉宽回来还停在那一截（滚动锚定把挤窄时挪的那一截挪回去，差不过几行）。
+  expect(Math.abs((await cell.evaluate((el) => el.scrollTop)) - before.top)).toBeLessThanOrEqual(100);
 });
