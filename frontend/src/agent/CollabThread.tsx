@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Dispatch, ReactNode, SetStateAction } from "react";
+import type { CSSProperties, Dispatch, ReactNode, SetStateAction } from "react";
 import type { AskOutcome } from "../types";
 import type { DirectionPick, PickDirection } from "./directions";
 import { createPortal } from "react-dom";
@@ -2942,6 +2942,61 @@ const RoundList = memo(function RoundListBody({
   );
 });
 
+/** 一层会滚的那一截，上面 / 下面还有没有没露出来的。 */
+type ScrollEdges = { readonly top: boolean; readonly bottom: boolean };
+const NO_EDGES: ScrollEdges = { top: false, bottom: false };
+
+/**
+ * 量一层会滚的那一截上下还有没有没露出来的（框上面那一块用）。内容是读回来才长高的（标签、告示、引用条），窗口一变上限（vh）也跟着变，所以除了
+ * `scroll` 还听自己和里面那几样的尺寸、里面挂上 / 拿掉东西。`enabled` 为假时一直是「都露着」。回一个 callback ref 和那两头。
+ */
+function useScrollEdges(enabled: boolean): [(node: HTMLDivElement | null) => void, ScrollEdges] {
+  const [node, setNode] = useState<HTMLDivElement | null>(null);
+  const [edges, setEdges] = useState<ScrollEdges>(NO_EDGES);
+  useLayoutEffect(() => {
+    if (!enabled || node === null) {
+      setEdges(NO_EDGES);
+      return;
+    }
+    const measure = () => {
+      const top = node.scrollTop > 1;
+      const bottom = node.scrollTop + node.clientHeight < node.scrollHeight - 1;
+      setEdges((held) => (held.top === top && held.bottom === bottom ? held : { top, bottom }));
+    };
+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    const watch = () => {
+      resize?.observe(node);
+      for (const child of node.children) resize?.observe(child);
+    };
+    const mutation = new MutationObserver(() => {
+      watch();
+      measure();
+    });
+    watch();
+    measure();
+    node.addEventListener("scroll", measure, { passive: true });
+    mutation.observe(node, { childList: true, subtree: true, characterData: true });
+    return () => {
+      node.removeEventListener("scroll", measure);
+      resize?.disconnect();
+      mutation.disconnect();
+    };
+  }, [enabled, node]);
+  return [setNode, edges];
+}
+
+/** 渐隐那一截多高（px）：比一行标签（24）矮，露出来的那半行看得出是「还有」，不是被一刀切掉。 */
+const EDGE_FADE = 18;
+
+/** 露不出来的那一头渐隐（`mask-image`，带 `-webkit-` 前缀给旧 Safari）；两头都露着时不挂。 */
+function edgeFadeStyle(edges: ScrollEdges): CSSProperties | undefined {
+  if (!edges.top && !edges.bottom) return undefined;
+  const mask = `linear-gradient(to bottom, ${edges.top ? `transparent 0, #000 ${EDGE_FADE}px` : "#000 0"}, ${
+    edges.bottom ? `#000 calc(100% - ${EDGE_FADE}px), transparent 100%` : "#000 100%"
+  })`;
+  return { maskImage: mask, WebkitMaskImage: mask };
+}
+
 function Composer({
   draftBook,
   draftSlot,
@@ -3091,6 +3146,8 @@ function Composer({
    * 那一段）。
    */
   const minimizable = floating && onCollapse !== undefined;
+  /** 框上面那一块（最多 30vh、在自己里面滚）上下还有没有没露出来的：露不出来的那一头渐隐。 */
+  const [upperRef, upperEdges] = useScrollEdges(floating);
   /*
     输入框抽成一个变量，是因为它要出现在**两种壳**里：要那颗按钮时包一层 flex 行（按钮
     在左、框在右），不要时原样摆着。
@@ -3165,10 +3222,21 @@ function Composer({
       */}
       {/*
         框上面那一块（还没存上那一句、停用告示、上下文标签、引用条）包一层：挪进协作栏以后（作者 11-14（单子 order-collab-layout-abcf · A））它们和对话、目录分同一栏的高度，
-        窗口矮又没配模型时能高到把对话、目录挤得只剩一两行。所以在协作栏里那一种（`floating`）最多 22vh、超出的在这一层里滚。框和底下那一排
+        窗口矮又没配模型时能高到把对话、目录挤得只剩一两行。所以在协作栏里那一种（`floating`）最多 30vh、超出的在这一层里滚。框和底下那一排
         不在这一层里：一直看得见，底下那一排弹出来的模式菜单、子菜单也不被这一层裁（~~整截输入框最多 55%、`overflow-y-auto`~~，gate-1 红过）。
+
+        ~~最多 22vh~~（CONTROL 11-15 看截图：1440×900 带停用告示时第三行标签只露半截、压在输入框提示字上）：量过，样书停用告示 126 + 三行标签 72 + 两道
+        8px 是 214px，22vh 在 900 高时 198、800 高时 176，各裁掉 16 / 38px（AB 报告说的「刚好放得下」是没量）。放到 30vh（900 高 270、800 高 240）。再矮、
+        或者多了引用条 / 长度提醒还放不下时，露不出来的那一头渐隐（`useScrollEdges`；底下还有 → 底边渐隐，滚过 → 顶边渐隐），不留一刀切的半行。
       */}
-      <div data-composer-upper="" className={floating ? "max-h-[22vh] overflow-y-auto" : undefined}>
+      <div
+        ref={upperRef}
+        data-composer-upper=""
+        data-overflow-top={floating && upperEdges.top ? "" : undefined}
+        data-overflow-bottom={floating && upperEdges.bottom ? "" : undefined}
+        style={floating ? edgeFadeStyle(upperEdges) : undefined}
+        className={floating ? "max-h-[30vh] overflow-y-auto" : undefined}
+      >
       {notice}
       {/*
         停用着那一张，**画在这条栏自己里面**（作者 2026-09-21）：那句话、那颗「去设置里配」

@@ -352,7 +352,7 @@ export function CollabDock({ body, head, children }: { body: ReactNode; head?: R
           */}
           {/*
             ~~最高占协作格的 55%、超出的在这一截里自己滚、一直贴底~~（gate-1 红在这儿：`overflow-y-auto` 把框底下那一排弹出来的模式菜单、子菜单一起
-            裁了）——窗口矮时让出地方改在框里头做：框上面那一块（停用告示、标签、引用条）最多 22vh、在自己里面滚（`CollabThread` 的 `Composer`），
+            裁了）——窗口矮时让出地方改在框里头做：框上面那一块（停用告示、标签、引用条）最多 30vh（~~22vh~~，CONTROL 11-15）、在自己里面滚、露不出来的那一头渐隐（`CollabThread` 的 `Composer`），
             框和底下那一排不在滚的那一层里，菜单不被裁。
           */}
           <div
