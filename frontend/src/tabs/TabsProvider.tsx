@@ -87,8 +87,14 @@ export function useOptionalTabs(): TabsApi | null {
   return useContext(TabsContext);
 }
 
-const STORAGE_PREFIX = "navelstar.tabs.v1:";
+/** 每本书一份标签页那一份存在哪（`<前缀><包名>`）。测试每一条开头抹掉（`test-setup.ts`）。 */
+export const TABS_STORAGE_PREFIX = "navelstar.tabs.v1:";
+const STORAGE_PREFIX = TABS_STORAGE_PREFIX;
 const SAVE_DELAY = 400;
+/** 只按一个东西记、换了标签不该接过去的那几格（`inheritMemory`）。 */
+const PER_ITEM_KEYS = new Set(["write:caret", "write:overview"]);
+/** 一个动作的那几格（章树上刚建的那一章、它的改名框）：接过去以后原来那个标签里清掉，不然切回去又冒出来（`inheritMemory`）。 */
+const MOVED_KEYS = new Set(["write:renaming", "write:chapter-draft", "write:just-created"]);
 
 type Stored = { tabs: TabsState; nav: Record<string, NavPoint>; sidebarCollapsed: boolean };
 
@@ -294,6 +300,7 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     setState(next);
     const landed = focusedTab(next);
     if (landed !== null && landed.kind !== "collab") keepNav(landed.id, session.captureNav({ scroll: false }));
+    if (current !== null && landed !== null && landed.id !== current.id && landed.kind === current.kind) inheritMemory(current.id, landed.id);
     scheduleSave();
   });
 
@@ -314,6 +321,24 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     }
     return memory;
   }, []);
+
+  /**
+   * 在一页里点去同一种页的另一个东西（章树点另一章、清单点另一张卡）开出来 / 切过去的那个标签，接上一个标签的记忆：列表栏那一截（卷折没折、节拍收没收、
+   * 树滚到哪、刚建的那一章正改着名字——这一格是挪过去的，`MOVED_KEYS`）是同一棵树，换个标签不该从头来。只按一个东西记的那几格不接（`write:caret` 光标、`write:overview` 本章总览开着
+   * 哪一章；正文滚到哪的键里本来就带着章 id，各是各的）。
+   */
+  const inheritMemory = useCallback(
+    (fromId: string, toId: string) => {
+      const from = memoryRef.current.get(fromId);
+      if (from === undefined) return;
+      const to = memoryOf(toId);
+      for (const [key, value] of from.values) if (!PER_ITEM_KEYS.has(key)) to.values.set(key, value);
+      for (const key of MOVED_KEYS) from.values.delete(key);
+      for (const [key, top] of from.scrolls) if (!to.scrolls.has(key) || !key.startsWith("write:manuscript:")) to.scrolls.set(key, top);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `memoryOf` 只读 ref
+    [],
+  );
 
   /** 关掉的标签：记忆、快照一起扔（单子「关掉就丢」）。 */
   const dropGone = useCallback((next: TabsState) => {

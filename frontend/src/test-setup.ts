@@ -1,3 +1,4 @@
+import { TABS_STORAGE_PREFIX } from "./tabs/TabsProvider";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
@@ -352,6 +353,8 @@ beforeEach(() => {
   for (const key of Object.keys(window.localStorage)) if (key.startsWith(backupKey(""))) window.localStorage.removeItem(key);
   // 协作栏没发出去的字（`agent/chatDrafts.ts`，EXP-BATCH3 单 14 · U4）同一个道理：模块级、落在 localStorage 上。不抹的话上一条打了没发的那句话出现在下一条的框里。
   resetChatDraftsForTests();
+  // 标签页那一份（`tabs/TabsProvider.tsx`，作者 11-15 批的标签页：每本书各记一份）同一个道理：不抹的话上一条开过的标签、停在哪一页，下一条一开书就照着摆回来。
+  for (const key of Object.keys(window.localStorage)) if (key.startsWith(TABS_STORAGE_PREFIX)) window.localStorage.removeItem(key);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>

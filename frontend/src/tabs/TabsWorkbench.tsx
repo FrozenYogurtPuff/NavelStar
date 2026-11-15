@@ -85,10 +85,10 @@ function TabGroupView({ side, style, renderPage }: { side: GroupSide; style: CSS
   if (group.minimized) return <MinimizedStrip side={side} style={style} />;
   const tab = activeTab(group);
   return (
-    <section
+    // 不当一个 region：页面上那几块地标（正文、统一侧边栏……）是一页里头的，两组只是装它们的格子；起名的话「页面上几块地标」那几条要多数出两块来。
+    <div
       data-tab-group={side}
       data-tab-focused={focused ? "" : undefined}
-      aria-label={GROUP_LABEL[side]}
       style={style}
       // 点 / 打字落在这一组：先变成刚操作的那一组（捕获阶段，点击本身照旧走会话那一套，见 `TabsProvider` 头上「另一组照样画」）。
       onPointerDownCapture={() => api.focus(side)}
@@ -99,7 +99,7 @@ function TabGroupView({ side, style, renderPage }: { side: GroupSide; style: CSS
       <div className="relative flex min-h-0 min-w-0 flex-1">
         {tab === null ? <EmptyGroup side={side} /> : <TabBody tab={tab} side={side} focused={focused} renderPage={renderPage} />}
       </div>
-    </section>
+    </div>
   );
 }
 
@@ -325,10 +325,9 @@ function MinimizedStrip({ side, style }: { side: GroupSide; style: CSSProperties
   const session = useSession();
   const group = api.state[side];
   return (
-    <section
+    <div
       data-tab-group={side}
       data-tab-minimized=""
-      aria-label={GROUP_LABEL[side]}
       style={style}
       className={`flex min-h-0 flex-col items-center gap-1 bg-[#f3eee8] py-1.5 ${side === "right" ? "border-l" : "border-r"} border-[#e4ddd5]`}
     >
@@ -367,7 +366,7 @@ function MinimizedStrip({ side, style }: { side: GroupSide; style: CSSProperties
           );
         })}
       </div>
-    </section>
+    </div>
   );
 }
 

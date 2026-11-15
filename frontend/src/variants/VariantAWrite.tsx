@@ -1091,10 +1091,13 @@ function StructureTree({
    * 左栏哪一章那一行正改着名字（`ChapterNameField`），和框里那串字。只有「＋ 添加章」「建第一章」建出来的那一章会进来（作者
    * 2026-10-04、10-05）——
    * 已有的章在左栏照旧是点一下切过去，改名在正文抬头。
+   *
+   * 记在标签的记忆里（作者 11-15 批的标签页）：建出来的那一章开在一个新标签里（`tabs/TabsProvider.tsx` 的 `inheritMemory`），这棵树跟着重挂，
+   * 改名框得在新标签那棵树上接着开着；这几格是**挪**过去的（原来那个标签里清掉），不是抄一份——不然切回原来那一章，框又冒出来。
    */
-  const [renamingChapterId, setRenamingChapterId] = useState<string | null>(null);
+  const [renamingChapterId, setRenamingChapterId] = useRemembered<string | null>("write:renaming", null);
   // ~~「和下一章合并」那一套（`mergeAsk` 确认框、`mergeBusy`、`mergeNote`，EXP-BATCH10 单 29）~~：作者 11-12 取消，合并挪到正文工具条（不再确认）。
-  const [chapterDraft, setChapterDraft] = useState("");
+  const [chapterDraft, setChapterDraft] = useRemembered("write:chapter-draft", "");
   const chapterNameRef = useRef<HTMLInputElement>(null);
   const treeRef = useRef<HTMLDivElement | null>(null);
 
@@ -1143,7 +1146,9 @@ function StructureTree({
    * `+` 的那一处直接递给 `onChapterCreate` 的~~（2026-10-05 撤了，建完改名在左栏那一行上，
    * `createUnnamedChapterIn`）。这里仍然只管滚动。
    */
-  const [justCreated, setJustCreated] = useState<{ id: string } | null>(null);
+  // 记在标签记忆里、换标签挪过去，同上面的 `renamingChapterId`：新标签那棵树挂上时也滚过去。滚完下一拍把这一格清掉（下面那个 effect），切回来不再滚一次。
+  const [justCreated, setJustCreated] = useRemembered<{ id: string } | null>("write:just-created", null);
+  const writeTreeMemory = usePageMemoryWrite();
   /** 「+ 新增卷」那个小窗开着没有。 */
   const [creatingVolume, setCreatingVolume] = useState(false);
   /**
@@ -1209,7 +1214,10 @@ function StructureTree({
     const treeRect = tree.getBoundingClientRect();
     const top = rect.top - treeRect.top + tree.scrollTop;
     tree.scrollTop = Math.max(0, top - (treeRect.height - rect.height) / 2);
-  }, [justCreated]);
+    // 不在这一拍清：同一拍里标签层（外层的 effect，比这里晚跑）还要把它挪给新开的那个标签。
+    const timer = window.setTimeout(() => writeTreeMemory("write:just-created", null), 0);
+    return () => window.clearTimeout(timer);
+  }, [justCreated, writeTreeMemory]);
 
   /**
    * 进章名编辑那一下：光标落进框里、整串选中，直接敲字就替换（同节拍那一行，见下面 `editingBeatId` 那个 effect）。
