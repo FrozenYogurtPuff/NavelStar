@@ -2376,13 +2376,19 @@ function ChapterPlanNodes({ chapterId }: { chapterId: string }) {
 function CurrentStoryTimePicker({
   time,
   derived,
+  rowLayout,
 }: {
   time: StoryTime;
   derived: StoryTime;
+  /**
+   * 抬头是不是「三样排成一行」那种排法（这一页贴着窗口右边那一格：换过位置，或标签页里在右组，`usePageOnRight`）：是就让 ↺ 跟在后面占位。由抬头递进来，和它排成
+   * 一行那一下读同一个数。~~自己读 `usePanesSwapped()`~~——标签页里那个开关恒为 false，右组那一页抬头排成了一行、↺ 还按绝对定位伸出去，压在「本章总览」上
+   * （CONTROL 整门槛 @2b31407，e2e header-three-lines「换位置那种排法」）。
+   */
+  rowLayout: boolean;
 }) {
   const session = useSession();
   const openPicker = usePicker();
-  const panesSwapped = usePanesSwapped();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const overridden = session.timeOverride !== null;
@@ -2450,7 +2456,7 @@ function CurrentStoryTimePicker({
             title="重置为默认时点"
             onClick={() => session.setTimeOverride(null)}
             className={`grid h-[26px] w-[22px] shrink-0 place-items-center rounded-md text-[15px] text-[#927044] transition hover:bg-[#f2ede5] ${
-              panesSwapped ? "ml-0.5" : "absolute left-full top-1/2 ml-0.5 -translate-y-1/2"
+              rowLayout ? "ml-0.5" : "absolute left-full top-1/2 ml-0.5 -translate-y-1/2"
             }`}
           >
             ↺
@@ -8293,7 +8299,7 @@ export function WriteSurface() {
               className={pageOnRight ? "flex flex-wrap items-center gap-x-1 gap-y-1" : "flex min-w-0 flex-1 flex-col items-end gap-1.5"}
             >
               <ChapterPlanNodes chapterId={chapter.id} />
-              <CurrentStoryTimePicker time={time} derived={derived} />
+              <CurrentStoryTimePicker time={time} derived={derived} rowLayout={pageOnRight} />
               {/*
                 第三行：本章总览（作者 11-14 批，`ChapterOverview.tsx`；11-15 从字数旁边挪到这里，前面一个小图标、末尾一颗「›」，同上面两行的箭头一样大、一样淡）。
                 预览提议时不给——那时这一列要给作者看的是提议改完的正文。
