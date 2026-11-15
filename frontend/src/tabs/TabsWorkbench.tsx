@@ -169,7 +169,15 @@ function TabBar({ side }: { side: GroupSide }) {
     else if (box.right > frame.right) list.scrollLeft += box.right - frame.right;
   }, [group.active]);
   return (
-    <div data-tab-bar={side} className="relative flex h-9 shrink-0 items-stretch border-b border-[#e4ddd5] bg-[#f3eee8]">
+    /*
+      两组中间那颗互换钮（24 宽、骑在分隔线上）左右各伸出 12：两组都展开时，标签栏靠里那一边各让出 12，钮不压着「⌄」和右组第一个标签（截图 1、6 看到压着）。
+    */
+    <div
+      data-tab-bar={side}
+      className={`relative flex h-9 shrink-0 items-stretch border-b border-[#e4ddd5] bg-[#f3eee8] ${
+        api.state.left.minimized || api.state.right.minimized ? "" : side === "left" ? "pr-3" : "pl-3"
+      }`}
+    >
       {side === "left" && minimize}
       <div ref={listRef} role="tablist" aria-label={`${GROUP_LABEL[side]}的标签`} className="flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none]">
         {group.tabs.map((tab) => (
@@ -316,7 +324,8 @@ function TabChip({ tab, side, active, onMenu }: { tab: Tab; side: GroupSide; act
           api.activate(side, tab.id);
         }
       }}
-      className={`group/tab relative flex min-w-[72px] max-w-[200px] shrink cursor-pointer items-center gap-1.5 border-r border-[#e4ddd5] pl-2.5 pr-1 text-[12.5px] outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#c59a62] ${
+      // 最窄 112（~~72~~：开到 8 个章名就只剩一个字，截图 1）：章号 + 三个字的章名 + ×；再多就横着滚（单子第 2 节「先变窄到一个最窄宽度，再多横着滚」）。
+      className={`group/tab relative flex min-w-[112px] max-w-[200px] shrink cursor-pointer items-center gap-1.5 border-r border-[#e4ddd5] pl-2.5 pr-1 text-[12.5px] outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#c59a62] ${
         active ? "bg-[#fffdf9] text-[#38332e]" : "text-[#7d7268] hover:bg-[#f9f5ef]"
       }`}
     >

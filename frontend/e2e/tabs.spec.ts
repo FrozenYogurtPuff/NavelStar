@@ -194,7 +194,8 @@ test("开 20 个标签：变窄到最窄再横着滚、当前那个在视野里�
 
   const list = group(page, "left").getByRole("tablist");
   const widths = await chips.evaluateAll((all) => all.map((one) => one.getBoundingClientRect().width));
-  expect(Math.max(...widths), `标签宽：${widths.join(" / ")}`).toBeLessThanOrEqual(73);
+  // 都缩到了最窄（112）。
+  expect(Math.max(...widths), `标签宽：${widths.join(" / ")}`).toBeLessThanOrEqual(113);
   expect(await list.evaluate((el) => el.scrollWidth > el.clientWidth + 10)).toBe(true);
   const activeInView = () =>
     list.evaluate((el) => {
