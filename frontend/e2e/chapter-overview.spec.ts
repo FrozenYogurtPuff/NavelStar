@@ -170,12 +170,6 @@ test("从总览回正文：光标和滚动位置都还在", async ({ page }) => 
   await page.keyboard.press("End");
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowLeft");
-  // 再滚到中间一处（不在顶、不在底）：滚到底那种毛病在底上看不出来。
-  await page.evaluate(() => {
-    let scroller = document.querySelector<HTMLElement>('[contenteditable="true"]')?.parentElement ?? null;
-    while (scroller !== null && getComputedStyle(scroller).overflowY !== "auto") scroller = scroller.parentElement;
-    if (scroller !== null) scroller.scrollTop = Math.round((scroller.scrollHeight - scroller.clientHeight) / 3);
-  });
   const read = () =>
     page.evaluate(() => {
       const box = document.querySelector<HTMLElement>('[contenteditable="true"]');
@@ -190,16 +184,33 @@ test("从总览回正文：光标和滚动位置都还在", async ({ page }) => 
         offset: picked?.anchorOffset ?? -1,
       };
     });
-  // ~~点完马上读~~：点字那一下浏览器还在把那一处滚进视野，读到的是半路上的数（第一版就是这样红的，探针量过开 / 收总览那几下一格都没动）。等连着两次读到一样的再记。
-  let before = await read();
-  await expect
-    .poll(async () => {
-      const now = await read();
-      const settled = JSON.stringify(now) === JSON.stringify(before);
-      before = now;
-      return settled;
-    })
-    .toBe(true);
+  /*
+    等滚稳：隔 500ms 连着两次读到一样的才算。~~隔 100ms 读两次~~：点字、按键之后正文还会再自己滚一下（几百毫秒内滚到底，和总览无关——探针从中间一处开 / 收总览，
+    scrollTop 一格没动），读早了，那一下就落在开 / 收总览之后，看着像总览把它滚到了底。
+  */
+  const settle = async () => {
+    let last = await read();
+    await expect
+      .poll(
+        async () => {
+          const now = await read();
+          const same = JSON.stringify(now) === JSON.stringify(last);
+          last = now;
+          return same;
+        },
+        { intervals: [500] },
+      )
+      .toBe(true);
+    return last;
+  };
+  await settle();
+  // 再滚到中间一处（不在顶、不在底）：滚到底那种毛病在底上看不出来。
+  await page.evaluate(() => {
+    let scroller = document.querySelector<HTMLElement>('[contenteditable="true"]')?.parentElement ?? null;
+    while (scroller !== null && getComputedStyle(scroller).overflowY !== "auto") scroller = scroller.parentElement;
+    if (scroller !== null) scroller.scrollTop = Math.round((scroller.scrollHeight - scroller.clientHeight) / 3);
+  });
+  const before = await settle();
   expect(before.max).toBeGreaterThan(0);
   expect(before.top).toBeGreaterThan(0);
   expect(before.top).toBeLessThan(before.max - 10);
@@ -211,5 +222,6 @@ test("从总览回正文：光标和滚动位置都还在", async ({ page }) => 
   await openOverview(page);
   await overview(page).getByRole("button", { name: "返回正文", exact: true }).click();
   await expect(overview(page)).toHaveCount(0);
-  await expect.poll(read).toEqual(before);
+  // 滚稳了再比（收起之后要是晚一拍才滚走，马上读会碰巧相等）。
+  expect(await settle()).toEqual(before);
 });
