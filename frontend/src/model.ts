@@ -890,16 +890,43 @@ export function timeAt(
   );
 }
 
+/** 一处对应正文碰没碰到这一章（这一章在书里占的那一段槽位）：整章、只到某个节拍、跨几章的一段都算。`planNodesForChapter`、`chapterTextRefs` 共用这一条。 */
+function refTouchesChapter(work: Work, ref: NarrativeSpan, span: readonly [number, number]): boolean {
+  const range = spanRange(work, ref);
+  return range !== null && range[0] <= span[1] && range[1] >= span[0];
+}
+
 /** Every node with a 对应正文 touching this chapter. */
 export function planNodesForChapter(work: Work, chapterId: string): PlanNode[] {
   const span = narrativeOrder(work).chapterSpan.get(chapterId);
   if (!span) return [];
-  return work.nodes.filter((node) =>
-    node.textRefs.some((ref) => {
-      const range = spanRange(work, ref);
-      return range !== null && range[0] <= span[1] && range[1] >= span[0];
-    }),
-  );
+  return work.nodes.filter((node) => node.textRefs.some((ref) => refTouchesChapter(work, ref, span)));
+}
+
+/** 这个节点自己写的对应正文里，碰到这一章的那几处（本章总览「怎么对应的」那一截）。口径同 `planNodesForChapter`。 */
+export function chapterTextRefs(work: Work, node: PlanNode, chapterId: string): TextRef[] {
+  const span = narrativeOrder(work).chapterSpan.get(chapterId);
+  if (!span) return [];
+  return node.textRefs.filter((ref) => refTouchesChapter(work, ref, span));
+}
+
+/**
+ * 一处对应正文对这一章来说是怎么对应的（本章总览「故事计划 · 这一章写的是」每行后面那一截，单子 order-chapter-overview）：
+ * - 两头都在这一章：有一头是整章就是「整章」；两头是同一个节拍「节拍「未拆的信」」；两个节拍「节拍「雨停」–「南市火光」」。
+ * - 跨章：「第 3–4 章」（按书里的先后，号同 `chapterHeading`），哪一头落在节拍上不细说。
+ */
+export function chapterRefHow(work: Work, ref: NarrativeSpan, chapterId: string): string {
+  if (ref.from.chapterId === chapterId && ref.to.chapterId === chapterId) {
+    if (!ref.from.beatId || !ref.to.beatId) return "整章";
+    const beats = work.chapters.find((chapter) => chapter.id === chapterId)?.beats ?? [];
+    const title = (beatId: string) => beats.find((beat) => beat.id === beatId)?.title ?? "";
+    return ref.from.beatId === ref.to.beatId
+      ? `节拍「${title(ref.from.beatId)}」`
+      : `节拍「${title(ref.from.beatId)}」–「${title(ref.to.beatId)}」`;
+  }
+  const order = narrativeOrder(work).chapterOrder;
+  const [first, last] = [ref.from.chapterId, ref.to.chapterId].sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+  return `第 ${chapterHeading(work, first).number}–${chapterHeading(work, last).number} 章`;
 }
 
 /**
@@ -2576,6 +2603,25 @@ export function cardsAppearingAt(work: Work, timePointId: string): CardChange[] 
  */
 export function cardsEndingAt(work: Work, timePointId: string): CardChange[] {
   return cardsAt(work, timePointId, (entry) => entry.card.existsUntil === timePointId);
+}
+
+/**
+ * 一个时间点上的那三组：「此刻新出现 / 此刻改变 / 此刻退场的设定与关系」。时间轴页时间点详情、正文的本章总览（单子 order-chapter-overview：
+ * 「同一回事，直接用 `cardsAppearingAt` / `cardsChangingAt` / `cardsEndingAt`，不另写」）两处都从这里拿，同一份。
+ *
+ * The three queries each answer their own field, so a card that both comes into existence here and writes its first version here
+ * answers two of them. Both are true, but the author should not read the same row twice: coming or going is the larger fact, so 改变
+ * is what is left over. Nothing is lost — every row shows what the card says at this moment either way.
+ */
+export function cardChangesAt(
+  work: Work,
+  timePointId: string,
+): { appearing: CardChange[]; changing: CardChange[]; ending: CardChange[] } {
+  const appearing = cardsAppearingAt(work, timePointId);
+  const ending = cardsEndingAt(work, timePointId);
+  const alreadyShown = new Set([...appearing, ...ending].map((card) => `${card.kind}-${card.id}`));
+  const changing = cardsChangingAt(work, timePointId).filter((card) => !alreadyShown.has(`${card.kind}-${card.id}`));
+  return { appearing, changing, ending };
 }
 
 /** 「主线 · 2」 — which line a plan node is on, and where it sits. */

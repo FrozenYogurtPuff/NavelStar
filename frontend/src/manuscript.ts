@@ -387,6 +387,17 @@ export function manuscriptCharacterCount(
 }
 
 /**
+ * 一个节拍多少字：这一章这一份正文里它那一截（`range`），同 `manuscriptCharacterCount` 一把尺；还没落在正文里（没有范围）是 0。章节树上节拍那一行
+ * 报的数、本章总览「节拍」那一段的数都调它（单子 order-chapter-overview：~~范围长度~~——「南市火光」按范围长度是 137、树上是 133，两处要一个数）。
+ */
+export function beatCharacterCount(
+  text: string,
+  range: { start: number; end: number } | null | undefined,
+): number {
+  return range === null || range === undefined ? 0 : manuscriptCharacterCount(text, range.start, range.end);
+}
+
+/**
  * 界面上摆「N 字」的那几处悬停看到的那一句（作者 10-21 转来的使用意见第 10 条：「196 字」是怎么数的）。说的就是上面
  * `manuscriptCharacterCount` 的数法：`\s` 那一套空白（空格、全角空格、换行、制表……）去掉，别的每个字符算一个，标点也算。后端
  * `text_metrics.manuscript_character_count` 是同一套（照 ECMAScript 的 `\s` 一字不差）。

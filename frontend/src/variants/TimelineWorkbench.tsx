@@ -3,9 +3,7 @@ import { useRemembered, useRestorePageScroll } from "../pageMemory";
 import { deleteWithUndo } from "../history/deleteUndo";
 import { FOLDER_HISTORY, TIME_POINT_HISTORY, requestItemHistory } from "../history/itemHistoryRequest";
 import {
-  cardsAppearingAt,
-  cardsChangingAt,
-  cardsEndingAt,
+  cardChangesAt,
   planNodeNumberLabel,
   planNodesAtTime,
   timeNodeById,
@@ -22,6 +20,7 @@ import { liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveName, liveMa
 import { usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
 import { useTimeMoveGate } from "./TimeMoveHost";
+import { openCardAt } from "./openCardAt";
 import type { TimeNode, Work } from "../types";
 import { swapCellStyle, swapThroughStyle } from "./paneSwap";
 import { LeftRail, RAIL_SCROLL_END, useRailInListColumn } from "./LeftRail";
@@ -937,40 +936,11 @@ function TimelineDetail({
   );
   const isFolder = node.kind === "folder";
   const atThisTime = isFolder ? [] : planNodesAtTime(currentWork, node.id);
-  const appearing = isFolder ? [] : cardsAppearingAt(currentWork, node.id);
-  const ending = isFolder ? [] : cardsEndingAt(currentWork, node.id);
-  // The three queries each answer their own field, so a card that both comes
-  // into existence here and writes its first version here answers two of them.
-  // Both are true, but the author should not read the same row twice: coming
-  // or going is the larger fact, so 改变 is what is left over. Nothing is lost
-  // — every row shows what the card says at this moment either way.
-  const alreadyShown = new Set(
-    [...appearing, ...ending].map((card) => `${card.kind}-${card.id}`),
-  );
-  const changing = isFolder
-    ? []
-    : cardsChangingAt(currentWork, node.id).filter(
-        (card) => !alreadyShown.has(`${card.kind}-${card.id}`),
-      );
+  // 那三组（新出现 / 改变 / 退场，一张卡只进一组）挪进了 `model.ts` 的 `cardChangesAt`：正文的本章总览（单子 order-chapter-overview）也从那里拿，同一份。
+  const { appearing, changing, ending } = isFolder ? { appearing: [], changing: [], ending: [] } : cardChangesAt(currentWork, node.id);
 
-  /**
-   * 落到那张卡、那一刻：世界观页的「设定」那一栏，按卡的种类选「概念 / 关系」那一档，再选中它——同创作页上下文清单的
-   * `jumpToCard`（`VariantAWrite.tsx`）。~~关系卡只设时刻、切页~~：没设 `relationId` / `settingView`，点了落不到那张关系卡
-   * （fe 浮窗卡片化设计里顺带查出来的，作者 09-29 同意修）。~~设定卡只设 `conceptId`~~ 也是同一个洞，只是平常看不出来：作者
-   * 上次停在「资料」那一栏、或者「关系 / 此刻」那一档，主栏就不是这张设定卡。
-   */
-  const openCard = (card: CardChange) => {
-    session.setWorldPane("setting");
-    if (card.kind === "relation") {
-      session.setSettingView("relation");
-      session.setRelationId(card.id);
-    } else {
-      session.setSettingView("concept");
-      session.setConceptId(card.id);
-    }
-    session.setWorldTimeId(node.id);
-    session.setSurface("world");
-  };
+  /** 落到那张卡、那一刻（`openCardAt`：正文的本章总览点一行也走它，同一条去法；~~写在这里~~的那段说明跟着挪过去了）。 */
+  const openCard = (card: CardChange) => openCardAt(session, card, node.id);
 
   /**
    * 删之前那一个框，时间点和文件夹同一个（`timeDeleteConfirmText`，同一把尺 `timeDeleteAccount` 数的；采纳 AI 提的删也是这一个框，

@@ -8,6 +8,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -24,9 +25,10 @@ import { useDraftHistory } from "../draftHistory";
 import { plainText } from "../textChange";
 import { FindReplaceBar } from "../FindReplaceBar";
 import { ManuscriptToolbar } from "../ManuscriptToolbar";
-import { CHARACTER_COUNT_RULE, manuscriptCharacterCount, quotedText } from "../manuscript";
+import { beatCharacterCount, CHARACTER_COUNT_RULE, manuscriptCharacterCount, quotedText } from "../manuscript";
 import { MIN_VISIBLE_CENTER_WIDTH, usePanesSwapped } from "../appearance";
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
+import { ChapterOverview } from "./ChapterOverview";
 import { centerPaneStyle } from "./paneSwap";
 import { LeftRail, RAIL_SCROLL_END } from "./LeftRail";
 import { firstLiveMark, useLandOnReveal } from "../landing";
@@ -1796,15 +1798,8 @@ function StructureTree({
                       const titleDiff = beatMark?.of === "changed" ? beatMark.fields.find((one) => one.key === "title") : undefined;
                       const editing = editingBeatId === beat.id;
                       const color = beat.color;
-                      const range = beat.range;
-                      const characterCount =
-                        range === null || range === undefined
-                          ? 0
-                          : manuscriptCharacterCount(
-                              itemText,
-                              range.start,
-                              range.end,
-                            );
+                      // 本章总览「节拍」那一段报的也是这一个数（`beatCharacterCount`，同一个函数）。
+                      const characterCount = beatCharacterCount(itemText, beat.range);
                       return (
                         <div key={beat.id}>
                         <div
@@ -7366,6 +7361,16 @@ export function WriteSurface() {
   const [restoredText, setRestoredText] = useState<{ text: string; requestId: number } | null>(null);
   const revealCountRef = useRef(0);
   const writeColumnRef = useRef<HTMLElement>(null);
+  /*
+    本章总览（作者 11-14 批，单子 order-chapter-overview；`ChapterOverview.tsx`）：抬头「本章总览」点开，这一列盖上那一页，「返回正文」/ Esc 回去。
+    - 开着的是哪一章（`useRemembered`：切到别的页再切回来照旧开着，同「九页各记各的状态」）；换一章就收（列的是上一章的）。
+    - **正文不卸、不藏**：那一页盖在上面（`absolute inset-0`），底下这一列照旧挂着、排着版——滚到哪一点不动；整列 `inert`（点不到、Tab 不进、读屏跳过）。
+      光标：`inert` 会把焦点挪走，所以点开那一下把正文里的选区记下来，回来时把焦点和选区还回去（同 `centerSqueeze.ts` 挤小再拉回来那一套）；
+      点开时正文里没有光标，就把焦点还给「本章总览」那一颗。
+  */
+  const [overviewFor, setOverviewFor] = useRemembered<string | null>("write:overview", null);
+  const overviewHeld = useRef<{ range: Range | null; restore: boolean }>({ range: null, restore: false });
+  const overviewButtonRef = useRef<HTMLButtonElement>(null);
   const guardRef = centerGuard.ref;
   /** 正文那一列：键盘那一层要的 `writeColumnRef`，和挤小时糊上那一层（`centerGuard`）要的，是同一个节点。 */
   const writeColumn = useCallback(
@@ -7504,6 +7509,8 @@ export function WriteSurface() {
       if (column === null || focused === null || !column.contains(focused)) {
         return;
       }
+      // 本章总览盖着这一列（`ChapterOverview`，只读）：手在那一页上，⌘Z 撤的、⌘F 开的都不该是底下的正文。
+      if (column.querySelector("[data-chapter-overview]")?.contains(focused) === true) return;
       /*
         live 正画着 diff：这一列里此刻没有一样东西是作者的稿子，⌘Z 撤的、⌘F 找的都是
         提议改完的那一份。**判据只有 `session.liveLocked` 一个**（`liveMode.ts` 抬头写了
@@ -7748,6 +7755,54 @@ export function WriteSurface() {
   const initialBeatSelection =
     !session.liveLocked && selectedBeat !== null && initialBeatId === selectedBeat.id;
 
+  /** 本章总览开着（这一章的；`overviewFor` 头上那一段）。 */
+  const overviewOpen = overviewFor === chapter.id;
+  const openOverview = () => {
+    const column = writeColumnRef.current;
+    const picked = window.getSelection();
+    const range =
+      column !== null && picked !== null && picked.rangeCount > 0 && column.contains(picked.getRangeAt(0).startContainer)
+        ? picked.getRangeAt(0).cloneRange()
+        : null;
+    overviewHeld.current = { range, restore: false };
+    setOverviewFor(chapter.id);
+  };
+  const closeOverview = () => {
+    overviewHeld.current = { ...overviewHeld.current, restore: true };
+    setOverviewFor(null);
+  };
+  // 收起以后（`inert` 已经撤了）把焦点和选区还回去：选区还连在文档里就落回正文那一处，不然还给「本章总览」那一颗。
+  useLayoutEffect(() => {
+    if (overviewOpen || !overviewHeld.current.restore) return;
+    const { range } = overviewHeld.current;
+    overviewHeld.current = { range: null, restore: false };
+    const holder = range === null ? null : range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
+    const editor = holder?.closest<HTMLElement>('[contenteditable="true"]') ?? null;
+    if (range !== null && editor !== null && range.endContainer.isConnected && editor.contains(range.endContainer)) {
+      editor.focus({ preventScroll: true });
+      const picked = window.getSelection();
+      picked?.removeAllRanges();
+      picked?.addRange(range);
+      return;
+    }
+    overviewButtonRef.current?.focus({ preventScroll: true });
+  }, [overviewOpen]);
+  // 换一章就收；正文那一列要亮出来的事（预览提议、查找、调节拍范围、跳到正文某一处、live 落地）来了也收——不收的话那几样都被这一页盖着。
+  const overviewInterrupted =
+    previewing ||
+    finding ||
+    beatModeActive ||
+    session.manuscriptJump?.chapterId === chapter.id ||
+    session.writingTarget?.chapterId === chapter.id ||
+    session.formalLanding?.chapterId === chapter.id;
+  useEffect(() => {
+    if (overviewFor === null) return;
+    if (overviewFor !== chapter.id || overviewInterrupted) {
+      overviewHeld.current = { range: null, restore: false };
+      setOverviewFor(null);
+    }
+  }, [overviewFor, chapter.id, overviewInterrupted, setOverviewFor]);
+
   /**
    * 剪贴板里读到的字，落在光标那一处。有选区就把选区换掉，没选区就在光标处插进去
    * ——和作者按 ⌘V 得到的结果一样。
@@ -7989,6 +8044,11 @@ export function WriteSurface() {
         className={`relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#fffdf9] ${SQUEEZE_CLASS}`}
       >
         {/*
+          本章总览开着时底下这一列整个 `inert`（`overviewFor` 头上那一段）。这一层 `display: contents`，不占盒子、不动排版——里面那几样照旧是 `<main>`
+          这一列 flex 的直接一项。为了不把下面几百行整体挪一格缩进，里面照原来的缩进写。
+        */}
+        <div className="contents" inert={overviewOpen ? true : undefined} data-overview-under={overviewOpen ? "" : undefined}>
+        {/*
           后端写书时删掉的章 / 节拍上作者没存进去的字（采纳搬到后端 10.2，`HeldRemoved.tsx`）。摆在这一栏最上面、不挂在这一章的抬头里：删掉的那一章
           已经不在章树里了，光标落到了接在它后面那一章上；换到哪一章都在，点「知道了」才收。
         */}
@@ -8136,9 +8196,23 @@ export function WriteSurface() {
                   过的那把，一章报的数等于它各节拍报的数之和。
                 */}
                 {/* 悬停说字数怎么数（作者 10-21 转来的使用意见第 10 条：「196 字」是怎么数的）。 */}
-                <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[13px] tabular-nums text-[#9b9086]">
-                  {manuscriptCharacterCount(text, 0, text.length)} 字
-                </span>
+                <div className="flex shrink-0 items-baseline gap-2">
+                  <span title={CHARACTER_COUNT_RULE} className="text-[13px] tabular-nums text-[#9b9086]">
+                    {manuscriptCharacterCount(text, 0, text.length)} 字
+                  </span>
+                  {/* 字数旁边：本章总览（作者 11-14 批，`ChapterOverview.tsx`）。预览提议时不给——那时这一列要给作者看的是提议改完的正文。 */}
+                  {!previewing && (
+                    <button
+                      ref={overviewButtonRef}
+                      type="button"
+                      data-chapter-overview-open=""
+                      onClick={openOverview}
+                      className="rounded-md px-1.5 py-0.5 text-[13px] text-[#9a5a00] transition hover:bg-[#f3e8d6]"
+                    >
+                      本章总览
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
             {/* 换到右边那一格时这一块会折到下一行（见上面），竖着靠右排的话「自动保存」悬在故事时间右上角；改成一行横排。 */}
@@ -8582,6 +8656,8 @@ export function WriteSurface() {
          * （比如药丸涨到五行），回来的判据是把这个数重量一遍，而不是凭手感加。
          * LB 挪完底栏之后在真 chromium 里重量过，数写在 `CollabDock.tsx` 头上。
          */}
+        </div>
+        {overviewOpen && <ChapterOverview chapterId={chapter.id} text={text} onClose={closeOverview} />}
       </main>
       {/*
        * ~~挂点只递给侧边栏这一支~~——LB 起挂点由 `CollabDock` 给，三页一样；这一页不再包 `ComposerSlotProvider`。

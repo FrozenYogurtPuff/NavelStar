@@ -1,0 +1,197 @@
+import { mkdir } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { goTo, railItem } from "./lib/nav";
+import { startSampleWorld, type World } from "./lib/world";
+
+/**
+ * 本章总览（作者 11-14 批，单子 order-chapter-overview；`ChapterOverview.tsx`）：真后端、样书，不读 ./data。
+ *
+ * - 第 3 章「青绫纸」：291 字、3 个节拍（雨停 37 / 未拆的信 64 / 南市火光 133，和章树节拍那一行一个数）；时间点「青绫抵司」；故事线三个（主线 · 2 青绫私信 整章、
+ *   北衙旧案 · 1 北衙抄档旧事 节拍「未拆的信」、北衙旧案 · 2 核心诡计 · 青绫辨伪 第 3–4 章）；设定卡沈砚、青绫纸更新版本，程录事本章登场，沈砚 →怀疑→ 程录事
+ *   新关系——和时间轴页选「青绫抵司」时那三组一致；提到的设定北衙 ×3、沈砚 ×3、巡夜司 ×2、青绫纸 ×1。
+ * - 第 5 章「火班」（没设时间点）：时间点那一块写「本章还没设时间点」，没有「设定卡」那一段。
+ * - Tab 一遍：焦点只停在「返回正文」和那几行「跳过去」上，进不到底下的正文。
+ * - 点节点、点卡都跳到；从总览回正文，正文的光标和滚动位置都还在。
+ * 截图在 `.tmp/chapter-overview/`（1440 宽，`VITE_AGENTATION=off` 由 playwright 配置起的前端带）。
+ */
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SHOTS = resolve(HERE, "../../.tmp/chapter-overview");
+
+const test = base.extend<{ world: World }>({
+  world: async ({}, use) => {
+    const world = await startSampleWorld();
+    try {
+      await use(world);
+    } finally {
+      await world.dispose();
+    }
+  },
+  baseURL: async ({ world }, use) => {
+    await use(world.baseURL);
+  },
+});
+test.use({ viewport: { width: 1440, height: 900 } });
+
+const overview = (page: Page): Locator => page.getByRole("region", { name: "本章总览" });
+const group = (page: Page, name: string | RegExp): Locator => overview(page).getByRole("group", { name });
+
+async function openChapter(page: Page, title: string) {
+  await railItem(page, "正文").click();
+  await page.getByRole("complementary").first().getByText(title, { exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(title);
+}
+
+async function openOverview(page: Page) {
+  await page.locator("[data-chapter-overview-open]").click();
+  await expect(overview(page)).toBeVisible();
+}
+
+async function shoot(page: Page, name: string) {
+  await mkdir(SHOTS, { recursive: true });
+  await page.mouse.move(2, 2);
+  await page.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
+}
+
+test("第 3 章「青绫纸」：字数、节拍（同章树的数）、时间点、三个故事线节点、设定卡（同时间轴页那三组）、提到的设定", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.goto("/");
+  await openChapter(page, "青绫纸");
+  // 章树上这一章节拍那几行报的字数（那一颗「节拍「X」字数 N」），按树上的先后。
+  const treeCounts = await page
+    .locator('[data-chapter-block="c3"]')
+    .getByRole("button", { name: /^节拍「.+」字数 \d+$/ })
+    .evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")?.replace(/^.*字数 /, "") ?? ""));
+  await openOverview(page);
+  await expect(overview(page).getByRole("heading", { level: 1 })).toHaveText("青绫纸");
+
+  const tiles = overview(page).locator("[data-overview-tile]");
+  await expect(tiles).toHaveText([/^291\s*字3 个节拍$/, /^青绫抵司时间点$/, /^3对应的故事线节点$/, /^3设定卡在这一刻有变化$/, /^1关系在这一刻有变化$/]);
+
+  const beats = overview(page).locator("[data-overview-beat]");
+  await expect(beats).toHaveText(["雨停37 字", "未拆的信64 字", "南市火光133 字"]);
+  // 和章树节拍那一行一个数。
+  expect(treeCounts).toEqual(["37", "64", "133"]);
+
+  const nodes = group(page, "故事计划 · 这一章写的是").getByRole("button");
+  // 行尾那一枚 ↗ 在字里，按开头认。
+  await expect(nodes).toHaveText([/^主线 · 2青绫私信整章/, /^北衙旧案 · 1北衙抄档旧事节拍「未拆的信」/, /^北衙旧案 · 2核心诡计 · 青绫辨伪第 3–4 章/]);
+
+  const cards = group(page, "设定卡 · 在「青绫抵司」这一刻").getByRole("button");
+  const rows = await cards.evaluateAll((all) => all.map((one) => `${one.getAttribute("data-overview-label")}·${one.getAttribute("data-overview-tag")}`));
+  expect(rows).toEqual(["沈砚·更新版本", "青绫纸·更新版本", "程录事·本章登场", "沈砚 →怀疑→ 程录事·新关系"]);
+
+  await expect(group(page, "本章提到的设定").getByRole("listitem")).toHaveText(["北衙 ×3", "沈砚 ×3", "巡夜司 ×2", "青绫纸 ×1"]);
+  await shoot(page, "1-第3章总览.png");
+
+  // 和时间轴页选「青绫抵司」时那三组一致。
+  await goTo(page, "时间轴");
+  await page.locator('[data-row-id="t3"]').click();
+  const labels = (name: string) =>
+    page.getByRole("group", { name }).getByRole("button").evaluateAll((all) => all.map((one) => one.querySelector("span > span")?.textContent?.trim() ?? ""));
+  const appearing = await labels("此刻新出现的设定与关系");
+  const changing = await labels("此刻改变的设定与关系");
+  const ending = await labels("此刻退场的设定与关系");
+  const byTag = (tags: string[]) => rows.filter((row) => tags.includes(row.split("·")[1])).map((row) => row.split("·")[0]);
+  expect(byTag(["本章登场", "新关系"])).toEqual(appearing);
+  expect(byTag(["更新版本", "字段更新", "关系更新"])).toEqual(changing);
+  expect(byTag(["本章退场", "关系结束"])).toEqual(ending);
+  expect(appearing.length + changing.length).toBe(4);
+});
+
+test("第 5 章「火班」（没设时间点）：时间点那一块写「本章还没设时间点」，没有设定卡那一段；没有节点的那一段一行灰字", async ({ page }) => {
+  await page.goto("/");
+  await openChapter(page, "火班");
+  await openOverview(page);
+  await expect(overview(page).locator("[data-overview-tile]").nth(1)).toContainText("本章还没设时间点");
+  await expect(group(page, /^设定卡/)).toHaveCount(0);
+  await expect(group(page, "故事计划 · 这一章写的是")).toContainText("还没有故事线节点对应到这一章。");
+  await expect(group(page, "故事计划 · 这一章写的是").getByRole("button")).toHaveCount(0);
+  await shoot(page, "2-第5章总览.png");
+});
+
+test("整页只读：Tab 一遍，焦点只停在「返回正文」和那几行跳过去上，进不到底下的正文；Esc 回去", async ({ page }) => {
+  await page.goto("/");
+  await openChapter(page, "青绫纸");
+  await openOverview(page);
+  const stops: string[] = [];
+  for (let step = 0; step < 20; step += 1) {
+    await page.keyboard.press("Tab");
+    const where = await page.evaluate(() => {
+      const active = document.activeElement;
+      if (active === null) return "none";
+      if (active.closest("[data-overview-under]") !== null) return "under";
+      if (active.closest("[data-chapter-overview]") === null) return "outside";
+      if (active.hasAttribute("data-overview-node")) return "node";
+      if (active.hasAttribute("data-overview-card")) return "card";
+      return active.textContent?.trim() ?? active.tagName;
+    });
+    if (where === "outside" || where === "under") {
+      stops.push(where);
+      break;
+    }
+    stops.push(where);
+  }
+  expect(stops).toEqual(["返回正文", "node", "node", "node", "card", "card", "card", "card", "outside"]);
+  // 反过来也进不去：从这一页往前 Tab，跳过底下那一整列。
+  await overview(page).focus();
+  await page.keyboard.press("Shift+Tab");
+  expect(await page.evaluate(() => document.activeElement?.closest("[data-overview-under]") === null)).toBe(true);
+  await overview(page).focus();
+  await page.keyboard.press("Escape");
+  await expect(overview(page)).toHaveCount(0);
+});
+
+test("点节点去故事计划选中它；回正文那一页还开着，点卡去世界观那张卡、「此刻」停在青绫抵司", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.goto("/");
+  await openChapter(page, "青绫纸");
+  await openOverview(page);
+  await group(page, "故事计划 · 这一章写的是").getByRole("button").filter({ hasText: "核心诡计 · 青绫辨伪" }).click();
+  await expect(railItem(page, "故事线")).toHaveAttribute("aria-current", "page");
+  await expect(page.locator('[role="treeitem"][data-node-id="n8"]')).toHaveAttribute("aria-selected", "true");
+
+  await railItem(page, "正文").click();
+  await expect(overview(page)).toBeVisible();
+  await overview(page).locator('[data-overview-label="程录事"]').click();
+  const main = page.locator("[data-world-main]");
+  await expect(main.getByLabel("设定标题")).toHaveValue("程录事");
+  await expect(main.getByRole("group", { name: "版本轴" }).getByRole("button", { name: /^查看 青绫抵司/ })).toHaveAttribute("aria-current", "true");
+});
+
+test("从总览回正文：光标和滚动位置都还在", async ({ page }) => {
+  // 矮一点，让这一章（291 字）的正文滚得动。
+  await page.setViewportSize({ width: 1440, height: 560 });
+  await page.goto("/");
+  await openChapter(page, "青绫纸");
+  const editor = page.getByRole("textbox", { name: /正文/ }).first();
+  await editor.getByText("可火光已经亮了。", { exact: false }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  const read = () =>
+    page.evaluate(() => {
+      const box = document.querySelector<HTMLElement>('[contenteditable="true"]');
+      let scroller = box?.parentElement ?? null;
+      while (scroller !== null && getComputedStyle(scroller).overflowY !== "auto") scroller = scroller.parentElement;
+      const picked = window.getSelection();
+      return {
+        top: Math.round(scroller?.scrollTop ?? -1),
+        scrollable: scroller !== null && scroller.scrollHeight > scroller.clientHeight,
+        focused: document.activeElement === box,
+        node: picked?.anchorNode?.textContent ?? null,
+        offset: picked?.anchorOffset ?? -1,
+      };
+    });
+  const before = await read();
+  expect(before.scrollable).toBe(true);
+  expect(before.top).toBeGreaterThan(0);
+  expect(before.focused).toBe(true);
+  expect(before.node).toContain("可火光已经亮了");
+
+  await openOverview(page);
+  await overview(page).getByRole("button", { name: "返回正文", exact: true }).click();
+  await expect(overview(page)).toHaveCount(0);
+  await expect.poll(read).toEqual(before);
+});

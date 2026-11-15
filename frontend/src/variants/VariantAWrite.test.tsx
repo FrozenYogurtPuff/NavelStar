@@ -6978,3 +6978,92 @@ describe("章节抬头 · 这一章对应的故事线节点", () => {
     expect(box()).toBeNull();
   });
 });
+
+/*
+  本章总览（作者 11-14 批，单子 order-chapter-overview；`ChapterOverview.tsx`，数在 `chapterOverview.test.ts`）：字数旁边那一颗点开，中间那一栏盖上只读的一页，
+  「返回正文」/ Esc 回去；底下正文整列 `inert`。能按的只有「返回正文」和那几行「跳过去」。
+*/
+describe("本章总览（只读的一页）", () => {
+  const page = () => screen.queryByRole("region", { name: "本章总览" });
+  const openOverview = () => fireEvent.click(document.querySelector<HTMLButtonElement>("[data-chapter-overview-open]")!);
+
+  it("字数旁边那一颗点开：中间那一栏盖上总览、底下正文 inert；各段都在；「返回正文」和 Esc 都回去", () => {
+    openWrite();
+    const button = document.querySelector<HTMLButtonElement>("[data-chapter-overview-open]");
+    expect(button).toHaveTextContent("本章总览");
+    // 摆在字数旁边（同一格里，字数后面）。
+    expect(button!.previousElementSibling).toHaveTextContent(/^\d+ 字$/);
+    openOverview();
+    const shown = page();
+    expect(shown).not.toBeNull();
+    expect(document.querySelector("[data-overview-under]")).toHaveAttribute("inert");
+    expect(within(shown!).getByRole("heading", { level: 1 })).toHaveTextContent("青绫纸");
+    for (const title of ["节拍", "故事计划 · 这一章写的是", "设定卡 · 在「青绫抵司」这一刻", "本章提到的设定"]) {
+      expect(within(shown!).getByRole("group", { name: title })).toBeInTheDocument();
+    }
+    fireEvent.click(within(shown!).getByRole("button", { name: "返回正文" }));
+    expect(page()).toBeNull();
+    expect(document.querySelector("[data-overview-under]")).toBeNull();
+    openOverview();
+    fireEvent.keyDown(page()!, { key: "Escape" });
+    expect(page()).toBeNull();
+  });
+
+  it("整页只读：没有输入框、可编辑的格子；能按的只有「返回正文」和那几行跳过去（三个节点、四行设定卡）", () => {
+    openWrite();
+    openOverview();
+    const shown = page()!;
+    expect(shown.querySelectorAll("input, textarea, select, [contenteditable], a[href], [tabindex]:not([tabindex='-1'])")).toHaveLength(0);
+    const buttons = within(shown).getAllByRole("button");
+    expect(buttons.map((one) => one.getAttribute("data-overview-node") ?? one.getAttribute("data-overview-card") ?? one.textContent)).toEqual([
+      "返回正文",
+      "n2",
+      "n5",
+      "n8",
+      "concept:k1",
+      "concept:k3",
+      "concept:k5",
+      "relation:rel1",
+    ]);
+  });
+
+  it("点一行故事线节点：去故事计划、选中那个节点（同章节抬头那一枚）", () => {
+    const session = openWriteWithSession();
+    goToChapter("青绫纸");
+    openOverview();
+    fireEvent.click(page()!.querySelector<HTMLButtonElement>('[data-overview-node="n8"]')!);
+    expect([session().surface, session().lineId, session().nodeId]).toEqual(["plan", "l2", "n8"]);
+  });
+
+  it("点一行设定卡：去世界观那张卡，「此刻」停在这一章的时间点；关系那一行落到那条关系上", () => {
+    const session = openWriteWithSession();
+    goToChapter("青绫纸");
+    openOverview();
+    fireEvent.click(page()!.querySelector<HTMLButtonElement>('[data-overview-card="concept:k5"]')!);
+    expect([session().surface, session().worldPane, session().settingView, session().conceptId, session().worldTimeId]).toEqual(["world", "setting", "concept", "k5", "t3"]);
+    act(() => session().setSurface("write"));
+    openOverview();
+    fireEvent.click(page()!.querySelector<HTMLButtonElement>('[data-overview-card="relation:rel1"]')!);
+    expect([session().surface, session().settingView, session().relationId, session().worldTimeId]).toEqual(["world", "relation", "rel1", "t3"]);
+  });
+
+  it("没设时间点的章（火班）：时间点那一块写「本章还没设时间点」，没有设定卡那一段；空的段一行灰字，不摆 0", () => {
+    openWrite();
+    goToChapter("火班");
+    openOverview();
+    const shown = page()!;
+    expect(shown).toHaveTextContent("本章还没设时间点");
+    expect(within(shown).queryByRole("group", { name: /^设定卡/ })).toBeNull();
+    expect(within(within(shown).getByRole("group", { name: "故事计划 · 这一章写的是" })).getByText("还没有故事线节点对应到这一章。")).toBeInTheDocument();
+  });
+
+  it("换一章就收（列的是上一章的）；收起来以后焦点回到「本章总览」那一颗", () => {
+    openWrite();
+    openOverview();
+    fireEvent.click(within(page()!).getByRole("button", { name: "返回正文" }));
+    expect(document.activeElement).toBe(document.querySelector("[data-chapter-overview-open]"));
+    openOverview();
+    goToChapter("南市");
+    expect(page()).toBeNull();
+  });
+});
