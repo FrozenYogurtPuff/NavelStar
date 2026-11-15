@@ -2010,7 +2010,7 @@ function StructureTree({
                                 }}
                                 /*
                                   让位（作者 10-25，照章那一行「锁显出来时字数往左让一格」那种让法，见上面那一段）：平时右缘和章那一行的字数对齐；锁显出来
-                                  时让开锁（`mr-12`，同章那一行：锁在右边 32–52px）；指着这一行时让到删除那颗 × 左边（`mr-[68px]`：× 占右边 56–72px，字数右缘
+                                  时让开锁（`mr-12`，同章那一行：锁在右边 33–53px，字数右缘落在 54px）；指着这一行时让到删除那颗 × 左边（`mr-[68px]`：× 占右边 57–73px，字数右缘
                                   落在 74px）。~~`mr-6` / `mr-11`~~：那时锁在最右边那一格（4–24px）、× 在 28–44px——作者 11-15 要节拍行的锁和章行对齐（见锁那一段）。
                                 */
                                 className={`text-[12px] tabular-nums opacity-60 transition-[margin] group-hover/beat:mr-[68px] ${
@@ -2026,13 +2026,14 @@ function StructureTree({
                             锁定（作者 10-21）：落在上面那一格留出来的右边那一块里，不挤字数。没锁时指到这一行才显（`group/beat`）。~~同卷、章那两行，最右边那一格~~
                             ——作者 11-15「统一成× 🔒↗ 吧」：卷、章两行是 × 🔒 ↗，节拍这一行没有 ↗，就是 × 🔒（× 在锁左边）。~~锁照旧是最右边那一格~~——作者 11-15
                             （单子 order-chapter-header-three-lines · B，回「可以」）：**↗ 那一格空着**，锁照样落在「× 🔒 ↗」中间那一格，和章那一行的锁上下对齐成一列：
-                            章那一行那一摞贴在 `right-1`，↗ 24px + 间距 2px + 锁自己 `mx-0.5` 2px → 锁的右缘在 32px，这里 `right-8`；× 照章那一行在锁左边隔 4px（`right-14`，56px）。
+                            章那一行那一摞贴在 `right-1`，↗ 24px + 间距 2px + 锁自己 `mx-0.5` 2px → 锁的右缘在 32px，再加章那一行一直带着的 1px 边框（不选中时是透明的，`right-*` 从边框
+                            里面量）→ 这里 `right-[33px]`（~~`right-8`~~：差那 1px，e2e 量出来章 244 / 节拍 245）；× 照章那一行在锁左边隔 4px（`right-[57px]`）。
                             e2e row-icon-order 量同一棵树里章行、节拍行的锁 x 相同。
                           */}
                           {/*
                             删这一拍（作者 10-25：「侧边栏节拍hover上去显示删除按钮」）：样子照章那一行那颗 ×（同一个 `Glyph`、同尺寸、同颜色、同悬停红），
                             平时看不见，指到这一行（`group/beat`）或 Tab 停上去（`focus-visible`，自带白底，压在字数上也读得清，同 `OutlineJump`）才显。
-                            叠在锁左边：锁占右边 32–52px（↗ 那一格空着，见锁那一段），× 隔 4px（同章那一行 × 和锁的间距）占 56–72px；字数指着时让到它左边（见字数那一格）。
+                            叠在锁左边：锁占右边 33–53px（↗ 那一格空着，见锁那一段），× 隔 4px（同章那一行 × 和锁的间距）占 57–73px；字数指着时让到它左边（见字数那一格）。
                             ~~锁占右边 4–24px，× 占 28–44px~~（作者 11-15 锁对齐那一笔以前）。
 
                             - 改名那一阵（显示 ✓）不画：作者正在给它起名，旁边冒一颗删除是手滑的地方。
@@ -2057,7 +2058,7 @@ function StructureTree({
                                   return refused === undefined;
                                 });
                               }}
-                              className="absolute right-14 top-1/2 grid h-4 w-4 -translate-y-1/2 place-items-center rounded text-[13px] leading-none text-[#bdb1a5] opacity-0 transition hover:bg-white hover:text-[#a66060] focus-visible:bg-white focus-visible:opacity-100 group-hover/beat:opacity-100"
+                              className="absolute right-[57px] top-1/2 grid h-4 w-4 -translate-y-1/2 place-items-center rounded text-[13px] leading-none text-[#bdb1a5] opacity-0 transition hover:bg-white hover:text-[#a66060] focus-visible:bg-white focus-visible:opacity-100 group-hover/beat:opacity-100"
                             >
                               <Glyph name="close" />
                             </button>
@@ -2065,7 +2066,7 @@ function StructureTree({
                           <LockToggle
                             target={{ kind: "beat", id: beat.id }}
                             reveal="group-hover/beat:opacity-60"
-                            className="absolute right-8 top-1/2 -translate-y-1/2"
+                            className="absolute right-[33px] top-1/2 -translate-y-1/2"
                           />
                           {colorBeatId === beat.id && (
                             <div
