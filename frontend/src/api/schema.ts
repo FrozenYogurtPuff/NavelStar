@@ -3675,6 +3675,8 @@ export interface components {
             roundCount: number;
             /** Firstmessage */
             firstMessage: string | null;
+            /** Lastmessage */
+            lastMessage?: string | null;
         };
         /** AgentToolCall */
         AgentToolCall: {
