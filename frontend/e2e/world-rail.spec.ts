@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { modelProbeSettled } from "./lib/floatList";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { putCollabOn, railItem } from "./lib/nav";
 
 /**
  * 世界观页的左栏也能拖宽、和创作页 / 故事计划几页共用一个宽（作者 10-12：「故事计划几页的左栏能拖宽，并且和创作页共用同一个宽度：世界观的
@@ -108,16 +108,6 @@ async function railWidth(page: Page): Promise<number> {
 
 async function storedLeft(page: Page): Promise<number | undefined> {
   return page.evaluate((key) => JSON.parse(window.localStorage.getItem(key) ?? "{}").leftWidth, KEY);
-}
-
-/**
- * 换过位置：点两组中间那颗互换（作者 11-15 批的标签页，两组整组对换），协作到左组、页面到右组（刚操作的那一组跟着页面走，图标栏的点击开在右组）。
- * ~~存 `panesSwapped: true` 再刷新~~：那个开关退休了，只在这本书还没有标签记录时照它摆一次；刷新那一下标签记录当场写掉（49b1803），读回来的是记录、
- * 不换位置（CONTROL 整门槛 @71a6303 红在 266 那一条：协作还在右边）。
- */
-async function swapSides(page: Page) {
-  await page.locator("[data-tab-swap]").click();
-  await expect(page.locator('[data-tab-group="left"]').getByRole("tab", { name: "协作", exact: true })).toBeVisible();
 }
 
 async function setStored(page: Page, patch: Record<string, unknown>) {
@@ -277,7 +267,8 @@ test("换过位置：在世界观总览、单编各拖一次，宽度照样共�
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
-  await swapSides(page);
+  // 换过位置：协作到左组、页面到右组（刚操作的那一组跟着页面走，图标栏的点击开在右组）。见 `lib/nav.ts` 的 `putCollabOn`。
+  await putCollabOn(page, "left");
   await go(page, "世界观总览");
   expect(await railWidth(page)).toBe(240);
 
@@ -392,7 +383,7 @@ for (const swapped of [false, true]) {
     test.setTimeout(180_000);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(world.baseURL);
-    if (swapped) await swapSides(page);
+    if (swapped) await putCollabOn(page, "left");
     await go(page, "创作");
     await dragRailTo(page, 120);
     expect(await storedLeft(page)).toBe(180);

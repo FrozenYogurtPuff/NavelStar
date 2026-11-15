@@ -1,5 +1,5 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { railItem } from "./lib/nav";
+import { putCollabOn, railItem } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
@@ -9,7 +9,7 @@ import { startSampleWorld, type World } from "./lib/world";
  * - 第 1 章：三行都在、都没有边框、三颗箭头右边 x 相同；Tab 依次停在三行；Enter 打开、Esc 关；点外面关；第三行打开本章总览。
  * - 第 6 章（只有一个节点 n8；单子写的「第 2 章」样书里有三个）：点那一行出下拉、不直接跳。
  * - 时间点改过（本轮）：「本轮」小签和「重置为默认时点」在那一行（重置在前面），三颗箭头照旧在同一条竖线上。
- * - 整个正文页找不到「自动保存」这几个字，换过位置（`panesSwapped`）也一样。
+ * - 整个正文页找不到「自动保存」这几个字，换过位置（两组对换、正文到右组；~~`panesSwapped`~~，见 `lib/nav.ts` 的 `putCollabOn`）也一样。
  */
 const test = base.extend<{ world: World }>({
   world: async ({}, use) => {
@@ -26,7 +26,6 @@ const test = base.extend<{ world: World }>({
 });
 test.use({ viewport: { width: 1440, height: 900 } });
 
-const KEY = "navelstar.appearance.v1";
 const nodesLine = (page: Page): Locator => page.locator("[data-chapter-plan-more]");
 const timeLine = (page: Page): Locator => page.getByRole("button", { name: /^当前故事时间：/ });
 const overviewLine = (page: Page): Locator => page.locator("[data-chapter-overview-open]");
@@ -125,9 +124,9 @@ test("整个正文页找不到「自动保存」；换过位置也一样，三�
   await openChapter(page, "入司");
   await expect(timeLine(page)).toBeVisible();
   await expect(page.getByText("自动保存")).toHaveCount(0);
-  await page.evaluate((key) => window.localStorage.setItem(key, JSON.stringify({ panesSwapped: true })), KEY);
-  await page.reload();
-  await openChapter(page, "入司");
+  // 换过位置：正文那一页跟着它那一组到右组（~~存 panesSwapped 再刷新~~：读回来的是标签记录、不换位置，`putCollabOn` 头上）。
+  await putCollabOn(page, "left");
+  await expect(page.locator('[data-tab-group="right"]').getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await expect(nodesLine(page)).toBeVisible();
   await expect(timeLine(page)).toBeVisible();
   await expect(overviewLine(page)).toBeVisible();

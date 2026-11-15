@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { putCollabOn } from "./lib/nav";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 
 /**
@@ -38,7 +39,7 @@ test.afterAll(async () => {
 const tree = (page: Page) => page.getByRole("tree", { name: "故事线大纲" });
 
 /** 按这个窗口、这份摆法（写进程序设置）打开故事线。 */
-async function open(page: Page, height: number, patch: Record<string, unknown>) {
+async function open(page: Page, height: number, patch: Record<string, unknown>, collabOn: "left" | "right") {
   await page.setViewportSize({ width: 1440, height });
   await page.goto(world.baseURL);
   await page.evaluate(
@@ -46,6 +47,11 @@ async function open(page: Page, height: number, patch: Record<string, unknown>) 
     { key: KEY, patch },
   );
   await page.reload();
+  /*
+    协作在哪一组：点互换钮（`lib/nav.ts` 的 `putCollabOn`；同一个 worker 里几个窗口高度轮着开，标签记录会把上一回的换法带回来，已经在那一边就不点）。
+    ~~存 panesSwapped 再刷新~~：读回来的是标签记录、不换位置。
+  */
+  await putCollabOn(page, collabOn);
   await page.getByRole("button", { name: "故事线", exact: true }).click();
   await expect(tree(page).locator("[data-drag-handle]")).toHaveCount(8);
 }
@@ -110,9 +116,9 @@ async function cancel(page: Page) {
  * 按这份摆法打开故事线，窗口从高到矮挑第一个「树滚得动 100 以上」的高度（「不滚」要有得滚才有意思）。输入框不再给树垫底边（作者 11-14 · A），
  * 同一棵树在高窗口里可能整个摆得下，所以不写死一个高度。
  */
-async function openScrollable(page: Page, heights: readonly number[], patch: Record<string, unknown>) {
+async function openScrollable(page: Page, heights: readonly number[], patch: Record<string, unknown>, collabOn: "left" | "right" = "right") {
   for (const height of heights) {
-    await open(page, height, patch);
+    await open(page, height, patch, collabOn);
     if ((await tree(page).evaluate((el) => el.scrollHeight - el.clientHeight)) > 100) return;
   }
   throw new Error(`窗口矮到 ${heights.at(-1)} 树还滚不出 100：问不出贴边滚不滚`);
@@ -145,8 +151,12 @@ test("上下排没换位置、窗口矮（1440 宽、这一块 556）：输入�
   await edgeIsTheTreeBottom(page);
 });
 
-test("换过位置（右边那一格 860、左右排）：输入框跟着协作栏在中间、横着和树错开；贴边带就是树下沿往上 48", async ({ page }) => {
-  await openScrollable(page, [900, 760, 640, 560, 480], { panesSwapped: true, rightWidthSwapped: 860, storyOutlineShare: null });
+/*
+  ~~右边那一格 860~~（`rightWidthSwapped`：标签页里只管「两组都是页面」时右组那一页的宽，协作在一组里时页面那一组占剩下的）：换过位置是协作到左组（定宽）、
+  故事线到右组占剩下的，输入框跟着协作在左边。
+*/
+test("换过位置（协作在左组、故事线在右组）：输入框跟着协作栏在左边、横着和树错开；贴边带就是树下沿往上 48", async ({ page }) => {
+  await openScrollable(page, [900, 760, 640, 560, 480], { storyOutlineShare: null }, "left");
   await edgeIsTheTreeBottom(page);
 });
 

@@ -119,3 +119,17 @@ export async function openChapterInTree(page: Page, title: string): Promise<void
   await page.getByRole("complementary").first().getByText(title, { exact: true }).click();
   await expect(heading).toHaveText(title);
 }
+
+/**
+ * 换过位置 / 换回来（作者 11-15 批的标签页：两组整组对换，两组中间那颗常驻的互换钮 `[data-tab-swap]`）：协作那个标签落到 `side` 那一组。已经在那一边就不点
+ * （标签记录会把上一回的换法带回来，刷新、重开以后可能本来就换过了）。先等协作那个标签出来再看在哪一组：刚刷新那一拍还没画，数出来是 0 会多点一次。
+ *
+ * ~~存 `panesSwapped: true` 再刷新~~：那个开关退休了，只在这本书还没有标签记录时照它摆一次；开书那一下就有一笔标签记录、刷新前当场写掉（49b1803），
+ * 读回来的是记录、不换位置——CONTROL 整门槛 @71a6303 红在 world-rail，另外五份同因空对空绿（TABS-1-FIX / FIX2）。
+ */
+export async function putCollabOn(page: Page, side: "left" | "right"): Promise<void> {
+  await expect(page.getByRole("tab", { name: "协作", exact: true })).toBeVisible();
+  const there = page.locator(`[data-tab-group="${side}"]`).getByRole("tab", { name: "协作", exact: true });
+  if ((await there.count()) === 0) await page.locator("[data-tab-swap]").click();
+  await expect(there).toBeVisible();
+}

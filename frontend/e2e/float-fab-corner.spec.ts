@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { modelProbeSettled } from "./lib/floatList";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { putCollabOn, railItem } from "./lib/nav";
 
 /**
  * 布局两处，真浏览器里量：
@@ -185,9 +185,8 @@ test("浮窗那一项在图标栏左下角（浮窗 / 设置 / 更多）：每�
   }
   await page.getByRole("button", { name: "展开协作栏" }).click();
 
-  // 换过位置：图标栏不跟着换，这一项照旧在左下角。
-  await page.evaluate((key) => window.localStorage.setItem(key, JSON.stringify({ panesSwapped: true })), KEY);
-  await page.reload();
+  // 换过位置（协作到左组、页面到右组；~~存 panesSwapped 再刷新~~，见 `lib/nav.ts` 的 `putCollabOn`）：图标栏不跟着换，这一项照旧在左下角。
+  await putCollabOn(page, "left");
   await go(page, "创作");
   await modelProbeSettled(page);
   for (const view of VIEWS) {
@@ -272,11 +271,8 @@ test("故事计划几页的左栏和创作页共用一个宽：创作页拖到 3
   expect(await railWidth(page)).toBe(260);
 
   // —— 换过位置：在故事线拖一次（到 340），创作页、卷与章、时间轴都是 340。——
-  await page.evaluate((key) => {
-    const held = JSON.parse(window.localStorage.getItem(key) ?? "{}");
-    window.localStorage.setItem(key, JSON.stringify({ ...held, panesSwapped: true }));
-  }, KEY);
-  await page.reload();
+  // ~~存 panesSwapped 再刷新~~：读回来的是标签记录、不换位置（`putCollabOn` 头上）。点互换钮：协作到左组、页面到右组。
+  await putCollabOn(page, "left");
   await go(page, "故事线");
   expect(await railWidth(page)).toBe(260);
   await dragRailTo(page, 340);
@@ -288,13 +284,8 @@ test("故事计划几页的左栏和创作页共用一个宽：创作页拖到 3
 
   // —— 拖到 180（在创作页往左拖过头，停在 180）：各页放得下、不和右边那一格相交；时间轴画 220（~~300~~）、存的还是 180。——
   for (const swapped of [true, false]) {
-    if (!swapped) {
-      await page.evaluate((key) => {
-        const held = JSON.parse(window.localStorage.getItem(key) ?? "{}");
-        window.localStorage.setItem(key, JSON.stringify({ ...held, panesSwapped: false }));
-      }, KEY);
-      await page.reload();
-    }
+    // 换回来：再点一次互换，协作回到右组。
+    if (!swapped) await putCollabOn(page, "right");
     await go(page, "创作");
     await dragRailTo(page, 120);
     expect(await storedLeft(page), swapped ? "换过" : "没换").toBe(180);

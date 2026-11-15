@@ -29,7 +29,6 @@ import { railItem } from "./lib/nav";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/fe-diff-landing");
-const KEY = "navelstar.appearance.v1";
 
 const test = base.extend<{ world: World }>({
   world: async ({}, use) => {
@@ -275,9 +274,12 @@ test("换过位置（协作栏在中间、世界观在右边那一格）：参�
   await page.setViewportSize({ width: 1440, height: 900 });
   await writeLongMaterial(world);
   await proposeToolRounds(world, { threadId: "e2e-landing-swapped", chapterId: "c3", rounds: [[MATERIAL_EDIT]] });
-  await page.goto("/");
-  await page.evaluate((key) => window.localStorage.setItem(key, JSON.stringify({ panesSwapped: true })), KEY);
+  /*
+    换过位置：开那一轮以后点互换钮，协作到左组、页面到右组，再点卡上 ↗（`putCollabOn`）。~~开书前存 panesSwapped~~：没刷新那一下根本不读，`openRound` 自己
+    再开一次书时读回来的是标签记录、不换位置。
+  */
   const sidebar = await openRound(page);
+  await putCollabOn(page, "left");
   await card(sidebar, "material.edit").click();
   await expect(page.locator('[data-swap-cell="center"] [data-world-main]')).toBeVisible();
   await expect(materialMark(page)).toContainText("第31条");

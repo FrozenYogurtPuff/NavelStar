@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeTextRounds, startCarouselWorld, startReviseWorld, startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
-import { railItem, railLabelOf, settingsArea, settingsPage } from "./lib/nav";
+import { putCollabOn, railItem, railLabelOf, settingsArea, settingsPage } from "./lib/nav";
 
 /*
   live mode 的胶囊条（作者 2026-10-14 / 10-15）：
@@ -27,7 +27,6 @@ import { railItem, railLabelOf, settingsArea, settingsPage } from "./lib/nav";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/fe-capsule-to-top");
-const KEY = "navelstar.appearance.v1";
 
 function worldFixture(start: () => Promise<World>) {
   return base.extend<{ world: World }>({
@@ -88,16 +87,6 @@ async function openConversation(page: Page, pending = 3) {
   await expect(bar(page).locator("[data-live-pending]")).toHaveText(`待处理 ${pending} 条`, { timeout: 30_000 });
 }
 
-async function setStored(page: Page, patch: Record<string, unknown>) {
-  await page.evaluate(
-    ({ key, patch }) => {
-      const held = JSON.parse(window.localStorage.getItem(key) ?? "{}");
-      window.localStorage.setItem(key, JSON.stringify({ ...held, ...patch }));
-    },
-    { key: KEY, patch },
-  );
-  await page.reload();
-}
 
 /** 量一遍：胶囊条、右边那一格的尺子、顶栏那几样、胶囊里的按钮。 */
 async function measure(page: Page) {
@@ -302,7 +291,9 @@ test("拖右边栏、换位置：胶囊条的左右沿跟着右边那一格走�
   await shoot(page, "plan-5-dragged-wider.png");
 
   // 换位置（协作栏换到中间、主体到右边，默认半个窗口）：胶囊条铺满右边那一块主体那么宽。
-  await setStored(page, { panesSwapped: true });
+  // ~~存 panesSwapped 再刷新~~：读回来的是标签记录、不换位置（`lib/nav.ts` 的 `putCollabOn`）。照旧刷新一次（原来那一下），再点互换钮。
+  await page.reload();
+  await putCollabOn(page, "left");
   await expect(count(page)).toBeVisible({ timeout: 15_000 }).catch(() => undefined);
   for (const surface of ["故事计划", "创作", "世界观"] as const) {
     await goTo(page, surface);
@@ -492,7 +483,9 @@ test("宽度表：三页 × 没换 / 换过 × 1024 / 1280 / 1440 / 1920 / 600�
       // 刷新之前回到 1440（上一圈停在 600，那一档换过位置时中间那一格挤小糊上、点不动）；刷新以后 live 不在了（退出只管这一次打开），对话
       // 从历史里再开一次、胶囊条上「进入」。
       await page.setViewportSize({ width: 1440, height: 900 });
-      await setStored(page, { panesSwapped: true });
+      // ~~存 panesSwapped 再刷新~~（读回来的是标签记录、不换位置）：照旧刷新（live 只管这一次打开，下面重新进），再点互换钮。
+      await page.reload();
+      await putCollabOn(page, "left");
       await openConversation(page);
       await bar(page).getByRole("button", { name: "进入 live mode" }).click();
       await expect(count(page)).toHaveText("1/3");
