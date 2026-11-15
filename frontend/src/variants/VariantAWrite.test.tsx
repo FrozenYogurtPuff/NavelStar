@@ -1233,8 +1233,12 @@ describe("本章历史 · 正文按钮条那一颗进历史页单项 · 这一�
     await waitFor(() => expect(selectedItem()).toBe("chapter:c3"));
 
     cleanup();
+    /*
+      换的是**另一本书**（包名不同）。~~同一份 `work` 再挂一次~~：作者 11-15 批的标签页起同一本书重开照它的标签记录摆回去（单子第 1 节「重新打开这本书」），刚才开着的
+      「历史 · 3 青绫纸」那个标签就是该摆回来的；这一条问的是那一笔跳转请求不跟到别的书上。
+    */
     render(
-      <SessionProvider work={work} initialSurface="write">
+      <SessionProvider work={{ ...work, packageName: "另一本.navelstar" }} initialSurface="write">
         <VariantA />
       </SessionProvider>,
     );
