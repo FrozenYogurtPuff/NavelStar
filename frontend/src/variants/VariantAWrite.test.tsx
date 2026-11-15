@@ -7068,3 +7068,90 @@ describe("本章总览（只读的一页）", () => {
     expect(page()).toBeNull();
   });
 });
+
+/*
+  输入框里打 @ 引用设定卡、章节、节点（作者 11-14 批，单子 order-collab-layout-abcf · F；`atMention.ts`、`Composer`、`MentionMenu`）：选中 = 在上下文清单里手动加了它
+  （同一个 `ContextAddition`、同一条 `addContextEntry`），框里那截「@…」收掉，上面那排多一枚它的名字带 ×；Esc 关、字留着；输入法拼字时不弹、不接键。
+*/
+describe("输入框里打 @ 引用（F）", () => {
+  const box = () => screen.getByLabelText("对这一章说点什么") as HTMLTextAreaElement;
+  const menu = () => screen.queryByRole("listbox", { name: "引用到上下文" });
+  const type = (value: string) => fireEvent.change(box(), { target: { value } });
+  const pinnedChip = (id: string) => document.querySelector<HTMLElement>(`[data-context-pinned="${id}"]`);
+
+  it("打「@北」弹选单、北衙在最前；回车选中：清单里手动加了这张卡、框里那截 @ 收掉、上面那排多一枚「北衙 ×」，点 × 移除", () => {
+    const session = openWriteWithSession();
+    type("看看@北");
+    expect(menu()).not.toBeNull();
+    expect(within(menu()!).getAllByRole("option")[0]).toHaveTextContent("北衙");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(menu()).toBeNull();
+    expect(box().value).toBe("看看");
+    expect(session().contextAdditions).toContainEqual({ id: "card:k4", section: "setting" });
+    expect(pinnedChip("card:k4")).toHaveTextContent("北衙");
+    fireEvent.click(within(pinnedChip("card:k4")!).getByRole("button", { name: "从上下文移除「北衙」" }));
+    expect(session().contextAdditions).toEqual([]);
+    expect(pinnedChip("card:k4")).toBeNull();
+  });
+
+  it("↓ 挪到下一行再回车选它；鼠标点一行也是选；已经加过的那一行写「已添加」、挑不动", () => {
+    const session = openWriteWithSession();
+    type("@青绫");
+    const options = () => within(menu()!).getAllByRole("option");
+    const second = options()[1].getAttribute("data-mention-option");
+    fireEvent.keyDown(box(), { key: "ArrowDown" });
+    expect(options()[1]).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(session().contextAdditions).toHaveLength(1);
+    type("@青绫");
+    const taken = options().find((one) => one.getAttribute("data-mention-option") === second)!;
+    expect(taken).toHaveAttribute("aria-disabled", "true");
+    expect(taken).toHaveTextContent("已添加");
+    fireEvent.click(taken);
+    expect(session().contextAdditions).toHaveLength(1);
+    fireEvent.click(options().find((one) => one.getAttribute("aria-disabled") !== "true")!);
+    expect(session().contextAdditions).toHaveLength(2);
+  });
+
+  it("Esc 关选单，框里的字原样留着；接着打也不再弹，再打一个 @ 才弹", () => {
+    openWriteWithSession();
+    type("@北");
+    fireEvent.keyDown(box(), { key: "Escape" });
+    expect(menu()).toBeNull();
+    expect(box().value).toBe("@北");
+    type("@北衙");
+    expect(menu()).toBeNull();
+    type("@北衙 @青");
+    expect(menu()).not.toBeNull();
+  });
+
+  it("输入法拼字时不弹、不接键：拼音那一段没有选单，选字那一下回车不选、不发、字不动；拼完才按拼出来的字搜", () => {
+    const session = openWriteWithSession();
+    fireEvent.compositionStart(box());
+    type("@bei");
+    expect(menu()).toBeNull();
+    fireEvent.keyDown(box(), { key: "Enter", isComposing: true });
+    expect(box().value).toBe("@bei");
+    expect(session().contextAdditions).toEqual([]);
+    type("@北衙");
+    fireEvent.compositionEnd(box());
+    expect(menu()).not.toBeNull();
+    expect(within(menu()!).getAllByRole("option")[0]).toHaveTextContent("北衙");
+  });
+
+  it("@ 一个清单里本来没有的节点（当众揭穿）：发出去那一轮的上下文里有它；移除后下一轮没有", async () => {
+    const calls = openWriteWithAgent();
+    expect(await sentContextText(calls)).not.toContain("放在结案前夜之后");
+    type("@当众");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(pinnedChip("plan:n6")).not.toBeNull();
+    expect(await sentContextText(calls)).toContain("放在结案前夜之后");
+    fireEvent.click(within(pinnedChip("plan:n6")!).getByRole("button", { name: /^从上下文移除/ }));
+    expect(await sentContextText(calls)).not.toContain("放在结案前夜之后");
+  });
+
+  it("框里的提示后面接一句 @ 的用法", () => {
+    openWriteWithSession();
+    expect(box()).toHaveAttribute("placeholder", "对这一章说点什么，输入 @ 引用设定或章节…");
+  });
+});

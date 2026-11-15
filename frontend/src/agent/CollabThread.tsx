@@ -32,6 +32,8 @@ import { chosenAgent, useAgentWrites, useModelSettings } from "../settings/store
 import type { SettingsLanding } from "../settings/panel";
 import { Glyph } from "../ui";
 import { imeComposing } from "../ime";
+import { MENTION_HINT, mentionCandidates, mentionQuery, withoutMention, type MentionCandidate } from "../atMention";
+import { MentionMenu } from "./MentionMenu";
 import {
   CollabRound,
   revealProposedItem,
@@ -3088,6 +3090,48 @@ function Composer({
   autoActive?: boolean;
 }) {
   const [text, onTextChange] = useChatDraft(draftBook, draftSlot);
+  /*
+    输入框里打 @ 引用设定卡、章节、节点（作者 11-14 批，单子 order-collab-layout-abcf · F；搜、进清单的口径在 `atMention.ts`）：光标前面正打着「@…」就弹选单
+    （`MentionMenu`）。选中 = 在上下文清单里手动加了它（`session.addContextEntry`，同「＋ 添加」那一路），框里那一截「@…」收掉。
+    - **输入法拼字那一段不认**（`composing`）：拼音字母、选字那一下的回车 / 方向键都是输入法的，选单不弹、不接键、不改框里的字；拼完（`compositionend`）再认。
+    - Esc 关的是这一个 @（`mentionShut` 记它的位置），框里的字原样留着；再打一个 @ 才再弹。
+  */
+  const mentionSession = useOptionalSession();
+  const [composing, setComposing] = useState(false);
+  const [caret, setCaret] = useState<number | null>(null);
+  const [mentionShut, setMentionShut] = useState<number | null>(null);
+  const [mentionActive, setMentionActive] = useState(0);
+  const mention = mentionSession === null || composing || caret === null ? null : mentionQuery(text, caret);
+  const mentionOpen = mention !== null && mention.start !== mentionShut && !autoActive && !waiting;
+  const mentionWork = mentionSession?.planWork;
+  const mentionNow = mentionSession?.nowTimeId ?? null;
+  const mentionText = mentionOpen ? mention.query : null;
+  const mentionList = useMemo(
+    () => (mentionText === null || mentionWork === undefined ? [] : mentionCandidates(mentionWork, mentionNow, mentionText)),
+    [mentionText, mentionWork, mentionNow],
+  );
+  const mentionAdditions = mentionSession?.contextAdditions;
+  const mentionAdded = useMemo(() => new Set((mentionAdditions ?? []).map((one) => one.id)), [mentionAdditions]);
+  // 换了搜的字：亮第一行。
+  useEffect(() => setMentionActive(0), [mentionText]);
+  /** 选完要把光标摆回「@」原来那一格（框的字从外面换了，浏览器会把光标丢到末尾）。 */
+  const pendingCaret = useRef<number | null>(null);
+  const pickMention = (candidate: MentionCandidate) => {
+    if (mentionSession === null || mention === null || caret === null) return;
+    if (mentionAdded.has(candidate.addition.id)) return;
+    mentionSession.addContextEntry(candidate.addition, candidate.seed);
+    const next = withoutMention(text, mention.start, caret);
+    pendingCaret.current = next.caret;
+    setCaret(next.caret);
+    onTextChange(next.text);
+  };
+  useLayoutEffect(() => {
+    const at = pendingCaret.current;
+    const node = boxRef.current;
+    if (at === null || node === null) return;
+    pendingCaret.current = null;
+    node.setSelectionRange(at, at);
+  }, [text]);
   /**
    * 这一下送不送得出去。**只此一条**：发送按钮的 `disabled` 和 Enter 读的是同一个
    * 它。两处各写一份迟早会分家——按钮灰着、Enter 还能发，或者反过来。
@@ -3160,12 +3204,48 @@ function Composer({
         ref={boxRef}
         aria-label={label}
         value={text}
-        onChange={(event) => onTextChange(event.target.value)}
+        onChange={(event) => {
+          onTextChange(event.target.value);
+          setCaret(event.target.selectionStart);
+        }}
+        // @ 选单认光标在哪（`mention`）：点、挪光标、选字都会动它。
+        onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
+        onCompositionStart={() => setComposing(true)}
+        onCompositionEnd={(event) => {
+          setComposing(false);
+          setCaret(event.currentTarget.selectionStart);
+        }}
+        aria-activedescendant={mentionOpen && mentionList[mentionActive] !== undefined ? `mention-${mentionList[mentionActive].key}` : undefined}
         readOnly={waiting}
         // 自动模式跑着：框灰掉、点不进去，悬停说怎么停（作者 10-21「运行期间用户不能干预」）。
         disabled={autoActive}
         title={autoActive ? AUTO_RUNNING_TITLE : undefined}
         onKeyDown={(event) => {
+          /*
+            @ 选单开着：↑↓ 挪、回车 / Tab 选、Esc 关（字留着）。**输入法拼字那一下一律不接**（同下面发送那一支）：选字的回车、翻候选的方向键是输入法的。
+            一个都没搜到时回车照旧是发送。
+          */
+          if (mention !== null && mentionOpen && !imeComposing(event)) {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              setMentionShut(mention.start);
+              return;
+            }
+            if (mentionList.length > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+              event.preventDefault();
+              const step = event.key === "ArrowDown" ? 1 : -1;
+              setMentionActive((held) => (held + step + mentionList.length) % mentionList.length);
+              return;
+            }
+            const picked = mentionList[mentionActive];
+            if (picked !== undefined && ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab")) {
+              // 亮着的那一行已经加过：这一下什么都不做（不发送——框里还挂着「@…」那一截）。
+              event.preventDefault();
+              if (!mentionAdded.has(picked.addition.id)) pickMention(picked);
+              return;
+            }
+          }
           if (event.key !== "Enter" || event.shiftKey) return;
           /*
             **输入法正在拼字的那一下不算。** 作者敲「沈砚」按回车是在选候选词，那一
@@ -3183,7 +3263,14 @@ function Composer({
         }}
         rows={floating ? 1 : 3}
         // 开着「自动模式」：占位换成那一句（作者 10-21）；可访问名不变（`label`）。
-        placeholder={autoOn || autoActive ? AUTO_PLACEHOLDER : (placeholder ?? `${label}…`)}
+        // 提示后面接一句 @ 的用法（作者 11-14 批 · F，`MENTION_HINT`）；没有会话（单挂这个框的测试）就没有 @ 可用，不说。
+        placeholder={
+          autoOn || autoActive
+            ? AUTO_PLACEHOLDER
+            : mentionSession === null
+              ? (placeholder ?? `${label}…`)
+              : `${(placeholder ?? `${label}…`).replace(/…$/, "")}${MENTION_HINT}`
+        }
         className={`w-full resize-none bg-transparent text-[13px] leading-5 text-[#3f4844] outline-none disabled:cursor-not-allowed disabled:opacity-50${
           floating ? " shrink-0 overflow-y-auto" : ""
         }`}
@@ -3330,6 +3417,16 @@ function Composer({
         ~~停在对话目录上：框正上方、胶囊里面一行「＋ 在这里发，会开一条新对话」（单 32，作者 11-10「停在目录上时，下面输入框写清」；停用着不说）~~——
         作者 11-14（看完左侧导航原型）：「+在这里发，会开一条新对话 这行小字去掉。」只拿掉这一行字：停在目录上发照旧新开一条对话（`CollabTab` 的接续规则，没动）。
       */}
+      {mention !== null && mentionOpen && (
+        <MentionMenu
+          query={mention.query}
+          candidates={mentionList}
+          active={mentionActive}
+          added={mentionAdded}
+          onPick={pickMention}
+          onHover={setMentionActive}
+        />
+      )}
       {box}
       {/*
         底栏：~~**左边两个下拉，右边发送。**~~ 作者实测第四波说「模型和思维强度可以整合到

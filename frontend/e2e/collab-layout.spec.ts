@@ -256,20 +256,21 @@ test.describe("B · 上下文收成输入框上面一排标签", () => {
   });
 
   test("提示语跟着页面走，可访问名不变；没有待处理时「提议列表」那张卡不画", async ({ page, world }) => {
+    // 提示后面都接一句 @ 的用法（作者 11-14 批 · F，`MENTION_HINT`）。
     await page.goto("/");
     await openWrite(page);
-    await expect(composer(page)).toHaveAttribute("placeholder", "对这一章说点什么…");
+    await expect(composer(page)).toHaveAttribute("placeholder", "对这一章说点什么，输入 @ 引用设定或章节…");
     await expect(sidebar(page).locator("[data-live-panel]")).toHaveCount(0);
 
     await openPlanNode(page);
-    await expect(composer(page)).toHaveAttribute("placeholder", "对这个节点说点什么…");
+    await expect(composer(page)).toHaveAttribute("placeholder", "对这个节点说点什么，输入 @ 引用设定或章节…");
     await goTo(page, "时间轴");
-    await expect(composer(page)).toHaveAttribute("placeholder", "对故事计划说点什么…");
+    await expect(composer(page)).toHaveAttribute("placeholder", "对故事计划说点什么，输入 @ 引用设定或章节…");
 
     await openWorldCard(page, world, "北衙");
-    await expect(composer(page)).toHaveAttribute("placeholder", "对『北衙』这张卡说点什么…");
+    await expect(composer(page)).toHaveAttribute("placeholder", "对『北衙』这张卡说点什么，输入 @ 引用设定或章节…");
     await goTo(page, "参考资料");
-    await expect(composer(page)).toHaveAttribute("placeholder", "对设定说点什么…");
+    await expect(composer(page)).toHaveAttribute("placeholder", "对设定说点什么，输入 @ 引用设定或章节…");
   });
 });
 

@@ -29,6 +29,7 @@ import { beatCharacterCount, CHARACTER_COUNT_RULE, manuscriptCharacterCount, quo
 import { MIN_VISIBLE_CENTER_WIDTH, usePanesSwapped } from "../appearance";
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
 import { ChapterOverview } from "./ChapterOverview";
+import { TURNING_NOTE } from "../atMention";
 import { centerPaneStyle } from "./paneSwap";
 import { LeftRail, RAIL_SCROLL_END } from "./LeftRail";
 import { firstLiveMark, useLandOnReveal } from "../landing";
@@ -5831,8 +5832,10 @@ function ContextChips({
   onToggle: () => void;
   onReveal: (target: ContextReveal) => void;
 }) {
+  const session = useSession();
   const summaries = sectionSummaries(list);
   const count = sendableCount(list) + forcedSkills.length;
+  const pinnedEntries = list.sections.flatMap((section) => section.entries).filter((entry) => entry.pinned);
   const size = useMemo(() => sentSize(list), [list]);
   const changed = new Set(changedEntries(list, basis).map((entry) => entry.id));
   const selection = summaries.find((summary) => summary.id === "selection");
@@ -5910,6 +5913,23 @@ function ContextChips({
             </button>
           ),
         )}
+        {/*
+          手动加进来的那几条（「＋ 添加」挑的、输入框里 @ 引用的，作者 11-14 批 · F）：一条一枚，写它的名字，带 × 移除（`removeContextEntry`，同摊开清单里那颗 ✕）。
+          只是指一下：它们已经算在各自那一段的数里，不进「共 N 项」的加总。浮窗开着带进来的那几条不算手动加的，没有这一枚。
+        */}
+        {pinnedEntries.map((entry) => (
+          <span key={entry.id} data-context-chip="pinned" data-context-pinned={entry.id} title={entry.title} className={`${CHIP} ${CHIP_STRONG} pr-1`}>
+            <b className="truncate font-semibold">{entry.title}</b>
+            <button
+              type="button"
+              aria-label={`从上下文移除「${entry.title}」`}
+              onClick={() => session.removeContextEntry(entry.id)}
+              className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-[12px] leading-none opacity-70 transition hover:bg-[#f3e8d6] hover:opacity-100"
+            >
+              ×
+            </button>
+          </span>
+        ))}
         <button
           type="button"
           data-context-chip="total"
@@ -6335,7 +6355,7 @@ export function typingLockNote(kind: string): string {
   return `这一条${TYPING_LOCK_WHAT.get(kind) ?? "对着这一章的正文"}，打字会让它作废，预览时先不能打字。点「退出 live mode」就能接着写。`;
 }
 
-const TURNING_NOTE = "这一刻正在转变……";
+// `TURNING_NOTE`（此刻正在转变的卡加进来时那一句）挪进了 `atMention.ts`：输入框里 @ 一张卡也带它，一句话一份。
 
 /**
  * Why a row in any of the four ＋添加 pickers cannot be taken again.
