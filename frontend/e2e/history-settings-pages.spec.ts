@@ -350,6 +350,45 @@ test("设置：列表栏两组（本书 · 写作守则；通用 · 模型 / 技
   await expect(dialog.getByRole("navigation", { name: "设置分类" }).getByRole("button")).not.toContainText(["写作守则"]);
 });
 
+/*
+  书架上那颗设置（CONTROL 11-15：书里那一支 `SettingsModal scope="work"`（框叫「项目设置」）连同 `SETTINGS_TITLE` 删了以后加的守）：照旧开框、框叫「设置」、
+  只有通用那四类（模型 / 作品文件夹 / 技能 / 智能体人设，`categoriesFor("home")` 的先后），落在「作品文件夹」；四类都点得开、右边换成那一类；没有「写作守则」、
+  屏幕上没有「项目设置」四个字；右上角关得掉、关了还在书架上。
+*/
+test("书架上的设置：照旧是框、叫「设置」，只有通用四类、落在「作品文件夹」，四类都打得开，没有写作守则、没有「项目设置」，关得掉", async ({ page }) => {
+  await page.goto("/");
+  await openChapter(page, "入司");
+  await page.getByRole("button", { name: "回到书架", exact: true }).click();
+  await expect(page.getByRole("list", { name: "这台机器上的作品" })).toBeVisible();
+  await page.getByRole("button", { name: /^设置$/ }).first().click();
+  const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+  await expect(dialog).toBeVisible();
+  const nav = dialog.getByRole("navigation", { name: "设置分类" });
+  await expect(nav.getByRole("button")).toHaveText(["模型", "作品文件夹", "技能", "智能体人设"]);
+  await expect(nav.getByRole("button", { name: "作品文件夹", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(dialog.getByLabel("作品文件夹的路径")).toBeVisible();
+
+  const opens: [string, (box: Locator) => Locator][] = [
+    // 样书没配档案，「服务商档案」那个列表是空的（量不出高度）；认那一节的抬头。
+    ["模型", (box) => box.getByText("服务商档案", { exact: true })],
+    ["技能", (box) => box.locator("[data-skills-root]")],
+    ["智能体人设", (box) => box.locator("[data-persona-panel]")],
+    ["作品文件夹", (box) => box.getByLabel("作品文件夹的路径")],
+  ];
+  for (const [label, panel] of opens) {
+    await nav.getByRole("button", { name: label, exact: true }).click();
+    await expect(nav.getByRole("button", { name: label, exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(panel(dialog)).toBeVisible();
+  }
+  await expect(dialog.getByText("写作守则", { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/项目设置/)).toHaveCount(0);
+  await expect(page.locator('[aria-label*="项目设置"]')).toHaveCount(0);
+
+  await dialog.getByRole("button", { name: "关闭设置", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "这台机器上的作品" })).toBeVisible();
+});
+
 test("截图：同 exp 原型 r5-1440 的 12 张（先存几份再截）", async ({ page, world }) => {
   test.setTimeout(180_000);
   await seedVersions(world);
