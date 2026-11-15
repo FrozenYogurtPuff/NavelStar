@@ -1,4 +1,5 @@
-import { useRemembered, useRestorePageScroll } from "../pageMemory";
+import { usePageMemoryPeek, usePageMemoryWrite, useRemembered, useRestorePageScroll } from "../pageMemory";
+import { useTabFocused } from "../tabs/inTabs";
 import { requestItemHistory } from "../history/itemHistoryRequest";
 import { deleteWithUndo, deleteWithUndoAsync } from "../history/deleteUndo";
 import {
@@ -7309,6 +7310,18 @@ export function WriteSurface() {
     ~~只在章树那一格里摆~~（`StructureTree` 照旧也摆）：这一页不是列表栏的主人时（另一组、侧栏收起）章树不画，靠这里。摆在 `chapter === null` 那道闸前面。
   */
   useRestorePageScroll("write");
+  /*
+    光标 / 选区记在这个标签的记忆里（`write:caret`，作者 11-15 批的标签页「两个正文标签各自的……光标……来回切都在」）：每挪一下写一次（不重画）；这一页挂上时
+    摆回去（`PlainTextManuscript` 的 `restoreCaret`），只在刚操作的那一组（`useTabFocused`：Chrome 放选区会顺手给焦点，另一组那一页不该抢）。
+  */
+  const writeMemory = usePageMemoryWrite();
+  const peekMemory = usePageMemoryPeek();
+  const tabFocused = useTabFocused();
+  const [caretToRestore] = useState(() => {
+    if (!tabFocused) return null;
+    const held = peekMemory("write:caret") as { chapterId: string; from: number; to: number } | undefined;
+    return held !== undefined && held.chapterId === chapter?.id ? { from: held.from, to: held.to } : null;
+  });
   /**
    * 正文那一列和右边协作栏换没换位置（`paneSwap.ts`）：换了正文那一列在右边、`rightWidth` 宽。只订阅这一位，不订阅整份设置：
    * 拖栏宽时那一份每一帧都在变，订阅整份这一屏就每一帧重画、正文每一帧重量节拍标签。
@@ -8656,8 +8669,10 @@ export function WriteSurface() {
               setSelection(next);
               if (next !== null) {
                 session.setParagraph(next.paragraphIndex);
+                writeMemory("write:caret", { chapterId: chapter.id, from: next.from, to: next.to });
               }
             }}
+            restoreCaret={caretToRestore}
             /*
              * ~~`renderSelectionPanel`：查找开着的时候不弹协作卡。正文那边「新选中一段就自动打开
              * 协作卡」是平时想要的，但跳到下一处命中也是一次新选中——不挡的话，作者每按一次

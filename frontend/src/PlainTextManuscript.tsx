@@ -845,6 +845,12 @@ type PlainTextManuscriptProps = {
    * 命中留着选中，光标回到文档里）。原生选区已经在正文里（作者自己点进来选过了）就不动他的；什么都没存着也不抢焦点。
    */
   restoreSelectionToken?: number;
+  /**
+   * 挂上那一刻把光标 / 选区摆回这一处（作者 11-15 批的标签页，单子 order-tabs「两个正文标签各自的……光标……来回切都在」）：只摆一次、不滚（滚到哪由这个标签的
+   * 记忆摆，`data-page-scroll`）。Chrome 把选区放进可编辑的那一格时会顺手把焦点给它——所以只给刚操作的那一组当前那个标签递（`VariantAWrite` 认
+   * `useTabFocused`），另一组那一页挂上时不抢焦点。
+   */
+  restoreCaret?: { from: number; to: number } | null;
   beatBands?: readonly ManuscriptBeatBand[];
   /**
    * live 正画着的那一条提议在**这一章**正文上的候选范围（`liveBandsOf`，红绿口径同树上）。
@@ -1433,6 +1439,7 @@ export function PlainTextManuscript({
   restoredText = null,
   resetSelectionToken,
   restoreSelectionToken = 0,
+  restoreCaret = null,
   beatBands = NO_BEAT_BANDS,
   liveBands = NO_BANDS,
   liveBeatLabels = NO_BEAT_LABELS,
@@ -2011,6 +2018,27 @@ export function PlainTextManuscript({
    * 放进正文时，选区浮层可能还画着（作者先点了协作栏）；查找那几下把正文里的原生选区撤掉时，浮层要当场接上。等 `selectionchange` 来再记会
    * 晚一帧：两层叠一帧，或者一帧什么都没有（e2e 逐帧量到过两层叠的那一帧）。layout effect 里的更新在这一帧画之前就做完。
    */
+  // 挂上那一刻摆回光标（`restoreCaret`，只一次；章换了不再摆——那是另一个标签的事）。
+  const caretToRestore = useRef(restoreCaret);
+  useLayoutEffect(() => {
+    const wanted = caretToRestore.current;
+    caretToRestore.current = null;
+    const editor = editorRef.current;
+    const nativeSelection = window.getSelection();
+    if (wanted === null || editor === null || nativeSelection === null) return;
+    const rawText = normalizeEditorText(editor);
+    const from = clamp(Math.min(wanted.from, wanted.to), 0, rawText.length);
+    const to = clamp(Math.max(wanted.from, wanted.to), from, rawText.length);
+    const range = rangeBetween(editor, from, to);
+    if (range === null) return;
+    const scroll = scrollRef.current;
+    const top = scroll?.scrollTop ?? 0;
+    nativeSelection.removeAllRanges();
+    nativeSelection.addRange(range);
+    // 放选区不该挪滚动（滚到哪由这个标签的记忆摆）：浏览器顺手滚了就滚回来。
+    if (scroll !== null && scroll.scrollTop !== top) scroll.scrollTop = top;
+  }, []);
+
   useLayoutEffect(() => {
     if (reveal === null || handledRevealRef.current === reveal.requestId) {
       return;

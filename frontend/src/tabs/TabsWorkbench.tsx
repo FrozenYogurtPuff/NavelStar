@@ -1,13 +1,13 @@
-import { type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { effectiveRightWidth, useAppearance } from "../appearance";
 import { useViewportSize } from "../fabDrag";
 import { LAYER } from "../layers";
 import { PageMemoryProvider } from "../pageMemory";
 import { SessionNavOverride, useSession, type Session } from "../session";
-import { Glyph } from "../ui";
+import { Chevron, Glyph } from "../ui";
 import { ListColumn, ListColumnOff } from "../variants/LeftRail";
 import { ResizeHandle } from "../variants/ResizeHandle";
-import { InTabsContext } from "./inTabs";
+import { InTabsContext, TabFocusedContext } from "./inTabs";
 import { activeTab, type GroupSide, type Tab } from "./tabModel";
 import { TAB_GLYPH, tabFullTitle, tabTitle } from "./tabPlaces";
 import { useTabs } from "./TabsProvider";
@@ -114,7 +114,9 @@ function TabBody({ tab, side, focused, renderPage }: { tab: Tab; side: GroupSide
   );
   return (
     <SessionNavOverride nav={nav} patch={nav === null ? undefined : OTHER_GROUP_PATCH}>
-      {api.listOwner === side && !api.sidebarCollapsed ? page : <ListColumnOff>{page}</ListColumnOff>}
+      <TabFocusedContext.Provider value={focused}>
+        {api.listOwner === side && !api.sidebarCollapsed ? page : <ListColumnOff>{page}</ListColumnOff>}
+      </TabFocusedContext.Provider>
     </SessionNavOverride>
   );
 }
@@ -136,20 +138,131 @@ function TabBar({ side }: { side: GroupSide }) {
       −
     </button>
   );
+  const listRef = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  // 当前那个标签横着滚进视野（开多了横着滚，切过去的那个要看得见）。
+  useLayoutEffect(() => {
+    const chip = listRef.current?.querySelector<HTMLElement>(`[data-tab-id="${group.active ?? ""}"]`);
+    chip?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [group.active]);
   return (
-    <div data-tab-bar={side} className="flex h-9 shrink-0 items-stretch border-b border-[#e4ddd5] bg-[#f3eee8]">
+    <div data-tab-bar={side} className="relative flex h-9 shrink-0 items-stretch border-b border-[#e4ddd5] bg-[#f3eee8]">
       {side === "left" && minimize}
-      <div role="tablist" aria-label={`${GROUP_LABEL[side]}的标签`} className="flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none]">
+      <div ref={listRef} role="tablist" aria-label={`${GROUP_LABEL[side]}的标签`} className="flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none]">
         {group.tabs.map((tab) => (
-          <TabChip key={tab.id} tab={tab} side={side} active={tab.id === group.active} />
+          <TabChip
+            key={tab.id}
+            tab={tab}
+            side={side}
+            active={tab.id === group.active}
+            onMenu={(x, y) => setMenu({ id: tab.id, x, y })}
+          />
         ))}
       </div>
+      {group.tabs.length > 0 && <TabListButton side={side} />}
       {side === "right" && minimize}
+      {menu !== null && <TabMenu side={side} id={menu.id} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />}
     </div>
   );
 }
 
-function TabChip({ tab, side, active }: { tab: Tab; side: GroupSide; active: boolean }) {
+/** 点外面 / 按 Esc 收起（「⌄」列表、右键菜单）。 */
+function useDismiss(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: PointerEvent) => {
+      if (ref.current !== null && event.target instanceof Node && ref.current.contains(event.target)) return;
+      close();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open, close]);
+  return ref;
+}
+
+/** 右头那颗「⌄」（单子第 2 节「开多了……右头一个「⌄」列出这一组全部标签、点了切过去」）。 */
+function TabListButton({ side }: { side: GroupSide }) {
+  const api = useTabs();
+  const session = useSession();
+  const [open, setOpen] = useState(false);
+  const ref = useDismiss(open, () => setOpen(false));
+  const group = api.state[side];
+  return (
+    <div ref={ref} className="relative flex shrink-0">
+      <button
+        type="button"
+        data-tab-list={side}
+        aria-label="列出这一栏全部标签"
+        aria-expanded={open}
+        title="全部标签"
+        onClick={() => setOpen((was) => !was)}
+        className="grid w-7 place-items-center text-[#9b9086] transition hover:bg-[#ebe4da] hover:text-[#514840]"
+      >
+        <Chevron open={open} />
+      </button>
+      {open && (
+        <div role="menu" aria-label="这一栏全部标签" className={`absolute right-0 top-full mt-1 ${LAYER.popup} max-h-[60vh] w-64 overflow-y-auto rounded-xl border border-[#ddd2c5] bg-[#fffdf9] p-1.5 shadow-xl`}>
+          {group.tabs.map((tab) => {
+            const full = tabFullTitle(session.planWork, tab);
+            const active = tab.id === group.active;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="menuitem"
+                data-tab-id={tab.id}
+                onClick={() => {
+                  setOpen(false);
+                  api.activate(side, tab.id);
+                }}
+                className={`flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] transition hover:bg-[#f2ede5] ${active ? "text-[#8b5716]" : "text-[#514840]"}`}
+              >
+                <Glyph name={TAB_GLYPH[tab.kind]} className="shrink-0 text-[13px] text-[#9b9086]" />
+                <span className="min-w-0 flex-1 truncate">{full}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 右键菜单（单子第 2 节「关闭 / 关闭其他 / 关闭右侧」）：摆在鼠标那一处。 */
+function TabMenu({ side, id, x, y, onClose }: { side: GroupSide; id: string; x: number; y: number; onClose: () => void }) {
+  const api = useTabs();
+  const ref = useDismiss(true, onClose);
+  const item = (label: string, act: () => void) => (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={() => {
+        onClose();
+        act();
+      }}
+      className="block w-full rounded-lg px-3 py-1.5 text-left text-[13px] text-[#514840] transition hover:bg-[#f2ede5]"
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div ref={ref} role="menu" aria-label="标签菜单" style={{ left: x, top: y }} className={`fixed ${LAYER.popup} w-36 rounded-xl border border-[#ddd2c5] bg-[#fffdf9] p-1.5 shadow-xl`}>
+      {item("关闭", () => api.close(side, id))}
+      {item("关闭其他", () => api.closeOthers(side, id))}
+      {item("关闭右侧", () => api.closeRight(side, id))}
+    </div>
+  );
+}
+
+function TabChip({ tab, side, active, onMenu }: { tab: Tab; side: GroupSide; active: boolean; onMenu: (x: number, y: number) => void }) {
   const api = useTabs();
   const session = useSession();
   const { number, name } = tabTitle(session.planWork, tab);
@@ -164,6 +277,10 @@ function TabChip({ tab, side, active }: { tab: Tab; side: GroupSide; active: boo
       title={full}
       tabIndex={active ? 0 : -1}
       onClick={() => api.activate(side, tab.id)}
+      onContextMenu={(event: ReactMouseEvent) => {
+        event.preventDefault();
+        onMenu(event.clientX, event.clientY);
+      }}
       onAuxClick={(event: ReactMouseEvent) => {
         // 鼠标中键关（单子第 2 节）。
         if (event.button !== 1) return;

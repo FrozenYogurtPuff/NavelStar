@@ -6,3 +6,10 @@ import { createContext, useContext } from "react";
  */
 export const InTabsContext = createContext(false);
 export const useInTabs = (): boolean => useContext(InTabsContext);
+
+/**
+ * 这一页所在的标签是不是刚操作的那一组的当前标签（`TabsWorkbench` 的 `TabBody` 给）。只用来判「挂上时能不能把焦点拿过去」（正文摆回光标，Chrome 放选区会顺手给焦点）：
+ * 另一组那一页挂上时不抢焦点，不然它一拿到焦点就变成了刚操作的那一组。没有标签页那一层（单挂某一页的测试）是 `false`：不摆、不抢。
+ */
+export const TabFocusedContext = createContext(false);
+export const useTabFocused = (): boolean => useContext(TabFocusedContext);
