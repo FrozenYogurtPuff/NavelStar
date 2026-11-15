@@ -144,7 +144,9 @@ export function TabsProvider({ children }: { children: ReactNode }) {
   const [initial] = useState(() => {
     const stored = load(storageKey, (place) => placeExists(work, place));
     if (stored !== null) return stored;
-    // 没存过：新书默认（左组正文、右组协作）。原来「协作栏换到中间」（`panesSwapped`）的那一份照它摆成两组对换，那个开关从此不用了。
+    // 没存过（第一次开、或标签页上线前就有的书）：作者 11-15「新打开一本书时，默认左栏是正文，右栏是协作主页」。左组摆开书那一刻会话停的地方：产品里
+    // 会话开书永远停在正文第一章（`App.tsx` 不传 `initialSurface`，会话也不记「上次停在哪一种页面」），所以就是正文；只有测试用 `initialSurface` 从故事计划 /
+    // 世界观开书时左组是那一页（e2e `tabs-default.spec.ts` 守产品那条路）。原来「协作栏换到中间」（`panesSwapped`）的那一份照它摆成两组对换，那个开关从此不用了。
     const first = placeOfNav(session, null);
     const fresh = defaultTabs(first.kind === "history" || first.kind === "settings" ? session.chapterId : first);
     return { tabs: getAppearance().panesSwapped ? swapGroups(fresh) : fresh, nav: {}, sidebarCollapsed: false };

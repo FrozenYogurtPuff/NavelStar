@@ -180,8 +180,8 @@ export function swapGroups(state: TabsState): TabsState {
 }
 
 /**
- * 新打开一本书（单子第 1 节）：左组一个正文（上次那章，没有就第一章），右组一个协作。`first` 给的是开书那一刻会话停在的地方（平常就是正文那一章；
- * 单挂某一页的测试从故事计划 / 世界观开书，左组就是那一页）。
+ * 新打开一本书（单子第 1 节，作者 11-15「新打开一本书时，默认左栏是正文，右栏是协作主页」）：左组一个正文，右组一个协作。`first` 给的是开书那一刻
+ * 会话停在的地方：产品里永远是正文第一章（会话开书停在那儿，不记上次那章）；只有测试用 `initialSurface` 从故事计划 / 世界观开书，左组才是那一页。
  */
 export function defaultTabs(first: string | null | TabPlace): TabsState {
   const place: TabPlace = typeof first === "object" && first !== null ? first : { kind: "write", target: first };

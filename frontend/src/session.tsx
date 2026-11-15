@@ -2464,6 +2464,10 @@ type ReturnPoint = {
 
 type SessionProviderProps = {
   children: ReactNode;
+  /**
+   * 开书停在哪一种页面。**只给测试用，产品不传**（`App.tsx` 那一处不带，缺省 `"write"`：开书永远停在正文第一章）。标签页（`tabs/TabsProvider.tsx`）没有记录的书
+   * 照开书那一刻会话停的地方摆左组——产品里那就是正文，和作者 11-15 原话一致：「新打开一本书时，默认左栏是正文，右栏是协作主页」；测试拿它从故事计划 / 世界观开书。
+   */
   initialSurface?: Surface;
   /**
    * Seeds the plan tree with something other than the loaded work. The sample
