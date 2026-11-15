@@ -8142,7 +8142,11 @@ export function WriteSurface() {
               </div>
             </div>
             {/* 换到右边那一格时这一块会折到下一行（见上面），竖着靠右排的话「自动保存」悬在故事时间右上角；改成一行横排。 */}
-            <div className={panesSwapped ? "flex flex-wrap items-center gap-x-3 gap-y-2" : "flex flex-col items-end gap-2"}>
+            {/*
+              右边这一栏拿**剩下的宽度**（`min-w-0 flex-1`）：~~按自己的内容宽一起收~~——加了「这一章对应的故事线节点」那一枚以后（C），1280 宽时它把左边那一栏
+              挤窄，面包屑折成三行、时间点那颗也被压成两行。现在左边照自己的内容宽，右边那一枚在剩下的地方里截短，时间点那颗不缩（`shrink-0`）。
+            */}
+            <div className={panesSwapped ? "flex flex-wrap items-center gap-x-3 gap-y-2" : "flex min-w-0 flex-1 flex-col items-end gap-2"}>
               {/* ~~标注 2：当前故事时间收进侧边栏的页边协作，正文抬头这里不再有。~~
                   作者 2026-09-09 看完侧边栏那一版又搬了回来，原话「移动到正文部分修订
                   历史下边吧」——它是写字的时候要随手改的东西，摆在正文抬头够得着。 */}
@@ -8158,9 +8162,11 @@ export function WriteSurface() {
                 */}
               </div>
               {/* 时间点那一格左边：这一章对应的故事线节点（作者 11-14 批 · C，`ChapterPlanNodes`；一个都没对应就不画）。 */}
-              <div className="flex min-w-0 max-w-full items-center gap-2">
+              <div className="flex min-w-0 max-w-full items-center justify-end gap-2">
                 <ChapterPlanNodes chapterId={chapter.id} />
-                <CurrentStoryTimePicker time={time} derived={derived} />
+                <div className="shrink-0">
+                  <CurrentStoryTimePicker time={time} derived={derived} />
+                </div>
               </div>
             </div>
           </div>

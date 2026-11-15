@@ -90,3 +90,25 @@ test("第 1 章：主线 · 1 沈砚入巡夜司 +「等 2 个」→ 列全部 �
   await expect(tag(page)).toHaveCount(0);
   await shoot(page, "5-第5章没有.png");
 });
+
+/*
+  1280 宽抬头不挤（C 头一版在这里挤坏过：右边那一栏按内容宽一起收，加了这一枚以后左边被压窄，面包屑折成三行、时间点那颗折成两行）：右边那一栏拿剩下的宽度，
+  这一枚在里面截短；面包屑、时间点那颗各自一行，这一枚和时间点同一行、在它左边。
+*/
+test("1280 宽：抬头不挤——面包屑一行、时间点那颗一行，节点那一枚截短、和时间点同一行", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await openChapter(page, "入司");
+  await expect(tag(page)).toBeVisible();
+  const crumb = page.getByText("第1章", { exact: true }).locator("xpath=..");
+  const crumbBox = await crumb.boundingBox();
+  const time = page.getByRole("button", { name: /^当前故事时间：/ });
+  const [timeBox, tagBox] = [await time.boundingBox(), await tag(page).boundingBox()];
+  if (crumbBox === null || timeBox === null || tagBox === null) throw new Error("量不到");
+  expect(crumbBox.height, "面包屑折行了").toBeLessThanOrEqual(24);
+  expect(timeBox.height, "时间点那颗折成两行").toBeLessThanOrEqual(42);
+  expect(tagBox.x + tagBox.width).toBeLessThanOrEqual(timeBox.x + 0.5);
+  expect(Math.abs(tagBox.y + tagBox.height / 2 - (timeBox.y + timeBox.height / 2))).toBeLessThanOrEqual(4);
+  await page.mouse.move(2, 2);
+  await shoot(page, "6-1280抬头.png");
+});
