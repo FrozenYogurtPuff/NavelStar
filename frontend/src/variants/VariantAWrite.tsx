@@ -7611,6 +7611,61 @@ export function WriteSurface() {
   const splitBusyRef = useRef(splitBusy);
   splitBusyRef.current = splitBusy;
 
+  /*
+    本章总览开着（这一章的；`overviewFor` 头上那一段）、开 / 收、收起后还光标、什么时候自动收。**摆在 `chapter === null` 那道闸前面**（同上面几段）：
+    ~~写在闸后面~~——空书上建出第一章这一屏不卸、从闸前换到闸后，hook 多出两个，React 报「hook 的次序变了」（整门槛 @5902151：Onboarding / 空书那几条红）。
+    所以这里认的是可空的 `chapter`，「预览提议 / 调节拍范围」照闸后 `previewing`、`beatModeActive` 的同一个判法就地算。
+  */
+  const overviewChapterId = chapter?.id ?? null;
+  const overviewOpen = overviewChapterId !== null && overviewFor === overviewChapterId;
+  const openOverview = () => {
+    if (overviewChapterId === null) return;
+    const column = writeColumnRef.current;
+    const picked = window.getSelection();
+    const range =
+      column !== null && picked !== null && picked.rangeCount > 0 && column.contains(picked.getRangeAt(0).startContainer)
+        ? picked.getRangeAt(0).cloneRange()
+        : null;
+    overviewHeld.current = { range, restore: false };
+    setOverviewFor(overviewChapterId);
+  };
+  const closeOverview = () => {
+    overviewHeld.current = { ...overviewHeld.current, restore: true };
+    setOverviewFor(null);
+  };
+  // 收起以后（`inert` 已经撤了）把焦点和选区还回去：选区还连在文档里就落回正文那一处，不然还给「本章总览」那一颗。
+  useLayoutEffect(() => {
+    if (overviewOpen || !overviewHeld.current.restore) return;
+    const { range } = overviewHeld.current;
+    overviewHeld.current = { range: null, restore: false };
+    const holder = range === null ? null : range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
+    const editor = holder?.closest<HTMLElement>('[contenteditable="true"]') ?? null;
+    if (range !== null && editor !== null && range.endContainer.isConnected && editor.contains(range.endContainer)) {
+      editor.focus({ preventScroll: true });
+      const picked = window.getSelection();
+      picked?.removeAllRanges();
+      picked?.addRange(range);
+      return;
+    }
+    overviewButtonRef.current?.focus({ preventScroll: true });
+  }, [overviewOpen]);
+  // 换一章就收；正文那一列要亮出来的事（预览提议、查找、调节拍范围、跳到正文某一处、live 落地）来了也收——不收的话那几样都被这一页盖着。
+  const overviewInterrupted =
+    overviewChapterId !== null &&
+    ((session.changePreview !== null && session.changePreview.chapterId === overviewChapterId) ||
+      finding ||
+      (!session.liveLocked && chapter !== null && chapter.beats.some((beat) => beat.id === session.beatId)) ||
+      session.manuscriptJump?.chapterId === overviewChapterId ||
+      session.writingTarget?.chapterId === overviewChapterId ||
+      session.formalLanding?.chapterId === overviewChapterId);
+  useEffect(() => {
+    if (overviewFor === null) return;
+    if (overviewFor !== overviewChapterId || overviewInterrupted) {
+      overviewHeld.current = { range: null, restore: false };
+      setOverviewFor(null);
+    }
+  }, [overviewFor, overviewChapterId, overviewInterrupted, setOverviewFor]);
+
   /**
    * A package with no chapters has nothing to type into: the column below is
    * built out of one chapter's text, beats and caret, and there is no honest
@@ -7755,53 +7810,6 @@ export function WriteSurface() {
   const initialBeatSelection =
     !session.liveLocked && selectedBeat !== null && initialBeatId === selectedBeat.id;
 
-  /** 本章总览开着（这一章的；`overviewFor` 头上那一段）。 */
-  const overviewOpen = overviewFor === chapter.id;
-  const openOverview = () => {
-    const column = writeColumnRef.current;
-    const picked = window.getSelection();
-    const range =
-      column !== null && picked !== null && picked.rangeCount > 0 && column.contains(picked.getRangeAt(0).startContainer)
-        ? picked.getRangeAt(0).cloneRange()
-        : null;
-    overviewHeld.current = { range, restore: false };
-    setOverviewFor(chapter.id);
-  };
-  const closeOverview = () => {
-    overviewHeld.current = { ...overviewHeld.current, restore: true };
-    setOverviewFor(null);
-  };
-  // 收起以后（`inert` 已经撤了）把焦点和选区还回去：选区还连在文档里就落回正文那一处，不然还给「本章总览」那一颗。
-  useLayoutEffect(() => {
-    if (overviewOpen || !overviewHeld.current.restore) return;
-    const { range } = overviewHeld.current;
-    overviewHeld.current = { range: null, restore: false };
-    const holder = range === null ? null : range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
-    const editor = holder?.closest<HTMLElement>('[contenteditable="true"]') ?? null;
-    if (range !== null && editor !== null && range.endContainer.isConnected && editor.contains(range.endContainer)) {
-      editor.focus({ preventScroll: true });
-      const picked = window.getSelection();
-      picked?.removeAllRanges();
-      picked?.addRange(range);
-      return;
-    }
-    overviewButtonRef.current?.focus({ preventScroll: true });
-  }, [overviewOpen]);
-  // 换一章就收；正文那一列要亮出来的事（预览提议、查找、调节拍范围、跳到正文某一处、live 落地）来了也收——不收的话那几样都被这一页盖着。
-  const overviewInterrupted =
-    previewing ||
-    finding ||
-    beatModeActive ||
-    session.manuscriptJump?.chapterId === chapter.id ||
-    session.writingTarget?.chapterId === chapter.id ||
-    session.formalLanding?.chapterId === chapter.id;
-  useEffect(() => {
-    if (overviewFor === null) return;
-    if (overviewFor !== chapter.id || overviewInterrupted) {
-      overviewHeld.current = { range: null, restore: false };
-      setOverviewFor(null);
-    }
-  }, [overviewFor, chapter.id, overviewInterrupted, setOverviewFor]);
 
   /**
    * 剪贴板里读到的字，落在光标那一处。有选区就把选区换掉，没选区就在光标处插进去
