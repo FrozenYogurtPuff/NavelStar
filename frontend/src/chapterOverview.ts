@@ -124,13 +124,13 @@ export function overviewCards(work: Work, timePointId: string): OverviewCard[] {
 /**
  * 正文里提到了哪几张设定卡、各几次：按卡名 + 别名逐字找（一个字的名字也算，空的不算）。同一张卡的几个叫法在同一处叠着（「青绫」和「青绫纸」）
  * 只算一次：从左往右扫，同一处取最长的那个叫法、跳过它再接着找。不同的卡各数各的（「北衙旧案」里的「北衙」照样算北衙一次）。只数设定卡（概念）：
- * 关系卡没有自己的名字。次数多的在前，一样多的按卡在书里的先后。
+ * 关系卡没有自己的名字。次数多的在前，一样多的按卡名排——同世界观设定卡那一列「按标题」那一档（`WorldSettingRail` 的 `localeCompare(…, "zh")`）。
  */
 export function cardMentions(work: Work, text: string): OverviewMention[] {
   return work.concepts
-    .map((card, index) => ({ card, index, count: countNames(text, [card.title, ...(card.aliases ?? [])]) }))
+    .map((card) => ({ card, count: countNames(text, [card.title, ...(card.aliases ?? [])]) }))
     .filter((one) => one.count > 0)
-    .sort((a, b) => b.count - a.count || a.index - b.index)
+    .sort((a, b) => b.count - a.count || a.card.title.localeCompare(b.card.title, "zh"))
     .map(({ card, count }) => ({ id: card.id, title: card.title, count }));
 }
 

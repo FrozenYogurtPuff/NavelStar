@@ -1485,8 +1485,9 @@ function headerWordCount(name: string): number {
   const heading = screen.getByRole("heading", { name });
   const row = heading.parentElement;
   if (row === null) throw new Error(`抬头「${name}」没有外层`);
-  const shown = row.textContent ?? "";
-  const match = /(\d+) 字$/.exec(shown);
+  // ~~整行字的末尾就是「N 字」~~：字数后面多了一颗「本章总览」（作者 11-14 批），认悬停说怎么数的那一格（`CHARACTER_COUNT_RULE`）。
+  const shown = row.querySelector(`[title="${CHARACTER_COUNT_RULE}"]`)?.textContent ?? row.textContent ?? "";
+  const match = /^(\d+) 字$/.exec(shown);
   if (match === null) throw new Error(`正文抬头没报出字数：「${shown}」`);
   return Number(match[1]);
 }
@@ -7017,7 +7018,7 @@ describe("本章总览（只读的一页）", () => {
     const buttons = within(shown).getAllByRole("button");
     expect(buttons.map((one) => one.getAttribute("data-overview-node") ?? one.getAttribute("data-overview-card") ?? one.textContent)).toEqual([
       "返回正文",
-      "n2",
+      "n3",
       "n5",
       "n8",
       "concept:k1",

@@ -93,7 +93,7 @@ describe("chapterOverview：本章总览那一页的数", () => {
     expect(overview(shared, "c3").time?.others).toBe(1);
   });
 
-  it("本章提到的设定：卡名 + 别名逐字数，同一处叠着的几个叫法只算一次，次数多的在前", () => {
+  it("本章提到的设定：卡名 + 别名逐字数，同一处叠着的几个叫法只算一次，次数多的在前、一样多的按卡名（同设定卡列表「按标题」）", () => {
     const counts = Object.fromEntries(cardMentions(work, c3.text).map((one) => [one.title, one.count]));
     expect(counts).toEqual({ 北衙: 3, 沈砚: 3, 巡夜司: 2, 青绫纸: 1 });
     expect(cardMentions(work, c3.text).map((one) => one.title)).toEqual(["北衙", "沈砚", "巡夜司", "青绫纸"]);

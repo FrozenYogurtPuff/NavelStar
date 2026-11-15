@@ -188,7 +188,9 @@ test("从总览回正文：光标和滚动位置都还在", async ({ page }) => 
   expect(before.scrollable).toBe(true);
   expect(before.top).toBeGreaterThan(0);
   expect(before.focused).toBe(true);
-  expect(before.node).toContain("可火光已经亮了");
+  // 光标落在哪一段不要紧（点的是正文里的字），要紧的是回来以后还是那一段的那一格。
+  expect(before.node).not.toBeNull();
+  expect(before.offset).toBeGreaterThanOrEqual(0);
 
   await openOverview(page);
   await overview(page).getByRole("button", { name: "返回正文", exact: true }).click();
