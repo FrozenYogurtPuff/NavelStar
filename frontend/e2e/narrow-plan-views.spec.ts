@@ -256,6 +256,8 @@ async function layOut(page: Page, layout: Layout) {
   await page.setViewportSize({ width: viewport, height: 900 });
   await page.evaluate((value) => window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify(value)), { rightWidth: viewport - 68 - 240 - layout.width });
   await page.reload();
+  // 先等协作那一格挂上再问它在哪一组：刚刷新那一拍它还没挂上，数出来是 0，会当成「在右组」再点一次互换——把已经换过去的又换回来（s11 @3a76b35 红过一次）。
+  await expect(page.getByRole("complementary", { name: "统一侧边栏" })).toBeVisible();
   if ((layout.side === "right") !== (await collabOnLeft(page))) {
     await page.locator("[data-tab-swap]").click();
     await expect.poll(() => collabOnLeft(page)).toBe(layout.side === "right");

@@ -157,7 +157,8 @@ test("正文在右组（互换以后）：照常打字存盘，「字」、章�
   await page.waitForTimeout(600);
   await page.reload();
   await expect(manuscript).toBeVisible();
-  expect(await collabOn(page)).toBe("left");
+  // 协作那一格挂上以后才数得到它在哪一组（刚刷新那一拍数出来是「不在左组」）。
+  await expect.poll(() => collabOn(page)).toBe("left");
   expect(Math.round((await box(group(page, "left"))).width)).toBe(DEFAULT_RIGHT + 60);
   await expect(manuscript).toContainText("灯下无人");
 
@@ -483,6 +484,6 @@ test("按住互换按钮左右拖 = 拖线：宽度跟手、按钮跟着线走�
   await page.waitForTimeout(600);
   await page.reload();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
-  expect(await collabOn(page)).toBe("left");
+  await expect.poll(() => collabOn(page)).toBe("left");
   expect(Math.round((await box(group(page, "left"))).width)).toBe(DEFAULT_RIGHT + 200);
 });
