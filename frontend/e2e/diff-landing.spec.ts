@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { card, landed, openRound, settle } from "./lib/landing";
 import { proposeToolRounds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { putCollabOn, railItem } from "./lib/nav";
 
 /**
  * 换到一条提议时，主界面落到那一条第一处改动上（作者 10-12：「diff mode里预览部分，直接移动到出现diff的部分：如参考资料中中间才出现diff，
@@ -270,7 +270,8 @@ test("关系（设定卡下面那一段）：从创作页点过去，改动在�
   await page.screenshot({ path: resolve(SHOTS, "2-relation.png"), animations: "disabled" });
 });
 
-test("换过位置（协作栏在中间、世界观在右边那一格）：参考资料那一条同样落到中间那一段", async ({ page, world }) => {
+// ~~协作栏在中间、世界观在右边那一格~~：标签页里换过位置是两组整组对换（作者 11-15）。
+test("换过位置（协作在左组、世界观在右组）：参考资料那一条同样落到中间那一段", async ({ page, world }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await writeLongMaterial(world);
   await proposeToolRounds(world, { threadId: "e2e-landing-swapped", chapterId: "c3", rounds: [[MATERIAL_EDIT]] });
