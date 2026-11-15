@@ -65,7 +65,10 @@ const CLEAR = "rgba(0, 0, 0, 0)";
 
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "统一侧边栏" });
 const card = (page: Page) => sidebar(page).getByRole("region", { name: "提议列表" });
+/** 胶囊条本身（预览时在输入框上面那一条弹出来那一栏最上面一格，第二期 2c）。 */
 const bar = (page: Page) => page.locator("[data-live-bar]");
+/** 输入框上面那一条（第二期 2c，`ProposalBar`）：「提议 N 条 · M 条待处理」+ 进入。 */
+const proposalBar = (page: Page) => page.locator("[data-proposal-bar]");
 const capsule = (page: Page) => page.getByRole("group", { name: "live mode 导航" });
 const count = (page: Page) => capsule(page).locator("[data-live-count]");
 const barColor = (page: Page) => bar(page).evaluate((node) => getComputedStyle(node).backgroundColor);
@@ -84,7 +87,7 @@ async function openConversation(page: Page, pending = 3) {
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   // 重开页面以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
   await enterFromDirectory(page, sidebar(page), sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first());
-  await expect(bar(page).locator("[data-proposal-pending]")).toHaveText(`${pending} 条待处理`, { timeout: 30_000 });
+  await expect(proposalBar(page).locator("[data-proposal-pending]")).toHaveText(`${pending} 条待处理`, { timeout: 30_000 });
 }
 
 
@@ -132,19 +135,20 @@ async function measure(page: Page) {
 }
 
 /**
- * 胶囊条的左右沿跟着协作栏（差不过 1px）。~~跟着右边那一格：换过位置时是右边那一格（主体）~~——作者 11-14 批的左侧导航，胶囊条挪进了协作栏
- * 最上面那一行，换没换位置都跟着协作栏走（换过位置时协作栏在中间，它也在中间）。
+ * 胶囊条跟着协作栏走：在协作栏左右沿以内、两边各离不超过 12px（弹出栏宽同输入框那一截：协作栏左右各让 8px，再减弹出栏 1px 的边）。~~左右沿 = 协作栏左右沿
+ * （差不过 1px，胶囊条在协作栏最上面那一行）~~——第二期 2c（作者 11-15，单子 order-tabs 5.2）：胶囊搬进输入框上面那一条弹出来那一栏最上面一格。换没换位置都跟着协作栏。
  */
 function expectFollowsRightCell(m: Awaited<ReturnType<typeof measure>>, _swapped: boolean) {
   expect(m.bar, JSON.stringify(m)).not.toBeNull();
   expect(m.side, JSON.stringify(m)).not.toBeNull();
-  const left = m.side!.l;
-  const right = m.side!.r;
-  expect(Math.abs(m.bar!.l - left), JSON.stringify(m)).toBeLessThanOrEqual(1);
-  expect(Math.abs(m.bar!.r - right), JSON.stringify(m)).toBeLessThanOrEqual(1);
+  const said = JSON.stringify(m);
+  expect(m.bar!.l, said).toBeGreaterThanOrEqual(m.side!.l - 0.5);
+  expect(m.bar!.r, said).toBeLessThanOrEqual(m.side!.r + 0.5);
+  expect(m.bar!.l - m.side!.l, said).toBeLessThanOrEqual(12);
+  expect(m.side!.r - m.bar!.r, said).toBeLessThanOrEqual(12);
 }
 
-/** 在协作栏最上面那一行里（~~副标题那一行~~）、不和图标栏 / 列表栏相交、按钮不被裁、页面不横滚。 */
+/** 在胶囊那一行里（弹出栏最上面一格 `data-collab-head`；~~协作栏最上面那一行~~、~~副标题那一行~~）、不和图标栏 / 列表栏相交、按钮不被裁、页面不横滚。 */
 function expectFits(m: Awaited<ReturnType<typeof measure>>) {
   expect(m.row, JSON.stringify(m)).not.toBeNull();
   expect(Math.abs(m.bar!.t - m.row!.t), JSON.stringify(m)).toBeLessThanOrEqual(1);
@@ -164,20 +168,19 @@ async function shoot(page: Page, name: string, full = false) {
   });
 }
 
-/** 「提议列表」那张卡里一颗胶囊的按钮都没有；抬头只有标题和收起箭头。 */
+/**
+ * 「提议列表」那一串里一颗胶囊的按钮都没有（每一行自己的「预览 / 应用 / 不要」读屏名带着那一条的名字，同名的一颗都没有）。~~抬头只有标题和收起箭头~~——
+ * 第二期 2c：那一串在弹出栏里，收起的是整个弹出栏（⌃，在输入框上面那一条上）。
+ */
 async function expectCardHasNoCapsule(page: Page) {
   for (const name of ["上一处", "下一处", "应用", "连同前面的一起同意", "放弃", "继续抽卡", "撤销", "退出 live mode", "进入 live mode"]) {
     await expect(card(page).getByRole("button", { name, exact: true })).toHaveCount(0);
   }
   await expect(card(page).getByRole("group", { name: "live mode 导航" })).toHaveCount(0);
-  const head = card(page).locator("[data-live-head]");
-  await expect(head).toHaveText("提议列表");
-  await expect(head.getByRole("button")).toHaveCount(1);
-  await expect(head.getByRole("button")).toHaveAttribute("aria-label", /^(收起|展开)队列$/);
 }
 
 for (const surface of ["创作", "故事计划", "世界观"] as const) {
-  test(`${surface}：四种样子（没有 / 待处理 N 条 + 进入 / 在 live 里整段上色 / 退出回去）；在 live 里 ‹ › 走得动、✓ 采纳得了、换页胶囊条还在、继续抽卡的框整块看得见`, async ({
+  test(`${surface}：四种样子（没有提议那一条不出现 / N 条待处理 + 进入 / 进入后弹出栏打开、胶囊整段上色 / 退出回去）；在 live 里 ‹ › 走得动、✓ 采纳得了、换页胶囊还在、继续抽卡的框整块看得见`, async ({
     page,
     world,
   }) => {
@@ -186,26 +189,23 @@ for (const surface of ["创作", "故事计划", "世界观"] as const) {
     await page.goto("/");
     const tag = { 创作: "write", 故事计划: "plan", 世界观: "world" }[surface];
 
-    // 第 1 种：这条对话一条待处理的都没有（还没打开哪一段对话）、也不在 live 里：一行淡字「目前无待处理」、不上色（作者 2026-10-16；~~这一段什么都不画~~）。
+    // 第 1 种：这条对话一条提议都没有（还没打开哪一段对话）：输入框上面那一条不出现（作者 11-15 删了「目前无待处理」那一条；~~一行淡字「目前无待处理」~~）。
     await goTo(page, surface);
-    await expect(bar(page)).toHaveAttribute("data-live-bar", "none");
-    await expect(bar(page)).toHaveText("目前无待处理");
-    expect(await barColor(page)).toBe(CLEAR);
-    // 副标题那一行常驻（创作页也在，作者 10-15）；胶囊条在这一行里、跟着右边那一格。
-    expectFollowsRightCell(await measure(page), false);
+    await expect(proposalBar(page)).toHaveCount(0);
+    await expect(bar(page)).toHaveCount(0);
+    await expect(page.getByText("目前无待处理")).toHaveCount(0);
     await shoot(page, `${tag}-1-none.png`);
 
-    // 第 2 种：不在 live 里、有待处理的：「待处理 3 条」+ 进入钮，不铺底色。
+    // 第 2 种：不在 live 里、有待处理的：那一条上「3 条待处理」+ 进入钮；弹出栏收着、胶囊不在。
     await openConversation(page);
     await goTo(page, surface);
-    await expect(bar(page)).toHaveAttribute("data-live-bar", "invite");
-    await expect(bar(page).getByRole("button", { name: "进入 live mode" })).toHaveAttribute("title", "进入 live mode");
-    expect(await barColor(page)).toBe(CLEAR);
-    await expectCardHasNoCapsule(page);
+    await expect(proposalBar(page).getByRole("button", { name: "进入 live mode" })).toHaveAttribute("title", "进入 live mode");
+    await expect(page.locator("[data-proposal-popup]")).toHaveCount(0);
+    await expect(bar(page)).toHaveCount(0);
     await shoot(page, `${tag}-2-invite.png`);
 
-    // 第 3 种：点进入 → 在 live 里，整段上色（待处理那一条是金色那一档，和第 2 种不一样）。
-    await bar(page).getByRole("button", { name: "进入 live mode" }).click();
+    // 第 3 种：点进入 → 在 live 里，弹出栏自己打开，胶囊在最上面一格、整段上色（待处理那一条是金色那一档）。
+    await proposalBar(page).getByRole("button", { name: "进入 live mode" }).click();
     await expect(count(page)).toHaveText("1/3");
     await goTo(page, surface);
     await expect(bar(page)).toHaveAttribute("data-live-bar", "live");
@@ -214,9 +214,9 @@ for (const surface of ["创作", "故事计划", "世界观"] as const) {
     expectFollowsRightCell(live, false);
     expectFits(live);
     await expectCardHasNoCapsule(page);
-    await shoot(page, `${tag}-3-live.png`);
+    await shoot(page, `${tag}-3-live.png`, true);
 
-    // 从新位置按 ›：走到 2/3（落点在创作页第 3 章，人跟过去）；换回这一页，胶囊条还在、计数不变。
+    // 从新位置按 ›：走到 2/3（落点在创作页第 3 章，人跟过去）；换回这一页，弹出栏还开着（预览时点外面不收）、计数不变。
     await capsule(page).getByRole("button", { name: "下一处", exact: true }).click();
     await expect(count(page)).toHaveText("2/3");
     await goTo(page, surface);
@@ -224,7 +224,7 @@ for (const surface of ["创作", "故事计划", "世界观"] as const) {
     await capsule(page).getByRole("button", { name: "上一处", exact: true }).click();
     await expect(count(page)).toHaveText("1/3");
 
-    // 继续抽卡的框：贴着胶囊条底下，整块看得见（不被裁、落在窗口里）。
+    // 继续抽卡的框：排在胶囊格下面（弹出栏里，~~贴着胶囊条底下浮在页面上~~），整块看得见（不被盖、落在窗口里），不在下面那一串里。
     await goTo(page, surface);
     await capsule(page).getByRole("button", { name: "继续抽卡", exact: true }).click();
     const dialog = page.locator("[data-live-deck-dialog]");
@@ -234,14 +234,15 @@ for (const surface of ["创作", "故事计划", "世界观"] as const) {
       const b = document.querySelector("[data-live-bar]")!.getBoundingClientRect();
       const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       return {
-        l: r.left, r: r.right, t: r.top, b: r.bottom, barBottom: b.bottom, barLeft: b.left, inner: innerWidth, innerH: innerHeight,
+        l: r.left, r: r.right, t: r.top, b: r.bottom, barBottom: b.bottom, inner: innerWidth, innerH: innerHeight,
         onTop: hit !== null && node.closest("[data-live-strip]")!.contains(hit),
         inCard: node.closest("[data-live-panel]") !== null,
+        inPopup: node.closest("[data-proposal-popup]") !== null,
       };
     });
-    // 跟着胶囊条走：紧贴它底下（6px），不在「提议列表」那张卡里（变异点：那一格留在卡的抬头下面，这里红）。
     expect(placed.inCard, JSON.stringify(placed)).toBe(false);
-    expect(Math.abs(placed.t - (placed.barBottom + 6)), JSON.stringify(placed)).toBeLessThanOrEqual(2);
+    expect(placed.inPopup, JSON.stringify(placed)).toBe(true);
+    expect(placed.t, JSON.stringify(placed)).toBeGreaterThanOrEqual(placed.barBottom - 0.5);
     expect(placed.l, JSON.stringify(placed)).toBeGreaterThanOrEqual(0);
     expect(placed.r, JSON.stringify(placed)).toBeLessThanOrEqual(placed.inner);
     expect(placed.b, JSON.stringify(placed)).toBeLessThanOrEqual(placed.innerH);
@@ -250,18 +251,18 @@ for (const surface of ["创作", "故事计划", "世界观"] as const) {
     await dialog.getByRole("button", { name: "取消" }).click();
     await expect(dialog).toHaveCount(0);
 
-    // ✓：从新位置采纳光标那一条，落盘（侧栏那张卡写着已采纳）。
+    // ✓：从新位置采纳光标那一条，落盘（对话里那张卡写着已采纳）。
     const deck = capsule(page).getByRole("group", { name: "批阅" });
     await expect(deck.getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
     await deck.getByRole("button", { name: "应用", exact: true }).click();
     await expect(sidebar(page).locator("[data-settled-tag]", { hasText: "已采纳" })).toHaveCount(1, { timeout: 15_000 });
 
-    // 第 4 种：退出 → 回到第 2 种（还剩两条待处理），颜色收回。
+    // 第 4 种：退出 → 胶囊不在了，那一条回到「2 条待处理」+ 进入。
     await goTo(page, surface);
     await capsule(page).getByRole("button", { name: "退出 live mode" }).click();
-    await expect(bar(page)).toHaveAttribute("data-live-bar", "invite");
-    await expect(bar(page).locator("[data-proposal-pending]")).toHaveText("2 条待处理");
-    await expect.poll(() => barColor(page)).toBe(CLEAR);
+    await expect(bar(page)).toHaveCount(0);
+    await expect(proposalBar(page).locator("[data-proposal-pending]")).toHaveText("2 条待处理");
+    await expect(proposalBar(page).getByRole("button", { name: "进入 live mode" })).toBeVisible();
     await shoot(page, `${tag}-4-exited.png`);
   });
 }

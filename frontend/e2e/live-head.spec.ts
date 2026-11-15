@@ -7,16 +7,15 @@ import { disposeAllWorlds, proposeTextRounds, startSampleWorld, type World } fro
 import { railItem } from "./lib/nav";
 
 /**
- * ~~协作栏那张「live mode」卡的抬头那一行（2026-10-05，作者：「live mode的胶囊合并到侧边栏的 live mode section 中，拼到红框的地方里……」）~~——
- * 作者 2026-10-14 把胶囊挪到页面顶上（「其它胶囊按钮全部迁移到红框位置」），卡改名「提议列表」、抬头只剩标题和收起箭头；10-15 补：「待处理 N 条」
- * + 进入钮也挪到顶上那一条（胶囊条，`LiveBar`）。这一份照新的分法走一遍胶囊条和卡怎么配合，真后端、真浏览器：
+ * ~~协作栏那张「live mode」卡的抬头那一行（2026-10-05）~~ → ~~胶囊条在协作栏最上面、「提议列表」那张卡在抬头下面（作者 10-14 / 10-15）~~ → 第二期 2c（作者 11-15，
+ * 单子 order-tabs 5.2「提议 + 待处理合成一条，钉在输入框上面……点了往上弹出一栏：正在正文上预览的那一条在最上面（就是原来的 live 胶囊）；下面一条一项」，
+ * `ProposalBar`）。这一份照新的分法走一遍，真后端、真浏览器：
  *
- * - 不在预览：卡的抬头「提议列表」+ 收起箭头；「待处理 3 条」+「进入」在胶囊条上；
- * - 预览中：胶囊条上 ‹ n/N › · ✓ ✓✓ ✕ 继续抽卡 · 退出 一行放得下（协作栏正常宽 316），每一颗点了都生效（下一处真跳、✓ 真采纳落盘、✓✓ 真的一次
- *   写进去、「继续抽卡」的框在胶囊条底下展开、退出真的退）；卡里一颗批阅按钮都没有；
- * - 卡收起只收下面的计数和队列，胶囊条上的按钮照样能按；
- * - ~~拖到最窄（260）、换位置后在中间（288）：批阅那一组折到第二行~~：那是卡抬头里的排法，胶囊挪到顶上以后窄了按 `useFold` 收，在
- *   `live-capsule-bar.spec.ts`（「右边那一格拖到最窄」「宽度表」）。
+ * - 不在预览：输入框上面那一条「提议 3 条 · 3 条待处理 · 最新：……」+「进入」，弹出栏收着；
+ * - 进入：弹出栏自己打开，最上面一格是胶囊（‹ n/N › · ✓ ✓✓ ✕ 继续抽卡 · 退出 一行放得下），每一颗点了都生效（下一处真跳、✓ 真采纳落盘、✓✓ 真的一次
+ *   写进去、「继续抽卡」的框在胶囊下面展开、退出真的退）；下面那一串（「提议列表」）里一颗胶囊的批阅钮都没有（每一行自己的「预览 / 应用 / 不要」带着那一条的名字）；
+ * - 收起弹出栏：胶囊跟着收，那一条上「预览中 i/N」+ 退出；再展开胶囊照旧能按。
+ * - 胶囊窄了怎么收、横不横滚在 `live-capsule-bar.spec.ts`。
  *
  * 截图在仓库根的 `.tmp/capsule-into-panel/`。不拦网络（README 第 1 条）。
  */
@@ -49,7 +48,8 @@ function threeEdits(world: World) {
 
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "统一侧边栏" });
 const card = (page: Page) => sidebar(page).getByRole("region", { name: "提议列表" });
-const bar = (page: Page) => page.locator("[data-live-bar]");
+/** 输入框上面那一条（第二期 2c；~~协作栏最上面那条胶囊条 `[data-live-bar]`~~）。 */
+const bar = (page: Page) => page.locator("[data-proposal-bar]");
 const head = (page: Page) => page.getByRole("group", { name: "live mode 导航" });
 const count = (page: Page) => head(page).locator("[data-live-count]");
 
@@ -63,7 +63,7 @@ async function openConversation(page: Page) {
 
 /** 进入 live mode，停在 1/3，等批阅入口登记上来（✓ 按得下去）。 */
 async function enter(page: Page) {
-  await card(page).page().getByRole("button", { name: "进入 live mode" }).click();
+  await bar(page).getByRole("button", { name: "进入 live mode" }).click();
   await expect(count(page)).toHaveText("1/3");
   await expect(head(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
 }
@@ -136,7 +136,7 @@ function expectNoSideways(seen: Awaited<ReturnType<typeof measureHead>>) {
 test.describe("协作栏正常宽（316）", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("不在预览 → 进入；胶囊条上 n/N、前后、✓ ✓✓ ✕ 继续抽卡、退出各自生效；卡里一颗批阅钮都没有；收起卡后胶囊条照样能按；全部处理完；退出", async ({
+  test("不在预览 → 进入（弹出栏自己打开）；胶囊上 n/N、前后、✓ ✓✓ ✕ 继续抽卡、退出各自生效；下面那一串里没有胶囊的钮；收起弹出栏再展开照样能按；全部处理完；退出", async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -146,35 +146,33 @@ test.describe("协作栏正常宽（316）", () => {
       await page.goto(world.baseURL);
       await openConversation(page);
 
-      // —— 不在预览：卡的抬头只有「提议列表」和收起箭头；「待处理 3 条」+「进入」在胶囊条上（~~卡的抬头里，没有收起箭头~~，作者 10-14 / 10-15）。——
+      // —— 不在预览：那一条上「3 条待处理」+「进入」，弹出栏收着、胶囊不在（~~卡的抬头「提议列表」+ 收起箭头；胶囊条第 2 种样子~~，第二期 2c）。——
       await expect(head(page)).toHaveCount(0);
-      const idle = card(page).locator("[data-live-head]");
-      await expect(idle).toHaveText("提议列表");
-      await expect(idle.getByRole("button", { name: "收起队列", exact: true })).toBeVisible();
-      await expect(bar(page)).toHaveAttribute("data-live-bar", "invite");
+      await expect(bar(page).locator("[data-proposal-pending]")).toHaveText("3 条待处理");
       await expect(bar(page).getByRole("button", { name: "进入 live mode" })).toBeVisible();
-      await shootCard(page, "1-not-previewing.png");
+      await expect(page.locator("[data-proposal-popup]")).toHaveCount(0);
+      await expect(card(page)).toHaveCount(0);
 
-      // —— 进入：胶囊条上一行放得下，按钮都在这一行里；~~导航在卡里~~，卡里没有它。收起箭头在卡的抬头上。——
+      // —— 进入：弹出栏自己打开，最上面一格是胶囊（一行放得下）；下面那一串里一颗胶囊的批阅钮都没有。——
       await enter(page);
+      await expect(page.locator("[data-proposal-popup]")).toBeVisible();
       expect(await card(page).getByRole("group", { name: "live mode 导航" }).count()).toBe(0);
-      expect(await page.locator("[data-collab-head]").getByRole("group", { name: "live mode 导航" }).count()).toBe(1);
+      expect(await page.locator("[data-proposal-popup] [data-collab-head]").getByRole("group", { name: "live mode 导航" }).count()).toBe(1);
       for (const name of ["上一处", "下一处", "应用", "连同前面的一起同意", "放弃", "继续抽卡", "退出 live mode"]) {
         await expect(head(page).getByRole("button", { name, exact: true }), name).toBeVisible();
       }
-      await expect(card(page).locator("[data-live-head]").getByRole("button", { name: "收起队列", exact: true })).toBeVisible();
       const wide = await measureHead(head(page));
       expectNoSideways(wide);
       expect(wide.deckTop, JSON.stringify(wide)).toBe(wide.countTop);
       expect(wide.exitTop, JSON.stringify(wide)).toBe(wide.countTop);
-      // 卡里一颗批阅按钮都没有（~~只有这一组~~：胶囊挪到顶上了），也不再单写一行「第 i / N 处」。
+      // 下面那一串里没有胶囊那几颗（每一行自己那几颗读屏名带着那一条的名字，同名的一颗都没有），也不单写一行「第 i / N 处」。
       for (const name of ["应用", "放弃", "继续抽卡"]) {
         await expect(card(page).getByRole("button", { name, exact: true }), name).toHaveCount(0);
       }
       await expect(card(page).getByText(/第 \d+ \/ \d+ 处/)).toHaveCount(0);
       await shootCard(page, "2-previewing.png");
 
-      // —— 前后跳：真的换处——队列里亮的那一行跟着走，正文上画的那一份跟着换。——
+      // —— 前后跳：真的换处——下面那一串里亮的那一行跟着走，正文上画的那一份跟着换。——
       const rows = await card(page).locator("[data-live-queue-row]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-live-queue-row")));
       const current = card(page).locator('[data-live-queue-row][aria-current="step"]');
       await expect(current).toHaveAttribute("data-live-queue-row", rows[0] ?? "");
@@ -190,55 +188,54 @@ test.describe("协作栏正常宽（316）", () => {
       await expect(current).toHaveAttribute("data-live-queue-row", rows[0] ?? "");
       await expect.poll(drawnAt).toBe(first);
 
-      // —— 继续抽卡（~~✎~~）：框贴着胶囊条底下浮着（~~在卡里、抬头下面展开~~，作者 10-14），Esc 收掉、什么都没发。~~✕ 也开一个理由框~~（作者 10-11 撤了）。——
+      // —— 继续抽卡：框排在胶囊格下面（弹出栏里，~~贴着胶囊条底下浮着~~），Esc 收掉框（弹出栏不收）、什么都没发。——
       await head(page).getByRole("button", { name: "继续抽卡", exact: true }).click();
       await expect(card(page).getByRole("textbox", { name: "继续抽卡" })).toHaveCount(0);
-      const revise = page.locator("[data-live-below]").getByRole("textbox", { name: "继续抽卡" });
+      const revise = page.locator("[data-proposal-popup] [data-live-below]").getByRole("textbox", { name: "继续抽卡" });
       await expect(revise).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(revise).toHaveCount(0);
+      await expect(page.locator("[data-proposal-popup]")).toBeVisible();
       await expect(card(page).locator('[data-live-queue-status="pending"]')).toHaveCount(3);
 
-      // —— 收起（卡抬头上那颗箭头）：计数、多选、队列收掉，胶囊条上的按钮照样在。——
-      await card(page).getByRole("button", { name: "收起队列", exact: true }).click();
-      await expect(card(page).locator("[data-live-queue]")).toHaveCount(0);
-      await expect(card(page).locator("[data-live-panel-counts]")).toHaveCount(0);
-      await expect(card(page).getByRole("button", { name: "多选" })).toHaveCount(0);
-      await expect(card(page).getByRole("button", { name: "展开队列", exact: true })).toHaveAttribute("aria-expanded", "false");
-      await shootCard(page, "4-collapsed.png");
+      // —— 收起弹出栏（⌃）：胶囊和下面那一串跟着收，那一条上「预览中 1/3」+ 退出。——
+      await page.getByRole("button", { name: "收起提议", exact: true }).click();
+      await expect(head(page)).toHaveCount(0);
+      await expect(card(page)).toHaveCount(0);
+      await expect(bar(page).locator("[data-proposal-previewing]")).toHaveText("预览中 1/3");
+      await expect(bar(page).getByRole("button", { name: "退出 live mode", exact: true })).toBeVisible();
+      await shootCard(page, "4-collapsed.png").catch(() => undefined);
 
       /*
-        收着按 ✓：真的采纳（侧栏那张卡变「已采纳」），记下之后自己跳到下一条待处理的。~~「2/3」~~——第 1 条是第 1 轮的、最近一轮是
-        第 2 轮：采纳之后从队列里拿掉（作者 2026-10-12），光标停在原来的第 2 条上：「1/2」。
+        再展开按 ✓：真的采纳（对话里那张卡变「已采纳」），记下之后自己跳到下一条待处理的。~~「2/3」~~——第 1 条是第 1 轮的、最近一轮是第 2 轮：采纳之后从队列里
+        拿掉（作者 2026-10-12），光标停在原来的第 2 条上：「1/2」。
       */
+      await page.getByRole("button", { name: "展开提议", exact: true }).click();
+      await expect(head(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
       await head(page).getByRole("button", { name: "应用", exact: true }).click();
       await expect(sidebar(page).locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toHaveCount(1, { timeout: 15_000 });
       await expect(count(page)).toHaveText("1/2", { timeout: 15_000 });
-      // 收着按下一处：真的跳。
       await head(page).getByRole("button", { name: "下一处", exact: true }).click();
       await expect(count(page)).toHaveText("2/2");
-      await expect(card(page).locator("[data-live-queue]")).toHaveCount(0);
 
       /*
-        —— ✓✓：第 1–2 处里还待处理的两条一次写进去；全部处理完：抬头换成完成那一档、退出钮写着「退出」。——
-        ~~「已采纳 3」~~：第 1 轮那两条采纳之后拿掉，队列里只剩第 2 轮（最近一轮）那一条、留着（作者 2026-10-12）。侧栏三张卡照旧都是「已采纳」。
+        —— ✓✓：第 1–2 处里还待处理的两条一次写进去；全部处理完：胶囊换成完成那一档、退出钮写着「退出」。——
+        ~~「已采纳 3」~~：第 1 轮那两条采纳之后拿掉，队列里只剩第 2 轮（最近一轮）那一条、留着（作者 2026-10-12）。对话里三张卡照旧都是「已采纳」。
       */
       await expect(head(page).getByRole("button", { name: "连同前面的一起同意", exact: true })).toBeEnabled({ timeout: 15_000 });
       await head(page).getByRole("button", { name: "连同前面的一起同意", exact: true }).click();
       await expect(head(page)).toHaveAttribute("data-live-done", "", { timeout: 30_000 });
       await expect(sidebar(page).locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toHaveCount(3);
       await expect(head(page).getByRole("button", { name: "退出 live mode", exact: true })).toHaveText("退出");
-      await card(page).getByRole("button", { name: "展开队列", exact: true }).click();
       await expect(card(page).locator("[data-live-panel-counts]")).toHaveText("待处理 0 · 已采纳 1 · 已拒绝 0 · 失败 0");
       await shootCard(page, "3-all-done.png");
 
-      // —— 退出：真的退了；胶囊条回到第 1 种样子（没有待处理的了，一行「目前无待处理」，作者 2026-10-16；~~什么都不画~~），「提议列表」那张卡
-      // 不画了（作者 11-14，单子 order-collab-layout-abcf · B：「没有待处理提议时『提议列表』那张卡不显示（抬头『目前无待处理』已经说了）」；
-      // ~~卡上说「这段对话里没有待处理的提议。」~~）。——
+      // —— 退出：真的退了；那一条只剩「提议 3 条」（没有「待处理」那一截、没有进入钮）；预览时那一串不在了。~~胶囊条回到「目前无待处理」~~（作者 11-15 删了那一条）。——
       await head(page).getByRole("button", { name: "退出 live mode", exact: true }).click();
       await expect(head(page)).toHaveCount(0);
-      await expect(bar(page)).toHaveAttribute("data-live-bar", "none");
-      await expect(bar(page)).toHaveText("目前无待处理");
+      await expect(bar(page).locator("[data-proposal-toggle]")).toContainText("提议 3 条");
+      await expect(bar(page).locator("[data-proposal-pending]")).toHaveCount(0);
+      await expect(bar(page).getByRole("button", { name: "进入 live mode" })).toHaveCount(0);
       await expect(card(page)).toHaveCount(0);
     } finally {
       await world.dispose();
