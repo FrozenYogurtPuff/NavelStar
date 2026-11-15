@@ -117,6 +117,13 @@ export function AgentPicker({
   const orphan =
     model !== null && !settings.models.some((one) => one.qualified === model) ? model : null;
   const orphanLabel = settings.modelStatus.reason ?? orphan;
+  /** 下拉里眼下选中那一项的字（同 `<option>` 里拼的那一句）：底栏那一格截短时叠在下拉上面画、悬停看全名用。 */
+  const chosenLabel = (() => {
+    if (model === null) return "未指定模型";
+    const found = settings.models.find((one) => one.qualified === model);
+    if (found !== undefined) return `${found.providerName} · ${found.model}`;
+    return orphanLabel ?? model;
+  })();
 
   const commit = (next: Choice) => {
     // 先把界面切过去：这两格是作者的直接操作，等一次往返再动会像是没点上。这一刻起发出去的这一轮也是它（`store.ts` 的 `chosenAgent`）。
@@ -182,16 +189,20 @@ export function AgentPicker({
     作用，那时截断是唯一不把发送按钮顶出侧栏的办法。代价照旧：名字长到剩下的宽度放不下思考深
     度时，`flex-wrap` 把它折到第二行。`bar` 那一边作者没提，180px 的上限不动。
 
+    **作者 11-15 又改回截短**（exp EXP-BATCH30 · 协作1「400 宽、配了模型时底下那一排必须一行……先把模型名截短（太长的部分省略，鼠标停上去看全名）」）：
+    ~~随内容撑开、名字长了折到第二行~~——输入框进了 400 宽的协作栏（单子 order-collab-layout-abcf · A），那一排折成两行太占地方。`inline` 下模型那一格
+    可以缩（`min-w-0`，底栏 `Composer` 那一条也改成按剩下的宽度排），缩到放不下就截成「…」，悬停（`title`）看全名。原生 `<select>` 在 Chrome 里截短不画
+    「…」，所以字叠在下拉上面画一层（`data-model-label`，`truncate`），下拉本身透明、盖满那一格，点它照旧是原生下拉、读屏照旧认它（名字没变）。
+
     **2026-10-05 思考深度换成五档滑动条**（`EffortSlider`）：底栏那一格不再是原生下拉，是一颗**定宽**的按钮——`inline` 56px、
     `bar` 64px（最长的词 `xhigh` 约 30 + 箭头 14 + 内边距），从 `low` 换到 `xhigh` 宽度不变、底栏不抖。上面那笔账里「思考深度那
     一格 64」照旧是上限，`inline` 这一格现在比它窄 8；e2e `effort-slider.spec.ts` 量过按钮宽度 ≤ 64。浮层往上弹、不占底栏的宽。
   */
   const shell = inline
-    ? "flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-[12px] text-[#8d8277]"
+    ? `flex min-w-0 flex-1 ${saving.state === "failed" ? "flex-wrap" : "flex-nowrap"} items-center justify-end gap-x-2 gap-y-1 text-[12px] text-[#8d8277]`
     : "flex flex-wrap items-center justify-end gap-2 text-[12px] text-[#8d8277]";
-  const field = inline
-    ? "rounded-md border-0 bg-transparent px-1 py-0.5 text-[12px] text-[#5c554e] transition hover:bg-[#f2ede5]"
-    : "rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#3f3934]";
+  /** `bar` 那一种下拉的样子。~~`inline` 那一支（不画边框、不铺白底、指上去浅底）~~：搬到那一格外面那一层 `label` 上（字叠在下拉上画，下拉透明）。 */
+  const field = "rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#3f3934]";
 
   return (
     <div className={shell}>
@@ -206,8 +217,16 @@ export function AgentPicker({
           没能换：{saving.detail}
         </span>
       )}
-      <label className="flex items-center gap-1.5">
+      <label
+        className={inline ? "group/model relative flex min-w-0 items-center rounded-md transition hover:bg-[#f2ede5] focus-within:ring-1 focus-within:ring-[#d8cfc4]" : "flex items-center gap-1.5"}
+        title={inline ? chosenLabel : undefined}
+      >
         <span className="sr-only">这本书用哪个模型</span>
+        {inline && (
+          <span aria-hidden="true" data-model-label="" className="pointer-events-none min-w-0 truncate px-1 py-0.5 text-[12px] text-[#5c554e]">
+            {chosenLabel}
+          </span>
+        )}
         <select
           aria-label="这本书用哪个模型"
           value={model ?? ""}
@@ -222,7 +241,7 @@ export function AgentPicker({
               reasoningEffort: keptEffort,
             })
           }
-          className={`${inline ? "max-w-full [field-sizing:content]" : "max-w-[180px]"} ${field}`}
+          className={inline ? "absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0" : `max-w-[180px] ${field}`}
         >
           <option value="">未指定模型</option>
           {settings.models.map((one) => (

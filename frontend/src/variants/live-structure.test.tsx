@@ -2346,7 +2346,11 @@ describe("资料卡：每一格的 diff 画在它平时显示的地方", () => {
       .map((one) => one.textContent)
       .join("");
 
-  it("左栏那一行：标题、何时参考各自原位画 diff，正文里的字一个都不在这一行", () => {
+  /*
+    ~~左栏那一行：标题、何时参考各自原位画 diff~~——作者 11-15（导航3）：参考资料每行压成一行，「何时参考」挪进鼠标停上去的提示（那一行的 `title`）。
+    行上只剩名字那一格画 diff；何时参考的 diff 画在右边详情那一框里（规矩同 `LiveCell`：行上只画它平时显示的那几格）。
+  */
+  it("左栏那一行（一行）：名字原位画 diff；何时参考不在这一行（进了悬停提示），它的 diff 在详情里；正文里的字一个都不在这一行", () => {
     open("world");
     pickThree();
     const line = row();
@@ -2356,17 +2360,18 @@ describe("资料卡：每一格的 diff 画在它平时显示的地方", () => {
     expect(title, "名字那一格不在").not.toBeNull();
     expect(marked(title as Element, "removed")).toBe("摘");
     expect(marked(title as Element, "added")).toBe("辑");
-    // 何时参考那一格：还是那一行（同一个位置、同一个样子），换成它的逐字 diff。
-    const useWhen = line.querySelector("[data-material-use-when-line]");
-    expect(useWhen, "何时参考那一行不在").not.toBeNull();
-    expect(useWhen).toHaveClass("line-clamp-1");
-    expect(marked(useWhen as Element, "added")).toBe("与失火追责");
+    // 何时参考：~~还是那一行，换成它的逐字 diff~~——不在这一行上了（进了 `title`），逐字 diff 画在详情那一框里。
+    expect(line.querySelector("[data-material-use-when-line]")).toBeNull();
+    expect(line.getAttribute("title")).toMatch(/^何时参考：/);
+    const detailUseWhen = document.querySelector("[data-live-material-use-when]");
+    expect(detailUseWhen, "详情里何时参考那一框不在").not.toBeNull();
+    expect(marked(detailUseWhen as Element, "added")).toBe("与失火追责");
     // 正文：改前、改后哪一截都不在这一行上（底色和「改动」标记照旧说「这一条被动了」）。
     for (const words of ["街使巡行", "金吾", "非诏不得入", "夜禁", "鼓声绝"]) {
       expect(line.textContent).not.toContain(words);
     }
     expect(line.className).toContain("bg-[#fdf7ec]");
-    // 这一行显示的两格都画了红绿，不再多一句「改动」。
+    // 这一行显示的那一格（名字）画了红绿，不再多一句「改动」。
     expect(within(line).queryByText("改动")).toBeNull();
   });
 
@@ -2444,7 +2449,7 @@ describe("资料卡：每一格的 diff 画在它平时显示的地方", () => {
    * 作者 10-05 又一句：「diff情况下也应该正常显示换行，不要所有的内容都塌缩在一行里，可读性极差。」正文那一框分三段、加上的两处换行
    * 各有一枚绿「↵」；左栏何时参考那一行带着 pre-wrap（照旧一行，行内的换行算数）。jsdom 里认类名，计算样式在 e2e 里量。
    */
-  it("换行：正文那一框分三段、加上的换行各有记号；左栏何时参考那一行带 pre-wrap", () => {
+  it("换行：正文那一框分三段、加上的换行各有记号；何时参考那一框带 pre-wrap（~~左栏那一行~~：11-15 起进了悬停提示）", () => {
     open("world");
     pickThree();
     const body = document.querySelector("[data-live-material-body]") as HTMLElement;
@@ -2454,7 +2459,8 @@ describe("资料卡：每一格的 diff 画在它平时显示的地方", () => {
     for (const mark of copy.querySelectorAll("[data-newline]")) mark.remove();
     expect(copy.textContent?.split(/\n+/)).toEqual(["夜漏尽，街使巡行。火起则先告左右巡，再告金吾。", "夜禁：鼓声绝，止行人。", "文官私第，非诏不得入。"]);
     expect(document.querySelector("[data-live-material-use-when]")).toHaveClass("whitespace-pre-wrap");
-    expect(row().querySelector("[data-material-use-when-line]")).toHaveClass("whitespace-pre-wrap");
+    // ~~左栏何时参考那一行带 pre-wrap~~：作者 11-15 起那一行不在左栏上了（进了悬停提示），只剩详情那一框。
+    expect(row().querySelector("[data-material-use-when-line]")).toBeNull();
     expect(document.querySelector("[data-live-material-title]")).toHaveClass("whitespace-pre-wrap");
   });
 

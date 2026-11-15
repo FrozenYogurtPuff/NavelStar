@@ -340,7 +340,7 @@ for (const width of [340, null, 180] as const) {
       const row = page.locator(`[data-world-list] [data-setting-row="${id}"]`);
       await row.hover();
       const holder = row.locator("xpath=..");
-      const arrow = holder.locator("[data-row-actions] > *").first();
+      const arrow = holder.locator("[data-row-actions] > *").last() /* ↗ 是最后一颗（作者 11-15「× 🔒 ↗」） */;
       const remove = holder.getByRole("button", { name: /^删除 / });
       await expect.poll(() => opacityOf(remove)).toBe("1");
       await expect.poll(() => opacityOf(arrow)).toBe("1");

@@ -189,7 +189,7 @@ test("九页之间来回切：每一页回来都是原来的样子（筛选、�
     [
       "时序图",
       () => page.getByRole("button", { name: "全书章序", exact: true }).click(),
-      () => expect(page.getByText("颜色同图上的连线", { exact: false })).toBeVisible(),
+      () => expect(page.getByText("图上画出所有线，颜色和这里一样。", { exact: true })).toBeVisible(),
     ],
     [
       "设定卡",

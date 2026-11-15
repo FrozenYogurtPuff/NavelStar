@@ -3391,7 +3391,12 @@ function Composer({
             )}
           </div>
         )}
-        <div className="flex min-w-0 flex-auto flex-wrap items-center justify-end gap-2">
+        {/*
+          右边那一条（模型 · 思考深度 · 发送）按**剩下的宽度**排（`flex-1`，起点 0），不按自己的内容宽：~~`flex-auto`（起点 = 内容宽，模型名长了整条挪到上一行）~~
+          ——作者 11-15（exp EXP-BATCH30 · 协作1）「400 宽、配了模型时底下那一排必须一行」。模型那一格在里面缩、截成「…」（`AgentPicker` 的 `inline`）。
+          下限 152px = 思考深度 56 + 发送 32 + 两道 `gap-2` 16 + 模型至少 48：窄到连这都放不下（协作栏拖到最窄、换到中间那一列之类）才照旧整条挪到上一行。
+        */}
+        <div className="flex min-w-[152px] flex-1 flex-nowrap items-center justify-end gap-2">
           {/*
             ~~「收起」那颗文字按钮本来在这一排最左（`mr-auto`）。~~ **2026-09-19 作者挪走了**
             （「收起两个字改成移动到对话框上的时候，左上角多一个小小的最小化按钮」）——现在它

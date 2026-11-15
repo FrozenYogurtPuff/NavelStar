@@ -151,7 +151,8 @@ test.describe("line-clamp 压得住", () => {
     }
   });
 
-  test("live 改参考资料（「何时参考」长）：左栏那一行的「何时参考」一行", async ({ page }) => {
+  // ~~左栏那一行的「何时参考」一行~~——作者 11-15（导航3）：那一行压成一行，何时参考进了悬停提示；问的换成「整行一行、不被长何时参考撑高」。
+  test("live 改参考资料（「何时参考」长）：左栏那一行照旧一行（何时参考在悬停提示里，不撑高这一行）", async ({ page }) => {
     const world = await enterLive(page, {
       tool: "propose_material",
       args: {
@@ -165,9 +166,11 @@ test.describe("line-clamp 压得住", () => {
       },
     });
     try {
-      const useWhen = page.locator('[data-material-row="m1"] [data-material-use-when-line]');
-      await expect(useWhen.locator("[data-diff]").first()).toBeVisible();
-      await expectClamped(useWhen, 1);
+      const row = page.locator('[data-material-row="m1"]');
+      await expect(row.getByText("改动", { exact: true })).toBeVisible();
+      await expect(row.locator("[data-material-use-when-line]")).toHaveCount(0);
+      // 一行：整行高度不超过一行列表行（30px，`min-h-[30px]`；名字那一格 `truncate`，不折行）。
+      expect((await row.boundingBox())?.height ?? 0).toBeLessThanOrEqual(31);
       await page.mouse.move(1430, 890);
       await page.screenshot({ path: resolve(SHOTS, "3-live-material-row.png"), animations: "disabled" });
     } finally {

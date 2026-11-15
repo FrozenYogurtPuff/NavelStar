@@ -740,15 +740,20 @@ describe("设定卡分类 · 卡片那一段的排法行、行右边的两颗", 
     expect(kids[1].className).toContain("ml-auto");
   });
 
-  it("每一行右边 ↗ 和 × 摆在同一个容器里并排（↗ 在左），不是一个钉右上、一个钉右下", () => {
+  /*
+    ~~每一行右边 ↗ 和 × 摆在同一个容器里并排（↗ 在左）~~、~~锁画在最左边色点那一格~~——作者 11-15「统一成× 🔒↗ 吧」：右边同一个容器里从左到右 ×、锁、↗。
+  */
+  it("每一行右边 ×、锁、↗ 摆在同一个容器里并排（从左到右），上下居中，不是一个钉右上、一个钉右下", () => {
     open();
     const actions = row("k4").parentElement!.querySelector<HTMLElement>("[data-row-actions]")!;
     expect(actions.className).toContain("top-1/2");
     expect(actions.className).toContain("-translate-y-1/2");
     expect(actions.className).toContain("items-center");
-    const [arrow, remove] = [...actions.children];
-    expect(arrow.tagName.toLowerCase()).not.toBe("button");
+    const [remove, lock, arrow] = [...actions.children];
     expect(remove).toBe(screen.getByRole("button", { name: "删除 北衙" }));
+    expect(lock).toHaveAttribute("data-lock-target", "card:k4");
+    expect(arrow.tagName.toLowerCase()).not.toBe("button");
+    expect(actions.children).toHaveLength(3);
   });
 });
 

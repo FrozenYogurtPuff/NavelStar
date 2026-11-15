@@ -396,12 +396,18 @@ function OutlineJump({
   title,
   onJump,
   onDelete,
+  lock,
 }: {
   scope: "volume" | "chapter";
   title: string;
   /** ↗ 那一下（`session.openOutlineAt`）。~~这一格自己订阅会话~~：章树一章一颗，由那一层递（EXP-BATCH2 单 5 · M4）。 */
   onJump: () => void;
   onDelete?: () => void;
+  /**
+   * 锁那一颗，摆在 × 和 ↗ 中间（作者 11-15「统一成× 🔒↗ 吧」：七页行上那几颗一律从左到右删除、锁、跳过去）。~~锁是这一行最右边那一格、↗ 在它左边~~
+   * （作者 10-21）——推翻了。× 和 ↗ 平时 `opacity-0` 照样占位，锁着的行平时只露锁，指上去另外两颗出来，锁不挪地方。
+   */
+  lock?: ReactNode;
   // ~~`merge`：「和下一章合并」那一颗（EXP-BATCH10 单 29）~~——作者 11-12 取消，合并挪到正文工具条拆章那一颗旁边（`ChapterStructureControls.tsx`）。
 }) {
   const jump = (
@@ -439,7 +445,14 @@ function OutlineJump({
       <Glyph name="arrow" />
     </button>
   );
-  if (onDelete === undefined) return jump;
+  if (onDelete === undefined) {
+    return (
+      <span className="flex shrink-0 items-center gap-0.5">
+        {lock}
+        {jump}
+      </span>
+    );
+  }
   return (
     /*
      * **这一摞就是章那一行的地板。** ↗ 是 `h-6`（24px）、× 是 `h-4`（16px），上下
@@ -466,13 +479,13 @@ function OutlineJump({
         （CONTROL 2026-09-20 点名的代价），而竖排要的是 +11px；
       - 两颗按钮**自己的尺寸一个没动**（24 和 16）——可点面积是这个仓库反复付过代价的
         东西，行矮下去不该拿它换；
-      - ↗ 仍旧是最右边那一颗，卷、章两行的 ↗ 右缘照旧对齐（× 排在它左边）。
+      - ↗ 仍旧是最右边那一颗，卷、章两行的 ↗ 右缘照旧对齐（× 排在它左边；11-15 起锁夹在两颗中间，见 `lock`）。
 
       ~~`justify-between self-stretch`（行被纲目撑高时两颗一上一下贴着行的两端）~~随这
       一次作废：横排之后它们在行里竖直居中，纲目把行撑高也不会把两颗拉开。
     */
     <span className="flex shrink-0 items-center gap-0.5">
-      {/* × 排在 ↗ 左边：右边那一颗要和卷那一行的 ↗ 对齐。
+      {/* × 排在最左（11-15 起「× 🔒 ↗」，锁在中间）：右边那一颗 ↗ 要和卷那一行的 ↗ 对齐。
 
           平时是淡的，指到这一行才实：删章不该是一行里第二显眼的东西。
           `focus-visible` 那一支管键盘——只靠 `group-hover` 的话，Tab 走过来的人
@@ -485,6 +498,7 @@ function OutlineJump({
       >
         <Glyph name="close" />
       </button>
+      {lock}
       {jump}
     </span>
   );
@@ -952,8 +966,9 @@ const ChapterRow = memo(function ChapterRow({
             <span
               title={CHARACTER_COUNT_RULE}
               className={`text-[12px] text-[#aaa095] transition group-hover:opacity-0 ${
-                // 锁显出来时（锁着、继承来的、部分锁定）它叠在这一行最右边：字数往左让一格，不叠在一起。
-                lockView.look === "none" ? "" : "mr-6"
+                // 锁显出来时（锁着、继承来的、部分锁定）它叠在这一行右边：字数往左让开，不叠在一起。~~让一格（`mr-6`：锁在最右边那一格）~~——作者 11-15
+                // 「统一成× 🔒↗ 吧」：锁夹在 × 和 ↗ 中间，右边还有 ↗ 那一格（平时看不见、照样占位），让两格（e2e row-icon-order 量锁和字数不相交）。
+                lockView.look === "none" ? "" : "mr-12"
               }`}
             >
               {count}
@@ -1000,14 +1015,13 @@ const ChapterRow = memo(function ChapterRow({
              了地方，那条裁决没跟着挪走。 */
           // 画着影子的时候删不掉章（判据只有会话的 `liveLocked` 一个），见 `TreeRowContext.acts.remove`。
           onDelete={() => ctx.acts.remove(item.id)}
-        />
-        {/* 锁定（作者 10-21）：这一行最右边那一格，同卷那一行。 */}
-        <LockButton
-          view={lockView}
-          targetKey={lockKey(lockTarget)}
-          blocked={ctx.lockBlocked}
-          onToggle={onLock}
-          className="ml-1 self-center"
+          /*
+            锁定（作者 10-21）：~~这一行最右边那一格，同卷那一行~~——作者 11-15「统一成× 🔒↗ 吧」：夹在 × 和 ↗ 中间（`OutlineJump` 的 `lock`），
+            同卷那一行；× 和 ↗ 平时看不见照样占位，锁着时只露锁、指上去两边出来，锁不挪。
+          */
+          lock={
+            <LockButton view={lockView} targetKey={lockKey(lockTarget)} blocked={ctx.lockBlocked} onToggle={onLock} className="mx-0.5 self-center" />
+          }
         />
         </span>
         )}
@@ -1659,8 +1673,9 @@ function StructureTree({
               {/*
                 ~~作者 2026-09-12：「在卷上最右侧添加+号，点击+号后在该卷结尾新增章节。……」~~ 作者
                 2026-09-14 把这颗〔＋〕删了：「删掉卷标题旁的新建章按钮。改成每卷末尾一行「+ 添加
-                章」」——见这一卷最后一章下面那一行。~~↗ 仍旧是这一行最后一个孩子、贴着右缘~~：10-21 起最右边是锁定那颗锁
-                （见下面），↗ 在它左边，和章那一行的 ↗ 照旧右缘对齐（两行都让出同样的一格）。
+                章」」——见这一卷最后一章下面那一行。~~↗ 仍旧是这一行最后一个孩子、贴着右缘~~：~~10-21 起最右边是锁定那颗锁
+                （见下面），↗ 在它左边~~——作者 11-15「统一成× 🔒↗ 吧」：从左到右 ×、锁、↗（锁夹在中间，`OutlineJump` 的 `lock`），↗ 又是最右边那一颗，
+                和章那一行的 ↗ 照旧右缘对齐。
               */}
               {bucket.volume !== null && (
                 <OutlineJump
@@ -1679,12 +1694,13 @@ function StructureTree({
                     const doomed = bucket.volume;
                     deleteWithUndo(doomed.title, (option) => session.dissolveVolume(doomed.id, confirmDissolveVolume, option) === true);
                   }}
+                  /*
+                    锁定（作者 10-21）：~~卷、章、节拍三行的锁都是这一行最右边那一格，右缘对齐~~——作者 11-15「统一成× 🔒↗ 吧」：夹在 × 和 ↗ 中间，
+                    同章那一行；点了它不挪地方。节拍那一行没有 ↗，就是 × 🔒。
+                  */
+                  lock={<LockToggle target={{ kind: "volume", id: bucket.volume.id }} className="mx-0.5" />}
                 />
               )}
-              {/*
-                锁定（作者 10-21）：卷、章、节拍三行的锁都是这一行最右边那一格（`-ml-1`：同章那一行，和 ↗ 隔 4px），右缘对齐；点了它不挪地方。
-              */}
-              {bucket.volume !== null && <LockToggle target={{ kind: "volume", id: bucket.volume.id }} className="-ml-1" />}
             </div>
             {/* 排在这一卷最前面的绿影（`afterId` 为 null）。真实那几行一格没动。 */}
             {!foldedVolumes.has(bucket.key) &&
@@ -2009,8 +2025,8 @@ function StructureTree({
                           )}
                           </span>
                           {/*
-                            锁定（作者 10-21）：同卷、章那两行，最右边那一格；落在上面那一格留出来的右边那一块里，不挤字数。没锁时指到这一行才显
-                            （`group/beat`）。
+                            锁定（作者 10-21）：落在上面那一格留出来的右边那一块里，不挤字数。没锁时指到这一行才显（`group/beat`）。~~同卷、章那两行，最右边那一格~~
+                            ——作者 11-15「统一成× 🔒↗ 吧」：卷、章两行是 × 🔒 ↗，节拍这一行没有 ↗，就是 × 🔒（× 在锁左边），锁照旧是最右边那一格。
                           */}
                           {/*
                             删这一拍（作者 10-25：「侧边栏节拍hover上去显示删除按钮」）：样子照章那一行那颗 ×（同一个 `Glyph`、同尺寸、同颜色、同悬停红），

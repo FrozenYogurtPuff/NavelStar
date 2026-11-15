@@ -186,7 +186,7 @@ describe("卷那一行：↗ 常显，章那一行不动", () => {
    * ~~〔＋〕在 ↗ 的左边~~——作者 2026-09-14：「删掉卷标题旁的新建章按钮。改成每卷末尾一行「+ 添加
    * 章」」。卷那一行上只剩折叠那一颗和 ↗，~~↗ 仍是最后一个、贴着右缘~~（10-21 起最右边是锁定那颗锁，↗ 紧挨在它左边）。
    */
-  it("卷那一行上没有建章的按钮了，↗ 贴在锁定那颗锁左边，锁贴着右缘", () => {
+  it("卷那一行上没有建章的按钮了，最后三颗从左到右是删卷 ×、锁、↗，↗ 贴着右缘", () => {
     openWrite();
     const row = volumeRow(volume.title);
     const jump = within(row).getByRole("button", { name: `去故事计划改「${volume.title}」的卷纲` });
@@ -194,12 +194,13 @@ describe("卷那一行：↗ 常显，章那一行不动", () => {
     expect(within(row).queryByRole("button", { name: /新建一章|添加章/ })).toBeNull();
     expect(within(row).queryByRole("textbox")).toBeNull();
     // ~~`row.lastElementChild` 就是 ↗~~：2026-09-30 起 ↗ 左边多了删卷那颗 ×，两颗装在 `OutlineJump` 那一摞里（同章那一行）。
-    // ~~↗ 仍是这一行最后一颗按钮~~：10-21 起最后一颗是锁定那颗锁（卷、章、节拍三行的锁都在最右边那一格），↗ 是那一摞的最后一个、紧挨在锁左边。
-    const lock = row.lastElementChild;
-    expect(lock).toHaveAttribute("data-lock-target", `volume:${volume.id}`);
-    expect(within(row).getAllByRole("button").at(-1)).toBe(lock);
-    expect(within(row).getAllByRole("button").at(-2)).toBe(jump);
-    expect(lock?.previousElementSibling?.lastElementChild).toBe(jump);
+    // ~~↗ 仍是这一行最后一颗按钮~~：~~10-21 起最后一颗是锁定那颗锁，↗ 紧挨在锁左边~~——作者 11-15「统一成× 🔒↗ 吧」：从左到右 ×、锁、↗，
+    // 锁夹在中间（`OutlineJump` 的 `lock`），↗ 又是这一行最后一颗。
+    const buttons = within(row).getAllByRole("button");
+    const lock = row.querySelector(`[data-lock-target="volume:${volume.id}"]`);
+    const remove = within(row).getByRole("button", { name: `删除「${volume.title}」` });
+    expect(buttons.slice(-3)).toEqual([remove, lock, jump]);
+    expect(row.lastElementChild?.lastElementChild).toBe(jump);
   });
 });
 

@@ -80,7 +80,7 @@ async function enterLive(page: Page) {
   await panel.page().getByRole("button", { name: "进入 live mode" }).click();
 }
 
-test("参考资料进 live：左栏只有何时参考的红绿，正文框有红绿，放大全屏还有", async ({ page, world }) => {
+test("参考资料进 live：左栏那一行（一行）没有红绿、挂「改动」，何时参考进了悬停提示；详情何时参考、正文框有红绿，放大全屏还有", async ({ page, world }) => {
   await proposeToolRounds(world, {
     threadId: "e2e-live-material",
     chapterId: "c3",
@@ -103,13 +103,13 @@ test("参考资料进 live：左栏只有何时参考的红绿，正文框有红
   });
   await enterLive(page);
 
-  // —— 左栏那一行：红绿只落在何时参考那一行里，正文里的字一个都不在。——
+  // —— 左栏那一行：~~红绿只落在何时参考那一行里~~——作者 11-15（导航3）：那一行压成一行，何时参考进了悬停提示（`title`）。这一条只改了何时参考和
+  //    正文，名字没动：行上一个红绿都没有，靠底色和「改动」说「这一条被动了」；正文里的字一个都不在。——
   const row = page.locator('[data-material-row="m1"]');
-  const useWhen = row.locator("[data-material-use-when-line]");
-  await expect(useWhen.locator('[data-diff="added"]')).toHaveText("与失火追责");
-  const inRow = await row.locator("[data-diff]").count();
-  expect(inRow).toBeGreaterThan(0);
-  expect(await useWhen.locator("[data-diff]").count()).toBe(inRow);
+  await expect(row.locator("[data-material-use-when-line]")).toHaveCount(0);
+  await expect(row).toHaveAttribute("title", /^何时参考：/);
+  await expect(row.getByText("改动", { exact: true })).toBeVisible();
+  await expect(row.locator("[data-diff]")).toHaveCount(0);
   for (const words of ["街使巡行", "金吾", "夜禁", "鼓声绝", "非诏不得入"]) {
     await expect(row).not.toContainText(words);
   }

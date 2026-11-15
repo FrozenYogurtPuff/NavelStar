@@ -630,6 +630,11 @@ export function ChronologySurface() {
   );
 }
 
+/** 时序图左栏「计划节点序」那一面线清单底下那一句（作者 11-15 · 导航4）。 */
+export const CHRONOLOGY_NODE_NOTE = "点一条线，图上只显示这条线的节点。";
+/** 「全书章序」那一面那一句（作者 11-15 · 导航4）。 */
+export const CHRONOLOGY_CHAPTER_NOTE = "图上画出所有线，颜色和这里一样。";
+
 /**
  * 时序图的左栏：线的清单当图例（作者 11-14 批的左侧导航：「时序图左栏按你说的，放线清单当图例」，单子 order-left-rail「点哪条线图上就显示
  * 哪条，代替图上那个「主线 ▾」下拉框」）。点一行 = 原来下拉选那一条（`session.setLineId`，和故事线页共用的「选中的线」）；选中那一行白底
@@ -677,7 +682,8 @@ function ChronologyLegend({ mode }: { mode: ChronologyMode }) {
         ) : wanted !== "" && lines.length === 0 ? (
           <ListNote>没有名字里带「{wanted}」的线。</ListNote>
         ) : (
-          <ListNote>{mode === "node" ? "选一条线，图上显示它的节点。" : "颜色同图上的连线；换回「计划节点序」时，图上显示选中那一条。"}</ListNote>
+          /* 作者 11-15（导航4）照 exp 的建议定的两句：~~「选一条线，图上显示它的节点。」~~、~~「颜色同图上的连线；换回「计划节点序」时，图上显示选中那一条。」~~ */
+          <ListNote>{mode === "node" ? CHRONOLOGY_NODE_NOTE : CHRONOLOGY_CHAPTER_NOTE}</ListNote>
         )}
       </div>
     </LeftRail>

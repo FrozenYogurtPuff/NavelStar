@@ -46,8 +46,8 @@ import { firstLiveMark, useLandOnReveal } from "../landing";
 import { useSession } from "../session";
 import { OutlineWorkbench } from "../outline/OutlineWorkbench";
 import type { Concept, Material, Relation, Work } from "../types";
-import { Glyph, Rule, TinyButton } from "../ui";
-import { LockToggle, lockLookOf } from "./LockToggle";
+import { Glyph, Rule } from "../ui";
+import { LockToggle } from "./LockToggle";
 import { ChronologySurface } from "./ChronologyWorkbench";
 import { CollabDock, CollabPaneSlot } from "./CollabDock";
 import { FloatWindows } from "./FloatWindows";
@@ -1855,12 +1855,13 @@ function WorldWorkbench() {
   const listBody = (
     <>{/*
                 七页同一个骨架（作者 11-14 批的左侧导航，`ListSkeleton.tsx`）：~~搜索框在最上面、底下一行「＋ 新建」和「≡」~~ → 页名（设定卡 / 参考资料）+
-                主按钮「＋ 新建设定 / 新建参考资料」+「≡」、搜索框、「分类 / 卡片」分段、清单。搜索框**不画键帽**（~~「⌘K」~~）：⌘K 只在创作页接着
+                主按钮「＋ 新建设定 / 新建参考资料」~~+「≡」~~、搜索框、「分类 / 卡片」分段、清单。搜索框**不画键帽**（~~「⌘K」~~）：⌘K 只在创作页接着
                 （开「搜索全书」，`VariantAWrite.tsx`「按钮在哪儿、键就在哪儿」），这里印上它按了没反应——09-29 修过的就是「印着 ⌘ K 却没接键」。
                 「＋ 新建」2026-09-20 从右栏那一节搬到这里（作者：「即，最左侧侧边栏添加「+ 新建」」）。**建完就选中它**——右边那一栏画的是「正开着的
                 那一条」，不选中的话作者按完这颗按钮屏幕上什么都不会变，他会以为没建出来。两侧各建各的，按当前这一格是设定还是资料分。
                 分类那一段不摆这一颗：「＋ 新建」建的是卡，分类在两组各自的「＋ 新建分类」里建（一个分类要先说是概念的还是关系的）。
-                「≡」照旧（单子：「原来的……「≡」菜单照旧，换成同一套样子」）——它从 1427d33 起就没接任何事，点了什么都不发生；报告里问作者留不留。
+                ~~「≡」照旧（单子：「原来的……「≡」菜单照旧，换成同一套样子」）——它从 1427d33 起就没接任何事，点了什么都不发生；报告里问作者留不留。~~
+                作者 11-15（导航1）：拿掉——设定卡、参考资料页头上只剩页名和主按钮。
               */}<ListHead
                 title={session.worldPane === "setting" ? "设定卡" : "参考资料"}
                 action={
@@ -1883,10 +1884,9 @@ function WorldWorkbench() {
                         {session.worldPane === "setting" ? "新建设定" : "新建参考资料"}
                       </ListAction>
                     )}
-                    <TinyButton className="h-[26px] w-[26px] rounded-[7px] p-0 text-[#8b5716]"><Glyph name="filter" /></TinyButton>
                   </span>
                 }
-              /><ListSearch aria-label="搜索设定与参考资料" placeholder="搜索设定与参考资料" value={query} onChange={(event) => setQuery(event.target.value)} />{session.worldPane === "setting" && <ListSegments kind="tabs" label="设定" options={SETTING_SEGMENTS} value={settingSegment} onChange={openSegment} />}<div data-world-list="" className="flex flex-col gap-[2px]">{session.worldPane === "setting" ? (settingSegment === "category" ? <CategoryList currentWork={currentWork} query={query} /> : <CardList currentWork={currentWork} query={query} />) : <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark, session.liveRecalled !== null) ?? liveChangedLabel(mark, ["title", "useWhen"]); return <Fragment key={item.id}>{/*
+              /><ListSearch aria-label="搜索设定与参考资料" placeholder="搜索设定与参考资料" value={query} onChange={(event) => setQuery(event.target.value)} />{session.worldPane === "setting" && <ListSegments kind="tabs" label="设定" options={SETTING_SEGMENTS} value={settingSegment} onChange={openSegment} />}<div data-world-list="" className="flex flex-col gap-[2px]">{session.worldPane === "setting" ? (settingSegment === "category" ? <CategoryList currentWork={currentWork} query={query} /> : <CardList currentWork={currentWork} query={query} />) : <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark, session.liveRecalled !== null) ?? liveChangedLabel(mark, ["title"]); return <Fragment key={item.id}>{/*
                     删除从右栏那一节搬到**每一行自己身上**（作者 2026-09-20：「移动到
                     已有条目上hover有删除按钮」）。照的是这一页设定那一侧早就有的那一套
                     （`SettingList` 的 `row`，`:1997`）：行本身是跳转，×  是它的**兄弟
@@ -1897,7 +1897,13 @@ function WorldWorkbench() {
                     指到它们时整行照样要亮着。
 
                     有 live 记号的时候只给记号那一套、不叠选中那一套（理由同 `SettingList` 的 `row`：叠在一起 `bg-white` 盖掉底色）。
-                  */}<div className="group relative mx-[10px]"><button type="button" data-material-row={item.id} onClick={() => { session.setMaterialId(item.id); materialDocumentMode.switchDocument(item.id); }} className={`flex w-full items-start gap-2 rounded-lg border py-1.5 pl-3 pr-9 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : item.id === material?.id ? "border-[#e1d8ce] bg-[#fffdf9] shadow-sm" : "border-transparent group-hover:bg-[#fffdf9]/60"}`}><span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#c59a62] transition-opacity ${lockLookOf(session, { kind: "material", id: item.id }) === "none" ? "group-hover:opacity-0" : "opacity-0"}`} /><span className="min-w-0 flex-1"><span data-material-title-line="" className={`block text-[13.5px] ${item.id === material?.id ? "font-semibold text-[#38332e]" : "text-[#4d4540]"}`}><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span><span data-material-use-when-line="" className="mt-0.5 line-clamp-1 whitespace-pre-wrap text-[11.5px] text-[#a1968b]"><LiveCell mark={mark} field="useWhen">{item.useWhen}</LiveCell></span></span></button><Glyph name="arrow" className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" /><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) deleteWithUndo(item.title, (option) => { session.deleteMaterial(item.id, option); return true; }); }} className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100">×</button>{/* 锁定（作者 10-21）：画在最左边那颗色点那一格上、同色（色点让开），同设定卡那一行（`WorldSettingRail`）。~~标题那一行、↗ 左边一格，行的右内边距 `pr-9` → `pr-14`~~：缺省 232 宽时「唐代巡夜职掌摘录」被挤成两行。 */}<LockToggle target={{ kind: "material", id: item.id }} className="absolute left-1.5 top-3 !text-[#a87d45]" /></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></>
+                  */}<div className="group relative mx-[10px]">{/*
+                    一行（作者 11-15 · 导航3「参考资料每行压成一行，「何时参考」挪进鼠标停上去的提示」）：色点 + 名字，~~名字底下一行「何时参考」~~ 进这一行的 `title`。
+                    何时参考的 diff 跟着离开这一行（规矩同 `LiveCell` 头上：行上只画它平时显示的那几格），画在右边详情那一框里；这一行改了何时参考时挂「改动」
+                    （`liveChangedLabel` 只列名字）。
+                    右边一串从左到右 ×、锁、↗（作者 11-15「统一成× 🔒↗ 吧」），同设定卡那一行（`WorldSettingRail`）：~~↗ 钉右上、× 钉右下、锁画在最左边色点那一格~~
+                    （作者 10-21，那时行是两行高、右边只放得下两颗）。× 和 ↗ 平时看不见照样占位，锁着的行平时只露锁，指上去两边出来，锁不挪。
+                  */}<button type="button" data-material-row={item.id} title={item.useWhen.trim() === "" ? undefined : `何时参考：${item.useWhen}`} onClick={() => { session.setMaterialId(item.id); materialDocumentMode.switchDocument(item.id); }} className={`flex min-h-[30px] w-full items-center gap-2 rounded-lg border py-1 pl-3 pr-14 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : item.id === material?.id ? "border-[#e1d8ce] bg-[#fffdf9] shadow-sm" : "border-transparent group-hover:bg-[#fffdf9]/60"}`}><span className="h-2 w-2 shrink-0 rounded-full bg-[#c59a62]" /><span data-material-title-line="" className={`min-w-0 flex-1 truncate text-[13.5px] ${item.id === material?.id ? "font-semibold text-[#38332e]" : "text-[#4d4540]"}`}><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span></button><span data-row-actions="" className="pointer-events-none absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5"><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) deleteWithUndo(item.title, (option) => { session.deleteMaterial(item.id, option); return true; }); }} className="pointer-events-auto grid h-4 w-4 place-items-center rounded text-[13px] leading-none text-[#a79b90] opacity-0 transition hover:bg-white hover:text-[#a66060] focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"><Glyph name="close" /></button><LockToggle target={{ kind: "material", id: item.id }} className="pointer-events-auto !text-[#a87d45]" /><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" /></span></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></>
   );
   /**
    * 世界观的左栏（总览、单编各一处）：`LeftRail`——宽度读共用的 `leftWidth`（同创作页章树、故事线 / 卷与章 / 时间轴，`LeftRail.tsx`），

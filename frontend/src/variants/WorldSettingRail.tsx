@@ -26,7 +26,7 @@ import { useSession, type CardKind, type HeldCategoryChange, type RemovedConcept
 import type { CardCategory, Concept, FieldDef, Relation, Work } from "../types";
 import { Caret, Glyph } from "../ui";
 import { ListNote, ListSection, ListSegments } from "./ListSkeleton";
-import { LockToggle, lockLookOf } from "./LockToggle";
+import { LockToggle } from "./LockToggle";
 import { CardFieldValues, fieldLiveDiffs, fieldLiveKey, LiveWholeDiff } from "./CardFieldValues";
 import { CategoryField, CategoryTag, RelationArrow, UNCATEGORIZED } from "./cardCategoryUi";
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
@@ -299,12 +299,11 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
           */
           className={`flex min-h-[30px] w-full items-center gap-2 rounded-lg border py-1 pl-3 pr-14 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : selected ? "border-[#e1d8ce] bg-[#fffdf9] shadow-sm" : "border-transparent group-hover:bg-[#fffdf9]/60"}`}
         >
-          {/* 那颗分类色点：锁显出来时让给锁（锁画在它那一格上、同色，见这一行后面），没锁时指到这一行它也让开、换成淡淡一颗开着的锁。 */}
-          <span
-            className={`h-2 w-2 shrink-0 rounded-full transition-opacity ${row.kind === "concept" ? "bg-[#7aa28f]" : "bg-[#c59a62]"} ${
-              lockLookOf(session, { kind: "card", id: card.id }) === "none" ? "group-hover:opacity-0" : "opacity-0"
-            }`}
-          />
+          {/*
+            那颗分类色点：一直在。~~锁显出来时让给锁（锁画在它那一格上、同色），没锁时指到这一行它也让开~~——作者 11-15「统一成× 🔒↗ 吧」：锁挪回右边
+            × 和 ↗ 中间（见这一行后面），这一格不再让位。
+          */}
+          <span className={`h-2 w-2 shrink-0 rounded-full ${row.kind === "concept" ? "bg-[#7aa28f]" : "bg-[#c59a62]"}`} />
           <span className={`flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 text-[13.5px] ${selected ? "font-semibold text-[#38332e]" : "text-[#4d4540]"}`}>
             {row.kind === "concept" ? (
               <LiveName mark={mark} title={row.card.title} />
@@ -347,24 +346,25 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
           这一行多半只有一行字高（`min-h-[44px]`），一上一下就叠在一起。行的右内边距（`pr-14`）留够两颗的宽，长标题截断、不被盖住。
         */}
         {/*
-          锁定（作者 10-21）：整张卡的锁，画在这一行最左边那颗分类色点的那一格上、同色（色点让开）。锁着、继承、部分一直显示；没锁时指到这一行才显。
-          ~~摆在右边 ↗ × 那一摞最右边，行的右内边距 `pr-14` → `pr-20`~~：缺省 232 宽时「北衙」带分类标签那一行被挤成两行（`category-drag.spec.ts`
-          「k4 该一行」），180 宽时 ↗ 往左挪、压到关系那一行的箭头（`world-rail.spec.ts`）——右边没有多一格的地方，左边色点那一格是现成的。
+          右边一串从左到右 ×、锁、↗（作者 11-15「统一成× 🔒↗ 吧」：七页行上那几颗一律删除、锁、跳过去）。~~↗ × 并排、锁画在最左边那颗分类色点的那一格上~~
+          （作者 10-21：那时右边放不下第三颗——缺省 232 宽时「北衙」带分类标签那一行被挤成两行（`category-drag.spec.ts`「k4 该一行」），180 宽时 ↗ 往左挪、
+          压到关系那一行的箭头（`world-rail.spec.ts`））。这一次不加行的右内边距（`pr-14` 照旧 56px）：× 收成正文树里那颗的尺寸（16px，同一个 `Glyph`），
+          间距 2px，16 + 2 + 锁 20 + 2 + ↗ 再加右边 4px 正好在 56 里。× 和 ↗ 平时看不见照样占位，锁着的行平时只露锁，指上去两边出来，锁不挪。
         */}
-        <LockToggle
-          target={{ kind: "card", id: card.id }}
-          className={`absolute left-1.5 top-1/2 -translate-y-1/2 ${row.kind === "concept" ? "!text-[#5f8a76]" : "!text-[#a87d45]"}`}
-        />
-        <span data-row-actions="" className="pointer-events-none absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
-          <Glyph name="arrow" className="text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" />
+        <span data-row-actions="" className="pointer-events-none absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
           <button
             type="button"
             aria-label={`删除 ${label}`}
             onClick={() => remove(row)}
-            className="pointer-events-auto grid h-6 w-6 place-items-center rounded-md text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100"
+            className="pointer-events-auto grid h-4 w-4 place-items-center rounded text-[13px] leading-none text-[#a79b90] opacity-0 transition hover:bg-white hover:text-[#a66060] focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"
           >
-            ×
+            <Glyph name="close" />
           </button>
+          <LockToggle
+            target={{ kind: "card", id: card.id }}
+            className={`pointer-events-auto ${row.kind === "concept" ? "!text-[#5f8a76]" : "!text-[#a87d45]"}`}
+          />
+          <Glyph name="arrow" className="text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" />
         </span>
       </div>
     );

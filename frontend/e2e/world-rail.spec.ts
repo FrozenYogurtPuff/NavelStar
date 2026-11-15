@@ -405,7 +405,7 @@ for (const swapped of [false, true]) {
         page,
         row,
         row.locator(":scope > span").nth(1),
-        holder.locator("[data-row-actions] > *").first(),
+        holder.locator("[data-row-actions] > *").last() /* ↗ 是最后一颗（作者 11-15「× 🔒 ↗」） */,
         holder.getByRole("button", { name: /^删除 / }),
         `卡片 ${id}`,
       );
@@ -478,7 +478,7 @@ test("关系那一行：缺省 240、最窄 180、340——两头全名都看得
         ["前一个名字", await box(line.locator(":scope > :first-child"))],
         ["箭头", await box(line.locator("[data-relation-arrow]"))],
         ["后一个名字", await box(line.locator(":scope > :last-child"))],
-        ["↗", await box(holder.locator("[data-row-actions] > *").first())],
+        ["↗", await box(holder.locator("[data-row-actions] > *").last() /* ↗ 是最后一颗（作者 11-15「× 🔒 ↗」） */)],
         ["×", await box(remove)],
       ];
       const tag = row.locator("[data-category-tag]");
@@ -515,7 +515,7 @@ test("关系那一行：缺省 240、最窄 180、340——两头全名都看得
     const conceptParts: [string, Box][] = [
       ["名字", nameBox!],
       ["分类标签", await box(concept.locator("[data-category-tag]"))],
-      ["↗", await box(conceptHolder.locator("[data-row-actions] > *").first())],
+      ["↗", await box(conceptHolder.locator("[data-row-actions] > *").last() /* ↗ 是最后一颗（作者 11-15「× 🔒 ↗」） */)],
       ["×", await box(conceptRemove)],
     ];
     for (let a = 0; a < conceptParts.length; a += 1) {
