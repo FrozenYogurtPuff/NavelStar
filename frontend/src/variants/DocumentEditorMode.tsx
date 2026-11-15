@@ -59,7 +59,12 @@ export function useDocumentEditorMode({
 }): DocumentEditorController {
   const listScrollRef = useRef<HTMLDivElement | null>(null);
   const listScrollTopRef = useRef(0);
-  const returnFocusIdRef = useRef<string | null>(null);
+  /*
+    挂上时就开着一篇（作者 11-15 批的标签页：单编开没开记在标签里，单编里点清单另一份开的新标签挂上就是单编，`VariantA.tsx` 的 `expandedMaterialId`）：
+    缩小时焦点回到这一篇的展开按钮（~~只有这里点开 / 换篇时才记~~）。`openedIdRef` 不跟着记：「从总览点开的是哪一篇」这个标签里没有，缩小时照「中途换过篇」
+    那样把按钮滚到正中。
+  */
+  const returnFocusIdRef = useRef<string | null>(documentId);
   const hadDocumentOpenRef = useRef(false);
   const expandButtonsRef = useRef(new Map<string, HTMLButtonElement>());
   const documentIdRef = useRef(documentId);

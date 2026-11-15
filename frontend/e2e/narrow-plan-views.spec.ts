@@ -42,8 +42,12 @@ test.use({ viewport: { width: 1440, height: 900 } });
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/narrow-plan-views");
 const WIDTH = 1440;
-/** 换过去、还没拖过时右边那一格多宽：窗口一半。 */
-const SWAPPED = 720;
+/**
+ * ~~换过去、还没拖过时右边那一格多宽：窗口一半（720）~~。作者 11-15 批的标签页（单子 order-tabs）：协作那一格定宽，页面那一组占剩下的——1440 时
+ * 剩下 1440 − 68（图标栏）− 240（列表栏）− 1（两组中间那条线）= `PAGE_SPACE`，协作默认 400，页面那一组 731。在左组、在右组同一个数。
+ */
+const PAGE_SPACE = WIDTH - 68 - 240 - 1;
+const PAGE_DEFAULT = PAGE_SPACE - 400;
 
 /**
  * 各视图「这一块」（不算这一页自己的左栏）再窄就没法用的数——同 `src/variants/paneFit.ts` 的那几个具名常量（e2e 不 import 产品代码，
@@ -236,30 +240,35 @@ async function checkArrangement(page: Page, view: View, width: number, where: st
   }
 }
 
-type Layout = { swapped: boolean; width: number };
+/** ~~`swapped`：换过去在右边那一格 / 没换在中间那一格~~ → 页面在哪一组（作者 11-15 批的标签页：左右互换是两组整组对换）。 */
+type Layout = { side: "left" | "right"; width: number };
+
+/** 协作那一组在左边没有（互换过）。 */
+const collabOnLeft = async (page: Page) => (await page.locator('[data-tab-group="left"] [aria-label="统一侧边栏"]').count()) > 0;
 
 /**
- * 摆成「这一块所在的那一格是 `width` 宽」：换过去是右边那一格（`rightWidthSwapped`，窗口 1440），没换是中间那一格（窗口 1200、右栏
- * 让出剩下的——1200 时右栏最宽 840，中间最窄 360）。写进程序设置那一份，刷新。
+ * 摆成「这一块所在的那一组是 `width` 宽」：~~换过去是右边那一格（`rightWidthSwapped`）、没换是中间那一格~~——标签页里协作那一格定宽、页面那一组占剩下的，
+ * 两边同一个算法：协作那一格 = 窗口 − 68 − 240 − 1 − `width`。在右组（窗口 1440）：互换一次，标签记录记着，之后刷新还在右组；在左组（窗口 1508：
+ * 1200 + 图标栏 + 列表栏，同原来「没换」那一份）。写进程序设置那一份，刷新。
  */
 async function layOut(page: Page, layout: Layout) {
-  // 没换：~~窗口 1200~~ 1508——作者 11-14 批的左侧导航，最左边是 68 宽的图标栏 + 240 宽的列表栏（各页左栏都住在里面），中间那一格 = 窗口 − 308 − 右栏。
-  const viewport = layout.swapped ? WIDTH : 1200 + 68 + 240;
+  const viewport = layout.side === "right" ? WIDTH : 1200 + 68 + 240;
   await page.setViewportSize({ width: viewport, height: 900 });
-  const settings = layout.swapped
-    ? { panesSwapped: true, rightWidthSwapped: layout.width }
-    : { panesSwapped: false, rightWidth: 1200 - layout.width };
-  await page.evaluate((value) => window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify(value)), settings);
+  await page.evaluate((value) => window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify(value)), { rightWidth: viewport - 68 - 240 - 1 - layout.width });
   await page.reload();
+  if ((layout.side === "right") !== (await collabOnLeft(page))) {
+    await page.locator("[data-tab-swap]").click();
+    await expect.poll(() => collabOnLeft(page)).toBe(layout.side === "right");
+  }
 }
 
 async function checkAt(page: Page, layout: Layout) {
   for (const view of VIEWS) {
     await open(page, view);
-    const where = `${view.name}（${layout.swapped ? "换过去在右边" : "没换在中间"} ${layout.width}）`;
+    const where = `${view.name}（${layout.side === "right" ? "在右组" : "在左组"} ${layout.width}）`;
     const seen = await inspectSettled(page, view.name, view.min, where);
-    // 量的是这一块自己：换过去就是那一格的宽，没换是中间那一格减掉这一页自己留在那一格里的（只有时间轴两条边线）。
-    const expected = layout.swapped ? layout.width : layout.width - view.rail;
+    // 量的是这一块自己：那一组的宽减掉这一页自己留在里面的（只有时间轴两条边线）。~~换过去就是那一格的宽~~：左组、右组同一个摆法。
+    const expected = layout.width - view.rail;
     expect(Math.abs(seen.width - expected), `${where}：那一块 ${seen.width}，该是 ${expected}`).toBeLessThanOrEqual(3);
     // 不管糊没糊，页面和那一块往上的每一层都不横滚。
     expect(seen.ancestors, `${where}：横着滚了`).toEqual([]);
@@ -267,8 +276,8 @@ async function checkAt(page: Page, layout: Layout) {
       expect(seen.veil, `${where}：窄过 ${view.min} 没糊`).not.toBeNull();
       expect(seen.veil!.inert, `${where}：糊了但没 inert`).toBe(true);
       expect(seen.veil!.blurred, `${where}：糊了但 filter 里没有 blur`).toBe(true);
-      // 换过去糊的是右边那一格自己（左栏照常）；没换糊的是整个中间那一格（有左栏的连左栏一起）。
-      expect(seen.veil!.self, `${where}：糊错了层`).toBe(layout.swapped);
+      // ~~换过去糊的是右边那一格自己；没换糊的是整个中间那一格~~：左组、右组都糊这一页外面那一层（同原来「没换」），不是这一块自己。
+      expect(seen.veil!.self, `${where}：糊错了层`).toBe(false);
       // ~~没换时连左栏一起糊~~：左栏住进了列表栏（作者 11-14 批的左侧导航），哪一页糊都糊不到它，换没换都一样。
       expect(seen.veil!.holdsRail, `${where}：左栏被糊进去了`).toBe(false);
       continue;
@@ -280,49 +289,46 @@ async function checkAt(page: Page, layout: Layout) {
     expect(seen.hit, `${where}：正中打不到这一块的内容`).toBe(true);
     await checkArrangement(page, view, seen.width, where);
     // ~~「大纲 · N 字」那条抬头换过去在右边那一格顶上：放不下就折行~~——那一条作者 10-06 去掉了（「去掉这一栏」）。
-    if (layout.swapped && layout.width === 480 && view.page === "plan") await shoot(page, `${view.name}-480.png`);
-    if (layout.swapped && layout.width === 360 && view.name === "故事线") await shoot(page, "故事线-360.png");
+    if (layout.side === "right" && layout.width === 480 && view.page === "plan") await shoot(page, `${view.name}-480.png`);
+    if (layout.side === "right" && layout.width === 360 && view.name === "故事线") await shoot(page, "故事线-360.png");
   }
 }
 
-test("换过去在右边那一格：260 / 360 / 480 / 640 / 800 各量一遍——不横滚、按钮都在、内容看得见；窄过最小可用宽度的是糊的", async ({ page }) => {
+test("在右组（~~换过去在右边那一格~~）：260 / 360 / 480 / 640 / 800 各量一遍——不横滚、按钮都在、内容看得见；窄过最小可用宽度的是糊的", async ({ page }) => {
   test.setTimeout(300_000);
   await mkdir(SHOTS, { recursive: true });
   await page.goto("/");
   for (const width of [260, 360, 480, 640, 800]) {
-    await layOut(page, { swapped: true, width });
-    await checkAt(page, { swapped: true, width });
+    await layOut(page, { side: "right", width });
+    await checkAt(page, { side: "right", width });
   }
 });
 
-test("没换、在中间那一格：360 / 480 / 640 / 800 各量一遍——同一套规矩（量的是那一块，不算这一页自己的左栏）", async ({ page }) => {
+test("在左组（~~没换、在中间那一格~~）：360 / 480 / 640 / 800 各量一遍——同一套规矩（量的是那一块，不算这一页自己的左栏）", async ({ page }) => {
   test.setTimeout(300_000);
   await page.goto("/");
   for (const width of [360, 480, 640, 800]) {
-    await layOut(page, { swapped: false, width });
-    await checkAt(page, { swapped: false, width });
+    await layOut(page, { side: "left", width });
+    await checkAt(page, { side: "left", width });
   }
 });
 
-test("故事计划页换过去、把右边那一格拖到 480：详情排到主列下面，选一个节点、改正文存下去；拖到最小可用宽度以下糊上；拖回来恢复", async ({ page, world }) => {
+test("故事计划页在右组、拖到 480：详情排到主列下面，选一个节点、改正文存下去；拖到最小可用宽度以下糊上；拖回来恢复", async ({ page, world }) => {
   await mkdir(SHOTS, { recursive: true });
   await page.goto("/");
   await railItem(page, "故事线").click();
   const lines = page.getByRole("complementary", { name: "故事线" });
   await expect(lines).toBeVisible();
 
-  // 换过去：真鼠标指到线的正中、点那颗按钮。
-  const grip = await box(line(page));
-  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 4);
-  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2, { steps: 4 });
-  await page.locator("[data-pane-swap]").click();
-  await expect.poll(async () => (await stored(page)).panesSwapped).toBe(true);
+  // 互换（~~指到线的正中出那颗按钮~~：互换按钮常驻在分隔线顶上）：故事线那一页到右组，协作到左组。
+  await page.locator("[data-tab-swap]").click();
+  await expect.poll(() => collabOnLeft(page)).toBe(true);
   const fit = pane(page, "故事线");
-  expect(Math.round((await box(fit)).width)).toBe(SWAPPED);
+  expect(Math.round((await box(fit)).width)).toBe(PAGE_DEFAULT);
 
-  // 往右拖 240：右边那一格 720 → 480。
-  await dragLine(page, 240);
-  await expect.poll(async () => (await stored(page)).rightWidthSwapped).toBe(480);
+  // 往右拖 251：协作那一格 400 → 651，右组那一页 731 → 480（~~右边那一格 720 → 480~~）。
+  await dragLine(page, PAGE_DEFAULT - 480);
+  await expect.poll(async () => (await stored(page)).rightWidth).toBe(PAGE_SPACE - 480);
   const paneBox = await box(fit);
   expect(Math.round(paneBox.width)).toBe(480);
   expect(Math.round(right(paneBox))).toBe(WIDTH);
@@ -366,12 +372,12 @@ test("故事计划页换过去、把右边那一格拖到 480：详情排到主�
   await expect(body).toHaveValue(`${before}窄栏补记`);
   await expect.poll(() => readPlanNodeFromDisk(world.packagePath, "青绫私信").body).toBe(`${before}窄栏补记`);
 
-  // 再往右拖 200：480 → 280，窄过 320：糊上、inert，内容不卸（刚改的字还在框里）。
+  // 再往右拖 200：480 → 280，窄过 320：糊上、inert，内容不卸（刚改的字还在框里）。糊的是这一页外面那一层（~~右边那一格自己~~）。
   await dragLine(page, 200);
-  await expect.poll(async () => (await stored(page)).rightWidthSwapped).toBe(280);
+  await expect.poll(async () => (await stored(page)).rightWidth).toBe(PAGE_SPACE - 280);
   const veiled = await inspectSettled(page, "故事线", STORY_LINE_MIN, "故事线拖到 280");
   expect(veiled.width).toBe(280);
-  expect(veiled.veil).toEqual({ self: true, inert: true, blurred: true, holdsRail: false });
+  expect(veiled.veil).toEqual({ self: false, inert: true, blurred: true, holdsRail: false });
   expect(veiled.ancestors).toEqual([]);
   await expect(body).toHaveValue(`${before}窄栏补记`);
   // 糊着的那一块点不进去：焦点先挪开，再点在正文框上，焦点不进去。
@@ -390,7 +396,7 @@ test("故事计划页换过去、把右边那一格拖到 480：详情排到主�
 
   // 拖回来：280 → 480，不糊、能点；再选回「青绫私信」，刚才改的字在。
   await dragLine(page, -200);
-  await expect.poll(async () => (await stored(page)).rightWidthSwapped).toBe(480);
+  await expect.poll(async () => (await stored(page)).rightWidth).toBe(PAGE_SPACE - 480);
   expect((await inspectSettled(page, "故事线", STORY_LINE_MIN, "故事线拖回 480")).veil).toBeNull();
   await lines.getByRole("button", { name: /^主线\s*\d*( \d+ 个节点)?$/ }).click();
   await outlineTitle("主线", "2").click();
@@ -403,15 +409,12 @@ test("故事计划页换过去、把右边那一格拖到 480：详情排到主�
 test("时序图拖窄：图在自己的滚动区里横着滚得动，页面不横滚；工具条折行，每颗按钮都在", async ({ page }) => {
   await page.goto("/");
   await railItem(page, "时序图").click();
-  const grip = await box(line(page));
-  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 4);
-  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2, { steps: 4 });
-  await page.locator("[data-pane-swap]").click();
-  await expect.poll(async () => (await stored(page)).panesSwapped).toBe(true);
+  await page.locator("[data-tab-swap]").click();
+  await expect.poll(() => collabOnLeft(page)).toBe(true);
 
-  // 720 → 400。
-  await dragLine(page, 320);
-  await expect.poll(async () => (await stored(page)).rightWidthSwapped).toBe(400);
+  // 右组那一页 731 → 400（~~720 → 400~~：协作那一格往右拖宽 331）。
+  await dragLine(page, PAGE_DEFAULT - 400);
+  await expect.poll(async () => (await stored(page)).rightWidth).toBe(PAGE_SPACE - 400);
   const fit = pane(page, "时序图");
   const seen = await inspectSettled(page, "时序图", CHRONOLOGY_MIN, "时序图拖到 400");
   expect(seen.width).toBe(400);
