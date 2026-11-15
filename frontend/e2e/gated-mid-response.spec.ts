@@ -32,7 +32,8 @@ test("回答到一半换页，放行后第二条提议仍在同一轮", async ({
   */
   await expect(page.locator("[data-live-card-text]")).toContainText("闸前的第一条提议。", { timeout: 30_000 });
   await railItem(page, "正文").click();
-  await expect(page.getByText("自动保存", { exact: true })).toBeVisible();
+  // ~~「自动保存」~~（作者 11-15 删了那一行）：认抬头右边时间点那一行。
+  await expect(page.getByRole("button", { name: /^当前故事时间：/ })).toBeVisible();
   world.releaseGate!();
 
   await expect.poll(async () => {

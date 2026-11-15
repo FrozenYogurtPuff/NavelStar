@@ -48,11 +48,12 @@ carousel.use({ viewport: { width: 1440, height: 900 } });
 
 // ~~`SWITCH_MS`：第二条一到就切过去要在这么久里看到~~——只有删掉的 C 那一条用它（10-15 起不切了）。
 
-const onWrite = (page: Page) => page.getByText("自动保存", { exact: true });
+// ~~「自动保存」那几个字~~（作者 11-15 删了那一行）：认抬头右边时间点那一行。
+const onWrite = (page: Page) => page.getByRole("button", { name: /^当前故事时间：/ });
 const onWorld = (page: Page) => page.getByRole("button", { name: "参考资料", exact: true });
 
 /**
- * 从这一刻起记下屏幕上**出现过**的：胶囊计数的每一个值、到没到过世界观页 / 创作页（图标栏里亮着设定卡 / 参考资料那一项；有「自动保存」那几个字）。
+ * 从这一刻起记下屏幕上**出现过**的：胶囊计数的每一个值、到没到过世界观页 / 创作页（图标栏里亮着设定卡 / 参考资料那一项；有抬头右边时间点那一行，~~「自动保存」那几个字~~）。
  * 被拽回去、生成完又跳回来，中间那一下可能只停一两帧，按终态断看不见（瞬态用 MutationObserver）。
  */
 async function record(page: Page) {
@@ -64,7 +65,7 @@ async function record(page: Page) {
       if (count !== null && seen.counts[seen.counts.length - 1] !== count) seen.counts.push(count);
       // ~~分页签那一排（`nav[aria-label="版图"]`）里有「设定卡」~~：作者 11-14 批的左侧导航，那一排并进了图标栏、一直都在；认图标栏里亮着的那一项。
       if (["setting", "material"].includes(document.querySelector('[data-icon-rail] [aria-current="page"]')?.getAttribute("data-rail-item") ?? "")) seen.world = true;
-      if (document.body.textContent?.includes("自动保存")) seen.write = true;
+      if (document.querySelector('[aria-label^="当前故事时间："]') !== null) seen.write = true;
     };
     look();
     new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });

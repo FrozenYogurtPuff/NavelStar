@@ -98,6 +98,36 @@ test("正文：卷、章 × 🔒 ↗，节拍 × 🔒", async ({ page, world }) 
   await shoot(page, "1-正文-节拍.png");
 });
 
+/*
+  节拍那一行的锁和章那一行的锁对齐成一列（作者 11-15 回「可以」，单子 order-chapter-header-three-lines · B）：节拍那一行没有 ↗，↗ 那一格空着，锁照样落在
+  「× 🔒 ↗」中间那一格。同一棵树里章行、节拍行的锁 x 坐标相同；删除那颗 × 也和章那一行的 × 对齐。
+*/
+test("正文章树：节拍那一行的锁和章那一行的锁上下对齐（↗ 那一格空着），× 也对齐", async ({ page }) => {
+  await page.goto("/");
+  await goTo(page, "正文");
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  const chapter = page.locator('[data-chapter-block="c3"] > [data-chapter-row]');
+  const beat = page.locator('[data-beat-row="b4"]');
+  const lockOf = (row: Locator) => row.locator("[data-lock-target]").first();
+  const removeOf = (row: Locator) => row.locator('button[aria-label^="删除"]').first();
+  await chapter.hover();
+  const [chapterLock, chapterRemove] = [await lockOf(chapter).boundingBox(), await removeOf(chapter).boundingBox()];
+  await beat.hover();
+  const [beatLock, beatRemove] = [await lockOf(beat).boundingBox(), await removeOf(beat).boundingBox()];
+  if (chapterLock === null || beatLock === null || chapterRemove === null || beatRemove === null) throw new Error("量不到");
+  expect(Math.abs(beatLock.x - chapterLock.x), `锁：章 ${chapterLock.x} / 节拍 ${beatLock.x}`).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(beatRemove.x - chapterRemove.x), `×：章 ${chapterRemove.x} / 节拍 ${beatRemove.x}`).toBeLessThanOrEqual(0.5);
+  // 节拍那一行的字数指着时让到 × 左边，不叠在一起（字数让位带 `transition`，等它挪到位）。
+  const count = beat.getByRole("button", { name: /^节拍「.+」字数 \d+$/ });
+  await expect
+    .poll(async () => {
+      const box = await count.boundingBox();
+      return box === null ? Number.POSITIVE_INFINITY : box.x + box.width;
+    }, { message: "字数和 × 叠在一起" })
+    .toBeLessThanOrEqual(beatRemove.x + 0.5);
+  await shoot(page, "7-正文-节拍锁对齐.png");
+});
+
 test("故事线：线抬头 × 🔒，节点 🔒", async ({ page }) => {
   await page.goto("/");
   await goTo(page, "故事线");
