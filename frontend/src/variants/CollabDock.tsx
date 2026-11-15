@@ -207,6 +207,8 @@ export function CollabDock({ body, head, children }: { body: ReactNode; head?: R
   const [composerHost] = useState(() => {
     const host = document.createElement("div");
     host.dataset.collabHost = "composer";
+    // 同下面那一截：可缩的 flex 列，矮窗口里输入框那一截缩的时候一路缩到框上面那一块（`Composer`）。
+    host.className = "flex min-h-0 flex-col";
     return host;
   });
   const [paneSlots, setPaneSlots] = useState(0);
@@ -355,12 +357,17 @@ export function CollabDock({ body, head, children }: { body: ReactNode; head?: R
             裁了）——窗口矮时让出地方改在框里头做：框上面那一块（停用告示、标签、引用条）最多 30vh（~~22vh~~，CONTROL 11-15）、在自己里面滚、露不出来的那一头渐隐（`CollabThread` 的 `Composer`），
             框和底下那一排不在滚的那一层里，菜单不被裁。
           */}
+          {/*
+            ~~`shrink-0`~~：窗口矮时这一截不肯让，协作格就被挤到 0（CONTROL 11-15 整门槛 @0171895，diff-landing 1440×360 点不到目录那一行）。改成可缩的
+            flex 列：协作格留着最小高度（`CollabPane`），再挤就是这一截缩——一路传到框上面那一块（停用告示、标签、引用条，`min-h-0 shrink`、在自己里面滚、
+            露不出来的那一头渐隐），框和底下那一排不缩（`shrink-0`）。收着时 `hidden`（类也换成 `hidden`，不让 `flex` 盖掉那个属性）。
+          */}
           <div
             data-collab-dock=""
             hidden={collapsed}
-            className="shrink-0 border-t border-[#e6ddd2] bg-[#f7f4ef] px-2 pb-2 pt-2"
+            className={`${collapsed ? "hidden" : "flex"} min-h-0 shrink flex-col border-t border-[#e6ddd2] bg-[#f7f4ef] px-2 pb-2 pt-2`}
           >
-            <div ref={slotRef} data-collab-slot="composer" />
+            <div ref={slotRef} data-collab-slot="composer" className="flex min-h-0 flex-col" />
           </div>
         </>,
         paneHost,

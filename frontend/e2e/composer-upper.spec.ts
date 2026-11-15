@@ -109,3 +109,27 @@ test("窗口矮到放不下（1440×640）：在自己里面滚，底边渐隐�
   expect(last.bottom).toBeLessThanOrEqual(after.bottom + 0.5);
   await shoot(page, "1440x640-scrolled-fade-top.png");
 });
+
+/*
+  窗口矮到协作栏装不下（CONTROL 11-15 整门槛 @0171895：diff-landing 1440×360 红在「协作目录那一行被挤没、点不到」）：协作格留着最小高度（160px，`CollabPane`），
+  输入框那一截缩、只缩框上面那一块（在自己里面滚、底边渐隐），框和底下那一排整个露着、不被裁。
+*/
+test("窗口矮到装不下（1440×360）：协作格留着 ≥ 160px；框上面那一块缩到放得下、在自己里面滚、底边渐隐；框和底下那一排整个露着", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 360 });
+  await openChapter3(page);
+  // 协作格：常驻那一层（`paneHost`）里抬头那一行、输入框那一截之外的那一格（`CollabPane` 的根）。
+  const pane = page.locator("[data-collab-host='pane'] > div:not([data-collab-head]):not([data-collab-dock])").first();
+  const paneHeight = await pane.evaluate((element) => element.getBoundingClientRect().height);
+  expect(paneHeight, "协作格被挤到最小高度以下").toBeGreaterThanOrEqual(159.5);
+  const got = await measure(page);
+  expect(got.scrollHeight, "框上面那一块该在自己里面滚（前提）").toBeGreaterThan(got.clientHeight + 1);
+  await expect(upper(page)).toHaveAttribute("data-overflow-bottom", "");
+  const dock = await page.locator("[data-collab-dock]").evaluate((element) => element.getBoundingClientRect());
+  for (const target of [page.getByRole("textbox", { name: "对这一章说点什么" }), page.locator("[data-collab-dock] [data-composer-foot]")]) {
+    const box = await target.boundingBox();
+    if (box === null) throw new Error("量不到");
+    expect(box.y, "被裁在协作栏上面").toBeGreaterThanOrEqual(dock.top - 0.5);
+    expect(box.y + box.height, "露出协作栏下面").toBeLessThanOrEqual(dock.bottom + 0.5);
+  }
+  await shoot(page, "1440x360-short.png");
+});
