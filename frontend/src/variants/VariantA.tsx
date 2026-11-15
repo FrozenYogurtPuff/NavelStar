@@ -1,5 +1,8 @@
 import { clearItemHistoryRequest, requestBookHistory } from "../history/itemHistoryRequest";
-import { TabsProvider } from "../tabs/TabsProvider";
+import { TabsProvider, useTabs } from "../tabs/TabsProvider";
+import { useTabSide } from "../tabs/inTabs";
+import { tabFullTitle } from "../tabs/tabPlaces";
+import { CollabElsewherePage } from "../agent/CollabTabNotes";
 import { TabsShell } from "../tabs/TabsWorkbench";
 import type { Tab } from "../tabs/tabModel";
 import { PageMemoryProvider, usePageMemoryPeek, usePageMemoryWrite, useRemembered, useRestorePageScroll } from "../pageMemory";
@@ -54,7 +57,7 @@ import { LockToggle } from "./LockToggle";
 import { ChronologySurface } from "./ChronologyWorkbench";
 import { CollabDock, CollabPaneSlot } from "./CollabDock";
 import { FloatWindows } from "./FloatWindows";
-import { LiveBar } from "./LiveHead";
+import { ProposalBar } from "./ProposalBar";
 import { LiveDeckUiProvider } from "./liveDeckUi";
 import { ExistenceHost } from "./ExistenceHost";
 import { TimeMoveHost } from "./TimeMoveHost";
@@ -2112,16 +2115,26 @@ export function VariantA() {
           批阅那几样状态（多选、「继续抽卡」那个框、一趟批量）挂在这一层：顶上那枚胶囊（`TopBar`）和协作栏「提议列表」那张卡（`CollabBody`）
           读同一份，两处不在同一棵子树里（作者 10-14 胶囊挪到顶上，`liveDeckUi.tsx`）。
         */}
+        {/*
+          标签页那一层（`TabsProvider`）包在协作那一格外面（第二期，单子 5.1）：协作那一格要知道自己挂在哪个协作标签上、「‹ 列表」「＋ 新对话」点主页一条
+          要改标签（`useTabs().collab`）。~~包在 `Workbench` 里面~~（第一期协作格只有一份、不认标签）。
+        */}
+        <TabsProvider>
         <LiveDeckUiProvider>
           {/*
             `head`：协作栏最上面那一行，live 胶囊条（「目前无待处理」那条）。~~挂在顶栏副标题那一行右边、和右边那一格一样宽~~——作者 11-14 批的
             左侧导航拆了顶栏，它挪进协作栏最上面（单子 order-left-rail「「目前无待处理」那条 → 挪到右边协作栏最上面一行」）：在协作栏里，天然
             和它一样宽、跟着它换位置。
           */}
-          <CollabDock body={<CollabBody />} head={<LiveBar />}>
+          {/*
+            ~~`head={<LiveBar />}`：协作栏最上面那一行 live 胶囊条~~——第二期 2c（作者 11-15，单子 order-tabs 5.2）：提议 + 待处理合成一条钉在输入框上面（`bar`），胶囊条搬进
+            它弹出来那一栏最上面一格（`ProposalBar.tsx`）；「目前无待处理」那一条删掉（5.1）。
+          */}
+          <CollabDock body={<CollabBody />} bar={<ProposalBar />}>
             <Workbench />
           </CollabDock>
         </LiveDeckUiProvider>
+        </TabsProvider>
         {/* 挤窄糊上的那几块各叠一张「显示不下，拖宽就恢复」（作者 10-06）：一处看着全部带 `data-squeezed` 的，不由各页自己摆。 */}
         <SqueezeNotices />
       </TimeMoveHost>
@@ -2172,12 +2185,11 @@ function Workbench() {
       case "settings":
         return <SettingsWorkbench />;
       case "collab":
-        return <CollabTabPage />;
+        return <CollabTabPage tab={tab} />;
     }
   };
   return (
     <PageMemoryProvider>
-    <TabsProvider>
     <div data-workbench="" className="flex h-full bg-[#f7f3ee] text-[#38332e]">
       <TopBar floatSlot={setFloatHost} noticeHost={noticeHost} replaced={replaced} />
       {/*
@@ -2211,7 +2223,6 @@ function Workbench() {
         <FloatWindows />
       </FloatLauncherHost.Provider>
     </div>
-    </TabsProvider>
     </PageMemoryProvider>
   );
 }
@@ -2221,8 +2232,17 @@ function Workbench() {
  * （`UnifiedSidebar` 的 `tab` 那一种，读屏名照旧「统一侧边栏」），里面那个协作格照旧是 `CollabDock` 常驻的那一份、被这里的空位置领走（`CollabPaneSlot`）——
  * 换标签、挪组都不卸，回答到一半照样接着回。正文那一族预览时抬头那条横幅（`ChangePreviewBanner`）照旧在这一栏最上面。
  */
-function CollabTabPage() {
+function CollabTabPage({ tab }: { tab: Tab }) {
   const session = useSession();
+  const tabs = useTabs();
+  const side = useTabSide();
+  /*
+    第二期（单子 5.1，`design-2.md`）：协作那一格同一时间只挂在一个协作标签上（`liveCollab`）。两组当前都是协作时，另一组这一页说一句 +「在这边看」——点了这一组
+    变成刚操作的，那一格挪过来（`agent/CollabTabNotes.tsx`）。~~两组都领 `CollabPaneSlot`~~：常驻那一个节点只能在一处。
+  */
+  if (tabs.liveCollab?.tab.id !== tab.id) {
+    return <CollabElsewherePage title={tabFullTitle(session.planWork, tab)} onHere={() => side !== null && tabs.focus(side)} />;
+  }
   return (
     <UnifiedSidebar
       variant="tab"

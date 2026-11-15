@@ -20,6 +20,7 @@ import { LAYER } from "../layers";
 import { setCollabDockRoot } from "./collabDockRoot";
 import { PANE_RIGHT_WIDTH_VAR } from "./paneSwap";
 import { useSession } from "../session";
+import { useOptionalTabs } from "../tabs/TabsProvider";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
 
 /**
@@ -128,6 +129,8 @@ type Dock = {
   /** 这一页侧栏里有没有协作格的位置（有几个）。没有（空包的创作页）就不画底栏和浮动按钮。 */
   notePaneSlot: (delta: 1 | -1) => void;
   scroll: MutableRefObject<Map<string, number>>;
+  /** 输入框那一截先藏起来（`useHideCollabComposer`）。 */
+  hideComposer: (hidden: boolean) => void;
 };
 
 const DockContext = createContext<Dock | null>(null);
@@ -146,6 +149,20 @@ function useDock(): Dock {
  * 外面那一层（`useRevealLiveItem`）负责说「点中的是哪一条」——**那个 id 从 live 手上
  * 正画着的那一条来，不从 DOM 上猜**。
  */
+/**
+ * 这一拍协作那一格画的是一页说明、不是哪一条对话（第二期：正在回答时切到别的对话标签，`CollabTab` 的「另一条对话正在回答」那一页）：输入框那一截藏起来
+ * （藏不是卸：框里的字、正在回答那一条的 runtime 都还在）。不然框还摆着、发出去进的是正在回答的那一条，不是标签上这一条。外面没包 `CollabDock`（单挂协作格的测试）什么都不做。
+ */
+export function useHideCollabComposer(hidden: boolean) {
+  const dock = useContext(DockContext);
+  const hide = dock?.hideComposer;
+  useLayoutEffect(() => {
+    if (hide === undefined || !hidden) return;
+    hide(true);
+    return () => hide(false);
+  }, [hide, hidden]);
+}
+
 export function useRevealItem(): (itemId: string) => void {
   return useDock().revealItem;
 }
@@ -187,7 +204,7 @@ function defaultFab(width: number, height: number, rightInset: number): FabPosit
  * 包在三个页面外面（`VariantA`）。`body` 是协作格本身（`CollabBody`）——从外面递进来，不在这里 import：
  * `CollabBody` 住在 `VariantAWrite.tsx`，而那边要 import 这里的 `CollabPaneSlot`。
  */
-export function CollabDock({ body, head, children }: { body: ReactNode; head?: ReactNode; children: ReactNode }) {
+export function CollabDock({ body, head, bar, children }: { body: ReactNode; head?: ReactNode; bar?: ReactNode; children: ReactNode }) {
   const session = useSession();
   const appearance = useAppearance();
   const viewport = useViewportSize();
@@ -215,6 +232,8 @@ export function CollabDock({ body, head, children }: { body: ReactNode; head?: R
   const notePaneSlot = useCallback((delta: 1 | -1) => setPaneSlots((count) => count + delta), []);
   /** 底栏收起着没有。**这次打开期间三页共用，不跨刷新**（CONTROL 2026-09-17）：状态就住在这一层，刷新就回到展开。 */
   const [collapsed, setCollapsed] = useState(false);
+  /** 输入框那一截这一拍藏着（`useHideCollabComposer`）：同收起那一样藏、不卸，只是不出浮动按钮。 */
+  const [composerHidden, setComposerHidden] = useState(false);
   /** 浮动按钮拖到了哪（视口坐标）。`null` = 还没拖过，在协作栏右下角（~~主内容区右下角~~，作者 11-14 · A）。同样只活这一次打开。 */
   const [fab, setFab] = useState<FabPosition | null>(null);
   const scroll = useRef(new Map<string, number>());
@@ -222,6 +241,19 @@ export function CollabDock({ body, head, children }: { body: ReactNode; head?: R
 
   const shown = paneSlots > 0;
   const collapse = useCallback(() => setCollapsed(true), []);
+  /*
+    收起以后那颗按钮还没拖过时落在协作栏右下角：协作那一格的右边此刻在哪，量那一格（第二期）。~~`appearance.panesSwapped ? rightWidth : 0`~~——标签页里那个开关挂载就清成
+    false，协作在左组时按钮落在窗口右下角（页面那一组），不在协作栏下面（TABS-1-FIX2 搜出来的）。标签一动（换组、互换、最小化、关掉另一组）协作那一格可能挪了，
+    跟着 `tabs.state` 重量。量不出来（没摆进页面、jsdom）照旧认那个开关。
+  */
+  const tabsState = useOptionalTabs()?.state ?? null;
+  const [paneRight, setPaneRight] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!shown || !collapsed) return;
+    const rect = paneHost.getBoundingClientRect();
+    setPaneRight(rect.width > 0 ? rect.right : null);
+  }, [shown, collapsed, paneHost, tabsState, viewport.width, viewport.height, rightWidth]);
+  const fabInset = paneRight === null ? (appearance.panesSwapped ? rightWidth : 0) : Math.max(0, viewport.width - paneRight);
   /**
    * 定位到侧栏那张卡。**走 `revealProposedItem`，不另写第二份**：找卡 + 滚过去 + 闪一下
    * 协作栏内部早就有这一套，卡上的锚点是 `data-proposed-item-id`。
@@ -292,7 +324,7 @@ export function CollabDock({ body, head, children }: { body: ReactNode; head?: R
   }, [surface, noteCollabActivity]);
 
   const dock = useMemo<Dock>(
-    () => ({ paneHost, notePaneSlot, scroll, revealItem }),
+    () => ({ paneHost, notePaneSlot, scroll, revealItem, hideComposer: setComposerHidden }),
     [paneHost, notePaneSlot, revealItem],
   );
   return (
@@ -320,7 +352,7 @@ export function CollabDock({ body, head, children }: { body: ReactNode; head?: R
         {shown && collapsed && (
           <CollabFab
             position={fab}
-            rightInset={appearance.panesSwapped ? rightWidth : 0}
+            rightInset={fabInset}
             onMove={setFab}
             onRestore={() => setCollapsed(false)}
           />
@@ -364,9 +396,14 @@ export function CollabDock({ body, head, children }: { body: ReactNode; head?: R
           */}
           <div
             data-collab-dock=""
-            hidden={collapsed}
-            className={`${collapsed ? "hidden" : "flex"} min-h-0 shrink flex-col border-t border-[#e6ddd2] bg-[#f7f4ef] px-2 pb-2 pt-2`}
+            hidden={collapsed || composerHidden}
+            className={`${collapsed || composerHidden ? "hidden" : "flex"} min-h-0 shrink flex-col border-t border-[#e6ddd2] bg-[#f7f4ef] px-2 pb-2 pt-2`}
           >
+            {/*
+              输入框正上方那一条（第二期 2c，单子 order-tabs 5.2「提议 + 待处理合成一条，钉在输入框上面」，`ProposalBar`）：~~协作栏最上面那一行 live 胶囊条（`head`）~~。
+              画在这一截里、框的上面，跟着框一起藏（收起、说明页）。
+            */}
+            {bar}
             <div ref={slotRef} data-collab-slot="composer" className="flex min-h-0 flex-col" />
           </div>
         </>,

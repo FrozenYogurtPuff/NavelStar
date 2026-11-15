@@ -215,8 +215,11 @@ import {
   type LivePreviewSide,
 } from "./liveShadowUi";
 import { useShownDiffView } from "./DiffViewPicker";
-import { CollabPaneSlot, useRevealItem } from "./CollabDock";
-import { LiveProgressCard, useProposalListShown } from "./LiveProgressCard";
+import { CollabPaneSlot, useHideCollabComposer, useRevealItem } from "./CollabDock";
+import { CollabWaitingPage } from "../agent/CollabTabNotes";
+import { useOptionalTabs } from "../tabs/TabsProvider";
+import { collabTarget } from "../tabs/tabModel";
+import { tabFullTitle } from "../tabs/tabPlaces";
 import { collabFocus, focusChapterId, focusLabel, liveNowTimeId } from "../agent/focus";
 import { newThreadId } from "../agent/activeThread";
 import { moveChatDraft, NEW_CHAT_SLOT } from "../agent/chatDrafts";
@@ -2668,6 +2671,9 @@ function composerPlaceholder(surface: Surface, focus: ContextFocusChip | null): 
   return undefined;
 }
 
+/** 说明页那一拍协作那一格按目录那一种藏起正在说的那一条（`CollabPane` 只认这两种）。 */
+const INDEX_VIEW: PaneView = { kind: "index" };
+
 function CollabTab({
   selection,
   list,
@@ -2683,6 +2689,16 @@ function CollabTab({
   const session = useSession();
   const existenceGate = useExistenceGate();
   const { chapter } = useChapter();
+  /*
+    协作标签（第二期，单子 order-tabs 5.1；`design-2.md`「同一时间只有一条对话在跑」）：协作那一格挂在哪个协作标签上（`liveCollab`），那个标签指着什么——主页 /
+    一条对话 / 还没建的新对话——这一格就画什么（下面「标签 → 这一格」那个 effect）；这一格里点的「‹ 历史」、目录里一行、「＋ 新对话」、发出第一句……都改标签
+    （`collabTabs`），不自己换视图。没挂标签页那一层（单挂协作格的测试）照旧自己换。
+  */
+  const tabsApi = useOptionalTabs();
+  const collabTabs = tabsApi?.collab ?? null;
+  const liveTab = tabsApi?.liveCollab?.tab ?? null;
+  const liveTarget = liveTab === null ? null : collabTarget(liveTab);
+  const liveKey = liveTab === null ? null : `${liveTab.id}|${liveTab.target ?? ""}`;
   /*
     全自动替身问下一步之前要作者自己定的那几条（H1 跟进单 order-fe-standin-needs-author，`autoNeedsAuthorMarks`）：照问的那一刻的会话算（隔着几拍才问，
     读 ref 里最新那一份）。会清掉值那一种问后端的数单独记一份（卡上那一份在 `ChangeListTab` 里、卡没画出来时不在）。
@@ -2867,7 +2883,6 @@ function CollabTab({
   const [contextOpen, setContextOpen] = useState(false);
   const [contextReveal, setContextReveal] = useState<ContextReveal | null>(null);
   const clearContextReveal = useCallback(() => setContextReveal(null), []);
-  const proposalListShown = useProposalListShown();
   const focusChip = useContextFocusChip();
   /** 正在说的那一条要换的落点（`CollabPane`）：新的那一轮顶端 +10、最底下，或者顶上（「＋ 新对话」）。 */
   const [landing, setLanding] = useState<LiveLanding | null>(null);
@@ -2892,21 +2907,38 @@ function CollabTab({
    * 「＋ 新对话」、别处拟好一句送进来把这一格换到了正在说的那一条）：照作者的，读回来那一份不落——那一下比几百毫秒前记下的更新。
    */
   const [restoredOpen, setRestoredOpen] = useState(false);
+  const collabTabsRef = useRef(collabTabs);
+  collabTabsRef.current = collabTabs;
+  const liveTabRef = useRef(liveTab);
+  liveTabRef.current = liveTab;
   /** 上一次写出去的是哪一处：同一处不重写（读回来那一份落下去以后算写过了）。 */
   const writtenOpen = useRef<OpenThread | null>(null);
   useEffect(() => {
+    /*
+      这本书在这台电脑上有标签记录（第二期）：开着哪条记在协作标签上（`thread:<id>` / `home:` / `draft:`），读回来那一刻就摆好了（下面「标签 → 这一格」），
+      不再问后端——问回来的那一份会把标签上记着的盖掉。没有记录（第一次开、标签页上线前的书）照旧问，读回来改那个协作标签。
+    */
+    if (tabsApi?.fromRecord === true) {
+      setRestoredOpen(true);
+      return;
+    }
     const abort = new AbortController();
     const initial = openNowRef.current;
     void fetchOpenThread(abort.signal).then((saved) => {
       if (abort.signal.aborted) return;
       if (sameOpenThread(openNowRef.current, initial)) {
+        const tabs = collabTabsRef.current;
         if (saved.kind === "thread" && saved.threadId !== null) {
-          session.pinThread({ threadId: saved.threadId });
-          setView({ kind: "live" });
-          // 回到那一条就停在最底下，等**这一条**读回来再落（同目录里点一行，`land("bottom", entered)`）。
-          land("bottom", saved.threadId);
+          if (tabs !== null && liveTabRef.current !== null) tabs.enterThread(saved.threadId);
+          else {
+            session.pinThread({ threadId: saved.threadId });
+            setView({ kind: "live" });
+            // 回到那一条就停在最底下，等**这一条**读回来再落（同目录里点一行，`land("bottom", entered)`）。
+            land("bottom", saved.threadId);
+          }
         } else if (saved.kind === "new") {
-          setView({ kind: "live" });
+          if (tabs !== null && liveTabRef.current !== null) tabs.toDraft();
+          else setView({ kind: "live" });
         }
         writtenOpen.current = saved;
       }
@@ -2966,6 +2998,10 @@ function CollabTab({
   useEffect(() => {
     // B8-3（D69）：~~收起历史~~ 回到正在说的那一条，停在新的那一轮。
     if (pendingAsk === null) return;
+    // 标签页里：话是对着哪一条拟的，协作标签就切到那一条（开着就切过去，没开就在挂着协作的那一组新开；协作这会儿看不见就不动标签）。
+    const tabs = collabTabsRef.current;
+    const at = liveTabRef.current === null ? null : collabTarget(liveTabRef.current);
+    if (tabs !== null && at !== null && !(at.kind === "thread" && at.threadId === pendingAsk.threadId)) tabs.focusThread(pendingAsk.threadId);
     setView({ kind: "live" });
     land("land");
   }, [pendingAsk, land]);
@@ -3149,6 +3185,11 @@ function CollabTab({
     const id = newThreadId(focus);
     session.pinThread({ threadId: id });
     session.askAgainAt({ threadId: id, text, derivedFromItemId: null, direction: null, quote: null });
+    // 另起的这一条开在新标签里（单子 5.1「在主页上发一句：开一个新对话，开在新标签里」）；手上是还没建的新对话那个标签，就是它自己变成这一条。
+    if (collabTabs !== null && liveTarget !== null) {
+      if (liveTarget.kind === "draft") collabTabs.draftBecame(id);
+      else collabTabs.openThread(id);
+    }
     setView({ kind: "live" });
     land("top");
     return true;
@@ -3193,6 +3234,66 @@ function CollabTab({
   const autoRunning = useAutoRunning();
   const enterBlocked = autoRunning ? AUTO_RUNNING_TITLE : conversation.running ? roundRunningTitle("打开别的对话") : null;
 
+  /*
+    **标签 → 这一格**（第二期，单子 5.1）：协作那一格挂上的那个标签指着什么，这一格就换成什么——主页 → 目录；一条对话 → 钉上那一条（停在最底下，同目录里点一行）；
+    还没建的新对话 → 解钉、铸一枚新的（同原来「＋ 新对话」）。只在挂上的标签（或它指的东西）换了的那一下摆一次（`appliedTab`），之后这一格里自己换视图不被拽回来。
+    **正在回答 / 全自动在跑时不换**（换一条就是换 `CollabThread` 的 `key`，那一轮会被停掉；同目录里别的行点不进，`enterBlocked`）：这一页先是说明页（`waitingFor`），
+    回答完 `blocked` 翻回来、这里再跑一遍接上。
+  */
+  const blocked = enterBlocked !== null;
+  const appliedTab = useRef<string | null>(null);
+  useEffect(() => {
+    if (liveKey === null || liveTarget === null || appliedTab.current === liveKey) return;
+    if (liveTarget.kind === "home") {
+      appliedTab.current = liveKey;
+      setView((was) => (was.kind === "index" ? was : { kind: "index" }));
+      return;
+    }
+    if (liveTarget.kind === "thread") {
+      const id = liveTarget.threadId;
+      if (id === pinnedThreadId) {
+        appliedTab.current = liveKey;
+        setView((was) => (was.kind === "live" ? was : { kind: "live" }));
+        return;
+      }
+      if (blocked) return;
+      appliedTab.current = liveKey;
+      session.pinThread({ threadId: id });
+      setView({ kind: "live" });
+      land("bottom", id);
+      return;
+    }
+    if (pinnedThreadId !== null) {
+      if (blocked) return;
+      session.pinThread(null);
+      session.setDraftThread({ threadId: newThreadId(focusRef.current) });
+    }
+    appliedTab.current = liveKey;
+    setView({ kind: "live" });
+    land("top");
+    // 只看挂上的是哪个标签、指着什么，和挡没挡着；钉子、落点那几样身份是稳的或者就是这一下要改的。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveKey, blocked]);
+  /**
+   * 说明页（CONTROL 11-16，`agent/CollabTabNotes.tsx`）：挂上的标签要换一条，而这会儿另一条正在回答。输入框那一截跟着藏（发出去进的是正在回答那一条，不是标签上这一条）。
+   */
+  const waitingFor =
+    liveTab !== null &&
+    liveTarget !== null &&
+    blocked &&
+    ((liveTarget.kind === "thread" && liveTarget.threadId !== pinnedThreadId) || (liveTarget.kind === "draft" && pinnedThreadId !== null))
+      ? liveTab
+      : null;
+  useHideCollabComposer(waitingFor !== null);
+  /** 对话标签上写第一轮问的那句（单子第 1 节「协作写那个对话第一轮问的（截短）」）：这一条自己报上来的那一份才记。 */
+  const reportedThread = conversation.threadId;
+  const reportedFirst = conversation.firstQuestion;
+  useEffect(() => {
+    if (collabTabs === null || reportedThread === null || reportedFirst === null || reportedThread !== pinnedThreadId) return;
+    const said = reportedFirst.replace(/\s+/g, " ").trim();
+    if (said !== "") collabTabs.label(reportedThread, said.length > 80 ? `${said.slice(0, 80)}…` : said);
+  }, [collabTabs, reportedThread, reportedFirst, pinnedThreadId]);
+
   /**
    * 「协作对话管理」开着没有、开到哪一条（EXP-BATCH15 单 35）：目录抬头那颗「管理」开到列表；别处按 thread id 开（`requestCollabManage`，单 31 时间线用）。
    */
@@ -3211,6 +3312,15 @@ function CollabTab({
     onNew: () => {
       // ~~`focus === null ||`~~：空书上焦点是整本书，「＋ 新对话」照样开得出来（2026-10-01）。
       if (newThreadBlocked) return;
+      /*
+        标签页里（第二期，单子 5.1「＋ 新对话也开在新标签里」）：开一个新对话标签、切过去，那个标签挂上时这一格换成还没建的新对话（「标签 → 这一格」那个
+        effect 解钉、铸一枚新的）；这个标签不动。框里没发的字照旧跟过去（下面那一段）。
+      */
+      if (collabTabs !== null) {
+        if (pinnedThreadId !== null) moveChatDraft(session.bookWork.packageName, draftSlot, NEW_CHAT_SLOT);
+        collabTabs.openNew("draft");
+        return;
+      }
       /*
         **不建，只是进到一个还没建的新对话界面**（⑤-3d）。作者 2026-09-17 答「同意」：点了只进
         一个还没建的新对话界面，列表里不多一行，发出第一句才建。
@@ -3247,6 +3357,8 @@ function CollabTab({
   const forgetDeleted = (deleted: string, itemIds: readonly string[], threadGone: boolean) => {
     session.forgetProposals(itemIds);
     wroteChangeList(deleted);
+    // 整条没了：指着它的协作标签变回主页（第二期）。
+    if (threadGone) collabTabs?.gone(deleted);
     if (threadGone && (deleted === pinnedThreadId || deleted === draftThreadId)) {
       session.pinThread(null);
       session.setDraftThread({ threadId: newThreadId(focus) });
@@ -3337,11 +3449,12 @@ function CollabTab({
     */}
     <span hidden data-open-thread={restoredOpen ? openNow.kind : "pending"} />
     <CollabPane
-      view={view}
+      view={waitingFor !== null ? INDEX_VIEW : view}
       // 抬头那一行小字：钉在哪。书里还没有章时是「整本书」（`focusLabel`）。
       chapterLabel={focusLabel(focus, lookupChapterName)}
       title={conversation.firstQuestion}
-      onHistory={() => setView({ kind: "index" })}
+      // 标签页里：这个标签变回主页（单子 5.1「对话页左上角「‹ 列表」：这个标签回到主页列表」），那一格跟着换成目录（「标签 → 这一格」）。
+      onHistory={() => (collabTabs !== null && liveTab !== null ? collabTabs.backHome() : setView({ kind: "index" }))}
       newThread={newThread}
       // 抬头那颗「压缩」（单 33 第二步）：手上这一条说过话才压得了（还没建的新对话、一轮都没有的灰着）；回答中灰着。
       compress={{ threadId: conversation.roundCount > 0 ? conversation.threadId : null, answering: conversation.running }}
@@ -3349,36 +3462,16 @@ function CollabTab({
       liveThreadId={conversation.threadId}
       landing={landing}
       /*
-        live mode 进度面板在上、「上下文」那一格在下（作者 2026-09-26：「右侧上栏中 live mode 放在上面，上下文 放在 下面」）。
-        ~~「上下文」那一格下面紧跟着 live mode 进度面板（作者 2026-09-23：「现在在上下文下方添加一个live mode面板的section」）~~。
-        两张卡同在抬头下面那一格里，一起不随对话滚。
-
-        间距交给外面这一层的 `gap-2`，不挂在哪一张卡自己身上：live mode 在设置里关着时面板整个不画（`LiveProgressCard` 回 `null`），
-        上下文卡就是最上面那一张——卡上自带一截 `mt-2` 的话，那时顶上会空出一条边。
+        ~~`nextRound`：抬头下面那一格，「提议列表」卡在上、「上下文」摊开卡在下~~——第二期（作者 11-15，单子 order-tabs 5.2「完全拿掉协作栏上半截的「提议列表」卡和
+        「上下文」卡那两个容器」）：提议列表搬进输入框上面那一条弹出来那一栏（2c，`ProposalBar`），上下文摊开卡换成弹窗（2d，下面 `NextRoundCard`）。
       */
-      nextRound={
-        /*
-          两张卡都可能不画了（作者 11-14 · B）：「提议列表」没有待处理时不画（`useProposalListShown`），「上下文」默认收成输入框上面那一排标签、摊开才画。
-          两张都不画时这一格整个不给（`undefined`）：`CollabPane` 那一格带着边线、内边距和分割线，空着也占一条。
-        */
-        proposalListShown || contextOpen ? (
-          <div className="flex flex-col gap-2">
-            <LiveProgressCard />
-            {contextOpen && (
-              <NextRoundCard
-                list={list}
-                forcedSkills={forcedSkills}
-                onForcedSkills={setForcedSkills}
-                reveal={contextReveal}
-                onRevealed={clearContextReveal}
-                onClose={() => setContextOpen(false)}
-              />
-            )}
-          </div>
-        ) : undefined
-      }
       history={
-        view.kind === "live" ? null : (
+        waitingFor !== null ? (
+          <CollabWaitingPage
+            title={tabFullTitle(session.planWork, waitingFor)}
+            onSwitch={collabTabs === null || threadId === null ? null : () => collabTabs.focusThread(threadId)}
+          />
+        ) : view.kind === "live" ? null : (
         <CollabHistory
           /*
             **换一次页重挂一次**（LB）。目录那一片只在挂上时读一遍目录和全书提议（`CollabHistory` 头上「每次摊开历史都重读一遍」），
@@ -3402,6 +3495,11 @@ function CollabTab({
           onEnter={(entered) => {
             // 点不进的时候行是灰的；这里再挡一道，同「＋ 新对话」的 `onNew`（按钮没挡住的那一下照样不切）。
             if (enterBlocked !== null) return;
+            // 标签页里：这个主页标签变成那一条；那一条在别的标签开着就挪过来、切过去，这个主页不动（单子 5.1）。钉上、落到底由「标签 → 这一格」做。
+            if (collabTabs !== null && liveTab !== null) {
+              collabTabs.enterThread(entered);
+              return;
+            }
             /*
               目录里点一行 = **进这条对话**（作者 2026-09-16：只读那一层「去掉吧」）。
 
@@ -3422,6 +3520,13 @@ function CollabTab({
           onThreadDeleted={(deleted, itemIds) => forgetDeleted(deleted, itemIds, deleted === pinnedThreadId)}
           onManage={() => setManage({ threadId: null })}
           onBackToLive={() => {
+            // 标签页里：这个主页标签回到正在说的那一条（开着就切过去）；手上是还没建的新对话，这个标签变成新对话。
+            if (collabTabs !== null && liveTab !== null) {
+              if (pinnedThreadId !== null) collabTabs.enterThread(pinnedThreadId);
+              else collabTabs.toDraft();
+              session.noteCollabActivity();
+              return;
+            }
             setView({ kind: "live" });
             // 回来那一下重读一遍页边提议卡的清单（CONTROL 2026-09-16）：离开的这段时间里，别处可能已经处理掉了那一条（另一个
             // 标签页里放弃、正文上的预览里采纳）。~~原来靠「协作」折起再摊开那一下（`reveal`，B3）~~——B8-3 起没有那一下了，
@@ -3485,6 +3590,14 @@ function CollabTab({
             口子，那时候不许把钉子重写一遍（换一条对话是别人的事）。
           */
           if (threadId !== null) session.pinThreadIfUnpinned({ threadId });
+          /*
+            标签页里，这一句把一条还没建的新对话建起来了（第二期，单子 5.1）：在新对话那个标签里发的 → 这个标签改指那一条；在主页上发的 → 那一条开在新标签里、
+            切过去，主页不动（「在主页上发一句：开一个新对话，开在新标签里」）。
+          */
+          if (collabTabs !== null && liveTarget !== null && threadId !== null && pinnedThreadId === null) {
+            if (liveTarget.kind === "draft") collabTabs.draftBecame(threadId);
+            else if (liveTarget.kind === "home") collabTabs.openThread(threadId);
+          }
           // B8-3（D69）：~~收起历史、摊开「协作」~~ 在目录里发了一句，回到正在说的那一条，停在新的那一轮。
           if (view.kind !== "live") {
             setView({ kind: "live" });
@@ -3514,27 +3627,29 @@ function CollabTab({
               卡只挂在正在说的那一条里（目录上没有），可标签那一排在输入框上、目录上也看得见。停在目录上点「共 N 项」或哪一枚：先回到正在说的那一条
               再摊开（同目录上「返回当前」那一下），不然点了屏幕上什么都不变。所以「摊开着」只在那一条里算数。
             */
-            open={contextOpen && view.kind === "live"}
+            /*
+              点「共 N 项」/ 某一枚开那个弹窗（2d）。~~停在目录上先回到正在说的那一条再摊开~~：摊开卡只挂在那一条里，弹窗不挂在哪一条里，在主页上也开得了。
+            */
+            open={contextOpen}
             onToggle={() => {
-              if (view.kind !== "live") {
-                setView({ kind: "live" });
-                session.noteCollabActivity();
-                setContextOpen(true);
-                return;
-              }
+              setContextReveal(null);
               setContextOpen((was) => !was);
             }}
             onReveal={(target) => {
-              if (view.kind !== "live") {
-                setView({ kind: "live" });
-                session.noteCollabActivity();
-              }
-              setContextOpen(true);
               setContextReveal(target);
+              setContextOpen(true);
             }}
           />
         }
-        placeholder={composerPlaceholder(session.surface, focusChip)}
+        /*
+          停在协作主页上（不是在一条对话里）发一句开一个新对话，开在新标签里（作者 11-15，单子 order-tabs 5.1）：提示语照原型「对这一章说点什么，发出去会开一个新对话…」
+          （单子第 7 节：作者这一轮同意的；~~EXP-BATCH22 A「＋ 在这里发，会开一条新对话」那一行~~ 照旧不回来）。各页那一句（故事计划、设定卡）后面接同一句。
+        */
+        placeholder={
+          view.kind === "index" && waitingFor === null
+            ? `${(composerPlaceholder(session.surface, focusChip) ?? (focus.kind === "work" ? "对这本书说点什么" : "对这一章说点什么")).replace(/…$/, "")}，发出去会开一个新对话…`
+            : composerPlaceholder(session.surface, focusChip)
+        }
         focus={focus}
         contextText={send.text}
         contextTicks={send}
@@ -3693,6 +3808,16 @@ function CollabTab({
       />
       }
     />
+    {contextOpen && (
+      <NextRoundCard
+        list={list}
+        forcedSkills={forcedSkills}
+        onForcedSkills={setForcedSkills}
+        reveal={contextReveal}
+        onRevealed={clearContextReveal}
+        onClose={() => setContextOpen(false)}
+      />
+    )}
     {manage !== null && (
       <CollabManage
         threadId={manage.threadId}
@@ -3703,6 +3828,12 @@ function CollabTab({
         onOpenInSidebar={(opened) => {
           // 同目录里点一行（`onEnter`）：钉上那一条、回到正在说的那一条、停在最底下。已归档的接着说一句，后端自己取消归档。
           if (enterBlocked !== null) return;
+          // 标签页里：停在主页上就是这个主页变成那一条；在一条对话里就开在新标签里（这一条的标签留着）。
+          if (collabTabs !== null && liveTarget !== null) {
+            if (liveTarget.kind === "home") collabTabs.enterThread(opened);
+            else collabTabs.focusThread(opened);
+            return;
+          }
           session.pinThread({ threadId: opened });
           setView({ kind: "live" });
           land("bottom", opened);
@@ -5796,10 +5927,13 @@ type ContextReveal = { readonly kind: "section"; readonly id: ContextSectionId }
  */
 type ContextFocusChip = { readonly label: "节点" | "设定卡"; readonly name: string };
 
-const CHIP = "inline-flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap rounded-full border px-2 text-[11.5px] leading-[18px]";
-const CHIP_PLAIN = "border-[#e4ddd3] bg-[#faf8f5] text-[#6b625a]";
-const CHIP_STRONG = "border-[#e0c9a6] bg-[#fbf3e6] text-[#8b5716]";
-const CHIP_PRESS = "transition hover:border-[#d1c2ae] hover:bg-white";
+/*
+  ~~`CHIP` / `CHIP_PLAIN` / `CHIP_STRONG` / `CHIP_PRESS`：一枚枚带边框的胶囊，三行~~——作者 11-15（单子 order-tabs 5.2「去掉胶囊边框，改成一行轻的字……数字用强调色，放不下的渐隐，
+  右边「共 N 项 ›」永远看得见。400 宽也是一行」）。
+*/
+const LINE_ITEM = "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-0.5";
+const LINE_PRESS = "transition hover:bg-[#efe7db] hover:text-[#3f3934]";
+const LINE_NUMBER = "font-semibold text-[#8b5716]";
 
 /** 和上一轮比，这一段 / 这一条有新增或改过：标签末尾一个小圆点（原来在收起态那几行里名字后面，作者 09-26）。 */
 function ChangedMark() {
@@ -5811,6 +5945,10 @@ function ChangedMark() {
 }
 
 /**
+ * **一行**（第二期 2d，作者 11-15，单子 order-tabs 5.2「上下文只占一行：去掉胶囊边框，改成一行轻的字（「本章 入司 · ◷ 入司夜 · 选区邻近 2 · ……」，数字用强调色），
+ * 放不下的渐隐，右边「共 N 项 ›」永远看得见。400 宽也是一行」）：~~一枚枚带边框的胶囊、放不下折成两三行~~。下面说的每一项照旧，只是不再是胶囊；点哪一项 / 「共 N 项」
+ * 开的是弹窗（`NextRoundCard`），~~摊开那张卡~~。
+ *
  * 输入框上面那一排上下文标签（作者 11-14，单子 order-collab-layout-abcf · B：「『上下文 · N 项』那张清单默认收起，换成输入框上面一排小标签」；
  * 原型 `exp-batch9-evidence/ui/proto.mjs`）。画在白胶囊里最上面（`Composer` 的 `contextChips`）。从左到右：
  *
@@ -5862,102 +6000,149 @@ function ContextChips({
     forcedSkills.length > 0,
   );
   const now = list.now.title;
+  /** 放不下才渐隐（右边一截）：放得下时最后一枚不该被淡掉。 */
+  const lineRef = useRef<HTMLDivElement>(null);
+  const [overflowing, setOverflowing] = useState(false);
+  useLayoutEffect(() => {
+    const line = lineRef.current;
+    if (line === null) return;
+    const measure = () => setOverflowing(line.scrollWidth > line.clientWidth + 1);
+    measure();
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    observer?.observe(line);
+    return () => observer?.disconnect();
+  });
+  /** 一项之间那个「·」（读屏不念）。 */
+  const dot = (key: string) => (
+    <span key={`dot-${key}`} aria-hidden="true" className="shrink-0 text-[#cfc6bb]">
+      ·
+    </span>
+  );
+  const items: ReactNode[] = [];
+  const push = (key: string, node: ReactNode) => {
+    if (items.length > 0) items.push(dot(key));
+    items.push(node);
+  };
+  if (focus !== null)
+    push(
+      "focus",
+      <span key="focus" data-context-chip="focus" title={`${focus.label}「${focus.name}」`} className={`${LINE_ITEM} text-[#8b5716]`}>
+        <span className="opacity-70">{focus.label}</span>
+        <b className="font-semibold">{focus.name}</b>
+      </span>,
+    );
+  if (selection !== undefined)
+    push(
+      "selection",
+      <button
+        key="selection"
+        type="button"
+        data-context-chip="selection"
+        data-context-count={selection.entries.length}
+        aria-label={`在上下文里查看 本章 ${chapterName}`}
+        title={selection.entries[0]?.title}
+        onClick={() => onReveal({ kind: "section", id: "selection" })}
+        className={`${LINE_ITEM} ${LINE_PRESS} ${focus === null ? "text-[#5a5149]" : ""}`}
+      >
+        <span className="opacity-70">本章</span>
+        <b className="font-medium">{chapterName}</b>
+        {selection.entries.some((entry) => changed.has(entry.id)) && <ChangedMark />}
+      </button>,
+    );
+  if (now !== "")
+    push(
+      "now",
+      <span key="now" data-context-chip="now" className={LINE_ITEM}>
+        <Glyph name="clock" className="text-[11px] text-[#b87819]" />
+        <span className="sr-only">此刻</span>
+        <b className="font-medium">{now}</b>
+      </span>,
+    );
+  for (const summary of sections) {
+    if (summary === "skills")
+      push(
+        "skills",
+        <button
+          key="skills"
+          type="button"
+          data-context-chip="skills"
+          data-context-count={forcedSkills.length}
+          aria-label="在上下文里查看「技能」"
+          onClick={() => onReveal({ kind: "skills" })}
+          className={`${LINE_ITEM} ${LINE_PRESS}`}
+        >
+          技能 <b className={LINE_NUMBER}>{forcedSkills.length}</b>
+        </button>,
+      );
+    else
+      push(
+        summary.id,
+        <button
+          key={summary.id}
+          type="button"
+          data-context-chip={summary.id}
+          data-context-count={summary.entries.length}
+          aria-label={`在上下文里查看「${summary.title}」`}
+          onClick={() => onReveal({ kind: "section", id: summary.id })}
+          className={`${LINE_ITEM} ${LINE_PRESS}`}
+        >
+          {summary.title} <b className={LINE_NUMBER}>{summary.entries.length}</b>
+          {summary.entries.some((entry) => changed.has(entry.id)) && <ChangedMark />}
+        </button>,
+      );
+  }
+  /*
+    手动加进来的那几条（「＋ 添加」挑的、输入框里 @ 引用的，作者 11-14 批 · F）：一条一项，写它的名字，带 × 移除（`removeContextEntry`，同弹窗清单里那颗 ✕）。只是指一下：
+    它们已经算在各自那一段的数里，不进「共 N 项」的加总。浮窗开着带进来的那几条不算手动加的，没有这一项。
+  */
+  for (const entry of pinnedEntries)
+    push(
+      `pinned-${entry.id}`,
+      <span key={`pinned-${entry.id}`} data-context-chip="pinned" data-context-pinned={entry.id} title={entry.title} className={`${LINE_ITEM} text-[#8b5716]`}>
+        <b className="font-medium">{entry.title}</b>
+        <button
+          type="button"
+          aria-label={`从上下文移除「${entry.title}」`}
+          onClick={() => session.removeContextEntry(entry.id)}
+          className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-[12px] leading-none opacity-70 transition hover:bg-[#f3e8d6] hover:opacity-100"
+        >
+          ×
+        </button>
+      </span>,
+    );
   return (
-    <div data-context-chips="" className="mb-2">
+    <div data-context-chips="" className="mb-1.5">
       {size > LONG_CONTEXT && (
         /*
           勾着的总量过 3 万字，提醒一句（F5，设计 §7「长条目」）。只提醒、不替作者拿掉什么。~~在「上下文」卡抬头下面，收着、摊开都在~~——
-          卡默认收起了（作者 11-14 · B），挪到这一排上面，照旧不用摊开就看得见。
+          卡默认收起了（作者 11-14 · B），挪到这一行上面，照旧不用打开就看得见。
         */
         <p data-context-long="" className="mb-1.5 text-[11px] leading-4 text-[#9a5a00]">
-          上下文约 {(size / 10000).toFixed(1)} 万字，有点长：AI 要读很久，也更费钱。用不上的可以展开取消勾选。
+          上下文约 {(size / 10000).toFixed(1)} 万字，有点长：AI 要读很久，也更费钱。用不上的可以打开取消勾选。
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {focus !== null && (
-          <span data-context-chip="focus" title={`${focus.label}「${focus.name}」`} className={`${CHIP} ${CHIP_STRONG}`}>
-            <span className="opacity-70">{focus.label}</span>
-            <b className="truncate font-semibold">{focus.name}</b>
-          </span>
-        )}
-        {selection !== undefined && (
-          <button
-            type="button"
-            data-context-chip="selection"
-            data-context-count={selection.entries.length}
-            aria-label={`在上下文里查看 本章 ${chapterName}`}
-            title={selection.entries[0]?.title}
-            onClick={() => onReveal({ kind: "section", id: "selection" })}
-            className={`${CHIP} ${focus === null ? CHIP_STRONG : CHIP_PLAIN} ${CHIP_PRESS}`}
-          >
-            <span className="opacity-70">本章</span>
-            <b className="truncate font-semibold">{chapterName}</b>
-            {selection.entries.some((entry) => changed.has(entry.id)) && <ChangedMark />}
-          </button>
-        )}
-        {now !== "" && (
-          <span data-context-chip="now" className={`${CHIP} ${CHIP_PLAIN}`}>
-            <span className="opacity-70">此刻</span>
-            <b className="truncate font-semibold">{now}</b>
-          </span>
-        )}
-        {sections.map((summary) =>
-          summary === "skills" ? (
-            <button
-              key="skills"
-              type="button"
-              data-context-chip="skills"
-              data-context-count={forcedSkills.length}
-              aria-label="在上下文里查看「技能」"
-              onClick={() => onReveal({ kind: "skills" })}
-              className={`${CHIP} ${CHIP_PLAIN} ${CHIP_PRESS}`}
-            >
-              <span className="opacity-70">技能</span>
-              <b className="font-semibold">{forcedSkills.length}</b>
-            </button>
-          ) : (
-            <button
-              key={summary.id}
-              type="button"
-              data-context-chip={summary.id}
-              data-context-count={summary.entries.length}
-              aria-label={`在上下文里查看「${summary.title}」`}
-              onClick={() => onReveal({ kind: "section", id: summary.id })}
-              className={`${CHIP} ${CHIP_PLAIN} ${CHIP_PRESS}`}
-            >
-              <span className="opacity-70">{summary.title}</span>
-              <b className="font-semibold">{summary.entries.length}</b>
-              {summary.entries.some((entry) => changed.has(entry.id)) && <ChangedMark />}
-            </button>
-          ),
-        )}
-        {/*
-          手动加进来的那几条（「＋ 添加」挑的、输入框里 @ 引用的，作者 11-14 批 · F）：一条一枚，写它的名字，带 × 移除（`removeContextEntry`，同摊开清单里那颗 ✕）。
-          只是指一下：它们已经算在各自那一段的数里，不进「共 N 项」的加总。浮窗开着带进来的那几条不算手动加的，没有这一枚。
-        */}
-        {pinnedEntries.map((entry) => (
-          <span key={entry.id} data-context-chip="pinned" data-context-pinned={entry.id} title={entry.title} className={`${CHIP} ${CHIP_STRONG} pr-1`}>
-            <b className="truncate font-semibold">{entry.title}</b>
-            <button
-              type="button"
-              aria-label={`从上下文移除「${entry.title}」`}
-              onClick={() => session.removeContextEntry(entry.id)}
-              className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-[12px] leading-none opacity-70 transition hover:bg-[#f3e8d6] hover:opacity-100"
-            >
-              ×
-            </button>
-          </span>
-        ))}
+      <div className="flex items-center gap-1.5 text-[11.5px] leading-[18px] text-[#81766d]">
+        <div
+          ref={lineRef}
+          data-context-line=""
+          data-context-overflow={overflowing ? "" : undefined}
+          className={`flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap ${
+            overflowing ? "[mask-image:linear-gradient(to_right,#000_calc(100%-28px),transparent)]" : ""
+          }`}
+        >
+          {items}
+        </div>
+        {/* 「共 N 项 ›」不在渐隐里，一直看得见（单子 5.2）。点了开弹窗、全部展开。 */}
         <button
           type="button"
           data-context-chip="total"
           aria-expanded={open}
+          aria-haspopup="dialog"
           aria-label={`上下文 · 共 ${count} 项`}
           onClick={onToggle}
-          className={`${CHIP} ${CHIP_PLAIN} ${CHIP_PRESS} font-medium`}
+          className={`${LINE_ITEM} ${LINE_PRESS} shrink-0 font-medium text-[#8b5716]`}
         >
-          共 {count} 项
-          <span aria-hidden="true">{open ? "‹" : "›"}</span>
+          共 {count} 项<span aria-hidden="true">›</span>
         </button>
       </div>
     </div>
@@ -5965,6 +6150,10 @@ function ContextChips({
 }
 
 /**
+ * 「上下文」弹窗（第二期 2d，作者 11-15，单子 order-tabs 5.2「点「共 N 项」：弹窗里列出全部上下文、每一组都展开。点某一枚：同一个弹窗、全部上下文都在，只有点的
+ * 那一组展开、别的收起，视口落在这一组」「原来「共 N 项」点开的那张摊开卡不要了，换成这个弹窗」）。最上面「此刻」能改（同正文抬头那一颗）；下面照旧是那张清单
+ * （`ContextPanel`：勾、改、移除、「＋ 添加」、管理写作守则、技能）。~~钉在协作那一格抬头下面、最高一半、分割线可拖的那张摊开卡~~（下面原来那段说的是它）。
+ *
  * 「上下文」卡（B9-2）——~~「下一轮」卡（B8-4，`design.md` §13.4、D64）~~，再往前是~~侧栏里单独一段「正在参考」~~。
  *
  * **作者 11-14（单子 order-collab-layout-abcf · B）起默认收起成输入框上面那一排标签（`ContextChips`），这张卡只在摊开时画**：点「共 N 项 ›」
@@ -5992,7 +6181,7 @@ function NextRoundCard({
    */
   forcedSkills: readonly ForcedSkill[];
   onForcedSkills: Dispatch<SetStateAction<readonly ForcedSkill[]>>;
-  /** 点了哪一枚标签摊开的：摊开之后滚到那一段；滚完交回 `onRevealed`。 */
+  /** 点了哪一枚打开的：只展开那一组、滚到那一组；点「共 N 项」打开是 `null`（全部展开）。滚完交回 `onRevealed`。 */
   reveal: ContextReveal | null;
   onRevealed: () => void;
   onClose: () => void;
@@ -6000,44 +6189,87 @@ function NextRoundCard({
   const skillsSlot: ForcedSkillsSlot = { picked: forcedSkills, onChange: onForcedSkills };
   /*
     「管理写作守则」：~~点开挂在这张卡上的那个设置框（`rulesOpen` + `SettingsModal initialCategory="rules"`）~~——作者 11-15「设置也做成全局页面吧」：换到设置页、
-    落到「写作守则」那一类（`session.openSettingsAt`）。入口照旧在摊开后「写作守则」那一段底下（`ContextPanel` → `ContextSectionBlock` 的 `onManageRules`）。
+    落到「写作守则」那一类（`session.openSettingsAt`）。入口照旧在「写作守则」那一段底下（`ContextPanel` → `ContextSectionBlock` 的 `onManageRules`）。
   */
   const session = useSession();
-  /* 点名的技能也算进 N（作者 10-10 23:4x「像其他部分一样」），同标签上「共 N 项」那个数。 */
+  const { chapter, time, derived } = useChapter();
+  /* 点名的技能也算进 N（作者 10-10 23:4x「像其他部分一样」），同那一行「共 N 项」那个数。 */
   const count = sendableCount(list) + forcedSkills.length;
+  /** 只展开哪一组：开的那一刻照点的是哪一枚定（之后作者自己开合，`ContextPanel` 的 `only`）。 */
+  const [only] = useState<ContextSectionId | "skills" | null>(() => (reveal === null ? null : reveal.kind === "skills" ? "skills" : reveal.id));
+  const bodyRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (reveal === null) return;
-    // 按属性找，不按标题、不按行号：标题会重名，行号随清单重算而变（同 `CollabRound` 找步骤的那一处）。
+    // 按属性找，不按标题、不按行号：标题会重名，行号随清单重算而变（同 `CollabRound` 找步骤的那一处）。只在弹窗里找。
+    const body = bodyRef.current;
     const target =
-      reveal.kind === "skills"
-        ? document.querySelector<HTMLElement>("[data-forced-skills]")
-        : document.querySelector<HTMLElement>(`[data-context-section="${reveal.id}"]`);
+      body === null
+        ? null
+        : reveal.kind === "skills"
+          ? body.querySelector<HTMLElement>("[data-forced-skills]")
+          : body.querySelector<HTMLElement>(`[data-context-section="${reveal.id}"]`);
     onRevealed();
     if (target !== null) scrollRowIntoPane(target);
   }, [reveal, onRevealed]);
 
-  return (
-    <section data-next-round aria-label="上下文" className="rounded-xl border border-[#e4d9cb] bg-[#fbf8f3]">
-      {/* 抬头那一行（分割线的下限量它的下沿，`ResizeHandle.tsx` 的 `minTop`）。 */}
-      <div data-next-round-head="" className="flex w-full items-center gap-2 px-3 py-2">
-        <span className="min-w-0 flex-1 text-[12px] font-medium text-[#5b5047]">上下文 · {count} 项</span>
-        {/* 收起朝上（作者 2026-09-17「收回改成向上的箭头」，`DrawerCaret`）。~~整行是一颗开关~~：收着时这张卡不画了，只剩收回这一颗。 */}
-        <button
-          type="button"
-          aria-label="收起上下文"
-          title="收起"
-          onClick={onClose}
-          className="grid h-6 w-6 shrink-0 place-items-center rounded-md transition hover:bg-white/70"
-        >
-          <DrawerCaret open className="text-[11px] text-[#a79b8d]" />
-        </button>
-      </div>
-      <div className="border-t border-[#ece3d8] px-3 pb-3 pt-3">
-        {/* 直接落在「写作守则」那一类：从守则那一段点进来的人要找的就是它。 */}
-        <ContextPanel list={list} skills={skillsSlot} onManageRules={() => session.openSettingsAt("rules")} />
-      </div>
-    </section>
+  // Esc 关；在框里打字（某一行的说明）时那一下归那个框。
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const target = event.target;
+      if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) return;
+      onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return createPortal(
+    <div
+      data-context-dialog-backdrop=""
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      className={`fixed inset-0 ${LAYER.modal} flex items-center justify-center bg-[rgba(48,40,32,0.24)] p-4`}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label="上下文"
+        data-next-round=""
+        data-context-dialog=""
+        className="flex max-h-[min(84vh,760px)] w-[min(560px,100%)] flex-col overflow-hidden rounded-2xl border border-[#e4d9cb] bg-[#fbf8f3] shadow-[0_18px_55px_rgba(70,56,41,0.22)]"
+      >
+        <div data-next-round-head="" className="flex shrink-0 items-center gap-2 border-b border-[#ece3d8] px-4 py-3">
+          <h2 className="min-w-0 flex-1 text-[14px] font-semibold text-[#3f4844]">上下文 · {count} 项</h2>
+          <button
+            type="button"
+            aria-label="关闭上下文"
+            title="关闭"
+            onClick={onClose}
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-[16px] leading-none text-[#8d8278] transition hover:bg-[#efe8de] hover:text-[#5a5149]"
+          >
+            ×
+          </button>
+        </div>
+        {/*
+          「此刻」（作者 11-15「此刻也可以在这里配置，效果与在章节右上角配置相同」）：就是正文抬头时间点那一行那一颗（`CurrentStoryTimePicker`，同一份状态
+          `timeOverride`），改哪边两边都变。书里还没有章时没有「此刻」可改，这一行不画。
+        */}
+        {chapter !== null && (
+          <div data-context-now="" className="flex shrink-0 items-center justify-between gap-2 border-b border-[#ece3d8] px-4 py-2">
+            <span className="text-[12px] font-medium text-[#81766d]">此刻</span>
+            <CurrentStoryTimePicker time={time} derived={derived} />
+          </div>
+        )}
+        <div ref={bodyRef} data-collab-scroll="context" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-3">
+          {/* 直接落在「写作守则」那一类：从守则那一段点进来的人要找的就是它。 */}
+          <ContextPanel list={list} skills={skillsSlot} onManageRules={() => session.openSettingsAt("rules")} only={only} />
+        </div>
+      </section>
+    </div>,
+    document.body,
   );
 }
 
@@ -6453,15 +6685,39 @@ function ContextPanel({
   list,
   skills,
   onManageRules,
+  only,
 }: {
   list: ContextList;
   skills: ForcedSkillsSlot;
   /** 「写作守则」那一段底下那颗「管理写作守则」（作者 11-14 · B：原来在收起态那一行里）。不给就不摆。 */
   onManageRules?: () => void;
+  /**
+   * 弹窗里（第二期 2d）：每一组能收起 / 展开；`null` 是全部展开（点「共 N 项」），某一组是只展开它、别的收着（点了那一枚）。不给是原来那样、不能收。
+   */
+  only?: ContextSectionId | "skills" | null;
 }) {
   const session = useSession();
   const [noting, setNoting] = useState<string | null>(null);
   const openAdd = useAddPicker(setNoting, skills);
+  /** 收着的那几组（`only`）：开弹窗那一刻定，之后作者自己点开、收起。 */
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() =>
+    only === undefined || only === null
+      ? new Set()
+      : new Set([...list.sections.map((section) => section.id as string), "skills"].filter((id) => id !== only)),
+  );
+  const foldOf = (id: string): SectionFold | undefined =>
+    only === undefined
+      ? undefined
+      : {
+          open: !closed.has(id),
+          onToggle: () =>
+            setClosed((held) => {
+              const next = new Set(held);
+              if (next.has(id)) next.delete(id);
+              else next.add(id);
+              return next;
+            }),
+        };
 
   // ~~两本账的总条数~~——换章不跟着变（作者 2026-09-14）。数的是这一份清单上动过的行，见
   // `manualChangeCount` 头上。
@@ -6523,8 +6779,9 @@ function ContextPanel({
             setNoting={setNoting}
             onAdd={openAdd}
             onManageRules={onManageRules}
+            fold={foldOf(section.id)}
           />
-          {section.id === SKILLS_AFTER && <ForcedSkillsBlock skills={skills} onAdd={(kind) => openAdd(`skill:${kind}`)} />}
+          {section.id === SKILLS_AFTER && <ForcedSkillsBlock skills={skills} onAdd={(kind) => openAdd(`skill:${kind}`)} fold={foldOf("skills")} />}
         </Fragment>
       ))}
 
@@ -6551,6 +6808,7 @@ function ContextSectionBlock({
   setNoting,
   onAdd,
   onManageRules,
+  fold,
 }: {
   section: ContextSection;
   /**
@@ -6566,6 +6824,8 @@ function ContextSectionBlock({
   setNoting: (id: string | null) => void;
   onAdd: (section: AddSection) => void;
   onManageRules?: () => void;
+  /** 弹窗里这一组收着 / 展开（`SectionFold`）；收着只剩块头。 */
+  fold?: SectionFold;
 }) {
   const session = useSession();
   const openPicker = usePicker();
@@ -6573,7 +6833,9 @@ function ContextSectionBlock({
   return (
     // `data-context-section`：点标签那一排里这一段那一枚，摊开后滚到这里（`NextRoundCard` 的 `reveal`）。
     <section aria-label={section.title} data-context-section={section.id} className="mb-4">
-      <SectionHeading title={section.title} hint={section.hint} />
+      <SectionHeading title={section.title} hint={section.hint} fold={fold} />
+      {fold?.open !== false && (
+      <>
 
       {section.id === "selection" ? (
         <SelectionCard section={section} />
@@ -6649,6 +6911,8 @@ function ContextSectionBlock({
           )}
         </div>
       )}
+      </>
+      )}
     </section>
   );
 }
@@ -6660,12 +6924,26 @@ type ForcedSkillsSlot = {
 };
 
 /** 清单每一区的块头：区名在左，提示（「3 项」「约 1.2 万字」）在右。技能那一块（`ForcedSkillsBlock`）也用这一个——同一个样子。 */
-function SectionHeading({ title, hint }: { title: string; hint: string }) {
+/** 弹窗里一组能收起 / 展开（第二期 2d，作者 11-15「点具体某个胶囊时……其它的都 toggle 关闭了，只有点击的该分类展开」）：给了就把区名换成一颗开关。 */
+type SectionFold = { open: boolean; onToggle: () => void };
+
+function SectionHeading({ title, hint, fold }: { title: string; hint: string; fold?: SectionFold }) {
   return (
     <div className="mb-1.5 flex items-baseline justify-between gap-2 px-0.5">
-      <div className="text-[12px] font-semibold tracking-[0.08em] text-[#9a8d81]">
-        {title}
-      </div>
+      {fold === undefined ? (
+        <div className="text-[12px] font-semibold tracking-[0.08em] text-[#9a8d81]">{title}</div>
+      ) : (
+        <button
+          type="button"
+          aria-expanded={fold.open}
+          data-context-fold=""
+          onClick={fold.onToggle}
+          className="flex items-center gap-1 rounded text-[12px] font-semibold tracking-[0.08em] text-[#9a8d81] transition hover:text-[#6b6157]"
+        >
+          <Caret open={fold.open} className="text-[9px]" />
+          {title}
+        </button>
+      )}
       {hint !== "" && (
         <div className="text-[12px] text-[#a99e92]">{hint}</div>
       )}
@@ -6691,12 +6969,12 @@ function SectionHeading({ title, hint }: { title: string; hint: string }) {
  *   挪不到守则紧后面；它也不是清单上的一段，不在 `contextSections` 那张表里。屏幕上挨着守则，是因为两样都在说「这一轮照什么做」。
  *   ~~排在最后（「笔记」后面），照送出顺序~~：CONTROL 10-10 定过一次，作者更正推翻了。收着时摘要那一行同一个位置。
  */
-function ForcedSkillsBlock({ skills, onAdd }: { skills: ForcedSkillsSlot; onAdd: (kind: SkillKind) => void }) {
+function ForcedSkillsBlock({ skills, onAdd, fold }: { skills: ForcedSkillsSlot; onAdd: (kind: SkillKind) => void; fold?: SectionFold }) {
   const { picked, onChange } = skills;
   return (
     <section aria-label="技能" data-forced-skills="" className="mb-4">
-      <SectionHeading title="技能" hint={`${picked.length} 项`} />
-      {picked.length === 0 ? (
+      <SectionHeading title="技能" hint={`${picked.length} 项`} fold={fold} />
+      {fold?.open === false ? null : picked.length === 0 ? (
         <EmptySection />
       ) : (
         <div className="flex flex-wrap gap-1.5">
@@ -6721,11 +6999,13 @@ function ForcedSkillsBlock({ skills, onAdd }: { skills: ForcedSkillsSlot; onAdd:
         </div>
       )}
       {/* 同 `ContextSectionBlock` 底下那一排（右对齐）。动词照这一面板的「添加」（作者 09-11；CONTROL 10-10 不为它开例外）。 */}
-      <div className="mt-1.5 flex flex-wrap justify-end gap-1">
-        {SKILL_KINDS.map((kind) => (
-          <AddButton key={kind.id} label={SKILL_PICKERS[kind.id].button} onClick={() => onAdd(kind.id)} />
-        ))}
-      </div>
+      {fold?.open !== false && (
+        <div className="mt-1.5 flex flex-wrap justify-end gap-1">
+          {SKILL_KINDS.map((kind) => (
+            <AddButton key={kind.id} label={SKILL_PICKERS[kind.id].button} onClick={() => onAdd(kind.id)} />
+          ))}
+        </div>
+      )}
     </section>
   );
 }
