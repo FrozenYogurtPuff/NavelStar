@@ -7009,13 +7009,15 @@ describe("章节抬头右边三行", () => {
     expect(screen.queryByText("自动保存")).toBeNull();
   });
 
-  it("时间点改过（本轮）：「本轮」小签在那一行里，「重置为默认时点」排在那一行前面（末尾还是那颗箭头）", () => {
+  it("时间点改过（本轮）：「本轮」小签在那一行里，「重置为默认时点」跟在那一行后面、绝对定位不占位（作者 11-16，末尾还是那颗箭头）", () => {
     const session = openWriteWithSession();
     act(() => session().setTimeOverride("t1"));
     const time = screen.getByRole("button", { name: /^当前故事时间：/ });
     expect(time).toHaveTextContent("本轮");
     const reset = screen.getByRole("button", { name: "重置为默认时点" });
-    expect(reset.nextElementSibling).toBe(time);
+    // ~~排在那一行前面~~（HEADER3）：跟在后面，`absolute`——不参与三颗箭头的对齐（位置在 e2e 里量）。
+    expect(time.nextElementSibling).toBe(reset);
+    expect(reset.className).toContain("absolute");
     expect(time.lastElementChild?.tagName.toLowerCase()).toBe("svg");
   });
 });
