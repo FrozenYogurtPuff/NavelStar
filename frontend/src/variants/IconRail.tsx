@@ -151,7 +151,9 @@ export function IconRail({
    */
   const go = (item: RailItem) => {
     if (tabs !== null) {
-      tabs.open(railPlace(item.key, session));
+      // 协作（第二期，单子 5.1）：刚操作的那一组里有协作主页就切过去，没有就新开一个。
+      if (item.key === "collab") tabs.collab.openHome();
+      else tabs.open(railPlace(item.key, session));
       return;
     }
     if (item.surface === null) return;

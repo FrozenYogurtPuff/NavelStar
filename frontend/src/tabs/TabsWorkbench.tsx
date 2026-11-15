@@ -442,7 +442,7 @@ function EmptyGroup({ side }: { side: GroupSide }) {
         </button>
         <button
           type="button"
-          onClick={() => api.open({ kind: "collab", target: null }, side)}
+          onClick={() => api.collab.openNew("home", side)}
           className="rounded-md border border-[#e4ddd5] bg-white px-3 py-1.5 text-[#514840] transition hover:border-[#c69745]"
         >
           协作

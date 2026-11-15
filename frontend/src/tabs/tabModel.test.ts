@@ -4,6 +4,15 @@ import {
   closeOthers,
   closeRight,
   closeTab,
+  collabBackHome,
+  collabTarget,
+  draftBecameThread,
+  enterThread,
+  labelThread,
+  nextCollabPlace,
+  openCollabHome,
+  threadGone,
+  threadPlace,
   defaultTabs,
   findPlace,
   fixedGroup,
@@ -27,7 +36,7 @@ describe("tabModel：同一个页面只有一份、开在刚操作的那一组",
   it("新书：左组一个正文、右组一个协作，刚操作的是左组", () => {
     const state = defaultTabs("c1");
     expect(ids(state, "left")).toEqual(["write:c1"]);
-    expect(ids(state, "right")).toEqual(["collab:"]);
+    expect(ids(state, "right")).toEqual(["collab:home:t1"]);
     expect(state.focus).toBe("left");
     expect(focusedTab(state)).toMatchObject({ kind: "write", target: "c1" });
   });
@@ -49,11 +58,11 @@ describe("tabModel：同一个页面只有一份、开在刚操作的那一组",
   it("在另一组开着：那个标签挪到刚操作的那一组、放在当前标签右边、切过去；原来那一组落到它旁边那一个", () => {
     let state = defaultTabs("c1");
     state = openPlace(state, chapter("c3"), "right");
-    expect(ids(state, "right")).toEqual(["collab:", "write:c3"]);
+    expect(ids(state, "right")).toEqual(["collab:home:t1", "write:c3"]);
     state = activateTab(state, "left", "t0");
     state = openPlace(state, chapter("c3"));
     expect(ids(state, "left")).toEqual(["write:c1", "write:c3"]);
-    expect(ids(state, "right")).toEqual(["collab:"]);
+    expect(ids(state, "right")).toEqual(["collab:home:t1"]);
     expect(state.right.active).toBe("t1");
     expect(state.focus).toBe("left");
     expect(findPlace(state, chapter("c3"))?.side).toBe("left");
@@ -122,7 +131,7 @@ describe("tabModel：关、最小化、互换", () => {
   it("左右互换：两组整组对换，刚操作的那一组跟着内容走", () => {
     const state = defaultTabs("c1");
     const swapped = swapGroups(state);
-    expect(ids(swapped, "left")).toEqual(["collab:"]);
+    expect(ids(swapped, "left")).toEqual(["collab:home:t1"]);
     expect(ids(swapped, "right")).toEqual(["write:c1"]);
     expect(swapped.focus).toBe("right");
     expect(focusedTab(swapped)).toMatchObject({ kind: "write" });
@@ -177,10 +186,72 @@ describe("tabModel：开在哪一组", () => {
     let state = activateTab(defaultTabs("c1"), "right", "t1");
     expect(state.focus).toBe("right");
     expect(openSideFor(state, chapter("c3"))).toBe("left");
-    expect(openSideFor(state, { kind: "collab", target: null })).toBe("right");
+    expect(openSideFor(state, { kind: "collab", target: "home:t9" })).toBe("right");
     state = minimizeGroup(state, "left");
     expect(openSideFor(state, chapter("c3"))).toBe("right");
     // 刚操作的那一组当前是一页：就开在这一组。
     expect(openSideFor(defaultTabs("c1"), chapter("c3"))).toBe("left");
+  });
+});
+
+describe("tabModel：协作标签（第二期，单子 5.1）", () => {
+  it("新书右组是一个协作主页；第一期存下的那个协作（target 是 null）读回来是主页", () => {
+    expect(collabTarget(defaultTabs("c1").right.tabs[0])).toEqual({ kind: "home" });
+    const raw = JSON.parse(JSON.stringify(defaultTabs("c1"))) as TabsState;
+    (raw.right.tabs[0] as { target: string | null }).target = null;
+    expect(ids(parseTabs(raw, () => true)!, "right")).toEqual(["collab:home:t1"]);
+  });
+
+  it("协作主页可以开任意多个；图标栏「协作」：这一组有主页就切过去，没有就新开一个", () => {
+    let state = defaultTabs("c1");
+    // 左组（刚操作的）没有主页：新开一个。
+    state = openCollabHome(state);
+    expect(ids(state, "left")).toEqual(["write:c1", "collab:home:t2"]);
+    expect(focusedTab(state)?.id).toBe("t2");
+    // 再点一次：切过去，不再开。
+    state = activateTab(state, "left", "t0");
+    state = openCollabHome(state);
+    expect(ids(state, "left")).toEqual(["write:c1", "collab:home:t2"]);
+    // 再直接开一个主页：两个主页并存。
+    state = openPlace(state, nextCollabPlace(state, "home"));
+    expect(state.left.tabs.filter((tab) => collabTarget(tab)?.kind === "home")).toHaveLength(2);
+  });
+
+  it("主页里点一条：这个标签变成那条对话（带标题）；那条在别处开着就挪过来、切过去，这个主页不动；「‹ 列表」变回主页", () => {
+    let state = defaultTabs("c1");
+    state = enterThread(state, "t1", "th-a", "这一章开头会不会太慢？");
+    expect(state.right.tabs).toEqual([{ id: "t1", kind: "collab", target: "thread:th-a", label: "这一章开头会不会太慢？" }]);
+    // 右组再开一个主页，从它里面点同一条：那一条已经开着（同一组就是切过去，不挪），主页留着。
+    state = openPlace(state, nextCollabPlace(state, "home"), "right");
+    const home = focusedTab(state)!.id;
+    state = enterThread(state, home, "th-a");
+    expect(ids(state, "right")).toEqual(["collab:thread:th-a", `collab:home:${home}`]);
+    expect(focusedTab(state)?.target).toBe("thread:th-a");
+    // 那一条在另一组开着：挪到这个主页右边。
+    state = openPlace(state, threadPlace("th-c"), "left");
+    state = enterThread(state, home, "th-c");
+    expect(ids(state, "left")).toEqual(["write:c1"]);
+    expect(ids(state, "right")).toEqual(["collab:thread:th-a", `collab:home:${home}`, "collab:thread:th-c"]);
+    // 「‹ 列表」：变回主页（同一个标签）。
+    state = collabBackHome(state, "t1");
+    expect(ids(state, "right")).toEqual(["collab:home:t1", `collab:home:${home}`, "collab:thread:th-c"]);
+  });
+
+  it("新对话发出第一句建起来：那个标签改指那一条；改标题；删掉那一条：指着它的标签变回主页", () => {
+    let state = openPlace(defaultTabs("c1"), nextCollabPlace(defaultTabs("c1"), "draft"), "right");
+    const draft = focusedTab(state)!.id;
+    expect(collabTarget(focusedTab(state)!)).toEqual({ kind: "draft" });
+    state = draftBecameThread(state, draft, "th-b", "北衙三年前是什么样子");
+    expect(focusedTab(state)).toMatchObject({ target: "thread:th-b", label: "北衙三年前是什么样子" });
+    state = labelThread(state, "th-b", "北衙三年前是什么样子，帮我补一段");
+    expect(focusedTab(state)?.label).toBe("北衙三年前是什么样子，帮我补一段");
+    state = threadGone(state, "th-b");
+    expect(collabTarget(focusedTab(state)!)).toEqual({ kind: "home" });
+  });
+
+  it("对话标签的标题存下来、读回来还在", () => {
+    const state = enterThread(defaultTabs("c1"), "t1", "th-a", "第一轮问的");
+    const back = parseTabs(JSON.parse(JSON.stringify(state)), () => true)!;
+    expect(back.right.tabs[0]).toEqual({ id: "t1", kind: "collab", target: "thread:th-a", label: "第一轮问的" });
   });
 });

@@ -29,7 +29,11 @@ export type TabKind =
   | "collab";
 
 export type TabPlace = { kind: TabKind; target: string | null };
-export type Tab = TabPlace & { id: string };
+/**
+ * 一个标签。`label`：协作对话标签上写的那句（第一轮问的，截短前那一整句；作者 11-15 批的标签页第 5 节「协作写那个对话第一轮问的」）——对话标签不像章、卡那样
+ * 照书现算得出名字，记在标签自己身上，重开书时还在。别的标签不带。
+ */
+export type Tab = TabPlace & { id: string; label?: string };
 export type TabGroup = { tabs: Tab[]; active: string | null; minimized: boolean };
 export type TabsState = { left: TabGroup; right: TabGroup; focus: GroupSide; seq: number };
 
@@ -186,6 +190,91 @@ export function swapGroups(state: TabsState): TabsState {
 }
 
 /**
+ * 协作标签指着什么（作者 11-15 批的标签页第 5 节；单子 order-tabs 5.1）：
+ * - `home:<标签 id>`：协作主页（对话的目录）。**可以开任意多个**（单子「协作主页可以开任意多个，唯一的例外」）——`target` 带着它自己那个标签的 id，
+ *   两个主页是两个「地方」，「同一个页面只有一份」管不到它们。
+ * - `thread:<对话 id>`：一条对话，一条一份（同章、卡）。
+ * - `draft:<标签 id>`：一条还没建的新对话（「＋ 新对话」开出来的；第一句发出去才建，那时改指 `thread:`，同原来「新对话」不进目录）。
+ * 认不出的（不是协作、或形状不对）是 `null`。
+ */
+export type CollabTarget = { kind: "home" } | { kind: "thread"; threadId: string } | { kind: "draft" };
+
+export function collabTarget(place: TabPlace): CollabTarget | null {
+  if (place.kind !== "collab" || place.target === null) return null;
+  if (place.target.startsWith("home:")) return { kind: "home" };
+  if (place.target.startsWith("draft:")) return { kind: "draft" };
+  if (place.target.startsWith("thread:") && place.target.length > "thread:".length) return { kind: "thread", threadId: place.target.slice("thread:".length) };
+  return null;
+}
+
+/** 一条对话那个标签的地方。 */
+export const threadPlace = (threadId: string): TabPlace => ({ kind: "collab", target: `thread:${threadId}` });
+
+/** 下一个新开的协作主页 / 新对话的地方（`target` 带着它将要拿到的那个标签 id，`openPlace` 照 `seq` 发 id）。 */
+export const nextCollabPlace = (state: TabsState, what: "home" | "draft"): TabPlace => ({ kind: "collab", target: `${what}:t${state.seq}` });
+
+/**
+ * 图标栏「协作」（单子第 1 节）：刚操作的那一组里已经有协作主页就切过去，没有就在这一组新开一个。
+ */
+export function openCollabHome(state: TabsState): TabsState {
+  const side = state.focus;
+  const home = state[side].tabs.find((tab) => collabTarget(tab)?.kind === "home");
+  if (home !== undefined) return activateTab(state, side, home.id);
+  return openPlace(state, nextCollabPlace(state, "home"), side);
+}
+
+/**
+ * 在一个协作标签里打开一条对话（主页里点一行，单子 5.1「点主页里的一条：在当前这个标签里打开那个对话」）：这个标签就地变成那条对话；那条对话已经在别的标签开着，
+ * 就照「只有一份」把那个标签挪到这个标签右边、切过去，这个标签不动。
+ */
+export function enterThread(state: TabsState, tabId: string, threadId: string, label?: string): TabsState {
+  const at = findTab(state, tabId);
+  if (at === null) return state;
+  const place = threadPlace(threadId);
+  if (findPlace(state, place) !== null) return openPlace(activateTab(state, at.side, tabId), place, at.side);
+  const next = retargetTab(state, tabId, place);
+  return label === undefined ? next : labelThread(next, threadId, label);
+}
+
+/** 「‹ 列表」：这个对话标签变回协作主页（单子 5.1）。 */
+export function collabBackHome(state: TabsState, tabId: string): TabsState {
+  const at = findTab(state, tabId);
+  if (at === null || collabTarget(at.tab) === null) return state;
+  const tabs = state[at.side].tabs.map((tab) => (tab.id === tabId ? { id: tab.id, kind: "collab" as const, target: `home:${tab.id}` } : tab));
+  return { ...state, [at.side]: { ...state[at.side], tabs } };
+}
+
+/** 一个新对话标签里的第一句发出去了、那条对话建起来了：这个标签改指那一条（带上标题）。 */
+/** 这个协作标签变成一条还没建的新对话（没有标签记录时，后端记着上次开着的是新对话，`CollabTab` 开页那一下）。 */
+export function collabToDraft(state: TabsState, tabId: string): TabsState {
+  const at = findTab(state, tabId);
+  if (at === null || at.tab.kind !== "collab") return state;
+  const tabs = state[at.side].tabs.map((tab) => (tab.id === tabId ? { id: tab.id, kind: "collab" as const, target: `draft:${tab.id}` } : tab));
+  return { ...state, [at.side]: { ...state[at.side], tabs } };
+}
+
+export function draftBecameThread(state: TabsState, tabId: string, threadId: string, label?: string): TabsState {
+  const at = findTab(state, tabId);
+  if (at === null || collabTarget(at.tab)?.kind !== "draft") return state;
+  const next = retargetTab(state, tabId, threadPlace(threadId));
+  return label === undefined ? next : labelThread(next, threadId, label);
+}
+
+/** 记下一条对话标签上写的那句（第一轮问的）。没有这条对话的标签、或者一字不差：原样交回。 */
+export function labelThread(state: TabsState, threadId: string, label: string): TabsState {
+  const found = findPlace(state, threadPlace(threadId));
+  if (found === null || found.tab.label === label) return state;
+  const tabs = state[found.side].tabs.map((tab) => (tab.id === found.tab.id ? { ...tab, label } : tab));
+  return { ...state, [found.side]: { ...state[found.side], tabs } };
+}
+
+/** 一条对话删掉了：指着它的那个标签变回协作主页（删的多半是眼前这一条，作者 10-07「删的是当前正开着的对话，回到对话清单」）。 */
+export function threadGone(state: TabsState, threadId: string): TabsState {
+  const found = findPlace(state, threadPlace(threadId));
+  return found === null ? state : collabBackHome(state, found.tab.id);
+}
+
+/**
  * 两组里谁定宽、定的是哪一个宽（单子第 2 节「1440×900、1280×800：每种页面放在左组、右组都试，都不糊」）：协作窄、页面宽——
  * - 当前是协作的那一组定宽，宽是协作那一格的宽（`appearance.rightWidth`，在左在右同一个数，缺省 400）；两组当前都是协作，右组定宽；
  * - 两组当前都是页面（或空着）：右组定宽，宽是 `rightWidthSwapped`（原来「换过位置」时右边那一格放正文的宽，缺省窗口一半）——正文最窄 520，
@@ -209,7 +298,7 @@ export function defaultTabs(first: string | null | TabPlace): TabsState {
   const place: TabPlace = typeof first === "object" && first !== null ? first : { kind: "write", target: first };
   return {
     left: { tabs: [{ id: "t0", ...place }], active: "t0", minimized: false },
-    right: { tabs: [{ id: "t1", kind: "collab", target: null }], active: "t1", minimized: false },
+    right: { tabs: [{ id: "t1", kind: "collab", target: "home:t1" }], active: "t1", minimized: false },
     focus: "left",
     seq: 2,
   };
@@ -236,10 +325,12 @@ export function parseTabs(raw: unknown, exists: (place: TabPlace) => boolean): T
       const tab = item as Record<string, unknown>;
       if (typeof tab.id !== "string" || !KINDS.includes(tab.kind as TabKind)) continue;
       if (tab.target !== null && typeof tab.target !== "string") continue;
-      const place: TabPlace = { kind: tab.kind as TabKind, target: tab.target as string | null };
+      // ~~协作只有一个、`target` 是 `null`~~（第一期）：第二期起协作分主页 / 对话 / 新对话（`collabTarget`），第一期存下的那个读成主页。
+      const legacyCollab = tab.kind === "collab" && tab.target === null;
+      const place: TabPlace = { kind: tab.kind as TabKind, target: legacyCollab ? `home:${tab.id}` : (tab.target as string | null) };
       if (seen.has(placeKey(place)) || tabs.some((other) => other.id === tab.id) || !exists(place)) continue;
       seen.add(placeKey(place));
-      tabs.push({ ...place, id: tab.id });
+      tabs.push(typeof tab.label === "string" && place.kind === "collab" ? { ...place, id: tab.id, label: tab.label } : { ...place, id: tab.id });
       const number = /^t(\d+)$/.exec(tab.id);
       if (number !== null) seq = Math.max(seq, Number(number[1]) + 1);
     }

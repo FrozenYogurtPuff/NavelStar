@@ -86,7 +86,11 @@ describe("tabTitle：标签上写什么", () => {
     expect(tabTitle(work, { kind: "write", target: last.id }).number).toBe(String(work.chapters.length));
     expect(tabFullTitle(work, { kind: "setting", target: "concept:k4" })).toBe("北衙");
     expect(tabFullTitle(work, { kind: "setting", target: "relation:rel1" })).toBe("沈砚 → 程录事");
-    expect(tabFullTitle(work, { kind: "collab", target: null })).toBe("协作");
+    expect(tabFullTitle(work, { kind: "collab", target: "home:t1" })).toBe("协作");
+    // 第二期：一条对话写第一轮问的（标签自己记着）；还没读到写「对话」；还没建的新对话写「新对话」。
+    expect(tabFullTitle(work, { kind: "collab", target: "thread:th-a", label: "这一章开头会不会太慢？" })).toBe("这一章开头会不会太慢？");
+    expect(tabFullTitle(work, { kind: "collab", target: "thread:th-a" })).toBe("对话");
+    expect(tabFullTitle(work, { kind: "collab", target: "draft:t5" })).toBe("新对话");
     expect(tabFullTitle(work, { kind: "timeline", target: null })).toBe("时间轴");
     expect(tabFullTitle(work, { kind: "history", target: null })).toBe("历史");
     expect(tabFullTitle(work, { kind: "history", target: "concept:k1" })).toBe("历史 · 沈砚");

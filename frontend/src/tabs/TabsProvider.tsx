@@ -9,6 +9,15 @@ import {
   closeOthers,
   closeRight,
   closeTab,
+  collabBackHome,
+  collabToDraft,
+  draftBecameThread,
+  enterThread,
+  labelThread,
+  nextCollabPlace,
+  openCollabHome,
+  threadGone,
+  threadPlace,
   defaultTabs,
   focusedTab,
   focusSide,
@@ -77,6 +86,38 @@ export type TabsApi = {
   listOwner: GroupSide | null;
   /** 这个标签挂上时要不要把焦点接过来（只读，见 `inTabs.ts` 的 `TabFocusHandoffContext`）。 */
   focusHandoff: (id: string) => boolean;
+  /**
+   * 协作那一格此刻挂在哪个协作标签上（第二期，单子 5.1；`design-2.md`「同一时间只有一条对话在跑」）：协作那一格照旧只挂一份，刚操作的那一组当前是协作就挂在它上面；
+   * 不是就看另一组（没最小化）当前是不是协作；都不是是 `null`（那一格藏着、照旧挂着，回答不断）。两组当前都是协作时另一组那一页是一句说明（`CollabTabPage`）。
+   */
+  liveCollab: { side: GroupSide; tab: Tab } | null;
+  /** 这一回的标签是从这台电脑上的记录读回来的（`false` = 没记过，照新书摆的）。协作那一格据此决定开页时要不要问后端上次开着哪条。 */
+  fromRecord: boolean;
+  /** 协作那几下（第二期）。除了 `openHome` / `openNew`，都作用在 `liveCollab` 那个标签上——协作那一格只挂在它上面，那几下也只从它里面按得到。 */
+  collab: CollabApi;
+};
+
+export type CollabApi = {
+  /** 图标栏「协作」：刚操作的那一组里有主页就切过去，没有就新开一个。 */
+  openHome: () => void;
+  /** 新开一个协作主页 / 一条新对话（空状态「协作」、「＋ 新对话」）；不给 `side` 开在挂着协作的那一组（没有就是刚操作的那一组）。 */
+  openNew: (what: "home" | "draft", side?: GroupSide) => void;
+  /** 主页里点一条：这个标签变成那条对话；那条在别处开着就挪过来、切过去，这个主页不动。 */
+  enterThread: (threadId: string, label?: string) => void;
+  /** 「‹ 列表」：这个标签变回主页。 */
+  backHome: () => void;
+  /** 这个标签变成一条还没建的新对话（只给开页那一下用：没有标签记录、后端记着上次开着的是新对话）。 */
+  toDraft: () => void;
+  /** 在主页上发了一句、开了一条新对话：开在一个新标签里、切过去（这个主页不动）。 */
+  openThread: (threadId: string, label?: string) => void;
+  /** 新对话那个标签里第一句发出去、那条对话建起来了：这个标签改指那一条。 */
+  draftBecame: (threadId: string, label?: string) => void;
+  /** 记下一条对话标签上写的那句（第一轮问的）。 */
+  label: (threadId: string, label: string) => void;
+  /** 一条对话删掉了：指着它的标签变回主页。 */
+  gone: (threadId: string) => void;
+  /** 切到一条对话的标签（「切到正在回答的那一条」）：开着就切过去（另一组的挪过来），没开就在挂着协作的那一组新开一个。 */
+  focusThread: (threadId: string, label?: string) => void;
 };
 
 const TabsContext = createContext<TabsApi | null>(null);
@@ -126,6 +167,15 @@ function load(key: string, exists: (place: TabPlace) => boolean): Stored | null 
   }
 }
 
+/** 协作那一格挂在哪个标签上（`TabsApi.liveCollab`）。 */
+function liveCollabOf(state: TabsState): { side: GroupSide; tab: Tab } | null {
+  for (const side of [state.focus, otherSide(state.focus)]) {
+    const tab = activeTab(state[side]);
+    if (!state[side].minimized && tab !== null && tab.kind === "collab") return { side, tab };
+  }
+  return null;
+}
+
 /** 列表栏跟哪一组：一组的当前标签是一页（不是协作、不是空的）才算。 */
 function listOwnerOf(state: TabsState): GroupSide | null {
   const isPage = (side: GroupSide) => {
@@ -145,13 +195,13 @@ export function TabsProvider({ children }: { children: ReactNode }) {
   sessionRef.current = session;
   const [initial] = useState(() => {
     const stored = load(storageKey, (place) => placeExists(work, place));
-    if (stored !== null) return stored;
+    if (stored !== null) return { ...stored, fromRecord: true };
     // 没存过（第一次开、或标签页上线前就有的书）：作者 11-15「新打开一本书时，默认左栏是正文，右栏是协作主页」。左组摆开书那一刻会话停的地方：产品里
     // 会话开书永远停在正文第一章（`App.tsx` 不传 `initialSurface`，会话也不记「上次停在哪一种页面」），所以就是正文；只有测试用 `initialSurface` 从故事计划 /
     // 世界观开书时左组是那一页（e2e `tabs-default.spec.ts` 守产品那条路）。原来「协作栏换到中间」（`panesSwapped`）的那一份照它摆成两组对换，那个开关从此不用了。
     const first = placeOfNav(session, null);
     const fresh = defaultTabs(first.kind === "history" || first.kind === "settings" ? session.chapterId : first);
-    return { tabs: getAppearance().panesSwapped ? swapGroups(fresh) : fresh, sidebarCollapsed: false };
+    return { tabs: getAppearance().panesSwapped ? swapGroups(fresh) : fresh, sidebarCollapsed: false, fromRecord: false };
   });
   const [state, setState] = useState<TabsState>(initial.tabs);
   const stateRef = useRef(state);
@@ -403,6 +453,42 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     for (const id of [...navRef.current.keys()]) if (!kept.has(id)) navRef.current.delete(id);
   }, []);
 
+  const collabApi = useMemo<CollabApi>(() => {
+    const live = () => liveCollabOf(stateRef.current);
+    /** 新开协作标签开在哪一组：挂着协作的那一组；没有就是刚操作的那一组。 */
+    const collabSide = () => live()?.side ?? stateRef.current.focus;
+    return {
+      openHome: () => commit(openCollabHome(stateRef.current)),
+      openNew: (what, side) => commit(openPlace(stateRef.current, nextCollabPlace(stateRef.current, what), side ?? collabSide())),
+      enterThread: (threadId, label) => {
+        const at = live();
+        if (at !== null) commit(enterThread(stateRef.current, at.tab.id, threadId, label));
+      },
+      backHome: () => {
+        const at = live();
+        if (at !== null) commit(collabBackHome(stateRef.current, at.tab.id));
+      },
+      toDraft: () => {
+        const at = live();
+        if (at !== null) commit(collabToDraft(stateRef.current, at.tab.id));
+      },
+      openThread: (threadId, label) => {
+        const opened = openPlace(stateRef.current, threadPlace(threadId), collabSide());
+        commit(label === undefined ? opened : labelThread(opened, threadId, label));
+      },
+      draftBecame: (threadId, label) => {
+        const at = live();
+        if (at !== null) commit(draftBecameThread(stateRef.current, at.tab.id, threadId, label));
+      },
+      label: (threadId, label) => commit(labelThread(stateRef.current, threadId, label)),
+      gone: (threadId) => commit(threadGone(stateRef.current, threadId)),
+      focusThread: (threadId, label) => {
+        const opened = openPlace(stateRef.current, threadPlace(threadId), collabSide());
+        commit(label === undefined ? opened : labelThread(opened, threadId, label));
+      },
+    };
+  }, [commit]);
+
   const api = useMemo<TabsApi>(
     () => ({
       state,
@@ -436,8 +522,11 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       memoryOf,
       listOwner: listOwnerOf(state),
       focusHandoff: (id: string) => focusHandoffRef.current?.id === id,
+      liveCollab: liveCollabOf(state),
+      fromRecord: initial.fromRecord,
+      collab: collabApi,
     }),
-    [state, sidebarCollapsed, setSidebarCollapsed, commit, dropGone, navOfTab, memoryOf],
+    [state, sidebarCollapsed, setSidebarCollapsed, commit, dropGone, navOfTab, memoryOf, collabApi, initial.fromRecord],
   );
   return <TabsContext.Provider value={api}>{children}</TabsContext.Provider>;
 }

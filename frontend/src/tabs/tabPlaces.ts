@@ -1,7 +1,7 @@
 import { chapterHeading, noteTitle, relationLabel, UNNAMED_CHAPTER } from "../model";
 import type { NavPoint } from "../session";
 import type { Work } from "../types";
-import type { Tab, TabKind, TabPlace } from "./tabModel";
+import { collabTarget, type Tab, type TabKind, type TabPlace } from "./tabModel";
 
 /**
  * 标签页和会话里那一份导航之间的翻译（作者 11-15 批，单子 order-tabs 第 1 节）：此刻的导航是哪一个「地方」（`placeOfNav`），一个地方摆成导航是什么样
@@ -157,10 +157,17 @@ function chapterTitleWithNumber(work: Work, id: string): string | null {
 /**
  * 标签上写什么（单子第 1 节「标签上写什么」+ 补「标签页章节名开头写个数字吧」）：
  * - 正文「章号 + 章名」（`number` / `name` 分开交，变窄时先截章名、章号一直留着；号同章树那一列，全书连着数）；
- * - 设定卡写卡名、关系写「沈砚 → 程录事」、参考资料写标题、协作写「协作」、整书视图写页名、历史 · 单项写「历史 · 名字」。
+ * - 设定卡写卡名、关系写「沈砚 → 程录事」、参考资料写标题、整书视图写页名、历史 · 单项写「历史 · 名字」；
+ * - 协作（第二期，单子 5.1）：主页写「协作」、一条对话写第一轮问的那句（`label`，标签自己记着；还没读到写「对话」）、还没建的新对话写「新对话」。
  */
-export function tabTitle(work: Work, place: TabPlace): { number: string; name: string } {
+export function tabTitle(work: Work, place: TabPlace & { label?: string }): { number: string; name: string } {
   const target = place.target;
+  if (place.kind === "collab") {
+    const collab = collabTarget(place);
+    if (collab?.kind === "thread") return { number: "", name: place.label !== undefined && place.label.trim() !== "" ? place.label : "对话" };
+    if (collab?.kind === "draft") return { number: "", name: "新对话" };
+    return { number: "", name: PAGE_TITLE.collab };
+  }
   if (place.kind === "write") {
     if (target === null) return { number: "", name: PAGE_TITLE.write };
     if (!work.chapters.some((chapter) => chapter.id === target)) return { number: "", name: "已删除的章" };
@@ -191,7 +198,7 @@ export function tabTitle(work: Work, place: TabPlace): { number: string; name: s
 }
 
 /** 标签上那一整句（悬停、「⌄」列表、读屏名）。 */
-export function tabFullTitle(work: Work, place: TabPlace): string {
+export function tabFullTitle(work: Work, place: TabPlace & { label?: string }): string {
   const { number, name } = tabTitle(work, place);
   return number === "" ? name : `${number} ${name}`;
 }
