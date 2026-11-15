@@ -242,7 +242,6 @@ export function WorkHome({
       )}
       {settingsOpen && (
         <SettingsModal
-          scope="home"
           initialCategory="works"
           onClose={() => {
             setSettingsOpen(false);

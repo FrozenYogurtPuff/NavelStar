@@ -104,8 +104,9 @@ describe("作品文件夹这一格", () => {
       }),
     );
 
+    // 书架上那个框（书里那一支 11-15 删了；书里的设置页「作品文件夹」那一类同一个面板，e2e history-settings-pages 五类都点开过）。
     render(<SettingsModal onClose={vi.fn()} />);
-    const dialog = await screen.findByRole("dialog", { name: "项目设置" });
+    const dialog = await screen.findByRole("dialog", { name: "设置" });
     fireEvent.click(within(dialog).getByRole("button", { name: WORKS_CATEGORY_LABEL }));
 
     expect(await within(dialog).findByLabelText(WORKS_ROOT_LABEL)).toBeInTheDocument();

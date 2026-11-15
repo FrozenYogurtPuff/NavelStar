@@ -1,8 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SkillSummary } from "../api/skills";
-import { work } from "../fixture";
-import { SessionProvider } from "../session";
 import { organizerStatus } from "./organizerStatus.fixture";
 import {
   BUILTIN_OVERVIEW_ID,
@@ -16,10 +14,11 @@ import {
   skillToggleable,
 } from "./panel";
 import { SettingsModal } from "./SettingsModal";
+import { renderSettingsPage } from "./settingsPageKit";
 import { SkillsPanel } from "./SkillsPanel";
 
 /**
- * 项目设置「技能」那一栏（`docs/skills-design.md` §4）。
+ * 设置里「技能」那一栏（`docs/skills-design.md` §4；书里是设置页，书架上是设置框；~~项目设置~~）。
  *
  * **夹具照设计 §5 的形状一字不差**，一格不多：后端那一半和这一半同时在做，这里比 §5 多一格，
  * 就是在替一个后端没答应过的字段写测试——合进来之后那一格永远是 `undefined`，测试照样绿。
@@ -215,11 +214,12 @@ describe("技能 · 两类各列哪几项、先后（skillsShown）", () => {
 });
 
 describe("技能 · 这一栏在哪儿画", () => {
-  it("书里面：左边有「技能」，点进去是技能文件夹的路径、怎么加；分割线下面并排「内置技能」「外部技能」，缺省内置那一类", async () => {
+  // ~~书里面开「项目设置」框~~——作者 11-15 起书里是设置页（列表栏「设置分类」那一列 + 中间那一块）。
+  it("书里面（设置页）：左边有「技能」，点进去是技能文件夹的路径、怎么加；分割线下面并排「内置技能」「外部技能」，缺省内置那一类", async () => {
     const calls = stubBackend({ "GET /skills": listing([FIGHT, MANAGED, BROKEN, BUILTIN, OVERVIEW]) });
-    render(<SettingsModal onClose={() => {}} />);
-    const dialog = await screen.findByRole("dialog", { name: "项目设置" });
-    fireEvent.click(within(dialog).getByRole("button", { name: SKILLS_CATEGORY_LABEL }));
+    const view = renderSettingsPage({ category: "model" });
+    fireEvent.click(within(view.nav()).getByRole("button", { name: SKILLS_CATEGORY_LABEL }));
+    const dialog = view.main();
 
     // 路径单独一个元素、整条可选（`select-all`）：作者要拿它去 Finder 里找。
     const root = await waitFor(() => {
@@ -265,12 +265,8 @@ describe("技能 · 这一栏在哪儿画", () => {
 
   it("写作守则那一项（后端照旧回）：书里、主页上，两类里都不列，也没有「去管理」", async () => {
     stubBackend({ "GET /skills": listing([MANAGED, FIGHT, BUILTIN]) });
-    render(
-      <SessionProvider work={work}>
-        <SettingsModal initialCategory="skills" onClose={() => {}} />
-      </SessionProvider>,
-    );
-    const dialog = await screen.findByRole("dialog", { name: "项目设置" });
+    // 书里：设置页落在「技能」（~~会话里开「项目设置」框~~）。
+    const dialog = renderSettingsPage({ category: "skills" }).main();
     await waitFor(() => expect(rowNames()).toEqual(["开书构思"]));
     await showKind("外部技能");
     expect(rowNames()).toEqual(["fight-scenes"]);
@@ -282,7 +278,7 @@ describe("技能 · 这一栏在哪儿画", () => {
   it("主页上：「技能」一栏在，两类里都没有写作守则那一项", async () => {
     // 后端照样回了写作守则那一项（它手里还开着刚才那一本）——屏幕上不许出现。
     stubBackend({ "GET /skills": listing([MANAGED, FIGHT]) });
-    render(<SettingsModal scope="home" initialCategory="skills" onClose={() => {}} />);
+    render(<SettingsModal initialCategory="skills" onClose={() => {}} />);
     const dialog = await screen.findByRole("dialog", { name: "设置" });
     expect(within(dialog).getByRole("button", { name: SKILLS_CATEGORY_LABEL })).toHaveAttribute("aria-current", "page");
 

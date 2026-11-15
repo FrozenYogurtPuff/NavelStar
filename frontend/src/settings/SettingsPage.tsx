@@ -12,12 +12,19 @@ import {
   settingsCategoryMatches,
   type SettingsCategory,
   type SettingsCategoryId,
+  type SettingsLanding,
 } from "./panel";
 import { PersonaPanel } from "./PersonaPanel";
-import { LANDING_TARGET, LANDING_WAIT_MS } from "./SettingsModal";
 import { SkillsPanel } from "./SkillsPanel";
 import { WorksRootPanel } from "./WorksRootPanel";
 import { WritingRulesPanel } from "./WritingRulesPanel";
+
+/** 每一节在面板里认哪一个元素（~~在 `SettingsModal` 里~~：书里那一支删了，落点只在设置页上）。 */
+export const LANDING_TARGET: Readonly<Record<SettingsLanding["section"], string>> = {
+  "context-windows": "[data-context-windows]",
+};
+/** 那一节等多久还没画出来就不等了（设置要从后端读回来）。 */
+export const LANDING_WAIT_MS = 10_000;
 
 /** 列表栏里每一类前面那一枚小图标（已有的 `Glyph`，不新画）。 */
 const CATEGORY_GLYPH: Readonly<Record<SettingsCategoryId, string>> = {

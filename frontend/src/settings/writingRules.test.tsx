@@ -11,6 +11,7 @@ import {
   RULES_SUBMIT_LABEL,
 } from "./panel";
 import { SettingsModal } from "./SettingsModal";
+import { renderSettingsPage } from "./settingsPageKit";
 import { WritingRulesPanel } from "./WritingRulesPanel";
 
 /**
@@ -66,7 +67,7 @@ afterEach(() => {
 describe("写作守则 · 这一栏在哪儿画", () => {
   it("写作守则 · 主页上的设置里没有这一栏", async () => {
     stubSettings();
-    render(<SettingsModal scope="home" onClose={() => {}} />);
+    render(<SettingsModal onClose={() => {}} />);
 
     const nav = await screen.findByRole("navigation", { name: "设置分类" });
     expect(
@@ -76,12 +77,13 @@ describe("写作守则 · 这一栏在哪儿画", () => {
     expect(within(nav).getByRole("button", { name: "模型" })).toBeInTheDocument();
   });
 
-  it("写作守则 · 在一本书里面打开时，这一栏在", async () => {
+  it("写作守则 · 在一本书里面（设置页，~~项目设置框~~）这一栏在，在「本书」那一组", async () => {
     // 上面那条的反面。少了这一条，「把整类删掉」和「按 scope 滤掉」在判据里长得一模一样。
     stubSettings();
-    render(<SettingsModal onClose={() => {}} />);
+    renderSettingsPage({ category: "model" });
 
     const nav = await screen.findByRole("navigation", { name: "设置分类" });
+    expect(within(within(nav).getByRole("group", { name: "本书" })).getByRole("button", { name: new RegExp(RULES_CATEGORY_LABEL) })).toBeInTheDocument();
     expect(
       within(nav).getByRole("button", { name: RULES_CATEGORY_LABEL }),
     ).toBeInTheDocument();

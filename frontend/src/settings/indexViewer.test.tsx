@@ -6,7 +6,7 @@ import type { OrganizerChapter, OrganizerStatus } from "../api/organizer";
 import { IndexViewer, PAGE_SIZE, type BookChapter } from "./IndexViewer";
 import { organizerStatus } from "./organizerStatus.fixture";
 import { STALE_CHAPTER_NOTE, organizerTimeLabel } from "./panel";
-import { SettingsModal } from "./SettingsModal";
+import { renderSettingsPage } from "./settingsPageKit";
 
 /*
   索引层的只读翻看（作者 10-26：「整理出来的内容用户能翻看，但是目前仅只读即可」）。回包照 be 1a 报告第二节那份真回包的形状
@@ -403,7 +403,11 @@ describe("跟着进度刷新：进度变了才重读这一页", () => {
   });
 });
 
-describe("挂在设置框上：Esc 只关这一窗，点段号连设置框一起关", () => {
+/*
+  ~~挂在设置框上：Esc 只关这一窗，点段号连设置框一起关~~——作者 11-15 起书里的设置是一页（`SettingsPage`），那个框删了（CONTROL 11-15）。判据换成：Esc 只关翻看那一窗、
+  设置页还在（再按也不会把页面关掉）；点段号关这一窗、照外面那一层跳（换到正文页是跳那一步自己做的，`session.jumpToParagraphs`），设置页停在原来那一类。
+*/
+describe("挂在设置页上：Esc 只关这一窗，点段号关这一窗、照外面那一层跳", () => {
   const SETTINGS = {
     models: [],
     model: null,
@@ -438,40 +442,39 @@ describe("挂在设置框上：Esc 只关这一窗，点段号连设置框一起
 
   async function openViewer() {
     stubAll();
-    const onClose = vi.fn();
     const links = host();
-    render(
-      <ParagraphLinkContext.Provider value={links}>
-        <SettingsModal onClose={onClose} />
-      </ParagraphLinkContext.Provider>,
-    );
+    const view = renderSettingsPage({
+      category: "model",
+      wrap: (page) => <ParagraphLinkContext.Provider value={links}>{page}</ParagraphLinkContext.Provider>,
+    });
     fireEvent.click(await screen.findByRole("button", { name: "翻看索引层" }));
     await waitFor(() => expect(rows()).toHaveLength(5));
-    return { onClose, links };
+    return { view, links };
   }
 
   /** 按键打在当前焦点上，靠冒泡走——和真键盘同一条路（同 `modalFocus.test.tsx`）。 */
   const press = (key: string) => fireEvent.keyDown(document.activeElement ?? document.body, { key });
 
-  it("Esc：只关翻看那一窗，设置框还在；再按一次才关设置框", async () => {
-    const { onClose } = await openViewer();
+  it("Esc：只关翻看那一窗，设置页还在；再按一次也不离开设置页", async () => {
+    const { view } = await openViewer();
 
     press("Escape");
     expect(screen.queryByRole("dialog", { name: "索引层（只读）" })).toBeNull();
-    expect(screen.getByRole("dialog", { name: "项目设置" })).toBeInTheDocument();
-    expect(onClose).not.toHaveBeenCalled();
+    expect(view.main()).toBeInTheDocument();
+    expect(view.session().page).toBe("settings");
 
     press("Escape");
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(view.session().page).toBe("settings");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("点关键事件的段号：翻看那一窗、设置框都关，跳到那一章那几段", async () => {
-    const { onClose, links } = await openViewer();
+  it("点关键事件的段号：翻看那一窗关、照外面那一层跳到那一章那几段；设置页停在「模型」", async () => {
+    const { view, links } = await openViewer();
 
     fireEvent.click(within(within(detail()).getByRole("list", { name: "关键事件" })).getByRole("button", { name: "第 3 段" }));
 
     expect(screen.queryByRole("dialog", { name: "索引层（只读）" })).toBeNull();
-    expect(onClose).toHaveBeenCalledTimes(1);
     expect(links.open).toHaveBeenCalledWith({ chapterId: "01JCH1", from: 3, to: 3 });
+    expect(view.session().settingsCategory).toBe("model");
   });
 });

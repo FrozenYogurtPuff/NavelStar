@@ -80,17 +80,17 @@ function press(key: string, shiftKey = false): void {
   fireEvent.keyDown(document.activeElement ?? document.body, { key, shiftKey });
 }
 
-/** 光把框渲染出来，不经过作品菜单。 */
+/** 光把框渲染出来，不经过书架那颗按钮（~~作品菜单~~；~~框叫「项目设置」~~：书里那一支 11-15 删了，框只剩书架上那一种，叫「设置」）。 */
 async function mountModal(onClose = vi.fn()) {
   render(<SettingsModal onClose={onClose} />);
-  const dialog = await screen.findByRole("dialog", { name: "项目设置" });
+  const dialog = await screen.findByRole("dialog", { name: "设置" });
   // 设置读回来了：档案那一行出现。（2026-10-04 起谁都没选时没有 Base URL 那一格，不能再拿它当信号。）
   await screen.findByRole("radio", { name: "OpenAI 正式" });
   return { dialog, onClose };
 }
 
 /**
- * 书架上那颗「设置」：点了开设置框（`scope="home"`，框叫「设置」），框外还有别的按钮。~~走真实的那条路：书里的作品菜单 / 图标栏「设置」~~——作者 11-15
+ * 书架上那颗「设置」：点了开设置框（框叫「设置」），框外还有别的按钮。~~走真实的那条路：书里的作品菜单 / 图标栏「设置」~~——作者 11-15
  * 「设置也做成全局页面吧」：书里的设置是一页，设置框只剩书架上那一处（`WorkHome`），焦点那几条照它摆。返回的 `trigger` 就是被点的那个按钮。
  */
 function ShelfOpener() {
@@ -101,7 +101,7 @@ function ShelfOpener() {
         设置
       </button>
       <button type="button">打开作品</button>
-      {open && <SettingsModal scope="home" onClose={() => setOpen(false)} />}
+      {open && <SettingsModal onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -146,7 +146,7 @@ describe("模态框的键盘出入口", () => {
     expect(document.activeElement).toBe(focusables(dialog)[0]);
     // 不搬，只有键盘的作者按下第一次 Tab 是从整页第一个控件重新开始的——他要一路
     // Tab 到框里才能填第一个字。
-    expect(document.activeElement).toHaveAccessibleName("关闭项目设置");
+    expect(document.activeElement).toHaveAccessibleName("关闭设置");
   });
 
   it("关闭时焦点回到打开它的那个按钮", async () => {

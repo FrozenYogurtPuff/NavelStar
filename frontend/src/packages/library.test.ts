@@ -25,7 +25,10 @@ import {
   switchFailureMessage,
   type SwitchGateInput,
 } from "./library";
-import { GENERAL_SETTINGS_TITLE, SETTINGS_TITLE, WORKS_CATEGORY_LABEL } from "../settings/panel";
+import { GENERAL_SETTINGS_TITLE, WORKS_CATEGORY_LABEL } from "../settings/panel";
+
+/** ~~`SETTINGS_TITLE`~~：「项目设置」那个名字 11-15 起屏幕上没有了（常量随书里那个框一起删了），这里只当「不许再出现」的那几个字用。 */
+const OLD_SETTINGS_TITLE = "项目设置";
 import { IMPORT_OVERWRITE_WARNING } from "./transfer";
 
 /**
@@ -438,7 +441,7 @@ describe("名单是空的那一句", () => {
     expect(ROSTER_EMPTY).toBe(rosterEmptySentence(GENERAL_SETTINGS_TITLE));
     expect(ROSTER_EMPTY).toContain(`「${GENERAL_SETTINGS_TITLE}」`);
     expect(ROSTER_EMPTY).toContain(`「${WORKS_CATEGORY_LABEL}」`);
-    expect(ROSTER_EMPTY).not.toContain(SETTINGS_TITLE);
+    expect(ROSTER_EMPTY).not.toContain(OLD_SETTINGS_TITLE);
     // 屏幕上的字，不是常量名：这两个词必须是作者真能看见的那两个（图标栏那颗「设置」、设置页列表里那一类「作品文件夹」）。
     expect(GENERAL_SETTINGS_TITLE).toBe("设置");
     expect(WORKS_CATEGORY_LABEL).toBe("作品文件夹");
@@ -448,7 +451,7 @@ describe("名单是空的那一句", () => {
     const onHome = rosterEmptySentence(HOME_SETTINGS_LABEL);
     expect(onHome).toContain(`「${HOME_SETTINGS_LABEL}」`);
     expect(onHome).toContain(`「${WORKS_CATEGORY_LABEL}」`);
-    expect(onHome).not.toContain(SETTINGS_TITLE);
+    expect(onHome).not.toContain(OLD_SETTINGS_TITLE);
     expect(HOME_SETTINGS_LABEL).toBe("设置");
   });
 

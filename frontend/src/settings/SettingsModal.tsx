@@ -7,24 +7,17 @@ import { ModelPanel } from "./ModelPanel";
 import { PersonaPanel } from "./PersonaPanel";
 import { SkillsPanel } from "./SkillsPanel";
 import { WorksRootPanel } from "./WorksRootPanel";
-import { WritingRulesPanel } from "./WritingRulesPanel";
-import {
-  categoriesFor,
-  GENERAL_SETTINGS_TITLE,
-  SETTINGS_TITLE,
-  type SettingsCategoryId,
-  type SettingsLanding,
-  type SettingsScope,
-} from "./panel";
+import { categoriesFor, GENERAL_SETTINGS_TITLE, type SettingsCategoryId } from "./panel";
 
 /**
- * 「项目设置」模态框：左分类、右面板。
+ * 书架上的「设置」框：左分类、右面板，只有通用那几类（模型、技能、智能体人设、作品文件夹）。~~「项目设置」模态框（书里面开的那一支，`scope="work"`）~~——
+ * 作者 11-15「设置也做成全局页面吧」：书里的设置是图标栏「设置」那一页（`SettingsPage`），这个框只剩书架上那一处开（`WorkHome`）；书里那一支（框叫「项目设置」、
+ * 有写作守则那一类、落到「上下文窗口设置」那一节）连同 `SETTINGS_TITLE` 删了（CONTROL 11-15），那几样本事守在设置页上（HISTPAGE 报告补记）。
  *
  * 两件形状上的事：
  *
- * - **`createPortal` 在组件内部。** 有两个地方要开这个框（作品菜单里那一项，和
- *   对话停用时那句「去设置里配」），把 portal 留给调用方就意味着这两处各写一遍
- *   `document.body`，迟早只有一处跟着改。调用方只写 `<SettingsModal … />`。
+ * - **`createPortal` 在组件内部。** ~~有两个地方要开这个框（作品菜单里那一项，和对话停用时那句「去设置里配」）~~——现在只剩书架上那一处，
+ *   portal 照旧留在这里：调用方只写 `<SettingsModal … />`。
  * - **左侧由 `SETTINGS_CATEGORIES` 驱动。** 第一版只有「模型」一项，看起来像是
  *   多余的一层；但一个分类的加法必须是往数组里加一条，不是往 JSX 里再嵌一层
  *   if（design 8.7）。**没有灰掉的占位**：点不开的分类在作者眼里不是「以后会
@@ -37,38 +30,23 @@ import {
  */
 
 export type SettingsModalProps = {
-  /** 打开时先落在哪一类。停用态那句「去设置里配」直接落到「模型」。 */
+  /** 打开时先落在哪一类（书架上那颗落在「作品文件夹」）。 */
   initialCategory?: SettingsCategoryId;
-  /**
-   * 从哪儿打开的。缺省 `"work"`（在一本书里面），框叫「项目设置」、每一块都在，和从前一个字不差。作品选择
-   * 主页传 `"home"`：框叫「设置」，跟某一本书绑定的那一节不画（见 `ModelPanel`）。
-   */
-  scope?: SettingsScope;
-  /**
-   * 打开以后落到哪一节（`panel.ts` 的 `SettingsLanding`）：「上下文窗口设置」要先点开那一档（`ModelPanel` 的 `initialProfileId`），那一节画出来以后滚到它。
-   * 只在打开的那一下用；作者之后自己换分类、换档照常。
-   */
-  landing?: SettingsLanding;
+  /*
+    ~~`scope`（缺省 `"work"`：在一本书里面，框叫「项目设置」）~~、~~`landing`（落到「上下文窗口设置」那一节）~~——书里那一支删了（作者 11-15 起书里是设置页），
+    这个框只在书架上开：框叫「设置」，跟某一本书绑定的那几样不画（写作守则那一类、`ModelPanel` 里这本书的索引进度）。
+  */
   onClose: () => void;
 };
 
-/** 每一节在面板里认哪一个元素。 */
-export const LANDING_TARGET: Readonly<Record<SettingsLanding["section"], string>> = {
-  "context-windows": "[data-context-windows]",
-};
-/** 那一节等多久还没画出来就不等了（设置要从后端读回来）。 */
-export const LANDING_WAIT_MS = 10_000;
-
-export function SettingsModal({ initialCategory = "model", scope = "work", landing, onClose }: SettingsModalProps) {
-  const title = scope === "home" ? GENERAL_SETTINGS_TITLE : SETTINGS_TITLE;
+export function SettingsModal({ initialCategory = "model", onClose }: SettingsModalProps) {
+  const title = GENERAL_SETTINGS_TITLE;
   /*
-    左边那一列**按 scope 挑过**（写作守则那一栏跟着书走，主页上没有打开的书）。判断在
-    `panel.ts` 里，不在这儿：同下面那条「加一类是加一行数据」，「哪几类算数」也是数据上的事。
+    左边那一列照书架那一份挑（写作守则那一栏跟着书走，书架上没有打开的书）。判断在 `panel.ts` 里，不在这儿：同下面那条「加一类是加一行数据」，
+    「哪几类算数」也是数据上的事。
   */
-  const categories = categoriesFor(scope);
+  const categories = categoriesFor("home");
   const [active, setActive] = useState<SettingsCategoryId>(initialCategory);
-  /** 落到哪一档（`landing.profileId`）：作者自己点过左边任何一类就不再带（换回「模型」照旧谁都不选）。 */
-  const [landingProfile, setLandingProfile] = useState<string | null>(landing?.profileId ?? null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
   /*
@@ -92,33 +70,7 @@ export function SettingsModal({ initialCategory = "model", scope = "work", landi
     };
   }, []);
 
-  /*
-    落到那一节（`landing`）：那一节要等设置读回来、那一档点开才画，所以先看一眼、没有就盯着框里的变化，画出来那一下滚过去（只滚一次），等满
-    `LANDING_WAIT_MS` 不等了。~~挂上时找一次~~：那一刻多半还没读回来，找不到就再也不找了。
-  */
-  const landingSection = landing?.section;
-  useEffect(() => {
-    if (landingSection === undefined) return;
-    const dialog = dialogRef.current;
-    if (dialog === null) return;
-    const land = (): boolean => {
-      const target = dialog.querySelector<HTMLElement>(LANDING_TARGET[landingSection]);
-      if (target === null) return false;
-      target.scrollIntoView?.({ block: "start" });
-      target.setAttribute("data-settings-landed", "");
-      return true;
-    };
-    if (land()) return;
-    const observer = new MutationObserver(() => {
-      if (land()) observer.disconnect();
-    });
-    observer.observe(dialog, { childList: true, subtree: true });
-    const giveUp = setTimeout(() => observer.disconnect(), LANDING_WAIT_MS);
-    return () => {
-      observer.disconnect();
-      clearTimeout(giveUp);
-    };
-  }, [landingSection]);
+  /* ~~落到那一节（`landing`）~~：书里「前往设置」那一支的事，搬到设置页（`SettingsPage`）。 */
 
   /*
     Esc 与 Tab。**挂在 `document` 上，不是挂在对话框上**：焦点有可能不在对话框里
@@ -184,10 +136,7 @@ export function SettingsModal({ initialCategory = "model", scope = "work", landi
                 key={category.id}
                 type="button"
                 aria-current={category.id === active ? "page" : undefined}
-                onClick={() => {
-                  setActive(category.id);
-                  setLandingProfile(null);
-                }}
+                onClick={() => setActive(category.id)}
                 className={`flex w-full items-center rounded-lg px-2.5 py-2 text-left text-[13px] transition ${
                   category.id === active
                     ? "bg-white text-[#273331] shadow-sm"
@@ -200,21 +149,17 @@ export function SettingsModal({ initialCategory = "model", scope = "work", landi
           </nav>
 
           <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
-            {active === "model" && <ModelPanel scope={scope} onLeave={onClose} initialProfileId={landingProfile} />}
+            {active === "model" && <ModelPanel scope="home" onLeave={onClose} />}
             {/*
               和上面一行同一个形状：**右边这一半由 `active` 选，左边那一列由
               `SETTINGS_CATEGORIES` 生成。** 加一类是加一行，不是改结构（design 8.7）。
             */}
             {active === "works" && <WorksRootPanel />}
             {/* ~~「协作」（`CollabPanel`：超时时间、跨章直接开新对话）~~：单 32 整类拿掉了（`panel.ts` 那一段）。 */}
+            {/* ~~「写作守则」（`WritingRulesPanel`）~~：跟着书走，书架上没有这一类（`categoriesFor("home")` 滤掉了）；书里在设置页上。 */}
             {/*
-              「写作守则」跟着书走：`categoriesFor` 在主页上已经把这一类整个滤掉了，所以这一
-              支在主页上不可能被选中——它读的是会话（`useSession`），主页上根本没有会话。
-            */}
-            {active === "rules" && <WritingRulesPanel />}
-            {/*
-              「技能」两个页面上都画（技能跟着人走）。~~清单里写作守则那一项上的「去管理」换到左边「写作守则」那一栏~~：作者 10-11
-              把写作守则从技能列表里拿掉了（在「写作守则」那一栏管），那一项和那颗按钮都不在了，这一栏也就不用分主页、书里。
+              「技能」书架上、设置页上都画（技能跟着人走）。~~清单里写作守则那一项上的「去管理」换到左边「写作守则」那一栏~~：作者 10-11
+              把写作守则从技能列表里拿掉了（在「写作守则」那一栏管），那一项和那颗按钮都不在了，这一栏也就不用分书架、书里。
             */}
             {active === "skills" && <SkillsPanel />}
             {active === "persona" && <PersonaPanel />}
