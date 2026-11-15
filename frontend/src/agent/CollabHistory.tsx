@@ -740,12 +740,11 @@ function Directory({
     onEnter(entry.threadId);
   };
 
-  const row = (entry: ThreadSummary, kicker?: string) => (
+  const row = (entry: ThreadSummary, where?: string) => (
     <IndexRow
       key={entry.threadId}
       entry={entry}
-      kicker={kicker}
-      current={isCurrent(entry)}
+      where={where}
       awaiting={awaiting.get(entry.threadId) ?? 0}
       marks={marks.get(entry.threadId) ?? []}
       when={relativeTime(entry.updatedAt, now)}
@@ -762,10 +761,11 @@ function Directory({
   const groups = groupByTime(visible, now).map((group) => (
     <section key={group.bucket} role="group" aria-label={group.bucket} data-history-group="time">
       <GroupHeader title={group.bucket} count={group.threads.length} />
-      <div className="py-1">
+      <div className="flex flex-col gap-1.5 py-1.5">
         {group.threads.map((entry) =>
           /*
-            章名那一小行是「这条对话聊过哪一章」，不是归属，所以留着；空书里开的那一条写「整本书」（2026-10-01）。
+            钉在哪（第二行右边「第1章 入司 · 8 轮」，作者 11-15；~~第一行上面一小行~~）是「这条对话聊过哪一章」，不是归属，所以留着；空书里开的那一条写「全书」
+            （2026-10-01；~~「整本书」~~，作者 11-15「「整本书」->「全书」」）。
             **认不出的那些不写**：从前它们会顶着「认不出钉在哪」，而 B9-3 之后「不属于任何章」是常态，不是认不出——那句话
             现在只会让作者以为出了错。还没落库的「当前」那一行也走这一支。
           */
@@ -777,15 +777,47 @@ function Directory({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* 抬头不随列表滚（D65，原型 D 的 `HistoryView`）：排法、「＋ 新对话」、三个筛选一直在顶上。 */}
-      <header className="shrink-0 border-b border-[#e6ddd2] px-3 pb-2.5 pt-2.5">
-        <div className="flex items-center gap-2">
-          <h2 className="text-[14px] font-semibold text-[#3f4844]">历史</h2>
+      {/*
+        抬头不随列表滚（D65，原型 D 的 `HistoryView`）。协作主页一行（作者 11-15，单子 order-tabs 5.1「「历史」标题直接删掉，上来就是标签筛选、管理、新对话在同一行。
+        管理可以挨着新对话在右边，加个 icon」）：左边三个筛选，右边「管理」（带图标）挨着「＋ 新对话」。~~「历史」标题一行 + 下面一行筛选~~。窄了筛选自己折行，右边两颗不动。
+      */}
+      <header className="shrink-0 border-b border-[#e6ddd2] px-3 pb-2 pt-2.5">
+        <div className="flex items-start gap-1.5">
+          <div role="group" aria-label="筛选" className="flex min-w-0 flex-wrap gap-1.5">
+            {FILTERS.map((item) => {
+              const count =
+                statuses === null
+                  ? null
+                  : threads.filter((entry) => inThreadFilter(item.id, statusesOf(entry.threadId))).length;
+              const pressed = active === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={pressed}
+                  disabled={statuses === null}
+                  // 再按一次当前那个就是取消。
+                  onClick={() => onFilter(pressed ? null : item.id)}
+                  className={`rounded-full border px-2.5 py-0.5 text-[12px] transition disabled:cursor-default disabled:opacity-50 ${
+                    pressed
+                      ? `border-transparent ${item.fill}`
+                      : "border-[#e3d9cc] bg-white text-[#75695f] hover:border-[#d1c2ae]"
+                  }`}
+                >
+                  {item.label}
+                  {/* 是 0 就不画数字，只留字（作者 11-14：「空对话时『待你处理 0 / 已采纳 0 / 只讨论 0』：0 时可以不显示数字」）；按钮照旧按得下。 */}
+                  {count !== null && count > 0 && (
+                    <span className={pressed ? "ml-1 opacity-80" : "ml-1 text-[#b3a89c]"}>{count}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
           {/*
             ~~这里原来有一组「按章 / 按时间」切换（`role="group" aria-label="排列方式"`）~~——B9-3 删掉，
             排法只剩按时间。守卫在 `collab-history.test.tsx`「目录只按时间排」那一条：它反过来断言这个开关不在。
           */}
-          {/* 「协作对话管理」（单 35）：全部对话（显示中 / 已归档 / 已删除）都在那里，删掉的能撤回删除。摆在「＋ 新对话」左边。 */}
+          {/* 「协作对话管理」（单 35）：全部对话（显示中 / 已归档 / 已删除）都在那里，删掉的能撤回删除。摆在「＋ 新对话」左边，带一颗图标（作者 11-15）。 */}
           {onManage !== undefined && (
             <button
               type="button"
@@ -793,8 +825,9 @@ function Directory({
               aria-label="打开协作对话管理"
               title="协作对话管理：全部对话（显示中 / 已归档 / 已删除），删掉的在这里找回"
               onClick={onManage}
-              className="ml-auto shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#75695f] transition hover:bg-[#efe7db]"
+              className="ml-auto flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[12px] text-[#75695f] transition hover:bg-[#efe7db]"
             >
+              <Glyph name="settings" className="text-[12px]" />
               管理
             </button>
           )}
@@ -802,40 +835,10 @@ function Directory({
             type="button"
             disabled={newThread.blocked}
             onClick={newThread.onNew}
-            className="ml-auto shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#8b5716] transition hover:bg-[#efe7db] disabled:cursor-default disabled:text-[#c4bab0] disabled:hover:bg-transparent"
+            className={`${onManage === undefined ? "ml-auto " : ""}shrink-0 rounded-lg px-2 py-1 text-[12px] font-medium text-[#8b5716] transition hover:bg-[#efe7db] disabled:cursor-default disabled:text-[#c4bab0] disabled:hover:bg-transparent`}
           >
             ＋ 新对话
           </button>
-        </div>
-        <div role="group" aria-label="筛选" className="mt-2 flex flex-wrap gap-1.5">
-          {FILTERS.map((item) => {
-            const count =
-              statuses === null
-                ? null
-                : threads.filter((entry) => inThreadFilter(item.id, statusesOf(entry.threadId))).length;
-            const pressed = active === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={pressed}
-                disabled={statuses === null}
-                // 再按一次当前那个就是取消。
-                onClick={() => onFilter(pressed ? null : item.id)}
-                className={`rounded-full border px-2.5 py-0.5 text-[12px] transition disabled:cursor-default disabled:opacity-50 ${
-                  pressed
-                    ? `border-transparent ${item.fill}`
-                    : "border-[#e3d9cc] bg-white text-[#75695f] hover:border-[#d1c2ae]"
-                }`}
-              >
-                {item.label}
-                {/* 是 0 就不画数字，只留字（作者 11-14：「空对话时『待你处理 0 / 已采纳 0 / 只讨论 0』：0 时可以不显示数字」）；按钮照旧按得下。 */}
-                {count !== null && count > 0 && (
-                  <span className={pressed ? "ml-1 opacity-80" : "ml-1 text-[#b3a89c]"}>{count}</span>
-                )}
-              </button>
-            );
-          })}
         </div>
         {statuses === null && (
           <p className="mt-1 text-[11px] leading-4 text-[#a0958a]">提议的状态没读回来，三个筛选暂时用不了。</p>
@@ -886,13 +889,15 @@ function GroupHeader({ title, count }: { title: string; count: number }) {
 }
 
 /**
- * 目录里的一行：（按时间时）在哪一章、作者这条对话的第一句话、「当前」、红点；一行小字「N 轮」+ 提过东西的那几轮
- * 各一颗状态图标（`RoundMarks`；~~各一个小方块~~，作者 2026-10-19 换成图标）+ 相对时间。
+ * 协作主页里的一条（作者 11-15，单子 order-tabs 5.1「每条两行：第一行第一轮问的那句（一行截短）+ 右边时间；第二行小灰字「最新：最新一轮问的那句」（截短）+
+ * 右边「钉在哪 · N 轮」」）。一张白底圆角卡（原型截图 3）。第一行时间左边照旧挂没处理的红点；第二行「钉在哪 · N 轮」左边照旧是提过东西的那几轮各一颗状态图标
+ * （`RoundMarks`，作者 2026-10-19）——这两样原型上没画，留着、截图给作者定。
+ * ~~第一句两行截短、上面一小行章名、「当前」（白底 + 描边）~~：作者 11-15「退出对话到历史列表的时候，就不应该有「当前」了」。
+ * 「最新：」那一格后端还没给（`lastMessage` 是 `undefined`）或只说过一轮（就是第一句）时不写。
  */
 function IndexRow({
   entry,
-  kicker,
-  current,
+  where,
   awaiting,
   marks,
   when,
@@ -901,8 +906,8 @@ function IndexRow({
   onDelete,
 }: {
   entry: ThreadSummary;
-  kicker?: string;
-  current: boolean;
+  /** 钉在哪（`identify`）；认不出的不写。 */
+  where?: string;
   awaiting: number;
   marks: readonly MarkState[];
   when: string | null;
@@ -916,6 +921,8 @@ function IndexRow({
   onDelete?: () => void;
 }) {
   const empty = entry.firstMessage === null;
+  const latest = entry.lastMessage !== undefined && entry.lastMessage !== null && entry.roundCount > 1 ? entry.lastMessage : null;
+  const rounds = `${entry.roundCount} 轮`;
   return (
     <div className="group relative" data-thread-row={entry.threadId}>
     <button
@@ -923,28 +930,22 @@ function IndexRow({
       onClick={onClick}
       disabled={blocked !== null}
       title={blocked ?? undefined}
-      aria-current={current ? "true" : undefined}
-      // 右边留出 × 的位置：「当前」、红点不被它压住。点不进去时淡一档、不跟着悬停变底（同「＋ 新对话」按不下去那样）。
-      className={`block w-full rounded-lg py-2 pl-2.5 pr-8 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
-        current ? "bg-white ring-1 ring-[#e6d8c2]" : "hover:bg-white/70 disabled:hover:bg-transparent"
-      }`}
+      // 右边留出 × 的位置：时间、「N 轮」不被它压住。点不进去时淡一档、不跟着悬停变边（同「＋ 新对话」按不下去那样）。
+      className="block w-full rounded-lg border border-[#e6ddd2] bg-white py-2 pl-3 pr-8 text-left transition hover:border-[#d1c2ae] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-[#e6ddd2]"
     >
-      {kicker !== undefined && <span className="mb-0.5 block truncate text-[11px] text-[#a0958a]">{kicker}</span>}
-      <span className="flex items-start gap-2">
-        <span
-          className={`line-clamp-2 min-w-0 flex-1 break-words text-[13px] leading-5 ${
-            empty ? "text-[#b3a89c]" : "text-[#3f3934]"
-          }`}
-        >
+      <span className="flex items-center gap-2">
+        <span data-thread-first="" className={`min-w-0 flex-1 truncate text-[13px] leading-5 ${empty ? "text-[#b3a89c]" : "text-[#3f3934]"}`}>
           {entry.firstMessage ?? NO_FIRST_MESSAGE}
         </span>
-        {current && <span className="mt-0.5 shrink-0 text-[11px] text-[#b07a2e]">当前</span>}
         <AwaitingBadge count={awaiting} />
+        {when !== null && <span className="shrink-0 text-[11px] text-[#a0958a]">{when}</span>}
       </span>
-      <span className="mt-1 flex items-center gap-1.5 text-[11px] text-[#a0958a]">
-        <span className="shrink-0">{entry.roundCount} 轮</span>
+      <span className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-4 text-[#a0958a]">
+        <span data-thread-latest="" className="min-w-0 flex-1 truncate">
+          {latest !== null && `最新：${latest}`}
+        </span>
         {marks.length > 0 && <RoundMarks marks={marks} />}
-        {when !== null && <span className="ml-auto shrink-0">{when}</span>}
+        <span className="shrink-0">{where === undefined || where === "" ? rounds : `${where} · ${rounds}`}</span>
       </span>
     </button>
     {onDelete !== undefined && (

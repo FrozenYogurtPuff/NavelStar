@@ -686,6 +686,11 @@ export type ThreadSummary = {
   roundCount: number;
   /** 服务端截到 200 字；没有过任何一句话时是 `null`。 */
   firstMessage: string | null;
+  /**
+   * 最新一轮作者的话（协作主页每条第二行「最新：……」，作者 11-15 单子 order-tabs 5.1）：同 `firstMessage` 截 200 字、只算显示中的轮次；一轮都没有是 `null`。
+   * 后端那一格（be-threadlast，同「协作对话管理」那个接口的 `lastMessage`）还没接上时不在——`undefined`，那一行不画。
+   */
+  lastMessage?: string | null;
 };
 
 export type ThreadList =
@@ -721,6 +726,7 @@ export function parseThreadList(body: unknown): ThreadSummary[] {
           ? row.roundCount
           : 0,
       firstMessage: readString(row, "firstMessage"),
+      ...("lastMessage" in row ? { lastMessage: readString(row, "lastMessage") } : {}),
     });
   }
   return threads;

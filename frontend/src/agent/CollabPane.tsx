@@ -106,7 +106,7 @@ export function CollabPane({
   chapterLabel: string | null;
   /** 正在说的那一条的第一句；一句都还没说是 `null`（抬头写「新对话」，同原型 D）。 */
   title: string | null;
-  /** 「‹ 历史」：进目录。 */
+  /** 「‹ 列表」（~~「‹ 历史」~~，作者 11-15 单子 order-tabs 5.1「对话页左上角「‹ 列表」切回主页」）：回到协作主页（标签页里是这个标签变回主页）。 */
   onHistory: () => void;
   /** 「＋ 新对话」：按不按得下、按了做什么（D68）。 */
   newThread: { blocked: boolean; onNew: () => void };
@@ -262,7 +262,7 @@ export function CollabPane({
             <span aria-hidden="true" className="text-[14px] leading-none">
               ‹
             </span>
-            历史
+            列表
           </button>
           <div className="min-w-0 flex-1">
             {chapterLabel !== null && <div className="truncate text-[11px] text-[#a0958a]">{chapterLabel}</div>}

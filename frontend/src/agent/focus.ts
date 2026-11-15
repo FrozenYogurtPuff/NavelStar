@@ -43,8 +43,8 @@ export type AgentFocus =
 /** 整本书那一个焦点。只有一个，所以是常量。 */
 export const WORK_FOCUS: AgentFocus = { kind: "work" };
 
-/** 焦点在屏幕上的叫法（协作抬头那一行小字、每一轮抬头、目录那一行）。 */
-export const WHOLE_BOOK = "整本书";
+/** 焦点在屏幕上的叫法（协作抬头那一行小字、每一轮抬头、协作主页那一条）。~~「整本书」~~——作者 11-15（单子 order-tabs 5.1）：「「整本书」 -> 「全书」」。 */
+export const WHOLE_BOOK = "全书";
 
 /**
  * 章删掉之后，焦点那一处写什么。
@@ -74,7 +74,7 @@ export function focusChapterId(focus: AgentFocus | null | undefined): string | n
 }
 
 /**
- * 焦点在屏幕上怎么叫：整本书就是「整本书」；章是那一章现在的名字，删掉了是「已删除的章」。
+ * 焦点在屏幕上怎么叫：整本书就是「全书」（`WHOLE_BOOK`）；章是那一章现在的名字，删掉了是「已删除的章」。
  *
  * `chapterName` 回 `null` 只表示「这一章不在书里了」（同 `VariantAWrite` 的 `lookupChapterName`）。
  */
