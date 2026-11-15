@@ -421,7 +421,7 @@ for (const swapped of [false, true]) {
     await worldRailFits(page, "世界观总览", "参考资料");
     const material = page.locator("[data-material-row]").first();
     const holder = material.locator("xpath=..");
-    await rowActionsClear(page, material, material.locator(":scope > span").nth(1), holder.locator(":scope > span[aria-hidden]").first(), holder.getByRole("button", { name: /^删除 / }), "资料");
+    await rowActionsClear(page, material, material.locator(":scope > span").nth(1), holder.locator("[data-row-actions] > *").last() /* ↗：~~那一层的直接子节点~~ 11-15 起在右边那一串（× 🔒 ↗）最后一颗 */, holder.getByRole("button", { name: /^删除 / }), "资料");
 
     await go(page, "世界观单编");
     expect(await railWidth(page)).toBe(RAIL_MIN);

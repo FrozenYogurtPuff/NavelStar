@@ -332,7 +332,7 @@ for (const [width, shot] of [
 }
 
 for (const width of [340, null, 180] as const) {
-  test(`卡片那一行悬停：↗ 和 × 并排、上下居中，和行里的字三者两两不相交（概念、关系行各一，${railLabel(width)}）`, async ({ page }) => {
+  test(`卡片那一行悬停：×、锁、↗ 并排（从左到右）、上下居中，和行里的字两两不相交（概念、关系行各一，${railLabel(width)}）`, async ({ page }) => {
     await openWorld(page);
     await setRail(page, width);
     await segment(page, "卡片").click();
@@ -355,7 +355,11 @@ for (const width of [340, null, 180] as const) {
       expect(overlaps(arrowBox, removeBox), "↗ 和 × 相交").toBe(false);
       expect(overlaps(text, arrowBox), "字和 ↗ 相交").toBe(false);
       expect(overlaps(text, removeBox), "字和 × 相交").toBe(false);
-      expect(arrowBox.x + arrowBox.width).toBeLessThanOrEqual(removeBox.x);
+      // ~~↗ 在 × 左边~~——作者 11-15「统一成× 🔒↗ 吧」：从左到右 ×、锁、↗，锁夹在中间、和字、×、↗ 都不相交。
+      const lockBox = await boxOf(holder.locator("[data-row-actions] [data-lock-target]"), "锁");
+      expect(removeBox.x + removeBox.width).toBeLessThanOrEqual(lockBox.x + 0.5);
+      expect(lockBox.x + lockBox.width).toBeLessThanOrEqual(arrowBox.x + 0.5);
+      expect(overlaps(text, lockBox), "字和锁相交").toBe(false);
       expect(Math.abs(centerY(arrowBox) - centerY(removeBox))).toBeLessThanOrEqual(1);
       expect(Math.abs(centerY(removeBox) - centerY(rowBox))).toBeLessThanOrEqual(1);
       if (id === "k4" && width === null) {
