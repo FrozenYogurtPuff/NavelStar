@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DEFAULT_APPEARANCE, defaultSwappedRightWidth, getAppearance, reloadAppearanceStore, setAppearance } from "../appearance";
+import { DEFAULT_APPEARANCE, getAppearance, groupWidth, reloadAppearanceStore, setAppearance } from "../appearance";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { VariantA } from "./VariantA";
@@ -129,11 +129,12 @@ describe("两组中间那颗互换按钮", () => {
     takesTheRest(group("left"));
   });
 
-  it("两组都是页面：右组定宽、是右组放页面那一个宽（~~换过时正文那一格的宽~~ 同一个数 `rightWidthSwapped`，缺省窗口一半）；正文最窄 520，放不进协作那 400", () => {
+  it("两组都是页面：右组定宽、是右组放页面那一个宽（~~换过时正文那一格的宽~~ 同一个数 `rightWidthSwapped`），没拖过两组平分（~~缺省窗口一半~~：左组只剩 412、正文糊了）；正文最窄 520，放不进协作那 400", () => {
     mount();
     twoPages();
-    isFixed(group("right"), defaultSwappedRightWidth(1600));
-    expect(defaultSwappedRightWidth(1600)).toBe(800);
+    // 1600 − 68（图标栏）− 240（列表栏）= 1292，一人一半。
+    expect(groupWidth(DEFAULT_APPEARANCE, "page", 1600)).toBe(646);
+    isFixed(group("right"), 646);
     takesTheRest(group("left"));
   });
 
@@ -236,9 +237,9 @@ describe("两组中间那颗互换按钮", () => {
     fireEvent.pointerDown(separator(), { button: 0, clientX: 500, pointerId: 1 });
     fireEvent.pointerMove(separator(), { clientX: 470, pointerId: 1 });
     fireEvent.pointerUp(separator(), { pointerId: 1 });
-    expect(getAppearance().rightWidthSwapped).toBe(800 + 30);
+    expect(getAppearance().rightWidthSwapped).toBe(646 + 30);
     expect(getAppearance().rightWidth).toBe(DEFAULT_APPEARANCE.rightWidth);
-    isFixed(group("right"), 830);
+    isFixed(group("right"), 676);
     undo();
   });
 

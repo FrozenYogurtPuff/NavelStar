@@ -9,6 +9,7 @@ import {
 import {
   effectiveRightWidth,
   fitWidths,
+  groupWidth,
   getAppearance,
   railWidth,
   rightMaxWidth,
@@ -151,7 +152,9 @@ function useWidthDrag(side: "left" | "right", { floor, threshold = 0, group }: {
   const widthNow = () =>
     side === "left"
       ? railWidth(getAppearance().leftWidth, floor)
-      : effectiveRightWidth({ ...getAppearance(), panesSwapped: pageWidth() }, window.innerWidth);
+      : group !== undefined
+        ? groupWidth(getAppearance(), group.width, window.innerWidth)
+        : effectiveRightWidth(getAppearance(), window.innerWidth);
 
   /*
     只写拖的那一边（`fitWidths` 夹过）。~~两边一起写~~：从前拖左栏可能把右栏一起推窄（「正文那 520px」要两边一起让），推完的数也存下来；

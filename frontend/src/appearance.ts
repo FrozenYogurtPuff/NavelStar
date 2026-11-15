@@ -575,8 +575,8 @@ export function usePageOnRight(): boolean {
 export function useGroupWidth(width: "collab" | "page", windowWidth: number): number {
   return useSyncExternalStore(
     subscribe,
-    () => effectiveRightWidth({ ...getAppearance(), panesSwapped: width === "page" }, windowWidth),
-    () => effectiveRightWidth({ ...DEFAULT_APPEARANCE, panesSwapped: width === "page" }, windowWidth),
+    () => groupWidth(getAppearance(), width, windowWidth),
+    () => groupWidth(DEFAULT_APPEARANCE, width, windowWidth),
   );
 }
 
@@ -715,6 +715,24 @@ export function storedRightWidth(
 ): number {
   if (!appearance.panesSwapped) return appearance.rightWidth;
   return appearance.rightWidthSwapped ?? defaultSwappedRightWidth(windowWidth);
+}
+
+/**
+ * 标签页布局里定宽那一组此刻画多宽（谁定宽见 `tabs/tabModel.ts` 的 `fixedGroup`）：`"collab"` 是协作那一格的宽（`rightWidth`，同原来协作栏）；`"page"` 是两组都是
+ * 页面时右组那一页的宽（`rightWidthSwapped`），**没拖过是两组平分**剩下那一块（窗口 − 图标栏 − 列表栏，一人一半）——~~窗口一半~~（原来「换过位置」时右边那一格
+ * 的缺省）：两组都放正文时左组只剩 1440 − 308 − 720 = 412，窄过 520 就糊了（TABS-1 截图 7）。按这一刻的窗口夹（`fitWidths`）。两组中间那条线拖的也是这一个
+ * （`variants/ResizeHandle.tsx` 的 `group`）。
+ */
+export function groupWidth(
+  appearance: Pick<Appearance, "leftWidth" | "rightWidth" | "rightWidthSwapped">,
+  width: "collab" | "page",
+  windowWidth: number,
+): number {
+  const stored =
+    width === "collab"
+      ? appearance.rightWidth
+      : (appearance.rightWidthSwapped ?? Math.round((windowWidth - ICON_RAIL_WIDTH - railWidth(appearance.leftWidth)) / 2));
+  return fitWidths(appearance.leftWidth, stored, windowWidth).right;
 }
 
 /**
