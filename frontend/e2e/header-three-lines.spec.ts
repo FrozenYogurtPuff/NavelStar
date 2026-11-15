@@ -1,3 +1,6 @@
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { railItem } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
@@ -27,6 +30,8 @@ const test = base.extend<{ world: World }>({
 test.use({ viewport: { width: 1440, height: 900 } });
 
 const KEY = "navelstar.appearance.v1";
+const SHOTS = resolve(dirname(fileURLToPath(import.meta.url)), "../../.tmp/header-three-lines");
+mkdirSync(SHOTS, { recursive: true });
 const nodesLine = (page: Page): Locator => page.locator("[data-chapter-plan-more]");
 const timeLine = (page: Page): Locator => page.getByRole("button", { name: /^当前故事时间：/ });
 const overviewLine = (page: Page): Locator => page.locator("[data-chapter-overview-open]");
@@ -102,23 +107,43 @@ test("第 6 章只有一个节点：点那一行先出下拉、不直接跳；�
   await expect(railItem(page, "故事线")).toHaveAttribute("aria-current", "page");
 });
 
-test("时间点改过（本轮）：「本轮」和「重置为默认时点」在那一行（重置在前面），三颗箭头照旧在同一条竖线上", async ({ page }) => {
-  await page.goto("/");
-  await openChapter(page, "入司");
-  await timeLine(page).click();
-  await timeDialog(page).getByRole("button", { name: /改用别的时间点/ }).click();
-  await page.getByRole("dialog", { name: "本轮改用哪个时间点" }).getByRole("button", { name: "选择 名册被点", exact: true }).click();
-  await expect(timeLine(page)).toContainText("本轮");
-  const reset = page.getByRole("button", { name: "重置为默认时点", exact: true });
-  await expect(reset).toBeVisible();
-  const [resetBox, timeBox] = [await reset.boundingBox(), await timeLine(page).boundingBox()];
-  if (resetBox === null || timeBox === null) throw new Error("量不到");
-  expect(resetBox.x + resetBox.width).toBeLessThanOrEqual(timeBox.x + 0.5);
-  const rights = await Promise.all([nodesLine(page), timeLine(page), overviewLine(page)].map(chevronRight));
-  expect(Math.max(...rights) - Math.min(...rights), `三颗箭头右边 x：${rights.join(" / ")}`).toBeLessThanOrEqual(0.5);
-  await reset.click();
-  await expect(timeLine(page)).not.toContainText("本轮");
-});
+/*
+  时间点改过（本轮）：「本轮」在那一行；「重置为默认时点」↺ ~~在那一行前面~~（HEADER3）→ 作者 11-16（exp EXP-BATCH34）：跟在那一行最后、⌄ 右边隔约 8px，**不参与对齐**——
+  有 / 没有 ↺ 两种情况三颗箭头右边一像素不差；它伸进抬头右边的留白里，1440 / 1280 都没被裁、没压着东西。
+*/
+for (const [width, height] of [
+  [1440, 900],
+  [1280, 800],
+] as const) {
+  test(`时间点改过（本轮，${width}）：↺ 跟在那一行最后、⌄ 右边约 8px，不参与对齐（有 / 没有 ↺ 三颗箭头右边一样）；没被裁`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await openChapter(page, "入司");
+    const lines = () => [nodesLine(page), timeLine(page), overviewLine(page)];
+    const before = await Promise.all(lines().map(chevronRight));
+    await timeLine(page).click();
+    await timeDialog(page).getByRole("button", { name: /改用别的时间点/ }).click();
+    await page.getByRole("dialog", { name: "本轮改用哪个时间点" }).getByRole("button", { name: "选择 名册被点", exact: true }).click();
+    await expect(timeLine(page)).toContainText("本轮");
+    const reset = page.getByRole("button", { name: "重置为默认时点", exact: true });
+    await expect(reset).toBeVisible();
+    const after = await Promise.all(lines().map(chevronRight));
+    expect(after, "有 ↺ 以后三颗箭头挪了").toEqual(before);
+    expect(Math.max(...after) - Math.min(...after), `三颗箭头右边 x：${after.join(" / ")}`).toBeLessThanOrEqual(0.5);
+    const resetBox = await reset.boundingBox();
+    if (resetBox === null) throw new Error("量不到");
+    const gap = resetBox.x - after[1];
+    expect(gap, `⌄ 到 ↺ 的距离 ${gap}`).toBeGreaterThanOrEqual(6);
+    expect(gap).toBeLessThanOrEqual(10);
+    // 没被裁、没被盖：↺ 正中那一点上就是它自己。
+    const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("[data-time-reset]") !== null, [resetBox.x + resetBox.width / 2, resetBox.y + resetBox.height / 2]);
+    expect(hit, "↺ 被裁 / 被盖了").toBe(true);
+    await page.mouse.move(2, 2);
+    await page.screenshot({ path: `${SHOTS}/时间点改过-${width}.png`, animations: "disabled" });
+    await reset.click();
+    await expect(timeLine(page)).not.toContainText("本轮");
+  });
+}
 
 test("整个正文页找不到「自动保存」；换过位置也一样，三行照旧在", async ({ page }) => {
   await page.goto("/");
@@ -132,4 +157,28 @@ test("整个正文页找不到「自动保存」；换过位置也一样，三�
   await expect(timeLine(page)).toBeVisible();
   await expect(overviewLine(page)).toBeVisible();
   await expect(page.getByText("自动保存")).toHaveCount(0);
+});
+
+test("换位置那种排法：时间点改过时 ↺ 跟在那一样后面占位，不压着旁边的「本章总览」、没被裁", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate((key) => window.localStorage.setItem(key, JSON.stringify({ panesSwapped: true })), KEY);
+  await page.reload();
+  await openChapter(page, "入司");
+  await timeLine(page).click();
+  await timeDialog(page).getByRole("button", { name: /改用别的时间点/ }).click();
+  await page.getByRole("dialog", { name: "本轮改用哪个时间点" }).getByRole("button", { name: "选择 名册被点", exact: true }).click();
+  const reset = page.getByRole("button", { name: "重置为默认时点", exact: true });
+  await expect(reset).toBeVisible();
+  const [resetBox, overviewBox] = [await reset.boundingBox(), await overviewLine(page).boundingBox()];
+  if (resetBox === null || overviewBox === null) throw new Error("量不到");
+  const apart =
+    resetBox.x + resetBox.width <= overviewBox.x + 0.5 ||
+    overviewBox.x + overviewBox.width <= resetBox.x + 0.5 ||
+    resetBox.y + resetBox.height <= overviewBox.y + 0.5 ||
+    overviewBox.y + overviewBox.height <= resetBox.y + 0.5;
+  expect(apart, "↺ 压在「本章总览」上").toBe(true);
+  const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("[data-time-reset]") !== null, [resetBox.x + resetBox.width / 2, resetBox.y + resetBox.height / 2]);
+  expect(hit, "↺ 被裁 / 被盖了").toBe(true);
+  await page.mouse.move(2, 2);
+  await page.screenshot({ path: `${SHOTS}/时间点改过-换位置.png`, animations: "disabled" });
 });
