@@ -6947,7 +6947,10 @@ describe("章节抬头 · 这一章对应的故事线节点", () => {
 
     fireEvent.click(more);
     const list = screen.getByRole("dialog", { name: "这一章对应的故事线节点" });
-    expect(within(list).getAllByRole("button").map((one) => one.textContent)).toEqual(["主线 · 1 沈砚入巡夜司", "北衙旧案 · 2 核心诡计 · 青绫辨伪"]);
+    // 认读屏名（↗ 那一枚 `aria-hidden`，在字里、不在名字里）。
+    expect(within(list).getAllByRole("button").map((one) => one.getAttribute("data-chapter-plan-node"))).toEqual(["n1", "n8"]);
+    expect(within(list).getByRole("button", { name: "主线 · 1 沈砚入巡夜司" })).toBeInTheDocument();
+    expect(within(list).getByRole("button", { name: "北衙旧案 · 2 核心诡计 · 青绫辨伪" })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "这一章对应的故事线节点" })).toBeNull();
   });

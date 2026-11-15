@@ -69,7 +69,8 @@ test("第 1 章：主线 · 1 沈砚入巡夜司 +「等 2 个」→ 列全部 �
 
   await more.click();
   const list = page.getByRole("dialog", { name: "这一章对应的故事线节点" });
-  await expect(list.getByRole("button")).toHaveText(["主线 · 1 沈砚入巡夜司", "北衙旧案 · 2 核心诡计 · 青绫辨伪"]);
+  // 字后面跟着一枚 ↗（`aria-hidden`），按开头认。
+  await expect(list.getByRole("button")).toHaveText([/^主线 · 1 沈砚入巡夜司/, /^北衙旧案 · 2 核心诡计 · 青绫辨伪/]);
   await shoot(page, "2-等2个点开.png");
 
   await list.getByRole("button", { name: "北衙旧案 · 2 核心诡计 · 青绫辨伪", exact: true }).click();
