@@ -153,6 +153,8 @@ function TabBar({ side }: { side: GroupSide }) {
     const list = listRef.current;
     const chip = list?.querySelector<HTMLElement>(`[data-tab-id="${group.active ?? ""}"]`);
     if (list === null || list === undefined || chip === null || chip === undefined) return;
+    // 没开多（不横滚）就不量：量了也不用滚，还会混进别处数「量过谁」的探针里（`volumes.test`「点一章，右边滚到那一章那一格」认的是第一个量过的那一行）。
+    if (list.scrollWidth <= list.clientWidth) return;
     const box = chip.getBoundingClientRect();
     const frame = list.getBoundingClientRect();
     if (box.left < frame.left) list.scrollLeft -= frame.left - box.left;

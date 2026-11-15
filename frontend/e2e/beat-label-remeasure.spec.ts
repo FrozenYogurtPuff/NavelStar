@@ -141,33 +141,26 @@ test("拖左栏、拖右栏：松手之后标签回到段首上方原来的距�
 });
 
 /**
- * 协作栏和正文那一列换位置（2026-10-01，`variants/paneSwap.ts`）：正文那一列从中间那一大块换到右边那一格（换过时那一个宽），整章重新折行，
- * 标签要跟着重量；换回来再量一次。走的是真鼠标点分界线正中那颗交换按钮，不是改设置。
+ * ~~协作栏和正文那一列换位置（2026-10-01，`variants/paneSwap.ts`）：正文那一列从中间那一大块换到右边那一格（换过时那一个宽），整章重新折行，
+ * 标签要跟着重量；换回来再量一次。~~ 作者 11-15 批的标签页（单子 order-tabs 第 2 节）：左右互换是两组整组对换，正文那一页跟着它那一组挪到右组、
+ * 整页重挂（宽度跟着内容走，协作那一格还是那么窄，正文那一页占剩下的），标签要在新挂上的那一页上量对；换回来再量一次。走真鼠标点分隔线顶上那颗
+ * 常驻的互换按钮（~~指到线上才出~~），不是改设置。
  */
-test("协作栏和正文那一列换位置：正文换到右边那一格、再换回来，标签都回到段首上方", async ({ page }) => {
+test("左右两组互换：正文那一页挪到右组、再换回来，标签都回到段首上方", async ({ page }) => {
   const beats = await beatsOf(CHAPTER);
   await openChapter(page);
   await aligned(page, beats).toBeLessThanOrEqual(0.5);
-  const column = page.locator("main").filter({ has: page.getByRole("textbox", { name: "章节正文" }) });
-  const wide = (await column.boundingBox())!.width;
+  const swap = page.getByRole("button", { name: "左右两栏互换", exact: true });
+  const editorIn = (side: "left" | "right") => page.locator(`[data-tab-group="${side}"]`).getByRole("textbox", { name: "章节正文" });
 
-  const swap = async (label: string) => {
-    const line = (await page.getByRole("separator", { name: "调整右侧栏宽度" }).boundingBox())!;
-    await page.mouse.move(line.x + line.width / 2, line.y + line.height / 4);
-    await page.mouse.move(line.x + line.width / 2, line.y + line.height / 2, { steps: 4 });
-    const button = page.getByRole("button", { name: label });
-    await expect(button).toHaveCSS("opacity", "1");
-    await button.click();
-    await page.mouse.move(700, 450);
-  };
-
-  await swap("把协作栏换到中间");
-  // 换过去右边那一格是换过时那一个宽（还没拖过：窗口一半，1440 宽时 720）。
-  await expect.poll(async () => Math.round((await column.boundingBox())!.width)).toBe(720);
+  await swap.click();
+  await page.mouse.move(700, 450);
+  await expect(editorIn("right")).toBeVisible();
   await aligned(page, beats).toBeLessThanOrEqual(0.5);
 
-  await swap("把协作栏换回右边");
-  await expect.poll(async () => (await column.boundingBox())!.width).toBe(wide);
+  await swap.click();
+  await page.mouse.move(700, 450);
+  await expect(editorIn("left")).toBeVisible();
   await aligned(page, beats).toBeLessThanOrEqual(0.5);
 });
 

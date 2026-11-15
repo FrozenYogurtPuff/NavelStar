@@ -3282,8 +3282,15 @@ describe("抬头那颗是「+ 新增卷」", () => {
     // 容器、量的是哪一行**。不用 `scrolledRow`：它取「第一个量过、又不是容器的元素」，而这一页
     // 上正文那边也在量东西（节拍的矩形），第一个未必是树上那一行。所以正着问：写的只有树，
     // 刚建的那一行在被量过的里面。
-    expect(probe.written).toHaveLength(1);
-    const tree = probe.written[0] as HTMLElement;
+    /*
+      ~~`probe.written` 只有一个~~：作者 11-15 批的标签页起建出来的那一章开在一个新标签里（单子第 1 节「要换页面的点击默认开新标签」），新标签那棵树接着
+      滚过去（`TabsProvider` 的 `inheritMemory` 把「刚建了一章」挪给它）；原来那个标签的树在同一下里先滚了一下就卸了。问的还是同一件事：写的**只有树**
+      （每一个都是树那一层），屏幕上那棵树（最后写的那个、还挂着）量的是刚建的那一行。
+    */
+    expect(probe.written.length).toBeGreaterThanOrEqual(1);
+    for (const one of probe.written) expect((one as HTMLElement).dataset.pageScroll).toBe("write:tree");
+    const tree = probe.written.at(-1) as HTMLElement;
+    expect(tree.isConnected).toBe(true);
     const row = within(tree).getByText("雨夜").closest("[data-tree-row]");
     if (row === null) throw new Error("雨夜那一行不在树上");
     expect(probe.measured).toContain(row);

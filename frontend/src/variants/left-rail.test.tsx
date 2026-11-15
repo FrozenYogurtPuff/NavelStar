@@ -50,7 +50,8 @@ function world(mode: "总览" | "单编") {
     return;
   }
   fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
-  fireEvent.click(screen.getByRole("button", { name: "展开参考资料正文全屏编辑" }));
+  // 参考资料那个标签记着单编开没开（作者 11-15 批的标签页「每个标签记着自己的样子：展开 / 收起」）：上一回开着，回来还开着，不用再点。
+  if (screen.queryByRole("region", { name: "参考资料正文文档" }) === null) fireEvent.click(screen.getByRole("button", { name: "展开参考资料正文全屏编辑" }));
   expect(screen.getByRole("region", { name: "参考资料正文文档" })).toBeInTheDocument();
 }
 const rail = () => {

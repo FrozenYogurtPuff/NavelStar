@@ -117,7 +117,7 @@ test("图标栏左下：历史 / 浮窗 / 设置 / 更多，从上到下；历�
   await expect(current).toHaveCount(1);
 });
 
-test("第 2 节那个例子：正文第 3 章滚到中间 → 本章历史 → 单项 · 第 3 章（亮「历史」）→ 点「正文」回到第 3 章原来的位置 → 点「历史 · 青绫纸」那个标签还是第 3 章、点开的那一格还开着", async ({
+test("第 2 节那个例子：正文第 3 章滚到中间 → 本章历史 → 单项 · 第 3 章（亮「历史」）→ 点「正文」回到第 3 章原来的位置 → 点「历史 · 3 青绫纸」那个标签还是第 3 章、点开的那一格还开着", async ({
   page,
   world,
 }) => {
@@ -158,10 +158,10 @@ test("第 2 节那个例子：正文第 3 章滚到中间 → 本章历史 → �
   await shoot(page, "example-3-回到正文原来的位置.png");
 
   /*
-    ~~再点图标栏「历史」~~：作者 11-15 批的标签页（单子 order-tabs 第 1 节）起「本章历史」开的是「历史 · 青绫纸」那一个标签，图标栏「历史」开的是
-    「历史 · 全书」那一份（整书视图每种一份），点开的那一格记在「历史 · 青绫纸」那个标签里——从那个标签回去。
+    ~~再点图标栏「历史」~~：作者 11-15 批的标签页（单子 order-tabs 第 1 节）起「本章历史」开的是「历史 · 3 青绫纸」那一个标签，图标栏「历史」开的是
+    「历史 · 全书」那一份（整书视图每种一份），点开的那一格记在「历史 · 3 青绫纸」那个标签里——从那个标签回去。
   */
-  await page.getByRole("tab", { name: "历史 · 青绫纸", exact: true }).click();
+  await page.getByRole("tab", { name: "历史 · 3 青绫纸", exact: true }).click();
   await expect(railItem(page, "历史")).toHaveAttribute("aria-current", "page");
   await expect(historyTab(page, "单项")).toHaveAttribute("aria-selected", "true");
   await expect(itemRow(page, "chapter:c3")).toHaveAttribute("aria-selected", "true");
