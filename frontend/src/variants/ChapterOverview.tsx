@@ -76,7 +76,7 @@ export function ChapterOverview({ chapterId, text, onClose }: { chapterId: strin
           </button>
         </div>
 
-        <div data-overview-tiles="" className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(132px,1fr))] gap-2.5">
+        <div data-overview-tiles="" className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(104px,1fr))] gap-2">
           <Tile
             big={
               <>
@@ -180,9 +180,10 @@ export function ChapterOverview({ chapterId, text, onClose }: { chapterId: strin
   );
 }
 
+/** 一块数字：1440 宽时五块一行（中间那一栏约 650px），窄了自己折行；底下那行小字放不下就折成两行，不截。 */
 function Tile({ big, small }: { big: ReactNode; small: string }) {
   return (
-    <div data-overview-tile="" className="min-w-0 rounded-xl bg-[#faf8f4] px-3.5 py-3 ring-1 ring-[#eee6dd]">
+    <div data-overview-tile="" className="min-w-0 rounded-xl bg-[#faf8f4] px-3 py-3 ring-1 ring-[#eee6dd]">
       <div className="truncate font-serif text-[22px] font-semibold leading-8 text-[#2b3432]">{big}</div>
       <div className="mt-0.5 text-[12px] text-[#978c82]">{small}</div>
     </div>
