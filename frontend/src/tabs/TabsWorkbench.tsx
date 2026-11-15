@@ -93,7 +93,7 @@ function TabGroupView({ side, style, renderPage }: { side: GroupSide; style: CSS
       // 点 / 打字落在这一组：先变成刚操作的那一组（捕获阶段，点击本身照旧走会话那一套，见 `TabsProvider` 头上「另一组照样画」）。
       onPointerDownCapture={() => api.focus(side)}
       onFocusCapture={() => api.focus(side)}
-      className={`relative flex min-h-0 min-w-0 flex-col bg-[#fffdf9] ${side === "right" ? "border-l border-[#e4ddd5]" : ""}`}
+      className="relative flex min-h-0 min-w-0 flex-col bg-[#fffdf9]"
     >
       <TabBar side={side} />
       <div className="relative flex min-h-0 min-w-0 flex-1">
@@ -375,7 +375,8 @@ function MinimizedStrip({ side, style }: { side: GroupSide; style: CSSProperties
 function GroupDivider() {
   const api = useTabs();
   return (
-    <div data-group-divider="" className="relative w-0 shrink-0">
+    // 分界那一根线画在这里（1px，不算进哪一组）：右组照旧是 `rightWidth` 那么宽，里面那一页（协作）一像素不少。
+    <div data-group-divider="" className="relative w-px shrink-0 bg-[#e4ddd5]">
       <div className="absolute inset-y-0 -left-1 z-20 w-[9px]">
         <ResizeHandle side="right" fill />
       </div>

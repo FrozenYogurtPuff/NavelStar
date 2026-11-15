@@ -139,7 +139,8 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     const stored = load(storageKey, (place) => placeExists(work, place));
     if (stored !== null) return stored;
     // 没存过：新书默认（左组正文、右组协作）。原来「协作栏换到中间」（`panesSwapped`）的那一份照它摆成两组对换，那个开关从此不用了。
-    const fresh = defaultTabs(session.chapterId);
+    const first = placeOfNav(session, null);
+    const fresh = defaultTabs(first.kind === "history" || first.kind === "settings" ? session.chapterId : first);
     return { tabs: getAppearance().panesSwapped ? swapGroups(fresh) : fresh, nav: {}, sidebarCollapsed: false };
   });
   const [state, setState] = useState<TabsState>(initial.tabs);

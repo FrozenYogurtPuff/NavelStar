@@ -179,10 +179,14 @@ export function swapGroups(state: TabsState): TabsState {
   return { ...state, left: state.right, right: state.left, focus: otherSide(state.focus) };
 }
 
-/** 新打开一本书（单子第 1 节）：左组一个正文（上次那章，没有就第一章），右组一个协作。 */
-export function defaultTabs(chapterId: string | null): TabsState {
+/**
+ * 新打开一本书（单子第 1 节）：左组一个正文（上次那章，没有就第一章），右组一个协作。`first` 给的是开书那一刻会话停在的地方（平常就是正文那一章；
+ * 单挂某一页的测试从故事计划 / 世界观开书，左组就是那一页）。
+ */
+export function defaultTabs(first: string | null | TabPlace): TabsState {
+  const place: TabPlace = typeof first === "object" && first !== null ? first : { kind: "write", target: first };
   return {
-    left: { tabs: [{ id: "t0", kind: "write", target: chapterId }], active: "t0", minimized: false },
+    left: { tabs: [{ id: "t0", ...place }], active: "t0", minimized: false },
     right: { tabs: [{ id: "t1", kind: "collab", target: null }], active: "t1", minimized: false },
     focus: "left",
     seq: 2,
