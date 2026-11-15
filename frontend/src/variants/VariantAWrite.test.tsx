@@ -6417,6 +6417,13 @@ describe("底栏引用条：印的就是这一轮送出去的那一段", () => {
     fireEvent.click(
       within(quoteBar() as HTMLElement).getByRole("button", { name: `“${text.slice(from, to)}”` }),
     );
+    /*
+      ~~回来时一个都没选（`rangeCount` 是 0）~~：作者 11-15 批的标签页（单子 order-tabs 第 1 节「正文里光标的位置……切走再切回来原样」）起正文标签
+      记着自己最后那一下光标 / 选区（`write:caret`），回来时摆回去——回来以后**有**选区。问的还是同一件事：摆回来的是作者**最后**那一下（点完引用条
+      又另选的两个字），不是早先那一下引用条再做一遍。
+    */
+    const later = text.indexOf("浆色");
+    selectInManuscript(later, later + 2);
 
     goToSurface("故事计划");
     goToSurface("创作");
@@ -6424,7 +6431,7 @@ describe("底栏引用条：印的就是这一轮送出去的那一段", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    expect(window.getSelection()?.rangeCount ?? 0).toBe(0);
+    expect(window.getSelection()?.toString()).toBe(text.slice(later, later + 2));
   });
 
   it("发出去之后引用条还在，印的还是那一段", async () => {

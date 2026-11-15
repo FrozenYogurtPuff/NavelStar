@@ -64,6 +64,32 @@ export function navForPlace(base: NavPoint, place: TabPlace): NavPoint {
   }
 }
 
+const PLAN_FIELDS = ["surface", "page", "planPane", "lineId", "nodeId", "planFocusId", "timelineNodeOverride"] as const;
+/**
+ * 每一种页自己的那几格：切到一个标签时只摆回这几格（`navOnSwitch`）。别的几格是别的页的样子（例：故事线上选中的节点、设定卡那一边的时间），归开着那一页的
+ * 标签管，不跟着这个标签回到它上一次看到的那一份——不然切回正文，故事线上刚选的那个节点就被正文标签的旧快照盖回去（`float-context.test`「回创作页，它走」）。
+ */
+const OWN_FIELDS: Record<TabKind, readonly (keyof NavPoint)[]> = {
+  write: ["surface", "page", "chapterId", "paragraph", "beatId", "manuscript"],
+  tree: PLAN_FIELDS,
+  volumes: PLAN_FIELDS,
+  timeline: PLAN_FIELDS,
+  chronology: PLAN_FIELDS,
+  setting: ["surface", "page", "worldPane", "settingView", "conceptId", "relationId", "cardCategoryId", "worldTimeOverride"],
+  material: ["surface", "page", "worldPane", "materialId"],
+  // 历史、设置不换 `surface`（会话里那一格是「进来之前那一页」，见 `session.tsx` 的 `setPage`）。
+  history: ["page"],
+  settings: ["page", "settingsCategory"],
+  collab: [],
+};
+
+/** 切到一个标签：会话此刻那一份（`now`），换上这个标签记着的那一份（`held`）里属于它这一种页的那几格（`OWN_FIELDS`）。 */
+export function navOnSwitch(now: NavPoint, held: NavPoint, kind: TabKind): NavPoint {
+  const next: Record<string, unknown> = { ...now, manuscript: null };
+  for (const field of OWN_FIELDS[kind]) next[field] = held[field];
+  return next as NavPoint;
+}
+
 /** 标签上那颗图标：同图标栏那一颗（协作是「智能体 · 协作」那一颗）。 */
 export const TAB_GLYPH: Record<TabKind, string> = {
   write: "railWrite",

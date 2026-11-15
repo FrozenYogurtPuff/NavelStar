@@ -1,4 +1,4 @@
-import { useInTabs } from "./tabs/inTabs";
+import { useInTabs, useTabSide } from "./tabs/inTabs";
 import { useSyncExternalStore } from "react";
 import { DIFF_VIEWS, type DiffView } from "./diff";
 
@@ -555,6 +555,29 @@ export function usePanesSwapped(): boolean {
   );
   // 标签页布局里不换位置（作者 11-15 批，单子 order-tabs 第 2 节：左右互换是两组标签页整组对换，`paneSwap.ts` 那一套退休）。
   return useInTabs() ? false : swapped;
+}
+
+/**
+ * 这一页贴着窗口右边、而且多半是窄的那一格：没有标签页那一层时是「换过位置」（正文 / 计划 / 世界观排到右边那一格），标签页布局里是「在右组」。
+ * 只管**方向和折行**（往右长的弹层改往左长、抬头那几样折到下一行），不管排法——排法那一套（`swapRowStyle` 那几样）标签页里不用，读 `usePanesSwapped`。
+ */
+export function usePageOnRight(): boolean {
+  const swapped = usePanesSwapped();
+  const side = useTabSide();
+  return swapped || side === "right";
+}
+
+/**
+ * 只订阅定宽那一组的宽（标签页布局，`tabs/TabsWorkbench.tsx` 的 `TabGroups`；谁定宽见 `tabs/tabModel.ts` 的 `fixedGroup`）：`"collab"` 是协作那一格的宽
+ * （`rightWidth`），`"page"` 是右组放页面时的宽（`rightWidthSwapped`，缺省窗口一半）。算法同 `effectiveRightWidth`（按窗口夹）。理由同 `usePanesSwapped`：
+ * 拖故事线那几条线、改别的外观时不跟着重画；拖两组中间那条线时只有这一个数变，两组的页面另有 `memo` 挡着（`TabBody`）。
+ */
+export function useGroupWidth(width: "collab" | "page", windowWidth: number): number {
+  return useSyncExternalStore(
+    subscribe,
+    () => effectiveRightWidth({ ...getAppearance(), panesSwapped: width === "page" }, windowWidth),
+    () => effectiveRightWidth({ ...DEFAULT_APPEARANCE, panesSwapped: width === "page" }, windowWidth),
+  );
 }
 
 /**

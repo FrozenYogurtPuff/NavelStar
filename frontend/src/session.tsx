@@ -905,8 +905,11 @@ export type Session = {
   setPage: (page: Page) => void;
   /** 此刻在哪：一份导航快照（标签页每个标签存一份，作者 11-15 批，单子 order-tabs；卡上 ↗ 记「回到哪」也是它）。 */
   captureNav: (options?: { scroll?: boolean }) => NavPoint;
-  /** 照一份导航快照把那几格原样摆回去（切标签、↗ 回去）。 */
-  applyNav: (point: NavPoint) => void;
+  /**
+   * 照一份导航快照把那几格原样摆回去（切标签、↗ 回去）。`tab`：是切标签——设置页只换回那一页、不再发一次落点（那一页落在哪一类记在标签自己的记忆里，
+   * 发了的话每切回来一次就落回快照里那一类）。
+   */
+  applyNav: (point: NavPoint, options?: { tab?: boolean }) => void;
   /** 图标栏点一页回去：同 `setPage`，回创作页时正文滚回离开时的位置（还是那一章的话；作者 11-15「九页各记各的状态」）。 */
   resumePage: (page: Page) => void;
   setChapterId: (id: string) => void;
@@ -7685,7 +7688,7 @@ function SessionState({
    * 照一份导航快照（`captureNav`）把那几格原样摆回去：先把压着的字发出去，再落格子、换章，最后换页；正文那一格滚回快照里的位置（`manuscriptRestore`，
    * 正文挂上来那一刻吃）。~~只是 ↗ 回去那一条（`goBack`）~~——标签页切换也走这里（作者 11-15，单子 order-tabs）。
    */
-  const applyNav = (back: ReturnPoint) => {
+  const applyNav = (back: ReturnPoint, options?: { tab?: boolean }) => {
     queue.flush();
     // ~~`setSettingsCategory(back.settingsCategory)`~~：设置是一页，回到哪一页在最后（`back.page`）。
     setPlanPane(back.planPane);
@@ -7711,7 +7714,12 @@ function SessionState({
     setSurface(back.surface);
     // 按 ↗ 那一刻在「历史」「设置」页上：回到那一页（`setSurface` 收掉了，这里摆回来；同一次批里排在它后面）。
     if (back.page === "history") setDetour("history");
-    if (back.page === "settings") setSettingsCategory(back.settingsCategory ?? "model");
+    // 切标签（`options.tab`）只换回设置页：落点（`settingsRequest`）一发，那一页认新号、落回快照里那一类，作者在这个标签里点过的那一类就没了
+    // （e2e history-settings-pages「九页之间来回切」）。↗ 回去照旧落一次。
+    if (back.page === "settings") {
+      if (options?.tab === true) setDetour("settings");
+      else setSettingsCategory(back.settingsCategory ?? "model");
+    }
   };
 
   /**

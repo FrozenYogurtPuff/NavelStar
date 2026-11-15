@@ -13,6 +13,7 @@ import {
   focusedTab,
   focusSide,
   findPlace,
+  findTab,
   minimizeGroup,
   openPlace,
   openSideFor,
@@ -27,8 +28,9 @@ import {
   type Tab,
   type TabPlace,
   type TabsState,
+  TABS_STORAGE_PREFIX,
 } from "./tabModel";
-import { navForPlace, placeExists, placeOfNav } from "./tabPlaces";
+import { navForPlace, navOnSwitch, placeExists, placeOfNav } from "./tabPlaces";
 
 /**
  * 标签页那一层（作者 11-15 批：「所有页面现在都存放管理在标签页容器中」，单子 order-tabs 第 1 节；模型在 `tabModel.ts`）。
@@ -87,8 +89,6 @@ export function useOptionalTabs(): TabsApi | null {
   return useContext(TabsContext);
 }
 
-/** 每本书一份标签页那一份存在哪（`<前缀><包名>`）。测试每一条开头抹掉（`test-setup.ts`）。 */
-export const TABS_STORAGE_PREFIX = "navelstar.tabs.v1:";
 const STORAGE_PREFIX = TABS_STORAGE_PREFIX;
 const SAVE_DELAY = 400;
 /** 只按一个东西记、换了标签不该接过去的那几格（`inheritMemory`）。 */
@@ -167,7 +167,7 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     const key = placeKey(tab);
     lastPlaceRef.current = key;
     expectRef.current = { key, left: 3 };
-    sessionRef.current.applyNav(navOfTabRef.current(tab));
+    sessionRef.current.applyNav(navOnSwitch(sessionRef.current.captureNav({ scroll: false }), navOfTabRef.current(tab), tab.kind), { tab: true });
   }, []);
   const saveTimer = useRef<number | null>(null);
 
@@ -259,11 +259,16 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     if (opened !== null) applyTab(opened);
   }, [historyRequest, applyTab, scheduleSave]);
 
-  // 书里删掉的章 / 卡：开着的那个标签跟着关（`bookWork`：只认真的书，live 预览画出来的那一份不算）。
+  /*
+    书里删掉的章 / 卡：开着的那个标签跟着关（`bookWork`：只认真的书，live 预览画出来的那一份不算）。**刚操作的那一组当前那个不关**：删的多半就是眼前这一张，
+    那一页里还挂着「撤回删除」/ ⌘Z（`card-categories.test`「删一张带 2 条关系的卡 → ⌘Z」），关了那一页一卸就没了；会话删完换到下一张，下面那个
+    「会话 → 标签」把这个标签改指过去（同一个标签、那一页不重挂）。
+  */
   useEffect(() => {
     let next = stateRef.current;
+    const keep = focusedTab(next)?.id ?? null;
     for (const side of ["left", "right"] as const) {
-      for (const tab of next[side].tabs) if (!placeExists(work, tab)) next = closeTab(next, side, tab.id);
+      for (const tab of next[side].tabs) if (tab.id !== keep && !placeExists(work, tab)) next = closeTab(next, side, tab.id);
     }
     if (next !== stateRef.current) {
       for (const id of [...memoryRef.current.keys()]) if (!next.left.tabs.some((tab) => tab.id === id) && !next.right.tabs.some((tab) => tab.id === id)) memoryRef.current.delete(id);
@@ -295,9 +300,18 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (before === null || key === before) return;
+    // 当前那个标签指的东西书里没了（刚删掉，见上面那个 effect 为什么留着它）：会话换到同一种的别处就改指过去，换到别种 / 那一处另有标签就关掉它。
+    const gone = current !== null && current.kind !== "collab" && current.target !== null && !placeExists(work, current);
     let next: TabsState;
-    if (current !== null && current.kind === place.kind && current.target === null && findPlace(now, place) === null) next = retargetTab(now, current.id, place);
-    else next = openPlace(now, place, openSideFor(now, place));
+    if (current !== null && current.kind === place.kind && (current.target === null || gone) && findPlace(now, place) === null) next = retargetTab(now, current.id, place);
+    else {
+      next = openPlace(now, place, openSideFor(now, place));
+      if (gone) {
+        const at = findTab(next, current.id);
+        if (at !== null) next = closeTab(next, at.side, current.id);
+        dropGone(next);
+      }
+    }
     stateRef.current = next;
     setState(next);
     const landed = focusedTab(next);

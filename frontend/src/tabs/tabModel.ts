@@ -8,6 +8,12 @@
  * - 「刚操作的那一组」（`focus`）：最后点过 / 打过字的那一组；图标栏、↗、「此卡历史」这类入口都开在这一组（`openPlace` 不给 `side` 就是它）。
  * - 要开的页面已经开着：在同一组 → 切过去；在另一组 → 那个标签挪到这一组、放在当前标签右边、切过去。不开第二份。
  */
+/**
+ * 每本书一份标签页那一份存在哪（`<前缀><包名>`，`TabsProvider.tsx` 读写）。测试每一条开头抹掉（`test-setup.ts`）——放在这一份没有 import 的文件里：
+ * `test-setup.ts` 从 `TabsProvider` 拿的话，会在每个测试文件的 `vi.mock` 登记之前把整个程序（会话、接口那几份）先载一遍，模块探针就接不上了。
+ */
+export const TABS_STORAGE_PREFIX = "navelstar.tabs.v1:";
+
 export type GroupSide = "left" | "right";
 
 export type TabKind =
@@ -177,6 +183,22 @@ export function restoreGroup(state: TabsState, side: GroupSide, id?: string): Ta
 /** 左右互换（单子第 2 节）：两组整组对换，刚操作的那一组跟着内容走。 */
 export function swapGroups(state: TabsState): TabsState {
   return { ...state, left: state.right, right: state.left, focus: otherSide(state.focus) };
+}
+
+/**
+ * 两组里谁定宽、定的是哪一个宽（单子第 2 节「1440×900、1280×800：每种页面放在左组、右组都试，都不糊」）：协作窄、页面宽——
+ * - 当前是协作的那一组定宽，宽是协作那一格的宽（`appearance.rightWidth`，在左在右同一个数，缺省 400）；两组当前都是协作，右组定宽；
+ * - 两组当前都是页面（或空着）：右组定宽，宽是 `rightWidthSwapped`（原来「换过位置」时右边那一格放正文的宽，缺省窗口一半）——正文最窄 520，
+ *   放进 400 宽的右组一定糊；
+ * - 有一组最小化着：谁都不定宽（没最小化的那一组占满）。
+ * 另一组占剩下的。拖两组中间那条线改的是定宽那一组的那个宽（`ResizeHandle` 的 `group`）。
+ */
+export function fixedGroup(state: TabsState): { side: GroupSide; width: "collab" | "page" } | null {
+  if (state.left.minimized || state.right.minimized) return null;
+  const collab = (side: GroupSide) => activeTab(state[side])?.kind === "collab";
+  if (collab("right")) return { side: "right", width: "collab" };
+  if (collab("left")) return { side: "left", width: "collab" };
+  return { side: "right", width: "page" };
 }
 
 /**

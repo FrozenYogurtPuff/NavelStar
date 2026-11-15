@@ -1,4 +1,5 @@
-import { TABS_STORAGE_PREFIX } from "./tabs/TabsProvider";
+// 只从没有 import 的那一份拿（见 `tabModel.ts` 头上）：从 `TabsProvider` 拿会先把整个程序载一遍，测试文件里的 `vi.mock` 接不上。
+import { TABS_STORAGE_PREFIX } from "./tabs/tabModel";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";

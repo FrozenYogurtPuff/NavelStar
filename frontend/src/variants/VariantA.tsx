@@ -2,7 +2,7 @@ import { clearItemHistoryRequest, requestBookHistory } from "../history/itemHist
 import { TabsProvider } from "../tabs/TabsProvider";
 import { TabsShell } from "../tabs/TabsWorkbench";
 import type { Tab } from "../tabs/tabModel";
-import { PageMemoryProvider, useRemembered, useRestorePageScroll } from "../pageMemory";
+import { PageMemoryProvider, usePageMemoryPeek, usePageMemoryWrite, useRemembered, useRestorePageScroll } from "../pageMemory";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { deleteWithUndo } from "../history/deleteUndo";
 import { createPortal } from "react-dom";
@@ -1698,9 +1698,19 @@ function WorldWorkbench() {
   // deleting them all, and the state a package with no cards in it starts in.
   const concept: Concept | undefined = currentWork.concepts.find((item) => item.id === session.conceptId) ?? currentWork.concepts[0];
   const material: Material | undefined = currentWork.materials.find((item) => item.id === session.materialId) ?? currentWork.materials[0];
-  const [expandedMaterialId, setExpandedMaterialId] = useState<string | null>(
-    null,
+  /*
+    单编开着没有，记在这个标签里（作者 11-15 批的标签页：「每个标签记着自己的样子」）。记的是「开着单编」，**不是哪一篇**：单编里在清单点另一份开的是一个新
+    标签（单子第 1 节「点参考资料……都开新标签」），新标签接上一个标签的记忆（`TabsProvider` 的 `inheritMemory`），照这一格开着单编、编它自己那一份
+    （`materials.test`「单编模式里在清单点另一份资料」）；切回原来那个标签，编的还是它那一份。
+  */
+  const peekMemory = usePageMemoryPeek();
+  const writeMemory = usePageMemoryWrite();
+  const [expandedMaterialId, setExpandedMaterialId] = useState<string | null>(() =>
+    peekMemory("world-material:document") === true ? session.materialId : null,
   );
+  useEffect(() => {
+    writeMemory("world-material:document", expandedMaterialId !== null);
+  }, [expandedMaterialId, writeMemory]);
   const expandedMaterial =
     expandedMaterialId === null
       ? undefined

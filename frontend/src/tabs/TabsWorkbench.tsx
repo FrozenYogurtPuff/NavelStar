@@ -1,14 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { effectiveRightWidth, useAppearance } from "../appearance";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useGroupWidth } from "../appearance";
 import { useViewportSize } from "../fabDrag";
 import { LAYER } from "../layers";
 import { PageMemoryProvider } from "../pageMemory";
 import { SessionNavOverride, useSession, type Session } from "../session";
 import { Chevron, Glyph } from "../ui";
 import { ListColumn, ListColumnOff } from "../variants/LeftRail";
-import { ResizeHandle } from "../variants/ResizeHandle";
-import { InTabsContext, TabFocusedContext } from "./inTabs";
-import { activeTab, type GroupSide, type Tab } from "./tabModel";
+import { ResizeHandle, TabSwapButton, type GroupWidth } from "../variants/ResizeHandle";
+import { InTabsContext, TabFocusedContext, TabSideContext } from "./inTabs";
+import { activeTab, fixedGroup, type GroupSide, type Tab } from "./tabModel";
 import { TAB_GLYPH, tabFullTitle, tabTitle } from "./tabPlaces";
 import { useTabs } from "./TabsProvider";
 
@@ -58,21 +58,20 @@ export function TabsShell({ listHead, notices, renderPage }: { listHead: ReactNo
 
 function TabGroups({ renderPage }: { renderPage: (tab: Tab) => ReactNode }) {
   const api = useTabs();
-  const appearance = useAppearance();
   const viewport = useViewportSize();
-  const { left, right } = api.state;
-  const rightWidth = effectiveRightWidth(appearance, viewport.width);
+  // 谁定宽（协作窄、页面宽，见 `fixedGroup`）；另一组占剩下的。
+  const fixed = fixedGroup(api.state);
+  // 只订阅这一个数（不订阅整份外观）：拖故事线那几条线时这一层不动（`story-split.test`「大纲那一层一次都不画」）。
+  const fixedWidth = useGroupWidth(fixed?.width ?? "collab", viewport.width);
   const styleOf = (side: GroupSide): CSSProperties => {
-    const group = api.state[side];
-    if (group.minimized) return { width: MINIMIZED_STRIP_WIDTH, flex: "none" };
-    const other = api.state[side === "left" ? "right" : "left"];
-    if (side === "left" || other.minimized) return { flex: "1 1 0%", minWidth: 0 };
-    return { width: rightWidth, flex: "none" };
+    if (api.state[side].minimized) return { width: MINIMIZED_STRIP_WIDTH, flex: "none" };
+    if (fixed !== null && fixed.side === side) return { width: fixedWidth, flex: "none" };
+    return { flex: "1 1 0%", minWidth: 0 };
   };
   return (
     <div data-tab-groups="" className="relative flex min-h-0 min-w-0 flex-1">
       <TabGroupView side="left" style={styleOf("left")} renderPage={renderPage} />
-      {!left.minimized && !right.minimized && <GroupDivider />}
+      {fixed !== null && <GroupDivider group={fixed} />}
       <TabGroupView side="right" style={styleOf("right")} renderPage={renderPage} />
     </div>
   );
@@ -103,7 +102,11 @@ function TabGroupView({ side, style, renderPage }: { side: GroupSide; style: CSS
   );
 }
 
-function TabBody({ tab, side, focused, renderPage }: { tab: Tab; side: GroupSide; focused: boolean; renderPage: (tab: Tab) => ReactNode }) {
+/**
+ * 一个标签那一页。`memo`：拖两组中间那条线时上面那几层每一帧都重画（宽变了），这一页不跟着画——同原来拖协作栏宽时正文不重画
+ * （`appearance.ts` 的 `usePanesSwapped` 头上、e2e `beat-label-remeasure`「拖一次只量个位数趟」）。会话、标签状态变了照样画（订阅的是 context）。
+ */
+const TabBody = memo(function TabBodyView({ tab, side, focused, renderPage }: { tab: Tab; side: GroupSide; focused: boolean; renderPage: (tab: Tab) => ReactNode }) {
   const api = useTabs();
   // 协作不带导航（跟着会话那一份走）；刚操作的那一组用会话那一份；另一组换成它那个标签的快照。
   const nav = tab.kind === "collab" || focused ? null : api.navOf(tab);
@@ -115,11 +118,13 @@ function TabBody({ tab, side, focused, renderPage }: { tab: Tab; side: GroupSide
   return (
     <SessionNavOverride nav={nav} patch={nav === null ? undefined : OTHER_GROUP_PATCH}>
       <TabFocusedContext.Provider value={focused}>
-        {api.listOwner === side && !api.sidebarCollapsed ? page : <ListColumnOff>{page}</ListColumnOff>}
+        <TabSideContext.Provider value={side}>
+          {api.listOwner === side && !api.sidebarCollapsed ? page : <ListColumnOff>{page}</ListColumnOff>}
+        </TabSideContext.Provider>
       </TabFocusedContext.Provider>
     </SessionNavOverride>
   );
-}
+});
 
 /** 标签栏（单子第 2 节）：左组最左、右组最右一颗最小化；中间一个个标签（图标 + 名字 + ×），放不下时横着滚。 */
 function TabBar({ side }: { side: GroupSide }) {
@@ -140,10 +145,18 @@ function TabBar({ side }: { side: GroupSide }) {
   );
   const listRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
-  // 当前那个标签横着滚进视野（开多了横着滚，切过去的那个要看得见）。
+  /*
+    当前那个标签横着滚进视野（开多了横着滚，切过去的那个要看得见）。自己算 `scrollLeft`，只动标签栏这一条，不用 `scrollIntoView`：它连带滚外面那几层
+    （同 `DocumentEditorMode` 那一段），量「滚的是谁」的那几条测试也会数到它（`saveStatus.test`「from the red dot to that sentence」）。
+  */
   useLayoutEffect(() => {
-    const chip = listRef.current?.querySelector<HTMLElement>(`[data-tab-id="${group.active ?? ""}"]`);
-    chip?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    const list = listRef.current;
+    const chip = list?.querySelector<HTMLElement>(`[data-tab-id="${group.active ?? ""}"]`);
+    if (list === null || list === undefined || chip === null || chip === undefined) return;
+    const box = chip.getBoundingClientRect();
+    const frame = list.getBoundingClientRect();
+    if (box.left < frame.left) list.scrollLeft -= frame.left - box.left;
+    else if (box.right > frame.right) list.scrollLeft += box.right - frame.right;
   }, [group.active]);
   return (
     <div data-tab-bar={side} className="relative flex h-9 shrink-0 items-stretch border-b border-[#e4ddd5] bg-[#f3eee8]">
@@ -371,24 +384,19 @@ function MinimizedStrip({ side, style }: { side: GroupSide; style: CSSProperties
 }
 
 /** 两组中间那条分隔线（单子第 2 节）：拖它调右组宽度（照旧记住），顶上那颗互换钮常驻、不用悬停。 */
-function GroupDivider() {
+function GroupDivider({ group }: { group: GroupWidth }) {
   const api = useTabs();
   return (
-    // 分界那一根线画在这里（1px，不算进哪一组）：右组照旧是 `rightWidth` 那么宽，里面那一页（协作）一像素不少。
+    // 分界那一根线画在这里（1px，不算进哪一组）：定宽那一组照旧是存的那么宽（协作那一页一像素不少）。
     <div data-group-divider="" className="relative w-px shrink-0 bg-[#e4ddd5]">
       <div className="absolute inset-y-0 -left-1 z-20 w-[9px]">
-        <ResizeHandle side="right" fill />
+        <ResizeHandle side="right" fill group={group} />
       </div>
-      <button
-        type="button"
-        data-tab-swap=""
-        aria-label="左右两栏互换"
-        title="左右两栏互换"
-        onClick={() => api.swap()}
-        className={`absolute left-1/2 top-[6px] ${LAYER.popup} grid h-6 w-6 -translate-x-1/2 place-items-center rounded-full bg-white text-[13px] text-[#8d8277] shadow-[0_2px_8px_rgba(73,58,43,0.16)] ring-1 ring-[#d8cfc4] transition hover:text-[#b87819] hover:ring-[#b87819]`}
-      >
-        <Glyph name="swap" />
-      </button>
+      <TabSwapButton
+        group={group}
+        onSwap={() => api.swap()}
+        className={`absolute left-1/2 top-[6px] ${LAYER.popup} grid h-6 w-6 -translate-x-1/2 place-items-center rounded-full bg-white text-[13px] text-[#8d8277] shadow-[0_2px_8px_rgba(73,58,43,0.16)] ring-1 ring-[#d8cfc4] transition hover:text-[#b87819] hover:ring-[#b87819] focus-visible:text-[#b87819] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b87819]`}
+      />
     </div>
   );
 }

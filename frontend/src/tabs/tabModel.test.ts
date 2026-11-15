@@ -6,6 +6,7 @@ import {
   closeTab,
   defaultTabs,
   findPlace,
+  fixedGroup,
   focusedTab,
   focusSide,
   minimizeGroup,
@@ -150,6 +151,24 @@ describe("tabModel：读回存着的那一份", () => {
     expect([back.left.minimized, back.right.minimized]).toEqual([false, false]);
     const one = parseTabs({ ...state, left: { ...state.left, minimized: true } }, () => true)!;
     expect(one.focus).toBe("right");
+  });
+});
+
+describe("tabModel：两组谁定宽（协作窄、页面宽）", () => {
+  it("新书（左正文、右协作）：右组定宽、宽是协作那一格；互换以后协作在左：左组定宽、还是协作那一格的宽", () => {
+    const state = defaultTabs("c1");
+    expect(fixedGroup(state)).toEqual({ side: "right", width: "collab" });
+    expect(fixedGroup(swapGroups(state))).toEqual({ side: "left", width: "collab" });
+  });
+
+  it("两组当前都是页面：右组定宽、宽是右组放页面那一个（正文放进 400 宽一定糊）；有一组最小化：谁都不定宽", () => {
+    let state = openPlace(defaultTabs("c1"), chapter("c3"), "right");
+    expect(fixedGroup(state)).toEqual({ side: "right", width: "page" });
+    // 右组切回协作那个标签：又是协作那一格的宽。
+    state = activateTab(state, "right", "t1");
+    expect(fixedGroup(state)).toEqual({ side: "right", width: "collab" });
+    expect(fixedGroup(minimizeGroup(state, "left"))).toBeNull();
+    expect(fixedGroup(minimizeGroup(state, "right"))).toBeNull();
   });
 });
 

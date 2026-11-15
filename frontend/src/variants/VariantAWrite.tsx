@@ -27,7 +27,7 @@ import { plainText } from "../textChange";
 import { FindReplaceBar } from "../FindReplaceBar";
 import { ManuscriptToolbar } from "../ManuscriptToolbar";
 import { beatCharacterCount, CHARACTER_COUNT_RULE, manuscriptCharacterCount, quotedText } from "../manuscript";
-import { MIN_VISIBLE_CENTER_WIDTH, usePanesSwapped } from "../appearance";
+import { MIN_VISIBLE_CENTER_WIDTH, usePageOnRight, usePanesSwapped } from "../appearance";
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
 import { ChapterOverview } from "./ChapterOverview";
 import { TURNING_NOTE } from "../atMention";
@@ -7335,6 +7335,8 @@ export function WriteSurface() {
    * 拖栏宽时那一份每一帧都在变，订阅整份这一屏就每一帧重画、正文每一帧重量节拍标签。
    */
   const panesSwapped = usePanesSwapped();
+  // 抬头那几样折不折：贴着窗口右边那一格（换过位置，或标签页里在右组，`usePageOnRight`）。排法另读 `panesSwapped`（标签页里恒为 false）。
+  const pageOnRight = usePageOnRight();
   const centerStyle = centerPaneStyle(panesSwapped);
   /**
    * 正文那一列被挤得太窄就糊上、点不动，拉回来恢复（作者 2026-10-01，`centerSqueeze.ts`）。只是盖一层，不卸：光标、撤销那一摞、正在
@@ -8126,7 +8128,7 @@ export function WriteSurface() {
             右边那颗故事时间一个字一行竖着排（2026-10-01 真浏览器截到的）。折了右边那一块落到下一行，章名拿到整行。只在换过去时折：
             中间那一格够宽，章名很长时照旧是章名截断、右边那块不动——那是作者一直看到的样子。
           */}
-          <div className={`flex items-start justify-between gap-x-5 gap-y-3 ${panesSwapped ? "flex-wrap" : ""}`}>
+          <div className={`flex items-start justify-between gap-x-5 gap-y-3 ${pageOnRight ? "flex-wrap" : ""}`}>
             <div>
               {/*
                 卷名和「第X章」**一行**（作者 2026-09-19：「卷一·xx 第X章 可以合并成
@@ -8273,11 +8275,11 @@ export function WriteSurface() {
               - **~~「● 自动保存」~~ 那一行删了**（作者 11-15：「同时删掉正文右上角的正在保存指示；章节栏右上角已经有一个状态了」）：那是写死的一句字，
                 从不会变成「正在保存」「保存失败」；真正会变的保存状态在列表栏书名那一行（「● 已保存」），各种说法在那边。~~09-30 删「本章历史」以后这一行只剩
                 「自动保存」那个圆点和字~~，随这一行一起没了。
-              - 换到右边那一格时（`panesSwapped`，这一块折到下一行）：三样排成一行、自己折行，不竖着摞（那一格窄，竖着摞右边一大块空着）。
+              - 换到右边那一格时（~~`panesSwapped`~~ `pageOnRight`：标签页里是在右组，这一块折到下一行）：三样排成一行、自己折行，不竖着摞（那一格窄，竖着摞右边一大块空着）。
             */}
             <div
               data-chapter-header-meta=""
-              className={panesSwapped ? "flex flex-wrap items-center gap-x-1 gap-y-1" : "flex min-w-0 flex-1 flex-col items-end gap-1.5"}
+              className={pageOnRight ? "flex flex-wrap items-center gap-x-1 gap-y-1" : "flex min-w-0 flex-1 flex-col items-end gap-1.5"}
             >
               <ChapterPlanNodes chapterId={chapter.id} />
               <CurrentStoryTimePicker time={time} derived={derived} />

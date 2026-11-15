@@ -52,8 +52,11 @@ export function ResizeHandle({
   fill = false,
   floor,
   controls,
+  group,
 }: {
   side: "left" | "right";
+  /** 标签页两组中间那条线（`tabs/TabsWorkbench.tsx`）：定宽的是哪一组、哪一个宽（`fixedGroup`）。不传照旧（右栏那条，换没换位置各拖各的宽）。 */
+  group?: GroupWidth;
   /**
    * 填满外面那一格，不自己骑在边上：右边那条外面套着 `CollabBoundary`（线上多一颗交换按钮），骑在哪条边由那一层定。
    * 不传就照旧自己骑在边上（左栏那条）。
@@ -70,8 +73,8 @@ export function ResizeHandle({
    */
   controls?: string;
 }) {
-  const drag = useWidthDrag(side, { floor });
-  const { range, widthNow, apply } = drag;
+  const drag = useWidthDrag(side, { floor, group });
+  const { range, widthNow, apply, grows } = drag;
 
   return (
     <div
@@ -89,10 +92,10 @@ export function ResizeHandle({
         const step = event.shiftKey ? 64 : 16;
         if (event.key === "ArrowLeft") {
           event.preventDefault();
-          apply(widthNow() + (side === "left" ? -step : step));
+          apply(widthNow() + (grows ? -step : step));
         } else if (event.key === "ArrowRight") {
           event.preventDefault();
-          apply(widthNow() + (side === "left" ? step : -step));
+          apply(widthNow() + (grows ? step : -step));
         }
       }}
       className={`absolute cursor-col-resize select-none touch-none ${
@@ -120,7 +123,14 @@ export const SWAP_DRAG_THRESHOLD = 4;
  *   `pointercancel`），记号留到下一次按下才清，键盘回车 / 空格那一下（`detail` 为 0）不能被它吞掉。
  * - `live`：此刻在不在拖（算拖之后、松手之前）。交换按钮拿它把自己的光标换成 `col-resize`。
  */
-function useWidthDrag(side: "left" | "right", { floor, threshold = 0 }: { floor?: number; threshold?: number }) {
+/** 标签页两组中间那条线拖的是哪一组的哪一个宽（`tabs/tabModel.ts` 的 `fixedGroup`）。 */
+export type GroupWidth = { side: "left" | "right"; width: "collab" | "page" };
+
+function useWidthDrag(side: "left" | "right", { floor, threshold = 0, group }: { floor?: number; threshold?: number; group?: GroupWidth }) {
+  /** 拖的是存着的哪一个宽：标签页里照 `group`（协作那一格 `rightWidth` / 右组那一页 `rightWidthSwapped`），没有标签页照换没换位置。 */
+  const pageWidth = () => (group !== undefined ? group.width === "page" : getAppearance().panesSwapped);
+  /** 往右拖是变宽：左栏那条；标签页里定宽的是左组（协作在左组）时也是。 */
+  const grows = side === "left" || group?.side === "left";
   const range =
     side === "left"
       ? { min: railWidth(LEFT_RANGE.min, floor), max: LEFT_RANGE.max }
@@ -141,7 +151,7 @@ function useWidthDrag(side: "left" | "right", { floor, threshold = 0 }: { floor?
   const widthNow = () =>
     side === "left"
       ? railWidth(getAppearance().leftWidth, floor)
-      : effectiveRightWidth(getAppearance(), window.innerWidth);
+      : effectiveRightWidth({ ...getAppearance(), panesSwapped: pageWidth() }, window.innerWidth);
 
   /*
     只写拖的那一边（`fitWidths` 夹过）。~~两边一起写~~：从前拖左栏可能把右栏一起推窄（「正文那 520px」要两边一起让），推完的数也存下来；
@@ -160,8 +170,8 @@ function useWidthDrag(side: "left" | "right", { floor, threshold = 0 }: { floor?
       return;
     }
     const right = fitWidths(held.leftWidth, next, window.innerWidth).right;
-    // 换没换各记各的（`appearance.ts` 的 `rightWidthSwapped`）：换过时右边那一格放的是正文 / 计划 / 世界观，拖的是它那一个宽度。
-    setAppearance(held.panesSwapped ? { rightWidthSwapped: right } : { rightWidth: right });
+    // 换没换各记各的（`appearance.ts` 的 `rightWidthSwapped`）：换过时右边那一格放的是正文 / 计划 / 世界观，拖的是它那一个宽度。标签页里照 `group`。
+    setAppearance(pageWidth() ? { rightWidthSwapped: right } : { rightWidth: right });
   };
 
   /** 从这一下起算拖：`<body>` 写上那两笔。 */
@@ -192,8 +202,8 @@ function useWidthDrag(side: "left" | "right", { floor, threshold = 0 }: { floor?
       if (Math.hypot(moved, event.clientY - held.startY) <= threshold) return;
       goLive(held);
     }
-    // 左栏往右拖是变宽，右栏往右拖是变窄——两边的符号相反。
-    apply(held.startWidth + (side === "left" ? moved : -moved));
+    // 左栏往右拖是变宽，右栏往右拖是变窄——两边的符号相反。标签页里协作在左组时，那一格往右拖变宽（`grows`）。
+    apply(held.startWidth + (grows ? moved : -moved));
   };
 
   const stop = (event: ReactPointerEvent<HTMLElement>) => {
@@ -219,6 +229,7 @@ function useWidthDrag(side: "left" | "right", { floor, threshold = 0 }: { floor?
     range,
     widthNow,
     apply,
+    grows,
     live,
     clickEndsDrag,
     pointer: { onPointerDown, onPointerMove, onPointerUp: stop, onPointerCancel: stop },
@@ -310,6 +321,33 @@ export function CollabBoundary() {
         <Glyph name="swap" />
       </button>
     </div>
+  );
+}
+
+/**
+ * 标签页两组中间那颗「左右两栏互换」（作者 11-15 批，单子 order-tabs 第 2 节）：~~指到线上才出~~ 常驻在分隔线顶上；点一下两组整组对换（`onSwap`）。
+ * **按住它左右拖 = 拖这条线**，同 `CollabBoundary` 那颗（作者 2026-10-20「你应该改成按住按钮也能拖动」，这一条没推翻）：挪过 `SWAP_DRAG_THRESHOLD`
+ * 才算拖，算拖以后松手带出来的那一下 click 不换；拖的是定宽那一组的那个宽（`group`）。
+ */
+export function TabSwapButton({ group, onSwap, className }: { group: GroupWidth; onSwap: () => void; className: string }) {
+  const drag = useWidthDrag("right", { threshold: SWAP_DRAG_THRESHOLD, group });
+  return (
+    <button
+      type="button"
+      data-tab-swap=""
+      aria-label="左右两栏互换"
+      title="左右两栏互换（按住左右拖可调宽度）"
+      {...drag.pointer}
+      onClick={(event) => {
+        if (drag.clickEndsDrag(event)) return;
+        onSwap();
+      }}
+      // 光标写在行内：类名压不过 `index.css` 的 `button { cursor: pointer }`。
+      style={{ cursor: drag.live ? "col-resize" : undefined }}
+      className={`${className} touch-none select-none`}
+    >
+      <Glyph name="swap" />
+    </button>
   );
 }
 

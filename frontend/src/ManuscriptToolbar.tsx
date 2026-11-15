@@ -1,6 +1,6 @@
 import { CHAPTER_HISTORY } from "./history/itemHistoryRequest";
 import { useState } from "react";
-import { usePanesSwapped } from "./appearance";
+import { usePageOnRight } from "./appearance";
 import { ChapterStructureButtons, type ChapterStructureControls } from "./ChapterStructureControls";
 import { CopyButton, PasteIcon } from "./CopyButton";
 import { Glyph } from "./ui";
@@ -154,7 +154,8 @@ export function ManuscriptToolbar({
    */
   const [notice, setNotice] = useState<string | null>(null);
   /** 正文那一列换到了最右边那一格（`variants/paneSwap.ts`）：「字」那一片往左长，往右长会伸出窗口。 */
-  const panesSwapped = usePanesSwapped();
+  // 贴着窗口右边时「字」那一片往左长（`usePageOnRight`：换过位置，或标签页里在右组）。
+  const panesSwapped = usePageOnRight();
 
   /** 选着的那段；没选（或只有一个光标）是 `null`，复制全文。 */
   const selection = selectedText !== null && selectedText !== "" ? selectedText : null;

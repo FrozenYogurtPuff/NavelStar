@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { work } from "../fixture";
 import type { NavPoint } from "../session";
 import type { Work } from "../types";
-import { navForPlace, placeExists, placeOfNav, tabFullTitle, tabTitle } from "./tabPlaces";
+import { navForPlace, navOnSwitch, placeExists, placeOfNav, tabFullTitle, tabTitle } from "./tabPlaces";
 
 /** 标签页和会话导航之间的翻译（作者 11-15 批，单子 order-tabs 第 1 节；`tabPlaces.ts`）。 */
 const base: NavPoint = {
@@ -52,6 +52,29 @@ describe("placeOfNav / navForPlace：一个地方摆成导航再认回来是同�
   it("换一章：节拍不跟过去（那是上一章的）；同一章节拍留着", () => {
     expect(navForPlace({ ...base, beatId: "b4" }, { kind: "write", target: "c1" }).beatId).toBeNull();
     expect(navForPlace({ ...base, beatId: "b4" }, { kind: "write", target: "c3" }).beatId).toBe("b4");
+  });
+});
+
+describe("navOnSwitch：切到一个标签只摆回它这一种页的那几格", () => {
+  it("切回正文标签：章、段、节拍照它记着的；故事线上刚选的节点、设定卡那一边照会话此刻（不被正文标签的旧快照盖回去）", () => {
+    const now: NavPoint = { ...base, surface: "plan", page: "plan", planPane: "tree", chapterId: "c1", nodeId: "n5", conceptId: "k4" };
+    const held: NavPoint = { ...base, chapterId: "c3", paragraph: 4, beatId: "b4", nodeId: "n1", conceptId: "k1" };
+    expect(navOnSwitch(now, held, "write")).toMatchObject({ surface: "write", page: "write", chapterId: "c3", paragraph: 4, beatId: "b4", nodeId: "n5", planPane: "tree", conceptId: "k4" });
+  });
+
+  it("切到故事计划那几格：线、节点、哪一格照它记着的，章照会话此刻；切到设定卡：卡 / 关系照它记着的", () => {
+    const now: NavPoint = { ...base, chapterId: "c1", nodeId: "n5" };
+    const plan: NavPoint = { ...base, surface: "plan", page: "plan", planPane: "timeline", chapterId: "c3", lineId: "l2", nodeId: "n1" };
+    expect(navOnSwitch(now, plan, "timeline")).toMatchObject({ surface: "plan", page: "plan", planPane: "timeline", lineId: "l2", nodeId: "n1", chapterId: "c1" });
+    const card: NavPoint = { ...base, surface: "world", page: "world", worldPane: "setting", settingView: "relation", relationId: "rel1", chapterId: "c3" };
+    expect(navOnSwitch(now, card, "setting")).toMatchObject({ surface: "world", page: "world", settingView: "relation", relationId: "rel1", chapterId: "c1" });
+  });
+
+  it("切到历史 / 设置：只换页，`surface`（进来之前那一页）照会话此刻；正文滚到哪不带（那是正文标签自己的记忆）", () => {
+    const now: NavPoint = { ...base, surface: "plan", page: "plan" };
+    const held: NavPoint = { ...base, surface: "write", page: "settings", settingsCategory: "skills", manuscript: { chapterId: "c3", top: 40 } };
+    expect(navOnSwitch(now, held, "settings")).toMatchObject({ surface: "plan", page: "settings", settingsCategory: "skills", manuscript: null });
+    expect(navOnSwitch(now, { ...held, page: "history" }, "history")).toMatchObject({ surface: "plan", page: "history" });
   });
 });
 

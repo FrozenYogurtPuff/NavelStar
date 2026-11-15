@@ -13,3 +13,10 @@ export const useInTabs = (): boolean => useContext(InTabsContext);
  */
 export const TabFocusedContext = createContext(false);
 export const useTabFocused = (): boolean => useContext(TabFocusedContext);
+
+/**
+ * 这一页在哪一组（`TabBody` 给；没有标签页那一层是 `null`）。给 `appearance.ts` 的 `usePageOnRight`：页面贴着窗口右边时，往右长的那几样（「字」那一片……）
+ * 要往左长、抬头那几行要折——原来认的是「换过位置」（`panesSwapped`，那时正文排到右边那一格），现在认「在右组」。
+ */
+export const TabSideContext = createContext<"left" | "right" | null>(null);
+export const useTabSide = (): "left" | "right" | null => useContext(TabSideContext);
