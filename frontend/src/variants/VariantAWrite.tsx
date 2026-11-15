@@ -2385,6 +2385,7 @@ function CurrentStoryTimePicker({
 }) {
   const session = useSession();
   const openPicker = usePicker();
+  const panesSwapped = usePanesSwapped();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const overridden = session.timeOverride !== null;
@@ -2420,20 +2421,13 @@ function CurrentStoryTimePicker({
     <div ref={rootRef} className="relative flex justify-end">
       {/*
         章节抬头右边第二行（作者 11-15，`HEADER_LINE`）：◷ + 时间点名 + 「本轮」「N 处冲突」小签 + 下拉箭头，不带边框，点了出那张时间点设置（内容没动）。
-        ~~带边框、金边的那一颗~~。「重置为默认时点」那一颗 ~~跟在后面~~ 挪到**前面**：三行末尾的箭头要在同一条竖线上，它挂在后面就把这一行的箭头顶出去了。
+        ~~带边框、金边的那一颗~~。
+        「重置为默认时点」↺：~~挪到这一行前面~~（HEADER3 那一版，为了三颗箭头对齐）——作者 11-16（exp EXP-BATCH34）：「那个 ↺ 挪到了时间点那一行的最后，但是不影响
+        三个箭头对齐……相当于这个元素和那些在同一行，但是不参与他们的对齐。在箭头后面的一定距离后有 ↺」。所以它挂在这一行**后面**、⌄ 右边隔约 8px（按钮右内边距
+        6px + 这里 2px），**绝对定位、不占位**：三颗箭头的位置和没有它时一像素不差，它伸进抬头右边那 40px 留白里（`px-10`）。换位置那种排法三样排成一行、没有
+        对齐可言，它照常跟在后面占位（不然压到右边那一样上）。
       */}
-      <div className="flex min-w-0 items-center gap-1">
-        {overridden && (
-          <button
-            type="button"
-            aria-label="重置为默认时点"
-            title="重置为默认时点"
-            onClick={() => session.setTimeOverride(null)}
-            className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-md text-[15px] text-[#927044] transition hover:bg-[#f2ede5]"
-          >
-            ↺
-          </button>
-        )}
+      <div className="relative flex min-w-0 items-center">
         <button
           type="button"
           aria-label={`当前故事时间：${time.title}`}
@@ -2451,6 +2445,20 @@ function CurrentStoryTimePicker({
           )}
           <Chevron open={open} className="text-[#aa9a89]" />
         </button>
+        {overridden && (
+          <button
+            type="button"
+            data-time-reset=""
+            aria-label="重置为默认时点"
+            title="重置为默认时点"
+            onClick={() => session.setTimeOverride(null)}
+            className={`grid h-[26px] w-[22px] shrink-0 place-items-center rounded-md text-[15px] text-[#927044] transition hover:bg-[#f2ede5] ${
+              panesSwapped ? "ml-0.5" : "absolute left-full top-1/2 ml-0.5 -translate-y-1/2"
+            }`}
+          >
+            ↺
+          </button>
+        )}
       </div>
       {open && (
         <div
