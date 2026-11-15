@@ -155,7 +155,8 @@ describe("协作标签（第二期 2a）", () => {
     await waitFor(() => expect(row(/这一章开头会不会太慢/)).toBeInTheDocument());
     fireEvent.click(row(/这一章开头会不会太慢/));
     await waitFor(() => expect(groupTabs("right")).toEqual([A.question]));
-    // 图标栏「协作」：刚操作的那一组（右组）里没有主页了，新开一个。
+    // 图标栏「协作」：刚操作的那一组（右组）里没有主页了，新开一个。jsdom 的 `click` 不带 `pointerdown`：先补一下「刚在右组里点过」（真浏览器点那一行就是）。
+    fireEvent.pointerDown(group("right"));
     fireEvent.click(railCollab());
     await waitFor(() => expect(groupTabs("right")).toEqual([A.question, "协作"]));
     await waitFor(() => expect(row(/这一章开头会不会太慢/)).toBeInTheDocument());
@@ -313,8 +314,8 @@ describe("提议那一条、上下文一行 + 弹窗（第二期 2c / 2d，单�
     const title = chip.getAttribute("aria-label")!.replace(/^在上下文里查看「(.*)」$/, "$1");
     fireEvent.click(chip);
     const again = await screen.findByRole("dialog", { name: "上下文" });
-    const open = [...again.querySelectorAll<HTMLElement>("[data-context-fold]")].filter((one) => one.getAttribute("aria-expanded") === "true");
-    expect(open.map((one) => one.textContent)).toEqual([title]);
+    const expanded = [...again.querySelectorAll<HTMLElement>("[data-context-fold]")].filter((one) => one.getAttribute("aria-expanded") === "true");
+    expect(expanded.map((one) => one.textContent)).toEqual([title]);
   });
 });
 

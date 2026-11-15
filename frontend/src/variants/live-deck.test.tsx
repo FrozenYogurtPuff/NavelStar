@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { decideCard, REROLL_DEFAULT } from "../agent/cardDecisions";
 import { work } from "../fixture";
-import { LAYER } from "../layers";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, getCardJumps, storedThreadWithProposals } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
@@ -340,7 +339,11 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     「摆成贴着胶囊、浮在页面上的一块，不推下面的布局、不被裁」）：portal 到 `<body>`、`fixed`、`popup` 那一档（`LiveHead.tsx` 的
     `data-live-below`），不在「提议列表」那张卡里。
   */
-  it("批阅框（「继续抽卡」那一个，~~放弃的理由~~）贴着胶囊条底下浮着：portal 到 body、fixed、popup 那一档，不在卡里；Esc 关了收掉", async () => {
+  /*
+    ~~「贴着胶囊条底下浮着：portal 到 body、fixed、popup 那一档」~~——第二期 2c（作者 11-15，单子 order-tabs 5.2）：胶囊在输入框上面那一条弹出来那一栏最上面一格，
+    胶囊下面那一格排在胶囊下面、跟着那一栏滚（`LiveBar` 的 `inline`）——浮着就压在下面那一串提议上。
+  */
+  it("批阅框（「继续抽卡」那一个，~~放弃的理由~~）排在胶囊格下面：在弹出栏里、不在下面那一串（提议列表）里；Esc 关了收掉", async () => {
     stub(threeInTwoRounds());
     open();
     await threeCards();
@@ -349,14 +352,13 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     fireEvent.click(within(capsule()).getByRole("button", { name: "继续抽卡" }));
     const box = document.querySelector<HTMLElement>("[data-live-deck-dialog]");
     expect(box).not.toBeNull();
-    // ~~在卡里（`closest("[data-live-panel]")`）~~：不在卡里，在胶囊条下面那一格里，那一格是 `<body>` 的直接孩子、`fixed`、`popup`。
-    expect(box!.closest("[data-live-panel]"), "框还在提议列表那张卡里").toBeNull();
+    // 不在下面那一串里；在胶囊下面那一格里，那一格在弹出栏最上面一格（`data-collab-head`）里、排在胶囊后面（~~`<body>` 的直接孩子、`fixed`、`popup`~~）。
+    expect(box!.closest("[data-live-panel]"), "框在提议列表那一串里").toBeNull();
     const below = box!.closest<HTMLElement>("[data-live-below]");
-    expect(below, "框不在胶囊条下面那一格里").not.toBeNull();
-    expect(below!.parentElement).toBe(document.body);
-    expect(below!.classList.contains(LAYER.popup)).toBe(true);
-    // jsdom 不加载样式表（`css: false`），量不出算出来的 `position`：断类名。
-    expect(below!.classList.contains("fixed")).toBe(true);
+    expect(below, "框不在胶囊下面那一格里").not.toBeNull();
+    expect(below!.closest("[data-proposal-popup] [data-collab-head]")).not.toBeNull();
+    expect(capsule().compareDocumentPosition(below!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(below!.classList.contains("fixed")).toBe(false);
     fireEvent.keyDown(within(box!).getByLabelText("继续抽卡"), { key: "Escape" });
     expect(document.querySelector("[data-live-deck-dialog]")).toBeNull();
   });

@@ -545,7 +545,11 @@ describe("胶囊条上的拖动条弹在 `popup` 那一档（~~live 卡抬头的
   });
 
   // ~~「停下那一句在卡里、抬头下面，不弹出来、不带层级」~~——作者 2026-10-14 胶囊挪到页面顶上，那一句跟着胶囊走，贴着胶囊条底下浮着。
-  it("停下那一句贴着胶囊条底下浮着：portal 到 body、fixed、popup，不在卡里；收起这句话就没了", async () => {
+  /*
+    ~~「停下那一句贴着胶囊条底下浮着：portal 到 body、fixed、popup」~~——第二期 2c（作者 11-15，单子 order-tabs 5.2）：胶囊在输入框上面那一条弹出来那一栏最上面一格，
+    胶囊下面那一格排在胶囊下面、跟着那一栏滚（`LiveBar` 的 `inline`），不带层级（那一栏自己是 `z-30`）。拖动条照旧浮着（上面那一条）。
+  */
+  it("停下那一句排在胶囊格下面：在弹出栏里、不在下面那一串（提议列表）里、不带层级；收起这句话就没了", async () => {
     stub(sixInThreeChapters());
     const session = open();
     await enter(6);
@@ -555,10 +559,9 @@ describe("胶囊条上的拖动条弹在 `popup` 那一档（~~live 卡抬头的
     expect(note!.closest("[data-live-panel]")).toBeNull();
     const below = note!.closest<HTMLElement>("[data-live-below]");
     expect(below).not.toBeNull();
-    expect(below!.parentElement).toBe(document.body);
-    expect(tiers(below!)).toEqual([LAYER.popup]);
-    // jsdom 不加载样式表（`css: false`），量不出算出来的 `position`：断类名。
-    expect(below!.classList.contains("fixed")).toBe(true);
+    expect(below!.closest("[data-proposal-popup] [data-collab-head]")).not.toBeNull();
+    expect(tiers(below!)).toEqual([]);
+    expect(below!.classList.contains("fixed")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "收起这句话" }));
     expect(document.querySelector("[data-live-check-all-note]")).toBeNull();
   });

@@ -2917,6 +2917,12 @@ function CollabTab({
   const [restoredOpen, setRestoredOpen] = useState(false);
   const collabTabsRef = useRef(collabTabs);
   collabTabsRef.current = collabTabs;
+  /**
+   * 读回来的那一份交给了协作标签（`enterThread` / `toDraft`），等它落到这一格上（「标签 → 这一格」那个 effect 下一拍才钉上、换视图）：中间那一拍「此刻开着哪条」还是
+   * 初值「目录」，不许写回去（把记着的那一条盖成「目录」，再写一遍那一条——CONTROL 那份 continuation-flow「开页那一下没有把记着的那一条写回成别的」守着）。
+   * 对上了就清掉、记成写过。
+   */
+  const awaitingTab = useRef<OpenThread | null>(null);
   const liveTabRef = useRef(liveTab);
   liveTabRef.current = liveTab;
   /** 上一次写出去的是哪一处：同一处不重写（读回来那一份落下去以后算写过了）。 */
@@ -2937,16 +2943,20 @@ function CollabTab({
       if (sameOpenThread(openNowRef.current, initial)) {
         const tabs = collabTabsRef.current;
         if (saved.kind === "thread" && saved.threadId !== null) {
-          if (tabs !== null && liveTabRef.current !== null) tabs.enterThread(saved.threadId);
-          else {
+          if (tabs !== null && liveTabRef.current !== null) {
+            awaitingTab.current = saved;
+            tabs.enterThread(saved.threadId);
+          } else {
             session.pinThread({ threadId: saved.threadId });
             setView({ kind: "live" });
             // 回到那一条就停在最底下，等**这一条**读回来再落（同目录里点一行，`land("bottom", entered)`）。
             land("bottom", saved.threadId);
           }
         } else if (saved.kind === "new") {
-          if (tabs !== null && liveTabRef.current !== null) tabs.toDraft();
-          else setView({ kind: "live" });
+          if (tabs !== null && liveTabRef.current !== null) {
+            awaitingTab.current = saved;
+            tabs.toDraft();
+          } else setView({ kind: "live" });
         }
         writtenOpen.current = saved;
       }
@@ -2962,6 +2972,13 @@ function CollabTab({
    */
   useEffect(() => {
     if (!restoredOpen) return;
+    const waiting = awaitingTab.current;
+    if (waiting !== null) {
+      if (!sameOpenThread(waiting, openNow)) return;
+      awaitingTab.current = null;
+      writtenOpen.current = openNow;
+      return;
+    }
     const held = writtenOpen.current;
     if (held !== null && sameOpenThread(held, openNow)) return;
     writtenOpen.current = openNow;

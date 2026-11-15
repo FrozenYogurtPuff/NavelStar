@@ -422,7 +422,7 @@ describe("一章多条对话", () => {
    * 同一章**两条**、点**较旧**那条——只有这样，「接着这条说」和「接着那一章最新那条」、
    * 「接着旧形状那条」才分得开。两条都不是旧形状的 id。
    */
-  it("A5 / A4：目录里点一行——接着的就是这一条，而且**不跳章**；历史里「当前」认的也是它", async () => {
+  it("A5 / A4：目录里点一行——接着的就是这一条，而且**不跳章**；回主页哪一行都不标「当前」", async () => {
     const sent = stubBackend({
       threads: [
         { threadId: "chapter:c3~b", chapterId: "c3", firstMessage: NEW.question },
@@ -456,8 +456,9 @@ describe("一章多条对话", () => {
     // 从你正在写的地方拉走。」所以反过来钉住：焦点**一个字都没变**。
     expect(JSON.parse(runs[runs.length - 1].headers["x-agent-focus"])).toEqual(focusBefore);
 
+    // ~~历史里「当前」认的也是它~~——作者 11-15（单子 order-tabs 5.1「退出对话到历史列表的时候，就不应该有「当前」了」）：主页上哪一行都不标「当前」。
     await openHistory(/旧那条问过的/);
-    expect(row(/旧那条问过的/)).toHaveAccessibleName(expect.stringContaining("当前"));
+    expect(row(/旧那条问过的/)).toHaveAccessibleName(expect.not.stringContaining("当前"));
     expect(row(/新那条问过的/)).toHaveAccessibleName(expect.not.stringContaining("当前"));
   });
 

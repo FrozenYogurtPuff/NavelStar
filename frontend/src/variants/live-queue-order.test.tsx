@@ -166,7 +166,8 @@ const panelRows = () =>
   [...panel().querySelectorAll<HTMLElement>("[data-live-queue-row]")].map((one) => one.dataset.liveQueueRow);
 
 async function enter(n: number) {
-  await waitFor(() => expect(screen.getByText(`${n} 条待处理`)).toBeInTheDocument());
+  // 认输入框上面那一条自己那一格（第二期 2c）：这一份三条同一轮同一类，对话里合成一行，那一行的状态句也是「3 条待处理」（`ChangeListPanel` 的合成行）。
+  await waitFor(() => expect(document.querySelector("[data-proposal-pending]")?.textContent).toBe(`${n} 条待处理`));
   await act(async () => undefined);
   fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));

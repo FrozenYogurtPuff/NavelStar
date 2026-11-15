@@ -151,8 +151,8 @@ function open(book: Work = work) {
 
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
 /** 「上下文」那张卡：作者 11-14（单子 order-collab-layout-abcf · B） 起收着时不画，摊开才有。 */
-const card = () => within(sidebar()).getByRole("dialog", { name: "上下文" });
-const queryCard = () => within(sidebar()).queryByRole("dialog", { name: "上下文" });
+const card = () => screen.getByRole("dialog", { name: "上下文" }); // 第二期 2d：盖在整页上的弹窗，不在协作栏里。
+const queryCard = () => screen.queryByRole("dialog", { name: "上下文" });
 /** 输入框上面那一排上下文标签（收着时就是它）。 */
 const chipRow = () => {
   const found = document.querySelector<HTMLElement>("[data-context-chips]");
@@ -396,7 +396,10 @@ describe("「技能」跟别的部分一个摆法", () => {
     const chip = skillChip()!;
     expect(chip.textContent).toBe("技能2");
     expect(chip.dataset.contextCount).toBe("2");
-    expect(chip.previousElementSibling?.getAttribute("data-context-chip")).toBe("rule");
+    // 一行里各项之间隔着一个「·」（第二期 2d，单独一格、读屏不念）：跳过它找前一项。
+    let previous = chip.previousElementSibling;
+    while (previous !== null && !previous.hasAttribute("data-context-chip")) previous = previous.previousElementSibling;
+    expect(previous?.getAttribute("data-context-chip")).toBe("rule");
     expect(count()).toBe(before + 2);
     expect(queryCard()).toBeNull();
     expect(screen.queryByRole("button", { name: /添加.*技能/ })).toBeNull();

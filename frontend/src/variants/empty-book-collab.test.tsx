@@ -287,7 +287,8 @@ function checkedTitles(): string[] {
   // 摊开那张卡：~~卡抬头那一行~~——作者 11-14 · B 起是输入框上面那一排里「共 N 项」那一枚（在输入框那一截里，不在对话那一片里）。
   const toggle = screen.getByRole("button", { name: /^上下文 · 共 \d+ 项$/ });
   if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
-  return within(livePane())
+  // 上下文是盖在整页上的弹窗（第二期 2d；~~摊开的卡在正在说的那一条里~~）。
+  return within(screen.getByRole("dialog", { name: "上下文" }))
     .getAllByRole("group")
     .filter((row) => {
       const box = within(row).queryByRole("checkbox");
@@ -350,9 +351,11 @@ describe("空书 · 发出去的上下文", () => {
     enterLiveThread();
     const confirmed = checkedTitles();
     // 「当前选区」那一区空着：照别的空区那一句说，不写「未知章节」。
-    const selection = within(livePane()).getByRole("region", { name: "当前选区" });
+    const dialog = screen.getByRole("dialog", { name: "上下文" });
+    const selection = within(dialog).getByRole("region", { name: "当前选区" });
     expect(within(selection).getByText("这一区暂时没有内容")).toBeInTheDocument();
-    expect(livePane().textContent).not.toContain("未知章节");
+    expect(dialog.textContent).not.toContain("未知章节");
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭上下文" }));
 
     await ask("先把人物关系理一理。");
     await waitFor(() => expect(backend.chats).toHaveLength(1));
@@ -457,7 +460,13 @@ describe("空书 · 一条对话跨焦点", () => {
     const chapters = session().planWork.chapters;
     view.unmount();
     open("write", { ...emptyBook(), chapters });
-    const row = await within(sidebar()).findByRole("button", { name: /一/ });
+    /*
+      重开照这台电脑上的标签记录摆（第二期 2a）：协作那个标签记着的是这一条，开页直接在它里面（~~停在目录~~）。这一条问的是「从主页点进来、五轮从库里读回来」：
+      先点「‹ 列表」回主页。
+    */
+    await waitFor(() => expect(within(sidebar()).getByRole("button", { name: "列表" })).toBeInTheDocument());
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "列表" }));
+    const row = await within(sidebar()).findByRole("button", { name: /^一/ });
     expect(within(row).getByText("全书")).toBeInTheDocument();
     fireEvent.click(row);
     await waitFor(() => expect(roundFocusByRound()).toHaveLength(5));
