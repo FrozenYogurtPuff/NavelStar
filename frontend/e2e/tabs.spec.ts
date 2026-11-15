@@ -50,7 +50,7 @@ const group = (page: Page, side: Side): Locator => page.locator(`[data-tab-group
 /** 一组里的标签（展开着是标签栏里那一排，最小化着是竖条里那一列），按先后，写的是全名（`aria-label`）。 */
 const names = (page: Page, side: Side) =>
   group(page, side)
-    .locator('[role="tab"][data-tab-id], [data-tab-minimized] [data-tab-id]')
+    .locator('[data-tab-id]:not([role="menuitem"])')
     .evaluateAll((all) => all.map((one) => one.getAttribute("aria-label") ?? ""));
 const activeTab = (page: Page, side: Side): Locator => group(page, side).locator('[role="tab"][aria-selected="true"]');
 const tab = (page: Page, name: string): Locator => page.getByRole("tab", { name, exact: true });
@@ -237,7 +237,7 @@ test("两边各最小化一次：竖条里是「图标 + 首字」（正文是�
   const leftStrip = group(page, "left");
   await expect(leftStrip).toHaveAttribute("data-tab-minimized", "");
   expect(await width(page, "left")).toBeLessThanOrEqual(45);
-  await expect(leftStrip.locator("[data-tab-id] span")).toHaveText(["1", "3", "故"]);
+  await expect(leftStrip.locator("[data-tab-id] > span.tabular-nums")).toHaveText(["1", "3", "故"]);
   await expect(leftStrip.locator('[data-tab-id][aria-current="true"]')).toHaveAccessibleName("故事线");
   await expect(page.getByRole("button", { name: "最小化右边标签栏" })).toBeDisabled();
   expect(await width(page, "right")).toBeGreaterThan(900);
@@ -253,7 +253,7 @@ test("两边各最小化一次：竖条里是「图标 + 首字」（正文是�
 
   await page.getByRole("button", { name: "最小化右边标签栏" }).click();
   const rightStrip = group(page, "right");
-  await expect(rightStrip.locator("[data-tab-id] span")).toHaveText(["协"]);
+  await expect(rightStrip.locator("[data-tab-id] > span.tabular-nums")).toHaveText(["协"]);
   await expect(page.getByRole("button", { name: "最小化左边标签栏" })).toBeDisabled();
   expect(await width(page, "left")).toBeGreaterThan(900);
   await rightStrip.locator('[data-tab-id][aria-label="协作"]').click();

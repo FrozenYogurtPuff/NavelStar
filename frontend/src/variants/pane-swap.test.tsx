@@ -42,7 +42,9 @@ const tabsIn = (side: "left" | "right") => [...group(side).querySelectorAll('[ro
 /** 定宽那一组：行内写死的宽、不伸缩。 */
 function isFixed(node: HTMLElement, width: number) {
   expect(node.style.width).toBe(`${width}px`);
-  expect(node.style.flex).toBe("none");
+  // 写的是 `flex: none`（jsdom 读回来是「0 0 auto」）：不长、不缩。
+  expect(node.style.flexGrow).toBe("0");
+  expect(node.style.flexShrink).toBe("0");
 }
 
 /** 占剩下的那一组：`flex: 1`、没有定死的宽度。 */

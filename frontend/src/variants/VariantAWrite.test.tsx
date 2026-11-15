@@ -3162,11 +3162,15 @@ function addChapterButton(title: string) {
  * 落点变）。
  */
 function addChapterIn(title: string, name = "雨夜") {
-  const structure = screen.getAllByRole("complementary")[0];
+  /*
+    每一步重新取树：作者 11-15 批的标签页起建出来的那一章开在一个新标签里，章树跟着那个标签重挂（新那一行的改名框挪到新树上，`TabsProvider` 的
+    `inheritMemory`）。~~点之前取一次树、后面一直用它~~——那是已经卸掉的那棵，往它的框里打字、按它的 ✓，事件到不了 React。
+  */
+  const structure = () => screen.getAllByRole("complementary")[0];
   fireEvent.click(addChapterButton(title));
-  const field = within(structure).getByRole("textbox", { name: /^第\d+章章名$/ });
+  const field = within(structure()).getByRole("textbox", { name: /^第\d+章章名$/ });
   fireEvent.change(field, { target: { value: name } });
-  fireEvent.click(within(structure).getByRole("button", { name: /^确认第\d+章章名$/ }));
+  fireEvent.click(within(structure()).getByRole("button", { name: /^确认第\d+章章名$/ }));
 }
 
 describe("每卷末尾那一行「＋ 添加章」：在这一卷末尾建章", () => {
@@ -3273,7 +3277,6 @@ describe("抬头那颗是「+ 新增卷」", () => {
   it("「＋ 添加章」建完之后，树把新的那一行滚到正中，而且只滚了树那一个容器", async () => {
     const probe = recordScrolls();
     openWrite();
-    const structure = screen.getAllByRole("complementary")[0];
 
     addChapterIn(work.volumes[0].title);
     await settleWrites();
@@ -3294,8 +3297,8 @@ describe("抬头那颗是「+ 新增卷」", () => {
     const row = within(tree).getByText("雨夜").closest("[data-tree-row]");
     if (row === null) throw new Error("雨夜那一行不在树上");
     expect(probe.measured).toContain(row);
-    // 抬头（「作品结构」和「+ 新增卷」本身）在树**外面**：滚的要是整条侧栏，抬头会跟着走。
-    expect(tree.contains(within(structure).getByText("作品结构"))).toBe(false);
+    // 抬头（「作品结构」和「+ 新增卷」本身）在树**外面**：滚的要是整条侧栏，抬头会跟着走。（重新取一次侧栏：建章开了新标签，原来那一条卸掉了。）
+    expect(tree.contains(within(screen.getAllByRole("complementary")[0]).getByText("作品结构"))).toBe(false);
   });
 
   /**

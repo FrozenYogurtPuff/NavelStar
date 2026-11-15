@@ -265,6 +265,10 @@ function useWidthDrag(side: "left" | "right", { floor, threshold = 0, group }: {
  * - `aria-label` 说的是这一下会怎样：「把协作栏换到中间」/「把协作栏换回右边」。悬停的字（`title`）多一句「按住左右拖可调宽度」：
  *   看得见的人才拖，读屏念的还是按下去会怎样。
  */
+/*
+  ~~产品里协作栏和中间那一块之间的那条线~~：作者 11-15 批的标签页（单子 order-tabs 第 2、7 节）起协作是右组里的一个标签，互换是两组整组对换，换成两组中间
+  那颗常驻的 `TabSwapButton`（~~指到线上才出~~）；标签页里 `UnifiedSidebar` 不画 column 那一种，这颗也就不挂了。只剩单挂 column 那一种的地方（测试）用到它。
+*/
 export function CollabBoundary() {
   const appearance = useAppearance();
   const swapped = appearance.panesSwapped;

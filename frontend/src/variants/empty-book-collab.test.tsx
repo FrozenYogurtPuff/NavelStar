@@ -414,10 +414,11 @@ describe("空书 · 一条对话跨焦点", () => {
 
     // 再建一章：「未分卷」那一组末尾那一行「＋ 添加章」，建完光标落到新的那一章上。~~先在框里敲名字再按 ✓~~——2026-10-04
     // 起点一下就建「未命名」、新那一行进章名编辑，在那儿敲名字按 ✓。
-    const tree = screen.getAllByRole("complementary")[0];
-    fireEvent.click(within(tree).getByRole("button", { name: "在「未分卷」末尾添加章" }));
-    fireEvent.change(within(tree).getByRole("textbox", { name: "第2章章名" }), { target: { value: "夜巡" } });
-    fireEvent.click(within(tree).getByRole("button", { name: "确认第2章章名" }));
+    // 每一步重新取树：建出来的那一章开在一个新标签里，章树跟着重挂（作者 11-15 批的标签页；~~点之前取一次、后面一直用~~，那是卸掉的那一棵）。
+    const tree = () => screen.getAllByRole("complementary")[0];
+    fireEvent.click(within(tree()).getByRole("button", { name: "在「未分卷」末尾添加章" }));
+    fireEvent.change(within(tree()).getByRole("textbox", { name: "第2章章名" }), { target: { value: "夜巡" } });
+    fireEvent.click(within(tree()).getByRole("button", { name: "确认第2章章名" }));
     await waitFor(() => expect(session().planWork.chapters).toHaveLength(2));
     const secondId = session().planWork.chapters.find((one) => one.id !== firstId)?.id;
     if (secondId === undefined) throw new Error("第二章没建出来");
