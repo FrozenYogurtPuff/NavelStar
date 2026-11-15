@@ -32,7 +32,8 @@ test.afterAll(async () => {
 
 /** 三页，各带一样只有那一页才有的东西：点过去之后等它出现，才算到了那一页。 */
 const SURFACES = [
-  { name: "创作", here: (page: Page) => page.getByText("自动保存", { exact: true }) },
+  // ~~「自动保存」那几个字~~（作者 11-15 删了那一行）：认抬头右边时间点那一行。
+  { name: "创作", here: (page: Page) => page.getByRole("button", { name: /^当前故事时间：/ }) },
   { name: "故事计划", here: (page: Page) => page.getByRole("button", { name: "时间轴", exact: true }) },
   { name: "世界观", here: (page: Page) => page.getByRole("button", { name: "参考资料", exact: true }) },
 ] as const;

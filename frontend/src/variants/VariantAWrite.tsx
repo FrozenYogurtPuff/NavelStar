@@ -1963,9 +1963,10 @@ function StructureTree({
                             那一段），章名那颗按钮一直铺到行的右边，章的字数右缘离行右边只剩 6px（行的 `pr-1` 4 + 按钮的 `pr-0.5` 2），节拍这边
                             还照四段 42px 留着那一格空地。~~`pr-2.5` + `gap-1` + `w-6` 占位~~ → 下面那一格只留 `pr-0.5`：行上 `pr-1` 4 + 2 = 6，
                             和章那一行同样两段、同样的类。
-                            - 锁显出来时（锁着、继承来的、部分锁定）锁叠在最右边：字数往左让一格（`mr-6`），同章那一行那一句。
-                            - 指着这一行时锁（淡）和删除那颗 × 都显出来：字数让到 × 左边（`mr-11`），不叠在一起（见 × 那一段）。
-                            - 改名那一阵 ✓ 同样让开锁（`mr-6`）：改名时多半正指着这一行，锁是显着的。
+                            - 锁显出来时（锁着、继承来的、部分锁定）：字数往左让开锁（`mr-12`），同章那一行那一句。~~`mr-6`（锁在最右边那一格）~~——作者 11-15 起
+                              ↗ 那一格空着、锁和章那一行对齐（见锁那一段）。
+                            - 指着这一行时锁（淡）和删除那颗 × 都显出来：字数让到 × 左边（`mr-[68px]`，~~`mr-11`~~），不叠在一起（见 × 那一段）。
+                            - 改名那一阵 ✓ 同样让开锁（`mr-12`，~~`mr-6`~~）：改名时多半正指着这一行，锁是显着的。
                           */}
                           {(liveMarkLabel(beatMark, session.liveRecalled !== null) ?? liveChangedLabel(beatMark, ["title", "color"])) !== undefined && (
                             <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">
@@ -1981,7 +1982,7 @@ function StructureTree({
                                 event.stopPropagation();
                                 confirmRename(beat.id);
                               }}
-                              className="mr-6 grid h-5 w-5 place-items-center rounded-md bg-white/80 text-[14px] shadow-sm"
+                              className="mr-12 grid h-5 w-5 place-items-center rounded-md bg-white/80 text-[14px] shadow-sm"
                             >
                               ✓
                             </button>
@@ -2009,10 +2010,11 @@ function StructureTree({
                                 }}
                                 /*
                                   让位（作者 10-25，照章那一行「锁显出来时字数往左让一格」那种让法，见上面那一段）：平时右缘和章那一行的字数对齐；锁显出来
-                                  时让一格（`mr-6`）；指着这一行时让到删除那颗 × 左边（`mr-11`：× 占右边 28–44px，字数右缘落在 50px）。
+                                  时让开锁（`mr-12`，同章那一行：锁在右边 33–53px，字数右缘落在 54px）；指着这一行时让到删除那颗 × 左边（`mr-[68px]`：× 占右边 57–73px，字数右缘
+                                  落在 74px）。~~`mr-6` / `mr-11`~~：那时锁在最右边那一格（4–24px）、× 在 28–44px——作者 11-15 要节拍行的锁和章行对齐（见锁那一段）。
                                 */
-                                className={`text-[12px] tabular-nums opacity-60 transition-[margin] group-hover/beat:mr-11 ${
-                                  lockLookOf(session, { kind: "beat", id: beat.id }) === "none" ? "" : "mr-6"
+                                className={`text-[12px] tabular-nums opacity-60 transition-[margin] group-hover/beat:mr-[68px] ${
+                                  lockLookOf(session, { kind: "beat", id: beat.id }) === "none" ? "" : "mr-12"
                                 }`}
                               >
                                 {characterCount}
@@ -2022,12 +2024,17 @@ function StructureTree({
                           </span>
                           {/*
                             锁定（作者 10-21）：落在上面那一格留出来的右边那一块里，不挤字数。没锁时指到这一行才显（`group/beat`）。~~同卷、章那两行，最右边那一格~~
-                            ——作者 11-15「统一成× 🔒↗ 吧」：卷、章两行是 × 🔒 ↗，节拍这一行没有 ↗，就是 × 🔒（× 在锁左边），锁照旧是最右边那一格。
+                            ——作者 11-15「统一成× 🔒↗ 吧」：卷、章两行是 × 🔒 ↗，节拍这一行没有 ↗，就是 × 🔒（× 在锁左边）。~~锁照旧是最右边那一格~~——作者 11-15
+                            （单子 order-chapter-header-three-lines · B，回「可以」）：**↗ 那一格空着**，锁照样落在「× 🔒 ↗」中间那一格，和章那一行的锁上下对齐成一列：
+                            章那一行那一摞贴在 `right-1`，↗ 24px + 间距 2px + 锁自己 `mx-0.5` 2px → 锁的右缘在 32px，再加章那一行一直带着的 1px 边框（不选中时是透明的，`right-*` 从边框
+                            里面量）→ 这里 `right-[33px]`（~~`right-8`~~：差那 1px，e2e 量出来章 244 / 节拍 245）；× 照章那一行在锁左边隔 4px（`right-[57px]`）。
+                            e2e row-icon-order 量同一棵树里章行、节拍行的锁 x 相同。
                           */}
                           {/*
                             删这一拍（作者 10-25：「侧边栏节拍hover上去显示删除按钮」）：样子照章那一行那颗 ×（同一个 `Glyph`、同尺寸、同颜色、同悬停红），
                             平时看不见，指到这一行（`group/beat`）或 Tab 停上去（`focus-visible`，自带白底，压在字数上也读得清，同 `OutlineJump`）才显。
-                            叠在锁左边：锁占右边 4–24px，× 隔 4px（同章那一行 × 和右边那一颗的间距）占 28–44px；字数指着时让到它左边（见字数那一格）。
+                            叠在锁左边：锁占右边 33–53px（↗ 那一格空着，见锁那一段），× 隔 4px（同章那一行 × 和锁的间距）占 57–73px；字数指着时让到它左边（见字数那一格）。
+                            ~~锁占右边 4–24px，× 占 28–44px~~（作者 11-15 锁对齐那一笔以前）。
 
                             - 改名那一阵（显示 ✓）不画：作者正在给它起名，旁边冒一颗删除是手滑的地方。
                             - 锁着照样能删：锁只管 AI（作者 10-21「只有用户本人通过前端能修改」），这一颗不因为锁灰掉。全局锁定、自动模式在跑也照常
@@ -2051,7 +2058,7 @@ function StructureTree({
                                   return refused === undefined;
                                 });
                               }}
-                              className="absolute right-7 top-1/2 grid h-4 w-4 -translate-y-1/2 place-items-center rounded text-[13px] leading-none text-[#bdb1a5] opacity-0 transition hover:bg-white hover:text-[#a66060] focus-visible:bg-white focus-visible:opacity-100 group-hover/beat:opacity-100"
+                              className="absolute right-[57px] top-1/2 grid h-4 w-4 -translate-y-1/2 place-items-center rounded text-[13px] leading-none text-[#bdb1a5] opacity-0 transition hover:bg-white hover:text-[#a66060] focus-visible:bg-white focus-visible:opacity-100 group-hover/beat:opacity-100"
                             >
                               <Glyph name="close" />
                             </button>
@@ -2059,7 +2066,7 @@ function StructureTree({
                           <LockToggle
                             target={{ kind: "beat", id: beat.id }}
                             reveal="group-hover/beat:opacity-60"
-                            className="absolute right-1 top-1/2 -translate-y-1/2"
+                            className="absolute right-[33px] top-1/2 -translate-y-1/2"
                           />
                           {colorBeatId === beat.id && (
                             <div
@@ -2261,12 +2268,21 @@ function StructureTree({
 }
 
 /**
- * 章节抬头、时间点那一格左边那一枚：这一章对应的故事线节点（作者 11-14 批，单子 order-collab-layout-abcf · C）。
+ * 章节抬头右边那三行（作者 11-15，单子 order-chapter-header-three-lines：「这两个按钮现在有点挤，可以重新设计下，去掉按钮边框，上下并排两行文字，点击后保留
+ * dropdown配置这些」「把本章总览放在这两行的下一行，这样相当于三行并排」「第三行本章总览末尾也加一个 ›」）每一行的样子：不带边框，靠右，指上去一层浅底；
+ * 末尾一颗同样大小、同样淡的箭头（`Chevron`），三行右对齐，三颗箭头在同一条竖线上（e2e 量）。颜色另给（节点 / 时间点同一套，总览琥珀色）。
+ * ~~带边框的那一颗时间点、节点那一枚~~（C 那一版）。
+ */
+const HEADER_LINE = "inline-flex h-[26px] min-w-0 max-w-full shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[13px] transition";
+const HEADER_LINE_PLAIN = "text-[#514840] hover:bg-[#f2ede5]";
+
+/**
+ * 章节抬头右边第一行：这一章对应的故事线节点（作者 11-14 批，单子 order-collab-layout-abcf · C；11-15 改成三行里的第一行）。
  *
- * - 从各节点自己的对应正文反查（`chapterPlanNodes`，口径写在那里），不加新数据；一个都没对应就整枚不画。
- * - 写第一个（线的颜色点 + 「主线 · 1 沈砚入巡夜司」+ ↗），不止一个时后面「等 N 个」（N 是一共几个），点开列全部。
- * - 点哪一个都是跳到故事计划、选中那个节点（`session.revealCard`，同浮窗「在主界面打开」那一下）。只读：这里不改对应正文。
- * - 样子照右边那颗时间点（同一套边框、底色、悬停金边），矮一号：它是旁注，时间点那颗才是要随手改的。
+ * - 从各节点自己的对应正文反查（`chapterPlanNodes`，口径写在那里），不加新数据；一个都没对应就这一行不画。
+ * - 写第一个（线的颜色点 + 「主线 · 1 沈砚入巡夜司」），不止一个时后面「等 N 个」，末尾下拉箭头。**整行点了出下拉**，列出全部节点，每行带 ↗、点了跳到故事计划
+ *   选中那个节点（`session.revealCard`，同浮窗「在主界面打开」那一下）。只有一个节点时也是先出下拉（~~点那一枚直接跳~~，作者 11-15）。
+ * - 字太长截短，悬停看全名（`title` 列全部）。只读：这里不改对应正文。
  */
 function ChapterPlanNodes({ chapterId }: { chapterId: string }) {
   const session = useSession();
@@ -2299,31 +2315,23 @@ function ChapterPlanNodes({ chapterId }: { chapterId: string }) {
   };
   const first = nodes[0];
   const firstLabel = chapterPlanNodeLabel(work, first.id);
+  const more = nodes.length > 1 ? ` 等 ${nodes.length} 个` : "";
   return (
-    <div ref={rootRef} data-chapter-plan-nodes="" className="relative flex min-w-0 items-center gap-1">
+    <div ref={rootRef} data-chapter-plan-nodes="" className="relative flex min-w-0 max-w-full justify-end">
       <button
         type="button"
-        data-chapter-plan-node={first.id}
-        title={`去故事计划看「${firstLabel}」`}
-        onClick={() => go(first)}
-        className="flex min-w-0 max-w-[280px] items-center gap-1.5 rounded-lg border border-[#ded4c9] bg-[#faf7f1] px-2.5 py-1.5 text-[12.5px] text-[#514840] transition hover:border-[#c69745]"
+        data-chapter-plan-more=""
+        aria-expanded={open}
+        aria-label={`这一章对应的故事线节点：${firstLabel}${more}`}
+        title={nodes.map((node) => chapterPlanNodeLabel(work, node.id)).join("\n")}
+        onClick={() => setOpen((value) => !value)}
+        className={`${HEADER_LINE} ${HEADER_LINE_PLAIN} max-w-[320px] ${open ? "bg-[#f2ede5]" : ""}`}
       >
         <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: colorOf(first) }} />
         <span className="min-w-0 truncate">{firstLabel}</span>
-        <Glyph name="arrow" className="shrink-0 text-[#aa9a89]" />
+        {more !== "" && <span className="shrink-0 text-[#a1968b]">等 {nodes.length} 个</span>}
+        <Chevron open={open} className="text-[#aa9a89]" />
       </button>
-      {nodes.length > 1 && (
-        <button
-          type="button"
-          data-chapter-plan-more=""
-          aria-expanded={open}
-          aria-label={`这一章对应 ${nodes.length} 个故事线节点，列出全部`}
-          onClick={() => setOpen((value) => !value)}
-          className="shrink-0 rounded-lg px-1.5 py-1.5 text-[12.5px] text-[#897d72] transition hover:bg-[#f2ede5] hover:text-[#514840]"
-        >
-          等 {nodes.length} 个
-        </button>
-      )}
       {open && (
         <div
           role="dialog"
@@ -2397,45 +2405,46 @@ function CurrentStoryTimePicker({
   }, [open]);
 
   return (
-    <div ref={rootRef} className="relative">
-      <div className="flex items-center gap-1.5">
+    <div ref={rootRef} className="relative flex justify-end">
+      {/*
+        章节抬头右边第二行（作者 11-15，`HEADER_LINE`）：◷ + 时间点名 + 「本轮」「N 处冲突」小签 + 下拉箭头，不带边框，点了出那张时间点设置（内容没动）。
+        ~~带边框、金边的那一颗~~。「重置为默认时点」那一颗 ~~跟在后面~~ 挪到**前面**：三行末尾的箭头要在同一条竖线上，它挂在后面就把这一行的箭头顶出去了。
+      */}
+      <div className="flex min-w-0 items-center gap-1">
+        {overridden && (
+          <button
+            type="button"
+            aria-label="重置为默认时点"
+            title="重置为默认时点"
+            onClick={() => session.setTimeOverride(null)}
+            className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-md text-[15px] text-[#927044] transition hover:bg-[#f2ede5]"
+          >
+            ↺
+          </button>
+        )}
         <button
           type="button"
           aria-label={`当前故事时间：${time.title}`}
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
-          className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[13px] transition ${
-            open
-              ? "border-[#c69745] bg-[#fff8e8] text-[#7f541b]"
-              : "border-[#ded4c9] bg-[#faf7f1] text-[#514840] hover:border-[#c69745]"
-          }`}
+          className={`${HEADER_LINE} ${open ? "bg-[#f2ede5] text-[#7f541b]" : HEADER_LINE_PLAIN}`}
         >
-          <Glyph name="clock" className="text-[16px] text-[#b87819]" />
-          <span className="font-medium">{time.title}</span>
-          {overridden && <Tag tone="accent" className="px-1.5 py-0.5">本轮</Tag>}
+          <Glyph name="clock" className="text-[14px] text-[#b87819]" />
+          <span className="min-w-0 truncate font-medium">{time.title}</span>
+          {overridden && <Tag tone="accent" className="shrink-0 px-1.5 py-0.5">本轮</Tag>}
           {conflicts.length > 0 && (
-            <Tag tone="pink" className="px-1.5 py-0.5">
+            <Tag tone="pink" className="shrink-0 px-1.5 py-0.5">
               {conflicts.length} 处冲突
             </Tag>
           )}
           <Chevron open={open} className="text-[#aa9a89]" />
         </button>
-        {overridden && (
-          <button
-            type="button"
-            aria-label="重置为默认时点"
-            onClick={() => session.setTimeOverride(null)}
-            className="grid h-7 w-7 place-items-center rounded-lg border border-[#ded4c9] bg-white text-[16px] text-[#927044] hover:border-[#c69745] hover:bg-[#fff8e8]"
-          >
-            ↺
-          </button>
-        )}
       </div>
       {open && (
         <div
           role="dialog"
           aria-label="选择当前故事时间"
-          className={`absolute right-0 top-11 ${LAYER.popup} w-[326px] rounded-2xl border border-[#dfd2c1] bg-[#fffdf9] p-4 shadow-[0_18px_55px_rgba(70,56,41,0.18)]`}
+          className={`absolute right-0 top-full mt-1 ${LAYER.popup} w-[326px] rounded-2xl border border-[#dfd2c1] bg-[#fffdf9] p-4 shadow-[0_18px_55px_rgba(70,56,41,0.18)]`}
         >
           <div className="flex items-start justify-between gap-3 border-b border-[#eee5da] pb-3">
             <div>
@@ -8224,52 +8233,45 @@ export function WriteSurface() {
                   过的那把，一章报的数等于它各节拍报的数之和。
                 */}
                 {/* 悬停说字数怎么数（作者 10-21 转来的使用意见第 10 条：「196 字」是怎么数的）。 */}
-                <div className="flex shrink-0 items-baseline gap-2">
-                  <span title={CHARACTER_COUNT_RULE} className="text-[13px] tabular-nums text-[#9b9086]">
-                    {manuscriptCharacterCount(text, 0, text.length)} 字
-                  </span>
-                  {/* 字数旁边：本章总览（作者 11-14 批，`ChapterOverview.tsx`）。预览提议时不给——那时这一列要给作者看的是提议改完的正文。 */}
-                  {!previewing && (
-                    <button
-                      ref={overviewButtonRef}
-                      type="button"
-                      data-chapter-overview-open=""
-                      onClick={openOverview}
-                      className="rounded-md px-1.5 py-0.5 text-[13px] text-[#9a5a00] transition hover:bg-[#f3e8d6]"
-                    >
-                      本章总览
-                    </button>
-                  )}
-                </div>
+                {/* ~~字数旁边：本章总览~~——作者 11-15 挪到右边那三行的第三行（见下面）。 */}
+                <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[13px] tabular-nums text-[#9b9086]">
+                  {manuscriptCharacterCount(text, 0, text.length)} 字
+                </span>
               </div>
             </div>
-            {/* 换到右边那一格时这一块会折到下一行（见上面），竖着靠右排的话「自动保存」悬在故事时间右上角；改成一行横排。 */}
             {/*
-              右边这一栏拿**剩下的宽度**（`min-w-0 flex-1`）：~~按自己的内容宽一起收~~——加了「这一章对应的故事线节点」那一枚以后（C），1280 宽时它把左边那一栏
-              挤窄，面包屑折成三行、时间点那颗也被压成两行。现在左边照自己的内容宽，右边那一枚在剩下的地方里截短，时间点那颗不缩（`shrink-0`）。
+              右边三行（作者 11-15，单子 order-chapter-header-three-lines）：从上到下故事线节点（`ChapterPlanNodes`，一个都没对应就不画）、时间点
+              （`CurrentStoryTimePicker`）、本章总览。不带边框、靠右，末尾三颗箭头在同一条竖线上（`HEADER_LINE`）。第一行和面包屑、第二行和章名大致同高，
+              第三行在下面——抬头因此高出约一行，作者看原型时认了。
+              - 这一栏拿**剩下的宽度**（`min-w-0 flex-1`）：~~按自己的内容宽一起收~~——C 那一版在 1280 宽时把左边挤窄（面包屑折三行）；节点那一行在剩下的地方里截短。
+              - **~~「● 自动保存」~~ 那一行删了**（作者 11-15：「同时删掉正文右上角的正在保存指示；章节栏右上角已经有一个状态了」）：那是写死的一句字，
+                从不会变成「正在保存」「保存失败」；真正会变的保存状态在列表栏书名那一行（「● 已保存」），各种说法在那边。~~09-30 删「本章历史」以后这一行只剩
+                「自动保存」那个圆点和字~~，随这一行一起没了。
+              - 换到右边那一格时（`panesSwapped`，这一块折到下一行）：三样排成一行、自己折行，不竖着摞（那一格窄，竖着摞右边一大块空着）。
             */}
-            <div className={panesSwapped ? "flex flex-wrap items-center gap-x-3 gap-y-2" : "flex min-w-0 flex-1 flex-col items-end gap-2"}>
-              {/* ~~标注 2：当前故事时间收进侧边栏的页边协作，正文抬头这里不再有。~~
-                  作者 2026-09-09 看完侧边栏那一版又搬了回来，原话「移动到正文部分修订
-                  历史下边吧」——它是写字的时候要随手改的东西，摆在正文抬头够得着。 */}
-              <div className="flex items-center gap-3 text-[13px] text-[#897d72]">
-                <span className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                  自动保存
-                </span>
-                {/*
-                  ~~「本章历史」~~——作者 2026-09-30：「删除正文区右上角的本章历史，只保留「历史版本」按钮」。这一行只剩
-                  「自动保存」那个圆点和字；只看这一章、只拿回这一章并进了~~「历史版本」面板（正文按钮条 ▤ 打开，「本章」筛选）~~历史页单项 · 这一章
-                  （作者 11-15：正文按钮条钟表那一颗「本章历史」进去）。
-                */}
-              </div>
-              {/* 时间点那一格左边：这一章对应的故事线节点（作者 11-14 批 · C，`ChapterPlanNodes`；一个都没对应就不画）。 */}
-              <div className="flex min-w-0 max-w-full items-center justify-end gap-2">
-                <ChapterPlanNodes chapterId={chapter.id} />
-                <div className="shrink-0">
-                  <CurrentStoryTimePicker time={time} derived={derived} />
-                </div>
-              </div>
+            <div
+              data-chapter-header-meta=""
+              className={panesSwapped ? "flex flex-wrap items-center gap-x-1 gap-y-1" : "flex min-w-0 flex-1 flex-col items-end gap-1.5"}
+            >
+              <ChapterPlanNodes chapterId={chapter.id} />
+              <CurrentStoryTimePicker time={time} derived={derived} />
+              {/*
+                第三行：本章总览（作者 11-14 批，`ChapterOverview.tsx`；11-15 从字数旁边挪到这里，前面一个小图标、末尾一颗「›」，同上面两行的箭头一样大、一样淡）。
+                预览提议时不给——那时这一列要给作者看的是提议改完的正文。
+              */}
+              {!previewing && (
+                <button
+                  ref={overviewButtonRef}
+                  type="button"
+                  data-chapter-overview-open=""
+                  onClick={openOverview}
+                  className={`${HEADER_LINE} text-[#9a5a00] hover:bg-[#f3e8d6]`}
+                >
+                  <Glyph name="outline" className="text-[13px]" />
+                  <span>本章总览</span>
+                  <Chevron className="-rotate-90 text-[#aa9a89]" />
+                </button>
+              )}
             </div>
           </div>
           {/*

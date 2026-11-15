@@ -910,12 +910,12 @@ describe("胶囊跟到三页", () => {
     */
     open();
 
-    // 创作页：面包屑右边那一句「自动保存」——1024 档下上一版浮层盖住的就是它。
+    // 创作页：面包屑右边那一句——~~「自动保存」~~（作者 11-15 删了那一行），现在认抬头右边那一栏里的时间点那一行（1024 档下上一版浮层盖住的就是这一块）。
     arriveAndLocate(rename("i1", "c1", "夜巡"));
     arriveAndLocate(renameTime("i2", "初雪那夜"));
     arriveAndLocate(describeCard("i3", "巡夜司夜官，肩上带伤。"));
     expect(session().surface).toBe("write");
-    expect(screen.getByText("自动保存")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^当前故事时间：/ })).toBeTruthy();
 
     // 故事计划页：四个分页那一排。~~第二条到了就跳过去~~（作者 10-15：「live mode不自动跳转」）——作者按「下一处」过去。
     act(() => void within(capsule()).getByRole("button", { name: "下一处" }).click());

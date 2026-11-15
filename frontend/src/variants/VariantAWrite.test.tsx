@@ -1024,7 +1024,8 @@ describe("current story time badge", () => {
    *
    * 作者原话里的「修订历史」那一颗 2026-09-10 已经整颗删掉（那一格连的是一具原型
    * 壳子）；~~同一条格子上剩的是「本章历史」，所以这里认的是它~~——那一颗 2026-09-30 也拆了
-   * （作者：「删除正文区右上角的本章历史」），那条格子上今天只剩「自动保存」，所以认它。
+   * （作者：「删除正文区右上角的本章历史」），那条格子上~~今天只剩「自动保存」，所以认它~~——「自动保存」那一行作者 11-15 也删了，认抬头那个 h1
+   * （章名）所在的 `<header>`。
    */
   it("摆在正文抬头历史那一列里，页边不再有", () => {
     openWrite();
@@ -1032,7 +1033,7 @@ describe("current story time badge", () => {
     const badge = screen.getByRole("button", {
       name: "当前故事时间：青绫抵司",
     });
-    const header = screen.getByText("自动保存").closest("header");
+    const header = screen.getByRole("heading", { level: 1, name: "青绫纸" }).closest("header");
     expect(header).not.toBeNull();
     expect(header!.contains(badge)).toBe(true);
 
@@ -1164,13 +1165,14 @@ describe("本章历史 · 正文按钮条那一颗进历史页单项 · 这一�
    * `requestItemHistory("chapter", …)` 传成书里第一章的话（手滑写成 `planWork.chapters[0]`），历史页照开、卡片照画，这一条红在请求路径上——屏幕上看不
    * 出来的那种错。
    */
-  it("「自动保存」旁边不再有它；「本章历史」落到的是光标停着的那一章，恢复问的也是这一章", async () => {
+  it("抬头右边那几行里没有它；「本章历史」落到的是光标停着的那一章，恢复问的也是这一章", async () => {
     const seen = watchHistoryCalls();
     openWrite();
 
-    const row = screen.getByText("自动保存").closest("div");
-    expect(row).not.toBeNull();
-    expect(within(row!).queryByRole("button")).toBeNull();
+    // ~~「自动保存」那一行里一颗按钮都没有~~——那一行作者 11-15 删了；抬头右边那三行（节点 / 时间点 / 本章总览）里没有「本章历史」。
+    const meta = document.querySelector<HTMLElement>("[data-chapter-header-meta]");
+    expect(meta).not.toBeNull();
+    expect(within(meta!).queryByRole("button", { name: "本章历史" })).toBeNull();
 
     await openChapterHistory();
     expect(screen.getByRole("tab", { name: "单项" })).toHaveAttribute("aria-selected", "true");
@@ -1190,11 +1192,11 @@ describe("本章历史 · 正文按钮条那一颗进历史页单项 · 这一�
    * 从前：这条格子上只剩一颗，「修订历史」四个字全屏没有；后来那一颗也没了，「本章历史」全屏没有。现在（作者 11-15）「本章历史」回来了，但只在正文按钮条上
    * 那一颗（一枚钟表图标，名字在 `aria-label` / `title` 上）：这条格子上照旧一颗按钮都不剩，「修订历史」全屏没有——哪天谁把它们加回原处，这一条当场红。
    */
-  it("这条格子上一颗按钮都不剩，「修订历史」全屏没有，「本章历史」只在正文按钮条上那一颗", () => {
+  it("「自动保存」那一行没了，「修订历史」全屏没有，「本章历史」只在正文按钮条上那一颗", () => {
     openWrite();
 
-    const row = screen.getByText("自动保存").closest("div")!;
-    expect(within(row).queryAllByRole("button")).toHaveLength(0);
+    // ~~这条格子上一颗按钮都不剩~~：那一行（「● 自动保存」）作者 11-15 整行删了，「自动保存」四个字全屏没有。
+    expect(screen.queryByText("自动保存")).toBeNull();
     expect(screen.queryByText("修订历史")).toBeNull();
     expect(screen.queryByText("本章历史")).toBeNull();
     const buttons = screen.getAllByRole("button", { name: "本章历史" });
@@ -6928,51 +6930,56 @@ describe("创作页左栏 · 输入法选字时回车不提交", () => {
 });
 
 /**
- * 章节抬头、时间点那一格左边那一枚：这一章对应的故事线节点（作者 11-14 批，单子 order-collab-layout-abcf · C；`ChapterPlanNodes`）。夹具第 1 章挂着
- * 主线 n1（整章）和北衙旧案 n8（只到节拍）。写第一个 + 「等 N 个」，点开列全部；点一个跳到故事计划选中它；去掉对应正文马上少一个；一个都没有就不画。
+ * 章节抬头右边第一行：这一章对应的故事线节点（作者 11-14 批，单子 order-collab-layout-abcf · C；11-15 改成三行里的第一行，单子 order-chapter-header-three-lines；
+ * `ChapterPlanNodes`）。夹具第 1 章挂着主线 n1（整章）和北衙旧案 n8（只到节拍）。整行一颗按钮：写第一个 +「等 N 个」+ 下拉箭头，**点了出下拉**列全部
+ * （~~点第一个直接跳~~，一个节点时也是先出下拉）；列里点一个跳到故事计划选中它；去掉对应正文马上少一个；一个都没有就不画。
  */
 describe("章节抬头 · 这一章对应的故事线节点", () => {
   const box = () => document.querySelector<HTMLElement>("[data-chapter-plan-nodes]");
+  const line = () => within(box()!).getByRole("button", { name: /^这一章对应的故事线节点：/ });
+  const list = () => screen.queryByRole("dialog", { name: "这一章对应的故事线节点" });
 
-  it("第 1 章：写第一个（主线 · 1 沈砚入巡夜司）+「等 2 个」，点开按线的先后列全部；时间点那一格在它右边", () => {
+  it("第 1 章：一行写第一个（主线 · 1 沈砚入巡夜司）+「等 2 个」，点了出下拉按线的先后列全部；时间点那一行在它下面", () => {
     openWrite();
     goToChapter("入司");
-    const shown = box();
-    expect(shown).not.toBeNull();
-    const first = within(shown!).getByRole("button", { name: "主线 · 1 沈砚入巡夜司" });
-    expect(first).toHaveAttribute("data-chapter-plan-node", "n1");
-    const more = within(shown!).getByRole("button", { name: "这一章对应 2 个故事线节点，列出全部" });
-    expect(more).toHaveTextContent("等 2 个");
-    // 时间点那一格紧挨在它右边（同一行）。
-    expect(shown!.nextElementSibling?.querySelector("[aria-label^='当前故事时间：']")).not.toBeNull();
+    expect(box()).not.toBeNull();
+    expect(line()).toHaveAccessibleName("这一章对应的故事线节点：主线 · 1 沈砚入巡夜司 等 2 个");
+    expect(line()).toHaveTextContent("主线 · 1 沈砚入巡夜司等 2 个");
+    expect(line()).toHaveAttribute("aria-expanded", "false");
+    // 时间点那一行紧挨在它下面（右边那一栏里下一个）。
+    expect(box()!.nextElementSibling?.querySelector("[aria-label^='当前故事时间：']")).not.toBeNull();
 
-    fireEvent.click(more);
-    const list = screen.getByRole("dialog", { name: "这一章对应的故事线节点" });
+    fireEvent.click(line());
+    expect(line()).toHaveAttribute("aria-expanded", "true");
     // 认读屏名（↗ 那一枚 `aria-hidden`，在字里、不在名字里）。
-    expect(within(list).getAllByRole("button").map((one) => one.getAttribute("data-chapter-plan-node"))).toEqual(["n1", "n8"]);
-    expect(within(list).getByRole("button", { name: "主线 · 1 沈砚入巡夜司" })).toBeInTheDocument();
-    expect(within(list).getByRole("button", { name: "北衙旧案 · 2 核心诡计 · 青绫辨伪" })).toBeInTheDocument();
+    expect(within(list()!).getAllByRole("button").map((one) => one.getAttribute("data-chapter-plan-node"))).toEqual(["n1", "n8"]);
+    expect(within(list()!).getByRole("button", { name: "主线 · 1 沈砚入巡夜司" })).toBeInTheDocument();
+    expect(within(list()!).getByRole("button", { name: "北衙旧案 · 2 核心诡计 · 青绫辨伪" })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "这一章对应的故事线节点" })).toBeNull();
+    expect(list()).toBeNull();
   });
 
-  it("点一个：跳到故事计划、选中那个节点（同浮窗「在主界面打开」那一下）", () => {
+  it("列里点一个：跳到故事计划、选中那个节点（同浮窗「在主界面打开」那一下）", () => {
     const session = openWriteWithSession();
     goToChapter("入司");
-    fireEvent.click(within(box()!).getByRole("button", { name: /列出全部$/ }));
-    fireEvent.click(within(screen.getByRole("dialog", { name: "这一章对应的故事线节点" })).getByRole("button", { name: "北衙旧案 · 2 核心诡计 · 青绫辨伪" }));
+    fireEvent.click(line());
+    fireEvent.click(within(list()!).getByRole("button", { name: "北衙旧案 · 2 核心诡计 · 青绫辨伪" }));
     expect([session().surface, session().lineId, session().nodeId]).toEqual(["plan", "l2", "n8"]);
   });
 
-  it("去掉一个对应正文，标签马上少一个（只剩主线那一个、没有「等」）；都去掉了整枚不画", () => {
+  it("只有一个节点时点那一行也是先出下拉、不直接跳（作者 11-15）；去掉一个对应正文马上少一个（没有「等」）；都去掉了这一行不画", () => {
     const session = openWriteWithSession();
     goToChapter("入司");
-    expect(within(box()!).getByRole("button", { name: /列出全部$/ })).toBeInTheDocument();
+    expect(line()).toHaveTextContent("等 2 个");
     act(() => {
       session().removeTextRef("n8", "ref-n8-1");
     });
-    expect(within(box()!).getByRole("button", { name: "主线 · 1 沈砚入巡夜司" })).toBeInTheDocument();
-    expect(within(box()!).queryByRole("button", { name: /列出全部$/ })).toBeNull();
+    expect(line()).toHaveAccessibleName("这一章对应的故事线节点：主线 · 1 沈砚入巡夜司");
+    expect(line()).not.toHaveTextContent("等");
+    fireEvent.click(line());
+    expect(session().surface).toBe("write");
+    expect(within(list()!).getAllByRole("button").map((one) => one.getAttribute("data-chapter-plan-node"))).toEqual(["n1"]);
+    fireEvent.keyDown(document, { key: "Escape" });
     act(() => {
       session().removeTextRef("n1", "ref-n1-1");
     });
@@ -6981,19 +6988,53 @@ describe("章节抬头 · 这一章对应的故事线节点", () => {
 });
 
 /*
-  本章总览（作者 11-14 批，单子 order-chapter-overview；`ChapterOverview.tsx`，数在 `chapterOverview.test.ts`）：字数旁边那一颗点开，中间那一栏盖上只读的一页，
+  章节抬头右边那三行（作者 11-15，单子 order-chapter-header-three-lines）：节点 / 时间点 / 本章总览，每一行一颗能 Tab 到的按钮、末尾一颗箭头；「● 自动保存」那一行删了。
+  量位置、边框交给 e2e（`header-three-lines.spec.ts`）；这里认次序、谁在里面、重置那一颗在时间点前面。
+*/
+describe("章节抬头右边三行", () => {
+  const meta = () => document.querySelector<HTMLElement>("[data-chapter-header-meta]")!;
+
+  it("从上到下：节点那一行、时间点那一行、本章总览那一行，三颗都是按钮、末尾各一颗箭头；「自动保存」没有了", () => {
+    openWrite();
+    goToChapter("入司");
+    const buttons = [...meta().children].map((child) =>
+      child.matches("button") ? child : child.querySelector("[data-chapter-plan-more], [aria-label^='当前故事时间：']"),
+    );
+    expect(buttons.map((one) => one?.getAttribute("data-chapter-plan-more") !== null ? "nodes" : one?.hasAttribute("data-chapter-overview-open") ? "overview" : one?.getAttribute("aria-label")?.startsWith("当前故事时间：") ? "time" : "?")).toEqual([
+      "nodes",
+      "time",
+      "overview",
+    ]);
+    for (const one of buttons) expect(one?.lastElementChild?.tagName.toLowerCase()).toBe("svg");
+    expect(screen.queryByText("自动保存")).toBeNull();
+  });
+
+  it("时间点改过（本轮）：「本轮」小签在那一行里，「重置为默认时点」排在那一行前面（末尾还是那颗箭头）", () => {
+    const session = openWriteWithSession();
+    act(() => session().setTimeOverride("t1"));
+    const time = screen.getByRole("button", { name: /^当前故事时间：/ });
+    expect(time).toHaveTextContent("本轮");
+    const reset = screen.getByRole("button", { name: "重置为默认时点" });
+    expect(reset.nextElementSibling).toBe(time);
+    expect(time.lastElementChild?.tagName.toLowerCase()).toBe("svg");
+  });
+});
+
+/*
+  本章总览（作者 11-14 批，单子 order-chapter-overview；`ChapterOverview.tsx`，数在 `chapterOverview.test.ts`）：抬头右边第三行那一颗（~~字数旁边~~，作者 11-15 挪的）点开，中间那一栏盖上只读的一页，
   「返回正文」/ Esc 回去；底下正文整列 `inert`。能按的只有「返回正文」和那几行「跳过去」。
 */
 describe("本章总览（只读的一页）", () => {
   const page = () => screen.queryByRole("region", { name: "本章总览" });
   const openOverview = () => fireEvent.click(document.querySelector<HTMLButtonElement>("[data-chapter-overview-open]")!);
 
-  it("字数旁边那一颗点开：中间那一栏盖上总览、底下正文 inert；各段都在；「返回正文」和 Esc 都回去", () => {
+  it("抬头右边第三行那一颗点开：中间那一栏盖上总览、底下正文 inert；各段都在；「返回正文」和 Esc 都回去", () => {
     openWrite();
     const button = document.querySelector<HTMLButtonElement>("[data-chapter-overview-open]");
     expect(button).toHaveTextContent("本章总览");
-    // 摆在字数旁边（同一格里，字数后面）。
-    expect(button!.previousElementSibling).toHaveTextContent(/^\d+ 字$/);
+    // ~~摆在字数旁边~~：作者 11-15 挪到抬头右边那三行的最后一行。
+    expect(button!.parentElement).toBe(document.querySelector("[data-chapter-header-meta]"));
+    expect(button).toBe(button!.parentElement!.lastElementChild);
     openOverview();
     const shown = page();
     expect(shown).not.toBeNull();
