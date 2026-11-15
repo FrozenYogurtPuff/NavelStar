@@ -110,6 +110,16 @@ async function storedLeft(page: Page): Promise<number | undefined> {
   return page.evaluate((key) => JSON.parse(window.localStorage.getItem(key) ?? "{}").leftWidth, KEY);
 }
 
+/**
+ * 换过位置：点两组中间那颗互换（作者 11-15 批的标签页，两组整组对换），协作到左组、页面到右组（刚操作的那一组跟着页面走，图标栏的点击开在右组）。
+ * ~~存 `panesSwapped: true` 再刷新~~：那个开关退休了，只在这本书还没有标签记录时照它摆一次；刷新那一下标签记录当场写掉（49b1803），读回来的是记录、
+ * 不换位置（CONTROL 整门槛 @71a6303 红在 266 那一条：协作还在右边）。
+ */
+async function swapSides(page: Page) {
+  await page.locator("[data-tab-swap]").click();
+  await expect(page.locator('[data-tab-group="left"]').getByRole("tab", { name: "协作", exact: true })).toBeVisible();
+}
+
 async function setStored(page: Page, patch: Record<string, unknown>) {
   await page.evaluate(
     ({ key, patch }) => {
@@ -267,7 +277,7 @@ test("换过位置：在世界观总览、单编各拖一次，宽度照样共�
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
-  await setStored(page, { panesSwapped: true });
+  await swapSides(page);
   await go(page, "世界观总览");
   expect(await railWidth(page)).toBe(240);
 
@@ -382,7 +392,7 @@ for (const swapped of [false, true]) {
     test.setTimeout(180_000);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(world.baseURL);
-    if (swapped) await setStored(page, { panesSwapped: true });
+    if (swapped) await swapSides(page);
     await go(page, "创作");
     await dragRailTo(page, 120);
     expect(await storedLeft(page)).toBe(180);

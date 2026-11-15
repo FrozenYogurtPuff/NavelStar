@@ -197,6 +197,11 @@ test("世界观在右组（~~换过位置~~）：那一页滚下去超过一屏�
   await page.mouse.move(4, 4);
   // 「沈砚」那张卡挂着两条关系，窄了够长。
   await page.getByRole("button", { name: "沈砚", exact: true }).click();
+  /*
+    等「沈砚」那个标签切过去再往下：点一张卡先换的是会话，原来那个标签（北衙）那一页先画出沈砚、下一拍才开新标签、挂上新的一页，旧那一页整个卸掉。
+    只等标题是「沈砚」会在旧那一页上就过了，接着去量的那一格随即被卸掉（`boundingBox` 回 null，CONTROL 整门槛 @71a6303）。
+  */
+  await expect(page.locator('[data-tab-group="right"]').getByRole("tab", { name: "沈砚", exact: true, selected: true })).toBeVisible();
   await expect(title(page)).toHaveValue("沈砚");
 
   /*
