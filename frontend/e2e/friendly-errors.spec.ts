@@ -99,7 +99,7 @@ test("服务商回 401：摆密钥那一句，详情里是 401 和服务商的�
   provider.fail({ status: 401, body: { error: { message: "Incorrect API key provided: sk-…", type: "invalid_request_error", code: "invalid_api_key" } } });
   await open(page, world, provider);
   await send(page, "说一句");
-  await expect(sidebar(page).getByText("服务商拒绝了请求：密钥可能有误或已过期，或该模型未开通。请在「项目设置 · 模型」中检查。", { exact: true }))
+  await expect(sidebar(page).getByText("服务商拒绝了请求：密钥可能有误或已过期，或该模型未开通。请在「设置 · 模型」中检查。", { exact: true }))
     .toBeVisible({ timeout: 30_000 });
   await expect(failure(page)).not.toContainText("本机服务是否在运行");
   const detail = await detailOf(page);

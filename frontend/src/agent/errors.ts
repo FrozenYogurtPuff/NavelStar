@@ -55,8 +55,8 @@ export const RUN_ERROR_SENTENCES: Readonly<Record<RunErrorCode, string>> = {
   // 单 copy-pass B 段（be COPYB ae783eb 改了合同 backend 那一节，这里照抄）。
   empty_reply: "模型未返回回复，常见原因是读取的内容过多。请缩小范围（少读几章、先不读设定卡）后重试。",
   context_too_long: "本轮内容超出了模型可接受的长度。请缩小范围后重试，或换用上下文更长的模型。",
-  provider_auth: "服务商拒绝了请求：密钥可能有误或已过期，或该模型未开通。请在「项目设置 · 模型」中检查。",
-  provider_not_found: "服务商找不到该模型：模型名称可能有误，或该接口未开通此模型。请在「项目设置 · 模型」中检查。",
+  provider_auth: "服务商拒绝了请求：密钥可能有误或已过期，或该模型未开通。请在「设置 · 模型」中检查。",
+  provider_not_found: "服务商找不到该模型：模型名称可能有误，或该接口未开通此模型。请在「设置 · 模型」中检查。",
   provider_rate_limit: "请求过于频繁或额度已用完，请稍后重试。",
   provider_unavailable: "服务暂时无法响应，请稍后重试。",
   // 单 33 第二步返修 b（作者 11-11 批的原句，be `run_errors.py` / 合同 run-errors.json 同一句）；~~「这条对话已经太长了，模型接不下。压缩一下前面的轮次，或者开一个新对话接着聊。」~~
@@ -115,7 +115,7 @@ const HISTORY_UNREADABLE_PREFIX = "协作历史无法读取";
  * 这句话里**不许出现任何环境变量名**。作者接下来该按的是那个「去设置里配」的
  * 按钮，而不是去改一个 shell 配置。
  */
-// ~~「项目设置 · 模型」~~——作者 11-15：书里的设置是图标栏「设置」那一页，「项目设置」那个名字没了（前端自己的这一句先改；合同里那几句见 HISTPAGE 报告）。
+// ~~「项目设置 · 模型」~~——作者 11-15：书里的设置是图标栏「设置」那一页，「项目设置」那个名字没了（前端自己的这一句 c809529 先改；合同 run-errors 那两句 be SETTINGSNAME 11e4958 改了、上面 `RUN_ERROR_SENTENCES` 照抄）。
 export const MODEL_NOT_CONFIGURED_SENTENCE =
   "尚未配置模型。请在「设置 · 模型」中填写 Base URL 和 API key，并选择要使用的模型。";
 
