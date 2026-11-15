@@ -158,10 +158,13 @@ async function lockedRow(page: Page, row: Locator, holder: Locator, shot: string
   const lock = holder.locator("[data-lock-target]").first();
   await lock.click();
   await expect(lock).toHaveAttribute("aria-pressed", "true");
+  // 等锁那一笔落定（`aria-busy` 没了）再挪开：判据问的是「平时」那个稳态。
+  await expect(lock).not.toHaveAttribute("aria-busy", "true");
   await page.mouse.move(2, 2);
   const remove = holder.locator('button[aria-label^="删除"]').first();
   await expect.poll(() => opacity(remove), { message: "锁着、没指着：× 该看不见" }).toBe(0);
-  expect(await opacity(lock), "锁着、没指着：锁该露着").toBeGreaterThan(0.3);
+  // ~~读一次~~：锁那颗带 `transition-opacity`，门槛满负载时这一下读在渐变途中（@9ac7461 读到 0.037，截图里那颗是按下的、只是还淡），等它稳下来。
+  await expect.poll(() => opacity(lock), { message: "锁着、没指着：锁该露着" }).toBeGreaterThan(0.3);
   const before = await lock.boundingBox();
   await row.hover();
   await expect.poll(() => opacity(remove), { message: "指上去 × 该出来" }).toBe(1);
