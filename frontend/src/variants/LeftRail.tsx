@@ -143,6 +143,15 @@ const ListColumnContext = createContext<ListColumnApi | null>(null);
  * portal 走了，第一列空出来，主体那一块（外面套的是 `display: contents`）就落进了 `auto` 那一列、只有内容那么宽，量出来窄过它的最少宽、
  * 整块糊上（RAIL 第一轮 e2e 在故事线页量到的）。这几页问它：在列表栏里就只留主体那一列。
  */
+/**
+ * 这一页不是列表栏的主人（作者 11-15 批的标签页，单子 order-tabs 第 4 节：列表栏跟刚操作的那一组的当前标签；协作不要列表栏；侧栏收起时谁都不画）：
+ * 包在这里面的那一页左栏一样都不画（`host` 为空，`LeftRail` 交回 `null`），也不去占列表栏的宽度。
+ */
+const LIST_COLUMN_OFF: ListColumnApi = { host: null, claim: () => {} };
+export function ListColumnOff({ children }: { children: ReactNode }) {
+  return <ListColumnContext.Provider value={LIST_COLUMN_OFF}>{children}</ListColumnContext.Provider>;
+}
+
 export function useRailInListColumn(): boolean {
   return useContext(ListColumnContext) !== null;
 }

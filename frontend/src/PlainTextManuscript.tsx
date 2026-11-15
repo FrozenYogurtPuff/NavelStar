@@ -3038,6 +3038,8 @@ export function PlainTextManuscript({
           ? look.surface
           : { background: `color-mix(in srgb, ${String(look.surface.background)} calc(${surfaceAlpha} * 100%), transparent)` }
       }
+      // 滚到哪记在这个标签的记忆里（作者 11-15 批的标签页，单子 order-tabs：「每个标签记着自己的样子……滚动位置」，`pageMemory.tsx`）：切走再切回来、两个正文标签各是各的。
+      data-page-scroll={embedded ? undefined : `write:manuscript:${chapterKey}`}
       className={embedded ? "relative" : "relative min-h-0 flex-1 overflow-y-auto"}
       onPointerDown={(event) => {
         if (!beatModeActive || initialBeatSelection) return;

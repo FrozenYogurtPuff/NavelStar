@@ -1,7 +1,9 @@
 import { createContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ICON_RAIL_WIDTH } from "../appearance";
 import { LAYER } from "../layers";
-import { useSession } from "../session";
+import { useSession, type Session } from "../session";
+import { activeTab, type TabKind, type TabPlace } from "../tabs/tabModel";
+import { useOptionalTabs, type TabsApi } from "../tabs/TabsProvider";
 import type { Page, PlanPane, Surface, WorldPane } from "../types";
 import { Glyph } from "../ui";
 
@@ -29,10 +31,11 @@ import { Glyph } from "../ui";
 export const RAIL_NAV_LABEL = "页面";
 
 type RailItem = {
-  key: string;
+  key: TabKind;
   label: string;
   glyph: string;
-  surface: Surface;
+  /** 没有标签页那一层时（单挂图标栏的测试）换到哪一页；「协作」没有页，`null`。 */
+  surface: Surface | null;
   pane?: PlanPane | WorldPane;
 };
 
@@ -54,7 +57,28 @@ const RAIL_GROUPS: { label: string; items: RailItem[] }[] = [
       { key: "material", label: "参考资料", glyph: "railBook", surface: "world", pane: "material" },
     ],
   },
+  /* 「智能体」（作者 11-15 批，单子 order-tabs 第 3 节：「最左边栏添加智能体按钮在世界观之下：- 智能体 - 机器人icon 协作」）：点了开协作标签。 */
+  { label: "智能体", items: [{ key: "collab", label: "协作", glyph: "railBot", surface: null }] },
 ];
+
+/**
+ * 点图标栏的一项开哪一个地方（作者 11-15 批，单子 order-tabs 第 1 节）：整书视图（故事线、大纲、时间轴、时序图、历史、设置）每种一份；正文 / 设定卡 /
+ * 参考资料开最近看过的那一章 / 那张卡 / 那份（会话里那一份导航记着的，没有就那一页自己落到第一个）；协作开那一个协作标签。
+ */
+function railPlace(kind: TabKind, session: Session): TabPlace {
+  if (kind === "write") return { kind, target: session.chapterId };
+  if (kind === "setting") {
+    if (session.settingView === "relation" && session.relationId !== null) return { kind, target: `relation:${session.relationId}` };
+    return { kind, target: session.conceptId === null ? null : `concept:${session.conceptId}` };
+  }
+  if (kind === "material") return { kind, target: session.materialId };
+  return { kind, target: null };
+}
+
+/** 图标栏亮哪一颗（单子第 1 节）：刚操作的那一组当前标签的那一种。 */
+function railKindOn(tabs: TabsApi): TabKind | null {
+  return activeTab(tabs.state[tabs.state.focus])?.kind ?? null;
+}
 
 /**
  * 每一项那一身皮：56 宽、图标在上字在下。选中 / 悬停 / 键盘焦点三样，颜色都是已有的（见文件头）。浮窗那一项（`FloatWindows.tsx`）也穿这一身。
@@ -110,31 +134,45 @@ export function IconRail({
   floatSlot: (node: HTMLElement | null) => void;
 }) {
   const session = useSession();
-  // 认 `page`，不认 `surface`：在历史 / 设置页上 `surface` 还是进来之前那个内容页，那一颗不亮。
+  const tabs = useOptionalTabs();
+  /*
+    亮哪一颗：标签页那一层在时认刚操作的那一组当前标签的那一种（作者 11-15 批，单子 order-tabs）；~~认 `page`~~（单挂图标栏的测试照旧认 `page`，不认 `surface`：
+    在历史 / 设置页上 `surface` 还是进来之前那个内容页，那一颗不亮）。
+  */
+  const kindOn = tabs === null ? null : railKindOn(tabs);
   const isOn = (item: RailItem) =>
-    session.page === item.surface &&
-    (item.pane === undefined ||
-      (item.surface === "plan" ? session.planPane === item.pane : session.worldPane === item.pane));
+    tabs !== null
+      ? kindOn === item.key
+      : session.page === item.surface &&
+        (item.pane === undefined || (item.surface === "plan" ? session.planPane === item.pane : session.worldPane === item.pane));
+  /**
+   * 点一项：标签页那一层在时开在刚操作的那一组（`railPlace`，照「只有一份」：开着就切过去 / 挪过来）；~~换到那一页（`resumePage` + `setPlanPane` /
+   * `setWorldPane`）~~（单挂图标栏的测试照旧换页）。
+   */
+  const go = (item: RailItem) => {
+    if (tabs !== null) {
+      tabs.open(railPlace(item.key, session));
+      return;
+    }
+    if (item.surface === null) return;
+    session.resumePage(item.surface);
+    if (item.surface === "plan" && item.pane !== undefined) session.setPlanPane(item.pane as PlanPane);
+    if (item.surface === "world" && item.pane !== undefined) session.setWorldPane(item.pane as WorldPane);
+  };
   /** 历史 / 设置那两颗（打开一页的，同内容页那几颗一身皮、一样亮）。 */
   const pageButton = (key: "history" | "settings", label: string, glyph: string) => {
-    const on = session.page === key;
+    const on = tabs !== null ? kindOn === key : session.page === key;
     return (
       <button
         type="button"
         data-rail-item={key}
         aria-current={on ? "page" : undefined}
-        onClick={() => session.resumePage(key satisfies Page)}
+        onClick={() => (tabs !== null ? tabs.open({ kind: key, target: null }) : session.resumePage(key satisfies Page))}
         className={`${ITEM_CLASS} ${on ? ITEM_ON : ITEM_OFF}`}
       >
         <ItemBody glyph={glyph} label={label} on={on} />
       </button>
     );
-  };
-  // `resumePage`：回到一页「原来的样子」（作者 11-15「九页各记各的状态」）——回创作页时正文滚回离开时的位置；别的页自己记（`pageMemory.tsx`）。
-  const go = (item: RailItem) => {
-    session.resumePage(item.surface);
-    if (item.surface === "plan" && item.pane !== undefined) session.setPlanPane(item.pane as PlanPane);
-    if (item.surface === "world" && item.pane !== undefined) session.setWorldPane(item.pane as WorldPane);
   };
   return (
     <nav
@@ -157,9 +195,23 @@ export function IconRail({
           <button type="button" aria-label="回到书架" title="退出作品，回到书架" data-rail-item="shelf" onClick={exit} className={`${ITEM_CLASS} ${ITEM_OFF}`}>
             <ItemBody glyph="railBack" label="书架" on={false} />
           </button>
-          <div aria-hidden="true" className="mt-[10px] h-px w-9 bg-[#d8cfc4]" />
         </>
       )}
+      {/* 「侧栏」（作者 11-15 批，单子 order-tabs 第 3 节：「最左边栏的书架下面加一个汉堡菜单按钮叫侧栏，点击后可以收回/展开左侧栏」）：记住（这本书重开照旧）。 */}
+      {tabs !== null && (
+        <button
+          type="button"
+          data-rail-item="sidebar"
+          aria-label="侧栏"
+          aria-expanded={!tabs.sidebarCollapsed}
+          title={tabs.sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
+          onClick={() => tabs.setSidebarCollapsed(!tabs.sidebarCollapsed)}
+          className={`mt-1 ${ITEM_CLASS} ${ITEM_OFF}`}
+        >
+          <ItemBody glyph="railSidebar" label="侧栏" on={false} />
+        </button>
+      )}
+      {(exit !== null || tabs !== null) && <div aria-hidden="true" className="mt-[10px] h-px w-9 bg-[#d8cfc4]" />}
       <div data-rail-pages="" className="flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto py-px [scrollbar-width:none]">
       {RAIL_GROUPS.map((group, index) => (
         <div

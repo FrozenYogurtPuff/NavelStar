@@ -1,3 +1,4 @@
+import { useInTabs } from "../tabs/inTabs";
 import { useState } from "react";
 import { effectiveRightWidth, MIN_VISIBLE_COLLAB_WIDTH, useAppearance } from "../appearance";
 import { useViewportSize } from "../fabDrag";
@@ -65,12 +66,19 @@ export function UnifiedSidebar({
   sections,
   pane,
   dimmed = false,
+  variant = "column",
 }: {
   header?: ReactNode;
   sections: readonly SidebarSection[];
   pane?: ReactNode;
   dimmed?: boolean;
+  /**
+   * `column`：~~各页自己画的右边那一栏~~；`tab`：标签页里的协作标签（作者 11-15 批，单子 order-tabs：「原来右边的协作栏不再是固定的一栏，它就是右组里的一个
+   * 协作标签」）——铺满那一组、没有自己的分界线（拖宽、互换在两组中间那条分隔线上）。标签页布局里（`useInTabs`）`column` 那一种不画。
+   */
+  variant?: "column" | "tab";
 }) {
+  const inTabs = useInTabs();
   const appearance = useAppearance();
   const viewport = useViewportSize();
   /** 换到中间时被挤得太窄就糊上（`centerSqueeze.ts`）；在右边当侧栏时它不在中间，不管。 */
@@ -85,6 +93,8 @@ export function UnifiedSidebar({
     });
 
   if (sections.length === 0 && pane === undefined) return null;
+  // 标签页布局里各页不再自己画右边那一栏（协作是一个标签）。
+  if (inTabs && variant === "column") return null;
   const dim = dimmed ? "pointer-events-none opacity-30" : "";
 
   const renderSection = (section: SidebarSection) => {
@@ -122,11 +132,11 @@ export function UnifiedSidebar({
        2026-10-01 起这一栏能和中间那一块换位置（`paneSwap.ts`）：换了它在中间、占剩下那一大块，`rightWidth` 归右边那一格。
        分界那条边跟着换边：没换时是左边线，换了是右边线（左边挨着的章树自己有右边线）。 */
     <aside
-      style={collabPaneStyle(appearance.panesSwapped, effectiveRightWidth(appearance, viewport.width))}
-      className={`${FRAME} ${appearance.panesSwapped ? "border-r" : "border-l"} ${dim}`}
+      style={variant === "tab" ? { flex: "1 1 0%", minWidth: 0 } : collabPaneStyle(appearance.panesSwapped, effectiveRightWidth(appearance, viewport.width))}
+      className={`${FRAME} ${variant === "tab" ? "" : appearance.panesSwapped ? "border-r" : "border-l"} ${dim}`}
       aria-label="统一侧边栏"
     >
-      <CollabBoundary />
+      {variant === "column" && <CollabBoundary />}
       {/*
         分界线（`CollabBoundary`）以外的那一整块。包这一层是为了**糊的时候不糊线**：换到中间被挤窄时这一层 `inert` + 模糊，线和
         交换按钮在它外面，照样拖得回来、点得回去（`centerSqueeze.ts`）。

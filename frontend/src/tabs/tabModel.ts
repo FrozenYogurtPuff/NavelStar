@@ -104,6 +104,29 @@ export function openPlace(state: TabsState, place: TabPlace, side: GroupSide = s
   return next;
 }
 
+/**
+ * 一个标签就地换成另一个地方（不新开）：只给「还没落到哪一个东西上」的那种（`target` 为 `null`）用——空书上建出第一章、设定卡页还没选卡时选了一张。
+ * 别处已经开着那个地方就不换（交回原样，由 `openPlace` 去切过去）。
+ */
+export function retargetTab(state: TabsState, id: string, place: TabPlace): TabsState {
+  const found = findTab(state, id);
+  if (found === null || findPlace(state, place) !== null) return state;
+  const tabs = state[found.side].tabs.map((tab) => (tab.id === id ? { ...place, id } : tab));
+  return { ...state, [found.side]: { ...state[found.side], tabs } };
+}
+
+/**
+ * 要开一页时开在哪一组（单子第 1 节「图标栏的点击、各处「跳过去 ↗」……都开在这一组」）：刚操作的那一组；**它当前是协作时开在另一组**（fe 读作者那几句定的，
+ * 报告里请作者定：作者「操作智能体协作的时候，左边列表栏改为显示另一个可视页面的列表」——协作那一栏是聊天的地方，聊着聊着点图标栏「正文」、点提议卡上的
+ * ↗，要看的那一页摆在协作旁边，不盖掉对话）。另一组最小化着就还是刚操作的那一组。要开的是协作本身就开在刚操作的那一组。
+ */
+export function openSideFor(state: TabsState, place: TabPlace): GroupSide {
+  const tab = focusedTab(state);
+  const other = otherSide(state.focus);
+  if (place.kind !== "collab" && tab?.kind === "collab" && !state[other].minimized) return other;
+  return state.focus;
+}
+
 /** 点一个标签：切过去，那一组变成刚操作的、还原。 */
 export function activateTab(state: TabsState, side: GroupSide, id: string): TabsState {
   if (!state[side].tabs.some((tab) => tab.id === id)) return state;

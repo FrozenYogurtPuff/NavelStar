@@ -1,3 +1,4 @@
+import { useInTabs } from "./tabs/inTabs";
 import { useSyncExternalStore } from "react";
 import { DIFF_VIEWS, type DiffView } from "./diff";
 
@@ -547,11 +548,13 @@ export function useAppearance(): Appearance {
  * 一趟节拍标签（`e2e/beat-label-remeasure.spec.ts` 数的「拖一次只量个位数趟」就是这么红的）。一位布尔值变了才重画。
  */
 export function usePanesSwapped(): boolean {
-  return useSyncExternalStore(
+  const swapped = useSyncExternalStore(
     subscribe,
     () => getAppearance().panesSwapped,
     () => DEFAULT_APPEARANCE.panesSwapped,
   );
+  // 标签页布局里不换位置（作者 11-15 批，单子 order-tabs 第 2 节：左右互换是两组标签页整组对换，`paneSwap.ts` 那一套退休）。
+  return useInTabs() ? false : swapped;
 }
 
 /**

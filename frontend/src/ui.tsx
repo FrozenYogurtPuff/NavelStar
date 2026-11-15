@@ -136,6 +136,21 @@ const drawnGlyphs: Record<string, ReactNode> = {
       <path d="M4.8 8h4.2M4.8 10.6h2.8" />
     </svg>
   ),
+  /** 「智能体 · 协作」（作者 11-15 批，单子 order-tabs 第 3 节：机器人图标，线条规格同这一族）；协作标签上也是它。 */
+  railBot: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-bot" className="h-[1em] w-[1em]">
+      <rect x="2.8" y="5" width="10.4" height="7.8" rx="2.2" />
+      <path d="M8 5V2.8M6.6 2.6h2.8" />
+      <path d="M6 8.6v.6M10 8.6v.6M6.4 11h3.2" />
+      <path d="M1.6 8v2.2M14.4 8v2.2" />
+    </svg>
+  ),
+  /** 「侧栏」（作者 11-15 批，单子 order-tabs 第 3 节：汉堡图标）：收起 / 展开列表栏。 */
+  railSidebar: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-sidebar" className="h-[1em] w-[1em]">
+      <path d="M2.6 4h10.8M2.6 8h10.8M2.6 12h10.8" />
+    </svg>
+  ),
   railBook: (
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-book" className="h-[1em] w-[1em]">
       <path d="M2.6 3.4c1.9-.8 3.7-.6 5.4.8 1.7-1.4 3.5-1.6 5.4-.8v9.4c-1.9-.8-3.7-.6-5.4.8-1.7-1.4-3.5-1.6-5.4-.8z" />

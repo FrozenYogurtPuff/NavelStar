@@ -10,6 +10,7 @@ import {
   focusSide,
   minimizeGroup,
   openPlace,
+  openSideFor,
   parseTabs,
   restoreGroup,
   swapGroups,
@@ -149,5 +150,18 @@ describe("tabModel：读回存着的那一份", () => {
     expect([back.left.minimized, back.right.minimized]).toEqual([false, false]);
     const one = parseTabs({ ...state, left: { ...state.left, minimized: true } }, () => true)!;
     expect(one.focus).toBe("right");
+  });
+});
+
+describe("tabModel：开在哪一组", () => {
+  it("刚操作的那一组当前是协作：开在另一组（不盖掉对话）；另一组最小化着就还在这一组；要开的是协作本身就在刚操作的那一组", () => {
+    let state = activateTab(defaultTabs("c1"), "right", "t1");
+    expect(state.focus).toBe("right");
+    expect(openSideFor(state, chapter("c3"))).toBe("left");
+    expect(openSideFor(state, { kind: "collab", target: null })).toBe("right");
+    state = minimizeGroup(state, "left");
+    expect(openSideFor(state, chapter("c3"))).toBe("right");
+    // 刚操作的那一组当前是一页：就开在这一组。
+    expect(openSideFor(defaultTabs("c1"), chapter("c3"))).toBe("left");
   });
 });

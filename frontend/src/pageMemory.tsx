@@ -27,18 +27,28 @@ import {
  * 一本书一份（挂在 `Workbench` 外面，换书整份换掉）；刷新整页不记（单子：「刷新整页记不记得照现在的规矩，不新加」）。没挂这一层（单挂某个组件的测试）时
  * `useRemembered` 退回普通的 `useState`、滚动不记不摆。
  */
-type PageMemory = {
+export type PageMemory = {
   readonly values: Map<string, unknown>;
   readonly scrolls: Map<string, number>;
 };
+
+/**
+ * 一份空的记忆。~~一本书一份~~——作者 11-15 批的标签页（单子 order-tabs 第 1 节「每个标签记着自己的样子……关掉就丢」）：**一个标签一份**，由标签层
+ * （`tabs/TabsProvider.tsx`）给每个标签建一份、递给那个标签那一页外面的 `PageMemoryProvider`；关掉标签就扔。滚动照旧整页听（两组同时开着的两页键不会撞：
+ * 同一个页面只有一份，各页带 id 的那几层键里带着 id）。
+ */
+export function createPageMemory(): PageMemory {
+  return { values: new Map(), scrolls: new Map() };
+}
 
 const PageMemoryContext = createContext<PageMemory | null>(null);
 
 /** 摆回滚动位置最多等几帧（内容读回来才长高：清单、正文、对照）。 */
 const RESTORE_FRAMES = 90;
 
-export function PageMemoryProvider({ children }: { children: ReactNode }) {
-  const [memory] = useState<PageMemory>(() => ({ values: new Map(), scrolls: new Map() }));
+export function PageMemoryProvider({ children, memory: given }: { children: ReactNode; memory?: PageMemory }) {
+  const [own] = useState<PageMemory>(createPageMemory);
+  const memory = given ?? own;
   useEffect(() => {
     const onScroll = (event: Event) => {
       const target = event.target;

@@ -903,6 +903,10 @@ export type Session = {
   setSurface: (surface: Surface) => void;
   /** 换到某一页（图标栏那几颗、跳过来的入口）：内容页同 `setSurface`；「历史」「设置」只换 `page`，`surface` 留着进来之前那一页。 */
   setPage: (page: Page) => void;
+  /** 此刻在哪：一份导航快照（标签页每个标签存一份，作者 11-15 批，单子 order-tabs；卡上 ↗ 记「回到哪」也是它）。 */
+  captureNav: (options?: { scroll?: boolean }) => NavPoint;
+  /** 照一份导航快照把那几格原样摆回去（切标签、↗ 回去）。 */
+  applyNav: (point: NavPoint) => void;
   /** 图标栏点一页回去：同 `setPage`，回创作页时正文滚回离开时的位置（还是那一章的话；作者 11-15「九页各记各的状态」）。 */
   resumePage: (page: Page) => void;
   setChapterId: (id: string) => void;
@@ -2432,6 +2436,9 @@ function sameManuscript(
  * 作者点卡上 ↗ 那一刻在哪（`returnRef`）：live 落一处会动的那几格（`landAt`）原样记下来，回去时原样摆回去。时刻那两格记的是原值（`undefined` =
  * 跟着「此刻」走），不是算出来的那一刻。正文滚到哪只在创作页、正文那一格挂着时有（`manuscript`）。
  */
+/** 一份导航快照（`captureNav` / `applyNav`）：标签页每个标签存一份（作者 11-15 批，单子 order-tabs），卡上 ↗ 记的「回到哪」也是它。 */
+export type NavPoint = ReturnPoint;
+
 type ReturnPoint = {
   surface: Surface;
   /** 那一刻眼前是哪一页（在「历史」「设置」页上按的 ↗，回去回到那一页）。 */
@@ -2778,6 +2785,8 @@ function SessionState({
    * 就清掉。别的退出（换对话……）也清，不回去。
    */
   const returnRef = useRef<ReturnPoint | null>(null);
+  /** 每一拍都刷新的那一份导航（`captureNav` 读它；`manuscript` 在取快照那一刻另量）。 */
+  const navNowRef = useRef<Omit<ReturnPoint, "manuscript"> | null>(null) as { current: Omit<ReturnPoint, "manuscript"> };
   /** 创作页正文那一格「此刻滚到哪」的读法（`registerManuscriptScroll`）。正文那一格没挂着（别的页、正画着预览）是 `null`。 */
   const manuscriptScrollRef = useRef<(() => number) | null>(null);
   const [manuscriptRestore, setManuscriptRestore] = useState<{ chapterId: string; top: number; requestId: number } | null>(null);
@@ -7635,27 +7644,20 @@ function SessionState({
    */
   const noteReturn = () => {
     if (returnRef.current !== null) return;
-    const read = manuscriptScrollRef.current;
-    returnRef.current = {
-      surface,
-      page,
-      chapterId,
-      paragraph,
-      beatId,
-      planPane,
-      lineId: pickedLineId,
-      nodeId,
-      planFocusId,
-      timelineNodeOverride,
-      worldPane,
-      settingView,
-      conceptId,
-      relationId,
-      cardCategoryId,
-      worldTimeOverride,
-      materialId,
-      settingsCategory,
-      manuscript: surface === "write" && chapterId !== null && read !== null ? { chapterId, top: read() } : null,
+    returnRef.current = captureNav();
+  };
+
+  /**
+   * 此刻在哪（一份导航快照：哪一页、哪一章哪一拍、故事计划 / 世界观哪一格选着谁、两个「此刻」的覆盖、正文滚到哪）。~~只给卡上 ↗ 记「回到哪」用~~——
+   * 作者 11-15 批的标签页（单子 order-tabs 第 1 节「每个标签记着自己的样子」）：每个标签存一份，切回来照它摆（`applyNav`）。读的是每一拍都刷新的
+   * `navNowRef`，不吃 `value` 那个 useMemo 的依赖表。
+   */
+  const captureNav = (options: { scroll?: boolean } = {}): ReturnPoint => {
+    const read = options.scroll === false ? null : manuscriptScrollRef.current;
+    const now = navNowRef.current;
+    return {
+      ...now,
+      manuscript: now.surface === "write" && now.chapterId !== null && read !== null ? { chapterId: now.chapterId, top: read() } : null,
     };
   };
 
@@ -7672,6 +7674,14 @@ function SessionState({
    */
   const goBack = (back: ReturnPoint | null) => {
     if (back === null) return;
+    applyNav(back);
+  };
+
+  /**
+   * 照一份导航快照（`captureNav`）把那几格原样摆回去：先把压着的字发出去，再落格子、换章，最后换页；正文那一格滚回快照里的位置（`manuscriptRestore`，
+   * 正文挂上来那一刻吃）。~~只是 ↗ 回去那一条（`goBack`）~~——标签页切换也走这里（作者 11-15，单子 order-tabs）。
+   */
+  const applyNav = (back: ReturnPoint) => {
     queue.flush();
     // ~~`setSettingsCategory(back.settingsCategory)`~~：设置是一页，回到哪一页在最后（`back.page`）。
     setPlanPane(back.planPane);
@@ -7686,7 +7696,8 @@ function SessionState({
     setCardCategoryId(back.cardCategoryId);
     setWorldTimeOverride(back.worldTimeOverride);
     setMaterialId(back.materialId);
-    if (back.chapterId !== null && back.chapterId !== chapterId) goToChapter(back.chapterId);
+    // 比的是此刻那一章（`chapterIdNowRef`）：标签页那一路从别的回调里调它，闭包里的 `chapterId` 可能是旧的。
+    if (back.chapterId !== null && back.chapterId !== chapterIdNowRef.current) goToChapter(back.chapterId);
     setParagraph(back.paragraph);
     setBeatId(back.beatId);
     if (back.manuscript !== null) {
@@ -10341,12 +10352,34 @@ function SessionState({
     }
   };
 
+  navNowRef.current = {
+    surface,
+    page,
+    chapterId,
+    paragraph,
+    beatId,
+    planPane,
+    lineId: pickedLineId,
+    nodeId,
+    planFocusId,
+    timelineNodeOverride,
+    worldPane,
+    settingView,
+    conceptId,
+    relationId,
+    cardCategoryId,
+    worldTimeOverride,
+    materialId,
+    settingsCategory,
+  };
   const value = useMemo<Session>(
     () => ({
       surface,
       page,
       setPage,
       resumePage,
+      captureNav,
+      applyNav,
       settingsRequest,
       chapterId,
       beatId,
@@ -11641,6 +11674,46 @@ export function useLiveActive(): boolean {
 /** 外面有会话就是它，没有是 `null`（单独挂的组件：提议卡、正文预览在测试里常常不带会话）。在 diff 上直接改提议那几处用它：没有会话就当不能改。 */
 export function useOptionalSession(): Session | null {
   return useContext(SessionContext);
+}
+
+/**
+ * 一组标签页里那一页读到的会话（作者 11-15 批，单子 order-tabs 第 1 节）。会话里「在哪一页、哪一章、哪一格选着谁」只有一份，跟着**刚操作的那一组**
+ * 的当前标签走（`tabs/TabsProvider.tsx` 两头同步）；另一组照样画着它自己那个标签——这一层把那一串导航换成那个标签的快照（`nav`），别的（书、草稿、
+ * live……）照旧是同一份。`nav` 为 `null` 就原样往下递（刚操作的那一组）：同一个 Provider 一直在，一组从「另一组」变成「刚操作的」不重挂。
+ * `patch`：每个标签自己的那几样（正文那一格登记滚动、挂上时滚回哪），两组同时开着正文时不互相顶掉。
+ */
+export function SessionNavOverride({ nav, patch, children }: { nav: NavPoint | null; patch?: Partial<Session>; children: ReactNode }) {
+  const session = useContext(SessionContext);
+  const value = useMemo(() => {
+    if (session === null) return null;
+    const base = nav === null ? session : overlayNav(session, nav);
+    return patch === undefined ? base : { ...base, ...patch };
+  }, [session, nav, patch]);
+  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+}
+
+function overlayNav(session: Session, nav: NavPoint): Session {
+  return {
+    ...session,
+    surface: nav.surface,
+    page: nav.page,
+    chapterId: nav.chapterId,
+    paragraph: nav.paragraph,
+    beatId: nav.beatId,
+    planPane: nav.planPane,
+    lineId: nav.lineId,
+    nodeId: nav.nodeId,
+    planFocusId: nav.planFocusId,
+    timeNodeId: nav.timelineNodeOverride === undefined ? session.nowTimeId : nav.timelineNodeOverride,
+    worldPane: nav.worldPane,
+    settingView: nav.settingView,
+    conceptId: nav.conceptId,
+    relationId: nav.relationId,
+    cardCategoryId: nav.cardCategoryId,
+    worldTimeId: nav.worldTimeOverride === undefined ? session.nowTimeId : nav.worldTimeOverride,
+    materialId: nav.materialId,
+    settingsCategory: nav.settingsCategory,
+  };
 }
 
 /**

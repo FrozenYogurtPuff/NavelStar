@@ -7304,6 +7304,11 @@ function useAddPicker(onNote: (id: string | null) => void, skills: ForcedSkillsS
 export function WriteSurface() {
   const session = useSession();
   const { chapter, text, derived, time } = useChapter();
+  /*
+    正文那一格滚到哪（`write:manuscript:<章>`）照这个标签的记忆摆回去（作者 11-15 批的标签页，单子 order-tabs「两个正文标签各自的滚动位置……来回切都在」）。
+    ~~只在章树那一格里摆~~（`StructureTree` 照旧也摆）：这一页不是列表栏的主人时（另一组、侧栏收起）章树不画，靠这里。摆在 `chapter === null` 那道闸前面。
+  */
+  useRestorePageScroll("write");
   /**
    * 正文那一列和右边协作栏换没换位置（`paneSwap.ts`）：换了正文那一列在右边、`rightWidth` 宽。只订阅这一位，不订阅整份设置：
    * 拖栏宽时那一份每一帧都在变，订阅整份这一屏就每一帧重画、正文每一帧重量节拍标签。

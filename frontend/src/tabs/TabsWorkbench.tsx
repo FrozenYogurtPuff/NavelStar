@@ -1,0 +1,304 @@
+import { type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { effectiveRightWidth, useAppearance } from "../appearance";
+import { useViewportSize } from "../fabDrag";
+import { LAYER } from "../layers";
+import { PageMemoryProvider } from "../pageMemory";
+import { SessionNavOverride, useSession, type Session } from "../session";
+import { Glyph } from "../ui";
+import { ListColumn, ListColumnOff } from "../variants/LeftRail";
+import { ResizeHandle } from "../variants/ResizeHandle";
+import { InTabsContext } from "./inTabs";
+import { activeTab, type GroupSide, type Tab } from "./tabModel";
+import { TAB_GLYPH, tabFullTitle, tabTitle } from "./tabPlaces";
+import { useTabs } from "./TabsProvider";
+
+/**
+ * 两组标签页那一整块（作者 11-15 批，单子 order-tabs 第 1、2、4 节；状态在 `TabsProvider.tsx`）：[列表栏（能收起）][左组][分隔线 + 互换钮][右组]。
+ * 每组最上面一条标签栏，下面是当前那个标签的页。各页照旧自己画中间那一块、往列表栏 portal 左栏；**不再自己画右边那一栏**（协作是一个标签，
+ * `InTabsContext`），也不换位置（左右互换是两组整组对换）。
+ */
+
+/**
+ * 另一组那一页拿到的会话里另外换掉的几样：正文那一格不往全局登记滚动、不吃全局的「滚回哪」，几样一次性的跳转（跳到正文某一处、live 落地、去改纲目）
+ * 只给刚操作的那一组——两组同时开着正文时不互相顶掉、不两边一起跳。
+ */
+const OTHER_GROUP_PATCH: Partial<Session> = {
+  registerManuscriptScroll: () => {},
+  manuscriptRestore: null,
+  writingTarget: null,
+  manuscriptJump: null,
+  formalLanding: null,
+  outlineTarget: null,
+};
+
+const GROUP_LABEL: Record<GroupSide, string> = { left: "左边标签页", right: "右边标签页" };
+/** 最小化以后那一条竖条多宽。 */
+export const MINIMIZED_STRIP_WIDTH = 44;
+
+export function TabsShell({ listHead, notices, renderPage }: { listHead: ReactNode; notices: ReactNode; renderPage: (tab: Tab) => ReactNode }) {
+  const api = useTabs();
+  const main = (
+    <div data-main-column="" className="flex min-w-0 flex-1 flex-col">
+      {notices}
+      <TabGroups renderPage={renderPage} />
+    </div>
+  );
+  return (
+    <InTabsContext.Provider value>
+      {api.sidebarCollapsed ? (
+        main
+      ) : (
+        <ListColumn head={listHead} scrollKey={api.listOwner === null ? undefined : `tabs-${api.listOwner}`}>
+          {main}
+        </ListColumn>
+      )}
+    </InTabsContext.Provider>
+  );
+}
+
+function TabGroups({ renderPage }: { renderPage: (tab: Tab) => ReactNode }) {
+  const api = useTabs();
+  const appearance = useAppearance();
+  const viewport = useViewportSize();
+  const { left, right } = api.state;
+  const rightWidth = effectiveRightWidth(appearance, viewport.width);
+  const styleOf = (side: GroupSide): CSSProperties => {
+    const group = api.state[side];
+    if (group.minimized) return { width: MINIMIZED_STRIP_WIDTH, flex: "none" };
+    const other = api.state[side === "left" ? "right" : "left"];
+    if (side === "left" || other.minimized) return { flex: "1 1 0%", minWidth: 0 };
+    return { width: rightWidth, flex: "none" };
+  };
+  return (
+    <div data-tab-groups="" className="relative flex min-h-0 min-w-0 flex-1">
+      <TabGroupView side="left" style={styleOf("left")} renderPage={renderPage} />
+      {!left.minimized && !right.minimized && <GroupDivider />}
+      <TabGroupView side="right" style={styleOf("right")} renderPage={renderPage} />
+    </div>
+  );
+}
+
+function TabGroupView({ side, style, renderPage }: { side: GroupSide; style: CSSProperties; renderPage: (tab: Tab) => ReactNode }) {
+  const api = useTabs();
+  const group = api.state[side];
+  const focused = api.state.focus === side;
+  if (group.minimized) return <MinimizedStrip side={side} style={style} />;
+  const tab = activeTab(group);
+  return (
+    <section
+      data-tab-group={side}
+      data-tab-focused={focused ? "" : undefined}
+      aria-label={GROUP_LABEL[side]}
+      style={style}
+      // 点 / 打字落在这一组：先变成刚操作的那一组（捕获阶段，点击本身照旧走会话那一套，见 `TabsProvider` 头上「另一组照样画」）。
+      onPointerDownCapture={() => api.focus(side)}
+      onFocusCapture={() => api.focus(side)}
+      className={`relative flex min-h-0 min-w-0 flex-col bg-[#fffdf9] ${side === "right" ? "border-l border-[#e4ddd5]" : ""}`}
+    >
+      <TabBar side={side} />
+      <div className="relative flex min-h-0 min-w-0 flex-1">
+        {tab === null ? <EmptyGroup side={side} /> : <TabBody tab={tab} side={side} focused={focused} renderPage={renderPage} />}
+      </div>
+    </section>
+  );
+}
+
+function TabBody({ tab, side, focused, renderPage }: { tab: Tab; side: GroupSide; focused: boolean; renderPage: (tab: Tab) => ReactNode }) {
+  const api = useTabs();
+  // 协作不带导航（跟着会话那一份走）；刚操作的那一组用会话那一份；另一组换成它那个标签的快照。
+  const nav = tab.kind === "collab" || focused ? null : api.navOf(tab);
+  const page = (
+    <PageMemoryProvider key={tab.id} memory={api.memoryOf(tab.id)}>
+      {renderPage(tab)}
+    </PageMemoryProvider>
+  );
+  return (
+    <SessionNavOverride nav={nav} patch={nav === null ? undefined : OTHER_GROUP_PATCH}>
+      {api.listOwner === side && !api.sidebarCollapsed ? page : <ListColumnOff>{page}</ListColumnOff>}
+    </SessionNavOverride>
+  );
+}
+
+/** 标签栏（单子第 2 节）：左组最左、右组最右一颗最小化；中间一个个标签（图标 + 名字 + ×），放不下时横着滚。 */
+function TabBar({ side }: { side: GroupSide }) {
+  const api = useTabs();
+  const group = api.state[side];
+  const minimize = (
+    <button
+      type="button"
+      data-tab-minimize={side}
+      aria-label={side === "left" ? "最小化左边标签栏" : "最小化右边标签栏"}
+      title="最小化这一栏"
+      disabled={api.state[side === "left" ? "right" : "left"].minimized}
+      onClick={() => api.minimize(side)}
+      className="grid w-8 shrink-0 place-items-center text-[14px] text-[#9b9086] transition hover:bg-[#ebe4da] hover:text-[#514840] disabled:cursor-not-allowed disabled:opacity-30"
+    >
+      −
+    </button>
+  );
+  return (
+    <div data-tab-bar={side} className="flex h-9 shrink-0 items-stretch border-b border-[#e4ddd5] bg-[#f3eee8]">
+      {side === "left" && minimize}
+      <div role="tablist" aria-label={`${GROUP_LABEL[side]}的标签`} className="flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none]">
+        {group.tabs.map((tab) => (
+          <TabChip key={tab.id} tab={tab} side={side} active={tab.id === group.active} />
+        ))}
+      </div>
+      {side === "right" && minimize}
+    </div>
+  );
+}
+
+function TabChip({ tab, side, active }: { tab: Tab; side: GroupSide; active: boolean }) {
+  const api = useTabs();
+  const session = useSession();
+  const { number, name } = tabTitle(session.planWork, tab);
+  const full = tabFullTitle(session.planWork, tab);
+  return (
+    <div
+      role="tab"
+      data-tab-id={tab.id}
+      data-tab-kind={tab.kind}
+      aria-selected={active}
+      aria-label={full}
+      title={full}
+      tabIndex={active ? 0 : -1}
+      onClick={() => api.activate(side, tab.id)}
+      onAuxClick={(event: ReactMouseEvent) => {
+        // 鼠标中键关（单子第 2 节）。
+        if (event.button !== 1) return;
+        event.preventDefault();
+        api.close(side, tab.id);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          api.activate(side, tab.id);
+        }
+      }}
+      className={`group/tab relative flex min-w-[72px] max-w-[200px] shrink cursor-pointer items-center gap-1.5 border-r border-[#e4ddd5] pl-2.5 pr-1 text-[12.5px] outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#c59a62] ${
+        active ? "bg-[#fffdf9] text-[#38332e]" : "text-[#7d7268] hover:bg-[#f9f5ef]"
+      }`}
+    >
+      <Glyph name={TAB_GLYPH[tab.kind]} className="shrink-0 text-[13px] text-[#9b9086]" />
+      {number !== "" && <span className="shrink-0 tabular-nums text-[#a1968b]">{number}</span>}
+      <span className="min-w-0 flex-1 truncate">{name}</span>
+      <button
+        type="button"
+        aria-label={`关闭「${full}」`}
+        title="关闭"
+        tabIndex={-1}
+        onClick={(event) => {
+          event.stopPropagation();
+          api.close(side, tab.id);
+        }}
+        className={`grid h-5 w-5 shrink-0 place-items-center rounded text-[13px] leading-none text-[#a1968b] transition hover:bg-[#ebe4da] hover:text-[#514840] ${
+          active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100"
+        }`}
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
+/** 最小化以后那一条竖条（单子第 2 节）：最上面「还原」，下面每个标签「图标 + 首字」（正文是图标 + 章号），当前那个高亮，悬停看全名。 */
+function MinimizedStrip({ side, style }: { side: GroupSide; style: CSSProperties }) {
+  const api = useTabs();
+  const session = useSession();
+  const group = api.state[side];
+  return (
+    <section
+      data-tab-group={side}
+      data-tab-minimized=""
+      aria-label={GROUP_LABEL[side]}
+      style={style}
+      className={`flex min-h-0 flex-col items-center gap-1 bg-[#f3eee8] py-1.5 ${side === "right" ? "border-l" : "border-r"} border-[#e4ddd5]`}
+    >
+      <button
+        type="button"
+        data-tab-restore={side}
+        aria-label={side === "left" ? "还原左边标签栏" : "还原右边标签栏"}
+        title="还原"
+        onClick={() => api.restore(side)}
+        className="grid h-8 w-8 place-items-center rounded-md text-[13px] text-[#7d7268] transition hover:bg-[#ebe4da] hover:text-[#38332e]"
+      >
+        <Glyph name="restore" />
+      </button>
+      <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto [scrollbar-width:none]">
+        {group.tabs.map((tab) => {
+          const { number, name } = tabTitle(session.planWork, tab);
+          const full = tabFullTitle(session.planWork, tab);
+          const mark = tab.kind === "write" && number !== "" ? number : Array.from(name)[0] ?? "";
+          const active = tab.id === group.active;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              data-tab-id={tab.id}
+              aria-label={full}
+              aria-current={active ? "true" : undefined}
+              title={full}
+              onClick={() => api.restore(side, tab.id)}
+              className={`flex w-9 flex-col items-center gap-0.5 rounded-md py-1 text-[11px] leading-none transition ${
+                active ? "bg-[#fffdf9] text-[#8b5716] shadow-sm" : "text-[#7d7268] hover:bg-[#ebe4da]"
+              }`}
+            >
+              <Glyph name={TAB_GLYPH[tab.kind]} className="text-[13px]" />
+              <span className="max-w-full truncate tabular-nums">{mark}</span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+/** 两组中间那条分隔线（单子第 2 节）：拖它调右组宽度（照旧记住），顶上那颗互换钮常驻、不用悬停。 */
+function GroupDivider() {
+  const api = useTabs();
+  return (
+    <div data-group-divider="" className="relative w-0 shrink-0">
+      <div className="absolute inset-y-0 -left-1 z-20 w-[9px]">
+        <ResizeHandle side="right" fill />
+      </div>
+      <button
+        type="button"
+        data-tab-swap=""
+        aria-label="左右两栏互换"
+        title="左右两栏互换"
+        onClick={() => api.swap()}
+        className={`absolute left-1/2 top-[6px] ${LAYER.popup} grid h-6 w-6 -translate-x-1/2 place-items-center rounded-full bg-white text-[13px] text-[#8d8277] shadow-[0_2px_8px_rgba(73,58,43,0.16)] ring-1 ring-[#d8cfc4] transition hover:text-[#b87819] hover:ring-[#b87819]`}
+      >
+        <Glyph name="swap" />
+      </button>
+    </div>
+  );
+}
+
+/** 一组的标签全关了（单子第 2 节）：一句话 + 几个常用入口。 */
+function EmptyGroup({ side }: { side: GroupSide }) {
+  const api = useTabs();
+  const session = useSession();
+  return (
+    <div data-tab-empty={side} className="flex flex-1 flex-col items-center justify-center gap-3 text-[13px] text-[#8d8277]">
+      <p>这一栏没有打开的页面。</p>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => api.open({ kind: "write", target: session.chapterId }, side)}
+          className="rounded-md border border-[#e4ddd5] bg-white px-3 py-1.5 text-[#514840] transition hover:border-[#c69745]"
+        >
+          打开正文
+        </button>
+        <button
+          type="button"
+          onClick={() => api.open({ kind: "collab", target: null }, side)}
+          className="rounded-md border border-[#e4ddd5] bg-white px-3 py-1.5 text-[#514840] transition hover:border-[#c69745]"
+        >
+          协作
+        </button>
+      </div>
+    </div>
+  );
+}

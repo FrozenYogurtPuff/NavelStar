@@ -1,4 +1,7 @@
-import { clearItemHistoryRequest, requestBookHistory, useHistoryRequest } from "../history/itemHistoryRequest";
+import { clearItemHistoryRequest, requestBookHistory } from "../history/itemHistoryRequest";
+import { TabsProvider } from "../tabs/TabsProvider";
+import { TabsShell } from "../tabs/TabsWorkbench";
+import type { Tab } from "../tabs/tabModel";
 import { PageMemoryProvider, useRemembered, useRestorePageScroll } from "../pageMemory";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { deleteWithUndo } from "../history/deleteUndo";
@@ -90,7 +93,7 @@ import {
 import { SidebarBanner, UnifiedSidebar } from "./UnifiedSidebar";
 import { centerPaneStyle, swapCellStyle, swapPlaceStyle, swapRowStyle, swapThroughStyle } from "./paneSwap";
 import { usePanesSwapped } from "../appearance";
-import { LeftRail, LeftRailHandleHost, ListColumn, RAIL_SCROLL_END, useRailInListColumn } from "./LeftRail";
+import { LeftRail, LeftRailHandleHost, RAIL_SCROLL_END, useRailInListColumn } from "./LeftRail";
 import { FloatLauncherHost, IconRail } from "./IconRail";
 import { ListAction, ListHead, ListSearch, ListSegments } from "./ListSkeleton";
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
@@ -2117,96 +2120,106 @@ export function VariantA() {
   );
 }
 
-/** 记「滚到哪」用的那一页的名字（`data-page-scroll` 的前一半，`pageMemory.tsx`）：故事计划、世界观按那一格分。 */
-function pageScrollKey(session: { page: string; planPane: string; worldPane: string }): string {
-  if (session.page === "plan") return `plan-${session.planPane}`;
-  if (session.page === "world") return `world-${session.worldPane}`;
-  return session.page;
-}
-
 function Workbench() {
-  const session = useSession();
   /*
     ~~那一份协作设置（含 live mode 那个全局开关）在这里读一次（`ensureCollabSettings`）~~——live mode 开关 10-15 拿掉了，剩下那两项（超时时间、
     跨章直接开新对话）单 32 也拿掉了，`/settings/collaboration` 前后端都没有了。
   */
   /*
     作者 11-14 批的左侧导航（单子 order-left-rail）：~~上面一条顶栏、下面三页~~ → 横着三段：最左图标栏（`TopBar` 画的 `IconRail`）｜列表栏
-    （`ListColumn`，最上面一行书名 + 保存状态，下面是这一页 portal 进来的左栏）｜主区（几条横幅 + 这一页）。图标栏、列表栏、协作栏都常驻，
-    换页只换列表栏里的内容和中间。浮窗按钮 portal 进图标栏「浮窗」那一格（`floatHost`），横幅 portal 进主区顶上（`noticeHost`）。
+    （`ListColumn`，最上面一行书名 + 保存状态，下面是这一页 portal 进来的左栏）｜主区。浮窗按钮 portal 进图标栏「浮窗」那一格（`floatHost`），横幅
+    portal 进主区顶上（`noticeHost`）。
+    作者 11-15 批的标签页（单子 order-tabs）：~~主区只画一页（认 `session.page`）、协作栏常驻在右边~~ → 主区是两组标签页（`TabsShell`），每一页都住在
+    标签里，协作也是一个标签；~~「图标栏每页一份、各记状态、协作栏不重新挂载」（EXP-BATCH25 / 28）~~ → 每个标签一份、各记状态（`TabsProvider`）。
   */
   const [floatHost, setFloatHost] = useState<HTMLElement | null>(null);
   const [noticeHost, setNoticeHost] = useState<HTMLElement | null>(null);
   const replaced = useWorkReplaced();
   /*
-    别处跳到历史页（此卡历史、此节点历史、此时间点历史、本章历史、还原回执上那颗；`itemHistoryRequest.ts`）：来一笔新请求就换到历史页，历史页挂上时照它摆。
-    ~~来了就打开历史面板~~（作者 11-15：历史是一页）。
+    别处跳到历史页（此卡历史、此节点历史、此时间点历史、本章历史、还原回执上那颗；`itemHistoryRequest.ts`）：~~来一笔新请求就换到历史页~~——作者 11-15
+    批的标签页起开一个历史标签（单项按那一项、全书一份），在 `TabsProvider` 里。
   */
-  const historyRequest = useHistoryRequest();
-  const setPage = session.setPage;
-  useEffect(() => {
-    if (historyRequest !== null) setPage("history");
-  }, [historyRequest, setPage]);
   /*
     一笔跳转请求只归这本书（请求放在模块里，书换了它还在）：这一层卸掉（回书架、换一本书）就清掉。不清的话，在甲书点过「本章历史」再开乙书，乙书一挂上
     就被那一笔带到历史页、还要去选甲书那一章的 id。
   */
   useEffect(() => () => clearItemHistoryRequest(), []);
+  /** 一个标签画哪一页（各页照旧自己画中间那一块、往列表栏 portal 左栏；故事计划 / 世界观那几格认会话里的 `planPane` / `worldPane`）。 */
+  const renderPage = (tab: Tab): ReactNode => {
+    switch (tab.kind) {
+      case "write":
+        return <WriteWorkbench />;
+      case "tree":
+      case "volumes":
+      case "timeline":
+      case "chronology":
+        return <PlanWorkbench />;
+      case "setting":
+      case "material":
+        return <WorldWorkbench />;
+      case "history":
+        return <HistoryWorkbench onRestored={replaced.afterRestore} onChapterRestored={replaced.afterChapterTakenBack} />;
+      case "settings":
+        return <SettingsWorkbench />;
+      case "collab":
+        return <CollabTabPage />;
+    }
+  };
   return (
     <PageMemoryProvider>
+    <TabsProvider>
     <div data-workbench="" className="flex h-full bg-[#f7f3ee] text-[#38332e]">
       <TopBar floatSlot={setFloatHost} noticeHost={noticeHost} replaced={replaced} />
-      <ListColumn head={<BookTitleRow />} scrollKey={pageScrollKey(session)}>
-      <div data-main-column="" className="flex min-w-0 flex-1 flex-col">
-      <div ref={setNoticeHost} data-notice-host="" className="contents" />
-      <BookElsewhereNotice />
-      <DraftRecoveryNotice />
-      <WriteErrorNotice />
-      <HeldGoneNoticeSlot />
       {/*
-        ~~live mode 那枚导航胶囊**挂在这里，三页外面只挂一份**——和底栏同一个道理（`CollabDock.tsx`）；摆在 `TopBar` 底下、各页自己那一屏
-        上头，2026-09-20 起按窗宽分档（`≥1280` 浮，窄了占一行）~~——**2026-10-05 撤掉**，~~这里不再挂任何 live 的东西~~。作者原话：「live mode
-        的胶囊合并到侧边栏的 live mode section 中，拼到红框的地方里。最好重新设计这个卡片的标题部分，显示胶囊的按钮内容，将livemode、条数等
-        拼配到一行中。」~~胶囊上的东西全搬进协作栏那张「live mode」卡的抬头（`LiveHead.tsx`）。~~
-
-        **2026-10-14 又挪了一次，挪进上面那个 `TopBar`**（作者：「进入 live mode 后，live mode 胶囊显示位置改变：从上半栏中的顶栏（见图片
-        绿框位置）移动到此处（见图片红框位置）」——红框在副标题那一行右边、右边那一格正上方；10-15 补：那一段整段是胶囊条、跟着右边那一格的宽，
-        创作页也常驻那一行）。`TopBar` 本来就在三页外面
-        只挂一份，「跨页跳过去之后屏幕上还有 n/N、点得到前进后退」「三页一致是结构上的」照旧成立；顶栏不变高，「盖不盖住抬头、推不推下面
-        那一屏」也不用回答。~~协作栏里够不着那张卡的两种情形（摊开「历史」目录、被挤小糊上）~~：胶囊不在协作栏里了，这两种都够得着。
-      */}
-      {/*
-        批阅按钮的兜底登记（返修 R1）：预览开着时把这条对话每一条都登记一遍，卡画没画出来（那一轮切到了「过程」）live 卡抬头上
-        都有按钮（~~胶囊上~~，2026-10-05 胶囊并进那张卡）。不画任何东西。见 `LiveDeckHost`。
-      */}
-      <LiveDeckHost />
-      {/*
-        左栏那条拖动边挂的那一层（`LeftRail.tsx` 文件头「拖动边不在这一栏里面」）：套着三页、在它们前面，哪一页把中间连左栏一起糊上，
-        这条边都在糊外面，照样拖得回来。
+        左栏那条拖动边挂的那一层（`LeftRail.tsx` 文件头「拖动边不在这一栏里面」）：标签页布局里左栏都在列表栏里（或者不画），留着给单挂某一页的那种。
       */}
       <LeftRailHandleHost>
-        {/*
-          画哪一页认 `page`（作者 11-15：历史、设置也是一页），不认 `surface`——在历史 / 设置页上 `surface` 还是进来之前那一页。
-          各页切走就卸掉，要记的状态记在 `PageMemoryProvider` 里（`pageMemory.tsx` 头上写了为什么不常挂）。
-        */}
-        {session.page === "write" && <WriteWorkbench />}
-        {session.page === "plan" && <PlanWorkbench />}
-        {session.page === "world" && <WorldWorkbench />}
-        {session.page === "history" && <HistoryWorkbench onRestored={replaced.afterRestore} onChapterRestored={replaced.afterChapterTakenBack} />}
-        {session.page === "settings" && <SettingsWorkbench />}
+        <TabsShell
+          listHead={<BookTitleRow />}
+          renderPage={renderPage}
+          notices={
+            <>
+              <div ref={setNoticeHost} data-notice-host="" className="contents" />
+              <BookElsewhereNotice />
+              <DraftRecoveryNotice />
+              <WriteErrorNotice />
+              <HeldGoneNoticeSlot />
+              {/*
+                批阅按钮的兜底登记（返修 R1）：预览开着时把这条对话每一条都登记一遍，卡画没画出来（那一轮切到了「过程」）live 卡抬头上都有按钮。不画任何东西。
+                见 `LiveDeckHost`。~~live mode 那枚导航胶囊挂在这里~~（2026-10-05 撤掉，后来挪进协作栏最上面那一行）。
+              */}
+              <LiveDeckHost />
+            </>
+          }
+        />
       </LeftRailHandleHost>
-      </div>
-      </ListColumn>
       {/*
-        浮窗（按钮、窗口列表、一个个窗口）**也在三页外面只挂一份**，同底栏协作那一格、同 live 胶囊（作者 09-29：「action button 跨页面，
-        在其他页面也应该显示按钮和浮窗，就像AI协作按钮一样」）。~~挂在创作页里，跳去故事计划 / 世界观页整层卸掉~~：换页时窗口、标签页、
-        位置、透明度都不动（布局本来就在模块级 store 里，这下连组件都不重建）。书架上没有：没开书时这一整层 `VariantA` 都不在。
+        浮窗（按钮、窗口列表、一个个窗口）**也在三页外面只挂一份**，同协作那一格、同 live 胶囊（作者 09-29：「action button 跨页面，
+        在其他页面也应该显示按钮和浮窗，就像AI协作按钮一样」）：换标签时窗口、标签页、位置、透明度都不动。书架上没有：没开书时这一整层 `VariantA` 都不在。
       */}
       <FloatLauncherHost.Provider value={floatHost}>
         <FloatWindows />
       </FloatLauncherHost.Provider>
     </div>
+    </TabsProvider>
     </PageMemoryProvider>
+  );
+}
+
+/**
+ * 协作标签（作者 11-15 批，单子 order-tabs 第 1 节：「第一期先把现在的协作栏整个放进一个「协作」标签里，样子照旧；改版在第二期」）：就是原来右边那一栏
+ * （`UnifiedSidebar` 的 `tab` 那一种，读屏名照旧「统一侧边栏」），里面那个协作格照旧是 `CollabDock` 常驻的那一份、被这里的空位置领走（`CollabPaneSlot`）——
+ * 换标签、挪组都不卸，回答到一半照样接着回。正文那一族预览时抬头那条横幅（`ChangePreviewBanner`）照旧在这一栏最上面。
+ */
+function CollabTabPage() {
+  const session = useSession();
+  return (
+    <UnifiedSidebar
+      variant="tab"
+      header={session.surface === "write" ? <ChangePreviewBanner /> : undefined}
+      sections={[]}
+      pane={<CollabPaneSlot />}
+    />
   );
 }
 
