@@ -349,9 +349,10 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
           右边一串从左到右 ×、锁、↗（作者 11-15「统一成× 🔒↗ 吧」：七页行上那几颗一律删除、锁、跳过去）。~~↗ × 并排、锁画在最左边那颗分类色点的那一格上~~
           （作者 10-21：那时右边放不下第三颗——缺省 232 宽时「北衙」带分类标签那一行被挤成两行（`category-drag.spec.ts`「k4 该一行」），180 宽时 ↗ 往左挪、
           压到关系那一行的箭头（`world-rail.spec.ts`））。这一次不加行的右内边距（`pr-14` 照旧 56px）：× 收成正文树里那颗的尺寸（16px，同一个 `Glyph`），
-          间距 2px，16 + 2 + 锁 20 + 2 + ↗ 再加右边 4px 正好在 56 里。× 和 ↗ 平时看不见照样占位，锁着的行平时只露锁，指上去两边出来，锁不挪。
+          间距 2px，↗ 那一枚按 12px 的字（跟着行的字号是 14px，那一串宽到 58、压进字那一格 2px，e2e category-drag / world-rail 量出来过），右边 2px：
+          16 + 2 + 锁 20 + 2 + ↗ 约 11 + 2 = 53，在 56 里。× 和 ↗ 平时看不见照样占位，锁着的行平时只露锁，指上去两边出来，锁不挪。
         */}
-        <span data-row-actions="" className="pointer-events-none absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
+        <span data-row-actions="" className="pointer-events-none absolute right-0.5 top-1/2 flex -translate-y-1/2 items-center gap-0.5 text-[12px]">
           <button
             type="button"
             aria-label={`删除 ${label}`}

@@ -115,10 +115,16 @@ test.describe("line-clamp 压得住", () => {
       await page.locator('[data-setting-row="k1"]').click();
       const cards = await sweep(page, "世界观 · 设定卡");
       await page.getByRole("button", { name: "参考资料", exact: true }).click();
-      const materials = await sweep(page, "世界观 · 参考资料");
-      // 记账：每一屏都量到了东西。
-      for (const [where, seen] of Object.entries({ timeline, cards, materials })) {
+      await sweep(page, "世界观 · 参考资料");
+      // 记账：时间轴、设定卡两屏都量到了东西。~~参考资料那一屏也该量到（左栏那一行的「何时参考」是 line-clamp-1）~~——作者 11-15（导航3）：那一行压成一行、
+      // 何时参考进了悬停提示，左栏没有 line-clamp 了；换成量那几行都是一行高（30 来高，名字那一格 `truncate`）。
+      for (const [where, seen] of Object.entries({ timeline, cards })) {
         expect(seen.measured, `${where} 一个 line-clamp 都没量到`).toBeGreaterThan(0);
+      }
+      const materialRows = page.locator("[data-material-row]");
+      expect(await materialRows.count(), "参考资料一行都没有（前提）").toBeGreaterThan(0);
+      for (const height of await materialRows.evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height))) {
+        expect(height, "参考资料那一行不止一行高").toBeLessThanOrEqual(31);
       }
     } finally {
       await world.dispose();
