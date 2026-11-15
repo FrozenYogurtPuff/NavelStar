@@ -106,8 +106,8 @@ NEWER_STORE = "newer_store"
 ERROR_SENTENCES: dict[str, str] = {
     EMPTY_REPLY: "索引模型没有交回内容。",
     CONTEXT_TOO_LONG: "这一章超过了索引模型能接受的长度，换一个长上下文的索引模型。",
-    PROVIDER_AUTH: "服务商拒绝了索引请求：密钥可能不对、过期，或这个模型没开通。去「项目设置 · 模型」看一眼索引模型。",
-    PROVIDER_NOT_FOUND: "服务商找不到这个索引模型：模型名可能不对，或者这个接口没开通它。去「项目设置 · 模型」看一眼索引模型。",
+    PROVIDER_AUTH: "服务商拒绝了索引请求：密钥可能不对、过期，或这个模型没开通。去「设置 · 模型」看一眼索引模型。",
+    PROVIDER_NOT_FOUND: "服务商找不到这个索引模型：模型名可能不对，或者这个接口没开通它。去「设置 · 模型」看一眼索引模型。",
     PROVIDER_RATE_LIMIT: "请求太频繁或额度用完了，过一会儿自动再试。",
     PROVIDER_UNAVAILABLE: "服务商那边出错或超时了，过一会儿自动再试。",
     BAD_OUTPUT: "索引模型交回的格式不对。",
@@ -119,8 +119,8 @@ ERROR_SENTENCES: dict[str, str] = {
 LEDGER_ERROR_SENTENCES: dict[str, str] = {
     EMPTY_REPLY: "记账时索引模型没有交回内容。",
     CONTEXT_TOO_LONG: "记这一章的账时，交给索引模型的超过了它能接受的长度，换一个长上下文的索引模型。",
-    PROVIDER_AUTH: "服务商拒绝了记账的请求：密钥可能不对、过期，或这个模型没开通。去「项目设置 · 模型」看一眼索引模型。",
-    PROVIDER_NOT_FOUND: "记账时服务商找不到这个索引模型：模型名可能不对，或者这个接口没开通它。去「项目设置 · 模型」看一眼索引模型。",
+    PROVIDER_AUTH: "服务商拒绝了记账的请求：密钥可能不对、过期，或这个模型没开通。去「设置 · 模型」看一眼索引模型。",
+    PROVIDER_NOT_FOUND: "记账时服务商找不到这个索引模型：模型名可能不对，或者这个接口没开通它。去「设置 · 模型」看一眼索引模型。",
     PROVIDER_RATE_LIMIT: "记账的请求太频繁或额度用完了，过一会儿自动再试。",
     PROVIDER_UNAVAILABLE: "记账时服务商那边出错或超时了，过一会儿自动再试。",
     BAD_OUTPUT: "记账时索引模型交回的格式不对。",
@@ -130,8 +130,8 @@ LEDGER_ERROR_SENTENCES: dict[str, str] = {
 MAP_ERROR_SENTENCES: dict[str, str] = {
     EMPTY_REPLY: "做地图时索引模型没有交回内容。",
     CONTEXT_TOO_LONG: "做这一段地图时，交给索引模型的超过了它能接受的长度，换一个长上下文的索引模型。",
-    PROVIDER_AUTH: "服务商拒绝了做地图的请求：密钥可能不对、过期，或这个模型没开通。去「项目设置 · 模型」看一眼索引模型。",
-    PROVIDER_NOT_FOUND: "做地图时服务商找不到这个索引模型：模型名可能不对，或者这个接口没开通它。去「项目设置 · 模型」看一眼索引模型。",
+    PROVIDER_AUTH: "服务商拒绝了做地图的请求：密钥可能不对、过期，或这个模型没开通。去「设置 · 模型」看一眼索引模型。",
+    PROVIDER_NOT_FOUND: "做地图时服务商找不到这个索引模型：模型名可能不对，或者这个接口没开通它。去「设置 · 模型」看一眼索引模型。",
     PROVIDER_RATE_LIMIT: "做地图的请求太频繁或额度用完了，过一会儿自动再试。",
     PROVIDER_UNAVAILABLE: "做地图时服务商那边出错或超时了，过一会儿自动再试。",
     BAD_OUTPUT: "做地图时索引模型交回的格式不对。",

@@ -29,9 +29,9 @@ THREAD_TOO_LONG = "thread_too_long"
 RUN_ERROR_SENTENCES: dict[str, str] = {
     EMPTY_REPLY: "模型未返回回复，常见原因是读取的内容过多。请缩小范围（少读几章、先不读设定卡）后重试。",
     CONTEXT_TOO_LONG: "本轮内容超出了模型可接受的长度。请缩小范围后重试，或换用上下文更长的模型。",
-    PROVIDER_AUTH: "服务商拒绝了请求：密钥可能有误或已过期，或该模型未开通。请在「项目设置 · 模型」中检查。",
+    PROVIDER_AUTH: "服务商拒绝了请求：密钥可能有误或已过期，或该模型未开通。请在「设置 · 模型」中检查。",
     # 404 单独一类（CONTROL 10-21 定）：不并进密钥那一句——密钥对、模型名错了的，照那一句去换密钥是白忙。
-    PROVIDER_NOT_FOUND: "服务商找不到该模型：模型名称可能有误，或该接口未开通此模型。请在「项目设置 · 模型」中检查。",
+    PROVIDER_NOT_FOUND: "服务商找不到该模型：模型名称可能有误，或该接口未开通此模型。请在「设置 · 模型」中检查。",
     PROVIDER_RATE_LIMIT: "请求过于频繁或额度已用完，请稍后重试。",
     PROVIDER_UNAVAILABLE: "服务暂时无法响应，请稍后重试。",
     # 第二步时另放在 ~~`LONG_CHAT_SENTENCES`~~、只写在 long-chat-2.json，为的是不让前端那张逐字比的表先红；CONTROL 11-11：前后端一起合，挪进这一张。
