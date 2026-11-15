@@ -4,7 +4,6 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
-  type RefObject,
 } from "react";
 import {
   effectiveRightWidth,
@@ -358,137 +357,11 @@ export function TabSwapButton({ group, onSwap, className }: { group: GroupWidth;
   );
 }
 
-/**
- * 协作那一格上下两半之间那条**可以按住拖**的分割线（作者 2026-09-26：「这个上半部分和下半部分的栏之间的分割线，也变成可以上下拖拽
- * 调整高度的」）。上半是上下文卡 + live mode 面板，下半是对话。
- *
- * **手感照左右那两条**（`ResizeHandle`）：9px 的透明热区骑在那条 1px 的线上，指上去才显出同一种琥珀色的线；拖动时 `<body>` 上写
- * `user-select: none` 和光标；捕获指针；键盘 ↑↓（Shift 走大步）。只是方向横过来、光标换成 `row-resize`。
- *
- * 拖的是**上半的高度上限**（`appearance.collabSplit`，按这一格的比例存）：往下拖上半能长高、对话变矮，往上拖反之。两头停住的地方：
- *
- * - 上半至少露出两张卡的抬头——再矮就连「这里有东西、点开能看」都读不出来了：
- *   - live mode 面板在（设置里开着）时：它排在最上面（作者 2026-09-26：「右侧上栏中 live mode 放在上面，上下文 放在 下面」），下限是
- *     **量出来的**：上下文卡「上下文 · N 项」那一行的下沿（再多 4px 露出它的边）。面板摊开着，那一截就排在两行抬头中间，下限跟着它
- *     高——作者要拖得更矮，先把面板收起来（真浏览器量的：面板收着时是 95px，摊开着、不在预览时 144px，预览中 226px 起，队列越长越高）。
- *     ~~定死 96px~~：只在面板收着时两行都露着，面板默认是摊开的，那时 96px 里上下文那一行整个看不见（截图里看到的）。
- *     量不到（没排版）时退回 `COLLAB_SPLIT_MIN_TOP_WITH_LIVE`（两张都收着时的那个数）。
- *   - 面板不在时 `COLLAB_SPLIT_MIN_TOP`：上下文卡那一行抬头整行露着。~~只有这一档~~（上下文卡原来在最上面）。
- * - 对话至少 `COLLAB_SPLIT_MIN_BOTTOM`：一张提议卡（抬头、两行预览、一排按钮）整张放得下——对话那一片再矮，作者在里面什么都做不了。
- *
- * 上半的内容比拖出来的高度矮时（卡折着、面板收着），**线停在内容底下**，不往下拖出一片空白：这一格量的是上限（`max-height`），内容
- * 多高它就多高。上限照拖的存下：作者之后展开卡、面板里多了几条，上半就长到他拖的那个位置为止——他拖的就是「最多给上面这么多」。
- *
- * 双击：回到默认（最多一半，`collabSplit = null`）。
- */
-export const COLLAB_SPLIT_MIN_TOP = 52;
-export const COLLAB_SPLIT_MIN_TOP_WITH_LIVE = 95;
-export const COLLAB_SPLIT_MIN_BOTTOM = 220;
-
-export function CollabSplitHandle({
-  view,
-  dock,
-}: {
-  /** 协作那一格正在说的那一条（`data-collab-view="live"`）：比例按它的高度算，`max-height` 的百分比也是对它。 */
-  view: RefObject<HTMLElement | null>;
-  /** 上半那一格（`data-context-dock`）。 */
-  dock: RefObject<HTMLElement | null>;
-}) {
-  const dragging = useRef<{ startY: number; startHeight: number } | null>(null);
-  useEffect(() => () => releaseBody(), []);
-
-  /** 此刻量到的：这一格多高、上半从哪儿起、上半现在多高。量不到（没挂上、藏着）是 `null`。 */
-  const measure = () => {
-    const outer = view.current?.getBoundingClientRect();
-    const inner = dock.current?.getBoundingClientRect();
-    if (outer === undefined || inner === undefined || outer.height <= 0) return null;
-    return { viewHeight: outer.height, top: inner.top - outer.top, height: inner.height };
-  };
-
-  /**
-   * 上半的下限（见上面）：面板在就是上下文卡抬头那一行的下沿（这一格滚到顶时量），不在就是 `COLLAB_SPLIT_MIN_TOP`。
-   */
-  const minTop = () => {
-    const box = dock.current;
-    if (box === null || box.querySelector("[data-live-panel]") === null) return COLLAB_SPLIT_MIN_TOP;
-    /*
-      上下文卡作者 11-14（单子 order-collab-layout-abcf · B） 起默认收成输入框上面那一排标签、摊开才画：不在时上半只有面板那一张，露它那一行抬头就够（同面板不在时那一档）。
-      卡抬头那一行 ~~`[data-next-round] > button`（整行是一颗开关）~~ 现在是一行字 + 收起那一颗，认 `data-next-round-head`。
-    */
-    if (box.querySelector("[data-next-round]") === null) return COLLAB_SPLIT_MIN_TOP;
-    const head = box.querySelector<HTMLElement>("[data-next-round] > [data-next-round-head]");
-    if (head === null) return COLLAB_SPLIT_MIN_TOP_WITH_LIVE;
-    const bottom = head.getBoundingClientRect().bottom - box.getBoundingClientRect().top + box.scrollTop;
-    return bottom > 0 ? Math.max(COLLAB_SPLIT_MIN_TOP_WITH_LIVE, Math.ceil(bottom) + 4) : COLLAB_SPLIT_MIN_TOP_WITH_LIVE;
-  };
-
-  /** 把上半的上限设成 `height`（px），夹在两头之间，按比例存进程序设置。 */
-  const apply = (height: number) => {
-    const now = measure();
-    if (now === null) return;
-    const min = minTop();
-    const max = Math.max(min, now.viewHeight - now.top - COLLAB_SPLIT_MIN_BOTTOM);
-    const clamped = Math.min(Math.max(height, min), max);
-    setAppearance({ collabSplit: Math.round((clamped / now.viewHeight) * 10000) / 10000 });
-  };
-
-  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    const now = measure();
-    if (now === null) return;
-    event.preventDefault();
-    dragging.current = { startY: event.clientY, startHeight: now.height };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-    holdBody("row-resize");
-  };
-
-  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const held = dragging.current;
-    if (held === null) return;
-    apply(held.startHeight + (event.clientY - held.startY));
-  };
-
-  const stop = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (dragging.current === null) return;
-    dragging.current = null;
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId) === true) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    releaseBody();
-  };
-
-  const split = getAppearance().collabSplit;
-  return (
-    <div
-      role="separator"
-      aria-orientation="horizontal"
-      aria-label="调整上下文与对话的分界"
-      aria-valuenow={Math.round((split ?? 0.5) * 100)}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      tabIndex={0}
-      data-collab-split-handle=""
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={stop}
-      onPointerCancel={stop}
-      onDoubleClick={() => setAppearance({ collabSplit: null })}
-      onKeyDown={(event) => {
-        const step = event.shiftKey ? 64 : 16;
-        const now = measure();
-        if (now === null) return;
-        if (event.key === "ArrowUp") {
-          event.preventDefault();
-          apply(now.height - step);
-        } else if (event.key === "ArrowDown") {
-          event.preventDefault();
-          apply(now.height + step);
-        }
-      }}
-      className="absolute inset-x-0 -top-1 z-20 h-[9px] cursor-row-resize select-none touch-none after:absolute after:inset-x-0 after:top-1/2 after:h-px after:-translate-y-1/2 after:bg-transparent after:transition hover:after:bg-[#b87819] focus-visible:after:bg-[#b87819] focus-visible:outline-none"
-    />
-  );
-}
+/*
+  ~~`CollabSplitHandle`（协作那一格上下两半之间那条可以按住拖的分割线，作者 2026-09-26）、`COLLAB_SPLIT_MIN_TOP` / `COLLAB_SPLIT_MIN_TOP_WITH_LIVE` /
+  `COLLAB_SPLIT_MIN_BOTTOM`~~——第二期（作者 11-15，单子 order-tabs 5.2「完全拿掉协作栏上半截的「提议列表」卡和「上下文」卡那两个容器」）：上半那一格没了，这条线跟着拆。
+  存着的 `appearance.collabSplit` 留着不读（旧设置文件里有这一格，读回来照旧认得）。
+*/
 
 /** 拖动时 `<body>` 上的那两笔。几处共用（这里三条、故事线那一块的两条，`outline/StorySplit.tsx`），免得一处写了一处忘了。 */
 export function holdBody(cursor: "col-resize" | "row-resize" = "col-resize"): void {

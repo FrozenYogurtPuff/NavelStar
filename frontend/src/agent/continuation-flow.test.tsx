@@ -291,7 +291,7 @@ describe("这一句进哪条对话 · 整条路", () => {
     openWrite();
     goToChapter("青绫纸");
 
-    await waitFor(() => expect(within(sidebar()).getByRole("button", { name: "历史" })).toBeVisible());
+    await waitFor(() => expect(within(sidebar()).getByRole("button", { name: "列表" })).toBeVisible());
     await act(async () => undefined);
     expect(directoryShown()).toBeNull();
     expect(within(sidebar()).queryByText("第三章那条答过的。")).toBeNull();
@@ -307,7 +307,7 @@ describe("这一句进哪条对话 · 整条路", () => {
     await openAtChapterThree();
     await waitFor(() => expect(openWrites(sent)).toEqual([{ kind: "thread", threadId: "chapter:c3" }]));
 
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "列表" }));
     await waitFor(() => expect(openWrites(sent).at(-1)).toEqual({ kind: "list" }));
 
     fireEvent.click(within(sidebar()).getAllByRole("button", { name: "＋ 新对话" })[0]);

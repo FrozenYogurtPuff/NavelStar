@@ -10,7 +10,8 @@ import { VariantA } from "./VariantA";
 
 /**
  * live mode 进度面板（作者 2026-09-23：「现在在上下文下方添加一个live mode面板的section，提供进入live mode后，当前进度、待处理数量
- * 等情况整理」；CONTROL 的读法 P4）。
+ * 等情况整理」；CONTROL 的读法 P4）。第二期 2c（作者 11-15，单子 order-tabs 5.2）起它在输入框上面那一条弹出来那一栏的下半截（`ProposalBar`），~~协作栏
+ * 抬头下面、「上下文」卡上面那张卡~~；进了预览那一栏自己打开，所以下面这几条进了预览就直接找得到它。
  *
  * 挂的是真组合：`VariantA` + 真的协作栏、「上下文」卡、清单面板、胶囊，只把网络换成桩（桩同 `live-deck.test.tsx`：状态和采纳记录
  * 真记下来）。
@@ -150,20 +151,22 @@ async function cards(n: number) {
 
 describe("live mode 进度面板", () => {
   /*
-    ~~「挂在「上下文」卡紧下面」~~——作者 2026-09-26：「右侧上栏中 live mode 放在上面，上下文 放在 下面」。
+    ~~「挂在「上下文」卡紧上面，和它同一格」（作者 2026-09-26）~~——第二期 2c / 2d（单子 5.2「完全拿掉协作栏上半截的「提议列表」卡和「上下文」卡那两个容器」）：
+    提议列表在输入框上面那一条弹出来那一栏里、胶囊格下面；上下文是弹窗。
   */
-  it("挂在「上下文」卡紧上面，和它同一格；两张卡中间没有别的", async () => {
+  it("进了预览：提议列表在输入框上面那一条弹出来那一栏里、胶囊格下面；不在协作栏抬头下面", async () => {
     stub(threeInTwoRounds());
     open();
     await cards(3);
-    // 「上下文」卡作者 11-14（单子 order-collab-layout-abcf · B） 起默认收成输入框上面那一排标签：摊开了它才在面板下面。
-    fireEvent.click(screen.getByRole("button", { name: /^上下文 · 共 \d+ 项$/ }));
-    const context = screen.getByRole("region", { name: "上下文" });
-    expect(panel().nextElementSibling).toBe(context);
-    expect(panel().compareDocumentPosition(context) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const dock = panel().closest("[data-context-dock]");
-    expect(dock).not.toBeNull();
-    expect(context.closest("[data-context-dock]")).toBe(dock);
+    fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
+    await waitFor(() => expect(capsulePosition()).toBe("1/3"));
+    const popup = document.querySelector<HTMLElement>("[data-proposal-popup]");
+    if (popup === null) throw new Error("弹出栏没开");
+    expect(popup).toContainElement(panel());
+    expect(popup).toContainElement(capsule());
+    expect(capsule()!.compareDocumentPosition(panel()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(popup.closest("[data-proposal-bar]")).not.toBeNull();
+    expect(document.querySelector('[data-collab-view="live"] [data-live-panel]')).toBeNull();
   });
 
   it("不在预览时：「待处理 3 条」+「进入 live mode」；按下去落在第 1 处，面板换成 i/N、四个数和队列", async () => {
@@ -173,7 +176,7 @@ describe("live mode 进度面板", () => {
 
     // 首次打开不进预览（CONTROL 2026-09-23 第 5 条）：胶囊不在，面板说还有几条。
     expect(capsule()).toBeNull();
-    expect(screen.getByText("待处理 3 条")).toBeInTheDocument();
+    expect(screen.getByText("3 条待处理")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
 
     await waitFor(() => expect(capsulePosition()).toBe("1/3"));
@@ -233,7 +236,7 @@ describe("live mode 进度面板", () => {
 
     fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "退出 live mode" }));
     await waitFor(() => expect(capsule()).toBeNull());
-    expect(screen.getByText("待处理 2 条")).toBeInTheDocument();
+    expect(screen.getByText("2 条待处理")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
     await waitFor(() => expect(capsulePosition()).toBe("1/2"));
     expect(position()).toBe("1/2");
@@ -259,78 +262,67 @@ describe("live mode 进度面板", () => {
     expect(capsule()?.querySelector("[data-live-note]")).toBeNull();
   });
 
-  it("没有待处理的（唯一那一条用不上）：退出之后「提议列表」那张卡不画（~~卡上说「没有待处理的提议」~~），不摆按钮", async () => {
+  it("没有待处理的（唯一那一条用不上）：退出之后那一条只剩「提议 N 条」、没有进入钮；预览时那一串「提议列表」不在", async () => {
     stub([rewrite("a", "s1", 0, "被潮气浸透一角", "被雨气浸透了半边"), { ...rewrite("g", "s1", 1, "浆色也对不上", "换掉"), target: { chapter_id: "c3", anchor: "这一句早就删掉了" } }]);
     open();
-    await waitFor(() => expect(screen.getByText("待处理 1 条")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("1 条待处理")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
     await waitFor(() => expect(capsulePosition()).toBe("1/1"));
     fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "应用" }));
     await waitFor(() => expect(counts()).toBe("待处理 0 · 已采纳 1 · 已拒绝 0 · 失败 0"));
     fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "退出 live mode" }));
     await waitFor(() => expect(capsule()).toBeNull());
-    // 剩下那一条找不到了（失败），不算待处理：胶囊条是第 1 种样子（一行「目前无待处理」，作者 2026-10-16；~~什么都不画~~）。「提议列表」那张卡
-    // 不画了（作者 11-14（单子 order-collab-layout-abcf · B）：「没有待处理提议时『提议列表』那张卡不显示（抬头『目前无待处理』已经说了）」；~~卡上说这段对话里没有待处理的~~）。
-    expect(document.querySelector("[data-live-bar]")).toHaveAttribute("data-live-bar", "none");
-    expect(document.querySelector("[data-live-bar]")?.textContent).toBe("目前无待处理");
+    // 剩下那一条找不到了（失败），不算待处理：输入框上面那一条只剩「提议 2 条」，没有「待处理」那一截、没有进入钮（第二期 2c；~~胶囊条第 1 种样子「目前无待处理」~~，
+    // 作者 11-15 删了那一条）。不在预览，弹出栏下半截是这条对话全部的提议（`data-proposal-list`），不是预览时那一串「提议列表」。
+    const bar = document.querySelector<HTMLElement>("[data-proposal-bar]")!;
+    expect(bar.querySelector("[data-proposal-toggle]")?.textContent).toMatch(/^提议 2 条/);
+    expect(bar.querySelector("[data-proposal-pending]")).toBeNull();
+    expect(screen.queryByText("目前无待处理")).toBeNull();
     expect(screen.queryByRole("region", { name: "提议列表" })).toBeNull();
     expect(screen.queryByRole("button", { name: "进入 live mode" })).toBeNull();
   });
 
   /*
-    ~~可以收起：收着时抬头上带一句现在的样子~~（「live mode · 待处理 3 条」；收起时「进入 live mode」跟着藏）——2026-10-05 抬头重做成一行
-    （单子：「收起时抬头照样是这一行、按钮照样能按。收起只收下面的计数和队列，不收抬头」）。不在预览时下面没东西可收，这一行不摆收起
-    箭头，「待处理 N 条」和「进入」一直在。
+    ~~可以收起：收着时抬头上带一句现在的样子~~（「live mode · 待处理 3 条」）——2026-10-05 抬头重做成一行；~~「不在预览时：卡的抬头只有「提议列表」和收起箭头；
+    「待处理 3 条」+「进入」在胶囊条上，不在卡里」（作者 10-14 / 10-15）~~、~~「预览中收起：下面的计数、多选和队列收掉，胶囊条照样在」~~——第二期 2c：卡没了，
+    「提议 N 条 · M 条待处理」+「进入」在输入框上面那一条上；收起的是整个弹出栏（⌃）。换成下面两条。
   */
-  /*
-    ~~「不在预览时：抬头一行就是全部——『待处理 3 条』+『进入』，没有收起箭头」~~——作者 2026-10-14：「绿框部分的列表表头的 live mode 改名「提议列表」，
-    仅保留该标题、右上角的收缩按钮」；10-15 补充单：「待处理 N 条」和进入钮挪到胶囊条上（第 2 种样子）。
-  */
-  it("不在预览时：卡的抬头只有「提议列表」和收起箭头；「待处理 3 条」+「进入」在胶囊条上，不在卡里", async () => {
+  it("不在预览时：「3 条待处理」+「进入」在输入框上面那一条上；弹出栏没开，预览时那一串不在", async () => {
     stub(threeInTwoRounds());
     open();
     await cards(3);
-    const head = panel().querySelector<HTMLElement>("[data-live-head]")!;
-    expect(head.textContent).toBe("提议列表");
-    expect(within(head).getAllByRole("button").map((one) => one.getAttribute("aria-label"))).toEqual(["收起队列"]);
-    expect(within(panel()).queryByRole("button", { name: "进入 live mode" })).toBeNull();
-    expect(panel().querySelector("[data-live-queue]")).toBeNull();
-    const bar = document.querySelector<HTMLElement>("[data-live-bar]")!;
-    expect(bar).toHaveAttribute("data-live-bar", "invite");
-    expect(within(bar).getByText("待处理 3 条")).toBeInTheDocument();
+    const bar = document.querySelector<HTMLElement>("[data-proposal-bar]")!;
+    expect(within(bar).getByText("3 条待处理")).toBeInTheDocument();
     expect(within(bar).getByRole("button", { name: "进入 live mode" })).toBeInTheDocument();
+    expect(document.querySelector("[data-proposal-popup]")).toBeNull();
+    expect(screen.queryByRole("region", { name: "提议列表" })).toBeNull();
   });
 
-  it("预览中收起：下面的计数、多选和队列收掉，胶囊条照样在、按钮照样能按（下一处真跳、✓ 真采纳、退出真退）", async () => {
+  it("预览中收起弹出栏：胶囊格、计数、队列跟着收，那一条上「预览中 i/N」+ 退出；再打开胶囊照旧（下一处真跳、✓ 真采纳），那一条上的退出真退", async () => {
     const items = threeInTwoRounds();
     stub(items);
     const session = open();
     await cards(3);
     fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
     await waitFor(() => expect(capsulePosition()).toBe("1/3"));
-    const caret = within(panel()).getByRole("button", { name: "收起队列" });
-    expect(caret).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(caret);
-    const reopen = within(panel()).getByRole("button", { name: "展开队列" });
-    expect(reopen).toHaveAttribute("aria-expanded", "false");
-    expect(counts()).toBeNull();
-    expect(rows()).toHaveLength(0);
-    expect(within(panel()).queryByRole("button", { name: "多选" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "收起提议" }));
+    expect(capsule()).toBeNull();
+    expect(screen.queryByRole("region", { name: "提议列表" })).toBeNull();
+    const bar = document.querySelector<HTMLElement>("[data-proposal-bar]")!;
+    expect(bar.querySelector("[data-proposal-previewing]")?.textContent).toBe("预览中 1/3");
 
-    // 胶囊不在卡里（~~抬头那一行还在卡里~~，作者 10-14 挪到页面顶上），收起卡不碍它：前后跳、✓、退出都还在、都生效。
-    const head = capsule() as HTMLElement;
-    expect(panel().contains(head)).toBe(false);
-    fireEvent.click(within(head).getByRole("button", { name: "下一处" }));
+    fireEvent.click(screen.getByRole("button", { name: "展开提议" }));
+    fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "下一处" }));
     expect(capsulePosition()).toBe("2/3");
     expect(session().liveTarget?.itemId).toBe("b");
     await waitFor(() => expect(within(capsule() as HTMLElement).getByRole("button", { name: "应用" })).toBeEnabled());
     fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "应用" }));
     await waitFor(() => expect(items.find((item) => item.id === "b")?.status).toBe("adopted"));
     await waitFor(() => expect(capsulePosition()).toBe("3/3"));
-    // 收着的那一块收了一整轮还是收着。
-    expect(rows()).toHaveLength(0);
-    fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "退出 live mode" }));
-    await waitFor(() => expect(capsule()).toBeNull());
-    expect(screen.getByText("待处理 2 条")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "收起提议" }));
+    fireEvent.click(within(bar).getByRole("button", { name: "退出 live mode" }));
+    await waitFor(() => expect(bar.querySelector("[data-proposal-previewing]")).toBeNull());
+    expect(screen.getByText("2 条待处理")).toBeInTheDocument();
   });
 });

@@ -179,7 +179,7 @@ const track = () => screen.getByRole("slider", { name: "拖动切换到第几处
 
 /** 进 live mode，停在第 1 处。 */
 async function enter(n: number): Promise<void> {
-  await waitFor(() => expect(screen.getByText(`待处理 ${n} 条`)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(`${n} 条待处理`)).toBeInTheDocument());
   await act(async () => undefined);
   fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
   await waitFor(() => expect(count().textContent).toBe(`1/${n}`));

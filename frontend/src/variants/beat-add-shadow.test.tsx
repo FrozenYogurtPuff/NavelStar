@@ -141,7 +141,7 @@ describe("有范围的新添一拍 · 绿影按正文起点摆（调度员 09-27
   it("模型给的 afterId 指着正文最后那一拍：预览里绿影摆在正文位置（雨停和南市火光之间）；采纳之后真的那一拍就在同一处", async () => {
     stub([{ ...addItem }]);
     const session = open();
-    await waitFor(() => expect(screen.getByText("待处理 1 条")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("1 条待处理")).toBeInTheDocument());
     await act(async () => undefined);
     fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
     await waitFor(() => expect(position()).toBe("1/1"));

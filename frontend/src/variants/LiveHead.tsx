@@ -438,7 +438,8 @@ export function LiveBar({ inline = false }: { inline?: boolean } = {}) {
               type="button"
               aria-label="进入 live mode"
               title="进入 live mode"
-              onClick={session.liveEnter}
+              // 包一层：`liveEnter` 第二期起收一个 `itemId`（落在那一条），直接当 onClick 会把点击事件当成它传进去。
+              onClick={() => session.liveEnter()}
               className={`${ICON_BUTTON} text-[13px] text-[#8b6a3c] transition-colors hover:bg-[#f3e6cf] hover:text-[#5b3f17]`}
             >
               <Glyph name="enter" />

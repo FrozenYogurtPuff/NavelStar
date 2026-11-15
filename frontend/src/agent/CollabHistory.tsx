@@ -945,7 +945,14 @@ function IndexRow({
           {latest !== null && `最新：${latest}`}
         </span>
         {marks.length > 0 && <RoundMarks marks={marks} />}
-        <span className="shrink-0">{where === undefined || where === "" ? rounds : `${where} · ${rounds}`}</span>
+        <span className="shrink-0">
+          {where !== undefined && where !== "" && (
+            <>
+              <span data-thread-where="">{where}</span> ·{" "}
+            </>
+          )}
+          {rounds}
+        </span>
       </span>
     </button>
     {onDelete !== undefined && (

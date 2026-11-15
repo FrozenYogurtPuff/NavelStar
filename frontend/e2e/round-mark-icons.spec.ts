@@ -161,7 +161,7 @@ test("目录那一排每轮一颗：已采纳 ✓、已拒绝 ✕、部分采纳
   await decide(page, 2, third[1], "放弃", "已拒绝");
 
   // 回目录。
-  await sidebar(page).getByRole("button", { name: "历史", exact: true }).click();
+  await sidebar(page).getByRole("button", { name: "列表", exact: true }).click();
   await expect(marksIn(row)).toHaveCount(4);
   await expect
     .poll(() => marksIn(row).evaluateAll((marks) => marks.map((mark) => mark.getAttribute("data-mark"))))

@@ -814,10 +814,10 @@ describe("工具摘要 · read_context_list 说的是「重算哪一处的清单
   it("chapter_id 不填 —— 重算的是整本书那一份（书里还没有章的时候）", () => {
     // 后端 `read_context_list` 的 `chapter_id` 2026-10-01 起可缺省：不填就是整本书，空书上模型没有章 id 可给。
     for (const rest of [{}, { chapter_id: null }, { chapter_id: undefined }]) {
-      expect(summary(rest)).toBe("重算上下文清单 · 整本书");
+      expect(summary(rest)).toBe("重算上下文清单 · 全书"); // ~~整本书~~：作者 11-15「「整本书」->「全书」」（`WHOLE_BOOK`）
     }
     expect(summary({ chapter_id: null, selection: "青绫纸", at: "t1" })).toBe(
-      "重算上下文清单 · 整本书 · 「青绫纸」 · 在「雨夜之后」",
+      "重算上下文清单 · 全书 · 「青绫纸」 · 在「雨夜之后」",
     );
   });
 

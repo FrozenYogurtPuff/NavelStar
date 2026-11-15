@@ -225,7 +225,7 @@ const chats = (calls: Call[]) =>
 
 /** 进 live mode，停在第 1 处。 */
 async function enter(n: number) {
-  await waitFor(() => expect(screen.getByText(`待处理 ${n} 条`)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(`${n} 条待处理`)).toBeInTheDocument());
   await act(async () => undefined);
   fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));

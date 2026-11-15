@@ -147,7 +147,7 @@ test("删第二轮：刷新只剩第一轮、它那条待处理的没了、采�
   expect(readChapterTextFromDisk(world.packagePath, "青绫纸")).toContain("被雨气浸透了半边");
 
   // 删整条：目录里那一行右上角的 ×，指到才出来。
-  await sidebar(page).getByRole("button", { name: "历史", exact: true }).click();
+  await sidebar(page).getByRole("button", { name: "列表", exact: true }).click();
   const row = sidebar(page).locator('[data-thread-row="e2e-collab-delete"]');
   await expect(row).toBeVisible();
   const threadX = row.getByRole("button", { name: "删除这条对话" });

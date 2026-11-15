@@ -208,7 +208,7 @@ function goToChapter(shortTitle: string) {
  * 点」），那颗「‹ 历史」长在正在说的那一条的抬头上，这时候根本不在屏幕上。
  */
 async function openHistory(expectedRow: RegExp) {
-  const toIndex = within(sidebar()).queryByRole("button", { name: "历史" });
+  const toIndex = within(sidebar()).queryByRole("button", { name: "列表" });
   if (toIndex !== null) fireEvent.click(toIndex);
   await waitFor(() => expect(row(expectedRow)).toBeInTheDocument());
 }
@@ -525,7 +525,7 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     // ⑤-3c：开页就停在目录——这一条问的是**离开**正在说的那一条，所以先进去再点「历史」出来。
     enterLiveThread();
 
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "列表" }));
 
     expect(live()).not.toBeVisible();
     expect(main()).toContainElement(composer());
@@ -603,7 +603,7 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     );
     await waitFor(() => expect(within(live()).getByText(/前半句/)).toBeVisible());
 
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "列表" }));
     // 在目录上：底栏还是「停止回复」——这一轮没有被掐断。
     expect(within(main()).getByRole("button", { name: "停止回复" })).toBeInTheDocument();
 
@@ -634,7 +634,7 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     fireEvent.click(row(/旧那条问过的/));
     await screen.findByRole("button", { name: "应用" });
 
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "列表" }));
     // 服务端那一侧改 `status`，不经过这一格的任何一个动作：只有回来时重读一遍才看得见。
     items[0].status = "rejected";
     fireEvent.click(await waitFor(() => currentRow()));
@@ -659,9 +659,9 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     // ~~`within(live())`~~：卡 2026-09-17 起不在对话那个滚动区里，钉在抬头下面（整片还是这一片）。作者 11-14（单子 order-collab-layout-abcf · B） 起卡默认收成输入框上面
     // 那一排标签，先点「共 N 项」摊开。
     fireEvent.click(screen.getByRole("button", { name: /^上下文 · 共 \d+ 项$/ }));
-    const card = within(livePane()).getByRole("region", { name: "上下文" });
+    const card = within(livePane()).getByRole("dialog", { name: "上下文" });
 
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "列表" }));
     expect(card).not.toBeVisible();
 
     fireEvent.click(await waitFor(() => currentRow()));

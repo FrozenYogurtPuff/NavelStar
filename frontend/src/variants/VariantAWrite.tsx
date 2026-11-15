@@ -6079,7 +6079,7 @@ function ContextChips({
           onClick={() => onReveal({ kind: "skills" })}
           className={`${LINE_ITEM} ${LINE_PRESS}`}
         >
-          技能 <b className={LINE_NUMBER}>{forcedSkills.length}</b>
+          技能<b className={LINE_NUMBER}>{forcedSkills.length}</b>
         </button>,
       );
     else
@@ -6094,7 +6094,8 @@ function ContextChips({
           onClick={() => onReveal({ kind: "section", id: summary.id })}
           className={`${LINE_ITEM} ${LINE_PRESS}`}
         >
-          {summary.title} <b className={LINE_NUMBER}>{summary.entries.length}</b>
+          {summary.title}
+          <b className={LINE_NUMBER}>{summary.entries.length}</b>
           {summary.entries.some((entry) => changed.has(entry.id)) && <ChangedMark />}
         </button>,
       );
@@ -6221,12 +6222,16 @@ function NextRoundCard({
     if (target !== null) scrollRowIntoPane(target);
   }, [reveal, onRevealed]);
 
-  // Esc 关；在框里打字（某一行的说明）时那一下归那个框。
+  /*
+    Esc 关。两种时候那一下不归这里：在框里打字（某一行的说明）；上面还压着别的框（从这里点开的「＋ 添加…」那几把选择框、「此刻」那张时间点设置，都是 `role="dialog"`）
+    ——那一下只关上面那一个，这个弹窗还在（作者接着加第二条）。
+  */
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       const target = event.target;
       if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) return;
+      if (document.querySelector('[role="dialog"]:not([data-context-dialog])') !== null) return;
       onClose();
     };
     document.addEventListener("keydown", onKey);

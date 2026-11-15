@@ -88,7 +88,7 @@ async function shoot(target: Locator, name: string): Promise<void> {
 /** 打开「协作对话管理」：回到目录、点抬头上那颗「管理」。 */
 async function openManage(page: Page): Promise<Locator> {
   const live = sidebar(page).locator('[data-collab-view="live"]');
-  if (await live.isVisible()) await sidebar(page).getByRole("button", { name: "历史", exact: true }).click();
+  if (await live.isVisible()) await sidebar(page).getByRole("button", { name: "列表", exact: true }).click();
   await sidebar(page).getByRole("button", { name: "打开协作对话管理" }).click();
   await expect(manage(page)).toBeVisible();
   return manage(page);
@@ -191,7 +191,7 @@ test.describe("协作对话管理（单 35）", () => {
     await expect.soft(page.locator(`[data-proposed-item-id="${textId}"]`), "删掉那一轮的提议卡还在页面上").toHaveCount(0);
     await expect.soft(pending, "「待处理 N 条」还数着删掉那一轮的提议").toHaveText("待处理 1 条");
     // 回到目录：那一行的红点也只数剩下那一条（红点读的是全书提议清单，后端缺省不带已删除那一轮）。
-    await sidebar(page).getByRole("button", { name: "历史", exact: true }).click();
+    await sidebar(page).getByRole("button", { name: "列表", exact: true }).click();
     // 红点本身是读屏那一截（`sr-only`「条提议没处理」）的父节点（`CollabHistory` 的 `AwaitingBadge`）。~~`span` 按字过滤取第一个~~：拿到的是包着整行的外层。
     const badge = sidebar(page).locator(`[data-thread-row="${thread}"] span.sr-only`, { hasText: "条提议没处理" }).locator("..");
     await expect.soft(badge, "历史红点还数着删掉那一轮的提议").toHaveText(/^1 条提议没处理$/);
@@ -250,7 +250,7 @@ test.describe("协作对话管理（单 35）", () => {
     await expect(rounds(page)).toHaveCount(3);
     await expect(page.getByRole("button", { name: "停止回复" })).toHaveCount(0, { timeout: 30_000 });
     await expect.poll(async () => ((await api(world, "GET", "/agent/manage/threads")) as { threadId: string; status: string }[]).find((one) => one.threadId === thread)?.status).toBe("shown");
-    await sidebar(page).getByRole("button", { name: "历史", exact: true }).click();
+    await sidebar(page).getByRole("button", { name: "列表", exact: true }).click();
     await expect(sidebar(page).locator(`[data-thread-row="${thread}"]`)).toBeVisible();
   });
 

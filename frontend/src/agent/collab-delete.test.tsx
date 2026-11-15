@@ -206,7 +206,7 @@ const rounds = () => [...sidebar().querySelectorAll<HTMLElement>('[data-collab-v
 const deletes = (sent: Sent[]) => sent.filter((one) => one.method === "DELETE").map((one) => decodeURIComponent(one.url.replace(/^.*\/agent\//, "")));
 
 async function openDirectory() {
-  const toIndex = within(sidebar()).queryByRole("button", { name: "历史" });
+  const toIndex = within(sidebar()).queryByRole("button", { name: "列表" });
   if (toIndex !== null) fireEvent.click(toIndex);
   await waitFor(() => expect(threadRow("chapter:c1")).not.toBeNull());
 }

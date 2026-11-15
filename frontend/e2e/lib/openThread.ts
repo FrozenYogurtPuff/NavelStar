@@ -18,7 +18,7 @@ export async function openThreadSettled(page: Page): Promise<void> {
  */
 export async function backToDirectory(page: Page, sidebar: Locator): Promise<void> {
   await openThreadSettled(page);
-  if (await sidebar.locator('[data-collab-view="live"]').isVisible()) await sidebar.getByRole("button", { name: "历史", exact: true }).click();
+  if (await sidebar.locator('[data-collab-view="live"]').isVisible()) await sidebar.getByRole("button", { name: "列表", exact: true }).click();
 }
 
 /** 从目录点进一条：先回到目录（`backToDirectory`），再点那一行。 */

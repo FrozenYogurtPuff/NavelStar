@@ -1,0 +1,320 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { work } from "../fixture";
+import { SessionProvider } from "../session";
+import { VariantA } from "../variants/VariantA";
+import { defaultTabs, openPlace, threadPlace, labelThread, TABS_STORAGE_PREFIX, type TabsState } from "./tabModel";
+
+/**
+ * 第二期 2a / 2e 接起来以后（作者 11-15，单子 order-tabs 5.1 / 5.3；`design-2.md`「同一时间只有一条对话在跑」）：
+ * - 协作主页点一条 → 这个标签变成那条对话（标签写第一轮问的），「‹ 列表」变回主页；那条在别处开着就挪过来、切过去，这个主页不动；
+ * - 「＋ 新对话」、在主页上发一句 → 开在新标签里，主页不动；
+ * - 两组当前都是协作：不活的那一组一句话 +「在这边看」；
+ * - 正在回答时切到别的对话标签：说明页（标题 +「另一条对话正在回答，回答完就能接着说」+「切到正在回答的那一条」），输入框那一截藏起；回答完自动接上那一条；
+ * - 有标签记录：照记录摆那条对话，不问后端上次开着哪条；
+ * - 上下文跟着另一组走（5.3）：左组换章，「本章」跟着换；两组都是协作时跟最近看过的那个非协作标签。
+ * 模型那几步在 `tabModel.test.ts`；真浏览器那几条在 e2e。
+ */
+
+type Sent = { url: string; method: string; headers: Record<string, string>; body: string | null };
+const NOW = new Date().toISOString();
+const A = { threadId: "th-a", question: "这一章开头会不会太慢？", answer: "开头那两段可以并成一段。" };
+const B = { threadId: "th-b", question: "北衙三年前是什么样子？", answer: "北衙那时还没设夜官。" };
+
+function stubBackend(chat?: (threadId: string) => Response): Sent[] {
+  const sent: Sent[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const body = init?.body === undefined || init.body === null ? null : String(init.body);
+      sent.push({ url, method, headers, body });
+      const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+      if (url.endsWith("/agent/threads")) {
+        return json(
+          [A, B].map((one) => ({
+            threadId: one.threadId,
+            focus: { kind: "chapter", id: "c1" },
+            createdAt: NOW,
+            updatedAt: NOW,
+            roundCount: 1,
+            firstMessage: one.question,
+          })),
+        );
+      }
+      const stored = [A, B].find((one) => url.includes(`/agent/threads/${one.threadId}`) && !url.includes("/length"));
+      if (stored !== undefined) {
+        return json({
+          rounds: [
+            {
+              id: `r-${stored.threadId}`,
+              userMessage: stored.question,
+              contextText: "（清单）",
+              assistantText: stored.answer,
+              assistantTextUnavailable: false,
+              segments: [{ kind: "text", text: stored.answer }],
+              toolCalls: [],
+            },
+          ],
+        });
+      }
+      if (url.includes("/agent/threads/")) return json({ rounds: [] });
+      if (url.includes("/agent/chat")) {
+        if (body === null) return json({ detail: "request body must be non-empty JSON" }, 400);
+        const threadId = headers["x-agent-thread-id"];
+        if (chat !== undefined) return chat(threadId);
+        const events = [
+          { type: "RUN_STARTED", threadId, runId: "r1" },
+          { type: "RUN_FINISHED", threadId, runId: "r1" },
+        ];
+        return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }
+      if (url.endsWith("/change-items") || url.includes("/change-items?") || url.includes("/change-sets")) return json([]);
+      return json({ revision: 1 });
+    }),
+  );
+  return sent;
+}
+
+/** 一条不马上说完的流：先说半句，等测试喊 `finish` 再说完（同 `multi-thread.test.tsx`）。 */
+function heldStream() {
+  let finish = () => {};
+  const make = (threadId: string) => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const encoder = new TextEncoder();
+        const push = (event: Record<string, unknown>) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+        push({ type: "RUN_STARTED", threadId, runId: "r1" });
+        push({ type: "TEXT_MESSAGE_START", messageId: "am1", role: "assistant" });
+        push({ type: "TEXT_MESSAGE_CONTENT", messageId: "am1", delta: "前半句，" });
+        finish = () => {
+          push({ type: "TEXT_MESSAGE_CONTENT", messageId: "am1", delta: "后半句。" });
+          push({ type: "TEXT_MESSAGE_END", messageId: "am1" });
+          push({ type: "RUN_FINISHED", threadId, runId: "r1" });
+          controller.close();
+        };
+      },
+    });
+    return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+  };
+  return { make, finish: () => finish() };
+}
+
+function open() {
+  return render(
+    <SessionProvider work={work}>
+      <VariantA />
+    </SessionProvider>,
+  );
+}
+
+/** 先在这台电脑上存一份标签记录（同 `TabsProvider` 存的那一份）。 */
+function seed(state: TabsState) {
+  window.localStorage.setItem(`${TABS_STORAGE_PREFIX}${work.packageName}`, JSON.stringify({ tabs: state, sidebarCollapsed: false }));
+}
+
+const group = (side: "left" | "right") => document.querySelector<HTMLElement>(`[data-tab-group="${side}"]`)!;
+const groupTabs = (side: "left" | "right") =>
+  [...group(side).querySelectorAll('[role="tab"][data-tab-id]')].map((one) => one.getAttribute("aria-label"));
+const selected = (side: "left" | "right") => group(side).querySelector('[role="tab"][aria-selected="true"]')?.getAttribute("aria-label");
+const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
+const row = (pattern: RegExp) => within(sidebar()).getByRole("button", { name: pattern });
+const live = () => sidebar().querySelector<HTMLElement>('[data-collab-scroll="live"]')!;
+const railCollab = () => within(screen.getByRole("navigation", { name: "页面" })).getByRole("button", { name: "协作" });
+const composer = () => screen.getByLabelText("对这一章说点什么");
+
+async function ask(text: string) {
+  fireEvent.change(composer(), { target: { value: text } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+describe("协作标签（第二期 2a）", () => {
+  it("主页点一条：这个标签变成那条对话，标签上写第一轮问的；「‹ 列表」变回主页", async () => {
+    stubBackend();
+    open();
+    await waitFor(() => expect(row(/这一章开头会不会太慢/)).toBeInTheDocument());
+    fireEvent.click(row(/这一章开头会不会太慢/));
+    await waitFor(() => expect(within(live()).getByText(A.answer)).toBeVisible());
+    await waitFor(() => expect(groupTabs("right")).toEqual([A.question]));
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "列表" }));
+    await waitFor(() => expect(groupTabs("right")).toEqual(["协作"]));
+    await waitFor(() => expect(row(/北衙三年前/)).toBeInTheDocument());
+  });
+
+  it("那条对话已经在别的标签开着：从另一个主页点它，挪过来、切过去，那个主页不动、不开第二份", async () => {
+    stubBackend();
+    open();
+    await waitFor(() => expect(row(/这一章开头会不会太慢/)).toBeInTheDocument());
+    fireEvent.click(row(/这一章开头会不会太慢/));
+    await waitFor(() => expect(groupTabs("right")).toEqual([A.question]));
+    // 图标栏「协作」：刚操作的那一组（右组）里没有主页了，新开一个。
+    fireEvent.click(railCollab());
+    await waitFor(() => expect(groupTabs("right")).toEqual([A.question, "协作"]));
+    await waitFor(() => expect(row(/这一章开头会不会太慢/)).toBeInTheDocument());
+    fireEvent.click(row(/这一章开头会不会太慢/));
+    await waitFor(() => expect(selected("right")).toBe(A.question));
+    expect(groupTabs("right")).toEqual([A.question, "协作"]);
+    expect(screen.getAllByRole("tab", { name: A.question })).toHaveLength(1);
+  });
+
+  it("「＋ 新对话」：开一个新标签「新对话」、切过去，主页不动", async () => {
+    stubBackend();
+    open();
+    await waitFor(() => expect(row(/这一章开头会不会太慢/)).toBeInTheDocument());
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "＋ 新对话" }));
+    await waitFor(() => expect(groupTabs("right")).toEqual(["协作", "新对话"]));
+    expect(selected("right")).toBe("新对话");
+  });
+
+  it("在主页上发一句：开一个新对话、开在新标签里（标签写这一句），主页不动", async () => {
+    stubBackend();
+    open();
+    await waitFor(() => expect(row(/这一章开头会不会太慢/)).toBeInTheDocument());
+    await ask("入司那一场再紧一点。");
+    await waitFor(() => expect(groupTabs("right")).toEqual(["协作", "入司那一场再紧一点。"]));
+    expect(selected("right")).toBe("入司那一场再紧一点。");
+  });
+
+  it("两组当前都是协作：不活的那一组写「协作正在另一边显示」+「在这边看」，点了协作那一格挪过来", async () => {
+    stubBackend();
+    open();
+    await waitFor(() => expect(row(/这一章开头会不会太慢/)).toBeInTheDocument());
+    // 刚操作的是左组（开书那一刻）：图标栏「协作」在左组新开一个主页。
+    fireEvent.click(railCollab());
+    await waitFor(() => expect(groupTabs("left")).toEqual(["1 入司", "协作"]));
+    expect(within(group("right")).getByText("协作正在另一边显示")).toBeInTheDocument();
+    expect(group("left").querySelector('[data-collab-host="pane"]')).not.toBeNull();
+    fireEvent.click(within(group("right")).getByRole("button", { name: "在这边看" }));
+    await waitFor(() => expect(group("right").querySelector('[data-collab-host="pane"]')).not.toBeNull());
+    expect(within(group("left")).getByText("协作正在另一边显示")).toBeInTheDocument();
+  });
+
+  it("正在回答时切到别的对话标签：一页说明（标题 + 为什么 + 切回去），输入框那一截藏起；回答完自动接上这一条", async () => {
+    const held = heldStream();
+    stubBackend((threadId) => held.make(threadId));
+    // 右组两个对话标签：A 在前、当前；B 在后（标签上记着第一轮问的）。
+    let state = defaultTabs("c1");
+    state = openPlace(state, threadPlace(A.threadId), "right");
+    state = labelThread(state, A.threadId, A.question);
+    state = openPlace(state, threadPlace(B.threadId), "right");
+    state = labelThread(state, B.threadId, B.question);
+    state = openPlace(state, threadPlace(A.threadId), "right");
+    seed(state);
+    open();
+    await waitFor(() => expect(within(live()).getByText(A.answer)).toBeVisible());
+    await ask("再快一点。");
+    await waitFor(() => expect(within(live()).getByText(/前半句/)).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("tab", { name: B.question }));
+    const waiting = await waitFor(() => {
+      const page = sidebar().querySelector<HTMLElement>("[data-collab-waiting]");
+      if (page === null) throw new Error("说明页没出来");
+      return page;
+    });
+    expect(within(waiting).getByText(B.question)).toBeInTheDocument();
+    expect(within(waiting).getByText("另一条对话正在回答，回答完就能接着说")).toBeInTheDocument();
+    expect(within(waiting).getByRole("button", { name: "切到正在回答的那一条" })).toBeInTheDocument();
+    expect(document.querySelector<HTMLElement>("[data-collab-dock]")!.hidden).toBe(true);
+
+    await act(async () => {
+      held.finish();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(within(live()).getByText(B.answer)).toBeVisible());
+    expect(sidebar().querySelector("[data-collab-waiting]")).toBeNull();
+    expect(document.querySelector<HTMLElement>("[data-collab-dock]")!.hidden).toBe(false);
+  });
+
+  it("说明页上「切到正在回答的那一条」：切回那个标签", async () => {
+    const held = heldStream();
+    stubBackend((threadId) => held.make(threadId));
+    let state = defaultTabs("c1");
+    state = openPlace(state, threadPlace(A.threadId), "right");
+    state = labelThread(state, A.threadId, A.question);
+    state = openPlace(state, threadPlace(B.threadId), "right");
+    state = labelThread(state, B.threadId, B.question);
+    state = openPlace(state, threadPlace(A.threadId), "right");
+    seed(state);
+    open();
+    await waitFor(() => expect(within(live()).getByText(A.answer)).toBeVisible());
+    await ask("再快一点。");
+    fireEvent.click(screen.getByRole("tab", { name: B.question }));
+    fireEvent.click(await within(sidebar()).findByRole("button", { name: "切到正在回答的那一条" }));
+    await waitFor(() => expect(selected("right")).toBe(A.question));
+    await waitFor(() => expect(within(live()).getByText(/前半句/)).toBeVisible());
+    await act(async () => {
+      held.finish();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  });
+
+  it("有标签记录：开页照记录摆那条对话，不问后端上次开着哪条", async () => {
+    const sent = stubBackend();
+    let state = defaultTabs("c1");
+    state = openPlace(state, threadPlace(B.threadId), "right");
+    state = labelThread(state, B.threadId, B.question);
+    seed(state);
+    open();
+    await waitFor(() => expect(within(live()).getByText(B.answer)).toBeVisible());
+    expect(sent.filter((one) => one.url.includes("/agent/open-thread") && one.method === "GET")).toHaveLength(0);
+  });
+});
+
+describe("上下文跟着另一组走（第二期 2e，单子 5.3）", () => {
+  const thisChapter = (name: string) => screen.getByRole("button", { name: `在上下文里查看 本章 ${name}` });
+  const tree = () => screen.getAllByRole("complementary")[0];
+  const clickChapter = (title: string) => fireEvent.click(within(tree()).getByText(title).closest("button")!);
+
+  it("协作看得见：左组换章，输入框上面那一行的「本章」跟着换；两组都是协作时停在最近看过的那个非协作标签", async () => {
+    stubBackend();
+    open();
+    await waitFor(() => expect(thisChapter("入司")).toBeInTheDocument());
+    clickChapter("青绫纸");
+    await waitFor(() => expect(thisChapter("青绫纸")).toBeInTheDocument());
+    // 左组也换成协作（图标栏「协作」开在刚操作的左组）：两组都是协作，「本章」停在刚才那一章。
+    fireEvent.click(railCollab());
+    await waitFor(() => expect(groupTabs("left")).toEqual(["1 入司", "3 青绫纸", "协作"]));
+    expect(thisChapter("青绫纸")).toBeInTheDocument();
+  });
+});
+
+describe("提议那一条、上下文一行 + 弹窗（第二期 2c / 2d，单子 5.2）", () => {
+  it("这条对话一条提议都没有：输入框上面那一条不出现", async () => {
+    stubBackend();
+    open();
+    await waitFor(() => expect(row(/这一章开头会不会太慢/)).toBeInTheDocument());
+    fireEvent.click(row(/这一章开头会不会太慢/));
+    await waitFor(() => expect(within(live()).getByText(A.answer)).toBeVisible());
+    expect(document.querySelector("[data-proposal-bar]")).toBeNull();
+  });
+
+  it("点「共 N 项」：弹窗里每一组都展开；点某一枚：同一个弹窗、只有那一组展开、别的收着；「此刻」在弹窗最上面", async () => {
+    stubBackend();
+    open();
+    const total = await screen.findByRole("button", { name: /^上下文 · 共 \d+ 项$/ });
+    fireEvent.click(total);
+    const dialog = await screen.findByRole("dialog", { name: "上下文" });
+    const folds = () => [...dialog.querySelectorAll<HTMLElement>("[data-context-fold]")];
+    expect(folds().length).toBeGreaterThan(1);
+    expect(folds().every((one) => one.getAttribute("aria-expanded") === "true")).toBe(true);
+    expect(within(dialog).getByRole("button", { name: /^当前故事时间：/ })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭上下文" }));
+    expect(screen.queryByRole("dialog", { name: "上下文" })).toBeNull();
+
+    const chip = document.querySelector<HTMLElement>("[data-context-line] button[data-context-chip]:not([data-context-chip='selection'])")!;
+    const title = chip.getAttribute("aria-label")!.replace(/^在上下文里查看「(.*)」$/, "$1");
+    fireEvent.click(chip);
+    const again = await screen.findByRole("dialog", { name: "上下文" });
+    const open = [...again.querySelectorAll<HTMLElement>("[data-context-fold]")].filter((one) => one.getAttribute("aria-expanded") === "true");
+    expect(open.map((one) => one.textContent)).toEqual([title]);
+  });
+});
+

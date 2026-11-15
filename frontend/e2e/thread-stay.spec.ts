@@ -187,12 +187,12 @@ test.describe("开着哪条对话就发进哪条（EXP-BATCH13 单 32）", () =>
     await expect(rounds(page)).toHaveCount(0);
     await sendAndSettle(page, firstB, 1);
     // 回到 A，再从目录点开 B。
-    await sidebar(page).getByRole("button", { name: "历史", exact: true }).click();
+    await sidebar(page).getByRole("button", { name: "列表", exact: true }).click();
     const rowA = (await threadOf(world, firstA))!.threadId;
     const rowB = (await threadOf(world, firstB))!.threadId;
     await sidebar(page).locator(`[data-thread-row="${rowA}"] > button`).first().click();
     await expect(rounds(page).first()).toContainText(firstA);
-    await sidebar(page).getByRole("button", { name: "历史", exact: true }).click();
+    await sidebar(page).getByRole("button", { name: "列表", exact: true }).click();
     await sidebar(page).locator(`[data-thread-row="${rowB}"] > button`).first().click();
     await expect(rounds(page).first()).toContainText(firstB);
 
@@ -205,7 +205,7 @@ test.describe("开着哪条对话就发进哪条（EXP-BATCH13 单 32）", () =>
   test("停在目录上问 → 新开一条；框上没有「在这里发，会开一条新对话」那一行（作者 11-14 去掉）", async ({ page, world }) => {
     const first = "目录那一条：先说过话的";
     await sendAndSettle(page, first, 1);
-    await sidebar(page).getByRole("button", { name: "历史", exact: true }).click();
+    await sidebar(page).getByRole("button", { name: "列表", exact: true }).click();
     await expect(directory(page)).toBeVisible();
     // ~~框上写着那一句~~（单 32）——作者 11-14：「+在这里发，会开一条新对话 这行小字去掉。」
     await expect.soft(page.locator("[data-new-thread-hint]")).toHaveCount(0);

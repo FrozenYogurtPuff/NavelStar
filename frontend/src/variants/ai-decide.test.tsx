@@ -167,7 +167,7 @@ function card(itemId: string): HTMLElement | null {
 }
 
 async function listed(n: number) {
-  await waitFor(() => expect(screen.getByText(`待处理 ${n} 条`)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(`${n} 条待处理`)).toBeInTheDocument());
   await act(async () => undefined);
 }
 

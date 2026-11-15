@@ -172,7 +172,7 @@ async function nextFrame() {
  * 两版各算一条），`places` 是进去之后的处数。
  */
 async function enter(pending: number, places = pending) {
-  await waitFor(() => expect(screen.getByText(`待处理 ${pending} 条`)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(`${pending} 条待处理`)).toBeInTheDocument());
   await act(async () => undefined);
   fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
   await waitFor(() => expect(position()).toBe(`1/${places}`));

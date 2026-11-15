@@ -113,12 +113,12 @@ function openWrite(book: Work = work): { sent: Sent[]; session: () => Session } 
   };
 }
 
-const card = () => screen.getByRole("region", { name: "上下文" });
+const card = () => screen.getByRole("dialog", { name: "上下文" });
 /** 「共 N 项」那一枚（输入框上面那一排标签里）：~~卡抬头「上下文 · N 项」那一行~~——作者 11-14 · B 起卡默认收成那一排标签。 */
 const toggle = () => screen.getByRole("button", { name: /^上下文 · 共 \d+ 项$/ });
 
 function openCard() {
-  if (screen.queryByRole("region", { name: "上下文" }) === null) fireEvent.click(toggle());
+  if (screen.queryByRole("dialog", { name: "上下文" }) === null) fireEvent.click(toggle());
 }
 
 /** 过 3 万字那一句提醒：~~在「上下文」卡抬头下面~~——作者 11-14 · B 起在输入框上面那一排标签上面，卡收着也看得见。 */

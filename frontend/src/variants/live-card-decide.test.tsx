@@ -166,7 +166,7 @@ async function rejectOnCard(itemId: string) {
 }
 
 async function enter(n: number) {
-  await waitFor(() => expect(screen.getByText(`待处理 ${n} 条`)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(`${n} 条待处理`)).toBeInTheDocument());
   await act(async () => undefined);
   fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
@@ -210,7 +210,7 @@ describe("对话卡片上的「应用」「放弃」和胶囊 ✓ ✕ 一样跳�
     const items = five();
     stub(items);
     const session = open();
-    await waitFor(() => expect(screen.getByText("待处理 5 条")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("5 条待处理")).toBeInTheDocument());
     await adoptOnCard("b");
     await waitFor(() => expect(statusOf(items)[1]).toBe("b:adopted"));
     await tick();

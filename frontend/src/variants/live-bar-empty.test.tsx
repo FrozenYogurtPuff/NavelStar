@@ -8,11 +8,12 @@ import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
 /**
- * 胶囊条空着的那一种（`LiveHead.tsx` 的 `LiveBar` 第 1 种样子，作者 2026-10-16：「没有待审阅提议或者没有进对话的时候，右上角那个胶囊条就显示类似
- * 目前无待处理啊之类的」）：一行淡字「目前无待处理」，没有进入钮。~~什么都不画~~。
+ * 输入框上面那一条（第二期 2c，作者 11-15，单子 order-tabs 5.2「提议 + 待处理合成一条，钉在输入框上面：「提议 N 条 · M 条待处理 · 最新：……」+ 向上箭头；没有提议时
+ * 这一条不出现」；5.1「删除协作对话主页的「目前无待处理」条」，`variants/ProposalBar.tsx`）。~~胶囊条空着的那一种：一行淡字「目前无待处理」~~（`LiveBar` 第 1 种样子，
+ * 作者 2026-10-16）——这一份原来守的三条换成新口径：没对话 → 那一条不出现；都处理过 → 「提议 2 条」、没有进入钮；有待处理 → 「2 条待处理」+ 进入钮。
+ * 再加弹出栏里一行的「预览」「不要」。
  *
- * 挂的是真组合（`VariantA` + 协作栏 + 清单面板 + 顶栏的胶囊条），只把网络换成桩（同 `live-panel.test.tsx`）。淡字、不铺底、不描边、鼠标不变手形
- * 是样式，jsdom 不排 Tailwind，量在 `e2e/live-capsule-empty.spec.ts`。
+ * 挂的是真组合（`VariantA` + 协作栏 + 清单面板），只把网络换成桩（同 `live-panel.test.tsx`）。样子量在 e2e。
  */
 
 afterEach(() => {
@@ -67,7 +68,15 @@ function stub(items: ChangeItemView[], { conversations = true }: { conversations
         return conversations ? json(storedThreadWithProposals(items.map((entry) => entry.id))) : json({ detail: "thread not found" }, 404);
       }
       if (url.includes("/agent/chat")) return raw === null ? json({ detail: "request body must be non-empty JSON" }, 400) : json({});
-      if (url.includes("/change-items/")) return json(items.find((entry) => url.includes(`/change-items/${entry.id}`)) ?? {});
+      if (url.includes("/change-items/")) {
+        // 改状态（弹出栏那一行的「不要」）照写进去，下一次读就是新的（同 `multi-thread.test.tsx`）。
+        const target = items.find((entry) => url.includes(`/change-items/${entry.id}`));
+        if (target !== undefined && raw !== null) {
+          const status = (JSON.parse(raw) as { status?: ChangeItemView["status"] }).status;
+          if (status !== undefined) target.status = status;
+        }
+        return json(target ?? {});
+      }
       if (url.includes("/items")) return json(items);
       if (url.includes("/change-sets")) return json(conversations ? SETS : []);
       revision += 1;
@@ -112,39 +121,78 @@ async function noneLeft(n: number) {
   expect(screen.queryByRole("region", { name: "提议列表" })).toBeNull();
 }
 
-const bar = () => document.querySelector<HTMLElement>("[data-live-bar]")!;
+const bar = () => document.querySelector<HTMLElement>("[data-proposal-bar]");
+const popup = () => document.querySelector<HTMLElement>("[data-proposal-popup]");
 
-describe("胶囊条空着的时候：「目前无待处理」", () => {
-  it("没进对话（书里一段对话都没有）：胶囊条那一段是一行「目前无待处理」，没有进入钮，不是「待处理 N 条」", async () => {
+describe("输入框上面那一条（第二期 2c）", () => {
+  it("没进对话（书里一段对话都没有）：那一条不出现；也没有「目前无待处理」", async () => {
     stub([], { conversations: false });
     mount();
     await act(async () => undefined);
-    expect(bar()).toHaveAttribute("data-live-bar", "none");
-    // 变异点：空着时照旧什么都不画。
-    expect(bar().querySelector("[data-live-empty]")?.textContent).toBe("目前无待处理");
-    expect(bar().textContent).toBe("目前无待处理");
-    expect(within(bar()).queryByRole("button")).toBeNull();
-    expect(bar().querySelector("[data-live-invite]")).toBeNull();
+    // 变异点：没有提议照样画（「提议 0 条」）。
+    expect(bar()).toBeNull();
+    expect(screen.queryByText("目前无待处理")).toBeNull();
   });
 
-  it("进了对话、一条待处理的都没有（都处理过了）：同一行「目前无待处理」，没有进入钮", async () => {
+  it("进了对话、两条都处理过了：「提议 2 条」，没有「待处理」那一截、没有进入钮；弹出栏里两行都是「已拒绝」那颗图标", async () => {
     stub(twoItems("rejected"));
     mount();
     openConversation();
     await noneLeft(2);
-    expect(bar()).toHaveAttribute("data-live-bar", "none");
-    expect(bar().textContent).toBe("目前无待处理");
-    expect(within(bar()).queryByRole("button", { name: "进入 live mode" })).toBeNull();
+    await waitFor(() => expect(bar()).not.toBeNull());
+    expect(bar()!.querySelector("[data-proposal-toggle]")!.textContent).toMatch(/^提议 2 条/);
+    expect(bar()!.querySelector("[data-proposal-pending]")).toBeNull();
+    expect(within(bar()!).queryByRole("button", { name: "进入 live mode" })).toBeNull();
+    fireEvent.click(bar()!.querySelector<HTMLElement>("[data-proposal-toggle]")!);
+    const rows = [...popup()!.querySelectorAll<HTMLElement>("[data-proposal-row]")];
+    expect(rows).toHaveLength(2);
+    expect(rows.every((one) => within(one).queryByRole("img", { name: "已拒绝" }) !== null)).toBe(true);
   });
 
-  it("有待处理：没有「目前无待处理」，是「待处理 2 条」+ 进入钮", async () => {
+  it("有待处理：「提议 2 条 · 2 条待处理 · 最新：…」+ 进入钮；点进入弹出栏自己打开、胶囊在最上面一格", async () => {
     stub(twoItems("pending"));
     mount();
     openConversation();
     await cards(2);
-    await waitFor(() => expect(bar()).toHaveAttribute("data-live-bar", "invite"));
-    expect(bar().querySelector("[data-live-empty]")).toBeNull();
-    expect(bar().querySelector("[data-live-pending]")?.textContent).toBe("待处理 2 条");
-    expect(within(bar()).getByRole("button", { name: "进入 live mode" })).toBeInTheDocument();
+    await waitFor(() => expect(bar()?.querySelector("[data-proposal-pending]")?.textContent).toBe("2 条待处理"));
+    expect(bar()!.querySelector("[data-proposal-latest]")?.textContent).toMatch(/^最新：/);
+    fireEvent.click(within(bar()!).getByRole("button", { name: "进入 live mode" }));
+    await waitFor(() => expect(popup()).not.toBeNull());
+    expect(within(popup()!).getByRole("group", { name: "live mode 导航" })).toBeInTheDocument();
+    expect(popup()!.querySelector("[data-live-count]")?.textContent).toBe("1/2");
+    // 进了预览，进入钮不在那一条上了（同时只有一颗「退出 live mode」，在胶囊格里）。
+    expect(within(bar()!).queryByRole("button", { name: "进入 live mode" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "退出 live mode" })).toHaveLength(1);
+  });
+
+  it("不在预览时弹出栏一行一项：点第二行的「预览」= 进预览、停在第二处", async () => {
+    stub(twoItems("pending"));
+    mount();
+    openConversation();
+    await cards(2);
+    await waitFor(() => expect(bar()).not.toBeNull());
+    fireEvent.click(bar()!.querySelector<HTMLElement>("[data-proposal-toggle]")!);
+    const rows = () => [...popup()!.querySelectorAll<HTMLElement>("[data-proposal-row]")];
+    expect(rows()).toHaveLength(2);
+    fireEvent.click(within(rows()[1]).getByRole("button", { name: /^预览「/ }));
+    await waitFor(() => expect(popup()!.querySelector("[data-live-count]")?.textContent).toBe("2/2"));
+  });
+
+  it("弹出栏里一行的「不要」：那一条记成已拒绝（同卡上「放弃」那一路）", async () => {
+    const items = twoItems("pending");
+    stub(items);
+    mount();
+    openConversation();
+    await cards(2);
+    await waitFor(() => expect(bar()).not.toBeNull());
+    fireEvent.click(bar()!.querySelector<HTMLElement>("[data-proposal-toggle]")!);
+    const first = popup()!.querySelectorAll<HTMLElement>("[data-proposal-row]")[0];
+    const reject = within(first).getByRole("button", { name: /^不要「/ });
+    await waitFor(() => expect(reject).toBeEnabled());
+    await act(async () => {
+      fireEvent.click(reject);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(bar()?.querySelector("[data-proposal-pending]")?.textContent).toBe("1 条待处理"));
   });
 });

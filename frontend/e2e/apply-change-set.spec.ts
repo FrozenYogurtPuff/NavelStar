@@ -162,17 +162,18 @@ test("在浏览器里点「应用」，磁盘上多出的那个点存的是应�
   //    `GET /change-sets?threadId=…` 真的发出去。走完这一趟才算真的确认「回来」把那条提议又拉了回来。
   await railItem(page, "正文").click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
-  const directory = sidebar.getByRole("heading", { name: "历史", exact: true });
+  // ~~「历史」标题~~：协作主页不要那个标题了（作者 11-15，单子 order-tabs 5.1），认主页最上面那一行筛选。
+  const directory = sidebar.getByRole("group", { name: "筛选", exact: true });
   const thread = sidebar.getByRole("button", { name: /请提出这项改动/ });
   const apply = sidebar.getByRole("button", { name: "应用", exact: true });
   await expect(directory).toBeVisible();
   await thread.click();
   await expect(apply).toBeVisible();
 
-  await sidebar.getByRole("button", { name: "历史", exact: true }).click();
+  await sidebar.getByRole("button", { name: "列表", exact: true }).click();
   await expect(directory).toBeVisible();
   await expect(apply).toBeHidden();
-  await expect(thread).toHaveAttribute("aria-current", "true");
+  // ~~那一行标着「当前」（`aria-current`）~~：主页不再标「当前」（作者 11-15「退出对话到历史列表的时候，就不应该有「当前」了」）。
 
   // 上限和 `expect` 那一档一样：回来那一下没重读，就红在这一句，不拖到整条用例 180s 超时。
   const reread = page.waitForRequest(

@@ -259,7 +259,7 @@ describe("对话停用的告示挂在底栏那一条里，目录上也看得见"
     await waitFor(() =>
       expect(within(sidebar()).queryByRole("group", { name: "筛选" })).toBeNull(),
     );
-    expect(within(sidebar()).getByRole("button", { name: "历史" })).toBeVisible();
+    expect(within(sidebar()).getByRole("button", { name: "列表" })).toBeVisible();
 
     const notices = screen.getAllByText("对话暂时停用");
     expect(notices).toHaveLength(1);

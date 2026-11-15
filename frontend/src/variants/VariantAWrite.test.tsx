@@ -25,7 +25,7 @@ import { UNSAVED_BEFORE_ASK } from "../agent/CollabThread";
 // 那一栏的说明只有一份：判据照它取，不在测试里另抄一句。
 import { RULES_EXPLANATION } from "../settings/panel";
 import { RETRY_SAVE_ACTION } from "../packages/library";
-import { CARET_CLOSED, CARET_OPEN, CARET_UP } from "../ui";
+import { CARET_CLOSED, CARET_OPEN } from "../ui";
 import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 import { changedEntries, sectionSummaries, sendableCount } from "./VariantAWrite";
@@ -213,9 +213,8 @@ describe("创作页侧边栏 · 段落次序", () => {
     expect(within(sidebar).queryByRole("button", { name: /^协作/ })).toBeNull();
     // 「下一轮」卡在正在说的那一条里（作者 11-14（单子 order-collab-layout-abcf · B） 起默认收着，摊开才画）。
     openNextRound();
-    const pane = sidebar.querySelector<HTMLElement>('[data-collab-view="live"]');
-    if (pane === null) throw new Error("协作那一格不在");
-    expect(pane).toContainElement(within(sidebar).getByRole("region", { name: "上下文" }));
+    // ~~卡在正在说的那一条里~~——第二期 2d：上下文是盖在整页上的弹窗（不在协作栏里）。
+    expect(sidebar).not.toContainElement(screen.getByRole("dialog", { name: "上下文" }));
   });
 
   it("右侧栏顶上不再有「页边协作」那一条", () => {
@@ -1682,7 +1681,7 @@ describe("写作守则 · 会话这一头", () => {
     openRuled();
     openNextRound();
 
-    const card = screen.getByRole("region", { name: "上下文" });
+    const card = screen.getByRole("dialog", { name: "上下文" });
     const rules = card.querySelector<HTMLElement>('[data-context-section="rule"]');
     if (rules === null) throw new Error("摊开的卡里没有「写作守则」那一段");
     fireEvent.click(within(rules).getByRole("button", { name: "管理写作守则" }));
@@ -2196,7 +2195,8 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
     expect(all.length).toBeGreaterThanOrEqual(9);
     for (const label of all) {
       fireEvent.click(screen.getByRole("button", { name: label }));
-      expect(screen.getByRole("dialog").closest("[data-next-round]"), label).toBeNull();
+      // 上下文本身是一个弹窗了（第二期 2d）：点开的那一把是另一个框，不在上下文那个弹窗里面。
+      expect(pickerDialog().closest("[data-next-round]"), label).toBeNull();
       fireEvent.keyDown(document, { key: "Escape" });
     }
   });
@@ -2227,7 +2227,7 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
 
     const pairs = labels().map((label) => {
       fireEvent.click(screen.getByRole("button", { name: label }));
-      const title = screen.getByRole("dialog").getAttribute("aria-label") ?? "";
+      const title = pickerDialog().getAttribute("aria-label") ?? "";
       // 五个框都是 `TreePicker`，Escape 一律关掉；不关掉下一轮 `getByRole("dialog")`
       // 会撞见两个。
       fireEvent.keyDown(document, { key: "Escape" });
@@ -2775,9 +2775,10 @@ describe("上下文清单 · 页边说明", () => {
     expect(document.body.textContent).not.toContain("当前故事时间来源");
     // 那枚时间标签不在这一条的范围里，仍然照旧——只是它 2026-09-09 从页边搬去了正文
     // 抬头，所以这里不再往侧栏里找。在哪一格由「摆在历史那一列里」那一条钉。
+    // 上下文弹窗最上面「此刻」也是这一颗（第二期 2d，同一份状态）：弹窗开着时屏幕上两颗，正文抬头那一颗照旧在。
     expect(
-      screen.getByRole("button", { name: "当前故事时间：青绫抵司" }),
-    ).toBeInTheDocument();
+      screen.getAllByRole("button", { name: "当前故事时间：青绫抵司" }).filter((one) => one.closest("[data-context-dialog]") === null),
+    ).toHaveLength(1);
   });
 });
 
@@ -3550,7 +3551,7 @@ function openWriteWithSession(): () => Session {
  */
 function enterDirectory() {
   fireEvent.click(
-    within(screen.getByRole("complementary", { name: "统一侧边栏" })).getByRole("button", { name: "历史" }),
+    within(screen.getByRole("complementary", { name: "统一侧边栏" })).getByRole("button", { name: "列表" }),
   );
 }
 
@@ -3558,9 +3559,18 @@ function enterDirectory() {
  * 把「下一轮」卡摊开（B8-4，D64）：原来侧栏里那一段「正在参考」收进了正在说的那一条最后这张卡，默认收着。已经摊开就
  * 不动；换页之后协作那一格是新挂的、卡又收着，所以用到清单那一格的地方每次都先叫一声。
  */
+/**
+ * 从上下文弹窗里点开的那一把框（「＋ 添加…」）：上下文自己也是一个弹窗了（第二期 2d），屏幕上两个 `dialog`，取不是上下文那一个。Esc 只关它，上下文弹窗还在。
+ */
+function pickerDialog(): HTMLElement {
+  const others = screen.getAllByRole("dialog").filter((one) => !one.hasAttribute("data-context-dialog"));
+  if (others.length !== 1) throw new Error(`上下文以外的框应当正好一个，现在是 ${others.length} 个`);
+  return others[0];
+}
+
 /** 摊开「上下文」那张卡：~~点卡抬头那一行~~——作者 11-14 · B 起卡默认不画，点输入框上面那一排里「共 N 项」那一枚摊开。 */
 function openNextRound() {
-  if (screen.queryByRole("region", { name: "上下文" }) !== null) return;
+  if (screen.queryByRole("dialog", { name: "上下文" }) !== null) return;
   fireEvent.click(screen.getByRole("button", { name: /^上下文 · 共 \d+ 项$/ }));
 }
 
@@ -4781,11 +4791,11 @@ describe("协作与正在参考 · 三个页面都挂", () => {
   // 「关系」挪去了中间那一栏），没有次序可问。
 
   /** 「下一轮」卡在协作那一格正在说的那一条里（B8-4，D64）。 */
-  const nextRoundInLivePane = () => {
-    const aside = screen.getByRole("complementary", { name: "统一侧边栏" });
-    const pane = aside.querySelector('[data-collab-view="live"]');
-    return pane !== null && pane.querySelector("[data-next-round]") !== null;
-  };
+  /*
+    ~~「下一轮」卡在协作那一格正在说的那一条里~~——第二期 2d：上下文是一个弹窗（挂在整页上，`NextRoundCard`）。问的还是「开着就一直开着、换页不收」（开没开记在常驻的
+    那一格上）。
+  */
+  const nextRoundInLivePane = () => document.querySelector("[data-context-dialog]") !== null;
 
   it("三个页面的侧边栏上都是协作那一格、里面都有「下一轮」卡，摆的是同一条提议", async () => {
     stubChangeList([changeItem()]);
@@ -6543,8 +6553,8 @@ describe("「上下文」：输入框上面一排标签 + 摊开的那张卡（�
   const chipSum = () =>
     [...chipRow().querySelectorAll<HTMLElement>("[data-context-count]")].reduce((sum, chip) => sum + Number(chip.dataset.contextCount), 0);
   const chip = (id: string) => chipRow().querySelector<HTMLElement>(`[data-context-chip="${id}"]`);
-  const card = () => screen.getByRole("region", { name: "上下文" });
-  const queryCard = () => screen.queryByRole("region", { name: "上下文" });
+  const card = () => screen.getByRole("dialog", { name: "上下文" });
+  const queryCard = () => screen.queryByRole("dialog", { name: "上下文" });
   /** 卡抬头「上下文 · N 项」的 N。 */
   const cardCount = () => {
     const match = /^上下文 · (\d+) 项/.exec(card().textContent ?? "");
@@ -6552,7 +6562,7 @@ describe("「上下文」：输入框上面一排标签 + 摊开的那张卡（�
     return Number(match[1]);
   };
 
-  it("默认收着：输入框上面一排标签、卡不在；点「共 N 项」摊开（原来「正在参考」那一格），再点收回；卡抬头「收起上下文」也收回", () => {
+  it("默认收着：输入框上面一行、弹窗不在；点「共 N 项」开弹窗（原来「正在参考」那一格），再点关上；弹窗右上角「关闭」也关上", () => {
     openWrite();
     expect(totalChip()).toHaveAttribute("aria-expanded", "false");
     expect(total()).toBeGreaterThan(0);
@@ -6567,17 +6577,15 @@ describe("「上下文」：输入框上面一排标签 + 摊开的那张卡（�
     expect(totalChip()).toHaveAttribute("aria-expanded", "true");
     expect(within(card()).getByText("基于当前选区自动计算")).toBeInTheDocument();
     expect(within(card()).getByRole("region", { name: "关联正文" })).toBeInTheDocument();
-    // 收起那一颗朝上（作者 2026-09-17「收回改成向上的箭头」）。
-    const close = within(card()).getByRole("button", { name: "收起上下文" });
-    expect(close.querySelector("[data-caret-points]")?.getAttribute("data-caret-points")).toBe("up");
-    expect(close.querySelector("path")?.getAttribute("d")).toBe(CARET_UP);
+    // ~~收起那一颗朝上（作者 2026-09-17「收回改成向上的箭头」）~~——第二期 2d：摊开卡换成弹窗（单子 5.2），右上角一颗「关闭」（×）。
+    expect(within(card()).getByRole("button", { name: "关闭上下文" })).toBeInTheDocument();
 
     fireEvent.click(totalChip());
     expect(queryCard()).toBeNull();
     expect(totalChip()).toHaveAttribute("aria-expanded", "false");
 
     fireEvent.click(totalChip());
-    fireEvent.click(within(card()).getByRole("button", { name: "收起上下文" }));
+    fireEvent.click(within(card()).getByRole("button", { name: "关闭上下文" }));
     expect(queryCard()).toBeNull();
   });
 
@@ -6588,7 +6596,8 @@ describe("「上下文」：输入框上面一排标签 + 摊开的那张卡（�
     expect(chip("selection")?.textContent).toMatch(/^本章[^第\s]\S*$/);
     expect(chip("selection")?.dataset.contextCount).toBe("1");
     expect(chip("selection"), "创作页第一枚不是「本章」").toBe(chipRow().querySelector("[data-context-chip]"));
-    expect(chip("now")?.textContent).toMatch(/^此刻\S+$/);
+    // 「◷ 时间点」（单子 5.2 原型那一行「◷ 入司夜」）：「此刻」两个字读屏才念（看得见的是钟）。
+    expect(chip("now")?.textContent).toMatch(/^◷此刻\S+$/);
     expect(chip("now")?.dataset.contextCount).toBeUndefined();
     // 「当前选区」不另出一枚：它就是「本章」那一枚。
     expect(chipRow().textContent).not.toContain("当前选区");
@@ -6649,36 +6658,26 @@ describe("「上下文」：输入框上面一排标签 + 摊开的那张卡（�
     expect(chipSum()).toBe(total());
   });
 
-  it("摊开的卡钉在抬头下面、不随对话滚：不在对话那个滚动区里，排在抬头之后、对话之前", () => {
+  /*
+    ~~「摊开的卡钉在抬头下面、不随对话滚」「摊开的卡装在自己那一格里：最高占协作这一格的一半」~~——第二期 2d（作者 11-15，单子 order-tabs 5.2「完全拿掉协作栏上半截的……
+    「上下文」卡那两个容器」「原来「共 N 项」点开的那张摊开卡不要了，换成这个弹窗」）。换成下面这一条：弹窗盖在整页上（不在协作栏里、不在对话那一片里），有遮罩，
+    限高、清单在里面自己滚。
+  */
+  it("上下文是盖在整页上的弹窗：不在协作栏里，有遮罩；限高，清单在弹窗里自己滚；「此刻」在最上面", () => {
     stubChangeList([]);
     openWrite();
     openNextRound();
-
-    // 作者 2026-09-17：「上下文·X项的部分和顶栏一起float，容器最高可占整个侧栏的50%（展开时）」。谁把它挪回对话那个滚动区，这里当场红。
-    expect(card().closest('[data-collab-scroll="live"]')).toBeNull();
-    const view = document.querySelector<HTMLElement>('[data-collab-view="live"]');
-    if (view === null) throw new Error("协作那一格不在");
-    expect(view).toContainElement(card());
-    const header = view.querySelector("header");
-    const talk = view.querySelector('[data-collab-scroll="live"]');
-    if (header === null || talk === null) throw new Error("抬头或对话那一片不在");
-    expect(header.compareDocumentPosition(card()) & 4).toBeTruthy();
-    expect(card().compareDocumentPosition(talk) & 4).toBeTruthy();
-  });
-
-  it("摊开的卡装在自己那一格里：最高占协作这一格的一半，超出的在里面自己滚；收着时那一格整个不在", () => {
-    stubChangeList([]);
-    openWrite();
-    // 收着、又没有待处理的提议：抬头下面那一格整个不画（空着也占一条边线）。
-    expect(document.querySelector("[data-context-dock]")).toBeNull();
-
-    openNextRound();
-    // jsdom 量不出「一半」，钉的是那一格上的声明；真浏览器里由 e2e / 截图看。
-    const dock = card().closest<HTMLElement>("[data-context-dock]");
-    if (dock === null) throw new Error("卡不在自己那一格里");
-    expect(dock.className).toContain("max-h-[50%]");
-    expect(dock.className).toContain("overflow-y-auto");
-    expect(dock.parentElement?.dataset.collabView).toBe("live");
+    expect(card()).toHaveAttribute("aria-modal", "true");
+    expect(document.querySelector('[data-collab-host="pane"]')).not.toContainElement(card());
+    expect(card().closest("[data-context-dialog-backdrop]")).not.toBeNull();
+    expect(card().className).toContain("max-h-");
+    const body = card().querySelector<HTMLElement>('[data-collab-scroll="context"]');
+    if (body === null) throw new Error("弹窗里那一片可滚的不在");
+    expect(body.className).toContain("overflow-y-auto");
+    expect(body).toContainElement(card().querySelector<HTMLElement>('[data-context-section="text"]'));
+    const now = card().querySelector<HTMLElement>("[data-context-now]");
+    if (now === null) throw new Error("「此刻」那一行不在");
+    expect(now.compareDocumentPosition(body) & 4).toBeTruthy();
   });
 
   it("点哪一枚标签：摊开，并且滚到那一段（滚的只有卡自己那一格，对话那一片不动）", () => {

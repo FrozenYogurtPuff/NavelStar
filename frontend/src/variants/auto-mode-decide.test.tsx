@@ -200,7 +200,7 @@ const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 const position = () => screen.queryByRole("group", { name: "live mode 导航" })?.querySelector("[data-live-count]")?.textContent ?? null;
 
 async function listed(n: number) {
-  await waitFor(() => expect(screen.getByText(`待处理 ${n} 条`)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(`${n} 条待处理`)).toBeInTheDocument());
   await act(async () => undefined);
 }
 

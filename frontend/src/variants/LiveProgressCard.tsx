@@ -187,7 +187,8 @@ export function Progress({
         <TogglePill label="多选" glyph="checkbox" on={selecting} disabled={running} onClick={onSelecting} />
         {head}
       </div>
-      <ol data-live-queue="" className="mt-2 max-h-56 space-y-0.5 overflow-y-auto">
+      {/* ~~`max-h-56 overflow-y-auto`~~：第二期 2c 起在弹出栏里，那一栏自己滚（限高协作那一格的一半），这里再滚一层就是两层滚动条。 */}
+      <ol data-live-queue="" className="mt-2 space-y-0.5">
         {rows.map((row, index) => {
           const badges = row.face === null ? null : kindBadges(row.face.kind);
           return (
@@ -229,10 +230,22 @@ export function Progress({
                 <span className="flex w-4 shrink-0 justify-center text-[#8b7355]">
                   {badges !== null && <Glyph name={FAMILY_GLYPH[badges.family]} className="text-[11px]" />}
                 </span>
-                <span className="min-w-0 flex-1 truncate">
-                  {row.face?.title ?? ""}
-                  {/* 一家几版算一行（单子 order-fe-reroll-version-deck 第 6 条）：「第3章 青绫纸 · 3 版」。 */}
-                  {row.versions > 1 && <span data-live-queue-versions="" className="text-[#a0958a]"> · {row.versions} 版</span>}
+                {/*
+                  第二期 2c（作者 11-15，单子 order-tabs 5.2「下面一条一项：名字、改哪里的小灰字、一句说明」）：类名在前、卡上那个标题跟在后面小一号淡一档，AI 那一句理由
+                  第二行。面板没报类名 / 理由的（早先的夹具）照旧只写标题。
+                */}
+                <span className="min-w-0 flex-1">
+                  <span className="flex min-w-0 items-baseline gap-1.5">
+                    {row.face?.name !== undefined && row.face.name !== null && <span className="shrink-0 font-medium">{row.face.name}</span>}
+                    <span className={`min-w-0 truncate ${row.face?.name ? "text-[11px] text-[#a0958a]" : ""}`}>
+                      {row.face?.title ?? ""}
+                      {/* 一家几版算一行（单子 order-fe-reroll-version-deck 第 6 条）：「第3章 青绫纸 · 3 版」。 */}
+                      {row.versions > 1 && <span data-live-queue-versions="" className="text-[#a0958a]"> · {row.versions} 版</span>}
+                    </span>
+                  </span>
+                  {row.face?.note !== undefined && row.face.note !== "" && (
+                    <span className="block truncate text-[11px] leading-4 text-[#81766d]">{row.face.note}</span>
+                  )}
                 </span>
                 {/*
                   ~~一颗墨点（`h-1.5 w-1.5 rounded-full`，底色是那一档的墨点色）~~——作者 2026-10-15：「待处理列表中，最右侧点不够醒目，可以已经

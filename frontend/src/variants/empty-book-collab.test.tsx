@@ -307,7 +307,7 @@ describe.each(["write", "plan", "world"] as const)("空书 · %s 页", (surface)
 
     // 目录抬头上那颗「＋ 新对话」按得下去（`enterLiveThread` 走的就是它），进去是一条还没建的新对话。
     enterLiveThread();
-    expect(within(livePane()).getByText("整本书")).toBeInTheDocument();
+    expect(within(livePane()).getByText("全书")).toBeInTheDocument(); // ~~整本书~~（作者 11-15）
     await waitFor(() => expect(screen.getByRole("textbox", { name: BOX })).toBeInTheDocument());
 
     await ask("这本书想写一个巡夜人的故事，先帮我想想开头。");
@@ -337,8 +337,8 @@ describe("空书 · 创作页没章那一支", () => {
     // 右栏是 `WriteSidebar`：协作格挂在它的 `CollabPaneSlot` 里。变异「没章时照旧不画右栏」：这几句当场红。
     const right = sidebar();
     expect(right.querySelector('[data-collab-slot="pane"] [data-collab-host="pane"]')).not.toBeNull();
-    // 开页停在目录（读回来之后抬头是「历史」），那一句说的是「从这里开始」——空书上没有「这一章」可言。
-    expect(await within(right).findByRole("heading", { name: "历史" })).toBeInTheDocument();
+    // 开页停在协作主页（~~读回来之后抬头是「历史」~~：作者 11-15 那个标题删了，认最上面那一行筛选），那一句说的是「从这里开始」——空书上没有「这一章」可言。
+    expect(await within(right).findByRole("group", { name: "筛选" })).toBeInTheDocument();
     expect(within(right).getByText("这本书还没有过协作记录。在下面写下想问的，第一条就从这里开始。")).toBeInTheDocument();
   });
 });
@@ -441,7 +441,7 @@ describe("空书 · 一条对话跨焦点", () => {
     const firstLabel = session().planWork.chapters.find((one) => one.id === firstId)?.title ?? "";
     const expectPrinted = (labels: (string | null)[]) => {
       expect(labels).toHaveLength(5);
-      expect(labels[0]).toBe("整本书");
+      expect(labels[0]).toBe("全书");
       expect(labels[1]).toBeNull();
       expect(labels[2]).toContain(firstLabel);
       expect(labels[3]).toBeNull();
@@ -449,7 +449,7 @@ describe("空书 · 一条对话跨焦点", () => {
     };
     expectPrinted(roundFocusByRound());
     // 抬头那一行小字跟着焦点换了。
-    expect(within(livePane()).queryByText("整本书", { selector: "header *" })).toBeNull();
+    expect(within(livePane()).queryByText("全书", { selector: "header *" })).toBeNull();
     expect(consoleError).not.toHaveBeenCalled();
     consoleError.mockRestore();
 
@@ -458,7 +458,7 @@ describe("空书 · 一条对话跨焦点", () => {
     view.unmount();
     open("write", { ...emptyBook(), chapters });
     const row = await within(sidebar()).findByRole("button", { name: /一/ });
-    expect(within(row).getByText("整本书")).toBeInTheDocument();
+    expect(within(row).getByText("全书")).toBeInTheDocument();
     fireEvent.click(row);
     await waitFor(() => expect(roundFocusByRound()).toHaveLength(5));
     expectPrinted(roundFocusByRound());

@@ -58,7 +58,7 @@ async function openChapter(page: Page): Promise<void> {
 
 async function openManage(page: Page): Promise<Locator> {
   const live = sidebar(page).locator('[data-collab-view="live"]');
-  if (await live.isVisible()) await sidebar(page).getByRole("button", { name: "历史", exact: true }).click();
+  if (await live.isVisible()) await sidebar(page).getByRole("button", { name: "列表", exact: true }).click();
   await sidebar(page).getByRole("button", { name: "打开协作对话管理" }).click();
   await expect(manage(page)).toBeVisible();
   return manage(page);

@@ -206,7 +206,7 @@ function goToChapter(shortTitle: string) {
  * 那颗「‹ 历史」长在正在说的那一条的抬头上，这时候根本不在屏幕上。
  */
 async function openHistory() {
-  const toIndex = within(sidebar()).queryByRole("button", { name: "历史" });
+  const toIndex = within(sidebar()).queryByRole("button", { name: "列表" });
   if (toIndex !== null) fireEvent.click(toIndex);
   await waitFor(() =>
     expect(within(sidebar()).getByRole("button", { name: /入司这一场再紧一点/ })).toBeInTheDocument(),
@@ -759,7 +759,7 @@ describe("历史卷宗（B5）：只按时间 / 三个筛选", () => {
   */
   /** 进目录、等三个筛选出来（`openHistory` 等的是 `BOOK` 里那一行，这两条的书里没有它）。 */
   async function openFilters() {
-    const toIndex = within(sidebar()).queryByRole("button", { name: "历史" });
+    const toIndex = within(sidebar()).queryByRole("button", { name: "列表" });
     if (toIndex !== null) fireEvent.click(toIndex);
     await waitFor(() => expect(within(sidebar()).getByRole("group", { name: "筛选" })).toBeInTheDocument());
   }
@@ -1527,7 +1527,7 @@ describe("进出落点（§13.2）", () => {
       }),
     );
 
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "列表" }));
     await waitFor(() => expect(within(sidebar()).getByText("协作历史没能读回来")).toBeInTheDocument());
     fireEvent.click(within(sidebar()).getByRole("button", { name: "返回当前" }));
     expectLive();
@@ -1775,7 +1775,7 @@ describe("空对话（⑤-3d）", () => {
     expectLive();
 
     // 什么都不发就退回列表：一行都没多，和进去之前一模一样，也没有哪一行标「当前」。
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "列表" }));
     await waitFor(() => expect(row(/入司这一场再紧一点/)).toBeInTheDocument());
     expect(indexRows().map((one) => one.textContent)).toEqual(before);
     expect(currentRows()).toHaveLength(0);
@@ -1794,7 +1794,7 @@ describe("空对话（⑤-3d）", () => {
     expect(composer()).toBeVisible();
     expect(screen.getByRole("button", { name: /^上下文 · 共 \d+ 项$/ })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /^上下文 · 共 \d+ 项$/ }));
-    expect(within(livePane()).getByRole("region", { name: "上下文" })).toBeVisible();
+    expect(within(livePane()).getByRole("dialog", { name: "上下文" })).toBeVisible();
     // 在这个界面里再点一次「＋ 新对话」什么都不发生（作者原话）——它本来就是空的，按不下去。
     expect(within(sidebar()).getByRole("button", { name: "＋ 新对话" })).toBeDisabled();
   });
@@ -1862,15 +1862,15 @@ describe("「下一轮」卡只在正在说的那一条里（B8-4）", () => {
     // ⑤-3c：开页停在目录，这张卡跟着正在说的那一条藏着——先进去，这一条问的是「卡跟着哪一片走」。作者 11-14（单子 order-collab-layout-abcf · B） 起卡默认收着，先摊开。
     enterLiveThread();
     fireEvent.click(screen.getByRole("button", { name: /^上下文 · 共 \d+ 项$/ }));
-    expect(within(livePane()).getByRole("region", { name: "上下文" })).toBeVisible();
+    expect(within(livePane()).getByRole("dialog", { name: "上下文" })).toBeVisible();
 
     await openHistory();
-    expect(within(sidebar()).queryByRole("region", { name: "上下文" })).toBeNull();
+    expect(within(sidebar()).queryByRole("dialog", { name: "上下文" })).toBeNull();
 
     // ~~点一行进只读那一条，那里也没有它~~——只读没了（2026-09-16）。点一行进的是**那条对话**，
     // 它就是正在说的那一条，所以卡**该在**：反过来钉住这一点，免得哪天把它连着目录一起藏掉。
     await enterThread(/入司这一场再紧一点/, "把点卯那两句并了。");
-    expect(within(livePane()).getByRole("region", { name: "上下文" })).toBeVisible();
+    expect(within(livePane()).getByRole("dialog", { name: "上下文" })).toBeVisible();
   });
 
   /*
@@ -1888,11 +1888,11 @@ describe("「下一轮」卡只在正在说的那一条里（B8-4）", () => {
 
     fireEvent.click(chip());
     expectLive();
-    expect(within(livePane()).getByRole("region", { name: "上下文" })).toBeVisible();
+    expect(within(livePane()).getByRole("dialog", { name: "上下文" })).toBeVisible();
     expect(chip()).toHaveAttribute("aria-expanded", "true");
 
     await openHistory();
-    expect(within(sidebar()).queryByRole("region", { name: "上下文" })).toBeNull();
+    expect(within(sidebar()).queryByRole("dialog", { name: "上下文" })).toBeNull();
     expect(chip()).toHaveAttribute("aria-expanded", "false");
   });
 

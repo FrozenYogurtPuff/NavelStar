@@ -151,8 +151,8 @@ function open(book: Work = work) {
 
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
 /** 「上下文」那张卡：作者 11-14（单子 order-collab-layout-abcf · B） 起收着时不画，摊开才有。 */
-const card = () => within(sidebar()).getByRole("region", { name: "上下文" });
-const queryCard = () => within(sidebar()).queryByRole("region", { name: "上下文" });
+const card = () => within(sidebar()).getByRole("dialog", { name: "上下文" });
+const queryCard = () => within(sidebar()).queryByRole("dialog", { name: "上下文" });
 /** 输入框上面那一排上下文标签（收着时就是它）。 */
 const chipRow = () => {
   const found = document.querySelector<HTMLElement>("[data-context-chips]");
@@ -167,7 +167,7 @@ function openCard() {
 }
 function closeCard() {
   const shown = queryCard();
-  if (shown !== null) fireEvent.click(within(shown).getByRole("button", { name: "收起上下文" }));
+  if (shown !== null) fireEvent.click(within(shown).getByRole("button", { name: "关闭上下文" }));
 }
 /** 摊开时技能那一块（收着时没有）。 */
 const block = () => document.querySelector<HTMLElement>("[data-forced-skills]");

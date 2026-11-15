@@ -331,16 +331,16 @@ function RowActions({ itemId, status, title, onPreview }: { itemId: string; stat
       </span>
     );
   }
+  /*
+    处理过的：~~写「已采纳」这类字~~——状态由这一行那颗图标说（悬停、读屏名里是那一档的字），同原来「提议列表」那一串的规矩：卡上本来就有那一档的小签，这里再写一份字，
+    按字找的地方（读屏跳读、测试）就找到两处。只留「撤回」（单子「已处理的写「已应用 · 撤回」这类」）。
+  */
   return (
     <span data-proposal-actions="" className="flex shrink-0 items-center gap-1 text-[11px] leading-4 text-[#a0958a]">
-      <span>{STATUS_WORD[status]}</span>
       {deck?.undo !== null && deck?.undo !== undefined && (status === "adopted" || status === "rejected") && (
-        <>
-          <span aria-hidden="true">·</span>
-          <button type="button" aria-label={name("撤回")} disabled={busy} onClick={() => deck.undo?.()} className={`${ACTION} text-[#6b6157] hover:bg-[#ece4d8]`}>
-            撤回
-          </button>
-        </>
+        <button type="button" aria-label={name("撤回")} disabled={busy} onClick={() => deck.undo?.()} className={`${ACTION} text-[#6b6157] hover:bg-[#ece4d8]`}>
+          撤回
+        </button>
       )}
     </span>
   );

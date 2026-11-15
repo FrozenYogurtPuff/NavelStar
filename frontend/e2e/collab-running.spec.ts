@@ -351,7 +351,7 @@ test("U2 · 回答中、全自动开着时历史里别的行点不进（灰、�
   // 这一轮还压着、还没存下，目录里还没有它：对话 id 从发出去的那一笔里读。
   const mine = { threadId: String(chats[0].body.threadId) };
 
-  await sidebar(page).getByRole("button", { name: "历史", exact: true }).click();
+  await sidebar(page).getByRole("button", { name: "列表", exact: true }).click();
   const other = sidebar(page).locator('[data-thread-row="e2e-collab-running-other"] > button').first();
   await expect(other).toBeVisible();
   await expect.soft(other).toBeDisabled();
@@ -385,7 +385,7 @@ test("U2 · 回答中、全自动开着时历史里别的行点不进（灰、�
   await page.getByRole("textbox", { name: "最大步数" }).filter({ visible: true }).first().fill("1");
   await say(page, "把这一章收一收");
   await expect.poll(() => provider.standInSeen.length, { timeout: 60_000 }).toBe(1);
-  await sidebar(page).getByRole("button", { name: "历史", exact: true }).click();
+  await sidebar(page).getByRole("button", { name: "列表", exact: true }).click();
   await expect.soft(other).toBeDisabled();
   await expect.soft(other).toHaveAttribute("title", AUTO_RUNNING);
   await sidebar(page).locator(`[data-thread-row="${mine.threadId}"] > button`).first().click();
@@ -393,7 +393,7 @@ test("U2 · 回答中、全自动开着时历史里别的行点不进（灰、�
   await expect(sidebar(page).locator("[data-auto-end]")).toContainText("看过了", { timeout: 60_000 });
 
   // 都停了：点得进那一条。
-  await sidebar(page).getByRole("button", { name: "历史", exact: true }).click();
+  await sidebar(page).getByRole("button", { name: "列表", exact: true }).click();
   await expect(other).toBeEnabled();
   await other.click();
   // 切过去了：屏幕上是那一条对话（夹具那一轮的问句，卡上那一处画的是逐字对比，不拿改成的字来认）。

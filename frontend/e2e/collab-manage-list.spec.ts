@@ -81,7 +81,7 @@ async function say(page: Page, text: string): Promise<void> {
 }
 
 async function openManage(page: Page): Promise<Locator> {
-  if (await sidebar(page).locator('[data-collab-view="live"]').isVisible()) await sidebar(page).getByRole("button", { name: "历史", exact: true }).click();
+  if (await sidebar(page).locator('[data-collab-view="live"]').isVisible()) await sidebar(page).getByRole("button", { name: "列表", exact: true }).click();
   await sidebar(page).getByRole("button", { name: "打开协作对话管理" }).click();
   await expect(manage(page)).toBeVisible();
   return manage(page);

@@ -8,15 +8,11 @@ import {
 } from "./composerSlot";
 import { NoticeSlotProvider } from "./noticeSlot";
 import { CompressButton } from "./CompactionBits";
-import { useAppearance } from "../appearance";
-import {
-  COLLAB_SPLIT_MIN_BOTTOM,
-  COLLAB_SPLIT_MIN_TOP,
-  CollabSplitHandle,
-} from "../variants/ResizeHandle";
-
-/** 正在说的那一条抬头（「‹ 历史 · 章名 · ＋ 新对话」）大约多高：上半那一格 `max-height` 百分比兜底时要把它让出来（量过约 49px）。 */
-const COLLAB_HEADER_ROOM = 50;
+/*
+  ~~`COLLAB_HEADER_ROOM` / `CollabSplitHandle`：抬头下面那一格（「提议列表」卡、「上下文」摊开卡）的高度上限、和它与对话之间那条可拖的分割线~~——第二期（作者 11-15，
+  单子 order-tabs 5.2「完全拿掉协作栏上半截的「提议列表」卡和「上下文」卡那两个容器」）：两张卡搬走了（提议 → 输入框上面那一条弹出来那一栏，上下文 → 弹窗），那一格和分割线
+  跟着拆掉。
+*/
 
 /**
  * 侧栏里的协作这一格（B8-3，`design.md` §13.2；D60、D63、D66、D68、D69；作者 2026-09-15 第 4、5 条）。
@@ -27,8 +23,8 @@ const COLLAB_HEADER_ROOM = 50;
  *
  * 两种视图（~~三种~~ —— 作者 2026-09-16「去掉吧」，只读那一层整层拿掉）：
  *
- * - **正在说的那一条**（平时停在这里）：抬头「‹ 历史 · 章名 / 第一句 · ＋ 新对话」和它下面的「上下文」卡不随对话滚
- *   （作者 2026-09-17，见 `nextRound`），对话在自己的滚动区里。
+ * - **正在说的那一条**（平时停在这里）：抬头「‹ 列表 · 章名 / 第一句 · ＋ 新对话」不随对话滚，对话在自己的滚动区里。~~抬头下面的「上下文」卡
+ *   （作者 2026-09-17，`nextRound`）~~——第二期拿掉（上下文 → 弹窗，提议列表 → 输入框上面那一条弹出来那一栏）。
  * - **目录**：由 `CollabHistory` 画（抬头、滚动区都在它那边）。目录里点一行就是**进那条对话**，不再有只读那一片。
  *
  * **正在说的那一条一直挂着**（作者 2026-09-11：runtime、正在跑的那一轮、还没落库的轮次不能丢），看目录时
@@ -98,7 +94,6 @@ export function CollabPane({
   liveRoundCount,
   liveThreadId,
   landing,
-  nextRound,
   compress,
 }: {
   view: PaneView;
@@ -124,19 +119,6 @@ export function CollabPane({
   /** 手上的轮数（`liveRoundCount`）是哪一条报的；还没报过是 `null`。 */
   liveThreadId: string | null;
   landing: LiveLanding | null;
-  /**
-   * 「上下文」卡（B9-2）~~「下一轮」卡（B8-4，D64）~~：**钉在抬头下面、不随对话滚**，跟着正在说的那一条藏（目录、只读那一条
-   * 里没有它），不进导航条（导航条只数 `CollabThread` 里的轮次）。
-   *
-   * ~~排在对话后面、同一个滚动区里~~（B8-4）、~~排在所有记录最前，仍在对话那个滚动区里~~（B9-2，`0e40c5b`）——
-   * 两种写法都是「跟着对话一起滚」：读到第三轮，卡就滚出屏幕了。作者 2026-09-17：「上下文·X项的部分和顶栏一起
-   * float，容器最高可占整个侧栏的50%（展开时），留剩下50%给协作内容部分。」所以它现在和抬头一样不动，装在自己
-   * 那一格里（`data-collab-scroll="context"`），高过一半就在自己里面滚。
-   *
-   * 挂在这一格上、不挂进 `CollabThread`：那一格按 `threadId` 重挂，还要等认出是哪一条、停用时对话那一片干脆不挂——卡要是
-   * 跟着它，换章时会自己收回去、开页那一刻还不在。
-   */
-  nextRound?: ReactNode;
 }) {
   const outerSlot = useComposerSlot();
   // 外面那个挂点带着的另外三样（LB）：浮不浮、引用条点不点得回正文、「收起」做什么。这一格要重新给一层 context，
@@ -147,10 +129,6 @@ export function CollabPane({
   const [paneSlot, setPaneSlot] = useState<HTMLElement | null>(null);
   const [noticeSlot, setNoticeSlot] = useState<HTMLElement | null>(null);
   const liveRef = useRef<HTMLDivElement>(null);
-  /** 正在说的那一条整片、和上半那一格：分割线拖的时候量它们（`CollabSplitHandle`）。 */
-  const viewRef = useRef<HTMLDivElement>(null);
-  const dockRef = useRef<HTMLDivElement>(null);
-  const split = useAppearance().collabSplit;
   const liveTop = useRef(0);
   const contentRef = useRef<HTMLDivElement>(null);
   /**
@@ -252,7 +230,7 @@ export function CollabPane({
         data-collab-notice
         className="flex shrink-0 flex-col gap-3 border-b border-[#e6ddd2] px-3 py-3 empty:hidden"
       />
-      <div ref={viewRef} hidden={!isLive} data-collab-view="live" className="flex min-h-0 flex-1 flex-col">
+      <div hidden={!isLive} data-collab-view="live" className="flex min-h-0 flex-1 flex-col">
         <header className="flex shrink-0 items-center gap-1.5 border-b border-[#e6ddd2] px-2 py-1.5">
           <button
             type="button"
@@ -282,65 +260,6 @@ export function CollabPane({
             ＋ 新对话
           </button>
         </header>
-        {/*
-          「上下文」卡：和抬头一样**不随对话滚**（作者 2026-09-17：「上下文·X项的部分和顶栏一起 float，容器最高可占
-          整个侧栏的50%（展开时），留剩下50%给协作内容部分」）。
-
-          - **默认最高一半，分割线可以拖**（作者 2026-09-26：「这个上半部分和下半部分的栏之间的分割线，也变成可以上下拖拽调整高度
-            的」，见下面 `CollabSplitHandle`；拖出来的比例存进程序设置，三页同一格、刷新重开都在）。默认那一半：`max-h-[50%]` 量的是这一片（`data-collab-view="live"`）的高度，也就是**协作这一格**——创作页、
-            故事计划页上它就是整条侧栏；世界观页上那一页自己那几段在上面，这一格只占剩下的（`UnifiedSidebar` 的
-            `pane`），卡跟着只占这一格的一半，不会把那一页挤没。百分比要有确定高度的祖先才算数，这条链上每一层都是
-            `flex min-h-0 flex-1 flex-col`（`VariantA` 根上 `h-full` 起，到 `UnifiedSidebar` 的 `pane` 那一格），所以
-            真浏览器里这一半是真的。
-          - **折叠、展开都管**（CONTROL 2026-09-17 定的默认）：折叠态要列全所有条目名，再加上「变了的那几条」的完整
-            卡片，一样长得起来；够不到一半时两种状态都看不出区别。
-          - 超出的部分**在这一格里自己滚**（`data-collab-scroll="context"`）：点折叠态里的名字滚的是它
-            （`scrollRowIntoPane` 找最近的 `[data-collab-scroll]`），收起回位滚的也是它（`useFoldAnchor` 找最近的可滚
-            祖先），两条路都不碰对话那一片的位置。
-          - **下沿压一道投影**（作者 2026-09-17：「稍微在上下文卡片的下边沿加一点层次感，现在平铺看不出z-index关系，
-            容易眼晕」）。作者看到的那一屏是：这一格被截住的最后一行（「章纲 · 第1章 入司 … ✎ 添加说明文本」）和它
-            下面对话里那张灰底卡的正文贴在一起，中间只有 `border-b` 一条线——**一条线说得出「这里到头了」，说不出
-            「谁压着谁」**，于是两片内容读起来在同一层上。
-
-            - `relative z-10` 是承重的，不是装饰：投影画在自己的框外面，而**紧接着的兄弟就是对话那个滚动区**
-              （下面那一格）。两个都不定位的话，后面的兄弟按文档顺序画在后面，正好把投影盖掉——屏幕上什么都不
-              会变，也没有任何东西会报错。抬起来一层，投影才落在对话那一片上面。
-            - 颜色照仓里既有的暖棕（`rgba(73,58,43,…)`，同 `shadow-[0_5px_18px_rgba(73,58,43,0.06)]` 那几处），
-              `-4px` 收一圈、只往下落：要的是「一层纸压着另一层」，不是浮起来的卡片那种重阴影。
-            - `border-b` **留着**：作者说的是分不清层次，不是那条线多余。线给一个干脆的边，投影给厚度，去掉线
-              反而让边界更糊——而糊的正是他盯着看的那一处。
-            - 折叠、展开都带：这一格**一直**压在对话上面，所以类写死在这一格上，不跟着卡的开合走。
-        */}
-        {nextRound !== undefined && (
-          <div
-            ref={dockRef}
-            data-collab-scroll="context"
-            data-context-dock
-            data-collab-split={split ?? undefined}
-            /*
-              **高度上限可以拖**（作者 2026-09-26，下面那条 `CollabSplitHandle`）。没拖过是默认的「最多一半」（`max-h-[50%]`，作者
-              2026-09-17）；拖过就是存下的那个比例，外面再兜两道：上半不矮于抬头那一行、对话不矮于一张卡（拖的时候已经量着夹过，这两道
-              管的是**之后窗口变矮**——比例还是那个比例，像素跟着缩，对话那一片不能因此被挤没）。`calc(100% - …)` 里多让出的那一截是
-              正在说的那一条抬头（「‹ 历史 · 章名 · ＋ 新对话」那一行，量过约 49px）：百分比对的是整片，抬头也在里面。
-            */
-            className={`relative z-10 ${split === null ? "max-h-[50%]" : ""} shrink-0 overflow-y-auto border-b border-[#e6ddd2] px-3 py-3 shadow-[0_4px_10px_-4px_rgba(73,58,43,0.18)]`}
-            style={
-              split === null
-                ? undefined
-                : {
-                    maxHeight: `max(${COLLAB_SPLIT_MIN_TOP}px, min(${Math.round(split * 10000) / 100}%, calc(100% - ${COLLAB_SPLIT_MIN_BOTTOM + COLLAB_HEADER_ROOM}px)))`,
-                  }
-            }
-          >
-            {nextRound}
-          </div>
-        )}
-        {nextRound !== undefined && (
-          // 分割线那一条把手：零高，骑在上面那一格的 `border-b` 上（热区上下各探出 4px），不占对话那一片的地方。
-          <div className="relative z-20 h-0 shrink-0">
-            <CollabSplitHandle view={viewRef} dock={dockRef} />
-          </div>
-        )}
         <div
           ref={liveRef}
           data-collab-scroll="live"
