@@ -149,12 +149,14 @@ test("Esc 关选单、框里的字原样留着；中文输入法拼字时选单�
   await box(page).fill("");
   const cdp = await page.context().newCDPSession(page);
   // 输入法把全角 ＠ 和拼音一起放在拼字那一段里：拼着的时候选单不弹。
+  // 认整张选单（`data-mention-menu`）：「＠beiya」一个都搜不到时误弹出来的是一行「没有找到」，不是 listbox。
+  const anyMenu = page.locator("[data-mention-menu]");
   await cdp.send("Input.imeSetComposition", { text: "＠", selectionStart: 1, selectionEnd: 1 });
   await twoFrames(page);
-  await expect(menu(page)).toHaveCount(0);
+  await expect(anyMenu).toHaveCount(0);
   await cdp.send("Input.imeSetComposition", { text: "＠beiya", selectionStart: 6, selectionEnd: 6 });
   await twoFrames(page);
-  await expect(menu(page)).toHaveCount(0);
+  await expect(anyMenu).toHaveCount(0);
   // 选字落定：字一个不少，这才按「北衙」搜。
   await cdp.send("Input.insertText", { text: "＠北衙" });
   await expect(box(page)).toHaveValue("＠北衙");

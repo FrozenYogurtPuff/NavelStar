@@ -7134,7 +7134,8 @@ describe("输入框里打 @ 引用（F）", () => {
     const session = openWriteWithSession();
     fireEvent.compositionStart(box());
     type("@bei");
-    expect(menu()).toBeNull();
+    // 整张选单都不在（~~只认 listbox~~：「bei」一个都搜不到时选单里是一行「没有找到」、不是 listbox，误弹了也认不出来）。
+    expect(document.querySelector("[data-mention-menu]")).toBeNull();
     fireEvent.keyDown(box(), { key: "Enter", isComposing: true });
     expect(box().value).toBe("@bei");
     expect(session().contextAdditions).toEqual([]);
