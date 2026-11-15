@@ -49,7 +49,7 @@ async function seedNotes(page: Page) {
 }
 
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "统一侧边栏" });
-const contextCard = (page: Page) => page.getByRole("region", { name: "上下文" });
+const contextCard = (page: Page) => page.getByRole("dialog", { name: "上下文" });
 const sectionOf = (page: Page, title: string) => contextCard(page).getByRole("region", { name: title, exact: true });
 const rowOf = (page: Page, id: string): Locator => contextCard(page).locator(`[data-context-entry="${id}"]`);
 

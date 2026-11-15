@@ -65,8 +65,9 @@ async function enterLive(page: Page) {
   await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await page.getByRole("complementary", { name: "统一侧边栏" }).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  const bar = page.locator("[data-live-bar]");
-  await expect(bar.getByText("待处理 1 条", { exact: true })).toBeVisible({ timeout: 60_000 });
+  // 「待处理」和「进入」在输入框上面那一条上（第二期 2c，~~协作栏最上面那条胶囊条~~）。
+  const bar = page.locator("[data-proposal-bar]");
+  await expect(bar.getByText("1 条待处理", { exact: true })).toBeVisible({ timeout: 60_000 });
   await bar.getByRole("button", { name: "进入 live mode" }).click();
   await expect(capsule(page).locator("[data-live-count]")).toHaveText("1/1");
   await expect(main(page)).toBeVisible();

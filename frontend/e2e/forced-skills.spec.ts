@@ -53,7 +53,7 @@ function putBuiltin(world: World, folder: string, name: string, description: str
 
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
 /** 「上下文」那张卡：作者 11-14（单子 order-collab-layout-abcf · B） 起收着时不画，摊开才有。 */
-const contextCard = (page: Page): Locator => sidebar(page).getByRole("region", { name: "上下文" });
+const contextCard = (page: Page): Locator => page.getByRole("dialog", { name: "上下文" });
 /** 输入框上面那一排标签里「共 N 项」那一枚：摊开 / 收回整张卡（~~卡抬头那一行~~）。 */
 const chipRow = (page: Page): Locator => page.locator("[data-context-chips]");
 const toggleOf = (page: Page): Locator => chipRow(page).getByRole("button", { name: /^上下文 · 共 \d+ 项$/ });

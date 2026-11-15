@@ -74,7 +74,8 @@ test("空书：右栏在、发一句有回答、建第一章后同一条接着�
 
   // 目录抬头上那颗「＋ 新对话」：进一条还没建的新对话，抬头那一行小字是「整本书」。
   await sidebar(page).getByRole("button", { name: "＋ 新对话" }).click();
-  await expect(sidebar(page).locator("header").getByText("整本书", { exact: true })).toBeVisible();
+  // ~~整本书~~：作者 11-15「「整本书」->「全书」」（`WHOLE_BOOK`）。
+  await expect(sidebar(page).locator("header").getByText("全书", { exact: true })).toBeVisible();
   const wholeBookBox = page.getByRole("textbox", { name: "对这本书说点什么" });
   await expect(wholeBookBox).toBeVisible();
 
@@ -139,14 +140,14 @@ test("空书：右栏在、发一句有回答、建第一章后同一条接着�
   await backToDirectory(page, sidebar(page));
   const row = sidebar(page).getByRole("button", { name: new RegExp(Q1) });
   await expect(row).toBeVisible();
-  await expect(row.getByText("整本书", { exact: true })).toBeVisible();
+  await expect(row.getByText("全书", { exact: true })).toBeVisible();
   await row.click();
   await expectFocusPrinted(page);
 });
 
 /** 第 1 轮印「整本书」，第 2 轮（焦点同上一轮）只有号与时间，第 3 轮（换到了第一章）印那一章。 */
 async function expectFocusPrinted(page: Page): Promise<void> {
-  await expect(roundOf(page, Q1).locator("[data-round-focus]")).toHaveText("整本书");
+  await expect(roundOf(page, Q1).locator("[data-round-focus]")).toHaveText("全书");
   await expect(roundOf(page, Q2)).toBeVisible();
   await expect(roundOf(page, Q2).locator("[data-round-focus]")).toHaveCount(0);
   await expect(roundOf(page, Q2).getByText(/^第 2 轮 · /)).toBeVisible();

@@ -79,7 +79,7 @@ async function openThread(page: Page, chapter: string, pending: number | null) {
   await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText(chapter, { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  if (pending !== null) await expect(page.getByText(`待处理 ${pending} 条`, { exact: true })).toBeVisible({ timeout: 60_000 });
+  if (pending !== null) await expect(page.getByText(`${pending} 条待处理`, { exact: true })).toBeVisible({ timeout: 60_000 });
 }
 
 async function enterLive(page: Page, count: number) {

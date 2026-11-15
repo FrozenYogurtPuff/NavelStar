@@ -149,7 +149,7 @@ test("胶囊 ✓ 之后跳到下一条：协作历史从最上面滚到那张卡
     await page.goto(world.baseURL);
     await openConversation(page);
     await expect(rounds(page)).toHaveCount(10);
-    await expect(liveCard(page).page().getByText("待处理 2 条", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(liveCard(page).page().getByText("2 条待处理", { exact: true })).toBeVisible({ timeout: 30_000 });
 
     await liveCard(page).page().getByRole("button", { name: "进入 live mode" }).click();
     await expect(count(page)).toHaveText("1/2");

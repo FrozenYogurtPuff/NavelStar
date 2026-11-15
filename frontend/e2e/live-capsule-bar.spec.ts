@@ -84,7 +84,7 @@ async function openConversation(page: Page, pending = 3) {
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   // 重开页面以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
   await enterFromDirectory(page, sidebar(page), sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first());
-  await expect(bar(page).locator("[data-live-pending]")).toHaveText(`待处理 ${pending} 条`, { timeout: 30_000 });
+  await expect(bar(page).locator("[data-proposal-pending]")).toHaveText(`${pending} 条待处理`, { timeout: 30_000 });
 }
 
 
@@ -260,7 +260,7 @@ for (const surface of ["创作", "故事计划", "世界观"] as const) {
     await goTo(page, surface);
     await capsule(page).getByRole("button", { name: "退出 live mode" }).click();
     await expect(bar(page)).toHaveAttribute("data-live-bar", "invite");
-    await expect(bar(page).locator("[data-live-pending]")).toHaveText("待处理 2 条");
+    await expect(bar(page).locator("[data-proposal-pending]")).toHaveText("2 条待处理");
     await expect.poll(() => barColor(page)).toBe(CLEAR);
     await shoot(page, `${tag}-4-exited.png`);
   });

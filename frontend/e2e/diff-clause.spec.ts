@@ -54,8 +54,9 @@ async function enterLive(page: Page) {
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   // ~~live 面板（「live mode 进度」那张卡）上的「待处理 1 条」+「进入」~~：作者 10-14 / 10-15 挪到顶上那一条胶囊条（卡改名「提议列表」）。
-  const bar = page.locator("[data-live-bar]");
-  await expect(bar.getByText("待处理 1 条")).toBeVisible({ timeout: 60_000 });
+  // 「待处理」和「进入」在输入框上面那一条上（第二期 2c，~~协作栏最上面那条胶囊条~~）。
+  const bar = page.locator("[data-proposal-bar]");
+  await expect(bar.getByText("1 条待处理")).toBeVisible({ timeout: 60_000 });
   await bar.getByRole("button", { name: "进入 live mode" }).click();
 }
 

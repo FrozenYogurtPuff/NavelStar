@@ -181,15 +181,15 @@ test.describe("协作对话管理（单 35）", () => {
     const { textId } = await twoRounds(world, thread);
     await openChapter(page);
     await enterFromDirectory(page, sidebar(page), sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first());
-    const pending = page.locator("[data-live-pending]").first();
-    await expect(pending).toHaveText("待处理 2 条");
+    const pending = page.locator("[data-proposal-pending]").first();
+    await expect(pending).toHaveText("2 条待处理");
     await rounds(page).nth(1).hover();
     await rounds(page).nth(1).getByRole("button", { name: "删除这一轮" }).click();
     await page.getByRole("alertdialog", { name: "删除这一轮" }).getByRole("button", { name: "删除", exact: true }).click();
     // 三格各自 soft：哪一处还留着删掉那一轮的东西，就红在哪一行（刀「删完页边卡照旧显示」两种去法各咬一行）。
     await expect.soft(rounds(page), "删掉的那一轮还在协作栏上").toHaveCount(1);
     await expect.soft(page.locator(`[data-proposed-item-id="${textId}"]`), "删掉那一轮的提议卡还在页面上").toHaveCount(0);
-    await expect.soft(pending, "「待处理 N 条」还数着删掉那一轮的提议").toHaveText("待处理 1 条");
+    await expect.soft(pending, "「待处理 N 条」还数着删掉那一轮的提议").toHaveText("1 条待处理");
     // 回到目录：那一行的红点也只数剩下那一条（红点读的是全书提议清单，后端缺省不带已删除那一轮）。
     await sidebar(page).getByRole("button", { name: "列表", exact: true }).click();
     // 红点本身是读屏那一截（`sr-only`「条提议没处理」）的父节点（`CollabHistory` 的 `AwaitingBadge`）。~~`span` 按字过滤取第一个~~：拿到的是包着整行的外层。

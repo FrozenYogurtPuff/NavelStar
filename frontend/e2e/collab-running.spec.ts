@@ -294,7 +294,8 @@ test("U1 · 回答中卡组「再抽一次」、胶囊「继续抽卡」、多�
   provider.fail(null);
 
   // 进 live（胶囊上那一排；提议到了多半已经自己进了），再开一轮压在闸上。
-  const enter = page.locator("[data-live-bar]").getByRole("button", { name: "进入 live mode" });
+  // 「进入」在输入框上面那一条上（第二期 2c，~~协作栏最上面那条胶囊条~~）。
+  const enter = page.locator("[data-proposal-bar]").getByRole("button", { name: "进入 live mode" });
   await expect(capsule(page).or(enter).first()).toBeVisible({ timeout: 30_000 });
   if (await enter.isVisible()) await enter.click();
   await expect(capsule(page)).toBeVisible();

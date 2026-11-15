@@ -83,7 +83,7 @@ const test = base.extend<{ world: World; provider: FakeChatProvider }>({
 test.use({ viewport: { width: 1440, height: 1600 } });
 
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
-const contextCard = (page: Page): Locator => page.getByRole("region", { name: "上下文" });
+const contextCard = (page: Page): Locator => page.getByRole("dialog", { name: "上下文" });
 
 async function api(world: World, method: string, route: string, body?: unknown): Promise<unknown> {
   const response = await fetch(`${world.backendBase}${route}`, {

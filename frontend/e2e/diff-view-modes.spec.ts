@@ -122,7 +122,7 @@ async function enterLive(page: Page) {
   // 重开页面以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
   await enterFromDirectory(page, sidebar(page), sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first());
   const panel = page.getByRole("region", { name: "提议列表" });
-  await expect(panel.page().getByText("待处理 2 条", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(panel.page().getByText("2 条待处理", { exact: true })).toBeVisible({ timeout: 60_000 });
   await panel.page().getByRole("button", { name: "进入 live mode" }).click();
   await expect(position(page)).toHaveText("1/2");
 }

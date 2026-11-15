@@ -167,12 +167,10 @@ const main = () => {
 };
 const composer = () => screen.getByLabelText("对这一章说点什么");
 /** 「协作」那一段的标题条。可访问名是「协作 + 提示 + 角标」，所以认开头。 */
-/** 目录里标「当前」的那一行（`aria-current`）：点它回到正在说的那一条（B8-3，§13.2）。只在目录里找，正好一行。 */
-function currentRow() {
-  const found = sidebar().querySelectorAll<HTMLElement>('[data-collab-scroll="index"] button[aria-current="true"]');
-  if (found.length !== 1) throw new Error(`目录里标「当前」的应当正好一行，现在是 ${found.length} 行`);
-  return found[0];
-}
+/*
+  ~~`currentRow()`：目录里标「当前」的那一行（`aria-current`）~~——作者 11-15（单子 order-tabs 5.1「退出对话到历史列表的时候，就不应该有「当前」了」）：主页不再标「当前」，
+  回到那一条按那一条自己的字找那一行（`row(/…/)`）。
+*/
 /** 正在说的那一条的滚动区（抬头上也写着第一句，另算）。 */
 function live() {
   const pane = sidebar().querySelector<HTMLElement>('[data-collab-scroll="live"]');
@@ -608,7 +606,7 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     expect(within(main()).getByRole("button", { name: "停止回复" })).toBeInTheDocument();
 
     // 目录里没有这一条（服务端那份是空的），标「当前」的那一行是补上的（原型 D 的 `showNewRow`）。
-    fireEvent.click(await waitFor(() => currentRow()));
+    fireEvent.click(await waitFor(() => row(/慢慢说/)));
     await waitFor(() => expect(within(live()).getByText("慢慢说。")).toBeVisible());
     expect(within(live()).getByText(/前半句/)).toBeVisible();
 
@@ -637,36 +635,16 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     fireEvent.click(within(sidebar()).getByRole("button", { name: "列表" }));
     // 服务端那一侧改 `status`，不经过这一格的任何一个动作：只有回来时重读一遍才看得见。
     items[0].status = "rejected";
-    fireEvent.click(await waitFor(() => currentRow()));
+    fireEvent.click(await waitFor(() => row(/旧那条问过的/)));
 
     await waitFor(() => expect(within(live()).getByText("已拒绝")).toBeInTheDocument());
     expect(within(live()).queryByRole("button", { name: "应用" })).toBeNull();
   });
 
-  it("「下一轮」卡跟着正在说的那一条：进目录就看不见，点「当前」回来还在（B8-4）", async () => {
-    stubBackend();
-    openWrite();
-    goToChapter("青绫纸");
-    await waitFor(() => expect(composer()).toBeInTheDocument());
-    // ⑤-3c：开页停在目录——这一条问的是「卡跟着正在说的那一条藏 / 现」，先进去。
-    enterLiveThread();
-    // ⑤-3d：**先说一句**，这条对话才建得起来。回来那一下点的是目录里标「当前」那一行，而那一行只认
-    // 建起来的那一条（作者 2026-09-17：对话在作者发出第一句时才建）。这一步不改这一条问的事——卡藏
-    // 没藏、回来还在不在，和它属于哪一条对话无关。
-    await ask("先说一句，这条对话才建得起来。");
-    // ~~「正在参考」折起来照旧卸掉~~——B8-4 起侧栏里没有「正在参考」那一段了（D64），它是正在说的那一条最后那张卡。
-    expect(within(sidebar()).queryByRole("button", { name: /^正在参考/ })).toBeNull();
-    // ~~`within(live())`~~：卡 2026-09-17 起不在对话那个滚动区里，钉在抬头下面（整片还是这一片）。作者 11-14（单子 order-collab-layout-abcf · B） 起卡默认收成输入框上面
-    // 那一排标签，先点「共 N 项」摊开。
-    fireEvent.click(screen.getByRole("button", { name: /^上下文 · 共 \d+ 项$/ }));
-    const card = within(livePane()).getByRole("dialog", { name: "上下文" });
-
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "列表" }));
-    expect(card).not.toBeVisible();
-
-    fireEvent.click(await waitFor(() => currentRow()));
-    expect(card).toBeVisible();
-  });
+  /*
+    ~~「「下一轮」卡跟着正在说的那一条：进目录就看不见，点「当前」回来还在（B8-4）」~~——第二期 2d（作者 11-15，单子 order-tabs 5.2）：上下文换成盖在整页上的弹窗，不跟着
+    哪一条藏 / 现（`collab-history.test.tsx`「停在主页上点……「共 N 项」」那一条守新口径）。
+  */
 });
 
 /**
@@ -833,7 +811,7 @@ describe("没处理的提议：历史里的小红点 + 数字", () => {
     );
 
     // ~~收起历史~~ 回到正在说的那一条（B8-3），在页边那张卡上放弃它。
-    fireEvent.click(currentRow());
+    fireEvent.click(row(/青绫纸这一段的浆色对不上/));
     discardWithoutNote(within(sidebar()).getByRole("button", { name: "放弃" }));
     await waitFor(() => expect(items[0].status).toBe("rejected"));
 

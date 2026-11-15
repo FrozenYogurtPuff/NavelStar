@@ -82,7 +82,7 @@ async function enterLive(page: Page, count: number) {
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });
-  await expect(panel.page().getByText(`待处理 ${count} 条`)).toBeVisible({ timeout: 60_000 });
+  await expect(panel.page().getByText(`${count} 条待处理`)).toBeVisible({ timeout: 60_000 });
   await panel.page().getByRole("button", { name: "进入 live mode" }).click();
   await expect(capsule(page)).toBeVisible();
 }

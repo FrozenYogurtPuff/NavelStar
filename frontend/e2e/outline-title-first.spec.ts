@@ -396,7 +396,7 @@ test("live：标题画逐字 diff 那一行、新添节点的绿影那一行，�
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  await expect(page.getByText("待处理 2 条")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("2 条待处理")).toBeVisible({ timeout: 60_000 });
   await page.getByRole("button", { name: "进入 live mode" }).click();
 
   // 改标题那一行：标题那一格是逐字 diff（不是框），比一行长——占满整行，小标签全在它下面。

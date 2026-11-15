@@ -72,7 +72,7 @@ async function openFromList(page: Page, windowId: string) {
 }
 
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "统一侧边栏" });
-const contextCard = (page: Page) => page.getByRole("region", { name: "上下文" });
+const contextCard = (page: Page) => page.getByRole("dialog", { name: "上下文" });
 const rowOf = (page: Page, id: string): Locator => contextCard(page).locator(`[data-context-entry="${id}"]`);
 
 /**

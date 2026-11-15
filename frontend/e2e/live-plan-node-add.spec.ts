@@ -132,7 +132,7 @@ test("live 停在「计划节点 新增」：节点详情画这个新节点（�
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });
-  await expect(panel.page().getByText("待处理 2 条")).toBeVisible({ timeout: 60_000 });
+  await expect(panel.page().getByText("2 条待处理")).toBeVisible({ timeout: 60_000 });
   await panel.page().getByRole("button", { name: "进入 live mode" }).click();
   await expect(position(page)).toHaveText("1/2");
 

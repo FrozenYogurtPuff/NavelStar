@@ -401,7 +401,7 @@ test("live 面板：待处理 3 条 → 进入 live mode 落在 1/3 → 面板�
   const panel = sidebar.getByRole("region", { name: "提议列表" });
   const capsule = page.getByRole("group", { name: "live mode 导航" });
   await expect(capsule).toHaveCount(0);
-  await expect(panel.page().getByText("待处理 3 条", { exact: true })).toBeVisible();
+  await expect(panel.page().getByText("3 条待处理", { exact: true })).toBeVisible();
   await panel.page().getByRole("button", { name: "进入 live mode" }).click();
 
   const position = capsule.locator("span.tabular-nums");

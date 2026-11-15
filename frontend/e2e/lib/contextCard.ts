@@ -8,8 +8,11 @@ import { expect, type Locator, type Page } from "@playwright/test";
  * 各份 spec 原来各写一遍「进那一条 + 点抬头」，这里收成一份。
  */
 
-/** 摊开着的那张卡（收着时不在）。 */
-export const contextCard = (page: Page): Locator => page.getByRole("region", { name: "上下文" });
+/**
+ * 开着的那个上下文弹窗（关着时不在）。~~摊开着的那张卡（`region`，挂在正在说的那一条里）~~——第二期 2d（作者 11-15，单子 order-tabs 5.2）：换成盖在整页上的弹窗，
+ * 主页上也开得了；关它是右上角「关闭上下文」或再点「共 N 项」。
+ */
+export const contextCard = (page: Page): Locator => page.getByRole("dialog", { name: "上下文" });
 
 /** 输入框上面那一排标签里「共 N 项」那一枚。 */
 export const contextToggle = (page: Page): Locator =>
@@ -23,16 +26,14 @@ export async function enterLiveThread(page: Page): Promise<void> {
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   const live = sidebar.locator('[data-collab-view="live"]');
   if (!(await live.isVisible())) {
-    const current = sidebar.locator('[data-collab-scroll="index"] button[aria-current="true"]');
-    if ((await current.count()) > 0) await current.first().click();
-    else await sidebar.getByRole("button", { name: /新对话/ }).filter({ visible: true }).first().click();
+    // ~~有标「当前」的那一行就点它~~：主页不再标「当前」（作者 11-15，单子 order-tabs 5.1）。点「＋ 新对话」（开在新标签里）。
+    await sidebar.getByRole("button", { name: /新对话/ }).filter({ visible: true }).first().click();
   }
   await expect(live).toBeVisible();
 }
 
-/** 进那一条、摊开那张卡；交回卡。 */
+/** 打开上下文弹窗；交回弹窗。~~先进那一条（卡只挂在那里）~~——第二期 2d 起弹窗不挂在哪一条里，主页上也开得了。 */
 export async function openContextCard(page: Page): Promise<Locator> {
-  await enterLiveThread(page);
   if (!(await contextCard(page).isVisible())) await contextToggle(page).click();
   await expect(contextToggle(page)).toHaveAttribute("aria-expanded", "true");
   await expect(contextCard(page)).toBeVisible();

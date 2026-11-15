@@ -231,10 +231,10 @@ test.describe("B · 上下文收成输入框上面一排标签", () => {
     return { sum: counts.reduce((a, b) => a + b, 0), total: Number(match[1]), labels };
   }
 
-  test("标签上的数加起来 = 共 N 项 = 摊开那张卡抬头的 N；「共 N 项」点开、「收起上下文」收回", async ({ page }) => {
+  test("标签上的数加起来 = 共 N 项 = 弹窗抬头的 N；「共 N 项」打开、「关闭上下文」关上", async ({ page }) => {
     await page.goto("/");
     await openWrite(page);
-    const card = sidebar(page).getByRole("region", { name: "上下文" });
+    const card = page.getByRole("dialog", { name: "上下文" });
     await expect(card, "默认就摊开着").toHaveCount(0);
     await expect(chips(page).locator('[data-context-chip="selection"]')).toContainText("本章");
     await expect(chips(page).locator('[data-context-chip="selection"]')).toContainText("入司");
@@ -251,7 +251,7 @@ test.describe("B · 上下文收成输入框上面一排标签", () => {
     await expect(card.getByText("基于当前选区自动计算")).toBeVisible();
     await shoot(page, "b2-expanded.png");
 
-    await card.getByRole("button", { name: "收起上下文" }).click();
+    await card.getByRole("button", { name: "关闭上下文" }).click();
     await expect(card).toHaveCount(0);
   });
 

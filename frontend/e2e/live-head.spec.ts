@@ -58,7 +58,7 @@ async function openConversation(page: Page) {
   await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  await expect(card(page).page().getByText("待处理 3 条", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(card(page).page().getByText("3 条待处理", { exact: true })).toBeVisible({ timeout: 30_000 });
 }
 
 /** 进入 live mode，停在 1/3，等批阅入口登记上来（✓ 按得下去）。 */

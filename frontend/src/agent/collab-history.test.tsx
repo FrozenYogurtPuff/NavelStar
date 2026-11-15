@@ -229,12 +229,9 @@ async function enterThread(pattern: RegExp, shown: string) {
   await waitFor(() => expect(within(live()).getByText(shown)).toBeVisible());
 }
 
-/** 目录里标「当前」的那一行（`aria-current`）。点它回到正在说的那一条（B8-3，§13.2）。只在目录里找，正好一行。 */
-function currentRow() {
-  const found = sidebar().querySelectorAll<HTMLElement>('[data-collab-scroll="index"] button[aria-current="true"]');
-  if (found.length !== 1) throw new Error(`目录里标「当前」的应当正好一行，现在是 ${found.length} 行`);
-  return found[0];
-}
+/*
+  ~~`currentRow()`：目录里标「当前」的那一行（`aria-current`）~~——作者 11-15（单子 order-tabs 5.1）：主页不再标「当前」，回到那一条按那一条自己的字找那一行（`row(/…/)`）。
+*/
 
 /** 正在说的那一条的滚动区。抬头另算：抬头上也写着这一条的第一句（B8-3，同原型 D）。 */
 function live() {
@@ -255,12 +252,7 @@ function livePane() {
   return pane;
 }
 
-/** 「上下文」卡自己那一格（抬头正下方那一格，最高占协作这一格的一半，超出的在它里面滚）。 */
-function contextDock() {
-  const dock = sidebar().querySelector<HTMLElement>('[data-collab-scroll="context"]');
-  if (dock === null) throw new Error("「上下文」卡那一格不在");
-  return dock;
-}
+/* ~~`contextDock`：「上下文」卡自己那一格（抬头正下方那一格）~~——第二期 2d 那一格拆了，上下文是弹窗。 */
 
 /* ~~`mirrorScrollStyles`：把类名上的 `overflow-y-auto` 镜像成行内样式~~——只给 D59 那一条用，那一条拿掉了（作者 11-14 · B）。 */
 
@@ -313,7 +305,7 @@ describe("协作历史", () => {
     expect(c5).toHaveAccessibleName(expect.stringContaining("0 轮"));
   });
 
-  it("当前这一章那条标着「当前」，点它是回到正在说的那一条", async () => {
+  it("刚才说的那一条在主页上不标「当前」（作者 11-15）；点它是回到那一条", async () => {
     stubBackend();
     openWrite();
     goToChapter("青绫纸");
@@ -335,8 +327,9 @@ describe("协作历史", () => {
     expect(main()).toContainElement(screen.getByLabelText("对这一章说点什么"));
 
     const current = row(/青绫纸这一段的浆色对不上/);
-    expect(current).toHaveAccessibleName(expect.stringContaining("当前"));
-    expect(current).toBe(currentRow());
+    // ~~标着「当前」~~——作者 11-15（单子 order-tabs 5.1「退出对话到历史列表的时候，就不应该有「当前」了」）。点它照旧回到那一条。
+    expect(current).not.toHaveAccessibleName(expect.stringContaining("当前"));
+    expect(current).not.toHaveAttribute("aria-current");
     // 当前那条不进只读——同一条脉络当场两份，作者分不清哪份是真的。~~点它是收起历史~~ 点它是回到正在说的那一条
     // （B8-3，§13.2）。
     fireEvent.click(current);
@@ -1247,7 +1240,7 @@ describe("协作底栏 · 摊开历史也还在", () => {
     if (livePane === null) throw new Error("正在说的那一条那一片不在");
     for (const node of within(livePane).queryAllByText("这一章还缺什么？")) expectNotDrawn(node);
     // 目录里补的那一行写着它，而且看得见。
-    expect(currentRow()).toHaveTextContent("这一章还缺什么？");
+    expect(row(/这一章还缺什么/)).toHaveTextContent("这一章还缺什么？");
     // 历史自己是看得见的。
     expect(row(/入司这一场再紧一点/)).toBeVisible();
   });
@@ -1268,7 +1261,7 @@ describe("协作底栏 · 摊开历史也还在", () => {
     // 摊开着：底栏还在，而且还是「停止回复」——这一轮没有被掐断。
     expect(within(main()).getByRole("button", { name: "停止回复" })).toBeInTheDocument();
 
-    fireEvent.click(currentRow());
+    fireEvent.click(row(/慢慢说/));
     // 回来之后看到的和进目录前是同一份：问的那句、说了一半的那句都在。
     expect(within(live()).getByText("慢慢说。")).toBeVisible();
     expect(within(live()).getByText(/前半句/)).toBeVisible();
@@ -1371,7 +1364,7 @@ describe("进出落点（§13.2）", () => {
     const pane = await liveAt500();
     await openHistory();
     pane.scrollTop = 0;
-    fireEvent.click(currentRow());
+    fireEvent.click(row(/这一章还缺什么/));
     expectLive();
     expect(live()).toBe(pane);
     expect(pane.scrollTop).toBe(500);
@@ -1756,7 +1749,7 @@ describe("空对话（⑤-3d）", () => {
     // 回列表：这时才多出这一行，而且写的是**第一句**，不是「当前无协作记录 · 0 轮」。
     await openHistory();
     expect(indexRows()).toHaveLength(listed.length + 1);
-    const current = currentRow();
+    const current = row(/列表上问的第一句/);
     expect(current).toHaveTextContent("列表上问的第一句。");
     expect(current).not.toHaveTextContent("当前无协作记录");
     expect(current).toHaveTextContent("1 轮");
@@ -1794,7 +1787,9 @@ describe("空对话（⑤-3d）", () => {
     expect(composer()).toBeVisible();
     expect(screen.getByRole("button", { name: /^上下文 · 共 \d+ 项$/ })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /^上下文 · 共 \d+ 项$/ }));
-    expect(within(livePane()).getByRole("dialog", { name: "上下文" })).toBeVisible();
+    // 第二期 2d：上下文是盖在整页上的弹窗（不在正在说的那一条里）。
+    expect(screen.getByRole("dialog", { name: "上下文" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "关闭上下文" }));
     // 在这个界面里再点一次「＋ 新对话」什么都不发生（作者原话）——它本来就是空的，按不下去。
     expect(within(sidebar()).getByRole("button", { name: "＋ 新对话" })).toBeDisabled();
   });
@@ -1854,30 +1849,11 @@ describe("「下一轮」卡只在正在说的那一条里（B8-4）", () => {
     vi.restoreAllMocks();
   });
 
-  it("目录里没有它；点一行进了那条对话之后它又回来了", async () => {
-    stubBackend();
-    openWrite();
-    goToChapter("青绫纸");
-    await waitFor(() => expect(composer()).toBeInTheDocument());
-    // ⑤-3c：开页停在目录，这张卡跟着正在说的那一条藏着——先进去，这一条问的是「卡跟着哪一片走」。作者 11-14（单子 order-collab-layout-abcf · B） 起卡默认收着，先摊开。
-    enterLiveThread();
-    fireEvent.click(screen.getByRole("button", { name: /^上下文 · 共 \d+ 项$/ }));
-    expect(within(livePane()).getByRole("dialog", { name: "上下文" })).toBeVisible();
-
-    await openHistory();
-    expect(within(sidebar()).queryByRole("dialog", { name: "上下文" })).toBeNull();
-
-    // ~~点一行进只读那一条，那里也没有它~~——只读没了（2026-09-16）。点一行进的是**那条对话**，
-    // 它就是正在说的那一条，所以卡**该在**：反过来钉住这一点，免得哪天把它连着目录一起藏掉。
-    await enterThread(/入司这一场再紧一点/, "把点卯那两句并了。");
-    expect(within(livePane()).getByRole("dialog", { name: "上下文" })).toBeVisible();
-  });
-
   /*
-    作者 11-14（单子 order-collab-layout-abcf · B）：标签那一排在输入框上，目录上也看得见；卡只挂在正在说的那一条里。停在目录上点「共 N 项」——
-    回到正在说的那一条、卡摊开（不然点了屏幕上什么都不变）；再回目录，卡跟着那一条藏，那一枚也不说「摊开着」。
+    ~~「目录里没有它；点一行进了那条对话之后它又回来了」「停在目录上点输入框上面那一排的「共 N 项」：回到正在说的那一条、卡摊开；再回目录那一枚不说摊开着」~~——
+    第二期 2d（作者 11-15，单子 order-tabs 5.2）：摊开卡换成弹窗，不挂在哪一条里，主页上也开得了，不用先回到正在说的那一条。
   */
-  it("停在目录上点输入框上面那一排的「共 N 项」：回到正在说的那一条、卡摊开；再回目录那一枚不说摊开着", async () => {
+  it("停在主页上点输入框上面那一行的「共 N 项」：开上下文弹窗，主页不动；关上之后那一枚不说开着", async () => {
     stubBackend();
     openWrite();
     goToChapter("青绫纸");
@@ -1887,12 +1863,13 @@ describe("「下一轮」卡只在正在说的那一条里（B8-4）", () => {
     expect(chip()).toHaveAttribute("aria-expanded", "false");
 
     fireEvent.click(chip());
-    expectLive();
-    expect(within(livePane()).getByRole("dialog", { name: "上下文" })).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "上下文" })).toBeVisible();
     expect(chip()).toHaveAttribute("aria-expanded", "true");
+    // 主页还是主页：没被拽回正在说的那一条。
+    expect(within(sidebar()).getByRole("group", { name: "筛选" })).toBeInTheDocument();
 
-    await openHistory();
-    expect(within(sidebar()).queryByRole("dialog", { name: "上下文" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "关闭上下文" }));
+    expect(screen.queryByRole("dialog", { name: "上下文" })).toBeNull();
     expect(chip()).toHaveAttribute("aria-expanded", "false");
   });
 
@@ -1913,22 +1890,8 @@ describe("「下一轮」卡只在正在说的那一条里（B8-4）", () => {
  * 两样各断一句，不并成一句：**没有层级的投影等于没有投影**（紧接着的兄弟就是对话那个滚动区，两个都不定位
  * 的话它按文档顺序画在后面，正好盖掉），所以「投影还在」单独绿不说明那一格真的压着谁。
  */
-describe("「上下文」那一格压在对话上面（作者 2026-09-17）", () => {
-  /** 那一格身上的类，拆成一个个词——`toContain` 对整串会把 `z-10` 在 `max-h-[50%]` 里也算命中。 */
-  const dockClasses = () => contextDock().className.split(/\s+/);
-
-  it("「上下文」那一格：下沿有投影，而且抬在对话那一片上面（摊开着时）", async () => {
-    stubBackend();
-    openWrite();
-    goToChapter("青绫纸");
-    await waitFor(() => expect(composer()).toBeInTheDocument());
-    // ⑤-3c：开页停在目录，这一格跟着正在说的那一条藏着——先进去。~~折叠态（进来就是它）也带~~：作者 11-14（单子 order-collab-layout-abcf · B） 起收着时那一格不画
-    // （没有待处理的提议时），摊开了才有它。
-    enterLiveThread();
-    fireEvent.click(screen.getByRole("button", { name: /^上下文 · 共 \d+ 项$/ }));
-    expect(screen.getByRole("button", { name: /^上下文 · 共 \d+ 项$/ })).toHaveAttribute("aria-expanded", "true");
-    expect(dockClasses()).toContain("shadow-[0_4px_10px_-4px_rgba(73,58,43,0.18)]");
-    expect(dockClasses()).toContain("relative");
-    expect(dockClasses()).toContain("z-10");
-  });
+/*
+  ~~describe「「上下文」那一格压在对话上面（作者 2026-09-17）」：那一格下沿有投影、抬在对话那一片上面~~——第二期 2d（作者 11-15，单子 order-tabs 5.2「完全拿掉协作栏上半截的……
+  「上下文」卡那两个容器」）：那一格没了，上下文是弹窗（`VariantAWrite.test.tsx`「上下文是盖在整页上的弹窗」那一条）。
+*/
 });
