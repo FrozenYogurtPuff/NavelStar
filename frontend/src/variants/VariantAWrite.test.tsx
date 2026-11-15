@@ -7123,6 +7123,11 @@ describe("输入框里打 @ 引用（F）", () => {
     expect(menu()).toBeNull();
     type("@北衙 @青");
     expect(menu()).not.toBeNull();
+    // 关掉的那个 @ 删掉了（框清空）：同一格再打一个 @ 照样弹。
+    fireEvent.keyDown(box(), { key: "Escape" });
+    type("");
+    type("@青");
+    expect(menu()).not.toBeNull();
   });
 
   it("输入法拼字时不弹、不接键：拼音那一段没有选单，选字那一下回车不选、不发、字不动；拼完才按拼出来的字搜", () => {

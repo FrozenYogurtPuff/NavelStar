@@ -3101,8 +3101,15 @@ function Composer({
   const [caret, setCaret] = useState<number | null>(null);
   const [mentionShut, setMentionShut] = useState<number | null>(null);
   const [mentionActive, setMentionActive] = useState(0);
-  const mention = mentionSession === null || composing || caret === null ? null : mentionQuery(text, caret);
+  /** 光标前面那个「@…」（不管拼没拼完）；拼字那一段不认（`mention`）。 */
+  const mentionToken = mentionSession === null || caret === null ? null : mentionQuery(text, caret);
+  const mention = composing ? null : mentionToken;
   const mentionOpen = mention !== null && mention.start !== mentionShut && !autoActive && !waiting;
+  // Esc 关掉的那个 @ 不在了（删掉了、框清空了、光标挪到别处）就忘掉：同一格再打一个 @ 照样弹。拼字那一段不算「不在了」。
+  const mentionTokenStart = mentionToken?.start ?? null;
+  useEffect(() => {
+    if (mentionShut !== null && mentionTokenStart !== mentionShut) setMentionShut(null);
+  }, [mentionTokenStart, mentionShut]);
   const mentionWork = mentionSession?.planWork;
   const mentionNow = mentionSession?.nowTimeId ?? null;
   const mentionText = mentionOpen ? mention.query : null;
