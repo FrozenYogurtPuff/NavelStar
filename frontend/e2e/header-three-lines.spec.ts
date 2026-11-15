@@ -126,8 +126,12 @@ for (const [width, height] of [
     await expect(timeLine(page)).toContainText("本轮");
     const reset = page.getByRole("button", { name: "重置为默认时点", exact: true });
     await expect(reset).toBeVisible();
+    /*
+      等停稳再比：选完时间点那张设置收起，⌄ 有一下旋转过渡（`Chevron`），转到一半那一帧量出来右边多 0.2px（TABS-1-FIX3 单跑 6 次红 1 次，994 / 994.235 / 994）。
+      ~~当场量一次~~——问的是「有了 ↺ 以后箭头的位置」，不是过渡中间那一帧。
+    */
+    await expect.poll(() => Promise.all(lines().map(chevronRight)), { message: "有 ↺ 以后三颗箭头挪了" }).toEqual(before);
     const after = await Promise.all(lines().map(chevronRight));
-    expect(after, "有 ↺ 以后三颗箭头挪了").toEqual(before);
     expect(Math.max(...after) - Math.min(...after), `三颗箭头右边 x：${after.join(" / ")}`).toBeLessThanOrEqual(0.5);
     const resetBox = await reset.boundingBox();
     if (resetBox === null) throw new Error("量不到");
