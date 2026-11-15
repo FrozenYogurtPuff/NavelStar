@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeTextRounds, startCarouselWorld, startReviseWorld, startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
-import { railItem, railLabelOf } from "./lib/nav";
+import { railItem, railLabelOf, settingsArea, settingsPage } from "./lib/nav";
 
 /*
   live mode 的胶囊条（作者 2026-10-14 / 10-15）：
@@ -561,17 +561,21 @@ test("提议列表每一行最右边：待处理一个空心圈、已采纳 ✓�
 
 test("设置里找不到 live mode 开关", async ({ page }) => {
   await page.goto("/");
+  // ~~开设置框（`getByRole("dialog")`）~~：设置是图标栏里的一页（作者 11-15）；分类在列表栏「设置分类」那一列，内容在中间那一块（`settingsArea` 两截都包）。
   await railItem(page, "设置").click();
-  const settings = page.getByRole("dialog").first();
+  await expect(settingsPage(page)).toBeVisible();
+  const settings = settingsArea(page);
+  const nav = page.getByRole("navigation", { name: "设置分类" });
   /*
     ~~点「协作」那一类，等那一块出了结果（「超时时间」那个数字框，或「没能读到协作设置」那一句），再看没有 live mode 字样、没有叫它的勾选框~~（be 0cc5bab：
     后端先拿掉了 `/settings/collaboration`，前端那一半拿掉这一块之前它读不回来）——单 32 前端这一半把「协作」那一类整个拿掉了（里面只剩超时时间、跨章直接
     开新对话两项，「跨章 + 超时另开」删了），开关原来就长在那一类里。所以问的是：那一类不在，剩下每一类里都没有 live mode 字样、没有叫它的勾选框。
   */
-  await expect(settings.getByRole("button", { name: "模型", exact: true })).toBeVisible();
-  await expect(settings.getByRole("button", { name: "协作", exact: true })).toHaveCount(0);
-  for (const category of ["模型", "作品文件夹", "写作守则", "技能"]) {
-    await settings.getByRole("button", { name: category, exact: true }).click();
+  await expect(nav.getByRole("button", { name: "模型", exact: true })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "协作", exact: true })).toHaveCount(0);
+  for (const category of ["模型", "作品文件夹", "写作守则", "技能", "智能体人设"]) {
+    await nav.getByRole("button", { name: category, exact: true }).click();
+    await expect(settingsPage(page).locator("h1")).toHaveText(category);
     await expect(settings.getByText(/live mode/)).toHaveCount(0);
     await expect(settings.getByRole("checkbox", { name: /live mode/i })).toHaveCount(0);
   }

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { railItem, settingsArea, settingsPage } from "./lib/nav";
 
 /**
  * 开着哪条对话就发进哪条，刷新 / 重开书后回到原来那一条（EXP-BATCH13 单 32，作者 11-10「派。刷新后，停在原来开着的那一条。」）。
@@ -273,10 +273,13 @@ test.describe("开着哪条对话就发进哪条（EXP-BATCH13 单 32）", () =>
 
 test("设置里没有「协作」那一类（超时时间、跨章直接开新对话那两项拿掉了）", async ({ page }) => {
   await page.goto("/");
+  // ~~开设置框（`getByRole("dialog")`）~~：设置是图标栏里的一页（作者 11-15）；分类在列表栏「设置分类」那一列，内容在中间那一块（`settingsArea` 两截都包）。
   await railItem(page, "设置").click();
-  const settings = page.getByRole("dialog").first();
-  await expect(settings.getByRole("button", { name: "模型", exact: true })).toBeVisible();
-  await expect.soft(settings.getByRole("button", { name: "协作", exact: true })).toHaveCount(0);
+  await expect(settingsPage(page)).toBeVisible();
+  const settings = settingsArea(page);
+  const nav = page.getByRole("navigation", { name: "设置分类" });
+  await expect(nav.getByRole("button", { name: "模型", exact: true })).toBeVisible();
+  await expect.soft(nav.getByRole("button", { name: "协作", exact: true })).toHaveCount(0);
   await expect.soft(settings.getByText(/超时时间|跨章/)).toHaveCount(0);
-  await shoot(page, settings, "3-settings-no-collab.png");
+  await shoot(page, page.locator("[data-workbench]"), "3-settings-no-collab.png");
 });
