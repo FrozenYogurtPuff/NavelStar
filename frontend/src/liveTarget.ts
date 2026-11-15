@@ -521,7 +521,14 @@ export type LiveApplied = { target: LiveTarget; chapterText: string | null };
  * 一条提议在 live 面板那一行上摆什么（作者 2026-09-23 P4）：哪一类（图标跟着提议类型走）、卡上那个标题。面板报落点 / 结论时一起报上去，
  * 和 `LiveApplied` 一样是面板交给会话的东西，所以放在这一层。
  */
-export type LiveFace = { kind: string; title: string };
+export type LiveFace = {
+  kind: string;
+  title: string;
+  /** 类名（卡抬头那一半，`categoryNameOf`）：输入框上面那一条弹出来那一栏每一行的名字（第二期 2c，单子 order-tabs 5.2「名字、改哪里、一句说明」）。没报是不写。 */
+  name?: string | null;
+  /** AI 那一句理由（条目的 `rationale`）：那一栏每一行的「一句说明」。空的不写。 */
+  note?: string;
+};
 
 /**
  * 已应用的那一条拿它**自己记下的前后两版**（`application`）来画，不跟当前正文重新比

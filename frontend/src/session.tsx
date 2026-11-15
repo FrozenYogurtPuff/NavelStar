@@ -437,6 +437,20 @@ export type LiveProgressRow = {
 };
 
 /**
+ * 这条对话里的一条提议（一家几版算一条），协作输入框上面那一条和它弹出来那一栏用（第二期 2c，单子 order-tabs 5.2）。不在预览时也有——面板报上来的那份目录
+ * （`liveCardsRef`），同「待处理 N 条」（`livePending`）一处数。
+ */
+export type LiveOverviewRow = {
+  /** 这一家第一版（面板最先报上来的那一条）。 */
+  itemId: string;
+  /** 一家里有一版采纳了就是已采纳；都没结论、定位得住是待处理；用不上 / 定位不住是失败；否则是那一版的结论。 */
+  status: CardStatus;
+  face: LiveFace | null;
+  versions: number;
+};
+export type LiveOverview = { readonly rows: readonly LiveOverviewRow[] };
+
+/**
  * 正文先不能打字的那一条（`Session.typingLock`）：哪一类（正文上方那一句按类说它要动什么）、动到哪几章。`outlineChapterIds`：这几章的章纲也先不能改
  * （拆章 / 合章，EXP-BATCH4 P7，`LiveTarget.outlineVoids`）；别的类是空的。
  */
@@ -631,10 +645,15 @@ export type Session = {
    */
   livePending: number;
   /**
-   * live 面板上那颗「进入 live mode」：此刻算队列（同点一张卡进来），落在第一条待处理上。落过去走胶囊「下一处」那一步（`stepped`），
-   * 不另写一条「跳到第 1 处」。
+   * 这条对话的提议，一家一行、按面板报上来的先后（第二期 2c：输入框上面那一条「提议 N 条 · 最新：……」、弹出栏不在预览时那一串）。和 `livePending` 同一份目录、
+   * 同一时刻重数。
    */
-  liveEnter: () => void;
+  liveOverview: LiveOverview;
+  /**
+   * live 面板上那颗「进入 live mode」：此刻算队列（同点一张卡进来），落在第一条待处理上。落过去走胶囊「下一处」那一步（`stepped`），
+   * 不另写一条「跳到第 1 处」。给了 `itemId`（弹出栏里那一行的「预览」，第二期 2c）就落在那一条所在的那一格上（不在队列里照旧落第一条）。
+   */
+  liveEnter: (itemId?: string) => void;
   /**
    * 这一次预览的队列，一格一行（live 面板那张紧凑列表，作者 2026-09-23 P4）。`null` = 不在预览（和胶囊同一个条件：`liveActive` 且
    * 有 `liveNav`）。状态走 `liveSlotStatus`，和胶囊上那一句同一个判据；数也从这里数，不另算一份。
@@ -2503,6 +2522,52 @@ type SessionProviderProps = {
  * a second copy of them would put the failure branch — code that only ever
  * runs when a write does not land — somewhere nobody exercises.
  */
+const NO_OVERVIEW: LiveOverview = { rows: [] };
+
+/**
+ * 面板报上来的那份目录（`liveCardsRef`）→ 一家一行（`LiveOverview`）。一家几版（`versionRoots`：版本 id → 那一家第一版）并成一行，状态按一家算（`LiveOverviewRow.status`）。
+ */
+function overviewOf(
+  cards: ReadonlyMap<string, { shot: unknown; outcome: LiveOutcome | null; failed: boolean; face: LiveFace | null }>,
+  versionRoots: ReadonlyMap<string, string>,
+): LiveOverview {
+  const families = new Map<string, { itemId: string; face: LiveFace | null; statuses: CardStatus[]; versions: number }>();
+  for (const [itemId, card] of cards) {
+    const root = versionRoots.get(itemId) ?? itemId;
+    const status: CardStatus = card.outcome !== null ? card.outcome : card.failed || card.shot === null ? "failed" : "pending";
+    const held = families.get(root);
+    if (held === undefined) families.set(root, { itemId, face: card.face, statuses: [status], versions: 1 });
+    else {
+      held.statuses.push(status);
+      held.versions += 1;
+      if (held.face === null) held.face = card.face;
+    }
+  }
+  const rows = [...families.values()].map((family): LiveOverviewRow => ({
+    itemId: family.itemId,
+    face: family.face,
+    versions: family.versions,
+    status: family.statuses.includes("adopted") ? "adopted" : family.statuses.includes("pending") ? "pending" : family.statuses[0],
+  }));
+  return { rows };
+}
+
+function sameOverview(a: LiveOverview, b: LiveOverview): boolean {
+  return (
+    a.rows.length === b.rows.length &&
+    a.rows.every((row, index) => {
+      const other = b.rows[index];
+      return (
+        row.itemId === other.itemId &&
+        row.status === other.status &&
+        row.versions === other.versions &&
+        row.face?.kind === other.face?.kind &&
+        row.face?.title === other.face?.title
+      );
+    })
+  );
+}
+
 export function SessionProvider({ work, ...rest }: SessionProviderProps) {
   if (work !== undefined) return <SessionState {...rest} work={work} />;
   return <LoadedSessionProvider {...rest} />;
@@ -3333,10 +3398,13 @@ function SessionState({
    * 「待处理 N 条」那个数。目录（`liveCardsRef`）是一份 ref，改它不重画，所以面板每报一次、换对话清一次，这里重数一遍，变了才写。
    */
   const [livePending, setLivePending] = useState(0);
+  const [liveOverview, setLiveOverview] = useState<LiveOverview>(NO_OVERVIEW);
   const recountLivePending = () => {
     // 按家数（单子 order-fe-reroll-version-deck 第 6 条：一家几版算一行）：同一家的几版只算一条。卡组没报过的那一条自己算一家。
     const count = new Set(previewSeeds().map((seed) => versionRootOfRef.current.get(seed.itemId) ?? seed.itemId)).size;
     setLivePending((seen) => (seen === count ? seen : count));
+    const next = overviewOf(liveCardsRef.current, versionRootOfRef.current);
+    setLiveOverview((held) => (sameOverview(held, next) ? held : next));
   };
 
   /**
@@ -10628,13 +10696,16 @@ function SessionState({
         runLiveFollowing({ kind: "stepped", delta: index - state.showing, now: Date.now() });
       },
       livePending,
-      liveEnter: () => {
+      liveOverview,
+      liveEnter: (itemId) => {
         const state = liveRef.current;
         if (!state.active || !state.open) enterPreview();
         // 落在第一处上：从光标现在的位置走到第 0 格（刚进来是 -1，走一步），~~同设置里重新打开那一处~~（那一处 10-15 随开关拿掉了）。
+        // 给了一条（弹出栏那一行的「预览」）：落在它那一格（一家几版并在一格里）。
         const entered = liveRef.current;
         if (entered.queue.length > 0) {
-          runLiveFollowing({ kind: "stepped", delta: 0 - entered.showing, now: Date.now() });
+          const at = itemId === undefined ? -1 : entered.queue.findIndex((slot) => slot.itemId === itemId || slot.versions.includes(itemId));
+          runLiveFollowing({ kind: "stepped", delta: Math.max(at, 0) - entered.showing, now: Date.now() });
         }
       },
       liveProgress: liveProgressShown,
@@ -11569,6 +11640,7 @@ function SessionState({
       liveDeck,
       // live 面板（P4）：不在预览时那个数、预览中那张列表。漏掉哪个，面板就停在上一帧。
       livePending,
+      liveOverview,
       liveProgressShown,
       liveFormal,
       // 卡上 ↗ 记下「原来在哪」读的那几格原值、正看着的那条已处理的卡、正文要滚回去的那一处（作者 10-29）：漏掉哪个，记下的、画的就停在上一帧。

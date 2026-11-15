@@ -335,13 +335,18 @@ function deckShape(deck: LiveDeckHandle | null): string {
  * 3. 在 live 里（点进入的，或者 AI 一轮提议顺势进来的）：**整段上色**（`liveBarColor`），里面是胶囊的全部按钮（`"live"`）；
  * 4. 退出：回到 2 或 1，颜色收回有个过渡（`prefers-reduced-motion` 时不动）。
  */
-export function LiveBar() {
+/**
+ * `inline`（第二期 2c，单子 order-tabs 5.2）：摆在输入框上面那一条弹出来的那一栏最上面一格（`ProposalBar`）——胶囊条高 36、宽同那一栏；胶囊下面那一格
+ * （继续抽卡的框、正在应用 3 / 7、停下那一句、多选批量那一句、「···」摊开那一组）**排在胶囊条下面**、跟着那一栏滚，~~浮在页面上、贴着胶囊条底下~~
+ * （那一栏下面紧接着一串提议，浮着就压在它们上面）。不给是原来的样子（单挂胶囊条的测试）。
+ */
+export function LiveBar({ inline = false }: { inline?: boolean } = {}) {
   const session = useSession();
   const ui = useLiveDeckUi();
   /** 作者在 diff 上改了、还没存上的那几条（`proposalEdits.ts`）：✓✓ 要同意的里头有它，✓✓ 就灰掉。 */
   const unsaved = useUnsavedProposalEdits();
-  // diff 三种看法：在 live 里时把作者选的那一档挂到 `<html>` 上（`diffView.css` 按它藏 / 压淡）。三页都挂着这一行，只挂这一份。
-  useDiffViewOnPage();
+  // diff 三种看法：在 live 里时把作者选的那一档挂到 `<html>` 上（`diffView.css` 按它藏 / 压淡）。三页都挂着这一行，只挂这一份。弹出栏里（`inline`）由外面那一条挂。
+  useDiffViewOnPage(!inline);
   const nav = session.liveNav;
   /** 正看着一张已处理的卡当时的改动（卡上 ↗，作者 10-29）：胶囊换成「只能看」那一档（`RecalledBar`）。 */
   const recalled = session.liveActive ? session.liveRecalled : null;
@@ -403,12 +408,15 @@ export function LiveBar() {
     };
   }, [more]);
 
+  /** 弹出栏里（`inline`）胶囊条那一行定高 36（同原来协作栏最上面那一行 `h-9`），下面那一格接在它底下。 */
+  const row = (bar: ReactNode) => (inline ? <div className="flex h-9 shrink-0">{bar}</div> : bar);
+
   // 正看着一张已处理的卡当时的改动：只能看那一档（不摆批阅、不摆 ‹ ›，队列里没有它）。
-  if (recalled !== null) return <RecalledBar barRef={barRef} recalled={recalled} onExit={session.liveExit} />;
+  if (recalled !== null) return row(<RecalledBar barRef={barRef} recalled={recalled} onExit={session.liveExit} />);
 
   if (!previewing || nav === null) {
     const pending = session.livePending;
-    return (
+    return row(
       <div
         ref={barRef}
         data-live-bar={pending > 0 ? "invite" : "none"}
@@ -447,7 +455,7 @@ export function LiveBar() {
             目前无待处理
           </span>
         )}
-      </div>
+      </div>,
     );
   }
 
@@ -545,7 +553,7 @@ export function LiveBar() {
     />
   );
 
-  return (
+  const bar = (
     <div
       ref={barRef}
       data-live-bar="live"
@@ -642,6 +650,7 @@ export function LiveBar() {
         {nav.done ? "退出" : <Glyph name="exit" />}
       </button>
       {belowShown &&
+        !inline &&
         createPortal(
           <div
             ref={belowRef}
@@ -684,6 +693,40 @@ export function LiveBar() {
           hover={scrub}
           below={belowShown ? belowRef : null}
         />
+      )}
+    </div>
+  );
+  if (!inline) return bar;
+  return (
+    <div className="flex shrink-0 flex-col">
+      {row(bar)}
+      {belowShown && (
+        <div ref={belowRef} data-live-below="" className="flex flex-col items-start gap-1.5 px-2 pb-2">
+          {more && (
+            <div
+              data-live-more=""
+              className="flex max-w-full flex-wrap items-center gap-1 rounded-full border border-[#e4d9cb] bg-[#fbf8f3] px-1.5 py-0.5 shadow-[0_8px_22px_rgba(73,58,43,0.16)]"
+            >
+              {fold >= FOLD_STEPS && steps}
+              <VersionPicker />
+              {deckButtons}
+              <DiffViewPicker />
+            </div>
+          )}
+          {strip && (
+            <CapsuleStrip
+              revising={ui.revising}
+              selecting={ui.selecting}
+              chosen={ui.chosen.length}
+              onSend={ui.sendRevise}
+              onCancel={() => ui.setDialog(null)}
+              applying={applying}
+              checkAllNote={checkAllNote}
+              onDismissCheckAll={() => session.setLiveBatchNote(null)}
+              batchNote={ui.batchNote}
+            />
+          )}
+        </div>
       )}
     </div>
   );

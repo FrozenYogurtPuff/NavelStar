@@ -135,9 +135,11 @@ export function useShownDiffView(): DiffView {
  * 把此刻这一档挂到 `<html>` 上（`data-diff-view`），`diffView.css` 按它藏 / 压淡。对照就不挂（没挂就是对照，`diff.ts` 的 `diffViewOnPage`）。
  * 挂在胶囊条那一层（`LiveBar`，三页都在、只挂一份）。`useLayoutEffect`：换档、进出 live 那一下在画之前挂好，不先闪一帧对照。
  */
-export function useDiffViewOnPage(): void {
+export function useDiffViewOnPage(on = true): void {
   const shown = useShownDiffView();
   useLayoutEffect(() => {
+    // `on` 是 false：这一份不挂（第二期 2c：胶囊条搬进弹出栏后，挂这一下的是输入框上面那一条 `ProposalBar`——弹出栏收起时胶囊卸掉，这一下不能跟着没）。
+    if (!on) return;
     const root = document.documentElement;
     if (shown === "compare") {
       delete root.dataset.diffView;
@@ -147,5 +149,5 @@ export function useDiffViewOnPage(): void {
     return () => {
       delete root.dataset.diffView;
     };
-  }, [shown]);
+  }, [shown, on]);
 }

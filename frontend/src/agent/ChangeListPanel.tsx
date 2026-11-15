@@ -36,6 +36,7 @@ import {
   proposedText,
   ACT_WORD,
   cardNameParts,
+  categoryNameOf,
   FAMILY_WORD,
   failedProposals,
   kindBadges,
@@ -3184,7 +3185,13 @@ export function ChangeListPanel({
       名次（`rank`）跟着报上去，live 那一队按它排队——一份顺序两处共用，不是两边各排一次
       碰巧一样。理由写在 `ordered` 那一段上。
     */
-    const faceOf = (one: ChangeItemView): LiveFace => ({ kind: one.kind, title: cardSubject(one, work) });
+    // 类名、那一句理由跟着报上去（第二期 2c：输入框上面那一条弹出来那一栏每一行摆「名字、改哪里、一句说明」）。
+    const faceOf = (one: ChangeItemView): LiveFace => ({
+      kind: one.kind,
+      title: cardSubject(one, work),
+      name: categoryNameOf(one.kind, one.base, one.payload),
+      note: one.rationale,
+    });
     ordered.forEach((one, rank) => {
       if (one.status !== "pending") {
         /*

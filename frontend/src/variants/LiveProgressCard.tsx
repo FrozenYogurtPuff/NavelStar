@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { FAMILY_GLYPH } from "../agent/ChangeListPanel";
 import { kindBadges } from "../changeList";
 import { useSession, type LiveProgressRow } from "../session";
@@ -129,8 +129,11 @@ export const STATUS_GLYPH: Readonly<Record<CardStatus, string>> = {
 const ALWAYS: readonly CardStatus[] = ["pending", "adopted", "rejected", "failed"];
 const SOMETIMES: readonly CardStatus[] = ["superseded", "stale", "reverted"];
 
-/** 下面那块：各档的数 + 多选 / 全选、队列。收起时整块不画。 */
-function Progress({
+/**
+ * 下面那块：各档的数 + 多选 / 全选、队列。收起时整块不画。第二期 2c 起也是输入框上面那一条弹出来那一栏的下半截（`ProposalBar`）：`actions` 给了就在每一行
+ * 右边摆那一行的「预览 / 应用 / 不要」（处理过的「已应用 · 撤回」），`head` 给了就摆在各档的数那一行最右（「全部应用」）。
+ */
+export function Progress({
   rows,
   selecting,
   selectable,
@@ -141,6 +144,8 @@ function Progress({
   onPick,
   onSelecting,
   onJump,
+  actions,
+  head,
 }: {
   rows: readonly LiveProgressRow[];
   selecting: boolean;
@@ -152,6 +157,8 @@ function Progress({
   onPick: (next: ReadonlySet<string> | ((held: ReadonlySet<string>) => ReadonlySet<string>)) => void;
   onSelecting: () => void;
   onJump: (index: number) => void;
+  actions?: (row: LiveProgressRow, index: number) => ReactNode;
+  head?: ReactNode;
 }) {
   const count = (status: CardStatus) => rows.filter((row) => row.status === status).length;
   const shown = [...ALWAYS, ...SOMETIMES.filter((status) => count(status) > 0)];
@@ -178,6 +185,7 @@ function Progress({
           />
         )}
         <TogglePill label="多选" glyph="checkbox" on={selecting} disabled={running} onClick={onSelecting} />
+        {head}
       </div>
       <ol data-live-queue="" className="mt-2 max-h-56 space-y-0.5 overflow-y-auto">
         {rows.map((row, index) => {
@@ -243,6 +251,7 @@ function Progress({
                   <Glyph name={STATUS_GLYPH[row.status]} />
                 </span>
               </button>
+              {actions?.(row, index)}
             </li>
           );
         })}
