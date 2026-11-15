@@ -6925,3 +6925,53 @@ describe("创作页左栏 · 输入法选字时回车不提交", () => {
     expect(within(structure()).getByRole("button", { name: "更改节拍「雨还没停」颜色" })).toBeInTheDocument();
   });
 });
+
+/**
+ * 章节抬头、时间点那一格左边那一枚：这一章对应的故事线节点（作者 11-14 批，单子 order-collab-layout-abcf · C；`ChapterPlanNodes`）。夹具第 1 章挂着
+ * 主线 n1（整章）和北衙旧案 n8（只到节拍）。写第一个 + 「等 N 个」，点开列全部；点一个跳到故事计划选中它；去掉对应正文马上少一个；一个都没有就不画。
+ */
+describe("章节抬头 · 这一章对应的故事线节点", () => {
+  const box = () => document.querySelector<HTMLElement>("[data-chapter-plan-nodes]");
+
+  it("第 1 章：写第一个（主线 · 1 沈砚入巡夜司）+「等 2 个」，点开按线的先后列全部；时间点那一格在它右边", () => {
+    openWrite();
+    goToChapter("入司");
+    const shown = box();
+    expect(shown).not.toBeNull();
+    const first = within(shown!).getByRole("button", { name: "主线 · 1 沈砚入巡夜司" });
+    expect(first).toHaveAttribute("data-chapter-plan-node", "n1");
+    const more = within(shown!).getByRole("button", { name: "这一章对应 2 个故事线节点，列出全部" });
+    expect(more).toHaveTextContent("等 2 个");
+    // 时间点那一格紧挨在它右边（同一行）。
+    expect(shown!.nextElementSibling?.querySelector("[aria-label^='当前故事时间：']")).not.toBeNull();
+
+    fireEvent.click(more);
+    const list = screen.getByRole("dialog", { name: "这一章对应的故事线节点" });
+    expect(within(list).getAllByRole("button").map((one) => one.textContent)).toEqual(["主线 · 1 沈砚入巡夜司", "北衙旧案 · 2 核心诡计 · 青绫辨伪"]);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "这一章对应的故事线节点" })).toBeNull();
+  });
+
+  it("点一个：跳到故事计划、选中那个节点（同浮窗「在主界面打开」那一下）", () => {
+    const session = openWriteWithSession();
+    goToChapter("入司");
+    fireEvent.click(within(box()!).getByRole("button", { name: /列出全部$/ }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "这一章对应的故事线节点" })).getByRole("button", { name: "北衙旧案 · 2 核心诡计 · 青绫辨伪" }));
+    expect([session().surface, session().lineId, session().nodeId]).toEqual(["plan", "l2", "n8"]);
+  });
+
+  it("去掉一个对应正文，标签马上少一个（只剩主线那一个、没有「等」）；都去掉了整枚不画", () => {
+    const session = openWriteWithSession();
+    goToChapter("入司");
+    expect(within(box()!).getByRole("button", { name: /列出全部$/ })).toBeInTheDocument();
+    act(() => {
+      session().removeTextRef("n8", "ref-n8-1");
+    });
+    expect(within(box()!).getByRole("button", { name: "主线 · 1 沈砚入巡夜司" })).toBeInTheDocument();
+    expect(within(box()!).queryByRole("button", { name: /列出全部$/ })).toBeNull();
+    act(() => {
+      session().removeTextRef("n1", "ref-n1-1");
+    });
+    expect(box()).toBeNull();
+  });
+});

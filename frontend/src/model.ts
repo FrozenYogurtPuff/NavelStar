@@ -903,6 +903,36 @@ export function planNodesForChapter(work: Work, chapterId: string): PlanNode[] {
 }
 
 /**
+ * 章节抬头那一枚「这一章对应的故事线节点」（作者 11-14 批，单子 order-collab-layout-abcf · C）：从各节点**自己的**对应正文（`textRefs`）反查，
+ * 不加新数据。口径：
+ * - 一处对应正文的范围碰到这一章就算（`planNodesForChapter`）：整章、只到某个节拍、跨几章的一段（这一章在中间也算）都算；
+ * - 只认节点自己写的那几处——~~父节点没写、子节点写了也算父节点~~（大纲里 `derivedTextRefs` 那种「从子树并上来」的不算）：抬头上列的是「哪几个节点
+ *   明说了写在这一章」，父节点那一层由它的子节点代表；
+ * - 先后：按线的先后（故事线页上线的次序），同一条线里按大纲的先后（先父后子、同层按位置）。
+ */
+export function chapterPlanNodes(work: Work, chapterId: string): PlanNode[] {
+  const touching = new Set(planNodesForChapter(work, chapterId).map((node) => node.id));
+  if (touching.size === 0) return [];
+  const ordered: PlanNode[] = [];
+  const walk = (nodes: readonly PlanNode[]) => {
+    for (const node of nodes) {
+      if (touching.has(node.id)) ordered.push(node);
+      walk(childrenOf(work, node));
+    }
+  };
+  for (const line of [...work.lines].sort((a, b) => a.position - b.position)) walk(rootNodesOf(work, line.id));
+  return ordered;
+}
+
+/** 「主线 · 1 沈砚入巡夜司」——章节抬头那一枚上一个节点怎么写：线名 · 大纲编号 + 节点名（同 `planNodeNumberLabel` 再接名字）。 */
+export function chapterPlanNodeLabel(work: Work, nodeId: string): string {
+  const node = nodeById(work, nodeId);
+  if (node === undefined) return "";
+  const title = node.title.trim() === "" ? "未命名节点" : node.title;
+  return `${planNodeNumberLabel(work, nodeId)} ${title}`;
+}
+
+/**
  * 有一处对应正文的起点或终点**就落在这一拍上**的计划节点（作者 10-25 删节拍：问一句之前数它）。只认端点上写着这一拍（`from.beatId` /
  * `to.beatId`），不认「这一拍落在某段对应正文的中间」：删掉中间那一拍，那一段的两头还在，照样找得到；端点上那一拍删了，那一处就找不到起点 / 终点了。
  * 一个节点几处都指着它，算一个。

@@ -99,10 +99,10 @@ import { fieldDropMessage } from "./WorldSettingRail";
 import { nodeDropMessage } from "../outline/StoryLineSettings";
 import { HISTORY_WORD, STATUS_WORD } from "../statusWords";
 import { RECALLED_MOVED_NOTE } from "./LiveHead";
-import type { Volume } from "../types";
+import type { PlanNode, Volume } from "../types";
 // 标签那一排、输入框提示跟着页面走（作者 11-14 · B，`composerPlaceholder`）。
 import type { Surface } from "../types";
-import { chapterOrderAfterDrop, planNodesAnchoredAtBeat } from "../model";
+import { chapterOrderAfterDrop, chapterPlanNodeLabel, chapterPlanNodes, planNodesAnchoredAtBeat } from "../model";
 import { timeDeleteConfirmText, timeDeleteImpact } from "../timeDelete";
 import { invertedAfterMove } from "../timeMove";
 import { noteFolderTitle } from "../noteFolders";
@@ -2261,6 +2261,102 @@ function StructureTree({
       )}
     </LeftRail>
     </TreeRowContext.Provider>
+  );
+}
+
+/**
+ * 章节抬头、时间点那一格左边那一枚：这一章对应的故事线节点（作者 11-14 批，单子 order-collab-layout-abcf · C）。
+ *
+ * - 从各节点自己的对应正文反查（`chapterPlanNodes`，口径写在那里），不加新数据；一个都没对应就整枚不画。
+ * - 写第一个（线的颜色点 + 「主线 · 1 沈砚入巡夜司」+ ↗），不止一个时后面「等 N 个」（N 是一共几个），点开列全部。
+ * - 点哪一个都是跳到故事计划、选中那个节点（`session.revealCard`，同浮窗「在主界面打开」那一下）。只读：这里不改对应正文。
+ * - 样子照右边那颗时间点（同一套边框、底色、悬停金边），矮一号：它是旁注，时间点那颗才是要随手改的。
+ */
+function ChapterPlanNodes({ chapterId }: { chapterId: string }) {
+  const session = useSession();
+  const work = session.planWork;
+  const nodes = useMemo(() => chapterPlanNodes(work, chapterId), [work, chapterId]);
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (rootRef.current !== null && !rootRef.current.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+  // 换一章时收起（列的是上一章的）。
+  useEffect(() => setOpen(false), [chapterId]);
+  if (nodes.length === 0) return null;
+  const colorOf = (node: PlanNode) => work.lines.find((line) => line.id === node.lineId)?.color ?? "#b3a89c";
+  const go = (node: PlanNode) => {
+    setOpen(false);
+    session.revealCard({ kind: "planNode", id: node.id });
+  };
+  const first = nodes[0];
+  const firstLabel = chapterPlanNodeLabel(work, first.id);
+  return (
+    <div ref={rootRef} data-chapter-plan-nodes="" className="relative flex min-w-0 items-center gap-1">
+      <button
+        type="button"
+        data-chapter-plan-node={first.id}
+        title={`去故事计划看「${firstLabel}」`}
+        onClick={() => go(first)}
+        className="flex min-w-0 max-w-[280px] items-center gap-1.5 rounded-lg border border-[#ded4c9] bg-[#faf7f1] px-2.5 py-1.5 text-[12.5px] text-[#514840] transition hover:border-[#c69745]"
+      >
+        <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: colorOf(first) }} />
+        <span className="min-w-0 truncate">{firstLabel}</span>
+        <Glyph name="arrow" className="shrink-0 text-[#aa9a89]" />
+      </button>
+      {nodes.length > 1 && (
+        <button
+          type="button"
+          data-chapter-plan-more=""
+          aria-expanded={open}
+          aria-label={`这一章对应 ${nodes.length} 个故事线节点，列出全部`}
+          onClick={() => setOpen((value) => !value)}
+          className="shrink-0 rounded-lg px-1.5 py-1.5 text-[12.5px] text-[#897d72] transition hover:bg-[#f2ede5] hover:text-[#514840]"
+        >
+          等 {nodes.length} 个
+        </button>
+      )}
+      {open && (
+        <div
+          role="dialog"
+          aria-label="这一章对应的故事线节点"
+          className={`absolute right-0 top-full mt-1 ${LAYER.popup} w-[300px] rounded-xl border border-[#ddd2c5] bg-[#fffdf9] p-1.5 shadow-xl`}
+        >
+          <ul className="flex flex-col gap-[2px]">
+            {nodes.map((node) => {
+              const label = chapterPlanNodeLabel(work, node.id);
+              return (
+                <li key={node.id}>
+                  <button
+                    type="button"
+                    data-chapter-plan-node={node.id}
+                    title={`去故事计划看「${label}」`}
+                    onClick={() => go(node)}
+                    className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-[#514840] transition hover:bg-[#f2ede5]"
+                  >
+                    <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: colorOf(node) }} />
+                    <span className="min-w-0 flex-1 truncate">{label}</span>
+                    <Glyph name="arrow" className="shrink-0 text-[#aa9a89]" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -8057,10 +8153,15 @@ export function WriteSurface() {
                 </span>
                 {/*
                   ~~「本章历史」~~——作者 2026-09-30：「删除正文区右上角的本章历史，只保留「历史版本」按钮」。这一行只剩
-                  「自动保存」那个圆点和字；只看这一章、只拿回这一章并进了「历史版本」面板（正文按钮条 ▤ 打开，「本章」筛选）。
+                  「自动保存」那个圆点和字；只看这一章、只拿回这一章并进了~~「历史版本」面板（正文按钮条 ▤ 打开，「本章」筛选）~~历史页单项 · 这一章
+                  （作者 11-15：正文按钮条钟表那一颗「本章历史」进去）。
                 */}
               </div>
-              <CurrentStoryTimePicker time={time} derived={derived} />
+              {/* 时间点那一格左边：这一章对应的故事线节点（作者 11-14 批 · C，`ChapterPlanNodes`；一个都没对应就不画）。 */}
+              <div className="flex min-w-0 max-w-full items-center gap-2">
+                <ChapterPlanNodes chapterId={chapter.id} />
+                <CurrentStoryTimePicker time={time} derived={derived} />
+              </div>
             </div>
           </div>
           {/*
