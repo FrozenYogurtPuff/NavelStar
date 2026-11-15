@@ -184,25 +184,40 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     if (getAppearance().panesSwapped) setAppearance({ panesSwapped: false });
   }, []);
 
+  const storageKeyRef = useRef(storageKey);
+  storageKeyRef.current = storageKey;
+  /** 现在就写这本书的标签记录（`scheduleSave` 等的那 400ms 到了，或者等不到了：关页面、刷新、这一层卸掉）。 */
+  const saveNow = useCallback(() => {
+    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    try {
+      storage()?.setItem(storageKeyRef.current, JSON.stringify({ tabs: stateRef.current, sidebarCollapsed: sidebarRef.current } satisfies Stored));
+    } catch {
+      // 存不进去（隐私模式、满了）：这一次不记，下回开书照新书摆。
+    }
+  }, []);
   const scheduleSave = useCallback(() => {
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => {
-      saveTimer.current = null;
-      try {
-        storage()?.setItem(storageKey, JSON.stringify({ tabs: stateRef.current, sidebarCollapsed: sidebarRef.current } satisfies Stored));
-      } catch {
-        // 存不进去（隐私模式、满了）：这一次不记，下回开书照新书摆。
-      }
-    }, SAVE_DELAY);
-  }, [storageKey]);
+    saveTimer.current = window.setTimeout(saveNow, SAVE_DELAY);
+  }, [saveNow]);
   const sidebarRef = useRef(sidebarCollapsed);
   sidebarRef.current = sidebarCollapsed;
-  useEffect(
-    () => () => {
-      if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-    },
-    [],
-  );
+  /*
+    还有一笔没写就要走了：当场写掉。关页面、刷新（`pagehide` / `beforeunload`）——~~只靠那 400ms~~：切了标签马上刷新，重开时还是切之前那一个（e2e doc-typography
+    「回到正文页 → 刷新」，门槛 @789478b）；这一层卸掉（回书架、换一本书）——~~把那一笔扔掉~~。
+  */
+  useEffect(() => {
+    const flush = () => {
+      if (saveTimer.current !== null) saveNow();
+    };
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("beforeunload", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("beforeunload", flush);
+      flush();
+    };
+  }, [saveNow]);
 
   const navOfTab = useCallback((tab: Tab): NavPoint => navRef.current.get(tab.id) ?? navForPlace(sessionRef.current.captureNav({ scroll: false }), tab), []);
   const navOfTabRef = useRef(navOfTab);

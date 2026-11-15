@@ -105,6 +105,15 @@ describe("标签页接在工作台上", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("青绫纸");
   });
 
+  it("切完标签马上卸掉（回书架、换书；不等那 400ms）：记录是切过以后的那一份", () => {
+    const first = open();
+    clickChapter("青绫纸");
+    first.unmount();
+    open();
+    expect(groupTabs("left")).toEqual(["1 入司", "3 青绫纸"]);
+    expect(selected("left")).toBe("3 青绫纸");
+  });
+
   it("书里删掉的章：存着的那个标签读回来时跳过，别的照旧", async () => {
     const first = open();
     clickChapter("青绫纸");
