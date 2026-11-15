@@ -829,13 +829,27 @@ export function TakeBack({
   );
 }
 
+/** 历史 · 单项标签指着的那一样（`"kind:id"`，`tabs/TabsProvider.tsx` 照 `useHistoryRequest` 那一笔拼的）。 */
+function itemOfTarget(target: string): { kind: HistoryKindName; id: string } | null {
+  const at = target.indexOf(":");
+  if (at <= 0) return null;
+  return { kind: target.slice(0, at) as HistoryKindName, id: target.slice(at + 1) };
+}
+
 export function HistoryPage({
   onRestored,
   chapterText = () => null,
   onChapterRestored = () => {},
   liveLocked = false,
   mainStyle,
+  tabTarget,
 }: {
+  /**
+   * 这一页在哪个历史标签里（作者 11-15 批的标签页：「历史」全书那一份、「历史 · 名字」单项每项一份，`tabs/tabPlaces.ts`）：`null` 是全书那一份，`"kind:id"` 是
+   * 单项那一份——挂上时（记忆是空的：新开的、重开书摆回来的）照它摆全书 / 单项和选中的那一样；别处跳过来的那一笔（`useHistoryRequest`）只落在它开的那个标签里。
+   * 不在标签页里（单挂这一页的测试）是 `undefined`，照原来：一页一份、哪一笔都落。
+   */
+  tabTarget?: string | null;
   /** 中间那一块的行内样式（交换位置时 `order` 换到右边，`paneSwap.ts`；由 `HistoryWorkbench` 递进来）。 */
   mainStyle?: CSSProperties;
   /**
@@ -870,7 +884,8 @@ export function HistoryPage({
     搜的词、选中的那一份 / 那一条删除、比对清单的筛选、单项选中的那一样、单项里搜的词、收起的组、点开的那几格。
   */
   /** 「全书 | 单项」（作者 11-15「最好这页面里面能选全书的，也能选单项的」）。 */
-  const [mode, setMode] = useRemembered<"book" | "item">("history:mode", "book");
+  const tabItem = tabTarget === undefined || tabTarget === null ? null : itemOfTarget(tabTarget);
+  const [mode, setMode] = useRemembered<"book" | "item">("history:mode", tabItem !== null ? "item" : "book");
   /** 筛选（单 31 第一步：全部 / 手动保存 / 删除；~~另有「本章」~~——作者 11-15：看一章去单项里点那一章）。「删除」那一档存档一份不列。 */
   const [filter, setFilter] = useRemembered<PanelFilter>("history:filter", "all");
   /** 时间线上的删除条目（`GET /history/timeline?show=deleted`，`timeline.ts`）；没读回来是 `null`。 */
@@ -890,7 +905,7 @@ export function HistoryPage({
     `ItemTimeline`）；详情里每一条改动后面那颗「此项历史 ›」切到单项、选中那一样。
   */
   /** 单项那一半选中的那一样；`null` = 还没选过。 */
-  const [item, setItem] = useRemembered<{ kind: HistoryKindName; id: string } | null>("history:item", null);
+  const [item, setItem] = useRemembered<{ kind: HistoryKindName; id: string } | null>("history:item", tabItem);
   const [itemQuery, setItemQuery] = useRemembered("history:item-query", "");
   /** 单项列表栏收着的那几组（缺省只摊开正文，同截图 08）。 */
   const [itemCollapsed, setItemCollapsed] = useRemembered<readonly string[]>("history:item-collapsed", ["plan", "timeline", "cards", "materials", "others"]);
@@ -925,6 +940,9 @@ export function HistoryPage({
   const request = useHistoryRequest();
   useEffect(() => {
     if (request === null || peek("history:request") === request.at) return;
+    // 标签页里：只落在这一笔开的那个标签（单项那一样 / 全书那一份）。~~挂上的历史页都落一次~~：图标栏点「历史」新开的全书那一份挂上时会落到上一笔
+    // 「本章历史」上，变成单项（e2e history-settings-pages 那个例子里看到过）。
+    if (tabTarget !== undefined && (request.mode === "item" ? tabTarget !== `${request.kind}:${request.id}` : tabTarget !== null)) return;
     remember("history:request", request.at);
     if (request.mode === "item") {
       setMode("item");
@@ -937,7 +955,7 @@ export function HistoryPage({
       setSelectedId(request.versionId);
       revealSelected.current = true;
     }
-  }, [request, peek, remember, setMode, setItem, setPickedDeletion, setSelectedId]);
+  }, [request, peek, remember, setMode, setItem, setPickedDeletion, setSelectedId, tabTarget]);
 
   const confirmRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);

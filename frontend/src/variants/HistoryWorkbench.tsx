@@ -15,7 +15,10 @@ import { UnifiedSidebar } from "./UnifiedSidebar";
 export function HistoryWorkbench({
   onRestored,
   onChapterRestored,
+  tabTarget,
 }: {
+  /** 在哪个历史标签里（`HistoryPage` 的 `tabTarget`）。 */
+  tabTarget?: string | null;
   onRestored: (restored: HistoryRestoreResponse, message: string) => void;
   onChapterRestored: (message: string) => void;
 }) {
@@ -34,6 +37,7 @@ export function HistoryWorkbench({
         chapterText={chapterText}
         onChapterRestored={onChapterRestored}
         liveLocked={session.liveLocked}
+        tabTarget={tabTarget}
       />
       <UnifiedSidebar sections={[]} pane={<CollabPaneSlot />} />
     </div>

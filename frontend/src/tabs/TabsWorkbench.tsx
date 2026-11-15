@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { useGroupWidth } from "../appearance";
 import { useViewportSize } from "../fabDrag";
 import { LAYER } from "../layers";
@@ -7,7 +7,7 @@ import { SessionNavOverride, useSession, type Session } from "../session";
 import { Chevron, Glyph } from "../ui";
 import { ListColumn, ListColumnOff } from "../variants/LeftRail";
 import { ResizeHandle, TabSwapButton, type GroupWidth } from "../variants/ResizeHandle";
-import { InTabsContext, TabFocusedContext, TabSideContext } from "./inTabs";
+import { InTabsContext, TabFocusedContext, TabFocusHandoffContext, TabSideContext } from "./inTabs";
 import { activeTab, fixedGroup, type GroupSide, type Tab } from "./tabModel";
 import { TAB_GLYPH, tabFullTitle, tabTitle } from "./tabPlaces";
 import { useTabs } from "./TabsProvider";
@@ -95,7 +95,11 @@ function TabGroupView({ side, style, renderPage }: { side: GroupSide; style: CSS
       className="relative flex min-h-0 min-w-0 flex-col bg-[#fffdf9]"
     >
       <TabBar side={side} />
-      <div className="relative flex min-h-0 min-w-0 flex-1">
+      {/*
+        竖着排（`flex-col`）：各页最外那一层宽度是横向拉满（交叉轴），不按里面内容的最小宽度撑——~~横着排~~时各页那一层是主轴上的一项，没写 `min-w-0` 的
+        （正文那一页）缩不到比内容窄，协作那一格拉到 70% 时正文那一列卡在 392 宽、糊不上（e2e squeeze-notice，F1 @940c88e）。原来各页也是挂在竖排的那一层里。
+      */}
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         {tab === null ? <EmptyGroup side={side} /> : <TabBody tab={tab} side={side} focused={focused} renderPage={renderPage} />}
       </div>
     </div>
@@ -110,6 +114,8 @@ const TabBody = memo(function TabBodyView({ tab, side, focused, renderPage }: { 
   const api = useTabs();
   // 协作不带导航（跟着会话那一份走）；刚操作的那一组用会话那一份；另一组换成它那个标签的快照。
   const nav = tab.kind === "collab" || focused ? null : api.navOf(tab);
+  const focusHandoff = api.focusHandoff;
+  const takesFocus = useCallback(() => focusHandoff(tab.id), [focusHandoff, tab.id]);
   const page = (
     <PageMemoryProvider key={tab.id} memory={api.memoryOf(tab.id)}>
       {renderPage(tab)}
@@ -119,7 +125,9 @@ const TabBody = memo(function TabBodyView({ tab, side, focused, renderPage }: { 
     <SessionNavOverride nav={nav} patch={nav === null ? undefined : OTHER_GROUP_PATCH}>
       <TabFocusedContext.Provider value={focused}>
         <TabSideContext.Provider value={side}>
-          {api.listOwner === side && !api.sidebarCollapsed ? page : <ListColumnOff>{page}</ListColumnOff>}
+          <TabFocusHandoffContext.Provider value={takesFocus}>
+            {api.listOwner === side && !api.sidebarCollapsed ? page : <ListColumnOff>{page}</ListColumnOff>}
+          </TabFocusHandoffContext.Provider>
         </TabSideContext.Provider>
       </TabFocusedContext.Provider>
     </SessionNavOverride>
@@ -389,9 +397,14 @@ function MinimizedStrip({ side, style }: { side: GroupSide; style: CSSProperties
 function GroupDivider({ group }: { group: GroupWidth }) {
   const api = useTabs();
   return (
-    // 分界那一根线画在这里（1px，不算进哪一组）：定宽那一组照旧是存的那么宽（协作那一页一像素不少）。
-    <div data-group-divider="" className="relative w-px shrink-0 bg-[#e4ddd5]">
-      <div className="absolute inset-y-0 -left-1 z-20 w-[9px]">
+    /*
+      分界那一根线**不占宽**（`w-0`），画成一根 1px 的线压在定宽那一组靠里的那一边上：页面那一组和原来正文那一列一样宽（窗口 − 图标栏 − 列表栏 − 协作那一格），
+      协作那一格还是存的那个宽、线压在它边上，同原来协作栏自己那一道左边线。~~线占 1px、不算进哪一组~~：页面那一组因此窄了 1px，量宽度的 e2e 全差 1
+      （story-split，F1 @940c88e）。
+    */
+    <div data-group-divider="" className="relative z-20 w-0 shrink-0">
+      <div aria-hidden="true" className={`pointer-events-none absolute inset-y-0 w-px bg-[#e4ddd5] ${group.side === "right" ? "left-0" : "-left-px"}`} />
+      <div className="absolute inset-y-0 -left-1 w-[9px]">
         <ResizeHandle side="right" fill group={group} />
       </div>
       <TabSwapButton

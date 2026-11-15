@@ -5,7 +5,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { withIndent, withoutEachLine } from "./lib/browserFallbacks";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
-import { railItem } from "./lib/nav";
+import { openChapterInTree, railItem } from "./lib/nav";
 
 /**
  * 在 diff 上直接改提议、逐处撤销（作者 10-15 第 4 条）：「diff 界面可以直接修改，当前提议卡片除了保留原本 ai 提议的原始内容备份外，用户可以直接在上面
@@ -95,7 +95,8 @@ async function shownAfter(root: Locator): Promise<string> {
 async function enterLive(page: Page, count: number) {
   await page.goto("/");
   await railItem(page, "正文").click();
-  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  // 重开以后标签页摆回的就是第 3 章：已经在这一章就不点（点当前章那一行是收起节拍，`openChapterInTree`）。
+  await openChapterInTree(page, "青绫纸");
   // 重开页面以后可能回到了原来开着的那一条（单 32）：等开页那一下落定，眼前不是目录就先点「历史」再点那一行（`lib/openThread.ts`）。
   await enterFromDirectory(page, sidebar(page), sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first());
   const panel = page.getByRole("region", { name: "提议列表" });

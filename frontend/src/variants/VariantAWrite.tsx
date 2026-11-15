@@ -1,5 +1,5 @@
 import { usePageMemoryPeek, usePageMemoryWrite, useRemembered, useRestorePageScroll } from "../pageMemory";
-import { useTabFocused } from "../tabs/inTabs";
+import { useFocusHandoff, useTabFocused } from "../tabs/inTabs";
 import { requestItemHistory } from "../history/itemHistoryRequest";
 import { deleteWithUndo, deleteWithUndoAsync } from "../history/deleteUndo";
 import {
@@ -7325,10 +7325,13 @@ export function WriteSurface() {
   const writeMemory = usePageMemoryWrite();
   const peekMemory = usePageMemoryPeek();
   const tabFocused = useTabFocused();
-  const [caretToRestore] = useState(() => {
+  const focusHandoff = useFocusHandoff();
+  const [caretToRestore] = useState<{ from: number; to: number; focus?: boolean } | null>(() => {
     if (!tabFocused) return null;
     const held = peekMemory("write:caret") as { chapterId: string; from: number; to: number } | undefined;
-    return held !== undefined && held.chapterId === chapter?.id ? { from: held.from, to: held.to } : null;
+    if (held !== undefined && held.chapterId === chapter?.id) return { from: held.from, to: held.to };
+    // 换章那一刻焦点在上一个标签的正文里（不经焦点换的那一下）：焦点跟过来，光标放在开头（~~同一个编辑器换了字，焦点本来就在~~：标签页里换章是另一页）。
+    return focusHandoff() ? { from: 0, to: 0, focus: true } : null;
   });
   /**
    * 正文那一列和右边协作栏换没换位置（`paneSwap.ts`）：换了正文那一列在右边、`rightWidth` 宽。只订阅这一位，不订阅整份设置：

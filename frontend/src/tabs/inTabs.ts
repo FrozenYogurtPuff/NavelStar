@@ -19,4 +19,11 @@ export const useTabFocused = (): boolean => useContext(TabFocusedContext);
  * 要往左长、抬头那几行要折——原来认的是「换过位置」（`panesSwapped`，那时正文排到右边那一格），现在认「在右组」。
  */
 export const TabSideContext = createContext<"left" | "right" | null>(null);
+
+/**
+ * 这一页挂上时要不要把焦点接过来（`TabBody` 给）：会话换到另一处、开 / 切到这个标签那一刻，焦点在上一个标签的正文、输入框里——不经焦点换的那一下（快捷键、
+ * 落定那一下换走了这一章），作者手还在键盘上，焦点得跟过来（e2e editor-ime-outside「拼字中途换了章」）。**只读不改**（渲染时问，StrictMode 会问两遍）。
+ */
+export const TabFocusHandoffContext = createContext<() => boolean>(() => false);
+export const useFocusHandoff = (): (() => boolean) => useContext(TabFocusHandoffContext);
 export const useTabSide = (): "left" | "right" | null => useContext(TabSideContext);

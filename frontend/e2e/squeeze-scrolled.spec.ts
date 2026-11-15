@@ -165,7 +165,7 @@ async function expectBlurredWithNoticeInView(page: Page, cell: Locator, label: s
   expect(await notice(page).evaluate((el) => getComputedStyle(el).pointerEvents)).toBe("none");
 }
 
-test("世界观换过位置：右边那一格滚下去超过一屏再挤窄 → 看得见的那一截糊着、牌子在它正中；糊着时再滚牌子不动；拖宽回来清楚、滚动位置照旧", async ({ page, world }) => {
+test("世界观在右组（~~换过位置~~）：那一页滚下去超过一屏再挤窄 → 看得见的那一截糊着、牌子在它正中；糊着时再滚牌子不动；拖宽回来清楚、滚动位置照旧", async ({ page, world }) => {
   /*
     「沈砚」那张卡的描述写长一截（真写进这份临时包，同作者打进去的一样）：世界观主体不再为浮着的输入框垫那一截（作者 11-14（单子 order-collab-layout-abcf · A）），原来那张卡
     在 340 宽时差 35px 滚不过一屏，下面「滚过一整格高」那个前提立不住。~~窗口调矮~~：换过位置时右边那一格的高跟着窗口反着变，调矮更滚不动。
@@ -192,18 +192,18 @@ test("世界观换过位置：右边那一格滚下去超过一屏再挤窄 → 
   }
   await page.goto("/");
   await page.getByRole("button", { name: "设定卡", exact: true }).click();
-  // 换位置：交换按钮在分隔线正中，鼠标悬上去才出来。
-  const b = (await line(page).boundingBox())!;
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 4);
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 4 });
-  await page.locator("[data-pane-swap]").click();
+  // 互换（作者 11-15 批的标签页：两组整组对换；~~交换按钮在分隔线正中，鼠标悬上去才出来~~ 常驻在分隔线顶上）：设定卡那一页到右组，协作到左组。
+  await page.locator("[data-tab-swap]").click();
   await page.mouse.move(4, 4);
   // 「沈砚」那张卡挂着两条关系，窄了够长。
   await page.getByRole("button", { name: "沈砚", exact: true }).click();
   await expect(title(page)).toHaveValue("沈砚");
 
-  // 右边那一格：换过位置后是它在滚（`scroll: "cell"`）。
-  const cell = page.locator('[data-swap-cell="center"]').filter({ has: page.locator('[data-pane-fit="世界观"]') });
+  /*
+    右组那一页里滚的那一层：总览那一层（`world-list-scroll`），同左组。~~换过位置后是右边那一格在滚（`scroll: "cell"`）~~：标签页里各页不再换排法。
+    协作在左组、线是它的右边：往右拖，右组这一页变窄（`dragCellTo` 的方向不变）。
+  */
+  const cell = page.locator('[data-tab-group="right"] [data-testid="world-list-scroll"]');
   await dragCellTo(page, cell, 340);
   await expect(page.locator("[data-squeezed]")).toHaveCount(0);
   const wide = (await cell.boundingBox())!.width;
@@ -216,7 +216,7 @@ test("世界观换过位置：右边那一格滚下去超过一屏再挤窄 → 
   expect(before.top, `那一格不够长，滚不过一屏：${JSON.stringify(before)}`).toBeGreaterThan(before.height);
 
   await record(page);
-  await dragCellTo(page, cell, 200); // 拖到底：右边那一格最窄 260，窄过 300 糊上
+  await dragCellTo(page, cell, 200); // 拖到 200：窄过 300 糊上（~~拖到底：右边那一格最窄 260~~：页面那一组挤得到 124）
   await expect(page.locator("[data-squeezed]")).toHaveCount(1);
   await sameFrame(page, "veil+", "notice+");
   // 挤窄那一下不动滚动位置（卡在 260 宽下更长，没被夹）。

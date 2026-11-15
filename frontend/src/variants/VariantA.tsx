@@ -2168,7 +2168,7 @@ function Workbench() {
       case "material":
         return <WorldWorkbench />;
       case "history":
-        return <HistoryWorkbench onRestored={replaced.afterRestore} onChapterRestored={replaced.afterChapterTakenBack} />;
+        return <HistoryWorkbench tabTarget={tab.target} onRestored={replaced.afterRestore} onChapterRestored={replaced.afterChapterTakenBack} />;
       case "settings":
         return <SettingsWorkbench />;
       case "collab":

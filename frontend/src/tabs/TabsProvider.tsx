@@ -75,6 +75,8 @@ export type TabsApi = {
   memoryOf: (id: string) => PageMemory;
   /** 列表栏跟哪一组（单子第 4 节）：刚操作的那一组的当前标签；它是协作就换另一组；另一组最小化了 / 没有页就空着。 */
   listOwner: GroupSide | null;
+  /** 这个标签挂上时要不要把焦点接过来（只读，见 `inTabs.ts` 的 `TabFocusHandoffContext`）。 */
+  focusHandoff: (id: string) => boolean;
 };
 
 const TabsContext = createContext<TabsApi | null>(null);
@@ -96,7 +98,12 @@ const PER_ITEM_KEYS = new Set(["write:caret", "write:overview"]);
 /** 一个动作的那几格（章树上刚建的那一章、它的改名框）：接过去以后原来那个标签里清掉，不然切回去又冒出来（`inheritMemory`）。 */
 const MOVED_KEYS = new Set(["write:renaming", "write:chapter-draft", "write:just-created"]);
 
-type Stored = { tabs: TabsState; nav: Record<string, NavPoint>; sidebarCollapsed: boolean };
+/*
+  存下来的只有标签本身（哪几个、指着什么、先后、各组当前、左右、哪一组最小化）和侧栏收没收——单子第 1 节「重新打开这本书」列的就是这几样。
+  ~~每个标签那一份导航快照也存~~：快照里有选中的节拍（`beatId`）、本轮改用的时点这类只该活在这一回里的东西，重开时摆回去就是一开书就进了「正在调整节拍」
+  （e2e history-take-back / inline-edit-proposal 刷新后点不动章树，F1 @940c88e）。重开时每个标签照它指着的那一处现摆（`navForPlace`），快照只在这一回里切标签用。
+*/
+type Stored = { tabs: TabsState; sidebarCollapsed: boolean };
 
 function storage(): Storage | null {
   try {
@@ -113,12 +120,7 @@ function load(key: string, exists: (place: TabPlace) => boolean): Stored | null 
     const value = JSON.parse(raw) as Partial<Stored>;
     const tabs = parseTabs(value.tabs, exists);
     if (tabs === null) return null;
-    const nav: Record<string, NavPoint> = {};
-    const kept = new Set([...tabs.left.tabs, ...tabs.right.tabs].map((tab) => tab.id));
-    for (const [id, point] of Object.entries(value.nav ?? {})) {
-      if (kept.has(id) && typeof point === "object" && point !== null && typeof (point as NavPoint).page === "string") nav[id] = { ...(point as NavPoint), manuscript: null };
-    }
-    return { tabs, nav, sidebarCollapsed: value.sidebarCollapsed === true };
+    return { tabs, sidebarCollapsed: value.sidebarCollapsed === true };
   } catch {
     return null;
   }
@@ -149,12 +151,13 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     // 世界观开书时左组是那一页（e2e `tabs-default.spec.ts` 守产品那条路）。原来「协作栏换到中间」（`panesSwapped`）的那一份照它摆成两组对换，那个开关从此不用了。
     const first = placeOfNav(session, null);
     const fresh = defaultTabs(first.kind === "history" || first.kind === "settings" ? session.chapterId : first);
-    return { tabs: getAppearance().panesSwapped ? swapGroups(fresh) : fresh, nav: {}, sidebarCollapsed: false };
+    return { tabs: getAppearance().panesSwapped ? swapGroups(fresh) : fresh, sidebarCollapsed: false };
   });
   const [state, setState] = useState<TabsState>(initial.tabs);
   const stateRef = useRef(state);
   const [sidebarCollapsed, setSidebarCollapsedState] = useState(initial.sidebarCollapsed);
-  const navRef = useRef(new Map<string, NavPoint>(Object.entries(initial.nav)));
+  /** 每个标签那一份导航快照（只在这一回里；不存盘，见 `Stored` 头上）。 */
+  const navRef = useRef(new Map<string, NavPoint>());
   const memoryRef = useRef(new Map<string, PageMemory>());
   /** 上一拍会话那一份导航认成的地方（`placeKey`）：变了才算「去了别处」。 */
   const lastPlaceRef = useRef<string | null>(null);
@@ -163,6 +166,11 @@ export function TabsProvider({ children }: { children: ReactNode }) {
    * 「会话 → 标签」看到的还是摆之前那一份，不等的话会当成「去了别处」把刚开的标签又切回去。最多等几拍（摆不到就算了）。
    */
   const expectRef = useRef<{ key: string; left: number } | null>(null);
+  /**
+   * 焦点交给哪个标签（`focusHandoff`）：会话换到另一处、开 / 切到别的标签那一刻焦点在上一个标签的正文 / 输入框里，就记下要接的那个标签。下一次「会话 → 标签」
+   * 那一拍（那个标签已经挂上、问过了）标上 `seen`，再下一拍清掉——之后切走切回来不再抢。
+   */
+  const focusHandoffRef = useRef<{ id: string; seen: boolean } | null>(null);
   const applyTab = useCallback((tab: Tab) => {
     const key = placeKey(tab);
     lastPlaceRef.current = key;
@@ -180,12 +188,8 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
       saveTimer.current = null;
-      const tabs = stateRef.current;
-      const ids = new Set([...tabs.left.tabs, ...tabs.right.tabs].map((tab) => tab.id));
-      const nav: Record<string, NavPoint> = {};
-      for (const [id, point] of navRef.current) if (ids.has(id)) nav[id] = { ...point, manuscript: null };
       try {
-        storage()?.setItem(storageKey, JSON.stringify({ tabs, nav, sidebarCollapsed: sidebarRef.current } satisfies Stored));
+        storage()?.setItem(storageKey, JSON.stringify({ tabs: stateRef.current, sidebarCollapsed: sidebarRef.current } satisfies Stored));
       } catch {
         // 存不进去（隐私模式、满了）：这一次不记，下回开书照新书摆。
       }
@@ -202,16 +206,10 @@ export function TabsProvider({ children }: { children: ReactNode }) {
 
   const navOfTab = useCallback((tab: Tab): NavPoint => navRef.current.get(tab.id) ?? navForPlace(sessionRef.current.captureNav({ scroll: false }), tab), []);
   const navOfTabRef = useRef(navOfTab);
-  /** 存一份快照；和上一份一字不差就不排存盘（每打一个字都会对一次）。 */
-  const keepNav = useCallback(
-    (id: string, point: NavPoint) => {
-      const held = navRef.current.get(id);
-      if (held !== undefined && JSON.stringify(held) === JSON.stringify(point)) return;
-      navRef.current.set(id, point);
-      scheduleSave();
-    },
-    [scheduleSave],
-  );
+  /** 记一份快照（只在内存里，每打一个字都会记一次：一个小对象，不比、不存盘）。 */
+  const keepNav = useCallback((id: string, point: NavPoint) => {
+    navRef.current.set(id, point);
+  }, []);
 
   /**
    * 换一份标签状态。刚操作的那一组的当前标签换了（切标签、换组、关掉了当前那个），把它的快照摆回会话；它是协作就不动会话。
@@ -280,6 +278,11 @@ export function TabsProvider({ children }: { children: ReactNode }) {
 
   // 会话那一份导航 → 标签（每一拍都对一次：只比几格字，快照是一个小对象）。
   useEffect(() => {
+    const handoff = focusHandoffRef.current;
+    if (handoff !== null) {
+      if (handoff.seen) focusHandoffRef.current = null;
+      else handoff.seen = true;
+    }
     const now = stateRef.current;
     const current = focusedTab(now);
     const place = placeOfNav(session, current);
@@ -303,19 +306,38 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     // 当前那个标签指的东西书里没了（刚删掉，见上面那个 effect 为什么留着它）：会话换到同一种的别处就改指过去，换到别种 / 那一处另有标签就关掉它。
     const gone = current !== null && current.kind !== "collab" && current.target !== null && !placeExists(work, current);
     let next: TabsState;
-    if (current !== null && current.kind === place.kind && (current.target === null || gone) && findPlace(now, place) === null) next = retargetTab(now, current.id, place);
-    else {
-      next = openPlace(now, place, openSideFor(now, place));
-      if (gone) {
-        const at = findTab(next, current.id);
-        if (at !== null) next = closeTab(next, at.side, current.id);
-        dropGone(next);
-      }
+    if (current !== null && current.kind === place.kind && gone) {
+      /*
+        眼前这一页指的东西没了、会话换到同一种的另一处：**这一页留着、改指过去**；那一处要是另有一个标签开着，关掉那一个（不是关眼前这一个）。这一页里刚做的
+        那一下还挂着——拆出来的那一章里按「撤销」合回去，「已撤销拆分」那一句就在这一页上（e2e author-split-merge）；~~切到那一处原来那个标签、关掉这一个~~：
+        那一个标签里的页还停在拆分之前，回执是旧的那一句。
+      */
+      const other = findPlace(now, place);
+      next = other === null ? now : closeTab(now, other.side, other.tab.id);
+      next = retargetTab(next, current.id, place);
+      dropGone(next);
+    } else if (current !== null && current.kind === place.kind && current.target === null && findPlace(now, place) === null) next = retargetTab(now, current.id, place);
+    else next = openPlace(now, place, openSideFor(now, place));
+    if (gone && current !== null && current.kind !== place.kind) {
+      // 换到了别种页（删掉以后落到别处）：没了的那个标签关掉。
+      const at = findTab(next, current.id);
+      if (at !== null) next = closeTab(next, at.side, current.id);
+      dropGone(next);
     }
     stateRef.current = next;
     setState(next);
     const landed = focusedTab(next);
     if (landed !== null && landed.kind !== "collab") keepNav(landed.id, session.captureNav({ scroll: false }));
+    // 换到另一个标签那一刻焦点在上一页的正文 / 输入框里（这一页还挂着）：那个标签挂上时把焦点接过去。
+    const typing = document.activeElement;
+    if (
+      landed !== null &&
+      landed.id !== current?.id &&
+      typing instanceof HTMLElement &&
+      (typing.isContentEditable || typing.tagName === "TEXTAREA" || typing.tagName === "INPUT") &&
+      typing.closest(`[data-tab-group="${now.focus}"]`) !== null
+    )
+      focusHandoffRef.current = { id: landed.id, seen: false };
     if (current !== null && landed !== null && landed.id !== current.id && landed.kind === current.kind) inheritMemory(current.id, landed.id);
     scheduleSave();
   });
@@ -347,6 +369,9 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     (fromId: string, toId: string) => {
       const from = memoryRef.current.get(fromId);
       if (from === undefined) return;
+      // 只接给新开的那个（还没有记忆的）：~~已经开着的也接~~——切回一个开着的标签，它那一页是它自己的样子（版本轴折着哪几组、单编开没开……），拿别的
+      // 标签那一份盖掉就是丢了它的样子（e2e locks-ui「卡 → 版本」：从 k3 点回 k1，k1 的版本轴被 k3 那一份折上了）。
+      if (memoryRef.current.has(toId)) return;
       const to = memoryOf(toId);
       for (const [key, value] of from.values) if (!PER_ITEM_KEYS.has(key)) to.values.set(key, value);
       for (const key of MOVED_KEYS) from.values.delete(key);
@@ -395,6 +420,7 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       navOf: navOfTab,
       memoryOf,
       listOwner: listOwnerOf(state),
+      focusHandoff: (id: string) => focusHandoffRef.current?.id === id,
     }),
     [state, sidebarCollapsed, setSidebarCollapsed, commit, dropGone, navOfTab, memoryOf],
   );

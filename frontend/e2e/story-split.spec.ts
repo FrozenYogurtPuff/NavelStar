@@ -529,13 +529,17 @@ test.describe("上下排：大纲那棵树不伸出 <main>、不压在详情抬�
     await mkdir(SPILL_SHOTS, { recursive: true });
   });
 
-  test("没拖过（按内容画、最多 60%）：换过位置、这一块 556 宽、1516 × 700", async ({ page }) => {
-    // 换过位置：协作栏在中间那一格底下，不横压这一块，详情的抬头露得出来。没换位置时，协作栏高到能把树撑出 60% 的那一档，也就高到把 60% 下面
-    // 的详情抬头整个盖住（1516 × 700：抬头 482，协作栏上沿 451.5），抬头那一点打到的是协作栏，问不出大纲压没压它。
+  test("没拖过（按内容画、最多 60%）：故事线在右组（~~换过位置~~）、这一块 556 宽、1516 × 700", async ({ page }) => {
+    /*
+      ~~换过位置：协作栏在中间那一格底下，不横压这一块……没换位置时协作栏高到把 60% 下面的详情抬头整个盖住~~——作者 11-15 批的标签页：协作是另一组里的一个
+      标签，不压这一页；这一条照旧在右组量（互换一次），这一块 556 宽 = 协作那一格让出剩下的（`W − CHROME − 556`）。
+    */
     await page.setViewportSize({ width: W, height: 700 });
     await page.goto(world.baseURL);
-    await setStored(page, { panesSwapped: true, rightWidthSwapped: 556 });
+    await setStored(page, { rightWidth: W - CHROME - 556 });
     await go(page, "故事线");
+    await page.locator("[data-tab-swap]").click();
+    await expect(page.locator('[data-tab-group="right"] [data-pane-fit="故事线"]')).toBeVisible();
     const now = await sizes(page);
     expect(Math.round(now.pane.width)).toBe(556);
     expect(now.details.y, "该上下排").toBeGreaterThanOrEqual(bottom(now.outline) - 1);
@@ -622,37 +626,41 @@ test.describe("左右排对照", () => {
   });
 });
 
-test("换过位置（故事线在右边那一格）：左右排拖一次照样生效，存的是同一个数——换回来详情就是那个宽", async ({ page }) => {
-  // 这一条照旧 1440（不用 `W`）：换过去没拖过时右边那一格是窗口一半，和图标栏、左栏多宽无关。
+test("故事线在右组（~~换过位置，右边那一格~~）：左右排拖一次照样生效，存的是同一个数——换回左组详情就是那个宽", async ({ page }) => {
+  /*
+    这一条照旧 1440（不用 `W`）。~~换过去没拖过时右边那一格是窗口一半（720）~~：作者 11-15 批的标签页里互换是两组整组对换，协作那一格定宽（缺省 400），
+    故事线那一页在右组占剩下的 1440 − 308 − 400 = 732。
+  */
+  const page732 = 1440 - CHROME - 400;
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
-  await setStored(page, { panesSwapped: true });
   await go(page, "故事线");
+  await page.locator("[data-tab-swap]").click();
+  await expect(page.locator('[data-tab-group="right"] [data-pane-fit="故事线"]')).toBeVisible();
   const before = await sizes(page);
-  // 换过去、没拖过：右边那一格是窗口一半，720，左右排。
-  expect(Math.round(before.pane.width)).toBe(720);
+  expect(Math.round(before.pane.width)).toBe(page732);
   expect(Math.round(right(before.pane))).toBe(1440);
   expect(before.detailsWidth).toBe(DETAILS_DEFAULT);
 
-  // 720 宽时详情最宽 720 − 352 = 368：往左拖不了多少，往右拖 20 → 328。
+  // 732 宽时详情最宽 732 − 352 = 380：往右拖 20 → 328。
   await drag(page, widthLine(page), 20, 0);
   const after = await sizes(page);
   expect(after.detailsWidth).toBe(DETAILS_DEFAULT - 20);
-  expect(after.outlineWidth + after.detailsWidth).toBe(720);
+  expect(after.outlineWidth + after.detailsWidth).toBe(page732);
   expect((await stored(page)).storyDetailsWidth).toBe(DETAILS_DEFAULT - 20);
   // 往左拖到底：停在大纲 352。
   await drag(page, widthLine(page), -200, 0);
   expect((await sizes(page)).outlineWidth).toBe(OUTLINE_MIN);
-  expect((await stored(page)).storyDetailsWidth).toBe(720 - OUTLINE_MIN);
+  expect((await stored(page)).storyDetailsWidth).toBe(page732 - OUTLINE_MIN);
   await drag(page, widthLine(page), 40, 0);
-  expect((await sizes(page)).detailsWidth).toBe(720 - OUTLINE_MIN - 40);
+  expect((await sizes(page)).detailsWidth).toBe(page732 - OUTLINE_MIN - 40);
   await page.mouse.move(5, 300);
   await page.screenshot({ path: resolve(SHOTS, "5-swapped-328.png"), animations: "disabled" });
 
-  // 换回来：详情还是 328。
-  await setStored(page, { panesSwapped: false });
-  await go(page, "故事线");
-  expect((await sizes(page)).detailsWidth).toBe(720 - OUTLINE_MIN - 40);
+  // 换回左组：详情还是那个宽（存的是同一个数）。
+  await page.locator("[data-tab-swap]").click();
+  await expect(page.locator('[data-tab-group="left"] [data-pane-fit="故事线"]')).toBeVisible();
+  expect((await sizes(page)).detailsWidth).toBe(page732 - OUTLINE_MIN - 40);
 });
 
 test("双击复原缺省；方向键能挪（Shift 大步）——竖线、横线各一遍", async ({ page }) => {

@@ -107,3 +107,15 @@ export async function leaveHistory(page: Page): Promise<void> {
   await railItem(page, "正文").click();
   await expect(historyPage(page)).toHaveCount(0);
 }
+
+/**
+ * 在章树里打开某一章（先在正文那一页）。作者 11-15 批的标签页起刷新会照这本书的标签记录摆回上次那一章（~~刷新以后总在第一章~~）：已经在这一章就不点——
+ * 点当前那一章那一行是收起 / 展开它的节拍（作者 09-14），点下去节拍就收了。
+ */
+export async function openChapterInTree(page: Page, title: string): Promise<void> {
+  const heading = page.getByRole("heading", { level: 1 }).first();
+  await expect(heading).toBeVisible();
+  if (((await heading.textContent()) ?? "").trim() === title) return;
+  await page.getByRole("complementary").first().getByText(title, { exact: true }).click();
+  await expect(heading).toHaveText(title);
+}

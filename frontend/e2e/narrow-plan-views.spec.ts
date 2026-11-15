@@ -44,9 +44,9 @@ const SHOTS = resolve(HERE, "../../.tmp/narrow-plan-views");
 const WIDTH = 1440;
 /**
  * ~~换过去、还没拖过时右边那一格多宽：窗口一半（720）~~。作者 11-15 批的标签页（单子 order-tabs）：协作那一格定宽，页面那一组占剩下的——1440 时
- * 剩下 1440 − 68（图标栏）− 240（列表栏）− 1（两组中间那条线）= `PAGE_SPACE`，协作默认 400，页面那一组 731。在左组、在右组同一个数。
+ * 剩下 1440 − 68（图标栏）− 240（列表栏）= `PAGE_SPACE`（两组中间那条线不占宽），协作默认 400，页面那一组 732。在左组、在右组同一个数。
  */
-const PAGE_SPACE = WIDTH - 68 - 240 - 1;
+const PAGE_SPACE = WIDTH - 68 - 240;
 const PAGE_DEFAULT = PAGE_SPACE - 400;
 
 /**
@@ -248,13 +248,13 @@ const collabOnLeft = async (page: Page) => (await page.locator('[data-tab-group=
 
 /**
  * 摆成「这一块所在的那一组是 `width` 宽」：~~换过去是右边那一格（`rightWidthSwapped`）、没换是中间那一格~~——标签页里协作那一格定宽、页面那一组占剩下的，
- * 两边同一个算法：协作那一格 = 窗口 − 68 − 240 − 1 − `width`。在右组（窗口 1440）：互换一次，标签记录记着，之后刷新还在右组；在左组（窗口 1508：
+ * 两边同一个算法：协作那一格 = 窗口 − 68 − 240 − `width`。在右组（窗口 1440）：互换一次，标签记录记着，之后刷新还在右组；在左组（窗口 1508：
  * 1200 + 图标栏 + 列表栏，同原来「没换」那一份）。写进程序设置那一份，刷新。
  */
 async function layOut(page: Page, layout: Layout) {
   const viewport = layout.side === "right" ? WIDTH : 1200 + 68 + 240;
   await page.setViewportSize({ width: viewport, height: 900 });
-  await page.evaluate((value) => window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify(value)), { rightWidth: viewport - 68 - 240 - 1 - layout.width });
+  await page.evaluate((value) => window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify(value)), { rightWidth: viewport - 68 - 240 - layout.width });
   await page.reload();
   if ((layout.side === "right") !== (await collabOnLeft(page))) {
     await page.locator("[data-tab-swap]").click();
@@ -326,7 +326,7 @@ test("故事计划页在右组、拖到 480：详情排到主列下面，选一�
   const fit = pane(page, "故事线");
   expect(Math.round((await box(fit)).width)).toBe(PAGE_DEFAULT);
 
-  // 往右拖 251：协作那一格 400 → 651，右组那一页 731 → 480（~~右边那一格 720 → 480~~）。
+  // 往右拖 252：协作那一格 400 → 652，右组那一页 732 → 480（~~右边那一格 720 → 480~~）。
   await dragLine(page, PAGE_DEFAULT - 480);
   await expect.poll(async () => (await stored(page)).rightWidth).toBe(PAGE_SPACE - 480);
   const paneBox = await box(fit);
@@ -412,7 +412,7 @@ test("时序图拖窄：图在自己的滚动区里横着滚得动，页面不�
   await page.locator("[data-tab-swap]").click();
   await expect.poll(() => collabOnLeft(page)).toBe(true);
 
-  // 右组那一页 731 → 400（~~720 → 400~~：协作那一格往右拖宽 331）。
+  // 右组那一页 732 → 400（~~720 → 400~~：协作那一格往右拖宽 332）。
   await dragLine(page, PAGE_DEFAULT - 400);
   await expect.poll(async () => (await stored(page)).rightWidth).toBe(PAGE_SPACE - 400);
   const fit = pane(page, "时序图");

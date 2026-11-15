@@ -850,7 +850,7 @@ type PlainTextManuscriptProps = {
    * 记忆摆，`data-page-scroll`）。Chrome 把选区放进可编辑的那一格时会顺手把焦点给它——所以只给刚操作的那一组当前那个标签递（`VariantAWrite` 认
    * `useTabFocused`），另一组那一页挂上时不抢焦点。
    */
-  restoreCaret?: { from: number; to: number } | null;
+  restoreCaret?: { from: number; to: number; focus?: boolean } | null;
   beatBands?: readonly ManuscriptBeatBand[];
   /**
    * live 正画着的那一条提议在**这一章**正文上的候选范围（`liveBandsOf`，红绿口径同树上）。
@@ -2026,6 +2026,8 @@ export function PlainTextManuscript({
     const editor = editorRef.current;
     const nativeSelection = window.getSelection();
     if (wanted === null || editor === null || nativeSelection === null) return;
+    // 焦点从上一个标签的正文交过来（`focus`，见 `tabs/inTabs.ts` 的 `TabFocusHandoffContext`）：先把焦点拿过来——空章放不进选区也得拿。
+    if (wanted.focus === true) editor.focus({ preventScroll: true });
     const rawText = normalizeEditorText(editor);
     const from = clamp(Math.min(wanted.from, wanted.to), 0, rawText.length);
     const to = clamp(Math.max(wanted.from, wanted.to), from, rawText.length);

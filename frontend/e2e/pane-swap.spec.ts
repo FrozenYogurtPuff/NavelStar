@@ -18,7 +18,7 @@ import { railItem } from "./lib/nav";
  * - 定宽那一组拖到 70% 停住，页面被挤糊上、点不动、字还在；拉回来能打字。~~换过位置中间的协作栏被挤糊上~~：协作定宽，不在中间被挤。
  * - 按住互换按钮左右拖 = 拖线（作者 2026-10-20，没推翻）。
  *
- * 1440 宽时：图标栏 68 + 列表栏 240 + 页面那一组 + 1px 分隔线 + 协作那一组 400。
+ * 1440 宽时：图标栏 68 + 列表栏 240 + 页面那一组 732 + 协作那一组 400（两组中间那条线不占宽，压在协作那一格靠里的边上）。
  */
 const test = base.extend<{ world: World }>({
   world: async ({}, use) => {
@@ -347,8 +347,8 @@ test("协作那一格拖到 70% 停住；正文被挤小了糊上、点不动、
   await dragLine(page, -150);
   expect((await stored(page)).rightWidth).toBe(1008);
 
-  // 正文只剩 1440 − 68 − 240 − 1 − 1008 = 123，窄过 520：糊上、inert，里面刚打的字还在；点不动。
-  expect(Math.round((await box(column)).width)).toBeLessThan(130);
+  // 正文只剩 1440 − 68 − 240 − 1008 = 124，窄过 520：糊上、inert，里面刚打的字还在；点不动。
+  expect(Math.round((await box(column)).width)).toBe(124);
   const squeezed = await veil(column);
   expect(squeezed.filter).toContain("blur(");
   expect(squeezed.inert).toBe(true);

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readBeatsFromDisk, readChapterTextFromDisk } from "./lib/db";
 import { startSampleWorld, type World } from "./lib/world";
-import { historyArea, historyPage, leaveHistory, openBookHistory, railItem } from "./lib/nav";
+import { historyArea, historyPage, leaveHistory, openBookHistory, openChapterInTree, railItem } from "./lib/nav";
 
 /**
  * 「只恢复当前章」走后端一趟（EXP-BATCH4 B2 前端那一半，单子 order-fe-history-takeback；后端 be-history 3276d62，合同 `contracts/history-take-back.json`）。
@@ -46,7 +46,8 @@ const beatCount = (page: Page, id: string): Locator => beatRow(page, id).locator
 
 async function openChapter3(page: Page) {
   await railItem(page, "正文").click();
-  await page.getByRole("complementary").first().getByText(CHAPTER, { exact: true }).click();
+  // 刷新以后标签页摆回的就是第 3 章：已经在这一章就不点（点当前章那一行是收起节拍，`openChapterInTree`）。
+  await openChapterInTree(page, CHAPTER);
   await expect(beatRow(page, "b4")).toBeVisible();
 }
 

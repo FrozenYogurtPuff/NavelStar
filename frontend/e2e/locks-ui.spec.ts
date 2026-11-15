@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeTextRounds, startDecideWorld, startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { openChapterInTree, railItem } from "./lib/nav";
 
 /**
  * 锁定（作者 10-21：「可以对卷、章节、节拍落锁，可以对故事计划落锁，可以对时间轴落锁，可以对卡片整体或某个版本落锁，可以对参考资料落锁。落锁后ai工具
@@ -101,7 +101,8 @@ async function clickLock(scope: Page | Locator, key: string) {
 /** 创作页、第 3 章「青绫纸」，节拍展开着。 */
 async function openChapter3(page: Page) {
   await railItem(page, "正文").click();
-  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  // 刷新以后标签页摆回的就是第 3 章：已经在这一章就不点（点当前章那一行是收起节拍，`openChapterInTree`）。
+  await openChapterInTree(page, "青绫纸");
   await expect(page.locator('[data-beat-row="b4"]')).toBeVisible();
 }
 

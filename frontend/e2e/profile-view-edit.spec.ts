@@ -168,7 +168,8 @@ test("服务商档案：新建落在编辑 → 存完回到看（锁着）→ �
 
     // —— 刷新页面：谁都没选；点那一行，勾还在 ——
     await page.reload();
-    await expect(page.getByText("还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();
+    // ~~刷新以后开在正文（空书那一句）~~：作者 11-15 批的标签页起刷新照这本书的标签记录摆回去，刚才在的是设置那一页。
+    await expect(railItem(page, "设置")).toHaveAttribute("aria-current", "page");
     settings = await openModelSettings(page);
     await expect(row()).toBeVisible();
     await expect(row()).not.toBeChecked();

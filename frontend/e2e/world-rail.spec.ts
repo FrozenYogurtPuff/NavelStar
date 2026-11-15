@@ -80,7 +80,10 @@ async function go(page: Page, where: Where) {
   }
   if (!(await exit.isVisible())) {
     await page.getByRole("button", { name: "参考资料", exact: true }).click();
-    await page.getByRole("button", { name: "展开参考资料正文全屏编辑" }).click();
+    // 参考资料是另一个标签（作者 11-15 批的标签页），它记着单编开没开（「每个标签记着自己的样子：展开 / 收起」）：上一回开着，切过去还开着，不用再点。
+    const expand = page.getByRole("button", { name: "展开参考资料正文全屏编辑" });
+    await expect(expand.or(exit).first()).toBeVisible();
+    if (!(await exit.isVisible())) await expand.click();
   }
   await expect(page.getByRole("region", { name: "参考资料正文文档" })).toBeVisible();
 }

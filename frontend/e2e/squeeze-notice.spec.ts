@@ -155,25 +155,29 @@ test("故事计划页（故事线）：拖到最窄 → 整个中间那一格（
   await expect(page.locator("[data-squeezed]")).toHaveCount(0);
 });
 
-test("换过位置：中间的协作栏被挤到最窄 → 糊着、同一张牌子；拖回来 → 没了", async ({ page }) => {
+/*
+  ~~换过位置：中间的协作栏被挤到最窄 → 糊着、同一张牌子~~——作者 11-15 批的标签页里协作那一格定宽、不在中间被挤（`tabs/tabModel.ts` 的 `fixedGroup`）。
+  换成互换以后那一种：协作在左组，把它拖到 70%，右组的正文被挤到最窄——糊着、同一张牌子，牌子不跟着糊；拖回来没了。
+*/
+test("互换以后（协作在左组、正文在右组）：协作那一格拖到 70%，右组的正文被挤到最窄 → 糊着、同一张牌子；拖回来 → 没了", async ({ page }) => {
   await page.goto("/");
   await railItem(page, "正文").click();
-  const b = (await line(page).boundingBox())!;
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 4);
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 4 });
-  await page.locator("[data-pane-swap]").click();
-  const body = page.getByRole("complementary", { name: "统一侧边栏" }).locator("[data-collab-body]");
-  await expect(body).toBeVisible();
+  await page.locator("[data-tab-swap]").click();
+  const column = page.locator('[data-tab-group="right"] main').filter({ has: page.getByRole("textbox", { name: "章节正文" }) });
+  await expect(column).toBeVisible();
+  await expect(notice(page)).toHaveCount(0);
 
-  // 换过以后右边那一格是正文：把它拉宽到 70%，中间的协作栏就被挤到 200 来宽。
+  // 协作在左组：线是它的右边，往右拖它变宽，停在 70%；右组的正文只剩 1440 − 308 − 1008 = 124。
+  await record(page);
+  await dragLine(page, 1000);
+  await expectVeiledWithNotice(page, column);
+  expect((await column.boundingBox())!.width).toBeLessThan(260);
+  await sameFrame(page, "veil+", "notice+");
+  await shoot(page, "3-swapped-page-squeezed.png");
+
   await record(page);
   await dragLine(page, -1000);
-  await expectVeiledWithNotice(page, body);
-  await sameFrame(page, "veil+", "notice+");
-  await shoot(page, "3-collab-swapped.png");
-
-  // 拖回 300（不拖到底：拖到底右边那一格只剩 260，正文自己窄过 520，又该糊、该有它自己那一张——那是对的，只是这一条问的不是它）。
-  await dragLine(page, 300);
-  await expectClear(page, body);
+  await expectClear(page, column);
+  await sameFrame(page, "veil-", "notice-");
   await expect(page.locator("[data-squeezed]")).toHaveCount(0);
 });

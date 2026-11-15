@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { openChapterInTree, railItem } from "./lib/nav";
 
 /**
  * 章树里节拍那一行的删除按钮（作者 10-25：「侧边栏节拍hover上去显示删除按钮」，单子 order-fe-beat-delete-button）。
@@ -59,7 +59,8 @@ const beatLock = (page: Page, id: string): Locator => page.locator(`[data-lock-t
 
 async function openChapter3(page: Page) {
   await railItem(page, "正文").click();
-  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  // 刷新以后标签页摆回的就是第 3 章：已经在这一章就不点（点当前章那一行是收起节拍，`openChapterInTree`）。
+  await openChapterInTree(page, "青绫纸");
   await expect(beatRow(page, "b4")).toBeVisible();
 }
 

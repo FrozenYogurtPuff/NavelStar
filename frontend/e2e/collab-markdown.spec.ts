@@ -275,12 +275,14 @@ test("协作回答里的 6 列表格：侧栏正常宽和拖到最窄时都只�
   });
 });
 
-test("协作栏换到中间、那一格只有 288 宽：表格照样只在自己的容器里横滚，页面和外面各层不横滚", async ({ page }) => {
-  // 窗口 ~~1100~~ 1176、换过位置、右边那一格 580：中间的协作栏 1176 − 68（图标栏）− 240（左栏）− 580 = 288，比它的最小可显示宽度（260）宽，不糊。
-  // （作者 11-14 批的左侧导航：最左边多了 68 宽的图标栏、左栏缺省 232 → 240，窗口跟着宽 76。）
+test("协作那一格只有 288 宽：表格照样只在自己的容器里横滚，页面和外面各层不横滚", async ({ page }) => {
+  /*
+    窗口 ~~1100~~ 1176。~~换过位置、右边那一格 580：中间的协作栏 1176 − 68 − 240 − 580 = 288~~——作者 11-15 批的标签页里协作那一格定宽、不在中间被挤，直接把它
+    拖成 288（比它的最窄 260 宽，不糊）。
+  */
   await page.setViewportSize({ width: 1176, height: 900 });
   await page.addInitScript(() => {
-    window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ panesSwapped: true, rightWidthSwapped: 580 }));
+    window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ rightWidth: 288 }));
   });
   await page.goto("/");
   await sidebar(page).getByRole("button", { name: "＋ 新对话" }).click();
