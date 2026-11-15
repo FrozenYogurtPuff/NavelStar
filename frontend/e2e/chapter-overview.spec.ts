@@ -161,7 +161,7 @@ test("点节点去故事计划选中它；回正文那一页还开着，点卡�
 });
 
 test("从总览回正文：光标和滚动位置都还在", async ({ page }) => {
-  // 矮一点，让这一章（291 字）的正文滚得动。
+  // 矮一点，让这一章的正文滚得动。
   await page.setViewportSize({ width: 1440, height: 560 });
   await page.goto("/");
   await openChapter(page, "青绫纸");
@@ -170,6 +170,12 @@ test("从总览回正文：光标和滚动位置都还在", async ({ page }) => 
   await page.keyboard.press("End");
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowLeft");
+  // 再滚到中间一处（不在顶、不在底）：滚到底那种毛病在底上看不出来。
+  await page.evaluate(() => {
+    let scroller = document.querySelector<HTMLElement>('[contenteditable="true"]')?.parentElement ?? null;
+    while (scroller !== null && getComputedStyle(scroller).overflowY !== "auto") scroller = scroller.parentElement;
+    if (scroller !== null) scroller.scrollTop = Math.round((scroller.scrollHeight - scroller.clientHeight) / 3);
+  });
   const read = () =>
     page.evaluate(() => {
       const box = document.querySelector<HTMLElement>('[contenteditable="true"]');
@@ -178,15 +184,25 @@ test("从总览回正文：光标和滚动位置都还在", async ({ page }) => 
       const picked = window.getSelection();
       return {
         top: Math.round(scroller?.scrollTop ?? -1),
-        scrollable: scroller !== null && scroller.scrollHeight > scroller.clientHeight,
+        max: scroller === null ? -1 : scroller.scrollHeight - scroller.clientHeight,
         focused: document.activeElement === box,
         node: picked?.anchorNode?.textContent ?? null,
         offset: picked?.anchorOffset ?? -1,
       };
     });
-  const before = await read();
-  expect(before.scrollable).toBe(true);
+  // ~~点完马上读~~：点字那一下浏览器还在把那一处滚进视野，读到的是半路上的数（第一版就是这样红的，探针量过开 / 收总览那几下一格都没动）。等连着两次读到一样的再记。
+  let before = await read();
+  await expect
+    .poll(async () => {
+      const now = await read();
+      const settled = JSON.stringify(now) === JSON.stringify(before);
+      before = now;
+      return settled;
+    })
+    .toBe(true);
+  expect(before.max).toBeGreaterThan(0);
   expect(before.top).toBeGreaterThan(0);
+  expect(before.top).toBeLessThan(before.max - 10);
   expect(before.focused).toBe(true);
   // 光标落在哪一段不要紧（点的是正文里的字），要紧的是回来以后还是那一段的那一格。
   expect(before.node).not.toBeNull();
