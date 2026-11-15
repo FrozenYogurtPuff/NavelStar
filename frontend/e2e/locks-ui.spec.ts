@@ -226,9 +226,10 @@ sampleTest("卡 → 版本：列表里锁上「沈砚」，单编页抬头、两
     await list.locator(`[data-setting-row="${id}"]`).click();
     /*
       等版本轴换成这张卡的再数要不要展开（每张卡一个标签，作者 11-15 批的标签页）：点一行先换会话、下一拍才切到那张卡的标签。~~点完马上数~~：数到的是上一张卡
-      那条轴（已经展开、数 0），不点；切过去的那一页折着，「查看 青绫抵司」等不到（CONTROL 整门槛 @71a6303）。初始那一版每张卡都有（`card_version:<id>:origin`）。
+      那条轴（已经展开、数 0），不点；切过去的那一页折着，「查看 青绫抵司」等不到（CONTROL 整门槛 @71a6303）。初始那一版每张卡都有（`card_version:<id>:origin`），
+      那一颗锁摆在轴旁边、不在「版本轴」那一组里，整页找。
     */
-    await expect(rail.locator(`[data-lock-target="card_version:${id}:origin"]`)).toBeAttached();
+    await expect(page.locator(`[data-lock-target="card_version:${id}:origin"]`)).toBeAttached();
     // t3 那一版在分组「青绫案发」里，版本轴上那一组缺省折着（`defaultFolded`）：打开它，t3 那一格才在。
     const fold = rail.getByRole("button", { name: "展开 青绫案发", exact: true });
     if ((await fold.count()) > 0) await fold.click();
