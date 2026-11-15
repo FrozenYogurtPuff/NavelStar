@@ -237,7 +237,12 @@ export function CollabPane({
   }, []);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    /*
+      在协作栏里（`outerFloating`）留一个最小高度：窗口矮时输入框那一截（停用告示、标签那一块最多 30vh）会把这一格挤到 0——CONTROL 11-15 整门槛
+      @0171895 红在 diff-landing（1440×360，目录那一行被挤没了，点不到）。留 160px（抬头 + 筛选 + 吸顶那一行日期 + 至少一行），再挤就由输入框那一截
+      缩（`CollabDock` 那一截可缩、只缩框上面那一块，见 `Composer`）。
+    */
+    <div className={`flex ${outerFloating ? "min-h-[160px]" : "min-h-0"} flex-1 flex-col`}>
       {/*
         「对话暂时停用」那张告示的挂点（CONTROL 2026-09-17，见 `noticeSlot.tsx`）：在两种视图**外面**、这一格最顶上，
         目录和正在说的那一条都看得见，只这一处。能说话的时候是空的，收掉。

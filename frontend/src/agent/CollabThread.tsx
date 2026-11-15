@@ -3185,7 +3185,7 @@ function Composer({
         // 开着「自动模式」：占位换成那一句（作者 10-21）；可访问名不变（`label`）。
         placeholder={autoOn || autoActive ? AUTO_PLACEHOLDER : (placeholder ?? `${label}…`)}
         className={`w-full resize-none bg-transparent text-[13px] leading-5 text-[#3f4844] outline-none disabled:cursor-not-allowed disabled:opacity-50${
-          floating ? " overflow-y-auto" : ""
+          floating ? " shrink-0 overflow-y-auto" : ""
         }`}
       />
   );
@@ -3204,7 +3204,8 @@ function Composer({
             // 作者 11-14（单子 order-collab-layout-abcf · A）：挪进协作栏最底下、不再浮在正文上——白胶囊、圆角、描边、里面每一样照旧，
             // ~~`shadow-[0_10px_28px_rgba(73,58,43,0.14)]`~~ 那层浮起来的影子拿掉（底下没有东西从它下面滚过去了），同原型。
             // 左右内边距 ~~`px-4`~~ `px-3`：400 宽的协作栏里底下那一排（模式 · 模型 · 思考深度 · 发送）差 5px 放不进一行（量过：346 > 341），收 4px × 2。
-            "group pointer-events-auto relative rounded-[26px] border border-[#e4ddd3] bg-white px-3 py-3"
+            // 可缩的 flex 列（CONTROL 11-15 整门槛 @0171895）：矮窗口里协作栏那一截缩的时候，只缩框上面那一块（`min-h-0 shrink`），框和底下那一排 `shrink-0`。
+            "group pointer-events-auto relative flex min-h-0 flex-col rounded-[26px] border border-[#e4ddd3] bg-white px-3 py-3"
           : "rounded-xl border border-[#d8cfc4] bg-white p-2"
       }
     >
@@ -3235,7 +3236,7 @@ function Composer({
         data-overflow-top={floating && upperEdges.top ? "" : undefined}
         data-overflow-bottom={floating && upperEdges.bottom ? "" : undefined}
         style={floating ? edgeFadeStyle(upperEdges) : undefined}
-        className={floating ? "max-h-[30vh] overflow-y-auto" : undefined}
+        className={floating ? "max-h-[30vh] min-h-0 shrink overflow-y-auto" : undefined}
       >
       {notice}
       {/*
@@ -3358,7 +3359,7 @@ function Composer({
         放得下就一行（左边开关、右边那一条）；放不下（协作栏换到中间那一列、侧栏那么窄）时右边那一条整条挪到上一行，开关留在最底下那一行的最左——
         仍是左下角，右边那一条也不被挤得自己折行（两个下拉照旧一行，`pane-swap.spec.ts` 量的那一件）。
       */}
-      <div data-composer-foot="" className={`flex flex-wrap-reverse items-center gap-2 ${floating ? "mt-2" : "mt-1"}`}>
+      <div data-composer-foot="" className={`flex shrink-0 flex-wrap-reverse items-center gap-2 ${floating ? "mt-2" : "mt-1"}`}>
         {/*
           三个模式那个下拉（作者 10-26；单子 order-fe-ai-modes 第 1 条）：**左下角**（右下角是模型、思考设置和发送，作者 09-11 定的，不动）——`mr-auto`
           把这一组顶到最左。~~「自动模式」那颗开关~~（作者 10-21）在这个位置；~~右边「只读锁定」那颗按钮~~也并进来。选「全自动模式」时旁边照旧一个小框
