@@ -3341,3 +3341,10 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 标签截半行（e2fc7e5，CONTROL 看 HISTPAGE 截图发现）：框上面那一块 22vh → 30vh + 渐隐；带来 diff-landing:173 在 1440×360 红（门槛 @0171895 FAIL，没合）→ eefb973 协作格留 160px、只缩上面那一块。
   - 门槛：@32f1231 PASS（e2e 759）、@169a371 PASS（766）、@3721f2c PASS（773）、@0171895 **FAIL**（776 过 1 红 diff-landing:173）、@eefb973 PASS（ruff 0 / mypy 0 / pytest 5078 / verify 8232+1 / e2e 778）。刀：AB 7/7、RAIL r1–r7、HISTPAGE h1–h6。
   - 合入：quiet-8000 12:36:58 OK；backup-books-stop-8000 before-collab-rail-histpage（四本 integrity ok，ts 20261115-123716）；ff 12:37；8000 照原命令 12:37:35 起；GET /work 200；run_errors.py 是「设置 · 模型」；5174 发 railTestKit.ts、CollabDock.tsx 的 min-h-0 / shrink、errors.ts「设置 · 模型」；四本每个 sqlite3 quick_check ok、历史索引 8 / 8 / 9 / 26。
+- **11-15 合入 `71e2581`（补改 FIXUP-1115 + 章节标题显示故事线节点 COLLAB-C + 本章总览 OVERVIEW + @ 引用 COLLAB-F）**：作者看四组截图后经 exp EXP-BATCH31 回「可以」；@ 引用三处照建议——只合、不出包、不推。只改前端。
+  - FIXUP-1115（fe 8b246cb … b154c9f）：底下一排配了模型也一行（模型名省略 + 悬停全名；「允许修改 · 复核」不用缩）；拿掉设定卡 / 参考资料页头「≡」；七页行上操作图标统一「× 🔒 ↗」（推翻 10-21「↗ 在锁左边」，锁着的行平时只露锁、悬停锁不挪）；参考资料一行（「何时参考」进悬停）；时序图左栏两句改作者定的。
+  - COLLAB-C（fe 39dbf8f … ad4d350）：章节抬头时间点左边「线名 · 编号 节点名 ↗」+「等 N 个」点开列全部、点了跳故事计划选中；只认节点自己写的 textRefs（父节点不跟）；1280 宽抬头不折。顺带 row-icon-order 读锁透明度改等稳态。
+  - OVERVIEW（fe 4ac224c … 42c41a8）：字数旁「本章总览」，中间盖只读一页（数字块 / 节拍色条〔同章树字数〕/ 故事计划这一章写的是〔同 C 的反查〕/ 设定卡在这一刻〔model.ts cardsAppearingAt / cardsChangingAt / cardsEndingAt〕/ 本章提到的设定）；返回正文或 Esc，正文 inert 不卸、光标滚动不丢；e55140e 修空书建第一章 hook 次序。
+  - COLLAB-F（fe 38f68ea … 71e2581）：输入框 @ 弹可搜选单（设定卡 / 章节 / 节点 / 参考资料 / 笔记），选中 = 手动加同一个 ContextAddition，上面标签多一枚带 ×；@ 字样收掉不发；输入法拼字不弹；提示语接「，输入 @ 引用设定或章节…」。
+  - 门槛 @9a05d4a PASS（e2e 786）、@ad4d350 PASS（788）、@42c41a8 PASS（793）、@71e2581 PASS（ruff 0 / mypy 0 / pytest 5078 / verify 8268+1 / e2e 795）。刀：FIXUP 4/4、C 3/3、OVERVIEW o1–o5、F f1–f3。
+  - 合入：只前端、不碰 backend，不停 8000；ff 18:5x；5174 发 ChapterOverview.tsx、openCardAt.ts、atMention.ts 的「输入 @ 引用」；GET /work 200。接着：正文抬头右边三行字（EXP-BATCH31 第 2 节）+ 节拍行锁对齐。
