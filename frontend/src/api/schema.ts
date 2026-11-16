@@ -1190,6 +1190,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/debug/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Debug Threads
+         * @description 这本书的全部对话和「技术信息」那一行要的几个数。
+         */
+        get: operations["get_debug_threads_agent_debug_threads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/debug/rounds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Debug Rounds
+         * @description 一条对话的全部轮次（含已删除的）。没有这条对话 404。
+         */
+        get: operations["get_debug_rounds_agent_debug_rounds_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/debug/round": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Debug Round
+         * @description 一轮发给 AI 的全部内容，分七块。没有这一轮 404；存下的消息读不出来 422。
+         */
+        get: operations["get_debug_round_agent_debug_round_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/manage/threads": {
         parameters: {
             query?: never;
@@ -3615,6 +3675,8 @@ export interface components {
             roundCount: number;
             /** Firstmessage */
             firstMessage: string | null;
+            /** Lastmessage */
+            lastMessage?: string | null;
         };
         /** AgentToolCall */
         AgentToolCall: {
@@ -5105,6 +5167,336 @@ export interface components {
             backup: string;
             /** Generation */
             generation: number;
+        };
+        /**
+         * DebugContext
+         * @description 第 4 块「上下文」：这一轮的上下文清单（`text` 整份），按抬头分段（`sections`）；这一轮那一段 instructions 里别的几块（`roundParts`：焦点、
+         *     前情提要、点名的技能、选定的方向……，旧轮是空的）。
+         */
+        DebugContext: {
+            /** Text */
+            text: string;
+            /** Chars */
+            chars: number;
+            /** Tokens */
+            tokens: number;
+            /** Sections */
+            sections: components["schemas"]["DebugNamedBlock"][];
+            /** Roundparts */
+            roundParts: components["schemas"]["DebugNamedBlock"][];
+        };
+        /**
+         * DebugFirstRequest
+         * @description 这一轮第一次请求多大（`round_first_request`）：按字估的整份、其中历史那一截、固定那一截；服务商报的输入 / 输出，没报是 `null`。
+         */
+        DebugFirstRequest: {
+            /** Estimatedtokens */
+            estimatedTokens: number;
+            /** Historytokens */
+            historyTokens: number;
+            /** Fixedtokens */
+            fixedTokens: number;
+            /** Inputtokens */
+            inputTokens: number | null;
+            /** Outputtokens */
+            outputTokens: number | null;
+        };
+        /**
+         * DebugHistory
+         * @description 第 5 块「历史」：开场盘点、压缩摘要（没压过是 `null`）单列，重发的前几轮按轮分开。
+         */
+        DebugHistory: {
+            opening: components["schemas"]["DebugSized"] | null;
+            summary: components["schemas"]["DebugSummary"] | null;
+            /** Rounds */
+            rounds: components["schemas"]["DebugHistoryRound"][];
+            /** Chars */
+            chars: number;
+            /** Tokens */
+            tokens: number;
+        };
+        /**
+         * DebugHistoryRound
+         * @description 重发的历史里的一轮（`roundId` 是 `null` 时分不出轮，整段一块）。
+         */
+        DebugHistoryRound: {
+            /** Roundid */
+            roundId: string | null;
+            /** Number */
+            number: number | null;
+            /** Messages */
+            messages: components["schemas"]["DebugMessage"][];
+            /** Chars */
+            chars: number;
+            /** Tokens */
+            tokens: number;
+        };
+        /**
+         * DebugInfo
+         * @description 页面最上面那一行：程序版本（同 `GET /app/version`）、这本书（文件夹名）、协作记录一共几条对话、几轮、其中几轮记下了发出去的那一份。
+         */
+        DebugInfo: {
+            /** Version */
+            version: string;
+            /** Book */
+            book: string;
+            /** Threadcount */
+            threadCount: number;
+            /** Roundcount */
+            roundCount: number;
+            /** Recordedroundcount */
+            recordedRoundCount: number;
+        };
+        /**
+         * DebugMessage
+         * @description 一条消息（`kind` 是 request / response）。
+         */
+        DebugMessage: {
+            /** Kind */
+            kind: string | null;
+            /** Parts */
+            parts: components["schemas"]["DebugPart"][];
+            /** Chars */
+            chars: number;
+            /** Tokens */
+            tokens: number;
+        };
+        /**
+         * DebugNamedBlock
+         * @description 有名字的一块：上下文清单的一段（`id` 如 rule / passage / cast，`other` 是第一个抬头之前的字），或这一轮那一段 instructions 里的一块（focus / recap / forced_skills……）。
+         */
+        DebugNamedBlock: {
+            /** Text */
+            text: string;
+            /** Chars */
+            chars: number;
+            /** Tokens */
+            tokens: number;
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+        };
+        /**
+         * DebugOverview
+         * @description 第 1 块「概览」：模型、模式、用量、交接写正文、人设改写、自动模式、没说完的、第一次请求多大（各同协作栏那一轮的那一格）。
+         */
+        DebugOverview: {
+            /** Createdat */
+            createdAt: string;
+            model: components["schemas"]["AgentRoundModel"] | null;
+            /** Mode */
+            mode: ("readonly" | "review" | "continuous" | "auto") | null;
+            usage: components["schemas"]["AgentRoundUsage"] | null;
+            writer: components["schemas"]["AgentRoundWriter"] | null;
+            persona: components["schemas"]["AgentRoundPersona"] | null;
+            auto: components["schemas"]["AgentRoundAuto"] | null;
+            /** Ended */
+            ended: ("stopped" | "failed") | null;
+            firstRequest: components["schemas"]["DebugFirstRequest"] | null;
+        };
+        /**
+         * DebugPart
+         * @description 一条消息里的一块（pydantic-ai 的 `part_kind`：user-prompt / text / thinking / tool-call / tool-return / retry-prompt……）。`lead` 是历史第一段
+         *     作者那句话前面那一块（开场盘点，压过的接着摘要）。
+         */
+        DebugPart: {
+            /** Kind */
+            kind: string;
+            /** Content */
+            content?: unknown | null;
+            /** Toolname */
+            toolName?: string | null;
+            /** Args */
+            args?: unknown | null;
+            /** Callid */
+            callId?: string | null;
+            /** Lead */
+            lead?: boolean | null;
+            /** Chars */
+            chars: number;
+            /** Tokens */
+            tokens: number;
+        };
+        /**
+         * DebugProposal
+         * @description 这一轮提进清单的一条：哪个工具、哪一条（id、种类）、回包那一句。
+         */
+        DebugProposal: {
+            /** Tool */
+            tool: string;
+            /** Itemid */
+            itemId: string | null;
+            /** Kind */
+            kind: string | null;
+            /** Message */
+            message: string | null;
+        };
+        /**
+         * DebugRound
+         * @description `GET /agent/debug/round?id=…`：一轮发给 AI 的全部内容，分七块。`systemPrompt` / `tools` / `history` 只在 `recorded` 是 recorded 时有，别的是
+         *     `null`、`recordNote` 是给作者看的那一句。`raw` 是这一轮整份（存下的各行原样，第 7 块「原始数据」）。
+         */
+        DebugRound: {
+            /** Roundid */
+            roundId: string;
+            /** Threadid */
+            threadId: string;
+            /** Number */
+            number: number | null;
+            /** Deleted */
+            deleted: boolean;
+            /**
+             * Recorded
+             * @enum {string}
+             */
+            recorded: "recorded" | "before" | "not_sent" | "unrecorded";
+            /** Recordnote */
+            recordNote: string | null;
+            overview: components["schemas"]["DebugOverview"];
+            systemPrompt: components["schemas"]["DebugSystemPrompt"] | null;
+            /** Tools */
+            tools: components["schemas"]["DebugTool"][] | null;
+            context: components["schemas"]["DebugContext"];
+            history: components["schemas"]["DebugHistory"] | null;
+            thisRound: components["schemas"]["DebugThisRound"];
+            /** Raw */
+            raw: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * DebugRoundRow
+         * @description 列表栏里的一轮。`number` 是显示中的第几轮（从 1 数，单删的是 `null`）；`userMessage` 截前 80 字；`compressed` 压进了正在用的那份摘要。
+         */
+        DebugRoundRow: {
+            /** Roundid */
+            roundId: string;
+            /** Number */
+            number: number | null;
+            /** Createdat */
+            createdAt: string;
+            /** Usermessage */
+            userMessage: string;
+            /** Ended */
+            ended: ("stopped" | "failed") | null;
+            /** Deleted */
+            deleted: boolean;
+            /** Compressed */
+            compressed: boolean;
+            /**
+             * Recorded
+             * @enum {string}
+             */
+            recorded: "recorded" | "before" | "not_sent" | "unrecorded";
+            /** Recordnote */
+            recordNote: string | null;
+        };
+        /**
+         * DebugRounds
+         * @description `GET /agent/debug/rounds?thread=…`：一条对话的全部轮次（含已删除的），按先后。
+         */
+        DebugRounds: {
+            /** Threadid */
+            threadId: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "shown" | "archived" | "deleted";
+            /** Rounds */
+            rounds: components["schemas"]["DebugRoundRow"][];
+        };
+        /**
+         * DebugSized
+         * @description 一块字：原文、字数、按字估的 token（`context_length.estimate_tokens`）。
+         */
+        DebugSized: {
+            /** Text */
+            text: string;
+            /** Chars */
+            chars: number;
+            /** Tokens */
+            tokens: number;
+        };
+        /**
+         * DebugSummary
+         * @description 这一轮发的时候用的那份压缩摘要：压进去的是第几到第几轮、哪几轮；程序写的、模型归纳的两块原文；`sent` 是发出去的那一段（摘要那一行起）。
+         */
+        DebugSummary: {
+            /** Summaryid */
+            summaryId: string;
+            /** Firstround */
+            firstRound: number;
+            /** Lastround */
+            lastRound: number;
+            /** Coveredroundids */
+            coveredRoundIds: string[];
+            programBlock: components["schemas"]["DebugSized"];
+            aiBlock: components["schemas"]["DebugSized"];
+            sent: components["schemas"]["DebugSized"] | null;
+        };
+        /**
+         * DebugSystemPrompt
+         * @description 第 2 块「系统提示词」：系统提示（`fixed`，按先后）、不随轮变的 instructions（「可用技能」那一段）、这一轮的 instructions，分开列。
+         */
+        DebugSystemPrompt: {
+            /** Fixed */
+            fixed: components["schemas"]["DebugSized"][];
+            /** Instructions */
+            instructions: components["schemas"]["DebugSized"][];
+            /** Roundinstructions */
+            roundInstructions: components["schemas"]["DebugSized"][];
+        };
+        /**
+         * DebugThisRound
+         * @description 第 6 块「这一轮」：作者的话（原话、引用、点名的技能；`request` 是第一次请求里发出去的那一条，旧轮是 `null`），模型每一步按先后（同协作栏的
+         *     `segments`：思考、工具调用和回包、回复文字），交接写正文那一块，提了哪几条。
+         */
+        DebugThisRound: {
+            /** Usermessage */
+            userMessage: string;
+            quote: components["schemas"]["AgentRoundQuote"] | null;
+            /** Forcedskills */
+            forcedSkills: components["schemas"]["AgentForcedSkill"][];
+            /** Request */
+            request: components["schemas"]["DebugMessage"][] | null;
+            /** Segments */
+            segments: components["schemas"]["AgentSegment"][];
+            /** Assistanttext */
+            assistantText: string;
+            writer: components["schemas"]["AgentRoundWriter"] | null;
+            /** Proposals */
+            proposals: components["schemas"]["DebugProposal"][];
+        };
+        /**
+         * DebugThreads
+         * @description `GET /agent/debug/threads`：这本书的全部对话（显示中、已归档、已删除，最近说过的在前，同「协作对话管理」那一份）。
+         */
+        DebugThreads: {
+            info: components["schemas"]["DebugInfo"];
+            /** Threads */
+            threads: components["schemas"]["ManagedThreadSummary"][];
+        };
+        /**
+         * DebugTool
+         * @description 第 3 块「工具」的一项：发给模型的名字、说明、参数（JSON Schema 原样），`strict` 发了才有。
+         */
+        DebugTool: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Parameters */
+            parameters: {
+                [key: string]: unknown;
+            };
+            /** Strict */
+            strict?: boolean | null;
+            /** Chars */
+            chars: number;
+            /** Tokens */
+            tokens: number;
         };
         /** DeleteImpact */
         DeleteImpact: {
@@ -10928,6 +11320,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CollabDeleteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_debug_threads_agent_debug_threads_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DebugThreads"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_debug_rounds_agent_debug_rounds_get: {
+        parameters: {
+            query: {
+                thread: string;
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DebugRounds"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_debug_round_agent_debug_round_get: {
+        parameters: {
+            query: {
+                id: string;
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DebugRound"];
                 };
             };
             /** @description Validation Error */

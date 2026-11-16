@@ -10,7 +10,7 @@ from contextvars import ContextVar
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 from .history_pointers import SUMMARY_LEAD, ItemState, ReplayLedger, replay_round
 from .storage import closed_after
@@ -231,6 +231,34 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           estimated_tokens INTEGER NOT NULL, history_tokens INTEGER NOT NULL, fixed_tokens INTEGER NOT NULL,
           input_tokens INTEGER, output_tokens INTEGER
         );
+        -- 调试页（作者 11-15 开发者模式，单子 order-debug-mode 第 3 节，`request_record.py`）：这一轮**第一次请求真发出去的那一份**，发的那一刻记下，
+        -- 不是事后照现在的代码重拼。三张，都同 round_forced_skill：只加表、不升版本号；这一层之前的旧轮没有 `round_request` 那一行（调试页照实说
+        -- 「记录之前」）。存之前服务商密钥一律换成 `request_record.KEY_MASK`（长度也不留）。
+        -- `request_fixed`：每一次请求都带的那一截——系统提示（`system_prompt_json`，按先后）、不随轮变的 instructions（`instructions_json`，
+        -- 「可用技能」那一段）、工具清单（`tools_json`，名字、说明、参数，照发出去的先后）。按内容的哈希只存一份：工具说明约 2.6 万 token，
+        -- 每一轮都存一份太大；技能、工具、系统提示不变的轮次都指向同一行。
+        CREATE TABLE IF NOT EXISTS request_fixed (
+          hash TEXT PRIMARY KEY,
+          system_prompt_json TEXT NOT NULL, instructions_json TEXT NOT NULL, tools_json TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        -- `request_message`：第一次请求里的一条消息（pydantic-ai 的消息，`ModelMessagesTypeAdapter` 那个形状；系统提示另在 `request_fixed`），
+        -- 按内容的哈希只存一份。每一轮都重发前面整段历史：一轮存一整份是平方增长，按消息去重以后前几轮那几条都指向同一行。
+        CREATE TABLE IF NOT EXISTS request_message (
+          hash TEXT PRIMARY KEY,
+          message_json TEXT NOT NULL
+        );
+        -- `round_request`：这一轮用的是哪一份固定的（`fixed_hash`）、这一轮随轮变的那一段 instructions（`round_instructions_json`：焦点、
+        -- 上下文清单、方向……，`agent.dispatch` 的 `round_text`；`round_parts_json` 是它按哪几块拼的，`[{id, text}]`）、重发的历史（`history_json`：`[{roundId, messages: [哈希…]}]`，按轮分开，
+        -- 第一段前面带着开场盘点和压缩摘要；`roundId` 是 null 时分不出轮）、这一轮自己的那几条（`request_json`：`[哈希…]`）、压缩摘要是哪一份
+        -- （`summary_id`，`thread_summary.id`）。`sent`：1 记下了；0 这一轮一次请求都没发出去、2 发了但记的时候出错了（这两种那几格是空的）。
+        CREATE TABLE IF NOT EXISTS round_request (
+          round_id TEXT PRIMARY KEY REFERENCES round(id),
+          sent INTEGER NOT NULL, fixed_hash TEXT,
+          round_instructions_json TEXT NOT NULL, round_parts_json TEXT NOT NULL,
+          history_json TEXT NOT NULL, request_json TEXT NOT NULL,
+          summary_id TEXT, recorded_at TEXT NOT NULL
+        );
         -- 长对话压缩（单 33 第二步 ⑤）：一条对话压过的摘要。`covered_json` 是压进去的那几轮（round id，按先后，显示中的）；`first_round` /
         -- `last_round` 是它们在压的那一刻是第几轮（显示中的轮次从 1 数）；摘要两块：`program_block`（程序写的，作者原话逐字、读过什么、提议现读……）
         -- 和 `ai_block`（这条对话的模型归纳的）。`status`：active 正在用 / undone 作者撤回了 / invalid 压进去的某一轮被删了（或撤回删除了它前面的
@@ -416,13 +444,18 @@ def _segments_projections(segments: list[dict[str, Any]]) -> tuple[list[dict[str
 
 
 def list_thread_summaries(package: str | Path) -> list[dict[str, Any]]:
-    """协作栏的对话列表：只列显示中的（单 35：~~全部~~，已归档、已删除的在「协作对话管理」里，`list_managed_threads`）；轮数、第一句只算显示中的轮次。"""
+    """协作栏的对话列表：只列显示中的（单 35：~~全部~~，已归档、已删除的在「协作对话管理」里，`list_managed_threads`）；轮数、第一句、最新一句只算显示中的轮次。
+
+    `lastMessage`（多标签页第二期要的，CONTROL 11-16）：最新一轮没单删的作者原话，截 200 字，一轮都没有是 None——同「协作对话管理」那一份（单 37，
+    `_MANAGED_SELECT` 的 `last_message`）。"""
     with closed_after(_connect(package)) as conn:
         rows = conn.execute("""
             SELECT t.id, t.focus_json, t.created_at, t.updated_at,
                    COUNT(r.id) AS round_count,
                    (SELECT user_message FROM round r2 WHERE r2.thread_id=t.id AND r2.deleted_at IS NULL
-                    ORDER BY r2.created_at, r2.rowid LIMIT 1) AS first_message
+                    ORDER BY r2.created_at, r2.rowid LIMIT 1) AS first_message,
+                   (SELECT user_message FROM round r3 WHERE r3.thread_id=t.id AND r3.deleted_at IS NULL
+                    ORDER BY r3.created_at DESC, r3.rowid DESC LIMIT 1) AS last_message
             FROM thread t LEFT JOIN round r ON r.thread_id=t.id AND r.deleted_at IS NULL
             WHERE t.status='shown'
             GROUP BY t.id ORDER BY t.updated_at DESC, t.rowid DESC
@@ -430,7 +463,8 @@ def list_thread_summaries(package: str | Path) -> list[dict[str, Any]]:
     return [{"threadId": row["id"], "focus": json.loads(row["focus_json"]),
              "createdAt": row["created_at"], "updatedAt": row["updated_at"],
              "roundCount": row["round_count"],
-             "firstMessage": row["first_message"][:200] if row["first_message"] is not None else None}
+             "firstMessage": row["first_message"][:200] if row["first_message"] is not None else None,
+             "lastMessage": row["last_message"][:200] if row["last_message"] is not None else None}
             for row in rows]
 
 
@@ -690,6 +724,89 @@ def _round_mode_view(conn: sqlite3.Connection, round_id: str) -> str | None:
     return None if row is None else str(row["mode"])
 
 
+def _round_view(conn: sqlite3.Connection, row: sqlite3.Row, *, thread_status: str, include_deleted: bool) -> dict[str, Any]:
+    """一轮的投影（`load_thread` 每一轮那一份；调试页单读一轮也用它，`debug_view`）。`row` 是 `round` 那一行（id、created_at、user_message、
+    messages_json、focus_json、deleted_at）。"""
+    context = conn.execute(
+        "SELECT context_text FROM context_snapshot WHERE round_id=? "
+        "ORDER BY id DESC LIMIT 1", (row["id"],)
+    ).fetchone()
+    tool_rows = conn.execute(
+        "SELECT tool_name, arguments_json, result_json FROM tool_call "
+        "WHERE round_id=? ORDER BY id", (row["id"],)
+    ).fetchall()
+    table_tools: list[dict[str, Any]] = []
+    for tool in tool_rows:
+        table_tools.append({
+            "name": tool["tool_name"],
+            "args": json.loads(tool["arguments_json"]),
+            "result": json.loads(tool["result_json"]),
+        })
+    forced = conn.execute(
+        "SELECT skill_id, name FROM round_forced_skill WHERE round_id=? ORDER BY id", (row["id"],)
+    ).fetchall()
+    quote = conn.execute(
+        "SELECT kind, target_id, label, choice FROM round_quote WHERE round_id=?", (row["id"],)
+    ).fetchone()
+    ended = conn.execute("SELECT ended FROM round_end WHERE round_id=?", (row["id"],)).fetchone()
+    auto = conn.execute("SELECT run_id, step FROM round_auto WHERE round_id=?", (row["id"],)).fetchone()
+    auto_steps = [_auto_step_view(step) for step in conn.execute(
+        "SELECT * FROM auto_step WHERE after_round_id=? ORDER BY id", (row["id"],)
+    )]
+    segments, assistant_text_unavailable = _project_response(row["messages_json"])
+    if assistant_text_unavailable or (not segments and table_tools):
+        segments = [
+            {"kind": "tool", "name": tool["name"], "args": tool["args"],
+             "result": tool["result"], "callId": None}
+            for tool in table_tools
+        ]
+    tools, assistant_text = _segments_projections(segments)
+    # 用了多少、用的哪个模型（作者 2026-10-15）：表里有那一行的以表为准；这两张表出现之前的旧轮没有，读的时候从这一轮存下的消息推
+    # （`_archived_usage_view` / `_archived_model_view`，不写回库）。存档读不出来的轮次不推。
+    usage = _usage_view(conn, row["id"])
+    model = _model_view(conn, row["id"])
+    if (usage is None or model is None) and not assistant_text_unavailable:
+        archived = _decode_messages(row["messages_json"])
+        usage = usage if usage is not None else _archived_usage_view(archived)
+        model = model if model is not None else _archived_model_view(archived)
+    return {
+        "id": row["id"],
+        "createdAt": row["created_at"],
+        "focus": json.loads(row["focus_json"]),
+        "userMessage": row["user_message"],
+        "contextText": context["context_text"] if context is not None else "",
+        "segments": segments,
+        "toolCalls": tools,
+        "assistantText": assistant_text,
+        "assistantTextUnavailable": assistant_text_unavailable,
+        "forcedSkills": [{"id": one["skill_id"], "name": one["name"]} for one in forced],
+        # 旧轮、普通输入框发的轮没有这一行：`None`，不补。
+        "quote": None if quote is None else {
+            "kind": quote["kind"], "targetId": quote["target_id"],
+            "label": quote["label"], "choice": quote["choice"],
+        },
+        # 这一轮没有好好说完：stopped（作者停掉）/ failed（半路出错）；跑完的轮、这一格出现之前的旧轮是 `None`。
+        "ended": None if ended is None else ended["ended"],
+        # 推不出来的（存档里一个用量、一个模型名都没有）是 `None`，气泡上不画。
+        "usage": usage,
+        "model": model,
+        # 这一轮交接写正文用了多少（作者 10-26，`round_writer`）；没交接过是 `None`。`usage` 照旧只算对话模型自己的。
+        "writer": _writer_view(conn, row["id"]),
+        # 自动模式替作者发的这一轮：`{runId, step}`；作者自己发的是 `None`（气泡上「AI 自动」读它）。
+        "auto": None if auto is None else {"runId": auto["run_id"], "step": auto["step"]},
+        # 这一轮之后替身走的那几步（一般一次；前端只在一轮收尾后问一次）：拍板、滤掉、下一步 / 为什么停、出错。
+        "autoSteps": auto_steps,
+        # 这一轮开跑时是哪一档（单子 order-be-ai-modes，气泡上标出来）；旧轮是 `None`。
+        "mode": _round_mode_view(conn, row["id"]),
+        # 按人设改写的那一次（作者 11-12，单子 order-be-persona）：显示用的字、人设名字、原回复（「查看原回复」）、状态、上屏那一句、单记的用量；
+        # 没改写过的轮是 `None`。`segments` / `assistantText` 照旧是原回复（替身、压缩读的都是它们）。
+        "persona": _persona_view(conn, row["id"]),
+        # 「协作对话管理」才带（单 35）：这一轮看不见（单删的，或者整条已删除）；`deletedAt` 是单删那一刻，整条删的是 `None`、看 `status`。
+        **({"deleted": row["deleted_at"] is not None or thread_status == "deleted", "deletedAt": row["deleted_at"]}
+           if include_deleted else {}),
+    }
+
+
 def load_thread(package: str | Path, thread_id: str, *, include_deleted: bool = False) -> dict[str, Any] | None:
     """Return the UI projection of one collaboration thread.
 
@@ -712,84 +829,7 @@ def load_thread(package: str | Path, thread_id: str, *, include_deleted: bool = 
             ).fetchall()
             result: list[dict[str, Any]] = []
             for row in rounds:
-                context = conn.execute(
-                    "SELECT context_text FROM context_snapshot WHERE round_id=? "
-                    "ORDER BY id DESC LIMIT 1", (row["id"],)
-                ).fetchone()
-                tool_rows = conn.execute(
-                    "SELECT tool_name, arguments_json, result_json FROM tool_call "
-                    "WHERE round_id=? ORDER BY id", (row["id"],)
-                ).fetchall()
-                table_tools: list[dict[str, Any]] = []
-                for tool in tool_rows:
-                    table_tools.append({
-                        "name": tool["tool_name"],
-                        "args": json.loads(tool["arguments_json"]),
-                        "result": json.loads(tool["result_json"]),
-                    })
-                forced = conn.execute(
-                    "SELECT skill_id, name FROM round_forced_skill WHERE round_id=? ORDER BY id", (row["id"],)
-                ).fetchall()
-                quote = conn.execute(
-                    "SELECT kind, target_id, label, choice FROM round_quote WHERE round_id=?", (row["id"],)
-                ).fetchone()
-                ended = conn.execute("SELECT ended FROM round_end WHERE round_id=?", (row["id"],)).fetchone()
-                auto = conn.execute("SELECT run_id, step FROM round_auto WHERE round_id=?", (row["id"],)).fetchone()
-                auto_steps = [_auto_step_view(step) for step in conn.execute(
-                    "SELECT * FROM auto_step WHERE after_round_id=? ORDER BY id", (row["id"],)
-                )]
-                segments, assistant_text_unavailable = _project_response(row["messages_json"])
-                if assistant_text_unavailable or (not segments and table_tools):
-                    segments = [
-                        {"kind": "tool", "name": tool["name"], "args": tool["args"],
-                         "result": tool["result"], "callId": None}
-                        for tool in table_tools
-                    ]
-                tools, assistant_text = _segments_projections(segments)
-                # 用了多少、用的哪个模型（作者 2026-10-15）：表里有那一行的以表为准；这两张表出现之前的旧轮没有，读的时候从这一轮存下的消息推
-                # （`_archived_usage_view` / `_archived_model_view`，不写回库）。存档读不出来的轮次不推。
-                usage = _usage_view(conn, row["id"])
-                model = _model_view(conn, row["id"])
-                if (usage is None or model is None) and not assistant_text_unavailable:
-                    archived = _decode_messages(row["messages_json"])
-                    usage = usage if usage is not None else _archived_usage_view(archived)
-                    model = model if model is not None else _archived_model_view(archived)
-                result.append({
-                    "id": row["id"],
-                    "createdAt": row["created_at"],
-                    "focus": json.loads(row["focus_json"]),
-                    "userMessage": row["user_message"],
-                    "contextText": context["context_text"] if context is not None else "",
-                    "segments": segments,
-                    "toolCalls": tools,
-                    "assistantText": assistant_text,
-                    "assistantTextUnavailable": assistant_text_unavailable,
-                    "forcedSkills": [{"id": one["skill_id"], "name": one["name"]} for one in forced],
-                    # 旧轮、普通输入框发的轮没有这一行：`None`，不补。
-                    "quote": None if quote is None else {
-                        "kind": quote["kind"], "targetId": quote["target_id"],
-                        "label": quote["label"], "choice": quote["choice"],
-                    },
-                    # 这一轮没有好好说完：stopped（作者停掉）/ failed（半路出错）；跑完的轮、这一格出现之前的旧轮是 `None`。
-                    "ended": None if ended is None else ended["ended"],
-                    # 推不出来的（存档里一个用量、一个模型名都没有）是 `None`，气泡上不画。
-                    "usage": usage,
-                    "model": model,
-                    # 这一轮交接写正文用了多少（作者 10-26，`round_writer`）；没交接过是 `None`。`usage` 照旧只算对话模型自己的。
-                    "writer": _writer_view(conn, row["id"]),
-                    # 自动模式替作者发的这一轮：`{runId, step}`；作者自己发的是 `None`（气泡上「AI 自动」读它）。
-                    "auto": None if auto is None else {"runId": auto["run_id"], "step": auto["step"]},
-                    # 这一轮之后替身走的那几步（一般一次；前端只在一轮收尾后问一次）：拍板、滤掉、下一步 / 为什么停、出错。
-                    "autoSteps": auto_steps,
-                    # 这一轮开跑时是哪一档（单子 order-be-ai-modes，气泡上标出来）；旧轮是 `None`。
-                    "mode": _round_mode_view(conn, row["id"]),
-                    # 按人设改写的那一次（作者 11-12，单子 order-be-persona）：显示用的字、人设名字、原回复（「查看原回复」）、状态、上屏那一句、单记的用量；
-                    # 没改写过的轮是 `None`。`segments` / `assistantText` 照旧是原回复（替身、压缩读的都是它们）。
-                    "persona": _persona_view(conn, row["id"]),
-                    # 「协作对话管理」才带（单 35）：这一轮看不见（单删的，或者整条已删除）；`deletedAt` 是单删那一刻，整条删的是 `None`、看 `status`。
-                    **({"deleted": row["deleted_at"] is not None or thread["status"] == "deleted", "deletedAt": row["deleted_at"]}
-                       if include_deleted else {}),
-                })
+                result.append(_round_view(conn, row, thread_status=thread["status"], include_deleted=include_deleted))
             # 换档那几刻（作者 10-26「换档那一刻在对话里留一行」）：只带这条对话第一轮到最后一轮之间的，前端按时间插在气泡之间。
             mode_changes = mode_changes_between(conn, rounds[0]["created_at"], rounds[-1]["created_at"]) if rounds else []
         except InvalidCollaborationHistoryError:
@@ -1168,6 +1208,28 @@ def load_history_rounds(package: str | Path, thread_id: str, *, with_summary: bo
     压过的（单 33 第二步 ⑤，这条对话有一份 active 的摘要）：压进去的那几轮不发，留下的第一轮作者那句话前面是开场盘点 + 摘要（`summary_text`），
     之后照常。`with_summary=False` 是不管摘要、整段（切哪、撤回压缩以后都是这一份）。摘要管的那几轮和现在显示中的对不上（作废的钩子没来得及
     划掉）就当没压过。"""
+    return _history_rounds(package, thread_id, with_summary=with_summary).rounds
+
+
+class HistoryLayout(NamedTuple):
+    """重发的历史按轮分开（`rounds`），每一段是哪一轮（`round_ids`，同 `rounds` 一一对应），用的是哪一份压缩摘要（`summary_id`，没压过是 None）。
+    `agent.dispatch` 拿它发、调试页记下第一次请求时按它分轮（`request_record`）。"""
+
+    rounds: list[list[Any]]
+    round_ids: list[str]
+    summary_id: str | None
+
+    @property
+    def messages(self) -> list[Any]:
+        return [message for one in self.rounds for message in one]
+
+
+def load_history_layout(package: str | Path, thread_id: str) -> HistoryLayout:
+    """同 `load_history`，多交回每一段是哪一轮、用的哪一份摘要（调试页，单子 order-debug-mode 第 3 节）。"""
+    return _history_rounds(package, thread_id, with_summary=True)
+
+
+def _history_rounds(package: str | Path, thread_id: str, *, with_summary: bool) -> HistoryLayout:
     from pydantic_ai.messages import ModelMessagesTypeAdapter
     with closed_after(_connect(package)) as conn:
         # 已删除的轮次不发给模型（单 35「删了就不给 AI 看」，哪怕这条对话后来接着说）：撤回删除以后才回来。开场盘点照旧放回剩下的第一轮。
@@ -1185,6 +1247,7 @@ def load_history_rounds(package: str | Path, thread_id: str, *, with_summary: bo
         summary, covered = None, []
     skip = len(covered)
     rounds: list[list[Any]] = []
+    sent_ids: list[str] = []
     try:
         for index, row in enumerate(rows):
             if index < skip:
@@ -1202,11 +1265,12 @@ def load_history_rounds(package: str | Path, thread_id: str, *, with_summary: bo
                     if one]
                 lead = "\n\n".join(pieces) or None
             rounds.append(_restore_user_prompt(round_messages, str(row["user_message"]), lead))
+            sent_ids.append(str(row["id"]))
     except ValueError as exc:
         raise InvalidCollaborationHistoryError(
             "协作历史无法读取；请保留作品包并联系支持人员"
         ) from exc
-    return rounds
+    return HistoryLayout(rounds, sent_ids, None if summary is None else str(summary["id"]))
 
 
 def load_history(package: str | Path, thread_id: str) -> list[Any]:
@@ -1225,6 +1289,7 @@ def save_round(
     writer_record: Mapping[str, Any] | None = None,
     mode: str | None = None,
     first_request: Mapping[str, Any] | None = None,
+    request_record: Mapping[str, Any] | None = None,
 ) -> None:
     """存一轮。`opening_text` 是这条对话的开场盘点：**只在建这条对话那一次写进去**，这条对话已经在了就不动它（`ON CONFLICT` 那一支只
     改 `updated_at`）——第一轮那一份就是它一直带着的那一份。
@@ -1248,7 +1313,10 @@ def save_round(
     `mode`：这一轮开跑时是哪一档（`round_mode`，`ROUND_MODES` 里的一个，`agent.dispatch` 定的）；`None` = 不记（老调用方、夹具）。
 
     `first_request`：这一轮第一次请求有多大（`round_first_request`，`{estimatedTokens, historyTokens, fixedTokens, inputTokens, outputTokens}`，
-    `agent.dispatch` 交来的）；`None` = 不记（老调用方、夹具、一次请求都没发出去）。"""
+    `agent.dispatch` 交来的）；`None` = 不记（老调用方、夹具、一次请求都没发出去）。
+
+    `request_record`：这一轮第一次请求真发出去的那一份（调试页，`request_record.sent_request` 那个形状，密钥已经换掉）；进 `request_fixed` /
+    `request_message` / `round_request`（`_save_request_record`）。`None` = 不记（老调用方、夹具）。"""
     from pydantic_ai.messages import ModelMessagesTypeAdapter
     message_json = ModelMessagesTypeAdapter.dump_json(messages, ensure_ascii=False).decode()
     now = _now()
@@ -1319,7 +1387,55 @@ def save_round(
                 (round_id, int(first_request["estimatedTokens"]), int(first_request["historyTokens"]), int(first_request["fixedTokens"]),
                  first_request.get("inputTokens"), first_request.get("outputTokens")),
             )
+        if request_record is not None:
+            _save_request_record(conn, round_id, request_record, now)
         conn.commit()
+
+
+def _canonical(value: Any) -> str:
+    """按内容去重用的那一份字（键排好、不转义中文、不留空格）：同样的内容每次拼出来一样。"""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def content_hash(value: Any) -> str:
+    """`request_fixed` / `request_message` 的键：内容（`_canonical`）的 sha256。"""
+    import hashlib
+
+    return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
+
+
+def _save_request_record(conn: sqlite3.Connection, round_id: str, record: Mapping[str, Any], now: str) -> None:
+    """这一轮第一次请求真发出去的那一份（调试页，单子 order-debug-mode 第 3 节）：固定的那一截、每一条消息按内容只存一份（已有的不重写），
+    这一轮记引用。`sent`（`request_record.NOT_SENT` / `RECORDED` / `UNRECORDED`）：一次请求都没发出去、发了没记下的，只记一行 `sent`。"""
+    sent = int(record.get("sent") or 0)
+    if sent != 1:
+        conn.execute(
+            "INSERT OR REPLACE INTO round_request(round_id,sent,fixed_hash,round_instructions_json,round_parts_json,history_json,request_json,"
+            "summary_id,recorded_at) VALUES(?,?,NULL,'[]','[]','[]','[]',NULL,?)", (round_id, 0 if sent == 0 else 2, now),
+        )
+        return
+    fixed = {"systemPrompts": list(record["systemPrompts"]), "instructions": list(record["instructions"]), "tools": list(record["tools"])}
+    fixed_hash = content_hash(fixed)
+    conn.execute(
+        "INSERT OR IGNORE INTO request_fixed(hash,system_prompt_json,instructions_json,tools_json,created_at) VALUES(?,?,?,?,?)",
+        (fixed_hash, _canonical(fixed["systemPrompts"]), _canonical(fixed["instructions"]), _canonical(fixed["tools"]), now),
+    )
+
+    def stored(messages: Sequence[Any]) -> list[str]:
+        hashes = []
+        for message in messages:
+            digest = content_hash(message)
+            conn.execute("INSERT OR IGNORE INTO request_message(hash,message_json) VALUES(?,?)", (digest, _canonical(message)))
+            hashes.append(digest)
+        return hashes
+
+    history = [{"roundId": one.get("roundId"), "messages": stored(one.get("messages", []))} for one in record.get("history", [])]
+    conn.execute(
+        "INSERT OR REPLACE INTO round_request(round_id,sent,fixed_hash,round_instructions_json,round_parts_json,history_json,request_json,"
+        "summary_id,recorded_at) VALUES(?,1,?,?,?,?,?,?,?)",
+        (round_id, fixed_hash, _canonical(list(record.get("roundInstructions", []))), _canonical(list(record.get("roundParts", []))),
+         _canonical(history), _canonical(stored(record.get("request", []))), record.get("summaryId"), now),
+    )
 
 
 def first_request_size(package: str | Path, thread_id: str) -> dict[str, Any] | None:

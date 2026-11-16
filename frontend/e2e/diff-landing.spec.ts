@@ -139,10 +139,18 @@ async function inItsScroller(row: Locator): Promise<boolean> {
   });
 }
 
+/** 样书里这几张卡的名字（标签上那几个字）。 */
+const CARD_NAME: Record<string, string> = { k1: "沈砚", k3: "青绫纸" };
+
 /** 世界观页、设定卡那一段，开着 `id` 那一张卡，整栏滚到底（作者正在看卡的下面那一截）。回滚到底时的 `scrollTop`。 */
 async function worldScrolledDown(page: Page, id: string): Promise<number> {
   await page.getByRole("button", { name: "设定卡", exact: true }).click();
   await page.locator(`[data-world-list] [data-setting-row="${id}"]`).click();
+  /*
+    等这张卡那个标签选中（每张卡一个标签，作者 11-15 批的标签页）再滚：开新标签、挂上新的一页，旧那一页卸掉。~~点完马上滚~~：点一行原来是先换会话、下一拍才切
+    标签，滚的那一下赶上换页，滚的是要卸掉的那一页（整门槛 @90be8ac 读回 0）；产品那边改成同一下点击里就切好（`TabsProvider` 的「会话 → 标签」），这里照样等。
+  */
+  await expect(page.getByRole("tab", { name: CARD_NAME[id], exact: true, selected: true })).toBeVisible();
   const scroller = page.getByTestId("world-list-scroll");
   const at = await scroller.evaluate((node) => {
     node.scrollTop = node.scrollHeight;

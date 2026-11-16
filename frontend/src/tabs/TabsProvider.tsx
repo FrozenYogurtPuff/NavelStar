@@ -341,8 +341,14 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     }
   }, [work, scheduleSave]);
 
-  // 会话那一份导航 → 标签（每一拍都对一次：只比几格字，快照是一个小对象）。
-  useEffect(() => {
+  /*
+    会话那一份导航 → 标签（每一拍都对一次：只比几格字，快照是一个小对象）。
+    在画出来之前对（`useLayoutEffect`，~~`useEffect`~~）：在一页里点去别处（清单点另一张卡、章树点另一章），会话先换、这里才开 / 切到那个标签。
+    `useEffect` 里切，切标签那一笔是另起的一拍（React 把 effect 里的 setState 排到下一个任务），中间那一段**上一个标签那一页画着新那张卡**——标签栏还亮着
+    上一个，那一页的样子（版本轴折着哪几组、滚到哪）也是上一个标签的；机器忙的时候这一段有几十毫秒（CONTROL 整门槛 @90be8ac 的 trace：点「青绫纸」以后
+    29ms 里「沈砚」那个标签画着青绫纸、版本轴照沈砚那一份展开着，之后换成新开的「青绫纸」、折回去）。在这里切，同一下点击里就换好、只画一次。
+  */
+  useLayoutEffect(() => {
     const handoff = focusHandoffRef.current;
     if (handoff !== null) {
       if (handoff.seen) focusHandoffRef.current = null;
