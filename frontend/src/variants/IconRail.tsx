@@ -2,7 +2,7 @@ import { createContext, useEffect, useRef, useState, type ReactNode } from "reac
 import { ICON_RAIL_WIDTH } from "../appearance";
 import { LAYER } from "../layers";
 import { useSession, type Session } from "../session";
-import { activeTab, type TabKind, type TabPlace } from "../tabs/tabModel";
+import { focusedTab, type TabKind, type TabPlace } from "../tabs/tabModel";
 import { useOptionalTabs, type TabsApi } from "../tabs/TabsProvider";
 import type { Page, PlanPane, Surface, WorldPane } from "../types";
 import { Glyph } from "../ui";
@@ -77,7 +77,8 @@ function railPlace(kind: TabKind, session: Session): TabPlace {
 
 /** 图标栏亮哪一颗（单子第 1 节）：刚操作的那一组当前标签的那一种。 */
 function railKindOn(tabs: TabsApi): TabKind | null {
-  return activeTab(tabs.state[tabs.state.focus])?.kind ?? null;
+  // 刚操作的是浮窗里那一页（第三期）：亮它那一种（同点在一组里）。~~`activeTab(tabs.state[tabs.state.focus])`~~。
+  return focusedTab(tabs.state)?.kind ?? null;
 }
 
 /**
