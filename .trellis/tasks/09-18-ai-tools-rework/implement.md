@@ -3356,3 +3356,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - ↺ 绝对定位在时间点那一行 ⌄ 右边约 8px、伸进抬头右边留白；有 / 没有 ↺ 三颗箭头右边 x 相同（e2e 量）；换位置那种排法照常跟在后面。
   - 纯外观小改（整门槛 @97f6381 PASS 之后）：定向 vitest VariantAWrite 228/228、e2e header-three-lines + row-icon-order 13/13 + 作者看图，不重跑整门槛。
   - 合入：只前端，不停 8000；ff；GET /work 200。
+- **11-16 合入 `9b1b3c1`（调试页后端 DEBUG-BE + 协作对话列表 lastMessage THREADLAST）**：作者 11-15「添加一个开发者模式……调试界面会显示……AI上下文包括的所有内容，按照系统提示词、上下文部分、轮次等进行分割」（经 exp EXP-BATCH33），后端那一半先合；作者 11-16「1、2，可以」——只合、不出包、不推。界面暂时不用。
+  - DEBUG-BE（be 8b01c97、377390d、1ceafc1）：每轮第一次请求真发出去的那一份在发出那一刻记下——request_fixed（系统提示词 / instructions / 工具说明按哈希一份）、request_message（消息按哈希去重）、round_request（每轮引用 + 重发的历史）；只加表不升版本号；旧轮回「记录之前」；GET /agent/debug/threads、/rounds?thread=、/round?id=，七块后端分好；回包 / 新表不带 key（假 key 逐字扫）。样例 4 轮实存 7.6 万字（不去重 24.8 万）。刀 K1–K5。
+  - THREADLAST（be f089d41、4e07258）：GET /agent/threads 每条多可选 lastMessage（同 /agent/manage/threads 口径：最新一轮没单删的作者原话、截 200、空 null）。
+  - schema.ts 两次重生成由 be 做（CONTROL 准 be 动这一个生成文件）；@377390d 整门槛 api:check 红过一次（没重生成），1ceafc1 补。
+  - 门槛 @1ceafc1 PASS（pytest 5084 / verify 8270+1 / e2e 800）、@9b1b3c1 PASS（ruff 0 / mypy 0 / pytest 5086 / verify 8270+1 / e2e 802）。
+  - 合入：quiet-8000 09:15:54 OK；backup-books-stop-8000 before-debug-threadlast（四本 integrity ok，ts 20261116-091605）；ff 09:16；8000 照原命令 09:16:22 起；OpenAPI 有 /agent/debug/threads|rounds|round、lastMessage；GET /work 200；四本每个 sqlite3 quick_check ok、历史索引 8 / 8 / 9 / 28。
