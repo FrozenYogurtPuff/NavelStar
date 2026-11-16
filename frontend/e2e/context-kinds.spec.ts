@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startGatedWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
-import { openContextCard as openCard } from "./lib/contextCard";
+import { closeContextCard, openContextCard as openCard } from "./lib/contextCard";
 import { railItem } from "./lib/nav";
 
 /**
@@ -53,13 +53,14 @@ const contextCard = (page: Page) => page.getByRole("dialog", { name: "上下文"
 const sectionOf = (page: Page, title: string) => contextCard(page).getByRole("region", { name: title, exact: true });
 const rowOf = (page: Page, id: string): Locator => contextCard(page).locator(`[data-context-entry="${id}"]`);
 
-/** 进到正在说的那一条（「上下文」卡只挂在那里）：还没有对话时点目录抬头上那颗「＋ 新对话」。同 `float-context.spec.ts`。 */
+/** 打开上下文弹窗：输入框上面那一行点「共 N 项」（第二期 2d，`lib/contextCard.ts`）。~~进到正在说的那一条（「上下文」卡只挂在那里）~~：主页上也开得了。 */
 async function openContextCard(page: Page) {
-  // 「上下文」那张卡（作者 11-14 · B 起默认收成输入框上面一排标签）：进正在说的那一条、点「共 N 项」摊开（`lib/contextCard.ts`）。
   await openCard(page);
 }
 
 async function send(page: Page, text: string): Promise<string> {
+  // 上下文弹窗盖在整页上（第二期 2d）：开着点不到「发送」，先关上。
+  await closeContextCard(page);
   const request = page.waitForRequest((item) => item.url().includes("/api/agent/chat") && item.method() === "POST");
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill(text);
   await page.getByRole("button", { name: "发送" }).click();

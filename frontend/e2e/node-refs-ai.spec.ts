@@ -75,7 +75,7 @@ test("AI 加一段对应正文：卡上那一句 → live 里节点详情有绿�
   await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  await expect(livePanel(page).page().getByText("1 条待处理")).toBeVisible({ timeout: 60_000 });
+  await expect(livePanel(page).page().locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 60_000 });
   const card = sidebar(page).locator('li[data-card-kind="plan.node.ref.add"]');
   await expect(card.locator("[data-card-title]")).toHaveText("当众揭穿");
   await expect(card).toContainText("对应正文");

@@ -99,7 +99,7 @@ test("参考资料：live 胶囊从创作页那一条换过来，同样落到中
   await proposeToolRounds(world, { threadId: "e2e-landing-capsule", chapterId: "c3", rounds: [[TEXT_CHANGE, MATERIAL_EDIT]] });
   const sidebar = await openRound(page);
   const panel = sidebar.getByRole("region", { name: "提议列表" });
-  await expect(panel.page().getByText("2 条待处理", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(panel.page().locator("[data-proposal-pending]")).toHaveText("2 条待处理", { timeout: 60_000 });
   await panel.page().getByRole("button", { name: "进入 live mode" }).click();
   // 头一条是正文那一处，停在创作页；下一处换到世界观那一份资料。
   await expect(page.getByLabel("正文预览")).toBeVisible();
@@ -247,7 +247,7 @@ test("同一张卡上前一条改过的那一格还画着：胶囊从描述那�
   });
   const sidebar = await openRound(page);
   const panel = sidebar.getByRole("region", { name: "提议列表" });
-  await expect(panel.page().getByText("2 条待处理", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(panel.page().locator("[data-proposal-pending]")).toHaveText("2 条待处理", { timeout: 60_000 });
   await panel.page().getByRole("button", { name: "进入 live mode" }).click();
   await expect(page.locator("[data-world-main] [data-live-card-text]")).toBeVisible();
   await settle(page);

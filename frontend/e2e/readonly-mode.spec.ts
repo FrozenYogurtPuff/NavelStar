@@ -149,7 +149,7 @@ async function withProposals(page: Page, world: World) {
   await page.goto("/");
   await openChapter3(page);
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  await expect(page.getByText("2 条待处理", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("[data-proposal-pending]")).toHaveText("2 条待处理", { timeout: 30_000 });
 }
 
 const firstCard = (page: Page): Locator =>

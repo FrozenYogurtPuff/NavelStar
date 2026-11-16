@@ -255,22 +255,27 @@ test.describe("B · 上下文收成输入框上面一排标签", () => {
     await expect(card).toHaveCount(0);
   });
 
-  test("提示语跟着页面走，可访问名不变；没有待处理时「提议列表」那张卡不画", async ({ page, world }) => {
-    // 提示后面都接一句 @ 的用法（作者 11-14 批 · F，`MENTION_HINT`）。
+  test("提示语跟着页面走，可访问名不变；一条提议都没有时输入框上面那一条（提议 N 条）不出现", async ({ page, world }) => {
+    /*
+      提示后面都接一句 @ 的用法（作者 11-14 批 · F，`MENTION_HINT`）。停在协作主页上（开书没有开着的对话）：各页那一句后面先接「，发出去会开一个新对话」
+      （作者 11-15，单子 order-tabs 5.1）。~~没有待处理时「提议列表」那张卡不画~~：那张卡整个拿掉了（单子 5.2，提议列表在输入框上面那一条往上弹出的那一栏里），
+      一条提议都没有时那一条也不画。
+    */
     await page.goto("/");
     await openWrite(page);
-    await expect(composer(page)).toHaveAttribute("placeholder", "对这一章说点什么，输入 @ 引用设定或章节…");
+    await expect(composer(page)).toHaveAttribute("placeholder", "对这一章说点什么，发出去会开一个新对话，输入 @ 引用设定或章节…");
     await expect(sidebar(page).locator("[data-live-panel]")).toHaveCount(0);
+    await expect(sidebar(page).locator("[data-proposal-bar]")).toHaveCount(0);
 
     await openPlanNode(page);
-    await expect(composer(page)).toHaveAttribute("placeholder", "对这个节点说点什么，输入 @ 引用设定或章节…");
+    await expect(composer(page)).toHaveAttribute("placeholder", "对这个节点说点什么，发出去会开一个新对话，输入 @ 引用设定或章节…");
     await goTo(page, "时间轴");
-    await expect(composer(page)).toHaveAttribute("placeholder", "对故事计划说点什么，输入 @ 引用设定或章节…");
+    await expect(composer(page)).toHaveAttribute("placeholder", "对故事计划说点什么，发出去会开一个新对话，输入 @ 引用设定或章节…");
 
     await openWorldCard(page, world, "北衙");
-    await expect(composer(page)).toHaveAttribute("placeholder", "对『北衙』这张卡说点什么，输入 @ 引用设定或章节…");
+    await expect(composer(page)).toHaveAttribute("placeholder", "对『北衙』这张卡说点什么，发出去会开一个新对话，输入 @ 引用设定或章节…");
     await goTo(page, "参考资料");
-    await expect(composer(page)).toHaveAttribute("placeholder", "对设定说点什么，输入 @ 引用设定或章节…");
+    await expect(composer(page)).toHaveAttribute("placeholder", "对设定说点什么，发出去会开一个新对话，输入 @ 引用设定或章节…");
   });
 });
 

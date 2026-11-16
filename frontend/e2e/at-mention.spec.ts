@@ -102,7 +102,8 @@ test("@北衙：选中后清单里手动加了它、上面那排多一枚，框�
   await api(world, "PATCH", "/cards/concept/k4/existence", { existsUntil: "t1" });
   await page.goto("/");
   await openChapter(page, "青绫纸");
-  await expect(box(page)).toHaveAttribute("placeholder", "对这一章说点什么，输入 @ 引用设定或章节…");
+  // 停在协作主页上（还没有对话）：那一句后面先接「，发出去会开一个新对话」（作者 11-15，单子 order-tabs 5.1）。
+  await expect(box(page)).toHaveAttribute("placeholder", "对这一章说点什么，发出去会开一个新对话，输入 @ 引用设定或章节…");
   await page.mouse.move(2, 2);
   await shoot(page, "0-提示.png");
 

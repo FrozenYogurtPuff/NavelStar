@@ -236,13 +236,14 @@ test("上下文「＋ 添加…」十一把挑选框照旧：清单露出不止�
   await floatSidebar.getByRole("menu", { name: "新建", exact: true }).getByRole("menuitem", { name: "新建笔记" }).click();
   await expect(win.locator('[data-float-body] [data-card^="note:"] textarea')).toBeFocused();
   await win.getByRole("button", { name: "最小化", exact: true }).click();
-  // 「上下文」那张卡（作者 11-14 · B 起默认收成输入框上面一排标签）：进正在说的那一条、点「共 N 项」摊开（`lib/contextCard.ts`）。
+  // 上下文弹窗（作者 11-15，单子 order-tabs 5.3 / 2d：输入框上面一行，点「共 N 项」开弹窗，`lib/contextCard.ts`）。
   const card = await openContextCard(page);
   // 卡上的「＋ 添加…」正好是这十一把：多一把少一把都要有人来补这张单子。
   await expect(card.getByRole("button", { name: /^＋ 添加/ })).toHaveText(CONTEXT_PICKERS);
   for (const [index, name] of CONTEXT_PICKERS.entries()) {
     await card.getByRole("button", { name, exact: true }).click();
-    const picker = page.getByRole("dialog");
+    // 挑选框开在上下文弹窗上面：~~整页只有它一个 dialog~~，上下文弹窗自己也是一个（`data-context-dialog`），数的是另外那一个。
+    const picker = page.locator('[role="dialog"]:not([data-context-dialog])');
     await expect(picker).toHaveCount(1);
     // 添加技能那两把打开时现读技能清单：等行到了再量（别的几把行是打开那一刻就有的，这一句当场过）。
     await expect(picker.locator("button[data-row-id]").first()).toBeVisible();

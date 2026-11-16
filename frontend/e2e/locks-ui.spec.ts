@@ -407,7 +407,7 @@ async function liveWithLockedBeat(page: Page, world: World, beat: string): Promi
   await expectLock(page, `beat:${beat}`, "own");
   const before = await chapterText(world, "c3");
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
-  await expect(page.getByText("3 条待处理", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("[data-proposal-pending]")).toHaveText("3 条待处理", { timeout: 30_000 });
   await page.getByRole("button", { name: "进入 live mode" }).click();
   await expect(capsule(page).locator("[data-live-count]")).toHaveText("1/3");
   return before;

@@ -137,7 +137,7 @@ async function enterLive(page: Page, said: RegExp) {
   await page.goto("/");
   await railItem(page, "正文").click();
   await sidebar(page).getByRole("button", { name: said }).first().click();
-  await expect(panel(page).page().getByText("3 条待处理")).toBeVisible({ timeout: 30_000 });
+  await expect(panel(page).page().locator("[data-proposal-pending]")).toHaveText("3 条待处理", { timeout: 30_000 });
   await panel(page).page().getByRole("button", { name: "进入 live mode" }).click();
   await expect(position(page)).toHaveText("1/3");
   await expect(capsule(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });

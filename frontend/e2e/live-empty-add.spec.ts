@@ -194,7 +194,7 @@ test("空卷 + 新添一章（带章纲）：创作页那一卷底下一行绿�
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });
-  await expect(panel.page().getByText("1 条待处理")).toBeVisible({ timeout: 60_000 });
+  await expect(panel.page().locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 60_000 });
   await panel.page().getByRole("button", { name: "进入 live mode" }).click();
 
   await expect(
@@ -294,7 +294,7 @@ test("快速道：有卷的书、新卷排在第二卷后面——分组标题�
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });
-  await expect(panel.page().getByText("1 条待处理")).toBeVisible({ timeout: 60_000 });
+  await expect(panel.page().locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 60_000 });
   await panel.page().getByRole("button", { name: "进入 live mode" }).click();
 
   await expectOneHeading(page, VOLUME_TITLE);

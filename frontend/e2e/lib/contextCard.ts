@@ -39,3 +39,14 @@ export async function openContextCard(page: Page): Promise<Locator> {
   await expect(contextCard(page)).toBeVisible();
   return contextCard(page);
 }
+
+/**
+ * 关上上下文弹窗（开着才关）：右上角「关闭上下文」。弹窗是盖在整页上的（`aria-modal`，底下一层遮罩），开着时点不到输入框、「发送」——~~卡挂在那一条里、
+ * 开着照样能发~~（第二期 2d）。要发一句先关它。
+ */
+export async function closeContextCard(page: Page): Promise<void> {
+  const card = contextCard(page);
+  if (!(await card.isVisible())) return;
+  await card.getByRole("button", { name: "关闭上下文" }).click();
+  await expect(card).toBeHidden();
+}

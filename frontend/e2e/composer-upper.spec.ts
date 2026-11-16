@@ -9,9 +9,10 @@ import { startSampleWorld, type World } from "./lib/world";
  * 协作栏框上面那一块（`[data-composer-upper]`：停用告示、上下文标签、引用条）的高度上限（CONTROL 11-15 看 HISTPAGE 截图 07 / 08 / 10：1440×900 带停用告示时
  * 第三行标签只露半截、压在输入框提示字上）。~~最多 22vh~~ → 30vh；再放不下时露不出来的那一头渐隐（`CollabThread` 的 `useScrollEdges`）。
  *
- * 样书、不配模型（停用告示在），正文第 3 章：告示 + 三行标签一共 214px（探针量过）。
+ * 样书、不配模型（停用告示在），正文第 3 章：~~告示 + 三行标签一共 214px~~ → 上下文收成一行（作者 11-15，单子 order-tabs 5.3：一行 +「共 N 项 ›」、
+ * 点开弹窗），告示 + 那一行一共 158px（探针量过）。
  * - 1440×900、1280×800：整块露着、不滚，每一枚标签整个在那一块里面，没有渐隐。
- * - 640 高：放不下 → 在自己里面滚，底边渐隐；滚到底以后顶边渐隐、底边不渐隐，最后一枚整个露出来。
+ * - ~~640~~ 480 高（640 时 30vh = 192 放得下 158；480 时 30vh = 144）：放不下 → 在自己里面滚，底边渐隐；滚到底以后顶边渐隐、底边不渐隐，最后一枚整个露出来。
  * 截图在 `.tmp/composer-upper/`。
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -71,11 +72,12 @@ for (const size of [
   { width: 1440, height: 900 },
   { width: 1280, height: 800 },
 ]) {
-  test(`${size.width}×${size.height} 带停用告示：告示和三行标签整块露着、不滚、不渐隐，没有哪一枚被裁`, async ({ page }) => {
+  test(`${size.width}×${size.height} 带停用告示：告示和那一行上下文整块露着、不滚、不渐隐，没有哪一枚被裁`, async ({ page }) => {
     await page.setViewportSize(size);
     await openChapter3(page);
     const got = await measure(page);
-    expect(got.rows, "样书第 3 章该是三行标签（前提）").toBe(3);
+    // ~~三行标签~~：上下文收成一行（单子 order-tabs 5.3），放不下的那一截在那一行里横着渐隐（`ContextChips`），不往下折。
+    expect(got.rows, "上下文该是一行").toBe(1);
     expect(got.scrollHeight, "内容比露出来的高：那一块在滚").toBeLessThanOrEqual(got.clientHeight + 1);
     for (const chip of got.chips) {
       expect(chip.top).toBeGreaterThanOrEqual(got.top - 0.5);
@@ -88,15 +90,16 @@ for (const size of [
   });
 }
 
-test("窗口矮到放不下（1440×640）：在自己里面滚，底边渐隐；滚到底顶边渐隐、底边不渐隐，最后一枚整个露出来", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 640 });
+test("窗口矮到放不下（1440×480）：在自己里面滚，底边渐隐；滚到底顶边渐隐、底边不渐隐，最后一枚整个露出来", async ({ page }) => {
+  // ~~640~~：上下文收成一行以后告示 + 那一行 158px，640 时 30vh 放得下、问不出放不下的样子。
+  await page.setViewportSize({ width: 1440, height: 480 });
   await openChapter3(page);
   const before = await measure(page);
   expect(before.scrollHeight, "这一档该放不下（前提）").toBeGreaterThan(before.clientHeight + 1);
   await expect(upper(page)).toHaveAttribute("data-overflow-bottom", "");
   await expect(upper(page)).not.toHaveAttribute("data-overflow-top", "");
   expect(before.mask).toContain("linear-gradient");
-  await shoot(page, "1440x640-fade-bottom.png");
+  await shoot(page, "1440x480-fade-bottom.png");
 
   await upper(page).evaluate((element) => {
     element.scrollTop = element.scrollHeight;
@@ -107,7 +110,7 @@ test("窗口矮到放不下（1440×640）：在自己里面滚，底边渐隐�
   const last = after.chips.at(-1);
   if (last === undefined) throw new Error("一枚标签都没有");
   expect(last.bottom).toBeLessThanOrEqual(after.bottom + 0.5);
-  await shoot(page, "1440x640-scrolled-fade-top.png");
+  await shoot(page, "1440x480-scrolled-fade-top.png");
 });
 
 /*

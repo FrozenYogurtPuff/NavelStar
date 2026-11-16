@@ -128,8 +128,13 @@ export async function openChapterInTree(page: Page, title: string): Promise<void
  * 读回来的是记录、不换位置——CONTROL 整门槛 @71a6303 红在 world-rail，另外五份同因空对空绿（TABS-1-FIX / FIX2）。
  */
 export async function putCollabOn(page: Page, side: "left" | "right"): Promise<void> {
-  await expect(page.getByRole("tab", { name: "协作", exact: true })).toBeVisible();
-  const there = page.locator(`[data-tab-group="${side}"]`).getByRole("tab", { name: "协作", exact: true });
+  /*
+    协作标签按种类找（`data-tab-kind="collab"`）：~~名字是「协作」的那个~~——第二期起协作标签可以开好几个，进了一条对话那个标签叫那条对话的名字（第一句话，
+    单子 order-tabs 5.1），只有停在主页的才叫「协作」。有好几个时一起换，看第一个在哪一组就够。
+  */
+  const collab = '[role="tab"][data-tab-kind="collab"]';
+  await expect(page.locator(collab).first()).toBeVisible();
+  const there = page.locator(`[data-tab-group="${side}"] ${collab}`).first();
   if ((await there.count()) === 0) await page.locator("[data-tab-swap]").click();
   await expect(there).toBeVisible();
 }
