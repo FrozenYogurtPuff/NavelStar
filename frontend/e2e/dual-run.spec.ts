@@ -123,7 +123,8 @@ test("A 正在回答时切到 B 发一句：B 马上开始回答、A 照常答�
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(page.getByRole("tab", { name: B_TEXT, exact: true })).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
   await expect(sidebar.getByText("收到（model-a）", { exact: true })).toBeVisible({ timeout: 30_000 });
-  await expect(sidebar.getByText(B_TEXT)).toBeVisible();
+  // 问的那一句在对话里（抬头上也写着第一句，那一处另算）。
+  await expect(sidebar.getByTestId("collab-thread").getByText(B_TEXT)).toBeVisible();
   await expect(sidebar.getByText(A_TEXT)).toHaveCount(0);
   // 服务商那头：两次对话请求都到了（先 A 后 B），A 那一次没被掐断。
   const chats = () => provider.seen.filter((one) => one.tools.length > 0);
@@ -138,7 +139,7 @@ test("A 正在回答时切到 B 发一句：B 马上开始回答、A 照常答�
   expect(chats().map((one) => one.closed)).toEqual([false, false]);
   await expect(sidebar.getByText("收到（model-a）。", { exact: true })).toBeVisible();
   await tabA.click();
-  await expect(sidebar.getByText(A_TEXT)).toBeVisible();
+  await expect(sidebar.getByTestId("collab-thread").getByText(A_TEXT)).toBeVisible();
   await expect(sidebar.getByText("收到（model-a）。", { exact: true })).toBeVisible();
   await expect(sidebar.getByText(B_TEXT)).toHaveCount(0);
 });

@@ -366,7 +366,8 @@ revise("右边那一格拖到最窄（260）、胶囊满编（同一处两版）
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("把这三句改一下");
   await page.getByRole("button", { name: "发送" }).click();
   await expect(sidebar(page).getByText("这几处都提好了。").first()).toBeVisible({ timeout: 30_000 });
-  // 流过来时光标空着，第一条亮起来（CONTROL 10-15 定的第 1 条）。
+  // 流过来时光标空着，第一条亮起来（CONTROL 10-15 定的第 1 条）。AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+  await openProposalPopup(page);
   await expect(count(page)).toHaveText("1/3", { timeout: 15_000 });
   await twoVersionsAtThird(page);
   // 满编时协作栏正常宽（316）也已经收了一档（10-15 量的：`live mode` 那几个字收掉）；拖到 260 再看。
@@ -590,6 +591,8 @@ carousel("设置文件里留着旧的 `liveModeEnabled: false`：AI 一轮提议
   await page.getByRole("button", { name: "发送" }).click();
   try {
     await world.waitForStep!(2);
+    // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+    await openProposalPopup(page);
     await expect(count(page)).toHaveText("1/1", { timeout: 15_000 });
     await expect(bar(page)).toHaveAttribute("data-live-bar", "live");
     await expect.poll(() => barColor(page)).toBe(LIVE_ON);

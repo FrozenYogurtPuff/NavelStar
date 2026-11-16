@@ -1642,7 +1642,13 @@ describe("进出落点（§13.2）", () => {
   it("「＋ 新对话」：停在顶上", async () => {
     const pane = await liveAt500();
     fireEvent.click(within(sidebar()).getByRole("button", { name: "＋ 新对话" }));
-    expect(pane.scrollTop).toBe(0);
+    /*
+      ~~同一个滚动区回到 0~~：标签页里「＋ 新对话」开在新标签里（单子 5.1），每个协作标签一份协作格（单子 order-dual-run）——眼前是新那个标签那一份，停在顶上；
+      原来那一条的标签留着、它那一格的位置没被拽动。
+    */
+    await waitFor(() => expect(live()).not.toBe(pane));
+    expect(live().scrollTop).toBe(0);
+    expect(pane.scrollTop).toBe(500);
   });
 
   /*

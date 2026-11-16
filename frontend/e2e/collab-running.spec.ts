@@ -6,6 +6,7 @@ import { startFakeChatProvider, type FakeChatProvider, type HandoffPlan, type Pa
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
 import { railItem } from "./lib/nav";
+import { openProposalPopup, proposalBar, proposalPopup } from "./lib/proposalBar";
 
 /**
  * 协作栏一轮还在回答时的规矩（EXP-BATCH3 单 13 · U1 / U2 / U5 / U6 / U7，单子 order-fe-collab-running；exp 复现在 `exp-batch3-evidence/d/`）。
@@ -52,7 +53,7 @@ const test = base.extend<{ world: World; provider: FakeChatProvider }>({
 test.use({ viewport: { width: 1440, height: 1300 } });
 
 const RUNNING = (act: string) => `AI 正在回复，回复完成后才能${act}。`;
-const AUTO_RUNNING = "全自动模式进行中，可点击右下角的停止按钮停止。";
+/* ~~`AUTO_RUNNING`：全自动开着时目录里别的行悬停那一句~~——只给 U2 用，U2 照「不同对话同时回答」改了（作者 11-16，单子 order-dual-run），那几行点得进。 */
 
 /** 样书第 3 章「青绫纸」的第 2、3 段（同 `no-overwrite.spec.ts`）。 */
 const P2 = "信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。";
@@ -294,10 +295,12 @@ test("U1 · 回答中卡组「再抽一次」、胶囊「继续抽卡」、多�
   provider.fail(null);
 
   // 进 live（胶囊上那一排；提议到了多半已经自己进了），再开一轮压在闸上。
-  // 「进入」在输入框上面那一条上（第二期 2c，~~协作栏最上面那条胶囊条~~）。
-  const enter = page.locator("[data-proposal-bar]").getByRole("button", { name: "进入 live mode" });
-  await expect(capsule(page).or(enter).first()).toBeVisible({ timeout: 30_000 });
+  // 「进入」在输入框上面那一条上（第二期 2c，~~协作栏最上面那条胶囊条~~）。AI 顺势进的预览弹出栏收着（`liveEnteredBy`），那一条上写「预览中 n/N」：胶囊在弹出栏最上面一格，先展开。
+  const enter = proposalBar(page).getByRole("button", { name: "进入 live mode" });
+  const previewing = proposalBar(page).locator("[data-proposal-previewing]");
+  await expect(previewing.or(enter).first()).toBeVisible({ timeout: 30_000 });
   if (await enter.isVisible()) await enter.click();
+  await openProposalPopup(page);
   await expect(capsule(page)).toBeVisible();
   provider.hold();
   await say(page, "再说两句");
@@ -310,7 +313,8 @@ test("U1 · 回答中卡组「再抽一次」、胶囊「继续抽卡」、多�
   await expect.soft(capsuleReroll).toHaveAttribute("title", RUNNING("继续抽卡"));
   await shoot(capsule(page), "u1-capsule-running.png");
   await shoot(sidebar(page).locator("[data-version-deck]").first(), "u1-deck-running.png");
-  const panel = sidebar(page).getByRole("region", { name: "提议列表" });
+  // ~~「提议列表」那张卡~~（第二期 2c 拆了）：多选、勾选在弹出栏里（胶囊下面那一串，`ProposalList`）。
+  const panel = proposalPopup(page);
   await panel.getByRole("button", { name: "多选", exact: true }).click();
   await panel.getByRole("checkbox", { name: "选中第 1 处" }).check();
   const batchReroll = capsule(page).getByRole("group", { name: "批阅选中的几条" }).getByRole("button", { name: "继续抽卡选中的 1 条", exact: true });
@@ -330,7 +334,12 @@ test("U1 · 回答中卡组「再抽一次」、胶囊「继续抽卡」、多�
 // U2
 // ---------------------------------------------------------------------------------------------------------------------------------------
 
-test("U2 · 回答中、全自动开着时历史里别的行点不进（灰、悬停那一句），这一轮照常说完、不被停掉；说完以后能切", async ({ page, world, provider }) => {
+/*
+  ~~U2 · 回答中、全自动开着时历史里别的行点不进（灰、悬停那一句），这一轮照常说完、不被停掉；说完以后能切~~——作者 11-16 推翻（exp EXP-BATCH37，单子 order-dual-run：
+  「同一时间只有一条对话在回答：不可以」）。每个对话标签都是真的：正在回答 / 全自动在跑时在这一条的目录里点别的一行，那一条开在一个新标签里、切过去；正在答的这一条在它
+  自己那个标签里接着答，不被停掉（「这一轮照常说完、不被停掉」那一半照旧守着）。
+*/
+test("U2 · 回答中、全自动开着时在目录里点别的一行：开在新标签里、切过去；正在答的那一轮、全自动在它自己那个标签里照常说完，不被停掉", async ({ page, world, provider }) => {
   test.setTimeout(240_000);
   // 另一条对话（「‹ 历史」里要点的那一行）。
   await proposeToolRounds(world, {
@@ -352,17 +361,29 @@ test("U2 · 回答中、全自动开着时历史里别的行点不进（灰、�
   // 这一轮还压着、还没存下，目录里还没有它：对话 id 从发出去的那一笔里读。
   const mine = { threadId: String(chats[0].body.threadId) };
 
+  // 在主页上发的这一句：主页那个标签就地变成这一条（`homeBecame`）。记下它的标签，后面切回来用（回主页以后它写「协作」）。
+  const mineTab = page.getByRole("tab", { name: "说一段长一点的", exact: true });
+  await expect(mineTab).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
+  const mineId = await mineTab.getAttribute("data-tab-id");
+  const backToMine = async () => {
+    await page.locator(`[role="tab"][data-tab-id="${mineId}"]`).click();
+    // 那个标签答着时回过主页（「列表」）：从它的目录点回它自己那一条，就地回去（不另开标签）。
+    const row = sidebar(page).locator(`[data-thread-row="${mine.threadId}"] > button`).first();
+    if (await row.isVisible()) await row.click();
+  };
+
   await sidebar(page).getByRole("button", { name: "列表", exact: true }).click();
   const other = sidebar(page).locator('[data-thread-row="e2e-collab-running-other"] > button').first();
   await expect(other).toBeVisible();
-  await expect.soft(other).toBeDisabled();
-  await expect.soft(other).toHaveAttribute("title", RUNNING("打开别的对话"));
-  await shoot(sidebar(page), "u2-history-running.png");
-  // 绕过按钮也不切。
-  await bypass(other);
-  await page.waitForTimeout(800);
-  // 回到正在说的那一条：这一轮还在，没被停掉；放闸以后照常说完。
-  await sidebar(page).locator(`[data-thread-row="${mine.threadId}"] > button`).first().click();
+  // ~~灰着、悬停「回复完成后才能打开别的对话」~~：点得进，开在新标签里。
+  await expect(other).toBeEnabled();
+  await other.click();
+  // 切过去了：屏幕上是那一条对话（夹具那一轮的问句，卡上那一处画的是逐字对比，不拿改成的字来认），没有「停止回复」（正在答的那一条在它自己那个标签里）。
+  await expect(rounds(page).first()).toContainText("第 1 轮：请改这几处", { timeout: 30_000 });
+  await expect(stop(page)).toHaveCount(0);
+  await shoot(sidebar(page), "u2-other-while-running.png");
+  // 回到正在答的那一条：这一轮还在，没被停掉；放闸以后照常说完。
+  await backToMine();
   await expect(stop(page)).toBeVisible();
   provider.release();
   await expect(stop(page)).toHaveCount(0, { timeout: 30_000 });
@@ -378,7 +399,7 @@ test("U2 · 回答中、全自动开着时历史里别的行点不进（灰、�
   // ~~看假服务商记下的 `closed`~~：Node 读完请求体就报 close，压在闸上又照常说完的那一次也记成 closed，说明不了什么。
   await expect(rounds(page).last()).toContainText("收到（model-a）。");
 
-  // 全自动开着（第 0 步说完、替身那一次压在闸上：这一刻没有一轮在回答）：照样点不进，悬停全自动那一句。
+  // 全自动开着（第 0 步说完、替身那一次压在闸上：这一刻没有一轮在回答）：~~照样点不进~~ 同样开在新标签里，全自动在这一条自己那个标签里接着跑完。
   provider.holdStandIn();
   provider.standIn([{ next: { kind: "stop", reason: "看过了" } }]);
   await modeTrigger(page).click();
@@ -387,18 +408,13 @@ test("U2 · 回答中、全自动开着时历史里别的行点不进（灰、�
   await say(page, "把这一章收一收");
   await expect.poll(() => provider.standInSeen.length, { timeout: 60_000 }).toBe(1);
   await sidebar(page).getByRole("button", { name: "列表", exact: true }).click();
-  await expect.soft(other).toBeDisabled();
-  await expect.soft(other).toHaveAttribute("title", AUTO_RUNNING);
-  await sidebar(page).locator(`[data-thread-row="${mine.threadId}"] > button`).first().click();
-  provider.releaseStandIn();
-  await expect(sidebar(page).locator("[data-auto-end]")).toContainText("看过了", { timeout: 60_000 });
-
-  // 都停了：点得进那一条。
-  await sidebar(page).getByRole("button", { name: "列表", exact: true }).click();
   await expect(other).toBeEnabled();
   await other.click();
-  // 切过去了：屏幕上是那一条对话（夹具那一轮的问句，卡上那一处画的是逐字对比，不拿改成的字来认）。
   await expect(rounds(page).first()).toContainText("第 1 轮：请改这几处", { timeout: 30_000 });
+  await backToMine();
+  provider.releaseStandIn();
+  await expect(sidebar(page).locator("[data-auto-end]")).toContainText("看过了", { timeout: 60_000 });
+  expect(aborted).toEqual([]);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------------

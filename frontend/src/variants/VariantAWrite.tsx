@@ -3095,6 +3095,8 @@ function CollabTab({
    * ~~一起卸掉~~ 的对话那一片一起藏起来，点不到。哪天重出多一个入口（顶栏、横幅、整本
    * 清单回来），它立刻是承重的，而它坏起来是静悄悄的。
    */
+  const pendingAskRef = useRef(pendingAsk);
+  pendingAskRef.current = pendingAsk;
   useEffect(() => {
     // B8-3（D69）：~~收起历史~~ 回到正在说的那一条，停在新的那一轮。
     if (pendingAsk === null) return;
@@ -3296,12 +3298,24 @@ function CollabTab({
    */
   const startNewThreadWith = (text: string): boolean => {
     const id = newThreadId(focus);
+    /*
+      标签页里在一条对话里另起：开在新标签里，**那个标签那一份协作格**接这一句（钉、发、落点都在那一份上，`pendingAsk` 只交给 live 的那一份）；这一份手上那一条不动
+      （每个协作标签一份，单子 order-dual-run）。~~这一份先钉上新那一条再开标签~~：钉了就是换了这一份的 `CollabThread`，而这一份马上就看不见、卸掉了。
+    */
+    if (collabTabs !== null && ownTarget?.kind === "thread") {
+      session.askAgainAt({ threadId: id, text, derivedFromItemId: null, direction: null, quote: null });
+      collabTabs.openThread(id);
+      return true;
+    }
     session.pinThread({ threadId: id });
     session.askAgainAt({ threadId: id, text, derivedFromItemId: null, direction: null, quote: null });
-    // 另起的这一条开在新标签里（单子 5.1「在主页上发一句：开一个新对话，开在新标签里」）；手上是还没建的新对话那个标签，就是它自己变成这一条。
+    /*
+      手上是还没建的新对话那个标签：就是它自己变成这一条。主页上（目录里发的一句）：这个主页标签就地变成那一条、左边原位补一个新主页（`homeBecame`，同输入框那一路），
+      ~~开在新标签里~~——那一句是这一份发出去的，新标签是另一份。
+    */
     if (collabTabs !== null && ownTarget !== null) {
       if (ownTarget.kind === "draft") collabTabs.draftBecame(id);
-      else collabTabs.openThread(id);
+      else collabTabs.homeBecame(id);
     }
     setView({ kind: "live" });
     land("top");
@@ -3387,7 +3401,9 @@ function CollabTab({
       appliedTab.current = ownKey;
       session.pinThread({ threadId: id });
       setView({ kind: "live" });
-      land("bottom", id);
+      // 这个标签是为接一句拟好的话开的（一条对话里另起一条 → 开在新标签里，`startNewThreadWith`）：落点照那一句那一轮（新的那一轮顶端 +10，同上面 `pendingAsk` 那个 effect），不落到底。
+      if (pendingAskRef.current?.threadId === id) land("land");
+      else land("bottom", id);
       return;
     }
     if (pinnedThreadId !== null) {
