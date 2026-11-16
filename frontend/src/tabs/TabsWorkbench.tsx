@@ -22,7 +22,7 @@ import { ListColumn, ListColumnInFloat, ListColumnOff } from "../variants/LeftRa
 import { ResizeHandle, TabSwapButton, type GroupWidth } from "../variants/ResizeHandle";
 import { floatFormOf } from "./floatTabs";
 import { InTabsContext, TabFocusedContext, TabFocusHandoffContext, TabSideContext } from "./inTabs";
-import { floatDropRect, followPointer, inTabGroups, setDragGhost, setDropMark, swallowNextClick, tabBarHit, useDragGhost, useDropMark } from "./tabDrag";
+import { floatDropRect, followPointer, inTabGroups, setDragChip, setDragGhost, setDropMark, swallowNextClick, tabBarHit, useDragChip, useDragGhost, useDropMark } from "./tabDrag";
 import { activeTab, findFloating, fixedGroup, type GroupSide, type Tab } from "./tabModel";
 import { TAB_GLYPH, tabFullTitle, tabTitle } from "./tabPlaces";
 import { useTabs } from "./TabsProvider";
@@ -90,11 +90,15 @@ export function TabsShell({ listHead, notices, renderPage }: { listHead: ReactNo
         </ListColumn>
       )}
       <TabDragGhost />
+      <TabDragChip />
     </InTabsContext.Provider>
   );
 }
 
-/** 标签拖到中间时那个虚线框：松手后浮窗在哪、多大；这一页不能放进浮窗（设置）就画成「不行」那一档、写一句为什么。 */
+/**
+ * 标签拖到中间时那个虚线框：松手后浮窗在哪、多大。头上一行同原型 6「拖标签」：图标 + 名字，右边一句「松手变成浮窗」；这一页不能放进浮窗（设置）就画成「不行」那一档，
+ * 那一行写「「设置」不能放进浮窗」。
+ */
 function TabDragGhost() {
   const ghost = useDragGhost();
   if (ghost === null) return null;
@@ -104,13 +108,36 @@ function TabDragGhost() {
       data-allowed={ghost.allowed ? "" : undefined}
       aria-hidden="true"
       style={{ left: ghost.rect.left, top: ghost.rect.top, width: ghost.rect.width, height: ghost.rect.height }}
-      className={`pointer-events-none fixed ${LAYER.drag} rounded-xl border-2 border-dashed ${ghost.allowed ? "border-[#b87819]/60 bg-white/45" : "border-[#c4b5a3]/70 bg-[#f3eee8]/60"}`}
+      className={`pointer-events-none fixed ${LAYER.drag} overflow-hidden rounded-xl border-2 border-dashed ${ghost.allowed ? "border-[#8b5716]/70 bg-[#fffdf9]/85" : "border-[#c4b5a3]/70 bg-[#f3eee8]/70"}`}
     >
-      <div className="flex h-[32px] items-center pl-14">
-        <span className={`rounded-md px-2 py-0.5 text-[12px] shadow-[0_1px_2px_rgba(73,58,43,0.12)] ${ghost.allowed ? "bg-white text-[#38332e]" : "bg-[#fffdf9] text-[#8d8277]"}`}>
-          {ghost.allowed ? ghost.title : `「${ghost.title}」不能放进浮窗`}
-        </span>
+      <div className={`flex h-[36px] items-center gap-1.5 border-b border-[#ece5db] px-3 text-[12.5px] ${ghost.allowed ? "text-[#38332e]" : "text-[#8d8277]"}`}>
+        {ghost.glyph !== null && <Glyph name={ghost.glyph} className={`shrink-0 text-[13px] ${ghost.allowed ? "text-[#8b5716]" : "text-[#a1968b]"}`} />}
+        {ghost.allowed ? (
+          <>
+            <span className="min-w-0 truncate font-semibold">{ghost.title}</span>
+            <span className="ml-auto shrink-0 pl-3 text-[11.5px] text-[#a1968b]">松手变成浮窗</span>
+          </>
+        ) : (
+          <span className="min-w-0 truncate">{`「${ghost.title}」不能放进浮窗`}</span>
+        )}
       </div>
+    </div>
+  );
+}
+
+/** 手上跟着的那个标签（原型 6）：同标签栏上当前那个的样子，带一层阴影；不接指针（底下认的是指针在哪，不是它）。 */
+function TabDragChip() {
+  const chip = useDragChip();
+  if (chip === null) return null;
+  return (
+    <div
+      data-tab-drag-chip=""
+      aria-hidden="true"
+      style={{ left: chip.left, top: chip.top, width: chip.width }}
+      className={`pointer-events-none fixed ${LAYER.drag} flex h-[30px] items-center gap-1.5 rounded-[9px] border border-[#e4ddd5] bg-[#fffdf9] pl-2.5 pr-2.5 text-[12.5px] text-[#38332e] shadow-[0_8px_24px_rgba(56,40,20,0.25)]`}
+    >
+      {chip.glyph !== null && <Glyph name={chip.glyph} className="shrink-0 text-[13px] text-[#8b5716]" />}
+      <span className="min-w-0 flex-1 truncate">{chip.title}</span>
     </div>
   );
 }
@@ -414,6 +441,7 @@ function TabChip({ tab, side, active, onMenu }: { tab: Tab; side: GroupSide; act
       stopRef.current();
       setDropMark(null);
       setDragGhost(null);
+      setDragChip(null);
     },
     [],
   );
@@ -423,12 +451,16 @@ function TabChip({ tab, side, active, onMenu }: { tab: Tab; side: GroupSide; act
     - 指在中间（两组那一块里、不在标签栏上）：一个虚线框说「松手浮窗在这里」，松手变浮窗——正文那一章、一张设定卡、一份参考资料开成那张卡（作者定的「正文用现有章卡」），
       这个标签关掉；别的整页挪进浮窗（同一个标签，`floatOutTab`）。设置不行（虚线框画成「不行」那一档，松手什么都不变）。
     - 指在别处（图标栏、列表栏）、按 Esc：松手什么都不变。
+    拖起来以后手上跟着这个标签（原型 6），原位留一个淡的虚线占位。
     按下去不切（~~按下就切~~）：只是拖的话眼前这一页不换，拖到中间时那一页就停在原处。
   */
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || (event.target instanceof Element && event.target.closest("button") !== null)) return;
     const startX = event.clientX;
     const startY = event.clientY;
+    const box = event.currentTarget.getBoundingClientRect();
+    const grab = { x: startX - box.left, y: startY - box.top, width: box.width };
+    const glyph = TAB_GLYPH[tab.kind];
     const form = floatFormOf(tab);
     let started = false;
     stopRef.current?.();
@@ -442,13 +474,17 @@ function TabChip({ tab, side, active, onMenu }: { tab: Tab; side: GroupSide; act
         const hit = tabBarHit(move.clientX, move.clientY, tab.id);
         setDropMark(hit);
         const middle = hit === null && inTabGroups(move.clientX, move.clientY);
-        setDragGhost(middle ? { rect: fitRect(floatDropRect(move.clientX, move.clientY, form.kind === "page", viewportNow()), viewportNow()), title: full, allowed: form.kind !== "none" } : null);
+        setDragGhost(
+          middle ? { rect: fitRect(floatDropRect(move.clientX, move.clientY, form.kind === "page", viewportNow()), viewportNow()), title: full, glyph, allowed: form.kind !== "none" } : null,
+        );
+        setDragChip({ left: move.clientX - grab.x, top: move.clientY - grab.y, width: grab.width, title: full, glyph });
         document.body.style.cursor = middle && form.kind === "none" ? "not-allowed" : "grabbing";
       },
       end: (end, cancelled) => {
         stopRef.current = null;
         setDropMark(null);
         setDragGhost(null);
+        setDragChip(null);
         if (!started) return;
         setDragging(false);
         swallowNextClick();
@@ -504,7 +540,7 @@ function TabChip({ tab, side, active, onMenu }: { tab: Tab; side: GroupSide; act
       // 一块一块（③G，见标签栏那一段）：高 30、上面两角圆 8；当前那个白底、边框、盖住底线（z 高一层、没有底边）；别的浅底、带底边，悬停再浅一档。~~`border-r` 一道浅竖线~~。
       className={`group/tab relative flex h-[30px] min-w-[112px] max-w-[200px] shrink cursor-pointer touch-none items-center gap-1.5 rounded-t-[8px] border border-[#e4ddd5] pl-2.5 pr-1 text-[12.5px] outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#c59a62] ${
         active ? "z-[1] border-b-transparent bg-[#fffdf9] text-[#38332e]" : "bg-[#f9f5ef] text-[#7d7268] hover:bg-[#fffdf9]/70 hover:text-[#514840]"
-      } ${dragging ? "opacity-50" : ""}`}
+      } ${dragging ? "border-dashed opacity-[0.35]" : ""}`}
     >
       <Glyph name={TAB_GLYPH[tab.kind]} className="shrink-0 text-[13px] text-[#9b9086]" />
       {number !== "" && <span className="shrink-0 tabular-nums text-[#a1968b]">{number}</span>}

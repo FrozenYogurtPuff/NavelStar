@@ -140,26 +140,42 @@ export function swallowNextClick(): void {
   window.setTimeout(() => window.removeEventListener("click", eat, { capture: true }), 0);
 }
 
+/** 一份「此刻拖着的是什么」：谁拖谁写，`TabsShell` 读了画出来。 */
+function dragStore<T>(): { set: (next: T | null) => void; use: () => T | null } {
+  let value: T | null = null;
+  const subscribers = new Set<() => void>();
+  return {
+    set: (next) => {
+      if (next === value) return;
+      value = next;
+      subscribers.forEach((listener) => listener());
+    },
+    use: () =>
+      useSyncExternalStore(
+        (listener) => {
+          subscribers.add(listener);
+          return () => subscribers.delete(listener);
+        },
+        () => value,
+        () => null,
+      ),
+  };
+}
+
 /* ———————————— 拖到中间时那个虚线框（松手后浮窗在哪、多大；不能变浮窗的画成「不行」那一档） ———————————— */
 
-export type DragGhost = { rect: Rect; title: string; allowed: boolean };
+/** `glyph`：头上那一行同标签上那颗图标（原型 6「拖标签」：图标 + 名字 + 右边「松手变成浮窗」）。 */
+export type DragGhost = { rect: Rect; title: string; glyph: string | null; allowed: boolean };
 
-let ghost: DragGhost | null = null;
-const ghostListeners = new Set<() => void>();
+const ghostStore = dragStore<DragGhost>();
+export const setDragGhost = ghostStore.set;
+export const useDragGhost = ghostStore.use;
 
-export function setDragGhost(next: DragGhost | null): void {
-  if (next === ghost) return;
-  ghost = next;
-  ghostListeners.forEach((listener) => listener());
-}
+/* ———————————— 手上跟着的那个标签（原型 6：拖起来以后那个标签跟着指针走，原位留一个淡的虚线占位） ———————————— */
 
-export function useDragGhost(): DragGhost | null {
-  return useSyncExternalStore(
-    (listener) => {
-      ghostListeners.add(listener);
-      return () => ghostListeners.delete(listener);
-    },
-    () => ghost,
-    () => null,
-  );
-}
+/** 摆在哪（`left` / `top`，视口坐标；按下时指针在标签的哪一处，跟着走时还在那一处）、多宽（同原来那个标签）、写什么。 */
+export type DragChip = { left: number; top: number; width: number; title: string; glyph: string | null };
+
+const chipStore = dragStore<DragChip>();
+export const setDragChip = chipStore.set;
+export const useDragChip = chipStore.use;

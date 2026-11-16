@@ -63,7 +63,7 @@ import { Glyph } from "../ui";
 import { FloatPanel, type CardEditing, type OpenGesture } from "./FloatCard";
 import type { NoteTreeActions } from "./FloatSidebar";
 import { navOfCard, placeOfCard } from "../tabs/floatTabs";
-import { setDropMark, tabBarHit, type BarHit } from "../tabs/tabDrag";
+import { setDragChip, setDropMark, tabBarHit, type BarHit } from "../tabs/tabDrag";
 import { findFloating, type Tab } from "../tabs/tabModel";
 import { TAB_GLYPH, tabFullTitle } from "../tabs/tabPlaces";
 import { useOptionalTabs, type TabsApi } from "../tabs/TabsProvider";
@@ -287,7 +287,16 @@ export function FloatWindows({ renderPage }: { renderPage?: (tab: Tab) => ReactN
   const pendingFocus = useRef<string | null>(null);
   const stopDrag = useRef<(() => void) | null>(null);
 
-  useEffect(() => () => stopDrag.current?.(), []);
+  useEffect(
+    () => () => {
+      if (stopDrag.current === null) return;
+      stopDrag.current();
+      // 拖到一半整层卸掉（关书）：竖线、手上那个标签收掉。
+      setDropMark(null);
+      setDragChip(null);
+    },
+    [],
+  );
 
   // 标签页记下的名字跟上卡此刻的名字：卡改了名，下次它被删了，占位上说的是最后那个名字（`syncTabTitles`，名字都对得上就不写）。
   const tabsState = tabs?.state ?? null;
@@ -637,7 +646,7 @@ function FloatWindowFrame({
    * - 不止一个：在标签条附近左右挪 = 调顺序；拖出标签条超过 `FLOAT_DETACH_DISTANCE`，画一个虚线框说「松手新窗口在这里」，松手就拆成
    *   新窗口（大小同这个窗口，标签页摆回指针底下）；拖回条里就取消。
    */
-  const onTabPointerDown = (event: ReactPointerEvent<HTMLDivElement>, tabId: string, title: string) => {
+  const onTabPointerDown = (event: ReactPointerEvent<HTMLDivElement>, tabId: string, title: string, glyph: string | null) => {
     if (event.button !== 0) return;
     if (event.target instanceof Element && event.target.closest("[data-float-tab-close]") !== null) return;
     event.preventDefault();
@@ -646,7 +655,11 @@ function FloatWindowFrame({
     const startX = event.clientX;
     const startY = event.clientY;
     // 指针按在这个标签页的哪一处：拆出去之后把新窗口摆得让它还在指针底下（量不到就当按在最左边）。
-    const grab = Math.min(Math.max(0, startX - event.currentTarget.getBoundingClientRect().left), 60);
+    const tabBox = event.currentTarget.getBoundingClientRect();
+    const grab = Math.min(Math.max(0, startX - tabBox.left), 60);
+    /** 拖回标签栏时手上跟着这个标签页（同标签栏上拖一个标签，原型 6）；拆新窗口那一档有虚线框带着它，不另画。 */
+    const follow = (x: number, y: number) =>
+      setDragChip({ left: x - (startX - tabBox.left), top: y - (startY - tabBox.top), width: Math.max(tabBox.width, 112), title, glyph });
     const landing = (x: number, y: number) =>
       fitRect(
         {
@@ -683,8 +696,10 @@ function FloatWindowFrame({
         }
         if (docking !== null) {
           onGhost(null);
+          follow(move.clientX, move.clientY);
           return;
         }
+        setDragChip(null);
         if (isOutsideTabStrip(origin, move.clientX, move.clientY)) {
           onGhost({ rect: landing(move.clientX, move.clientY), title });
           return;
@@ -696,6 +711,7 @@ function FloatWindowFrame({
       end: (end, cancelled) => {
         onGhost(null);
         setDropMark(null);
+        setDragChip(null);
         const docking = cancelled || mode === "pending" || !dockable ? null : tabBarHit(end.clientX, end.clientY, null);
         if (docking !== null) {
           onDock(tabId, docking);
@@ -772,7 +788,7 @@ function FloatWindowFrame({
                 data-float-tab={tab.id}
                 data-active={active ? "" : undefined}
                 data-gone={label.gone ? "" : undefined}
-                onPointerDown={(event) => onTabPointerDown(event, tab.id, label.text)}
+                onPointerDown={(event) => onTabPointerDown(event, tab.id, label.text, label.glyph)}
                 style={{ touchAction: "none" }}
                 /*
                   一排放不下时标签页一起变窄（同 Chrome）：当前那个最窄 64px，别的最窄 40px；别的那几个窄到 72px 以下就把小叉藏起来，

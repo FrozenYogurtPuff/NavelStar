@@ -47,6 +47,7 @@ const floats = (page: Page): Locator => page.locator("[data-float-window]");
 const floatTab = (page: Page, name: string | RegExp): Locator => page.locator("[data-float-tab]").filter({ has: page.getByRole("tab", { name }) });
 const mark = (page: Page, side: Side): Locator => bar(page, side).locator("[data-tab-drop-mark]");
 const ghost = (page: Page): Locator => page.locator("[data-tab-drag-ghost]");
+const handChip = (page: Page): Locator => page.locator("[data-tab-drag-chip]");
 
 async function center(locator: Locator): Promise<{ x: number; y: number }> {
   const box = await locator.boundingBox();
@@ -114,8 +115,14 @@ test("本组里拖：竖线画在插的位置、松手排序；拖到另一组�
     const first = (await chip(page, "left", chapterName(one)).boundingBox())!;
     expect(Math.abs(line.x + line.width / 2 - first.x)).toBeLessThan(4);
     await expect(chip(page, "left", chapterName(three))).toHaveAttribute("data-dragging", "");
+    // 手上跟着那个标签（原型 6）：写着它的名字、在指针底下。
+    await expect(handChip(page)).toContainText(three);
+    const hand = (await handChip(page).boundingBox())!;
+    const at = await beforeChip(chip(page, "left", chapterName(one)));
+    expect(at.x >= hand.x && at.x <= hand.x + hand.width && at.y >= hand.y && at.y <= hand.y + hand.height).toBe(true);
   });
   await expect(mark(page, "left")).toHaveCount(0);
+  await expect(handChip(page)).toHaveCount(0);
   expect((await names(page, "left")).map((name) => name.replace(/^\d+ /, ""))).toEqual([three, one, two]);
   await expect(chip(page, "left", chapterName(three))).toHaveAttribute("aria-selected", "true");
 
@@ -155,7 +162,10 @@ test("整页拖到中间变浮窗：同一页挪进浮窗、自己那一栏在�
     await expect(ghost(page)).toBeVisible();
     await expect(ghost(page)).toHaveAttribute("data-allowed", "");
     await expect(ghost(page)).toContainText("历史");
+    await expect(ghost(page)).toContainText("松手变成浮窗");
+    await expect(handChip(page)).toContainText("历史");
   });
+  await expect(handChip(page)).toHaveCount(0);
   await expect(floats(page)).toHaveCount(1);
   const win = floats(page).first();
   await expect(win.locator('[data-float-page-kind="history"]')).toBeVisible();
@@ -308,9 +318,20 @@ test("点在浮窗那一页里，会话跟它走：浮窗里的设定卡页点�
   await drag(page, chip(page, "left", "设定卡"), await middleOf(page, "left"));
   const win = floats(page).first();
   await expect(win.locator('[data-float-page-kind="setting"]')).toBeVisible();
+
+  // 刚拖出来，刚操作的是浮窗那一页。点左边列表栏里第 2 章：列表栏跟的是左组（作者定的「点在浮窗里时左边列表栏不跟」），这一下开在左组，浮窗那一页不动。
+  const two = work.chapters[1].title;
+  await listColumn(page)
+    .getByRole("button", { name: new RegExp(`^(▼ |▶ |· )?\\d+ ${two}( |$)`) })
+    .first()
+    .click();
+  await expect(chip(page, "left", chapterName(two))).toHaveAttribute("aria-selected", "true");
+  await expect(floatTab(page, "设定卡")).toBeVisible();
+  await expect(win.locator('[data-float-page-kind="setting"]')).toBeVisible();
+  await expect(railItem(page, "正文")).toHaveAttribute("aria-current", "page");
   const before = await names(page, "left");
 
-  // 浮窗里那一栏切回「卡片」：落在第一张卡上，浮窗那个标签就地变成它。
+  // 刚操作的是左组了。点浮窗里那一栏，切回「卡片」：会话换到浮窗那一页，落在第一张卡上，浮窗那个标签就地变成它（不是开到左组去）。
   await win.locator("[data-float-page-list]").getByRole("tab", { name: "卡片", exact: true }).click();
   await expect(floatTab(page, first.title)).toBeVisible();
   await win.locator(`[data-float-page-list] [data-setting-row="${second.id}"]`).click();
@@ -330,6 +351,9 @@ test("点在浮窗那一页里，会话跟它走：浮窗里的设定卡页点�
     .toBe(true);
   expect(await names(page, "left")).toEqual(before);
   expect(await names(page, "right")).toEqual(["协作"]);
+  // 左组那一页还是第 2 章（浮窗里点的那几下没落到它身上）。
+  await expect(chip(page, "left", chapterName(two))).toHaveAttribute("aria-selected", "true");
+  await expect(group(page, "left").getByRole("heading", { level: 1 }).first()).toContainText(two);
   await expect(listColumn(page).getByText("作品结构", { exact: true })).toBeVisible();
   await expect(listColumn(page).locator("[data-world-list]")).toHaveCount(0);
 
