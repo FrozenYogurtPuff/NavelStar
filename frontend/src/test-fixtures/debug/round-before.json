@@ -1,0 +1,111 @@
+{
+ "roundId": "01OLDROUND0000000000000001",
+ "threadId": "work~01DEBUGRECORD00000000001",
+ "number": 1,
+ "deleted": false,
+ "recorded": "before",
+ "recordNote": "这一轮在记录之前，只有上下文和消息",
+ "overview": {
+  "createdAt": "2026-11-15T16:50:08.216421+00:00",
+  "model": null,
+  "mode": null,
+  "usage": null,
+  "writer": null,
+  "persona": null,
+  "auto": null,
+  "ended": null,
+  "firstRequest": null
+ },
+ "systemPrompt": null,
+ "tools": null,
+ "context": {
+  "text": "【写作守则 —— 全书通用，每一条都要照做】\n第三人称\n\n【正文】\n第3章 青绫纸\n雨落到第三更才停。",
+  "chars": 51,
+  "tokens": 44,
+  "sections": [
+   {
+    "id": "rule",
+    "title": "写作守则",
+    "text": "【写作守则 —— 全书通用，每一条都要照做】\n第三人称",
+    "chars": 27,
+    "tokens": 24
+   },
+   {
+    "id": "text",
+    "title": "正文",
+    "text": "【正文】\n第3章 青绫纸\n雨落到第三更才停。",
+    "chars": 22,
+    "tokens": 20
+   }
+  ],
+  "roundParts": []
+ },
+ "history": null,
+ "thisRound": {
+  "userMessage": "旧的一轮：这一层之前存的",
+  "quote": null,
+  "forcedSkills": [],
+  "request": null,
+  "segments": [
+   {
+    "kind": "text",
+    "text": "旧回答。"
+   }
+  ],
+  "assistantText": "旧回答。",
+  "writer": null,
+  "proposals": []
+ },
+ "raw": {
+  "round": {
+   "id": "01OLDROUND0000000000000001",
+   "thread_id": "work~01DEBUGRECORD00000000001",
+   "created_at": "2026-11-15T16:50:08.216421+00:00",
+   "user_message": "旧的一轮：这一层之前存的",
+   "focus_json": "{\"kind\": \"work\"}",
+   "deleted_at": null
+  },
+  "messages": [
+   {
+    "parts": [
+     {
+      "content": "旧回答。",
+      "id": null,
+      "provider_name": null,
+      "provider_details": null,
+      "part_kind": "text"
+     }
+    ],
+    "usage": {
+     "input_tokens": 0,
+     "cache_write_tokens": 0,
+     "cache_read_tokens": 0,
+     "output_tokens": 0,
+     "input_audio_tokens": 0,
+     "cache_audio_read_tokens": 0,
+     "output_audio_tokens": 0,
+     "audio_seconds": 0.0,
+     "details": {},
+     "cost": null
+    },
+    "model_name": null,
+    "timestamp": "2026-11-15T16:50:08.203724Z",
+    "kind": "response",
+    "provider_name": null,
+    "provider_url": null,
+    "provider_details": null,
+    "provider_response_id": null,
+    "finish_reason": null,
+    "run_id": null,
+    "conversation_id": null,
+    "metadata": null,
+    "workspace_ref": null,
+    "failed_attempts": null,
+    "state": "complete"
+   }
+  ],
+  "toolCalls": [],
+  "contextText": "【写作守则 —— 全书通用，每一条都要照做】\n第三人称\n\n【正文】\n第3章 青绫纸\n雨落到第三更才停。",
+  "request": null
+ }
+}

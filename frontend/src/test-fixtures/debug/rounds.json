@@ -1,0 +1,61 @@
+{
+ "threadId": "work~01DEBUGRECORD00000000001",
+ "status": "shown",
+ "rounds": [
+  {
+   "roundId": "01OLDROUND0000000000000001",
+   "number": 1,
+   "createdAt": "2026-11-15T16:50:08.216421+00:00",
+   "userMessage": "旧的一轮：这一层之前存的",
+   "ended": null,
+   "deleted": false,
+   "compressed": true,
+   "recorded": "before",
+   "recordNote": "这一轮在记录之前，只有上下文和消息"
+  },
+  {
+   "roundId": "a7a4197c-8b94-4145-a2ae-f5e9c4fa9b46",
+   "number": 2,
+   "createdAt": "2026-11-15T16:50:08.370976+00:00",
+   "userMessage": "我的 key 是 〔密钥已隐去〕，帮我看看第三章、改一下 k1",
+   "ended": null,
+   "deleted": false,
+   "compressed": true,
+   "recorded": "recorded",
+   "recordNote": null
+  },
+  {
+   "roundId": "5fd8be4b-f0dc-477e-9573-2cc9b5393217",
+   "number": 3,
+   "createdAt": "2026-11-15T16:50:08.400732+00:00",
+   "userMessage": "第三轮：她推门进来，雨水顺着伞骨往下淌。她推门进来，雨水顺着伞骨往下淌。她推门进来，雨水顺着伞骨往下淌。她推门进来，雨水顺着伞骨往下淌。她推门进来，雨水顺着伞骨…",
+   "ended": null,
+   "deleted": false,
+   "compressed": true,
+   "recorded": "recorded",
+   "recordNote": null
+  },
+  {
+   "roundId": "a95d115d-66ac-49f0-9074-a99b49b09ac5",
+   "number": 4,
+   "createdAt": "2026-11-15T16:50:08.429059+00:00",
+   "userMessage": "第四轮：接着说",
+   "ended": null,
+   "deleted": false,
+   "compressed": false,
+   "recorded": "recorded",
+   "recordNote": null
+  },
+  {
+   "roundId": "56d31912-46c6-456c-8e52-7df07cc6d40a",
+   "number": 5,
+   "createdAt": "2026-11-15T16:50:08.468202+00:00",
+   "userMessage": "第五轮：压完以后",
+   "ended": null,
+   "deleted": false,
+   "compressed": false,
+   "recorded": "recorded",
+   "recordNote": null
+  }
+ ]
+}

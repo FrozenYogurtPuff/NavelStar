@@ -13,9 +13,9 @@ export const rail = (page: Page): Locator => page.getByRole("navigation", { name
 
 /**
  * 图标栏左下那一组（作者 11-15：历史 / 浮窗 / 设置 / 更多；历史、设置是「页」），和标签页那一单加的两颗（作者 11-15，单子 order-tabs 第 3 节：「书架」
- * 下面的「侧栏」、「智能体」那一组的「协作」）。
+ * 下面的「侧栏」、「智能体」那一组的「协作」）。「调试」（单子 order-debug-mode 第 1 节）在「历史」上面，开发者模式开着才有。
  */
-export const railItem = (page: Page, label: RailPage | "历史" | "浮窗" | "设置" | "更多" | "协作" | "侧栏"): Locator =>
+export const railItem = (page: Page, label: RailPage | "历史" | "浮窗" | "设置" | "更多" | "协作" | "侧栏" | "调试"): Locator =>
   rail(page).getByRole("button", { name: label, exact: true });
 
 export async function goTo(page: Page, label: RailPage): Promise<void> {

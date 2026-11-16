@@ -1,0 +1,327 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AnsweringThreads, type AnsweringThread } from "../agent/answering";
+import type { DebugRound, DebugRounds, DebugThreads } from "../api/debug";
+import { copyText } from "../copy";
+import { saveBlob } from "../packages/download";
+import { PageMemoryProvider } from "../pageMemory";
+import type { Tab } from "../tabs/tabModel";
+import { DebugPage } from "./DebugPage";
+import { debugFixture } from "./debugFixtures.testkit";
+import { contextText, HISTORY_THINKING_NOTE, NO_THINKING_NOTE, rawText, systemPromptText } from "./format";
+
+/**
+ * 调试页（单子 order-debug-mode 第 2 节）：拿后端交的回包样例（同一条对话五轮：一轮旧的、一轮带工具调用、两轮长的、压缩以后一轮）问这一页画了什么、「复制」「存成文件」交出去的是什么。
+ * 真后端真跑几轮、整页扫 key、两种窗口不溢出在 e2e `debug-page.spec.ts`。
+ */
+
+vi.mock("../copy", () => ({ copyText: vi.fn(async () => true) }));
+vi.mock("../packages/download", () => ({ saveBlob: vi.fn() }));
+let liveTab: Tab | null = null;
+vi.mock("../tabs/TabsProvider", async (original) => ({
+  ...(await original<typeof import("../tabs/TabsProvider")>()),
+  useOptionalTabs: () => (liveTab === null ? null : { liveCollab: { side: "right", tab: liveTab } }),
+}));
+
+const THREAD = "work~01DEBUGRECORD00000000001";
+const OTHER = "work~01DEBUGOTHER000000000002";
+const OLD = "01OLDROUND0000000000000001";
+const TOOLS = "a7a4197c-8b94-4145-a2ae-f5e9c4fa9b46";
+const LONG_3 = "5fd8be4b-f0dc-477e-9573-2cc9b5393217";
+const LONG_4 = "a95d115d-66ac-49f0-9074-a99b49b09ac5";
+const AFTER = "56d31912-46c6-456c-8e52-7df07cc6d40a";
+
+let threads: DebugThreads;
+let rounds: Record<string, DebugRounds>;
+let detail: Record<string, DebugRound>;
+let calls: string[];
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+beforeEach(() => {
+  liveTab = null;
+  threads = debugFixture<DebugThreads>("threads.json");
+  rounds = { [THREAD]: debugFixture<DebugRounds>("rounds.json") };
+  detail = { [OLD]: debugFixture("round-before.json"), [TOOLS]: debugFixture("round-tools.json"), [AFTER]: debugFixture("round-compressed.json") };
+  calls = [];
+  vi.mocked(copyText).mockClear();
+  vi.mocked(saveBlob).mockClear();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      calls.push(`${url.pathname}${url.search}`);
+      if (url.pathname === "/api/agent/debug/threads") return json(threads);
+      if (url.pathname === "/api/agent/debug/rounds") {
+        const found = rounds[url.searchParams.get("thread") ?? ""];
+        return found === undefined ? json({ error: "not_found", detail: "没有这条对话" }, 404) : json(found);
+      }
+      if (url.pathname === "/api/agent/debug/round") {
+        const found = detail[url.searchParams.get("id") ?? ""];
+        return found === undefined ? json({ error: "not_found", detail: "没有这一轮" }, 404) : json(found);
+      }
+      throw new Error(`意料之外的请求：${url.pathname}`);
+    }),
+  );
+});
+
+function Harness({ answering = new Map() }: { answering?: ReadonlyMap<string, AnsweringThread> }) {
+  return (
+    <AnsweringThreads.Provider value={answering}>
+      <PageMemoryProvider>
+        <DebugPage />
+      </PageMemoryProvider>
+    </AnsweringThreads.Provider>
+  );
+}
+
+const list = () => screen.getByRole("navigation", { name: "轮次" });
+const row = (roundId: string) => list().querySelector<HTMLElement>(`[data-debug-round="${roundId}"]`)!;
+const marks = (roundId: string) => [...row(roundId).querySelectorAll("[data-debug-mark]")].map((one) => one.textContent);
+const section = (key: string) => document.querySelector<HTMLElement>(`[data-debug-section="${key}"]`)!;
+const toggle = (key: string) => within(section(key)).getAllByRole("button")[0];
+const shownRound = () => document.querySelector("[data-debug-round-view]")?.getAttribute("data-debug-round-view") ?? null;
+
+async function showRound(roundId: string) {
+  fireEvent.click(row(roundId));
+  await waitFor(() => expect(shownRound()).toBe(roundId));
+}
+
+async function opened() {
+  render(<Harness />);
+  await waitFor(() => expect(list().querySelectorAll("[data-debug-round]")).toHaveLength(5));
+}
+
+describe("调试页", () => {
+  it("列表栏：选对话那一格（第一句 · 几轮）；五轮各一行「第 N 轮 · 时间 · 那句话」，旧的标「记录之前」、压进摘要的标「已压进摘要」；缺省看最新那一轮", async () => {
+    await opened();
+    const picker = screen.getByRole("combobox", { name: "选择对话" });
+    expect(picker).toHaveValue(THREAD);
+    expect(within(picker).getAllByRole("option").map((one) => one.textContent)).toEqual(["旧的一轮：这一层之前存的 · 5 轮"]);
+    expect(row(OLD)).toHaveTextContent(/^第 1 轮\d\d-\d\d \d\d:\d\d/);
+    expect(marks(OLD)).toEqual(["已压进摘要", "记录之前"]);
+    expect(marks(TOOLS)).toEqual(["已压进摘要"]);
+    expect(marks(LONG_3)).toEqual(["已压进摘要"]);
+    expect(marks(LONG_4)).toEqual([]);
+    expect(marks(AFTER)).toEqual([]);
+    expect(row(TOOLS)).toHaveTextContent("我的 key 是 〔密钥已隐去〕，帮我看看第三章、改一下 k1");
+    // 太长的那一句截短。
+    expect(row(LONG_3).textContent).toMatch(/…$/);
+    await waitFor(() => expect(shownRound()).toBe(AFTER));
+    expect(row(AFTER)).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("第 5 轮");
+  });
+
+  it("技术信息那一行：程序版本、后端地址、这本书、几条对话几轮（几轮记下了）", async () => {
+    await opened();
+    const tech = screen.getByRole("region", { name: "技术信息" });
+    expect(tech.querySelector('[data-debug-tech-item="version"]')).toHaveTextContent("程序版本 dev");
+    expect(tech.querySelector('[data-debug-tech-item="backend"]')).toHaveTextContent(/后端地址 http:\/\/.*\/api$/);
+    expect(tech.querySelector('[data-debug-tech-item="book"]')).toHaveTextContent("这本书 巡夜录.navelstar");
+    expect(tech.querySelector('[data-debug-tech-item="records"]')).toHaveTextContent("协作记录 1 条对话 · 5 轮（4 轮记下了发出去的内容）");
+  });
+
+  it("缺省看哪条对话：看得见的那个协作标签开着的那一条；没有就最近一条；作者自己选了就是选的那一条、轮次换成那一条的", async () => {
+    threads = { ...threads, threads: [{ ...threads.threads[0], threadId: OTHER, firstMessage: "另一条：最近说过的", roundCount: 1 }, ...threads.threads] };
+    rounds[OTHER] = { threadId: OTHER, status: "shown", rounds: [{ ...rounds[THREAD].rounds[3], roundId: "other-1", number: 1, userMessage: "另一条那一轮" }] };
+    liveTab = { id: "t9", kind: "collab", target: `thread:${THREAD}` };
+    const view = render(<Harness />);
+    const picker = await screen.findByRole("combobox", { name: "选择对话" });
+    await waitFor(() => expect(picker).toHaveValue(THREAD));
+    await waitFor(() => expect(list().querySelectorAll("[data-debug-round]")).toHaveLength(5));
+    view.unmount();
+
+    liveTab = { id: "t9", kind: "collab", target: "home:t9" };
+    render(<Harness />);
+    const again = await screen.findByRole("combobox", { name: "选择对话" });
+    expect(again).toHaveValue(OTHER);
+    await waitFor(() => expect(list().querySelectorAll("[data-debug-round]")).toHaveLength(1));
+    fireEvent.change(again, { target: { value: THREAD } });
+    await waitFor(() => expect(list().querySelectorAll("[data-debug-round]")).toHaveLength(5));
+    await waitFor(() => expect(shownRound()).toBe(AFTER));
+  });
+
+  it("带工具调用的一轮：七段都在、抬头有数；系统提示词三组分开；工具一项一行、点开看参数；上下文按段分开（段名、每段的字照后端）；这一轮每一步的参数 / 返回", async () => {
+    await opened();
+    await showRound(TOOLS);
+    const round = detail[TOOLS];
+    const titles = [...document.querySelectorAll("[data-debug-section] h2 button")].map((one) => one.querySelector("span:nth-child(2)")?.textContent);
+    expect(titles).toEqual(["概览", "系统提示词", "工具", "上下文", "历史", "这一轮", "原始数据"]);
+    const size = (key: string) => section(key).querySelector("[data-debug-size]")!.textContent;
+    expect(size("overview")).toBe("第一次请求约 29,371 token");
+    expect(size("system")).toBe("3,976 字 · 约 3,243 token");
+    expect(size("tools")).toMatch(/^4 个 · [\d,]+ 字 · 约 [\d,]+ token$/);
+    expect(size("context")).toBe("2 段 · 51 字 · 约 44 token");
+    expect(size("history")).toBe("1 轮 · 16 字 · 约 16 token");
+    expect(size("thisRound")).toBe("3 步 · 发出去的那一条 31 字 · 约 25 token · 1 条提议");
+    expect(size("raw")).toMatch(/^[\d,]+ 字（JSON）$/);
+    // 缺省只展开概览。
+    expect(toggle("overview")).toHaveAttribute("aria-expanded", "true");
+    expect(section("overview").querySelector('[data-debug-overview="model"]')).toHaveTextContent("假档案 · fake-model-1 · 思考深度 mid");
+    for (const key of ["system", "tools", "context", "history", "thisRound", "raw"]) expect(toggle(key)).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(toggle("system"));
+    const groups = [...section("system").querySelectorAll("[data-debug-group]")].map((group) => [
+      group.getAttribute("data-debug-group"),
+      [...group.querySelectorAll("[data-debug-block-title]")].map((one) => one.textContent),
+    ]);
+    expect(groups).toEqual([
+      ["fixed", ["系统提示（固定） 1", "系统提示（固定） 2"]],
+      ["instructions", ["说明（固定）"]],
+      ["round", ["这一轮的说明"]],
+    ]);
+    expect(section("system").querySelectorAll("[data-debug-text]")[3].textContent).toBe(round.systemPrompt!.roundInstructions[0].text);
+
+    fireEvent.click(toggle("tools"));
+    const tools = [...section("tools").querySelectorAll("[data-debug-tool]")];
+    expect(tools.map((one) => one.getAttribute("data-debug-tool"))).toEqual(round.tools!.map((one) => one.name));
+    const first = tools[0].querySelector("details")!;
+    expect(first.open).toBe(false);
+    expect(first.querySelector("summary")).toHaveTextContent(round.tools![0].name);
+    expect(first).toHaveTextContent('"directions"');
+
+    fireEvent.click(toggle("context"));
+    const blocks = [...section("context").querySelectorAll("[data-debug-block]")];
+    expect(blocks.map((one) => one.querySelector("[data-debug-block-title]")!.textContent)).toEqual(["写作守则", "正文", "书名", "焦点", "点名的技能"]);
+    expect(blocks.map((one) => one.querySelector("[data-debug-text]")!.textContent)).toEqual([
+      ...round.context.sections.map((one) => one.text),
+      ...round.context.roundParts.map((one) => one.text),
+    ]);
+    expect(blocks.map((one) => one.getAttribute("data-debug-block"))).toEqual(["rule", "text", "title", "focus", "forced_skills"]);
+
+    fireEvent.click(toggle("thisRound"));
+    const here = section("thisRound");
+    expect(here).toHaveTextContent(NO_THINKING_NOTE);
+    expect(here).toHaveTextContent("点名的技能：起名");
+    const steps = [...here.querySelectorAll("[data-debug-step]")];
+    expect(steps.map((one) => one.getAttribute("data-debug-step"))).toEqual(["tool", "tool", "text"]);
+    expect(steps[0]).toHaveTextContent("第 1 步 · 调用工具 read_chapter");
+    expect(steps[0].querySelectorAll("[data-debug-text]")[0].textContent).toBe('{\n  "chapter_id": "c3"\n}');
+    expect(steps[0].querySelectorAll("[data-debug-text]")[1].textContent).toContain('"chapter_title": "青绫纸"');
+    expect(steps[2]).toHaveTextContent("读过了，提了一条。");
+    expect(here.querySelector("[data-debug-proposals]")).toHaveTextContent("propose_card · card.description · 已记入清单第 1 条");
+    // 作者贴进去的那把 key 后端换成了「〔密钥已隐去〕」，这里照画。
+    expect(here).toHaveTextContent("我的 key 是 〔密钥已隐去〕");
+  });
+
+  it("旧的一轮（记录之前）：照实说；系统提示词、工具、历史写「未记录」、不拿现在的代码补拼；上下文、这一轮照旧画", async () => {
+    await opened();
+    await showRound(OLD);
+    expect(document.querySelector("[data-debug-record-note]")).toHaveTextContent("这一轮在记录之前，只有上下文和消息");
+    for (const key of ["system", "tools", "history"]) {
+      expect(section(key).querySelector("[data-debug-size]")).toHaveTextContent("未记录");
+      fireEvent.click(toggle(key));
+      expect(section(key).querySelector("[data-debug-missing]")).toHaveTextContent("这一轮在记录之前，只有上下文和消息");
+    }
+    fireEvent.click(toggle("context"));
+    expect(section("context").querySelectorAll("[data-debug-block]")).toHaveLength(2);
+    fireEvent.click(toggle("thisRound"));
+    expect(section("thisRound")).toHaveTextContent("旧的一轮：这一层之前存的");
+    expect(section("thisRound").querySelector("[data-debug-missing]")).toHaveTextContent("这一轮在记录之前，只有上下文和消息");
+  });
+
+  it("压缩以后那一轮：历史里「第 1–3 轮已换成摘要」、程序写的 / 模型归纳的 / 发出去的那一段分开，再是重发的第 4 轮；历史段那一句思考内容的说明", async () => {
+    await opened();
+    await waitFor(() => expect(shownRound()).toBe(AFTER));
+    fireEvent.click(toggle("history"));
+    const history = section("history");
+    expect(history).toHaveTextContent(HISTORY_THINKING_NOTE);
+    const summary = history.querySelector("[data-debug-summary]")!;
+    expect(summary).toHaveTextContent("第 1–3 轮已换成摘要");
+    expect([...summary.querySelectorAll("[data-debug-block-title]")].map((one) => one.textContent)).toEqual(["程序写的", "模型归纳的", "发出去的那一段"]);
+    expect(summary.querySelectorAll("[data-debug-text]")[0].textContent).toBe(detail[AFTER].history!.summary!.programBlock.text);
+    expect([...history.querySelectorAll("[data-debug-history-round]")].map((one) => one.getAttribute("data-debug-history-round"))).toEqual(["4"]);
+    expect(history.querySelector('[data-debug-history-round="4"]')).toHaveTextContent("系统附上的开场内容");
+    expect(history.querySelector('[data-debug-history-round="4"]')).toHaveTextContent("第四轮：接着说");
+    expect(section("history").querySelector("[data-debug-size]")).toHaveTextContent(/^1 轮 · 含摘要 · /);
+  });
+
+  it("停了 / 出错的那一轮：列表栏、抬头、概览都标出来", async () => {
+    rounds[THREAD] = { ...rounds[THREAD], rounds: rounds[THREAD].rounds.map((one) => (one.roundId === LONG_3 ? { ...one, ended: "stopped" } : one.roundId === TOOLS ? { ...one, ended: "failed" } : one)) };
+    detail[TOOLS] = { ...detail[TOOLS], overview: { ...detail[TOOLS].overview, ended: "failed" } };
+    detail[AFTER] = { ...detail[AFTER], overview: { ...detail[AFTER].overview, ended: "stopped" } };
+    await opened();
+    expect(marks(LONG_3)).toEqual(["停了", "已压进摘要"]);
+    expect(marks(TOOLS)).toEqual(["出错", "已压进摘要"]);
+    await waitFor(() => expect(shownRound()).toBe(AFTER));
+    expect(document.querySelector('header [data-debug-mark="stopped"]')).toHaveTextContent("停了");
+    expect(section("overview").querySelector('[data-debug-overview="ended"]')).toHaveTextContent("停了（作者点了停止）");
+    await showRound(TOOLS);
+    expect(document.querySelector('header [data-debug-mark="failed"]')).toHaveTextContent("出错");
+    expect(section("overview").querySelector('[data-debug-overview="ended"]')).toHaveTextContent("出错");
+  });
+
+  it("读不出来的一轮：说读不出来（后端那一句），列表照旧能点别的", async () => {
+    await opened();
+    fireEvent.click(row(LONG_3));
+    expect(await screen.findByRole("alert")).toHaveTextContent("这一轮读不出来：没有这一轮");
+    await showRound(TOOLS);
+  });
+
+  it("「复制」：每段复制的就是那一段（系统提示词三组、上下文 = 清单原文 + 其余几块、原始数据整份 JSON）；「存成文件」交出整份 JSON、文件名带书名和第几轮", async () => {
+    await opened();
+    await showRound(TOOLS);
+    const round = detail[TOOLS];
+    const copied = async (label: string) => {
+      vi.mocked(copyText).mockClear();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: label }));
+      });
+      expect(copyText).toHaveBeenCalledTimes(1);
+      return vi.mocked(copyText).mock.calls[0][0];
+    };
+    expect(await copied("复制系统提示词")).toBe(systemPromptText(round.systemPrompt!));
+    expect(await copied("复制上下文")).toBe(contextText(round.context));
+    expect(await copied("复制原始数据")).toBe(rawText(round.raw));
+    expect(await copied("复制概览")).toContain("模型：假档案 · fake-model-1 · 思考深度 mid");
+    expect(JSON.parse(await copied("复制工具"))).toHaveLength(4);
+    fireEvent.click(screen.getByRole("button", { name: "存成文件" }));
+    expect(saveBlob).toHaveBeenCalledTimes(1);
+    const [blob, name] = vi.mocked(saveBlob).mock.calls[0];
+    expect(name).toBe("调试-巡夜录-第2轮.json");
+    expect(blob.type).toBe("application/json");
+    expect(await blob.text()).toBe(rawText(round.raw));
+  });
+
+  it("展开 / 收起记着：换一轮，展开着的那几段照旧展开着", async () => {
+    await opened();
+    await showRound(TOOLS);
+    fireEvent.click(toggle("context"));
+    fireEvent.click(toggle("overview"));
+    await showRound(OLD);
+    expect(toggle("context")).toHaveAttribute("aria-expanded", "true");
+    expect(toggle("overview")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("这条对话正在回答：列表栏说一句「答完会自动刷新」；答完自己再读一遍轮次；「刷新」也再读一遍", async () => {
+    let finish: () => void = () => undefined;
+    function Live() {
+      const [answering, setAnswering] = useState<ReadonlyMap<string, AnsweringThread>>(new Map([[THREAD, { firstMessage: "旧的一轮", roundCount: 5 }]]));
+      finish = () => setAnswering(new Map());
+      return <Harness answering={answering} />;
+    }
+    render(<Live />);
+    await waitFor(() => expect(list().querySelectorAll("[data-debug-round]")).toHaveLength(5));
+    expect(screen.getByText("这条对话正在回答，答完会自动刷新。")).toBeInTheDocument();
+    const reads = () => calls.filter((one) => one.startsWith("/api/agent/debug/rounds")).length;
+    expect(reads()).toBe(1);
+    rounds[THREAD] = { ...rounds[THREAD], rounds: [...rounds[THREAD].rounds, { ...rounds[THREAD].rounds[4], roundId: "r6", number: 6, userMessage: "第六轮：新答完的" }] };
+    act(() => finish());
+    await waitFor(() => expect(list().querySelectorAll("[data-debug-round]")).toHaveLength(6));
+    expect(reads()).toBe(2);
+    expect(screen.queryByText("这条对话正在回答，答完会自动刷新。")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await waitFor(() => expect(reads()).toBe(3));
+  });
+
+  it("这本书还没有协作对话：说一句怎么才会有；读不出来：说读不出来", async () => {
+    threads = { ...threads, info: { ...threads.info, threadCount: 0, roundCount: 0, recordedRoundCount: 0 }, threads: [] };
+    const view = render(<Harness />);
+    expect(await screen.findByText("这本书还没有协作对话。在协作里说一句话，这里就有第一轮。")).toBeInTheDocument();
+    view.unmount();
+    vi.stubGlobal("fetch", vi.fn(async () => json({ error: "boom", detail: "后端出错了" }, 500)));
+    render(<Harness />);
+    expect(await screen.findByText(/对话列表读不出来：/)).toBeInTheDocument();
+  });
+});

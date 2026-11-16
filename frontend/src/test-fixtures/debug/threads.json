@@ -1,0 +1,25 @@
+{
+ "info": {
+  "version": "dev",
+  "book": "巡夜录.navelstar",
+  "threadCount": 1,
+  "roundCount": 5,
+  "recordedRoundCount": 4
+ },
+ "threads": [
+  {
+   "threadId": "work~01DEBUGRECORD00000000001",
+   "status": "shown",
+   "statusAt": null,
+   "focus": {
+    "kind": "work"
+   },
+   "createdAt": "2026-11-15T16:50:08.216421+00:00",
+   "updatedAt": "2026-11-15T16:50:08.468202+00:00",
+   "roundCount": 5,
+   "deletedRoundCount": 0,
+   "firstMessage": "旧的一轮：这一层之前存的",
+   "lastMessage": "第五轮：压完以后"
+  }
+ ]
+}
