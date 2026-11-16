@@ -9,8 +9,9 @@ import { defaultTabs, openPlace, threadPlace, labelThread, TABS_STORAGE_PREFIX, 
  * 第二期 2a / 2e 接起来以后（作者 11-15，单子 order-tabs 5.1 / 5.3；`design-2.md`「同一时间只有一条对话在跑」）：
  * - 协作主页点一条 → 这个标签变成那条对话（标签写第一轮问的），「‹ 列表」变回主页；那条在别处开着就挪过来、切过去，这个主页不动；
  * - 「＋ 新对话」、在主页上发一句 → 开在新标签里，主页不动；
- * - 两组当前都是协作：不活的那一组一句话 +「在这边看」；
- * - 正在回答时切到别的对话标签：说明页（标题 +「另一条对话正在回答，回答完就能接着说」+「切到正在回答的那一条」），输入框那一截藏起；回答完自动接上那一条；
+ * - ~~两组当前都是协作：不活的那一组一句话 +「在这边看」~~ → 两边都是完整的对话页（每个协作标签一份协作格，作者 11-16 推翻 2a，单子 order-dual-run）；
+ * - ~~正在回答时切到别的对话标签：说明页……回答完自动接上那一条~~ → 不同对话同时回答：A 正在回答时切到 B 发一句，B 马上答、A 照常答完（请求没被掐断），各在各的对话里；
+ *   这一份正在回答时在它的目录里点别的一条，开在新标签里，正在回答的那一条照常答完；
  * - 有标签记录：照记录摆那条对话，不问后端上次开着哪条；
  * - 上下文跟着另一组走（5.3）：左组换章，「本章」跟着换；两组都是协作时跟最近看过的那个非协作标签。
  * 模型那几步在 `tabModel.test.ts`；真浏览器那几条在 e2e。
@@ -21,7 +22,7 @@ const NOW = new Date().toISOString();
 const A = { threadId: "th-a", question: "这一章开头会不会太慢？", answer: "开头那两段可以并成一段。" };
 const B = { threadId: "th-b", question: "北衙三年前是什么样子？", answer: "北衙那时还没设夜官。" };
 
-function stubBackend(chat?: (threadId: string) => Response): Sent[] {
+function stubBackend(chat?: (threadId: string, signal?: AbortSignal | null) => Response): Sent[] {
   const sent: Sent[] = [];
   vi.stubGlobal(
     "fetch",
@@ -64,7 +65,7 @@ function stubBackend(chat?: (threadId: string) => Response): Sent[] {
       if (url.includes("/agent/chat")) {
         if (body === null) return json({ detail: "request body must be non-empty JSON" }, 400);
         const threadId = headers["x-agent-thread-id"];
-        if (chat !== undefined) return chat(threadId);
+        if (chat !== undefined) return chat(threadId, init?.signal);
         const events = [
           { type: "RUN_STARTED", threadId, runId: "r1" },
           { type: "RUN_FINISHED", threadId, runId: "r1" },
@@ -103,6 +104,36 @@ function heldStream() {
     return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
   };
   return { make, finish: () => finish() };
+}
+
+/**
+ * 每条对话各一条不马上说完的流（不同对话同时回答）：`make(threadId)` 先说半句，`finish(threadId)` 那一条才说完。`signals` 记着每一条那一次请求的 `AbortSignal`
+ * ——问「切走以后那一条被掐断没有」。
+ */
+function heldStreams() {
+  const finishers = new Map<string, () => void>();
+  const signals = new Map<string, AbortSignal>();
+  const make = (threadId: string, signal?: AbortSignal | null) => {
+    if (signal !== undefined && signal !== null) signals.set(threadId, signal);
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const encoder = new TextEncoder();
+        const push = (event: Record<string, unknown>) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+        const messageId = `am-${threadId}`;
+        push({ type: "RUN_STARTED", threadId, runId: `run-${threadId}` });
+        push({ type: "TEXT_MESSAGE_START", messageId, role: "assistant" });
+        push({ type: "TEXT_MESSAGE_CONTENT", messageId, delta: `${threadId} 前半句，` });
+        finishers.set(threadId, () => {
+          push({ type: "TEXT_MESSAGE_CONTENT", messageId, delta: `${threadId} 后半句。` });
+          push({ type: "TEXT_MESSAGE_END", messageId });
+          push({ type: "RUN_FINISHED", threadId, runId: `run-${threadId}` });
+          controller.close();
+        });
+      },
+    });
+    return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+  };
+  return { make, finish: (threadId: string) => finishers.get(threadId)?.(), signals };
 }
 
 function open() {
@@ -184,24 +215,37 @@ describe("协作标签（第二期 2a）", () => {
     expect(selected("right")).toBe("入司那一场再紧一点。");
   });
 
-  it("两组当前都是协作：不活的那一组写「协作正在另一边显示」+「在这边看」，点了协作那一格挪过来", async () => {
+  /*
+    ~~两组当前都是协作：不活的那一组写「协作正在另一边显示」+「在这边看」~~、~~正在回答时切到别的对话标签：一页说明……~~、~~说明页上「切到正在回答的那一条」~~——
+    作者 11-16 推翻（单子 order-dual-run：「同一时间只有一条对话在回答：不可以」）。每个协作标签一份协作格（`CollabDock`），下面三条守的是新那一套。
+  */
+  it("两组当前都是对话标签：两边都是完整的对话页——各一份协作格、各一个输入框，各画各的那一条", async () => {
     stubBackend();
+    let state = defaultTabs("c1");
+    // 左组：正文 + 对话 A（当前）；右组：对话 B（当前）。
+    state = openPlace(state, threadPlace(A.threadId), "left");
+    state = labelThread(state, A.threadId, A.question);
+    state = openPlace(state, threadPlace(B.threadId), "right");
+    state = labelThread(state, B.threadId, B.question);
+    seed(state);
     open();
-    await waitFor(() => expect(row(/这一章开头会不会太慢/)).toBeInTheDocument());
-    // 刚操作的是左组（开书那一刻）：图标栏「协作」在左组新开一个主页。
-    fireEvent.click(railCollab());
-    await waitFor(() => expect(groupTabs("left")).toEqual(["1 入司", "协作"]));
-    expect(within(group("right")).getByText("协作正在另一边显示")).toBeInTheDocument();
-    expect(group("left").querySelector('[data-collab-host="pane"]')).not.toBeNull();
-    fireEvent.click(within(group("right")).getByRole("button", { name: "在这边看" }));
-    await waitFor(() => expect(group("right").querySelector('[data-collab-host="pane"]')).not.toBeNull());
-    expect(within(group("left")).getByText("协作正在另一边显示")).toBeInTheDocument();
+    await waitFor(() => expect(within(group("left")).getByText(A.answer)).toBeVisible());
+    await waitFor(() => expect(within(group("right")).getByText(B.answer)).toBeVisible());
+    expect(within(group("left")).queryByText(B.answer)).toBeNull();
+    expect(within(group("right")).queryByText(A.answer)).toBeNull();
+    for (const side of ["left", "right"] as const) {
+      expect(group(side).querySelectorAll('[data-collab-host="pane"]')).toHaveLength(1);
+      expect(group(side).querySelector<HTMLElement>("[data-collab-dock]")!.hidden).toBe(false);
+      expect(within(group(side)).getByRole("textbox", { name: /说点什么/ })).toBeInTheDocument();
+    }
+    expect(document.querySelector("[data-collab-waiting]")).toBeNull();
+    expect(screen.queryByText("协作正在另一边显示")).toBeNull();
   });
 
-  it("正在回答时切到别的对话标签：一页说明（标题 + 为什么 + 切回去），输入框那一截藏起；回答完自动接上这一条", async () => {
-    const held = heldStream();
-    stubBackend((threadId) => held.make(threadId));
-    // 右组两个对话标签：A 在前、当前；B 在后（标签上记着第一轮问的）。
+  it("A 正在回答时切到 B 发一句：B 马上开始答、A 照常答完（那一次请求没被掐断），各在各的对话里", async () => {
+    const held = heldStreams();
+    const sent = stubBackend((threadId, signal) => held.make(threadId, signal));
+    // 右组两个对话标签：A 在前、当前；B 在后。
     let state = defaultTabs("c1");
     state = openPlace(state, threadPlace(A.threadId), "right");
     state = labelThread(state, A.threadId, A.question);
@@ -212,49 +256,58 @@ describe("协作标签（第二期 2a）", () => {
     open();
     await waitFor(() => expect(within(live()).getByText(A.answer)).toBeVisible());
     await ask("再快一点。");
-    await waitFor(() => expect(within(live()).getByText(/前半句/)).toBeInTheDocument());
+    await waitFor(() => expect(within(live()).getByText(/th-a 前半句/)).toBeInTheDocument());
 
+    // 切到 B：B 那一条画出来，~~一页说明~~；输入框照常在。
     fireEvent.click(screen.getByRole("tab", { name: B.question }));
-    const waiting = await waitFor(() => {
-      const page = sidebar().querySelector<HTMLElement>("[data-collab-waiting]");
-      if (page === null) throw new Error("说明页没出来");
-      return page;
-    });
-    expect(within(waiting).getByText(B.question)).toBeInTheDocument();
-    expect(within(waiting).getByText("另一条对话正在回答，回答完就能接着说")).toBeInTheDocument();
-    expect(within(waiting).getByRole("button", { name: "切到正在回答的那一条" })).toBeInTheDocument();
-    expect(document.querySelector<HTMLElement>("[data-collab-dock]")!.hidden).toBe(true);
-
-    await act(async () => {
-      held.finish();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
     await waitFor(() => expect(within(live()).getByText(B.answer)).toBeVisible());
-    expect(sidebar().querySelector("[data-collab-waiting]")).toBeNull();
+    expect(document.querySelector("[data-collab-waiting]")).toBeNull();
     expect(document.querySelector<HTMLElement>("[data-collab-dock]")!.hidden).toBe(false);
+    await ask("那三年前呢？");
+    await waitFor(() => expect(within(live()).getByText(/th-b 前半句/)).toBeInTheDocument());
+    // 两条都在答：发出去的两次各带各的 thread id，A 那一次没被掐断。
+    const chats = sent.filter((one) => one.url.includes("/agent/chat") && one.body !== null);
+    expect(chats.map((one) => one.headers["x-agent-thread-id"])).toEqual([A.threadId, B.threadId]);
+    // 请求带着掐断用的那个信号（`transport.ts`），问它掐没掐才有意义。
+    expect(held.signals.get(A.threadId)).toBeInstanceOf(AbortSignal);
+    expect(held.signals.get(A.threadId)?.aborted).toBe(false);
+
+    // A 在后面答完；B 也答完。
+    await act(async () => {
+      held.finish(A.threadId);
+      held.finish(B.threadId);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(within(live()).getByText(/th-b 前半句，th-b 后半句。/)).toBeInTheDocument());
+    expect(within(live()).queryByText(/th-a/)).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: A.question }));
+    await waitFor(() => expect(within(live()).getByText(/th-a 前半句，th-a 后半句。/)).toBeInTheDocument());
+    expect(within(live()).queryByText(/th-b/)).toBeNull();
+    expect(held.signals.get(A.threadId)?.aborted).toBe(false);
   });
 
-  it("说明页上「切到正在回答的那一条」：切回那个标签", async () => {
-    const held = heldStream();
-    stubBackend((threadId) => held.make(threadId));
+  it("这一份正在回答时在它的目录里点别的一条：开在新标签里，正在回答的那一条照常答完", async () => {
+    const held = heldStreams();
+    stubBackend((threadId, signal) => held.make(threadId, signal));
     let state = defaultTabs("c1");
     state = openPlace(state, threadPlace(A.threadId), "right");
     state = labelThread(state, A.threadId, A.question);
-    state = openPlace(state, threadPlace(B.threadId), "right");
-    state = labelThread(state, B.threadId, B.question);
-    state = openPlace(state, threadPlace(A.threadId), "right");
     seed(state);
     open();
     await waitFor(() => expect(within(live()).getByText(A.answer)).toBeVisible());
     await ask("再快一点。");
-    fireEvent.click(screen.getByRole("tab", { name: B.question }));
-    fireEvent.click(await within(sidebar()).findByRole("button", { name: "切到正在回答的那一条" }));
-    await waitFor(() => expect(selected("right")).toBe(A.question));
-    await waitFor(() => expect(within(live()).getByText(/前半句/)).toBeVisible());
+    await waitFor(() => expect(within(live()).getByText(/th-a 前半句/)).toBeInTheDocument());
+    // 「‹ 列表」：这个标签回主页（正在回答的那一份还挂着、接着答）。
+    fireEvent.click(within(sidebar()).getByRole("button", { name: /列表/ }));
+    fireEvent.click(await waitFor(() => row(/北衙三年前是什么样子/)));
+    await waitFor(() => expect(groupTabs("right")).toContain(B.question));
+    await waitFor(() => expect(within(live()).getByText(B.answer)).toBeVisible());
+    expect(held.signals.get(A.threadId)?.aborted).toBe(false);
     await act(async () => {
-      held.finish();
+      held.finish(A.threadId);
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    expect(held.signals.get(A.threadId)?.aborted).toBe(false);
   });
 
   it("有标签记录：开页照记录摆那条对话，不问后端上次开着哪条", async () => {

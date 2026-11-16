@@ -81,17 +81,35 @@ function TabGroupView({ side, style, renderPage }: { side: GroupSide; style: CSS
   const api = useTabs();
   const group = api.state[side];
   const focused = api.state.focus === side;
+  /*
+    点 / 打字落在这一组：先变成刚操作的那一组（捕获阶段，点击本身照旧走会话那一套，见 `TabsProvider` 头上「另一组照样画」）。**挂原生的监听**，~~`onPointerDownCapture` /
+    `onFocusCapture`~~：协作那一格是 portal 进来的（`CollabDock` 常驻节点被这一组的空位置领走），React 的合成事件顺着 React 那棵树走、不经过这一层，点协作那一格里头
+    这一组变不成刚操作的——两组都是对话标签时「点另一组，live 换成另一条」（作者 11-16，单子 order-dual-run）就点不过去。原生的顺着 DOM 走，领进来的节点在这一组里头就算。
+  */
+  const focusRef = useRef(api.focus);
+  focusRef.current = api.focus;
+  const boxRef = useRef<HTMLDivElement>(null);
+  const minimized = group.minimized;
+  useEffect(() => {
+    const box = boxRef.current;
+    if (box === null) return;
+    const take = () => focusRef.current(side);
+    box.addEventListener("pointerdown", take, true);
+    box.addEventListener("focusin", take, true);
+    return () => {
+      box.removeEventListener("pointerdown", take, true);
+      box.removeEventListener("focusin", take, true);
+    };
+  }, [side, minimized]);
   if (group.minimized) return <MinimizedStrip side={side} style={style} />;
   const tab = activeTab(group);
   return (
     // 不当一个 region：页面上那几块地标（正文、统一侧边栏……）是一页里头的，两组只是装它们的格子；起名的话「页面上几块地标」那几条要多数出两块来。
     <div
+      ref={boxRef}
       data-tab-group={side}
       data-tab-focused={focused ? "" : undefined}
       style={style}
-      // 点 / 打字落在这一组：先变成刚操作的那一组（捕获阶段，点击本身照旧走会话那一套，见 `TabsProvider` 头上「另一组照样画」）。
-      onPointerDownCapture={() => api.focus(side)}
-      onFocusCapture={() => api.focus(side)}
       className="relative flex min-h-0 min-w-0 flex-col bg-[#fffdf9]"
     >
       <TabBar side={side} />

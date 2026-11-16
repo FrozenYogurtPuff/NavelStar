@@ -1,0 +1,203 @@
+import { mkdir } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
+import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
+import { railItem } from "./lib/nav";
+
+/*
+  不同对话可以同时回答；live 跟着看得见 / 聚焦的那条对话走（作者 11-16，exp EXP-BATCH37，单子 order-dual-run 的 fe 那一节，推翻第二期 2a「同一时间只有一条对话在跑」）。
+
+  作者原话：「同一时间只有一条对话在回答：不可以。现在在打开的标签是哪条记录，就跟随哪条的live。如果两个都是协作页面，就看现在聚焦的是哪个，就跟随哪个。如果没有开相关页面，
+  则不跟随。」
+
+  1. A 正在回答时切到 B 发一句：B 马上开始回答、A 照常答完、各在各的对话里——假服务商回话先吐「收到（model-a）」再停在闸上（`hold`），放闸才说完「。」；两条都按真后端读回来核
+     （各自那一轮问的、答的），A 那一次请求没被掐断（服务商那头没见到提前断开，`seen.closed`）。
+  2. live 跟哪一条（输入框上面那一条只在 live 那一份协作格里画、它的数是那一条的；正文上的预览是那一条的）：
+     - 只有一个对话标签看得见：跟它；
+     - 两组当前都是对话标签：跟聚焦的那一组，点另一组就换过去（左右各核一次）；
+     - 一个看得见的对话标签都没有：不跟任何一条——正文上没有预览、没有提议标记（`[data-diff]` 一个都没有），那一条也不画。
+
+  真浏览器、真后端，不拦网络。截图在 `.tmp/fe-dual-run/`：两组都是对话聚焦在左；同一画面聚焦在右；A 正在回答时切到 B。
+*/
+
+const MODELS = ["model-a"];
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SHOTS = resolve(HERE, "../../.tmp/fe-dual-run");
+
+const test = base.extend<{ world: World; provider: FakeChatProvider }>({
+  world: async ({}, use) => {
+    const world = await startSampleWorld();
+    try {
+      await use(world);
+    } finally {
+      await world.dispose();
+    }
+  },
+  provider: async ({}, use) => {
+    const provider = await startFakeChatProvider(MODELS);
+    try {
+      await use(provider);
+    } finally {
+      await provider.close();
+    }
+  },
+  baseURL: async ({ world }, use) => {
+    await use(world.baseURL);
+  },
+});
+test.use({ viewport: { width: 1440, height: 900 } });
+
+const group = (page: Page, side: "left" | "right"): Locator => page.locator(`[data-tab-group="${side}"]`);
+const barIn = (page: Page, side: "left" | "right"): Locator => group(page, side).locator("[data-proposal-bar]");
+const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
+
+async function api(world: World, method: string, route: string, body?: unknown): Promise<unknown> {
+  const response = await fetch(`${world.backendBase}${route}`, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  expect(response.ok, `${method} ${route} → ${response.status}`).toBe(true);
+  return response.json();
+}
+
+async function useFakeModel(world: World, provider: FakeChatProvider) {
+  await api(world, "PUT", "/settings/provider", {
+    profileId: "p1", name: "桩", baseUrl: provider.baseUrl, keyless: true, apiKey: null, enabledModels: MODELS,
+  });
+  await api(world, "PUT", "/settings/agent", { model: "p1:model-a", reasoningEffort: "medium" });
+}
+
+type Listed = { threadId: string; firstMessage: string | null };
+type Stored = { rounds: { userMessage: string; assistantText: string | null }[] };
+/** 后端那一条对话（按第一句找）：每一轮问的、答的。 */
+async function storedRounds(world: World, first: string): Promise<{ question: string; answer: string | null }[]> {
+  const listed = (await api(world, "GET", "/agent/threads")) as Listed[];
+  const found = listed.find((one) => one.firstMessage === first);
+  if (found === undefined) return [];
+  const stored = (await api(world, "GET", `/agent/threads/${encodeURIComponent(found.threadId)}`)) as Stored;
+  return stored.rounds.map((round) => ({ question: round.userMessage, answer: round.assistantText }));
+}
+
+async function shoot(page: Page, name: string): Promise<void> {
+  await mkdir(SHOTS, { recursive: true });
+  await page.mouse.move(2, 2);
+  await page.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
+}
+
+async function openChapter3(page: Page): Promise<void> {
+  await page.goto("/");
+  await railItem(page, "正文").click();
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "对这一章说点什么" })).toBeVisible();
+}
+
+const A_TEXT = "A：开头那两段是不是太慢了？";
+const B_TEXT = "B：北衙三年前是什么样子？";
+
+test("A 正在回答时切到 B 发一句：B 马上开始回答、A 照常答完、各在各的对话里（两条都按真后端读回来核）", async ({ page, world, provider }) => {
+  test.setTimeout(150_000);
+  await useFakeModel(world, provider);
+  await openChapter3(page);
+  provider.hold();
+
+  // —— A：在协作主页上发一句，开在新标签里；回话吐了头一句、停在闸上（还在答）——
+  const box = page.getByRole("textbox", { name: "对这一章说点什么" });
+  await box.fill(A_TEXT);
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  const tabA = page.getByRole("tab", { name: A_TEXT, exact: true });
+  await expect(tabA).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
+  const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
+  await expect(sidebar.getByText("收到（model-a）", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "停止回复" })).toBeVisible();
+
+  // —— 切到 B（「＋ 新对话」开一个新标签）发一句：B 马上开始答，A 还停在闸上 ——
+  await sidebar.getByRole("button", { name: /新对话/ }).filter({ visible: true }).first().click();
+  await expect(page.getByRole("tab", { name: "新对话", exact: true })).toHaveAttribute("aria-selected", "true");
+  // ~~一页说明「另一条对话正在回答」、输入框藏起来~~：B 是完整的对话页，框照常在。
+  await expect(page.locator("[data-collab-waiting]")).toHaveCount(0);
+  await box.fill(B_TEXT);
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(page.getByRole("tab", { name: B_TEXT, exact: true })).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
+  await expect(sidebar.getByText("收到（model-a）", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(sidebar.getByText(B_TEXT)).toBeVisible();
+  await expect(sidebar.getByText(A_TEXT)).toHaveCount(0);
+  // 服务商那头：两次对话请求都到了（先 A 后 B），A 那一次没被掐断。
+  const chats = () => provider.seen.filter((one) => one.tools.length > 0);
+  await expect.poll(() => chats().map((one) => one.userText)).toEqual([A_TEXT, B_TEXT]);
+  expect(chats().map((one) => one.closed)).toEqual([false, false]);
+  await shoot(page, "3-A正在回答时切到B.png");
+
+  // —— 放闸：A、B 各自答完，各在各的对话里 ——
+  provider.release();
+  await expect.poll(() => storedRounds(world, A_TEXT), { timeout: 30_000 }).toEqual([{ question: A_TEXT, answer: "收到（model-a）。" }]);
+  await expect.poll(() => storedRounds(world, B_TEXT), { timeout: 30_000 }).toEqual([{ question: B_TEXT, answer: "收到（model-a）。" }]);
+  expect(chats().map((one) => one.closed)).toEqual([false, false]);
+  await expect(sidebar.getByText("收到（model-a）。", { exact: true })).toBeVisible();
+  await tabA.click();
+  await expect(sidebar.getByText(A_TEXT)).toBeVisible();
+  await expect(sidebar.getByText("收到（model-a）。", { exact: true })).toBeVisible();
+  await expect(sidebar.getByText(B_TEXT)).toHaveCount(0);
+});
+
+test("live 跟哪一条：只一个对话标签看得见跟它；两组都是对话跟聚焦的那一组（点左点右各核一次）；一个都看不见时正文上没有预览、没有提议标记", async ({ page, world }) => {
+  test.setTimeout(150_000);
+  const [[aItem]] = await proposeTextRounds(world, { threadId: "e2e-dual-a", chapterId: "c3", rounds: [[{ exact: "被潮气浸透一角", text: "被雨气浸透了半边" }]] });
+  await proposeTextRounds(world, {
+    threadId: "e2e-dual-b",
+    chapterId: "c3",
+    rounds: [[{ exact: "浆色也对不上", text: "浆色怎么也仿不出来" }, { exact: "南市方向有火光", text: "南边坊里有火光" }]],
+  });
+  expect(aItem).toBeTruthy();
+  await openChapter3(page);
+  // 两条对话第一句都是「第 1 轮：请改这几处」：主页上按那一行记着的对话 id 认。
+  const rowOf = (side: "left" | "right", threadId: string) => group(page, side).locator(`[data-thread-row="${threadId}"] > button`).first();
+
+  // —— 1. 只一个对话标签看得见（左组正文、右组对话 A）：跟 A ——
+  const rightRows = group(page, "right").getByRole("button", { name: /第 1 轮：请改这几处/ });
+  await expect(rightRows).toHaveCount(2, { timeout: 30_000 });
+  await rowOf("right", "e2e-dual-a").click();
+  await expect(barIn(page, "right").locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 30_000 });
+  await barIn(page, "right").getByRole("button", { name: "进入 live mode" }).click();
+  await expect(editor(page).locator("[data-diff]").first()).toBeVisible({ timeout: 15_000 });
+  await expect(editor(page)).toContainText("被雨气浸透了半边");
+
+  // —— 2. 两组都是对话：左组开一个协作主页、点 B → 左组 B（聚焦）、右组 A ——
+  await editor(page).click();
+  await railItem(page, "协作").click();
+  await expect(group(page, "left").getByRole("button", { name: /第 1 轮：请改这几处/ })).toHaveCount(2, { timeout: 30_000 });
+  await rowOf("left", "e2e-dual-b").click();
+  await expect(page.locator('[data-tab-group="left"][data-tab-focused]')).toHaveCount(1);
+  // 聚焦在左：那一条在左组（B：两条待处理），右组没有那一条。
+  await expect(barIn(page, "left").locator("[data-proposal-pending]")).toHaveText("2 条待处理", { timeout: 30_000 });
+  await expect(barIn(page, "right")).toHaveCount(0);
+  // 两边都是完整的对话页：各有输入框。
+  await expect(group(page, "left").locator("[data-collab-dock]")).toBeVisible();
+  await expect(group(page, "right").locator("[data-collab-dock]")).toBeVisible();
+  await shoot(page, "1-两组都是对话-聚焦在左.png");
+
+  // 点右组：live 换到 A（右组那一条、一条待处理），左组没有那一条。
+  await group(page, "right").locator('[data-collab-view="live"]').click({ position: { x: 20, y: 20 } });
+  await expect(page.locator('[data-tab-group="right"][data-tab-focused]')).toHaveCount(1);
+  await expect(barIn(page, "right").locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 15_000 });
+  await expect(barIn(page, "left")).toHaveCount(0);
+  await shoot(page, "2-两组都是对话-聚焦在右.png");
+  // 再点回左组：又换回 B。
+  await group(page, "left").locator('[data-collab-view="live"]').click({ position: { x: 20, y: 20 } });
+  await expect(barIn(page, "left").locator("[data-proposal-pending]")).toHaveText("2 条待处理", { timeout: 15_000 });
+  await expect(barIn(page, "right")).toHaveCount(0);
+
+  // —— 3. 一个对话标签都看不见：左组切回正文、进 A 的预览，再把右组收起 → 正文上没有预览、没有提议标记 ——
+  await group(page, "left").getByRole("tab", { name: /青绫纸/ }).click();
+  await expect(editor(page)).toBeVisible();
+  await expect(barIn(page, "right").locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 15_000 });
+  await barIn(page, "right").getByRole("button", { name: "进入 live mode" }).click();
+  await expect(editor(page).locator("[data-diff]").first()).toBeVisible({ timeout: 15_000 });
+  await page.locator('[data-tab-minimize="right"]').click();
+  await expect(editor(page).locator("[data-diff]")).toHaveCount(0, { timeout: 15_000 });
+  await expect(editor(page)).not.toContainText("被雨气浸透了半边");
+  await expect(page.locator("[data-proposal-bar]")).toHaveCount(0);
+});
