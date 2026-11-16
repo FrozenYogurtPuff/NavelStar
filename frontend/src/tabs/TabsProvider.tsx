@@ -36,6 +36,7 @@ import {
   focusSide,
   findPlace,
   findTab,
+  locateTab,
   minimizeGroup,
   openPlace,
   openSideFor,
@@ -537,7 +538,8 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       // 刚操作的是浮窗里那一页、在那一页里换到同一种的另一处（历史换一项、设定卡那一页里点另一张卡）：那个浮窗标签就地改过去（第三期，design-3「会话 → 标签」）；别处开着那一处
       // 就照「只有一份」切过去（下一支），换到别种页照旧开在组里。
       next = retargetTab(now, current.id, place);
-    } else if (current !== null && current.kind === place.kind && current.target === null && findPlace(now, place) === null) next = retargetTab(now, current.id, place);
+    } else if (current !== null && current.kind === place.kind && current.target === null && findPlace(now, place) === null && floatingPlace(now, place) === null)
+      next = retargetTab(now, current.id, place);
     else next = openPlace(now, place, openSideFor(now, place));
     if (gone && current !== null && current.kind !== place.kind) {
       // 换到了别种页（删掉以后落到别处）：没了的那个标签关掉。
@@ -657,6 +659,8 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       const held = collabForCache.current.get(tabId);
       if (held !== undefined) return held;
       const own = () => findTab(stateRef.current, tabId);
+      /** 那个标签还在（组里或浮窗里——第三期：浮窗里的协作标签点主页一条、「‹ 列表」、发第一句……照样改它自己）。新开的标签开在它那一组，在浮窗里就开在刚操作的那一组。 */
+      const exists = () => locateTab(stateRef.current, tabId) !== null;
       const side = () => own()?.side ?? stateRef.current.focus;
       /*
         这一份开出来的新标签（「＋ 新对话」、开在新标签里、主页就地变成对话时左边补的那个新主页）接上这个标签的记忆（`inheritMemory`，同正文那几页「新标签接上一个标签的
@@ -669,7 +673,7 @@ export function TabsProvider({ children }: { children: ReactNode }) {
         if (next.seq !== seq) inheritMemory(tabId, `t${seq}`);
       };
       const on = (change: (state: TabsState, id: string) => TabsState) => {
-        if (own() !== null) commitFrom(change(stateRef.current, tabId));
+        if (exists()) commitFrom(change(stateRef.current, tabId));
       };
       const made: CollabApi = {
         openHome: collabApi.openHome,

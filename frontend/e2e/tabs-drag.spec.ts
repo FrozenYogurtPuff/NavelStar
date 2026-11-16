@@ -339,18 +339,18 @@ test("点在浮窗那一页里，会话跟它走：浮窗里的设定卡页点�
   await expect(railItem(page, "正文")).toHaveAttribute("aria-current", "page");
 });
 
-test("浮窗里的对话：拖进浮窗以后提议条在浮窗里照画（它是正在审阅的那一条）；最小化再点开还在", async ({ page, world }) => {
+test("浮窗里的协作：主页拖进浮窗、在浮窗里点一条对话，浮窗那个标签就地变成它、提议条在浮窗里照画（它是正在审阅的那一条）；最小化再点开还在", async ({ page, world }) => {
   test.setTimeout(150_000);
   await proposeTextRounds(world, { threadId: "e2e-drag", chapterId: "c3", rounds: [[{ exact: "被潮气浸透一角", text: "被雨气浸透了半边" }]] });
   await page.goto("/");
-  await group(page, "right").locator('[data-thread-row="e2e-drag"] > button').first().click();
-  await expect(group(page, "right").locator("[data-proposal-bar] [data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 30_000 });
-  const thread = chips(page, "right").first();
-  await drag(page, thread, await middleOf(page, "left"));
+  await expect(group(page, "right").locator('[data-thread-row="e2e-drag"]')).toBeVisible({ timeout: 30_000 });
+  await drag(page, chip(page, "right", "协作"), await middleOf(page, "left"));
   const win = floats(page).first();
   await expect(win.locator('[data-float-page-kind="collab"]')).toBeVisible();
-  await expect(win.locator("[data-proposal-bar] [data-proposal-pending]")).toHaveText("1 条待处理");
-  await expect(group(page, "right").locator("[data-proposal-bar]")).toHaveCount(0);
+  await win.locator('[data-thread-row="e2e-drag"] > button').first().click();
+  await expect(floatTab(page, "协作")).toHaveCount(0);
+  await expect(win.locator("[data-proposal-bar] [data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 30_000 });
+  expect(await names(page, "right")).toEqual([]);
 
   await win.getByRole("button", { name: "最小化", exact: true }).click();
   await expect(win).toBeHidden();
