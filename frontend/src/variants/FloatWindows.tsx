@@ -9,6 +9,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { FloatLauncherHost, RAIL_ITEM_CLASS, RAIL_ITEM_OFF, RailItemBody } from "./IconRail";
@@ -46,6 +47,7 @@ import {
   setWindowOpacity,
   setWindowRect,
   syncTabTitles,
+  takeTab,
   updateFloatLayout,
   useFloatLayout,
   type Edges,
@@ -60,6 +62,12 @@ import type { Work } from "../types";
 import { Glyph } from "../ui";
 import { FloatPanel, type CardEditing, type OpenGesture } from "./FloatCard";
 import type { NoteTreeActions } from "./FloatSidebar";
+import { navOfCard, placeOfCard } from "../tabs/floatTabs";
+import { setDropMark, tabBarHit, type BarHit } from "../tabs/tabDrag";
+import { findFloating, type Tab } from "../tabs/tabModel";
+import { TAB_GLYPH, tabFullTitle } from "../tabs/tabPlaces";
+import { useOptionalTabs, type TabsApi } from "../tabs/TabsProvider";
+import { FloatPagePanel } from "../tabs/TabsWorkbench";
 
 /**
  * 浮窗——**外壳**：常驻那颗按钮、悬停出来的窗口列表、一个个浮窗（标签页条、拖、缩放、透明度）。每个标签页里放一张卡
@@ -157,6 +165,8 @@ const TYPABLE = 'input, textarea, select, [contenteditable="true"], [contentedit
 function keepFocus(event: ReactMouseEvent): void {
   if (event.target instanceof Element) {
     if (event.target.closest(TYPABLE) !== null) return;
+    // 浮窗里的一整页（第三期）：同在组里一样，点哪儿焦点就去哪儿（树里一行、清单里一格要拿得到焦点、键盘才接得上）。
+    if (event.target.closest("[data-float-page]") !== null) return;
     if (
       event.button === 0 &&
       event.target.closest("[data-float-selectable]") !== null &&
@@ -226,7 +236,12 @@ type Ghost = { rect: Rect; title: string };
 /** 标签页此刻怎么叫：开着卡的**现取**卡的标题；卡不在了用它最后一次看到的名字，画淡、划掉（设计 §8）。 */
 export type TabLabel = { text: string; glyph: string | null; gone: boolean };
 
-function tabLabelOf(work: Work, tab: FloatTab): TabLabel {
+function tabLabelOf(work: Work, tab: FloatTab, tabs: TabsApi | null): TabLabel {
+  // 整页标签（第三期）：名字同标签栏上那一个；标签页那一层已经没有它了，用记下的名字、划掉。
+  if (tab.page !== undefined) {
+    const page = tabs === null ? null : findFloating(tabs.state, tab.page);
+    return page === null ? { text: tab.title, glyph: null, gone: true } : { text: tabFullTitle(work, page), glyph: TAB_GLYPH[page.kind], gone: false };
+  }
   if (tab.card === null) return { text: tab.title, glyph: null, gone: false };
   const title = cardTitle(work, tab.card);
   return title === undefined
@@ -234,8 +249,14 @@ function tabLabelOf(work: Work, tab: FloatTab): TabLabel {
     : { text: title, glyph: cardGlyph(tab.card.kind), gone: false };
 }
 
-export function FloatWindows() {
+/**
+ * `renderPage`：一个整页标签画哪一页（第三期，同标签页那一层 `TabsShell` 那一份，`VariantA` 的 `Workbench` 递进来）。没给（单挂浮窗的测试）整页标签那一页画一句「这一页已经关了」。
+ */
+export function FloatWindows({ renderPage }: { renderPage?: (tab: Tab) => ReactNode } = {}) {
   const session = useSession();
+  const tabs = useOptionalTabs();
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
   const work = session.planWork;
   const layout = useFloatLayout(work.packageName);
   const viewport = useViewport();
@@ -243,7 +264,7 @@ export function FloatWindows() {
     () => ({ work, drafts: session.drafts, nowTimeId: session.nowTimeId }),
     [work, session.drafts, session.nowTimeId],
   );
-  const labelOf = (tab: FloatTab) => tabLabelOf(work, tab);
+  const labelOf = (tab: FloatTab) => tabLabelOf(work, tab, tabs);
   // 卡上那一格正文往哪写、此刻锁没锁：写入函数就是 session 上主界面在用的那几个（不另造一份）。
   const edit: CardEditing = {
     writers: session,
@@ -269,9 +290,14 @@ export function FloatWindows() {
   useEffect(() => () => stopDrag.current?.(), []);
 
   // 标签页记下的名字跟上卡此刻的名字：卡改了名，下次它被删了，占位上说的是最后那个名字（`syncTabTitles`，名字都对得上就不写）。
+  const tabsState = tabs?.state ?? null;
   useEffect(() => {
-    updateFloatLayout((current) => syncTabTitles(current, (card) => cardTitle(work, card)));
-  }, [work, layout]);
+    const pageTitle = (page: string) => {
+      const tab = tabsState === null ? null : findFloating(tabsState, page);
+      return tab === null ? undefined : tabFullTitle(work, tab);
+    };
+    updateFloatLayout((current) => syncTabTitles(current, (card) => cardTitle(work, card), pageTitle));
+  }, [work, layout, tabsState]);
 
   /**
    * 在这个标签页里换成 `next`（设计 §4：点一下 = 在当前标签页打开）。离开的那一张记进这个标签页的「←」。⌘ / Ctrl 点、中键点是
@@ -333,16 +359,40 @@ export function FloatWindows() {
     updateFloatLayout((current) => landInTab(openCardInTab(current, windowId, tabId, previous, title), win, previous));
   };
 
+  // 关掉装着整页标签的标签页 / 窗口：那个标签一起关（同点 × 关标签，第三期）。
   const closeOneTab = (windowId: string, tabId: string) => {
+    const page = getFloatLayout().windows.find((win) => win.id === windowId)?.tabs.find((tab) => tab.id === tabId)?.page;
     updateFloatLayout((current) => closeTab(current, windowId, tabId));
     forgetFloatBack([tabId]);
+    if (page !== undefined) tabsRef.current?.closeFloating(page);
   };
 
   const closeOneWindow = (windowId: string) => {
-    const tabs = getFloatLayout().windows.find((win) => win.id === windowId)?.tabs ?? [];
+    const held = getFloatLayout().windows.find((win) => win.id === windowId)?.tabs ?? [];
     updateFloatLayout((current) => closeWindow(current, windowId));
-    forgetFloatBack(tabs.map((tab) => tab.id));
+    forgetFloatBack(held.map((tab) => tab.id));
+    for (const tab of held) if (tab.page !== undefined) tabsRef.current?.closeFloating(tab.page);
   };
+
+  /**
+   * 浮窗里一个标签页拖到标签栏上松手（第三期，单子第 6 节「浮窗拖到标签栏上松手：变回标签」）：整页标签挪回那一组（同一个标签）；一张卡换成它那一页的标签插在那里、落在这张卡上
+   * （`placeOfCard` / `navOfCard`）。这个标签页从浮窗里拿走（最后一个连窗口一起没了）。笔记、写作守则、空白标签页拖不进去（`canDock`）。
+   */
+  const dock = (windowId: string, tabId: string, hit: BarHit) => {
+    const api = tabsRef.current;
+    const tab = getFloatLayout().windows.find((win) => win.id === windowId)?.tabs.find((one) => one.id === tabId);
+    if (api === null || tab === undefined || !canDock(tab)) return;
+    updateFloatLayout((current) => takeTab(current, windowId, tabId));
+    forgetFloatBack([tabId]);
+    if (tab.page !== undefined) {
+      api.floatIn(tab.page, hit.side, hit.index);
+      return;
+    }
+    const place = tab.card === null ? null : placeOfCard(tab.card, work);
+    if (place !== null && tab.card !== null) api.dropPlace(place, hit.side, hit.index, navOfCard(tab.card));
+  };
+  /** 这个标签页能不能拖回标签栏：整页标签能；卡要有对应的那一页（笔记、写作守则没有）；空白标签页不能。没有标签页那一层（单挂浮窗）都不能。 */
+  const canDock = (tab: FloatTab) => tabsRef.current !== null && (tab.page !== undefined || (tab.card !== null && placeOfCard(tab.card, work) !== null));
 
   useEffect(() => {
     if (flash === null) return;
@@ -420,6 +470,9 @@ export function FloatWindows() {
             onBack={(tabId) => goBack(win.id, tabId)}
             onCloseTab={(tabId) => closeOneTab(win.id, tabId)}
             onCloseWindow={() => closeOneWindow(win.id)}
+            canDock={canDock}
+            onDock={(tabId, hit) => dock(win.id, tabId, hit)}
+            renderPage={renderPage}
           />
         ))}
         {ghost !== null && (
@@ -491,6 +544,9 @@ function FloatWindowFrame({
   onBack,
   onCloseTab,
   onCloseWindow,
+  canDock,
+  onDock,
+  renderPage,
 }: {
   win: FloatWindow;
   /** 这一刻画在哪：记下的位置大小夹进当前可视区域之后的那一份（`fitRect`）。拖、缩放都从它起算。 */
@@ -514,6 +570,9 @@ function FloatWindowFrame({
   onBack: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
   onCloseWindow: () => void;
+  canDock: (tab: FloatTab) => boolean;
+  onDock: (tabId: string, hit: BarHit) => void;
+  renderPage?: (tab: Tab) => ReactNode;
 }) {
   const stripRef = useRef<HTMLDivElement>(null);
   const tabListRef = useRef<HTMLDivElement>(null);
@@ -599,6 +658,15 @@ function FloatWindowFrame({
         viewportNow(),
       );
     let mode: "pending" | "window" | "tab" = "pending";
+    const tab = win.tabs.find((one) => one.id === tabId);
+    const dockable = tab !== undefined && canDock(tab);
+    /** 指针在一条标签栏上（第三期：拖回标签栏）。这个标签页拖不进去（笔记、写作守则）：不画竖线、光标是「不行」。 */
+    const barAt = (x: number, y: number): BarHit | null => {
+      const hit = tabBarHit(x, y, null);
+      setDropMark(dockable ? hit : null);
+      document.body.style.cursor = hit !== null && !dockable ? "not-allowed" : "grabbing";
+      return dockable ? hit : null;
+    };
     beginDrag(event, "grabbing", {
       move: (move) => {
         const dx = move.clientX - startX;
@@ -608,8 +676,13 @@ function FloatWindowFrame({
           const live = getFloatLayout().windows.find((one) => one.id === win.id);
           mode = live !== undefined && live.tabs.length > 1 ? "tab" : "window";
         }
+        const docking = barAt(move.clientX, move.clientY);
         if (mode === "window") {
           updateFloatLayout((current) => setWindowRect(current, win.id, moveRect(origin, dx, dy, viewportNow())));
+          return;
+        }
+        if (docking !== null) {
+          onGhost(null);
           return;
         }
         if (isOutsideTabStrip(origin, move.clientX, move.clientY)) {
@@ -622,6 +695,12 @@ function FloatWindowFrame({
       },
       end: (end, cancelled) => {
         onGhost(null);
+        setDropMark(null);
+        const docking = cancelled || mode === "pending" || !dockable ? null : tabBarHit(end.clientX, end.clientY, null);
+        if (docking !== null) {
+          onDock(tabId, docking);
+          return;
+        }
         if (cancelled || mode !== "tab" || !isOutsideTabStrip(origin, end.clientX, end.clientY)) return;
         const at = landing(end.clientX, end.clientY);
         updateFloatLayout((current) => detachTab(current, win.id, tabId, at, viewportNow()).layout);
@@ -743,6 +822,10 @@ function FloatWindowFrame({
           glyph="plus"
           onClick={() => updateFloatLayout((current) => addTab(current, win.id))}
         />
+        {/* 整页标签（第三期）：这一页自己那一栏（章树之外那几页的清单）在浮窗里开 / 收——那一页的列表不进左边列表栏。 */}
+        {activeTab.page !== undefined && (
+          <StripButton label={win.sidebarOpen ? "收起列表" : "显示列表"} glyph="menu" onClick={onToggleSidebar} />
+        )}
         {/* 标签右边那一截空白：按住它拖整个窗口（`onStripPointerDown`）。至少留这么宽，标签页再多也挤不没。 */}
         <div data-float-drag="" aria-hidden="true" className="h-full min-w-7 flex-1" />
       </div>
@@ -751,6 +834,13 @@ function FloatWindowFrame({
         按在这里拖不动窗口。
       */}
       <div role="tabpanel" aria-label={activeLabel.text} data-float-body="" className="min-h-0 flex-1">
+        {activeTab.page !== undefined ? (
+          renderPage === undefined ? (
+            <div className="grid h-full place-items-center text-[13px] text-[#8d8277]">这一页已经关了。</div>
+          ) : (
+            <FloatPagePanel pageId={activeTab.page} renderPage={renderPage} listOpen={win.sidebarOpen} width={rect.width} />
+          )
+        ) : (
         <FloatPanel
           tab={activeTab}
           source={source}
@@ -772,6 +862,7 @@ function FloatWindowFrame({
           }
           onBodyFocused={onBodyFocused}
         />
+        )}
       </div>
       <div data-float-slider-row="" style={{ opacity: "var(--float-shell)" }} className="flex h-[26px] shrink-0 items-center justify-end rounded-b-xl pr-4">
         <input

@@ -156,6 +156,39 @@ export function useRailInListColumn(): boolean {
   return useContext(ListColumnContext) !== null;
 }
 
+/**
+ * 浮窗里的一整页（第三期）：这一页的左栏画在浮窗里头左边那一格，不进列表栏（作者 11-16 定的「点在浮窗里时左边列表栏不跟」）。宽同列表栏（共用的 `leftWidth`、按这一页报的最窄夹），
+ * 但不超过 `max`（浮窗窄）；`open` 收起时那一格不画（同 `ListColumnOff`：左栏一样都不画）。没有拖动边：宽窄跟着浮窗。
+ */
+export function ListColumnInFloat({ open, max, children }: { open: boolean; max: number; children: ReactNode }) {
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  const [owner, setOwner] = useState<{ id: string; floor?: number } | null>(null);
+  const claim = useCallback((next: { id: string; floor?: number } | null, leaving?: string) => {
+    setOwner((was) => {
+      if (next !== null) return was !== null && was.id === next.id && was.floor === next.floor ? was : next;
+      return was !== null && was.id === leaving ? null : was;
+    });
+  }, []);
+  const live = open ? host : null;
+  const api = useMemo<ListColumnApi>(() => ({ host: live, claim }), [live, claim]);
+  const width = Math.min(max, railWidth(useLeftWidth(), owner?.floor));
+  return (
+    <ListColumnContext.Provider value={api}>
+      <div className="flex h-full min-h-0 min-w-0 flex-1">
+        {open && (
+          <div
+            ref={setHost}
+            data-float-page-list=""
+            style={{ width }}
+            className="flex min-h-0 shrink-0 flex-col overflow-y-auto border-r border-[#e4ddd5] bg-[#f5f1eb]"
+          />
+        )}
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
+      </div>
+    </ListColumnContext.Provider>
+  );
+}
+
 export function ListColumn({
   head,
   children,

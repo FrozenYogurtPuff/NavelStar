@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getAppearance, setAppearance } from "../appearance";
 import { useHistoryRequest } from "../history/itemHistoryRequest";
+import { allPages, dropMissingPages, getFloatLayout, revealPage, shownPages, updateFloatLayout, useFloatLayout } from "../floatLayout";
 import { createPageMemory, type PageMemory } from "../pageMemory";
 import { useSession, type NavPoint } from "../session";
 import {
@@ -14,7 +15,17 @@ import {
   collabToDraft,
   draftBecameThread,
   enterThread,
+  closeFloating,
+  findFloating,
+  floatInTab,
+  floatingOf,
+  floatingPlace,
+  floatOutTab,
+  focusFloat,
   homeBecameThread,
+  moveTabTo,
+  placeInAt,
+  unfocusFloat,
   labelThread,
   nextCollabPlace,
   openCollabHome,
@@ -81,6 +92,28 @@ export type TabsApi = {
   swap: () => void;
   /** 点 / 打字落在这一组：变成刚操作的那一组。 */
   focus: (side: GroupSide) => void;
+  /** 标签栏里拖一个标签、松手在 `toSide` 那一组第 `index` 个位置（第三期；`index` 不算它自己）。 */
+  moveTab: (fromSide: GroupSide, id: string, toSide: GroupSide, index: number) => void;
+  /** 一个整页标签拖到中间变成浮窗（浮窗那一边先建好装着它的那个标签页，再调这个）。 */
+  floatOut: (side: GroupSide, id: string) => void;
+  /** 浮窗里的整页标签拖回标签栏（浮窗那一边把那个标签页拿走）。 */
+  floatIn: (id: string, side: GroupSide, index: number) => void;
+  /**
+   * 浮窗里一张卡拖回标签栏：换成 `place` 那一页的标签插在那里（开着就挪那个过来），落在这张卡上（`nav`：选中那条线 / 那个节点 / 那一节拍……，`floatTabs.ts` 的 `navOfCard`）。
+   */
+  dropPlace: (place: TabPlace, side: GroupSide, index: number, nav?: Partial<NavPoint>) => void;
+  /** 浮窗里的整页标签关掉了（关了那个标签页 / 整个浮窗）。 */
+  closeFloating: (id: string) => void;
+  /** 点 / 打字落在浮窗里那一页（整页）：刚操作的换成它，会话跟它走。 */
+  focusFloat: (id: string) => void;
+  /** 那个浮窗整页看不见了（最小化、切到别的标签页）：刚操作的换回组。 */
+  unfocusFloat: (id: string) => void;
+  /**
+   * 会话那一份此刻跟着哪个标签（那一页直接读会话，别的页套自己那一份快照）：刚操作的是浮窗里那一页就是它（协作不带导航，不算）；不然是列表栏跟的那一组的当前标签。
+   */
+  sessionTab: string | null;
+  /** 浮窗里此刻看得见的整页标签（没最小化的浮窗当前那一页；浮窗那一边算）。协作那一层据此认浮窗里的协作标签看不看得见。 */
+  floatShown: ReadonlySet<string>;
   /** 那个标签存着的导航快照；还没有就照它的地方摆一份。 */
   navOf: (tab: Tab) => NavPoint;
   memoryOf: (id: string) => PageMemory;
@@ -92,9 +125,9 @@ export type TabsApi = {
    * live 跟哪一个协作标签（`liveCollabOf`）：看得见的对话标签，刚操作的那一组优先；协作主页不算（作者 11-16「回到主页就收掉」）；一个都没有是 `null`（不跟任何一条）。
    * ~~协作那一格此刻挂在哪个协作标签上（协作那一格只挂一份）~~——不同对话同时回答（作者 11-16）起每个协作标签一份协作格，这一格只说 live 跟谁。
    */
-  liveCollab: { side: GroupSide; tab: Tab } | null;
+  liveCollab: { side: GroupSide | null; tab: Tab } | null;
   /** 看得见的那个协作标签（主页也算，`visibleCollabOf`）：开书时问后端上次开着哪条、每切一次写一次开着哪条，归这个标签那一份协作格（`CollabInstance.front`）。 */
-  visibleCollab: { side: GroupSide; tab: Tab } | null;
+  visibleCollab: { side: GroupSide | null; tab: Tab } | null;
   /** 这一回的标签是从这台电脑上的记录读回来的（`false` = 没记过，照新书摆的）。协作那一格据此决定开页时要不要问后端上次开着哪条。 */
   fromRecord: boolean;
   /** 协作那几下（第二期）。除了 `openHome` / `openNew`，都作用在 `liveCollab` 那个标签上（外面那几处——图标栏、页边卡——按的是看得见 / 聚焦的那一条）。 */
@@ -189,12 +222,25 @@ function load(key: string, exists: (place: TabPlace) => boolean): Stored | null 
  * 看得见的那个协作标签（主页、新对话、一条对话都算）：刚操作的那一组当前是协作就是它，不然另一组（没最小化）当前是协作就是它。`collab` 那几下（图标栏「协作」、
  * 新开协作标签开在哪一组）认它。
  */
-export function visibleCollabOf(state: TabsState): { side: GroupSide; tab: Tab } | null {
+export function visibleCollabOf(state: TabsState, shown: ReadonlySet<string> = NO_PAGES): { side: GroupSide | null; tab: Tab } | null {
+  return pickCollab(state, shown, (tab) => tab.kind === "collab");
+}
+
+const NO_PAGES: ReadonlySet<string> = new Set();
+
+/**
+ * 协作标签挑哪一个（`visibleCollabOf` / `liveCollabOf` 共用，第三期起把浮窗算进去，`side` 是 `null` = 在浮窗里）：刚操作的是浮窗里那一页、它合用 → 它；不然刚操作的那一组、
+ * 另一组（没最小化）的当前标签；都不合用 → 看得见的浮窗里的（`shown`：没最小化的浮窗当前那一页，浮窗那一边算）头一个。
+ */
+function pickCollab(state: TabsState, shown: ReadonlySet<string>, fits: (tab: Tab) => boolean): { side: GroupSide | null; tab: Tab } | null {
+  const floated = state.floatFocus === undefined || state.floatFocus === null ? null : findFloating(state, state.floatFocus);
+  if (floated !== null && shown.has(floated.id) && fits(floated)) return { side: null, tab: floated };
   for (const side of [state.focus, otherSide(state.focus)]) {
     const tab = activeTab(state[side]);
-    if (!state[side].minimized && tab !== null && tab.kind === "collab") return { side, tab };
+    if (!state[side].minimized && tab !== null && fits(tab)) return { side, tab };
   }
-  return null;
+  const visible = floatingOf(state).find((tab) => shown.has(tab.id) && fits(tab));
+  return visible === undefined ? null : { side: null, tab: visible };
 }
 
 /**
@@ -202,14 +248,18 @@ export function visibleCollabOf(state: TabsState): { side: GroupSide; tab: Tab }
  * 「回到主页就收掉」——主页不是哪一条对话，回到主页那一刻这个标签不跟任何一条：提议条、弹出栏、正文上的预览、页边提议卡都收掉，正在预览的退出）；所以一组是主页、
  * 另一组是对话时跟那条对话，不管聚焦在哪一组。~~看得见的协作标签（主页也算）~~：回到主页以后底下还挂着刚才那条对话的提议条、正文上还在预览（exp EXP-BATCH40 q2）。
  */
-export function liveCollabOf(state: TabsState): { side: GroupSide; tab: Tab } | null {
-  for (const side of [state.focus, otherSide(state.focus)]) {
-    const tab = activeTab(state[side]);
-    if (state[side].minimized || tab === null || tab.kind !== "collab") continue;
+export function liveCollabOf(state: TabsState, shown: ReadonlySet<string> = NO_PAGES): { side: GroupSide | null; tab: Tab } | null {
+  return pickCollab(state, shown, (tab) => {
     const target = collabTarget(tab);
-    if (target?.kind === "thread" || target?.kind === "draft") return { side, tab };
-  }
-  return null;
+    return target?.kind === "thread" || target?.kind === "draft";
+  });
+}
+
+/** 会话跟着哪个标签（`TabsApi.sessionTab`）。 */
+function sessionTabOf(state: TabsState, listOwner: GroupSide | null): string | null {
+  const floated = state.floatFocus === undefined || state.floatFocus === null ? null : findFloating(state, state.floatFocus);
+  if (floated !== null && floated.kind !== "collab") return floated.id;
+  return listOwner === null ? null : state[listOwner].active;
 }
 
 /** 列表栏跟哪一组：一组的当前标签是一页（不是协作、不是空的）才算。 */
@@ -227,6 +277,15 @@ export function TabsProvider({ children }: { children: ReactNode }) {
   const session = useSession();
   const work = session.bookWork;
   const storageKey = `${STORAGE_PREFIX}${work.packageName}`;
+  /*
+    浮窗那一边（第三期）：哪些整页标签此刻看得见（没最小化的浮窗当前那一页）。协作跟谁、看得见的协作标签认它。只按「哪几个」比（拖浮窗每一帧布局都换一份，
+    这一层跟着画一次，但交出去的那一份不变，底下不跟着画）。
+  */
+  const floatLayout = useFloatLayout(work.packageName);
+  const shownKey = [...shownPages(floatLayout)].sort().join("|");
+  const shown = useMemo<ReadonlySet<string>>(() => new Set(shownKey === "" ? [] : shownKey.split("|")), [shownKey]);
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const [initial] = useState(() => {
@@ -330,6 +389,8 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     },
     [applyTab, scheduleSave],
   );
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
 
   // 开书那一刻：存着的那一份里刚操作的那个标签不是会话此刻那一处，照它的快照摆回去。
   useLayoutEffect(() => {
@@ -342,6 +403,40 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     // 只在开书那一刻。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /*
+    开书那一刻两边对一次账（第三期）：标签页这一份和浮窗那一份是分开存的（各自一格 localStorage），上次关页面时一边写了、一边没写（标签页这边要等 400ms）就会对不上——
+    浮窗里装着的整页标签这边没有：那个浮窗标签页拿掉；这边记着在浮窗里、浮窗那边没有装着它的：放回刚操作的那一组最后面（不丢）。之后两边一起改，不再对。
+  */
+  useEffect(() => {
+    const held = stateRef.current;
+    const pages = allPages(getFloatLayout());
+    let next = held;
+    for (const tab of floatingOf(held)) if (!pages.has(tab.id)) next = floatInTab(next, tab.id, next.focus, next[next.focus].tabs.length);
+    if (next !== held) {
+      next = { ...next, focus: held.focus, floatFocus: null };
+      stateRef.current = next;
+      setState(next);
+      scheduleSave();
+    }
+    const keep = new Set(floatingOf(next).map((tab) => tab.id));
+    updateFloatLayout((layout) => dropMissingPages(layout, keep));
+    // 只在开书那一刻。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /*
+    刚操作的换成了浮窗里那一页（图标栏 / ↗ 要开的那一页就在浮窗里、点在那一页里）：把那个浮窗摆到眼前、切到那个标签页。之后那个浮窗最小化了、切到了别的标签页、关了：
+    它不再是刚操作的，换回组（会话跟着摆回去）。读浮窗那一份现读（`getFloatLayout`）：上面那一下刚把它摆出来，这一拍画出来的还是摆之前那一份。
+  */
+  const floatFocus = state.floatFocus ?? null;
+  useEffect(() => {
+    if (floatFocus !== null) updateFloatLayout((layout) => revealPage(layout, floatFocus));
+  }, [floatFocus]);
+  useEffect(() => {
+    if (floatFocus === null || shownPages(getFloatLayout()).has(floatFocus)) return;
+    commitRef.current(unfocusFloat(stateRef.current, floatFocus));
+  }, [floatFocus, shownKey]);
 
   // 别处要看历史（此卡历史、本章历史、还原回执……，`itemHistoryRequest.ts`）：开一个历史标签（单项按那一项、全书一份），换到历史页。
   const historyRequest = useHistoryRequest();
@@ -369,12 +464,20 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     for (const side of ["left", "right"] as const) {
       for (const tab of next[side].tabs) if (tab.id !== keep && !placeExists(work, tab)) next = closeTab(next, side, tab.id);
     }
+    // 浮窗里的整页标签同样（第三期）：那个浮窗标签页一起拿掉。
+    const closedFloating = floatingOf(next).filter((tab) => tab.id !== keep && !placeExists(work, tab)).map((tab) => tab.id);
+    for (const id of closedFloating) next = closeFloating(next, id);
     if (next !== stateRef.current) {
-      for (const id of [...memoryRef.current.keys()]) if (!next.left.tabs.some((tab) => tab.id === id) && !next.right.tabs.some((tab) => tab.id === id)) memoryRef.current.delete(id);
+      dropGone(next);
       stateRef.current = next;
       setState(next);
       scheduleSave();
+      if (closedFloating.length > 0) {
+        const kept = new Set(floatingOf(next).map((tab) => tab.id));
+        updateFloatLayout((layout) => dropMissingPages(layout, kept));
+      }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `dropGone` 只读 ref
   }, [work, scheduleSave]);
 
   /*
@@ -423,6 +526,17 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       next = other === null ? now : closeTab(now, other.side, other.tab.id);
       next = retargetTab(next, current.id, place);
       dropGone(next);
+    } else if (
+      current !== null &&
+      current.kind !== "collab" &&
+      current.kind === place.kind &&
+      findFloating(now, current.id) !== null &&
+      findPlace(now, place) === null &&
+      floatingPlace(now, place) === null
+    ) {
+      // 刚操作的是浮窗里那一页、在那一页里换到同一种的另一处（历史换一项、设定卡那一页里点另一张卡）：那个浮窗标签就地改过去（第三期，design-3「会话 → 标签」）；别处开着那一处
+      // 就照「只有一份」切过去（下一支），换到别种页照旧开在组里。
+      next = retargetTab(now, current.id, place);
     } else if (current !== null && current.kind === place.kind && current.target === null && findPlace(now, place) === null) next = retargetTab(now, current.id, place);
     else next = openPlace(now, place, openSideFor(now, place));
     if (gone && current !== null && current.kind !== place.kind) {
@@ -490,14 +604,14 @@ export function TabsProvider({ children }: { children: ReactNode }) {
 
   /** 关掉的标签：记忆、快照一起扔（单子「关掉就丢」）。 */
   const dropGone = useCallback((next: TabsState) => {
-    const kept = new Set([...next.left.tabs, ...next.right.tabs].map((tab) => tab.id));
+    const kept = new Set([...next.left.tabs, ...next.right.tabs, ...floatingOf(next)].map((tab) => tab.id));
     for (const id of [...memoryRef.current.keys()]) if (!kept.has(id)) memoryRef.current.delete(id);
     for (const id of [...navRef.current.keys()]) if (!kept.has(id)) navRef.current.delete(id);
   }, []);
 
   const collabApi = useMemo<CollabApi>(() => {
     // 看得见的那个协作标签（主页也算）：这几下改的是它（~~`liveCollabOf`~~：主页不跟 live 以后，从主页点一条要改的还是这个主页标签）。
-    const live = () => visibleCollabOf(stateRef.current);
+    const live = () => visibleCollabOf(stateRef.current, shownRef.current);
     /** 新开协作标签开在哪一组：挂着协作的那一组；没有就是刚操作的那一组。 */
     const collabSide = () => live()?.side ?? stateRef.current.focus;
     return {
@@ -608,20 +722,44 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       restore: (side, id) => commit(restoreGroup(stateRef.current, side, id)),
       swap: () => commit(swapGroups(stateRef.current)),
       focus: (side) => {
-        if (stateRef.current.focus === side) return;
-        commit(focusSide(stateRef.current, side));
+        const held = stateRef.current;
+        if (held.focus === side && (held.floatFocus ?? null) === null) return;
+        commit(focusSide(held, side));
       },
+      moveTab: (fromSide, id, toSide, index) => commit(moveTabTo(stateRef.current, fromSide, id, toSide, index)),
+      floatOut: (side, id) => commit(floatOutTab(stateRef.current, side, id)),
+      floatIn: (id, side, index) => commit(floatInTab(stateRef.current, id, side, index)),
+      dropPlace: (place, side, index, nav) => {
+        const held = stateRef.current;
+        const next = placeInAt(held, place, side, index);
+        const landed = focusedTab(next);
+        if (landed === null) return;
+        if (nav !== undefined) keepNav(landed.id, { ...navOfTab(landed), ...nav });
+        const before = focusedTab(held);
+        commit(next);
+        // 落到的就是刚才那一个（卡指的那一页本来就是眼前这一页）：`commit` 不重摆，这里把卡上那一处摆上去。
+        if (nav !== undefined && before !== null && before.id === landed.id && held.focus === next.focus && landed.kind !== "collab") applyTab(landed);
+      },
+      closeFloating: (id) => {
+        const next = closeFloating(stateRef.current, id);
+        dropGone(next);
+        commit(next);
+      },
+      focusFloat: (id) => commit(focusFloat(stateRef.current, id)),
+      unfocusFloat: (id) => commit(unfocusFloat(stateRef.current, id)),
+      sessionTab: sessionTabOf(state, listOwnerOf(state)),
+      floatShown: shown,
       navOf: navOfTab,
       memoryOf,
       listOwner: listOwnerOf(state),
       focusHandoff: (id: string) => focusHandoffRef.current?.id === id,
-      liveCollab: liveCollabOf(state),
-      visibleCollab: visibleCollabOf(state),
+      liveCollab: liveCollabOf(state, shown),
+      visibleCollab: visibleCollabOf(state, shown),
       fromRecord: initial.fromRecord,
       collab: collabApi,
       collabFor,
     }),
-    [state, sidebarCollapsed, setSidebarCollapsed, commit, dropGone, navOfTab, memoryOf, collabApi, collabFor, initial.fromRecord],
+    [state, shown, sidebarCollapsed, setSidebarCollapsed, commit, applyTab, keepNav, dropGone, navOfTab, memoryOf, collabApi, collabFor, initial.fromRecord],
   );
   return <TabsContext.Provider value={api}>{children}</TabsContext.Provider>;
 }

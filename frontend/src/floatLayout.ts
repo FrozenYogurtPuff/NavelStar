@@ -115,8 +115,10 @@ export type Rect = {
  * - `card`：开着哪张卡；`null` = 空白标签页。
  * - `title`：**最后一次看到的名字**。卡还在时标签名永远现取（改了名标签跟着变），卡没了才拿它来说「原来是哪一张」
  *   （`FloatWindows` 每次画完把现取的名字同步回来，`syncTabTitles`）。空白标签页是 `NEW_TAB_TITLE`。
+ * - `page`：这一页装的是一个**整页标签**（第三期，作者 11-16「全部都做、设置不做」：从标签栏拖出来的协作、历史、时序图、大纲、时间轴、故事线……），值是那个标签的 id
+ *   （标签本身住在标签页那一层的 `TabsState.floating` 里，页记忆、导航快照、协作格那一份都按这个 id 记）。这时 `card` 是 `null`、`title` 是最后一次看到的标签名。
  */
-export type FloatTab = { readonly id: string; readonly card: CardRef | null; readonly title: string };
+export type FloatTab = { readonly id: string; readonly card: CardRef | null; readonly title: string; readonly page?: string };
 
 export type FloatWindow = Rect & {
   readonly id: string;
@@ -343,6 +345,83 @@ export function createWindow(
   return { layout: { windows: [...layout.windows, win] }, windowId: win.id };
 }
 
+/**
+ * 从标签栏拖出来变成浮窗（第三期）：新建一个浮窗、摆在 `rect`（会夹进可视区域）、里面一个标签页装着 `tab`（一张卡，或一个整页标签），开着、在最上面。
+ * 整页标签的窗口不开目录侧栏那一格（`sidebarOpen` 在整页那里管的是这一页自己的列表，缺省开着）；卡的照新建窗口（开一张卡，侧栏收着）。
+ */
+export function createWindowWith(
+  layout: FloatLayout,
+  rect: Rect,
+  viewport: Viewport,
+  tab: { card: CardRef | null; title: string; page?: string },
+  ids: IdSource = defaultIds,
+): { layout: FloatLayout; windowId: string; tabId: string } {
+  const made: FloatTab = tab.page === undefined ? { id: ids(), card: tab.card, title: tab.title } : { id: ids(), card: null, title: tab.title, page: tab.page };
+  const win: FloatWindow = {
+    id: ids(),
+    ...fitRect(rect, viewport),
+    tabs: [made],
+    activeTabId: made.id,
+    opacity: 1,
+    minimized: false,
+    sidebarOpen: tab.page !== undefined,
+    recent: [],
+  };
+  return { layout: { windows: [...layout.windows, win] }, windowId: win.id, tabId: made.id };
+}
+
+/** 装着整页标签 `page` 的那个标签页在哪个窗口（没有是 `null`）。 */
+export function findPageTab(layout: FloatLayout, page: string): { win: FloatWindow; tab: FloatTab } | null {
+  for (const win of layout.windows) {
+    const tab = win.tabs.find((one) => one.page === page);
+    if (tab !== undefined) return { win, tab };
+  }
+  return null;
+}
+
+/** 把装着整页标签 `page` 的那个窗口摆到眼前（最小化了的先打开、放到最上面）、切到那个标签页。本来就是这样就原样返回。 */
+export function revealPage(layout: FloatLayout, page: string): FloatLayout {
+  const found = findPageTab(layout, page);
+  if (found === null) return layout;
+  const raised = found.win.minimized || layout.windows.at(-1)?.id !== found.win.id ? focusWindow(layout, found.win.id) : layout;
+  return activateTab(raised, found.win.id, found.tab.id);
+}
+
+/** 此刻看得见的整页标签：每个没最小化的窗口当前那一页装着的那一个。 */
+export function shownPages(layout: FloatLayout): ReadonlySet<string> {
+  const shown = new Set<string>();
+  for (const win of layout.windows) {
+    if (win.minimized) continue;
+    const page = activeTabOf(win).page;
+    if (page !== undefined) shown.add(page);
+  }
+  return shown;
+}
+
+/** 全部整页标签（每个窗口、每个标签页）。 */
+export function allPages(layout: FloatLayout): ReadonlySet<string> {
+  return new Set(layout.windows.flatMap((win) => win.tabs.flatMap((tab) => (tab.page === undefined ? [] : [tab.page]))));
+}
+
+/**
+ * 一个标签页拖回标签栏（第三期）：从窗口里拿走——同关掉（关的是当前那个就切到旁边、最后一个连窗口一起没了），但**不记进「最近打开的」**：那张卡是挪去了标签栏，不是关掉。
+ */
+export function takeTab(layout: FloatLayout, windowId: string, tabId: string): FloatLayout {
+  const source = layout.windows.find((win) => win.id === windowId);
+  if (source === undefined) return layout;
+  const shrunk = closeTab(layout, windowId, tabId);
+  return mapWindow(shrunk, windowId, (one) => (one.recent === source.recent ? one : { ...one, recent: source.recent }));
+}
+
+/** 对账：装着的整页标签不在 `keep` 里（标签页那一层已经没有它了）的那几个标签页拿掉（同 `takeTab`）。都在就原样返回。 */
+export function dropMissingPages(layout: FloatLayout, keep: ReadonlySet<string>): FloatLayout {
+  let next = layout;
+  for (const win of layout.windows) {
+    for (const tab of win.tabs) if (tab.page !== undefined && !keep.has(tab.page)) next = takeTab(next, win.id, tab.id);
+  }
+  return next;
+}
+
 /** 关闭：窗口连同它所有的标签页一起没了（这一版里面是空的，不用确认）。 */
 export function closeWindow(layout: FloatLayout, windowId: string): FloatLayout {
   return mapWindow(layout, windowId, () => null);
@@ -513,11 +592,22 @@ export function openCardInTab(
  * 把每个开着卡的标签页记下的名字对上卡此刻的名字（`titleOf` 交回 `undefined` = 卡不在了，那一页的名字**不动**——它就是「原来
  * 是哪一张」）。一个都没变就原样返回，不白写一次 localStorage。
  */
-export function syncTabTitles(layout: FloatLayout, titleOf: (card: CardRef) => string | undefined): FloatLayout {
+export function syncTabTitles(
+  layout: FloatLayout,
+  titleOf: (card: CardRef) => string | undefined,
+  pageTitleOf: (page: string) => string | undefined = () => undefined,
+): FloatLayout {
   let touched = false;
   const windows = layout.windows.map((win) => {
     let changed = false;
     const tabs = win.tabs.map((tab) => {
+      // 整页标签（第三期）：记下标签页那一层此刻给它的名字（那一页不在了还能说原来是哪一页）。
+      if (tab.page !== undefined) {
+        const title = pageTitleOf(tab.page);
+        if (title === undefined || title === tab.title) return tab;
+        changed = true;
+        return { ...tab, title };
+      }
       if (tab.card === null) return tab;
       const title = titleOf(tab.card);
       if (title === undefined || title === tab.title) return tab;
@@ -609,10 +699,11 @@ function sanitizeWindows(raw: unknown): FloatWindow[] {
     const tabs: FloatTab[] = [];
     for (const tab of value.tabs) {
       if (typeof tab !== "object" || tab === null) continue;
-      const { id, title, card } = tab as Record<string, unknown>;
+      const { id, title, card, page } = tab as Record<string, unknown>;
       if (typeof id !== "string" || id === "" || seen.has(id) || typeof title !== "string") continue;
       seen.add(id);
-      tabs.push({ id, card: parseCard(card), title });
+      // 整页标签（第三期）：只认一个非空的 id；它在不在标签页那一层由那一层对账（`dropMissingPages`）。
+      tabs.push(typeof page === "string" && page !== "" ? { id, card: null, title, page } : { id, card: parseCard(card), title });
     }
     if (tabs.length === 0) continue;
     if (![value.left, value.top, value.width, value.height].every(isFiniteNumber)) continue;

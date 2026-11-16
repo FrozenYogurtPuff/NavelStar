@@ -67,7 +67,7 @@ function updateTab(state: TabsState, id: string, change: (tab: Tab) => Tab): Tab
 }
 
 /** 那个标签在哪儿（组里、浮窗里）。 */
-function locateTab(state: TabsState, id: string): Tab | null {
+export function locateTab(state: TabsState, id: string): Tab | null {
   return findTab(state, id)?.tab ?? findFloating(state, id);
 }
 
@@ -169,7 +169,8 @@ export function retargetTab(state: TabsState, id: string, place: TabPlace): Tabs
  * ↗，要看的那一页摆在协作旁边，不盖掉对话）。另一组最小化着就还是刚操作的那一组。要开的是协作本身就开在刚操作的那一组。
  */
 export function openSideFor(state: TabsState, place: TabPlace): GroupSide {
-  const tab = focusedTab(state);
+  // 认的是刚操作的那一组的当前标签（~~`focusedTab`~~）：刚操作的是浮窗里那一页时，要开的页照样开在组里，「它是协作就开在另一组」照那一组算。
+  const tab = activeTab(state[state.focus]);
   const other = otherSide(state.focus);
   if (place.kind !== "collab" && tab?.kind === "collab" && !state[other].minimized) return other;
   return state.focus;
