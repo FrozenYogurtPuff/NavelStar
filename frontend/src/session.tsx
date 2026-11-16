@@ -11668,6 +11668,11 @@ function SessionState({
       liveReveal,
       // 胶囊上那几颗批阅按钮：登记晚于进入预览那一拍到时，靠它让各处拿到新的一份（见 `liveDeck` 上那一段）。
       liveDeck,
+      /*
+        登记表本身（`liveDeckFor`）：**不在预览时**弹出栏每一行的「应用」「拒绝」也从登记表取（第二期 5.2 补「一打开就能按」），那时没有光标、`liveDeck` 一直是 `null`，
+        登记到了 `value` 也不换——那几行停在登记之前画的那一版、一直灰着（e2e proposal-popup-actions：五条合成一行、对话里一张卡都不画，没有别的变化逼它重画）。
+      */
+      liveDeckVersion,
       // live 面板（P4）：不在预览时那个数、预览中那张列表。漏掉哪个，面板就停在上一帧。
       livePending,
       liveOverview,

@@ -140,6 +140,14 @@ const nav = () => {
   return numbers;
 };
 const showingId = () => session().liveTarget?.itemId ?? null;
+/**
+ * 按胶囊上一颗。**胶囊在 `act` 外面先取好**（`bar()` / `capsule()` 会先点开弹出栏）：~~`act(() => void within(bar())…click())`~~——在 `act` 里头点开，
+ * 那一下要等外层 `act` 收尾才画出来，当场就找不到胶囊（dv1 两条都红在第一颗；探针 probe-p1 在 `act` 外面先点开，同一条就绿——不是产品的毛病）。
+ */
+const press = (group: HTMLElement, name: "上一处" | "下一处") => {
+  const button = within(group).getByRole("button", { name });
+  act(() => void button.click());
+};
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -728,8 +736,8 @@ describe("生成中、生成完，光标都不自己动（作者 2026-10-15）",
 
   it("作者翻到第 3 处之后这一轮生成完：光标、屏幕都留在第 3 处，不跳回第一条待处理的", () => {
     threeStreamed();
-    act(() => void within(bar()).getByRole("button", { name: "下一处" }).click());
-    act(() => void within(bar()).getByRole("button", { name: "下一处" }).click());
+    press(bar(), "下一处");
+    press(bar(), "下一处");
     expect(nav()).toEqual({ at: 3, total: 3, unseen: 0 });
     expect(session().chapterId).toBe("c3");
 
@@ -881,14 +889,14 @@ describe("胶囊跟到三页", () => {
     const first = capsule();
 
     // 「下一处」落在故事计划页：**同一枚胶囊跟过来**，数接着往下走。
-    act(() => void within(capsule()).getByRole("button", { name: "下一处" }).click());
+    press(capsule(), "下一处");
     expect(session().surface).toBe("plan");
     expect(showingId()).toBe("i2");
     expect(position()).toBe("2/3");
     expect(capsule()).toBe(first);
 
     // 再一处落在世界观页。
-    act(() => void within(capsule()).getByRole("button", { name: "下一处" }).click());
+    press(capsule(), "下一处");
     expect(session().surface).toBe("world");
     expect(showingId()).toBe("i3");
     expect(position()).toBe("3/3");
@@ -913,19 +921,19 @@ describe("胶囊跟到三页", () => {
     expect(position()).toBe("1/3");
 
     // 在故事计划页上点「下一处」：跳到世界观页那一条。
-    act(() => void within(capsule()).getByRole("button", { name: "下一处" }).click());
+    press(capsule(), "下一处");
     expect(showingId()).toBe("i2");
     expect(session().surface).toBe("world");
     expect(position()).toBe("2/3");
 
     // 再点一次：跳到创作页那一条，人跟着换页。
-    act(() => void within(capsule()).getByRole("button", { name: "下一处" }).click());
+    press(capsule(), "下一处");
     expect(showingId()).toBe("i3");
     expect(session().surface).toBe("write");
     expect(session().chapterId).toBe("c1");
 
     // 「上一处」在创作页上往回走，也走得回非创作页那一条。
-    act(() => void within(capsule()).getByRole("button", { name: "上一处" }).click());
+    press(capsule(), "上一处");
     expect(showingId()).toBe("i2");
     expect(session().surface).toBe("world");
     expect(position()).toBe("2/3");
@@ -952,12 +960,12 @@ describe("胶囊跟到三页", () => {
     expect(screen.getByRole("button", { name: /^当前故事时间：/ })).toBeTruthy();
 
     // 故事计划页：四个分页那一排。~~第二条到了就跳过去~~（作者 10-15：「live mode不自动跳转」）——作者按「下一处」过去。
-    act(() => void within(capsule()).getByRole("button", { name: "下一处" }).click());
+    press(capsule(), "下一处");
     expect(session().surface).toBe("plan");
     expect(screen.getByRole("button", { name: "时间轴" })).toBeTruthy();
 
     // 世界观页：两个分页那一排。
-    act(() => void within(capsule()).getByRole("button", { name: "下一处" }).click());
+    press(capsule(), "下一处");
     expect(session().surface).toBe("world");
     expect(screen.getByRole("button", { name: "参考资料" })).toBeTruthy();
 

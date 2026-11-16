@@ -104,6 +104,11 @@ export function ProposalBar() {
     if (event.key !== "Escape" || !open) return;
     const target = event.target;
     if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) return;
+    /*
+      胶囊格底下摊开着「···」那一组、或者开着继续抽卡那个框：这一下 Esc 归它们（`LiveBar` 自己收），~~连弹出栏一起收~~——弹出栏一收胶囊格跟着没了，
+      作者只是想把那一组收起来（e2e live-capsule-bar「压到 200、120」：收「···」那一下把整栏收了，下一步找不到胶囊格）。
+    */
+    if (shellRef.current?.querySelector("[data-live-more], [data-live-deck-dialog]") != null) return;
     setOpen(false);
   };
 

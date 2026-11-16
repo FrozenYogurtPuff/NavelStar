@@ -53,6 +53,8 @@ test.use({ viewport: { width: 1440, height: 900 } });
 const group = (page: Page, side: "left" | "right"): Locator => page.locator(`[data-tab-group="${side}"]`);
 const barIn = (page: Page, side: "left" | "right"): Locator => group(page, side).locator("[data-proposal-bar]");
 const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
+/** 预览时正文那一块（换成「正文预览」，改动标记画在这里面，~~在「章节正文」那个框里~~）。 */
+const preview = (page: Page): Locator => page.getByLabel("正文预览");
 
 async function api(world: World, method: string, route: string, body?: unknown): Promise<unknown> {
   const response = await fetch(`${world.backendBase}${route}`, {
@@ -163,11 +165,12 @@ test("live 跟哪一条：只一个对话标签看得见跟它；两组都是对
   await rowOf("right", "e2e-dual-a").click();
   await expect(barIn(page, "right").locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 30_000 });
   await barIn(page, "right").getByRole("button", { name: "进入 live mode" }).click();
-  await expect(editor(page).locator("[data-diff]").first()).toBeVisible({ timeout: 15_000 });
-  await expect(editor(page)).toContainText("被雨气浸透了半边");
+  await expect(preview(page).locator("[data-diff]").first()).toBeVisible({ timeout: 15_000 });
+  await expect(preview(page)).toContainText("被雨气浸透了半边");
 
   // —— 2. 两组都是对话：左组开一个协作主页、点 B → 左组 B（聚焦）、右组 A ——
-  await editor(page).click();
+  // 让左组成为刚操作的那一组（图标栏「协作」开在那一组）：点它当前那个标签（预览时正文换成了「正文预览」，不点在改动标记上）。
+  await group(page, "left").getByRole("tab", { name: /青绫纸/ }).click();
   await railItem(page, "协作").click();
   await expect(group(page, "left").getByRole("button", { name: /第 1 轮：请改这几处/ })).toHaveCount(2, { timeout: 30_000 });
   await rowOf("left", "e2e-dual-b").click();
@@ -196,9 +199,13 @@ test("live 跟哪一条：只一个对话标签看得见跟它；两组都是对
   await expect(editor(page)).toBeVisible();
   await expect(barIn(page, "right").locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 15_000 });
   await barIn(page, "right").getByRole("button", { name: "进入 live mode" }).click();
-  await expect(editor(page).locator("[data-diff]").first()).toBeVisible({ timeout: 15_000 });
+  await expect(preview(page).locator("[data-diff]").first()).toBeVisible({ timeout: 15_000 });
   await page.locator('[data-tab-minimize="right"]').click();
-  await expect(editor(page).locator("[data-diff]")).toHaveCount(0, { timeout: 15_000 });
+  await expect(preview(page)).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.locator("[data-diff]")).toHaveCount(0);
+  // 提议标记（改动、影子、页边卡，同 `card-jump-history.spec.ts` 那一组）：左组那一页上一个都没有。
+  await expect(group(page, "left").locator("[data-diff], [data-live-ghost], [data-live-mark], [data-proposed-card]")).toHaveCount(0);
+  await expect(editor(page)).toBeVisible();
   await expect(editor(page)).not.toContainText("被雨气浸透了半边");
   await expect(page.locator("[data-proposal-bar]")).toHaveCount(0);
 });
