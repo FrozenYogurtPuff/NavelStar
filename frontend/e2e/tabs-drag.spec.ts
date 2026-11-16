@@ -316,6 +316,18 @@ test("点在浮窗那一页里，会话跟它走：浮窗里的设定卡页点�
   await win.locator(`[data-float-page-list] [data-setting-row="${second.id}"]`).click();
   await expect(floatTab(page, second.title)).toBeVisible();
   await expect(floatTab(page, first.title)).toHaveCount(0);
+  // 浮窗那一页的主体画的就是这一张（它读的是会话那一份，不是拖出来那一刻的快照）：名字那一格写着它。
+  await expect
+    .poll(() =>
+      win.locator("[data-float-page]").evaluate((root, title) => {
+        const list = root.querySelector("[data-float-page-list]");
+        const outside = (node: Element) => list === null || !list.contains(node);
+        const fields = [...root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")].filter(outside).map((one) => one.value);
+        const texts = [...root.querySelectorAll<HTMLElement>("h1, h2, h3, [contenteditable]")].filter(outside).map((one) => (one.textContent ?? "").trim());
+        return [...fields, ...texts].includes(title);
+      }, second.title),
+    )
+    .toBe(true);
   expect(await names(page, "left")).toEqual(before);
   expect(await names(page, "right")).toEqual(["协作"]);
   await expect(listColumn(page).getByText("作品结构", { exact: true })).toBeVisible();
