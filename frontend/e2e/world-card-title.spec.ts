@@ -42,7 +42,7 @@ const SHOTS = resolve(HERE, "../../.tmp/world-card-title");
 const LONG = "木漏日漫画喫茶（网咖）：枫睡的地方，包夜便宜，前台的阿姨没敢说不收";
 const COUNT_RULE = "按字符数：去掉空格和换行，标点也算。";
 const USE_WHEN_HINT = "用顿号隔开几个关键词，比如：弹幕、直播、舆论。写成一整句匹配不上。";
-const LOCKED = "正在审阅提议，这里先只能看。退出审阅提议再改。";
+const LOCKED = "正在审阅提议，这里先只能看。退出审阅再改。";
 const CARD = { id: null, at: null, description: null, exists_from: null, exists_until: null, title: null, card_type: null, fields: null, aliases: null, rationale: "e2e" };
 
 type Book = { concepts: { id: string; title: string }[]; materials: { id: string; title: string }[]; lines: { id: string; fields: { name: string; type: string }[] }[] };

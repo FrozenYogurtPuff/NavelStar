@@ -404,7 +404,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     // 记下之后跳到下一条待处理的（作者 2026-09-27）。
     await waitFor(() => expect(position()).toBe("2/3"));
 
-    fireEvent.click(within(capsule()).getByRole("button", { name: "退出审阅提议" }));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "退出审阅" }));
     expect(screen.queryByRole("group", { name: "审阅提议导航" })).toBeNull();
 
     await waitFor(() => expect(pendingHeads()).toHaveLength(2));

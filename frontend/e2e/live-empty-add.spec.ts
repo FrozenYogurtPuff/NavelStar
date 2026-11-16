@@ -123,7 +123,7 @@ test("空书 + 新添一卷（带长卷纲）：快速道有绿色新卷、总�
 
   // —— 退出 live：单编收起，绿影没了，空书原样，盘上一卷都没有 ——
   // ~~快速道没了~~：作者 11-14 批的左侧导航，列表栏七页一个骨架，空书的大纲左栏也画（页头「大纲 ＋新增卷」+「还没有卷和章。」）。
-  await page.getByRole("button", { name: "退出审阅提议" }).first().click();
+  await page.locator("[data-proposal-bar]").getByRole("button", { name: "退出审阅" }).first().click();
   await expect(doc).toHaveCount(0);
   await expect(page.locator("[data-live-new]")).toHaveCount(0);
   await expect(page.getByRole("complementary", { name: "卷与章" }).locator("[data-live-ghost]")).toHaveCount(0);
@@ -212,7 +212,7 @@ test("空卷 + 新添一章（带章纲）：创作页那一卷底下一行绿�
   expect(first).not.toBeNull();
   expect(second).toBeGreaterThan(first as number);
 
-  await page.getByRole("button", { name: "退出审阅提议" }).first().click();
+  await page.locator("[data-proposal-bar]").getByRole("button", { name: "退出审阅" }).first().click();
   await expect(page.locator("[data-live-new]")).toHaveCount(0);
   await expect(page.getByText("这一卷里还没有章。")).toBeVisible();
   const work = (await (await fetch(`${world.backendBase}/work`)).json()) as { chapters: unknown[] };
@@ -266,7 +266,7 @@ test("快速道：空书上新添的那一卷是一个分组标题（~~一颗胶
   await expect(doc.getByRole("article", { name: "正文预览" })).toContainText("卷末：观众第一次记住了她的名字。");
   await expect(doc.getByRole("textbox")).toHaveCount(0);
 
-  await page.getByRole("button", { name: "退出审阅提议" }).first().click();
+  await page.locator("[data-proposal-bar]").getByRole("button", { name: "退出审阅" }).first().click();
   await expect(page.locator(`[data-live-ghost="${VOLUME_TITLE}"]`)).toHaveCount(0);
   await expect(page.locator("[data-live-ghost-group]")).toHaveCount(0);
 });

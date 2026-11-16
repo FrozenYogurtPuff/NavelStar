@@ -119,7 +119,7 @@ for (const width of [1440, 1280]) {
       }
 
       // 退出，再走一遍：位置一像素不差。
-      await page.getByRole("button", { name: "退出审阅提议" }).click();
+      await page.locator("[data-proposal-bar]").getByRole("button", { name: "退出审阅" }).click();
       await expect(page.getByRole("group", { name: "审阅提议导航" })).toHaveCount(0);
       for (const surface of SURFACES) {
         await railItem(page, railLabelOf(surface.name)).click();

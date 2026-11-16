@@ -378,7 +378,7 @@ test("live：AI 一轮提新添 / 删除 / 挪动故事节点、故事线改名�
   await expect.poll(() => lineTitleOnDisk("l2")).toBe("北衙旧档");
 
   // —— 退出 live：大纲回到可写；在大纲里按 ⌘Z——AI 那一笔删除不在大纲的撤回里，一个复原请求都不发 ——
-  await page.getByRole("button", { name: "退出审阅提议", exact: true }).first().click();
+  await page.locator("[data-proposal-bar]").getByRole("button", { name: "退出审阅", exact: true }).first().click();
   await goToOutline(page);
   await expect(titleField(page, "1")).not.toHaveAttribute("readonly", /.*/);
   await titleField(page, "1").click();

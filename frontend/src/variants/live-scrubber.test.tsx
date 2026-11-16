@@ -429,7 +429,7 @@ describe("live 胶囊的拖动条", () => {
     await enter(6);
     fireEvent.mouseEnter(count());
     expect(scrubber()).not.toBeNull();
-    fireEvent.click(within(capsule()).getByRole("button", { name: "退出审阅提议" }));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "退出审阅" }));
     await waitFor(() => expect(screen.queryByRole("group", { name: "审阅提议导航" })).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "进入审阅提议" }));
     await waitFor(() => expect(count().textContent).toBe("1/6"));

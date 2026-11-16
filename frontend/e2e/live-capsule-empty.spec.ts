@@ -99,7 +99,7 @@ test("没有提议时那一条不出现（三页都是）→ AI 提一条：「�
   await expect(page.locator("[data-proposal-popup] [data-collab-head]").getByRole("group", { name: "审阅提议导航" })).toBeVisible();
   await capsule(page).getByRole("button", { name: "应用", exact: true }).click();
   await expect.poll(() => itemStatus(page, world, itemId), { timeout: 15_000 }).toBe("adopted");
-  await capsule(page).getByRole("button", { name: "退出审阅提议", exact: true }).click();
+  await capsule(page).getByRole("button", { name: "退出审阅", exact: true }).click();
   await expect(capsule(page)).toHaveCount(0);
   await expect(bar(page).locator("[data-proposal-toggle]")).toContainText("提议 1 条");
   await expect(bar(page).locator("[data-proposal-pending]")).toHaveCount(0);

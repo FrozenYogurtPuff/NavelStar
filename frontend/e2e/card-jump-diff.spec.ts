@@ -73,7 +73,7 @@ async function shoot(page: Page, name: string): Promise<void> {
 
 /** 这一轮说完时 live 可能已经开着（新提议落进来）：退出来，从「平常」开始。 */
 async function leaveLive(page: Page): Promise<void> {
-  const exit = page.getByRole("button", { name: "退出审阅提议" });
+  const exit = page.locator("[data-proposal-bar]").getByRole("button", { name: "退出审阅" });
   if (await exit.isVisible()) await exit.click();
   await expect(capsule(page)).toHaveCount(0);
 }
@@ -183,7 +183,7 @@ test("已放弃的正文卡：在设定卡那一页点 ↗ → 进 live、到第
   await expect(jump).toHaveAttribute("aria-pressed", "true");
   await shoot(page, "1-rejected-text.png");
 
-  await capsule(page).getByRole("button", { name: "退出审阅提议" }).click();
+  await capsule(page).getByRole("button", { name: "退出审阅" }).click();
   await backOnSettingCard(page);
   await expect(capsule(page)).toHaveCount(0);
 });
@@ -218,7 +218,7 @@ test("采纳 A → B、书后来改成 C：在正文第 1 章中间点 ↗ → �
   for (const name of ["应用", "放弃", "撤回"]) await expect(capsule(page).getByRole("button", { name, exact: true })).toHaveCount(0);
   await shoot(page, "2-adopted-text-then-C.png");
 
-  await capsule(page).getByRole("button", { name: "退出审阅提议" }).click();
+  await capsule(page).getByRole("button", { name: "退出审阅" }).click();
   await backMidChapterOne(page, top);
   // 书里照旧是 C：看一眼当时的改动，一个字没动。
   expect(((await api(world, "GET", "/work")) as { chapters: { id: string; text: string }[] }).chapters.find((one) => one.id === "c3")?.text).toBe(CHAPTER.replace(A, C));
@@ -257,7 +257,7 @@ test("一张已采纳的设定卡描述：在正文里点 ↗ → 到那张设�
   await expect(capsule(page)).toContainText("历史修改 · 已采纳");
   await shoot(page, "3-adopted-card-description.png");
 
-  await capsule(page).getByRole("button", { name: "退出审阅提议" }).click();
+  await capsule(page).getByRole("button", { name: "退出审阅" }).click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toContainText(CHAPTER.split("\n")[0]);
   await expect(page.locator("[data-world-main]")).toHaveCount(0);
 });
@@ -276,7 +276,7 @@ test("待处理的正文卡照旧进预览；在设定卡那一页点 ↗、在�
   await expect(capsule(page).locator("[data-live-deck]")).toHaveCount(1);
   await expect(jump).toHaveAttribute("aria-pressed", "true");
   await shoot(page, "4-pending-text.png");
-  await capsule(page).getByRole("button", { name: "退出审阅提议" }).click();
+  await capsule(page).getByRole("button", { name: "退出审阅" }).click();
   await backOnSettingCard(page);
 
   // 正文第 1 章中间点 ↗：到第 3 章；退出回到第 1 章、滚回原处。
@@ -285,7 +285,7 @@ test("待处理的正文卡照旧进预览；在设定卡那一页点 ↗、在�
   await jump.click();
   await expect(preview(page)).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("heading", { name: "青绫纸" })).toBeVisible();
-  await capsule(page).getByRole("button", { name: "退出审阅提议" }).click();
+  await capsule(page).getByRole("button", { name: "退出审阅" }).click();
   await backMidChapterOne(page, top);
   // 再点一下 ↗ 熄掉，也回去。
   const again = await midChapterOne(page);

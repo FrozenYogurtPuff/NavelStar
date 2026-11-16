@@ -108,15 +108,15 @@ test("E 屏幕上不再有「live mode」：进入审阅提议、胶囊、退出
   const nav = bar(page).getByRole("group", { name: "审阅提议导航" });
   await expect(nav).toBeVisible();
   await expect(nav).toContainText("审阅提议");
-  await expect(nav.getByRole("button", { name: "退出审阅提议" })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "退出审阅" })).toBeVisible();
   await expect(right(page).getByText("正在审阅提议", { exact: true })).toBeVisible();
   expect(await words()).toEqual([]);
   await bar(page).getByRole("button", { name: "收起提议" }).click();
-  await expect(bar(page).getByRole("button", { name: "退出审阅提议" })).toBeVisible();
+  await expect(bar(page).getByRole("button", { name: "退出审阅" })).toBeVisible();
   expect(await words()).toEqual([]);
   // 换到大纲页（审阅照旧开着）：那一页上也没有。~~大纲页锁着时那一句~~——这一条提议是改正文的，大纲不锁；锁着时那一句的新说法由 e2e outline-formal 按字守着。
   await railItem(page, "大纲").click();
-  await expect(bar(page).getByRole("button", { name: "退出审阅提议" })).toBeVisible();
+  await expect(bar(page).getByRole("button", { name: "退出审阅" })).toBeVisible();
   expect(await words()).toEqual([]);
 });
 

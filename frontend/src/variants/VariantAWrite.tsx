@@ -6595,7 +6595,8 @@ export function ChangePreviewBanner() {
   const session = useSession();
   if (session.changePreview === null) return null;
   return (
-    <div className="mb-2">
+    // `data-preview-banner`：认这一条横幅（它那颗「退出审阅」和胶囊上那颗同名，作者 11-17「记得统一叫退出审阅」；测试按所在的地方找）。
+    <div data-preview-banner="" className="mb-2">
       <SidebarBanner
         // 已处理的卡 ↗ 进来看当时的改动（作者 10-29）：不是「应用」，是看。
         // ~~「⚠ 正在应用变更清单预览」~~——作者 10-29 文案自查（「能短就短」，不用「变更清单」这类行话），CONTROL 定。
@@ -6777,7 +6778,7 @@ const TYPING_LOCK_WHAT: ReadonlyMap<string, string> = new Map([
  * 节拍这几类预览时屏幕上没有它；这时的出口是 live 卡抬头那一颗「退出 live mode」，别处锁着时那几句也这么说（`liveMode.ts` 的 `liveLockedStep`）。
  */
 export function typingLockNote(kind: string): string {
-  return `这一条${TYPING_LOCK_WHAT.get(kind) ?? "对着这一章的正文"}，打字会让它作废，预览时先不能打字。点「退出审阅提议」就能接着写。`;
+  return `这一条${TYPING_LOCK_WHAT.get(kind) ?? "对着这一章的正文"}，打字会让它作废，预览时先不能打字。点「退出审阅」就能接着写。`;
 }
 
 // `TURNING_NOTE`（此刻正在转变的卡加进来时那一句）挪进了 `atMention.ts`：输入框里 @ 一张卡也带它，一句话一份。

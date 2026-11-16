@@ -75,7 +75,7 @@ async function enterLive(page: Page) {
 }
 
 async function exitLive(page: Page) {
-  await capsule(page).getByRole("button", { name: "退出审阅提议" }).click();
+  await capsule(page).getByRole("button", { name: "退出审阅" }).click();
   await expect(capsule(page)).toHaveCount(0);
 }
 

@@ -375,7 +375,7 @@ test("AI 换分类（带模板正文）、改关系的值：live 里分类标签
   await expect.poll(() => relationOf(page, world, "rel1")).toMatchObject({ type: "", value: "猜忌" });
 
   // 撤回：出 live，侧栏那两张卡各点「撤回」——分类、正文、值都回到采纳之前，地点回到清单。
-  await page.getByRole("button", { name: "退出审阅提议" }).click();
+  await page.locator("[data-proposal-bar]").getByRole("button", { name: "退出审阅" }).click();
   const fields = sidebar.locator('li[data-card-kind="card.fields"]');
   await expect(fields).toHaveCount(2);
   for (const title of ["北衙", "沈砚 → 程录事"]) {

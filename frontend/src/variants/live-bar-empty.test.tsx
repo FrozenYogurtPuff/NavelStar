@@ -162,9 +162,10 @@ describe("输入框上面那一条（第二期 2c）", () => {
     await waitFor(() => expect(popup()).not.toBeNull());
     expect(within(popup()!).getByRole("group", { name: "审阅提议导航" })).toBeInTheDocument();
     expect(popup()!.querySelector("[data-live-count]")?.textContent).toBe("1/2");
-    // 进了预览，进入钮不在那一条上了（同时只有一颗「退出审阅提议」，在胶囊格里）。
+    // 进了预览，进入钮不在那一条上了（提议条那一框里只有一颗「退出审阅」，在胶囊格里；横幅上那颗同名，作者 11-17 统一叫「退出审阅」，不在这一框里）。
     expect(within(bar()!).queryByRole("button", { name: "进入审阅提议" })).toBeNull();
-    expect(screen.getAllByRole("button", { name: "退出审阅提议" })).toHaveLength(1);
+    expect(within(bar()!).getAllByRole("button", { name: "退出审阅" })).toHaveLength(1);
+    expect(within(popup()!).getAllByRole("button", { name: "退出审阅" })).toHaveLength(1);
   });
 
   /*

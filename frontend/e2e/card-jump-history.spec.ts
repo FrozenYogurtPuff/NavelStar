@@ -88,7 +88,7 @@ async function shoot(page: Page, name: string): Promise<void> {
 }
 
 async function leaveLive(page: Page): Promise<void> {
-  const exit = page.getByRole("button", { name: "退出审阅提议" });
+  const exit = page.locator("[data-proposal-bar]").getByRole("button", { name: "退出审阅" });
   if (await exit.isVisible()) await exit.click();
   await expect(capsule(page)).toHaveCount(0);
 }
@@ -148,7 +148,7 @@ async function lookBack(
     await expect(mainMarks(page).first()).toBeVisible();
     await check();
     if (shot !== null) await shoot(page, shot);
-    await capsule(page).getByRole("button", { name: "退出审阅提议" }).click();
+    await capsule(page).getByRole("button", { name: "退出审阅" }).click();
     await expect(capsule(page)).toHaveCount(0);
     await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "青绫纸" })).toBeVisible();

@@ -1217,7 +1217,7 @@ describe("预览拆章 / 合章 / 节拍范围这几类时正文先不能打字�
     expect(findBar()).toBeNull();
     const row = note("chapter.split");
     expect(row).not.toBeNull();
-    expect(row?.parentElement).toHaveTextContent("预览提议这一条要拆这一章，打字会让它作废，预览时先不能打字。点「退出审阅提议」就能接着写。");
+    expect(row?.parentElement).toHaveTextContent("预览提议这一条要拆这一章，打字会让它作废，预览时先不能打字。点「退出审阅」就能接着写。");
 
     act(() => session().liveExit());
     await settleWrites();
@@ -3259,7 +3259,7 @@ describe("画着影子的时候，整本那几个入口也写不出去", () => {
       target: { files: [new File(["PK"], "别的.zip", { type: "application/zip" })] },
     });
     const overwrite = within(box).getByRole("button", { name: "导入并覆盖" });
-    const because = "正在审阅提议，先不能导入。退出审阅提议，或者把待处理的提议处理完。";
+    const because = "正在审阅提议，先不能导入。退出审阅，或者把待处理的提议处理完。";
     expect(overwrite).toBeEnabled();
     expect(within(box).queryByText(because)).toBeNull();
 

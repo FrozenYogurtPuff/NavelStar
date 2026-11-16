@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { SessionProvider, useSession, type Session } from "../session";
@@ -85,7 +85,8 @@ function open() {
  * 重新进入改从胶囊条上那颗「进入审阅提议」点（`liveEnter`，作者 10-15：「可以点击 进入 icon 按钮进入 livemode」）。
  */
 const enterButton = () => screen.getByRole("button", { name: "进入审阅提议" });
-const exitButton = () => screen.getByRole("button", { name: "退出审阅提议" });
+// 提议条那一框里那一颗（横幅上那颗同名，作者 11-17 统一叫「退出审阅」）。
+const exitButton = () => within(document.querySelector<HTMLElement>("[data-proposal-bar]")!).getByRole("button", { name: "退出审阅" });
 
 function item(overrides: Partial<ChangeItemView>): ChangeItemView {
   return {

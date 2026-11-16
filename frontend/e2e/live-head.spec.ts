@@ -123,7 +123,7 @@ async function measureHead(locator: Locator) {
       scrollers,
       countTop: top("[data-live-count]"),
       deckTop: top("[data-live-deck]"),
-      exitTop: top('[aria-label="退出审阅提议"]'),
+      exitTop: top('[data-proposal-bar] [aria-label="退出审阅"]'),
     };
   });
 }
@@ -162,7 +162,7 @@ test.describe("协作栏正常宽（316）", () => {
       await expect(page.locator("[data-proposal-popup]")).toBeVisible();
       expect(await card(page).getByRole("group", { name: "审阅提议导航" }).count()).toBe(0);
       expect(await page.locator("[data-proposal-popup] [data-collab-head]").getByRole("group", { name: "审阅提议导航" }).count()).toBe(1);
-      for (const name of ["上一处", "下一处", "应用", "连同前面的一起同意", "放弃", "继续抽卡", "退出审阅提议"]) {
+      for (const name of ["上一处", "下一处", "应用", "连同前面的一起同意", "放弃", "继续抽卡", "退出审阅"]) {
         await expect(head(page).getByRole("button", { name, exact: true }), name).toBeVisible();
       }
       const wide = await measureHead(head(page));
@@ -207,7 +207,7 @@ test.describe("协作栏正常宽（316）", () => {
       await expect(head(page)).toHaveCount(0);
       await expect(card(page)).toHaveCount(0);
       await expect(bar(page).locator("[data-proposal-previewing]")).toHaveText("审阅中 1/3");
-      await expect(bar(page).getByRole("button", { name: "退出审阅提议", exact: true })).toBeVisible();
+      await expect(bar(page).getByRole("button", { name: "退出审阅", exact: true })).toBeVisible();
       await shootCard(page, "4-collapsed.png", bar(page));
 
       /*
@@ -230,12 +230,12 @@ test.describe("协作栏正常宽（316）", () => {
       await head(page).getByRole("button", { name: "连同前面的一起同意", exact: true }).click();
       await expect(head(page)).toHaveAttribute("data-live-done", "", { timeout: 30_000 });
       await expect(sidebar(page).locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toHaveCount(3);
-      await expect(head(page).getByRole("button", { name: "退出审阅提议", exact: true })).toHaveText("退出");
+      await expect(head(page).getByRole("button", { name: "退出审阅", exact: true })).toHaveText("退出");
       await expect(card(page).locator("[data-live-panel-counts]")).toHaveText("待处理 0 · 已采纳 1 · 已拒绝 0 · 失败 0");
       await shootCard(page, "3-all-done.png");
 
       // —— 退出：真的退了；那一条只剩「提议 3 条」（没有「待处理」那一截、没有进入钮）；预览时那一串不在了。~~胶囊条回到「目前无待处理」~~（作者 11-15 删了那一条）。——
-      await head(page).getByRole("button", { name: "退出审阅提议", exact: true }).click();
+      await head(page).getByRole("button", { name: "退出审阅", exact: true }).click();
       await expect(head(page)).toHaveCount(0);
       await expect(bar(page).locator("[data-proposal-toggle]")).toContainText("提议 3 条");
       await expect(bar(page).locator("[data-proposal-pending]")).toHaveCount(0);

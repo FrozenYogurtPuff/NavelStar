@@ -182,7 +182,7 @@ test("P5 · ✓✓（连同前面的一起同意）：预览是入司 → 甲 �
   await capsule(page).getByRole("button", { name: "连同前面的一起同意", exact: true }).click();
   await expect.poll(() => volumeOne(world)).toEqual(EXPECTED);
   await bothAdopted(world, ids);
-  await page.getByRole("button", { name: "退出审阅提议" }).click();
+  await page.locator("[data-proposal-bar]").getByRole("button", { name: "退出审阅" }).click();
   await shoot(page, "p5-adopted.png");
 });
 
@@ -254,7 +254,7 @@ test("P7 · 预览合第 4、5 章：大纲页这两章的章纲只读、说为�
   await page.getByRole("button", { name: "大纲", exact: true }).click();
   const c5 = page.getByRole("textbox", { name: "章纲 · 第5章 火班" });
   await expect(c5).toHaveAttribute("readonly", "");
-  await expect(page.getByText("这一条要合并这几章，改章纲会让它作废，预览时章纲先不能改。点「退出审阅提议」就能接着改。").first()).toBeVisible();
+  await expect(page.getByText("这一条要合并这几章，改章纲会让它作废，预览时章纲先不能改。点「退出审阅」就能接着改。").first()).toBeVisible();
   await c5.click();
   await page.keyboard.insertText("又补一句");
   await page.waitForTimeout(1_000);
