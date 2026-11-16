@@ -2796,6 +2796,8 @@ function CollabTab({
    * 事**，`runningThreadId` 是全项目唯一把两者合起来的地方——下游一个字都不必分辨。
    */
   const threadId = runningThreadId(session);
+  const threadIdRef = useRef(threadId);
+  threadIdRef.current = threadId;
   /*
     焦点永远在（没有章就是整本书），所以这一枚永远铸得出来。**铸的时候钉在哪就用哪一个当前半截**（空书上是
     `work~<ULID>`），之后换焦点不重铸——同上面「换章不重铸」，空书里建了第一章也一样。依赖里只有 `threadId`：焦点
@@ -3098,9 +3100,22 @@ function CollabTab({
     // 标签页里：话是对着哪一条拟的，协作标签就切到那一条（开着就切过去，没开就在挂着协作的那一组新开；协作这会儿看不见就不动标签）。
     const tabs = collabTabsRef.current;
     const at = ownTabRef.current === null ? null : collabTarget(ownTabRef.current);
-    if (tabs !== null && at !== null && !(at.kind === "thread" && at.threadId === pendingAsk.threadId)) tabs.focusThread(pendingAsk.threadId);
+    if (tabs !== null && at !== null) {
+      /*
+        话对着的就是这一份手上那一条（新对话那个标签 / 主页手上那一枚还没建的）：这个标签就地变成那一条（`draftBecame` / `homeBecame`），~~`focusThread` 另开一个标签~~
+        ——另开的是另一份协作格（每个协作标签一份，单子 order-dual-run），话却在这一份上发出去（这一份的 `CollabThread` 认得那一枚），这一份一看不见就卸了、那一轮跟着停。
+      */
+      const own = threadIdRef.current;
+      if (pendingAsk.threadId === own && at.kind !== "thread") {
+        session.pinThreadIfUnpinned({ threadId: own });
+        if (at.kind === "draft") tabs.draftBecame(own);
+        else tabs.homeBecame(own);
+      } else if (!(at.kind === "thread" && at.threadId === pendingAsk.threadId)) tabs.focusThread(pendingAsk.threadId);
+    }
     setView({ kind: "live" });
     land("land");
+    // `session` 只用它的 `pinThreadIfUnpinned`（这一份自己的，身份稳）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingAsk, land]);
   const nowTimeId = useMemo(
     () => liveNowTimeId(session.planWork.timeNodes, session.nowTimeId),
