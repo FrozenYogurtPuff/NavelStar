@@ -221,14 +221,19 @@ sampleTest("卡 → 版本：列表里锁上「沈砚」，单编页抬头、两
   sampleTest.setTimeout(90_000);
   const list = page.locator("[data-world-list]");
   const rail = page.locator('[aria-label="版本轴"]');
+  // 样书里这两张卡的名字（标签上那几个字）。
+  const NAME: Record<string, string> = { k1: "沈砚", k3: "青绫纸" };
   const openCard = async (id: string) => {
     await railItem(page, "设定卡").click();
     await list.locator(`[data-setting-row="${id}"]`).click();
     /*
-      等版本轴换成这张卡的再数要不要展开（每张卡一个标签，作者 11-15 批的标签页）：点一行先换会话、下一拍才切到那张卡的标签。~~点完马上数~~：数到的是上一张卡
-      那条轴（已经展开、数 0），不点；切过去的那一页折着，「查看 青绫抵司」等不到（CONTROL 整门槛 @71a6303）。初始那一版每张卡都有（`card_version:<id>:origin`），
-      那一颗锁摆在轴旁边、不在「版本轴」那一组里，整页找。
+      等这张卡那个标签切过去、版本轴换成这张卡的再数要不要展开（每张卡一个标签，作者 11-15 批的标签页）。~~点完马上数~~：数到的是上一张卡那条轴（CONTROL
+      整门槛 @71a6303）。~~等 `card_version:<id>:origin` 那颗锁挂上就算~~：点一行原来是先换会话、下一拍才切标签，中间那一段上一个标签那一页就画着这张卡、
+      版本轴照上一个标签那一份展开着，锁早就在了；数 0 不点、跟着就切到新开的那一页、折着，t3 那一格没了（整门槛 @90be8ac）。产品那边改成同一下点击里
+      就切好（`TabsProvider` 的「会话 → 标签」），这里照样等标签选中、再等锁：等的是「这一页是这张卡的标签那一页」本身。初始那一版每张卡都有，那一颗锁
+      摆在轴旁边、不在「版本轴」那一组里，整页找。
     */
+    await expect(page.getByRole("tab", { name: NAME[id], exact: true, selected: true })).toBeVisible();
     await expect(page.locator(`[data-lock-target="card_version:${id}:origin"]`)).toBeAttached();
     // t3 那一版在分组「青绫案发」里，版本轴上那一组缺省折着（`defaultFolded`）：打开它，t3 那一格才在。
     const fold = rail.getByRole("button", { name: "展开 青绫案发", exact: true });
