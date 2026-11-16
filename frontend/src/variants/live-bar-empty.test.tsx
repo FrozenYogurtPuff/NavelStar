@@ -167,6 +167,27 @@ describe("输入框上面那一条（第二期 2c）", () => {
     expect(screen.getAllByRole("button", { name: "退出 live mode" })).toHaveLength(1);
   });
 
+  /*
+    点外面收起要等那一下点完（`click`），~~按下（`pointerdown`）就收~~：弹出栏占地方，按下就收的话对话那一片往下挪，松开时鼠标底下换了别的、那一下点击落空
+    （e2e card-categories / plan-node-proposals：卡上「撤回」点了没反应，探针 probe-p3 记下按下在「撤回」上、松开和 click 在一个 div 上）。jsdom 不排版，这里问的是收的时机。
+  */
+  it("弹出栏开着（不在预览）：在外面按下不收，点完那一下才收；点在弹出栏里不收", async () => {
+    stub(twoItems("pending"));
+    mount();
+    openConversation();
+    await cards(2);
+    await waitFor(() => expect(bar()).not.toBeNull());
+    fireEvent.click(bar()!.querySelector<HTMLElement>("[data-proposal-toggle]")!);
+    expect(popup()).not.toBeNull();
+    const outside = screen.getAllByRole("complementary")[0];
+    fireEvent.pointerDown(outside);
+    expect(popup()).not.toBeNull();
+    fireEvent.click(popup()!);
+    expect(popup()).not.toBeNull();
+    fireEvent.click(outside);
+    await waitFor(() => expect(popup()).toBeNull());
+  });
+
   it("不在预览时弹出栏一行一项：点第二行的「预览」= 进预览、停在第二处", async () => {
     stub(twoItems("pending"));
     mount();

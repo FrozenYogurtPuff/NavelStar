@@ -337,6 +337,32 @@ describe("协作标签（第二期 2a）", () => {
     expect(held.cancelled.has(A.threadId)).toBe(false);
   });
 
+  it("这一份正在回答时「‹ 列表」、再从目录点回它自己那一条（那一条已经在库里）：就地回去、还是正在答的那一轮，不另开标签", async () => {
+    // 那一条早就存在库里（目录里有它自己那一行，不是补上的那一行——补上的那一行走「返回当前」那一口，问不到这一句）。
+    const held = heldStreams();
+    stubBackend((threadId, signal) => held.make(threadId, signal));
+    let state = defaultTabs("c1");
+    state = openPlace(state, threadPlace(A.threadId), "right");
+    state = labelThread(state, A.threadId, A.question);
+    seed(state);
+    open();
+    await waitFor(() => expect(within(live()).getByText(A.answer)).toBeVisible());
+    await ask("再快一点。");
+    await waitFor(() => expect(within(live()).getByText(/th-a 前半句/)).toBeInTheDocument());
+    fireEvent.click(within(sidebar()).getByRole("button", { name: /列表/ }));
+    fireEvent.click(await waitFor(() => row(/这一章开头会不会太慢/)));
+    // 还是同一个标签（就地回去），~~开一个新标签读库里那一份~~：屏幕上是正在答的那一轮（库里那一份还没有它）。
+    // 右组照旧是开页那两个（缺省那个主页 + 这一条），~~多出一个标签~~。
+    await waitFor(() => expect(groupTabs("right")).toEqual(["协作", A.question]));
+    await waitFor(() => expect(within(live()).getByText(/th-a 前半句/)).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "停止回复" })).toBeInTheDocument();
+    await act(async () => {
+      held.finish(A.threadId);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(held.cancelled.has(A.threadId)).toBe(false);
+  });
+
   it("有标签记录：开页照记录摆那条对话，不问后端上次开着哪条", async () => {
     const sent = stubBackend();
     let state = defaultTabs("c1");

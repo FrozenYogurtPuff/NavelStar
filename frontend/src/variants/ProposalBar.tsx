@@ -74,16 +74,20 @@ export function ProposalBar() {
     return () => observer?.disconnect();
   }, [open]);
 
-  // 点外面收起（预览时不收，见文件头）。
+  /*
+    点外面收起（预览时不收，见文件头）。**点完那一下（`click`）才收**，~~按下（`pointerdown`）就收~~：弹出栏占地方，一收对话那一片整个往下挪——按下时还在卡上那颗「撤回」
+    「应用」上，松开时鼠标底下已经换成了别的，那一下点击落空（e2e card-categories / plan-node-proposals 退出预览以后点卡上「撤回」，探针 probe-p3：按下在「撤回」上、
+    松开和 click 在一个 div 上，decideCard 一次都没叫到）。作者在弹出栏开着时点对话里卡上任何一颗，第一下都会这样白点。click 落定以后再收，点的那一颗照常生效。
+  */
   useEffect(() => {
     if (!open || previewing) return;
-    const onDown = (event: PointerEvent) => {
+    const onClick = (event: MouseEvent) => {
       const target = event.target instanceof Node ? event.target : null;
       if (target === null || shellRef.current?.contains(target)) return;
       setOpen(false);
     };
-    document.addEventListener("pointerdown", onDown, true);
-    return () => document.removeEventListener("pointerdown", onDown, true);
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
   }, [open, previewing]);
 
   if (rows.length === 0 && !previewing) return null;
