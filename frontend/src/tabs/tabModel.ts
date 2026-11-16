@@ -35,7 +35,41 @@ export type TabPlace = { kind: TabKind; target: string | null };
  */
 export type Tab = TabPlace & { id: string; label?: string };
 export type TabGroup = { tabs: Tab[]; active: string | null; minimized: boolean };
-export type TabsState = { left: TabGroup; right: TabGroup; focus: GroupSide; seq: number };
+/**
+ * - `floating`：住在浮窗里的**整页**标签（第三期，作者 11-16「全部都做、设置不做」；`worker-out/tabs-fe/design-3.md`）——协作、历史、时序图、大纲、时间轴、故事线、
+ *   设定卡 / 参考资料总览。从组里拖出去还是那个 id（页记忆、导航快照、协作格那一份都接着用）。哪个浮窗、哪个标签页装着它记在浮窗那一边（`FloatTab.page`）。
+ *   正文、一张设定卡、一份参考资料拖出去是**卡**（作者定的「正文用现有章卡」），不进这里。
+ * - `floatFocus`：刚操作的是浮窗里哪个整页标签；`null` = 刚操作的是 `focus` 那一组。`focus` 照旧记最后操作的那一组（图标栏这些开在那一组、列表栏跟组——作者定的
+ *   「点在浮窗里时左边列表栏不跟」）。
+ * 两格都可以没有（老记录、只摆两组的测试）：当空的、`null`。
+ */
+export type TabsState = { left: TabGroup; right: TabGroup; focus: GroupSide; seq: number; floating?: Tab[]; floatFocus?: string | null };
+
+/** 浮窗里的整页标签（没有就是空的）。 */
+export const floatingOf = (state: TabsState): readonly Tab[] => state.floating ?? [];
+
+/** `id` 那个标签在浮窗里：交回它；不在是 `null`。 */
+export function findFloating(state: TabsState, id: string): Tab | null {
+  return floatingOf(state).find((tab) => tab.id === id) ?? null;
+}
+
+/** 这个地方开在浮窗里（整页）：交回那个标签；没有是 `null`。 */
+export function floatingPlace(state: TabsState, place: TabPlace): Tab | null {
+  return floatingOf(state).find((tab) => samePlace(tab, place)) ?? null;
+}
+
+/** 那个标签（在组里或浮窗里）换成 `change` 给的样子；哪儿都没有就原样交回。 */
+function updateTab(state: TabsState, id: string, change: (tab: Tab) => Tab): TabsState {
+  const at = findTab(state, id);
+  if (at !== null) return { ...state, [at.side]: { ...state[at.side], tabs: state[at.side].tabs.map((tab) => (tab.id === id ? change(tab) : tab)) } };
+  if (findFloating(state, id) === null) return state;
+  return { ...state, floating: floatingOf(state).map((tab) => (tab.id === id ? change(tab) : tab)) };
+}
+
+/** 那个标签在哪儿（组里、浮窗里）。 */
+function locateTab(state: TabsState, id: string): Tab | null {
+  return findTab(state, id)?.tab ?? findFloating(state, id);
+}
 
 export const otherSide = (side: GroupSide): GroupSide => (side === "left" ? "right" : "left");
 
@@ -68,9 +102,10 @@ export function activeTab(group: TabGroup): Tab | null {
   return group.tabs.find((tab) => tab.id === group.active) ?? null;
 }
 
-/** 刚操作的那一组的当前标签。 */
+/** 刚操作的那一个：浮窗里那个整页标签（`floatFocus`），不然是刚操作的那一组的当前标签。 */
 export function focusedTab(state: TabsState): Tab | null {
-  return activeTab(state[state.focus]);
+  const floated = state.floatFocus === undefined || state.floatFocus === null ? null : findFloating(state, state.floatFocus);
+  return floated ?? activeTab(state[state.focus]);
 }
 
 /** 在当前标签右边插进去（没有当前标签就放最后）。 */
@@ -99,6 +134,9 @@ function withoutTab(group: TabGroup, id: string): TabGroup {
  * 最小化着的话还原。已经开着：同一组切过去；另一组挪过来放在当前标签右边、切过去。没开：新开一个放在当前标签右边。
  */
 export function openPlace(state: TabsState, place: TabPlace, side: GroupSide = state.focus): TabsState {
+  // 已经在浮窗里（整页）：那个就是它，刚操作的换成它（标签页那一层把那个浮窗拉到最上面、切到那个标签），不在组里另开一份。
+  const floated = floatingPlace(state, place);
+  if (floated !== null) return state.floatFocus === floated.id ? state : { ...state, floatFocus: floated.id };
   const found = findPlace(state, place);
   if (found !== null && found.side === side) return activateTab(state, side, found.tab.id);
   const other = otherSide(side);
@@ -108,6 +146,7 @@ export function openPlace(state: TabsState, place: TabPlace, side: GroupSide = s
     ...state,
     seq: found !== null ? state.seq : state.seq + 1,
     focus: side,
+    floatFocus: null,
     [side]: { tabs: insertAfterActive(target, tab), active: tab.id, minimized: false },
   };
   if (found !== null) next[other] = withoutTab(state[other], tab.id);
@@ -119,10 +158,9 @@ export function openPlace(state: TabsState, place: TabPlace, side: GroupSide = s
  * 别处已经开着那个地方就不换（交回原样，由 `openPlace` 去切过去）。
  */
 export function retargetTab(state: TabsState, id: string, place: TabPlace): TabsState {
-  const found = findTab(state, id);
-  if (found === null || findPlace(state, place) !== null) return state;
-  const tabs = state[found.side].tabs.map((tab) => (tab.id === id ? { ...place, id } : tab));
-  return { ...state, [found.side]: { ...state[found.side], tabs } };
+  if (locateTab(state, id) === null || findPlace(state, place) !== null || floatingPlace(state, place) !== null) return state;
+  // 浮窗里的整页标签也照这样就地换（第三期：浮窗里的历史换一项、协作换一条对话）。
+  return updateTab(state, id, () => ({ ...place, id }));
 }
 
 /**
@@ -140,13 +178,14 @@ export function openSideFor(state: TabsState, place: TabPlace): GroupSide {
 /** 点一个标签：切过去，那一组变成刚操作的、还原。 */
 export function activateTab(state: TabsState, side: GroupSide, id: string): TabsState {
   if (!state[side].tabs.some((tab) => tab.id === id)) return state;
-  return { ...state, focus: side, [side]: { ...state[side], active: id, minimized: false } };
+  return { ...state, focus: side, floatFocus: null, [side]: { ...state[side], active: id, minimized: false } };
 }
 
 /** 换「刚操作的那一组」（点 / 打字落在哪一组）。最小化着的那一组不会因为这个变成刚操作的。 */
 export function focusSide(state: TabsState, side: GroupSide): TabsState {
-  if (state.focus === side || state[side].minimized) return state;
-  return { ...state, focus: side };
+  const floated = state.floatFocus !== undefined && state.floatFocus !== null;
+  if ((state.focus === side && !floated) || state[side].minimized) return state;
+  return { ...state, focus: side, floatFocus: null };
 }
 
 export function closeTab(state: TabsState, side: GroupSide, id: string): TabsState {
@@ -174,14 +213,14 @@ export function closeRight(state: TabsState, side: GroupSide, id: string): TabsS
 export function minimizeGroup(state: TabsState, side: GroupSide): TabsState {
   const other = otherSide(side);
   if (state[other].minimized || state[side].minimized) return state;
-  return { ...state, focus: other, [side]: { ...state[side], minimized: true } };
+  return { ...state, focus: other, floatFocus: null, [side]: { ...state[side], minimized: true } };
 }
 
 /** 还原一组：点「还原」不给 `id`；点竖条里某个标签给 `id`，同时切到它。 */
 export function restoreGroup(state: TabsState, side: GroupSide, id?: string): TabsState {
   const group = state[side];
   const active = id !== undefined && group.tabs.some((tab) => tab.id === id) ? id : group.active;
-  return { ...state, focus: side, [side]: { ...group, minimized: false, active } };
+  return { ...state, focus: side, floatFocus: null, [side]: { ...group, minimized: false, active } };
 }
 
 /** 左右互换（单子第 2 节）：两组整组对换，刚操作的那一组跟着内容走。 */
@@ -229,28 +268,32 @@ export function openCollabHome(state: TabsState): TabsState {
  */
 export function enterThread(state: TabsState, tabId: string, threadId: string, label?: string): TabsState {
   const at = findTab(state, tabId);
-  if (at === null) return state;
   const place = threadPlace(threadId);
-  if (findPlace(state, place) !== null) return openPlace(activateTab(state, at.side, tabId), place, at.side);
+  if (at === null) {
+    // 浮窗里的协作主页（第三期）：那条对话别处开着就切过去（那一处），不然这个标签就地变成它。
+    if (findFloating(state, tabId) === null) return state;
+    if (findPlace(state, place) !== null || floatingPlace(state, place) !== null) return openPlace(state, place, state.focus);
+    const next = retargetTab(state, tabId, place);
+    return label === undefined ? next : labelThread(next, threadId, label);
+  }
+  if (findPlace(state, place) !== null || floatingPlace(state, place) !== null) return openPlace(activateTab(state, at.side, tabId), place, at.side);
   const next = retargetTab(state, tabId, place);
   return label === undefined ? next : labelThread(next, threadId, label);
 }
 
 /** 「‹ 列表」：这个对话标签变回协作主页（单子 5.1）。 */
 export function collabBackHome(state: TabsState, tabId: string): TabsState {
-  const at = findTab(state, tabId);
-  if (at === null || collabTarget(at.tab) === null) return state;
-  const tabs = state[at.side].tabs.map((tab) => (tab.id === tabId ? { id: tab.id, kind: "collab" as const, target: `home:${tab.id}` } : tab));
-  return { ...state, [at.side]: { ...state[at.side], tabs } };
+  const tab = locateTab(state, tabId);
+  if (tab === null || collabTarget(tab) === null) return state;
+  return updateTab(state, tabId, (one) => ({ id: one.id, kind: "collab" as const, target: `home:${one.id}` }));
 }
 
 /** 一个新对话标签里的第一句发出去了、那条对话建起来了：这个标签改指那一条（带上标题）。 */
 /** 这个协作标签变成一条还没建的新对话（没有标签记录时，后端记着上次开着的是新对话，`CollabTab` 开页那一下）。 */
 export function collabToDraft(state: TabsState, tabId: string): TabsState {
-  const at = findTab(state, tabId);
-  if (at === null || at.tab.kind !== "collab") return state;
-  const tabs = state[at.side].tabs.map((tab) => (tab.id === tabId ? { id: tab.id, kind: "collab" as const, target: `draft:${tab.id}` } : tab));
-  return { ...state, [at.side]: { ...state[at.side], tabs } };
+  const tab = locateTab(state, tabId);
+  if (tab === null || tab.kind !== "collab") return state;
+  return updateTab(state, tabId, (one) => ({ id: one.id, kind: "collab" as const, target: `draft:${one.id}` }));
 }
 
 /**
@@ -260,7 +303,14 @@ export function collabToDraft(state: TabsState, tabId: string): TabsState {
  */
 export function homeBecameThread(state: TabsState, tabId: string, threadId: string, label?: string): TabsState {
   const at = findTab(state, tabId);
-  if (at === null || collabTarget(at.tab)?.kind !== "home") return state;
+  if (at === null) {
+    // 浮窗里的协作主页（第三期）：就地变成那一条（浮窗里不补一个新主页：主页在浮窗外面随时开得出来）。
+    const floated = findFloating(state, tabId);
+    if (floated === null || collabTarget(floated)?.kind !== "home") return state;
+    const next = retargetTab(state, tabId, threadPlace(threadId));
+    return label === undefined ? next : labelThread(next, threadId, label);
+  }
+  if (collabTarget(at.tab)?.kind !== "home") return state;
   const place = threadPlace(threadId);
   if (findPlace(state, place) !== null) return openPlace(state, place, at.side);
   const home: Tab = { id: `t${state.seq}`, kind: "collab", target: `home:t${state.seq}` };
@@ -271,24 +321,97 @@ export function homeBecameThread(state: TabsState, tabId: string, threadId: stri
 }
 
 export function draftBecameThread(state: TabsState, tabId: string, threadId: string, label?: string): TabsState {
-  const at = findTab(state, tabId);
-  if (at === null || collabTarget(at.tab)?.kind !== "draft") return state;
+  const tab = locateTab(state, tabId);
+  if (tab === null || collabTarget(tab)?.kind !== "draft") return state;
   const next = retargetTab(state, tabId, threadPlace(threadId));
   return label === undefined ? next : labelThread(next, threadId, label);
 }
 
 /** 记下一条对话标签上写的那句（第一轮问的）。没有这条对话的标签、或者一字不差：原样交回。 */
 export function labelThread(state: TabsState, threadId: string, label: string): TabsState {
-  const found = findPlace(state, threadPlace(threadId));
-  if (found === null || found.tab.label === label) return state;
-  const tabs = state[found.side].tabs.map((tab) => (tab.id === found.tab.id ? { ...tab, label } : tab));
-  return { ...state, [found.side]: { ...state[found.side], tabs } };
+  const found = findPlace(state, threadPlace(threadId))?.tab ?? floatingPlace(state, threadPlace(threadId));
+  if (found === null || found.label === label) return state;
+  return updateTab(state, found.id, (tab) => ({ ...tab, label }));
 }
 
 /** 一条对话删掉了：指着它的那个标签变回协作主页（删的多半是眼前这一条，作者 10-07「删的是当前正开着的对话，回到对话清单」）。 */
 export function threadGone(state: TabsState, threadId: string): TabsState {
-  const found = findPlace(state, threadPlace(threadId));
-  return found === null ? state : collabBackHome(state, found.tab.id);
+  const found = findPlace(state, threadPlace(threadId))?.tab ?? floatingPlace(state, threadPlace(threadId));
+  return found === null ? state : collabBackHome(state, found.id);
+}
+
+/* ———————————————————— 第三期：拖标签、变浮窗（作者 11-16，`worker-out/tabs-fe/design-3.md`）———————————————————— */
+
+/** 在 `tabs` 第 `index` 个位置插进去（越界夹到两头）。 */
+function insertAt(tabs: readonly Tab[], tab: Tab, index: number): Tab[] {
+  const at = Math.max(0, Math.min(index, tabs.length));
+  return [...tabs.slice(0, at), tab, ...tabs.slice(at)];
+}
+
+/**
+ * 标签栏里拖一个标签、松手在 `toSide` 那一组第 `index` 个位置（单子第 6 节「标签在本组里拖动排序；拖到另一组的标签栏，按落点插进去」）。`index` 数的是**不算它自己**的
+ * 那一排里的位置。松手以后它是那一组的当前标签、那一组是刚操作的；从另一组挪走的，那一组落到它旁边那个（同关掉）。
+ */
+export function moveTabTo(state: TabsState, fromSide: GroupSide, id: string, toSide: GroupSide, index: number): TabsState {
+  const from = state[fromSide];
+  const tab = from.tabs.find((one) => one.id === id);
+  if (tab === undefined) return state;
+  if (fromSide === toSide) {
+    const tabs = insertAt(from.tabs.filter((one) => one.id !== id), tab, index);
+    return { ...state, focus: toSide, floatFocus: null, [toSide]: { ...from, tabs, active: id, minimized: false } };
+  }
+  const tabs = insertAt(state[toSide].tabs, tab, index);
+  return { ...state, focus: toSide, floatFocus: null, [fromSide]: withoutTab(from, id), [toSide]: { tabs, active: id, minimized: false } };
+}
+
+/** 一个整页标签拖到中间松手、变成浮窗（同一个 id 挪进 `floating`）：那一组落到它旁边那个；刚操作的换成它。 */
+export function floatOutTab(state: TabsState, side: GroupSide, id: string): TabsState {
+  const tab = state[side].tabs.find((one) => one.id === id);
+  if (tab === undefined) return state;
+  return { ...state, [side]: withoutTab(state[side], id), floating: [...floatingOf(state), tab], floatFocus: id };
+}
+
+/** 浮窗里的整页标签拖回标签栏、松手在 `side` 那一组第 `index` 个位置：同一个 id 挪回那一组、成为当前标签。 */
+export function floatInTab(state: TabsState, id: string, side: GroupSide, index: number): TabsState {
+  const tab = findFloating(state, id);
+  if (tab === null) return state;
+  return {
+    ...state,
+    floating: floatingOf(state).filter((one) => one.id !== id),
+    floatFocus: null,
+    focus: side,
+    [side]: { tabs: insertAt(state[side].tabs, tab, index), active: id, minimized: false },
+  };
+}
+
+/**
+ * 浮窗里一张卡拖到标签栏、松手在 `side` 那一组第 `index` 个位置：换成那一页的标签插在那里（卡 → 地方的换算在 `floatTabs.ts`）。那一页已经开着（组里、浮窗里）就挪那个过来，
+ * 不开第二份。
+ */
+export function placeInAt(state: TabsState, place: TabPlace, side: GroupSide, index: number): TabsState {
+  const floated = floatingPlace(state, place);
+  if (floated !== null) return floatInTab(state, floated.id, side, index);
+  const found = findPlace(state, place);
+  if (found !== null) return moveTabTo(state, found.side, found.tab.id, side, index);
+  const tab: Tab = { ...place, id: `t${state.seq}` };
+  return { ...state, seq: state.seq + 1, floatFocus: null, focus: side, [side]: { tabs: insertAt(state[side].tabs, tab, index), active: tab.id, minimized: false } };
+}
+
+/** 关掉浮窗里的整页标签（浮窗那个标签页关了、整个浮窗关了）。它是刚操作的那一个就换回 `focus` 那一组。 */
+export function closeFloating(state: TabsState, id: string): TabsState {
+  if (findFloating(state, id) === null) return state;
+  return { ...state, floating: floatingOf(state).filter((one) => one.id !== id), floatFocus: state.floatFocus === id ? null : (state.floatFocus ?? null) };
+}
+
+/** 点在浮窗里那一页（整页）：刚操作的换成它。 */
+export function focusFloat(state: TabsState, id: string): TabsState {
+  if (findFloating(state, id) === null || state.floatFocus === id) return state;
+  return { ...state, floatFocus: id };
+}
+
+/** 那个浮窗整页不再是刚操作的（浮窗最小化了、切到了别的标签页）：换回 `focus` 那一组。 */
+export function unfocusFloat(state: TabsState, id: string): TabsState {
+  return state.floatFocus === id ? { ...state, floatFocus: null } : state;
 }
 
 /**
@@ -332,12 +455,11 @@ export function parseTabs(raw: unknown, exists: (place: TabPlace) => boolean): T
   const value = raw as Record<string, unknown>;
   const seen = new Set<string>();
   let seq = typeof value.seq === "number" && Number.isInteger(value.seq) && value.seq >= 0 ? value.seq : 0;
-  const group = (input: unknown): TabGroup | null => {
-    if (typeof input !== "object" || input === null) return null;
-    const one = input as Record<string, unknown>;
-    if (!Array.isArray(one.tabs)) return null;
+  /** 同一个 id 只认头一次（两组、浮窗里那几个合起来认；拿来认标签的就是它）。 */
+  const ids = new Set<string>();
+  const readTabs = (items: readonly unknown[]): Tab[] => {
     const tabs: Tab[] = [];
-    for (const item of one.tabs) {
+    for (const item of items) {
       if (typeof item !== "object" || item === null) continue;
       const tab = item as Record<string, unknown>;
       if (typeof tab.id !== "string" || !KINDS.includes(tab.kind as TabKind)) continue;
@@ -345,21 +467,30 @@ export function parseTabs(raw: unknown, exists: (place: TabPlace) => boolean): T
       // ~~协作只有一个、`target` 是 `null`~~（第一期）：第二期起协作分主页 / 对话 / 新对话（`collabTarget`），第一期存下的那个读成主页。
       const legacyCollab = tab.kind === "collab" && tab.target === null;
       const place: TabPlace = { kind: tab.kind as TabKind, target: legacyCollab ? `home:${tab.id}` : (tab.target as string | null) };
-      if (seen.has(placeKey(place)) || tabs.some((other) => other.id === tab.id) || !exists(place)) continue;
+      if (seen.has(placeKey(place)) || ids.has(tab.id) || !exists(place)) continue;
       seen.add(placeKey(place));
+      ids.add(tab.id);
       tabs.push(typeof tab.label === "string" && place.kind === "collab" ? { ...place, id: tab.id, label: tab.label } : { ...place, id: tab.id });
       const number = /^t(\d+)$/.exec(tab.id);
       if (number !== null) seq = Math.max(seq, Number(number[1]) + 1);
     }
+    return tabs;
+  };
+  const group = (input: unknown): TabGroup | null => {
+    if (typeof input !== "object" || input === null) return null;
+    const one = input as Record<string, unknown>;
+    if (!Array.isArray(one.tabs)) return null;
+    const tabs = readTabs(one.tabs);
     const active = typeof one.active === "string" && tabs.some((tab) => tab.id === one.active) ? one.active : (tabs[0]?.id ?? null);
     return { tabs, active, minimized: one.minimized === true };
   };
   const left = group(value.left);
   const right = group(value.right);
   if (left === null || right === null) return null;
-  // 同一个 id 不许出现在两组（拿来认标签的就是它）。
-  const rightTabs = right.tabs.filter((tab) => !left.tabs.some((other) => other.id === tab.id));
-  const fixedRight: TabGroup = { ...right, tabs: rightTabs, active: rightTabs.some((tab) => tab.id === right.active) ? right.active : (rightTabs[0]?.id ?? null) };
+  // 同一个 id 不许出现在两组（拿来认标签的就是它）——`readTabs` 已经按 id 只认头一次，右组那几个不会和左组重。
+  const fixedRight = right;
+  // 浮窗里的整页标签（第三期）：同样过一遍（书里没了的跳过、和组里重了的不要）；浮窗那一边哪个窗口装着它另记（`floatLayout`），对不上的由标签页那一层收拾。
+  const floating = Array.isArray(value.floating) ? readTabs(value.floating) : [];
   const bothMinimized = left.minimized && fixedRight.minimized;
   const focus: GroupSide = value.focus === "right" ? "right" : "left";
   return {
@@ -367,5 +498,8 @@ export function parseTabs(raw: unknown, exists: (place: TabPlace) => boolean): T
     right: bothMinimized ? { ...fixedRight, minimized: false } : fixedRight,
     focus: (focus === "left" ? left : fixedRight).minimized ? otherSide(focus) : focus,
     seq,
+    floating,
+    // 开书那一刻刚操作的是一组（浮窗里那一页要点一下才算）。
+    floatFocus: null,
   };
 }
