@@ -363,6 +363,31 @@ test("点在浮窗那一页里，会话跟它走：浮窗里的设定卡页点�
   await expect(railItem(page, "正文")).toHaveAttribute("aria-current", "page");
 });
 
+test("大纲在浮窗里时从章树点 ↗：会话换到浮窗那一页，落在那一章的章纲上、光标在那一格；组里不另开大纲", async ({ page, world }) => {
+  test.setTimeout(120_000);
+  const work = await readWork(world);
+  const three = work.chapters[2].title;
+  await page.goto("/");
+  await railItem(page, "大纲").click();
+  await expect(chip(page, "left", "大纲")).toHaveAttribute("aria-selected", "true");
+  await drag(page, chip(page, "left", "大纲"), await middleOf(page, "left"));
+  const win = floats(page).first();
+  await expect(win.locator('[data-float-page-kind="volumes"]')).toBeVisible();
+  // 点回左组（正文那一章）：刚操作的是左组，列表栏是章树。
+  await chips(page, "left").first().click();
+  await expect(railItem(page, "正文")).toHaveAttribute("aria-current", "page");
+  const before = await names(page, "left");
+
+  // 章树上第 3 章那颗 ↗（指到那一行才实）：大纲那一页在浮窗里，不另开；浮窗那一页滚到第 3 章的章纲、光标进那一格（跳转那一号只给会话跟着的那一页）。
+  const row = listColumn(page).getByRole("button", { name: new RegExp(`^(▼ |▶ |· )?\\d+ ${three}( |$)`) }).first();
+  await row.hover();
+  await listColumn(page).getByRole("button", { name: new RegExp(`^去故事计划改「.*${three}」的章纲$`) }).click();
+  await expect(win.getByRole("textbox", { name: new RegExp(`^章纲 · .*${three}$`) })).toBeFocused();
+  expect(await names(page, "left")).toEqual(before);
+  await expect(floats(page)).toHaveCount(1);
+  await expect(railItem(page, "大纲")).toHaveAttribute("aria-current", "page");
+});
+
 test("浮窗里的协作：主页拖进浮窗、在浮窗里点一条对话，浮窗那个标签就地变成它、提议条在浮窗里照画（它是正在审阅的那一条）；最小化再点开还在", async ({ page, world }) => {
   test.setTimeout(150_000);
   await proposeTextRounds(world, { threadId: "e2e-drag", chapterId: "c3", rounds: [[{ exact: "被潮气浸透一角", text: "被雨气浸透了半边" }]] });
