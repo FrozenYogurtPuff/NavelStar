@@ -325,4 +325,31 @@ describe("live mode 进度面板", () => {
     await waitFor(() => expect(bar.querySelector("[data-proposal-previewing]")).toBeNull());
     expect(screen.getByText("2 条待处理")).toBeInTheDocument();
   });
+
+  /*
+    第二期 2c 新加的那几颗（单子 order-tabs 5.2「下面一条一项……右边「预览 / 应用 / 不要」，已处理的写「已应用 · 撤回」这类；顶上「全部应用」」）：
+    一行的「应用」走的是那一条登记上来的批阅入口（同胶囊 ✓、卡上「应用」），「全部应用」同 ✓✓ 那一条路（`adoptInOrder`）。
+  */
+  it("弹出栏一行的「应用」：那一条真采纳（落盘），那一行换成「撤回」；顶上「全部应用」把剩下两条都采纳", async () => {
+    const items = threeInTwoRounds();
+    stub(items);
+    open();
+    await cards(3);
+    fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
+    await waitFor(() => expect(capsulePosition()).toBe("1/3"));
+    const rowOf = (itemId: string) => panel().querySelector<HTMLElement>(`[data-live-queue-row="${itemId}"]`)!.closest("li")!;
+    // 用最近一轮那一条（c）：更早几轮的采纳之后从队列里拿掉（作者 2026-10-12），最近一轮的留着、那一行还在。
+    const apply = within(rowOf("c")).getByRole("button", { name: /^应用「/ });
+    await waitFor(() => expect(apply).toBeEnabled());
+    fireEvent.click(apply);
+    await waitFor(() => expect(items.find((item) => item.id === "c")?.status).toBe("adopted"));
+    await waitFor(() => expect(within(rowOf("c")).getByRole("button", { name: /^撤回「/ })).toBeInTheDocument());
+    expect(within(rowOf("c")).queryByRole("button", { name: /^应用「/ })).toBeNull();
+
+    const all = panel().querySelector<HTMLElement>("[data-proposal-apply-all]")!;
+    await waitFor(() => expect(all).toBeEnabled());
+    fireEvent.click(all);
+    await waitFor(() => expect(items.map((item) => item.status)).toEqual(["adopted", "adopted", "adopted"]));
+  });
 });
+
