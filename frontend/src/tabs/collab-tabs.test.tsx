@@ -363,6 +363,31 @@ describe("协作标签（第二期 2a）", () => {
     expect(held.cancelled.has(A.threadId)).toBe(false);
   });
 
+  it("关掉一个正在回答的对话标签：那一轮在后台接着答完（请求没断），主页那一行写「正在回答」，答完变回平常样子（作者 11-16 定（丙））", async () => {
+    const held = heldStreams();
+    stubBackend((threadId, signal) => held.make(threadId, signal), held.rounds);
+    let state = defaultTabs("c1");
+    state = openPlace(state, threadPlace(A.threadId), "right");
+    state = labelThread(state, A.threadId, A.question);
+    seed(state);
+    open();
+    await waitFor(() => expect(within(live()).getByText(A.answer)).toBeVisible());
+    await ask("再快一点。");
+    await waitFor(() => expect(within(live()).getByText(/th-a 前半句/)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: `关闭「${A.question}」` }));
+    // 右组落到旁边那个主页；那一行写「正在回答」，~~那一轮跟着停~~。
+    await waitFor(() => expect(groupTabs("right")).toEqual(["协作"]));
+    await waitFor(() => expect(row(/这一章开头会不会太慢/).querySelector("[data-thread-answering]")).not.toBeNull());
+    expect(held.signals.get(A.threadId)?.aborted).toBe(false);
+    await act(async () => {
+      held.finish(A.threadId);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    // 读到说完（没在半路掐断——掐断了后端那边就是停了、不存）；那一行变回平常样子。
+    expect(held.cancelled.has(A.threadId)).toBe(false);
+    await waitFor(() => expect(row(/这一章开头会不会太慢/).querySelector("[data-thread-answering]")).toBeNull());
+  });
+
   it("有标签记录：开页照记录摆那条对话，不问后端上次开着哪条", async () => {
     const sent = stubBackend();
     let state = defaultTabs("c1");

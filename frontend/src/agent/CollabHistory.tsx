@@ -18,7 +18,8 @@ import {
   type ThreadFilter,
 } from "./collabOutcome";
 import { STATUS_INK, STATUS_WORD } from "../statusWords";
-import { Glyph } from "../ui";
+import { Glyph, Spinner } from "../ui";
+import { useAnsweringThreads } from "./answering";
 import { Notice } from "./CollabThread";
 import { focusLabel } from "./focus";
 import type { LookupChapterName } from "./toolSummary";
@@ -447,6 +448,19 @@ export function CollabHistory({
    * 读就再跑一遍；读回来之前屏幕上照旧是删之前那一份，删掉的那一行先在本地拿掉（`removed`）。
    */
   const [reload, setReload] = useState(0);
+  /*
+    正在回答的那几条（`answering.ts`，连关掉了标签在后台答的那一份）答完一条：原地重读一遍目录和全书提议——那一轮这时才进库，那一行变回平常样子（轮数、最新一句、提议都对上）。
+    ~~只在挂上时读一遍~~：主页一直摊着时作者看着它答完，不重读那一行就一直写着补上去的那一份。
+  */
+  const answering = useAnsweringThreads();
+  const answeringKey = [...answering.keys()].sort().join("|");
+  const seenAnswering = useRef(answeringKey);
+  useEffect(() => {
+    const before = seenAnswering.current.split("|").filter((id) => id !== "");
+    seenAnswering.current = answeringKey;
+    const still = new Set(answeringKey.split("|"));
+    if (before.some((id) => !still.has(id))) setReload((count) => count + 1);
+  }, [answeringKey]);
   const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
   const [confirming, setConfirming] = useState<{ threadId: string; message: string; itemIds: string[] } | null>(null);
   const [deleteNote, setDeleteNote] = useState<string | null>(null);
@@ -703,7 +717,18 @@ function Directory({
           firstMessage: current.firstMessage,
         }
       : null;
-  const listed = pendingRow === null ? threads : [...threads, pendingRow];
+  /*
+    **正在回答、目录里还没有的那几条**（第一轮还没答完、还没进库；关掉了标签在后台接着答的，作者 11-16 定（丙））：照「当前」那一行补一行，写「正在回答」，排在最前（最近说过话的
+    在前）。按着筛选时不补，同「当前」那一行。答完了目录重读（`CollabHistory` 那一层），它照服务端那一份画。
+  */
+  const answering = useAnsweringThreads();
+  const answeringRows: ThreadSummary[] =
+    filter !== null
+      ? []
+      : [...answering]
+          .filter(([threadId]) => !threads.some((entry) => entry.threadId === threadId) && threadId !== pendingRow?.threadId)
+          .map(([threadId, run]) => ({ threadId, focus: null, updatedAt: now.toISOString(), roundCount: run.roundCount, firstMessage: run.firstMessage }));
+  const listed = [...answeringRows, ...threads, ...(pendingRow === null ? [] : [pendingRow])];
   const visible =
     active === null ? listed : threads.filter((entry) => inThreadFilter(active, statusesOf(entry.threadId)));
   /** 这一次是按哪一组条件排的：~~排法、当前章~~ B9-3 之后只剩筛选。变了才回到顶上，没变就回到上次的位置。 */
@@ -748,9 +773,11 @@ function Directory({
       awaiting={awaiting.get(entry.threadId) ?? 0}
       marks={marks.get(entry.threadId) ?? []}
       when={relativeTime(entry.updatedAt, now)}
+      answering={answering.has(entry.threadId)}
       blocked={isCurrent(entry) ? null : enterBlocked}
       onClick={open(entry)}
-      onDelete={entry !== pendingRow && deletable(entry) ? () => onDelete(entry) : undefined}
+      // 正在回答的那一条不给删（删了那一轮还在后台写；答完再删）。
+      onDelete={entry !== pendingRow && !answering.has(entry.threadId) && deletable(entry) ? () => onDelete(entry) : undefined}
     />
   );
 
@@ -857,7 +884,7 @@ function Directory({
         className="min-h-0 flex-1 overflow-y-auto px-3"
       >
         <div>
-          {threads.length === 0 && (
+          {threads.length === 0 && answeringRows.length === 0 && (
             <p className="pb-1 pt-3 text-[12px] leading-5 text-[#a0958a]">
               {/*
                 停用时只说前一半（CONTROL 2026-09-17）：下面没有输入框，「在下面写下想问的」指的是一片空白。怎么才用得了
@@ -901,6 +928,7 @@ function IndexRow({
   awaiting,
   marks,
   when,
+  answering,
   blocked,
   onClick,
   onDelete,
@@ -911,6 +939,8 @@ function IndexRow({
   awaiting: number;
   marks: readonly MarkState[];
   when: string | null;
+  /** 这一条此刻正在回答（看得见的、看不见的、关掉了标签在后台答的都算，`answering.ts`）：时间那一格换成「正在回答」+ 转圈，答完变回时间。 */
+  answering: boolean;
   /** 此刻点不进去时悬停说的那一句（`enterBlocked`）；点得进是 `null`。 */
   blocked: string | null;
   onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void;
@@ -938,7 +968,14 @@ function IndexRow({
           {entry.firstMessage ?? NO_FIRST_MESSAGE}
         </span>
         <AwaitingBadge count={awaiting} />
-        {when !== null && <span className="shrink-0 text-[11px] text-[#a0958a]">{when}</span>}
+        {answering ? (
+          <span data-thread-answering="" className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[#8b6a3c]">
+            <Spinner />
+            正在回答
+          </span>
+        ) : (
+          when !== null && <span className="shrink-0 text-[11px] text-[#a0958a]">{when}</span>
+        )}
       </span>
       <span className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-4 text-[#a0958a]">
         <span data-thread-latest="" className="min-w-0 flex-1 truncate">

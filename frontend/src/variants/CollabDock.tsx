@@ -21,7 +21,8 @@ import { PANE_RIGHT_WIDTH_VAR } from "./paneSwap";
 import { SessionNavOverride, useSession, type Session } from "../session";
 import type { ThreadPin } from "../agent/activeThread";
 import { ThreadScope } from "../agent/threadScope";
-import type { TabsState } from "../tabs/tabModel";
+import { collabTarget, type Tab, type TabsState } from "../tabs/tabModel";
+import { AnsweringThreads, type AnsweringThread } from "../agent/answering";
 import { useOptionalTabs } from "../tabs/TabsProvider";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
 
@@ -144,11 +145,14 @@ type Dock = {
   hideComposer: (hidden: boolean) => void;
 };
 
-/** 一份协作格：挂在哪个协作标签上（没挂标签页那一层是 `null`）、是不是 live 的那一份。 */
-export type CollabInstance = { readonly tabId: string | null; readonly live: boolean };
+/**
+ * 一份协作格：挂在哪个协作标签上（没挂标签页那一层是 `null`；关掉了标签、在后台接着答完的那一份是关掉的那个标签）、是不是 live 的那一份。
+ * `key` 是这一份自己的钥匙（常驻节点、React 那一份都按它）：缺省就是它那个标签的 id；关掉标签在后台答的那一份被另一个标签接回去（从主页点开它）时，钥匙不变、标签换成新那个。
+ */
+export type CollabInstance = { readonly tabId: string | null; readonly key: string; readonly live: boolean };
 
 const SOLO = "solo";
-const InstanceContext = createContext<CollabInstance>({ tabId: null, live: true });
+const InstanceContext = createContext<CollabInstance>({ tabId: null, key: SOLO, live: true });
 
 /** 这一格是哪一份协作格（`CollabTab` 认自己那个标签、认自己是不是 live 用）。外面没包 `CollabDock` 就是唯一那一份、live。 */
 export function useCollabInstance(): CollabInstance {
@@ -158,14 +162,19 @@ export function useCollabInstance(): CollabInstance {
 /** 一份协作格那两个常驻节点 + 交出去之前记下的滚动位置 + 被几个空位置领着。 */
 type Host = { paneHost: HTMLElement; composerHost: HTMLElement; scroll: Map<string, number>; slots: number };
 
+/** 一份协作格报上来的「正在回答 / 全自动在跑」：手上那一条、第一句、说过几轮（协作主页那一行要）。 */
+export type CollabRunning = { readonly threadId: string | null; readonly firstMessage: string | null; readonly roundCount: number };
+
 type Hosts = {
-  /** 那一份的两个节点（没有就当场建：空位置和那一份谁先挂上都拿得到同一对）。 */
+  /** 那一份的两个节点（没有就当场建：空位置和那一份谁先挂上都拿得到同一对）。按那一份的钥匙（`CollabInstance.key`）。 */
   hostFor: (key: string) => Host;
   noteSlot: (key: string, delta: 1 | -1) => void;
+  /** 那个协作标签此刻挂的是哪一份（钥匙）：缺省就是它自己的 id，接回了在后台答的那一份就是那一份的。 */
+  keyOfTab: (tabId: string) => string;
   /** live 那一份的钥匙（没挂标签页那一层是 `SOLO`；一个看得见的协作标签都没有是 `null`）。 */
   liveKey: string | null;
-  /** 那一份正在回答 / 全自动在跑（看不见了也得挂着，不然那一轮停了）。 */
-  noteRunning: (key: string, running: boolean) => void;
+  /** 那一份正在回答 / 全自动在跑（看不见了、关掉了标签也得挂着，不然那一轮停了）；`null` 是停了。 */
+  noteRunning: (key: string, running: CollabRunning | null) => void;
 };
 
 const HostsContext = createContext<Hosts | null>(null);
@@ -203,19 +212,28 @@ export function useRevealItem(): (itemId: string) => void {
   return useDock().revealItem;
 }
 
-/** 这一份协作格把「正在回答 / 全自动在跑」报给外面那一层：看不见了也接着挂着。外面没包 `CollabDock` 什么都不做。 */
-export function useNoteCollabRunning(running: boolean) {
+/**
+ * 这一份协作格把「正在回答 / 全自动在跑」报给外面那一层：看不见了、关掉了标签也接着挂着（作者 11-16 定（丙）），协作主页那一行照它写「正在回答」。外面没包 `CollabDock` 什么都不做。
+ * `running` 为 `null` 是没在答。
+ */
+export function useNoteCollabRunning(running: CollabRunning | null) {
   const hosts = useContext(HostsContext);
-  const { tabId } = useContext(InstanceContext);
+  const { tabId, key } = useContext(InstanceContext);
   const note = hosts?.noteRunning;
+  const threadId = running?.threadId ?? null;
+  const firstMessage = running?.firstMessage ?? null;
+  const roundCount = running?.roundCount ?? 0;
+  const on = running !== null;
+  // 挂在标签页那一层里才报（单挂协作格时 `tabId` 是 `null`）。不看是哪个标签：在后台答的那一份被另一个标签接回去，标签换了、这一份没换，不该先报一声「停了」。
+  const tabbed = tabId !== null;
   useEffect(() => {
-    if (note === undefined || tabId === null) return;
-    note(tabId, running);
-  }, [note, tabId, running]);
+    if (note === undefined || !tabbed) return;
+    note(key, on ? { threadId, firstMessage, roundCount } : null);
+  }, [note, tabbed, key, on, threadId, firstMessage, roundCount]);
   useEffect(() => {
-    if (note === undefined || tabId === null) return;
-    return () => note(tabId, false);
-  }, [note, tabId]);
+    if (note === undefined || !tabbed) return;
+    return () => note(key, null);
+  }, [note, tabbed, key]);
 }
 
 function scrollOffsets(root: HTMLElement): Map<string, number> {
@@ -291,32 +309,90 @@ export function CollabDock({ body, head, bar, children }: { body: ReactNode; hea
     },
     [hostFor],
   );
-  /** 正在回答 / 全自动在跑的那几份（按标签 id）：看不见了也挂着。 */
-  const [running, setRunning] = useState<ReadonlySet<string>>(new Set());
-  const noteRunning = useCallback((key: string, on: boolean) => {
+  /**
+   * 正在回答 / 全自动在跑的那几份（按那一份的钥匙）：看不见了也挂着；**关掉了标签也挂着、在后台接着答完**（作者 11-16 定（丙）：「标签关掉，这条对话在后台接着答完，
+   * 答完的内容在协作主页那条对话里看得到」——一轮普通回答的停止后端认的就是回包断开，所以那一份不能卸，be 11-16 盘点同说），答完才卸。
+   */
+  const [running, setRunning] = useState<ReadonlyMap<string, CollabRunning>>(new Map());
+  const noteRunning = useCallback((key: string, next: CollabRunning | null) => {
     setRunning((held) => {
-      if (held.has(key) === on) return held;
-      const next = new Set(held);
-      if (on) next.add(key);
-      else next.delete(key);
-      return next;
+      const was = held.get(key);
+      if (next === null ? was === undefined : was !== undefined && was.threadId === next.threadId && was.firstMessage === next.firstMessage && was.roundCount === next.roundCount) {
+        return held;
+      }
+      const map = new Map(held);
+      if (next === null) map.delete(key);
+      else map.set(key, next);
+      return map;
     });
   }, []);
+  /** 协作标签 → 它接回的那一份的钥匙（缺省就是标签自己的 id，不记）。 */
+  const [bindings, setBindings] = useState<ReadonlyMap<string, string>>(new Map());
+  /** 每一份上一次挂在哪个标签上：关掉了标签、在后台答的那一份照旧认那个标签（它那几下改标签的都落空，`collabFor` 认不到那个标签）。 */
+  const lastTab = useRef(new Map<string, string>());
   const tabsState = tabs?.state ?? null;
-  const liveKey = tabs === null ? SOLO : (tabs.liveCollab?.tab.id ?? null);
-  /** 要挂着的那几份：看得见的协作标签 + 正在回答的（还开着的）。按标签 id 当钥匙，次序变了不重挂。 */
+  const liveTabId = tabs === null ? null : (tabs.liveCollab?.tab.id ?? null);
+  /*
+    每个开着的协作标签挂哪一份：记着的那一份，没记就是它自己那一份（钥匙 = 标签 id）；**指着一条正在后台答的对话（那一份的标签已经关了）就接回那一份**——从主页点开它、
+    别处打开它，看到的是正在吐的字（不是库里还没有这一轮的那一份）。那个标签自己手上正在答别的就不接。
+  */
+  const openTabs = tabsState === null ? [] : collabTabsOf(tabsState);
+  const bound = new Map<string, string>();
+  for (const tab of openTabs) bound.set(tab.id, bindings.get(tab.id) ?? tab.id);
+  const taken = new Set(bound.values());
+  for (const tab of openTabs) {
+    if (bindings.has(tab.id) || running.has(tab.id)) continue;
+    const at = collabTarget(tab);
+    if (at?.kind !== "thread") continue;
+    const orphan = [...running].find(([key, run]) => run.threadId === at.threadId && !taken.has(key));
+    if (orphan === undefined) continue;
+    bound.set(tab.id, orphan[0]);
+    taken.add(orphan[0]);
+  }
+  for (const [tabId, key] of bound) lastTab.current.set(key, tabId);
+  /** 在后台接着答的那几份：在答、没有开着的标签挂着它。 */
+  const orphans = [...running.keys()].filter((key) => !taken.has(key));
+  const keyOfTabRef = useRef(bound);
+  keyOfTabRef.current = bound;
+  const keyOfTab = useCallback((tabId: string) => keyOfTabRef.current.get(tabId) ?? tabId, []);
+  /** live 那一份的钥匙。 */
+  const liveKey = tabs === null ? SOLO : liveTabId === null ? null : (bound.get(liveTabId) ?? liveTabId);
+  /**
+   * 要挂着的那几份：看得见的协作标签 + 正在回答的（还开着的）+ 关掉了标签、在后台接着答的。按那一份的钥匙，次序变了、换了标签不重挂。
+   */
   const instances: CollabInstance[] =
     tabsState === null
-      ? [{ tabId: null, live: true }]
-      : collabTabIds(tabsState)
-          .filter((id) => visibleCollab(tabsState, id) || running.has(id))
-          .map((id) => ({ tabId: id, live: id === liveKey }));
-  // 关掉的标签：它那一对节点扔掉。
+      ? [{ tabId: null, key: SOLO, live: true }]
+      : [
+          ...openTabs
+            .filter((tab) => visibleCollab(tabsState, tab.id) || running.has(bound.get(tab.id) ?? tab.id))
+            .map((tab) => ({ tabId: tab.id, key: bound.get(tab.id) ?? tab.id, live: tab.id === liveTabId })),
+          ...orphans.map((key) => ({ tabId: lastTab.current.get(key) ?? key, key, live: false })),
+        ];
+  // 接回的那一份记下来（那一轮答完、不在「在答」里了，这个标签照旧挂它，不换回自己那一份、不重挂）；关掉的标签不记了。
+  const boundKey = [...bound].map(([tabId, key]) => `${tabId}:${key}`).join("|");
+  useLayoutEffect(() => {
+    setBindings((held) => {
+      const next = new Map<string, string>();
+      for (const [tabId, key] of keyOfTabRef.current) if (key !== tabId) next.set(tabId, key);
+      const same = next.size === held.size && [...next].every(([tabId, key]) => held.get(tabId) === key);
+      return same ? held : next;
+    });
+  }, [boundKey]);
+  // 不再有人挂的那几份：那一对节点扔掉（关掉的标签、在后台答完的）。
+  const orphanKey = orphans.join("|");
   useEffect(() => {
     if (tabsState === null) return;
-    const open = new Set(collabTabIds(tabsState));
-    for (const key of [...hostsRef.current.keys()]) if (key !== SOLO && !open.has(key)) hostsRef.current.delete(key);
-  }, [tabsState]);
+    const keep = new Set([...keyOfTabRef.current.values(), ...orphanKey.split("|").filter((key) => key !== "")]);
+    for (const key of [...hostsRef.current.keys()]) if (key !== SOLO && !keep.has(key)) hostsRef.current.delete(key);
+    for (const key of [...lastTab.current.keys()]) if (!keep.has(key)) lastTab.current.delete(key);
+  }, [tabsState, orphanKey]);
+  /** 此刻正在回答的那几条对话（协作主页那一行写「正在回答」，`answering.ts`）。 */
+  const answering = useMemo(() => {
+    const map = new Map<string, AnsweringThread>();
+    for (const run of running.values()) if (run.threadId !== null) map.set(run.threadId, { firstMessage: run.firstMessage, roundCount: run.roundCount });
+    return map;
+  }, [running]);
   /*
     **一个看得见的协作标签都没有：不跟任何一条**（单子 order-dual-run 第 2 条）。会话上的钉子清掉：正文上不画哪一条的预览和提议标记（会话那一层 live 按钉子换对话、
     收掉预览；页边提议卡、`LiveDeckHost` 读的也是它）。有一份是 live 的时候由那一份把自己那一条写回去（`InstanceSession`）。
@@ -363,7 +439,12 @@ export function CollabDock({ body, head, bar, children }: { body: ReactNode; hea
 
   const liveKeyRef = useRef(liveKey);
   liveKeyRef.current = liveKey;
-  const hosts = useMemo<Hosts>(() => ({ hostFor, noteSlot, liveKey, noteRunning }), [hostFor, noteSlot, liveKey, noteRunning]);
+  // `boundKey`：哪个标签挂哪一份变了，空位置要换着领（`CollabPaneSlot` 照 `keyOfTab` 认）。
+  const hosts = useMemo<Hosts>(
+    () => ({ hostFor, noteSlot, keyOfTab, liveKey, noteRunning }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [hostFor, noteSlot, keyOfTab, liveKey, noteRunning, boundKey],
+  );
   /*
     外面那一层（主界面上点 diff、页边卡）拿到的那一份：在 live 那一份协作格里找卡（主界面上画的就是它那一条的改动）。一个都没有就只展开。
   */
@@ -383,6 +464,7 @@ export function CollabDock({ body, head, bar, children }: { body: ReactNode; hea
   );
   return (
     <HostsContext.Provider value={hosts}>
+      <AnsweringThreads.Provider value={answering}>
       <DockContext.Provider value={outerDock}>
         <div
           ref={setCollabDockRoot}
@@ -415,7 +497,7 @@ export function CollabDock({ body, head, bar, children }: { body: ReactNode; hea
         </div>
         {instances.map((instance) => (
           <InstanceHost
-            key={instance.tabId ?? SOLO}
+            key={instance.key}
             instance={instance}
             body={body}
             head={head}
@@ -427,13 +509,14 @@ export function CollabDock({ body, head, bar, children }: { body: ReactNode; hea
           />
         ))}
       </DockContext.Provider>
+      </AnsweringThreads.Provider>
     </HostsContext.Provider>
   );
 }
 
-/** 两组里全部协作标签的 id（左组先、各组照标签次序）。 */
-function collabTabIds(state: TabsState): string[] {
-  return [...state.left.tabs, ...state.right.tabs].filter((tab) => tab.kind === "collab").map((tab) => tab.id);
+/** 两组里全部协作标签（左组先、各组照标签次序）。 */
+function collabTabsOf(state: TabsState): Tab[] {
+  return [...state.left.tabs, ...state.right.tabs].filter((tab) => tab.kind === "collab");
 }
 
 /** `id` 那个协作标签此刻看得见：是某一组的当前标签、那一组没最小化。 */
@@ -477,7 +560,7 @@ function InstanceHost({
   const session = useSession();
   const hosts = useContext(HostsContext);
   if (hosts === null) throw new Error("InstanceHost 只在 CollabDock 里画");
-  const host = hosts.hostFor(instance.tabId ?? SOLO);
+  const host = hosts.hostFor(instance.key);
   /** 输入框那一截这一拍藏着（`useHideCollabComposer`）：同收起那一样藏、不卸，只是不出浮动按钮。 */
   const [composerHidden, setComposerHidden] = useState(false);
   const slotRef = useRef<HTMLDivElement>(null);
@@ -577,7 +660,8 @@ function InstanceHost({
 export function CollabPaneSlot({ tabId }: { tabId?: string } = {}) {
   const hosts = useContext(HostsContext);
   if (hosts === null) throw new Error("协作格的位置只能摆在 CollabDock 里面（VariantA 那一层包着三个页面）");
-  const key = tabId ?? hosts.liveKey;
+  // 那个标签此刻挂的是哪一份（接回了在后台答的那一份就是那一份的钥匙）；不给就领 live 那一份。
+  const key = tabId === undefined ? hosts.liveKey : hosts.keyOfTab(tabId);
   const ref = useRef<HTMLDivElement>(null);
   const { hostFor, noteSlot } = hosts;
   useLayoutEffect(() => {
@@ -648,7 +732,11 @@ function CollabFab({
   );
 }
 
-/** 不是 live 的那几份协作格不往会话上 live 那一层报的那几样（换成什么都不做）：提议到了 / 读到了 / 有了结论、一轮完了、卡片次序、轮号、落定中、批阅入口登记、忘掉几条、页边卡拟好的那一句。 */
+/**
+ * 不是 live 的那几份协作格不往会话上 live 那一层报的那几样（换成什么都不做）：提议到了 / 读到了 / 有了结论、一轮完了、卡片次序、轮号、落定中、忘掉几条、页边卡拟好的那一句。
+ * **批阅入口照常登记**（~~`registerLiveDeck` 也换成什么都不做~~）：AI 替这条对话采纳（`noteAiDecision`、全自动 `decideForAuto`）从那张登记表里取入口，不登记就找不到、
+ * 等满 30 秒回「没采纳」（be 11-16 盘点第 17 行）。登记表按提议 id 记，胶囊只取光标停着的那一条（live 那一条的），别的对话的登记碍不着它。
+ */
 const QUIET: Partial<Session> = {
   noteProposalArrived: () => {},
   noteProposalLocated: () => {},
@@ -657,7 +745,6 @@ const QUIET: Partial<Session> = {
   noteCardOrder: () => {},
   noteRoundOrdinals: () => {},
   noteLiveSettling: () => {},
-  registerLiveDeck: () => () => {},
   forgetProposals: () => {},
   pendingAsk: null,
   clearPendingAsk: () => {},

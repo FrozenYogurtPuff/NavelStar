@@ -3378,8 +3378,11 @@ function CollabTab({
     照常答完。~~点不进，悬停说为什么~~。没挂标签页那一层照旧挡（那时只有这一格，换了就停了）。
   */
   const enterBlocked = collabTabs !== null ? null : autoRunning ? AUTO_RUNNING_TITLE : conversation.running ? roundRunningTitle("打开别的对话") : null;
-  // 看不见了也得挂着（`CollabDock`）：正在回答 / 全自动在跑的这一份卸了，那一轮就停了。
-  useNoteCollabRunning(busy);
+  /*
+    看不见了、关掉了标签也得挂着（`CollabDock`；作者 11-16 定（丙）关掉标签在后台答完）：正在回答 / 全自动在跑的这一份卸了，那一轮就停了。报上手上那一条、第一句、几轮——
+    协作主页那一行照它写「正在回答」（还没进库的补一行），别处打开这一条就接回这一份。
+  */
+  useNoteCollabRunning(busy ? { threadId, firstMessage: conversation.firstQuestion, roundCount: conversation.roundCount } : null);
 
   /*
     **标签 → 这一格**（第二期，单子 5.1）：协作那一格挂上的那个标签指着什么，这一格就换成什么——主页 → 目录；一条对话 → 钉上那一条（停在最底下，同目录里点一行）；
@@ -3592,6 +3595,12 @@ function CollabTab({
       「开页那一下落定了」：读回来之前屏幕上是初值「目录」，紧接着可能换到那一条里，那一拍里点目录里的一行会点空。只是把已有的状态写在 DOM 上，不改行为。
     */}
     <span hidden data-open-thread={restoredOpen ? openNow.kind : "pending"} />
+    {/*
+      不是 live 的这一份（看不见的、关掉了标签在后台答的）：AI 替它采纳的那一阵（`aiAdopting`），这条对话每一条也登记批阅入口，卡没画出来（折着、那一轮切到了「过程」）
+      的也有人登记（同 `LiveDeckHost`，那一份只登记 live 那一条）——be 11-16 盘点第 17 行：过渡期前端执行的采纳要跟着每一条对话自己的回包，没跟着的那一条里 AI 说
+      「可以，采纳」会等满 30 秒、回「没采纳」。
+    */}
+    {!instance.live && session.aiAdopting && threadId !== null && <ChangeListTab threadId={threadId} deckOnly />}
     <CollabPane
       view={view}
       // 抬头那一行小字：钉在哪。书里还没有章时是「整本书」（`focusLabel`）。

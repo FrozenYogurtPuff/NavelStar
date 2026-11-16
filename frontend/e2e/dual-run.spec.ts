@@ -218,3 +218,78 @@ test("live 跟哪一条：只一个对话标签看得见跟它；两组都是对
   await expect(editor(page)).not.toContainText("被雨气浸透了半边");
   await expect(page.locator("[data-proposal-bar]")).toHaveCount(0);
 });
+
+/*
+  关掉一个正在回答的对话标签（作者 11-16 定（丙）：「标签关掉，这条对话在后台接着答完，答完的内容在协作主页那条对话里看得到」）：那一份协作格不卸、那一次请求不断
+  （一轮普通回答的停止后端认的就是回包断开，be 11-16），主页那一条写「正在回答」，答完变回平常样子；从主页点开它看到完整的内容，后端那一轮存全；live 不跟它（看不见了）。
+*/
+async function closeWhileAnswering(page: Page, world: World, provider: FakeChatProvider, aborted: string[]) {
+  await useFakeModel(world, provider);
+  page.on("requestfailed", (request) => {
+    if (request.url().includes("/agent/chat")) aborted.push(request.failure()?.errorText ?? "");
+  });
+  await openChapter3(page);
+  provider.hold();
+  await page.getByRole("textbox", { name: "对这一章说点什么" }).fill(A_TEXT);
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  const tabA = page.getByRole("tab", { name: A_TEXT, exact: true });
+  await expect(tabA).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
+  const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
+  await expect(sidebar.getByText("收到（model-a）", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "停止回复" })).toBeVisible();
+  // 关掉它（标签上那颗 ×）：右组落到旁边那个主页（主页上发的那一句，主页就地变成了这一条、左边补了一个新主页）。
+  await page.getByRole("button", { name: `关闭「${A_TEXT}」`, exact: true }).click();
+  await expect(tabA).toHaveCount(0);
+  const row = sidebar.locator("[data-thread-row]").filter({ hasText: A_TEXT });
+  // 主页那一条写「正在回答」（还没进库：补上的那一行）。
+  await expect(row.locator("[data-thread-answering]")).toHaveText("正在回答", { timeout: 15_000 });
+  // 看不见了，live 不跟它：正文上没有它的预览、提议标记，那一条（输入框上面那一条）不在。
+  await expect(page.getByLabel("正文预览")).toHaveCount(0);
+  expect(aborted).toEqual([]);
+  return { sidebar, row };
+}
+
+test("关掉一个正在回答的对话标签：那一条在后台接着答完——主页那一条写「正在回答」、答完变回平常样子；点开内容完整、后端那一轮存全（作者 11-16 定（丙））", async ({
+  page,
+  world,
+  provider,
+}) => {
+  test.setTimeout(150_000);
+  const aborted: string[] = [];
+  const { sidebar, row } = await closeWhileAnswering(page, world, provider, aborted);
+  await shoot(page, "4-关掉以后主页那一条正在回答.png");
+
+  // —— 放闸：在后台答完，后端那一轮存全；主页那一条变回平常样子（重读了目录：照服务端那一份画） ——
+  provider.release();
+  await expect.poll(() => storedRounds(world, A_TEXT), { timeout: 30_000 }).toEqual([{ question: A_TEXT, answer: "收到（model-a）。" }]);
+  await expect(row.locator("[data-thread-answering]")).toHaveCount(0, { timeout: 15_000 });
+  await expect(row).toContainText("1 轮");
+  expect(aborted).toEqual([]);
+
+  // —— 点开：内容完整 ——
+  await row.locator("> button").first().click();
+  await expect(page.getByRole("tab", { name: A_TEXT, exact: true })).toHaveAttribute("aria-selected", "true", { timeout: 15_000 });
+  await expect(sidebar.getByTestId("collab-thread").getByText(A_TEXT)).toBeVisible();
+  await expect(sidebar.getByText("收到（model-a）。", { exact: true })).toBeVisible();
+});
+
+test("关掉一个正在回答的对话标签、还在答时从主页点开它：接着看到正在吐的字（接回在后台答的那一份，不是库里还没有这一轮的那一份），答完内容完整", async ({
+  page,
+  world,
+  provider,
+}) => {
+  test.setTimeout(150_000);
+  const aborted: string[] = [];
+  const { sidebar, row } = await closeWhileAnswering(page, world, provider, aborted);
+
+  // 还在答：点开它 → 还是正在答的那一轮（吐了一半的字、「停止回复」都在）。
+  await row.locator("> button").first().click();
+  await expect(page.getByRole("tab", { name: A_TEXT, exact: true })).toHaveAttribute("aria-selected", "true", { timeout: 15_000 });
+  await expect(sidebar.getByText("收到（model-a）", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "停止回复" })).toBeVisible();
+
+  provider.release();
+  await expect(sidebar.getByText("收到（model-a）。", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => storedRounds(world, A_TEXT), { timeout: 30_000 }).toEqual([{ question: A_TEXT, answer: "收到（model-a）。" }]);
+  expect(aborted).toEqual([]);
+});
