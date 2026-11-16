@@ -9,7 +9,9 @@ import {
   contextText,
   formatCount,
   HISTORY_THINKING_NOTE,
+  historyHasLead,
   historyText,
+  LEAD_NOTE,
   messageSpeaker,
   NO_THINKING_NOTE,
   overviewRows,
@@ -75,6 +77,7 @@ export function DebugSections({ round, book }: { round: DebugRound; book: string
   const toolSize = tools === null ? null : totalSize(tools);
   const context = round.context;
   const history = round.history;
+  const lead = history !== null && historyHasLead(history);
   const here = round.thisRound;
   const requestSize = here.request === null ? null : totalSize(here.request);
 
@@ -186,16 +189,17 @@ export function DebugSections({ round, book }: { round: DebugRound; book: string
         ) : (
           <>
             <Note>{HISTORY_THINKING_NOTE}</Note>
-            {history.opening !== null && <TextBlock title="开场盘点" size={history.opening} text={history.opening.text} />}
+            {lead && (history.opening !== null || history.summary !== null) && <Note>{LEAD_NOTE}</Note>}
+            {history.opening !== null && !lead && <TextBlock title="开场盘点" size={history.opening} text={history.opening.text} />}
             {history.summary !== null && (
               <div data-debug-summary="" className="mt-4 rounded-lg bg-[#f7f3ee] px-3 py-2.5">
                 <h3 className="text-[13px] font-semibold text-[#4d4540]">
                   第 {history.summary.firstRound}–{history.summary.lastRound} 轮已换成摘要
                 </h3>
-                <Note>这几轮的原话不再发给模型，发的是下面的摘要。</Note>
+                <Note>这几轮的原话不再发给模型，发的是由下面两块拼成的摘要。</Note>
                 <TextBlock title="程序写的" size={history.summary.programBlock} text={history.summary.programBlock.text} />
                 <TextBlock title="模型归纳的" size={history.summary.aiBlock} text={history.summary.aiBlock.text} />
-                {history.summary.sent !== null && <TextBlock title="发出去的那一段" size={history.summary.sent} text={history.summary.sent.text} />}
+                {history.summary.sent !== null && !lead && <TextBlock title="发出去的那一段" size={history.summary.sent} text={history.summary.sent.text} />}
               </div>
             )}
             {history.rounds.length === 0 && <Note>没有重发前面的轮次（这是这条对话的第一轮，或前面都换成了摘要）。</Note>}

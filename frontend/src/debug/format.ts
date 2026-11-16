@@ -263,14 +263,25 @@ function messagesText(messages: readonly DebugMessage[]): string {
 /** 历史里的思考块发不发给模型（be 报：OpenAI 兼容那条路看模型档案，记录分不出来）。单子第 4 节要这一句。 */
 export const HISTORY_THINKING_NOTE = "历史里的思考内容是否发给模型，取决于模型档案的设置；记录里分不出当时发没发。";
 
+/**
+ * 开场盘点、摘要发出去的那一段是不是已经在重发的第一轮里（作者那句话前面那一块，`lead`）：在的话就只在那里画一次（发出去的就是那个位置），不在上面再单列一遍——
+ * 同一段字画两遍，作者会以为发了两次。
+ */
+export const historyHasLead = (history: DebugHistory): boolean =>
+  history.rounds.some((round) => round.messages.some((message) => message.parts.some((part) => part.lead === true)));
+
+/** 开场盘点 / 摘要放在哪儿发出去的那一句（`historyHasLead` 时画在摘要那一块底下 / 历史段开头）。 */
+export const LEAD_NOTE = "开场盘点和摘要是放在下面第一轮作者那句话前面一起发出去的，见「系统附上的开场内容」。";
+
 export function historyText(history: DebugHistory): string {
   const parts: string[] = [];
-  if (history.opening !== null) parts.push(`【开场盘点】\n${history.opening.text}`);
+  const lead = historyHasLead(history);
+  if (history.opening !== null && !lead) parts.push(`【开场盘点】\n${history.opening.text}`);
   const summary = history.summary;
   if (summary !== null) {
     parts.push(`【第 ${summary.firstRound}–${summary.lastRound} 轮已换成摘要 · 程序写的】\n${summary.programBlock.text}`);
     parts.push(`【第 ${summary.firstRound}–${summary.lastRound} 轮已换成摘要 · 模型归纳的】\n${summary.aiBlock.text}`);
-    if (summary.sent !== null) parts.push(`【摘要 · 发出去的那一段】\n${summary.sent.text}`);
+    if (summary.sent !== null && !lead) parts.push(`【摘要 · 发出去的那一段】\n${summary.sent.text}`);
   }
   for (const round of history.rounds) parts.push(`==== ${round.number === null ? "分不出轮次的一段" : `第 ${round.number} 轮`} ====\n${messagesText(round.messages)}`);
   return parts.join("\n\n");

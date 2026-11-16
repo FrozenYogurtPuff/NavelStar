@@ -317,6 +317,10 @@ test("真跑四轮：七段都在、上下文按段和发出去的一致、工�
   // 历史：重发了第 1 轮，作者那句话在里面。
   await expect(section(page, "history").locator('[data-debug-history-round="1"]')).toContainText(first);
   await expect(section(page, "history")).toContainText("历史里的思考内容是否发给模型，取决于模型档案的设置");
+  // 开场盘点是放在第 1 轮作者那句话前面一起发出去的：只在那里画一次（「系统附上的开场内容」），不在上面再单列一块。
+  const historyTitles = await section(page, "history").locator("[data-debug-block-title]").allInnerTexts();
+  expect(historyTitles.filter((title) => title === "系统附上的开场内容")).toHaveLength(1);
+  expect(historyTitles).not.toContain("开场盘点");
   // 这一轮：调用 read_chapter 那一步的参数、返回都看得到，然后是回复；作者那句话里的 key 换成了「〔密钥已隐去〕」。
   const step = section(page, "thisRound").locator('[data-debug-step="tool"][data-debug-tool-name="read_chapter"]');
   await expect(step).toContainText('"chapter_id": "c3"');

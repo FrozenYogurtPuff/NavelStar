@@ -9,7 +9,7 @@ import { PageMemoryProvider } from "../pageMemory";
 import type { Tab } from "../tabs/tabModel";
 import { DebugPage } from "./DebugPage";
 import { debugFixture } from "./debugFixtures.testkit";
-import { contextText, HISTORY_THINKING_NOTE, NO_THINKING_NOTE, rawText, systemPromptText } from "./format";
+import { contextText, HISTORY_THINKING_NOTE, LEAD_NOTE, NO_THINKING_NOTE, rawText, systemPromptText } from "./format";
 
 /**
  * 调试页（单子 order-debug-mode 第 2 节）：拿后端交的回包样例（同一条对话五轮：一轮旧的、一轮带工具调用、两轮长的、压缩以后一轮）问这一页画了什么、「复制」「存成文件」交出去的是什么。
@@ -221,19 +221,25 @@ describe("调试页", () => {
     expect(section("thisRound").querySelector("[data-debug-missing]")).toHaveTextContent("这一轮在记录之前，只有上下文和消息");
   });
 
-  it("压缩以后那一轮：历史里「第 1–3 轮已换成摘要」、程序写的 / 模型归纳的 / 发出去的那一段分开，再是重发的第 4 轮；历史段那一句思考内容的说明", async () => {
+  it("压缩以后那一轮：历史里「第 1–3 轮已换成摘要」、程序写的 / 模型归纳的分开，再是重发的第 4 轮（摘要发出去的那一段就是它前面「系统附上的开场内容」，只画那一次）；历史段那一句思考内容的说明", async () => {
     await opened();
     await waitFor(() => expect(shownRound()).toBe(AFTER));
     fireEvent.click(toggle("history"));
     const history = section("history");
+    const round = detail[AFTER].history!;
     expect(history).toHaveTextContent(HISTORY_THINKING_NOTE);
+    expect(history).toHaveTextContent(LEAD_NOTE);
     const summary = history.querySelector("[data-debug-summary]")!;
     expect(summary).toHaveTextContent("第 1–3 轮已换成摘要");
-    expect([...summary.querySelectorAll("[data-debug-block-title]")].map((one) => one.textContent)).toEqual(["程序写的", "模型归纳的", "发出去的那一段"]);
-    expect(summary.querySelectorAll("[data-debug-text]")[0].textContent).toBe(detail[AFTER].history!.summary!.programBlock.text);
+    expect([...summary.querySelectorAll("[data-debug-block-title]")].map((one) => one.textContent)).toEqual(["程序写的", "模型归纳的"]);
+    expect(summary.querySelectorAll("[data-debug-text]")[0].textContent).toBe(round.summary!.programBlock.text);
     expect([...history.querySelectorAll("[data-debug-history-round]")].map((one) => one.getAttribute("data-debug-history-round"))).toEqual(["4"]);
-    expect(history.querySelector('[data-debug-history-round="4"]')).toHaveTextContent("系统附上的开场内容");
-    expect(history.querySelector('[data-debug-history-round="4"]')).toHaveTextContent("第四轮：接着说");
+    const fourth = history.querySelector('[data-debug-history-round="4"]')!;
+    expect(fourth).toHaveTextContent("系统附上的开场内容");
+    expect(fourth).toHaveTextContent("第四轮：接着说");
+    // 发出去的那一段（摘要那一行起）整页只出现这一次。
+    const sent = round.summary!.sent!.text;
+    expect([...history.querySelectorAll("[data-debug-text]")].filter((one) => one.textContent === sent)).toHaveLength(1);
     expect(section("history").querySelector("[data-debug-size]")).toHaveTextContent(/^1 轮 · 含摘要 · /);
   });
 

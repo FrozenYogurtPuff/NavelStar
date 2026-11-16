@@ -109,7 +109,7 @@ describe("调试页的写法（format.ts）", () => {
     for (const part of round.context.roundParts) expect(text).toContain(`【${part.title}】\n${part.text}`);
   });
 
-  it("历史（压缩过的）：「第 1–3 轮已换成摘要」+ 程序写的、模型归纳的、发出去的那一段，再是重发的第 4 轮", () => {
+  it("历史（压缩过的）：「第 1–3 轮已换成摘要」+ 程序写的、模型归纳的，再是重发的第 4 轮；摘要发出去的那一段只在第 4 轮前面那一块里出现一次", () => {
     const round = debugFixture("round-compressed.json");
     const text = historyText(round.history!);
     expect(text).toContain("【第 1–3 轮已换成摘要 · 程序写的】");
@@ -117,6 +117,17 @@ describe("调试页的写法（format.ts）", () => {
     expect(text).toContain(round.history!.summary!.programBlock.text);
     expect(text).toContain("==== 第 4 轮 ====");
     expect(text).toContain("【系统附上的开场内容】");
+    expect(text).not.toContain("【摘要 · 发出去的那一段】");
+    expect(text.split(round.history!.summary!.sent!.text)).toHaveLength(2);
+  });
+
+  it("历史（分不出开场那一块时）：开场盘点、摘要发出去的那一段单列", () => {
+    const round = debugFixture("round-compressed.json");
+    const history = round.history!;
+    const flat = { ...history, opening: { text: "开场盘点：两卷八章", chars: 9, tokens: 9 }, rounds: history.rounds.map((one) => ({ ...one, messages: one.messages.map((message) => ({ ...message, parts: message.parts.map((part) => ({ ...part, lead: null })) })) })) };
+    const text = historyText(flat);
+    expect(text).toContain("【开场盘点】\n开场盘点：两卷八章");
+    expect(text).toContain(`【摘要 · 发出去的那一段】\n${history.summary!.sent!.text}`);
   });
 
   it("这一轮：作者的话、点名的技能、发给模型的那一条、没有思考就说没有、每一步（调用工具那一步有参数和返回）、提议", () => {
