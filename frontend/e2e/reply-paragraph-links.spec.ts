@@ -185,8 +185,8 @@ test("先点「协作」那个标签（焦点在协作那一组），再点同�
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(link(page, "第3章第20—21段")).toBeVisible({ timeout: 30_000 });
 
-  // 焦点到协作那一组：点它那个标签（同作者点一下）。
-  const collabTab = page.locator('[role="tab"][data-tab-kind="collab"]').first();
+  // 焦点到协作那一组：点它当前那个标签（同作者点一下）。~~第一个协作标签~~：第二期在主页上发一句，主页就地变成那条对话、左边原位补一个新主页（`homeBecame`），第一个是那个新主页，点了就切走了。
+  const collabTab = page.locator('[role="tab"][data-tab-kind="collab"][aria-selected="true"]');
   await collabTab.click();
   const collabGroup = page.locator("[data-tab-group]").filter({ has: collabTab });
   await expect(collabGroup).toHaveAttribute("data-tab-focused", "");
