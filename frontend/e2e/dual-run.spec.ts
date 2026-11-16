@@ -242,7 +242,8 @@ async function closeWhileAnswering(page: Page, world: World, provider: FakeChatP
   await expect(tabA).toHaveCount(0);
   const row = sidebar.locator("[data-thread-row]").filter({ hasText: A_TEXT });
   // 主页那一条写「正在回答」（还没进库：补上的那一行）。
-  await expect(row.locator("[data-thread-answering]")).toHaveText("正在回答", { timeout: 15_000 });
+  // 那一格是转圈 + 「正在回答」（转圈那一颗自带一个给读屏念的「…」，按「含着」认）。
+  await expect(row.locator("[data-thread-answering]")).toContainText("正在回答", { timeout: 15_000 });
   // 看不见了，live 不跟它：正文上没有它的预览、提议标记，那一条（输入框上面那一条）不在。
   await expect(page.getByLabel("正文预览")).toHaveCount(0);
   expect(aborted).toEqual([]);
