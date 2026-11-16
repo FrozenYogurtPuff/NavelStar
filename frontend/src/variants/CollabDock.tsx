@@ -8,7 +8,6 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type MutableRefObject,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -19,7 +18,9 @@ import { clampFab, FAB_SIZE, useFabDrag, useViewportSize, type FabPosition } fro
 import { LAYER } from "../layers";
 import { setCollabDockRoot } from "./collabDockRoot";
 import { PANE_RIGHT_WIDTH_VAR } from "./paneSwap";
-import { useSession } from "../session";
+import { SessionNavOverride, useSession, type Session } from "../session";
+import type { ThreadPin } from "../agent/activeThread";
+import type { TabsState } from "../tabs/tabModel";
 import { useOptionalTabs } from "../tabs/TabsProvider";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
 
@@ -117,6 +118,18 @@ import { ACTION_FAB_CLASS, Glyph } from "../ui";
  * - **「换页重读一遍清单」**：从前靠重挂——三个页面各挂一份，挂一次读一次（裁决 Q3：清单不轮询，作者从别处回来得看见
  *   新的）。常驻之后没有重挂了，换页时由这里往会话上记一笔 `noteCollabActivity`，提议卡照那根线重读，意思不变。
  */
+/**
+ * ## 每个协作标签一份（不同对话同时回答，作者 11-16，单子 order-dual-run；推翻第二期 2a）
+ *
+ * ~~协作格只挂一份~~：一轮的回包断开就是停止（后端 `_ClosingStreamingResponse`，「停止」那颗钮靠的就是它），一轮要跑完，那一条的 runtime 得一直挂着。所以
+ * **每个要挂着的协作标签一份**（`CollabInstance`）：看得见的（某一组当前、那一组没最小化）+ 正在回答的（那一份自己报 `noteRunning`）。每一份照旧是
+ * 「一个常驻节点、换页不卸」那一套（`Host`：放对话那一格的 `paneHost`、放输入框的 `composerHost`），那个标签那一页的空位置（`CollabPaneSlot tabId`）领走
+ * **它自己那个标签**的节点；没被领走的节点不挂在页面上，React 那棵树一个节点都不动，正在跑的那一轮照旧连着。两组当前都是协作标签时两边各领各的，都是完整的对话页。
+ * 没挂标签页那一层（单挂几页的测试）只有一份（`SOLO`），同从前。
+ *
+ * **live 跟哪一份**：标签页那一层的 `liveCollab`（刚操作的那一组当前是协作就是它，不然另一组当前是协作就是它，都不是就没有）。只有 live 的那一份把自己那一条写回
+ * 会话、把提议报给会话那一层 live、画输入框上面那一条（`InstanceSession`、`bar`）；别的几份照样能看、能说、能回答，不碰会话上 live 那一层。
+ */
 type Dock = {
   paneHost: HTMLElement;
   /**
@@ -126,13 +139,35 @@ type Dock = {
    * 发生，他只会再点一次。
    */
   revealItem: (itemId: string) => void;
-  /** 这一页侧栏里有没有协作格的位置（有几个）。没有（空包的创作页）就不画底栏和浮动按钮。 */
-  notePaneSlot: (delta: 1 | -1) => void;
-  scroll: MutableRefObject<Map<string, number>>;
   /** 输入框那一截先藏起来（`useHideCollabComposer`）。 */
   hideComposer: (hidden: boolean) => void;
 };
 
+/** 一份协作格：挂在哪个协作标签上（没挂标签页那一层是 `null`）、是不是 live 的那一份。 */
+export type CollabInstance = { readonly tabId: string | null; readonly live: boolean };
+
+const SOLO = "solo";
+const InstanceContext = createContext<CollabInstance>({ tabId: null, live: true });
+
+/** 这一格是哪一份协作格（`CollabTab` 认自己那个标签、认自己是不是 live 用）。外面没包 `CollabDock` 就是唯一那一份、live。 */
+export function useCollabInstance(): CollabInstance {
+  return useContext(InstanceContext);
+}
+
+/** 一份协作格那两个常驻节点 + 交出去之前记下的滚动位置 + 被几个空位置领着。 */
+type Host = { paneHost: HTMLElement; composerHost: HTMLElement; scroll: Map<string, number>; slots: number };
+
+type Hosts = {
+  /** 那一份的两个节点（没有就当场建：空位置和那一份谁先挂上都拿得到同一对）。 */
+  hostFor: (key: string) => Host;
+  noteSlot: (key: string, delta: 1 | -1) => void;
+  /** live 那一份的钥匙（没挂标签页那一层是 `SOLO`；一个看得见的协作标签都没有是 `null`）。 */
+  liveKey: string | null;
+  /** 那一份正在回答 / 全自动在跑（看不见了也得挂着，不然那一轮停了）。 */
+  noteRunning: (key: string, running: boolean) => void;
+};
+
+const HostsContext = createContext<Hosts | null>(null);
 const DockContext = createContext<Dock | null>(null);
 
 function useDock(): Dock {
@@ -144,14 +179,8 @@ function useDock(): Dock {
 }
 
 /**
- * 「在协作栏里看这一条」。主界面上每一处 diff 点下去走的都是它（L7x）。
- *
- * 外面那一层（`useRevealLiveItem`）负责说「点中的是哪一条」——**那个 id 从 live 手上
- * 正画着的那一条来，不从 DOM 上猜**。
- */
-/**
- * 这一拍协作那一格画的是一页说明、不是哪一条对话（第二期：正在回答时切到别的对话标签，`CollabTab` 的「另一条对话正在回答」那一页）：输入框那一截藏起来
- * （藏不是卸：框里的字、正在回答那一条的 runtime 都还在）。不然框还摆着、发出去进的是正在回答的那一条，不是标签上这一条。外面没包 `CollabDock`（单挂协作格的测试）什么都不做。
+ * 这一拍协作那一格不该让人往这条对话里发话：输入框那一截藏起来（藏不是卸：框里的字、runtime 都还在）。~~正在回答时切到别的对话标签那一页说明~~（第二期 2a，
+ * 作者 11-16 推翻：不同对话同时回答）。外面没包 `CollabDock`（单挂协作格的测试）什么都不做。
  */
 export function useHideCollabComposer(hidden: boolean) {
   const dock = useContext(DockContext);
@@ -163,8 +192,29 @@ export function useHideCollabComposer(hidden: boolean) {
   }, [hide, hidden]);
 }
 
+/**
+ * 「在协作栏里看这一条」。主界面上每一处 diff 点下去走的都是它（L7x）。
+ *
+ * 外面那一层（`useRevealLiveItem`）负责说「点中的是哪一条」——**那个 id 从 live 手上
+ * 正画着的那一条来，不从 DOM 上猜**。在哪一份协作格里找：live 的那一份（主界面上画的就是它那一条的改动）。
+ */
 export function useRevealItem(): (itemId: string) => void {
   return useDock().revealItem;
+}
+
+/** 这一份协作格把「正在回答 / 全自动在跑」报给外面那一层：看不见了也接着挂着。外面没包 `CollabDock` 什么都不做。 */
+export function useNoteCollabRunning(running: boolean) {
+  const hosts = useContext(HostsContext);
+  const { tabId } = useContext(InstanceContext);
+  const note = hosts?.noteRunning;
+  useEffect(() => {
+    if (note === undefined || tabId === null) return;
+    note(tabId, running);
+  }, [note, tabId, running]);
+  useEffect(() => {
+    if (note === undefined || tabId === null) return;
+    return () => note(tabId, false);
+  }, [note, tabId]);
 }
 
 function scrollOffsets(root: HTMLElement): Map<string, number> {
@@ -202,7 +252,7 @@ function defaultFab(width: number, height: number, rightInset: number): FabPosit
 
 /**
  * 包在三个页面外面（`VariantA`）。`body` 是协作格本身（`CollabBody`）——从外面递进来，不在这里 import：
- * `CollabBody` 住在 `VariantAWrite.tsx`，而那边要 import 这里的 `CollabPaneSlot`。
+ * `CollabBody` 住在 `VariantAWrite.tsx`，而那边要 import 这里的 `CollabPaneSlot`。每一份协作格各画一份 `body`（文件头「每个协作标签一份」）。
  */
 export function CollabDock({ body, head, bar, children }: { body: ReactNode; head?: ReactNode; bar?: ReactNode; children: ReactNode }) {
   const session = useSession();
@@ -210,105 +260,92 @@ export function CollabDock({ body, head, bar, children }: { body: ReactNode; hea
   const viewport = useViewportSize();
   /** 右边那一格此刻画多宽（存下的 `rightWidth` 按这一刻的窗口夹过，`appearance.ts` 的 `effectiveRightWidth`）。 */
   const rightWidth = effectiveRightWidth(appearance, viewport.width);
+  const tabs = useOptionalTabs();
   /*
     ~~底栏、收起后那颗跟着中间那一格；中间那一格挤小糊上了才挪到右边那一格（`useCenterSqueezed`）~~——输入框在协作栏里了（作者 11-14 · A），
     协作栏在哪它就在哪，不再看中间糊没糊。
   */
-  const [paneHost] = useState(() => {
-    const host = document.createElement("div");
+  const hostsRef = useRef(new Map<string, Host>());
+  const hostFor = useCallback((key: string): Host => {
+    const held = hostsRef.current.get(key);
+    if (held !== undefined) return held;
+    const paneHost = document.createElement("div");
     // 和 `CollabPane` 最外一层同一套：侧栏里那个空位置是 flex 列，协作格要占满它。
-    host.className = "flex min-h-0 flex-1 flex-col";
-    host.dataset.collabHost = "pane";
-    return host;
-  });
-  const [composerHost] = useState(() => {
-    const host = document.createElement("div");
-    host.dataset.collabHost = "composer";
+    paneHost.className = "flex min-h-0 flex-1 flex-col";
+    paneHost.dataset.collabHost = "pane";
+    const composerHost = document.createElement("div");
+    composerHost.dataset.collabHost = "composer";
     // 同下面那一截：可缩的 flex 列，矮窗口里输入框那一截缩的时候一路缩到框上面那一块（`Composer`）。
-    host.className = "flex min-h-0 flex-col";
-    return host;
-  });
+    composerHost.className = "flex min-h-0 flex-col";
+    const made: Host = { paneHost, composerHost, scroll: new Map(), slots: 0 };
+    hostsRef.current.set(key, made);
+    return made;
+  }, []);
+  /** 页面上一共领着几个协作格的空位置：没有（空包的创作页、一个协作标签都没开）就不画浮动按钮。 */
   const [paneSlots, setPaneSlots] = useState(0);
-  const notePaneSlot = useCallback((delta: 1 | -1) => setPaneSlots((count) => count + delta), []);
-  /** 底栏收起着没有。**这次打开期间三页共用，不跨刷新**（CONTROL 2026-09-17）：状态就住在这一层，刷新就回到展开。 */
+  const noteSlot = useCallback(
+    (key: string, delta: 1 | -1) => {
+      hostFor(key).slots += delta;
+      setPaneSlots((count) => count + delta);
+    },
+    [hostFor],
+  );
+  /** 正在回答 / 全自动在跑的那几份（按标签 id）：看不见了也挂着。 */
+  const [running, setRunning] = useState<ReadonlySet<string>>(new Set());
+  const noteRunning = useCallback((key: string, on: boolean) => {
+    setRunning((held) => {
+      if (held.has(key) === on) return held;
+      const next = new Set(held);
+      if (on) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+  const tabsState = tabs?.state ?? null;
+  const liveKey = tabs === null ? SOLO : (tabs.liveCollab?.tab.id ?? null);
+  /** 要挂着的那几份：看得见的协作标签 + 正在回答的（还开着的）。按标签 id 当钥匙，次序变了不重挂。 */
+  const instances: CollabInstance[] =
+    tabsState === null
+      ? [{ tabId: null, live: true }]
+      : collabTabIds(tabsState)
+          .filter((id) => visibleCollab(tabsState, id) || running.has(id))
+          .map((id) => ({ tabId: id, live: id === liveKey }));
+  // 关掉的标签：它那一对节点扔掉。
+  useEffect(() => {
+    if (tabsState === null) return;
+    const open = new Set(collabTabIds(tabsState));
+    for (const key of [...hostsRef.current.keys()]) if (key !== SOLO && !open.has(key)) hostsRef.current.delete(key);
+  }, [tabsState]);
+  /*
+    **一个看得见的协作标签都没有：不跟任何一条**（单子 order-dual-run 第 2 条）。会话上的钉子清掉：正文上不画哪一条的预览和提议标记（会话那一层 live 按钉子换对话、
+    收掉预览；页边提议卡、`LiveDeckHost` 读的也是它）。有一份是 live 的时候由那一份把自己那一条写回去（`InstanceSession`）。
+  */
+  const pinThread = session.pinThread;
+  const noLive = tabs !== null && liveKey === null;
+  useLayoutEffect(() => {
+    if (noLive) pinThread(null);
+  }, [noLive, pinThread]);
+
+  /** 底栏收起着没有。**这次打开期间三页共用，不跨刷新**（CONTROL 2026-09-17）：状态就住在这一层，刷新就回到展开。几份协作格共用这一个。 */
   const [collapsed, setCollapsed] = useState(false);
-  /** 输入框那一截这一拍藏着（`useHideCollabComposer`）：同收起那一样藏、不卸，只是不出浮动按钮。 */
-  const [composerHidden, setComposerHidden] = useState(false);
   /** 浮动按钮拖到了哪（视口坐标）。`null` = 还没拖过，在协作栏右下角（~~主内容区右下角~~，作者 11-14 · A）。同样只活这一次打开。 */
   const [fab, setFab] = useState<FabPosition | null>(null);
-  const scroll = useRef(new Map<string, number>());
-  const slotRef = useRef<HTMLDivElement>(null);
 
   const shown = paneSlots > 0;
   const collapse = useCallback(() => setCollapsed(true), []);
+  const expand = useCallback(() => setCollapsed(false), []);
   /*
-    收起以后那颗按钮还没拖过时落在协作栏右下角：协作那一格的右边此刻在哪，量那一格（第二期）。~~`appearance.panesSwapped ? rightWidth : 0`~~——标签页里那个开关挂载就清成
+    收起以后那颗按钮还没拖过时落在协作栏右下角：协作那一格的右边此刻在哪，量 live 那一份（第二期）。~~`appearance.panesSwapped ? rightWidth : 0`~~——标签页里那个开关挂载就清成
     false，协作在左组时按钮落在窗口右下角（页面那一组），不在协作栏下面（TABS-1-FIX2 搜出来的）。标签一动（换组、互换、最小化、关掉另一组）协作那一格可能挪了，
     跟着 `tabs.state` 重量。量不出来（没摆进页面、jsdom）照旧认那个开关。
   */
-  const tabsState = useOptionalTabs()?.state ?? null;
   const [paneRight, setPaneRight] = useState<number | null>(null);
   useLayoutEffect(() => {
-    if (!shown || !collapsed) return;
-    const rect = paneHost.getBoundingClientRect();
+    if (!shown || !collapsed || liveKey === null) return;
+    const rect = hostFor(liveKey).paneHost.getBoundingClientRect();
     setPaneRight(rect.width > 0 ? rect.right : null);
-  }, [shown, collapsed, paneHost, tabsState, viewport.width, viewport.height, rightWidth]);
+  }, [shown, collapsed, liveKey, hostFor, tabsState, viewport.width, viewport.height, rightWidth]);
   const fabInset = paneRight === null ? (appearance.panesSwapped ? rightWidth : 0) : Math.max(0, viewport.width - paneRight);
-  /**
-   * 定位到侧栏那张卡。**走 `revealProposedItem`，不另写第二份**：找卡 + 滚过去 + 闪一下
-   * 协作栏内部早就有这一套，卡上的锚点是 `data-proposed-item-id`。
-   *
-   * 下一帧再定位一次：刚展开那一下版面还在变（底栏占的高度、侧栏的滚动位置），
-   * 这一帧算出来的位置下一帧就不对了。**不用定时器估**。
-   */
-  const locateItem = useCallback(
-    (itemId: string) => {
-      revealProposedItem(paneHost, itemId);
-      if (typeof requestAnimationFrame !== "function") return;
-      requestAnimationFrame(() => revealProposedItem(paneHost, itemId));
-    },
-    [paneHost],
-  );
-  const revealItem = useCallback(
-    (itemId: string) => {
-      setCollapsed(false);
-      locateItem(itemId);
-    },
-    [locateItem],
-  );
-
-  /*
-    **协作历史跟着 live 光标走**（作者 2026-10-11：「livemode胶囊上点击采纳，跳转到下一条的时候，下方协作历史也应该移动到下一条所在的位置」，
-    切版本同理）。哪几路要跟、哪几路不跟由会话那一层定（`session.liveFollow`），这里只照着找卡、滚过去、闪一下——**同一条
-    `revealProposedItem`**（`locateItem`），不另写滚动；卡已经在视野里它自己不写 `scrollTop`，照样闪一下，作者眼睛找得到落点。
-
-    **不展开底下的输入框**（`revealItem` 那一步 `setCollapsed(false)`，主界面点 diff 那一路要的）：卡在侧栏的协作历史里，不在底栏里，
-    作者收起输入框是他自己的选择，胶囊上点一下 ✓ 不该把它弹回来。
-  */
-  const liveFollow = session.liveFollow;
-  useEffect(() => {
-    if (liveFollow === null) return;
-    locateItem(liveFollow.itemId);
-  }, [liveFollow, locateItem]);
-
-  /*
-    输入框那个常驻节点挂进协作栏最底下那一截（`data-collab-slot="composer"`），只挂一次：那一截和协作格画在同一个常驻节点里，跟着它
-    一起被各页领走，自己从不换爹——`createPortal` 的容器一换 React 会把框整棵重挂，框里的字、正在跑的那一轮照丢（文件头那一节）。
-  */
-  useLayoutEffect(() => {
-    const slot = slotRef.current;
-    if (slot === null) return;
-    slot.appendChild(composerHost);
-    return () => {
-      if (composerHost.parentNode === slot) slot.removeChild(composerHost);
-    };
-  }, [composerHost]);
-
-  /*
-    ~~底栏此刻多高 → `--collab-dock-space`~~、~~换过位置时量中间那一格的左边（底栏摆在哪）~~：底栏不浮了（作者 11-14 · A），
-    各页不用再让出它的高度，它也不用再找自己该横在哪。
-
-  */
 
   /*
     换页重读一遍清单（见文件头「搬节点的两个代价」第二条）。认的是**上一次见到的那一页**，不是「第一次跑不算」：
@@ -323,117 +360,239 @@ export function CollabDock({ body, head, bar, children }: { body: ReactNode; hea
     noteCollabActivity();
   }, [surface, noteCollabActivity]);
 
-  const dock = useMemo<Dock>(
-    () => ({ paneHost, notePaneSlot, scroll, revealItem, hideComposer: setComposerHidden }),
-    [paneHost, notePaneSlot, revealItem],
+  const liveKeyRef = useRef(liveKey);
+  liveKeyRef.current = liveKey;
+  const hosts = useMemo<Hosts>(() => ({ hostFor, noteSlot, liveKey, noteRunning }), [hostFor, noteSlot, liveKey, noteRunning]);
+  /*
+    外面那一层（主界面上点 diff、页边卡）拿到的那一份：在 live 那一份协作格里找卡（主界面上画的就是它那一条的改动）。一个都没有就只展开。
+  */
+  const outerDock = useMemo<Dock>(
+    () => ({
+      get paneHost() {
+        return hostFor(liveKeyRef.current ?? SOLO).paneHost;
+      },
+      revealItem: (itemId: string) => {
+        setCollapsed(false);
+        const key = liveKeyRef.current;
+        if (key !== null) locateIn(hostFor(key).paneHost, itemId);
+      },
+      hideComposer: () => {},
+    }),
+    [hostFor],
   );
   return (
-    <DockContext.Provider value={dock}>
-      <div
-        ref={setCollabDockRoot}
-        data-collab-dock-root=""
-        className="relative h-full"
-        style={
-          {
-            // 协作栏和中间那一块换了位置时，右边那一格多宽（`paneSwap.ts`「右边那一格的宽度走 CSS 变量」）。
-            [PANE_RIGHT_WIDTH_VAR]: `${rightWidth}px`,
-            /*
-              ~~`--collab-dock-space`（底栏多高，各页滚动区垫底边）~~、~~`--collab-pane-dock-space`（底栏压在协作栏上时协作栏垫底边）~~：
-              底栏不浮了（作者 11-14 · A），没有谁再被它压着。
-            */
-          } as CSSProperties
-        }
-      >
-        {children}
-        {/*
-          ~~底栏：这一层里绝对定位的一条（`absolute bottom-0 LAYER.dock`），横着跟中间那一格、`max-w` 和正文同宽~~——输入框挪进
-          协作栏最底下（作者 11-14 · A），下面 portal 里那一截。
-        */}
-        {shown && collapsed && (
-          <CollabFab
-            position={fab}
-            rightInset={fabInset}
-            onMove={setFab}
-            onRestore={() => setCollapsed(false)}
-          />
-        )}
-      </div>
-      {createPortal(
-        <>
+    <HostsContext.Provider value={hosts}>
+      <DockContext.Provider value={outerDock}>
+        <div
+          ref={setCollabDockRoot}
+          data-collab-dock-root=""
+          className="relative h-full"
+          style={
+            {
+              // 协作栏和中间那一块换了位置时，右边那一格多宽（`paneSwap.ts`「右边那一格的宽度走 CSS 变量」）。
+              [PANE_RIGHT_WIDTH_VAR]: `${rightWidth}px`,
+              /*
+                ~~`--collab-dock-space`（底栏多高，各页滚动区垫底边）~~、~~`--collab-pane-dock-space`（底栏压在协作栏上时协作栏垫底边）~~：
+                底栏不浮了（作者 11-14 · A），没有谁再被它压着。
+              */
+            } as CSSProperties
+          }
+        >
+          {children}
           {/*
-            协作栏最上面那一行（作者 11-14 批的左侧导航）：live 胶囊条从拆掉的顶栏挪到这里（`VariantA` 递进来的 `head`）。画在常驻节点里，
-            同协作格、同输入框：换页不重挂。高同原来副标题那一行（`h-9`），底下一条细线。
+            ~~底栏：这一层里绝对定位的一条（`absolute bottom-0 LAYER.dock`），横着跟中间那一格、`max-w` 和正文同宽~~——输入框挪进
+            协作栏最底下（作者 11-14 · A），下面每一份 portal 里那一截。
           */}
-          {head !== undefined && (
-            <div data-collab-head="" className="flex h-9 shrink-0 border-b border-[#ece5db]">
-              {head}
-            </div>
+          {shown && collapsed && (
+            <CollabFab
+              position={fab}
+              rightInset={fabInset}
+              onMove={setFab}
+              onRestore={() => setCollapsed(false)}
+            />
           )}
-          <ComposerSlotProvider
-            slot={composerHost}
-            floating
-            // 三页里只有创作页有正文可滚，引用条点得回来（`composerSlot.tsx` 的 `revealsQuote`）。
-            revealsQuote={surface === "write"}
+        </div>
+        {instances.map((instance) => (
+          <InstanceHost
+            key={instance.tabId ?? SOLO}
+            instance={instance}
+            body={body}
+            head={head}
+            bar={bar}
+            collapsed={collapsed}
             onCollapse={collapse}
-          >
-            {body}
-          </ComposerSlotProvider>
-          {/*
-            协作栏最底下那一截：输入框的挂点（作者 11-14 · A：「挪到右栏最底下、排在对话下面，占自己那一截高度」）。排在协作格后面、
-            同一个常驻节点里，所以对话那一片（`flex-1`）让出它的高度，滚到底最后一张卡落在它上面，谁也不压谁。
-            `data-collab-dock` 照旧是「输入框那一截」的名字（浮窗按钮让开它、e2e 认它）。收着时 `hidden`（藏不是卸：输入框那个节点和
-            框里的字都还在）。
-          */}
-          {/*
-            ~~最高占协作格的 55%、超出的在这一截里自己滚、一直贴底~~（gate-1 红在这儿：`overflow-y-auto` 把框底下那一排弹出来的模式菜单、子菜单一起
-            裁了）——窗口矮时让出地方改在框里头做：框上面那一块（停用告示、标签、引用条）最多 30vh（~~22vh~~，CONTROL 11-15）、在自己里面滚、露不出来的那一头渐隐（`CollabThread` 的 `Composer`），
-            框和底下那一排不在滚的那一层里，菜单不被裁。
-          */}
-          {/*
-            ~~`shrink-0`~~：窗口矮时这一截不肯让，协作格就被挤到 0（CONTROL 11-15 整门槛 @0171895，diff-landing 1440×360 点不到目录那一行）。改成可缩的
-            flex 列：协作格留着最小高度（`CollabPane`），再挤就是这一截缩——一路传到框上面那一块（停用告示、标签、引用条，`min-h-0 shrink`、在自己里面滚、
-            露不出来的那一头渐隐），框和底下那一排不缩（`shrink-0`）。收着时 `hidden`（类也换成 `hidden`，不让 `flex` 盖掉那个属性）。
-          */}
-          <div
-            data-collab-dock=""
-            hidden={collapsed || composerHidden}
-            className={`${collapsed || composerHidden ? "hidden" : "flex"} min-h-0 shrink flex-col border-t border-[#e6ddd2] bg-[#f7f4ef] px-2 pb-2 pt-2`}
-          >
-            {/*
-              输入框正上方那一条（第二期 2c，单子 order-tabs 5.2「提议 + 待处理合成一条，钉在输入框上面」，`ProposalBar`）：~~协作栏最上面那一行 live 胶囊条（`head`）~~。
-              画在这一截里、框的上面，跟着框一起藏（收起、说明页）。
-            */}
-            {bar}
-            <div ref={slotRef} data-collab-slot="composer" className="flex min-h-0 flex-col" />
-          </div>
-        </>,
-        paneHost,
-      )}
-    </DockContext.Provider>
+            onExpand={expand}
+            revealsQuote={surface === "write"}
+          />
+        ))}
+      </DockContext.Provider>
+    </HostsContext.Provider>
+  );
+}
+
+/** 两组里全部协作标签的 id（左组先、各组照标签次序）。 */
+function collabTabIds(state: TabsState): string[] {
+  return [...state.left.tabs, ...state.right.tabs].filter((tab) => tab.kind === "collab").map((tab) => tab.id);
+}
+
+/** `id` 那个协作标签此刻看得见：是某一组的当前标签、那一组没最小化。 */
+function visibleCollab(state: TabsState, id: string): boolean {
+  return (["left", "right"] as const).some((side) => !state[side].minimized && state[side].active === id);
+}
+
+/**
+ * 定位到侧栏那张卡。**走 `revealProposedItem`，不另写第二份**：找卡 + 滚过去 + 闪一下
+ * 协作栏内部早就有这一套，卡上的锚点是 `data-proposed-item-id`。
+ *
+ * 下一帧再定位一次：刚展开那一下版面还在变（底栏占的高度、侧栏的滚动位置），
+ * 这一帧算出来的位置下一帧就不对了。**不用定时器估**。
+ */
+function locateIn(paneHost: HTMLElement, itemId: string) {
+  revealProposedItem(paneHost, itemId);
+  if (typeof requestAnimationFrame !== "function") return;
+  requestAnimationFrame(() => revealProposedItem(paneHost, itemId));
+}
+
+/** 一份协作格：两个常驻节点里画 `body`（`CollabBody`）和输入框那一截；会话换成这一份自己那一条（`InstanceSession`）。 */
+function InstanceHost({
+  instance,
+  body,
+  head,
+  bar,
+  collapsed,
+  onCollapse,
+  onExpand,
+  revealsQuote,
+}: {
+  instance: CollabInstance;
+  body: ReactNode;
+  head?: ReactNode;
+  bar?: ReactNode;
+  collapsed: boolean;
+  onCollapse: () => void;
+  onExpand: () => void;
+  revealsQuote: boolean;
+}) {
+  const session = useSession();
+  const hosts = useContext(HostsContext);
+  if (hosts === null) throw new Error("InstanceHost 只在 CollabDock 里画");
+  const host = hosts.hostFor(instance.tabId ?? SOLO);
+  /** 输入框那一截这一拍藏着（`useHideCollabComposer`）：同收起那一样藏、不卸，只是不出浮动按钮。 */
+  const [composerHidden, setComposerHidden] = useState(false);
+  const slotRef = useRef<HTMLDivElement>(null);
+
+  /*
+    输入框那个常驻节点挂进协作栏最底下那一截（`data-collab-slot="composer"`），只挂一次：那一截和协作格画在同一个常驻节点里，跟着它
+    一起被各页领走，自己从不换爹——`createPortal` 的容器一换 React 会把框整棵重挂，框里的字、正在跑的那一轮照丢（文件头那一节）。
+  */
+  const composerHost = host.composerHost;
+  useLayoutEffect(() => {
+    const slot = slotRef.current;
+    if (slot === null) return;
+    slot.appendChild(composerHost);
+    return () => {
+      if (composerHost.parentNode === slot) slot.removeChild(composerHost);
+    };
+  }, [composerHost]);
+
+  /*
+    **协作历史跟着 live 光标走**（作者 2026-10-11：「livemode胶囊上点击采纳，跳转到下一条的时候，下方协作历史也应该移动到下一条所在的位置」，
+    切版本同理）。哪几路要跟、哪几路不跟由会话那一层定（`session.liveFollow`），这里只照着找卡、滚过去、闪一下——**同一条
+    `revealProposedItem`**（`locateIn`），不另写滚动；卡已经在视野里它自己不写 `scrollTop`，照样闪一下，作者眼睛找得到落点。只 live 那一份跟（光标在它那一条上）。
+
+    **不展开底下的输入框**（`revealItem` 那一步 `onExpand`，主界面点 diff 那一路要的）：卡在侧栏的协作历史里，不在底栏里，
+    作者收起输入框是他自己的选择，胶囊上点一下 ✓ 不该把它弹回来。
+  */
+  const paneHost = host.paneHost;
+  const liveFollow = session.liveFollow;
+  useEffect(() => {
+    if (liveFollow === null || !instance.live) return;
+    locateIn(paneHost, liveFollow.itemId);
+  }, [liveFollow, paneHost, instance.live]);
+
+  const dock = useMemo<Dock>(
+    () => ({
+      paneHost,
+      revealItem: (itemId: string) => {
+        onExpand();
+        locateIn(paneHost, itemId);
+      },
+      hideComposer: setComposerHidden,
+    }),
+    [paneHost, onExpand],
+  );
+  return (
+    <InstanceContext.Provider value={instance}>
+      <DockContext.Provider value={dock}>
+        <InstanceSession instance={instance}>
+          {createPortal(
+            <>
+              {/*
+                协作栏最上面那一行（作者 11-14 批的左侧导航）：live 胶囊条从拆掉的顶栏挪到这里（`VariantA` 递进来的 `head`）。画在常驻节点里，
+                同协作格、同输入框：换页不重挂。高同原来副标题那一行（`h-9`），底下一条细线。只 live 那一份画。
+              */}
+              {head !== undefined && instance.live && (
+                <div data-collab-head="" className="flex h-9 shrink-0 border-b border-[#ece5db]">
+                  {head}
+                </div>
+              )}
+              <ComposerSlotProvider slot={composerHost} floating revealsQuote={revealsQuote} onCollapse={onCollapse}>
+                {body}
+              </ComposerSlotProvider>
+              {/*
+                协作栏最底下那一截：输入框的挂点（作者 11-14 · A：「挪到右栏最底下、排在对话下面，占自己那一截高度」）。排在协作格后面、
+                同一个常驻节点里，所以对话那一片（`flex-1`）让出它的高度，滚到底最后一张卡落在它上面，谁也不压谁。
+                `data-collab-dock` 照旧是「输入框那一截」的名字（浮窗按钮让开它、e2e 认它）。收着时 `hidden`（藏不是卸：输入框那个节点和
+                框里的字都还在）。~~`shrink-0`~~：可缩的 flex 列（CONTROL 11-15 整门槛 @0171895），框上面那一块先缩，框和底下那一排不缩。
+              */}
+              <div
+                data-collab-dock=""
+                hidden={collapsed || composerHidden}
+                className={`${collapsed || composerHidden ? "hidden" : "flex"} min-h-0 shrink flex-col border-t border-[#e6ddd2] bg-[#f7f4ef] px-2 pb-2 pt-2`}
+              >
+                {/*
+                  输入框正上方那一条（第二期 2c，单子 order-tabs 5.2「提议 + 待处理合成一条，钉在输入框上面」，`ProposalBar`）：~~协作栏最上面那一行 live 胶囊条（`head`）~~。
+                  画在这一截里、框的上面，跟着框一起藏。**只 live 那一份画**（单子 order-dual-run 第 2 条：输入框上面那一条的数跟着 live 那一条），别的几份没有这一条。
+                */}
+                {instance.live && bar}
+                <div ref={slotRef} data-collab-slot="composer" className="flex min-h-0 flex-col" />
+              </div>
+            </>,
+            paneHost,
+          )}
+        </InstanceSession>
+      </DockContext.Provider>
+    </InstanceContext.Provider>
   );
 }
 
 /**
- * 侧栏里放对话的空位置（三个页面的 `UnifiedSidebar` 的 `pane`）。挂上时领走常驻的协作格节点，卸下时交还。
+ * 侧栏里放对话的空位置。挂上时领走那一份协作格的常驻节点，卸下时交还。`tabId`：领哪个协作标签那一份（标签页里那个协作标签那一页，`CollabTabPage`）；
+ * 不给（没挂标签页那一层的几页）领 live 那一份。
  *
  * 用 `useLayoutEffect`：换页那一次提交里，旧那一页的清理（交还）一定跑在新那一页领走之前，而且都在浏览器画之前——
  * 作者看不见协作格空着的那一帧。
  */
-export function CollabPaneSlot() {
-  const { paneHost, scroll, notePaneSlot } = useDock();
+export function CollabPaneSlot({ tabId }: { tabId?: string } = {}) {
+  const hosts = useContext(HostsContext);
+  if (hosts === null) throw new Error("协作格的位置只能摆在 CollabDock 里面（VariantA 那一层包着三个页面）");
+  const key = tabId ?? hosts.liveKey;
   const ref = useRef<HTMLDivElement>(null);
+  const { hostFor, noteSlot } = hosts;
   useLayoutEffect(() => {
     const slot = ref.current;
-    if (slot === null) return;
+    if (slot === null || key === null) return;
+    const host = hostFor(key);
+    const paneHost = host.paneHost;
     slot.appendChild(paneHost);
-    restoreScroll(paneHost, scroll.current);
-    notePaneSlot(1);
+    restoreScroll(paneHost, host.scroll);
+    noteSlot(key, 1);
     return () => {
-      scroll.current = scrollOffsets(paneHost);
+      host.scroll = scrollOffsets(paneHost);
       if (paneHost.parentNode === slot) slot.removeChild(paneHost);
-      notePaneSlot(-1);
+      noteSlot(key, -1);
     };
-  }, [paneHost, scroll, notePaneSlot]);
+  }, [key, hostFor, noteSlot]);
   /*
     ~~live mode 那个全局开关的第二个入口（L9）。~~ **2026-09-18 作者撤掉了**（原话：
     「这个移动到设置里吧，现在在这里太丑了」）。开关只剩设置页那一处
@@ -485,5 +644,110 @@ function CollabFab({
     >
       <Glyph name="aiWrite" />
     </button>
+  );
+}
+
+/** 不是 live 的那几份协作格不往会话上 live 那一层报的那几样（换成什么都不做）：提议到了 / 读到了 / 有了结论、一轮完了、卡片次序、轮号、落定中、批阅入口登记、忘掉几条、页边卡拟好的那一句。 */
+const QUIET: Partial<Session> = {
+  noteProposalArrived: () => {},
+  noteProposalLocated: () => {},
+  noteProposalSettled: () => {},
+  noteRoundEnd: () => {},
+  noteCardOrder: () => {},
+  noteRoundOrdinals: () => {},
+  noteLiveSettling: () => {},
+  registerLiveDeck: () => () => {},
+  forgetProposals: () => {},
+  pendingAsk: null,
+  clearPendingAsk: () => {},
+};
+
+/** 新对话那个标签那一枚还没建的对话 id 记在那个标签的页记忆里这一格（标签在它就在：这一份卸了又挂、挂了又卸都是同一枚）。 */
+const DRAFT_KEY = "collab:draft";
+
+/**
+ * 一份协作格里的会话（不同对话同时回答，单子 order-dual-run）：**正在说哪一条是这一份自己的**——钉子（`threadPin`）、还没建的那一枚（`draftThread`）和改它们的
+ * 那几下都换成这一份自己的（`CollabTab` 里那一套照旧读写 `session.threadPin` / `pinThread`……，不用改）。~~会话上那一份就是协作格那一份~~：几份同时挂着，各说各的。
+ *
+ * - **live 的那一份**把自己那一条写回会话（页边提议卡、`LiveDeckHost`、接续规则、正文上方那一句读的都是会话上那一份）：会话按钉子换对话、收掉上一条的预览
+ *   （`session.tsx` 换对话那一段）；刚变成 live 时记一笔 `noteCollabActivity`，这一条的提议卡重读、把卡重新报给会话（不是 live 时没报）。
+ * - **不是 live 的那几份**往会话上 live 那一层报的那几样换成什么都不做（`QUIET`）：照样显示、能说、能回答，提议照样进库、画在卡上。
+ *
+ * 没挂标签页那一层（`tabId` 为 `null`）原样往下递，同从前。
+ */
+function InstanceSession({ instance, children }: { instance: CollabInstance; children: ReactNode }) {
+  if (instance.tabId === null) return <>{children}</>;
+  return (
+    <TabInstanceSession tabId={instance.tabId} live={instance.live}>
+      {children}
+    </TabInstanceSession>
+  );
+}
+
+function TabInstanceSession({ tabId, live, children }: { tabId: string; live: boolean; children: ReactNode }) {
+  const session = useSession();
+  const tabs = useOptionalTabs();
+  const memory = tabs === null ? null : tabs.memoryOf(tabId);
+  const [pin, setPin] = useState<ThreadPin | null>(null);
+  const [draft, setDraft] = useState<ThreadPin | null>(() => (memory?.values.get(DRAFT_KEY) as ThreadPin | undefined) ?? null);
+  const remember = useCallback(
+    (next: ThreadPin) => {
+      memory?.values.set(DRAFT_KEY, next);
+    },
+    [memory],
+  );
+  const pinThread = useCallback((next: ThreadPin | null) => setPin(next), []);
+  const pinThreadIfUnpinned = useCallback((next: ThreadPin) => setPin((held) => held ?? next), []);
+  const setDraftThread = useCallback(
+    (next: ThreadPin) => {
+      remember(next);
+      setDraft(next);
+    },
+    [remember],
+  );
+  const setDraftThreadIfAbsent = useCallback(
+    (next: ThreadPin) =>
+      setDraft((held) => {
+        if (held !== null) return held;
+        remember(next);
+        return next;
+      }),
+    [remember],
+  );
+
+  // live 那一份：自己那一条写回会话（换了才写）。在画出来之前写：会话换对话、收掉上一条的预览那一段也是 layout effect（`session.tsx`）。
+  const realPin = session.threadPin?.threadId ?? null;
+  const realDraft = session.draftThread?.threadId ?? null;
+  const sessionPin = session.pinThread;
+  const sessionDraft = session.setDraftThread;
+  useLayoutEffect(() => {
+    if (!live) return;
+    if (draft !== null && realDraft !== draft.threadId) sessionDraft(draft);
+    if (realPin !== (pin?.threadId ?? null)) sessionPin(pin);
+  }, [live, pin, draft, realPin, realDraft, sessionPin, sessionDraft]);
+  // 刚变成 live：这一条的提议卡重读一遍、把卡重新报给会话（不是 live 时报的那几样是空的）。
+  const noteCollabActivity = session.noteCollabActivity;
+  const wasLive = useRef(live);
+  useEffect(() => {
+    if (live && !wasLive.current) noteCollabActivity();
+    wasLive.current = live;
+  }, [live, noteCollabActivity]);
+
+  const patch = useMemo<Partial<Session>>(
+    () => ({
+      threadPin: pin,
+      draftThread: draft,
+      pinThread,
+      pinThreadIfUnpinned,
+      setDraftThread,
+      setDraftThreadIfAbsent,
+      ...(live ? {} : QUIET),
+    }),
+    [pin, draft, pinThread, pinThreadIfUnpinned, setDraftThread, setDraftThreadIfAbsent, live],
+  );
+  return (
+    <SessionNavOverride nav={null} patch={patch}>
+      {children}
+    </SessionNavOverride>
   );
 }

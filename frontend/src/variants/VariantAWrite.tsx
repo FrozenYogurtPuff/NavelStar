@@ -215,10 +215,9 @@ import {
   type LivePreviewSide,
 } from "./liveShadowUi";
 import { useShownDiffView } from "./DiffViewPicker";
-import { CollabPaneSlot, useHideCollabComposer, useRevealItem } from "./CollabDock";
-import { CollabWaitingPage } from "../agent/CollabTabNotes";
+import { CollabPaneSlot, useCollabInstance, useNoteCollabRunning, useRevealItem } from "./CollabDock";
 import { useOptionalTabs } from "../tabs/TabsProvider";
-import { collabTarget } from "../tabs/tabModel";
+import { collabTarget, findTab } from "../tabs/tabModel";
 import { tabFullTitle } from "../tabs/tabPlaces";
 import { collabFocus, focusChapterId, focusLabel, liveNowTimeId } from "../agent/focus";
 import { newThreadId } from "../agent/activeThread";
@@ -2687,8 +2686,8 @@ function composerPlaceholder(surface: Surface, focus: ContextFocusChip | null): 
   return undefined;
 }
 
-/** 说明页那一拍协作那一格按目录那一种藏起正在说的那一条（`CollabPane` 只认这两种）。 */
-const INDEX_VIEW: PaneView = { kind: "index" };
+/** 照标签记录开书以后问过一次目录的那几层标签页（按那一层的 `collab` 认，换一本书是新的一层）。 */
+const RECORD_CHECKED = new WeakSet<object>();
 
 function CollabTab({
   selection,
@@ -2710,11 +2709,22 @@ function CollabTab({
     一条对话 / 还没建的新对话——这一格就画什么（下面「标签 → 这一格」那个 effect）；这一格里点的「‹ 历史」、目录里一行、「＋ 新对话」、发出第一句……都改标签
     （`collabTabs`），不自己换视图。没挂标签页那一层（单挂协作格的测试）照旧自己换。
   */
+  /*
+    **每个协作标签一份**（不同对话同时回答，作者 11-16，单子 order-dual-run；`CollabDock` 文件头）：这一份挂在哪个协作标签上（`useCollabInstance`），那几下改的就是
+    它自己那个标签（`collabFor`）——~~协作那一格只挂在 `liveCollab` 上~~。`live`：这一份是不是 live 的那一份（只有它碰会话上「开着哪条」那一份记录，见下面）。
+  */
+  const instance = useCollabInstance();
   const tabsApi = useOptionalTabs();
-  const collabTabs = tabsApi?.collab ?? null;
-  const liveTab = tabsApi?.liveCollab?.tab ?? null;
-  const liveTarget = liveTab === null ? null : collabTarget(liveTab);
-  const liveKey = liveTab === null ? null : `${liveTab.id}|${liveTab.target ?? ""}`;
+  const collabAll = tabsApi?.collab ?? null;
+  const collabFor = tabsApi?.collabFor ?? null;
+  const collabTabs = useMemo(
+    () => (instance.tabId === null || collabFor === null ? collabAll : collabFor(instance.tabId)),
+    [instance.tabId, collabFor, collabAll],
+  );
+  const ownTab =
+    tabsApi === null ? null : instance.tabId === null ? (tabsApi.liveCollab?.tab ?? null) : (findTab(tabsApi.state, instance.tabId)?.tab ?? null);
+  const ownTarget = ownTab === null ? null : collabTarget(ownTab);
+  const ownKey = ownTab === null ? null : `${ownTab.id}|${ownTab.target ?? ""}`;
   /*
     全自动替身问下一步之前要作者自己定的那几条（H1 跟进单 order-fe-standin-needs-author，`autoNeedsAuthorMarks`）：照问的那一刻的会话算（隔着几拍才问，
     读 ref 里最新那一份）。会清掉值那一种问后端的数单独记一份（卡上那一份在 `ChangeListTab` 里、卡没画出来时不在）。
@@ -2931,15 +2941,20 @@ function CollabTab({
    * 照标签记录开的书：记着的那几条对话还在不在，问过了没有（下面那个 effect 读一次目录）。没问完之前「标签 → 这一格」不钉记着的那一条——钉上一条已经删掉的，
    * 读回来是 404、画成一条还没说过话的新对话。没有记录（照后端那一份开的）不用问：后端那一份自己会把没了的那一条说成「目录」。
    */
-  const [recordChecked, setRecordChecked] = useState(() => tabsApi?.fromRecord !== true);
+  /*
+    只在开书那一下挂上的那几份问（`RECORD_CHECKED` 记着这一层问过了）：每个协作标签一份之后，点到一个没挂着的协作标签就挂一份，每挂一次就问一次、问完才钉，切一下标签就慢一拍
+    ——之后挂上的照记录直接钉（那几分钟里在别处删掉的少见；删掉的那一条读回来是空的新对话，同第二期之前）。
+  */
+  const [recordCheck] = useState(() => tabsApi?.fromRecord === true && collabAll !== null && !RECORD_CHECKED.has(collabAll));
+  const [recordChecked, setRecordChecked] = useState(() => !recordCheck);
   /**
    * 读回来的那一份交给了协作标签（`enterThread` / `toDraft`），等它落到这一格上（「标签 → 这一格」那个 effect 下一拍才钉上、换视图）：中间那一拍「此刻开着哪条」还是
    * 初值「目录」，不许写回去（把记着的那一条盖成「目录」，再写一遍那一条——CONTROL 那份 continuation-flow「开页那一下没有把记着的那一条写回成别的」守着）。
    * 对上了就清掉、记成写过。
    */
   const awaitingTab = useRef<OpenThread | null>(null);
-  const liveTabRef = useRef(liveTab);
-  liveTabRef.current = liveTab;
+  const ownTabRef = useRef(ownTab);
+  ownTabRef.current = ownTab;
   /** 上一次写出去的是哪一处：同一处不重写（读回来那一份落下去以后算写过了）。 */
   const writtenOpen = useRef<OpenThread | null>(null);
   useEffect(() => {
@@ -2949,6 +2964,7 @@ function CollabTab({
     */
     if (tabsApi?.fromRecord === true) {
       setRestoredOpen(true);
+      if (!recordCheck) return;
       /*
         标签记录里记着的对话可能已经没了（另一个浏览器标签页、别的设备上删的）：读一次目录，没了的那几个协作标签回主页（`collab.gone`，同删掉正开着的那一条）——
         ~~照记录直接钉上~~：e2e thread-stay「记着的那一条被删了 → 刷新落在目录」（第二期全量 @980cf00）刷新以后停在一条空的新对话上。读不了（老后端、连不上）
@@ -2957,21 +2973,23 @@ function CollabTab({
       let alive = true;
       void loadThreadList().then((result) => {
         if (!alive) return;
-        const tabs = tabsApiRef.current;
-        if (result.kind === "ok" && tabs !== null && tabs !== undefined) {
-          const known = new Set(result.threads.map((one) => one.threadId));
-          for (const side of ["left", "right"] as const) {
-            for (const tab of tabs.state[side].tabs) {
-              const at = tab.kind === "collab" ? collabTarget(tab) : null;
-              if (at !== null && at.kind === "thread" && !known.has(at.threadId)) tabs.collab.gone(at.threadId);
-            }
-          }
+        // 只看这一份自己那个标签（每个协作标签一份，各问各的）。
+        const own = ownTabRef.current;
+        const at = own === null ? null : collabTarget(own);
+        if (result.kind === "ok" && at !== null && at.kind === "thread" && !result.threads.some((one) => one.threadId === at.threadId)) {
+          collabTabsRef.current?.gone(at.threadId);
         }
+        if (collabAll !== null) RECORD_CHECKED.add(collabAll);
         setRecordChecked(true);
       });
       return () => {
         alive = false;
       };
+    }
+    // 问后端「上次开着哪条」只问一次、只交给 live 那一份（每个协作标签一份时几份同时挂上，不能各自把那一条摆到自己标签上）。
+    if (!instance.live) {
+      setRestoredOpen(true);
+      return;
     }
     const abort = new AbortController();
     const initial = openNowRef.current;
@@ -2980,7 +2998,7 @@ function CollabTab({
       if (sameOpenThread(openNowRef.current, initial)) {
         const tabs = collabTabsRef.current;
         if (saved.kind === "thread" && saved.threadId !== null) {
-          if (tabs !== null && liveTabRef.current !== null) {
+          if (tabs !== null && ownTabRef.current !== null) {
             awaitingTab.current = saved;
             tabs.enterThread(saved.threadId);
           } else {
@@ -2990,7 +3008,7 @@ function CollabTab({
             land("bottom", saved.threadId);
           }
         } else if (saved.kind === "new") {
-          if (tabs !== null && liveTabRef.current !== null) {
+          if (tabs !== null && ownTabRef.current !== null) {
             awaitingTab.current = saved;
             tabs.toDraft();
           } else setView({ kind: "live" });
@@ -3008,7 +3026,8 @@ function CollabTab({
    * 删了正开着的那一条回目录，都走这里。写不上不说（`putOpenThread` 头上写了为什么）。
    */
   useEffect(() => {
-    if (!restoredOpen) return;
+    // 只 live 那一份写（每个协作标签一份时，几份各写各的就是谁后画谁算；记的是看得见 / 聚焦的那一条，单子 order-dual-run）。
+    if (!restoredOpen || !instance.live) return;
     const waiting = awaitingTab.current;
     if (waiting !== null) {
       if (!sameOpenThread(waiting, openNow)) return;
@@ -3022,7 +3041,7 @@ function CollabTab({
     void putOpenThread(openNow);
     // `openNow` 每次渲染是一份新对象：比的是它那两格。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [restoredOpen, openNow.kind, openNow.threadId]);
+  }, [restoredOpen, instance.live, openNow.kind, openNow.threadId]);
   /** 目录上一次滚到哪儿（D60：再进目录回到这里）。本页内记住，同排法与筛选。 */
   const [directoryMemory, setDirectoryMemory] = useState<DirectoryMemory | null>(null);
   /**
@@ -3062,7 +3081,7 @@ function CollabTab({
     if (pendingAsk === null) return;
     // 标签页里：话是对着哪一条拟的，协作标签就切到那一条（开着就切过去，没开就在挂着协作的那一组新开；协作这会儿看不见就不动标签）。
     const tabs = collabTabsRef.current;
-    const at = liveTabRef.current === null ? null : collabTarget(liveTabRef.current);
+    const at = ownTabRef.current === null ? null : collabTarget(ownTabRef.current);
     if (tabs !== null && at !== null && !(at.kind === "thread" && at.threadId === pendingAsk.threadId)) tabs.focusThread(pendingAsk.threadId);
     setView({ kind: "live" });
     land("land");
@@ -3248,8 +3267,8 @@ function CollabTab({
     session.pinThread({ threadId: id });
     session.askAgainAt({ threadId: id, text, derivedFromItemId: null, direction: null, quote: null });
     // 另起的这一条开在新标签里（单子 5.1「在主页上发一句：开一个新对话，开在新标签里」）；手上是还没建的新对话那个标签，就是它自己变成这一条。
-    if (collabTabs !== null && liveTarget !== null) {
-      if (liveTarget.kind === "draft") collabTabs.draftBecame(id);
+    if (collabTabs !== null && ownTarget !== null) {
+      if (ownTarget.kind === "draft") collabTabs.draftBecame(id);
       else collabTabs.openThread(id);
     }
     setView({ kind: "live" });
@@ -3283,9 +3302,13 @@ function CollabTab({
     新对话发出第一句就钉上（`pinThreadIfUnpinned`），发的那一下框已经清了，换到它自己那一格时那一格是空的。
   */
   const draftSlot = pinnedThreadId ?? NEW_CHAT_SLOT;
+  /*
+    ~~正在回答时按不下去~~（标签页里）：「＋ 新对话」开在一个新标签里（`collabTabs.openNew`），这一份正在回答的那一条不动（不同对话同时回答，单子 order-dual-run）。
+    没挂标签页那一层（单挂协作格的测试）「＋ 新对话」换的是这一格自己那一条，照旧挡。
+  */
   const newThreadBlocked =
     threadId === null ||
-    conversation.running ||
+    (collabTabs === null && conversation.running) ||
     (view.kind === "live" && conversation.roundCount === 0);
 
   /**
@@ -3294,34 +3317,42 @@ function CollabTab({
    * 结束。~~点哪一行就钉哪一条~~。列表照样能翻、能看。
    */
   const autoRunning = useAutoRunning();
-  const enterBlocked = autoRunning ? AUTO_RUNNING_TITLE : conversation.running ? roundRunningTitle("打开别的对话") : null;
+  /** 这一份手上那一条正在回答 / 全自动在跑：换这一份的那一条就把它停了。 */
+  const busy = conversation.running || autoRunning;
+  /*
+    标签页里不挡（不同对话同时回答，作者 11-16，单子 order-dual-run）：这一份正在回答时点目录里别的一行，那一条开在一个新标签里（`onEnter`），这一份正在回答的那一条不动、
+    照常答完。~~点不进，悬停说为什么~~。没挂标签页那一层照旧挡（那时只有这一格，换了就停了）。
+  */
+  const enterBlocked = collabTabs !== null ? null : autoRunning ? AUTO_RUNNING_TITLE : conversation.running ? roundRunningTitle("打开别的对话") : null;
+  // 看不见了也得挂着（`CollabDock`）：正在回答 / 全自动在跑的这一份卸了，那一轮就停了。
+  useNoteCollabRunning(busy);
 
   /*
     **标签 → 这一格**（第二期，单子 5.1）：协作那一格挂上的那个标签指着什么，这一格就换成什么——主页 → 目录；一条对话 → 钉上那一条（停在最底下，同目录里点一行）；
     还没建的新对话 → 解钉、铸一枚新的（同原来「＋ 新对话」）。只在挂上的标签（或它指的东西）换了的那一下摆一次（`appliedTab`），之后这一格里自己换视图不被拽回来。
-    **正在回答 / 全自动在跑时不换**（换一条就是换 `CollabThread` 的 `key`，那一轮会被停掉；同目录里别的行点不进，`enterBlocked`）：这一页先是说明页（`waitingFor`），
-    回答完 `blocked` 翻回来、这里再跑一遍接上。
+    **这一份正在回答 / 全自动在跑时不换**（换一条就是换 `CollabThread` 的 `key`，那一轮会被停掉）：等这一轮答完（`blocked` 翻回来）这里再跑一遍接上。~~这一页先是说明页
+    （`waitingFor`）~~——每个协作标签一份之后，正在回答的那一份自己那个标签很少会换（目录里点别的一行开在新标签里，`onEnter`），换了也只是晚一会儿接上。
   */
-  const blocked = enterBlocked !== null;
+  const blocked = busy;
   const appliedTab = useRef<string | null>(null);
   useEffect(() => {
-    if (liveKey === null || liveTarget === null || appliedTab.current === liveKey) return;
-    if (liveTarget.kind === "home") {
-      appliedTab.current = liveKey;
+    if (ownKey === null || ownTarget === null || appliedTab.current === ownKey) return;
+    if (ownTarget.kind === "home") {
+      appliedTab.current = ownKey;
       setView((was) => (was.kind === "index" ? was : { kind: "index" }));
       return;
     }
-    if (liveTarget.kind === "thread") {
+    if (ownTarget.kind === "thread") {
       // 照标签记录开的书，记着的那几条还没问过在不在（`recordChecked`）：先不钉，问完了这里再跑一遍（没了的那个标签已经回了主页）。
       if (!recordChecked) return;
-      const id = liveTarget.threadId;
+      const id = ownTarget.threadId;
       if (id === pinnedThreadId) {
-        appliedTab.current = liveKey;
+        appliedTab.current = ownKey;
         setView((was) => (was.kind === "live" ? was : { kind: "live" }));
         return;
       }
       if (blocked) return;
-      appliedTab.current = liveKey;
+      appliedTab.current = ownKey;
       session.pinThread({ threadId: id });
       setView({ kind: "live" });
       land("bottom", id);
@@ -3332,23 +3363,16 @@ function CollabTab({
       session.pinThread(null);
       session.setDraftThread({ threadId: newThreadId(focusRef.current) });
     }
-    appliedTab.current = liveKey;
+    appliedTab.current = ownKey;
     setView({ kind: "live" });
     land("top");
     // 只看挂上的是哪个标签、指着什么，和挡没挡着；钉子、落点那几样身份是稳的或者就是这一下要改的。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveKey, blocked, recordChecked]);
-  /**
-   * 说明页（CONTROL 11-16，`agent/CollabTabNotes.tsx`）：挂上的标签要换一条，而这会儿另一条正在回答。输入框那一截跟着藏（发出去进的是正在回答那一条，不是标签上这一条）。
-   */
-  const waitingFor =
-    liveTab !== null &&
-    liveTarget !== null &&
-    blocked &&
-    ((liveTarget.kind === "thread" && liveTarget.threadId !== pinnedThreadId) || (liveTarget.kind === "draft" && pinnedThreadId !== null))
-      ? liveTab
-      : null;
-  useHideCollabComposer(waitingFor !== null);
+  }, [ownKey, blocked, recordChecked]);
+  /*
+    ~~说明页（CONTROL 11-16，`agent/CollabTabNotes.tsx`）：挂上的标签要换一条，而这会儿另一条正在回答，这一页先说一句、输入框藏起来~~——作者 11-16 推翻（单子 order-dual-run：
+    「同一时间只有一条对话在回答：不可以」）。每个协作标签一份，各说各的；同一份里正在回答时它自己那个标签换了一条（很少：别处删掉了它……），等这一轮答完再换（`blocked`）。
+  */
   /** 对话标签上写第一轮问的那句（单子第 1 节「协作写那个对话第一轮问的（截短）」）：这一条自己报上来的那一份才记。 */
   const reportedThread = conversation.threadId;
   const reportedFirst = conversation.firstQuestion;
@@ -3513,12 +3537,12 @@ function CollabTab({
     */}
     <span hidden data-open-thread={restoredOpen ? openNow.kind : "pending"} />
     <CollabPane
-      view={waitingFor !== null ? INDEX_VIEW : view}
+      view={view}
       // 抬头那一行小字：钉在哪。书里还没有章时是「整本书」（`focusLabel`）。
       chapterLabel={focusLabel(focus, lookupChapterName)}
       title={conversation.firstQuestion}
       // 标签页里：这个标签变回主页（单子 5.1「对话页左上角「‹ 列表」：这个标签回到主页列表」），那一格跟着换成目录（「标签 → 这一格」）。
-      onHistory={() => (collabTabs !== null && liveTab !== null ? collabTabs.backHome() : setView({ kind: "index" }))}
+      onHistory={() => (collabTabs !== null && ownTab !== null ? collabTabs.backHome() : setView({ kind: "index" }))}
       newThread={newThread}
       // 抬头那颗「压缩」（单 33 第二步）：手上这一条说过话才压得了（还没建的新对话、一轮都没有的灰着）；回答中灰着。
       compress={{ threadId: conversation.roundCount > 0 ? conversation.threadId : null, answering: conversation.running }}
@@ -3530,12 +3554,7 @@ function CollabTab({
         「上下文」卡那两个容器」）：提议列表搬进输入框上面那一条弹出来那一栏（2c，`ProposalBar`），上下文摊开卡换成弹窗（2d，下面 `NextRoundCard`）。
       */
       history={
-        waitingFor !== null ? (
-          <CollabWaitingPage
-            title={tabFullTitle(session.planWork, waitingFor)}
-            onSwitch={collabTabs === null || threadId === null ? null : () => collabTabs.focusThread(threadId)}
-          />
-        ) : view.kind === "live" ? null : (
+        view.kind === "live" ? null : (
         <CollabHistory
           /*
             **换一次页重挂一次**（LB）。目录那一片只在挂上时读一遍目录和全书提议（`CollabHistory` 头上「每次摊开历史都重读一遍」），
@@ -3559,9 +3578,13 @@ function CollabTab({
           onEnter={(entered) => {
             // 点不进的时候行是灰的；这里再挡一道，同「＋ 新对话」的 `onNew`（按钮没挡住的那一下照样不切）。
             if (enterBlocked !== null) return;
-            // 标签页里：这个主页标签变成那一条；那一条在别的标签开着就挪过来、切过去，这个主页不动（单子 5.1）。钉上、落到底由「标签 → 这一格」做。
-            if (collabTabs !== null && liveTab !== null) {
-              collabTabs.enterThread(entered);
+            /*
+              标签页里：这个主页标签变成那一条；那一条在别的标签开着就挪过来、切过去，这个主页不动（单子 5.1）。钉上、落到底由「标签 → 这一格」做。
+              这一份手上那一条正在回答：开在一个新标签里（不同对话同时回答，单子 order-dual-run），换这一份就把它停了。
+            */
+            if (collabTabs !== null && ownTab !== null) {
+              if (busy) collabTabs.openThread(entered);
+              else collabTabs.enterThread(entered);
               return;
             }
             /*
@@ -3585,7 +3608,7 @@ function CollabTab({
           onManage={() => setManage({ threadId: null })}
           onBackToLive={() => {
             // 标签页里：这个主页标签回到正在说的那一条（开着就切过去）；手上是还没建的新对话，这个标签变成新对话。
-            if (collabTabs !== null && liveTab !== null) {
+            if (collabTabs !== null && ownTab !== null) {
               if (pinnedThreadId !== null) collabTabs.enterThread(pinnedThreadId);
               else collabTabs.toDraft();
               session.noteCollabActivity();
@@ -3658,9 +3681,9 @@ function CollabTab({
             标签页里，这一句把一条还没建的新对话建起来了（第二期，单子 5.1）：在新对话那个标签里发的 → 这个标签改指那一条；在主页上发的 → 那一条开在新标签里、
             切过去，主页不动（「在主页上发一句：开一个新对话，开在新标签里」）。
           */
-          if (collabTabs !== null && liveTarget !== null && threadId !== null && pinnedThreadId === null) {
-            if (liveTarget.kind === "draft") collabTabs.draftBecame(threadId);
-            else if (liveTarget.kind === "home") collabTabs.openThread(threadId);
+          if (collabTabs !== null && ownTarget !== null && threadId !== null && pinnedThreadId === null) {
+            if (ownTarget.kind === "draft") collabTabs.draftBecame(threadId);
+            else if (ownTarget.kind === "home") collabTabs.openThread(threadId);
           }
           // B8-3（D69）：~~收起历史、摊开「协作」~~ 在目录里发了一句，回到正在说的那一条，停在新的那一轮。
           if (view.kind !== "live") {
@@ -3710,7 +3733,7 @@ function CollabTab({
           （单子第 7 节：作者这一轮同意的；~~EXP-BATCH22 A「＋ 在这里发，会开一条新对话」那一行~~ 照旧不回来）。各页那一句（故事计划、设定卡）后面接同一句。
         */
         placeholder={
-          view.kind === "index" && waitingFor === null
+          view.kind === "index"
             ? `${(composerPlaceholder(session.surface, focusChip) ?? (focus.kind === "work" ? "对这本书说点什么" : "对这一章说点什么")).replace(/…$/, "")}，发出去会开一个新对话…`
             : composerPlaceholder(session.surface, focusChip)
         }
@@ -3892,9 +3915,9 @@ function CollabTab({
         onOpenInSidebar={(opened) => {
           // 同目录里点一行（`onEnter`）：钉上那一条、回到正在说的那一条、停在最底下。已归档的接着说一句，后端自己取消归档。
           if (enterBlocked !== null) return;
-          // 标签页里：停在主页上就是这个主页变成那一条；在一条对话里就开在新标签里（这一条的标签留着）。
-          if (collabTabs !== null && liveTarget !== null) {
-            if (liveTarget.kind === "home") collabTabs.enterThread(opened);
+          // 标签页里：停在主页上就是这个主页变成那一条；在一条对话里（或这一份手上那一条正在回答）就开在新标签里（这一条的标签留着、照常答完）。
+          if (collabTabs !== null && ownTarget !== null) {
+            if (ownTarget.kind === "home" && !busy) collabTabs.enterThread(opened);
             else collabTabs.focusThread(opened);
             return;
           }

@@ -1,8 +1,5 @@
 import { clearItemHistoryRequest, requestBookHistory } from "../history/itemHistoryRequest";
 import { TabsProvider, useTabs } from "../tabs/TabsProvider";
-import { useTabSide } from "../tabs/inTabs";
-import { tabFullTitle } from "../tabs/tabPlaces";
-import { CollabElsewherePage } from "../agent/CollabTabNotes";
 import { TabsShell } from "../tabs/TabsWorkbench";
 import type { Tab } from "../tabs/tabModel";
 import { PageMemoryProvider, usePageMemoryPeek, usePageMemoryWrite, useRemembered, useRestorePageScroll } from "../pageMemory";
@@ -2235,20 +2232,18 @@ function Workbench() {
 function CollabTabPage({ tab }: { tab: Tab }) {
   const session = useSession();
   const tabs = useTabs();
-  const side = useTabSide();
   /*
-    第二期（单子 5.1，`design-2.md`）：协作那一格同一时间只挂在一个协作标签上（`liveCollab`）。两组当前都是协作时，另一组这一页说一句 +「在这边看」——点了这一组
-    变成刚操作的，那一格挪过来（`agent/CollabTabNotes.tsx`）。~~两组都领 `CollabPaneSlot`~~：常驻那一个节点只能在一处。
+    **每个协作标签一份协作格**（不同对话同时回答，作者 11-16，单子 order-dual-run；`CollabDock`）：这一页领它自己那一份（`CollabPaneSlot tabId`）。两组当前都是协作时两边各领各的，
+    都是完整的对话页。~~协作那一格同一时间只挂在一个协作标签上（`liveCollab`），另一组这一页说一句 +「在这边看」~~（`CollabElsewherePage`，第二期 2a，作者推翻）。
+    正文上方那一句（预览横幅）只 live 那一份画：预览的是它那一条。
   */
-  if (tabs.liveCollab?.tab.id !== tab.id) {
-    return <CollabElsewherePage title={tabFullTitle(session.planWork, tab)} onHere={() => side !== null && tabs.focus(side)} />;
-  }
+  const live = tabs.liveCollab?.tab.id === tab.id;
   return (
     <UnifiedSidebar
       variant="tab"
-      header={session.surface === "write" ? <ChangePreviewBanner /> : undefined}
+      header={live && session.surface === "write" ? <ChangePreviewBanner /> : undefined}
       sections={[]}
-      pane={<CollabPaneSlot />}
+      pane={<CollabPaneSlot tabId={tab.id} />}
     />
   );
 }

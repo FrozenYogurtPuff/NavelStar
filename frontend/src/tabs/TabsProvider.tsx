@@ -93,8 +93,14 @@ export type TabsApi = {
   liveCollab: { side: GroupSide; tab: Tab } | null;
   /** 这一回的标签是从这台电脑上的记录读回来的（`false` = 没记过，照新书摆的）。协作那一格据此决定开页时要不要问后端上次开着哪条。 */
   fromRecord: boolean;
-  /** 协作那几下（第二期）。除了 `openHome` / `openNew`，都作用在 `liveCollab` 那个标签上——协作那一格只挂在它上面，那几下也只从它里面按得到。 */
+  /** 协作那几下（第二期）。除了 `openHome` / `openNew`，都作用在 `liveCollab` 那个标签上（外面那几处——图标栏、页边卡——按的是看得见 / 聚焦的那一条）。 */
   collab: CollabApi;
+  /**
+   * 同 `collab`，作用在 `tabId` 那个协作标签上（不同对话同时回答，作者 11-16，单子 order-dual-run）：每个协作标签一份协作格（`CollabDock`），那一份里点的
+   * 「‹ 列表」、目录里一行、「＋ 新对话」、发出第一句……改的是它自己那个标签，不管它是不是 live 的那一个。~~协作那一格只挂在 `liveCollab` 上~~。
+   * 新开的标签开在它那一组。那个标签没了（刚关掉）就什么都不做。
+   */
+  collabFor: (tabId: string) => CollabApi;
 };
 
 export type CollabApi = {
@@ -116,7 +122,7 @@ export type CollabApi = {
   label: (threadId: string, label: string) => void;
   /** 一条对话删掉了：指着它的标签变回主页。 */
   gone: (threadId: string) => void;
-  /** 切到一条对话的标签（「切到正在回答的那一条」）：开着就切过去（另一组的挪过来），没开就在挂着协作的那一组新开一个。 */
+  /** 切到一条对话的标签（页边卡拟好的那一句、协作对话管理里「在侧栏打开」；~~说明页「切到正在回答的那一条」~~ 那一页 11-16 删了）：开着就切过去（另一组的挪过来），没开就在挂着协作的那一组新开一个。 */
   focusThread: (threadId: string, label?: string) => void;
 };
 
@@ -495,6 +501,41 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     };
   }, [commit]);
 
+  /** 每个协作标签那一份（`collabFor`），同一个标签拿到的是同一份（它在 effect 依赖里）。 */
+  const collabForCache = useRef(new Map<string, CollabApi>());
+  const collabFor = useCallback(
+    (tabId: string): CollabApi => {
+      const held = collabForCache.current.get(tabId);
+      if (held !== undefined) return held;
+      const own = () => findTab(stateRef.current, tabId);
+      const side = () => own()?.side ?? stateRef.current.focus;
+      const on = (change: (state: TabsState, id: string) => TabsState) => {
+        if (own() !== null) commit(change(stateRef.current, tabId));
+      };
+      const made: CollabApi = {
+        openHome: collabApi.openHome,
+        openNew: (what, at) => commit(openPlace(stateRef.current, nextCollabPlace(stateRef.current, what), at ?? side())),
+        enterThread: (threadId, label) => on((state, id) => enterThread(state, id, threadId, label)),
+        backHome: () => on(collabBackHome),
+        toDraft: () => on(collabToDraft),
+        openThread: (threadId, label) => {
+          const opened = openPlace(stateRef.current, threadPlace(threadId), side());
+          commit(label === undefined ? opened : labelThread(opened, threadId, label));
+        },
+        draftBecame: (threadId, label) => on((state, id) => draftBecameThread(state, id, threadId, label)),
+        label: collabApi.label,
+        gone: collabApi.gone,
+        focusThread: (threadId, label) => {
+          const opened = openPlace(stateRef.current, threadPlace(threadId), side());
+          commit(label === undefined ? opened : labelThread(opened, threadId, label));
+        },
+      };
+      collabForCache.current.set(tabId, made);
+      return made;
+    },
+    [collabApi, commit],
+  );
+
   const api = useMemo<TabsApi>(
     () => ({
       state,
@@ -531,8 +572,9 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       liveCollab: liveCollabOf(state),
       fromRecord: initial.fromRecord,
       collab: collabApi,
+      collabFor,
     }),
-    [state, sidebarCollapsed, setSidebarCollapsed, commit, dropGone, navOfTab, memoryOf, collabApi, initial.fromRecord],
+    [state, sidebarCollapsed, setSidebarCollapsed, commit, dropGone, navOfTab, memoryOf, collabApi, collabFor, initial.fromRecord],
   );
   return <TabsContext.Provider value={api}>{children}</TabsContext.Provider>;
 }
