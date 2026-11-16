@@ -18,7 +18,7 @@ import { historyPage, leaveHistory, openBookHistory, railItem } from "./lib/nav"
   - 点了框出来；
   - 只读那一步做得成（数据迁移 / 作品包导出拿到下载、历史版本列表和对照看得到、TXT 预览切得出来）；
   - 换作品那一步灰着，旁边那句原因看得见；
-  - 关框、在胶囊上退出 live mode，再开同一个框：同一颗按得下去。
+  - 关框、在胶囊上退出提议审阅，再开同一个框：同一颗按得下去。
 
   按下那一刻判（框开着时 live 变了跟着变）在 `src/variants/live-structure.test.tsx` 的 L8 那一段：开着框把提议点亮 / 熄掉，那颗跟着灰 / 亮。
   截图放 `.tmp/fe-live-locked-menu/`。
@@ -48,9 +48,9 @@ const B = { exact: "浆色也对不上", text: "浆色怎么也仿不出来" };
 const HEAD = "第3章 青绫纸";
 
 /** 按钮旁边那一句，逐字（`liveLockedStep`）。 */
-const reason = (what: string) => `正在预览提议，先不能${what}。退出 live mode，或者把待处理的提议处理完。`;
+const reason = (what: string) => `正在审阅提议，先不能${what}。退出提议审阅，或者把待处理的提议处理完。`;
 
-const capsule = (page: Page) => page.getByRole("group", { name: "live mode 导航" });
+const capsule = (page: Page) => page.getByRole("group", { name: "提议审阅导航" });
 
 /** 打开页面之前：库里造好提议（缺省一轮一条 A）。 */
 async function propose(world: World, rounds: { exact: string; text: string }[][] = [[A]]) {
@@ -73,9 +73,9 @@ async function stopOnProposal(page: Page, total = 1) {
   await expect(preview.locator('[data-diff="removed"]').first()).toBeVisible();
 }
 
-/** 在胶囊上退出 live mode：胶囊收了、正文回到可编辑的那一块。 */
+/** 在胶囊上退出提议审阅：胶囊收了、正文回到可编辑的那一块。 */
 async function exitLive(page: Page) {
-  await page.getByRole("button", { name: "退出 live mode" }).click();
+  await page.getByRole("button", { name: "退出提议审阅" }).click();
   await expect(capsule(page)).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 }
@@ -94,7 +94,7 @@ async function shoot(page: Page, name: string) {
   await page.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
 }
 
-test("数据迁移：框照开、导出拿到下载、选文件看得到摘要；「导入」灰着说为什么；退出 live mode 再开，同一颗按得下去", async ({ page, world }) => {
+test("数据迁移：框照开、导出拿到下载、选文件看得到摘要；「导入」灰着说为什么；退出提议审阅再开，同一颗按得下去", async ({ page, world }) => {
   test.setTimeout(180_000);
   // 样书那一部不在运行文件夹的 data 里（`world.ts`）；放一本进去，导出来的文件里才有书、摘要才列得出来。
   await makeTitledPackage(world, join(world.runFolder, "data", "第二本.navelstar"), "第二本");
@@ -135,7 +135,7 @@ test("数据迁移：框照开、导出拿到下载、选文件看得到摘要�
   });
 });
 
-test("作品包：框照开、导出拿到下载；导入并覆盖、切换、新建灰着各说为什么；退出 live mode 再开，同几颗按得下去", async ({ page, world }) => {
+test("作品包：框照开、导出拿到下载；导入并覆盖、切换、新建灰着各说为什么；退出提议审阅再开，同几颗按得下去", async ({ page, world }) => {
   test.setTimeout(120_000);
   await makeTitledPackage(world, join(world.runFolder, "data", "第二本.navelstar"), "第二本");
   await propose(world);
@@ -171,7 +171,7 @@ test("作品包：框照开、导出拿到下载；导入并覆盖、切换、�
   await expect(box).toBeHidden();
   await exitLive(page);
   box = await openFromMenu(page, "导出 / 导入作品包…", "导出 / 导入作品包");
-  await expect(box.getByText(/正在预览提议/)).toHaveCount(0);
+  await expect(box.getByText(/正在审阅提议/)).toHaveCount(0);
 
   await box.getByRole("radiogroup", { name: "这台机器上的作品" }).getByRole("radio", { name: /第二本/ }).check();
   await box.getByRole("button", { name: "切换", exact: true }).click();
@@ -191,9 +191,9 @@ test("作品包：框照开、导出拿到下载；导入并覆盖、切换、�
 
 /*
   ~~「历史版本：框照开……」~~——作者 11-15：历史是图标栏里的一页（不再从「更多」开框）；「只恢复当前章」并进单项 · 章卡片上的「只恢复当前项」。判据照旧：
-  页照进、列表和对照看得到；换掉作品里的字的那两步（全书「还原到此版本」、单项 · 章「只恢复当前项」）灰着、旁边说为什么；退出 live mode 再进，同两颗按得下去。
+  页照进、列表和对照看得到；换掉作品里的字的那两步（全书「还原到此版本」、单项 · 章「只恢复当前项」）灰着、旁边说为什么；退出提议审阅再进，同两颗按得下去。
 */
-test("历史页：照进得去、列表和对照看得到；全书「还原到此版本」、单项 · 章「只恢复当前项」灰着说为什么；退出 live mode 再进，同两颗按得下去", async ({ page, world }) => {
+test("历史页：照进得去、列表和对照看得到；全书「还原到此版本」、单项 · 章「只恢复当前项」灰着说为什么；退出提议审阅再进，同两颗按得下去", async ({ page, world }) => {
   test.setTimeout(120_000);
   await seedHistory(world, [{ source: "manual", label: "开工那一版", minutesAgo: 30 }]);
   await propose(world);
@@ -242,7 +242,7 @@ test("历史页：照进得去、列表和对照看得到；全书「还原到�
   await exitLive(page);
   history = await openBookHistory(page);
   row = await look(history);
-  await expect(history.getByText(/正在预览提议/)).toHaveCount(0);
+  await expect(history.getByText(/正在审阅提议/)).toHaveCount(0);
   await history.getByRole("button", { name: "还原到此版本" }).click();
   const restore = page.getByRole("dialog", { name: "还原确认" });
   await expect(restore.getByRole("button", { name: "还原", exact: true })).toBeEnabled({ timeout: 15_000 });
@@ -255,7 +255,7 @@ test("历史页：照进得去、列表和对照看得到；全书「还原到�
   await confirm.getByRole("button", { name: "取消" }).click();
 });
 
-test("导入 TXT：框照开、选文件切得出预览；最后那一颗灰着说为什么；退出 live mode 再开，同一颗按得下去、真接上去", async ({ page, world }) => {
+test("导入 TXT：框照开、选文件切得出预览；最后那一颗灰着说为什么；退出提议审阅再开，同一颗按得下去、真接上去", async ({ page, world }) => {
   test.setTimeout(120_000);
   const txt = join(world.dir, "新来的.txt");
   await writeFile(txt, "第一章 新来的\n\n他从北门进城。\n", "utf-8");
@@ -278,7 +278,7 @@ test("导入 TXT：框照开、选文件切得出预览；最后那一颗灰着�
   await box.getByLabel("要导入的 TXT 或 Word 文件").setInputFiles(txt);
   const again = box.getByRole("button", { name: /^把这 1 章/ });
   await expect(again).toBeEnabled();
-  await expect(box.getByText(/正在预览提议/)).toHaveCount(0);
+  await expect(box.getByText(/正在审阅提议/)).toHaveCount(0);
   await again.click();
   // 导完框收了，章树里多出那一章。
   await expect(box).toBeHidden({ timeout: 30_000 });
@@ -316,7 +316,7 @@ test("两条提议：处理掉眼前这一条还锁着（跳到下一条）；�
   await deck.getByRole("button", { name: "放弃", exact: true }).click();
   await expect(page.getByLabel("正文预览")).toHaveCount(0, { timeout: 15_000 });
   box = await switchState();
-  await expect(box.getByText(/正在预览提议/)).toHaveCount(0);
+  await expect(box.getByText(/正在审阅提议/)).toHaveCount(0);
   await box.getByRole("button", { name: "切换", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "切换确认" })).toBeVisible();
 });

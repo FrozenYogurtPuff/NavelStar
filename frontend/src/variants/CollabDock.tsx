@@ -25,6 +25,7 @@ import { collabTarget, type Tab, type TabsState } from "../tabs/tabModel";
 import { AnsweringThreads, type AnsweringThread } from "../agent/answering";
 import { useOptionalTabs } from "../tabs/TabsProvider";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
+import { BarJoinContext } from "./barJoin";
 
 /**
  * 协作那一格常驻：**只挂一份，换页不卸**；输入框三页只有**一个**，~~浮在页面最上层（live mode 第一块 LB）~~。
@@ -149,10 +150,14 @@ type Dock = {
  * 一份协作格：挂在哪个协作标签上（没挂标签页那一层是 `null`；关掉了标签、在后台接着答完的那一份是关掉的那个标签）、是不是 live 的那一份。
  * `key` 是这一份自己的钥匙（常驻节点、React 那一份都按它）：缺省就是它那个标签的 id；关掉标签在后台答的那一份被另一个标签接回去（从主页点开它）时，钥匙不变、标签换成新那个。
  */
-export type CollabInstance = { readonly tabId: string | null; readonly key: string; readonly live: boolean };
+/**
+ * 一份协作格。`live`：live 跟的那一份（看得见的对话标签，`TabsApi.liveCollab`；只有它碰会话上「开着哪条」、提议、预览）。`front`：看得见的那个协作标签那一份（主页也算，`TabsApi.visibleCollab`）——
+ * 开书时问后端上次开着哪条、每切一次写一次开着哪条，归它（作者 11-16「回到主页就收掉」以后主页不跟 live，这两件照旧要主页做，order-tabs2-fixups ②A）。
+ */
+export type CollabInstance = { readonly tabId: string | null; readonly key: string; readonly live: boolean; readonly front: boolean };
 
 const SOLO = "solo";
-const InstanceContext = createContext<CollabInstance>({ tabId: null, key: SOLO, live: true });
+const InstanceContext = createContext<CollabInstance>({ tabId: null, key: SOLO, live: true, front: true });
 
 /** 这一格是哪一份协作格（`CollabTab` 认自己那个标签、认自己是不是 live 用）。外面没包 `CollabDock` 就是唯一那一份、live。 */
 export function useCollabInstance(): CollabInstance {
@@ -332,6 +337,7 @@ export function CollabDock({ body, head, bar, children }: { body: ReactNode; hea
   const lastTab = useRef(new Map<string, string>());
   const tabsState = tabs?.state ?? null;
   const liveTabId = tabs === null ? null : (tabs.liveCollab?.tab.id ?? null);
+  const frontTabId = tabs === null ? null : (tabs.visibleCollab?.tab.id ?? null);
   /*
     每个开着的协作标签挂哪一份：记着的那一份，没记就是它自己那一份（钥匙 = 标签 id）；**指着一条正在后台答的对话（那一份的标签已经关了）就接回那一份**——从主页点开它、
     别处打开它，看到的是正在吐的字（不是库里还没有这一轮的那一份）。那个标签自己手上正在答别的就不接。
@@ -362,12 +368,12 @@ export function CollabDock({ body, head, bar, children }: { body: ReactNode; hea
    */
   const instances: CollabInstance[] =
     tabsState === null
-      ? [{ tabId: null, key: SOLO, live: true }]
+      ? [{ tabId: null, key: SOLO, live: true, front: true }]
       : [
           ...openTabs
             .filter((tab) => visibleCollab(tabsState, tab.id) || running.has(bound.get(tab.id) ?? tab.id))
-            .map((tab) => ({ tabId: tab.id, key: bound.get(tab.id) ?? tab.id, live: tab.id === liveTabId })),
-          ...orphans.map((key) => ({ tabId: lastTab.current.get(key) ?? key, key, live: false })),
+            .map((tab) => ({ tabId: tab.id, key: bound.get(tab.id) ?? tab.id, live: tab.id === liveTabId, front: tab.id === frontTabId })),
+          ...orphans.map((key) => ({ tabId: lastTab.current.get(key) ?? key, key, live: false, front: false })),
         ];
   // 接回的那一份记下来（那一轮答完、不在「在答」里了，这个标签照旧挂它，不换回自己那一份、不重挂）；关掉的标签不记了。
   const boundKey = [...bound].map(([tabId, key]) => `${tabId}:${key}`).join("|");
@@ -564,6 +570,8 @@ function InstanceHost({
   /** 输入框那一截这一拍藏着（`useHideCollabComposer`）：同收起那一样藏、不卸，只是不出浮动按钮。 */
   const [composerHidden, setComposerHidden] = useState(false);
   const slotRef = useRef<HTMLDivElement>(null);
+  /** 输入框上面那一条画着没有（`ProposalBar` 报上来，`barJoin.ts`）：画着时输入框白框上边接上它（③D）。 */
+  const [barShown, setBarShown] = useState(false);
 
   /*
     输入框那个常驻节点挂进协作栏最底下那一截（`data-collab-slot="composer"`），只挂一次：那一截和协作格画在同一个常驻节点里，跟着它
@@ -631,14 +639,16 @@ function InstanceHost({
               */}
               <div
                 data-collab-dock=""
+                // 那一条画着时标上（③D）：输入框白框认这一格把上边接上去（`group/dock`，`CollabThread` 的 `Composer`）。
+                data-bar-joined={instance.live && barShown ? "" : undefined}
                 hidden={collapsed || composerHidden}
-                className={`${collapsed || composerHidden ? "hidden" : "flex"} min-h-0 shrink flex-col border-t border-[#e6ddd2] bg-[#f7f4ef] px-2 pb-2 pt-2`}
+                className={`group/dock ${collapsed || composerHidden ? "hidden" : "flex"} min-h-0 shrink flex-col border-t border-[#e6ddd2] bg-[#f7f4ef] px-2 pb-2 pt-2`}
               >
                 {/*
                   输入框正上方那一条（第二期 2c，单子 order-tabs 5.2「提议 + 待处理合成一条，钉在输入框上面」，`ProposalBar`）：~~协作栏最上面那一行 live 胶囊条（`head`）~~。
                   画在这一截里、框的上面，跟着框一起藏。**只 live 那一份画**（单子 order-dual-run 第 2 条：输入框上面那一条的数跟着 live 那一条），别的几份没有这一条。
                 */}
-                {instance.live && bar}
+                <BarJoinContext.Provider value={setBarShown}>{instance.live && bar}</BarJoinContext.Provider>
                 <div ref={slotRef} data-collab-slot="composer" className="flex min-h-0 flex-col" />
               </div>
             </>,

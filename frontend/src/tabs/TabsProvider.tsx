@@ -10,6 +10,7 @@ import {
   closeRight,
   closeTab,
   collabBackHome,
+  collabTarget,
   collabToDraft,
   draftBecameThread,
   enterThread,
@@ -88,10 +89,12 @@ export type TabsApi = {
   /** 这个标签挂上时要不要把焦点接过来（只读，见 `inTabs.ts` 的 `TabFocusHandoffContext`）。 */
   focusHandoff: (id: string) => boolean;
   /**
-   * 协作那一格此刻挂在哪个协作标签上（第二期，单子 5.1；`design-2.md`「同一时间只有一条对话在跑」）：协作那一格照旧只挂一份，刚操作的那一组当前是协作就挂在它上面；
-   * 不是就看另一组（没最小化）当前是不是协作；都不是是 `null`（那一格藏着、照旧挂着，回答不断）。两组当前都是协作时另一组那一页是一句说明（`CollabTabPage`）。
+   * live 跟哪一个协作标签（`liveCollabOf`）：看得见的对话标签，刚操作的那一组优先；协作主页不算（作者 11-16「回到主页就收掉」）；一个都没有是 `null`（不跟任何一条）。
+   * ~~协作那一格此刻挂在哪个协作标签上（协作那一格只挂一份）~~——不同对话同时回答（作者 11-16）起每个协作标签一份协作格，这一格只说 live 跟谁。
    */
   liveCollab: { side: GroupSide; tab: Tab } | null;
+  /** 看得见的那个协作标签（主页也算，`visibleCollabOf`）：开书时问后端上次开着哪条、每切一次写一次开着哪条，归这个标签那一份协作格（`CollabInstance.front`）。 */
+  visibleCollab: { side: GroupSide; tab: Tab } | null;
   /** 这一回的标签是从这台电脑上的记录读回来的（`false` = 没记过，照新书摆的）。协作那一格据此决定开页时要不要问后端上次开着哪条。 */
   fromRecord: boolean;
   /** 协作那几下（第二期）。除了 `openHome` / `openNew`，都作用在 `liveCollab` 那个标签上（外面那几处——图标栏、页边卡——按的是看得见 / 聚焦的那一条）。 */
@@ -182,11 +185,29 @@ function load(key: string, exists: (place: TabPlace) => boolean): Stored | null 
   }
 }
 
-/** 协作那一格挂在哪个标签上（`TabsApi.liveCollab`）。 */
-function liveCollabOf(state: TabsState): { side: GroupSide; tab: Tab } | null {
+/**
+ * 看得见的那个协作标签（主页、新对话、一条对话都算）：刚操作的那一组当前是协作就是它，不然另一组（没最小化）当前是协作就是它。`collab` 那几下（图标栏「协作」、
+ * 新开协作标签开在哪一组）认它。
+ */
+export function visibleCollabOf(state: TabsState): { side: GroupSide; tab: Tab } | null {
   for (const side of [state.focus, otherSide(state.focus)]) {
     const tab = activeTab(state[side]);
     if (!state[side].minimized && tab !== null && tab.kind === "collab") return { side, tab };
+  }
+  return null;
+}
+
+/**
+ * live 跟哪一个协作标签（`TabsApi.liveCollab`）：看得见的**对话**标签（一条对话、还没建起来的新对话），刚操作的那一组优先。**协作主页不算**（作者 11-16，order-tabs2-fixups ②A：
+ * 「回到主页就收掉」——主页不是哪一条对话，回到主页那一刻这个标签不跟任何一条：提议条、弹出栏、正文上的预览、页边提议卡都收掉，正在预览的退出）；所以一组是主页、
+ * 另一组是对话时跟那条对话，不管聚焦在哪一组。~~看得见的协作标签（主页也算）~~：回到主页以后底下还挂着刚才那条对话的提议条、正文上还在预览（exp EXP-BATCH40 q2）。
+ */
+export function liveCollabOf(state: TabsState): { side: GroupSide; tab: Tab } | null {
+  for (const side of [state.focus, otherSide(state.focus)]) {
+    const tab = activeTab(state[side]);
+    if (state[side].minimized || tab === null || tab.kind !== "collab") continue;
+    const target = collabTarget(tab);
+    if (target?.kind === "thread" || target?.kind === "draft") return { side, tab };
   }
   return null;
 }
@@ -475,7 +496,8 @@ export function TabsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const collabApi = useMemo<CollabApi>(() => {
-    const live = () => liveCollabOf(stateRef.current);
+    // 看得见的那个协作标签（主页也算）：这几下改的是它（~~`liveCollabOf`~~：主页不跟 live 以后，从主页点一条要改的还是这个主页标签）。
+    const live = () => visibleCollabOf(stateRef.current);
     /** 新开协作标签开在哪一组：挂着协作的那一组；没有就是刚操作的那一组。 */
     const collabSide = () => live()?.side ?? stateRef.current.focus;
     return {
@@ -594,6 +616,7 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       listOwner: listOwnerOf(state),
       focusHandoff: (id: string) => focusHandoffRef.current?.id === id,
       liveCollab: liveCollabOf(state),
+      visibleCollab: visibleCollabOf(state),
       fromRecord: initial.fromRecord,
       collab: collabApi,
       collabFor,

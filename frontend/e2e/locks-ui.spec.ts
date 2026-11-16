@@ -396,7 +396,7 @@ const LIVE_EDITS = [
   [{ exact: "南市方向有火光", text: "南边坊里有火光" }],
 ] as const;
 
-const capsule = (page: Page): Locator => page.getByRole("group", { name: "live mode 导航" });
+const capsule = (page: Page): Locator => page.getByRole("group", { name: "提议审阅导航" });
 
 /** 提议进库 → 开书、到第 3 章 → 锁 `beat` 那个节拍 → 从历史目录进这段对话、进 live mode，停在 1/3。回书里第 3 章那时的正文。 */
 async function liveWithLockedBeat(page: Page, world: World, beat: string): Promise<string> {
@@ -408,7 +408,7 @@ async function liveWithLockedBeat(page: Page, world: World, beat: string): Promi
   const before = await chapterText(world, "c3");
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   await expect(page.locator("[data-proposal-pending]")).toHaveText("3 条待处理", { timeout: 30_000 });
-  await page.getByRole("button", { name: "进入 live mode" }).click();
+  await page.getByRole("button", { name: "进入提议审阅" }).click();
   await expect(capsule(page).locator("[data-live-count]")).toHaveText("1/3");
   return before;
 }

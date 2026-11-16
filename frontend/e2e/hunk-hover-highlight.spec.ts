@@ -47,7 +47,7 @@ const RED = "rgb(246, 224, 224)";
 const FAINT_GREEN = "rgba(223, 240, 226, 0.4)";
 
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "统一侧边栏" });
-const capsule = (page: Page) => page.getByRole("group", { name: "live mode 导航" });
+const capsule = (page: Page) => page.getByRole("group", { name: "提议审阅导航" });
 const position = (page: Page) => capsule(page).locator("span.tabular-nums");
 const picker = (page: Page) => page.getByRole("button", { name: /^diff 怎么看：/ });
 const manuscript = (page: Page) => page.getByRole("article", { name: "正文预览" });
@@ -129,7 +129,7 @@ async function enterLive(page: Page) {
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });
   await expect(panel.page().locator("[data-proposal-pending]")).toHaveText("2 条待处理", { timeout: 60_000 });
-  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
+  await panel.page().getByRole("button", { name: "进入提议审阅" }).click();
   await expect(position(page)).toHaveText("1/2");
 }
 

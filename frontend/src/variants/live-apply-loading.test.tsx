@@ -145,10 +145,10 @@ function open(): () => Session {
 }
 
 const panel = () => screen.getByRole("region", { name: "提议列表" });
-const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
+const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
 const capsuleDeck = () => within(capsule()).getByRole("group", { name: "批阅" });
-const panelDeck = () => within(screen.getByRole("group", { name: "live mode 导航" })).getByRole("group", { name: /^批阅/ });
+const panelDeck = () => within(screen.getByRole("group", { name: "提议审阅导航" })).getByRole("group", { name: /^批阅/ });
 /** 胶囊下面「正在应用」那一行的字（转圈 / 减少动态效果时那个「…」不算）；没有那一行是 `null`。 */
 const applying = () =>
   document.querySelector("[data-live-applying]") === null
@@ -160,7 +160,7 @@ const statusOf = (items: readonly ChangeItemView[]) => items.map((item) => `${it
 async function enter(n: number) {
   await waitFor(() => expect(screen.getByText(`${n} 条待处理`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
   await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
 }

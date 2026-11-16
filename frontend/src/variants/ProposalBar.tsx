@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { FAMILY_GLYPH } from "../agent/ChangeListPanel";
 import { STILL_SAVING_TITLE } from "../agent/proposalEdits";
 import { kindBadges } from "../changeList";
 import { useSession, type LiveOverviewRow } from "../session";
 import { STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
 import { Chevron, Glyph, Spinner } from "../ui";
+import { BarJoinContext } from "./barJoin";
 import { useDiffViewOnPage } from "./DiffViewPicker";
 import { LiveBar } from "./LiveHead";
 import { useLiveDeckUi } from "./liveDeckUi";
@@ -50,6 +51,13 @@ export function ProposalBar() {
   }, [listShown, setListOpen]);
   useEffect(() => () => setListOpen(false), [setListOpen]);
   const [maxHeight, setMaxHeight] = useState<number | null>(null);
+  // 画没画出来报给输入框那一截（③D：画着时输入框白框上边接上这一条，`barJoin.ts`）。
+  const join = useContext(BarJoinContext);
+  const shown = rows.length > 0 || previewing;
+  useLayoutEffect(() => {
+    join(shown);
+  }, [shown, join]);
+  useLayoutEffect(() => () => join(false), [join]);
 
   // 作者自己进的预览自己打开（见文件头；`liveEnteredBy` 和进预览那一下同一拍写）；AI 顺势进来的不开。退出预览不收——作者可能还要接着处理。
   const enteredBy = session.liveEnteredBy;
@@ -118,22 +126,29 @@ export function ProposalBar() {
 
   return (
     /*
-      弹出栏**占地方**（排在这一条上面、输入框那一截往上长，对话那一片让出这么高），~~浮在对话上面（`absolute bottom-full`）~~：浮着的话盖住对话下半截，
-      预览时点外面又不收——最后那一轮的卡（「应用」、卡上改字）、失败那一格的「重试」都够不着，滚也滚不出来（对话滚到底，底还压在它下面；e2e
-      inline-edit-proposal / collab-running U6，第二期全量 @980cf00）。占地方以后被挤到下面的那几行滚得到。样子照旧：圆角、往上的影子。
-      这一截可缩（`min-h-0 shrink`，同输入框那一截）：窗口矮时弹出栏先缩、在自己里面滚，这一条不缩。
+      **提议条和审阅那一块是一个区域**（作者 11-16「提议x条和live mode合并到一个区域内，不要分割线」，order-tabs2-fixups ③D）：~~弹出栏一块圆角浮层、底下隔 6px 再一条圆角的「提议 N 条」、
+      再隔 6px 是输入框~~——现在一个框：展开时上面是审阅那一格（`LiveBar`，~~底下一道分隔线~~）和一行一项，最底下一行「提议 N 条 · M 条待处理 · 第 N 轮：… · 审阅中 n/N · 退出」，
+      中间没有分割线；这个框下边贴着输入框（`data-collab-dock` 上 `data-bar-joined`，输入框那个白框上边改成直角、去掉上边框，同原型「提议 3 条」那一行和输入框是一体的）。
+      展开时占地方（排在这一条上面、输入框那一截往上长，对话那一片让出这么高），~~浮在对话上面（`absolute bottom-full`）~~：浮着的话盖住对话下半截，预览时点外面又不收——
+      最后那一轮的卡、失败那一格的「重试」都够不着（e2e inline-edit-proposal / collab-running U6，第二期全量 @980cf00）。展开时往上的影子。
+      这一截可缩（`min-h-0 shrink`，同输入框那一截）：窗口矮时展开那一块先缩、在自己里面滚，底下那一行不缩。
     */
-    <div ref={shellRef} data-proposal-bar="" className="mb-1.5 flex min-h-0 shrink flex-col" onKeyDown={onKeyDown}>
+    <div
+      ref={shellRef}
+      data-proposal-bar=""
+      className={`flex min-h-0 shrink flex-col overflow-hidden rounded-t-[16px] border border-b-0 border-[#e4ddd3] bg-[#fbf8f3] ${open ? "shadow-[0_-6px_24px_rgba(73,58,43,0.12)]" : ""}`}
+      onKeyDown={onKeyDown}
+    >
       {open && (
         <div
           data-proposal-popup=""
           role="region"
           aria-label="提议"
           style={maxHeight === null ? undefined : { maxHeight }}
-          className="mb-1.5 flex min-h-0 shrink flex-col overflow-hidden rounded-xl border border-[#e4d9cb] bg-[#fbf8f3] shadow-[0_-6px_24px_rgba(73,58,43,0.16)]"
+          className="flex min-h-0 shrink flex-col"
         >
           {previewing && (
-            <div data-collab-head="" className="shrink-0 border-b border-[#ece5db]">
+            <div data-collab-head="" className="shrink-0">
               <LiveBar inline />
             </div>
           )}
@@ -142,7 +157,7 @@ export function ProposalBar() {
           </div>
         </div>
       )}
-      <div className="flex shrink-0 items-center gap-1 rounded-lg border border-[#e4d9cb] bg-[#fbf8f3] py-0.5 pl-2.5 pr-1 text-[12px] leading-5">
+      <div data-proposal-strip="" className="flex shrink-0 items-center gap-1 py-1 pl-3 pr-1.5 text-[12px] leading-5">
         <button
           type="button"
           data-proposal-toggle=""
@@ -178,8 +193,8 @@ export function ProposalBar() {
         {!previewing && pending > 0 && (
           <button
             type="button"
-            aria-label="进入 live mode"
-            title="进入 live mode"
+            aria-label="进入提议审阅"
+            title="进入提议审阅"
             onClick={() => session.liveEnter()}
             className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-[13px] text-[#8b6a3c] transition-colors hover:bg-[#f3e6cf] hover:text-[#5b3f17]"
           >
@@ -190,12 +205,12 @@ export function ProposalBar() {
         {previewing && !open && (
           <>
             <span data-proposal-previewing="" className="shrink-0 whitespace-nowrap text-[12px] font-medium tabular-nums text-[#7a5a2e]">
-              {recalled !== null ? "预览中" : nav !== null && nav.at > 0 ? `预览中 ${nav.at}/${nav.total}` : "预览中"}
+              {recalled !== null ? "审阅中" : nav !== null && nav.at > 0 ? `审阅中 ${nav.at}/${nav.total}` : "审阅中"}
             </span>
             <button
               type="button"
-              aria-label="退出 live mode"
-              title="退出 live mode"
+              aria-label="退出提议审阅"
+              title="退出提议审阅"
               onClick={session.liveExit}
               className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-[13px] text-[#8d8278] transition-colors hover:bg-[#efe8de] hover:text-[#5a5149]"
             >
@@ -406,11 +421,13 @@ function OverviewRow({
 
 const ACTION = "rounded px-1.5 py-0.5 text-[11px] leading-4 transition disabled:cursor-default disabled:opacity-40";
 
-/** 处理过的那一行写的那个词（第二期 5.2 补：「已应用 · 撤回」「已拒绝 · 撤回」，和顶上数字里「已拒绝」同一个词；别的几档照那一档的字）。 */
-const DONE_WORD: Partial<Record<CardStatus, string>> = { adopted: "已应用", rejected: "已拒绝" };
+/*
+  ~~`DONE_WORD`：处理过的那一行采纳过的写「已应用」~~——作者 11-16「这一行也写「已采纳」」（order-tabs2-fixups ②B）：同一栏顶上「已采纳 N」、对话里的卡、主页筛选全软件都是「已采纳」，
+  这一行照那张词表（`STATUS_WORD`），不另起一个词。按钮「应用」不改。
+*/
 
 /**
- * 一行右边那几颗（作者 11-16，第二期 5.2 补：「右面有预览 / 应用 / 拒绝」，~~「不要」~~；处理过的写「已应用 · 撤回」「已拒绝 · 撤回」）。应用 / 拒绝 / 撤回走那一条登记上来的
+ * 一行右边那几颗（作者 11-16，第二期 5.2 补：「右面有预览 / 应用 / 拒绝」，~~「不要」~~；处理过的写「已采纳 · 撤回」「已拒绝 · 撤回」）。应用 / 拒绝 / 撤回走那一条登记上来的
  * 批阅入口（`liveDeckFor`，同胶囊上那几颗、卡上那几颗是同一份）。**一打开就按得下去**：弹出栏开着时这条对话每一条都登记（`LiveDeckHost` 读 `listOpen`），
  * ~~卡还没读回来（对话里那张卡没画出来）时灰着、要先点「预览」~~（exp EXP-BATCH36 在 6e1cfe5 上查到五行全灰）。刚打开那一下登记还在路上，灰着、悬停说在读。
  * 读屏名带上是哪一条（一栏里有好几颗「应用」）。
@@ -451,10 +468,10 @@ function RowActions({ itemId, status, title, onPreview }: { itemId: string; stat
     );
   }
   /*
-    处理过的：「已应用 · 撤回」「已拒绝 · 撤回」（作者 11-16，第二期 5.2 补）——~~只留「撤回」、状态只由那颗图标说~~（那时怕按字找的地方找到两处：卡上那一档的小签
-    也写「已拒绝」；测试按字找时圈在这一栏里，`[data-proposal-done]`）。撤不回的（失败、被新一版顶掉的……）只写那个词。
+    处理过的：「已采纳 · 撤回」「已拒绝 · 撤回」（作者 11-16，第二期 5.2 补；~~「已应用 · 撤回」~~，作者 11-16 改「已采纳」）——~~只留「撤回」、状态只由那颗图标说~~（那时怕按字找的地方找到两处：
+    卡上那一档的小签也写「已拒绝」；测试按字找时圈在这一栏里，`[data-proposal-done]`）。撤不回的（失败、被新一版顶掉的……）只写那个词。
   */
-  const word = DONE_WORD[status] ?? STATUS_WORD[status];
+  const word = STATUS_WORD[status];
   const undo = deck?.undo ?? null;
   return (
     <span data-proposal-actions="" className="flex shrink-0 items-center gap-1 text-[11px] leading-4 text-[#a0958a]">

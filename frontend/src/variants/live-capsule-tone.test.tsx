@@ -132,14 +132,14 @@ function open(): () => Session {
 }
 
 const panel = () => screen.getByRole("region", { name: "提议列表" });
-const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
+const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
 const statusOf = (items: readonly ChangeItemView[]) => items.map((item) => `${item.id}:${item.status}`);
 
 async function enter(n: number) {
   await waitFor(() => expect(screen.getByText(`${n} 条待处理`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
   await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
 }
@@ -166,7 +166,7 @@ async function back(to: string) {
   await waitFor(() => expect(position()).toBe(to));
 }
 
-const exitButton = () => within(capsule()).getByRole("button", { name: "退出 live mode" });
+const exitButton = () => within(capsule()).getByRole("button", { name: "退出提议审阅" });
 /** 读屏那一段（看不见的文字）说的状态；没有是 `null`。 */
 const spoken = () => capsule().querySelector("[data-live-status]")?.textContent ?? null;
 
@@ -200,7 +200,7 @@ function expectInk(ink: CardStatus | null) {
 function expectTone(ink: CardStatus | null, said: string | null, exitClass = EXIT_BUTTON_CLASS) {
   expectInk(ink);
   expect(capsule().querySelector("[data-live-note]")).toBeNull();
-  for (const word of ["已应用", "已拒绝", "失败"]) {
+  for (const word of ["已采纳", "已拒绝", "失败"]) {
     // 屏幕上看得见的那几格里没有这几个词：只在读屏那一段里。
     const visible = [...capsule().querySelectorAll<HTMLElement>(":scope > *:not([data-live-status])")].map((one) => one.textContent ?? "");
     expect(visible.join("")).not.toContain(word);
@@ -258,7 +258,7 @@ describe("胶囊按条目状态整枚换色、不摆状态小签（作者 09-27�
 
     // 第 1 处（已采纳）：完成那一套绿，退出钮照旧。
     await back("1/4");
-    expectTone("adopted", "已应用");
+    expectTone("adopted", "已采纳");
 
     // 第 4 处（最后一条待处理的）放弃：全部处理完，停在它身上——完成那一套（退出钮实心），不是淡红。
     await step("2/4");

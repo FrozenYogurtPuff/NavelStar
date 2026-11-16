@@ -154,9 +154,9 @@ function open(): () => Session {
 
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
 const panel = () => screen.getByRole("region", { name: "提议列表" });
-const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
+const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
-const deck = () => within(screen.getByRole("group", { name: "live mode 导航" })).getByRole("group", { name: /^批阅/ });
+const deck = () => within(screen.getByRole("group", { name: "提议审阅导航" })).getByRole("group", { name: /^批阅/ });
 const pill = (name: "多选" | "全选") => within(panel()).getByRole("button", { name });
 /** 协作栏里提议卡从上往下的先后（`Reply` 里每张卡那一层的 `data-proposed-item-id`）。 */
 const cardList = () =>
@@ -169,7 +169,7 @@ async function enter(n: number) {
   // 认输入框上面那一条自己那一格（第二期 2c）：这一份三条同一轮同一类，对话里合成一行，那一行的状态句也是「3 条待处理」（`ChangeListPanel` 的合成行）。
   await waitFor(() => expect(document.querySelector("[data-proposal-pending]")?.textContent).toBe(`${n} 条待处理`));
   await act(async () => undefined);
-  fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
   await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeEnabled());
 }

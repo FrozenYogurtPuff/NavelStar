@@ -121,7 +121,7 @@ function open(): () => Session {
 
 const structure = () => screen.getAllByRole("complementary")[0];
 const panel = () => screen.getByRole("region", { name: "提议列表" });
-const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
+const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
 
 /**
@@ -143,7 +143,7 @@ describe("有范围的新添一拍 · 绿影按正文起点摆（调度员 09-27
     const session = open();
     await waitFor(() => expect(screen.getByText("1 条待处理")).toBeInTheDocument());
     await act(async () => undefined);
-    fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
+    fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
     await waitFor(() => expect(position()).toBe("1/1"));
 
     // 预览：照 `afterId` 摆会是「雨停、南市火光、+旧纸、未拆的信」。

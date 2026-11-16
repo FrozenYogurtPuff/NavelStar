@@ -34,7 +34,7 @@ const sidebar = (page: Page) => page.getByRole("complementary", { name: "统一�
 const rounds = (page: Page) => sidebar(page).locator('[data-collab-view="live"] article[data-round-index]');
 const pane = (page: Page) => sidebar(page).locator('[data-collab-scroll="live"]');
 const liveCard = (page: Page) => sidebar(page).getByRole("region", { name: "提议列表" });
-const head = (page: Page) => page.getByRole("group", { name: "live mode 导航" });
+const head = (page: Page) => page.getByRole("group", { name: "提议审阅导航" });
 const count = (page: Page) => head(page).locator("[data-live-count]");
 const proposed = (page: Page, itemId: string) => sidebar(page).locator(`[data-proposed-item-id="${itemId}"]`);
 
@@ -151,7 +151,7 @@ test("胶囊 ✓ 之后跳到下一条：协作历史从最上面滚到那张卡
     await expect(rounds(page)).toHaveCount(10);
     await expect(liveCard(page).page().locator("[data-proposal-pending]")).toHaveText("2 条待处理", { timeout: 30_000 });
 
-    await liveCard(page).page().getByRole("button", { name: "进入 live mode" }).click();
+    await liveCard(page).page().getByRole("button", { name: "进入提议审阅" }).click();
     await expect(count(page)).toHaveText("1/2");
     await expect(head(page).getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
     // 胶囊上那一排：✓ ✓✓ ✕ 继续抽卡（重试那个环，~~✎~~）。

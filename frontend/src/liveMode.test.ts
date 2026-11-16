@@ -382,7 +382,7 @@ describe("live mode · 作者应用 / 放弃了这一条：`decided` 原位换�
     // 作者 2026-09-27：「显示已同意的条目时badge不是添加一个新的「已应用的小气泡」，而是整个badge变绿」——配色看 `liveCursorStatus`，
     // 那个词（`liveNote`）只留给读屏。
     expect(liveCursorStatus(state)).toBe("adopted");
-    expect(liveNote(state)).toBe("已应用");
+    expect(liveNote(state)).toBe("已采纳");
   });
 
   it("停在已拒绝的：状态是已拒绝、读屏说「已拒绝」；停在待处理的：状态待处理、什么都不说；没有光标：null", () => {

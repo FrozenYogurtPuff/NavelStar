@@ -2444,6 +2444,8 @@ function PinnedThread({
           （`e2e/lib/floatList.ts`）。配了模型的世界没有告示，可这一格照样会从 `pending` 变过去，两种世界等的是同一件事。 */}
       <div
         data-testid="collab-thread"
+        // 这一格跑的是哪一条（还没建的新对话也有那一枚 id）：测试认「换没换一枚」用（collab-history「列表上打了一半的字」）。
+        data-thread-id={threadId}
         data-model-probe={probe === null ? "pending" : probe.kind}
         className="flex min-h-0 flex-col gap-3"
       >
@@ -3305,7 +3307,9 @@ function Composer({
             // ~~`shadow-[0_10px_28px_rgba(73,58,43,0.14)]`~~ 那层浮起来的影子拿掉（底下没有东西从它下面滚过去了），同原型。
             // 左右内边距 ~~`px-4`~~ `px-3`：400 宽的协作栏里底下那一排（模式 · 模型 · 思考深度 · 发送）差 5px 放不进一行（量过：346 > 341），收 4px × 2。
             // 可缩的 flex 列（CONTROL 11-15 整门槛 @0171895）：矮窗口里协作栏那一截缩的时候，只缩框上面那一块（`min-h-0 shrink`），框和底下那一排 `shrink-0`。
-            "group pointer-events-auto relative flex min-h-0 flex-col rounded-[26px] border border-[#e4ddd3] bg-white px-3 py-3"
+            // 上面那一条（`ProposalBar`）画着时接上它（作者 11-16「提议x条和live mode合并到一个区域内，不要分割线」，order-tabs2-fixups ③D）：上边直角、没有上边框，
+            // 那一条的下边就是这个框的上边（`CollabDock` 那一截的 `data-bar-joined`，`group/dock`）。
+            "group pointer-events-auto relative flex min-h-0 flex-col rounded-[26px] border border-[#e4ddd3] bg-white px-3 py-3 group-data-[bar-joined]/dock:rounded-t-none group-data-[bar-joined]/dock:border-t-0"
           : "rounded-xl border border-[#d8cfc4] bg-white p-2"
       }
     >

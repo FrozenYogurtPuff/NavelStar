@@ -110,7 +110,7 @@ describe("live 预览里的 diff 跟着「字」走（真组合）", () => {
     // ~~先拿「提议列表」那张卡~~：作者 11-14（单子 order-collab-layout-abcf · B） 起清单读回来之前（还没有待处理的）那张卡不画，等「待处理 1 条」就是等清单到。
     await waitFor(() => expect(screen.getByText("1 条待处理")).toBeInTheDocument());
     await act(async () => undefined);
-    fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
+    fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
     /*
       ~~逐字 diff 把删的、增的交错摆着，屏幕上是「浆色怎么也对仿不上出来」~~——这一处三处改动、夹缝各一个字，按段判是上下对照（作者
       10-06）：那一段原文在上、改后在下。等的是「改后」那一块画上了。段落占位照旧只落在真的换行上：原文、改后两块之间是一道块级的

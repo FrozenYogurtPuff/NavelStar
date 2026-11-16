@@ -11,12 +11,12 @@ import { openProposalPopup, proposalBar, proposalPopup } from "./lib/proposalBar
 /*
   第二期 5.2 补（作者 11-16，exp EXP-BATCH36，单子 order-tabs「5.2 补」）：输入框上面那一条往上弹出的那一栏——
 
-  - 每一行右边「预览 / 应用 / 拒绝」（~~不要~~），处理过的「已应用 · 撤回」「已拒绝 · 撤回」；
+  - 每一行右边「预览 / 应用 / 拒绝」（~~不要~~），处理过的「已采纳 · 撤回」「已拒绝 · 撤回」；
   - 顶上「多选」，勾上的那几条「全部应用」「全部拒绝」，只作用于勾上的；
   - **一打开就能按**：exp 在 6e1cfe5 上查到，进对话后点开弹出栏，五行的「应用」「不要」全灰（「这一条的卡还没读回来」），等 6 秒、滚对话都不亮，要先点「预览」。
     作者要在这一栏里直接应用 / 拒绝，不能要求先预览、也不能要求对话里那张卡已经画出来。
 
-  判据（单子原话）：不在预览时打开弹出栏，第一条直接「应用」→ 正文真改了、那一行「已应用 · 撤回」；第二条直接「拒绝」→「已拒绝 · 撤回」（真后端读回来核）。
+  判据（单子原话）：不在预览时打开弹出栏，第一条直接「应用」→ 正文真改了、那一行「已采纳 · 撤回」；第二条直接「拒绝」→「已拒绝 · 撤回」（真后端读回来核）。
   多选勾两条「全部拒绝」→ 只那两条被拒、其余待处理；再勾剩下的「全部应用」→ 剩下的全采纳。截图：没勾一张、勾两条一张（`.tmp/fe-proposal-popup/`）。
 
   夹具：同一轮五条正文改动——同一轮同类的合成一行（「正文修改 5」那一组），对话里**一张卡都不单画**，就是 exp 截图里那个样子：卡上那一份登记一条都没有，
@@ -71,7 +71,7 @@ async function shoot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
 }
 
-test("不在预览时打开弹出栏：一打开「应用」「拒绝」就按得下去——第一条应用（正文真改了、「已应用 · 撤回」）、第二条拒绝（「已拒绝 · 撤回」）；多选勾两条「全部拒绝」只拒那两条，再勾剩下的「全部应用」", async ({
+test("不在预览时打开弹出栏：一打开「应用」「拒绝」就按得下去——第一条应用（正文真改了、「已采纳 · 撤回」）、第二条拒绝（「已拒绝 · 撤回」）；多选勾两条「全部拒绝」只拒那两条，再勾剩下的「全部应用」", async ({
   page,
   world,
 }) => {
@@ -101,10 +101,10 @@ test("不在预览时打开弹出栏：一打开「应用」「拒绝」就按�
   await expect(reject2).toBeEnabled({ timeout: 5_000 });
   for (const id of ids) await expect(rowOf(page, id).getByRole("button", { name: /^(预览|应用|拒绝)「/ })).toHaveText(["预览", "应用", "拒绝"]);
 
-  // —— 第一条「应用」：正文真改了，那一行「已应用 · 撤回」——
+  // —— 第一条「应用」：正文真改了，那一行「已采纳 · 撤回」——
   await apply1.click();
   await expect.poll(() => chapter3(page, world), { timeout: 15_000 }).toContain(EDITS[0].text);
-  await expect(rowOf(page, first).locator("[data-proposal-done]")).toHaveText("已应用");
+  await expect(rowOf(page, first).locator("[data-proposal-done]")).toHaveText("已采纳");
   await expect(rowOf(page, first).getByRole("button", { name: /^撤回「/ })).toBeVisible();
   expect(await statuses(page, world, [first])).toEqual(["adopted"]);
 

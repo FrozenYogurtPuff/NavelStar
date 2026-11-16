@@ -39,7 +39,7 @@ const test = base.extend<{ world: World }>({
 test.use({ viewport: { width: 1440, height: 900 } });
 
 const main = (page: Page) => page.locator("[data-world-main]");
-const capsule = (page: Page) => page.getByRole("group", { name: "live mode 导航" });
+const capsule = (page: Page) => page.getByRole("group", { name: "提议审阅导航" });
 const description = (page: Page) => main(page).getByRole("textbox", { name: "描述" });
 const marked = (root: Locator, kind: "added" | "removed") => root.locator(`[data-diff="${kind}"]`);
 
@@ -68,14 +68,14 @@ async function enterLive(page: Page) {
   // 「待处理」和「进入」在输入框上面那一条上（第二期 2c，~~协作栏最上面那条胶囊条~~）。
   const bar = page.locator("[data-proposal-bar]");
   await expect(bar.getByText("1 条待处理", { exact: true })).toBeVisible({ timeout: 60_000 });
-  await bar.getByRole("button", { name: "进入 live mode" }).click();
+  await bar.getByRole("button", { name: "进入提议审阅" }).click();
   await expect(capsule(page).locator("[data-live-count]")).toHaveText("1/1");
   await expect(main(page)).toBeVisible();
   await expect(main(page).getByRole("textbox", { name: "设定标题" })).toHaveValue("沈砚");
 }
 
 async function exitLive(page: Page) {
-  await capsule(page).getByRole("button", { name: "退出 live mode" }).click();
+  await capsule(page).getByRole("button", { name: "退出提议审阅" }).click();
   await expect(capsule(page)).toHaveCount(0);
 }
 

@@ -42,7 +42,7 @@ const READONLY_TITLE = "只读锁定中，换到「允许修改」才能应用";
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
 const rounds = (page: Page): Locator => sidebar(page).locator('[data-collab-view="live"] article[data-round-index]');
 const modeTrigger = (page: Page): Locator => page.getByRole("button", { name: /^AI 模式：/ }).filter({ visible: true }).first();
-const capsule = (page: Page): Locator => page.getByRole("group", { name: "live mode 导航" });
+const capsule = (page: Page): Locator => page.getByRole("group", { name: "提议审阅导航" });
 
 async function api(world: World, method: string, route: string, body?: unknown): Promise<unknown> {
   const response = await fetch(`${world.backendBase}${route}`, {
@@ -192,7 +192,7 @@ test("live 胶囊上：换到只读锁定「应用」「连同前面的一起同
   await withProposals(page, world);
   const before = await chapterText(world, "c3");
   await switchMode(page, world, "readonly");
-  await page.getByRole("button", { name: "进入 live mode" }).click();
+  await page.getByRole("button", { name: "进入提议审阅" }).click();
   await expect(capsule(page).locator("[data-live-count]")).toHaveText("1/2");
   const apply = capsule(page).getByRole("button", { name: "应用", exact: true });
   await expect(apply).toBeDisabled({ timeout: 15_000 });

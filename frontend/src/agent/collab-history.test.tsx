@@ -1818,8 +1818,9 @@ describe("空对话（⑤-3d）", () => {
     await openHistory();
 
     // 列表上手里是一枚**还没建**的草稿：一条都没钉（⑤-3d：目录里一行都不多），草稿那一枚在。
+    // ~~`session().draftThread`~~：协作主页不跟 live 以后（作者 11-16「回到主页就收掉」，order-tabs2-fixups ②A）主页那一份的草稿不写到会话上，认那一份协作格手上跑的那一枚。
     expect(session().threadPin).toBeNull();
-    const draft = session().draftThread?.threadId;
+    const draft = sidebar().querySelector('[data-testid="collab-thread"]')?.getAttribute("data-thread-id") ?? undefined;
     if (draft === undefined) throw new Error("列表上手里没有那枚草稿");
 
     fireEvent.change(composer(), { target: { value: "打了一半的这句话" } });

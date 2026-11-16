@@ -240,8 +240,8 @@ test("live mode：改守则正文、删守则、改书名，各落到它平时�
   });
   await openConversation(page);
   await expect(card(page, "work.title")).toBeVisible({ timeout: 60_000 });
-  await page.getByRole("button", { name: "进入 live mode" }).click();
-  const nav = page.getByRole("group", { name: "live mode 导航" });
+  await page.getByRole("button", { name: "进入提议审阅" }).click();
+  const nav = page.getByRole("group", { name: "提议审阅导航" });
   const count = nav.locator("[data-live-count]");
   await expect(count).toHaveText(/^1\/3$/, { timeout: 15_000 });
 
@@ -281,7 +281,7 @@ test("live mode：改守则正文、删守则、改书名，各落到它平时�
   // 往回一处：又落进设置页；在设置页上点「退出」，退出 live、离开设置页。
   await step("上一处", "2/3");
   await expect(settingsPage(page)).toBeVisible();
-  await nav.getByRole("button", { name: "退出 live mode", exact: true }).click();
+  await nav.getByRole("button", { name: "退出提议审阅", exact: true }).click();
   await expect(nav).toHaveCount(0);
   await expect(settingsPage(page)).toHaveCount(0);
 

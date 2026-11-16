@@ -52,6 +52,22 @@ test.use({ viewport: { width: 1440, height: 900 } });
 
 const group = (page: Page, side: "left" | "right"): Locator => page.locator(`[data-tab-group="${side}"]`);
 const barIn = (page: Page, side: "left" | "right"): Locator => group(page, side).locator("[data-proposal-bar]");
+
+/**
+ * 点一组里的那条对话，让它成为刚操作的那一组：点在对话里作者那句话上（两条对话第一轮都是「第 1 轮：请改这几处」，点上去什么都不做）。~~`[data-collab-view="live"]` 的 (20, 20)~~——
+ * 那一点正好是抬头上的「‹ 列表」，一点那一组退回协作主页，「点右组 / 点左组」根本没测到（exp EXP-BATCH40 量的，order-tabs2-fixups ①）。
+ * 点完先核那一组还是那条对话：当前标签没换、没有主页那几行（`[data-thread-row]`）。
+ */
+async function clickIntoThread(page: Page, side: "left" | "right"): Promise<void> {
+  const selected = group(page, side).locator('[role="tab"][aria-selected="true"]');
+  const before = await selected.getAttribute("data-tab-id");
+  expect(before).not.toBeNull();
+  await expect(group(page, side).locator("[data-thread-row]").filter({ visible: true })).toHaveCount(0);
+  await group(page, side).locator('[data-collab-view="live"] article[data-round-index]').first().getByText("第 1 轮：请改这几处", { exact: true }).click();
+  await expect(selected).toHaveAttribute("data-tab-id", before!);
+  await expect(selected).toHaveAttribute("aria-label", "第 1 轮：请改这几处");
+  await expect(group(page, side).locator("[data-thread-row]").filter({ visible: true })).toHaveCount(0);
+}
 const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
 /** 预览时正文那一块（换成「正文预览」，改动标记画在这里面，~~在「章节正文」那个框里~~）。 */
 const preview = (page: Page): Locator => page.getByLabel("正文预览");
@@ -172,7 +188,7 @@ test("live 跟哪一条：只一个对话标签看得见跟它；两组都是对
   await expect(rightRows).toHaveCount(2, { timeout: 30_000 });
   await rowOf("right", "e2e-dual-a").click();
   await expect(barIn(page, "right").locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 30_000 });
-  await barIn(page, "right").getByRole("button", { name: "进入 live mode" }).click();
+  await barIn(page, "right").getByRole("button", { name: "进入提议审阅" }).click();
   await expect(preview(page).locator("[data-diff]").first()).toBeVisible({ timeout: 15_000 });
   // 新的那几个字画成「新增」（逐字对比，新旧交错着排，整句不连在一起，~~`toContainText` 整句~~）。
   await expect(preview(page).locator('[data-diff="added"]').first()).toBeVisible();
@@ -192,22 +208,24 @@ test("live 跟哪一条：只一个对话标签看得见跟它；两组都是对
   await expect(group(page, "right").locator("[data-collab-dock]")).toBeVisible();
   await shoot(page, "1-两组都是对话-聚焦在左.png");
 
-  // 点右组：live 换到 A（右组那一条、一条待处理），左组没有那一条。
-  await group(page, "right").locator('[data-collab-view="live"]').click({ position: { x: 20, y: 20 } });
+  // 点右组：live 换到 A（右组那一条、一条待处理），左组没有那一条。点在对话里作者那句话上（`clickIntoThread`）、点完先核那一组还是那条对话。
+  await clickIntoThread(page, "right");
   await expect(page.locator('[data-tab-group="right"][data-tab-focused]')).toHaveCount(1);
   await expect(barIn(page, "right").locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 15_000 });
   await expect(barIn(page, "left")).toHaveCount(0);
   await shoot(page, "2-两组都是对话-聚焦在右.png");
   // 再点回左组：又换回 B。
-  await group(page, "left").locator('[data-collab-view="live"]').click({ position: { x: 20, y: 20 } });
+  await clickIntoThread(page, "left");
+  await expect(page.locator('[data-tab-group="left"][data-tab-focused]')).toHaveCount(1);
   await expect(barIn(page, "left").locator("[data-proposal-pending]")).toHaveText("2 条待处理", { timeout: 15_000 });
   await expect(barIn(page, "right")).toHaveCount(0);
+  await shoot(page, "2b-两组都是对话-点回左.png");
 
   // —— 3. 一个对话标签都看不见：左组切回正文、进 A 的预览，再把右组收起 → 正文上没有预览、没有提议标记 ——
   await group(page, "left").getByRole("tab", { name: /青绫纸/ }).click();
   await expect(editor(page)).toBeVisible();
   await expect(barIn(page, "right").locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 15_000 });
-  await barIn(page, "right").getByRole("button", { name: "进入 live mode" }).click();
+  await barIn(page, "right").getByRole("button", { name: "进入提议审阅" }).click();
   await expect(preview(page).locator("[data-diff]").first()).toBeVisible({ timeout: 15_000 });
   await page.locator('[data-tab-minimize="right"]').click();
   await expect(preview(page)).toHaveCount(0, { timeout: 15_000 });
@@ -217,6 +235,63 @@ test("live 跟哪一条：只一个对话标签看得见跟它；两组都是对
   await expect(editor(page)).toBeVisible();
   await expect(editor(page)).not.toContainText("被雨气浸透了半边");
   await expect(page.locator("[data-proposal-bar]")).toHaveCount(0);
+});
+
+/*
+  回到协作主页就收掉（作者 11-16「回到主页就收掉」，order-tabs2-fixups ②A）：协作主页不是哪一条对话——对话里进了审阅，点「‹ 列表」回主页：主页上没有提议条、没有弹出栏，正文上没有
+  改动标记，也没有「正在审阅提议」；再点回那条对话：提议条回来、不在审阅中。截图：回到主页以后的样子。
+*/
+test("回到协作主页就收掉 live：对话里进了审阅，点「‹ 列表」——主页上没有提议条、弹出栏，正文上没有改动标记、没有「正在审阅提议」；点回那条对话，提议条回来、不在审阅中", async ({ page, world }) => {
+  test.setTimeout(150_000);
+  await proposeTextRounds(world, { threadId: "e2e-dual-a", chapterId: "c3", rounds: [[{ exact: "被潮气浸透一角", text: "被雨气浸透了半边" }]] });
+  await openChapter3(page);
+  const right = group(page, "right");
+  await right.locator('[data-thread-row="e2e-dual-a"] > button').first().click();
+  await expect(barIn(page, "right").locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 30_000 });
+  await barIn(page, "right").getByRole("button", { name: "进入提议审阅" }).click();
+  await expect(preview(page).locator("[data-diff]").first()).toBeVisible({ timeout: 15_000 });
+  await expect(right.getByText("正在审阅提议", { exact: true })).toBeVisible();
+
+  await right.getByRole("button", { name: "列表", exact: true }).click();
+  await expect(right.locator('[data-thread-row="e2e-dual-a"]')).toBeVisible();
+  await expect(page.locator("[data-proposal-bar]")).toHaveCount(0);
+  await expect(page.locator("[data-proposal-popup]")).toHaveCount(0);
+  await expect(preview(page)).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.locator("[data-diff]")).toHaveCount(0);
+  await expect(page.getByText("正在审阅提议")).toHaveCount(0);
+  await expect(editor(page)).toBeVisible();
+  await expect(editor(page)).not.toContainText("被雨气浸透了半边");
+  await shoot(page, "5-回到主页以后.png");
+
+  // 点回那条对话：提议条回来，不在审阅中（同换跟随对象时退出预览那一个规矩）。
+  await right.locator('[data-thread-row="e2e-dual-a"] > button').first().click();
+  await expect(barIn(page, "right").locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 15_000 });
+  await expect(barIn(page, "right").locator("[data-proposal-previewing]")).toHaveCount(0);
+  await expect(barIn(page, "right").getByRole("button", { name: "进入提议审阅" })).toBeVisible();
+  await expect(preview(page)).toHaveCount(0);
+});
+
+/*
+  一组是协作主页、另一组是对话：跟那条对话，不管聚焦在哪一组（order-tabs2-fixups ②A，同 order-dual-run「看得见的对话标签只有一个：live 跟这一条」）。左组新开一个协作主页并聚焦、
+  右组开着对话 A：提议条在右组（~~两边都没有~~，exp EXP-BATCH40 核到的现状）。
+*/
+test("一组是协作主页（聚焦）、另一组是对话：提议条在对话那一组", async ({ page, world }) => {
+  test.setTimeout(150_000);
+  await proposeTextRounds(world, { threadId: "e2e-dual-a", chapterId: "c3", rounds: [[{ exact: "被潮气浸透一角", text: "被雨气浸透了半边" }]] });
+  await openChapter3(page);
+  await group(page, "right").locator('[data-thread-row="e2e-dual-a"] > button').first().click();
+  await expect(barIn(page, "right").locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 30_000 });
+  // 左组成为刚操作的那一组、在那里开一个协作主页（图标栏「协作」开在刚操作的那一组）。
+  await group(page, "left").getByRole("tab", { name: /青绫纸/ }).click();
+  await railItem(page, "协作").click();
+  const leftHome = group(page, "left").locator('[data-thread-row="e2e-dual-a"]');
+  await expect(leftHome).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('[data-tab-group="left"][data-tab-focused]')).toHaveCount(1);
+  await expect(group(page, "left").getByRole("tab", { name: "协作", exact: true })).toHaveAttribute("aria-selected", "true");
+  // 跟右组那条对话：提议条在右组，左组主页上没有。
+  await expect(barIn(page, "right").locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 15_000 });
+  await expect(barIn(page, "left")).toHaveCount(0);
+  await shoot(page, "6-左组主页聚焦-跟右组对话.png");
 });
 
 /*

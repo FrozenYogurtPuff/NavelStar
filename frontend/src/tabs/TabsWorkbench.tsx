@@ -162,18 +162,24 @@ const TabBody = memo(function TabBodyView({ tab, side, focused, renderPage }: { 
 function TabBar({ side }: { side: GroupSide }) {
   const api = useTabs();
   const group = api.state[side];
+  /*
+    收起这一组那一颗：原型那颗「侧边面板」线条图标（作者 11-16「原来原型里面标签页的折叠按钮很好看，现在改成最小化按钮不好看了，请改回去」，order-tabs2-fixups ③F；
+    ~~「−」~~）。28 见方圆角、悬停半透明白底，同原型 `.tbtn`；竖着居中在标签那一排里。读屏名照旧（「最小化左边标签栏」）。
+  */
   const minimize = (
-    <button
-      type="button"
-      data-tab-minimize={side}
-      aria-label={side === "left" ? "最小化左边标签栏" : "最小化右边标签栏"}
-      title="最小化这一栏"
-      disabled={api.state[side === "left" ? "right" : "left"].minimized}
-      onClick={() => api.minimize(side)}
-      className="grid w-8 shrink-0 place-items-center text-[14px] text-[#9b9086] transition hover:bg-[#ebe4da] hover:text-[#514840] disabled:cursor-not-allowed disabled:opacity-30"
-    >
-      −
-    </button>
+    <div className="flex shrink-0 items-center px-1">
+      <button
+        type="button"
+        data-tab-minimize={side}
+        aria-label={side === "left" ? "最小化左边标签栏" : "最小化右边标签栏"}
+        title="最小化这一栏"
+        disabled={api.state[side === "left" ? "right" : "left"].minimized}
+        onClick={() => api.minimize(side)}
+        className="grid h-7 w-7 place-items-center rounded-[7px] text-[15px] text-[#81766d] transition hover:bg-[#fffdf9]/60 hover:text-[#514840] disabled:cursor-not-allowed disabled:opacity-30"
+      >
+        <Glyph name={side === "left" ? "groupFoldLeft" : "groupFoldRight"} />
+      </button>
+    </div>
   );
   const listRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -198,12 +204,21 @@ function TabBar({ side }: { side: GroupSide }) {
     */
     <div
       data-tab-bar={side}
-      className={`relative flex h-9 shrink-0 items-stretch border-b border-[#e4ddd5] bg-[#f3eee8] ${
+      className={`relative flex h-9 shrink-0 items-stretch bg-[#f3eee8] ${
         api.state.left.minimized || api.state.right.minimized ? "" : side === "left" ? "pr-3" : "pl-3"
       }`}
     >
+      {/*
+        底下那条线（~~整条栏的 `border-b`~~）：画成垫在标签底下的一道，当前那个标签白底盖住它、和下面那一页连成一片（同原型 `.tab.on::after`）；别的标签自己带一道底边。
+        线在 `tablist` 外面：那一层横着滚（`overflow-x-auto` 连带竖着也裁），标签往下探一像素会被裁掉。
+      */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-[#e4ddd5]" />
       {side === "left" && minimize}
-      <div ref={listRef} role="tablist" aria-label={`${GROUP_LABEL[side]}的标签`} className="flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none]">
+      {/*
+        标签之间要分得开（作者 11-16「标签页之间应该有分隔，现在看着都混到一起了」，order-tabs2-fixups ③G；~~一个挨一个、只隔一道浅竖线~~）：照原型，每个标签自己一块（上面两角圆、
+        自己的底色和边），相邻之间空 3px，贴着底下那条线；当前那个白底、盖住底线；悬停浅一档。开多了变窄、横着滚也照样一个个分得开。
+      */}
+      <div ref={listRef} role="tablist" aria-label={`${GROUP_LABEL[side]}的标签`} className="relative flex min-w-0 flex-1 items-end gap-[3px] overflow-x-auto px-1 [scrollbar-width:none]">
         {group.tabs.map((tab) => (
           <TabChip
             key={tab.id}
@@ -349,8 +364,9 @@ function TabChip({ tab, side, active, onMenu }: { tab: Tab; side: GroupSide; act
         }
       }}
       // 最窄 112（~~72~~：开到 8 个章名就只剩一个字，截图 1）：章号 + 三个字的章名 + ×；再多就横着滚（单子第 2 节「先变窄到一个最窄宽度，再多横着滚」）。
-      className={`group/tab relative flex min-w-[112px] max-w-[200px] shrink cursor-pointer items-center gap-1.5 border-r border-[#e4ddd5] pl-2.5 pr-1 text-[12.5px] outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#c59a62] ${
-        active ? "bg-[#fffdf9] text-[#38332e]" : "text-[#7d7268] hover:bg-[#f9f5ef]"
+      // 一块一块（③G，见标签栏那一段）：高 30、上面两角圆 8；当前那个白底、边框、盖住底线（z 高一层、没有底边）；别的浅底、带底边，悬停再浅一档。~~`border-r` 一道浅竖线~~。
+      className={`group/tab relative flex h-[30px] min-w-[112px] max-w-[200px] shrink cursor-pointer items-center gap-1.5 rounded-t-[8px] border border-[#e4ddd5] pl-2.5 pr-1 text-[12.5px] outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#c59a62] ${
+        active ? "z-[1] border-b-transparent bg-[#fffdf9] text-[#38332e]" : "bg-[#f9f5ef] text-[#7d7268] hover:bg-[#fffdf9]/70 hover:text-[#514840]"
       }`}
     >
       <Glyph name={TAB_GLYPH[tab.kind]} className="shrink-0 text-[13px] text-[#9b9086]" />
@@ -393,9 +409,10 @@ function MinimizedStrip({ side, style }: { side: GroupSide; style: CSSProperties
         aria-label={side === "left" ? "还原左边标签栏" : "还原右边标签栏"}
         title="还原"
         onClick={() => api.restore(side)}
-        className="grid h-8 w-8 place-items-center rounded-md text-[13px] text-[#7d7268] transition hover:bg-[#ebe4da] hover:text-[#38332e]"
+        className="grid h-8 w-8 place-items-center rounded-[7px] text-[15px] text-[#7d7268] transition hover:bg-[#ebe4da] hover:text-[#38332e]"
       >
-        <Glyph name="restore" />
+        {/* 原型那颗（③F，`proto-tabs.mjs` 的 `maxR`；左边那一条是它翻过来）：~~`restore` 那个字符~~。 */}
+        <Glyph name={side === "left" ? "groupUnfoldLeft" : "groupUnfoldRight"} />
       </button>
       <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto [scrollbar-width:none]">
         {group.tabs.map((tab) => {

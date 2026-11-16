@@ -38,7 +38,7 @@ const SHOTS = resolve(HERE, "../../.tmp/live-capsule-empty");
 
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "统一侧边栏" });
 const bar = (page: Page) => page.locator("[data-proposal-bar]");
-const capsule = (page: Page) => page.getByRole("group", { name: "live mode 导航" });
+const capsule = (page: Page) => page.getByRole("group", { name: "提议审阅导航" });
 
 async function shoot(page: Page, name: string) {
   mkdirSync(SHOTS, { recursive: true });
@@ -90,19 +90,19 @@ test("没有提议时那一条不出现（三页都是）→ AI 提一条：「�
   await expect(bar(page).locator("[data-proposal-toggle]")).toContainText("提议 1 条");
   // ~~「最新：……」~~ →「第 1 轮：<那条提议的一句说明>」（作者 11-16，第二期 5.2 补 2）。
   await expect(bar(page).locator("[data-proposal-latest]")).toHaveText(/^第 1 轮：/);
-  await expect(bar(page).getByRole("button", { name: "进入 live mode" })).toBeVisible();
+  await expect(bar(page).getByRole("button", { name: "进入提议审阅" })).toBeVisible();
   await shoot(page, "2-pending.png");
 
   // —— 3. 进入 → 弹出栏自己打开、胶囊在最上面一格 → 采纳 → 退出：只剩「提议 1 条」 ——
-  await bar(page).getByRole("button", { name: "进入 live mode" }).click();
+  await bar(page).getByRole("button", { name: "进入提议审阅" }).click();
   await expect(page.locator("[data-proposal-popup]")).toBeVisible();
-  await expect(page.locator("[data-proposal-popup] [data-collab-head]").getByRole("group", { name: "live mode 导航" })).toBeVisible();
+  await expect(page.locator("[data-proposal-popup] [data-collab-head]").getByRole("group", { name: "提议审阅导航" })).toBeVisible();
   await capsule(page).getByRole("button", { name: "应用", exact: true }).click();
   await expect.poll(() => itemStatus(page, world, itemId), { timeout: 15_000 }).toBe("adopted");
-  await capsule(page).getByRole("button", { name: "退出 live mode", exact: true }).click();
+  await capsule(page).getByRole("button", { name: "退出提议审阅", exact: true }).click();
   await expect(capsule(page)).toHaveCount(0);
   await expect(bar(page).locator("[data-proposal-toggle]")).toContainText("提议 1 条");
   await expect(bar(page).locator("[data-proposal-pending]")).toHaveCount(0);
-  await expect(bar(page).getByRole("button", { name: "进入 live mode" })).toHaveCount(0);
+  await expect(bar(page).getByRole("button", { name: "进入提议审阅" })).toHaveCount(0);
   await shoot(page, "3-after-exit.png");
 });

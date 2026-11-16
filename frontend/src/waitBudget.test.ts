@@ -17,7 +17,7 @@ import { describe, expect, it } from "vitest";
 
 /** 真的是需求、要比全局短的那几处：文件 → 允许的值和理由。 */
 const NEEDS_TO_BE_FAST: Record<string, { readonly ms: number; readonly why: string }> = {
-  "src/variants/capsule-first-entry.test.tsx": { ms: 500, why: "第一次进入 live mode 后 500ms 内胶囊上三颗按钮都在（这一条问的就是快）" },
+  "src/variants/capsule-first-entry.test.tsx": { ms: 500, why: "第一次进入提议审阅 后 500ms 内胶囊上三颗按钮都在（这一条问的就是快）" },
 };
 
 const SRC = join(import.meta.dirname, ".");

@@ -13,6 +13,7 @@ import { SessionProvider, useSession, type Session } from "./session";
 import { LiveCharDiff } from "./variants/liveShadowUi";
 import { VariantA } from "./variants/VariantA";
 import { workTextOf } from "./variants/VariantAWrite";
+import { openConversationTab } from "./variants/conversationTab.testkit";
 
 /**
  * diff 三种看法（作者 10-15 第 3 条）：「所有 diff 界面，在 livemode 胶囊上都支持选择『显示新版+/显示旧版-/显示对照』，默认显示对照。选择显示新版时
@@ -206,6 +207,8 @@ function open() {
       <VariantA />
     </SessionProvider>,
   );
+  // 右组新开一个对话标签：live 只跟看得见的对话标签（作者 11-16「回到主页就收掉」，`conversationTab.testkit.ts`）。
+  openConversationTab();
 }
 
 function item(overrides: Partial<ChangeItemView>): ChangeItemView {

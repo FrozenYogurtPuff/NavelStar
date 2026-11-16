@@ -151,10 +151,10 @@ test("浮窗压在胶囊条和底部协作栏上面：↗ 和缩放角那一点�
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(lit.baseURL);
   await lightLive(page, lit);
-  const head = page.getByRole("group", { name: "live mode 导航" });
+  const head = page.getByRole("group", { name: "提议审阅导航" });
   // 前提：只有一份，~~在协作栏那张卡里~~——作者 2026-10-14 挪到页面顶上，在副标题那一行里（胶囊条，`LiveBar`）。顶栏没有自己的层级，浮窗照样压着它。
-  await expect(page.getByRole("group", { name: "live mode 导航" })).toHaveCount(1);
-  await expect(page.locator("[data-collab-head]").getByRole("group", { name: "live mode 导航" })).toHaveCount(1);
+  await expect(page.getByRole("group", { name: "提议审阅导航" })).toHaveCount(1);
+  await expect(page.locator("[data-collab-head]").getByRole("group", { name: "提议审阅导航" })).toHaveCount(1);
   const composer = page.getByRole("textbox", { name: "对这一章说点什么" });
 
   const id = await newWindow(page);

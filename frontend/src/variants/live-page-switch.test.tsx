@@ -131,7 +131,7 @@ const paneTab = (name: string) => railButton(name);
 const capsuleButton = (name: string) => {
   // AI 顺势进的预览弹出栏收着（第二期 2c，`liveEnteredBy`）：胶囊条在那一栏最上面一格，先展开（作者也是这样点的）。
   openProposalPopup();
-  return within(screen.getByRole("group", { name: "live mode 导航" })).getByRole("button", { name });
+  return within(screen.getByRole("group", { name: "提议审阅导航" })).getByRole("button", { name });
 };
 
 /** 一轮里第一条流过来：live 自己落到时间轴、选中 t3。作者人在创作页上发的话。~~「轮播中」~~（10-15 拿掉了）。 */

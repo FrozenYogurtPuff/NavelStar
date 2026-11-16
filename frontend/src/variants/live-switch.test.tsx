@@ -9,6 +9,7 @@ import { enterLiveThread, openProposalPopup } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 import { workTextOf } from "./VariantAWrite";
+import { openConversationTab } from "./conversationTab.testkit";
 
 /**
  * ~~Live mode · L9：两处开关 + 退出要真的关掉它。~~——作者 2026-10-15：「删除设置中的 live mode 开关。从现在开始，live mode永远不可禁用，成为程序的
@@ -75,14 +76,16 @@ function open() {
       <VariantA />
     </SessionProvider>,
   );
+  // 右组新开一个对话标签：live 只跟看得见的对话标签（作者 11-16「回到主页就收掉」，`conversationTab.testkit.ts`）。
+  openConversationTab();
 }
 
 /*
  * ~~`openWithPanel()`：连设置页那一格一起挂（屏幕上只剩设置页那一处开关）~~、~~`liveBox()`：屏幕上那颗开关~~——作者 2026-10-15 开关拿掉了。
- * 重新进入改从胶囊条上那颗「进入 live mode」点（`liveEnter`，作者 10-15：「可以点击 进入 icon 按钮进入 livemode」）。
+ * 重新进入改从胶囊条上那颗「进入提议审阅」点（`liveEnter`，作者 10-15：「可以点击 进入 icon 按钮进入 livemode」）。
  */
-const enterButton = () => screen.getByRole("button", { name: "进入 live mode" });
-const exitButton = () => screen.getByRole("button", { name: "退出 live mode" });
+const enterButton = () => screen.getByRole("button", { name: "进入提议审阅" });
+const exitButton = () => screen.getByRole("button", { name: "退出提议审阅" });
 
 function item(overrides: Partial<ChangeItemView>): ChangeItemView {
   return {
@@ -422,17 +425,17 @@ describe("live mode 永远开着；退出只结束这一次预览（作者 2026-
  * ——**2026-10-05 胶囊并进协作栏那张「live mode」卡的抬头**（作者：「live mode的胶囊合并到侧边栏的 live mode section 中，拼到红框的
  * 地方里」），没有浮层、也就没有按窗宽分的两种形态。
  *
- * ~~换成守它现在的样子：不管窗多宽、改不改窗宽，live 的导航只有一行，就在那张卡里~~——**作者 2026-10-14 又把它挪到顶上**（「进入 live mode 后，
+ * ~~换成守它现在的样子：不管窗多宽、改不改窗宽，live 的导航只有一行，就在那张卡里~~——**作者 2026-10-14 又把它挪到顶上**（「进入提议审阅 后，
  * live mode 胶囊显示位置改变：从上半栏中的顶栏（见图片绿框位置）移动到此处（见图片红框位置）」），那张卡改名「提议列表」、抬头只剩标题和收起箭头。
  * 守的换成：**不管窗多宽、改不改窗宽，live 的导航只有一行，是 `TopBar` 底下副标题那一行里的胶囊条（`LiveBar`），卡里一份都没有**。哪天又在卡里
- * 或者页面上别处另摆一份，「live mode 导航」就数出两行。真浏览器里胶囊条和右边那一格一样宽、三页常驻在 `e2e/live-capsule-bar.spec.ts`。
+ * 或者页面上别处另摆一份，「提议审阅导航」就数出两行。真浏览器里胶囊条和右边那一格一样宽、三页常驻在 `e2e/live-capsule-bar.spec.ts`。
  */
 describe("live 导航只在那一条胶囊条里（~~顶栏~~ 协作栏最上面那一行；~~够宽才浮~~、~~在协作栏那张卡里~~）", () => {
   const setWidth = (width: number) => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
   };
-  /** 页面上每一行「live mode 导航」，连藏着的也数（多出来一份藏着也是第二份说法）。 */
-  const navs = () => [...document.querySelectorAll<HTMLElement>('[role="group"][aria-label="live mode 导航"]')];
+  /** 页面上每一行「提议审阅导航」，连藏着的也数（多出来一份藏着也是第二份说法）。 */
+  const navs = () => [...document.querySelectorAll<HTMLElement>('[role="group"][aria-label="提议审阅导航"]')];
   const expectOnlyInBar = () => {
     expect(navs()).toHaveLength(1);
     const bar = navs()[0];
@@ -452,7 +455,7 @@ describe("live 导航只在那一条胶囊条里（~~顶栏~~ 协作栏最上面
       arrive(rename("i1", "c1", "夜巡"));
       // AI 顺势进的预览弹出栏收着（第二期 2c，`liveEnteredBy`）：胶囊条在那一栏最上面一格，先展开。
       openProposalPopup();
-      expect(screen.getByRole("group", { name: "live mode 导航" })).toBeVisible();
+      expect(screen.getByRole("group", { name: "提议审阅导航" })).toBeVisible();
       expectOnlyInBar();
     });
   }

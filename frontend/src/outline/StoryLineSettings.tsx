@@ -174,7 +174,7 @@ export function StoryLineSettings({ lineId, onClose }: { lineId: string; onClose
           </div>
           {locked && (
             // ~~「live mode 正在看提议，这里先只能看；退出 live mode 再改。」~~（作者 10-29 文案自查，CONTROL 定）：开头分预览提议 / 查看历史修改。
-            <p className="mt-2 text-[12.5px] text-[#a0958a]">{lock.lead}，这里先只能看。退出 live mode 再改。</p>
+            <p className="mt-2 text-[12.5px] text-[#a0958a]">{lock.lead}，这里先只能看。退出提议审阅再改。</p>
           )}
 
           <div className="mt-6">
