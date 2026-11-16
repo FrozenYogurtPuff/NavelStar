@@ -6,6 +6,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { startFakeChatProvider, type FakeChatProvider, type ParallelCall } from "./lib/fakeChatProvider";
 import { startReviseWorld, startSampleWorld, type World } from "./lib/world";
 import { railItem } from "./lib/nav";
+import { openCapsule } from "./lib/proposalBar";
 
 /**
  * 继续抽卡的几版收进同一张卡组，横向翻「版本 1 / 2 / 3」（作者 10-28：「新版本与旧版本是并行的，而不是替代关系，改名叫版本1、版本2，取消新/旧的说法」
@@ -82,6 +83,8 @@ async function firstRound(page: Page, world: World): Promise<string> {
   await expect(sidebar(page).getByText("这几处都提好了。")).toHaveCount(1, { timeout: 30_000 });
   const enter = page.getByRole("button", { name: "进入 live mode" });
   if (await enter.isVisible()) await enter.click();
+  // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+  await openCapsule(page);
   await expect(count(page)).toHaveText("1/1", { timeout: 30_000 });
   return onDisk(world)[0].id;
 }

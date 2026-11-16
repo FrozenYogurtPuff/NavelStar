@@ -6,6 +6,7 @@ import { disposeAllWorlds, startGatedWorld, startSampleWorld, type World } from 
 import { openFloatList } from "./lib/floatList";
 import { closeContextCard, openContextCard } from "./lib/contextCard";
 import { openMore, railItem } from "./lib/nav";
+import { openCapsule } from "./lib/proposalBar";
 
 /**
  * 浮窗压在谁上面、在谁下面（CONTROL 09-30：「浮窗是作者自己摆的，它压在页面上这些常驻的浮层上面（协作栏、live 胶囊、浮窗按钮、
@@ -133,7 +134,8 @@ async function lightLive(page: Page, lit: World) {
   await page.getByRole("button", { name: "发送" }).click();
   await lit.waitForGate!();
   lit.releaseGate!();
-  await expect(page.getByRole("group", { name: "live mode 导航" })).toBeVisible({ timeout: 30_000 });
+  // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+  await openCapsule(page);
 }
 
 /*

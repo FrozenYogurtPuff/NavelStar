@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startReviseWorld, type World } from "./lib/world";
 import { railItem } from "./lib/nav";
+import { openCapsule } from "./lib/proposalBar";
 
 /**
  * 同一处有两版、采纳一版另一版自动拒绝（作者 10-28；~~作废~~）之后，live 胶囊的计数、拖动条、各档的数不许乱（作者 10-11：「接纳新出的修改，导致旧修改作废之后，好像
@@ -128,6 +129,8 @@ async function open(page: Page, words: string, total: number) {
   // 流过来时 live 自己进预览；没进（设置里关着自动跳之类）就从面板上点进去。
   const enter = panel(page).page().getByRole("button", { name: "进入 live mode" });
   if (await enter.isVisible()) await enter.click();
+  // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+  await openCapsule(page);
   await expect(count(page)).toHaveText(new RegExp(`^\\d/${total}$`), { timeout: 30_000 });
 }
 

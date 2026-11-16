@@ -286,7 +286,14 @@ test("技能像其他部分一样：摊开时在「写作守则」下面一块�
   await expect(contextCard(page)).toHaveCount(0);
   const chip = chipRow(page).locator('[data-context-chip="skills"]');
   await expect(chip).toHaveText("技能2");
-  expect(await chip.evaluate((node) => node.previousElementSibling?.getAttribute("data-context-chip") ?? null)).toBe("rule");
+  // 前一枚（~~紧挨着的那个元素~~：第二期 2d 一行里各枚之间隔着「·」那一小段）。
+  expect(
+    await chip.evaluate((node) => {
+      let at = node.previousElementSibling;
+      while (at !== null && !at.hasAttribute("data-context-chip")) at = at.previousElementSibling;
+      return at?.getAttribute("data-context-chip") ?? null;
+    }),
+  ).toBe("rule");
   await expect(page.getByRole("button", { name: /^＋ 添加.*技能$/ })).toHaveCount(0);
   await expect(block(page)).toHaveCount(0);
   expect(await countNow()).toBe(before + 2);

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startReviseWorld, type World } from "./lib/world";
 import { railItem } from "./lib/nav";
+import { openCapsule } from "./lib/proposalBar";
 
 /**
  * 同一家几版都对着书里的原文记（单子 order-be-version-book-coords，CONTROL 10-29 定）：按段号换掉一段、再在那张卡上「继续抽卡」（~~重新抽卡~~，
@@ -106,6 +107,8 @@ test("按段号换掉的那一段继续抽卡：第 2 版对回书里原来那�
   await expect(sidebar(page).getByText("这几处都提好了。")).toHaveCount(1, { timeout: 30_000 });
   const enter = page.getByRole("button", { name: "进入 live mode" });
   if (await enter.isVisible()) await enter.click();
+  // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+  await openCapsule(page);
   await expect(count(page)).toHaveText("1/1", { timeout: 30_000 });
   const [first] = onDisk(world);
   expect([first.status, first.text, first.target.replace_from, first.target.replace_to]).toEqual(["pending", FIRST, 5, 5]);

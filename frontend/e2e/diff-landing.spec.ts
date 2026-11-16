@@ -5,6 +5,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { card, landed, openRound, settle } from "./lib/landing";
 import { proposeToolRounds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
 import { putCollabOn, railItem } from "./lib/nav";
+import { openCapsule } from "./lib/proposalBar";
 
 /**
  * 换到一条提议时，主界面落到那一条第一处改动上（作者 10-12：「diff mode里预览部分，直接移动到出现diff的部分：如参考资料中中间才出现diff，
@@ -358,7 +359,8 @@ gated("生成中：落过一次以后作者接管、把改动滚出视野，后�
     await expect(page.locator("[data-world-main]")).toContainText("闸前的第一条提议。");
     await landed(page, mark, "第一条", false);
     // 作者按一下胶囊（接管本轮：之后流过来的不再自动跳），把那一栏滚到底——改动整个滚出视野（还看得见的话，重落一次也不动，问不出拉没拉回）。
-    await page.getByRole("button", { name: "下一处" }).click();
+    // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+    await (await openCapsule(page)).getByRole("button", { name: "下一处" }).click();
     const scroller = page.getByTestId("world-list-scroll");
     const held = await scroller.evaluate((node) => {
       node.scrollTop = node.scrollHeight;

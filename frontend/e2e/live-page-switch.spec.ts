@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Page } from "@playwright/test";
 import { startCarouselWorld, startGatedWorld, type World } from "./lib/world";
 import { railItem } from "./lib/nav";
+import { openCapsule } from "./lib/proposalBar";
 
 /*
   生成中作者自己换页，live 不把他拽回去。~~算接手本轮（CONTROL 10-13 问：「生成中自己换页：你自己换了页，live 还会把你拽回提议那一页。要不要
@@ -91,6 +92,8 @@ gated("A · 第一条落到世界观页后，作者点顶部导航到创作页�
     await world.waitForGate!();
     // live 自己把人带到世界观页 k1 那张卡上（第一条亮起来：光标空着，CONTROL 10-15 定的第 1 条）。
     await expect(page.locator("[data-live-card-text]")).toContainText("闸前的第一条提议。", { timeout: 30_000 });
+    // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+    await openCapsule(page);
     await expect(page.locator("[data-live-count]")).toHaveText("1/1");
 
     await railItem(page, "正文").click();
@@ -130,6 +133,8 @@ carousel("B · 第一条落到创作页（正文）后，作者点顶部导航�
   try {
     await send(page, "请把第三章这三处改一改");
     await world.waitForStep!(2);
+    // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+    await openCapsule(page, 15_000);
     await expect(count).toHaveText("1/1", { timeout: 15_000 });
 
     await railItem(page, "设定卡").click();

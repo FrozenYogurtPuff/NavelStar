@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startReviseWorld, type World } from "./lib/world";
 import { railItem } from "./lib/nav";
+import { openCapsule } from "./lib/proposalBar";
 
 /**
  * live 的队列随时重算（作者 10-12：「每一轮对话结束、生成了新的条目，以及每次一点击接受/拒绝导致旧的条目失效等等后，就重新计算live mode
@@ -165,6 +166,8 @@ test("两轮：第 1 轮采纳的那一条到第 2 轮就不在队里；第 2 �
   await say(page, "改「被潮气浸透一角」「浆色也对不上」", 1);
   const enter = panel(page).page().getByRole("button", { name: "进入 live mode" });
   if (await enter.isVisible()) await enter.click();
+  // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+  await openCapsule(page);
   await expect(count(page)).toHaveText(/^\d\/2$/, { timeout: 30_000 });
   await expect.poll(() => labelsOf(page, world.baseURL), { timeout: 15_000 }).toEqual(["A", "B"]);
   await goTo(page, 1, 2);

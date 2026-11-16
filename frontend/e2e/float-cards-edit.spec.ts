@@ -5,6 +5,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
 import { railItem } from "./lib/nav";
+import { openCapsule } from "./lib/proposalBar";
 
 /**
  * 浮窗卡上改正文（F3′），在真浏览器里走一遍：
@@ -239,7 +240,8 @@ test("live 正画着 diff：浮窗卡上的正文一律只读，顶上一行说�
     await lit.waitForGate!();
     lit.releaseGate!();
     // live 亮了：协作栏那张卡抬头上的导航那一行（~~浮着的胶囊 `data-live-capsule`~~，2026-10-05 并进卡里）。
-    await expect(page.getByRole("group", { name: "live mode 导航" })).toBeVisible({ timeout: 30_000 });
+    // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+    await openCapsule(page);
     // 这一条提议落在世界观页（浮窗那一层只挂在创作页，跟着卸掉）；回创作页，live 还开着、diff 还画着。
     await railItem(page, "正文").click();
     await expect(page.getByRole("group", { name: "live mode 导航" })).toBeVisible();

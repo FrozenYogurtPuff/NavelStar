@@ -103,6 +103,10 @@ const B_TEXT = "B：北衙三年前是什么样子？";
 test("A 正在回答时切到 B 发一句：B 马上开始回答、A 照常答完、各在各的对话里（两条都按真后端读回来核）", async ({ page, world, provider }) => {
   test.setTimeout(150_000);
   await useFakeModel(world, provider);
+  const aborted: string[] = [];
+  page.on("requestfailed", (request) => {
+    if (request.url().includes("/agent/chat")) aborted.push(request.failure()?.errorText ?? "");
+  });
   await openChapter3(page);
   provider.hold();
 
@@ -131,14 +135,16 @@ test("A 正在回答时切到 B 发一句：B 马上开始回答、A 照常答�
   // 服务商那头：两次对话请求都到了（先 A 后 B），A 那一次没被掐断。
   const chats = () => provider.seen.filter((one) => one.tools.length > 0);
   await expect.poll(() => chats().map((one) => one.userText)).toEqual([A_TEXT, B_TEXT]);
-  expect(chats().map((one) => one.closed)).toEqual([false, false]);
+  // ~~服务商记下的 `closed`~~：Node 读完请求体就报 close，压在闸上又照常说完的那一次也记成 closed，说明不了什么（同 collab-running U2）。掐没掐断看浏览器那头的请求失败没有、
+  // 放闸以后两条各自存下整句（句号是放闸以后才吐的那一块）。
+  expect(aborted).toEqual([]);
   await shoot(page, "3-A正在回答时切到B.png");
 
   // —— 放闸：A、B 各自答完，各在各的对话里 ——
   provider.release();
   await expect.poll(() => storedRounds(world, A_TEXT), { timeout: 30_000 }).toEqual([{ question: A_TEXT, answer: "收到（model-a）。" }]);
   await expect.poll(() => storedRounds(world, B_TEXT), { timeout: 30_000 }).toEqual([{ question: B_TEXT, answer: "收到（model-a）。" }]);
-  expect(chats().map((one) => one.closed)).toEqual([false, false]);
+  expect(aborted).toEqual([]);
   await expect(sidebar.getByText("收到（model-a）。", { exact: true })).toBeVisible();
   await tabA.click();
   await expect(sidebar.getByTestId("collab-thread").getByText(A_TEXT)).toBeVisible();
@@ -166,7 +172,8 @@ test("live 跟哪一条：只一个对话标签看得见跟它；两组都是对
   await expect(barIn(page, "right").locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 30_000 });
   await barIn(page, "right").getByRole("button", { name: "进入 live mode" }).click();
   await expect(preview(page).locator("[data-diff]").first()).toBeVisible({ timeout: 15_000 });
-  await expect(preview(page)).toContainText("被雨气浸透了半边");
+  // 新的那几个字画成「新增」（逐字对比，新旧交错着排，整句不连在一起，~~`toContainText` 整句~~）。
+  await expect(preview(page).locator('[data-diff="added"]').first()).toBeVisible();
 
   // —— 2. 两组都是对话：左组开一个协作主页、点 B → 左组 B（聚焦）、右组 A ——
   // 让左组成为刚操作的那一组（图标栏「协作」开在那一组）：点它当前那个标签（预览时正文换成了「正文预览」，不点在改动标记上）。

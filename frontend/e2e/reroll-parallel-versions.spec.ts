@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startReviseWorld, type World } from "./lib/world";
 import { railItem } from "./lib/nav";
+import { openCapsule } from "./lib/proposalBar";
 
 /**
  * 继续抽卡出来的几版并行（作者 2026-10-28：「新版本与旧版本是并行的，而不是替代关系」）：~~点「继续抽卡」后，新版本一到就把旧版本记成
@@ -82,6 +83,8 @@ async function firstRound(page: Page, world: World): Promise<string> {
   await expect(sidebar(page).getByText("这几处都提好了。")).toHaveCount(1, { timeout: 30_000 });
   const enter = page.getByRole("button", { name: "进入 live mode" });
   if (await enter.isVisible()) await enter.click();
+  // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+  await openCapsule(page);
   await expect(count(page)).toHaveText("1/1", { timeout: 30_000 });
   const [old] = onDisk(world);
   expect(onDisk(world)).toEqual([{ id: old.id, status: "pending", note: null, from: null, text: "浆色怎么也仿不出来" }]);

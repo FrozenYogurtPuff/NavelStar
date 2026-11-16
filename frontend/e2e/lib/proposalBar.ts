@@ -18,3 +18,15 @@ export async function openProposalPopup(page: Page): Promise<void> {
   await proposalBar(page).locator("[data-proposal-toggle]").click();
   await expect(proposalPopup(page)).toBeVisible();
 }
+
+/**
+ * 等 live 进了预览、把胶囊亮出来：**AI 顺势进的预览弹出栏收着**（`liveEnteredBy`，第二期 2c），那一条上写「预览中 n/N」，胶囊在收着的那一栏里——等到那一句（或者
+ * 弹出栏已经开着、胶囊已经在），点开，交回胶囊（「live mode 导航」）。~~直接等胶囊出现~~：AI 顺势进的那一种胶囊不在眼前，等到超时（第二期全量 @f0d258f 22 条红在这）。
+ */
+export async function openCapsule(page: Page, timeout = 30_000): Promise<Locator> {
+  const capsule = page.getByRole("group", { name: "live mode 导航" });
+  await expect(proposalBar(page).locator("[data-proposal-previewing]").or(capsule).first()).toBeVisible({ timeout });
+  await openProposalPopup(page);
+  await expect(capsule).toBeVisible();
+  return capsule;
+}

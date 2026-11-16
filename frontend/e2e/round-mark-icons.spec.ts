@@ -231,7 +231,8 @@ test("目录那一排每轮一颗：已采纳 ✓、已拒绝 ✕、部分采纳
   */
   const rounds30 = strip.locator("xpath=following-sibling::span[1]");
   const when = busy.locator("[data-thread-first]").locator("xpath=../span[last()]");
-  await expect(rounds30).toHaveText("30 轮");
+  // 那一格写「钉在哪 · N 轮」（第二期 5.1）：认结尾那一截。
+  await expect(rounds30).toHaveText(/(^|· )30 轮$/);
   await expect(when).toBeVisible();
   const roundsBox = await box(rounds30, "「30 轮」");
   const whenBox = await box(when, "相对时间");

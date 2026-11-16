@@ -6,6 +6,7 @@ import { expect, test as base, type Locator, type Page, type Request, type Route
 import { failedShapes, watchStatusTrail } from "./lib/statusTrail";
 import { startDecideWorld, type World } from "./lib/world";
 import { railItem } from "./lib/nav";
+import { openCapsule } from "./lib/proposalBar";
 
 /**
  * 采纳搬到后端 · 第 1 批（作者 11-01「按理说AI调用工具不需要走前端，你这样太耦合了」；单子 order-fe-adopt-b1，设计
@@ -148,7 +149,8 @@ test("AI 删章：从「可以，就这个」发出去到卡上「已采纳」�
   await say(page, "把「南市」这一章删掉", "提好了。");
   const card = cards(page, 0).first();
   await expect(card.getByRole("button", { name: "应用" })).toBeVisible({ timeout: 15_000 });
-  // live 开着、那一行在：记的是两样。
+  // live 开着、那一行在：记的是两样。AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+  await openCapsule(page);
   await expect(page.locator("[data-live-panel-counts]")).toHaveText(/^待处理 1 · /);
 
   const trail = await watchStatusTrail(page);
@@ -370,8 +372,8 @@ test("混着一起采纳：一条删章（后端）+ 一条改章名（前端老
   await expect(cards(page, 0)).toHaveCount(2, { timeout: 15_000 });
   const pointsBefore = await historyCount(world, "before-apply");
 
-  // 那一轮提完就进了 live mode（胶囊停在第 1 处）。
-  const capsule = page.getByRole("group", { name: "live mode 导航" });
+  // 那一轮提完就进了 live mode（胶囊停在第 1 处）。AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+  const capsule = await openCapsule(page);
   await expect(capsule.locator("[data-live-count]")).toHaveText("1/2", { timeout: 30_000 });
   await capsule.getByRole("button", { name: "下一处", exact: true }).click();
   await expect(capsule.locator("[data-live-count]")).toHaveText("2/2");

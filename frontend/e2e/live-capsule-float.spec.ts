@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { disposeAllWorlds, startGatedWorld } from "./lib/world";
 import { railItem, railLabelOf } from "./lib/nav";
+import { openCapsule } from "./lib/proposalBar";
 
 /**
  * ~~胶囊浮起来**不许盖住三页抬头上的任何可点元素**（作者 2026-09-20 要它浮；CONTROL 裁的是「够宽就浮，窄了退回占一行」）~~——
@@ -87,7 +88,8 @@ for (const width of [1440, 1280]) {
       await page.getByRole("button", { name: "发送" }).click();
       await lit.waitForGate!();
       lit.releaseGate!();
-      await expect(page.getByRole("group", { name: "live mode 导航" })).toBeVisible({ timeout: 30_000 });
+      // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+      await openCapsule(page);
       /*
         走三页之前等**这一轮生成完**（~~卡上那句「轮播中」收掉，`data-live-carousel`~~——作者 10-15 轮播拿掉了，那一句不再有；等收尾那句话出来、
         面板那一趟读落定）。~~导航在第一条提议一到就亮了，可这一轮还在生成：生成中 live 自动跟着跳——第二条到了跳过去、生成完跳回第一条待处理的

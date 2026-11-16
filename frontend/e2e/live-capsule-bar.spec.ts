@@ -124,7 +124,11 @@ async function measure(page: Page) {
       scroll: document.documentElement.scrollWidth,
       bar: barRect,
       side,
-      row: box(document.querySelector("[data-collab-head]")),
+      /*
+        胶囊格里胶囊那一行（`LiveBar` 的 `inline`：`data-collab-head` 里那一格 `h-9`）——~~整个 `data-collab-head`~~：第二期 2c 起「···」摊开那一组、继续抽卡的框排在这一格里胶囊底下，
+        摊开时整格变高，拿它比胶囊的上下沿就红在「···」开着那一步（全量 @f0d258f）。胶囊不在那一格里（不该）时是 null。
+      */
+      row: box(barEl !== null && barEl.closest("[data-collab-head]") !== null ? barEl.parentElement : null),
       fold: barEl?.getAttribute("data-live-fold") ?? null,
       kind: barEl?.getAttribute("data-live-bar") ?? null,
       hits,

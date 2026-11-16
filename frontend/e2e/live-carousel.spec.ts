@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Page } from "@playwright/test";
 import { startCarousel4World, type World } from "./lib/world";
 import { railItem } from "./lib/nav";
+import { openCapsule } from "./lib/proposalBar";
 
 /*
   live mode 不再自动跳（作者 2026-10-15：「live mode不自动跳转，只要用户不点击，永远停留在第一条。」）。
@@ -108,6 +109,8 @@ test("流过来四条：第 1 条亮成 1/1，之后只排队（1/2、1/3、1/4�
   try {
     // 第 1 条落库、流到了（模型停在第 2 步之前）：光标空着，它亮起来。
     await world.waitForStep!(2);
+    // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+    await openCapsule(page, SETTLE_MS);
     await expect(count).toHaveText("1/1", { timeout: SETTLE_MS });
     await expect.poll(() => painted(page)).toEqual([AFTER[0]]);
     await recordCounts(page);
@@ -159,6 +162,8 @@ test("作者点到第 3 条：之后流进来的不把他拽走，生成完也�
   const count = capsule(page).locator("[data-live-count]");
   try {
     await world.waitForStep!(2);
+    // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+    await openCapsule(page, SETTLE_MS);
     await expect(count).toHaveText("1/1", { timeout: SETTLE_MS });
     world.releaseStep!(2);
     await world.waitForStep!(3);
@@ -198,6 +203,8 @@ test("第 1 条在胶囊上 ✓ 以后跳到第 2 条（作者动作带出的，
   const count = capsule(page).locator("[data-live-count]");
   try {
     await world.waitForStep!(2);
+    // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+    await openCapsule(page, SETTLE_MS);
     await expect(count).toHaveText("1/1", { timeout: SETTLE_MS });
     world.releaseStep!(2);
     await world.waitForStep!(3);

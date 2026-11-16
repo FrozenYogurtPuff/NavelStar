@@ -121,10 +121,12 @@ test("@北衙：选中后清单里手动加了它、上面那排多一枚，框�
   await expect(box(page)).toHaveValue("看看");
   const chip = sidebar(page).locator('[data-context-pinned="card:k4"]');
   await expect(chip).toContainText("北衙");
-  // 清单里：设定那一段多了北衙，是手动加的那一条（摊开「共 N 项」看）。
+  // 清单里：设定那一段多了北衙，是手动加的那一条（点「共 N 项」看）。~~摊开卡在侧栏里、再点一次收起~~：第二期 2d 是盖在整页上的弹窗，在弹窗里找、点「关闭上下文」关上。
   await sidebar(page).locator('[data-context-chip="total"]').click();
-  await expect(sidebar(page).locator('[data-context-entry="card:k4"]').first()).toBeVisible();
-  await sidebar(page).locator('[data-context-chip="total"]').click();
+  const contextDialog = page.getByRole("dialog", { name: "上下文" });
+  await expect(contextDialog.locator('[data-context-entry="card:k4"]').first()).toBeVisible();
+  await contextDialog.getByRole("button", { name: "关闭上下文" }).click();
+  await expect(contextDialog).toHaveCount(0);
   await page.mouse.move(2, 2);
   await shoot(page, "2-选中以后.png");
 

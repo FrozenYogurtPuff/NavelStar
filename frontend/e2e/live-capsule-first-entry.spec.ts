@@ -3,6 +3,7 @@ import { proposeTextRounds, startGatedWorld, startSampleWorld, type World } from
 import { previewJumps } from "./lib/cardJump";
 import { enterFromDirectory } from "./lib/openThread";
 import { railItem } from "./lib/nav";
+import { openCapsule } from "./lib/proposalBar";
 
 /*
   第一次进入 live mode，胶囊停在第一条上要有批阅按钮（作者 2026-09-24：「第一次进入livemode的时候，第一条的胶囊上经常没有决策
@@ -117,7 +118,8 @@ gated("d · AI 流式提出第一条，live 开着，自动进入预览", async 
   try {
     // 第一条落库之后闸住第二条：这一刻预览里只有它。胶囊从它流到那一刻起出现，量那之后的 500ms。
     await world.waitForGate!();
-    await expect(page.getByRole("group", { name: "live mode 导航" })).toBeVisible({ timeout: 15_000 });
+    // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。（那一条上写「预览中 1/1」；~~胶囊自己出现~~。）量的是点开以后那 500ms。
+    await openCapsule(page, 15_000);
     await deckWithin500ms(page, "1/1");
   } finally {
     world.releaseGate!();
