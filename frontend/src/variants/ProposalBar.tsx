@@ -13,7 +13,8 @@ import { Progress, STATUS_GLYPH } from "./LiveProgressCard";
 
 /**
  * 输入框上面那一条（作者 11-15，单子 order-tabs 5.2「提议 + 待处理合成一条，钉在输入框上面」）：「提议 N 条 · M 条待处理 · 最新：……」+ ⌃。这条对话一条提议都没有、
- * 也不在预览时不画。点了往上弹出一栏（照作者给的参考图：输入框上面往上弹出的一个圆角浮层，一行一项、自己有滚动条）：
+ * 也不在预览时不画。点了往上弹出一栏（照作者给的参考图：输入框上面往上弹出的一个圆角浮层，一行一项、自己有滚动条；~~浮在对话上面~~占地方、对话让出那么高，
+ * 见下面 `return` 那一段）：
  *
  * - **最上面一格是原来的 live 胶囊条**（`LiveBar`，~~协作栏最上面那一行 `data-collab-head`~~）——‹ n/N ›、悬停计数出拖动条、版本、✓ ✓✓ ✕ 继续抽卡 / 撤销、
  *   diff 看法、放不下折进「···」、退出，看一张已处理的卡时那一档「只能看」，一样不少；胶囊下面那一格（继续抽卡的框、正在应用、停下那一句）排在它下面。只在预览时有。
@@ -88,14 +89,20 @@ export function ProposalBar() {
   };
 
   return (
-    <div ref={shellRef} data-proposal-bar="" className="relative mb-1.5 shrink-0" onKeyDown={onKeyDown}>
+    /*
+      弹出栏**占地方**（排在这一条上面、输入框那一截往上长，对话那一片让出这么高），~~浮在对话上面（`absolute bottom-full`）~~：浮着的话盖住对话下半截，
+      预览时点外面又不收——最后那一轮的卡（「应用」、卡上改字）、失败那一格的「重试」都够不着，滚也滚不出来（对话滚到底，底还压在它下面；e2e
+      inline-edit-proposal / collab-running U6，第二期全量 @980cf00）。占地方以后被挤到下面的那几行滚得到。样子照旧：圆角、往上的影子。
+      这一截可缩（`min-h-0 shrink`，同输入框那一截）：窗口矮时弹出栏先缩、在自己里面滚，这一条不缩。
+    */
+    <div ref={shellRef} data-proposal-bar="" className="mb-1.5 flex min-h-0 shrink flex-col" onKeyDown={onKeyDown}>
       {open && (
         <div
           data-proposal-popup=""
           role="region"
           aria-label="提议"
           style={maxHeight === null ? undefined : { maxHeight }}
-          className="absolute inset-x-0 bottom-full z-30 mb-1.5 flex max-h-[50vh] flex-col overflow-hidden rounded-xl border border-[#e4d9cb] bg-[#fbf8f3] shadow-[0_-6px_24px_rgba(73,58,43,0.16)]"
+          className="mb-1.5 flex min-h-0 shrink flex-col overflow-hidden rounded-xl border border-[#e4d9cb] bg-[#fbf8f3] shadow-[0_-6px_24px_rgba(73,58,43,0.16)]"
         >
           {previewing && (
             <div data-collab-head="" className="shrink-0 border-b border-[#ece5db]">
@@ -107,7 +114,7 @@ export function ProposalBar() {
           </div>
         </div>
       )}
-      <div className="flex items-center gap-1 rounded-lg border border-[#e4d9cb] bg-[#fbf8f3] py-0.5 pl-2.5 pr-1 text-[12px] leading-5">
+      <div className="flex shrink-0 items-center gap-1 rounded-lg border border-[#e4d9cb] bg-[#fbf8f3] py-0.5 pl-2.5 pr-1 text-[12px] leading-5">
         <button
           type="button"
           data-proposal-toggle=""
