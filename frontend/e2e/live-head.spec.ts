@@ -69,10 +69,14 @@ async function enter(page: Page) {
 }
 
 /** 截卡那一块（上下各留一点边），鼠标先挪开、过渡冻住。 */
-async function shootCard(page: Page, name: string) {
+/**
+ * 截一张给人看的图：`target` 缺省是弹出栏里那张提议列表；弹出栏收着时截那一条（`bar`）。~~收着时也截那张卡、`.catch` 吞掉~~：那张卡不在，
+ * `boundingBox` 一直等到整条测试超时（第二期全量 @980cf00 红在这儿）。
+ */
+async function shootCard(page: Page, name: string, target: Locator = card(page)) {
   await page.mouse.move(2, 2);
-  const found = await card(page).boundingBox();
-  if (found === null) throw new Error("量不到 live 卡");
+  const found = await target.boundingBox({ timeout: 10_000 });
+  if (found === null) throw new Error("量不到要截的那一块");
   await page.screenshot({
     path: resolve(SHOTS, name),
     animations: "disabled",
@@ -204,7 +208,7 @@ test.describe("协作栏正常宽（316）", () => {
       await expect(card(page)).toHaveCount(0);
       await expect(bar(page).locator("[data-proposal-previewing]")).toHaveText("预览中 1/3");
       await expect(bar(page).getByRole("button", { name: "退出 live mode", exact: true })).toBeVisible();
-      await shootCard(page, "4-collapsed.png").catch(() => undefined);
+      await shootCard(page, "4-collapsed.png", bar(page));
 
       /*
         再展开按 ✓：真的采纳（对话里那张卡变「已采纳」），记下之后自己跳到下一条待处理的。~~「2/3」~~——第 1 条是第 1 轮的、最近一轮是第 2 轮：采纳之后从队列里

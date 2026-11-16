@@ -6,6 +6,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { proposeTextRounds, startCarouselWorld, startReviseWorld, startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
 import { putCollabOn, railItem, railLabelOf, settingsArea, settingsPage } from "./lib/nav";
+import { openProposalPopup, proposalBar } from "./lib/proposalBar";
 
 /*
   live mode 的胶囊条（作者 2026-10-14 / 10-15）：
@@ -272,7 +273,7 @@ test("拖右边栏、换位置：胶囊条的左右沿跟着右边那一格走�
   await threeEdits(world);
   await page.goto("/");
   await openConversation(page);
-  await bar(page).getByRole("button", { name: "进入 live mode" }).click();
+  await proposalBar(page).getByRole("button", { name: "进入 live mode" }).click();
   await expect(count(page)).toHaveText("1/3");
   await goTo(page, "故事计划");
   expectFollowsRightCell(await measure(page), false);
@@ -295,7 +296,12 @@ test("拖右边栏、换位置：胶囊条的左右沿跟着右边那一格走�
   // ~~存 panesSwapped 再刷新~~：读回来的是标签记录、不换位置（`lib/nav.ts` 的 `putCollabOn`）。照旧刷新一次（原来那一下），再点互换钮。
   await page.reload();
   await putCollabOn(page, "left");
-  await expect(count(page)).toBeVisible({ timeout: 15_000 }).catch(() => undefined);
+  /*
+    刷新以后不在预览：胶囊条只在弹出栏里、预览时才有（第二期 2c，~~不在预览时那一条是「待处理 N 条 + 进入」~~）。在输入框上面那一条上点「进入」，
+    弹出栏自己打开，再量。
+  */
+  await proposalBar(page).getByRole("button", { name: "进入 live mode" }).click();
+  await expect(count(page)).toHaveText("1/3", { timeout: 15_000 });
   for (const surface of ["故事计划", "创作", "世界观"] as const) {
     await goTo(page, surface);
     const swapped = await measure(page);
@@ -391,6 +397,8 @@ revise("胶囊条压到 200、120：收到第 2 档「版」和批阅那一组�
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("把这三句改一下");
   await page.getByRole("button", { name: "发送" }).click();
   await expect(sidebar(page).getByText("这几处都提好了。").first()).toBeVisible({ timeout: 30_000 });
+  // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
+  await openProposalPopup(page);
   await expect(count(page)).toHaveText("1/3", { timeout: 15_000 });
   await twoVersionsAtThird(page);
 
@@ -476,7 +484,7 @@ test("宽度表：三页 × 没换 / 换过 × 1024 / 1280 / 1440 / 1920 / 600�
   await threeEdits(world);
   await page.goto("/");
   await openConversation(page);
-  await bar(page).getByRole("button", { name: "进入 live mode" }).click();
+  await proposalBar(page).getByRole("button", { name: "进入 live mode" }).click();
   await expect(count(page)).toHaveText("1/3");
   const table: Record<string, unknown>[] = [];
   for (const swapped of [false, true]) {
@@ -488,7 +496,7 @@ test("宽度表：三页 × 没换 / 换过 × 1024 / 1280 / 1440 / 1920 / 600�
       await page.reload();
       await putCollabOn(page, "left");
       await openConversation(page);
-      await bar(page).getByRole("button", { name: "进入 live mode" }).click();
+      await proposalBar(page).getByRole("button", { name: "进入 live mode" }).click();
       await expect(count(page)).toHaveText("1/3");
     }
     for (const surface of ["创作", "故事计划", "世界观"] as const) {
@@ -526,7 +534,7 @@ test("提议列表每一行最右边：待处理一个空心圈、已采纳 ✓�
   await proposeTextRounds(world, { threadId: "e2e-capsule-bar", chapterId: "c3", rounds: [[A, B, C]] });
   await page.goto("/");
   await openConversation(page);
-  await bar(page).getByRole("button", { name: "进入 live mode" }).click();
+  await proposalBar(page).getByRole("button", { name: "进入 live mode" }).click();
   await expect(count(page)).toHaveText("1/3");
   const deck = capsule(page).getByRole("group", { name: "批阅" });
   // 第 1 处采纳、第 2 处放弃，第 3 处留着待处理。
