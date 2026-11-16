@@ -130,7 +130,7 @@ function open(): () => Session {
 }
 
 const panel = () => screen.getByRole("region", { name: "提议列表" });
-const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
+const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
 const checkAll = () => within(capsule()).getByRole("button", { name: "连同前面的一起同意" });
 const note = () => document.querySelector("[data-live-check-all-note]")?.querySelector("p")?.textContent ?? null;
@@ -144,7 +144,7 @@ const patched = (calls: readonly Call[]) =>
 async function enter(n: number) {
   await waitFor(() => expect(screen.getByText(`${n} 条待处理`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
   await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
 }

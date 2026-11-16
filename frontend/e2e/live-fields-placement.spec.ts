@@ -77,7 +77,7 @@ async function enterLive(page: Page) {
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });
   await expect(panel.page().locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 60_000 });
-  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
+  await panel.page().getByRole("button", { name: "进入提议审阅" }).click();
 }
 
 test("参考资料进 live：左栏那一行（一行）没有红绿、挂「改动」，何时参考进了悬停提示；详情何时参考、正文框有红绿，放大全屏还有", async ({ page, world }) => {

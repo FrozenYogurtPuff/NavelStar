@@ -162,7 +162,7 @@ test("章树同一棵树上两条：先改第 1 章、再改第 8 章，胶囊�
   const sidebar = await openRound(page);
   const panel = sidebar.getByRole("region", { name: "提议列表" });
   await expect(panel.page().locator("[data-proposal-pending]")).toHaveText("2 条待处理", { timeout: 60_000 });
-  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
+  await panel.page().getByRole("button", { name: "进入提议审阅" }).click();
   const tree = chapterTree(page);
   const first = page.locator('[data-tree-row="c1"] [data-chapter-row]');
   const second = page.locator('[data-tree-row="c8"] [data-chapter-row]');
@@ -189,7 +189,7 @@ test("正文那一条不拽章树：先改第 8 章名、再改第 3 章正文�
   const sidebar = await openRound(page);
   const panel = sidebar.getByRole("region", { name: "提议列表" });
   await expect(panel.page().locator("[data-proposal-pending]")).toHaveText("2 条待处理", { timeout: 60_000 });
-  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
+  await panel.page().getByRole("button", { name: "进入提议审阅" }).click();
   const tree = chapterTree(page);
   const renamed = page.locator('[data-tree-row="c8"] [data-chapter-row]');
   await expect(renamed).toHaveAttribute("data-live-mark", "changed");

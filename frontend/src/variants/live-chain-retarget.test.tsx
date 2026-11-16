@@ -15,7 +15,7 @@ import { workTextOf } from "./VariantAWrite";
  * 不会接着已经显示的内容只显示新增的节点，大概率会从建线开始重新再显示一遍新增+现在已有的，导致重复两次」）。
  *
  * 从会话那两个口子进去（同 `live-stream.test.tsx`）：面板每次重读把整批报一遍（`noteProposalLocated` / `noteProposalSettled`），目标照面板
- * 那一份算（`planChains` → `liveChainTargetOf`）。三条都是库里读回来的（不是这一轮流过来的），作者点「进入 live mode」进的队——同作者那一次。
+ * 那一份算（`planChains` → `liveChainTargetOf`）。三条都是库里读回来的（不是这一轮流过来的），作者点「进入提议审阅」进的队——同作者那一次。
  * 前面那条应用之后，面板对着书里有了它的那一份作品重报：后面那几条的链短一截、自己的画法不变。判据问的是**队列里那一条此刻拿什么画**
  * （`liveTarget` 的 `chain`、`liveLayers`），不是面板报了什么。
  */

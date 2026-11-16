@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 /**
  * 输入框正上方那一条（第二期 2c，作者 11-15 单子 order-tabs 5.2，`variants/ProposalBar.tsx`）：「提议 N 条 · M 条待处理 · 第 N 轮：……」（5.2 补 2）+ ⌃，
- * 不在预览、有待处理时带「进入 live mode」。点它往上弹出一栏：最上面一格是 live 胶囊条（预览时），下面一行一项。
+ * 不在预览、有待处理时带「进入提议审阅」。点它往上弹出一栏：最上面一格是 live 胶囊条（预览时），下面一行一项。
  */
 export const proposalBar = (page: Page): Locator => page.locator("[data-proposal-bar]");
 
@@ -21,10 +21,10 @@ export async function openProposalPopup(page: Page): Promise<void> {
 
 /**
  * 等 live 进了预览、把胶囊亮出来：**AI 顺势进的预览弹出栏收着**（`liveEnteredBy`，第二期 2c），那一条上写「预览中 n/N」，胶囊在收着的那一栏里——等到那一句（或者
- * 弹出栏已经开着、胶囊已经在），点开，交回胶囊（「live mode 导航」）。~~直接等胶囊出现~~：AI 顺势进的那一种胶囊不在眼前，等到超时（第二期全量 @f0d258f 22 条红在这）。
+ * 弹出栏已经开着、胶囊已经在），点开，交回胶囊（「提议审阅导航」）。~~直接等胶囊出现~~：AI 顺势进的那一种胶囊不在眼前，等到超时（第二期全量 @f0d258f 22 条红在这）。
  */
 export async function openCapsule(page: Page, timeout = 30_000): Promise<Locator> {
-  const capsule = page.getByRole("group", { name: "live mode 导航" });
+  const capsule = page.getByRole("group", { name: "提议审阅导航" });
   await expect(proposalBar(page).locator("[data-proposal-previewing]").or(capsule).first()).toBeVisible({ timeout });
   await openProposalPopup(page);
   await expect(capsule).toBeVisible();

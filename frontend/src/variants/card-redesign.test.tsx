@@ -104,7 +104,7 @@ function open() {
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
 const card = (itemId: string) =>
   sidebar().querySelector<HTMLElement>(`[data-proposed-item-id="${itemId}"] li[data-fold-block]`);
-const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
+const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
 
 /** 这一轮只有一条，不合成一行，卡直接摆着。 */

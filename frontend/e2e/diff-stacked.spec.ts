@@ -66,7 +66,7 @@ async function enterLive(page: Page) {
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });
   await expect(panel.page().locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 60_000 });
-  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
+  await panel.page().getByRole("button", { name: "进入提议审阅" }).click();
 }
 
 type Box = { top: number; bottom: number; left: number; right: number };

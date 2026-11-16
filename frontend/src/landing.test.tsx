@@ -80,8 +80,8 @@ describe("firstLiveMark：正看着的那一条画的第一块", () => {
 
   it("一块不浅的都没有（正看着的那一条已经应用、整条画浅）：认浅的头一块", () => {
     const scope = document.createElement("div");
-    scope.innerHTML = '<span data-live-faint=""><span data-diff="added">已应用</span></span>';
-    expect(firstLiveMark(scope)?.textContent).toBe("已应用");
+    scope.innerHTML = '<span data-live-faint=""><span data-diff="added">已采纳</span></span>';
+    expect(firstLiveMark(scope)?.textContent).toBe("已采纳");
     expect(firstLiveMark(document.createElement("div"))).toBeNull();
   });
 });

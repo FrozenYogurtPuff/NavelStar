@@ -42,8 +42,8 @@ async function enterLive(page: Page, call: Call): Promise<World> {
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });
   await expect(panel.page().locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 60_000 });
-  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
-  await expect(page.getByRole("group", { name: "live mode 导航" })).toBeVisible();
+  await panel.page().getByRole("button", { name: "进入提议审阅" }).click();
+  await expect(page.getByRole("group", { name: "提议审阅导航" })).toBeVisible();
   return world;
 }
 

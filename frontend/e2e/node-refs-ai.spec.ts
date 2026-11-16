@@ -86,7 +86,7 @@ test("AI 加一段对应正文：卡上那一句 → live 里节点详情有绿�
   await card.screenshot({ path: resolve(SHOTS, "1-card.png"), animations: "disabled" });
 
   // —— live：落到故事计划页、选中「当众揭穿」，详情里「对应正文」那一块一行绿影。——
-  await livePanel(page).page().getByRole("button", { name: "进入 live mode" }).click();
+  await livePanel(page).page().getByRole("button", { name: "进入提议审阅" }).click();
   const refs = page.locator("[data-text-refs]");
   await expect(refs.locator("[data-live-ghost]")).toHaveAttribute("data-live-ghost", SPAN);
   await expect(page.getByRole("textbox", { name: "节点标题" })).toHaveValue("当众揭穿");
@@ -116,7 +116,7 @@ test("AI 加一段对应正文：卡上那一句 → live 里节点详情有绿�
   await page.screenshot({ path: resolve(SHOTS, "2-live-ghost.png"), animations: "disabled" });
 
   // —— 采纳：live 那一栏的「应用」。库里 n6 多这一行，id 是提议铸好的那一个。——
-  await page.getByRole("group", { name: "live mode 导航" }).getByRole("button", { name: "应用", exact: true }).click();
+  await page.getByRole("group", { name: "提议审阅导航" }).getByRole("button", { name: "应用", exact: true }).click();
   await expect
     .poll(() => readTextRefsFromDisk(world.packagePath, "n6").map((ref) => [ref.fromChapterId, ref.fromBeatId, ref.toChapterId, ref.toBeatId, ref.timePointId]), { timeout: 15_000 })
     .toEqual([["c3", "b4", "c4", null, null]]);

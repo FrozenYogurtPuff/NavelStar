@@ -249,7 +249,7 @@ test("live mode：落到世界观左栏「分类」、打开那个分类，正�
   const people = (await category(page, world, "人物"))!;
   await propose(world, "e2e-category-live", { action: "set_template", id: people.id, template: "籍贯：\n师承：" });
   await openCard(page, "card_category.settings");
-  await page.getByRole("button", { name: "进入 live mode" }).click();
+  await page.getByRole("button", { name: "进入提议审阅" }).click();
 
   // 落点：世界观「分类」那一段、打开「人物」（变异点：live 不画，这里找不到画着的模板那一格）。
   const template = main(page).locator('[data-live-category-text="template"]');

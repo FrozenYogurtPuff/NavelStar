@@ -436,8 +436,8 @@ export function LiveBar({ inline = false }: { inline?: boolean } = {}) {
             </span>
             <button
               type="button"
-              aria-label="进入 live mode"
-              title="进入 live mode"
+              aria-label="进入提议审阅"
+              title="进入提议审阅"
               // 包一层：`liveEnter` 第二期起收一个 `itemId`（落在那一条），直接当 onClick 会把点击事件当成它传进去。
               onClick={() => session.liveEnter()}
               className={`${ICON_BUTTON} text-[13px] text-[#8b6a3c] transition-colors hover:bg-[#f3e6cf] hover:text-[#5b3f17]`}
@@ -569,7 +569,7 @@ export function LiveBar({ inline = false }: { inline?: boolean } = {}) {
       data-live-tone={tone}
       data-live-fold={fold}
       role="group"
-      aria-label="live mode 导航"
+      aria-label="提议审阅导航"
       /*
         ~~live 自己要求开着「项目设置」框时（落到写作守则那几类，`settingsCategory`），这一行叠在遮罩上面（`LAYER.liveBar`）~~——作者 11-15「设置也做成全局页面吧」：
         设置是一页，没有遮罩要叠。**不带层级**：浮窗压在它上面、它弹出的拖动条压在浮窗上面（`layers.ts`，`float-layers.spec.ts` 守着）——~~一直抬着~~，门槛红在那两条上。
@@ -593,7 +593,7 @@ export function LiveBar({ inline = false }: { inline?: boolean } = {}) {
       <div ref={boxRef} data-live-capsule-slot="" className="flex min-w-0 flex-1 items-center overflow-x-clip [contain:inline-size]">
         <div ref={rowRef} className="flex w-max shrink-0 items-center gap-1">
           {fold < FOLD_LABEL && (
-            <span className="shrink-0 pr-0.5 text-[12px] font-medium leading-5 text-[#5b5047]">live mode</span>
+            <span className="shrink-0 pr-0.5 text-[12px] font-medium leading-5 text-[#5b5047]">提议审阅</span>
           )}
           {/*
             ~~「轮播中」（作者 2026-10-11：「上面proposal轮播可以提示正在轮播中」）：这一轮还在生成、还在自动跟着跳（`session.liveCarousel`）~~——作者
@@ -642,8 +642,8 @@ export function LiveBar({ inline = false }: { inline?: boolean } = {}) {
       </div>
       <button
         type="button"
-        aria-label="退出 live mode"
-        title="退出 live mode"
+        aria-label="退出提议审阅"
+        title="退出提议审阅"
         onClick={session.liveExit}
         className={nav.done ? EXIT_BUTTON_DONE_CLASS : EXIT_BUTTON_CLASS}
         style={nav.done ? (exitButtonInkStyle() as CSSProperties) : undefined}
@@ -1201,13 +1201,13 @@ function RecalledBar({
       data-live-recalled={recalled.outcome}
       data-live-tone={tone}
       role="group"
-      aria-label="live mode 导航"
+      aria-label="提议审阅导航"
       className={LIVE_BAR_LIVE_CLASS}
       style={{ backgroundColor: liveBarColor(tone) }}
     >
       <div data-live-capsule-slot="" className="flex min-w-0 flex-1 items-center overflow-x-clip [contain:inline-size]">
         <div className="flex w-max shrink-0 items-center gap-1.5">
-          <span className="shrink-0 pr-0.5 text-[12px] font-medium leading-5 text-[#5b5047]">live mode</span>
+          <span className="shrink-0 pr-0.5 text-[12px] font-medium leading-5 text-[#5b5047]">提议审阅</span>
           {/*
             位置是当时的那一句（`RECALLED_MOVED_NOTE`）不摆在这一段：这一段窄（协作栏那么宽），摆上去被裁成半句（10-29 e2e 截图量到的）。它说在正文抬头下面那一行
             （`VariantAWrite` 的预览说明，主界面上「旁边一句」），悬停这一句也看得到。
@@ -1222,7 +1222,7 @@ function RecalledBar({
           <DiffViewPicker />
         </div>
       </div>
-      <button type="button" aria-label="退出 live mode" title="退出 live mode" onClick={onExit} className={EXIT_BUTTON_CLASS}>
+      <button type="button" aria-label="退出提议审阅" title="退出提议审阅" onClick={onExit} className={EXIT_BUTTON_CLASS}>
         <Glyph name="exit" />
       </button>
     </div>

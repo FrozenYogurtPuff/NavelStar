@@ -208,7 +208,7 @@ test("写好了还没放进提议列表：卡上那一块和「写好的内容�
   const mark = page.getByRole("article", { name: "正文预览" }).locator("[data-diff]").first();
   await expect(mark).toContainText(PROSE.split("\n")[0]);
   await expect(mark).toBeInViewport();
-  await expect(page.getByText("正在预览提议")).toBeVisible();
+  await expect(page.getByText("正在审阅提议")).toBeVisible();
   await mkdir(SHOTS, { recursive: true });
   await page.mouse.move(2, 2);
   await page.screenshot({ path: resolve(SHOTS, "4-reveal-written.png"), clip: { x: 0, y: 0, width: 1440, height: 1100 }, animations: "disabled" });

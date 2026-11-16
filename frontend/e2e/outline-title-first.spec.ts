@@ -397,7 +397,7 @@ test("live：标题画逐字 diff 那一行、新添节点的绿影那一行，�
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   await expect(page.locator("[data-proposal-pending]")).toHaveText("2 条待处理", { timeout: 60_000 });
-  await page.getByRole("button", { name: "进入 live mode" }).click();
+  await page.getByRole("button", { name: "进入提议审阅" }).click();
 
   // 改标题那一行：标题那一格是逐字 diff（不是框），比一行长——占满整行，小标签全在它下面。
   const renamed = head(page, "n6");
@@ -405,7 +405,7 @@ test("live：标题画逐字 diff 那一行、新添节点的绿影那一行，�
   rules(await measure(renamed), "live 改标题那一行");
 
   // 新添节点的绿影（翻到它那一条才画）：短标题、带四格值——同真行的规矩。
-  const capsule = page.getByRole("group", { name: "live mode 导航" });
+  const capsule = page.getByRole("group", { name: "提议审阅导航" });
   await capsule.getByRole("button", { name: "下一处", exact: true }).click();
   await expect(capsule.locator("span.tabular-nums")).toHaveText("2/2");
   const ghost = tree(page).locator(`[data-live-ghost="${ghostTitle}"] [data-ghost-head]`);

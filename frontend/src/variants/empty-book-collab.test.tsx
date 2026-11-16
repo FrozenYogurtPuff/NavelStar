@@ -524,7 +524,7 @@ describe("空书 · live mode 开着时采纳 AI 提的第一章", () => {
       // AI 顺势进的预览弹出栏收着（第二期 2c，`liveEnteredBy`）：胶囊在那一栏最上面一格，先展开。
       await waitFor(() => expect(document.querySelector("[data-proposal-bar] [data-proposal-toggle]")).not.toBeNull());
       openProposalPopup();
-      const capsule = await screen.findByRole("group", { name: "live mode 导航" });
+      const capsule = await screen.findByRole("group", { name: "提议审阅导航" });
       const deck = await within(capsule).findByRole("group", { name: "批阅" });
       /*
         影子：那一章还不在作品里，树上「未分卷」那一组开头画着它（绿影，`data-live-ghost`）。~~空书上那一组桶空就不出~~——

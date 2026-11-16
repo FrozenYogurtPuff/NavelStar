@@ -42,7 +42,7 @@ const SHOTS = resolve(HERE, "../../.tmp/world-card-title");
 const LONG = "木漏日漫画喫茶（网咖）：枫睡的地方，包夜便宜，前台的阿姨没敢说不收";
 const COUNT_RULE = "按字符数：去掉空格和换行，标点也算。";
 const USE_WHEN_HINT = "用顿号隔开几个关键词，比如：弹幕、直播、舆论。写成一整句匹配不上。";
-const LOCKED = "正在预览提议，这里先只能看。退出 live mode 再改。";
+const LOCKED = "正在审阅提议，这里先只能看。退出提议审阅再改。";
 const CARD = { id: null, at: null, description: null, exists_from: null, exists_until: null, title: null, card_type: null, fields: null, aliases: null, rationale: "e2e" };
 
 type Book = { concepts: { id: string; title: string }[]; materials: { id: string; title: string }[]; lines: { id: string; fields: { name: string; type: string }[] }[] };
@@ -241,8 +241,8 @@ test("live：AI 改名（设定卡、参考资料）那一格画前后，也整�
   // 「待处理」和「进入」在输入框上面那一条上（第二期 2c，~~协作栏最上面那条胶囊条~~）。
   const bar = page.locator("[data-proposal-bar]");
   await expect(bar.getByText("2 条待处理", { exact: true })).toBeVisible({ timeout: 60_000 });
-  await bar.getByRole("button", { name: "进入 live mode" }).click();
-  const capsule = page.getByRole("group", { name: "live mode 导航" });
+  await bar.getByRole("button", { name: "进入提议审阅" }).click();
+  const capsule = page.getByRole("group", { name: "提议审阅导航" });
 
   const concept = main(page).locator("[data-live-card-title]");
   await expect(concept).toBeVisible({ timeout: 30_000 });
@@ -322,7 +322,7 @@ test("故事线模板入口：不悬停就看得到线名后面那枚小签 → 
   // 「待处理」和「进入」在输入框上面那一条上（第二期 2c，~~协作栏最上面那条胶囊条~~）。
   const bar = page.locator("[data-proposal-bar]");
   await expect(bar.getByText("1 条待处理", { exact: true })).toBeVisible({ timeout: 60_000 });
-  await bar.getByRole("button", { name: "进入 live mode" }).click();
+  await bar.getByRole("button", { name: "进入提议审阅" }).click();
   await expect(tree(page)).toBeVisible({ timeout: 30_000 });
   await chip("l2").click();
   await expect(settingsDialog(page).getByText(LOCKED)).toBeVisible();

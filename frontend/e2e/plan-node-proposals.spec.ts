@@ -66,7 +66,7 @@ const plan = (args: Record<string, unknown>) => ({
 const tree = (page: Page) => page.getByRole("tree", { name: "故事线大纲" });
 const row = (page: Page, id: string) => tree(page).locator(`[data-outline-row="${id}"]`);
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "统一侧边栏" });
-const capsule = (page: Page) => page.getByRole("group", { name: "live mode 导航" });
+const capsule = (page: Page) => page.getByRole("group", { name: "提议审阅导航" });
 const details = (page: Page) => page.getByRole("complementary", { name: "节点详情" });
 
 async function shoot(page: Page, name: string) {
@@ -83,7 +83,7 @@ async function enterLive(page: Page, count: number) {
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });
   await expect(panel.page().getByText(`${count} 条待处理`)).toBeVisible({ timeout: 60_000 });
-  await panel.page().getByRole("button", { name: "进入 live mode" }).click();
+  await panel.page().getByRole("button", { name: "进入提议审阅" }).click();
   await expect(capsule(page)).toBeVisible();
 }
 
@@ -146,7 +146,7 @@ test("缩进 + 改时间：live 画在目标那一层、时间旧的划掉新的
   await expect.poll(() => nodeOnDisk("n6")?.timePointId).toBe("t3");
 
   // —— 撤回两条：书里回到原样 ——
-  await page.getByRole("button", { name: "退出 live mode", exact: true }).first().click();
+  await page.getByRole("button", { name: "退出提议审阅", exact: true }).first().click();
   await undoCard(page, "plan.node.fields");
   await expect.poll(() => nodeOnDisk("n6")?.timePointId).toBe("t5");
   await undoCard(page, "plan.node.move");
@@ -205,7 +205,7 @@ test("跨线连子树 + 改标题：原位「将挪到 北衙旧案 · 顶层」
   await expect.poll(() => nodeOnDisk("n1")?.title).toBe("沈砚夜入巡夜司");
 
   // —— 撤回两条：子节点跟着回主线 ——
-  await page.getByRole("button", { name: "退出 live mode", exact: true }).first().click();
+  await page.getByRole("button", { name: "退出提议审阅", exact: true }).first().click();
   await undoCard(page, "plan.node.move");
   await expect.poll(() => [nodeOnDisk("n3")?.lineId, nodeOnDisk("n4")?.lineId]).toEqual(["l1", "l1"]);
   await undoCard(page, "plan.node.fields");

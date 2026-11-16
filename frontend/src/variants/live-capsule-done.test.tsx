@@ -123,15 +123,15 @@ function open() {
 }
 
 const panel = () => screen.getByRole("region", { name: "提议列表" });
-const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
+const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
-const exitButton = () => within(capsule()).getByRole("button", { name: "退出 live mode" });
+const exitButton = () => within(capsule()).getByRole("button", { name: "退出提议审阅" });
 const done = () => capsule().dataset.liveDone !== undefined;
 
 async function enter(n: number) {
   await waitFor(() => expect(screen.getByText(`${n} 条待处理`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
   await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
 }
@@ -176,7 +176,7 @@ function expectAdoptedHere() {
   expectInk("adopted");
   // 没有「已应用」那颗小签；那个词只留给读屏（屏幕上看不见的那一段，作者 09-27 下午：状态由配色说）。
   expect(capsule().querySelector("[data-live-note]")).toBeNull();
-  expect(capsule().querySelector("[data-live-status]")?.textContent).toBe("已应用");
+  expect(capsule().querySelector("[data-live-status]")?.textContent).toBe("已采纳");
   expect(exitButton().className).toBe(EXIT_BUTTON_CLASS);
 }
 

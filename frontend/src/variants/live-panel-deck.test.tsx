@@ -189,9 +189,9 @@ function open(): () => Session {
 }
 
 const panel = () => screen.getByRole("region", { name: "提议列表" });
-const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
+const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
-const deck = () => within(screen.getByRole("group", { name: "live mode 导航" })).getByRole("group", { name: /^批阅/ });
+const deck = () => within(screen.getByRole("group", { name: "提议审阅导航" })).getByRole("group", { name: /^批阅/ });
 const pill = (name: "多选" | "全选") => within(panel()).getByRole("button", { name });
 const pick = (at: number) => within(panel()).getByRole("checkbox", { name: `选中第 ${at} 处` });
 const picks = () => within(panel()).queryAllByRole("checkbox");
@@ -227,7 +227,7 @@ const chats = (calls: Call[]) =>
 async function enter(n: number) {
   await waitFor(() => expect(screen.getByText(`${n} 条待处理`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
   // 登记晚一拍到（`LiveDeckHost` / 卡），等面板上 ✓ 能按。
   await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeEnabled());
@@ -236,7 +236,7 @@ async function enter(n: number) {
 describe("live 面板 · ✓ ✕ 继续抽卡（~~✎~~）平时作用于当前那一条", () => {
   /*
     ~~面板上的 ✓ 和胶囊上的 ✓ 是同一个入口（decideCard 两处都调到）~~——~~2026-10-05 胶囊并进卡的抬头，全卡只剩一组~~，10-14 起胶囊挪到页面
-    顶上的胶囊条，**全页只剩一组、卡里一颗都没有**：`deck()`（在「live mode 导航」里按「批阅」找）和 `capsule()`（「live mode 导航」那一段）找到的是
+    顶上的胶囊条，**全页只剩一组、卡里一颗都没有**：`deck()`（在「提议审阅导航」里按「批阅」找）和 `capsule()`（「提议审阅导航」那一段）找到的是
     同一组按钮。两处各按一次的走法留着：两种找法哪一种找到的不是那一组，
     这一条就红。
   */

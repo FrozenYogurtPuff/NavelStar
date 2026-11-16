@@ -56,7 +56,7 @@ const statusOf = async (world: World, itemId: string) => ((await api(world, "GET
 
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
 const cardOf = (page: Page, itemId: string): Locator => sidebar(page).locator(`[data-proposed-item-id="${itemId}"] li[data-fold-block]`).first();
-const capsule = (page: Page): Locator => page.getByRole("group", { name: "live mode 导航" });
+const capsule = (page: Page): Locator => page.getByRole("group", { name: "提议审阅导航" });
 
 async function shoot(target: Locator | Page, name: string) {
   mkdirSync(SHOTS, { recursive: true });
@@ -83,7 +83,7 @@ async function openThread(page: Page, chapter: string, pending: number | null) {
 }
 
 async function enterLive(page: Page, count: number) {
-  await page.getByRole("button", { name: "进入 live mode" }).click();
+  await page.getByRole("button", { name: "进入提议审阅" }).click();
   await expect(capsule(page).locator("[data-live-count]")).toHaveText(`1/${count}`);
 }
 
@@ -182,7 +182,7 @@ test("P5 · ✓✓（连同前面的一起同意）：预览是入司 → 甲 �
   await capsule(page).getByRole("button", { name: "连同前面的一起同意", exact: true }).click();
   await expect.poll(() => volumeOne(world)).toEqual(EXPECTED);
   await bothAdopted(world, ids);
-  await page.getByRole("button", { name: "退出 live mode" }).click();
+  await page.getByRole("button", { name: "退出提议审阅" }).click();
   await shoot(page, "p5-adopted.png");
 });
 
@@ -254,7 +254,7 @@ test("P7 · 预览合第 4、5 章：大纲页这两章的章纲只读、说为�
   await page.getByRole("button", { name: "大纲", exact: true }).click();
   const c5 = page.getByRole("textbox", { name: "章纲 · 第5章 火班" });
   await expect(c5).toHaveAttribute("readonly", "");
-  await expect(page.getByText("这一条要合并这几章，改章纲会让它作废，预览时章纲先不能改。点「退出 live mode」就能接着改。").first()).toBeVisible();
+  await expect(page.getByText("这一条要合并这几章，改章纲会让它作废，预览时章纲先不能改。点「退出提议审阅」就能接着改。").first()).toBeVisible();
   await c5.click();
   await page.keyboard.insertText("又补一句");
   await page.waitForTimeout(1_000);

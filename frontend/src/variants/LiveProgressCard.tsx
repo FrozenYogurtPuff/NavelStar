@@ -89,7 +89,7 @@ export function LiveProgressCard() {
             ? // 在 live 里、一条待处理的都没有（处理完了还没退出）。不在 live 里又是 0 时整张卡不画（`useProposalListShown`）。
               "这段对话里没有待处理的提议。"
             : // ~~「还没进入 live mode：点右边栏正上方那一条里的「进入」，这里就列出要看的每一处。」~~（作者 10-29 文案自查，CONTROL 定）
-              "还没进入 live mode。点协作栏顶上的「进入」，这里列出要看的每一处。"}
+              "还没进入提议审阅。点输入框上面那一条的「进入提议审阅」，这里列出要看的每一处。"}
         </p>
       )}
       {previewing && open && (

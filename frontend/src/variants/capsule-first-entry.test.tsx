@@ -8,7 +8,7 @@ import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
 /**
- * 第一次进入 live mode，胶囊停在第一条上要有批阅按钮（作者 2026-09-24：「第一次进入livemode的时候，第一条的胶囊上经常没有决策
+ * 第一次进入提议审阅，胶囊停在第一条上要有批阅按钮（作者 2026-09-24：「第一次进入livemode的时候，第一条的胶囊上经常没有决策
  * 按钮，请核实。」）。
  *
  * 出事的是**进入那一刻第一条的卡还没画出来**的两种：它折在一张合成卡里（进入之后那一行才自己展开、卡才登记），或者它那一轮切到了
@@ -110,7 +110,7 @@ function open() {
 
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
 const panel = () => screen.getByRole("region", { name: "提议列表" });
-const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
+const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
 const heads = () => queryCardJumps(sidebar(), "第3章 青绫纸");
 
@@ -131,26 +131,26 @@ const A = () => rewrite("a", "s1", 0, "被潮气浸透一角", "被雨气浸透�
 const B = (setId: string, position: number) => rewrite("b", setId, position, "浆色也对不上", "浆色怎么也仿不出来");
 const C = (setId: string) => rewrite("c", setId, 0, "南市方向有火光", "南边坊里有火光");
 
-describe("第一次进入 live mode：胶囊停在第一条上，500ms 内三颗按钮都在", () => {
+describe("第一次进入提议审阅：胶囊停在第一条上，500ms 内三颗按钮都在", () => {
   it("对照 · 卡摊着，点第一张卡进入", async () => {
     stub([[A()], [B("s2", 0)], [C("s3")]]);
     open();
     await waitFor(() => expect(heads()).toHaveLength(3));
     await act(async () => undefined);
-    expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "提议审阅导航" })).toBeNull();
 
     fireEvent.click(heads()[0]);
     await waitFor(() => expect(position()).toBe("1/3"));
     await deckWithin500ms();
   });
 
-  it("对照 · 卡摊着，从胶囊条上的「进入 live mode」", async () => {
+  it("对照 · 卡摊着，从胶囊条上的「进入提议审阅」", async () => {
     stub([[A()], [B("s2", 0)], [C("s3")]]);
     open();
     await waitFor(() => expect(heads()).toHaveLength(3));
     await act(async () => undefined);
 
-    fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
+    fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
     await waitFor(() => expect(position()).toBe("1/3"));
     await deckWithin500ms();
   });
@@ -164,7 +164,7 @@ describe("第一次进入 live mode：胶囊停在第一条上，500ms 内三颗
     // 前提：第一条的卡此刻没画出来。
     expect(sidebar().querySelector('[data-proposed-item-id="a"]')).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
+    fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
     await waitFor(() => expect(position()).toBe("1/3"));
     await deckWithin500ms();
   });
@@ -178,7 +178,7 @@ describe("第一次进入 live mode：胶囊停在第一条上，500ms 内三颗
     await act(async () => undefined);
     expect(sidebar().querySelector('[data-proposed-item-id="a"]')).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
+    fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
     await waitFor(() => expect(position()).toBe("1/3"));
     await deckWithin500ms();
   });

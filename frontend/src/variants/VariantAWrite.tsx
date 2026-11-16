@@ -2997,7 +2997,8 @@ function CollabTab({
       一挂上也去问，就照记着的那一条把别的标签里那条对话挪过来、切过去（e2e dual-run @c07c1ba：左组开一个主页，右组那条对话跑到了左组）——那一下只该在开书时摆。按这一层标签页认
       （`OPEN_ASKED`，同 `RECORD_CHECKED`）；没挂标签页那一层（单挂协作格）照旧每次挂上问。
     */
-    if (!instance.live || (collabAll !== null && OPEN_ASKED.has(collabAll))) {
+    // ~~只交给 live 那一份~~：主页不跟 live 以后（作者 11-16「回到主页就收掉」）开书时右组那个主页不是 live 的，交给看得见的那个协作标签那一份（`front`）。
+    if (!instance.front || (collabAll !== null && OPEN_ASKED.has(collabAll))) {
       setRestoredOpen(true);
       return;
     }
@@ -3039,7 +3040,8 @@ function CollabTab({
    */
   useEffect(() => {
     // 只 live 那一份写（每个协作标签一份时，几份各写各的就是谁后画谁算；记的是看得见 / 聚焦的那一条，单子 order-dual-run）。
-    if (!restoredOpen || !instance.live) return;
+    // ~~只 live 那一份写~~：看得见的那个协作标签那一份写（`front`，主页也算——回到主页要记成「目录」，主页不跟 live 以后 live 那一份管不到它）。
+    if (!restoredOpen || !instance.front) return;
     const waiting = awaitingTab.current;
     if (waiting !== null) {
       if (!sameOpenThread(waiting, openNow)) return;
@@ -3053,7 +3055,7 @@ function CollabTab({
     void putOpenThread(openNow);
     // `openNow` 每次渲染是一份新对象：比的是它那两格。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [restoredOpen, instance.live, openNow.kind, openNow.threadId]);
+  }, [restoredOpen, instance.front, openNow.kind, openNow.threadId]);
   /**
    * 目录上一次滚到哪儿（D60：再进目录回到这里）。本页内记住，同排法与筛选。标签页里记在这个协作标签的页记忆里（`collab:directory`）：每个协作标签一份协作格，
    * 看不见了那一份就卸了，~~记在这一格的 state 里~~ 点回来就从顶上开始；这一份开出来的新标签（「＋ 新对话」、主页就地变成对话时补的新主页）接这个标签那一份
@@ -6597,9 +6599,9 @@ export function ChangePreviewBanner() {
       <SidebarBanner
         // 已处理的卡 ↗ 进来看当时的改动（作者 10-29）：不是「应用」，是看。
         // ~~「⚠ 正在应用变更清单预览」~~——作者 10-29 文案自查（「能短就短」，不用「变更清单」这类行话），CONTROL 定。
-        message={session.liveRecalled !== null ? <>正在查看{HISTORY_WORD}</> : <>正在预览提议</>}
-        actionLabel="退出预览"
-        actionAriaLabel="退出预览"
+        message={session.liveRecalled !== null ? <>正在查看{HISTORY_WORD}</> : <>正在审阅提议</>}
+        actionLabel="退出审阅"
+        actionAriaLabel="退出审阅"
         onAction={session.clearChangePreview}
       />
     </div>
@@ -6775,7 +6777,7 @@ const TYPING_LOCK_WHAT: ReadonlyMap<string, string> = new Map([
  * 节拍这几类预览时屏幕上没有它；这时的出口是 live 卡抬头那一颗「退出 live mode」，别处锁着时那几句也这么说（`liveMode.ts` 的 `liveLockedStep`）。
  */
 export function typingLockNote(kind: string): string {
-  return `这一条${TYPING_LOCK_WHAT.get(kind) ?? "对着这一章的正文"}，打字会让它作废，预览时先不能打字。点「退出 live mode」就能接着写。`;
+  return `这一条${TYPING_LOCK_WHAT.get(kind) ?? "对着这一章的正文"}，打字会让它作废，预览时先不能打字。点「退出提议审阅」就能接着写。`;
 }
 
 // `TURNING_NOTE`（此刻正在转变的卡加进来时那一句）挪进了 `atMention.ts`：输入框里 @ 一张卡也带它，一句话一份。

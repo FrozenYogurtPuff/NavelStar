@@ -194,7 +194,12 @@ function open(): () => Session {
 }
 
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
-const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
+/**
+ * 对话那一片（卡在这里）：认卡上那个「已采纳」只在这里头找——输入框上面那一栏（`ProposalBar`）处理过的那一行也写「已采纳」（~~「已应用」~~，作者 11-16「这一行也写「已采纳」」，
+ * order-tabs2-fixups ②B），在整条侧栏里按字找就是两处。
+ */
+const transcript = () => sidebar().querySelector<HTMLElement>('[data-collab-view="live"]')!;
+const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
 /** 胶囊上那一格「i/N」。 */
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
 /**
@@ -232,7 +237,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
 
     fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
     // 侧栏那张卡变成「已采纳」：两边始终是同一份状态。
-    await waitFor(() => expect(within(sidebar()).getByText("已采纳")).toBeInTheDocument());
+    await waitFor(() => expect(within(transcript()).getByText("已采纳")).toBeInTheDocument());
     /*
       记下之后跳到下一条待处理的（作者 2026-09-27：「胶囊上审批当前条目后会自动跳转到下一个需要审批的条目」）。~~仍 2/3、切到它的
       正式页面~~（作者 2026-09-26）——正式页面只在没有下一条时才停，见 `live-formal.test.tsx`。总数不变（处理过的不离队）：变异「应用之后
@@ -399,8 +404,8 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     // 记下之后跳到下一条待处理的（作者 2026-09-27）。
     await waitFor(() => expect(position()).toBe("2/3"));
 
-    fireEvent.click(within(capsule()).getByRole("button", { name: "退出 live mode" }));
-    expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
+    fireEvent.click(within(capsule()).getByRole("button", { name: "退出提议审阅" }));
+    expect(screen.queryByRole("group", { name: "提议审阅导航" })).toBeNull();
 
     await waitFor(() => expect(pendingHeads()).toHaveLength(2));
     fireEvent.click(pendingHeads()[1]);
@@ -444,7 +449,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     if (first === null) throw new Error("那一条的卡不在 li 里");
     fireEvent.click(within(first).getByRole("button", { name: "应用" }));
     // 等「已采纳」回来（不是等「少一张待处理」：改写一落进正文锚点就没了，比记账早）。
-    await within(sidebar()).findByText("已采纳", undefined);
+    await within(transcript()).findByText("已采纳", undefined);
     const adopts = () =>
       vi.mocked(decideCard).mock.calls.filter(([, , decision]) => decision.kind === "adopt");
     expect(adopts().map(([, item]) => item.id)).toEqual(["a"]);
@@ -566,7 +571,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
 
     // 再应用一次：同一条路，真的再记一次采纳。
     fireEvent.click(within(deck()).getByRole("button", { name: "应用" }));
-    await waitFor(() => expect(within(sidebar()).getByText("已采纳")).toBeInTheDocument());
+    await waitFor(() => expect(within(transcript()).getByText("已采纳")).toBeInTheDocument());
     const adoptions = calls.filter(
       (call) =>
         call.method === "PATCH" &&
@@ -614,7 +619,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     expect(pendingHeads()).toHaveLength(3);
 
     fireEvent.click(within(deck()).getByRole("button", { name: "应用" }));
-    await waitFor(() => expect(within(sidebar()).getByText("已采纳")).toBeInTheDocument());
+    await waitFor(() => expect(within(transcript()).getByText("已采纳")).toBeInTheDocument());
     asked.mockRestore();
   });
 
@@ -666,7 +671,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
 
     // 切回「回复」：那张卡是已采纳。
     fireEvent.click(within(sidebar()).getAllByRole("tab", { name: "回复" })[1]);
-    await waitFor(() => expect(within(sidebar()).getByText("已采纳")).toBeInTheDocument());
+    await waitFor(() => expect(within(transcript()).getByText("已采纳")).toBeInTheDocument());
   });
 
   it("卡还在的时候，胶囊用的是卡上那一份：按胶囊上的「应用」，转圈的是侧栏那张卡", async () => {
@@ -700,12 +705,12 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
       }),
     );
     await waitFor(() => expect(cardReject).toBeDisabled());
-    await waitFor(() => expect(within(sidebar()).getByText("已采纳")).toBeInTheDocument());
+    await waitFor(() => expect(within(transcript()).getByText("已采纳")).toBeInTheDocument());
   });
 
   /*
     ~~不在预览里时点一张已处理的卡：进入预览，队列 = 待处理 + 这一张，落在它身上~~——作者 2026-09-23：「点击已采纳/已放弃的
-    卡片时可以跳转到该卡片，但是不再进入 live mode」。~~点它只在侧栏里滚到它、闪一下~~：作者 10-28 起点卡身是展开 / 收起，这一条点的是卡身；
+    卡片时可以跳转到该卡片，但是不再进入提议审阅」。~~点它只在侧栏里滚到它、闪一下~~：作者 10-28 起点卡身是展开 / 收起，这一条点的是卡身；
     10-29 起卡头 ↗ 进 live 看它当时的改动（`variants/card-jump-return.test.tsx`、`copy-everywhere.test.tsx`），不进这一次的队列。
   */
   it("点一张已采纳的卡：不进入预览（胶囊不出现、正文不锁）；预览开着时点它，光标也不挪到它身上", async () => {
@@ -717,13 +722,13 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     const second = pendingHeads()[1].closest("li");
     if (second === null) throw new Error("那一条的卡不在 li 里");
     fireEvent.click(within(second).getByRole("button", { name: "应用" }));
-    await within(sidebar()).findByText("已采纳", undefined);
+    await within(transcript()).findByText("已采纳", undefined);
     const settled = sidebar().querySelector<HTMLElement>("li[data-settled]");
     if (settled === null) throw new Error("已采纳的那张卡不在");
 
     fireEvent.click(settled);
     await act(async () => undefined);
-    expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "提议审阅导航" })).toBeNull();
     expect(screen.queryByLabelText("正文预览")).toBeNull();
     expect(within(sidebar()).queryByRole("button", { name: "在主界面看" })).toBeNull();
 

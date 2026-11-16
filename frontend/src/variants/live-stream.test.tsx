@@ -184,7 +184,7 @@ describe("提议自己流过来", () => {
     expect(showingId()).toBe("i1");
   });
 
-  it("AI 顺势进的预览：输入框上面那一条收着、写「预览中 1/1」，胶囊不在眼前；作者退出、再点「进入 live mode」进的，那一栏自己打开（第二期 2c）", () => {
+  it("AI 顺势进的预览：输入框上面那一条收着、写「审阅中 1/1」，胶囊不在眼前；作者退出、再点「进入提议审阅」进的，那一栏自己打开（第二期 2c）", () => {
     /*
       AI 顺势进预览时弹出栏也打开，会盖住协作栏下半截：刚回来的那一段话、失败那一格的「重试」都压在底下（e2e collab-running U6 @980cf00）。
       变异点：`ProposalBar` 里 `enteredBy === "author"` 那一句拿掉（回到「进了预览就打开」）——第一段「那一栏不在」红；会话里作者那几处
@@ -196,14 +196,14 @@ describe("提议自己流过来", () => {
     const bar = () => document.querySelector<HTMLElement>("[data-proposal-bar]");
     expect(bar()).not.toBeNull();
     expect(document.querySelector("[data-proposal-popup]")).toBeNull();
-    expect(bar()!.querySelector("[data-proposal-previewing]")?.textContent).toBe("预览中 1/1");
-    expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
+    expect(bar()!.querySelector("[data-proposal-previewing]")?.textContent).toBe("审阅中 1/1");
+    expect(screen.queryByRole("group", { name: "提议审阅导航" })).toBeNull();
 
-    fireEvent.click(within(bar()!).getByRole("button", { name: "退出 live mode" }));
+    fireEvent.click(within(bar()!).getByRole("button", { name: "退出提议审阅" }));
     expect(bar()!.querySelector("[data-proposal-previewing]")).toBeNull();
-    fireEvent.click(within(bar()!).getByRole("button", { name: "进入 live mode" }));
+    fireEvent.click(within(bar()!).getByRole("button", { name: "进入提议审阅" }));
     expect(document.querySelector("[data-proposal-popup]")).not.toBeNull();
-    expect(screen.getByRole("group", { name: "live mode 导航" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "提议审阅导航" })).toBeInTheDocument();
   });
 
   it("定位不住的不进队列；预览中途变得定位不住的那一条留在原位，胶囊上说「失败」", () => {
@@ -572,7 +572,7 @@ describe("提议自己流过来", () => {
 
     // AI 顺势进的预览弹出栏收着（第二期 2c），胶囊在那一栏里：先展开。
     openProposalPopup();
-    const capsule = screen.getByRole("group", { name: "live mode 导航" });
+    const capsule = screen.getByRole("group", { name: "提议审阅导航" });
     // 只有一版的时候整格不画，所以这一格的存在本身也是判据。「版本 ‹ 2/2 ›」（10-28 起，~~「版 1 2」~~）。
     const versions = within(capsule).getByRole("group", { name: "这一处的几个版本" });
     expect(versions.querySelector("[data-live-versions-at]")?.textContent).toBe("2/2");
@@ -606,7 +606,7 @@ describe("提议自己流过来", () => {
     arriveAndLocate(rename("i2", "c2", "名册二"));
     // AI 顺势进的预览弹出栏收着（第二期 2c），胶囊在那一栏里：先展开。
     openProposalPopup();
-    const capsule = screen.getByRole("group", { name: "live mode 导航" });
+    const capsule = screen.getByRole("group", { name: "提议审阅导航" });
 
     const position = capsule.querySelector("[data-live-count]");
     expect(position?.className).toContain("shrink-0");
@@ -614,7 +614,7 @@ describe("提议自己流过来", () => {
 
     // 不再有未看提示格；退出那一颗照旧 `shrink-0`，永远整颗在。
     expect(screen.queryByText(/还有 \d+ 处没看/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "退出 live mode" }).className).toContain("shrink-0");
+    expect(screen.getByRole("button", { name: "退出提议审阅" }).className).toContain("shrink-0");
   });
 
   it("只有一版时，胶囊上不摆「第几版」", () => {
@@ -682,7 +682,7 @@ describe("提议自己流过来", () => {
 
     // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先展开。
     openProposalPopup();
-    act(() => void within(screen.getByRole("group", { name: "live mode 导航" })).getByRole("button", { name: "下一处" }).click());
+    act(() => void within(screen.getByRole("group", { name: "提议审阅导航" })).getByRole("button", { name: "下一处" }).click());
     expect(showingId()).toBe("i2");
     expect(session().chapterId).toBe("c2");
     expect(nav()).toEqual({ at: 2, total: 2, unseen: 0 });
@@ -721,7 +721,7 @@ describe("生成中、生成完，光标都不自己动（作者 2026-10-15）",
   // AI 顺势进的预览弹出栏收着（第二期 2c），胶囊在那一栏里：先展开。
   const bar = () => {
     openProposalPopup();
-    return screen.getByRole("group", { name: "live mode 导航" });
+    return screen.getByRole("group", { name: "提议审阅导航" });
   };
 
   it("一轮里三条流过来：光标停在第一条、屏幕留在第 1 章，胶囊上 1/3；没有「轮播中」", () => {
@@ -838,10 +838,10 @@ describe("胶囊跟到三页", () => {
 
   /**
    * 屏幕上那一行 live 导航（顶栏副标题那一行右边那一段，`LiveBar`；~~协作栏「live mode」卡的抬头~~，作者 2026-10-14 挪到顶上；~~浮着的那枚
-   * 胶囊~~，2026-10-05 并进卡里）。**一行也不该多**：多出来的那一行就是第二份说法。认的是名字（「live mode 导航」），不认某个只有它才挂的
+   * 胶囊~~，2026-10-05 并进卡里）。**一行也不该多**：多出来的那一行就是第二份说法。认的是名字（「提议审阅导航」），不认某个只有它才挂的
    * 标记——哪天又在别处摆一份，名字一样就数得到。
    */
-  const capsules = () => document.querySelectorAll('[role="group"][aria-label="live mode 导航"]');
+  const capsules = () => document.querySelectorAll('[role="group"][aria-label="提议审阅导航"]');
   const capsule = () => {
     // AI 顺势进的预览弹出栏收着（第二期 2c，作者自己点进来的才自己打开）：胶囊在那一栏最上面一格，先展开。
     openProposalPopup();

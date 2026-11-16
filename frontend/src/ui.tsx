@@ -181,6 +181,39 @@ const drawnGlyphs: Record<string, ReactNode> = {
       <path d="M5 7.4 3 6.4M5 9.7H2.6M5 12l-2 1.1M11 7.4l2-1M11 9.7h2.4M11 12l2 1.1" />
     </svg>
   ),
+  /*
+    标签组两头那两颗（作者 11-16 看第二期截图：「原来原型里面标签页的折叠按钮很好看，现在改成最小化按钮不好看了，请改回去。最大化同理」，order-tabs2-fixups ③F）：
+    「侧边面板」样子——一个方框 + 靠一侧一道竖条 + 一个小箭头。图形照 exp 原型 `proto-tabs.mjs` 的 `minL` / `minR` / `maxR`（`maxL` 是 `maxR` 左右翻过来）。
+    `groupFoldLeft`：左组最左那一颗（收起左组，箭头朝左）；`groupFoldRight`：右组最右那一颗；`groupUnfoldLeft` / `groupUnfoldRight`：收起以后那一条竖条最上面的「还原」。
+  */
+  groupFoldLeft: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="group-fold-left" className="h-[1em] w-[1em]">
+      <rect x="2.5" y="3" width="11" height="10" rx="1.6" />
+      <path d="M6 3v10" />
+      <path d="M10.6 6.4 9 8l1.6 1.6" />
+    </svg>
+  ),
+  groupFoldRight: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="group-fold-right" className="h-[1em] w-[1em]">
+      <rect x="2.5" y="3" width="11" height="10" rx="1.6" />
+      <path d="M10 3v10" />
+      <path d="M5.4 6.4 7 8l-1.6 1.6" />
+    </svg>
+  ),
+  groupUnfoldLeft: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="group-unfold-left" className="h-[1em] w-[1em]">
+      <rect x="2.5" y="3" width="11" height="10" rx="1.6" />
+      <path d="M6 3v10" />
+      <path d="M9 6.4 10.6 8 9 9.6" />
+    </svg>
+  ),
+  groupUnfoldRight: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="group-unfold-right" className="h-[1em] w-[1em]">
+      <rect x="2.5" y="3" width="11" height="10" rx="1.6" />
+      <path d="M10 3v10" />
+      <path d="M7 6.4 5.4 8 7 9.6" />
+    </svg>
+  ),
   railWindows: (
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-windows" className="h-[1em] w-[1em]">
       <rect x="2.4" y="5.4" width="8.2" height="8.2" rx="1.5" />

@@ -6,7 +6,7 @@ import { railItem } from "./lib/nav";
 import { openCapsule } from "./lib/proposalBar";
 
 /*
-  第一次进入 live mode，胶囊停在第一条上要有批阅按钮（作者 2026-09-24：「第一次进入livemode的时候，第一条的胶囊上经常没有决策
+  第一次进入提议审阅，胶囊停在第一条上要有批阅按钮（作者 2026-09-24：「第一次进入livemode的时候，第一条的胶囊上经常没有决策
   按钮，请核实。」）。真浏览器、真后端，五条「第一次进入」的路各走一遍：进入后 500ms 内应用 / 放弃 / 继续抽卡（~~在此基础上修改~~，作者 10-11）三颗都在。
 
   出事的是 c、e：进入那一刻第一条的卡还没画出来（折在合成卡里 / 那一轮切到了「过程」），它的登记晚于进入那一拍到；胶囊一直是
@@ -54,13 +54,13 @@ async function freshConversation(page: Page, ready: (sidebar: ReturnType<Page["g
   await page.reload();
   const sidebar = await openConversation(page);
   await ready(sidebar);
-  await expect(page.getByRole("group", { name: "live mode 导航" })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "提议审阅导航" })).toHaveCount(0);
   return sidebar;
 }
 
 /** 进入后 500ms 内，胶囊停在 `at` 上、批阅那一组三颗都在。 */
 async function deckWithin500ms(page: Page, at: string) {
-  const capsule = page.getByRole("group", { name: "live mode 导航" });
+  const capsule = page.getByRole("group", { name: "提议审阅导航" });
   await expect(capsule.locator("span.tabular-nums")).toHaveText(at, { timeout: 500 });
   const deck = capsule.getByRole("group", { name: "批阅" });
   for (const name of ["应用", "放弃", "继续抽卡"]) {
@@ -69,7 +69,7 @@ async function deckWithin500ms(page: Page, at: string) {
 }
 
 const enterFromPanel = (sidebar: ReturnType<Page["getByRole"]>) =>
-  sidebar.page().getByRole("button", { name: "进入 live mode" }).click();
+  sidebar.page().getByRole("button", { name: "进入提议审阅" }).click();
 
 test("a · 卡摊着：刷新后点侧栏第一张待处理的卡卡头 ↗（~~点那张卡~~，作者 10-28 起点卡身是展开 / 收起）", async ({ page, world }) => {
   await proposeTextRounds(world, { threadId: "e2e-first-a", chapterId: "c3", rounds: [[A], [B], [C]] });
@@ -80,7 +80,7 @@ test("a · 卡摊着：刷新后点侧栏第一张待处理的卡卡头 ↗（~~
   await deckWithin500ms(page, "1/3");
 });
 
-test("b · 卡摊着：刷新后点胶囊条上的「进入 live mode」", async ({ page, world }) => {
+test("b · 卡摊着：刷新后点胶囊条上的「进入提议审阅」", async ({ page, world }) => {
   await proposeTextRounds(world, { threadId: "e2e-first-b", chapterId: "c3", rounds: [[A], [B], [C]] });
   const sidebar = await freshConversation(page, async (s) => {
     await expect(previewJumps(s, HEAD)).toHaveCount(3, { timeout: 30_000 });
@@ -118,7 +118,7 @@ gated("d · AI 流式提出第一条，live 开着，自动进入预览", async 
   try {
     // 第一条落库之后闸住第二条：这一刻预览里只有它。胶囊从它流到那一刻起出现，量那之后的 500ms。
     await world.waitForGate!();
-    // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。（那一条上写「预览中 1/1」；~~胶囊自己出现~~。）量的是点开以后那 500ms。
+    // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。（那一条上写「审阅中 1/1」；~~胶囊自己出现~~。）量的是点开以后那 500ms。
     await openCapsule(page, 15_000);
     await deckWithin500ms(page, "1/1");
   } finally {

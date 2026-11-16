@@ -1256,4 +1256,4 @@ export function VolumesSurface({
  * 预览拆章 / 合章时章纲只读，那几章章纲框旁边那一句（EXP-BATCH4 P7；同正文上方那一句的说法，`VariantAWrite.tsx` 的 `typingLockNote`）。
  */
 export const OUTLINE_LOCK_NOTE = (kind: string): string =>
-  `这一条${kind === "chapter.merge" ? "要合并这几章" : "要拆这一章"}，改章纲会让它作废，预览时章纲先不能改。点「退出 live mode」就能接着改。`;
+  `这一条${kind === "chapter.merge" ? "要合并这几章" : "要拆这一章"}，改章纲会让它作废，预览时章纲先不能改。点「退出提议审阅」就能接着改。`;

@@ -154,7 +154,7 @@ function open(): () => Session {
 }
 
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
-const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
+const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
 const panel = () => screen.getByRole("region", { name: "提议列表" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
 const pendingHeads = () => getCardJumps(sidebar(), "第3章 青绫纸");
@@ -174,7 +174,7 @@ async function nextFrame() {
 async function enter(pending: number, places = pending) {
   await waitFor(() => expect(screen.getByText(`${pending} 条待处理`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(screen.getByRole("button", { name: "进入 live mode" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
   await waitFor(() => expect(position()).toBe(`1/${places}`));
   await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
   await nextFrame();

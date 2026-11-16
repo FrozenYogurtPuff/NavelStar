@@ -315,8 +315,8 @@ test("live mode：删资料、改节拍名、解散分组，各落到它平时�
   });
   await openConversation(page);
   await expect(card(page, "material.remove")).toBeVisible({ timeout: 60_000 });
-  await page.getByRole("button", { name: "进入 live mode" }).click();
-  const nav = page.getByRole("group", { name: "live mode 导航" });
+  await page.getByRole("button", { name: "进入提议审阅" }).click();
+  const nav = page.getByRole("group", { name: "提议审阅导航" });
   const count = nav.locator("[data-live-count]");
   await expect(count).toHaveText(/^1\/3$/, { timeout: 15_000 });
 

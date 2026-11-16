@@ -244,9 +244,9 @@ test("live 正画着 diff：浮窗卡上的正文一律只读，顶上一行说�
     await openCapsule(page);
     // 这一条提议落在世界观页（浮窗那一层只挂在创作页，跟着卸掉）；回创作页，live 还开着、diff 还画着。
     await railItem(page, "正文").click();
-    await expect(page.getByRole("group", { name: "live mode 导航" })).toBeVisible();
+    await expect(page.getByRole("group", { name: "提议审阅导航" })).toBeVisible();
 
-    await expect(win.locator('[data-card-lock="live"]')).toHaveText("正在预览提议，浮窗里先只能看。");
+    await expect(win.locator('[data-card-lock="live"]')).toHaveText("正在审阅提议，浮窗里先只能看。");
     await expect(body).toHaveAttribute("readonly", "");
     await body.click();
     await page.keyboard.type("不该写进去");

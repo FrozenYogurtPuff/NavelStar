@@ -692,9 +692,9 @@ export function liveIsLocked<T>(state: LiveState<T>): boolean {
  */
 export function liveLockedStep(what: string, recalled = false): string {
   // 看历史修改时（已处理的卡 ↗，`recalled`）锁着的理由同一个，解法只剩退出：那时没有「把待处理的处理完」可言（CONTROL 10-29 定，分开说）。
-  if (recalled) return `${liveLockLead(true)}，先不能${what}。退出 live mode 再做。`;
+  if (recalled) return `${liveLockLead(true)}，先不能${what}。退出提议审阅再做。`;
   // ~~「live mode 正在看提议，先不能…：在胶囊上退出 live mode，或者把待处理的提议都处理完。」~~——作者 10-29：文案自查（「能短就短」），CONTROL 定。
-  return `${liveLockLead(false)}，先不能${what}。退出 live mode，或者把待处理的提议处理完。`;
+  return `${liveLockLead(false)}，先不能${what}。退出提议审阅，或者把待处理的提议处理完。`;
 }
 
 /**
@@ -702,7 +702,7 @@ export function liveLockedStep(what: string, recalled = false): string {
  * 上面那一句都从这里取，两种说法只写这一处（CONTROL 10-29：「看历史修改时那几句……分开说」）。~~「live mode 正在看提议」「live mode 正在正文上画改动」~~。
  */
 export function liveLockLead(recalled: boolean): string {
-  return recalled ? `正在查看${HISTORY_WORD}` : "正在预览提议";
+  return recalled ? `正在查看${HISTORY_WORD}` : "正在审阅提议";
 }
 
 /** 光标停着的那一处，画不画得出来都算。没有光标是 `null`。 */
@@ -822,14 +822,14 @@ export function liveCursorStatus<T>(state: LiveState<T>): CardStatus | null {
 /**
  * 胶囊上各档怎么说：和卡首行那个状态 badge 同一张词表（`statusWords.ts`，作者 2026-09-24 P6：~~已放弃~~ → 已拒绝）。
  *
- * - 已采纳说「已应用」（作者 2026-09-23：「显示背景更淡的 diff，表示已被应用」）。~~作者 2026-09-27 上午改成整枚胶囊变绿、这一档不再说~~
- *   ——同日下午四种状态都改由配色说、小签全撤，这张表只剩读屏那一段用（见 `liveNote`），已采纳那一档回来了。
+ * - 已采纳说「已采纳」（~~「已应用」，作者 2026-09-23：「显示背景更淡的 diff，表示已被应用」~~——作者 11-16「这一行也写「已采纳」」，全软件一个词，同 `STATUS_WORD`）。
+ *   ~~作者 2026-09-27 上午改成整枚胶囊变绿、这一档不再说~~——同日下午四种状态都改由配色说、小签全撤，这张表只剩读屏那一段用（见 `liveNote`），已采纳那一档回来了。
  * - 定位不住的那一条：~~「在侧栏里看」~~——作者 2026-09-24：「胶囊有时候出现的『在侧栏里看』是什么意思？看不懂，可以删掉。」定位不住 =
  *   用不上 = 失败（P1），进入预览时本来就不排它；这里只剩**预览中途**变得定位不住的那一条（作品被改了），胶囊上说「失败」，和卡上那个
  *   badge 同一个词。
  */
 const NOTE: Record<Exclude<CardStatus, "pending">, string> = {
-  adopted: "已应用",
+  adopted: STATUS_WORD.adopted,
   failed: STATUS_WORD.failed,
   rejected: STATUS_WORD.rejected,
   superseded: STATUS_WORD.superseded,
