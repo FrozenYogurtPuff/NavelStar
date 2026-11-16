@@ -1,7 +1,7 @@
 import { expect, test as base, type Locator, type Page, type Request } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider, type HandoffPlan, type WriterSeen } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
-import { openContextCard } from "./lib/contextCard";
+import { closeContextCard, openContextCard } from "./lib/contextCard";
 import { railItem } from "./lib/nav";
 
 /**
@@ -130,6 +130,8 @@ const forwardedOf = (request: Request): Forwarded =>
 
 /** 发一句，交回这一轮发出去的 `forwardedProps`。 */
 async function send(page: Page, text: string): Promise<Forwarded> {
+  // 上下文弹窗盖在整页上（第二期 2d）：开着点不到「发送」，先关上。
+  await closeContextCard(page);
   const request = page.waitForRequest((item) => item.url().includes("/api/agent/chat") && item.method() === "POST" && (item.postData() ?? "") !== "");
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill(text);
   await page.getByRole("button", { name: "发送", exact: true }).click();

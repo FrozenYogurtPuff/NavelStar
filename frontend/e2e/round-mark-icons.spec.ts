@@ -217,7 +217,6 @@ test("目录那一排每轮一颗：已采纳 ✓、已拒绝 ✕、部分采纳
   const busy = threadRow(page, CROWDED);
   await expect(marksIn(busy)).toHaveCount(30);
   const strip = busy.locator("[data-round-marks]");
-  const meta = strip.locator("xpath=..");
   const stripBox = await box(strip, "那一排");
   const placed = await marksIn(busy).evaluateAll((marks) => marks.map((mark) => mark.getBoundingClientRect().toJSON() as DOMRect));
   const inside = placed.filter((one) => one.left >= stripBox.x - 0.5 && one.right <= stripBox.x + stripBox.width + 0.5 && one.top >= stripBox.y - 0.5 && one.bottom <= stripBox.y + stripBox.height + 0.5);
@@ -226,16 +225,19 @@ test("目录那一排每轮一颗：已采纳 ✓、已拒绝 ✕、部分采纳
   expect(inside.length, "三十颗不该全装得下（这一条问的就是装不下）").toBeLessThan(30);
   // 每一颗要么整颗在那一排里、要么整颗在看不见的第二行：没有被切掉半颗的。
   expect(inside.length + below.length).toBe(30);
-  // 「N 轮」和相对时间都在、都在这一行按钮里，那一排在它俩中间、不压着谁。
-  const rounds30 = meta.locator(":scope > span").first();
-  const when = meta.locator(":scope > span").last();
+  /*
+    「N 轮」和相对时间都在、都在这一行按钮里，那一排不压着谁。第二期主页每条两行（作者 11-15，单子 order-tabs 5.1）：第一行第一句话 + 相对时间，
+    第二行「最新：……」· 那一排 · 「N 轮」——~~一行里「N 轮」· 那一排 · 相对时间~~。那一排在第二行、排在「N 轮」左边。
+  */
+  const rounds30 = strip.locator("xpath=following-sibling::span[1]");
+  const when = busy.locator("[data-thread-first]").locator("xpath=../span[last()]");
   await expect(rounds30).toHaveText("30 轮");
   await expect(when).toBeVisible();
   const roundsBox = await box(rounds30, "「30 轮」");
   const whenBox = await box(when, "相对时间");
   const buttonBox = await box(busy.getByRole("button", { name: /第 1 轮：请改这几处/ }), "这一行");
-  expect(roundsBox.x + roundsBox.width).toBeLessThanOrEqual(stripBox.x + 0.5);
-  expect(stripBox.x + stripBox.width).toBeLessThanOrEqual(whenBox.x + 0.5);
+  expect(stripBox.x + stripBox.width).toBeLessThanOrEqual(roundsBox.x + 0.5);
+  expect(roundsBox.x + roundsBox.width).toBeLessThanOrEqual(buttonBox.x + buttonBox.width + 0.5);
   expect(whenBox.x + whenBox.width).toBeLessThanOrEqual(buttonBox.x + buttonBox.width + 0.5);
   expect(await when.evaluate((node) => node.scrollWidth <= node.clientWidth + 0.5)).toBe(true);
   // 「30 轮」不折成两行；这一行和四轮那一行一样高（第一句一样长）。

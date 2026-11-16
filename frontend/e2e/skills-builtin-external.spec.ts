@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 
 import { startEchoWorld, type World } from "./lib/world";
-import { contextToggle } from "./lib/contextCard";
+import { closeContextCard, contextToggle } from "./lib/contextCard";
 import { openSettingsCategory, railItem, settingsPage } from "./lib/nav";
 
 /**
@@ -162,6 +162,8 @@ test("内置 / 外部两颗各开各的框、各带上一项；外部框空着�
   await shoot(block(page), page, "7-block-three-picked.png");
 
   // —— 发一轮：三项 id 随请求走（外部那一项也是），模型读到三项正文；选中的清空 ——
+  // 上下文弹窗盖在整页上（第二期 2d）：开着点不到「发送」，先关上。
+  await closeContextCard(page);
   const sent = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/api/agent/chat"));
   await box.fill(Q);
   await page.getByRole("button", { name: "发送" }).click();

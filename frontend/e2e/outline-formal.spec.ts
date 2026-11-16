@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, proposeToolRounds, startSampleWorld, type World } from "./lib/world";
-import { openContextCard } from "./lib/contextCard";
+import { closeContextCard, openContextCard } from "./lib/contextCard";
 import { railItem } from "./lib/nav";
 
 /**
@@ -252,14 +252,17 @@ test("在大纲里选中「当众揭穿」→ 协作栏「上下文」的「计�
   await openOutline(page);
   await titleField(page, "3").click();
 
-  // 「上下文」那张卡（作者 11-14 · B 起默认收成输入框上面一排标签）：进正在说的那一条、点「共 N 项」摊开（`lib/contextCard.ts`）。
+  // 上下文弹窗（第二期 2d：输入框上面那一行点「共 N 项」，`lib/contextCard.ts`）。
   const card = await openContextCard(page);
 
   const plan = card.getByRole("region", { name: "计划", exact: true });
   await expect(plan.locator('[data-context-entry="plan:n6"]')).toBeVisible();
   await expect(plan.locator('[data-context-entry="plan:n6"]')).toContainText("当众揭穿");
 
+  // 弹窗盖在整页上（`aria-modal`、底下一层遮罩）：去大纲里换选之前关上，换完再打开看（~~卡挂在协作栏里、开着照样点得到大纲~~）。
+  await closeContextCard(page);
   await titleField(page, "1", "北衙旧案").click();
+  await openContextCard(page);
   await expect(plan.locator('[data-context-entry="plan:n5"]')).toBeVisible();
   await expect(plan.locator('[data-context-entry="plan:n6"]')).toHaveCount(0);
 });
