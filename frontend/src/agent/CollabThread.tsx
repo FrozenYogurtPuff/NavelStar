@@ -1692,6 +1692,11 @@ function PinnedThread({
       ),
     [rounds],
   );
+  // 每一条是第几轮提的报给会话：输入框上面那一条写「第 N 轮：<最新那条的一句说明>」（第二期 5.2 补 2，和这里每一轮头上「第 N 轮」同一个数）。
+  const noteRoundOrdinals = session?.noteRoundOrdinals;
+  useEffect(() => {
+    noteRoundOrdinals?.(ordinals);
+  }, [noteRoundOrdinals, ordinals]);
   const inFlight = askInFlight.current;
   const newest = rounds.length === 0 ? null : rounds[rounds.length - 1];
   const runningAsk = inFlight !== null && newest !== null && newest.running ? { requestId: inFlight.id, answer: newest.answer } : null;

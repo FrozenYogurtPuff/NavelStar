@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 /**
- * 输入框正上方那一条（第二期 2c，作者 11-15 单子 order-tabs 5.2，`variants/ProposalBar.tsx`）：「提议 N 条 · M 条待处理 · 最新：……」+ ⌃，
+ * 输入框正上方那一条（第二期 2c，作者 11-15 单子 order-tabs 5.2，`variants/ProposalBar.tsx`）：「提议 N 条 · M 条待处理 · 第 N 轮：……」（5.2 补 2）+ ⌃，
  * 不在预览、有待处理时带「进入 live mode」。点它往上弹出一栏：最上面一格是 live 胶囊条（预览时），下面一行一项。
  */
 export const proposalBar = (page: Page): Locator => page.locator("[data-proposal-bar]");

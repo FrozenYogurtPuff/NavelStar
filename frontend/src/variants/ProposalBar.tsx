@@ -89,7 +89,16 @@ export function ProposalBar() {
   if (rows.length === 0 && !previewing) return null;
 
   const pending = session.livePending;
-  const latest = [...rows].reverse().find((row) => row.face !== null)?.face ?? null;
+  /*
+    「第 N 轮：<最新那条提议的一句说明>」（作者 11-16，第二期 5.2 补 2，exp EXP-BATCH38）：~~「最新：<卡上那个标题>」~~。最新那条 = 弹出栏里排在最后的那一行（同那一栏的次序，
+    处理过的照算）；说明和那一行第二行同一处取（`face.note`，AI 那一句理由），没有理由时退回卡上那个标题；轮号和对话里每一轮头上「第 N 轮」同一个数（`liveOrdinals`，
+    那条提议是哪一轮提的——最新一轮只讨论、没提议时照旧是它自己那一轮），还没报上来时只写说明。
+  */
+  const latestRow = [...rows].reverse().find((row) => row.face !== null) ?? null;
+  const latest =
+    latestRow === null || latestRow.face === null
+      ? null
+      : { round: session.liveOrdinals.get(latestRow.itemId) ?? null, text: latestRow.face.note !== undefined && latestRow.face.note !== "" ? latestRow.face.note : latestRow.face.title };
   /** Esc 收起：在框里打字时（继续抽卡那个框）不收，那一下归那个框。 */
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Escape" || !open) return;
@@ -144,8 +153,14 @@ export function ProposalBar() {
           {latest !== null && (
             <>
               <span aria-hidden="true" className="text-[#c4bab0]">·</span>
-              <span data-proposal-latest="" className="min-w-0 truncate text-[#81766d]">
-                最新：{latest.title}
+              <span
+                data-proposal-latest=""
+                // 截短了的那一截悬停看得到全句。
+                title={`${latest.round !== null ? `第 ${latest.round} 轮：` : ""}${latest.text}`}
+                className="min-w-0 truncate text-[#81766d]"
+              >
+                {latest.round !== null && `第 ${latest.round} 轮：`}
+                {latest.text}
               </span>
             </>
           )}

@@ -645,7 +645,7 @@ export type Session = {
    */
   livePending: number;
   /**
-   * 这条对话的提议，一家一行、按面板报上来的先后（第二期 2c：输入框上面那一条「提议 N 条 · 最新：……」、弹出栏不在预览时那一串）。和 `livePending` 同一份目录、
+   * 这条对话的提议，一家一行、按面板报上来的先后（第二期 2c：输入框上面那一条「提议 N 条 · 第 N 轮：……」、弹出栏不在预览时那一串）。和 `livePending` 同一份目录、
    * 同一时刻重数。
    */
   liveOverview: LiveOverview;
@@ -655,6 +655,12 @@ export type Session = {
    * 弹出栏要是也打开，会盖住协作栏下半截，刚回来的那一段话、失败那一格的「重试」都在底下（e2e collab-running U6）。
    */
   liveEnteredBy: "author" | "ai" | null;
+  /**
+   * 这条对话里每一条提议是第几轮提的（和对话里每一轮头上「第 2 轮」同一个数，`CollabThread` 的 `ordinals` 报上来）。输入框上面那一条写「第 N 轮：<最新那条的一句说明>」
+   * 读它（第二期 5.2 补 2，exp EXP-BATCH38）。换对话时那一份对话自己重报。
+   */
+  liveOrdinals: ReadonlyMap<string, number>;
+  noteRoundOrdinals: (ordinals: ReadonlyMap<string, number>) => void;
   /**
    * live 面板上那颗「进入 live mode」：此刻算队列（同点一张卡进来），落在第一条待处理上。落过去走胶囊「下一处」那一步（`stepped`），
    * 不另写一条「跳到第 1 处」。给了 `itemId`（弹出栏里那一行的「预览」，第二期 2c）就落在那一条所在的那一格上（不在队列里照旧落第一条）。
@@ -2558,6 +2564,14 @@ function overviewOf(
   return { rows };
 }
 
+const NO_ORDINALS: ReadonlyMap<string, number> = new Map();
+
+function sameOrdinals(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [key, value] of a) if (b.get(key) !== value) return false;
+  return true;
+}
+
 function sameOverview(a: LiveOverview, b: LiveOverview): boolean {
   return (
     a.rows.length === b.rows.length &&
@@ -3406,6 +3420,10 @@ function SessionState({
   const [livePending, setLivePending] = useState(0);
   const [liveOverview, setLiveOverview] = useState<LiveOverview>(NO_OVERVIEW);
   const [liveEnteredBy, setLiveEnteredBy] = useState<"author" | "ai" | null>(null);
+  const [liveOrdinals, setLiveOrdinals] = useState<ReadonlyMap<string, number>>(NO_ORDINALS);
+  const noteRoundOrdinals = useCallback((ordinals: ReadonlyMap<string, number>) => {
+    setLiveOrdinals((held) => (sameOrdinals(held, ordinals) ? held : ordinals));
+  }, []);
   const recountLivePending = () => {
     // 按家数（单子 order-fe-reroll-version-deck 第 6 条：一家几版算一行）：同一家的几版只算一条。卡组没报过的那一条自己算一家。
     const count = new Set(previewSeeds().map((seed) => versionRootOfRef.current.get(seed.itemId) ?? seed.itemId)).size;
@@ -10707,6 +10725,8 @@ function SessionState({
       livePending,
       liveOverview,
       liveEnteredBy,
+      liveOrdinals,
+      noteRoundOrdinals,
       liveEnter: (itemId) => {
         const state = liveRef.current;
         if (!state.active || !state.open) enterPreview("author");
@@ -11653,6 +11673,8 @@ function SessionState({
       liveOverview,
       // 弹出栏开不开看它（第二期 2c）：漏掉它，AI 顺势进来以后作者再点「进入」，弹出栏读到的还是「AI 开的」。
       liveEnteredBy,
+      // 输入框上面那一条「第 N 轮：」读它（5.2 补 2）：漏掉它，新一轮提的那几条一直写不出轮号。
+      liveOrdinals,
       liveProgressShown,
       liveFormal,
       // 卡上 ↗ 记下「原来在哪」读的那几格原值、正看着的那条已处理的卡、正文要滚回去的那一处（作者 10-29）：漏掉哪个，记下的、画的就停在上一帧。

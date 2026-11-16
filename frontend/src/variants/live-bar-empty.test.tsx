@@ -8,7 +8,7 @@ import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
 /**
- * 输入框上面那一条（第二期 2c，作者 11-15，单子 order-tabs 5.2「提议 + 待处理合成一条，钉在输入框上面：「提议 N 条 · M 条待处理 · 最新：……」+ 向上箭头；没有提议时
+ * 输入框上面那一条（第二期 2c，作者 11-15，单子 order-tabs 5.2「提议 + 待处理合成一条，钉在输入框上面：「提议 N 条 · M 条待处理 · ~~最新：~~第 N 轮：……」+ 向上箭头；没有提议时
  * 这一条不出现」；5.1「删除协作对话主页的「目前无待处理」条」，`variants/ProposalBar.tsx`）。~~胶囊条空着的那一种：一行淡字「目前无待处理」~~（`LiveBar` 第 1 种样子，
  * 作者 2026-10-16）——这一份原来守的三条换成新口径：没对话 → 那一条不出现；都处理过 → 「提议 2 条」、没有进入钮；有待处理 → 「2 条待处理」+ 进入钮。
  * 再加弹出栏里一行的「预览」「不要」。
@@ -149,13 +149,15 @@ describe("输入框上面那一条（第二期 2c）", () => {
     expect(rows.every((one) => within(one).queryByRole("img", { name: "已拒绝" }) !== null)).toBe(true);
   });
 
-  it("有待处理：「提议 2 条 · 2 条待处理 · 最新：…」+ 进入钮；点进入弹出栏自己打开、胶囊在最上面一格", async () => {
+  it("有待处理：「提议 2 条 · 2 条待处理 · 第 N 轮：…」（~~最新：~~，5.2 补 2）+ 进入钮；点进入弹出栏自己打开、胶囊在最上面一格", async () => {
     stub(twoItems("pending"));
     mount();
     openConversation();
     await cards(2);
     await waitFor(() => expect(bar()?.querySelector("[data-proposal-pending]")?.textContent).toBe("2 条待处理"));
-    expect(bar()!.querySelector("[data-proposal-latest]")?.textContent).toMatch(/^最新：/);
+    // 「第 N 轮：<最新那条的一句说明>」：夹具没写理由，退回卡上那个标题；轮号和对话里那一轮头上同一个数。
+    await waitFor(() => expect(bar()!.querySelector("[data-proposal-latest]")?.textContent).toMatch(/^第 \d+ 轮：第3章 青绫纸/));
+    expect(bar()!.textContent).not.toContain("最新：");
     fireEvent.click(within(bar()!).getByRole("button", { name: "进入 live mode" }));
     await waitFor(() => expect(popup()).not.toBeNull());
     expect(within(popup()!).getByRole("group", { name: "live mode 导航" })).toBeInTheDocument();

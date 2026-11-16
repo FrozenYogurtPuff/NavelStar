@@ -11,7 +11,7 @@ import { railItem, railLabelOf } from "./lib/nav";
  * AI 真提（`proposeToolRounds` 走 `/agent/chat`），不拦网络。
  *
  * 1. 一本没有对话的书打开：三页都没有那一条，也没有「目前无待处理」。
- * 2. AI 提一条、进那段对话：那一条「提议 1 条 · 1 条待处理 · 最新：……」+ 进入钮。
+ * 2. AI 提一条、进那段对话：那一条「提议 1 条 · 1 条待处理 · 第 1 轮：……」+ 进入钮。
  * 3. 进入 → 弹出栏自己打开、胶囊在最上面一格 → 采纳 → 退出：那一条还在（「提议 1 条」），没有「待处理」那一截、没有进入钮。
  *
  * 截图 `.tmp/live-capsule-empty/`。
@@ -69,7 +69,7 @@ test("没有提议时那一条不出现（三页都是）→ AI 提一条：「�
   await railItem(page, "正文").click();
   await shoot(page, "1-no-conversation.png");
 
-  // —— 2. AI 真提一条，进那段对话：「提议 1 条 · 1 条待处理 · 最新：……」+ 进入钮 ——
+  // —— 2. AI 真提一条，进那段对话：「提议 1 条 · 1 条待处理 · 第 1 轮：……」+ 进入钮 ——
   const [[itemId]] = await proposeToolRounds(world, {
     threadId: "e2e-capsule-empty",
     chapterId: "c3",
@@ -88,7 +88,8 @@ test("没有提议时那一条不出现（三页都是）→ AI 提一条：「�
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   await expect(bar(page).locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 60_000 });
   await expect(bar(page).locator("[data-proposal-toggle]")).toContainText("提议 1 条");
-  await expect(bar(page).locator("[data-proposal-latest]")).toContainText("最新：");
+  // ~~「最新：……」~~ →「第 1 轮：<那条提议的一句说明>」（作者 11-16，第二期 5.2 补 2）。
+  await expect(bar(page).locator("[data-proposal-latest]")).toHaveText(/^第 1 轮：/);
   await expect(bar(page).getByRole("button", { name: "进入 live mode" })).toBeVisible();
   await shoot(page, "2-pending.png");
 
