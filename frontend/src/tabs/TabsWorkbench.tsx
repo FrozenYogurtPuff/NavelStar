@@ -112,8 +112,13 @@ function TabGroupView({ side, style, renderPage }: { side: GroupSide; style: CSS
  */
 const TabBody = memo(function TabBodyView({ tab, side, focused, renderPage }: { tab: Tab; side: GroupSide; focused: boolean; renderPage: (tab: Tab) => ReactNode }) {
   const api = useTabs();
-  // 协作不带导航（跟着会话那一份走）；刚操作的那一组用会话那一份；另一组换成它那个标签的快照。
-  const nav = tab.kind === "collab" || focused ? null : api.navOf(tab);
+  /*
+    协作不带导航（跟着会话那一份走）；跟着会话的那一页（`listOwner`：刚操作的那一组是一页就是它，那一组当前是协作就是另一组那一页——会话本来就跟着它，
+    `TabsProvider` 开书那一下、「会话 → 标签」都这么认）用会话那一份；其余换成它那个标签的快照、一次性的跳转不给（`OTHER_GROUP_PATCH`）。
+    ~~刚操作的那一组用会话那一份~~：作者点一下「协作」那个标签（焦点到协作那一组），正文那一页就成了「另一组」，回复里点「第3章第 5 段」那一跳被拿掉、
+    正文不动——main 上好好的（TABS-1-FIX5，CONTROL 11-16；第二期在协作里发一句就把焦点给协作那一组，e2e handoff-dialog 红在这儿，fe-tabs 6a79f85）。
+  */
+  const nav = tab.kind === "collab" || api.listOwner === side ? null : api.navOf(tab);
   const focusHandoff = api.focusHandoff;
   const takesFocus = useCallback(() => focusHandoff(tab.id), [focusHandoff, tab.id]);
   const page = (
