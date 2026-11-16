@@ -161,3 +161,36 @@ test("两卷的书：「第7章第1段」是卷二的第 1 章（章号全书连
   await expect.poll(async () => (await flashes(page)).length, { timeout: 5_000 }).toBe(1);
   expect((await flashes(page))[0].color).toBe("rgb(244, 219, 164)");
 });
+
+/*
+  点一下「协作」那个标签（焦点到协作那一组）再点同一章的段落链接：正文照样跳（TABS-1-FIX5，CONTROL 11-16）。跟着会话的那一页按 `listOwner` 认（`TabsWorkbench` 的
+  `TabBody`）——~~按「刚操作的那一组」认~~：协作那一组有焦点时正文那一页成了「另一组」，一次性的跳转（`manuscriptJump`）不给它，正文不动。跳到**同一章**才问得出：
+  换章那一下「会话 → 标签」切到那一章的标签、焦点跟过去，上面三条照样过。
+*/
+const CHAPTER3 = Array.from({ length: 40 }, (_, at) => `第三章第 ${at + 1} 句：青绫纸的封口边上起了一道毛，沈砚把信翻过来又翻回去。`);
+
+test("先点「协作」那个标签（焦点在协作那一组），再点同一章的「第3章第20—21段」：正文照样跳到那几段", async ({ page, world, provider }) => {
+  test.setTimeout(120_000);
+  await api(world, "PUT", "/settings/provider", {
+    profileId: "p1", name: "桩", baseUrl: provider.baseUrl, keyless: true, apiKey: null, enabledModels: MODELS,
+  });
+  await api(world, "PUT", "/settings/agent", { model: "p1:model-a", reasoningEffort: "medium" });
+  await api(world, "PUT", "/chapters/c3/text", { text: CHAPTER3.join("\n") });
+  provider.say("改稿意见：第3章第20—21段太拖了。");
+  await page.goto("/");
+  await railItem(page, "正文").click();
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  await expect(editor(page)).toContainText(CHAPTER3[0]);
+  await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("帮我看看节奏");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(link(page, "第3章第20—21段")).toBeVisible({ timeout: 30_000 });
+
+  // 焦点到协作那一组：点它那个标签（同作者点一下）。
+  const collabTab = page.locator('[role="tab"][data-tab-kind="collab"]').first();
+  await collabTab.click();
+  const collabGroup = page.locator("[data-tab-group]").filter({ has: collabTab });
+  await expect(collabGroup).toHaveAttribute("data-tab-focused", "");
+
+  await link(page, "第3章第20—21段").click();
+  await expect(page.locator("[data-paragraph-jump]")).toHaveAttribute("data-paragraph-jump", span(CHAPTER3, 20, 21), { timeout: 10_000 });
+});
