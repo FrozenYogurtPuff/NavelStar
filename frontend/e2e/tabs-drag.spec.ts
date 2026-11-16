@@ -409,3 +409,28 @@ test("浮窗里的协作：主页拖进浮窗、在浮窗里点一条对话，�
   await expect(win).toBeVisible();
   await expect(win.locator("[data-proposal-bar] [data-proposal-pending]")).toHaveText("1 条待处理");
 });
+
+test("故事线、时间轴、时序图也能整页拖成浮窗、再拖回标签栏：浮窗里那一页画得出来，来回一趟页面不报错", async ({ page }) => {
+  test.setTimeout(150_000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/");
+  for (const [label, kind] of [
+    ["故事线", "tree"],
+    ["时间轴", "timeline"],
+    ["时序图", "chronology"],
+  ] as const) {
+    await railItem(page, label).click();
+    await expect(chip(page, "left", label)).toHaveAttribute("aria-selected", "true");
+    await drag(page, chip(page, "left", label), await middleOf(page, "left"));
+    const body = floats(page).locator(`[data-float-page-kind="${kind}"]`);
+    await expect(body).toBeVisible();
+    await expect(chip(page, "left", label)).toHaveCount(0);
+    await expect.poll(async () => (await body.innerText()).trim().length, { message: `${label}：浮窗里那一页是空的` }).toBeGreaterThan(0);
+    // 拖回左组标签栏：变回标签、是那一组当前那个，浮窗没了。
+    await drag(page, floatTab(page, label), await afterLast(page, "left"));
+    await expect(chip(page, "left", label)).toHaveAttribute("aria-selected", "true");
+    await expect(floats(page)).toHaveCount(0);
+  }
+  expect(errors).toEqual([]);
+});
