@@ -5,7 +5,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { floatLayoutKey } from "../src/floatLayout";
 import { disposeAllWorlds, startGatedWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
-import { enterLiveThread as enterLive, openContextCard as openCard } from "./lib/contextCard";
+import { closeContextCard, enterLiveThread as enterLive, openContextCard as openCard } from "./lib/contextCard";
 import { railItem } from "./lib/nav";
 
 /**
@@ -85,11 +85,13 @@ async function enterLiveThread(page: Page) {
 }
 
 async function openContextCard(page: Page) {
-  // 「上下文」那张卡（作者 11-14 · B 起默认收成输入框上面一排标签）：进正在说的那一条、点「共 N 项」摊开（`lib/contextCard.ts`）。
+  // 上下文弹窗：输入框上面那一行点「共 N 项」（第二期 2d，`lib/contextCard.ts`）。
   await openCard(page);
 }
 
 async function send(page: Page, text: string): Promise<string> {
+  // 上下文弹窗盖在整页上（第二期 2d）：开着点不到「发送」，先关上。
+  await closeContextCard(page);
   const request = page.waitForRequest((item) => item.url().includes("/api/agent/chat") && item.method() === "POST");
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill(text);
   await page.getByRole("button", { name: "发送" }).click();

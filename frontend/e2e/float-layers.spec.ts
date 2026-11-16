@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
-import { openContextCard } from "./lib/contextCard";
+import { closeContextCard, openContextCard } from "./lib/contextCard";
 import { openMore, railItem } from "./lib/nav";
 
 /**
@@ -289,7 +289,7 @@ test("临时弹出的东西压在浮窗上：模态框（作品包）、选择�
   await closeModal(page, modal);
 
   // —— 选择框（`PickerHost`）：从「上下文」里「＋ 添加正文」开。——
-  // 「上下文」那张卡（作者 11-14 · B 起默认收成输入框上面一排标签）：进正在说的那一条、点「共 N 项」摊开（`lib/contextCard.ts`）。
+  // 上下文弹窗（第二期 2d：输入框上面那一行点「共 N 项」，`lib/contextCard.ts`），选择框开在它上面。
   const context = await openContextCard(page);
   await context.getByRole("button", { name: "＋ 添加正文", exact: true }).click();
   const picker = page.getByRole("dialog", { name: "添加哪一章正文" });
@@ -298,6 +298,8 @@ test("临时弹出的东西压在浮窗上：模态框（作品包）、选择�
   expect(await dialogLayerOnTop(page, picker, corner)).toBe("yes");
   await page.keyboard.press("Escape");
   await expect(picker).toBeHidden();
+  // Esc 只收选择框，上下文弹窗还开着（它也是盖在整页上的一层，第二期 2d）：关上它。
+  await closeContextCard(page);
   // 框都关了：那两点又是浮窗自己的。
   expect(await topmostIs(page, corner, ownCorner)).toBe("yes");
   expect(await topmostIs(page, reveal, ownReveal)).toBe("yes");

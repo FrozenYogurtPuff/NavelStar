@@ -62,8 +62,15 @@ const block = (page: Page): Locator => contextCard(page).locator("[data-forced-s
 const regionOf = (page: Page, name: string): Locator => contextCard(page).getByRole("region", { name, exact: true });
 const picker = (page: Page): Locator => page.getByRole("dialog", { name: "添加内置技能" });
 
+/**
+ * 开 / 关上下文弹窗。开：点「共 N 项」那一枚；关：弹窗右上角「关闭上下文」——弹窗盖在整页上（第二期 2d，`aria-modal`、底下一层遮罩），开着时那一枚在遮罩
+ * 底下点不到（~~再点那一枚收回~~）。弹窗开着时也点不到「发送」、对话里的东西：发之前、去点对话之前先关。
+ */
 async function setOpen(page: Page, open: boolean): Promise<void> {
-  if ((await toggleOf(page).getAttribute("aria-expanded")) !== String(open)) await toggleOf(page).click();
+  if ((await toggleOf(page).getAttribute("aria-expanded")) !== String(open)) {
+    if (open) await toggleOf(page).click();
+    else await contextCard(page).getByRole("button", { name: "关闭上下文", exact: true }).click();
+  }
   await expect(toggleOf(page)).toHaveAttribute("aria-expanded", String(open));
 }
 
@@ -126,6 +133,7 @@ test("选两项内置技能发一轮：模型读到正文、「过程」第一�
   await shoot(block(page), page, "3-block-two-picked.png");
 
   // —— 发：模型读到了这两项正文；选中的清空 ——
+  await setOpen(page, false);
   const sent = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/api/agent/chat"));
   await box.fill(Q1);
   await page.getByRole("button", { name: "发送" }).click();
@@ -133,6 +141,7 @@ test("选两项内置技能发一轮：模型读到正文、「过程」第一�
   await expect(sidebar(page).getByText(`收到：${Q1}（这一轮钉在整本书上）（读到技能正文：卷纲规划、审稿）`)).toBeVisible();
   await setOpen(page, true);
   await expect(block(page).locator("[data-forced-skill]")).toHaveCount(0);
+  await setOpen(page, false);
 
   // —— 「过程」第一步 ——
   const first = sidebar(page).locator("article[data-round-index]").filter({ hasText: Q1 });
@@ -267,9 +276,9 @@ test("技能像其他部分一样：摊开时在「写作守则」下面一块�
   // —— 小签 × 拿掉一项：摊开（点了两项）——
   await block(page).getByRole("button", { name: "这一轮不带技能「人设」" }).click();
   await expect(block(page).locator("[data-forced-skill]")).toHaveText(["审稿×", "卷纲规划×"]);
-  // 卡比它那一格高，在那一格里滚：截那一格（看得见的那一截），截整张卡会是一长条没画出来的空白。
+  // 截弹窗（第二期 2d，~~协作栏里那一格 `data-collab-scroll="context"`~~：上下文那一格拿掉了）；弹窗里比它高的在弹窗里滚，先把技能那一块滚进来。
   await block(page).scrollIntoViewIfNeeded();
-  await shoot(sidebar(page).locator('[data-collab-scroll="context"]'), page, "3-expanded-two.png", LAYOUT_SHOTS);
+  await shoot(contextCard(page), page, "3-expanded-two.png", LAYOUT_SHOTS);
 
   // —— 收着：标签那一排多一枚「技能 2」，紧跟在「写作守则」那一枚后面；卡不在（没有添加技能那两颗）；N 多 2 ——
   // ~~摘要里「技能（2 条）：审稿、卷纲规划」紧跟在「写作守则」那一行下面、表题加重~~——作者 11-14（单子 order-collab-layout-abcf · B） 起收着时是标签。
