@@ -451,6 +451,17 @@ export function storedThreadWithProposals(itemIds: readonly string[]) {
  *
  * 三条都走不通就**当场抛**：不抛的话「没进去」会被下游读成「进去了，只是里面什么都没有」。
  */
+/**
+ * 把输入框上面那一条（「提议 N 条 · M 条待处理 ……」）往上弹出的那一栏打开（第二期 2c，`ProposalBar`）：live 胶囊条在那一栏最上面一格。
+ * AI 在预览没开时提了新的、顺势进的预览，这一栏收着（`liveEnteredBy`，作者自己点进来的才自己打开）——要点胶囊上那几颗，先展开它，作者也是这样点的。
+ * 已经开着、或者那一条不在（这条对话一条提议都没有）就不点。
+ */
+export function openProposalPopup(): void {
+  if (document.querySelector("[data-proposal-popup]") !== null) return;
+  const toggle = document.querySelector<HTMLElement>("[data-proposal-bar] [data-proposal-toggle]");
+  if (toggle !== null) fireEvent.click(toggle);
+}
+
 export function enterLiveThread(): void {
   const sidebar = screen.getByRole("complementary", { name: "统一侧边栏" });
   /*

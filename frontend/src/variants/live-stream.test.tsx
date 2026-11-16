@@ -1,10 +1,10 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { SessionProvider, useSession, type Session } from "../session";
 import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
 import type { ChangeItemView } from "../api/writes";
-import { enterLiveThread } from "../test-setup";
+import { enterLiveThread, openProposalPopup } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 import { workTextOf } from "./VariantAWrite";
@@ -174,6 +174,28 @@ describe("提议自己流过来", () => {
     expect(nav()).toEqual({ at: 1, total: 2, unseen: 1 });
     act(() => void vi.advanceTimersByTime(20_000));
     expect(showingId()).toBe("i1");
+  });
+
+  it("AI 顺势进的预览：输入框上面那一条收着、写「预览中 1/1」，胶囊不在眼前；作者退出、再点「进入 live mode」进的，那一栏自己打开（第二期 2c）", () => {
+    /*
+      AI 顺势进预览时弹出栏也打开，会盖住协作栏下半截：刚回来的那一段话、失败那一格的「重试」都压在底下（e2e collab-running U6 @980cf00）。
+      变异点：`ProposalBar` 里 `enteredBy === "author"` 那一句拿掉（回到「进了预览就打开」）——第一段「那一栏不在」红；会话里作者那几处
+      `enterPreview("author")` 写成 `"ai"`——第二段「自己打开」红。
+    */
+    open();
+    arriveAndLocate(rename("i1", "c1", "夜巡"));
+    expect(showingId()).toBe("i1");
+    const bar = () => document.querySelector<HTMLElement>("[data-proposal-bar]");
+    expect(bar()).not.toBeNull();
+    expect(document.querySelector("[data-proposal-popup]")).toBeNull();
+    expect(bar()!.querySelector("[data-proposal-previewing]")?.textContent).toBe("预览中 1/1");
+    expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
+
+    fireEvent.click(within(bar()!).getByRole("button", { name: "退出 live mode" }));
+    expect(bar()!.querySelector("[data-proposal-previewing]")).toBeNull();
+    fireEvent.click(within(bar()!).getByRole("button", { name: "进入 live mode" }));
+    expect(document.querySelector("[data-proposal-popup]")).not.toBeNull();
+    expect(screen.getByRole("group", { name: "live mode 导航" })).toBeInTheDocument();
   });
 
   it("定位不住的不进队列；预览中途变得定位不住的那一条留在原位，胶囊上说「失败」", () => {
@@ -540,6 +562,8 @@ describe("提议自己流过来", () => {
     arriveAndLocate(rename("v1", "c1", "夜巡"));
     arriveAndLocate(derived("v2", "v1", "c1", "青绫"));
 
+    // AI 顺势进的预览弹出栏收着（第二期 2c），胶囊在那一栏里：先展开。
+    openProposalPopup();
     const capsule = screen.getByRole("group", { name: "live mode 导航" });
     // 只有一版的时候整格不画，所以这一格的存在本身也是判据。「版本 ‹ 2/2 ›」（10-28 起，~~「版 1 2」~~）。
     const versions = within(capsule).getByRole("group", { name: "这一处的几个版本" });
@@ -572,6 +596,8 @@ describe("提议自己流过来", () => {
     open();
     arriveAndLocate(rename("i1", "c1", "夜巡"));
     arriveAndLocate(rename("i2", "c2", "名册二"));
+    // AI 顺势进的预览弹出栏收着（第二期 2c），胶囊在那一栏里：先展开。
+    openProposalPopup();
     const capsule = screen.getByRole("group", { name: "live mode 导航" });
 
     const position = capsule.querySelector("[data-live-count]");
@@ -682,7 +708,11 @@ describe("生成中、生成完，光标都不自己动（作者 2026-10-15）",
     arriveAndLocate(rename("i3", "c3", "青绫三"), 2);
     expect(nav()).toEqual({ at: 1, total: 3, unseen: 2 });
   }
-  const bar = () => screen.getByRole("group", { name: "live mode 导航" });
+  // AI 顺势进的预览弹出栏收着（第二期 2c），胶囊在那一栏里：先展开。
+  const bar = () => {
+    openProposalPopup();
+    return screen.getByRole("group", { name: "live mode 导航" });
+  };
 
   it("一轮里三条流过来：光标停在第一条、屏幕留在第 1 章，胶囊上 1/3；没有「轮播中」", () => {
     threeStreamed();
@@ -803,6 +833,8 @@ describe("胶囊跟到三页", () => {
    */
   const capsules = () => document.querySelectorAll('[role="group"][aria-label="live mode 导航"]');
   const capsule = () => {
+    // AI 顺势进的预览弹出栏收着（第二期 2c，作者自己点进来的才自己打开）：胶囊在那一栏最上面一格，先展开。
+    openProposalPopup();
     expect(capsules()).toHaveLength(1);
     const found = capsules()[0] as HTMLElement;
     // 它是~~顶栏上~~协作栏最上面那一行里那一段胶囊条（作者 11-14 批的左侧导航拆了顶栏；协作栏常驻，三页外面只一份）；~~它在协作栏那张卡里~~
