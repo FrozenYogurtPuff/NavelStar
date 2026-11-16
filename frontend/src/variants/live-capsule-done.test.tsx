@@ -125,7 +125,7 @@ function open() {
 const panel = () => screen.getByRole("region", { name: "提议列表" });
 const capsule = () => screen.getByRole("group", { name: "审阅提议导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
-const exitButton = () => within(capsule()).getByRole("button", { name: "退出审阅提议" });
+const exitButton = () => within(capsule()).getByRole("button", { name: "退出审阅" });
 const done = () => capsule().dataset.liveDone !== undefined;
 
 async function enter(n: number) {

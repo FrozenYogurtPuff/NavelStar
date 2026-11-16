@@ -166,7 +166,7 @@ async function back(to: string) {
   await waitFor(() => expect(position()).toBe(to));
 }
 
-const exitButton = () => within(capsule()).getByRole("button", { name: "退出审阅提议" });
+const exitButton = () => within(capsule()).getByRole("button", { name: "退出审阅" });
 /** 读屏那一段（看不见的文字）说的状态；没有是 `null`。 */
 const spoken = () => capsule().querySelector("[data-live-status]")?.textContent ?? null;
 

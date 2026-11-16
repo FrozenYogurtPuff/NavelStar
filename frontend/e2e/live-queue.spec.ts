@@ -193,7 +193,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   await shot(page, "live-queue-4-undone-pending-2of2.png");
 
   // 退出，再点一张卡：重新算队列，处理过的那一条不在了。
-  await capsule.getByRole("button", { name: "退出审阅提议" }).click();
+  await capsule.getByRole("button", { name: "退出审阅" }).click();
   await expect(capsule).toHaveCount(0);
   await expect(heads()).toHaveCount(2);
   await heads().first().click();

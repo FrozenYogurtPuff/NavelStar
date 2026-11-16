@@ -177,7 +177,7 @@ async function shoot(page: Page, name: string, full = false) {
  * 第二期 2c：那一串在弹出栏里，收起的是整个弹出栏（⌃，在输入框上面那一条上）。
  */
 async function expectCardHasNoCapsule(page: Page) {
-  for (const name of ["上一处", "下一处", "应用", "连同前面的一起同意", "放弃", "继续抽卡", "撤销", "退出审阅提议", "进入审阅提议"]) {
+  for (const name of ["上一处", "下一处", "应用", "连同前面的一起同意", "放弃", "继续抽卡", "撤销", "退出审阅", "进入审阅提议"]) {
     await expect(card(page).getByRole("button", { name, exact: true })).toHaveCount(0);
   }
   await expect(card(page).getByRole("group", { name: "审阅提议导航" })).toHaveCount(0);
@@ -263,7 +263,7 @@ for (const surface of ["创作", "故事计划", "世界观"] as const) {
 
     // 第 4 种：退出 → 胶囊不在了，那一条回到「2 条待处理」+ 进入。
     await goTo(page, surface);
-    await capsule(page).getByRole("button", { name: "退出审阅提议" }).click();
+    await capsule(page).getByRole("button", { name: "退出审阅" }).click();
     await expect(bar(page)).toHaveCount(0);
     await expect(proposalBar(page).locator("[data-proposal-pending]")).toHaveText("2 条待处理");
     await expect(proposalBar(page).getByRole("button", { name: "进入审阅提议" })).toBeVisible();
@@ -448,7 +448,7 @@ revise("胶囊条压到 200、120：收到第 2 档「版」和批阅那一组�
   await settled(120, 3);
   await expect(capsule(page).getByRole("button", { name: "上一处", exact: true })).toHaveCount(0);
   await expect(capsule(page).getByRole("button", { name: "下一处", exact: true })).toHaveCount(0);
-  await expect(capsule(page).getByRole("button", { name: "退出审阅提议", exact: true })).toBeVisible();
+  await expect(capsule(page).getByRole("button", { name: "退出审阅", exact: true })).toBeVisible();
   // ~~"1/3"、按「下一处」到 2/3~~：两版那一处 10-15 起在第 3 处（`twoVersionsAtThird`），从它往回按「上一处」到 2/3。
   await expect(count(page)).toHaveText("3/3");
   await toggle.click();

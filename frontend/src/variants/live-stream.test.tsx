@@ -199,7 +199,7 @@ describe("提议自己流过来", () => {
     expect(bar()!.querySelector("[data-proposal-previewing]")?.textContent).toBe("审阅中 1/1");
     expect(screen.queryByRole("group", { name: "审阅提议导航" })).toBeNull();
 
-    fireEvent.click(within(bar()!).getByRole("button", { name: "退出审阅提议" }));
+    fireEvent.click(within(bar()!).getByRole("button", { name: "退出审阅" }));
     expect(bar()!.querySelector("[data-proposal-previewing]")).toBeNull();
     fireEvent.click(within(bar()!).getByRole("button", { name: "进入审阅提议" }));
     expect(document.querySelector("[data-proposal-popup]")).not.toBeNull();
@@ -614,7 +614,8 @@ describe("提议自己流过来", () => {
 
     // 不再有未看提示格；退出那一颗照旧 `shrink-0`，永远整颗在。
     expect(screen.queryByText(/还有 \d+ 处没看/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "退出审阅提议" }).className).toContain("shrink-0");
+    // 胶囊上那一颗（提议条那一框里；横幅上那颗同名，作者 11-17 统一叫「退出审阅」）。
+    expect(within(document.querySelector<HTMLElement>("[data-proposal-bar]")!).getByRole("button", { name: "退出审阅" }).className).toContain("shrink-0");
   });
 
   it("只有一版时，胶囊上不摆「第几版」", () => {

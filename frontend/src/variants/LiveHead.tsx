@@ -642,8 +642,8 @@ export function LiveBar({ inline = false }: { inline?: boolean } = {}) {
       </div>
       <button
         type="button"
-        aria-label="退出审阅提议"
-        title="退出审阅提议"
+        aria-label="退出审阅"
+        title="退出审阅"
         onClick={session.liveExit}
         className={nav.done ? EXIT_BUTTON_DONE_CLASS : EXIT_BUTTON_CLASS}
         style={nav.done ? (exitButtonInkStyle() as CSSProperties) : undefined}
@@ -1222,7 +1222,7 @@ function RecalledBar({
           <DiffViewPicker />
         </div>
       </div>
-      <button type="button" aria-label="退出审阅提议" title="退出审阅提议" onClick={onExit} className={EXIT_BUTTON_CLASS}>
+      <button type="button" aria-label="退出审阅" title="退出审阅" onClick={onExit} className={EXIT_BUTTON_CLASS}>
         <Glyph name="exit" />
       </button>
     </div>

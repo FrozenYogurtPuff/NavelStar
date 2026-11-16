@@ -190,6 +190,18 @@ function overrideWith(title: string) {
  * 世界观页与故事计划页今天挂的是同一对段落，次序由 `协作与正在参考 · 三个页面都挂`
  * 那一族各自钉；这一条只管创作页。
  */
+/** 提议条那一框里的「退出审阅」（胶囊上那颗，或收起时那一行上那颗）。横幅上那颗同名（作者 11-17「记得统一叫退出审阅」），按所在的地方分。 */
+const barExit = (): HTMLElement | null => {
+  const shell = document.querySelector<HTMLElement>("[data-proposal-bar]");
+  return shell === null ? null : within(shell).queryByRole("button", { name: "退出审阅" });
+};
+/** 协作标签顶上那一条横幅（「正在审阅提议 · 退出审阅」）。 */
+const previewBanner = (): HTMLElement => {
+  const found = document.querySelector<HTMLElement>("[data-preview-banner]");
+  if (found === null) throw new Error("横幅不在");
+  return found;
+};
+
 describe("创作页侧边栏 · 段落次序", () => {
   it("侧栏上只有协作那一格：没有能折的标题条；「正在参考」收进了正在说的那一条最后的「下一轮」卡", () => {
     openWrite();
@@ -3896,7 +3908,7 @@ describe("变更清单接进 MarginPanel", () => {
       「进入」（`liveEnter`：此刻算队列、落在第一条上，同从前设置里重新打开那一处）。
     */
     const reopen = async () => {
-      const exit = screen.queryByRole("button", { name: "退出审阅提议" });
+      const exit = barExit();
       if (exit !== null) fireEvent.click(exit);
       expect(screen.queryByRole("group", { name: "审阅提议导航" })).toBeNull();
       await act(async () => {
@@ -4385,11 +4397,11 @@ describe("变更清单 · 点一条就在正文上看", () => {
     fireEvent.click(rows[0]);
     await waitFor(() => expect(capsulePosition()).toBe("1/3"));
 
-    // 关键路径：点胶囊上那颗「退出审阅提议」，而不是横幅上的「退出审阅」（~~清单的「退出预览」~~）。
+    // 关键路径：点胶囊上那颗「退出审阅」，而不是横幅上的「退出审阅」（~~清单的「退出预览」~~）。
     const settingsPuts = () => calls.filter(
       (call) => call.method === "PUT" && call.url.includes("/settings/collaboration"),
     );
-    fireEvent.click(screen.getByRole("button", { name: "退出审阅提议" }));
+    fireEvent.click(barExit()!);
     expect(session().liveActive).toBe(false);
     expect(capsulePosition()).toBeNull();
     await act(async () => undefined);
@@ -4475,7 +4487,7 @@ describe("变更清单 · 点一条就在正文上看", () => {
 
     fireEvent.click(row());
     await screen.findByLabelText("正文预览");
-    fireEvent.click(screen.getByRole("button", { name: "退出审阅" }));
+    fireEvent.click(within(previewBanner()).getByRole("button", { name: "退出审阅" }));
     await waitFor(() =>
       expect(screen.getByLabelText("章节正文")).toBeInTheDocument(),
     );
@@ -5056,7 +5068,7 @@ describe("变更清单预览 · 进出都在右侧栏抬头上", () => {
     const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
     expect(sidebar()).toHaveTextContent("正在审阅提议");
 
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "退出审阅" }));
+    fireEvent.click(within(previewBanner()).getByRole("button", { name: "退出审阅" }));
     await waitFor(() =>
       expect(screen.getByLabelText("章节正文")).toBeInTheDocument(),
     );
@@ -5078,12 +5090,9 @@ describe("变更清单预览 · 进出都在右侧栏抬头上", () => {
     await previewOnWritePage();
     goToSurface("故事计划");
 
-    // 这一页上没有那颗按钮了——对着**整条**侧边栏问，不是对着抬头。
-    expect(
-      within(
-        screen.getByRole("complementary", { name: "统一侧边栏" }),
-      ).queryByRole("button", { name: "退出审阅" }),
-    ).toBeNull();
+    // 这一页上没有那条横幅了——对着**整页**问，不是对着抬头。~~按名字问整条侧边栏有没有「退出审阅」~~：作者 11-17 起胶囊上那颗也叫「退出审阅」（审阅在这一页照旧开着、
+    // 胶囊那颗在），认横幅那一条（`data-preview-banner`）。
+    expect(document.querySelector("[data-preview-banner]")).toBeNull();
 
     // 剩下的出口：那条提议还点亮着，再点一下就地熄掉。
     //
@@ -5286,7 +5295,7 @@ describe("live mode · 正文上那一条", () => {
       退出那条路上面那一条守着；放弃这一条走的是另一条线：卡上点「放弃」→ 状态记上 →
       那张卡从清单上没了。**要是没有人把这件事告诉 live**，队列里那一条照旧「正在亮」，
       正文就一直锁着、还画着一份已经被放弃的 diff，而作者手上连那张卡都没有了——只能去
-      按「退出审阅提议」。
+      按「退出审阅」。
     */
     const calls = stubChangeList([changeItem()]);
     const session = openWriteWithSession();
@@ -5416,7 +5425,7 @@ describe("live mode · 正文上那一条", () => {
     const session = openWriteWithSession();
     await showOne();
 
-    fireEvent.click(within(capsule()).getByRole("button", { name: "退出审阅提议" }));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "退出审阅" }));
 
     await waitFor(() =>
       expect(screen.getByLabelText("章节正文")).toBeInTheDocument(),
@@ -5442,7 +5451,7 @@ describe("live mode · 正文上那一条", () => {
     stubChangeList([changeItem()]);
     const session = openWriteWithSession();
     await showOne();
-    fireEvent.click(within(capsule()).getByRole("button", { name: "退出审阅提议" }));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "退出审阅" }));
     await waitFor(() => expect(screen.getByLabelText("章节正文")).toBeInTheDocument());
 
     fireEvent.click(row());
@@ -5453,7 +5462,7 @@ describe("live mode · 正文上那一条", () => {
     expect(session().liveLocked).toBe(true);
 
     fireEvent.click(
-      within(screen.getByRole("complementary", { name: "统一侧边栏" })).getByRole(
+      within(previewBanner()).getByRole(
         "button",
         { name: "退出审阅" },
       ),

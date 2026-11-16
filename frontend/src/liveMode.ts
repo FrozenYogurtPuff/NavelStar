@@ -692,9 +692,9 @@ export function liveIsLocked<T>(state: LiveState<T>): boolean {
  */
 export function liveLockedStep(what: string, recalled = false): string {
   // 看历史修改时（已处理的卡 ↗，`recalled`）锁着的理由同一个，解法只剩退出：那时没有「把待处理的处理完」可言（CONTROL 10-29 定，分开说）。
-  if (recalled) return `${liveLockLead(true)}，先不能${what}。退出审阅提议再做。`;
+  if (recalled) return `${liveLockLead(true)}，先不能${what}。退出审阅再做。`;
   // ~~「live mode 正在看提议，先不能…：在胶囊上退出 live mode，或者把待处理的提议都处理完。」~~——作者 10-29：文案自查（「能短就短」），CONTROL 定。
-  return `${liveLockLead(false)}，先不能${what}。退出审阅提议，或者把待处理的提议处理完。`;
+  return `${liveLockLead(false)}，先不能${what}。退出审阅，或者把待处理的提议处理完。`;
 }
 
 /**

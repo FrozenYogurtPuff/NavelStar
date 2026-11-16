@@ -209,8 +209,8 @@ export function ProposalBar() {
             </span>
             <button
               type="button"
-              aria-label="退出审阅提议"
-              title="退出审阅提议"
+              aria-label="退出审阅"
+              title="退出审阅"
               onClick={session.liveExit}
               className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-[13px] text-[#8d8278] transition-colors hover:bg-[#efe8de] hover:text-[#5a5149]"
             >

@@ -213,7 +213,7 @@ test("胶囊条上三档各切一次：正文、设定卡、提议卡都跟着�
   expectLook(await seen(manuscript(page)), "old");
 
   // —— 退出 live：页面根上摘掉，协作栏那张卡回到对照（偏好还是旧版，下次进 live 照旧） ——
-  await capsule(page).getByRole("button", { name: "退出审阅提议" }).click();
+  await capsule(page).getByRole("button", { name: "退出审阅" }).click();
   await expect(capsule(page)).toHaveCount(0);
   expect(await rootView(page)).toBeNull();
   expectLook(await seen(peek(page, textItem)), "compare");

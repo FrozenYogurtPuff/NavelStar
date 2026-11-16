@@ -225,7 +225,7 @@ describe("live mode 进度面板", () => {
     expect(currentRow()?.dataset.liveQueueRow).toBe("a");
   });
 
-  it("退出审阅提议：面板回到「待处理 N 条」，处理过的不算（和再进来时的总数同一个数）", async () => {
+  it("退出审阅：面板回到「待处理 N 条」，处理过的不算（和再进来时的总数同一个数）", async () => {
     stub(threeInTwoRounds());
     open();
     await cards(3);
@@ -234,7 +234,7 @@ describe("live mode 进度面板", () => {
     fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "应用" }));
     await waitFor(() => expect(counts()).toBe("待处理 2 · 已采纳 1 · 已拒绝 0 · 失败 0"));
 
-    fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "退出审阅提议" }));
+    fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "退出审阅" }));
     await waitFor(() => expect(capsule()).toBeNull());
     expect(screen.getByText("2 条待处理")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "进入审阅提议" }));
@@ -270,7 +270,7 @@ describe("live mode 进度面板", () => {
     await waitFor(() => expect(capsulePosition()).toBe("1/1"));
     fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "应用" }));
     await waitFor(() => expect(counts()).toBe("待处理 0 · 已采纳 1 · 已拒绝 0 · 失败 0"));
-    fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "退出审阅提议" }));
+    fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "退出审阅" }));
     await waitFor(() => expect(capsule()).toBeNull());
     // 剩下那一条找不到了（失败），不算待处理：输入框上面那一条只剩「提议 2 条」，没有「待处理」那一截、没有进入钮（第二期 2c；~~胶囊条第 1 种样子「目前无待处理」~~，
     // 作者 11-15 删了那一条）。不在预览，弹出栏下半截是这条对话全部的提议（`data-proposal-list`），不是预览时那一串「提议列表」。
@@ -321,7 +321,7 @@ describe("live mode 进度面板", () => {
     await waitFor(() => expect(capsulePosition()).toBe("3/3"));
 
     fireEvent.click(screen.getByRole("button", { name: "收起提议" }));
-    fireEvent.click(within(bar).getByRole("button", { name: "退出审阅提议" }));
+    fireEvent.click(within(bar).getByRole("button", { name: "退出审阅" }));
     await waitFor(() => expect(bar.querySelector("[data-proposal-previewing]")).toBeNull());
     expect(screen.getByText("2 条待处理")).toBeInTheDocument();
   });
