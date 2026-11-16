@@ -77,6 +77,37 @@ describe("调试页的写法（format.ts）", () => {
     expect(rows.time).toMatch(/^2026-11-1[56] \d\d:\d\d:\d\d$/);
   });
 
+  it("概览（交接写正文、人设改写、全自动、服务商报了用量的一轮）：几格都画出来，数照后端", () => {
+    const round = debugFixture("round-tools.json");
+    const overview = {
+      ...round.overview,
+      usage: { requests: 2, inputTokens: 12000, outputTokens: 800, cacheReadTokens: 9000, cacheWriteTokens: null, elapsedMs: 12400, firstTokenMs: 900, tps: 41.2 },
+      writer: { profileName: "正文档", model: "writer-1", reasoningEffort: "high", usesChatModel: false, calls: 2, inputTokens: 5000, outputTokens: 2400, cacheReadTokens: null, cacheWriteTokens: null, elapsedMs: 30500 },
+      persona: { personaId: "p1", name: "老编辑", status: "quote_changed" as const, text: "", originalText: "", message: null, usage: null },
+      auto: { runId: "run-1", step: 3 },
+      firstRequest: { estimatedTokens: 30000, historyTokens: 600, fixedTokens: 29000, inputTokens: 12000, outputTokens: 800 },
+    };
+    const rows = Object.fromEntries(overviewRows(overview, round).map((row) => [row.key, row.value]));
+    expect(rows.io).toBe("12,000 token / 800 token");
+    expect(rows.cache).toBe("9,000 token / 未知");
+    expect(rows["first-token"]).toBe("0.9 s");
+    expect(rows.elapsed).toBe("12 s");
+    expect(rows.tps).toBe("41 tok/s");
+    expect(rows["first-request"]).toBe("约 30,000 token（固定部分约 29,000、历史约 600）；服务商报的输入 12,000 token、输出 800 token");
+    expect(rows.writer).toBe("正文档 · writer-1 · 思考深度 high · 2 次 · 输入 5,000 token / 输出 2,400 token · 缓存读 未知 / 写 未知 · 31 s");
+    expect(rows.persona).toBe("老编辑 · 改写动了引文，显示原回复");
+    expect(rows.auto).toBe("这一次全自动的第 3 步");
+  });
+
+  it("这一轮里有交接写正文：单列一块（交给谁写、几次、用量）；有思考的一步就不说「没有思考内容」", () => {
+    const round = debugFixture("round-tools.json");
+    const writer = { profileName: null, model: null, reasoningEffort: null, usesChatModel: true, calls: 1, inputTokens: null, outputTokens: 300, cacheReadTokens: null, cacheWriteTokens: null, elapsedMs: 4200 };
+    const text = thisRoundText({ ...round.thisRound, writer, segments: [{ kind: "thinking", text: "先想想第三章" }, ...round.thisRound.segments] });
+    expect(text).toContain("【交接写正文】\n用这一轮的对话模型 · 1 次 · 输入 未知 / 输出 300 token · 缓存读 未知 / 写 未知 · 4.2 s");
+    expect(text).toContain("【第 1 步 · 思考】\n先想想第三章");
+    expect(text).not.toContain(NO_THINKING_NOTE);
+  });
+
   it("概览（旧的一轮）：模式、用量未知，照实说记录之前", () => {
     const round = debugFixture("round-before.json");
     const rows = Object.fromEntries(overviewRows(round.overview, round).map((row) => [row.key, row.value]));

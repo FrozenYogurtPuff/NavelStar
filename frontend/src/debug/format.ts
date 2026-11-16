@@ -13,7 +13,7 @@ import type {
   DebugThreadSummary,
   DebugTool,
 } from "../api/debug";
-import { formatDuration, formatTps, writerLabel } from "../agent/roundUsage";
+import { formatDuration, formatTps } from "../agent/roundUsage";
 import { EFFORT_LABELS } from "../settings/panel";
 
 /**
@@ -164,12 +164,13 @@ export function overviewRows(overview: DebugOverview, round: Pick<DebugRound, "r
   return rows;
 }
 
-/** 交接写正文那一格：交给谁写 · 交了几次 · 用量 · 耗时。 */
+/** 交接写正文那一格：交给谁写（档案 · 模型 · 思考深度；没选正文模型写「用这一轮的对话模型」）· 交了几次 · 用量 · 耗时。 */
 export function writerLine(writer: NonNullable<DebugOverview["writer"]>): string {
   const who = [writer.profileName, writer.model].filter((one): one is string => one !== null).join(" · ");
   const effort = writer.reasoningEffort === null ? "" : ` · 思考深度 ${effortWord(writer.reasoningEffort)}`;
+  const target = writer.usesChatModel ? "用这一轮的对话模型" : `${who === "" ? "正文模型" : who}${effort}`;
   return (
-    `${writerLabel(writer)}${who === "" || writer.usesChatModel ? "" : `（${who}${effort}）`} · ${writer.calls} 次 · 输入 ${tokens(writer.inputTokens)} / 输出 ${tokens(writer.outputTokens)}` +
+    `${target} · ${writer.calls} 次 · 输入 ${tokens(writer.inputTokens)} / 输出 ${tokens(writer.outputTokens)}` +
     ` · 缓存读 ${tokens(writer.cacheReadTokens)} / 写 ${tokens(writer.cacheWriteTokens)} · ${formatDuration(writer.elapsedMs)}`
   );
 }

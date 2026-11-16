@@ -9,7 +9,7 @@ import { PageMemoryProvider } from "../pageMemory";
 import type { Tab } from "../tabs/tabModel";
 import { DebugPage } from "./DebugPage";
 import { debugFixture } from "./debugFixtures.testkit";
-import { contextText, HISTORY_THINKING_NOTE, LEAD_NOTE, NO_THINKING_NOTE, rawText, systemPromptText } from "./format";
+import { HISTORY_THINKING_NOTE, LEAD_NOTE, NO_THINKING_NOTE } from "./format";
 
 /**
  * 调试页（单子 order-debug-mode 第 2 节）：拿后端交的回包样例（同一条对话五轮：一轮旧的、一轮带工具调用、两轮长的、压缩以后一轮）问这一页画了什么、「复制」「存成文件」交出去的是什么。
@@ -197,12 +197,31 @@ describe("调试页", () => {
     const steps = [...here.querySelectorAll("[data-debug-step]")];
     expect(steps.map((one) => one.getAttribute("data-debug-step"))).toEqual(["tool", "tool", "text"]);
     expect(steps[0]).toHaveTextContent("第 1 步 · 调用工具 read_chapter");
+    expect([...steps[0].querySelectorAll("[data-debug-block-title]")].map((one) => one.textContent)).toEqual(["参数", "返回"]);
     expect(steps[0].querySelectorAll("[data-debug-text]")[0].textContent).toBe('{\n  "chapter_id": "c3"\n}');
     expect(steps[0].querySelectorAll("[data-debug-text]")[1].textContent).toContain('"chapter_title": "青绫纸"');
     expect(steps[2]).toHaveTextContent("读过了，提了一条。");
     expect(here.querySelector("[data-debug-proposals]")).toHaveTextContent("propose_card · card.description · 已记入清单第 1 条");
     // 作者贴进去的那把 key 后端换成了「〔密钥已隐去〕」，这里照画。
     expect(here).toHaveTextContent("我的 key 是 〔密钥已隐去〕");
+  });
+
+  it("有思考、有交接写正文的一轮：思考按先后画成一步、不说「没有思考内容」；交接写正文单列一块（交给谁写、几次、用量），概览里也有", async () => {
+    const writer = { profileName: "正文档", model: "writer-1", reasoningEffort: "high", usesChatModel: false, calls: 2, inputTokens: 5000, outputTokens: 2400, cacheReadTokens: null, cacheWriteTokens: null, elapsedMs: 30500 };
+    detail[TOOLS] = {
+      ...detail[TOOLS],
+      overview: { ...detail[TOOLS].overview, writer },
+      thisRound: { ...detail[TOOLS].thisRound, writer, segments: [{ kind: "thinking", text: "先想想第三章哪里慢" }, ...detail[TOOLS].thisRound.segments] },
+    };
+    await opened();
+    await showRound(TOOLS);
+    fireEvent.click(toggle("thisRound"));
+    const here = section("thisRound");
+    expect(here).not.toHaveTextContent(NO_THINKING_NOTE);
+    expect([...here.querySelectorAll("[data-debug-step]")].map((one) => one.getAttribute("data-debug-step"))).toEqual(["thinking", "tool", "tool", "text"]);
+    expect(here.querySelector('[data-debug-step="thinking"]')).toHaveTextContent("第 1 步 · 思考先想想第三章哪里慢");
+    expect(here.querySelector("[data-debug-writer]")).toHaveTextContent("正文档 · writer-1 · 思考深度 high · 2 次 · 输入 5,000 token / 输出 2,400 token · 缓存读 未知 / 写 未知 · 31 s");
+    expect(section("overview").querySelector('[data-debug-overview="writer"]')).toHaveTextContent("正文档 · writer-1 · 思考深度 high · 2 次");
   });
 
   it("旧的一轮（记录之前）：照实说；系统提示词、工具、历史写「未记录」、不拿现在的代码补拼；上下文、这一轮照旧画", async () => {
@@ -277,9 +296,12 @@ describe("调试页", () => {
       expect(copyText).toHaveBeenCalledTimes(1);
       return vi.mocked(copyText).mock.calls[0][0];
     };
-    expect(await copied("复制系统提示词")).toBe(systemPromptText(round.systemPrompt!));
-    expect(await copied("复制上下文")).toBe(contextText(round.context));
-    expect(await copied("复制原始数据")).toBe(rawText(round.raw));
+    // 照后端回包另拼一份来比（~~拿 `contextText` / `systemPromptText` 自己当答案~~：刀打在那几个函数上，两边一起变，测试照绿——刀 @4bfda3f k16）。
+    const system = await copied("复制系统提示词");
+    for (const block of [...round.systemPrompt!.fixed, ...round.systemPrompt!.instructions, ...round.systemPrompt!.roundInstructions]) expect(system).toContain(block.text);
+    expect(system).toContain("【这一轮的说明】");
+    expect(await copied("复制上下文")).toBe([round.context.text, ...round.context.roundParts.map((part) => `【${part.title}】\n${part.text}`)].join("\n\n"));
+    expect(JSON.parse(await copied("复制原始数据"))).toEqual(round.raw);
     expect(await copied("复制概览")).toContain("模型：假档案 · fake-model-1 · 思考深度 mid");
     expect(JSON.parse(await copied("复制工具"))).toHaveLength(4);
     fireEvent.click(screen.getByRole("button", { name: "存成文件" }));
@@ -287,7 +309,7 @@ describe("调试页", () => {
     const [blob, name] = vi.mocked(saveBlob).mock.calls[0];
     expect(name).toBe("调试-巡夜录-第2轮.json");
     expect(blob.type).toBe("application/json");
-    expect(await blob.text()).toBe(rawText(round.raw));
+    expect(JSON.parse(await blob.text())).toEqual(round.raw);
   });
 
   it("展开 / 收起记着：换一轮，展开着的那几段照旧展开着", async () => {

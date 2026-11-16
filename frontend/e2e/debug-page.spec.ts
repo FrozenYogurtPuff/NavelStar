@@ -238,9 +238,10 @@ test("真跑四轮：七段都在、上下文按段和发出去的一致、工�
   await expect(page.getByRole("complementary", { name: "统一侧边栏" }).getByText("收到（model-a）", { exact: true })).toBeVisible({ timeout: 30_000 });
   await stopButton(page).click();
   await expect(sendButton(page)).toBeVisible();
-  provider.release();
+  // 等后端把这一轮存成「停了」再放闸：~~点完停止就放~~——后端还没察觉连接断了，放闸那一下它照常说完，存成正常结束（刀 @4bfda3f 的 k4 那一趟红在这，跟那把刀无关）。
   const threadId = thread.id!;
   await expect.poll(async () => (await storedRows(world, threadId)).map((row) => row.ended), { timeout: 30_000 }).toEqual([null, null, "stopped"]);
+  provider.release();
   // 第 4 轮：说了半句再出错。
   provider.breakAfter("先说半句，");
   await composer(page).fill("第四轮：这一句会出错");
@@ -350,8 +351,9 @@ test("真跑四轮：七段都在、上下文按段和发出去的一致、工�
   const download = await downloading;
   expect(download.suggestedFilename()).toMatch(/^调试-.*-第2轮\.json$/);
   const saved = await readFile((await download.path())!, "utf8");
-  const parsed = JSON.parse(saved) as { round: { id: string } };
-  expect(parsed.round.id).toBe(rows[1].roundId);
+  const parsed = JSON.parse(saved) as unknown;
+  expect(parsed).toHaveProperty(["round", "id"], rows[1].roundId);
+  expect(parsed).toHaveProperty("messages");
   expect(saved).toContain(MASK);
   for (const piece of KEY_PIECES) expect(saved).not.toContain(piece);
 
