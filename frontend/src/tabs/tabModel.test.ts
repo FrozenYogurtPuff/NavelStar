@@ -8,6 +8,7 @@ import {
   collabTarget,
   draftBecameThread,
   enterThread,
+  homeBecameThread,
   labelThread,
   nextCollabPlace,
   openCollabHome,
@@ -247,6 +248,22 @@ describe("tabModel：协作标签（第二期，单子 5.1）", () => {
     expect(focusedTab(state)?.label).toBe("北衙三年前是什么样子，帮我补一段");
     state = threadGone(state, "th-b");
     expect(collabTarget(focusedTab(state)!)).toEqual({ kind: "home" });
+  });
+
+  it("在主页上发一句、建起一条新对话：这个主页标签就地变成那一条（同一个 id）、切着，左边原位补一个新主页；不是主页的标签不动", () => {
+    // 每个协作标签一份协作格（作者 11-16，单子 order-dual-run）：那一句在主页这个标签那一份上答，标签换了 id 就是另一份、这一份一看不见就卸了。
+    let state = defaultTabs("c1");
+    state = homeBecameThread(state, "t1", "th-n", "第一句");
+    expect(state.right.tabs).toEqual([
+      { id: "t2", kind: "collab", target: "home:t2" },
+      { id: "t1", kind: "collab", target: "thread:th-n", label: "第一句" },
+    ]);
+    expect(state.right.active).toBe("t1");
+    expect(state.focus).toBe("right");
+    expect(state.seq).toBe(3);
+    // 不是主页（对话 / 正文）：原样交回。
+    expect(homeBecameThread(state, "t1", "th-x")).toBe(state);
+    expect(homeBecameThread(state, "t0", "th-x")).toBe(state);
   });
 
   it("对话标签的标题存下来、读回来还在", () => {
