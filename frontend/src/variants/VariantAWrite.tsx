@@ -3048,7 +3048,8 @@ function CollabTab({
   }, [restoredOpen, instance.live, openNow.kind, openNow.threadId]);
   /**
    * 目录上一次滚到哪儿（D60：再进目录回到这里）。本页内记住，同排法与筛选。标签页里记在这个协作标签的页记忆里（`collab:directory`）：每个协作标签一份协作格，
-   * 看不见了那一份就卸了，~~记在这一格的 state 里~~ 点回来就从顶上开始；新开的协作标签接上一个协作标签那一份（`TabsProvider` 的 `inheritMemory`），同从前「＋ 新对话」再回目录。
+   * 看不见了那一份就卸了，~~记在这一格的 state 里~~ 点回来就从顶上开始；这一份开出来的新标签（「＋ 新对话」、主页就地变成对话时补的新主页）接这个标签那一份
+   （`TabsProvider` 的 `collabFor` → `inheritMemory`），同从前一个协作格里「＋ 新对话」再回目录回到原处。
    */
   const tabMemory = tabsApi !== null && instance.tabId !== null ? tabsApi.memoryOf(instance.tabId) : null;
   const [directoryMemory, setDirectoryMemoryState] = useState<DirectoryMemory | null>(

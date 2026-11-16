@@ -147,8 +147,8 @@ export function useOptionalTabs(): TabsApi | null {
 const STORAGE_PREFIX = TABS_STORAGE_PREFIX;
 const SAVE_DELAY = 400;
 /**
- * 只按一个东西记、换了标签不该接过去的那几格（`inheritMemory`）。`collab:draft`：那个协作标签那一枚还没建的新对话 id（`CollabDock` 的 `DRAFT_KEY`）——接过去，
- * 从一条对话「＋ 新对话」/ 开出来的主页手上就是上一个标签那一枚（多半已经建成那一条了），发出去进的是那一条。
+ * 只按一个东西记、换了标签不该接过去的那几格（`inheritMemory`）。`collab:draft`：那个协作标签那一枚还没建的新对话 id（`CollabDock` 的 `DRAFT_KEY`）——协作格开出来的
+ * 新标签接这个标签的记忆（`collabFor` 的 `commitFrom`），这一格接过去，两个标签拿着同一枚：先发的那个建起来，后发的那一句进了别人那一条。
  */
 const PER_ITEM_KEYS = new Set(["write:caret", "write:overview", "collab:draft"]);
 /** 一个动作的那几格（章树上刚建的那一章、它的改名框）：接过去以后原来那个标签里清掉，不然切回去又冒出来（`inheritMemory`）。 */
@@ -522,18 +522,28 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       if (held !== undefined) return held;
       const own = () => findTab(stateRef.current, tabId);
       const side = () => own()?.side ?? stateRef.current.focus;
+      /*
+        这一份开出来的新标签（「＋ 新对话」、开在新标签里、主页就地变成对话时左边补的那个新主页）接上这个标签的记忆（`inheritMemory`，同正文那几页「新标签接上一个标签的
+        记忆」）：目录滚到哪儿（`collab:directory`）跟过去，同从前一个协作格里「＋ 新对话」再回目录回到原处。新对话那一枚（`collab:draft`）不接（`PER_ITEM_KEYS`）。
+        新开的那个标签 id 是 `t<seq>`（`openPlace` / `homeBecameThread` 照 `seq` 发）。
+      */
+      const commitFrom = (next: TabsState) => {
+        const seq = stateRef.current.seq;
+        commit(next);
+        if (next.seq !== seq) inheritMemory(tabId, `t${seq}`);
+      };
       const on = (change: (state: TabsState, id: string) => TabsState) => {
-        if (own() !== null) commit(change(stateRef.current, tabId));
+        if (own() !== null) commitFrom(change(stateRef.current, tabId));
       };
       const made: CollabApi = {
         openHome: collabApi.openHome,
-        openNew: (what, at) => commit(openPlace(stateRef.current, nextCollabPlace(stateRef.current, what), at ?? side())),
+        openNew: (what, at) => commitFrom(openPlace(stateRef.current, nextCollabPlace(stateRef.current, what), at ?? side())),
         enterThread: (threadId, label) => on((state, id) => enterThread(state, id, threadId, label)),
         backHome: () => on(collabBackHome),
         toDraft: () => on(collabToDraft),
         openThread: (threadId, label) => {
           const opened = openPlace(stateRef.current, threadPlace(threadId), side());
-          commit(label === undefined ? opened : labelThread(opened, threadId, label));
+          commitFrom(label === undefined ? opened : labelThread(opened, threadId, label));
         },
         draftBecame: (threadId, label) => on((state, id) => draftBecameThread(state, id, threadId, label)),
         homeBecame: (threadId, label) => on((state, id) => homeBecameThread(state, id, threadId, label)),
@@ -541,13 +551,13 @@ export function TabsProvider({ children }: { children: ReactNode }) {
         gone: collabApi.gone,
         focusThread: (threadId, label) => {
           const opened = openPlace(stateRef.current, threadPlace(threadId), side());
-          commit(label === undefined ? opened : labelThread(opened, threadId, label));
+          commitFrom(label === undefined ? opened : labelThread(opened, threadId, label));
         },
       };
       collabForCache.current.set(tabId, made);
       return made;
     },
-    [collabApi, commit],
+    [collabApi, commit, inheritMemory],
   );
 
   const api = useMemo<TabsApi>(
