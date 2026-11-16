@@ -226,6 +226,7 @@ import { moveChatDraft, NEW_CHAT_SLOT } from "../agent/chatDrafts";
 import type { ProposalGrouping, RenderProposedItem } from "../agent/CollabRound";
 import type { PickDirection } from "../agent/directions";
 import { fetchOpenThread, putOpenThread, sameOpenThread, type OpenThread } from "../api/openThread";
+import { loadThreadList } from "../agent/transport";
 import { LANDING_MARGIN } from "../agent/roundTracking";
 import { cardDescriptionKey, categoryNameOf, failedProposals, proposalsInCardOrder, ruleHead, sameSpotRuns } from "../changeList";
 import type { InsertGroup, UndoApply, UndoWork, WorkText } from "../changeList";
@@ -2923,6 +2924,13 @@ function CollabTab({
   const [restoredOpen, setRestoredOpen] = useState(false);
   const collabTabsRef = useRef(collabTabs);
   collabTabsRef.current = collabTabs;
+  const tabsApiRef = useRef(tabsApi);
+  tabsApiRef.current = tabsApi;
+  /**
+   * 照标签记录开的书：记着的那几条对话还在不在，问过了没有（下面那个 effect 读一次目录）。没问完之前「标签 → 这一格」不钉记着的那一条——钉上一条已经删掉的，
+   * 读回来是 404、画成一条还没说过话的新对话。没有记录（照后端那一份开的）不用问：后端那一份自己会把没了的那一条说成「目录」。
+   */
+  const [recordChecked, setRecordChecked] = useState(() => tabsApi?.fromRecord !== true);
   /**
    * 读回来的那一份交给了协作标签（`enterThread` / `toDraft`），等它落到这一格上（「标签 → 这一格」那个 effect 下一拍才钉上、换视图）：中间那一拍「此刻开着哪条」还是
    * 初值「目录」，不许写回去（把记着的那一条盖成「目录」，再写一遍那一条——CONTROL 那份 continuation-flow「开页那一下没有把记着的那一条写回成别的」守着）。
@@ -2940,7 +2948,29 @@ function CollabTab({
     */
     if (tabsApi?.fromRecord === true) {
       setRestoredOpen(true);
-      return;
+      /*
+        标签记录里记着的对话可能已经没了（另一个浏览器标签页、别的设备上删的）：读一次目录，没了的那几个协作标签回主页（`collab.gone`，同删掉正开着的那一条）——
+        ~~照记录直接钉上~~：e2e thread-stay「记着的那一条被删了 → 刷新落在目录」（第二期全量 @980cf00）刷新以后停在一条空的新对话上。读不了（老后端、连不上）
+        就照记录摆、不动标签。
+      */
+      let alive = true;
+      void loadThreadList().then((result) => {
+        if (!alive) return;
+        const tabs = tabsApiRef.current;
+        if (result.kind === "ok" && tabs !== null && tabs !== undefined) {
+          const known = new Set(result.threads.map((one) => one.threadId));
+          for (const side of ["left", "right"] as const) {
+            for (const tab of tabs.state[side].tabs) {
+              const at = tab.kind === "collab" ? collabTarget(tab) : null;
+              if (at !== null && at.kind === "thread" && !known.has(at.threadId)) tabs.collab.gone(at.threadId);
+            }
+          }
+        }
+        setRecordChecked(true);
+      });
+      return () => {
+        alive = false;
+      };
     }
     const abort = new AbortController();
     const initial = openNowRef.current;
@@ -3281,6 +3311,8 @@ function CollabTab({
       return;
     }
     if (liveTarget.kind === "thread") {
+      // 照标签记录开的书，记着的那几条还没问过在不在（`recordChecked`）：先不钉，问完了这里再跑一遍（没了的那个标签已经回了主页）。
+      if (!recordChecked) return;
       const id = liveTarget.threadId;
       if (id === pinnedThreadId) {
         appliedTab.current = liveKey;
@@ -3304,7 +3336,7 @@ function CollabTab({
     land("top");
     // 只看挂上的是哪个标签、指着什么，和挡没挡着；钉子、落点那几样身份是稳的或者就是这一下要改的。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveKey, blocked]);
+  }, [liveKey, blocked, recordChecked]);
   /**
    * 说明页（CONTROL 11-16，`agent/CollabTabNotes.tsx`）：挂上的标签要换一条，而这会儿另一条正在回答。输入框那一截跟着藏（发出去进的是正在回答那一条，不是标签上这一条）。
    */
