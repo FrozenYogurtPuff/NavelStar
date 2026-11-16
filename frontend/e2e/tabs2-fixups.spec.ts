@@ -122,15 +122,16 @@ test("E 屏幕上不再有「live mode」：进入提议审阅、胶囊、退出
 
 test("F 标签组两头那两颗是原型那颗侧边面板图标；收起以后竖条最上面的还原也是", async ({ page }) => {
   await page.goto("/");
-  const icon = (selector: string) => page.locator(`${selector} svg[data-icon]`).getAttribute("data-icon");
-  expect(await icon('[data-tab-minimize="left"]')).toBe("group-fold-left");
-  expect(await icon('[data-tab-minimize="right"]')).toBe("group-fold-right");
+  // 按钮里那颗图（~~`getAttribute` 取~~：图不在时它一直等到整条超时，刀 t10 那一趟红在超时上，不是断言）。
+  const icon = (selector: string) => page.locator(`${selector} svg`);
+  await expect(icon('[data-tab-minimize="left"]')).toHaveAttribute("data-icon", "group-fold-left");
+  await expect(icon('[data-tab-minimize="right"]')).toHaveAttribute("data-icon", "group-fold-right");
   await expect(page.locator('[data-tab-minimize="left"]')).not.toHaveText("−");
   await page.locator('[data-tab-minimize="right"]').click();
-  expect(await icon('[data-tab-restore="right"]')).toBe("group-unfold-right");
+  await expect(icon('[data-tab-restore="right"]')).toHaveAttribute("data-icon", "group-unfold-right");
   await page.locator('[data-tab-restore="right"]').click();
   await page.locator('[data-tab-minimize="left"]').click();
-  expect(await icon('[data-tab-restore="left"]')).toBe("group-unfold-left");
+  await expect(icon('[data-tab-restore="left"]')).toHaveAttribute("data-icon", "group-unfold-left");
 });
 
 /** 左组标签：每一块的边、相邻两块之间空多少。 */
