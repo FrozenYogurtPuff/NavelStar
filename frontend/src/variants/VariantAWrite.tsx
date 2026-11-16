@@ -3432,14 +3432,17 @@ function CollabTab({
     ~~说明页（CONTROL 11-16，`agent/CollabTabNotes.tsx`）：挂上的标签要换一条，而这会儿另一条正在回答，这一页先说一句、输入框藏起来~~——作者 11-16 推翻（单子 order-dual-run：
     「同一时间只有一条对话在回答：不可以」）。每个协作标签一份，各说各的；同一份里正在回答时它自己那个标签换了一条（很少：别处删掉了它……），等这一轮答完再换（`blocked`）。
   */
-  /** 对话标签上写第一轮问的那句（单子第 1 节「协作写那个对话第一轮问的（截短）」）：这一条自己报上来的那一份才记。 */
+  /**
+   * 对话标签上写第一轮问的那句（单子第 1 节「协作写那个对话第一轮问的（截短）」）：这一条自己报上来的那一份才记。**这个标签指着的换了也再记一遍**（`ownKey`）：
+   * 回主页那一下标签上的名字跟着清了，正在答时再从目录点回它自己那一条（就地回去，这一份没换、第一句也没变），~~只看第一句变没变~~ 标签上就一直写「对话」。
+   */
   const reportedThread = conversation.threadId;
   const reportedFirst = conversation.firstQuestion;
   useEffect(() => {
     if (collabTabs === null || reportedThread === null || reportedFirst === null || reportedThread !== pinnedThreadId) return;
     const said = reportedFirst.replace(/\s+/g, " ").trim();
     if (said !== "") collabTabs.label(reportedThread, said.length > 80 ? `${said.slice(0, 80)}…` : said);
-  }, [collabTabs, reportedThread, reportedFirst, pinnedThreadId]);
+  }, [collabTabs, reportedThread, reportedFirst, pinnedThreadId, ownKey]);
 
   /**
    * 「协作对话管理」开着没有、开到哪一条（EXP-BATCH15 单 35）：目录抬头那颗「管理」开到列表；别处按 thread id 开（`requestCollabManage`，单 31 时间线用）。
