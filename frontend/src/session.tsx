@@ -650,6 +650,12 @@ export type Session = {
    */
   liveOverview: LiveOverview;
   /**
+   * 这一次预览是谁开起来的（第二期 2c，输入框上面那一条往上弹出的那一栏）：`"author"` = 作者点的（「进入 live mode」、弹出栏一行的「预览」、卡上 ↗、
+   * 已处理的卡 ↗ 看当时的改动），`"ai"` = AI 在预览没开时提了新的、顺势进来的；没开过是 `null`。弹出栏只在作者自己点进来时自己打开——AI 顺势进来的那一下
+   * 弹出栏要是也打开，会盖住协作栏下半截，刚回来的那一段话、失败那一格的「重试」都在底下（e2e collab-running U6）。
+   */
+  liveEnteredBy: "author" | "ai" | null;
+  /**
    * live 面板上那颗「进入 live mode」：此刻算队列（同点一张卡进来），落在第一条待处理上。落过去走胶囊「下一处」那一步（`stepped`），
    * 不另写一条「跳到第 1 处」。给了 `itemId`（弹出栏里那一行的「预览」，第二期 2c）就落在那一条所在的那一格上（不在队列里照旧落第一条）。
    */
@@ -3354,7 +3360,7 @@ function SessionState({
         自动跳过去。整批进来的旧卡不会自己亮（`streamed: false`）。
       */
       const state = liveRef.current;
-      if (state.active && !state.open) enterPreview();
+      if (state.active && !state.open) enterPreview("ai");
       runLive({
         kind: "proposed",
         itemId,
@@ -3399,6 +3405,7 @@ function SessionState({
    */
   const [livePending, setLivePending] = useState(0);
   const [liveOverview, setLiveOverview] = useState<LiveOverview>(NO_OVERVIEW);
+  const [liveEnteredBy, setLiveEnteredBy] = useState<"author" | "ai" | null>(null);
   const recountLivePending = () => {
     // 按家数（单子 order-fe-reroll-version-deck 第 6 条：一家几版算一行）：同一家的几版只算一条。卡组没报过的那一条自己算一家。
     const count = new Set(previewSeeds().map((seed) => versionRootOfRef.current.get(seed.itemId) ?? seed.itemId)).size;
@@ -3418,7 +3425,9 @@ function SessionState({
    *
    * ~~`manual`：作者点卡进来的是 `true`（本轮不自动跳，他在自己翻）；AI 提了新的、顺势进来的是 `false`~~——10-15 起没有自动跳，参数拿掉了。
    */
-  const enterPreview = () => {
+  const enterPreview = (by: "author" | "ai") => {
+    // 谁开起来的跟 `entered` 同一拍写（同一批重画）：弹出栏看到「开始预览」那一拍就知道是不是作者点的（`liveEnteredBy`）。
+    setLiveEnteredBy(by);
     runLive({ kind: "entered", items: previewSeeds(), now: Date.now() });
     /*
       卡组上翻过的那几家（单子 order-fe-reroll-version-deck 第 6 条：正文里画的是卡组当前翻到的那一版）：进来时那一处照作者翻到的那一版画，不是最新那一版。
@@ -10608,7 +10617,7 @@ function SessionState({
           （`recountLive`），点一张卡不另算一次。
         */
         const state = liveRef.current;
-        if (!state.active || !state.open) enterPreview();
+        if (!state.active || !state.open) enterPreview("author");
         runLive({
           kind: "picked",
           itemId: target.itemId,
@@ -10637,7 +10646,7 @@ function SessionState({
         noteReturn();
         // 同点一张待处理的卡：live 没开（退出过、或者还没算过这一次的队列）就先开起来、算好队列，熄掉以后胶囊照常是这条对话的待处理。
         const state = liveRef.current;
-        if (!state.active || !state.open) enterPreview();
+        if (!state.active || !state.open) enterPreview("author");
         setRecalledMoved({ itemId, moved: then.moved });
         setRecalledWork(then.work === undefined ? null : { itemId, work: then.work });
         runLive({
@@ -10697,9 +10706,10 @@ function SessionState({
       },
       livePending,
       liveOverview,
+      liveEnteredBy,
       liveEnter: (itemId) => {
         const state = liveRef.current;
-        if (!state.active || !state.open) enterPreview();
+        if (!state.active || !state.open) enterPreview("author");
         // 落在第一处上：从光标现在的位置走到第 0 格（刚进来是 -1，走一步），~~同设置里重新打开那一处~~（那一处 10-15 随开关拿掉了）。
         // 给了一条（弹出栏那一行的「预览」）：落在它那一格（一家几版并在一格里）。
         const entered = liveRef.current;
@@ -11641,6 +11651,8 @@ function SessionState({
       // live 面板（P4）：不在预览时那个数、预览中那张列表。漏掉哪个，面板就停在上一帧。
       livePending,
       liveOverview,
+      // 弹出栏开不开看它（第二期 2c）：漏掉它，AI 顺势进来以后作者再点「进入」，弹出栏读到的还是「AI 开的」。
+      liveEnteredBy,
       liveProgressShown,
       liveFormal,
       // 卡上 ↗ 记下「原来在哪」读的那几格原值、正看着的那条已处理的卡、正文要滚回去的那一处（作者 10-29）：漏掉哪个，记下的、画的就停在上一帧。

@@ -21,8 +21,10 @@ import { Progress, STATUS_GLYPH } from "./LiveProgressCard";
  *   处理过的写「已采纳 · 撤回」这类；不在预览时是这条对话全部的提议（会话里那份目录，`liveOverview`），「预览」= 进预览、停在这一条。顶上「全部应用」。
  * - 限高：协作那一格的一半，多了在自己里面滚。点外面、Esc 收起——**预览时点外面不收**：作者正在正文上看改动、点 diff，胶囊上那几颗得一直够得着。
  *
- * **进了预览这一栏自己打开**（点「进入」、点卡上 ↗、点一行「预览」都算）：胶囊上那几颗在预览时要一直够得着（fe 定的，截图给作者看）。作者收起它时，这一条右边换成
- * 「预览中 n/N」+ 退出。「进入 live mode」那一颗在这一条上（不在预览、有待处理时），~~协作栏最上面那一条「待处理 N 条 + 进入」~~；「目前无待处理」那一条删掉（作者
+ * **作者自己进的预览这一栏自己打开**（点「进入」、点卡上 ↗、点一行「预览」都算）：胶囊上那几颗在预览时要一直够得着（fe 定的，截图给作者看）。~~进了预览就打开~~
+ * ——live 一直开着（作者 10-15），AI 在预览没开时提了新的会顺势进预览（`liveMode.ts` 的 `entered`）；那一下也打开的话，弹出栏盖住协作栏下半截，刚回来的那一段话、
+ * 失败那一格的「重试」都压在底下（e2e collab-running U6，第二期全量 @980cf00）。AI 顺势进来时这一栏收着，这一条右边是「预览中 n/N」+ 退出（作者收起它时也是这样），
+ * 点一下展开。「进入 live mode」那一颗在这一条上（不在预览、有待处理时），~~协作栏最上面那一条「待处理 N 条 + 进入」~~；「目前无待处理」那一条删掉（作者
  * 11-15「删除协作对话主页的「目前无待处理」条」）。
  *
  * diff 看法挂到页面上那一下（`useDiffViewOnPage`）也在这里：这一条常驻（`CollabDock` 输入框那一截里），弹出栏收起时胶囊卸掉，那一下不能跟着没。
@@ -38,12 +40,13 @@ export function ProposalBar() {
   const shellRef = useRef<HTMLDivElement>(null);
   const [maxHeight, setMaxHeight] = useState<number | null>(null);
 
-  // 进了预览自己打开（见文件头）；退出预览不收——作者可能还要接着处理。
+  // 作者自己进的预览自己打开（见文件头；`liveEnteredBy` 和进预览那一下同一拍写）；AI 顺势进来的不开。退出预览不收——作者可能还要接着处理。
+  const enteredBy = session.liveEnteredBy;
   const wasPreviewing = useRef(previewing);
   useEffect(() => {
-    if (previewing && !wasPreviewing.current) setOpen(true);
+    if (previewing && !wasPreviewing.current && enteredBy === "author") setOpen(true);
     wasPreviewing.current = previewing;
-  }, [previewing]);
+  }, [previewing, enteredBy]);
 
   // 限高：协作那一格的一半（单子「限高（例这一组高度的一半）」）。窗口变高变矮跟着量。
   useLayoutEffect(() => {
