@@ -376,6 +376,12 @@ test("AI 换分类（带模板正文）、改关系的值：live 里分类标签
 
   // 撤回：出 live，侧栏那两张卡各点「撤回」——分类、正文、值都回到采纳之前，地点回到清单。
   await page.getByRole("button", { name: "退出 live mode" }).click();
+  /*
+    退出以后等胶囊格从弹出栏里撤掉、版面停下再点卡上那几颗（第二期 2c：胶囊在输入框上面那一栏里，撤掉那一下那一栏变矮、对话那一片跟着挪；挪之前算好的落点点空了，
+    探针 probe-p2 核过：「撤回」点下去 `decideCard` 一次都没叫到）。
+  */
+  await expect(page.getByRole("group", { name: "live mode 导航" })).toHaveCount(0);
+  await expect(page.locator("[data-collab-head]")).toHaveCount(0);
   const fields = sidebar.locator('li[data-card-kind="card.fields"]');
   await expect(fields).toHaveCount(2);
   for (const title of ["北衙", "沈砚 → 程录事"]) {

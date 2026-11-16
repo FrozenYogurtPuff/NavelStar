@@ -134,7 +134,9 @@ test("A 正在回答时切到 B 发一句：B 马上开始回答、A 照常答�
   await expect(sidebar.getByText(A_TEXT)).toHaveCount(0);
   // 服务商那头：两次对话请求都到了（先 A 后 B），A 那一次没被掐断。
   const chats = () => provider.seen.filter((one) => one.tools.length > 0);
-  await expect.poll(() => chats().map((one) => one.userText)).toEqual([A_TEXT, B_TEXT]);
+  // 最后那条用户消息前面带着系统附上的开场上下文（盘点、清单），作者那一句在末尾：按「含着哪一句」认。
+  const asked = () => chats().map((one) => [A_TEXT, B_TEXT].find((text) => one.userText.includes(text)) ?? "（都不是）");
+  await expect.poll(asked).toEqual([A_TEXT, B_TEXT]);
   // ~~服务商记下的 `closed`~~：Node 读完请求体就报 close，压在闸上又照常说完的那一次也记成 closed，说明不了什么（同 collab-running U2）。掐没掐断看浏览器那头的请求失败没有、
   // 放闸以后两条各自存下整句（句号是放闸以后才吐的那一块）。
   expect(aborted).toEqual([]);

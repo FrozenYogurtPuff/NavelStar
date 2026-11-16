@@ -147,6 +147,12 @@ test("缩进 + 改时间：live 画在目标那一层、时间旧的划掉新的
 
   // —— 撤回两条：书里回到原样 ——
   await page.getByRole("button", { name: "退出 live mode", exact: true }).first().click();
+  /*
+    退出以后等胶囊格从弹出栏里撤掉、版面停下再点卡上那几颗（第二期 2c：胶囊在输入框上面那一栏里，撤掉那一下那一栏变矮、对话那一片跟着挪；挪之前算好的落点点空了，
+    探针 probe-p2 核过：「撤回」点下去 `decideCard` 一次都没叫到）。
+  */
+  await expect(page.getByRole("group", { name: "live mode 导航" })).toHaveCount(0);
+  await expect(page.locator("[data-collab-head]")).toHaveCount(0);
   await undoCard(page, "plan.node.fields");
   await expect.poll(() => nodeOnDisk("n6")?.timePointId).toBe("t5");
   await undoCard(page, "plan.node.move");
@@ -206,6 +212,12 @@ test("跨线连子树 + 改标题：原位「将挪到 北衙旧案 · 顶层」
 
   // —— 撤回两条：子节点跟着回主线 ——
   await page.getByRole("button", { name: "退出 live mode", exact: true }).first().click();
+  /*
+    退出以后等胶囊格从弹出栏里撤掉、版面停下再点卡上那几颗（第二期 2c：胶囊在输入框上面那一栏里，撤掉那一下那一栏变矮、对话那一片跟着挪；挪之前算好的落点点空了，
+    探针 probe-p2 核过：「撤回」点下去 `decideCard` 一次都没叫到）。
+  */
+  await expect(page.getByRole("group", { name: "live mode 导航" })).toHaveCount(0);
+  await expect(page.locator("[data-collab-head]")).toHaveCount(0);
   await undoCard(page, "plan.node.move");
   await expect.poll(() => [nodeOnDisk("n3")?.lineId, nodeOnDisk("n4")?.lineId]).toEqual(["l1", "l1"]);
   await undoCard(page, "plan.node.fields");

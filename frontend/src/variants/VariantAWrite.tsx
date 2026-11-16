@@ -2688,6 +2688,8 @@ function composerPlaceholder(surface: Surface, focus: ContextFocusChip | null): 
 
 /** 照标签记录开书以后问过一次目录的那几层标签页（按那一层的 `collab` 认，换一本书是新的一层）。 */
 const RECORD_CHECKED = new WeakSet<object>();
+/** 开书以后问过后端「上次开着哪条」的那几层标签页（同 `RECORD_CHECKED`，按那一层的 `collab` 认）。 */
+const OPEN_ASKED = new WeakSet<object>();
 /** 目录上一次滚到哪儿记在协作标签页记忆里的那一格（`CollabTab` 的 `directoryMemory`）。 */
 const DIRECTORY_KEY = "collab:directory";
 
@@ -2990,8 +2992,12 @@ function CollabTab({
         alive = false;
       };
     }
-    // 问后端「上次开着哪条」只问一次、只交给 live 那一份（每个协作标签一份时几份同时挂上，不能各自把那一条摆到自己标签上）。
-    if (!instance.live) {
+    /*
+      问后端「上次开着哪条」**开书那一下问一次**、只交给 live 那一份（每个协作标签一份时几份同时挂上，不能各自把那一条摆到自己标签上）。~~每一份挂上时都问~~：之后新开的协作主页
+      一挂上也去问，就照记着的那一条把别的标签里那条对话挪过来、切过去（e2e dual-run @c07c1ba：左组开一个主页，右组那条对话跑到了左组）——那一下只该在开书时摆。按这一层标签页认
+      （`OPEN_ASKED`，同 `RECORD_CHECKED`）；没挂标签页那一层（单挂协作格）照旧每次挂上问。
+    */
+    if (!instance.live || (collabAll !== null && OPEN_ASKED.has(collabAll))) {
       setRestoredOpen(true);
       return;
     }
@@ -2999,6 +3005,8 @@ function CollabTab({
     const initial = openNowRef.current;
     void fetchOpenThread(abort.signal).then((saved) => {
       if (abort.signal.aborted) return;
+      // 读回来了才记「问过了」（~~发之前就记~~：StrictMode 下 effect 先跑一遍就清掉，那一趟被掐了，再跑那一遍见「问过了」就不问，开书那一下什么都不摆）。
+      if (collabAll !== null) OPEN_ASKED.add(collabAll);
       if (sameOpenThread(openNowRef.current, initial)) {
         const tabs = collabTabsRef.current;
         if (saved.kind === "thread" && saved.threadId !== null) {
