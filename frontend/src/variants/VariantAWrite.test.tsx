@@ -3996,8 +3996,8 @@ describe("变更清单接进 MarginPanel", () => {
       那一行整个删掉，那种断言照样绿（178/178）。胶囊只在 `liveNav !== null` 时才画，
       而 `liveNav` 只有队列里真有东西才不是 `null`。
     */
-    const capsule = await screen.findByRole("group", { name: "live mode 导航" });
-    expect(capsule.textContent).toContain("1/1");
+    // ~~胶囊~~：AI 顺势进的预览弹出栏收着（第二期 2c，`liveEnteredBy`），胶囊在收着的那一栏里；输入框上面那一条写「预览中 1/1」（同一个 `liveNav`，同样只在队列里真有东西时才有）。
+    await waitFor(() => expect(document.querySelector("[data-proposal-previewing]")?.textContent).toBe("预览中 1/1"));
   });
 
   /**
@@ -4062,8 +4062,16 @@ describe("变更清单接进 MarginPanel", () => {
       });
       return session;
     }
-    const position = () =>
-      screen.queryByRole("group", { name: "live mode 导航" })?.querySelector("[data-live-count]")?.textContent ?? null;
+    /*
+      第几处：胶囊上那个数；AI 顺势进的预览弹出栏收着（`liveEnteredBy`，第二期 2c），胶囊不在眼前，数写在输入框上面那一条上（「预览中 1/3」，同一个 `liveNav`）。
+      不替作者点开那一栏：这两条问的就是「作者什么都没点」。
+    */
+    const position = () => {
+      const count = screen.queryByRole("group", { name: "live mode 导航" })?.querySelector("[data-live-count]")?.textContent;
+      if (count !== undefined && count !== null) return count;
+      const bar = document.querySelector("[data-proposal-previewing]")?.textContent ?? null;
+      return bar === null ? null : bar.replace(/^预览中\s*/, "") || null;
+    };
 
     it("流完：胶囊停在第 1 处（1/3）、人在第 1 章，没有「轮播中」", async () => {
       const session = await ask(true);
@@ -6733,10 +6741,12 @@ describe("「上下文」：输入框上面一排标签 + 摊开的那张卡（�
 
     const chapterId = session().chapterId;
     if (chapterId === null) throw new Error("创作页没有停在某一章上");
-    const threadId = "t-b9-2";
-    act(() => {
-      session().pinThread({ threadId });
-    });
+    /*
+      ~~钉一条 `t-b9-2`（`session().pinThread`）~~：标签页里手上那一条是这个协作标签那一份协作格自己的（每个协作标签一份，单子 order-dual-run），外面改会话上那一格
+      不换它手上那一条——用它手上那一条（live 那一份写回会话的那一枚）。
+    */
+    const threadId = session().threadPin?.threadId ?? session().draftThread?.threadId;
+    if (threadId === undefined) throw new Error("协作格手上没有一条对话");
     // 植一份「上一轮真的发出去的那一份」：里面一条现在的条目都没有，所以现在这些全算新增——带数的每一枚都有圆点。
     act(() => {
       session().noteContextSent(threadId, chapterId, { "no-such-entry": "从前的样子" });

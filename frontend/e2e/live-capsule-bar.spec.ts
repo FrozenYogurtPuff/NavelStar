@@ -68,8 +68,7 @@ const sidebar = (page: Page) => page.getByRole("complementary", { name: "统一�
 const card = (page: Page) => sidebar(page).getByRole("region", { name: "提议列表" });
 /** 胶囊条本身（预览时在输入框上面那一条弹出来那一栏最上面一格，第二期 2c）。 */
 const bar = (page: Page) => page.locator("[data-live-bar]");
-/** 输入框上面那一条（第二期 2c，`ProposalBar`）：「提议 N 条 · M 条待处理」+ 进入。 */
-const proposalBar = (page: Page) => page.locator("[data-proposal-bar]");
+/* 输入框上面那一条（第二期 2c，`ProposalBar`）：「提议 N 条 · M 条待处理」+ 进入——`proposalBar` 从 `lib/proposalBar` 拿（~~这里另写一份同名的~~，两份撞名整份 spec 编不过）。 */
 const capsule = (page: Page) => page.getByRole("group", { name: "live mode 导航" });
 const count = (page: Page) => capsule(page).locator("[data-live-count]");
 const barColor = (page: Page) => bar(page).evaluate((node) => getComputedStyle(node).backgroundColor);

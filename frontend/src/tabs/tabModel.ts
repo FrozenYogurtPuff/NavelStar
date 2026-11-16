@@ -253,6 +253,23 @@ export function collabToDraft(state: TabsState, tabId: string): TabsState {
   return { ...state, [at.side]: { ...state[at.side], tabs } };
 }
 
+/**
+ * 在协作主页上发了一句、开了一条新对话（单子 5.1「在主页上发一句：开一个新对话，开在新标签里」）：**这个标签就地变成那一条，左边原位补一个新主页**，屏幕上同「开在新标签里、
+ * 切过去，主页不动」。~~开一个新标签~~：每个协作标签一份协作格（不同对话同时回答，单子 order-dual-run），那一句是主页这一份的 runtime 发出去的、正在它手上答；新开一个
+ * 标签是另一份协作格，主页这一份一看不见就卸了，那一轮跟着停（请求断开 = 停止）。就地变过去，正在答的那一份跟着标签走。那条对话已经开着（不会：刚建的）就切过去。
+ */
+export function homeBecameThread(state: TabsState, tabId: string, threadId: string, label?: string): TabsState {
+  const at = findTab(state, tabId);
+  if (at === null || collabTarget(at.tab)?.kind !== "home") return state;
+  const place = threadPlace(threadId);
+  if (findPlace(state, place) !== null) return openPlace(state, place, at.side);
+  const home: Tab = { id: `t${state.seq}`, kind: "collab", target: `home:t${state.seq}` };
+  const group = state[at.side];
+  const tabs = group.tabs.flatMap((tab) => (tab.id === tabId ? [home, { ...place, id: tabId }] : [tab]));
+  const next: TabsState = { ...state, seq: state.seq + 1, focus: at.side, [at.side]: { tabs, active: tabId, minimized: false } };
+  return label === undefined ? next : labelThread(next, threadId, label);
+}
+
 export function draftBecameThread(state: TabsState, tabId: string, threadId: string, label?: string): TabsState {
   const at = findTab(state, tabId);
   if (at === null || collabTarget(at.tab)?.kind !== "draft") return state;

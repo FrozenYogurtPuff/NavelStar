@@ -22,7 +22,10 @@ const NOW = new Date().toISOString();
 const A = { threadId: "th-a", question: "这一章开头会不会太慢？", answer: "开头那两段可以并成一段。" };
 const B = { threadId: "th-b", question: "北衙三年前是什么样子？", answer: "北衙那时还没设夜官。" };
 
-function stubBackend(chat?: (threadId: string, signal?: AbortSignal | null) => Response): Sent[] {
+/**
+ * `saved`：那一条在后端多存下的几轮（真后端答完一轮就存进库；协作格看不见以后卸掉，点回去照库里读，`heldStreams` 的 `rounds`）。
+ */
+function stubBackend(chat?: (threadId: string, signal?: AbortSignal | null) => Response, saved?: (threadId: string) => unknown[]): Sent[] {
   const sent: Sent[] = [];
   vi.stubGlobal(
     "fetch",
@@ -58,6 +61,7 @@ function stubBackend(chat?: (threadId: string, signal?: AbortSignal | null) => R
               segments: [{ kind: "text", text: stored.answer }],
               toolCalls: [],
             },
+            ...(saved?.(stored.threadId) ?? []),
           ],
         });
       }
@@ -108,14 +112,19 @@ function heldStream() {
 
 /**
  * 每条对话各一条不马上说完的流（不同对话同时回答）：`make(threadId)` 先说半句，`finish(threadId)` 那一条才说完。`signals` 记着每一条那一次请求的 `AbortSignal`
- * ——问「切走以后那一条被掐断没有」。
+ * ——问「切走以后那一条被掐断没有」；`cancelled`：说完之前读的那一头不读了（掐断了，后端那边就是停了）。说完的那一条记成存下的一轮（`rounds`，交给 `stubBackend` 的 `saved`）。
  */
 function heldStreams() {
   const finishers = new Map<string, () => void>();
   const signals = new Map<string, AbortSignal>();
+  const cancelled = new Set<string>();
+  const done = new Set<string>();
   const make = (threadId: string, signal?: AbortSignal | null) => {
     if (signal !== undefined && signal !== null) signals.set(threadId, signal);
     const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled.add(threadId);
+      },
       start(controller) {
         const encoder = new TextEncoder();
         const push = (event: Record<string, unknown>) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
@@ -128,12 +137,28 @@ function heldStreams() {
           push({ type: "TEXT_MESSAGE_END", messageId });
           push({ type: "RUN_FINISHED", threadId, runId: `run-${threadId}` });
           controller.close();
+          done.add(threadId);
         });
       },
     });
     return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
   };
-  return { make, finish: (threadId: string) => finishers.get(threadId)?.(), signals };
+  const rounds = (threadId: string) => {
+    if (!done.has(threadId)) return [];
+    const text = `${threadId} 前半句，${threadId} 后半句。`;
+    return [
+      {
+        id: `r2-${threadId}`,
+        userMessage: "（这一轮）",
+        contextText: "（清单）",
+        assistantText: text,
+        assistantTextUnavailable: false,
+        segments: [{ kind: "text", text }],
+        toolCalls: [],
+      },
+    ];
+  };
+  return { make, finish: (threadId: string) => finishers.get(threadId)?.(), signals, cancelled, rounds };
 }
 
 function open() {
@@ -244,7 +269,7 @@ describe("协作标签（第二期 2a）", () => {
 
   it("A 正在回答时切到 B 发一句：B 马上开始答、A 照常答完（那一次请求没被掐断），各在各的对话里", async () => {
     const held = heldStreams();
-    const sent = stubBackend((threadId, signal) => held.make(threadId, signal));
+    const sent = stubBackend((threadId, signal) => held.make(threadId, signal), held.rounds);
     // 右组两个对话标签：A 在前、当前；B 在后。
     let state = defaultTabs("c1");
     state = openPlace(state, threadPlace(A.threadId), "right");
@@ -280,10 +305,12 @@ describe("协作标签（第二期 2a）", () => {
     });
     await waitFor(() => expect(within(live()).getByText(/th-b 前半句，th-b 后半句。/)).toBeInTheDocument());
     expect(within(live()).queryByText(/th-a/)).toBeNull();
+    // A 那一条一直读到说完（没在半路掐断——掐断了后端那边就是停了、不存）。
+    expect(held.cancelled.has(A.threadId)).toBe(false);
+    // 回到 A：答完的那一轮在（A 看不见、答完以后那一份卸了，点回去照库里读，同目录里点一行）。
     fireEvent.click(screen.getByRole("tab", { name: A.question }));
     await waitFor(() => expect(within(live()).getByText(/th-a 前半句，th-a 后半句。/)).toBeInTheDocument());
     expect(within(live()).queryByText(/th-b/)).toBeNull();
-    expect(held.signals.get(A.threadId)?.aborted).toBe(false);
   });
 
   it("这一份正在回答时在它的目录里点别的一条：开在新标签里，正在回答的那一条照常答完", async () => {
@@ -307,7 +334,7 @@ describe("协作标签（第二期 2a）", () => {
       held.finish(A.threadId);
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(held.signals.get(A.threadId)?.aborted).toBe(false);
+    expect(held.cancelled.has(A.threadId)).toBe(false);
   });
 
   it("有标签记录：开页照记录摆那条对话，不问后端上次开着哪条", async () => {
@@ -336,7 +363,10 @@ describe("上下文跟着另一组走（第二期 2e，单子 5.3）", () => {
     // 左组也换成协作（图标栏「协作」开在刚操作的左组）：两组都是协作，「本章」停在刚才那一章。
     fireEvent.click(railCollab());
     await waitFor(() => expect(groupTabs("left")).toEqual(["1 入司", "3 青绫纸", "协作"]));
-    expect(thisChapter("青绫纸")).toBeInTheDocument();
+    // 两组各一份协作格（不同对话同时回答，单子 order-dual-run）：两边输入框上面那一行都停在刚才那一章。
+    for (const side of ["left", "right"] as const) {
+      expect(within(group(side)).getByRole("button", { name: "在上下文里查看 本章 青绫纸" })).toBeInTheDocument();
+    }
   });
 });
 

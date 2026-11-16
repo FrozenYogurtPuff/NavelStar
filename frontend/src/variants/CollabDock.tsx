@@ -715,16 +715,26 @@ function TabInstanceSession({ tabId, live, children }: { tabId: string; live: bo
     [remember],
   );
 
-  // live 那一份：自己那一条写回会话（换了才写）。在画出来之前写：会话换对话、收掉上一条的预览那一段也是 layout effect（`session.tsx`）。
-  const realPin = session.threadPin?.threadId ?? null;
-  const realDraft = session.draftThread?.threadId ?? null;
+  /*
+    live 那一份：自己那一条写回会话（会话上不一样才写）。在画出来之前写：会话换对话、收掉上一条的预览那一段也是 layout effect（`session.tsx`）。
+    **只在这一份自己那一条换了、或刚变成 live 的那一下写**，~~会话上那一格一变就盖回去~~：产品里改会话钉子的只有协作格自己（这一份的那几下都换成了自己的）和
+    「一个都看不见就清掉」（`CollabDock`），会话自己从不改它；从会话那几个口子进去的测试（`live-queue-recompute.test`）钉一条，live 那一层照那一条走，不被当场拽回来。
+  */
+  const realRef = useRef({ pin: session.threadPin?.threadId ?? null, draft: session.draftThread?.threadId ?? null });
+  realRef.current = { pin: session.threadPin?.threadId ?? null, draft: session.draftThread?.threadId ?? null };
   const sessionPin = session.pinThread;
   const sessionDraft = session.setDraftThread;
+  /** 上一次照着写的那一拍：live 没变时只写换了的那一格（新对话那一枚晚一拍铸出来，不连带把钉子也写一遍）。 */
+  const synced = useRef<{ live: boolean; pin: ThreadPin | null; draft: ThreadPin | null } | null>(null);
   useLayoutEffect(() => {
+    const was = synced.current;
+    synced.current = { live, pin, draft };
     if (!live) return;
-    if (draft !== null && realDraft !== draft.threadId) sessionDraft(draft);
-    if (realPin !== (pin?.threadId ?? null)) sessionPin(pin);
-  }, [live, pin, draft, realPin, realDraft, sessionPin, sessionDraft]);
+    const fresh = was === null || !was.live;
+    const real = realRef.current;
+    if ((fresh || was.draft !== draft) && draft !== null && real.draft !== draft.threadId) sessionDraft(draft);
+    if ((fresh || was.pin !== pin) && real.pin !== (pin?.threadId ?? null)) sessionPin(pin);
+  }, [live, pin, draft, sessionPin, sessionDraft]);
   // 刚变成 live：这一条的提议卡重读一遍、把卡重新报给会话（不是 live 时报的那几样是空的）。
   const noteCollabActivity = session.noteCollabActivity;
   const wasLive = useRef(live);

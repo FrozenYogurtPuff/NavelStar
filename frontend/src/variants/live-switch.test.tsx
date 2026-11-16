@@ -5,7 +5,7 @@ import { work } from "../fixture";
 import { SessionProvider, useSession, type Session } from "../session";
 import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
 import type { ChangeItemView } from "../api/writes";
-import { enterLiveThread } from "../test-setup";
+import { enterLiveThread, openProposalPopup } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 import { workTextOf } from "./VariantAWrite";
@@ -450,6 +450,8 @@ describe("live 导航只在那一条胶囊条里（~~顶栏~~ 协作栏最上面
       open();
       enterLiveThread();
       arrive(rename("i1", "c1", "夜巡"));
+      // AI 顺势进的预览弹出栏收着（第二期 2c，`liveEnteredBy`）：胶囊条在那一栏最上面一格，先展开。
+      openProposalPopup();
       expect(screen.getByRole("group", { name: "live mode 导航" })).toBeVisible();
       expectOnlyInBar();
     });
@@ -460,6 +462,7 @@ describe("live 导航只在那一条胶囊条里（~~顶栏~~ 协作栏最上面
     open();
     enterLiveThread();
     arrive(rename("i1", "c1", "夜巡"));
+    openProposalPopup();
     const before = navs()[0];
 
     act(() => {

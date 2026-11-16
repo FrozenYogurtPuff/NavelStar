@@ -1836,7 +1836,12 @@ describe("空对话（⑤-3d）", () => {
     });
     const runs = chatRuns(sent);
     expect(runs).toHaveLength(1);
-    expect(runs[0].headers["x-agent-thread-id"]).toBe(draft);
+    /*
+      ~~落在点之前那一枚草稿上~~——标签页里「＋ 新对话」开的是一个新对话标签（单子 5.1），每个协作标签一份协作格（作者 11-16，单子 order-dual-run），那个标签手上是它自己
+      那一枚：主页那一枚留给主页（两个标签拿着同一枚，先发的那个建起来，后发的那一句就进了别人那一条）。字跟过去了（上面那一句）；发出去的是一条还没建的新对话。
+    */
+    expect(runs[0].headers["x-agent-thread-id"]).toMatch(/^chapter:c3~[0-9A-Z]+$/);
+    expect(runs[0].headers["x-agent-thread-id"]).not.toBe(draft);
   });
 });
 

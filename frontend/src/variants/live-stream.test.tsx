@@ -672,6 +672,8 @@ describe("提议自己流过来", () => {
     expect(showingId()).toBe("i1");
     expect(session().chapterId).toBe("c1");
 
+    // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先展开。
+    openProposalPopup();
     act(() => void within(screen.getByRole("group", { name: "live mode 导航" })).getByRole("button", { name: "下一处" }).click());
     expect(showingId()).toBe("i2");
     expect(session().chapterId).toBe("c2");

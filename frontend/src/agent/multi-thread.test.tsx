@@ -233,8 +233,13 @@ function lastThreadId(sent: Sent[]): string {
 /** 一条不马上关的流：先说半句，等测试喊 `finish` 再说完。 */
 function heldStream() {
   let finish = () => {};
+  /** 说完之前读的那一头不读了（请求掐断了）。 */
+  let cancelled = false;
   const make = (threadId: string) => {
     const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled = true;
+      },
       start(controller) {
         const encoder = new TextEncoder();
         const push = (event: Record<string, unknown>) =>
@@ -252,7 +257,7 @@ function heldStream() {
     });
     return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
   };
-  return { make, finish: () => finish() };
+  return { make, finish: () => finish(), cancelled: () => cancelled };
 }
 
 const OLD = { question: "旧那条问过的。", answer: "旧那条的回答。" };
@@ -393,7 +398,11 @@ describe("一章多条对话", () => {
     expect(newThreadButton()).toBeDisabled();
   });
 
-  it("正在回答时「＋ 新对话」按不下去——点了也掐不断那一轮", async () => {
+  /*
+    ~~正在回答时「＋ 新对话」按不下去——点了也掐不断那一轮~~：标签页里「＋ 新对话」开在一个新标签里（单子 5.1），每个协作标签一份协作格、不同对话同时回答（作者 11-16，
+    单子 order-dual-run），正在答的那一份看不见了照样挂着答完。没挂标签页那一层（单挂协作格）照旧按不下去，那时只有这一格。
+  */
+  it("正在回答时「＋ 新对话」：开在新标签里、切过去，正在答的那一轮照常答完（请求没断）", async () => {
     const held = heldStream();
     const sent = stubBackend({ chat: held.make });
     openWrite();
@@ -404,17 +413,19 @@ describe("一章多条对话", () => {
     await waitFor(() =>
       expect(within(main()).getByRole("button", { name: "停止回复" })).toBeInTheDocument(),
     );
-    expect(newThreadButton()).toBeDisabled();
-
-    // 就算真点下去，那一轮也还在：换一条就是换 `key`，runtime 会连着那一轮一起卸掉。
+    expect(newThreadButton()).toBeEnabled();
     fireEvent.click(newThreadButton());
-    expect(within(main()).getByRole("button", { name: "停止回复" })).toBeInTheDocument();
+    // 眼前是那条还没建的新对话：一轮都没有、没有「停止回复」（正在答的那一条在它自己那个标签里）。
+    await waitFor(() => expect(within(live()).getByText("当前无协作记录")).toBeInTheDocument());
+    expect(within(main()).queryByRole("button", { name: "停止回复" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "慢慢说。" })).toHaveAttribute("aria-selected", "false");
 
     await act(async () => {
       held.finish();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    await waitFor(() => expect(within(sidebar()).getByText("前半句，后半句。")).toBeInTheDocument());
+    // 那一条读到说完（没在半路掐断——掐断了后端那边就是停了、不存），也没另发一轮。
+    expect(held.cancelled()).toBe(false);
     expect(chatRuns(sent)).toHaveLength(1);
   });
 

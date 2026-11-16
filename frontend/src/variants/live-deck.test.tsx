@@ -320,7 +320,8 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
       expect.objectContaining({ id: "a" }),
       { kind: "reject" },
     );
-    await waitFor(() => expect(within(sidebar()).getByText("已拒绝")).toBeInTheDocument());
+    // 卡上那一枚「已拒绝」（~~整条侧栏里找那两个字~~：弹出栏那一行也写「已拒绝 · 撤回」，第二期 5.2 补）。
+    await waitFor(() => expect(within(sidebar()).getByText("已拒绝", { selector: "[data-status-badge]" })).toBeInTheDocument());
     expect(within(sidebar()).queryByText(/放弃理由：/)).toBeNull();
     // 记下之后跳到下一条待处理的（作者 2026-09-27，同 ✓）。~~留在 1/3~~。
     await waitFor(() => expect(position()).toBe("2/3"));

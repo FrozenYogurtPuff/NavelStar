@@ -2688,6 +2688,8 @@ function composerPlaceholder(surface: Surface, focus: ContextFocusChip | null): 
 
 /** 照标签记录开书以后问过一次目录的那几层标签页（按那一层的 `collab` 认，换一本书是新的一层）。 */
 const RECORD_CHECKED = new WeakSet<object>();
+/** 目录上一次滚到哪儿记在协作标签页记忆里的那一格（`CollabTab` 的 `directoryMemory`）。 */
+const DIRECTORY_KEY = "collab:directory";
 
 function CollabTab({
   selection,
@@ -3042,8 +3044,22 @@ function CollabTab({
     // `openNow` 每次渲染是一份新对象：比的是它那两格。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restoredOpen, instance.live, openNow.kind, openNow.threadId]);
-  /** 目录上一次滚到哪儿（D60：再进目录回到这里）。本页内记住，同排法与筛选。 */
-  const [directoryMemory, setDirectoryMemory] = useState<DirectoryMemory | null>(null);
+  /**
+   * 目录上一次滚到哪儿（D60：再进目录回到这里）。本页内记住，同排法与筛选。标签页里记在这个协作标签的页记忆里（`collab:directory`）：每个协作标签一份协作格，
+   * 看不见了那一份就卸了，~~记在这一格的 state 里~~ 点回来就从顶上开始；新开的协作标签接上一个协作标签那一份（`TabsProvider` 的 `inheritMemory`），同从前「＋ 新对话」再回目录。
+   */
+  const tabMemory = tabsApi !== null && instance.tabId !== null ? tabsApi.memoryOf(instance.tabId) : null;
+  const [directoryMemory, setDirectoryMemoryState] = useState<DirectoryMemory | null>(
+    () => (tabMemory?.values.get(DIRECTORY_KEY) as DirectoryMemory | undefined) ?? null,
+  );
+  const setDirectoryMemory = useCallback(
+    (next: DirectoryMemory | null) => {
+      if (next === null) tabMemory?.values.delete(DIRECTORY_KEY);
+      else tabMemory?.values.set(DIRECTORY_KEY, next);
+      setDirectoryMemoryState(next);
+    },
+    [tabMemory],
+  );
   /**
    * 历史的三个筛选（B5，D24；~~排法~~ B9-3 之后只按时间排，没有排法可记）。放在这一层、不放进 `CollabHistory`：历史一收起那一格整个卸掉，
    * 而作者切到按时间、关掉历史，下次打开还得是按时间（prd「历史」：本页内记住）。
@@ -3580,10 +3596,11 @@ function CollabTab({
             if (enterBlocked !== null) return;
             /*
               标签页里：这个主页标签变成那一条；那一条在别的标签开着就挪过来、切过去，这个主页不动（单子 5.1）。钉上、落到底由「标签 → 这一格」做。
-              这一份手上那一条正在回答：开在一个新标签里（不同对话同时回答，单子 order-dual-run），换这一份就把它停了。
+              这一份手上那一条正在回答：别的一条开在一个新标签里（不同对话同时回答，单子 order-dual-run），换这一份就把它停了；点的就是正在答的那一条（答着回了主页）：
+              这个标签变回它，这一份手上本来就是它，不换。
             */
             if (collabTabs !== null && ownTab !== null) {
-              if (busy) collabTabs.openThread(entered);
+              if (busy && entered !== pinnedThreadId) collabTabs.openThread(entered);
               else collabTabs.enterThread(entered);
               return;
             }
@@ -3681,9 +3698,13 @@ function CollabTab({
             标签页里，这一句把一条还没建的新对话建起来了（第二期，单子 5.1）：在新对话那个标签里发的 → 这个标签改指那一条；在主页上发的 → 那一条开在新标签里、
             切过去，主页不动（「在主页上发一句：开一个新对话，开在新标签里」）。
           */
+          /*
+            主页上发的：~~`openThread`（开一个新标签）~~——这一句是这一份协作格发出去、正在它手上答的；新标签是另一份，这一份一看不见就卸了、那一轮跟着停（不同对话同时回答，
+            单子 order-dual-run）。这个标签就地变成那一条、左边原位补一个新主页（`homeBecame`），屏幕上还是「开在新标签里、主页不动」。
+          */
           if (collabTabs !== null && ownTarget !== null && threadId !== null && pinnedThreadId === null) {
             if (ownTarget.kind === "draft") collabTabs.draftBecame(threadId);
-            else if (ownTarget.kind === "home") collabTabs.openThread(threadId);
+            else if (ownTarget.kind === "home") collabTabs.homeBecame(threadId);
           }
           // B8-3（D69）：~~收起历史、摊开「协作」~~ 在目录里发了一句，回到正在说的那一条，停在新的那一轮。
           if (view.kind !== "live") {
@@ -3917,7 +3938,7 @@ function CollabTab({
           if (enterBlocked !== null) return;
           // 标签页里：停在主页上就是这个主页变成那一条；在一条对话里（或这一份手上那一条正在回答）就开在新标签里（这一条的标签留着、照常答完）。
           if (collabTabs !== null && ownTarget !== null) {
-            if (ownTarget.kind === "home" && !busy) collabTabs.enterThread(opened);
+            if (ownTarget.kind === "home" && (!busy || opened === pinnedThreadId)) collabTabs.enterThread(opened);
             else collabTabs.focusThread(opened);
             return;
           }

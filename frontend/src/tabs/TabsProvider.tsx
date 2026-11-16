@@ -13,6 +13,7 @@ import {
   collabToDraft,
   draftBecameThread,
   enterThread,
+  homeBecameThread,
   labelThread,
   nextCollabPlace,
   openCollabHome,
@@ -114,8 +115,13 @@ export type CollabApi = {
   backHome: () => void;
   /** 这个标签变成一条还没建的新对话（只给开页那一下用：没有标签记录、后端记着上次开着的是新对话）。 */
   toDraft: () => void;
-  /** 在主页上发了一句、开了一条新对话：开在一个新标签里、切过去（这个主页不动）。 */
+  /** 开一条对话在一个新标签里、切过去（这一个标签不动）：正在回答时目录里点了别的一行。 */
   openThread: (threadId: string, label?: string) => void;
+  /**
+   * 在主页上发了一句、开了一条新对话：这个主页标签就地变成那一条、左边原位补一个新主页（屏幕上同「开在新标签里、切过去，主页不动」；~~`openThread`~~——正在答的那一份
+   * 协作格跟着标签走，`tabModel` 的 `homeBecameThread`）。
+   */
+  homeBecame: (threadId: string, label?: string) => void;
   /** 新对话那个标签里第一句发出去、那条对话建起来了：这个标签改指那一条。 */
   draftBecame: (threadId: string, label?: string) => void;
   /** 记下一条对话标签上写的那句（第一轮问的）。 */
@@ -140,8 +146,11 @@ export function useOptionalTabs(): TabsApi | null {
 
 const STORAGE_PREFIX = TABS_STORAGE_PREFIX;
 const SAVE_DELAY = 400;
-/** 只按一个东西记、换了标签不该接过去的那几格（`inheritMemory`）。 */
-const PER_ITEM_KEYS = new Set(["write:caret", "write:overview"]);
+/**
+ * 只按一个东西记、换了标签不该接过去的那几格（`inheritMemory`）。`collab:draft`：那个协作标签那一枚还没建的新对话 id（`CollabDock` 的 `DRAFT_KEY`）——接过去，
+ * 从一条对话「＋ 新对话」/ 开出来的主页手上就是上一个标签那一枚（多半已经建成那一条了），发出去进的是那一条。
+ */
+const PER_ITEM_KEYS = new Set(["write:caret", "write:overview", "collab:draft"]);
 /** 一个动作的那几格（章树上刚建的那一章、它的改名框）：接过去以后原来那个标签里清掉，不然切回去又冒出来（`inheritMemory`）。 */
 const MOVED_KEYS = new Set(["write:renaming", "write:chapter-draft", "write:just-created"]);
 
@@ -492,6 +501,10 @@ export function TabsProvider({ children }: { children: ReactNode }) {
         const at = live();
         if (at !== null) commit(draftBecameThread(stateRef.current, at.tab.id, threadId, label));
       },
+      homeBecame: (threadId, label) => {
+        const at = live();
+        if (at !== null) commit(homeBecameThread(stateRef.current, at.tab.id, threadId, label));
+      },
       label: (threadId, label) => commit(labelThread(stateRef.current, threadId, label)),
       gone: (threadId) => commit(threadGone(stateRef.current, threadId)),
       focusThread: (threadId, label) => {
@@ -523,6 +536,7 @@ export function TabsProvider({ children }: { children: ReactNode }) {
           commit(label === undefined ? opened : labelThread(opened, threadId, label));
         },
         draftBecame: (threadId, label) => on((state, id) => draftBecameThread(state, id, threadId, label)),
+        homeBecame: (threadId, label) => on((state, id) => homeBecameThread(state, id, threadId, label)),
         label: collabApi.label,
         gone: collabApi.gone,
         focusThread: (threadId, label) => {

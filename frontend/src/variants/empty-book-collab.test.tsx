@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { emptyWork, work as sample } from "../fixture";
 import { SessionProvider, useSession, type Session } from "../session";
-import { enterLiveThread } from "../test-setup";
+import { enterLiveThread, openProposalPopup } from "../test-setup";
 import type { Work } from "../types";
 import { VariantA } from "./VariantA";
 
@@ -521,6 +521,9 @@ describe("空书 · live mode 开着时采纳 AI 提的第一章", () => {
       await ask("帮我建第一章。");
       // live 开着：这一条进了导航，胶囊停在它上面（定位得住：新添一章画在结构树上）。
       // live 卡抬头上那一组（~~胶囊 `LiveCapsule` 那一组，live mode 面板上另有一组同名的~~：2026-10-05 并成一组）。
+      // AI 顺势进的预览弹出栏收着（第二期 2c，`liveEnteredBy`）：胶囊在那一栏最上面一格，先展开。
+      await waitFor(() => expect(document.querySelector("[data-proposal-bar] [data-proposal-toggle]")).not.toBeNull());
+      openProposalPopup();
       const capsule = await screen.findByRole("group", { name: "live mode 导航" });
       const deck = await within(capsule).findByRole("group", { name: "批阅" });
       /*
