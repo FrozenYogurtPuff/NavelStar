@@ -131,7 +131,7 @@ const SOMETIMES: readonly CardStatus[] = ["superseded", "stale", "reverted"];
 
 /**
  * 下面那块：各档的数 + 多选 / 全选、队列。收起时整块不画。第二期 2c 起也是输入框上面那一条弹出来那一栏的下半截（`ProposalBar`）：`actions` 给了就在每一行
- * 右边摆那一行的「预览 / 应用 / 不要」（处理过的「已应用 · 撤回」），`head` 给了就摆在各档的数那一行最右（「全部应用」）。
+ * 右边摆那一行的「预览 / 应用 / 拒绝」（处理过的「已应用 · 撤回」），`head` 给了就摆在「多选」后面（多选开着时勾上的那几条「全部应用」「全部拒绝」，5.2 补）。
  */
 export function Progress({
   rows,
@@ -274,7 +274,7 @@ export function Progress({
 }
 
 /** 「多选」「全选」：点亮 / 熄灭的开关（`aria-pressed`）。 */
-function TogglePill({
+export function TogglePill({
   label,
   glyph,
   on,

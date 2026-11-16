@@ -327,10 +327,11 @@ describe("live mode 进度面板", () => {
   });
 
   /*
-    第二期 2c 新加的那几颗（单子 order-tabs 5.2「下面一条一项……右边「预览 / 应用 / 不要」，已处理的写「已应用 · 撤回」这类；顶上「全部应用」」）：
-    一行的「应用」走的是那一条登记上来的批阅入口（同胶囊 ✓、卡上「应用」），「全部应用」同 ✓✓ 那一条路（`adoptInOrder`）。
+    第二期 2c 新加的那几颗（单子 order-tabs 5.2「下面一条一项……」）+ 5.2 补（作者 11-16：「右面有预览 / 应用 / 拒绝。顶上应该是多选，选中后有全部应用 / 全部拒绝」）：
+    一行的「应用」走的是那一条登记上来的批阅入口（同胶囊 ✓、卡上「应用」），那一行换成「已应用 · 撤回」；顶上「多选」→ 勾上的「全部应用」同 ✓✓ 那一条路（`adoptInOrder`）。
+    ~~顶上「全部应用」直接把全部待处理的都采纳~~。
   */
-  it("弹出栏一行的「应用」：那一条真采纳（落盘），那一行换成「撤回」；顶上「全部应用」把剩下两条都采纳", async () => {
+  it("弹出栏一行的「应用」：那一条真采纳（落盘），那一行换成「已应用 · 撤回」；多选、全选、「全部应用」把勾上的剩下两条都采纳", async () => {
     const items = threeInTwoRounds();
     stub(items);
     open();
@@ -344,9 +345,17 @@ describe("live mode 进度面板", () => {
     fireEvent.click(apply);
     await waitFor(() => expect(items.find((item) => item.id === "c")?.status).toBe("adopted"));
     await waitFor(() => expect(within(rowOf("c")).getByRole("button", { name: /^撤回「/ })).toBeInTheDocument());
+    expect(rowOf("c").querySelector("[data-proposal-done]")?.textContent).toBe("已应用");
     expect(within(rowOf("c")).queryByRole("button", { name: /^应用「/ })).toBeNull();
 
+    // 多选没开：顶上没有「全部应用」「全部拒绝」。
+    expect(panel().querySelector("[data-proposal-apply-all]")).toBeNull();
+    fireEvent.click(within(panel()).getByRole("button", { name: "多选" }));
     const all = panel().querySelector<HTMLElement>("[data-proposal-apply-all]")!;
+    // 一条没勾：灰着、悬停说先勾。
+    expect(all).toBeDisabled();
+    expect(all).toHaveAttribute("title", "先勾上要处理的几条");
+    fireEvent.click(within(panel()).getByRole("button", { name: "全选" }));
     await waitFor(() => expect(all).toBeEnabled());
     fireEvent.click(all);
     await waitFor(() => expect(items.map((item) => item.status)).toEqual(["adopted", "adopted", "adopted"]));

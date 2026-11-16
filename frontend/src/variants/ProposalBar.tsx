@@ -7,9 +7,8 @@ import { STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
 import { Chevron, Glyph, Spinner } from "../ui";
 import { useDiffViewOnPage } from "./DiffViewPicker";
 import { LiveBar } from "./LiveHead";
-import { adoptInOrder, batchStopNote, lockedTitleAmong } from "./liveBatch";
 import { useLiveDeckUi } from "./liveDeckUi";
-import { Progress, STATUS_GLYPH } from "./LiveProgressCard";
+import { Progress, STATUS_GLYPH, TogglePill } from "./LiveProgressCard";
 
 /**
  * 输入框上面那一条（作者 11-15，单子 order-tabs 5.2「提议 + 待处理合成一条，钉在输入框上面」）：「提议 N 条 · M 条待处理 · 最新：……」+ ⌃。这条对话一条提议都没有、
@@ -18,8 +17,9 @@ import { Progress, STATUS_GLYPH } from "./LiveProgressCard";
  *
  * - **最上面一格是原来的 live 胶囊条**（`LiveBar`，~~协作栏最上面那一行 `data-collab-head`~~）——‹ n/N ›、悬停计数出拖动条、版本、✓ ✓✓ ✕ 继续抽卡 / 撤销、
  *   diff 看法、放不下折进「···」、退出，看一张已处理的卡时那一档「只能看」，一样不少；胶囊下面那一格（继续抽卡的框、正在应用、停下那一句）排在它下面。只在预览时有。
- * - **下面一条一项**：预览时是原来「提议列表」那张卡的下半截（`Progress`：各档的数、多选 / 全选、一格一行、点一行跳过去），每一行右边加「预览 / 应用 / 不要」，
- *   处理过的写「已采纳 · 撤回」这类；不在预览时是这条对话全部的提议（会话里那份目录，`liveOverview`），「预览」= 进预览、停在这一条。顶上「全部应用」。
+ * - **下面一条一项**：预览时是原来「提议列表」那张卡的下半截（`Progress`：各档的数、多选 / 全选、一格一行、点一行跳过去），不在预览时是这条对话全部的提议
+ *   （会话里那份目录，`liveOverview`），「预览」= 进预览、停在这一条。两种同一套（作者 11-16，5.2 补）：每一行右边「预览 / 应用 / 拒绝」（~~不要~~），处理过的
+ *   「已应用 · 撤回」「已拒绝 · 撤回」；顶上「多选」，勾上的那几条「全部应用」「全部拒绝」（~~顶上「全部应用」全部待处理的~~）。一打开就按得下去（`listOpen`）。
  * - 限高：协作那一格的一半，多了在自己里面滚。点外面、Esc 收起——**预览时点外面不收**：作者正在正文上看改动、点 diff，胶囊上那几颗得一直够得着。
  *
  * **作者自己进的预览这一栏自己打开**（点「进入」、点卡上 ↗、点一行「预览」都算）：胶囊上那几颗在预览时要一直够得着（fe 定的，截图给作者看）。~~进了预览就打开~~
@@ -39,6 +39,16 @@ export function ProposalBar() {
   const previewing = session.liveActive && (nav !== null || recalled !== null);
   const [open, setOpen] = useState(false);
   const shellRef = useRef<HTMLDivElement>(null);
+  /*
+    开没开报给批阅那一层（`listOpen`，第二期 5.2 补）：开着时这条对话每一条都登记批阅入口（`LiveDeckHost`），一打开每一行的「应用」「拒绝」就按得下去。
+    这一条不画（一条提议都没有、也不在预览）时算收着。
+  */
+  const setListOpen = useLiveDeckUi().setListOpen;
+  const listShown = open && (rows.length > 0 || previewing);
+  useEffect(() => {
+    setListOpen(listShown);
+  }, [listShown, setListOpen]);
+  useEffect(() => () => setListOpen(false), [setListOpen]);
   const [maxHeight, setMaxHeight] = useState<number | null>(null);
 
   // 作者自己进的预览自己打开（见文件头；`liveEnteredBy` 和进预览那一下同一拍写）；AI 顺势进来的不开。退出预览不收——作者可能还要接着处理。
@@ -184,37 +194,18 @@ export function ProposalBar() {
   );
 }
 
-/** 弹出栏下半截：预览中照原来「提议列表」那一串（`Progress`），不在预览照这条对话全部的提议（`liveOverview`）。每一行右边「预览 / 应用 / 不要」，顶上「全部应用」。 */
+/**
+ * 弹出栏下半截：预览中照原来「提议列表」那一串（`Progress`），不在预览照这条对话全部的提议（`liveOverview`）。两种顶上同一套：各档的数、「多选」（开着时「全选」，
+ * 勾上的那几条「全部应用」「全部拒绝」）；每一行右边「预览 / 应用 / 拒绝」，处理过的「已应用 · 撤回」这类（第二期 5.2 补，exp EXP-BATCH36）。
+ * ~~顶上「全部应用」（全部待处理的）~~：作者 11-16「顶上应该是多选，选中后有全部应用 / 全部拒绝」——只作用于勾上的。
+ */
 function ProposalList({ previewing }: { previewing: boolean }) {
   const session = useSession();
   const ui = useLiveDeckUi();
-  /** 不在预览时「全部应用」停下那一句（预览中那一句由胶囊下面那一格说，`liveBatchNote`）。 */
-  const [note, setNote] = useState<string | null>(null);
   const queue = session.liveProgress;
   const at = session.liveNav?.at ?? 0;
 
-  const applyAll = (ids: readonly string[], placeOf: (itemId: string) => number) => {
-    setNote(null);
-    session.setLiveBatchNote(null);
-    const started = adoptInOrder(session.liveDeckFor, ids, ({ written, stop }) => {
-      if (stop === null) return;
-      const text = batchStopNote({
-        lead: "全部应用停在",
-        verb: "采纳",
-        index: stop.index,
-        total: ids.length,
-        place: placeOf(ids[stop.index]),
-        why: stop.why,
-        done: written.length,
-      });
-      if (previewing) session.setLiveBatchNote(text);
-      else setNote(text);
-    });
-    if (!started) (previewing ? session.setLiveBatchNote : setNote)("全部应用没开始：这几条此刻采纳不了。");
-  };
-
   if (previewing && queue !== null) {
-    const ids = queue.filter((row) => row.status === "pending").map((row) => row.itemId);
     return (
       <section data-live-panel="" aria-label="提议列表">
         <Progress
@@ -229,7 +220,7 @@ function ProposalList({ previewing }: { previewing: boolean }) {
           onSelecting={ui.toggleSelecting}
           // 光标停着第 `at` 处（从 1 数），光标是 `at - 1`；点第 `index` 行就走这么多步（同原来那张卡）。
           onJump={(index) => session.liveStep(index - (at - 1))}
-          head={<ApplyAll ids={ids} onApply={() => applyAll(ids, (itemId) => queue.findIndex((row) => row.itemId === itemId) + 1)} />}
+          head={<BatchButtons />}
           actions={(row, index) => (
             <RowActions itemId={row.itemId} status={row.status} title={row.face?.title ?? ""} onPreview={() => session.liveStep(index - (at - 1))} />
           )}
@@ -239,24 +230,92 @@ function ProposalList({ previewing }: { previewing: boolean }) {
   }
 
   const rows = session.liveOverview.rows;
-  const ids = rows.filter((row) => row.status === "pending").map((row) => row.itemId);
   return (
     <div data-proposal-list="" className="px-3 pb-3 pt-2">
       <div className="flex items-start gap-1">
         <p className="min-w-0 flex-1 text-[12px] leading-5 text-[#81766d]">{counts(rows)}</p>
-        <ApplyAll ids={ids} onApply={() => applyAll(ids, (itemId) => rows.findIndex((row) => row.itemId === itemId) + 1)} />
+        {ui.selecting && (
+          <TogglePill
+            label="全选"
+            glyph="checkboxAll"
+            on={ui.allOn}
+            disabled={ui.selectable.length === 0 || ui.running}
+            // 亮着再点 = 全不选（同预览时那一颗）。
+            onClick={() => ui.setPicked(ui.allOn ? new Set() : new Set(ui.selectable))}
+          />
+        )}
+        <TogglePill label="多选" glyph="checkbox" on={ui.selecting} disabled={ui.running} onClick={ui.toggleSelecting} />
+        <BatchButtons />
       </div>
-      {note !== null && (
+      {/* 「全部应用」走完 / 停下那一句（预览中那一句由胶囊下面那一格说）。 */}
+      {ui.batchNote !== null && (
         <p data-proposal-note="" role="status" className="mt-1 text-[12px] leading-5 text-[#8b5716]">
-          {note}
+          {ui.batchNote}
         </p>
       )}
       <ol className="mt-2 space-y-0.5">
         {rows.map((row) => (
-          <OverviewRow key={row.itemId} row={row} onPreview={() => session.liveEnter(row.itemId)} />
+          <OverviewRow
+            key={row.itemId}
+            row={row}
+            pick={
+              ui.selecting
+                ? {
+                    on: ui.openIds.has(row.itemId) && ui.picked.has(row.itemId),
+                    // 决策过的不能选（同预览时那一串）。
+                    disabled: !ui.openIds.has(row.itemId) || ui.running,
+                    onChange: (checked) =>
+                      ui.setPicked((held) => {
+                        const next = new Set(held);
+                        if (checked) next.add(row.itemId);
+                        else next.delete(row.itemId);
+                        return next;
+                      }),
+                  }
+                : null
+            }
+            onPreview={() => session.liveEnter(row.itemId)}
+          />
         ))}
       </ol>
     </div>
+  );
+}
+
+/**
+ * 多选开着时顶上那两颗：「全部应用」（勾上的那几条按提议次序逐条采纳，同原来 ✓✓ 那一条路 `adoptInOrder`）、「全部拒绝」（勾上的逐条拒绝）。只作用于勾上的；
+ * 一条没勾时灰着、悬停说先勾（不藏起来：勾第一条时这一行不跳），有一条锁着「全部应用」灰掉、悬停说为什么。多选没开时不画。
+ */
+function BatchButtons() {
+  const ui = useLiveDeckUi();
+  const batch = ui.batch;
+  if (!ui.selecting || batch === null) return null;
+  const none = batch.count === 0;
+  const idle = none ? "先勾上要处理的几条" : undefined;
+  return (
+    <span data-proposal-batch="" className="flex shrink-0 items-center gap-1">
+      <button
+        type="button"
+        data-proposal-apply-all=""
+        disabled={none || batch.busy || batch.lockedTitle !== null}
+        title={idle ?? batch.lockedTitle ?? `按先后应用勾上的 ${batch.count} 条`}
+        onClick={batch.onAdopt}
+        className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-[#e0cfb4] bg-[#fff8ec] px-2 text-[11px] font-medium leading-4 text-[#8b5716] transition hover:bg-[#f7ead2] disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {batch.busy && <Spinner />}
+        全部应用
+      </button>
+      <button
+        type="button"
+        data-proposal-reject-all=""
+        disabled={none || batch.busy}
+        title={idle ?? `拒绝勾上的 ${batch.count} 条`}
+        onClick={batch.onReject}
+        className="inline-flex h-6 shrink-0 items-center rounded-md border border-[#e4d9cb] bg-white px-2 text-[11px] leading-4 text-[#6b6157] transition hover:bg-[#f3eee8] disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        全部拒绝
+      </button>
+    </span>
   );
 }
 
@@ -268,12 +327,32 @@ function counts(rows: readonly LiveOverviewRow[]): string {
   return [...always, ...sometimes.filter((status) => count(status) > 0)].map((status) => `${STATUS_WORD[status]} ${count(status)}`).join(" · ");
 }
 
-/** 不在预览时的一行：类别图标、名字 + 改哪里（小灰字）、一句说明；右边「预览 / 应用 / 不要」或「已采纳 · 撤回」。 */
-function OverviewRow({ row, onPreview }: { row: LiveOverviewRow; onPreview: () => void }) {
+/** 不在预览时的一行：（多选时一个勾）类别图标、名字 + 改哪里（小灰字）、一句说明；右边「预览 / 应用 / 拒绝」或「已应用 · 撤回」。 */
+function OverviewRow({
+  row,
+  pick,
+  onPreview,
+}: {
+  row: LiveOverviewRow;
+  /** 多选开着时那一个勾（没开是 `null`）。 */
+  pick: { on: boolean; disabled: boolean; onChange: (checked: boolean) => void } | null;
+  onPreview: () => void;
+}) {
   const badges = row.face === null ? null : kindBadges(row.face.kind);
   const title = row.face?.title ?? "";
   return (
     <li data-proposal-row={row.itemId} className="flex items-center gap-1 rounded-md px-1 py-1 hover:bg-[#f1ebe2]">
+      {pick !== null && (
+        <input
+          type="checkbox"
+          data-proposal-pick={row.itemId}
+          aria-label={`选中「${title}」`}
+          disabled={pick.disabled}
+          checked={pick.on}
+          onChange={(event) => pick.onChange(event.target.checked)}
+          className="h-3.5 w-3.5 shrink-0 accent-[#b98a4c]"
+        />
+      )}
       <span className="flex h-5 w-4 shrink-0 items-center justify-center self-start text-[#8b7355]">
         {badges !== null && <Glyph name={FAMILY_GLYPH[badges.family]} className="text-[11px]" />}
       </span>
@@ -303,9 +382,14 @@ function OverviewRow({ row, onPreview }: { row: LiveOverviewRow; onPreview: () =
 
 const ACTION = "rounded px-1.5 py-0.5 text-[11px] leading-4 transition disabled:cursor-default disabled:opacity-40";
 
+/** 处理过的那一行写的那个词（第二期 5.2 补：「已应用 · 撤回」「已拒绝 · 撤回」，和顶上数字里「已拒绝」同一个词；别的几档照那一档的字）。 */
+const DONE_WORD: Partial<Record<CardStatus, string>> = { adopted: "已应用", rejected: "已拒绝" };
+
 /**
- * 一行右边那几颗（单子「右边「预览 / 应用 / 不要」，已处理的写「已应用 · 撤回」这类」）。应用 / 不要 / 撤回走那一条登记上来的批阅入口（`liveDeckFor`，同胶囊上那几颗、
- * 卡上那几颗是同一份）；卡还没读回来（没登记）时灰着。读屏名带上是哪一条（一栏里有好几颗「应用」）。
+ * 一行右边那几颗（作者 11-16，第二期 5.2 补：「右面有预览 / 应用 / 拒绝」，~~「不要」~~；处理过的写「已应用 · 撤回」「已拒绝 · 撤回」）。应用 / 拒绝 / 撤回走那一条登记上来的
+ * 批阅入口（`liveDeckFor`，同胶囊上那几颗、卡上那几颗是同一份）。**一打开就按得下去**：弹出栏开着时这条对话每一条都登记（`LiveDeckHost` 读 `listOpen`），
+ * ~~卡还没读回来（对话里那张卡没画出来）时灰着、要先点「预览」~~（exp EXP-BATCH36 在 6e1cfe5 上查到五行全灰）。刚打开那一下登记还在路上，灰着、悬停说在读。
+ * 读屏名带上是哪一条（一栏里有好几颗「应用」）。
  */
 function RowActions({ itemId, status, title, onPreview }: { itemId: string; status: CardStatus; title: string; onPreview: () => void }) {
   const session = useSession();
@@ -313,7 +397,7 @@ function RowActions({ itemId, status, title, onPreview }: { itemId: string; stat
   const busy = deck !== null && (deck.busy || deck.working !== null);
   const name = (verb: string) => `${verb}「${title}」`;
   if (status === "pending") {
-    const applyTitle = deck === null ? "这一条的卡还没读回来" : (deck.lockedTitle ?? (deck.unsaved ? STILL_SAVING_TITLE : (deck.needsAuthor ?? undefined)));
+    const applyTitle = deck === null ? "正在读这一条" : (deck.lockedTitle ?? (deck.unsaved ? STILL_SAVING_TITLE : (deck.needsAuthor ?? undefined)));
     return (
       <span data-proposal-actions="" className="flex shrink-0 items-center gap-0.5">
         <button type="button" aria-label={name("预览")} onClick={onPreview} className={`${ACTION} text-[#6b6157] hover:bg-[#ece4d8]`}>
@@ -331,47 +415,34 @@ function RowActions({ itemId, status, title, onPreview }: { itemId: string; stat
         </button>
         <button
           type="button"
-          aria-label={name("不要")}
+          aria-label={name("拒绝")}
+          title={deck === null ? "正在读这一条" : undefined}
           disabled={deck?.reject === null || deck?.reject === undefined || busy}
           onClick={() => deck?.reject?.()}
           className={`${ACTION} text-[#81766d] hover:bg-[#ece4d8]`}
         >
-          {deck?.working === "reject" ? <Spinner /> : "不要"}
+          {deck?.working === "reject" ? <Spinner /> : "拒绝"}
         </button>
       </span>
     );
   }
   /*
-    处理过的：~~写「已采纳」这类字~~——状态由这一行那颗图标说（悬停、读屏名里是那一档的字），同原来「提议列表」那一串的规矩：卡上本来就有那一档的小签，这里再写一份字，
-    按字找的地方（读屏跳读、测试）就找到两处。只留「撤回」（单子「已处理的写「已应用 · 撤回」这类」）。
+    处理过的：「已应用 · 撤回」「已拒绝 · 撤回」（作者 11-16，第二期 5.2 补）——~~只留「撤回」、状态只由那颗图标说~~（那时怕按字找的地方找到两处：卡上那一档的小签
+    也写「已拒绝」；测试按字找时圈在这一栏里，`[data-proposal-done]`）。撤不回的（失败、被新一版顶掉的……）只写那个词。
   */
+  const word = DONE_WORD[status] ?? STATUS_WORD[status];
+  const undo = deck?.undo ?? null;
   return (
     <span data-proposal-actions="" className="flex shrink-0 items-center gap-1 text-[11px] leading-4 text-[#a0958a]">
-      {deck?.undo !== null && deck?.undo !== undefined && (status === "adopted" || status === "rejected") && (
-        <button type="button" aria-label={name("撤回")} disabled={busy} onClick={() => deck.undo?.()} className={`${ACTION} text-[#6b6157] hover:bg-[#ece4d8]`}>
-          撤回
-        </button>
+      <span data-proposal-done={status}>{word}</span>
+      {undo !== null && (status === "adopted" || status === "rejected") && (
+        <>
+          <span aria-hidden="true">·</span>
+          <button type="button" aria-label={name("撤回")} disabled={busy} onClick={() => undo()} className={`${ACTION} text-[#6b6157] hover:bg-[#ece4d8]`}>
+            撤回
+          </button>
+        </>
       )}
     </span>
-  );
-}
-
-/** 「全部应用」：这一串里全部待处理的，按先后逐条采纳（同 ✓✓ 那一条路 `adoptInOrder`）。有一条锁着、正在应用时灰着。 */
-function ApplyAll({ ids, onApply }: { ids: readonly string[]; onApply: () => void }) {
-  const session = useSession();
-  const locked = lockedTitleAmong(session.liveDeckFor, ids);
-  const applying = session.liveApplying !== null;
-  return (
-    <button
-      type="button"
-      data-proposal-apply-all=""
-      disabled={ids.length === 0 || locked !== null || applying}
-      title={locked ?? (ids.length === 0 ? "没有待处理的了" : `按先后应用这 ${ids.length} 条`)}
-      onClick={onApply}
-      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#e0d6ca] bg-white px-1.5 py-0.5 text-[11px] leading-4 text-[#8b5716] transition hover:bg-[#f7f3ec] disabled:opacity-40"
-    >
-      {applying && <Spinner />}
-      全部应用
-    </button>
   );
 }

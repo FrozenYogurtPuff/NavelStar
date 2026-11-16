@@ -232,6 +232,7 @@ import { cardDescriptionKey, categoryNameOf, failedProposals, proposalsInCardOrd
 import type { InsertGroup, UndoApply, UndoWork, WorkText } from "../changeList";
 import { lockStateOf, type LockTarget } from "../lockTouches";
 import { LockButton, LockToggle, lockLookOf } from "./LockToggle";
+import { useOptionalLiveDeckUi } from "./liveDeckUi";
 import { lockKey } from "../locks";
 import { lockViewOf, type LockView } from "../lockView";
 import {
@@ -4436,7 +4437,13 @@ export function LiveDeckHost() {
     收着、那一轮切到「过程」、合成那一行折着）就只有这一份登记得上。走完才卸：采纳是这个面板在做，半路卸掉，记账那一步就没人收了。
   */
   const previewOpen = session.liveActive && session.liveNav !== null;
-  if ((!previewOpen && !session.aiAdopting) || threadId === null) return null;
+  /*
+    **输入框上面那一条的弹出栏开着时也挂**（第二期 5.2 补，exp EXP-BATCH36）：那一栏每一行的「应用」「拒绝」「撤回」走的就是这张登记表，一打开就得按得下去——
+    ~~只在预览时挂~~：不在预览时只有对话里画出来的那几张卡登记了，合成一行的、折着的、往上滚出去没画的全灰着（「这一条的卡还没读回来」），要先点「预览」才亮。
+    这一栏开着时正文照样能打字，这一份跟着重算；只在开着时挂，收起就卸。
+  */
+  const listOpen = useOptionalLiveDeckUi()?.listOpen ?? false;
+  if ((!previewOpen && !session.aiAdopting && !listOpen) || threadId === null) return null;
   return <ChangeListTab threadId={threadId} deckOnly />;
 }
 

@@ -42,6 +42,12 @@ export type LiveDeckUi = {
   /** 多选批量走完那一句、多选「继续抽卡」停下那一句、没开始那一句。多选 ✓ 停下那一句记在会话上（`session.liveBatchNote`）。 */
   batchNote: string | null;
   clearBatchNote: () => void;
+  /**
+   * 输入框上面那一条往上弹出的那一栏开着没有（第二期 5.2 补，`ProposalBar` 报上来）。开着时这条对话每一条的批阅入口都登记一遍（`LiveDeckHost`）——
+   * 一打开那一栏，每一行的「应用」「拒绝」「撤回」就按得下去，不靠对话里那张卡画出来、不要求先预览（exp EXP-BATCH36）。
+   */
+  listOpen: boolean;
+  setListOpen: (open: boolean) => void;
 };
 
 const Context = createContext<LiveDeckUi | null>(null);
@@ -52,6 +58,11 @@ export function useLiveDeckUi(): LiveDeckUi {
   return held;
 }
 
+/** 同 `useLiveDeckUi`，外面没挂那一层时是 `null`（`LiveDeckHost` 在单挂几页的测试里也画）。 */
+export function useOptionalLiveDeckUi(): LiveDeckUi | null {
+  return useContext(Context);
+}
+
 export function LiveDeckUiProvider({ children }: { children: ReactNode }) {
   const session = useSession();
   /** 多选开着没有。开着时卡上每一行左边一个选择框，胶囊上的 ✓、放弃（垃圾箱）、继续抽卡作用于选中的那几条。 */
@@ -60,9 +71,14 @@ export function LiveDeckUiProvider({ children }: { children: ReactNode }) {
   const [dialog, setDialog] = useState<DeckDialog>(null);
   const [running, setRunning] = useState(false);
   const [batchNote, setBatchNote] = useState<string | null>(null);
+  const [listOpen, setListOpen] = useState(false);
   const nav = session.liveNav;
-  const rows = session.liveProgress;
-  const previewing = session.liveActive && nav !== null && rows !== null;
+  const progress = session.liveProgress;
+  const previewing = session.liveActive && nav !== null && progress !== null;
+  /*
+    能勾的是哪几行：预览时是这一次的队列（`liveProgress`），不在预览时是弹出栏里列着的这条对话全部的提议（`liveOverview`，第二期 5.2 补「预览时和不预览时用同一套」）。
+  */
+  const rows: readonly { itemId: string; status: string }[] | null = previewing ? progress : session.liveOverview.rows;
   const deck = session.liveDeck;
   // 光标挪到别的那一处，框跟着收：它说的是上一处，留着会把话记到另一张卡上。多选时框说的是选中的那几条，不跟光标走。
   const cursor = deck?.itemId ?? null;
@@ -70,14 +86,14 @@ export function LiveDeckUiProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!selecting) setDialog(null);
   }, [cursor, at, selecting]);
-  // 预览一关，这几样跟着清（~~那时下面那块整个卸掉，状态跟着没了~~：状态提到上一层之后要自己清）。
+  // 预览一关、弹出栏一收，这几样跟着清（~~那时下面那块整个卸掉，状态跟着没了~~：状态提到上一层之后要自己清）。不在预览、弹出栏开着时多选照样用（5.2 补）。
   useEffect(() => {
-    if (previewing) return;
+    if (previewing || listOpen) return;
     setSelecting(false);
     setPicked(new Set());
     setDialog(null);
     setBatchNote(null);
-  }, [previewing]);
+  }, [previewing, listOpen]);
 
   const queue = rows ?? [];
   /*
@@ -125,7 +141,9 @@ export function LiveDeckUiProvider({ children }: { children: ReactNode }) {
         这里自己记（跳到下一条待处理的就是回音，会话上那一处不留话）。
       */
       if (stop === null) setBatchNote(`批量采纳：选中的 ${ids.length} 条都写进了作品。`);
-      else session.setLiveBatchNote(stopped("采纳", stop.index, stop.why, written.length));
+      // 不在预览时胶囊不在、会话上那一句没处画：记在这里，弹出栏顶上说（5.2 补）。
+      else if (previewing) session.setLiveBatchNote(stopped("采纳", stop.index, stop.why, written.length));
+      else setBatchNote(stopped("采纳", stop.index, stop.why, written.length));
     };
     setBatchNote(null);
     // 起跑走 `adoptInOrder`（胶囊上的 ✓✓ 走的也是它）：头一条那张卡登记的「一起采纳」。
@@ -229,6 +247,8 @@ export function LiveDeckUiProvider({ children }: { children: ReactNode }) {
     running,
     batchNote,
     clearBatchNote: () => setBatchNote(null),
+    listOpen,
+    setListOpen,
   };
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

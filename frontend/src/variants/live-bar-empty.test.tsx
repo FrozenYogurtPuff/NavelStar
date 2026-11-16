@@ -178,7 +178,7 @@ describe("输入框上面那一条（第二期 2c）", () => {
     await waitFor(() => expect(popup()!.querySelector("[data-live-count]")?.textContent).toBe("2/2"));
   });
 
-  it("弹出栏里一行的「不要」：那一条记成已拒绝（同卡上「放弃」那一路）", async () => {
+  it("弹出栏里一行的「拒绝」（~~不要~~，5.2 补）：那一条记成已拒绝（同卡上「放弃」那一路），那一行「已拒绝 · 撤回」", async () => {
     const items = twoItems("pending");
     stub(items);
     mount();
@@ -187,12 +187,41 @@ describe("输入框上面那一条（第二期 2c）", () => {
     await waitFor(() => expect(bar()).not.toBeNull());
     fireEvent.click(bar()!.querySelector<HTMLElement>("[data-proposal-toggle]")!);
     const first = popup()!.querySelectorAll<HTMLElement>("[data-proposal-row]")[0];
-    const reject = within(first).getByRole("button", { name: /^不要「/ });
+    const reject = within(first).getByRole("button", { name: /^拒绝「/ });
     await waitFor(() => expect(reject).toBeEnabled());
     await act(async () => {
       fireEvent.click(reject);
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     await waitFor(() => expect(bar()?.querySelector("[data-proposal-pending]")?.textContent).toBe("1 条待处理"));
+    const done = popup()!.querySelectorAll<HTMLElement>("[data-proposal-row]")[0];
+    await waitFor(() => expect(done.querySelector("[data-proposal-done]")?.textContent).toBe("已拒绝"));
+    expect(within(done).getByRole("button", { name: /^撤回「/ })).toBeInTheDocument();
+  });
+
+  it("不在预览、弹出栏里多选：一条没勾时「全部应用」「全部拒绝」灰着；勾第二行「全部拒绝」→ 只那一条已拒绝，第一行照旧待处理（5.2 补）", async () => {
+    const items = twoItems("pending");
+    stub(items);
+    mount();
+    openConversation();
+    await cards(2);
+    await waitFor(() => expect(bar()).not.toBeNull());
+    fireEvent.click(bar()!.querySelector<HTMLElement>("[data-proposal-toggle]")!);
+    const list = () => popup()!.querySelector<HTMLElement>("[data-proposal-list]")!;
+    expect(list().querySelector("[data-proposal-reject-all]")).toBeNull();
+    fireEvent.click(within(list()).getByRole("button", { name: "多选" }));
+    const rejectAll = list().querySelector<HTMLElement>("[data-proposal-reject-all]")!;
+    expect(rejectAll).toBeDisabled();
+    expect(list().querySelector<HTMLElement>("[data-proposal-apply-all]")).toBeDisabled();
+    const rows = () => [...list().querySelectorAll<HTMLElement>("[data-proposal-row]")];
+    const second = rows()[1].getAttribute("data-proposal-row")!;
+    fireEvent.click(rows()[1].querySelector<HTMLElement>("[data-proposal-pick]")!);
+    await waitFor(() => expect(rejectAll).toBeEnabled());
+    await act(async () => {
+      fireEvent.click(rejectAll);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(items.find((item) => item.id === second)?.status).toBe("rejected"));
+    expect(items.filter((item) => item.id !== second).map((item) => item.status)).toEqual(["pending"]);
   });
 });
