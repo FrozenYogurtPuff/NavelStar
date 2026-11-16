@@ -579,7 +579,7 @@ test("设置里找不到 live mode 开关", async ({ page }) => {
   */
   await expect(nav.getByRole("button", { name: "模型", exact: true })).toBeVisible();
   await expect(nav.getByRole("button", { name: "协作", exact: true })).toHaveCount(0);
-  for (const category of ["模型", "作品文件夹", "写作守则", "技能", "智能体人设"]) {
+  for (const category of ["模型", "作品文件夹", "写作守则", "技能", "智能体人设", "开发者"]) {
     await nav.getByRole("button", { name: category, exact: true }).click();
     await expect(settingsPage(page).locator("h1")).toHaveText(category);
     await expect(settings.getByText(/live mode/)).toHaveCount(0);

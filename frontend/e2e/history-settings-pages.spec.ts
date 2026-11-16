@@ -317,19 +317,21 @@ test("四处「此…历史」和正文按钮条的「本章历史」：都换�
   await landed(`timeNode:${folder.id}`);
 });
 
-test("设置：列表栏两组（本书 · 写作守则；通用 · 模型 / 技能 / 智能体人设 / 作品文件夹），五类都打得开；搜「上下文窗口」只剩模型；「去设置里配」落到模型；书架上的设置还是弹窗", async ({
+test("设置：列表栏两组（本书 · 写作守则；通用 · 模型 / 技能 / 智能体人设 / 作品文件夹 / 开发者），六类都打得开；搜「上下文窗口」只剩模型；「去设置里配」落到模型；书架上的设置还是弹窗", async ({
   page,
 }) => {
   await page.goto("/");
   await openSettings(page);
   await expect(page.locator('[data-settings-group="book"] [data-settings-name]')).toHaveText(["写作守则"]);
-  await expect(page.locator('[data-settings-group="general"] [data-settings-name]')).toHaveText(["模型", "技能", "智能体人设", "作品文件夹"]);
+  // 「开发者」（单子 order-debug-mode 第 1 节，11-16）排在通用那一组最后。
+  await expect(page.locator('[data-settings-group="general"] [data-settings-name]')).toHaveText(["模型", "技能", "智能体人设", "作品文件夹", "开发者"]);
   for (const [id, title] of [
     ["rules", "写作守则"],
     ["model", "模型"],
     ["skills", "技能"],
     ["persona", "智能体人设"],
     ["works", "作品文件夹"],
+    ["developer", "开发者"],
   ] as const) {
     await settingsCategory(page, id).click();
     await expect(settingsPage(page).getByRole("heading", { level: 1 })).toHaveText(title);
@@ -357,10 +359,10 @@ test("设置：列表栏两组（本书 · 写作守则；通用 · 模型 / 技
 
 /*
   书架上那颗设置（CONTROL 11-15：书里那一支 `SettingsModal scope="work"`（框叫「项目设置」）连同 `SETTINGS_TITLE` 删了以后加的守）：照旧开框、框叫「设置」、
-  只有通用那四类（模型 / 作品文件夹 / 技能 / 智能体人设，`categoriesFor("home")` 的先后），落在「作品文件夹」；四类都点得开、右边换成那一类；没有「写作守则」、
-  屏幕上没有「项目设置」四个字；右上角关得掉、关了还在书架上。
+  只有通用那几类（模型 / 作品文件夹 / 技能 / 智能体人设 / 开发者，`categoriesFor("home")` 的先后；~~四类~~：11-16 加了「开发者」，单子 order-debug-mode 第 1 节「书架上的设置弹窗里也有」），
+  落在「作品文件夹」；每一类都点得开、右边换成那一类；没有「写作守则」、屏幕上没有「项目设置」四个字；右上角关得掉、关了还在书架上。
 */
-test("书架上的设置：照旧是框、叫「设置」，只有通用四类、落在「作品文件夹」，四类都打得开，没有写作守则、没有「项目设置」，关得掉", async ({ page }) => {
+test("书架上的设置：照旧是框、叫「设置」，只有通用五类、落在「作品文件夹」，五类都打得开，没有写作守则、没有「项目设置」，关得掉", async ({ page }) => {
   await page.goto("/");
   await openChapter(page, "入司");
   await page.getByRole("button", { name: "回到书架", exact: true }).click();
@@ -369,7 +371,7 @@ test("书架上的设置：照旧是框、叫「设置」，只有通用四类�
   const dialog = page.getByRole("dialog", { name: "设置", exact: true });
   await expect(dialog).toBeVisible();
   const nav = dialog.getByRole("navigation", { name: "设置分类" });
-  await expect(nav.getByRole("button")).toHaveText(["模型", "作品文件夹", "技能", "智能体人设"]);
+  await expect(nav.getByRole("button")).toHaveText(["模型", "作品文件夹", "技能", "智能体人设", "开发者"]);
   await expect(nav.getByRole("button", { name: "作品文件夹", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(dialog.getByLabel("作品文件夹的路径")).toBeVisible();
 
@@ -379,6 +381,7 @@ test("书架上的设置：照旧是框、叫「设置」，只有通用四类�
     ["技能", (box) => box.locator("[data-skills-root]")],
     ["智能体人设", (box) => box.locator("[data-persona-panel]")],
     ["作品文件夹", (box) => box.getByLabel("作品文件夹的路径")],
+    ["开发者", (box) => box.getByRole("switch", { name: "开发者模式" })],
   ];
   for (const [label, panel] of opens) {
     await nav.getByRole("button", { name: label, exact: true }).click();

@@ -211,19 +211,20 @@ describe("左侧分类", () => {
    * 顺序是被人依赖的：`SettingsModal` 的 `initialCategory` 缺省是 `"model"`，停用
    * 态那句「去设置里配」也落在它上面。
    */
-  it("四项：「模型」在前，然后「作品文件夹」「写作守则」「技能」", () => {
+  it("六项：「模型」在前，然后「作品文件夹」「写作守则」「技能」「智能体人设」，「开发者」最后", () => {
     // ~~两项~~ ⑤-3b 加了「协作」（接着哪条对话）；~~三项~~ C1 加了「写作守则」；~~四项~~
     // 10-02 加了「技能」（`docs/skills-design.md` §4）；~~五项~~ 单 32（作者 11-10）拿掉了「协作」——里面只有「超时时间」「跨章直接开新对话」两项，
     // 「跨章 + 超时另开」整条删了。
     // **「模型」在前这一条是承重的**，见上面那段：`initialCategory` 缺省是它，停用态那句
     // 「去设置里配」也落在它上面。
-    // ~~四项~~ 11-12 加了「AI 人设」（单子 order-fe-persona）。
+    // ~~四项~~ 11-12 加了「AI 人设」（单子 order-fe-persona）。~~五项~~ 11-16 加了「开发者」（单子 order-debug-mode 第 1 节，排最后）。
     expect(SETTINGS_CATEGORIES.map((category) => category.id)).toEqual([
       "model",
       "works",
       "rules",
       "skills",
       "persona",
+      "developer",
     ]);
     expect(SETTINGS_CATEGORIES.map((category) => category.label)).not.toContain("协作");
     expect(SETTINGS_CATEGORIES[1].label).toBe(WORKS_CATEGORY_LABEL);
@@ -255,12 +256,13 @@ describe("左侧分类", () => {
    */
   it("主页上滤掉跟着书走的那几类，在书里面一类不少", () => {
     // 「技能」留着：技能跟着人走。~~只有清单里写作守则那一项跟着书走~~：作者 10-11 把那一项从技能列表里拿掉了（`skillsShown`）。
-    // 「AI 人设」也留着：人设存在用户设置里，跟着人走。
+    // 「AI 人设」也留着：人设存在用户设置里，跟着人走。「开发者」也留着（跟着这台电脑，单子 order-debug-mode 第 1 节「书架上的设置弹窗里也有」）。
     expect(categoriesFor("home").map((category) => category.id)).toEqual([
       "model",
       "works",
       "skills",
       "persona",
+      "developer",
     ]);
     expect(categoriesFor("work").map((category) => category.id)).toEqual(
       SETTINGS_CATEGORIES.map((category) => category.id),
