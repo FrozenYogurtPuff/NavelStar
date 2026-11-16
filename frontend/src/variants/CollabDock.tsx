@@ -20,6 +20,7 @@ import { setCollabDockRoot } from "./collabDockRoot";
 import { PANE_RIGHT_WIDTH_VAR } from "./paneSwap";
 import { SessionNavOverride, useSession, type Session } from "../session";
 import type { ThreadPin } from "../agent/activeThread";
+import { ThreadScope } from "../agent/threadScope";
 import type { TabsState } from "../tabs/tabModel";
 import { useOptionalTabs } from "../tabs/TabsProvider";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
@@ -755,9 +756,13 @@ function TabInstanceSession({ tabId, live, children }: { tabId: string; live: bo
     }),
     [pin, draft, pinThread, pinThreadIfUnpinned, setDraftThread, setDraftThreadIfAbsent, live],
   );
+  /*
+    这一份手上那一条往下递（`ThreadScope`）：「全自动在跑」「有一轮还在回答」只看这一条——A 在答、在跑全自动时，B 这一份的卡、胶囊、方向块照常按得下去，
+    B 换一条对话也不被 A 挡着（~~有一处在跑就全灰~~，`threadScope.ts`）。
+  */
   return (
     <SessionNavOverride nav={null} patch={patch}>
-      {children}
+      <ThreadScope.Provider value={(pin ?? draft)?.threadId ?? null}>{children}</ThreadScope.Provider>
     </SessionNavOverride>
   );
 }

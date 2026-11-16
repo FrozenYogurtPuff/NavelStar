@@ -1,7 +1,8 @@
 import { parseAutoRetryNote, type AutoRetryNote } from "./autoRetry";
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { GLOBAL_LOCK_PROPOSAL_TITLE } from "../lockView";
 import { adoptForAi, rejectForAi, type AiAdoptHands } from "./aiDecisions";
+import { useThreadScope } from "./threadScope";
 
 /**
  * 自动模式（作者 10-21：开着开关写下要做成的事，AI 替作者一步步推进；「运行期间用户不能干预」；单子 order-fe-auto-mode，后端 be 那一单）。
@@ -357,20 +358,28 @@ export async function settleAutoDecisions(
 
 /*
   跑着没有（作者点不了的那几颗读它）。圈子在协作栏那一格里，点不了的按钮散在侧栏的卡上、顶上的胶囊里、方向块上，中间隔着好几层不相干的组件，
-  所以放一份模块里的小仓（同 `settings/store.ts` 那一种订阅），一次只有一处在跑（协作栏只挂一份）。页面刷新就是新的一份，从「没在跑」起。
+  所以放一份模块里的小仓（同 `settings/store.ts` 那一种订阅）。页面刷新就是新的一份，从「没在跑」起。
+  **按对话记**（不同对话同时回答，作者 11-16，单子 order-dual-run）：~~一次只有一处在跑（协作栏只挂一份）~~——每个协作标签一份协作格，A 跑着全自动时 B 的卡、胶囊照常按得下去
+  （读的那一头按 `ThreadScope` 认，见 `threadScope.ts`）。开跑时没说是哪一条（`null`，测试里直接拨的那一种）算每一条都在跑。
 */
-let autoRunning = false;
+const autoThreads = new Set<string>();
 const listeners = new Set<() => void>();
+/** 开跑时没说是哪一条的那一格（算每一条都在跑）。 */
+const ANY_THREAD = "";
 
-/** 协作栏那一格开跑 / 停下时说一声。 */
-export function setAutoRunning(next: boolean): void {
-  if (autoRunning === next) return;
-  autoRunning = next;
+/** 协作栏那一格开跑 / 停下时说一声：`threadId` 是它手上那一条。 */
+export function setAutoRunning(next: boolean, threadId: string | null = null): void {
+  const key = threadId ?? ANY_THREAD;
+  if (autoThreads.has(key) === next) return;
+  if (next) autoThreads.add(key);
+  else autoThreads.delete(key);
   for (const listener of listeners) listener();
 }
 
-export function isAutoRunning(): boolean {
-  return autoRunning;
+/** `threadId` 那一条在跑全自动；`null`：有没有任何一条在跑。 */
+export function isAutoRunning(threadId: string | null = null): boolean {
+  if (threadId === null) return autoThreads.size > 0;
+  return autoThreads.has(threadId) || autoThreads.has(ANY_THREAD);
 }
 
 function subscribe(listener: () => void): () => void {
@@ -380,7 +389,9 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-/** 自动模式正在跑：卡上、胶囊上的「应用」「放弃」，方向那几颗都照它灰掉。 */
+/** 自动模式正在跑：卡上、胶囊上的「应用」「放弃」，方向那几颗都照它灰掉。认这一片是哪条对话（`ThreadScope`）；外面没递就是「有没有任何一条在跑」。 */
 export function useAutoRunning(): boolean {
-  return useSyncExternalStore(subscribe, isAutoRunning, isAutoRunning);
+  const scope = useThreadScope();
+  const read = useCallback(() => isAutoRunning(scope), [scope]);
+  return useSyncExternalStore(subscribe, read, read);
 }

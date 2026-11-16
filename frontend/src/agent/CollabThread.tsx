@@ -780,7 +780,8 @@ function PinnedThread({
   const answeringOwner = useRef({});
   const runtimeRunning = useRef(false);
   const syncAnswering = useCallback(() => {
-    markRoundRunning(answeringOwner.current, roundInFlight.current !== null || runtimeRunning.current);
+    // 记的是这一格手上那一条（每个协作标签一份协作格，几格可以同时在答；读的那一头按 `ThreadScope` 只看自己那一条）。
+    markRoundRunning(answeringOwner.current, roundInFlight.current !== null || runtimeRunning.current, threadIdRef.current);
   }, []);
   const endRound = useCallback(() => {
     if (roundInFlight.current === null) return;
@@ -1991,7 +1992,7 @@ function PinnedThread({
     run.cancelled = true;
     run.abort?.abort();
     autoRef.current = null;
-    setAutoRunning(false);
+    setAutoRunning(false, threadIdRef.current);
     // 替身说停、到了最大步数、出错停下的那几种：后端那一步已经回完了，没有在跑的。
     if (end.kind === "stopped" && !backendKnows) stopOnBackend(run.runId);
     if (!alive.current) return;
@@ -2008,7 +2009,7 @@ function PinnedThread({
       run.cancelled = true;
       run.abort?.abort();
       autoRef.current = null;
-      setAutoRunning(false);
+      setAutoRunning(false, threadIdRef.current);
       stopOnBackend(run.runId);
     },
     [stopOnBackend],
@@ -2178,12 +2179,12 @@ function PinnedThread({
     };
     autoRef.current = run;
     setAutoActive(true);
-    setAutoRunning(true);
+    setAutoRunning(true, threadIdRef.current);
     const sent = await Promise.resolve(send(goal));
     if (!sent) {
       if (autoRef.current === run) {
         autoRef.current = null;
-        setAutoRunning(false);
+        setAutoRunning(false, threadIdRef.current);
         if (alive.current) setAutoActive(false);
       }
       return false;

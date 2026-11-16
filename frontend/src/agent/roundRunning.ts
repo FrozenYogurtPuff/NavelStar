@@ -1,5 +1,6 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { AUTO_RUNNING_TITLE, isAutoRunning, useAutoRunning } from "./autoMode";
+import { useThreadScope } from "./threadScope";
 
 /*
   协作栏里有一轮还在回答（EXP-BATCH3 单 13 · U1，单子 order-fe-collab-running）。会往对话里再发一轮的那几颗按钮散在侧栏的卡上（「继续抽卡」
@@ -13,20 +14,31 @@ import { AUTO_RUNNING_TITLE, isAutoRunning, useAutoRunning } from "./autoMode";
   回答中灰掉、说「这一轮还没说完」那一句（同「开始撰写」的 `APPROVE_BLOCKED_BY_RUNNING`）；`send` 自己在回答中也拒（兜底，不靠按钮）。
 */
 
-const owners = new Set<object>();
+/** 在回答的那几格 → 各自手上那一条（`null`：没说是哪一条，算每一条都在答）。 */
+const owners = new Map<object, string | null>();
 const listeners = new Set<() => void>();
 
-/** 协作栏那一格说一声：这一格（`owner`）手上有没有一轮还在回答。一次只有一格在说（协作栏只挂一份），卸掉那一下划掉。 */
-export function markRoundRunning(owner: object, running: boolean): void {
-  const was = owners.size > 0;
-  if (running) owners.add(owner);
-  else owners.delete(owner);
-  if (was === owners.size > 0) return;
+/**
+ * 协作栏那一格说一声：这一格（`owner`）手上那一条（`threadId`）有没有一轮还在回答，卸掉那一下划掉。~~一次只有一格在说（协作栏只挂一份）~~：每个协作标签一份协作格
+ * （不同对话同时回答，作者 11-16，单子 order-dual-run），几格同时在答；读的那一头按 `ThreadScope` 只看自己那一条（`threadScope.ts`）。
+ */
+export function markRoundRunning(owner: object, running: boolean, threadId: string | null = null): void {
+  const had = owners.has(owner) ? owners.get(owner) : undefined;
+  if (running) {
+    if (had === threadId) return;
+    owners.set(owner, threadId);
+  } else {
+    if (!owners.has(owner)) return;
+    owners.delete(owner);
+  }
   for (const listener of listeners) listener();
 }
 
-export function isRoundRunning(): boolean {
-  return owners.size > 0;
+/** `threadId` 那一条有一轮还在回答；`null`：有没有任何一条在答。 */
+export function isRoundRunning(threadId: string | null = null): boolean {
+  if (threadId === null) return owners.size > 0;
+  for (const held of owners.values()) if (held === null || held === threadId) return true;
+  return false;
 }
 
 function subscribe(listener: () => void): () => void {
@@ -36,9 +48,11 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-/** 有一轮还在回答。 */
+/** 有一轮还在回答：认这一片是哪条对话（`ThreadScope`），外面没递就是任何一条。 */
 export function useRoundRunning(): boolean {
-  return useSyncExternalStore(subscribe, isRoundRunning, isRoundRunning);
+  const scope = useThreadScope();
+  const read = useCallback(() => isRoundRunning(scope), [scope]);
+  return useSyncExternalStore(subscribe, read, read);
 }
 
 /** 回答中那几颗悬停说的那一句：`act` 是这一颗要做的事（「继续抽卡」「选方向」……），同「开始撰写」那一句（`APPROVE_BLOCKED_BY_RUNNING`）的说法。 */
@@ -55,9 +69,9 @@ export function useAskBlocked(act: string): string | null {
   return askBlockedTitle(auto, running, act);
 }
 
-/** 同 `useAskBlocked`，不在渲染里的那几处（发请求那一刻）照此刻那两份判。 */
-export function askBlockedNow(act: string): string | null {
-  return askBlockedTitle(isAutoRunning(), isRoundRunning(), act);
+/** 同 `useAskBlocked`，不在渲染里的那几处（发请求那一刻）照此刻那两份判。`threadId`：只看那一条（不给是任何一条——页面那一层动整本书的那几样）。 */
+export function askBlockedNow(act: string, threadId: string | null = null): string | null {
+  return askBlockedTitle(isAutoRunning(threadId), isRoundRunning(threadId), act);
 }
 
 function askBlockedTitle(auto: boolean, running: boolean, act: string): string | null {
