@@ -452,7 +452,10 @@ describe("「技能」跟别的部分一个摆法", () => {
       fireEvent.click(skillChip()!);
 
       expect(toggle()).toHaveAttribute("aria-expanded", "true");
-      expect(card().closest<HTMLElement>("[data-collab-scroll]")?.dataset.collabScroll).toBe("context");
+      // 滚的是弹窗里那一片清单（第二期 2d；~~卡外面那一格~~）：技能那一块在它里面。
+      const pane = card().querySelector<HTMLElement>('[data-collab-scroll="context"]');
+      expect(pane).not.toBeNull();
+      expect(pane).toContainElement(block());
       // 技能那一块在卡那一格里的位置（内容坐标）：块顶 - 格顶 + 点之前的 scrollTop。滚完之后它要落在 [scrollTop, scrollTop + 格高) 里。
       const blockTop = 700 - 100 + 500;
       expect(blockTop).toBeGreaterThanOrEqual(scrollTop);

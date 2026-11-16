@@ -6737,12 +6737,15 @@ function ContextPanel({
   const session = useSession();
   const [noting, setNoting] = useState<string | null>(null);
   const openAdd = useAddPicker(setNoting, skills);
-  /** 收着的那几组（`only`）：开弹窗那一刻定，之后作者自己点开、收起。 */
-  const [closed, setClosed] = useState<ReadonlySet<string>>(() =>
-    only === undefined || only === null
-      ? new Set()
-      : new Set([...list.sections.map((section) => section.id as string), "skills"].filter((id) => id !== only)),
-  );
+  /**
+   * 收着的那几组（`only`）：开弹窗那一刻定，之后作者自己点开、收起。点的那一组面板上不画（「选区邻近」：作者 09-19 起摊开的清单不画那一段，字照旧送出去）时照「共 N 项」
+   * 全部展开——~~只展开它~~，展开的是一个看不见的组，屏幕上一组都没开。
+   */
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() => {
+    const drawn = [...list.sections.filter((section) => section.id !== "passage").map((section) => section.id as string), "skills"];
+    if (only === undefined || only === null || !drawn.includes(only)) return new Set();
+    return new Set(drawn.filter((id) => id !== only));
+  });
   const foldOf = (id: string): SectionFold | undefined =>
     only === undefined
       ? undefined

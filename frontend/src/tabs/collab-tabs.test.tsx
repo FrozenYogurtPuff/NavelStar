@@ -310,12 +310,27 @@ describe("提议那一条、上下文一行 + 弹窗（第二期 2c / 2d，单�
     fireEvent.click(within(dialog).getByRole("button", { name: "关闭上下文" }));
     expect(screen.queryByRole("dialog", { name: "上下文" })).toBeNull();
 
-    const chip = document.querySelector<HTMLElement>("[data-context-line] button[data-context-chip]:not([data-context-chip='selection'])")!;
+    // 「选区邻近」那一枚另说（面板上不画那一段，点它全部展开，下面那一条）：取一枚面板上画的。
+    const chip = document.querySelector<HTMLElement>("[data-context-line] button[data-context-chip]:not([data-context-chip='selection']):not([data-context-chip='passage'])")!;
     const title = chip.getAttribute("aria-label")!.replace(/^在上下文里查看「(.*)」$/, "$1");
     fireEvent.click(chip);
     const again = await screen.findByRole("dialog", { name: "上下文" });
     const expanded = [...again.querySelectorAll<HTMLElement>("[data-context-fold]")].filter((one) => one.getAttribute("aria-expanded") === "true");
     expect(expanded.map((one) => one.textContent)).toEqual([title]);
   });
-});
 
+  it("点「选区邻近」那一项：面板上不画那一段（作者 09-19），弹窗全部展开（不是一组都不开）", async () => {
+    stubBackend();
+    open();
+    const passage = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>("[data-context-line] button[data-context-chip='passage']");
+      if (found === null) throw new Error("没有「选区邻近」那一项");
+      return found;
+    });
+    fireEvent.click(passage);
+    const dialog = await screen.findByRole("dialog", { name: "上下文" });
+    const folds = [...dialog.querySelectorAll<HTMLElement>("[data-context-fold]")];
+    expect(folds.length).toBeGreaterThan(1);
+    expect(folds.every((one) => one.getAttribute("aria-expanded") === "true")).toBe(true);
+  });
+});
