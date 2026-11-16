@@ -688,7 +688,7 @@ export type ThreadSummary = {
   firstMessage: string | null;
   /**
    * 最新一轮作者的话（协作主页每条第二行「最新：……」，作者 11-15 单子 order-tabs 5.1）：同 `firstMessage` 截 200 字、只算显示中的轮次；一轮都没有是 `null`。
-   * 后端那一格（be-threadlast，同「协作对话管理」那个接口的 `lastMessage`）还没接上时不在——`undefined`，那一行不画。
+   * 后端那一格（be-threadlast，同「协作对话管理」那个接口的 `lastMessage`，main 5058e55 起有）照可选读：老后端没有这一格——`undefined`，那一行不画。
    */
   lastMessage?: string | null;
 };
