@@ -59,7 +59,8 @@ const barIn = (page: Page, side: "left" | "right"): Locator => group(page, side)
  * 点完先核那一组还是那条对话：当前标签没换、没有主页那几行（`[data-thread-row]`）。
  */
 async function clickIntoThread(page: Page, side: "left" | "right"): Promise<void> {
-  const selected = group(page, side).locator('[role="tab"][aria-selected="true"]');
+  // 认标签栏里那一个（对话里每一轮还有「回复 / 过程」那两个 tab，在这一组里按 role 找会找到两个）。
+  const selected = page.locator(`[data-tab-bar="${side}"] [role="tab"][aria-selected="true"]`);
   const before = await selected.getAttribute("data-tab-id");
   expect(before).not.toBeNull();
   await expect(group(page, side).locator("[data-thread-row]").filter({ visible: true })).toHaveCount(0);

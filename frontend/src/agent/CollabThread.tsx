@@ -3294,6 +3294,8 @@ function Composer({
 
   return (
     <div
+      // 输入框那个白框（e2e tabs2-fixups「D」量它和上面那一条接没接上）。
+      data-composer-box=""
       className={
         floating
           ? // 浮在正文下沿的那颗白胶囊（作者：「就像 codex 那样」）。大圆角 + 一圈
