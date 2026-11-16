@@ -11,10 +11,10 @@ import { openProposalPopup, proposalBar } from "./lib/proposalBar";
 /*
   live mode 的胶囊条（作者 2026-10-14 / 10-15）：
 
-  - 10-14：「进入提议审阅 后，live mode 胶囊显示位置改变：从上半栏中的顶栏（见图片绿框位置）移动到此处（见图片红框位置）。」「绿框部分的列表表头
+  - 10-14：「进入审阅提议 后，live mode 胶囊显示位置改变：从上半栏中的顶栏（见图片绿框位置）移动到此处（见图片红框位置）。」「绿框部分的列表表头
     的 live mode 改名「提议列表」，仅保留该标题、右上角的收缩按钮，与下方列表。其它胶囊按钮全部迁移到红框位置。」
-  - 10-15：「删除设置中的 live mode 开关。从现在开始，live mode永远不可禁用」「未进入提议审阅 前，只要当前对话有未完成提议，胶囊部分即开始显示
-    待审阅xx条（或者现在提示的文案）字样，可以点击 进入 icon 按钮进入 livemode；进入提议审阅后……现在胶囊条（也就是header下方那整个副标题条，
+  - 10-15：「删除设置中的 live mode 开关。从现在开始，live mode永远不可禁用」「未进入审阅提议 前，只要当前对话有未完成提议，胶囊部分即开始显示
+    待审阅xx条（或者现在提示的文案）字样，可以点击 进入 icon 按钮进入 livemode；进入审阅提议后……现在胶囊条（也就是header下方那整个副标题条，
     按照当前右侧边栏的宽度对应切割的部分）变更相应颜色」；创作页也常驻那一行（作者选的）。「待处理列表中，最右侧点不够醒目，可以已经通过的显示✓
     icon。拒绝的显示 错误 icon等。」
 
@@ -69,7 +69,7 @@ const card = (page: Page) => sidebar(page).getByRole("region", { name: "提议�
 /** 胶囊条本身（预览时在输入框上面那一条弹出来那一栏最上面一格，第二期 2c）。 */
 const bar = (page: Page) => page.locator("[data-live-bar]");
 /* 输入框上面那一条（第二期 2c，`ProposalBar`）：「提议 N 条 · M 条待处理」+ 进入——`proposalBar` 从 `lib/proposalBar` 拿（~~这里另写一份同名的~~，两份撞名整份 spec 编不过）。 */
-const capsule = (page: Page) => page.getByRole("group", { name: "提议审阅导航" });
+const capsule = (page: Page) => page.getByRole("group", { name: "审阅提议导航" });
 const count = (page: Page) => capsule(page).locator("[data-live-count]");
 const barColor = (page: Page) => bar(page).evaluate((node) => getComputedStyle(node).backgroundColor);
 
@@ -177,10 +177,10 @@ async function shoot(page: Page, name: string, full = false) {
  * 第二期 2c：那一串在弹出栏里，收起的是整个弹出栏（⌃，在输入框上面那一条上）。
  */
 async function expectCardHasNoCapsule(page: Page) {
-  for (const name of ["上一处", "下一处", "应用", "连同前面的一起同意", "放弃", "继续抽卡", "撤销", "退出提议审阅", "进入提议审阅"]) {
+  for (const name of ["上一处", "下一处", "应用", "连同前面的一起同意", "放弃", "继续抽卡", "撤销", "退出审阅提议", "进入审阅提议"]) {
     await expect(card(page).getByRole("button", { name, exact: true })).toHaveCount(0);
   }
-  await expect(card(page).getByRole("group", { name: "提议审阅导航" })).toHaveCount(0);
+  await expect(card(page).getByRole("group", { name: "审阅提议导航" })).toHaveCount(0);
 }
 
 for (const surface of ["创作", "故事计划", "世界观"] as const) {
@@ -203,13 +203,13 @@ for (const surface of ["创作", "故事计划", "世界观"] as const) {
     // 第 2 种：不在 live 里、有待处理的：那一条上「3 条待处理」+ 进入钮；弹出栏收着、胶囊不在。
     await openConversation(page);
     await goTo(page, surface);
-    await expect(proposalBar(page).getByRole("button", { name: "进入提议审阅" })).toHaveAttribute("title", "进入提议审阅");
+    await expect(proposalBar(page).getByRole("button", { name: "进入审阅提议" })).toHaveAttribute("title", "进入审阅提议");
     await expect(page.locator("[data-proposal-popup]")).toHaveCount(0);
     await expect(bar(page)).toHaveCount(0);
     await shoot(page, `${tag}-2-invite.png`);
 
     // 第 3 种：点进入 → 在 live 里，弹出栏自己打开，胶囊在最上面一格、整段上色（待处理那一条是金色那一档）。
-    await proposalBar(page).getByRole("button", { name: "进入提议审阅" }).click();
+    await proposalBar(page).getByRole("button", { name: "进入审阅提议" }).click();
     await expect(count(page)).toHaveText("1/3");
     await goTo(page, surface);
     await expect(bar(page)).toHaveAttribute("data-live-bar", "live");
@@ -263,10 +263,10 @@ for (const surface of ["创作", "故事计划", "世界观"] as const) {
 
     // 第 4 种：退出 → 胶囊不在了，那一条回到「2 条待处理」+ 进入。
     await goTo(page, surface);
-    await capsule(page).getByRole("button", { name: "退出提议审阅" }).click();
+    await capsule(page).getByRole("button", { name: "退出审阅提议" }).click();
     await expect(bar(page)).toHaveCount(0);
     await expect(proposalBar(page).locator("[data-proposal-pending]")).toHaveText("2 条待处理");
-    await expect(proposalBar(page).getByRole("button", { name: "进入提议审阅" })).toBeVisible();
+    await expect(proposalBar(page).getByRole("button", { name: "进入审阅提议" })).toBeVisible();
     await shoot(page, `${tag}-4-exited.png`);
   });
 }
@@ -276,7 +276,7 @@ test("拖右边栏、换位置：胶囊条的左右沿跟着右边那一格走�
   await threeEdits(world);
   await page.goto("/");
   await openConversation(page);
-  await proposalBar(page).getByRole("button", { name: "进入提议审阅" }).click();
+  await proposalBar(page).getByRole("button", { name: "进入审阅提议" }).click();
   await expect(count(page)).toHaveText("1/3");
   await goTo(page, "故事计划");
   expectFollowsRightCell(await measure(page), false);
@@ -303,7 +303,7 @@ test("拖右边栏、换位置：胶囊条的左右沿跟着右边那一格走�
     刷新以后不在预览：胶囊条只在弹出栏里、预览时才有（第二期 2c，~~不在预览时那一条是「待处理 N 条 + 进入」~~）。在输入框上面那一条上点「进入」，
     弹出栏自己打开，再量。
   */
-  await proposalBar(page).getByRole("button", { name: "进入提议审阅" }).click();
+  await proposalBar(page).getByRole("button", { name: "进入审阅提议" }).click();
   await expect(count(page)).toHaveText("1/3", { timeout: 15_000 });
   for (const surface of ["故事计划", "创作", "世界观"] as const) {
     await goTo(page, surface);
@@ -448,7 +448,7 @@ revise("胶囊条压到 200、120：收到第 2 档「版」和批阅那一组�
   await settled(120, 3);
   await expect(capsule(page).getByRole("button", { name: "上一处", exact: true })).toHaveCount(0);
   await expect(capsule(page).getByRole("button", { name: "下一处", exact: true })).toHaveCount(0);
-  await expect(capsule(page).getByRole("button", { name: "退出提议审阅", exact: true })).toBeVisible();
+  await expect(capsule(page).getByRole("button", { name: "退出审阅提议", exact: true })).toBeVisible();
   // ~~"1/3"、按「下一处」到 2/3~~：两版那一处 10-15 起在第 3 处（`twoVersionsAtThird`），从它往回按「上一处」到 2/3。
   await expect(count(page)).toHaveText("3/3");
   await toggle.click();
@@ -488,7 +488,7 @@ test("宽度表：三页 × 没换 / 换过 × 1024 / 1280 / 1440 / 1920 / 600�
   await threeEdits(world);
   await page.goto("/");
   await openConversation(page);
-  await proposalBar(page).getByRole("button", { name: "进入提议审阅" }).click();
+  await proposalBar(page).getByRole("button", { name: "进入审阅提议" }).click();
   await expect(count(page)).toHaveText("1/3");
   const table: Record<string, unknown>[] = [];
   for (const swapped of [false, true]) {
@@ -500,7 +500,7 @@ test("宽度表：三页 × 没换 / 换过 × 1024 / 1280 / 1440 / 1920 / 600�
       await page.reload();
       await putCollabOn(page, "left");
       await openConversation(page);
-      await proposalBar(page).getByRole("button", { name: "进入提议审阅" }).click();
+      await proposalBar(page).getByRole("button", { name: "进入审阅提议" }).click();
       await expect(count(page)).toHaveText("1/3");
     }
     for (const surface of ["创作", "故事计划", "世界观"] as const) {
@@ -538,7 +538,7 @@ test("提议列表每一行最右边：待处理一个空心圈、已采纳 ✓�
   await proposeTextRounds(world, { threadId: "e2e-capsule-bar", chapterId: "c3", rounds: [[A, B, C]] });
   await page.goto("/");
   await openConversation(page);
-  await proposalBar(page).getByRole("button", { name: "进入提议审阅" }).click();
+  await proposalBar(page).getByRole("button", { name: "进入审阅提议" }).click();
   await expect(count(page)).toHaveText("1/3");
   const deck = capsule(page).getByRole("group", { name: "批阅" });
   // 第 1 处采纳、第 2 处放弃，第 3 处留着待处理。

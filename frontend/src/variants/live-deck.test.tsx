@@ -199,7 +199,7 @@ const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏
  * order-tabs2-fixups ②B），在整条侧栏里按字找就是两处。
  */
 const transcript = () => sidebar().querySelector<HTMLElement>('[data-collab-view="live"]')!;
-const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
+const capsule = () => screen.getByRole("group", { name: "审阅提议导航" });
 /** 胶囊上那一格「i/N」。 */
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
 /**
@@ -404,8 +404,8 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     // 记下之后跳到下一条待处理的（作者 2026-09-27）。
     await waitFor(() => expect(position()).toBe("2/3"));
 
-    fireEvent.click(within(capsule()).getByRole("button", { name: "退出提议审阅" }));
-    expect(screen.queryByRole("group", { name: "提议审阅导航" })).toBeNull();
+    fireEvent.click(within(capsule()).getByRole("button", { name: "退出审阅提议" }));
+    expect(screen.queryByRole("group", { name: "审阅提议导航" })).toBeNull();
 
     await waitFor(() => expect(pendingHeads()).toHaveLength(2));
     fireEvent.click(pendingHeads()[1]);
@@ -710,7 +710,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
 
   /*
     ~~不在预览里时点一张已处理的卡：进入预览，队列 = 待处理 + 这一张，落在它身上~~——作者 2026-09-23：「点击已采纳/已放弃的
-    卡片时可以跳转到该卡片，但是不再进入提议审阅」。~~点它只在侧栏里滚到它、闪一下~~：作者 10-28 起点卡身是展开 / 收起，这一条点的是卡身；
+    卡片时可以跳转到该卡片，但是不再进入审阅提议」。~~点它只在侧栏里滚到它、闪一下~~：作者 10-28 起点卡身是展开 / 收起，这一条点的是卡身；
     10-29 起卡头 ↗ 进 live 看它当时的改动（`variants/card-jump-return.test.tsx`、`copy-everywhere.test.tsx`），不进这一次的队列。
   */
   it("点一张已采纳的卡：不进入预览（胶囊不出现、正文不锁）；预览开着时点它，光标也不挪到它身上", async () => {
@@ -728,7 +728,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
 
     fireEvent.click(settled);
     await act(async () => undefined);
-    expect(screen.queryByRole("group", { name: "提议审阅导航" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "审阅提议导航" })).toBeNull();
     expect(screen.queryByLabelText("正文预览")).toBeNull();
     expect(within(sidebar()).queryByRole("button", { name: "在主界面看" })).toBeNull();
 

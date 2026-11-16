@@ -193,8 +193,8 @@ export function ProposalBar() {
         {!previewing && pending > 0 && (
           <button
             type="button"
-            aria-label="进入提议审阅"
-            title="进入提议审阅"
+            aria-label="进入审阅提议"
+            title="进入审阅提议"
             onClick={() => session.liveEnter()}
             className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-[13px] text-[#8b6a3c] transition-colors hover:bg-[#f3e6cf] hover:text-[#5b3f17]"
           >
@@ -209,8 +209,8 @@ export function ProposalBar() {
             </span>
             <button
               type="button"
-              aria-label="退出提议审阅"
-              title="退出提议审阅"
+              aria-label="退出审阅提议"
+              title="退出审阅提议"
               onClick={session.liveExit}
               className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-[13px] text-[#8d8278] transition-colors hover:bg-[#efe8de] hover:text-[#5a5149]"
             >

@@ -63,7 +63,7 @@ const plan = (args: Record<string, unknown>) => ({
 
 const tree = (page: Page) => page.getByRole("tree", { name: "故事线大纲" });
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "统一侧边栏" });
-const capsule = (page: Page) => page.getByRole("group", { name: "提议审阅导航" });
+const capsule = (page: Page) => page.getByRole("group", { name: "审阅提议导航" });
 const position = (page: Page) => capsule(page).locator("span.tabular-nums");
 const details = (page: Page) => page.getByRole("complementary", { name: "节点详情" });
 
@@ -133,7 +133,7 @@ test("live 停在「计划节点 新增」：节点详情画这个新节点（�
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });
   await expect(panel.page().locator("[data-proposal-pending]")).toHaveText("2 条待处理", { timeout: 60_000 });
-  await panel.page().getByRole("button", { name: "进入提议审阅" }).click();
+  await panel.page().getByRole("button", { name: "进入审阅提议" }).click();
   await expect(position(page)).toHaveText("1/2");
 
   // —— 1/2 改「沈砚入巡夜司」的摘要：详情画的是 n1 ——

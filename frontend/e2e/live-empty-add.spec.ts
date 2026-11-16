@@ -66,7 +66,7 @@ async function enterLive(page: Page, pending: number) {
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });
   await expect(panel.page().getByText(`${pending} 条待处理`)).toBeVisible({ timeout: 60_000 });
-  await panel.page().getByRole("button", { name: "进入提议审阅" }).click();
+  await panel.page().getByRole("button", { name: "进入审阅提议" }).click();
 }
 
 async function propose(world: World, calls: readonly { tool: string; args: Record<string, unknown> }[]): Promise<void> {
@@ -123,7 +123,7 @@ test("空书 + 新添一卷（带长卷纲）：快速道有绿色新卷、总�
 
   // —— 退出 live：单编收起，绿影没了，空书原样，盘上一卷都没有 ——
   // ~~快速道没了~~：作者 11-14 批的左侧导航，列表栏七页一个骨架，空书的大纲左栏也画（页头「大纲 ＋新增卷」+「还没有卷和章。」）。
-  await page.getByRole("button", { name: "退出提议审阅" }).first().click();
+  await page.getByRole("button", { name: "退出审阅提议" }).first().click();
   await expect(doc).toHaveCount(0);
   await expect(page.locator("[data-live-new]")).toHaveCount(0);
   await expect(page.getByRole("complementary", { name: "卷与章" }).locator("[data-live-ghost]")).toHaveCount(0);
@@ -195,7 +195,7 @@ test("空卷 + 新添一章（带章纲）：创作页那一卷底下一行绿�
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });
   await expect(panel.page().locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 60_000 });
-  await panel.page().getByRole("button", { name: "进入提议审阅" }).click();
+  await panel.page().getByRole("button", { name: "进入审阅提议" }).click();
 
   await expect(
     page.locator(`[data-tree-group="01M3TNMY2N3FBYJEHS6M3VQX02"] [data-live-ghost="${CHAPTER_TITLE}"]`),
@@ -212,7 +212,7 @@ test("空卷 + 新添一章（带章纲）：创作页那一卷底下一行绿�
   expect(first).not.toBeNull();
   expect(second).toBeGreaterThan(first as number);
 
-  await page.getByRole("button", { name: "退出提议审阅" }).first().click();
+  await page.getByRole("button", { name: "退出审阅提议" }).first().click();
   await expect(page.locator("[data-live-new]")).toHaveCount(0);
   await expect(page.getByText("这一卷里还没有章。")).toBeVisible();
   const work = (await (await fetch(`${world.backendBase}/work`)).json()) as { chapters: unknown[] };
@@ -266,7 +266,7 @@ test("快速道：空书上新添的那一卷是一个分组标题（~~一颗胶
   await expect(doc.getByRole("article", { name: "正文预览" })).toContainText("卷末：观众第一次记住了她的名字。");
   await expect(doc.getByRole("textbox")).toHaveCount(0);
 
-  await page.getByRole("button", { name: "退出提议审阅" }).first().click();
+  await page.getByRole("button", { name: "退出审阅提议" }).first().click();
   await expect(page.locator(`[data-live-ghost="${VOLUME_TITLE}"]`)).toHaveCount(0);
   await expect(page.locator("[data-live-ghost-group]")).toHaveCount(0);
 });
@@ -295,7 +295,7 @@ test("快速道：有卷的书、新卷排在第二卷后面——分组标题�
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });
   await expect(panel.page().locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 60_000 });
-  await panel.page().getByRole("button", { name: "进入提议审阅" }).click();
+  await panel.page().getByRole("button", { name: "进入审阅提议" }).click();
 
   await expectOneHeading(page, VOLUME_TITLE);
   const lane = page.getByRole("complementary", { name: "卷与章" });

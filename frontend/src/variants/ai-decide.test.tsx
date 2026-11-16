@@ -153,8 +153,8 @@ function open(): () => Session {
 
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
 const panel = () => screen.getByRole("region", { name: "提议列表" });
-const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
-const position = () => screen.queryByRole("group", { name: "提议审阅导航" })?.querySelector("[data-live-count]")?.textContent ?? null;
+const capsule = () => screen.getByRole("group", { name: "审阅提议导航" });
+const position = () => screen.queryByRole("group", { name: "审阅提议导航" })?.querySelector("[data-live-count]")?.textContent ?? null;
 const tone = () => document.querySelector("[data-live-tone]")?.getAttribute("data-live-tone") ?? null;
 const statusOf = (items: readonly ChangeItemView[]) => items.map((item) => `${item.id}:${item.status}`);
 /** 放空一拍：该落定的都落定了，再看光标有没有被谁拽走。 */
@@ -173,7 +173,7 @@ async function listed(n: number) {
 
 async function enter(n: number) {
   await listed(n);
-  fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入审阅提议" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
 }
 

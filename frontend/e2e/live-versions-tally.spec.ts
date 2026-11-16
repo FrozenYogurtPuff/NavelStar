@@ -44,7 +44,7 @@ const SHOTS = resolve(HERE, "../../.tmp/be-live-versions-tally");
 
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
 const panel = (page: Page): Locator => page.getByRole("region", { name: "提议列表" });
-const head = (page: Page): Locator => page.getByRole("group", { name: "提议审阅导航" });
+const head = (page: Page): Locator => page.getByRole("group", { name: "审阅提议导航" });
 const count = (page: Page): Locator => head(page).locator("[data-live-count]");
 const deckButton = (page: Page, name: string): Locator => head(page).getByRole("button", { name, exact: true });
 
@@ -127,7 +127,7 @@ async function open(page: Page, words: string, total: number) {
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await say(page, words);
   // 流过来时 live 自己进预览；没进（设置里关着自动跳之类）就从面板上点进去。
-  const enter = panel(page).page().getByRole("button", { name: "进入提议审阅" });
+  const enter = panel(page).page().getByRole("button", { name: "进入审阅提议" });
   if (await enter.isVisible()) await enter.click();
   // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
   await openCapsule(page);

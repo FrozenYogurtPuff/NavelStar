@@ -317,8 +317,8 @@ test("live：AI 一轮提新添 / 删除 / 挪动故事节点、故事线改名�
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });
   await expect(panel.page().locator("[data-proposal-pending]")).toHaveText("4 条待处理", { timeout: 60_000 });
-  await panel.page().getByRole("button", { name: "进入提议审阅" }).click();
-  const capsule = page.getByRole("group", { name: "提议审阅导航" });
+  await panel.page().getByRole("button", { name: "进入审阅提议" }).click();
+  const capsule = page.getByRole("group", { name: "审阅提议导航" });
   await expect(capsule).toBeVisible();
   const outline = tree(page);
   const order = () =>
@@ -378,7 +378,7 @@ test("live：AI 一轮提新添 / 删除 / 挪动故事节点、故事线改名�
   await expect.poll(() => lineTitleOnDisk("l2")).toBe("北衙旧档");
 
   // —— 退出 live：大纲回到可写；在大纲里按 ⌘Z——AI 那一笔删除不在大纲的撤回里，一个复原请求都不发 ——
-  await page.getByRole("button", { name: "退出提议审阅", exact: true }).first().click();
+  await page.getByRole("button", { name: "退出审阅提议", exact: true }).first().click();
   await goToOutline(page);
   await expect(titleField(page, "1")).not.toHaveAttribute("readonly", /.*/);
   await titleField(page, "1").click();

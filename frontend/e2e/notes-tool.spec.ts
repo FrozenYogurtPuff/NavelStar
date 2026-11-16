@@ -340,8 +340,8 @@ test("live mode：浮窗打开，目录里新添的绿影、要删的红影、�
   await row(w, "group:note").click();
 
   // 进 live，一条一条走到最后（四条都在「笔记」那一段；不按先后猜哪一条是哪一样）。走过的那几处照样画着（浅），记号都在。
-  await page.getByRole("button", { name: "进入提议审阅" }).click();
-  const nav = page.getByRole("group", { name: "提议审阅导航" });
+  await page.getByRole("button", { name: "进入审阅提议" }).click();
+  const nav = page.getByRole("group", { name: "审阅提议导航" });
   const count = nav.locator("[data-live-count]");
   await expect(count).toHaveText("1/4", { timeout: 15_000 });
   for (const at of [2, 3, 4]) {

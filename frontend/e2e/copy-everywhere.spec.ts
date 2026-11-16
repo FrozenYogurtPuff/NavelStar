@@ -138,7 +138,7 @@ test("提议卡：卡头「复制」「↗」；点卡身只展开 / 收起、�
   await shoot(page, card(page).locator("[data-card]"), "1-card-head.png");
 
   // 点卡身：展开，正文不进 live。这一轮说完时 live 可能已经开着（新提议落进来），先退出来再点，问的是「点卡身不进」。
-  const exitLive = page.getByRole("button", { name: "退出提议审阅" });
+  const exitLive = page.getByRole("button", { name: "退出审阅提议" });
   if (await exitLive.isVisible()) await exitLive.click();
   await expect(page.locator('[data-live-bar="live"]')).toHaveCount(0);
   await card(page).locator("[data-card-peek]").click();

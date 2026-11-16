@@ -57,7 +57,7 @@ async function enterLive(page: Page) {
   // 「待处理」和「进入」在输入框上面那一条上（第二期 2c，~~协作栏最上面那条胶囊条~~）。
   const bar = page.locator("[data-proposal-bar]");
   await expect(bar.getByText("1 条待处理")).toBeVisible({ timeout: 60_000 });
-  await bar.getByRole("button", { name: "进入提议审阅" }).click();
+  await bar.getByRole("button", { name: "进入审阅提议" }).click();
 }
 
 test("卷纲全屏单编：括号那一截一整块只红，不进先红后绿那一对、中间不夹没动的逗号；整段只有阈值判碎的那一截先红后绿", async ({ page, world }) => {

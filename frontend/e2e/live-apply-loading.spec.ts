@@ -44,7 +44,7 @@ function rounds(world: World, threadId: string, n: number) {
   return proposeTextRounds(world, { threadId, chapterId: "c3", rounds: EDITS.slice(0, n).map((edit) => [edit]) });
 }
 
-/** 到创作页、站到第 3 章、从历史目录进这段对话，从胶囊条上进入提议审阅（~~从 live 面板~~，作者 10-15 挪到顶上），落在 1/N。 */
+/** 到创作页、站到第 3 章、从历史目录进这段对话，从胶囊条上进入审阅提议（~~从 live 面板~~，作者 10-15 挪到顶上），落在 1/N。 */
 async function enterLive(page: Page, n: number) {
   await page.goto("/");
   await railItem(page, "正文").click();
@@ -53,8 +53,8 @@ async function enterLive(page: Page, n: number) {
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = sidebar.getByRole("region", { name: "提议列表" });
   await expect(panel.page().getByText(`${n} 条待处理`, { exact: true })).toBeVisible({ timeout: 30_000 });
-  await panel.page().getByRole("button", { name: "进入提议审阅" }).click();
-  const capsule = page.getByRole("group", { name: "提议审阅导航" });
+  await panel.page().getByRole("button", { name: "进入审阅提议" }).click();
+  const capsule = page.getByRole("group", { name: "审阅提议导航" });
   await expect(capsule.locator("[data-live-count]")).toHaveText(`1/${n}`);
   await expect(capsule.getByRole("button", { name: "应用", exact: true })).toBeEnabled({ timeout: 15_000 });
   return { panel, capsule, count: capsule.locator("[data-live-count]") };
@@ -83,7 +83,7 @@ async function watch(page: Page) {
         const text = (line.textContent ?? "").replace(/\s+/g, " ").trim();
         if (last(seen.progress) !== JSON.stringify(text)) seen.progress.push(text);
       }
-      const capsule = document.querySelector('[role="group"][aria-label="提议审阅导航"]');
+      const capsule = document.querySelector('[role="group"][aria-label="审阅提议导航"]');
       const deck = capsule === null ? null : capsule.querySelector('[role="group"][aria-label="批阅"]');
       const buttons = deck === null ? [] : Array.from(deck.querySelectorAll("button"));
       const busy = buttons.filter((one) => one.getAttribute("aria-busy") === "true").map((one) => one.getAttribute("aria-label") ?? "");

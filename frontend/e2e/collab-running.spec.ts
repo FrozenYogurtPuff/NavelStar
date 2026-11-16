@@ -64,7 +64,7 @@ const composer = (page: Page): Locator => page.getByRole("textbox", { name: "对
 const stop = (page: Page): Locator => page.getByRole("button", { name: "停止回复" });
 const cardOf = (page: Page, itemId: string): Locator => sidebar(page).locator(`[data-proposed-item-id="${itemId}"] li[data-fold-block]`).first();
 const rounds = (page: Page): Locator => sidebar(page).locator('[data-collab-view="live"] article[data-round-index]');
-const capsule = (page: Page): Locator => page.getByRole("group", { name: "提议审阅导航" });
+const capsule = (page: Page): Locator => page.getByRole("group", { name: "审阅提议导航" });
 const modeTrigger = (page: Page): Locator => page.getByRole("button", { name: /^AI 模式：/ }).filter({ visible: true }).first();
 
 async function api(world: World, method: string, route: string, body?: unknown): Promise<unknown> {
@@ -296,7 +296,7 @@ test("U1 · 回答中卡组「再抽一次」、胶囊「继续抽卡」、多�
 
   // 进 live（胶囊上那一排；提议到了多半已经自己进了），再开一轮压在闸上。
   // 「进入」在输入框上面那一条上（第二期 2c，~~协作栏最上面那条胶囊条~~）。AI 顺势进的预览弹出栏收着（`liveEnteredBy`），那一条上写「预览中 n/N」：胶囊在弹出栏最上面一格，先展开。
-  const enter = proposalBar(page).getByRole("button", { name: "进入提议审阅" });
+  const enter = proposalBar(page).getByRole("button", { name: "进入审阅提议" });
   const previewing = proposalBar(page).locator("[data-proposal-previewing]");
   await expect(previewing.or(enter).first()).toBeVisible({ timeout: 30_000 });
   if (await enter.isVisible()) await enter.click();

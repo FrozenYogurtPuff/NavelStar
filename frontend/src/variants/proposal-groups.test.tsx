@@ -231,7 +231,7 @@ const card = (itemId: string) =>
  * 卡上也有「展开 / 收起」（看完整的前→后），按名字取会撞。
  */
 const toggle = (row: HTMLElement) => row.querySelector<HTMLElement>("[data-collection-toggle]") as HTMLElement;
-const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
+const capsule = () => screen.getByRole("group", { name: "审阅提议导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
 
 /** 一轮：三张新资料卡、一处正文改写、一张新设定卡。改写夹在第二、三张资料卡之间。 */
@@ -555,7 +555,7 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     fireEvent.click(toggle(row()));
     await waitFor(() => expect(card("m1")).toBeNull());
     await waitFor(() => expect(line("m1").querySelector("[data-line-status]")?.textContent).toBe("已采纳"));
-    expect(screen.queryByRole("group", { name: "提议审阅导航" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "审阅提议导航" })).toBeNull();
     animated = [];
 
     await act(async () => {
@@ -565,7 +565,7 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     expect(toggle(row())).toHaveAttribute("aria-expanded", "true");
     await waitFor(() => expect(animated).toContain(card("m1")));
     // 只跳：没有进入预览（胶囊不出现、正文不锁）。
-    expect(screen.queryByRole("group", { name: "提议审阅导航" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "审阅提议导航" })).toBeNull();
     expect(screen.queryByLabelText("正文预览")).toBeNull();
 
     // 待处理的那一行同样只跳到卡上，进预览是卡头 ↗ 那一下的事（~~点卡身那一下~~，作者 10-28）。展开着没有那几行（只留表头），先收起来再点。
@@ -580,7 +580,7 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
       fireEvent.click(line("m3"));
     });
     await waitFor(() => expect(animated).toContain(card("m3")));
-    expect(screen.queryByRole("group", { name: "提议审阅导航" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "审阅提议导航" })).toBeNull();
   });
 });
 

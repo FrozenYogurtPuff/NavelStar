@@ -92,7 +92,7 @@ function expectLook(got: Seen, view: "compare" | "new" | "old") {
 }
 
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "统一侧边栏" });
-const capsule = (page: Page) => page.getByRole("group", { name: "提议审阅导航" });
+const capsule = (page: Page) => page.getByRole("group", { name: "审阅提议导航" });
 const position = (page: Page) => capsule(page).locator("span.tabular-nums");
 const picker = (page: Page) => page.getByRole("button", { name: /^diff 怎么看：/ });
 const manuscript = (page: Page) => page.getByRole("article", { name: "正文预览" });
@@ -123,7 +123,7 @@ async function enterLive(page: Page) {
   await enterFromDirectory(page, sidebar(page), sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first());
   const panel = page.getByRole("region", { name: "提议列表" });
   await expect(panel.page().locator("[data-proposal-pending]")).toHaveText("2 条待处理", { timeout: 60_000 });
-  await panel.page().getByRole("button", { name: "进入提议审阅" }).click();
+  await panel.page().getByRole("button", { name: "进入审阅提议" }).click();
   await expect(position(page)).toHaveText("1/2");
 }
 
@@ -213,7 +213,7 @@ test("胶囊条上三档各切一次：正文、设定卡、提议卡都跟着�
   expectLook(await seen(manuscript(page)), "old");
 
   // —— 退出 live：页面根上摘掉，协作栏那张卡回到对照（偏好还是旧版，下次进 live 照旧） ——
-  await capsule(page).getByRole("button", { name: "退出提议审阅" }).click();
+  await capsule(page).getByRole("button", { name: "退出审阅提议" }).click();
   await expect(capsule(page)).toHaveCount(0);
   expect(await rootView(page)).toBeNull();
   expectLook(await seen(peek(page, textItem)), "compare");
