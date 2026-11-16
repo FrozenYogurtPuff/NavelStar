@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getAppearance, setAppearance } from "../appearance";
+import { getDeveloperMode, useDeveloperMode } from "../developerMode";
 import { useHistoryRequest } from "../history/itemHistoryRequest";
 import { createPageMemory, type PageMemory } from "../pageMemory";
 import { useSession, type NavPoint } from "../session";
@@ -209,13 +210,14 @@ export function TabsProvider({ children }: { children: ReactNode }) {
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const [initial] = useState(() => {
-    const stored = load(storageKey, (place) => placeExists(work, place));
+    // 调试标签只在开发者模式开着时读回来（单子 order-debug-mode 第 1 节：关着就没有这一页）。
+    const stored = load(storageKey, (place) => placeExists(work, place) && (place.kind !== "debug" || getDeveloperMode()));
     if (stored !== null) return { ...stored, fromRecord: true };
     // 没存过（第一次开、或标签页上线前就有的书）：作者 11-15「新打开一本书时，默认左栏是正文，右栏是协作主页」。左组摆开书那一刻会话停的地方：产品里
     // 会话开书永远停在正文第一章（`App.tsx` 不传 `initialSurface`，会话也不记「上次停在哪一种页面」），所以就是正文；只有测试用 `initialSurface` 从故事计划 /
     // 世界观开书时左组是那一页（e2e `tabs-default.spec.ts` 守产品那条路）。原来「协作栏换到中间」（`panesSwapped`）的那一份照它摆成两组对换，那个开关从此不用了。
     const first = placeOfNav(session, null);
-    const fresh = defaultTabs(first.kind === "history" || first.kind === "settings" ? session.chapterId : first);
+    const fresh = defaultTabs(first.kind === "history" || first.kind === "settings" || first.kind === "debug" ? session.chapterId : first);
     return { tabs: getAppearance().panesSwapped ? swapGroups(fresh) : fresh, sidebarCollapsed: false, fromRecord: false };
   });
   const [state, setState] = useState<TabsState>(initial.tabs);
@@ -473,6 +475,20 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     for (const id of [...memoryRef.current.keys()]) if (!kept.has(id)) memoryRef.current.delete(id);
     for (const id of [...navRef.current.keys()]) if (!kept.has(id)) navRef.current.delete(id);
   }, []);
+
+  /*
+    开发者模式关掉：开着的调试标签跟着关（单子 order-debug-mode 第 1 节「关掉就不显示，开着的调试标签跟着关掉」）。刚操作的那一组当前就是它的话，那一组换到旁边那个标签、会话
+    跟着摆过去（`commit`）。存着的那一份里带着调试标签、开书时开发者模式没开：读回来那一下就跳过（`load` 的 `exists`），这里不用再管。
+  */
+  const developer = useDeveloperMode();
+  useEffect(() => {
+    if (developer) return;
+    let next = stateRef.current;
+    for (const side of ["left", "right"] as const) for (const tab of next[side].tabs) if (tab.kind === "debug") next = closeTab(next, side, tab.id);
+    if (next === stateRef.current) return;
+    dropGone(next);
+    commit(next);
+  }, [developer, commit, dropGone]);
 
   const collabApi = useMemo<CollabApi>(() => {
     const live = () => liveCollabOf(stateRef.current);

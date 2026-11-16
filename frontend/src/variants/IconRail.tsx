@@ -1,5 +1,6 @@
 import { createContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ICON_RAIL_WIDTH } from "../appearance";
+import { useDeveloperMode } from "../developerMode";
 import { LAYER } from "../layers";
 import { useSession, type Session } from "../session";
 import { activeTab, type TabKind, type TabPlace } from "../tabs/tabModel";
@@ -135,6 +136,7 @@ export function IconRail({
 }) {
   const session = useSession();
   const tabs = useOptionalTabs();
+  const developer = useDeveloperMode();
   /*
     亮哪一颗：标签页那一层在时认刚操作的那一组当前标签的那一种（作者 11-15 批，单子 order-tabs）；~~认 `page`~~（单挂图标栏的测试照旧认 `page`，不认 `surface`：
     在历史 / 设置页上 `surface` 还是进来之前那个内容页，那一颗不亮）。
@@ -161,8 +163,8 @@ export function IconRail({
     if (item.surface === "plan" && item.pane !== undefined) session.setPlanPane(item.pane as PlanPane);
     if (item.surface === "world" && item.pane !== undefined) session.setWorldPane(item.pane as WorldPane);
   };
-  /** 历史 / 设置那两颗（打开一页的，同内容页那几颗一身皮、一样亮）。 */
-  const pageButton = (key: "history" | "settings", label: string, glyph: string) => {
+  /** 调试 / 历史 / 设置那几颗（打开一页的，同内容页那几颗一身皮、一样亮）。 */
+  const pageButton = (key: "debug" | "history" | "settings", label: string, glyph: string) => {
     const on = tabs !== null ? kindOn === key : session.page === key;
     return (
       <button
@@ -242,6 +244,8 @@ export function IconRail({
       ))}
       </div>
       <div className="mt-3 flex w-14 shrink-0 flex-col items-center gap-[2px] border-t border-[#ded4c9] pt-2">
+        {/* 调试（单子 order-debug-mode 第 1 节：「侧边栏有一个单独的调试按钮在历史上，也在左下方的区里」）：开发者模式开着才有。 */}
+        {developer && pageButton("debug", "调试", "railDebug")}
         {pageButton("history", "历史", "railHistory")}
         {/* 浮窗：那颗按钮由 `FloatWindows` 画、portal 进来（它的列表、开关都在那边，这里只给个位置）。 */}
         <div ref={floatSlot} data-rail-float-slot="" className="contents" />

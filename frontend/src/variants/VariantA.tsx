@@ -16,6 +16,7 @@ import {
 import { exportManuscriptText } from "../api/writes";
 import { HistoryWorkbench } from "./HistoryWorkbench";
 import { SettingsWorkbench } from "./SettingsWorkbench";
+import { DebugPage } from "../debug/DebugPage";
 import { CHARACTER_COUNT_RULE, manuscriptCharacterCount } from "../manuscript";
 import {
   MANUSCRIPT_EXPORT_ACTION,
@@ -2181,6 +2182,13 @@ function Workbench() {
         return <HistoryWorkbench tabTarget={tab.target} onRestored={replaced.afterRestore} onChapterRestored={replaced.afterChapterTakenBack} />;
       case "settings":
         return <SettingsWorkbench />;
+      case "debug":
+        // 调试页（单子 order-debug-mode 第 2 节）：列表栏 portal 进列表栏，中间一块自己滚。
+        return (
+          <div data-page="debug" className="flex min-h-0 flex-1 overflow-hidden">
+            <DebugPage />
+          </div>
+        );
       case "collab":
         return <CollabTabPage tab={tab} />;
     }

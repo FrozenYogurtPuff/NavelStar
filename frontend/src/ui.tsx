@@ -168,6 +168,19 @@ const drawnGlyphs: Record<string, ReactNode> = {
       <path d="M8 5.1v3.1l2.1 1.4" />
     </svg>
   ),
+  /*
+    调试：一只小虫子（单子 order-debug-mode 第 1 节「小虫子或终端那一类线条图标，同 ui.tsx 规格」）——身子一个竖着的圆角块、中间一道缝，头一道弧、两根触须，
+    两边各三条腿。图标栏「调试」、设置里「开发者」那一类同一个。
+  */
+  railDebug: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-debug" className="h-[1em] w-[1em]">
+      <rect x="5" y="5.8" width="6" height="7.8" rx="3" />
+      <path d="M6.3 5.9a1.7 1.7 0 0 1 3.4 0" />
+      <path d="M6.7 4.2 5.8 2.7M9.3 4.2l.9-1.5" />
+      <path d="M8 8.2v5.2" />
+      <path d="M5 7.4 3 6.4M5 9.7H2.6M5 12l-2 1.1M11 7.4l2-1M11 9.7h2.4M11 12l2 1.1" />
+    </svg>
+  ),
   railWindows: (
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="rail-windows" className="h-[1em] w-[1em]">
       <rect x="2.4" y="5.4" width="8.2" height="8.2" rx="1.5" />

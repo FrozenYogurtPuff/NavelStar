@@ -33,6 +33,8 @@ export function placeOfNav(nav: NavPlaceFields, current: Tab | null): TabPlace {
       return { kind: "history", target: current?.kind === "history" ? current.target : null };
     case "settings":
       return { kind: "settings", target: null };
+    case "debug":
+      return { kind: "debug", target: null };
   }
 }
 
@@ -59,6 +61,8 @@ export function navForPlace(base: NavPoint, place: TabPlace): NavPoint {
       return { ...base, page: "history", manuscript: null };
     case "settings":
       return { ...base, page: "settings", settingsCategory: base.settingsCategory ?? "model", manuscript: null };
+    case "debug":
+      return { ...base, page: "debug", manuscript: null };
     case "collab":
       return base;
   }
@@ -77,9 +81,10 @@ const OWN_FIELDS: Record<TabKind, readonly (keyof NavPoint)[]> = {
   chronology: PLAN_FIELDS,
   setting: ["surface", "page", "worldPane", "settingView", "conceptId", "relationId", "cardCategoryId", "worldTimeOverride"],
   material: ["surface", "page", "worldPane", "materialId"],
-  // 历史、设置不换 `surface`（会话里那一格是「进来之前那一页」，见 `session.tsx` 的 `setPage`）。
+  // 历史、设置、调试不换 `surface`（会话里那一格是「进来之前那一页」，见 `session.tsx` 的 `setPage`）。
   history: ["page"],
   settings: ["page", "settingsCategory"],
+  debug: ["page"],
   collab: [],
 };
 
@@ -101,6 +106,7 @@ export const TAB_GLYPH: Record<TabKind, string> = {
   material: "railBook",
   history: "railHistory",
   settings: "railSliders",
+  debug: "railDebug",
   collab: "railBot",
 };
 
@@ -114,6 +120,7 @@ const PAGE_TITLE: Record<TabKind, string> = {
   material: "参考资料",
   history: "历史",
   settings: "设置",
+  debug: "调试",
   collab: "协作",
 };
 

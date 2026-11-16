@@ -4,6 +4,7 @@ import { useSession } from "../session";
 import { Glyph } from "../ui";
 import { LeftRail } from "../variants/LeftRail";
 import { LIST_ROW, LIST_ROW_NAME, LIST_ROW_OFF, LIST_ROW_ON, ListHead, ListNote, ListSearch, ListSection } from "../variants/ListSkeleton";
+import { DeveloperPanel } from "./DeveloperPanel";
 import { ModelPanel } from "./ModelPanel";
 import {
   categoriesFor,
@@ -33,6 +34,8 @@ const CATEGORY_GLYPH: Readonly<Record<SettingsCategoryId, string>> = {
   skills: "pen",
   persona: "thought",
   works: "folder",
+  // 「开发者」：同图标栏「调试」那一颗（单子 order-debug-mode 第 1 节）。
+  developer: "railDebug",
 };
 
 /** 中间那一块抬头上那一行小字：这一类跟着书走还是所有书一份。 */
@@ -185,6 +188,7 @@ export function SettingsPage({ mainStyle }: { mainStyle?: CSSProperties }) {
             {activeCategory.id === "rules" && <WritingRulesPanel />}
             {activeCategory.id === "skills" && <SkillsPanel />}
             {activeCategory.id === "persona" && <PersonaPanel />}
+            {activeCategory.id === "developer" && <DeveloperPanel />}
           </div>
         </div>
       </div>

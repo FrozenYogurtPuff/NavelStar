@@ -2808,7 +2808,8 @@ function SessionState({
    * 「历史」「设置」那两页（作者 11-15 批，单子 order-history-settings-pages）：开着就是作者眼前那一页，`surface` 留着进来之前那个内容页（协作栏的上下文、
    * live 都认它）。换到内容页（`setSurface`）一律收掉。
    */
-  const [detour, setDetour] = useState<"history" | "settings" | null>(null);
+  // 「调试」（单子 order-debug-mode）同历史、设置：一页，`surface` 留着进来之前那个内容页。
+  const [detour, setDetour] = useState<"history" | "settings" | "debug" | null>(null);
   const page: Page = detour ?? surface;
   /**
    * 离开创作页那一刻正文那一格滚到哪（作者 11-15：「我在正文里是xx章……我点正文按钮回去仍然是之前的位置之前的状态」）。在换页的那一下记（正文那一格
@@ -4002,7 +4003,7 @@ function SessionState({
   }, []);
   const setPage = useCallback(
     (next: Page) => {
-      if (next === "history" || next === "settings") {
+      if (next === "history" || next === "settings" || next === "debug") {
         noteLeaving(next);
         setDetour(next);
       } else setSurface(next);
@@ -7809,6 +7810,8 @@ function SessionState({
     setSurface(back.surface);
     // 按 ↗ 那一刻在「历史」「设置」页上：回到那一页（`setSurface` 收掉了，这里摆回来；同一次批里排在它后面）。
     if (back.page === "history") setDetour("history");
+    // 调试页（单子 order-debug-mode）：同历史，摆回来就是那一页；选的哪条对话、哪一轮记在那个标签的页记忆里，不在会话上。
+    if (back.page === "debug") setDetour("debug");
     // 切标签（`options.tab`）只换回设置页：落点（`settingsRequest`）一发，那一页认新号、落回快照里那一类，作者在这个标签里点过的那一类就没了
     // （e2e history-settings-pages「九页之间来回切」）。↗ 回去照旧落一次。
     if (back.page === "settings") {

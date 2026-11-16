@@ -6,6 +6,7 @@ import { afterEach, beforeEach, vi } from "vitest";
 import { work as sampleWork } from "./fixture";
 import type { ClearedRefs } from "./api/writes";
 import { resetAppearanceStore } from "./appearance";
+import { resetDeveloperModeStore } from "./developerMode";
 import { resetFloatLayoutStore } from "./floatLayout";
 import { resetModelSettingsStore } from "./settings/store";
 import { forgetChangeListReads } from "./agent/changeListReads";
@@ -348,6 +349,8 @@ beforeEach(() => {
   // 排版与栏宽那一份（`appearance.ts`）落在 localStorage 上——不抹的话，一条用例调过的
   // 字号会跟到下一条里去，而下一条根本不知道自己是在 24px 上跑的。
   resetAppearanceStore();
+  // 开发者模式（`developerMode.ts`）同一个道理：上一条开过，下一条的图标栏就多一颗「调试」。
+  resetDeveloperModeStore();
   // 浮窗布局（`floatLayout.ts`）同一个道理：模块级、落在 localStorage 上。不抹的话上一条开过的窗口会以「最小化」出现在下一条的列表里。
   resetFloatLayoutStore();
   // 没存上的正文留底（`draftBackup.ts`，EXP-BATCH2 单 4 · M1）也落在 localStorage 上：上一条打过字、还没存好就收场的那一份留着，下一条一开书就冒「找回」那一句。

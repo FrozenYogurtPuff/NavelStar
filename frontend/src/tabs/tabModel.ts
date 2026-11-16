@@ -26,6 +26,8 @@ export type TabKind =
   | "material"
   | "history"
   | "settings"
+  // 调试页（单子 order-debug-mode）：同设置，整个只有一份；开发者模式关着就不开、开着的跟着关（`TabsProvider`）。
+  | "debug"
   | "collab";
 
 export type TabPlace = { kind: TabKind; target: string | null };
@@ -321,7 +323,7 @@ export function defaultTabs(first: string | null | TabPlace): TabsState {
   };
 }
 
-const KINDS: readonly TabKind[] = ["write", "tree", "volumes", "timeline", "chronology", "setting", "material", "history", "settings", "collab"];
+const KINDS: readonly TabKind[] = ["write", "tree", "volumes", "timeline", "chronology", "setting", "material", "history", "settings", "debug", "collab"];
 
 /**
  * 读回存着的那一份（单子第 1 节「重新打开这本书」）：形状不对整份不要（交 `null`，照新书摆）；书里已经没有的章 / 卡对应的标签跳过

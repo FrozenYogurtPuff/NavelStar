@@ -59,7 +59,7 @@ export type SettingsScope = "work" | "home";
 
 /** 左侧分类。**由数组驱动**：加一项是加数据，不是改结构（design 8.7）。 */
 // ~~`"collab"`~~：「协作」那一类单 32 整个拿掉了（里面只有那两项设置）。
-export type SettingsCategoryId = "model" | "works" | "rules" | "skills" | "persona";
+export type SettingsCategoryId = "model" | "works" | "rules" | "skills" | "persona" | "developer";
 
 /**
  * 打开设置框以后落到哪一节（单子 order-compaction-fix：对话底下「窗口太小」那一句的「前往设置」）。
@@ -127,7 +127,14 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   { id: "skills", label: SKILLS_CATEGORY_LABEL },
   // AI 人设（单子 order-fe-persona，作者 11-12）：存在用户设置里，跟着人走，主页和书里都画。
   { id: "persona", label: PERSONA_CATEGORY_LABEL },
+  // 开发者（单子 order-debug-mode 第 1 节，作者 11-15）：跟着这台电脑（`developerMode.ts`），主页和书里都画。
+  { id: "developer", label: "开发者" },
 ];
+
+/** 「开发者」那一类里那一个开关（单子 order-debug-mode 第 1 节）。 */
+export const DEVELOPER_MODE_LABEL = "开发者模式";
+/** 开关底下那一句说明。 */
+export const DEVELOPER_MODE_HINT = "打开后，左侧图标栏多一个「调试」，可以查看每一轮发给 AI 的全部内容。只对这台电脑生效。";
 
 /**
  * 设置页列表栏的分组和先后（作者 11-15 批，单子 order-history-settings-pages，exp 截图 10 / 11）：「本书」写作守则；「通用 · 所有书都用这一份」模型、技能、
@@ -136,7 +143,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
  */
 export const SETTINGS_PAGE_GROUPS: readonly { readonly key: "book" | "general"; readonly title: string; readonly ids: readonly SettingsCategoryId[] }[] = [
   { key: "book", title: "本书", ids: ["rules"] },
-  { key: "general", title: "通用 · 所有书都用这一份", ids: ["model", "skills", "persona", "works"] },
+  // 「开发者」排在通用那一组最后（单子 order-debug-mode 第 1 节）。
+  { key: "general", title: "通用 · 所有书都用这一份", ids: ["model", "skills", "persona", "works", "developer"] },
 ];
 
 /**
@@ -149,6 +157,7 @@ export const SETTINGS_SECTION_TITLES: Readonly<Record<SettingsCategoryId, readon
   skills: ["技能文件夹", "重新读取"],
   persona: ["人设列表", "改写用的模型", "新建人设"],
   works: ["作品文件夹的路径", "现在去这儿找"],
+  developer: [DEVELOPER_MODE_LABEL, "调试"],
 };
 
 /** 这一类搜得到 `query` 没有（分类名或小节标题里有它；不分大小写；空的算搜得到）。 */
