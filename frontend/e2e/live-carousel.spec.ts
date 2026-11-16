@@ -98,7 +98,7 @@ async function send(page: Page) {
   await page.getByRole("button", { name: "发送" }).click();
 }
 
-const capsule = (page: Page) => page.getByRole("group", { name: "提议审阅导航" });
+const capsule = (page: Page) => page.getByRole("group", { name: "审阅提议导航" });
 
 test("流过来四条：第 1 条亮成 1/1，之后只排队（1/2、1/3、1/4），光标和主界面一直在第 1 条，没有「轮播中」；生成完还是 1/4；对话卡片上点「应用」照旧跳到下一处", async ({
   page,

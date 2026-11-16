@@ -333,7 +333,7 @@ test("10.2 节拍：AI 删掉的那个节拍上作者改了还没存的名字留
   await say(page, "把节拍「未拆的信」删掉", "提好了。");
   await expect(cards(page, 0).first().getByRole("button", { name: "应用" })).toBeVisible({ timeout: 15_000 });
   // 那一轮提完就进了 live mode：画着影子的时候章树上改不动节拍名（`confirmRename` 那一道），先退出来。
-  const exitLive = page.getByRole("button", { name: "退出提议审阅" });
+  const exitLive = page.getByRole("button", { name: "退出审阅提议" });
   if (await exitLive.isVisible()) await exitLive.click();
 
   const round = await holdRound(page);

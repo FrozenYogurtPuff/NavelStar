@@ -85,9 +85,9 @@ function open() {
 const structure = () => screen.getAllByRole("complementary")[0];
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
 const panel = () => screen.getByRole("region", { name: "提议列表" });
-const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
+const capsule = () => screen.getByRole("group", { name: "审阅提议导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
-const deck = () => within(screen.getByRole("group", { name: "提议审阅导航" })).getByRole("group", { name: /^批阅/ });
+const deck = () => within(screen.getByRole("group", { name: "审阅提议导航" })).getByRole("group", { name: /^批阅/ });
 const ghosts = () =>
   Array.from(structure().querySelectorAll<HTMLElement>("[data-live-ghost]")).map((one) => one.dataset.liveGhost);
 const markOf = (beatId: string) =>
@@ -98,7 +98,7 @@ const notes = (root: HTMLElement) =>
 async function enter(n: number) {
   await waitFor(() => expect(screen.getByText(`${n} 条待处理`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入审阅提议" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
   await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeEnabled());
 }

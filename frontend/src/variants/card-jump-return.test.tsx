@@ -291,7 +291,7 @@ describe("看历史修改时撤完那一份不许写回书：那几处只能看"
     expect(locks().length).toBeGreaterThan(0);
     for (const lock of locks()) {
       expect(lock).toBeDisabled();
-      expect(lock).toHaveAttribute("title", "正在查看历史修改，先不能改锁定。退出提议审阅再做。");
+      expect(lock).toHaveAttribute("title", "正在查看历史修改，先不能改锁定。退出审阅提议再做。");
     }
 
     act(() => session().liveExit());
@@ -402,7 +402,7 @@ describe("看历史修改时影子上的小标签换说法；预览待处理照�
 });
 
 /*
-  锁着时那几句分开说（CONTROL 10-29 定自查表）：看历史修改（已处理的卡 ↗）时说「正在查看历史修改，先不能…。退出提议审阅再做。」——那时没有「把待处理的提议处理完」
+  锁着时那几句分开说（CONTROL 10-29 定自查表）：看历史修改（已处理的卡 ↗）时说「正在查看历史修改，先不能…。退出审阅提议再做。」——那时没有「把待处理的提议处理完」
   可言；预览提议时照旧。
 */
 describe("锁着时那一句：预览提议 / 查看历史修改分开说", () => {
@@ -411,12 +411,12 @@ describe("锁着时那一句：预览提议 / 查看历史修改分开说", () =
     recall(change("rejected"));
     const step = () => screen.getByTestId("lock-step").textContent ?? "";
     expect(session().liveLocked).toBe(true);
-    expect(step()).toBe("正在查看历史修改，先不能导入。退出提议审阅再做。");
+    expect(step()).toBe("正在查看历史修改，先不能导入。退出审阅提议再做。");
     expect(step()).not.toMatch(/预览提议|待处理/);
 
     act(() => session().liveExit());
     press(change("pending"));
     expect(session().liveLocked).toBe(true);
-    expect(step()).toBe("正在审阅提议，先不能导入。退出提议审阅，或者把待处理的提议处理完。");
+    expect(step()).toBe("正在审阅提议，先不能导入。退出审阅提议，或者把待处理的提议处理完。");
   });
 });

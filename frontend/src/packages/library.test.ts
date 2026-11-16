@@ -130,7 +130,7 @@ describe("那颗「切换」什么时候才能按", () => {
   });
 
   it("live mode 正画着 diff：选了另一部也按不动，说为什么、怎么解；没选的时候也先说这一句（作者 10-14）", () => {
-    const locked = "正在审阅提议，先不能切换。退出提议审阅，或者把待处理的提议处理完。";
+    const locked = "正在审阅提议，先不能切换。退出审阅提议，或者把待处理的提议处理完。";
     expect(because({ liveLocked: true })).toBe(locked);
     // 排在「先点一部」前面：锁着时点哪一部都切不了，别让作者点完一部才发现还是灰的。
     expect(because({ liveLocked: true, selected: null })).toBe(locked);

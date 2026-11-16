@@ -162,9 +162,9 @@ function open(): () => Session {
 }
 
 const panel = () => screen.getByRole("region", { name: "提议列表" });
-const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
+const capsule = () => screen.getByRole("group", { name: "审阅提议导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
-const deck = () => within(screen.getByRole("group", { name: "提议审阅导航" })).getByRole("group", { name: /^批阅/ });
+const deck = () => within(screen.getByRole("group", { name: "审阅提议导航" })).getByRole("group", { name: /^批阅/ });
 const pill = (name: "多选" | "全选") => within(panel()).getByRole("button", { name });
 const pick = (at: number) => within(panel()).getByRole("checkbox", { name: `选中第 ${at} 处` });
 const picks = () => within(panel()).queryAllByRole("checkbox");
@@ -195,7 +195,7 @@ const chats = (calls: Call[]) =>
 async function enter(n: number) {
   await waitFor(() => expect(screen.getByText(`${n} 条待处理`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入审阅提议" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
   // 登记晚一拍到（`LiveDeckHost` / 卡），等面板上 ✓ 能按。
   await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeEnabled());

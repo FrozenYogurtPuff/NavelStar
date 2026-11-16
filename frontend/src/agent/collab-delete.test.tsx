@@ -340,7 +340,7 @@ describe("删协作记录 · 对话里删一轮", () => {
     open();
     await enterC3();
     await waitFor(() => expect(session().livePending).toBe(2));
-    // live 面板上那颗「进入提议审阅」走的就是这一下。
+    // live 面板上那颗「进入审阅提议」走的就是这一下。
     act(() => session().liveEnter());
     await waitFor(() => expect(session().liveNav?.total).toBe(2));
     fireEvent.click(within(rounds()[1]).getByRole("button", { name: "删除这一轮" }));

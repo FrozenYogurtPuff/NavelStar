@@ -1006,7 +1006,7 @@ type DragView = {
  * 大纲锁着时那一句（~~「live mode 正在看提议，大纲先不能改；退出 live mode 再改。」~~，作者 10-29 文案自查，CONTROL 定）：开头分预览提议 / 查看历史修改
  * （`liveLockLead`）。
  */
-export const outlineLocked = (recalled: boolean): string => `${liveLockLead(recalled)}，大纲先不能改。退出提议审阅再改。`;
+export const outlineLocked = (recalled: boolean): string => `${liveLockLead(recalled)}，大纲先不能改。退出审阅提议再改。`;
 
 /**
  * 删一条故事线之前，先把代价摆到作者眼前。从原来那一页（`VariantA` 的故事线页，10-06 换成大纲）原样搬来。

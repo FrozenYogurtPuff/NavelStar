@@ -387,14 +387,14 @@ describe("故事线设置 · 作用描述、节点模板", () => {
     expect(server.log.filter((one) => one.path.startsWith("/story-lines"))).toEqual([]);
   });
 
-  it("画着影子的时候打开：框顶上说一句为什么改不了（正在看提议、退出提议审阅再改）", () => {
+  it("画着影子的时候打开：框顶上说一句为什么改不了（正在看提议、退出审阅提议再改）", () => {
     open(fieldedBook(), true);
     openSettings();
     expect(within(settingsDialog()).queryByText(/正在审阅提议/)).toBeNull();
     fireEvent.click(within(settingsDialog()).getByRole("button", { name: "完成" }));
     pickLive();
     openSettings();
-    expect(within(settingsDialog()).getByText("正在审阅提议，这里先只能看。退出提议审阅再改。")).toBeInTheDocument();
+    expect(within(settingsDialog()).getByText("正在审阅提议，这里先只能看。退出审阅提议再改。")).toBeInTheDocument();
   });
 
   it("入口一直看得见（作者 10-21「模板还有字段在前端无法修改」）：线名后面那枚小签写这条线的模板、点它打开设置框；齿轮不跟着「＋ 在末尾添节点」透明", () => {

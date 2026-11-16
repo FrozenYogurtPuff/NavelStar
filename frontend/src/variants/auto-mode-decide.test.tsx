@@ -196,8 +196,8 @@ const statusOf = (items: readonly ChangeItemView[]) => items.map((item) => `${it
 const card = (itemId: string) => document.querySelector<HTMLElement>(`[data-proposed-item-id="${itemId}"] li[data-fold-block]`);
 /** 左下角那个下拉（三个模式，~~「自动模式」开关~~）。 */
 const modeTrigger = () => screen.getByRole("button", { name: /^AI 模式：/ });
-const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
-const position = () => screen.queryByRole("group", { name: "提议审阅导航" })?.querySelector("[data-live-count]")?.textContent ?? null;
+const capsule = () => screen.getByRole("group", { name: "审阅提议导航" });
+const position = () => screen.queryByRole("group", { name: "审阅提议导航" })?.querySelector("[data-live-count]")?.textContent ?? null;
 
 async function listed(n: number) {
   await waitFor(() => expect(screen.getByText(`${n} 条待处理`)).toBeInTheDocument());
@@ -334,7 +334,7 @@ describe("跑着的时候", () => {
     stub(items, { hang: true });
     open();
     await listed(3);
-    fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
+    fireEvent.click(screen.getByRole("button", { name: "进入审阅提议" }));
     await waitFor(() => expect(position()).toBe("1/3"));
     const apply = () => within(card("a") as HTMLElement).getByRole("button", { name: "应用" });
     const reject = () => within(card("a") as HTMLElement).getByRole("button", { name: "放弃" });

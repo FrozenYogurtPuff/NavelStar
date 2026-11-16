@@ -103,7 +103,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   sidebar = await openConversation(page);
   await expect(heads()).toHaveCount(3, { timeout: 30_000 });
   // 首次打开：不自动跳、不出胶囊（CONTROL 2026-09-23 第 5 条）。
-  const capsule = page.getByRole("group", { name: "提议审阅导航" });
+  const capsule = page.getByRole("group", { name: "审阅提议导航" });
   await expect(capsule).toHaveCount(0);
 
   await heads().nth(1).click();
@@ -193,7 +193,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   await shot(page, "live-queue-4-undone-pending-2of2.png");
 
   // 退出，再点一张卡：重新算队列，处理过的那一条不在了。
-  await capsule.getByRole("button", { name: "退出提议审阅" }).click();
+  await capsule.getByRole("button", { name: "退出审阅提议" }).click();
   await expect(capsule).toHaveCount(0);
   await expect(heads()).toHaveCount(2);
   await heads().first().click();
@@ -216,7 +216,7 @@ test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 �
   await expect(heads()).toHaveCount(3, { timeout: 30_000 });
 
   await heads().nth(1).click();
-  const capsule = page.getByRole("group", { name: "提议审阅导航" });
+  const capsule = page.getByRole("group", { name: "审阅提议导航" });
   const position = capsule.locator("span.tabular-nums");
   await expect(position).toHaveText("2/3");
 
@@ -280,7 +280,7 @@ test("胶囊上 ✕ 点一下就放弃（不开框、不带理由）；第 1 轮
   await expect(heads()).toHaveCount(3, { timeout: 30_000 });
 
   await heads().first().click();
-  const capsule = page.getByRole("group", { name: "提议审阅导航" });
+  const capsule = page.getByRole("group", { name: "审阅提议导航" });
   const position = capsule.locator("span.tabular-nums");
   const rows = page.getByRole("region", { name: "提议列表" }).locator("[data-live-queue-row]");
   await expect(position).toHaveText("1/3");
@@ -372,7 +372,7 @@ test("最后一条待处理的 ✓：没有下一条了，停在它的正式页�
   const head = previewJumps(sidebar, HEAD);
   await expect(head).toHaveCount(1, { timeout: 30_000 });
   await head.click();
-  const capsule = page.getByRole("group", { name: "提议审阅导航" });
+  const capsule = page.getByRole("group", { name: "审阅提议导航" });
   await expect(capsule.locator("span.tabular-nums")).toHaveText("1/1");
   await capsule.getByRole("button", { name: "应用" }).click();
 
@@ -389,7 +389,7 @@ test("最后一条待处理的 ✓：没有下一条了，停在它的正式页�
   情况整理」，CONTROL 的读法 P4）。真浏览器里走一遍：不在预览时「待处理 3 条」+ 按钮 → 进入落在 1/3 → 面板 i/N、四个数、队列 →
   点队列第 3 行，胶囊跳到 3/3。
 */
-test("live 面板：待处理 3 条 → 进入提议审阅 落在 1/3 → 面板第 1 / 3 处、四个数 → 点第 3 行胶囊跳到 3/3", async ({
+test("live 面板：待处理 3 条 → 进入审阅提议 落在 1/3 → 面板第 1 / 3 处、四个数 → 点第 3 行胶囊跳到 3/3", async ({
   page,
   world,
 }) => {
@@ -399,10 +399,10 @@ test("live 面板：待处理 3 条 → 进入提议审阅 落在 1/3 → 面板
   await expect(previewJumps(sidebar, HEAD)).toHaveCount(3, { timeout: 30_000 });
 
   const panel = sidebar.getByRole("region", { name: "提议列表" });
-  const capsule = page.getByRole("group", { name: "提议审阅导航" });
+  const capsule = page.getByRole("group", { name: "审阅提议导航" });
   await expect(capsule).toHaveCount(0);
   await expect(panel.page().locator("[data-proposal-pending]")).toHaveText("3 条待处理");
-  await panel.page().getByRole("button", { name: "进入提议审阅" }).click();
+  await panel.page().getByRole("button", { name: "进入审阅提议" }).click();
 
   const position = capsule.locator("span.tabular-nums");
   await expect(position).toHaveText("1/3");

@@ -42,7 +42,7 @@ const SHOTS = resolve(HERE, "../../.tmp/fe-live-queue-recompute");
 
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
 const panel = (page: Page): Locator => page.getByRole("region", { name: "提议列表" });
-const head = (page: Page): Locator => page.getByRole("group", { name: "提议审阅导航" });
+const head = (page: Page): Locator => page.getByRole("group", { name: "审阅提议导航" });
 const count = (page: Page): Locator => head(page).locator("[data-live-count]");
 const deckButton = (page: Page, name: string): Locator => head(page).getByRole("button", { name, exact: true });
 
@@ -164,7 +164,7 @@ test("两轮：第 1 轮采纳的那一条到第 2 轮就不在队里；第 2 �
 
   // —— 第 1 轮：A、B 两条，采纳 A ——
   await say(page, "改「被潮气浸透一角」「浆色也对不上」", 1);
-  const enter = panel(page).page().getByRole("button", { name: "进入提议审阅" });
+  const enter = panel(page).page().getByRole("button", { name: "进入审阅提议" });
   if (await enter.isVisible()) await enter.click();
   // AI 顺势进的预览弹出栏收着（第二期 2c）：胶囊在那一栏里，先点开。
   await openCapsule(page);

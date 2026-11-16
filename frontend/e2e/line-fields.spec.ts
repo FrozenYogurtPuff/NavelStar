@@ -138,7 +138,7 @@ const tree = (page: Page) => page.getByRole("tree", { name: "故事线大纲" })
 const lineSection = (page: Page, line: string) => tree(page).getByRole("region", { name: line, exact: true });
 const row = (page: Page, id: string) => tree(page).locator(`[data-outline-row="${id}"]`);
 const details = (page: Page) => page.getByRole("complementary", { name: "节点详情" });
-const capsule = (page: Page) => page.getByRole("group", { name: "提议审阅导航" });
+const capsule = (page: Page) => page.getByRole("group", { name: "审阅提议导航" });
 
 /** 一行上的字段小标签：[种类, 文字, diff]。 */
 async function tags(target: Locator): Promise<[string, string, string][]> {
@@ -322,7 +322,7 @@ test("AI 改节点的字段值、提一条带模板的新线：live 里那一行
   await sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = page.getByRole("region", { name: "提议列表" });
   await expect(panel.page().locator("[data-proposal-pending]")).toHaveText("2 条待处理", { timeout: 60_000 });
-  await panel.page().getByRole("button", { name: "进入提议审阅" }).click();
+  await panel.page().getByRole("button", { name: "进入审阅提议" }).click();
   await expect(capsule(page)).toBeVisible();
 
   // 第一处：n1 那一行，方向那一格「↘ 下行」划掉、「↗ 上行」绿；没改的格子照常。

@@ -3,11 +3,11 @@ import { railItem } from "./lib/nav";
 import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
 
 /*
-  第二期返修（order-tabs2-fixups ③，作者 11-16 看截图后定的）。作者原话：「提议x条和live mode合并到一个区域内，不要分割线，同时改掉所有live mode的说法，就叫做提议审阅等。
+  第二期返修（order-tabs2-fixups ③，作者 11-16 看截图后定的）。作者原话：「提议x条和live mode合并到一个区域内，不要分割线，同时改掉所有live mode的说法，就叫做审阅提议等。
   原来原型里面标签页的折叠按钮很好看，现在改成最小化按钮不好看了，请改回去。最大化同理。标签页之间应该有分隔，现在看着都混到一起了。」
 
   D. 提议条和审阅那一块是一个区域：展开的那一块、底下那一行在同一个框里，中间没有分割线；框的下边贴着输入框白框（两个之间没有边框线、没有空隙）。
-  E. 屏幕上（字、读屏名、悬停提示）不再有「live mode」：进入提议审阅、胶囊上、退出那一颗都是「提议审阅」这一套。
+  E. 屏幕上（字、读屏名、悬停提示）不再有「live mode」：进入审阅提议、胶囊上、退出那一颗都是「审阅提议」这一套。
   F. 标签组两头那两颗是原型那颗「侧边面板」线条图标（~~「−」~~），收起以后竖条最上面的还原也是。
   G. 标签一块一块分开：相邻两个之间有空、每一块有自己的边；开 3 个、开 10 个都分得开。
   真浏览器、真后端，不拦网络。
@@ -70,9 +70,9 @@ test("D 提议条和审阅那一块是一个区域、没有分割线、下边接
   expect(closed).toMatchObject({ sameWidth: true, barBottomBorder: "0px", boxTopBorder: "0px", boxTopRadius: "0px", popupInShell: null });
   expect(Math.abs(closed.gap)).toBeLessThan(1);
 
-  await bar(page).getByRole("button", { name: "进入提议审阅" }).click();
+  await bar(page).getByRole("button", { name: "进入审阅提议" }).click();
   await expect(bar(page).locator("[data-proposal-popup]")).toBeVisible();
-  await expect(bar(page).getByRole("group", { name: "提议审阅导航" })).toBeVisible();
+  await expect(bar(page).getByRole("group", { name: "审阅提议导航" })).toBeVisible();
   const open = await joint(page);
   // 展开那一块在同一个框里，审阅那一格底下、展开那一块底下都没有分隔线。
   expect(open).toMatchObject({ popupInShell: true, headBottomBorder: "0px", popupBorder: "0px", barBottomBorder: "0px", boxTopBorder: "0px" });
@@ -85,7 +85,7 @@ test("D 提议条和审阅那一块是一个区域、没有分割线、下边接
   expect(folded.boxTopBorder).toBe("0px");
 });
 
-test("E 屏幕上不再有「live mode」：进入提议审阅、胶囊、退出、收起时那一行、正文那一句——字、读屏名、悬停提示都是「提议审阅」那一套", async ({ page, world }) => {
+test("E 屏幕上不再有「live mode」：进入审阅提议、胶囊、退出、收起时那一行、正文那一句——字、读屏名、悬停提示都是「审阅提议」那一套", async ({ page, world }) => {
   test.setTimeout(120_000);
   await openThread(page, world);
   const words = () =>
@@ -102,21 +102,21 @@ test("E 屏幕上不再有「live mode」：进入提议审阅、胶囊、退出
       return found;
     });
   // 进之前：提议条上那颗。
-  await expect(bar(page).getByRole("button", { name: "进入提议审阅" })).toHaveAttribute("title", "进入提议审阅");
+  await expect(bar(page).getByRole("button", { name: "进入审阅提议" })).toHaveAttribute("title", "进入审阅提议");
   expect(await words()).toEqual([]);
-  await bar(page).getByRole("button", { name: "进入提议审阅" }).click();
-  const nav = bar(page).getByRole("group", { name: "提议审阅导航" });
+  await bar(page).getByRole("button", { name: "进入审阅提议" }).click();
+  const nav = bar(page).getByRole("group", { name: "审阅提议导航" });
   await expect(nav).toBeVisible();
-  await expect(nav).toContainText("提议审阅");
-  await expect(nav.getByRole("button", { name: "退出提议审阅" })).toBeVisible();
+  await expect(nav).toContainText("审阅提议");
+  await expect(nav.getByRole("button", { name: "退出审阅提议" })).toBeVisible();
   await expect(right(page).getByText("正在审阅提议", { exact: true })).toBeVisible();
   expect(await words()).toEqual([]);
   await bar(page).getByRole("button", { name: "收起提议" }).click();
-  await expect(bar(page).getByRole("button", { name: "退出提议审阅" })).toBeVisible();
+  await expect(bar(page).getByRole("button", { name: "退出审阅提议" })).toBeVisible();
   expect(await words()).toEqual([]);
   // 换到大纲页（审阅照旧开着）：那一页上也没有。~~大纲页锁着时那一句~~——这一条提议是改正文的，大纲不锁；锁着时那一句的新说法由 e2e outline-formal 按字守着。
   await railItem(page, "大纲").click();
-  await expect(bar(page).getByRole("button", { name: "退出提议审阅" })).toBeVisible();
+  await expect(bar(page).getByRole("button", { name: "退出审阅提议" })).toBeVisible();
   expect(await words()).toEqual([]);
 });
 

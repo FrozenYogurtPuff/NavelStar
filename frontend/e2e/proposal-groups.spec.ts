@@ -155,7 +155,7 @@ test("一轮三张新资料卡合成一行：折着看得到名字、依据、�
   await expect(row.locator("[data-proposed-item-id]")).toHaveCount(0);
   await row.locator("[data-collection-line]").first().click();
   await expect(row.locator("[data-proposed-item-id]").first()).toBeInViewport();
-  await expect(page.getByRole("group", { name: "提议审阅导航" })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "审阅提议导航" })).toHaveCount(0);
 });
 
 /*

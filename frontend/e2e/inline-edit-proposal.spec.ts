@@ -57,7 +57,7 @@ const AI_SENTENCE = "手里那封撕开的信已经被潮气浸透半边";
 type Item = { id: string; status: string; editedByAuthor: boolean; payload: Record<string, unknown>; originalPayload?: Record<string, unknown> | null };
 
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "统一侧边栏" });
-const capsule = (page: Page) => page.getByRole("group", { name: "提议审阅导航" });
+const capsule = (page: Page) => page.getByRole("group", { name: "审阅提议导航" });
 const manuscript = (page: Page) => page.getByRole("article", { name: "正文预览" });
 const card = (page: Page, itemId: string) => sidebar(page).locator(`[data-proposed-item-id="${itemId}"] li[data-fold-block]`);
 
@@ -101,7 +101,7 @@ async function enterLive(page: Page, count: number) {
   await enterFromDirectory(page, sidebar(page), sidebar(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first());
   const panel = page.getByRole("region", { name: "提议列表" });
   await expect(panel.page().getByText(`${count} 条待处理`, { exact: true })).toBeVisible({ timeout: 60_000 });
-  await panel.page().getByRole("button", { name: "进入提议审阅" }).click();
+  await panel.page().getByRole("button", { name: "进入审阅提议" }).click();
   await expect(capsule(page)).toBeVisible();
 }
 

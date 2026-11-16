@@ -3889,18 +3889,18 @@ describe("变更清单接进 MarginPanel", () => {
     });
     const session = openWriteWithSession();
     await waitFor(() => expect(screen.getAllByRole("button", { name: "放弃" })).toHaveLength(3));
-    const position = () => screen.getByRole("group", { name: "提议审阅导航" })
+    const position = () => screen.getByRole("group", { name: "审阅提议导航" })
       .querySelector("span.tabular-nums")?.textContent;
     /*
       ~~设置里关掉再打开（`setLiveModeEnabled(false)` / `(true)`）~~——作者 2026-10-15 拿掉了那个开关。「重开」现在就是胶囊条上退出、再按
       「进入」（`liveEnter`：此刻算队列、落在第一条上，同从前设置里重新打开那一处）。
     */
     const reopen = async () => {
-      const exit = screen.queryByRole("button", { name: "退出提议审阅" });
+      const exit = screen.queryByRole("button", { name: "退出审阅提议" });
       if (exit !== null) fireEvent.click(exit);
-      expect(screen.queryByRole("group", { name: "提议审阅导航" })).toBeNull();
+      expect(screen.queryByRole("group", { name: "审阅提议导航" })).toBeNull();
       await act(async () => {
-        fireEvent.click(await screen.findByRole("button", { name: "进入提议审阅" }));
+        fireEvent.click(await screen.findByRole("button", { name: "进入审阅提议" }));
       });
     };
     // 没有直接喂 session 的 proposal 信号；真实历史轮次挂真实清单面板。
@@ -4067,7 +4067,7 @@ describe("变更清单接进 MarginPanel", () => {
       不替作者点开那一栏：这两条问的就是「作者什么都没点」。
     */
     const position = () => {
-      const count = screen.queryByRole("group", { name: "提议审阅导航" })?.querySelector("[data-live-count]")?.textContent;
+      const count = screen.queryByRole("group", { name: "审阅提议导航" })?.querySelector("[data-live-count]")?.textContent;
       if (count !== undefined && count !== null) return count;
       const bar = document.querySelector("[data-proposal-previewing]")?.textContent ?? null;
       return bar === null ? null : bar.replace(/^审阅中\s*/, "") || null;
@@ -4267,7 +4267,7 @@ describe("变更清单接进 MarginPanel", () => {
 describe("变更清单 · 点一条就在正文上看", () => {
   /** 胶囊上那一格「第几处 / 共几处」，作者眼睛看到的那一份。没画胶囊就是 `null`。 */
   const capsulePosition = () =>
-    screen.queryByRole("group", { name: "提议审阅导航" })
+    screen.queryByRole("group", { name: "审阅提议导航" })
       ?.querySelector("span.tabular-nums")?.textContent ?? null;
 
   it("首次打开、live 开着：不自动跳、不出胶囊、正文不锁；点第二张卡 → 2/3，选中的就是它", async () => {
@@ -4385,11 +4385,11 @@ describe("变更清单 · 点一条就在正文上看", () => {
     fireEvent.click(rows[0]);
     await waitFor(() => expect(capsulePosition()).toBe("1/3"));
 
-    // 关键路径：点胶囊上那颗「退出提议审阅」，而不是横幅上的「退出审阅」（~~清单的「退出预览」~~）。
+    // 关键路径：点胶囊上那颗「退出审阅提议」，而不是横幅上的「退出审阅」（~~清单的「退出预览」~~）。
     const settingsPuts = () => calls.filter(
       (call) => call.method === "PUT" && call.url.includes("/settings/collaboration"),
     );
-    fireEvent.click(screen.getByRole("button", { name: "退出提议审阅" }));
+    fireEvent.click(screen.getByRole("button", { name: "退出审阅提议" }));
     expect(session().liveActive).toBe(false);
     expect(capsulePosition()).toBeNull();
     await act(async () => undefined);
@@ -5142,7 +5142,7 @@ describe("live mode · 正文上那一条", () => {
           (call.url.includes("/chapters/c3") && call.method === "PATCH")),
     );
 
-  const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
+  const capsule = () => screen.getByRole("group", { name: "审阅提议导航" });
 
   /**
    * 正文抬头上那颗可点的章名。**只在抬头里找**：结构树那一列里也有同名的一行，
@@ -5286,7 +5286,7 @@ describe("live mode · 正文上那一条", () => {
       退出那条路上面那一条守着；放弃这一条走的是另一条线：卡上点「放弃」→ 状态记上 →
       那张卡从清单上没了。**要是没有人把这件事告诉 live**，队列里那一条照旧「正在亮」，
       正文就一直锁着、还画着一份已经被放弃的 diff，而作者手上连那张卡都没有了——只能去
-      按「退出提议审阅」。
+      按「退出审阅提议」。
     */
     const calls = stubChangeList([changeItem()]);
     const session = openWriteWithSession();
@@ -5416,13 +5416,13 @@ describe("live mode · 正文上那一条", () => {
     const session = openWriteWithSession();
     await showOne();
 
-    fireEvent.click(within(capsule()).getByRole("button", { name: "退出提议审阅" }));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "退出审阅提议" }));
 
     await waitFor(() =>
       expect(screen.getByLabelText("章节正文")).toBeInTheDocument(),
     );
     expect(screen.queryByLabelText("正文预览")).toBeNull();
-    expect(screen.queryByRole("group", { name: "提议审阅导航" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "审阅提议导航" })).toBeNull();
     expect(session().liveLocked).toBe(false);
     expect(session().liveActive).toBe(false);
     // ~~`expect(session().liveEnabled).toBe(true)`~~：live mode 永远开着（作者 2026-10-15）。
@@ -5442,13 +5442,13 @@ describe("live mode · 正文上那一条", () => {
     stubChangeList([changeItem()]);
     const session = openWriteWithSession();
     await showOne();
-    fireEvent.click(within(capsule()).getByRole("button", { name: "退出提议审阅" }));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "退出审阅提议" }));
     await waitFor(() => expect(screen.getByLabelText("章节正文")).toBeInTheDocument());
 
     fireEvent.click(row());
     await screen.findByLabelText("正文预览");
     // 全局偏好未关闭，点卡恢复当前对话的 live 导航。
-    expect(screen.getByRole("group", { name: "提议审阅导航" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "审阅提议导航" })).toBeInTheDocument();
     // 画着的时候照样锁着——「显示 diff 的内容不能打字」对两种模式是同一句话。
     expect(session().liveLocked).toBe(true);
 
@@ -5544,7 +5544,7 @@ describe("live mode · 正文上那一条", () => {
     fireEvent.click(card!);
 
     expect(screen.queryByLabelText("正文预览")).toBeNull();
-    expect(screen.queryByRole("group", { name: "提议审阅导航" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "审阅提议导航" })).toBeNull();
     expect(screen.getByLabelText("章节正文")).toBeInTheDocument();
     // 不跳、不画之外还有一条：不许替它猜一个落点写出去。
     expect(chapterWrites(calls).filter((call) => call.method === "PATCH")).toEqual([]);

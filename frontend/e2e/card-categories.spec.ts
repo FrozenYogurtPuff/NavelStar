@@ -334,8 +334,8 @@ test("AI 换分类（带模板正文）、改关系的值：live 里分类标签
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const panel = sidebar.getByRole("region", { name: "提议列表" });
   await expect(panel.page().locator("[data-proposal-pending]")).toHaveText("2 条待处理", { timeout: 60_000 });
-  await panel.page().getByRole("button", { name: "进入提议审阅" }).click();
-  const capsule = page.getByRole("group", { name: "提议审阅导航" });
+  await panel.page().getByRole("button", { name: "进入审阅提议" }).click();
+  const capsule = page.getByRole("group", { name: "审阅提议导航" });
   await expect(capsule.locator("[data-live-count]")).toHaveText("1/2");
 
   // 第 1 处：北衙 地点 → 势力，带势力的模板。跳到世界观那张卡；卡片那一列那颗标签整格换（~~逐字~~：D 收 fe 留下的尾巴，「地点」整个划掉、「势力」整个绿），描述那一块按正文的规矩画模板正文。
@@ -375,7 +375,7 @@ test("AI 换分类（带模板正文）、改关系的值：live 里分类标签
   await expect.poll(() => relationOf(page, world, "rel1")).toMatchObject({ type: "", value: "猜忌" });
 
   // 撤回：出 live，侧栏那两张卡各点「撤回」——分类、正文、值都回到采纳之前，地点回到清单。
-  await page.getByRole("button", { name: "退出提议审阅" }).click();
+  await page.getByRole("button", { name: "退出审阅提议" }).click();
   const fields = sidebar.locator('li[data-card-kind="card.fields"]');
   await expect(fields).toHaveCount(2);
   for (const title of ["北衙", "沈砚 → 程录事"]) {

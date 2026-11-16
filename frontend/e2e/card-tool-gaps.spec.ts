@@ -268,7 +268,7 @@ test("live mode：改名落到世界观那张卡上，名字那一格画前后�
   acceptDialogs(page);
   await propose(world, "e2e-card-rename-live", "propose_card", { action: "rename", id: "k3", title: "青绫信" });
   await openCard(page, "card.fields");
-  await page.getByRole("button", { name: "进入提议审阅" }).click();
+  await page.getByRole("button", { name: "进入审阅提议" }).click();
 
   // 变异点：live 不画，这里找不到画着的名字那一格。
   const title = main(page).locator("[data-live-card-title]");
@@ -285,7 +285,7 @@ test("live mode：改关系一端，a 端那一格画前后（按钮不挂）；
   acceptDialogs(page);
   await propose(world, "e2e-relation-ends-live", "propose_relation", { action: "set_ends", id: "rel2", a_id: "k3", b_id: "k2" });
   await openCard(page, "card.fields");
-  await page.getByRole("button", { name: "进入提议审阅" }).click();
+  await page.getByRole("button", { name: "进入审阅提议" }).click();
 
   const end = main(page).locator('[data-live-relation-end="a"]');
   await expect(end).toBeVisible({ timeout: 15_000 });

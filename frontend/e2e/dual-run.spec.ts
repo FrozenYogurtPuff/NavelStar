@@ -189,7 +189,7 @@ test("live 跟哪一条：只一个对话标签看得见跟它；两组都是对
   await expect(rightRows).toHaveCount(2, { timeout: 30_000 });
   await rowOf("right", "e2e-dual-a").click();
   await expect(barIn(page, "right").locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 30_000 });
-  await barIn(page, "right").getByRole("button", { name: "进入提议审阅" }).click();
+  await barIn(page, "right").getByRole("button", { name: "进入审阅提议" }).click();
   await expect(preview(page).locator("[data-diff]").first()).toBeVisible({ timeout: 15_000 });
   // 新的那几个字画成「新增」（逐字对比，新旧交错着排，整句不连在一起，~~`toContainText` 整句~~）。
   await expect(preview(page).locator('[data-diff="added"]').first()).toBeVisible();
@@ -226,7 +226,7 @@ test("live 跟哪一条：只一个对话标签看得见跟它；两组都是对
   await group(page, "left").getByRole("tab", { name: /青绫纸/ }).click();
   await expect(editor(page)).toBeVisible();
   await expect(barIn(page, "right").locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 15_000 });
-  await barIn(page, "right").getByRole("button", { name: "进入提议审阅" }).click();
+  await barIn(page, "right").getByRole("button", { name: "进入审阅提议" }).click();
   await expect(preview(page).locator("[data-diff]").first()).toBeVisible({ timeout: 15_000 });
   await page.locator('[data-tab-minimize="right"]').click();
   await expect(preview(page)).toHaveCount(0, { timeout: 15_000 });
@@ -249,7 +249,7 @@ test("回到协作主页就收掉 live：对话里进了审阅，点「‹ 列�
   const right = group(page, "right");
   await right.locator('[data-thread-row="e2e-dual-a"] > button').first().click();
   await expect(barIn(page, "right").locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 30_000 });
-  await barIn(page, "right").getByRole("button", { name: "进入提议审阅" }).click();
+  await barIn(page, "right").getByRole("button", { name: "进入审阅提议" }).click();
   await expect(preview(page).locator("[data-diff]").first()).toBeVisible({ timeout: 15_000 });
   await expect(right.getByText("正在审阅提议", { exact: true })).toBeVisible();
 
@@ -268,7 +268,7 @@ test("回到协作主页就收掉 live：对话里进了审阅，点「‹ 列�
   await right.locator('[data-thread-row="e2e-dual-a"] > button').first().click();
   await expect(barIn(page, "right").locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 15_000 });
   await expect(barIn(page, "right").locator("[data-proposal-previewing]")).toHaveCount(0);
-  await expect(barIn(page, "right").getByRole("button", { name: "进入提议审阅" })).toBeVisible();
+  await expect(barIn(page, "right").getByRole("button", { name: "进入审阅提议" })).toBeVisible();
   await expect(preview(page)).toHaveCount(0);
 });
 

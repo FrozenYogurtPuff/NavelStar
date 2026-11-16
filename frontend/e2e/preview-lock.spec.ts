@@ -13,7 +13,7 @@ import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
  * order-fe-preview-lock）。真浏览器、样例书（`startSampleWorld`），一轮里 AI 提一条（`proposeToolRounds`），点卡头 ↗ 进预览：
  *
  * - 拆章 / 合章 / 改节拍范围：在第 3 章最前面点一下、打两个字——正文一个字没变、包里那一章没变、卡上「应用」还在（没锁的话拆章、合章
- *   那一条一颗采纳的钮都不剩，改范围只剩「覆盖应用」）、正文上方那一句在；点「退出提议审阅」，同一处再打就存进去了。
+ *   那一条一颗采纳的钮都不剩，改范围只剩「覆盖应用」）、正文上方那一句在；点「退出审阅提议」，同一处再打就存进去了。
  * - 反面：改章名预览时同一处打字照样存进去，卡上「应用」也还在（作者同一句话：「改章名、挪章、删章预览时照样能写」）。
  *
  * 截图（拆章那一条锁着时整屏一张、状态行放大一张）在仓库根的 `.tmp/fe-preview-lock/`。
@@ -51,7 +51,7 @@ const CHAPTER = "青绫纸";
 const FREE_PARAGRAPH = "巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。";
 
 /** 正文上方那一句（`VariantAWrite.tsx` 的 `typingLockNote`；e2e 不 import 产品代码，字抄在这里）。 */
-const lockNote = (what: string) => `这一条${what}，打字会让它作废，预览时先不能打字。点「退出提议审阅」就能接着写。`;
+const lockNote = (what: string) => `这一条${what}，打字会让它作废，预览时先不能打字。点「退出审阅提议」就能接着写。`;
 
 const LOCKED = [
   {
@@ -102,14 +102,14 @@ async function typeAtStart(page: Page, editor: Locator) {
 const adoptOn = (sidebar: Locator, kind: string): Locator =>
   sidebar.locator(`li[data-card-kind="${kind}"]`).first().getByRole("button", { name: "应用", exact: true });
 
-/** 点卡头 ↗ 进预览，等 live 真亮了（胶囊条上那颗「退出提议审阅」出来）。 */
+/** 点卡头 ↗ 进预览，等 live 真亮了（胶囊条上那颗「退出审阅提议」出来）。 */
 async function preview(page: Page, sidebar: Locator, kind: string) {
   await card(sidebar, kind).click();
-  await expect(page.getByRole("button", { name: "退出提议审阅" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "退出审阅提议" })).toBeVisible();
 }
 
 for (const one of LOCKED) {
-  test(`${one.name}预览亮着时在这一章正文里打字：一个字没进去、包里没变、卡上「应用」还在；退出提议审阅 后同一处打得进去`, async ({ page, world }) => {
+  test(`${one.name}预览亮着时在这一章正文里打字：一个字没进去、包里没变、卡上「应用」还在；退出审阅提议 后同一处打得进去`, async ({ page, world }) => {
     await proposeToolRounds(world, { threadId: `e2e-preview-lock-${one.kind}`, chapterId: "c3", rounds: [[one.call]] });
     const sidebar = await openRound(page);
     const editor = editorOf(page);
@@ -153,7 +153,7 @@ for (const one of LOCKED) {
     else await expect(editor).toHaveAttribute("contenteditable", "false");
     await expect(page.getByRole("toolbar", { name: "正文编辑" })).toHaveCount(0);
 
-    await page.getByRole("button", { name: "退出提议审阅" }).click();
+    await page.getByRole("button", { name: "退出审阅提议" }).click();
     await expect(note).toHaveCount(0);
     await typeAtStart(page, editor);
     await expect.poll(() => readChapterTextFromDisk(world.packagePath, CHAPTER), { message: "退出之后打的字没存进去" }).toBe(`字字${disk}`);

@@ -165,7 +165,7 @@ function open(): () => Session {
 
 const panel = () => screen.getByRole("region", { name: "提议列表" });
 const capsule = () => {
-  const found = screen.queryByRole("group", { name: "提议审阅导航" });
+  const found = screen.queryByRole("group", { name: "审阅提议导航" });
   if (found === null) throw new Error("胶囊不在");
   return found;
 };
@@ -181,7 +181,7 @@ const track = () => screen.getByRole("slider", { name: "拖动切换到第几处
 async function enter(n: number): Promise<void> {
   await waitFor(() => expect(screen.getByText(`${n} 条待处理`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入审阅提议" }));
   await waitFor(() => expect(count().textContent).toBe(`1/${n}`));
 }
 
@@ -429,9 +429,9 @@ describe("live 胶囊的拖动条", () => {
     await enter(6);
     fireEvent.mouseEnter(count());
     expect(scrubber()).not.toBeNull();
-    fireEvent.click(within(capsule()).getByRole("button", { name: "退出提议审阅" }));
-    await waitFor(() => expect(screen.queryByRole("group", { name: "提议审阅导航" })).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "退出审阅提议" }));
+    await waitFor(() => expect(screen.queryByRole("group", { name: "审阅提议导航" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "进入审阅提议" }));
     await waitFor(() => expect(count().textContent).toBe("1/6"));
     expect(scrubber()).toBeNull();
   });

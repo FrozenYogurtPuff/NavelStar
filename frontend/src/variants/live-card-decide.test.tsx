@@ -139,8 +139,8 @@ function open(): () => Session {
 }
 
 const panel = () => screen.getByRole("region", { name: "提议列表" });
-const capsule = () => screen.getByRole("group", { name: "提议审阅导航" });
-const position = () => screen.queryByRole("group", { name: "提议审阅导航" })?.querySelector("[data-live-count]")?.textContent ?? null;
+const capsule = () => screen.getByRole("group", { name: "审阅提议导航" });
+const position = () => screen.queryByRole("group", { name: "审阅提议导航" })?.querySelector("[data-live-count]")?.textContent ?? null;
 const statusOf = (items: readonly ChangeItemView[]) => items.map((item) => `${item.id}:${item.status}`);
 const formal = (session: () => Session) => session().liveFormalPlace;
 /** 放空一拍：该落定的都落定了，再看光标有没有被谁拽走。 */
@@ -168,7 +168,7 @@ async function rejectOnCard(itemId: string) {
 async function enter(n: number) {
   await waitFor(() => expect(screen.getByText(`${n} 条待处理`)).toBeInTheDocument());
   await act(async () => undefined);
-  fireEvent.click(screen.getByRole("button", { name: "进入提议审阅" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入审阅提议" }));
   await waitFor(() => expect(position()).toBe(`1/${n}`));
 }
 
@@ -214,7 +214,7 @@ describe("对话卡片上的「应用」「放弃」和胶囊 ✓ ✕ 一样跳�
     await adoptOnCard("b");
     await waitFor(() => expect(statusOf(items)[1]).toBe("b:adopted"));
     await tick();
-    expect(screen.queryByRole("group", { name: "提议审阅导航" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "审阅提议导航" })).toBeNull();
     expect(formal(session)).toBeNull();
     expect(session().liveTarget).toBeNull();
   });

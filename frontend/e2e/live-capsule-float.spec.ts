@@ -70,8 +70,8 @@ async function headBand(page: Page) {
  * live 的导航：只有一份，~~在协作栏那张卡里~~——作者 2026-10-14 挪到页面顶上：副标题那一行里、右边那一格正上方那一段（胶囊条，`LiveBar`），卡里没有。
  */
 async function expectNavOnlyInCard(page: Page) {
-  await expect(page.getByRole("group", { name: "提议审阅导航" })).toHaveCount(1);
-  await expect(page.locator("[data-collab-head]").getByRole("group", { name: "提议审阅导航" })).toHaveCount(1);
+  await expect(page.getByRole("group", { name: "审阅提议导航" })).toHaveCount(1);
+  await expect(page.locator("[data-collab-head]").getByRole("group", { name: "审阅提议导航" })).toHaveCount(1);
   await expect(page.locator("[data-live-panel] [data-live-count]")).toHaveCount(0);
 }
 
@@ -119,8 +119,8 @@ for (const width of [1440, 1280]) {
       }
 
       // 退出，再走一遍：位置一像素不差。
-      await page.getByRole("button", { name: "退出提议审阅" }).click();
-      await expect(page.getByRole("group", { name: "提议审阅导航" })).toHaveCount(0);
+      await page.getByRole("button", { name: "退出审阅提议" }).click();
+      await expect(page.getByRole("group", { name: "审阅提议导航" })).toHaveCount(0);
       for (const surface of SURFACES) {
         await railItem(page, railLabelOf(surface.name)).click();
         await expect(surface.here(page)).toBeVisible();

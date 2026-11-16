@@ -6777,7 +6777,7 @@ const TYPING_LOCK_WHAT: ReadonlyMap<string, string> = new Map([
  * 节拍这几类预览时屏幕上没有它；这时的出口是 live 卡抬头那一颗「退出 live mode」，别处锁着时那几句也这么说（`liveMode.ts` 的 `liveLockedStep`）。
  */
 export function typingLockNote(kind: string): string {
-  return `这一条${TYPING_LOCK_WHAT.get(kind) ?? "对着这一章的正文"}，打字会让它作废，预览时先不能打字。点「退出提议审阅」就能接着写。`;
+  return `这一条${TYPING_LOCK_WHAT.get(kind) ?? "对着这一章的正文"}，打字会让它作废，预览时先不能打字。点「退出审阅提议」就能接着写。`;
 }
 
 // `TURNING_NOTE`（此刻正在转变的卡加进来时那一句）挪进了 `atMention.ts`：输入框里 @ 一张卡也带它，一句话一份。
