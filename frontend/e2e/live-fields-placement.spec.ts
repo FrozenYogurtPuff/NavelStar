@@ -113,8 +113,8 @@ test("参考资料进 live：左栏那一行（一行）没有红绿、挂「改
   for (const words of ["街使巡行", "金吾", "夜禁", "鼓声绝", "非诏不得入"]) {
     await expect(row).not.toContainText(words);
   }
-  // 底色真画出来（不被选中那一套的白底盖掉，同设定卡那一行）。
-  expect(await row.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe("rgb(253, 247, 236)");
+  // 底色真画出来（不被选中那一套的白底盖掉，同设定卡那一行）。~~rgb(253, 247, 236)~~：颜色合并（作者 11-17）以后 `#fdf7ec` 并进了强调色浅底 `#fdf1e6`。
+  expect(await row.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe("rgb(253, 241, 230)");
 
   // —— 详情：何时参考那一框、正文那一框各画各的。——
   await expect(page.locator("[data-live-material-use-when] [data-diff='added']")).toHaveText("与失火追责");
@@ -345,9 +345,9 @@ test("收尾 · 设定卡：改描述，列表那一行有「被动了」的底�
   await expect(row.locator("[data-diff]")).toHaveCount(0);
   /*
     底色要真画出来：落点总是选中这一张，选中那一套（`bg-white`）叠上去的话样式表里它排在后面、盖掉底色，jsdom 里类名都在、真浏览器里
-    那一行是白的（第一版就是这样，这一条量出来的）。底色是 `bg-[#fdf7ec]`。
+    那一行是白的（第一版就是这样，这一条量出来的）。底色是 ~~`bg-[#fdf7ec]`~~ `bg-(color:--c-fdf7ec)`，颜色合并（作者 11-17）以后那一格并进了强调色浅底 `#fdf1e6`。
   */
-  expect(await row.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe("rgb(253, 247, 236)");
+  expect(await row.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe("rgb(253, 241, 230)");
   await page.mouse.move(1430, 890);
   await page.screenshot({ path: resolve(SHOTS, "8-setting-row.png"), animations: "disabled" });
 });

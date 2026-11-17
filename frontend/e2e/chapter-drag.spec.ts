@@ -140,7 +140,8 @@ test("拖到别的卷那一行上：放进那一卷末尾，号跟着变", async
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(head.x, head.y, { steps: 14 });
-  await expect(rail(page).getByRole("button", { name: /^卷二 · 未名/ })).toHaveCSS("background-color", "rgb(243, 230, 210)");
+  // 颜色合并（作者 11-17）以后拖到的那一格亮起来的底是 `#f6ead6`（~~`#f3e6d2` = rgb(243, 230, 210)~~，并进了那一格，类名没改）。
+  await expect(rail(page).getByRole("button", { name: /^卷二 · 未名/ })).toHaveCSS("background-color", "rgb(246, 234, 214)");
   await page.mouse.up();
 
   await expect
@@ -285,7 +286,8 @@ test("章全在卷里：拖起来树的最下面露出「未分卷」那一格�
   const target = { x: zoneBox.box.x + zoneBox.box.width - 12, y: zoneBox.y };
   await page.mouse.move(target.x, target.y, { steps: 14 });
   await expect(zone).toHaveAttribute("data-lit", "");
-  await expect(zone).toHaveCSS("background-color", "rgb(243, 230, 210)");
+  // 颜色合并（作者 11-17）以后拖到的那一格亮起来的底是 `#f6ead6`（~~`#f3e6d2` = rgb(243, 230, 210)~~，并进了那一格，类名没改）。
+  await expect(zone).toHaveCSS("background-color", "rgb(246, 234, 214)");
   await expect(page.locator("[data-drop-line]")).toHaveCount(0);
   await page.screenshot({
     path: resolve(LOOSE_SHOTS, "4-drag-into-unvolumed.png"),

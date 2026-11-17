@@ -26,8 +26,11 @@ test.afterAll(async () => {
   await disposeAllWorlds();
 });
 
-/** 改动那一档（落点 / 改了）的底色 `#fdf7ec`（`liveShadowUi.tsx` 的 `FULL_TONE`）。~~删除那一档 `#f6e0e0`~~：量它的那一条（挪走的节点）作者 10-07 起是压淡，不是红底。 */
-const CHANGED = "rgb(253, 247, 236)";
+/**
+ * 改动那一档（落点 / 改了）的底色（`liveShadowUi.tsx` 的 `FULL_TONE`）。~~删除那一档 `#f6e0e0`~~：量它的那一条（挪走的节点）作者 10-07 起是压淡，不是红底。
+ * ~~`#fdf7ec` = rgb(253, 247, 236)~~：颜色合并（作者 11-17）以后那一格并进了强调色浅底 `#fdf1e6`（类名没改）。
+ */
+const CHANGED = "rgb(253, 241, 230)";
 
 type Call = { tool: string; args: Record<string, unknown> };
 
