@@ -1,9 +1,16 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { floatAlphaCss } from "./src/floatAlphaCss";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  /*
+    浮窗里的整页跟着透明度走（作者 11-17，单子 order-float-page-alpha）：每条设了底色 / 描边色 / 投影的规则配一条只在浮窗里、滑条不到 100% 时对得上的孪生规则，
+    颜色乘上 `--float-bg-in-text`。为什么在这一步做、怎么配的写在 `src/floatAlphaCss.ts`。Tailwind 生成样式那一步是 `enforce: "pre"`，先于这里，
+    所以这里看得到生成好的每一个工具类。**改了这里，开着的 dev server 要重起才吃得到。**
+  */
+  css: { postcss: { plugins: [floatAlphaCss()] } },
   /*
     依赖预构建缓存放哪。**只在 e2e 起 vite 时给**（`e2e/lib/world.ts` 按 playwright 的 worker 槽位给每个 worker 一份）：几个 worker 并行
     时各起各的 vite，共用 `node_modules/.vite` 那一份会互相抢着重写（作者 10-05 嫌整套检查慢，e2e 从一次一个改成并行）。没设这个变量

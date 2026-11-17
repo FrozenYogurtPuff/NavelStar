@@ -76,6 +76,7 @@ import { findFloating, type Tab } from "../tabs/tabModel";
 import { TAB_GLYPH, tabFullTitle } from "../tabs/tabPlaces";
 import { useOptionalTabs, type TabsApi } from "../tabs/TabsProvider";
 import { FloatPagePanel } from "../tabs/TabsWorkbench";
+import { FLOAT_ALPHA_ATTR } from "../floatAlphaCss";
 
 /**
  * 浮窗——**外壳**：常驻那颗按钮、悬停出来的窗口列表、一个个浮窗（标签页条、拖、缩放、透明度）。每个标签页里放一张卡
@@ -857,7 +858,19 @@ function FloatWindowFrame({
         当前那个标签页：顶上一条（☰ / ← / 类型 / 在主界面打开）、目录侧栏、这一页的卡。侧栏是这个窗口的，不跟着标签页重挂（不给 key）。
         按在这里拖不动窗口。
       */}
-      <div role="tabpanel" aria-label={activeLabel.text} data-float-body="" className="min-h-0 flex-1">
+      {/*
+        整页那一种（第三期）跟着透明度走（作者 11-17「里面也跟着透」，单子 order-float-page-alpha）：这一格是文字那一层（`--float-text`），
+        里面每一块的底色 / 描边 / 投影由 `floatAlphaCss.ts` 那几条孪生规则乘上 `--float-bg-in-text`（= s / text），乘出来是 s。
+        滑条拉满时两样都不挂：一条孪生规则都对不上，和原来一个像素都不差。
+      */}
+      <div
+        role="tabpanel"
+        aria-label={activeLabel.text}
+        data-float-body=""
+        {...(activeTab.page !== undefined && layers.shell < 1 ? { [FLOAT_ALPHA_ATTR]: "" } : {})}
+        style={activeTab.page !== undefined && layers.shell < 1 ? { opacity: "var(--float-text)" } : undefined}
+        className="min-h-0 flex-1"
+      >
         {activeTab.page !== undefined ? (
           renderPage === undefined ? (
             <div className="grid h-full place-items-center text-[13px] text-[#8d8277]">这一页已经关了。</div>
