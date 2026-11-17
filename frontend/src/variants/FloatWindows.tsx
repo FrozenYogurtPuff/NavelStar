@@ -12,7 +12,15 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { FloatLauncherHost, RAIL_ITEM_CLASS, RAIL_ITEM_OFF, RailItemBody } from "./IconRail";
+import {
+  FLOAT_LIST_OPEN,
+  FLOAT_SLOT_IN_MENU,
+  FloatLauncherHost,
+  RAIL_ITEM_CLASS,
+  RAIL_ITEM_OFF,
+  RailItemBody,
+  type FloatListOpenDetail,
+} from "./IconRail";
 import { useAppearance } from "../appearance";
 import { cardGlyph, cardTitle, refKey, sameRef, type CardRef, type CardSource } from "../cardTemplates";
 import {
@@ -973,6 +981,11 @@ function FloatLauncher({
   onClose: (windowId: string) => void;
 }) {
   const railHost = useContext(FloatLauncherHost);
+  /*
+    图标栏放不下、「浮窗」挪进了「更多」（作者 11-17，单子 order-rail-overflow；挂点带 `FLOAT_SLOT_IN_MENU`，挪到「更多」那一格里）：不画自己那颗按钮，
+    列表从「更多」里那一行点开（`FLOAT_LIST_OPEN`），照旧往右弹、底边对齐——贴着的是「更多」那一颗。悬停、Esc、点外面收起同原来。
+  */
+  const inMenu = railHost?.dataset.railFloatSlot === FLOAT_SLOT_IN_MENU;
   const listId = useId();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -981,6 +994,9 @@ function FloatLauncher({
   const hovering = useRef(false);
   const quietFocus = useRef(false);
   const closeTimer = useRef<number | null>(null);
+  /** 从「更多」里点开时：Esc 收起后焦点还给谁；键盘点开的要把焦点交给列表第一项。 */
+  const returnFocus = useRef<(() => void) | null>(null);
+  const focusListOnOpen = useRef(false);
 
   const cancelClose = () => {
     if (closeTimer.current === null) return;
@@ -990,14 +1006,37 @@ function FloatLauncher({
   useEffect(() => cancelClose, []);
 
   useEffect(() => {
+    if (railHost === null || !inMenu) return;
+    const onOpen = (event: Event) => {
+      const detail = (event as CustomEvent<FloatListOpenDetail>).detail;
+      returnFocus.current = detail.returnFocus;
+      focusListOnOpen.current = detail.keyboard;
+      if (closeTimer.current !== null) {
+        window.clearTimeout(closeTimer.current);
+        closeTimer.current = null;
+      }
+      setOpen(true);
+    };
+    railHost.addEventListener(FLOAT_LIST_OPEN, onOpen);
+    return () => railHost.removeEventListener(FLOAT_LIST_OPEN, onOpen);
+  }, [railHost, inMenu]);
+
+  useEffect(() => {
+    if (!open || !focusListOnOpen.current) return;
+    focusListOnOpen.current = false;
+    listRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, [open]);
+
+  useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       setOpen(false);
       if (rootRef.current?.contains(document.activeElement) !== true) return;
-      // 焦点在列表里时还给这一项。还给它这一下别又把列表开起来（下面 `onFocus`）。
+      // 焦点在列表里时还给这一项（挪进了「更多」：还给「更多」那一颗）。还给它这一下别又把列表开起来（下面 `onFocus`）。
       quietFocus.current = true;
-      buttonRef.current?.focus();
+      if (buttonRef.current !== null) buttonRef.current.focus();
+      else returnFocus.current?.();
       quietFocus.current = false;
     };
     const onPointerDown = (event: PointerEvent) => {
@@ -1080,7 +1119,7 @@ function FloatLauncher({
     <div
       ref={rootRef}
       data-float-launcher=""
-      data-float-launcher-place={railHost === null ? "inline" : "rail"}
+      data-float-launcher-place={railHost === null ? "inline" : inMenu ? "more" : "rail"}
       className={`relative ${open ? LAYER.popup : ""}`}
       onPointerEnter={(event) => {
         if (event.pointerType !== "mouse") return;
@@ -1108,6 +1147,7 @@ function FloatLauncher({
       }}
       onMouseDown={keepFocus}
     >
+      {!inMenu && (
       <button
         ref={buttonRef}
         type="button"
@@ -1124,7 +1164,8 @@ function FloatLauncher({
       >
         <RailItemBody glyph="railWindows" label="浮窗" on={false} />
       </button>
-      {/* 往右弹、底边对齐（这一项在图标栏左下角，往上长）。 */}
+      )}
+      {/* 往右弹、底边对齐（这一项在图标栏左下角，往上长；挪进「更多」时贴着「更多」那一颗）。 */}
       {open && (
         <div data-float-list-placement="beside" className="absolute bottom-0 left-full pl-2">
           {listBox}

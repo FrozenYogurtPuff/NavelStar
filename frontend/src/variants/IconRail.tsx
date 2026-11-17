@@ -1,4 +1,4 @@
-import { createContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ICON_RAIL_WIDTH } from "../appearance";
 import { useDeveloperMode } from "../developerMode";
 import { LAYER } from "../layers";
@@ -6,7 +6,7 @@ import { useSession, type Session } from "../session";
 import { focusedTab, type TabKind, type TabPlace } from "../tabs/tabModel";
 import { useOptionalTabs, type TabsApi } from "../tabs/TabsProvider";
 import type { Page, PlanPane, Surface, WorldPane } from "../types";
-import { Glyph } from "../ui";
+import { Glyph, Rule } from "../ui";
 
 /**
  * 最左边那一条图标栏（作者 11-14，exp 原型 `proto-rail4.mjs` 定稿；单子 order-left-rail）。作者原话：
@@ -99,6 +99,37 @@ const ITEM_OFF = RAIL_ITEM_OFF;
  */
 export const FloatLauncherHost = createContext<HTMLElement | null>(null);
 
+/**
+ * 左下那一组放不下时挪进「更多」的先后（作者 11-17：「下面不是有个更多按钮么，空间不够用的时候，把一些次要的按钮移动到更多里，优先挤压左下侧调试、历史、设置、浮窗」，
+ * 单子 order-rail-overflow）：先挪调试，还不够再挪历史，依此类推。「更多」自己永远留着；中间那几组（正文、故事计划、世界观、智能体）不挪。
+ */
+export const RAIL_SQUEEZE_ORDER = ["debug", "history", "settings", "float"] as const;
+export type RailSqueezable = (typeof RAIL_SQUEEZE_ORDER)[number];
+
+/** 左下那一组里项和项之间的间隔（`gap-[2px]`）：挪走一项省下它的高再加一道间隔。 */
+const RAIL_ITEM_GAP = 2;
+
+/**
+ * 挪几项（按 `RAIL_SQUEEZE_ORDER` 从头数）：`deficit` 是一项都不挪时中间那几组还差多少高（≤ 0 就是放得下），每挪一项省 `step`。挪光了还差就不再挪，
+ * 中间那几组自己滚（541e679 那一套兜底）。只看「一项都不挪时差多少」，不看现在挪了几项：挪了以后量出来的差不会让它来回跳。
+ */
+export function squeezeCount(deficit: number, step: number, available: number): number {
+  if (!(deficit > 0.5) || !(step > 0)) return 0;
+  return Math.min(available, Math.ceil((deficit - 0.5) / step));
+}
+
+/** 「浮窗」挪进了「更多」时挂点上的记号（`data-rail-float-slot`）：`FloatLauncher` 认它，不画自己那颗按钮，列表从「更多」里那一行点开。 */
+export const FLOAT_SLOT_IN_MENU = "menu";
+
+/** 「更多」里「浮窗」那一行点了：在挂点上发这一声，`FloatLauncher` 打开浮窗列表（贴着「更多」往右弹，同菜单的位置）。 */
+export const FLOAT_LIST_OPEN = "navelstar:float-list-open";
+export type FloatListOpenDetail = {
+  /** 键盘按的：焦点交给列表第一项。鼠标点的不挪焦点（同列表里那几行）。 */
+  keyboard: boolean;
+  /** 列表 Esc 收起时焦点还给谁（「更多」那一颗：浮窗自己那颗不在了）。 */
+  returnFocus: () => void;
+};
+
 export function RailItemBody({ glyph, label, on }: { glyph: string; label: string; on: boolean }) {
   return <ItemBody glyph={glyph} label={label} on={on} />;
 }
@@ -164,21 +195,112 @@ export function IconRail({
     if (item.surface === "plan" && item.pane !== undefined) session.setPlanPane(item.pane as PlanPane);
     if (item.surface === "world" && item.pane !== undefined) session.setWorldPane(item.pane as WorldPane);
   };
+  /** 调试 / 历史 / 设置那几颗亮不亮、点了去哪（在图标栏里、挪进「更多」里都是这一份：亮的规矩同内容页那几颗，含第三期「刚操作的是浮窗里那一页」）。 */
+  const pageOn = (key: RailPage) => (tabs !== null ? kindOn === key : session.page === key);
+  /** 点了开那一页：照「只有一份」，已经在浮窗里就把那个浮窗摆到眼前、不另开（第三期，`tabs.open`）。 */
+  const openPage = (key: RailPage) => (tabs !== null ? tabs.open({ kind: key, target: null }) : session.resumePage(key satisfies Page));
   /** 调试 / 历史 / 设置那几颗（打开一页的，同内容页那几颗一身皮、一样亮）。 */
-  const pageButton = (key: "debug" | "history" | "settings", label: string, glyph: string) => {
-    const on = tabs !== null ? kindOn === key : session.page === key;
+  const pageButton = (key: RailPage) => {
+    const on = pageOn(key);
     return (
       <button
         type="button"
         data-rail-item={key}
         aria-current={on ? "page" : undefined}
-        onClick={() => (tabs !== null ? tabs.open({ kind: key, target: null }) : session.resumePage(key satisfies Page))}
+        onClick={() => openPage(key)}
         className={`${ITEM_CLASS} ${on ? ITEM_ON : ITEM_OFF}`}
       >
-        <ItemBody glyph={glyph} label={label} on={on} />
+        <ItemBody glyph={RAIL_PAGES[key].glyph} label={RAIL_PAGES[key].label} on={on} />
       </button>
     );
   };
+  /*
+    放不下时挪进「更多」（作者 11-17，单子 order-rail-overflow）：量中间那几组的自然高（`listRef`，里面那一层不被压）和它那一格给得出的高（`pagesRef`），
+    差多少就按 `RAIL_SQUEEZE_ORDER` 挪几项（`squeezeCount`）。每一项高照「更多」那一颗量（同一身皮）。窗口变高、开发者模式关掉，下一次量就挪回来。
+    jsdom 里量出来都是 0：一项都不挪。
+  */
+  const squeezable = RAIL_SQUEEZE_ORDER.filter((key) => key !== "debug" || developer);
+  const pagesRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const [squeezed, setSqueezed] = useState(0);
+  const moved = Math.min(squeezed, squeezable.length);
+  const movedRef = useRef(moved);
+  const availableRef = useRef(squeezable.length);
+  useLayoutEffect(() => {
+    movedRef.current = moved;
+    availableRef.current = squeezable.length;
+  });
+  useLayoutEffect(() => {
+    const box = pagesRef.current;
+    const list = listRef.current;
+    const more = moreRef.current;
+    if (box === null || list === null || more === null) return;
+    const measure = () => {
+      const step = more.offsetHeight + RAIL_ITEM_GAP;
+      // 现在挪走了 `movedRef` 项，那一格因此多了这么多高：加回去就是「一项都不挪时差多少」。
+      const deficit = list.offsetHeight - box.clientHeight + movedRef.current * step;
+      setSqueezed(squeezeCount(deficit, step, availableRef.current));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [squeezable.length]);
+  const inMenu = new Set<RailSqueezable>(squeezable.slice(0, moved));
+  /*
+    浮窗那一格的挂点：在图标栏里就在原来的位置；挪进「更多」时挪到「更多」那一格里（带 `FLOAT_SLOT_IN_MENU`），`FloatLauncher` 跟着 portal 过去、不画自己那颗按钮，
+    列表贴着「更多」弹。挂点要稳的回调：每次画都换一个新函数的话，外面那一层每画一次都要先收到 `null` 再收到这个节点。
+  */
+  const floatSlotNode = useRef<HTMLDivElement | null>(null);
+  const floatSlotRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      floatSlotNode.current = node;
+      floatSlot(node);
+    },
+    [floatSlot],
+  );
+  /** 挪进「更多」里的那几项（照图标栏里从上到下的顺序：调试、历史、浮窗、设置），画在原来那几项上面，中间一条分隔线。 */
+  const movedRows = (close: () => void) => {
+    const rows = RAIL_BOTTOM_ORDER.filter((key) => inMenu.has(key));
+    if (rows.length === 0) return null;
+    return (
+      <>
+        {rows.map((key) =>
+          key === "float" ? (
+            <button
+              key={key}
+              type="button"
+              data-rail-more-moved={key}
+              onClick={(event) => {
+                close();
+                const detail: FloatListOpenDetail = { keyboard: event.detail === 0, returnFocus: () => moreRef.current?.focus() };
+                floatSlotNode.current?.dispatchEvent(new CustomEvent(FLOAT_LIST_OPEN, { detail }));
+              }}
+              className={MENU_ROW}
+            >
+              <Glyph name="railWindows" />
+              浮窗
+            </button>
+          ) : (
+            <MovedPageRow
+              key={key}
+              page={key}
+              on={pageOn(key)}
+              onClick={() => {
+                close();
+                openPage(key);
+              }}
+            />
+          ),
+        )}
+        <Rule className="my-1" />
+      </>
+    );
+  };
+  const currentInMenu = RAIL_BOTTOM_ORDER.some((key) => key !== "float" && inMenu.has(key) && pageOn(key));
   return (
     <nav
       aria-label={RAIL_NAV_LABEL}
@@ -217,7 +339,9 @@ export function IconRail({
         </button>
       )}
       {(exit !== null || tabs !== null) && <div aria-hidden="true" className="mt-[10px] h-px w-9 bg-[#d8cfc4]" />}
-      <div data-rail-pages="" className="flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto py-px [scrollbar-width:none]">
+      <div ref={pagesRef} data-rail-pages="" className="flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto [scrollbar-width:none]">
+      {/* 里面这一层不被压（`shrink-0`）：量它就是中间那几组的自然高（挪不挪进「更多」照它算）。`flex-col` 让第一组的上外边距算在它里头、不漏出去。 */}
+      <div ref={listRef} data-rail-pages-list="" className="flex w-full shrink-0 flex-col items-center py-px">
       {RAIL_GROUPS.map((group, index) => (
         <div
           key={group.label}
@@ -244,28 +368,78 @@ export function IconRail({
         </div>
       ))}
       </div>
-      <div className="mt-3 flex w-14 shrink-0 flex-col items-center gap-[2px] border-t border-[#ded4c9] pt-2">
+      </div>
+      <div data-rail-bottom="" className="mt-3 flex w-14 shrink-0 flex-col items-center gap-[2px] border-t border-[#ded4c9] pt-2">
         {/* 调试（单子 order-debug-mode 第 1 节：「侧边栏有一个单独的调试按钮在历史上，也在左下方的区里」）：开发者模式开着才有。 */}
-        {developer && pageButton("debug", "调试", "railDebug")}
-        {pageButton("history", "历史", "railHistory")}
+        {developer && !inMenu.has("debug") && pageButton("debug")}
+        {!inMenu.has("history") && pageButton("history")}
         {/* 浮窗：那颗按钮由 `FloatWindows` 画、portal 进来（它的列表、开关都在那边，这里只给个位置）。 */}
-        <div ref={floatSlot} data-rail-float-slot="" className="contents" />
+        {!inMenu.has("float") && <div ref={floatSlotRef} data-rail-float-slot="" className="contents" />}
         {/* 设置：~~开设置框（原来作品菜单里的「项目设置」）~~——作者 11-15「设置也做成全局页面吧」：换到设置页。 */}
-        {pageButton("settings", "设置", "railSliders")}
-        <MoreButton menu={moreMenu} />
+        {!inMenu.has("settings") && pageButton("settings")}
+        <MoreButton
+          menu={moreMenu}
+          moved={movedRows}
+          currentInside={currentInMenu}
+          buttonRef={moreRef}
+          floatSlot={inMenu.has("float") ? floatSlotRef : null}
+        />
       </div>
     </nav>
+  );
+}
+
+/** 左下那一组里打开一页的那几颗（调试 / 历史 / 设置）。 */
+type RailPage = "debug" | "history" | "settings";
+const RAIL_PAGES: Record<RailPage, { label: string; glyph: string }> = {
+  debug: { label: "调试", glyph: "railDebug" },
+  history: { label: "历史", glyph: "railHistory" },
+  settings: { label: "设置", glyph: "railSliders" },
+};
+/** 左下那一组从上到下（挪进「更多」以后在菜单里也照这个顺序）。 */
+const RAIL_BOTTOM_ORDER: readonly RailSqueezable[] = ["debug", "history", "float", "settings"];
+
+/** 「更多」菜单里一行（同 `VariantA` 递进来的那几行：图标 + 名字）。 */
+const MENU_ROW = "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]";
+
+/** 挪进「更多」里的调试 / 历史 / 设置：当前在那一页时同图标栏里那一颗一样标出来（琥珀色字、加粗、`aria-current="page"`）。 */
+function MovedPageRow({ page, on, onClick }: { page: RailPage; on: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      data-rail-more-moved={page}
+      aria-current={on ? "page" : undefined}
+      onClick={onClick}
+      className={`${MENU_ROW} ${on ? "bg-[#f5f1eb] font-semibold text-[#8b5716]" : ""}`}
+    >
+      <Glyph name={RAIL_PAGES[page].glyph} />
+      {RAIL_PAGES[page].label}
+    </button>
   );
 }
 
 /**
  * 「更多」：点开是一张弹出菜单，项目和原来右上角「···」作品菜单里一样（除了「项目设置」挪成了「设置」那一项）。菜单贴着这一项、往右弹、
  * 底边对齐（这一项在左下角，往上长）。点菜单外面、按 Esc 收起；Esc 收起时焦点还给这一项。
+ *
+ * 左下那一组放不下时（单子 order-rail-overflow）：挪进来的那几项画在菜单最上面（`moved`）；当前那一页在里面时这一颗右上角一个小点（`currentInside`）——
+ * 不穿选中那一身：「更多」是弹出来的，不是页（文件头「两种按钮」）。浮窗也挪进来时它的挂点在这一格里（`floatSlot`），浮窗列表贴着这一颗弹。
  */
-function MoreButton({ menu }: { menu: (close: () => void) => ReactNode }) {
+function MoreButton({
+  menu,
+  moved,
+  currentInside,
+  buttonRef,
+  floatSlot,
+}: {
+  menu: (close: () => void) => ReactNode;
+  moved: (close: () => void) => ReactNode;
+  currentInside: boolean;
+  buttonRef: RefObject<HTMLButtonElement | null>;
+  floatSlot: ((node: HTMLDivElement | null) => void) | null;
+}) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -291,17 +465,23 @@ function MoreButton({ menu }: { menu: (close: () => void) => ReactNode }) {
         type="button"
         data-rail-item="more"
         aria-expanded={open}
+        aria-description={currentInside ? "当前页面在这里面" : undefined}
         onClick={() => setOpen((was) => !was)}
-        className={`${ITEM_CLASS} ${ITEM_OFF}`}
+        className={`relative ${ITEM_CLASS} ${ITEM_OFF}`}
       >
         <ItemBody glyph="railMore" label="更多" on={false} />
+        {currentInside && (
+          <span data-rail-more-current="" aria-hidden="true" className="absolute right-[13px] top-[6px] h-[6px] w-[6px] rounded-full bg-[#8b5716]" />
+        )}
       </button>
+      {floatSlot !== null && <div ref={floatSlot} data-rail-float-slot={FLOAT_SLOT_IN_MENU} className="contents" />}
       {open && (
         // 同原来作品菜单：一层普通的框，里面是按钮（不标 `role="menu"`：那要求里面是 `menuitem`、方向键走，原来那张也不是）。
         <div
           data-rail-more-menu=""
           className={`absolute bottom-0 left-full ml-2 ${LAYER.popup} w-52 rounded-xl border border-[#d8cfc4] bg-white p-1.5 text-[#4d4742] shadow-xl`}
         >
+          {moved(() => setOpen(false))}
           {menu(() => setOpen(false))}
         </div>
       )}

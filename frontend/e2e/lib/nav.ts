@@ -22,6 +22,24 @@ export async function goTo(page: Page, label: RailPage): Promise<void> {
   await railItem(page, label).click();
 }
 
+/** 左下那一组里打开一页的那几颗。 */
+export type RailBottomPage = "调试" | "历史" | "设置";
+
+/**
+ * 左下那一组打开一页的那几颗（调试 / 历史 / 设置）：在图标栏里就点那一颗；窗口矮、放不下挪进了「更多」（作者 11-17，单子 order-rail-overflow：先挪调试，再历史、设置、浮窗）
+ * 就点开「更多」点菜单里那一行。先等「更多」画出来：挪不挪是图标栏挂上那一刻量的（画出来之前就定了）。
+ */
+export async function clickRailPage(page: Page, label: RailBottomPage): Promise<void> {
+  await expect(railItem(page, "更多")).toBeVisible();
+  const item = railItem(page, label);
+  if ((await item.count()) > 0) {
+    await item.click();
+    return;
+  }
+  await railItem(page, "更多").click();
+  await page.locator("[data-rail-more-menu]").getByRole("button", { name: label, exact: true }).click();
+}
+
 /**
  * 原来顶栏 / 版图上的名字 → 图标栏里那一项。「故事计划」「世界观」单点时去的是那一页默认那一格（故事线 / 设定卡）——~~原来点页签回到那一页
  * 上次看的那一格~~：图标栏里每一格自己就是一项，要去哪一格点哪一项。
@@ -47,12 +65,12 @@ export async function openMore(page: Page, item: string | RegExp): Promise<void>
 
 /** 「设置」（原来作品菜单里的「项目设置」）：~~开同一个设置框~~ 换到设置页（作者 11-15「设置也做成全局页面吧」）。 */
 export async function openSettings(page: Page): Promise<void> {
-  await railItem(page, "设置").click();
+  await clickRailPage(page, "设置");
 }
 
 /** 「历史」（~~「更多」里的「历史版本…」~~，作者 11-15：历史是图标栏里的一页）。 */
 export async function openHistory(page: Page): Promise<void> {
-  await railItem(page, "历史").click();
+  await clickRailPage(page, "历史");
 }
 
 /** 设置页的中间那一块（`SettingsPage`）。看「换到设置页了」、截图、`toBeHidden` 用它（一个元素）。 */
@@ -68,7 +86,7 @@ export const settingsArea = (page: Page): Locator => page.locator("aside[aria-la
 
 /** 图标栏「设置」→ 列表栏里点那一类（~~作品菜单 →「项目设置」→ 左边那一类~~），等中间那一块换成它；回 `settingsArea`。 */
 export async function openSettingsCategory(page: Page, label: string): Promise<Locator> {
-  await railItem(page, "设置").click();
+  await clickRailPage(page, "设置");
   await page.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: label, exact: true }).click();
   await expect(settingsPage(page).locator("h1")).toHaveText(label);
   return settingsArea(page);
@@ -85,7 +103,7 @@ export const historyArea = (page: Page): Locator => page.locator("aside[aria-lab
 
 /** 图标栏「历史」（停在作者上次看的那一样：全书或单项）；等历史页画出来，回 `historyArea`。 */
 export async function openHistoryPage(page: Page): Promise<Locator> {
-  await railItem(page, "历史").click();
+  await clickRailPage(page, "历史");
   await expect(historyPage(page)).toBeVisible();
   return historyArea(page);
 }

@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
-import { goTo, openMore, rail, railItem, type RailPage } from "./lib/nav";
+import { clickRailPage, goTo, openMore, rail, railItem, type RailPage } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
@@ -96,9 +96,15 @@ for (const [width, height] of [
     }
     // 历史、设置两页（作者 11-15 批，单子 order-history-settings-pages：「1440×900、1280×800 两种窗口下，历史页、设置页和别的七页一样不挤」）。
     for (const label of ["历史", "设置"] as const) {
-      await railItem(page, label).click();
-      await expect(railItem(page, label)).toHaveAttribute("aria-current", "page");
-      await expect(rail(page).locator('[aria-current="page"]')).toHaveCount(1);
+      // 1280×800 放不下，历史、设置挪进了「更多」（作者 11-17，单子 order-rail-overflow）：从「更多」里点；亮的是「更多」上那个小点（图标栏里没有亮的那一颗）。
+      await clickRailPage(page, label);
+      if ((await railItem(page, label).count()) > 0) {
+        await expect(railItem(page, label)).toHaveAttribute("aria-current", "page");
+        await expect(rail(page).locator('[aria-current="page"]')).toHaveCount(1);
+      } else {
+        await expect(railItem(page, "更多").locator("[data-rail-more-current]")).toBeVisible();
+        await expect(rail(page).locator('[aria-current="page"]')).toHaveCount(0);
+      }
       await page.waitForTimeout(400);
       await expect.soft(page.locator("[data-squeezed]"), `${label} 糊了`).toHaveCount(0);
       // 中间那一块不横滚、不被挤到比 360 还窄（同各页「最少要多宽」那一档）。
@@ -232,14 +238,19 @@ test("时序图：左栏线的清单当图例，点哪条线图上就换成哪�
   点它点满 3 分钟）。现在只有中间那几组自己滚（`data-rail-pages`）：每一项滚进来以后整颗在窗口里、点得到；书架钉在顶上、浮窗 / 设置 / 更多钉在
   底下，整颗在窗口里；「更多」弹出来的菜单整个在窗口里、点得到（不经过会裁的那一层）。
 */
-test("窗口矮（1440×400）：图标栏中间那几组自己滚，七页每一项滚得到、点得到；书架、浮窗 / 设置 / 更多整颗在窗口里；「更多」的菜单不被裁", async ({ page }) => {
+/*
+  ~~书架、浮窗 / 设置 / 更多整颗在窗口里~~：作者 11-17（单子 order-rail-overflow）起放不下时左下那几颗挪进「更多」，400 高时历史、浮窗、设置都在「更多」里，图标栏底下只剩「更多」
+  （挪的先后、点得开那一套见 rail-overflow.spec.ts）。这一条照旧守中间那几组滚得动、「更多」的菜单不被裁。
+*/
+test("窗口矮（1440×400）：图标栏中间那几组自己滚，七页每一项滚得到、点得到；书架、更多整颗在窗口里（历史 / 浮窗 / 设置挪进了「更多」）；「更多」的菜单不被裁", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 400 });
   await page.goto("/");
   const inWindow = (box: { y: number; height: number } | null) => box !== null && box.y >= -0.5 && box.y + box.height <= 400.5;
-  for (const label of ["书架", "浮窗", "设置", "更多"] as const) {
+  for (const label of ["书架", "更多"] as const) {
     const item = label === "书架" ? page.getByRole("button", { name: "回到书架", exact: true }) : railItem(page, label);
     expect(inWindow(await item.boundingBox()), `${label}不整颗在窗口里`).toBe(true);
   }
+  for (const label of ["历史", "浮窗", "设置"] as const) await expect(railItem(page, label), `${label}还在图标栏里`).toHaveCount(0);
   for (const label of PAGES) {
     const item = railItem(page, label);
     // 不靠 Playwright 自己滚：先照浏览器的办法滚进来（`scrollIntoView`），再量它在不在窗口里——中间那一层不滚的话这一步滚不动，量出来在窗口外。

@@ -200,7 +200,8 @@ test("浮窗那一项在图标栏左下角（浮窗 / 设置 / 更多）：每�
   批的左侧导航把它挪进了图标栏，单子：「圆钮原来会的（点开、悬停弹出全部浮窗的列表）都搬过来；不再能拖」。下面这一条反过来守：按住拖它不跟着走。
 */
 test("浮窗那一项不能拖：按住往外拖，它待在图标栏里原处；悬停照旧出列表，点一下收、再点开", async ({ page }) => {
-  await page.setViewportSize({ width: 1180, height: 760 });
+  // ~~1180×760~~：760 高时图标栏放不下，浮窗那一项挪进了「更多」（作者 11-17，单子 order-rail-overflow；那一套见 rail-overflow.spec.ts）。这一条守的是它在图标栏里时不跟手，换成放得下的高。
+  await page.setViewportSize({ width: 1180, height: 900 });
   await page.goto(world.baseURL);
   await go(page, "创作");
   await modelProbeSettled(page);

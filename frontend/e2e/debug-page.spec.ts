@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
-import { railItem } from "./lib/nav";
+import { clickRailPage, railItem } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /*
@@ -161,7 +161,7 @@ async function noHorizontalOverflow(page: Page) {
   expect(widths.list![0]).toBeLessThanOrEqual(widths.list![1] + 1);
 }
 
-test("设置里开 / 关开发者模式：图标栏「调试」出现在「历史」上面、刷新后照旧；关掉就没了，开着的调试标签跟着关", async ({ page }) => {
+test("设置里开 / 关开发者模式：图标栏「调试」出现在「历史」上面（1440×900 放不下，在「更多」最上面）、刷新后照旧；关掉就没了，开着的调试标签跟着关", async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto("/");
   await expect(railItem(page, "历史")).toBeVisible();
@@ -177,33 +177,49 @@ test("设置里开 / 关开发者模式：图标栏「调试」出现在「历�
   const toggle = settings.getByRole("switch", { name: "开发者模式" });
   await expect(toggle).not.toBeChecked();
   await toggle.check();
+  /*
+    ~~图标栏「调试」出现在「历史」上面（1440×900）~~：1440×900 多一颗调试就放不下（「协作」被挤出去 49px，DEBUG-FE 报告第 1 条），作者 11-17 定放不下时挪进「更多」、先挪调试
+    （单子 order-rail-overflow，那一套见 rail-overflow.spec.ts）。所以 1440×900 它在「更多」最上面；窗口高到放得下（1440×1000）时在「历史」上面、挨着它（同一组）。
+  */
+  await expect(railItem(page, "调试")).toHaveCount(0);
+  await railItem(page, "更多").click();
+  await expect(page.locator("[data-rail-more-menu]").getByRole("button").first()).toHaveText("调试");
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await expect(railItem(page, "调试")).toBeVisible();
-  // 在「历史」上面、挨着它（同一组）。
   const debugBox = (await railItem(page, "调试").boundingBox())!;
   const historyBox = (await railItem(page, "历史").boundingBox())!;
   expect(debugBox.y + debugBox.height).toBeLessThanOrEqual(historyBox.y + 1);
   expect(historyBox.y - (debugBox.y + debugBox.height)).toBeLessThan(8);
   await shoot(page, "9-设置-开发者模式.png");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(railItem(page, "调试")).toHaveCount(0);
 
-  // 刷新：照旧开着。
+  // 刷新：照旧开着（还在「更多」里）。
   await page.reload();
-  await expect(railItem(page, "调试")).toBeVisible();
-  await railItem(page, "调试").click();
+  await clickRailPage(page, "调试");
   const debugTab = page.getByRole("tab", { name: "调试", exact: true });
   await expect(debugTab).toHaveAttribute("aria-selected", "true");
   await expect(debugPage(page)).toBeVisible();
-  await expect(railItem(page, "调试")).toHaveAttribute("aria-current", "page");
+  // 亮的是它：在「更多」里，就是「更多」上那个小点、菜单里那一行是当前（图标栏里时是那一颗 aria-current）。
+  await expect(railItem(page, "更多").locator("[data-rail-more-current]")).toBeVisible();
+  await railItem(page, "更多").click();
+  await expect(page.locator("[data-rail-more-menu]").getByRole("button", { name: "调试", exact: true })).toHaveAttribute("aria-current", "page");
+  await page.keyboard.press("Escape");
   // 调试只有一份：再点一下还是那一个标签。
-  await railItem(page, "调试").click();
+  await clickRailPage(page, "调试");
   await expect(page.getByRole("tab", { name: "调试", exact: true })).toHaveCount(1);
 
-  // 回设置关掉：图标栏那一颗没了，调试标签跟着关。
-  await railItem(page, "设置").click();
+  // 回设置关掉：调试那一颗没了（图标栏里、「更多」里都没有），调试标签跟着关。
+  await clickRailPage(page, "设置");
   await page.getByRole("navigation", { name: "设置分类" }).locator('[data-settings-category="developer"]').click();
   await expect(settings.getByRole("switch", { name: "开发者模式" })).toBeChecked();
   await settings.getByRole("switch", { name: "开发者模式" }).uncheck();
   await expect(railItem(page, "调试")).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "调试", exact: true })).toHaveCount(0);
+  await railItem(page, "更多").click();
+  await expect(page.locator("[data-rail-more-menu]").getByRole("button", { name: "调试", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await page.reload();
   await expect(railItem(page, "历史")).toBeVisible();
   await expect(railItem(page, "调试")).toHaveCount(0);
@@ -265,7 +281,7 @@ test("真跑四轮：七段都在、上下文按段和发出去的一致、工�
   expect(asked[0].userText).toContain(FAKE_KEY);
 
   // —— 开调试页：开在不是协作的那一组；缺省是看得见的那个协作标签里那条对话、最新那一轮 ——
-  await railItem(page, "调试").click();
+  await clickRailPage(page, "调试");
   await expect(page.getByRole("tab", { name: "调试", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("combobox", { name: "选择对话" })).toHaveValue(threadId);
   const list = debugList(page).locator("[data-debug-round]");
