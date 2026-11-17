@@ -1,3 +1,4 @@
+import { useThemeChoice } from "../appearance";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import {
@@ -17,7 +18,7 @@ import {
   type RoundOutcomeState,
   type ThreadFilter,
 } from "./collabOutcome";
-import { STATUS_INK, STATUS_WORD } from "../statusWords";
+import { STATUS_INK, STATUS_WORD, themedInk } from "../statusWords";
 import { Glyph, Spinner } from "../ui";
 import { useAnsweringThreads } from "./answering";
 import { Notice } from "./CollabThread";
@@ -321,6 +322,8 @@ const MARK_TITLE: Readonly<Record<MarkState, string>> = {
  * - 外面一层 `aria-hidden`：读屏不念这一排（这一行按钮的名字是第一句、「当前」、红点、「N 轮」和时间），`title` 只给鼠标。
  */
 export function RoundMarks({ marks }: { marks: readonly MarkState[] }) {
+  // 墨点色在 JS 里按主题换（`statusWords.ts` 的 `themedInk`）：换主题时这里跟着重画。
+  useThemeChoice();
   return (
     <span aria-hidden="true" data-round-marks className="flex h-[11px] min-w-0 flex-wrap items-center gap-x-1 overflow-hidden">
       {marks.map((state, index) => (
@@ -329,7 +332,7 @@ export function RoundMarks({ marks }: { marks: readonly MarkState[] }) {
           data-mark={state}
           title={MARK_TITLE[state]}
           className="flex h-[11px] w-[11px] shrink-0 items-center justify-center text-[11px]"
-          style={{ color: MARK_INK[state] }}
+          style={{ color: themedInk(MARK_INK[state]) }}
         >
           {state === "unknown" ? (
             <span data-mark-dot="" className="h-1 w-1 rounded-full bg-current" />

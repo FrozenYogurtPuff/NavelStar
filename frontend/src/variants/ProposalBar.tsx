@@ -1,9 +1,10 @@
+import { useThemeChoice } from "../appearance";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { FAMILY_GLYPH } from "../agent/ChangeListPanel";
 import { STILL_SAVING_TITLE } from "../agent/proposalEdits";
 import { kindBadges } from "../changeList";
 import { useSession, type LiveOverviewRow } from "../session";
-import { STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
+import { STATUS_INK, STATUS_WORD, statusInk, type CardStatus } from "../statusWords";
 import { Chevron, Glyph, Spinner } from "../ui";
 import { BarJoinContext } from "./barJoin";
 import { useDiffViewOnPage } from "./DiffViewPicker";
@@ -377,6 +378,8 @@ function OverviewRow({
   pick: { on: boolean; disabled: boolean; onChange: (checked: boolean) => void } | null;
   onPreview: () => void;
 }) {
+  // 墨点色在 JS 里按主题换（`statusWords.ts` 的 `themedInk`）：换主题时这里跟着重画。
+  useThemeChoice();
   const badges = row.face === null ? null : kindBadges(row.face.kind);
   const title = row.face?.title ?? "";
   return (
@@ -410,7 +413,7 @@ function OverviewRow({
         aria-label={STATUS_WORD[row.status]}
         title={STATUS_WORD[row.status]}
         className="flex h-4 w-4 shrink-0 items-center justify-center text-[11px]"
-        style={{ color: STATUS_INK[row.status] }}
+        style={{ color: statusInk(row.status) }}
       >
         <Glyph name={STATUS_GLYPH[row.status]} />
       </span>

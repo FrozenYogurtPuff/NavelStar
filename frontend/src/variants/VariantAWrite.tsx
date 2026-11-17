@@ -76,6 +76,7 @@ import {
   useSession,
   type Session,
 } from "../session";
+import { useDataColor } from "../theme/dataColor";
 // 删卷、挪章那两处用（作者 09-30）。单独一行：上面那一段 import fe 那一边也在改。
 import type { VolumeDissolvePlan } from "../session";
 // 采纳 AI 改字段表 / 节点模板（EXP-BATCH4 P2）：会清掉值先问作者（同设置里删有值的字段那一个框），替 AI 按的那只手回 needs_author。单独几行，理由同上。
@@ -1079,6 +1080,8 @@ function StructureTree({
 }) {
   const session = useSession();
   const { chapter } = useChapter();
+  // 节拍色是作者给的数据色：深色主题下只调明暗（`theme/dataColor.ts`），只在画的地方换。
+  const shownData = useDataColor();
   /**
    * Which row in the tree below is the open one — null in a work with no
    * chapters, where the loop that reads it never runs because there is no
@@ -1811,7 +1814,7 @@ function StructureTree({
                       /** 改名那一条（`beat.fields` 的标题）：名字那一格的前后，作者能直接在新名字上改（见下面画名字那一格）。 */
                       const titleDiff = beatMark?.of === "changed" ? beatMark.fields.find((one) => one.key === "title") : undefined;
                       const editing = editingBeatId === beat.id;
-                      const color = beat.color;
+                      const color = shownData(beat.color);
                       // 本章总览「节拍」那一段报的也是这一个数（`beatCharacterCount`，同一个函数）。
                       const characterCount = beatCharacterCount(itemText, beat.range);
                       return (
@@ -2299,6 +2302,7 @@ const HEADER_LINE_PLAIN = "text-(color:--c-514840) hover:bg-(color:--c-f2ede5)";
  */
 function ChapterPlanNodes({ chapterId }: { chapterId: string }) {
   const session = useSession();
+  const shownData = useDataColor();
   const work = session.planWork;
   const nodes = useMemo(() => chapterPlanNodes(work, chapterId), [work, chapterId]);
   const [open, setOpen] = useState(false);
@@ -2321,7 +2325,7 @@ function ChapterPlanNodes({ chapterId }: { chapterId: string }) {
   // 换一章时收起（列的是上一章的）。
   useEffect(() => setOpen(false), [chapterId]);
   if (nodes.length === 0) return null;
-  const colorOf = (node: PlanNode) => work.lines.find((line) => line.id === node.lineId)?.color ?? "#b3a89c";
+  const colorOf = (node: PlanNode) => shownData(work.lines.find((line) => line.id === node.lineId)?.color ?? "#b3a89c");
   const go = (node: PlanNode) => {
     setOpen(false);
     session.revealCard({ kind: "planNode", id: node.id });
@@ -8567,6 +8571,8 @@ export function WriteSurface() {
       <main
         ref={writeColumn}
         style={centerStyle}
+        // 主题「正文纸面」管的那一块：写字那一栏（含本章总览），挑了别的纸面时这一栏另有一组颜色（`theme/engine.ts` 的 `ZONE_SELECTORS.paper`）。
+        data-theme-zone="paper"
         {...squeezeProps(centerGuard.squeezed)}
         className={`relative flex min-h-0 min-w-0 flex-1 flex-col bg-(color:--c-fffdf9) ${SQUEEZE_CLASS}`}
       >

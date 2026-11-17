@@ -82,7 +82,11 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/test-setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
-    css: false,
+    /*
+      样式文件在单元测试里一律是空的（jsdom 不算样式，快）。~~`css: false`~~ 只放行一个：主题读调色板用的 `index.css?raw`（原文字符串，`src/theme/palette.ts`）——
+      不放行的话那张表是空的，主题算法的测试问的是一张空表。只是原文，不过 Tailwind、不进 jsdom 的样式。
+    */
+    css: { include: [/index\.css\?raw$/] },
     /**
      * 满负载下别把「还没跑完」判成「失败」。
      *

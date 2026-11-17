@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type MouseEvent } from "react";
+import { useDataColor } from "../theme/dataColor";
 import { useRemembered, useRestorePageScroll } from "../pageMemory";
 import {
   chronologyAxis,
@@ -130,6 +131,8 @@ function Chart({
 
   // Resolving every position's story time is the expensive part of a redraw,
   // and the pointer moving must not pay for it.
+  // 线色是作者给的数据色：深色主题下只调明暗（`theme/dataColor.ts`），只在画的地方换。
+  const shownData = useDataColor();
   const axis = useMemo(
     () => chronologyAxis(currentWork, mode, { lineId, expanded, rowExpanded }),
     [currentWork, mode, lineId, expanded, rowExpanded],
@@ -323,7 +326,7 @@ function Chart({
             data-testid={`trace-${trace.nodeId}`}
             points={trace.points.map((point) => `${colX(point.col)},${rowY(point.row)}`).join(" ")}
             fill="none"
-            stroke={lineColor(currentWork, trace.lineId)}
+            stroke={shownData(lineColor(currentWork, trace.lineId))}
             strokeWidth={1.5}
             strokeLinejoin="round"
             strokeLinecap="round"
@@ -375,7 +378,7 @@ function Chart({
                   x2={x}
                   y1={Math.min(...ys)}
                   y2={Math.max(...ys)}
-                  stroke={markColor(currentWork, placed[0][1])}
+                  stroke={shownData(markColor(currentWork, placed[0][1]))}
                   strokeWidth={1}
                   opacity={0.22}
                 />
@@ -386,7 +389,7 @@ function Chart({
                   key={`${column.id}-${at}`}
                   x={x}
                   y={rowY(at)}
-                  color={markColor(currentWork, mark)}
+                  color={shownData(markColor(currentWork, mark))}
                   tier={mark.tier}
                 />
               ))}

@@ -1,4 +1,5 @@
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
+import { useDataColor } from "../theme/dataColor";
 import { Glyph } from "../ui";
 
 /**
@@ -143,9 +144,10 @@ export const LIST_ROW_NAME = "min-w-0 flex-1 truncate";
 /** 右边那一格（数字 / 「N 个节点」）。 */
 export const LIST_ROW_META = "shrink-0 whitespace-nowrap text-[11.5px] text-(color:--c-a1968b)";
 
-/** 行首的小圆点。 */
+/** 行首的小圆点。`color` 是作者给的线色（数据色）：深色主题下只调明暗（`theme/dataColor.ts`），传进来的是原值。 */
 export function ListDot({ color }: { color: string }) {
-  return <span aria-hidden="true" className="inline-block h-[7px] w-[7px] rounded-full" style={{ backgroundColor: color }} />;
+  const shown = useDataColor();
+  return <span aria-hidden="true" className="inline-block h-[7px] w-[7px] rounded-full" style={{ backgroundColor: shown(color) }} />;
 }
 
 /** 子项（当前章的节拍、时间点文件夹里的点）：往里缩、左边一条细竖线连着（原型 `.kids`）。 */

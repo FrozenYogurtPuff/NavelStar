@@ -659,6 +659,18 @@ const drawnGlyphs: Record<string, ReactNode> = {
       <path d="M8 1.8c.45 3.15 1.75 4.45 6.2 6.2-4.45 1.75-5.75 3.05-6.2 6.2-.45-3.15-1.75-4.45-6.2-6.2 4.45-1.75 5.75-3.05 6.2-6.2z" />
     </svg>
   ),
+  /*
+   * 「外观」（主题第 2 段，单子 order-themes 第 4 节）：设置页列表栏那一类、外观页「自定义」那张卡。一块调色盘——圆盘缺一角当拇指孔，上面三个色点。描边、
+   * `currentColor`、`1em` 见方，粗细同 `sparkle`（1.4）。
+   */
+  palette: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="palette" className="h-[1em] w-[1em]">
+      <path d="M8 2.2a5.8 5.8 0 1 0 0 11.6c1 0 1.5-.6 1.5-1.3 0-.9-.8-1.2-.8-2 0-.7.6-1.2 1.4-1.2h1.5c1.6 0 2.6-1.1 2.6-2.6C14.2 4.4 11.4 2.2 8 2.2z" />
+      <circle cx="5.2" cy="7" r=".7" />
+      <circle cx="7.6" cy="4.9" r=".7" />
+      <circle cx="10.4" cy="5.6" r=".7" />
+    </svg>
+  ),
 };
 
 /**

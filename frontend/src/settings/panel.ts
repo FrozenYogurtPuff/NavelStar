@@ -59,7 +59,7 @@ export type SettingsScope = "work" | "home";
 
 /** 左侧分类。**由数组驱动**：加一项是加数据，不是改结构（design 8.7）。 */
 // ~~`"collab"`~~：「协作」那一类单 32 整个拿掉了（里面只有那两项设置）。
-export type SettingsCategoryId = "model" | "works" | "rules" | "skills" | "persona" | "developer";
+export type SettingsCategoryId = "appearance" | "model" | "works" | "rules" | "skills" | "persona" | "developer";
 
 /**
  * 打开设置框以后落到哪一节（单子 order-compaction-fix：对话底下「窗口太小」那一句的「前往设置」）。
@@ -120,7 +120,12 @@ export const RULES_CATEGORY_LABEL = "写作守则";
  */
 export const SKILLS_CATEGORY_LABEL = "技能";
 
+/** 「外观」（主题）这两个字只有这一份：设置页列表栏、书架设置框、别处指路都用它。 */
+export const APPEARANCE_CATEGORY_LABEL = "外观";
+
 export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
+  // 外观（主题，单子 order-themes 第 4 节，作者 11-15 批）：「通用 · 所有书都用这一份」那一组的第一类；跟着这台电脑（`appearance.ts`），主页和书里都画。
+  { id: "appearance", label: APPEARANCE_CATEGORY_LABEL },
   { id: "model", label: "模型" },
   { id: "works", label: WORKS_CATEGORY_LABEL },
   { id: "rules", label: RULES_CATEGORY_LABEL, bookBound: true },
@@ -144,7 +149,8 @@ export const DEVELOPER_MODE_HINT = "打开后，左侧图标栏多一个「调�
 export const SETTINGS_PAGE_GROUPS: readonly { readonly key: "book" | "general"; readonly title: string; readonly ids: readonly SettingsCategoryId[] }[] = [
   { key: "book", title: "本书", ids: ["rules"] },
   // 「开发者」排在通用那一组最后（单子 order-debug-mode 第 1 节）。
-  { key: "general", title: "通用 · 所有书都用这一份", ids: ["model", "skills", "persona", "works", "developer"] },
+  // 「外观」排在通用那一组最前（单子 order-themes 第 4 节）。
+  { key: "general", title: "通用 · 所有书都用这一份", ids: ["appearance", "model", "skills", "persona", "works", "developer"] },
 ];
 
 /**
@@ -152,6 +158,7 @@ export const SETTINGS_PAGE_GROUPS: readonly { readonly key: "book" | "general"; 
  * （改了面板里的标题这里跟着改；设置页的单元测试按几个常用词查）。
  */
 export const SETTINGS_SECTION_TITLES: Readonly<Record<SettingsCategoryId, readonly string[]>> = {
+  appearance: ["主题", "自定义", "主配色", "正文纸面", "最左栏", "强调色", "背景图", "深色"],
   model: ["服务商档案", "对话模型", "正文模型", "索引层", "上下文窗口设置", "启用的模型", "思考深度"],
   rules: ["适用范围", "新的写作守则"],
   skills: ["技能文件夹", "重新读取"],

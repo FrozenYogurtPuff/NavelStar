@@ -25,6 +25,7 @@ import { imeComposing } from "../ime";
 import { chapterLabel, derivedTextRefs, derivedTimeRange, nodeNumber, planNodeAtCaret, timeTitle } from "../model";
 import { liveLockLead } from "../liveMode";
 import { useLiveLock, useSession, type WriteRefusal } from "../session";
+import { useDataColor } from "../theme/dataColor";
 import type { FieldDef, FieldValue, NarrativeSpan, PlanNode, StoryLine, TextRef, Work } from "../types";
 import { emptyValue } from "../fieldTemplates";
 import { useFieldSizingFallback } from "../fieldSizingFallback";
@@ -484,6 +485,8 @@ function LiveRefsTag({ change, className }: { change: { before: string; after: s
  */
 const OutlineRowView = memo(function OutlineRowBody({ row, cascade = false }: { row: model.OutlineRow; cascade?: boolean }) {
   const ctx = useRowCtx();
+  // 线色是作者给的数据色：深色主题下只调明暗（`theme/dataColor.ts`），只在画的地方换。
+  const shownData = useDataColor();
   const recalled = ctx.recalled;
   const { node, depth, number, hasChildren, collapsed, matched, children } = row;
   // 这一行那颗锁（见 `RowContext.lockView`）：对象、点一下都按节点 id 记住，按钮样子没变就不重画（`LockButton` 是 memo 的）。
@@ -492,7 +495,7 @@ const OutlineRowView = memo(function OutlineRowBody({ row, cascade = false }: { 
   const selected = ctx.selectedId === node.id;
   // 画着影子时不开摘要框（打不进字，开着反倒把预览那一行的 diff 盖掉）。
   const editingSummary = ctx.editingSummaryId === node.id && !ctx.locked;
-  const color = ctx.lineColor(node.lineId);
+  const color = shownData(ctx.lineColor(node.lineId));
   const bullet = toneAt(BULLET_SIZE, depth);
   /*
     live mode（作者 10-06：「合并前必须补齐 live mode 的对比」）。影子照原来那棵节点树的问法（`liveShadowOf`，按线 + 上级认组）：这一行
@@ -1034,6 +1037,8 @@ const refusal = (why: string): WriteRefusal => ({ why, wait: false });
 
 export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFrame }) {
   const session = useSession();
+  // 线色是作者给的数据色：深色主题下只调明暗（`theme/dataColor.ts`），只在画的地方换。
+  const shownData = useDataColor();
   const work = session.planWork;
   const present = useMemo<model.OutlineDraft>(() => ({ lines: work.lines, nodes: work.nodes }), [work.lines, work.nodes]);
   const lines = model.linesInOrder(present);
@@ -2098,7 +2103,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             <Caret open={!folded} className="!text-[10px]" />
           </button>
         ) : null}
-        <span aria-hidden="true" className={`shrink-0 rounded-full ${grouped ? "h-5 w-[5px]" : "h-7 w-1.5"}`} style={{ backgroundColor: line.color }} />
+        <span aria-hidden="true" className={`shrink-0 rounded-full ${grouped ? "h-5 w-[5px]" : "h-7 w-1.5"}`} style={{ backgroundColor: shownData(line.color) }} />
         <h2 className={`min-w-0 truncate font-serif text-(color:--c-2d3733) ${grouped ? "text-[19px]" : "text-[26px] leading-tight"}`}>{line.title}</h2>
         {/*
           节点模板那一枚小签，一直摆着（作者 10-21：「故事计划里的故事线，模板还有字段在前端无法修改，只能ai改吗？这个应该前端也支持修改的。」）：

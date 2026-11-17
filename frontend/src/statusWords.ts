@@ -61,22 +61,48 @@ export const STATUS_INK: Readonly<Record<CardStatus, string>> = {
 export const LINE_TINT = 0.14;
 export const LINE_TINT_HOVER = 0.24;
 
+/**
+ * 这一族颜色在眼前这一套主题里的样子（主题第 2 段）：JS 里拿色值取通道、加透明度、混白、压黑，换成 `var()` 就算不出来（第 1 段没收进调色板，
+ * `themeColors.test.ts` 的名单），所以先按主题的规则换好色值再算。默认主题原样返回同一个字串（一个像素不变）。画它们的组件要跟着主题重画
+ * （`useThemeChoice()`，各处写着）。
+ *
+ * 换法由 `theme/apply.ts` 开页时登记进来（`setInkMapper`），这一份不 import 主题那一套：e2e 在 node 里直接读 `STATUS_INK`（`round-mark-icons.spec.ts`），
+ * 牵进外观设置、调色板原文（`index.css?raw`）那一串它加载不了。没登记（单元测试）就是原样。
+ */
+let inkMapper: (key: string) => string = (key) => (key.startsWith("#") ? key : `#${key}`);
+
+export function setInkMapper(mapper: (key: string) => string): void {
+  inkMapper = mapper;
+}
+
+/** 某一种颜色（`#rrggbb` 或不带 `#` 的六位）按眼前的主题换成的样子，`#rrggbb`。 */
+export function themedInk(hex: string): string {
+  return inkMapper(hex);
+}
+
+/** 这一档墨点色（按眼前的主题）。 */
+export function statusInk(status: CardStatus): string {
+  return themedInk(STATUS_INK[status]);
+}
+
 /** 这一档墨点色加透明度（`rgba(…)`）。 */
 export function inkTint(status: CardStatus, alpha: number): string {
-  const hex = STATUS_INK[status];
+  const hex = statusInk(status);
   const channel = (at: number) => Number.parseInt(hex.slice(at, at + 2), 16);
   return `rgba(${channel(1)}, ${channel(3)}, ${channel(5)}, ${alpha})`;
 }
 
-const inkChannels = (status: CardStatus) =>
-  [1, 3, 5].map((at) => Number.parseInt(STATUS_INK[status].slice(at, at + 2), 16));
+const channelsOf = (hex: string) => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16));
+const inkChannels = (status: CardStatus) => channelsOf(statusInk(status));
 
 /**
  * 这一档墨点色按 `share` 混进白底，**不透明**（`rgb(…)`）：和 `inkTint` 叠在白底上是同一个颜色，只是先合成好。给浮在正文上的东西用
  * （live 胶囊）——半透明的底会透出底下的正文。
  */
 export function inkWash(status: CardStatus, share: number): string {
-  const [r, g, b] = inkChannels(status).map((one) => Math.round(255 * (1 - share) + one * share));
+  // 「白底」是眼前这一套的白（深色主题里是深色的卡面），默认主题就是 255。
+  const paper = channelsOf(themedInk("ffffff"));
+  const [r, g, b] = inkChannels(status).map((one, at) => Math.round(paper[at] * (1 - share) + one * share));
   return `rgb(${r}, ${g}, ${b})`;
 }
 

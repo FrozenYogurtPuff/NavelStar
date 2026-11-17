@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
+import { useDataColor } from "../theme/dataColor";
 import { DIFF_SIDE, markClass } from "../diff";
 import { isEmptyValue } from "../fieldTemplates";
 import { PLAN_NODE_HISTORY, requestItemHistory } from "../history/itemHistoryRequest";
@@ -64,6 +65,8 @@ export function OutlineDetails({
   onLineSettings: (lineId: string) => void;
 }) {
   const session = useSession();
+  // 线色是作者给的数据色：深色主题下只调明暗（`theme/dataColor.ts`）。
+  const shownData = useDataColor();
   const locked = session.liveLocked;
   const openPicker = usePicker();
   const [refEditorOpen, setRefEditorOpen] = useState(false);
@@ -122,7 +125,7 @@ export function OutlineDetails({
   return (
     <aside aria-label="节点详情" className="flex flex-col">
       <header className="flex items-center gap-1.5 text-[12px] text-(color:--c-a0958a)">
-        <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: line?.color ?? "#9a8f84" }} />
+        <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: shownData(line?.color ?? "#9a8f84") }} />
         <span className="min-w-0 truncate">{line?.title ?? "故事线"}</span>
         <span aria-hidden="true">·</span>
         <span className="tabular-nums">{number}</span>
@@ -482,11 +485,12 @@ export function OutlineDetails({
 export function ProposedNodeDetails({ add }: { add: LiveNodeAdd }) {
   const label = "text-[12px] tracking-[0.04em] text-(color:--c-a0958a)";
   const recalled = useLiveRecalled();
+  const shownData = useDataColor();
   return (
     // 整份是新版那一侧（这个节点还不在书里，`DIFF_SIDE.after`）：显示旧版时不画——旧版里没有这个节点。
     <aside aria-label="节点详情" data-live-node-add={add.id} className={`${DIFF_SIDE.after} flex flex-col`}>
       <header className="flex items-center gap-1.5 text-[12px] text-(color:--c-a0958a)">
-        <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: add.line.color ?? "#9a8f84" }} />
+        <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: shownData(add.line.color ?? "#9a8f84") }} />
         <span className="min-w-0 truncate">{add.line.title}</span>
         <span aria-hidden="true">·</span>
         <span className="shrink-0 rounded bg-(color:--c-dff0e2) px-1.5 text-[11px] leading-[18px] text-(color:--c-2f6b41)">{liveAddedWord(recalled)}</span>

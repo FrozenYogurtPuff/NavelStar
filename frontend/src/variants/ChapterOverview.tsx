@@ -3,6 +3,7 @@ import { chapterOverview, OVERVIEW_EMPTY, type OverviewCard, type OverviewCardTa
 import { CHARACTER_COUNT_RULE } from "../manuscript";
 import { chapterHeading, UNNAMED_CHAPTER } from "../model";
 import { useSession } from "../session";
+import { useDataColor } from "../theme/dataColor";
 import { Glyph, Tag } from "../ui";
 import { CategoryTag, RelationArrow } from "./cardCategoryUi";
 import { openCardAt } from "./openCardAt";
@@ -29,7 +30,9 @@ export function ChapterOverview({ chapterId, text, onClose }: { chapterId: strin
   const chapter = work.chapters.find((one) => one.id === chapterId);
   const { number, name } = chapterHeading(work, chapterId);
   const volume = work.volumes.find((one) => one.id === chapter?.volumeId)?.title;
-  const lineColor = (lineId: string) => work.lines.find((line) => line.id === lineId)?.color ?? "#b3a89c";
+  // 线色、节拍色是数据色：深色主题下只调明暗（`theme/dataColor.ts`）。
+  const shown = useDataColor();
+  const lineColor = (lineId: string) => shown(work.lines.find((line) => line.id === lineId)?.color ?? "#b3a89c");
   const time = overview.time;
   const cards = overview.cards;
   const conceptRows = cards?.filter((row) => row.change.kind === "concept").length ?? 0;
@@ -99,13 +102,13 @@ export function ChapterOverview({ chapterId, text, onClose }: { chapterId: strin
             <>
               <div aria-hidden="true" className="flex h-2.5 overflow-hidden rounded-full bg-(color:--c-eee6dd)">
                 {overview.beats.map((beat) => (
-                  <span key={beat.id} data-overview-beat-bar={beat.id} style={{ width: `${(100 * beat.words) / totalWords}%`, backgroundColor: beat.color }} />
+                  <span key={beat.id} data-overview-beat-bar={beat.id} style={{ width: `${(100 * beat.words) / totalWords}%`, backgroundColor: shown(beat.color) }} />
                 ))}
               </div>
               <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px] text-(color:--c-5f554c)">
                 {overview.beats.map((beat) => (
                   <li key={beat.id} data-overview-beat={beat.id} className="flex items-center gap-1.5">
-                    <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ backgroundColor: beat.color }} />
+                    <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ backgroundColor: shown(beat.color) }} />
                     <span>{beat.title}</span>
                     <span className="tabular-nums text-(color:--c-a0958a)">{beat.words} 字</span>
                   </li>

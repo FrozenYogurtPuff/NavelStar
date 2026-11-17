@@ -1,3 +1,4 @@
+import { useThemeChoice } from "../appearance";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import type { WriteStatus } from "../api/writeQueue";
 import {
@@ -81,7 +82,7 @@ import { readChangeList, wroteChangeList, type Freshness } from "./changeListRea
 import { AUTO_RUNNING_TITLE, useAutoRunning } from "./autoMode";
 import { useAskBlocked } from "./roundRunning";
 import { STILL_SAVING_TITLE, aiPayloadOf, dropProposalEdit, holdUntilListed, rememberProposals, useUnsavedProposalEdits } from "./proposalEdits";
-import { HISTORY_WORD, inkTint, LINE_TINT, LINE_TINT_HOVER, STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
+import { HISTORY_WORD, inkTint, LINE_TINT, LINE_TINT_HOVER, STATUS_INK, STATUS_WORD, statusInk, type CardStatus } from "../statusWords";
 import { planChains, type PlanChain } from "../planChain";
 import { CardFaces, CardPeek, type CardView, Faces, facesFromDetail, NO_VALUE, stopRow } from "./proposalFaces";
 import { useFoldAnchor } from "./foldAnchor";
@@ -2639,6 +2640,8 @@ function CollectionLines({
   failed: ReadonlySet<string>;
   reveal: ((itemId: string) => void) | null;
 }) {
+  // 墨点色在 JS 里按主题换（`statusWords.ts` 的 `themedInk`）：换主题时这里跟着重画。
+  useThemeChoice();
   return (
     <ul data-collection-lines="" className="mt-2 divide-y divide-(color:--c-ebe3d8) border-t border-(color:--c-ebe3d8)">
       {items.map((item) => {
@@ -2679,7 +2682,7 @@ function CollectionLines({
                   aria-hidden="true"
                   data-status-ink=""
                   className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: STATUS_INK[status] }}
+                  style={{ backgroundColor: statusInk(status) }}
                 />
                 {STATUS_WORD[status]}
               </span>

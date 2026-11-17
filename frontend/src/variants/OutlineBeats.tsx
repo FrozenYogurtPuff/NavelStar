@@ -1,6 +1,7 @@
 import { ghostsAfter, NO_SHADOW, type LiveShadow } from "../liveShadow";
 import { CHARACTER_COUNT_RULE, manuscriptCharacterCount } from "../manuscript";
 import { beatsInTextOrder } from "../model";
+import { useDataColor } from "../theme/dataColor";
 import type { Chapter } from "../types";
 import {
   LiveGhostCapsule,
@@ -44,6 +45,8 @@ export function OutlineBeats({
 }) {
   const beats = beatsInTextOrder(chapter.beats);
   const recalled = useLiveRecalled();
+  // 节拍色是作者给的数据色：深色主题下只调明暗（`theme/dataColor.ts`）。
+  const shownData = useDataColor();
   // 「还没有节拍」只在什么都不画的时候说：live 正画着新添的一拍，这里画的是它。
   if (beats.length === 0 && shadow.ghosts.length === 0) {
     return (
@@ -93,7 +96,7 @@ export function OutlineBeats({
                 }`}
               >
                 <span className="tabular-nums text-(color:--c-a49686)">{index + 1}</span>
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: beat.color }} />
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: shownData(beat.color) }} />
                 <span className="truncate">
                   <LiveName mark={mark} title={label(beat.title)} />
                 </span>
@@ -138,7 +141,7 @@ export function OutlineBeats({
               } ${mark === undefined ? "hover:bg-white/70" : liveMarkClass(mark)}`}
             >
               <span className="w-4 shrink-0 text-right tabular-nums text-[11px] text-(color:--c-aca192)">{index + 1}</span>
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: beat.color }} />
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: shownData(beat.color) }} />
               <span className="min-w-0 flex-1 truncate">
                 <LiveName mark={mark} title={label(beat.title)} />
               </span>

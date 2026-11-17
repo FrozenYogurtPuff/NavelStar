@@ -1,3 +1,4 @@
+import { useThemeChoice } from "../appearance";
 import {
   useEffect,
   useLayoutEffect,
@@ -18,7 +19,7 @@ import { LOCKED_PROPOSAL_TITLE } from "../lockView";
 import { LAYER } from "../layers";
 import { scrubIndexAt, scrubSegments, type LiveSection } from "../liveScrubber";
 import { useSession, type LiveProgressRow } from "../session";
-import { HISTORY_WORD, inkShade, inkWash, STATUS_WORD, type CardStatus } from "../statusWords";
+import { HISTORY_WORD, inkShade, inkWash, STATUS_WORD, type CardStatus, themedInk } from "../statusWords";
 import { DrawerCaret, Glyph, SideArrow, Spinner } from "../ui";
 import { imeComposing } from "../ime";
 import { DiffViewPicker, useDiffViewOnPage } from "./DiffViewPicker";
@@ -130,7 +131,14 @@ export const LIVE_ON_COLOR = "rgb(243, 230, 207)";
 /** 在 live 里时那一段的底色：待处理 / 没有光标是 `LIVE_ON_COLOR`，全部处理完用已采纳那一档，别的档跟同名那一档。 */
 export function liveBarColor(tone: HeadTone): string {
   const ink = headToneInk(tone);
-  return ink === null ? LIVE_ON_COLOR : inkWash(ink, LIVE_BAR_WASH);
+  return ink === null ? liveOnColor() : inkWash(ink, LIVE_BAR_WASH);
+}
+
+/** `LIVE_ON_COLOR` 按眼前的主题（`statusWords.ts` 的 `themedInk`，主题第 2 段）：默认主题原样是那一串 `rgb(…)`。 */
+const LIVE_ON_KEY = "f3e6cf";
+function liveOnColor(): string {
+  const themed = themedInk(LIVE_ON_KEY);
+  return themed.slice(1) === LIVE_ON_KEY ? LIVE_ON_COLOR : themed;
 }
 
 /**
@@ -341,6 +349,8 @@ function deckShape(deck: LiveDeckHandle | null): string {
  * （那一栏下面紧接着一串提议，浮着就压在它们上面）。不给是原来的样子（单挂胶囊条的测试）。
  */
 export function LiveBar({ inline = false }: { inline?: boolean } = {}) {
+  // 墨点色在 JS 里按主题换（`statusWords.ts` 的 `themedInk`）：换主题时这里跟着重画。
+  useThemeChoice();
   const session = useSession();
   const ui = useLiveDeckUi();
   /** 作者在 diff 上改了、还没存上的那几条（`proposalEdits.ts`）：✓✓ 要同意的里头有它，✓✓ 就灰掉。 */
@@ -1192,6 +1202,8 @@ function RecalledBar({
   onExit: () => void;
   // ~~`raised`：live 要求开着「项目设置」框时叠在遮罩上面~~——设置是一页（作者 11-15），没有遮罩。
 }) {
+  // 墨点色在 JS 里按主题换（`statusWords.ts` 的 `themedInk`）：换主题时这里跟着重画。
+  useThemeChoice();
   const tone = headTone(false, recalled.outcome);
   return (
     <div

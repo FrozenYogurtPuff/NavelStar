@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { useDataColor } from "../theme/dataColor";
 import { useRemembered, useRestorePageScroll } from "../pageMemory";
 import { deleteWithUndo } from "../history/deleteUndo";
 import { FOLDER_HISTORY, TIME_POINT_HISTORY, requestItemHistory } from "../history/itemHistoryRequest";
@@ -906,6 +907,8 @@ function TimelineDetail({
   node: TimeNode;
 }) {
   const session = useSession();
+  // 线色是作者给的数据色：深色主题下只调明暗（`theme/dataColor.ts`），只在画的地方换。
+  const shownData = useDataColor();
   /**
    * 画着影子的时候这一栏也写不出去（L6）。判据同 `TimelineList` 的 `timelineLocked`
    * ——`session.liveLocked`，全仓一个；这一栏是另一个组件，拿不到那个局部量，所以在
@@ -1086,8 +1089,8 @@ function TimelineDetail({
                     <span
                       className="shrink-0 rounded px-1.5 py-0.5 text-[12px]"
                       style={{
-                        backgroundColor: `${lineColor(currentWork, planNode.lineId)}1a`,
-                        color: lineColor(currentWork, planNode.lineId),
+                        backgroundColor: `${shownData(lineColor(currentWork, planNode.lineId))}1a`,
+                        color: shownData(lineColor(currentWork, planNode.lineId)),
                       }}
                     >
                       {planNodeNumberLabel(currentWork, planNode.id)}

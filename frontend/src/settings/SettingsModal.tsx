@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Glyph } from "../ui";
 import { focusables, trapTarget } from "./focusTrap";
 import { LAYER } from "../layers";
+import { AppearancePanel } from "./AppearancePanel";
 import { DeveloperPanel } from "./DeveloperPanel";
 import { ModelPanel } from "./ModelPanel";
 import { PersonaPanel } from "./PersonaPanel";
@@ -166,6 +167,7 @@ export function SettingsModal({ initialCategory = "model", onClose }: SettingsMo
             {active === "persona" && <PersonaPanel />}
             {/* 「开发者」（单子 order-debug-mode 第 1 节）：书架上的设置框里也有。 */}
             {active === "developer" && <DeveloperPanel />}
+            {active === "appearance" && <AppearancePanel />}
           </div>
         </div>
       </div>

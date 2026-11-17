@@ -23,6 +23,7 @@ import "@fontsource-variable/noto-sans-sc/wght.css";
 import "@fontsource-variable/noto-serif-sc/wght.css";
 import { App } from "./App";
 import { stripVersionParam } from "./staleVersion";
+import { startTheme } from "./theme/apply";
 import "./index.css";
 // diff 三种看法（显示对照 / 显示新版 + / 显示旧版 −）的那几条规则：放在 Tailwind 的层外面，压得过红绿那几串类（文件头写了为什么）。
 import "./diffView.css";
@@ -38,6 +39,8 @@ import "./diffView.css";
 //
 // 地址里的 `?v=<版本>`（启动器开浏览器时加的，只为换一个缓存条目，单子 order-stale-page-cache）挂页面之前先去掉：书签里不留。
 stripVersionParam();
+// 主题（单子 order-themes 第 2 节）：挂 React 之前先把选的那一套挂上，不先闪一下默认的颜色；之后跟着外观设置变（`theme/apply.ts`）。
+startTheme();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />

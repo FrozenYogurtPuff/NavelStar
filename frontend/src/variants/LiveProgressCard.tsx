@@ -1,8 +1,9 @@
+import { useThemeChoice } from "../appearance";
 import { Fragment, useState, type ReactNode } from "react";
 import { FAMILY_GLYPH } from "../agent/ChangeListPanel";
 import { kindBadges } from "../changeList";
 import { useSession, type LiveProgressRow } from "../session";
-import { STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
+import { STATUS_INK, STATUS_WORD, statusInk, type CardStatus } from "../statusWords";
 import { Glyph } from "../ui";
 import { PROPOSAL_LIST_TITLE, ProposalListHead } from "./LiveHead";
 import { useLiveDeckUi } from "./liveDeckUi";
@@ -160,6 +161,8 @@ export function Progress({
   actions?: (row: LiveProgressRow, index: number) => ReactNode;
   head?: ReactNode;
 }) {
+  // 墨点色在 JS 里按主题换（`statusWords.ts` 的 `themedInk`）：换主题时这里跟着重画。
+  useThemeChoice();
   const count = (status: CardStatus) => rows.filter((row) => row.status === status).length;
   const shown = [...ALWAYS, ...SOMETIMES.filter((status) => count(status) > 0)];
   return (
@@ -259,7 +262,7 @@ export function Progress({
                   title={STATUS_WORD[row.status]}
                   data-status-ink=""
                   className="flex h-4 w-4 shrink-0 items-center justify-center text-[11px]"
-                  style={{ color: STATUS_INK[row.status] }}
+                  style={{ color: statusInk(row.status) }}
                 >
                   <Glyph name={STATUS_GLYPH[row.status]} />
                 </span>

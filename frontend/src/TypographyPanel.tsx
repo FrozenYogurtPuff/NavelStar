@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  BACKGROUNDS,
   FONTS,
   FONT_SIZES,
   INDENTS,
@@ -9,6 +8,8 @@ import {
   setAppearance,
   useAppearance,
 } from "./appearance";
+import { PAPER_SWATCHES } from "./theme/choice";
+import { customFrom, themeValue, type PaperChoice, type ThemeChoice } from "./theme/engine";
 import { LAYER } from "./layers";
 import { Glyph } from "./ui";
 
@@ -174,26 +175,38 @@ export function TypographyPanel({
             )}
             {row(
               "背景",
-              BACKGROUNDS.map((one) => (
-                <button
-                  key={one.id}
-                  type="button"
-                  aria-pressed={appearance.background === one.id}
-                  aria-label={one.label}
-                  title={one.label}
-                  onClick={() => setAppearance({ background: one.id })}
-                  /* 色块自己就是那一档的样子：底色是底色，里面那个「字」是墨色。
-                     只画底色的话，深色那一档看不出字还读不读得出来。 */
-                  style={{ background: one.background, color: one.ink }}
-                  className={`grid h-7 w-7 place-items-center rounded-md text-[12px] ring-1 transition ${
-                    appearance.background === one.id
-                      ? "ring-2 ring-(color:--c-b87819)"
-                      : "ring-(color:--c-e0d8ce) hover:ring-(color:--c-c9bcae)"
-                  }`}
-                >
-                  字
-                </button>
-              )),
+              /*
+                ~~纸白 / 纯白 / 米黄 / 豆绿 / 夜间五档、每档连着墨色（`appearance.ts` 的 `BACKGROUNDS`）~~——并进了主题的「正文纸面」（主题第 2 段，单子补：两样管的
+                是同一块）：这一排是它的快捷入口。「跟主题」= 正文纸面跟主配色（预设那一套自己的纸面）；别的几块 = 「自定义」里的正文纸面（从眼前这一套出发，
+                设置 → 外观里看得到）。墨色按纸面自己的深浅算，色块里那个「字」就是那一块上的墨色。
+              */
+              [
+                { id: "theme", label: "跟主题", paper: undefined },
+                ...PAPER_SWATCHES.map((one) => ({ id: one.id, label: one.label, paper: one.paper as PaperChoice })),
+              ].map((one) => {
+                const picked = samePaper(currentPaper(appearance.theme), one.paper);
+                const preview = withPaper(appearance.theme, one.paper);
+                return (
+                  <button
+                    key={one.id}
+                    type="button"
+                    aria-pressed={picked}
+                    aria-label={one.label}
+                    title={one.label}
+                    onClick={() => setAppearance({ theme: preview })}
+                    /* 色块自己就是那一档的样子：底色是底色，里面那个「字」是墨色。
+                       只画底色的话，深色那一档看不出字还读不读得出来。 */
+                    style={{ background: themeValue(preview, "fffdf9", "paper"), color: themeValue(preview, "302d2a", "paper") }}
+                    className={`grid h-7 w-7 place-items-center rounded-md text-[12px] ring-1 transition ${
+                      picked
+                        ? "ring-2 ring-(color:--c-b87819)"
+                        : "ring-(color:--c-e0d8ce) hover:ring-(color:--c-c9bcae)"
+                    }`}
+                  >
+                    字
+                  </button>
+                );
+              }),
             )}
             {row(
               "首行缩进",
@@ -220,4 +233,24 @@ export function TypographyPanel({
       )}
     </div>
   );
+}
+
+/** 眼前的正文纸面：预设、或者自定义里没动过 / 选「跟主配色」，都是「跟主题」（`undefined`）。 */
+function currentPaper(theme: ThemeChoice): PaperChoice | undefined {
+  const paper = theme.id === "custom" ? theme.custom.paper : undefined;
+  return paper?.mode === "derived" ? undefined : paper;
+}
+
+function samePaper(a: PaperChoice | undefined, b: PaperChoice | undefined): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+/** 换成这一块纸面以后的主题：「跟主题」在预设上什么都不变；别的是「自定义」（从眼前这一套出发）里的正文纸面。 */
+function withPaper(theme: ThemeChoice, paper: PaperChoice | undefined): ThemeChoice {
+  if (paper === undefined) {
+    if (theme.id !== "custom") return theme;
+    const { paper: _drop, ...rest } = theme.custom;
+    return { id: "custom", custom: rest };
+  }
+  return { id: "custom", custom: { ...customFrom(theme), paper } };
 }

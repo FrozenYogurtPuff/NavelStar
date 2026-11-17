@@ -4,6 +4,7 @@ import { useSession } from "../session";
 import { Glyph } from "../ui";
 import { LeftRail } from "../variants/LeftRail";
 import { LIST_ROW, LIST_ROW_NAME, LIST_ROW_OFF, LIST_ROW_ON, ListHead, ListNote, ListSearch, ListSection } from "../variants/ListSkeleton";
+import { AppearancePanel } from "./AppearancePanel";
 import { DeveloperPanel } from "./DeveloperPanel";
 import { ModelPanel } from "./ModelPanel";
 import {
@@ -29,6 +30,8 @@ export const LANDING_WAIT_MS = 10_000;
 
 /** 列表栏里每一类前面那一枚小图标（已有的 `Glyph`，不新画）。 */
 const CATEGORY_GLYPH: Readonly<Record<SettingsCategoryId, string>> = {
+  // 「外观」：一块调色盘（`ui.tsx` 的 `palette`）。
+  appearance: "palette",
   rules: "file",
   model: "sparkle",
   skills: "pen",
@@ -189,6 +192,7 @@ export function SettingsPage({ mainStyle }: { mainStyle?: CSSProperties }) {
             {activeCategory.id === "skills" && <SkillsPanel />}
             {activeCategory.id === "persona" && <PersonaPanel />}
             {activeCategory.id === "developer" && <DeveloperPanel />}
+            {activeCategory.id === "appearance" && <AppearancePanel />}
           </div>
         </div>
       </div>

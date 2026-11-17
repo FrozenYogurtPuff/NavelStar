@@ -28,11 +28,11 @@ import {
 } from "./liveShadow";
 import { DIFF_SIDE, diffTint, markClass } from "./diff";
 import { startAutoScroll } from "./dragAutoScroll";
+import { useDataColor } from "./theme/dataColor";
 import { editorLayoutStamp, editorOffsetOf, editorPointAt, editorText, editorTextLength } from "./editorOffsets";
 import { editEndingAt, mapSelection, mergeTyping, plainText, textChangeSpan } from "./textChange";
 import type { TextEdit } from "./findReplace";
 import {
-  BACKGROUNDS,
   FONTS,
   MEASURE_WIDTH,
   PARAGRAPH_SPACING_SHARE,
@@ -268,16 +268,18 @@ export function manuscriptLook(appearance: Appearance): {
   gap: ReturnType<typeof paragraphGapStyle>;
   indent: ReturnType<typeof paragraphIndentStyle> | null;
 } {
-  const palette = BACKGROUNDS.find((one) => one.id === appearance.background) ?? BACKGROUNDS[0];
   const eachLine = supportsEachLineIndent();
   return {
-    surface: { background: palette.background },
+    // 底色、墨色：~~「字」里挑的那一档（`BACKGROUNDS`）~~——并进了主题的「正文纸面」（主题第 2 段）：纸面是调色板里那一格，挑了别的纸面时整栏是另一块区域
+    // （`theme/engine.ts` 的 `paper`），这两格在那一块里另有值，墨色按纸面自己的深浅算。默认主题下还是原来那两个色（`#fffdf9` / `#302d2a`）。
+    // `backgroundColor` 不写 `background`：行内的简写会把背景图那条规则（`background-image`，`theme/engine.ts` 的 `imageRules`）压掉。
+    surface: { backgroundColor: "var(--c-fffdf9)" },
     column: { maxWidth: MEASURE_WIDTH[appearance.measure] },
     text: {
       fontFamily: FONTS.find((one) => one.id === appearance.font)?.stack,
       fontSize: `${appearance.fontSize}px`,
       lineHeight: MANUSCRIPT_LEADING,
-      color: palette.ink,
+      color: "var(--c-302d2a)",
       textIndent: appearance.indent > 0 ? `${appearance.indent}em${eachLine ? " each-line" : ""}` : undefined,
       ["--paragraph-gap" as string]: `${manuscriptParagraphGap(appearance.fontSize, appearance.paragraphSpacing)}px`,
     },
@@ -1538,6 +1540,8 @@ export function PlainTextManuscript({
   const edgeFrameRef = useRef<(() => void) | null>(null);
   /** 排版六样，跟着人走不跟着书走（`appearance.ts`）。落到样式上是哪几格由 `manuscriptLook` 说，diff 视图读同一份。 */
   const authorAppearance = useAppearance();
+  // 节拍色是作者给的数据色：深色主题下只调明暗（`theme/dataColor.ts`）。只在画标签、色带、句柄那几处换，量位置、存回去的都是原值。
+  const shownData = useDataColor();
   const appearance = embedded
     ? { ...authorAppearance, fontSize: Math.round(authorAppearance.fontSize * EMBEDDED_FONT_SCALE) }
     : authorAppearance;
@@ -3061,13 +3065,15 @@ export function PlainTextManuscript({
   return (
     <div
       ref={scrollRef}
-      /* 正文背景 ~~`bg-[#fffdf9]`~~ 现在是作者挑的一档；`paper` 那一档就是这个色。
-         **底色和墨色是一对，一起换**——只换底色的话，选到「夜间」就是深底深字。 */
+      /* 正文背景 ~~`bg-[#fffdf9]`~~ ~~现在是作者挑的一档~~——主题的正文纸面（`manuscriptLook`）。
+         **底色和墨色是一对，一起换**——只换底色的话，选到「夜间」就是深底深字（现在墨色按纸面自己的深浅算）。
+         `data-theme-bg-key`：开着背景图时这一层也铺图（底色写在行内，认不出类名，`theme/engine.ts` 的 `imageRules`）。 */
       style={
         surfaceAlpha === undefined
           ? look.surface
-          : { background: `color-mix(in srgb, ${String(look.surface.background)} calc(${surfaceAlpha} * 100%), transparent)` }
+          : { background: `color-mix(in srgb, ${String(look.surface.backgroundColor)} calc(${surfaceAlpha} * 100%), transparent)` }
       }
+      data-theme-bg-key={surfaceAlpha === undefined ? "fffdf9" : undefined}
       // 滚到哪记在这个标签的记忆里（作者 11-15 批的标签页，单子 order-tabs：「每个标签记着自己的样子……滚动位置」，`pageMemory.tsx`）：切走再切回来、两个正文标签各是各的。
       data-page-scroll={embedded ? undefined : `write:manuscript:${chapterKey}`}
       className={embedded ? "relative" : "relative min-h-0 flex-1 overflow-y-auto"}
@@ -3329,10 +3335,10 @@ export function PlainTextManuscript({
             style={{
               top: Math.max(6, visual.rects[0].top - manuscriptLineGap(appearance.fontSize) / 2 - BEAT_LABEL_HEIGHT / 2),
               left: visual.rects[0].left - 3,
-              color: `color-mix(in srgb, ${visual.color} 68%, var(--c-8d847a))`,
+              color: `color-mix(in srgb, ${shownData(visual.color)} 68%, var(--c-8d847a))`,
             }}
           >
-            <span className="h-px w-4 opacity-65" style={{ background: visual.color }} />
+            <span className="h-px w-4 opacity-65" style={{ background: shownData(visual.color) }} />
             <span>{visual.title}</span>
           </span>
         ))}
@@ -3363,7 +3369,7 @@ export function PlainTextManuscript({
               ),
               left: visual.rects[0].left - 3,
               // 画着 diff 的那一行字色交给 `markClass`（行内样式会压过类）。
-              color: mark === undefined ? `color-mix(in srgb, ${visual.color} 68%, var(--c-8d847a))` : undefined,
+              color: mark === undefined ? `color-mix(in srgb, ${shownData(visual.color)} 68%, var(--c-8d847a))` : undefined,
             }}
             onPointerDown={(event) => {
               event.preventDefault();
@@ -3373,7 +3379,7 @@ export function PlainTextManuscript({
           >
             <span
               className="h-px w-4 opacity-65"
-              style={{ background: visual.color }}
+              style={{ background: shownData(visual.color) }}
             />
             <span className={mark === undefined ? undefined : `px-1 ${labelMarkClass(mark)}`}>{visual.title}</span>
           </button>
@@ -3415,9 +3421,9 @@ export function PlainTextManuscript({
                 left: rect.left,
                 width: rect.width,
                 height: rect.height,
-                background: `color-mix(in srgb, ${visual.color} ${visual.active ? 28 : 12}%, transparent)`,
+                background: `color-mix(in srgb, ${shownData(visual.color)} ${visual.active ? 28 : 12}%, transparent)`,
                 boxShadow: visual.active
-                  ? `inset 0 -2px color-mix(in srgb, ${visual.color} 72%, transparent)`
+                  ? `inset 0 -2px color-mix(in srgb, ${shownData(visual.color)} 72%, transparent)`
                   : "none",
               }}
             />
@@ -3541,9 +3547,9 @@ export function PlainTextManuscript({
             style={{
               top: Math.max(5, activeVisual.startHandle.top - 27),
               left: activeVisual.startHandle.left + 8,
-              color: activeVisual.color,
-              background: `color-mix(in srgb, ${activeVisual.color} 13%, var(--c-fffdf9))`,
-              borderLeft: `3px solid ${activeVisual.color}`,
+              color: shownData(activeVisual.color),
+              background: `color-mix(in srgb, ${shownData(activeVisual.color)} 13%, var(--c-fffdf9))`,
+              borderLeft: `3px solid ${shownData(activeVisual.color)}`,
             }}
           >
             <span className="truncate">{chapterTitle}</span>
@@ -3560,8 +3566,8 @@ export function PlainTextManuscript({
             style={{
               top: activeVisual.removeHandle.top,
               left: activeVisual.removeHandle.left,
-              borderColor: activeVisual.color,
-              color: activeVisual.color,
+              borderColor: shownData(activeVisual.color),
+              color: shownData(activeVisual.color),
             }}
             onPointerDown={(event) => {
               event.preventDefault();
@@ -3581,7 +3587,7 @@ export function PlainTextManuscript({
           >
             <span
               className="h-px flex-1 opacity-60"
-              style={{ background: activeVisual.color }}
+              style={{ background: shownData(activeVisual.color) }}
             />
             <button
               type="button"
@@ -3594,7 +3600,7 @@ export function PlainTextManuscript({
               aria-valuetext={`第 ${activeVisual.startParagraphIndex + 1} 段`}
               className="pointer-events-auto mx-2 grid h-5 w-11 shrink-0 touch-none place-items-center rounded-full border bg-(color:--c-fffdf9) shadow-sm outline-none transition hover:scale-105 focus-visible:ring-2 focus-visible:ring-(color:--c-b87819)/50"
               style={{
-                borderColor: activeVisual.color,
+                borderColor: shownData(activeVisual.color),
                 cursor: "ns-resize",
               }}
               onPointerDown={(event) =>
@@ -3602,14 +3608,14 @@ export function PlainTextManuscript({
               }
             >
               <span className="flex flex-col gap-[2px]">
-                <span className="h-px w-3" style={{ background: activeVisual.color }} />
-                <span className="h-px w-3" style={{ background: activeVisual.color }} />
-                <span className="h-px w-3" style={{ background: activeVisual.color }} />
+                <span className="h-px w-3" style={{ background: shownData(activeVisual.color) }} />
+                <span className="h-px w-3" style={{ background: shownData(activeVisual.color) }} />
+                <span className="h-px w-3" style={{ background: shownData(activeVisual.color) }} />
               </span>
             </button>
             <span
               className="h-px flex-1 opacity-60"
-              style={{ background: activeVisual.color }}
+              style={{ background: shownData(activeVisual.color) }}
             />
           </div>
           <div
@@ -3622,7 +3628,7 @@ export function PlainTextManuscript({
           >
             <span
               className="h-px flex-1 opacity-60"
-              style={{ background: activeVisual.color }}
+              style={{ background: shownData(activeVisual.color) }}
             />
             <button
               type="button"
@@ -3638,7 +3644,7 @@ export function PlainTextManuscript({
               aria-valuetext={`第 ${activeVisual.endParagraphIndex + 1} 段`}
               className="pointer-events-auto mx-2 grid h-5 w-11 shrink-0 touch-none place-items-center rounded-full border bg-(color:--c-fffdf9) shadow-sm outline-none transition hover:scale-105 focus-visible:ring-2 focus-visible:ring-(color:--c-b87819)/50"
               style={{
-                borderColor: activeVisual.color,
+                borderColor: shownData(activeVisual.color),
                 cursor: "ns-resize",
               }}
               onPointerDown={(event) =>
@@ -3646,14 +3652,14 @@ export function PlainTextManuscript({
               }
             >
               <span className="flex flex-col gap-[2px]">
-                <span className="h-px w-3" style={{ background: activeVisual.color }} />
-                <span className="h-px w-3" style={{ background: activeVisual.color }} />
-                <span className="h-px w-3" style={{ background: activeVisual.color }} />
+                <span className="h-px w-3" style={{ background: shownData(activeVisual.color) }} />
+                <span className="h-px w-3" style={{ background: shownData(activeVisual.color) }} />
+                <span className="h-px w-3" style={{ background: shownData(activeVisual.color) }} />
               </span>
             </button>
             <span
               className="h-px flex-1 opacity-60"
-              style={{ background: activeVisual.color }}
+              style={{ background: shownData(activeVisual.color) }}
             />
           </div>
         </>

@@ -1,6 +1,8 @@
 import { useInTabs, useTabSide } from "./tabs/inTabs";
 import { useSyncExternalStore } from "react";
 import { DIFF_VIEWS, type DiffView } from "./diff";
+import { sameTheme, sanitizeTheme } from "./theme/choice";
+import { DEFAULT_THEME, type ThemeChoice } from "./theme/engine";
 
 /**
  * 「程序设置」——**跟着人走，不跟着书走**。
@@ -92,19 +94,10 @@ export const FONTS = [
 
 export type FontId = (typeof FONTS)[number]["id"];
 
-/**
- * 正文背景。**每一档连着墨色一起给**：只换底色的话，作者选到深色那一档就是深底深字，
- * 一个字都看不见。给几个预设而不是取色盘，也是同一个理由——取色盘里选得出「黑底黑字」。
+/*
+ * ~~正文背景 `BACKGROUNDS`（纸白 / 纯白 / 米黄 / 豆绿 / 夜间，每一档连着墨色）、`background` 那一格~~——并进了主题的「正文纸面」（主题第 2 段，单子补：
+ * 两样管的是同一块）。「字」里那一排色块现在是正文纸面的快捷入口，老存着的那一格读到时搬一次（`theme/choice.ts` 头上）。
  */
-export const BACKGROUNDS = [
-  { id: "paper", label: "纸白", background: "#fffdf9", ink: "#302d2a" },
-  { id: "plain", label: "纯白", background: "#ffffff", ink: "#2b2926" },
-  { id: "rice", label: "米黄", background: "#f7f0e2", ink: "#33302a" },
-  { id: "eye", label: "豆绿", background: "#e9f0e6", ink: "#2c332b" },
-  { id: "night", label: "夜间", background: "#2c2b29", ink: "#ded7cc" },
-] as const;
-
-export type BackgroundId = (typeof BACKGROUNDS)[number]["id"];
 
 /** 可选字号。给档位不给输入框：正文字号是**这一版的行高、段间距、节拍标签都跟着走的那个数**。 */
 export const FONT_SIZES: readonly number[] = [16, 18, 20, 22, 24, 28];
@@ -162,7 +155,12 @@ export type Appearance = {
   font: FontId;
   fontSize: number;
   measure: Measure;
-  background: BackgroundId;
+  /**
+   * 主题（单子 order-themes 第 2–4 节，作者 11-15 批）：选的哪一套预设，或者「自定义」五项。跟着这台电脑这个浏览器、不跟着书走，同字号、栏宽（单子第 4 节
+   * 「照 appearance.ts 的规矩」）。~~`background` 正文背景那一格~~并进了这里的「正文纸面」（`theme/choice.ts`）。背景图本身太大，存在 IndexedDB
+   * （`theme/themeImage.ts`），这里只记透明度。
+   */
+  theme: ThemeChoice;
   /** 首行缩进**几个字**（不是 px）：换字号时缩进跟着字走，所以存的是字数，用 `em` 画。 */
   indent: number;
   /** 段距那一档（`PARAGRAPH_SPACING_SHARE`）。 */
@@ -234,7 +232,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   font: "serif",
   fontSize: 20,
   measure: "standard",
-  background: "paper",
+  theme: DEFAULT_THEME,
   indent: 0,
   paragraphSpacing: "wide",
   collabSplit: null,
@@ -362,11 +360,8 @@ function sanitize(raw: unknown): Appearance {
       MEASURES.map((one) => one.id),
       DEFAULT_APPEARANCE.measure,
     ),
-    background: pick(
-      "background",
-      BACKGROUNDS.map((one) => one.id),
-      DEFAULT_APPEARANCE.background,
-    ),
+    // 老版本存的是正文背景 `background`（纸白 / 纯白 / 米黄 / 豆绿 / 夜间）：没存过主题时搬成「自定义」的正文纸面（`theme/choice.ts`）。
+    theme: sanitizeTheme(value.theme, value.background),
     indent: INDENTS.includes(value.indent as number)
       ? (value.indent as number)
       : DEFAULT_APPEARANCE.indent,
@@ -514,7 +509,7 @@ export function setAppearance(patch: Partial<Appearance>): void {
     next.font === current.font &&
     next.fontSize === current.fontSize &&
     next.measure === current.measure &&
-    next.background === current.background &&
+    sameTheme(next.theme, current.theme) &&
     next.indent === current.indent &&
     next.paragraphSpacing === current.paragraphSpacing &&
     next.collabSplit === current.collabSplit &&
@@ -637,6 +632,20 @@ export function useDiffView(): DiffView {
     () => getAppearance().diffView,
     () => DEFAULT_APPEARANCE.diffView,
   );
+}
+
+/** 只订阅主题这一格（外观页、「字」里正文纸面那一排、`theme/apply.ts`）。理由同 `usePanesSwapped`：拖栏宽时不跟着每一帧重画。 */
+export function useThemeChoice(): ThemeChoice {
+  return useSyncExternalStore(
+    subscribe,
+    () => getAppearance().theme,
+    () => DEFAULT_APPEARANCE.theme,
+  );
+}
+
+/** 主题那一格变了就叫一声（`theme/apply.ts` 挂样式用；不是 React 组件）。 */
+export function subscribeAppearance(listener: () => void): () => void {
+  return subscribe(listener);
 }
 
 /** 只给测试：把这一份抹回默认，并且**忘掉「已经读过」**，好让下一条用例重新读一次。 */
