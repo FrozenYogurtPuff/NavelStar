@@ -1,5 +1,5 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { rail, railItem } from "./lib/nav";
+import { clickRailPage, rail, railItem } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
@@ -340,17 +340,26 @@ for (const [viewportWidth, viewportHeight] of [
       await expect(page.locator("[data-squeeze-notice]"), `${what}糊了`).toHaveCount(0);
       await expect(page.locator("[data-squeezed]"), `${what}糊了`).toHaveCount(0);
     };
+    // 1280×800 放不下，历史、设置挪进了「更多」（作者 11-17，单子 order-rail-overflow）：从「更多」里点；亮的是「更多」上那个小点（图标栏里没有亮的那一颗）。
+    const open = async (label: (typeof pages)[number]) => {
+      if (label === "历史" || label === "设置") await clickRailPage(page, label);
+      else await railItem(page, label).click();
+      if ((await railItem(page, label).count()) > 0) {
+        await expect(railItem(page, label)).toHaveAttribute("aria-current", "page");
+      } else {
+        await expect(railItem(page, "更多").locator("[data-rail-more-current]")).toBeVisible();
+        await expect(rail(page).locator('[aria-current="page"]')).toHaveCount(0);
+      }
+    };
     for (const label of pages) {
-      await railItem(page, label).click();
-      await expect(railItem(page, label)).toHaveAttribute("aria-current", "page");
+      await open(label);
       await clean(`${label}（左组）`);
     }
     // 互换：页面都到右组、协作到左组（刚操作的跟着到右组），再一页一页切过去。
     await swapButton(page).click();
     await expect.poll(() => names(page, "left")).toEqual(["协作"]);
     for (const label of pages) {
-      await railItem(page, label).click();
-      await expect(railItem(page, label)).toHaveAttribute("aria-current", "page");
+      await open(label);
       await clean(`${label}（右组）`);
     }
   });
