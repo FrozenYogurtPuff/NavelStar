@@ -205,27 +205,27 @@ export function IndexSection({ scope = "work", onLeave }: { scope?: SettingsScop
   const halted = status !== null && (status.paused || status.blocked !== null);
   const busy = acting.state === "busy";
   const button =
-    "shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]";
+    "shrink-0 rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1.5 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-not-allowed disabled:text-(color:--c-b5aca2)";
 
   return (
-    <div data-index-layer-section="" className="border-t border-[#e1d8ce] pt-4">
-      <div className="mb-1.5 text-[13px] font-medium text-[#3f3934]">{INDEX_LAYER_TITLE}</div>
-      <p className="mb-3 text-[12px] leading-5 text-[#a09585]">{INDEX_PURPOSE}</p>
+    <div data-index-layer-section="" className="border-t border-(color:--c-e1d8ce) pt-4">
+      <div className="mb-1.5 text-[13px] font-medium text-(color:--c-3f3934)">{INDEX_LAYER_TITLE}</div>
+      <p className="mb-3 text-[12px] leading-5 text-(color:--c-a09585)">{INDEX_PURPOSE}</p>
 
       {load !== null &&
         (load.models.length === 0 ? (
-          <p className="text-[13px] leading-5 text-[#a1968b]">{NO_MODELS_TO_CHOOSE}</p>
+          <p className="text-[13px] leading-5 text-(color:--c-a1968b)">{NO_MODELS_TO_CHOOSE}</p>
         ) : (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-1.5">
-                <span className="text-[12px] text-[#8d8277]">索引模型</span>
+                <span className="text-[12px] text-(color:--c-8d8277)">索引模型</span>
                 <select
                   aria-label="索引模型"
                   value={model ?? ""}
                   disabled={choosing.state === "saving"}
                   onChange={(event) => choose({ model: event.target.value === "" ? null : event.target.value, reasoningEffort: effort })}
-                  className="max-w-[220px] rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[13px] text-[#3f3934]"
+                  className="max-w-[220px] rounded-lg border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-[13px] text-(color:--c-3f3934)"
                 >
                   <option value="">{INDEX_MODEL_NONE}</option>
                   {load.models.map((one) => (
@@ -237,12 +237,12 @@ export function IndexSection({ scope = "work", onLeave }: { scope?: SettingsScop
                   {orphan !== null && <option value={orphan}>{orphanLabel}</option>}
                 </select>
               </label>
-              {endpoint !== null && <span className="text-[12px] text-[#8d8277]">索引请求发往：{endpoint}</span>}
+              {endpoint !== null && <span className="text-[12px] text-(color:--c-8d8277)">索引请求发往：{endpoint}</span>}
             </div>
             {/* 思考深度只在指定了模型时有：清掉模型时后端整格拿掉，思考深度跟着没了。这一行另起，浮层贴左往右长，不出设置框。 */}
             {model !== null && (
               <div className="flex items-center gap-1.5">
-                <span className="text-[12px] text-[#8d8277]">思考深度</span>
+                <span className="text-[12px] text-(color:--c-8d8277)">思考深度</span>
                 <EffortSlider
                   value={effort}
                   saving={choosing.state === "saving"}
@@ -258,50 +258,50 @@ export function IndexSection({ scope = "work", onLeave }: { scope?: SettingsScop
         ))}
 
       {choosing.state === "failed" && (
-        <p role="status" className="mt-2 text-[13px] leading-5 text-[#9a5a00]">
+        <p role="status" className="mt-2 text-[13px] leading-5 text-(color:--c-9a5a00)">
           没能换索引模型：{choosing.detail}
         </p>
       )}
 
       {modelLine !== null && (
-        <p data-index-model-line="" className="mt-2 text-[13px] leading-5 text-[#9a5a00]">
+        <p data-index-model-line="" className="mt-2 text-[13px] leading-5 text-(color:--c-9a5a00)">
           {modelLine}
         </p>
       )}
 
       {scope === "home" ? (
-        <p className="mt-3 text-[12px] leading-5 text-[#a09585]">{INDEX_BOOK_BOUND_ON_HOME}</p>
+        <p className="mt-3 text-[12px] leading-5 text-(color:--c-a09585)">{INDEX_BOOK_BOUND_ON_HOME}</p>
       ) : (
         <>
-          <div data-organizer-progress="" className="mt-3 space-y-1 text-[12px] leading-5 text-[#8d8277]">
+          <div data-organizer-progress="" className="mt-3 space-y-1 text-[12px] leading-5 text-(color:--c-8d8277)">
             {progress.state === "loading" && <p>正在读索引进度…</p>}
             {progress.state === "failed" && (
-              <p role="status" className="text-[#9a5a00]">
+              <p role="status" className="text-(color:--c-9a5a00)">
                 读不到索引进度：{progress.detail}
               </p>
             )}
             {status !== null && (
               <>
-                <p data-organizer-progress-line="" className="text-[13px] text-[#3f3934]">
+                <p data-organizer-progress-line="" className="text-[13px] text-(color:--c-3f3934)">
                   {status.progress}
                 </p>
                 {/* 账、地图那两行（第 2d 步）：「账记到第 N 章」/「账还没开始记」、「地图做了 d / t 段」，后端拼好的原样。 */}
                 <p data-organizer-threads-progress="">{status.threads.progress}</p>
                 <p data-organizer-map-progress="">{status.map.progress}</p>
                 {status.threads.lastError !== null && (
-                  <div data-organizer-threads-error="" className="text-[#9a5a00]">
+                  <div data-organizer-threads-error="" className="text-(color:--c-9a5a00)">
                     <p>{ledgerErrorLine(status.threads.lastError.message)}</p>
                     <FailureDetail detail={status.threads.lastError.detail} />
                   </div>
                 )}
                 <p data-organizer-counts="">{organizerCountsLine(status)}</p>
                 {activity !== null && (
-                  <p data-organizer-activity="" className={halted ? "text-[#9a5a00]" : undefined}>
+                  <p data-organizer-activity="" className={halted ? "text-(color:--c-9a5a00)" : undefined}>
                     {activity}
                   </p>
                 )}
                 {/* 暂停着又出错停下了：后端的 `reason` 说的是暂停，停下那一句另起一行，点「继续」两样一起解。 */}
-                {status.paused && status.blocked !== null && <p className="text-[#9a5a00]">{status.blocked.message}</p>}
+                {status.paused && status.blocked !== null && <p className="text-(color:--c-9a5a00)">{status.blocked.message}</p>}
                 {charsLine !== null && <p data-organizer-pending-chars="">{charsLine}</p>}
                 {status.lastError !== null && (
                   <div data-organizer-last-error="">
@@ -342,7 +342,7 @@ export function IndexSection({ scope = "work", onLeave }: { scope?: SettingsScop
           </div>
 
           {confirming && status !== null && (
-            <div data-organizer-rebuild-confirm="" className="mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-5 text-[#9a5a00]">
+            <div data-organizer-rebuild-confirm="" className="mt-2 rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[13px] leading-5 text-(color:--c-9a5a00)">
               <p>{rebuildConfirmLine(status)}</p>
               <div className="mt-2 flex items-center gap-2">
                 <button type="button" className={button} disabled={busy} onClick={() => void act("rebuild", rebuildOrganizer)}>
@@ -351,7 +351,7 @@ export function IndexSection({ scope = "work", onLeave }: { scope?: SettingsScop
                 <button
                   type="button"
                   onClick={() => setConfirming(false)}
-                  className="rounded-lg px-3 py-1.5 text-[12px] text-[#8a8078] transition hover:text-[#5c554e]"
+                  className="rounded-lg px-3 py-1.5 text-[12px] text-(color:--c-8a8078) transition hover:text-(color:--c-5c554e)"
                 >
                   不重建了
                 </button>
@@ -360,7 +360,7 @@ export function IndexSection({ scope = "work", onLeave }: { scope?: SettingsScop
           )}
 
           {acting.state === "failed" && (
-            <p role="status" className="mt-2 text-[13px] leading-5 text-[#9a5a00]">
+            <p role="status" className="mt-2 text-[13px] leading-5 text-(color:--c-9a5a00)">
               {`没能${ACTION_LABELS[acting.action]}：${acting.detail}`}
             </p>
           )}

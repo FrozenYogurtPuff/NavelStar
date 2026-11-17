@@ -15,7 +15,7 @@ import { copyText } from "./copy";
 
 /** 淡色按钮那一档的颜色：平时淡、悬停 / 焦点加深带浅底。图标那一档和字那一档共用。 */
 const QUIET_INK =
-  "rounded-md text-[#a0958a] transition hover:bg-[#f1e7d6] hover:text-[#3f3934] focus-visible:bg-[#f1e7d6] focus-visible:text-[#3f3934] focus-visible:outline-none";
+  "rounded-md text-(color:--c-a0958a) transition hover:bg-(color:--c-f1e7d6) hover:text-(color:--c-3f3934) focus-visible:bg-(color:--c-f1e7d6) focus-visible:text-(color:--c-3f3934) focus-visible:outline-none";
 
 /** 这一类淡色图标按钮的样子（交接单抬头那颗放大图标、提议卡卡头的 ↗ 同一档）。不含外边距：各处按自己那一行对齐。 */
 export const QUIET_ICON_BUTTON = `inline-grid h-7 w-7 shrink-0 place-items-center ${QUIET_INK}`;
@@ -75,7 +75,7 @@ export function CopyButton({
   };
 
   const name = state === "copied" ? COPIED_LABEL : state === "failed" ? COPY_FAILED_LABEL : label;
-  const ink = state === "copied" ? "!text-[#2f7d55]" : state === "failed" ? "!text-[#a66060]" : "";
+  const ink = state === "copied" ? "!text-(color:--c-2f7d55)" : state === "failed" ? "!text-(color:--c-a66060)" : "";
   return (
     <button
       type="button"

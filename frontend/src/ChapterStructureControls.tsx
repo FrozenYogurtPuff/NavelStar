@@ -131,7 +131,7 @@ function MenuButton({
           }
           setOpen(!open);
         }}
-        className={`${look} ${pressed ? "bg-white ring-[#dfd2bd] text-[#9a5a00]" : ""} ${
+        className={`${look} ${pressed ? "bg-white ring-(color:--c-dfd2bd) text-(color:--c-9a5a00)" : ""} ${
           blocked !== null ? "opacity-35 hover:bg-transparent hover:ring-transparent" : ""
         }`}
       >
@@ -154,7 +154,7 @@ function MenuButton({
               const next = all[(at + (event.key === "ArrowDown" ? 1 : all.length - 1)) % all.length];
               next?.focus();
             }}
-            className={`fixed ${LAYER.popup} flex min-w-[12rem] max-w-[18rem] flex-col rounded-xl border border-[#e4d9cb] bg-[#fbf8f3] p-1 shadow-[0_10px_28px_rgba(73,58,43,0.18)]`}
+            className={`fixed ${LAYER.popup} flex min-w-[12rem] max-w-[18rem] flex-col rounded-xl border border-(color:--c-e4d9cb) bg-(color:--c-fbf8f3) p-1 shadow-[0_10px_28px_var(--c-r73-58-43-0_18)]`}
           >
             {items.map((item) => (
               <button
@@ -170,12 +170,12 @@ function MenuButton({
                   item.onPick();
                 }}
                 className={`flex flex-col items-start rounded-lg px-2.5 py-1.5 text-left text-[13px] leading-5 transition-colors ${
-                  item.why !== null ? "cursor-not-allowed text-[#b6aca1]" : "text-[#3f372f] hover:bg-[#f2eee8]"
+                  item.why !== null ? "cursor-not-allowed text-(color:--c-b6aca1)" : "text-(color:--c-3f372f) hover:bg-(color:--c-f2eee8)"
                 }`}
               >
                 <span>{item.label}</span>
                 {item.why !== null && (
-                  <span id={`${dataKey}-${item.key}-why`} data-menu-why="" className="text-[11.5px] leading-4 text-[#a99e93]">
+                  <span id={`${dataKey}-${item.key}-why`} data-menu-why="" className="text-[11.5px] leading-4 text-(color:--c-a99e93)">
                     {item.why}
                   </span>
                 )}
@@ -208,7 +208,7 @@ export function ChapterStructureButtons({ look, controls }: { look: string; cont
         <Glyph name="splitChapter" />
       </MenuButton>
       {splitMode !== null && (
-        <span data-split-mode={splitMode} className="shrink-0 rounded-md bg-[#f6ead6] px-1.5 py-0.5 text-[12px] leading-4 text-[#8a5a1c]">
+        <span data-split-mode={splitMode} className="shrink-0 rounded-md bg-(color:--c-f6ead6) px-1.5 py-0.5 text-[12px] leading-4 text-(color:--c-8a5a1c)">
           {SPLIT_MODE_SHORT[splitMode]}
         </span>
       )}
@@ -280,11 +280,11 @@ export function SplitConfirm({
       role="dialog"
       aria-label={mode === "independent" ? "拆分为新章节" : "拆分内容并入下一章"}
       data-split-confirm={mode}
-      className="w-[22rem] max-w-[calc(100vw-2rem)] rounded-xl border border-[#e4d9cb] bg-[#fffdf9] p-3 text-[13px] leading-5 text-[#3f372f] shadow-[0_10px_28px_rgba(73,58,43,0.18)]"
+      className="w-[22rem] max-w-[calc(100vw-2rem)] rounded-xl border border-(color:--c-e4d9cb) bg-(color:--c-fffdf9) p-3 text-[13px] leading-5 text-(color:--c-3f372f) shadow-[0_10px_28px_var(--c-r73-58-43-0_18)]"
     >
       {mode === "independent" ? (
         <label className="flex flex-col gap-1">
-          <span className="text-[12px] font-medium text-[#5c554e]">新章节名</span>
+          <span className="text-[12px] font-medium text-(color:--c-5c554e)">新章节名</span>
           <input
             ref={inputRef}
             value={name}
@@ -297,11 +297,11 @@ export function SplitConfirm({
                 onConfirm();
               }
             }}
-            className={`w-full rounded-lg border bg-white px-2.5 py-1.5 text-[13px] outline-none focus:border-[#c59a62] ${
-              problem !== null ? "border-[#d9a08f]" : "border-[#d8cfc4]"
+            className={`w-full rounded-lg border bg-white px-2.5 py-1.5 text-[13px] outline-none focus:border-(color:--c-c59a62) ${
+              problem !== null ? "border-(color:--c-d9a08f)" : "border-(color:--c-d8cfc4)"
             }`}
           />
-          {problem !== null && <span className="text-[11.5px] text-[#a0524a]">{problem}</span>}
+          {problem !== null && <span className="text-[11.5px] text-(color:--c-a0524a)">{problem}</span>}
         </label>
       ) : (
         <p data-split-confirm-move="">
@@ -309,7 +309,7 @@ export function SplitConfirm({
         </p>
       )}
       {crossing !== null && (
-        <p data-split-confirm-crossing="" className="mt-2 text-[12px] text-[#8a6a3c]">
+        <p data-split-confirm-crossing="" className="mt-2 text-[12px] text-(color:--c-8a6a3c)">
           {crossing}
         </p>
       )}
@@ -318,7 +318,7 @@ export function SplitConfirm({
           type="button"
           disabled={busy}
           onClick={onCancel}
-          className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1 text-[13px] text-[#5c554e] hover:bg-[#f7f3ec] disabled:opacity-50"
+          className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1 text-[13px] text-(color:--c-5c554e) hover:bg-(color:--c-f7f3ec) disabled:opacity-50"
         >
           取消
         </button>
@@ -327,7 +327,7 @@ export function SplitConfirm({
           type="button"
           disabled={blocked}
           onClick={onConfirm}
-          className="rounded-lg bg-[#1f2d2b] px-3 py-1 text-[13px] text-[#f6e7c8] hover:bg-[#2c3d3a] disabled:cursor-not-allowed disabled:opacity-40"
+          className="rounded-lg bg-(color:--c-1f2d2b) px-3 py-1 text-[13px] text-(color:--c-f6e7c8) hover:bg-(color:--c-2c3d3a) disabled:cursor-not-allowed disabled:opacity-40"
         >
           {mode === "independent" ? "拆分" : "移动"}
         </button>

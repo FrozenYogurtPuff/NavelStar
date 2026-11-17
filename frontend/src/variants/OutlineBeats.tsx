@@ -51,10 +51,10 @@ export function OutlineBeats({
         data-outline-beats={variant}
         className={
           variant === "rail"
-            ? "mb-1 ml-4 border-l border-[#d8cfc4] py-0.5 pl-2 text-[12px] text-[#a0958a]"
+            ? "mb-1 ml-4 border-l border-(color:--c-d8cfc4) py-0.5 pl-2 text-[12px] text-(color:--c-a0958a)"
             : variant === "card"
-              ? "mt-2 text-[12px] text-[#a0958a]"
-              : "text-[12px] text-[#a0958a]"
+              ? "mt-2 text-[12px] text-(color:--c-a0958a)"
+              : "text-[12px] text-(color:--c-a0958a)"
         }
       >
         这一章还没有节拍
@@ -88,17 +88,17 @@ export function OutlineBeats({
                 // 浅的那几层（本轮走过的那几处）：落到改动上时不认它（`landing.ts` 的 `firstLiveMark`）。
                 data-live-faint={mark?.faint ? "" : undefined}
                 onClick={() => onPick(beat.id)}
-                className={`flex max-w-[260px] items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] text-[#6f655c] transition ${
-                  mark === undefined ? "bg-white/80 ring-1 ring-[#e4dacd] hover:ring-[#c8b9a8]" : liveMarkClass(mark)
+                className={`flex max-w-[260px] items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] text-(color:--c-6f655c) transition ${
+                  mark === undefined ? "bg-white/80 ring-1 ring-(color:--c-e4dacd) hover:ring-(color:--c-c8b9a8)" : liveMarkClass(mark)
                 }`}
               >
-                <span className="tabular-nums text-[#a49686]">{index + 1}</span>
+                <span className="tabular-nums text-(color:--c-a49686)">{index + 1}</span>
                 <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: beat.color }} />
                 <span className="truncate">
                   <LiveName mark={mark} title={label(beat.title)} />
                 </span>
                 {badge !== undefined && (
-                  <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">{badge}</span>
+                  <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-(color:--c-7d7268)">{badge}</span>
                 )}
               </button>
             </li>,
@@ -118,7 +118,7 @@ export function OutlineBeats({
     <ol
       aria-label={`${chapter.title}的节拍`}
       data-outline-beats={variant}
-      className={variant === "rail" ? "mb-1 ml-4 border-l border-[#d8cfc4] pl-1" : "mt-2 space-y-0.5"}
+      className={variant === "rail" ? "mb-1 ml-4 border-l border-(color:--c-d8cfc4) pl-1" : "mt-2 space-y-0.5"}
     >
       {ghostRows(null)}
       {beats.map((beat, index) => {
@@ -134,19 +134,19 @@ export function OutlineBeats({
               data-live-faint={mark?.faint ? "" : undefined}
               onClick={() => onPick(beat.id)}
               className={`flex w-full min-w-0 items-center gap-1.5 rounded-md text-left transition ${
-                variant === "rail" ? "px-1.5 py-0.5 text-[12px] text-[#8a7f74]" : "px-2 py-1 text-[13px] text-[#6f655c]"
+                variant === "rail" ? "px-1.5 py-0.5 text-[12px] text-(color:--c-8a7f74)" : "px-2 py-1 text-[13px] text-(color:--c-6f655c)"
               } ${mark === undefined ? "hover:bg-white/70" : liveMarkClass(mark)}`}
             >
-              <span className="w-4 shrink-0 text-right tabular-nums text-[11px] text-[#aca192]">{index + 1}</span>
+              <span className="w-4 shrink-0 text-right tabular-nums text-[11px] text-(color:--c-aca192)">{index + 1}</span>
               <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: beat.color }} />
               <span className="min-w-0 flex-1 truncate">
                 <LiveName mark={mark} title={label(beat.title)} />
               </span>
               {badge !== undefined && (
-                <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">{badge}</span>
+                <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-(color:--c-7d7268)">{badge}</span>
               )}
               {variant === "card" && count > 0 && (
-                <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[12px] tabular-nums text-[#b0a598]">{count}</span>
+                <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[12px] tabular-nums text-(color:--c-b0a598)">{count}</span>
               )}
             </button>
           </li>,

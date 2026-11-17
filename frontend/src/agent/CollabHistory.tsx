@@ -243,7 +243,7 @@ type Proposals = { readonly sets: readonly ChangeSetView[]; readonly items: read
 function AwaitingBadge({ count }: { count: number }) {
   if (count <= 0) return null;
   return (
-    <span className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[#c24d3c] px-1 text-[11px] font-medium tabular-nums leading-none text-white">
+    <span className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-(color:--c-c24d3c) px-1 text-[11px] font-medium tabular-nums leading-none text-white">
       {count}
       <span className="sr-only"> 条提议没处理</span>
     </span>
@@ -412,7 +412,7 @@ function NotYet({ children, onBackToLive }: { children: ReactNode; onBackToLive:
       <button
         type="button"
         onClick={onBackToLive}
-        className="mt-3 rounded-lg px-2.5 py-1.5 text-[12px] text-[#8b5716] ring-1 ring-[#e6d8c2] transition hover:bg-white"
+        className="mt-3 rounded-lg px-2.5 py-1.5 text-[12px] text-(color:--c-8b5716) ring-1 ring-(color:--c-e6d8c2) transition hover:bg-white"
       >
         返回当前
       </button>
@@ -518,7 +518,7 @@ export function CollabHistory({
   if (list === null || proposals === null) {
     return (
       <NotYet onBackToLive={onBackToLive}>
-        <p className="text-[12px] leading-5 text-[#a0958a]">正在读协作历史…</p>
+        <p className="text-[12px] leading-5 text-(color:--c-a0958a)">正在读协作历史…</p>
       </NotYet>
     );
   }
@@ -615,9 +615,9 @@ export function CollabHistory({
 // ---------------------------------------------------------------------------
 
 const FILTERS: readonly { id: ThreadFilter; label: string; fill: string }[] = [
-  { id: "pending", label: "待你处理", fill: "bg-[#8b5716] text-white" },
-  { id: "adopted", label: "已采纳", fill: "bg-[#3f7a50] text-white" },
-  { id: "discuss", label: "只讨论", fill: "bg-[#6f655c] text-white" },
+  { id: "pending", label: "待你处理", fill: "bg-(color:--c-8b5716) text-white" },
+  { id: "adopted", label: "已采纳", fill: "bg-(color:--c-3f7a50) text-white" },
+  { id: "discuss", label: "只讨论", fill: "bg-(color:--c-6f655c) text-white" },
 ];
 
 function Directory({
@@ -808,7 +808,7 @@ function Directory({
         抬头不随列表滚（D65，原型 D 的 `HistoryView`）。协作主页一行（作者 11-15，单子 order-tabs 5.1「「历史」标题直接删掉，上来就是标签筛选、管理、新对话在同一行。
         管理可以挨着新对话在右边，加个 icon」）：左边三个筛选，右边「管理」（带图标）挨着「＋ 新对话」。~~「历史」标题一行 + 下面一行筛选~~。窄了筛选自己折行，右边两颗不动。
       */}
-      <header className="shrink-0 border-b border-[#e6ddd2] px-3 pb-2 pt-2.5">
+      <header className="shrink-0 border-b border-(color:--c-e6ddd2) px-3 pb-2 pt-2.5">
         <div className="flex items-start gap-1.5">
           <div role="group" aria-label="筛选" className="flex min-w-0 flex-wrap gap-1.5">
             {FILTERS.map((item) => {
@@ -828,13 +828,13 @@ function Directory({
                   className={`rounded-full border px-2.5 py-0.5 text-[12px] transition disabled:cursor-default disabled:opacity-50 ${
                     pressed
                       ? `border-transparent ${item.fill}`
-                      : "border-[#e3d9cc] bg-white text-[#75695f] hover:border-[#d1c2ae]"
+                      : "border-(color:--c-e3d9cc) bg-white text-(color:--c-75695f) hover:border-(color:--c-d1c2ae)"
                   }`}
                 >
                   {item.label}
                   {/* 是 0 就不画数字，只留字（作者 11-14：「空对话时『待你处理 0 / 已采纳 0 / 只讨论 0』：0 时可以不显示数字」）；按钮照旧按得下。 */}
                   {count !== null && count > 0 && (
-                    <span className={pressed ? "ml-1 opacity-80" : "ml-1 text-[#b3a89c]"}>{count}</span>
+                    <span className={pressed ? "ml-1 opacity-80" : "ml-1 text-(color:--c-b3a89c)"}>{count}</span>
                   )}
                 </button>
               );
@@ -852,7 +852,7 @@ function Directory({
               aria-label="打开协作对话管理"
               title="协作对话管理：全部对话（显示中 / 已归档 / 已删除），删掉的在这里找回"
               onClick={onManage}
-              className="ml-auto flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[12px] text-[#75695f] transition hover:bg-[#efe7db]"
+              className="ml-auto flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[12px] text-(color:--c-75695f) transition hover:bg-(color:--c-efe7db)"
             >
               <Glyph name="settings" className="text-[12px]" />
               管理
@@ -862,16 +862,16 @@ function Directory({
             type="button"
             disabled={newThread.blocked}
             onClick={newThread.onNew}
-            className={`${onManage === undefined ? "ml-auto " : ""}shrink-0 rounded-lg px-2 py-1 text-[12px] font-medium text-[#8b5716] transition hover:bg-[#efe7db] disabled:cursor-default disabled:text-[#c4bab0] disabled:hover:bg-transparent`}
+            className={`${onManage === undefined ? "ml-auto " : ""}shrink-0 rounded-lg px-2 py-1 text-[12px] font-medium text-(color:--c-8b5716) transition hover:bg-(color:--c-efe7db) disabled:cursor-default disabled:text-(color:--c-c4bab0) disabled:hover:bg-transparent`}
           >
             ＋ 新对话
           </button>
         </div>
         {statuses === null && (
-          <p className="mt-1 text-[11px] leading-4 text-[#a0958a]">提议的状态没读回来，三个筛选暂时用不了。</p>
+          <p className="mt-1 text-[11px] leading-4 text-(color:--c-a0958a)">提议的状态没读回来，三个筛选暂时用不了。</p>
         )}
         {deleteNote !== null && (
-          <p role="alert" data-delete-note="" className="mt-1.5 rounded-lg bg-[#f6ece6] px-2.5 py-1.5 text-[12px] leading-5 text-[#8a4b3c]">
+          <p role="alert" data-delete-note="" className="mt-1.5 rounded-lg bg-(color:--c-f6ece6) px-2.5 py-1.5 text-[12px] leading-5 text-(color:--c-8a4b3c)">
             没有删：{deleteNote}
           </p>
         )}
@@ -885,7 +885,7 @@ function Directory({
       >
         <div>
           {threads.length === 0 && answeringRows.length === 0 && (
-            <p className="pb-1 pt-3 text-[12px] leading-5 text-[#a0958a]">
+            <p className="pb-1 pt-3 text-[12px] leading-5 text-(color:--c-a0958a)">
               {/*
                 停用时只说前一半（CONTROL 2026-09-17）：下面没有输入框，「在下面写下想问的」指的是一片空白。怎么才用得了
                 由这一格顶上那张告示和「去设置里配」说，这里不另编一个作者做不了的动作。
@@ -896,7 +896,7 @@ function Directory({
           {groups.length > 0 ? (
             groups
           ) : threads.length > 0 ? (
-            <p className="py-6 text-center text-[12px] text-[#a0958a]">这一类还没有</p>
+            <p className="py-6 text-center text-[12px] text-(color:--c-a0958a)">这一类还没有</p>
           ) : null}
         </div>
       </div>
@@ -908,9 +908,9 @@ function Directory({
 function GroupHeader({ title, count }: { title: string; count: number }) {
   // ~~`tag`~~：只为按章那一套的「当前章」标记而存在，随它一起删（B9-3）。
   return (
-    <div className="sticky top-0 z-10 flex items-baseline gap-2 border-b border-[#ece5dc] bg-[#f7f4ef] px-1 py-1.5">
-      <span className="min-w-0 truncate text-[12px] font-semibold text-[#766b60]">{title}</span>
-      <span className="ml-auto shrink-0 text-[11px] text-[#b3a89c]">{count} 条</span>
+    <div className="sticky top-0 z-10 flex items-baseline gap-2 border-b border-(color:--c-ece5dc) bg-(color:--c-f7f4ef) px-1 py-1.5">
+      <span className="min-w-0 truncate text-[12px] font-semibold text-(color:--c-766b60)">{title}</span>
+      <span className="ml-auto shrink-0 text-[11px] text-(color:--c-b3a89c)">{count} 条</span>
     </div>
   );
 }
@@ -961,23 +961,23 @@ function IndexRow({
       disabled={blocked !== null}
       title={blocked ?? undefined}
       // 右边留出 × 的位置：时间、「N 轮」不被它压住。点不进去时淡一档、不跟着悬停变边（同「＋ 新对话」按不下去那样）。
-      className="block w-full rounded-lg border border-[#e6ddd2] bg-white py-2 pl-3 pr-8 text-left transition hover:border-[#d1c2ae] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-[#e6ddd2]"
+      className="block w-full rounded-lg border border-(color:--c-e6ddd2) bg-white py-2 pl-3 pr-8 text-left transition hover:border-(color:--c-d1c2ae) disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-(color:--c-e6ddd2)"
     >
       <span className="flex items-center gap-2">
-        <span data-thread-first="" className={`min-w-0 flex-1 truncate text-[13px] leading-5 ${empty ? "text-[#b3a89c]" : "text-[#3f3934]"}`}>
+        <span data-thread-first="" className={`min-w-0 flex-1 truncate text-[13px] leading-5 ${empty ? "text-(color:--c-b3a89c)" : "text-(color:--c-3f3934)"}`}>
           {entry.firstMessage ?? NO_FIRST_MESSAGE}
         </span>
         <AwaitingBadge count={awaiting} />
         {answering ? (
-          <span data-thread-answering="" className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[#8b6a3c]">
+          <span data-thread-answering="" className="inline-flex shrink-0 items-center gap-1 text-[11px] text-(color:--c-8b6a3c)">
             <Spinner />
             正在回答
           </span>
         ) : (
-          when !== null && <span className="shrink-0 text-[11px] text-[#a0958a]">{when}</span>
+          when !== null && <span className="shrink-0 text-[11px] text-(color:--c-a0958a)">{when}</span>
         )}
       </span>
-      <span className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-4 text-[#a0958a]">
+      <span className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-4 text-(color:--c-a0958a)">
         <span data-thread-latest="" className="min-w-0 flex-1 truncate">
           {latest !== null && `最新：${latest}`}
         </span>

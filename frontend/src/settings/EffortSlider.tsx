@@ -119,8 +119,8 @@ export function EffortSlider({
     `xhigh`（12px 下约 30）+ 箭头 14 + 内边距——`inline` 56、`bar` 64；`AgentPicker` 头上那段宽度账按这个数算（这一格的预算是 64）。
   */
   const button = inline
-    ? "inline-flex w-[56px] items-center justify-between gap-0.5 rounded-md border-0 bg-transparent px-1 py-0.5 text-[12px] text-[#5c554e] transition hover:bg-[#f2ede5]"
-    : `inline-flex ${unset === undefined ? "w-[64px]" : "w-[76px]"} items-center justify-between gap-0.5 rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#3f3934]`;
+    ? "inline-flex w-[56px] items-center justify-between gap-0.5 rounded-md border-0 bg-transparent px-1 py-0.5 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f2ede5)"
+    : `inline-flex ${unset === undefined ? "w-[64px]" : "w-[76px]"} items-center justify-between gap-0.5 rounded-lg border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-[12px] text-(color:--c-3f3934)`;
 
   return (
     <div ref={rootRef} className="relative">
@@ -135,19 +135,19 @@ export function EffortSlider({
         className={button}
       >
         <span>{labelOf(value)}</span>
-        <Chevron open={open} className="text-[#a0958a]" />
+        <Chevron open={open} className="text-(color:--c-a0958a)" />
       </button>
       {open && (
         <div
           data-effort-popover=""
-          className={`absolute bottom-[calc(100%+6px)] ${align === "left" ? "left-0" : "right-0"} ${LAYER.popup} ${unset === undefined ? "w-[248px]" : "w-[288px]"} rounded-xl border border-[#e3dbd2] bg-white px-3.5 pt-3 pb-3 shadow-[0_12px_32px_rgba(73,58,43,0.16)]`}
+          className={`absolute bottom-[calc(100%+6px)] ${align === "left" ? "left-0" : "right-0"} ${LAYER.popup} ${unset === undefined ? "w-[248px]" : "w-[288px]"} rounded-xl border border-(color:--c-e3dbd2) bg-white px-3.5 pt-3 pb-3 shadow-[0_12px_32px_var(--c-r73-58-43-0_16)]`}
         >
           <div className="mb-2 flex items-baseline justify-between">
-            <span className="text-[12px] text-[#8d8277]">{name}</span>
+            <span className="text-[12px] text-(color:--c-8d8277)">{name}</span>
             {/* 滑到哪一档，旁边就写那一档。保存中照旧说一声——这一格不锁，只能靠这几个字告诉作者还在路上。 */}
             <span className="flex items-baseline gap-2">
-              {saving && <span className="text-[11px] text-[#a0958a]">保存中…</span>}
-              <span data-effort-current="" className="text-[14px] font-medium text-[#3f3934]">
+              {saving && <span className="text-[11px] text-(color:--c-a0958a)">保存中…</span>}
+              <span data-effort-current="" className="text-[14px] font-medium text-(color:--c-3f3934)">
                 {labelOf(shown)}
               </span>
             </span>
@@ -169,7 +169,7 @@ export function EffortSlider({
             */
             onInput={(event) => setDraft(Number(event.currentTarget.value))}
             onChange={() => {}}
-            className="block w-full accent-[#172c2a]"
+            className="block w-full accent-(color:--c-172c2a)"
           />
           {/* 五个刻度（浏览器在轨道下画小竖线）和五个词：两头的词贴着两头，中间的按格均分，和滑块的五个停点对齐。 */}
           <datalist id={ticksId}>
@@ -179,7 +179,7 @@ export function EffortSlider({
           </datalist>
           <div aria-hidden="true" className="mt-1 flex justify-between px-0.5 text-[11px]">
             {stops.map((level, index) => (
-              <span key={level ?? "unset"} className={index === at ? "font-medium text-[#3f3934]" : "text-[#a0958a]"}>
+              <span key={level ?? "unset"} className={index === at ? "font-medium text-(color:--c-3f3934)" : "text-(color:--c-a0958a)"}>
                 {labelOf(level)}
               </span>
             ))}

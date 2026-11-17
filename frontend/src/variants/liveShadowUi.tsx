@@ -170,9 +170,9 @@ export function liveMarkClass(mark: (LiveRowMark & LiveFaint) | undefined): stri
  * 独有的（那一行两版里都在），不挂。
  */
 const FULL_TONE = {
-  removed: `${DIFF_SIDE.removed} bg-[#f6e0e0] ring-1 ring-[#e3bcbc]`,
-  focus: "bg-[#fdf7ec] ring-1 ring-[#d8b775]",
-  changed: "bg-[#fdf7ec] ring-1 ring-[#e6d3ae]",
+  removed: `${DIFF_SIDE.removed} bg-(color:--c-f6e0e0) ring-1 ring-(color:--c-e3bcbc)`,
+  focus: "bg-(color:--c-fdf7ec) ring-1 ring-(color:--c-d8b775)",
+  changed: "bg-(color:--c-fdf7ec) ring-1 ring-(color:--c-e6d3ae)",
 } as const;
 
 /**
@@ -188,9 +188,9 @@ const FULL_TONE = {
  * 没画。浅与不浅靠底色分，一眼就分得开。
  */
 const FAINT_TONE = {
-  removed: `${DIFF_SIDE.removed} bg-[#f6e0e0]/30 ring-1 ring-[#e3bcbc]/40`,
-  focus: "bg-[#fdf7ec]/40 ring-1 ring-[#d8b775]/40",
-  changed: "bg-[#fdf7ec]/40 ring-1 ring-[#e6d3ae]/40",
+  removed: `${DIFF_SIDE.removed} bg-(color:--c-f6e0e0)/30 ring-1 ring-(color:--c-e3bcbc)/40`,
+  focus: "bg-(color:--c-fdf7ec)/40 ring-1 ring-(color:--c-d8b775)/40",
+  changed: "bg-(color:--c-fdf7ec)/40 ring-1 ring-(color:--c-e6d3ae)/40",
 } as const;
 
 /**
@@ -199,7 +199,7 @@ const FAINT_TONE = {
  * 一模一样的新增」）。浅的那一层同 `FAINT_TONE`：只动底色和描边。
  */
 export function liveAddedClass(faint: boolean): string {
-  return faint ? `${DIFF_SIDE.added} bg-[#dff0e2]/35 ring-1 ring-[#a8cdb4]/40` : `${DIFF_SIDE.added} bg-[#dff0e2] ring-1 ring-[#a8cdb4]`;
+  return faint ? `${DIFF_SIDE.added} bg-(color:--c-dff0e2)/35 ring-1 ring-(color:--c-a8cdb4)/40` : `${DIFF_SIDE.added} bg-(color:--c-dff0e2) ring-1 ring-(color:--c-a8cdb4)`;
 }
 
 /**
@@ -207,7 +207,7 @@ export function liveAddedClass(faint: boolean): string {
  * `FAINT_TONE`：只动底色和描边。带 `DIFF_SIDE.added`：显示旧版时不画，显示新版时底色变淡。~~每一处各抄一份这两串~~（六处，10-15 收成这一个）。
  */
 export function liveGhostTone(faint: boolean): string {
-  return faint ? `${DIFF_SIDE.added} border-[#a8cdb4]/40 bg-[#dff0e2]/35` : `${DIFF_SIDE.added} border-[#a8cdb4] bg-[#dff0e2]`;
+  return faint ? `${DIFF_SIDE.added} border-(color:--c-a8cdb4)/40 bg-(color:--c-dff0e2)/35` : `${DIFF_SIDE.added} border-(color:--c-a8cdb4) bg-(color:--c-dff0e2)`;
 }
 
 /**
@@ -253,7 +253,7 @@ export function LiveName({ mark, title }: { mark: (LiveRowMark & LiveFaint) | un
   if (mark.of !== "changed") {
     return (
       // 要删掉的那一行的名字划掉：它是旧版那一侧（`DIFF_SIDE.before`，显示新版不画、显示旧版去掉删除线）。「就是这一行」那一档两版都在。
-      <LiveHit className={mark.of === "removed" ? `${DIFF_SIDE.before} line-through decoration-[#b98686]` : undefined}>
+      <LiveHit className={mark.of === "removed" ? `${DIFF_SIDE.before} line-through decoration-(color:--c-b98686)` : undefined}>
         {title}
       </LiveHit>
     );
@@ -342,7 +342,7 @@ export function LiveValuePreviewOf({
             if (folded) return null;
             folded = true;
             return (
-              <span key={at} className="text-[#b3a99e]">
+              <span key={at} className="text-(color:--c-b3a99e)">
                 …
               </span>
             );
@@ -470,7 +470,7 @@ export function LiveGhostRow({
     <LiveHit
       ghost={ghost.title}
       faint={ghost.faint}
-      className={`mb-1 block w-full rounded-lg border border-dashed ${tone} py-1 text-[13px] text-[#2f6b41] ${indent}`}
+      className={`mb-1 block w-full rounded-lg border border-dashed ${tone} py-1 text-[13px] text-(color:--c-2f6b41) ${indent}`}
     >
       <div>
       {/*
@@ -506,7 +506,7 @@ export function LiveGhostRow({
 export function LiveGhostCapsule({ ghost, onOpen }: { ghost: LiveGhost & LiveFaint; onOpen?: () => void }) {
   const tone = liveGhostTone(ghost.faint);
   const recalled = useLiveRecalled();
-  const className = `inline-flex items-center gap-1.5 rounded-full border border-dashed ${tone} px-3 py-1.5 text-[12px] text-[#2f6b41]`;
+  const className = `inline-flex items-center gap-1.5 rounded-full border border-dashed ${tone} px-3 py-1.5 text-[12px] text-(color:--c-2f6b41)`;
   const body = (
     <>
       {ghost.color !== undefined && (

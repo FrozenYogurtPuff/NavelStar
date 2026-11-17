@@ -34,11 +34,11 @@ export type SidebarSection = {
   追着鼠标慢半拍。（同一段话写在创作页左栏那一处。）
 */
 const FRAME =
-  "relative flex min-h-0 shrink-0 flex-col border-[#d8cfc4] bg-[#f7f4ef]";
+  "relative flex min-h-0 shrink-0 flex-col border-(color:--c-d8cfc4) bg-(color:--c-f7f4ef)";
 
 function Badge({ children }: { children: ReactNode }) {
   return (
-    <span className="shrink-0 rounded-full bg-[#ece5db] px-2 py-0.5 text-[12px] tabular-nums text-[#8d8277]">
+    <span className="shrink-0 rounded-full bg-(color:--c-ece5db) px-2 py-0.5 text-[12px] tabular-nums text-(color:--c-8d8277)">
       {children}
     </span>
   );
@@ -100,7 +100,7 @@ export function UnifiedSidebar({
   const renderSection = (section: SidebarSection) => {
     const open = !shut.has(section.id);
     return (
-      <section key={section.id} className="border-b border-[#e6ded4] last:border-b-0">
+      <section key={section.id} className="border-b border-(color:--c-e6ded4) last:border-b-0">
         <button
           type="button"
           aria-expanded={open}
@@ -109,14 +109,14 @@ export function UnifiedSidebar({
         >
           <span
             aria-hidden="true"
-            className={`text-[11px] text-[#a79b8d] transition-transform ${open ? "rotate-90" : ""}`}
+            className={`text-[11px] text-(color:--c-a79b8d) transition-transform ${open ? "rotate-90" : ""}`}
           >
             ▶
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-[13px] font-medium text-[#4a4139]">{section.title}</span>
+            <span className="block text-[13px] font-medium text-(color:--c-4a4139)">{section.title}</span>
             {section.hint !== undefined && (
-              <span className="mt-0.5 block text-[12px] leading-4 text-[#a1968b]">{section.hint}</span>
+              <span className="mt-0.5 block text-[12px] leading-4 text-(color:--c-a1968b)">{section.hint}</span>
             )}
           </span>
           {section.badge !== undefined && <Badge>{section.badge}</Badge>}
@@ -155,7 +155,7 @@ export function UnifiedSidebar({
         ) : (
           <>
             {sections.length > 0 && (
-              <div className="max-h-[45%] shrink-0 overflow-y-auto border-b border-[#e6ded4]">
+              <div className="max-h-[45%] shrink-0 overflow-y-auto border-b border-(color:--c-e6ded4)">
                 {sections.map(renderSection)}
               </div>
             )}
@@ -187,13 +187,13 @@ export function SidebarBanner({
   onAction: () => void;
 }) {
   return (
-    <div className="rounded-xl border border-[#ecd8bd] bg-[#fff8e8] p-2.5">
-      <div className="text-[12px] leading-4 text-[#9a5a00]">{message}</div>
+    <div className="rounded-xl border border-(color:--c-ecd8bd) bg-(color:--c-fff8e8) p-2.5">
+      <div className="text-[12px] leading-4 text-(color:--c-9a5a00)">{message}</div>
       <button
         type="button"
         aria-label={actionAriaLabel}
         onClick={onAction}
-        className="mt-1.5 w-full rounded-lg bg-white px-2 py-1.5 text-[12px] text-[#9a5a00] ring-1 ring-[#e4ddd5] transition hover:ring-[#d7c4a8]"
+        className="mt-1.5 w-full rounded-lg bg-white px-2 py-1.5 text-[12px] text-(color:--c-9a5a00) ring-1 ring-(color:--c-e4ddd5) transition hover:ring-(color:--c-d7c4a8)"
       >
         {actionLabel}
       </button>
@@ -240,8 +240,8 @@ export function SidebarHeader({
   children: ReactNode;
 }) {
   return (
-    <div className="shrink-0 border-b border-[#ded6cd] px-4 pb-3 pt-4">
-      <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-[#a0958a]">
+    <div className="shrink-0 border-b border-(color:--c-ded6cd) px-4 pb-3 pt-4">
+      <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-(color:--c-a0958a)">
         {kicker}
       </div>
       <div className="mt-2 empty:hidden">{children}</div>

@@ -75,7 +75,7 @@ export function RelationValueInline({ value, onCommit }: { value: string; onComm
         data-relation-value-empty={empty ? "" : undefined}
         aria-label={empty ? `关系的值：${NO_VALUE}，点击填写` : `关系的值：${value}，点击修改`}
         onClick={start}
-        className={`${relationValueClass(true, empty)} cursor-text rounded-sm transition-colors hover:bg-[#f4b942]/15 focus-visible:bg-[#f4b942]/15 focus-visible:outline-none`}
+        className={`${relationValueClass(true, empty)} cursor-text rounded-sm transition-colors hover:bg-(color:--c-f4b942)/15 focus-visible:bg-(color:--c-f4b942)/15 focus-visible:outline-none`}
       >
         {empty ? NO_VALUE : value}
       </button>
@@ -100,7 +100,7 @@ export function RelationValueInline({ value, onCommit }: { value: string; onComm
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={onKeyDown}
         onBlur={() => finish(true)}
-        className={`col-start-1 row-start-1 w-full min-w-0 rounded-sm bg-[#f4b942]/15 outline-none ring-1 ring-[#e3c27e] placeholder:font-normal placeholder:text-[#c5b8a8] ${relationValueClass(true)}`}
+        className={`col-start-1 row-start-1 w-full min-w-0 rounded-sm bg-(color:--c-f4b942)/15 outline-none ring-1 ring-(color:--c-e3c27e) placeholder:font-normal placeholder:text-(color:--c-c5b8a8) ${relationValueClass(true)}`}
       />
     </span>
   );

@@ -102,7 +102,7 @@ export function NameDialog({
 
   return createPortal(
     <div
-      className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]`}
+      className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-(color:--c-172c2a)/35 p-6 backdrop-blur-[2px]`}
       onClick={onCancel}
     >
       <div
@@ -111,12 +111,12 @@ export function NameDialog({
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className="w-[420px] max-w-full rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] p-6 shadow-2xl outline-none"
+        className="w-[420px] max-w-full rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) p-6 shadow-2xl outline-none"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="font-serif text-[17px] font-semibold text-[#273331]">{title}</div>
+        <div className="font-serif text-[17px] font-semibold text-(color:--c-273331)">{title}</div>
         {explanation !== undefined && (
-          <p className="mt-1 text-[13px] leading-6 text-[#6b6058]">{explanation}</p>
+          <p className="mt-1 text-[13px] leading-6 text-(color:--c-6b6058)">{explanation}</p>
         )}
         <input
           ref={inputRef}
@@ -132,16 +132,16 @@ export function NameDialog({
             event.preventDefault();
             confirm();
           }}
-          className="mt-4 w-full rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[14px] text-[#3f3934] outline-none placeholder:text-[#b4a99e] focus:border-[#b99a6f]"
+          className="mt-4 w-full rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-2 text-[14px] text-(color:--c-3f3934) outline-none placeholder:text-(color:--c-b4a99e) focus:border-(color:--c-b99a6f)"
         />
         {showProblem && trouble !== null && (
-          <p className="mt-2 text-[12px] leading-5 text-[#a1968b]">{trouble}</p>
+          <p className="mt-2 text-[12px] leading-5 text-(color:--c-a1968b)">{trouble}</p>
         )}
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+            className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec)"
           >
             取消
           </button>
@@ -149,7 +149,7 @@ export function NameDialog({
             type="button"
             disabled={!ready}
             onClick={confirm}
-            className="rounded-lg bg-[#172c2a] px-4 py-2 text-[13px] text-[#f6e7b0] transition hover:bg-[#22403c] disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+            className="rounded-lg bg-(color:--c-172c2a) px-4 py-2 text-[13px] text-(color:--c-f6e7b0) transition hover:bg-(color:--c-22403c) disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)"
           >
             {confirmLabel}
           </button>

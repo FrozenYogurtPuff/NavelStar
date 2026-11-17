@@ -402,7 +402,7 @@ export function useHunkBubble(onUndo: ((hunk: number) => void) | null): {
               onMouseEnter={cancelHide}
               onMouseLeave={hideSoon}
               style={{ left: shown.left, top: shown.top - 6 }}
-              className={`fixed ${LAYER.popup} -translate-y-full rounded-lg border border-[#e4d9cb] bg-[#fbf8f3] p-0.5 shadow-[0_8px_22px_rgba(73,58,43,0.16)]`}
+              className={`fixed ${LAYER.popup} -translate-y-full rounded-lg border border-(color:--c-e4d9cb) bg-(color:--c-fbf8f3) p-0.5 shadow-[0_8px_22px_var(--c-r73-58-43-0_16)]`}
             >
               <button
                 type="button"
@@ -412,7 +412,7 @@ export function useHunkBubble(onUndo: ((hunk: number) => void) | null): {
                   setShown(null);
                   onUndo(shown.hunk);
                 }}
-                className="whitespace-nowrap rounded-md px-2 py-0.5 text-[12px] text-[#5a5149] transition-colors hover:bg-[#f2eee8] hover:text-[#3f372f]"
+                className="whitespace-nowrap rounded-md px-2 py-0.5 text-[12px] text-(color:--c-5a5149) transition-colors hover:bg-(color:--c-f2eee8) hover:text-(color:--c-3f372f)"
               >
                 撤销这一处
               </button>

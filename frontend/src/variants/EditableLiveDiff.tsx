@@ -90,7 +90,7 @@ function editablePart(part: LaidPart, hunk: number | null, hovered: number | nul
 export function EditFailure({ state }: { state: EditState | null }) {
   if (state?.of !== "failed") return null;
   return (
-    <span role="alert" data-edit-failure="" className="mt-1 block text-[12px] leading-5 text-[#9c4c4c]">
+    <span role="alert" data-edit-failure="" className="mt-1 block text-[12px] leading-5 text-(color:--c-9c4c4c)">
       {state.failure}
     </span>
   );

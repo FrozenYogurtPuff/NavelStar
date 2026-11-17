@@ -229,12 +229,12 @@ export function FloatPanel({
       <div
         data-float-card-bar=""
         style={{ opacity: "var(--float-shell, 1)" }}
-        className="flex h-7 shrink-0 items-center gap-1 border-b border-[#efe8df] px-1.5"
+        className="flex h-7 shrink-0 items-center gap-1 border-b border-(color:--c-efe8df) px-1.5"
       >
         <BarButton label="目录" glyph="menu" expanded={sidebarOpen} onClick={onToggleSidebar} />
         <BarButton label="后退" glyph="back" disabled={depth === 0} onClick={onBack} />
         {tab.card !== null && (
-          <span data-card-kind={tab.card.kind} className="flex min-w-0 items-center gap-1 text-[11px] text-[#a0958a]">
+          <span data-card-kind={tab.card.kind} className="flex min-w-0 items-center gap-1 text-[11px] text-(color:--c-a0958a)">
             <Glyph name={cardGlyph(tab.card.kind)} className="text-[12px]" />
             <span className="truncate">{cardTypeLabel(tab.card.kind)}</span>
           </span>
@@ -255,7 +255,7 @@ export function FloatPanel({
               if (resolved.remove === null || edit.liveLocked) return;
               setRemoving(resolved.ref);
             }}
-            className="flex h-[22px] shrink-0 items-center rounded-md px-1.5 text-[11px] text-[#8d8277] enabled:hover:bg-[#f6e9e6] enabled:hover:text-[#a66060] disabled:text-[#d8cfc4]"
+            className="flex h-[22px] shrink-0 items-center rounded-md px-1.5 text-[11px] text-(color:--c-8d8277) enabled:hover:bg-(color:--c-f6e9e6) enabled:hover:text-(color:--c-a66060) disabled:text-(color:--c-d8cfc4)"
           >
             删除
           </button>
@@ -268,7 +268,7 @@ export function FloatPanel({
             title="在主界面打开（去完整页面改）"
             data-float-reveal=""
             onClick={() => onReveal(resolved.ref)}
-            className="flex h-[22px] shrink-0 items-center gap-0.5 rounded-md px-1.5 text-[11px] text-[#8d8277] hover:bg-[#efe8df] hover:text-[#9a5a00]"
+            className="flex h-[22px] shrink-0 items-center gap-0.5 rounded-md px-1.5 text-[11px] text-(color:--c-8d8277) hover:bg-(color:--c-efe8df) hover:text-(color:--c-9a5a00)"
           >
             {/*
               作者 10-10：「将右上角 ↗ 直接改为『跳转 ↗』」。~~宽窗口才多印「在主界面打开」几个字~~：两个字窄窗口也放得下，一律印。读屏名字、
@@ -369,8 +369,8 @@ function BarButton({
       aria-expanded={expanded}
       disabled={disabled}
       onClick={onClick}
-      className={`grid h-[22px] w-[22px] shrink-0 place-items-center rounded-md text-[14px] enabled:hover:bg-[#efe8df] enabled:hover:text-[#4d4742] disabled:text-[#d8cfc4] ${
-        expanded ? "bg-[#efe8df] text-[#4d4742]" : "text-[#8d8277]"
+      className={`grid h-[22px] w-[22px] shrink-0 place-items-center rounded-md text-[14px] enabled:hover:bg-(color:--c-efe8df) enabled:hover:text-(color:--c-4d4742) disabled:text-(color:--c-d8cfc4) ${
+        expanded ? "bg-(color:--c-efe8df) text-(color:--c-4d4742)" : "text-(color:--c-8d8277)"
       }`}
     >
       <Glyph name={glyph} />
@@ -384,22 +384,22 @@ function BarButton({
  */
 function GoneCard({ title, onClose, onPickAnother }: { title: string; onClose: () => void; onPickAnother: () => void }) {
   return (
-    <div data-card-gone="" className="px-3 py-4 text-[13px] leading-relaxed text-[#6d6258]">
+    <div data-card-gone="" className="px-3 py-4 text-[13px] leading-relaxed text-(color:--c-6d6258)">
       <p>
-        这张卡已经不在了（原来是「<span className="text-[#38332e]">{title}</span>」）。
+        这张卡已经不在了（原来是「<span className="text-(color:--c-38332e)">{title}</span>」）。
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <button
           type="button"
           onClick={onClose}
-          className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] hover:border-[#c69745]"
+          className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1 text-[12px] text-(color:--c-5c554e) hover:border-(color:--c-c69745)"
         >
           关掉这个标签页
         </button>
         <button
           type="button"
           onClick={onPickAnother}
-          className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] hover:border-[#c69745]"
+          className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1 text-[12px] text-(color:--c-5c554e) hover:border-(color:--c-c69745)"
         >
           从目录另挑一张
         </button>
@@ -425,11 +425,11 @@ function BlankTab({
 }) {
   const shown = recent.filter((card) => cardTitle(work, card) !== undefined);
   return (
-    <div data-float-blank="" className="px-3 py-3 text-[13px] text-[#6d6258]">
-      <p className="text-[#8d8277]">{sidebarOpen ? "从左边挑一张卡打开" : "点左上角 ☰ 打开目录，挑一张卡"}</p>
+    <div data-float-blank="" className="px-3 py-3 text-[13px] text-(color:--c-6d6258)">
+      <p className="text-(color:--c-8d8277)">{sidebarOpen ? "从左边挑一张卡打开" : "点左上角 ☰ 打开目录，挑一张卡"}</p>
       {shown.length > 0 && (
         <section aria-label="最近打开的" className="mt-3">
-          <h3 className="mb-1 text-[11px] font-medium tracking-wide text-[#a0958a]">最近打开的</h3>
+          <h3 className="mb-1 text-[11px] font-medium tracking-wide text-(color:--c-a0958a)">最近打开的</h3>
           {shown.map((card) => (
             <button
               key={refKey(card)}
@@ -439,11 +439,11 @@ function BlankTab({
               onAuxClick={(event) => {
                 if (event.button === 1) onOpen(card, event);
               }}
-              className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[#4d4742] hover:bg-[#f5f1eb]"
+              className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-(color:--c-4d4742) hover:bg-(color:--c-f5f1eb)"
             >
-              <Glyph name={cardGlyph(card.kind)} className="shrink-0 text-[11px] text-[#a0958a]" />
+              <Glyph name={cardGlyph(card.kind)} className="shrink-0 text-[11px] text-(color:--c-a0958a)" />
               <span className="min-w-0 flex-1 truncate">{cardTitle(work, card)}</span>
-              <span className="shrink-0 text-[11px] text-[#b7aca1]">{cardTypeLabel(card.kind)}</span>
+              <span className="shrink-0 text-[11px] text-(color:--c-b7aca1)">{cardTypeLabel(card.kind)}</span>
             </button>
           ))}
         </section>
@@ -507,13 +507,13 @@ export function FloatCard({
       data-card={refKey(card.ref)}
       data-float-selectable=""
       aria-label={`${card.typeLabel}：${card.title}`}
-      className="px-3 pb-4 pt-2 text-[13px] text-[#38332e]"
+      className="px-3 pb-4 pt-2 text-[13px] text-(color:--c-38332e)"
     >
       {lock !== null && (
         <p
           role="status"
           data-card-lock={lock.kind}
-          className="mb-1.5 rounded-md bg-[#f7f0e4] px-2 py-1 text-[12px] leading-snug text-[#7a5a2e]"
+          className="mb-1.5 rounded-md bg-(color:--c-f7f0e4) px-2 py-1 text-[12px] leading-snug text-(color:--c-7a5a2e)"
         >
           {lockWords(lock)}
         </p>
@@ -526,11 +526,11 @@ export function FloatCard({
         没有「名字」那一格的几类（关系卡、章纲、写作守则）拿卡的标题当抬头；有的那一格自己就是抬头。整张就是一段正文的（笔记）不另印：
         标题就是正文第一行，第一行字已经在正文里了。
       */}
-      {!headed && !card.bodyOnly && <h2 className="mb-2 text-[16px] font-medium leading-snug text-[#2f2a26]">{card.title}</h2>}
+      {!headed && !card.bodyOnly && <h2 className="mb-2 text-[16px] font-medium leading-snug text-(color:--c-2f2a26)">{card.title}</h2>}
       {card.sections.map((section) => (
         <section key={section.key} data-card-section={section.key} className="mb-3">
           {section.title !== undefined && !card.bodyOnly && (
-            <h3 className="mb-1 text-[11px] font-medium tracking-wide text-[#a0958a]">{section.title}</h3>
+            <h3 className="mb-1 text-[11px] font-medium tracking-wide text-(color:--c-a0958a)">{section.title}</h3>
           )}
           {section.fields.map((field) =>
             edit !== undefined && field === writable ? (
@@ -587,7 +587,7 @@ function FieldView({
     return (
       <div data-field={field.key} className="mb-1.5">
         <div className="sr-only">{field.label}</div>
-        <div className={`text-[16px] font-medium leading-snug ${value.text === "" ? "text-[#b7aca1]" : "text-[#2f2a26]"}`}>
+        <div className={`text-[16px] font-medium leading-snug ${value.text === "" ? "text-(color:--c-b7aca1)" : "text-(color:--c-2f2a26)"}`}>
           {value.text === "" ? (field.empty ?? "—") : value.text}
         </div>
       </div>
@@ -596,7 +596,7 @@ function FieldView({
   const wide = value.type === "manuscript" || value.type === "excerpt" || value.type === "longText" || value.type === "tensed";
   return (
     <div data-field={field.key} className={wide ? "mb-2" : "mb-1 flex items-baseline gap-2"}>
-      <div className={`${bare ? "sr-only" : ""} ${wide ? "mb-0.5" : "w-14 shrink-0"} text-[11px] text-[#a0958a]`}>{field.label}</div>
+      <div className={`${bare ? "sr-only" : ""} ${wide ? "mb-0.5" : "w-14 shrink-0"} text-[11px] text-(color:--c-a0958a)`}>{field.label}</div>
       <div title={field.hint} className="min-w-0 flex-1">
         <FieldValueView value={value} empty={field.empty} work={work} onOpen={onOpen} owner={owner} liveLayers={liveLayers} />
       </div>
@@ -639,8 +639,8 @@ function EditableField({
   if (live !== null) {
     return (
       <div data-field={field.key} data-field-editable="locked" className="mb-2">
-        <div className={`${bare ? "sr-only" : ""} mb-0.5 text-[11px] text-[#a0958a]`}>{field.label}</div>
-        <LiveHit faint={live.faint} className="block rounded-md border border-[#efe8df] px-2 py-1.5 text-[13px] leading-relaxed text-[#38332e]">
+        <div className={`${bare ? "sr-only" : ""} mb-0.5 text-[11px] text-(color:--c-a0958a)`}>{field.label}</div>
+        <LiveHit faint={live.faint} className="block rounded-md border border-(color:--c-efe8df) px-2 py-1.5 text-[13px] leading-relaxed text-(color:--c-38332e)">
           <div data-live-note-body="" className="whitespace-pre-wrap break-words">
             <LiveCharDiff before={live.before} after={live.after} editable />
           </div>
@@ -650,7 +650,7 @@ function EditableField({
   }
   return (
     <div data-field={field.key} data-field-editable={locked ? "locked" : ""} className="mb-2">
-      <div className={`${bare ? "sr-only" : ""} mb-0.5 text-[11px] text-[#a0958a]`}>{field.label}</div>
+      <div className={`${bare ? "sr-only" : ""} mb-0.5 text-[11px] text-(color:--c-a0958a)`}>{field.label}</div>
       {value.type === "manuscript" ? (
         <ManuscriptEditor
           chapterId={value.chapterId}
@@ -798,8 +798,8 @@ function LongTextEditor({
         onWrite(event.target.value);
       }}
       // 框的底色算背景：它坐在文字那一层里，再乘 `--float-bg-in-text`，看起来跟窗口底色一样按滑条走（`floatOpacities`）。
-      style={{ backgroundColor: "color-mix(in srgb, #fdfbf8 calc(var(--float-bg-in-text, 1) * 100%), transparent)" }}
-      className="block w-full resize-none overflow-hidden rounded-md border border-[#e8e0d6] px-2 py-1.5 text-[13px] leading-relaxed text-[#38332e] outline-none placeholder:text-[#b7aca1] focus:border-[#c69745] read-only:border-[#efe8df] read-only:bg-[#f7f4ef] read-only:text-[#6d6258]"
+      style={{ backgroundColor: "color-mix(in srgb, var(--c-fdfbf8) calc(var(--float-bg-in-text, 1) * 100%), transparent)" }}
+      className="block w-full resize-none overflow-hidden rounded-md border border-(color:--c-e8e0d6) px-2 py-1.5 text-[13px] leading-relaxed text-(color:--c-38332e) outline-none placeholder:text-(color:--c-b7aca1) focus:border-(color:--c-c69745) read-only:border-(color:--c-efe8df) read-only:bg-(color:--c-f7f4ef) read-only:text-(color:--c-6d6258)"
     />
   );
 }
@@ -875,7 +875,7 @@ function ManuscriptEditor({
       data-card-manuscript-mode={readOnly ? "mirror" : "write"}
       onPointerDownCapture={onClaim}
       onKeyDown={onKeyDown}
-      className={`overflow-hidden rounded-md border ${readOnly ? "border-[#efe8df]" : "border-[#e8e0d6]"}`}
+      className={`overflow-hidden rounded-md border ${readOnly ? "border-(color:--c-efe8df)" : "border-(color:--c-e8e0d6)"}`}
     >
       <PlainTextManuscript
         embedded
@@ -902,7 +902,7 @@ function ManuscriptEditor({
 type FieldBeat = Extract<FieldValue, { type: "manuscript" }>["beats"][number];
 
 function Empty({ text }: { text: string | undefined }) {
-  return <span className="text-[#b7aca1]">{text ?? "—"}</span>;
+  return <span className="text-(color:--c-b7aca1)">{text ?? "—"}</span>;
 }
 
 function FieldValueView({
@@ -939,12 +939,12 @@ function FieldValueView({
     case "enum":
       return <span>{value.options.find((option) => option.value === value.value)?.label ?? value.value}</span>;
     case "toggle":
-      return <span className={value.on ? "text-[#38332e]" : "text-[#a0958a]"}>{value.on ? value.onLabel : value.offLabel}</span>;
+      return <span className={value.on ? "text-(color:--c-38332e)" : "text-(color:--c-a0958a)"}>{value.on ? value.onLabel : value.offLabel}</span>;
     case "color":
       return (
         <span className="inline-flex items-center gap-1.5">
           <span aria-hidden="true" style={{ background: value.color }} className="inline-block h-3 w-3 rounded-full border border-black/10" />
-          <span className="text-[12px] text-[#8d8277]">{value.color}</span>
+          <span className="text-[12px] text-(color:--c-8d8277)">{value.color}</span>
         </span>
       );
     case "time":
@@ -960,7 +960,7 @@ function FieldValueView({
         <span className="flex flex-wrap gap-1">
           {value.items.map((item, index) =>
             item.to === null ? (
-              <span key={index} className="rounded-md bg-[#f4f0ea] px-1.5 py-0.5 text-[12px] text-[#5c554e]">
+              <span key={index} className="rounded-md bg-(color:--c-f4f0ea) px-1.5 py-0.5 text-[12px] text-(color:--c-5c554e)">
                 {item.label}
               </span>
             ) : (
@@ -982,7 +982,7 @@ const ManuscriptView = memo(function ManuscriptView({ text }: { text: string }) 
   const look = manuscriptLook(useAppearance());
   const ranges = manuscriptParagraphRanges(text);
   return (
-    <div data-card-manuscript="" style={{ fontFamily: look.text.fontFamily }} className="text-[14px] leading-[1.85] text-[#3b3631]">
+    <div data-card-manuscript="" style={{ fontFamily: look.text.fontFamily }} className="text-[14px] leading-[1.85] text-(color:--c-3b3631)">
       {ranges.map((range) => (
         <p key={range.index} className="mb-2 whitespace-pre-wrap break-words">
           {text.slice(range.from, range.to)}
@@ -1030,7 +1030,7 @@ function TensedView({
   return (
     <div data-card-tensed="">
       <VersionRail currentWork={work} card={card} viewingId={viewing} nowId={now} onView={setViewing} />
-      <div className="mt-1.5 text-[11px] text-[#a0958a]" data-card-moment={viewing ?? ""}>
+      <div className="mt-1.5 text-[11px] text-(color:--c-a0958a)" data-card-moment={viewing ?? ""}>
         {viewing === now ? "此刻" : "正在看"}：{timeTitle(work, viewing)}
         {asOf !== viewing && <span>（沿用「{timeTitle(work, asOf)}」那一版）</span>}
         {standing === "not-yet" && <span>· 这一刻还没登场</span>}
@@ -1075,9 +1075,9 @@ function LinkChip({
         if (event.button === 1) onOpen(to, event);
       }}
       title={`${cardTypeLabel(to.kind)} · ${title ?? "已经不在了"}`}
-      className="inline-flex max-w-full items-center gap-1 rounded-md border border-[#e4ddd5] bg-white px-1.5 py-0.5 text-left text-[12px] text-[#4d4742] enabled:hover:border-[#c69745] enabled:hover:text-[#9a5a00] disabled:text-[#b7aca1]"
+      className="inline-flex max-w-full items-center gap-1 rounded-md border border-(color:--c-e4ddd5) bg-white px-1.5 py-0.5 text-left text-[12px] text-(color:--c-4d4742) enabled:hover:border-(color:--c-c69745) enabled:hover:text-(color:--c-9a5a00) disabled:text-(color:--c-b7aca1)"
     >
-      <Glyph name={cardGlyph(to.kind)} className="shrink-0 text-[11px] text-[#a0958a]" />
+      <Glyph name={cardGlyph(to.kind)} className="shrink-0 text-[11px] text-(color:--c-a0958a)" />
       <span data-card-link-label="" className="truncate">
         {label ?? title ?? "已经不在了"}
       </span>
@@ -1106,7 +1106,7 @@ function CardLinks({ card, work, onOpen }: { card: ResolvedCard; work: Work; onO
   const outgoing = groupByRel(card.links.map((link) => ({ rel: link.rel, card: link.to })));
   const incoming = groupByRel(backlinks(work, card.ref).map((link) => ({ rel: link.rel, card: link.from })));
   return (
-    <div className="mt-4 space-y-3 border-t border-[#efe8df] pt-3">
+    <div className="mt-4 space-y-3 border-t border-(color:--c-efe8df) pt-3">
       <LinkSection name="链到" direction="out" groups={outgoing} work={work} onOpen={onOpen} />
       <LinkSection name="被链到" direction="in" groups={incoming} work={work} onOpen={onOpen} />
     </div>
@@ -1128,9 +1128,9 @@ function LinkSection({
 }) {
   return (
     <section data-card-links={direction} aria-label={name}>
-      <h3 className="mb-1 text-[11px] font-medium tracking-wide text-[#a0958a]">{name}</h3>
+      <h3 className="mb-1 text-[11px] font-medium tracking-wide text-(color:--c-a0958a)">{name}</h3>
       {groups.length === 0 ? (
-        <div className="text-[12px] text-[#b7aca1]">没有</div>
+        <div className="text-[12px] text-(color:--c-b7aca1)">没有</div>
       ) : (
         groups.map((group) => <LinkGroupView key={group.rel} group={group} work={work} onOpen={onOpen} />)
       )}
@@ -1144,9 +1144,9 @@ function LinkGroupView({ group, work, onOpen }: { group: LinkGroup; work: Work; 
   const shown = folded ? group.cards.slice(0, LINK_GROUP_FOLD) : group.cards;
   return (
     <div data-link-group={group.rel} className="mb-1.5">
-      <div className="mb-0.5 text-[12px] text-[#8d8277]">
+      <div className="mb-0.5 text-[12px] text-(color:--c-8d8277)">
         {group.rel}
-        <span className="ml-1 tabular-nums text-[#b7aca1]">{group.cards.length}</span>
+        <span className="ml-1 tabular-nums text-(color:--c-b7aca1)">{group.cards.length}</span>
       </div>
       <div className="flex flex-wrap gap-1">
         {shown.map((card) => (
@@ -1158,7 +1158,7 @@ function LinkGroupView({ group, work, onOpen }: { group: LinkGroup; work: Work; 
             data-link-group-toggle=""
             aria-expanded={open}
             onClick={() => setOpen((was) => !was)}
-            className="rounded-md px-1.5 py-0.5 text-[12px] text-[#9a5a00] hover:bg-[#f5f1eb]"
+            className="rounded-md px-1.5 py-0.5 text-[12px] text-(color:--c-9a5a00) hover:bg-(color:--c-f5f1eb)"
           >
             {open ? "收起" : `再显示 ${group.cards.length - LINK_GROUP_FOLD} 条`}
           </button>

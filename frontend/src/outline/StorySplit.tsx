@@ -103,7 +103,7 @@ export function splitStyle(width: number | null, share: number | null): CSSPrope
 }
 
 const HANDLE_LINE =
-  "select-none touch-none after:absolute after:bg-transparent after:transition hover:after:bg-[#b87819] focus-visible:after:bg-[#b87819] focus-visible:outline-none";
+  "select-none touch-none after:absolute after:bg-transparent after:transition hover:after:bg-(color:--c-b87819) focus-visible:after:bg-(color:--c-b87819) focus-visible:outline-none";
 
 /** 这条线所在的那一层，和它里面的大纲、详情。没挂上（或者 jsdom 里量出来是 0）时是 `null`。 */
 function partsOf(handle: HTMLElement | null) {

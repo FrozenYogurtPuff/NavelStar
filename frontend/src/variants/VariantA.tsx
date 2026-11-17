@@ -145,14 +145,14 @@ function RestoreNotice({
   return (
     <div
       role="status"
-      className="flex shrink-0 items-center gap-3 border-t border-[#e6dcc8] bg-[#f6f0e4] px-6 py-2.5 text-[13px] text-[#6b5a33]"
+      className="flex shrink-0 items-center gap-3 border-t border-(color:--c-e6dcc8) bg-(color:--c-f6f0e4) px-6 py-2.5 text-[13px] text-(color:--c-6b5a33)"
     >
-      <Glyph name="check" className="text-[14px] text-[#8a7433]" />
+      <Glyph name="check" className="text-[14px] text-(color:--c-8a7433)" />
       <span className="min-w-0 flex-1">{message}</span>
       <button
         type="button"
         onClick={onOpen}
-        className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#fffdf9]"
+        className="shrink-0 rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1.5 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-fffdf9)"
       >
         打开历史版本
       </button>
@@ -160,7 +160,7 @@ function RestoreNotice({
         type="button"
         aria-label="收起这条提示"
         onClick={onDismiss}
-        className="shrink-0 rounded-lg px-2 py-1 text-[#a1968b] transition hover:bg-white"
+        className="shrink-0 rounded-lg px-2 py-1 text-(color:--c-a1968b) transition hover:bg-white"
       >
         <Glyph name="close" />
       </button>
@@ -194,15 +194,15 @@ function PackageImportNotice({
   return (
     <div
       role="status"
-      className="flex shrink-0 items-center gap-3 border-t border-[#e6dcc8] bg-[#f6f0e4] px-6 py-2.5 text-[13px] text-[#6b5a33]"
+      className="flex shrink-0 items-center gap-3 border-t border-(color:--c-e6dcc8) bg-(color:--c-f6f0e4) px-6 py-2.5 text-[13px] text-(color:--c-6b5a33)"
     >
-      <Glyph name="check" className="text-[14px] text-[#8a7433]" />
+      <Glyph name="check" className="text-[14px] text-(color:--c-8a7433)" />
       <span className="min-w-0 flex-1">{message}</span>
       <button
         type="button"
         aria-label="收起这条提示"
         onClick={onDismiss}
-        className="shrink-0 rounded-lg px-2 py-1 text-[#a1968b] transition hover:bg-white"
+        className="shrink-0 rounded-lg px-2 py-1 text-(color:--c-a1968b) transition hover:bg-white"
       >
         <Glyph name="close" />
       </button>
@@ -236,15 +236,15 @@ function ManuscriptExportNotice({
   return (
     <div
       role="status"
-      className="flex shrink-0 items-center gap-3 border-t border-[#e6dcc8] bg-[#f6f0e4] px-6 py-2.5 text-[13px] text-[#6b5a33]"
+      className="flex shrink-0 items-center gap-3 border-t border-(color:--c-e6dcc8) bg-(color:--c-f6f0e4) px-6 py-2.5 text-[13px] text-(color:--c-6b5a33)"
     >
-      <Glyph name="export" className="text-[14px] text-[#8a7433]" />
+      <Glyph name="export" className="text-[14px] text-(color:--c-8a7433)" />
       <span className="min-w-0 flex-1">{message}</span>
       <button
         type="button"
         aria-label={`收起${MANUSCRIPT_EXPORT_ACTION}的提示`}
         onClick={onDismiss}
-        className="shrink-0 rounded-lg px-2 py-1 text-[#a1968b] transition hover:bg-white"
+        className="shrink-0 rounded-lg px-2 py-1 text-(color:--c-a1968b) transition hover:bg-white"
       >
         <Glyph name="close" />
       </button>
@@ -274,12 +274,12 @@ function SidebarRowButton({
   onClick: () => void;
 }) {
   const skin = active
-    ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm"
+    ? "bg-(color:--c-172c2a) text-(color:--c-f6e7b0) shadow-sm"
     : tone === "primary"
-      ? "bg-[#172c2a] text-[#f6e7b0]"
+      ? "bg-(color:--c-172c2a) text-(color:--c-f6e7b0)"
       : tone === "danger"
-        ? "bg-white text-[#a66060] ring-1 ring-[#e6cccc] hover:ring-[#d7a8a8]"
-        : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]";
+        ? "bg-white text-(color:--c-a66060) ring-1 ring-(color:--c-e6cccc) hover:ring-(color:--c-d7a8a8)"
+        : "bg-white text-(color:--c-756b62) ring-1 ring-(color:--c-e4ddd5) hover:ring-(color:--c-c8b9a8)";
   return (
     <button
       type="button"
@@ -655,7 +655,7 @@ function TopBar({
       （`HistoryWorkbench`），别的几项 → 「更多」，项目、分隔线、各自的闸和原来一样。
     这一层剩下的：图标栏、几张框、几条横幅（portal 到主区顶上 `noticeHost`：原来就画在顶栏底下、横跨三栏）、退出时盖的那一层。
   */
-  const menuItem = "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]";
+  const menuItem = "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-(color:--c-f5f1eb)";
   const notices = (
     <>
       <RestoreNotice
@@ -877,7 +877,7 @@ function SaveDot() {
           // 关系的崩溃。
           notice?.scrollIntoView?.({ behavior: "smooth", block: "center" });
         }}
-        className="flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[#8f4a3c] transition hover:bg-[#f5e4df]"
+        className="flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-(color:--c-8f4a3c) transition hover:bg-(color:--c-f5e4df)"
       >
         {body}
       </button>
@@ -996,7 +996,7 @@ function PlanWorkbench() {
 
         换过位置时这一块是 `contents`（`swapThroughStyle`）：里面那一视图的左栏和主体直接排进上面那一行的网格。
       */}
-      <div ref={centerRef} style={swapThroughStyle(panesSwapped)} {...squeezeProps(centerSqueezed)} className={`flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee] ${SQUEEZE_CLASS}`}>{session.planPane === "timeline" ? <TimelineSurface paneRef={fit.ref} paneSqueezed={paneSqueezed} /> : session.planPane === "chronology" ? (
+      <div ref={centerRef} style={swapThroughStyle(panesSwapped)} {...squeezeProps(centerSqueezed)} className={`flex min-w-0 flex-1 flex-col overflow-hidden bg-(color:--c-f7f3ee) ${SQUEEZE_CLASS}`}>{session.planPane === "timeline" ? <TimelineSurface paneRef={fit.ref} paneSqueezed={paneSqueezed} /> : session.planPane === "chronology" ? (
         // 时序图没有左栏：换过位置时整块就是右边那一格。里面那一层是「这一块」（`paneFit.ts`）：工具条、图例按它的宽度折行。
         <div data-swap-cell="center" style={swapCellStyle("center", panesSwapped)}>
           <div ref={fit.ref} data-pane-fit="时序图" {...squeezeProps(paneSqueezed)} className={`${PANE_FIT_CLASS} ${SQUEEZE_CLASS}`}>
@@ -1019,7 +1019,7 @@ function PlanWorkbench() {
             */
             <div style={swapThroughStyle(panesSwapped)} className={`grid min-h-0 flex-1 ${railInColumn ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[auto_minmax(0,1fr)]"} grid-rows-[minmax(0,1fr)] overflow-hidden`}>
               {/* ~~外面套一层会滚的、带内边距的~~：作者 11-14 批的左侧导航，这一栏是七页同一个骨架，页名、筛选框不滚、清单那一截自己滚（`rail` 里面）。 */}
-              <LeftRail aria-label="故事线" style={swapPlaceStyle("rail", panesSwapped)} className="flex min-h-0 flex-col border-r border-[#ded5cb] bg-[#f4f0ea]">
+              <LeftRail aria-label="故事线" style={swapPlaceStyle("rail", panesSwapped)} className="flex min-h-0 flex-col border-r border-(color:--c-ded5cb) bg-(color:--c-f4f0ea)">
                 {rail}
               </LeftRail>
               <div data-swap-cell="center" style={swapCellStyle("center", panesSwapped)}>
@@ -1066,7 +1066,7 @@ function CardCategorySlot({ kind, card }: { kind: "concept" | "relation"; card: 
   return (
     <span
       data-live-category=""
-      className="inline-flex min-w-32 justify-center whitespace-nowrap rounded-full border border-dashed border-[#d8cfc4] bg-[#fbf7f0] px-3 py-1 text-[12px] font-medium"
+      className="inline-flex min-w-32 justify-center whitespace-nowrap rounded-full border border-dashed border-(color:--c-d8cfc4) bg-(color:--c-fbf7f0) px-3 py-1 text-[12px] font-medium"
     >
       <LiveWholeDiff
         diff={{
@@ -1129,7 +1129,7 @@ function ConceptCard({
               {liveTitle !== undefined ? (
                 <div
                   data-live-card-title=""
-                  className="mt-3 w-full rounded-lg border border-dashed border-[#d8cfc4] bg-[#fbf7f0] px-2 font-serif text-[38px] font-semibold text-[#2d3733] @max-[399px]:text-[30px]"
+                  className="mt-3 w-full rounded-lg border border-dashed border-(color:--c-d8cfc4) bg-(color:--c-fbf7f0) px-2 font-serif text-[38px] font-semibold text-(color:--c-2d3733) @max-[399px]:text-[30px]"
                 >
                   <LiveWholeDiff diff={liveTitle} />
                 </div>
@@ -1146,11 +1146,11 @@ function ConceptCard({
                     if (locked) return;
                     session.updateConcept(concept.id, { title });
                   }}
-                  className="mt-3 rounded-lg border border-transparent bg-transparent p-0 font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:border-[#d4b277] @max-[399px]:text-[30px]"
+                  className="mt-3 rounded-lg border border-transparent bg-transparent p-0 font-serif text-[38px] font-semibold text-(color:--c-2d3733) outline-none focus:border-(color:--c-d4b277) @max-[399px]:text-[30px]"
                 />
               )}
               {removing !== undefined && (
-                <span className="mt-2 inline-block rounded bg-white/70 px-1.5 text-[12px] font-normal text-[#7c6f63]">
+                <span className="mt-2 inline-block rounded bg-white/70 px-1.5 text-[12px] font-normal text-(color:--c-7c6f63)">
                   {liveMarkLabel(removing, session.liveRecalled !== null)}
                 </span>
               )}
@@ -1218,7 +1218,7 @@ function RelationCard({
         : "无向";
   const endButton = (side: "aId" | "bId", hook: "a" | "b") =>
     ends !== undefined && endChanged(side) ? (
-      <span data-live-relation-end={hook} className="rounded-lg border border-dashed border-[#d8cfc4] bg-[#fbf7f0] px-1.5">
+      <span data-live-relation-end={hook} className="rounded-lg border border-dashed border-(color:--c-d8cfc4) bg-(color:--c-fbf7f0) px-1.5">
         <LiveWholeDiff
           diff={{
             key: side,
@@ -1236,7 +1236,7 @@ function RelationCard({
           session.setConceptId(relation[side]);
           session.setSettingView("concept");
         }}
-        className="hover:text-[#9a5a00]"
+        className="hover:text-(color:--c-9a5a00)"
       >
         {conceptTitle(currentWork, relation[side])}
       </button>
@@ -1262,7 +1262,7 @@ function RelationCard({
               {/* 分类带一个小字说它是什么（「未分类」那颗胶囊单看读不出是什么，10-07 截图自查）。 */}
               <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
                 <span className="flex items-start gap-1.5">
-                  <span aria-hidden="true" className="pt-1 text-[12px] text-[#a0958a]">
+                  <span aria-hidden="true" className="pt-1 text-[12px] text-(color:--c-a0958a)">
                     分类
                   </span>
                   <CardCategorySlot kind="relation" card={relation} />
@@ -1271,7 +1271,7 @@ function RelationCard({
                   // 同那颗钮一样大（`px-3 py-1`、12px），这一行不跳。
                   <span
                     data-live-relation-direction=""
-                    className="whitespace-nowrap rounded-full border border-dashed border-[#d8cfc4] bg-[#fbf7f0] px-3 py-1 text-[12px] text-[#756b62]"
+                    className="whitespace-nowrap rounded-full border border-dashed border-(color:--c-d8cfc4) bg-(color:--c-fbf7f0) px-3 py-1 text-[12px] text-(color:--c-756b62)"
                   >
                     <LiveWholeDiff
                       diff={{
@@ -1293,7 +1293,7 @@ function RelationCard({
                         directed: !relation.directed,
                       });
                     }}
-                    className="rounded-full border border-[#ded4c9] bg-white px-3 py-1 text-[12px] text-[#756b62] transition hover:border-[#c69745]"
+                    className="rounded-full border border-(color:--c-ded4c9) bg-white px-3 py-1 text-[12px] text-(color:--c-756b62) transition hover:border-(color:--c-c69745)"
                   >
                     {relation.directed ? "有向" : "无向"}
                   </button>
@@ -1305,11 +1305,11 @@ function RelationCard({
               */}
               <h2
                 aria-label={relationLabel(currentWork, relation)}
-                className="mt-3 flex flex-wrap items-center gap-2 font-serif text-[30px] font-semibold text-[#2d3733]"
+                className="mt-3 flex flex-wrap items-center gap-2 font-serif text-[30px] font-semibold text-(color:--c-2d3733)"
               >
                 {endButton("aId", "a")}
                 {markLabel !== undefined && (
-                  <span className="rounded bg-white/70 px-1.5 text-[12px] font-normal text-[#7c6f63]">
+                  <span className="rounded bg-white/70 px-1.5 text-[12px] font-normal text-(color:--c-7c6f63)">
                     {markLabel}
                   </span>
                 )}
@@ -1346,9 +1346,9 @@ function RelationCard({
 
 function EmptySettingPane() {
   return (
-    <div className="rounded-xl border border-dashed border-[#d8cfc4] px-8 py-14 text-center">
-      <div className="text-[15px] font-medium text-[#6b6058]">还没有设定</div>
-      <p className="mx-auto mt-2 max-w-[380px] text-[13px] leading-6 text-[#a0958a]">
+    <div className="rounded-xl border border-dashed border-(color:--c-d8cfc4) px-8 py-14 text-center">
+      <div className="text-[15px] font-medium text-(color:--c-6b6058)">还没有设定</div>
+      <p className="mx-auto mt-2 max-w-[380px] text-[13px] leading-6 text-(color:--c-a0958a)">
         {/* ~~「右上角」~~：那颗按钮 2026-09-20 从右栏搬到左列了（见 `WorldWorkbench`
             那一处）。空态这句话指着一个已经不在那儿的地方，比不给提示更糟。 */}
         设定是故事世界里成立的概念。用左边那颗「＋ 新建」加第一张。
@@ -1359,9 +1359,9 @@ function EmptySettingPane() {
 
 function EmptyMaterialPane() {
   return (
-    <div className="rounded-xl border border-dashed border-[#d8cfc4] px-8 py-14 text-center">
-      <div className="text-[15px] font-medium text-[#6b6058]">还没有参考资料</div>
-      <p className="mx-auto mt-2 max-w-[380px] text-[13px] leading-6 text-[#a0958a]">
+    <div className="rounded-xl border border-dashed border-(color:--c-d8cfc4) px-8 py-14 text-center">
+      <div className="text-[15px] font-medium text-(color:--c-6b6058)">还没有参考资料</div>
+      <p className="mx-auto mt-2 max-w-[380px] text-[13px] leading-6 text-(color:--c-a0958a)">
         参考资料是作者保留的外部材料。用左边那颗「＋ 新建」加第一份。
       </p>
     </div>
@@ -1397,9 +1397,9 @@ function WriteErrorNotice() {
     <div
       id={WRITE_ERROR_ANCHOR}
       role="alert"
-      className="mx-6 mt-4 flex shrink-0 items-start gap-3 rounded-xl border border-[#e0c0b6] bg-[#fbf0ec] px-4 py-3"
+      className="mx-6 mt-4 flex shrink-0 items-start gap-3 rounded-xl border border-(color:--c-e0c0b6) bg-(color:--c-fbf0ec) px-4 py-3"
     >
-      <span className="flex-1 text-[13px] leading-6 text-[#8f4a3c]">
+      <span className="flex-1 text-[13px] leading-6 text-(color:--c-8f4a3c)">
         {session.writeError}
       </span>
       {/**
@@ -1414,7 +1414,7 @@ function WriteErrorNotice() {
         <button
           type="button"
           onClick={session.retryWrite}
-          className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#a4685c] transition hover:bg-[#f2e0da]"
+          className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-(color:--c-a4685c) transition hover:bg-(color:--c-f2e0da)"
         >
           {RETRY_SAVE_ACTION}
         </button>
@@ -1422,7 +1422,7 @@ function WriteErrorNotice() {
       <button
         type="button"
         onClick={session.dismissWriteError}
-        className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#a4685c] transition hover:bg-[#f2e0da]"
+        className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-(color:--c-a4685c) transition hover:bg-(color:--c-f2e0da)"
       >
         知道了
       </button>
@@ -1449,9 +1449,9 @@ function BookElsewhereNotice() {
     <div
       role="status"
       data-book-elsewhere=""
-      className="mx-6 mt-4 flex shrink-0 items-start gap-3 rounded-xl border border-[#e6d3a8] bg-[#fdf6e6] px-4 py-3"
+      className="mx-6 mt-4 flex shrink-0 items-start gap-3 rounded-xl border border-(color:--c-e6d3a8) bg-(color:--c-fdf6e6) px-4 py-3"
     >
-      <span className="flex-1 text-[13px] leading-6 text-[#7a5a17]">{BOOK_ELSEWHERE}</span>
+      <span className="flex-1 text-[13px] leading-6 text-(color:--c-7a5a17)">{BOOK_ELSEWHERE}</span>
     </div>
   );
 }
@@ -1471,7 +1471,7 @@ function DraftRecoveryNotice() {
     <div
       role="status"
       data-draft-recovery=""
-      className="mx-6 mt-4 flex shrink-0 flex-col gap-2 rounded-xl border border-[#d9cfb9] bg-[#fbf7ee] px-4 py-3 text-[13px] leading-6 text-[#5e5240]"
+      className="mx-6 mt-4 flex shrink-0 flex-col gap-2 rounded-xl border border-(color:--c-d9cfb9) bg-(color:--c-fbf7ee) px-4 py-3 text-[13px] leading-6 text-(color:--c-5e5240)"
     >
       {recoverable.length > 0 && (
         <p>上次关掉的时候，{recoverable.map((offer) => nameOf(offer.chapterId)).join("、")}还有字没存上。</p>
@@ -1482,7 +1482,7 @@ function DraftRecoveryNotice() {
           <button
             type="button"
             onClick={() => void navigator.clipboard?.writeText(offer.backup.text).catch(() => undefined)}
-            className="rounded-lg px-2 py-0.5 text-[12px] text-[#8a6d3b] underline underline-offset-2 transition hover:bg-[#f3ead6]"
+            className="rounded-lg px-2 py-0.5 text-[12px] text-(color:--c-8a6d3b) underline underline-offset-2 transition hover:bg-(color:--c-f3ead6)"
           >
             复制那段字
           </button>
@@ -1493,7 +1493,7 @@ function DraftRecoveryNotice() {
           <button
             type="button"
             onClick={recover}
-            className="rounded-lg bg-[#172c2a] px-3 py-1 text-[12px] text-[#f6e7b0] transition hover:bg-[#22403c]"
+            className="rounded-lg bg-(color:--c-172c2a) px-3 py-1 text-[12px] text-(color:--c-f6e7b0) transition hover:bg-(color:--c-22403c)"
           >
             找回
           </button>
@@ -1501,7 +1501,7 @@ function DraftRecoveryNotice() {
         <button
           type="button"
           onClick={dismiss}
-          className="rounded-lg px-3 py-1 text-[12px] text-[#8a6d3b] transition hover:bg-[#f3ead6]"
+          className="rounded-lg px-3 py-1 text-[12px] text-(color:--c-8a6d3b) transition hover:bg-(color:--c-f3ead6)"
         >
           不要了
         </button>
@@ -1565,7 +1565,7 @@ function MaterialCard({
           <LiveHit className="block w-full" faint={liveTitle.faint}>
             <div
               data-live-material-title=""
-              className="w-full whitespace-pre-wrap break-words font-serif text-[38px] font-semibold text-[#2d3733] @max-[399px]:text-[30px]"
+              className="w-full whitespace-pre-wrap break-words font-serif text-[38px] font-semibold text-(color:--c-2d3733) @max-[399px]:text-[30px]"
             >
               <LiveCharDiff before={liveTitle.before} after={liveTitle.after} oneLine editable />
             </div>
@@ -1581,7 +1581,7 @@ function MaterialCard({
             session.updateMaterial(material.id, { title });
           }}
           onBlur={commit}
-          className="rounded-lg bg-transparent font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:bg-white/70 @max-[399px]:text-[30px]"
+          className="rounded-lg bg-transparent font-serif text-[38px] font-semibold text-(color:--c-2d3733) outline-none focus:bg-white/70 @max-[399px]:text-[30px]"
         />
         )
       }
@@ -1590,7 +1590,7 @@ function MaterialCard({
       useWhen={
         liveUseWhen !== null ? (
           <LiveHit className="block w-full" faint={liveUseWhen.faint}>
-            <div data-live-material-use-when="" className="w-full whitespace-pre-wrap break-words text-[14px] text-[#675b50]">
+            <div data-live-material-use-when="" className="w-full whitespace-pre-wrap break-words text-[14px] text-(color:--c-675b50)">
               <LiveCharDiff before={liveUseWhen.before} after={liveUseWhen.after} oneLine editable />
             </div>
           </LiveHit>
@@ -1607,14 +1607,14 @@ function MaterialCard({
             }}
             onBlur={commit}
             placeholder="几个关键词，用顿号隔开"
-            className="w-full rounded-md bg-transparent text-[14px] text-[#675b50] outline-none focus:bg-white/70"
+            className="w-full rounded-md bg-transparent text-[14px] text-(color:--c-675b50) outline-none focus:bg-white/70"
           />
           {/*
             怎么写才匹配得上（作者 10-21 转来的使用意见第 9 条）：上下文清单按这一格挑资料（`contextList.ts` 的 `materialScore`）——按顿号（还有逗号、
             斜杠、空格）切成几个词，每个词（两个字起）在正文里出现一次算一次。写成一整句，那一句得在正文里一字不差出现才算，几乎匹配不上。
             ~~占位字「写清楚什么时候该翻出这份材料。」~~：照着它写就是一整句。
           */}
-          <p id={`material-use-when-hint-${material.id}`} data-use-when-hint="" className="mt-1 text-[12px] leading-5 text-[#a0958a]">
+          <p id={`material-use-when-hint-${material.id}`} data-use-when-hint="" className="mt-1 text-[12px] leading-5 text-(color:--c-a0958a)">
             {USE_WHEN_HINT}
           </p>
         </>
@@ -1626,7 +1626,7 @@ function MaterialCard({
           className="group/material-body"
         >
           <div className="mb-2 flex items-center justify-end gap-2">
-            <span title={CHARACTER_COUNT_RULE} className="text-[12px] tabular-nums text-[#a0958a]">
+            <span title={CHARACTER_COUNT_RULE} className="text-[12px] tabular-nums text-(color:--c-a0958a)">
               正文 {manuscriptCharacterCount(material.body, 0, material.body.length)} 字
             </span>
             <button
@@ -1635,7 +1635,7 @@ function MaterialCard({
               aria-label="展开参考资料正文全屏编辑"
               title="展开参考资料正文全屏编辑"
               onClick={() => documentMode.openDocument(material.id)}
-              className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[#756b62] opacity-0 transition hover:bg-white focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b87819] group-focus-within/material-body:opacity-100 group-hover/material-body:opacity-100"
+              className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-(color:--c-756b62) opacity-0 transition hover:bg-white focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(color:--c-b87819) group-focus-within/material-body:opacity-100 group-hover/material-body:opacity-100"
             >
               <FullscreenIcon mode="expand" />
             </button>
@@ -1645,7 +1645,7 @@ function MaterialCard({
             <LiveHit className="block w-full" faint={liveBody.faint}>
               <div
                 data-live-material-body=""
-                className="h-64 w-full overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631]"
+                className="h-64 w-full overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-(color:--c-e4ddd5) bg-white p-5 font-serif text-[19px] leading-9 text-(color:--c-3b3631)"
               >
                 <LiveCharDiff before={liveBody.before} after={liveBody.after} editable />
               </div>
@@ -1660,7 +1660,7 @@ function MaterialCard({
               session.updateMaterial(material.id, { body: event.target.value });
             }}
             onBlur={commit}
-            className="h-64 w-full resize-none rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631] outline-none focus:border-[#c69745]"
+            className="h-64 w-full resize-none rounded-xl border border-(color:--c-e4ddd5) bg-white p-5 font-serif text-[19px] leading-9 text-(color:--c-3b3631) outline-none focus:border-(color:--c-c69745)"
           />
           )}
         </div>
@@ -1917,7 +1917,7 @@ function WorldWorkbench() {
                     （`liveChangedLabel` 只列名字）。
                     右边一串从左到右 ×、锁、↗（作者 11-15「统一成× 🔒↗ 吧」），同设定卡那一行（`WorldSettingRail`）：~~↗ 钉右上、× 钉右下、锁画在最左边色点那一格~~
                     （作者 10-21，那时行是两行高、右边只放得下两颗）。× 和 ↗ 平时看不见照样占位，锁着的行平时只露锁，指上去两边出来，锁不挪。
-                  */}<button type="button" data-material-row={item.id} title={item.useWhen.trim() === "" ? undefined : `何时参考：${item.useWhen}`} onClick={() => { session.setMaterialId(item.id); materialDocumentMode.switchDocument(item.id); }} className={`flex min-h-[30px] w-full items-center gap-2 rounded-lg border py-1 pl-3 pr-14 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : item.id === material?.id ? "border-[#e1d8ce] bg-[#fffdf9] shadow-sm" : "border-transparent group-hover:bg-[#fffdf9]/60"}`}><span className="h-2 w-2 shrink-0 rounded-full bg-[#c59a62]" /><span data-material-title-line="" className={`min-w-0 flex-1 truncate text-[13.5px] ${item.id === material?.id ? "font-semibold text-[#38332e]" : "text-[#4d4540]"}`}><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span></button><span data-row-actions="" className="pointer-events-none absolute right-0.5 top-1/2 flex -translate-y-1/2 items-center gap-0.5 text-[12px]"><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) deleteWithUndo(item.title, (option) => { session.deleteMaterial(item.id, option); return true; }); }} className="pointer-events-auto grid h-4 w-4 place-items-center rounded text-[13px] leading-none text-[#a79b90] opacity-0 transition hover:bg-white hover:text-[#a66060] focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"><Glyph name="close" /></button><LockToggle target={{ kind: "material", id: item.id }} className="pointer-events-auto !text-[#a87d45]" /><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" /></span></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></>
+                  */}<button type="button" data-material-row={item.id} title={item.useWhen.trim() === "" ? undefined : `何时参考：${item.useWhen}`} onClick={() => { session.setMaterialId(item.id); materialDocumentMode.switchDocument(item.id); }} className={`flex min-h-[30px] w-full items-center gap-2 rounded-lg border py-1 pl-3 pr-14 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : item.id === material?.id ? "border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) shadow-sm" : "border-transparent group-hover:bg-(color:--c-fffdf9)/60"}`}><span className="h-2 w-2 shrink-0 rounded-full bg-(color:--c-c59a62)" /><span data-material-title-line="" className={`min-w-0 flex-1 truncate text-[13.5px] ${item.id === material?.id ? "font-semibold text-(color:--c-38332e)" : "text-(color:--c-4d4540)"}`}><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-(color:--c-7c6f63)">{markLabel}</span>}</span></button><span data-row-actions="" className="pointer-events-none absolute right-0.5 top-1/2 flex -translate-y-1/2 items-center gap-0.5 text-[12px]"><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) deleteWithUndo(item.title, (option) => { session.deleteMaterial(item.id, option); return true; }); }} className="pointer-events-auto grid h-4 w-4 place-items-center rounded text-[13px] leading-none text-(color:--c-a79b90) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"><Glyph name="close" /></button><LockToggle target={{ kind: "material", id: item.id }} className="pointer-events-auto !text-(color:--c-a87d45)" /><Glyph name="arrow" className="text-(color:--c-bdb1a5) opacity-0 transition group-hover:opacity-100" /></span></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></>
   );
   /**
    * 世界观的左栏（总览、单编各一处）：`LeftRail`——宽度读共用的 `leftWidth`（同创作页章树、故事线 / 卷与章 / 时间轴，`LeftRail.tsx`），
@@ -1944,7 +1944,7 @@ function WorldWorkbench() {
         key={overview ? "overview-rail" : "list-rail"}
         data-swap-cell={overview ? "rail" : undefined}
         style={overview ? swapPlaceStyle("rail", panesSwapped) : undefined}
-        className="flex shrink-0 flex-col border-r border-[#d8cfc4] bg-[#f7f3ee]"
+        className="flex shrink-0 flex-col border-r border-(color:--c-d8cfc4) bg-(color:--c-f7f3ee)"
       >
         <div
           data-testid={overview ? undefined : "world-list-rail"}
@@ -1967,7 +1967,7 @@ function WorldWorkbench() {
     let documentPane: ReactNode;
     if (expandedMaterial === undefined) {
       // 共享控制会先排空资料写入再退出；这一帧不拿别的资料冒充已经消失的目标。
-      documentPane = <div ref={fit.ref} style={centerStyle} {...squeezeProps(fit.squeezed)} className={`min-h-0 min-w-0 flex-1 bg-[#f8f5f0] ${SQUEEZE_CLASS}`} />;
+      documentPane = <div ref={fit.ref} style={centerStyle} {...squeezeProps(fit.squeezed)} className={`min-h-0 min-w-0 flex-1 bg-(color:--c-f8f5f0) ${SQUEEZE_CLASS}`} />;
     } else {
       const bodyCount = manuscriptCharacterCount(
         expandedMaterial.body,
@@ -2055,7 +2055,7 @@ function WorldWorkbench() {
         // 换过位置时这一层（和下面那个网格）是 `contents`：清单、设定卡直接排进那一行的网格，各自滚。
         style={swapThroughStyle(panesSwapped)}
         {...squeezeProps(fit.squeezed && overviewInCenter)}
-        className={`flex min-w-0 flex-1 flex-col overflow-y-auto bg-[#f7f3ee] ${SQUEEZE_CLASS}`}
+        className={`flex min-w-0 flex-1 flex-col overflow-y-auto bg-(color:--c-f7f3ee) ${SQUEEZE_CLASS}`}
       >
         {/* 标注 4：原来这里有一条横栏（「世界之内 · 世界之外」+ 说明文字 +
             删除/新建两个按钮），整条删掉：说明文字不要，两个操作按钮改到侧边栏。
@@ -2068,7 +2068,7 @@ function WorldWorkbench() {
           **糊的是外面这一格，不是它**（作者 10-11：「侧边栏滚动到较下方位置，空间缩窄后显示无内容」）：换过位置时滚的是这一格
           （`scroll: "cell"`），里面那一块只有一格高、卡溢出它往下长。~~糊也糊它~~：糊挂在它身上，`clip-path` 把第一屏以外全裁掉、牌子按它
           的框摆，滚过一屏再挤窄，看得见的那一截一片空白、牌子在视口外面。这一格不比窗口高、滚到哪都在原处，糊它、牌子摆它的正中。
-        */}<div ref={fit.ref} data-pane-fit="世界观" className="@container grid min-w-0 grid-cols-[minmax(0,1fr)] overflow-x-clip"><section data-world-main="" className="bg-[#fffdf9] px-4 pt-6 pb-9 @min-[560px]:px-12 @min-[560px]:pt-9"><div className="mx-auto max-w-[760px]">{proposedCard !== null ? <ProposedCard family={proposedIn === "concepts" ? "concept" : "material"} before={proposedCard.before} after={proposedCard.after} recalled={session.liveRecalled?.outcome ?? null} /> : session.worldPane === "setting" ? (session.settingView === "category" ? (category === undefined ? <EmptyCategoryPane /> : <CategoryEditor currentWork={currentWork} category={category} />) : session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <><ConceptCard currentWork={currentWork} concept={concept} /><RelationSection currentWork={currentWork} concept={concept} viewingId={session.worldTimeId} /></>) : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} documentMode={materialDocumentMode} />}</div></section></div></div></div>
+        */}<div ref={fit.ref} data-pane-fit="世界观" className="@container grid min-w-0 grid-cols-[minmax(0,1fr)] overflow-x-clip"><section data-world-main="" className="bg-(color:--c-fffdf9) px-4 pt-6 pb-9 @min-[560px]:px-12 @min-[560px]:pt-9"><div className="mx-auto max-w-[760px]">{proposedCard !== null ? <ProposedCard family={proposedIn === "concepts" ? "concept" : "material"} before={proposedCard.before} after={proposedCard.after} recalled={session.liveRecalled?.outcome ?? null} /> : session.worldPane === "setting" ? (session.settingView === "category" ? (category === undefined ? <EmptyCategoryPane /> : <CategoryEditor currentWork={currentWork} category={category} />) : session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <><ConceptCard currentWork={currentWork} concept={concept} /><RelationSection currentWork={currentWork} concept={concept} viewingId={session.worldTimeId} /></>) : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} documentMode={materialDocumentMode} />}</div></section></div></div></div>
       </div>
       {/* ~~这一栏原来有一块 `header`：`SidebarHeader kicker="此刻"` 里摆着
           `ChangePreviewBanner` 和 `NowSidebarBlock`。~~ 2026-09-20 作者整块裁掉
@@ -2195,7 +2195,7 @@ function Workbench() {
   };
   return (
     <PageMemoryProvider>
-    <div data-workbench="" className="flex h-full bg-[#f7f3ee] text-[#38332e]">
+    <div data-workbench="" className="flex h-full bg-(color:--c-f7f3ee) text-(color:--c-38332e)">
       <TopBar floatSlot={setFloatHost} noticeHost={noticeHost} replaced={replaced} />
       {/*
         左栏那条拖动边挂的那一层（`LeftRail.tsx` 文件头「拖动边不在这一栏里面」）：标签页布局里左栏都在列表栏里（或者不画），留着给单挂某一页的那种。
@@ -2264,14 +2264,14 @@ function CollabTabPage({ tab }: { tab: Tab }) {
  */
 function BookTitleRow() {
   return (
-    <div data-book-title-row="" className="flex h-[52px] shrink-0 items-center gap-2 border-b border-[#ece5db] pl-[18px] pr-3">
+    <div data-book-title-row="" className="flex h-[52px] shrink-0 items-center gap-2 border-b border-(color:--c-ece5db) pl-[18px] pr-3">
       <div className="min-w-0 flex-1 truncate">
         <WorkTitleField
-          className="max-w-full truncate font-serif text-[17px] font-semibold leading-tight text-[#38332e]"
-          inputClassName="w-full border-b border-[#c9bcae] bg-transparent font-serif text-[17px] font-semibold leading-tight text-[#38332e]"
+          className="max-w-full truncate font-serif text-[17px] font-semibold leading-tight text-(color:--c-38332e)"
+          inputClassName="w-full border-b border-(color:--c-c9bcae) bg-transparent font-serif text-[17px] font-semibold leading-tight text-(color:--c-38332e)"
         />
       </div>
-      <div className="shrink-0 text-[11.5px] text-[#8d8277]">
+      <div className="shrink-0 text-[11.5px] text-(color:--c-8d8277)">
         <SaveDot />
       </div>
     </div>

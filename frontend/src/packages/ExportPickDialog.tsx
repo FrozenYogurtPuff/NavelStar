@@ -60,10 +60,10 @@ export function ExportPickDialog({
   const noProfiles = parts !== null && parts.modelSettings.profiles === 0;
 
   return (
-    <div role="dialog" aria-modal="true" aria-label={EXPORT_ACTION} className="absolute inset-0 z-10 grid place-items-center bg-[#172c2a]/35 p-6">
-      <div className="w-[440px] max-w-full rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] p-6 shadow-2xl">
-        <div className="font-serif text-[15px] font-semibold text-[#273331]">{EXPORT_ACTION}</div>
-        <p className="mt-1 text-[13px] leading-6 text-[#6b6058]">{EXPORT_PICK_PROMPT}</p>
+    <div role="dialog" aria-modal="true" aria-label={EXPORT_ACTION} className="absolute inset-0 z-10 grid place-items-center bg-(color:--c-172c2a)/35 p-6">
+      <div className="w-[440px] max-w-full rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) p-6 shadow-2xl">
+        <div className="font-serif text-[15px] font-semibold text-(color:--c-273331)">{EXPORT_ACTION}</div>
+        <p className="mt-1 text-[13px] leading-6 text-(color:--c-6b6058)">{EXPORT_PICK_PROMPT}</p>
         <ul className="mt-3 space-y-1" data-export-parts="">
           {order.map((key) => {
             const required = key === "core";
@@ -73,7 +73,7 @@ export function ExportPickDialog({
             const size = sizeOf(key);
             return (
               <li key={key} data-export-part={key}>
-                <label className={`flex items-start gap-2.5 rounded-lg px-2 py-1.5 ${disabled ? "" : "hover:bg-[#f5f1eb]"}`}>
+                <label className={`flex items-start gap-2.5 rounded-lg px-2 py-1.5 ${disabled ? "" : "hover:bg-(color:--c-f5f1eb)"}`}>
                   <input
                     type="checkbox"
                     className="mt-1"
@@ -87,11 +87,11 @@ export function ExportPickDialog({
                     }}
                   />
                   <span className="min-w-0 flex-1">
-                    <span className={`block text-[13px] leading-6 ${disabled && !required ? "text-[#b5aca2]" : "text-[#3f3934]"}`}>{EXPORT_PART_LABELS[key]}</span>
-                    {note !== null && <span className="block text-[12px] leading-5 text-[#a09585]">{note}</span>}
+                    <span className={`block text-[13px] leading-6 ${disabled && !required ? "text-(color:--c-b5aca2)" : "text-(color:--c-3f3934)"}`}>{EXPORT_PART_LABELS[key]}</span>
+                    {note !== null && <span className="block text-[12px] leading-5 text-(color:--c-a09585)">{note}</span>}
                   </span>
                   {size !== null && (
-                    <span data-export-size="" className="shrink-0 pt-0.5 text-[12px] tabular-nums text-[#8a8078]">
+                    <span data-export-size="" className="shrink-0 pt-0.5 text-[12px] tabular-nums text-(color:--c-8a8078)">
                       {formatBytes(size)}
                     </span>
                   )}
@@ -100,7 +100,7 @@ export function ExportPickDialog({
             );
           })}
         </ul>
-        <p className="mt-2 text-[12px] leading-5 text-[#a09585]">
+        <p className="mt-2 text-[12px] leading-5 text-(color:--c-a09585)">
           {read.state === "failed" ? exportPartsFailedNote(read.failure) : read.state === "loading" ? EXPORT_PARTS_LOADING : EXPORT_SIZE_NOTE}
         </p>
         <div className="mt-5 flex justify-end gap-2">
@@ -108,7 +108,7 @@ export function ExportPickDialog({
             type="button"
             onClick={onCancel}
             disabled={exporting}
-            className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
+            className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-not-allowed disabled:text-(color:--c-b5aca2)"
           >
             取消
           </button>
@@ -116,7 +116,7 @@ export function ExportPickDialog({
             type="button"
             disabled={exporting}
             onClick={() => onExport(exportPickToSend({ ...pick, modelSettings: pick.modelSettings && !noProfiles }))}
-            className="rounded-lg bg-[#2f4f4a] px-4 py-2 text-[13px] text-[#f2f7f5] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+            className="rounded-lg bg-(color:--c-2f4f4a) px-4 py-2 text-[13px] text-(color:--c-f2f7f5) transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)"
           >
             {exporting ? "正在导出…" : EXPORT_PICK_CONFIRM}
           </button>

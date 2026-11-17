@@ -61,20 +61,20 @@ type Look = {
   readonly check: string;
 };
 const LOOK: Readonly<Record<ModeChoice | "edit", Look>> = {
-  readonly: { icon: "lock", ink: "text-[#9a6a16]", wash: "bg-[#fbf1df] [--glyph-halo:#fbf1df]", picked: "font-medium text-[#9a6a16]", check: "text-[#9a6a16]" },
-  edit: { icon: "pen", ink: "text-[#4a4540]", wash: "bg-[#f2ede5] [--glyph-halo:#f2ede5]", picked: "font-semibold text-[#4a4540]", check: "text-[#4a4540]" },
-  review: { icon: "penReview", ink: "text-[#4a4540]", wash: "bg-[#f2ede5] [--glyph-halo:#f2ede5]", picked: "font-semibold text-[#4a4540]", check: "text-[#e2a81f]" },
-  continuous: { icon: "penContinuous", ink: "text-[#4a4540]", wash: "bg-[#f2ede5] [--glyph-halo:#f2ede5]", picked: "font-semibold text-[#4a4540]", check: "text-[#3f9a6b]" },
+  readonly: { icon: "lock", ink: "text-(color:--c-9a6a16)", wash: "bg-(color:--c-fbf1df) [--glyph-halo:var(--c-fbf1df)]", picked: "font-medium text-(color:--c-9a6a16)", check: "text-(color:--c-9a6a16)" },
+  edit: { icon: "pen", ink: "text-(color:--c-4a4540)", wash: "bg-(color:--c-f2ede5) [--glyph-halo:var(--c-f2ede5)]", picked: "font-semibold text-(color:--c-4a4540)", check: "text-(color:--c-4a4540)" },
+  review: { icon: "penReview", ink: "text-(color:--c-4a4540)", wash: "bg-(color:--c-f2ede5) [--glyph-halo:var(--c-f2ede5)]", picked: "font-semibold text-(color:--c-4a4540)", check: "text-(color:--c-e2a81f)" },
+  continuous: { icon: "penContinuous", ink: "text-(color:--c-4a4540)", wash: "bg-(color:--c-f2ede5) [--glyph-halo:var(--c-f2ede5)]", picked: "font-semibold text-(color:--c-4a4540)", check: "text-(color:--c-3f9a6b)" },
   auto: { icon: "sparkle", ink: "text-auto-mark", wash: "bg-auto-wash [--glyph-halo:var(--color-auto-wash)]", picked: "font-medium text-auto-mark", check: "text-auto-mark" },
 };
 
 /** 菜单、子菜单那一身：不画边框，暖白底 + 两层阴影；弹出时淡入、往上浮 4px（`index.css` 的 `mode-menu-in`，减少动态效果时不动）。 */
 const PANEL_CLASS =
-  "flex flex-col gap-0.5 rounded-xl bg-[#fffdf9] p-1.5 shadow-[0_12px_32px_-8px_rgba(23,44,42,0.18),0_2px_6px_rgba(23,44,42,0.06)] motion-safe:animate-[mode-menu-in_120ms_ease-out]";
+  "flex flex-col gap-0.5 rounded-xl bg-(color:--c-fffdf9) p-1.5 shadow-[0_12px_32px_-8px_var(--c-r23-44-42-0_18),0_2px_6px_var(--c-r23-44-42-0_06)] motion-safe:animate-[mode-menu-in_120ms_ease-out]";
 
 /** 一行：最矮 44px；指上去、键盘停在上面铺一层淡暖灰，键盘焦点另有一圈。 */
 const ROW_CLASS =
-  "flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none transition-colors hover:bg-[#f5f0e8] focus:bg-[#f5f0e8] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2f6b62]/35";
+  "flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none transition-colors hover:bg-(color:--c-f5f0e8) focus:bg-(color:--c-f5f0e8) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-(color:--c-2f6b62)/35";
 
 /** 现在这一档右边那个对勾（14px；颜色同这一档的记号：锁的琥珀、点的黄 / 绿、四角星的灰绿）。 */
 function Check({ ink }: { ink: string }) {
@@ -103,7 +103,7 @@ function RowBody({ look, name, hint, checked }: { look: Look; name: string; hint
         <Glyph name={look.icon} className={`text-[16px] ${look.ink}`} />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span data-mode-name="" className={`text-[14px] leading-5 ${checked ? look.picked : "font-medium text-[#3f4844]"}`}>
+        <span data-mode-name="" className={`text-[14px] leading-5 ${checked ? look.picked : "font-medium text-(color:--c-3f4844)"}`}>
           {name}
         </span>
         {/*
@@ -111,7 +111,7 @@ function RowBody({ look, name, hint, checked }: { look: Look; name: string; hint
           说清这一档能做到哪一步是这一行小字的全部用处，不截（fe 10-27 截图里看出来的）。改字以后最长两行，照旧不截：以后改长了也不会被藏掉。
           `text-pretty`：末行别只剩一个字；不认它的浏览器照常折，只是难看一点，不用兜底。
         */}
-        <span className="text-pretty text-[12.5px] leading-[1.5] text-[#8d8277]">{hint}</span>
+        <span className="text-pretty text-[12.5px] leading-[1.5] text-(color:--c-8d8277)">{hint}</span>
       </span>
     </>
   );
@@ -288,11 +288,11 @@ export function ModeMenu({
   const tone =
     value === "readonly"
       ? open
-        ? "bg-[#f7e7c9] text-[#7a4f0e]"
-        : "bg-[#fbf1df] text-[#7a4f0e] enabled:hover:bg-[#f7e7c9]"
+        ? "bg-(color:--c-f7e7c9) text-(color:--c-7a4f0e)"
+        : "bg-(color:--c-fbf1df) text-(color:--c-7a4f0e) enabled:hover:bg-(color:--c-f7e7c9)"
       : open
-        ? "bg-[#f2ede5] text-[#4a4540] [--glyph-halo:#f2ede5]"
-        : "text-[#4a4540] [--glyph-halo:#ffffff] enabled:hover:bg-[#f2ede5] enabled:hover:[--glyph-halo:#f2ede5]";
+        ? "bg-(color:--c-f2ede5) text-(color:--c-4a4540) [--glyph-halo:var(--c-f2ede5)]"
+        : "text-(color:--c-4a4540) [--glyph-halo:var(--c-ffffff)] enabled:hover:bg-(color:--c-f2ede5) enabled:hover:[--glyph-halo:var(--c-f2ede5)]";
   const look = LOOK[value];
   const editChecked = value === "review" || value === "continuous";
 
@@ -316,7 +316,7 @@ export function ModeMenu({
         }}
         // 键盘焦点：~~浏览器那一圈蓝框~~（Esc 收起后焦点回到这里就冒出来），换成和菜单里那几行同一圈淡墨绿，只在键盘焦点时有。
         // 全自动模式跑着：名字转淡、四角星闪（灰着，点不开）。
-        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[#2f6b62]/35 disabled:cursor-not-allowed disabled:text-[#9c9289] ${tone}`}
+        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-(color:--c-2f6b62)/35 disabled:cursor-not-allowed disabled:text-(color:--c-9c9289) ${tone}`}
       >
         {/* 全自动模式跑着：四角星慢慢闪（~~那个小圆点闪~~），同原来。 */}
         <Glyph
@@ -324,7 +324,7 @@ export function ModeMenu({
           className={`text-[15px] ${look.ink}${value === "auto" && disabled ? " motion-safe:animate-pulse" : ""}`}
         />
         <span data-mode-label="">{MODE_LABEL[value]}</span>
-        <Chevron open={open} className="!h-3 !w-3 text-[#a39686] motion-reduce:transition-none" />
+        <Chevron open={open} className="!h-3 !w-3 text-(color:--c-a39686) motion-reduce:transition-none" />
       </button>
       {open && (
         <div
@@ -378,14 +378,14 @@ export function ModeMenu({
               }}
               onKeyDown={(event) => onRowKey("edit", event)}
               onPointerEnter={() => openSub(false)}
-              className={`${ROW_CLASS}${subOpen ? " bg-[#f5f0e8]" : ""}`}
+              className={`${ROW_CLASS}${subOpen ? " bg-(color:--c-f5f0e8)" : ""}`}
             >
               <RowBody look={LOOK.edit} name={EDIT_LABEL} hint={EDIT_HINT} checked={editChecked} />
               <span
                 data-mode-sub-toggle=""
                 aria-hidden="true"
                 title="选「正文需复核」还是「连贯修改」"
-                className="grid h-7 w-7 shrink-0 place-items-center text-[#8d8277]"
+                className="grid h-7 w-7 shrink-0 place-items-center text-(color:--c-8d8277)"
               >
                 <Chevron className="-rotate-90" />
               </span>

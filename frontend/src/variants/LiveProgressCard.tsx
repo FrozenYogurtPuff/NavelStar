@@ -73,7 +73,7 @@ export function LiveProgressCard() {
       data-live-panel=""
       aria-label={PROPOSAL_LIST_TITLE}
       // ~~`mt-2`~~：它排在上下文卡上面了（作者 09-26），两张卡之间的距离由外面那一层的 `gap-2` 管。
-      className="rounded-xl border border-[#e4d9cb] bg-[#fbf8f3]"
+      className="rounded-xl border border-(color:--c-e4d9cb) bg-(color:--c-fbf8f3)"
     >
       <ProposalListHead
         open={open}
@@ -84,7 +84,7 @@ export function LiveProgressCard() {
         }}
       />
       {!previewing && open && (
-        <p data-live-panel-idle="" className="border-t border-[#ece3d8] px-3 py-2 text-[12px] leading-5 text-[#81766d]">
+        <p data-live-panel-idle="" className="border-t border-(color:--c-ece3d8) px-3 py-2 text-[12px] leading-5 text-(color:--c-81766d)">
           {session.livePending === 0
             ? // 在 live 里、一条待处理的都没有（处理完了还没退出）。不在 live 里又是 0 时整张卡不画（`useProposalListShown`）。
               "这段对话里没有待处理的提议。"
@@ -163,9 +163,9 @@ export function Progress({
   const count = (status: CardStatus) => rows.filter((row) => row.status === status).length;
   const shown = [...ALWAYS, ...SOMETIMES.filter((status) => count(status) > 0)];
   return (
-    <div className="border-t border-[#ece3d8] px-3 pb-3 pt-2">
+    <div className="border-t border-(color:--c-ece3d8) px-3 pb-3 pt-2">
       <div className="flex items-start gap-1">
-        <p data-live-panel-counts="" className="min-w-0 flex-1 text-[12px] leading-5 text-[#81766d]">
+        <p data-live-panel-counts="" className="min-w-0 flex-1 text-[12px] leading-5 text-(color:--c-81766d)">
           {/* 一档一个不拆开的词（「已拒绝 0」不折成两行）：这一行和「多选」挤在一起，窄到 260 时要折行，折在档与档之间。 */}
           {shown.map((status, index) => (
             <Fragment key={status}>
@@ -209,7 +209,7 @@ export function Progress({
                       return next;
                     })
                   }
-                  className="h-3.5 w-3.5 shrink-0 accent-[#b98a4c]"
+                  className="h-3.5 w-3.5 shrink-0 accent-(color:--c-b98a4c)"
                 />
               )}
               <button
@@ -224,10 +224,10 @@ export function Progress({
                 aria-label={`${row.face?.title ?? ""}${row.versions > 1 ? ` · ${row.versions} 版` : ""} · ${STATUS_WORD[row.status]}`}
                 onClick={() => onJump(index)}
                 className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left text-[12px] leading-5 transition ${
-                  row.current ? "bg-[#f3e6cf] text-[#3f3934]" : "text-[#5a5149] hover:bg-[#f1ebe2]"
+                  row.current ? "bg-(color:--c-f3e6cf) text-(color:--c-3f3934)" : "text-(color:--c-5a5149) hover:bg-(color:--c-f1ebe2)"
                 }`}
               >
-                <span className="flex w-4 shrink-0 justify-center text-[#8b7355]">
+                <span className="flex w-4 shrink-0 justify-center text-(color:--c-8b7355)">
                   {badges !== null && <Glyph name={FAMILY_GLYPH[badges.family]} className="text-[11px]" />}
                 </span>
                 {/*
@@ -237,14 +237,14 @@ export function Progress({
                 <span className="min-w-0 flex-1">
                   <span className="flex min-w-0 items-baseline gap-1.5">
                     {row.face?.name !== undefined && row.face.name !== null && <span className="shrink-0 font-medium">{row.face.name}</span>}
-                    <span className={`min-w-0 truncate ${row.face?.name ? "text-[11px] text-[#a0958a]" : ""}`}>
+                    <span className={`min-w-0 truncate ${row.face?.name ? "text-[11px] text-(color:--c-a0958a)" : ""}`}>
                       {row.face?.title ?? ""}
                       {/* 一家几版算一行（单子 order-fe-reroll-version-deck 第 6 条）：「第3章 青绫纸 · 3 版」。 */}
-                      {row.versions > 1 && <span data-live-queue-versions="" className="text-[#a0958a]"> · {row.versions} 版</span>}
+                      {row.versions > 1 && <span data-live-queue-versions="" className="text-(color:--c-a0958a)"> · {row.versions} 版</span>}
                     </span>
                   </span>
                   {row.face?.note !== undefined && row.face.note !== "" && (
-                    <span className="block truncate text-[11px] leading-4 text-[#81766d]">{row.face.note}</span>
+                    <span className="block truncate text-[11px] leading-4 text-(color:--c-81766d)">{row.face.note}</span>
                   )}
                 </span>
                 {/*
@@ -296,8 +296,8 @@ export function TogglePill({
       onClick={onClick}
       className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] leading-4 transition disabled:opacity-40 ${
         on
-          ? "border-[#c9a46e] bg-[#f3e6cf] text-[#6b4a1e]"
-          : "border-[#e0d6ca] bg-white text-[#7a6f65] hover:bg-[#f7f3ec]"
+          ? "border-(color:--c-c9a46e) bg-(color:--c-f3e6cf) text-(color:--c-6b4a1e)"
+          : "border-(color:--c-e0d6ca) bg-white text-(color:--c-7a6f65) hover:bg-(color:--c-f7f3ec)"
       }`}
     >
       <Glyph name={glyph} />

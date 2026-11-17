@@ -96,8 +96,8 @@ export function DebugSections({ round, book }: { round: DebugRound; book: string
         <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-5 gap-y-1.5 text-[13px] leading-5">
           {overview.map((row) => (
             <Fragment key={row.key}>
-              <dt className="text-[#a1968b]">{row.label}</dt>
-              <dd data-debug-overview={row.key} className="min-w-0 break-words text-[#38332e]">
+              <dt className="text-(color:--c-a1968b)">{row.label}</dt>
+              <dd data-debug-overview={row.key} className="min-w-0 break-words text-(color:--c-38332e)">
                 {row.value}
               </dd>
             </Fragment>
@@ -131,20 +131,20 @@ export function DebugSections({ round, book }: { round: DebugRound; book: string
         tools === null ? (
           <Missing text={missing} />
         ) : (
-          <ul data-debug-tools="" className="flex flex-col overflow-hidden rounded-lg border border-[#ece5db] bg-white">
+          <ul data-debug-tools="" className="flex flex-col overflow-hidden rounded-lg border border-(color:--c-ece5db) bg-white">
             {tools.map((tool) => (
-              <li key={tool.name} data-debug-tool={tool.name} className="border-b border-[#f1ebe3] last:border-b-0">
+              <li key={tool.name} data-debug-tool={tool.name} className="border-b border-(color:--c-f1ebe3) last:border-b-0">
                 <details className="group">
-                  <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-1.5 text-[12.5px] hover:bg-[#fbf8f3] [&::-webkit-details-marker]:hidden">
-                    <span className="shrink-0 text-[#a1968b] group-open:hidden">
+                  <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-1.5 text-[12.5px] hover:bg-(color:--c-fbf8f3) [&::-webkit-details-marker]:hidden">
+                    <span className="shrink-0 text-(color:--c-a1968b) group-open:hidden">
                       <Caret open={false} />
                     </span>
-                    <span className="hidden shrink-0 text-[#a1968b] group-open:inline">
+                    <span className="hidden shrink-0 text-(color:--c-a1968b) group-open:inline">
                       <Caret open />
                     </span>
-                    <code className="shrink-0 font-mono text-[12px] font-semibold text-[#38332e]">{tool.name}</code>
-                    <span className="min-w-0 flex-1 truncate text-[#6b6058]">{toolSummary(tool)}</span>
-                    <span className="shrink-0 text-[11.5px] text-[#a1968b]">{sizeLine(tool)}</span>
+                    <code className="shrink-0 font-mono text-[12px] font-semibold text-(color:--c-38332e)">{tool.name}</code>
+                    <span className="min-w-0 flex-1 truncate text-(color:--c-6b6058)">{toolSummary(tool)}</span>
+                    <span className="shrink-0 text-[11.5px] text-(color:--c-a1968b)">{sizeLine(tool)}</span>
                   </summary>
                   <div className="px-3 pb-3">
                     <TextBlock title="说明" text={tool.description} />
@@ -171,7 +171,7 @@ export function DebugSections({ round, book }: { round: DebugRound; book: string
           )}
           {context.roundParts.length > 0 && (
             <div data-debug-group="round-parts" className="mt-5">
-              <h3 className="text-[13px] font-semibold text-[#4d4540]">这一轮说明里的其余几块</h3>
+              <h3 className="text-[13px] font-semibold text-(color:--c-4d4540)">这一轮说明里的其余几块</h3>
               <Note>上面的上下文清单和这几块一起，就是「系统提示词 → 这一轮的说明」那一段，这里按段分开列出。</Note>
               {context.roundParts.map((part, index) => (
                 <TextBlock key={`${part.id}-${index}`} title={part.title} size={part} text={part.text} dataId={part.id} />
@@ -192,8 +192,8 @@ export function DebugSections({ round, book }: { round: DebugRound; book: string
             {lead && (history.opening !== null || history.summary !== null) && <Note>{LEAD_NOTE}</Note>}
             {history.opening !== null && !lead && <TextBlock title="开场盘点" size={history.opening} text={history.opening.text} />}
             {history.summary !== null && (
-              <div data-debug-summary="" className="mt-4 rounded-lg bg-[#f7f3ee] px-3 py-2.5">
-                <h3 className="text-[13px] font-semibold text-[#4d4540]">
+              <div data-debug-summary="" className="mt-4 rounded-lg bg-(color:--c-f7f3ee) px-3 py-2.5">
+                <h3 className="text-[13px] font-semibold text-(color:--c-4d4540)">
                   第 {history.summary.firstRound}–{history.summary.lastRound} 轮已换成摘要
                 </h3>
                 <Note>这几轮的原话不再发给模型，发的是由下面两块拼成的摘要。</Note>
@@ -205,9 +205,9 @@ export function DebugSections({ round, book }: { round: DebugRound; book: string
             {history.rounds.length === 0 && <Note>没有重发前面的轮次（这是这条对话的第一轮，或前面都换成了摘要）。</Note>}
             {history.rounds.map((one, index) => (
               <div key={one.roundId ?? `part-${index}`} data-debug-history-round={one.number ?? ""} className="mt-4">
-                <h3 className="flex flex-wrap items-baseline gap-x-2 text-[13px] font-semibold text-[#4d4540]">
+                <h3 className="flex flex-wrap items-baseline gap-x-2 text-[13px] font-semibold text-(color:--c-4d4540)">
                   {one.number === null ? "分不出轮次的一段" : `第 ${one.number} 轮`}
-                  <span className="text-[11.5px] font-normal text-[#a1968b]">{sizeLine(one)}</span>
+                  <span className="text-[11.5px] font-normal text-(color:--c-a1968b)">{sizeLine(one)}</span>
                 </h3>
                 <Messages messages={one.messages} />
               </div>
@@ -223,9 +223,9 @@ export function DebugSections({ round, book }: { round: DebugRound; book: string
           <TextBlock title="作者的话" text={here.userMessage} />
           {here.quote !== null && <Note>引用：{here.quote.label}</Note>}
           {here.forcedSkills.length > 0 && <Note>点名的技能：{here.forcedSkills.map((skill) => skill.name).join("、")}</Note>}
-          <h3 className="mt-5 text-[13px] font-semibold text-[#4d4540]">这一轮发给模型的那一条</h3>
+          <h3 className="mt-5 text-[13px] font-semibold text-(color:--c-4d4540)">这一轮发给模型的那一条</h3>
           {here.request === null ? <Missing text={missing ?? "没有记下。"} /> : <Messages messages={here.request} />}
-          <h3 className="mt-5 text-[13px] font-semibold text-[#4d4540]">模型的每一步</h3>
+          <h3 className="mt-5 text-[13px] font-semibold text-(color:--c-4d4540)">模型的每一步</h3>
           {!here.segments.some((segment) => segment.kind === "thinking") && <Note>{NO_THINKING_NOTE}</Note>}
           {here.segments.length === 0 && <Note>模型这一轮什么都没有返回。</Note>}
           <ol data-debug-steps="" className="flex flex-col">
@@ -235,16 +235,16 @@ export function DebugSections({ round, book }: { round: DebugRound; book: string
           </ol>
           {here.writer !== null && (
             <>
-              <h3 className="mt-5 text-[13px] font-semibold text-[#4d4540]">交接写正文</h3>
-              <p data-debug-writer="" className="mt-1 text-[13px] leading-5 text-[#38332e]">
+              <h3 className="mt-5 text-[13px] font-semibold text-(color:--c-4d4540)">交接写正文</h3>
+              <p data-debug-writer="" className="mt-1 text-[13px] leading-5 text-(color:--c-38332e)">
                 {writerLine(here.writer)}
               </p>
             </>
           )}
           {here.proposals.length > 0 && (
             <>
-              <h3 className="mt-5 text-[13px] font-semibold text-[#4d4540]">提议</h3>
-              <ul data-debug-proposals="" className="mt-1 flex flex-col gap-1 text-[13px] leading-5 text-[#38332e]">
+              <h3 className="mt-5 text-[13px] font-semibold text-(color:--c-4d4540)">提议</h3>
+              <ul data-debug-proposals="" className="mt-1 flex flex-col gap-1 text-[13px] leading-5 text-(color:--c-38332e)">
                 {here.proposals.map((proposal, index) => (
                   <li key={proposal.itemId ?? index}>{proposalLine(proposal)}</li>
                 ))}
@@ -292,15 +292,15 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section aria-label={title} data-debug-section={id} className="border-t border-[#ece5db] first:border-t-0">
+    <section aria-label={title} data-debug-section={id} className="border-t border-(color:--c-ece5db) first:border-t-0">
       <div className="flex min-h-[44px] items-center gap-1">
         <h2 className="min-w-0 flex-1">
-          <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full min-w-0 items-center gap-2 rounded-md py-2.5 pr-2 text-left hover:text-[#8b5716]">
-            <span className="shrink-0 text-[#a1968b]">
+          <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full min-w-0 items-center gap-2 rounded-md py-2.5 pr-2 text-left hover:text-(color:--c-8b5716)">
+            <span className="shrink-0 text-(color:--c-a1968b)">
               <Caret open={open} />
             </span>
-            <span className="shrink-0 text-[15px] font-semibold text-[#38332e]">{title}</span>
-            <span data-debug-size="" className="min-w-0 truncate text-[12px] font-normal text-[#a1968b]">
+            <span className="shrink-0 text-[15px] font-semibold text-(color:--c-38332e)">{title}</span>
+            <span data-debug-size="" className="min-w-0 truncate text-[12px] font-normal text-(color:--c-a1968b)">
               {meta}
             </span>
           </button>
@@ -322,12 +322,12 @@ function TextBlock({ title, size, text, mono = false, dataId }: { title: string;
   const [whole, setWhole] = useState(false);
   const long = text.length > LONG_TEXT;
   return (
-    <div data-debug-block={dataId ?? ""} className="mt-3 min-w-0 overflow-hidden rounded-lg border border-[#ece5db] bg-white first:mt-0">
-      <div className="flex min-h-[32px] items-center gap-2 border-b border-[#f1ebe3] pl-3 pr-1">
-        <span data-debug-block-title="" className="min-w-0 truncate text-[12.5px] font-semibold text-[#4d4540]">
+    <div data-debug-block={dataId ?? ""} className="mt-3 min-w-0 overflow-hidden rounded-lg border border-(color:--c-ece5db) bg-white first:mt-0">
+      <div className="flex min-h-[32px] items-center gap-2 border-b border-(color:--c-f1ebe3) pl-3 pr-1">
+        <span data-debug-block-title="" className="min-w-0 truncate text-[12.5px] font-semibold text-(color:--c-4d4540)">
           {title}
         </span>
-        {size !== undefined && <span className="shrink-0 text-[11.5px] text-[#a1968b]">{sizeLine(size)}</span>}
+        {size !== undefined && <span className="shrink-0 text-[11.5px] text-(color:--c-a1968b)">{sizeLine(size)}</span>}
         <span className="flex-1" />
         {long && (
           <button type="button" aria-expanded={whole} onClick={() => setWhole((was) => !was)} className={`${QUIET_TEXT_BUTTON} text-[12px]`}>
@@ -338,7 +338,7 @@ function TextBlock({ title, size, text, mono = false, dataId }: { title: string;
       </div>
       <pre
         data-debug-text=""
-        className={`${long && !whole ? "max-h-[320px] overflow-y-auto" : ""} m-0 whitespace-pre-wrap break-words px-3 py-2 leading-[1.65] text-[#38332e] ${mono ? "font-mono text-[12px]" : "font-sans text-[13px]"}`}
+        className={`${long && !whole ? "max-h-[320px] overflow-y-auto" : ""} m-0 whitespace-pre-wrap break-words px-3 py-2 leading-[1.65] text-(color:--c-38332e) ${mono ? "font-mono text-[12px]" : "font-sans text-[13px]"}`}
       >
         {text === "" ? "（空）" : text}
       </pre>
@@ -351,8 +351,8 @@ function Messages({ messages }: { messages: readonly DebugMessage[] }) {
   return (
     <div className="mt-1 flex flex-col gap-2">
       {messages.map((message, index) => (
-        <div key={index} data-debug-message={message.kind ?? ""} className={`border-l-2 pl-3 ${message.kind === "response" ? "border-[#d9c7ac]" : "border-[#e1d8ce]"}`}>
-          <div className="text-[11.5px] text-[#a1968b]">
+        <div key={index} data-debug-message={message.kind ?? ""} className={`border-l-2 pl-3 ${message.kind === "response" ? "border-(color:--c-d9c7ac)" : "border-(color:--c-e1d8ce)"}`}>
+          <div className="text-[11.5px] text-(color:--c-a1968b)">
             {messageSpeaker(message)} · {sizeLine(message)}
           </div>
           {message.parts.map((part, at) => (
@@ -369,8 +369,8 @@ function Step({ index, segment }: { index: number; segment: DebugSegment }) {
   const step = `第 ${index + 1} 步`;
   if (segment.kind === "tool") {
     return (
-      <li data-debug-step="tool" data-debug-tool-name={segment.name ?? ""} className="mt-3 rounded-lg bg-[#f7f3ee] px-3 py-2.5">
-        <h4 className="text-[12.5px] font-semibold text-[#4d4540]">
+      <li data-debug-step="tool" data-debug-tool-name={segment.name ?? ""} className="mt-3 rounded-lg bg-(color:--c-f7f3ee) px-3 py-2.5">
+        <h4 className="text-[12.5px] font-semibold text-(color:--c-4d4540)">
           {step} · 调用工具 <code className="font-mono">{segment.name ?? "（没有名字）"}</code>
         </h4>
         <TextBlock title="参数" text={contentText(segment.args)} mono />
@@ -386,13 +386,13 @@ function Step({ index, segment }: { index: number; segment: DebugSegment }) {
 }
 
 function Note({ children }: { children: ReactNode }) {
-  return <p className="mt-2 text-[12px] leading-5 text-[#8d8277]">{children}</p>;
+  return <p className="mt-2 text-[12px] leading-5 text-(color:--c-8d8277)">{children}</p>;
 }
 
 /** 这一段没有记下（旧的一轮、没发出、没记下）：照实说。 */
 function Missing({ text }: { text: string | null }) {
   return (
-    <p data-debug-missing="" className="rounded-lg bg-[#f5f1eb] px-3 py-2 text-[12.5px] leading-5 text-[#6b6058]">
+    <p data-debug-missing="" className="rounded-lg bg-(color:--c-f5f1eb) px-3 py-2 text-[12.5px] leading-5 text-(color:--c-6b6058)">
       {text ?? "没有记下。"}
     </p>
   );

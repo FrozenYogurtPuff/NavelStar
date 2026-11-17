@@ -199,10 +199,10 @@ export function AgentPicker({
     一格 64」照旧是上限，`inline` 这一格现在比它窄 8；e2e `effort-slider.spec.ts` 量过按钮宽度 ≤ 64。浮层往上弹、不占底栏的宽。
   */
   const shell = inline
-    ? `flex min-w-0 flex-1 ${saving.state === "failed" ? "flex-wrap" : "flex-nowrap"} items-center justify-end gap-x-2 gap-y-1 text-[12px] text-[#8d8277]`
-    : "flex flex-wrap items-center justify-end gap-2 text-[12px] text-[#8d8277]";
+    ? `flex min-w-0 flex-1 ${saving.state === "failed" ? "flex-wrap" : "flex-nowrap"} items-center justify-end gap-x-2 gap-y-1 text-[12px] text-(color:--c-8d8277)`
+    : "flex flex-wrap items-center justify-end gap-2 text-[12px] text-(color:--c-8d8277)";
   /** `bar` 那一种下拉的样子。~~`inline` 那一支（不画边框、不铺白底、指上去浅底）~~：搬到那一格外面那一层 `label` 上（字叠在下拉上画，下拉透明）。 */
-  const field = "rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#3f3934]";
+  const field = "rounded-lg border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-[12px] text-(color:--c-3f3934)";
 
   return (
     <div className={shell}>
@@ -213,17 +213,17 @@ export function AgentPicker({
           「没能换：<后端原话>」，长度由后端决定，前端截断它等于把作者唯一能读到的
           原因截掉半截。它现在换行往下长，发送按钮一步都不动。
         */
-        <span role="status" className={inline ? "w-full text-[#9a5a00]" : "text-[#9a5a00]"}>
+        <span role="status" className={inline ? "w-full text-(color:--c-9a5a00)" : "text-(color:--c-9a5a00)"}>
           没能换：{saving.detail}
         </span>
       )}
       <label
-        className={inline ? "group/model relative flex min-w-0 items-center rounded-md transition hover:bg-[#f2ede5] focus-within:ring-1 focus-within:ring-[#d8cfc4]" : "flex items-center gap-1.5"}
+        className={inline ? "group/model relative flex min-w-0 items-center rounded-md transition hover:bg-(color:--c-f2ede5) focus-within:ring-1 focus-within:ring-(color:--c-d8cfc4)" : "flex items-center gap-1.5"}
         title={inline ? chosenLabel : undefined}
       >
         <span className="sr-only">这本书用哪个模型</span>
         {inline && (
-          <span aria-hidden="true" data-model-label="" className="pointer-events-none min-w-0 truncate px-1 py-0.5 text-[12px] text-[#5c554e]">
+          <span aria-hidden="true" data-model-label="" className="pointer-events-none min-w-0 truncate px-1 py-0.5 text-[12px] text-(color:--c-5c554e)">
             {chosenLabel}
           </span>
         )}

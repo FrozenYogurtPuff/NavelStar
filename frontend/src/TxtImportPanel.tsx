@@ -100,21 +100,21 @@ function Missed({
         return (
           <li
             key={row.line}
-            className="rounded-lg border border-[#e1d8ce] bg-[#fffdf9] px-3 py-2"
+            className="rounded-lg border border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) px-3 py-2"
           >
             <div className="flex items-baseline gap-2">
-              <span className="shrink-0 text-[12px] tabular-nums text-[#a1968b]">
+              <span className="shrink-0 text-[12px] tabular-nums text-(color:--c-a1968b)">
                 第 {row.line} 行
               </span>
-              <span className="min-w-0 flex-1 truncate text-[13px] text-[#3f3934]">
+              <span className="min-w-0 flex-1 truncate text-[13px] text-(color:--c-3f3934)">
                 {row.text}
               </span>
             </div>
             {/* **那句人话理由。** 作者要看懂我们为什么没认它，才知道该不该点下面
                 那两颗按钮——没有这一行，「提为章」就成了一颗凭感觉按的按钮。 */}
-            <p className="mt-1 text-[12px] leading-5 text-[#8d8277]">{row.reason}</p>
+            <p className="mt-1 text-[12px] leading-5 text-(color:--c-8d8277)">{row.reason}</p>
             {ignored.includes(row.line) && (
-              <p className="mt-1 rounded bg-[#fdf1e6] px-2 py-1 text-[12px] leading-5 text-[#9a5a00]">
+              <p className="mt-1 rounded bg-(color:--c-fdf1e6) px-2 py-1 text-[12px] leading-5 text-(color:--c-9a5a00)">
                 {TXT_OVERRIDE_IGNORED}
               </p>
             )}
@@ -126,7 +126,7 @@ function Missed({
                 onClick={() =>
                   onVerdict(row.line, verdict === "chapter" ? null : "chapter")
                 }
-                className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] aria-pressed:border-[#172c2a] aria-pressed:bg-[#172c2a] aria-pressed:text-[#f6e7b0]"
+                className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) aria-pressed:border-(color:--c-172c2a) aria-pressed:bg-(color:--c-172c2a) aria-pressed:text-(color:--c-f6e7b0)"
               >
                 {PROMOTE_CHAPTER}
               </button>
@@ -137,7 +137,7 @@ function Missed({
                 onClick={() =>
                   onVerdict(row.line, verdict === "volume" ? null : "volume")
                 }
-                className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] aria-pressed:border-[#172c2a] aria-pressed:bg-[#172c2a] aria-pressed:text-[#f6e7b0]"
+                className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) aria-pressed:border-(color:--c-172c2a) aria-pressed:bg-(color:--c-172c2a) aria-pressed:text-(color:--c-f6e7b0)"
               >
                 {PROMOTE_VOLUME}
               </button>
@@ -163,21 +163,21 @@ function Tree({
           key={`${row.level}:${row.line ?? index}`}
           data-level={row.level}
           className={`flex items-baseline gap-2 rounded-lg px-2 py-1.5 ${
-            row.level === "volume" ? "bg-[#f0ece6]" : "pl-5"
+            row.level === "volume" ? "bg-(color:--c-f0ece6)" : "pl-5"
           }`}
         >
           <span className="min-w-0 flex-1">
             <span
               className={
                 row.level === "volume"
-                  ? "font-serif text-[14px] font-semibold text-[#273331]"
-                  : "text-[13px] text-[#3f3934]"
+                  ? "font-serif text-[14px] font-semibold text-(color:--c-273331)"
+                  : "text-[13px] text-(color:--c-3f3934)"
               }
             >
               {row.title}
             </span>
             {row.level === "chapter" && (
-              <span className="ml-2 text-[12px] text-[#a1968b]">
+              <span className="ml-2 text-[12px] text-(color:--c-a1968b)">
                 {chapterGloss(row)}
               </span>
             )}
@@ -188,7 +188,7 @@ function Tree({
               type="button"
               aria-label={demoteLabel(row.line, row.title)}
               onClick={() => onDemote(row.line as number)}
-              className="shrink-0 rounded-lg px-2 py-0.5 text-[12px] text-[#8d8277] transition hover:bg-white hover:text-[#5c554e]"
+              className="shrink-0 rounded-lg px-2 py-0.5 text-[12px] text-(color:--c-8d8277) transition hover:bg-white hover:text-(color:--c-5c554e)"
             >
               {DEMOTE_TO_PROSE}
             </button>
@@ -219,7 +219,7 @@ function Preview({
       <p
         role="status"
         className={`rounded-lg px-3 py-2 text-[13px] leading-6 ${
-          missed ? "bg-[#fdf1e6] text-[#9a5a00]" : "bg-[#f0ece6] text-[#5c554e]"
+          missed ? "bg-(color:--c-fdf1e6) text-(color:--c-9a5a00)" : "bg-(color:--c-f0ece6) text-(color:--c-5c554e)"
         }`}
       >
         {previewTally(preview)}
@@ -228,14 +228,14 @@ function Preview({
       {skipped !== null && (
         <p
           data-skipped-volumes=""
-          className="mt-2 rounded-lg border border-[#e1d8ce] px-3 py-2 text-[13px] leading-6 text-[#5c554e]"
+          className="mt-2 rounded-lg border border-(color:--c-e1d8ce) px-3 py-2 text-[13px] leading-6 text-(color:--c-5c554e)"
         >
           {skipped}
         </p>
       )}
       <div className="mt-4 grid gap-5 md:grid-cols-2">
         <div>
-          <div className="mb-2 text-[12px] font-semibold tracking-wide text-[#8d8277]">
+          <div className="mb-2 text-[12px] font-semibold tracking-wide text-(color:--c-8d8277)">
             {TXT_TREE_TITLE}
           </div>
           <Tree
@@ -244,16 +244,16 @@ function Preview({
           />
         </div>
         <div>
-          <div className="mb-2 text-[12px] font-semibold tracking-wide text-[#8d8277]">
+          <div className="mb-2 text-[12px] font-semibold tracking-wide text-(color:--c-8d8277)">
             {TXT_REJECTED_TITLE}
           </div>
           {preview.rejected.length === 0 ? (
-            <p className="text-[12px] leading-5 text-[#a1968b]">
+            <p className="text-[12px] leading-5 text-(color:--c-a1968b)">
               没有拿不准的行。
             </p>
           ) : (
             <>
-              <p className="mb-2 text-[12px] leading-5 text-[#8d8277]">
+              <p className="mb-2 text-[12px] leading-5 text-(color:--c-8d8277)">
                 {TXT_REJECTED_EXPLANATION}
               </p>
               <Missed
@@ -403,32 +403,32 @@ export function TxtImportPanel({
 
   return (
     <div
-      className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]`}
+      className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-(color:--c-172c2a)/35 p-6 backdrop-blur-[2px]`}
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={TXT_IMPORT_ACTION}
-        className="relative flex max-h-full w-[720px] max-w-full flex-col overflow-hidden rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] shadow-2xl"
+        className="relative flex max-h-full w-[720px] max-w-full flex-col overflow-hidden rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-[#e1d8ce] px-6 py-4">
-          <div className="font-serif text-[17px] font-semibold text-[#273331]">
+        <div className="flex shrink-0 items-center justify-between border-b border-(color:--c-e1d8ce) px-6 py-4">
+          <div className="font-serif text-[17px] font-semibold text-(color:--c-273331)">
             {TXT_IMPORT_ACTION}
           </div>
           <button
             type="button"
             aria-label={`关闭${TXT_IMPORT_ACTION}`}
             onClick={onClose}
-            className="rounded-lg px-2 py-1 text-[#8d8277] transition hover:bg-[#f5f1eb]"
+            className="rounded-lg px-2 py-1 text-(color:--c-8d8277) transition hover:bg-(color:--c-f5f1eb)"
           >
             <Glyph name="close" />
           </button>
         </div>
 
         <div className="shrink-0 px-6 py-5">
-          <p className="text-[13px] leading-6 text-[#6b6058]">
+          <p className="text-[13px] leading-6 text-(color:--c-6b6058)">
             {TXT_CHOOSE_EXPLANATION}
           </p>
           <input
@@ -436,14 +436,14 @@ export function TxtImportPanel({
             accept={MANUSCRIPT_ACCEPT}
             aria-label={TXT_CHOOSE_LABEL}
             onChange={(event) => void choose(event.target.files?.[0] ?? null)}
-            className="mt-3 block w-full text-[13px] text-[#5c554e] file:mr-3 file:rounded-lg file:border file:border-[#d8cfc4] file:bg-white file:px-3 file:py-1.5 file:text-[13px] file:text-[#5c554e]"
+            className="mt-3 block w-full text-[13px] text-(color:--c-5c554e) file:mr-3 file:rounded-lg file:border file:border-(color:--c-d8cfc4) file:bg-white file:px-3 file:py-1.5 file:text-[13px] file:text-(color:--c-5c554e)"
           />
           {/* 读的是 `draft.filename`——**送出去的就是这一个**，不是它的副本。 */}
           {draft !== null && (
-            <div className="mt-2 truncate text-[12px] text-[#a1968b]">{draft.filename}</div>
+            <div className="mt-2 truncate text-[12px] text-(color:--c-a1968b)">{draft.filename}</div>
           )}
           {reading && (
-            <p role="status" className="mt-2 text-[13px] text-[#8d8277]">
+            <p role="status" className="mt-2 text-[13px] text-(color:--c-8d8277)">
               {WORD_READING}
             </p>
           )}
@@ -454,10 +454,10 @@ export function TxtImportPanel({
             <Rule />
             <div className="min-h-0 flex-1 overflow-auto px-6 py-5">
               {busy && found === null && (
-                <p className="text-[13px] text-[#8d8277]">正在切分…</p>
+                <p className="text-[13px] text-(color:--c-8d8277)">正在切分…</p>
               )}
               {found !== null && !found.ok && (
-                <p role="status" className="text-[13px] leading-6 text-[#a66060]">
+                <p role="status" className="text-[13px] leading-6 text-(color:--c-a66060)">
                   {txtPreviewFailureMessage(found.failure)}
                 </p>
               )}
@@ -472,19 +472,19 @@ export function TxtImportPanel({
             </div>
             <Rule />
             <div className="shrink-0 px-6 py-5">
-              <p className="text-[12px] leading-5 text-[#8d8277]">
+              <p className="text-[12px] leading-5 text-(color:--c-8d8277)">
                 {TXT_IMPORT_SAFETY_NET}
               </p>
               <div className="mt-3 flex items-center justify-end gap-2">
                 {liveLocked && (
-                  <span data-live-locked-reason="" className="mr-auto min-w-0 text-[12px] leading-5 text-[#a1968b]">
+                  <span data-live-locked-reason="" className="mr-auto min-w-0 text-[12px] leading-5 text-(color:--c-a1968b)">
                     <LiveLockedStep what="导入" />
                   </span>
                 )}
                 <button
                   type="button"
                   onClick={onClose}
-                  className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+                  className="shrink-0 rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec)"
                 >
                   取消
                 </button>
@@ -492,7 +492,7 @@ export function TxtImportPanel({
                   type="button"
                   disabled={preview === null || busy || importing || liveLocked}
                   onClick={() => void runImport()}
-                  className="shrink-0 rounded-lg bg-[#7c2d12] px-4 py-2 text-[13px] text-[#fdf1e6] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+                  className="shrink-0 rounded-lg bg-(color:--c-7c2d12) px-4 py-2 text-[13px] text-(color:--c-fdf1e6) transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)"
                 >
                   {importing
                     ? "正在导入…"
@@ -508,7 +508,7 @@ export function TxtImportPanel({
         {notice !== null && (
           <p
             role="status"
-            className="mx-6 mb-5 shrink-0 rounded-lg bg-[#f0ece6] px-3 py-2 text-[13px] leading-6 text-[#5c554e]"
+            className="mx-6 mb-5 shrink-0 rounded-lg bg-(color:--c-f0ece6) px-3 py-2 text-[13px] leading-6 text-(color:--c-5c554e)"
           >
             {notice}
           </p>

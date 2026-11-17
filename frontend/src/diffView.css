@@ -19,7 +19,7 @@
 
 /* 显示新版：绿的照画，底色变淡。 */
 :root[data-diff-view="new"] .diff-added {
-  background-color: rgb(223 240 226 / 0.4) !important;
+  background-color: var(--c-r223-240-226-0_4) !important;
 }
 
 /* 显示旧版：绿的不画。 */
@@ -31,7 +31,7 @@
 
 /* 显示旧版：红的照画，底色变淡。 */
 :root[data-diff-view="old"] .diff-removed {
-  background-color: rgb(246 224 224 / 0.4) !important;
+  background-color: var(--c-r246-224-224-0_4) !important;
 }
 
 /* 显示旧版：删除线去掉（它自己的、里面那几层的），读的就是旧版原文。 */
@@ -66,13 +66,13 @@
  * - 显示旧版不用写：那一档只读（`proposalCellEdit.ts` 的 `useTextCellEdit`、正文预览同），没有气泡，也就没有指着的那一处。
  */
 .diff-added[data-hunk-hover] {
-  background-color: #c6e3cc;
+  background-color: var(--c-c6e3cc);
 }
 
 .diff-removed[data-hunk-hover] {
-  background-color: #edc9c9;
+  background-color: var(--c-edc9c9);
 }
 
 :root[data-diff-view="new"] .diff-added[data-hunk-hover] {
-  background-color: rgb(198 227 204 / 0.45) !important;
+  background-color: var(--c-r198-227-204-0_45) !important;
 }

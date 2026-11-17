@@ -236,10 +236,10 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
   };
 
   const undoLine = (note !== null || top !== null) && (
-    <div role="status" data-card-undo="" className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-white/60 px-2 py-1.5 text-[12px] text-[#8b7f72]">
+    <div role="status" data-card-undo="" className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-white/60 px-2 py-1.5 text-[12px] text-(color:--c-8b7f72)">
       {note !== null && <span data-card-undo-note="">{note}</span>}
       {top !== null && (
-        <button type="button" title="⌘Z" onClick={undoDelete} className="font-medium text-[#9a5a00] hover:underline">
+        <button type="button" title="⌘Z" onClick={undoDelete} className="font-medium text-(color:--c-9a5a00) hover:underline">
           撤回删除「{top.removed.concept.title}」
         </button>
       )}
@@ -297,14 +297,14 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
             ~~`min-h-[44px] rounded-xl py-2.5 pl-3`、选中白底细圈~~ → 七页同一个骨架的列表行（作者 11-14 批的左侧导航，`ListSkeleton.tsx`）：一行字时 30 高、
             选中白底细边框、悬停半透明白底；放不下一行（关系那一行折行）照旧长高。
           */
-          className={`flex min-h-[30px] w-full items-center gap-2 rounded-lg border py-1 pl-3 pr-14 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : selected ? "border-[#e1d8ce] bg-[#fffdf9] shadow-sm" : "border-transparent group-hover:bg-[#fffdf9]/60"}`}
+          className={`flex min-h-[30px] w-full items-center gap-2 rounded-lg border py-1 pl-3 pr-14 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : selected ? "border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) shadow-sm" : "border-transparent group-hover:bg-(color:--c-fffdf9)/60"}`}
         >
           {/*
             那颗分类色点：一直在。~~锁显出来时让给锁（锁画在它那一格上、同色），没锁时指到这一行它也让开~~——作者 11-15「统一成× 🔒↗ 吧」：锁挪回右边
             × 和 ↗ 中间（见这一行后面），这一格不再让位。
           */}
-          <span className={`h-2 w-2 shrink-0 rounded-full ${row.kind === "concept" ? "bg-[#7aa28f]" : "bg-[#c59a62]"}`} />
-          <span className={`flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 text-[13.5px] ${selected ? "font-semibold text-[#38332e]" : "text-[#4d4540]"}`}>
+          <span className={`h-2 w-2 shrink-0 rounded-full ${row.kind === "concept" ? "bg-(color:--c-7aa28f)" : "bg-(color:--c-c59a62)"}`} />
+          <span className={`flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 text-[13.5px] ${selected ? "font-semibold text-(color:--c-38332e)" : "text-(color:--c-4d4540)"}`}>
             {row.kind === "concept" ? (
               <LiveName mark={mark} title={row.card.title} />
             ) : (
@@ -337,7 +337,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
               </span>
             )}
             {note !== undefined && (
-              <span className="rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{note}</span>
+              <span className="rounded bg-white/70 px-1.5 text-[11px] font-normal text-(color:--c-7c6f63)">{note}</span>
             )}
           </span>
         </button>
@@ -357,15 +357,15 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
             type="button"
             aria-label={`删除 ${label}`}
             onClick={() => remove(row)}
-            className="pointer-events-auto grid h-4 w-4 place-items-center rounded text-[13px] leading-none text-[#a79b90] opacity-0 transition hover:bg-white hover:text-[#a66060] focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"
+            className="pointer-events-auto grid h-4 w-4 place-items-center rounded text-[13px] leading-none text-(color:--c-a79b90) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"
           >
             <Glyph name="close" />
           </button>
           <LockToggle
             target={{ kind: "card", id: card.id }}
-            className={`pointer-events-auto ${row.kind === "concept" ? "!text-[#5f8a76]" : "!text-[#a87d45]"}`}
+            className={`pointer-events-auto ${row.kind === "concept" ? "!text-(color:--c-5f8a76)" : "!text-(color:--c-a87d45)"}`}
           />
-          <Glyph name="arrow" className="text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" />
+          <Glyph name="arrow" className="text-(color:--c-bdb1a5) opacity-0 transition group-hover:opacity-100" />
         </span>
       </div>
     );
@@ -387,12 +387,12 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
         「此刻」那一格退成一个勾选框（作者 10-06 第 4 条）。样子同大纲页「显示全部节拍」、节点详情「选取范围」那几个勾选框。右边和上面那一条分段
         齐（同 `ListSegments` 的 `mx-[10px]`）——~~`mx-[18px]`~~ 差出 8px。
       */}
-      <label data-now-only="" className="mb-1 ml-auto mr-[10px] flex w-fit cursor-pointer items-center gap-1.5 text-[12px] text-[#81766d]">
+      <label data-now-only="" className="mb-1 ml-auto mr-[10px] flex w-fit cursor-pointer items-center gap-1.5 text-[12px] text-(color:--c-81766d)">
         <input
           type="checkbox"
           checked={nowOnly}
           onChange={(event) => setAppearance({ worldNowOnly: event.target.checked })}
-          className="h-3.5 w-3.5 accent-[#c69745]"
+          className="h-3.5 w-3.5 accent-(color:--c-c69745)"
         />
         仅显示此刻
       </label>
@@ -438,11 +438,11 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
                 aria-label={`${shut.has(name) ? "展开" : "收起"}分类 ${title}`}
                 onClick={() => toggleGroup(name)}
                 // 分组标题照骨架那一样（作者 11-14 批的左侧导航）：灰字、加粗、条数淡一档；照旧点了收 / 开这一组。
-                className="mb-1 mt-3 flex h-[22px] w-full items-center gap-1.5 rounded-md pl-[18px] pr-3 text-left text-[11.5px] font-semibold text-[#6b6058] transition hover:text-[#38332e]"
+                className="mb-1 mt-3 flex h-[22px] w-full items-center gap-1.5 rounded-md pl-[18px] pr-3 text-left text-[11.5px] font-semibold text-(color:--c-6b6058) transition hover:text-(color:--c-38332e)"
               >
-                <Caret open={!shut.has(name)} className="text-[#a1968b]" />
+                <Caret open={!shut.has(name)} className="text-(color:--c-a1968b)" />
                 <span className="min-w-0 truncate">{title}</span>
-                <span className="font-normal text-[#a1968b]">{held.length}</span>
+                <span className="font-normal text-(color:--c-a1968b)">{held.length}</span>
               </button>
               {/* 缩进在分组标题底下：只有这一档有标题压在卡上面，左对齐的话标题读起来像又一张卡。 */}
               {!shut.has(name) && (
@@ -730,9 +730,9 @@ function CategoryGroup({
       // 七页同一个骨架（作者 11-14 批的左侧导航）：分组标题、行的样子照列表栏那一套（`ListSkeleton.tsx`）。
       className="relative mx-[10px] mb-2"
     >
-      <div className="mb-1 mt-3 flex h-[22px] items-center gap-1.5 px-2 text-[11.5px] font-semibold text-[#6b6058]">
+      <div className="mb-1 mt-3 flex h-[22px] items-center gap-1.5 px-2 text-[11.5px] font-semibold text-(color:--c-6b6058)">
         {KIND_WORD[kind]}
-        <span className="font-normal text-[#a1968b]">{all.length}</span>
+        <span className="font-normal text-(color:--c-a1968b)">{all.length}</span>
       </div>
       {ghostRows(null)}
       {listed.map((category) => {
@@ -755,11 +755,11 @@ function CategoryGroup({
                 data-live-faint={mark?.faint ? "" : undefined}
                 onClick={() => open(category)}
                 /* 有记号的时候只给记号那一套，不叠选中那一套（同卡片那一列）。 */
-                className={`flex min-h-[30px] w-full items-center gap-2 rounded-lg border py-1 pl-7 pr-3 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : selected ? "border-[#e1d8ce] bg-[#fffdf9] shadow-sm" : "border-transparent group-hover:bg-[#fffdf9]/60"}`}
+                className={`flex min-h-[30px] w-full items-center gap-2 rounded-lg border py-1 pl-7 pr-3 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : selected ? "border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) shadow-sm" : "border-transparent group-hover:bg-(color:--c-fffdf9)/60"}`}
               >
-                <span className={`h-2 w-2 shrink-0 rounded-full ${kind === "concept" ? "bg-[#7aa28f]" : "bg-[#c59a62]"}`} />
+                <span className={`h-2 w-2 shrink-0 rounded-full ${kind === "concept" ? "bg-(color:--c-7aa28f)" : "bg-(color:--c-c59a62)"}`} />
                 <span className="min-w-0 flex-1">
-                  <span className={`block truncate text-[13.5px] ${selected ? "font-semibold text-[#38332e]" : "text-[#4d4540]"}`}>
+                  <span className={`block truncate text-[13.5px] ${selected ? "font-semibold text-(color:--c-38332e)" : "text-(color:--c-4d4540)"}`}>
                     {mark?.of === "changed" ? (
                       <LiveCell mark={mark} field="name">
                         {category.name}
@@ -769,15 +769,15 @@ function CategoryGroup({
                     )}
                   </span>
                   {category.template === "" && (
-                    <span data-no-template="" className="mt-0.5 block text-[12px] text-[#b0a498]">
+                    <span data-no-template="" className="mt-0.5 block text-[12px] text-(color:--c-b0a498)">
                       还没有模板
                     </span>
                   )}
                 </span>
                 {note !== undefined && (
-                  <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{note}</span>
+                  <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] font-normal text-(color:--c-7c6f63)">{note}</span>
                 )}
-                <span data-category-count="" className="shrink-0 text-[12px] text-[#a0958a]">
+                <span data-category-count="" className="shrink-0 text-[12px] text-(color:--c-a0958a)">
                   {count} 张
                 </span>
               </button>
@@ -810,15 +810,15 @@ function CategoryGroup({
       })}
       {/* 插入线：落在这一组的哪两行之间（拖出组外就停在组的头 / 尾，「未分类」那一行之上）。 */}
       {dragging !== null && dragging.lineTop !== null && <DropLine top={dragging.lineTop} />}
-      {all.length === 0 && <p className="px-3 py-1.5 text-[12px] text-[#c2b6a9]">还没有分类。</p>}
+      {all.length === 0 && <p className="px-3 py-1.5 text-[12px] text-(color:--c-c2b6a9)">还没有分类。</p>}
       {/* 「未分类」不是一个分类（清单里没有它、改不了名、没有模板），只是一个数：分类那一格空着的卡几张。 */}
       <div
         data-uncategorized={kind}
-        className="flex min-h-[30px] items-center gap-2 rounded-lg py-1 pl-7 pr-3 text-[13px] text-[#81766d]"
+        className="flex min-h-[30px] items-center gap-2 rounded-lg py-1 pl-7 pr-3 text-[13px] text-(color:--c-81766d)"
       >
-        <span className="h-2 w-2 shrink-0 rounded-full border border-[#c2b6a9]" />
+        <span className="h-2 w-2 shrink-0 rounded-full border border-(color:--c-c2b6a9)" />
         <span className="min-w-0 flex-1">{UNCATEGORIZED}</span>
-        <span data-category-count="" className="shrink-0 text-[12px] text-[#a0958a]">
+        <span data-category-count="" className="shrink-0 text-[12px] text-(color:--c-a0958a)">
           {loose} 张
         </span>
       </div>
@@ -831,7 +831,7 @@ function CategoryGroup({
             setAdding("");
             setRefusal(null);
           }}
-          className="mt-1 rounded-lg py-1.5 pl-7 pr-3 text-[13px] text-[#927044] transition hover:bg-white/60"
+          className="mt-1 rounded-lg py-1.5 pl-7 pr-3 text-[13px] text-(color:--c-927044) transition hover:bg-white/60"
         >
           ＋ 新建分类
         </button>
@@ -860,10 +860,10 @@ function CategoryGroup({
               // 空着离开 = 不建了；打了字离开不替作者建（名字可能还没想好），留着这一格等回车。
               if (adding.trim() === "") setAdding(null);
             }}
-            className="w-full rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#3b3631] outline-none focus:border-[#c69745]"
+            className="w-full rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1.5 text-[13px] text-(color:--c-3b3631) outline-none focus:border-(color:--c-c69745)"
           />
           {refusal !== null && (
-            <p role="alert" className="mt-1 px-1 text-[12px] text-[#a4685c]">
+            <p role="alert" className="mt-1 px-1 text-[12px] text-(color:--c-a4685c)">
               {refusal}
             </p>
           )}
@@ -1041,9 +1041,9 @@ function CategoryEditorBody({ currentWork, category }: { currentWork: Work; cate
 
   return (
     <div data-category-editor={category.id} className="pt-1">
-      <div className="text-[12px] font-medium text-[#a0958a]">{KIND_WORD[kind]}分类</div>
+      <div className="text-[12px] font-medium text-(color:--c-a0958a)">{KIND_WORD[kind]}分类</div>
       {liveName !== undefined ? (
-        <LiveHit faint={liveName.faint} className="mt-2 block w-full font-serif text-[34px] font-semibold text-[#2d3733]">
+        <LiveHit faint={liveName.faint} className="mt-2 block w-full font-serif text-[34px] font-semibold text-(color:--c-2d3733)">
           <span data-live-category-name="">
             <LiveCharDiff before={liveName.before} after={liveName.after} oneLine editable />
           </span>
@@ -1070,22 +1070,22 @@ function CategoryEditorBody({ currentWork, category }: { currentWork: Work; cate
             }
           }}
           onBlur={commitName}
-          className="mt-2 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[34px] font-semibold text-[#2d3733] outline-none focus:border-[#d4b277]"
+          className="mt-2 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[34px] font-semibold text-(color:--c-2d3733) outline-none focus:border-(color:--c-d4b277)"
         />
       )}
       {refusal !== null && (
-        <p role="alert" className="mt-1 text-[13px] text-[#a4685c]">
+        <p role="alert" className="mt-1 text-[13px] text-(color:--c-a4685c)">
           {refusal}
         </p>
       )}
-      <div className="mt-2 text-[13px] text-[#a0958a]">{count} 张卡用这个分类</div>
+      <div className="mt-2 text-[13px] text-(color:--c-a0958a)">{count} 张卡用这个分类</div>
       {liveRemove !== undefined && (
         <LiveHit faint={liveRemove.faint} className="mt-3 block w-full">
           {/* 删这个分类是旧版那一侧的一句（红底，`DIFF_SIDE.removed`）：显示新版时不画，显示旧版时底色变淡。 */}
           <span
             data-live-category-remove=""
-            className={`${DIFF_SIDE.removed} block rounded-lg border border-dashed px-3 py-1.5 text-[13px] text-[#8a4b4b] ${
-              liveRemove.faint ? "border-[#e3bcbc]/50 bg-[#f6e0e0]/30" : "border-[#e3bcbc] bg-[#f6e0e0]"
+            className={`${DIFF_SIDE.removed} block rounded-lg border border-dashed px-3 py-1.5 text-[13px] text-(color:--c-8a4b4b) ${
+              liveRemove.faint ? "border-(color:--c-e3bcbc)/50 bg-(color:--c-f6e0e0)/30" : "border-(color:--c-e3bcbc) bg-(color:--c-f6e0e0)"
             }`}
           >
             提议删掉这个分类：描述、正文模板、字段跟着一起删掉
@@ -1094,7 +1094,7 @@ function CategoryEditorBody({ currentWork, category }: { currentWork: Work; cate
       )}
 
       <div className="mt-7">
-        <div className="mb-2 text-[14px] font-medium text-[#4f4842]">描述</div>
+        <div className="mb-2 text-[14px] font-medium text-(color:--c-4f4842)">描述</div>
         {liveDescription !== undefined ? (
           <LiveCategoryText change={liveDescription} className="min-h-24 text-[14px] leading-7" />
         ) : (
@@ -1108,14 +1108,14 @@ function CategoryEditorBody({ currentWork, category }: { currentWork: Work; cate
               session.setCardCategoryDescription(category.id, event.target.value);
             }}
             onBlur={() => session.flushCardWrites()}
-            className="h-24 w-full resize-y rounded-xl border border-[#e4ddd5] bg-white px-4 py-3 text-[14px] leading-7 text-[#3b3631] outline-none placeholder:text-[#b5aca2] focus:border-[#c69745]"
+            className="h-24 w-full resize-y rounded-xl border border-(color:--c-e4ddd5) bg-white px-4 py-3 text-[14px] leading-7 text-(color:--c-3b3631) outline-none placeholder:text-(color:--c-b5aca2) focus:border-(color:--c-c69745)"
           />
         )}
       </div>
 
       <div className="mt-7">
         {/* ~~标题右边「新建这个分类的卡……」、框底下「换分类时……」两句说明~~：作者 10-07「移除文案」。 */}
-        <div className="mb-2 text-[14px] font-medium text-[#4f4842]">正文模板</div>
+        <div className="mb-2 text-[14px] font-medium text-(color:--c-4f4842)">正文模板</div>
         {liveTemplate !== undefined ? (
           <LiveCategoryText change={liveTemplate} className="min-h-72 font-serif text-[19px] leading-9" />
         ) : (
@@ -1129,13 +1129,13 @@ function CategoryEditorBody({ currentWork, category }: { currentWork: Work; cate
               session.setCardCategoryTemplate(category.id, event.target.value);
             }}
             onBlur={() => session.flushCardWrites()}
-            className="h-72 w-full resize-y rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631] outline-none placeholder:font-sans placeholder:text-[14px] placeholder:text-[#b5aca2] focus:border-[#c69745]"
+            className="h-72 w-full resize-y rounded-xl border border-(color:--c-e4ddd5) bg-white p-5 font-serif text-[19px] leading-9 text-(color:--c-3b3631) outline-none placeholder:font-sans placeholder:text-[14px] placeholder:text-(color:--c-b5aca2) focus:border-(color:--c-c69745)"
           />
         )}
       </div>
 
       <div className="mt-7" data-category-fields="">
-        <div className="mb-2 text-[14px] font-medium text-[#4f4842]">字段</div>
+        <div className="mb-2 text-[14px] font-medium text-(color:--c-4f4842)">字段</div>
         {liveFields !== undefined ? (
           <LiveCategoryFields change={liveFields} />
         ) : (
@@ -1154,7 +1154,7 @@ function CategoryEditorBody({ currentWork, category }: { currentWork: Work; cate
           />
         )}
         {fieldsNote !== null && (
-          <p role="alert" className="mt-1 flex items-center gap-2 text-[13px] text-[#a4685c]">
+          <p role="alert" className="mt-1 flex items-center gap-2 text-[13px] text-(color:--c-a4685c)">
             {fieldsNote.text}
             {fieldsNote.retry && (
               <button
@@ -1162,7 +1162,7 @@ function CategoryEditorBody({ currentWork, category }: { currentWork: Work; cate
                 onClick={() => {
                   if (fieldsDraftRef.current !== null) commitFields(fieldsDraftRef.current);
                 }}
-                className="font-medium text-[#9a5a00] hover:underline"
+                className="font-medium text-(color:--c-9a5a00) hover:underline"
               >
                 再试一次
               </button>
@@ -1190,9 +1190,9 @@ function CategoryEditorBody({ currentWork, category }: { currentWork: Work; cate
       </div>
 
       <div className="mt-7">
-        <div className="mb-2 text-[14px] font-medium text-[#4f4842]">用这个分类的卡</div>
+        <div className="mb-2 text-[14px] font-medium text-(color:--c-4f4842)">用这个分类的卡</div>
         {count === 0 ? (
-          <p className="text-[13px] text-[#b0a498]">还没有卡用它。</p>
+          <p className="text-[13px] text-(color:--c-b0a498)">还没有卡用它。</p>
         ) : (
           <div className="flex flex-wrap gap-2">
             {using.map((card) => (
@@ -1200,7 +1200,7 @@ function CategoryEditorBody({ currentWork, category }: { currentWork: Work; cate
                 key={card.id}
                 type="button"
                 onClick={() => openCard(card.id)}
-                className="rounded-lg border border-[#e0d6c9] bg-white px-2.5 py-1 text-[13px] text-[#5a5149] transition hover:border-[#c69745]"
+                className="rounded-lg border border-(color:--c-e0d6c9) bg-white px-2.5 py-1 text-[13px] text-(color:--c-5a5149) transition hover:border-(color:--c-c69745)"
               >
                 {kind === "concept" ? (card as Concept).title : relationLabel(currentWork, card as Relation)}
               </button>
@@ -1217,23 +1217,23 @@ function CategoryEditorBody({ currentWork, category }: { currentWork: Work; cate
               session.setConceptId(id);
               session.setSettingView("concept");
             }}
-            className="mt-3 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1.5 text-[13px] text-[#6d6258] transition hover:border-[#c69745]"
+            className="mt-3 rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1.5 text-[13px] text-(color:--c-6d6258) transition hover:border-(color:--c-c69745)"
           >
             ＋ 新建一张「{category.name}」卡
           </button>
         )}
       </div>
 
-      <div className="mt-10 border-t border-[#efe8df] pt-5">
+      <div className="mt-10 border-t border-(color:--c-efe8df) pt-5">
         <button
           type="button"
           onClick={remove}
-          className="rounded-lg px-2.5 py-1.5 text-[13px] text-[#a66060] transition hover:bg-[#f2e0da]"
+          className="rounded-lg px-2.5 py-1.5 text-[13px] text-(color:--c-a66060) transition hover:bg-(color:--c-f2e0da)"
         >
           删除这个分类
         </button>
         {deleteNote !== null && (
-          <p role="status" className="mt-2 text-[12px] leading-5 text-[#a66060]">
+          <p role="status" className="mt-2 text-[12px] leading-5 text-(color:--c-a66060)">
             {deleteNote}
           </p>
         )}
@@ -1312,9 +1312,9 @@ export function EmptyCategoryPane() {
   const proposed = proposedCategoryOf(session.planWork, session.liveLayers, session.cardCategoryId);
   if (proposed !== null) return <ProposedCategory proposed={proposed} />;
   return (
-    <div className="rounded-xl border border-dashed border-[#d8cfc4] px-8 py-14 text-center">
-      <div className="text-[15px] font-medium text-[#6b6058]">还没有分类</div>
-      <p className="mx-auto mt-2 max-w-[380px] text-[13px] leading-6 text-[#a0958a]">
+    <div className="rounded-xl border border-dashed border-(color:--c-d8cfc4) px-8 py-14 text-center">
+      <div className="text-[15px] font-medium text-(color:--c-6b6058)">还没有分类</div>
+      <p className="mx-auto mt-2 max-w-[380px] text-[13px] leading-6 text-(color:--c-a0958a)">
         给卡填上分类，分类就会出现在这里；也可以用左边「＋ 新建分类」先建一个、写好正文模板。
       </p>
     </div>
@@ -1333,10 +1333,10 @@ function LiveCategoryText({ change, className }: { change: Extract<LiveCategoryC
   return (
     <LiveHit
       faint={change.faint}
-      className={`block w-full rounded-xl border border-dashed border-[#d8cfc4] bg-[#fbf7f0] px-4 py-3 text-[#3b3631] ${className}`}
+      className={`block w-full rounded-xl border border-dashed border-(color:--c-d8cfc4) bg-(color:--c-fbf7f0) px-4 py-3 text-(color:--c-3b3631) ${className}`}
     >
       <div data-live-category-text={change.cell} className="whitespace-pre-wrap break-words">
-        <div className="mb-1 font-sans text-[12px] leading-5 text-[#a0958a]">提议改成</div>
+        <div className="mb-1 font-sans text-[12px] leading-5 text-(color:--c-a0958a)">提议改成</div>
         <LiveCharDiff before={change.before} after={change.after} editable />
       </div>
     </LiveHit>
@@ -1353,14 +1353,14 @@ function LiveCategoryFields({ change }: { change: Extract<LiveCategoryChange, { 
     <LiveHit faint={faint} className="block w-full">
       <span
         data-live-category-fields=""
-        className={`block rounded-lg border border-dashed px-3 py-1.5 text-[12.5px] leading-6 text-[#5a5149] ${
-          faint ? "border-[#e6d3ae]/50 bg-[#fdf7ec]/40" : "border-[#e6d3ae] bg-[#fdf7ec]"
+        className={`block rounded-lg border border-dashed px-3 py-1.5 text-[12.5px] leading-6 text-(color:--c-5a5149) ${
+          faint ? "border-(color:--c-e6d3ae)/50 bg-(color:--c-fdf7ec)/40" : "border-(color:--c-e6d3ae) bg-(color:--c-fdf7ec)"
         }`}
       >
-        <span className="block text-[12px] text-[#a0958a]">提议改成</span>
+        <span className="block text-[12px] text-(color:--c-a0958a)">提议改成</span>
         {change.rows.map((row) => (
           <span key={row.key} data-live-category-field={row.key} className="flex flex-wrap items-baseline gap-x-2">
-            <span className="shrink-0 text-[12px] text-[#8b8177]">{row.label}</span>
+            <span className="shrink-0 text-[12px] text-(color:--c-8b8177)">{row.label}</span>
             {row.before !== "" && (
               <span data-diff="removed" className={`px-0.5 ${markClass("removed", faint)}`}>
                 {row.before}
@@ -1368,18 +1368,18 @@ function LiveCategoryFields({ change }: { change: Extract<LiveCategoryChange, { 
             )}
             {row.removed ? (
               // 「删掉」是新版那一侧（这一格改完之后没了）：显示旧版时只剩旧的那一格。
-              <span className={`${DIFF_SIDE.after} text-[#a79b8d]`}>删掉</span>
+              <span className={`${DIFF_SIDE.after} text-(color:--c-a79b8d)`}>删掉</span>
             ) : row.after !== "" ? (
               <span data-diff="added" className={`px-0.5 ${markClass("added", faint)}`}>
                 {row.after}
               </span>
             ) : (
-              <span className="text-[#a79b8d]">（没有字段）</span>
+              <span className="text-(color:--c-a79b8d)">（没有字段）</span>
             )}
           </span>
         ))}
         {change.note !== null && (
-          <span data-live-category-fields-note="" className="block text-[12px] text-[#9a6b2f]">
+          <span data-live-category-fields-note="" className="block text-[12px] text-(color:--c-9a6b2f)">
             采纳后{change.note}
           </span>
         )}
@@ -1397,13 +1397,13 @@ function ProposedCategory({ proposed }: { proposed: LiveCategoryAdd }) {
   const recalled = useLiveRecalled();
   const cell = (key: string, title: string, value: string, className: string) => (
     <div className="mt-7" data-proposed-category-cell={key}>
-      <div className="mb-2 text-[14px] font-medium text-[#4f4842]">{title}</div>
+      <div className="mb-2 text-[14px] font-medium text-(color:--c-4f4842)">{title}</div>
       {value === "" ? (
-        <p className="text-[13px] text-[#b0a498]">（没有）</p>
+        <p className="text-[13px] text-(color:--c-b0a498)">（没有）</p>
       ) : (
         <LiveHit
           faint={faint}
-          className={`block w-full whitespace-pre-wrap break-words rounded-xl border border-dashed px-4 py-3 text-[#2f6b41] ${liveGhostTone(faint)} ${className}`}
+          className={`block w-full whitespace-pre-wrap break-words rounded-xl border border-dashed px-4 py-3 text-(color:--c-2f6b41) ${liveGhostTone(faint)} ${className}`}
         >
           <span data-diff="added">{value}</span>
         </LiveHit>
@@ -1413,14 +1413,14 @@ function ProposedCategory({ proposed }: { proposed: LiveCategoryAdd }) {
   return (
     // 整块是新版那一侧（这个分类还不在书里，`DIFF_SIDE.after`）：显示旧版时不画。
     <div data-category-proposed={proposed.id} className={`${DIFF_SIDE.after} pt-1`}>
-      <div className="text-[12px] font-medium text-[#a0958a]">{proposed.kind}</div>
-      <LiveHit faint={faint} className="mt-2 block w-full font-serif text-[34px] font-semibold text-[#2d3733]">
+      <div className="text-[12px] font-medium text-(color:--c-a0958a)">{proposed.kind}</div>
+      <LiveHit faint={faint} className="mt-2 block w-full font-serif text-[34px] font-semibold text-(color:--c-2d3733)">
         <span data-diff="added" className={`rounded px-1 ${markClass("added", faint)}`}>
           {proposed.name}
         </span>
       </LiveHit>
       {/* 看历史修改时这一句是反话（早就建出来了，或者没采纳）：说「新增的分类」（CONTROL 10-30，不用「提议」「当时」）。预览待处理照旧。 */}
-      <div className="mt-2 text-[13px] text-[#2f6b41]">{recalled ? "新增的分类" : "提议新增的分类，应用之后才建出来"}</div>
+      <div className="mt-2 text-[13px] text-(color:--c-2f6b41)">{recalled ? "新增的分类" : "提议新增的分类，应用之后才建出来"}</div>
       {cell("description", "描述", proposed.description, "text-[14px] leading-7")}
       {cell("template", "正文模板", proposed.template, "font-serif text-[19px] leading-9")}
       {cell("fields", "字段", proposed.fields, "text-[14px] leading-7")}
@@ -1506,11 +1506,11 @@ export function CardCategoryControl({ kind, card }: { kind: CardKind; card: Conc
         }}
       />
       {held !== null && (
-        <div role="status" className="flex flex-col items-start gap-0.5 text-[12px] text-[#8b7f72]">
+        <div role="status" className="flex flex-col items-start gap-0.5 text-[12px] text-(color:--c-8b7f72)">
           {held.templated !== null && (
             <span data-template-hint="" className="flex items-center gap-2">
               正文换成了『{held.templated}』的模板
-              <button type="button" onClick={undo} className="font-medium text-[#9a5a00] hover:underline">
+              <button type="button" onClick={undo} className="font-medium text-(color:--c-9a5a00) hover:underline">
                 撤回
               </button>
             </span>

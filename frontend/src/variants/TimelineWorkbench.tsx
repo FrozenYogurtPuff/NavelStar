@@ -76,7 +76,7 @@ function pinGhostToRow(event: React.DragEvent) {
   ghost.style.left = "-9999px";
   ghost.style.width = `${box.width}px`;
   ghost.style.opacity = "1";
-  ghost.style.backgroundColor = "#fffdf9";
+  ghost.style.backgroundColor = "var(--c-fffdf9)";
   ghost.setAttribute("aria-hidden", "true");
   document.body.appendChild(ghost);
   event.dataTransfer.setDragImage(
@@ -364,7 +364,7 @@ function TimelineList({
           applyDrop(target);
         }}
         className={`-my-0.5 h-2 rounded-full transition ${
-          active && dragging ? "bg-[#c69745]" : ""
+          active && dragging ? "bg-(color:--c-c69745)" : ""
         }`}
       />
     );
@@ -486,8 +486,8 @@ function TimelineList({
                 onClick={goToNow}
                 className={`shrink-0 whitespace-nowrap rounded-md px-1.5 py-1 text-[12px] transition ${
                   nowId === null
-                    ? "cursor-default text-[#c2b6a9]"
-                    : "text-[#9a5a00] hover:bg-[#fffdf9]"
+                    ? "cursor-default text-(color:--c-c2b6a9)"
+                    : "text-(color:--c-9a5a00) hover:bg-(color:--c-fffdf9)"
                 }`}
               >
                 ⟳ 此刻
@@ -505,7 +505,7 @@ function TimelineList({
       )}
 
       {filter === "unused" && unusedIds.length > 0 && (
-        <div className="mx-4 mb-2 flex shrink-0 items-center justify-between rounded-lg bg-[#f6f0e4] px-3 py-2 text-[12px] text-[#7a6a52]">
+        <div className="mx-4 mb-2 flex shrink-0 items-center justify-between rounded-lg bg-(color:--c-f6f0e4) px-3 py-2 text-[12px] text-(color:--c-7a6a52)">
           <span>{unusedIds.length} 个时间点没有任何引用</span>
           <button
             type="button"
@@ -525,7 +525,7 @@ function TimelineList({
                 session.setTimeNodeId(null);
               }
             }}
-            className="rounded px-2 py-1 text-[#a66060] hover:bg-white"
+            className="rounded px-2 py-1 text-(color:--c-a66060) hover:bg-white"
           >
             全部删除
           </button>
@@ -545,7 +545,7 @@ function TimelineList({
           空包上一个都没有时说它，作者会去找哪个筛选没关。折叠只藏文件夹里面的，顶层那一排总在，所以空列表只有这两种来由。
         */}
         {rows.length === 0 && (
-          <p className="px-3 py-6 text-[13px] leading-5 text-[#a0958a]">
+          <p className="px-3 py-6 text-[13px] leading-5 text-(color:--c-a0958a)">
             {none ? NO_TIME_POINTS_YET : "没有符合的时间点。"}
           </p>
         )}
@@ -616,23 +616,23 @@ function TimelineList({
                     // 分组那一行照骨架的分组标题（作者 11-14 批的左侧导航）：灰字、小一号、加粗；选中 / 悬停 / 拖放目标照旧各有一档。
                     className={`flex h-[26px] w-full items-center gap-1.5 rounded-lg border px-2 text-left text-[11.5px] font-semibold transition ${
                       mark !== undefined
-                        ? `border-transparent ${liveMarkClass(mark)} ${selected ? "text-[#38332e]" : "text-[#6b6058]"}`
+                        ? `border-transparent ${liveMarkClass(mark)} ${selected ? "text-(color:--c-38332e)" : "text-(color:--c-6b6058)"}`
                         : isTarget && canAccept
-                          ? "border-transparent bg-[#fff4dc] ring-1 ring-[#c69745]"
+                          ? "border-transparent bg-(color:--c-fff4dc) ring-1 ring-(color:--c-c69745)"
                           : selected
-                            ? "border-[#e1d8ce] bg-[#fffdf9] text-[#38332e] shadow-sm"
+                            ? "border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) text-(color:--c-38332e) shadow-sm"
                             : hovered === node.id
-                              ? "border-transparent bg-[#fffdf9]/60 text-[#6b6058]"
-                              : "border-transparent text-[#6b6058]"
+                              ? "border-transparent bg-(color:--c-fffdf9)/60 text-(color:--c-6b6058)"
+                              : "border-transparent text-(color:--c-6b6058)"
                     }`}
                   >
-                    <Caret open={open} className="text-[#a79b8d]" />
+                    <Caret open={open} className="text-(color:--c-a79b8d)" />
                     {/* 名字那一格挂 `data-time-name`（同时间点那一行，e2e 量它看不看得全，EXP-BATCH4 单 19 · 五）。 */}
                     <span data-time-name="" className="min-w-0 flex-1 truncate">
                       <LiveName mark={mark} title={node.title} />
                     </span>
                     {markLabel !== undefined && (
-                      <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">
+                      <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] font-normal text-(color:--c-7c6f63)">
                         {markLabel}
                       </span>
                     )}
@@ -674,8 +674,8 @@ function TimelineList({
                     <div
                       className={`rounded-lg border border-dashed px-2 py-1.5 text-[12px] transition ${
                         isTarget && canAccept
-                          ? "border-[#c69745] bg-[#fff4dc] text-[#8b5716]"
-                          : "border-[#e2d9cf] text-[#b7aca1]"
+                          ? "border-(color:--c-c69745) bg-(color:--c-fff4dc) text-(color:--c-8b5716)"
+                          : "border-(color:--c-e2d9cf) text-(color:--c-b7aca1)"
                       }`}
                     >
                       {dragging ? "放到这里，收进这个文件夹" : "空文件夹"}
@@ -714,9 +714,9 @@ function TimelineList({
                 // mid-drag and you end up aiming at a row that moved.
                 className={`min-w-0 flex-1 ${dragging === node.id ? "opacity-40" : ""} ${
                   beside === "before"
-                    ? "shadow-[inset_0_2px_0_0_#c69745]"
+                    ? "shadow-[inset_0_2px_0_0_var(--c-c69745)]"
                     : beside === "after"
-                      ? "shadow-[inset_0_-2px_0_0_#c69745]"
+                      ? "shadow-[inset_0_-2px_0_0_var(--c-c69745)]"
                       : ""
                 }`}
                 onDragOver={(event) => {
@@ -743,9 +743,9 @@ function TimelineList({
                   mark !== undefined
                     ? `border-transparent ${liveMarkClass(mark)}`
                     : selected
-                      ? "border-[#e1d8ce] bg-[#fffdf9] shadow-sm"
+                      ? "border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) shadow-sm"
                       : hovered === node.id
-                        ? "border-transparent bg-[#fffdf9]/60"
+                        ? "border-transparent bg-(color:--c-fffdf9)/60"
                         : "border-transparent"
                 }`}
               >
@@ -754,15 +754,15 @@ function TimelineList({
                   收不下就省略号（悬停看全）。~~名字 `flex-1`、标签和统计都 `shrink-0`~~：标上「要删掉」、统计又长（「2节点·3快照·2登场/退场」）时，
                   宽度全从名字里扣，「入司夜」只剩「入…」、「青绫抵司」只剩「青·」（单 18 文件夹那张截图七行）。统计让到一个字都不剩，名字才开始截。
                 */}
-                <span data-time-name="" className={`min-w-0 shrink truncate text-[13.5px] ${selected ? "font-semibold text-[#38332e]" : "text-[#4d4540]"}`}>
+                <span data-time-name="" className={`min-w-0 shrink truncate text-[13.5px] ${selected ? "font-semibold text-(color:--c-38332e)" : "text-(color:--c-4d4540)"}`}>
                   <LiveName mark={mark} title={node.title} />
                 </span>
                 {markLabel !== undefined && (
-                  <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] text-[#7c6f63]">
+                  <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] text-(color:--c-7c6f63)">
                     {markLabel}
                   </span>
                 )}
-                <span title={countsOf(usage)} className="ml-auto min-w-0 shrink-[1000] truncate text-right text-[11.5px] text-[#a1968b]">
+                <span title={countsOf(usage)} className="ml-auto min-w-0 shrink-[1000] truncate text-right text-[11.5px] text-(color:--c-a1968b)">
                   {countsOf(usage)}
                 </span>
               </button>
@@ -783,7 +783,7 @@ function TimelineList({
         清单底下那一行：「＋ 新建文件夹」。~~这一排还有「＋ 新建时间点」~~：进了页名那一行的主按钮（作者 11-14 批的左侧导航）。~~浮窗那颗按钮没拖过时
         让到它上面（`data-float-rail-foot`）~~：浮窗挪进了图标栏，这一排不用再给谁让；记号留着（`FloatWindows.tsx` 不挂图标栏时照旧认它）。
       */}
-      <div data-float-rail-foot="" className="flex shrink-0 items-center border-t border-[#ece5db] px-[10px] py-2">
+      <div data-float-rail-foot="" className="flex shrink-0 items-center border-t border-(color:--c-ece5db) px-[10px] py-2">
         <button
           type="button"
           onClick={() => {
@@ -796,7 +796,7 @@ function TimelineList({
             );
             session.setTimeNodeId(id);
           }}
-          className="flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-[#81766d] transition hover:bg-[#fffdf9] hover:text-[#4d4540]"
+          className="flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-(color:--c-81766d) transition hover:bg-(color:--c-fffdf9) hover:text-(color:--c-4d4540)"
         >
           <Glyph name="plus" />新建文件夹
         </button>
@@ -837,20 +837,20 @@ function CardGroup({
   return (
     <div role="group" aria-label={title} className="mt-5">
       <div className="mb-2 flex items-center justify-between text-[13px]">
-        <span className="font-medium text-[#4f4842]">{title}</span>
-        <span className="text-[#a79b8d]">{cards.length}</span>
+        <span className="font-medium text-(color:--c-4f4842)">{title}</span>
+        <span className="text-(color:--c-a79b8d)">{cards.length}</span>
       </div>
       {cards.length === 0 && (
-        <p className="text-[13px] text-[#a0958a]">{empty}</p>
+        <p className="text-[13px] text-(color:--c-a0958a)">{empty}</p>
       )}
       {cards.map((card) => (
         <button
           type="button"
           key={`${card.kind}-${card.id}`}
           onClick={() => onOpen(card)}
-          className="mb-1.5 block w-full rounded-lg bg-[#faf8f4] px-2.5 py-2 text-left ring-1 ring-[#eee6dd] hover:ring-[#d7c4a8]"
+          className="mb-1.5 block w-full rounded-lg bg-(color:--c-faf8f4) px-2.5 py-2 text-left ring-1 ring-(color:--c-eee6dd) hover:ring-(color:--c-d7c4a8)"
         >
-          <span className="flex items-center gap-2 text-[13px] text-[#5f554c]">
+          <span className="flex items-center gap-2 text-[13px] text-(color:--c-5f554c)">
             {/* 卡名不截：这一栏被挤窄时（`paneFit.ts`）折到下一行，不剩半截加省略号。 */}
             <span className="min-w-0 flex-1 break-words font-medium">
               {card.label}
@@ -858,17 +858,17 @@ function CardGroup({
             <Tag tone="paper">
               {card.kind === "concept" ? "设定" : "关系"}
             </Tag>
-            <Glyph name="arrow" className="text-[#9a5a00]" />
+            <Glyph name="arrow" className="text-(color:--c-9a5a00)" />
           </span>
           {diff ? (
             <span className="mt-1 block font-mono text-[12px] leading-4">
               {/* 只在这一刻写了字段值的卡（`text: false`，EXP-BATCH4 B1）描述前后一字不差，不画这两行。 */}
               {card.text !== false && (
                 <>
-                  <span className="line-clamp-1 text-[#a37a7a]">
+                  <span className="line-clamp-1 text-(color:--c-a37a7a)">
                     {card.before === null ? "新增" : `− ${card.before}`}
                   </span>
-                  <span className="line-clamp-1 text-[#5f8a6a]">
+                  <span className="line-clamp-1 text-(color:--c-5f8a6a)">
                     ＋ {card.after}
                   </span>
                 </>
@@ -877,18 +877,18 @@ function CardGroup({
               {card.fields?.map((field) => (
                 <span key={field.fieldId} data-field-change={field.name} className="block">
                   {field.before !== "" && (
-                    <span className="line-clamp-1 text-[#a37a7a]">
+                    <span className="line-clamp-1 text-(color:--c-a37a7a)">
                       − {field.name}：{field.before}
                     </span>
                   )}
-                  <span className="line-clamp-1 text-[#5f8a6a]">
+                  <span className="line-clamp-1 text-(color:--c-5f8a6a)">
                     ＋ {field.name}：{field.after === "" ? FIELD_CLEARED : field.after}
                   </span>
                 </span>
               ))}
             </span>
           ) : (
-            <span className="mt-1 line-clamp-1 text-[12px] leading-4 text-[#978c82]">
+            <span className="mt-1 line-clamp-1 text-[12px] leading-4 text-(color:--c-978c82)">
               {card.after}
             </span>
           )}
@@ -960,10 +960,10 @@ function TimelineDetail({
 
   return (
     // 这一栏按它拿到的宽度排（`paneFit.ts`，容器在外面那一层）：窄了两层内边距收一收，抬头那一行（种类 + 删除 / 解散）放不下就折行。
-    <section ref={detailRef} data-page-scroll={`plan-timeline:detail:${node.id}`} className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-3 pt-4 pb-5 @min-[400px]:px-5 @min-[400px]:pt-5">
-      <div className="rounded-2xl border border-[#ddd4ca] bg-[#fffdf9] p-4 shadow-sm @min-[400px]:p-5">
+    <section ref={detailRef} data-page-scroll={`plan-timeline:detail:${node.id}`} className="min-h-0 flex-1 overflow-y-auto bg-(color:--c-f3eee8) px-3 pt-4 pb-5 @min-[400px]:px-5 @min-[400px]:pt-5">
+      <div className="rounded-2xl border border-(color:--c-ddd4ca) bg-(color:--c-fffdf9) p-4 shadow-sm @min-[400px]:p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <Kicker className="text-[#a0958a]">
+          <Kicker className="text-(color:--c-a0958a)">
             {isFolder ? "文件夹 · 一段时间" : "时间点 · 时间轴上的一个点"}
           </Kicker>
           <div className="flex flex-wrap gap-1">
@@ -971,7 +971,7 @@ function TimelineDetail({
             <TinyButton
               data-item-history-entry={`timeNode:${node.id}`}
               onClick={() => requestItemHistory("timeNode", node.id)}
-              className="text-[#8b5716] hover:bg-[#f7f3ec]"
+              className="text-(color:--c-8b5716) hover:bg-(color:--c-f7f3ec)"
             >
               {isFolder ? FOLDER_HISTORY : TIME_POINT_HISTORY}
             </TinyButton>
@@ -986,13 +986,13 @@ function TimelineDetail({
                     });
                     session.setTimeNodeId(null);
                   }}
-                  className="border border-[#ded4c9] bg-white text-[#6d6258]"
+                  className="border border-(color:--c-ded4c9) bg-white text-(color:--c-6d6258)"
                 >
                   解散分组
                 </TinyButton>
                 <TinyButton
                   onClick={confirmDelete}
-                  className="border border-[#e9caca] text-[#a66060]"
+                  className="border border-(color:--c-e9caca) text-(color:--c-a66060)"
                 >
                   连内容删除
                 </TinyButton>
@@ -1000,7 +1000,7 @@ function TimelineDetail({
             ) : (
               <TinyButton
                 onClick={confirmDelete}
-                className="border border-[#e9caca] text-[#a66060]"
+                className="border border-(color:--c-e9caca) text-(color:--c-a66060)"
               >
                 删除
               </TinyButton>
@@ -1012,7 +1012,7 @@ function TimelineDetail({
           <LiveHit className="block w-full" faint={liveTitle.faint}>
             <div
               data-live-time-title=""
-              className="mt-3 w-full whitespace-pre-wrap break-words rounded-lg border border-[#e4ddd5] bg-white px-3 py-2 font-serif text-[20px] text-[#2d3733]"
+              className="mt-3 w-full whitespace-pre-wrap break-words rounded-lg border border-(color:--c-e4ddd5) bg-white px-3 py-2 font-serif text-[20px] text-(color:--c-2d3733)"
             >
               <LiveCharDiff before={liveTitle.before} after={liveTitle.after} oneLine editable />
             </div>
@@ -1026,14 +1026,14 @@ function TimelineDetail({
             if (locked) return;
             session.updateTimeNode(node.id, { title: event.target.value });
           }}
-          className="mt-3 w-full rounded-lg border border-[#e4ddd5] bg-white px-3 py-2 font-serif text-[20px] text-[#2d3733] outline-none focus:border-[#c69745]"
+          className="mt-3 w-full rounded-lg border border-(color:--c-e4ddd5) bg-white px-3 py-2 font-serif text-[20px] text-(color:--c-2d3733) outline-none focus:border-(color:--c-c69745)"
         />
         )}
         {liveDescription !== null ? (
           <LiveHit className="block w-full" faint={liveDescription.faint}>
             <div
               data-live-time-description=""
-              className="mt-2 h-20 w-full overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-5 text-[#5f554c]"
+              className="mt-2 h-20 w-full overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-(color:--c-e4ddd5) bg-(color:--c-faf8f4) p-3 text-[14px] leading-5 text-(color:--c-5f554c)"
             >
               <LiveCharDiff before={liveDescription.before} after={liveDescription.after} editable />
             </div>
@@ -1048,12 +1048,12 @@ function TimelineDetail({
             session.updateTimeNode(node.id, { description: event.target.value });
           }}
           placeholder={isFolder ? "这段时间是什么" : "此刻世界是什么样"}
-          className="mt-2 h-20 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-5 text-[#5f554c] outline-none focus:border-[#c69745]"
+          className="mt-2 h-20 w-full resize-none rounded-lg border border-(color:--c-e4ddd5) bg-(color:--c-faf8f4) p-3 text-[14px] leading-5 text-(color:--c-5f554c) outline-none focus:border-(color:--c-c69745)"
         />
         )}
 
         {isFolder && (
-          <p className="mt-3 text-[12px] leading-4 text-[#a0958a]">
+          <p className="mt-3 text-[12px] leading-4 text-(color:--c-a0958a)">
             文件夹是一段时间，不是一个时间点，因此不会出现在任何对应时间的选择里。解散只去掉分组，里面的时间点原地保留。
           </p>
         )}
@@ -1062,13 +1062,13 @@ function TimelineDetail({
           <>
             <div className="mt-5">
               <div className="mb-2 flex items-center justify-between text-[13px]">
-                <span className="font-medium text-[#4f4842]">
+                <span className="font-medium text-(color:--c-4f4842)">
                   此刻发生的计划节点
                 </span>
-                <span className="text-[#a79b8d]">{atThisTime.length}</span>
+                <span className="text-(color:--c-a79b8d)">{atThisTime.length}</span>
               </div>
               {atThisTime.length === 0 && (
-                <p className="text-[13px] text-[#a0958a]">没有计划节点标在这一刻。</p>
+                <p className="text-[13px] text-(color:--c-a0958a)">没有计划节点标在这一刻。</p>
               )}
               {atThisTime.map((planNode) => (
                 <button
@@ -1080,9 +1080,9 @@ function TimelineDetail({
                     session.setNodeId(planNode.id);
                     session.setPlanPane("tree");
                   }}
-                  className="mb-1.5 block w-full rounded-lg bg-[#faf8f4] px-2.5 py-2 text-left ring-1 ring-[#eee6dd] hover:ring-[#d7c4a8]"
+                  className="mb-1.5 block w-full rounded-lg bg-(color:--c-faf8f4) px-2.5 py-2 text-left ring-1 ring-(color:--c-eee6dd) hover:ring-(color:--c-d7c4a8)"
                 >
-                  <span className="flex items-center gap-2 text-[13px] text-[#5f554c]">
+                  <span className="flex items-center gap-2 text-[13px] text-(color:--c-5f554c)">
                     <span
                       className="shrink-0 rounded px-1.5 py-0.5 text-[12px]"
                       style={{
@@ -1096,10 +1096,10 @@ function TimelineDetail({
                     <span className="min-w-0 flex-1 break-words font-medium">
                       {planNode.title}
                     </span>
-                    <Glyph name="arrow" className="text-[#9a5a00]" />
+                    <Glyph name="arrow" className="text-(color:--c-9a5a00)" />
                   </span>
                   {planNode.body && (
-                    <span className="mt-1 line-clamp-1 text-[12px] leading-4 text-[#978c82]">
+                    <span className="mt-1 line-clamp-1 text-[12px] leading-4 text-(color:--c-978c82)">
                       {planNode.body}
                     </span>
                   )}
@@ -1195,9 +1195,9 @@ export function TimelineSurface({
     // 右边那一格，协作栏夹在中间；居中那一手（`mx-auto max-w-[980px]`）不在了——两边是协作栏和窗口边，没有可以让的空白。
     //
     // 清单那一列 ~~`320px`~~ 是 `auto`：跟着清单自己的宽（10-12 起作者拖得动，换页跟着创作页章树走）。
-    <div style={swapThroughStyle(panesSwapped)} className="min-h-0 flex-1 overflow-hidden bg-[#efeae4]">
+    <div style={swapThroughStyle(panesSwapped)} className="min-h-0 flex-1 overflow-hidden bg-(color:--c-efeae4)">
       {/* 清单住进了列表栏（作者 11-14 批的左侧导航）：这里只剩详情那一列（`useRailInListColumn`，理由在那里）。 */}
-      <div style={swapThroughStyle(panesSwapped)} className={`mx-auto grid h-full max-w-[980px] ${railInColumn ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[auto_minmax(0,1fr)]"} border-x border-[#e2d9cf]`}>
+      <div style={swapThroughStyle(panesSwapped)} className={`mx-auto grid h-full max-w-[980px] ${railInColumn ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[auto_minmax(0,1fr)]"} border-x border-(color:--c-e2d9cf)`}>
         <div data-swap-cell="rail" style={swapCellStyle("rail", panesSwapped)}>
           <TimelineList
             currentWork={currentWork}
@@ -1211,9 +1211,9 @@ export function TimelineSurface({
           {selected ? (
             <TimelineDetail currentWork={currentWork} node={selected} />
           ) : (
-            <section className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-5 pt-5 pb-5">
+            <section className="min-h-0 flex-1 overflow-y-auto bg-(color:--c-f3eee8) px-5 pt-5 pb-5">
               {/* 一个都没有时没有可选的：不说「选一个」，说第一个从哪儿来（`TIMELINE_EMPTY_DETAIL`）。 */}
-              <p className="text-[13px] leading-5 text-[#a0958a]">
+              <p className="text-[13px] leading-5 text-(color:--c-a0958a)">
                 {currentWork.timeNodes.length === 0
                   ? TIMELINE_EMPTY_DETAIL
                   : "选一个时间点或文件夹，这里显示它的内容与此刻发生的事。"}

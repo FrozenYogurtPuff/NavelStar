@@ -172,8 +172,8 @@ const optionDomId = (id: string | null) => `history-row-${id ?? "current"}`;
  */
 function Chip({ children, tone = "paper" }: { children: ReactNode; tone?: "paper" | "accent" }) {
   const tones = {
-    paper: "bg-[#55483f]/[0.08] text-[#55483f]/70",
-    accent: "bg-[#f4b942]/20 text-[#9a5a00]",
+    paper: "bg-(color:--c-55483f)/[0.08] text-(color:--c-55483f)/70",
+    accent: "bg-(color:--c-f4b942)/20 text-(color:--c-9a5a00)",
   };
   return (
     <span
@@ -187,7 +187,7 @@ function Chip({ children, tone = "paper" }: { children: ReactNode; tone?: "paper
 /** 手动保存的那几行名字后面的别针：这一份一直留着（不参加自动清理）。 */
 function Pin() {
   return (
-    <span title="手动保存的版本一直保留" className="inline-flex shrink-0 text-[12px] text-[#b07a2e]">
+    <span title="手动保存的版本一直保留" className="inline-flex shrink-0 text-[12px] text-(color:--c-b07a2e)">
       <Glyph name="pin" />
       <span className="sr-only">一直保留</span>
     </span>
@@ -215,7 +215,7 @@ function SummaryText({ line }: { line: SummaryLine | null }) {
     <span
       data-row-summary
       className={`mt-0.5 block truncate pl-12 text-[12px] tabular-nums ${
-        line.faint ? "text-[#c4bab0]" : "text-[#a1968b]"
+        line.faint ? "text-(color:--c-c4bab0)" : "text-(color:--c-a1968b)"
       }`}
     >
       {line.text}
@@ -241,15 +241,15 @@ function Row({
       onClick={onPick}
       // `scroll-mt`：键盘走到一行时 `scrollIntoView` 把它送进可视区，吸顶的日期抬头会盖住顶上那一截，留出抬头的高度。
       className={`mx-2 block scroll-mt-9 rounded-lg px-2.5 py-2 transition ${
-        selected ? "bg-white ring-1 ring-[#e6d8c2]" : "cursor-pointer hover:bg-white/70"
+        selected ? "bg-white ring-1 ring-(color:--c-e6d8c2)" : "cursor-pointer hover:bg-white/70"
       }`}
     >
       <span className="flex items-center gap-2">
         {/* 真实时钟，只写时分；日期在段抬头上。版本轴那边用的是时间点名，两者靠词形分开。 */}
-        <span data-row-clock className="w-10 shrink-0 text-[12px] tabular-nums text-[#a1968b]">
+        <span data-row-clock className="w-10 shrink-0 text-[12px] tabular-nums text-(color:--c-a1968b)">
           {rowClock(version.createdAt)}
         </span>
-        <span data-row-title className="min-w-0 truncate text-[13px] text-[#3f3934]">
+        <span data-row-title className="min-w-0 truncate text-[13px] text-(color:--c-3f3934)">
           {versionTitle(version)}
         </span>
         <Marks version={version} />
@@ -265,11 +265,11 @@ function Skeleton() {
   const widths = ["w-40", "w-28", "w-48", "w-32", "w-44"];
   return (
     <div aria-hidden="true" data-history-skeleton className="px-4 pt-3">
-      <div className="mb-3 h-3 w-12 rounded bg-[#ece5dc] motion-safe:animate-pulse" />
+      <div className="mb-3 h-3 w-12 rounded bg-(color:--c-ece5dc) motion-safe:animate-pulse" />
       {widths.map((width, index) => (
         <div key={index} className="flex items-center gap-3 py-2.5">
-          <div className="h-3 w-9 shrink-0 rounded bg-[#ece5dc] motion-safe:animate-pulse" />
-          <div className={`h-3 ${width} rounded bg-[#ece5dc] motion-safe:animate-pulse`} />
+          <div className="h-3 w-9 shrink-0 rounded bg-(color:--c-ece5dc) motion-safe:animate-pulse" />
+          <div className={`h-3 ${width} rounded bg-(color:--c-ece5dc) motion-safe:animate-pulse`} />
         </div>
       ))}
     </div>
@@ -306,7 +306,7 @@ function SaveForm({
         onSubmit();
       }}
     >
-      <label htmlFor="history-save-label" className="block text-[12px] text-[#8d8277]">
+      <label htmlFor="history-save-label" className="block text-[12px] text-(color:--c-8d8277)">
         版本名称
       </label>
       <input
@@ -314,20 +314,20 @@ function SaveForm({
         ref={input}
         value={label}
         onChange={(event) => onChange(event.target.value)}
-        className="mt-1.5 w-full rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#3f3934] outline-none transition focus:border-[#c59a62]"
+        className="mt-1.5 w-full rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-2 text-[13px] text-(color:--c-3f3934) outline-none transition focus:border-(color:--c-c59a62)"
       />
       <div className="mt-3 flex justify-end gap-2">
         <button
           type="button"
           onClick={onCancel}
-          className="rounded-lg px-3 py-1.5 text-[12px] text-[#8d8277] transition hover:bg-[#f5f1eb]"
+          className="rounded-lg px-3 py-1.5 text-[12px] text-(color:--c-8d8277) transition hover:bg-(color:--c-f5f1eb)"
         >
           取消
         </button>
         <button
           type="submit"
           disabled={!canSave(label) || busy}
-          className="rounded-lg bg-[#172c2a] px-3.5 py-1.5 text-[12px] text-[#f6e7b0] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+          className="rounded-lg bg-(color:--c-172c2a) px-3.5 py-1.5 text-[12px] text-(color:--c-f6e7b0) transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)"
         >
           {busy ? "正在保存…" : "保存"}
         </button>
@@ -365,8 +365,8 @@ function SaveButton({
       onClick={onClick}
       className={
         origin === "header"
-          ? "inline-flex h-[26px] shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] border border-[#e6d3ae] bg-[#fbf3e6] px-[9px] text-[12px] text-[#8b5716] shadow-sm transition-colors hover:bg-[#fdf7ec] disabled:cursor-not-allowed disabled:opacity-50"
-          : "shrink-0 rounded-lg bg-[#172c2a] px-4 py-2 text-[13px] text-[#f6e7b0] transition hover:bg-[#22403c] disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+          ? "inline-flex h-[26px] shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] border border-(color:--c-e6d3ae) bg-(color:--c-fbf3e6) px-[9px] text-[12px] text-(color:--c-8b5716) shadow-sm transition-colors hover:bg-(color:--c-fdf7ec) disabled:cursor-not-allowed disabled:opacity-50"
+          : "shrink-0 rounded-lg bg-(color:--c-172c2a) px-4 py-2 text-[13px] text-(color:--c-f6e7b0) transition hover:bg-(color:--c-22403c) disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)"
       }
     >
       手动保存
@@ -400,16 +400,16 @@ function Dialog({
       role="dialog"
       aria-modal="true"
       aria-label={label}
-      className="absolute inset-0 z-30 grid place-items-center bg-[#172c2a]/35 p-6"
+      className="absolute inset-0 z-30 grid place-items-center bg-(color:--c-172c2a)/35 p-6"
     >
-      <div className="w-[420px] max-w-full rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] p-6 shadow-2xl">
+      <div className="w-[420px] max-w-full rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) p-6 shadow-2xl">
         {children}
         <div className="mt-5 flex justify-end gap-2">
           <button
             ref={cancel}
             type="button"
             onClick={onCancel}
-            className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+            className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec)"
           >
             取消
           </button>
@@ -418,8 +418,8 @@ function Dialog({
               type="button"
               disabled={action.disabled}
               onClick={action.onClick}
-              className={`rounded-lg px-4 py-2 text-[13px] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec] ${
-                action.danger === true ? "bg-[#9c4c4c] text-white" : "bg-[#172c2a] text-[#f6e7b0]"
+              className={`rounded-lg px-4 py-2 text-[13px] transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec) ${
+                action.danger === true ? "bg-(color:--c-9c4c4c) text-white" : "bg-(color:--c-172c2a) text-(color:--c-f6e7b0)"
               }`}
             >
               {action.text}
@@ -465,17 +465,17 @@ function RestoreDialog({
           : null
       }
     >
-      {view.state === "loading" && <p className="text-[13px] text-[#6b6058]">正在检查此版本…</p>}
+      {view.state === "loading" && <p className="text-[13px] text-(color:--c-6b6058)">正在检查此版本…</p>}
       {(view.state === "gone" || view.state === "unavailable") && (
-        <p className="text-[13px] leading-6 text-[#6b6058]">{view.message}</p>
+        <p className="text-[13px] leading-6 text-(color:--c-6b6058)">{view.message}</p>
       )}
       {view.state === "ready" && (
         <>
-          <p className="text-[14px] leading-6 text-[#3f3934]">{view.prompt}</p>
+          <p className="text-[14px] leading-6 text-(color:--c-3f3934)">{view.prompt}</p>
           {view.warning === null ? (
-            <p className="mt-2 text-[13px] leading-6 text-[#8d8277]">{RESTORE_REASSURANCE}</p>
+            <p className="mt-2 text-[13px] leading-6 text-(color:--c-8d8277)">{RESTORE_REASSURANCE}</p>
           ) : (
-            <p className="mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-6 text-[#9a5a00]">
+            <p className="mt-2 rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[13px] leading-6 text-(color:--c-9a5a00)">
               {view.warning}
             </p>
           )}
@@ -493,7 +493,7 @@ function RestoreDialog({
 function LiveLockedReason({ what, className = "" }: { what: string; className?: string }) {
   const lock = useLiveLock();
   return (
-    <p data-live-locked-reason="" className={`text-[12px] leading-5 text-[#a1968b] ${className}`}>
+    <p data-live-locked-reason="" className={`text-[12px] leading-5 text-(color:--c-a1968b) ${className}`}>
       {lock.step(what)}
     </p>
   );
@@ -564,7 +564,7 @@ function VersionDetail({
   const summary = row.summary;
   const section = comparing ? (
     summary !== null && summary.status === "missing" ? (
-      <p className="mt-6 text-[13px] text-[#a1968b]">此版本的文件已不存在，无法比较还原后的变化。</p>
+      <p className="mt-6 text-[13px] text-(color:--c-a1968b)">此版本的文件已不存在，无法比较还原后的变化。</p>
     ) : (
       <ChangeSection
         key={`restore:${generation}`}
@@ -579,11 +579,11 @@ function VersionDetail({
       />
     )
   ) : summary === null ? (
-    <p className="mt-6 text-[13px] text-[#a1968b]">刚保存，正在比较此版本的修改…</p>
+    <p className="mt-6 text-[13px] text-(color:--c-a1968b)">刚保存，正在比较此版本的修改…</p>
   ) : summary.status !== "ok" ? (
     <section aria-label={SECTION_TITLE.since} className="mt-6">
-      <h4 className="text-[12px] font-semibold text-[#766b60]">{SECTION_TITLE.since}</h4>
-      <p className="mt-3 text-[13px] text-[#a1968b]">{sectionStatusSentence(summary.status)}</p>
+      <h4 className="text-[12px] font-semibold text-(color:--c-766b60)">{SECTION_TITLE.since}</h4>
+      <p className="mt-3 text-[13px] text-(color:--c-a1968b)">{sectionStatusSentence(summary.status)}</p>
     </section>
   ) : (
     <ChangeSection
@@ -625,33 +625,33 @@ function VersionDetail({
                     renameButton.current?.focus();
                   }}
                   onBlur={() => void commitRename()}
-                  className="w-full rounded-lg border border-[#c59a62] bg-white px-2.5 py-1 font-serif text-[20px] font-semibold text-[#273331] outline-none"
+                  className="w-full rounded-lg border border-(color:--c-c59a62) bg-white px-2.5 py-1 font-serif text-[20px] font-semibold text-(color:--c-273331) outline-none"
                 />
               </form>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
                 {manual ? (
-                  <h3 className="min-w-0 break-words font-serif text-[20px] font-semibold text-[#273331]">
+                  <h3 className="min-w-0 break-words font-serif text-[20px] font-semibold text-(color:--c-273331)">
                     <button
                       ref={renameButton}
                       type="button"
                       title="点击重命名"
                       aria-label={`重命名：${versionTitle(row)}`}
                       onClick={() => setDraft(versionTitle(row))}
-                      className="rounded-md text-left decoration-[#d8cfc4] decoration-dotted underline-offset-4 transition hover:underline"
+                      className="rounded-md text-left decoration-(color:--c-d8cfc4) decoration-dotted underline-offset-4 transition hover:underline"
                     >
                       {versionTitle(row)}
                     </button>
                   </h3>
                 ) : (
-                  <h3 className="min-w-0 break-words font-serif text-[20px] font-semibold text-[#273331]">
+                  <h3 className="min-w-0 break-words font-serif text-[20px] font-semibold text-(color:--c-273331)">
                     {versionTitle(row)}
                   </h3>
                 )}
                 <Marks version={row} />
               </div>
             )}
-            <p className="mt-1 text-[13px] tabular-nums text-[#8d8277]">{fullClock(row.createdAt)}</p>
+            <p className="mt-1 text-[13px] tabular-nums text-(color:--c-8d8277)">{fullClock(row.createdAt)}</p>
           </div>
           <button
             type="button"
@@ -659,8 +659,8 @@ function VersionDetail({
             onClick={() => setComparing(!comparing)}
             className={`mt-1 shrink-0 rounded-full border px-3 py-1 text-[12px] transition ${
               comparing
-                ? "border-transparent bg-[#172c2a] text-[#f6e7b0]"
-                : "border-[#e3d9cc] bg-white text-[#75695f] hover:border-[#d1c2ae]"
+                ? "border-transparent bg-(color:--c-172c2a) text-(color:--c-f6e7b0)"
+                : "border-(color:--c-e3d9cc) bg-white text-(color:--c-75695f) hover:border-(color:--c-d1c2ae)"
             }`}
           >
             和当前比
@@ -678,9 +678,9 @@ function VersionDetail({
             placeholder="在此版本中搜索"
             value={compare.q}
             onChange={(event) => onCompare({ ...compare, q: event.target.value })}
-            className="w-[160px] rounded-lg border border-[#e1d8ce] bg-white px-2.5 py-1 text-[12px] text-[#3f3934] outline-none focus:border-[#b9a98f]"
+            className="w-[160px] rounded-lg border border-(color:--c-e1d8ce) bg-white px-2.5 py-1 text-[12px] text-(color:--c-3f3934) outline-none focus:border-(color:--c-b9a98f)"
           />
-          <div role="group" aria-label="只看" className="inline-flex rounded-lg bg-[#ece5dc] p-0.5">
+          <div role="group" aria-label="只看" className="inline-flex rounded-lg bg-(color:--c-ece5dc) p-0.5">
             {CHANGE_FILTERS.map((one) => {
               const on = one.key === "all" ? compare.change.length === 0 : compare.change.includes(one.key);
               return (
@@ -689,7 +689,7 @@ function VersionDetail({
                   type="button"
                   aria-pressed={on}
                   onClick={() => onCompare({ ...compare, change: one.key === "all" ? [] : [one.key] })}
-                  className={`rounded-md px-2.5 py-0.5 text-[12px] transition ${on ? "bg-white text-[#3f3934] shadow-sm" : "text-[#766b60] hover:text-[#3f3934]"}`}
+                  className={`rounded-md px-2.5 py-0.5 text-[12px] transition ${on ? "bg-white text-(color:--c-3f3934) shadow-sm" : "text-(color:--c-766b60) hover:text-(color:--c-3f3934)"}`}
                 >
                   {one.label}
                 </button>
@@ -700,7 +700,7 @@ function VersionDetail({
             aria-label="只看哪一类"
             value={compare.kinds[0] ?? ""}
             onChange={(event) => onCompare({ ...compare, kinds: event.target.value === "" ? [] : [event.target.value as HistoryKindName] })}
-            className="rounded-lg border border-[#e1d8ce] bg-white px-2 py-1 text-[12px] text-[#5c554e]"
+            className="rounded-lg border border-(color:--c-e1d8ce) bg-white px-2 py-1 text-[12px] text-(color:--c-5c554e)"
           >
             <option value="">所有类</option>
             {(Object.keys(KIND_WORD) as HistoryKindName[]).map((kind) => (
@@ -712,12 +712,12 @@ function VersionDetail({
         </div>
         {section}
       </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[#ece5dc] px-8 py-4">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-(color:--c-ece5dc) px-8 py-4">
         {manual && (
           <button
             type="button"
             onClick={onAskDelete}
-            className="rounded-lg px-3 py-2 text-[13px] text-[#9c4c4c] transition hover:bg-[#f6e0e0]/60"
+            className="rounded-lg px-3 py-2 text-[13px] text-(color:--c-9c4c4c) transition hover:bg-(color:--c-f6e0e0)/60"
           >
             删除此版本
           </button>
@@ -728,7 +728,7 @@ function VersionDetail({
             type="button"
             disabled={liveLocked}
             onClick={onAskRestore}
-            className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:opacity-60"
+            className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-not-allowed disabled:opacity-60"
           >
             还原到此版本
           </button>
@@ -742,10 +742,10 @@ function VersionDetail({
 }
 
 const FULL_TAKE_BACK =
-  "rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:opacity-60";
+  "rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-not-allowed disabled:opacity-60";
 /** 单项那一格里的那一颗，同 `ItemRestoreButton` 一身。 */
 const COMPACT_TAKE_BACK =
-  "rounded-lg border border-[#d8cfc4] bg-white px-3 py-1 text-[12.5px] text-[#4d4540] transition hover:bg-[#f5f1eb] disabled:cursor-not-allowed disabled:opacity-60";
+  "rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1 text-[12.5px] text-(color:--c-4d4540) transition hover:bg-(color:--c-f5f1eb) disabled:cursor-not-allowed disabled:opacity-60";
 
 /**
  * ~~底部那颗「只拿回这一章」（原「本章历史」那一颗搬过来的）~~——作者 11-15 批的单子：「只拿回这一章」并进历史页单项 · 章那一格的「只恢复当前项」，屏幕上只剩
@@ -791,7 +791,7 @@ export function TakeBack({
   const view = chapterTakeBackView(load);
   const currentText = chapterText(chapter.id);
   const note = (text: string) => (
-    <span data-take-back-note className="max-w-[320px] text-[12px] leading-5 text-[#a1968b]">
+    <span data-take-back-note className="max-w-[320px] text-[12px] leading-5 text-(color:--c-a1968b)">
       {compact ? text : `${chapter.label}：${text}`}
     </span>
   );
@@ -800,7 +800,7 @@ export function TakeBack({
   if (currentText === null) {
     return (
       <span className="flex items-center gap-2">
-        {!compact && <span className="max-w-[220px] truncate text-[12px] text-[#a1968b]">{chapter.label}（已从作品中删除）</span>}
+        {!compact && <span className="max-w-[220px] truncate text-[12px] text-(color:--c-a1968b)">{chapter.label}（已从作品中删除）</span>}
         <button
           type="button"
           data-put-back-chapter=""
@@ -815,7 +815,7 @@ export function TakeBack({
   }
   return (
     <span className="flex items-center gap-2">
-      {!compact && <span className="max-w-[220px] truncate text-[12px] text-[#a1968b]">{chapter.label}</span>}
+      {!compact && <span className="max-w-[220px] truncate text-[12px] text-(color:--c-a1968b)">{chapter.label}</span>}
       <button
         type="button"
         data-take-back-chapter=""
@@ -1492,24 +1492,24 @@ export function HistoryPage({
     <>
       <div className="min-h-0 flex-1 overflow-y-auto px-8 py-7">
         <div className="flex items-center gap-2">
-          <h3 className="font-serif text-[20px] font-semibold text-[#273331]">当前</h3>
+          <h3 className="font-serif text-[20px] font-semibold text-(color:--c-273331)">当前</h3>
           <Chip tone="accent">未保存</Chip>
         </div>
-        <p className="mt-2 text-[13px] leading-6 text-[#8d8277]">作品当前内容，尚未保存为版本。</p>
+        <p className="mt-2 text-[13px] leading-6 text-(color:--c-8d8277)">作品当前内容，尚未保存为版本。</p>
         {current === null ? (
-          <p className="mt-6 text-[13px] text-[#a1968b]">正在与最近的版本比较…</p>
+          <p className="mt-6 text-[13px] text-(color:--c-a1968b)">正在与最近的版本比较…</p>
         ) : !current.ok ? (
-          <p className="mt-6 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-6 text-[#9a5a00]">
+          <p className="mt-6 rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[13px] leading-6 text-(color:--c-9a5a00)">
             {failedLine("与最近的版本比较失败：", reasonOf(current.failure))}仍可正常保存。
           </p>
         ) : current.value.latestId === null ? (
-          <p className="mt-6 text-[13px] text-[#a1968b]">还没有保存任何版本，无可比较。</p>
+          <p className="mt-6 text-[13px] text-(color:--c-a1968b)">还没有保存任何版本，无可比较。</p>
         ) : current.value.identical ? (
-          <p className="mt-6 text-[13px] text-[#a1968b]">
+          <p className="mt-6 text-[13px] text-(color:--c-a1968b)">
             {latestTitle === null ? "与最近的版本相同" : `与「${latestTitle}」相同`}，没有需要保存的修改。
           </p>
         ) : current.value.summary.status !== "ok" ? (
-          <p className="mt-6 text-[13px] text-[#a1968b]">
+          <p className="mt-6 text-[13px] text-(color:--c-a1968b)">
             {sectionStatusSentence(current.value.summary.status)}
           </p>
         ) : (
@@ -1523,9 +1523,9 @@ export function HistoryPage({
           />
         )}
       </div>
-      <div className="shrink-0 border-t border-[#ece5dc] px-8 py-4">
+      <div className="shrink-0 border-t border-(color:--c-ece5dc) px-8 py-4">
         {naming?.origin === "detail" && (
-          <div className="mb-3 max-w-[360px] rounded-xl border border-[#e1d8ce] bg-white/60 p-4">
+          <div className="mb-3 max-w-[360px] rounded-xl border border-(color:--c-e1d8ce) bg-white/60 p-4">
             {saveForm("detail")}
           </div>
         )}
@@ -1539,7 +1539,7 @@ export function HistoryPage({
             onClick={() => openNaming("detail")}
           />
           {identical && (
-            <span className="text-[12px] text-[#a1968b]">与最近的版本相同，无需保存。</span>
+            <span className="text-[12px] text-(color:--c-a1968b)">与最近的版本相同，无需保存。</span>
           )}
         </div>
       </div>
@@ -1559,7 +1559,7 @@ export function HistoryPage({
             <div className="relative">
               <SaveButton origin="header" open={naming?.origin === "header"} buttonRef={headerSaveRef} onClick={() => openNaming("header")} />
               {naming?.origin === "header" && (
-                <div className="absolute left-0 top-full z-20 mt-2 w-[300px] max-w-[calc(100vw-120px)] rounded-xl border border-[#d8cfc4] bg-[#fffdf9] p-4 shadow-xl">
+                <div className="absolute left-0 top-full z-20 mt-2 w-[300px] max-w-[calc(100vw-120px)] rounded-xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) p-4 shadow-xl">
                   {saveForm("header")}
                 </div>
               )}
@@ -1583,7 +1583,7 @@ export function HistoryPage({
                 筛选那一行（作者 11-14「上面四个选项卡显示不全」——~~四颗、「本章 · 章名」那一颗占剩下的宽度~~：「本章」那一档作者 11-15 拿掉了，三颗都不收缩、
                 不省略），样子同列表栏骨架的分段（`ListSegments`；选中的那段白底浮起）。
               */}
-              <div role="group" aria-label="筛选" data-list-segments="" className="mb-2 flex gap-[2px] rounded-[9px] bg-[#ece5db] p-[2px]">
+              <div role="group" aria-label="筛选" data-list-segments="" className="mb-2 flex gap-[2px] rounded-[9px] bg-(color:--c-ece5db) p-[2px]">
                 {filters.map(([id, text]) => (
                   <button
                     key={id}
@@ -1592,7 +1592,7 @@ export function HistoryPage({
                     data-history-filter={id}
                     onClick={() => changeFilter(id)}
                     className={`${FIXED_FILTER_TAB} h-[26px] flex-1 rounded-[7px] text-[12px] transition-colors ${
-                      filter === id ? "bg-[#fffdf9] font-medium text-[#38332e] shadow-sm" : "text-[#81766d] hover:text-[#38332e]"
+                      filter === id ? "bg-(color:--c-fffdf9) font-medium text-(color:--c-38332e) shadow-sm" : "text-(color:--c-81766d) hover:text-(color:--c-38332e)"
                     }`}
                   >
                     {text}
@@ -1630,14 +1630,14 @@ export function HistoryPage({
                 data-version-id="current"
                 onClick={() => pick(null)}
                 className={`mx-2 mb-1 block rounded-lg px-2.5 py-2 transition ${
-                  selected === null ? "bg-white ring-1 ring-[#e6d8c2]" : "cursor-pointer hover:bg-white/70"
+                  selected === null ? "bg-white ring-1 ring-(color:--c-e6d8c2)" : "cursor-pointer hover:bg-white/70"
                 }`}
               >
                 <span className="flex items-center gap-2">
                   <span aria-hidden="true" className="flex w-10 shrink-0 items-center">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#c59a62]" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-(color:--c-c59a62)" />
                   </span>
-                  <span data-row-title className="min-w-0 truncate text-[13px] font-medium text-[#3f3934]">
+                  <span data-row-title className="min-w-0 truncate text-[13px] font-medium text-(color:--c-3f3934)">
                     当前
                   </span>
                   <Chip tone="accent">未保存</Chip>
@@ -1655,12 +1655,12 @@ export function HistoryPage({
                     <div
                       id={`history-day-${section.key}`}
                       data-day-heading
-                      className="sticky top-0 z-10 mb-1 flex items-baseline gap-2 border-y border-[#ece5dc] bg-[#f7f4ef] px-4 py-1.5"
+                      className="sticky top-0 z-10 mb-1 flex items-baseline gap-2 border-y border-(color:--c-ece5dc) bg-(color:--c-f7f4ef) px-4 py-1.5"
                     >
-                      <span className="min-w-0 truncate text-[12px] font-semibold text-[#766b60]">
+                      <span className="min-w-0 truncate text-[12px] font-semibold text-(color:--c-766b60)">
                         {section.heading}
                       </span>
-                      <span className="ml-auto shrink-0 text-[11px] tabular-nums text-[#b3a89c]">
+                      <span className="ml-auto shrink-0 text-[11px] tabular-nums text-(color:--c-b3a89c)">
                         {sectionCountLine(section.items)}
                       </span>
                     </div>
@@ -1691,8 +1691,8 @@ export function HistoryPage({
               </>
             )}
             {view.state === "unavailable" && (
-              <div className="mx-4 mt-2 rounded-lg bg-[#fdf1e6] px-3 py-3">
-                <p className="text-[13px] leading-6 text-[#9a5a00]">{view.message}</p>
+              <div className="mx-4 mt-2 rounded-lg bg-(color:--c-fdf1e6) px-3 py-3">
+                <p className="text-[13px] leading-6 text-(color:--c-9a5a00)">{view.message}</p>
                 <button
                   type="button"
                   onClick={() => {
@@ -1700,24 +1700,24 @@ export function HistoryPage({
                     void reload();
                     void reloadCurrent();
                   }}
-                  className="mt-2 rounded-lg border border-[#e6d8c2] bg-white px-3 py-1.5 text-[12px] text-[#8b5716] transition hover:bg-[#fffdf9]"
+                  className="mt-2 rounded-lg border border-(color:--c-e6d8c2) bg-white px-3 py-1.5 text-[12px] text-(color:--c-8b5716) transition hover:bg-(color:--c-fffdf9)"
                 >
                   重试
                 </button>
               </div>
             )}
             {timeline.length === 0 && (view.state === "empty" || view.state === "ready") && (
-              <p data-history-empty="" className="px-4 py-6 text-center text-[13px] leading-6 text-[#a1968b]">
+              <p data-history-empty="" className="px-4 py-6 text-center text-[13px] leading-6 text-(color:--c-a1968b)">
                 {needle !== "" ? `没有找到「${needle}」。` : filter === "deleted" ? NO_DELETIONS : view.state === "empty" ? view.message : NO_DELETIONS}
               </p>
             )}
             {deletions !== null && !deletions.ok && (filter === "all" || filter === "deleted") && (
-              <p className="mx-4 mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[12px] leading-5 text-[#9a5a00]">
+              <p className="mx-4 mt-2 rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[12px] leading-5 text-(color:--c-9a5a00)">
                 {failedLine("读取删除记录失败：", reasonOf(deletions.failure))}
               </p>
             )}
             {(view.state === "ready" || view.state === "empty") && (
-              <p data-retention-note className="px-4 pt-4 text-[11px] leading-5 text-[#a0958a]">
+              <p data-retention-note className="px-4 pt-4 text-[11px] leading-5 text-(color:--c-a0958a)">
                 {RETENTION_NOTE}
               </p>
             )}
@@ -1736,9 +1736,9 @@ export function HistoryPage({
         ) : null}
       </LeftRail>
 
-      <div data-history-page="" style={mainStyle} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#fffdf9]">
+      <div data-history-page="" style={mainStyle} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-(color:--c-fffdf9)">
         {notice !== null && (
-          <p role="status" className="shrink-0 border-b border-[#ece5dc] bg-[#f0ece6] px-8 py-2 text-[13px] leading-6 text-[#5c554e]">
+          <p role="status" className="shrink-0 border-b border-(color:--c-ece5dc) bg-(color:--c-f0ece6) px-8 py-2 text-[13px] leading-6 text-(color:--c-5c554e)">
             {notice}
           </p>
         )}
@@ -1753,7 +1753,7 @@ export function HistoryPage({
         <div data-history-pane="detail" className="flex min-h-0 flex-1 flex-col">
           {mode === "item" ? (
             item === null ? (
-              <p data-item-none="" className="px-10 pt-9 text-[13px] text-[#a1968b]">
+              <p data-item-none="" className="px-10 pt-9 text-[13px] text-(color:--c-a1968b)">
                 在左边选一样，看它的历史。
               </p>
             ) : (
@@ -1842,10 +1842,10 @@ export function HistoryPage({
             onClick: () => void remove(confirming.version),
           }}
         >
-          <p className="text-[14px] leading-6 text-[#3f3934]">
+          <p className="text-[14px] leading-6 text-(color:--c-3f3934)">
             要删除版本「{versionTitle(confirming.version)}」吗？
           </p>
-          <p className="mt-2 text-[13px] leading-6 text-[#8d8277]">
+          <p className="mt-2 text-[13px] leading-6 text-(color:--c-8d8277)">
             删除后无法恢复。作品内容不受影响。
           </p>
         </Dialog>
@@ -1864,13 +1864,13 @@ export function HistoryPage({
               onClick: () => void takeBack(confirming.version, confirming.chapter),
             }}
           >
-            <p className="text-[12px] text-[#a1968b]">{confirming.chapter.label}</p>
-            <p className="mt-1 text-[14px] leading-6 text-[#3f3934]">{takeBackView.prompt}</p>
+            <p className="text-[12px] text-(color:--c-a1968b)">{confirming.chapter.label}</p>
+            <p className="mt-1 text-[14px] leading-6 text-(color:--c-3f3934)">{takeBackView.prompt}</p>
             {/* 覆盖多少字：这一句是作者真正要判断的那一句，所以给它自己的一块底色。 */}
-            <p className="mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-6 text-[#9a5a00]">
+            <p className="mt-2 rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[13px] leading-6 text-(color:--c-9a5a00)">
               {takeBackView.cost}
             </p>
-            <p className="mt-2 text-[13px] leading-6 text-[#8d8277]">{takeBackView.reassurance}</p>
+            <p className="mt-2 text-[13px] leading-6 text-(color:--c-8d8277)">{takeBackView.reassurance}</p>
             {liveLocked && <LiveLockedReason what="恢复当前章" className="mt-2" />}
           </Dialog>
         );

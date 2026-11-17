@@ -50,12 +50,12 @@ export type TextPreview = { readonly previewing: boolean; readonly toggle: () =>
 const chosenLayout = new Map<string, DiffLayout>();
 
 /** 正文的字样，同改之前侧栏那一段（`font-serif text-[15px] leading-7`）。 */
-const PARAGRAPH = "whitespace-pre-wrap break-words font-serif text-[15px] leading-7 text-[#5a5149]";
+const PARAGRAPH = "whitespace-pre-wrap break-words font-serif text-[15px] leading-7 text-(color:--c-5a5149)";
 /**
  * 已处理那张卡压暗时的字色（作者 2026-09-23：「可以颜色是dim的或者是灰色的表示已经应用或拒绝」）。字样一格不变，
  * 只把字降到灰；红绿走 `markClass` 的淡那一档（和 live 胶囊「已应用」淡画同一组色值）。
  */
-const PARAGRAPH_FAINT = "whitespace-pre-wrap break-words font-serif text-[15px] leading-7 text-[#9a938c]";
+const PARAGRAPH_FAINT = "whitespace-pre-wrap break-words font-serif text-[15px] leading-7 text-(color:--c-9a938c)";
 /** 读不出行高时按这个算：`leading-7` 就是 28px。 */
 const FALLBACK_LINE_HEIGHT = 28;
 const FADE = "linear-gradient(to bottom, black 55%, transparent)";
@@ -63,11 +63,11 @@ const FADE = "linear-gradient(to bottom, black 55%, transparent)";
  * 上下对照里只轻标差异、不画删除线（BRIEF：交错看不懂正是因为删除线和新字挤在一起）。带上是哪一侧（`DIFF_SIDE`）：显示新版 / 旧版时底色跟着
  * 变淡（`diffView.css`）——「原文」「修改后」那两整块另挂 `before` / `after`，藏的是整块。
  */
-const STACK_REMOVED = `${DIFF_SIDE.removed} rounded bg-[#f6e0e0]`;
-const STACK_ADDED = `${DIFF_SIDE.added} rounded bg-[#dff0e2]`;
+const STACK_REMOVED = `${DIFF_SIDE.removed} rounded bg-(color:--c-f6e0e0)`;
+const STACK_ADDED = `${DIFF_SIDE.added} rounded bg-(color:--c-dff0e2)`;
 /** 同上两格的淡那一档：底色压到四成，同 `markClass` 的 `faint`。 */
-const STACK_REMOVED_FAINT = `${DIFF_SIDE.removed} rounded bg-[#f6e0e0]/40`;
-const STACK_ADDED_FAINT = `${DIFF_SIDE.added} rounded bg-[#dff0e2]/40`;
+const STACK_REMOVED_FAINT = `${DIFF_SIDE.removed} rounded bg-(color:--c-f6e0e0)/40`;
+const STACK_ADDED_FAINT = `${DIFF_SIDE.added} rounded bg-(color:--c-dff0e2)/40`;
 
 function lineHeightOf(element: Element): number {
   return Number.parseFloat(getComputedStyle(element).lineHeight) || FALLBACK_LINE_HEIGHT;
@@ -201,7 +201,7 @@ function InlineDiff({
             type="button"
             onClick={stop(() => setOpened(new Set(opened).add(index)))}
             aria-label={`展开没改的 ${piece.chars} 字`}
-            className="mx-0.5 rounded bg-[#f1ebe2] px-1 font-sans text-[12px] text-[#8c8176] transition hover:bg-[#ece5dc]"
+            className="mx-0.5 rounded bg-(color:--c-f1ebe2) px-1 font-sans text-[12px] text-(color:--c-8c8176) transition hover:bg-(color:--c-ece5dc)"
           >
             …未改 {piece.chars} 字…
           </button>
@@ -241,7 +241,7 @@ function SentenceDiff({
               type="button"
               onClick={stop(() => setOpened(new Set(opened).add(index)))}
               aria-label={`展开没改的 ${piece.chars} 字`}
-              className="mx-0.5 rounded bg-[#f1ebe2] px-1 font-sans text-[12px] text-[#8c8176] transition hover:bg-[#ece5dc]"
+              className="mx-0.5 rounded bg-(color:--c-f1ebe2) px-1 font-sans text-[12px] text-(color:--c-8c8176) transition hover:bg-(color:--c-ece5dc)"
             >
               …未改 {piece.chars} 字…
             </button>
@@ -280,13 +280,13 @@ function StackedDiff({
     <div className="space-y-1.5">
       {/* 「原文」整块是旧版那一侧、「修改后」整块是新版那一侧：显示新版 / 旧版时连同那一行小字一起不画（`DIFF_SIDE`）。 */}
       <div data-stacked-block="before" className={DIFF_SIDE.before}>
-        <div className="text-[11px] text-[#a0958a]">原文</div>
+        <div className="text-[11px] text-(color:--c-a0958a)">原文</div>
         <Clamped lines={clampLines} faint={faint}>
           {side("removed")}
         </Clamped>
       </div>
       <div data-stacked-block="after" className={DIFF_SIDE.after}>
-        <div className="text-[11px] text-[#a0958a]">修改后</div>
+        <div className="text-[11px] text-(color:--c-a0958a)">修改后</div>
         <Clamped lines={clampLines} faint={faint}>
           {side("added")}
         </Clamped>
@@ -354,7 +354,7 @@ export function TextChange({
   return (
     <div ref={foldRef}>
       <div className="mb-1 flex items-center gap-2">
-        <span className="min-w-0 flex-1 text-[11px] text-[#a0958a]">
+        <span className="min-w-0 flex-1 text-[11px] text-(color:--c-a0958a)">
           {long ? longChangeSummary(before, after, shape.changed) : null}
         </span>
         {!unchanged && (
@@ -366,7 +366,7 @@ export function TextChange({
                 aria-pressed={layout === one}
                 onClick={stop(() => choose(one))}
                 className={
-                  layout === one ? "font-medium text-[#5c4a33]" : "text-[#b3a89c] transition hover:text-[#75695f]"
+                  layout === one ? "font-medium text-(color:--c-5c4a33)" : "text-(color:--c-b3a89c) transition hover:text-(color:--c-75695f)"
                 }
               >
                 {one === "inline" ? "逐字" : "对照"}
@@ -375,7 +375,7 @@ export function TextChange({
           </span>
         )}
       </div>
-      {unchanged && <p className="mb-1 text-[12px] leading-5 text-[#81766d]">没有实际改动</p>}
+      {unchanged && <p className="mb-1 text-[12px] leading-5 text-(color:--c-81766d)">没有实际改动</p>}
       <div ref={bodyRef} className="relative">
         {view === "stacked" ? (
           <StackedDiff parts={parts} clampLines={clampLines} faint={faint} />
@@ -392,7 +392,7 @@ export function TextChange({
               type="button"
               aria-pressed={preview.previewing}
               onClick={stop(preview.toggle)}
-              className="rounded-md border border-[#e2d7c8] bg-white px-2 py-0.5 text-[12px] font-medium text-[#8b5716] transition hover:bg-[#f1ebe2]"
+              className="rounded-md border border-(color:--c-e2d7c8) bg-white px-2 py-0.5 text-[12px] font-medium text-(color:--c-8b5716) transition hover:bg-(color:--c-f1ebe2)"
             >
               在正文里看
             </button>
@@ -404,7 +404,7 @@ export function TextChange({
               if (full) willCollapse();
               setFull(!full);
             })}
-            className="text-[12px] text-[#a0958a] underline underline-offset-2 hover:text-[#75695f]"
+            className="text-[12px] text-(color:--c-a0958a) underline underline-offset-2 hover:text-(color:--c-75695f)"
           >
             {full ? "收回" : "展开全文"}
           </button>

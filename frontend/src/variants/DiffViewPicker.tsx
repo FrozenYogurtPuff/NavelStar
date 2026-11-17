@@ -85,7 +85,7 @@ export function DiffViewPicker() {
               弹出来的那一档（同胶囊下面那一格）。~~live 自己开着「项目设置」框时（写作守则那几类）胶囊条叠在遮罩上面（`LAYER.liveBar`），这一块跟着叠上去~~——
               设置是一页（作者 11-15），没有遮罩。
             */
-            className={`fixed ${LAYER.popup} flex min-w-[8.5rem] flex-col rounded-xl border border-[#e4d9cb] bg-[#fbf8f3] p-1 shadow-[0_10px_28px_rgba(73,58,43,0.18)]`}
+            className={`fixed ${LAYER.popup} flex min-w-[8.5rem] flex-col rounded-xl border border-(color:--c-e4d9cb) bg-(color:--c-fbf8f3) p-1 shadow-[0_10px_28px_var(--c-r73-58-43-0_18)]`}
           >
             {DIFF_VIEWS.map((one) => (
               <button
@@ -94,8 +94,8 @@ export function DiffViewPicker() {
                 role="menuitemradio"
                 aria-checked={one.id === view}
                 onClick={() => choose(one.id)}
-                className={`flex items-center gap-2 rounded-lg px-2 py-1 text-left text-[12.5px] leading-5 transition-colors hover:bg-[#f2eee8] ${
-                  one.id === view ? "font-medium text-[#3f372f]" : "text-[#6b6157]"
+                className={`flex items-center gap-2 rounded-lg px-2 py-1 text-left text-[12.5px] leading-5 transition-colors hover:bg-(color:--c-f2eee8) ${
+                  one.id === view ? "font-medium text-(color:--c-3f372f)" : "text-(color:--c-6b6157)"
                 }`}
               >
                 <span aria-hidden="true" className={`grid h-4 w-4 shrink-0 place-items-center rounded-full text-[11px] ${PICKER_TONE[one.id]}`}>
@@ -116,9 +116,9 @@ export function DiffViewPicker() {
  * 选了旧版它也不能被藏掉。
  */
 const PICKER_TONE: Record<DiffView, string> = {
-  compare: "text-[#6b6157] hover:bg-[#f2eee8] hover:text-[#3f372f]",
-  new: "bg-[#dff0e2] text-[#2f6b41] hover:bg-[#cfe6d4]",
-  old: "bg-[#f6e0e0] text-[#9c4c4c] hover:bg-[#efd2d2]",
+  compare: "text-(color:--c-6b6157) hover:bg-(color:--c-f2eee8) hover:text-(color:--c-3f372f)",
+  new: "bg-(color:--c-dff0e2) text-(color:--c-2f6b41) hover:bg-(color:--c-cfe6d4)",
+  old: "bg-(color:--c-f6e0e0) text-(color:--c-9c4c4c) hover:bg-(color:--c-efd2d2)",
 };
 
 /**

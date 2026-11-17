@@ -30,9 +30,9 @@ export function LeaveSavingOverlay({
       aria-live="polite"
       className={`${
         contained ? "absolute z-20" : `fixed ${LAYER.confirm}`
-      } inset-0 grid place-items-center bg-[#172c2a]/35 backdrop-blur-[2px]`}
+      } inset-0 grid place-items-center bg-(color:--c-172c2a)/35 backdrop-blur-[2px]`}
     >
-      <div className="rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] px-6 py-4 text-[14px] text-[#3f3934] shadow-2xl">
+      <div className="rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) px-6 py-4 text-[14px] text-(color:--c-3f3934) shadow-2xl">
         {message}
       </div>
     </div>
@@ -68,14 +68,14 @@ export function LeaveBlockedNotice({
   return (
     <div
       role="alert"
-      className={`flex shrink-0 items-start gap-3 rounded-xl border border-[#e0c0b6] bg-[#fbf0ec] px-4 py-3 ${className}`}
+      className={`flex shrink-0 items-start gap-3 rounded-xl border border-(color:--c-e0c0b6) bg-(color:--c-fbf0ec) px-4 py-3 ${className}`}
     >
-      <span className="flex-1 text-[13px] leading-6 text-[#8f4a3c]">{message}</span>
+      <span className="flex-1 text-[13px] leading-6 text-(color:--c-8f4a3c)">{message}</span>
       {retryWrite !== null && (
         <button
           type="button"
           onClick={retryWrite}
-          className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#a4685c] transition hover:bg-[#f2e0da]"
+          className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-(color:--c-a4685c) transition hover:bg-(color:--c-f2e0da)"
         >
           {RETRY_SAVE_ACTION}
         </button>
@@ -83,7 +83,7 @@ export function LeaveBlockedNotice({
       <button
         type="button"
         onClick={onDismiss}
-        className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#a4685c] transition hover:bg-[#f2e0da]"
+        className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-(color:--c-a4685c) transition hover:bg-(color:--c-f2e0da)"
       >
         知道了
       </button>

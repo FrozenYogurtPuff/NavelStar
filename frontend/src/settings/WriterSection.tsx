@@ -82,24 +82,24 @@ export function WriterSection() {
   const modelLine = load === null || load.writerModelStatus.usable ? null : load.writerModelStatus.reason;
 
   return (
-    <div data-writer-model-section="" className="border-t border-[#e1d8ce] pt-4">
-      <div className="mb-1.5 text-[13px] font-medium text-[#3f3934]">{WRITER_TITLE}</div>
-      <p className="mb-3 text-[12px] leading-5 text-[#a09585]">{WRITER_PURPOSE}</p>
+    <div data-writer-model-section="" className="border-t border-(color:--c-e1d8ce) pt-4">
+      <div className="mb-1.5 text-[13px] font-medium text-(color:--c-3f3934)">{WRITER_TITLE}</div>
+      <p className="mb-3 text-[12px] leading-5 text-(color:--c-a09585)">{WRITER_PURPOSE}</p>
 
       {load !== null &&
         (load.models.length === 0 ? (
-          <p className="text-[13px] leading-5 text-[#a1968b]">{NO_MODELS_TO_CHOOSE}</p>
+          <p className="text-[13px] leading-5 text-(color:--c-a1968b)">{NO_MODELS_TO_CHOOSE}</p>
         ) : (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-1.5">
-                <span className="text-[12px] text-[#8d8277]">正文模型</span>
+                <span className="text-[12px] text-(color:--c-8d8277)">正文模型</span>
                 <select
                   aria-label="正文模型"
                   value={model ?? ""}
                   disabled={choosing.state === "saving"}
                   onChange={(event) => choose({ model: event.target.value === "" ? null : event.target.value, reasoningEffort: effort })}
-                  className="max-w-[220px] rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[13px] text-[#3f3934]"
+                  className="max-w-[220px] rounded-lg border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-[13px] text-(color:--c-3f3934)"
                 >
                   <option value="">{WRITER_MODEL_NONE}</option>
                   {load.models.map((one) => (
@@ -111,12 +111,12 @@ export function WriterSection() {
                   {orphan !== null && <option value={orphan}>{orphanLabel}</option>}
                 </select>
               </label>
-              {endpoint !== null && <span className="text-[12px] text-[#8d8277]">正文请求发往：{endpoint}</span>}
+              {endpoint !== null && <span className="text-[12px] text-(color:--c-8d8277)">正文请求发往：{endpoint}</span>}
             </div>
             {/* 思考深度只在选了模型时有：清掉时后端整格拿掉，写正文用对话那一格的深度。这一行另起，浮层贴左往右长，不出设置框。 */}
             {model !== null && (
               <div className="flex items-center gap-1.5">
-                <span className="text-[12px] text-[#8d8277]">思考深度</span>
+                <span className="text-[12px] text-(color:--c-8d8277)">思考深度</span>
                 <EffortSlider
                   value={effort}
                   saving={choosing.state === "saving"}
@@ -132,13 +132,13 @@ export function WriterSection() {
         ))}
 
       {choosing.state === "failed" && (
-        <p role="status" className="mt-2 text-[13px] leading-5 text-[#9a5a00]">
+        <p role="status" className="mt-2 text-[13px] leading-5 text-(color:--c-9a5a00)">
           没能换正文模型：{choosing.detail}
         </p>
       )}
 
       {modelLine !== null && (
-        <p data-writer-model-line="" className="mt-2 text-[13px] leading-5 text-[#9a5a00]">
+        <p data-writer-model-line="" className="mt-2 text-[13px] leading-5 text-(color:--c-9a5a00)">
           {modelLine}
         </p>
       )}

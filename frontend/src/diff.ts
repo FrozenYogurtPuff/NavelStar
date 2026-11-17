@@ -105,11 +105,11 @@ export function markClass(kind: DiffPart["kind"], faint = false): string {
 export function diffTint(kind: DiffPart["kind"], faint = false): string {
   switch (kind) {
     case "added":
-      return faint ? "rounded bg-[#dff0e2]/40 text-[#2f6b41]/70" : "rounded bg-[#dff0e2] text-[#2f6b41]";
+      return faint ? "rounded bg-(color:--c-dff0e2)/40 text-(color:--c-2f6b41)/70" : "rounded bg-(color:--c-dff0e2) text-(color:--c-2f6b41)";
     case "removed":
       return faint
-        ? "rounded bg-[#f6e0e0]/40 text-[#9c4c4c]/60 line-through"
-        : "rounded bg-[#f6e0e0] text-[#9c4c4c] line-through";
+        ? "rounded bg-(color:--c-f6e0e0)/40 text-(color:--c-9c4c4c)/60 line-through"
+        : "rounded bg-(color:--c-f6e0e0) text-(color:--c-9c4c4c) line-through";
     case "same":
       return "";
   }

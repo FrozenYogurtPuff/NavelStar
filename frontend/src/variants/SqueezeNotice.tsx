@@ -130,7 +130,7 @@ function SqueezeNotice({ target }: { target: HTMLElement }) {
         aria-live="polite"
         // 中间那一格最窄时只剩 200 来宽：内边距收紧到这一句在 200 里放得下一行；再窄折行时 `text-balance` 两行折得一样长，不在第二行
         // 只剩一个「示」。
-        className="max-w-[min(18rem,100%)] text-balance rounded-xl border border-[#e2d8cc] bg-[#fffdf9]/95 px-3 py-2.5 text-center text-[13.5px] font-medium leading-5 text-[#4f4842] shadow-[0_8px_24px_rgba(73,58,43,0.14)]"
+        className="max-w-[min(18rem,100%)] text-balance rounded-xl border border-(color:--c-e2d8cc) bg-(color:--c-fffdf9)/95 px-3 py-2.5 text-center text-[13.5px] font-medium leading-5 text-(color:--c-4f4842) shadow-[0_8px_24px_var(--c-r73-58-43-0_14)]"
       >
         {SQUEEZE_NOTICE}
       </div>

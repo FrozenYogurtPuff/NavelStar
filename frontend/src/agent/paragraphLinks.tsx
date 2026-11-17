@@ -92,7 +92,7 @@ export function ParagraphLink({ chapterId, from, to, label }: { chapterId: strin
       title={`跳到正文：${label}`}
       onMouseDown={(event: MouseEvent) => event.preventDefault()}
       onClick={() => links.open({ chapterId, from, to })}
-      className="inline text-[#9a5a00] underline-offset-2 hover:underline"
+      className="inline text-(color:--c-9a5a00) underline-offset-2 hover:underline"
     >
       {label}
     </button>

@@ -21,8 +21,8 @@ import { LiveHit } from "../variants/liveShadowUi";
  */
 export type NodeFieldsChange = { before: NodeFieldValues; after: NodeFieldValues; faint: boolean };
 
-const OPTION_TAG = "inline-flex shrink-0 items-center rounded-md bg-[#ece5f1] px-1.5 text-[11.5px] leading-[18px] text-[#6a5a7e]";
-const TEXT_TAG = "inline-block min-w-0 max-w-[9em] truncate rounded-md bg-[#f3efea] px-1.5 text-[11.5px] leading-[18px] text-[#a39689]";
+const OPTION_TAG = "inline-flex shrink-0 items-center rounded-md bg-(color:--c-ece5f1) px-1.5 text-[11.5px] leading-[18px] text-(color:--c-6a5a7e)";
+const TEXT_TAG = "inline-block min-w-0 max-w-[9em] truncate rounded-md bg-(color:--c-f3efea) px-1.5 text-[11.5px] leading-[18px] text-(color:--c-a39689)";
 
 function Tag({ tag, diff, faint = false, className = "" }: { tag: NodeFieldTag; diff?: "removed" | "added"; faint?: boolean; className?: string }) {
   return (

@@ -651,7 +651,7 @@ export function CollabThread(props: CollabThreadProps) {
   }
   if (props.threadId === null) {
     return (
-      <p className="text-[12px] leading-5 text-[#a0958a]">正在认这一章接着哪一条对话…</p>
+      <p className="text-[12px] leading-5 text-(color:--c-a0958a)">正在认这一章接着哪一条对话…</p>
     );
   }
   // ~~焦点变了就是另一条脉络：连 runtime 一起换掉，本次会话攒下的那些轮不会跟着
@@ -2275,16 +2275,16 @@ function PinnedThread({
   const sendLatest = useRef(send);
   sendLatest.current = send;
   const renderHandoffNow: RenderHandoff = (handoffId, roundId, toolId) => {
-    if (handoffs === null) return <p className="mt-2 text-[12px] leading-5 text-[#a0958a]">正在读交接单…</p>;
+    if (handoffs === null) return <p className="mt-2 text-[12px] leading-5 text-(color:--c-a0958a)">正在读交接单…</p>;
     if (handoffs.kind === "failed") {
       return (
-        <p role="status" data-handoff-unreadable="" className="mt-2 text-[12px] leading-5 text-[#9a5a00]">
+        <p role="status" data-handoff-unreadable="" className="mt-2 text-[12px] leading-5 text-(color:--c-9a5a00)">
           {handoffs.message}
         </p>
       );
     }
     const handoff = handoffs.handoffs.find((one) => one.id === handoffId);
-    if (handoff === undefined) return <p className="mt-2 text-[12px] leading-5 text-[#a0958a]">这张交接单已经不在了。</p>;
+    if (handoff === undefined) return <p className="mt-2 text-[12px] leading-5 text-(color:--c-a0958a)">这张交接单已经不在了。</p>;
     const latest = latestDraft.get(handoffId);
     if (latest !== undefined && (latest.roundId !== roundId || latest.toolId !== toolId)) {
       return <HandoffSuperseded handoff={handoff} roundOrdinal={latest.ordinal} />;
@@ -2472,11 +2472,11 @@ function PinnedThread({
                 /* ~~「这条脉络还没有说过话。写下想问的，agent 会照本轮的上下文清单去读作品。」~~
                    作者 2026-09-14：「太啰嗦」，改成下面这一句。「服务端确认过是空的才说」那条
                    规矩不变，换的只是字。 */
-                <p className="text-[13px] leading-5 text-[#a0958a]">当前无协作记录</p>
+                <p className="text-[13px] leading-5 text-(color:--c-a0958a)">当前无协作记录</p>
               )}
             {deleteNote !== null && (
               // 没删成（那一轮还在跑、连不上……）：说一句为什么，作者再按一次 × 就收掉。
-              <p role="alert" data-delete-note="" className="rounded-lg bg-[#f6ece6] px-3 py-2 text-[12px] leading-5 text-[#8a4b3c]">
+              <p role="alert" data-delete-note="" className="rounded-lg bg-(color:--c-f6ece6) px-3 py-2 text-[12px] leading-5 text-(color:--c-8a4b3c)">
                 没有删：{deleteNote}
               </p>
             )}
@@ -2677,10 +2677,10 @@ function StoredNotice({ stored }: { stored: StoredThread | null }) {
 
 function FailureNote({ failure }: { failure: ChatFailure }) {
   return (
-    <div data-round-failure="" className="rounded-xl border border-[#e0c9a6] bg-[#fbf3e6] px-3 py-2.5">
-      <p className="text-[13px] leading-5 text-[#8b5716]">{failure.message}</p>
+    <div data-round-failure="" className="rounded-xl border border-(color:--c-e0c9a6) bg-(color:--c-fbf3e6) px-3 py-2.5">
+      <p className="text-[13px] leading-5 text-(color:--c-8b5716)">{failure.message}</p>
       {failure.remedy !== null && (
-        <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">{failure.remedy}</p>
+        <p className="mt-1 text-[12px] leading-5 text-(color:--c-a0958a)">{failure.remedy}</p>
       )}
       <FailureDetail detail={failure.detail} />
     </div>
@@ -2700,7 +2700,7 @@ function AutoEndNote({ end }: { end: AutoEnd }) {
       data-auto-end={end.kind}
       className={
         failed
-          ? "rounded-xl border border-[#e0c9a6] bg-[#fbf3e6] px-3 py-2 text-[12px] leading-5 text-[#8b5716]"
+          ? "rounded-xl border border-(color:--c-e0c9a6) bg-(color:--c-fbf3e6) px-3 py-2 text-[12px] leading-5 text-(color:--c-8b5716)"
           : "rounded-xl border border-auto-edge bg-auto-wash px-3 py-2 text-[12px] leading-5 text-auto-ink"
       }
     >
@@ -2900,7 +2900,7 @@ const RoundList = memo(function RoundListBody({
           <button
             type="button"
             data-reroll-refold={round.id}
-            className="text-[12px] text-[#8b5716] underline-offset-2 hover:underline"
+            className="text-[12px] text-(color:--c-8b5716) underline-offset-2 hover:underline"
             onClick={() =>
               setUnfolded((was) => {
                 const next = new Set(was);
@@ -2919,7 +2919,7 @@ const RoundList = memo(function RoundListBody({
         {modelLines.has(index) && <ModelChangeLine text={modelLines.get(index) as string} />}
         {/* 返修 c：失败的那一次收起来了，原地这一行小字（同自动重试「已自动重试」那一行的小字）。 */}
         {resentNotes.has(round.id) && (
-          <p data-auto-resent="" className="text-[11px] leading-4 text-[#b3a89c]">
+          <p data-auto-resent="" className="text-[11px] leading-4 text-(color:--c-b3a89c)">
             {autoResentLine(resentNotes.get(round.id) as Pick<ActiveSummary, "firstRound" | "lastRound">)}
           </p>
         )}
@@ -3286,7 +3286,7 @@ function Composer({
               ? (placeholder ?? `${label}…`)
               : `${(placeholder ?? `${label}…`).replace(/…$/, "")}${MENTION_HINT}`
         }
-        className={`w-full resize-none bg-transparent text-[13px] leading-5 text-[#3f4844] outline-none disabled:cursor-not-allowed disabled:opacity-50${
+        className={`w-full resize-none bg-transparent text-[13px] leading-5 text-(color:--c-3f4844) outline-none disabled:cursor-not-allowed disabled:opacity-50${
           floating ? " shrink-0 overflow-y-auto" : ""
         }`}
       />
@@ -3311,8 +3311,8 @@ function Composer({
             // 可缩的 flex 列（CONTROL 11-15 整门槛 @0171895）：矮窗口里协作栏那一截缩的时候，只缩框上面那一块（`min-h-0 shrink`），框和底下那一排 `shrink-0`。
             // 上面那一条（`ProposalBar`）画着时接上它（作者 11-16「提议x条和live mode合并到一个区域内，不要分割线」，order-tabs2-fixups ③D）：上边直角、没有上边框，
             // 那一条的下边就是这个框的上边（`CollabDock` 那一截的 `data-bar-joined`，`group/dock`）。
-            "group pointer-events-auto relative flex min-h-0 flex-col rounded-[26px] border border-[#e4ddd3] bg-white px-3 py-3 group-data-[bar-joined]/dock:rounded-t-none group-data-[bar-joined]/dock:border-t-0"
-          : "rounded-xl border border-[#d8cfc4] bg-white p-2"
+            "group pointer-events-auto relative flex min-h-0 flex-col rounded-[26px] border border-(color:--c-e4ddd3) bg-white px-3 py-3 group-data-[bar-joined]/dock:rounded-t-none group-data-[bar-joined]/dock:border-t-0"
+          : "rounded-xl border border-(color:--c-d8cfc4) bg-white p-2"
       }
     >
       {/*
@@ -3365,11 +3365,11 @@ function Composer({
         <div
           role="group"
           aria-label="引用"
-          className="mb-2 flex items-center gap-2 rounded-xl bg-[#f2efea] px-3 py-1.5 text-[13px] leading-5 text-[#6f665e]"
+          className="mb-2 flex items-center gap-2 rounded-xl bg-(color:--c-f2efea) px-3 py-1.5 text-[13px] leading-5 text-(color:--c-6f665e)"
         >
           {onQuoteReveal === undefined ? (
             <span className="flex min-w-0 flex-1 items-center gap-2">
-              <Glyph name="quote" className="shrink-0 text-[#a0958a]" />
+              <Glyph name="quote" className="shrink-0 text-(color:--c-a0958a)" />
               <span data-quote-text className="min-w-0 flex-1 truncate">“{quote}”</span>
             </span>
           ) : (
@@ -3377,9 +3377,9 @@ function Composer({
               type="button"
               onClick={onQuoteReveal}
               title="滚到正文里这一处"
-              className="flex min-w-0 flex-1 items-center gap-2 text-left transition hover:text-[#3f4844]"
+              className="flex min-w-0 flex-1 items-center gap-2 text-left transition hover:text-(color:--c-3f4844)"
             >
-              <Glyph name="quote" className="shrink-0 text-[#a0958a]" />
+              <Glyph name="quote" className="shrink-0 text-(color:--c-a0958a)" />
               <span data-quote-text className="min-w-0 flex-1 truncate">“{quote}”</span>
             </button>
           )}
@@ -3387,7 +3387,7 @@ function Composer({
             type="button"
             aria-label="取消引用"
             onClick={onQuoteDismiss}
-            className="grid h-5 w-5 shrink-0 place-items-center rounded text-[#a0958a] transition hover:bg-white hover:text-[#5c554e]"
+            className="grid h-5 w-5 shrink-0 place-items-center rounded text-(color:--c-a0958a) transition hover:bg-white hover:text-(color:--c-5c554e)"
           >
             <Glyph name="close" />
           </button>
@@ -3427,7 +3427,7 @@ function Composer({
           onClick={onCollapse}
           aria-label="收起协作栏"
           title="收起协作栏"
-          className="absolute -left-2 -top-2 z-10 grid h-6 w-6 place-items-center rounded-full border border-[#e4ddd3] bg-white text-[12px] text-[#8a7f75] opacity-0 shadow-[0_2px_8px_rgba(73,58,43,0.18)] transition-opacity hover:text-[#3f4844] focus:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100"
+          className="absolute -left-2 -top-2 z-10 grid h-6 w-6 place-items-center rounded-full border border-(color:--c-e4ddd3) bg-white text-[12px] text-(color:--c-8a7f75) opacity-0 shadow-[0_2px_8px_var(--c-r73-58-43-0_18)] transition-opacity hover:text-(color:--c-3f4844) focus:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100"
         >
           <Glyph name="close" />
         </button>
@@ -3491,7 +3491,7 @@ function Composer({
               onChoose={onChooseMode}
             />
             {(autoOn || autoActive) && (
-              <label className="inline-flex items-center gap-1 text-[12px] text-[#8d8277]">
+              <label className="inline-flex items-center gap-1 text-[12px] text-(color:--c-8d8277)">
                 <span>{MAX_STEPS_LABEL}</span>
                 <input
                   type="text"
@@ -3502,7 +3502,7 @@ function Composer({
                   disabled={autoActive}
                   title={autoActive ? AUTO_RUNNING_TITLE : "空着就是不限"}
                   onChange={(event) => onMaxStepsText?.(event.target.value)}
-                  className="w-10 rounded-md border border-[#e4ddd3] bg-white px-1.5 py-0.5 text-center text-[12px] text-[#3f4844] outline-none placeholder:text-[#b3a89c] focus:border-auto-edge disabled:cursor-not-allowed disabled:opacity-50"
+                  className="w-10 rounded-md border border-(color:--c-e4ddd3) bg-white px-1.5 py-0.5 text-center text-[12px] text-(color:--c-3f4844) outline-none placeholder:text-(color:--c-b3a89c) focus:border-auto-edge disabled:cursor-not-allowed disabled:opacity-50"
                 />
               </label>
             )}
@@ -3534,7 +3534,7 @@ function Composer({
               aria-label="停止回复"
               title="停止回复"
               data-stop-reply=""
-              className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#172c2a] text-[13px] text-[#f6e7b0]"
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-(color:--c-172c2a) text-[13px] text-(color:--c-f6e7b0)"
             >
               <Glyph name="stop" />
             </button>
@@ -3559,7 +3559,7 @@ function Composer({
             // 而这一下按钮是灰的——不说一声，作者会以为没按上、再按一次。
             aria-label={waiting ? "正在保存…" : running ? "正在回答…" : "发送"}
             title={waiting ? "正在保存…" : undefined}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#172c2a] text-[15px] text-[#f6e7b0] disabled:opacity-40"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-(color:--c-172c2a) text-[15px] text-(color:--c-f6e7b0) disabled:opacity-40"
           >
             <Glyph name="send" className={running || waiting ? "animate-pulse" : ""} />
           </button>
@@ -3586,7 +3586,7 @@ function SettingsLink({ onClick }: { onClick: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      className="self-start rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+      className="self-start rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1.5 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec)"
     >
       去设置里配
     </button>
@@ -3596,9 +3596,9 @@ function SettingsLink({ onClick }: { onClick: () => void }) {
 /** 一句话的告示框。只读视图也用它，省得同一个盒子拼两遍。 */
 export function Notice({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="rounded-xl border border-[#e1d8ce] bg-[#f7f4ef] px-3 py-2.5">
-      <p className="text-[13px] font-medium text-[#3f4844]">{title}</p>
-      <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{children}</p>
+    <div className="rounded-xl border border-(color:--c-e1d8ce) bg-(color:--c-f7f4ef) px-3 py-2.5">
+      <p className="text-[13px] font-medium text-(color:--c-3f4844)">{title}</p>
+      <p className="mt-1 text-[12px] leading-5 text-(color:--c-81766d)">{children}</p>
     </div>
   );
 }

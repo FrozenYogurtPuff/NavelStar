@@ -37,29 +37,29 @@ export function VersionDiff({
   const changed = parts.some((part) => part.kind !== "same");
 
   return (
-    <div className="mt-3 rounded-xl border border-[#e8e1d9] bg-[#faf7f1]">
+    <div className="mt-3 rounded-xl border border-(color:--c-e8e1d9) bg-(color:--c-faf7f1)">
       <button
         type="button"
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-[13px] text-[#8b8177] transition hover:text-[#5a5149]"
+        className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-[13px] text-(color:--c-8b8177) transition hover:text-(color:--c-5a5149)"
       >
-        <Chevron open={open} className="text-[#a79b8d]" />
+        <Chevron open={open} className="text-(color:--c-a79b8d)" />
         {isFirst
           ? "这是它第一次被写下"
           : `对照上一版 · ${timeTitle(currentWork, previous.asOf)}`}
         {!isFirst && !changed && (
-          <span className="ml-auto text-[12px] text-[#b0a498]">与上一版相同</span>
+          <span className="ml-auto text-[12px] text-(color:--c-b0a498)">与上一版相同</span>
         )}
       </button>
 
       {open && (
-        <div className="border-t border-[#eee5da] px-4 py-3">
+        <div className="border-t border-(color:--c-eee5da) px-4 py-3">
           {isFirst ? (
-            <p className="text-[13px] leading-6 text-[#8b8177]">
+            <p className="text-[13px] leading-6 text-(color:--c-8b8177)">
               它之前没有任何版本，所以没有可对照的内容。
             </p>
           ) : (
-            <p data-version-diff="" className="whitespace-pre-wrap break-words font-serif text-[16px] leading-8 text-[#5a5149]">
+            <p data-version-diff="" className="whitespace-pre-wrap break-words font-serif text-[16px] leading-8 text-(color:--c-5a5149)">
               {parts.map((part, index) => (
                 <span key={index} className={markClass(part.kind)}>
                   {markNewlines(part.text, part.kind)}

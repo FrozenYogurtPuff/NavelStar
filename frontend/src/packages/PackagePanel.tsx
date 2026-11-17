@@ -102,17 +102,17 @@ function ConfirmDialog({
       role="dialog"
       aria-modal="true"
       aria-label="导入确认"
-      className="absolute inset-0 z-10 grid place-items-center bg-[#172c2a]/35 p-6"
+      className="absolute inset-0 z-10 grid place-items-center bg-(color:--c-172c2a)/35 p-6"
     >
-      <div className="w-[420px] max-w-full rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] p-6 shadow-2xl">
-        <p className="text-[14px] leading-6 text-[#3f3934]">
+      <div className="w-[420px] max-w-full rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) p-6 shadow-2xl">
+        <p className="text-[14px] leading-6 text-(color:--c-3f3934)">
           {importConfirmPrompt(fileName, workTitle)}
         </p>
         {/* 「还回得来」那一句摆在最后一步上，位置和还原确认框里的
             `RESTORE_REASSURANCE` 一样：作者是在这一刻决定要不要按下去的。 */}
-        <p className="mt-2 text-[13px] leading-6 text-[#8d8277]">{IMPORT_SAFETY_NET}</p>
+        <p className="mt-2 text-[13px] leading-6 text-(color:--c-8d8277)">{IMPORT_SAFETY_NET}</p>
         {liveLocked && (
-          <p data-live-locked-reason="" className="mt-2 text-[12px] leading-5 text-[#a1968b]">
+          <p data-live-locked-reason="" className="mt-2 text-[12px] leading-5 text-(color:--c-a1968b)">
             <LiveLockedStep what="导入" />
           </p>
         )}
@@ -120,7 +120,7 @@ function ConfirmDialog({
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+            className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec)"
           >
             取消
           </button>
@@ -128,7 +128,7 @@ function ConfirmDialog({
             type="button"
             disabled={importing || liveLocked}
             onClick={onConfirm}
-            className="rounded-lg bg-[#7c2d12] px-4 py-2 text-[13px] text-[#fdf1e6] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+            className="rounded-lg bg-(color:--c-7c2d12) px-4 py-2 text-[13px] text-(color:--c-fdf1e6) transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)"
           >
             {importing ? "正在导入…" : "导入"}
           </button>
@@ -160,24 +160,24 @@ function SwitchConfirmDialog({
       role="dialog"
       aria-modal="true"
       aria-label="切换确认"
-      className="absolute inset-0 z-10 grid place-items-center bg-[#172c2a]/35 p-6"
+      className="absolute inset-0 z-10 grid place-items-center bg-(color:--c-172c2a)/35 p-6"
     >
-      <div className="w-[420px] max-w-full rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] p-6 shadow-2xl">
-        <p className="text-[14px] leading-6 text-[#3f3934]">
+      <div className="w-[420px] max-w-full rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) p-6 shadow-2xl">
+        <p className="text-[14px] leading-6 text-(color:--c-3f3934)">
           {switchConfirmPrompt(from, to)}
         </p>
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+            className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec)"
           >
             取消
           </button>
           <button
             type="button"
             onClick={onConfirm}
-            className="rounded-lg bg-[#2f4f4a] px-4 py-2 text-[13px] text-[#f2f7f5] transition hover:bg-[#3c625c]"
+            className="rounded-lg bg-(color:--c-2f4f4a) px-4 py-2 text-[13px] text-(color:--c-f2f7f5) transition hover:bg-(color:--c-3c625c)"
           >
             {SWITCH_ACTION}
           </button>
@@ -547,38 +547,38 @@ export function PackagePanel({
 
   return (
     <div
-      className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]`}
+      className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-(color:--c-172c2a)/35 p-6 backdrop-blur-[2px]`}
       onClick={close}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={TRANSFER_TITLE}
-        className="relative flex max-h-full w-[520px] max-w-full flex-col overflow-hidden rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] shadow-2xl"
+        className="relative flex max-h-full w-[520px] max-w-full flex-col overflow-hidden rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-[#e1d8ce] px-6 py-4">
-          <div className="font-serif text-[17px] font-semibold text-[#273331]">
+        <div className="flex shrink-0 items-center justify-between border-b border-(color:--c-e1d8ce) px-6 py-4">
+          <div className="font-serif text-[17px] font-semibold text-(color:--c-273331)">
             {TRANSFER_TITLE}
           </div>
           <button
             type="button"
             aria-label={`关闭${TRANSFER_TITLE}`}
             onClick={close}
-            className="rounded-lg px-2 py-1 text-[#8d8277] transition hover:bg-[#f5f1eb]"
+            className="rounded-lg px-2 py-1 text-(color:--c-8d8277) transition hover:bg-(color:--c-f5f1eb)"
           >
             <Glyph name="close" />
           </button>
         </div>
 
         <div className="px-6 py-5">
-          <div className="font-serif text-[14px] font-semibold text-[#273331]">
+          <div className="font-serif text-[14px] font-semibold text-(color:--c-273331)">
             {LIBRARY_TITLE}
           </div>
-          <p className="mt-1 text-[13px] leading-6 text-[#3f3934]">
+          <p className="mt-1 text-[13px] leading-6 text-(color:--c-3f3934)">
             {currentPackageSentence(currentPackage)}
           </p>
-          <p className="text-[13px] leading-6 text-[#6b6058]">{SWITCH_EXPLANATION}</p>
+          <p className="text-[13px] leading-6 text-(color:--c-6b6058)">{SWITCH_EXPLANATION}</p>
 
           <RosterList
             mode="pick"
@@ -593,14 +593,14 @@ export function PackagePanel({
                 它头上的新裁决）各有各的一句话，摆在按
                 钮旁边而不是底下那条 `role="status"` 里：它说的是这颗按钮此刻为什么
                 按不动，不是刚刚发生了什么。 */}
-            <span className="min-w-0 text-[12px] leading-5 text-[#a1968b]">
+            <span className="min-w-0 text-[12px] leading-5 text-(color:--c-a1968b)">
               {gate.can ? "" : gate.because}
             </span>
             <button
               type="button"
               disabled={!gate.can}
               onClick={() => setAskingSwitch(true)}
-              className="shrink-0 rounded-lg bg-[#2f4f4a] px-4 py-2 text-[13px] text-[#f2f7f5] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+              className="shrink-0 rounded-lg bg-(color:--c-2f4f4a) px-4 py-2 text-[13px] text-(color:--c-f2f7f5) transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)"
             >
               {switching === null ? SWITCH_ACTION : "正在切换…"}
             </button>
@@ -646,12 +646,12 @@ export function PackagePanel({
         <Rule />
 
         <div className="px-6 py-5">
-          <p className="text-[13px] leading-6 text-[#6b6058]">{EXPORT_EXPLANATION}</p>
+          <p className="text-[13px] leading-6 text-(color:--c-6b6058)">{EXPORT_EXPLANATION}</p>
           <button
             type="button"
             disabled={busy}
             onClick={() => setPickingExport(true)}
-            className="mt-3 rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
+            className="mt-3 rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-not-allowed disabled:text-(color:--c-b5aca2)"
           >
             <Glyph name="export" className="mr-2 text-[13px]" />
             {busy ? "正在导出…" : EXPORT_ACTION}
@@ -663,7 +663,7 @@ export function PackagePanel({
         <div className="px-6 py-5">
           {/* 「会覆盖」这一句摆在选文件**之前**：作者该在打开文件选择框之前就知道
               这颗按钮是干什么的，而不是在最后一步才被吓一跳。 */}
-          <p className="rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-6 text-[#9a5a00]">
+          <p className="rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[13px] leading-6 text-(color:--c-9a5a00)">
             {IMPORT_OVERWRITE_WARNING}
           </p>
           <input
@@ -671,23 +671,23 @@ export function PackagePanel({
             accept=".zip,application/zip"
             aria-label={CHOOSE_LABEL}
             onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-            className="mt-3 block w-full text-[13px] text-[#5c554e] file:mr-3 file:rounded-lg file:border file:border-[#d8cfc4] file:bg-white file:px-3 file:py-1.5 file:text-[13px] file:text-[#5c554e]"
+            className="mt-3 block w-full text-[13px] text-(color:--c-5c554e) file:mr-3 file:rounded-lg file:border file:border-(color:--c-d8cfc4) file:bg-white file:px-3 file:py-1.5 file:text-[13px] file:text-(color:--c-5c554e)"
           />
           <div className="mt-3 flex items-center justify-between gap-3">
-            <span className="min-w-0 truncate text-[12px] text-[#a1968b]">
+            <span className="min-w-0 truncate text-[12px] text-(color:--c-a1968b)">
               {importChoiceLabel(file)}
             </span>
             <button
               type="button"
               disabled={!canImport(file, busy) || liveLocked}
               onClick={() => setConfirming(true)}
-              className="shrink-0 rounded-lg bg-[#7c2d12] px-4 py-2 text-[13px] text-[#fdf1e6] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+              className="shrink-0 rounded-lg bg-(color:--c-7c2d12) px-4 py-2 text-[13px] text-(color:--c-fdf1e6) transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)"
             >
               {IMPORT_ACTION}
             </button>
           </div>
           {liveLocked && (
-            <p data-live-locked-reason="" className="mt-2 text-[12px] leading-5 text-[#a1968b]">
+            <p data-live-locked-reason="" className="mt-2 text-[12px] leading-5 text-(color:--c-a1968b)">
               <LiveLockedStep what="导入" />
             </p>
           )}
@@ -696,7 +696,7 @@ export function PackagePanel({
         {notice !== null && (
           <p
             role="status"
-            className="mx-6 mb-5 rounded-lg bg-[#f0ece6] px-3 py-2 text-[13px] leading-6 text-[#5c554e]"
+            className="mx-6 mb-5 rounded-lg bg-(color:--c-f0ece6) px-3 py-2 text-[13px] leading-6 text-(color:--c-5c554e)"
           >
             {notice}
           </p>

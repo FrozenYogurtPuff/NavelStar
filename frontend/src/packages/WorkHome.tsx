@@ -136,14 +136,14 @@ export function WorkHome({
   const books = roster === null ? null : shelfBooks(roster, details, new Date());
 
   return (
-    <div className="h-full overflow-y-auto bg-[#f7f3ec]">
+    <div className="h-full overflow-y-auto bg-(color:--c-f7f3ec)">
       <div className="mx-auto max-w-[1180px] px-10 pb-20 pt-12">
         <div className="flex items-end justify-between gap-6">
           {/*
             ~~标题下面原来还有一行说明「点一本就打开它。」（`HOME_EXPLANATION`）。~~ 作者 2026-09-12 对着那一行
             说：「删除」——书架本身已经说明了点书就打开。只删那一行，标题照留。
           */}
-          <h1 className="font-serif text-[26px] font-semibold tracking-tight text-[#273331]">
+          <h1 className="font-serif text-[26px] font-semibold tracking-tight text-(color:--c-273331)">
             {HOME_TITLE}
           </h1>
           {/*
@@ -160,7 +160,7 @@ export function WorkHome({
             <button
               type="button"
               onClick={() => setMigrationOpen(true)}
-              className="flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-[#8d8277] transition hover:bg-[#efe8de] hover:text-[#5c554e]"
+              className="flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-(color:--c-8d8277) transition hover:bg-(color:--c-efe8de) hover:text-(color:--c-5c554e)"
             >
               <Glyph name="arrow" />
               {MIGRATION_TITLE}
@@ -168,7 +168,7 @@ export function WorkHome({
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-[#8d8277] transition hover:bg-[#efe8de] hover:text-[#5c554e]"
+              className="flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-(color:--c-8d8277) transition hover:bg-(color:--c-efe8de) hover:text-(color:--c-5c554e)"
             >
               <Glyph name="settings" />
               {HOME_SETTINGS_LABEL}
@@ -179,15 +179,15 @@ export function WorkHome({
         {gone !== null && (
           <div
             data-works-root-gone=""
-            className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-[#f0ece6] px-3 py-2"
+            className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-(color:--c-f0ece6) px-3 py-2"
           >
-            <p className="min-w-0 flex-1 break-words text-[13px] leading-6 text-[#5c554e]">{gone.sentence}</p>
+            <p className="min-w-0 flex-1 break-words text-[13px] leading-6 text-(color:--c-5c554e)">{gone.sentence}</p>
             {gone.offer && (
               <button
                 type="button"
                 onClick={() => void backToData()}
                 disabled={busy}
-                className="shrink-0 rounded-lg bg-[#172c2a] px-3 py-1.5 text-[13px] text-[#f6e7b0] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+                className="shrink-0 rounded-lg bg-(color:--c-172c2a) px-3 py-1.5 text-[13px] text-(color:--c-f6e7b0) transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)"
               >
                 {WORKS_ROOT_BACK_TO_DATA}
               </button>
@@ -196,12 +196,12 @@ export function WorkHome({
         )}
         {/* 等作品文件夹那一读回来（或者读不回来）再说：先闪一下泛泛那句、再换成「找不到了」，作者读到的头一句是错的。 */}
         {root !== null && gone === null && roster !== null && roster.length === 0 && (
-          <p className="mt-5 text-[13px] leading-6 text-[#8d8277]">{rosterEmptySentence(HOME_SETTINGS_LABEL)}</p>
+          <p className="mt-5 text-[13px] leading-6 text-(color:--c-8d8277)">{rosterEmptySentence(HOME_SETTINGS_LABEL)}</p>
         )}
         {notice !== null && (
           <p
             role="status"
-            className="mt-5 rounded-lg bg-[#f0ece6] px-3 py-2 text-[13px] leading-6 text-[#5c554e]"
+            className="mt-5 rounded-lg bg-(color:--c-f0ece6) px-3 py-2 text-[13px] leading-6 text-(color:--c-5c554e)"
           >
             {notice}
           </p>
@@ -362,7 +362,7 @@ function Bookshelf({
           */}
           <div
             aria-hidden="true"
-            className="absolute inset-x-0 rounded-[3px] bg-[linear-gradient(180deg,#eadcc2_0%,#dcc7a3_100%)] shadow-[inset_0_-3px_0_#c9ae84,0_10px_16px_-10px_rgba(84,62,34,0.45)]"
+            className="absolute inset-x-0 rounded-[3px] bg-[linear-gradient(180deg,#eadcc2_0%,#dcc7a3_100%)] shadow-[inset_0_-3px_0_var(--c-c9ae84),0_10px_16px_-10px_var(--c-r84-62-34-0_45)]"
             style={{ top: COVER_HEIGHT + 24, height: PLANK_HEIGHT }}
           />
           <div
@@ -410,22 +410,22 @@ function BookOnShelf({
         aria-label={bookAccessibleName(book)}
         disabled={disabled}
         onClick={onOpen}
-        className="group block w-full rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-[#b99a6f] focus-visible:ring-offset-4 focus-visible:ring-offset-[#f7f3ec] disabled:cursor-wait"
+        className="group block w-full rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-(color:--c-b99a6f) focus-visible:ring-offset-4 focus-visible:ring-offset-(color:--c-f7f3ec) disabled:cursor-wait"
       >
         <BookCover packageName={book.name} title={book.title} />
         <div aria-hidden="true" style={{ marginTop: LABEL_TOP }}>
-          <div className="truncate text-[14px] font-medium text-[#3f3934]">{book.title}</div>
+          <div className="truncate text-[14px] font-medium text-(color:--c-3f3934)">{book.title}</div>
           {book.facts !== null && (
             // 「N 章 · M 字」悬停说字数怎么数（作者 10-21 转来的使用意见第 10 条，同全书别处的「N 字」）；读不出来的那一句不挂。
-            <div title={book.facts === BOOK_UNREADABLE ? undefined : CHARACTER_COUNT_RULE} className="mt-1 truncate text-[12px] text-[#8d8277]">
+            <div title={book.facts === BOOK_UNREADABLE ? undefined : CHARACTER_COUNT_RULE} className="mt-1 truncate text-[12px] text-(color:--c-8d8277)">
               {book.facts}
             </div>
           )}
           {opening ? (
-            <div className="mt-0.5 text-[12px] text-[#9a5a00]">{OPENING}</div>
+            <div className="mt-0.5 text-[12px] text-(color:--c-9a5a00)">{OPENING}</div>
           ) : (
             book.updated !== null && (
-              <div className="mt-0.5 truncate text-[12px] text-[#a1968b]">{book.updated}</div>
+              <div className="mt-0.5 truncate text-[12px] text-(color:--c-a1968b)">{book.updated}</div>
             )
           )}
         </div>
@@ -445,7 +445,7 @@ function BookCover({ packageName, title }: { packageName: string; title: string 
   return (
     <div
       data-cover-tone={tone.base}
-      className="relative overflow-hidden rounded-[2px_5px_5px_2px] shadow-[0_1px_0_rgba(255,255,255,0.35)_inset,0_10px_14px_-8px_rgba(47,38,28,0.55)] transition duration-200 group-hover:-translate-y-0.5 group-focus-visible:-translate-y-0.5"
+      className="relative overflow-hidden rounded-[2px_5px_5px_2px] shadow-[0_1px_0_var(--c-r255-255-255-0_35)_inset,0_10px_14px_-8px_var(--c-r47-38-28-0_55)] transition duration-200 group-hover:-translate-y-0.5 group-focus-visible:-translate-y-0.5"
       style={{ height: COVER_HEIGHT, background: tone.base }}
     >
       {/*
@@ -508,28 +508,28 @@ function NewBookOnShelf({
         aria-describedby={blocked === null ? undefined : reasonId}
         disabled={disabled || blocked !== null}
         onClick={onNew}
-        className="group block w-full rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-[#b99a6f] focus-visible:ring-offset-4 focus-visible:ring-offset-[#f7f3ec] disabled:cursor-not-allowed"
+        className="group block w-full rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-(color:--c-b99a6f) focus-visible:ring-offset-4 focus-visible:ring-offset-(color:--c-f7f3ec) disabled:cursor-not-allowed"
       >
         {/* ~~`font-light`~~ → `font-normal`（143-FE）：字体还从 Google 拿的时候样式表只声明了 400–700，
             `font-light`（300）找不到就退回 400，作者一直看到的就是 400 的「＋」。字体改成自托管的可变字体之后
             300 真的画得出来，这个「＋」会变细——所以照作者一直看到的那一档写，代码也照实说。 */}
         <div
           aria-hidden="true"
-          className={`grid place-items-center rounded-[2px_5px_5px_2px] border-2 border-dashed border-[#cdbfae] bg-[#fbf8f3]/70 text-[34px] font-normal text-[#b2a595] transition ${blocked === null ? "group-hover:border-[#b99a6f] group-hover:text-[#8b6a3e]" : "opacity-50"}`}
+          className={`grid place-items-center rounded-[2px_5px_5px_2px] border-2 border-dashed border-(color:--c-cdbfae) bg-(color:--c-fbf8f3)/70 text-[34px] font-normal text-(color:--c-b2a595) transition ${blocked === null ? "group-hover:border-(color:--c-b99a6f) group-hover:text-(color:--c-8b6a3e)" : "opacity-50"}`}
           style={{ height: COVER_HEIGHT }}
         >
           ＋
         </div>
         <div
           aria-hidden="true"
-          className={`truncate text-[14px] text-[#8d8277] ${blocked === null ? "group-hover:text-[#5c554e]" : "opacity-50"}`}
+          className={`truncate text-[14px] text-(color:--c-8d8277) ${blocked === null ? "group-hover:text-(color:--c-5c554e)" : "opacity-50"}`}
           style={{ marginTop: LABEL_TOP }}
         >
           {NEW_WORK_LABEL}
         </div>
       </button>
       {blocked !== null && (
-        <p id={reasonId} className="mt-1 text-[12px] leading-5 text-[#a1968b]">
+        <p id={reasonId} className="mt-1 text-[12px] leading-5 text-(color:--c-a1968b)">
           {blocked}
         </p>
       )}

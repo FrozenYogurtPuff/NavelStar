@@ -73,7 +73,7 @@ function AliasSection({
         <button
           type="button"
           onClick={() => write([""])}
-          className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1.5 text-[13px] text-[#6d6258] transition hover:border-[#c69745]"
+          className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1.5 text-[13px] text-(color:--c-6d6258) transition hover:border-(color:--c-c69745)"
         >
           ＋ 别名
         </button>
@@ -84,16 +84,16 @@ function AliasSection({
   return (
     <div className="mt-6">
       <div className="mb-2 flex items-center justify-between">
-        <div className="text-[14px] font-medium text-[#4f4842]">
+        <div className="text-[14px] font-medium text-(color:--c-4f4842)">
           别名
-          <span className="ml-2 text-[13px] font-normal text-[#a0958a]">
+          <span className="ml-2 text-[13px] font-normal text-(color:--c-a0958a)">
             {aliases.length}
           </span>
         </div>
         <button
           type="button"
           onClick={() => write([...aliases, ""])}
-          className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1.5 text-[13px] text-[#6d6258] transition hover:border-[#c69745]"
+          className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1.5 text-[13px] text-(color:--c-6d6258) transition hover:border-(color:--c-c69745)"
         >
           ＋ 新增别名
         </button>
@@ -117,13 +117,13 @@ function AliasSection({
                 if (locked) return;
                 session.flushCardWrites();
               }}
-              className="min-w-0 flex-1 rounded-lg border border-[#e4ddd5] bg-white px-3 py-1.5 text-[14px] text-[#3b3631] outline-none focus:border-[#c69745]"
+              className="min-w-0 flex-1 rounded-lg border border-(color:--c-e4ddd5) bg-white px-3 py-1.5 text-[14px] text-(color:--c-3b3631) outline-none focus:border-(color:--c-c69745)"
             />
             <button
               type="button"
               aria-label={`删除别名 ${index + 1}`}
               onClick={() => write(aliases.filter((_, place) => place !== index))}
-              className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#a4685c] transition hover:bg-[#f2e0da]"
+              className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-(color:--c-a4685c) transition hover:bg-(color:--c-f2e0da)"
             >
               删除
             </button>
@@ -150,13 +150,13 @@ function LiveAliases({ before, after, faint }: { before: readonly string[]; afte
   ];
   return (
     <div className="mt-6">
-      <div className="mb-2 text-[14px] font-medium text-[#4f4842]">
+      <div className="mb-2 text-[14px] font-medium text-(color:--c-4f4842)">
         别名
-        <span className="ml-2 text-[13px] font-normal text-[#a0958a]">{after.length}</span>
+        <span className="ml-2 text-[13px] font-normal text-(color:--c-a0958a)">{after.length}</span>
       </div>
       <LiveHit className="block w-full" faint={faint}>
-        <ul data-live-aliases="" className="flex flex-wrap gap-1.5 rounded-lg border border-dashed border-[#d8cfc4] bg-[#fbf7f0] px-3 py-2 text-[14px] text-[#3b3631]">
-          {blocks.length === 0 && <li className="text-[13px] text-[#a0958a]">{NO_ALIASES}</li>}
+        <ul data-live-aliases="" className="flex flex-wrap gap-1.5 rounded-lg border border-dashed border-(color:--c-d8cfc4) bg-(color:--c-fbf7f0) px-3 py-2 text-[14px] text-(color:--c-3b3631)">
+          {blocks.length === 0 && <li className="text-[13px] text-(color:--c-a0958a)">{NO_ALIASES}</li>}
           {blocks.map((block, index) => (
             // 位置就是身份（同上面那一列输入框）：别名是一串字，没有别的 id；同一个字去掉又加回来不会出现（那就是没变）。
             <li
@@ -225,12 +225,12 @@ function FieldValuesSection({
   return (
     <div data-card-fields="" className="mt-6">
       <div className="mb-2 flex items-baseline gap-2">
-        <div className="text-[14px] font-medium text-[#4f4842]">字段</div>
-        <div className="text-[13px] text-[#a0958a]">
+        <div className="text-[14px] font-medium text-(color:--c-4f4842)">字段</div>
+        <div className="text-[13px] text-(color:--c-a0958a)">
           {viewingId === null ? "最初那一份，早于全部时间点" : `「${timeTitle(currentWork, viewingId)}」这一刻：改哪一格，就从这一刻起改那一格`}
         </div>
       </div>
-      <div className="space-y-3 rounded-xl border border-[#e4ddd5] bg-white px-4 py-3">
+      <div className="space-y-3 rounded-xl border border-(color:--c-e4ddd5) bg-white px-4 py-3">
         {fields.map((field) => (
           <FieldValueRow
             key={field.id}
@@ -289,7 +289,7 @@ function FieldValueRow({
   /** 这一刻自己写的那一格（最初那一份不算「这一刻」：那是 `viewingId === null` 的时候，整块都是它自己的）。 */
   const own = viewingId !== null && from.written && from.asOf === viewingId;
   const inputClass =
-    "rounded-lg border border-[#e4ddd5] bg-white px-3 py-1.5 text-[14px] text-[#3b3631] outline-none focus:border-[#c69745] read-only:bg-[#f7f4ef] disabled:bg-[#f7f4ef] disabled:text-[#7b736c]";
+    "rounded-lg border border-(color:--c-e4ddd5) bg-white px-3 py-1.5 text-[14px] text-(color:--c-3b3631) outline-none focus:border-(color:--c-c69745) read-only:bg-(color:--c-f7f4ef) disabled:bg-(color:--c-f7f4ef) disabled:text-(color:--c-7b736c)";
 
   const control = (() => {
     /*
@@ -333,9 +333,9 @@ function FieldValueRow({
     const chosen = Array.isArray(value) ? value : [];
     return (
       <div role="group" aria-label={field.name} className="flex flex-wrap gap-x-4 gap-y-1.5 pt-1">
-        {field.options.length === 0 && <span className="text-[13px] text-[#b0a498]">这一格还没有选项</span>}
+        {field.options.length === 0 && <span className="text-[13px] text-(color:--c-b0a498)">这一格还没有选项</span>}
         {field.options.map((option) => (
-          <label key={option.id} className="flex items-center gap-1.5 text-[14px] text-[#3b3631]">
+          <label key={option.id} className="flex items-center gap-1.5 text-[14px] text-(color:--c-3b3631)">
             <input
               type="checkbox"
               checked={chosen.includes(option.id)}
@@ -348,7 +348,7 @@ function FieldValueRow({
                     .filter((one) => (one === option.id ? !chosen.includes(one) : chosen.includes(one))),
                 )
               }
-              className="accent-[#c69745]"
+              className="accent-(color:--c-c69745)"
             />
             {option.label}
           </label>
@@ -359,7 +359,7 @@ function FieldValueRow({
 
   return (
     <div data-card-field={field.id} className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-x-3">
-      <div className="truncate pt-1.5 text-[13px] text-[#8a7f75]" title={field.name}>
+      <div className="truncate pt-1.5 text-[13px] text-(color:--c-8a7f75)" title={field.name}>
         {field.name}
       </div>
       <div className="min-w-0">
@@ -368,14 +368,14 @@ function FieldValueRow({
             和控件同一个高（`py-1.5` + 一行 14px + 描边，同 `inputClass`）：这一行换成 diff 时下面那几格不跳。多选那一格平时是一排勾选框，
             高矮跟着选项走，换成一行前后会矮一截——那一格的值本来就是一串选项名，一行写得下。
           */
-          <div data-live-card-field={field.id} className="rounded-lg border border-dashed border-[#d8cfc4] bg-[#fbf7f0] px-3 py-1.5 text-[14px] leading-5 text-[#3b3631]">
+          <div data-live-card-field={field.id} className="rounded-lg border border-dashed border-(color:--c-d8cfc4) bg-(color:--c-fbf7f0) px-3 py-1.5 text-[14px] leading-5 text-(color:--c-3b3631)">
             <LiveWholeDiff diff={live} />
           </div>
         ) : (
           control
         )}
         {live === undefined && viewingId !== null && (own || from.written) && (
-          <div data-card-field-from={own ? "own" : (from.asOf ?? "")} className="mt-1 flex flex-wrap items-center gap-x-3 text-[12px] text-[#a0958a]">
+          <div data-card-field-from={own ? "own" : (from.asOf ?? "")} className="mt-1 flex flex-wrap items-center gap-x-3 text-[12px] text-(color:--c-a0958a)">
             {own ? (
               <>
                 {/* 同描述「更新 · 删除当前版本」那一行的样子：先一句这一格是什么，再一颗能做的事。 */}
@@ -383,7 +383,7 @@ function FieldValueRow({
                 <button
                   type="button"
                   onClick={onClear}
-                  className="font-medium text-[#a66060] hover:underline"
+                  className="font-medium text-(color:--c-a66060) hover:underline"
                 >
                   撤掉这一刻的改动
                 </button>
@@ -397,7 +397,7 @@ function FieldValueRow({
                   type="button"
                   aria-label={`跳到「${timeTitle(currentWork, from.asOf)}」`}
                   onClick={() => onView(from.asOf)}
-                  className="text-[#8b5716] hover:underline"
+                  className="text-(color:--c-8b5716) hover:underline"
                 >
                   「{timeTitle(currentWork, from.asOf)}」
                 </button>
@@ -455,7 +455,7 @@ function LiveExistence({
   return (
     <span
       data-live-existence={side}
-      className="rounded-lg border border-dashed border-[#d8cfc4] bg-[#fbf7f0] px-3 py-1.5 text-[13px] text-[#504840]"
+      className="rounded-lg border border-dashed border-(color:--c-d8cfc4) bg-(color:--c-fbf7f0) px-3 py-1.5 text-[13px] text-(color:--c-504840)"
     >
       <LiveWholeDiff
         diff={{ ...diff, before: diff.before === "" ? unbound : diff.before, after: diff.after === "" ? unbound : diff.after }}
@@ -492,7 +492,7 @@ function BoundaryMoment({
       data-existence-jump={side}
       title={`跳转到「${title}」`}
       onClick={() => onView(timeId)}
-      className="rounded-sm text-[#8b5716] underline-offset-2 transition hover:underline focus-visible:underline focus-visible:outline-none"
+      className="rounded-sm text-(color:--c-8b5716) underline-offset-2 transition hover:underline focus-visible:underline focus-visible:outline-none"
     >
       {title}
     </button>
@@ -615,7 +615,7 @@ export function TensedEditor({
           type="button"
           data-card-history={id}
           onClick={() => requestItemHistory(kind, id)}
-          className="text-[12px] text-[#8b5716] underline-offset-2 hover:underline"
+          className="text-[12px] text-(color:--c-8b5716) underline-offset-2 hover:underline"
         >
           {CARD_HISTORY}
         </button>
@@ -642,10 +642,10 @@ export function TensedEditor({
             anything to read at all. */}
         <div
           data-existence-row=""
-          className="flex w-1/2 shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-2 rounded-xl border border-[#e0d6c9] bg-[#faf7f1] px-4 py-3 @max-[639px]:w-full"
+          className="flex w-1/2 shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-2 rounded-xl border border-(color:--c-e0d6c9) bg-(color:--c-faf7f1) px-4 py-3 @max-[639px]:w-full"
         >
           <span className="flex items-center gap-2.5 whitespace-nowrap">
-            <span className="text-[13px] text-[#a0958a]">登场时间</span>
+            <span className="text-[13px] text-(color:--c-a0958a)">登场时间</span>
             {liveFrom !== undefined ? (
               <LiveExistence side="existsFrom" diff={liveFrom} unbound="初始" />
             ) : (
@@ -656,15 +656,15 @@ export function TensedEditor({
                   if (locked) return;
                   pickBoundary("existsFrom", "从哪一刻起登场", card.existsFrom, "initial");
                 }}
-                className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#504840] transition hover:border-[#c69745]"
+                className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1.5 text-[13px] text-(color:--c-504840) transition hover:border-(color:--c-c69745)"
               >
                 {card.existsFrom ? timeTitle(currentWork, card.existsFrom) : "初始"}
               </button>
             )}
           </span>
-          <span className="text-[#c2b6a9]">→</span>
+          <span className="text-(color:--c-c2b6a9)">→</span>
           <span className="flex items-center gap-2.5 whitespace-nowrap">
-            <span className="text-[13px] text-[#a0958a]">退场时间</span>
+            <span className="text-[13px] text-(color:--c-a0958a)">退场时间</span>
             {liveUntil !== undefined ? (
               <LiveExistence side="existsUntil" diff={liveUntil} unbound="结束" />
             ) : (
@@ -675,7 +675,7 @@ export function TensedEditor({
                   if (locked) return;
                   pickBoundary("existsUntil", "到哪一刻退场", card.existsUntil, "forever");
                 }}
-                className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#504840] transition hover:border-[#c69745]"
+                className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1.5 text-[13px] text-(color:--c-504840) transition hover:border-(color:--c-c69745)"
               >
                 {card.existsUntil ? timeTitle(currentWork, card.existsUntil) : "结束"}
               </button>
@@ -687,7 +687,7 @@ export function TensedEditor({
             **不跳时间轴**（prd「范围细则」）：在场区间是一整条线，不是某一刻。这一行下面只剩还没有自己位置的那几格（`liveOthers`）。
           */}
           {liveOthers.length > 0 && (
-            <LiveHit className="w-full text-[12px] leading-5 text-[#7c6f63]" faint={liveOthers.every((field) => field.faint)}>
+            <LiveHit className="w-full text-[12px] leading-5 text-(color:--c-7c6f63)" faint={liveOthers.every((field) => field.faint)}>
               <span data-live-card-other="" className="block">
               {liveOthers.map((field) => (
                 <span key={field.key} className="mr-3 inline-block">
@@ -715,14 +715,14 @@ export function TensedEditor({
       {state !== "active" ? (
         /* Outside its range the card has nothing to say, so the box shuts
            rather than showing words that do not apply here. */
-        <div className="mt-4 grid h-56 w-full place-items-center rounded-xl border border-dashed border-[#ded5cb] bg-[#f4f1ec] px-6 text-center">
+        <div className="mt-4 grid h-56 w-full place-items-center rounded-xl border border-dashed border-(color:--c-ded5cb) bg-(color:--c-f4f1ec) px-6 text-center">
           <div>
-            <div className="text-[15px] text-[#8b8177]">
+            <div className="text-[15px] text-(color:--c-8b8177)">
               {`此刻这个${kind === "relation" ? "关系" : "设定"}${
                 state === "not-yet" ? "尚未登场" : "已经退场"
               }`}
             </div>
-            <div className="mt-1.5 text-[13px] text-[#b0a498]">
+            <div className="mt-1.5 text-[13px] text-(color:--c-b0a498)">
               {state === "not-yet" ? "登场时间是「" : "退场时间是「"}
               <BoundaryMoment
                 currentWork={currentWork}
@@ -759,10 +759,10 @@ export function TensedEditor({
               <button
                 type="button"
                 onClick={() => onView(inForce.asOf)}
-                className="absolute left-4 top-4 rounded-md border border-[#e0d6c9] bg-white/85 px-2 py-1 text-[12px] text-[#8b7f72] transition hover:border-[#c69745] hover:text-[#5a5149]"
+                className="absolute left-4 top-4 rounded-md border border-(color:--c-e0d6c9) bg-white/85 px-2 py-1 text-[12px] text-(color:--c-8b7f72) transition hover:border-(color:--c-c69745) hover:text-(color:--c-5a5149)"
               >
                 跳转到当前版本起始位置{" "}
-                <span className="text-[#8b5716]">
+                <span className="text-(color:--c-8b5716)">
                   {timeTitle(currentWork, inForce.asOf)}
                 </span>
               </button>
@@ -776,11 +776,11 @@ export function TensedEditor({
               */
               <LiveHit
                 faint={liveText.faint}
-                className={`block w-full rounded-xl border border-dashed border-[#d8cfc4] bg-[#fbf7f0] p-4 font-serif text-[16px] leading-8 text-[#3b3631] ${DESCRIPTION_MIN}`}
+                className={`block w-full rounded-xl border border-dashed border-(color:--c-d8cfc4) bg-(color:--c-fbf7f0) p-4 font-serif text-[16px] leading-8 text-(color:--c-3b3631) ${DESCRIPTION_MIN}`}
               >
                 {/* 换行照原样排（`markNewlines` 头上）：描述常常是好几段。 */}
                 <div data-live-card-text="" className="whitespace-pre-wrap break-words">
-                <div className="mb-1 font-sans text-[12px] text-[#a0958a]">
+                <div className="mb-1 font-sans text-[12px] text-(color:--c-a0958a)">
                   {/* 已处理的卡 ↗ 进来看历史修改（作者 10-29，`session.liveRecalled`）：不是「提议改成」，是「历史修改 · 改成」/「历史修改 · 提议改成」（~~当时改成 / 当时提议改成~~，作者 10-29 嫌绕口）。 */}
                   {session.liveRecalled === null ? "提议改成" : `${HISTORY_WORD} · ${session.liveRecalled.outcome === "adopted" ? "改成" : "提议改成"}`}（
                   {viewingId === null ? "初始" : timeTitle(currentWork, viewingId)} 这一版）
@@ -800,8 +800,8 @@ export function TensedEditor({
                 className={`${DESCRIPTION_HEIGHT} w-full resize-none rounded-xl border font-serif text-[19px] leading-9 outline-none ${
                   inherited
                     ? // Room for the marker sitting over the corner of the box.
-                      "px-5 pb-5 pt-16 border-[#e8e1d9] bg-[#f7f4ef] text-[#7b736c]"
-                    : "p-5 border-[#e4ddd5] bg-white text-[#3b3631] focus:border-[#c69745]"
+                      "px-5 pb-5 pt-16 border-(color:--c-e8e1d9) bg-(color:--c-f7f4ef) text-(color:--c-7b736c)"
+                    : "p-5 border-(color:--c-e4ddd5) bg-white text-(color:--c-3b3631) focus:border-(color:--c-c69745)"
                 }`}
               />
             )}
@@ -813,7 +813,7 @@ export function TensedEditor({
               and the reference count would rise, and they were only looking.
               One click buys out a whole class of accidents. */}
           {!describing && (
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[#a0958a]">
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-(color:--c-a0958a)">
             {inherited ? (
               <>
                 <span>沿用 {timeTitle(currentWork, inForce.asOf)} 版本</span>
@@ -823,7 +823,7 @@ export function TensedEditor({
                     if (locked) return;
                     session.writeCardText(kind, id, viewingId, inForce.text);
                   }}
-                  className="font-medium text-[#9a5a00] hover:underline"
+                  className="font-medium text-(color:--c-9a5a00) hover:underline"
                 >
                   更新当前版本
                 </button>
@@ -846,7 +846,7 @@ export function TensedEditor({
                       return true;
                     });
                   }}
-                  className="font-medium text-[#a66060] hover:underline"
+                  className="font-medium text-(color:--c-a66060) hover:underline"
                 >
                   删除当前版本
                 </button>

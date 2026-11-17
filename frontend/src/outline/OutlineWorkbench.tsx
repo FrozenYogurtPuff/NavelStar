@@ -95,7 +95,7 @@ export type OutlineFrame = (parts: { rail: ReactNode; pane: ReactNode }) => Reac
 
 const defaultFrame: OutlineFrame = ({ rail, pane }) => (
   <div className="grid h-full min-h-0 grid-cols-[232px_minmax(0,1fr)] overflow-hidden">
-    <aside aria-label="故事线" className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 pt-5">
+    <aside aria-label="故事线" className="min-h-0 overflow-y-auto border-r border-(color:--c-ded5cb) bg-(color:--c-f4f0ea) px-4 pt-5">
       {rail}
     </aside>
     <div className="flex min-h-0 min-w-0 flex-col">{pane}</div>
@@ -107,12 +107,12 @@ const INDENT = 26;
 
 /** 层越深字越轻：字号、字重、颜色一起往下走，第 4 层以后不再变。 */
 const TITLE_TONE = [
-  "text-[16px] font-semibold text-[#2f2925]",
-  "text-[15px] font-medium text-[#463e37]",
-  "text-[14.5px] font-normal text-[#5b524a]",
-  "text-[14px] font-normal text-[#6d635a]",
+  "text-[16px] font-semibold text-(color:--c-2f2925)",
+  "text-[15px] font-medium text-(color:--c-463e37)",
+  "text-[14.5px] font-normal text-(color:--c-5b524a)",
+  "text-[14px] font-normal text-(color:--c-6d635a)",
 ];
-const NUMBER_TONE = ["font-semibold text-[#a3907c]", "text-[#b0a091]", "text-[#bbad9f]", "text-[#c4b8ab]"];
+const NUMBER_TONE = ["font-semibold text-(color:--c-a3907c)", "text-(color:--c-b0a091)", "text-(color:--c-bbad9f)", "text-(color:--c-c4b8ab)"];
 const BULLET_SIZE = [8, 7, 6, 6];
 const toneAt = <T,>(list: readonly T[], depth: number): T => list[Math.min(depth, list.length - 1)];
 
@@ -249,11 +249,11 @@ function refsTag(work: Work, node: PlanNode): { text: string; full: string; deri
 }
 
 /** 子树跟着一起删的那几行（删的是它们的上级，`plan.node.remove` 连子树）：淡红，比删的那一行本身浅一档。是旧版那一侧（`DIFF_SIDE.removed`）。 */
-const CASCADE_TONE = `${DIFF_SIDE.removed} bg-[#f6e0e0]/45`;
+const CASCADE_TONE = `${DIFF_SIDE.removed} bg-(color:--c-f6e0e0)/45`;
 
 /** 行尾那一句短话（「要删掉」「挪走」「改动」），样子同原来节点树那一行。 */
 function LiveLabel({ text }: { text: string }) {
-  return <span data-live-label="" className={`${TAG_SLOT} shrink-0 self-center rounded bg-white/70 px-1.5 text-[11px] leading-[18px] text-[#7c6f63]`}>{text}</span>;
+  return <span data-live-label="" className={`${TAG_SLOT} shrink-0 self-center rounded bg-white/70 px-1.5 text-[11px] leading-[18px] text-(color:--c-7c6f63)`}>{text}</span>;
 }
 
 /**
@@ -280,14 +280,14 @@ function OutlineGhost({
 }) {
   const recalled = useLiveRecalled();
   const tone = selected
-    ? `${DIFF_SIDE.added} border-solid border-[#5f9d72] bg-[#dff0e2] shadow-[inset_0_0_0_1px_rgba(63,138,88,0.35)]`
+    ? `${DIFF_SIDE.added} border-solid border-(color:--c-5f9d72) bg-(color:--c-dff0e2) shadow-[inset_0_0_0_1px_var(--c-r63-138-88-0_35)]`
     : `border-dashed ${liveGhostTone(ghost.faint)}`;
   /*
     缩进照**它落进的那一层**（作者 10-07：「缩进照目标层级」）：绿影画在目标那一组里（`liveShadowOf` 按线 + 上级认组），外面那几层
     `role="group"` 的左内边距就是它的缩进——和那一层的真行一模一样。`data-depth` 只是把这一层报出来给测试认。
   */
   return (
-    <LiveHit ghost={ghost.title} className={`my-0.5 flex w-full items-start rounded-lg border ${tone} pr-2 text-[#2f6b41]`}>
+    <LiveHit ghost={ghost.title} className={`my-0.5 flex w-full items-start rounded-lg border ${tone} pr-2 text-(color:--c-2f6b41)`}>
       <span
         data-live-current={ghost.faint ? undefined : ""}
         data-live-selected={selected ? "" : undefined}
@@ -296,7 +296,7 @@ function OutlineGhost({
       >
         <span aria-hidden="true" className="w-4 shrink-0" />
         <span aria-hidden="true" data-ghost-bullet="" className="grid h-7 w-[18px] shrink-0 place-items-center">
-          <span className="block h-[9px] w-[9px] rounded-full border-[1.5px] border-[#3f8a58]" />
+          <span className="block h-[9px] w-[9px] rounded-full border-[1.5px] border-(color:--c-3f8a58)" />
         </span>
         {/*
           同真行那一截（`HEAD_ROW`，作者 10-21）：标题先排、长了折行，小标签跟在后面靠右、放不下一枚一枚往下折。~~标题 `flex-1 truncate`
@@ -350,7 +350,7 @@ function GhostBranch({
       <OutlineGhost ghost={ghost} depth={depth} below={below} fields={template} selected={id !== undefined && !ghost.faint && id === ctx.selectedId} />
       {id !== undefined && children.length > 0 && (
         <div role="group" data-ghost-group={id} className="relative" style={{ paddingLeft: INDENT }}>
-          <span aria-hidden="true" className="pointer-events-none absolute bottom-1.5 top-0 w-px bg-[#cfe3d5]" style={{ left: 24.5 }} />
+          <span aria-hidden="true" className="pointer-events-none absolute bottom-1.5 top-0 w-px bg-(color:--c-cfe3d5)" style={{ left: 24.5 }} />
           {children.map((child, at) => (
             <GhostBranch key={`in-${at}`} ghost={child} lineId={lineId} parentId={id} depth={depth + 1} fields={template} />
           ))}
@@ -383,7 +383,7 @@ function GhostLineSection({ ghost }: { ghost: LiveGhost & LiveFaint & { newId: s
   return (
     // 整块是新版那一侧（新线还不在书里）：显示旧版时连同挂在它上面的那几行一起不画。抬头那一行自己带绿底（`liveGhostTone`）。
     <section aria-label={ghost.title} data-ghost-line={ghost.newId} className={`${DIFF_SIDE.after} mb-8`}>
-      <LiveHit ghost={ghost.title} className={`mb-1.5 flex w-full flex-col gap-0.5 rounded-lg border border-dashed ${tone} px-2 py-1.5 text-[#2f6b41]`}>
+      <LiveHit ghost={ghost.title} className={`mb-1.5 flex w-full flex-col gap-0.5 rounded-lg border border-dashed ${tone} px-2 py-1.5 text-(color:--c-2f6b41)`}>
         <span data-live-current={ghost.faint ? undefined : ""} className="flex w-full min-w-0 items-center gap-2">
           <span aria-hidden="true" className="h-5 w-[5px] shrink-0 rounded-full" style={{ backgroundColor: ghost.color }} />
           <span className="min-w-0 flex-1 truncate font-serif text-[19px]">{ghost.title}</span>
@@ -425,7 +425,7 @@ function MoveTag({ text, faint }: { text: string; faint: boolean }) {
       <span
         data-live-move-tag=""
         className={`inline-block shrink-0 self-center rounded px-1.5 text-[11.5px] leading-[18px] ${
-          faint ? "bg-[#dff0e2]/40 text-[#4f7a5c]" : "bg-[#dff0e2] text-[#2f6b41] ring-1 ring-[#a8cdb4]"
+          faint ? "bg-(color:--c-dff0e2)/40 text-(color:--c-4f7a5c)" : "bg-(color:--c-dff0e2) text-(color:--c-2f6b41) ring-1 ring-(color:--c-a8cdb4)"
         }`}
       >
         {text}
@@ -579,9 +579,9 @@ const OutlineRowView = memo(function OutlineRowBody({ row, cascade = false }: { 
             : cascade
               ? CASCADE_TONE
               : selected
-                ? "bg-[#fbf0d9] shadow-[inset_0_0_0_1px_rgba(214,170,94,0.35)]"
+                ? "bg-(color:--c-fbf0d9) shadow-[inset_0_0_0_1px_var(--c-r214-170-94-0_35)]"
                 : ctx.dragId === null
-                  ? "hover:bg-[#f1ebe3]"
+                  ? "hover:bg-(color:--c-f1ebe3)"
                   : ""
         } ${matched ? "" : "opacity-45"}`}
       >
@@ -591,8 +591,8 @@ const OutlineRowView = memo(function OutlineRowBody({ row, cascade = false }: { 
         */}
         {ctx.caretNodeId === node.id && (
           <>
-            <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 rounded-lg bg-[#172c2a]/[0.045]" />
-            <span aria-hidden="true" data-testid="caret-rail" className="pointer-events-none absolute inset-y-1.5 left-0 w-[3px] rounded-full bg-[#172c2a]" />
+            <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 rounded-lg bg-(color:--c-172c2a)/[0.045]" />
+            <span aria-hidden="true" data-testid="caret-rail" className="pointer-events-none absolute inset-y-1.5 left-0 w-[3px] rounded-full bg-(color:--c-172c2a)" />
           </>
         )}
         <button
@@ -602,7 +602,7 @@ const OutlineRowView = memo(function OutlineRowBody({ row, cascade = false }: { 
           aria-hidden={hasChildren ? undefined : true}
           disabled={!hasChildren || ctx.searching}
           onClick={() => ctx.toggle(node.id)}
-          className={`grid h-7 w-4 shrink-0 place-items-center text-[#c3b6a8] transition hover:text-[#7f7266] disabled:cursor-default ${fade}`}
+          className={`grid h-7 w-4 shrink-0 place-items-center text-(color:--c-c3b6a8) transition hover:text-(color:--c-7f7266) disabled:cursor-default ${fade}`}
         >
           {hasChildren && <Caret open={!collapsed} className="!text-[10px]" />}
         </button>
@@ -661,7 +661,7 @@ const OutlineRowView = memo(function OutlineRowBody({ row, cascade = false }: { 
                   onBlur={ctx.endTyping}
                   onChange={(event) => ctx.onTitleChange(node.id, event.target.value)}
                   onKeyDown={(event) => ctx.onTitleKey(row, event)}
-                  className={`${TITLE_CELL} resize-none overflow-hidden bg-transparent leading-6 outline-none [field-sizing:content] placeholder:font-normal placeholder:text-[#c7bbae] ${toneAt(TITLE_TONE, depth)} ${fade}`}
+                  className={`${TITLE_CELL} resize-none overflow-hidden bg-transparent leading-6 outline-none [field-sizing:content] placeholder:font-normal placeholder:text-(color:--c-c7bbae) ${toneAt(TITLE_TONE, depth)} ${fade}`}
                 />
               )}
               {/*
@@ -709,13 +709,13 @@ const OutlineRowView = memo(function OutlineRowBody({ row, cascade = false }: { 
                 ctx.endTyping();
                 ctx.closeSummary(node.id);
               }}
-              className="mb-1 mt-0.5 block min-h-[42px] w-full resize-none rounded-md border border-[#e6d6bb] bg-[#fffdf9] px-2 py-1 text-[13px] leading-5 text-[#6a5f55] outline-none [field-sizing:content] placeholder:text-[#c2b5a7] focus:border-[#d2ad6b]"
+              className="mb-1 mt-0.5 block min-h-[42px] w-full resize-none rounded-md border border-(color:--c-e6d6bb) bg-(color:--c-fffdf9) px-2 py-1 text-[13px] leading-5 text-(color:--c-6a5f55) outline-none [field-sizing:content] placeholder:text-(color:--c-c2b5a7) focus:border-(color:--c-d2ad6b)"
             />
           ) : ctx.show.summary && (node.body.trim() !== "" || valueMark !== undefined) ? (
             <p
               onClick={() => ctx.openSummary(node.id)}
               title="点一下改摘要（Shift+回车）"
-              className={`mb-0.5 line-clamp-1 cursor-text text-[13px] leading-5 text-[#9b8f84] ${fade}`}
+              className={`mb-0.5 line-clamp-1 cursor-text text-[13px] leading-5 text-(color:--c-9b8f84) ${fade}`}
             >
               {/* 改摘要（`plan.node.body`）：这一行摘要预览画那一整段的 diff，从改动那一行起，行数照旧一行（同原来节点树那一行）。 */}
               <LiveValuePreviewOf layers={ctx.layers} side={ctx.previewSide} subject={node.id} oneLine>
@@ -727,7 +727,7 @@ const OutlineRowView = memo(function OutlineRowBody({ row, cascade = false }: { 
               type="button"
               tabIndex={-1}
               onClick={() => ctx.openSummary(node.id)}
-              className="mb-0.5 text-[12px] leading-5 text-[#c0b3a5] transition hover:text-[#8f8276]"
+              className="mb-0.5 text-[12px] leading-5 text-(color:--c-c0b3a5) transition hover:text-(color:--c-8f8276)"
             >
               ＋ 摘要（Shift+回车）
             </button>
@@ -746,7 +746,7 @@ const OutlineRowView = memo(function OutlineRowBody({ row, cascade = false }: { 
       {(children.length > 0 || headGhosts.length > 0) && (
         <div role="group" className={`relative ${fade}`} style={{ paddingLeft: INDENT }}>
           {/* 竖向引导线：落在上一层圆点的正下方，把这一组子节点连到它们的父节点上。 */}
-          <span aria-hidden="true" className="pointer-events-none absolute bottom-1.5 top-0 w-px bg-[#e2d8cc]" style={{ left: 24.5 }} />
+          <span aria-hidden="true" className="pointer-events-none absolute bottom-1.5 top-0 w-px bg-(color:--c-e2d8cc)" style={{ left: 24.5 }} />
           {headGhosts.map((ghost, at) => (
             <GhostBranch key={`head-${at}`} ghost={ghost} lineId={node.lineId} parentId={node.id} depth={depth + 1} below={ghostBelow(ghost)} />
           ))}
@@ -782,7 +782,7 @@ function ArrowIcon({ up }: { up: boolean }) {
 }
 
 const TOOL_CLASS =
-  "inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-[12.5px] text-[#5f554c] transition hover:bg-white hover:text-[#2f2925] hover:shadow-[0_1px_3px_rgba(73,58,43,0.12)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:shadow-none";
+  "inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-[12.5px] text-(color:--c-5f554c) transition hover:bg-white hover:text-(color:--c-2f2925) hover:shadow-[0_1px_3px_var(--c-r73-58-43-0_12)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:shadow-none";
 
 /** 按下工具栏按钮时不让焦点离开正在写的那个标题：按完光标还在原处，接着打字。 */
 const keepFocus = (event: { preventDefault: () => void }) => event.preventDefault();
@@ -860,14 +860,14 @@ function Toolbar({
       <div
         role="toolbar"
         aria-label="大纲编辑"
-        className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-[#fffdf9] p-1.5 shadow-[0_6px_22px_rgba(73,58,43,0.07)] ring-1 ring-[#e8e0d6]"
+        className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-(color:--c-fffdf9) p-1.5 shadow-[0_6px_22px_var(--c-r73-58-43-0_07)] ring-1 ring-(color:--c-e8e0d6)"
       >
         <button
           type="button"
           onMouseDown={keepFocus}
           onClick={onAdd}
           title="在选中的节点下面新建一个同级节点（回车）"
-          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl bg-[#172c2a] pl-2.5 pr-3 text-[13px] font-medium text-[#f6e7b0] shadow-[0_3px_10px_rgba(23,44,42,0.22)] transition hover:bg-[#22403c]"
+          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl bg-(color:--c-172c2a) pl-2.5 pr-3 text-[13px] font-medium text-(color:--c-f6e7b0) shadow-[0_3px_10px_var(--c-r23-44-42-0_22)] transition hover:bg-(color:--c-22403c)"
         >
           <span className="text-[16px] leading-none">＋</span>节点
         </button>
@@ -878,11 +878,11 @@ function Toolbar({
           onMouseDown={keepFocus}
           onClick={onDelete}
           title="删除选中的节点（连同它下面的）"
-          className="inline-flex h-8 shrink-0 items-center rounded-xl bg-[#fbe9e5] px-3 text-[13px] font-medium text-[#b23f34] ring-1 ring-[#efc4bb] transition hover:bg-[#f7d9d2] hover:text-[#962f26] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[#fbe9e5]"
+          className="inline-flex h-8 shrink-0 items-center rounded-xl bg-(color:--c-fbe9e5) px-3 text-[13px] font-medium text-(color:--c-b23f34) ring-1 ring-(color:--c-efc4bb) transition hover:bg-(color:--c-f7d9d2) hover:text-(color:--c-962f26) disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-(color:--c-fbe9e5)"
         >
           删除
         </button>
-        <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-xl bg-[#f3eee7] p-0.5">
+        <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-xl bg-(color:--c-f3eee7) p-0.5">
           <button type="button" aria-label="缩进" disabled={!canEdit} onMouseDown={keepFocus} onClick={onIndent} title="缩进：变成上一个同级节点的子节点（Tab）" className={TOOL_CLASS}>
             <IndentIcon /><span className="hidden @min-[600px]/outline:inline">缩进</span>
           </button>
@@ -904,8 +904,8 @@ function Toolbar({
             <Glyph name="redo" />
           </button>
         </div>
-        <label className="ml-auto flex h-8 min-w-0 max-w-[260px] flex-1 basis-[140px] items-center gap-1.5 rounded-xl bg-[#f6f2ec] px-2.5 ring-1 ring-transparent transition focus-within:bg-white focus-within:ring-[#d2ad6b]">
-          <Glyph name="search" className="shrink-0 text-[14px] text-[#a0958a]" />
+        <label className="ml-auto flex h-8 min-w-0 max-w-[260px] flex-1 basis-[140px] items-center gap-1.5 rounded-xl bg-(color:--c-f6f2ec) px-2.5 ring-1 ring-transparent transition focus-within:bg-white focus-within:ring-(color:--c-d2ad6b)">
+          <Glyph name="search" className="shrink-0 text-[14px] text-(color:--c-a0958a)" />
           <input
             type="search"
             aria-label="搜索标题和摘要"
@@ -915,20 +915,20 @@ function Toolbar({
               if (event.key === "Escape") onQuery("");
             }}
             placeholder="搜标题和摘要"
-            className="min-w-0 flex-1 bg-transparent text-[13px] text-[#4f4842] outline-none placeholder:text-[#b3a89c] [&::-webkit-search-cancel-button]:hidden"
+            className="min-w-0 flex-1 bg-transparent text-[13px] text-(color:--c-4f4842) outline-none placeholder:text-(color:--c-b3a89c) [&::-webkit-search-cancel-button]:hidden"
           />
           {query.trim() !== "" && (
             <>
-              <span className="shrink-0 text-[11.5px] tabular-nums text-[#a0958a]">{hits} 个</span>
-              <button type="button" aria-label="清掉搜索" onClick={() => onQuery("")} className="shrink-0 text-[14px] leading-none text-[#a99e93] hover:text-[#5f554c]">
+              <span className="shrink-0 text-[11.5px] tabular-nums text-(color:--c-a0958a)">{hits} 个</span>
+              <button type="button" aria-label="清掉搜索" onClick={() => onQuery("")} className="shrink-0 text-[14px] leading-none text-(color:--c-a99e93) hover:text-(color:--c-5f554c)">
                 ×
               </button>
             </>
           )}
         </label>
       </div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-2 pt-2 text-[12px] text-[#a0958a]">
-        <div role="group" aria-label="展开收起" className="flex flex-wrap items-center rounded-full bg-[#efe9e1] p-0.5">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-2 pt-2 text-[12px] text-(color:--c-a0958a)">
+        <div role="group" aria-label="展开收起" className="flex flex-wrap items-center rounded-full bg-(color:--c-efe9e1) p-0.5">
           {(
             [
               ["foldAll", "收起全部"],
@@ -943,7 +943,7 @@ function Toolbar({
               disabled={fold[key] === null}
               onMouseDown={keepFocus}
               onClick={() => fold[key]?.()}
-              className="inline-flex h-[22px] items-center gap-1 rounded-full px-2 text-[12px] text-[#7a6f65] transition hover:bg-[#fffdf9] hover:text-[#2f2925] hover:shadow-[0_1px_3px_rgba(73,58,43,0.18)] disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:shadow-none"
+              className="inline-flex h-[22px] items-center gap-1 rounded-full px-2 text-[12px] text-(color:--c-7a6f65) transition hover:bg-(color:--c-fffdf9) hover:text-(color:--c-2f2925) hover:shadow-[0_1px_3px_var(--c-r73-58-43-0_18)] disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:shadow-none"
             >
               <FoldIcon kind={key} />
               {label}
@@ -960,10 +960,10 @@ function Toolbar({
               onMouseDown={keepFocus}
               onClick={() => onShow(item.key)}
               className={`inline-flex h-[22px] items-center gap-1 rounded-full px-2 text-[12px] transition ${
-                show[item.key] ? "bg-[#f6ead2] text-[#7a5520]" : "text-[#a0958a] hover:text-[#6f6459]"
+                show[item.key] ? "bg-(color:--c-f6ead2) text-(color:--c-7a5520)" : "text-(color:--c-a0958a) hover:text-(color:--c-6f6459)"
               }`}
             >
-              <span aria-hidden="true" className={`grid h-3 w-3 place-items-center rounded-[4px] text-[9px] leading-none ${show[item.key] ? "bg-[#b87819] text-white" : "ring-1 ring-[#c8bcaf]"}`}>
+              <span aria-hidden="true" className={`grid h-3 w-3 place-items-center rounded-[4px] text-[9px] leading-none ${show[item.key] ? "bg-(color:--c-b87819) text-white" : "ring-1 ring-(color:--c-c8bcaf)"}`}>
                 {show[item.key] ? "✓" : ""}
               </span>
               {item.label}
@@ -2042,7 +2042,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
                     setLineFilter(line.id);
                     session.setLineId(line.id);
                   }}
-                  className={mark === undefined ? lineRow(active) : `${LIST_ROW} w-[calc(100%-20px)] text-left ${liveMarkClass(mark)} text-[#4d4540]`}
+                  className={mark === undefined ? lineRow(active) : `${LIST_ROW} w-[calc(100%-20px)] text-left ${liveMarkClass(mark)} text-(color:--c-4d4540)`}
                 >
                   <span className={LIST_ROW_MARK}>
                     <ListDot color={line.color} />
@@ -2050,7 +2050,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
                   <span className={`${LIST_ROW_NAME} ${active ? "font-semibold" : ""}`}>
                     <LiveName mark={mark} title={line.title} />
                   </span>
-                  {label !== undefined && <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">{label}</span>}
+                  {label !== undefined && <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-(color:--c-7d7268)">{label}</span>}
                   <span className={LIST_ROW_META}>{countOf(line.id)} 个节点</span>
                 </button>
                 {capsulesAfter(line.id).map((ghost, at) => (
@@ -2079,7 +2079,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         右边那一小块（添节点、设置、删除，平时透明）放不下时折到下一行（大纲窄过 520，同节点行上那几枚小签）：多了「设置」那一颗（C2 B 步）
         之后，360 宽里线名会被挤成截断。折行只在真放不下时发生，宽的时候还是一行。
       */
-      <header className={`group/line flex items-center gap-2 @max-[520px]/outline:flex-wrap @max-[520px]/outline:gap-y-0 ${grouped ? "mb-1.5 border-b border-[#e7dfd5] pb-2" : "mb-3 pb-1"}`}>
+      <header className={`group/line flex items-center gap-2 @max-[520px]/outline:flex-wrap @max-[520px]/outline:gap-y-0 ${grouped ? "mb-1.5 border-b border-(color:--c-e7dfd5) pb-2" : "mb-3 pb-1"}`}>
         {grouped ? (
           <button
             type="button"
@@ -2093,13 +2093,13 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
                 return { ...current, lines };
               })
             }
-            className="grid h-7 w-4 shrink-0 place-items-center text-[#b3a597] transition hover:text-[#6f6459]"
+            className="grid h-7 w-4 shrink-0 place-items-center text-(color:--c-b3a597) transition hover:text-(color:--c-6f6459)"
           >
             <Caret open={!folded} className="!text-[10px]" />
           </button>
         ) : null}
         <span aria-hidden="true" className={`shrink-0 rounded-full ${grouped ? "h-5 w-[5px]" : "h-7 w-1.5"}`} style={{ backgroundColor: line.color }} />
-        <h2 className={`min-w-0 truncate font-serif text-[#2d3733] ${grouped ? "text-[19px]" : "text-[26px] leading-tight"}`}>{line.title}</h2>
+        <h2 className={`min-w-0 truncate font-serif text-(color:--c-2d3733) ${grouped ? "text-[19px]" : "text-[26px] leading-tight"}`}>{line.title}</h2>
         {/*
           节点模板那一枚小签，一直摆着（作者 10-21：「故事计划里的故事线，模板还有字段在前端无法修改，只能ai改吗？这个应该前端也支持修改的。」）：
           前端本来就能改，入口是右边那颗齿轮，可它和「＋ 在末尾添节点」「×」一起平时透明、指到这一行才出来，颜色又淡，作者找不到。小签写这条线
@@ -2110,16 +2110,16 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
           data-line-template={line.id}
           title={templateFieldsWords(line.fields) ?? "给这条线的节点加几格字段（单选、多选、任意值）"}
           onClick={() => setSettingsLineId(line.id)}
-          className="shrink-0 rounded-md bg-[#f1ebe3] px-1.5 text-[11.5px] leading-5 text-[#8a7f74] transition hover:bg-[#e9e0d4] hover:text-[#5f554c]"
+          className="shrink-0 rounded-md bg-(color:--c-f1ebe3) px-1.5 text-[11.5px] leading-5 text-(color:--c-8a7f74) transition hover:bg-(color:--c-e9e0d4) hover:text-(color:--c-5f554c)"
         >
           {lineTemplateWords(line.fields)}
         </button>
-        <span className="shrink-0 pt-1 text-[12px] tabular-nums text-[#aa9e93]">{countOf(line.id)} 个节点</span>
+        <span className="shrink-0 pt-1 text-[12px] tabular-nums text-(color:--c-aa9e93)">{countOf(line.id)} 个节点</span>
         <span className="ml-auto flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={() => appendTo(line.id)}
-            className={`rounded-md px-2 py-1 text-[12px] text-[#8e651f] transition hover:bg-white ${LINE_ACTION_HOVER}`}
+            className={`rounded-md px-2 py-1 text-[12px] text-(color:--c-8e651f) transition hover:bg-white ${LINE_ACTION_HOVER}`}
           >
             ＋ 在末尾添节点
           </button>
@@ -2132,7 +2132,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             aria-label={`设置故事线「${line.title}」`}
             title="作用描述、节点模板"
             onClick={() => setSettingsLineId(line.id)}
-            className="grid h-6 w-6 place-items-center rounded-md text-[13px] text-[#c9bfb3] transition hover:bg-white hover:text-[#6f6459]"
+            className="grid h-6 w-6 place-items-center rounded-md text-[13px] text-(color:--c-c9bfb3) transition hover:bg-white hover:text-(color:--c-6f6459)"
           >
             <Glyph name="settings" />
           </button>
@@ -2140,7 +2140,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             type="button"
             aria-label={`删除故事线「${line.title}」`}
             onClick={() => deleteLine(line)}
-            className={`grid h-6 w-6 place-items-center rounded-md text-[#bdb2a6] transition hover:bg-white hover:text-[#a03c2e] ${LINE_ACTION_HOVER}`}
+            className={`grid h-6 w-6 place-items-center rounded-md text-(color:--c-bdb2a6) transition hover:bg-white hover:text-(color:--c-a03c2e) ${LINE_ACTION_HOVER}`}
           >
             <Glyph name="close" />
           </button>
@@ -2169,12 +2169,12 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     ));
     if (rows.length > 0) return [...head, ...rows.map((row) => <OutlineRowView key={row.node.id} row={row} />)];
     if (head.length > 0) return head;
-    if (searching) return <p className="py-2 pl-[34px] text-[13px] text-[#b3a89c]">这条线上没有搜到。</p>;
+    if (searching) return <p className="py-2 pl-[34px] text-[13px] text-(color:--c-b3a89c)">这条线上没有搜到。</p>;
     return (
       <button
         type="button"
         onClick={() => appendTo(line.id)}
-        className="my-1 flex w-full items-center gap-2 rounded-lg border border-dashed border-[#dcd2c6] px-3 py-2.5 text-left text-[13px] text-[#a0958a] transition hover:border-[#c69745] hover:bg-white/60 hover:text-[#8e651f]"
+        className="my-1 flex w-full items-center gap-2 rounded-lg border border-dashed border-(color:--c-dcd2c6) px-3 py-2.5 text-left text-[13px] text-(color:--c-a0958a) transition hover:border-(color:--c-c69745) hover:bg-white/60 hover:text-(color:--c-8e651f)"
       >
         <span className="text-[15px] leading-none">＋</span>这条线还没有节点，从这里写第一个
       </button>
@@ -2198,8 +2198,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     (ghost) => !newLinesAfter(null).includes(ghost) && !shownLines.some((line) => newLinesAfter(line.id).includes(ghost)),
   );
   const pane = lines.length === 0 && shownNewLines.length === 0 ? (
-    <div className="min-h-0 flex-1 overflow-y-auto bg-[#f8f5f0] px-4 pt-4 pb-5 @min-[480px]:px-6 @min-[480px]:pt-5">
-      <p className="max-w-[520px] rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 px-5 py-4 text-[13px] leading-6 text-[#8a7f74]">{NO_STORY_LINES_YET}</p>
+    <div className="min-h-0 flex-1 overflow-y-auto bg-(color:--c-f8f5f0) px-4 pt-4 pb-5 @min-[480px]:px-6 @min-[480px]:pt-5">
+      <p className="max-w-[520px] rounded-2xl border border-dashed border-(color:--c-d8cfc4) bg-white/55 px-5 py-4 text-[13px] leading-6 text-(color:--c-8a7f74)">{NO_STORY_LINES_YET}</p>
     </div>
   ) : (
     /*
@@ -2209,7 +2209,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     <StorySplit
       onKeyDown={onPaneKey}
       outline={
-      <main className="@container/outline flex h-[var(--story-outline-height,auto)] max-h-[var(--story-outline-max,60%)] min-h-0 min-w-0 shrink-0 flex-col border-b border-[#e0d7ce] bg-[#f8f5f0] @min-[700px]:h-auto @min-[700px]:max-h-none @min-[700px]:border-r @min-[700px]:border-b-0">
+      <main className="@container/outline flex h-[var(--story-outline-height,auto)] max-h-[var(--story-outline-max,60%)] min-h-0 min-w-0 shrink-0 flex-col border-b border-(color:--c-e0d7ce) bg-(color:--c-f8f5f0) @min-[700px]:h-auto @min-[700px]:max-h-none @min-[700px]:border-r @min-[700px]:border-b-0">
         <Toolbar
           canEdit={selectedNode !== undefined}
           canUndo={undoSlot.state.past.length > 0}
@@ -2233,7 +2233,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         />
         <div aria-live="polite" className="relative h-0 shrink-0">
           {hint !== null && (
-            <p role="status" className="absolute left-1/2 top-0 z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#3b2f24] px-3.5 py-1.5 text-[12.5px] text-[#fbecd0] shadow-[0_8px_22px_rgba(59,47,36,0.25)]">
+            <p role="status" className="absolute left-1/2 top-0 z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-(color:--c-3b2f24) px-3.5 py-1.5 text-[12.5px] text-(color:--c-fbecd0) shadow-[0_8px_22px_var(--c-r59-47-36-0_25)]">
               {hint.text}
             </p>
           )}
@@ -2286,9 +2286,9 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
               className="pointer-events-none absolute z-20"
               style={{ top: drag.line.top - 1, left: drag.line.left, width: drag.line.width }}
             >
-              <div className="h-[2px] rounded-full bg-[#b87819]" />
-              <span className="absolute -left-[5px] -top-[4px] h-[10px] w-[10px] rounded-full border-2 border-[#b87819] bg-[#fffdf9]" />
-              <span data-drop-label="" className="absolute bottom-2 left-1 whitespace-nowrap rounded-md bg-[#3b2f24] px-2 py-0.5 text-[12px] text-[#fbecd0] shadow-[0_4px_12px_rgba(59,47,36,0.25)]">
+              <div className="h-[2px] rounded-full bg-(color:--c-b87819)" />
+              <span className="absolute -left-[5px] -top-[4px] h-[10px] w-[10px] rounded-full border-2 border-(color:--c-b87819) bg-(color:--c-fffdf9)" />
+              <span data-drop-label="" className="absolute bottom-2 left-1 whitespace-nowrap rounded-md bg-(color:--c-3b2f24) px-2 py-0.5 text-[12px] text-(color:--c-fbecd0) shadow-[0_4px_12px_var(--c-r59-47-36-0_25)]">
                 {drag.line.label}
               </span>
             </div>
@@ -2304,7 +2304,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       <div
         data-plan-details=""
         data-page-scroll={`plan-tree:details:${selectedNode?.id ?? ""}`}
-        className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-3 pt-4 @min-[480px]:px-5 @min-[480px]:pt-5"
+        className="min-h-0 flex-1 overflow-y-auto bg-(color:--c-f3eee8) px-3 pt-4 @min-[480px]:px-5 @min-[480px]:pt-5"
       >
         {selectedNode !== undefined ? (
           <OutlineDetails
@@ -2318,7 +2318,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         ) : proposedNode !== null ? (
           <ProposedNodeDetails add={proposedNode} />
         ) : (
-          <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] leading-6 text-[#a0958a]">
+          <div className="rounded-2xl border border-dashed border-(color:--c-d8cfc4) bg-white/55 p-6 text-[13px] leading-6 text-(color:--c-a0958a)">
             点大纲里的一个节点，这里显示它的详情。
           </div>
         )}
@@ -2339,12 +2339,12 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         createPortal(
           <div
             aria-hidden="true"
-            className={`pointer-events-none fixed ${LAYER.drag} flex max-w-[260px] items-center gap-2 rounded-xl bg-[#fffaf0]/95 px-3 py-1.5 text-[13px] text-[#403a35] shadow-[0_10px_26px_rgba(73,58,43,0.18)] ring-1 ring-[#d9b77a]/70`}
+            className={`pointer-events-none fixed ${LAYER.drag} flex max-w-[260px] items-center gap-2 rounded-xl bg-(color:--c-fffaf0)/95 px-3 py-1.5 text-[13px] text-(color:--c-403a35) shadow-[0_10px_26px_var(--c-r73-58-43-0_18)] ring-1 ring-(color:--c-d9b77a)/70`}
             style={{ left: drag.x + 14, top: drag.y + 12 }}
           >
-            <span className="tabular-nums text-[12px] text-[#a3907c]">{nodeNumber(work, dragged.id)}</span>
+            <span className="tabular-nums text-[12px] text-(color:--c-a3907c)">{nodeNumber(work, dragged.id)}</span>
             <span className="min-w-0 truncate font-medium">{dragged.title || "未命名节点"}</span>
-            {draggedBelow > 0 && <span className="shrink-0 text-[12px] text-[#a0958a]">+{draggedBelow}</span>}
+            {draggedBelow > 0 && <span className="shrink-0 text-[12px] text-(color:--c-a0958a)">+{draggedBelow}</span>}
           </div>,
           document.body,
         )}

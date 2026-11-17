@@ -3,10 +3,10 @@
  */
 
 /** 对应时间那枚小签：琥珀底、钟。 */
-export const TIME_TAG = "inline-flex min-w-0 items-center gap-1 rounded-md bg-[#f2e8d6] px-1.5 text-[#8b6c42]";
+export const TIME_TAG = "inline-flex min-w-0 items-center gap-1 rounded-md bg-(color:--c-f2e8d6) px-1.5 text-(color:--c-8b6c42)";
 
 /** 对应正文那枚小签：灰青底、页。 */
-export const REFS_TAG = "inline-flex min-w-0 items-center gap-1 rounded-md bg-[#e6ece9] px-1.5 text-[#4f6a64]";
+export const REFS_TAG = "inline-flex min-w-0 items-center gap-1 rounded-md bg-(color:--c-e6ece9) px-1.5 text-(color:--c-4f6a64)";
 
 /** 取自子节点的（自己没填）压淡。 */
 export const DERIVED = "opacity-55";

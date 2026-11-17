@@ -111,17 +111,17 @@ export function PersonaPanel() {
     return result;
   };
 
-  if (load.state === "loading") return <p className="text-[13px] text-[#a09585]">正在读取…</p>;
+  if (load.state === "loading") return <p className="text-[13px] text-(color:--c-a09585)">正在读取…</p>;
   if (load.state === "failed") {
     return (
       <div className="flex flex-col gap-3">
-        <p role="status" className="text-[13px] leading-5 text-[#5c554e]">
+        <p role="status" className="text-[13px] leading-5 text-(color:--c-5c554e)">
           {personaLoadFailed(load.detail)}
         </p>
         <button
           type="button"
           onClick={() => void reload()}
-          className="self-start rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] hover:bg-[#f7f3ec]"
+          className="self-start rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1.5 text-[12px] text-(color:--c-5c554e) hover:bg-(color:--c-f7f3ec)"
         >
           重试
         </button>
@@ -133,13 +133,13 @@ export function PersonaPanel() {
   return (
     <div data-persona-panel="" className="flex flex-col gap-4">
       {noneSelected(settings) && (
-        <p data-persona-none="" role="status" className="rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-5 text-[#9a5a00]">
+        <p data-persona-none="" role="status" className="rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[13px] leading-5 text-(color:--c-9a5a00)">
           {PERSONA_NONE_SELECTED}
         </p>
       )}
 
       <div>
-        <label className="flex items-center gap-2 text-[13px] font-medium text-[#3f3934]">
+        <label className="flex items-center gap-2 text-[13px] font-medium text-(color:--c-3f3934)">
           <input
             type="checkbox"
             data-persona-enabled=""
@@ -153,9 +153,9 @@ export function PersonaPanel() {
           />
           {PERSONA_ENABLE_LABEL}
         </label>
-        <p className="mt-1 text-[12px] leading-5 text-[#a09585]">{PERSONA_EXPLANATION}</p>
+        <p className="mt-1 text-[12px] leading-5 text-(color:--c-a09585)">{PERSONA_EXPLANATION}</p>
         {/* 「未改写完成前显示原文」（作者 11-12，缺省勾上）：开关关着也能改（同列表照常能编辑），下一轮起照它。 */}
-        <label className="mt-3 flex items-center gap-2 text-[13px] text-[#3f3934]">
+        <label className="mt-3 flex items-center gap-2 text-[13px] text-(color:--c-3f3934)">
           <input
             type="checkbox"
             data-persona-show-original=""
@@ -169,11 +169,11 @@ export function PersonaPanel() {
           />
           {PERSONA_SHOW_ORIGINAL_LABEL}
         </label>
-        <p className="mt-1 text-[12px] leading-5 text-[#a09585]">{PERSONA_SHOW_ORIGINAL_HINT}</p>
+        <p className="mt-1 text-[12px] leading-5 text-(color:--c-a09585)">{PERSONA_SHOW_ORIGINAL_HINT}</p>
       </div>
 
       {notice !== null && (
-        <p role="status" data-persona-notice={notice.failed ? "failed" : "saved"} className={`text-[13px] leading-5 ${notice.failed ? "text-[#9a5a00]" : "text-[#8d8277]"}`}>
+        <p role="status" data-persona-notice={notice.failed ? "failed" : "saved"} className={`text-[13px] leading-5 ${notice.failed ? "text-(color:--c-9a5a00)" : "text-(color:--c-8d8277)"}`}>
           {notice.text}
         </p>
       )}
@@ -198,10 +198,10 @@ export function PersonaPanel() {
           }}
         />
       ) : (
-        <section aria-label={PERSONA_LIST_LABEL} className="flex flex-col gap-2 border-t border-[#e1d8ce] pt-4">
-          {!settings.enabled && <p data-persona-off="" className="text-[12px] leading-5 text-[#a09585]">{PERSONA_OFF_NOTE}</p>}
+        <section aria-label={PERSONA_LIST_LABEL} className="flex flex-col gap-2 border-t border-(color:--c-e1d8ce) pt-4">
+          {!settings.enabled && <p data-persona-off="" className="text-[12px] leading-5 text-(color:--c-a09585)">{PERSONA_OFF_NOTE}</p>}
           {settings.personas.length === 0 ? (
-            <p data-persona-empty="" className="text-[13px] text-[#8d8277]">
+            <p data-persona-empty="" className="text-[13px] text-(color:--c-8d8277)">
               {PERSONA_EMPTY}
             </p>
           ) : (
@@ -213,21 +213,21 @@ export function PersonaPanel() {
                     key={persona.id}
                     data-persona-row={persona.id}
                     aria-current={active ? "true" : undefined}
-                    className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 ${active ? "border-[#c59a62] bg-[#fffaf0]" : "border-[#e1d8ce] bg-white"}`}
+                    className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 ${active ? "border-(color:--c-c59a62) bg-(color:--c-fffaf0)" : "border-(color:--c-e1d8ce) bg-white"}`}
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[13px] font-medium text-[#3f3934]">{persona.name}</div>
-                      <div className="truncate text-[12px] text-[#8d8277]">{personaSummary(persona)}</div>
+                      <div className="truncate text-[13px] font-medium text-(color:--c-3f3934)">{persona.name}</div>
+                      <div className="truncate text-[12px] text-(color:--c-8d8277)">{personaSummary(persona)}</div>
                     </div>
                     {active ? (
-                      <span className="shrink-0 rounded-md bg-[#f6e7c8] px-2 py-1 text-[12px] text-[#8b5716]">{PERSONA_IN_USE}</span>
+                      <span className="shrink-0 rounded-md bg-(color:--c-f6e7c8) px-2 py-1 text-[12px] text-(color:--c-8b5716)">{PERSONA_IN_USE}</span>
                     ) : (
                       <button
                         type="button"
                         data-persona-use={persona.id}
                         disabled={busy}
                         onClick={() => void write(() => setActivePersona(persona.id))}
-                        className="shrink-0 rounded-md border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] hover:bg-[#f7f3ec] disabled:opacity-60"
+                        className="shrink-0 rounded-md border border-(color:--c-d8cfc4) bg-white px-2.5 py-1 text-[12px] text-(color:--c-5c554e) hover:bg-(color:--c-f7f3ec) disabled:opacity-60"
                       >
                         {PERSONA_USE}
                       </button>
@@ -240,7 +240,7 @@ export function PersonaPanel() {
                         setNotice(null);
                         setEditing({ mode: "edit", persona });
                       }}
-                      className="shrink-0 rounded-md px-2 py-1 text-[12px] text-[#5c554e] hover:bg-[#f7f3ec] disabled:opacity-60"
+                      className="shrink-0 rounded-md px-2 py-1 text-[12px] text-(color:--c-5c554e) hover:bg-(color:--c-f7f3ec) disabled:opacity-60"
                     >
                       {PERSONA_EDIT}
                     </button>
@@ -249,7 +249,7 @@ export function PersonaPanel() {
                       data-persona-delete={persona.id}
                       disabled={busy}
                       onClick={() => setDeleting(persona)}
-                      className="shrink-0 rounded-md px-2 py-1 text-[12px] text-[#a0524a] hover:bg-[#f6e3df] disabled:opacity-60"
+                      className="shrink-0 rounded-md px-2 py-1 text-[12px] text-(color:--c-a0524a) hover:bg-(color:--c-f6e3df) disabled:opacity-60"
                     >
                       {PERSONA_DELETE}
                     </button>
@@ -266,7 +266,7 @@ export function PersonaPanel() {
               setNotice(null);
               setEditing({ mode: "new" });
             }}
-            className="self-start rounded-lg border border-dashed border-[#d8cfc4] px-3 py-1.5 text-[12px] text-[#5c554e] hover:bg-[#f7f3ec] disabled:opacity-60"
+            className="self-start rounded-lg border border-dashed border-(color:--c-d8cfc4) px-3 py-1.5 text-[12px] text-(color:--c-5c554e) hover:bg-(color:--c-f7f3ec) disabled:opacity-60"
           >
             ＋ {PERSONA_NEW}
           </button>
@@ -332,22 +332,22 @@ function PersonaModelSection({
   };
 
   return (
-    <section data-persona-model-section="" aria-label={PERSONA_MODEL_TITLE} className="border-t border-[#e1d8ce] pt-4">
-      <div className="mb-1.5 text-[13px] font-medium text-[#3f3934]">{PERSONA_MODEL_TITLE}</div>
-      <p className="mb-3 text-[12px] leading-5 text-[#a09585]">{PERSONA_MODEL_PURPOSE}</p>
+    <section data-persona-model-section="" aria-label={PERSONA_MODEL_TITLE} className="border-t border-(color:--c-e1d8ce) pt-4">
+      <div className="mb-1.5 text-[13px] font-medium text-(color:--c-3f3934)">{PERSONA_MODEL_TITLE}</div>
+      <p className="mb-3 text-[12px] leading-5 text-(color:--c-a09585)">{PERSONA_MODEL_PURPOSE}</p>
       {models !== null &&
         (models.length === 0 ? (
-          <p data-persona-no-models="" className="text-[13px] leading-5 text-[#a1968b]">{PERSONA_NO_MODELS}</p>
+          <p data-persona-no-models="" className="text-[13px] leading-5 text-(color:--c-a1968b)">{PERSONA_NO_MODELS}</p>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-1.5">
-              <span className="text-[12px] text-[#8d8277]">{PERSONA_MODEL_LABEL}</span>
+              <span className="text-[12px] text-(color:--c-8d8277)">{PERSONA_MODEL_LABEL}</span>
               <select
                 aria-label={PERSONA_MODEL_LABEL}
                 value={model ?? ""}
                 disabled={disabled || pending !== undefined}
                 onChange={(event) => void choose(event.target.value === "" ? null : event.target.value)}
-                className="max-w-[220px] rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[13px] text-[#3f3934]"
+                className="max-w-[220px] rounded-lg border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-[13px] text-(color:--c-3f3934)"
               >
                 <option value="">{PERSONA_MODEL_NONE}</option>
                 {models.map((one) => (
@@ -358,16 +358,16 @@ function PersonaModelSection({
                 {orphan !== null && <option value={orphan}>{orphanLabel}</option>}
               </select>
             </label>
-            {endpoint !== null && <span className="text-[12px] text-[#8d8277]">改写请求发往：{endpoint}</span>}
+            {endpoint !== null && <span className="text-[12px] text-(color:--c-8d8277)">改写请求发往：{endpoint}</span>}
           </div>
         ))}
       {failed !== null && (
-        <p role="status" className="mt-2 text-[13px] leading-5 text-[#9a5a00]">
+        <p role="status" className="mt-2 text-[13px] leading-5 text-(color:--c-9a5a00)">
           {failed}
         </p>
       )}
       {modelLine !== null && (
-        <p data-persona-model-line="" className="mt-2 text-[13px] leading-5 text-[#9a5a00]">
+        <p data-persona-model-line="" className="mt-2 text-[13px] leading-5 text-(color:--c-9a5a00)">
           {modelLine}
         </p>
       )}
@@ -406,9 +406,9 @@ function PersonaEditor({
           if (!result.ok) setRefused(personaWriteFailed(reasonFor(result.failure)));
         });
       }}
-      className="flex flex-col gap-3 border-t border-[#e1d8ce] pt-4"
+      className="flex flex-col gap-3 border-t border-(color:--c-e1d8ce) pt-4"
     >
-      <h3 className="text-[14px] font-medium text-[#3f3934]">{editing.mode === "edit" ? PERSONA_FORM_EDIT_TITLE : PERSONA_FORM_NEW_TITLE}</h3>
+      <h3 className="text-[14px] font-medium text-(color:--c-3f3934)">{editing.mode === "edit" ? PERSONA_FORM_EDIT_TITLE : PERSONA_FORM_NEW_TITLE}</h3>
       {FIELDS.map((field) => {
         const id = `persona-${field}`;
         const problem = problems[field];
@@ -419,37 +419,37 @@ function PersonaEditor({
           value: form[field],
           "aria-invalid": shown !== null ? true : undefined,
           onChange: (event: { target: { value: string } }) => setForm((was) => ({ ...was, [field]: event.target.value })),
-          className: `w-full rounded-lg border bg-white px-3 py-2 text-[13px] text-[#3f3934] outline-none focus:border-[#c59a62] ${shown !== null ? "border-[#d9a08f]" : "border-[#d8cfc4]"}`,
+          className: `w-full rounded-lg border bg-white px-3 py-2 text-[13px] text-(color:--c-3f3934) outline-none focus:border-(color:--c-c59a62) ${shown !== null ? "border-(color:--c-d9a08f)" : "border-(color:--c-d8cfc4)"}`,
         };
         return (
           <div key={field} data-persona-field={field}>
             <div className="mb-1 flex items-baseline justify-between gap-2">
-              <label htmlFor={id} className="text-[12px] font-medium text-[#5c554e]">
+              <label htmlFor={id} className="text-[12px] font-medium text-(color:--c-5c554e)">
                 {FIELD_LABELS[field]}
               </label>
-              <span data-persona-counter={field} className={`text-[11px] tabular-nums ${shown !== null ? "text-[#a0524a]" : "text-[#a09585]"}`}>
+              <span data-persona-counter={field} className={`text-[11px] tabular-nums ${shown !== null ? "text-(color:--c-a0524a)" : "text-(color:--c-a09585)"}`}>
                 {counterOf(field, form)}
               </span>
             </div>
             {field === "description" ? <textarea rows={8} placeholder={DESCRIPTION_PLACEHOLDER} {...common} /> : <input {...common} />}
-            {field === "description" && shown === null && <p className="mt-1 text-[11px] text-[#a09585]">{DESCRIPTION_HINT}</p>}
-            {shown !== null && <p className="mt-1 text-[11px] text-[#a0524a]">{shown}</p>}
+            {field === "description" && shown === null && <p className="mt-1 text-[11px] text-(color:--c-a09585)">{DESCRIPTION_HINT}</p>}
+            {shown !== null && <p className="mt-1 text-[11px] text-(color:--c-a0524a)">{shown}</p>}
           </div>
         );
       })}
       {refused !== null && (
-        <p data-persona-refused="" role="alert" className="rounded-lg bg-[#fbf0ec] px-3 py-2 text-[13px] leading-5 text-[#8f4a3c]">
+        <p data-persona-refused="" role="alert" className="rounded-lg bg-(color:--c-fbf0ec) px-3 py-2 text-[13px] leading-5 text-(color:--c-8f4a3c)">
           {refused}
         </p>
       )}
       <div className="flex justify-end gap-2">
-        <button type="button" onClick={onCancel} className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] hover:bg-[#f7f3ec]">
+        <button type="button" onClick={onCancel} className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-5c554e) hover:bg-(color:--c-f7f3ec)">
           {PERSONA_CANCEL}
         </button>
         <button
           type="submit"
           disabled={!canSave}
-          className="rounded-lg bg-[#172c2a] px-4 py-2 text-[13px] text-[#f6e7b0] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+          className="rounded-lg bg-(color:--c-172c2a) px-4 py-2 text-[13px] text-(color:--c-f6e7b0) transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)"
         >
           {PERSONA_SAVE}
         </button>

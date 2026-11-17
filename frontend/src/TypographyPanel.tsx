@@ -100,8 +100,8 @@ export function TypographyPanel({
       onClick={onPick}
       className={`rounded-md px-2 py-1 text-[13px] transition ${extra ?? ""} ${
         picked
-          ? "bg-[#f3e6d2] font-medium text-[#5a4526] ring-1 ring-[#dcc49a]"
-          : "text-[#6f6459] hover:bg-[#f4efe8]"
+          ? "bg-(color:--c-f3e6d2) font-medium text-(color:--c-5a4526) ring-1 ring-(color:--c-dcc49a)"
+          : "text-(color:--c-6f6459) hover:bg-(color:--c-f4efe8)"
       }`}
     >
       {label}
@@ -110,7 +110,7 @@ export function TypographyPanel({
 
   const row = (label: string, children: React.ReactNode) => (
     <div role="group" aria-label={label} className="flex items-start gap-3">
-      <span className="mt-1 w-[52px] shrink-0 text-[12px] text-[#a1968b]">{label}</span>
+      <span className="mt-1 w-[52px] shrink-0 text-[12px] text-(color:--c-a1968b)">{label}</span>
       <div className="flex flex-wrap gap-1">{children}</div>
     </div>
   );
@@ -124,7 +124,7 @@ export function TypographyPanel({
         aria-label="排版设置"
         title="排版设置（字体、字号、宽度、背景、首行缩进、段距）"
         onClick={() => setOpen((held) => !held)}
-        className={`${buttonClassName} ${open ? "bg-white ring-[#dfd2bd]" : ""}`}
+        className={`${buttonClassName} ${open ? "bg-white ring-(color:--c-dfd2bd)" : ""}`}
       >
         <Glyph name="typography" />
       </button>
@@ -139,7 +139,7 @@ export function TypographyPanel({
              那几样照旧跟着人走不跟着书走——撤掉的只是屏幕上这句话，理由写在
              `appearance.ts` 头上，判据在 `appearance.test.tsx`「换一本书，这几样一个
              都不跟着换」，两处都没动。 */
-          className={`absolute ${align === "end" ? "right-0" : "left-0"} top-[calc(100%+6px)] ${LAYER.popup} w-[320px] rounded-xl border border-[#e3dbd2] bg-white p-3 pb-3.5 shadow-[0_12px_32px_rgba(73,58,43,0.16)]`}
+          className={`absolute ${align === "end" ? "right-0" : "left-0"} top-[calc(100%+6px)] ${LAYER.popup} w-[320px] rounded-xl border border-(color:--c-e3dbd2) bg-white p-3 pb-3.5 shadow-[0_12px_32px_var(--c-r73-58-43-0_16)]`}
         >
           <div className="flex flex-col gap-2.5">
             {row(
@@ -187,8 +187,8 @@ export function TypographyPanel({
                   style={{ background: one.background, color: one.ink }}
                   className={`grid h-7 w-7 place-items-center rounded-md text-[12px] ring-1 transition ${
                     appearance.background === one.id
-                      ? "ring-2 ring-[#b87819]"
-                      : "ring-[#e0d8ce] hover:ring-[#c9bcae]"
+                      ? "ring-2 ring-(color:--c-b87819)"
+                      : "ring-(color:--c-e0d8ce) hover:ring-(color:--c-c9bcae)"
                   }`}
                 >
                   字

@@ -20,13 +20,13 @@ export function LineSettingsLive({ layers, lineId }: { layers: readonly LiveLaye
       <span
         data-live-line-settings=""
         data-live-current={faint ? undefined : ""}
-        className={`block rounded-lg border border-dashed px-3 py-1.5 text-[12.5px] leading-6 text-[#5a5149] ${
-          faint ? "border-[#e6d3ae]/50 bg-[#fdf7ec]/40" : "border-[#e6d3ae] bg-[#fdf7ec]"
+        className={`block rounded-lg border border-dashed px-3 py-1.5 text-[12.5px] leading-6 text-(color:--c-5a5149) ${
+          faint ? "border-(color:--c-e6d3ae)/50 bg-(color:--c-fdf7ec)/40" : "border-(color:--c-e6d3ae) bg-(color:--c-fdf7ec)"
         }`}
       >
         {change.rows.map((row) => (
           <span key={row.key} data-live-line-setting={row.key} className="flex flex-wrap items-baseline gap-x-2">
-            <span className="shrink-0 text-[12px] text-[#8b8177]">{row.label}</span>
+            <span className="shrink-0 text-[12px] text-(color:--c-8b8177)">{row.label}</span>
             {row.before !== "" && (
               <span data-diff="removed" className={`px-0.5 ${markClass("removed", faint)}`}>
                 {row.before}
@@ -37,12 +37,12 @@ export function LineSettingsLive({ layers, lineId }: { layers: readonly LiveLaye
                 {row.after}
               </span>
             ) : (
-              <span className="text-[#a79b8d]">（清空）</span>
+              <span className="text-(color:--c-a79b8d)">（清空）</span>
             )}
           </span>
         ))}
         {change.note !== null && (
-          <span data-live-line-settings-note="" className="block text-[12px] text-[#9a6b2f]">
+          <span data-live-line-settings-note="" className="block text-[12px] text-(color:--c-9a6b2f)">
             采纳后{change.note}
           </span>
         )}

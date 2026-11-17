@@ -228,14 +228,14 @@ export function CollabPane({
       <div
         ref={setNoticeSlot}
         data-collab-notice
-        className="flex shrink-0 flex-col gap-3 border-b border-[#e6ddd2] px-3 py-3 empty:hidden"
+        className="flex shrink-0 flex-col gap-3 border-b border-(color:--c-e6ddd2) px-3 py-3 empty:hidden"
       />
       <div hidden={!isLive} data-collab-view="live" className="flex min-h-0 flex-1 flex-col">
-        <header className="flex shrink-0 items-center gap-1.5 border-b border-[#e6ddd2] px-2 py-1.5">
+        <header className="flex shrink-0 items-center gap-1.5 border-b border-(color:--c-e6ddd2) px-2 py-1.5">
           <button
             type="button"
             onClick={onHistory}
-            className="flex shrink-0 items-center gap-0.5 rounded-lg px-2 py-1.5 text-[12px] text-[#75695f] transition hover:bg-[#ede6dc]"
+            className="flex shrink-0 items-center gap-0.5 rounded-lg px-2 py-1.5 text-[12px] text-(color:--c-75695f) transition hover:bg-(color:--c-ede6dc)"
           >
             <span aria-hidden="true" className="text-[14px] leading-none">
               ‹
@@ -243,8 +243,8 @@ export function CollabPane({
             列表
           </button>
           <div className="min-w-0 flex-1">
-            {chapterLabel !== null && <div className="truncate text-[11px] text-[#a0958a]">{chapterLabel}</div>}
-            <div className="truncate text-[13px] font-medium text-[#3f4844]">{title ?? "新对话"}</div>
+            {chapterLabel !== null && <div className="truncate text-[11px] text-(color:--c-a0958a)">{chapterLabel}</div>}
+            <div className="truncate text-[13px] font-medium text-(color:--c-3f4844)">{title ?? "新对话"}</div>
           </div>
           {/*
             作者 2026-09-12 选中的那一屏：「▸ 历史          ＋ 新对话」——历史在左、新对话在右。照原型 D 换成抬头之后
@@ -255,7 +255,7 @@ export function CollabPane({
             type="button"
             disabled={newThread.blocked}
             onClick={newThread.onNew}
-            className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#8b5716] transition hover:bg-[#efe7db] disabled:cursor-default disabled:text-[#c4bab0] disabled:hover:bg-transparent"
+            className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-(color:--c-8b5716) transition hover:bg-(color:--c-efe7db) disabled:cursor-default disabled:text-(color:--c-c4bab0) disabled:hover:bg-transparent"
           >
             ＋ 新对话
           </button>
@@ -295,7 +295,7 @@ export function CollabPane({
       {outerSlot === null && (
         // 后备：外面没给挂点（单独挂这一格）时，输入框的挂点在这一格最底下，三种视图下都在。空的时候（停用、还在认哪一条）收掉。
         // ~~故事计划页、世界观页走的是这一个~~——LB 起三页都由外面给（`variants/CollabDock.tsx`）。
-        <div ref={setPaneSlot} className="shrink-0 border-t border-[#e6ddd2] px-3 py-2 empty:hidden" />
+        <div ref={setPaneSlot} className="shrink-0 border-t border-(color:--c-e6ddd2) px-3 py-2 empty:hidden" />
       )}
     </div>
   );

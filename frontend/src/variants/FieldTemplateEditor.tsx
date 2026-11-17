@@ -193,7 +193,7 @@ export function FieldTemplateEditor({
             value=""
             disabled={readOnly}
             onChange={(event) => applyPreset(event.target.value)}
-            className="rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#5a5149] outline-none focus:border-[#c69745] disabled:opacity-50"
+            className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-[12px] text-(color:--c-5a5149) outline-none focus:border-(color:--c-c69745) disabled:opacity-50"
           >
             <option value="" disabled>
               套用预设…
@@ -207,7 +207,7 @@ export function FieldTemplateEditor({
         </div>
       )}
       {fields.length === 0 ? (
-        <p className="text-[13px] text-[#b0a498]">还没有字段。</p>
+        <p className="text-[13px] text-(color:--c-b0a498)">还没有字段。</p>
       ) : (
         <ul
           ref={(element) => {
@@ -227,7 +227,7 @@ export function FieldTemplateEditor({
                 data-field-row={field.id}
                 data-dragging={lifted ? "" : undefined}
                 onBlur={onRowBlur}
-                className={`group/field rounded-xl border border-[#e4ddd5] bg-white py-2 pl-1 pr-3 transition-opacity ${lifted ? "opacity-40" : ""}`}
+                className={`group/field rounded-xl border border-(color:--c-e4ddd5) bg-white py-2 pl-1 pr-3 transition-opacity ${lifted ? "opacity-40" : ""}`}
               >
                 <div className="flex items-center gap-2">
                   {/* 六点手柄：平时不实、位置留着（字不跳）；指到这一块、或者这一块里有键盘焦点才实。 */}
@@ -251,18 +251,18 @@ export function FieldTemplateEditor({
                     placeholder="字段名"
                     onChange={(event) => rename(field.id, event.target.value)}
                     onKeyDown={onTextKey}
-                    className="min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-1.5 py-1 text-[14px] font-medium text-[#3b3631] outline-none placeholder:font-normal placeholder:text-[#b5aca2] hover:border-[#efe8df] focus:border-[#c69745]"
+                    className="min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-1.5 py-1 text-[14px] font-medium text-(color:--c-3b3631) outline-none placeholder:font-normal placeholder:text-(color:--c-b5aca2) hover:border-(color:--c-efe8df) focus:border-(color:--c-c69745)"
                   />
                   {saved ? (
                     <>
                       <span
                         data-field-type={field.type}
-                        className="shrink-0 rounded-full bg-[#f4efe8] px-2 py-0.5 text-[12px] text-[#6d6258]"
+                        className="shrink-0 rounded-full bg-(color:--c-f4efe8) px-2 py-0.5 text-[12px] text-(color:--c-6d6258)"
                       >
                         {FIELD_TYPE_WORDS[field.type]}
                       </span>
                       {/* 平时收着（每个字段都挂一句太吵），指到这一块、焦点在这一块里才露出来。 */}
-                      <span className="shrink-0 whitespace-nowrap text-[11px] text-[#b0a498] opacity-0 transition group-focus-within/field:opacity-100 group-hover/field:opacity-100">
+                      <span className="shrink-0 whitespace-nowrap text-[11px] text-(color:--c-b0a498) opacity-0 transition group-focus-within/field:opacity-100 group-hover/field:opacity-100">
                         类型不能改，删掉再加一个
                       </span>
                     </>
@@ -272,7 +272,7 @@ export function FieldTemplateEditor({
                       value={field.type}
                       disabled={readOnly}
                       onChange={(event) => retype(field.id, event.target.value as FieldType)}
-                      className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#5a5149] outline-none focus:border-[#c69745] disabled:opacity-50"
+                      className="shrink-0 rounded-lg border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-[12px] text-(color:--c-5a5149) outline-none focus:border-(color:--c-c69745) disabled:opacity-50"
                     >
                       {FIELD_TYPES.map((type) => (
                         <option key={type} value={type}>
@@ -319,7 +319,7 @@ export function FieldTemplateEditor({
                             {/* 单选画圆点、多选画方块：一眼分得出这一格能选几个。 */}
                             <span
                               aria-hidden="true"
-                              className={`h-2 w-2 shrink-0 border border-[#c2b6a9] ${field.type === "single" ? "rounded-full" : "rounded-[2px]"}`}
+                              className={`h-2 w-2 shrink-0 border border-(color:--c-c2b6a9) ${field.type === "single" ? "rounded-full" : "rounded-[2px]"}`}
                             />
                             <input
                               aria-label="选项文字"
@@ -329,7 +329,7 @@ export function FieldTemplateEditor({
                               placeholder="选项文字"
                               onChange={(event) => relabel(field.id, option.id, event.target.value)}
                               onKeyDown={onTextKey}
-                              className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[13px] text-[#4d4540] outline-none placeholder:text-[#b5aca2] hover:border-[#efe8df] focus:border-[#c69745]"
+                              className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[13px] text-(color:--c-4d4540) outline-none placeholder:text-(color:--c-b5aca2) hover:border-(color:--c-efe8df) focus:border-(color:--c-c69745)"
                             />
                             <SmallButton
                               label={`删掉${optionLabel}`}
@@ -352,7 +352,7 @@ export function FieldTemplateEditor({
                       aria-label={`给${word}加选项`}
                       disabled={readOnly}
                       onClick={() => addOption(field.id)}
-                      className="mt-1 rounded-md px-1.5 py-0.5 text-[12px] text-[#927044] transition hover:bg-[#f7f3ee] disabled:opacity-50"
+                      className="mt-1 rounded-md px-1.5 py-0.5 text-[12px] text-(color:--c-927044) transition hover:bg-(color:--c-f7f3ee) disabled:opacity-50"
                     >
                       ＋ 加选项
                     </button>
@@ -368,7 +368,7 @@ export function FieldTemplateEditor({
         </ul>
       )}
       {problem !== null && (
-        <p data-template-problem="" aria-live="polite" className="mt-2 text-[12px] text-[#a4685c]">
+        <p data-template-problem="" aria-live="polite" className="mt-2 text-[12px] text-(color:--c-a4685c)">
           {problem}
         </p>
       )}
@@ -376,7 +376,7 @@ export function FieldTemplateEditor({
         type="button"
         disabled={readOnly}
         onClick={addField}
-        className="mt-2 rounded-lg px-2 py-1.5 text-[13px] text-[#927044] transition hover:bg-[#f7f3ee] disabled:opacity-50"
+        className="mt-2 rounded-lg px-2 py-1.5 text-[13px] text-(color:--c-927044) transition hover:bg-(color:--c-f7f3ee) disabled:opacity-50"
       >
         ＋ 加字段
       </button>
@@ -425,7 +425,7 @@ function SmallButton({
       aria-label={label}
       disabled={disabled}
       onClick={onClick}
-      className={`grid h-6 w-6 place-items-center rounded-md text-[13px] leading-none text-[#a79b90] transition hover:bg-[#f4efe8] disabled:opacity-30 disabled:hover:bg-transparent ${danger ? "hover:text-[#a66060]" : "hover:text-[#5a5149]"}`}
+      className={`grid h-6 w-6 place-items-center rounded-md text-[13px] leading-none text-(color:--c-a79b90) transition hover:bg-(color:--c-f4efe8) disabled:opacity-30 disabled:hover:bg-transparent ${danger ? "hover:text-(color:--c-a66060)" : "hover:text-(color:--c-5a5149)"}`}
     >
       {children}
     </button>

@@ -166,9 +166,9 @@ export function BookReplace({ query }: { query: string }) {
 
   return (
     <div data-book-replace="" className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 space-y-2.5 border-b border-[#e1d8ce] px-5 py-3">
+      <div className="shrink-0 space-y-2.5 border-b border-(color:--c-e1d8ce) px-5 py-3">
         <div className="flex items-center gap-3">
-          <span aria-hidden className="w-12 shrink-0 text-[13px] text-[#8d8277]">{REPLACE_WITH_LABEL}</span>
+          <span aria-hidden className="w-12 shrink-0 text-[13px] text-(color:--c-8d8277)">{REPLACE_WITH_LABEL}</span>
           <input
             data-replace-input=""
             aria-label={REPLACE_WITH_LABEL}
@@ -177,9 +177,9 @@ export function BookReplace({ query }: { query: string }) {
               setReplaceWith(event.target.value);
               setPreview(null);
             }}
-            className="min-w-0 flex-1 rounded-lg border border-[#e1d8ce] bg-white px-3 py-1.5 text-[14px] text-[#3f3934] outline-none focus:border-[#b9a98f]"
+            className="min-w-0 flex-1 rounded-lg border border-(color:--c-e1d8ce) bg-white px-3 py-1.5 text-[14px] text-(color:--c-3f3934) outline-none focus:border-(color:--c-b9a98f)"
           />
-          <label className="flex shrink-0 items-center gap-1.5 text-[13px] text-[#5c554e]">
+          <label className="flex shrink-0 items-center gap-1.5 text-[13px] text-(color:--c-5c554e)">
             <input
               type="checkbox"
               checked={matchCase}
@@ -192,9 +192,9 @@ export function BookReplace({ query }: { query: string }) {
           </label>
         </div>
         <fieldset className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <legend className="mb-1 text-[12px] text-[#8d8277]">{REPLACE_SCOPE_LABEL}</legend>
+          <legend className="mb-1 text-[12px] text-(color:--c-8d8277)">{REPLACE_SCOPE_LABEL}</legend>
           {REPLACE_CATEGORIES.map((category) => (
-            <label key={category.key} className="flex items-center gap-1.5 text-[13px] text-[#3f3934]">
+            <label key={category.key} className="flex items-center gap-1.5 text-[13px] text-(color:--c-3f3934)">
               <input
                 type="checkbox"
                 data-replace-category={category.key}
@@ -214,7 +214,7 @@ export function BookReplace({ query }: { query: string }) {
             data-replace-preview=""
             disabled={busy !== null || pickedCategories(pick).length === 0}
             onClick={() => void onPreview()}
-            className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-default disabled:text-[#b5aca2]"
+            className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1.5 text-[13px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-default disabled:text-(color:--c-b5aca2)"
           >
             {busy === "preview" ? PREVIEW_LOADING : PREVIEW_LABEL}
           </button>
@@ -224,14 +224,14 @@ export function BookReplace({ query }: { query: string }) {
               data-replace-undo=""
               disabled={busy !== null || writeBlocked !== null}
               onClick={() => void onUndo()}
-              className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#8b5716] transition hover:bg-[#f7f3ec] disabled:cursor-default disabled:text-[#b5aca2]"
+              className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1.5 text-[13px] text-(color:--c-8b5716) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-default disabled:text-(color:--c-b5aca2)"
             >
               {busy === "undo" ? UNDOING : UNDO_REPLACE}
             </button>
           )}
         </div>
         {notice !== null && (
-          <p role="status" data-replace-notice="" className="text-[12px] leading-5 text-[#8b5716]">
+          <p role="status" data-replace-notice="" className="text-[12px] leading-5 text-(color:--c-8b5716)">
             {notice}
           </p>
         )}
@@ -239,13 +239,13 @@ export function BookReplace({ query }: { query: string }) {
       {preview !== null && sections !== null && (
         <>
           <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2" data-replace-preview-list="">
-            <p className="px-2 py-1 text-[12px] text-[#8d8277]">{previewSummary(preview)}</p>
+            <p className="px-2 py-1 text-[12px] text-(color:--c-8d8277)">{previewSummary(preview)}</p>
             {sections.open.map((row) => (
               <PreviewRow key={row.key} row={row} field={rowField(session.planWork, row)} replaceWith={replaceWith} checked={checked.has(row.key)} onToggle={() => toggleRow(row.key)} />
             ))}
             {sections.locked.length > 0 && (
               <section data-replace-locked="" className="mt-3">
-                <h3 className="px-2 py-1 text-[12px] font-medium text-[#8d8277]">{LOCKED_SECTION}</h3>
+                <h3 className="px-2 py-1 text-[12px] font-medium text-(color:--c-8d8277)">{LOCKED_SECTION}</h3>
                 {sections.locked.map((row) => (
                   <PreviewRow key={row.key} row={row} field={rowField(session.planWork, row)} replaceWith={replaceWith} checked={checked.has(row.key)} onToggle={() => toggleRow(row.key)} />
                 ))}
@@ -253,26 +253,26 @@ export function BookReplace({ query }: { query: string }) {
             )}
             {sections.skipped.length > 0 && (
               <section data-replace-skipped="" className="mt-3">
-                <h3 className="px-2 py-1 text-[12px] font-medium text-[#8d8277]">{SKIPPED_SECTION}</h3>
+                <h3 className="px-2 py-1 text-[12px] font-medium text-(color:--c-8d8277)">{SKIPPED_SECTION}</h3>
                 {sections.skipped.map((row) => (
                   <PreviewRow key={row.key} row={row} field={rowField(session.planWork, row)} replaceWith={replaceWith} checked={false} onToggle={null} />
                 ))}
               </section>
             )}
             {choiceHitCount(preview) > 0 && (
-              <p data-replace-choice-note="" className="mt-3 px-2 text-[12px] leading-5 text-[#8d8277]" title={CHOICE_NOTE}>
+              <p data-replace-choice-note="" className="mt-3 px-2 text-[12px] leading-5 text-(color:--c-8d8277)" title={CHOICE_NOTE}>
                 {choiceHitsNote(choiceHitCount(preview))}
               </p>
             )}
           </div>
-          <div className="flex shrink-0 items-center justify-end gap-3 border-t border-[#e1d8ce] px-5 py-3">
-            {writeBlocked !== null && <p className="mr-auto text-[12px] leading-5 text-[#a1968b]">{writeBlocked}</p>}
+          <div className="flex shrink-0 items-center justify-end gap-3 border-t border-(color:--c-e1d8ce) px-5 py-3">
+            {writeBlocked !== null && <p className="mr-auto text-[12px] leading-5 text-(color:--c-a1968b)">{writeBlocked}</p>}
             <button
               type="button"
               data-replace-run=""
               disabled={busy !== null || count === 0 || writeBlocked !== null}
               onClick={() => void onReplace()}
-              className="rounded-lg bg-[#2f4f4a] px-4 py-2 text-[13px] text-[#f2f7f5] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+              className="rounded-lg bg-(color:--c-2f4f4a) px-4 py-2 text-[13px] text-(color:--c-f2f7f5) transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)"
             >
               {busy === "replace" ? REPLACING : replaceButtonLabel(count)}
             </button>
@@ -301,28 +301,28 @@ function PreviewRow({
   const title = rowTitle(row);
   const skip = skipReasonText(row);
   return (
-    <div data-replace-row={row.key} data-replace-row-locked={row.locked ? "" : undefined} className="rounded-lg px-2 py-1.5 hover:bg-[#f7f3ec]">
-      <label className="flex items-baseline gap-2 text-[13px] text-[#3f3934]">
+    <div data-replace-row={row.key} data-replace-row-locked={row.locked ? "" : undefined} className="rounded-lg px-2 py-1.5 hover:bg-(color:--c-f7f3ec)">
+      <label className="flex items-baseline gap-2 text-[13px] text-(color:--c-3f3934)">
         {onToggle !== null ? <input type="checkbox" checked={checked} onChange={onToggle} aria-label={`替换${title}的${field}`} /> : <span className="w-[13px]" />}
         <span className="min-w-0 flex-1 truncate">
           {title}
-          <span className="ml-1.5 text-[12px] text-[#8d8277]">{field}</span>
+          <span className="ml-1.5 text-[12px] text-(color:--c-8d8277)">{field}</span>
         </span>
-        <span className="shrink-0 text-[12px] text-[#8d8277]">{row.count} 处</span>
+        <span className="shrink-0 text-[12px] text-(color:--c-8d8277)">{row.count} 处</span>
       </label>
       <ul className="ml-[21px] mt-0.5 space-y-0.5">
         {row.snippets.map((one, index) => (
-          <li key={index} className="truncate text-[12px] leading-5 text-[#6f665d]">
+          <li key={index} className="truncate text-[12px] leading-5 text-(color:--c-6f665d)">
             {one.before}
-            <del className="bg-[#f6e3df] text-[#9a5b4f]">{one.match}</del>
-            {skip === null && <ins className="bg-[#e3efe2] text-[#3f6b46] no-underline">{replaceWith}</ins>}
+            <del className="bg-(color:--c-f6e3df) text-(color:--c-9a5b4f)">{one.match}</del>
+            {skip === null && <ins className="bg-(color:--c-e3efe2) text-(color:--c-3f6b46) no-underline">{replaceWith}</ins>}
             {one.after}
           </li>
         ))}
         {/* 后端最多给前 5 处的前后几个字（合同 `snippets`）：多出来的说一句，不让作者以为只有这几处。 */}
-        {row.count > row.snippets.length && <li className="text-[12px] leading-5 text-[#a1968b]">{moreSnippets(row.count - row.snippets.length)}</li>}
+        {row.count > row.snippets.length && <li className="text-[12px] leading-5 text-(color:--c-a1968b)">{moreSnippets(row.count - row.snippets.length)}</li>}
       </ul>
-      {skip !== null && <p className="ml-[21px] text-[12px] leading-5 text-[#9a5b4f]">{skip}</p>}
+      {skip !== null && <p className="ml-[21px] text-[12px] leading-5 text-(color:--c-9a5b4f)">{skip}</p>}
     </div>
   );
 }

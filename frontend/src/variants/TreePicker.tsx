@@ -161,18 +161,18 @@ export function TreePicker(props: TreePickerProps) {
 
   return (
     <div
-      className={`absolute inset-0 ${LAYER.confirm} grid place-items-start bg-[#172c2a]/35 pt-20 backdrop-blur-[2px]`}
+      className={`absolute inset-0 ${LAYER.confirm} grid place-items-start bg-(color:--c-172c2a)/35 pt-20 backdrop-blur-[2px]`}
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-label={title}
-        className="mx-auto flex max-h-[70vh] w-[520px] flex-col overflow-hidden rounded-2xl border border-white/40 bg-[#fffdf9] shadow-2xl"
+        className="mx-auto flex max-h-[70vh] w-[520px] flex-col overflow-hidden rounded-2xl border border-white/40 bg-(color:--c-fffdf9) shadow-2xl"
         onClick={(event) => event.stopPropagation()}
         onKeyDown={onArrow}
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-[#e1d8ce] px-5 py-3">
-          <div className="text-[14px] font-medium text-[#4c443c]">{title}</div>
+        <div className="flex shrink-0 items-center justify-between border-b border-(color:--c-e1d8ce) px-5 py-3">
+          <div className="text-[14px] font-medium text-(color:--c-4c443c)">{title}</div>
           <div className="flex shrink-0 items-center gap-1.5">
             {insert && (
               <button
@@ -200,8 +200,8 @@ export function TreePicker(props: TreePickerProps) {
                 }}
                 className={`rounded-md px-2 py-1 text-[13px] leading-4 transition ${
                   inserting
-                    ? "bg-[#b87819] text-white"
-                    : "bg-[#f0ece6] text-[#9e9388] hover:text-[#5a5149]"
+                    ? "bg-(color:--c-b87819) text-white"
+                    : "bg-(color:--c-f0ece6) text-(color:--c-9e9388) hover:text-(color:--c-5a5149)"
                 }`}
               >
                 ＋
@@ -210,7 +210,7 @@ export function TreePicker(props: TreePickerProps) {
             <button
               type="button"
               onClick={onClose}
-              className="rounded-md bg-[#f0ece6] px-2 py-1 text-[12px] text-[#9e9388] hover:text-[#5a5149]"
+              className="rounded-md bg-(color:--c-f0ece6) px-2 py-1 text-[12px] text-(color:--c-9e9388) hover:text-(color:--c-5a5149)"
             >
               Esc
             </button>
@@ -233,7 +233,7 @@ export function TreePicker(props: TreePickerProps) {
         />
 
         {footer && (
-          <div className="shrink-0 border-t border-[#eee5da] px-3 py-2">
+          <div className="shrink-0 border-t border-(color:--c-eee5da) px-3 py-2">
             {footer}
           </div>
         )}

@@ -87,10 +87,10 @@ function railKindOn(tabs: TabsApi): TabKind | null {
  * 弹出来的那两项（浮窗、更多）开着时**不**穿选中那一身：选中说的是「现在在哪一页」，它们不是页。
  */
 export const RAIL_ITEM_CLASS =
-  "flex w-14 flex-col items-center gap-[3px] rounded-xl pb-[6px] pt-[7px] text-[#6f655c] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[#c59a62]";
+  "flex w-14 flex-col items-center gap-[3px] rounded-xl pb-[6px] pt-[7px] text-(color:--c-6f655c) outline-none transition-colors focus-visible:ring-2 focus-visible:ring-(color:--c-c59a62)";
 const ITEM_CLASS = RAIL_ITEM_CLASS;
-const ITEM_ON = "bg-[#fffdf9] text-[#8b5716] shadow-sm";
-export const RAIL_ITEM_OFF = "hover:bg-[#fffdf9]/55 hover:text-[#38332e]";
+const ITEM_ON = "bg-(color:--c-fffdf9) text-(color:--c-8b5716) shadow-sm";
+export const RAIL_ITEM_OFF = "hover:bg-(color:--c-fffdf9)/55 hover:text-(color:--c-38332e)";
 const ITEM_OFF = RAIL_ITEM_OFF;
 
 /**
@@ -146,10 +146,10 @@ function ItemBody({ glyph, label, on }: { glyph: string; label: string; on: bool
 /** 「创作」「故事计划」「世界观」那三处：细线中间一行小字，不能点。 */
 function Divider({ label }: { label: string }) {
   return (
-    <div aria-hidden="true" className="mb-1 mt-[10px] flex w-14 items-center gap-1 text-[10px] tracking-[0.08em] text-[#a1968b]">
-      <i className="h-px flex-1 bg-[#d8cfc4]" />
+    <div aria-hidden="true" className="mb-1 mt-[10px] flex w-14 items-center gap-1 text-[10px] tracking-[0.08em] text-(color:--c-a1968b)">
+      <i className="h-px flex-1 bg-(color:--c-d8cfc4)" />
       <b className="whitespace-nowrap font-medium">{label}</b>
-      <i className="h-px flex-1 bg-[#d8cfc4]" />
+      <i className="h-px flex-1 bg-(color:--c-d8cfc4)" />
     </div>
   );
 }
@@ -311,7 +311,7 @@ export function IconRail({
         1280×800 放得下~~——窗口矮过整条（约 600px），中间那几组换页的会被挤出窗口、点不到（e2e 在 330～480 高的窗口里量到「设定卡」在视口外）。
         所以只让中间那几组自己竖着滚（`data-rail-pages`，不显滚动条），书架钉在顶上、浮窗 / 设置 / 更多钉在底下，弹出去的东西不经过会裁的那一层。
       */
-      className="flex h-full shrink-0 flex-col items-center border-r border-[#ded4c9] bg-[#ece5dc] py-3"
+      className="flex h-full shrink-0 flex-col items-center border-r border-(color:--c-ded4c9) bg-(color:--c-ece5dc) py-3"
     >
       {exit !== null && (
         <>
@@ -338,7 +338,7 @@ export function IconRail({
           <ItemBody glyph="railSidebar" label="侧栏" on={false} />
         </button>
       )}
-      {(exit !== null || tabs !== null) && <div aria-hidden="true" className="mt-[10px] h-px w-9 bg-[#d8cfc4]" />}
+      {(exit !== null || tabs !== null) && <div aria-hidden="true" className="mt-[10px] h-px w-9 bg-(color:--c-d8cfc4)" />}
       <div ref={pagesRef} data-rail-pages="" className="flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto [scrollbar-width:none]">
       {/* 里面这一层不被压（`shrink-0`）：量它就是中间那几组的自然高（挪不挪进「更多」照它算）。`flex-col` 让第一组的上外边距算在它里头、不漏出去。 */}
       <div ref={listRef} data-rail-pages-list="" className="flex w-full shrink-0 flex-col items-center py-px">
@@ -369,7 +369,7 @@ export function IconRail({
       ))}
       </div>
       </div>
-      <div data-rail-bottom="" className="mt-3 flex w-14 shrink-0 flex-col items-center gap-[2px] border-t border-[#ded4c9] pt-2">
+      <div data-rail-bottom="" className="mt-3 flex w-14 shrink-0 flex-col items-center gap-[2px] border-t border-(color:--c-ded4c9) pt-2">
         {/* 调试（单子 order-debug-mode 第 1 节：「侧边栏有一个单独的调试按钮在历史上，也在左下方的区里」）：开发者模式开着才有。 */}
         {developer && !inMenu.has("debug") && pageButton("debug")}
         {!inMenu.has("history") && pageButton("history")}
@@ -400,7 +400,7 @@ const RAIL_PAGES: Record<RailPage, { label: string; glyph: string }> = {
 const RAIL_BOTTOM_ORDER: readonly RailSqueezable[] = ["debug", "history", "float", "settings"];
 
 /** 「更多」菜单里一行（同 `VariantA` 递进来的那几行：图标 + 名字）。 */
-const MENU_ROW = "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]";
+const MENU_ROW = "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-(color:--c-f5f1eb)";
 
 /** 挪进「更多」里的调试 / 历史 / 设置：当前在那一页时同图标栏里那一颗一样标出来（琥珀色字、加粗、`aria-current="page"`）。 */
 function MovedPageRow({ page, on, onClick }: { page: RailPage; on: boolean; onClick: () => void }) {
@@ -410,7 +410,7 @@ function MovedPageRow({ page, on, onClick }: { page: RailPage; on: boolean; onCl
       data-rail-more-moved={page}
       aria-current={on ? "page" : undefined}
       onClick={onClick}
-      className={`${MENU_ROW} ${on ? "bg-[#f5f1eb] font-semibold text-[#8b5716]" : ""}`}
+      className={`${MENU_ROW} ${on ? "bg-(color:--c-f5f1eb) font-semibold text-(color:--c-8b5716)" : ""}`}
     >
       <Glyph name={RAIL_PAGES[page].glyph} />
       {RAIL_PAGES[page].label}
@@ -471,7 +471,7 @@ function MoreButton({
       >
         <ItemBody glyph="railMore" label="更多" on={false} />
         {currentInside && (
-          <span data-rail-more-current="" aria-hidden="true" className="absolute right-[13px] top-[6px] h-[6px] w-[6px] rounded-full bg-[#8b5716]" />
+          <span data-rail-more-current="" aria-hidden="true" className="absolute right-[13px] top-[6px] h-[6px] w-[6px] rounded-full bg-(color:--c-8b5716)" />
         )}
       </button>
       {floatSlot !== null && <div ref={floatSlot} data-rail-float-slot={FLOAT_SLOT_IN_MENU} className="contents" />}
@@ -479,7 +479,7 @@ function MoreButton({
         // 同原来作品菜单：一层普通的框，里面是按钮（不标 `role="menu"`：那要求里面是 `menuitem`、方向键走，原来那张也不是）。
         <div
           data-rail-more-menu=""
-          className={`absolute bottom-0 left-full ml-2 ${LAYER.popup} w-52 rounded-xl border border-[#d8cfc4] bg-white p-1.5 text-[#4d4742] shadow-xl`}
+          className={`absolute bottom-0 left-full ml-2 ${LAYER.popup} w-52 rounded-xl border border-(color:--c-d8cfc4) bg-white p-1.5 text-(color:--c-4d4742) shadow-xl`}
         >
           {moved(() => setOpen(false))}
           {menu(() => setOpen(false))}

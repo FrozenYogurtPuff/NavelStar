@@ -43,7 +43,7 @@ import {
 /** 范围小签的样子：按下去的实心、没按的描边。 */
 function scopeChipClass(pressed: boolean): string {
   return `rounded-full border px-2 py-0.5 text-[11px] leading-4 transition disabled:cursor-not-allowed ${
-    pressed ? "border-[#172c2a] bg-[#172c2a] text-[#f6e7b0]" : "border-[#d8cfc4] bg-white text-[#5c554e] hover:bg-[#f7f3ec]"
+    pressed ? "border-(color:--c-172c2a) bg-(color:--c-172c2a) text-(color:--c-f6e7b0)" : "border-(color:--c-d8cfc4) bg-white text-(color:--c-5c554e) hover:bg-(color:--c-f7f3ec)"
   }`;
 }
 
@@ -122,11 +122,11 @@ export function WritingRulesPanel() {
             data-rule-row={rule.id}
             data-live-mark={mark?.of}
             data-live-faint={mark?.faint ? "" : undefined}
-            className={`rounded-lg border border-[#e1d8ce] p-3 ${mark !== undefined ? liveMarkClass(mark) : "bg-white"}`}
+            className={`rounded-lg border border-(color:--c-e1d8ce) p-3 ${mark !== undefined ? liveMarkClass(mark) : "bg-white"}`}
           >
             {textDiff !== undefined ? (
               <LiveHit className="block w-full" faint={mark?.faint}>
-                <div data-live-rule-text="" className="w-full whitespace-pre-wrap break-words text-[13px] leading-6 text-[#3f3934]">
+                <div data-live-rule-text="" className="w-full whitespace-pre-wrap break-words text-[13px] leading-6 text-(color:--c-3f3934)">
                   <LiveCharDiff before={textDiff.before} after={textDiff.after} editable />
                 </div>
               </LiveHit>
@@ -144,13 +144,13 @@ export function WritingRulesPanel() {
               }
               onBlur={commit}
               rows={2}
-              className={`w-full resize-none rounded-md bg-transparent text-[13px] leading-6 outline-none focus:bg-[#fbf8f3] ${
-                rule.enabled ? "text-[#3f3934]" : "text-[#a79b8d]"
+              className={`w-full resize-none rounded-md bg-transparent text-[13px] leading-6 outline-none focus:bg-(color:--c-fbf8f3) ${
+                rule.enabled ? "text-(color:--c-3f3934)" : "text-(color:--c-a79b8d)"
               }`}
             />
             )}
             {scopeDiff !== undefined ? (
-              <span data-live-rule-scope="" className="mt-2 flex items-center gap-2 text-[12px] text-[#5c554e]">
+              <span data-live-rule-scope="" className="mt-2 flex items-center gap-2 text-[12px] text-(color:--c-5c554e)">
                 <span>{RULES_SCOPE_LABEL}</span>
                 <LiveWholeDiff diff={{ ...scopeDiff, faint: mark?.faint }} />
               </span>
@@ -160,7 +160,7 @@ export function WritingRulesPanel() {
                 aria-label={`第 ${index + 1} 条写作守则的${RULES_SCOPE_LABEL}`}
                 className="mt-2 flex flex-wrap items-center gap-1.5"
               >
-                <span className="mr-1 text-[11px] text-[#a09585]">{RULES_SCOPE_LABEL}</span>
+                <span className="mr-1 text-[11px] text-(color:--c-a09585)">{RULES_SCOPE_LABEL}</span>
                 {/* 「全部」：一档都不勾。按下去就是清掉所有勾。 */}
                 <button
                   type="button"
@@ -186,14 +186,14 @@ export function WritingRulesPanel() {
                 ))}
               </div>
             )}
-            <div className="mt-2 flex items-center justify-between gap-3 border-t border-[#f0eae2] pt-2">
+            <div className="mt-2 flex items-center justify-between gap-3 border-t border-(color:--c-f0eae2) pt-2">
               {enabledDiff !== undefined ? (
-                <span data-live-rule-enabled="" className="flex items-center gap-2 text-[12px] text-[#5c554e]">
+                <span data-live-rule-enabled="" className="flex items-center gap-2 text-[12px] text-(color:--c-5c554e)">
                   <span>{RULES_ENABLED_LABEL}</span>
                   <LiveWholeDiff diff={{ ...enabledDiff, faint: mark?.faint }} />
                 </span>
               ) : (
-              <label className="flex items-center gap-2 text-[12px] text-[#5c554e]">
+              <label className="flex items-center gap-2 text-[12px] text-(color:--c-5c554e)">
                 <input
                   type="checkbox"
                   checked={rule.enabled}
@@ -215,7 +215,7 @@ export function WritingRulesPanel() {
               </label>
               )}
               {markLabel !== undefined && (
-                <span className="rounded bg-white/70 px-1.5 text-[11px] text-[#7c6f63]">{markLabel}</span>
+                <span className="rounded bg-white/70 px-1.5 text-[11px] text-(color:--c-7c6f63)">{markLabel}</span>
               )}
               <button
                 type="button"
@@ -229,7 +229,7 @@ export function WritingRulesPanel() {
                     return true;
                   });
                 }}
-                className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#a4685c] transition hover:bg-[#f2e0da]"
+                className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-(color:--c-a4685c) transition hover:bg-(color:--c-f2e0da)"
               >
                 {RULES_DELETE_LABEL}
               </button>
@@ -240,10 +240,10 @@ export function WritingRulesPanel() {
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-[12px] leading-5 text-[#a09585]">{RULES_EXPLANATION}</p>
+      <p className="text-[12px] leading-5 text-(color:--c-a09585)">{RULES_EXPLANATION}</p>
 
       {rules.length === 0 && draft === null ? (
-        <p className="text-[13px] leading-5 text-[#5c554e]">{RULES_EMPTY}</p>
+        <p className="text-[13px] leading-5 text-(color:--c-5c554e)">{RULES_EMPTY}</p>
       ) : null}
 
       {/* 新添那一条的绿影摆在最前：守则只追加，这一族没有「排在谁后面」。 */}
@@ -256,7 +256,7 @@ export function WritingRulesPanel() {
         if (members.length === 0) return null;
         return (
           <section key={group.key} data-rule-group={group.key} aria-label={`写作守则 · ${group.title}`} className="flex flex-col gap-2">
-            <h3 className="text-[12px] font-medium text-[#8d8277]">{group.title}</h3>
+            <h3 className="text-[12px] font-medium text-(color:--c-8d8277)">{group.title}</h3>
             <ul className="flex flex-col gap-3">{members.map((rule) => renderRow(rule, rules.indexOf(rule)))}</ul>
           </section>
         );
@@ -266,25 +266,25 @@ export function WritingRulesPanel() {
         <button
           type="button"
           onClick={() => setDraft("")}
-          className="self-start rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+          className="self-start rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1.5 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec)"
         >
           {RULES_ADD_LABEL}
         </button>
       ) : (
-        <div className="rounded-lg border border-[#d8cfc4] bg-white p-3">
+        <div className="rounded-lg border border-(color:--c-d8cfc4) bg-white p-3">
           <textarea
             aria-label={RULES_DRAFT_LABEL}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             rows={2}
             placeholder="比如：对话多一点，别大段描写心理。"
-            className="w-full resize-none rounded-md bg-transparent text-[13px] leading-6 text-[#3f3934] outline-none placeholder:text-[#b5aca2]"
+            className="w-full resize-none rounded-md bg-transparent text-[13px] leading-6 text-(color:--c-3f3934) outline-none placeholder:text-(color:--c-b5aca2)"
           />
           <div className="mt-2 flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={() => setDraft(null)}
-              className="rounded-lg px-3 py-1.5 text-[12px] text-[#8d8277] transition hover:bg-[#f5f1eb]"
+              className="rounded-lg px-3 py-1.5 text-[12px] text-(color:--c-8d8277) transition hover:bg-(color:--c-f5f1eb)"
             >
               取消
             </button>
@@ -292,7 +292,7 @@ export function WritingRulesPanel() {
               type="button"
               onClick={add}
               disabled={problem !== null}
-              className="rounded-lg bg-[#172c2a] px-3 py-1.5 text-[12px] text-[#f6e7b0] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+              className="rounded-lg bg-(color:--c-172c2a) px-3 py-1.5 text-[12px] text-(color:--c-f6e7b0) transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)"
             >
               {RULES_SUBMIT_LABEL}
             </button>

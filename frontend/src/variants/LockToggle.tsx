@@ -26,7 +26,7 @@ const LOOK_CLASS: Record<LockLook, string> = {
  * 没锁时叠在那一行最右边、上下居中（那一行要 `relative`），带一层底色（同悬停那一行：`bg-white/60` 叠在纸色上）盖住底下的字：时间轴那几行
  * （右边摆着「2节点·3快照」，没锁的行个个让出一格的话「青绫抵司」就被截成「青绫…」）。
  */
-export const LOCK_FLOAT_RIGHT = "absolute right-0 top-1/2 -translate-y-1/2 bg-[#fbf9f6]";
+export const LOCK_FLOAT_RIGHT = "absolute right-0 top-1/2 -translate-y-1/2 bg-(color:--c-fbf9f6)";
 
 const GLYPH: Record<LockLook, string> = {
   none: "lockOpen",
@@ -96,7 +96,7 @@ export const LockButton = memo(function LockButton({
         onToggle();
       }}
       // 颜色固定一种（不随那一行的字色：节拍那一行的字是节拍色，锁跟着变色就成了另一种东西），四种样子靠深浅、形状分。
-      className={`inline-grid h-5 w-5 shrink-0 cursor-pointer place-items-center rounded text-[13px] leading-none text-[#6f6459] transition-opacity hover:bg-black/[0.06] ${LOOK_CLASS[view.look]} ${view.look === "none" ? `${reveal} ${openClass}` : ""} ${className}`}
+      className={`inline-grid h-5 w-5 shrink-0 cursor-pointer place-items-center rounded text-[13px] leading-none text-(color:--c-6f6459) transition-opacity hover:bg-black/[0.06] ${LOOK_CLASS[view.look]} ${view.look === "none" ? `${reveal} ${openClass}` : ""} ${className}`}
     >
       <Glyph name={GLYPH[view.look]} className={view.look === "partial" ? "text-[0.82em]" : ""} />
     </button>

@@ -65,10 +65,10 @@ export function CardFieldValues({
       .filter((one) => one.text !== "" || one.diff !== undefined);
     if (shown.length === 0) return null;
     return (
-      <span data-card-field-values="compact" className="truncate text-[12px] text-[#8a7f75]">
+      <span data-card-field-values="compact" className="truncate text-[12px] text-(color:--c-8a7f75)">
         {shown.map(({ field, text, diff }, at) => (
           <span key={field.id} data-field-name={field.name} title={`${field.name}：${text}`}>
-            {at > 0 && <span className="px-1 text-[#c9bfb5]">·</span>}
+            {at > 0 && <span className="px-1 text-(color:--c-c9bfb5)">·</span>}
             {diff !== undefined ? <LiveWholeDiff diff={diff} /> : text}
           </span>
         ))}
@@ -83,9 +83,9 @@ export function CardFieldValues({
         const text = valueDisplay(field, values[field.id]);
         return (
           <div key={field.id} data-field-name={field.name} className="contents">
-            <dt className="text-[#8a7f75]">{field.name}</dt>
-            <dd className="min-w-0 text-[#3d3530]">
-              {diff !== undefined ? <LiveWholeDiff diff={diff} /> : text === "" ? <span className="text-[#c9bfb5]">未填</span> : text}
+            <dt className="text-(color:--c-8a7f75)">{field.name}</dt>
+            <dd className="min-w-0 text-(color:--c-3d3530)">
+              {diff !== undefined ? <LiveWholeDiff diff={diff} /> : text === "" ? <span className="text-(color:--c-c9bfb5)">未填</span> : text}
             </dd>
           </div>
         );

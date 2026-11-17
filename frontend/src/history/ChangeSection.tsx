@@ -43,7 +43,7 @@ function Bars({ count }: { count: number }) {
       {Array.from({ length: count }, (_, index) => (
         <div
           key={index}
-          className={`h-3 ${widths[index % widths.length]} rounded bg-[#ece5dc] motion-safe:animate-pulse`}
+          className={`h-3 ${widths[index % widths.length]} rounded bg-(color:--c-ece5dc) motion-safe:animate-pulse`}
         />
       ))}
     </div>
@@ -61,11 +61,11 @@ function DiffText({ parts }: { parts: HistoryDiffPart[] }) {
     <div className="mt-1">
       <p
         data-entry-diff
-        className="whitespace-pre-wrap break-words font-serif text-[15px] leading-7 text-[#5a5149]"
+        className="whitespace-pre-wrap break-words font-serif text-[15px] leading-7 text-(color:--c-5a5149)"
       >
         {shown.map((piece, index) =>
           piece.shape === "gap" ? (
-            <span key={index} data-diff-gap className="mx-1 text-[12px] text-[#b3a89c]">
+            <span key={index} data-diff-gap className="mx-1 text-[12px] text-(color:--c-b3a89c)">
               {gapText(piece.characters)}
             </span>
           ) : (
@@ -79,7 +79,7 @@ function DiffText({ parts }: { parts: HistoryDiffPart[] }) {
         <button
           type="button"
           onClick={() => setWhole(!whole)}
-          className="mt-1 rounded-md px-1.5 py-0.5 text-[12px] text-[#8b5716] transition hover:bg-[#f5f1eb]"
+          className="mt-1 rounded-md px-1.5 py-0.5 text-[12px] text-(color:--c-8b5716) transition hover:bg-(color:--c-f5f1eb)"
         >
           {whole ? "只看修改的部分" : "展开全文"}
         </button>
@@ -95,7 +95,7 @@ export function DetailFields({ detail }: { detail: HistoryChangeDetail }) {
       {fieldViews(detail).map((view) => (
           <div key={view.key} data-field-view className="py-1.5">
             <div className="flex items-center gap-2">
-              <div className="min-w-0 flex-1 text-[11px] text-[#a1968b]">
+              <div className="min-w-0 flex-1 text-[11px] text-(color:--c-a1968b)">
                 {view.label}
                 {view.shape === "diff" && view.delta !== null && (
                   <span className="tabular-nums"> · {view.delta}</span>
@@ -106,15 +106,15 @@ export function DetailFields({ detail }: { detail: HistoryChangeDetail }) {
             {view.shape === "diff" ? (
               <DiffText parts={view.parts} />
             ) : (
-              <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] leading-6 text-[#3f3934]">
+              <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] leading-6 text-(color:--c-3f3934)">
                 {view.before === null ? (
-                  <span className="text-[#b3a89c]">（没有）</span>
+                  <span className="text-(color:--c-b3a89c)">（没有）</span>
                 ) : (
-                  <span className={view.after === null ? "" : "text-[#8d8277]"}>{view.before}</span>
+                  <span className={view.after === null ? "" : "text-(color:--c-8d8277)"}>{view.before}</span>
                 )}
-                <span className="mx-1.5 text-[#b3a89c]">→</span>
+                <span className="mx-1.5 text-(color:--c-b3a89c)">→</span>
                 {view.after === null ? (
-                  <span className="text-[#b3a89c]">（没有）</span>
+                  <span className="text-(color:--c-b3a89c)">（没有）</span>
                 ) : (
                   <span>{view.after}</span>
                 )}
@@ -145,16 +145,16 @@ export function EntryDetail({ from, to, kind, id }: { from: string; to: string; 
   return (
     <div
       data-entry-detail={`${kind}:${id}`}
-      className="mb-2 ml-1 rounded-lg border border-[#ece5dc] bg-white/70 px-3 py-2"
+      className="mb-2 ml-1 rounded-lg border border-(color:--c-ece5dc) bg-white/70 px-3 py-2"
     >
       {load === null && <Bars count={2} />}
       {load !== null && !load.ok && (
-        <p className="py-1 text-[13px] leading-6 text-[#9a5a00]">
+        <p className="py-1 text-[13px] leading-6 text-(color:--c-9a5a00)">
           {failedLine("读取修改内容失败：", reasonOf(load.failure))}
         </p>
       )}
       {load !== null && load.ok && load.value.change === "unchanged" && (
-        <p className="py-1 text-[13px] text-[#a1968b]">{ENTRY_UNCHANGED}</p>
+        <p className="py-1 text-[13px] text-(color:--c-a1968b)">{ENTRY_UNCHANGED}</p>
       )}
       {load !== null && load.ok && load.value.change !== "unchanged" && <DetailFields detail={load.value} />}
     </div>
@@ -232,23 +232,23 @@ export function ChangeSection({
 
   return (
     <section aria-label={title} data-change-section={direction} className="mt-6">
-      <h4 className="text-[12px] font-semibold text-[#766b60]">{title}</h4>
+      <h4 className="text-[12px] font-semibold text-(color:--c-766b60)">{title}</h4>
       {load === null && <Bars count={4} />}
       {load !== null && !load.ok && (
-        <p className="mt-3 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-6 text-[#9a5a00]">
+        <p className="mt-3 rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[13px] leading-6 text-(color:--c-9a5a00)">
           {failedLine("比较失败：", reasonOf(load.failure))}
         </p>
       )}
       {load !== null && load.ok && load.value.changes.length === 0 && (
-        <p className="mt-3 text-[13px] text-[#a1968b]">{emptySentence}</p>
+        <p className="mt-3 text-[13px] text-(color:--c-a1968b)">{emptySentence}</p>
       )}
       {load !== null &&
         load.ok &&
         changeBlocks(load.value, direction).map((block) => (
           <div key={block.kind} data-change-block={block.kind} className="mt-4">
-            <div className="flex items-baseline gap-2 border-b border-[#ece5dc] pb-1.5">
-              <span className="text-[12px] font-semibold text-[#5c554e]">{block.heading}</span>
-              <span className="text-[11px] tabular-nums text-[#b3a89c]">{block.rows.length}</span>
+            <div className="flex items-baseline gap-2 border-b border-(color:--c-ece5dc) pb-1.5">
+              <span className="text-[12px] font-semibold text-(color:--c-5c554e)">{block.heading}</span>
+              <span className="text-[11px] tabular-nums text-(color:--c-b3a89c)">{block.rows.length}</span>
             </div>
             <ul>
               {block.rows.map((row) => {
@@ -265,17 +265,17 @@ export function ChangeSection({
                       aria-expanded={expanded}
                       data-change-row={row.key}
                       onClick={() => toggle(row.key, row.change)}
-                      className="flex min-w-0 flex-1 items-baseline gap-2 rounded-md px-1 py-1.5 text-left text-[13px] transition hover:bg-[#f5f1eb]"
+                      className="flex min-w-0 flex-1 items-baseline gap-2 rounded-md px-1 py-1.5 text-left text-[13px] transition hover:bg-(color:--c-f5f1eb)"
                     >
-                      <span className="shrink-0 self-center text-[#b3a89c]">
+                      <span className="shrink-0 self-center text-(color:--c-b3a89c)">
                         <Caret open={expanded} />
                       </span>
                       {row.verb !== null && (
-                        <span className="shrink-0 text-[12px] text-[#8d8277]">{row.verb}</span>
+                        <span className="shrink-0 text-[12px] text-(color:--c-8d8277)">{row.verb}</span>
                       )}
-                      <span className="min-w-0 truncate text-[#3f3934]">{row.label}</span>
+                      <span className="min-w-0 truncate text-(color:--c-3f3934)">{row.label}</span>
                       {row.meta !== null && (
-                        <span className="min-w-0 shrink truncate text-[12px] tabular-nums text-[#a1968b]">
+                        <span className="min-w-0 shrink truncate text-[12px] tabular-nums text-(color:--c-a1968b)">
                           · {row.meta}
                         </span>
                       )}
@@ -285,7 +285,7 @@ export function ChangeSection({
                         type="button"
                         data-item-history={row.key}
                         onClick={() => onItemHistory(row.change)}
-                        className="shrink-0 rounded-md px-1.5 py-1 text-[12px] text-[#8b5716] transition hover:bg-[#f7f3ec]"
+                        className="shrink-0 rounded-md px-1.5 py-1 text-[12px] text-(color:--c-8b5716) transition hover:bg-(color:--c-f7f3ec)"
                       >
                         {ITEM_HISTORY} ›
                       </button>
@@ -298,7 +298,7 @@ export function ChangeSection({
                           type="button"
                           data-take-back-item={row.key}
                           onClick={() => onTakeBack(row.change)}
-                          className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+                          className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec)"
                         >
                           {TAKE_BACK_ITEM}
                         </button>

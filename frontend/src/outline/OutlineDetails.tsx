@@ -117,11 +117,11 @@ export function OutlineDetails({
     setRangeMode(false);
     setRefEditorOpen((open) => !open);
   };
-  const label = "text-[12px] tracking-[0.04em] text-[#a0958a]";
+  const label = "text-[12px] tracking-[0.04em] text-(color:--c-a0958a)";
 
   return (
     <aside aria-label="节点详情" className="flex flex-col">
-      <header className="flex items-center gap-1.5 text-[12px] text-[#a0958a]">
+      <header className="flex items-center gap-1.5 text-[12px] text-(color:--c-a0958a)">
         <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: line?.color ?? "#9a8f84" }} />
         <span className="min-w-0 truncate">{line?.title ?? "故事线"}</span>
         <span aria-hidden="true">·</span>
@@ -131,14 +131,14 @@ export function OutlineDetails({
           type="button"
           data-item-history-entry={`planNode:${node.id}`}
           onClick={() => requestItemHistory("planNode", node.id)}
-          className="ml-auto inline-flex h-7 shrink-0 items-center rounded-lg px-2 text-[12.5px] text-[#8b5716] transition hover:bg-[#f7f3ec]"
+          className="ml-auto inline-flex h-7 shrink-0 items-center rounded-lg px-2 text-[12.5px] text-(color:--c-8b5716) transition hover:bg-(color:--c-f7f3ec)"
         >
           {PLAN_NODE_HISTORY}
         </button>
         <button
           type="button"
           onClick={() => onDelete(node)}
-          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[12.5px] text-[#a0524a] transition hover:bg-[#f6e3df]"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[12.5px] text-(color:--c-a0524a) transition hover:bg-(color:--c-f6e3df)"
         >
           删除
         </button>
@@ -150,7 +150,7 @@ export function OutlineDetails({
       */}
       {liveTitle !== undefined ? (
         <LiveHit className="mt-1.5 block w-full">
-          <div data-live-node-title="" className="w-full whitespace-pre-wrap break-words border-b border-transparent pb-1 font-serif text-[24px] leading-tight text-[#2d3733]">
+          <div data-live-node-title="" className="w-full whitespace-pre-wrap break-words border-b border-transparent pb-1 font-serif text-[24px] leading-tight text-(color:--c-2d3733)">
             <LiveCharDiff before={liveTitle.before} after={liveTitle.after} oneLine editable />
           </div>
         </LiveHit>
@@ -164,7 +164,7 @@ export function OutlineDetails({
           if (locked) return;
           edit.updateNode(node.id, { title: event.target.value });
         }}
-        className="mt-1.5 w-full border-b border-transparent bg-transparent pb-1 font-serif text-[24px] leading-tight text-[#2d3733] outline-none transition placeholder:text-[#c7bbae] hover:border-[#e6ddd2] focus:border-[#d2ad6b]"
+        className="mt-1.5 w-full border-b border-transparent bg-transparent pb-1 font-serif text-[24px] leading-tight text-(color:--c-2d3733) outline-none transition placeholder:text-(color:--c-c7bbae) hover:border-(color:--c-e6ddd2) focus:border-(color:--c-d2ad6b)"
       />
       )}
 
@@ -176,7 +176,7 @@ export function OutlineDetails({
         */}
         {liveBody !== null ? (
           <LiveHit className="mt-1.5 block w-full">
-            <div data-live-node-body="" className="min-h-[76px] w-full whitespace-pre-wrap break-words rounded-xl bg-[#faf6ef] px-3 py-2 text-[14px] leading-6 text-[#5a5048] ring-1 ring-[#ebe2d6]">
+            <div data-live-node-body="" className="min-h-[76px] w-full whitespace-pre-wrap break-words rounded-xl bg-(color:--c-faf6ef) px-3 py-2 text-[14px] leading-6 text-(color:--c-5a5048) ring-1 ring-(color:--c-ebe2d6)">
               <LiveCharDiff before={liveBody.before} after={liveBody.after} editable />
             </div>
           </LiveHit>
@@ -190,26 +190,26 @@ export function OutlineDetails({
             if (locked) return;
             edit.updateNode(node.id, { body: event.target.value });
           }}
-          className="mt-1.5 block min-h-[76px] w-full resize-none rounded-xl bg-[#faf6ef] px-3 py-2 text-[14px] leading-6 text-[#5a5048] outline-none ring-1 ring-[#ebe2d6] transition [field-sizing:content] placeholder:text-[#c2b5a7] focus:bg-white focus:ring-[#d2ad6b]"
+          className="mt-1.5 block min-h-[76px] w-full resize-none rounded-xl bg-(color:--c-faf6ef) px-3 py-2 text-[14px] leading-6 text-(color:--c-5a5048) outline-none ring-1 ring-(color:--c-ebe2d6) transition [field-sizing:content] placeholder:text-(color:--c-c2b5a7) focus:bg-white focus:ring-(color:--c-d2ad6b)"
         />
         )}
       </label>
 
       {checks.length > 0 && (
-        <div className="mt-4 rounded-xl bg-[#fbf0d9] ring-1 ring-[#ecd8bd]">
+        <div className="mt-4 rounded-xl bg-(color:--c-fbf0d9) ring-1 ring-(color:--c-ecd8bd)">
           <button
             type="button"
             aria-expanded={checksOpen}
             onClick={() => setChecksOpen((open) => !open)}
-            className="flex w-full items-center justify-between px-3 py-2 text-left text-[12px] text-[#8b6c42]"
+            className="flex w-full items-center justify-between px-3 py-2 text-left text-[12px] text-(color:--c-8b6c42)"
           >
             <span>计划检查 · {checks.length}</span>
-            <Chevron open={checksOpen} className="text-[#aa9a89]" />
+            <Chevron open={checksOpen} className="text-(color:--c-aa9a89)" />
           </button>
           {checksOpen && (
             <div className="space-y-2 px-3 pb-3">
               {checks.map((check, index) => (
-                <p key={`${index}-${check}`} data-testid="plan-check" className="text-[12px] leading-4 text-[#8b6c42]">
+                <p key={`${index}-${check}`} data-testid="plan-check" className="text-[12px] leading-4 text-(color:--c-8b6c42)">
                   {check}
                 </p>
               ))}
@@ -218,7 +218,7 @@ export function OutlineDetails({
         </div>
       )}
 
-      <div className="mt-5 space-y-5 border-t border-[#ece4d9] pt-4">
+      <div className="mt-5 space-y-5 border-t border-(color:--c-ece4d9) pt-4">
         {line !== undefined && (
           <section data-node-fields="">
             {/*
@@ -231,19 +231,19 @@ export function OutlineDetails({
                 <button
                   type="button"
                   onClick={() => onLineSettings(line.id)}
-                  className="text-[12.5px] text-[#9a5a00] transition hover:text-[#7a4700]"
+                  className="text-[12.5px] text-(color:--c-9a5a00) transition hover:text-(color:--c-7a4700)"
                 >
                   编辑模板
                 </button>
               )}
             </div>
             {line.fields.length === 0 ? (
-              <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-[#b3a89c]">
+              <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-(color:--c-b3a89c)">
                 这条线还没有节点模板
                 <button
                   type="button"
                   onClick={() => onLineSettings(line.id)}
-                  className="text-[12.5px] text-[#9a5a00] transition hover:text-[#7a4700]"
+                  className="text-[12.5px] text-(color:--c-9a5a00) transition hover:text-(color:--c-7a4700)"
                 >
                   设置节点模板
                 </button>
@@ -261,7 +261,7 @@ export function OutlineDetails({
               type="button"
               aria-label="对应时间"
               onClick={pickTime}
-              className={`${TIME_TAG} h-7 gap-1.5 px-2 text-[13px] ring-1 ring-transparent transition hover:ring-[#d9b77a] ${node.timePointId === null && range !== null ? DERIVED : ""}`}
+              className={`${TIME_TAG} h-7 gap-1.5 px-2 text-[13px] ring-1 ring-transparent transition hover:ring-(color:--c-d9b77a) ${node.timePointId === null && range !== null ? DERIVED : ""}`}
             >
               <Glyph name="clock" className="text-[11px]" />
               {liveTime !== undefined ? (
@@ -278,10 +278,10 @@ export function OutlineDetails({
               <Chevron className="!h-3 !w-3 opacity-60" />
             </button>
             {node.timePointId === null && range !== null && timeText !== null && (
-              <span className="text-[12px] text-[#a0958a]">取自子节点：{timeText}</span>
+              <span className="text-[12px] text-(color:--c-a0958a)">取自子节点：{timeText}</span>
             )}
           </div>
-          {point?.description ? <p className="mt-1.5 text-[12px] leading-5 text-[#9b8f84]">{point.description}</p> : null}
+          {point?.description ? <p className="mt-1.5 text-[12px] leading-5 text-(color:--c-9b8f84)">{point.description}</p> : null}
         </section>
 
         <section>
@@ -289,7 +289,7 @@ export function OutlineDetails({
             <span className={label}>
               对应正文{refs.derived && refs.spans.length > 0 && <span className="ml-1 opacity-80">· 取自子节点</span>}
             </span>
-            <button type="button" onClick={toggleRefEditor} className="text-[12.5px] text-[#9a5a00] transition hover:text-[#7a4700]">
+            <button type="button" onClick={toggleRefEditor} className="text-[12.5px] text-(color:--c-9a5a00) transition hover:text-(color:--c-7a4700)">
               {refEditorOpen ? "收起" : "＋ 添加"}
             </button>
           </div>
@@ -314,7 +314,7 @@ export function OutlineDetails({
                   // 字截了，鼠标停上去看全文：头一行是这一处的全称，第二行是原来那句「点了去哪」。
                   title={`${where}\n到正文里看这一处`}
                   onClick={() => session.openWritingAt(span.from)}
-                  className={`min-w-0 text-left hover:underline ${changed ? "whitespace-normal" : "truncate"} ${mark?.of === "removed" ? "line-through decoration-[#b98686]" : ""}`}
+                  className={`min-w-0 text-left hover:underline ${changed ? "whitespace-normal" : "truncate"} ${mark?.of === "removed" ? "line-through decoration-(color:--c-b98686)" : ""}`}
                 >
                   <LiveCell mark={mark} field="span">
                     {where}
@@ -337,7 +337,7 @@ export function OutlineDetails({
                       onPick: (id) => edit.updateTextRef(node.id, own.id, { timePointId: id }),
                     });
                   }}
-                  className={`rounded bg-white/70 px-1 text-[11.5px] text-[#7d8f8a] hover:text-[#3f5752] ${changed ? "" : "truncate"}`}
+                  className={`rounded bg-white/70 px-1 text-[11.5px] text-(color:--c-7d8f8a) hover:text-(color:--c-3f5752) ${changed ? "" : "truncate"}`}
                 >
                   <LiveCell mark={mark} field="timePointId">
                     {when}
@@ -378,7 +378,7 @@ export function OutlineDetails({
                       {time}
                     </>
                   )}
-                  {markLabel !== undefined && <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] text-[#7c6f63]">{markLabel}</span>}
+                  {markLabel !== undefined && <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] text-(color:--c-7c6f63)">{markLabel}</span>}
                   {own !== undefined && (
                     <button
                       type="button"
@@ -387,7 +387,7 @@ export function OutlineDetails({
                         if (locked) return;
                         edit.removeTextRef(node.id, own.id);
                       }}
-                      className="grid h-5 w-5 shrink-0 place-items-center rounded text-[#9a6a62] opacity-0 transition hover:bg-white focus-visible:opacity-100 group-hover:opacity-100"
+                      className="grid h-5 w-5 shrink-0 place-items-center rounded text-(color:--c-9a6a62) opacity-0 transition hover:bg-white focus-visible:opacity-100 group-hover:opacity-100"
                     >
                       ×
                     </button>
@@ -398,13 +398,13 @@ export function OutlineDetails({
                 </Fragment>
               );
             })}
-            {refs.spans.length === 0 && refShadow.ghosts.length === 0 && <span className="text-[13px] text-[#b3a89c]">还没有对应正文</span>}
+            {refs.spans.length === 0 && refShadow.ghosts.length === 0 && <span className="text-[13px] text-(color:--c-b3a89c)">还没有对应正文</span>}
           </div>
           {refEditorOpen && (
-            <div className="mt-3 space-y-2 rounded-xl bg-[#faf6ef] p-3 ring-1 ring-[#ebe2d6]">
+            <div className="mt-3 space-y-2 rounded-xl bg-(color:--c-faf6ef) p-3 ring-1 ring-(color:--c-ebe2d6)">
               <div className="flex items-center justify-between">
                 <span className={label}>新增一处对应正文</span>
-                <label className="flex cursor-pointer items-center gap-1.5 text-[12px] text-[#8d8176]">
+                <label className="flex cursor-pointer items-center gap-1.5 text-[12px] text-(color:--c-8d8176)">
                   <input
                     type="checkbox"
                     checked={rangeMode}
@@ -413,7 +413,7 @@ export function OutlineDetails({
                       setRangeMode(on);
                       setDraftTo(on ? draftTo ?? draftFrom : null);
                     }}
-                    className="accent-[#b87819]"
+                    className="accent-(color:--c-b87819)"
                   />
                   选取范围
                 </label>
@@ -430,20 +430,20 @@ export function OutlineDetails({
                   key={which}
                   aria-label={`选择对应正文${which}`}
                   onClick={() => pickChapter(`选择对应正文${which}`, value, onPick)}
-                  className="flex w-full items-center gap-2 rounded-lg bg-white px-3 py-2 text-left text-[13px] ring-1 ring-[#e4ddd5] transition hover:ring-[#c69745]"
+                  className="flex w-full items-center gap-2 rounded-lg bg-white px-3 py-2 text-left text-[13px] ring-1 ring-(color:--c-e4ddd5) transition hover:ring-(color:--c-c69745)"
                 >
-                  <span className="shrink-0 text-[#a0958a]">{which}</span>
-                  <span className={`min-w-0 flex-1 truncate ${value ? "text-[#504840]" : "text-[#b0a498]"}`}>
+                  <span className="shrink-0 text-(color:--c-a0958a)">{which}</span>
+                  <span className={`min-w-0 flex-1 truncate ${value ? "text-(color:--c-504840)" : "text-(color:--c-b0a498)"}`}>
                     {value ? spanLabel(work, { from: value, to: value }) : "选择章节或节拍"}
                   </span>
-                  <Chevron className="text-[#a79b8d]" />
+                  <Chevron className="text-(color:--c-a79b8d)" />
                 </button>
               ))}
               <div className="flex gap-2">
               <button
                 type="button"
                 onClick={toggleRefEditor}
-                className="rounded-lg bg-white px-3 py-2 text-[12.5px] text-[#756b62] ring-1 ring-[#e4ddd5] transition hover:ring-[#c69745]"
+                className="rounded-lg bg-white px-3 py-2 text-[12.5px] text-(color:--c-756b62) ring-1 ring-(color:--c-e4ddd5) transition hover:ring-(color:--c-c69745)"
               >
                 取消
               </button>
@@ -455,7 +455,7 @@ export function OutlineDetails({
                   edit.addTextRef(node.id, { from: draftFrom, to: rangeMode ? draftTo ?? draftFrom : draftFrom });
                   setRefEditorOpen(false);
                 }}
-                className="flex-1 rounded-lg bg-[#172c2a] py-2 text-[12.5px] text-[#f6e7b0] transition hover:bg-[#22403c] disabled:opacity-40"
+                className="flex-1 rounded-lg bg-(color:--c-172c2a) py-2 text-[12.5px] text-(color:--c-f6e7b0) transition hover:bg-(color:--c-22403c) disabled:opacity-40"
               >
                 添加对应正文
               </button>
@@ -480,20 +480,20 @@ export function OutlineDetails({
  * - 对应时间、对应正文：提议里没有（`propose_plan_node` 的 add 不收），照新节点的样子空着。
  */
 export function ProposedNodeDetails({ add }: { add: LiveNodeAdd }) {
-  const label = "text-[12px] tracking-[0.04em] text-[#a0958a]";
+  const label = "text-[12px] tracking-[0.04em] text-(color:--c-a0958a)";
   const recalled = useLiveRecalled();
   return (
     // 整份是新版那一侧（这个节点还不在书里，`DIFF_SIDE.after`）：显示旧版时不画——旧版里没有这个节点。
     <aside aria-label="节点详情" data-live-node-add={add.id} className={`${DIFF_SIDE.after} flex flex-col`}>
-      <header className="flex items-center gap-1.5 text-[12px] text-[#a0958a]">
+      <header className="flex items-center gap-1.5 text-[12px] text-(color:--c-a0958a)">
         <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: add.line.color ?? "#9a8f84" }} />
         <span className="min-w-0 truncate">{add.line.title}</span>
         <span aria-hidden="true">·</span>
-        <span className="shrink-0 rounded bg-[#dff0e2] px-1.5 text-[11px] leading-[18px] text-[#2f6b41]">{liveAddedWord(recalled)}</span>
+        <span className="shrink-0 rounded bg-(color:--c-dff0e2) px-1.5 text-[11px] leading-[18px] text-(color:--c-2f6b41)">{liveAddedWord(recalled)}</span>
       </header>
 
       <LiveHit className="mt-1.5 block w-full">
-        <div data-live-node-title="" className="w-full whitespace-pre-wrap break-words border-b border-transparent pb-1 font-serif text-[24px] leading-tight text-[#2d3733]">
+        <div data-live-node-title="" className="w-full whitespace-pre-wrap break-words border-b border-transparent pb-1 font-serif text-[24px] leading-tight text-(color:--c-2d3733)">
           <LiveCharDiff before="" after={add.title} oneLine editable />
         </div>
       </LiveHit>
@@ -502,7 +502,7 @@ export function ProposedNodeDetails({ add }: { add: LiveNodeAdd }) {
         <span className={label}>摘要</span>
         {add.body !== "" ? (
           <LiveHit className="mt-1.5 block w-full">
-            <div data-live-node-body="" className="min-h-[76px] w-full whitespace-pre-wrap break-words rounded-xl bg-[#faf6ef] px-3 py-2 text-[14px] leading-6 text-[#5a5048] ring-1 ring-[#ebe2d6]">
+            <div data-live-node-body="" className="min-h-[76px] w-full whitespace-pre-wrap break-words rounded-xl bg-(color:--c-faf6ef) px-3 py-2 text-[14px] leading-6 text-(color:--c-5a5048) ring-1 ring-(color:--c-ebe2d6)">
               <LiveCharDiff before="" after={add.body} editable />
             </div>
           </LiveHit>
@@ -512,34 +512,34 @@ export function ProposedNodeDetails({ add }: { add: LiveNodeAdd }) {
             readOnly
             value=""
             placeholder="写几句摘要……"
-            className="mt-1.5 block min-h-[76px] w-full resize-none rounded-xl bg-[#faf6ef] px-3 py-2 text-[14px] leading-6 text-[#5a5048] outline-none ring-1 ring-[#ebe2d6] placeholder:text-[#c2b5a7]"
+            className="mt-1.5 block min-h-[76px] w-full resize-none rounded-xl bg-(color:--c-faf6ef) px-3 py-2 text-[14px] leading-6 text-(color:--c-5a5048) outline-none ring-1 ring-(color:--c-ebe2d6) placeholder:text-(color:--c-c2b5a7)"
           />
         )}
       </div>
 
-      <div className="mt-5 space-y-5 border-t border-[#ece4d9] pt-4">
+      <div className="mt-5 space-y-5 border-t border-(color:--c-ece4d9) pt-4">
         <section data-live-node-parent="">
           <div className={label}>上级</div>
-          <p className="mt-1.5 text-[13px] text-[#5a5048]">{add.parent ?? "顶层"}</p>
+          <p className="mt-1.5 text-[13px] text-(color:--c-5a5048)">{add.parent ?? "顶层"}</p>
         </section>
 
         <section data-node-fields="">
           <div className={label}>字段</div>
           {add.line.fields.length === 0 ? (
-            <p className="mt-1.5 text-[13px] text-[#b3a89c]">这条线还没有节点模板</p>
+            <p className="mt-1.5 text-[13px] text-(color:--c-b3a89c)">这条线还没有节点模板</p>
           ) : (
             <div className="mt-1.5 space-y-3">
               {add.line.fields.map((field) => {
                 const value = add.values[field.id];
                 return (
                   <div key={field.id} data-node-field={field.id}>
-                    <div className="text-[12.5px] text-[#7d7268]">{field.name}</div>
+                    <div className="text-[12.5px] text-(color:--c-7d7268)">{field.name}</div>
                     {value === undefined || isEmptyValue(value) ? (
-                      <p className="mt-1 text-[13px] text-[#b3a89c]">未填</p>
+                      <p className="mt-1 text-[13px] text-(color:--c-b3a89c)">未填</p>
                     ) : field.type === "text" ? (
                       // 任意值那一格：整段绿字，不截（大纲那一行的小签截到 9 个字，详情要看全）。
                       <LiveHit className="mt-1 block">
-                        <span data-live-field={field.name} className="whitespace-pre-wrap break-words text-[13.5px] text-[#5a5048]">
+                        <span data-live-field={field.name} className="whitespace-pre-wrap break-words text-[13.5px] text-(color:--c-5a5048)">
                           <LiveCharDiff before="" after={typeof value === "string" ? value : ""} oneLine editable />
                         </span>
                       </LiveHit>
@@ -571,7 +571,7 @@ export function ProposedNodeDetails({ add }: { add: LiveNodeAdd }) {
         <section>
           <span className={label}>对应正文</span>
           <div data-text-refs="" className="mt-1.5 flex flex-wrap gap-1.5">
-            <span className="text-[13px] text-[#b3a89c]">还没有对应正文</span>
+            <span className="text-[13px] text-(color:--c-b3a89c)">还没有对应正文</span>
           </div>
         </section>
       </div>
@@ -609,7 +609,7 @@ function FieldValueRows({
     <div className="mt-1.5 space-y-3">
       {fields.map((field) => (
         <div key={field.id} data-node-field={field.id}>
-          <div className="text-[12.5px] text-[#7d7268]">{field.name}</div>
+          <div className="text-[12.5px] text-(color:--c-7d7268)">{field.name}</div>
           <FieldValueControl field={field} value={values[field.id]} locked={locked} onChange={onChange} />
         </div>
       ))}
@@ -618,10 +618,10 @@ function FieldValueRows({
 }
 
 const CHOICE = "inline-flex min-h-7 items-center rounded-md px-2 py-0.5 text-[12.5px] ring-1 transition disabled:cursor-default";
-const CHOICE_ON = "bg-[#ece5f1] text-[#5d4d72] ring-[#cbbbd9]";
-const CHOICE_OFF = "bg-white text-[#6d635a] ring-[#e4ddd5] enabled:hover:ring-[#c9b9d6]";
+const CHOICE_ON = "bg-(color:--c-ece5f1) text-(color:--c-5d4d72) ring-(color:--c-cbbbd9)";
+const CHOICE_OFF = "bg-white text-(color:--c-6d635a) ring-(color:--c-e4ddd5) enabled:hover:ring-(color:--c-c9b9d6)";
 /** 「未填」选着时是灰的：它不是一个值，不该和选项一个颜色。 */
-const CHOICE_EMPTY = "bg-[#f3efea] text-[#8d8176] ring-[#e0d6c9]";
+const CHOICE_EMPTY = "bg-(color:--c-f3efea) text-(color:--c-8d8176) ring-(color:--c-e0d6c9)";
 
 function FieldValueControl({
   field,
@@ -645,7 +645,7 @@ function FieldValueControl({
           if (locked) return;
           onChange({ [field.id]: event.target.value });
         }}
-        className="mt-1 block w-full rounded-lg bg-[#faf6ef] px-2.5 py-1.5 text-[13.5px] text-[#5a5048] outline-none ring-1 ring-[#ebe2d6] transition placeholder:text-[#c2b5a7] focus:bg-white focus:ring-[#d2ad6b]"
+        className="mt-1 block w-full rounded-lg bg-(color:--c-faf6ef) px-2.5 py-1.5 text-[13.5px] text-(color:--c-5a5048) outline-none ring-1 ring-(color:--c-ebe2d6) transition placeholder:text-(color:--c-c2b5a7) focus:bg-white focus:ring-(color:--c-d2ad6b)"
       />
     );
   }
@@ -737,7 +737,7 @@ function RefGhost({ title, faint }: { title: string; faint: boolean }) {
   const tone = liveGhostTone(faint);
   const recalled = useLiveRecalled();
   return (
-    <LiveHit ghost={title} className={`inline-flex min-h-7 items-center gap-1.5 rounded-md border border-dashed ${tone} px-2 py-0.5 text-[13px] text-[#2f6b41]`}>
+    <LiveHit ghost={title} className={`inline-flex min-h-7 items-center gap-1.5 rounded-md border border-dashed ${tone} px-2 py-0.5 text-[13px] text-(color:--c-2f6b41)`}>
       <span className="min-w-0">{title}</span>
       <span className="shrink-0 rounded bg-white/70 px-1 text-[11px]">{liveAddedWord(recalled)}</span>
     </LiveHit>

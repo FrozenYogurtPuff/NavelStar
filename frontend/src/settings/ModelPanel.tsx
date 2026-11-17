@@ -592,7 +592,7 @@ export function ModelPanel({
   return (
     <div className="space-y-5">
       {loadFailure !== null && (
-        <p role="status" className="rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-5 text-[#9a5a00]">
+        <p role="status" className="rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[13px] leading-5 text-(color:--c-9a5a00)">
           读不到当前设置：{loadFailure}
         </p>
       )}
@@ -609,12 +609,12 @@ export function ModelPanel({
       {load !== null && (
         <div>
           <div className="mb-2 flex items-center justify-between gap-3">
-            <span className="text-[13px] font-medium text-[#3f3934]">服务商档案</span>
+            <span className="text-[13px] font-medium text-(color:--c-3f3934)">服务商档案</span>
             <button
               type="button"
               onClick={() => void create()}
               disabled={switching}
-              className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
+              className="shrink-0 rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1.5 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-not-allowed disabled:text-(color:--c-b5aca2)"
             >
               <Glyph name="plus" />
               新建档案
@@ -623,20 +623,20 @@ export function ModelPanel({
 
           {profileFailure !== null && (
             /* 一个定时器都没有：这一句留着，直到作者再动一次。 */
-            <p role="status" className="mb-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-5 text-[#9a5a00]">
+            <p role="status" className="mb-2 rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[13px] leading-5 text-(color:--c-9a5a00)">
               {profileFailure}
             </p>
           )}
 
           {load.profiles.length === 0 && (
-            <p className="text-[13px] leading-5 text-[#a1968b]">{NO_PROFILES_YET}</p>
+            <p className="text-[13px] leading-5 text-(color:--c-a1968b)">{NO_PROFILES_YET}</p>
           )}
 
           <ul aria-label="服务商档案" className="space-y-1">
             {load.profiles.map((profile) => (
               <li
                 key={profile.id}
-                className={`rounded-lg px-2 py-1.5 ${profile.id === selected?.id ? "bg-[#f2ede6]" : "hover:bg-[#f5f1eb]"}`}
+                className={`rounded-lg px-2 py-1.5 ${profile.id === selected?.id ? "bg-(color:--c-f2ede6)" : "hover:bg-(color:--c-f5f1eb)"}`}
               >
                 <div className="flex items-center gap-2">
                   {/*
@@ -658,7 +658,7 @@ export function ModelPanel({
                     aria-label={`启用档案「${profile.name}」`}
                     className="shrink-0"
                   />
-                  <label className="flex min-w-0 flex-1 items-center gap-2 text-[13px] text-[#3f3934]">
+                  <label className="flex min-w-0 flex-1 items-center gap-2 text-[13px] text-(color:--c-3f3934)">
                     <input
                       type="radio"
                       /*
@@ -689,7 +689,7 @@ export function ModelPanel({
                   */}
                   <span
                     title={PROTOCOL_LABELS[profile.protocol]}
-                    className="inline-flex shrink-0 items-center text-[13px] text-[#3f3934]"
+                    className="inline-flex shrink-0 items-center text-[13px] text-(color:--c-3f3934)"
                   >
                     <ProtocolIcon protocol={profile.protocol} />
                     <span className="sr-only">{PROTOCOL_LABELS[profile.protocol]}</span>
@@ -701,7 +701,7 @@ export function ModelPanel({
                       disabled={switching}
                       /* 和「删除」同一条规矩：名字进可及名，不做成一排都叫「改名」。 */
                       aria-label={`给档案「${profile.name}」改名`}
-                      className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
+                      className="shrink-0 rounded-lg border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-not-allowed disabled:text-(color:--c-b5aca2)"
                     >
                       改名
                     </button>
@@ -716,7 +716,7 @@ export function ModelPanel({
                       就能改掉——守卫等于没守。作者用读屏时听到的也是同一句话。
                     */
                     aria-label={`删掉档案「${profile.name}」`}
-                    className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
+                    className="shrink-0 rounded-lg border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-not-allowed disabled:text-(color:--c-b5aca2)"
                   >
                     删除
                   </button>
@@ -741,13 +741,13 @@ export function ModelPanel({
                       value={draftName}
                       onChange={(event) => setDraftName(event.target.value)}
                       aria-label={`档案「${profile.name}」的新名字`}
-                      className="min-w-0 flex-1 rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[13px] text-[#3f3934] outline-none"
+                      className="min-w-0 flex-1 rounded-lg border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-[13px] text-(color:--c-3f3934) outline-none"
                     />
                     <button
                       type="submit"
                       disabled={switching}
                       aria-label={`保存档案「${profile.name}」的新名字`}
-                      className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
+                      className="shrink-0 rounded-lg border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-not-allowed disabled:text-(color:--c-b5aca2)"
                     >
                       保存
                     </button>
@@ -755,7 +755,7 @@ export function ModelPanel({
                       type="button"
                       onClick={() => setRenaming(null)}
                       aria-label={`放弃给档案「${profile.name}」改名`}
-                      className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#8a8078] transition hover:text-[#5c554e]"
+                      className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-(color:--c-8a8078) transition hover:text-(color:--c-5c554e)"
                     >
                       取消
                     </button>
@@ -777,16 +777,16 @@ export function ModelPanel({
       {selected !== null && (
         <section
           aria-labelledby={detailTitleId}
-          className="space-y-5 rounded-lg border border-[#e1d8ce] bg-white p-4"
+          className="space-y-5 rounded-lg border border-(color:--c-e1d8ce) bg-white p-4"
         >
           {/* 最小高度按「编辑档案」那颗按钮定：「编辑」里那颗换成一个小标记，顶行不变矮，下面不跟着跳。 */}
           <div className="flex min-h-8 items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2">
-              <span id={detailTitleId} className="truncate text-[13px] font-medium text-[#3f3934]">
+              <span id={detailTitleId} className="truncate text-[13px] font-medium text-(color:--c-3f3934)">
                 档案「{selected.name}」
               </span>
               {editable && (
-                <span className="shrink-0 rounded-md bg-[#f2ede6] px-1.5 py-0.5 text-[11px] text-[#8a8078]">
+                <span className="shrink-0 rounded-md bg-(color:--c-f2ede6) px-1.5 py-0.5 text-[11px] text-(color:--c-8a8078)">
                   编辑中
                 </span>
               )}
@@ -795,7 +795,7 @@ export function ModelPanel({
               <button
                 type="button"
                 onClick={startEdit}
-                className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+                className="shrink-0 rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1.5 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec)"
               >
                 编辑档案
               </button>
@@ -813,21 +813,21 @@ export function ModelPanel({
             <div
               role="radiogroup"
               aria-label="协议"
-              className={`inline-flex rounded-lg p-0.5 ${editable ? "bg-[#ece5dc]" : "bg-[#f2ede6]"}`}
+              className={`inline-flex rounded-lg p-0.5 ${editable ? "bg-(color:--c-ece5dc)" : "bg-(color:--c-f2ede6)"}`}
             >
               {PROVIDER_PROTOCOLS.map((value) => {
                 const on = protocolFor(selected) === value;
                 const tone = on
                   ? editable
-                    ? "bg-white text-[#3f3934] shadow-sm"
-                    : "bg-[#e5ddd2] text-[#6d635a]"
+                    ? "bg-white text-(color:--c-3f3934) shadow-sm"
+                    : "bg-(color:--c-e5ddd2) text-(color:--c-6d635a)"
                   : editable
-                    ? "text-[#8a8078] hover:text-[#5c554e]"
-                    : "text-[#b5aca2]";
+                    ? "text-(color:--c-8a8078) hover:text-(color:--c-5c554e)"
+                    : "text-(color:--c-b5aca2)";
                 return (
                   <label
                     key={value}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] transition has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[#172c2a] ${tone} ${editable ? "cursor-pointer" : "cursor-not-allowed"}`}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] transition has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-(color:--c-172c2a) ${tone} ${editable ? "cursor-pointer" : "cursor-not-allowed"}`}
                   >
                     <input
                       type="radio"
@@ -861,7 +861,7 @@ export function ModelPanel({
               */
               disabled={!editable}
               aria-label="Base URL"
-              className="w-full rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2] disabled:cursor-not-allowed disabled:bg-[#f2ede6] disabled:text-[#6d635a]"
+              className="w-full rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-2 text-[13px] text-(color:--c-3f3934) outline-none placeholder:text-(color:--c-b5aca2) disabled:cursor-not-allowed disabled:bg-(color:--c-f2ede6) disabled:text-(color:--c-6d635a)"
             />
           </Field>
 
@@ -890,7 +890,7 @@ export function ModelPanel({
               disabled={!editable || keyless}
               aria-label="API key"
               autoComplete="off"
-              className="w-full rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2] disabled:cursor-not-allowed disabled:bg-[#f2ede6] disabled:text-[#a1968b]"
+              className="w-full rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-2 text-[13px] text-(color:--c-3f3934) outline-none placeholder:text-(color:--c-b5aca2) disabled:cursor-not-allowed disabled:bg-(color:--c-f2ede6) disabled:text-(color:--c-a1968b)"
             />
             {/*
               「无需 key」就落在 key 这一栏旁边——它说的是这一格的事，隔一屏放着作者不会
@@ -918,7 +918,7 @@ export function ModelPanel({
               2026-10-04 起它和地址、key 一起只在「编辑」里按得动；勾完**留在「编辑」**
               （`save(…, "stay")`），不像「保存」按钮那样回到「看」——理由在 `save()` 上面。
             */}
-            <label className="mt-2 flex items-center gap-2 text-[13px] text-[#5c554e]">
+            <label className="mt-2 flex items-center gap-2 text-[13px] text-(color:--c-5c554e)">
               <input
                 type="checkbox"
                 checked={keyless}
@@ -940,7 +940,7 @@ export function ModelPanel({
               selected.baseUrl,
               selected.apiKey.configured,
             ) && (
-              <p role="status" className="mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-5 text-[#9a5a00]">
+              <p role="status" className="mt-2 rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[13px] leading-5 text-(color:--c-9a5a00)">
                 {OTHER_PROVIDER_KEY_NOTE}
               </p>
             )}
@@ -953,12 +953,12 @@ export function ModelPanel({
           */}
           <div>
             <div className="mb-2 flex items-center justify-between gap-3">
-              <span className="text-[13px] font-medium text-[#3f3934]">启用哪些模型</span>
+              <span className="text-[13px] font-medium text-(color:--c-3f3934)">启用哪些模型</span>
               <button
                 type="button"
                 onClick={() => void pull()}
                 disabled={fetching.state === "loading"}
-                className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
+                className="shrink-0 rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1.5 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-not-allowed disabled:text-(color:--c-b5aca2)"
               >
                 {fetching.state === "loading" ? "正在获取…" : "获取模型列表"}
               </button>
@@ -966,20 +966,20 @@ export function ModelPanel({
 
             {pullFailure !== null && (
               /* 服务端那句话**原样**显示。这一侧不改写、不补充、不换成更委婉的说法。 */
-              <p role="status" className="mb-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-5 text-[#9a5a00]">
+              <p role="status" className="mb-2 rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[13px] leading-5 text-(color:--c-9a5a00)">
                 {pullFailure}
               </p>
             )}
 
             {pool.length === 0 ? (
-              <p className="text-[13px] leading-5 text-[#a1968b]">
+              <p className="text-[13px] leading-5 text-(color:--c-a1968b)">
                 还没有可勾选的模型。可以「获取模型列表」，也可以直接在下面填一个模型名。
               </p>
             ) : (
               <ul aria-label="启用哪些模型" className="space-y-1">
                 {pool.map((name) => (
                   <li key={name}>
-                    <label className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] text-[#3f3934] hover:bg-[#f5f1eb]">
+                    <label className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] text-(color:--c-3f3934) hover:bg-(color:--c-f5f1eb)">
                       <input
                         type="checkbox"
                         checked={enabled.includes(name)}
@@ -1007,12 +1007,12 @@ export function ModelPanel({
                 }}
                 placeholder="手动添加模型名"
                 aria-label="手动添加模型名"
-                className="min-w-0 flex-1 rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2]"
+                className="min-w-0 flex-1 rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-2 text-[13px] text-(color:--c-3f3934) outline-none placeholder:text-(color:--c-b5aca2)"
               />
               <button
                 type="button"
                 onClick={addManual}
-                className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+                className="shrink-0 rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-2 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec)"
               >
                 <Glyph name="plus" />
                 添加
@@ -1026,7 +1026,7 @@ export function ModelPanel({
           */}
           {load !== null && <ContextWindowSection profile={selected} models={load.models} />}
 
-          <div className="flex items-center justify-between gap-3 border-t border-[#e1d8ce] pt-4">
+          <div className="flex items-center justify-between gap-3 border-t border-(color:--c-e1d8ce) pt-4">
             {/*
               一个槽，两种去留。成功那句几秒后自己撤掉，失败那句**留着**：一句会消失
               的报错，作者回头看到的是一块空白，他会把它读成「存上了」。
@@ -1034,7 +1034,7 @@ export function ModelPanel({
             {notice === null ? (
               <span />
             ) : (
-              <p role="status" className="text-[13px] leading-5 text-[#5c554e]">
+              <p role="status" className="text-[13px] leading-5 text-(color:--c-5c554e)">
                 {notice.kind === "saved" ? "已保存。" : `没能保存：${notice.detail}`}
               </p>
             )}
@@ -1049,7 +1049,7 @@ export function ModelPanel({
                   type="button"
                   onClick={cancelEdit}
                   disabled={saving}
-                  className="rounded-lg px-3 py-2 text-[13px] text-[#8a8078] transition hover:text-[#5c554e] disabled:cursor-not-allowed disabled:text-[#c9c2b8]"
+                  className="rounded-lg px-3 py-2 text-[13px] text-(color:--c-8a8078) transition hover:text-(color:--c-5c554e) disabled:cursor-not-allowed disabled:text-(color:--c-c9c2b8)"
                 >
                   取消
                 </button>
@@ -1058,7 +1058,7 @@ export function ModelPanel({
                 type="button"
                 onClick={() => void save()}
                 disabled={saving}
-                className="rounded-lg bg-[#172c2a] px-4 py-2 text-[13px] text-[#f6e7b0] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+                className="rounded-lg bg-(color:--c-172c2a) px-4 py-2 text-[13px] text-(color:--c-f6e7b0) transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)"
               >
                 保存
               </button>
@@ -1072,9 +1072,9 @@ export function ModelPanel({
         那本书的向量索引，`EmbeddingSection`）、主页上换成的那一句（`BOOK_BOUND_ON_HOME`）~~：作者 10-26 定删掉嵌入模型（第 2f 步），删完这一页只剩对话模型
         和索引层两节。正文模型那一节（作者 10-26，调研第 2 步）加在两节中间，又是三样。
       */}
-      <div className="border-t border-[#e1d8ce] pt-4">
-        <div className="mb-1.5 text-[13px] font-medium text-[#3f3934]">对话模型</div>
-        <p className="text-[12px] leading-5 text-[#a09585]">{CHAT_MODEL_PURPOSE}</p>
+      <div className="border-t border-(color:--c-e1d8ce) pt-4">
+        <div className="mb-1.5 text-[13px] font-medium text-(color:--c-3f3934)">对话模型</div>
+        <p className="text-[12px] leading-5 text-(color:--c-a09585)">{CHAT_MODEL_PURPOSE}</p>
       </div>
       {/*
         正文模型（作者 10-26，调研第 2 步）：跟人走，主页上和书里一个样子（`WriterSection`）。挨着对话模型：写正文是对话那一轮里的一步，不选就是它写。
@@ -1091,7 +1091,7 @@ export function ModelPanel({
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
-      <div className="mb-1.5 text-[13px] font-medium text-[#3f3934]">{label}</div>
+      <div className="mb-1.5 text-[13px] font-medium text-(color:--c-3f3934)">{label}</div>
       {children}
     </div>
   );

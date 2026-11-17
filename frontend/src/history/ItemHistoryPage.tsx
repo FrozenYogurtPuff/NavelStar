@@ -45,7 +45,7 @@ export const itemKey = (item: { kind: HistoryKind; id: string }) => `${item.kind
 
 /** 卷、故事线、时间文件夹那几行：灰字小一号的分组小标题（同原型；~~同章那一行一样大~~），照样点得到（它们也是一样东西）。 */
 const MUTED_ROW = "relative mx-[10px] flex h-[24px] items-center gap-2 rounded-lg border px-2 text-[11.5px]";
-const MUTED_ROW_OFF = "border-transparent text-[#81766d] hover:bg-[#fffdf9]/60";
+const MUTED_ROW_OFF = "border-transparent text-(color:--c-81766d) hover:bg-(color:--c-fffdf9)/60";
 
 /** 这一样在 `work` 里属于哪一章（章、章纲、节拍）；别的类是 `null`。章下面的章纲、节拍只在这一章是「打开的」那一章时列。 */
 function chapterOf(work: Work, item: { kind: HistoryKind; id: string } | null): string | null {
@@ -171,7 +171,7 @@ export function ItemTree({
     <>
       <ListSearch aria-label="搜索章节、设定卡、节点" placeholder="搜索章节、设定卡、节点…" value={query} onChange={(event) => onQuery(event.target.value)} />
       {gone && (
-        <p data-item-gone="" className="mx-4 mb-2 rounded-lg bg-[#fbf3e6] px-3 py-2 text-[12px] leading-5 text-[#8b5716]">
+        <p data-item-gone="" className="mx-4 mb-2 rounded-lg bg-(color:--c-fbf3e6) px-3 py-2 text-[12px] leading-5 text-(color:--c-8b5716)">
           选中的这一项已经删掉了，下面列不出它；右边照样是它的历史。
         </p>
       )}
@@ -185,13 +185,13 @@ export function ItemTree({
                 type="button"
                 aria-expanded={!shut}
                 onClick={() => onToggle(group.key)}
-                className="mb-1 mt-3 flex h-[22px] w-full items-center gap-1.5 pl-[10px] pr-3 text-left text-[11.5px] text-[#81766d]"
+                className="mb-1 mt-3 flex h-[22px] w-full items-center gap-1.5 pl-[10px] pr-3 text-left text-[11.5px] text-(color:--c-81766d)"
               >
-                <span aria-hidden="true" className={`inline-block w-3 text-[10px] text-[#a1968b] transition-transform ${shut ? "" : "rotate-90"}`}>
+                <span aria-hidden="true" className={`inline-block w-3 text-[10px] text-(color:--c-a1968b) transition-transform ${shut ? "" : "rotate-90"}`}>
                   ›
                 </span>
-                <b className="min-w-0 truncate font-semibold text-[#6b6058]">{group.title}</b>
-                <span className="shrink-0 text-[#a1968b]">{group.count}</span>
+                <b className="min-w-0 truncate font-semibold text-(color:--c-6b6058)">{group.title}</b>
+                <span className="shrink-0 text-(color:--c-a1968b)">{group.count}</span>
               </button>
               {!shut && (
                 <div className="flex flex-col gap-[2px]">
@@ -208,11 +208,11 @@ export function ItemTree({
                         onClick={() => onPick({ kind: row.kind, id: row.id })}
                         style={{ paddingLeft: 8 + row.depth * 14 }}
                         className={`${row.muted === true ? MUTED_ROW : LIST_ROW} ${on ? LIST_ROW_ON : row.muted === true ? MUTED_ROW_OFF : LIST_ROW_OFF} text-left ${
-                          row.child === true ? "ml-[24px] border-l-[#e1d8ce]" : ""
+                          row.child === true ? "ml-[24px] border-l-(color:--c-e1d8ce)" : ""
                         }`}
                       >
                         {row.mark !== undefined && <span className={LIST_ROW_MARK}>{row.mark}</span>}
-                        {row.child === true && row.kind === "chapterOutline" && <Glyph name="file" className="shrink-0 text-[12px] text-[#a1968b]" />}
+                        {row.child === true && row.kind === "chapterOutline" && <Glyph name="file" className="shrink-0 text-[12px] text-(color:--c-a1968b)" />}
                         <span className={`${LIST_ROW_NAME} ${on ? "font-semibold" : ""}`}>{row.name}</span>
                         {row.meta !== undefined && <span className={LIST_ROW_META}>{row.meta}</span>}
                       </button>
@@ -340,23 +340,23 @@ export function ItemTimeline({
       <div className="mx-auto max-w-[760px] px-10 pb-12 pt-9">
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
-            <p data-item-kind="" className="text-[12px] text-[#a1968b]">
+            <p data-item-kind="" className="text-[12px] text-(color:--c-a1968b)">
               {kicker ?? KIND_WORD[kind]}
               {item !== null && item.current.presence === "absent" && " · 已删除"}
             </p>
-            <h1 className="mt-1 break-words font-serif text-[26px] font-semibold text-[#38332e]">{heading}</h1>
+            <h1 className="mt-1 break-words font-serif text-[26px] font-semibold text-(color:--c-38332e)">{heading}</h1>
           </div>
           {onOpen !== null && openWord !== null && item !== null && item.current.presence === "present" && (
-            <button type="button" data-item-open="" onClick={onOpen} className="mt-2 shrink-0 text-[12.5px] text-[#8b5716] hover:underline">
+            <button type="button" data-item-open="" onClick={onOpen} className="mt-2 shrink-0 text-[12.5px] text-(color:--c-8b5716) hover:underline">
               {openWord} ↗
             </button>
           )}
         </div>
-        {load === null && <p className="mt-4 text-[13px] text-[#a1968b]">正在加载…</p>}
-        {load !== null && !load.ok && <p className="mt-4 text-[13px] text-[#9a5a00]">{failedLine("读取历史失败：", reasonOf(load.failure))}</p>}
+        {load === null && <p className="mt-4 text-[13px] text-(color:--c-a1968b)">正在加载…</p>}
+        {load !== null && !load.ok && <p className="mt-4 text-[13px] text-(color:--c-9a5a00)">{failedLine("读取历史失败：", reasonOf(load.failure))}</p>}
         {item !== null && (
           <>
-            <p data-item-count="" className="mt-2 text-[13px] text-[#81766d]">
+            <p data-item-count="" className="mt-2 text-[13px] text-(color:--c-81766d)">
               只列{nounOf(kind)}有变化的版本 · 共 {shown.length} 个
             </p>
             {/*
@@ -364,11 +364,11 @@ export function ItemTimeline({
               照样是真的，两样都出（e2e history-filter-item「一张没进过任何版本的新卡」红过）。
             */}
             {shown.length === 0 && (
-              <p data-item-history-empty="" className="mt-6 text-[13px] text-[#a1968b]">
+              <p data-item-history-empty="" className="mt-6 text-[13px] text-(color:--c-a1968b)">
                 {ITEM_HISTORY_EMPTY}
               </p>
             )}
-            <ol className="relative mt-5 space-y-3 border-l border-[#e1d8ce] pl-5">
+            <ol className="relative mt-5 space-y-3 border-l border-(color:--c-e1d8ce) pl-5">
               {currentDiffers && latestId !== null && (
                 <TimelineCard
                   key="current"
@@ -408,7 +408,7 @@ export function ItemTimeline({
                           type="button"
                           data-show-in-book={version.versionId}
                           onClick={() => onShowInBook(version.versionId)}
-                          className="text-[12.5px] text-[#8b5716] hover:underline"
+                          className="text-[12.5px] text-(color:--c-8b5716) hover:underline"
                         >
                           在全书里看这个版本 ›
                         </button>
@@ -448,23 +448,23 @@ function TimelineCard({
 }) {
   return (
     <li data-item-card={marker} className="relative">
-      <span aria-hidden="true" className="absolute -left-[25px] top-[18px] h-[9px] w-[9px] rounded-full border border-[#d8cfc4] bg-[#fffdf9]" />
-      <div className="overflow-hidden rounded-xl border border-[#e1d8ce] bg-[#fffdf9]">
+      <span aria-hidden="true" className="absolute -left-[25px] top-[18px] h-[9px] w-[9px] rounded-full border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9)" />
+      <div className="overflow-hidden rounded-xl border border-(color:--c-e1d8ce) bg-(color:--c-fffdf9)">
         <button
           type="button"
           aria-expanded={open}
           onClick={onToggle}
-          className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-[#f5f1eb]/60"
+          className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-(color:--c-f5f1eb)/60"
         >
-          <span className="w-[86px] shrink-0 text-[12px] tabular-nums text-[#a1968b]">{clock}</span>
-          <span className="min-w-0 text-[13.5px] font-semibold text-[#38332e]">{title}</span>
-          <span className="rounded-md bg-[#f5f1eb] px-1.5 py-0.5 text-[11px] text-[#81766d]">{chip}</span>
-          <span data-item-version-line="" className="min-w-0 text-[12.5px] text-[#81766d]">
+          <span className="w-[86px] shrink-0 text-[12px] tabular-nums text-(color:--c-a1968b)">{clock}</span>
+          <span className="min-w-0 text-[13.5px] font-semibold text-(color:--c-38332e)">{title}</span>
+          <span className="rounded-md bg-(color:--c-f5f1eb) px-1.5 py-0.5 text-[11px] text-(color:--c-81766d)">{chip}</span>
+          <span data-item-version-line="" className="min-w-0 text-[12.5px] text-(color:--c-81766d)">
             {line}
           </span>
         </button>
         {(open || actions !== null) && (
-          <div className="border-t border-[#ece5db] px-4 py-3">
+          <div className="border-t border-(color:--c-ece5db) px-4 py-3">
             {open && diff}
             {actions !== null && <div className="mt-2 flex flex-wrap items-center gap-3">{actions}</div>}
           </div>
@@ -482,7 +482,7 @@ export function ItemRestoreButton({ disabled, onClick }: { disabled: boolean; on
       data-item-take-back=""
       disabled={disabled}
       onClick={onClick}
-      className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1 text-[12.5px] text-[#4d4540] transition hover:bg-[#f5f1eb] disabled:cursor-not-allowed disabled:opacity-60"
+      className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1 text-[12.5px] text-(color:--c-4d4540) transition hover:bg-(color:--c-f5f1eb) disabled:cursor-not-allowed disabled:opacity-60"
     >
       {TAKE_BACK_ITEM}
     </button>

@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Chevron, Glyph } from "../ui";
 import { imeComposing } from "../ime";
+import { colorVar } from "../colorVar";
 import { withoutIds } from "../contextList";
 import { relativeTime } from "./collabOutcome";
 import { autoBubbleHead } from "./autoMode";
@@ -583,10 +584,10 @@ export const CollabRound = memo(function CollabRoundBody({
       ref={shellRef}
       data-round-index={ordinal - 1}
       style={{
-        backgroundColor: flashing ? "#fbf0d9" : undefined,
+        backgroundColor: flashing ? "var(--c-fbf0d9)" : undefined,
         transition: "background-color 700ms ease",
       }}
-      className="group relative rounded-xl border border-[#e6ddd1] bg-white px-3.5 pb-3 pt-2.5 shadow-[0_1px_2px_rgba(60,40,20,0.04)]"
+      className="group relative rounded-xl border border-(color:--c-e6ddd1) bg-white px-3.5 pb-3 pt-2.5 shadow-[0_1px_2px_var(--c-r60-40-20-0_04)]"
     >
       {onDelete !== undefined && !round.running && (
         <button
@@ -625,7 +626,7 @@ export const CollabRound = memo(function CollabRoundBody({
       */}
       <div
         data-round-head=""
-        className={`flex flex-wrap items-center gap-y-0.5 text-[11px] leading-4 text-[#b3a89c]${onDelete !== undefined ? " pr-5" : ""}`}
+        className={`flex flex-wrap items-center gap-y-0.5 text-[11px] leading-4 text-(color:--c-b3a89c)${onDelete !== undefined ? " pr-5" : ""}`}
       >
         <span data-round-lead="" className="flex min-w-0 items-center">
           <span data-round-ordinal="" className="shrink-0 whitespace-nowrap">
@@ -685,7 +686,7 @@ export const CollabRound = memo(function CollabRoundBody({
         ~~右上角是这一轮用的模型，和页签同一行、靠右~~（作者 2026-10-15）——作者 10-16 挪到抬头那一行右边（见上）。
       */}
       {hasProcess && (
-        <div className="mt-3 flex items-end border-b border-[#efe8de]">
+        <div className="mt-3 flex items-end border-b border-(color:--c-efe8de)">
           <RoundTabs
             tab={tab}
             steps={steps.length}
@@ -819,7 +820,7 @@ function ModelTag({ text }: { text: string }) {
     <span
       data-round-model=""
       title={text}
-      className="ml-auto min-w-0 overflow-hidden text-ellipsis whitespace-nowrap pl-3 text-right text-[11px] leading-4 text-[#b3a89c]"
+      className="ml-auto min-w-0 overflow-hidden text-ellipsis whitespace-nowrap pl-3 text-right text-[11px] leading-4 text-(color:--c-b3a89c)"
     >
       {text}
     </span>
@@ -847,10 +848,10 @@ function UsageLine({
       data-round-writer-usage={who?.key === "writer" ? "" : undefined}
       data-round-persona-usage={who?.key === "persona" ? "" : undefined}
       data-round-usage-live={live ? "" : undefined}
-      className={`${who?.key === "writer" ? "mt-0.5" : "mt-2"} flex flex-wrap gap-x-1.5 text-[11px] leading-4 text-[#b3a89c] tabular-nums`}
+      className={`${who?.key === "writer" ? "mt-0.5" : "mt-2"} flex flex-wrap gap-x-1.5 text-[11px] leading-4 text-(color:--c-b3a89c) tabular-nums`}
     >
       {who !== null && (
-        <span data-usage-who={who.key} title={who.title} className="text-[#8d8277]">
+        <span data-usage-who={who.key} title={who.title} className="text-(color:--c-8d8277)">
           {who.text}
         </span>
       )}
@@ -945,7 +946,7 @@ function LiveWriterLine({ writer }: { writer: LiveWriter }) {
  * 两处一个样子，写一份。
  */
 export const DELETE_X_CLASS =
-  "absolute right-1.5 top-1.5 z-10 grid h-6 w-6 place-items-center rounded-md text-[15px] leading-none text-[#a79b90] opacity-0 transition hover:bg-[#f2e0da] hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100";
+  "absolute right-1.5 top-1.5 z-10 grid h-6 w-6 place-items-center rounded-md text-[15px] leading-none text-(color:--c-a79b90) opacity-0 transition hover:bg-(color:--c-f2e0da) hover:text-(color:--c-a66060) focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100";
 
 // ---------------------------------------------------------------------------
 // 作者的话
@@ -997,7 +998,7 @@ function UserBubble({
   }
   return (
     <div className="mt-1.5 flex flex-col items-end">
-      <div data-user-bubble="" className="min-w-0 max-w-[88%] rounded-2xl rounded-br-md bg-[#ebe2d4] px-3 py-2 text-[13px] leading-5 text-[#3a332d]">
+      <div data-user-bubble="" className="min-w-0 max-w-[88%] rounded-2xl rounded-br-md bg-(color:--c-ebe2d4) px-3 py-2 text-[13px] leading-5 text-(color:--c-3a332d)">
         {quote !== null && <QuoteLine quote={quote} onQuote={onQuote} />}
         <div className="whitespace-pre-wrap break-words">{text}</div>
       </div>
@@ -1015,7 +1016,7 @@ function BubbleCopy({ text }: { text: string }) {
 }
 
 const QUOTE_LINE_CLASS =
-  "mb-1 block w-full truncate border-l-2 border-[#cdbfac] pl-2 text-left text-[12px] leading-5 text-[#8b8177]";
+  "mb-1 block w-full truncate border-l-2 border-(color:--c-cdbfac) pl-2 text-left text-[12px] leading-5 text-(color:--c-8b8177)";
 
 function QuoteLine({ quote, onQuote }: { quote: RoundQuote; onQuote: (() => void) | undefined }) {
   const line = quoteText(quote);
@@ -1033,7 +1034,7 @@ function QuoteLine({ quote, onQuote }: { quote: RoundQuote; onQuote: (() => void
       data-quote-kind={quote.kind}
       title={`${line}（回到上文那一处）`}
       onClick={onQuote}
-      className={`${QUOTE_LINE_CLASS} transition hover:border-[#b5a48e] hover:text-[#5a5149]`}
+      className={`${QUOTE_LINE_CLASS} transition hover:border-(color:--c-b5a48e) hover:text-(color:--c-5a5149)`}
     >
       {line}
     </button>
@@ -1068,7 +1069,7 @@ function Sources({
   const hidden = sources.length - shown.length;
   return (
     <div className="mt-2.5">
-      <div className="mb-1 text-[11px] text-[#a79b8d]">参考了</div>
+      <div className="mb-1 text-[11px] text-(color:--c-a79b8d)">参考了</div>
       <div className="flex flex-wrap gap-1">
         {shown.map((source) => (
           <button
@@ -1077,17 +1078,17 @@ function Sources({
             type="button"
             onClick={() => onPick(source.toolId)}
             title="看这一步"
-            className="flex max-w-full items-baseline gap-1 rounded-md border border-[#e8dfd3] bg-[#faf7f2] px-1.5 py-0.5 text-left text-[11px] leading-4 text-[#5c554e] transition hover:border-[#d6c3a6] hover:bg-[#fbf3e6]"
+            className="flex max-w-full items-baseline gap-1 rounded-md border border-(color:--c-e8dfd3) bg-(color:--c-faf7f2) px-1.5 py-0.5 text-left text-[11px] leading-4 text-(color:--c-5c554e) transition hover:border-(color:--c-d6c3a6) hover:bg-(color:--c-fbf3e6)"
           >
             <span className="min-w-0 truncate">{source.main}</span>
-            {source.kind !== null && <span className="shrink-0 text-[#b3a89c]">{source.kind}</span>}
+            {source.kind !== null && <span className="shrink-0 text-(color:--c-b3a89c)">{source.kind}</span>}
           </button>
         ))}
         {hidden > 0 && (
           <button
             type="button"
             onClick={() => setAll(true)}
-            className="rounded-md px-1.5 py-0.5 text-[11px] text-[#a0958a] hover:text-[#75695f]"
+            className="rounded-md px-1.5 py-0.5 text-[11px] text-(color:--c-a0958a) hover:text-(color:--c-75695f)"
           >
             +{hidden}
           </button>
@@ -1140,8 +1141,8 @@ function TabButton({
       onClick={onClick}
       className={`-mb-px border-b-2 pb-1.5 transition ${
         active
-          ? "border-[#8b5716] font-medium text-[#3f4844]"
-          : "border-transparent text-[#a0958a] hover:text-[#75695f]"
+          ? "border-(color:--c-8b5716) font-medium text-(color:--c-3f4844)"
+          : "border-transparent text-(color:--c-a0958a) hover:text-(color:--c-75695f)"
       }`}
     >
       {children}
@@ -1201,7 +1202,7 @@ function Reply({
     原始回复那一版（按钮「原始」）的字用次一级的颜色（作者 11-12：原文那一版要比人设那一版稍暗、偏灰，看得出不是该显示的那一份回答）：协作栏里现成那一档灰
     （同「这一轮只提了改动」那一句）。改写没成那一轮（`view` 是 `null`）原回复就是正式答案，照正常颜色。这个应用没有深色主题。
   */
-  const replyInk = view === "original" ? "text-[#8b8177]" : "text-[#3f3934]";
+  const replyInk = view === "original" ? "text-(color:--c-8b8177)" : "text-(color:--c-3f3934)";
   return (
     <div>
       {/* 自动重试过的那几次（作者 11-11「重试的话，上一次也提示」）：这一轮的回答之前发生的，摆在最上面。 */}
@@ -1211,7 +1212,7 @@ function Reply({
         「agent 那一轮什么都没说」，与「他说了，但这一版读不出来」意思完全相反。
       */}
       {round.answerUnavailable && (
-        <p className="rounded-lg bg-[#f7f4ef] px-2 py-1.5 text-[13px] leading-5 text-[#8b5716]">
+        <p className="rounded-lg bg-(color:--c-f7f4ef) px-2 py-1.5 text-[13px] leading-5 text-(color:--c-8b5716)">
           这一轮的回答读不出来 —— 记录是更新的版本写下的。这一轮带上的材料与工具调用仍在「过程」里。
         </p>
       )}
@@ -1248,9 +1249,9 @@ function Reply({
         （它只是「已停止」，底下那一句）。
       */}
       {personaShown && (
-        <div data-persona-reply="" className="mt-1 text-[13px] leading-6 text-[#3f3934]">
+        <div data-persona-reply="" className="mt-1 text-[13px] leading-6 text-(color:--c-3f3934)">
           {persona.status === "pending" && persona.text === "" ? (
-            <p data-persona-pending="" className="text-[#a09585]">
+            <p data-persona-pending="" className="text-(color:--c-a09585)">
               {PERSONA_PENDING}
             </p>
           ) : (
@@ -1272,7 +1273,7 @@ function Reply({
         ) && (
           <p
             data-reply-silent=""
-            className="mt-1 rounded-lg bg-[#f7f4ef] px-2 py-1.5 text-[13px] leading-5 text-[#8b8177]"
+            className="mt-1 rounded-lg bg-(color:--c-f7f4ef) px-2 py-1.5 text-[13px] leading-5 text-(color:--c-8b8177)"
           >
             这一轮只提了改动，没有说明。
           </p>
@@ -1361,19 +1362,19 @@ function Reply({
       )}
       {/* 人设回复退回原回复的两种（改写没生成出来、改动了引用的原文）：原回复照样画在上面，这一句说为什么。 */}
       {personaNote !== null && (
-        <p data-persona-note="" className="mt-1 text-[12px] leading-5 text-[#a0958a]">
+        <p data-persona-note="" className="mt-1 text-[12px] leading-5 text-(color:--c-a0958a)">
           {personaNote}
         </p>
       )}
       {/* ~~改写成了：小字按钮「查看原回复 / 查看人设回复」在改写后的字和原回复之间来回切~~——作者 11-12 换成气泡右下角那一颗（11-13 起叫「设定 / 原始」，`CollabRound` 底下那一行）。 */}
       {/* 人设改写还在流：主请求已经跑完，「正在生成回复…」那一句在上面，不再说「正在读作品…」。 */}
-      {round.running && persona?.status !== "pending" && <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">正在读作品…</p>}
+      {round.running && persona?.status !== "pending" && <p className="mt-1 text-[12px] leading-5 text-(color:--c-a0958a)">正在读作品…</p>}
       {/*
         作者点了「停止回复」停下的这一轮（作者 2026-10-15）：说到一半的那段话照旧摆在上面，底下一句「已停止」——不写的话，一段没说完的话看着
         像 AI 自己就说到这儿。已经记进清单的提议照旧在、照旧能应用。
       */}
       {round.stopped === true && !round.running && (
-        <p data-round-stopped="" className="mt-1 text-[12px] leading-5 text-[#a0958a]">
+        <p data-round-stopped="" className="mt-1 text-[12px] leading-5 text-(color:--c-a0958a)">
           已停止
         </p>
       )}
@@ -1401,14 +1402,14 @@ function AutoRetryLines({ retries, running, failed }: { retries: readonly RoundA
       {retries.map((one, index) => {
         if (one.answered || (!running && !failed)) {
           return (
-            <p key={index} data-auto-retry="done" title={one.retry.message} className="mb-1 text-[11px] leading-4 text-[#b3a89c]">
+            <p key={index} data-auto-retry="done" title={one.retry.message} className="mb-1 text-[11px] leading-4 text-(color:--c-b3a89c)">
               {autoRetriedLine(one.retry)}
             </p>
           );
         }
         if (!running) return null;
         return (
-          <p key={index} role="status" data-auto-retry="retrying" title={one.retry.message} className="mb-1 text-[12px] leading-5 text-[#8b5716]">
+          <p key={index} role="status" data-auto-retry="retrying" title={one.retry.message} className="mb-1 text-[12px] leading-5 text-(color:--c-8b5716)">
             {autoRetryingLine(one.retry)}
           </p>
         );
@@ -1556,7 +1557,7 @@ function FoldedRow({
         data-collection-frame=""
         className={
           open
-            ? "relative rounded-xl border border-[#e8e1d9] bg-[#fdfbf7]"
+            ? "relative rounded-xl border border-(color:--c-e8e1d9) bg-(color:--c-fdfbf7)"
             : "relative pr-2 pt-2"
         }
       >
@@ -1566,12 +1567,12 @@ function FoldedRow({
               <div
                 aria-hidden="true"
                 data-collection-stack="back"
-                className="pointer-events-none absolute -right-2 -top-2 bottom-3 left-4 rounded-xl border border-[#eee7de] bg-[#f5f1ea] shadow-[0_1px_3px_rgba(73,58,43,0.05)]"
+                className="pointer-events-none absolute -right-2 -top-2 bottom-3 left-4 rounded-xl border border-(color:--c-eee7de) bg-(color:--c-f5f1ea) shadow-[0_1px_3px_var(--c-r73-58-43-0_05)]"
               />
               <div
                 aria-hidden="true"
                 data-collection-stack="front"
-                className="pointer-events-none absolute -right-1 -top-1 bottom-1.5 left-2 rounded-xl border border-[#e8e1d9] bg-[#f1ece4] shadow-[0_1px_3px_rgba(73,58,43,0.08)]"
+                className="pointer-events-none absolute -right-1 -top-1 bottom-1.5 left-2 rounded-xl border border-(color:--c-e8e1d9) bg-(color:--c-f1ece4) shadow-[0_1px_3px_var(--c-r73-58-43-0_08)]"
               />
             </>
           )}
@@ -1579,8 +1580,8 @@ function FoldedRow({
             data-collection-card=""
             className={
               open
-                ? "relative rounded-t-xl border-b border-[#e8e1d9] bg-[#faf7f1] px-4 py-3"
-                : "relative rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3 shadow-[0_1px_2px_rgba(73,58,43,0.08),0_4px_12px_-4px_rgba(73,58,43,0.16)]"
+                ? "relative rounded-t-xl border-b border-(color:--c-e8e1d9) bg-(color:--c-faf7f1) px-4 py-3"
+                : "relative rounded-xl border border-(color:--c-e8e1d9) bg-(color:--c-faf7f1) px-4 py-3 shadow-[0_1px_2px_var(--c-r73-58-43-0_08),0_4px_12px_-4px_var(--c-r73-58-43-0_16)]"
             }
           >
             {renderSummary(open)}
@@ -1598,7 +1599,7 @@ function FoldedRow({
                 if (open) willCollapse();
                 setOpen(!open);
               }}
-              className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-md text-[#a79b8d] transition hover:bg-[#efe8de] hover:text-[#5a5149]"
+              className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-md text-(color:--c-a79b8d) transition hover:bg-(color:--c-efe8de) hover:text-(color:--c-5a5149)"
             >
               <Chevron open={open} />
             </button>
@@ -1627,17 +1628,17 @@ function FoldedRow({
  */
 function FailedReply({ failure, onRetry }: { failure: ChatFailure; onRetry: (() => void) | undefined }) {
   return (
-    <div data-round-failure="" className="mt-2 rounded-xl border border-[#ecd2cc] bg-[#fbf1ee] px-3 py-2 text-[12px] leading-5">
+    <div data-round-failure="" className="mt-2 rounded-xl border border-(color:--c-ecd2cc) bg-(color:--c-fbf1ee) px-3 py-2 text-[12px] leading-5">
       {/* 单 copy-pass B 段：一轮失败那一块的标题叫「请求失败」（~~无响应~~）。 */}
-      <div className="font-medium text-[#9c4c4c]">{FAILED_ROUND_TITLE}</div>
-      <div className="text-[#8a5a52]">{failure.message}</div>
-      {failure.remedy !== null && <div className="text-[#a0958a]">{failure.remedy}</div>}
+      <div className="font-medium text-(color:--c-9c4c4c)">{FAILED_ROUND_TITLE}</div>
+      <div className="text-(color:--c-8a5a52)">{failure.message}</div>
+      {failure.remedy !== null && <div className="text-(color:--c-a0958a)">{failure.remedy}</div>}
       <FailureDetail detail={failure.detail} />
       {onRetry !== undefined && (
         <button
           type="button"
           onClick={onRetry}
-          className="mt-1.5 rounded-md border border-[#e3c4bd] bg-white px-2.5 py-0.5 text-[12px] text-[#8a5a52] transition hover:bg-[#fff8f6]"
+          className="mt-1.5 rounded-md border border-(color:--c-e3c4bd) bg-white px-2.5 py-0.5 text-[12px] text-(color:--c-8a5a52) transition hover:bg-(color:--c-fff8f6)"
         >
           重试
         </button>
@@ -1676,7 +1677,7 @@ function ProcessList({
   onRevealProposal: ((itemId: string) => void) | undefined;
 }) {
   return (
-    <ol className="space-y-1 border-l border-[#e4dbd0] pb-1 pl-2">
+    <ol className="space-y-1 border-l border-(color:--c-e4dbd0) pb-1 pl-2">
       {steps.map((step, index) => {
         /*
           作者点名带上的技能那一步也认一个锚（`FORCED_SKILLS_STEP_ID`）：「参考了」里那几格技能指的就是它（作者 10-14），点了同别的标签一样
@@ -1692,10 +1693,10 @@ function ProcessList({
             data-fold-block=""
             aria-current={focused ? "step" : undefined}
             className={`flex items-start gap-2 rounded-md px-1 py-0.5 transition ${
-              focused ? "bg-[#fbf1dc] ring-1 ring-[#e8cf9f]" : ""
+              focused ? "bg-(color:--c-fbf1dc) ring-1 ring-(color:--c-e8cf9f)" : ""
             }`}
           >
-            <span className="mt-[2px] w-4 shrink-0 text-right text-[11px] tabular-nums text-[#c7bcb0]">
+            <span className="mt-[2px] w-4 shrink-0 text-right text-[11px] tabular-nums text-(color:--c-c7bcb0)">
               {index + 1}
             </span>
             <div data-step-body="" className="min-w-0 flex-1 text-[12px] leading-5">
@@ -1809,7 +1810,7 @@ export function FoldText({
               }
             : undefined
         }
-        className={`break-words ${className} ${overflows ? "cursor-pointer hover:text-[#8c8176]" : ""}`}
+        className={`break-words ${className} ${overflows ? "cursor-pointer hover:text-(color:--c-8c8176)" : ""}`}
         style={
           clamped
             ? {
@@ -1828,7 +1829,7 @@ export function FoldText({
           type="button"
           tabIndex={-1}
           onClick={toggle}
-          className="text-[11px] text-[#b3a89c] hover:text-[#8c8176]"
+          className="text-[11px] text-(color:--c-b3a89c) hover:text-(color:--c-8c8176)"
         >
           {open ? "收起" : "展开"}
         </button>
@@ -1838,7 +1839,7 @@ export function FoldText({
 }
 
 /** 步骤记号的尺寸与颜色：同一列里每一种步骤都是这一份。 */
-const STEP_GLYPH_CLASS = "mt-[3px] w-3.5 shrink-0 justify-center text-[12px] text-[#b08a55]";
+const STEP_GLYPH_CLASS = "mt-[3px] w-3.5 shrink-0 justify-center text-[12px] text-(color:--c-b08a55)";
 
 /**
  * 一步的抬头：记号 + 标题。标题那一格让出记号的宽，底下的预览不在这里（见 `ProcessList` 头上「每一步两列」）。
@@ -1892,9 +1893,9 @@ function ThinkingStep({ texts }: { texts: readonly string[] }) {
   return (
     <>
       <StepHead glyph="thought">
-        <div className="text-[#8c8176]">想了想</div>
+        <div className="text-(color:--c-8c8176)">想了想</div>
       </StepHead>
-      <FoldText measureKey={texts.join("\n\n")} className="text-[#a0958a]">
+      <FoldText measureKey={texts.join("\n\n")} className="text-(color:--c-a0958a)">
         <div className="space-y-1">
           {texts.map((text, index) => (
             <Markdown key={index} text={text} />
@@ -1915,11 +1916,11 @@ function SkillsStep({ skills }: { skills: readonly ForcedSkill[] }) {
   return (
     <>
       <StepHead glyph="book">
-        <div data-step-forced-skills="" className="text-[#75695f]">
+        <div data-step-forced-skills="" className="text-(color:--c-75695f)">
           {forcedSkillsLine(skills)}
         </div>
       </StepHead>
-      <p className="text-[#a0958a]">作者点名的，正文随这一轮附上</p>
+      <p className="text-(color:--c-a0958a)">作者点名的，正文随这一轮附上</p>
     </>
   );
 }
@@ -1941,9 +1942,9 @@ function ContextStep({ text }: { text: string }) {
   return (
     <>
       <StepHead glyph="filter">
-        <div className="text-[#75695f]">带上了这一轮的材料</div>
+        <div className="text-(color:--c-75695f)">带上了这一轮的材料</div>
       </StepHead>
-      <FoldText measureKey={shown} className="whitespace-pre-wrap text-[#a0958a]" marked>
+      <FoldText measureKey={shown} className="whitespace-pre-wrap text-(color:--c-a0958a)" marked>
         {shown}
       </FoldText>
     </>
@@ -2036,18 +2037,18 @@ function ToolStep({
         <span
           title={tool.name}
           data-step-handoff={handoff ? (handoffFailed ? "failed" : "written") : undefined}
-          className={`block break-words text-[#75695f] ${
-            reveal === undefined ? "" : "underline-offset-2 transition group-hover:text-[#8b5716] group-hover:underline"
+          className={`block break-words text-(color:--c-75695f) ${
+            reveal === undefined ? "" : "underline-offset-2 transition group-hover:text-(color:--c-8b5716) group-hover:underline"
           }`}
         >
           {line}
-          {tool.missed && <span className="text-[#b3a89c]"> · 没找到</span>}
-          {handoffFailed && <span className="text-[#9a5a00]"> · 没写成</span>}
-          {tool.proposedItemId !== null && <span className="text-[#b3a89c]"> · 记入清单</span>}
+          {tool.missed && <span className="text-(color:--c-b3a89c)"> · 没找到</span>}
+          {handoffFailed && <span className="text-(color:--c-9a5a00)"> · 没写成</span>}
+          {tool.proposedItemId !== null && <span className="text-(color:--c-b3a89c)"> · 记入清单</span>}
         </span>
       </StepHead>
       {description !== null && (
-        <FoldText measureKey={description} className="whitespace-pre-wrap text-[#a0958a]" marked>
+        <FoldText measureKey={description} className="whitespace-pre-wrap text-(color:--c-a0958a)" marked>
           {description}
         </FoldText>
       )}
@@ -2145,7 +2146,7 @@ function Directions({
 
   return (
     <div data-directions="" data-directions-call={callId ?? undefined} className="my-2.5 space-y-1.5">
-      <p className="text-[12px] leading-5 text-[#a0958a]">挑一个方向，我照它写全文：</p>
+      <p className="text-[12px] leading-5 text-(color:--c-a0958a)">挑一个方向，我照它写全文：</p>
       {directions.map((one) => {
         const on = picked?.kind === "offered" && picked.id === one.id;
         return (
@@ -2163,22 +2164,22 @@ function Directions({
             }}
             className={`block w-full rounded-xl border px-3 py-2 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
               on
-                ? "border-[#d8b775] bg-[#fdf7ec]"
-                : "border-[#e8e1d9] bg-white hover:border-[#d8cfc4] hover:bg-[#faf7f1]"
+                ? "border-(color:--c-d8b775) bg-(color:--c-fdf7ec)"
+                : "border-(color:--c-e8e1d9) bg-white hover:border-(color:--c-d8cfc4) hover:bg-(color:--c-faf7f1)"
             }`}
           >
             <span className="flex items-baseline gap-2">
-              <span className="min-w-0 flex-1 text-[13px] font-medium text-[#3f4844]">
+              <span className="min-w-0 flex-1 text-[13px] font-medium text-(color:--c-3f4844)">
                 {one.title}
               </span>
               {on && (
-                <span className="shrink-0 rounded-full bg-[#f6ead6] px-2 py-0.5 text-[11px] text-[#8b5716]">
+                <span className="shrink-0 rounded-full bg-(color:--c-f6ead6) px-2 py-0.5 text-[11px] text-(color:--c-8b5716)">
                   已按这个方向
                 </span>
               )}
             </span>
             {one.note !== "" && (
-              <span className="mt-0.5 block text-[12px] leading-5 text-[#81766d]">{one.note}</span>
+              <span className="mt-0.5 block text-[12px] leading-5 text-(color:--c-81766d)">{one.note}</span>
             )}
           </button>
         );
@@ -2197,11 +2198,11 @@ function Directions({
         onClick={() => setWriting((open) => !open)}
         className={`block w-full rounded-xl border px-3 py-2 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
           ownPicked !== null
-            ? "border-[#d8b775] bg-[#fdf7ec]"
-            : "border-dashed border-[#e0d7cc] bg-white hover:border-[#d8cfc4] hover:bg-[#faf7f1]"
+            ? "border-(color:--c-d8b775) bg-(color:--c-fdf7ec)"
+            : "border-dashed border-(color:--c-e0d7cc) bg-white hover:border-(color:--c-d8cfc4) hover:bg-(color:--c-faf7f1)"
         }`}
       >
-        <span className="block min-w-0 text-[13px] font-medium text-[#3f4844]">
+        <span className="block min-w-0 text-[13px] font-medium text-(color:--c-3f4844)">
           {ownPicked === null ? OWN_DIRECTION : `你选了：其他——${ownExcerpt(ownPicked.text)}`}
         </span>
       </button>
@@ -2210,7 +2211,7 @@ function Directions({
           <textarea
             aria-label={OWN_DIRECTION}
             placeholder={OWN_DIRECTION_PLACEHOLDER}
-            className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2 py-1.5 text-[13px] leading-6 text-[#5a5149]"
+            className="w-full rounded-lg border border-(color:--c-d8cfc4) bg-white px-2 py-1.5 text-[13px] leading-6 text-(color:--c-5a5149)"
             rows={2}
             // 作者点开它，下一个动作就是写：光标先放进去。
             autoFocus
@@ -2221,7 +2222,7 @@ function Directions({
           <div className="mt-1.5 flex gap-2">
             <button
               type="button"
-              className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40"
+              className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:opacity-40"
               data-direction-own-send=""
               disabled={empty || blocked !== null}
               title={blocked ?? undefined}
@@ -2231,7 +2232,7 @@ function Directions({
             </button>
             <button
               type="button"
-              className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+              className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec)"
               onClick={() => setWriting(false)}
             >
               收起
@@ -2391,11 +2392,14 @@ function pendingAbove(pane: HTMLElement, element: HTMLElement): boolean {
  */
 function flashRing(element: HTMLElement) {
   if (typeof element.animate !== "function") return;
+  // 关键帧读不了 var()：动画开始那一刻读调色板的值（`colorVar`，主题第 1 段）。淡掉那一帧 ~~`rgba(232, 207, 159, 0)`~~ 用 `transparent`：颜色插值按预乘
+  // alpha 算，淡到全透明这一路和同色 alpha 0 一样。
+  const ring = colorVar("e8cf9f", "#e8cf9f");
   element.animate(
     [
-      { boxShadow: "0 0 0 3px rgba(232, 207, 159, 1)", offset: 0 },
-      { boxShadow: "0 0 0 3px rgba(232, 207, 159, 1)", offset: 0.3 },
-      { boxShadow: "0 0 0 3px rgba(232, 207, 159, 0)", offset: 1 },
+      { boxShadow: `0 0 0 3px ${ring}`, offset: 0 },
+      { boxShadow: `0 0 0 3px ${ring}`, offset: 0.3 },
+      { boxShadow: "0 0 0 3px transparent", offset: 1 },
     ],
     { duration: 1200, easing: "ease-out" },
   );

@@ -100,9 +100,9 @@ export function ResizeHandle({
       }}
       className={`absolute cursor-col-resize select-none touch-none ${
         fill
-          ? "inset-0 group-hover/boundary:after:bg-[#b87819]"
+          ? "inset-0 group-hover/boundary:after:bg-(color:--c-b87819)"
           : `inset-y-0 z-20 w-[9px] ${side === "left" ? "-right-1" : "-left-1"}`
-      } after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-transparent after:transition hover:after:bg-[#b87819] focus-visible:after:bg-[#b87819] focus-visible:outline-none`}
+      } after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-transparent after:transition hover:after:bg-(color:--c-b87819) focus-visible:after:bg-(color:--c-b87819) focus-visible:outline-none`}
     />
   );
 }
@@ -322,7 +322,7 @@ export function CollabBoundary() {
           pointerEvents: shown ? "auto" : "none",
           cursor: drag.live ? "col-resize" : undefined,
         }}
-        className="absolute left-1/2 top-1/2 grid h-6 w-6 -translate-x-1/2 -translate-y-1/2 cursor-pointer touch-none select-none place-items-center rounded-full bg-white text-[14px] text-[#8d8277] shadow-[0_2px_8px_rgba(73,58,43,0.16)] ring-1 ring-[#d8cfc4] transition-[opacity,color,box-shadow] hover:text-[#b87819] hover:ring-[#b87819] focus-visible:text-[#b87819] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b87819]"
+        className="absolute left-1/2 top-1/2 grid h-6 w-6 -translate-x-1/2 -translate-y-1/2 cursor-pointer touch-none select-none place-items-center rounded-full bg-white text-[14px] text-(color:--c-8d8277) shadow-[0_2px_8px_var(--c-r73-58-43-0_16)] ring-1 ring-(color:--c-d8cfc4) transition-[opacity,color,box-shadow] hover:text-(color:--c-b87819) hover:ring-(color:--c-b87819) focus-visible:text-(color:--c-b87819) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(color:--c-b87819)"
       >
         <Glyph name="swap" />
       </button>

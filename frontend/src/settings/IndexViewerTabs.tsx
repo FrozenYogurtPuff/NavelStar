@@ -89,16 +89,16 @@ function useRead<T>(key: string, load: () => Promise<Loaded<T>>): Read<T> {
 }
 
 const pager =
-  "rounded-lg border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#c9c2b8]";
+  "rounded-lg border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-not-allowed disabled:text-(color:--c-c9c2b8)";
 const chip = (on: boolean) =>
-  `rounded-lg px-2 py-1 text-[12px] transition ${on ? "bg-white text-[#273331] shadow-sm" : "text-[#5c554e] hover:bg-[#efe9e0]"}`;
+  `rounded-lg px-2 py-1 text-[12px] transition ${on ? "bg-white text-(color:--c-273331) shadow-sm" : "text-(color:--c-5c554e) hover:bg-(color:--c-efe9e0)"}`;
 
 /** 「上一页 · 第 a—b 个，共 N 个 · 下一页」。`shown` 是这一页实际有几个。 */
 function Pager({ offset, shown, total, size, unit, onPage, label }: {
   offset: number; shown: number; total: number; size: number; unit: string; onPage: (offset: number) => void; label: string;
 }) {
   return (
-    <div aria-label={label} className="flex shrink-0 items-center justify-between gap-2 border-t border-[#e1d8ce] px-3 py-2 text-[12px] text-[#8d8277]">
+    <div aria-label={label} className="flex shrink-0 items-center justify-between gap-2 border-t border-(color:--c-e1d8ce) px-3 py-2 text-[12px] text-(color:--c-8d8277)">
       <button type="button" className={pager} disabled={offset <= 0} onClick={() => onPage(Math.max(0, offset - size))}>
         上一页
       </button>
@@ -112,7 +112,7 @@ function Pager({ offset, shown, total, size, unit, onPage, label }: {
 
 function Failed({ what, detail }: { what: string; detail: string }) {
   return (
-    <p role="status" className="px-2 py-1.5 text-[12px] leading-5 text-[#9a5a00]">
+    <p role="status" className="px-2 py-1.5 text-[12px] leading-5 text-(color:--c-9a5a00)">
       读不到{what}：{detail}
     </p>
   );
@@ -121,7 +121,7 @@ function Failed({ what, detail }: { what: string; detail: string }) {
 /** 一句淡色的话。`empty`：这一块空着时那一句，标上是哪一块（测试按它认）。 */
 function Quiet({ children, empty }: { children: ReactNode; empty?: string }) {
   return (
-    <p data-empty={empty} className="px-2 py-1.5 text-[12px] leading-5 text-[#a1968b]">
+    <p data-empty={empty} className="px-2 py-1.5 text-[12px] leading-5 text-(color:--c-a1968b)">
       {children}
     </p>
   );
@@ -135,7 +135,7 @@ function Place({ place, onChapter }: { place: IndexedNamePlace; onChapter: (numb
         type="button"
         data-jump-chapter={place.chapterId}
         onClick={() => onChapter(place.chapterNumber, place.chapterId)}
-        className="rounded text-[#3d6b8a] underline decoration-[#c9d6df] underline-offset-2 hover:decoration-[#3d6b8a]"
+        className="rounded text-(color:--c-3d6b8a) underline decoration-(color:--c-c9d6df) underline-offset-2 hover:decoration-(color:--c-3d6b8a)"
       >
         {organizerChapterLabel(place.chapterNumber, place.title)}
       </button>
@@ -173,8 +173,8 @@ export function NamesTab({ status, signature, onChapter }: {
 
   return (
     <div className="flex min-h-0 flex-1">
-      <div className="flex w-[320px] shrink-0 flex-col border-r border-[#e1d8ce] bg-[#f7f4ef]">
-        <div className="shrink-0 space-y-2 border-b border-[#e1d8ce] p-3">
+      <div className="flex w-[320px] shrink-0 flex-col border-r border-(color:--c-e1d8ce) bg-(color:--c-f7f4ef)">
+        <div className="shrink-0 space-y-2 border-b border-(color:--c-e1d8ce) p-3">
           <div role="group" aria-label="按种类筛" className="flex flex-wrap gap-1">
             {[null, ...ORGANIZER_NAME_KINDS].map((one) => (
               <button key={one ?? "all"} type="button" aria-pressed={kind === one} className={chip(kind === one)} onClick={() => filterBy(one)}>
@@ -189,7 +189,7 @@ export function NamesTab({ status, signature, onChapter }: {
               onChange={(event) => setTyped(event.target.value)}
               placeholder="搜名字或叫法"
               aria-label="搜名字"
-              className="min-w-0 flex-1 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1.5 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2]"
+              className="min-w-0 flex-1 rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1.5 text-[13px] text-(color:--c-3f3934) outline-none placeholder:text-(color:--c-b5aca2)"
             />
             <button type="submit" className={pager}>
               搜
@@ -212,14 +212,14 @@ export function NamesTab({ status, signature, onChapter }: {
                     data-name-id={one.id}
                     onClick={() => setChosen(one.id)}
                     className={`flex w-full flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left text-[13px] transition ${
-                      chosen === one.id ? "bg-white text-[#273331] shadow-sm" : "text-[#5c554e] hover:bg-[#efe9e0]"
+                      chosen === one.id ? "bg-white text-(color:--c-273331) shadow-sm" : "text-(color:--c-5c554e) hover:bg-(color:--c-efe9e0)"
                     }`}
                   >
                     <span className="flex items-center gap-2">
                       <span className="min-w-0 flex-1 truncate font-medium">{one.canonical}</span>
-                      <span className="shrink-0 rounded-md bg-[#f2ede6] px-1.5 py-0.5 text-[11px] text-[#8a8078]">{one.kind}</span>
+                      <span className="shrink-0 rounded-md bg-(color:--c-f2ede6) px-1.5 py-0.5 text-[11px] text-(color:--c-8a8078)">{one.kind}</span>
                     </span>
-                    <span className="text-[11px] text-[#8d8277]">
+                    <span className="text-[11px] text-(color:--c-8d8277)">
                       {nameSpanLine(one)} · {nameCardLabel(one.cardId)}
                     </span>
                   </button>
@@ -253,27 +253,27 @@ function NameDetail({ id, signature, onChapter }: { id: string; signature: strin
   const name = detail.value;
   return (
     <>
-      <section aria-label={`「${name.canonical}」`} data-name-detail={name.id} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5 text-[13px] leading-6 text-[#3f3934]">
+      <section aria-label={`「${name.canonical}」`} data-name-detail={name.id} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5 text-[13px] leading-6 text-(color:--c-3f3934)">
         <div className="flex items-center gap-2">
-          <h3 className="font-serif text-[16px] font-semibold text-[#273331]">{name.canonical}</h3>
-          <span className="rounded-md bg-[#f2ede6] px-1.5 py-0.5 text-[11px] text-[#8a8078]">{name.kind}</span>
-          <span className="text-[11px] text-[#8d8277]">{nameCardLabel(name.cardId)}</span>
+          <h3 className="font-serif text-[16px] font-semibold text-(color:--c-273331)">{name.canonical}</h3>
+          <span className="rounded-md bg-(color:--c-f2ede6) px-1.5 py-0.5 text-[11px] text-(color:--c-8a8078)">{name.kind}</span>
+          <span className="text-[11px] text-(color:--c-8d8277)">{nameCardLabel(name.cardId)}</span>
         </div>
         <div>
-          <h4 className="mb-1 text-[12px] font-medium text-[#8d8277]">全部叫法</h4>
+          <h4 className="mb-1 text-[12px] font-medium text-(color:--c-8d8277)">全部叫法</h4>
           <p data-name-aliases="">{name.aliases.length === 0 ? "（只有这一个叫法）" : name.aliases.join("、")}</p>
         </div>
         <div>
-          <h4 className="mb-1 text-[12px] font-medium text-[#8d8277]">出现在哪</h4>
-          <p className="mb-1 text-[12px] text-[#8d8277]">{nameSpanLine(name)}</p>
+          <h4 className="mb-1 text-[12px] font-medium text-(color:--c-8d8277)">出现在哪</h4>
+          <p className="mb-1 text-[12px] text-(color:--c-8d8277)">{nameSpanLine(name)}</p>
           {name.occurrences.length === 0 ? (
-            <p className="text-[#a1968b]">（没有）</p>
+            <p className="text-(color:--c-a1968b)">（没有）</p>
           ) : (
             <ol aria-label="出现处" className="space-y-1.5">
               {name.occurrences.map((one) => (
                 <li key={`${one.chapterId}:${one.paragraphNo}`} className="space-y-0.5">
                   <Place place={one} onChapter={onChapter} />
-                  <p className="text-[12px] leading-5 text-[#6f665e]">{one.excerpt}</p>
+                  <p className="text-[12px] leading-5 text-(color:--c-6f665e)">{one.excerpt}</p>
                 </li>
               ))}
             </ol>
@@ -315,10 +315,10 @@ export function ThreadsTab({ status, signature, onChapter }: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 space-y-2 border-b border-[#e1d8ce] px-6 py-4 text-[12px] leading-5 text-[#8d8277]">
+      <div className="shrink-0 space-y-2 border-b border-(color:--c-e1d8ce) px-6 py-4 text-[12px] leading-5 text-(color:--c-8d8277)">
         {ready !== null && (
           <div data-threads-head="" className="space-y-0.5">
-            <p className="text-[13px] text-[#3f3934]">
+            <p className="text-[13px] text-(color:--c-3f3934)">
               {ready.progress}
               {before !== null && ready.asOf !== null && `（看到${organizerChapterLabel(ready.asOf.chapterNumber, ready.asOf.title)}为止）`}
             </p>
@@ -327,14 +327,14 @@ export function ThreadsTab({ status, signature, onChapter }: {
           </div>
         )}
         {ledgerError !== null && (
-          <div data-threads-error="" className="text-[#9a5a00]">
+          <div data-threads-error="" className="text-(color:--c-9a5a00)">
             <p>{ledgerErrorLine(ledgerError.message)}</p>
             <FailureDetail detail={ledgerError.detail} />
           </div>
         )}
         <p data-threads-note="">{THREADS_NOTE}</p>
         <div className="flex flex-wrap items-center gap-3">
-          <div role="group" aria-label="看哪些伏笔" className="flex gap-1 rounded-lg bg-[#f2ede6] p-0.5">
+          <div role="group" aria-label="看哪些伏笔" className="flex gap-1 rounded-lg bg-(color:--c-f2ede6) p-0.5">
             {LEDGER_THREAD_STATUSES.map((one) => (
               <button key={one} type="button" aria-pressed={which === one} className={chip(which === one)} onClick={() => show(one)}>
                 {THREAD_STATUS_LABELS[one]}
@@ -349,7 +349,7 @@ export function ThreadsTab({ status, signature, onChapter }: {
               onChange={(event) => setTyped(event.target.value)}
               placeholder="第几章"
               aria-label="到第几章为止"
-              className="w-24 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1.5 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2]"
+              className="w-24 rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1.5 text-[13px] text-(color:--c-3f3934) outline-none placeholder:text-(color:--c-b5aca2)"
             />
             <button type="submit" className={pager}>
               到这一章为止
@@ -364,17 +364,17 @@ export function ThreadsTab({ status, signature, onChapter }: {
         {ready !== null && ready.threads.length > 0 && (
           <ol aria-label="伏笔" className="space-y-2">
             {ready.threads.map((one) => (
-              <li key={one.id} data-thread-state={one.state} className="rounded-lg border border-[#ece4d9] bg-white px-3 py-2 text-[13px] leading-6 text-[#3f3934]">
+              <li key={one.id} data-thread-state={one.state} className="rounded-lg border border-(color:--c-ece4d9) bg-white px-3 py-2 text-[13px] leading-6 text-(color:--c-3f3934)">
                 <p>
                   {one.text}
-                  {one.state === "resolved" && <span className="ml-2 rounded-md bg-[#e7efe9] px-1.5 py-0.5 text-[11px] text-[#3d6b55]">已回收</span>}
+                  {one.state === "resolved" && <span className="ml-2 rounded-md bg-(color:--c-e7efe9) px-1.5 py-0.5 text-[11px] text-(color:--c-3d6b55)">已回收</span>}
                 </p>
-                <p data-thread-opened="" className="text-[12px] text-[#8d8277]">
+                <p data-thread-opened="" className="text-[12px] text-(color:--c-8d8277)">
                   {THREAD_OPENED_LEAD}
                   <Place place={one.opened} onChapter={onChapter} />
                 </p>
                 {one.resolved !== null && (
-                  <p data-thread-resolved="" className="text-[12px] text-[#8d8277]">
+                  <p data-thread-resolved="" className="text-[12px] text-(color:--c-8d8277)">
                     {THREAD_RESOLVED_LEAD}
                     <Place place={one.resolved} onChapter={onChapter} />
                   </p>
@@ -406,8 +406,8 @@ export function MapTab({ status, signature, onChapter }: {
   const omitted = mapOmittedLine(value);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div data-map-head="" className="shrink-0 space-y-0.5 border-b border-[#e1d8ce] px-6 py-4 text-[12px] leading-5 text-[#8d8277]">
-        <p className="text-[13px] text-[#3f3934]">{value.progress}</p>
+      <div data-map-head="" className="shrink-0 space-y-0.5 border-b border-(color:--c-e1d8ce) px-6 py-4 text-[12px] leading-5 text-(color:--c-8d8277)">
+        <p className="text-[13px] text-(color:--c-3f3934)">{value.progress}</p>
         {(value.stale > 0 || value.pending > 0) && <p>{`过期 ${value.stale} 段 · 还没做 ${value.pending} 段`}</p>}
         {empty !== null && <p data-map-empty="">{empty}</p>}
       </div>
@@ -436,39 +436,39 @@ function SegmentRow({ segment, maxChars, onChapter }: {
       data-map-segment={segment.id}
       data-map-state={segment.state}
       data-map-cut={segment.cut ? "true" : "false"}
-      className="rounded-lg border border-[#ece4d9] bg-white px-3 py-2 text-[13px] leading-6 text-[#3f3934]"
+      className="rounded-lg border border-(color:--c-ece4d9) bg-white px-3 py-2 text-[13px] leading-6 text-(color:--c-3f3934)"
     >
       <p className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           data-jump-chapter-number={segment.fromChapter}
           onClick={() => onChapter(segment.fromChapter, null)}
-          className="rounded font-medium text-[#3d6b8a] underline decoration-[#c9d6df] underline-offset-2 hover:decoration-[#3d6b8a]"
+          className="rounded font-medium text-(color:--c-3d6b8a) underline decoration-(color:--c-c9d6df) underline-offset-2 hover:decoration-(color:--c-3d6b8a)"
         >
           {segmentRangeLabel(segment)}
         </button>
-        {segment.volumeTitle !== null && <span className="text-[12px] text-[#8d8277]">{segment.volumeTitle}</span>}
+        {segment.volumeTitle !== null && <span className="text-[12px] text-(color:--c-8d8277)">{segment.volumeTitle}</span>}
         {mark !== null && (
           <span
             data-map-mark={segment.state}
             title={segment.state === "stale" ? MAP_STALE_NOTE : undefined}
-            className={`rounded-md px-1.5 py-0.5 text-[11px] ${segment.state === "stale" ? "bg-[#fdf1e6] text-[#9a5a00]" : "bg-[#f2ede6] text-[#8a8078]"}`}
+            className={`rounded-md px-1.5 py-0.5 text-[11px] ${segment.state === "stale" ? "bg-(color:--c-fdf1e6) text-(color:--c-9a5a00)" : "bg-(color:--c-f2ede6) text-(color:--c-8a8078)"}`}
           >
             {mark}
           </span>
         )}
         {segment.cut && (
-          <span data-map-mark="cut" title={mapCutNote(maxChars)} className="rounded-md bg-[#f2ede6] px-1.5 py-0.5 text-[11px] text-[#8a8078]">
+          <span data-map-mark="cut" title={mapCutNote(maxChars)} className="rounded-md bg-(color:--c-f2ede6) px-1.5 py-0.5 text-[11px] text-(color:--c-8a8078)">
             {MAP_CUT_LABEL}
           </span>
         )}
       </p>
-      <p data-map-summary="" className={segment.summary === null ? "text-[#a1968b]" : undefined}>
+      <p data-map-summary="" className={segment.summary === null ? "text-(color:--c-a1968b)" : undefined}>
         {segment.summary ?? "（还没做）"}
       </p>
-      {segment.state === "stale" && <p className="text-[12px] text-[#9a5a00]">{MAP_STALE_NOTE}</p>}
+      {segment.state === "stale" && <p className="text-[12px] text-(color:--c-9a5a00)">{MAP_STALE_NOTE}</p>}
       {segment.error !== null && (
-        <div data-map-error="" className="text-[12px] text-[#9a5a00]">
+        <div data-map-error="" className="text-[12px] text-(color:--c-9a5a00)">
           <p>{mapSegmentErrorLine(segment.error)}</p>
           <FailureDetail detail={segment.error.detail} />
         </div>

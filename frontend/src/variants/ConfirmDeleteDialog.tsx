@@ -68,7 +68,7 @@ export function ConfirmDeleteDialog({
   return createPortal(
     <div
       data-confirm-delete=""
-      className={`fixed inset-0 ${LAYER.confirm} grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]`}
+      className={`fixed inset-0 ${LAYER.confirm} grid place-items-center bg-(color:--c-172c2a)/35 p-6 backdrop-blur-[2px]`}
       onClick={onCancel}
     >
       <div
@@ -78,10 +78,10 @@ export function ConfirmDeleteDialog({
         aria-label={title}
         aria-describedby={messageId}
         tabIndex={-1}
-        className="w-[420px] max-w-full rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] p-6 shadow-2xl outline-none"
+        className="w-[420px] max-w-full rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) p-6 shadow-2xl outline-none"
         onClick={(event) => event.stopPropagation()}
       >
-        <p id={messageId} className="text-[14px] leading-6 text-[#3f3934]">
+        <p id={messageId} className="text-[14px] leading-6 text-(color:--c-3f3934)">
           {message}
         </p>
         <div className="mt-5 flex justify-end gap-2">
@@ -89,7 +89,7 @@ export function ConfirmDeleteDialog({
             ref={cancelRef}
             type="button"
             onClick={onCancel}
-            className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+            className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec)"
           >
             取消
           </button>
@@ -99,8 +99,8 @@ export function ConfirmDeleteDialog({
             onClick={onConfirm}
             className={
               tone === "plain"
-                ? "rounded-lg bg-[#172c2a] px-4 py-2 text-[13px] text-[#f6e7b0] transition hover:bg-[#22403c] disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
-                : "rounded-lg bg-[#9b4f45] px-4 py-2 text-[13px] text-white transition hover:bg-[#86433a] disabled:cursor-not-allowed disabled:opacity-60"
+                ? "rounded-lg bg-(color:--c-172c2a) px-4 py-2 text-[13px] text-(color:--c-f6e7b0) transition hover:bg-(color:--c-22403c) disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)"
+                : "rounded-lg bg-(color:--c-9b4f45) px-4 py-2 text-[13px] text-white transition hover:bg-(color:--c-86433a) disabled:cursor-not-allowed disabled:opacity-60"
             }
           >
             {confirmLabel}

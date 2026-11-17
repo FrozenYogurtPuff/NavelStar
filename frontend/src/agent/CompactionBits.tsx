@@ -84,10 +84,10 @@ export function compressNotDoneLine(outcome: string, detail: string): string {
 
 /** 那一句的字色：`nothing` 是平常说明那一档灰（同「正在压缩前面的轮次…」），别的是提示条那一档深色。 */
 export function notDoneTone(outcome: string): string {
-  return outcome === "nothing" ? "text-[#a0958a]" : "text-[#8b5716]";
+  return outcome === "nothing" ? "text-(color:--c-a0958a)" : "text-(color:--c-8b5716)";
 }
 
-const LINK = "text-[#8b5716] underline-offset-2 transition hover:underline disabled:cursor-default disabled:text-[#c4bab0] disabled:no-underline";
+const LINK = "text-(color:--c-8b5716) underline-offset-2 transition hover:underline disabled:cursor-default disabled:text-(color:--c-c4bab0) disabled:no-underline";
 
 /**
  * 「压缩」那一颗：抬头一颗（`tone="header"`，同「＋ 新对话」那一种），对话底下提示条、太长失败那一句里各一颗（`tone="inline"`）。正在回答、正在压、
@@ -99,8 +99,8 @@ export function CompressButton({ threadId, answering, tone }: { threadId: string
   const blocked = threadId === null || answering || running || pending !== null;
   const className =
     tone === "header"
-      ? "flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[12px] text-[#8b5716] transition hover:bg-[#efe7db] disabled:cursor-default disabled:text-[#c4bab0] disabled:hover:bg-transparent"
-      : "inline-flex items-center gap-1 rounded-md border border-[#e0c9a6] bg-white px-2 py-0.5 text-[12px] text-[#8b5716] transition hover:bg-[#fff8ee] disabled:cursor-default disabled:border-[#e6ddd2] disabled:text-[#c4bab0] disabled:hover:bg-white";
+      ? "flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[12px] text-(color:--c-8b5716) transition hover:bg-(color:--c-efe7db) disabled:cursor-default disabled:text-(color:--c-c4bab0) disabled:hover:bg-transparent"
+      : "inline-flex items-center gap-1 rounded-md border border-(color:--c-e0c9a6) bg-white px-2 py-0.5 text-[12px] text-(color:--c-8b5716) transition hover:bg-(color:--c-fff8ee) disabled:cursor-default disabled:border-(color:--c-e6ddd2) disabled:text-(color:--c-c4bab0) disabled:hover:bg-white";
   return (
     <button
       type="button"
@@ -124,7 +124,7 @@ function NewThreadButton({ newThread }: { newThread: { blocked: boolean; onNew: 
       data-long-thread-new=""
       disabled={newThread === undefined || newThread.blocked}
       onClick={newThread?.onNew}
-      className="inline-flex items-center rounded-md border border-[#e0c9a6] bg-white px-2 py-0.5 text-[12px] text-[#8b5716] transition hover:bg-[#fff8ee] disabled:cursor-default disabled:border-[#e6ddd2] disabled:text-[#c4bab0] disabled:hover:bg-white"
+      className="inline-flex items-center rounded-md border border-(color:--c-e0c9a6) bg-white px-2 py-0.5 text-[12px] text-(color:--c-8b5716) transition hover:bg-(color:--c-fff8ee) disabled:cursor-default disabled:border-(color:--c-e6ddd2) disabled:text-(color:--c-c4bab0) disabled:hover:bg-white"
     >
       {NEW_THREAD_LABEL}
     </button>
@@ -147,7 +147,7 @@ export function LongThreadNotes({
   onOpenContextSettings?: () => void;
 }) {
   const { length, error, clickedAt } = useThreadCompaction(threadId);
-  if (threadId === null || length === null) return error === null ? null : <p className="text-[12px] leading-5 text-[#8b5716]">{error}</p>;
+  if (threadId === null || length === null) return error === null ? null : <p className="text-[12px] leading-5 text-(color:--c-8b5716)">{error}</p>;
   const running = length.compaction.running;
   const over = shouldHintCompaction(length);
   const tight = length.tightWindow;
@@ -162,7 +162,7 @@ export function LongThreadNotes({
   return (
     <div data-long-thread="" className="space-y-1.5">
       {over && (
-        <div data-long-thread-hint="" className="flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-xl border border-[#e0c9a6] bg-[#fbf3e6] px-3 py-2 text-[12px] leading-5 text-[#8b5716]">
+        <div data-long-thread-hint="" className="flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-xl border border-(color:--c-e0c9a6) bg-(color:--c-fbf3e6) px-3 py-2 text-[12px] leading-5 text-(color:--c-8b5716)">
           <span>{LONG_THREAD_HINT}</span>
           <CompressButton threadId={threadId} answering={answering} tone="inline" />
           <span>或</span>
@@ -170,14 +170,14 @@ export function LongThreadNotes({
         </div>
       )}
       {tight !== null && (
-        <div data-tight-window={tight.limitSource} className="flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-xl border border-[#e0c9a6] bg-[#fbf3e6] px-3 py-2 text-[12px] leading-5 text-[#8b5716]">
+        <div data-tight-window={tight.limitSource} className="flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-xl border border-(color:--c-e0c9a6) bg-(color:--c-fbf3e6) px-3 py-2 text-[12px] leading-5 text-(color:--c-8b5716)">
           <span>{tightWindowLine(tight)}</span>
           {onOpenContextSettings !== undefined && (
             <button
               type="button"
               data-tight-window-settings=""
               onClick={onOpenContextSettings}
-              className="inline-flex items-center rounded-md border border-[#e0c9a6] bg-white px-2 py-0.5 text-[12px] text-[#8b5716] transition hover:bg-[#fff8ee]"
+              className="inline-flex items-center rounded-md border border-(color:--c-e0c9a6) bg-white px-2 py-0.5 text-[12px] text-(color:--c-8b5716) transition hover:bg-(color:--c-fff8ee)"
             >
               {TIGHT_WINDOW_SETTINGS_LABEL}
             </button>
@@ -185,7 +185,7 @@ export function LongThreadNotes({
         </div>
       )}
       {running && (
-        <p role="status" data-long-thread-running="" className="text-[12px] leading-5 text-[#a0958a]">
+        <p role="status" data-long-thread-running="" className="text-[12px] leading-5 text-(color:--c-a0958a)">
           {COMPACTING_NOTE}
         </p>
       )}
@@ -195,7 +195,7 @@ export function LongThreadNotes({
         </p>
       )}
       {error !== null && (
-        <p role="status" data-long-thread-error="" className="text-[12px] leading-5 text-[#8b5716]">
+        <p role="status" data-long-thread-error="" className="text-[12px] leading-5 text-(color:--c-8b5716)">
           {error}
         </p>
       )}
@@ -222,8 +222,8 @@ export function CompactedDivider({ threadId, active }: { threadId: string; activ
   });
   return (
     <div data-compacted-divider="" data-compacted-through={active.lastRound} className="py-1">
-      <div className="flex items-center gap-2 text-[12px] leading-5 text-[#8d8277]">
-        <span aria-hidden className="h-px flex-1 bg-[#e0d6ca]" />
+      <div className="flex items-center gap-2 text-[12px] leading-5 text-(color:--c-8d8277)">
+        <span aria-hidden className="h-px flex-1 bg-(color:--c-e0d6ca)" />
         <span data-compacted-label="">{compactedLabel(active)}</span>
         <span aria-hidden>·</span>
         <button type="button" data-compacted-view="" className={LINK} onClick={() => setViewing(true)}>
@@ -233,10 +233,10 @@ export function CompactedDivider({ threadId, active }: { threadId: string; activ
         <button type="button" data-compacted-undo="" className={LINK} disabled={pending !== null} onClick={() => void undoThreadCompress(threadId)}>
           {UNDO_COMPRESS_LABEL}
         </button>
-        <span aria-hidden className="h-px flex-1 bg-[#e0d6ca]" />
+        <span aria-hidden className="h-px flex-1 bg-(color:--c-e0d6ca)" />
       </div>
       {cells.length > 0 && (
-        <p data-compacted-usage="" className="mt-0.5 flex flex-wrap justify-center gap-x-1.5 text-[11px] leading-4 text-[#b3a89c] tabular-nums">
+        <p data-compacted-usage="" className="mt-0.5 flex flex-wrap justify-center gap-x-1.5 text-[11px] leading-4 text-(color:--c-b3a89c) tabular-nums">
           {cells.map((cell, index) => (
             <span key={cell.key} className="flex gap-x-1.5">
               {index > 0 && <span aria-hidden>·</span>}
@@ -302,7 +302,7 @@ function SummaryDialog({ threadId, onClose }: { threadId: string; onClose: () =>
   }, [onClose]);
 
   return createPortal(
-    <div data-summary-dialog="" className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]`} onClick={onClose}>
+    <div data-summary-dialog="" className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-(color:--c-172c2a)/35 p-6 backdrop-blur-[2px]`} onClick={onClose}>
       <div
         ref={dialogRef}
         role="dialog"
@@ -310,43 +310,43 @@ function SummaryDialog({ threadId, onClose }: { threadId: string; onClose: () =>
         aria-label={SUMMARY_TITLE}
         tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
-        className="flex max-h-[80vh] w-[560px] max-w-full flex-col rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] shadow-2xl"
+        className="flex max-h-[80vh] w-[560px] max-w-full flex-col rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) shadow-2xl"
       >
         {/*
           标题下一行说这份摘要拿去替哪几轮（返修 d）。~~标题右边「第 a–b 轮已压缩」~~：和这一行说的是同一个轮号，留一处。
         */}
-        <div className="border-b border-[#e6ddd2] px-6 py-4">
-          <div className="font-serif text-[15px] font-semibold text-[#273331]">{SUMMARY_TITLE}</div>
+        <div className="border-b border-(color:--c-e6ddd2) px-6 py-4">
+          <div className="font-serif text-[15px] font-semibold text-(color:--c-273331)">{SUMMARY_TITLE}</div>
           {load.kind === "ok" && (
-            <p data-summary-replaces="" className="mt-1 text-[12px] leading-5 text-[#8d8277]">
+            <p data-summary-replaces="" className="mt-1 text-[12px] leading-5 text-(color:--c-8d8277)">
               {summaryReplacesLine(load.summary)}
             </p>
           )}
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4 text-[13px] leading-6 text-[#3f3934]">
-          {load.kind === "loading" && <p className="text-[#a0958a]">{SUMMARY_LOADING}</p>}
-          {load.kind === "failed" && <p className="text-[#8b5716]">加载失败：{load.detail}</p>}
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4 text-[13px] leading-6 text-(color:--c-3f3934)">
+          {load.kind === "loading" && <p className="text-(color:--c-a0958a)">{SUMMARY_LOADING}</p>}
+          {load.kind === "failed" && <p className="text-(color:--c-8b5716)">加载失败：{load.detail}</p>}
           {load.kind === "ok" && (
             <div className="space-y-4">
               <section data-summary-block="program">
-                <h3 className="mb-1 text-[12px] font-medium text-[#8d8277]">{PROGRAM_BLOCK_TITLE}</h3>
+                <h3 className="mb-1 text-[12px] font-medium text-(color:--c-8d8277)">{PROGRAM_BLOCK_TITLE}</h3>
                 <div className="whitespace-pre-wrap break-words">{load.summary.programBlock}</div>
               </section>
               {load.summary.aiBlock.trim() !== "" && (
                 <section data-summary-block="ai">
-                  <h3 className="mb-1 text-[12px] font-medium text-[#8d8277]">{AI_BLOCK_TITLE}</h3>
+                  <h3 className="mb-1 text-[12px] font-medium text-(color:--c-8d8277)">{AI_BLOCK_TITLE}</h3>
                   <div className="whitespace-pre-wrap break-words">{load.summary.aiBlock}</div>
                 </section>
               )}
             </div>
           )}
         </div>
-        <div className="flex justify-end border-t border-[#e6ddd2] px-6 py-3">
+        <div className="flex justify-end border-t border-(color:--c-e6ddd2) px-6 py-3">
           <button
             ref={closeRef}
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+            className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec)"
           >
             关闭
           </button>
@@ -374,7 +374,7 @@ export function TooLongNote({
 }) {
   if (phase === "waiting") {
     return (
-      <p role="status" data-thread-too-long="waiting" className="text-[12px] leading-5 text-[#a0958a]">
+      <p role="status" data-thread-too-long="waiting" className="text-[12px] leading-5 text-(color:--c-a0958a)">
         {TOO_LONG_WAITING}
       </p>
     );

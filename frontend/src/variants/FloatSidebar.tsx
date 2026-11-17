@@ -161,13 +161,13 @@ function noteLiveOf(work: Work, layers: readonly LiveLayer[], recalled: boolean)
   const removed = (mark: LiveRowMark & LiveFaint, label: string): TreeLiveLook => ({
     of: "removed",
     className: liveMarkClass(mark),
-    label: <span className="line-through decoration-[#b98686]">{label}</span>,
+    label: <span className="line-through decoration-(color:--c-b98686)">{label}</span>,
     tag: liveMarkLabel(mark, recalled),
     faint: mark.faint,
   });
   const added = (moved: boolean, faint: boolean): TreeLiveLook => ({
     of: "added",
-    className: `${liveAddedClass(faint)} text-[#2f6b41]`,
+    className: `${liveAddedClass(faint)} text-(color:--c-2f6b41)`,
     tag: moved ? "挪到这里" : liveAddedWord(recalled),
     faint,
   });
@@ -521,7 +521,7 @@ export function FloatSidebar({
 
   /** 行右边那几颗小按钮（文件夹行的「＋」「···」、笔记行的「···」）共用的样子；灰掉时看得出是灰的。 */
   const rowButton =
-    "grid h-5 w-5 place-items-center rounded text-[12px] text-[#8d8277] enabled:hover:bg-[#efe8df] enabled:hover:text-[#5c554e] disabled:text-[#d8cfc4]";
+    "grid h-5 w-5 place-items-center rounded text-[12px] text-(color:--c-8d8277) enabled:hover:bg-(color:--c-efe8df) enabled:hover:text-(color:--c-5c554e) disabled:text-(color:--c-d8cfc4)";
 
   /** 文件夹行、笔记行上那颗「···」：悬停（或键盘停在上面）才出来。拖着东西经过的时候不出，由包它的那一格管（下面两处）。 */
   const moreButton = (name: string, tip: string, choices: MenuChoice[]) => (
@@ -565,7 +565,7 @@ export function FloatSidebar({
           disabled={locked}
           choices={newChoices(notes, null)}
           boundary={scrollRef}
-          className="shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] text-[#9a5a00] enabled:hover:bg-[#f5f1eb] disabled:text-[#d8cfc4]"
+          className="shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] text-(color:--c-9a5a00) enabled:hover:bg-(color:--c-f5f1eb) disabled:text-(color:--c-d8cfc4)"
         >
           ＋ 新建
         </MenuButton>
@@ -656,7 +656,7 @@ export function FloatSidebar({
       aria-pressed={pressed}
       onClick={onClick}
       className={`rounded-md px-1.5 py-0.5 text-[11px] leading-4 transition ${
-        pressed ? "bg-[#172c2a] text-white" : "bg-[#f0ece6] text-[#8d8277] hover:text-[#4d4742]"
+        pressed ? "bg-(color:--c-172c2a) text-white" : "bg-(color:--c-f0ece6) text-(color:--c-8d8277) hover:text-(color:--c-4d4742)"
       }`}
     >
       {label}
@@ -664,7 +664,7 @@ export function FloatSidebar({
   );
 
   const leading = (
-    <div className="shrink-0 border-b border-[#eee5da] px-2 py-1.5">
+    <div className="shrink-0 border-b border-(color:--c-eee5da) px-2 py-1.5">
       <div role="group" aria-label="按类型筛选" data-float-filter="" className="flex flex-wrap gap-1">
         {chip("全部", families.size === 0, () => setFamilies(new Set()))}
         {CARD_FAMILIES.map((family) => chip(family, families.has(family), () => toggleFamily(family)))}
@@ -674,12 +674,12 @@ export function FloatSidebar({
         aria-pressed={fulltext}
         data-float-fulltext=""
         onClick={() => setFulltext((was) => !was)}
-        className={`mt-1.5 flex items-center gap-1 text-[11px] ${fulltext ? "text-[#9a5a00]" : "text-[#a0958a] hover:text-[#5c554e]"}`}
+        className={`mt-1.5 flex items-center gap-1 text-[11px] ${fulltext ? "text-(color:--c-9a5a00)" : "text-(color:--c-a0958a) hover:text-(color:--c-5c554e)"}`}
       >
         <span
           aria-hidden="true"
           className={`grid h-3 w-3 place-items-center rounded-sm border text-[9px] leading-none ${
-            fulltext ? "border-[#9a5a00] bg-[#9a5a00] text-white" : "border-[#c2b6a9]"
+            fulltext ? "border-(color:--c-9a5a00) bg-(color:--c-9a5a00) text-white" : "border-(color:--c-c2b6a9)"
           }`}
         >
           {fulltext ? "✓" : ""}
@@ -704,10 +704,10 @@ export function FloatSidebar({
       */
       style={{
         width: overlay ? FLOAT_SIDEBAR_OVERLAY_WIDTH : FLOAT_SIDEBAR_WIDTH_PX,
-        backgroundColor: "color-mix(in srgb, #faf7f3 calc(var(--float-shell, 1) * 100%), transparent)",
-        borderRightColor: "color-mix(in srgb, #e8e0d6 calc(var(--float-shell, 1) * 100%), transparent)",
+        backgroundColor: "color-mix(in srgb, var(--c-faf7f3) calc(var(--float-shell, 1) * 100%), transparent)",
+        borderRightColor: "color-mix(in srgb, var(--c-e8e0d6) calc(var(--float-shell, 1) * 100%), transparent)",
         boxShadow: overlay
-          ? "6px 0 18px color-mix(in srgb, rgba(73, 58, 43, 0.16) calc(var(--float-shell, 1) * 100%), transparent)"
+          ? "6px 0 18px color-mix(in srgb, var(--c-r73-58-43-0_16) calc(var(--float-shell, 1) * 100%), transparent)"
           : undefined,
       }}
       className={`flex min-h-0 shrink-0 flex-col border-r ${
@@ -793,15 +793,15 @@ function FulltextHits({
       ? hitsByCard(work, settled.value.hits).filter((one) => kinds.includes(one.card.kind))
       : [];
   return (
-    <section aria-label="正文命中" data-float-fulltext-hits="" className="mt-2 border-t border-[#eee5da] px-1 pt-1.5">
-      <h3 className="px-1 text-[11px] font-medium text-[#8d8277]">正文命中</h3>
-      <p className="px-1 pb-1 text-[11px] leading-4 text-[#b0a498]">{FULLTEXT_COVERAGE}</p>
+    <section aria-label="正文命中" data-float-fulltext-hits="" className="mt-2 border-t border-(color:--c-eee5da) px-1 pt-1.5">
+      <h3 className="px-1 text-[11px] font-medium text-(color:--c-8d8277)">正文命中</h3>
+      <p className="px-1 pb-1 text-[11px] leading-4 text-(color:--c-b0a498)">{FULLTEXT_COVERAGE}</p>
       {settled === null ? (
-        <p className="px-1 py-1 text-[12px] text-[#a0958a]">搜着…</p>
+        <p className="px-1 py-1 text-[12px] text-(color:--c-a0958a)">搜着…</p>
       ) : !settled.ok ? (
-        <p className="px-1 py-1 text-[12px] text-[#a4685c]">{searchFailureMessage(settled.failure)}</p>
+        <p className="px-1 py-1 text-[12px] text-(color:--c-a4685c)">{searchFailureMessage(settled.failure)}</p>
       ) : hits.length === 0 ? (
-        <p className="px-1 py-1 text-[12px] text-[#a0958a]">正文里没搜到「{query}」。</p>
+        <p className="px-1 py-1 text-[12px] text-(color:--c-a0958a)">正文里没搜到「{query}」。</p>
       ) : (
         <>
           {hits.map((hit) => (
@@ -815,17 +815,17 @@ function FulltextHits({
                 if (event.button === 1) onOpen(hit.card, event);
               }}
               title={`${cardTypeLabel(hit.card.kind)} · ${cardTitle(work, hit.card) ?? ""}`}
-              className="block w-full rounded-md px-1.5 py-1 text-left hover:bg-[#f0ebe4]"
+              className="block w-full rounded-md px-1.5 py-1 text-left hover:bg-(color:--c-f0ebe4)"
             >
-              <span className="flex items-center gap-1 text-[12px] text-[#4d4742]">
-                <Glyph name={cardGlyph(hit.card.kind)} className="shrink-0 text-[11px] text-[#a0958a]" />
+              <span className="flex items-center gap-1 text-[12px] text-(color:--c-4d4742)">
+                <Glyph name={cardGlyph(hit.card.kind)} className="shrink-0 text-[11px] text-(color:--c-a0958a)" />
                 <span className="min-w-0 flex-1 truncate">{cardTitle(work, hit.card)}</span>
-                <span className="shrink-0 tabular-nums text-[11px] text-[#b0a498]">{hit.count} 处</span>
+                <span className="shrink-0 tabular-nums text-[11px] text-(color:--c-b0a498)">{hit.count} 处</span>
               </span>
-              <span className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-[#958a80]">{hit.excerpt}</span>
+              <span className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-(color:--c-958a80)">{hit.excerpt}</span>
             </button>
           ))}
-          {settled.value.truncated && <p className="px-1 py-1 text-[11px] text-[#b0a498]">{SEARCH_TRUNCATED_NOTICE}</p>}
+          {settled.value.truncated && <p className="px-1 py-1 text-[11px] text-(color:--c-b0a498)">{SEARCH_TRUNCATED_NOTICE}</p>}
         </>
       )}
     </section>

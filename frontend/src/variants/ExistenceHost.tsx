@@ -135,14 +135,14 @@ export function ExistenceHost({ children }: { children: ReactNode }) {
           role="dialog"
           aria-modal="true"
           aria-label="登场区间确认"
-          className={`fixed inset-0 ${LAYER.confirm} grid place-items-center bg-[#172c2a]/35 p-6`}
+          className={`fixed inset-0 ${LAYER.confirm} grid place-items-center bg-(color:--c-172c2a)/35 p-6`}
         >
-          <div className="w-[420px] max-w-full rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] p-6 shadow-2xl">
-            <p className="text-[14px] leading-6 text-[#3f3934]">
+          <div className="w-[420px] max-w-full rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) p-6 shadow-2xl">
+            <p className="text-[14px] leading-6 text-(color:--c-3f3934)">
               {asking.verdict.message}
             </p>
             {asking.verdict.detail !== null && (
-              <p className="mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-6 text-[#9a5a00]">
+              <p className="mt-2 rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[13px] leading-6 text-(color:--c-9a5a00)">
                 {asking.verdict.detail}
               </p>
             )}
@@ -150,14 +150,14 @@ export function ExistenceHost({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 onClick={() => answer(false)}
-                className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+                className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec)"
               >
                 取消
               </button>
               <button
                 type="button"
                 onClick={() => answer(true)}
-                className="rounded-lg bg-[#172c2a] px-4 py-2 text-[13px] text-[#f6e7b0] transition hover:bg-[#22403c]"
+                className="rounded-lg bg-(color:--c-172c2a) px-4 py-2 text-[13px] text-(color:--c-f6e7b0) transition hover:bg-(color:--c-22403c)"
               >
                 仍然改
               </button>

@@ -177,7 +177,7 @@ const ICON_BUTTON = "grid h-5 w-5 shrink-0 place-items-center rounded-full";
  * 实心那一份的颜色跟着「完成」走：已采纳墨点色压深四成（`inkShade`，白字对比度 6.4），悬停压深五成。颜色走 CSS 变量
  * （`exitButtonInkStyle`），悬停那一档才接得上。
  */
-export const EXIT_BUTTON_CLASS = `${ICON_BUTTON} text-[13px] text-[#8d8278] transition-colors hover:bg-[#efe8de] hover:text-[#4f463d]`;
+export const EXIT_BUTTON_CLASS = `${ICON_BUTTON} text-[13px] text-(color:--c-8d8278) transition-colors hover:bg-(color:--c-efe8de) hover:text-(color:--c-4f463d)`;
 export const EXIT_BUTTON_DONE_CLASS =
   "shrink-0 rounded-full border border-[var(--exit-ink)] bg-[var(--exit-ink)] px-2 text-[12px] font-medium leading-5 text-white transition-colors hover:border-[var(--exit-ink-hover)] hover:bg-[var(--exit-ink-hover)]";
 export const EXIT_INK_SHADE = 0.4;
@@ -429,9 +429,9 @@ export function LiveBar({ inline = false }: { inline?: boolean } = {}) {
             底色是第 3 种「在 live 里」的样子；这一种是一颗描边的小胶囊，一个不跳的点，像在提醒，不像已经进去了。~~在协作栏那张卡的抬头里~~
             （10-14 原单还留在卡里，10-15 补充单挪到这里）。
           */
-          <span data-live-invite="" className="flex min-w-0 items-center gap-1.5 rounded-full border border-[#e3cfae] bg-[#fdf8ef] py-0.5 pl-2 pr-0.5">
-            <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#c59a62]" />
-            <span data-live-pending="" className="min-w-0 truncate whitespace-nowrap text-[12px] leading-5 text-[#7a5a2e]">
+          <span data-live-invite="" className="flex min-w-0 items-center gap-1.5 rounded-full border border-(color:--c-e3cfae) bg-(color:--c-fdf8ef) py-0.5 pl-2 pr-0.5">
+            <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-(color:--c-c59a62)" />
+            <span data-live-pending="" className="min-w-0 truncate whitespace-nowrap text-[12px] leading-5 text-(color:--c-7a5a2e)">
               待处理 {pending} 条
             </span>
             <button
@@ -440,7 +440,7 @@ export function LiveBar({ inline = false }: { inline?: boolean } = {}) {
               title="进入审阅提议"
               // 包一层：`liveEnter` 第二期起收一个 `itemId`（落在那一条），直接当 onClick 会把点击事件当成它传进去。
               onClick={() => session.liveEnter()}
-              className={`${ICON_BUTTON} text-[13px] text-[#8b6a3c] transition-colors hover:bg-[#f3e6cf] hover:text-[#5b3f17]`}
+              className={`${ICON_BUTTON} text-[13px] text-(color:--c-8b6a3c) transition-colors hover:bg-(color:--c-f3e6cf) hover:text-(color:--c-5b3f17)`}
             >
               <Glyph name="enter" />
             </button>
@@ -452,7 +452,7 @@ export function LiveBar({ inline = false }: { inline?: boolean } = {}) {
             点了什么都不做、鼠标不变手形（`cursor-default`）。没进对话（`livePending` 是 0）也落在这一种。~~什么都不画~~：那一段空着，看不出是「没有」
             还是「坏了」。
           */
-          <span data-live-empty="" className="min-w-0 cursor-default select-none truncate whitespace-nowrap text-[12px] leading-5 text-[#a0958a]">
+          <span data-live-empty="" className="min-w-0 cursor-default select-none truncate whitespace-nowrap text-[12px] leading-5 text-(color:--c-a0958a)">
             目前无待处理
           </span>
         )}
@@ -593,7 +593,7 @@ export function LiveBar({ inline = false }: { inline?: boolean } = {}) {
       <div ref={boxRef} data-live-capsule-slot="" className="flex min-w-0 flex-1 items-center overflow-x-clip [contain:inline-size]">
         <div ref={rowRef} className="flex w-max shrink-0 items-center gap-1">
           {fold < FOLD_LABEL && (
-            <span className="shrink-0 pr-0.5 text-[12px] font-medium leading-5 text-[#5b5047]">审阅提议</span>
+            <span className="shrink-0 pr-0.5 text-[12px] font-medium leading-5 text-(color:--c-5b5047)">审阅提议</span>
           )}
           {/*
             ~~「轮播中」（作者 2026-10-11：「上面proposal轮播可以提示正在轮播中」）：这一轮还在生成、还在自动跟着跳（`session.liveCarousel`）~~——作者
@@ -610,7 +610,7 @@ export function LiveBar({ inline = false }: { inline?: boolean } = {}) {
               data-live-count=""
               onMouseEnter={scrub.enterCount}
               onMouseLeave={scrub.leaveCount}
-              className="shrink-0 cursor-default whitespace-nowrap px-0.5 text-[13px] font-medium leading-5 tabular-nums text-[#4d4540]"
+              className="shrink-0 cursor-default whitespace-nowrap px-0.5 text-[13px] font-medium leading-5 tabular-nums text-(color:--c-4d4540)"
             >
               {/*
                 **写成 `7/14`**（作者 2026-09-18：「A/B，比如一共14处这是第7处就是7/14」）。没有正在看的那一处时 `at` 是 0，`0/14` 读不通，
@@ -633,7 +633,7 @@ export function LiveBar({ inline = false }: { inline?: boolean } = {}) {
               aria-label={moreOpen ? "收起批阅按钮" : "展开批阅按钮"}
               title={moreOpen ? "收起批阅按钮" : "展开批阅按钮"}
               onClick={() => setMoreOpen(!moreOpen)}
-              className={`${ICON_BUTTON} text-[12px] tracking-tighter text-[#6b6157] transition-colors hover:bg-[#f2eee8] hover:text-[#3f372f] ${moreOpen ? "bg-[#f2eee8]" : ""}`}
+              className={`${ICON_BUTTON} text-[12px] tracking-tighter text-(color:--c-6b6157) transition-colors hover:bg-(color:--c-f2eee8) hover:text-(color:--c-3f372f) ${moreOpen ? "bg-(color:--c-f2eee8)" : ""}`}
             >
               <Glyph name="more" />
             </button>
@@ -662,7 +662,7 @@ export function LiveBar({ inline = false }: { inline?: boolean } = {}) {
             {more && (
               <div
                 data-live-more=""
-                className="flex max-w-full flex-wrap items-center gap-1 rounded-full border border-[#e4d9cb] bg-[#fbf8f3] px-1.5 py-0.5 shadow-[0_8px_22px_rgba(73,58,43,0.16)]"
+                className="flex max-w-full flex-wrap items-center gap-1 rounded-full border border-(color:--c-e4d9cb) bg-(color:--c-fbf8f3) px-1.5 py-0.5 shadow-[0_8px_22px_var(--c-r73-58-43-0_16)]"
               >
                 {fold >= FOLD_STEPS && steps}
                 <VersionPicker />
@@ -706,7 +706,7 @@ export function LiveBar({ inline = false }: { inline?: boolean } = {}) {
           {more && (
             <div
               data-live-more=""
-              className="flex max-w-full flex-wrap items-center gap-1 rounded-full border border-[#e4d9cb] bg-[#fbf8f3] px-1.5 py-0.5 shadow-[0_8px_22px_rgba(73,58,43,0.16)]"
+              className="flex max-w-full flex-wrap items-center gap-1 rounded-full border border-(color:--c-e4d9cb) bg-(color:--c-fbf8f3) px-1.5 py-0.5 shadow-[0_8px_22px_var(--c-r73-58-43-0_16)]"
             >
               {fold >= FOLD_STEPS && steps}
               <VersionPicker />
@@ -761,12 +761,12 @@ function CapsuleStrip({
   return (
     <div
       data-live-strip=""
-      className="flex w-full flex-col gap-1.5 rounded-xl border border-[#e4d9cb] bg-[#fbf8f3] px-3 py-2 shadow-[0_10px_28px_rgba(73,58,43,0.18)]"
+      className="flex w-full flex-col gap-1.5 rounded-xl border border-(color:--c-e4d9cb) bg-(color:--c-fbf8f3) px-3 py-2 shadow-[0_10px_28px_var(--c-r73-58-43-0_18)]"
     >
       {revising && (
         <div data-live-deck-dialog="">
           {selecting && (
-            <p className="text-[12px] leading-5 text-[#81766d]">
+            <p className="text-[12px] leading-5 text-(color:--c-81766d)">
               这句话会按次序对选中的 {chosen} 条各发一轮，前一轮回完再发下一轮。
             </p>
           )}
@@ -778,8 +778,8 @@ function CapsuleStrip({
         应该在loading动画（如胶囊下方出现一个正在应用的转圈icon）时显示进度」）；停下时换成停下那一句；全部写成就什么都不留。
       */}
       {applying !== null ? (
-        <div data-live-applying="" role="status" className="flex items-center gap-2 text-[12px] leading-5 text-[#5a5149]">
-          <span className="text-[13px] text-[#8b7a66]">
+        <div data-live-applying="" role="status" className="flex items-center gap-2 text-[12px] leading-5 text-(color:--c-5a5149)">
+          <span className="text-[13px] text-(color:--c-8b7a66)">
             <Spinner />
           </span>
           <span data-live-applying-text="">
@@ -789,12 +789,12 @@ function CapsuleStrip({
       ) : (
         checkAllNote !== null && (
           <div data-live-check-all-note="" className="flex items-start gap-2">
-            <p className="min-w-0 flex-1 text-[12px] leading-5 text-[#8b5716]">{checkAllNote}</p>
+            <p className="min-w-0 flex-1 text-[12px] leading-5 text-(color:--c-8b5716)">{checkAllNote}</p>
             <button
               type="button"
               aria-label="收起这句话"
               onClick={onDismissCheckAll}
-              className="shrink-0 rounded-full px-1 text-[13px] leading-5 text-[#a0958a] transition-colors hover:text-[#5a5149]"
+              className="shrink-0 rounded-full px-1 text-[13px] leading-5 text-(color:--c-a0958a) transition-colors hover:text-(color:--c-5a5149)"
             >
               ×
             </button>
@@ -802,7 +802,7 @@ function CapsuleStrip({
         )
       )}
       {batchNote !== null && (
-        <p data-live-batch-note="" role="status" className="text-[12px] leading-5 text-[#8b5716]">
+        <p data-live-batch-note="" role="status" className="text-[12px] leading-5 text-(color:--c-8b5716)">
           {batchNote}
         </p>
       )}
@@ -819,7 +819,7 @@ function CapsuleStrip({
 export function ProposalListHead({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   return (
     <div data-live-head="" className={`${LIVE_HEAD_CLASS} items-center`}>
-      <span className="min-w-0 flex-1 truncate text-[12px] font-medium leading-5 text-[#5b5047]">{PROPOSAL_LIST_TITLE}</span>
+      <span className="min-w-0 flex-1 truncate text-[12px] font-medium leading-5 text-(color:--c-5b5047)">{PROPOSAL_LIST_TITLE}</span>
       <HeadCaret open={open} onToggle={onToggle} />
     </div>
   );
@@ -835,7 +835,7 @@ function HeadCaret({ open, onToggle }: { open: boolean; onToggle: () => void }) 
       aria-label={label}
       title={label}
       onClick={onToggle}
-      className={`${ICON_BUTTON} text-[#a79b8d] transition-colors hover:bg-[#efe8de] hover:text-[#5b5047]`}
+      className={`${ICON_BUTTON} text-(color:--c-a79b8d) transition-colors hover:bg-(color:--c-efe8de) hover:text-(color:--c-5b5047)`}
     >
       <DrawerCaret open={open} className="text-[11px]" />
     </button>
@@ -1023,7 +1023,7 @@ function Scrubber({
       onMouseEnter={hover.enterBar}
       onMouseLeave={hover.leaveBar}
       style={{ left: place.left, top: place.top, width: place.width }}
-      className={`fixed ${LAYER.popup} rounded-xl border border-[#dbd0c2] bg-white px-3 pb-1.5 pt-2.5 shadow-[0_10px_28px_rgba(73,58,43,0.18)]`}
+      className={`fixed ${LAYER.popup} rounded-xl border border-(color:--c-dbd0c2) bg-white px-3 pb-1.5 pt-2.5 shadow-[0_10px_28px_var(--c-r73-58-43-0_18)]`}
     >
       <div
         ref={trackRef}
@@ -1040,7 +1040,7 @@ function Scrubber({
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
         onKeyDown={onKeyDown}
-        className="relative h-5 cursor-pointer touch-none select-none rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[#e5c9a0]"
+        className="relative h-5 cursor-pointer touch-none select-none rounded-full outline-none focus-visible:ring-2 focus-visible:ring-(color:--c-e5c9a0)"
       >
         {segments.map((segment) => (
           <span
@@ -1048,7 +1048,7 @@ function Scrubber({
             data-live-scrub-segment={segment.start}
             title={label(segment.section)}
             className={`absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full ${
-              segment === here ? "bg-[#d8c3a5]" : "bg-[#ece5dc]"
+              segment === here ? "bg-(color:--c-d8c3a5)" : "bg-(color:--c-ece5dc)"
             }`}
             style={{
               // 段与段之间留一道 2px 的细缝：每段左右各让 1px。
@@ -1061,12 +1061,12 @@ function Scrubber({
           <span
             data-live-scrub-thumb={current}
             aria-hidden
-            className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#c2a883] bg-white shadow-[0_1px_4px_rgba(73,58,43,0.25)]"
+            className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-(color:--c-c2a883) bg-white shadow-[0_1px_4px_var(--c-r73-58-43-0_25)]"
             style={{ left: `${((current + 0.5) / total) * 100}%` }}
           />
         )}
       </div>
-      <div className="mt-0.5 flex justify-between gap-2 text-[11px] leading-4 text-[#a0958a]">
+      <div className="mt-0.5 flex justify-between gap-2 text-[11px] leading-4 text-(color:--c-a0958a)">
         <span data-live-scrub-label="" className="min-w-0 truncate">
           {label(here?.section ?? null)}
         </span>
@@ -1102,7 +1102,7 @@ function VersionPicker() {
       role="group"
       aria-label="这一处的几个版本"
       // 胶囊条上一格一格的宽是量过的（放不下按 `useFold` 收）：这一格和从前「版 1 2」差不多宽，字小一号、两颗 18px，不把批阅那一组挤进「···」。
-      className="flex h-5 shrink-0 items-center rounded-full bg-[#fbf0d9] pl-1.5 text-[#8b5716] shadow-[inset_0_0_0_1px_#efdcbc]"
+      className="flex h-5 shrink-0 items-center rounded-full bg-(color:--c-fbf0d9) pl-1.5 text-(color:--c-8b5716) shadow-[inset_0_0_0_1px_var(--c-efdcbc)]"
     >
       <span aria-hidden className="text-[11px] leading-none">
         版本
@@ -1113,7 +1113,7 @@ function VersionPicker() {
         aria-label={prev === null ? "已经是第一版" : `看第 ${versions.at - 1} 版`}
         disabled={prev === null}
         onClick={() => prev !== null && session.liveVersionPick(prev)}
-        className="grid h-5 w-[18px] place-items-center rounded-full transition hover:bg-[#f3e2bf] disabled:opacity-30 disabled:hover:bg-transparent"
+        className="grid h-5 w-[18px] place-items-center rounded-full transition hover:bg-(color:--c-f3e2bf) disabled:opacity-30 disabled:hover:bg-transparent"
       >
         <SideArrow to="left" className="h-3 w-3" />
       </button>
@@ -1129,7 +1129,7 @@ function VersionPicker() {
         aria-label={next === null ? "已经是最后一版" : `看第 ${versions.at + 1} 版`}
         disabled={next === null}
         onClick={() => next !== null && session.liveVersionPick(next)}
-        className="grid h-5 w-[18px] place-items-center rounded-full transition hover:bg-[#f3e2bf] disabled:opacity-30 disabled:hover:bg-transparent"
+        className="grid h-5 w-[18px] place-items-center rounded-full transition hover:bg-(color:--c-f3e2bf) disabled:opacity-30 disabled:hover:bg-transparent"
       >
         <SideArrow to="right" className="h-3 w-3" />
       </button>
@@ -1148,7 +1148,7 @@ function StepButton({ label, glyph, onClick }: { label: string; glyph: string; o
       aria-label={label}
       title={label}
       onClick={onClick}
-      className={`${ICON_BUTTON} text-[15px] text-[#8d8278] transition-colors hover:bg-[#f2eee8] hover:text-[#5a5149]`}
+      className={`${ICON_BUTTON} text-[15px] text-(color:--c-8d8278) transition-colors hover:bg-(color:--c-f2eee8) hover:text-(color:--c-5a5149)`}
     >
       {glyph}
     </button>
@@ -1207,7 +1207,7 @@ function RecalledBar({
     >
       <div data-live-capsule-slot="" className="flex min-w-0 flex-1 items-center overflow-x-clip [contain:inline-size]">
         <div className="flex w-max shrink-0 items-center gap-1.5">
-          <span className="shrink-0 pr-0.5 text-[12px] font-medium leading-5 text-[#5b5047]">审阅提议</span>
+          <span className="shrink-0 pr-0.5 text-[12px] font-medium leading-5 text-(color:--c-5b5047)">审阅提议</span>
           {/*
             位置是当时的那一句（`RECALLED_MOVED_NOTE`）不摆在这一段：这一段窄（协作栏那么宽），摆上去被裁成半句（10-29 e2e 截图量到的）。它说在正文抬头下面那一行
             （`VariantAWrite` 的预览说明，主界面上「旁边一句」），悬停这一句也看得到。
@@ -1215,7 +1215,7 @@ function RecalledBar({
           <span
             data-live-recalled-label=""
             title={recalled.moved ? `${recalledLabel(recalled.outcome)}。${RECALLED_MOVED_NOTE}` : undefined}
-            className="shrink-0 whitespace-nowrap text-[12px] font-medium leading-5 text-[#4d4540]"
+            className="shrink-0 whitespace-nowrap text-[12px] font-medium leading-5 text-(color:--c-4d4540)"
           >
             {recalledLabel(recalled.outcome)}
           </span>
@@ -1390,7 +1390,7 @@ function DeckButton({
       disabled={disabled || autoRunning}
       onClick={onClick}
       // 转圈的那一颗也按不下去，但不跟着淡下去：淡了转圈就看不清了。
-      className={`${ICON_BUTTON} text-[13px] text-[#6b6157] transition-colors hover:bg-[#f2eee8] hover:text-[#3f372f] disabled:hover:bg-transparent ${loading ? "disabled:opacity-100" : "disabled:opacity-40"}`}
+      className={`${ICON_BUTTON} text-[13px] text-(color:--c-6b6157) transition-colors hover:bg-(color:--c-f2eee8) hover:text-(color:--c-3f372f) disabled:hover:bg-transparent ${loading ? "disabled:opacity-100" : "disabled:opacity-40"}`}
     >
       {loading ? <Spinner /> : glyph}
     </button>
@@ -1423,11 +1423,11 @@ export function ReviseBox({ onSend, onCancel }: { onSend: (text: string) => void
   return (
     <div className="mt-2">
       {/* 抬头同侧栏卡上那个框（CONTROL 2026-10-11 定）。 */}
-      <p className="mb-1 text-[12px] font-medium leading-5 text-[#5a5149]">继续抽卡</p>
+      <p className="mb-1 text-[12px] font-medium leading-5 text-(color:--c-5a5149)">继续抽卡</p>
       <textarea
         aria-label="继续抽卡"
         placeholder="想让它怎么改？可以不写，直接再抽一版"
-        className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2 py-1.5 text-[13px] leading-6 text-[#5a5149]"
+        className="w-full rounded-lg border border-(color:--c-d8cfc4) bg-white px-2 py-1.5 text-[13px] leading-6 text-(color:--c-5a5149)"
         rows={2}
         autoFocus
         value={text}
@@ -1437,7 +1437,7 @@ export function ReviseBox({ onSend, onCancel }: { onSend: (text: string) => void
       <div className="mt-1.5 flex gap-2">
         <button
           type="button"
-          className="inline-flex items-center gap-1 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40"
+          className="inline-flex items-center gap-1 rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:opacity-40"
           data-revise-send=""
           disabled={blocked !== null}
           title={blocked ?? undefined}
@@ -1449,7 +1449,7 @@ export function ReviseBox({ onSend, onCancel }: { onSend: (text: string) => void
         </button>
         <button
           type="button"
-          className="inline-flex items-center gap-1 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+          className="inline-flex items-center gap-1 rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec)"
           onClick={onCancel}
         >
           {/* 画的 ✕，同卡上那个框里的「取消」（作者 11-05）。 */}

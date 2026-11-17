@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-const LINE = "flex items-center gap-2 text-[11px] leading-4 text-[#a99e93]";
+const LINE = "flex items-center gap-2 text-[11px] leading-4 text-(color:--c-a99e93)";
 
 /**
  * 两轮之间那一行的画法（换档、换模型、继续抽卡折成的那一行共用这一份，别另写）：小一号、淡色、左右两条细线。窄侧栏里字能折行、不冲出去（模型名常是
@@ -21,7 +21,7 @@ export function ChangeLine({
   onClick?: () => void;
   after?: ReactNode;
 }) {
-  const rule = <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-[#ebe4da]" />;
+  const rule = <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-(color:--c-ebe4da)" />;
   if (onClick === undefined) {
     return (
       <p {...attrs} className={LINE}>
@@ -33,7 +33,7 @@ export function ChangeLine({
   }
   return (
     <div {...attrs} className="flex items-center gap-1.5">
-      <button type="button" className={`${LINE} group min-w-0 flex-1 cursor-pointer transition hover:text-[#7d7268]`} onClick={onClick}>
+      <button type="button" className={`${LINE} group min-w-0 flex-1 cursor-pointer transition hover:text-(color:--c-7d7268)`} onClick={onClick}>
         {rule}
         <span className="min-w-0 text-center underline-offset-2 [overflow-wrap:anywhere] group-hover:underline">{text}</span>
         {rule}

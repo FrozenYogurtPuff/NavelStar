@@ -642,7 +642,7 @@ function ParagraphFlash({ rects, onDone }: { rects: readonly RelativeRect[]; onD
         <div
           key={`flash-${index}`}
           data-paragraph-flash-block=""
-          className="absolute rounded-[3px] bg-[#f4dba4]"
+          className="absolute rounded-[3px] bg-(color:--c-f4dba4)"
           style={{ top: rect.top, left: rect.left, width: rect.width, height: rect.height }}
         />
       ))}
@@ -770,7 +770,7 @@ function SplitLineLayer({
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[1]">
           <div
             data-split-preview={at.offset}
-            className="absolute rounded-[4px] bg-[#f6ead8]"
+            className="absolute rounded-[4px] bg-(color:--c-f6ead8)"
             style={{ top: at.y, left: box.left - 8, width: box.width + 16, height: Math.max(0, box.bottom - at.y) }}
           />
         </div>
@@ -786,11 +786,11 @@ function SplitLineLayer({
             className="pointer-events-auto absolute flex cursor-pointer items-center"
             style={{ top: at.y - 7, left: box.left - 8, width: box.width + 16, height: 14 }}
           >
-            <span aria-hidden="true" className="h-px flex-1 bg-[#c58b3c]" />
-            <span className="mx-2 shrink-0 rounded-full border border-[#e2c79f] bg-[#fffaf1] px-2 py-0.5 text-[12px] leading-4 text-[#8a5a1c] shadow-[0_1px_3px_rgba(73,58,43,0.12)]">
+            <span aria-hidden="true" className="h-px flex-1 bg-(color:--c-c58b3c)" />
+            <span className="mx-2 shrink-0 rounded-full border border-(color:--c-e2c79f) bg-(color:--c-fffaf1) px-2 py-0.5 text-[12px] leading-4 text-(color:--c-8a5a1c) shadow-[0_1px_3px_var(--c-r73-58-43-0_12)]">
               {line.label}
             </span>
-            <span aria-hidden="true" className="h-px w-6 shrink-0 bg-[#c58b3c]" />
+            <span aria-hidden="true" className="h-px w-6 shrink-0 bg-(color:--c-c58b3c)" />
           </button>
           {line.pending === at.offset && line.confirm !== null && (
             <div data-split-confirm-anchor="" className="pointer-events-auto absolute z-[7]" style={{ top: at.y + 12, left: box.left }}>
@@ -3121,7 +3121,7 @@ export function PlainTextManuscript({
                   ? onInitialBeatSelectionCancelRef.current?.()
                   : onBeatModeExitRef.current?.()
               }
-              className="absolute inset-y-0 left-0 z-10 bg-[#172c2a]/18 transition"
+              className="absolute inset-y-0 left-0 z-10 bg-(color:--c-172c2a)/18 transition"
             />
             <button
               ref={rightMarginRef}
@@ -3136,7 +3136,7 @@ export function PlainTextManuscript({
                   ? onInitialBeatSelectionCancelRef.current?.()
                   : onBeatModeExitRef.current?.()
               }
-              className="absolute inset-y-0 right-0 z-10 bg-[#172c2a]/18 transition"
+              className="absolute inset-y-0 right-0 z-10 bg-(color:--c-172c2a)/18 transition"
             />
           </>
         )}
@@ -3202,8 +3202,8 @@ export function PlainTextManuscript({
             style={look.text}
             className={
               embedded
-                ? "relative z-[2] min-h-[4em] whitespace-pre-wrap break-words px-1 py-3 tracking-[0.01em] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-[attr(data-placeholder)] [&>div:not([data-tight])]:mt-[var(--paragraph-gap)]"
-                : "relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 tracking-[0.01em] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-[attr(data-placeholder)] [&>div:not([data-tight])]:mt-[var(--paragraph-gap)]"
+                ? "relative z-[2] min-h-[4em] whitespace-pre-wrap break-words px-1 py-3 tracking-[0.01em] outline-none caret-(color:--c-9a5a00) empty:before:pointer-events-none empty:before:text-(color:--c-b8afa6) empty:before:content-[attr(data-placeholder)] [&>div:not([data-tight])]:mt-[var(--paragraph-gap)]"
+                : "relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 tracking-[0.01em] outline-none caret-(color:--c-9a5a00) empty:before:pointer-events-none empty:before:text-(color:--c-b8afa6) empty:before:content-[attr(data-placeholder)] [&>div:not([data-tight])]:mt-[var(--paragraph-gap)]"
             }
             onPointerDown={(event) => {
               /*
@@ -3329,7 +3329,7 @@ export function PlainTextManuscript({
             style={{
               top: Math.max(6, visual.rects[0].top - manuscriptLineGap(appearance.fontSize) / 2 - BEAT_LABEL_HEIGHT / 2),
               left: visual.rects[0].left - 3,
-              color: `color-mix(in srgb, ${visual.color} 68%, #8d847a)`,
+              color: `color-mix(in srgb, ${visual.color} 68%, var(--c-8d847a))`,
             }}
           >
             <span className="h-px w-4 opacity-65" style={{ background: visual.color }} />
@@ -3350,7 +3350,7 @@ export function PlainTextManuscript({
               要删掉的那一拍、起点挪走后留在旧位置的那一枚是旧版那一侧（`DIFF_SIDE.before`）：显示新版时整枚（连同前面那一小截线）不画，新位置那一枚
               在下面绿的那一份里。原地改了的那一枚两版都在，不挂。
             */
-            className={`${mark?.of === "removed" || mark?.of === "movedFrom" ? `${DIFF_SIDE.before} ` : ""}absolute z-[4] flex items-center gap-2 rounded-md px-1 py-0 text-[11px] font-medium leading-[12px] tracking-[0.08em] outline-none transition hover:bg-white/85 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-[#b87819]/40`}
+            className={`${mark?.of === "removed" || mark?.of === "movedFrom" ? `${DIFF_SIDE.before} ` : ""}absolute z-[4] flex items-center gap-2 rounded-md px-1 py-0 text-[11px] font-medium leading-[12px] tracking-[0.08em] outline-none transition hover:bg-white/85 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-(color:--c-b87819)/40`}
             style={{
               // 在行间空隙里居中：空隙中点是 `rects[0].top − 空隙/2`，
               // 再把标签自己的一半让回去。两个数的来历见文件顶上那段注释。
@@ -3363,7 +3363,7 @@ export function PlainTextManuscript({
               ),
               left: visual.rects[0].left - 3,
               // 画着 diff 的那一行字色交给 `markClass`（行内样式会压过类）。
-              color: mark === undefined ? `color-mix(in srgb, ${visual.color} 68%, #8d847a)` : undefined,
+              color: mark === undefined ? `color-mix(in srgb, ${visual.color} 68%, var(--c-8d847a))` : undefined,
             }}
             onPointerDown={(event) => {
               event.preventDefault();
@@ -3398,7 +3398,7 @@ export function PlainTextManuscript({
               left: rect.left - 3,
             }}
           >
-            <span className={`h-px w-4 ${label.faint ? "bg-[#2f6b41]/40" : "bg-[#2f6b41]"}`} />
+            <span className={`h-px w-4 ${label.faint ? "bg-(color:--c-2f6b41)/40" : "bg-(color:--c-2f6b41)"}`} />
             <span className={`px-1 ${markClass("added", label.faint)}`}>{label.title}</span>
           </span>
         ))}
@@ -3450,7 +3450,7 @@ export function PlainTextManuscript({
           {landingVisual.rects.map((rect, index) => (
             <div
               key={`landing-${index}`}
-              className="absolute rounded-[3px] bg-[#f4dba4]"
+              className="absolute rounded-[3px] bg-(color:--c-f4dba4)"
               style={{ top: rect.top, left: rect.left, width: rect.width, height: rect.height }}
             />
           ))}
@@ -3476,7 +3476,7 @@ export function PlainTextManuscript({
           {selectionVisuals.map((rect, index) => (
             <div
               key={`selection-${index}`}
-              className="absolute bg-[#f4dba4]"
+              className="absolute bg-(color:--c-f4dba4)"
               style={{
                 top: rect.top,
                 left: rect.left,
@@ -3499,7 +3499,7 @@ export function PlainTextManuscript({
             data-live-band={visual.band.of}
             aria-hidden={onLiveBandClick === undefined}
             onClick={onLiveBandClick}
-            className={`${bandSide(visual.band.of)} absolute z-[5] rounded-full ${onLiveBandClick === undefined ? "pointer-events-none" : "cursor-pointer"} ${visual.band.of === "splitAt" ? "bg-[#2f6b41]" : "bg-[#9d5050]"}`}
+            className={`${bandSide(visual.band.of)} absolute z-[5] rounded-full ${onLiveBandClick === undefined ? "pointer-events-none" : "cursor-pointer"} ${visual.band.of === "splitAt" ? "bg-(color:--c-2f6b41)" : "bg-(color:--c-9d5050)"}`}
             style={{
               top: visual.rects[0].top,
               left: visual.rects[0].left - 1,
@@ -3522,12 +3522,12 @@ export function PlainTextManuscript({
                 height: rect.height,
                 background:
                   visual.band.of === "removed"
-                    ? "color-mix(in srgb, #e3bcbc 52%, transparent)"
-                    : "color-mix(in srgb, #a8cdb4 52%, transparent)",
+                    ? "color-mix(in srgb, var(--c-e3bcbc) 52%, transparent)"
+                    : "color-mix(in srgb, var(--c-a8cdb4) 52%, transparent)",
                 boxShadow:
                   visual.band.of === "removed"
-                    ? "inset 0 -2px #d09a9a"
-                    : "inset 0 -2px #74b089",
+                    ? "inset 0 -2px var(--c-d09a9a)"
+                    : "inset 0 -2px var(--c-74b089)",
               }}
             />
           ))
@@ -3542,7 +3542,7 @@ export function PlainTextManuscript({
               top: Math.max(5, activeVisual.startHandle.top - 27),
               left: activeVisual.startHandle.left + 8,
               color: activeVisual.color,
-              background: `color-mix(in srgb, ${activeVisual.color} 13%, #fffdf9)`,
+              background: `color-mix(in srgb, ${activeVisual.color} 13%, var(--c-fffdf9))`,
               borderLeft: `3px solid ${activeVisual.color}`,
             }}
           >
@@ -3556,7 +3556,7 @@ export function PlainTextManuscript({
           <button
             type="button"
             aria-label={`移除节拍「${activeVisual.title}」的正文范围`}
-            className="absolute z-30 grid h-5 w-5 place-items-center rounded-full border bg-[#fffdf9] text-[14px] leading-none shadow-sm transition hover:scale-110"
+            className="absolute z-30 grid h-5 w-5 place-items-center rounded-full border bg-(color:--c-fffdf9) text-[14px] leading-none shadow-sm transition hover:scale-110"
             style={{
               top: activeVisual.removeHandle.top,
               left: activeVisual.removeHandle.left,
@@ -3592,7 +3592,7 @@ export function PlainTextManuscript({
               aria-valuemax={activeVisual.endParagraphIndex + 1}
               aria-valuenow={activeVisual.startParagraphIndex + 1}
               aria-valuetext={`第 ${activeVisual.startParagraphIndex + 1} 段`}
-              className="pointer-events-auto mx-2 grid h-5 w-11 shrink-0 touch-none place-items-center rounded-full border bg-[#fffdf9] shadow-sm outline-none transition hover:scale-105 focus-visible:ring-2 focus-visible:ring-[#b87819]/50"
+              className="pointer-events-auto mx-2 grid h-5 w-11 shrink-0 touch-none place-items-center rounded-full border bg-(color:--c-fffdf9) shadow-sm outline-none transition hover:scale-105 focus-visible:ring-2 focus-visible:ring-(color:--c-b87819)/50"
               style={{
                 borderColor: activeVisual.color,
                 cursor: "ns-resize",
@@ -3636,7 +3636,7 @@ export function PlainTextManuscript({
               )}
               aria-valuenow={activeVisual.endParagraphIndex + 1}
               aria-valuetext={`第 ${activeVisual.endParagraphIndex + 1} 段`}
-              className="pointer-events-auto mx-2 grid h-5 w-11 shrink-0 touch-none place-items-center rounded-full border bg-[#fffdf9] shadow-sm outline-none transition hover:scale-105 focus-visible:ring-2 focus-visible:ring-[#b87819]/50"
+              className="pointer-events-auto mx-2 grid h-5 w-11 shrink-0 touch-none place-items-center rounded-full border bg-(color:--c-fffdf9) shadow-sm outline-none transition hover:scale-105 focus-visible:ring-2 focus-visible:ring-(color:--c-b87819)/50"
               style={{
                 borderColor: activeVisual.color,
                 cursor: "ns-resize",

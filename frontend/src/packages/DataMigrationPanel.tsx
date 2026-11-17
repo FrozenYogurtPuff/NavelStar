@@ -177,24 +177,24 @@ export function DataMigrationPanel({
 
   return (
     <div
-      className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]`}
+      className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-(color:--c-172c2a)/35 p-6 backdrop-blur-[2px]`}
       onClick={close}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={MIGRATION_TITLE}
-        className="relative flex max-h-full w-[520px] max-w-full flex-col overflow-hidden rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] shadow-2xl"
+        className="relative flex max-h-full w-[520px] max-w-full flex-col overflow-hidden rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-[#e1d8ce] px-6 py-4">
-          <div className="font-serif text-[17px] font-semibold text-[#273331]">{MIGRATION_TITLE}</div>
+        <div className="flex shrink-0 items-center justify-between border-b border-(color:--c-e1d8ce) px-6 py-4">
+          <div className="font-serif text-[17px] font-semibold text-(color:--c-273331)">{MIGRATION_TITLE}</div>
           <button
             type="button"
             aria-label={`关闭${MIGRATION_TITLE}`}
             disabled={busy}
             onClick={close}
-            className="rounded-lg px-2 py-1 text-[#8d8277] transition hover:bg-[#f5f1eb] disabled:cursor-not-allowed disabled:opacity-40"
+            className="rounded-lg px-2 py-1 text-(color:--c-8d8277) transition hover:bg-(color:--c-f5f1eb) disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Glyph name="close" />
           </button>
@@ -202,34 +202,34 @@ export function DataMigrationPanel({
 
         <div className="min-h-0 overflow-y-auto">
           <section aria-label={EXPORT_ALL_TITLE} className="px-6 py-5">
-            <div className="font-serif text-[14px] font-semibold text-[#273331]">{EXPORT_ALL_TITLE}</div>
-            <p className="mt-1 text-[13px] leading-6 text-[#6b6058]">{EXPORT_ALL_EXPLANATION}</p>
-            <p className="mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-6 text-[#9a5a00]">{KEY_WARNING}</p>
+            <div className="font-serif text-[14px] font-semibold text-(color:--c-273331)">{EXPORT_ALL_TITLE}</div>
+            <p className="mt-1 text-[13px] leading-6 text-(color:--c-6b6058)">{EXPORT_ALL_EXPLANATION}</p>
+            <p className="mt-2 rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[13px] leading-6 text-(color:--c-9a5a00)">{KEY_WARNING}</p>
             <button
               type="button"
               disabled={busy}
               onClick={() => void runExport()}
-              className="mt-3 rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
+              className="mt-3 rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-not-allowed disabled:text-(color:--c-b5aca2)"
             >
               <Glyph name="export" className="mr-2 text-[13px]" />
               {phase.kind === "exporting" ? "正在打包…" : EXPORT_ALL_TITLE}
             </button>
             {phase.kind === "exporting" && (
-              <p role="status" className="mt-2 text-[12px] leading-5 text-[#8d8277]">{EXPORTING}</p>
+              <p role="status" className="mt-2 text-[12px] leading-5 text-(color:--c-8d8277)">{EXPORTING}</p>
             )}
           </section>
 
           <Rule />
 
           <section aria-label={IMPORT_ALL_TITLE} className="px-6 py-5">
-            <div className="font-serif text-[14px] font-semibold text-[#273331]">{IMPORT_ALL_TITLE}</div>
-            <p className="mt-1 text-[13px] leading-6 text-[#6b6058]">{IMPORT_ALL_EXPLANATION}</p>
-            <ul className="mt-2 list-disc space-y-0.5 pl-5 text-[13px] leading-6 text-[#3f3934]">
+            <div className="font-serif text-[14px] font-semibold text-(color:--c-273331)">{IMPORT_ALL_TITLE}</div>
+            <p className="mt-1 text-[13px] leading-6 text-(color:--c-6b6058)">{IMPORT_ALL_EXPLANATION}</p>
+            <ul className="mt-2 list-disc space-y-0.5 pl-5 text-[13px] leading-6 text-(color:--c-3f3934)">
               {IMPORT_RULES.map((rule) => (
                 <li key={rule}>{rule}</li>
               ))}
             </ul>
-            <p className="mt-2 text-[12px] leading-5 text-[#8d8277]">{LEGACY_HINT}</p>
+            <p className="mt-2 text-[12px] leading-5 text-(color:--c-8d8277)">{LEGACY_HINT}</p>
             <input
               ref={chooser}
               type="file"
@@ -256,7 +256,7 @@ export function DataMigrationPanel({
                 type="button"
                 disabled={busy}
                 onClick={() => chooser.current?.click()}
-                className="mt-3 rounded-lg bg-[#7c2d12] px-4 py-2 text-[13px] text-[#fdf1e6] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+                className="mt-3 rounded-lg bg-(color:--c-7c2d12) px-4 py-2 text-[13px] text-(color:--c-fdf1e6) transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)"
               >
                 <Glyph name="import" className="mr-2 text-[13px]" />
                 {phase.kind === "staging" ? STAGING : IMPORT_ALL_ACTION}
@@ -268,7 +268,7 @@ export function DataMigrationPanel({
             <p
               role="status"
               data-migration-outcome=""
-              className="mx-6 mb-5 break-words rounded-lg bg-[#eef3ef] px-3 py-2 text-[13px] leading-6 text-[#2f4f4a]"
+              className="mx-6 mb-5 break-words rounded-lg bg-(color:--c-eef3ef) px-3 py-2 text-[13px] leading-6 text-(color:--c-2f4f4a)"
             >
               {phase.message}
             </p>
@@ -276,7 +276,7 @@ export function DataMigrationPanel({
           {notice !== null && (
             <p
               role="status"
-              className="mx-6 mb-5 break-words rounded-lg bg-[#f0ece6] px-3 py-2 text-[13px] leading-6 text-[#5c554e]"
+              className="mx-6 mb-5 break-words rounded-lg bg-(color:--c-f0ece6) px-3 py-2 text-[13px] leading-6 text-(color:--c-5c554e)"
             >
               {notice}
             </p>
@@ -306,29 +306,29 @@ function ImportSummary({
   onConfirm: () => void;
 }) {
   return (
-    <div data-migration-summary="" className="mt-3 rounded-xl border border-[#e1d8ce] bg-white px-4 py-3">
-      <p className="text-[13px] leading-6 text-[#3f3934]">{summaryHeadline(summary)}</p>
-      <p className="mt-2 text-[13px] leading-6 text-[#3f3934]">{summaryBooksTitle(summary)}</p>
+    <div data-migration-summary="" className="mt-3 rounded-xl border border-(color:--c-e1d8ce) bg-white px-4 py-3">
+      <p className="text-[13px] leading-6 text-(color:--c-3f3934)">{summaryHeadline(summary)}</p>
+      <p className="mt-2 text-[13px] leading-6 text-(color:--c-3f3934)">{summaryBooksTitle(summary)}</p>
       {summary.books.length > 0 && (
         <ul aria-label="要导入的书" className="max-h-40 overflow-y-auto pl-1 text-[13px] leading-6">
           {summary.books.map((book) => (
             <li key={book.name} className="flex items-baseline gap-2">
-              <span className="min-w-0 truncate text-[#3f3934]">《{book.title}》</span>
-              {book.replaces && <span className="shrink-0 text-[12px] text-[#9a5a00]">{REPLACES_MARK}</span>}
+              <span className="min-w-0 truncate text-(color:--c-3f3934)">《{book.title}》</span>
+              {book.replaces && <span className="shrink-0 text-[12px] text-(color:--c-9a5a00)">{REPLACES_MARK}</span>}
             </li>
           ))}
         </ul>
       )}
-      <p className="mt-2 text-[13px] leading-6 text-[#3f3934]">{summarySettingsLine(summary)}</p>
-      <p className="text-[13px] leading-6 text-[#3f3934]">{summarySkillsLine(summary)}</p>
+      <p className="mt-2 text-[13px] leading-6 text-(color:--c-3f3934)">{summarySettingsLine(summary)}</p>
+      <p className="text-[13px] leading-6 text-(color:--c-3f3934)">{summarySkillsLine(summary)}</p>
       {summary.warnings.map((warning) => (
-        <p key={warning} className="mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-6 text-[#9a5a00]">
+        <p key={warning} className="mt-2 rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[13px] leading-6 text-(color:--c-9a5a00)">
           {warning}
         </p>
       ))}
       <div className="mt-3 flex items-center justify-end gap-2">
         {liveLocked && (
-          <span data-live-locked-reason="" className="mr-auto min-w-0 text-[12px] leading-5 text-[#a1968b]">
+          <span data-live-locked-reason="" className="mr-auto min-w-0 text-[12px] leading-5 text-(color:--c-a1968b)">
             <LiveLockedStep what="导入" />
           </span>
         )}
@@ -336,7 +336,7 @@ function ImportSummary({
           type="button"
           disabled={importing}
           onClick={onCancel}
-          className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
+          className="shrink-0 rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-not-allowed disabled:text-(color:--c-b5aca2)"
         >
           取消
         </button>
@@ -344,12 +344,12 @@ function ImportSummary({
           type="button"
           disabled={importing || liveLocked}
           onClick={onConfirm}
-          className="shrink-0 rounded-lg bg-[#7c2d12] px-4 py-2 text-[13px] text-[#fdf1e6] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+          className="shrink-0 rounded-lg bg-(color:--c-7c2d12) px-4 py-2 text-[13px] text-(color:--c-fdf1e6) transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)"
         >
           {importing ? "正在导入…" : COMMIT_IMPORT_ACTION}
         </button>
       </div>
-      {importing && <p role="status" className="mt-2 text-[12px] leading-5 text-[#8d8277]">{IMPORTING}</p>}
+      {importing && <p role="status" className="mt-2 text-[12px] leading-5 text-(color:--c-8d8277)">{IMPORTING}</p>}
     </div>
   );
 }

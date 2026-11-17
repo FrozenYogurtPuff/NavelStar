@@ -5,7 +5,7 @@
 export function FailureDetail({ detail }: { detail: string | null | undefined }) {
   if (detail === null || detail === undefined || detail === "") return null;
   return (
-    <details data-failure-detail="" className="mt-1 text-[11px] leading-4 text-[#a0958a]">
+    <details data-failure-detail="" className="mt-1 text-[11px] leading-4 text-(color:--c-a0958a)">
       <summary className="cursor-pointer select-none">详情</summary>
       <pre className="mt-1 whitespace-pre-wrap break-all font-mono">{detail}</pre>
     </details>

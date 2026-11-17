@@ -104,8 +104,8 @@ export function VersionRail({
       onClick={() => to !== undefined && onView(to)}
       className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg border text-[16px] transition ${
         to === undefined
-          ? "cursor-default border-[#eee5da] text-[#d3cabf]"
-          : "border-[#ded4c9] bg-white text-[#8b7f72] hover:border-[#c69745] hover:text-[#5a5149]"
+          ? "cursor-default border-(color:--c-eee5da) text-(color:--c-d3cabf)"
+          : "border-(color:--c-ded4c9) bg-white text-(color:--c-8b7f72) hover:border-(color:--c-c69745) hover:text-(color:--c-5a5149)"
       }`}
     >
       {glyph}
@@ -188,8 +188,8 @@ export function VersionRail({
     });
 
   return (
-    <div className="rounded-xl border border-[#e4ddd5] bg-[#faf7f1] px-3 pb-2 pt-2.5">
-      <div className="mb-1.5 flex items-center justify-end text-[12px] text-[#a0958a]">
+    <div className="rounded-xl border border-(color:--c-e4ddd5) bg-(color:--c-faf7f1) px-3 pb-2 pt-2.5">
+      <div className="mb-1.5 flex items-center justify-end text-[12px] text-(color:--c-a0958a)">
         {/* Back to whatever moment the manuscript is at — the point of the
             world page following the caret rather than keeping its own clock. */}
         <button
@@ -199,8 +199,8 @@ export function VersionRail({
           onClick={() => onView(nowId)}
           className={`rounded-md px-2 py-0.5 text-[14px] transition ${
             viewingId === nowId
-              ? "cursor-default text-[#c2b6a9]"
-              : "text-[#9a5a00] hover:bg-white"
+              ? "cursor-default text-(color:--c-c2b6a9)"
+              : "text-(color:--c-9a5a00) hover:bg-white"
           }`}
         >
           ⟳ 回到此刻
@@ -235,9 +235,9 @@ export function VersionRail({
                       left: band.from * TICK_W + 3,
                       width: (band.to - band.from + 1) * TICK_W - 6,
                     }}
-                    className="absolute flex h-5 items-center gap-1 truncate rounded border border-[#e0d6c9] bg-white/70 px-2 text-[12px] text-[#8b8177] transition hover:border-[#c69745]"
+                    className="absolute flex h-5 items-center gap-1 truncate rounded border border-(color:--c-e0d6c9) bg-white/70 px-2 text-[12px] text-(color:--c-8b8177) transition hover:border-(color:--c-c69745)"
                   >
-                    <Caret open className="text-[13px] text-[#a79b8d]" />
+                    <Caret open className="text-[13px] text-(color:--c-a79b8d)" />
                     <span className="truncate">{band.title}</span>
                   </button>
                 ))}
@@ -291,7 +291,7 @@ export function VersionRail({
                   }}
                   className={`flex shrink-0 flex-col items-center gap-1 rounded-lg px-1 py-1.5 transition ${
                     tick.viewing
-                      ? "cursor-grab bg-white shadow-sm ring-1 ring-[#c69745] active:cursor-grabbing"
+                      ? "cursor-grab bg-white shadow-sm ring-1 ring-(color:--c-c69745) active:cursor-grabbing"
                       : "hover:bg-white/70"
                   } ${tick.onStage ? "" : "opacity-45"}`}
                 >
@@ -300,32 +300,32 @@ export function VersionRail({
                        opens». A closed caret does. */
                     <Caret
                       open={false}
-                      className={`text-[13px] ${tick.updated ? "text-[#b87819]" : "text-[#a79b8d]"}`}
+                      className={`text-[13px] ${tick.updated ? "text-(color:--c-b87819)" : "text-(color:--c-a79b8d)"}`}
                     />
                   ) : (
                     <span
                       aria-hidden="true"
                       className={`h-2.5 w-2.5 rounded-full border ${
                         tick.updated
-                          ? "border-[#8b5716] bg-[#b87819]"
-                          : "border-[#c2b6a9] bg-transparent"
+                          ? "border-(color:--c-8b5716) bg-(color:--c-b87819)"
+                          : "border-(color:--c-c2b6a9) bg-transparent"
                       }`}
                     />
                   )}
                   <span
                     className={`w-full truncate text-center text-[12px] ${
                       tick.viewing
-                        ? "font-medium text-[#4a4139]"
-                        : "text-[#8b8177]"
+                        ? "font-medium text-(color:--c-4a4139)"
+                        : "text-(color:--c-8b8177)"
                     }`}
                   >
                     {tick.title}
                   </span>
                   <span className="h-3 text-[10px] leading-3">
                     {tick.now ? (
-                      <span className="text-[#9a5a00]">此刻</span>
+                      <span className="text-(color:--c-9a5a00)">此刻</span>
                     ) : tick.folded ? (
-                      <span className="text-[#b7aca1]">
+                      <span className="text-(color:--c-b7aca1)">
                         {tick.folded.points}
                       </span>
                     ) : null}
@@ -359,18 +359,18 @@ export function VersionRail({
       </div>
 
       {/* 图例窄了整颗换行，不把「更新」拆成一字一行（世界观那一块被挤窄时，`paneFit.ts`）。 */}
-      <div className="flex items-center justify-between text-[12px] text-[#a0958a]">
+      <div className="flex items-center justify-between text-[12px] text-(color:--c-a0958a)">
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="flex items-center gap-1 whitespace-nowrap">
-            <span className="inline-block h-2 w-2 rounded-full bg-[#b87819]" />
+            <span className="inline-block h-2 w-2 rounded-full bg-(color:--c-b87819)" />
             更新
           </span>
           <span className="flex items-center gap-1 whitespace-nowrap">
-            <span className="inline-block h-2 w-2 rounded-full border border-[#c2b6a9]" />
+            <span className="inline-block h-2 w-2 rounded-full border border-(color:--c-c2b6a9)" />
             不变
           </span>
           <span className="flex items-center gap-1 whitespace-nowrap opacity-45">
-            <span className="inline-block h-2 w-2 rounded-full border border-[#c2b6a9]" />
+            <span className="inline-block h-2 w-2 rounded-full border border-(color:--c-c2b6a9)" />
             未登场 / 已退场
           </span>
         </span>

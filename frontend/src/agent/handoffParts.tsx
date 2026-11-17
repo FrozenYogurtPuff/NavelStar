@@ -19,26 +19,26 @@ import { lines } from "./handoffEdit";
 */
 
 export const BUTTON =
-  "rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]";
+  "rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-not-allowed disabled:text-(color:--c-b5aca2)";
 /** 深色的主按钮：改的时候那几颗「保存」「照我改的存」。 */
 export const PRIMARY =
-  "rounded-lg bg-[#172c2a] px-2.5 py-1 text-[12px] text-[#f6e7b0] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]";
+  "rounded-lg bg-(color:--c-172c2a) px-2.5 py-1 text-[12px] text-(color:--c-f6e7b0) transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)";
 /**
  * 「开始撰写」「加入提议列表」那种该点的一步（作者 10-28 返修 fix2：「现在深色虽然能警示，但是不好看，能不能偏绿一点……在警示的同时也告诉用户这是正确时应采纳的
  * 行为」）：绿色实底、白字。绿取应用里那一族（连贯修改那个点 `#3f9a6b`）深一档 `#2f7d55`——白字对比约 5.0:1（`#3f9a6b` 只有约 3.5，不够 4.5）；悬停再深
  * 一档 `#276a48`（约 6.5:1）。~~深色 `PRIMARY`~~。
  */
 export const GO =
-  "inline-flex items-center gap-1 rounded-lg bg-[#2f7d55] px-2.5 py-1 text-[12px] text-white transition hover:bg-[#276a48] disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]";
+  "inline-flex items-center gap-1 rounded-lg bg-(color:--c-2f7d55) px-2.5 py-1 text-[12px] text-white transition hover:bg-(color:--c-276a48) disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)";
 /** 弱一档的字按钮（「舍弃」：不抢「开始撰写」）。 */
-export const WEAK = "rounded px-0.5 py-1 text-[12px] text-[#a0958a] transition hover:text-[#5c554e] disabled:cursor-not-allowed disabled:text-[#c9c2b8]";
+export const WEAK = "rounded px-0.5 py-1 text-[12px] text-(color:--c-a0958a) transition hover:text-(color:--c-5c554e) disabled:cursor-not-allowed disabled:text-(color:--c-c9c2b8)";
 
 /** 状态那一颗的颜色：待批准是要作者动手的那一种，深一点；写好了 / 已舍弃淡下去。 */
 const STATUS_CLASS: Readonly<Record<Handoff["status"], string>> = {
-  pending: "bg-[#fbf0d9] text-[#8b5716]",
-  writing: "bg-[#e8eef0] text-[#3d5a63]",
-  written: "bg-[#e7efe4] text-[#4f6b45]",
-  discarded: "bg-[#f1ece6] text-[#a0958a]",
+  pending: "bg-(color:--c-fbf0d9) text-(color:--c-8b5716)",
+  writing: "bg-(color:--c-e8eef0) text-(color:--c-3d5a63)",
+  written: "bg-(color:--c-e7efe4) text-(color:--c-4f6b45)",
+  discarded: "bg-(color:--c-f1ece6) text-(color:--c-a0958a)",
 };
 
 /**
@@ -49,17 +49,17 @@ export function HandoffHead({ handoff, titleId, large = false }: { handoff: Hand
   const approvedBy = approvedByOf(handoff);
   return (
     <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-      <span id={titleId} className={large ? "font-serif text-[17px] font-semibold text-[#273331]" : "text-[13px] font-medium text-[#3f3934]"}>
+      <span id={titleId} className={large ? "font-serif text-[17px] font-semibold text-(color:--c-273331)" : "text-[13px] font-medium text-(color:--c-3f3934)"}>
         交接单
       </span>
       <span data-handoff-status-label="" className={`rounded px-1.5 text-[11px] leading-5 ${STATUS_CLASS[handoff.status]}`}>
         {HANDOFF_STATUS_LABELS[handoff.status]}
       </span>
-      <span data-handoff-version-line="" className="text-[11px] text-[#a0958a]">
+      <span data-handoff-version-line="" className="text-[11px] text-(color:--c-a0958a)">
         {handoffVersionLine(handoff)}
       </span>
       {approvedBy !== null && (
-        <span data-handoff-approved-by={approvedBy} className="text-[11px] text-[#8a7f75]">
+        <span data-handoff-approved-by={approvedBy} className="text-[11px] text-(color:--c-8a7f75)">
           {APPROVED_BY_LINE[approvedBy]}
         </span>
       )}
@@ -116,7 +116,7 @@ export function Dotted({ parts }: { parts: readonly string[] }) {
 }
 
 /** 改的时候那几个框的样子；字号、行高由调用方给（同显示时那一格）。 */
-export const FIELD = "w-full rounded-md border border-[#d8cfc4] bg-white px-2 py-1 text-[#3f3934]";
+export const FIELD = "w-full rounded-md border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-(color:--c-3f3934)";
 
 /**
  * 跟着字长高的框，不出内部滚动条（单子判据；~~固定 `rows`~~：字一多框里就滚）。同一个格子里叠一块看不见、字一样的块把它撑高（grid 两层叠在一格），
@@ -210,15 +210,15 @@ export function RestoreButton({ className, disabled, onClick }: { className: str
 export function UnrecordedLines({ reason, hint }: { reason: string | null; hint: string }) {
   return (
     <>
-      <p data-handoff-unrecorded-line="" className="text-[12px] font-medium leading-5 text-[#9a5a00]">
+      <p data-handoff-unrecorded-line="" className="text-[12px] font-medium leading-5 text-(color:--c-9a5a00)">
         {UNRECORDED_TITLE}
       </p>
       {reason !== null && (
-        <p data-handoff-unrecorded-reason="" className="text-[12px] leading-5 text-[#9a5a00]">
+        <p data-handoff-unrecorded-reason="" className="text-[12px] leading-5 text-(color:--c-9a5a00)">
           {reason}
         </p>
       )}
-      <p data-handoff-unrecorded-hint="" className="text-[11px] leading-4 text-[#a0958a]">
+      <p data-handoff-unrecorded-hint="" className="text-[11px] leading-4 text-(color:--c-a0958a)">
         {hint}
       </p>
     </>

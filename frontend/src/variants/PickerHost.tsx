@@ -232,15 +232,15 @@ export function PickerHost({ children }: { children: ReactNode }) {
                 request.onPick(null);
                 close();
               }}
-              className={`flex w-full items-center gap-2 border-b border-[#eee5da] px-5 py-2.5 text-left transition ${
-                request.current === null ? "bg-[#fff4dc]" : "hover:bg-[#f5f1eb]"
+              className={`flex w-full items-center gap-2 border-b border-(color:--c-eee5da) px-5 py-2.5 text-left transition ${
+                request.current === null ? "bg-(color:--c-fff4dc)" : "hover:bg-(color:--c-f5f1eb)"
               }`}
             >
-              <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-[#a79b8d]" />
-              <span className="text-[14px] font-medium text-[#4f4842]">
+              <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-(color:--c-a79b8d)" />
+              <span className="text-[14px] font-medium text-(color:--c-4f4842)">
                 {request.unbound === "forever" ? "结束" : "初始"}
               </span>
-              <span className="text-[12px] text-[#a0958a]">
+              <span className="text-[12px] text-(color:--c-a0958a)">
                 {request.unbound === "forever"
                   ? "不绑定时间点，晚于全部时间点"
                   : "不绑定时间点，早于全部时间点"}
@@ -345,50 +345,50 @@ function MomentPicker({
             request.card.description.trim() !== "" ? " · 更新" : ""
           }`}
           onClick={() => toggle(null)}
-          className={`flex w-full items-center gap-2 border-b border-[#eee5da] px-5 py-2.5 text-left transition ${
-            initialTaken ? "bg-[#fff4dc]" : "hover:bg-[#f5f1eb]"
+          className={`flex w-full items-center gap-2 border-b border-(color:--c-eee5da) px-5 py-2.5 text-left transition ${
+            initialTaken ? "bg-(color:--c-fff4dc)" : "hover:bg-(color:--c-f5f1eb)"
           }`}
         >
           <span
             aria-hidden="true"
             className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full border ${
               request.card.description.trim() !== ""
-                ? "border-[#8b5716] bg-[#b87819]"
-                : "border-[#c2b6a9]"
+                ? "border-(color:--c-8b5716) bg-(color:--c-b87819)"
+                : "border-(color:--c-c2b6a9)"
             }`}
           />
-          <span className="text-[14px] font-medium text-[#4f4842]">初始</span>
+          <span className="text-[14px] font-medium text-(color:--c-4f4842)">初始</span>
           {request.now === null && (
-            <span className="text-[12px] text-[#9a5a00]">← 此刻</span>
+            <span className="text-[12px] text-(color:--c-9a5a00)">← 此刻</span>
           )}
-          <span className="flex-1 text-[12px] text-[#a0958a]">
+          <span className="flex-1 text-[12px] text-(color:--c-a0958a)">
             不绑定时间点，早于全部时间点
           </span>
           {initialTaken && (
-            <span className="text-[12px] text-[#8b5716]">✓ 已选</span>
+            <span className="text-[12px] text-(color:--c-8b5716)">✓ 已选</span>
           )}
         </button>
       }
       footer={
         <div className="flex flex-col gap-1.5 px-2 py-0.5">
-          <div className="flex items-center gap-3 text-[12px] text-[#a0958a]">
+          <div className="flex items-center gap-3 text-[12px] text-(color:--c-a0958a)">
             <span className="flex items-center gap-1">
-              <span className="inline-block h-2 w-2 rounded-full bg-[#b87819]" />
+              <span className="inline-block h-2 w-2 rounded-full bg-(color:--c-b87819)" />
               这一刻这张卡有自己的版本
             </span>
             <span className="flex items-center gap-1">
-              <span className="inline-block h-2 w-2 rounded-full border border-[#c2b6a9]" />
+              <span className="inline-block h-2 w-2 rounded-full border border-(color:--c-c2b6a9)" />
               沿用前一版
             </span>
           </div>
           <div className="flex items-center justify-between gap-3">
-            <span className="min-w-0 flex-1 text-[12px] leading-4 text-[#9a5a00]">
+            <span className="min-w-0 flex-1 text-[12px] leading-4 text-(color:--c-9a5a00)">
               {fallback.changingNow && "⚠ 这张卡此刻正在改变，已替你选上前后两版"}
             </span>
             <button
               type="button"
               onClick={() => setTaken(new Set(fallback.selected))}
-              className="shrink-0 rounded-md px-2.5 py-1.5 text-[13px] text-[#756b62] transition hover:bg-[#f5f1eb]"
+              className="shrink-0 rounded-md px-2.5 py-1.5 text-[13px] text-(color:--c-756b62) transition hover:bg-(color:--c-f5f1eb)"
             >
               重置默认
             </button>
@@ -398,8 +398,8 @@ function MomentPicker({
               onClick={commit}
               className={`shrink-0 rounded-md px-3 py-1.5 text-[13px] transition ${
                 taken.size === 0
-                  ? "cursor-default bg-[#f0ece6] text-[#c2b6a9]"
-                  : "bg-[#b87819] text-white hover:bg-[#a06713]"
+                  ? "cursor-default bg-(color:--c-f0ece6) text-(color:--c-c2b6a9)"
+                  : "bg-(color:--c-b87819) text-white hover:bg-(color:--c-a06713)"
               }`}
             >
               确定

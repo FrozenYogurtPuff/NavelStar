@@ -139,19 +139,19 @@ function LiveNewOutlineBlock({
       }
     >
       <div className="flex items-center gap-2">
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2f6b41]" />
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-(color:--c-2f6b41)" />
         <span
-          className={`min-w-0 flex-1 truncate text-[#2f6b41] ${scope === "volume" ? "text-[14px] font-medium" : "text-[13px]"}`}
+          className={`min-w-0 flex-1 truncate text-(color:--c-2f6b41) ${scope === "volume" ? "text-[14px] font-medium" : "text-[13px]"}`}
         >
           {ghost.title}
         </span>
-        <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] text-[#2f6b41]">{liveAddedWord(recalled)}</span>
+        <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] text-(color:--c-2f6b41)">{liveAddedWord(recalled)}</span>
         <button
           type="button"
           aria-label={`展开${ghost.title}${noun}全屏预览`}
           title={`展开${ghost.title}${noun}全屏预览`}
           onClick={onExpand}
-          className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[#2f6b41] transition hover:bg-white/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b87819]"
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-(color:--c-2f6b41) transition hover:bg-white/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(color:--c-b87819)"
         >
           <FullscreenIcon mode="expand" />
         </button>
@@ -162,8 +162,8 @@ function LiveNewOutlineBlock({
           after={added.outline}
           className={
             scope === "volume"
-              ? "mt-3 min-h-24 w-full rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-6 text-[#5f554c]"
-              : "mt-2 min-h-20 w-full rounded-lg border border-[#e4ddd5] bg-white p-2.5 text-[13px] leading-6 text-[#5f554c]"
+              ? "mt-3 min-h-24 w-full rounded-lg border border-(color:--c-e4ddd5) bg-(color:--c-faf8f4) p-3 text-[14px] leading-6 text-(color:--c-5f554c)"
+              : "mt-2 min-h-20 w-full rounded-lg border border-(color:--c-e4ddd5) bg-white p-2.5 text-[13px] leading-6 text-(color:--c-5f554c)"
           }
         />
       )}
@@ -213,28 +213,28 @@ function RailGhostGroup({
         data-live-ghost={ghost.title}
         // 浅的那几层：落到改动上时不认它（`landing.ts` 的 `firstLiveMark`）。
         data-live-faint={ghost.faint ? "" : undefined}
-        className={`mb-2.5 flex items-center gap-2 rounded-md px-1 text-[13px] font-semibold text-[#2f6b41] ${liveAddedClass(ghost.faint)}`}
+        className={`mb-2.5 flex items-center gap-2 rounded-md px-1 text-[13px] font-semibold text-(color:--c-2f6b41) ${liveAddedClass(ghost.faint)}`}
       >
-        <span className="h-2 w-2 shrink-0 rounded-full bg-[#d79a35]" />
+        <span className="h-2 w-2 shrink-0 rounded-full bg-(color:--c-d79a35)" />
         {onOpen === null ? (
           <span className="min-w-0 flex-1 truncate">{ghost.title}</span>
         ) : (
           <button
             type="button"
             onClick={onOpen}
-            className="min-w-0 flex-1 truncate rounded-md text-left transition hover:text-[#1f4f2e]"
+            className="min-w-0 flex-1 truncate rounded-md text-left transition hover:text-(color:--c-1f4f2e)"
           >
             {ghost.title}
           </button>
         )}
-        <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] font-normal text-[#2f6b41]">
+        <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] font-normal text-(color:--c-2f6b41)">
           {ghost.moved ? "挪到这里" : liveAddedWord(recalled)}
         </span>
-        {!ghost.moved && <span className="shrink-0 text-[11px] font-normal text-[#6f9a7c]">{chapters.length}</span>}
+        {!ghost.moved && <span className="shrink-0 text-[11px] font-normal text-(color:--c-6f9a7c)">{chapters.length}</span>}
       </div>
       {!ghost.moved &&
         chapters.map((chapter, at) => <LiveGhostRow key={`${chapter.title}-${at}`} ghost={chapter} indent="px-2" />)}
-      {!ghost.moved && chapters.length === 0 && <p className="px-2 text-[12px] text-[#a0958a]">还没有章。</p>}
+      {!ghost.moved && chapters.length === 0 && <p className="px-2 text-[12px] text-(color:--c-a0958a)">还没有章。</p>}
     </section>
   );
 }
@@ -352,7 +352,7 @@ export function VolumesSurface({
    */
   const writingNow = (chapterId: string) =>
     chapterId === currentChapterId ? (
-      <span data-writing-now="" className="shrink-0 text-[11px] font-normal text-[#b3a89b]">
+      <span data-writing-now="" className="shrink-0 text-[11px] font-normal text-(color:--c-b3a89b)">
         正在写
       </span>
     ) : null;
@@ -683,7 +683,7 @@ export function VolumesSurface({
   let documentPane: ReactNode = null;
   if (documentKey !== null && openDocument === undefined) {
     // 共享控制会在这一帧之后安全退出；期间不把别章误画成目标章。
-    documentPane = <div className="min-h-0 min-w-0 flex-1 bg-[#f8f5f0]" />;
+    documentPane = <div className="min-h-0 min-w-0 flex-1 bg-(color:--c-f8f5f0)" />;
   } else if (openDocument?.scope === "chapter") {
     const chapter = openDocument.chapter;
     /*
@@ -722,7 +722,7 @@ export function VolumesSurface({
               aside: (
                 <>
                   {outlineLocked(chapter.id) && (
-                    <p data-outline-lock="" className="text-[12px] leading-5 text-[#8b6a3e]">
+                    <p data-outline-lock="" className="text-[12px] leading-5 text-(color:--c-8b6a3e)">
                       {outlineLockNote}
                     </p>
                   )}
@@ -828,7 +828,7 @@ export function VolumesSurface({
   };
 
   return (
-    <div data-testid="volumes-surface" style={swapThroughStyle(panesSwapped)} className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0]">
+    <div data-testid="volumes-surface" style={swapThroughStyle(panesSwapped)} className="flex min-h-0 flex-1 flex-col bg-(color:--c-f8f5f0)">
       {/*
         ~~顶上那一条抬头：「大纲」小标题 + 右边全书「N 字」~~——作者 10-06 在这一页上圈了它：「去掉这一栏」。整条去掉；左边快速道和
         右边那一块直接顶到页面上面那排视图切换底下（同故事线、时间轴、时序图那几页）。换过位置时它落在右边那一格的顶上（`head` 那一格）、
@@ -877,12 +877,12 @@ export function VolumesSurface({
           「显示全部节拍」（作者 10-06 加的勾选框，10-07 改名、改成勾上列全部章，见 `showBeatsOf`）：单独一行。~~摆在卷胶囊那一排下面~~（作者 10-07
           「显示节拍移动到胶囊下面」）——胶囊那一排并进了分组标题，它摆在分段下面、第一卷的分组标题上面，同一个位置关系。
         */}
-        <label className="mx-[18px] mb-1 flex w-fit cursor-pointer items-center gap-1.5 text-[12px] text-[#81766d]">
+        <label className="mx-[18px] mb-1 flex w-fit cursor-pointer items-center gap-1.5 text-[12px] text-(color:--c-81766d)">
           <input
             type="checkbox"
             checked={allBeats}
             onChange={(event) => setAppearance({ outlineAllBeats: event.target.checked })}
-            className="accent-[#b87819]"
+            className="accent-(color:--c-b87819)"
           />
           显示全部节拍
         </label>
@@ -901,23 +901,23 @@ export function VolumesSurface({
               <div
                 data-live-mark={mark?.of}
                 data-live-faint={mark?.faint ? "" : undefined}
-                className={`mb-1 mt-3 flex h-[22px] items-center gap-1.5 rounded-md pl-[18px] pr-3 text-[11.5px] text-[#81766d] ${liveMarkClass(mark)}`}
+                className={`mb-1 mt-3 flex h-[22px] items-center gap-1.5 rounded-md pl-[18px] pr-3 text-[11.5px] text-(color:--c-81766d) ${liveMarkClass(mark)}`}
               >
                 <button
                   type="button"
                   aria-current={volumeOpen ? "true" : undefined}
                   disabled={documentKey !== null && bucket.volume === null}
                   onClick={() => pickVolume(bucket.key, bucket.volume)}
-                  className={`min-w-0 truncate rounded-md text-left font-semibold text-[#6b6058] transition hover:text-[#8b5716] disabled:cursor-default disabled:hover:text-inherit ${volumeOpen ? "bg-[#fffdf9] px-1.5 shadow-sm" : ""}`}
+                  className={`min-w-0 truncate rounded-md text-left font-semibold text-(color:--c-6b6058) transition hover:text-(color:--c-8b5716) disabled:cursor-default disabled:hover:text-inherit ${volumeOpen ? "bg-(color:--c-fffdf9) px-1.5 shadow-sm" : ""}`}
                 >
                   <LiveName mark={mark} title={bucket.title} />
                 </button>
                 {liveMarkLabel(mark, session.liveRecalled !== null) !== undefined && (
-                  <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] font-normal text-[#7d7268]">
+                  <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] font-normal text-(color:--c-7d7268)">
                     {liveMarkLabel(mark, session.liveRecalled !== null)}
                   </span>
                 )}
-                <span className="shrink-0 text-[#a1968b]">{bucket.chapters.length} 章</span>
+                <span className="shrink-0 text-(color:--c-a1968b)">{bucket.chapters.length} 章</span>
               </div>
               <div className="flex flex-col gap-[2px]">
               {shown.map((chapter) => {
@@ -988,7 +988,7 @@ export function VolumesSurface({
         data-pane-fit="大纲"
         style={centerPlace}
         {...squeezeProps(paneSqueezed)}
-        className={`${PANE_FIT_CLASS} bg-[#f8f5f0] ${SQUEEZE_CLASS}`}
+        className={`${PANE_FIT_CLASS} bg-(color:--c-f8f5f0) ${SQUEEZE_CLASS}`}
       >
       {documentPane ?? (
       <div
@@ -999,7 +999,7 @@ export function VolumesSurface({
       >
         {/* 「还没有卷章」只在什么都不画的时候说：live 正画着一卷新添的，这一格画的是它（下面），不是这一句。 */}
         {buckets.length === 0 && newVolumesAfter(null).length === 0 && (
-          <p className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 px-4 py-6 text-[13px] leading-6 text-[#a0958a]">
+          <p className="rounded-2xl border border-dashed border-(color:--c-d8cfc4) bg-white/55 px-4 py-6 text-[13px] leading-6 text-(color:--c-a0958a)">
             {/* 时序图「全书章序」空着时说的是同一句，所以是一份常量（`Onboarding.tsx`）。 */}
             {NO_VOLUMES_OR_CHAPTERS_YET}
           </p>
@@ -1028,7 +1028,7 @@ export function VolumesSurface({
           <Fragment key={bucket.key}>
           <section
             ref={holdRow(`volume:${bucket.key}`)}
-            className="mb-5 rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-3 shadow-[0_5px_18px_rgba(73,58,43,0.05)] @min-[400px]:p-4"
+            className="mb-5 rounded-2xl border border-(color:--c-e5ddd4) bg-(color:--c-fffdf9) p-3 shadow-[0_5px_18px_var(--c-r73-58-43-0_05)] @min-[400px]:p-4"
           >
             {/*
               卷头整行就是折叠开关（作者 2026-09-09：「大纲界面的卷可以折叠」）。
@@ -1045,12 +1045,12 @@ export function VolumesSurface({
               onClick={() => toggle(bucket.key)}
               className="flex min-w-0 flex-1 items-center gap-2 text-left"
             >
-              <Chevron open={!folded} className="text-[#c0b4a6]" />
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#d79a35]" />
-              <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-[#4f4842]">
+              <Chevron open={!folded} className="text-(color:--c-c0b4a6)" />
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-(color:--c-d79a35)" />
+              <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-(color:--c-4f4842)">
                 {bucket.title}
               </span>
-              <span className="shrink-0 text-[12px] text-[#aaa095]">
+              <span className="shrink-0 text-[12px] text-(color:--c-aaa095)">
                 {bucket.chapters.length} 章
               </span>
             </button>
@@ -1069,7 +1069,7 @@ export function VolumesSurface({
                     outlineDocumentKey("volume", volume.id),
                   )
                 }
-                className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[#756b62] opacity-0 transition hover:bg-white focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b87819] group-focus-within/volume:opacity-100 group-hover/volume:opacity-100"
+                className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-(color:--c-756b62) opacity-0 transition hover:bg-white focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(color:--c-b87819) group-focus-within/volume:opacity-100 group-hover/volume:opacity-100"
               >
                 <FullscreenIcon mode="expand" />
               </button>
@@ -1081,7 +1081,7 @@ export function VolumesSurface({
               <OutlineDiff
                 before={liveOutlineOf("volume", volume.id)?.before ?? ""}
                 after={liveOutlineOf("volume", volume.id)?.after ?? ""}
-                className="mt-3 min-h-24 w-full rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-6 text-[#5f554c]"
+                className="mt-3 min-h-24 w-full rounded-lg border border-(color:--c-e4ddd5) bg-(color:--c-faf8f4) p-3 text-[14px] leading-6 text-(color:--c-5f554c)"
               />
             )}
             {!folded && volume !== null && liveOutlineOf("volume", volume.id) === null && (
@@ -1096,7 +1096,7 @@ export function VolumesSurface({
                 }}
                 onBlur={session.flushOutlineWrites}
                 placeholder="这一卷从哪里起、收在哪里……"
-                className="mt-3 h-24 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-6 text-[#5f554c] outline-none focus:border-[#c69745]"
+                className="mt-3 h-24 w-full resize-none rounded-lg border border-(color:--c-e4ddd5) bg-(color:--c-faf8f4) p-3 text-[14px] leading-6 text-(color:--c-5f554c) outline-none focus:border-(color:--c-c69745)"
               />
             )}
 
@@ -1116,22 +1116,22 @@ export function VolumesSurface({
                     ref={holdRow(`chapter:${chapter.id}`)}
                     data-live-mark={mark?.of}
                     data-live-faint={mark?.faint ? "" : undefined}
-                    className={`rounded-xl border border-[#eee6dd] px-3 py-2.5 ${
-                      mark === undefined ? "bg-[#faf8f4]" : liveMarkClass(mark)
+                    className={`rounded-xl border border-(color:--c-eee6dd) px-3 py-2.5 ${
+                      mark === undefined ? "bg-(color:--c-faf8f4)" : liveMarkClass(mark)
                     }`}
                   >
                     <div
                       data-chapter-heading={chapter.id}
                       className="group/chapter flex items-center gap-2"
                     >
-                      <div className="min-w-0 truncate text-[13px] text-[#645b53]">
+                      <div className="min-w-0 truncate text-[13px] text-(color:--c-645b53)">
                         {/* 章卡片的抬头，同一行右边只有字数，没有号；号拼在这里。 */}
                         <LiveName mark={mark} title={chapterLabel(work, chapter.id)} />
                       </div>
                       {writingNow(chapter.id)}
                       <span className="flex-1" />
                       {liveMarkLabel(mark, session.liveRecalled !== null) !== undefined && (
-                        <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">
+                        <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-(color:--c-7d7268)">
                           {liveMarkLabel(mark, session.liveRecalled !== null)}
                         </span>
                       )}
@@ -1148,7 +1148,7 @@ export function VolumesSurface({
                         让作者去猜它是「零」还是「没读到」。
                       */}
                       {count > 0 && (
-                        <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[12px] text-[#aaa095]">
+                        <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[12px] text-(color:--c-aaa095)">
                           {count}
                         </span>
                       )}
@@ -1164,7 +1164,7 @@ export function VolumesSurface({
                             outlineDocumentKey("chapter", chapter.id),
                           )
                         }
-                        className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[#756b62] opacity-0 transition hover:bg-white focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b87819] group-focus-within/chapter:opacity-100 group-hover/chapter:opacity-100"
+                        className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-(color:--c-756b62) opacity-0 transition hover:bg-white focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(color:--c-b87819) group-focus-within/chapter:opacity-100 group-hover/chapter:opacity-100"
                       >
                         <FullscreenIcon mode="expand" />
                       </button>
@@ -1190,7 +1190,7 @@ export function VolumesSurface({
                       <OutlineDiff
                         before={liveOutlineOf("chapter", chapter.id)?.before ?? ""}
                         after={liveOutlineOf("chapter", chapter.id)?.after ?? ""}
-                        className="mt-2 min-h-20 w-full rounded-lg border border-[#e4ddd5] bg-white p-2.5 text-[13px] leading-6 text-[#5f554c]"
+                        className="mt-2 min-h-20 w-full rounded-lg border border-(color:--c-e4ddd5) bg-white p-2.5 text-[13px] leading-6 text-(color:--c-5f554c)"
                       />
                     ) : (
                     <textarea
@@ -1209,12 +1209,12 @@ export function VolumesSurface({
                       }
                       onBlur={session.flushOutlineWrites}
                       placeholder="这一章要发生什么……"
-                      className="mt-2 h-20 w-full resize-none rounded-lg border border-[#e4ddd5] bg-white p-2.5 text-[13px] leading-6 text-[#5f554c] outline-none focus:border-[#c69745]"
+                      className="mt-2 h-20 w-full resize-none rounded-lg border border-(color:--c-e4ddd5) bg-white p-2.5 text-[13px] leading-6 text-(color:--c-5f554c) outline-none focus:border-(color:--c-c69745)"
                     />
                     )}
                     {/* 预览拆 / 合章、这一章是它动到的那几章之一：章纲只读，说为什么（EXP-BATCH4 P7）。 */}
                     {outlineLocked(chapter.id) && (
-                      <p data-outline-lock="" className="mt-1 text-[12px] leading-5 text-[#8b6a3e]">
+                      <p data-outline-lock="" className="mt-1 text-[12px] leading-5 text-(color:--c-8b6a3e)">
                         {outlineLockNote}
                       </p>
                     )}
@@ -1234,7 +1234,7 @@ export function VolumesSurface({
                 );
               })}
               {bucket.chapters.length === 0 && (
-                <p className="text-[12px] text-[#a0958a]">这一卷里还没有章。</p>
+                <p className="text-[12px] text-(color:--c-a0958a)">这一卷里还没有章。</p>
               )}
             </div>
             )}

@@ -176,9 +176,9 @@ export function NewStoryLineField({
 
   return (
     <div
-      className={`flex items-center gap-2 rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 ${className}`}
+      className={`flex items-center gap-2 rounded-md border border-dashed border-(color:--c-cfc4b8) px-2 py-1.5 ${className}`}
     >
-      <span className="w-2.5 text-center text-[14px] text-[#b29f89]">＋</span>
+      <span className="w-2.5 text-center text-[14px] text-(color:--c-b29f89)">＋</span>
       <input
         aria-label="新建故事线"
         value={title}
@@ -198,14 +198,14 @@ export function NewStoryLineField({
         }}
         autoFocus={autoFocus}
         placeholder="新建故事线"
-        className="min-w-0 flex-1 bg-transparent text-[12px] text-[#6f655c] outline-none placeholder:text-[#aa9e92]"
+        className="min-w-0 flex-1 bg-transparent text-[12px] text-(color:--c-6f655c) outline-none placeholder:text-(color:--c-aa9e92)"
       />
       <button
         type="button"
         aria-label="确认新建故事线"
         disabled={title.trim() === ""}
         onClick={create}
-        className="grid h-5 w-5 place-items-center rounded-md text-[14px] text-[#8e651f] disabled:text-[#b9aea3]"
+        className="grid h-5 w-5 place-items-center rounded-md text-[14px] text-(color:--c-8e651f) disabled:text-(color:--c-b9aea3)"
       >
         {title.trim() === "" ? "—" : "✓"}
       </button>

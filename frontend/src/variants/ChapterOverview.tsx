@@ -48,10 +48,10 @@ export function ChapterOverview({ chapterId, text, onClose }: { chapterId: strin
         event.stopPropagation();
         onClose();
       }}
-      className="absolute inset-0 z-10 overflow-y-auto bg-[#fffdf9] outline-none"
+      className="absolute inset-0 z-10 overflow-y-auto bg-(color:--c-fffdf9) outline-none"
     >
       <div className="mx-auto max-w-[860px] px-10 pb-16 pt-6">
-        <div className="flex items-center gap-2 text-[13px] text-[#a0958a]">
+        <div className="flex items-center gap-2 text-[13px] text-(color:--c-a0958a)">
           {volume !== undefined && (
             <>
               <span>{volume}</span>
@@ -63,14 +63,14 @@ export function ChapterOverview({ chapterId, text, onClose }: { chapterId: strin
           <span>只读</span>
         </div>
         <div className="mt-2 flex items-center gap-3">
-          <h1 className="min-w-0 truncate font-serif text-[31px] font-semibold tracking-tight text-[#2b3432]">
+          <h1 className="min-w-0 truncate font-serif text-[31px] font-semibold tracking-tight text-(color:--c-2b3432)">
             {name === "" ? UNNAMED_CHAPTER : name}
           </h1>
-          <span className="shrink-0 text-[15px] text-[#9a5a00]">本章总览</span>
+          <span className="shrink-0 text-[15px] text-(color:--c-9a5a00)">本章总览</span>
           <button
             type="button"
             onClick={onClose}
-            className="ml-auto shrink-0 rounded-md border border-[#e4ddd5] bg-white px-2.5 py-1 text-[12.5px] text-[#6f6459] transition hover:border-[#c69745]"
+            className="ml-auto shrink-0 rounded-md border border-(color:--c-e4ddd5) bg-white px-2.5 py-1 text-[12.5px] text-(color:--c-6f6459) transition hover:border-(color:--c-c69745)"
           >
             返回正文
           </button>
@@ -81,7 +81,7 @@ export function ChapterOverview({ chapterId, text, onClose }: { chapterId: strin
             big={
               <>
                 <span title={CHARACTER_COUNT_RULE} className="tabular-nums">{overview.words}</span>
-                <span className="ml-1 font-sans text-[13px] font-normal text-[#978c82]">字</span>
+                <span className="ml-1 font-sans text-[13px] font-normal text-(color:--c-978c82)">字</span>
               </>
             }
             small={`${overview.beats.length} 个节拍`}
@@ -97,17 +97,17 @@ export function ChapterOverview({ chapterId, text, onClose }: { chapterId: strin
             <Quiet>{OVERVIEW_EMPTY.beats}</Quiet>
           ) : (
             <>
-              <div aria-hidden="true" className="flex h-2.5 overflow-hidden rounded-full bg-[#eee6dd]">
+              <div aria-hidden="true" className="flex h-2.5 overflow-hidden rounded-full bg-(color:--c-eee6dd)">
                 {overview.beats.map((beat) => (
                   <span key={beat.id} data-overview-beat-bar={beat.id} style={{ width: `${(100 * beat.words) / totalWords}%`, backgroundColor: beat.color }} />
                 ))}
               </div>
-              <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px] text-[#5f554c]">
+              <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px] text-(color:--c-5f554c)">
                 {overview.beats.map((beat) => (
                   <li key={beat.id} data-overview-beat={beat.id} className="flex items-center gap-1.5">
                     <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ backgroundColor: beat.color }} />
                     <span>{beat.title}</span>
-                    <span className="tabular-nums text-[#a0958a]">{beat.words} 字</span>
+                    <span className="tabular-nums text-(color:--c-a0958a)">{beat.words} 字</span>
                   </li>
                 ))}
               </ul>
@@ -124,9 +124,9 @@ export function ChapterOverview({ chapterId, text, onClose }: { chapterId: strin
                 <li key={node.id}>
                   <JumpRow data={{ "data-overview-node": node.id }} onClick={() => session.revealCard({ kind: "planNode", id: node.id })}>
                     <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: lineColor(node.lineId) }} />
-                    <span className="shrink-0 text-[#978c82]">{nodeNumber}</span>
+                    <span className="shrink-0 text-(color:--c-978c82)">{nodeNumber}</span>
                     <span className="min-w-0 break-words font-medium">{node.title.trim() === "" ? "未命名节点" : node.title}</span>
-                    <span className="shrink-0 text-[12px] text-[#a0958a]">{how}</span>
+                    <span className="shrink-0 text-[12px] text-(color:--c-a0958a)">{how}</span>
                   </JumpRow>
                 </li>
               ))}
@@ -165,16 +165,16 @@ export function ChapterOverview({ chapterId, text, onClose }: { chapterId: strin
                 <li
                   key={mention.id}
                   data-overview-mention={mention.id}
-                  className="rounded-full bg-[#faf8f4] px-2.5 py-0.5 text-[12.5px] text-[#5f554c] ring-1 ring-[#eee6dd]"
+                  className="rounded-full bg-(color:--c-faf8f4) px-2.5 py-0.5 text-[12.5px] text-(color:--c-5f554c) ring-1 ring-(color:--c-eee6dd)"
                 >
-                  {mention.title} <span className="tabular-nums text-[#a0958a]">×{mention.count}</span>
+                  {mention.title} <span className="tabular-nums text-(color:--c-a0958a)">×{mention.count}</span>
                 </li>
               ))}
             </ul>
           )}
         </Section>
 
-        <p className="mt-8 text-[12px] text-[#a0958a]">这一页只读；点一行可以跳到那个节点或那张卡。提到几次按卡名和别名逐字数。</p>
+        <p className="mt-8 text-[12px] text-(color:--c-a0958a)">这一页只读；点一行可以跳到那个节点或那张卡。提到几次按卡名和别名逐字数。</p>
       </div>
     </section>
   );
@@ -183,9 +183,9 @@ export function ChapterOverview({ chapterId, text, onClose }: { chapterId: strin
 /** 一块数字：1440 宽时五块一行（中间那一栏约 650px），窄了自己折行；底下那行小字放不下就折成两行、两行匀开（`text-balance`，不支持的浏览器照常折），不截。 */
 function Tile({ big, small }: { big: ReactNode; small: string }) {
   return (
-    <div data-overview-tile="" className="min-w-0 rounded-xl bg-[#faf8f4] px-3 py-3 ring-1 ring-[#eee6dd]">
-      <div className="truncate font-serif text-[22px] font-semibold leading-8 text-[#2b3432]">{big}</div>
-      <div className="mt-0.5 text-balance text-[12px] text-[#978c82]">{small}</div>
+    <div data-overview-tile="" className="min-w-0 rounded-xl bg-(color:--c-faf8f4) px-3 py-3 ring-1 ring-(color:--c-eee6dd)">
+      <div className="truncate font-serif text-[22px] font-semibold leading-8 text-(color:--c-2b3432)">{big}</div>
+      <div className="mt-0.5 text-balance text-[12px] text-(color:--c-978c82)">{small}</div>
     </div>
   );
 }
@@ -193,14 +193,14 @@ function Tile({ big, small }: { big: ReactNode; small: string }) {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div role="group" aria-label={title} className="mt-6">
-      <h2 className="mb-2 text-[13px] font-medium text-[#4f4842]">{title}</h2>
+      <h2 className="mb-2 text-[13px] font-medium text-(color:--c-4f4842)">{title}</h2>
       {children}
     </div>
   );
 }
 
 function Quiet({ children }: { children: ReactNode }) {
-  return <p className="text-[13px] text-[#a0958a]">{children}</p>;
+  return <p className="text-[13px] text-(color:--c-a0958a)">{children}</p>;
 }
 
 /** 一行「跳过去」：同时间轴页那三组每一行的样子（`CardGroup`），行尾一枚 ↗。 */
@@ -210,10 +210,10 @@ function JumpRow({ children, onClick, data }: { children: ReactNode; onClick: ()
       type="button"
       {...data}
       onClick={onClick}
-      className="flex w-full min-w-0 items-center gap-2 rounded-lg bg-[#faf8f4] px-3 py-2 text-left text-[13px] text-[#5f554c] ring-1 ring-[#eee6dd] transition hover:ring-[#d7c4a8]"
+      className="flex w-full min-w-0 items-center gap-2 rounded-lg bg-(color:--c-faf8f4) px-3 py-2 text-left text-[13px] text-(color:--c-5f554c) ring-1 ring-(color:--c-eee6dd) transition hover:ring-(color:--c-d7c4a8)"
     >
       {children}
-      <Glyph name="arrow" className="ml-auto shrink-0 text-[#9a5a00]" />
+      <Glyph name="arrow" className="ml-auto shrink-0 text-(color:--c-9a5a00)" />
     </button>
   );
 }

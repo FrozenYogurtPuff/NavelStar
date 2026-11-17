@@ -101,7 +101,7 @@ export function SettingsModal({ initialCategory = "model", onClose }: SettingsMo
 
   return createPortal(
     <div
-      className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]`}
+      className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-(color:--c-172c2a)/35 p-6 backdrop-blur-[2px]`}
       onClick={onClose}
     >
       <div
@@ -110,18 +110,18 @@ export function SettingsModal({ initialCategory = "model", onClose }: SettingsMo
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className="relative flex max-h-full w-[640px] max-w-full flex-col overflow-hidden rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] shadow-2xl outline-none"
+        className="relative flex max-h-full w-[640px] max-w-full flex-col overflow-hidden rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) shadow-2xl outline-none"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-[#e1d8ce] px-6 py-4">
-          <div className="font-serif text-[17px] font-semibold text-[#273331]">
+        <div className="flex shrink-0 items-center justify-between border-b border-(color:--c-e1d8ce) px-6 py-4">
+          <div className="font-serif text-[17px] font-semibold text-(color:--c-273331)">
             {title}
           </div>
           <button
             type="button"
             aria-label={`关闭${title}`}
             onClick={onClose}
-            className="rounded-lg px-2 py-1 text-[#8d8277] transition hover:bg-[#f5f1eb]"
+            className="rounded-lg px-2 py-1 text-(color:--c-8d8277) transition hover:bg-(color:--c-f5f1eb)"
           >
             <Glyph name="close" />
           </button>
@@ -130,7 +130,7 @@ export function SettingsModal({ initialCategory = "model", onClose }: SettingsMo
         <div className="flex min-h-0 flex-1">
           <nav
             aria-label="设置分类"
-            className="w-36 shrink-0 border-r border-[#e1d8ce] bg-[#f7f4ef] p-2"
+            className="w-36 shrink-0 border-r border-(color:--c-e1d8ce) bg-(color:--c-f7f4ef) p-2"
           >
             {categories.map((category) => (
               <button
@@ -140,8 +140,8 @@ export function SettingsModal({ initialCategory = "model", onClose }: SettingsMo
                 onClick={() => setActive(category.id)}
                 className={`flex w-full items-center rounded-lg px-2.5 py-2 text-left text-[13px] transition ${
                   category.id === active
-                    ? "bg-white text-[#273331] shadow-sm"
-                    : "text-[#6d635a] hover:bg-[#efe9e0]"
+                    ? "bg-white text-(color:--c-273331) shadow-sm"
+                    : "text-(color:--c-6d635a) hover:bg-(color:--c-efe9e0)"
                 }`}
               >
                 {category.label}

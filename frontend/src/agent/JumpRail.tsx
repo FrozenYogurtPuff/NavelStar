@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent, RefObject } from "react";
+import { colorVar } from "../colorVar";
 import { relativeTime } from "./collabOutcome";
 import {
   currentIndex,
@@ -60,11 +61,12 @@ const REACH = 44;
 const CARD_WIDTH = 232;
 const CARD_GAP = 6;
 
-const INK = "#2f2a26";
-const QUIET = "#d9d0c5";
-const FAILED_INK = "#9c4c4c";
-const FAILED_QUIET = "#e3b3ad";
-const AMBER = "#d08a2c";
+// 颜色变量（主题第 1 段，`index.css` 的调色板）：只拿来做样式，`var()` 跟着主题走。
+const INK = "var(--c-2f2a26)";
+const QUIET = "var(--c-d9d0c5)";
+const FAILED_INK = "var(--c-9c4c4c)";
+const FAILED_QUIET = "var(--c-e3b3ad)";
+const AMBER = "var(--c-d08a2c)";
 
 export function JumpRail({
   rounds,
@@ -269,18 +271,18 @@ export function JumpRail({
               role="group"
               aria-label={`第 ${shown.ordinal} 轮`}
               onClick={() => jump(preview, false)}
-              className="rounded-xl border border-[#e6ddd1] bg-white px-3 py-2"
-              style={{ width: CARD_WIDTH, cursor: "pointer", boxShadow: "0 8px 24px rgba(60, 40, 20, 0.16)" }}
+              className="rounded-xl border border-(color:--c-e6ddd1) bg-white px-3 py-2"
+              style={{ width: CARD_WIDTH, cursor: "pointer", boxShadow: "0 8px 24px var(--c-r60-40-20-0_16)" }}
             >
-              <div className="text-[11px] text-[#b3a89c]">
+              <div className="text-[11px] text-(color:--c-b3a89c)">
                 {when === null ? `第 ${shown.ordinal} 轮` : `第 ${shown.ordinal} 轮 · ${when}`}
               </div>
-              <div className="mt-0.5 line-clamp-2 break-words text-[13px] leading-5 text-[#3f3934]">
+              <div className="mt-0.5 line-clamp-2 break-words text-[13px] leading-5 text-(color:--c-3f3934)">
                 {shown.question}
               </div>
               <div
                 className="mt-1 text-[12px]"
-                style={{ color: shown.failed ? FAILED_INK : shown.pending ? "#8b5716" : "#8c8176" }}
+                style={{ color: shown.failed ? FAILED_INK : shown.pending ? "var(--c-8b5716)" : "var(--c-8c8176)" }}
               >
                 {shown.result}
               </div>
@@ -291,7 +293,7 @@ export function JumpRail({
                     event.stopPropagation();
                     jump(preview, true);
                   }}
-                  className="mt-1 text-[12px] text-[#8b5716] underline underline-offset-2"
+                  className="mt-1 text-[12px] text-(color:--c-8b5716) underline underline-offset-2"
                 >
                   过程 · {shown.steps} 步
                 </button>
@@ -318,7 +320,8 @@ function scrollPaneOf(element: HTMLElement): HTMLElement | null {
 /** 落地之后闪一下底色，让眼睛找到落点。走 Web Animations，不走定时器；放完就回到卡片自己的底色。 */
 function flash(card: HTMLElement) {
   if (typeof card.animate !== "function") return;
-  card.animate([{ backgroundColor: "#fbf0d9" }, { backgroundColor: "#ffffff" }], {
+  // 关键帧读不了 var()：动画开始那一刻读调色板的值（`colorVar`，主题第 1 段）。
+  card.animate([{ backgroundColor: colorVar("fbf0d9", "#fbf0d9") }, { backgroundColor: colorVar("ffffff", "#ffffff") }], {
     duration: 900,
     easing: "ease-out",
   });

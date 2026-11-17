@@ -38,13 +38,13 @@ export function StaleVersionNotice() {
     <div
       role="alert"
       data-stale-page=""
-      className={`pointer-events-auto fixed left-1/2 top-14 ${LAYER.dock} flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-3 rounded-xl border border-[#e3cfb4] bg-[#fff8ee] py-1.5 pl-3.5 pr-1.5 text-[13px] leading-6 text-[#6b4a2b] shadow-[0_2px_10px_rgba(60,40,20,0.10)]`}
+      className={`pointer-events-auto fixed left-1/2 top-14 ${LAYER.dock} flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-3 rounded-xl border border-(color:--c-e3cfb4) bg-(color:--c-fff8ee) py-1.5 pl-3.5 pr-1.5 text-[13px] leading-6 text-(color:--c-6b4a2b) shadow-[0_2px_10px_var(--c-r60-40-20-0_10)]`}
     >
       <span>{STALE_PAGE_TEXT}</span>
       <button
         type="button"
         onClick={() => pageActions.reload()}
-        className="shrink-0 rounded-md border border-[#d9c2a3] bg-[#fffdf9] px-2.5 text-[12.5px] leading-6 text-[#5c4630] transition hover:bg-[#f6ead8] focus-visible:bg-[#f6ead8] focus-visible:outline-none"
+        className="shrink-0 rounded-md border border-(color:--c-d9c2a3) bg-(color:--c-fffdf9) px-2.5 text-[12.5px] leading-6 text-(color:--c-5c4630) transition hover:bg-(color:--c-f6ead8) focus-visible:bg-(color:--c-f6ead8) focus-visible:outline-none"
       >
         {STALE_PAGE_ACTION}
       </button>

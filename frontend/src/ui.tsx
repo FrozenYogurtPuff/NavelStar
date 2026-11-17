@@ -642,16 +642,16 @@ const drawnGlyphs: Record<string, ReactNode> = {
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="pen-review" className="h-[1em] w-[1em]">
       <path d="M2.4 13.6l.9-3.3 7.3-7.3a1.6 1.6 0 0 1 2.3 0l.1.1a1.6 1.6 0 0 1 0 2.3l-7.3 7.3z" />
       <path d="M9.4 4.2l2.4 2.4" />
-      <circle cx="12.6" cy="12.6" r="3.3" stroke="none" style={{ fill: "var(--glyph-halo, #fffdf9)" }} />
-      <circle data-mode-dot="review" cx="12.6" cy="12.6" r="2.4" fill="#e2a81f" stroke="none" />
+      <circle cx="12.6" cy="12.6" r="3.3" stroke="none" style={{ fill: "var(--glyph-halo, var(--c-fffdf9))" }} />
+      <circle data-mode-dot="review" cx="12.6" cy="12.6" r="2.4" stroke="none" style={{ fill: "var(--c-e2a81f)" }} />
     </svg>
   ),
   penContinuous: (
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="pen-continuous" className="h-[1em] w-[1em]">
       <path d="M2.4 13.6l.9-3.3 7.3-7.3a1.6 1.6 0 0 1 2.3 0l.1.1a1.6 1.6 0 0 1 0 2.3l-7.3 7.3z" />
       <path d="M9.4 4.2l2.4 2.4" />
-      <circle cx="12.6" cy="12.6" r="3.3" stroke="none" style={{ fill: "var(--glyph-halo, #fffdf9)" }} />
-      <circle data-mode-dot="continuous" cx="12.6" cy="12.6" r="2.4" fill="#3f9a6b" stroke="none" />
+      <circle cx="12.6" cy="12.6" r="3.3" stroke="none" style={{ fill: "var(--glyph-halo, var(--c-fffdf9))" }} />
+      <circle data-mode-dot="continuous" cx="12.6" cy="12.6" r="2.4" stroke="none" style={{ fill: "var(--c-3f9a6b)" }} />
     </svg>
   ),
   sparkle: (
@@ -669,7 +669,7 @@ const drawnGlyphs: Record<string, ReactNode> = {
  * 不含定位（`fixed` / 坐标 / 层级）和光标：那颗能拖（`cursor-grab`），这颗不能，各自在调用处加。焦点照浏览器默认的那一圈，两颗一样。
  */
 export const ACTION_FAB_CLASS =
-  "grid h-11 w-11 place-items-center rounded-full bg-[#172c2a] text-[24px] text-[#f6e7b0] shadow-[0_10px_28px_rgba(73,58,43,0.22)] transition-colors hover:bg-[#22403c]";
+  "grid h-11 w-11 place-items-center rounded-full bg-(color:--c-172c2a) text-[24px] text-(color:--c-f6e7b0) shadow-[0_10px_28px_var(--c-r73-58-43-0_22)] transition-colors hover:bg-(color:--c-22403c)";
 
 /**
  * 「正在做」那一颗转圈（作者 2026-09-28：「点击审批按钮应用时，应该有加载动画」）：胶囊 / live 面板上按下去那一颗按钮、胶囊下面
@@ -1042,11 +1042,11 @@ export function Tag({
 }) {
   const tones = {
     neutral: "bg-black/[0.05] text-current/60",
-    accent: "bg-[#f4b942]/20 text-[#9a5a00]",
+    accent: "bg-(color:--c-f4b942)/20 text-(color:--c-9a5a00)",
     green: "bg-emerald-700/10 text-emerald-800",
     pink: "bg-rose-700/10 text-rose-800",
     dark: "bg-white/10 text-white/70",
-    paper: "bg-[#55483f]/[0.08] text-[#55483f]/70",
+    paper: "bg-(color:--c-55483f)/[0.08] text-(color:--c-55483f)/70",
   };
   return (
     <span

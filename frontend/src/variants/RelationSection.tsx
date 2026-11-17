@@ -67,16 +67,16 @@ export function RelationSection({
   return (
     <div className="mt-8">
       <div className="mb-3 flex items-center justify-between">
-        <div className="text-[14px] font-medium text-[#4f4842]">
+        <div className="text-[14px] font-medium text-(color:--c-4f4842)">
           关系
-          <span className="ml-2 text-[13px] font-normal text-[#a0958a]">
+          <span className="ml-2 text-[13px] font-normal text-(color:--c-a0958a)">
             {related.length}
           </span>
         </div>
         <button
           type="button"
           onClick={addRelation}
-          className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1.5 text-[13px] text-[#6d6258] transition hover:border-[#c69745]"
+          className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1.5 text-[13px] text-(color:--c-6d6258) transition hover:border-(color:--c-c69745)"
         >
           ＋ 新建关系
         </button>
@@ -98,7 +98,7 @@ export function RelationSection({
           // 整块是新版那一侧（这条关系还不在书里，`DIFF_SIDE.after`）：显示旧版时连同底下那几格一起不画。
           <div key={`rel-head-${at}`} data-ghost-relation-fields="" className={`${DIFF_SIDE.after} mb-2`}>
             <LiveGhostRow ghost={ghost} indent="" />
-            <div className="rounded-lg border border-dashed border-[#a8cdb4] bg-[#f2faf4] px-3 py-2">
+            <div className="rounded-lg border border-dashed border-(color:--c-a8cdb4) bg-(color:--c-f2faf4) px-3 py-2">
               <ProposedFieldValues
                 after={Object.fromEntries(ghost.fieldCells.map((cell) => [cell.key, { label: cell.label, value: cell.value }]))}
               />
@@ -108,7 +108,7 @@ export function RelationSection({
       )}
 
       {related.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-[#ded5cb] px-4 py-6 text-center text-[13px] text-[#b0a498]">
+        <p className="rounded-xl border border-dashed border-(color:--c-ded5cb) px-4 py-6 text-center text-[13px] text-(color:--c-b0a498)">
           还没有关系连着这张卡。
         </p>
       ) : (
@@ -131,13 +131,13 @@ export function RelationSection({
                   有 live 记号就只给记号那一套，没记号才是白底（同设定卡那一行）。~~`bg-white … ${liveMarkClass(mark)}`~~：`bg-white` 在样式表里排在
                   记号那几色后面，量出来一直是白的（10-05，live 改关系卡的在场区间、切到沈砚那张卡看）。
                 */
-                className={`w-full rounded-xl border border-[#e4ddd5] px-4 py-3 text-left transition hover:border-[#c69745] ${mark !== undefined ? liveMarkClass(mark) : "bg-white"}`}
+                className={`w-full rounded-xl border border-(color:--c-e4ddd5) px-4 py-3 text-left transition hover:border-(color:--c-c69745) ${mark !== undefined ? liveMarkClass(mark) : "bg-white"}`}
               >
                 {/*
                   从这张卡看过去：值写在箭头上面（作者 10-06），箭头朝那一端（有向、这张卡是 a 端）或指回这张卡（这张卡是 b 端），无向就是一根线。
                   ~~「怀疑 → 程录事」，`type` 当线上的字摆在箭头前面~~。分类那颗小标签跟在后面（空就不挂）。
                 */}
-                <span className="flex items-center gap-2 text-[14px] text-[#4d4540]">
+                <span className="flex items-center gap-2 text-[14px] text-(color:--c-4d4540)">
                   <RelationArrow
                     value={facing.value}
                     directed={relation.directed}
@@ -153,17 +153,17 @@ export function RelationSection({
                   <span>{facing.otherTitle}</span>
                   <CategoryTag kind="relation" name={relation.type} mark={mark} />
                   {markLabel !== undefined && (
-                    <span className="rounded bg-white/70 px-1.5 text-[11px] text-[#7c6f63]">
+                    <span className="rounded bg-white/70 px-1.5 text-[11px] text-(color:--c-7c6f63)">
                       {markLabel}
                     </span>
                   )}
                   {state !== "active" && (
-                    <span className="ml-auto text-[12px] text-[#a66060]">
+                    <span className="ml-auto text-[12px] text-(color:--c-a66060)">
                       {STATE_NOTE[state]}
                     </span>
                   )}
                 </span>
-                <span className="mt-1 line-clamp-2 text-[13px] leading-5 text-[#978c82]">
+                <span className="mt-1 line-clamp-2 text-[13px] leading-5 text-(color:--c-978c82)">
                   {versionAt(currentWork, relation, viewingId).text ||
                     "还没有写这条关系"}
                 </span>

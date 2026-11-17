@@ -180,7 +180,7 @@ export function ListColumnInFloat({ open, max, children }: { open: boolean; max:
             ref={setHost}
             data-float-page-list=""
             style={{ width }}
-            className="flex min-h-0 shrink-0 flex-col overflow-y-auto border-r border-[#e4ddd5] bg-[#f5f1eb]"
+            className="flex min-h-0 shrink-0 flex-col overflow-y-auto border-r border-(color:--c-e4ddd5) bg-(color:--c-f5f1eb)"
           />
         )}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
@@ -224,7 +224,7 @@ export function ListColumn({
       <div
         data-list-column=""
         style={{ width }}
-        className="relative flex h-full shrink-0 flex-col border-r border-[#d8cfc4] bg-[#f5f1eb]"
+        className="relative flex h-full shrink-0 flex-col border-r border-(color:--c-d8cfc4) bg-(color:--c-f5f1eb)"
       >
         {head}
         {/* 这一页的左栏 portal 进来的地方。会滚的那一层由各页自己给（章树、清单）；自己不滚的那几页（世界观清单）在这一层滚。 */}
@@ -242,9 +242,14 @@ export function ListColumn({
  * 外面滚）照旧不写，撑高了槽替它滚。
  */
 function inColumnClassName(className: string): string {
+  // 边、底的颜色类两种写法都认：调色板 `border-(color:--c-d8cfc4)`（主题第 1 段起）和原来写死色值的 `border-[#d8cfc4]`。~~只认 `[#…]`~~：颜色收成调色板以后
+  // 正文、故事线那几页的底色就留在了这一栏上（逐像素那一套量出来的，列表栏整片深一档）。
+  const color = (prefix: string) => new RegExp(`^${prefix}-(?:\\[#[0-9a-fA-F]+\\]|\\(color:--c-[\\w-]+\\))$`);
+  const border = color("border");
+  const background = color("bg");
   const kept = className
     .split(/\s+/)
-    .filter((token) => token !== "" && token !== "shrink-0" && token !== "border-r" && !/^border-\[#[0-9a-fA-F]+\]$/.test(token) && !/^bg-\[#[0-9a-fA-F]+\]$/.test(token));
+    .filter((token) => token !== "" && token !== "shrink-0" && token !== "border-r" && !border.test(token) && !background.test(token));
   return [...kept, "flex-1"].join(" ");
 }
 

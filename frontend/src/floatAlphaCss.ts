@@ -32,8 +32,13 @@ const SHADOW_PROPS = /^(?:box-shadow|--tw-shadow|--tw-inset-shadow|--tw-drop-sha
 /** `background` 简写只在整个值就是一个颜色时改（带图、渐变、位置的不动）。 */
 const SINGLE_COLOR = /^(?:#[0-9a-fA-F]{3,8}|[a-z][a-z-]*\([^()]*(?:\([^()]*\)[^()]*)*\)|[a-zA-Z]+)$/;
 const KEYWORDS = /^(?:inherit|initial|unset|revert|revert-layer|none|transparent)$/i;
-/** 投影值里的颜色字面量（没有嵌套括号的那种；`var(--x, rgb(…))` 里头那个 `rgb(…)` 也认得出）。 */
-const COLOR_LITERAL = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)/g;
+/**
+ * 投影值里的颜色（没有嵌套括号的那种；`var(--x, rgb(…))` 里头那个 `rgb(…)` 也认得出）：字面量，外加**调色板和角色名的 var()**（`var(--c-…)`、`var(--color-…)`）
+ * ——主题第 1 段把写死的颜色收成了调色板，`shadow-[0_10px_28px_rgba(…)]` 成了 `shadow-[0_10px_28px_var(--c-…)]`，Tailwind 出来是
+ * `var(--tw-shadow-color, var(--c-…))`；~~只认字面量~~ 那一下浮窗里的投影就不跟着透明度淡了（底色、描边色那几样值是什么都乘，不受影响）。
+ * `var(--tw-shadow-color, …)` 外面那一层不是颜色本身，不认。
+ */
+const COLOR_LITERAL = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|\bvar\(--(?:c|color)-[\w-]+\)/g;
 
 /** 一个颜色乘上「文字那一层里的底色」那个数。 */
 export function fadeColor(value: string): string {

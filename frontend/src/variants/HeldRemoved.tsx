@@ -24,7 +24,7 @@ export function HeldRemovedNotices({
 }) {
   if (held.length === 0) return null;
   return (
-    <div data-held-removed="" className="shrink-0 space-y-3 border-b border-[#ead9c0] bg-[#fdf8ef] px-10 py-4">
+    <div data-held-removed="" className="shrink-0 space-y-3 border-b border-(color:--c-ead9c0) bg-(color:--c-fdf8ef) px-10 py-4">
       {held.map((one) =>
         one.of === "chapter" ? (
           <HeldChapter key={one.id} held={one} onDismiss={() => onDismiss(one.id)} />
@@ -49,10 +49,10 @@ export function unsavedSpan(saved: string, text: string): { head: number; tail: 
   return { head, tail };
 }
 
-const NOTICE_HEAD = "flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[13px] leading-6 text-[#7c6a55]";
+const NOTICE_HEAD = "flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[13px] leading-6 text-(color:--c-7c6a55)";
 const TEXT_BOX =
-  "mt-2 max-h-56 overflow-auto whitespace-pre-wrap rounded-lg border border-[#e8dcc8] bg-white px-4 py-3 font-serif text-[14px] leading-7 text-[#3f3a35] select-text";
-const DISMISS = "rounded-md px-2 py-1 text-[12px] text-[#8a6d45] hover:bg-[#f3e8d6]";
+  "mt-2 max-h-56 overflow-auto whitespace-pre-wrap rounded-lg border border-(color:--c-e8dcc8) bg-white px-4 py-3 font-serif text-[14px] leading-7 text-(color:--c-3f3a35) select-text";
+const DISMISS = "rounded-md px-2 py-1 text-[12px] text-(color:--c-8a6d45) hover:bg-(color:--c-f3e8d6)";
 
 function HeldChapter({ held, onDismiss }: { held: Extract<HeldRemoved, { of: "chapter" }>; onDismiss: () => void }) {
   const { head, tail } = unsavedSpan(held.saved, held.text);
@@ -69,8 +69,8 @@ function HeldChapter({ held, onDismiss }: { held: Extract<HeldRemoved, { of: "ch
     <section role="status" aria-label={`${who(held.by)}「${held.label}」`} data-held-chapter={held.id}>
       <div className="flex items-start justify-between gap-4">
         <p className={NOTICE_HEAD}>
-          <Glyph name="write" className="text-[#b87819]" />
-          <strong className="font-medium text-[#69543a]">
+          <Glyph name="write" className="text-(color:--c-b87819)" />
+          <strong className="font-medium text-(color:--c-69543a)">
             {who(held.by)}「{held.label}」
           </strong>
           <span>
@@ -86,14 +86,14 @@ function HeldChapter({ held, onDismiss }: { held: Extract<HeldRemoved, { of: "ch
       </div>
       <div ref={box} data-held-text="" className={TEXT_BOX}>
         {held.text.slice(0, head)}
-        <mark ref={mark} data-unsaved="" className="rounded-sm bg-[#f6e3b4] px-0.5 text-inherit">
+        <mark ref={mark} data-unsaved="" className="rounded-sm bg-(color:--c-f6e3b4) px-0.5 text-inherit">
           {held.text.slice(head, held.text.length - tail)}
         </mark>
         {held.text.slice(held.text.length - tail)}
       </div>
       {held.outline !== null && (
         <>
-          <p className="mt-3 text-[12px] text-[#9a8c7e]">这一章的章纲也没存进去：</p>
+          <p className="mt-3 text-[12px] text-(color:--c-9a8c7e)">这一章的章纲也没存进去：</p>
           <div data-held-outline="" className={TEXT_BOX}>
             {held.outline}
           </div>
@@ -108,12 +108,12 @@ function HeldBeat({ held, onDismiss }: { held: Extract<HeldRemoved, { of: "beat"
     <section role="status" aria-label={`${who(held.by)}节拍「${held.saved}」`} data-held-beat={held.id}>
       <div className="flex items-start justify-between gap-4">
         <p className={NOTICE_HEAD}>
-          <Glyph name="write" className="text-[#b87819]" />
-          <strong className="font-medium text-[#69543a]">
+          <Glyph name="write" className="text-(color:--c-b87819)" />
+          <strong className="font-medium text-(color:--c-69543a)">
             {who(held.by)}这个节拍（{held.chapterLabel}「{held.saved}」）
           </strong>
           <span>你改的名字还没存进去，可以复制走：</span>
-          <span data-held-text="" className="rounded-md border border-[#e8dcc8] bg-white px-2 py-0.5 text-[#3f3a35] select-text">
+          <span data-held-text="" className="rounded-md border border-(color:--c-e8dcc8) bg-white px-2 py-0.5 text-(color:--c-3f3a35) select-text">
             {held.title}
           </span>
         </p>
@@ -141,7 +141,7 @@ function HeldBeat({ held, onDismiss }: { held: Extract<HeldRemoved, { of: "beat"
 export function HeldGoneNotices({ held, onDismiss }: { held: readonly GoneWrite[]; onDismiss: (key: string) => void }) {
   if (held.length === 0) return null;
   return (
-    <div data-held-gone="" className="mx-6 mt-4 shrink-0 space-y-3 rounded-xl border border-[#ead9c0] bg-[#fdf8ef] px-4 py-3">
+    <div data-held-gone="" className="mx-6 mt-4 shrink-0 space-y-3 rounded-xl border border-(color:--c-ead9c0) bg-(color:--c-fdf8ef) px-4 py-3">
       {held.map((one) => (
         <section
           key={one.key}
@@ -151,8 +151,8 @@ export function HeldGoneNotices({ held, onDismiss }: { held: readonly GoneWrite[
         >
           <div className="flex items-start justify-between gap-4">
             <p className={NOTICE_HEAD}>
-              <Glyph name="write" className="text-[#b87819]" />
-              <strong className="font-medium text-[#69543a]">{goneWhat(one)}</strong>
+              <Glyph name="write" className="text-(color:--c-b87819)" />
+              <strong className="font-medium text-(color:--c-69543a)">{goneWhat(one)}</strong>
               <span>你最后打的这几个字没存进去，可以选中复制走：</span>
             </p>
             <div className="flex shrink-0 items-center gap-1">

@@ -72,11 +72,11 @@ export function ContextWindowSection({ profile, models }: { profile: ProviderPro
   const headingId = useId();
   if (rows.length === 0) return null;
   return (
-    <div data-context-windows="" className="border-t border-[#ebe3d9] pt-3">
-      <div id={headingId} className="text-[13px] font-medium text-[#3f3934]">
+    <div data-context-windows="" className="border-t border-(color:--c-ebe3d9) pt-3">
+      <div id={headingId} className="text-[13px] font-medium text-(color:--c-3f3934)">
         {CONTEXT_WINDOW_TITLE}
       </div>
-      <p className="mb-2 mt-0.5 text-[12px] leading-5 text-[#a09585]">{CONTEXT_WINDOW_DESCRIPTION}</p>
+      <p className="mb-2 mt-0.5 text-[12px] leading-5 text-(color:--c-a09585)">{CONTEXT_WINDOW_DESCRIPTION}</p>
       <ul aria-labelledby={headingId} className="space-y-1">
         {rows.map((row) => (
           <ContextWindowRow key={row.model} profileId={profile.id} profileEnabled={profile.enabled} row={row} />
@@ -123,25 +123,25 @@ function ContextWindowRow({ profileId, profileEnabled, row }: { profileId: strin
   const resettable = row.source === "setting" || row.source === "learned";
 
   return (
-    <li data-context-window={row.model} className="rounded-lg px-2 py-1.5 text-[13px] text-[#3f3934] hover:bg-[#f5f1eb]">
+    <li data-context-window={row.model} className="rounded-lg px-2 py-1.5 text-[13px] text-(color:--c-3f3934) hover:bg-(color:--c-f5f1eb)">
       {/* 来源那一句在模型名底下（第二行）：放在同一行，句子长短不一，几行的数就对不齐。 */}
       <div className="flex items-center gap-3">
         <span className="min-w-0 flex-1">
           <span className="block truncate">{row.model}</span>
-          <span data-context-window-source="" className="block text-[12px] leading-5 text-[#a09585]">
+          <span data-context-window-source="" className="block text-[12px] leading-5 text-(color:--c-a09585)">
             {row.source !== null ? CONTEXT_WINDOW_SOURCE_LABELS[row.source] : profileEnabled ? PENDING_SAVE : PENDING_ENABLE}
           </span>
         </span>
         {!editing && (
           <>
-            <span data-context-window-value="" className="shrink-0 text-right tabular-nums text-[#3f3934]">
+            <span data-context-window-value="" className="shrink-0 text-right tabular-nums text-(color:--c-3f3934)">
               {row.tokens === null ? "—" : `${formatTokens(row.tokens)} token`}
             </span>
             <button
               type="button"
               aria-label={`编辑「${row.model}」的上下文窗口`}
               onClick={open}
-              className="shrink-0 rounded-md px-2 py-0.5 text-[12px] text-[#5c554e] transition hover:bg-[#ece5db]"
+              className="shrink-0 rounded-md px-2 py-0.5 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-ece5db)"
             >
               编辑
             </button>
@@ -164,14 +164,14 @@ function ContextWindowRow({ profileId, profileEnabled, row }: { profileId: strin
                 }
               }}
               disabled={saving}
-              className="w-20 rounded-md border border-[#d8cfc4] bg-white px-2 py-1 text-right text-[13px] tabular-nums outline-none"
+              className="w-20 rounded-md border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-right text-[13px] tabular-nums outline-none"
             />
-            <span className="text-[12px] text-[#8a8078]">k token</span>
+            <span className="text-[12px] text-(color:--c-8a8078)">k token</span>
             <button
               type="button"
               onClick={submit}
               disabled={saving}
-              className="rounded-md bg-[#172c2a] px-2.5 py-1 text-[12px] text-[#f6e7b0] transition disabled:bg-[#c9c2b8]"
+              className="rounded-md bg-(color:--c-172c2a) px-2.5 py-1 text-[12px] text-(color:--c-f6e7b0) transition disabled:bg-(color:--c-c9c2b8)"
             >
               保存
             </button>
@@ -180,7 +180,7 @@ function ContextWindowRow({ profileId, profileEnabled, row }: { profileId: strin
                 type="button"
                 onClick={() => void write(null)}
                 disabled={saving}
-                className="rounded-md border border-[#d8cfc4] bg-white px-2 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:text-[#c9c2b8]"
+                className="rounded-md border border-(color:--c-d8cfc4) bg-white px-2 py-1 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:text-(color:--c-c9c2b8)"
               >
                 恢复默认
               </button>
@@ -189,7 +189,7 @@ function ContextWindowRow({ profileId, profileEnabled, row }: { profileId: strin
               type="button"
               onClick={() => setEditing(false)}
               disabled={saving}
-              className="rounded-md px-2 py-1 text-[12px] text-[#8a8078] transition hover:text-[#5c554e] disabled:text-[#c9c2b8]"
+              className="rounded-md px-2 py-1 text-[12px] text-(color:--c-8a8078) transition hover:text-(color:--c-5c554e) disabled:text-(color:--c-c9c2b8)"
             >
               取消
             </button>
@@ -197,7 +197,7 @@ function ContextWindowRow({ profileId, profileEnabled, row }: { profileId: strin
         )}
       </div>
       {failure !== null && (
-        <p role="status" className="mt-1 text-[12px] leading-5 text-[#9a5a00]">
+        <p role="status" className="mt-1 text-[12px] leading-5 text-(color:--c-9a5a00)">
           {failure}
         </p>
       )}

@@ -65,13 +65,13 @@ export function ProposedCard({
       data-proposed-card=""
       data-proposed-family={family}
       // 整张是新版那一侧（这张卡还不在书里，`DIFF_SIDE.after`）：显示旧版时不画——旧版里没有它。
-      className={`${DIFF_SIDE.after} rounded-xl border border-dashed border-[#a8cdb4] bg-[#f2faf4] px-8 py-7`}
+      className={`${DIFF_SIDE.after} rounded-xl border border-dashed border-(color:--c-a8cdb4) bg-(color:--c-f2faf4) px-8 py-7`}
     >
       <div className="mb-5 flex items-center gap-2">
-        <span className="rounded bg-[#dff0e2] px-1.5 py-0.5 text-[11px] text-[#2f6b41]">
+        <span className="rounded bg-(color:--c-dff0e2) px-1.5 py-0.5 text-[11px] text-(color:--c-2f6b41)">
           {recalled === null ? "提议新增" : HISTORY_WORD}
         </span>
-        <span className="text-[12px] text-[#6d8a77]">
+        <span className="text-[12px] text-(color:--c-6d8a77)">
           {/*
             看历史修改时「还没采纳」是反话（作者 10-29 那几句同一套口径：「历史修改 已采纳，只能看。」）。~~「已采纳，只能看。当时新增的。」~~、
             ~~「还没采纳——这一份来自 AI 的提议，不在书里」~~——CONTROL 10-30 定：不用「当时」，待处理那一句改短。
@@ -82,9 +82,9 @@ export function ProposedCard({
       {family === "material" ? (
         <MaterialCardLayout
           title={<ProposedTitle>{cell("title")}</ProposedTitle>}
-          useWhen={<div data-proposed-text="useWhen" className="whitespace-pre-wrap break-words text-[14px] text-[#675b50]">{cell("useWhen")}</div>}
+          useWhen={<div data-proposed-text="useWhen" className="whitespace-pre-wrap break-words text-[14px] text-(color:--c-675b50)">{cell("useWhen")}</div>}
           body={
-            <div data-proposed-text="body" className="min-h-[8rem] whitespace-pre-wrap break-words rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631]">
+            <div data-proposed-text="body" className="min-h-[8rem] whitespace-pre-wrap break-words rounded-xl border border-(color:--c-e4ddd5) bg-white p-5 font-serif text-[19px] leading-9 text-(color:--c-3b3631)">
               {cell("body")}
             </div>
           }
@@ -98,10 +98,10 @@ export function ProposedCard({
             </span>
           }
           title={<ProposedTitle>{cell("title")}</ProposedTitle>}
-          existsFrom={<span className="text-[13px] text-[#675b50]">{cell("existsFrom")}</span>}
-          existsUntil={<span className="text-[13px] text-[#675b50]">{cell("existsUntil")}</span>}
+          existsFrom={<span className="text-[13px] text-(color:--c-675b50)">{cell("existsFrom")}</span>}
+          existsUntil={<span className="text-[13px] text-(color:--c-675b50)">{cell("existsUntil")}</span>}
           description={
-            <div data-proposed-text="description" className="min-h-[8rem] whitespace-pre-wrap break-words rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631]">
+            <div data-proposed-text="description" className="min-h-[8rem] whitespace-pre-wrap break-words rounded-xl border border-(color:--c-e4ddd5) bg-white p-5 font-serif text-[19px] leading-9 text-(color:--c-3b3631)">
               {cell("description")}
             </div>
           }
@@ -139,8 +139,8 @@ export function ProposedFieldValues({ before = {}, after }: { before?: Fields; a
   const live = keys.map((key) => ({ key, label: after[key].label, before: before[key]?.value ?? "", after: after[key].value ?? "" }));
   return (
     <div data-proposed-fields="">
-      <div className="mb-2 text-[14px] font-medium text-[#4f4842]">字段</div>
-      <div className="rounded-xl border border-[#e4ddd5] bg-white px-4 py-3">
+      <div className="mb-2 text-[14px] font-medium text-(color:--c-4f4842)">字段</div>
+      <div className="rounded-xl border border-(color:--c-e4ddd5) bg-white px-4 py-3">
         <CardFieldValues fields={fields} values={{}} live={live} />
       </div>
     </div>
@@ -150,7 +150,7 @@ export function ProposedFieldValues({ before = {}, after }: { before?: Fields; a
 /** 标题那一格的字号，照真卡片那两处（`MaterialCard` / `ConceptCard` 都是 38px 衬线）。 */
 function ProposedTitle({ children }: { children: React.ReactNode }) {
   return (
-    <div className="font-serif text-[38px] font-semibold leading-tight text-[#2d3733]">
+    <div className="font-serif text-[38px] font-semibold leading-tight text-(color:--c-2d3733)">
       {children}
     </div>
   );

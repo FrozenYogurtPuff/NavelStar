@@ -98,7 +98,7 @@ type ClipboardLike = {
  * 按钮」，见 `DocumentEditorMode`）：同一颗按钮长在两个地方，样子只写这一份。
  */
 export const TOOLBAR_ACTION_CLASS =
-  "grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[16px] text-[#6f6459] ring-1 ring-transparent transition hover:bg-white hover:ring-[#e3dbd2] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:ring-transparent";
+  "grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[16px] text-(color:--c-6f6459) ring-1 ring-transparent transition hover:bg-white hover:ring-(color:--c-e3dbd2) disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:ring-transparent";
 
 function clipboard(): ClipboardLike | null {
   // `navigator.clipboard` 在 jsdom 里、在非安全上下文里都可能整个不存在。读之前
@@ -189,7 +189,7 @@ export function ManuscriptToolbar({
   const action = TOOLBAR_ACTION_CLASS;
 
   return (
-    <div className="shrink-0 border-b border-[#ece4d9] bg-[#fffdf9] px-8 py-1.5">
+    <div className="shrink-0 border-b border-(color:--c-ece4d9) bg-(color:--c-fffdf9) px-8 py-1.5">
       <div
         role="toolbar"
         aria-label="正文编辑"
@@ -215,7 +215,7 @@ export function ManuscriptToolbar({
         >
           <Glyph name="redo" />
         </button>
-        <span className="mx-1 h-4 w-px bg-[#e6ded4]" />
+        <span className="mx-1 h-4 w-px bg-(color:--c-e6ded4)" />
         {/* 名字比上面那句派工里的「查找」多两个字：屏幕另一头的「搜索全书」也是查找，
             读屏器把这颗念成「查找」就等于两样东西同一个名字。`title` 从一开始写的
             就是「章内查找」，这里只是让听到的和看到的对上。 */}
@@ -223,19 +223,19 @@ export function ManuscriptToolbar({
           type="button"
           aria-pressed={finding}
           onClick={onToggleFind}
-          className={`${action} ${finding ? "bg-white ring-[#dfd2bd]" : ""}`}
+          className={`${action} ${finding ? "bg-white ring-(color:--c-dfd2bd)" : ""}`}
           aria-label="章内查找"
           title="章内查找（⌘F）"
         >
           <Glyph name="search" />
         </button>
         {/* ~~复制（字符 ⧉，没选区就 disabled）、复制本章全文、粘贴三颗挨着查找~~：作者 10-29「复制和粘贴位置改到最后」，挪到「字」后面。 */}
-        <span className="mx-1 h-4 w-px bg-[#e6ded4]" />
+        <span className="mx-1 h-4 w-px bg-(color:--c-e6ded4)" />
         {/* 排版设置（作者 2026-09-20）。**摆在这一段里、不摆在最右边**：它和查找、
             复制一样是「对眼前这块正文做一件事」，而最右边那一格留给「离开这块正文」
             的历史版本。 */}
         <TypographyPanel buttonClassName={action} align={panesSwapped ? "end" : undefined} />
-        <span className="mx-1 h-4 w-px bg-[#e6ded4]" />
+        <span className="mx-1 h-4 w-px bg-(color:--c-e6ded4)" />
         {/* 复制：一颗，一直点得动（~~没选区就 disabled~~，作者 10-29「没有选中的时候，默认复制全部」）。选着一段复制那一段，没选复制全文；用的是这一拍
             画出来的那一份选区（会话上记着的），点下去正文失焦也不丢。 */}
         <CopyButton
@@ -257,13 +257,13 @@ export function ManuscriptToolbar({
         </button>
         {structure !== undefined && (
           <>
-            <span className="mx-1 h-4 w-px bg-[#e6ded4]" />
+            <span className="mx-1 h-4 w-px bg-(color:--c-e6ded4)" />
             {/* 拆章（单 29）、合章：对这一章做一件事，同这一条上别的几颗；摆在剪贴板那一段后面、历史版本前面。拆章那一颗在原来那一格（作者 11-12
                 「保留工具栏拆章 icon 位置不变」），合章那一颗挨着它（~~章树每一行「和下一章合并」~~）。 */}
             <ChapterStructureButtons look={action} controls={structure} />
           </>
         )}
-        <span className="mx-1 h-4 w-px bg-[#e6ded4]" />
+        <span className="mx-1 h-4 w-px bg-(color:--c-e6ded4)" />
         {/*
           ~~「AI 辅助 ✦」：把光标放进底栏那个输入框。~~ **2026-09-19 作者删掉了**（「工具栏上
           AI辅助按钮删除」）。它底下那条「把光标送进输入框」的通道（`CollabDock` 的
@@ -283,14 +283,14 @@ export function ManuscriptToolbar({
       {notice !== null && (
         <div
           role="status"
-          className="mt-1 flex items-start gap-2 text-[12px] leading-5 text-[#8a6a3c]"
+          className="mt-1 flex items-start gap-2 text-[12px] leading-5 text-(color:--c-8a6a3c)"
         >
           <span>{notice}</span>
           <button
             type="button"
             aria-label="收起剪贴板提示"
             onClick={() => setNotice(null)}
-            className="ml-auto shrink-0 text-[#a99e93] hover:text-[#6f6459]"
+            className="ml-auto shrink-0 text-(color:--c-a99e93) hover:text-(color:--c-6f6459)"
           >
             ×
           </button>

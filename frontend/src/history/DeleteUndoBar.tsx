@@ -99,7 +99,7 @@ export function DeleteUndoBar() {
       <div
         role="status"
         data-delete-undo=""
-        className="pointer-events-auto flex max-w-[640px] flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-[#e0d6c9] bg-[#fffdf9] px-4 py-2 text-[13px] text-[#5c554e] shadow-lg"
+        className="pointer-events-auto flex max-w-[640px] flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-(color:--c-e0d6c9) bg-(color:--c-fffdf9) px-4 py-2 text-[13px] text-(color:--c-5c554e) shadow-lg"
       >
         <span data-delete-undo-note="">{said}</span>
         {latest !== null && (
@@ -109,7 +109,7 @@ export function DeleteUndoBar() {
             data-delete-undo-run=""
             disabled={busy}
             onClick={() => void undo(latest)}
-            className="font-medium text-[#9a5a00] hover:underline disabled:text-[#c4bab0] disabled:no-underline"
+            className="font-medium text-(color:--c-9a5a00) hover:underline disabled:text-(color:--c-c4bab0) disabled:no-underline"
           >
             {undoDeleteLabel(latest.label)}
           </button>
@@ -123,7 +123,7 @@ export function DeleteUndoBar() {
             setNote(null);
             resetDeleteUndo();
           }}
-          className="ml-1 text-[14px] leading-none text-[#a0958a] hover:text-[#5c554e]"
+          className="ml-1 text-[14px] leading-none text-(color:--c-a0958a) hover:text-(color:--c-5c554e)"
         >
           ×
         </button>

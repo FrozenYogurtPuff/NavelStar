@@ -72,9 +72,9 @@ const pageId = (page: Page): string => (page.of === "version" ? page.item.id : `
  * 字那一格都是 28px 高，箭头在按钮正中（画的，上下对称），字的行高也是 28px——三样的中心在同一条线上。
  * ~~自己是容器（`@container`），宽过 420px 字靠左~~：作者 10-28 返修 fix2 改成始终居中。
  */
-const PAGER = "flex w-full items-center rounded-full bg-[#fbf0d9] text-[#8b5716] shadow-[inset_0_0_0_1px_#efdcbc]";
+const PAGER = "flex w-full items-center rounded-full bg-(color:--c-fbf0d9) text-(color:--c-8b5716) shadow-[inset_0_0_0_1px_var(--c-efdcbc)]";
 const PAGER_BUTTON =
-  "inline-grid h-7 w-7 shrink-0 place-items-center rounded-full transition hover:bg-[#f3e2bf] disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent";
+  "inline-grid h-7 w-7 shrink-0 place-items-center rounded-full transition hover:bg-(color:--c-f3e2bf) disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent";
 /** 「版本 2 / 3」：始终居中（~~宽过 420px 靠左、留 14px~~，返修 fix2）。 */
 const PAGER_LABEL = "min-w-0 flex-1 truncate px-1 text-center text-[13px] font-semibold leading-7 tabular-nums";
 /* ~~边沿那一窄条（`EDGE`）：后面那一张卡露出来的边~~——作者 10-28 返修嫌割裂，拿掉。 */
@@ -293,7 +293,7 @@ function AuthorSaid({ text }: { text: string }) {
   if (text === "") return null;
   return (
     <div className="mb-1.5 flex justify-end">
-      <p data-version-said="" className="min-w-0 max-w-[88%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-[#ebe2d4] px-2.5 py-1.5 text-[12px] leading-5 text-[#3a332d]">
+      <p data-version-said="" className="min-w-0 max-w-[88%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-(color:--c-ebe2d4) px-2.5 py-1.5 text-[12px] leading-5 text-(color:--c-3a332d)">
         {text}
       </p>
     </div>
@@ -312,18 +312,18 @@ function Voice({ voice }: { voice: VersionVoice | null }) {
 
 function Said({ text, live, open, onToggle }: { text: string; live: boolean; open: boolean; onToggle: (() => void) | null }) {
   return (
-    <div data-version-voice="" className="mt-2 rounded-lg bg-[#f7f3ec] px-2.5 py-1.5">
+    <div data-version-voice="" className="mt-2 rounded-lg bg-(color:--c-f7f3ec) px-2.5 py-1.5">
       <div className="flex items-center gap-2">
-        <span className="text-[11px] font-medium leading-5 text-[#8d8277]">AI 说</span>
-        {live && <span role="status" aria-label="还在生成" data-version-voice-live="" className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#8b5716] motion-reduce:animate-none" />}
+        <span className="text-[11px] font-medium leading-5 text-(color:--c-8d8277)">AI 说</span>
+        {live && <span role="status" aria-label="还在生成" data-version-voice-live="" className="h-1.5 w-1.5 animate-pulse rounded-full bg-(color:--c-8b5716) motion-reduce:animate-none" />}
         {onToggle !== null && text.length > 60 && (
-          <button type="button" data-version-voice-toggle="" className="inline-flex items-center gap-0.5 text-[11px] text-[#8b5716] underline-offset-2 hover:underline" onClick={onToggle}>
+          <button type="button" data-version-voice-toggle="" className="inline-flex items-center gap-0.5 text-[11px] text-(color:--c-8b5716) underline-offset-2 hover:underline" onClick={onToggle}>
             <Chevron open={open} className="!h-[1em] !w-[1em]" />
             {open ? "收起" : "展开"}
           </button>
         )}
       </div>
-      {text !== "" && <p className={`whitespace-pre-wrap break-words text-[13px] leading-6 text-[#4a433c] ${open ? "" : "line-clamp-3"}`}>{text}</p>}
+      {text !== "" && <p className={`whitespace-pre-wrap break-words text-[13px] leading-6 text-(color:--c-4a433c) ${open ? "" : "line-clamp-3"}`}>{text}</p>}
     </div>
   );
 }
@@ -364,10 +364,10 @@ function DrawingPage({
   }
   return (
     <div data-version-drawing={failed ? "failed" : "running"}>
-      <div className="rounded-xl border border-dashed border-[#d8cfc4] bg-[#fdfaf4] px-3 py-3">
+      <div className="rounded-xl border border-dashed border-(color:--c-d8cfc4) bg-(color:--c-fdfaf4) px-3 py-3">
         {failed ? (
           <>
-            <p className="text-[13px] leading-6 text-[#9a5a00]">
+            <p className="text-[13px] leading-6 text-(color:--c-9a5a00)">
               没抽出来：{why}
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -379,7 +379,7 @@ function DrawingPage({
               <button
                 type="button"
                 data-version-redraw=""
-                className="inline-flex items-center gap-1 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40 disabled:hover:bg-white"
+                className="inline-flex items-center gap-1 rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:opacity-40 disabled:hover:bg-white"
                 disabled={redrawBlocked !== null}
                 title={redrawBlocked ?? undefined}
                 onClick={onRedraw}
@@ -387,15 +387,15 @@ function DrawingPage({
                 <Glyph name="reroll" />
                 再抽一次
               </button>
-              <button type="button" className="inline-flex items-center gap-1 rounded px-1 py-1 text-[12px] text-[#a0958a] transition hover:text-[#5c554e]" onClick={onDrop}>
+              <button type="button" className="inline-flex items-center gap-1 rounded px-1 py-1 text-[12px] text-(color:--c-a0958a) transition hover:text-(color:--c-5c554e)" onClick={onDrop}>
                 <Glyph name="trash" />
                 放弃这一页
               </button>
             </div>
           </>
         ) : (
-          <p data-version-generating="" className="flex items-center gap-2 text-[13px] leading-6 text-[#5c554e]">
-            <span aria-hidden="true" className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-[#d8cfc4] border-t-[#8b5716]" />
+          <p data-version-generating="" className="flex items-center gap-2 text-[13px] leading-6 text-(color:--c-5c554e)">
+            <span aria-hidden="true" className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-(color:--c-d8cfc4) border-t-(color:--c-8b5716)" />
             版本 {number} · 正在生成……
           </p>
         )}
@@ -412,11 +412,11 @@ export function VersionStub({ item, head }: { item: ChangeItemView; head: Change
   const thread = useVersionThread();
   const ordinal = thread.ordinalOf(head.id);
   return (
-    <div data-version-stub={item.id} className="flex flex-wrap items-baseline gap-x-2 rounded-lg bg-[#f7f3ec] px-2.5 py-1.5 text-[12px] leading-5 text-[#8a7f75]">
+    <div data-version-stub={item.id} className="flex flex-wrap items-baseline gap-x-2 rounded-lg bg-(color:--c-f7f3ec) px-2.5 py-1.5 text-[12px] leading-5 text-(color:--c-8a7f75)">
       <span>
         版本 {item.versionNumber} 已经收进{ordinal === null ? "前面" : `第 ${ordinal} 轮`}那张卡
       </span>
-      <button type="button" data-version-show={item.id} className="inline-flex items-center gap-1 text-[#8b5716] underline-offset-2 hover:underline" onClick={() => thread.showVersion(rootOf(item), item.id)}>
+      <button type="button" data-version-show={item.id} className="inline-flex items-center gap-1 text-(color:--c-8b5716) underline-offset-2 hover:underline" onClick={() => thread.showVersion(rootOf(item), item.id)}>
         <Glyph name="jump" />
         看这一版
       </button>
@@ -457,7 +457,7 @@ export function RerollLine({
             aria-label={open}
             title={open}
             data-reroll-open=""
-            className="inline-grid h-5 w-5 shrink-0 place-items-center rounded text-[11px] leading-none text-[#a99e93] transition hover:bg-[#f1ebe2] hover:text-[#5c554e]"
+            className="inline-grid h-5 w-5 shrink-0 place-items-center rounded text-[11px] leading-none text-(color:--c-a99e93) transition hover:bg-(color:--c-f1ebe2) hover:text-(color:--c-5c554e)"
             onClick={onOpen}
           >
             ▾

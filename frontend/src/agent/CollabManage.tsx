@@ -68,11 +68,11 @@ const LOADING = "加载中…";
 const NEW_THREAD = "新对话";
 const RESTORED = "已撤回删除";
 
-const BUTTON = "rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#3f4844] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#c9c2b8]";
+const BUTTON = "rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1 text-[12px] text-(color:--c-3f4844) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-not-allowed disabled:text-(color:--c-c9c2b8)";
 const STATUS_CHIP: Readonly<Record<ThreadStatus, string>> = {
-  shown: "bg-[#eef2ee] text-[#4f6b5c]",
-  archived: "bg-[#f2ede6] text-[#8a7a66]",
-  deleted: "bg-[#f6e9e6] text-[#9a5b4f]",
+  shown: "bg-(color:--c-eef2ee) text-(color:--c-4f6b5c)",
+  archived: "bg-(color:--c-f2ede6) text-(color:--c-8a7a66)",
+  deleted: "bg-(color:--c-f6e9e6) text-(color:--c-9a5b4f)",
 };
 
 export type CollabManageProps = {
@@ -127,7 +127,7 @@ export function CollabManage({ threadId, onClose, renderItem, onOpenInSidebar, o
   }, [onClose]);
 
   return createPortal(
-    <div className={`fixed inset-0 ${LAYER.modal} flex items-center justify-center bg-[#172c2a]/35 p-6`} onClick={onClose}>
+    <div className={`fixed inset-0 ${LAYER.modal} flex items-center justify-center bg-(color:--c-172c2a)/35 p-6`} onClick={onClose}>
       <div
         ref={dialogRef}
         role="dialog"
@@ -135,16 +135,16 @@ export function CollabManage({ threadId, onClose, renderItem, onOpenInSidebar, o
         aria-label={COLLAB_MANAGE_TITLE}
         tabIndex={-1}
         data-collab-manage=""
-        className="flex h-full max-h-[760px] w-full max-w-[760px] flex-col overflow-hidden rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] shadow-2xl outline-none"
+        className="flex h-full max-h-[760px] w-full max-w-[760px] flex-col overflow-hidden rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) shadow-2xl outline-none"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#e1d8ce] px-6 py-4">
-          <span className="font-serif text-[17px] font-semibold text-[#273331]">{COLLAB_MANAGE_TITLE}</span>
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-(color:--c-e1d8ce) px-6 py-4">
+          <span className="font-serif text-[17px] font-semibold text-(color:--c-273331)">{COLLAB_MANAGE_TITLE}</span>
           <button
             type="button"
             aria-label={`关闭${COLLAB_MANAGE_TITLE}`}
             onClick={onClose}
-            className="rounded-lg px-2 py-1 text-[#8d8277] transition hover:bg-[#f5f1eb]"
+            className="rounded-lg px-2 py-1 text-(color:--c-8d8277) transition hover:bg-(color:--c-f5f1eb)"
           >
             <Glyph name="close" />
           </button>
@@ -197,7 +197,7 @@ function ThreadList({ onOpen }: { onOpen: (threadId: string) => void }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 space-y-2 border-b border-[#ebe3d9] px-6 py-3">
+      <div className="shrink-0 space-y-2 border-b border-(color:--c-ebe3d9) px-6 py-3">
         <div role="group" aria-label="按状态筛" className="flex flex-wrap gap-1.5">
           {FILTERS.map((one) => (
             <button
@@ -206,7 +206,7 @@ function ThreadList({ onOpen }: { onOpen: (threadId: string) => void }) {
               aria-pressed={status === one.status}
               onClick={() => setStatus(one.status)}
               className={`rounded-full border px-2.5 py-0.5 text-[12px] transition ${
-                status === one.status ? "border-[#172c2a] bg-[#172c2a] text-[#f6e7b0]" : "border-[#d8cfc4] bg-white text-[#5c554e] hover:bg-[#f7f3ec]"
+                status === one.status ? "border-(color:--c-172c2a) bg-(color:--c-172c2a) text-(color:--c-f6e7b0)" : "border-(color:--c-d8cfc4) bg-white text-(color:--c-5c554e) hover:bg-(color:--c-f7f3ec)"
               }`}
             >
               {one.label}
@@ -219,14 +219,14 @@ function ThreadList({ onOpen }: { onOpen: (threadId: string) => void }) {
           placeholder="搜索对话"
           value={typed}
           onChange={(event) => setTyped(event.target.value)}
-          className="w-full rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2]"
+          className="w-full rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1.5 text-[13px] text-(color:--c-3f3934) outline-none placeholder:text-(color:--c-b5aca2)"
         />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2" data-collab-manage-list="">
-        {list.state === "loading" && <p className="px-3 py-2 text-[13px] text-[#8d8277]">{LOADING}</p>}
-        {list.state === "failed" && <p role="status" className="px-3 py-2 text-[13px] text-[#5c554e]">加载失败：{list.detail}</p>}
+        {list.state === "loading" && <p className="px-3 py-2 text-[13px] text-(color:--c-8d8277)">{LOADING}</p>}
+        {list.state === "failed" && <p role="status" className="px-3 py-2 text-[13px] text-(color:--c-5c554e)">加载失败：{list.detail}</p>}
         {list.state === "ready" && list.value.length === 0 && (
-          <p className="px-3 py-2 text-[13px] text-[#8d8277]">
+          <p className="px-3 py-2 text-[13px] text-(color:--c-8d8277)">
             {query !== "" ? `没有找到包含「${query}」的对话` : status === null ? "暂无协作对话" : `暂无${STATUS_LABEL[status]}的对话`}
           </p>
         )}
@@ -254,11 +254,11 @@ function ThreadRow({ thread, onOpen }: { thread: ManagedThreadSummary; onOpen: (
       data-manage-thread={thread.threadId}
       data-manage-status={thread.status}
       onClick={() => onOpen(thread.threadId)}
-      className="flex w-full items-start gap-3 rounded-xl px-3 py-2 text-left transition hover:bg-[#f5f1eb]"
+      className="flex w-full items-start gap-3 rounded-xl px-3 py-2 text-left transition hover:bg-(color:--c-f5f1eb)"
     >
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-2">
-          <span data-manage-title="" className="min-w-0 truncate text-[13px] leading-5 text-[#3f4844]">
+          <span data-manage-title="" className="min-w-0 truncate text-[13px] leading-5 text-(color:--c-3f4844)">
             {title}
           </span>
           {thread.status !== "shown" && (
@@ -266,13 +266,13 @@ function ThreadRow({ thread, onOpen }: { thread: ManagedThreadSummary; onOpen: (
           )}
         </span>
         {subtitle !== null && (
-          <span data-manage-subtitle="" className="block truncate text-[12px] leading-5 text-[#8d8277]">
+          <span data-manage-subtitle="" className="block truncate text-[12px] leading-5 text-(color:--c-8d8277)">
             {subtitle}
           </span>
         )}
       </span>
-      <span data-manage-side="" className="flex shrink-0 flex-col items-end text-right text-[12px] leading-5 text-[#8d8277]">
-        <span data-manage-rounds="" className="text-[#5c554e]">
+      <span data-manage-side="" className="flex shrink-0 flex-col items-end text-right text-[12px] leading-5 text-(color:--c-8d8277)">
+        <span data-manage-rounds="" className="text-(color:--c-5c554e)">
           {thread.roundCount} 轮
         </span>
         {thread.deletedRoundCount > 0 && <span data-manage-deleted-rounds="">已删除 {thread.deletedRoundCount} 轮</span>}
@@ -345,8 +345,8 @@ function ThreadDetail({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 space-y-2 border-b border-[#ebe3d9] px-6 py-3">
-        <button type="button" onClick={onBack} className="flex items-center gap-1 text-[12px] text-[#75695f] transition hover:text-[#3f4844]">
+      <div className="shrink-0 space-y-2 border-b border-(color:--c-ebe3d9) px-6 py-3">
+        <button type="button" onClick={onBack} className="flex items-center gap-1 text-[12px] text-(color:--c-75695f) transition hover:text-(color:--c-3f4844)">
           <Glyph name="back" />
           全部对话
         </button>
@@ -356,7 +356,7 @@ function ThreadDetail({
               <span className={`rounded-md px-1.5 py-0.5 text-[11px] ${STATUS_CHIP[value.status]}`} data-manage-thread-status={value.status}>
                 {STATUS_LABEL[value.status]}
               </span>
-              <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-[#3f4844]">{first ?? NEW_THREAD}</span>
+              <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-(color:--c-3f4844)">{first ?? NEW_THREAD}</span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               {value.status !== "deleted" && (
@@ -387,7 +387,7 @@ function ThreadDetail({
                 </button>
               )}
             </div>
-            <p className="text-[12px] leading-5 text-[#8d8277]">
+            <p className="text-[12px] leading-5 text-(color:--c-8d8277)">
               {value.status === "archived"
                 ? "已归档的对话不在协作栏中显示；在协作栏打开并继续对话会自动取消归档。"
                 : value.status === "deleted"
@@ -395,7 +395,7 @@ function ThreadDetail({
                   : "显示在协作栏的对话列表中。"}
             </p>
             {note !== null && (
-              <p role="status" className="text-[12px] leading-5 text-[#5c554e]">
+              <p role="status" className="text-[12px] leading-5 text-(color:--c-5c554e)">
                 {note}
               </p>
             )}
@@ -403,8 +403,8 @@ function ThreadDetail({
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-3" data-collab-manage-rounds="">
-        {thread.state === "loading" && <p className="text-[13px] text-[#8d8277]">{LOADING}</p>}
-        {thread.state === "failed" && <p role="status" className="text-[13px] text-[#5c554e]">加载失败：{thread.detail}</p>}
+        {thread.state === "loading" && <p className="text-[13px] text-(color:--c-8d8277)">{LOADING}</p>}
+        {thread.state === "failed" && <p role="status" className="text-[13px] text-(color:--c-5c554e)">加载失败：{thread.detail}</p>}
         {value !== null &&
           value.rounds.map((round, index) => (
             <RoundBlock
@@ -443,11 +443,11 @@ function RoundBlock({
   /** 单删的这一轮（整条已删除的那几轮也是 `deleted`，可它们跟着整条回来，不另给「撤回删除」——`deletedAt` 是单删那一刻，整条删的是 `null`）。 */
   const deletedAlone = round.deleted && round.deletedAt !== null;
   return (
-    <article data-manage-round={round.id} data-manage-round-deleted={round.deleted ? "true" : "false"} className={`mb-4 rounded-xl border px-4 py-3 ${round.deleted ? "border-[#ead8d2] bg-[#fbf6f4]" : "border-[#e6ddd2] bg-white"}`}>
-      <header className="flex flex-wrap items-center gap-2 text-[12px] text-[#8d8277]">
+    <article data-manage-round={round.id} data-manage-round-deleted={round.deleted ? "true" : "false"} className={`mb-4 rounded-xl border px-4 py-3 ${round.deleted ? "border-(color:--c-ead8d2) bg-(color:--c-fbf6f4)" : "border-(color:--c-e6ddd2) bg-white"}`}>
+      <header className="flex flex-wrap items-center gap-2 text-[12px] text-(color:--c-8d8277)">
         <span>第 {number} 轮</span>
         <span>{relativeTime(round.createdAt, new Date())}</span>
-        {round.deleted && <span className="rounded-md bg-[#f6e9e6] px-1.5 py-0.5 text-[11px] text-[#9a5b4f]">已删除</span>}
+        {round.deleted && <span className="rounded-md bg-(color:--c-f6e9e6) px-1.5 py-0.5 text-[11px] text-(color:--c-9a5b4f)">已删除</span>}
         {deletedAlone && (
           <button type="button" className={`${BUTTON} ml-auto`} disabled={busy} onClick={onRestore}>
             撤回删除
@@ -455,8 +455,8 @@ function RoundBlock({
         )}
         {round.deleted && !deletedAlone && threadDeleted && <span className="ml-auto">撤回整条删除时一并恢复</span>}
       </header>
-      <p className="mt-2 whitespace-pre-wrap text-[13px] leading-6 text-[#3f4844]">{round.userMessage}</p>
-      <p className="mt-2 line-clamp-6 whitespace-pre-wrap text-[13px] leading-6 text-[#5c554e]">
+      <p className="mt-2 whitespace-pre-wrap text-[13px] leading-6 text-(color:--c-3f4844)">{round.userMessage}</p>
+      <p className="mt-2 line-clamp-6 whitespace-pre-wrap text-[13px] leading-6 text-(color:--c-5c554e)">
         {round.assistantTextUnavailable ? "（此轮回答未保存）" : round.assistantText}
       </p>
       {itemIds.length > 0 && (

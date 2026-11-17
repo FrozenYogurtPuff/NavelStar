@@ -298,7 +298,7 @@ export function TreeList({
 
   const nowMark = (row: PickerRow) =>
     row.now ? (
-      <span className="shrink-0 text-[12px] text-[#9a5a00]">← 此刻</span>
+      <span className="shrink-0 text-[12px] text-(color:--c-9a5a00)">← 此刻</span>
     ) : null;
 
   /**
@@ -358,7 +358,7 @@ export function TreeList({
       return (
         <div
           style={{ paddingLeft: at.depth * 16 + 8 }}
-          className="flex items-center gap-2 rounded-lg bg-[#fff4dc] py-1.5 pr-3 ring-1 ring-[#e0c58a]"
+          className="flex items-center gap-2 rounded-lg bg-(color:--c-fff4dc) py-1.5 pr-3 ring-1 ring-(color:--c-e0c58a)"
         >
           <input
             autoFocus
@@ -371,7 +371,7 @@ export function TreeList({
               if (imeComposing(event)) return;
               if (event.key === "Enter") commitDraft(at.target);
             }}
-            className="min-w-0 flex-1 bg-transparent text-[14px] text-[#3f3934] outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[14px] text-(color:--c-3f3934) outline-none"
           />
           {/* Where every other row keeps its hint — the author's eye is
               already trained on that column. */}
@@ -382,8 +382,8 @@ export function TreeList({
             onClick={() => commitDraft(at.target)}
             className={`shrink-0 rounded-md px-1.5 py-0.5 text-[13px] transition ${
               draftTitle.trim() === ""
-                ? "cursor-default text-[#d3cabf]"
-                : "text-[#5d7f3a] hover:bg-white"
+                ? "cursor-default text-(color:--c-d3cabf)"
+                : "text-(color:--c-5d7f3a) hover:bg-white"
             }`}
           >
             <Glyph name="check" />
@@ -404,15 +404,15 @@ export function TreeList({
         // A 20px band rather than a hairline: the target is the space between
         // two rows, and a target you have to aim at is the reason the button
         // this replaces went unused.
-        className="group flex h-5 w-full items-center gap-1.5 rounded pr-3 transition hover:bg-[#fff8e8]"
+        className="group flex h-5 w-full items-center gap-1.5 rounded pr-3 transition hover:bg-(color:--c-fff8e8)"
       >
         <span
           aria-hidden="true"
-          className="grid h-4 w-4 shrink-0 place-items-center rounded-full border border-[#c69745] bg-white text-[11px] leading-none text-[#9a5a00] opacity-0 transition group-hover:opacity-100"
+          className="grid h-4 w-4 shrink-0 place-items-center rounded-full border border-(color:--c-c69745) bg-white text-[11px] leading-none text-(color:--c-9a5a00) opacity-0 transition group-hover:opacity-100"
         >
           ＋
         </span>
-        <span className="h-px flex-1 rounded bg-transparent transition group-hover:bg-[#c69745]" />
+        <span className="h-px flex-1 rounded bg-transparent transition group-hover:bg-(color:--c-c69745)" />
       </button>
     );
   };
@@ -436,7 +436,7 @@ export function TreeList({
   // 和侧栏里已有的分隔线（搜索框、筛选那一格底下）同一种浅色。
   const divider = (row: PickerRow) =>
     dividedAbove.has(row.id) ? (
-      <div role="separator" data-row-divider={row.id} className="mx-1 my-1 border-t border-[#eee5da]" />
+      <div role="separator" data-row-divider={row.id} className="mx-1 my-1 border-t border-(color:--c-eee5da)" />
     ) : null;
 
   return (
@@ -444,11 +444,11 @@ export function TreeList({
       <div
         className={
           compact
-            ? "flex shrink-0 items-center gap-1.5 border-b border-[#eee5da] px-2 py-1.5"
-            : "flex shrink-0 items-center gap-2 border-b border-[#eee5da] px-5 py-2.5"
+            ? "flex shrink-0 items-center gap-1.5 border-b border-(color:--c-eee5da) px-2 py-1.5"
+            : "flex shrink-0 items-center gap-2 border-b border-(color:--c-eee5da) px-5 py-2.5"
         }
       >
-        <Glyph name="search" className="text-[#a0958a]" />
+        <Glyph name="search" className="text-(color:--c-a0958a)" />
         <input
           autoFocus={autoFocus}
           aria-label={searchLabel}
@@ -458,7 +458,7 @@ export function TreeList({
             if (inserting) leaveInsert();
           }}
           placeholder={placeholder}
-          className={`min-w-0 flex-1 bg-transparent ${compact ? "text-[13px]" : "text-[14px]"} text-[#3f3934] outline-none`}
+          className={`min-w-0 flex-1 bg-transparent ${compact ? "text-[13px]" : "text-[14px]"} text-(color:--c-3f3934) outline-none`}
         />
       </div>
 
@@ -470,7 +470,7 @@ export function TreeList({
         className={compact ? "min-h-0 flex-1 overflow-y-auto px-1 py-1" : "min-h-0 flex-1 overflow-y-auto px-2 py-2"}
       >
         {visible.length === 0 && (
-          <p className="px-3 py-8 text-center text-[13px] leading-5 text-[#a0958a]">
+          <p className="px-3 py-8 text-center text-[13px] leading-5 text-(color:--c-a0958a)">
             {empty ?? "没有符合的条目。"}
           </p>
         )}
@@ -493,13 +493,13 @@ export function TreeList({
           /** 行尾那句短话（live）。 */
           const lookTag =
             look?.tag === undefined ? null : (
-              <span data-live-tag="" className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#6f655c]">
+              <span data-live-tag="" className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-(color:--c-6f655c)">
                 {look.tag}
               </span>
             );
           if (!row.selectable) {
             // 拖着悬停在上面时亮的那一圈要盖得过悬停底色：亮着就不挂 `hover:` 那一格（它的选择器更具体，挂着就是它赢）。
-            const hover = mark === "target" ? "bg-[#fbecc8] ring-1 ring-[#d9a94f]" : "hover:bg-[#f5f1eb]";
+            const hover = mark === "target" ? "bg-(color:--c-fbecc8) ring-1 ring-(color:--c-d9a94f)" : "hover:bg-(color:--c-f5f1eb)";
             const fade = mark === "source" ? " opacity-45" : "";
             const header = row.folder ? (
               // 文件夹（笔记文件夹）：作者自己建的一样东西，画成带文件夹记号的普通一行，不是灰字抬头。没东西折的也留出折叠记号那一格，
@@ -514,14 +514,14 @@ export function TreeList({
                 data-live-faint={look?.faint === true ? "" : undefined}
                 onClick={() => row.expandable && toggle(row.id)}
                 style={{ paddingLeft: row.depth * indent + pad }}
-                className={`flex w-full min-w-0 items-center gap-1.5 rounded-lg ${compact ? "py-1 text-[13px]" : "py-1.5 text-[14px]"} pr-3 text-left text-[#4f4842] ${hover}${fade}${look === null ? "" : ` ${look.className}`}`}
+                className={`flex w-full min-w-0 items-center gap-1.5 rounded-lg ${compact ? "py-1 text-[13px]" : "py-1.5 text-[14px]"} pr-3 text-left text-(color:--c-4f4842) ${hover}${fade}${look === null ? "" : ` ${look.className}`}`}
               >
                 {row.expandable ? (
-                  <Caret open={open} className="text-[#a79b8d]" />
+                  <Caret open={open} className="text-(color:--c-a79b8d)" />
                 ) : (
                   <span aria-hidden="true" className="w-3.5 shrink-0" />
                 )}
-                <Glyph name="folder" className="shrink-0 text-[13px] text-[#a0958a]" />
+                <Glyph name="folder" className="shrink-0 text-[13px] text-(color:--c-a0958a)" />
                 <span className="min-w-0 flex-1 truncate">{look?.label ?? row.label}</span>
                 {lookTag}
               </button>
@@ -533,14 +533,14 @@ export function TreeList({
                 data-drag-source={mark === "source" ? "" : undefined}
                 onClick={() => row.expandable && toggle(row.id)}
                 style={{ paddingLeft: row.depth * indent + pad }}
-                className={`flex w-full items-center gap-1.5 rounded-lg ${compact ? "py-1 text-[12px]" : "py-1.5 text-[13px]"} pr-3 text-left font-semibold text-[#8b8177] ${hover}${fade}`}
+                className={`flex w-full items-center gap-1.5 rounded-lg ${compact ? "py-1 text-[12px]" : "py-1.5 text-[13px]"} pr-3 text-left font-semibold text-(color:--c-8b8177) ${hover}${fade}`}
               >
                 {row.expandable && (
-                  <Caret open={open} className="text-[#a79b8d]" />
+                  <Caret open={open} className="text-(color:--c-a79b8d)" />
                 )}
                 <span className="min-w-0 flex-1 truncate">{row.label}</span>
                 {nowMark(row)}
-                <span className="shrink-0 text-[12px] font-normal text-[#b0a498]">
+                <span className="shrink-0 text-[12px] font-normal text-(color:--c-b0a498)">
                   {row.hint}
                 </span>
               </button>
@@ -579,7 +579,7 @@ export function TreeList({
                     aria-label={`展开 ${row.label}`}
                     onClick={() => toggle(row.id)}
                     style={{ marginLeft: row.depth * indent + pad }}
-                    className="text-[#a79b8d] hover:text-[#3f3730]"
+                    className="text-(color:--c-a79b8d) hover:text-(color:--c-3f3730)"
                   >
                     <Caret open={open} />
                   </button>
@@ -613,10 +613,10 @@ export function TreeList({
                   onAuxClick={onAuxChoose === undefined ? undefined : (event) => onAuxChoose(row.id, event)}
                   className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg ${compact ? "py-1" : "py-1.5"} pl-1.5 pr-3 text-left transition ${
                     selected
-                      ? "bg-[#fff4dc] ring-1 ring-[#e0c58a]"
+                      ? "bg-(color:--c-fff4dc) ring-1 ring-(color:--c-e0c58a)"
                       : blocked
                         ? ""
-                        : "hover:bg-[#f5f1eb]"
+                        : "hover:bg-(color:--c-f5f1eb)"
                   } ${
                     // Faded rather than merely inert: without it the only sign
                     // the mode is on is the ＋ turning gold, and the gaps
@@ -629,15 +629,15 @@ export function TreeList({
                       aria-hidden="true"
                       className={`h-2.5 w-2.5 shrink-0 rounded-full border ${
                         row.updated
-                          ? "border-[#8b5716] bg-[#b87819]"
-                          : "border-[#c2b6a9] bg-transparent"
+                          ? "border-(color:--c-8b5716) bg-(color:--c-b87819)"
+                          : "border-(color:--c-c2b6a9) bg-transparent"
                       }`}
                     />
                   )}
                   {row.description === undefined ? (
                     <span
                       className={`min-w-0 flex-1 truncate ${compact ? "text-[13px]" : "text-[14px]"} ${
-                        selected ? "font-medium text-[#8b5716]" : "text-[#4f4842]"
+                        selected ? "font-medium text-(color:--c-8b5716)" : "text-(color:--c-4f4842)"
                       }`}
                     >
                       {look?.label ?? row.label}
@@ -647,12 +647,12 @@ export function TreeList({
                     <span className="min-w-0 flex-1">
                       <span
                         className={`block truncate ${compact ? "text-[13px]" : "text-[14px]"} ${
-                          selected ? "font-medium text-[#8b5716]" : "text-[#4f4842]"
+                          selected ? "font-medium text-(color:--c-8b5716)" : "text-(color:--c-4f4842)"
                         }`}
                       >
                         {row.label}
                       </span>
-                      <span data-row-description="" className="block text-[12px] leading-[18px] text-[#a0958a]">
+                      <span data-row-description="" className="block text-[12px] leading-[18px] text-(color:--c-a0958a)">
                         {row.description}
                       </span>
                     </span>
@@ -660,19 +660,19 @@ export function TreeList({
                   {nowMark(row)}
                   {lookTag}
                   {multi && selected && (
-                    <span className="shrink-0 text-[12px] text-[#8b5716]">
+                    <span className="shrink-0 text-[12px] text-(color:--c-8b5716)">
                       ✓ 已选
                     </span>
                   )}
                   {blocked && (
                     <span
                       aria-hidden="true"
-                      className="shrink-0 text-[12px] text-[#a99e92]"
+                      className="shrink-0 text-[12px] text-(color:--c-a99e92)"
                     >
                       {reason}
                     </span>
                   )}
-                  <span className="shrink-0 text-[12px] text-[#b0a498]">
+                  <span className="shrink-0 text-[12px] text-(color:--c-b0a498)">
                     {row.hint}
                   </span>
                 </button>

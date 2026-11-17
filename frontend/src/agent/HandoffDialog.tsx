@@ -203,7 +203,7 @@ export function HandoffDialog(props: HandoffDialogProps) {
   const written = handoff.status === "written" && onRevealWritten !== null;
   const footer = confirmClose ? (
     <>
-      <span data-handoff-unsaved="" className="mr-1 text-[12px] text-[#9a5a00]">
+      <span data-handoff-unsaved="" className="mr-1 text-[12px] text-(color:--c-9a5a00)">
         有没保存的改动
       </span>
       <button type="button" className={PRIMARY} disabled={saving} onClick={() => void save(true)}>
@@ -299,7 +299,7 @@ export function HandoffDialog(props: HandoffDialogProps) {
   return createPortal(
     <div
       data-handoff-dialog-backdrop=""
-      className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-[#172c2a]/35 p-4 backdrop-blur-[2px] max-sm:p-0`}
+      className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-(color:--c-172c2a)/35 p-4 backdrop-blur-[2px] max-sm:p-0`}
       onClick={requestClose}
     >
       <div
@@ -312,11 +312,11 @@ export function HandoffDialog(props: HandoffDialogProps) {
         data-handoff-status={handoff.status}
         data-handoff-version={handoff.version}
         data-editing={editing === null ? undefined : ""}
-        className="relative flex max-h-[85vh] w-[min(720px,calc(100vw_-_32px))] flex-col overflow-hidden rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] shadow-2xl outline-none max-sm:h-full max-sm:max-h-none max-sm:w-full max-sm:rounded-none max-sm:border-0"
+        className="relative flex max-h-[85vh] w-[min(720px,calc(100vw_-_32px))] flex-col overflow-hidden rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) shadow-2xl outline-none max-sm:h-full max-sm:max-h-none max-sm:w-full max-sm:rounded-none max-sm:border-0"
         onClick={(event) => event.stopPropagation()}
       >
         <ParagraphLinkContext.Provider value={links}>
-          <header className="shrink-0 border-b border-[#e1d8ce] px-6 py-4">
+          <header className="shrink-0 border-b border-(color:--c-e1d8ce) px-6 py-4">
             <div className="flex items-start justify-between gap-3">
               <HandoffHead handoff={handoff} titleId={titleId} large />
               <div data-handoff-dialog-tools="" className="-mr-2 -mt-1 flex shrink-0 items-center gap-0.5">
@@ -326,7 +326,7 @@ export function HandoffDialog(props: HandoffDialogProps) {
                   type="button"
                   aria-label="关闭交接单"
                   onClick={requestClose}
-                  className="shrink-0 rounded-lg px-2 py-1 text-[#8d8277] transition hover:bg-[#f5f1eb]"
+                  className="shrink-0 rounded-lg px-2 py-1 text-(color:--c-8d8277) transition hover:bg-(color:--c-f5f1eb)"
                 >
                   <Glyph name="close" />
                 </button>
@@ -343,7 +343,7 @@ export function HandoffDialog(props: HandoffDialogProps) {
                     <div>
                       <UnrecordedLines reason={handoff.lastError?.message ?? null} hint={unrecordedHint(handoff.unrecordedProse)} />
                     </div>
-                    <div data-handoff-unrecorded-full="" className="break-words text-[14px] leading-[1.85] text-[#3f3934]" style={{ whiteSpace: "pre-wrap" }}>
+                    <div data-handoff-unrecorded-full="" className="break-words text-[14px] leading-[1.85] text-(color:--c-3f3934)" style={{ whiteSpace: "pre-wrap" }}>
                       <Paragraphs text={handoff.unrecordedProse} />
                     </div>
                     <UnrecordedButtons blocked={recordBlocked} recording={recording} onRecord={onRecord} onCopy={onCopy} />
@@ -351,7 +351,7 @@ export function HandoffDialog(props: HandoffDialogProps) {
                 </section>
               )}
               {handoff.unrecordedProse === null && handoff.lastError !== null && (
-                <p data-handoff-last-error="" className="text-[12px] leading-5 text-[#9a5a00]">
+                <p data-handoff-last-error="" className="text-[12px] leading-5 text-(color:--c-9a5a00)">
                   上一次没写成：{handoff.lastError.message}
                 </p>
               )}
@@ -367,24 +367,24 @@ export function HandoffDialog(props: HandoffDialogProps) {
           {(conflict || notes.length > 0) && (
             <div className="shrink-0 space-y-1 px-6 pt-2">
               {editing !== null && conflict && (
-                <p role="status" data-handoff-conflict="" className="rounded-md bg-[#fdf1e6] px-2 py-1 text-[12px] leading-5 text-[#9a5a00]">
+                <p role="status" data-handoff-conflict="" className="rounded-md bg-(color:--c-fdf1e6) px-2 py-1 text-[12px] leading-5 text-(color:--c-9a5a00)">
                   {handoffConflictLine(editing.base, handoff.version)}
                 </p>
               )}
               {notes.map((one) => (
-                <p key={one} role="status" data-handoff-note="" className="text-[12px] leading-5 text-[#9a5a00]">
+                <p key={one} role="status" data-handoff-note="" className="text-[12px] leading-5 text-(color:--c-9a5a00)">
                   {one}
                 </p>
               ))}
             </div>
           )}
           {footer !== null && (
-            <footer className="shrink-0 border-t border-[#e1d8ce] px-6 py-3">
+            <footer className="shrink-0 border-t border-(color:--c-e1d8ce) px-6 py-3">
               <div data-handoff-dialog-actions="" className="flex flex-wrap items-center gap-2">
                 {footer}
               </div>
               {pending && editing === null && !confirmClose && approveBlocked !== null && (
-                <p data-handoff-approve-blocked="" className="mt-1 text-[11px] leading-4 text-[#a0958a]">
+                <p data-handoff-approve-blocked="" className="mt-1 text-[11px] leading-4 text-(color:--c-a0958a)">
                   {approveBlocked}
                 </p>
               )}

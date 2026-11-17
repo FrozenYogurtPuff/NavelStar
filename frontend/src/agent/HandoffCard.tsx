@@ -104,7 +104,7 @@ export type HandoffCardProps = {
 const NOT_THE_BODY = "button, a, input, textarea, select, [data-handoff-unrecorded]";
 
 /** 「查看正文」那种字按钮。 */
-const LINK = "text-[12px] text-[#8b5716] underline-offset-2 hover:underline";
+const LINK = "text-[12px] text-(color:--c-8b5716) underline-offset-2 hover:underline";
 
 /** 展开着的那几张（交接单 id）：这一次打开里记住（卡卸了再挂、换了对话再回来照旧展开），刷新回到收起。 */
 const EXPANDED = new Set<string>();
@@ -307,14 +307,14 @@ export function HandoffCard({
       data-expanded={expanded ? "" : undefined}
       aria-label={`交接单（${handoffVersionLine(handoff)}）`}
       className={`mt-2 cursor-pointer rounded-lg border px-3 py-2 transition ${
-        discarded ? "border-[#ece3d6] bg-[#faf7f2] hover:bg-[#f5f0e8]" : "border-[#e2d6c3] bg-[#fdfaf4] hover:bg-[#faf3e6]"
+        discarded ? "border-(color:--c-ece3d6) bg-(color:--c-faf7f2) hover:bg-(color:--c-f5f0e8)" : "border-(color:--c-e2d6c3) bg-(color:--c-fdfaf4) hover:bg-(color:--c-faf3e6)"
       }`}
       onClick={toggleFromBody}
     >
       {discarded && !expanded ? (
         // 已舍弃：整张收成一行，淡色；行尾「撤回」（~~以后加~~，单子 order-handoff-undo-discard B 段），放大图标照样在。撤不回的那一句在这一行下面。
         <>
-          <div data-handoff-collapsed="" className="flex items-center gap-x-2 text-[12px] leading-5 text-[#a0958a]">
+          <div data-handoff-collapsed="" className="flex items-center gap-x-2 text-[12px] leading-5 text-(color:--c-a0958a)">
             <span data-handoff-collapsed-line="" className="min-w-0 flex-1">
               交接单 · <span data-handoff-version-line="">{handoffVersionLine(handoff)}</span> ·{" "}
               <span data-handoff-status-label="">{HANDOFF_STATUS_LABELS.discarded}</span>
@@ -323,7 +323,7 @@ export function HandoffCard({
             {tools}
           </div>
           {note !== null && (
-            <p role="status" data-handoff-note="" className="text-[12px] leading-5 text-[#9a5a00]">
+            <p role="status" data-handoff-note="" className="text-[12px] leading-5 text-(color:--c-9a5a00)">
               {note}
             </p>
           )}
@@ -337,12 +337,12 @@ export function HandoffCard({
             {tools}
           </div>
           {!expanded && where !== null && (
-            <p data-handoff-place="" title={where.place} className="mt-0.5 truncate text-[12px] leading-5 text-[#a0958a]">
+            <p data-handoff-place="" title={where.place} className="mt-0.5 truncate text-[12px] leading-5 text-(color:--c-a0958a)">
               {where.place}
             </p>
           )}
           {handoff.unrecordedProse === null && handoff.lastError !== null && (
-            <p data-handoff-last-error="" className="mt-1 text-[12px] leading-5 text-[#9a5a00]">
+            <p data-handoff-last-error="" className="mt-1 text-[12px] leading-5 text-(color:--c-9a5a00)">
               上一次没写成：{handoff.lastError.message}
             </p>
           )}
@@ -350,19 +350,19 @@ export function HandoffCard({
             // 收起时卡上唯一一段成段的字：按段首字缩进，最多露三行。
             <div
               data-handoff-goal=""
-              className="mt-1.5 line-clamp-3 break-words text-[13px] leading-6 text-[#3f3934]"
+              className="mt-1.5 line-clamp-3 break-words text-[13px] leading-6 text-(color:--c-3f3934)"
               style={{ whiteSpace: "pre-wrap" }}
             >
               <Paragraphs text={goal.text} />
             </div>
           )}
           {!expanded && points.length > 0 && (
-            <p data-handoff-points="" className="mt-1 text-[12px] leading-5 text-[#5c554e]">
+            <p data-handoff-points="" className="mt-1 text-[12px] leading-5 text-(color:--c-5c554e)">
               <Dotted parts={points} />
             </p>
           )}
           {!expanded && counts.length > 0 && (
-            <p data-handoff-counts="" className="text-[12px] leading-5 text-[#a0958a]">
+            <p data-handoff-counts="" className="text-[12px] leading-5 text-(color:--c-a0958a)">
               <Dotted parts={counts} />
             </p>
           )}
@@ -388,13 +388,13 @@ export function HandoffCard({
             type="button"
             data-handoff-expand=""
             aria-expanded={expanded}
-            className="mt-1.5 w-full rounded py-0.5 text-[11px] leading-5 text-[#a0958a] transition hover:bg-[#f3eadb] hover:text-[#5c554e]"
+            className="mt-1.5 w-full rounded py-0.5 text-[11px] leading-5 text-(color:--c-a0958a) transition hover:bg-(color:--c-f3eadb) hover:text-(color:--c-5c554e)"
             onClick={() => setExpanded(!expanded)}
           >
             {expanded ? "收起 ▴" : "展开全部 ▾"}
           </button>
           {note !== null && (
-            <p role="status" data-handoff-note="" className="mt-1 text-[12px] leading-5 text-[#9a5a00]">
+            <p role="status" data-handoff-note="" className="mt-1 text-[12px] leading-5 text-(color:--c-9a5a00)">
               {note}
             </p>
           )}
@@ -413,13 +413,13 @@ export function HandoffCard({
                 </button>
               </div>
               {approveBlocked !== null && (
-                <p data-handoff-approve-blocked="" className="text-[11px] leading-4 text-[#a0958a]">
+                <p data-handoff-approve-blocked="" className="text-[11px] leading-4 text-(color:--c-a0958a)">
                   {approveBlocked}
                 </p>
               )}
             </div>
           )}
-          {handoff.status === "writing" && <p className="mt-1.5 text-[12px] leading-5 text-[#3d5a63]">正文模型在照这一版写，写好了会加入提议列表。</p>}
+          {handoff.status === "writing" && <p className="mt-1.5 text-[12px] leading-5 text-(color:--c-3d5a63)">正文模型在照这一版写，写好了会加入提议列表。</p>}
           {handoff.status === "written" && reveal !== null && (
             <button type="button" data-handoff-reveal="" className={`mt-1.5 ${LINK}`} onClick={() => void revealWritten(reveal)}>
               查看正文
@@ -470,17 +470,17 @@ function Unrecorded(props: {
 }) {
   const { prose, reason, hint, full, blocked, recording, onRecord, onCopy } = props;
   return (
-    <div data-handoff-unrecorded="" className="mt-1.5 cursor-auto rounded-md border border-[#efdcbc] bg-[#fdf6ea] px-2 py-1.5">
+    <div data-handoff-unrecorded="" className="mt-1.5 cursor-auto rounded-md border border-(color:--c-efdcbc) bg-(color:--c-fdf6ea) px-2 py-1.5">
       <UnrecordedLines reason={reason} hint={hint} />
       <div className="mt-1.5">
         <div className="flex flex-wrap items-baseline gap-x-2">
-          <span className="text-[12px] leading-4 text-[#8d8277]">写好的内容</span>
-          <span className="text-[11px] text-[#a0958a]">{manuscriptCharacterCount(prose, 0, prose.length)} 字</span>
+          <span className="text-[12px] leading-4 text-(color:--c-8d8277)">写好的内容</span>
+          <span className="text-[11px] text-(color:--c-a0958a)">{manuscriptCharacterCount(prose, 0, prose.length)} 字</span>
         </div>
         <div
           data-handoff-unrecorded-prose=""
           data-open={full ? "true" : "false"}
-          className={`mt-0.5 break-words text-[13px] leading-6 text-[#3f3934] ${full ? "" : "line-clamp-2"}`}
+          className={`mt-0.5 break-words text-[13px] leading-6 text-(color:--c-3f3934) ${full ? "" : "line-clamp-2"}`}
           style={{ whiteSpace: "pre-wrap" }}
         >
           <Paragraphs text={prose} />
@@ -496,7 +496,7 @@ function Unrecorded(props: {
 /** AI 后来又改过的那几次调用的位置上那一行：现在第几版、什么状态、在第几轮（整张卡在那一轮）。 */
 export function HandoffSuperseded({ handoff, roundOrdinal }: { handoff: Handoff; roundOrdinal: number | null }) {
   return (
-    <p data-handoff-superseded={handoff.id} className="mt-2 rounded-md bg-[#f7f4ef] px-2 py-1 text-[12px] leading-5 text-[#8b8177]">
+    <p data-handoff-superseded={handoff.id} className="mt-2 rounded-md bg-(color:--c-f7f4ef) px-2 py-1 text-[12px] leading-5 text-(color:--c-8b8177)">
       这张交接单后来改过：现在是第 {handoff.version} 版（{HANDOFF_STATUS_LABELS[handoff.status]}）
       {roundOrdinal === null ? "" : `，在第 ${roundOrdinal} 轮下面`}。
     </p>

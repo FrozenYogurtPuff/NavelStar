@@ -626,7 +626,7 @@ function InstanceHost({
                 同协作格、同输入框：换页不重挂。高同原来副标题那一行（`h-9`），底下一条细线。只 live 那一份画。
               */}
               {head !== undefined && instance.live && (
-                <div data-collab-head="" className="flex h-9 shrink-0 border-b border-[#ece5db]">
+                <div data-collab-head="" className="flex h-9 shrink-0 border-b border-(color:--c-ece5db)">
                   {head}
                 </div>
               )}
@@ -644,7 +644,7 @@ function InstanceHost({
                 // 那一条画着时标上（③D）：输入框白框认这一格把上边接上去（`group/dock`，`CollabThread` 的 `Composer`）。
                 data-bar-joined={instance.live && barShown ? "" : undefined}
                 hidden={collapsed || composerHidden}
-                className={`group/dock ${collapsed || composerHidden ? "hidden" : "flex"} min-h-0 shrink flex-col border-t border-[#e6ddd2] bg-[#f7f4ef] px-2 pb-2 pt-2`}
+                className={`group/dock ${collapsed || composerHidden ? "hidden" : "flex"} min-h-0 shrink flex-col border-t border-(color:--c-e6ddd2) bg-(color:--c-f7f4ef) px-2 pb-2 pt-2`}
               >
                 {/*
                   输入框正上方那一条（第二期 2c，单子 order-tabs 5.2「提议 + 待处理合成一条，钉在输入框上面」，`ProposalBar`）：~~协作栏最上面那一行 live 胶囊条（`head`）~~。

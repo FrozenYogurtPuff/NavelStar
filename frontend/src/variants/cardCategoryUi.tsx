@@ -18,7 +18,7 @@ import { LiveWholeDiff } from "./CardFieldValues";
 /** 两种卡的分类小标签各一个颜色：同卡片抬头上那颗（概念绿、关系琥珀），一眼分得出是哪一种卡的分类。 */
 const TAG_TONE: Record<CardKind, string> = {
   concept: "bg-emerald-700/10 text-emerald-800",
-  relation: "bg-[#f4b942]/20 text-[#9a5a00]",
+  relation: "bg-(color:--c-f4b942)/20 text-(color:--c-9a5a00)",
 };
 
 /** 「未分类」：分类那一格空着时屏幕上的叫法（卡片那一列按分类时那一组、分类那一段里那一行、分类那一格的占位字）。 */
@@ -30,7 +30,7 @@ export const UNCATEGORIZED = "未分类";
  */
 export function relationValueClass(large: boolean, faint = false): string {
   // `faint`：值空着时那行「还没有值」——同一个位置、同一个字号，颜色和字重淡下去（两套颜色不叠在一串类名里：谁赢看样式表的先后）。
-  const tone = faint ? "text-[#c5b8a8]" : "text-[#9a5a00]";
+  const tone = faint ? "text-(color:--c-c5b8a8)" : "text-(color:--c-9a5a00)";
   const size = large ? `pb-1.5 font-sans text-[15px] ${faint ? "font-normal" : "font-medium"}` : "pb-0.5 text-[11px]";
   return `whitespace-nowrap px-1.5 text-center leading-none ${tone} ${size}`;
 }
@@ -84,7 +84,7 @@ export function RelationArrow({
           </span>
         )
       )}
-      <span aria-hidden="true" className="flex items-center text-[#b3a594]">
+      <span aria-hidden="true" className="flex items-center text-(color:--c-b3a594)">
         {directed && pointing === "left" && head("left")}
         <span className={`flex-1 bg-current ${large ? "h-[1.5px]" : "h-px"}`} />
         {directed && pointing === "right" && head("right")}
@@ -224,15 +224,15 @@ export function CategoryField({
           if (draftRef.current !== null) commit(draftRef.current);
           else setOpen(false);
         }}
-        className={`w-32 rounded-full px-3 py-1 text-center text-[12px] font-medium outline-none placeholder:font-normal placeholder:text-[#a79b8d] ${
-          shown === "" ? "bg-[#efe9e1] text-[#6d6258]" : TAG_TONE[kind]
-        } focus:ring-1 focus:ring-[#c69745]`}
+        className={`w-32 rounded-full px-3 py-1 text-center text-[12px] font-medium outline-none placeholder:font-normal placeholder:text-(color:--c-a79b8d) ${
+          shown === "" ? "bg-(color:--c-efe9e1) text-(color:--c-6d6258)" : TAG_TONE[kind]
+        } focus:ring-1 focus:ring-(color:--c-c69745)`}
       />
       {open && !locked && (
         <span
           role="listbox"
           aria-label={`${label}清单`}
-          className="absolute left-0 top-full z-20 mt-1 block max-h-64 w-48 overflow-y-auto rounded-xl border border-[#e0d6c9] bg-white p-1 text-left shadow-lg"
+          className="absolute left-0 top-full z-20 mt-1 block max-h-64 w-48 overflow-y-auto rounded-xl border border-(color:--c-e0d6c9) bg-white p-1 text-left shadow-lg"
         >
           {options.map((name) => (
             <span
@@ -245,7 +245,7 @@ export function CategoryField({
                 commit(name);
                 inputRef.current?.blur();
               }}
-              className={`block cursor-pointer truncate rounded-lg px-2.5 py-1.5 text-[13px] ${name === value ? "bg-[#f4efe8] font-medium text-[#4d4540]" : "text-[#5a5149] hover:bg-[#f7f3ee]"}`}
+              className={`block cursor-pointer truncate rounded-lg px-2.5 py-1.5 text-[13px] ${name === value ? "bg-(color:--c-f4efe8) font-medium text-(color:--c-4d4540)" : "text-(color:--c-5a5149) hover:bg-(color:--c-f7f3ee)"}`}
             >
               {name}
             </span>
@@ -259,7 +259,7 @@ export function CategoryField({
                 commit(typed);
                 inputRef.current?.blur();
               }}
-              className="block cursor-pointer truncate rounded-lg px-2.5 py-1.5 text-[13px] text-[#927044] hover:bg-[#f7f3ee]"
+              className="block cursor-pointer truncate rounded-lg px-2.5 py-1.5 text-[13px] text-(color:--c-927044) hover:bg-(color:--c-f7f3ee)"
             >
               ＋ 新分类「{typed}」
             </span>
@@ -272,7 +272,7 @@ export function CategoryField({
               commit("");
               inputRef.current?.blur();
             }}
-            className={`block cursor-pointer rounded-lg px-2.5 py-1.5 text-[13px] ${value === "" ? "bg-[#f4efe8] font-medium text-[#4d4540]" : "text-[#8b8177] hover:bg-[#f7f3ee]"}`}
+            className={`block cursor-pointer rounded-lg px-2.5 py-1.5 text-[13px] ${value === "" ? "bg-(color:--c-f4efe8) font-medium text-(color:--c-4d4540)" : "text-(color:--c-8b8177) hover:bg-(color:--c-f7f3ee)"}`}
           >
             {UNCATEGORIZED}
           </span>

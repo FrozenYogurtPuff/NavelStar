@@ -100,16 +100,16 @@ export function HandoffSheet({
     return (
       <div key={key} data-handoff-row={key}>
         <dt className="flex flex-wrap items-baseline gap-x-2">
-          <span className="leading-5 text-[#5c554e]" style={look.title}>
+          <span className="leading-5 text-(color:--c-5c554e)" style={look.title}>
             {HANDOFF_LABELS[key]}
           </span>
           {hint !== null && (
-            <span data-handoff-row-hint="" className="text-[11px] leading-4 text-[#a0958a]">
+            <span data-handoff-row-hint="" className="text-[11px] leading-4 text-(color:--c-a0958a)">
               {hint}
             </span>
           )}
         </dt>
-        <dd className={`mt-0.5 break-words text-[#3f3934] ${sheetTextClass(key, density)}`} style={{ whiteSpace: "pre-wrap" }}>
+        <dd className={`mt-0.5 break-words text-(color:--c-3f3934) ${sheetTextClass(key, density)}`} style={{ whiteSpace: "pre-wrap" }}>
           {editing && edit !== null ? (
             <EditBox
               keyName={key as keyof Draft}
@@ -167,7 +167,7 @@ function WhereText({ where, jump }: { where: HandoffWhere; jump: ReturnType<type
         )}
       </span>
       {where.opening !== null && (
-        <span data-handoff-opening="" className="mt-0.5 block text-[11px] leading-4 text-[#a0958a]">
+        <span data-handoff-opening="" className="mt-0.5 block text-[11px] leading-4 text-(color:--c-a0958a)">
           {where.opening}
         </span>
       )}
@@ -178,7 +178,7 @@ function WhereText({ where, jump }: { where: HandoffWhere; jump: ReturnType<type
 /** 组名：淡一档、下面一条细线（对话框里还没放进提议列表那一组也用它；~~没记进清单~~）。 */
 export function SheetGroupTitle({ density, children }: { density: SheetDensity; children: ReactNode }) {
   return (
-    <h3 data-handoff-group-title="" className="border-b border-[#ece3d6] pb-1 leading-5 text-[#8d8277]" style={LOOK[density].group}>
+    <h3 data-handoff-group-title="" className="border-b border-(color:--c-ece3d6) pb-1 leading-5 text-(color:--c-8d8277)" style={LOOK[density].group}>
       {children}
     </h3>
   );
@@ -214,7 +214,7 @@ function EditBox({
         <GrowingField label={label} value={value} textClass={textClass} onChange={onChange} />
       )}
       {current !== null && current !== value && (
-        <p data-handoff-current="" className="mt-0.5 text-[12px] leading-5 text-[#9a5a00]">
+        <p data-handoff-current="" className="mt-0.5 text-[12px] leading-5 text-(color:--c-9a5a00)">
           现在那一版：{current === "" ? "（空着）" : current}
         </p>
       )}

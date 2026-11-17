@@ -89,18 +89,18 @@ type RosterListProps = {
 export function RosterList({ roster, current, selected, onSelect }: RosterListProps) {
   if (roster === null) return null;
   if (roster.length === 0) {
-    return <p className="mt-3 text-[12px] text-[#a1968b]">{ROSTER_EMPTY}</p>;
+    return <p className="mt-3 text-[12px] text-(color:--c-a1968b)">{ROSTER_EMPTY}</p>;
   }
   return (
     <div
       role="radiogroup"
       aria-label={ROSTER_LABEL}
-      className="mt-3 max-h-40 overflow-y-auto rounded-lg border border-[#e1d8ce] bg-white"
+      className="mt-3 max-h-40 overflow-y-auto rounded-lg border border-(color:--c-e1d8ce) bg-white"
     >
       {roster.map((name) => (
         <label
           key={name}
-          className="flex cursor-pointer items-center gap-2 px-3 py-2 text-[13px] text-[#3f3934] transition hover:bg-[#f7f3ec]"
+          className="flex cursor-pointer items-center gap-2 px-3 py-2 text-[13px] text-(color:--c-3f3934) transition hover:bg-(color:--c-f7f3ec)"
         >
           <input
             type="radio"
@@ -112,7 +112,7 @@ export function RosterList({ roster, current, selected, onSelect }: RosterListPr
               框，works root 在哪儿由程序决定，作者不需要知道。 */}
           <span className="min-w-0 truncate">{displayPackageName(name)}</span>
           {samePackage(name, current) && (
-            <span className="shrink-0 text-[12px] text-[#8d8277]">现在开着</span>
+            <span className="shrink-0 text-[12px] text-(color:--c-8d8277)">现在开着</span>
           )}
         </label>
       ))}
@@ -150,29 +150,29 @@ export function CreatePackageField({
   const problem = packageNameProblem(value);
   return (
     <>
-      <p className="mt-4 text-[13px] leading-6 text-[#6b6058]">{CREATE_EXPLANATION}</p>
+      <p className="mt-4 text-[13px] leading-6 text-(color:--c-6b6058)">{CREATE_EXPLANATION}</p>
       <div className="mt-2 flex items-center gap-3">
         <input
           type="text"
           value={value}
           aria-label={CREATE_LABEL}
           onChange={(event) => onChange(event.target.value)}
-          className="min-w-0 flex-1 rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#3f3934]"
+          className="min-w-0 flex-1 rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-2 text-[13px] text-(color:--c-3f3934)"
         />
         <button
           type="button"
           disabled={problem !== null || busy || blocked !== null}
           onClick={onCreate}
-          className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
+          className="shrink-0 rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-not-allowed disabled:text-(color:--c-b5aca2)"
         >
           {creating ? "正在新建…" : CREATE_ACTION}
         </button>
       </div>
       {problem !== null && (
-        <p className="mt-2 text-[12px] leading-5 text-[#a1968b]">{problem}</p>
+        <p className="mt-2 text-[12px] leading-5 text-(color:--c-a1968b)">{problem}</p>
       )}
       {blocked !== null && (
-        <p data-live-locked-reason="" className="mt-2 text-[12px] leading-5 text-[#a1968b]">{blocked}</p>
+        <p data-live-locked-reason="" className="mt-2 text-[12px] leading-5 text-(color:--c-a1968b)">{blocked}</p>
       )}
     </>
   );

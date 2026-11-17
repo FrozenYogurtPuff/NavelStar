@@ -124,25 +124,25 @@ export function TimeMoveHost({ children }: { children: ReactNode }) {
           role="dialog"
           aria-modal="true"
           aria-label="挪时间点确认"
-          className={`fixed inset-0 ${LAYER.confirm} grid place-items-center bg-[#172c2a]/35 p-6`}
+          className={`fixed inset-0 ${LAYER.confirm} grid place-items-center bg-(color:--c-172c2a)/35 p-6`}
         >
-          <div className="w-[420px] max-w-full rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] p-6 shadow-2xl">
-            <p className="text-[14px] leading-6 text-[#3f3934]">{asking.ask.lead}</p>
+          <div className="w-[420px] max-w-full rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) p-6 shadow-2xl">
+            <p className="text-[14px] leading-6 text-(color:--c-3f3934)">{asking.ask.lead}</p>
             {asking.ask.after !== "" && (
-              <p className="mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-6 text-[#9a5a00]">{asking.ask.after}</p>
+              <p className="mt-2 rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[13px] leading-6 text-(color:--c-9a5a00)">{asking.ask.after}</p>
             )}
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => answer(false)}
-                className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+                className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec)"
               >
                 取消
               </button>
               <button
                 type="button"
                 onClick={() => answer(true)}
-                className="rounded-lg bg-[#172c2a] px-4 py-2 text-[13px] text-[#f6e7b0] transition hover:bg-[#22403c]"
+                className="rounded-lg bg-(color:--c-172c2a) px-4 py-2 text-[13px] text-(color:--c-f6e7b0) transition hover:bg-(color:--c-22403c)"
               >
                 仍然挪
               </button>

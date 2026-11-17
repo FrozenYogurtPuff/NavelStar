@@ -592,26 +592,26 @@ function Occurrence({
   after: string;
 }) {
   return (
-    <p className="font-serif text-[14px] leading-7 text-[#8b8177]">
+    <p className="font-serif text-[14px] leading-7 text-(color:--c-8b8177)">
       {before}
-      <span className="rounded bg-[#f0ead9] px-0.5 text-[#5a5149]">{hit}</span>
+      <span className="rounded bg-(color:--c-f0ead9) px-0.5 text-(color:--c-5a5149)">{hit}</span>
       {after}
     </p>
   );
 }
 
 const BUTTON =
-  "rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40";
+  "rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:opacity-40";
 
 /**
  * 卡上那一行按钮：比 `BUTTON` 收一档（作者 2026-09-23：「侧边卡片的预览面积进一步缩小」），应用 / 放弃 / 继续抽卡
  * 在一张侧栏卡的宽度里排得成一行。~~应用 / 放弃 / 改一改 / 在此基础上修改~~（作者 2026-10-11 后两颗合成「继续抽卡」）。
  */
 /** 弱一档的字按钮（卡组里的「舍弃全部」：不抢「应用本版」）。 */
-const WEAK_CARD_BUTTON = "rounded px-1 py-1 text-[12px] text-[#a0958a] transition hover:text-[#5c554e] disabled:cursor-not-allowed disabled:text-[#c9c2b8]";
+const WEAK_CARD_BUTTON = "rounded px-1 py-1 text-[12px] text-(color:--c-a0958a) transition hover:text-(color:--c-5c554e) disabled:cursor-not-allowed disabled:text-(color:--c-c9c2b8)";
 
 const CARD_BUTTON =
-  "rounded-md border border-[#d8cfc4] bg-white px-2 py-0.5 text-[12px] leading-5 text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40";
+  "rounded-md border border-(color:--c-d8cfc4) bg-white px-2 py-0.5 text-[12px] leading-5 text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:opacity-40";
 
 /**
  * 带图标的那几颗（作者 11-05：「覆盖应用是红色背景对勾icon，使用新版重做是绿色背景对勾icon，所有的继续抽卡都加上重试icon，放弃加上垃圾箱icon」）。
@@ -629,8 +629,8 @@ const CARD_ICON_BUTTON = `inline-flex items-center gap-1 ${CARD_BUTTON}`;
  */
 const CARD_TONED_BUTTON =
   "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[12px] leading-5 transition focus-visible:outline-2 focus-visible:outline-offset-1 disabled:opacity-40 disabled:grayscale";
-const OVERWRITE_BUTTON = `${CARD_TONED_BUTTON} border-[#e3bcbc] bg-[#f6e0e0] text-[#8a4b4b] hover:bg-[#efd2d2] focus-visible:outline-[#8a4b4b] disabled:hover:bg-[#f6e0e0]`;
-const REDO_NEW_BUTTON = `${CARD_TONED_BUTTON} border-[#a8cdb4] bg-[#dff0e2] text-[#2f6b41] hover:bg-[#cfe6d4] focus-visible:outline-[#2f6b41] disabled:hover:bg-[#dff0e2]`;
+const OVERWRITE_BUTTON = `${CARD_TONED_BUTTON} border-(color:--c-e3bcbc) bg-(color:--c-f6e0e0) text-(color:--c-8a4b4b) hover:bg-(color:--c-efd2d2) focus-visible:outline-(color:--c-8a4b4b) disabled:hover:bg-(color:--c-f6e0e0)`;
+const REDO_NEW_BUTTON = `${CARD_TONED_BUTTON} border-(color:--c-a8cdb4) bg-(color:--c-dff0e2) text-(color:--c-2f6b41) hover:bg-(color:--c-cfe6d4) focus-visible:outline-(color:--c-2f6b41) disabled:hover:bg-(color:--c-dff0e2)`;
 
 
 /**
@@ -644,7 +644,7 @@ const REDO_NEW_BUTTON = `${CARD_TONED_BUTTON} border-[#a8cdb4] bg-[#dff0e2] text
  * 没有底色也没有删除线，只是**前景色恰好同一串十六进制**。哪天为了在 `#f6e0e0`
  * 上看得清而把删除色调深，这三句不该跟着走。两个语义，各留各的一份。
  */
-const WARN_NOTE = "mt-2 text-[12px] leading-5 text-[#9c4c4c]";
+const WARN_NOTE = "mt-2 text-[12px] leading-5 text-(color:--c-9c4c4c)";
 
 /**
  * 读不出来那一档里的「再读一次」。
@@ -1304,12 +1304,12 @@ function Item({
         老写法的 `text.insert` 照旧说「将追加到本章末尾」。
       */}
       {paragraphLabel !== null && (verdict.outcome === "ready" || verdict.outcome === "drifted") && (
-        <p className="mt-2 text-[12px] leading-5 text-[#81766d]">{paragraphLabel}</p>
+        <p className="mt-2 text-[12px] leading-5 text-(color:--c-81766d)">{paragraphLabel}</p>
       )}
       {paragraphLabel === null &&
         item.kind === "text.insert" &&
         (verdict.outcome === "ready" || verdict.outcome === "drifted") && (
-          <p className="mt-2 text-[12px] leading-5 text-[#81766d]">将追加到本章末尾</p>
+          <p className="mt-2 text-[12px] leading-5 text-(color:--c-81766d)">将追加到本章末尾</p>
         )}
     </>
   );
@@ -1322,7 +1322,7 @@ function Item({
       {gap !== null && <p className={WARN_NOTE}>{gap}</p>}
       {/* 同上一句，也一直摆着：不说，作者采纳完看它没挪，会以为没生效。不是警告，用灰字（同段号那一句）。 */}
       {pinned !== null && (
-        <p data-card-note="beat-move-pinned" className="mt-2 text-[12px] leading-5 text-[#81766d]">
+        <p data-card-note="beat-move-pinned" className="mt-2 text-[12px] leading-5 text-(color:--c-81766d)">
           {pinned}
         </p>
       )}
@@ -1398,7 +1398,7 @@ function Item({
             ——作者要知道的是「为什么不能用、先做什么」，不是后端 422 的原文。也不摆「覆盖应用」（没有可应用的）和「使用新版重做」
             （线下的节点、卷里的章还在，重做还是这一句）；「放弃」照旧在。整行占满（`basis-full`），句子长。
           */
-          <span data-card-hint="" className="basis-full text-[12px] leading-5 text-[#9c4c4c]">
+          <span data-card-hint="" className="basis-full text-[12px] leading-5 text-(color:--c-9c4c4c)">
             {verdict.why}
           </span>
         )}
@@ -1413,7 +1413,7 @@ function Item({
               「原文已变」只留这么一句极短的（CONTROL 2026-09-23）：它还能用，只是要作者看一眼。**单占一行**（`basis-full`），按钮另起一行
               （作者 11-05：「按钮单起一行，不要和原文已变共行」；~~同一行里排在按钮前面~~：短的卡上「覆盖应用」挤在它后面）。
             */}
-            <span data-card-hint="" data-card-drift-hint="" className="basis-full text-[11px] text-[#9c7a4c]">
+            <span data-card-hint="" data-card-drift-hint="" className="basis-full text-[11px] text-(color:--c-9c7a4c)">
               原文已变
             </span>
             {/*
@@ -1421,7 +1421,7 @@ function Item({
               句子长；颜色同「原文已变」那几个字。
             */}
             {verdict.note !== undefined && (
-              <span data-card-drift-note="" className="basis-full text-[12px] leading-5 text-[#9c7a4c]">
+              <span data-card-drift-note="" className="basis-full text-[12px] leading-5 text-(color:--c-9c7a4c)">
                 {verdict.note}
               </span>
             )}
@@ -1475,7 +1475,7 @@ function Item({
           // §4.7。这不是一次批量写入：`adoptTogether` 按提议顺序逐条走**同一条**采纳通路，中途一条不成就停下。走 `decideCard`：
           // 胶囊停在这张卡上时，「应用」就是这一下（`deckFacts`）。
           <>
-            <span data-card-hint="" className="text-[11px] text-[#9c7a4c]">
+            <span data-card-hint="" className="text-[11px] text-(color:--c-9c7a4c)">
               {/* 「同一处」那一串说接在前几步后面；挂在待定的线 / 上级上的那一条说它挂在谁身上（C1 1.2）。 */}
               {chain?.of === "needs" && place === undefined ? chain.hint : stackedNote(together.itemIds.length - 1)}
             </span>
@@ -1493,7 +1493,7 @@ function Item({
           </>
         )}
         {waiting && (
-          <span data-card-hint="" className="text-[11px] text-[#9c7a4c]">
+          <span data-card-hint="" className="text-[11px] text-(color:--c-9c7a4c)">
             等同一处的前一步
           </span>
         )}
@@ -1502,12 +1502,12 @@ function Item({
             依赖的那条放弃了（C1 1.2 口径第 5 条）：同「删线时线下有节点」那一句的样子——说为什么采纳不了，不摆应用；「放弃」照旧在，
             状态不自动改，作者自己放弃。整行占满，句子可能连着说好几层（「挂在「C」底下，「C」排在已放弃的「B」后面」）。
           */
-          <span data-card-hint="" data-chain-blocked="" className="basis-full text-[12px] leading-5 text-[#9c4c4c]">
+          <span data-card-hint="" data-chain-blocked="" className="basis-full text-[12px] leading-5 text-(color:--c-9c4c4c)">
             {blocked}
           </span>
         )}
         {verdict.outcome === "ambiguous" && (
-          <span data-card-hint="" className="text-[11px] text-[#9c7a4c]">
+          <span data-card-hint="" className="text-[11px] text-(color:--c-9c7a4c)">
             有 {verdict.occurrences.length} 处一样，指一处
           </span>
         )}
@@ -1579,7 +1579,7 @@ function Item({
       // 已删除那几轮里：不摆那一行按钮（应用 / 放弃 / 继续抽卡），换成一行小字（DELETEDRO）。
       footer={
         inDeleted ? (
-          <p data-card-note="deleted-readonly" className="mt-2 text-[12px] leading-5 text-[#81766d]">
+          <p data-card-note="deleted-readonly" className="mt-2 text-[12px] leading-5 text-(color:--c-81766d)">
             {DELETED_READONLY_NOTE}
           </p>
         ) : (
@@ -1600,7 +1600,7 @@ export const DELETED_READONLY_NOTE = "撤回删除后可以处理";
 function AuthorEdited({ item }: { item: ChangeItemView }) {
   if (!item.editedByAuthor) return null;
   return (
-    <span data-author-edited="" className="rounded bg-[#ece5da] px-1.5 py-0.5 text-[11px] font-normal text-[#81766d]">
+    <span data-author-edited="" className="rounded bg-(color:--c-ece5da) px-1.5 py-0.5 text-[11px] font-normal text-(color:--c-81766d)">
       作者已改
     </span>
   );
@@ -1625,7 +1625,7 @@ function AuthorEditRow({ item, work, actions }: { item: ChangeItemView; work: Wo
           type="button"
           aria-expanded={open}
           onClick={stopRow(() => setOpen(!open))}
-          className="inline-flex items-center gap-1 text-[#9a8f84] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
+          className="inline-flex items-center gap-1 text-(color:--c-9a8f84) underline decoration-(color:--c-d8cfc4) underline-offset-2 hover:text-(color:--c-5a5149)"
         >
           <Chevron open={open} className="!h-[1em] !w-[1em]" />
           {open ? "收起 AI 原稿" : "看 AI 原稿"}
@@ -1634,19 +1634,19 @@ function AuthorEditRow({ item, work, actions }: { item: ChangeItemView; work: Wo
           type="button"
           disabled={actions.busyId !== null}
           onClick={stopRow(() => actions.resetToAi(item))}
-          className="inline-flex items-center gap-1 text-[#9a8f84] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149] disabled:opacity-40"
+          className="inline-flex items-center gap-1 text-(color:--c-9a8f84) underline decoration-(color:--c-d8cfc4) underline-offset-2 hover:text-(color:--c-5a5149) disabled:opacity-40"
         >
           <Glyph name="undo" />
           恢复 AI 原稿
         </button>
       </div>
       {open && (
-        <div data-ai-original="" className="mt-1.5 rounded-lg border border-dashed border-[#e2d7c8] bg-white/60 px-2.5 py-2">
-          <div className="mb-1 text-[11px] text-[#a0958a]">AI 原稿</div>
+        <div data-ai-original="" className="mt-1.5 rounded-lg border border-dashed border-(color:--c-e2d7c8) bg-white/60 px-2.5 py-2">
+          <div className="mb-1 text-[11px] text-(color:--c-a0958a)">AI 原稿</div>
           {faces !== null ? (
             <CardFaces view={{ of: "faces", faces }} layoutKey={`${item.id}:ai`} faint={false} />
           ) : (
-            <p className="text-[12px] leading-5 text-[#81766d]">AI 原稿对着书里现在的字已经定位不住了。</p>
+            <p className="text-[12px] leading-5 text-(color:--c-81766d)">AI 原稿对着书里现在的字已经定位不住了。</p>
           )}
         </div>
       )}
@@ -1680,13 +1680,13 @@ type MergedRowData = {
  * 失败带一点点红灰（CONTROL 2026-09-23：「别用鲜艳色」）。
  */
 const STATUS_TONE: Readonly<Record<CardStatus, string>> = {
-  pending: "bg-[#f6ead6] text-[#8b5716]",
-  failed: "bg-[#ece4e2] text-[#86615c]",
-  adopted: "bg-[#e6ebe5] text-[#5d6d5e]",
-  rejected: "bg-[#e9e6e2] text-[#7d766f]",
-  superseded: "bg-[#e9e6e2] text-[#7d766f]",
-  stale: "bg-[#e9e6e2] text-[#7d766f]",
-  reverted: "bg-[#e9e6e2] text-[#7d766f]",
+  pending: "bg-(color:--c-f6ead6) text-(color:--c-8b5716)",
+  failed: "bg-(color:--c-ece4e2) text-(color:--c-86615c)",
+  adopted: "bg-(color:--c-e6ebe5) text-(color:--c-5d6d5e)",
+  rejected: "bg-(color:--c-e9e6e2) text-(color:--c-7d766f)",
+  superseded: "bg-(color:--c-e9e6e2) text-(color:--c-7d766f)",
+  stale: "bg-(color:--c-e9e6e2) text-(color:--c-7d766f)",
+  reverted: "bg-(color:--c-e9e6e2) text-(color:--c-7d766f)",
 };
 
 /** 提议类型 badge 打头的图标（`ui.tsx` 的 `Glyph`）：同一样东西在各处是同一个记号。 */
@@ -1726,7 +1726,7 @@ function CardBadges({
   children?: ReactNode;
 }) {
   const badges = kindBadges(kind);
-  const quietText = faint ? "text-[#9a938c]" : "text-[#6f665e]";
+  const quietText = faint ? "text-(color:--c-9a938c)" : "text-(color:--c-6f665e)";
   return (
     <div data-card-badges="" className="flex flex-wrap items-center gap-1.5">
       <span
@@ -1737,13 +1737,13 @@ function CardBadges({
         {STATUS_WORD[status]}
       </span>
       {badges !== null && (
-        <span data-family-badge={badges.family} className={`${PILL} gap-1 border border-[#e2dbd2] bg-white/60 ${quietText}`}>
+        <span data-family-badge={badges.family} className={`${PILL} gap-1 border border-(color:--c-e2dbd2) bg-white/60 ${quietText}`}>
           <Glyph name={FAMILY_GLYPH[badges.family]} className="text-[11px]" />
           {FAMILY_WORD[badges.family]}
         </span>
       )}
       {badges !== null && (
-        <span data-act-badge={badges.act} className={`${PILL} border border-[#e2dbd2] ${quietText}`}>
+        <span data-act-badge={badges.act} className={`${PILL} border border-(color:--c-e2dbd2) ${quietText}`}>
           {ACT_WORD[badges.act]}
         </span>
       )}
@@ -1753,7 +1753,7 @@ function CardBadges({
 }
 
 /** 压暗时的字色：比待处理那张卡的抬头低一档。 */
-const DIM_TITLE = "text-[#8c8680]";
+const DIM_TITLE = "text-(color:--c-8c8680)";
 
 /**
  * 一张提议卡的框：待处理、失败、已处理三种**同一个框**（作者 2026-09-23 那一版）。
@@ -1849,7 +1849,7 @@ function CardFrame({
       }
     >
       {why !== "" && (
-        <p data-card-rationale="" className="mb-1.5 text-[13px] leading-6 text-[#3f3934]">
+        <p data-card-rationale="" className="mb-1.5 text-[13px] leading-6 text-(color:--c-3f3934)">
           {why}
         </p>
       )}
@@ -1857,10 +1857,10 @@ function CardFrame({
         data-card=""
         className={`overflow-clip rounded-xl border px-3.5 py-2.5 transition-colors duration-150 motion-reduce:transition-none ${
           quiet
-            ? "border-[#e7e3dd] bg-[#f1efeb]"
+            ? "border-(color:--c-e7e3dd) bg-(color:--c-f1efeb)"
             : highlighted
-              ? "border-[#d8b775] bg-[#fdf7ec]"
-              : "border-[#e8e1d9] bg-[#faf7f1]"
+              ? "border-(color:--c-d8b775) bg-(color:--c-fdf7ec)"
+              : "border-(color:--c-e8e1d9) bg-(color:--c-faf7f1)"
         }`}
       >
         <div className="flex items-start gap-1">
@@ -1887,7 +1887,7 @@ function CardFrame({
             )}
           </div>
         </div>
-        <div className={`mt-1.5 text-[13px] font-medium leading-5 ${faint ? DIM_TITLE : "text-[#3f4844]"}`}>{title}</div>
+        <div className={`mt-1.5 text-[13px] font-medium leading-5 ${faint ? DIM_TITLE : "text-(color:--c-3f4844)"}`}>{title}</div>
         {view !== null &&
           (open ? (
             <div className="mt-2">
@@ -1906,8 +1906,8 @@ function CardFrame({
               data-card-expand=""
               aria-expanded={open}
               onClick={stopRow(() => setOpen(!open))}
-              className={`inline-flex items-center gap-0.5 text-[11px] underline decoration-[#d8cfc4] underline-offset-2 ${
-                faint ? "text-[#b3aba3]" : "text-[#9a8f84] hover:text-[#5a5149]"
+              className={`inline-flex items-center gap-0.5 text-[11px] underline decoration-(color:--c-d8cfc4) underline-offset-2 ${
+                faint ? "text-(color:--c-b3aba3)" : "text-(color:--c-9a8f84) hover:text-(color:--c-5a5149)"
               }`}
             >
               <Chevron open={open} className="!h-[1em] !w-[1em]" />
@@ -2006,7 +2006,7 @@ function SettledItem({
           <button
             type="button"
             data-lineage="replaced-by"
-            className="inline-flex items-center gap-1 text-[12px] text-[#8b7355] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
+            className="inline-flex items-center gap-1 text-[12px] text-(color:--c-8b7355) underline decoration-(color:--c-d8cfc4) underline-offset-2 hover:text-(color:--c-5a5149)"
             onClick={stopRow(() => reveal(replacedBy))}
           >
             <Glyph name="jump" />
@@ -2028,7 +2028,7 @@ function SettledItem({
       }
       details={
         paragraphLabel !== null ? (
-          <p className="mt-2 text-[12px] leading-5 text-[#8f867d]">{paragraphLabel}</p>
+          <p className="mt-2 text-[12px] leading-5 text-(color:--c-8f867d)">{paragraphLabel}</p>
         ) : undefined
       }
       notes={
@@ -2037,7 +2037,7 @@ function SettledItem({
             作者当初写的那句为什么（P2）。**要在卡上看得见**：他回头翻这条对话时，得知道自己当初说了什么。没写就不摆这一行。
           */}
           {outcomeNote !== null && (
-            <p data-outcome-note="" className="mt-1 text-[12px] leading-5 text-[#8f867d]">
+            <p data-outcome-note="" className="mt-1 text-[12px] leading-5 text-(color:--c-8f867d)">
               {item.status === "rejected" ? "放弃理由：" : "你写的："}
               {outcomeNote}
             </p>
@@ -2055,7 +2055,7 @@ function SettledItem({
                 <Glyph name="undo" />
                 撤回
               </button>
-              <p data-undo-blocked="" className="text-[12px] text-[#8f867d]">
+              <p data-undo-blocked="" className="text-[12px] text-(color:--c-8f867d)">
                 已无法撤回：{blocked}
               </p>
             </div>
@@ -2081,10 +2081,10 @@ function SettledItem({
                 只能看，见上面 `jump`；这里照旧不摆按钮。）
               */}
               {look === "revertible" && UNDO_SCOPE[item.kind] !== undefined && (
-                <p className="text-[12px] text-[#8f867d]">{UNDO_SCOPE[item.kind]}</p>
+                <p className="text-[12px] text-(color:--c-8f867d)">{UNDO_SCOPE[item.kind]}</p>
               )}
               {look === "modified" && (
-                <p className="text-[12px] text-[#8f867d]">{actions.undo.why(item) ?? UNDO_MODIFIED}</p>
+                <p className="text-[12px] text-(color:--c-8f867d)">{actions.undo.why(item) ?? UNDO_MODIFIED}</p>
               )}
             </div>
           )}
@@ -2141,7 +2141,7 @@ function DraftIssues({ item }: { item: ChangeItemView }) {
     <ul data-draft-issues="" className="mt-2 space-y-0.5">
       {issues.map((issue, at) => (
         // 同一条问题可能在同一段里出现两次（同一个名字出现两回），id 不唯一，位置就是身份。
-        <li key={at} className="text-[12px] leading-5 text-[#9c6b16]">
+        <li key={at} className="text-[12px] leading-5 text-(color:--c-9c6b16)">
           {draftIssueLine(issue, text)}
         </li>
       ))}
@@ -2233,7 +2233,7 @@ export function deckFacts(
 /** 卡标题旁那颗小锁（作者 10-21「锁定」）：它动到的东西锁着、或者全局锁定开着，「应用」按不下去；悬停说的同「应用」上那一句。 */
 function LockedMark({ title }: { title: string }) {
   return (
-    <span data-card-locked="" title={title} className="ml-1 inline-flex align-[-1px] text-[11px] text-[#81766d]">
+    <span data-card-locked="" title={title} className="ml-1 inline-flex align-[-1px] text-[11px] text-(color:--c-81766d)">
       <Glyph name="lock" />
       <span className="sr-only">已锁定</span>
     </span>
@@ -2405,18 +2405,18 @@ function Refine({
   return (
     <div className="mt-2">
       {/* 抬头（CONTROL 2026-10-11 定）：框是干什么的，一眼看得出；读屏名同一个词（下面那个输入框）。 */}
-      <p className="mb-1 text-[12px] font-medium leading-5 text-[#5a5149]">继续抽卡</p>
+      <p className="mb-1 text-[12px] font-medium leading-5 text-(color:--c-5a5149)">继续抽卡</p>
       {redo && (
         // 作者得知道这一下会替他说什么，否则「继续抽卡」是一颗黑箱按钮。那一整段原文不摆，
         // 摆的是它要干的事。
-        <p className="mb-1 text-[12px] leading-5 text-[#81766d]">
+        <p className="mb-1 text-[12px] leading-5 text-(color:--c-81766d)">
           会让 agent 按现在的原文重出一版。想补一句为什么，写在下面（可以不写）。
         </p>
       )}
       <textarea
         aria-label="继续抽卡"
         placeholder="想让它怎么改？可以不写，直接再抽一版"
-        className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2 py-1.5 text-[13px] leading-6 text-[#5a5149]"
+        className="w-full rounded-lg border border-(color:--c-d8cfc4) bg-white px-2 py-1.5 text-[13px] leading-6 text-(color:--c-5a5149)"
         rows={2}
         value={refine.text}
         // 在框里点一下是去放光标的，不是去点这一条。不拦住，作者每挪一次光标正文就翻一次预览。
@@ -2538,7 +2538,7 @@ function SameSpotSummary({
   return (
     <div data-same-spot-summary="">
       <CollectionHead name={name} count={items.length} />
-      <p className="text-[12px] leading-5 text-[#81766d]">这一处被连着改了 {items.length} 次</p>
+      <p className="text-[12px] leading-5 text-(color:--c-81766d)">这一处被连着改了 {items.length} 次</p>
       {!headerOnly && row !== undefined && (
         <div data-same-spot-result="" className="mt-1.5">
           {full ? (
@@ -2552,7 +2552,7 @@ function SameSpotSummary({
               data-card-expand=""
               aria-expanded={full}
               onClick={() => setFull(!full)}
-              className="inline-flex items-center gap-0.5 text-[11px] text-[#9a8f84] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
+              className="inline-flex items-center gap-0.5 text-[11px] text-(color:--c-9a8f84) underline decoration-(color:--c-d8cfc4) underline-offset-2 hover:text-(color:--c-5a5149)"
             >
               <Chevron open={full} className="!h-[1em] !w-[1em]" />
               {full ? "收起" : "展开"}
@@ -2593,13 +2593,13 @@ function CollectionHead({ name, count }: { name: string | null; count: number })
   return (
     <div data-collection-head="" className="flex items-center gap-2 pr-8">
       {name !== null && (
-        <span data-collection-name="" className="text-[13px] font-medium leading-6 text-[#3f4844]">
+        <span data-collection-name="" className="text-[13px] font-medium leading-6 text-(color:--c-3f4844)">
           {name}
         </span>
       )}
       <span
         data-collection-count=""
-        className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-[#d6cbbd] bg-white px-1.5 text-[11px] font-medium leading-none tabular-nums text-[#6b6158]"
+        className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-(color:--c-d6cbbd) bg-white px-1.5 text-[11px] font-medium leading-none tabular-nums text-(color:--c-6b6158)"
       >
         {count}
       </span>
@@ -2640,7 +2640,7 @@ function CollectionLines({
   reveal: ((itemId: string) => void) | null;
 }) {
   return (
-    <ul data-collection-lines="" className="mt-2 divide-y divide-[#ebe3d8] border-t border-[#ebe3d8]">
+    <ul data-collection-lines="" className="mt-2 divide-y divide-(color:--c-ebe3d8) border-t border-(color:--c-ebe3d8)">
       {items.map((item) => {
         const status = cardStatusOf(item, failed);
         const why = item.rationale.trim();
@@ -2666,14 +2666,14 @@ function CollectionLines({
               */}
               <span
                 data-proposal-group-line=""
-                className="min-w-0 flex-1 truncate text-[12px] leading-5 text-[#6f655c] group-enabled:group-hover:text-[#5a5149]"
+                className="min-w-0 flex-1 truncate text-[12px] leading-5 text-(color:--c-6f655c) group-enabled:group-hover:text-(color:--c-5a5149)"
               >
-                <span className="text-[#5a5149]">{cardSubject(item, work)}</span>
+                <span className="text-(color:--c-5a5149)">{cardSubject(item, work)}</span>
                 {why !== "" && <span> — {why}</span>}
               </span>
               <span
                 data-line-status={status}
-                className="flex shrink-0 items-center gap-1 text-[11px] leading-5 text-[#7d7268]"
+                className="flex shrink-0 items-center gap-1 text-[11px] leading-5 text-(color:--c-7d7268)"
               >
                 <span
                   aria-hidden="true"
@@ -2763,7 +2763,7 @@ function CollectionBody({
   return (
     <>
       <CollectionLines items={items} work={work} failed={failed} reveal={reveal} />
-      <p data-proposal-group-status="" className="mt-1.5 text-[12px] leading-5 text-[#8b5716]">
+      <p data-proposal-group-status="" className="mt-1.5 text-[12px] leading-5 text-(color:--c-8b5716)">
         {groupStatusSentence(items.map((item) => cardStatusOf(item, failed)))}
       </p>
     </>
@@ -4319,9 +4319,9 @@ export function ChangeListPanel({
 
   if (failure !== null) {
     return (
-      <div className="rounded-xl border border-[#e1d8ce] bg-[#f7f4ef] px-3 py-2.5">
-        <p className="text-[13px] font-medium text-[#3f4844]">清单没读出来</p>
-        <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{failure}</p>
+      <div className="rounded-xl border border-(color:--c-e1d8ce) bg-(color:--c-f7f4ef) px-3 py-2.5">
+        <p className="text-[13px] font-medium text-(color:--c-3f4844)">清单没读出来</p>
+        <p className="mt-1 text-[12px] leading-5 text-(color:--c-81766d)">{failure}</p>
         <RetryRow onRetry={() => void reload({ after: "now", tag: activityNow.current })} />
       </div>
     );
@@ -4349,7 +4349,7 @@ export function ChangeListPanel({
   if (summaryOf !== undefined) {
     if (sets === null) {
       return (
-        <p data-layout-pending="" className="text-[12px] leading-5 text-[#81766d]">
+        <p data-layout-pending="" className="text-[12px] leading-5 text-(color:--c-81766d)">
           这几条正在从变更清单里读出来…
         </p>
       );
@@ -4371,7 +4371,7 @@ export function ChangeListPanel({
   if (sameSpotOf !== undefined) {
     if (sets === null) {
       return (
-        <p data-layout-pending="" className="text-[12px] leading-5 text-[#81766d]">
+        <p data-layout-pending="" className="text-[12px] leading-5 text-(color:--c-81766d)">
           这几条正在从变更清单里读出来…
         </p>
       );
@@ -4392,7 +4392,7 @@ export function ChangeListPanel({
   if (onlyItemId !== undefined) {
     if (sets === null) {
       return (
-        <p data-layout-pending="" className="px-1 py-2 text-[12px] leading-5 text-[#81766d]">
+        <p data-layout-pending="" className="px-1 py-2 text-[12px] leading-5 text-(color:--c-81766d)">
           这一条正在从变更清单里读出来…
         </p>
       );
@@ -4402,7 +4402,7 @@ export function ChangeListPanel({
       .find((entry) => entry.id === onlyItemId);
     if (one === undefined) {
       return (
-        <p className="px-1 py-2 text-[12px] leading-5 text-[#81766d]">
+        <p className="px-1 py-2 text-[12px] leading-5 text-(color:--c-81766d)">
           这一条提议已经不在变更清单上了。
         </p>
       );

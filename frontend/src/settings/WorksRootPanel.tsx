@@ -99,10 +99,10 @@ export function WorksRootPanel() {
   return (
     <div className="flex flex-col gap-4">
       {/* 说明在最上面，在作者动手之前。 */}
-      <p className="text-[12px] leading-5 text-[#a09585]">{WORKS_ROOT_EXPLANATION}</p>
+      <p className="text-[12px] leading-5 text-(color:--c-a09585)">{WORKS_ROOT_EXPLANATION}</p>
 
       {load.state === "failed" ? (
-        <p role="status" className="text-[13px] leading-5 text-[#5c554e]">
+        <p role="status" className="text-[13px] leading-5 text-(color:--c-5c554e)">
           没能读到当前的作品文件夹：{load.detail}
         </p>
       ) : null}
@@ -110,7 +110,7 @@ export function WorksRootPanel() {
       {root === null ? null : (
         <>
           <div>
-            <div className="mb-1.5 text-[13px] font-medium text-[#3f3934]">{WORKS_ROOT_LABEL}</div>
+            <div className="mb-1.5 text-[13px] font-medium text-(color:--c-3f3934)">{WORKS_ROOT_LABEL}</div>
             <input
               value={typed}
               onChange={(event) => setTyped(event.target.value)}
@@ -121,35 +121,35 @@ export function WorksRootPanel() {
               readOnly={locked}
               placeholder={WORKS_ROOT_PLACEHOLDER}
               aria-label={WORKS_ROOT_LABEL}
-              className="w-full min-w-0 rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#3f3934] outline-none read-only:bg-[#f2ede5] read-only:text-[#8b8377] placeholder:text-[#b5aca2]"
+              className="w-full min-w-0 rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-2 text-[13px] text-(color:--c-3f3934) outline-none read-only:bg-(color:--c-f2ede5) read-only:text-(color:--c-8b8377) placeholder:text-(color:--c-b5aca2)"
             />
-            <p className="mt-1.5 text-[12px] leading-5 text-[#a09585]">{WORKS_ROOT_BLANK_NOTE}</p>
+            <p className="mt-1.5 text-[12px] leading-5 text-(color:--c-a09585)">{WORKS_ROOT_BLANK_NOTE}</p>
           </div>
 
           {locked ? (
-            <p className="text-[12px] leading-5 text-[#a09585]">{WORKS_ROOT_ENV_NOTE}</p>
+            <p className="text-[12px] leading-5 text-(color:--c-a09585)">{WORKS_ROOT_ENV_NOTE}</p>
           ) : null}
 
           {/*
             **这一行就是这一格存在的理由。** 后端算出来的那条绝对路径，单独一个元素
             装着——作者要能一眼认出它，而不是从一句话里挑。
           */}
-          <div className="flex flex-wrap items-baseline gap-2 border-t border-[#e1d8ce] pt-4 text-[13px]">
-            <span className="font-medium text-[#3f3934]">{WORKS_ROOT_EFFECTIVE_LABEL}</span>
-            <span className="min-w-0 break-all text-[#5c554e]">{root.effective}</span>
+          <div className="flex flex-wrap items-baseline gap-2 border-t border-(color:--c-e1d8ce) pt-4 text-[13px]">
+            <span className="font-medium text-(color:--c-3f3934)">{WORKS_ROOT_EFFECTIVE_LABEL}</span>
+            <span className="min-w-0 break-all text-(color:--c-5c554e)">{root.effective}</span>
           </div>
 
           {root.exists ? null : (
-            <p className="text-[12px] leading-5 text-[#a09585]">{WORKS_ROOT_MISSING}</p>
+            <p className="text-[12px] leading-5 text-(color:--c-a09585)">{WORKS_ROOT_MISSING}</p>
           )}
         </>
       )}
 
-      <div className="flex items-center justify-between gap-3 border-t border-[#e1d8ce] pt-4">
+      <div className="flex items-center justify-between gap-3 border-t border-(color:--c-e1d8ce) pt-4">
         {notice === null ? (
           <span />
         ) : (
-          <p role="status" className="text-[13px] leading-5 text-[#5c554e]">
+          <p role="status" className="text-[13px] leading-5 text-(color:--c-5c554e)">
             {notice.kind === "saved" ? "已保存。" : `没能保存：${notice.detail}`}
           </p>
         )}
@@ -161,7 +161,7 @@ export function WorksRootPanel() {
             按钮唯一能干的事是把同一个值再写一遍。两种都禁掉。
           */
           disabled={saving || root === null || locked}
-          className="shrink-0 rounded-lg bg-[#172c2a] px-4 py-2 text-[13px] text-[#f6e7b0] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+          className="shrink-0 rounded-lg bg-(color:--c-172c2a) px-4 py-2 text-[13px] text-(color:--c-f6e7b0) transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)"
         >
           保存
         </button>

@@ -119,7 +119,7 @@ export function DebugPage() {
               type="button"
               data-debug-refresh=""
               onClick={() => setRefresh((value) => value + 1)}
-              className="inline-flex h-[26px] shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] border border-[#e1d8ce] bg-[#fffdf9] px-[9px] text-[12px] text-[#6b6058] shadow-sm transition-colors hover:bg-white"
+              className="inline-flex h-[26px] shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] border border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) px-[9px] text-[12px] text-(color:--c-6b6058) shadow-sm transition-colors hover:bg-white"
             >
               <Glyph name="history" className="text-[12px]" />
               刷新
@@ -127,14 +127,14 @@ export function DebugPage() {
           }
         />
         {threads.state === "ready" && threadList.length > 0 && threadId !== null && (
-          <label className="mx-[10px] mb-[6px] flex h-8 shrink-0 items-center rounded-[9px] border border-[#e1d8ce] bg-[#fffdf9] pl-[10px] pr-1 text-[12.5px] text-[#4d4540] focus-within:border-[#c59a62]">
-            <span className="mr-2 shrink-0 text-[#a1968b]">对话</span>
+          <label className="mx-[10px] mb-[6px] flex h-8 shrink-0 items-center rounded-[9px] border border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) pl-[10px] pr-1 text-[12.5px] text-(color:--c-4d4540) focus-within:border-(color:--c-c59a62)">
+            <span className="mr-2 shrink-0 text-(color:--c-a1968b)">对话</span>
             <select
               aria-label="选择对话"
               data-debug-thread=""
               value={threadId}
               onChange={(event) => pickThreadNow(event.target.value)}
-              className="min-w-0 flex-1 cursor-pointer truncate bg-transparent text-[#4d4540] outline-none"
+              className="min-w-0 flex-1 cursor-pointer truncate bg-transparent text-(color:--c-4d4540) outline-none"
             >
               {threadList.map((thread) => (
                 <option key={thread.threadId} value={thread.threadId}>
@@ -162,15 +162,15 @@ export function DebugPage() {
           </>
         )}
       </LeftRail>
-      <div data-debug-page="" data-page-scroll="debug:main" className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-[#fffdf9]">
+      <div data-debug-page="" data-page-scroll="debug:main" className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-(color:--c-fffdf9)">
         <TechInfo info={threads.state === "ready" ? threads.value.info : null} />
         <div className="mx-auto max-w-[900px] px-8 pb-12 pt-6">
           {threadId === null || roundId === null ? (
-            <p className="py-10 text-center text-[13px] text-[#a1968b]">{middleNote}</p>
+            <p className="py-10 text-center text-[13px] text-(color:--c-a1968b)">{middleNote}</p>
           ) : roundHere.state === "loading" ? (
-            <p className="py-10 text-center text-[13px] text-[#a1968b]">正在读取…</p>
+            <p className="py-10 text-center text-[13px] text-(color:--c-a1968b)">正在读取…</p>
           ) : roundHere.state === "failed" ? (
-            <p role="alert" className="py-10 text-center text-[13px] text-[#9a5a00]">
+            <p role="alert" className="py-10 text-center text-[13px] text-(color:--c-9a5a00)">
               这一轮读不出来：{roundHere.detail}
             </p>
           ) : (
@@ -183,13 +183,13 @@ export function DebugPage() {
 }
 
 const MARK_TONE: Record<RowMark["key"], string> = {
-  stopped: "bg-[#fdf1e6] text-[#9a5a00]",
-  failed: "bg-[#fdf1e6] text-[#a66060]",
-  compressed: "bg-[#55483f]/[0.08] text-[#6b6058]",
-  before: "bg-[#55483f]/[0.08] text-[#6b6058]",
-  not_sent: "bg-[#55483f]/[0.08] text-[#6b6058]",
-  unrecorded: "bg-[#55483f]/[0.08] text-[#6b6058]",
-  deleted: "bg-[#55483f]/[0.08] text-[#a1968b]",
+  stopped: "bg-(color:--c-fdf1e6) text-(color:--c-9a5a00)",
+  failed: "bg-(color:--c-fdf1e6) text-(color:--c-a66060)",
+  compressed: "bg-(color:--c-55483f)/[0.08] text-(color:--c-6b6058)",
+  before: "bg-(color:--c-55483f)/[0.08] text-(color:--c-6b6058)",
+  not_sent: "bg-(color:--c-55483f)/[0.08] text-(color:--c-6b6058)",
+  unrecorded: "bg-(color:--c-55483f)/[0.08] text-(color:--c-6b6058)",
+  deleted: "bg-(color:--c-55483f)/[0.08] text-(color:--c-a1968b)",
 };
 
 export function Mark({ mark }: { mark: RowMark }) {
@@ -212,13 +212,13 @@ function RoundRow({ row, on, onPick }: { row: DebugRoundRow; on: boolean; onPick
       className={`relative mx-[10px] flex shrink-0 flex-col gap-[3px] rounded-lg border px-2 py-[6px] text-left ${on ? LIST_ROW_ON : LIST_ROW_OFF}`}
     >
       <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px]">
-        <span className={`shrink-0 ${on ? "font-semibold text-[#38332e]" : "text-[#4d4540]"}`}>{roundName(row.number)}</span>
-        <span className="shrink-0 text-[11.5px] text-[#a1968b]">{shortTime(row.createdAt)}</span>
+        <span className={`shrink-0 ${on ? "font-semibold text-(color:--c-38332e)" : "text-(color:--c-4d4540)"}`}>{roundName(row.number)}</span>
+        <span className="shrink-0 text-[11.5px] text-(color:--c-a1968b)">{shortTime(row.createdAt)}</span>
         {marks.map((mark) => (
           <Mark key={mark.key} mark={mark} />
         ))}
       </span>
-      <span className="min-w-0 truncate text-[13px] text-[#4d4540]">{row.userMessage.trim() === "" ? "（没有字）" : truncate(row.userMessage, 60)}</span>
+      <span className="min-w-0 truncate text-[13px] text-(color:--c-4d4540)">{row.userMessage.trim() === "" ? "（没有字）" : truncate(row.userMessage, 60)}</span>
     </button>
   );
 }
@@ -247,12 +247,12 @@ function TechInfo({ info }: { info: DebugInfo | null }) {
         ]),
   ];
   return (
-    <section aria-label="技术信息" data-debug-tech="" className="flex items-start gap-3 border-b border-[#ece5db] bg-[#f7f3ee] px-8 py-2">
+    <section aria-label="技术信息" data-debug-tech="" className="flex items-start gap-3 border-b border-(color:--c-ece5db) bg-(color:--c-f7f3ee) px-8 py-2">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-1 text-[12px] leading-5">
-        <b className="shrink-0 font-semibold text-[#6b6058]">技术信息</b>
+        <b className="shrink-0 font-semibold text-(color:--c-6b6058)">技术信息</b>
         {items.map((item) => (
-          <span key={item.key} data-debug-tech-item={item.key} className="min-w-0 break-all text-[#4d4540]">
-            <span className="text-[#a1968b]">{item.label}</span> {item.value}
+          <span key={item.key} data-debug-tech-item={item.key} className="min-w-0 break-all text-(color:--c-4d4540)">
+            <span className="text-(color:--c-a1968b)">{item.label}</span> {item.value}
           </span>
         ))}
       </div>
@@ -269,14 +269,14 @@ function RoundView({ round, book }: { round: DebugRound; book: string }) {
     <article aria-label={roundName(round.number)} data-debug-round-view={round.roundId}>
       <header className="mb-4">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="font-serif text-[24px] font-semibold text-[#38332e]">{roundName(round.number)}</h1>
-          <span className="text-[12.5px] text-[#a1968b]">{shortTime(round.overview.createdAt)}</span>
+          <h1 className="font-serif text-[24px] font-semibold text-(color:--c-38332e)">{roundName(round.number)}</h1>
+          <span className="text-[12.5px] text-(color:--c-a1968b)">{shortTime(round.overview.createdAt)}</span>
           {marks.map((mark) => (
             <Mark key={mark.key} mark={mark} />
           ))}
         </div>
         {note !== null && (
-          <p data-debug-record-note="" className="mt-2 rounded-lg bg-[#f5f1eb] px-3 py-2 text-[12.5px] leading-5 text-[#6b6058]">
+          <p data-debug-record-note="" className="mt-2 rounded-lg bg-(color:--c-f5f1eb) px-3 py-2 text-[12.5px] leading-5 text-(color:--c-6b6058)">
             {note}
           </p>
         )}

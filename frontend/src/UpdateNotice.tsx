@@ -33,9 +33,9 @@ export function UpdateNotice() {
       role="status"
       aria-live="polite"
       data-update-notice={result.kind}
-      className={`pointer-events-auto fixed bottom-4 left-4 ${LAYER.dock} w-[200px] rounded-xl border border-[#e1d8ce] bg-[#fffdf9] px-3 pb-2 pt-2.5 text-[12.5px] leading-[1.6] shadow-[0_2px_10px_rgba(60,40,20,0.08)]`}
+      className={`pointer-events-auto fixed bottom-4 left-4 ${LAYER.dock} w-[200px] rounded-xl border border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) px-3 pb-2 pt-2.5 text-[12.5px] leading-[1.6] shadow-[0_2px_10px_var(--c-r60-40-20-0_08)]`}
     >
-      <p className={`break-words ${good ? "text-[#3f3934]" : "text-[#8a4b3c]"}`}>{updateNoticeText(result)}</p>
+      <p className={`break-words ${good ? "text-(color:--c-3f3934)" : "text-(color:--c-8a4b3c)"}`}>{updateNoticeText(result)}</p>
       <div className="mt-1 flex justify-end">
         <button
           type="button"
@@ -43,7 +43,7 @@ export function UpdateNotice() {
             setResult(null);
             void markUpdateSeen();
           }}
-          className="rounded-md px-1.5 text-[12px] leading-5 text-[#8d8277] transition hover:bg-[#f2ece3] hover:text-[#5c554e]"
+          className="rounded-md px-1.5 text-[12px] leading-5 text-(color:--c-8d8277) transition hover:bg-(color:--c-f2ece3) hover:text-(color:--c-5c554e)"
         >
           知道了
         </button>

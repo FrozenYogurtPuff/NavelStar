@@ -11,11 +11,11 @@ export function DeveloperPanel() {
   return (
     <div data-developer-panel="" className="flex flex-col gap-4">
       <div>
-        <label className="flex items-center gap-2 text-[13px] font-medium text-[#3f3934]">
+        <label className="flex items-center gap-2 text-[13px] font-medium text-(color:--c-3f3934)">
           <input type="checkbox" role="switch" data-developer-mode="" checked={on} onChange={(event) => setDeveloperMode(event.target.checked)} />
           {DEVELOPER_MODE_LABEL}
         </label>
-        <p className="mt-1 text-[12px] leading-5 text-[#a09585]">{DEVELOPER_MODE_HINT}</p>
+        <p className="mt-1 text-[12px] leading-5 text-(color:--c-a09585)">{DEVELOPER_MODE_HINT}</p>
       </div>
     </div>
   );

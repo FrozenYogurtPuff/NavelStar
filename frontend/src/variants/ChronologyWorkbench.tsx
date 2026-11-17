@@ -177,7 +177,7 @@ function Chart({
   */
   if (axis.columns.length === 0) {
     return (
-      <p className="px-6 py-10 text-[13px] leading-5 text-[#a0958a]">
+      <p className="px-6 py-10 text-[13px] leading-5 text-(color:--c-a0958a)">
         {mode === "node" ? "这条线上还没有节点。" : NO_VOLUMES_OR_CHAPTERS_YET}
       </p>
     );
@@ -259,9 +259,9 @@ function Chart({
                     aria-label={`${rowExpanded.has(row.id) ? "收起" : "展开"}时间分组 ${row.label}`}
                     title={row.label}
                     onClick={() => onToggleRow(row.id)}
-                    className="flex min-w-0 items-center gap-1 text-left text-[#a0958a] transition hover:text-[#6f655c]"
+                    className="flex min-w-0 items-center gap-1 text-left text-(color:--c-a0958a) transition hover:text-(color:--c-6f655c)"
                   >
-                    <Caret open={rowExpanded.has(row.id)} className="text-[#8b7f72]" />
+                    <Caret open={rowExpanded.has(row.id)} className="text-(color:--c-8b7f72)" />
                     <span className="min-w-0 truncate text-[12px] font-semibold uppercase tracking-[0.04em]">
                       {row.label}
                     </span>
@@ -272,7 +272,7 @@ function Chart({
                     aria-label={`跳到时间点 ${row.label}`}
                     title={row.label}
                     onClick={() => onOpenRow(row.id)}
-                    className="flex min-w-0 items-center gap-1 text-left text-[#6f655c] transition hover:text-[#3f3730]"
+                    className="flex min-w-0 items-center gap-1 text-left text-(color:--c-6f655c) transition hover:text-(color:--c-3f3730)"
                   >
                     {/* A moment keeps the caret's gutter, so its title lines up
                         with the titles around it, not with their arrows. */}
@@ -301,10 +301,10 @@ function Chart({
               type="button"
               aria-label={`收起 ${band.label}`}
               onClick={() => onToggle(band.id)}
-              className="flex h-full w-full items-center gap-1 truncate rounded px-2 text-left text-[13px] text-[#6f655c] transition hover:bg-[#e6ddd3]"
-              style={{ backgroundColor: "rgba(139,129,119,0.10)" }}
+              className="flex h-full w-full items-center gap-1 truncate rounded px-2 text-left text-[13px] text-(color:--c-6f655c) transition hover:bg-(color:--c-e6ddd3)"
+              style={{ backgroundColor: "var(--c-r139-129-119-0_10)" }}
             >
-              <Caret open className="text-[#8b7f72]" />
+              <Caret open className="text-(color:--c-8b7f72)" />
               <span className="truncate">{band.label}</span>
             </button>
           </foreignObject>
@@ -404,7 +404,7 @@ function Chart({
                       type="button"
                       aria-label={`展开 ${column.label}`}
                       onClick={() => onToggle(column.id)}
-                      className="text-[#8b7f72] transition hover:text-[#3f3730]"
+                      className="text-(color:--c-8b7f72) transition hover:text-(color:--c-3f3730)"
                     >
                       <Caret open={false} />
                     </button>
@@ -413,7 +413,7 @@ function Chart({
                     type="button"
                     onClick={() => onSelect(column)}
                     title={column.label}
-                    className="min-w-0 flex-1 truncate text-left text-[13px] leading-tight text-[#6f655c] transition hover:text-[#3f3730]"
+                    className="min-w-0 flex-1 truncate text-left text-[13px] leading-tight text-(color:--c-6f655c) transition hover:text-(color:--c-3f3730)"
                   >
                     {column.label}
                   </button>
@@ -421,7 +421,7 @@ function Chart({
                     <span
                       role="img"
                       aria-label={`${column.label} 有 ${column.conflicts} 处冲突标注`}
-                      className="shrink-0 text-[13px] leading-none text-[#a66060]"
+                      className="shrink-0 text-[13px] leading-none text-(color:--c-a66060)"
                     >
                       ⚠
                     </span>
@@ -533,7 +533,7 @@ export function ChronologySurface() {
 
   if (noLines && noNarrative) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0] px-4 pt-4 @min-[600px]:px-6 @min-[600px]:pt-5">
+      <div className="flex min-h-0 flex-1 flex-col bg-(color:--c-f8f5f0) px-4 pt-4 @min-[600px]:px-6 @min-[600px]:pt-5">
         <ChronologyLegend mode={mode} />
         <ChronologyEmpty text={CHRONOLOGY_NO_STORY_LINES} />
       </div>
@@ -541,13 +541,13 @@ export function ChronologySurface() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0]">
+    <div className="flex min-h-0 flex-1 flex-col bg-(color:--c-f8f5f0)">
       <ChronologyLegend mode={mode} />
       {/*
         工具条按这一块拿到的宽度排（容器在外面那一层，`paneFit.ts`）：放得下是三格（线｜两种排法｜图例），放不下就折行——线和排法
         一行、图例另起一行，再窄排法也另起一行。每颗按钮、每个图例的字都不拆开（`whitespace-nowrap`），宁可整颗换行。
       */}
-      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-[#e2d9cf] px-4 py-3 @min-[600px]:grid @min-[600px]:grid-cols-[1fr_auto_1fr] @min-[600px]:gap-4 @min-[600px]:px-6">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-(color:--c-e2d9cf) px-4 py-3 @min-[600px]:grid @min-[600px]:grid-cols-[1fr_auto_1fr] @min-[600px]:gap-4 @min-[600px]:px-6">
         <div className="hidden @min-[600px]:block">
           {/*
             ~~选线的下拉（色点 +「主线 ▾」）~~——作者 11-14 批的左侧导航：「时序图左栏按你说的，放线清单当图例」，左栏那张线的清单
@@ -556,7 +556,7 @@ export function ChronologySurface() {
           */}
         </div>
 
-        <div className="flex items-center rounded-xl bg-[#eee9e2] p-1">
+        <div className="flex items-center rounded-xl bg-(color:--c-eee9e2) p-1">
           {(
             [
               ["node", "计划节点序"],
@@ -569,8 +569,8 @@ export function ChronologySurface() {
               onClick={() => setMode(id)}
               className={`whitespace-nowrap rounded-lg px-3 py-2 text-[14px] font-medium transition @min-[600px]:px-4 ${
                 mode === id
-                  ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm"
-                  : "text-[#756b62] hover:bg-white/75"
+                  ? "bg-(color:--c-172c2a) text-(color:--c-f6e7b0) shadow-sm"
+                  : "text-(color:--c-756b62) hover:bg-white/75"
               }`}
             >
               {label}
@@ -579,17 +579,17 @@ export function ChronologySurface() {
         </div>
 
         {!lineless && (
-        <div className="flex flex-wrap items-center gap-3 text-[13px] text-[#8b8177] @min-[600px]:justify-end">
+        <div className="flex flex-wrap items-center gap-3 text-[13px] text-(color:--c-8b8177) @min-[600px]:justify-end">
           <span className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#7d7268]" />
+            <span className="inline-block h-2.5 w-2.5 rounded-full bg-(color:--c-7d7268)" />
             声明
           </span>
           <span className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#7d7268] opacity-55" />
+            <span className="inline-block h-2.5 w-2.5 rounded-full bg-(color:--c-7d7268) opacity-55" />
             继承
           </span>
           <span className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="inline-block h-2.5 w-2.5 rounded-full border border-dashed border-[#7d7268]" />
+            <span className="inline-block h-2.5 w-2.5 rounded-full border border-dashed border-(color:--c-7d7268)" />
             补间
           </span>
         </div>
@@ -620,7 +620,7 @@ export function ChronologySurface() {
         这一行只留自己的内边距。
       */}
       {!lineless && (
-      <div className="shrink-0 border-t border-[#eee6dd] px-4 pt-2 pb-2 text-[12px] text-[#a0958a] @min-[600px]:px-6">
+      <div className="shrink-0 border-t border-(color:--c-eee6dd) px-4 pt-2 pb-2 text-[12px] text-(color:--c-a0958a) @min-[600px]:px-6">
         纵轴是故事时间，横轴是叙述顺序。顺叙向右下走；某一列往上跳，就是插叙或倒叙。
         {mode === "chapter" &&
           " 一列有多个点，说明这一段内部时间不一致——展开看是哪一节拍。同色细线连着的，是同一个计划节点挂的几处正文。"}
@@ -696,7 +696,7 @@ function ChronologyLegend({ mode }: { mode: ChronologyMode }) {
  */
 function ChronologyEmpty({ text }: { text: string }) {
   return (
-    <p className="max-w-[640px] rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 px-5 py-4 text-[13px] leading-6 text-[#8a7f74]">
+    <p className="max-w-[640px] rounded-2xl border border-dashed border-(color:--c-d8cfc4) bg-white/55 px-5 py-4 text-[13px] leading-6 text-(color:--c-8a7f74)">
       {text}
     </p>
   );

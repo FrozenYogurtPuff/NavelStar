@@ -35,20 +35,20 @@ const LOOK = {
   /** 节点详情：同那一排按钮（`OutlineDetails.tsx` 的 `CHOICE`），选着的是大纲那一行小标签的紫。 */
   node: {
     trigger: "inline-flex min-h-7 max-w-full items-center gap-1 rounded-md px-2 py-0.5 text-left text-[12.5px] ring-1 transition disabled:cursor-default",
-    filled: "bg-[#ece5f1] text-[#5d4d72] ring-[#cbbbd9] enabled:hover:ring-[#b9a6cb]",
-    empty: "bg-[#f3efea] text-[#8d8176] ring-[#e0d6c9] enabled:hover:ring-[#c9b9d6]",
-    chip: "inline-flex min-h-7 max-w-full items-center gap-1 rounded-md bg-[#ece5f1] py-0.5 pl-2 pr-1 text-[12.5px] text-[#5d4d72] ring-1 ring-[#cbbbd9]",
-    add: "inline-flex min-h-7 items-center rounded-md bg-white px-2 py-0.5 text-[12.5px] text-[#927044] ring-1 ring-[#e4ddd5] transition hover:ring-[#c9b9d6]",
+    filled: "bg-(color:--c-ece5f1) text-(color:--c-5d4d72) ring-(color:--c-cbbbd9) enabled:hover:ring-(color:--c-b9a6cb)",
+    empty: "bg-(color:--c-f3efea) text-(color:--c-8d8176) ring-(color:--c-e0d6c9) enabled:hover:ring-(color:--c-c9b9d6)",
+    chip: "inline-flex min-h-7 max-w-full items-center gap-1 rounded-md bg-(color:--c-ece5f1) py-0.5 pl-2 pr-1 text-[12.5px] text-(color:--c-5d4d72) ring-1 ring-(color:--c-cbbbd9)",
+    add: "inline-flex min-h-7 items-center rounded-md bg-white px-2 py-0.5 text-[12.5px] text-(color:--c-927044) ring-1 ring-(color:--c-e4ddd5) transition hover:ring-(color:--c-c9b9d6)",
     gap: "mt-1 flex flex-wrap gap-1.5",
   },
   /** 设定卡 / 关系卡：同那一格原来的下拉（`TensedEditor.tsx` 的 `inputClass`）。 */
   card: {
     trigger:
-      "inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#e4ddd5] bg-white px-3 py-1.5 text-left text-[14px] outline-none transition focus:border-[#c69745] enabled:hover:border-[#d6c3a3] disabled:bg-[#f7f4ef] disabled:text-[#7b736c]",
-    filled: "text-[#3b3631]",
-    empty: "text-[#a0958a]",
-    chip: "inline-flex max-w-full items-center gap-1 rounded-md bg-[#f3efea] py-0.5 pl-2 pr-1 text-[14px] text-[#3b3631]",
-    add: "inline-flex items-center rounded-md px-2 py-0.5 text-[13px] text-[#927044] transition hover:bg-[#f7f3ee]",
+      "inline-flex max-w-full items-center gap-1.5 rounded-lg border border-(color:--c-e4ddd5) bg-white px-3 py-1.5 text-left text-[14px] outline-none transition focus:border-(color:--c-c69745) enabled:hover:border-(color:--c-d6c3a3) disabled:bg-(color:--c-f7f4ef) disabled:text-(color:--c-7b736c)",
+    filled: "text-(color:--c-3b3631)",
+    empty: "text-(color:--c-a0958a)",
+    chip: "inline-flex max-w-full items-center gap-1 rounded-md bg-(color:--c-f3efea) py-0.5 pl-2 pr-1 text-[14px] text-(color:--c-3b3631)",
+    add: "inline-flex items-center rounded-md px-2 py-0.5 text-[13px] text-(color:--c-927044) transition hover:bg-(color:--c-f7f3ee)",
     gap: "flex flex-wrap items-center gap-1.5 pt-1",
   },
 } as const;
@@ -147,7 +147,7 @@ export function OptionPicker({
             )}
           </span>
         ))}
-      {chosen.length === 0 && locked && <span className="text-[13px] text-[#b0a498]">未填</span>}
+      {chosen.length === 0 && locked && <span className="text-[13px] text-(color:--c-b0a498)">未填</span>}
       {!locked && (
         <button
           ref={anchorRef}
@@ -290,7 +290,7 @@ function OptionList({
       data-option-list=""
       role="presentation"
       style={place ?? { visibility: "hidden" }}
-      className={`fixed ${LAYER.popup} flex max-h-[320px] flex-col overflow-hidden rounded-xl border border-[#e0d6c9] bg-white p-1 text-left shadow-lg`}
+      className={`fixed ${LAYER.popup} flex max-h-[320px] flex-col overflow-hidden rounded-xl border border-(color:--c-e0d6c9) bg-white p-1 text-left shadow-lg`}
     >
       <input
         ref={inputRef}
@@ -307,10 +307,10 @@ function OptionList({
           setActive(0);
         }}
         onKeyDown={onKey}
-        className="mb-1 w-full shrink-0 rounded-lg bg-[#faf6ef] px-2.5 py-1.5 text-[13px] text-[#3b3631] outline-none ring-1 ring-[#ebe2d6] placeholder:text-[#c2b5a7] focus:bg-white focus:ring-[#d2ad6b]"
+        className="mb-1 w-full shrink-0 rounded-lg bg-(color:--c-faf6ef) px-2.5 py-1.5 text-[13px] text-(color:--c-3b3631) outline-none ring-1 ring-(color:--c-ebe2d6) placeholder:text-(color:--c-c2b5a7) focus:bg-white focus:ring-(color:--c-d2ad6b)"
       />
       <div id={listId} role="listbox" aria-label={`「${label}」的选项`} aria-multiselectable={multi || undefined} className="min-h-0 overflow-y-auto">
-        {items.length === 0 && <div className="px-2.5 py-1.5 text-[13px] text-[#b0a498]">没有对得上的选项</div>}
+        {items.length === 0 && <div className="px-2.5 py-1.5 text-[13px] text-(color:--c-b0a498)">没有对得上的选项</div>}
         {items.map((item, index) => {
           const picked = isChosen(item.id);
           return (
@@ -327,11 +327,11 @@ function OptionList({
               }}
               onMouseEnter={() => setActive(index)}
               className={`flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] ${
-                index === current ? "bg-[#f4efe8]" : ""
-              } ${item.id === null ? "text-[#8b8177]" : picked ? "font-medium text-[#4d4540]" : "text-[#5a5149]"}`}
+                index === current ? "bg-(color:--c-f4efe8)" : ""
+              } ${item.id === null ? "text-(color:--c-8b8177)" : picked ? "font-medium text-(color:--c-4d4540)" : "text-(color:--c-5a5149)"}`}
             >
               {multi && (
-                <span aria-hidden="true" className={`w-3 shrink-0 text-[12px] ${picked ? "text-[#7d6a93]" : "text-transparent"}`}>
+                <span aria-hidden="true" className={`w-3 shrink-0 text-[12px] ${picked ? "text-(color:--c-7d6a93)" : "text-transparent"}`}>
                   ✓
                 </span>
               )}

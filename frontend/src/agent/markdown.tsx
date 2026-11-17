@@ -583,7 +583,7 @@ function inline(text: string): ReactNode[] {
       out.push(
         <code
           key={key++}
-          className="rounded bg-[#f2ede6] px-1 font-mono text-[0.92em] text-[#75695f]"
+          className="rounded bg-(color:--c-f2ede6) px-1 font-mono text-[0.92em] text-(color:--c-75695f)"
         >
           {code[1]}
         </code>,
@@ -608,7 +608,7 @@ function inline(text: string): ReactNode[] {
         <span key={key++}>
           {link[1]}
           {link[1] === "" ? "" : " "}
-          <span className="break-all text-[0.92em] text-[#a0958a]">{link[2]}</span>
+          <span className="break-all text-[0.92em] text-(color:--c-a0958a)">{link[2]}</span>
         </span>,
       );
       i += link[0].length;
@@ -627,7 +627,7 @@ function inline(text: string): ReactNode[] {
     if (strong !== null) {
       flush();
       out.push(
-        <strong key={key++} className="font-medium text-[#3f4844]">
+        <strong key={key++} className="font-medium text-(color:--c-3f4844)">
           {inline(text.slice(...strong.inner))}
         </strong>,
       );
@@ -669,12 +669,12 @@ const HEADING_TAG = { 1: "h4", 2: "h4", 3: "h5", 4: "h6", 5: "h6", 6: "h6" } as 
  * 5、6 级照单子和 4 级同一档。
  */
 const HEADING_CLASS: Record<Level, string> = {
-  1: "mt-3 text-[1.3em] font-semibold leading-snug text-[#3f4844]",
-  2: "mt-3 text-[1.2em] font-semibold leading-snug text-[#3f4844]",
-  3: "mt-2.5 text-[1.1em] font-semibold text-[#3f4844]",
-  4: "mt-2 font-semibold text-[#3f4844]",
-  5: "mt-2 font-semibold text-[#3f4844]",
-  6: "mt-2 font-semibold text-[#3f4844]",
+  1: "mt-3 text-[1.3em] font-semibold leading-snug text-(color:--c-3f4844)",
+  2: "mt-3 text-[1.2em] font-semibold leading-snug text-(color:--c-3f4844)",
+  3: "mt-2.5 text-[1.1em] font-semibold text-(color:--c-3f4844)",
+  4: "mt-2 font-semibold text-(color:--c-3f4844)",
+  5: "mt-2 font-semibold text-(color:--c-3f4844)",
+  6: "mt-2 font-semibold text-(color:--c-3f4844)",
 };
 
 /** 套几层用什么点：最外层实心圆，往里空心圆、方块（同浏览器默认，只是这里每层都写明）。 */
@@ -741,7 +741,7 @@ const ALIGN_STYLE: Record<Exclude<Align, null>, CSSProperties> = {
  * 还看得清（`.tmp/collab-markdown/3-…` 那张截图）。
  */
 function renderTable(block: Extract<Block, { kind: "table" }>, key: number): ReactNode {
-  const cell = "border border-[#cdbfb0] px-2 py-1 align-top";
+  const cell = "border border-(color:--c-cdbfb0) px-2 py-1 align-top";
   const body = (text: string) => (
     <div className="min-w-[5em] max-w-[16em] break-words">{inline(text.replace(/\\\|/g, "|"))}</div>
   );
@@ -758,7 +758,7 @@ function renderTable(block: Extract<Block, { kind: "table" }>, key: number): Rea
               <th
                 key={column}
                 style={align(column)}
-                className={`${cell} bg-[#f2ede6] text-left font-medium text-[#3f4844]`}
+                className={`${cell} bg-(color:--c-f2ede6) text-left font-medium text-(color:--c-3f4844)`}
               >
                 {body(text)}
               </th>
@@ -798,9 +798,9 @@ function renderBlock(block: Block, key: number): ReactNode {
           恰好是围栏块唯一带的元信息。
         */}
         {block.lang !== "" && (
-          <div className="text-[0.9em] text-[#a0958a]">{block.lang}</div>
+          <div className="text-[0.9em] text-(color:--c-a0958a)">{block.lang}</div>
         )}
-        <pre className="overflow-x-auto rounded-lg bg-[#f2ede6] p-2 font-mono text-[0.92em] leading-5 text-[#75695f]">
+        <pre className="overflow-x-auto rounded-lg bg-(color:--c-f2ede6) p-2 font-mono text-[0.92em] leading-5 text-(color:--c-75695f)">
           {block.lines.join("\n")}
         </pre>
       </div>
@@ -810,7 +810,7 @@ function renderBlock(block: Block, key: number): ReactNode {
     return (
       <blockquote
         key={key}
-        className="mt-1.5 whitespace-pre-wrap border-l-2 border-[#ded5ca] pl-2 text-[#a0958a]"
+        className="mt-1.5 whitespace-pre-wrap border-l-2 border-(color:--c-ded5ca) pl-2 text-(color:--c-a0958a)"
       >
         {inline(block.lines.join("\n"))}
       </blockquote>
@@ -819,7 +819,7 @@ function renderBlock(block: Block, key: number): ReactNode {
   if (block.kind === "list") return renderList(block, 0, key);
   if (block.kind === "table") return renderTable(block, key);
   if (block.kind === "rule") {
-    return <hr key={key} className="my-2 border-t border-[#ece5dc]" />;
+    return <hr key={key} className="my-2 border-t border-(color:--c-ece5dc)" />;
   }
   return (
     <p key={key} className="mt-1 whitespace-pre-wrap">

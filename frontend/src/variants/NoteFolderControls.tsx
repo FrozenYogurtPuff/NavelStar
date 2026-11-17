@@ -195,7 +195,7 @@ export function MenuButton({
           role="menu"
           aria-label={label}
           onKeyDown={onMenuKeyDown}
-          className={`absolute right-0 z-20 min-w-[116px] rounded-lg border border-[#e3d9cc] bg-white py-1 shadow-[0_8px_22px_rgba(73,58,43,0.16)] ${
+          className={`absolute right-0 z-20 min-w-[116px] rounded-lg border border-(color:--c-e3d9cc) bg-white py-1 shadow-[0_8px_22px_var(--c-r73-58-43-0_16)] ${
             upward ? "bottom-full mb-1" : "top-full mt-1"
           }`}
         >
@@ -211,10 +211,10 @@ export function MenuButton({
                 choice.onSelect();
               }}
               className={`flex w-full items-center gap-2 whitespace-nowrap px-2.5 py-1.5 text-left text-[12px] ${
-                choice.danger === true ? "text-[#a4574b] hover:bg-[#f8ebe8]" : "text-[#4d4742] hover:bg-[#f5f1eb]"
+                choice.danger === true ? "text-(color:--c-a4574b) hover:bg-(color:--c-f8ebe8)" : "text-(color:--c-4d4742) hover:bg-(color:--c-f5f1eb)"
               }`}
             >
-              {choice.glyph !== undefined && <Glyph name={choice.glyph} className="w-3 shrink-0 text-[12px] text-[#a0958a]" />}
+              {choice.glyph !== undefined && <Glyph name={choice.glyph} className="w-3 shrink-0 text-[12px] text-(color:--c-a0958a)" />}
               {choice.label}
             </button>
           ))}
@@ -303,10 +303,10 @@ export function FolderRenameRow({
       data-row-id={rowId}
       data-row-renaming=""
       style={{ paddingLeft }}
-      className="flex min-w-0 items-center gap-1.5 rounded-lg bg-white py-[3px] pr-1 ring-1 ring-[#e0c58a]"
+      className="flex min-w-0 items-center gap-1.5 rounded-lg bg-white py-[3px] pr-1 ring-1 ring-(color:--c-e0c58a)"
     >
-      {expandable ? <Caret open={open} className="text-[#a79b8d]" /> : <span aria-hidden="true" className="w-3.5 shrink-0" />}
-      <Glyph name="folder" className="shrink-0 text-[13px] text-[#a0958a]" />
+      {expandable ? <Caret open={open} className="text-(color:--c-a79b8d)" /> : <span aria-hidden="true" className="w-3.5 shrink-0" />}
+      <Glyph name="folder" className="shrink-0 text-[13px] text-(color:--c-a0958a)" />
       <input
         ref={inputRef}
         aria-label="文件夹名"
@@ -329,7 +329,7 @@ export function FolderRenameRow({
           }
         }}
         onBlur={() => finish("commit", false)}
-        className="min-w-0 flex-1 bg-transparent text-[13px] leading-5 text-[#3f3934] outline-none"
+        className="min-w-0 flex-1 bg-transparent text-[13px] leading-5 text-(color:--c-3f3934) outline-none"
       />
     </div>
   );

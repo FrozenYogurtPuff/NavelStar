@@ -262,19 +262,19 @@ export function DocumentEditorMode({
       data-document-editor-mode=""
       style={style}
       {...squeezeProps(squeezed)}
-      className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#f8f1e5] ${SQUEEZE_CLASS}`}
+      className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-(color:--c-f8f1e5) ${SQUEEZE_CLASS}`}
     >
-      <div className="flex shrink-0 items-center gap-5 border-b border-[#dfd2c2] bg-[#fbf6ec] px-8 py-4">
+      <div className="flex shrink-0 items-center gap-5 border-b border-(color:--c-dfd2c2) bg-(color:--c-fbf6ec) px-8 py-4">
         <div className="min-w-0 flex-1">
-          <div className="text-[12px] font-medium tracking-[0.08em] text-[#9a7c59]">
+          <div className="text-[12px] font-medium tracking-[0.08em] text-(color:--c-9a7c59)">
             {eyebrow}
           </div>
-          <h1 className="mt-1 truncate font-serif text-[21px] font-semibold text-[#3f352d]">
+          <h1 className="mt-1 truncate font-serif text-[21px] font-semibold text-(color:--c-3f352d)">
             {title}
           </h1>
         </div>
         {/* 「章纲 / 卷纲 / 正文 N 字」都是同一把尺（`manuscriptCharacterCount`），悬停说怎么数（作者 10-21 转来的使用意见第 10 条）。 */}
-        <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[12px] tabular-nums text-[#8f8174]">
+        <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[12px] tabular-nums text-(color:--c-8f8174)">
           {countLabel}
         </span>
         {/*
@@ -296,14 +296,14 @@ export function DocumentEditorMode({
           aria-label={closeLabel}
           title={closeLabel}
           onClick={onClose}
-          className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[#75695e] transition hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b87819]"
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-(color:--c-75695e) transition hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(color:--c-b87819)"
         >
           <FullscreenIcon mode="shrink" />
         </button>
       </div>
       {aside !== undefined && (
-        <div className="flex shrink-0 items-center gap-3 border-b border-[#e7dccd] bg-[#fbf6ec]/70 px-8 py-2">
-          <span className="shrink-0 text-[12px] font-medium tracking-[0.08em] text-[#9a7c59]">本章节拍</span>
+        <div className="flex shrink-0 items-center gap-3 border-b border-(color:--c-e7dccd) bg-(color:--c-fbf6ec)/70 px-8 py-2">
+          <span className="shrink-0 text-[12px] font-medium tracking-[0.08em] text-(color:--c-9a7c59)">本章节拍</span>
           {aside}
         </div>
       )}

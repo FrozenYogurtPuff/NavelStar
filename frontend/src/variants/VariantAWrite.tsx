@@ -276,7 +276,7 @@ function OutlinePreview({
   const first = outline.split("\n")[0];
   if (live === null && first.trim() === "") return null;
   return (
-    <span className={`${live === null ? "block truncate" : "line-clamp-1"} text-[12px] leading-4 text-[#a79b8d]`}>
+    <span className={`${live === null ? "block truncate" : "line-clamp-1"} text-[12px] leading-4 text-(color:--c-a79b8d)`}>
       {subject === undefined ? first : (
         <LiveValuePreviewOf layers={layers} side={side} subject={subject}>
           {first}
@@ -446,7 +446,7 @@ function OutlineJump({
       /* `focus-visible:bg-white`：这一摞是叠在行上的，键盘走到它身上时它正压着字数
          那一格，没有底色就是两样字叠在一起。点击不触发 `focus-visible`，所以这一笔
          不会在鼠标那条路上冒出来。 */
-      className={`grid h-6 w-6 shrink-0 place-items-center rounded-md text-[#b3a89c] transition hover:bg-white hover:text-[#9a5a00]${
+      className={`grid h-6 w-6 shrink-0 place-items-center rounded-md text-(color:--c-b3a89c) transition hover:bg-white hover:text-(color:--c-9a5a00)${
         scope === "volume" ? "" : " opacity-0 focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"
       }`}
     >
@@ -502,7 +502,7 @@ function OutlineJump({
         type="button"
         aria-label={`删除「${title}」`}
         onClick={onDelete}
-        className="grid h-4 w-4 shrink-0 place-items-center rounded text-[13px] leading-none text-[#bdb1a5] opacity-0 transition hover:bg-white hover:text-[#a66060] focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"
+        className="grid h-4 w-4 shrink-0 place-items-center rounded text-[13px] leading-none text-(color:--c-bdb1a5) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"
       >
         <Glyph name="close" />
       </button>
@@ -519,7 +519,7 @@ function OutlineJump({
  * 类写一份，挨着的两行才不会各调各的。
  */
 const ADD_ROW_FRAME =
-  "mt-1 flex w-full items-center gap-2 rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 transition";
+  "mt-1 flex w-full items-center gap-2 rounded-md border border-dashed border-(color:--c-cfc4b8) px-2 py-1.5 transition";
 
 /**
  * 树里那一行虚线框：节拍底下的「＋ 添加节奏」。
@@ -566,7 +566,7 @@ function AddRowField({
   };
   return (
     <div className={ADD_ROW_FRAME}>
-      <span className="w-2.5 text-center text-[14px] text-[#b29f89]">＋</span>
+      <span className="w-2.5 text-center text-[14px] text-(color:--c-b29f89)">＋</span>
       <input
         aria-label={label}
         value={title}
@@ -581,7 +581,7 @@ function AddRowField({
           if (event.key === "Escape") setTitle("");
         }}
         placeholder={placeholder}
-        className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-[#6f655c] outline-none placeholder:text-[#aa9e92]"
+        className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-(color:--c-6f655c) outline-none placeholder:text-(color:--c-aa9e92)"
       />
       <button
         type="button"
@@ -590,7 +590,7 @@ function AddRowField({
         onClick={add}
         className={`${
           addable ? "" : "invisible "
-        }grid h-5 w-5 place-items-center rounded-md text-[14px] text-[#8e651f]`}
+        }grid h-5 w-5 place-items-center rounded-md text-[14px] text-(color:--c-8e651f)`}
       >
         {/*
           从前没输入的时候这里印的是一根「—」。作者 2026-09-09 已经
@@ -709,7 +709,7 @@ function ChapterNameField({
           if (!document.hasFocus()) return;
           onCancel();
         }}
-        className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[14px] font-semibold text-[#2c3734] outline-none"
+        className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[14px] font-semibold text-(color:--c-2c3734) outline-none"
       />
       <button
         type="button"
@@ -719,7 +719,7 @@ function ChapterNameField({
         onClick={confirm}
         className={`${
           namable ? "" : "invisible "
-        }grid h-5 w-5 shrink-0 place-items-center rounded-md bg-white/80 text-[14px] text-[#8e651f] shadow-sm`}
+        }grid h-5 w-5 shrink-0 place-items-center rounded-md bg-white/80 text-[14px] text-(color:--c-8e651f) shadow-sm`}
       >
         ✓
       </button>
@@ -824,10 +824,10 @@ const ChapterRow = memo(function ChapterRow({
           mark !== undefined
             ? `border-transparent ${liveMarkClass(mark)}`
             : current
-              ? "border-[#e1d8ce] bg-[#fffdf9] shadow-sm"
+              ? "border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) shadow-sm"
               : dragging
                 ? "border-transparent"
-                : "border-transparent hover:bg-[#fffdf9]/60"
+                : "border-transparent hover:bg-(color:--c-fffdf9)/60"
         }`}
       >
         {rename !== null ? (
@@ -923,8 +923,8 @@ const ChapterRow = memo(function ChapterRow({
             <span
               className={`max-w-full self-start truncate text-[13.5px] ${
                 current
-                  ? "font-semibold text-[#38332e]"
-                  : "text-[#4d4540]"
+                  ? "font-semibold text-(color:--c-38332e)"
+                  : "text-(color:--c-4d4540)"
               }`}
             >
               {/* **只补名字这一半**，不走 `chapterLabel`：号已经由左
@@ -973,7 +973,7 @@ const ChapterRow = memo(function ChapterRow({
           {count > 0 && mark === undefined && (
             <span
               title={CHARACTER_COUNT_RULE}
-              className={`text-[12px] text-[#aaa095] transition group-hover:opacity-0 ${
+              className={`text-[12px] text-(color:--c-aaa095) transition group-hover:opacity-0 ${
                 // 锁显出来时（锁着、继承来的、部分锁定）它叠在这一行右边：字数往左让开，不叠在一起。~~让一格（`mr-6`：锁在最右边那一格）~~——作者 11-15
                 // 「统一成× 🔒↗ 吧」：锁夹在 × 和 ↗ 中间，右边还有 ↗ 那一格（平时看不见、照样占位），让两格（e2e row-icon-order 量锁和字数不相交）。
                 lockView.look === "none" ? "" : "mr-12"
@@ -992,7 +992,7 @@ const ChapterRow = memo(function ChapterRow({
             「红」是要删掉还是被并走了。改名那一档不摆：名字上那串红绿自己就是
             那句话。 */}
         {liveMarkLabel(mark, ctx.recalled) !== undefined && (
-          <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">
+          <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-(color:--c-7d7268)">
             {liveMarkLabel(mark, ctx.recalled)}
           </span>
         )}
@@ -1044,7 +1044,7 @@ const ChapterRow = memo(function ChapterRow({
 function chapterHandle(current: boolean, beatsFolded: boolean): { glyph: string; tone: string } {
   return {
     glyph: !current ? "·" : beatsFolded ? CARET_CLOSED : CARET_OPEN,
-    tone: current ? "text-[11px] text-[#b87819]" : "text-[13px] text-[#a79b8d]",
+    tone: current ? "text-[11px] text-(color:--c-b87819)" : "text-[13px] text-(color:--c-a79b8d)",
   };
 }
 
@@ -1053,7 +1053,7 @@ function ChapterNumberCell({ current, number }: { current: boolean; number: stri
   return (
     <span
       className={`shrink-0 min-w-[calc(2ch+0.16em)] text-right text-[12px] font-semibold tabular-nums tracking-[0.08em] ${
-        current ? "text-[#8d7f6d]" : "text-[#b3a89c]"
+        current ? "text-(color:--c-8d7f6d)" : "text-(color:--c-b3a89c)"
       }`}
     >
       {number}
@@ -1502,7 +1502,7 @@ function StructureTree({
       `transition` 撤了：拖动时每一帧都在改宽度，留着的话栏会追着鼠标慢半拍，手感像在拉
       一根皮筋。
     */}
-    <LeftRail className="flex min-h-0 shrink-0 flex-col border-r border-[#d8cfc4] bg-[#f4f0ea]">
+    <LeftRail className="flex min-h-0 shrink-0 flex-col border-r border-(color:--c-d8cfc4) bg-(color:--c-f4f0ea)">
       <div
         className={`flex items-center justify-between gap-2 pb-3 pl-[18px] pr-[10px] pt-[15px] transition ${
           dimmed ? "pointer-events-none opacity-35" : ""
@@ -1511,7 +1511,7 @@ function StructureTree({
         {/* ~~小号 `Kicker`「作品结构」+ 底下一行「卷与章」~~ 作者 2026-09-14：「结构树顶部只留「作品
             结构」四个字并放大；下面「卷与章」那行删掉。」 */}
         {/* 七页同一个骨架的页名那一行（作者 11-14 批的左侧导航）：~~16px~~ 15px、主字色，右边主按钮；~~搜索框在它上面~~，搜索框挪到它底下（原型）。 */}
-        <div className="text-[15px] font-semibold tracking-[0.01em] text-[#38332e]">作品结构</div>
+        <div className="text-[15px] font-semibold tracking-[0.01em] text-(color:--c-38332e)">作品结构</div>
         {/*
           ~~新建章从前是树底下那一颗常驻按钮。作者 2026-09-09 实测把它挪到了这里
           （原话：「最后，删掉这里的新建章，取而代之使用目前左侧右上角的 + 按钮实现
@@ -1536,7 +1536,7 @@ function StructureTree({
             setCreatingVolume(true);
           }}
           // 主按钮那一身（浅琥珀底、细边框，同 `ListAction`）；字照旧「+ 新增卷」——作者 09-12 写的就是这几个字，可访问名也是它。
-          className="h-[26px] rounded-[7px] border border-[#e6d3ae] bg-[#fbf3e6] px-2 py-0 text-[12px] text-[#8b5716] shadow-sm hover:bg-[#fdf7ec]"
+          className="h-[26px] rounded-[7px] border border-(color:--c-e6d3ae) bg-(color:--c-fbf3e6) px-2 py-0 text-[12px] text-(color:--c-8b5716) shadow-sm hover:bg-(color:--c-fdf7ec)"
         >
           + 新增卷
         </TinyButton>
@@ -1550,10 +1550,10 @@ function StructureTree({
           type="button"
           onClick={() => session.setSearchOpen(true)}
           // 七页同一个骨架的搜索框（作者 11-14 批的左侧导航，`ListSkeleton.tsx` 的 `ListSearch`）：这一页它是一颗按钮（开全书搜索），样子同那一格，快捷键画成键帽。
-          className="mx-[10px] mb-[10px] flex h-8 w-[calc(100%-20px)] items-center gap-[7px] rounded-[9px] border border-[#e1d8ce] bg-[#fffdf9] pl-[10px] pr-2 text-left text-[12.5px] text-[#a1968b] transition-colors hover:border-[#c59a62]"
+          className="mx-[10px] mb-[10px] flex h-8 w-[calc(100%-20px)] items-center gap-[7px] rounded-[9px] border border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) pl-[10px] pr-2 text-left text-[12.5px] text-(color:--c-a1968b) transition-colors hover:border-(color:--c-c59a62)"
         >
           <Glyph name="search" className="text-[14px]" />搜索全书
-          <kbd data-shortcut="" className="ml-auto rounded-[5px] border border-b-2 border-[#e1d8ce] bg-white px-1 font-sans text-[10.5px] leading-[15px] text-[#81766d]">{accelLabel("k")}</kbd>
+          <kbd data-shortcut="" className="ml-auto rounded-[5px] border border-b-2 border-(color:--c-e1d8ce) bg-white px-1 font-sans text-[10.5px] leading-[15px] text-(color:--c-81766d)">{accelLabel("k")}</kbd>
         </button>
         {/*
           这里原来还有第二颗——「章内查找」，紧挨着上面那颗，因为在作者脑子里它们是
@@ -1584,24 +1584,24 @@ function StructureTree({
           session.planWork.chapters.length === 0 && (
             <div
               data-testid="empty-onboarding"
-              className="mb-3 rounded-xl border border-dashed border-[#d8cfc4] bg-white/50 px-3 py-3"
+              className="mb-3 rounded-xl border border-dashed border-(color:--c-d8cfc4) bg-white/50 px-3 py-3"
             >
-              <p className="text-[13px] leading-6 text-[#a1968b]">
+              <p className="text-[13px] leading-6 text-(color:--c-a1968b)">
                 还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。
               </p>
               <div className="mt-3">
-                <div className="text-[12px] text-[#988d82]">① 给作品起名</div>
+                <div className="text-[12px] text-(color:--c-988d82)">① 给作品起名</div>
                 <WorkTitleField
-                  className="mt-1 w-full rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 text-[13px] text-[#645b53]"
-                  inputClassName="mt-1 w-full rounded-md border border-[#cfc4b8] px-2 py-1.5 text-[13px] text-[#4f4842]"
+                  className="mt-1 w-full rounded-md border border-dashed border-(color:--c-cfc4b8) px-2 py-1.5 text-[13px] text-(color:--c-645b53)"
+                  inputClassName="mt-1 w-full rounded-md border border-(color:--c-cfc4b8) px-2 py-1.5 text-[13px] text-(color:--c-4f4842)"
                 />
               </div>
               <div className="mt-3">
-                <div className="text-[12px] text-[#988d82]">② 建一条故事线</div>
+                <div className="text-[12px] text-(color:--c-988d82)">② 建一条故事线</div>
                 <NewStoryLineField className="mt-1" />
               </div>
               <div className="mt-3">
-                <div className="text-[12px] text-[#988d82]">③ 建第一章</div>
+                <div className="text-[12px] text-(color:--c-988d82)">③ 建第一章</div>
                 {/* ~~「下面那个〔＋新建章〕」~~——按钮 2026-09-09 挪到了「卷与章」
                     右边，这句话跟着改，不然它指着一个空地方。~~「上面『卷与章』右边那颗
                     〔＋〕」~~ 2026-09-12 那一颗成了「+ 新增卷」，这里改成自带一颗。 */}
@@ -1610,11 +1610,11 @@ function StructureTree({
                 <button
                   type="button"
                   onClick={() => createUnnamedChapterIn(null)}
-                  className="mt-1 w-full rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 text-left text-[13px] text-[#645b53] transition hover:bg-white"
+                  className="mt-1 w-full rounded-md border border-dashed border-(color:--c-cfc4b8) px-2 py-1.5 text-left text-[13px] text-(color:--c-645b53) transition hover:bg-white"
                 >
                   建第一章
                 </button>
-                <p className="mt-1 text-[12px] leading-5 text-[#a1968b]">
+                <p className="mt-1 text-[12px] leading-5 text-(color:--c-a1968b)">
                   第一章先放在「未分卷」里，卷可以以后再用「+ 新增卷」分。
                 </p>
               </div>
@@ -1670,18 +1670,18 @@ function StructureTree({
                 aria-expanded={!foldedVolumes.has(bucket.key)}
                 onClick={() => toggleVolume(bucket.key)}
                 className={`flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-md text-left ${
-                  dropLine?.header === bucket.key ? "bg-[#f3e6d2] ring-1 ring-[#dcc49a]" : ""
+                  dropLine?.header === bucket.key ? "bg-(color:--c-f3e6d2) ring-1 ring-(color:--c-dcc49a)" : ""
                 }`}
               >
-                <Caret open={!foldedVolumes.has(bucket.key)} className="text-[#d79a35]" />
+                <Caret open={!foldedVolumes.has(bucket.key)} className="text-(color:--c-d79a35)" />
                 <span className="flex min-w-0 flex-col">
-                  <span className="truncate text-[11.5px] font-semibold text-[#6b6058]">
+                  <span className="truncate text-[11.5px] font-semibold text-(color:--c-6b6058)">
                     {bucket.title}
                   </span>
                   <OutlinePreview outline={bucket.volume?.outline ?? ""} layers={liveLayers} side={rowPreviewSide} />
                 </span>
                 {/* 「N 章」（骨架的分组标题带条数，作者 11-14 批的左侧导航）：摆在卷名那一格外面、紧跟着它，卷名那一格里照旧只有卷名和纲目那一行。 */}
-                <span className="mr-auto shrink-0 self-start text-[11.5px] leading-[1.6] text-[#a1968b]">{bucket.chapters.length} 章</span>
+                <span className="mr-auto shrink-0 self-start text-[11.5px] leading-[1.6] text-(color:--c-a1968b)">{bucket.chapters.length} 章</span>
               </button>
               {/* 「未分卷」是一个虚构的分组、不是一个卷：它没有大纲，也就没有
                   「去改它的大纲」这个地方可以跳。这里判的是 `bucket.volume`，
@@ -1790,7 +1790,7 @@ function StructureTree({
                   : null;
               const beats =
                 beatShadow === null || chapter === null ? null : (
-                  <div className="mb-2 ml-5 border-l border-[#e1d8ce] pl-2">
+                  <div className="mb-2 ml-5 border-l border-(color:--c-e1d8ce) pl-2">
                     {/* 排在这一章最前面的那几拍绿影（`afterId` 为 null）。 */}
                     {ghostsAfter(beatShadow, null).map((ghost, at) => (
                       <LiveGhostRow key={`${ghost.title}-${at}`} ghost={ghost} indent="pl-2 pr-1" />
@@ -1844,7 +1844,7 @@ function StructureTree({
                               ? liveMarkClass(beatMark)
                               : active
                                 ? "z-20 font-medium opacity-100 shadow-sm"
-                                : "text-[#958a7f] hover:bg-white/60"
+                                : "text-(color:--c-958a7f) hover:bg-white/60"
                           }`}
                           /*
                             有记号的时候**不写那一行 `background`**：行内样式盖得过任何
@@ -1854,7 +1854,7 @@ function StructureTree({
                           style={{
                             color: active
                               ? color
-                              : `color-mix(in srgb, ${color} 48%, #71675e)`,
+                              : `color-mix(in srgb, ${color} 48%, var(--c-71675e))`,
                             ...(active && beatMark === undefined
                               ? {
                                   background: `color-mix(in srgb, ${color} 13%, white)`,
@@ -1873,13 +1873,13 @@ function StructureTree({
                               <span
                                 data-diff="removed"
                                 title={`原来的颜色 ${colorDiff.before}`}
-                                className={`${DIFF_SIDE.before} h-2.5 w-2.5 rounded-full opacity-45 ring-2 ring-[#9c4c4c]/45`}
+                                className={`${DIFF_SIDE.before} h-2.5 w-2.5 rounded-full opacity-45 ring-2 ring-(color:--c-9c4c4c)/45`}
                                 style={{ background: colorDiff.before }}
                               />
                               <span
                                 data-diff="added"
                                 title={`改成的颜色 ${colorDiff.after}`}
-                                className={`${DIFF_SIDE.after} h-2.5 w-2.5 rounded-full ring-2 ring-[#2f6b41]/45`}
+                                className={`${DIFF_SIDE.after} h-2.5 w-2.5 rounded-full ring-2 ring-(color:--c-2f6b41)/45`}
                                 style={{ background: colorDiff.after }}
                               />
                             </span>
@@ -1982,7 +1982,7 @@ function StructureTree({
                             - 改名那一阵 ✓ 同样让开锁（`mr-12`，~~`mr-6`~~）：改名时多半正指着这一行，锁是显着的。
                           */}
                           {(liveMarkLabel(beatMark, session.liveRecalled !== null) ?? liveChangedLabel(beatMark, ["title", "color"])) !== undefined && (
-                            <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">
+                            <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-(color:--c-7d7268)">
                               {liveMarkLabel(beatMark, session.liveRecalled !== null) ?? liveChangedLabel(beatMark, ["title", "color"])}
                             </span>
                           )}
@@ -2071,7 +2071,7 @@ function StructureTree({
                                   return refused === undefined;
                                 });
                               }}
-                              className="absolute right-[57px] top-1/2 grid h-4 w-4 -translate-y-1/2 place-items-center rounded text-[13px] leading-none text-[#bdb1a5] opacity-0 transition hover:bg-white hover:text-[#a66060] focus-visible:bg-white focus-visible:opacity-100 group-hover/beat:opacity-100"
+                              className="absolute right-[57px] top-1/2 grid h-4 w-4 -translate-y-1/2 place-items-center rounded text-[13px] leading-none text-(color:--c-bdb1a5) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:bg-white focus-visible:opacity-100 group-hover/beat:opacity-100"
                             >
                               <Glyph name="close" />
                             </button>
@@ -2083,7 +2083,7 @@ function StructureTree({
                           />
                           {colorBeatId === beat.id && (
                             <div
-                              className={`absolute left-1 top-8 ${LAYER.popup} w-[164px] rounded-xl border border-[#ddd2c5] bg-[#fffdf9] p-2.5 shadow-xl`}
+                              className={`absolute left-1 top-8 ${LAYER.popup} w-[164px] rounded-xl border border-(color:--c-ddd2c5) bg-(color:--c-fffdf9) p-2.5 shadow-xl`}
                               onClick={(event) => event.stopPropagation()}
                             >
                               <div className="grid grid-cols-4 gap-2">
@@ -2112,7 +2112,7 @@ function StructureTree({
                                   />
                                 ))}
                               </div>
-                              <label className="mt-2 flex items-center justify-between text-[12px] text-[#8f8378]">
+                              <label className="mt-2 flex items-center justify-between text-[12px] text-(color:--c-8f8378)">
                                 自定义颜色
                                 <input
                                   type="color"
@@ -2197,8 +2197,8 @@ function StructureTree({
                   onClick={() => createUnnamedChapterIn(bucket.volume?.id ?? null)}
                   className={`${ADD_ROW_FRAME} text-left hover:bg-white/60`}
                 >
-                  <span className="w-2.5 text-center text-[14px] text-[#b29f89]">＋</span>
-                  <span className="font-mono text-[12px] text-[#aa9e92]">添加章</span>
+                  <span className="w-2.5 text-center text-[14px] text-(color:--c-b29f89)">＋</span>
+                  <span className="font-mono text-[12px] text-(color:--c-aa9e92)">添加章</span>
                 </button>
               </div>
             )}
@@ -2226,7 +2226,7 @@ function StructureTree({
               data-tree-head=""
               data-lit={looseLit ? "" : undefined}
               className={`mt-1 flex w-full items-center gap-2 rounded-md border border-dashed px-2 py-1.5 text-[12px] transition ${
-                looseLit ? "border-[#c69745] bg-[#f3e6d2] text-[#6f5226] ring-1 ring-[#dcc49a]" : "border-[#cfc4b8] text-[#8d8277]"
+                looseLit ? "border-(color:--c-c69745) bg-(color:--c-f3e6d2) text-(color:--c-6f5226) ring-1 ring-(color:--c-dcc49a)" : "border-(color:--c-cfc4b8) text-(color:--c-8d8277)"
               }`}
             >
               {/* 和「＋ 添加章」那一行的字对齐：那一行字前面是一格「＋」。这一格不是「添加」，留空。 */}
@@ -2241,7 +2241,7 @@ function StructureTree({
           <div
             aria-hidden="true"
             data-drop-line=""
-            className="pointer-events-none absolute left-2 right-2 z-20 h-0.5 rounded-full bg-[#b87819]"
+            className="pointer-events-none absolute left-2 right-2 z-20 h-0.5 rounded-full bg-(color:--c-b87819)"
             style={{ top: dropLine.lineTop - 1 }}
           />
         )}
@@ -2252,13 +2252,13 @@ function StructureTree({
           ref={chapterDrag.ghostRef}
           aria-hidden="true"
           data-drag-ghost=""
-          className={`pointer-events-none fixed left-0 top-0 ${LAYER.drag} flex max-w-[220px] items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 opacity-80 shadow-md ring-1 ring-[#ded4c9]`}
+          className={`pointer-events-none fixed left-0 top-0 ${LAYER.drag} flex max-w-[220px] items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 opacity-80 shadow-md ring-1 ring-(color:--c-ded4c9)`}
         >
-          <span className="text-[13px] text-[#a79b8d]">·</span>
-          <span className="shrink-0 text-[12px] font-semibold tabular-nums tracking-[0.08em] text-[#8d7f6d]">
+          <span className="text-[13px] text-(color:--c-a79b8d)">·</span>
+          <span className="shrink-0 text-[12px] font-semibold tabular-nums tracking-[0.08em] text-(color:--c-8d7f6d)">
             {chapterHeading(session.planWork, draggingId).number}
           </span>
-          <span className="truncate text-[14px] text-[#645b53]">
+          <span className="truncate text-[14px] text-(color:--c-645b53)">
             {chapterHeading(session.planWork, draggingId).name || UNNAMED_CHAPTER}
           </span>
         </div>
@@ -2287,7 +2287,7 @@ function StructureTree({
  * ~~带边框的那一颗时间点、节点那一枚~~（C 那一版）。
  */
 const HEADER_LINE = "inline-flex h-[26px] min-w-0 max-w-full shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[13px] transition";
-const HEADER_LINE_PLAIN = "text-[#514840] hover:bg-[#f2ede5]";
+const HEADER_LINE_PLAIN = "text-(color:--c-514840) hover:bg-(color:--c-f2ede5)";
 
 /**
  * 章节抬头右边第一行：这一章对应的故事线节点（作者 11-14 批，单子 order-collab-layout-abcf · C；11-15 改成三行里的第一行）。
@@ -2338,18 +2338,18 @@ function ChapterPlanNodes({ chapterId }: { chapterId: string }) {
         aria-label={`这一章对应的故事线节点：${firstLabel}${more}`}
         title={nodes.map((node) => chapterPlanNodeLabel(work, node.id)).join("\n")}
         onClick={() => setOpen((value) => !value)}
-        className={`${HEADER_LINE} ${HEADER_LINE_PLAIN} max-w-[320px] ${open ? "bg-[#f2ede5]" : ""}`}
+        className={`${HEADER_LINE} ${HEADER_LINE_PLAIN} max-w-[320px] ${open ? "bg-(color:--c-f2ede5)" : ""}`}
       >
         <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: colorOf(first) }} />
         <span className="min-w-0 truncate">{firstLabel}</span>
-        {more !== "" && <span className="shrink-0 text-[#a1968b]">等 {nodes.length} 个</span>}
-        <Chevron open={open} className="text-[#aa9a89]" />
+        {more !== "" && <span className="shrink-0 text-(color:--c-a1968b)">等 {nodes.length} 个</span>}
+        <Chevron open={open} className="text-(color:--c-aa9a89)" />
       </button>
       {open && (
         <div
           role="dialog"
           aria-label="这一章对应的故事线节点"
-          className={`absolute right-0 top-full mt-1 ${LAYER.popup} w-[300px] rounded-xl border border-[#ddd2c5] bg-[#fffdf9] p-1.5 shadow-xl`}
+          className={`absolute right-0 top-full mt-1 ${LAYER.popup} w-[300px] rounded-xl border border-(color:--c-ddd2c5) bg-(color:--c-fffdf9) p-1.5 shadow-xl`}
         >
           <ul className="flex flex-col gap-[2px]">
             {nodes.map((node) => {
@@ -2361,11 +2361,11 @@ function ChapterPlanNodes({ chapterId }: { chapterId: string }) {
                     data-chapter-plan-node={node.id}
                     title={`去故事计划看「${label}」`}
                     onClick={() => go(node)}
-                    className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-[#514840] transition hover:bg-[#f2ede5]"
+                    className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-(color:--c-514840) transition hover:bg-(color:--c-f2ede5)"
                   >
                     <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: colorOf(node) }} />
                     <span className="min-w-0 flex-1 truncate">{label}</span>
-                    <Glyph name="arrow" className="shrink-0 text-[#aa9a89]" />
+                    <Glyph name="arrow" className="shrink-0 text-(color:--c-aa9a89)" />
                   </button>
                 </li>
               );
@@ -2440,9 +2440,9 @@ function CurrentStoryTimePicker({
           aria-label={`当前故事时间：${time.title}`}
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
-          className={`${HEADER_LINE} ${open ? "bg-[#f2ede5] text-[#7f541b]" : HEADER_LINE_PLAIN}`}
+          className={`${HEADER_LINE} ${open ? "bg-(color:--c-f2ede5) text-(color:--c-7f541b)" : HEADER_LINE_PLAIN}`}
         >
-          <Glyph name="clock" className="text-[14px] text-[#b87819]" />
+          <Glyph name="clock" className="text-[14px] text-(color:--c-b87819)" />
           <span className="min-w-0 truncate font-medium">{time.title}</span>
           {overridden && <Tag tone="accent" className="shrink-0 px-1.5 py-0.5">本轮</Tag>}
           {conflicts.length > 0 && (
@@ -2450,7 +2450,7 @@ function CurrentStoryTimePicker({
               {conflicts.length} 处冲突
             </Tag>
           )}
-          <Chevron open={open} className="text-[#aa9a89]" />
+          <Chevron open={open} className="text-(color:--c-aa9a89)" />
         </button>
         {overridden && (
           <button
@@ -2459,7 +2459,7 @@ function CurrentStoryTimePicker({
             aria-label="重置为默认时点"
             title="重置为默认时点"
             onClick={() => session.setTimeOverride(null)}
-            className={`grid h-[26px] w-[22px] shrink-0 place-items-center rounded-md text-[15px] text-[#927044] transition hover:bg-[#f2ede5] ${
+            className={`grid h-[26px] w-[22px] shrink-0 place-items-center rounded-md text-[15px] text-(color:--c-927044) transition hover:bg-(color:--c-f2ede5) ${
               rowLayout ? "ml-0.5" : "absolute left-full top-1/2 ml-0.5 -translate-y-1/2"
             }`}
           >
@@ -2471,12 +2471,12 @@ function CurrentStoryTimePicker({
         <div
           role="dialog"
           aria-label="选择当前故事时间"
-          className={`absolute right-0 top-full mt-1 ${LAYER.popup} w-[326px] rounded-2xl border border-[#dfd2c1] bg-[#fffdf9] p-4 shadow-[0_18px_55px_rgba(70,56,41,0.18)]`}
+          className={`absolute right-0 top-full mt-1 ${LAYER.popup} w-[326px] rounded-2xl border border-(color:--c-dfd2c1) bg-(color:--c-fffdf9) p-4 shadow-[0_18px_55px_var(--c-r70-56-41-0_18)]`}
         >
-          <div className="flex items-start justify-between gap-3 border-b border-[#eee5da] pb-3">
+          <div className="flex items-start justify-between gap-3 border-b border-(color:--c-eee5da) pb-3">
             <div>
-              <Kicker className="text-[#a0958a]">本轮当前故事时间</Kicker>
-              <div className="mt-1 text-[14px] font-medium text-[#4c443c]">
+              <Kicker className="text-(color:--c-a0958a)">本轮当前故事时间</Kicker>
+              <div className="mt-1 text-[14px] font-medium text-(color:--c-4c443c)">
                 {overridden ? "已手动覆盖" : "按作品规则计算"}
               </div>
             </div>
@@ -2488,12 +2488,12 @@ function CurrentStoryTimePicker({
             <div
               role="group"
               aria-label="互相矛盾的时间标注"
-              className="mt-3 rounded-xl border border-[#eccfcf] bg-[#fdf4f4] p-3"
+              className="mt-3 rounded-xl border border-(color:--c-eccfcf) bg-(color:--c-fdf4f4) p-3"
             >
-              <div className="text-[13px] font-medium text-[#96504f]">
+              <div className="text-[13px] font-medium text-(color:--c-96504f)">
                 此处有 {conflicts.length} 处互相矛盾的标注
               </div>
-              <p className="mt-1 text-[12px] leading-4 text-[#a7807f]">
+              <p className="mt-1 text-[12px] leading-4 text-(color:--c-a7807f)">
                 系统不会替你挑一个。下面选定只对本轮生效，不会改动计划。
               </p>
               <div className="mt-2 space-y-1">
@@ -2505,12 +2505,12 @@ function CurrentStoryTimePicker({
                       session.setTimeOverride(conflict.timePointId);
                       setOpen(false);
                     }}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-2 text-left text-[12px] text-[#7c6b5c] ring-1 ring-[#f0dede] hover:ring-[#dcb0b0]"
+                    className="flex w-full items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-2 text-left text-[12px] text-(color:--c-7c6b5c) ring-1 ring-(color:--c-f0dede) hover:ring-(color:--c-dcb0b0)"
                   >
-                    <span className="font-medium text-[#5f544a]">
+                    <span className="font-medium text-(color:--c-5f544a)">
                       {timeTitle(session.planWork, conflict.timePointId)}
                     </span>
-                    <span className="truncate text-[#a89a8c]">
+                    <span className="truncate text-(color:--c-a89a8c)">
                       {nodeLabel(session.planWork, conflict.nodeId)}
                     </span>
                   </button>
@@ -2523,27 +2523,27 @@ function CurrentStoryTimePicker({
                   session.setSurface("plan");
                   setOpen(false);
                 }}
-                className="mt-2 flex w-full items-center justify-center gap-1 rounded-lg border border-[#e6cccc] px-2 py-1.5 text-[12px] text-[#96504f] hover:bg-white"
+                className="mt-2 flex w-full items-center justify-center gap-1 rounded-lg border border-(color:--c-e6cccc) px-2 py-1.5 text-[12px] text-(color:--c-96504f) hover:bg-white"
               >
                 去计划页查看这 {conflicts.length} 处 <Glyph name="arrow" />
               </button>
             </div>
           )}
-          <div className="mt-4 space-y-1 border-l border-[#e1d5c6] pl-3">
+          <div className="mt-4 space-y-1 border-l border-(color:--c-e1d5c6) pl-3">
             <button
               type="button"
               onClick={() => {
                 session.setTimeOverride(null);
                 setOpen(false);
               }}
-              className={`relative block w-full rounded-xl px-3 py-2.5 text-left ${selectedId === (derived.id ?? "default-baseline") && !overridden ? "bg-[#fff4dc]" : "hover:bg-[#faf6ef]"}`}
+              className={`relative block w-full rounded-xl px-3 py-2.5 text-left ${selectedId === (derived.id ?? "default-baseline") && !overridden ? "bg-(color:--c-fff4dc)" : "hover:bg-(color:--c-faf6ef)"}`}
             >
-              <span className="absolute -left-[19px] top-3 h-2.5 w-2.5 rounded-full border-2 border-[#fffdf9] bg-[#b87819]" />
-              <div className="flex items-center justify-between text-[13px] font-medium text-[#51483e]">
+              <span className="absolute -left-[19px] top-3 h-2.5 w-2.5 rounded-full border-2 border-(color:--c-fffdf9) bg-(color:--c-b87819)" />
+              <div className="flex items-center justify-between text-[13px] font-medium text-(color:--c-51483e)">
                 <span>{derived.title}</span>
-                {!overridden && <span className="text-[12px] text-[#b87819]">当前默认</span>}
+                {!overridden && <span className="text-[12px] text-(color:--c-b87819)">当前默认</span>}
               </div>
-              <div className="mt-1 text-[12px] leading-4 text-[#9b8d7d]">{derived.source}</div>
+              <div className="mt-1 text-[12px] leading-4 text-(color:--c-9b8d7d)">{derived.source}</div>
             </button>
             {/* 具体时刻改由时间轴 picker 选取：扁平列表在压力样本的
                 240 个时间点下完全不可用，也看不见作者建的分组。 */}
@@ -2558,24 +2558,24 @@ function CurrentStoryTimePicker({
                 });
                 setOpen(false);
               }}
-              className="relative block w-full rounded-xl px-3 py-2.5 text-left hover:bg-[#faf6ef]"
+              className="relative block w-full rounded-xl px-3 py-2.5 text-left hover:bg-(color:--c-faf6ef)"
             >
-              <span className="absolute -left-[19px] top-3 h-2.5 w-2.5 rounded-full border-2 border-[#fffdf9] bg-[#c69745]" />
-              <div className="flex items-center justify-between text-[13px] font-medium text-[#51483e]">
+              <span className="absolute -left-[19px] top-3 h-2.5 w-2.5 rounded-full border-2 border-(color:--c-fffdf9) bg-(color:--c-c69745)" />
+              <div className="flex items-center justify-between text-[13px] font-medium text-(color:--c-51483e)">
                 <span>
                   {overridden
                     ? timeTitle(session.planWork, session.timeOverride || null)
                     : "改用别的时间点…"}
                 </span>
-                <Chevron className="text-[#a79b8d]" />
+                <Chevron className="text-(color:--c-a79b8d)" />
               </div>
-              <div className="mt-1 text-[12px] leading-4 text-[#9b8d7d]">
+              <div className="mt-1 text-[12px] leading-4 text-(color:--c-9b8d7d)">
                 在时间轴上按分组查找，可搜索
               </div>
             </button>
           </div>
-          <div className="mt-4 flex items-center justify-between border-t border-[#eee5da] pt-3">
-            <span className="text-[12px] text-[#a0958a]">手动选择只影响本轮协作与查看</span>
+          <div className="mt-4 flex items-center justify-between border-t border-(color:--c-eee5da) pt-3">
+            <span className="text-[12px] text-(color:--c-a0958a)">手动选择只影响本轮协作与查看</span>
             <button
               type="button"
               disabled={!overridden}
@@ -2583,7 +2583,7 @@ function CurrentStoryTimePicker({
                 session.setTimeOverride(null);
                 setOpen(false);
               }}
-              className="text-[12px] text-[#9a5a00] disabled:cursor-not-allowed disabled:opacity-35"
+              className="text-[12px] text-(color:--c-9a5a00) disabled:cursor-not-allowed disabled:opacity-35"
             >
               ↺ 重置为默认
             </button>
@@ -4971,9 +4971,9 @@ function ChangeListTab({
     // 和 `CollabThread` 那一格同一句话、同一个长相：两格钉的是同一个焦点，焦点没有
     // 的时候说两种话，作者会以为其中一格出了别的毛病。
     return (
-      <div className="rounded-xl border border-[#e1d8ce] bg-[#f7f4ef] px-3 py-2.5">
-        <p className="text-[13px] font-medium text-[#3f4844]">还没有落在哪一章上</p>
-        <p className="mt-1 text-[12px] leading-5 text-[#81766d]">
+      <div className="rounded-xl border border-(color:--c-e1d8ce) bg-(color:--c-f7f4ef) px-3 py-2.5">
+        <p className="text-[13px] font-medium text-(color:--c-3f4844)">还没有落在哪一章上</p>
+        <p className="mt-1 text-[12px] leading-5 text-(color:--c-81766d)">
           把光标放进正文，这一格才知道要看哪一根脉络的提议。
         </p>
       </div>
@@ -6100,13 +6100,13 @@ type ContextFocusChip = { readonly label: "节点" | "设定卡"; readonly name:
   右边「共 N 项 ›」永远看得见。400 宽也是一行」）。
 */
 const LINE_ITEM = "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-0.5";
-const LINE_PRESS = "transition hover:bg-[#efe7db] hover:text-[#3f3934]";
-const LINE_NUMBER = "font-semibold text-[#8b5716]";
+const LINE_PRESS = "transition hover:bg-(color:--c-efe7db) hover:text-(color:--c-3f3934)";
+const LINE_NUMBER = "font-semibold text-(color:--c-8b5716)";
 
 /** 和上一轮比，这一段 / 这一条有新增或改过：标签末尾一个小圆点（原来在收起态那几行里名字后面，作者 09-26）。 */
 function ChangedMark() {
   return (
-    <span data-context-changed-mark="" title="和上一轮比新增或改过" className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[#c98a3a]">
+    <span data-context-changed-mark="" title="和上一轮比新增或改过" className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-(color:--c-c98a3a)">
       <span className="sr-only">（和上一轮比有变化）</span>
     </span>
   );
@@ -6182,7 +6182,7 @@ function ContextChips({
   });
   /** 一项之间那个「·」（读屏不念）。 */
   const dot = (key: string) => (
-    <span key={`dot-${key}`} aria-hidden="true" className="shrink-0 text-[#cfc6bb]">
+    <span key={`dot-${key}`} aria-hidden="true" className="shrink-0 text-(color:--c-cfc6bb)">
       ·
     </span>
   );
@@ -6194,7 +6194,7 @@ function ContextChips({
   if (focus !== null)
     push(
       "focus",
-      <span key="focus" data-context-chip="focus" title={`${focus.label}「${focus.name}」`} className={`${LINE_ITEM} text-[#8b5716]`}>
+      <span key="focus" data-context-chip="focus" title={`${focus.label}「${focus.name}」`} className={`${LINE_ITEM} text-(color:--c-8b5716)`}>
         <span className="opacity-70">{focus.label}</span>
         <b className="font-semibold">{focus.name}</b>
       </span>,
@@ -6210,7 +6210,7 @@ function ContextChips({
         aria-label={`在上下文里查看 本章 ${chapterName}`}
         title={selection.entries[0]?.title}
         onClick={() => onReveal({ kind: "section", id: "selection" })}
-        className={`${LINE_ITEM} ${LINE_PRESS} ${focus === null ? "text-[#5a5149]" : ""}`}
+        className={`${LINE_ITEM} ${LINE_PRESS} ${focus === null ? "text-(color:--c-5a5149)" : ""}`}
       >
         <span className="opacity-70">本章</span>
         <b className="font-medium">{chapterName}</b>
@@ -6221,7 +6221,7 @@ function ContextChips({
     push(
       "now",
       <span key="now" data-context-chip="now" className={LINE_ITEM}>
-        <Glyph name="clock" className="text-[11px] text-[#b87819]" />
+        <Glyph name="clock" className="text-[11px] text-(color:--c-b87819)" />
         <span className="sr-only">此刻</span>
         <b className="font-medium">{now}</b>
       </span>,
@@ -6267,13 +6267,13 @@ function ContextChips({
   for (const entry of pinnedEntries)
     push(
       `pinned-${entry.id}`,
-      <span key={`pinned-${entry.id}`} data-context-chip="pinned" data-context-pinned={entry.id} title={entry.title} className={`${LINE_ITEM} text-[#8b5716]`}>
+      <span key={`pinned-${entry.id}`} data-context-chip="pinned" data-context-pinned={entry.id} title={entry.title} className={`${LINE_ITEM} text-(color:--c-8b5716)`}>
         <b className="font-medium">{entry.title}</b>
         <button
           type="button"
           aria-label={`从上下文移除「${entry.title}」`}
           onClick={() => session.removeContextEntry(entry.id)}
-          className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-[12px] leading-none opacity-70 transition hover:bg-[#f3e8d6] hover:opacity-100"
+          className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-[12px] leading-none opacity-70 transition hover:bg-(color:--c-f3e8d6) hover:opacity-100"
         >
           ×
         </button>
@@ -6286,11 +6286,11 @@ function ContextChips({
           勾着的总量过 3 万字，提醒一句（F5，设计 §7「长条目」）。只提醒、不替作者拿掉什么。~~在「上下文」卡抬头下面，收着、摊开都在~~——
           卡默认收起了（作者 11-14 · B），挪到这一行上面，照旧不用打开就看得见。
         */
-        <p data-context-long="" className="mb-1.5 text-[11px] leading-4 text-[#9a5a00]">
+        <p data-context-long="" className="mb-1.5 text-[11px] leading-4 text-(color:--c-9a5a00)">
           上下文约 {(size / 10000).toFixed(1)} 万字，有点长：AI 要读很久，也更费钱。用不上的可以打开取消勾选。
         </p>
       )}
-      <div className="flex items-center gap-1.5 text-[11.5px] leading-[18px] text-[#81766d]">
+      <div className="flex items-center gap-1.5 text-[11.5px] leading-[18px] text-(color:--c-81766d)">
         <div
           ref={lineRef}
           data-context-line=""
@@ -6309,7 +6309,7 @@ function ContextChips({
           aria-haspopup="dialog"
           aria-label={`上下文 · 共 ${count} 项`}
           onClick={onToggle}
-          className={`${LINE_ITEM} ${LINE_PRESS} shrink-0 font-medium text-[#8b5716]`}
+          className={`${LINE_ITEM} ${LINE_PRESS} shrink-0 font-medium text-(color:--c-8b5716)`}
         >
           共 {count} 项<span aria-hidden="true">›</span>
         </button>
@@ -6404,7 +6404,7 @@ function NextRoundCard({
       onPointerDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
-      className={`fixed inset-0 ${LAYER.modal} flex items-center justify-center bg-[rgba(48,40,32,0.24)] p-4`}
+      className={`fixed inset-0 ${LAYER.modal} flex items-center justify-center bg-(color:--c-r48-40-32-0_24) p-4`}
     >
       <section
         role="dialog"
@@ -6413,16 +6413,16 @@ function NextRoundCard({
         data-next-round=""
         data-context-dialog=""
         // ~~`overflow-hidden`~~：「此刻」那一颗点开的时间点设置往下弹、压在清单上面，裁边就被裁掉一截。里面几格都没有自己的底色，圆角不靠裁。
-        className="flex max-h-[min(84vh,760px)] w-[min(560px,100%)] flex-col rounded-2xl border border-[#e4d9cb] bg-[#fbf8f3] shadow-[0_18px_55px_rgba(70,56,41,0.22)]"
+        className="flex max-h-[min(84vh,760px)] w-[min(560px,100%)] flex-col rounded-2xl border border-(color:--c-e4d9cb) bg-(color:--c-fbf8f3) shadow-[0_18px_55px_var(--c-r70-56-41-0_22)]"
       >
-        <div data-next-round-head="" className="flex shrink-0 items-center gap-2 border-b border-[#ece3d8] px-4 py-3">
-          <h2 className="min-w-0 flex-1 text-[14px] font-semibold text-[#3f4844]">上下文 · {count} 项</h2>
+        <div data-next-round-head="" className="flex shrink-0 items-center gap-2 border-b border-(color:--c-ece3d8) px-4 py-3">
+          <h2 className="min-w-0 flex-1 text-[14px] font-semibold text-(color:--c-3f4844)">上下文 · {count} 项</h2>
           <button
             type="button"
             aria-label="关闭上下文"
             title="关闭"
             onClick={onClose}
-            className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-[16px] leading-none text-[#8d8278] transition hover:bg-[#efe8de] hover:text-[#5a5149]"
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-[16px] leading-none text-(color:--c-8d8278) transition hover:bg-(color:--c-efe8de) hover:text-(color:--c-5a5149)"
           >
             ×
           </button>
@@ -6432,8 +6432,8 @@ function NextRoundCard({
           `timeOverride`），改哪边两边都变。书里还没有章时没有「此刻」可改，这一行不画。
         */}
         {chapter !== null && (
-          <div data-context-now="" className="flex shrink-0 items-center justify-between gap-2 border-b border-[#ece3d8] px-4 py-2">
-            <span className="text-[12px] font-medium text-[#81766d]">此刻</span>
+          <div data-context-now="" className="flex shrink-0 items-center justify-between gap-2 border-b border-(color:--c-ece3d8) px-4 py-2">
+            <span className="text-[12px] font-medium text-(color:--c-81766d)">此刻</span>
             {/* ↺ 跟在后面占位（`rowLayout`）：这一行没有三颗箭头要对齐；绝对定位会伸进弹窗右边那 16px 内边距外面去。 */}
             <CurrentStoryTimePicker time={time} derived={derived} rowLayout />
           </div>
@@ -6751,15 +6751,15 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
 /** What ＋添加设定 writes into the note box when the card turns at 此刻. */
 /** 正文工具条底下那一行（拆章为什么拆不了、拆 / 合完了那一句和撤回，EXP-BATCH10 单 29）：同工具条那一行的底色和左右边距，字同剪贴板那一句。 */
 const UNDER_TOOLBAR_ROW =
-  "shrink-0 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-[#ece4d9] bg-[#fffdf9] px-8 py-1.5 text-[12px] leading-5 text-[#8a6a3c]";
+  "shrink-0 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-(color:--c-ece4d9) bg-(color:--c-fffdf9) px-8 py-1.5 text-[12px] leading-5 text-(color:--c-8a6a3c)";
 const UNDER_TOOLBAR_ACTION =
-  "shrink-0 rounded-md px-2 py-0.5 font-medium text-[#9a5a00] hover:bg-[#f3e8d6] disabled:cursor-not-allowed disabled:opacity-50";
+  "shrink-0 rounded-md px-2 py-0.5 font-medium text-(color:--c-9a5a00) hover:bg-(color:--c-f3e8d6) disabled:cursor-not-allowed disabled:opacity-50";
 
 // ~~`splitExplanation`：拆章那个起名窗抬头底下那一句（单 29）~~——作者 11-12 重做，起名的大框换成线下面的小确认（`SplitConfirm`）。
 
 /** 抬头底下那条状态格子的外观。两支共用，别让它们长得不一样。 */
 const STATUS_ROW =
-  "mt-4 flex items-center gap-2 rounded-lg bg-[#faf7f1] px-3 py-2 text-[12px] text-[#9a8c7e]";
+  "mt-4 flex items-center gap-2 rounded-lg bg-(color:--c-faf7f1) px-3 py-2 text-[12px] text-(color:--c-9a8c7e)";
 
 /** 正文先不能打字时那一句里「这一条要动什么」，按类说（单子 order-fe-preview-lock 第 2 条：「字可以按类微调，结构不变」）。 */
 const TYPING_LOCK_WHAT: ReadonlyMap<string, string> = new Map([
@@ -6908,8 +6908,8 @@ function ContextPanel({
 
   return (
     <>
-      <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-[#e4d9cb] bg-[#fffaf1] px-3 py-2">
-        <span className="min-w-0 flex-1 text-[12px] leading-4 text-[#8c7860]">
+      <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-(color:--c-e4d9cb) bg-(color:--c-fffaf1) px-3 py-2">
+        <span className="min-w-0 flex-1 text-[12px] leading-4 text-(color:--c-8c7860)">
           {touched === 0
             ? "基于当前选区自动计算"
             : `已手动改动 ${touched} 处`}
@@ -6920,8 +6920,8 @@ function ContextPanel({
           aria-label="重置上下文清单"
           className={
             touched === 0
-              ? "cursor-default text-[#c6bcae]"
-              : "text-[#8b5716] hover:bg-[#f6ead6]"
+              ? "cursor-default text-(color:--c-c6bcae)"
+              : "text-(color:--c-8b5716) hover:bg-(color:--c-f6ead6)"
           }
         >
           重置 <Glyph name="history" />
@@ -7034,7 +7034,7 @@ function ContextSectionBlock({
       )}
 
       {section.more > 0 && (
-        <div className="mt-1 px-1 text-[12px] text-[#a99e92]">
+        <div className="mt-1 px-1 text-[12px] text-(color:--c-a99e92)">
           还有 {section.more} 条，可从下方添加
         </div>
       )}
@@ -7110,21 +7110,21 @@ function SectionHeading({ title, hint, fold }: { title: string; hint: string; fo
   return (
     <div className="mb-1.5 flex items-baseline justify-between gap-2 px-0.5">
       {fold === undefined ? (
-        <div className="text-[12px] font-semibold tracking-[0.08em] text-[#9a8d81]">{title}</div>
+        <div className="text-[12px] font-semibold tracking-[0.08em] text-(color:--c-9a8d81)">{title}</div>
       ) : (
         <button
           type="button"
           aria-expanded={fold.open}
           data-context-fold=""
           onClick={fold.onToggle}
-          className="flex items-center gap-1 rounded text-[12px] font-semibold tracking-[0.08em] text-[#9a8d81] transition hover:text-[#6b6157]"
+          className="flex items-center gap-1 rounded text-[12px] font-semibold tracking-[0.08em] text-(color:--c-9a8d81) transition hover:text-(color:--c-6b6157)"
         >
           <Caret open={fold.open} className="text-[9px]" />
           {title}
         </button>
       )}
       {hint !== "" && (
-        <div className="text-[12px] text-[#a99e92]">{hint}</div>
+        <div className="text-[12px] text-(color:--c-a99e92)">{hint}</div>
       )}
     </div>
   );
@@ -7161,7 +7161,7 @@ function ForcedSkillsBlock({ skills, onAdd, fold }: { skills: ForcedSkillsSlot; 
             <span
               key={skill.id}
               data-forced-skill={skill.id}
-              className="inline-flex max-w-full items-center gap-0.5 rounded-md bg-[#f1e6d5] py-0.5 pl-2 pr-0.5 text-[12px] leading-5 text-[#6b4f2a]"
+              className="inline-flex max-w-full items-center gap-0.5 rounded-md bg-(color:--c-f1e6d5) py-0.5 pl-2 pr-0.5 text-[12px] leading-5 text-(color:--c-6b4f2a)"
             >
               <span className="min-w-0 truncate">{skill.name}</span>
               <button
@@ -7169,7 +7169,7 @@ function ForcedSkillsBlock({ skills, onAdd, fold }: { skills: ForcedSkillsSlot; 
                 aria-label={`这一轮不带技能「${skill.name}」`}
                 // 按函数改：同一拍里这一轮刚被后端收下、清空了，不拿一份旧的把清掉的几项写回来。
                 onClick={() => onChange((current) => current.filter((one) => one.id !== skill.id))}
-                className="grid h-5 w-5 shrink-0 place-items-center rounded text-[#a0866a] transition hover:bg-[#e8d8c1] hover:text-[#6b4f2a]"
+                className="grid h-5 w-5 shrink-0 place-items-center rounded text-(color:--c-a0866a) transition hover:bg-(color:--c-e8d8c1) hover:text-(color:--c-6b4f2a)"
               >
                 ×
               </button>
@@ -7192,7 +7192,7 @@ function ForcedSkillsBlock({ skills, onAdd, fold }: { skills: ForcedSkillsSlot; 
 /** 清单里空着的那一区那一句。「当前选区」那一区空着（书里还没有章）也说这一句，同一个长相。 */
 function EmptySection() {
   return (
-    <div className="rounded-xl border border-dashed border-[#ded4c9] px-3 py-2.5 text-[12px] text-[#a99e92]">
+    <div className="rounded-xl border border-dashed border-(color:--c-ded4c9) px-3 py-2.5 text-[12px] text-(color:--c-a99e92)">
       这一区暂时没有内容
     </div>
   );
@@ -7210,7 +7210,7 @@ function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
     <TinyButton
       onClick={onClick}
       aria-label={label}
-      className="text-[#8b5716] hover:bg-[#f6ead6]"
+      className="text-(color:--c-8b5716) hover:bg-(color:--c-f6ead6)"
     >
       {label}
     </TinyButton>
@@ -7227,9 +7227,9 @@ function SelectionCard({ section }: { section: ContextSection }) {
   if (entry === undefined) return <EmptySection />;
   if (entry.detail.kind !== "selection") return null;
   return (
-    <div className="rounded-xl border border-[#e1d4c3] bg-white p-3">
-      <div className="text-[12px] text-[#a0958a]">{entry.detail.where}</div>
-      <p className="mt-1 text-[13px] leading-5 text-[#514840]">
+    <div className="rounded-xl border border-(color:--c-e1d4c3) bg-white p-3">
+      <div className="text-[12px] text-(color:--c-a0958a)">{entry.detail.where}</div>
+      <p className="mt-1 text-[13px] leading-5 text-(color:--c-514840)">
         {entry.detail.text.trim() === ""
           ? "还没有选中任何文字。"
           : entry.detail.text}
@@ -7373,9 +7373,9 @@ function ContextRow({
       className={`rounded-xl border p-3 ${
         entry.available
           ? entry.included
-            ? "border-[#e1d4c3] bg-white"
-            : "border-transparent bg-[#eeeae5] opacity-70"
-          : "border-dashed border-[#ded4c9] bg-[#f3efe9] opacity-70"
+            ? "border-(color:--c-e1d4c3) bg-white"
+            : "border-transparent bg-(color:--c-eeeae5) opacity-70"
+          : "border-dashed border-(color:--c-ded4c9) bg-(color:--c-f3efe9) opacity-70"
       }`}
     >
       <div className="flex items-start gap-2">
@@ -7387,7 +7387,7 @@ function ContextRow({
           onChange={(event) =>
             session.setContextIncluded(entry.id, event.target.checked)
           }
-          className="mt-0.5 accent-[#b87819]"
+          className="mt-0.5 accent-(color:--c-b87819)"
         />
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-1.5">
@@ -7401,12 +7401,12 @@ function ContextRow({
                 type="button"
                 onClick={jumpToPlan}
                 aria-label={`去计划页查看 ${entry.title}`}
-                className="min-w-0 flex-1 truncate text-left text-[13px] font-medium text-[#514840] hover:text-[#8b5716]"
+                className="min-w-0 flex-1 truncate text-left text-[13px] font-medium text-(color:--c-514840) hover:text-(color:--c-8b5716)"
               >
                 {entry.title}
               </button>
             ) : (
-              <span className="min-w-0 flex-1 text-[13px] font-medium text-[#514840]">
+              <span className="min-w-0 flex-1 text-[13px] font-medium text-(color:--c-514840)">
                 {entry.title}
               </span>
             )}
@@ -7418,7 +7418,7 @@ function ContextRow({
               <span
                 data-context-float=""
                 title="浮窗里开着这张卡。关掉那个标签页、或换一张卡，这一行就拿掉"
-                className="inline-flex shrink-0 items-center gap-0.5 self-center rounded-full bg-[#f3ece2] px-1.5 text-[11px] leading-4 text-[#8c7860]"
+                className="inline-flex shrink-0 items-center gap-0.5 self-center rounded-full bg-(color:--c-f3ece2) px-1.5 text-[11px] leading-4 text-(color:--c-8c7860)"
               >
                 <Glyph name="floatWindow" />
                 <span aria-hidden="true">浮窗</span>
@@ -7427,7 +7427,7 @@ function ContextRow({
             )}
             {entry.badge !== "" &&
               (card === null ? (
-                <span className="shrink-0 text-[12px] text-[#a0958a]">
+                <span className="shrink-0 text-[12px] text-(color:--c-a0958a)">
                   {entry.badge}
                 </span>
               ) : (
@@ -7440,7 +7440,7 @@ function ContextRow({
                   它点不点得动；拆开之后字就是字，能点的长得像按钮。
                 */
                 <span
-                  className="shrink-0 px-1 text-[12px] text-[#a0958a]"
+                  className="shrink-0 px-1 text-[12px] text-(color:--c-a0958a)"
                   aria-label={`${entry.title} · ${entry.badge}`}
                 >
                   {entry.badge}
@@ -7457,7 +7457,7 @@ function ContextRow({
                   onClick={pickMoments}
                   aria-label={`为 ${entry.title} 选取时间节点`}
                   title="选取时间节点"
-                  className="grid h-5 w-5 place-items-center rounded text-[12px] text-[#9a8d81] transition hover:bg-[#f5f1eb] hover:text-[#5c554e]"
+                  className="grid h-5 w-5 place-items-center rounded text-[12px] text-(color:--c-9a8d81) transition hover:bg-(color:--c-f5f1eb) hover:text-(color:--c-5c554e)"
                 >
                   <Glyph name="write" />
                 </button>
@@ -7466,21 +7466,21 @@ function ContextRow({
                   onClick={jumpToCard}
                   aria-label={`跳到 ${entry.title}`}
                   title="跳到这张卡"
-                  className="grid h-5 w-5 place-items-center rounded text-[12px] text-[#8b5716] transition hover:bg-[#f6ead6]"
+                  className="grid h-5 w-5 place-items-center rounded text-[12px] text-(color:--c-8b5716) transition hover:bg-(color:--c-f6ead6)"
                 >
                   <Glyph name="arrow" />
                 </button>
               </span>
             )}
             {placeLabel !== "" && (
-              <span className="shrink-0 text-[12px] text-[#a0958a]">
+              <span className="shrink-0 text-[12px] text-(color:--c-a0958a)">
                 {placeLabel}
               </span>
             )}
           </div>
 
           {changingNow && (
-            <div className="mt-1 text-[12px] text-[#9a5a00]">此刻正在改变</div>
+            <div className="mt-1 text-[12px] text-(color:--c-9a5a00)">此刻正在改变</div>
           )}
 
           {/*
@@ -7495,7 +7495,7 @@ function ContextRow({
            * 空串真印出来是一个没有字的元素，只按文字找是找不着的。
            */}
           {whyHere.trim() !== "" && (
-            <p role="note" className="mt-1 text-[11px] leading-4 text-[#a0958a]">
+            <p role="note" className="mt-1 text-[11px] leading-4 text-(color:--c-a0958a)">
               {whyHere}
             </p>
           )}
@@ -7507,7 +7507,7 @@ function ContextRow({
               {card.versions.map((version, index) => (
                 <p
                   key={`${version.at ?? "初始"}-${index}`}
-                  className="text-[12px] leading-4 text-[#958a80]"
+                  className="text-[12px] leading-4 text-(color:--c-958a80)"
                 >
                   {version.order === ""
                     ? version.text
@@ -7518,7 +7518,7 @@ function ContextRow({
           )}
 
           {entry.note.trim() !== "" && !noting && (
-            <p className="mt-1.5 text-[12px] leading-4 text-[#8b5716]">
+            <p className="mt-1.5 text-[12px] leading-4 text-(color:--c-8b5716)">
               ↳ {entry.note}
             </p>
           )}
@@ -7534,7 +7534,7 @@ function ContextRow({
               onBlur={() => setNoting(null)}
               rows={2}
               placeholder="写一句说明，随这一项一起送出"
-              className="mt-1.5 w-full rounded-lg border border-[#ded4c9] bg-white p-2 text-[12px] leading-4 text-[#514840]"
+              className="mt-1.5 w-full rounded-lg border border-(color:--c-ded4c9) bg-white p-2 text-[12px] leading-4 text-(color:--c-514840)"
             />
           )}
 
@@ -7553,7 +7553,7 @@ function ContextRow({
                   // too, or the words next to the ✎ would be the one thing a
                   // screen reader could not hear.
                   aria-label={`为 ${spokenTitle} ${noteAction(entry)}`}
-                  className="px-1.5 py-1 text-[#9a8d81] hover:bg-[#f5f1eb]"
+                  className="px-1.5 py-1 text-(color:--c-9a8d81) hover:bg-(color:--c-f5f1eb)"
                 >
                   <Glyph name="write" />
                   {noteAction(entry)}
@@ -7567,7 +7567,7 @@ function ContextRow({
                 <TinyButton
                   onClick={() => session.clearContextMoments(entry.id)}
                   aria-label={`把 ${entry.title} 的版本退回默认`}
-                  className="px-1.5 py-1 text-[#8b5716] hover:bg-[#f6ead6]"
+                  className="px-1.5 py-1 text-(color:--c-8b5716) hover:bg-(color:--c-f6ead6)"
                 >
                   <Glyph name="history" />
                 </TinyButton>
@@ -7576,7 +7576,7 @@ function ContextRow({
                 <TinyButton
                   onClick={() => session.removeContextEntry(entry.id)}
                   aria-label={`移除 ${entry.title}`}
-                  className="px-1.5 py-1 text-[#9a8d81] hover:bg-[#f5f1eb]"
+                  className="px-1.5 py-1 text-(color:--c-9a8d81) hover:bg-(color:--c-f5f1eb)"
                 >
                   <Glyph name="close" />
                 </TinyButton>
@@ -7620,7 +7620,7 @@ function RowExcerpt({ entry }: { entry: ContextEntry }) {
                 : "";
   if (text.trim() === "") return null;
   return (
-    <p className="mt-1 line-clamp-2 text-[12px] leading-4 text-[#958a80]">
+    <p className="mt-1 line-clamp-2 text-[12px] leading-4 text-(color:--c-958a80)">
       {text}
     </p>
   );
@@ -8210,16 +8210,16 @@ export function WriteSurface() {
           ref={guardRef}
           style={centerStyle}
           {...squeezeProps(centerGuard.squeezed)}
-          className={`flex min-h-0 flex-1 flex-col bg-[#fbfaf7] ${SQUEEZE_CLASS}`}
+          className={`flex min-h-0 flex-1 flex-col bg-(color:--c-fbfaf7) ${SQUEEZE_CLASS}`}
         >
           {/* AI 删掉的正是最后那一章、上面还有没存的字（10.2）：同下面那一支，摆在这一栏最上面。 */}
           <HeldRemovedNotices held={session.heldRemoved} onDismiss={session.dismissHeldRemoved} />
           <div className="grid min-h-0 flex-1 place-items-center px-8">
             <div className="max-w-[420px] text-center">
-              <div className="text-[15px] font-medium text-[#6b6058]">
+              <div className="text-[15px] font-medium text-(color:--c-6b6058)">
                 这个作品还没有任何卷章
               </div>
-              <p className="mt-2 text-[13px] leading-6 text-[#a1968b]">
+              <p className="mt-2 text-[13px] leading-6 text-(color:--c-a1968b)">
                 正文写在章里，所以这一页暂时空着。故事计划与世界两页不依赖卷章，现在就可以用。
               </p>
             </div>
@@ -8568,7 +8568,7 @@ export function WriteSurface() {
         ref={writeColumn}
         style={centerStyle}
         {...squeezeProps(centerGuard.squeezed)}
-        className={`relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#fffdf9] ${SQUEEZE_CLASS}`}
+        className={`relative flex min-h-0 min-w-0 flex-1 flex-col bg-(color:--c-fffdf9) ${SQUEEZE_CLASS}`}
       >
         {/*
           本章总览开着时底下这一列整个 `inert`（`overviewFor` 头上那一段）。这一层 `display: contents`，不占盒子、不动排版——里面那几样照旧是 `<main>`
@@ -8581,7 +8581,7 @@ export function WriteSurface() {
         */}
         <HeldRemovedNotices held={session.heldRemoved} onDismiss={session.dismissHeldRemoved} />
         <header
-          className={`shrink-0 border-b border-[#e4ddd5] px-10 pb-4 pt-6 transition ${
+          className={`shrink-0 border-b border-(color:--c-e4ddd5) px-10 pb-4 pt-6 transition ${
             beatModeActive ? "pointer-events-none opacity-35" : ""
           }`}
         >
@@ -8612,7 +8612,7 @@ export function WriteSurface() {
                 是「卷一 · 青绫 · 第章」，或者一根挂在半空的点。两截各自成段（不是拼成
                 一个字符串），判据才分得开「卷名」和「号」这两样。
               */}
-              <div className="flex items-center gap-2 text-[13px] text-[#a0958a]">
+              <div className="flex items-center gap-2 text-[13px] text-(color:--c-a0958a)">
                 {/*
                   没有卷的那一支：印「未分卷」，**不是印一个空的**（作者 2026-09-20：
                   「未分卷的话应该显示 未分卷·第1章」）。空的时候画出来是
@@ -8656,7 +8656,7 @@ export function WriteSurface() {
                   h1 两个态里都在：读屏器那边这一章的标题不该因为作者正在改它就消失，
                   测试里「抬头」这一块也是从 h1 往上找的。
                 */}
-                <h1 className="min-w-0 font-serif text-[31px] font-semibold tracking-tight text-[#2b3432]">
+                <h1 className="min-w-0 font-serif text-[31px] font-semibold tracking-tight text-(color:--c-2b3432)">
                   {titleEditing ? (
                     <input
                       ref={titleFieldRef}
@@ -8680,7 +8680,7 @@ export function WriteSurface() {
                         }
                         if (event.key === "Escape") setTitleEdit(null);
                       }}
-                      className="w-full border-0 bg-transparent p-0 font-serif text-[31px] font-semibold tracking-tight text-[#2b3432] outline-none"
+                      className="w-full border-0 bg-transparent p-0 font-serif text-[31px] font-semibold tracking-tight text-(color:--c-2b3432) outline-none"
                     />
                   ) : liveTitle !== null ? (
                     /*
@@ -8706,7 +8706,7 @@ export function WriteSurface() {
                           `model.ts` 里的常量——同一个词在屏幕上有三处画法（这里、
                           侧栏、`chapterLabel`），拆成三份字面量就会各改各的。 */}
                       {chapterName === "" ? (
-                        <span className="text-[#c3b8ab]">{UNNAMED_CHAPTER}</span>
+                        <span className="text-(color:--c-c3b8ab)">{UNNAMED_CHAPTER}</span>
                       ) : (
                         chapterName
                       )}
@@ -8724,7 +8724,7 @@ export function WriteSurface() {
                 */}
                 {/* 悬停说字数怎么数（作者 10-21 转来的使用意见第 10 条：「196 字」是怎么数的）。 */}
                 {/* ~~字数旁边：本章总览~~——作者 11-15 挪到右边那三行的第三行（见下面）。 */}
-                <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[13px] tabular-nums text-[#9b9086]">
+                <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[13px] tabular-nums text-(color:--c-9b9086)">
                   {manuscriptCharacterCount(text, 0, text.length)} 字
                 </span>
               </div>
@@ -8755,11 +8755,11 @@ export function WriteSurface() {
                   type="button"
                   data-chapter-overview-open=""
                   onClick={openOverview}
-                  className={`${HEADER_LINE} text-[#9a5a00] hover:bg-[#f3e8d6]`}
+                  className={`${HEADER_LINE} text-(color:--c-9a5a00) hover:bg-(color:--c-f3e8d6)`}
                 >
                   <Glyph name="outline" className="text-[13px]" />
                   <span>本章总览</span>
-                  <Chevron className="-rotate-90 text-[#aa9a89]" />
+                  <Chevron className="-rotate-90 text-(color:--c-aa9a89)" />
                 </button>
               )}
             </div>
@@ -8783,7 +8783,7 @@ export function WriteSurface() {
                 比贴在这一行末尾的一颗小字醒目。两颗同名按钮隔着半屏各说各的没有价
                 值，所以这里只留下解释，不再留第二个出口。
               */}
-              <Glyph name="write" className="text-[#b87819]" />
+              <Glyph name="write" className="text-(color:--c-b87819)" />
               {/*
                 **已应用的那一处换一句**（作者 2026-09-23：已应用的画淡一档）：「还没有采纳，你的
                 稿子一个字都没动」这时候是反话——这一条已经写进稿子了，淡的那几个字是它改掉的地方。
@@ -8794,7 +8794,7 @@ export function WriteSurface() {
               */}
               {session.liveRecalled !== null ? (
                 <>
-                  <strong className="font-medium text-[#69543a]">{HISTORY_WORD}</strong>
+                  <strong className="font-medium text-(color:--c-69543a)">{HISTORY_WORD}</strong>
                   <span>
                     {STATUS_WORD[session.liveRecalled.outcome]}
                     {session.liveRecalled.outcome === "adopted"
@@ -8806,7 +8806,7 @@ export function WriteSurface() {
               ) : preview.faint ? (
                 <>
                   {/* ~~「这一条已经采纳了」~~（作者 10-29 文案自查，CONTROL 定） */}
-                  <strong className="font-medium text-[#69543a]">已采纳</strong>
+                  <strong className="font-medium text-(color:--c-69543a)">已采纳</strong>
                   <span>已写进稿子。淡色的是当时改动的地方。</span>
                 </>
               ) : typingLocked && session.typingLock !== null ? (
@@ -8815,7 +8815,7 @@ export function WriteSurface() {
                   而且打字会让它作废：说下面那一支同一句（为什么先不能打字、怎么接着写），~~「可以直接在上面改」~~——那一句在这里是反话。
                 */
                 <>
-                  <strong className="font-medium text-[#69543a]">预览提议</strong>
+                  <strong className="font-medium text-(color:--c-69543a)">预览提议</strong>
                   <span>{typingLockNote(session.typingLock.kind)}</span>
                 </>
               ) : (
@@ -8824,7 +8824,7 @@ export function WriteSurface() {
                     作者 10-15 第 4 条起能直接在上面改这一条提议（`PreviewManuscript`）：说一句，不然没人知道那一块能落光标。~~「这是提议改完之后的样子 还没有采纳，
                     你的稿子一个字都没动；带颜色的是它要增删的地方，可以直接在上面改这一条提议。」~~——作者 10-29 文案自查，CONTROL 定。
                   */}
-                  <strong className="font-medium text-[#69543a]">预览提议</strong>
+                  <strong className="font-medium text-(color:--c-69543a)">预览提议</strong>
                   <span>还没采纳，稿子没动。带颜色的是要改的地方，可以直接在上面改。</span>
                 </>
               )}
@@ -8835,8 +8835,8 @@ export function WriteSurface() {
               样子：粗字「预览提议」，后面一句为什么、怎么解。
             */
             <div className={STATUS_ROW}>
-              <Glyph name="write" className="text-[#b87819]" />
-              <strong className="font-medium text-[#69543a]">预览提议</strong>
+              <Glyph name="write" className="text-(color:--c-b87819)" />
+              <strong className="font-medium text-(color:--c-69543a)">预览提议</strong>
               <span>{typingLockNote(session.typingLock.kind)}</span>
             </div>
           ) : beatModeActive && selectedBeat !== null ? (
@@ -8845,7 +8845,7 @@ export function WriteSurface() {
                 className="h-2 w-2 rounded-full"
                 style={{ background: selectedBeatColor }}
               />
-              <strong className="font-medium text-[#69543a]">
+              <strong className="font-medium text-(color:--c-69543a)">
                 正在调整节拍「{selectedBeat.title}」
               </strong>
               <span>
@@ -8859,7 +8859,7 @@ export function WriteSurface() {
                   session.setBeatId(null);
                   setInitialBeatId(null);
                 }}
-                className="ml-auto text-[#9a5a00]"
+                className="ml-auto text-(color:--c-9a5a00)"
               >
                 完成
               </button>
@@ -8875,8 +8875,8 @@ export function WriteSurface() {
           */}
           {session.frozenChapters[chapter.id] !== undefined && (
             <div role="status" className={STATUS_ROW}>
-              <Glyph name="write" className="text-[#b87819]" />
-              <strong className="font-medium text-[#69543a]">{session.frozenChapters[chapter.id]}</strong>
+              <Glyph name="write" className="text-(color:--c-b87819)" />
+              <strong className="font-medium text-(color:--c-69543a)">{session.frozenChapters[chapter.id]}</strong>
               <span>好了之前这一章先不能改。</span>
             </div>
           )}
@@ -8887,8 +8887,8 @@ export function WriteSurface() {
           */}
           {session.heldDrafts[chapter.id] === true && (
             <div role="status" className={STATUS_ROW}>
-              <Glyph name="write" className="text-[#b87819]" />
-              <strong className="font-medium text-[#69543a]">这一章在你打字时被整章换过</strong>
+              <Glyph name="write" className="text-(color:--c-b87819)" />
+              <strong className="font-medium text-(color:--c-69543a)">这一章在你打字时被整章换过</strong>
               <span>屏幕上是你打的那一份；再打字，存进去的就是屏幕上这一份。</span>
             </div>
           )}
@@ -8954,7 +8954,7 @@ export function WriteSurface() {
         {blockNote !== null && blockNote.chapterId === chapter.id && (
           <div role="status" data-split-note="" className={UNDER_TOOLBAR_ROW}>
             <span className="min-w-[12em] flex-1">{blockNote.why}</span>
-            <button type="button" aria-label="收起这一句" onClick={() => setBlockNote(null)} className="ml-auto shrink-0 text-[#a99e93] hover:text-[#6f6459]">
+            <button type="button" aria-label="收起这一句" onClick={() => setBlockNote(null)} className="ml-auto shrink-0 text-(color:--c-a99e93) hover:text-(color:--c-6f6459)">
               ×
             </button>
           </div>
@@ -8984,7 +8984,7 @@ export function WriteSurface() {
             )}
             <button
               type="button"
-              className="ml-auto shrink-0 rounded-md px-2 py-0.5 text-[12px] text-[#8a6d45] hover:bg-[#f3e8d6]"
+              className="ml-auto shrink-0 rounded-md px-2 py-0.5 text-[12px] text-(color:--c-8a6d45) hover:bg-(color:--c-f3e8d6)"
               onClick={() => {
                 session.dismissAuthorStructureStep();
                 setStructureNote(null);
@@ -9193,7 +9193,7 @@ export function WriteSurface() {
             session.setBeatId(null);
             setInitialBeatId(null);
           }}
-          className={`absolute left-1/2 top-3 ${LAYER.popup} flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/45 bg-[#172c2a]/90 px-4 py-2 text-[13px] text-white shadow-lg`}
+          className={`absolute left-1/2 top-3 ${LAYER.popup} flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/45 bg-(color:--c-172c2a)/90 px-4 py-2 text-[13px] text-white shadow-lg`}
         >
           <span
             className="h-2 w-2 rounded-full"
@@ -9210,7 +9210,7 @@ export function WriteSurface() {
             session.setBeatId(null);
             setInitialBeatId(null);
           }}
-          className={`absolute left-1/2 top-3 ${LAYER.popup} -translate-x-1/2 rounded-full border border-white/45 bg-[#172c2a]/90 px-4 py-2 text-[13px] text-white shadow-lg`}
+          className={`absolute left-1/2 top-3 ${LAYER.popup} -translate-x-1/2 rounded-full border border-white/45 bg-(color:--c-172c2a)/90 px-4 py-2 text-[13px] text-white shadow-lg`}
         >
           在文稿中点击一个段落，或按住并上下拖动选择连续段落 · Esc 取消
         </button>

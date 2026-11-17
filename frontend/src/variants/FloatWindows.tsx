@@ -504,13 +504,13 @@ export function FloatWindows({ renderPage }: { renderPage?: (tab: Tab) => ReactN
               height: ghost.rect.height,
               zIndex: layout.windows.length + 1,
             }}
-            className="absolute rounded-xl border-2 border-dashed border-[#b87819]/60 bg-white/45"
+            className="absolute rounded-xl border-2 border-dashed border-(color:--c-b87819)/60 bg-white/45"
           >
             <div
               style={{ marginLeft: FLOAT_TABS_OFFSET - 2, height: FLOAT_TAB_STRIP_HEIGHT - 2 }}
               className="flex items-center"
             >
-              <span className="rounded-md bg-white px-2 py-0.5 text-[12px] text-[#38332e] shadow-[0_1px_2px_rgba(73,58,43,0.12)]">
+              <span className="rounded-md bg-white px-2 py-0.5 text-[12px] text-(color:--c-38332e) shadow-[0_1px_2px_var(--c-r73-58-43-0_12)]">
                 {ghost.title}
               </span>
             </div>
@@ -761,8 +761,8 @@ function FloatWindowFrame({
         borderColor: `rgba(219, 208, 194, ${layers.shell})`,
         display: win.minimized ? "none" : undefined,
       }}
-      className={`pointer-events-auto absolute flex flex-col rounded-xl border text-[#38332e] shadow-[0_12px_32px_var(--float-window-shadow)] outline-none transition-[box-shadow] focus-visible:ring-2 focus-visible:ring-[#b87819]/50 ${
-        flashing ? "ring-[3px] ring-[#d49a3d]/80" : ""
+      className={`pointer-events-auto absolute flex flex-col rounded-xl border text-(color:--c-38332e) shadow-[0_12px_32px_var(--float-window-shadow)] outline-none transition-[box-shadow] focus-visible:ring-2 focus-visible:ring-(color:--c-b87819)/50 ${
+        flashing ? "ring-[3px] ring-(color:--c-d49a3d)/80" : ""
       }`}
     >
       <div
@@ -770,7 +770,7 @@ function FloatWindowFrame({
         data-float-tabstrip=""
         onPointerDown={onStripPointerDown}
         style={{ height: FLOAT_TAB_STRIP_HEIGHT, touchAction: "none", opacity: "var(--float-shell)" }}
-        className="flex shrink-0 cursor-grab select-none items-center gap-0.5 rounded-t-xl border-b border-[#e8e0d6] bg-[#f4f0ea] px-1.5"
+        className="flex shrink-0 cursor-grab select-none items-center gap-0.5 rounded-t-xl border-b border-(color:--c-e8e0d6) bg-(color:--c-f4f0ea) px-1.5"
       >
         <StripButton
           label="最小化"
@@ -809,13 +809,13 @@ function FloatWindowFrame({
                 */
                 className={`@container flex h-[26px] w-[150px] cursor-default items-center rounded-md pl-2 pr-0.5 text-[12px] ${
                   active
-                    ? "min-w-[64px] bg-white text-[#38332e] shadow-[0_1px_2px_rgba(73,58,43,0.14)]"
-                    : "min-w-[40px] text-[#8d8277] hover:bg-white/60"
+                    ? "min-w-[64px] bg-white text-(color:--c-38332e) shadow-[0_1px_2px_var(--c-r73-58-43-0_14)]"
+                    : "min-w-[40px] text-(color:--c-8d8277) hover:bg-white/60"
                 }`}
               >
                 {/* 类的小图标在名字按钮**外面**：同名的卡（章和它的章纲）靠它分得清；名字按钮里只有名字。 */}
                 {label.glyph !== null && (
-                  <Glyph name={label.glyph} className={`mr-1 shrink-0 text-[11px] ${label.gone ? "text-[#cfc5ba]" : "text-[#a0958a]"}`} />
+                  <Glyph name={label.glyph} className={`mr-1 shrink-0 text-[11px] ${label.gone ? "text-(color:--c-cfc5ba)" : "text-(color:--c-a0958a)"}`} />
                 )}
                 <button
                   type="button"
@@ -824,7 +824,7 @@ function FloatWindowFrame({
                   // 变窄之后名字只剩一两个字，悬停看全名（同 Chrome）。
                   title={label.gone ? `${label.text}（已经不在了）` : label.text}
                   onClick={() => updateFloatLayout((current) => activateTab(current, win.id, tab.id))}
-                  className={`min-w-0 flex-1 cursor-default truncate text-left ${label.gone ? "text-[#b7aca1] line-through" : ""}`}
+                  className={`min-w-0 flex-1 cursor-default truncate text-left ${label.gone ? "text-(color:--c-b7aca1) line-through" : ""}`}
                 >
                   {label.text}
                 </button>
@@ -834,7 +834,7 @@ function FloatWindowFrame({
                   aria-label="关闭标签页"
                   title="关闭标签页"
                   onClick={() => onCloseTab(tab.id)}
-                  className={`${active ? "grid" : "hidden @min-[72px]:grid"} h-5 w-5 shrink-0 place-items-center rounded text-[13px] text-[#a0958a] hover:bg-[#efe8df] hover:text-[#5c554e]`}
+                  className={`${active ? "grid" : "hidden @min-[72px]:grid"} h-5 w-5 shrink-0 place-items-center rounded text-[13px] text-(color:--c-a0958a) hover:bg-(color:--c-efe8df) hover:text-(color:--c-5c554e)`}
                 >
                   <Glyph name="close" />
                 </button>
@@ -873,7 +873,7 @@ function FloatWindowFrame({
       >
         {activeTab.page !== undefined ? (
           renderPage === undefined ? (
-            <div className="grid h-full place-items-center text-[13px] text-[#8d8277]">这一页已经关了。</div>
+            <div className="grid h-full place-items-center text-[13px] text-(color:--c-8d8277)">这一页已经关了。</div>
           ) : (
             <FloatPagePanel pageId={activeTab.page} renderPage={renderPage} listOpen={win.sidebarOpen} width={rect.width} />
           )
@@ -914,7 +914,7 @@ function FloatWindowFrame({
           onChange={(event) =>
             updateFloatLayout((current) => setWindowOpacity(current, win.id, Number(event.target.value) / 100))
           }
-          className="h-1 w-[88px] cursor-pointer accent-[#172c2a]"
+          className="h-1 w-[88px] cursor-pointer accent-(color:--c-172c2a)"
         />
       </div>
       {RESIZE_HANDLES.map((handle) => (
@@ -952,7 +952,7 @@ function StripButton({ label, glyph, onClick }: { label: string; glyph: string; 
       aria-label={label}
       title={label}
       onClick={onClick}
-      className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-md text-[14px] text-[#8d8277] hover:bg-[#e9e2d8] hover:text-[#4d4742]"
+      className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-md text-[14px] text-(color:--c-8d8277) hover:bg-(color:--c-e9e2d8) hover:text-(color:--c-4d4742)"
     >
       <Glyph name={glyph} />
     </button>
@@ -1071,7 +1071,7 @@ function FloatLauncher({
             role="group"
             aria-label="浮窗列表"
             data-float-list=""
-            className="w-[264px] rounded-xl border border-[#dbd0c2] bg-white p-1.5 text-[13px] text-[#4d4742] shadow-[0_10px_28px_rgba(73,58,43,0.18)]"
+            className="w-[264px] rounded-xl border border-(color:--c-dbd0c2) bg-white p-1.5 text-[13px] text-(color:--c-4d4742) shadow-[0_10px_28px_var(--c-r73-58-43-0_18)]"
           >
             {windows.map((win) => {
               const title = labelOf(activeTabOf(win)).text;
@@ -1080,7 +1080,7 @@ function FloatLauncher({
                   key={win.id}
                   data-float-row={win.id}
                   data-minimized={win.minimized ? "" : undefined}
-                  className="flex items-center gap-0.5 rounded-lg hover:bg-[#f5f1eb]"
+                  className="flex items-center gap-0.5 rounded-lg hover:bg-(color:--c-f5f1eb)"
                 >
                   <button
                     type="button"
@@ -1092,12 +1092,12 @@ function FloatLauncher({
                     }}
                     className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg py-2 pl-2.5 text-left"
                   >
-                    <span data-float-row-count="" className="shrink-0 tabular-nums text-[#a0958a]">
+                    <span data-float-row-count="" className="shrink-0 tabular-nums text-(color:--c-a0958a)">
                       ({win.tabs.length})
                     </span>
                     <span
                       data-float-row-title=""
-                      className={`truncate ${win.minimized ? "text-[#a0958a]" : "text-[#38332e]"}`}
+                      className={`truncate ${win.minimized ? "text-(color:--c-a0958a)" : "text-(color:--c-38332e)"}`}
                     >
                       {title}
                     </span>
@@ -1119,7 +1119,7 @@ function FloatLauncher({
                 setOpen(false);
                 onCreate(event.detail === 0);
               }}
-              className={`flex w-full items-center gap-2 rounded-lg border border-dashed border-[#d8cfc4] px-2.5 py-2 text-left text-[#8d8277] transition-colors hover:border-[#c4b5a3] hover:bg-[#faf7f3] hover:text-[#5c554e] ${
+              className={`flex w-full items-center gap-2 rounded-lg border border-dashed border-(color:--c-d8cfc4) px-2.5 py-2 text-left text-(color:--c-8d8277) transition-colors hover:border-(color:--c-c4b5a3) hover:bg-(color:--c-faf7f3) hover:text-(color:--c-5c554e) ${
                 windows.length > 0 ? "mt-1" : ""
               }`}
             >
@@ -1196,7 +1196,7 @@ function RowButton({ label, glyph, onClick }: { label: string; glyph: string; on
       aria-label={label}
       title={label}
       onClick={onClick}
-      className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-[15px] text-[#8d8277] hover:bg-[#ebe4da] hover:text-[#4d4742]"
+      className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-[15px] text-(color:--c-8d8277) hover:bg-(color:--c-ebe4da) hover:text-(color:--c-4d4742)"
     >
       <Glyph name={glyph} />
     </button>

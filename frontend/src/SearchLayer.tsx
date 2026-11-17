@@ -111,33 +111,33 @@ function SearchPanel() {
 
   return (
     <div
-      className={`absolute inset-0 ${LAYER.modal} grid place-items-start bg-[#172c2a]/35 pt-24 backdrop-blur-[2px]`}
+      className={`absolute inset-0 ${LAYER.modal} grid place-items-start bg-(color:--c-172c2a)/35 pt-24 backdrop-blur-[2px]`}
       onClick={() => session.setSearchOpen(false)}
     >
       <div
-        className="mx-auto flex max-h-[70vh] w-[560px] flex-col overflow-hidden rounded-2xl border border-white/40 bg-[#fffdf9] shadow-2xl"
+        className="mx-auto flex max-h-[70vh] w-[560px] flex-col overflow-hidden rounded-2xl border border-white/40 bg-(color:--c-fffdf9) shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex shrink-0 items-center gap-3 border-b border-[#e1d8ce] px-5 py-4">
-          <span className="text-xl text-[#a1968b]">⌕</span>
+        <div className="flex shrink-0 items-center gap-3 border-b border-(color:--c-e1d8ce) px-5 py-4">
+          <span className="text-xl text-(color:--c-a1968b)">⌕</span>
           <input
             autoFocus
             data-search-input=""
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="搜正文、计划、设定、参考资料"
-            className="min-w-0 flex-1 bg-transparent text-[16px] text-[#3f3934] outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[16px] text-(color:--c-3f3934) outline-none"
           />
           <button
             type="button"
             data-search-replace-toggle=""
             aria-pressed={replacing}
             onClick={() => setReplacing((was) => !was)}
-            className={`rounded-md px-2 py-1 text-[12px] transition ${replacing ? "bg-[#2f4f4a] text-[#f2f7f5]" : "bg-[#f0ece6] text-[#5c554e] hover:bg-[#e8e1d6]"}`}
+            className={`rounded-md px-2 py-1 text-[12px] transition ${replacing ? "bg-(color:--c-2f4f4a) text-(color:--c-f2f7f5)" : "bg-(color:--c-f0ece6) text-(color:--c-5c554e) hover:bg-(color:--c-e8e1d6)"}`}
           >
             {REPLACE_TOGGLE}
           </button>
-          <span className="rounded-md bg-[#f0ece6] px-2 py-1 text-[12px] text-[#9e9388]">
+          <span className="rounded-md bg-(color:--c-f0ece6) px-2 py-1 text-[12px] text-(color:--c-9e9388)">
             Esc
           </span>
         </div>
@@ -147,7 +147,7 @@ function SearchPanel() {
         {stranded && (
           <p
             role="status"
-            className="shrink-0 border-t border-[#eadfc9] bg-[#faf4e6] px-5 py-2.5 text-[12px] text-[#8a6f33]"
+            className="shrink-0 border-t border-(color:--c-eadfc9) bg-(color:--c-faf4e6) px-5 py-2.5 text-[12px] text-(color:--c-8a6f33)"
           >
             {SEARCH_STRANDED_NOTICE}
           </p>
@@ -169,7 +169,7 @@ function SearchBody({
     return (
       <p
         role="status"
-        className="px-6 py-8 text-center text-[13px] leading-5 text-[#96504f]"
+        className="px-6 py-8 text-center text-[13px] leading-5 text-(color:--c-96504f)"
       >
         {searchFailureMessage(found.failure)}
       </p>
@@ -204,7 +204,7 @@ function SearchBody({
       {results.truncated && (
         <p
           role="status"
-          className="shrink-0 border-t border-[#e1d8ce] bg-[#f6f2ea] px-5 py-2.5 text-[12px] text-[#8d8277]"
+          className="shrink-0 border-t border-(color:--c-e1d8ce) bg-(color:--c-f6f2ea) px-5 py-2.5 text-[12px] text-(color:--c-8d8277)"
         >
           {SEARCH_TRUNCATED_NOTICE}
         </p>
@@ -217,7 +217,7 @@ function SearchBody({
 
 function Quiet({ children }: { children: string }) {
   return (
-    <p className="mx-auto max-w-[400px] px-6 py-8 text-center text-[13px] leading-5 text-[#a1968b]">
+    <p className="mx-auto max-w-[400px] px-6 py-8 text-center text-[13px] leading-5 text-(color:--c-a1968b)">
       {children}
     </p>
   );
@@ -243,39 +243,39 @@ function HitRow<T extends ShownHit>({
       type="button"
       aria-label={hitActionLabel(session.planWork, hit)}
       onClick={() => onOpen(hit)}
-      className="group flex w-full flex-col gap-1 rounded-xl px-4 py-2.5 text-left hover:bg-[#f5f1eb]"
+      className="group flex w-full flex-col gap-1 rounded-xl px-4 py-2.5 text-left hover:bg-(color:--c-f5f1eb)"
     >
       <span className="flex items-center gap-2 text-[13px]">
-        <span className="shrink-0 rounded-md bg-[#ece7e0] px-1.5 py-0.5 text-[11px] text-[#8d8278]">
+        <span className="shrink-0 rounded-md bg-(color:--c-ece7e0) px-1.5 py-0.5 text-[11px] text-(color:--c-8d8278)">
           {hitKindLabel(hit.kind)}
         </span>
-        <span className="min-w-0 truncate font-medium text-[#4d4540]">
+        <span className="min-w-0 truncate font-medium text-(color:--c-4d4540)">
           {hit.title}
         </span>
-        <span className="shrink-0 text-[11px] text-[#a2978d]">
+        <span className="shrink-0 text-[11px] text-(color:--c-a2978d)">
           {hitFieldLabel(hit)}
         </span>
         {moment !== null && (
-          <span className="shrink-0 text-[11px] text-[#a2978d]">
+          <span className="shrink-0 text-[11px] text-(color:--c-a2978d)">
             ◷ {moment}
           </span>
         )}
         {badge !== null && (
-          <span className="ml-auto shrink-0 text-[11px] text-[#b2a79c]">
+          <span className="ml-auto shrink-0 text-[11px] text-(color:--c-b2a79c)">
             {badge}
           </span>
         )}
         <Glyph
           name="arrow"
-          className="shrink-0 text-[#bdb1a5] opacity-0 group-hover:opacity-100"
+          className="shrink-0 text-(color:--c-bdb1a5) opacity-0 group-hover:opacity-100"
         />
       </span>
       {hit.path !== "" && (
-        <span className="truncate text-[11px] text-[#b2a79c]">{hit.path}</span>
+        <span className="truncate text-[11px] text-(color:--c-b2a79c)">{hit.path}</span>
       )}
       {/* `excerpt` 原样画：那两个 `…` 是后端截出来的标记，前端不再截一次，也不
           `line-clamp`——夹一层看不见的截断，作者就分不清省略号是谁加的。 */}
-      <span className="whitespace-pre-wrap break-words text-[12px] leading-5 text-[#8b8177]">
+      <span className="whitespace-pre-wrap break-words text-[12px] leading-5 text-(color:--c-8b8177)">
         {hit.excerpt}
       </span>
     </button>

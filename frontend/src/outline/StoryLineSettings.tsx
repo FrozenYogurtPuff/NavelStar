@@ -147,12 +147,12 @@ export function StoryLineSettings({ lineId, onClose }: { lineId: string; onClose
     });
   };
 
-  const sectionTitle = "mb-2 text-[14px] font-medium text-[#4f4842]";
+  const sectionTitle = "mb-2 text-[14px] font-medium text-(color:--c-4f4842)";
 
   return createPortal(
     <div
       data-story-line-settings={lineId}
-      className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]`}
+      className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-(color:--c-172c2a)/35 p-6 backdrop-blur-[2px]`}
       onClick={close}
     >
       <div
@@ -161,20 +161,20 @@ export function StoryLineSettings({ lineId, onClose }: { lineId: string; onClose
         aria-modal="true"
         aria-label="故事线设置"
         tabIndex={-1}
-        className="flex max-h-full w-[580px] max-w-full flex-col overflow-hidden rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] shadow-2xl outline-none"
+        className="flex max-h-full w-[580px] max-w-full flex-col overflow-hidden rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) shadow-2xl outline-none"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="min-h-0 overflow-y-auto px-6 pt-6 pb-4">
-          <div className="text-[12px] font-medium text-[#a0958a]">故事线设置</div>
+          <div className="text-[12px] font-medium text-(color:--c-a0958a)">故事线设置</div>
           <div className="mt-1.5 flex items-center gap-2">
             <span aria-hidden="true" className="h-6 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: line.color }} />
-            <h2 data-story-line-name="" className="min-w-0 truncate font-serif text-[24px] font-semibold leading-tight text-[#2d3733]">
+            <h2 data-story-line-name="" className="min-w-0 truncate font-serif text-[24px] font-semibold leading-tight text-(color:--c-2d3733)">
               {line.title}
             </h2>
           </div>
           {locked && (
             // ~~「live mode 正在看提议，这里先只能看；退出 live mode 再改。」~~（作者 10-29 文案自查，CONTROL 定）：开头分预览提议 / 查看历史修改。
-            <p className="mt-2 text-[12.5px] text-[#a0958a]">{lock.lead}，这里先只能看。退出审阅再改。</p>
+            <p className="mt-2 text-[12.5px] text-(color:--c-a0958a)">{lock.lead}，这里先只能看。退出审阅再改。</p>
           )}
 
           <div className="mt-6">
@@ -189,7 +189,7 @@ export function StoryLineSettings({ lineId, onClose }: { lineId: string; onClose
                 session.setStoryLineDescription(lineId, event.target.value);
               }}
               onBlur={() => session.flushOutlineWrites()}
-              className="h-24 w-full resize-y rounded-xl border border-[#e4ddd5] bg-white px-4 py-3 text-[14px] leading-7 text-[#3b3631] outline-none placeholder:text-[#b5aca2] focus:border-[#c69745]"
+              className="h-24 w-full resize-y rounded-xl border border-(color:--c-e4ddd5) bg-white px-4 py-3 text-[14px] leading-7 text-(color:--c-3b3631) outline-none placeholder:text-(color:--c-b5aca2) focus:border-(color:--c-c69745)"
             />
           </div>
 
@@ -208,7 +208,7 @@ export function StoryLineSettings({ lineId, onClose }: { lineId: string; onClose
               readOnly={locked}
             />
             {note !== null && (
-              <p role="alert" className="mt-1 flex items-center gap-2 text-[13px] text-[#a4685c]">
+              <p role="alert" className="mt-1 flex items-center gap-2 text-[13px] text-(color:--c-a4685c)">
                 {note.text}
                 {note.retry && (
                   <button
@@ -216,7 +216,7 @@ export function StoryLineSettings({ lineId, onClose }: { lineId: string; onClose
                     onClick={() => {
                       if (draftRef.current !== null) commit(draftRef.current);
                     }}
-                    className="font-medium text-[#9a5a00] hover:underline"
+                    className="font-medium text-(color:--c-9a5a00) hover:underline"
                   >
                     再试一次
                   </button>
@@ -225,11 +225,11 @@ export function StoryLineSettings({ lineId, onClose }: { lineId: string; onClose
             )}
           </div>
         </div>
-        <div className="flex shrink-0 justify-end border-t border-[#efe8df] px-6 py-4">
+        <div className="flex shrink-0 justify-end border-t border-(color:--c-efe8df) px-6 py-4">
           <button
             type="button"
             onClick={close}
-            className="rounded-lg bg-[#172c2a] px-4 py-2 text-[13px] text-[#f6e7b0] transition hover:bg-[#22403c]"
+            className="rounded-lg bg-(color:--c-172c2a) px-4 py-2 text-[13px] text-(color:--c-f6e7b0) transition hover:bg-(color:--c-22403c)"
           >
             完成
           </button>

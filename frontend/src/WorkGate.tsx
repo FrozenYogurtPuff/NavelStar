@@ -16,9 +16,9 @@ export function GatePanel({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="grid h-full place-items-center bg-[#f7f3ec] px-6">
-      <div className="w-[520px] max-w-full rounded-2xl border border-[#e1d8ce] bg-[#fffdf9] px-8 py-7 shadow-sm">
-        <div className="font-serif text-[18px] font-semibold text-[#273331]">
+    <div className="grid h-full place-items-center bg-(color:--c-f7f3ec) px-6">
+      <div className="w-[520px] max-w-full rounded-2xl border border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) px-8 py-7 shadow-sm">
+        <div className="font-serif text-[18px] font-semibold text-(color:--c-273331)">
           {title}
         </div>
         {children}
@@ -30,7 +30,7 @@ export function GatePanel({
 export function WorkLoading() {
   return (
     <GatePanel title="正在打开作品…">
-      <p className="mt-2 text-[13px] leading-6 text-[#8d8277]">
+      <p className="mt-2 text-[13px] leading-6 text-(color:--c-8d8277)">
         正在从本机服务读取项目包。
       </p>
     </GatePanel>
@@ -90,16 +90,16 @@ export function WorkUnavailable({
   const { title, body, hint } = explain(failure);
   return (
     <GatePanel title={title}>
-      <p className="mt-2 text-[13px] leading-6 text-[#6b6058]">{body}</p>
+      <p className="mt-2 text-[13px] leading-6 text-(color:--c-6b6058)">{body}</p>
       {hint !== undefined && (
-        <p className="mt-3 rounded-lg bg-[#f0ece6] px-3 py-2 font-mono text-[12px] leading-5 text-[#8d8277]">
+        <p className="mt-3 rounded-lg bg-(color:--c-f0ece6) px-3 py-2 font-mono text-[12px] leading-5 text-(color:--c-8d8277)">
           {hint}
         </p>
       )}
       <button
         type="button"
         onClick={onRetry}
-        className="mt-5 rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#3f3934] transition hover:bg-[#f7f3ec]"
+        className="mt-5 rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-3f3934) transition hover:bg-(color:--c-f7f3ec)"
       >
         重试
       </button>

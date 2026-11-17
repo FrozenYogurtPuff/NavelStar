@@ -108,14 +108,14 @@ function TabDragGhost() {
       data-allowed={ghost.allowed ? "" : undefined}
       aria-hidden="true"
       style={{ left: ghost.rect.left, top: ghost.rect.top, width: ghost.rect.width, height: ghost.rect.height }}
-      className={`pointer-events-none fixed ${LAYER.drag} overflow-hidden rounded-xl border-2 border-dashed ${ghost.allowed ? "border-[#8b5716]/70 bg-[#fffdf9]/85" : "border-[#c4b5a3]/70 bg-[#f3eee8]/70"}`}
+      className={`pointer-events-none fixed ${LAYER.drag} overflow-hidden rounded-xl border-2 border-dashed ${ghost.allowed ? "border-(color:--c-8b5716)/70 bg-(color:--c-fffdf9)/85" : "border-(color:--c-c4b5a3)/70 bg-(color:--c-f3eee8)/70"}`}
     >
-      <div className={`flex h-[36px] items-center gap-1.5 border-b border-[#ece5db] px-3 text-[12.5px] ${ghost.allowed ? "text-[#38332e]" : "text-[#8d8277]"}`}>
-        {ghost.glyph !== null && <Glyph name={ghost.glyph} className={`shrink-0 text-[13px] ${ghost.allowed ? "text-[#8b5716]" : "text-[#a1968b]"}`} />}
+      <div className={`flex h-[36px] items-center gap-1.5 border-b border-(color:--c-ece5db) px-3 text-[12.5px] ${ghost.allowed ? "text-(color:--c-38332e)" : "text-(color:--c-8d8277)"}`}>
+        {ghost.glyph !== null && <Glyph name={ghost.glyph} className={`shrink-0 text-[13px] ${ghost.allowed ? "text-(color:--c-8b5716)" : "text-(color:--c-a1968b)"}`} />}
         {ghost.allowed ? (
           <>
             <span className="min-w-0 truncate font-semibold">{ghost.title}</span>
-            <span className="ml-auto shrink-0 pl-3 text-[11.5px] text-[#a1968b]">松手变成浮窗</span>
+            <span className="ml-auto shrink-0 pl-3 text-[11.5px] text-(color:--c-a1968b)">松手变成浮窗</span>
           </>
         ) : (
           <span className="min-w-0 truncate">{`「${ghost.title}」不能放进浮窗`}</span>
@@ -134,9 +134,9 @@ function TabDragChip() {
       data-tab-drag-chip=""
       aria-hidden="true"
       style={{ left: chip.left, top: chip.top, width: chip.width }}
-      className={`pointer-events-none fixed ${LAYER.drag} flex h-[30px] items-center gap-1.5 rounded-[9px] border border-[#e4ddd5] bg-[#fffdf9] pl-2.5 pr-2.5 text-[12.5px] text-[#38332e] shadow-[0_8px_24px_rgba(56,40,20,0.25)]`}
+      className={`pointer-events-none fixed ${LAYER.drag} flex h-[30px] items-center gap-1.5 rounded-[9px] border border-(color:--c-e4ddd5) bg-(color:--c-fffdf9) pl-2.5 pr-2.5 text-[12.5px] text-(color:--c-38332e) shadow-[0_8px_24px_var(--c-r56-40-20-0_25)]`}
     >
-      {chip.glyph !== null && <Glyph name={chip.glyph} className="shrink-0 text-[13px] text-[#8b5716]" />}
+      {chip.glyph !== null && <Glyph name={chip.glyph} className="shrink-0 text-[13px] text-(color:--c-8b5716)" />}
       <span className="min-w-0 flex-1 truncate">{chip.title}</span>
     </div>
   );
@@ -197,7 +197,7 @@ function TabGroupView({ side, style, renderPage }: { side: GroupSide; style: CSS
       data-tab-group={side}
       data-tab-focused={focused ? "" : undefined}
       style={style}
-      className="relative flex min-h-0 min-w-0 flex-col bg-[#fffdf9]"
+      className="relative flex min-h-0 min-w-0 flex-col bg-(color:--c-fffdf9)"
     >
       <TabBar side={side} />
       {/*
@@ -265,7 +265,7 @@ function TabBar({ side }: { side: GroupSide }) {
         title="最小化这一栏"
         disabled={api.state[side === "left" ? "right" : "left"].minimized}
         onClick={() => api.minimize(side)}
-        className="grid h-7 w-7 place-items-center rounded-[7px] text-[15px] text-[#81766d] transition hover:bg-[#fffdf9]/60 hover:text-[#514840] disabled:cursor-not-allowed disabled:opacity-30"
+        className="grid h-7 w-7 place-items-center rounded-[7px] text-[15px] text-(color:--c-81766d) transition hover:bg-(color:--c-fffdf9)/60 hover:text-(color:--c-514840) disabled:cursor-not-allowed disabled:opacity-30"
       >
         <Glyph name={side === "left" ? "groupFoldLeft" : "groupFoldRight"} />
       </button>
@@ -296,7 +296,7 @@ function TabBar({ side }: { side: GroupSide }) {
     */
     <div
       data-tab-bar={side}
-      className={`relative flex h-9 shrink-0 items-stretch bg-[#f3eee8] ${
+      className={`relative flex h-9 shrink-0 items-stretch bg-(color:--c-f3eee8) ${
         api.state.left.minimized || api.state.right.minimized ? "" : side === "left" ? "pr-3" : "pl-3"
       }`}
     >
@@ -304,7 +304,7 @@ function TabBar({ side }: { side: GroupSide }) {
         底下那条线（~~整条栏的 `border-b`~~）：画成垫在标签底下的一道，当前那个标签白底盖住它、和下面那一页连成一片（同原型 `.tab.on::after`）；别的标签自己带一道底边。
         线在 `tablist` 外面：那一层横着滚（`overflow-x-auto` 连带竖着也裁），标签往下探一像素会被裁掉。
       */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-[#e4ddd5]" />
+      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-(color:--c-e4ddd5)" />
       {side === "left" && minimize}
       {/*
         标签之间要分得开（作者 11-16「标签页之间应该有分隔，现在看着都混到一起了」，order-tabs2-fixups ③G；~~一个挨一个、只隔一道浅竖线~~）：照原型，每个标签自己一块（上面两角圆、
@@ -324,7 +324,7 @@ function TabBar({ side }: { side: GroupSide }) {
       {group.tabs.length > 0 && <TabListButton side={side} />}
       {side === "right" && minimize}
       {markX !== null && (
-        <div data-tab-drop-mark="" aria-hidden="true" style={{ left: markX - 1 }} className="pointer-events-none absolute bottom-0 top-[5px] z-[2] w-[3px] rounded-full bg-[#c8901f]" />
+        <div data-tab-drop-mark="" aria-hidden="true" style={{ left: markX - 1 }} className="pointer-events-none absolute bottom-0 top-[5px] z-[2] w-[3px] rounded-full bg-(color:--c-c8901f)" />
       )}
       {menu !== null && <TabMenu side={side} id={menu.id} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />}
     </div>
@@ -369,12 +369,12 @@ function TabListButton({ side }: { side: GroupSide }) {
         aria-expanded={open}
         title="全部标签"
         onClick={() => setOpen((was) => !was)}
-        className="grid w-7 place-items-center text-[#9b9086] transition hover:bg-[#ebe4da] hover:text-[#514840]"
+        className="grid w-7 place-items-center text-(color:--c-9b9086) transition hover:bg-(color:--c-ebe4da) hover:text-(color:--c-514840)"
       >
         <Chevron open={open} />
       </button>
       {open && (
-        <div role="menu" aria-label="这一栏全部标签" className={`absolute right-0 top-full mt-1 ${LAYER.popup} max-h-[60vh] w-64 overflow-y-auto rounded-xl border border-[#ddd2c5] bg-[#fffdf9] p-1.5 shadow-xl`}>
+        <div role="menu" aria-label="这一栏全部标签" className={`absolute right-0 top-full mt-1 ${LAYER.popup} max-h-[60vh] w-64 overflow-y-auto rounded-xl border border-(color:--c-ddd2c5) bg-(color:--c-fffdf9) p-1.5 shadow-xl`}>
           {group.tabs.map((tab) => {
             const full = tabFullTitle(session.planWork, tab);
             const active = tab.id === group.active;
@@ -388,9 +388,9 @@ function TabListButton({ side }: { side: GroupSide }) {
                   setOpen(false);
                   api.activate(side, tab.id);
                 }}
-                className={`flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] transition hover:bg-[#f2ede5] ${active ? "text-[#8b5716]" : "text-[#514840]"}`}
+                className={`flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] transition hover:bg-(color:--c-f2ede5) ${active ? "text-(color:--c-8b5716)" : "text-(color:--c-514840)"}`}
               >
-                <Glyph name={TAB_GLYPH[tab.kind]} className="shrink-0 text-[13px] text-[#9b9086]" />
+                <Glyph name={TAB_GLYPH[tab.kind]} className="shrink-0 text-[13px] text-(color:--c-9b9086)" />
                 <span className="min-w-0 flex-1 truncate">{full}</span>
               </button>
             );
@@ -413,13 +413,13 @@ function TabMenu({ side, id, x, y, onClose }: { side: GroupSide; id: string; x: 
         onClose();
         act();
       }}
-      className="block w-full rounded-lg px-3 py-1.5 text-left text-[13px] text-[#514840] transition hover:bg-[#f2ede5]"
+      className="block w-full rounded-lg px-3 py-1.5 text-left text-[13px] text-(color:--c-514840) transition hover:bg-(color:--c-f2ede5)"
     >
       {label}
     </button>
   );
   return (
-    <div ref={ref} role="menu" aria-label="标签菜单" style={{ left: x, top: y }} className={`fixed ${LAYER.popup} w-36 rounded-xl border border-[#ddd2c5] bg-[#fffdf9] p-1.5 shadow-xl`}>
+    <div ref={ref} role="menu" aria-label="标签菜单" style={{ left: x, top: y }} className={`fixed ${LAYER.popup} w-36 rounded-xl border border-(color:--c-ddd2c5) bg-(color:--c-fffdf9) p-1.5 shadow-xl`}>
       {item("关闭", () => api.close(side, id))}
       {item("关闭其他", () => api.closeOthers(side, id))}
       {item("关闭右侧", () => api.closeRight(side, id))}
@@ -538,12 +538,12 @@ function TabChip({ tab, side, active, onMenu }: { tab: Tab; side: GroupSide; act
       }}
       // 最窄 112（~~72~~：开到 8 个章名就只剩一个字，截图 1）：章号 + 三个字的章名 + ×；再多就横着滚（单子第 2 节「先变窄到一个最窄宽度，再多横着滚」）。
       // 一块一块（③G，见标签栏那一段）：高 30、上面两角圆 8；当前那个白底、边框、盖住底线（z 高一层、没有底边）；别的浅底、带底边，悬停再浅一档。~~`border-r` 一道浅竖线~~。
-      className={`group/tab relative flex h-[30px] min-w-[112px] max-w-[200px] shrink cursor-pointer touch-none items-center gap-1.5 rounded-t-[8px] border border-[#e4ddd5] pl-2.5 pr-1 text-[12.5px] outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#c59a62] ${
-        active ? "z-[1] border-b-transparent bg-[#fffdf9] text-[#38332e]" : "bg-[#f9f5ef] text-[#7d7268] hover:bg-[#fffdf9]/70 hover:text-[#514840]"
+      className={`group/tab relative flex h-[30px] min-w-[112px] max-w-[200px] shrink cursor-pointer touch-none items-center gap-1.5 rounded-t-[8px] border border-(color:--c-e4ddd5) pl-2.5 pr-1 text-[12.5px] outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-(color:--c-c59a62) ${
+        active ? "z-[1] border-b-transparent bg-(color:--c-fffdf9) text-(color:--c-38332e)" : "bg-(color:--c-f9f5ef) text-(color:--c-7d7268) hover:bg-(color:--c-fffdf9)/70 hover:text-(color:--c-514840)"
       } ${dragging ? "border-dashed opacity-[0.35]" : ""}`}
     >
-      <Glyph name={TAB_GLYPH[tab.kind]} className="shrink-0 text-[13px] text-[#9b9086]" />
-      {number !== "" && <span className="shrink-0 tabular-nums text-[#a1968b]">{number}</span>}
+      <Glyph name={TAB_GLYPH[tab.kind]} className="shrink-0 text-[13px] text-(color:--c-9b9086)" />
+      {number !== "" && <span className="shrink-0 tabular-nums text-(color:--c-a1968b)">{number}</span>}
       <span className="min-w-0 flex-1 truncate">{name}</span>
       <button
         type="button"
@@ -554,7 +554,7 @@ function TabChip({ tab, side, active, onMenu }: { tab: Tab; side: GroupSide; act
           event.stopPropagation();
           api.close(side, tab.id);
         }}
-        className={`grid h-5 w-5 shrink-0 place-items-center rounded text-[13px] leading-none text-[#a1968b] transition hover:bg-[#ebe4da] hover:text-[#514840] ${
+        className={`grid h-5 w-5 shrink-0 place-items-center rounded text-[13px] leading-none text-(color:--c-a1968b) transition hover:bg-(color:--c-ebe4da) hover:text-(color:--c-514840) ${
           active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100"
         }`}
       >
@@ -574,7 +574,7 @@ function MinimizedStrip({ side, style }: { side: GroupSide; style: CSSProperties
       data-tab-group={side}
       data-tab-minimized=""
       style={style}
-      className={`flex min-h-0 flex-col items-center gap-1 bg-[#f3eee8] py-1.5 ${side === "right" ? "border-l" : "border-r"} border-[#e4ddd5]`}
+      className={`flex min-h-0 flex-col items-center gap-1 bg-(color:--c-f3eee8) py-1.5 ${side === "right" ? "border-l" : "border-r"} border-(color:--c-e4ddd5)`}
     >
       <button
         type="button"
@@ -582,7 +582,7 @@ function MinimizedStrip({ side, style }: { side: GroupSide; style: CSSProperties
         aria-label={side === "left" ? "还原左边标签栏" : "还原右边标签栏"}
         title="还原"
         onClick={() => api.restore(side)}
-        className="grid h-8 w-8 place-items-center rounded-[7px] text-[15px] text-[#7d7268] transition hover:bg-[#ebe4da] hover:text-[#38332e]"
+        className="grid h-8 w-8 place-items-center rounded-[7px] text-[15px] text-(color:--c-7d7268) transition hover:bg-(color:--c-ebe4da) hover:text-(color:--c-38332e)"
       >
         {/* 原型那颗（③F，`proto-tabs.mjs` 的 `maxR`；左边那一条是它翻过来）：~~`restore` 那个字符~~。 */}
         <Glyph name={side === "left" ? "groupUnfoldLeft" : "groupUnfoldRight"} />
@@ -603,7 +603,7 @@ function MinimizedStrip({ side, style }: { side: GroupSide; style: CSSProperties
               title={full}
               onClick={() => api.restore(side, tab.id)}
               className={`flex w-9 flex-col items-center gap-0.5 rounded-md py-1 text-[11px] leading-none transition ${
-                active ? "bg-[#fffdf9] text-[#8b5716] shadow-sm" : "text-[#7d7268] hover:bg-[#ebe4da]"
+                active ? "bg-(color:--c-fffdf9) text-(color:--c-8b5716) shadow-sm" : "text-(color:--c-7d7268) hover:bg-(color:--c-ebe4da)"
               }`}
             >
               <Glyph name={TAB_GLYPH[tab.kind]} className="text-[13px]" />
@@ -626,14 +626,14 @@ function GroupDivider({ group }: { group: GroupWidth }) {
       （story-split，F1 @940c88e）。
     */
     <div data-group-divider="" className="relative z-20 w-0 shrink-0">
-      <div aria-hidden="true" className={`pointer-events-none absolute inset-y-0 w-px bg-[#e4ddd5] ${group.side === "right" ? "left-0" : "-left-px"}`} />
+      <div aria-hidden="true" className={`pointer-events-none absolute inset-y-0 w-px bg-(color:--c-e4ddd5) ${group.side === "right" ? "left-0" : "-left-px"}`} />
       <div className="absolute inset-y-0 -left-1 w-[9px]">
         <ResizeHandle side="right" fill group={group} />
       </div>
       <TabSwapButton
         group={group}
         onSwap={() => api.swap()}
-        className={`absolute left-1/2 top-[6px] ${LAYER.popup} grid h-6 w-6 -translate-x-1/2 place-items-center rounded-full bg-white text-[13px] text-[#8d8277] shadow-[0_2px_8px_rgba(73,58,43,0.16)] ring-1 ring-[#d8cfc4] transition hover:text-[#b87819] hover:ring-[#b87819] focus-visible:text-[#b87819] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b87819]`}
+        className={`absolute left-1/2 top-[6px] ${LAYER.popup} grid h-6 w-6 -translate-x-1/2 place-items-center rounded-full bg-white text-[13px] text-(color:--c-8d8277) shadow-[0_2px_8px_var(--c-r73-58-43-0_16)] ring-1 ring-(color:--c-d8cfc4) transition hover:text-(color:--c-b87819) hover:ring-(color:--c-b87819) focus-visible:text-(color:--c-b87819) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(color:--c-b87819)`}
       />
     </div>
   );
@@ -644,20 +644,20 @@ function EmptyGroup({ side }: { side: GroupSide }) {
   const api = useTabs();
   const session = useSession();
   return (
-    <div data-tab-empty={side} className="flex flex-1 flex-col items-center justify-center gap-3 text-[13px] text-[#8d8277]">
+    <div data-tab-empty={side} className="flex flex-1 flex-col items-center justify-center gap-3 text-[13px] text-(color:--c-8d8277)">
       <p>这一栏没有打开的页面。</p>
       <div className="flex gap-2">
         <button
           type="button"
           onClick={() => api.open({ kind: "write", target: session.chapterId }, side)}
-          className="rounded-md border border-[#e4ddd5] bg-white px-3 py-1.5 text-[#514840] transition hover:border-[#c69745]"
+          className="rounded-md border border-(color:--c-e4ddd5) bg-white px-3 py-1.5 text-(color:--c-514840) transition hover:border-(color:--c-c69745)"
         >
           打开正文
         </button>
         <button
           type="button"
           onClick={() => api.collab.openNew("home", side)}
-          className="rounded-md border border-[#e4ddd5] bg-white px-3 py-1.5 text-[#514840] transition hover:border-[#c69745]"
+          className="rounded-md border border-(color:--c-e4ddd5) bg-white px-3 py-1.5 text-(color:--c-514840) transition hover:border-(color:--c-c69745)"
         >
           协作
         </button>
@@ -693,7 +693,7 @@ export function FloatPagePanel({ pageId, renderPage, listOpen, width }: { pageId
   const takesFocus = useCallback(() => focusHandoff(pageId), [focusHandoff, pageId]);
   if (tab === null) {
     return (
-      <div data-float-page={pageId} data-float-page-gone="" className="grid h-full place-items-center px-4 text-center text-[13px] text-[#8d8277]">
+      <div data-float-page={pageId} data-float-page-gone="" className="grid h-full place-items-center px-4 text-center text-[13px] text-(color:--c-8d8277)">
         这一页已经关了。
       </div>
     );
@@ -701,7 +701,7 @@ export function FloatPagePanel({ pageId, renderPage, listOpen, width }: { pageId
   const nav = tab.kind === "collab" || api.sessionTab === tab.id ? null : api.navOf(tab);
   const focused = (api.state.floatFocus ?? null) === tab.id;
   return (
-    <div ref={boxRef} data-float-page={tab.id} data-float-page-kind={tab.kind} className="relative flex h-full min-h-0 min-w-0 flex-col bg-[#fffdf9]">
+    <div ref={boxRef} data-float-page={tab.id} data-float-page-kind={tab.kind} className="relative flex h-full min-h-0 min-w-0 flex-col bg-(color:--c-fffdf9)">
       <InTabsContext.Provider value>
         <SessionNavOverride nav={nav} patch={nav === null ? undefined : OTHER_GROUP_PATCH}>
           <TabFocusedContext.Provider value={focused}>

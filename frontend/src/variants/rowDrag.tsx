@@ -220,15 +220,15 @@ export function gripClass(locked: boolean, hover: "group" | "group/field" | "gro
       : hover === "group/field"
         ? "group-hover/field:opacity-100 group-has-[:focus-visible]/field:opacity-100"
         : "group-hover/option:opacity-100 group-has-[:focus-visible]/option:opacity-100";
-  return `grid h-7 w-4 touch-none place-items-center rounded text-[#a79b90] opacity-0 transition hover:text-[#5a5149] focus-visible:opacity-100 ${shown} ${locked ? "!cursor-default" : "!cursor-grab active:!cursor-grabbing"}`;
+  return `grid h-7 w-4 touch-none place-items-center rounded text-(color:--c-a79b90) opacity-0 transition hover:text-(color:--c-5a5149) focus-visible:opacity-100 ${shown} ${locked ? "!cursor-default" : "!cursor-grab active:!cursor-grabbing"}`;
 }
 
 /** 插入线：落在这一组的哪两行之间（拖出组外就停在组的头 / 尾）。画在那一组的容器里（容器 `relative`）。 */
 export function DropLine({ top, inset = "left-2 right-2" }: { top: number; inset?: string }) {
   return (
     <div aria-hidden="true" data-drop-line="" className={`pointer-events-none absolute z-20 ${inset}`} style={{ top: top - 1 }}>
-      <div className="h-[2px] rounded-full bg-[#b87819]" />
-      <span className="absolute -left-[5px] -top-[4px] h-[10px] w-[10px] rounded-full border-2 border-[#b87819] bg-[#fffdf9]" />
+      <div className="h-[2px] rounded-full bg-(color:--c-b87819)" />
+      <span className="absolute -left-[5px] -top-[4px] h-[10px] w-[10px] rounded-full border-2 border-(color:--c-b87819) bg-(color:--c-fffdf9)" />
     </div>
   );
 }

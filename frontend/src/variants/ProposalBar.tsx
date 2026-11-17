@@ -136,7 +136,7 @@ export function ProposalBar() {
     <div
       ref={shellRef}
       data-proposal-bar=""
-      className={`flex min-h-0 shrink flex-col overflow-hidden rounded-t-[16px] border border-b-0 border-[#e4ddd3] bg-[#fbf8f3] ${open ? "shadow-[0_-6px_24px_rgba(73,58,43,0.12)]" : ""}`}
+      className={`flex min-h-0 shrink flex-col overflow-hidden rounded-t-[16px] border border-b-0 border-(color:--c-e4ddd3) bg-(color:--c-fbf8f3) ${open ? "shadow-[0_-6px_24px_var(--c-r73-58-43-0_12)]" : ""}`}
       onKeyDown={onKeyDown}
     >
       {open && (
@@ -163,25 +163,25 @@ export function ProposalBar() {
           data-proposal-toggle=""
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          className="flex min-w-0 flex-1 items-center gap-1 py-0.5 text-left text-[#5a5149]"
+          className="flex min-w-0 flex-1 items-center gap-1 py-0.5 text-left text-(color:--c-5a5149)"
         >
           <span className="shrink-0">提议 {rows.length} 条</span>
           {pending > 0 && (
             <>
-              <span aria-hidden="true" className="text-[#c4bab0]">·</span>
-              <span data-proposal-pending="" className="shrink-0 font-medium text-[#8b5716]">
+              <span aria-hidden="true" className="text-(color:--c-c4bab0)">·</span>
+              <span data-proposal-pending="" className="shrink-0 font-medium text-(color:--c-8b5716)">
                 {pending} 条待处理
               </span>
             </>
           )}
           {latest !== null && (
             <>
-              <span aria-hidden="true" className="text-[#c4bab0]">·</span>
+              <span aria-hidden="true" className="text-(color:--c-c4bab0)">·</span>
               <span
                 data-proposal-latest=""
                 // 截短了的那一截悬停看得到全句。
                 title={`${latest.round !== null ? `第 ${latest.round} 轮：` : ""}${latest.text}`}
-                className="min-w-0 truncate text-[#81766d]"
+                className="min-w-0 truncate text-(color:--c-81766d)"
               >
                 {latest.round !== null && `第 ${latest.round} 轮：`}
                 {latest.text}
@@ -196,7 +196,7 @@ export function ProposalBar() {
             aria-label="进入审阅提议"
             title="进入审阅提议"
             onClick={() => session.liveEnter()}
-            className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-[13px] text-[#8b6a3c] transition-colors hover:bg-[#f3e6cf] hover:text-[#5b3f17]"
+            className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-[13px] text-(color:--c-8b6a3c) transition-colors hover:bg-(color:--c-f3e6cf) hover:text-(color:--c-5b3f17)"
           >
             <Glyph name="enter" />
           </button>
@@ -204,7 +204,7 @@ export function ProposalBar() {
         {/* 预览中、这一栏收着：说一句在预览、第几处，退出那一颗也在（胶囊条在收着的那一栏里，够不着）。 */}
         {previewing && !open && (
           <>
-            <span data-proposal-previewing="" className="shrink-0 whitespace-nowrap text-[12px] font-medium tabular-nums text-[#7a5a2e]">
+            <span data-proposal-previewing="" className="shrink-0 whitespace-nowrap text-[12px] font-medium tabular-nums text-(color:--c-7a5a2e)">
               {recalled !== null ? "审阅中" : nav !== null && nav.at > 0 ? `审阅中 ${nav.at}/${nav.total}` : "审阅中"}
             </span>
             <button
@@ -212,7 +212,7 @@ export function ProposalBar() {
               aria-label="退出审阅"
               title="退出审阅"
               onClick={session.liveExit}
-              className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-[13px] text-[#8d8278] transition-colors hover:bg-[#efe8de] hover:text-[#5a5149]"
+              className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-[13px] text-(color:--c-8d8278) transition-colors hover:bg-(color:--c-efe8de) hover:text-(color:--c-5a5149)"
             >
               <Glyph name="exit" />
             </button>
@@ -223,7 +223,7 @@ export function ProposalBar() {
           aria-label={open ? "收起提议" : "展开提议"}
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-[#81766d] transition-colors hover:bg-[#efe8de]"
+          className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-(color:--c-81766d) transition-colors hover:bg-(color:--c-efe8de)"
         >
           {/* ⌃：收着时朝上（往上弹出），开着时朝下。 */}
           <Chevron open={!open} className="text-[12px]" />
@@ -272,7 +272,7 @@ function ProposalList({ previewing }: { previewing: boolean }) {
   return (
     <div data-proposal-list="" className="px-3 pb-3 pt-2">
       <div className="flex items-start gap-1">
-        <p className="min-w-0 flex-1 text-[12px] leading-5 text-[#81766d]">{counts(rows)}</p>
+        <p className="min-w-0 flex-1 text-[12px] leading-5 text-(color:--c-81766d)">{counts(rows)}</p>
         {ui.selecting && (
           <TogglePill
             label="全选"
@@ -288,7 +288,7 @@ function ProposalList({ previewing }: { previewing: boolean }) {
       </div>
       {/* 「全部应用」走完 / 停下那一句（预览中那一句由胶囊下面那一格说）。 */}
       {ui.batchNote !== null && (
-        <p data-proposal-note="" role="status" className="mt-1 text-[12px] leading-5 text-[#8b5716]">
+        <p data-proposal-note="" role="status" className="mt-1 text-[12px] leading-5 text-(color:--c-8b5716)">
           {ui.batchNote}
         </p>
       )}
@@ -339,7 +339,7 @@ function BatchButtons() {
         disabled={none || batch.busy || batch.lockedTitle !== null}
         title={idle ?? batch.lockedTitle ?? `按先后应用勾上的 ${batch.count} 条`}
         onClick={batch.onAdopt}
-        className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-[#e0cfb4] bg-[#fff8ec] px-2 text-[11px] font-medium leading-4 text-[#8b5716] transition hover:bg-[#f7ead2] disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-(color:--c-e0cfb4) bg-(color:--c-fff8ec) px-2 text-[11px] font-medium leading-4 text-(color:--c-8b5716) transition hover:bg-(color:--c-f7ead2) disabled:cursor-not-allowed disabled:opacity-50"
       >
         {batch.busy && <Spinner />}
         全部应用
@@ -350,7 +350,7 @@ function BatchButtons() {
         disabled={none || batch.busy}
         title={idle ?? `拒绝勾上的 ${batch.count} 条`}
         onClick={batch.onReject}
-        className="inline-flex h-6 shrink-0 items-center rounded-md border border-[#e4d9cb] bg-white px-2 text-[11px] leading-4 text-[#6b6157] transition hover:bg-[#f3eee8] disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex h-6 shrink-0 items-center rounded-md border border-(color:--c-e4d9cb) bg-white px-2 text-[11px] leading-4 text-(color:--c-6b6157) transition hover:bg-(color:--c-f3eee8) disabled:cursor-not-allowed disabled:opacity-50"
       >
         全部拒绝
       </button>
@@ -380,7 +380,7 @@ function OverviewRow({
   const badges = row.face === null ? null : kindBadges(row.face.kind);
   const title = row.face?.title ?? "";
   return (
-    <li data-proposal-row={row.itemId} className="flex items-center gap-1 rounded-md px-1 py-1 hover:bg-[#f1ebe2]">
+    <li data-proposal-row={row.itemId} className="flex items-center gap-1 rounded-md px-1 py-1 hover:bg-(color:--c-f1ebe2)">
       {pick !== null && (
         <input
           type="checkbox"
@@ -389,21 +389,21 @@ function OverviewRow({
           disabled={pick.disabled}
           checked={pick.on}
           onChange={(event) => pick.onChange(event.target.checked)}
-          className="h-3.5 w-3.5 shrink-0 accent-[#b98a4c]"
+          className="h-3.5 w-3.5 shrink-0 accent-(color:--c-b98a4c)"
         />
       )}
-      <span className="flex h-5 w-4 shrink-0 items-center justify-center self-start text-[#8b7355]">
+      <span className="flex h-5 w-4 shrink-0 items-center justify-center self-start text-(color:--c-8b7355)">
         {badges !== null && <Glyph name={FAMILY_GLYPH[badges.family]} className="text-[11px]" />}
       </span>
       <span className="min-w-0 flex-1 text-[12px] leading-5">
         <span className="flex min-w-0 items-baseline gap-1.5">
-          {row.face?.name !== undefined && row.face.name !== null && <span className="shrink-0 font-medium text-[#3f3934]">{row.face.name}</span>}
-          <span className="min-w-0 truncate text-[11px] text-[#a0958a]">
+          {row.face?.name !== undefined && row.face.name !== null && <span className="shrink-0 font-medium text-(color:--c-3f3934)">{row.face.name}</span>}
+          <span className="min-w-0 truncate text-[11px] text-(color:--c-a0958a)">
             {title}
             {row.versions > 1 && ` · ${row.versions} 版`}
           </span>
         </span>
-        {row.face?.note !== undefined && row.face.note !== "" && <span className="block truncate text-[11px] leading-4 text-[#81766d]">{row.face.note}</span>}
+        {row.face?.note !== undefined && row.face.note !== "" && <span className="block truncate text-[11px] leading-4 text-(color:--c-81766d)">{row.face.note}</span>}
       </span>
       <span
         role="img"
@@ -441,7 +441,7 @@ function RowActions({ itemId, status, title, onPreview }: { itemId: string; stat
     const applyTitle = deck === null ? "正在读这一条" : (deck.lockedTitle ?? (deck.unsaved ? STILL_SAVING_TITLE : (deck.needsAuthor ?? undefined)));
     return (
       <span data-proposal-actions="" className="flex shrink-0 items-center gap-0.5">
-        <button type="button" aria-label={name("预览")} onClick={onPreview} className={`${ACTION} text-[#6b6157] hover:bg-[#ece4d8]`}>
+        <button type="button" aria-label={name("预览")} onClick={onPreview} className={`${ACTION} text-(color:--c-6b6157) hover:bg-(color:--c-ece4d8)`}>
           预览
         </button>
         <button
@@ -450,7 +450,7 @@ function RowActions({ itemId, status, title, onPreview }: { itemId: string; stat
           title={applyTitle}
           disabled={deck?.adopt === null || deck?.adopt === undefined || busy}
           onClick={() => deck?.adopt?.()}
-          className={`${ACTION} font-medium text-[#8b5716] hover:bg-[#f3e6cf]`}
+          className={`${ACTION} font-medium text-(color:--c-8b5716) hover:bg-(color:--c-f3e6cf)`}
         >
           {deck?.working === "adopt" ? <Spinner /> : "应用"}
         </button>
@@ -460,7 +460,7 @@ function RowActions({ itemId, status, title, onPreview }: { itemId: string; stat
           title={deck === null ? "正在读这一条" : undefined}
           disabled={deck?.reject === null || deck?.reject === undefined || busy}
           onClick={() => deck?.reject?.()}
-          className={`${ACTION} text-[#81766d] hover:bg-[#ece4d8]`}
+          className={`${ACTION} text-(color:--c-81766d) hover:bg-(color:--c-ece4d8)`}
         >
           {deck?.working === "reject" ? <Spinner /> : "拒绝"}
         </button>
@@ -474,12 +474,12 @@ function RowActions({ itemId, status, title, onPreview }: { itemId: string; stat
   const word = STATUS_WORD[status];
   const undo = deck?.undo ?? null;
   return (
-    <span data-proposal-actions="" className="flex shrink-0 items-center gap-1 text-[11px] leading-4 text-[#a0958a]">
+    <span data-proposal-actions="" className="flex shrink-0 items-center gap-1 text-[11px] leading-4 text-(color:--c-a0958a)">
       <span data-proposal-done={status}>{word}</span>
       {undo !== null && (status === "adopted" || status === "rejected") && (
         <>
           <span aria-hidden="true">·</span>
-          <button type="button" aria-label={name("撤回")} disabled={busy} onClick={() => undo()} className={`${ACTION} text-[#6b6157] hover:bg-[#ece4d8]`}>
+          <button type="button" aria-label={name("撤回")} disabled={busy} onClick={() => undo()} className={`${ACTION} text-(color:--c-6b6157) hover:bg-(color:--c-ece4d8)`}>
             撤回
           </button>
         </>

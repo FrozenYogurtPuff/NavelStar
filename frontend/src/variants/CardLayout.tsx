@@ -57,11 +57,11 @@ export function MaterialCardLayout({
         </div>
         {headAction}
       </div>
-      <div className="mt-8 rounded-xl bg-[#f6f0e4] p-4">
+      <div className="mt-8 rounded-xl bg-(color:--c-f6f0e4) p-4">
         {useWhenLabelFor === undefined ? (
-          <div className="text-[12px] text-[#a0958a]">何时参考</div>
+          <div className="text-[12px] text-(color:--c-a0958a)">何时参考</div>
         ) : (
-          <label htmlFor={useWhenLabelFor} className="text-[12px] text-[#a0958a]">
+          <label htmlFor={useWhenLabelFor} className="text-[12px] text-(color:--c-a0958a)">
             何时参考
           </label>
         )}
@@ -69,7 +69,7 @@ export function MaterialCardLayout({
       </div>
       <div className="mt-6">{body}</div>
       {footnote === undefined ? null : (
-        <div className="mt-3 text-[12px] text-[#a0958a]">{footnote}</div>
+        <div className="mt-3 text-[12px] text-(color:--c-a0958a)">{footnote}</div>
       )}
     </>
   );
@@ -111,11 +111,11 @@ export function ConceptCardLayout({
       </div>
       <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2">
         <div className="flex items-center gap-2">
-          <span className="text-[13px] text-[#a0958a]">登场时间</span>
+          <span className="text-[13px] text-(color:--c-a0958a)">登场时间</span>
           <div>{existsFrom}</div>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-[13px] text-[#a0958a]">退场时间</span>
+          <span className="text-[13px] text-(color:--c-a0958a)">退场时间</span>
           <div>{existsUntil}</div>
         </div>
       </div>

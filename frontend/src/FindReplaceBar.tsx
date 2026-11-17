@@ -138,9 +138,9 @@ export function FindReplaceBar({
         : `第 ${index + 1} / 共 ${total} 处`;
 
   const field =
-    "w-[140px] rounded-lg border border-[#e0d7cc] bg-white px-2 py-1 text-[13px] text-[#4f4842] outline-none focus:border-[#c9b393]";
+    "w-[140px] rounded-lg border border-(color:--c-e0d7cc) bg-white px-2 py-1 text-[13px] text-(color:--c-4f4842) outline-none focus:border-(color:--c-c9b393)";
   const action =
-    "rounded-lg px-2 py-1 text-[12px] text-[#756b62] ring-1 ring-[#e3dbd2] transition hover:ring-[#d7c4a8] disabled:opacity-40";
+    "rounded-lg px-2 py-1 text-[12px] text-(color:--c-756b62) ring-1 ring-(color:--c-e3dbd2) transition hover:ring-(color:--c-d7c4a8) disabled:opacity-40";
 
   return (
     <div
@@ -159,7 +159,7 @@ export function FindReplaceBar({
         event.preventDefault();
         step(event.shiftKey ? -1 : 1);
       }}
-      className="flex flex-wrap items-center gap-2 border-b border-[#ece4d9] bg-[#faf7f1] px-6 py-2"
+      className="flex flex-wrap items-center gap-2 border-b border-(color:--c-ece4d9) bg-(color:--c-faf7f1) px-6 py-2"
     >
       <input
         ref={needleRef}
@@ -174,7 +174,7 @@ export function FindReplaceBar({
         onChange={(event) => setReplacement(event.target.value)}
         className={field}
       />
-      <span className="min-w-[92px] text-[12px] tabular-nums text-[#9a8c7e]">
+      <span className="min-w-[92px] text-[12px] tabular-nums text-(color:--c-9a8c7e)">
         {tally}
       </span>
       <button
@@ -218,7 +218,7 @@ export function FindReplaceBar({
           keepTyping(event);
           focusBeforeToggle.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         }}
-        className="flex items-center gap-1 text-[12px] text-[#756b62]"
+        className="flex items-center gap-1 text-[12px] text-(color:--c-756b62)"
       >
         <input
           type="checkbox"

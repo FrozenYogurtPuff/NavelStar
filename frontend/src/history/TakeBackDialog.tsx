@@ -105,30 +105,30 @@ export function TakeBackDialog({
   };
 
   return createPortal(
-    <div className={`fixed inset-0 ${LAYER.confirm} grid place-items-center bg-[#172c2a]/35 p-6`} onClick={() => !busy && onClose()}>
+    <div className={`fixed inset-0 ${LAYER.confirm} grid place-items-center bg-(color:--c-172c2a)/35 p-6`} onClick={() => !busy && onClose()}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label={TAKE_BACK_ITEM}
         data-take-back-dialog=""
         onClick={(event) => event.stopPropagation()}
-        className="flex max-h-[80vh] w-[560px] max-w-full flex-col rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] shadow-2xl"
+        className="flex max-h-[80vh] w-[560px] max-w-full flex-col rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) shadow-2xl"
       >
-        <div className="border-b border-[#e6ddd2] px-6 py-4">
-          <div className="font-serif text-[15px] font-semibold text-[#273331]">{TAKE_BACK_ITEM}</div>
-          {preview !== null && <p data-take-back-action="" className="mt-1 text-[13px] leading-6 text-[#5c554e]">{takeBackActionLine(preview)}</p>}
+        <div className="border-b border-(color:--c-e6ddd2) px-6 py-4">
+          <div className="font-serif text-[15px] font-semibold text-(color:--c-273331)">{TAKE_BACK_ITEM}</div>
+          {preview !== null && <p data-take-back-action="" className="mt-1 text-[13px] leading-6 text-(color:--c-5c554e)">{takeBackActionLine(preview)}</p>}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-          {load === null && <p className="text-[13px] text-[#a0958a]">正在预览…</p>}
-          {load !== null && !load.ok && <p className="text-[13px] text-[#9a5a00]">{failedLine("预览失败：", reasonOf(load.failure))}</p>}
+          {load === null && <p className="text-[13px] text-(color:--c-a0958a)">正在预览…</p>}
+          {load !== null && !load.ok && <p className="text-[13px] text-(color:--c-9a5a00)">{failedLine("预览失败：", reasonOf(load.failure))}</p>}
           {preview !== null && preview.action !== "none" && <DetailFields detail={preview.detail} />}
           {preview !== null && preview.needs.length > 0 && (
-            <div data-take-back-needs="" className="mt-4 rounded-lg border border-[#ece5dc] bg-white/60 px-3 py-2">
-              <p className="text-[12px] text-[#8d8277]">{NEEDS_HEAD}</p>
+            <div data-take-back-needs="" className="mt-4 rounded-lg border border-(color:--c-ece5dc) bg-white/60 px-3 py-2">
+              <p className="text-[12px] text-(color:--c-8d8277)">{NEEDS_HEAD}</p>
               {preview.needs.map((need) => {
                 const key = `${need.kind}:${need.id}`;
                 return (
-                  <label key={key} className="mt-1 flex items-start gap-2 text-[13px] leading-6 text-[#3f3934]">
+                  <label key={key} className="mt-1 flex items-start gap-2 text-[13px] leading-6 text-(color:--c-3f3934)">
                     <input
                       type="checkbox"
                       className="mt-1.5"
@@ -145,7 +145,7 @@ export function TakeBackDialog({
                     />
                     <span>
                       「{need.name}」
-                      <span className="ml-1 text-[12px] text-[#8d8277]">{need.available ? need.why : needUnavailable(need)}</span>
+                      <span className="ml-1 text-[12px] text-(color:--c-8d8277)">{need.available ? need.why : needUnavailable(need)}</span>
                     </span>
                   </label>
                 );
@@ -153,24 +153,24 @@ export function TakeBackDialog({
             </div>
           )}
           {preview !== null && !preview.canTakeBack && preview.why !== null && (
-            <p data-take-back-why="" className="mt-4 text-[13px] leading-6 text-[#9a5a00]">
+            <p data-take-back-why="" className="mt-4 text-[13px] leading-6 text-(color:--c-9a5a00)">
               {/* 预览就看得出拿不回：照时间线拿不回那一行的写法「无法恢复：{原因}」（后端 `why` 只放原因）。 */}
               {failedLine(CANNOT_TAKE_BACK_PREFIX, preview.why)}
             </p>
           )}
           {note !== null && (
-            <p role="status" data-take-back-note="" className="mt-4 text-[13px] leading-6 text-[#9a5a00]">
+            <p role="status" data-take-back-note="" className="mt-4 text-[13px] leading-6 text-(color:--c-9a5a00)">
               {note}
             </p>
           )}
         </div>
-        <div className="flex items-center justify-end gap-3 border-t border-[#e6ddd2] px-6 py-3">
-          {blocked !== null && <span className="mr-auto text-[12px] leading-5 text-[#a1968b]">{blocked}</span>}
+        <div className="flex items-center justify-end gap-3 border-t border-(color:--c-e6ddd2) px-6 py-3">
+          {blocked !== null && <span className="mr-auto text-[12px] leading-5 text-(color:--c-a1968b)">{blocked}</span>}
           <button
             type="button"
             disabled={busy}
             onClick={onClose}
-            className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+            className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-4 py-2 text-[13px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec)"
           >
             取消
           </button>
@@ -179,7 +179,7 @@ export function TakeBackDialog({
             data-take-back-run=""
             disabled={!canGo}
             onClick={() => void go()}
-            className="rounded-lg bg-[#2f4f4a] px-4 py-2 text-[13px] text-[#f2f7f5] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8]"
+            className="rounded-lg bg-(color:--c-2f4f4a) px-4 py-2 text-[13px] text-(color:--c-f2f7f5) transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8)"
           >
             {busy ? TAKING_BACK : TAKE_BACK_ITEM}
           </button>
