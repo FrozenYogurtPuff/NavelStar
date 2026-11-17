@@ -485,7 +485,9 @@ test("7 · 点底栏引用条：那一段放回正文成了原生选区——浮
  * 问的是「选中的字看得见、是深色」，不是「字色登记了没有」：登记只说 `Highlight` 里是哪几个字，不管那条 `::highlight` 规则在不在、浮层是不是
  * 盖到了字上面（CONTROL 复打：删掉 `index.css` 里那条 `color`、浮层换成 `z-[6]` 叠到字上，原来十条全绿）。
  * 深：三个通道加起来 < 300（字色 `#172c2a` 是 109，纸白那一档的墨 `#302d2a` 是 137）；浅：夜间那一档的墨 `#ded7cc` 那一片（蓝 > 190，底色
- * 的蓝是 164）；底色：离 `#f4dba4` 各通道 18 以内。字的边是混色，三样都不算。
+ * 的蓝是 164）；底色：离浮层那几块**画出来的底色**各通道 18 以内。字的边是混色，三样都不算。
+ * ~~底色认 `#f4dba4`~~：主题第 2 段起选区底色是调色板那一格，夜间纸面是一块深色区域、那一格在那里是深琥珀（`theme/engine.ts`），照浮层那一块的
+ * 计算样式认；缺省纸白那一档还是 `#f4dba4`。
  */
 async function inkOf(page: Page, editor: Locator) {
   /*
@@ -505,7 +507,12 @@ async function inkOf(page: Page, editor: Locator) {
       })
       .filter((block) => block.bottom - block.top > 6);
   });
-  if (blocks.length === 0) return { blocks: 0, total: 0, background: 0, dark: 0, light: 0 };
+  if (blocks.length === 0) return { blocks: 0, total: 0, background: 0, dark: 0, light: 0, paint: "" };
+  const paint = await editor.evaluate((node) => {
+    const block = [...document.querySelectorAll("[data-selection-overlay]")].find((overlay) => overlay.parentElement?.contains(node))?.firstElementChild;
+    return block === null || block === undefined ? "" : getComputedStyle(block).backgroundColor;
+  });
+  const tone = (/rgba?\(([^)]+)\)/.exec(paint)?.[1] ?? "244, 219, 164").split(/[\s,]+/).map(Number);
   const clip = {
     x: Math.floor(Math.min(...blocks.map((b) => b.left))),
     y: Math.floor(Math.min(...blocks.map((b) => b.top))),
@@ -517,7 +524,7 @@ async function inkOf(page: Page, editor: Locator) {
   await page.mouse.move(5, 5);
   const png = await page.screenshot({ clip, animations: "disabled" });
   const counts = await page.evaluate(
-    async ({ data, blocks, clip }) => {
+    async ({ data, blocks, clip, tone }) => {
       const image = new Image();
       image.src = `data:image/png;base64,${data}`;
       await image.decode();
@@ -542,7 +549,7 @@ async function inkOf(page: Page, editor: Locator) {
             const at = (y * canvas.width + x) * 4;
             const [r, g, b] = [pixels[at], pixels[at + 1], pixels[at + 2]];
             total += 1;
-            if (Math.abs(r - 0xf4) <= 18 && Math.abs(g - 0xdb) <= 18 && Math.abs(b - 0xa4) <= 18) background += 1;
+            if (Math.abs(r - tone[0]) <= 18 && Math.abs(g - tone[1]) <= 18 && Math.abs(b - tone[2]) <= 18) background += 1;
             else if (r + g + b < 300) dark += 1;
             else if (r > 200 && g > 195 && b > 190) light += 1;
           }
@@ -550,9 +557,9 @@ async function inkOf(page: Page, editor: Locator) {
       }
       return { total, background, dark, light };
     },
-    { data: png.toString("base64"), blocks, clip },
+    { data: png.toString("base64"), blocks, clip, tone },
   );
-  return { blocks: blocks.length, ...counts };
+  return { blocks: blocks.length, ...counts, paint };
 }
 
 /** 选中、点协作栏的框，等浮层接上。`night`：先把外观换成夜间那一档（深底浅字）。 */
@@ -588,11 +595,14 @@ test("8 · 浮层接上以后选中的字看得见（缺省纸白那一档）：
   expect.soft(ink.dark / ink.total, `选中的字被盖住了：浮层那几块里只剩底色、几乎没有字（${JSON.stringify(ink)}）`).toBeGreaterThan(0.02);
 });
 
-test("9 · 浮层接上以后选中的字是深色（夜间那一档，深底浅字）：字色换成 ::selection 的深色，不是浅字压在浅黄上", async ({ page }) => {
+test("9 · 浮层接上以后选中的字看得见（夜间那一档，深底浅字）：~~字色换成 ::selection 的深色~~——主题第 2 段起夜间是一块深色的正文纸面，选区跟着成了深琥珀底、浅色字", async ({ page }) => {
   const editor = await keptSelection(page, true);
   const ink = await inkOf(page, editor);
   expect(ink.blocks, "点了协作栏浮层没接上，问不出字看不看得见").toBeGreaterThan(0);
   expect(ink.background / ink.total, `浮层那几块里底色太少，量的不是浮层（${JSON.stringify(ink)}）`).toBeGreaterThan(0.5);
-  expect.soft(ink.light / ink.total, `选中的字是浅色、压在浅黄上看不清（${JSON.stringify(ink)}）`).toBeLessThan(0.005);
-  expect.soft(ink.dark / ink.total, `选中的字不是深色（${JSON.stringify(ink)}）`).toBeGreaterThan(0.02);
+  // 选区底色是深的（不是原来那一黄）：浅色字压在浅黄上那种看不清的样子不会再有。
+  const tone = (/rgba?\(([^)]+)\)/.exec(ink.paint)?.[1] ?? "").split(/[\s,]+/).map(Number);
+  expect(tone[0] + tone[1] + tone[2], `夜间纸面上选区底色应是深的（${ink.paint}）`).toBeLessThan(300);
+  // 字是浅的、看得见。~~深色像素不超过 0.5%~~：深底上浅字的抗锯齿边比底色只亮一点，「三个通道加起来 < 300」会把边数成深色字（实测 0.7%）。
+  expect.soft(ink.light / ink.total, `选中的字不是浅色，深底上看不清（${JSON.stringify(ink)}）`).toBeGreaterThan(0.02);
 });

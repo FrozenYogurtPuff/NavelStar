@@ -13,7 +13,8 @@ import { paletteDefaults, roleKeys } from "./colorVars.testkit";
 */
 
 const SRC = __dirname;
-const COLOR = /#[0-9a-fA-F]{8}\b|#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3,4}\b|rgba?\([^)]*\)/g;
+// `rgb(` 前面不许紧挨着字母数字：`oklch2rgb(` 那种函数名不是色值（主题第 2 段的换色代码）；`_rgba(`（Tailwind 中括号里的空格）照旧算。
+const COLOR = /#[0-9a-fA-F]{8}\b|#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3,4}\b|(?<![A-Za-z0-9])rgba?\([^)]*\)/g;
 
 /**
  * 不归主题管、照旧写死的颜色（文件 → 色值 → 为什么）。单子第 1 节：「作者自己给的颜色（故事线、节拍、设定分类这类数据里存的颜色）」不归主题管；
@@ -42,9 +43,10 @@ const KEPT: Record<string, { values: string[]; why: string }> = {
   "statusWords.ts": { values: ["#22c55e", "#5f5a55", "#8da394", "#9e6f6b", "#c98579", "#cdc5bb"], why: "状态墨点色：JS 里取通道算透明度、混白、压黑（第 2 段在 JS 里换）" },
   "agent/CollabHistory.tsx": { values: ["#b59a3c", "#c4b8aa", "#e6ded3"], why: "同状态墨点色那一族（和 STATUS_INK 摆在一张表里，第 2 段一起换）" },
   "variants/LiveHead.tsx": { values: ["rgb(243, 230, 207)"], why: "live 胶囊的金色那一档，和状态墨点色一起在 JS 里混色（第 2 段一起换）" },
-  "appearance.ts": {
-    values: ["#2b2926", "#2c2b29", "#2c332b", "#302d2a", "#33302a", "#ded7cc", "#e9f0e6", "#f7f0e2", "#fffdf9", "#ffffff"],
-    why: "「外观」里作者自己挑的正文纸色、墨色那几档（第 2 段和主题的正文纸面一起理）",
+  // ~~`appearance.ts` 正文纸色、墨色那几档~~：并进了主题的「正文纸面」（第 2 段），那几档成了下面 `theme/choice.ts` 里正文纸面的几个快捷色。
+  "theme/choice.ts": {
+    values: ["#f7f0e2", "#e9f0e6", "#2c2b29", "#f5f1eb", "#e8edf2", "#dfe9df", "#f1e6e6", "#e9e4f0", "#2b2f36", "#1f2a2a"],
+    why: "外观里给作者挑的颜色（正文纸面的米黄 / 豆绿 / 夜间、主配色那一排常用色点）：是选项本身，挑了以后才算主题，不跟着主题变",
   },
 };
 

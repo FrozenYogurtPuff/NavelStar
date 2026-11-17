@@ -77,7 +77,7 @@ function layers(text: HTMLElement) {
     paragraphGap: text.style.getPropertyValue("--paragraph-gap"),
     gaps: [...text.querySelectorAll<HTMLElement>("[data-paragraph-gap]")].map((one) => one.style.cssText),
     maxWidth: column.style.maxWidth,
-    background: surface?.style.background ?? "(没有)",
+    background: surface?.style.backgroundColor ?? "(没有)",
   };
 }
 

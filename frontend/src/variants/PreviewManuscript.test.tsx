@@ -209,13 +209,13 @@ describe("正文预览 · 排版跟着「字」走", () => {
       paragraphGap: text.style.getPropertyValue("--paragraph-gap"),
       gaps: [...text.querySelectorAll<HTMLElement>("[data-paragraph-gap]")].map((one) => one.style.cssText),
       maxWidth: column.style.maxWidth,
-      background: surface?.style.background ?? "(没有)",
+      background: surface?.style.backgroundColor ?? "(没有)",
     };
   };
 
   it("字号 24、首行缩进 2、段距窄、宽度宽、楷体、夜间：预览和正文逐项一样", () => {
     act(() =>
-      setAppearance({ fontSize: 24, indent: 2, paragraphSpacing: "narrow", measure: "wide", font: "kai", background: "night" }),
+      setAppearance({ fontSize: 24, indent: 2, paragraphSpacing: "narrow", measure: "wide", font: "kai", theme: { id: "custom", custom: { from: "default", paper: { mode: "custom", color: "#2c2b29" }, bg: null } } }),
     );
     const { editor, article } = both();
     const seen = layers(article);

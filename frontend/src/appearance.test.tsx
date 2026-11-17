@@ -18,6 +18,9 @@ import {
   useAppearance,
 } from "./appearance";
 import { PlainTextManuscript } from "./PlainTextManuscript";
+import { PAPER_SWATCHES } from "./theme/choice";
+import { themeValue } from "./theme/engine";
+import { contrast, luminance, parseHex } from "./theme/oklch";
 import { storageWrittenElsewhere } from "./test-setup";
 import { TypographyPanel } from "./TypographyPanel";
 import { ResizeHandle } from "./variants/ResizeHandle";
@@ -138,20 +141,25 @@ describe("排版设置 · 改了渲染跟着变，取出来的字一个不变", 
     expect(readBack(column).textContent).toBe(TEXT);
   });
 
-  it("背景：底色和墨色一起换，没有一档是同色", () => {
+  it("背景：~~底色和墨色一起换，没有一档是同色~~——并进主题的正文纸面以后，纸面挑「夜间」：那一栏底色变深、墨色按纸面自己的深浅变浅，对比够 4.5", () => {
     const editor = renderManuscript();
     const scroller = editor.closest("[class*='overflow-y-auto']") as HTMLElement;
-    const before = scroller.style.background;
+    // 编辑器读的是调色板那两格（`manuscriptLook`）：换纸面时变的是那两格在「正文纸面」那一块里的值，不是这里写的字。
+    expect(scroller.style.backgroundColor).toBe("var(--c-fffdf9)");
+    expect(editor.style.color).toBe("var(--c-302d2a)");
 
-    act(() => setAppearance({ background: "night" }));
+    const night = PAPER_SWATCHES.find((one) => one.id === "night")!;
+    act(() => setAppearance({ theme: { id: "custom", custom: { from: "default", paper: night.paper, bg: null } } }));
 
-    expect(scroller.style.background).not.toBe(before);
     /*
      * **墨色必须跟着换。** 只换底色的话，「夜间」那一档就是深底深字，一个字都看不见
      * ——而这块屏幕上除了正文什么都没有，作者会以为是这一章空了。
      */
-    expect(editor.style.color).not.toBe("");
-    expect(editor.style.color).not.toBe(scroller.style.background);
+    const theme = getAppearance().theme;
+    const paper = parseHex(themeValue(theme, "fffdf9", "paper"))!;
+    const ink = parseHex(themeValue(theme, "302d2a", "paper"))!;
+    expect(luminance(paper)).toBeLessThan(0.1);
+    expect(contrast(paper, ink)).toBeGreaterThanOrEqual(4.5);
     expect(readBack(editor).textContent).toBe(TEXT);
   });
 
@@ -266,7 +274,7 @@ describe("排版设置 · 改了渲染跟着变，取出来的字一个不变", 
         font: "sans",
         fontSize: 24,
         measure: "narrow",
-        background: "night",
+        theme: { id: "custom", custom: { from: "default", paper: { mode: "custom", color: "#2c2b29" }, bg: null } },
         indent: 2,
         paragraphSpacing: "narrow",
       }),
