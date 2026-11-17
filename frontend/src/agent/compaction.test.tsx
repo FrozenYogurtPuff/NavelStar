@@ -415,8 +415,8 @@ describe("手动点「压缩」压不了（outcome nothing，单子 order-compac
     expect(line).toHaveAttribute("data-long-thread-not-done", "nothing");
     expect(line.textContent).toBe(NOTHING);
     expect(line.textContent).not.toContain("压缩未完成");
-    expect(line).toHaveClass("text-[#a0958a]");
-    expect(line).not.toHaveClass("text-[#8b5716]");
+    expect(line).toHaveClass("text-(color:--c-a0958a)");
+    expect(line).not.toHaveClass("text-(color:--c-8b5716)");
 
     expect(compressNotDoneLine("nothing", NOTHING)).toBe(NOTHING);
     for (const outcome of ["failed", "mismatch", "not_shorter", "interrupted"]) {

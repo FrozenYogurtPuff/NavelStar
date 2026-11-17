@@ -191,14 +191,14 @@ describe("交接单卡 · 写好了、还没放进提议列表", () => {
     const rewrite = screen.getByRole("button", { name: "重新撰写" });
     expect(rewrite.getAttribute("title")).toBe("交给正文模型重写一遍");
     expect(rewrite.className).toContain("bg-white");
-    expect(rewrite.className).not.toContain("bg-[#2f7d55]");
-    expect(screen.getByRole("button", { name: "加入提议列表" }).className).toContain("bg-[#2f7d55]");
+    expect(rewrite.className).not.toContain("bg-(color:--c-2f7d55)");
+    expect(screen.getByRole("button", { name: "加入提议列表" }).className).toContain("bg-(color:--c-2f7d55)");
     expect(screen.queryByRole("button", { name: "开始撰写" })).toBeNull();
   });
 
   it("没有还没放进提议列表的正文：绿的「开始撰写」", () => {
     card({ ...UNRECORDED, unrecordedProse: null, lastError: null });
-    expect(screen.getByRole("button", { name: "开始撰写" }).className).toContain("bg-[#2f7d55]");
+    expect(screen.getByRole("button", { name: "开始撰写" }).className).toContain("bg-(color:--c-2f7d55)");
     expect(screen.queryByRole("button", { name: "重新撰写" })).toBeNull();
   });
 });

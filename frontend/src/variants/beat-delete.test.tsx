@@ -90,7 +90,7 @@ describe("章树里节拍那一行的 ×（作者 10-25）", () => {
     expect(classes(beat!)).toEqual(expect.arrayContaining(["opacity-0", "group-hover/beat:opacity-100", "focus-visible:opacity-100", "focus-visible:bg-white"]));
     expect(classes(beatRow("b4")!)).toContain("group/beat");
     // 样子：同章那一颗——尺寸、字号、颜色、悬停红，记号是同一个。
-    for (const token of ["h-4", "w-4", "text-[13px]", "text-[#bdb1a5]", "hover:bg-white", "hover:text-[#a66060]"]) {
+    for (const token of ["h-4", "w-4", "text-[13px]", "text-(color:--c-bdb1a5)", "hover:bg-white", "hover:text-(color:--c-a66060)"]) {
       expect(classes(chapter), `章那一颗没有 ${token}，这一条的对照失效`).toContain(token);
       expect(classes(beat!)).toContain(token);
     }

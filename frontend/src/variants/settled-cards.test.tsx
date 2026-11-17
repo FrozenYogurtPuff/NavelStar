@@ -280,8 +280,8 @@ describe("已处理的卡：完整内容、画它自己那一版、压暗", () =
     // 逐字、对照、按句（作者 10-07：这一句改碎了，整句红、整句绿）几种摆法都认：删掉的那几个字在红底上，加进来的在绿底上。收着那两行
     // 判成对照时只摆改完之后那一段（fead9a8），完整的前→后在「展开」里——已处理的卡看全文就在这儿（作者 2026-09-23）。
     fireEvent.click(within(prose).getByRole("button", { name: "展开" }));
-    const struck = [...prose.querySelectorAll("[class*='bg-[#f6e0e0]']")].map((one) => one.textContent).join("");
-    const added = [...prose.querySelectorAll("[class*='bg-[#dff0e2]']")].map((one) => one.textContent).join("");
+    const struck = [...prose.querySelectorAll("[class*='bg-(color:--c-f6e0e0)']")].map((one) => one.textContent).join("");
+    const added = [...prose.querySelectorAll("[class*='bg-(color:--c-dff0e2)']")].map((one) => one.textContent).join("");
     expect(struck).toMatch(/对.*上/);
     // 逐字比：「浆色也对不上」→「浆色怎么也仿不出来」，删的是「对」「上」，加的是「怎么」「仿」「出来」（「不」两边都有）。
     expect(added).toContain("怎么");
@@ -308,15 +308,15 @@ describe("已处理的卡：完整内容、画它自己那一版、压暗", () =
   it("已处理的卡平时压暗（红绿走淡那一档）；鼠标移上去、焦点落进来恢复正常对比度", async () => {
     await ready();
     const prose = card("a");
-    const addedMark = () => prose.querySelector("[class*='bg-[#dff0e2]']") as HTMLElement;
+    const addedMark = () => prose.querySelector("[class*='bg-(color:--c-dff0e2)']") as HTMLElement;
     expect(prose).toHaveAttribute("data-dim");
-    expect(addedMark().className).toContain("bg-[#dff0e2]/40");
+    expect(addedMark().className).toContain("bg-(color:--c-dff0e2)/40");
 
     fireEvent.mouseEnter(prose);
     expect(prose).not.toHaveAttribute("data-dim");
     expect(addedMark().className).not.toContain("/40");
     fireEvent.mouseLeave(prose);
-    expect(addedMark().className).toContain("bg-[#dff0e2]/40");
+    expect(addedMark().className).toContain("bg-(color:--c-dff0e2)/40");
 
     // 键盘：焦点落进卡里那颗按钮上。
     const button = within(prose).getAllByRole("button")[0];

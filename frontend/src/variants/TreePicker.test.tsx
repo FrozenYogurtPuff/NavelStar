@@ -159,7 +159,7 @@ describe("timeline picker", () => {
     const dialog = openTimePicker();
     expect(
       within(dialog).getByRole("button", { name: "选择 入司夜" }).className,
-    ).toContain("ring-[#e0c58a]");
+    ).toContain("ring-(color:--c-e0c58a)");
   });
 
   it("no longer offers to append a moment after whatever is selected", () => {
@@ -915,7 +915,7 @@ describe("inserting a moment from the picker", () => {
     // 真的进了时间轴：再开一次，它在树里、在最外层，而且是这一格现在选着的那一个。
     const reopened = reopenTimePicker();
     expect(momentOrder(reopened)).toEqual(["初始", "新时间点"]);
-    expect(within(reopened).getByRole("button", { name: "选择 新时间点" }).className).toContain("bg-[#fff4dc]");
+    expect(within(reopened).getByRole("button", { name: "选择 新时间点" }).className).toContain("bg-(color:--c-fff4dc)");
     // 有了一个时间点，＋ 照旧只进插入模式、不再直接建。
     enterInsertMode(reopened);
     expect(screen.getByRole("dialog")).toBeInTheDocument();

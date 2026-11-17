@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { resolveColorVars } from "./colorVars.testkit";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { TextChange } from "./agent/changeText";
@@ -28,7 +29,8 @@ import { openConversationTab } from "./variants/conversationTab.testkit";
  * 真样式表，**按文件读**。~~`import css from "./diffView.css?raw"`~~：vitest 缺省把样式文件换成空模块，`?raw` 拿到的是空串——一条规则都没注进去，
  * 「显示对照」那几条照样绿、别的全红，看着像规则写错了。
  */
-const css = readFileSync(join(__dirname, "diffView.css"), "utf8");
+// 颜色收成了调色板（主题第 1 段）：jsdom 不解析 var()，注进去之前换回默认值（`colorVars.testkit.ts`）。
+const css = resolveColorVars(readFileSync(join(__dirname, "diffView.css"), "utf8"));
 
 const FAINT_GREEN = "rgba(223, 240, 226, 0.4)";
 const FAINT_RED = "rgba(246, 224, 224, 0.4)";
@@ -41,8 +43,8 @@ const RED = "rgb(246, 224, 224)";
  */
 const TAILWIND_STAND_IN = `
 .line-through { text-decoration-line: line-through; }
-.bg-\\[\\#dff0e2\\] { background-color: #dff0e2; }
-.bg-\\[\\#f6e0e0\\] { background-color: #f6e0e0; }
+[class~="bg-(color:--c-dff0e2)"] { background-color: #dff0e2; }
+[class~="bg-(color:--c-f6e0e0)"] { background-color: #f6e0e0; }
 `;
 
 let style: HTMLStyleElement | null = null;

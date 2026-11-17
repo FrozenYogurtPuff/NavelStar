@@ -34,6 +34,17 @@ describe("floatAlphaCss", () => {
     expect(fadeDeclaration("box-shadow", "0 8px 24px rgba(56,40,20,0.25)")).toBe(`0 8px 24px ${FADE("rgba(56,40,20,0.25)")}`);
   });
 
+  it("颜色收成调色板以后（主题第 1 段）：投影里的 var(--c-…) / var(--color-…) 也乘；外面那层 var(--tw-shadow-color, …) 不动；底色、描边色本来就认 var()", () => {
+    expect(fadeDeclaration("--tw-shadow", "0 10px 28px var(--tw-shadow-color, var(--c-r73-58-43-0_18))")).toBe(
+      `0 10px 28px var(--tw-shadow-color, ${FADE("var(--c-r73-58-43-0_18)")})`,
+    );
+    expect(fadeDeclaration("box-shadow", "0 8px 24px var(--c-r60-40-20-0_16)")).toBe(`0 8px 24px ${FADE("var(--c-r60-40-20-0_16)")}`);
+    expect(fadeDeclaration("box-shadow", "inset 0 0 0 1px var(--color-line)")).toBe(`inset 0 0 0 1px ${FADE("var(--color-line)")}`);
+    expect(fadeDeclaration("box-shadow", "0 1px 2px var(--tw-shadow-color)")).toBeNull();
+    expect(fadeDeclaration("background-color", "var(--c-fffdf9)")).toBe(FADE("var(--c-fffdf9)"));
+    expect(fadeDeclaration("border-color", "var(--c-d8cfc4)")).toBe(FADE("var(--c-d8cfc4)"));
+  });
+
   it("不改的：字色、fill / stroke（图算字那一层）、焦点圈、渐变 / 带图的 background、关键字、没有颜色的投影", () => {
     for (const [prop, value] of [
       ["color", "#38332e"],

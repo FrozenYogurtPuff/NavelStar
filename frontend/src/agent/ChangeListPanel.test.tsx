@@ -3353,13 +3353,13 @@ describe("面板 · 「前→后」照原型 D 画", () => {
     const row = () => screen.getAllByRole("listitem")[0];
     const first = () => row().querySelector("[data-card-badges]")?.firstElementChild ?? null;
     await waitFor(() => expect(first()?.textContent).toBe("待处理"));
-    const pendingClass = first()?.className.replace(/bg-\S+|text-\[#\w+\]/g, "").trim();
+    const pendingClass = first()?.className.replace(/bg-\S+|text-\(color:--c-\w+\)/g, "").trim();
 
     discardWithoutNote(screen.getByRole("button", { name: "放弃" }));
     await waitFor(() => expect(first()?.textContent).toBe("已拒绝"));
     expect(within(row()).queryByText("待处理")).toBeNull();
     // 同一种样式：去掉底色字色，剩下的那一串一样。
-    expect(first()?.className.replace(/bg-\S+|text-\[#\w+\]/g, "").trim()).toBe(pendingClass);
+    expect(first()?.className.replace(/bg-\S+|text-\(color:--c-\w+\)/g, "").trim()).toBe(pendingClass);
   });
 });
 

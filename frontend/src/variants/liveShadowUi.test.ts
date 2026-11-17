@@ -43,7 +43,7 @@ describe("浅影的样子", () => {
       expect(faint, "浅影用了 opacity-*，会把这一行的字一起淡掉").not.toMatch(/\bopacity-/);
       expect(faint, "浅影动了字色").not.toMatch(/\btext-/);
       // 而且它确实动了底色——不然「浅」这件事没发生。
-      expect(faint).toMatch(/\bbg-\[[^\]]+\]\/\d+/);
+      expect(faint).toMatch(/\bbg-(?:\[[^\]]+\]|\([^)]+\))\/\d+/);
     });
   }
 });

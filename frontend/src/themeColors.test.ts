@@ -1,0 +1,133 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { describe, expect, it } from "vitest";
+import { paletteDefaults, roleKeys } from "./colorVars.testkit";
+
+/*
+  主题第 1 段（单子 order-themes）：写死的颜色收成 `index.css` 里 `:root` 那一块调色板（`--c-<色值>`，默认值就是原来那个值），角色名在 `@theme static`
+  （`--color-paper: var(--c-fffdf9)`）。这一份守三件事：
+  1. 调色板里每一格的值都是一个颜色、键就是那个颜色；角色名都指向调色板里有的一格；
+  2. 非测试源码里**写死的颜色只剩名单里这几处**（每一处写着为什么不归主题管）——新写的界面再写死一个颜色，换主题时那一处不变色，这里先红；
+  3. 源码里用到的调色板（`var(--c-…)`、`bg-(color:--c-…)` 那种类）和角色名（`var(--color-…)`）都有定义——名字打错了 Tailwind 不报错，只是那一处没颜色。
+  外加：`colorVar(键, 兜底)` 的兜底值要和调色板里那一格一致（兜底只在样式表没挂上时用，两处说法不许分叉）。
+*/
+
+const SRC = __dirname;
+const COLOR = /#[0-9a-fA-F]{8}\b|#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3,4}\b|rgba?\([^)]*\)/g;
+
+/**
+ * 不归主题管、照旧写死的颜色（文件 → 色值 → 为什么）。单子第 1 节：「作者自己给的颜色（故事线、节拍、设定分类这类数据里存的颜色）」不归主题管；
+ * 书架封面、品牌色、开发夹具同理；JS 里拿色值做运算的那一族（状态墨点色：取通道、加透明度、混白、压黑）换成 var() 就算不出来，第 2 段在 JS 里换。
+ */
+const KEPT: Record<string, { values: string[]; why: string }> = {
+  "manuscript.ts": { values: ["#2aa8a0", "#3cb371", "#5b8def", "#6b9e3a", "#8a7ce6", "#d4679a", "#d49a18", "#e07a4c"], why: "故事线 / 节拍的默认色盘（数据色）" },
+  "session.tsx": { values: ["#5b8def"], why: "新建故事线的默认色（数据色）" },
+  "variants/VariantAWrite.tsx": {
+    values: ["#2aa8a0", "#3cb371", "#5b8def", "#6b9e3a", "#8a7ce6", "#d4679a", "#d49a18", "#e07a4c", "#b3a89c", "#b87819"],
+    why: "故事线 / 节拍色盘（数据色）；没挂线的节点、没选节拍时的兜底色（走数据色那一路）",
+  },
+  "variants/ChapterOverview.tsx": { values: ["#b3a89c"], why: "没挂线的节点兜底色（走数据色那一路）" },
+  "variants/ChronologyWorkbench.tsx": { values: ["#8b8177"], why: "没挂线的节点兜底色（走数据色那一路）" },
+  "variants/TimelineWorkbench.tsx": { values: ["#8b8177"], why: "没挂线的节点兜底色（走数据色那一路）" },
+  "outline/OutlineDetails.tsx": { values: ["#9a8f84"], why: "没挂线的节点兜底色（走数据色那一路）" },
+  "outline/OutlineWorkbench.tsx": { values: ["#9a8f84"], why: "没挂线的节点兜底色（走数据色那一路）" },
+  "packages/bookshelf.ts": {
+    values: ["#2e4057", "#2f4f4a", "#3d5a66", "#574a62", "#5b6340", "#6b5443", "#7a3b3b", "#8a5a3b", "#ece3cd", "#eee6d2", "#efe6cf", "#efe6d8", "#f1ead5", "#f2e8d6", "#f3e6d3", "#f5ead6"],
+    why: "书架上每本书的封面配色（一本书一种，像封面图）",
+  },
+  "packages/WorkHome.tsx": { values: ["rgba(0,0,0,0.10)", "rgba(0,0,0,0.30)", "rgba(0,0,0,0.6)", "rgba(255,255,255,0.14)", "rgba(255,255,255,0.9)"], why: "封面上的明暗（压在封面配色上）" },
+  "settings/ProtocolIcon.tsx": { values: ["#c15f3c"], why: "服务商的品牌色" },
+  "fixture.ts": { values: ["#0f766e", "#b45309"], why: "开发用的夹具数据" },
+  "agent/CollabThread.tsx": { values: ["#000"], why: "遮罩（mask-image）只看透明度，不是显示出来的颜色" },
+  "statusWords.ts": { values: ["#22c55e", "#5f5a55", "#8da394", "#9e6f6b", "#c98579", "#cdc5bb"], why: "状态墨点色：JS 里取通道算透明度、混白、压黑（第 2 段在 JS 里换）" },
+  "agent/CollabHistory.tsx": { values: ["#b59a3c", "#c4b8aa", "#e6ded3"], why: "同状态墨点色那一族（和 STATUS_INK 摆在一张表里，第 2 段一起换）" },
+  "variants/LiveHead.tsx": { values: ["rgb(243, 230, 207)"], why: "live 胶囊的金色那一档，和状态墨点色一起在 JS 里混色（第 2 段一起换）" },
+  "appearance.ts": {
+    values: ["#2b2926", "#2c2b29", "#2c332b", "#302d2a", "#33302a", "#ded7cc", "#e9f0e6", "#f7f0e2", "#fffdf9", "#ffffff"],
+    why: "「外观」里作者自己挑的正文纸色、墨色那几档（第 2 段和主题的正文纸面一起理）",
+  },
+};
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return sourceFiles(path);
+    if (!/\.(ts|tsx|css)$/.test(name) || /\.test\.|\.testkit\.ts$|^test-setup\.ts$/.test(name)) return [];
+    return [path];
+  });
+}
+
+/** 注释换成等长空白（注释里写的旧色值、删线不算）。 */
+function withoutComments(text: string, css: boolean): string {
+  const blank = (match: string) => match.replace(/[^\n]/g, " ");
+  const out = text.replace(/\/\*[\s\S]*?\*\//g, blank);
+  return css ? out : out.replace(/(^|[^:"'`\\])\/\/[^\n]*/gm, (match, lead: string) => lead + blank(match.slice(lead.length)));
+}
+
+const files = sourceFiles(SRC).map((path) => ({ rel: relative(SRC, path).split("\\").join("/"), text: withoutComments(readFileSync(path, "utf8"), path.endsWith(".css")) }));
+
+describe("调色板（主题第 1 段）", () => {
+  it("调色板：每一格的值都是一个颜色、键就是那个颜色（`--c-fffdf9: #fffdf9`、`--c-r60-40-20-0_10: rgba(60,40,20,0.1)`）；角色名都指向有的那一格", () => {
+    const palette = paletteDefaults();
+    expect(palette.size).toBeGreaterThan(500);
+    // 十六进制：键就是色值。rgba：键里的透明度照原来的写法（`0_10`，不规整——Tailwind 按类名自然序排先后，规整了会翻），按数值和值对上。
+    const sameColor = (key: string, value: string): boolean => {
+      if (value.startsWith("#")) return key === value.slice(1);
+      const fromKey = /^r(\d+)-(\d+)-(\d+)-([\d_]+)$/.exec(key);
+      const fromValue = /^rgba\((\d+),(\d+),(\d+),([\d.]+)\)$/.exec(value);
+      if (fromKey === null || fromValue === null) return false;
+      return [1, 2, 3, 4].every((at) => Number(fromKey[at].replace("_", ".")) === Number(fromValue[at]));
+    };
+    expect([...palette].filter(([key, value]) => !/^(#[0-9a-f]{6}|#[0-9a-f]{8}|rgba\(\d+,\d+,\d+,[\d.]+\))$/.test(value) || !sameColor(key, value))).toEqual([]);
+    const roles = roleKeys();
+    expect(roles.get("paper")).toBe("fffdf9");
+    expect(roles.get("primary")).toBe("172c2a");
+    expect([...roles].filter(([, key]) => !palette.has(key))).toEqual([]);
+  });
+
+  it("非测试源码里写死的颜色只剩名单里那几处（数据色、封面、品牌色、夹具、遮罩、JS 里做运算的那一族）", () => {
+    const stray: string[] = [];
+    for (const { rel, text } of files) {
+      if (rel === "index.css") {
+        // index.css 里只有调色板（`:root` 那一块）和两块 @theme 能写色值。
+        const outside = text.replace(/@theme[^{]*\{[\s\S]*?\n\}/g, "").replace(/:root \{[\s\S]*?\n\}/g, (block) => (block.includes("--c-") ? "" : block));
+        for (const match of outside.matchAll(COLOR)) stray.push(`${rel}: ${match[0]}`);
+        continue;
+      }
+      // colorVar 的兜底值另外核（最后一条），这里跳过。
+      const body = text.replace(/colorVar\("[\w-]+",\s*"[^"]+"\)/g, "");
+      // 色值不分大小写（`#C15F3C` = `#c15f3c`）。
+      const allowed = (KEPT[rel]?.values ?? []).map((value) => value.toLowerCase());
+      // `rgba(${…})` 那种模板字串是拼出来的（状态墨点色加透明度），不是写死的色值。
+      for (const match of body.matchAll(COLOR)) if (!match[0].includes("$") && !allowed.includes(match[0].toLowerCase())) stray.push(`${rel}: ${match[0]}`);
+    }
+    expect(stray).toEqual([]);
+  });
+
+  it("名单里每一处都还在（删干净了就从名单里拿掉，名单不留空话）", () => {
+    const missing: string[] = [];
+    for (const [rel, { values }] of Object.entries(KEPT)) {
+      const text = (files.find((one) => one.rel === rel)?.text ?? "").toLowerCase();
+      for (const value of values) if (!text.includes(value.toLowerCase())) missing.push(`${rel}: ${value}`);
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it("用到的调色板、角色名都有定义：`var(--c-…)`、`(color:--c-…)` 那种类、`var(--color-…)`", () => {
+    const palette = paletteDefaults();
+    const roles = roleKeys();
+    const missing = new Set<string>();
+    for (const { rel, text } of files) {
+      for (const match of text.matchAll(/(?:var\(|\(color:)--c-([\w-]+)\)/g)) if (!palette.has(match[1])) missing.add(`${rel}: --c-${match[1]}`);
+      for (const match of text.matchAll(/var\(--color-([\w-]+)\)/g)) if (!roles.has(match[1]) && !/^auto-/.test(match[1])) missing.add(`${rel}: --color-${match[1]}`);
+    }
+    expect([...missing]).toEqual([]);
+  });
+
+  it("`colorVar(键, 兜底)` 的兜底值 = 调色板里那一格的默认值", () => {
+    const palette = paletteDefaults();
+    const calls = files.flatMap(({ rel, text }) => [...text.matchAll(/colorVar\("([\w-]+)",\s*"([^"]+)"\)/g)].map((match) => ({ rel, key: match[1], fallback: match[2].toLowerCase() })));
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.filter((call) => palette.get(call.key) !== call.fallback)).toEqual([]);
+  });
+});

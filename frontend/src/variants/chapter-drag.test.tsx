@@ -297,7 +297,7 @@ describe("创作 · 拖一章", () => {
     const head = slotY(headSlot("卷二 · 未名"), 0) + 10;
     moveTo(60, head);
     const headButton = screen.getByRole("button", { name: /^卷二 · 未名/ });
-    expect(headButton.className).toContain("bg-[#f3e6d2]");
+    expect(headButton.className).toContain("bg-(color:--c-f3e6d2)");
     release(60, head);
     await settled();
 
@@ -309,7 +309,7 @@ describe("创作 · 拖一章", () => {
       ["卷二 · 未名", ["c7", "c8", "c1"]],
     ]);
     expect(within(mainButtonOf("c1")).getByText("8")).toBeInTheDocument();
-    expect(headButton.className).not.toContain("bg-[#f3e6d2]");
+    expect(headButton.className).not.toContain("bg-(color:--c-f3e6d2)");
   });
 
   it("拖到别的卷两章之间、拖到一卷末尾「＋ 添加章」那一行上", async () => {
@@ -442,7 +442,7 @@ describe("创作 · 拖一章进「未分卷」", () => {
     const at = slotY(zoneSlot(), 0) + 10;
     moveTo(60, at);
     expect(zoneRow()).toHaveAttribute("data-lit");
-    expect(zoneRow()!.className).toContain("bg-[#f3e6d2]");
+    expect(zoneRow()!.className).toContain("bg-(color:--c-f3e6d2)");
     expect(document.querySelector("[data-drop-line]")).toBeNull();
     // 挪开：不亮了，插入线回来。
     moveTo(60, slotY(slotOf("c6"), 0) + 5);

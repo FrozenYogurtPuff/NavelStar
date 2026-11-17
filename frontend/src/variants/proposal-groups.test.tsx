@@ -321,8 +321,8 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
       expect([...layer.classList].some((name) => name.startsWith("shadow-"))).toBe(true);
     }
     // 后面那层更浅：底色退一档（#f5f1ea 比前面那层的 #f1ece4 浅）。
-    expect(layers[0]).toHaveClass("bg-[#f5f1ea]");
-    expect(layers[1]).toHaveClass("bg-[#f1ece4]");
+    expect(layers[0]).toHaveClass("bg-(color:--c-f5f1ea)");
+    expect(layers[1]).toHaveClass("bg-(color:--c-f1ece4)");
     // 主卡排在两层后面（后画、压在上面），自己带阴影；错开的那 8px 在这一格里面让出来。
     const main = row().querySelector<HTMLElement>("[data-collection-card]") as HTMLElement;
     for (const layer of layers) {

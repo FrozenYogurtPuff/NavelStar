@@ -303,7 +303,7 @@ describe("收着那两行（`CardPeek`）", () => {
     expect(one.textContent?.startsWith("…他")).toBe(true);
     expect(one.textContent).not.toContain("沈砚进巡夜司");
     expect(one.querySelector(".line-through")?.textContent).toBe("一直");
-    expect(one.querySelector(".bg-\\[\\#dff0e2\\]")?.textContent).toBe("始终");
+    expect(one.querySelector('[class~="bg-(color:--c-dff0e2)"]')?.textContent).toBe("始终");
   });
 
   it("两行窗口 · 长段里只那一句改碎（按句判）：开头收成「…」，那一句只摆改后、新字标绿，前面那一句的一处小改照旧红绿", () => {

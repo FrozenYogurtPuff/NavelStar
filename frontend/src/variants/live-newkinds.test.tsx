@@ -114,7 +114,7 @@ describe("live · 章纲 / 卷纲修改：默认全屏单编看 diff", () => {
     const pane = await screen.findByRole("region", { name: "第3章章纲文档" });
     // 编辑区整块换成 diff：绿的是这一条要加的字；编辑器（那个可打字的框）不在了。
     const added = within(pane).getByText("沈砚认出了青绫纸。");
-    expect(added.className).toContain("bg-[#dff0e2]");
+    expect(added.className).toContain("bg-(color:--c-dff0e2)");
     expect(within(pane).queryByRole("textbox")).toBeNull();
   });
 
@@ -210,7 +210,7 @@ describe("live · 章纲 / 卷纲修改：默认全屏单编看 diff", () => {
       }),
     ]);
     const pane = await screen.findByRole("region", { name: "卷二 · 未名卷纲文档" });
-    expect(within(pane).getByText("旧档重启那一年。").className).toContain("bg-[#dff0e2]");
+    expect(within(pane).getByText("旧档重启那一年。").className).toContain("bg-(color:--c-dff0e2)");
     expect(within(pane).queryByRole("textbox")).toBeNull();
   });
 });
@@ -266,7 +266,7 @@ describe("live · 故事线的影子画在故事计划页线那一栏", () => {
     // 逐字：「案」划掉（红），「档」加上（绿）。
     const changed = lines().querySelector<HTMLElement>('[data-live-mark="changed"]') as HTMLElement;
     expect(within(changed).getByText("案").className).toContain("line-through");
-    expect(within(changed).getByText("档").className).toContain("bg-[#dff0e2]");
+    expect(within(changed).getByText("档").className).toContain("bg-(color:--c-dff0e2)");
   });
 });
 

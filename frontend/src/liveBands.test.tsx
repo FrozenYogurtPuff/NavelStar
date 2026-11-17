@@ -149,7 +149,7 @@ describe("正文上的候选色带", () => {
     expect(cuts.length).toBe(2);
     // 同一个形状：2px 宽的一条竖线，只有颜色和拆那一条不同。
     expect((cuts[0] as HTMLElement).style.width).toBe("2px");
-    expect(cuts[0].className).toContain("bg-[#9d5050]");
+    expect(cuts[0].className).toContain("bg-(color:--c-9d5050)");
     expect(container.querySelector('[data-live-band="splitAt"]')).toBeNull();
   });
 

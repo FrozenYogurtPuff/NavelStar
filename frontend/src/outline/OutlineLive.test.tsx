@@ -107,7 +107,7 @@ describe("大纲 · live 影子排在哪", () => {
     expect(order()).toEqual(["n1", "n2", "n7", "+当众揭穿", "n3", "n4", "n6"]);
     // ~~罩红、说「挪走」~~：作者 10-07 起挪走的那一行压淡，不是删除的样子。
     expect(row("n6")?.dataset.liveMark).toBe("moved");
-    expect(row("n6")?.className).not.toContain("bg-[#f6e0e0]");
+    expect(row("n6")?.className).not.toContain("bg-(color:--c-f6e0e0)");
     expect(within(row("n6")!).queryByText("挪走")).toBeNull();
     expect(within(row("n6")!).getByRole("textbox", { name: "3 标题" }).className).toContain("opacity-45");
     expect(moveTag("n6")).toBe("将挪到 沈砚入巡夜司 后面");
@@ -119,7 +119,7 @@ describe("大纲 · live 影子排在哪", () => {
     open();
     pick(item({ id: "pm2", kind: "plan.node.move", target: { id: "n3" }, payload: { after_id: "n6" }, base: { exists: true, parent_id: null, after_id: "n1" } }));
     expect(moveTag("n3")).toBe("将挪到 当众揭穿 后面");
-    expect(row("n4")?.className).not.toContain("bg-[#f6e0e0]");
+    expect(row("n4")?.className).not.toContain("bg-(color:--c-f6e0e0)");
     expect(row("n4")?.closest('[role="group"]')?.className).toContain("opacity-45");
     expect(within(ghostOf("青绫私信")!).getByText("连同 1 个子节点")).toBeInTheDocument();
   });
@@ -191,8 +191,8 @@ describe("大纲 · live 影子排在哪", () => {
     expect(title?.textContent).toBe("沈砚入巡夜司");
     expect(title?.querySelector(".line-through")).not.toBeNull();
     expect(within(row("n1")!).queryByRole("textbox", { name: "1 标题" })).toBeNull();
-    for (const id of ["n2", "n7"]) expect(row(id)?.className).toContain("bg-[#f6e0e0]/45");
-    expect(row("n3")?.className).not.toContain("bg-[#f6e0e0]");
+    for (const id of ["n2", "n7"]) expect(row(id)?.className).toContain("bg-(color:--c-f6e0e0)/45");
+    expect(row("n3")?.className).not.toContain("bg-(color:--c-f6e0e0)");
   });
 });
 

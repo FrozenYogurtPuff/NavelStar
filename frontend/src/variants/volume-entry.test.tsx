@@ -508,6 +508,6 @@ describe("每卷末尾那一行「＋ 添加章」：点一下就建「未命名
     expect(frame.length).toBeGreaterThan(0);
     expect(addButton().className.split(" ")).toEqual(expect.arrayContaining(frame));
     expect(addButton()).toHaveTextContent("＋添加章");
-    expect(within(addButton()).getByText("添加章").className).toContain("text-[#aa9e92]");
+    expect(within(addButton()).getByText("添加章").className).toContain("text-(color:--c-aa9e92)");
   });
 });

@@ -112,7 +112,7 @@ describe("一轮的人设回复：画法", () => {
     fireEvent.click(screen.getByRole("button", { name: SHOWING_PERSONA }));
     expect(reply()).toBeNull();
     expect(document.body).toHaveTextContent(ORIGINAL);
-    expect(document.querySelector('[data-reply-text="original"]')).toHaveClass("text-[#8b8177]");
+    expect(document.querySelector('[data-reply-text="original"]')).toHaveClass("text-(color:--c-8b8177)");
     expect(document.querySelector('[data-test-card="item-9"]')).not.toBeNull();
     expect(replyCopyText(round, true)).toBe(ORIGINAL);
     // 显示的是原始回复：按钮变「原始」，名字说点了切回人设回复。
@@ -263,7 +263,7 @@ describe("「设定 / 原始」（作者 11-12 加、11-13 改名，单子 order
     const { rerender } = renderRound(live(persona("pending", "", { writing: false, showOriginalFirst: true, original: "" })));
     expect(view()).toBe("original");
     expect(document.querySelector('[data-reply-text="original"]')).toHaveTextContent(STREAMED);
-    expect(document.querySelector('[data-reply-text="original"]')).toHaveClass("text-[#8b8177]");
+    expect(document.querySelector('[data-reply-text="original"]')).toHaveClass("text-(color:--c-8b8177)");
     expect(reply()).toBeNull();
     expect(screen.getByRole("button", { name: SHOWING_ORIGINAL })).toHaveTextContent(/^原始$/);
     rerenderWith(rerender, live(persona("pending", "且看", { writing: true, showOriginalFirst: true, original: "" }), ORIGINAL));

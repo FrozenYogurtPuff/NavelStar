@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { resolveColorVars } from "../colorVars.testkit";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { EditableLiveDiff } from "./EditableLiveDiff";
@@ -30,7 +31,7 @@ function typeInto(host: HTMLElement, node: Text, typed: string) {
 const hostOf = (container: HTMLElement) => container.querySelector<HTMLElement>("[data-diff-edit]")!;
 
 /** 真样式表按文件读（`diffView.test.tsx` 同：`?raw` 在 vitest 里拿到的是空串），悬停加深那几条在它末尾。 */
-const DIFF_VIEW_CSS = readFileSync(join(__dirname, "../diffView.css"), "utf8");
+const DIFF_VIEW_CSS = resolveColorVars(readFileSync(join(__dirname, "../diffView.css"), "utf8"));
 
 describe("在 diff 上直接改", () => {
   it("能改的那一块：删掉的那几截挂着「不算字、落不进光标」，读回来的是「改后」那一份", () => {

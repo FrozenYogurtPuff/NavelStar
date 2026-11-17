@@ -335,7 +335,7 @@ describe("live · 快速道上新添的那一卷：树里一个分组标题（~~
     expect(heading?.textContent).toContain("0");
     expect(heading?.closest("section")?.textContent).toContain("还没有章。");
     // 绿底（底色 + 细描边），不是虚线胶囊。
-    expect(heading?.className).toContain("bg-[#dff0e2]");
+    expect(heading?.className).toContain("bg-(color:--c-dff0e2)");
     expect(heading?.className).not.toContain("border-dashed");
 
     fireEvent.click(within(heading as HTMLElement).getByRole("button", { name: VOLUME_TITLE }));

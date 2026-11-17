@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resolveColorVars } from "../colorVars.testkit";
 import type { ModeChange, ModeChoice, RoundMode } from "../api/aiMode";
 import { organizerStatus } from "../settings/organizerStatus.fixture";
 import { CollabRound, type RoundLookups } from "./CollabRound";
@@ -300,7 +301,11 @@ describe("下拉的样子", () => {
     作者 10-27 改：「正文需复核，是笔右下角一个黄点；连贯修改是笔右下角一个绿点」——同一支墨色笔，靠点分；第一层「允许修改」是不带点的笔。
     点的颜色按 `fill` 认（真浏览器里算出来的那一份在 e2e `ai-modes.spec.ts`）。
   */
-  const dotFill = (scope: Element) => scope.querySelector("[data-mode-dot]")?.getAttribute("fill") ?? null;
+  // ~~`getAttribute("fill")`~~：颜色收成了调色板（主题第 1 段），点的颜色写在 `style.fill` 上（`var(--c-…)`），换回默认主题下的值再比。
+  const dotFill = (scope: Element) => {
+    const fill = scope.querySelector<SVGElement>("[data-mode-dot]")?.style.fill;
+    return fill === undefined || fill === "" ? null : resolveColorVars(fill);
+  };
 
   it("两档同一支笔、靠右下角的点分：复核暖黄、连贯绿；第一层「允许修改」那支笔没有点；收起的按钮上也是这两个点", () => {
     menu("review");
@@ -319,21 +324,21 @@ describe("下拉的样子", () => {
   });
 
   it.each([
-    ["review", "text-[#e2a81f]"],
-    ["continuous", "text-[#3f9a6b]"],
+    ["review", "text-(color:--c-e2a81f)"],
+    ["continuous", "text-(color:--c-3f9a6b)"],
   ] as const)("停在 %s：子菜单里那一项名字墨色加粗，对勾跟点的颜色（%s）", (value, check) => {
     menu(value, { editMode: value });
     fireEvent.click(trigger());
     fireEvent.click(row("edit").querySelector("[data-mode-sub-toggle]") as HTMLElement);
     const name = sub(value).querySelector("[data-mode-name]") as HTMLElement;
     expect(name.classList).toContain("font-semibold");
-    expect(name.classList).toContain("text-[#4a4540]");
+    expect(name.classList).toContain("text-(color:--c-4a4540)");
     expect(sub(value).querySelector("[data-mode-check]")?.classList).toContain(check);
   });
 
   it("只读锁定时按钮一直铺淡琥珀底；别的几档平时不铺底", () => {
     menu("readonly");
-    expect(trigger().classList).toContain("bg-[#fbf1df]");
+    expect(trigger().classList).toContain("bg-(color:--c-fbf1df)");
     for (const value of ["review", "continuous", "auto"] as const) {
       const view = render(<ModeMenu value={value} editMode="review" onChoose={() => {}} />);
       const button = view.container.querySelector("[data-mode-trigger]") as HTMLElement;

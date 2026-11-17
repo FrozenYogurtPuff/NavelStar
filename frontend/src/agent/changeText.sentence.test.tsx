@@ -23,7 +23,7 @@ const pressed = (root: HTMLElement) =>
   within(within(root).getByRole("group", { name: "显示方式" })).getByRole("button", { pressed: true }).textContent;
 /** 不在先红后绿那两块里的、某一种颜色的片段。 */
 const inlineMarks = (root: HTMLElement, kind: "removed" | "added") =>
-  [...root.querySelectorAll<HTMLElement>(`.${kind === "removed" ? "line-through" : "bg-\\[\\#dff0e2\\]"}`)]
+  [...root.querySelectorAll<HTMLElement>(kind === "removed" ? ".line-through" : '[class~="bg-(color:--c-dff0e2)"]')]
     .filter((one) => one.closest("[data-stacked]") === null)
     .map((one) => one.textContent);
 

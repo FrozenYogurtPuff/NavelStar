@@ -1303,7 +1303,7 @@ describe("设定卡分类 · live（分类提议）", () => {
     const proposed = worldMain().querySelector("[data-category-proposed]");
     expect(proposed?.getAttribute("data-category-proposed")).toBe("cat-new");
     expect(marked(proposed, "added")).toBe("法器拿在手里用的来历：品阶（任意值）");
-    expect(categoryRow("概念", "人物").className).not.toContain("ring-[#ded4c9]");
+    expect(categoryRow("概念", "人物").className).not.toContain("ring-(color:--c-ded4c9)");
     // ~~影子一收，中间退回作者原来那一个（书里没有这个 id）~~——作者 10-29 起退出预览回到点卡之前那一处（「这样退出之后又回到正常正文或者之前的界面」）：
     // 点之前看的是概念卡那一格，回到那一格；再走到分类那一格，中间是作者原来那一个分类、不画提议那一份（书里没有这个 id）。
     const during = session().settingView;

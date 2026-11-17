@@ -701,7 +701,7 @@ describe("正文里节拍那一行小字标题 · 画 diff、切过去滚到开�
     const ghost = document.querySelector<HTMLElement>('[data-live-beat-label="added"]') as HTMLElement;
     expect(ghost.dataset.liveBeatLabelAt).toBe("96");
     expect(ghost.textContent).toBe("火光");
-    expect(ghost.lastElementChild?.className).toContain("bg-[#dff0e2]");
+    expect(ghost.lastElementChild?.className).toContain("bg-(color:--c-dff0e2)");
     // 滚到新范围开头：那一处在滚动区顶上往下 500，摆到往下 72 的地方。
     await waitFor(() => expect(scroller()?.dataset.liveAnchorAt).toBe("96"));
     expect(scroller()?.scrollTop).toBe(500 - 72);
@@ -721,7 +721,7 @@ describe("正文里节拍那一行小字标题 · 画 diff、切过去滚到开�
     await waitFor(() => expect(realLabel("未拆的信")).toHaveAttribute("data-live-beat-label", "removed"));
     const title = realLabel("未拆的信").lastElementChild as HTMLElement;
     expect(title.className).toContain("line-through");
-    expect(title.className).toContain("bg-[#f6e0e0]");
+    expect(title.className).toContain("bg-(color:--c-f6e0e0)");
     // 别的拍不画。
     expect(realLabel("雨停")).not.toHaveAttribute("data-live-beat-label");
     const b5 = session().planWork.chapters.find((one) => one.id === "c3")?.beats.find((one) => one.id === "b5");
@@ -740,7 +740,7 @@ describe("正文里节拍那一行小字标题 · 画 diff、切过去滚到开�
       }),
     );
     await waitFor(() => expect(realLabel("未拆的信")).toHaveAttribute("data-live-beat-label", "movedFrom"));
-    expect((realLabel("未拆的信").lastElementChild as HTMLElement).className).toContain("bg-[#f6e0e0]/40");
+    expect((realLabel("未拆的信").lastElementChild as HTMLElement).className).toContain("bg-(color:--c-f6e0e0)/40");
     const ghost = document.querySelector<HTMLElement>('[data-live-beat-label="added"]');
     expect(ghost?.dataset.liveBeatLabelAt).toBe("96");
     expect(ghost?.textContent).toBe("未拆的信");
@@ -1846,7 +1846,7 @@ describe("时间轴上的影子", () => {
     );
     const row = document.querySelector<HTMLElement>('[data-row-id="t1"]') as HTMLElement;
     expect(row, "t1 那一行不在").not.toBeNull();
-    expect(row.querySelector("button")?.className).toContain("bg-[#fdf7ec]");
+    expect(row.querySelector("button")?.className).toContain("bg-(color:--c-fdf7ec)");
     expect(within(row).getByText("改动")).toBeInTheDocument();
     expect(row.querySelector("[data-diff]")).toBeNull();
     expect(row.textContent).not.toContain("雪落了一夜");
@@ -2373,7 +2373,7 @@ describe("资料卡：每一格的 diff 画在它平时显示的地方", () => {
     for (const words of ["街使巡行", "金吾", "非诏不得入", "夜禁", "鼓声绝"]) {
       expect(line.textContent).not.toContain(words);
     }
-    expect(line.className).toContain("bg-[#fdf7ec]");
+    expect(line.className).toContain("bg-(color:--c-fdf7ec)");
     // 这一行显示的那一格（名字）画了红绿，不再多一句「改动」。
     expect(within(line).queryByText("改动")).toBeNull();
   });
@@ -2390,7 +2390,7 @@ describe("资料卡：每一格的 diff 画在它平时显示的地方", () => {
       }),
     );
     const line = row();
-    expect(line.className).toContain("bg-[#fdf7ec]");
+    expect(line.className).toContain("bg-(color:--c-fdf7ec)");
     // 同设定卡那一行：选中那一套的白底不叠上来。
     expect(line.className).not.toMatch(/(^|\s)bg-white(\s|$)/);
     expect(within(line).getByText("改动")).toBeInTheDocument();
@@ -2696,7 +2696,7 @@ describe("卡面上的影子", () => {
     pick(describeItem());
     const row = settingRow("k1");
     expect(row.dataset.liveMark).toBe("changed");
-    expect(row.className).toContain("bg-[#fdf7ec]");
+    expect(row.className).toContain("bg-(color:--c-fdf7ec)");
     // 落点选中的就是这一张：选中那一套的白底不许叠上来（样式表里它排在后面，真浏览器里会盖掉底色，e2e 量过）。
     expect(row.className).not.toMatch(/(^|\s)bg-white(\s|$)/);
     expect(within(row).getByText("改动")).toBeInTheDocument();
@@ -2709,7 +2709,7 @@ describe("卡面上的影子", () => {
     pick(existenceItem());
     const row = settingRow("k1");
     expect(row.dataset.liveMark).toBe("changed");
-    expect(row.className).toContain("bg-[#fdf7ec]");
+    expect(row.className).toContain("bg-(color:--c-fdf7ec)");
     expect(within(row).getByText("改动")).toBeInTheDocument();
   });
 
@@ -3975,7 +3975,7 @@ describe("live 记号那一行只带记号那一种底色（选中 / 常驻那�
     // 前提：落点选中的就是这一行（不选中的话改之前也不叠白，问不出东西）。
     expect(session().timeNodeId).toBe("t1");
     const button = document.querySelector('[data-row-id="t1"] button');
-    expect(backgrounds(button)).toEqual(["bg-[#fdf7ec]"]);
+    expect(backgrounds(button)).toEqual(["bg-(color:--c-fdf7ec)"]);
   });
 
   it("时间轴文件夹那一行：同上", () => {
@@ -3983,7 +3983,7 @@ describe("live 记号那一行只带记号那一种底色（选中 / 常驻那�
     pick(timeItem("sf3", "青绫案起", { title: "青绫案发", description: "界限被试探之后的三个时刻。" }));
     expect(session().timeNodeId).toBe("sf3");
     const button = document.querySelector('[data-row-id="sf3"] button');
-    expect(backgrounds(button)).toEqual(["bg-[#fdf7ec]"]);
+    expect(backgrounds(button)).toEqual(["bg-(color:--c-fdf7ec)"]);
   });
 
   it("故事线大纲那一行：删的那一个只有删除那一档的红底（不叠选中的黄）；它的子节点跟着淡红", () => {
@@ -3991,9 +3991,9 @@ describe("live 记号那一行只带记号那一种底色（选中 / 常驻那�
     pick(removeNode());
     expect(session().nodeId).toBe("n3");
     // ~~节点树那一行、链上那张卡~~：2026-10-06 起只有大纲这一行。
-    expect(backgrounds(outlineRow("n3"))).toEqual(["bg-[#f6e0e0]"]);
+    expect(backgrounds(outlineRow("n3"))).toEqual(["bg-(color:--c-f6e0e0)"]);
     // 连子树删：南市放火（n4）那一行淡红，比删的那一行浅一档；别的行不带。
-    expect(backgrounds(outlineRow("n4"))).toEqual(["bg-[#f6e0e0]/45"]);
+    expect(backgrounds(outlineRow("n4"))).toEqual(["bg-(color:--c-f6e0e0)/45"]);
     expect(backgrounds(outlineRow("n6"))).toEqual([]);
   });
 
@@ -4013,7 +4013,7 @@ describe("live 记号那一行只带记号那一种底色（选中 / 常驻那�
       session().setConceptId("k1");
     });
     const card = screen.getByRole("button", { name: /^打开关系 怀疑/ });
-    expect(backgrounds(card)).toEqual(["bg-[#f6e0e0]"]);
+    expect(backgrounds(card)).toEqual(["bg-(color:--c-f6e0e0)"]);
   });
 });
 
@@ -4081,7 +4081,7 @@ describe("故事计划页 · 节点详情里的对应正文", () => {
     expect(session().nodeId).toBe("n8");
     const row = block().querySelector<HTMLElement>('[data-text-ref="ref-n8-3"]');
     expect(row?.dataset.liveMark).toBe("removed");
-    expect(row?.className).toContain("bg-[#f6e0e0]");
+    expect(row?.className).toContain("bg-(color:--c-f6e0e0)");
     expect(within(row!).getByText("要删掉")).toBeInTheDocument();
     // 别的那几段不带记号。
     expect(block().querySelectorAll("[data-live-mark]")).toHaveLength(1);

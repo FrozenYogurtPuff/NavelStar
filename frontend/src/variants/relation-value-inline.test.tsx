@@ -150,8 +150,8 @@ describe("关系卡抬头 · 值在箭头上就地改", () => {
     expect(onArrow()).toBe("还没有值");
     expect(valueButton()).toHaveAttribute("data-relation-value-empty");
     // 淡：颜色和有值时不是同一个（有值是琥珀色那一个）。
-    expect(valueButton().className).toContain("text-[#c5b8a8]");
-    expect(valueButton().className).not.toContain("text-[#9a5a00]");
+    expect(valueButton().className).toContain("text-(color:--c-c5b8a8)");
+    expect(valueButton().className).not.toContain("text-(color:--c-9a5a00)");
     fireEvent.click(valueButton());
     expect(valueField()).toHaveAttribute("placeholder", "还没有值");
     expect(valueField()).toHaveValue("");

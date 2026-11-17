@@ -147,6 +147,30 @@ describe("几页的左栏共用一个宽度", () => {
     }
   });
 
+  /*
+    住进列表栏时，各页原来给自己画的底色、右边线拿掉（边和底是列表栏的，`LeftRail.tsx` 的 `inColumnClassName`）。颜色类两种写法都得认：主题第 1 段把
+    `bg-[#f4f0ea]` 收成了调色板 `bg-(color:--c-f4f0ea)`，只认老写法时正文、故事线那几页的底色留在了这一栏上（逐像素那一套量出来列表栏整片深一档，单元测试没守）。
+  */
+  it("住进列表栏的左栏不带自己的底色、边色（两种写法：调色板 `bg-(color:--c-…)`、写死色值 `bg-[#…]`）", () => {
+    open();
+    const plain = (name: string) => {
+      const tokens = rail().className.split(/\s+/);
+      expect(tokens.filter((token) => /^(?:bg|border)-(?:\[#|\(color:)/.test(token)), `${name}：左栏还带着自己的底色 / 边色`).toEqual([]);
+      expect(tokens, name).toContain("flex-1");
+    };
+    go("创作");
+    plain("章树");
+    go("故事计划");
+    for (const name of ["故事线", "大纲", "时间轴"] as const) {
+      pane(name);
+      plain(name);
+    }
+    for (const mode of ["总览", "单编"] as const) {
+      world(mode);
+      plain(`世界观${mode}`);
+    }
+  });
+
   it("每一页的左栏都有同一条拖动边", () => {
     open();
     go("创作");

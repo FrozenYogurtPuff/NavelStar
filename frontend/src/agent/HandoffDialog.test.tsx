@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { classColor as classColorOf } from "../colorVars.testkit";
 import type { Handoff, HandoffRestore, HandoffSave } from "../api/handoffs";
 import { copyText } from "../copy";
 import { HandoffCard } from "./HandoffCard";
@@ -377,11 +378,14 @@ describe("卡上展开（返修 fix1：「类似章纲一样在小窗里也能�
   });
 });
 
-/** `bg-[#2f7d55]` 那种类里的颜色（不带前缀的那一格；`hover:` 那一格另取）。 */
+/**
+ * 类里那一格的颜色（不带前缀的那一格；`hover:` 那一格另取）。~~`bg-[#2f7d55]` 那种写法里抠色值~~：颜色收成了调色板（主题第 1 段），类名是
+ * `bg-(color:--c-2f7d55)`，照 `index.css` 取默认主题下的值（`colorVars.testkit.ts`）。
+ */
 function classColor(className: string, prefix: string): [number, number, number] {
-  const hit = className.split(/\s+/).find((one) => one.startsWith(`${prefix}[#`));
+  const hit = classColorOf(className, prefix);
   expect(hit, `${prefix} 那一格`).toBeDefined();
-  const hex = (hit as string).slice(prefix.length + 2, prefix.length + 8);
+  const hex = (hit as string).slice(1, 7);
   return [0, 2, 4].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)) as [number, number, number];
 }
 const WHITE: [number, number, number] = [255, 255, 255];
@@ -457,7 +461,7 @@ describe("返修 fix2（作者 10-28 看截图：按钮名和颜色、表头只�
     const place = head.nextElementSibling as HTMLElement;
     expect(place.getAttribute("data-handoff-place")).toBe("");
     expect(place.textContent).toBe("青绫纸 · 插在第 2 段之后");
-    expect(place.className.split(/\s+/)).toEqual(expect.arrayContaining(["text-[12px]", "text-[#a0958a]"]));
+    expect(place.className.split(/\s+/)).toEqual(expect.arrayContaining(["text-[12px]", "text-(color:--c-a0958a)"]));
     expect(card().textContent).not.toContain("信是用旧年的青绫纸封的");
 
     const firstCell = (root: Element) => {
