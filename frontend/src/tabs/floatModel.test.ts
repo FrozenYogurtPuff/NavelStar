@@ -177,7 +177,7 @@ describe("读存", () => {
 });
 
 describe("标签 ⇄ 浮窗的换算", () => {
-  it("拖成浮窗：正文那一章、一张设定卡 / 一条关系、一份参考资料是卡；总览和别的页是整页；设置、没章的正文不行", () => {
+  it("拖成浮窗：正文那一章、一张设定卡 / 一条关系、一份参考资料是卡；总览和别的页是整页；设置、调试、没章的正文不行", () => {
     expect(floatFormOf({ kind: "write", target: "c2" })).toEqual({ kind: "card", card: { kind: "chapter", id: "c2" } });
     expect(floatFormOf({ kind: "setting", target: "concept:k1" })).toEqual({ kind: "card", card: { kind: "concept", id: "k1" } });
     expect(floatFormOf({ kind: "setting", target: "relation:rel1" })).toEqual({ kind: "card", card: { kind: "relation", id: "rel1" } });
@@ -185,6 +185,8 @@ describe("标签 ⇄ 浮窗的换算", () => {
     for (const kind of ["tree", "volumes", "timeline", "chronology", "history", "collab"] as const) expect(floatFormOf({ kind, target: null })).toEqual({ kind: "page" });
     expect(floatFormOf({ kind: "setting", target: null })).toEqual({ kind: "page" });
     expect(floatFormOf({ kind: "settings", target: null })).toEqual({ kind: "none" });
+    // 调试页（合调试页时补的：第三期从没有它的 main 起，这里原来漏了它、整条函数编不过）：同设置，拖不成浮窗。
+    expect(floatFormOf({ kind: "debug", target: null })).toEqual({ kind: "none" });
     expect(floatFormOf({ kind: "write", target: null })).toEqual({ kind: "none" });
   });
 

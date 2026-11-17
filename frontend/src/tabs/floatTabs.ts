@@ -11,7 +11,7 @@ import type { TabPlace } from "./tabModel";
  * 一个标签拖到中间松手变成什么：
  * - `card`：正文（那一章）→ 那一章的章卡（作者定的「用现有章卡」）；设定卡（一张卡 / 一条关系）→ 那张卡；参考资料（一份）→ 那张卡。
  * - `page`：整页搬进浮窗（协作、历史、时序图、大纲、时间轴、故事线；设定卡 / 参考资料还没选卡的总览那一页）。
- * - `none`：不行（设置——作者定的「设置不做」；空书里还没有章的正文）。
+ * - `none`：不行（设置——作者定的「设置不做」；调试——同设置，design-3「设置、调试：不能拖成浮窗」，合调试页时补的；空书里还没有章的正文）。
  */
 export type FloatForm = { readonly kind: "card"; readonly card: CardRef } | { readonly kind: "page" } | { readonly kind: "none" };
 
@@ -27,6 +27,7 @@ export function floatFormOf(place: TabPlace): FloatForm {
     case "material":
       return target === null ? { kind: "page" } : { kind: "card", card: { kind: "material", id: target } };
     case "settings":
+    case "debug":
       return { kind: "none" };
     case "tree":
     case "volumes":
