@@ -34,7 +34,13 @@ export default defineConfig({
     // 默认就不盯，这里补上报告那一份。给的列表是追加在默认值后面，不是替换。
     //
     // .worktree/ 在 root 之外，本来就不在盯的范围里，不用排除。
-    watch: { ignored: ["**/playwright-report/**"] },
+    //
+    // **e2e 起的 vite 不监视文件**（`e2e/lib/world.ts` 给 `NAVELSTAR_E2E_VITE_NO_WATCH`；单子 order-themes 第 0 节，CONTROL 11-17）：`null` 是 vite 的
+    // 空监视器，项目根、配置依赖（`src/floatAlphaCss.ts`）、.env 都不盯。热更新、整页重载、改到配置依赖时整个重启，都是文件事件推出来的；测试不改源码，
+    // 用不着，监视着只会被外来的文件事件推着中途换模块——11-17 @d10e9bc 整门槛 11:31 那一下，几个 e2e vite 同一刻热更新 30 个模块、整页重载、
+    // 一个重启后再没起来（strictPort），两条红、白掉一轮 75 分钟。**热更新那条通道（`server.hmr`）留着**：依赖预构建半路发现新依赖时要靠它
+    // 叫页面整页刷新，关了反而可能卡在旧的依赖块上。没设这个变量（作者的 5174、生产构建、vitest）照旧。
+    watch: process.env.NAVELSTAR_E2E_VITE_NO_WATCH === "1" ? null : { ignored: ["**/playwright-report/**"] },
     port: 5173,
     strictPort: true,
     proxy: {

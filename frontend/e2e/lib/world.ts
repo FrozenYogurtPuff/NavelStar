@@ -566,7 +566,16 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
           // 摇掉，所以关掉之后这里看到的正是生产的样子。
           //
           // `NAVELSTAR_E2E_VITE_CACHE_DIR`：这个 worker 自己那一份依赖预构建缓存（`viteCacheDir`）。
-          env: { ...env, VITE_API_TARGET: backendBase, VITE_AGENTATION: "off", NAVELSTAR_E2E_VITE_CACHE_DIR: viteCacheDir() },
+          //
+          // `NAVELSTAR_E2E_VITE_NO_WATCH`：这个 vite 不监视文件（`vite.config.ts` 的 `server.watch`）。测试不改源码，用不着；监视着反而会被外来的文件事件
+          // 推着中途热更新、整页重载、改到配置依赖就整个重启（11-17 @d10e9bc 整门槛 catalog-short-float / card-jump-history 两条就红在这上面，白掉一轮）。
+          env: {
+            ...env,
+            VITE_API_TARGET: backendBase,
+            VITE_AGENTATION: "off",
+            NAVELSTAR_E2E_VITE_CACHE_DIR: viteCacheDir(),
+            NAVELSTAR_E2E_VITE_NO_WATCH: "1",
+          },
           detached: true,
           stdio: ["ignore", "pipe", "pipe"],
         },
