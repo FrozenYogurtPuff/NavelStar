@@ -3386,3 +3386,10 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 浮窗整页透明度：照卡片浮窗两层（底色 / 描边 = s，字 / 图 = (1+s)/2）；做法是构建时给每条带底色 / 描边 / 投影的规则配一条只在 `[data-float-alpha]` 下生效的孪生规则（`frontend/src/floatAlphaCss.ts`，挂 `vite.config.ts` css.postcss），100% 时不挂、像素不变；样式表 327 → 411 KB（gzip 100.9 → 106.7 KB）。`floatAlphaCss.ts` 成了 vite 配置依赖：改它 dev 服务整个重启。
   - 门槛：第一次 @d10e9bc e2e 5 红（2 条老测试按「挪进更多」改 139cb06；1 条测试帮手竞态 1149981；2 条是 11:31 那阵外来文件事件让 e2e 的 vite 中途热更新 / 整页重载，trace 里有，和三单无关，@1149981 各单跑 10 次 10 过）。第二次 fe worker-gate @1149981 PASS（12:32:57 起：ruff 0 / mypy 0 / pytest 5092 / verify 8386+1 / e2e 850，✘ 0），CONTROL 核原始记录不重跑。刀：第三期 18/18，这一份 16 把 15 咬住 + 1 把等价补 r6b。
   - 合入：只前端，不停 8000；ff 13:3x；5174 没自己吃到新的 vite 配置（index.css 里没有 data-float-alpha），CONTROL 重起 5174（新 pid 记在 .tmp/dev/frontend.pid），重起后 index.css 里 501 处；GET /work 200。
+- **11-17 合入 `9b0e81f`（主题第 1 段 THEME-VARS：写死的颜色收成调色板，默认一个像素不变）**：作者 11-15 批主题（EXP-BATCH29），11-17 看改后截图「可以合」——只合、不出包、不推。只改前端。
+  - 第 0 节两件（CONTROL 11-17 定）：调试页书里没有协作对话时中间写「还没有对话。」（76a429b）；e2e 起的 vite 不监视文件（`NAVELSTAR_E2E_VITE_NO_WATCH` → `server.watch: null`，热更新通道留着；作者的 5174、构建、vitest 照旧）（63f9b80）。
+  - 第 1 段：开工时 main 上非测试源码写死颜色 635 种 / 3952 处 / 133 个文件；收成 `index.css` 一块 `:root` 调色板（每种一格 `--c-<hex>`，按角色族分组，角色名留给新界面），界面写 `bg-(color:--c-…)`；不归主题管的 79 处名单在 `themeColors.test.ts`（新写死一个颜色先红）。浮窗透明度孪生规则对 `var()` 照乘，投影里的 `var()` 补认。列表栏剥左栏底色的正则两种写法都认（逐像素量出来的）。
+  - 逐像素 31 张（九页、书架、常见弹窗、菜单、浮窗、提议 / 实时卡、标签栏虚线框、更多上的小点、调试页、开发者设置）：28 张 0 差，3 张抗锯齿 / 每跑都变的字；原生选区另量 0 差。
+  - 门槛：第一次 @dd6584f e2e 4 红（selection-one-layer 读简写里的 var() 得空串，只改读法 9b0e81f）；第二次 fe worker-gate @9b0e81f PASS（16:05:10 起：ruff 0 / mypy 0 / pytest 5092 / verify 8394+1 / e2e 850，✘ 0），CONTROL 核原始记录不重跑。刀 9：8 咬 + 1 等价补 v3b。
+  - 合入：ff 17:3x，不停 8000；CONTROL 重起 5174（index.css 里有调色板、data-float-alpha 518 处）；GET /work 200。
+  - 作者 11-17：627 种颜色不在这一段合并；第 2 段之后单出合并前后对比图再定（~~现在就收敛~~）。
