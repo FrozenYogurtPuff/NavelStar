@@ -297,10 +297,12 @@ export function themedColor(params: ThemeParams, hex: string): string {
  * 不兜对比度）。`zone`：那一块区域（正文纸面、图标栏、列表栏）里的值；没有那一块就是整页的值。外观页卡片上的小缩略图、「字」里正文纸面那一排色块、
  * 状态墨点色那几处在 JS 里换色要它。默认主题原样返回（`#` + 键）。
  */
-export function themeValue(choice: ThemeChoice, key: string, zone?: "rail" | "list" | "paper"): string {
+export function themeValue(choice: ThemeChoice, key: string, zone?: "rail" | "list" | "paper", followAlias = true): string {
   const bare = key.replace(/^#/, "").toLowerCase();
-  // 颜色合并的别名：取它指着的那一格。
-  const hex = `#${ALIASES.find((one) => one.key === bare)?.target ?? bare}`;
+  // 颜色合并的别名：按调色板的键取的（外观页的缩略图、「字」里那一排）取它指着的那一格。`followAlias: false`：传进来的是一个色值、不是调色板里的一格
+  // （状态墨点色那一族在 JS 里换色，`statusWords.ts`）——撞上同名的别名也不解开，不然 live 胶囊那一档金色（`#f3e6cf`）、混白用的白（`#ffffff`）会被换成
+  // 它们在调色板里并进去的那一格（落定那一版和预览比，胶囊条差了 7，量出来的）。
+  const hex = `#${(followAlias ? ALIASES.find((one) => one.key === bare)?.target : undefined) ?? bare}`;
   const { params, zones } = themeZones(choice);
   // 图标栏：自定义的「最左栏」那一块或者砚台左边那一块；列表栏：只有砚台左边那一块管它；正文纸面：自定义的正文纸面。
   const own = zone === undefined ? undefined : zones.find((one) => one.name === zone || (zone !== "paper" && one.name === "left"));

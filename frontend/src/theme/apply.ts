@@ -91,7 +91,7 @@ export function startTheme(): void {
   if (started) return;
   started = true;
   // 状态墨点色那一族在 JS 里按主题换色（`statusWords.ts` 的 `themedInk`）。
-  setInkMapper((key) => themeValue(getAppearance().theme, key));
+  setInkMapper((key) => themeValue(getAppearance().theme, key, undefined, false));
   apply();
   subscribeAppearance(apply);
 }

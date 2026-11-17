@@ -225,6 +225,16 @@ describe("存下的那一格过筛、老的正文背景搬家", () => {
   });
 });
 
+describe("颜色合并的别名（作者 11-17）", () => {
+  it("按调色板的键取：别名解开成它指着的那一格；墨点色那一路（传的是色值）不解开——live 胶囊的金色、混白用的白还是原来那个", () => {
+    const merged = ALIASES.find((one) => one.key === "f3e6cf");
+    expect(merged).toBeDefined();
+    expect(themeValue(DEFAULT_THEME, "f3e6cf")).toBe(`#${merged!.target}`);
+    expect(themeValue(DEFAULT_THEME, "f3e6cf", undefined, false)).toBe("#f3e6cf");
+    expect(themeValue(DEFAULT_THEME, "ffffff", undefined, false)).toBe("#ffffff");
+  });
+});
+
 describe("数据色（作者给的线色、节拍色）：浅色主题原样，深色主题只调明暗、色相不动", () => {
   it("深色主题下：中间的提亮、很深的倒成浅的、很浅的倒成深的；色相差不过 2°", () => {
     for (const hex of ["#5b8def", "#3cb371", "#d49a18", "#8a7ce6", "#d4679a", "#2e4057", "#f6e7b0"]) {
