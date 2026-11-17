@@ -15,10 +15,21 @@ export async function openThreadSettled(page: Page): Promise<void> {
  *
  * 看的是「正在说的那一条露没露着」，不是「要点的那一行在不在眼前」：停在目录上、目录还没读回来时那一行也不在，那时「历史」那一颗也不在（它长在正在说的
  * 那一条抬头上）。
+ *
+ * 标签页里先按协作那一组**挂上的标签**认（「标签 → 这一格」：这一格跟着挂上的标签走）：挂上的不是主页「协作」，就等那一条露出来（或者那个标签回了主页——
+ * 记着的那一条已经删了）再看。~~落定了就一次性看露没露~~：照标签记录开的书，那一条要等「记着的那几条还在不在」那一问回来才钉上（`VariantAWrite` 的
+ * `recordChecked`），这之前 `data-open-thread` 已经落定（初值「目录」）——满负载下那一问慢，一次性看就看早了，没点「列表」，目录里那一行永远等不到
+ * （fe-railfit 整门槛 @d10e9bc collab-empty-book 红在这一拍；单跑 10 次不红）。不在标签页里（协作格不在哪一组里）照旧一次性看。
  */
 export async function backToDirectory(page: Page, sidebar: Locator): Promise<void> {
   await openThreadSettled(page);
-  if (await sidebar.locator('[data-collab-view="live"]').isVisible()) await sidebar.getByRole("button", { name: "列表", exact: true }).click();
+  const live = sidebar.locator('[data-collab-view="live"]');
+  const group = page.locator("[data-tab-group]").filter({ has: sidebar });
+  if ((await group.count()) === 1) {
+    const home = group.getByRole("tab", { name: "协作", exact: true, selected: true });
+    await expect(live.or(home).first()).toBeVisible();
+  }
+  if (await live.isVisible()) await sidebar.getByRole("button", { name: "列表", exact: true }).click();
 }
 
 /** 从目录点进一条：先回到目录（`backToDirectory`），再点那一行。 */
