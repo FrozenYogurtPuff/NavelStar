@@ -9,13 +9,22 @@ import { join } from "node:path";
 
 let palette: Map<string, string> | null = null;
 let roles: Map<string, string> | null = null;
+let aliases: Map<string, string> | null = null;
 
 function load(): void {
-  if (palette !== null && roles !== null) return;
+  if (palette !== null && roles !== null && aliases !== null) return;
   const css = readFileSync(join(__dirname, "index.css"), "utf8");
   palette = new Map();
   roles = new Map();
-  for (const match of css.matchAll(/^\s*--c-([\w-]+):\s*([^;]+);/gm)) palette.set(match[1], match[2].trim());
+  aliases = new Map();
+  for (const match of css.matchAll(/^\s*--c-([\w-]+):\s*([^;]+);/gm)) {
+    const value = match[2].trim();
+    // 颜色合并（作者 11-17）：被并掉的那一格是别名 `var(--c-<留下那一格>)`，默认值就是那一格的值。
+    const alias = /^var\(--c-([\w-]+)\)$/.exec(value)?.[1];
+    if (alias !== undefined) aliases.set(match[1], alias);
+    else palette.set(match[1], value);
+  }
+  for (const [key, target] of aliases) palette.set(key, palette.get(target) ?? `var(--c-${target})`);
   for (const match of css.matchAll(/^\s*--color-([\w-]+):\s*var\(--c-([\w-]+)\);/gm)) roles.set(match[1], match[2]);
 }
 
@@ -23,6 +32,12 @@ function load(): void {
 export function paletteDefaults(): Map<string, string> {
   load();
   return palette as Map<string, string>;
+}
+
+/** 别名（颜色合并并掉的那几格）→ 它指着的那一格。 */
+export function paletteAliases(): Map<string, string> {
+  load();
+  return aliases as Map<string, string>;
 }
 
 /** 角色名（不带 `--color-`）→ 它指向的调色板那一格（`--c-` 后面那一截）。 */

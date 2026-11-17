@@ -20,7 +20,7 @@ import { resetAppearanceStore, setAppearance } from "../appearance";
 import { liftForDark, useDataColor } from "./dataColor";
 import { mapRgb } from "./mapper";
 import { contrast, luminance, parseHex, rgb2oklch, type Rgb } from "./oklch";
-import { PALETTE, ROLES, TAILWIND_BUILTINS } from "./palette";
+import { ALIASES, PALETTE, ROLES, TAILWIND_BUILTINS } from "./palette";
 import { PRESETS, type PresetId } from "./presets";
 
 /*
@@ -39,7 +39,9 @@ function declared(css: string, selector: string, name: string): string | undefin
 describe("调色板读成表", () => {
   it("`index.css` 里每一格都读到了，值和键对得上（`themeColors.test.ts` 用的是另一份读法，两份数一样）", () => {
     const defaults = paletteDefaults();
-    expect(PALETTE.length).toBe(defaults.size);
+    // 颜色合并以后被并掉的那几格是别名（`ALIASES`），不在这张表里：表里加别名正好是调色板全部那几格。
+    expect(PALETTE.length + ALIASES.length).toBe(defaults.size);
+    expect(ALIASES.length).toBeGreaterThan(300);
     for (const entry of PALETTE) expect(defaults.has(entry.key)).toBe(true);
     expect(PALETTE.find((one) => one.key === "fffdf9")).toMatchObject({ rgb: [255, 253, 249], alpha: 1, family: "surface" });
     expect(PALETTE.find((one) => one.key === "r60-40-20-0_10")).toMatchObject({ rgb: [60, 40, 20], alpha: 0.1, family: "shadow" });

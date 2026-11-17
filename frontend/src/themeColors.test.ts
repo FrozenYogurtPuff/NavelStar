@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
-import { paletteDefaults, roleKeys } from "./colorVars.testkit";
+import { paletteAliases, paletteDefaults, roleKeys } from "./colorVars.testkit";
+import { parseHex, rgb2oklch } from "./theme/oklch";
 
 /*
   主题第 1 段（单子 order-themes）：写死的颜色收成 `index.css` 里 `:root` 那一块调色板（`--c-<色值>`，默认值就是原来那个值），角色名在 `@theme static`
@@ -10,6 +11,8 @@ import { paletteDefaults, roleKeys } from "./colorVars.testkit";
   2. 非测试源码里**写死的颜色只剩名单里这几处**（每一处写着为什么不归主题管）——新写的界面再写死一个颜色，换主题时那一处不变色，这里先红；
   3. 源码里用到的调色板（`var(--c-…)`、`bg-(color:--c-…)` 那种类）和角色名（`var(--color-…)`）都有定义——名字打错了 Tailwind 不报错，只是那一处没颜色。
   外加：`colorVar(键, 兜底)` 的兜底值要和调色板里那一格一致（兜底只在样式表没挂上时用，两处说法不许分叉）。
+  颜色合并（作者 11-17「合，正文字色不动」，单子 order-color-merge-preview）以后：被并掉的那几格是别名（`--c-a1968b: var(--c-a0958a)`），守三件——别名指着一格
+  真颜色、同一个角色组、差不超过 1.5；不许再留着两格差不多的颜色（只有角色名那几格和作者定不动的正文墨色之间许）；正文墨色不被并掉。
 */
 
 const SRC = __dirname;
@@ -80,7 +83,9 @@ describe("调色板（主题第 1 段）", () => {
       if (fromKey === null || fromValue === null) return false;
       return [1, 2, 3, 4].every((at) => Number(fromKey[at].replace("_", ".")) === Number(fromValue[at]));
     };
-    expect([...palette].filter(([key, value]) => !/^(#[0-9a-f]{6}|#[0-9a-f]{8}|rgba\(\d+,\d+,\d+,[\d.]+\))$/.test(value) || !sameColor(key, value))).toEqual([]);
+    // 颜色合并的别名另外守（下面三条）：它的「值」是它指着的那一格。
+    const aliases = paletteAliases();
+    expect([...palette].filter(([key, value]) => !aliases.has(key) && (!/^(#[0-9a-f]{6}|#[0-9a-f]{8}|rgba\(\d+,\d+,\d+,[\d.]+\))$/.test(value) || !sameColor(key, value)))).toEqual([]);
     const roles = roleKeys();
     expect(roles.get("paper")).toBe("fffdf9");
     expect(roles.get("primary")).toBe("172c2a");
@@ -131,5 +136,63 @@ describe("调色板（主题第 1 段）", () => {
     const calls = files.flatMap(({ rel, text }) => [...text.matchAll(/colorVar\("([\w-]+)",\s*"([^"]+)"\)/g)].map((match) => ({ rel, key: match[1], fallback: match[2].toLowerCase() })));
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.filter((call) => palette.get(call.key) !== call.fallback)).toEqual([]);
+  });
+
+  describe("颜色合并（作者 11-17：合，正文字色不动）", () => {
+    /** 调色板每一格在 `index.css` 里排在哪一组底下（surface / line / ink / …）。 */
+    const familyOf = (() => {
+      const css = readFileSync(join(SRC, "index.css"), "utf8");
+      const block = css.slice(css.indexOf(":root {"), css.indexOf("\n}", css.indexOf(":root {")));
+      const out = new Map<string, string>();
+      let family = "other";
+      for (const line of block.split("\n")) {
+        const fam = /^\s*\/\*\s*([a-z]+)\s*\*\/\s*$/.exec(line);
+        if (fam !== null) family = fam[1];
+        const key = /^\s*--c-([\w-]+):/.exec(line);
+        if (key !== null) out.set(key[1], family);
+      }
+      return out;
+    })();
+    /** OKLab 距离 ×100（合并的尺子：1 大约是并排放着细看才分得出）。 */
+    const distance = (a: string, b: string): number => {
+      const [L1, C1, H1] = rgb2oklch(...parseHex(`#${a}`)!);
+      const [L2, C2, H2] = rgb2oklch(...parseHex(`#${b}`)!);
+      const ab = (C: number, H: number) => [C * Math.cos((H * Math.PI) / 180), C * Math.sin((H * Math.PI) / 180)];
+      const [a1, b1] = ab(C1, H1);
+      const [a2, b2] = ab(C2, H2);
+      return Math.hypot(L1 - L2, a1 - a2, b1 - b2) * 100;
+    };
+    /** 合并时当中心、谁也不吞的那几格：角色名指着的，加上作者定不动的正文墨色。 */
+    const PROTECTED = new Set([...roleKeys().values(), "302d2a"]);
+
+    it("被并掉的那一格是别名，指着一格真颜色（不是别名）、同一个角色组、差不超过 1.5", () => {
+      const aliases = paletteAliases();
+      expect(aliases.size).toBeGreaterThan(300);
+      const bad: string[] = [];
+      for (const [key, target] of aliases) {
+        if (aliases.has(target)) bad.push(`${key} → ${target}（指着的也是别名）`);
+        else if (familyOf.get(key) !== familyOf.get(target)) bad.push(`${key} → ${target}（不是同一组）`);
+        else if (distance(key, target) > 1.5) bad.push(`${key} → ${target}（差 ${distance(key, target).toFixed(2)}）`);
+      }
+      expect(bad).toEqual([]);
+    });
+
+    it("不许再留着两格差不多的颜色：同一组里差 ≤ 1.5 的两格都还是真颜色，只许两格都是不动的那几格（角色名、正文墨色）——漏并的一格在这里红", () => {
+      const aliases = paletteAliases();
+      const kept = [...familyOf.keys()].filter((key) => /^[0-9a-f]{6}$/.test(key) && !aliases.has(key));
+      const twins: string[] = [];
+      for (const [i, a] of kept.entries()) {
+        for (const b of kept.slice(i + 1)) {
+          if (familyOf.get(a) !== familyOf.get(b) || (PROTECTED.has(a) && PROTECTED.has(b))) continue;
+          if (distance(a, b) <= 1.5) twins.push(`${a} ≈ ${b}（${distance(a, b).toFixed(2)}）`);
+        }
+      }
+      expect(twins).toEqual([]);
+    });
+
+    it("正文的墨色（「字」面板那一档，`#302d2a`）不被并掉：还是它自己的值", () => {
+      expect(paletteAliases().has("302d2a")).toBe(false);
+      expect(paletteDefaults().get("302d2a")).toBe("#302d2a");
+    });
   });
 });
