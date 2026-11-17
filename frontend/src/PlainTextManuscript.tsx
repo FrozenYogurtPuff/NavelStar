@@ -1541,7 +1541,7 @@ export function PlainTextManuscript({
   /** 排版六样，跟着人走不跟着书走（`appearance.ts`）。落到样式上是哪几格由 `manuscriptLook` 说，diff 视图读同一份。 */
   const authorAppearance = useAppearance();
   // 节拍色是作者给的数据色：深色主题下只调明暗（`theme/dataColor.ts`）。只在画标签、色带、句柄那几处换，量位置、存回去的都是原值。
-  const shownData = useDataColor();
+  const shownData = useDataColor("paper");
   const appearance = embedded
     ? { ...authorAppearance, fontSize: Math.round(authorAppearance.fontSize * EMBEDDED_FONT_SCALE) }
     : authorAppearance;

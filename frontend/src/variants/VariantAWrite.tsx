@@ -1080,8 +1080,8 @@ function StructureTree({
 }) {
   const session = useSession();
   const { chapter } = useChapter();
-  // 节拍色是作者给的数据色：深色主题下只调明暗（`theme/dataColor.ts`），只在画的地方换。
-  const shownData = useDataColor();
+  // 节拍色是作者给的数据色：深色下只调明暗（`theme/dataColor.ts`），只在画的地方换；章树在列表栏里，看列表栏那一块的明暗。
+  const shownData = useDataColor("list");
   /**
    * Which row in the tree below is the open one — null in a work with no
    * chapters, where the loop that reads it never runs because there is no
@@ -2302,7 +2302,8 @@ const HEADER_LINE_PLAIN = "text-(color:--c-514840) hover:bg-(color:--c-f2ede5)";
  */
 function ChapterPlanNodes({ chapterId }: { chapterId: string }) {
   const session = useSession();
-  const shownData = useDataColor();
+  // 写字那一栏抬头上的计划节点：看正文纸面那一块的明暗。
+  const shownData = useDataColor("paper");
   const work = session.planWork;
   const nodes = useMemo(() => chapterPlanNodes(work, chapterId), [work, chapterId]);
   const [open, setOpen] = useState(false);

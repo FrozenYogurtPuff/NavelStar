@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { useThemeChoice } from "../appearance";
-import { isDarkChoice } from "./engine";
+import { themeZones, type ThemeChoice } from "./engine";
 import { invertL } from "./mapper";
 import { oklch2rgb, parseHex, rgb2oklch, toHex } from "./oklch";
 
@@ -11,8 +11,7 @@ import { oklch2rgb, parseHex, rgb2oklch, toHex } from "./oklch";
  * 不动，浓淡只在很浅那一档收（倒成深色时太艳）。
  *
  * **只在画的那一处换**（圆点、色条、节拍标签、线），数据本身不动：存回去的、提议里比的、编辑颜色那一格里显示的都是作者给的原值。浅色主题原样返回同一个字串，
- * 默认主题下一个像素、一个字都不变。跟着「整页是不是深色」走（`html[data-theme-dark]`）；砚台左边那一块深色、自定义的深色最左栏里那几处数据色不另调
- * （小圆点在深底上照样看得出）。
+ * 默认主题下一个像素、一个字都不变。跟着画在哪一块的明暗走（`useDataColor` 的 `zone`）；自定义的深色最左栏（图标栏）里没有数据色。
  */
 export function liftForDark(color: string): string {
   const rgb = parseHex(color);
@@ -25,8 +24,19 @@ export function liftForDark(color: string): string {
 
 const identity = (color: string): string => color;
 
-/** 画数据色的那几处用它：返回一个「这一刻该画成什么色」的函数（深色主题下调明暗，否则原样）。主题换了明暗，用它的组件跟着重画。 */
-export function useDataColor(): (color: string) => string {
-  const dark = isDarkChoice(useThemeChoice());
+/**
+ * 画数据色的那几处用它：返回一个「这一刻该画成什么色」的函数（深色下调明暗，否则原样）。主题换了明暗，用它的组件跟着重画。
+ *
+ * `zone`：画在哪一块里就看哪一块的明暗——正文纸面（正文、本章总览、本章的计划节点）、列表栏（章树、列表栏的圆点）。~~只看整页是不是深色~~：深色界面 +
+ * 白色纸面时纸面里的节拍标签也提亮了，压在白纸上只剩 2.9:1（对比度检查量出来的，a2 第 2 组）；砚台的列表栏是深色、整页是浅色，反过来。
+ */
+export function useDataColor(zone?: "paper" | "list"): (color: string) => string {
+  const dark = isDarkIn(useThemeChoice(), zone);
   return useCallback((color: string) => (dark ? liftForDark(color) : identity(color)), [dark]);
+}
+
+function isDarkIn(choice: ThemeChoice, zone?: "paper" | "list"): boolean {
+  const { params, zones } = themeZones(choice);
+  const own = zone === undefined ? undefined : zones.find((one) => one.name === zone || (zone === "list" && one.name === "left"));
+  return (own?.params ?? params).dark === true;
 }

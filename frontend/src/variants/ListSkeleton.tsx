@@ -146,7 +146,7 @@ export const LIST_ROW_META = "shrink-0 whitespace-nowrap text-[11.5px] text-(col
 
 /** 行首的小圆点。`color` 是作者给的线色（数据色）：深色主题下只调明暗（`theme/dataColor.ts`），传进来的是原值。 */
 export function ListDot({ color }: { color: string }) {
-  const shown = useDataColor();
+  const shown = useDataColor("list");
   return <span aria-hidden="true" className="inline-block h-[7px] w-[7px] rounded-full" style={{ backgroundColor: shown(color) }} />;
 }
 

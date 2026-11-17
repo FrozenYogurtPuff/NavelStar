@@ -31,7 +31,7 @@ export function ChapterOverview({ chapterId, text, onClose }: { chapterId: strin
   const { number, name } = chapterHeading(work, chapterId);
   const volume = work.volumes.find((one) => one.id === chapter?.volumeId)?.title;
   // 线色、节拍色是数据色：深色主题下只调明暗（`theme/dataColor.ts`）。
-  const shown = useDataColor();
+  const shown = useDataColor("paper");
   const lineColor = (lineId: string) => shown(work.lines.find((line) => line.id === lineId)?.color ?? "#b3a89c");
   const time = overview.time;
   const cards = overview.cards;

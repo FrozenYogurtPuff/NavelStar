@@ -245,4 +245,19 @@ describe("数据色（作者给的线色、节拍色）：浅色主题原样，�
     expect(result.current("#5b8def")).not.toBe("#5b8def");
     act(() => resetAppearanceStore());
   });
+
+  it("画在哪一块看哪一块：深色主配色 + 白色纸面，纸面里的原样、别处提亮；砚台的列表栏提亮、纸面原样", () => {
+    resetAppearanceStore();
+    act(() => setAppearance({ theme: custom({ main: "#2b2f36", paper: { mode: "white" } }) }));
+    const paper = renderHook(() => useDataColor("paper"));
+    const page = renderHook(() => useDataColor());
+    expect(paper.result.current("#5b8def")).toBe("#5b8def");
+    expect(page.result.current("#5b8def")).toBe(liftForDark("#5b8def"));
+    act(() => setAppearance({ theme: preset("inkstone") }));
+    const list = renderHook(() => useDataColor("list"));
+    paper.rerender();
+    expect(list.result.current("#5b8def")).toBe(liftForDark("#5b8def"));
+    expect(paper.result.current("#5b8def")).toBe("#5b8def");
+    act(() => resetAppearanceStore());
+  });
 });
