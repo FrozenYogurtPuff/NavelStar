@@ -2225,7 +2225,8 @@ function Workbench() {
         在其他页面也应该显示按钮和浮窗，就像AI协作按钮一样」）：换标签时窗口、标签页、位置、透明度都不动。书架上没有：没开书时这一整层 `VariantA` 都不在。
       */}
       <FloatLauncherHost.Provider value={floatHost}>
-        <FloatWindows />
+        {/* 整页标签放进浮窗（第三期）：同一份 `renderPage`，浮窗里那一页和组里那一页画法一样。 */}
+        <FloatWindows renderPage={renderPage} />
       </FloatLauncherHost.Provider>
     </div>
     </PageMemoryProvider>

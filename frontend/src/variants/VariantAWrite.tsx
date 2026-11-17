@@ -217,7 +217,7 @@ import {
 import { useShownDiffView } from "./DiffViewPicker";
 import { CollabPaneSlot, useCollabInstance, useNoteCollabRunning, useRevealItem } from "./CollabDock";
 import { useOptionalTabs } from "../tabs/TabsProvider";
-import { collabTarget, findTab } from "../tabs/tabModel";
+import { collabTarget, locateTab } from "../tabs/tabModel";
 import { tabFullTitle } from "../tabs/tabPlaces";
 import { collabFocus, focusChapterId, focusLabel, liveNowTimeId } from "../agent/focus";
 import { newThreadId } from "../agent/activeThread";
@@ -2726,7 +2726,7 @@ function CollabTab({
     [instance.tabId, collabFor, collabAll],
   );
   const ownTab =
-    tabsApi === null ? null : instance.tabId === null ? (tabsApi.liveCollab?.tab ?? null) : (findTab(tabsApi.state, instance.tabId)?.tab ?? null);
+    tabsApi === null ? null : instance.tabId === null ? (tabsApi.liveCollab?.tab ?? null) : locateTab(tabsApi.state, instance.tabId);
   const ownTarget = ownTab === null ? null : collabTarget(ownTab);
   const ownKey = ownTab === null ? null : `${ownTab.id}|${ownTab.target ?? ""}`;
   /*

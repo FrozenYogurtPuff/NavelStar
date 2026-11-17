@@ -21,7 +21,9 @@ import { PANE_RIGHT_WIDTH_VAR } from "./paneSwap";
 import { SessionNavOverride, useSession, type Session } from "../session";
 import type { ThreadPin } from "../agent/activeThread";
 import { ThreadScope } from "../agent/threadScope";
-import { collabTarget, type Tab, type TabsState } from "../tabs/tabModel";
+import { collabTarget, floatingOf, type Tab, type TabsState } from "../tabs/tabModel";
+
+const NO_SHOWN: ReadonlySet<string> = new Set();
 import { AnsweringThreads, type AnsweringThread } from "../agent/answering";
 import { useOptionalTabs } from "../tabs/TabsProvider";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
@@ -371,7 +373,7 @@ export function CollabDock({ body, head, bar, children }: { body: ReactNode; hea
       ? [{ tabId: null, key: SOLO, live: true, front: true }]
       : [
           ...openTabs
-            .filter((tab) => visibleCollab(tabsState, tab.id) || running.has(bound.get(tab.id) ?? tab.id))
+            .filter((tab) => visibleCollab(tabsState, tab.id, tabs?.floatShown ?? NO_SHOWN) || running.has(bound.get(tab.id) ?? tab.id))
             .map((tab) => ({ tabId: tab.id, key: bound.get(tab.id) ?? tab.id, live: tab.id === liveTabId, front: tab.id === frontTabId })),
           ...orphans.map((key) => ({ tabId: lastTab.current.get(key) ?? key, key, live: false, front: false })),
         ];
@@ -520,14 +522,14 @@ export function CollabDock({ body, head, bar, children }: { body: ReactNode; hea
   );
 }
 
-/** 两组里全部协作标签（左组先、各组照标签次序）。 */
+/** 全部协作标签（左组先、各组照标签次序，浮窗里的整页协作标签排在最后——第三期）。 */
 function collabTabsOf(state: TabsState): Tab[] {
-  return [...state.left.tabs, ...state.right.tabs].filter((tab) => tab.kind === "collab");
+  return [...state.left.tabs, ...state.right.tabs, ...floatingOf(state)].filter((tab) => tab.kind === "collab");
 }
 
-/** `id` 那个协作标签此刻看得见：是某一组的当前标签、那一组没最小化。 */
-function visibleCollab(state: TabsState, id: string): boolean {
-  return (["left", "right"] as const).some((side) => !state[side].minimized && state[side].active === id);
+/** `id` 那个协作标签此刻看得见：是某一组的当前标签、那一组没最小化；或者在浮窗里、是一个没最小化的浮窗当前那一页（`shown`，第三期）。 */
+function visibleCollab(state: TabsState, id: string, shown: ReadonlySet<string>): boolean {
+  return (["left", "right"] as const).some((side) => !state[side].minimized && state[side].active === id) || shown.has(id);
 }
 
 /**

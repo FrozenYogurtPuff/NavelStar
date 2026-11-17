@@ -1,16 +1,33 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import { useGroupWidth } from "../appearance";
+import { cardTitle } from "../cardTemplates";
 import { useViewportSize } from "../fabDrag";
+import { createWindowWith, FLOAT_DRAG_THRESHOLD, fitRect, updateFloatLayout } from "../floatLayout";
 import { LAYER } from "../layers";
 import { PageMemoryProvider } from "../pageMemory";
 import { SessionNavOverride, useSession, type Session } from "../session";
 import { Chevron, Glyph } from "../ui";
-import { ListColumn, ListColumnOff } from "../variants/LeftRail";
+import { ListColumn, ListColumnInFloat, ListColumnOff } from "../variants/LeftRail";
 import { ResizeHandle, TabSwapButton, type GroupWidth } from "../variants/ResizeHandle";
+import { floatFormOf } from "./floatTabs";
 import { InTabsContext, TabFocusedContext, TabFocusHandoffContext, TabSideContext } from "./inTabs";
-import { activeTab, fixedGroup, type GroupSide, type Tab } from "./tabModel";
+import { floatDropRect, followPointer, inTabGroups, setDragChip, setDragGhost, setDropMark, swallowNextClick, tabBarHit, useDragChip, useDragGhost, useDropMark } from "./tabDrag";
+import { activeTab, findFloating, fixedGroup, type GroupSide, type Tab } from "./tabModel";
 import { TAB_GLYPH, tabFullTitle, tabTitle } from "./tabPlaces";
 import { useTabs } from "./TabsProvider";
+
+const viewportNow = () => ({ width: window.innerWidth, height: window.innerHeight });
 
 /**
  * 两组标签页那一整块（作者 11-15 批，单子 order-tabs 第 1、2、4 节；状态在 `TabsProvider.tsx`）：[列表栏（能收起）][左组][分隔线 + 互换钮][右组]。
@@ -37,6 +54,26 @@ export const MINIMIZED_STRIP_WIDTH = 44;
 
 export function TabsShell({ listHead, notices, renderPage }: { listHead: ReactNode; notices: ReactNode; renderPage: (tab: Tab) => ReactNode }) {
   const api = useTabs();
+  /*
+    点 / 打字落在列表栏里（第三期）：刚操作的是浮窗里那一页时，列表栏照旧跟着组（作者定的「点在浮窗里时左边列表栏不跟」），那一刻它画的是那一组那一页的快照——
+    按下去先把焦点给列表栏跟的那一组（会话摆回那一页），点击本身照旧走会话那一套（同点另一组，`TabGroupView` 的原生捕获）。
+  */
+  const apiRef = useRef(api);
+  apiRef.current = api;
+  useEffect(() => {
+    const take = (event: Event) => {
+      if (!(event.target instanceof Element) || event.target.closest("[data-list-column]") === null) return;
+      const held = apiRef.current;
+      if ((held.state.floatFocus ?? null) === null || held.listOwner === null) return;
+      held.focus(held.listOwner);
+    };
+    document.addEventListener("pointerdown", take, true);
+    document.addEventListener("focusin", take, true);
+    return () => {
+      document.removeEventListener("pointerdown", take, true);
+      document.removeEventListener("focusin", take, true);
+    };
+  }, []);
   const main = (
     <div data-main-column="" className="flex min-w-0 flex-1 flex-col">
       {notices}
@@ -52,7 +89,56 @@ export function TabsShell({ listHead, notices, renderPage }: { listHead: ReactNo
           {main}
         </ListColumn>
       )}
+      <TabDragGhost />
+      <TabDragChip />
     </InTabsContext.Provider>
+  );
+}
+
+/**
+ * 标签拖到中间时那个虚线框：松手后浮窗在哪、多大。头上一行同原型 6「拖标签」：图标 + 名字，右边一句「松手变成浮窗」；这一页不能放进浮窗（设置）就画成「不行」那一档，
+ * 那一行写「「设置」不能放进浮窗」。
+ */
+function TabDragGhost() {
+  const ghost = useDragGhost();
+  if (ghost === null) return null;
+  return (
+    <div
+      data-tab-drag-ghost=""
+      data-allowed={ghost.allowed ? "" : undefined}
+      aria-hidden="true"
+      style={{ left: ghost.rect.left, top: ghost.rect.top, width: ghost.rect.width, height: ghost.rect.height }}
+      className={`pointer-events-none fixed ${LAYER.drag} overflow-hidden rounded-xl border-2 border-dashed ${ghost.allowed ? "border-[#8b5716]/70 bg-[#fffdf9]/85" : "border-[#c4b5a3]/70 bg-[#f3eee8]/70"}`}
+    >
+      <div className={`flex h-[36px] items-center gap-1.5 border-b border-[#ece5db] px-3 text-[12.5px] ${ghost.allowed ? "text-[#38332e]" : "text-[#8d8277]"}`}>
+        {ghost.glyph !== null && <Glyph name={ghost.glyph} className={`shrink-0 text-[13px] ${ghost.allowed ? "text-[#8b5716]" : "text-[#a1968b]"}`} />}
+        {ghost.allowed ? (
+          <>
+            <span className="min-w-0 truncate font-semibold">{ghost.title}</span>
+            <span className="ml-auto shrink-0 pl-3 text-[11.5px] text-[#a1968b]">松手变成浮窗</span>
+          </>
+        ) : (
+          <span className="min-w-0 truncate">{`「${ghost.title}」不能放进浮窗`}</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** 手上跟着的那个标签（原型 6）：同标签栏上当前那个的样子，带一层阴影；不接指针（底下认的是指针在哪，不是它）。 */
+function TabDragChip() {
+  const chip = useDragChip();
+  if (chip === null) return null;
+  return (
+    <div
+      data-tab-drag-chip=""
+      aria-hidden="true"
+      style={{ left: chip.left, top: chip.top, width: chip.width }}
+      className={`pointer-events-none fixed ${LAYER.drag} flex h-[30px] items-center gap-1.5 rounded-[9px] border border-[#e4ddd5] bg-[#fffdf9] pl-2.5 pr-2.5 text-[12.5px] text-[#38332e] shadow-[0_8px_24px_rgba(56,40,20,0.25)]`}
+    >
+      {chip.glyph !== null && <Glyph name={chip.glyph} className="shrink-0 text-[13px] text-[#8b5716]" />}
+      <span className="min-w-0 flex-1 truncate">{chip.title}</span>
+    </div>
   );
 }
 
@@ -80,7 +166,8 @@ function TabGroups({ renderPage }: { renderPage: (tab: Tab) => ReactNode }) {
 function TabGroupView({ side, style, renderPage }: { side: GroupSide; style: CSSProperties; renderPage: (tab: Tab) => ReactNode }) {
   const api = useTabs();
   const group = api.state[side];
-  const focused = api.state.focus === side;
+  // 刚操作的是浮窗里那一页时，哪一组都不是刚操作的（第三期）。
+  const focused = api.state.focus === side && (api.state.floatFocus ?? null) === null;
   /*
     点 / 打字落在这一组：先变成刚操作的那一组（捕获阶段，点击本身照旧走会话那一套，见 `TabsProvider` 头上「另一组照样画」）。**挂原生的监听**，~~`onPointerDownCapture` /
     `onFocusCapture`~~：协作那一格是 portal 进来的（`CollabDock` 常驻节点被这一组的空位置领走），React 的合成事件顺着 React 那棵树走、不经过这一层，点协作那一格里头
@@ -137,7 +224,10 @@ const TabBody = memo(function TabBodyView({ tab, side, focused, renderPage }: { 
     正文不动——main 上好好的（TABS-1-FIX5，CONTROL 11-16）。第二期起在协作里发一句、进一条对话、点协作那一格里头都会把焦点给协作那一组，更常碰到
     （e2e handoff-dialog「点要照应的前文那一处」，第二期全量 @980cf00，fe-tabs 6a79f85）。
   */
-  const nav = tab.kind === "collab" || api.listOwner === side ? null : api.navOf(tab);
+  /*
+    第三期起认 `sessionTab`（~~`api.listOwner === side`~~）：刚操作的是浮窗里那一页时会话跟它走，列表栏那一组这一页也套自己的快照（它画的不再是会话那一份）。
+  */
+  const nav = tab.kind === "collab" || api.sessionTab === tab.id ? null : api.navOf(tab);
   const focusHandoff = api.focusHandoff;
   const takesFocus = useCallback(() => focusHandoff(tab.id), [focusHandoff, tab.id]);
   const page = (
@@ -183,6 +273,8 @@ function TabBar({ side }: { side: GroupSide }) {
   );
   const listRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  /** 拖着一个标签（这一组、另一组、浮窗里的）指在这一条栏上：插在哪画一道金色竖线（第三期，`tabDrag.ts`）。 */
+  const markX = useDropMark(side);
   /*
     当前那个标签横着滚进视野（开多了横着滚，切过去的那个要看得见）。自己算 `scrollLeft`，只动标签栏这一条，不用 `scrollIntoView`：它连带滚外面那几层
     （同 `DocumentEditorMode` 那一段），量「滚的是谁」的那几条测试也会数到它（`saveStatus.test`「from the red dot to that sentence」）。
@@ -231,6 +323,9 @@ function TabBar({ side }: { side: GroupSide }) {
       </div>
       {group.tabs.length > 0 && <TabListButton side={side} />}
       {side === "right" && minimize}
+      {markX !== null && (
+        <div data-tab-drop-mark="" aria-hidden="true" style={{ left: markX - 1 }} className="pointer-events-none absolute bottom-0 top-[5px] z-[2] w-[3px] rounded-full bg-[#c8901f]" />
+      )}
       {menu !== null && <TabMenu side={side} id={menu.id} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />}
     </div>
   );
@@ -337,11 +432,89 @@ function TabChip({ tab, side, active, onMenu }: { tab: Tab; side: GroupSide; act
   const session = useSession();
   const { number, name } = tabTitle(session.planWork, tab);
   const full = tabFullTitle(session.planWork, tab);
+  const [dragging, setDragging] = useState(false);
+  const stopRef = useRef<(() => void) | null>(null);
+  // 拖到一半这个标签没了（别处关掉了它）：停下、竖线和虚线框收掉。
+  useEffect(
+    () => () => {
+      if (stopRef.current === null) return;
+      stopRef.current();
+      setDropMark(null);
+      setDragGhost(null);
+      setDragChip(null);
+    },
+    [],
+  );
+  /*
+    拖（第三期，单子第 6 节；作者 11-16「全部都做、设置不做」）：按住挪过 `FLOAT_DRAG_THRESHOLD` 才算拖（点一下照旧是切过去）。拖的时候——
+    - 指在一条标签栏上：那一栏插在哪画金色竖线，松手挪过去（本组是排序，另一组是跨组；`moveTabTo`）。
+    - 指在中间（两组那一块里、不在标签栏上）：一个虚线框说「松手浮窗在这里」，松手变浮窗——正文那一章、一张设定卡、一份参考资料开成那张卡（作者定的「正文用现有章卡」），
+      这个标签关掉；别的整页挪进浮窗（同一个标签，`floatOutTab`）。设置不行（虚线框画成「不行」那一档，松手什么都不变）。
+    - 指在别处（图标栏、列表栏）、按 Esc：松手什么都不变。
+    拖起来以后手上跟着这个标签（原型 6），原位留一个淡的虚线占位。
+    按下去不切（~~按下就切~~）：只是拖的话眼前这一页不换，拖到中间时那一页就停在原处。
+  */
+  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || (event.target instanceof Element && event.target.closest("button") !== null)) return;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const box = event.currentTarget.getBoundingClientRect();
+    const grab = { x: startX - box.left, y: startY - box.top, width: box.width };
+    const glyph = TAB_GLYPH[tab.kind];
+    const form = floatFormOf(tab);
+    let started = false;
+    stopRef.current?.();
+    stopRef.current = followPointer(event.pointerId, "", {
+      move: (move) => {
+        if (!started) {
+          if (Math.hypot(move.clientX - startX, move.clientY - startY) < FLOAT_DRAG_THRESHOLD) return;
+          started = true;
+          setDragging(true);
+        }
+        const hit = tabBarHit(move.clientX, move.clientY, tab.id);
+        setDropMark(hit);
+        const middle = hit === null && inTabGroups(move.clientX, move.clientY);
+        setDragGhost(
+          middle ? { rect: fitRect(floatDropRect(move.clientX, move.clientY, form.kind === "page", viewportNow()), viewportNow()), title: full, glyph, allowed: form.kind !== "none" } : null,
+        );
+        setDragChip({ left: move.clientX - grab.x, top: move.clientY - grab.y, width: grab.width, title: full, glyph });
+        document.body.style.cursor = middle && form.kind === "none" ? "not-allowed" : "grabbing";
+      },
+      end: (end, cancelled) => {
+        stopRef.current = null;
+        setDropMark(null);
+        setDragGhost(null);
+        setDragChip(null);
+        if (!started) return;
+        setDragging(false);
+        swallowNextClick();
+        if (cancelled || end === null) return;
+        const hit = tabBarHit(end.clientX, end.clientY, tab.id);
+        if (hit !== null) {
+          api.moveTab(side, tab.id, hit.side, hit.index);
+          return;
+        }
+        if (!inTabGroups(end.clientX, end.clientY) || form.kind === "none") return;
+        const rect = floatDropRect(end.clientX, end.clientY, form.kind === "page", viewportNow());
+        if (form.kind === "card") {
+          const title = cardTitle(session.planWork, form.card) ?? full;
+          updateFloatLayout((layout) => createWindowWith(layout, rect, viewportNow(), { card: form.card, title }).layout);
+          api.close(side, tab.id);
+          return;
+        }
+        // 浮窗那一边先装好（装着这个标签的标签页），再把标签挪进浮窗：两边一起变，中间没有一拍是对不上的。
+        updateFloatLayout((layout) => createWindowWith(layout, rect, viewportNow(), { card: null, title: full, page: tab.id }).layout);
+        api.floatOut(side, tab.id);
+      },
+    });
+  };
   return (
     <div
       role="tab"
       data-tab-id={tab.id}
       data-tab-kind={tab.kind}
+      data-dragging={dragging ? "" : undefined}
+      onPointerDown={onPointerDown}
       aria-selected={active}
       aria-label={full}
       title={full}
@@ -365,9 +538,9 @@ function TabChip({ tab, side, active, onMenu }: { tab: Tab; side: GroupSide; act
       }}
       // 最窄 112（~~72~~：开到 8 个章名就只剩一个字，截图 1）：章号 + 三个字的章名 + ×；再多就横着滚（单子第 2 节「先变窄到一个最窄宽度，再多横着滚」）。
       // 一块一块（③G，见标签栏那一段）：高 30、上面两角圆 8；当前那个白底、边框、盖住底线（z 高一层、没有底边）；别的浅底、带底边，悬停再浅一档。~~`border-r` 一道浅竖线~~。
-      className={`group/tab relative flex h-[30px] min-w-[112px] max-w-[200px] shrink cursor-pointer items-center gap-1.5 rounded-t-[8px] border border-[#e4ddd5] pl-2.5 pr-1 text-[12.5px] outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#c59a62] ${
+      className={`group/tab relative flex h-[30px] min-w-[112px] max-w-[200px] shrink cursor-pointer touch-none items-center gap-1.5 rounded-t-[8px] border border-[#e4ddd5] pl-2.5 pr-1 text-[12.5px] outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#c59a62] ${
         active ? "z-[1] border-b-transparent bg-[#fffdf9] text-[#38332e]" : "bg-[#f9f5ef] text-[#7d7268] hover:bg-[#fffdf9]/70 hover:text-[#514840]"
-      }`}
+      } ${dragging ? "border-dashed opacity-[0.35]" : ""}`}
     >
       <Glyph name={TAB_GLYPH[tab.kind]} className="shrink-0 text-[13px] text-[#9b9086]" />
       {number !== "" && <span className="shrink-0 tabular-nums text-[#a1968b]">{number}</span>}
@@ -489,6 +662,59 @@ function EmptyGroup({ side }: { side: GroupSide }) {
           协作
         </button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * 浮窗里的一整页（第三期，`design-3.md`「浮窗里的整页」）：同组里那一页一样——这个标签那一份页记忆（`memoryOf`）、不是会话跟着的那一个就套它自己的快照（`sessionTab`，同
+ * `TabBody`）、`renderPage` 照画。这一页自己那一栏（`LeftRail`）画在浮窗里头左边（`ListColumnInFloat`，`listOpen` 收起就不画）——**不进列表栏**：作者定的「点在浮窗里时左边
+ * 列表栏不跟」。点 / 打字落在这一页里（原生捕获，同 `TabGroupView`）：刚操作的换成它，会话跟它走。
+ */
+export function FloatPagePanel({ pageId, renderPage, listOpen, width }: { pageId: string; renderPage: (tab: Tab) => ReactNode; listOpen: boolean; width: number }) {
+  const api = useTabs();
+  const tab = findFloating(api.state, pageId);
+  const focusRef = useRef(api.focusFloat);
+  focusRef.current = api.focusFloat;
+  const boxRef = useRef<HTMLDivElement>(null);
+  const present = tab !== null;
+  useEffect(() => {
+    const box = boxRef.current;
+    if (box === null) return;
+    const take = () => focusRef.current(pageId);
+    box.addEventListener("pointerdown", take, true);
+    box.addEventListener("focusin", take, true);
+    return () => {
+      box.removeEventListener("pointerdown", take, true);
+      box.removeEventListener("focusin", take, true);
+    };
+  }, [pageId, present]);
+  const focusHandoff = api.focusHandoff;
+  const takesFocus = useCallback(() => focusHandoff(pageId), [focusHandoff, pageId]);
+  if (tab === null) {
+    return (
+      <div data-float-page={pageId} data-float-page-gone="" className="grid h-full place-items-center px-4 text-center text-[13px] text-[#8d8277]">
+        这一页已经关了。
+      </div>
+    );
+  }
+  const nav = tab.kind === "collab" || api.sessionTab === tab.id ? null : api.navOf(tab);
+  const focused = (api.state.floatFocus ?? null) === tab.id;
+  return (
+    <div ref={boxRef} data-float-page={tab.id} data-float-page-kind={tab.kind} className="relative flex h-full min-h-0 min-w-0 flex-col bg-[#fffdf9]">
+      <InTabsContext.Provider value>
+        <SessionNavOverride nav={nav} patch={nav === null ? undefined : OTHER_GROUP_PATCH}>
+          <TabFocusedContext.Provider value={focused}>
+            <TabFocusHandoffContext.Provider value={takesFocus}>
+              <ListColumnInFloat open={listOpen && tab.kind !== "collab"} max={Math.max(160, Math.round(width * 0.42))}>
+                <PageMemoryProvider key={tab.id} memory={api.memoryOf(tab.id)}>
+                  {renderPage(tab)}
+                </PageMemoryProvider>
+              </ListColumnInFloat>
+            </TabFocusHandoffContext.Provider>
+          </TabFocusedContext.Provider>
+        </SessionNavOverride>
+      </InTabsContext.Provider>
     </div>
   );
 }
