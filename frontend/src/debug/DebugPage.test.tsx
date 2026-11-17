@@ -352,4 +352,12 @@ describe("调试页", () => {
     render(<Harness />);
     expect(await screen.findByText(/对话列表读不出来：/)).toBeInTheDocument();
   });
+
+  it("这本书还没有协作对话：中间那块写「还没有对话。」，不一直停在「正在读取…」（没有对话时轮次那一格从来不读，不算在读）", async () => {
+    threads = { ...threads, info: { ...threads.info, threadCount: 0, roundCount: 0, recordedRoundCount: 0 }, threads: [] };
+    render(<Harness />);
+    expect(await screen.findByText("这本书还没有协作对话。在协作里说一句话，这里就有第一轮。")).toBeInTheDocument();
+    expect(screen.getByText("还没有对话。")).toBeInTheDocument();
+    expect(screen.queryByText("正在读取…")).not.toBeInTheDocument();
+  });
 });

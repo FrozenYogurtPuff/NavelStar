@@ -92,6 +92,18 @@ export function DebugPage() {
     wasBusy.current = busy;
   }, [busy]);
 
+  /*
+    中间那块没选到哪一轮时那一句。「轮次在读」只在选到了一条对话时才算：书里一条对话都没有时 `threadId` 是空的、轮次那一格从来不读，`roundsHere` 永远是初值
+    「在读」——~~`threads.state === "loading" || roundsHere.state === "loading"`~~ 让空书中间一直写「正在读取…」（fe report-railfit 截图 03，CONTROL 11-17 单子
+    order-themes 第 0 节）。左栏那句（怎么才会有第一轮）照旧。
+  */
+  const middleNote =
+    threads.state === "loading" || (threadId !== null && roundsHere.state === "loading")
+      ? "正在读取…"
+      : threads.state === "ready" && threadList.length === 0
+        ? "还没有对话。"
+        : "选一轮看它发给 AI 的全部内容。";
+
   const pickThreadNow = (next: string) => {
     setPickedThread(next);
     setPickedRound(null);
@@ -154,7 +166,7 @@ export function DebugPage() {
         <TechInfo info={threads.state === "ready" ? threads.value.info : null} />
         <div className="mx-auto max-w-[900px] px-8 pb-12 pt-6">
           {threadId === null || roundId === null ? (
-            <p className="py-10 text-center text-[13px] text-[#a1968b]">{threads.state === "loading" || roundsHere.state === "loading" ? "正在读取…" : "选一轮看它发给 AI 的全部内容。"}</p>
+            <p className="py-10 text-center text-[13px] text-[#a1968b]">{middleNote}</p>
           ) : roundHere.state === "loading" ? (
             <p className="py-10 text-center text-[13px] text-[#a1968b]">正在读取…</p>
           ) : roundHere.state === "failed" ? (
