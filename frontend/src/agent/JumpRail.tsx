@@ -321,7 +321,7 @@ function scrollPaneOf(element: HTMLElement): HTMLElement | null {
 function flash(card: HTMLElement) {
   if (typeof card.animate !== "function") return;
   // 关键帧读不了 var()：动画开始那一刻读调色板的值（`colorVar`，主题第 1 段）。
-  card.animate([{ backgroundColor: colorVar("fbf0d9", "#fbf0d9") }, { backgroundColor: colorVar("ffffff", "#ffffff") }], {
+  card.animate([{ backgroundColor: colorVar("fbf0d9", "#fff4dc") }, { backgroundColor: colorVar("ffffff", "#fffdf9") }], {
     duration: 900,
     easing: "ease-out",
   });

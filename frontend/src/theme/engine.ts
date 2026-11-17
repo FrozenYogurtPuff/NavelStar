@@ -1,6 +1,6 @@
 import { isIdentity, mapRgb, type ThemeParams } from "./mapper";
 import { contrast, luminance, oklch2rgb, over, parseHex, rgb2oklch, toHex, type Rgb } from "./oklch";
-import { PALETTE, ROLES, TAILWIND_BUILTINS, type PaletteEntry } from "./palette";
+import { ALIASES, PALETTE, ROLES, TAILWIND_BUILTINS, type PaletteEntry } from "./palette";
 import { DEFAULT_PRESET_ID, presetById, PRESETS, type PresetId } from "./presets";
 
 /**
@@ -240,6 +240,8 @@ function declarations(values: Map<string, string>, params: ThemeParams, withRole
   const lines: string[] = [];
   for (const [key, value] of values) lines.push(key.startsWith("tw:") ? `--color-${key.slice(3)}:${value}` : `--c-${key}:${value}`);
   if (withRoles) for (const { role, key } of ROLES) lines.push(`--color-${role}:var(--c-${key})`);
+  // 颜色合并的别名同角色名：`:root` 上解开的是整页那一套，这一块里要重新指一遍。
+  if (withRoles) for (const { key, target } of ALIASES) lines.push(`--c-${key}:var(--c-${target})`);
   if (params.dark === true) lines.push("color-scheme:dark", `--data-lift:${DARK_DATA_LIFT}`);
   else if (zoneHasOwnScheme) lines.push("color-scheme:light", "--data-lift:0%");
   return lines.join(";");
@@ -254,8 +256,10 @@ function declarations(values: Map<string, string>, params: ThemeParams, withRole
  * 浮窗调了透明度的（`[data-float-alpha]`）里面不铺：那里的底色本来就是半透明的，再铺一层图透明度就不对了。
  */
 function imageRules(): string {
-  const light = PALETTE.filter((entry) => entry.alpha === 1 && entry.family !== "shadow" && luminance(entry.rgb) > 0.7);
-  const selectors = [...light.flatMap((entry) => [`.bg-\\(color\\:--c-${entry.key}\\)`, `[data-theme-bg-key="${entry.key}"]`]), ".bg-white"];
+  const light = PALETTE.filter((entry) => entry.alpha === 1 && entry.family !== "shadow" && luminance(entry.rgb) > 0.7).map((entry) => entry.key);
+  // 并进浅色那几格的别名也铺（类名还是原来那一格的名字）。
+  const lightKeys = [...light, ...ALIASES.filter((one) => light.includes(one.target)).map((one) => one.key)];
+  const selectors = [...lightKeys.flatMap((key) => [`.bg-\\(color\\:--c-${key}\\)`, `[data-theme-bg-key="${key}"]`]), ".bg-white"];
   return `:is(${selectors.join(",")}):not(:where([data-float-alpha] *)){background-image:var(--theme-bg-image);background-size:cover;background-position:center;background-attachment:fixed}`;
 }
 
@@ -294,7 +298,9 @@ export function themedColor(params: ThemeParams, hex: string): string {
  * 状态墨点色那几处在 JS 里换色要它。默认主题原样返回（`#` + 键）。
  */
 export function themeValue(choice: ThemeChoice, key: string, zone?: "rail" | "list" | "paper"): string {
-  const hex = `#${key.replace(/^#/, "").toLowerCase()}`;
+  const bare = key.replace(/^#/, "").toLowerCase();
+  // 颜色合并的别名：取它指着的那一格。
+  const hex = `#${ALIASES.find((one) => one.key === bare)?.target ?? bare}`;
   const { params, zones } = themeZones(choice);
   // 图标栏：自定义的「最左栏」那一块或者砚台左边那一块；列表栏：只有砚台左边那一块管它；正文纸面：自定义的正文纸面。
   const own = zone === undefined ? undefined : zones.find((one) => one.name === zone || (zone !== "paper" && one.name === "left"));

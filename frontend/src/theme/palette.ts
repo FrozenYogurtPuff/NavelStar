@@ -22,6 +22,7 @@ export type PaletteEntry = {
 };
 
 const ENTRY = /^\s*--c-([\w-]+):\s*([^;]+);/;
+const ALIAS = /^\s*--c-([\w-]+):\s*var\(--c-([\w-]+)\);/gm;
 const FAMILY = /^\s*\/\*\s*([a-z]+)\s*\*\/\s*$/;
 const ROLE = /--color-([\w-]+):\s*var\(--c-([\w-]+)\)/g;
 
@@ -59,12 +60,24 @@ export function parsePalette(css: string): PaletteEntry[] {
   return entries;
 }
 
+/**
+ * 颜色合并（作者 11-17「合，正文字色不动」）以后被并掉的那几格：`--c-a1968b: var(--c-a0958a)`。它们没有自己的值，跟着指着的那一格走——主题只算留下的那几格，
+ * 别名在 `:root` 上自己就解开成换过的那一格；某一块区域里另有一组颜色时，别名要和角色名一样在那一块里重新声明（`engine.ts`）。
+ */
+export function parseAliases(css: string): { key: string; target: string }[] {
+  const start = css.indexOf(":root {");
+  const end = css.indexOf("\n}", start);
+  const block = start < 0 || end < 0 ? "" : css.slice(start, end);
+  return [...block.matchAll(ALIAS)].map((m) => ({ key: m[1], target: m[2] }));
+}
+
 export function parseRoles(css: string): { role: string; key: string }[] {
   return [...css.matchAll(ROLE)].map((m) => ({ role: m[1], key: m[2] }));
 }
 
 export const PALETTE: readonly PaletteEntry[] = parsePalette(indexCss);
 export const ROLES: readonly { role: string; key: string }[] = parseRoles(indexCss);
+export const ALIASES: readonly { key: string; target: string }[] = parseAliases(indexCss);
 
 /**
  * Tailwind 自带、界面里用到的那几种（`frontend/node_modules/tailwindcss/theme.css` 里的值；全仓 grep 过：white 347 处、black 3、另 emerald / rose / sky / amber
