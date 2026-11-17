@@ -140,7 +140,6 @@ const PAPER: Rgb = [255, 253, 249];
 
 const byKey = new Map(PALETTE.map((entry) => [entry.key, entry] as const));
 const surfacesOf = (map: (rgb: Rgb) => Rgb): Rgb[] => [...SURFACE_KEYS.map((key) => map(byKey.get(key)?.rgb ?? PAPER)), map(WHITE)];
-const DEFAULT_SURFACES = surfacesOf((rgb) => rgb);
 
 /**
  * 这一格算不算前景（字、图标、强调色字）：默认主题里对纸面对比 ≥ 2.5 的；加上「字」那一组（`index.css` 里 `ink` 底下，照用法分的）里偏深的——章号、
@@ -152,9 +151,13 @@ export function isForeground(entry: Pick<PaletteEntry, "rgb" | "alpha" | "family
   return contrast(entry.rgb, PAPER) >= 2.5 || (entry.family === "ink" && luminance(entry.rgb) < 0.6);
 }
 
-/** 前景那一格在主题里至少要多少对比：默认主题里它对几层底最差的那个数，夹在 [3, 4.5]。 */
+/**
+ * 前景那一格在主题里至少要多少对比：默认主题里它在纸面上的对比，夹在 [3, 4.5]——纸面上够 4.5 的（正文、标题、标签上的字），主题里对每一层底都兜到
+ * 4.5；没到的（提示字）兜到 3。~~取默认主题里它对几层底最差的那个数~~：图标栏那一层偏深，标签栏的字在默认里对它只有 4.2，要求就定低了，主题里落在标签栏
+ * 自己的底上成了 4.48（对比度检查量出来的）。
+ */
 export function contrastTarget(rgb: Rgb): number {
-  return clamp(Math.min(...DEFAULT_SURFACES.map((s) => contrast(rgb, s))), 3, 4.5);
+  return clamp(contrast(rgb, PAPER), 3, 4.5);
 }
 
 /**
@@ -218,7 +221,14 @@ function computeZoneValues(params: ThemeParams, image: ImageLook | null): Map<st
   }
   for (const builtin of TAILWIND_BUILTINS) {
     // 黑色在深色主题里也是黑的：用它的是遮罩、阴影那几处（`bg-black/40` 那种），倒过来成了白的会把整页蒙白。
-    values.set(`tw:${builtin.name}`, toHex(builtin.name === "black" ? builtin.rgb : map(builtin.rgb)));
+    if (builtin.name === "black") {
+      values.set("tw:black", toHex(builtin.rgb));
+      continue;
+    }
+    // 拿来当字的那几种（设定分类小签的 `text-emerald-800`、`text-rose-700` 那些）也兜对比度：深色主题里中等深的绿只提亮 .08，压在深底上不够（对比度检查量出来的）。
+    let rgb = map(builtin.rgb);
+    if (contrast(builtin.rgb, PAPER) >= 2.5) rgb = ensureContrast(rgb, surfaces, contrastTarget(builtin.rgb));
+    values.set(`tw:${builtin.name}`, toHex(rgb));
   }
   return values;
 }
