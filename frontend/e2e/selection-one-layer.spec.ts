@@ -160,7 +160,9 @@ async function layersOf(editor: Locator) {
     // `@layer` / `@media` 里的规则也翻（Tailwind 4 会把东西包进层里）。
     const visit = (rules: CSSRuleList) => {
       for (const rule of [...rules]) {
-        if (rule instanceof CSSStyleRule && rule.selectorText === "::selection") selectionBackground = rule.style.backgroundColor;
+        // 规则写的是简写 `background: var(--c-f4dba4)`（主题第 1 段收成了调色板）：简写里带 var() 时 CSSOM 读长属性 `backgroundColor` 是空串，
+        // ~~只读 `backgroundColor`~~（整门槛 @dd6584f 这里拿到空串、换算成透明，4 条红；真页面上原生选区的颜色没变，探针量过），读不到就读简写原文。
+        if (rule instanceof CSSStyleRule && rule.selectorText === "::selection") selectionBackground = rule.style.backgroundColor || rule.style.getPropertyValue("background");
         else if ("cssRules" in rule) visit((rule as CSSGroupingRule).cssRules);
       }
     };
@@ -171,7 +173,7 @@ async function layersOf(editor: Locator) {
         continue;
       }
     }
-    // 规则里写的是 `#f4dba4`：拿一个临时元素换算成 `rgb(...)`，和浮层算出来的底色同一种写法。
+    // 规则里写的是 `var(--c-f4dba4)`（~~`#f4dba4`~~）：拿一个挂在页面上的临时元素换算成 `rgb(...)`（var() 照 :root 的调色板解析），和浮层算出来的底色同一种写法。
     if (selectionBackground !== null) {
       const probe = document.createElement("span");
       probe.style.backgroundColor = selectionBackground;
