@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inkTint, LINE_TINT, STATUS_INK } from "./statusWords";
+import { inkShade, inkTint, inkWash, LINE_TINT, setInkMapper, STATUS_INK, statusInk, themedInk } from "./statusWords";
 
 /**
  * 墨点颜色（作者 2026-09-28：「修改现在墨点和对应背景的颜色：已采纳变成灰绿色，已拒绝变成深灰色，已撤销变成灰红色，待处理变成较明亮的
@@ -70,5 +70,31 @@ describe("墨点颜色", () => {
     expect(inkTint("rejected", LINE_TINT)).toBe("rgba(95, 90, 85, 0.14)");
     expect(inkTint("reverted", LINE_TINT)).toBe("rgba(158, 111, 107, 0.14)");
     expect(inkTint("failed", LINE_TINT)).toBe("rgba(201, 133, 121, 0.14)");
+  });
+});
+
+describe("墨点色跟着主题（主题第 2 段：JS 里拿色值算的那一族，先按主题换色再算）", () => {
+  it("没登记换法（单元测试、默认主题）：原样——色值、加透明度、混白、压黑都和原来一样", () => {
+    expect(statusInk("pending")).toBe("#22c55e");
+    expect(themedInk("ffffff")).toBe("#ffffff");
+    expect(inkWash("adopted", 0.16)).toBe("rgb(237, 240, 238)");
+    expect(inkShade("adopted", 0.4)).toBe("rgb(85, 98, 89)");
+  });
+
+  it("登记了换法（`theme/apply.ts` 开页时登记）：墨点色、混进去的「白底」都是换过的那一套", () => {
+    const seen: string[] = [];
+    setInkMapper((key) => {
+      seen.push(key);
+      return key.replace(/^#/, "") === "ffffff" ? "#101418" : "#808080";
+    });
+    try {
+      expect(statusInk("pending")).toBe("#808080");
+      expect(inkTint("pending", 0.5)).toBe("rgba(128, 128, 128, 0.5)");
+      // 深色主题里的「白底」是深色卡面：混出来是深的，不是一块亮的。
+      expect(inkWash("adopted", 0.16)).toBe("rgb(34, 37, 41)");
+      expect(seen).toContain("#22c55e");
+    } finally {
+      setInkMapper((key) => (key.startsWith("#") ? key : `#${key}`));
+    }
   });
 });

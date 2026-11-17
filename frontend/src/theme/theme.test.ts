@@ -14,8 +14,12 @@ import {
   themeZones,
   type ThemeChoice,
 } from "./engine";
+import { renderHook } from "@testing-library/react";
+import { act } from "react";
+import { resetAppearanceStore, setAppearance } from "../appearance";
+import { liftForDark, useDataColor } from "./dataColor";
 import { mapRgb } from "./mapper";
-import { contrast, luminance, parseHex, type Rgb } from "./oklch";
+import { contrast, luminance, parseHex, rgb2oklch, type Rgb } from "./oklch";
 import { PALETTE, ROLES, TAILWIND_BUILTINS } from "./palette";
 import { PRESETS, type PresetId } from "./presets";
 
@@ -216,5 +220,29 @@ describe("存下的那一格过筛、老的正文背景搬家", () => {
     expect(sanitizeTheme(undefined, "night")).toEqual(custom({ paper: { mode: "custom", color: "#2c2b29" } }));
     // 存着主题的不看老的那一格。
     expect(sanitizeTheme({ id: "sea", custom: { from: "default", bg: null } }, "night").id).toBe("sea");
+  });
+});
+
+describe("数据色（作者给的线色、节拍色）：浅色主题原样，深色主题只调明暗、色相不动", () => {
+  it("深色主题下：中间的提亮、很深的倒成浅的、很浅的倒成深的；色相差不过 2°", () => {
+    for (const hex of ["#5b8def", "#3cb371", "#d49a18", "#8a7ce6", "#d4679a", "#2e4057", "#f6e7b0"]) {
+      const [L, , H] = rgb2oklch(...rgbOf(hex));
+      const lifted = liftForDark(hex);
+      const [L2, C2, H2] = rgb2oklch(...rgbOf(lifted));
+      if (C2 > 0.02) expect(Math.abs(((H2 - H + 540) % 360) - 180), `${hex} → ${lifted} 色相`).toBeLessThan(2);
+      if (L > 0.8) expect(L2, hex).toBeLessThan(0.4);
+      else expect(L2, hex).toBeGreaterThan(L);
+    }
+  });
+
+  it("`useDataColor`：默认主题原样返回同一个字串；换成深色主题以后画的是提亮过的", () => {
+    resetAppearanceStore();
+    const { result, rerender } = renderHook(() => useDataColor());
+    expect(result.current("#5b8def")).toBe("#5b8def");
+    act(() => setAppearance({ theme: preset("sea") }));
+    rerender();
+    expect(result.current("#5b8def")).toBe(liftForDark("#5b8def"));
+    expect(result.current("#5b8def")).not.toBe("#5b8def");
+    act(() => resetAppearanceStore());
   });
 });
