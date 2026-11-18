@@ -182,6 +182,16 @@ const clearAnims = (page: Page): Promise<void> =>
     log.ends.length = 0;
   });
 
+/**
+ * 那一处落定在 `text` 上：字对、动效收完、再看一遍字。~~只等 `toHaveText`~~：打字那一段刚开始时看得见的字是空的、读屏那一格是最终标题，整块的字正好等于最终标题，
+ * 动效还在半路就过了——接着发下一轮，下一次换标题落在半路上，照「动到一半又换了直接落下」就不动了（第二条 @0caed9c 红在这一拍）。
+ */
+async function landed(place: Locator, text: string): Promise<void> {
+  await expect(place).toHaveText(text, { timeout: 30_000 });
+  await expect(place).not.toHaveAttribute("data-title-anim");
+  await expect(place).toHaveText(text);
+}
+
 /** 那几个字（和里头）一处糊的都没有。 */
 const crisp = (target: Locator): Promise<boolean> => target.evaluate((el) => [el, ...el.querySelectorAll("*")].every((one) => getComputedStyle(one).filter === "none"));
 /** 正在动的那一块里看得见的那几个字（`data-title-shown`）现在的 filter。 */
@@ -348,19 +358,19 @@ test("第二轮 AI 换了标题：对话在右组、主页在左组，三处当�
   const right = group(page, "right");
   const left = group(page, "left");
   await say(right, Q1);
-  await expect(headerIn(right)).toHaveText(TITLE1, { timeout: 30_000 });
+  await landed(headerIn(right), TITLE1);
   const chip = bar(page, "right").getByRole("tab", { name: TITLE1, exact: true });
   const tabId = (await chip.getAttribute("data-tab-id"))!;
+  await landed(chipName(page, tabId), TITLE1);
   const thread = (await listed(world, Q1))!;
   await homeOnLeft(page);
-  await expect(rowFirst(left, thread.threadId)).toHaveText(TITLE1);
+  await landed(rowFirst(left, thread.threadId), TITLE1);
   await clearAnims(page);
 
   // —— 第二轮换了标题：三处当场换、都动，动完不糊 ——
   await say(right, Q2);
   for (const place of [headerIn(right), chipName(page, tabId), rowFirst(left, thread.threadId)]) {
-    await expect(place).toHaveText(TITLE2, { timeout: 30_000 });
-    await expect(place).not.toHaveAttribute("data-title-anim");
+    await landed(place, TITLE2);
     expect(await crisp(place)).toBe(true);
   }
   expect(new Set((await anims(page)).starts.map((one) => one.place))).toEqual(new Set(["header", "tab", "home"]));
@@ -403,8 +413,8 @@ test("第二轮 AI 换了标题：对话在右组、主页在左组，三处当�
   await clearAnims(page);
   await say(win, Q5);
   await expect(win.getByRole("tab", { name: TITLE3, exact: true })).toBeVisible({ timeout: 30_000 });
-  await expect(headerIn(win)).toHaveText(TITLE3);
-  await expect(rowFirst(left, thread.threadId)).toHaveText(TITLE3);
+  await landed(headerIn(win), TITLE3);
+  await landed(rowFirst(left, thread.threadId), TITLE3);
   expect(await crisp(headerIn(win))).toBe(true);
   expect(new Set((await anims(page)).starts.map((one) => one.place))).toEqual(new Set(["header", "home"]));
 });
@@ -453,8 +463,9 @@ test("动到一半又来一个新标题：落到后来那个、不糊；动的�
   const right = group(page, "right");
   const left = group(page, "left");
   await say(right, Q1);
-  await expect(headerIn(right)).toHaveText(TITLE1, { timeout: 30_000 });
+  await landed(headerIn(right), TITLE1);
   const tabId = (await bar(page, "right").getByRole("tab", { name: TITLE1, exact: true }).getAttribute("data-tab-id"))!;
+  await landed(chipName(page, tabId), TITLE1);
   const thread = (await listed(world, Q1))!;
   await homeOnLeft(page);
 
@@ -487,18 +498,17 @@ test("动到一半又来一个新标题：落到后来那个、不糊；动的�
   */
   await expect.poll(() => provider.titleSeen.length, { timeout: 30_000 }).toBe(3);
   provider.releaseTitle();
-  const landed = rowFirst(left, thread.threadId);
-  await expect(landed).toHaveText(TITLE3, { timeout: 30_000 });
-  await expect(landed).not.toHaveAttribute("data-title-anim");
-  expect(await crisp(landed)).toBe(true);
+  const midway = rowFirst(left, thread.threadId);
+  await expect(midway).toHaveText(TITLE3, { timeout: 30_000 });
+  await expect(midway).not.toHaveAttribute("data-title-anim");
+  expect(await crisp(midway)).toBe(true);
   await page.clock.resume();
-  await expect(rowFirst(right, thread.threadId)).toHaveText(TITLE3);
-  await expect(rowFirst(right, thread.threadId)).not.toHaveAttribute("data-title-anim");
+  await landed(rowFirst(right, thread.threadId), TITLE3);
   expect(await crisp(rowFirst(right, thread.threadId))).toBe(true);
   // 点回这一条：抬头是 TITLE3、不糊，进来那一下不动。
   await clearAnims(page);
   await rowFirst(right, thread.threadId).click();
-  await expect(headerIn(right)).toHaveText(TITLE3);
+  await landed(headerIn(right), TITLE3);
   expect(await crisp(headerIn(right))).toBe(true);
   expect((await anims(page)).starts).toEqual([]);
 
@@ -515,8 +525,7 @@ test("动到一半又来一个新标题：落到后来那个、不糊；动的�
   await headerButton(right, "＋ 新对话").click();
   await expect(bar(page, "right").getByRole("tab", { name: "新对话", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.clock.resume();
-  await expect(chipName(page, fourthTab)).toHaveText(TITLE4);
-  await expect(chipName(page, fourthTab)).not.toHaveAttribute("data-title-anim");
+  await landed(chipName(page, fourthTab), TITLE4);
   expect(await crisp(chipName(page, fourthTab))).toBe(true);
   expect(tabId).not.toBe("");
 });
