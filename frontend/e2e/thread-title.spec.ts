@@ -339,6 +339,9 @@ test("新对话发第一句：标签、抬头先写第一句；标题回来三�
   await expect(section).toContainText(Q1);
   // 模型回的原文（假服务商照 `JSON.stringify` 回，没有空格）。
   await expect(section).toContainText(`"title":"${TITLE1}"`);
+  // 那一段比 900 高：窗口拉高再截，「模型返回的原文」那一块也在图里（最后一步，不用拉回去）。
+  await page.setViewportSize({ width: 1440, height: 1600 });
+  await section.scrollIntoViewIfNeeded();
   await shoot(section, "4-调试页-标题那一段.png");
 });
 
