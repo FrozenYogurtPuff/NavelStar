@@ -337,7 +337,11 @@ export const titleMeta = (request: DebugTitleRequest): string => `${titleOutcome
 export function titleRows(request: DebugTitleRequest): OverviewRow[] {
   const usage = request.usage;
   const chosen = [usage.profileName, usage.model].filter((one): one is string => one !== null).join(" · ");
-  const effort = usage.reasoningEffort === null ? "" : ` · 思考深度 ${effortWord(usage.reasoningEffort)}`;
+  /*
+    思考深度是**真发出去的那一档**（be 521cf6e：起标题固定最浅的 low；服务商不认这一格、去掉重发的是 `null`）：一律写出来，`null` 写「不发」（同概览「实际发出的思考深度」）。
+    ~~`null` 就不写~~：那时它是「同这一轮」，现在空着是「这一次没发」，不写就看不出来。
+  */
+  const effort = ` · 思考深度 ${effortWord(usage.reasoningEffort)}`;
   const rows: OverviewRow[] = [
     { key: "outcome", label: "结果", value: titleOutcome(request) },
     { key: "previous", label: "原来的标题", value: request.previousTitle ?? NO_TITLE },

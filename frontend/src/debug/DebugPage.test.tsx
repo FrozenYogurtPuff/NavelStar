@@ -411,13 +411,18 @@ describe("调试页「标题」那一段", () => {
   });
 
   it("没成的一轮：结果写为什么（返回格式不对 / 超时），错误照实写一行；超时没有原文就说没有返回", async () => {
-    detail[TOOLS] = { ...detail[TOOLS], titleRequest: asked({ outcome: "failed", failure: "bad_format", error: "没按格式回：标题：雨夜来信", newTitle: null, response: "标题：雨夜来信" }) };
+    detail[TOOLS] = {
+      ...detail[TOOLS],
+      titleRequest: asked({ outcome: "failed", failure: "bad_format", error: "没按格式回：标题：雨夜来信", newTitle: null, response: "标题：雨夜来信", usage: { ...asked().usage, reasoningEffort: null } }),
+    };
     detail[AFTER] = { ...detail[AFTER], titleRequest: asked({ outcome: "failed", failure: "timeout", error: "20 秒内没有回", newTitle: null, response: null, usage: { ...asked().usage, elapsedMs: 20000 } }) };
     await opened();
     await showRound(TOOLS);
     expect(section("title").querySelector("[data-debug-size]")).toHaveTextContent("失败：返回格式不对");
     fireEvent.click(toggle("title"));
     expect(section("title").querySelector('[data-debug-title-row="error"]')).toHaveTextContent("没按格式回：标题：雨夜来信");
+    // 思考深度是真发出去的那一档（be 521cf6e）：服务商不认、去掉重发的是 null，写「不发」。
+    expect(section("title").querySelector('[data-debug-title-row="model"]')).toHaveTextContent("桩 · model-a · 思考深度 不发");
     await showRound(AFTER);
     expect(section("title").querySelector("[data-debug-size]")).toHaveTextContent("失败：超时 · 20 s");
     expect(within(section("title")).getByText("模型没有返回（超时或出错）。")).toBeInTheDocument();

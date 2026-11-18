@@ -338,7 +338,9 @@ test("新对话发第一句：标签、抬头先写第一句；标题回来三�
   await expect(section.locator('[data-debug-title-row="outcome"]')).toHaveText("已更换");
   await expect(section.locator('[data-debug-title-row="previous"]')).toHaveText("（没有标题）");
   await expect(section.locator('[data-debug-title-row="new"]')).toHaveText(TITLE1);
-  await expect(section.locator('[data-debug-title-row="model"]')).toContainText("model-a");
+  // 起标题那一次固定最浅的思考深度（be 521cf6e）：服务商收到的是 low，调试页写的是真发出去的那一档。
+  expect(provider.titleSeen[0].effort).toBe("low");
+  await expect(section.locator('[data-debug-title-row="model"]')).toHaveText("桩 · model-a · 思考深度 low");
   await expect(section).toContainText("【现在的标题】");
   await expect(section).toContainText(Q1);
   // 模型回的原文（假服务商照 `JSON.stringify` 回，没有空格）。
