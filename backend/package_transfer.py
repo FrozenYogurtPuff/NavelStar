@@ -13,7 +13,8 @@ files remain with the backup or are rebuilt respectively.
 已删除的协作对话（单 35）、历史版本、索引、模型设置各一个勾（`ExportChoice`）。不带的从**导出时的副本**里去掉（`VACUUM INTO` 到临时目录那一套，
 在线的书一个字不动）：
 - 不带协作对话 / 不带已删除的：副本里的协作库删掉那几轮 / 那几条连同它们的提议、提议指着的墓碑、AI 原稿、采纳打的点、挂在那几轮上的记录、交接单、
-  替身那几步（`_strip_conversations`，照单 35 之前真删一轮那一套），压进过那几轮的压缩摘要整份去掉（`_drop_summaries`）；作者自己删东西留的
+  替身那几步（`_strip_conversations`，照单 35 之前真删一轮那一套），压进过那几轮的压缩摘要整份去掉（`_drop_summaries`），沾了那几轮的交接单整张去掉
+  （`_drop_handoffs`），全自动里产出那几轮的那几步、目标那一轮去掉了的那一次全自动整行去掉（`_drop_auto_steps`）；作者自己删东西留的
   墓碑、全局锁定、AI 模式这几样不是对话，照带。删完再 `VACUUM` 一遍：SQLite 删掉的行原样留在空闲页里，不 VACUUM 的话 zip 里照样翻得出那几轮的原文。
 - 调试页那一份记录（`DEBUG_RECORD_TABLES`）：**一律不带**，几个勾怎么选都清空（`_strip_copy`），见那一格的说明。
 - 不带历史：`history/` 整个不进包（索引库和每一份快照）；不带索引：`derived/organizer.sqlite3` 不进包。
@@ -107,7 +108,8 @@ def _strip_conversations(connection: sqlite3.Connection, tables: set[str], *, ke
     """副本里去掉不带的对话：`keep_shown` False 是全部对话都去掉（显示中、已归档、已删除）；`keep_deleted` False 是去掉已删除的（单删的轮次、
     整条删的对话）。一起去掉的：那几轮的提议（`change_set` / `change_item`）、提议的采纳记录指着的墓碑（`tombstone` / `tombstone_spent`）、
     AI 原稿（`change_item_original`）、采纳打的点（`adopt_point`）、所有挂着 `round_id` 的记录、替身挂在那几轮后面的那几步（`auto_step`）、
-    那几轮起草的交接单（整条去掉的连同这条对话的全部，所有挂着 `thread_id` 的）、压进过那几轮的压缩摘要（`_drop_summaries`）。
+    沾了那几轮的交接单（`_drop_handoffs`；整条去掉的连同这条对话的全部，所有挂着 `thread_id` 的）、压进过那几轮的压缩摘要（`_drop_summaries`）、
+    全自动里产出那几轮的那几步和目标那一轮去掉了的那一次全自动（`_drop_auto_steps`）。
     不提交、不 VACUUM（`_strip_copy` 收尾）。"""
     if keep_shown and keep_deleted:
         return
@@ -127,6 +129,9 @@ def _strip_conversations(connection: sqlite3.Connection, tables: set[str], *, ke
         return
     _drop_proposals(connection, tables, threads, rounds)
     _drop_summaries(connection, tables, rounds)
+    # 这两样要在下面按轮次删之前判：要读 `round_auto`、`auto_step` 里挂在被去掉那几轮上的行。
+    _drop_handoffs(connection, tables, rounds)
+    _drop_auto_steps(connection, tables, rounds)
     for table in sorted(tables - {"round", "thread", "change_set", "change_item"}):
         columns = _columns(connection, table)
         if rounds and "round_id" in columns:
@@ -160,6 +165,53 @@ def _drop_summaries(connection: sqlite3.Connection, tables: set[str], rounds: Se
             doomed.append(str(row["id"]))
     if doomed:
         connection.execute(f"DELETE FROM thread_summary WHERE id IN ({_marks(len(doomed))})", doomed)
+
+
+def _drop_handoffs(connection: sqlite3.Connection, tables: set[str], rounds: Sequence[str]) -> None:
+    """交接单（`handoff`）沾了这次去掉的轮次就整张去掉（CONTROL 11-18 定，单子 order-export-deleted-leftovers）：`created_round_id`、
+    `updated_round_id`、`author_words_json` 里任一条的 `roundId`（起草到批准那几轮作者的原话）是去掉的轮次。不只删那几条原话：`handoff_json`
+    只存最后一版，退不回被去掉那一轮之前的样子。原话那几条要一条条看：中间一轮改过、后来又被留下的一轮改了，`updated_round_id` 是留下的那一轮。
+    读不出 `author_words_json` 的也去掉。整条去掉的对话按 `thread_id` 那一支走。"""
+    if not rounds or "handoff" not in tables:
+        return
+    dropped = set(rounds)
+    doomed: list[str] = []
+    for row in connection.execute("SELECT id, created_round_id, updated_round_id, author_words_json FROM handoff"):
+        touched = {str(one) for one in (row["created_round_id"], row["updated_round_id"]) if one is not None}
+        try:
+            words = json.loads(row["author_words_json"])
+        except (TypeError, ValueError):
+            words = None
+        if isinstance(words, list):
+            touched |= {str(one.get("roundId")) for one in words if isinstance(one, dict) and one.get("roundId") is not None}
+        if not isinstance(words, list) or touched & dropped:
+            doomed.append(str(row["id"]))
+    if doomed:
+        connection.execute(f"DELETE FROM handoff WHERE id IN ({_marks(len(doomed))})", doomed)
+
+
+def _drop_auto_steps(connection: sqlite3.Connection, tables: set[str], rounds: Sequence[str]) -> None:
+    """全自动的替身那几步（`auto_step`）里留着的被去掉那几轮的原话，整行去掉（CONTROL 11-18 定，单子 order-export-deleted-leftovers）：
+    - 被去掉的一轮是替身说的（`round_auto` 有它：`run_id`、`step` = k）：产出它的那一行（同一条对话、同一个 `run_id`、`step` = k，`next_json` 里
+      那句就是这一轮作者那一栏的原话）去掉。按 `run_id` + `step` 对，不按 `after_round_id` 往后数（停过、出过错的步数对不齐）。
+    - 一次全自动（`run_id`）里 `step` 最小那一行的 `after_round_id` 是第 0 步那一轮（作者写目标的那一轮，前端 `startAuto` 发的就是目标；每一行的
+      `goal` 都存着这句话）：它被去掉，这一次全自动的 `auto_step` 全部去掉。
+    挂在被去掉那几轮后面的（`after_round_id`）照下面通用那一支去掉。不清成 null / 空串：前端没走过那种形状。"""
+    if not rounds or "auto_step" not in tables:
+        return
+    dropped = sorted(set(rounds))
+    marks = _marks(len(dropped))
+    # 先认哪几次全自动的目标那一轮去掉了，再删产出那几轮的行：先删的话，`step` 最小那一行可能已经不在了，换成挂在被去掉那一轮后面的下一行，
+    # 整次全自动就被误删（单删的是第 1 步替身说的那一轮时）。
+    runs = connection.execute(
+        f"SELECT DISTINCT a.thread_id, a.run_id FROM auto_step a WHERE a.after_round_id IN ({marks}) AND a.step=("
+        f"SELECT MIN(b.step) FROM auto_step b WHERE b.thread_id=a.thread_id AND b.run_id=a.run_id)", dropped).fetchall()
+    if {"round_auto", "round"} <= tables:
+        connection.execute(
+            f"DELETE FROM auto_step WHERE id IN (SELECT a.id FROM auto_step a JOIN round_auto r ON r.run_id=a.run_id AND r.step=a.step "
+            f"JOIN round o ON o.id=r.round_id AND o.thread_id=a.thread_id WHERE r.round_id IN ({marks}))", dropped)
+    for thread_id, run_id in runs:
+        connection.execute("DELETE FROM auto_step WHERE thread_id=? AND run_id=?", (thread_id, run_id))
 
 
 def _drop_proposals(connection: sqlite3.Connection, tables: set[str], threads: Sequence[str], rounds: Sequence[str]) -> None:
