@@ -7,8 +7,10 @@
   **这一轮怎么结束不受它影响**：结束那一拍不等它，它出错、超时也不往这一轮报。
 - **同一条对话同时只一次在飞**（`_Thread`）：上一次还没回来又有一轮结束了，等上一次回来以后只拿最新那一轮再问一次，中间的跳过。两条对话各算各的。
 - **问的什么**（`title_prompt`）：现在的标题（没有写没有）+ 作者这一轮的话 + AI 这一轮的回答（原回复，不是人设改写的；两样都截短，见下面几个常数），不带整条对话。
-  用这一轮作者选的那个模型和设置（`agent.configured_model(choice)` 现建一个、`agent.chat_model_settings` 同一档思考深度），不另挑模型；只发一次、
-  不挂工具、要一段字（`Agent.run`），中转那条路同对话那一次（不回传思考、system 收到开头都碍不着：只有 instructions + 一条 user）。
+  用这一轮作者选的那个模型（`agent.configured_model(choice)` 现建一个），不另挑模型；**思考深度固定最浅那一档**（`TITLE_EFFORT`，CONTROL 11-18 定，
+  同人设改写 `persona.REWRITE_EFFORT`；服务商不认这一格照 `EffortRetryModel` 那一套去掉重发）——~~照这一轮选的那一档发（`chat_model_settings`）~~：起标题只是
+  概括，深思考的模型 20 秒常常不够，超时就永远不换，还白花用量。只发一次、不挂工具、要一段字（`Agent.run`），中转那条路同对话那一次（不回传思考、
+  system 收到开头都碍不着：只有 instructions + 一条 user）。
 - **回什么**：一个 JSON 对象两格——布尔 `keep`（保持）+ 字符串 `title`（新标题）。**不用 Literal、不用工具**：记录里 Literal 参数让一整轮中断过，
   这里只要一段字、自己解析（`parse_answer`）。
 - **后端过一遍**（`decide`）：不保持却给空标题 → 当保持；标题去首尾空白、去整句外面包着的一对引号 / 书名号、换行压成一个空格、超过 24 个字截到 24
@@ -37,6 +39,9 @@ _LOG = logging.getLogger("uvicorn.error")
 
 # 问一次最多等多久（秒，CONTROL 定的 5）。到了就算超时：标题不变，调试页记 timeout。
 TIMEOUT_SECONDS = 20.0
+# 起标题那一次发的思考深度（CONTROL 11-18 定）：只是概括，用最浅的一档（同 `persona.REWRITE_EFFORT`），模型照旧是这一轮那一个；服务商不认这一格的照
+# `EffortRetryModel` 那一套去掉重发（记住这一家，以后不发）。~~照这一轮选的那一档~~：深思考的模型 20 秒常常不够、超时就永远不换。
+TITLE_EFFORT = "low"
 # `wait_title` 最多等多久（秒）：管这一轮的那一次前面可能还有一次在飞（同一条对话同时只一次），最坏两次都等满，再留几秒存。过了回 `pending: true`。
 WAIT_SECONDS = 2 * TIMEOUT_SECONDS + 5.0
 # 给 AI 的要求（CONTROL 定的 1）：16 个字以内；后端收下的超过 24 个字截到 24（按字算）。
@@ -266,6 +271,7 @@ async def _ask(ask: TitleAsk) -> bool:
     from . import agent as agent_module
     from . import settings as settings_module
     from .collab import read_thread_title, save_round_title
+    from .organizer import model_settings
 
     found = await asyncio.to_thread(read_thread_title, ask.package, ask.thread_id)
     if found is None:
@@ -274,6 +280,7 @@ async def _ask(ask: TitleAsk) -> bool:
     prompt = title_prompt(current, ask.user_message, ask.reply)
     started = time.monotonic()
     response: str | None = None
+    model: Any = None
     messages: list[Any] = []
     failure: str | None = None
     error: str | None = None
@@ -284,8 +291,7 @@ async def _ask(ask: TitleAsk) -> bool:
             failure, error = "error", NO_MODEL
         else:
             asker = Agent(model, instructions=INSTRUCTIONS, output_type=str, retries=0)
-            settings = agent_module.chat_model_settings(ask.package, choice=dict(ask.choice) if ask.choice is not None else None)
-            result = await asyncio.wait_for(asker.run(prompt, model_settings=settings), TIMEOUT_SECONDS)
+            result = await asyncio.wait_for(asker.run(prompt, model_settings=model_settings(TITLE_EFFORT)), TIMEOUT_SECONDS)
             response = str(result.output)
             messages = list(result.new_messages())
     except TimeoutError:
@@ -303,11 +309,14 @@ async def _ask(ask: TitleAsk) -> bool:
     else:
         outcome, after = "failed", current
     tokens = _usage(messages)
+    # 真发出去的那一档（`EffortRetryModel` 每一次请求记一笔，服务商不认、去掉重发的那一次是 None）；测试换上的桩没有这一串，记要发的那一档。
+    sent = settings_module.sent_efforts(model) if model is not None else []
+    effort = sent[-1] if sent else TITLE_EFFORT
     record = {
         "outcome": outcome, "failure": failure, "error": error, "previousTitle": current, "newTitle": after,
         "instructions": INSTRUCTIONS, "prompt": prompt, "response": response,
         "usage": {"profileName": ask.selection.get("profileName"), "model": ask.selection.get("model"),
-                  "reasoningEffort": ask.selection.get("reasoningEffort"), **tokens, "elapsedMs": elapsed_ms},
+                  "reasoningEffort": effort, **tokens, "elapsedMs": elapsed_ms},
     }
     if failure is not None:
         _LOG.warning("thread title not changed: thread=%s round=%s failure=%s", ask.thread_id, ask.round_id, failure)

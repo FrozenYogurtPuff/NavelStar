@@ -1919,8 +1919,9 @@ class DebugThisRound(ResponseModel):
 
 
 class DebugTitleUsage(ResponseModel):
-    """起标题那一次用了多少（`collab.round_title`）：用的是这一轮作者选的那个模型（`profileName` / `model` / `reasoningEffort` 同这一轮 `model` 那一格），四样
-    token `null` = 不知道（同 `usage`），`elapsedMs` 是那一次花了多久（超时的是等满的那么久）。**不算进这一轮的 `usage`**。"""
+    """起标题那一次用了多少（`collab.round_title`）：用的是这一轮作者选的那个模型（`profileName` / `model` 同这一轮 `model` 那一格）；`reasoningEffort` 是
+    真发出去的那一档——固定最浅的 `low`（CONTROL 11-18），服务商不认、去掉重发的是 `null`。四样 token `null` = 不知道（同 `usage`），`elapsedMs` 是那一次
+    花了多久（超时的是等满的那么久）。**不算进这一轮的 `usage`**。"""
 
     profile_name: str | None
     model: str | None
