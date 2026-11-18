@@ -3413,3 +3413,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 前端（fe-thread-title）：协作主页第一行写标题、第二行写最新一轮作者的话（去掉「最新：」，1 轮也写；没标题又只一轮时不重复写）；标签栏、协作对话管理、对话页抬头都写标题；没有标题照旧写第一句。AI 真换了标题时那几个字先糊（blur 6px、淡到 0.2，160ms）再逐字打出来（整个最多约 0.72 秒），按钮不糊；减少动态效果直接换；读屏给最终标题；动到一半又换就落最新。调试页那一轮多一段「标题」（思考深度写真发出去的那一档，去掉重发写「不发」）。同一条对话只会有一个标签（同一个页面只有一份），e2e 做成对话一组、主页一组 + 浮窗。
   - 门槛：be g3 @a16b49c PASS；fe worker-gate @a1e1201 PASS（14:58:51 起：ruff 0 / mypy 0 / pytest 5144 覆盖闸过 / verify 8424→8441+1 / e2e 861，✘ 0，e2e 同时跑 6 个 38.1 分），CONTROL 核原始记录不重跑。刀：be 9 把、fe 5 把都咬住。
   - 合入：QUIET_OK 15:52:24 → 备份四本（ts 20261118-155239-before-thread-title，integrity 全 ok）→ ff → 起 8000（15:52:55）；OpenAPI 有新接口；GET /work 200；/agent/threads 21 条都带 title；books_quick_check ALL_OK、history_index_count 四本 quick_check ok；5174 发 threadTitles.ts。
+- **11-18 合入 `34bb451`（作品包里不带调试页那一份记录）**：作者 11-18「都完成并且合并了吗？那就发包吧」；拼好 local-42 待发时查出：调试页每一轮记的「真发给 AI 的那一份」（`request_message` / `request_fixed` 按哈希存、没有轮次列；留下那几轮的 `round_request.history_json` 还指着被删轮次）在不勾「包含协作对话」/ 缺省不勾「包含已删除的协作对话」导出时留在包里。作者选「先修再发」。只改后端。
+  - 后端（be-export-debug）：导出副本里三张调试表一律清空（「全都带」也清）、VACUUM；压进过被去掉那几轮的压缩摘要（`thread_summary.covered_json`）整份去掉（local-41 就有的老口子，属实一起修）；导出前量大小不算调试表。在线的书不动。
+  - 门槛：be worker-gate @34bb451 FAIL（pytest 5151 过、覆盖闸过；vitest pending-plan-chain 1 红、e2e 3 红白屏，20:28 网络切换，锁里复跑都过）→ CONTROL gate.sh @34bb451 PASS（pytest 5151、verify 8441+1 + schema、e2e 861 ✘ 0，42.9 分）。刀 5 把都咬住。
+  - 合入：QUIET_OK 21:53:08 → 备份四本（ts 20261118-215320-before-export-debug，integrity 全 ok）→ ff → 起 8000（21:53:39）；GET /work 200、OpenAPI 175 条；books_quick_check ALL_OK、history_index_count 四本 ok。
+  - 另查出两处老的（交接单在被删那一轮改过 / 批准过、全自动那几步的目标和下一句）：不挡 local-42、更新说明写进已知问题；派 be EXPORTLEFT（order-export-deleted-leftovers.md）。
