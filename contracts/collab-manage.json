@@ -23,14 +23,14 @@
   "list": {
     "method": "get",
     "path": "/agent/manage/threads",
-    "query": {"status": "shown / archived / deleted，不带是全部", "q": "按第一句搜（最早那一轮作者的话，含已删除的那一轮），不分大小写，不带是不筛"},
-    "item": ["threadId", "status", "statusAt", "focus", "createdAt", "updatedAt", "roundCount", "deletedRoundCount", "firstMessage", "lastMessage"],
-    "note": "最近说过的在前（updatedAt）。roundCount 是显示中的轮次，deletedRoundCount 是单删的轮次（整条已删除的那一条，它的轮次算在 roundCount 里、看 status）。statusAt 是最近一次换状态那一刻（从没换过是 null）。firstMessage 至多 200 字。lastMessage（单 37，作者 11-11：列表里那一行的小字）是最新一轮**没单删的**作者原话，同样至多 200 字；一轮都没有是 null。这本书还没聊过（没有协作库）是 []。"
+    "query": {"status": "shown / archived / deleted，不带是全部", "q": "按第一句搜（最早那一轮作者的话，含已删除的那一轮），也按 AI 起的标题搜（作者 11-18），不分大小写，不带是不筛"},
+    "item": ["threadId", "status", "statusAt", "focus", "createdAt", "updatedAt", "roundCount", "deletedRoundCount", "firstMessage", "lastMessage", "title", "titleAt"],
+    "note": "最近说过的在前（updatedAt）。roundCount 是显示中的轮次，deletedRoundCount 是单删的轮次（整条已删除的那一条，它的轮次算在 roundCount 里、看 status）。statusAt 是最近一次换状态那一刻（从没换过是 null）。firstMessage 至多 200 字。lastMessage（单 37，作者 11-11：列表里那一行的小字）是最新一轮**没单删的**作者原话，同样至多 200 字；一轮都没有是 null。title / titleAt（作者 11-18，单子 order-ai-thread-title）是 AI 起的标题和最近一次换标题那一刻，还没起过是 null。这本书还没聊过（没有协作库）是 []。"
   },
   "read": {
     "method": "get",
     "path": "/agent/manage/threads/{thread_id}",
-    "response": ["threadId", "status", "statusAt", "focus", "rounds", "handoffs", "modeChanges"],
+    "response": ["threadId", "status", "statusAt", "focus", "rounds", "handoffs", "modeChanges", "title", "titleAt"],
     "roundExtra": ["deleted", "deletedAt"],
     "note": "什么状态都能读（时间线上点对话名也开这里）。rounds 是全部轮次，按原来的先后；每一轮同 GET /agent/threads/{thread_id} 那一轮，多 deleted（这一轮看不见：单删的，或者整条已删除）、deletedAt（单删那一刻，整条删的是 null）。handoffs 全带。没有这条对话 404。这一轮的提议用 GET /change-sets?threadId=…&includeDeleted=true 和 GET /change-sets/{set_id}/items?includeDeleted=true 读，每一组的 deleted 标着它在不在已删除里。"
   },

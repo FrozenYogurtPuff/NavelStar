@@ -82,6 +82,24 @@ def _coverage_gate_state(session: pytest.Session) -> tuple[bool, str]:
     return True, ""
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line("markers", "thread_titles: 这一份测试要后端照常在一轮结束以后另问一次标题（`no_thread_titles_unless_asked`）")
+
+
+@pytest.fixture(autouse=True)
+def no_thread_titles_unless_asked(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """一轮正常结束以后后端另问一次标题（作者 11-18，`thread_title.after_round`）：缺省不问，标了 `thread_titles` 的测试才问。
+
+    起标题那一次在这一轮结束以后的下一拍才发、不流式、不带工具，问的是那一刻的 `configured_model`。别的测试里那几个假服务商把「不带工具」的请求都当成
+    交接写正文 / 读章顺手写摘要（`test_writer_handoff.Providers` 之类十来处），它就混进去、吃掉一份稿子；什么时候混进去看时机——同一份
+    `test_writer_handoff.py` 那三条在 ab5ec04 的全量里过了、在 5c71b16 的门槛里红了（单子 order-ai-thread-title 报告第 8 节）。
+    起标题自己的规矩在 `test_thread_title.py`（标了 `thread_titles`）里守；e2e 照常问（假服务商认得它）。"""
+    if request.node.get_closest_marker("thread_titles") is None:
+        from backend import thread_title
+
+        monkeypatch.setattr(thread_title, "after_round", lambda *_args, **_kwargs: None)
+
+
 @pytest.fixture(autouse=True)
 def isolate_user_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
     """Make even tests that forget their own settings override harmless."""
