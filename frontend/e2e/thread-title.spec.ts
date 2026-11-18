@@ -20,6 +20,7 @@ import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
   3. 减少动态效果：直接是新标题，不经过模糊。
   4. 动到一半又来一个新标题：最后是后来那个、不糊；动的过程中「‹ 列表」「＋ 新对话」点得了（只糊标题那几个字）。
   5. 老对话（从没起过标题）：第一行是第一轮作者的话；两轮的第二行是最新那一句、不带「最新：」。
+  6. 列表比「问标题那一条」先回来、已经带着新标题（那一条在浏览器这一头压住）：三处停在旧标题，等它回来再动。
 
   「动到一半」那几处拿 Playwright 的时钟停住页面里的定时器（`page.clock.pauseAt`）：动效的每一步是 `setTimeout` 排的，停住了就一直停在那一拍上，量完再放。
 
@@ -160,10 +161,13 @@ async function recordAnims(page: Page): Promise<void> {
     new MutationObserver((records) => {
       for (const record of records) {
         const el = record.target as Element;
+        /*
+          按每一条记录认，不按回调那一刻的值认：动效一开始就被当场落下（同一拍加上又拿掉）时，回调那一刻属性已经没了，~~读当前值是 blur 才算开始~~ 就漏掉了
+          （刀 k3 第一遍 @2456f04：减少动态效果那一道只拿掉一半，加上又拿掉，这里没看见）。属性从没有到有 = 开始了一次（开始总是 blur）。
+        */
         if (record.attributeName === "data-title-anim") {
-          const now = el.getAttribute("data-title-anim");
-          if (now === "blur" && record.oldValue !== "blur") log.starts.push({ place: placeOf(el), to: el.querySelector(".sr-only")?.textContent ?? "" });
-          if (now === null && record.oldValue !== null) log.ends.push({ place: placeOf(el), text: el.textContent ?? "" });
+          if (record.oldValue === null) log.starts.push({ place: placeOf(el), to: el.querySelector(".sr-only")?.textContent ?? el.textContent ?? "" });
+          if (el.getAttribute("data-title-anim") === null && record.oldValue !== null) log.ends.push({ place: placeOf(el), text: el.textContent ?? "" });
         }
         if (record.attributeName === "data-title-typed") {
           const owner = el.closest("[data-title-anim]");
@@ -421,6 +425,52 @@ test("第二轮 AI 换了标题：对话在右组、主页在左组，三处当�
   await landed(rowFirst(left, thread.threadId), TITLE3);
   expect(await crisp(headerIn(win))).toBe(true);
   expect(new Set((await anims(page)).starts.map((one) => one.place))).toEqual(new Set(["header", "home"]));
+});
+
+/*
+  一轮结束那一下，列表可能比「问标题那一条」先回来、已经带着新标题（后端起完标题、问的那一条还在路上）。这时三处要停在旧标题上，等问的那一条回来再先糊后打字——
+  先换上了，那一条回来就没得动（`threadTitles.ts` 头上「问着的时候列表读到的不算数」）。问的那一条在浏览器这一头压住：后端那一份照常回（`route.fetch`），放了才交给页面。
+*/
+test("列表比问标题那一条先回来（那一条压在路上）：三处停在旧标题，等它回来再先糊后打字", async ({ page, world, provider }) => {
+  test.setTimeout(180_000);
+  await useFakeModel(world, provider);
+  await recordAnims(page);
+  provider.title(titlesBySaid([[Q1, { keep: false, title: TITLE1 }], [Q2, { keep: false, title: TITLE2 }]]));
+  let holding = false;
+  let releaseAsk: () => void = () => undefined;
+  const askReleased = new Promise<void>((done) => {
+    releaseAsk = done;
+  });
+  await page.route("**/runs/*/title", async (route) => {
+    const response = await route.fetch();
+    if (holding) await askReleased;
+    await route.fulfill({ response });
+  });
+  await openChapter3(page);
+  const right = group(page, "right");
+  const left = group(page, "left");
+  await say(right, Q1);
+  await landed(headerIn(right), TITLE1);
+  const tabId = (await bar(page, "right").getByRole("tab", { name: TITLE1, exact: true }).getAttribute("data-tab-id"))!;
+  await landed(chipName(page, tabId), TITLE1);
+  const thread = (await listed(world, Q1))!;
+
+  // 第二轮：后端起完了标题（读后端那一份已经是 TITLE2），问的那一条压在路上；这时左组开主页，列表读回来就是 TITLE2。
+  holding = true;
+  await say(right, Q2);
+  await expect.poll(async () => (await listed(world, Q1))?.title, { timeout: 30_000 }).toBe(TITLE2);
+  await homeOnLeft(page);
+  await expect(left.locator(`[data-thread-row="${thread.threadId}"]`)).toBeVisible();
+  await clearAnims(page);
+  for (const place of [headerIn(right), chipName(page, tabId), rowFirst(left, thread.threadId)]) await expect(place).toHaveText(TITLE1);
+
+  // 放那一条：三处这时才换、都动。
+  releaseAsk();
+  for (const place of [headerIn(right), chipName(page, tabId), rowFirst(left, thread.threadId)]) {
+    await landed(place, TITLE2);
+    expect(await crisp(place)).toBe(true);
+  }
+  expect(new Set((await anims(page)).starts.map((one) => one.place))).toEqual(new Set(["header", "tab", "home"]));
 });
 
 test("减少动态效果：标题回来直接是新标题——三处都不经过模糊、不打字", async ({ page, world, provider }) => {
