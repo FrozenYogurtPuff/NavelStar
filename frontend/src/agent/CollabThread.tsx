@@ -585,12 +585,14 @@ const RUN_META_WAITS = [0, 250, 500, 1000, 2000, 4000];
 const RUN_TITLE_ASKS = 3;
 
 /**
- * 一轮结束以后问这一轮之后的标题（作者 11-18，单子 order-ai-thread-title；iface 第 3 节）：**发这一轮的那一格**问，不挡任何东西（作者照样接着说），问着的时候
- * 列表读到的标题不算数（`threadTitles.ts` 头上）。回来了交给 `threadTitles`：`changed` 才算换（各处做动效），没换就对一下现在的标题。这一格卸了（关掉标签、
- * 切走）照样问完：标题是这一页一份，主页那一条、别处那个标签还要它。问不成（连不上、认不出）标题不动，不报错。
+ * 一轮结束以后问这一轮之后的标题（作者 11-18，单子 order-ai-thread-title；iface 第 3 节）：**发这一轮的那一格**问，不挡任何东西（作者照样接着说）。回来了交给
+ * `threadTitles`：`changed` 才算换（各处做动效），没换就对一下现在的标题。这一格卸了（关掉标签、切走）照样问完：标题是这一页一份，主页那一条、别处那个标签还要它。
+ * 问不成（连不上、认不出）标题不动，不报错。
+ *
+ * 「列表读到的不算数」那一段（`beginTitleAsk`）在**这一轮发出去那一下**就开始（`onRun`），不在这里：脚本模型起标题几乎当场就完，一轮结束那一下主页的列表重读
+ * 可能比这里先回来、带着新标题——先换上了，这里回来就没得动（e2e thread-title 第二条 @0caed9c 红过：抬头、标签没动，主页那一条动了）。这里只收尾（`endTitleAsk`）。
  */
 async function askRunTitle(threadId: string, runId: string): Promise<void> {
-  beginTitleAsk(threadId);
   let answer: Awaited<ReturnType<typeof loadRunTitle>> = null;
   try {
     for (let asked = 0; asked < RUN_TITLE_ASKS; asked += 1) {
@@ -946,6 +948,8 @@ function PinnedThread({
    * 上——同 `sentContexts` 按位置配回。这一轮回完，按它去要用量和模型（`loadRunMeta`）：后端存这一轮用的 id 是自己起的，前端只知道这一个。
    */
   const sentRunIds = useRef<(string | null)[]>([]);
+  /** 发出去了、还没收尾的那几轮（`onRun` 记，一轮结束那一下交给 `askRunTitle` 或者直接收掉）：每一个都配一次 `beginTitleAsk` / `endTitleAsk`。 */
+  const titleHolds = useRef<string[]>([]);
   /** 第 n 次发送那一轮回完后要回来的用量和模型（`roundUsage.ts`），按位置配回；还没要回来是 `null`（气泡上不画）。 */
   const [sentMeta, setSentMeta] = useState<readonly (RoundMeta | null)[]>([]);
   /** 这一格还挂着没有：要用量是这一轮回完之后的事，要回来时这一格可能已经卸了。挂上那一下置真（StrictMode 先卸再挂）。 */
@@ -971,6 +975,9 @@ function PinnedThread({
         onRun: (runId) => {
           const at = sentRunIds.current.length - 1;
           if (at >= 0) sentRunIds.current = sentRunIds.current.map((one, index) => (index === at ? runId : one));
+          // 这一轮发出去了：到它结束、问完标题之前，列表读到的标题不算数（`askRunTitle` 头上）。
+          beginTitleAsk(threadId);
+          titleHolds.current.push(runId);
         },
       }),
     [threadId],
@@ -1580,9 +1587,17 @@ function PinnedThread({
     if (roundEnds === 0) return;
     const at = sentRunIds.current.length - 1;
     const runId = at >= 0 ? sentRunIds.current[at] : null;
-    if (runId === null || runId === undefined) return;
+    // 发出去了还没收尾的那几轮：这一轮交给 `askRunTitle`（它收尾），别的（不会：一轮一轮来）直接收掉，不留着挡列表。
+    const held = titleHolds.current.splice(0);
+    for (const one of held) if (one !== runId) endTitleAsk(threadId, null);
+    if (runId === null || runId === undefined || !held.includes(runId)) return;
     void askRunTitle(threadId, runId);
   }, [roundEnds, threadId]);
+  // 卸了（一轮没结束就没了）：还挡着的那几轮收掉。
+  useEffect(() => {
+    const holds = titleHolds;
+    return () => holds.current.splice(0).forEach(() => endTitleAsk(threadId, null));
+  }, [threadId]);
 
   /*
     交接单（作者 10-26 再改：先写交接单给作者看、能多轮改，批准了才写）：这条对话的全部交接单，**活的那一份**（`GET …/handoffs`）。卡上画的是它，不是写交接单

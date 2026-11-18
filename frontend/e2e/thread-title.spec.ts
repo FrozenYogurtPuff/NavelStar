@@ -299,7 +299,8 @@ test("新对话发第一句：标签、抬头先写第一句；标题回来三�
   await expect(page.locator('[data-collab-view="live"]:not([hidden]) [data-collab-title]').filter({ visible: true })).toHaveText([TITLE1]);
   expect((await anims(page)).starts).toEqual([]);
 
-  // —— 管理页：按标题搜得到；那一行标题是 AI 起的、小字是那一句 ——
+  // —— 管理页：按标题搜得到；那一行标题是 AI 起的、小字是那一句（这条对话刚挪到了左组：先「‹ 列表」回主页）——
+  await headerButton(group(page, "left"), "列表").click();
   await group(page, "left").getByRole("button", { name: "打开协作对话管理" }).click();
   const manage = page.getByRole("dialog", { name: "协作对话管理" });
   await expect(manage).toBeVisible();
