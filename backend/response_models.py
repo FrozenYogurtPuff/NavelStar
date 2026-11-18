@@ -365,6 +365,10 @@ class AgentThreadSummary(ResponseModel):
     # 最新一轮没单删的作者原话（多标签页第二期，CONTROL 11-16；同「协作对话管理」的 `lastMessage`，单 37）：截 200 字；一轮都没有是 null。
     # 真可选（`X | None = None`）：生成的 schema.ts 里是可选的一格，旧前端不认它也照样读得动。
     lastMessage: str | None = None
+    # AI 起的标题（作者 11-18，单子 order-ai-thread-title，`thread_title.py`）：还没起过（第一轮的还没回来、老对话从没生成过）是 null，前端照旧写第一句。
+    # `titleAt` 是最近一次换标题那一刻。读到的是现在的标题，不说「刚换了」——刚换了没有看 `GET …/runs/{run_id}/title` 的 `changed`。真可选，同 `lastMessage`。
+    title: str | None = None
+    titleAt: str | None = None
 
 
 class RevisionResponse(ResponseModel):

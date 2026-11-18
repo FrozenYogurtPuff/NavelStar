@@ -24,6 +24,7 @@ from .collab import (
     _round_view,
     active_summary,
     list_managed_threads,
+    title_request_view,
 )
 from .context_length import estimate_tokens
 from .context_list import ENDED_HEADING, NOT_YET_HEADING, SEND_HEADINGS
@@ -244,6 +245,8 @@ def debug_round(package: str | Path, round_id: str) -> dict[str, Any]:
         tool_rows = conn.execute("SELECT tool_name, arguments_json, result_json FROM tool_call WHERE round_id=? ORDER BY id",
                                  (round_id,)).fetchall()
         record = conn.execute("SELECT * FROM round_request WHERE round_id=?", (round_id,)).fetchone()
+        # 起标题那一次（作者 11-18）：单独一段，不和主请求混在一起，用量也不算进 `overview.usage`。
+        title_request = title_request_view(conn, round_id)
         state = _record_state(record)
         fixed = messages = None
         if state == "recorded":
@@ -316,7 +319,7 @@ def debug_round(package: str | Path, round_id: str) -> dict[str, Any]:
         "roundId": round_id, "threadId": thread_id, "number": numbers.get(round_id),
         "deleted": bool(view.get("deleted")), "recorded": state, "recordNote": RECORD_NOTES[state],
         "overview": overview, "systemPrompt": system_prompt, "tools": tools, "context": context,
-        "history": history_out, "thisRound": this_round, "raw": raw,
+        "history": history_out, "thisRound": this_round, "raw": raw, "titleRequest": title_request,
     }
     return _masked(package, out)
 

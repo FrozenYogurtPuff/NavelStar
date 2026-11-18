@@ -192,6 +192,41 @@ export type PersonaPlan = { reply?: string; fail?: "empty" | { status: number; b
 /** 人设改写那几次请求：`text` 是整份消息拼起来，`tools` 应该是空的。 */
 export type PersonaSeen = { at: number; model: string; tools: string[]; text: string };
 
+/**
+ * 起标题那一次怎么回（单子 order-ai-thread-title；后端 `backend/thread_title.py`：一轮正常结束以后另问一次，不流式、不带工具，user 那一条里有「【现在的标题】」
+ * 「【作者这一轮说的话】」「【AI 这一轮的回答】」）。`{ keep, title }`：照原样回 `{"keep": …, "title": …}` 那个 JSON；`{ raw }`：原样回这段字（拿来做
+ * 「没按格式回」）；`{ fail }`：照出错的样子回（同 `fail`）。缺省是 `{ keep: true, title: "" }`——新对话照旧没有标题，原有的用例一个都不受影响。
+ */
+export type TitlePlan = { keep: boolean; title?: string } | { raw: string } | { fail: ChatFailureMode };
+/** 起标题那几次请求：问的哪个模型、思考深度、问的时候的标题（「（还没有标题）」是 `null`）、作者这一轮的话、AI 这一轮的回答（都是发过来的样子，长的截过）、请求关掉没有。 */
+export type TitleSeen = {
+  at: number;
+  model: string;
+  effort: string | null;
+  current: string | null;
+  said: string;
+  reply: string;
+  text: string;
+  closed: boolean;
+};
+
+/** 拆回起标题那一次的 user 那一条（`thread_title.title_prompt` 的三段）。 */
+function titlePromptOf(text: string): Pick<TitleSeen, "current" | "said" | "reply"> {
+  const between = (head: string, next: string | null) => {
+    const from = text.indexOf(`${head}\n`);
+    if (from === -1) return "";
+    const start = from + head.length + 1;
+    const end = next === null ? -1 : text.indexOf(`\n\n${next}`, start);
+    return end === -1 ? text.slice(start) : text.slice(start, end);
+  };
+  const current = between("【现在的标题】", "【作者这一轮说的话】");
+  return {
+    current: current === "（还没有标题）" ? null : current,
+    said: between("【作者这一轮说的话】", "【AI 这一轮的回答】"),
+    reply: between("【AI 这一轮的回答】", null),
+  };
+}
+
 /** 写交接单那一次工具调用的 id（对话那一边认「这条对话里写过交接单没有」）。 */
 const HANDOFF_CALL_ID = "call-draft-handoff";
 
@@ -269,6 +304,16 @@ export type FakeChatProvider = {
   holdPersona(): void;
   /** 放闸：停着的人设改写那几次接着说。 */
   releasePersona(): void;
+  /**
+   * 起标题那一次怎么回（`null` 还原成缺省：保持 + 空标题，新对话就没有标题）。给一个函数就每一次照它问到的那一份现算（连着几轮各回各的）。
+   */
+  title(plan: TitlePlan | ((asked: TitleSeen) => TitlePlan) | null): void;
+  /** 起标题那几次请求，按到达先后（不进 `seen`：那是对话那几次）。 */
+  readonly titleSeen: TitleSeen[];
+  /** 之后到的起标题那一次先停在闸上（后端那一头就是「这一轮已经结束、标题还没回来」）。 */
+  holdTitle(): void;
+  /** 放闸：停着的起标题那几次回话，之后的也不再停。 */
+  releaseTitle(): void;
   /** 放闸：停着的索引那几次回话，之后的也不再停。 */
   releaseOrganizer(): void;
   close(): Promise<void>;
@@ -383,6 +428,10 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
   const personaSeen: PersonaSeen[] = [];
   let holdingPersona = false;
   const personaWaiting: (() => void)[] = [];
+  let titlePlan: TitlePlan | ((asked: TitleSeen) => TitlePlan) | null = null;
+  const titleSeen: TitleSeen[] = [];
+  let holdingTitle = false;
+  const titleWaiting: (() => void)[] = [];
 
   const answer = async (request: IncomingMessage, response: ServerResponse, raw: string) => {
     const body = JSON.parse(raw) as {
@@ -471,6 +520,52 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
       单 33 第二步）。照不流式回一份 `chat.completion`，话同对话那一次缺省的「收到（模型名）。」，用量照 `usage` 给的带。~~落到最下面那一支回流式~~：
       不流式的客户端读不了 SSE，后端记成「模型那边出错了」、这次不换。`pace` 的那一截照样停（e2e 要看得见「正在压」）。不进 `seen`（那是对话那几次）。
     */
+    /*
+      起标题那一次（`backend/thread_title.py` 的 `title_prompt`）：不带工具、不流式，user 那一条里有「【现在的标题】」。排在压缩写摘要那两支前面（它也是不流式、
+      不带工具的），不进 `seen`（那是对话那几次）。照 `titlePlan` 回，缺省保持 + 空标题。
+    */
+    const titleText = tools.length === 0 ? lastUserText(body.messages ?? []) : "";
+    if (titleText.includes("【现在的标题】") && titleText.includes("【AI 这一轮的回答】")) {
+      const asked: TitleSeen = {
+        at: Date.now(),
+        model: body.model,
+        effort: body.reasoning_effort ?? null,
+        ...titlePromptOf(titleText),
+        text: titleText,
+        closed: false,
+      };
+      titleSeen.push(asked);
+      request.on("close", () => {
+        if (!response.writableEnded) asked.closed = true;
+      });
+      if (holdingTitle) await new Promise<void>((done) => titleWaiting.push(done));
+      if (response.destroyed) return;
+      const plan = typeof titlePlan === "function" ? titlePlan(asked) : (titlePlan ?? { keep: true, title: "" });
+      if ("fail" in plan) {
+        if (plan.fail === "empty") {
+          response.writeHead(200, { "Content-Type": "application/json" });
+          response.end(JSON.stringify({ id: "fake-title", object: "chat.completion", created: 0, model: body.model, choices: [] }));
+        } else {
+          response.writeHead(plan.fail.status, { "Content-Type": "application/json" });
+          response.end(JSON.stringify(plan.fail.body));
+        }
+        return;
+      }
+      const content = "raw" in plan ? plan.raw : JSON.stringify({ keep: plan.keep, title: plan.title ?? "" });
+      const name = served ?? body.model;
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(
+        JSON.stringify({
+          id: "fake-title",
+          object: "chat.completion",
+          created: 0,
+          model: name,
+          choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content } }],
+          ...(usage === null ? {} : { usage }),
+        }),
+      );
+      return;
+    }
     if (body.stream !== true && tools.length === 0 && summaryFailing) {
       // `failSummary(true)`：压缩写摘要那一次出错（单 33 第二步返修 a）——照上面说的那种回法（流式回给不流式的客户端，后端读不了），对话那一次照常。
       await pause(rhythm.speaking);
@@ -774,6 +869,17 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
       holdingPersona = false;
       for (const done of personaWaiting.splice(0)) done();
     },
+    title: (plan) => {
+      titlePlan = plan;
+    },
+    titleSeen,
+    holdTitle: () => {
+      holdingTitle = true;
+    },
+    releaseTitle: () => {
+      holdingTitle = false;
+      for (const done of titleWaiting.splice(0)) done();
+    },
     close: () =>
       new Promise<void>((done) => {
         for (const go of waiting.splice(0)) go();
@@ -781,6 +887,7 @@ export async function startFakeChatProvider(models: readonly string[]): Promise<
         for (const go of organizerWaiting.splice(0)) go();
         for (const go of writerWaiting.splice(0)) go();
         for (const go of personaWaiting.splice(0)) go();
+        for (const go of titleWaiting.splice(0)) go();
         server.closeAllConnections();
         server.close(() => done());
       }),

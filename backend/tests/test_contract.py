@@ -203,8 +203,9 @@ def test_openapi_schema_is_exportable(seeded: Path) -> None:
 # This checks only declared OpenAPI shapes, not runtime response keys; 368ae4e
 # demonstrated that declaration and implementation can drift independently.
 # 「协作对话管理」列表里的一项，同归档 / 取消归档 / 撤回删除回的那一条（单 35）。
+# AI 起的标题（作者 11-18，单子 order-ai-thread-title）：`title` / `titleAt`，同协作主页那一份。
 MANAGED_SUMMARY = {"threadId", "status", "statusAt", "focus", "createdAt", "updatedAt", "roundCount", "deletedRoundCount", "firstMessage",
-                   "lastMessage"}
+                   "lastMessage", "title", "titleAt"}
 
 
 def test_write_responses_describe_contract_shapes(
@@ -215,7 +216,7 @@ def test_write_responses_describe_contract_shapes(
     expected = {
         ("post", "/agent/chat"): ("Response", set()),
         # 交接单（作者 10-26 再改，单子 order-be-writer-model）：整条对话顶层也带一份。
-        ("get", "/agent/threads/{thread_id}"): ("AgentThread", {"threadId", "focus", "rounds", "handoffs"}),
+        ("get", "/agent/threads/{thread_id}"): ("AgentThread", {"threadId", "focus", "rounds", "handoffs", "title", "titleAt"}),
         # 这条对话现在多长（单 33 第一步 ②，合同 contracts/long-chat-1.json）。
         ("get", "/agent/threads/{thread_id}/length"): ("ThreadLength", {
             "tokens", "source", "estimatedTokens", "calibration", "roundTokens", "limit", "limitSource", "lines", "compaction"}),
@@ -247,19 +248,21 @@ def test_write_responses_describe_contract_shapes(
             "id", "threadId", "version", "editedBy", "status", "createdRoundId", "updatedRoundId", "handoff", "proposalItemId", "lastError",
             "unrecordedProse",
         }),
-        ("get", "/agent/threads"): ("AgentThreadSummary", {"threadId", "focus", "createdAt", "updatedAt", "roundCount", "firstMessage", "lastMessage"}),
+        ("get", "/agent/threads"): ("AgentThreadSummary", {"threadId", "focus", "createdAt", "updatedAt", "roundCount", "firstMessage", "lastMessage",
+                                                         "title", "titleAt"}),
         # 删整条对话 / 删一轮（作者 10-07）：删了几轮、几条提议。
         ("delete", "/agent/threads/{thread_id}"): ("CollabDeleteResponse", {"deletedRounds", "deletedItems"}),
         ("delete", "/agent/threads/{thread_id}/rounds/{round_id}"): ("CollabDeleteResponse", {"deletedRounds", "deletedItems"}),
         # 「协作对话管理」（EXP-BATCH15 单 35，合同 contracts/collab-manage.json）。
         ("get", "/agent/manage/threads"): ("ManagedThreadSummary", MANAGED_SUMMARY),
-        ("get", "/agent/manage/threads/{thread_id}"): ("ManagedThread", {"threadId", "status", "statusAt", "focus", "rounds", "handoffs", "modeChanges"}),
+        ("get", "/agent/manage/threads/{thread_id}"): ("ManagedThread", {"threadId", "status", "statusAt", "focus", "rounds", "handoffs", "modeChanges",
+                                                                          "title", "titleAt"}),
         # 调试页（作者 11-15 开发者模式，单子 order-debug-mode 第 3 节）：只读三个。
         ("get", "/agent/debug/threads"): ("DebugThreads", {"info", "threads"}),
         ("get", "/agent/debug/rounds"): ("DebugRounds", {"threadId", "status", "rounds"}),
         ("get", "/agent/debug/round"): ("DebugRound", {
             "roundId", "threadId", "number", "deleted", "recorded", "recordNote", "overview", "systemPrompt", "tools", "context", "history",
-            "thisRound", "raw"}),
+            "thisRound", "raw", "titleRequest"}),
         ("post", "/agent/manage/threads/{thread_id}/archive"): ("ManagedThreadSummary", MANAGED_SUMMARY),
         ("post", "/agent/manage/threads/{thread_id}/unarchive"): ("ManagedThreadSummary", MANAGED_SUMMARY),
         ("post", "/agent/manage/threads/{thread_id}/restore"): ("ManagedThreadSummary", MANAGED_SUMMARY),
@@ -279,6 +282,8 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/agent/threads/{thread_id}/auto-step/stop"): ("AutoStepStopResponse", {"stopped", "adopted"}),
         # 等这一轮在后端收完（同一单第二条）：收完了没有、这一轮 AI 采纳成了哪几条。
         ("get", "/agent/threads/{thread_id}/runs/{run_id}/settled"): ("AgentRunSettled", {"runId", "settled", "adopted"}),
+        # 这一轮之后 AI 起的标题（作者 11-18，单子 order-ai-thread-title）：现在的标题、换没换、还在等没有。
+        ("get", "/agent/threads/{thread_id}/runs/{run_id}/title"): ("AgentRunTitle", {"threadId", "runId", "title", "titleAt", "changed", "pending"}),
         ("get", "/change-sets"): ("ChangeSetView", {"id", "threadId", "roundId", "createdAt", "status"}),
         ("get", "/change-sets/{set_id}/items"): (
             "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId", "versionRootId", "versionNumber"}

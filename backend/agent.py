@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from pydantic_ai import RunContext
 
 from . import adopt as adopt_module
-from . import ai_decisions, auto_retry
+from . import ai_decisions, auto_retry, thread_title
 from . import compaction as compaction_module
 from .adopt import STATUS_WORDS as ADOPT_STATUS_WORDS
 from .agent_tools import (
@@ -3802,6 +3802,14 @@ async def wait_run_settled(package: str, thread_id: str, run_id: str) -> dict[st
     return {"runId": run_id, "settled": settled, "adopted": adopted}
 
 
+def _reply_text(messages: Sequence[Any]) -> str:
+    """这一轮 AI 说的话（原回复，不是人设改写的）：每一次回复里的文字块按先后、块与块之间空一行。起标题那一次用（`thread_title`）。"""
+    from pydantic_ai.messages import ModelResponse, TextPart
+
+    return "\n\n".join(part.content.strip() for message in messages if isinstance(message, ModelResponse)
+                       for part in message.parts if isinstance(part, TextPart) and part.content.strip())
+
+
 def _without_unanswered_calls(messages: list[Any]) -> tuple[list[Any], bool]:
     """停掉的那一轮存下去之前：没拿到结果的工具调用拿掉（作者 2026-10-15 停止回复：「停在一条提议正写到一半的时候：要么那一条完整记下，
     要么完全没有，不许留半截」）。
@@ -4679,8 +4687,13 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         deps.record_late(lambda entry: append_round_tool_call(package, round_id, entry))
         log_round_usage(thread_id, round_id, messages)
 
+    # 这一轮正常跑完、存下了（`on_complete`）：回答的原文留给起标题那一次（作者 11-18，`thread_title`）。停掉、出错的轮 `on_complete` 不来，这里是空的。
+    completed_reply: list[str] = []
+
     async def on_complete(result: Any) -> None:
-        persist_round(list(result.new_messages()), deps.close())
+        messages = list(result.new_messages())
+        persist_round(messages, deps.close())
+        completed_reply.append(_reply_text(messages))
 
     # 缓存键按脉络 id 给：同一条脉络的每一轮落到服务商同一份缓存上（`chat_model_settings` 头上）。
     model_settings = chat_model_settings(package, cache_key=thread_id, choice=choice)
@@ -4758,6 +4771,9 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         clear_round_running(package, thread_id, round_id)
         return response
     finished = False
+    # 回包读到了头 / 作者停在了半路（起标题那一下看，`cleared`）。
+    streamed_to_end = stopped_at_end = False
+    loop = asyncio.get_running_loop()
 
     def finish() -> None:
         # 这一轮收尾（一轮只收一次）：批准的那一张还在「正在写」就放回待批准、这一轮划掉。生成器自己的 finally 存完调它；生成器没开始跑、或者停在
@@ -4773,6 +4789,13 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         deps.after_writes(cleared)
 
     def cleared() -> None:
+        # 起标题（作者 11-18，单子 order-ai-thread-title）：这一轮正常结束才问——记账、落盘、结束事件都发完了（`streamed_to_end`：回包读到了头），停掉、
+        # 出错的不问；只换一张卡的轮（继续抽卡、使用新版重做，带 `derivedFromItemId`）不问。在划掉「在跑」之前挂上：前端按 runId 来问
+        # （`GET …/runs/{run_id}/title`）时先等这一轮收完，收完时这一轮该等的那一次已经记下了。真去问在事件循环的下一拍，这一下不等它。
+        if completed_reply and streamed_to_end and not stopped_at_end and derived_item_id is None:
+            thread_title.after_round(thread_title.TitleAsk(
+                package=package, thread_id=thread_id, round_id=round_id, user_message=user_message, reply=completed_reply[0],
+                choice=choice, selection=selection), request_run_id, loop)
         clear_round_running(package, thread_id, round_id)
         # 划掉以后看这条对话过没过自动线，过了就在后台压（单 33 第二步，`compaction.after_round`：作者看回答时做完，下一句不等）。
         compaction_module.after_round(package, thread_id, deps.request_sizes[-1] if deps.request_sizes else None, selection)
@@ -4788,6 +4811,7 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         # 照存。**参数流到一半的那一次工具调用不存**（`_without_unanswered_calls`）：它没跑过，存下来界面上就是一条没头没尾的「提议」。
         from pydantic_ai import capture_run_messages
 
+        nonlocal streamed_to_end, stopped_at_end
         stopped = False
         with capture_run_messages() as run_messages:
             live.messages = run_messages
@@ -4796,8 +4820,9 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
                         live_stream_sink(lambda streamed: setattr(live, "streaming", streamed)):
                     async for chunk in original_body:
                         yield chunk
+                streamed_to_end = True
             except (asyncio.CancelledError, GeneratorExit):
-                stopped = True
+                stopped = stopped_at_end = True
                 raise
             finally:
                 try:

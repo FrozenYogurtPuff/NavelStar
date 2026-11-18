@@ -1491,6 +1491,24 @@ class AgentRunSettled(ResponseModel):
     adopted: list[str]
 
 
+class AgentRunTitle(ResponseModel):
+    """`GET /agent/threads/{thread_id}/runs/{run_id}/title`（作者 11-18，单子 order-ai-thread-title）：一轮结束以后前端按这一轮发出去时带的 AG-UI runId
+    来问，后端等这一轮收完、再等管这一轮的那一次起标题问完（最多 `thread_title.WAIT_SECONDS` 秒）才回。
+
+    - `title` / `titleAt`：这条对话现在的标题、最近一次换标题那一刻（没有是 null）。
+    - `changed`：**这一轮结束以后 AI 真的换了标题**——前端只在它是 true 时做换标题的动效。回保持、超时、出错、没按格式回、这一轮根本不问（停掉的、出错的、
+      继续抽卡 / 使用新版重做那种只换一张卡的）都是 false。连着两轮结束、中间那一轮跳过时，同一次换标题两轮问都是 true、`titleAt` 一样：按 `titleAt` 认
+      是不是同一次。
+    - `pending`：等满了管这一轮的那一次还没问完（前端可以再问一次）；进程重启过、不认得这个 runId 是 false、`changed` false。"""
+
+    thread_id: str
+    run_id: str
+    title: str | None
+    title_at: str | None
+    changed: bool
+    pending: bool
+
+
 class AutoStepError(ResponseModel):
     """替身那一次调用出错：`code` / `message` 同「出错说人话」那几类（`run_errors`，认不出的两格都是 `null`），`detail` 是打过码的原文。"""
 
@@ -1661,6 +1679,9 @@ class AgentThread(ResponseModel):
     handoffs: list[AgentHandoff]
     # 换档那几刻（单子 order-be-ai-modes）：只带这条对话第一轮到最后一轮之间的，按时间；前端插在气泡之间。
     mode_changes: list[AgentModeChange]
+    # AI 起的标题（作者 11-18）：同 `AgentThreadSummary` 的 `title` / `titleAt`——开标签、刷新以后读这一份就是现在的标题。
+    title: str | None = None
+    title_at: str | None = None
 
 
 # 「协作对话管理」（作者 11-10，EXP-BATCH15 单 35；合同 `contracts/collab-manage.json`）：显示中 / 已归档 / 已删除三种，全部对话都在。
@@ -1681,6 +1702,9 @@ class ManagedThreadSummary(ResponseModel):
     first_message: str | None
     # 最新一轮没单删的作者原话（单 37，作者 11-11「小字……可能是最新一轮用户输入的截断」）：截 200 字；一轮都没有是 null。
     last_message: str | None
+    # AI 起的标题（作者 11-18）：同 `AgentThreadSummary` 的 `title` / `titleAt`；`query` 也搜它。
+    title: str | None = None
+    title_at: str | None = None
 
 
 class ManagedRound(AgentRound):
@@ -1700,6 +1724,8 @@ class ManagedThread(ResponseModel):
     rounds: list[ManagedRound]
     handoffs: list[AgentHandoff]
     mode_changes: list[AgentModeChange]
+    title: str | None = None
+    title_at: str | None = None
 
 
 # 调试页（作者 11-15「开发者模式……调试界面会显示现在的技术信息，包括执行过的轮次，AI上下文包括的所有内容，按照系统提示词、上下文部分、轮次等进行
@@ -1892,6 +1918,39 @@ class DebugThisRound(ResponseModel):
     proposals: list[DebugProposal]
 
 
+class DebugTitleUsage(ResponseModel):
+    """起标题那一次用了多少（`collab.round_title`）：用的是这一轮作者选的那个模型（`profileName` / `model` / `reasoningEffort` 同这一轮 `model` 那一格），四样
+    token `null` = 不知道（同 `usage`），`elapsedMs` 是那一次花了多久（超时的是等满的那么久）。**不算进这一轮的 `usage`**。"""
+
+    profile_name: str | None
+    model: str | None
+    reasoning_effort: str | None
+    input_tokens: int | None
+    output_tokens: int | None
+    cache_read_tokens: int | None
+    cache_write_tokens: int | None
+    elapsed_ms: int
+
+
+class DebugTitleRequest(ResponseModel):
+    """调试页那一轮下面单独那一段「标题」（作者 11-18，单子 order-ai-thread-title；`collab.round_title`）：这一轮结束以后问 AI 起标题的那一次。
+
+    `outcome`：changed 换了 / kept 保持（含「不保持」却给了空标题、清理以后和现在一样）/ failed 没成，`failure` 是 timeout（超时）/ error（服务商报错、
+    没有能用的模型）/ bad_format（没按格式回），`error` 是照实写的那一句（只在调试页，不上屏）。`previousTitle` 是问的时候的标题（没有是 null），`newTitle`
+    是这一次以后的标题。`instructions` / `prompt` 是真发出去的那两段（system、user），`response` 是模型交回来的原文（超时、出错是 null）。"""
+
+    outcome: Literal["changed", "kept", "failed"]
+    failure: Literal["timeout", "error", "bad_format"] | None
+    error: str | None
+    previous_title: str | None
+    new_title: str | None
+    instructions: str
+    prompt: str
+    response: str | None
+    usage: DebugTitleUsage
+    at: str
+
+
 class DebugRound(ResponseModel):
     """`GET /agent/debug/round?id=…`：一轮发给 AI 的全部内容，分七块。`systemPrompt` / `tools` / `history` 只在 `recorded` 是 recorded 时有，别的是
     `null`、`recordNote` 是给作者看的那一句。`raw` 是这一轮整份（存下的各行原样，第 7 块「原始数据」）。"""
@@ -1909,6 +1968,8 @@ class DebugRound(ResponseModel):
     history: DebugHistory | None
     this_round: DebugThisRound
     raw: dict[str, Any]
+    # 这一轮之后起标题的那一次（作者 11-18）：没问过（停掉、出错、只换一张卡、连着几轮时被跳过的、这一张出现之前的旧轮）是 null，调试页不画那一段。
+    title_request: DebugTitleRequest | None = None
 
 
 class ThreadStatusRefusal(ResponseModel):
@@ -1993,6 +2054,10 @@ class AgentThreadSummary(ResponseModel):
     # 最新一轮没单删的作者原话（多标签页第二期，CONTROL 11-16；同「协作对话管理」的 `lastMessage`，单 37）：截 200 字；一轮都没有是 null。
     # 真可选（`X | None = None`）：生成的 schema.ts 里是可选的一格，旧前端不认它也照样读得动。
     lastMessage: str | None = None
+    # AI 起的标题（作者 11-18，单子 order-ai-thread-title，`thread_title.py`）：还没起过（第一轮的还没回来、老对话从没生成过）是 null，前端照旧写第一句。
+    # `titleAt` 是最近一次换标题那一刻。读到的是现在的标题，不说「刚换了」——刚换了没有看 `GET …/runs/{run_id}/title` 的 `changed`。真可选，同 `lastMessage`。
+    title: str | None = None
+    titleAt: str | None = None
 
 
 class ChangeStatusBody(StrictRequest):
@@ -3414,6 +3479,20 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         if not (selected / "collab.sqlite3").is_file():
             raise HTTPException(status_code=404, detail="thread not found")
         return await _agent.wait_run_settled(str(selected), thread_id, run_id)
+
+    # 这一轮之后 AI 起的标题（作者 11-18，单子 order-ai-thread-title；`thread_title.wait_title`）：等这一轮收完、再等管这一轮的那一次起标题问完才回，
+    # `changed` 说 AI 换没换。只读。没有这条对话的协作库 404（同 `…/settled`）。
+    @app.get(
+        "/agent/threads/{thread_id}/runs/{run_id}/title", response_model=None,
+        responses={200: {"model": AgentRunTitle}},
+    )
+    async def get_agent_run_title(thread_id: str, run_id: str, package: str | None = None) -> dict[str, Any]:
+        from .thread_title import wait_title
+        selected = selected_package(package)
+        package_db_path(selected)
+        if not (selected / "collab.sqlite3").is_file():
+            raise HTTPException(status_code=404, detail="thread not found")
+        return await wait_title(str(selected), thread_id, run_id)
 
     # 删整条对话 / 删一轮（作者 10-07：「历史协作可以删除单轮，或删除整个thread」）：单 35 起~~真删~~挪进「已删除」，一样不删，在「协作对话管理」
     # 里找得回、撤回删除（`/agent/manage/...`）；规矩写在 `collab.delete_round` 上头。只动协作库。不在（或已经删了）404；那一轮（或这条对话里

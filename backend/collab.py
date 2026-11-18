@@ -124,6 +124,10 @@ def _connect(package: str | Path) -> sqlite3.Connection:
         # 老库补上以后原有的对话都是显示中。
         _add_column(conn, "thread", "status", "TEXT NOT NULL DEFAULT 'shown'")
         _add_column(conn, "thread", "status_at", "TEXT")
+        # AI 起的标题（作者 11-18，单子 order-ai-thread-title，`thread_title.py`）：`title` 是现在的标题，`title_at` 是最近一次换标题那一刻。同上只加两列；
+        # 老库补上以后原有的对话都没有标题（不一次性补），列表照旧写第一句。
+        _add_column(conn, "thread", "title", "TEXT")
+        _add_column(conn, "thread", "title_at", "TEXT")
     # 交接单是谁批的（单子 order-be-ai-modes：作者 / 允许修改·连贯 / 全自动模式）：只加一列，旧的几张是空的（= 还没写）。
     if "handoff" in tables:
         _add_column(conn, "handoff", "approved_by", "TEXT")
@@ -144,7 +148,8 @@ def _connect(package: str | Path) -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS thread (
           id TEXT PRIMARY KEY, focus_json TEXT NOT NULL, created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL, opening_text TEXT,
-          status TEXT NOT NULL DEFAULT 'shown', status_at TEXT
+          status TEXT NOT NULL DEFAULT 'shown', status_at TEXT,
+          title TEXT, title_at TEXT
         );
         CREATE TABLE IF NOT EXISTS round (
           id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES thread(id),
@@ -360,6 +365,22 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           failure_reason TEXT,
           sent INTEGER NOT NULL DEFAULT 1
         );
+        -- 这一轮之后起标题的那一次（作者 11-18，单子 order-ai-thread-title，`thread_title.py`）：调试页那一轮下面单独那一段「标题」。`outcome` 是
+        -- changed（换了）/ kept（保持，含「不保持」却给了空标题、清理以后和现在一样）/ failed（`failure` 是 timeout / error / bad_format，`error` 是那一句）；
+        -- `previous_title` 是发的时候的标题（没有是 NULL），`new_title` 是这一次以后的标题；`instructions` / `prompt` 是真发出去的那两段，`response` 是模型交回来的
+        -- 原文（出错、超时是 NULL）；用量单记（四样 token NULL = 不知道），**不算进 `round_usage`**。连着几轮结束时中间跳过的那几轮、停掉 / 出错 / 只换一张卡
+        -- 的轮没有这一行。同 round_forced_skill：只加一张表、不升版本号。
+        CREATE TABLE IF NOT EXISTS round_title (
+          round_id TEXT PRIMARY KEY REFERENCES round(id),
+          thread_id TEXT NOT NULL,
+          outcome TEXT NOT NULL, failure TEXT, error TEXT,
+          previous_title TEXT, new_title TEXT,
+          instructions TEXT NOT NULL, prompt TEXT NOT NULL, response TEXT,
+          profile_name TEXT, model TEXT, reasoning_effort TEXT,
+          input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER,
+          elapsed_ms INTEGER NOT NULL,
+          created_at TEXT NOT NULL
+        );
         """
     )
     conn.commit()
@@ -447,10 +468,12 @@ def list_thread_summaries(package: str | Path) -> list[dict[str, Any]]:
     """协作栏的对话列表：只列显示中的（单 35：~~全部~~，已归档、已删除的在「协作对话管理」里，`list_managed_threads`）；轮数、第一句、最新一句只算显示中的轮次。
 
     `lastMessage`（多标签页第二期要的，CONTROL 11-16）：最新一轮没单删的作者原话，截 200 字，一轮都没有是 None——同「协作对话管理」那一份（单 37，
-    `_MANAGED_SELECT` 的 `last_message`）。"""
+    `_MANAGED_SELECT` 的 `last_message`）。只有一轮的也给（作者 11-18 第二行要写）。
+
+    `title` / `titleAt`（作者 11-18，单子 order-ai-thread-title）：AI 起的标题、最近一次换标题那一刻；还没起过（第一轮的还没回来、老对话）是 None。"""
     with closed_after(_connect(package)) as conn:
         rows = conn.execute("""
-            SELECT t.id, t.focus_json, t.created_at, t.updated_at,
+            SELECT t.id, t.focus_json, t.created_at, t.updated_at, t.title, t.title_at,
                    COUNT(r.id) AS round_count,
                    (SELECT user_message FROM round r2 WHERE r2.thread_id=t.id AND r2.deleted_at IS NULL
                     ORDER BY r2.created_at, r2.rowid LIMIT 1) AS first_message,
@@ -464,7 +487,8 @@ def list_thread_summaries(package: str | Path) -> list[dict[str, Any]]:
              "createdAt": row["created_at"], "updatedAt": row["updated_at"],
              "roundCount": row["round_count"],
              "firstMessage": row["first_message"][:200] if row["first_message"] is not None else None,
-             "lastMessage": row["last_message"][:200] if row["last_message"] is not None else None}
+             "lastMessage": row["last_message"][:200] if row["last_message"] is not None else None,
+             "title": row["title"], "titleAt": row["title_at"]}
             for row in rows]
 
 
@@ -669,6 +693,61 @@ def save_round_persona(package: str | Path, *, thread_id: str, round_id: str, pe
     return view
 
 
+def read_thread_title(package: str | Path, thread_id: str) -> tuple[str | None, str | None] | None:
+    """这条对话现在的标题和最近一次换标题那一刻（`thread.title` / `title_at`，作者 11-18）；没有这条对话（还没存下、协作库都没有）是 `None`。**读不建库**。"""
+    if not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
+        return None
+    with closed_after(_connect(package)) as conn:
+        row = conn.execute("SELECT title, title_at FROM thread WHERE id=?", (thread_id,)).fetchone()
+    return None if row is None else (row["title"], row["title_at"])
+
+
+def save_round_title(package: str | Path, *, thread_id: str, round_id: str, record: Mapping[str, Any]) -> bool:
+    """记下这一轮之后起标题的那一次（`round_title`，`thread_title._ask` 那一份），`outcome` 是 changed 的同一个事务里把这条对话的标题换成 `newTitle`、
+    `title_at` 记这一刻。协作库没了（换了书、整个 data 换了）、这一轮不在了：什么都不写、不建库，回 `False`。同一轮只记一次（后记的替掉先记的）。"""
+    if not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
+        return False
+    usage = record.get("usage") or {}
+    with closed_after(_connect(package)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM round WHERE id=? AND thread_id=?", (round_id, thread_id)).fetchone() is None:
+            conn.rollback()
+            return False
+        now = _now()
+        conn.execute(
+            "INSERT OR REPLACE INTO round_title(round_id,thread_id,outcome,failure,error,previous_title,new_title,instructions,prompt,response,"
+            "profile_name,model,reasoning_effort,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,elapsed_ms,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (round_id, thread_id, record["outcome"], record.get("failure"), record.get("error"), record.get("previousTitle"),
+             record.get("newTitle"), record["instructions"], record["prompt"], record.get("response"),
+             usage.get("profileName"), usage.get("model"), usage.get("reasoningEffort"),
+             usage.get("inputTokens"), usage.get("outputTokens"), usage.get("cacheReadTokens"), usage.get("cacheWriteTokens"),
+             int(usage.get("elapsedMs") or 0), now),
+        )
+        if record["outcome"] == "changed":
+            conn.execute("UPDATE thread SET title=?, title_at=? WHERE id=?", (record["newTitle"], now, thread_id))
+        conn.commit()
+    return True
+
+
+def title_request_view(conn: sqlite3.Connection, round_id: str) -> dict[str, Any] | None:
+    """调试页那一轮下面单独那一段「标题」（`round_title` 一行，作者 11-18）；这一轮之后没起过标题（停掉、出错、只换一张卡、连着几轮时被跳过的、这一张
+    出现之前的旧轮）是 `None`。"""
+    row = conn.execute("SELECT * FROM round_title WHERE round_id=?", (round_id,)).fetchone()
+    if row is None:
+        return None
+    return {
+        "outcome": row["outcome"], "failure": row["failure"], "error": row["error"],
+        "previousTitle": row["previous_title"], "newTitle": row["new_title"],
+        "instructions": row["instructions"], "prompt": row["prompt"], "response": row["response"],
+        "usage": {"profileName": row["profile_name"], "model": row["model"], "reasoningEffort": row["reasoning_effort"],
+                  "inputTokens": row["input_tokens"], "outputTokens": row["output_tokens"],
+                  "cacheReadTokens": row["cache_read_tokens"], "cacheWriteTokens": row["cache_write_tokens"],
+                  "elapsedMs": row["elapsed_ms"]},
+        "at": row["created_at"],
+    }
+
+
 def load_round_meta(package: str | Path, thread_id: str, run_id: str) -> dict[str, Any] | None:
     """这一条对话里前端带着 `run_id` 发的那一轮存下了没有、用了多少、用的哪个模型、怎么结束的（`GET /agent/threads/{thread_id}/runs/{run_id}/meta`）。
 
@@ -814,7 +893,7 @@ def load_thread(package: str | Path, thread_id: str, *, include_deleted: bool = 
     管理」）：全部轮次都在，每一轮多 `deleted`（单删的、或者整条已删除）、`deletedAt` 两格，回包多 `status` / `statusAt`。"""
     with closed_after(_connect(package)) as conn:
         thread = conn.execute(
-            "SELECT id, focus_json, status, status_at FROM thread WHERE id=?", (thread_id,)
+            "SELECT id, focus_json, status, status_at, title, title_at FROM thread WHERE id=?", (thread_id,)
         ).fetchone()
         if thread is None or (thread["status"] == "deleted" and not include_deleted):
             return None
@@ -838,7 +917,9 @@ def load_thread(package: str | Path, thread_id: str, *, include_deleted: bool = 
             raise InvalidCollaborationHistoryError(
                 "协作历史无法读取；请保留作品包并联系支持人员"
             ) from exc
-    view = {"threadId": thread["id"], "focus": focus, "rounds": result, "modeChanges": mode_changes}
+    # 标题（作者 11-18，单子 order-ai-thread-title）：开标签、刷新以后读这一份就是现在的标题；没有是 None。
+    view = {"threadId": thread["id"], "focus": focus, "rounds": result, "modeChanges": mode_changes,
+            "title": thread["title"], "titleAt": thread["title_at"]}
     return {**view, "status": thread["status"], "statusAt": thread["status_at"]} if include_deleted else view
 
 
@@ -1707,7 +1788,7 @@ def restore_round(package: str | Path, thread_id: str, round_id: str) -> dict[st
 
 
 _MANAGED_SELECT = """
-    SELECT t.id, t.focus_json, t.created_at, t.updated_at, t.status, t.status_at,
+    SELECT t.id, t.focus_json, t.created_at, t.updated_at, t.status, t.status_at, t.title, t.title_at,
            (SELECT COUNT(*) FROM round r WHERE r.thread_id=t.id AND r.deleted_at IS NULL) AS round_count,
            (SELECT COUNT(*) FROM round r WHERE r.thread_id=t.id AND r.deleted_at IS NOT NULL) AS deleted_round_count,
            (SELECT user_message FROM round r WHERE r.thread_id=t.id ORDER BY r.created_at, r.rowid LIMIT 1) AS first_message,
@@ -1723,7 +1804,9 @@ def _managed_view(row: sqlite3.Row) -> dict[str, Any]:
             "roundCount": row["round_count"], "deletedRoundCount": row["deleted_round_count"],
             "firstMessage": row["first_message"][:200] if row["first_message"] is not None else None,
             # 最新一轮没单删的作者原话（单 37，作者 11-11：列表里那一行的小字）：同 firstMessage 截 200 字；一轮都没有是 None。
-            "lastMessage": row["last_message"][:200] if row["last_message"] is not None else None}
+            "lastMessage": row["last_message"][:200] if row["last_message"] is not None else None,
+            # AI 起的标题（作者 11-18，单子 order-ai-thread-title）：同协作主页那一份（`list_thread_summaries`），没有是 None。
+            "title": row["title"], "titleAt": row["title_at"]}
 
 
 def _managed_summary(conn: sqlite3.Connection, thread_id: str) -> dict[str, Any]:
@@ -1732,7 +1815,7 @@ def _managed_summary(conn: sqlite3.Connection, thread_id: str) -> dict[str, Any]
 
 def list_managed_threads(package: str | Path, status: str | None = None, query: str | None = None) -> list[dict[str, Any]]:
     """「协作对话管理」里的全部对话（显示中、已归档、已删除），最近说过的在前。`status` 只看那一种；`query` 按第一句搜（这条对话最早那一轮作者的话，
-    含已删除的那一轮——作者记得的就是它怎么开头的；不分大小写）。`roundCount` 是显示中的轮次，`deletedRoundCount` 是单删的轮次（整条删了的那一条，
+    含已删除的那一轮——作者记得的就是它怎么开头的；不分大小写），也按 AI 起的标题搜（作者 11-18）。`roundCount` 是显示中的轮次，`deletedRoundCount` 是单删的轮次（整条删了的那一条，
     它的轮次算在 `roundCount` 里、看 `status`）。这本书还没有协作库就是空的，**读不建库**。"""
     if not (Path(package).expanduser().resolve() / "collab.sqlite3").is_file():
         return []
@@ -1748,7 +1831,9 @@ def list_managed_threads(package: str | Path, status: str | None = None, query: 
     views = [_managed_view(row) for row in rows]
     if query:
         wanted = query.casefold()
-        views = [view for view in views if wanted in (view["firstMessage"] or "").casefold()]
+        # 标题也搜（作者 11-18：同一条对话在哪里都叫这个名字，作者记得的可能就是它）。
+        views = [view for view in views
+                 if wanted in (view["firstMessage"] or "").casefold() or wanted in (view["title"] or "").casefold()]
     return views
 
 
