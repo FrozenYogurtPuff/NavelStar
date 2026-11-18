@@ -13,8 +13,9 @@ files remain with the backup or are rebuilt respectively.
 已删除的协作对话（单 35）、历史版本、索引、模型设置各一个勾（`ExportChoice`）。不带的从**导出时的副本**里去掉（`VACUUM INTO` 到临时目录那一套，
 在线的书一个字不动）：
 - 不带协作对话 / 不带已删除的：副本里的协作库删掉那几轮 / 那几条连同它们的提议、提议指着的墓碑、AI 原稿、采纳打的点、挂在那几轮上的记录、交接单、
-  替身那几步（`_strip_conversations`，照单 35 之前真删一轮那一套）；作者自己删东西留的墓碑、全局锁定、AI 模式这几样不是对话，照带。删完再
-  `VACUUM` 一遍：SQLite 删掉的行原样留在空闲页里，不 VACUUM 的话 zip 里照样翻得出那几轮的原文。
+  替身那几步（`_strip_conversations`，照单 35 之前真删一轮那一套），压进过那几轮的压缩摘要整份去掉（`_drop_summaries`）；作者自己删东西留的
+  墓碑、全局锁定、AI 模式这几样不是对话，照带。删完再 `VACUUM` 一遍：SQLite 删掉的行原样留在空闲页里，不 VACUUM 的话 zip 里照样翻得出那几轮的原文。
+- 调试页那一份记录（`DEBUG_RECORD_TABLES`）：**一律不带**，几个勾怎么选都清空（`_strip_copy`），见那一格的说明。
 - 不带历史：`history/` 整个不进包（索引库和每一份快照）；不带索引：`derived/organizer.sqlite3` 不进包。
 - 带模型设置：包里多一份 `model-settings.json`（这台电脑上全部档案，连 API 密钥，`settings.model_settings_for_export`）。密钥不进日志、
   不进报错、不进回包。导入时不自动加：回包只说包里有几个档案（`modelSettings`），作者点了才调「加进来」那一条（`settings.add_imported_model_settings`，
@@ -55,6 +56,11 @@ _UNSAFE_PATH = "导入产物包含非法路径"
 _LOG = logging.getLogger(__name__)
 # 勾了「包含模型设置」时包里多的那一份（见模块说明）。
 MODEL_SETTINGS_FILE = "model-settings.json"
+# 调试页那一份记录（`request_record`：每一轮第一次请求真发给 AI 的系统提示、工具、重发的历史、这一轮那几条，`collab` 里这三张）：作品包里**一律
+# 不带**，几个勾怎么选都清空，连「全都带」也清（作者 11-18 选「先修再发」，单子 order-export-debug-records）。只按轮次删不够：`request_message` /
+# `request_fixed` 按内容的哈希存、没有轮次那一列；留下来的轮次的 `history_json` 还指着被去掉那几轮的消息（第 N+1 轮重发的历史里带着第 N 轮）。
+# 表本身留着（导入的那一头照常打开），那边调试页这几轮照实说「记录之前」。
+DEBUG_RECORD_TABLES = ("round_request", "request_message", "request_fixed")
 
 
 @dataclass(frozen=True)
@@ -83,47 +89,77 @@ def _marks(count: int) -> str:
     return ",".join("?" for _ in range(count))
 
 
-def _strip_conversations(collab: Path, *, keep_shown: bool, keep_deleted: bool) -> None:
-    """导出那一份副本（`collab`，已经 VACUUM INTO 到临时目录的那一个）里去掉不带的对话：`keep_shown` False 是全部对话都去掉（显示中、已归档、
-    已删除）；`keep_deleted` False 是去掉已删除的（单删的轮次、整条删的对话）。一起去掉的：那几轮的提议（`change_set` / `change_item`）、
-    提议的采纳记录指着的墓碑（`tombstone` / `tombstone_spent`）、AI 原稿（`change_item_original`）、采纳打的点（`adopt_point`）、所有挂着
-    `round_id` 的记录、替身挂在那几轮后面的那几步（`auto_step`）、那几轮起草的交接单（整条去掉的连同这条对话的全部，所有挂着 `thread_id` 的）。
-    删完 `VACUUM`。**只碰这一份副本**；在线的书由调用方保证一个字不动。"""
-    if keep_shown and keep_deleted:
-        return
+def _strip_copy(collab: Path, *, keep_shown: bool, keep_deleted: bool) -> None:
+    """导出那一份副本（`collab`，已经 VACUUM INTO 到临时目录的那一个）里去掉不带的：不带的对话（`_strip_conversations`），和调试页那一份记录
+    （`DEBUG_RECORD_TABLES`，一律清空，「全都带」也清）。删完 `VACUUM`：删掉的行原样留在空闲页里，不 VACUUM 的话 zip 里照样翻得出原文。
+    **只碰这一份副本**；在线的书由调用方保证一个字不动。"""
     with closed_after(_connect_copy(collab)) as connection:
         tables = {str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if "thread" not in tables or "round" not in tables:
-            return
-        thread_cols, round_cols = _columns(connection, "thread"), _columns(connection, "round")
-        if not keep_shown:
-            threads = [str(row[0]) for row in connection.execute("SELECT id FROM thread")]
-        else:
-            threads = [str(row[0]) for row in connection.execute("SELECT id FROM thread WHERE status='deleted'")] if "status" in thread_cols else []
-        rounds = [str(row[0]) for row in connection.execute(
-            f"SELECT id FROM round WHERE thread_id IN ({_marks(len(threads))})", threads)] if threads else []
-        if keep_shown and "deleted_at" in round_cols:
-            rounds += [str(row[0]) for row in connection.execute("SELECT id FROM round WHERE deleted_at IS NOT NULL")]
-        rounds = sorted(set(rounds))
-        if not threads and not rounds:
-            return
-        _drop_proposals(connection, tables, threads, rounds)
-        for table in sorted(tables - {"round", "thread", "change_set", "change_item"}):
-            columns = _columns(connection, table)
-            if rounds and "round_id" in columns:
-                connection.execute(f"DELETE FROM {table} WHERE round_id IN ({_marks(len(rounds))})", rounds)
-            if rounds and "after_round_id" in columns:
-                connection.execute(f"DELETE FROM {table} WHERE after_round_id IN ({_marks(len(rounds))})", rounds)
-            if rounds and "created_round_id" in columns:
-                connection.execute(f"DELETE FROM {table} WHERE created_round_id IN ({_marks(len(rounds))})", rounds)
-            if threads and "thread_id" in columns:
-                connection.execute(f"DELETE FROM {table} WHERE thread_id IN ({_marks(len(threads))})", threads)
-        if rounds:
-            connection.execute(f"DELETE FROM round WHERE id IN ({_marks(len(rounds))})", rounds)
-        if threads:
-            connection.execute(f"DELETE FROM thread WHERE id IN ({_marks(len(threads))})", threads)
+        _strip_conversations(connection, tables, keep_shown=keep_shown, keep_deleted=keep_deleted)
+        for table in DEBUG_RECORD_TABLES:
+            if table in tables:
+                connection.execute(f"DELETE FROM {table}")
         connection.commit()
         connection.execute("VACUUM")
+
+
+def _strip_conversations(connection: sqlite3.Connection, tables: set[str], *, keep_shown: bool, keep_deleted: bool) -> None:
+    """副本里去掉不带的对话：`keep_shown` False 是全部对话都去掉（显示中、已归档、已删除）；`keep_deleted` False 是去掉已删除的（单删的轮次、
+    整条删的对话）。一起去掉的：那几轮的提议（`change_set` / `change_item`）、提议的采纳记录指着的墓碑（`tombstone` / `tombstone_spent`）、
+    AI 原稿（`change_item_original`）、采纳打的点（`adopt_point`）、所有挂着 `round_id` 的记录、替身挂在那几轮后面的那几步（`auto_step`）、
+    那几轮起草的交接单（整条去掉的连同这条对话的全部，所有挂着 `thread_id` 的）、压进过那几轮的压缩摘要（`_drop_summaries`）。
+    不提交、不 VACUUM（`_strip_copy` 收尾）。"""
+    if keep_shown and keep_deleted:
+        return
+    if "thread" not in tables or "round" not in tables:
+        return
+    thread_cols, round_cols = _columns(connection, "thread"), _columns(connection, "round")
+    if not keep_shown:
+        threads = [str(row[0]) for row in connection.execute("SELECT id FROM thread")]
+    else:
+        threads = [str(row[0]) for row in connection.execute("SELECT id FROM thread WHERE status='deleted'")] if "status" in thread_cols else []
+    rounds = [str(row[0]) for row in connection.execute(
+        f"SELECT id FROM round WHERE thread_id IN ({_marks(len(threads))})", threads)] if threads else []
+    if keep_shown and "deleted_at" in round_cols:
+        rounds += [str(row[0]) for row in connection.execute("SELECT id FROM round WHERE deleted_at IS NOT NULL")]
+    rounds = sorted(set(rounds))
+    if not threads and not rounds:
+        return
+    _drop_proposals(connection, tables, threads, rounds)
+    _drop_summaries(connection, tables, rounds)
+    for table in sorted(tables - {"round", "thread", "change_set", "change_item"}):
+        columns = _columns(connection, table)
+        if rounds and "round_id" in columns:
+            connection.execute(f"DELETE FROM {table} WHERE round_id IN ({_marks(len(rounds))})", rounds)
+        if rounds and "after_round_id" in columns:
+            connection.execute(f"DELETE FROM {table} WHERE after_round_id IN ({_marks(len(rounds))})", rounds)
+        if rounds and "created_round_id" in columns:
+            connection.execute(f"DELETE FROM {table} WHERE created_round_id IN ({_marks(len(rounds))})", rounds)
+        if threads and "thread_id" in columns:
+            connection.execute(f"DELETE FROM {table} WHERE thread_id IN ({_marks(len(threads))})", threads)
+    if rounds:
+        connection.execute(f"DELETE FROM round WHERE id IN ({_marks(len(rounds))})", rounds)
+    if threads:
+        connection.execute(f"DELETE FROM thread WHERE id IN ({_marks(len(threads))})", threads)
+
+
+def _drop_summaries(connection: sqlite3.Connection, tables: set[str], rounds: Sequence[str]) -> None:
+    """压缩摘要（`thread_summary`）只挂着 `thread_id`，可 `program_block` 里是压进去那几轮作者的原话逐字（`ai_block` 是模型归纳的那几轮）：
+    压进去的轮次（`covered_json`）里有一轮这次去掉了，整份摘要去掉，那条对话本身留着。作废了的（删了压进去的那一轮就作废，`collab.
+    _rounds_visibility_changed`，行还在）、换掉的、撤回的一样。读不出压了哪几轮的也去掉。整条去掉的对话按 `thread_id` 那一支走。"""
+    if not rounds or "thread_summary" not in tables:
+        return
+    dropped = set(rounds)
+    doomed: list[str] = []
+    for row in connection.execute("SELECT id, covered_json FROM thread_summary"):
+        try:
+            covered = json.loads(row["covered_json"])
+        except (TypeError, ValueError):
+            covered = None
+        if not isinstance(covered, list) or dropped & {str(one) for one in covered}:
+            doomed.append(str(row["id"]))
+    if doomed:
+        connection.execute(f"DELETE FROM thread_summary WHERE id IN ({_marks(len(doomed))})", doomed)
 
 
 def _drop_proposals(connection: sqlite3.Connection, tables: set[str], threads: Sequence[str], rounds: Sequence[str]) -> None:
@@ -197,7 +233,7 @@ def export_package(package: str | Path, choice: ExportChoice | None = None) -> P
                 if source.is_file():
                     _vacuum_into(source, staging / relative)
             if (staging / "collab.sqlite3").is_file():
-                _strip_conversations(staging / "collab.sqlite3", keep_shown=choice.collab, keep_deleted=choice.collab and choice.deleted_collab)
+                _strip_copy(staging / "collab.sqlite3", keep_shown=choice.collab, keep_deleted=choice.collab and choice.deleted_collab)
             organizer = root / _ORGANIZER_ASSET
             if organizer.is_file() and choice.index:
                 try:
@@ -241,7 +277,7 @@ def export_parts(package: str | Path) -> dict[str, Any]:
 
     - `core`（正文和设定，必带）：作品库，加上协作库里不是对话的那一截（作者自己删东西留的墓碑、全局锁定……）；
     - `collab` / `deletedCollab`：协作库**真做一份副本**量的——整份副本、去掉已删除以后、去掉全部对话以后各 VACUUM 一次，两两相减（量的副本
-      512 字节一页，颗粒细一点；真进包的那一份页大小照原来的，所以差个几百字节）；
+      512 字节一页，颗粒细一点；真进包的那一份页大小照原来的，所以差个几百字节）。三份都先清掉调试页的记录，同真进包的（`DEBUG_RECORD_TABLES`）；
     - `history`：`history/` 下每一个库的大小（索引 + 每一份快照）；`index`：索引库的大小；
     - `modelSettings`：写进包的那一份有多大，另回几个档案、几个带着 API 密钥（`modelSettings`）——不回任何一格的内容。
     只读，在线的书一个字不动。"""
@@ -258,10 +294,12 @@ def export_parts(package: str | Path) -> dict[str, Any]:
             with closed_after(sqlite3.connect(copies["full"])) as connection:
                 connection.execute("PRAGMA page_size=512")
                 connection.execute("VACUUM")
+            # 「全都带」那一份也先清掉调试页的记录：它从不进包（`DEBUG_RECORD_TABLES`），不清的话它全算进「已删除的协作对话」那一格。
+            _strip_copy(copies["full"], keep_shown=True, keep_deleted=True)
             _vacuum_into(copies["full"], copies["shown"])
             _vacuum_into(copies["full"], copies["base"])
-            _strip_conversations(copies["shown"], keep_shown=True, keep_deleted=False)
-            _strip_conversations(copies["base"], keep_shown=False, keep_deleted=False)
+            _strip_copy(copies["shown"], keep_shown=True, keep_deleted=False)
+            _strip_copy(copies["base"], keep_shown=False, keep_deleted=False)
             full, shown, base = (copies[name].stat().st_size for name in ("full", "shown", "base"))
     history = sum(_file_bytes(one) for one in (root / "history").glob("*.sqlite3")) if (root / "history").is_dir() else 0
     settings = model_settings_for_export()
