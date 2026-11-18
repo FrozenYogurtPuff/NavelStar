@@ -3418,3 +3418,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 门槛：be worker-gate @34bb451 FAIL（pytest 5151 过、覆盖闸过；vitest pending-plan-chain 1 红、e2e 3 红白屏，20:28 网络切换，锁里复跑都过）→ CONTROL gate.sh @34bb451 PASS（pytest 5151、verify 8441+1 + schema、e2e 861 ✘ 0，42.9 分）。刀 5 把都咬住。
   - 合入：QUIET_OK 21:53:08 → 备份四本（ts 20261118-215320-before-export-debug，integrity 全 ok）→ ff → 起 8000（21:53:39）；GET /work 200、OpenAPI 175 条；books_quick_check ALL_OK、history_index_count 四本 ok。
   - 另查出两处老的（交接单在被删那一轮改过 / 批准过、全自动那几步的目标和下一句）：不挡 local-42、更新说明写进已知问题；派 be EXPORTLEFT（order-export-deleted-leftovers.md）。
+- **11-18 合入 `546d71d`（导出不带已删除的轮次时，交接单和全自动那几步里的原话也去掉）**：EXPORTDEBUG 第 3 条全表扫查出的两处老的（local-41 就有）；local-42 更新说明写进已知问题。作者 11-18「可以合」——只合、不出包、不推。只改后端。
+  - 后端（be-export-leftovers a6c73b1）：`_strip_conversations` 里沾了被去掉轮次（`created_round_id` / `updated_round_id` / `author_words_json` 的 `roundId`）的交接单整张去掉；全自动按 `(thread_id, run_id, step)` 去掉产出被去掉那几轮的那几步，目标那一轮去掉了的那一次整次去掉。只碰副本。546d71d 是 merge main 8b1f69d（只多 implement.md）。
+  - 门槛：be worker-gate @a6c73b1 PASS（21:57:32 起：ruff / mypy 0、pytest 5159 覆盖闸过、verify 8441 + schema、e2e 861 ✘ 0，44.3 分），CONTROL 核原始记录不重跑；546d71d 比 a6c73b1 只差 implement.md。刀 6 把都咬住。
+  - 合入：QUIET_OK 22:57:35 → 备份四本（ts 20261118-225742-before-export-leftovers，integrity 全 ok）→ ff → 起 8000（22:57:59）；GET /work 200、OpenAPI 175 条；books_quick_check ALL_OK、history_index_count 四本 ok。
+  - 在线的书那一处（单删一轮后沾了那一轮的交接单照样给 AI 看）：作者选「整张藏起来」，派 be HANDOFFHIDE（order-handoff-hide-deleted-rounds.md）。
