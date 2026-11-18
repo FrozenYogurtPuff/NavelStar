@@ -29,6 +29,9 @@ from backend.collab import list_thread_summaries, running_rounds
 from backend.request_record import KEY_MASK
 from backend.settings import user_settings_path
 
+# 缺省整套测试不问标题（`conftest.no_thread_titles_unless_asked`）：这一份要它照常问。
+pytestmark = pytest.mark.thread_titles
+
 THREAD = "title~T00000000000000000000001"
 OTHER = "title~U00000000000000000000002"
 FOCUS = {"kind": "chapter", "id": "c3"}

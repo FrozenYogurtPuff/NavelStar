@@ -143,10 +143,6 @@ async def _first_round(client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(agent_module, "configured_model", lambda *_: model)
     response = await client.post("/agent/chat", headers=CHAT_HEADERS, json=_chat_body("run-goal", "把第三章写完"))
     assert response.status_code == 200, response.text
-    # 这一轮正常结束以后后端另问一次标题（作者 11-18，`thread_title`），问的是那一刻的 `configured_model`：等它问完再往下，不然紧接着换上的替身
-    # 会被它问到一次、`calls` 多数一次。
-    titled = await client.get(f"/agent/threads/{THREAD}/runs/run-goal/title")
-    assert titled.status_code == 200 and not titled.json()["pending"], titled.text
 
 
 class _StandIn:
