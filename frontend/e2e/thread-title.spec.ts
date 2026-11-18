@@ -337,7 +337,8 @@ test("新对话发第一句：标签、抬头先写第一句；标题回来三�
   await expect(section.locator('[data-debug-title-row="model"]')).toContainText("model-a");
   await expect(section).toContainText("【现在的标题】");
   await expect(section).toContainText(Q1);
-  await expect(section).toContainText(`"title": "${TITLE1}"`);
+  // 模型回的原文（假服务商照 `JSON.stringify` 回，没有空格）。
+  await expect(section).toContainText(`"title":"${TITLE1}"`);
   await shoot(section, "4-调试页-标题那一段.png");
 });
 
