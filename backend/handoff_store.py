@@ -117,9 +117,32 @@ def _view(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def _touched_rounds(row: sqlite3.Row) -> set[str]:
+    """这张交接单沾过的那几轮：起草的（`created_round_id`）、最近一次 AI 改的（`updated_round_id`）、原话里记着的每一轮（`author_words_json` 的
+    `roundId`：起草、改、批准那几轮作者说的话）。原话读不出来的那几条不算（这一份只有 `_with_words` 写，读不出来是库坏了；`author_words`
+    那一处照旧会报错）。"""
+    touched = {str(one) for one in (row["created_round_id"], row["updated_round_id"]) if one is not None}
+    try:
+        words = json.loads(row["author_words_json"])
+    except (TypeError, ValueError):
+        words = None
+    if isinstance(words, list):
+        touched |= {str(one["roundId"]) for one in words if isinstance(one, dict) and one.get("roundId") is not None}
+    return touched
+
+
+def _deleted_rounds(conn: sqlite3.Connection, thread_id: str) -> set[str]:
+    """这条对话里单删的那几轮（`round.deleted_at`）。整条删的对话不在这里算，照旧（~~`collab.deleted_rounds_of` 那样整条删了全算~~：单子
+    order-handoff-hide-deleted-rounds「整条删的对话照现在那样」）。"""
+    return {str(one[0]) for one in conn.execute("SELECT id FROM round WHERE thread_id=? AND deleted_at IS NOT NULL", (thread_id,))}
+
+
 def _row(conn: sqlite3.Connection, thread_id: str, handoff_id: str) -> sqlite3.Row:
+    """这条对话里的这一张。沾了单删那几轮的（`_touched_rounds`）当作没有，同 `list_handoffs` 藏起来的那一种：按 id 看、改、放弃、撤回放弃、
+    批准、开写、加入提议列表、对话模型带 `handoff_id` 改，都回「没有这一张」（接口 404，开场里告诉对话模型的也是这一句）。写到一半的收尾
+    （`finish_writing` / `back_to_pending`）只认 id、不走这里，照常收。"""
     row = conn.execute("SELECT * FROM handoff WHERE id=? AND thread_id=?", (handoff_id, thread_id)).fetchone()
-    if row is None:
+    if row is None or _touched_rounds(row) & _deleted_rounds(conn, thread_id):
         raise HandoffNotFound("这条对话里没有这一张交接单")
     return row
 
@@ -137,15 +160,19 @@ def _with_words(row: sqlite3.Row | None, round_id: str, kind: str, text: str) ->
 
 
 def list_handoffs(package: str | Path, thread_id: str, *, include_deleted: bool = False) -> list[dict[str, Any]]:
-    """这条对话的全部交接单，按起草的先后。单 35：缺省不带已删除那几轮起草的（协作栏、AI 每轮那一行「交接单」都读这里，删了就不给 AI 看）；
-    `include_deleted`（「协作对话管理」）全带。"""
-    hidden = "" if include_deleted else " AND created_round_id NOT IN (SELECT id FROM round WHERE deleted_at IS NOT NULL)"
+    """这条对话的全部交接单，按起草的先后。单 35「删了就不给 AI 看」：缺省不带沾了单删那几轮的（协作栏、AI 每轮开场那一段「交接单」都读这里）；
+    `include_deleted`（「协作对话管理」）全带。撤回删除以后自己回来（读的时候滤，不动行）。
+
+    「沾了」（作者 11-18 选「整张藏起来」，单子 order-handoff-hide-deleted-rounds，同导出包 `package_transfer._drop_handoffs` 那一条）：起草的、
+    最近一次 AI 改的、原话里记着的任一轮单删了（`_touched_rounds`）。~~只看起草的那一轮（`created_round_id NOT IN …`）~~：在留下的那一轮起草、
+    在被删那一轮里被 AI 改过或被作者批准过的那一张，开场照样给对话模型看被删那一轮改出来的那一版，批准时被删那一轮作者的话照样交给正文模型。
+    在 Python 里判、不用 SQLite 的 `json_each`：按 id 取的那几条路（`_row`）用的是同一个判法，只写一份；`json_each` 碰上一条读不出来的原话
+    整句报错，开场那一段跟着拿不到。"""
     with closed_after(_connect(package)) as conn:
         _heal(conn, package, thread_id)
-        rows = conn.execute(
-            f"SELECT * FROM handoff WHERE thread_id=?{hidden} ORDER BY created_at, rowid", (thread_id,)
-        ).fetchall()
-    return [_view(row) for row in rows]
+        rows = conn.execute("SELECT * FROM handoff WHERE thread_id=? ORDER BY created_at, rowid", (thread_id,)).fetchall()
+        deleted: set[str] = set() if include_deleted else _deleted_rounds(conn, thread_id)
+    return [_view(row) for row in rows if not _touched_rounds(row) & deleted]
 
 
 def get_handoff(package: str | Path, thread_id: str, handoff_id: str) -> dict[str, Any]:
