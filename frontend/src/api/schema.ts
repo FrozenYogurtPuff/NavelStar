@@ -1173,6 +1173,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/threads/{thread_id}/runs/{run_id}/title": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Run Title */
+        get: operations["get_agent_run_title_agent_threads__thread_id__runs__run_id__title_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/threads/{thread_id}/rounds/{round_id}": {
         parameters: {
             query?: never;
@@ -3613,6 +3630,31 @@ export interface components {
             /** Adopted */
             adopted: string[];
         };
+        /**
+         * AgentRunTitle
+         * @description `GET /agent/threads/{thread_id}/runs/{run_id}/title`（作者 11-18，单子 order-ai-thread-title）：一轮结束以后前端按这一轮发出去时带的 AG-UI runId
+         *     来问，后端等这一轮收完、再等管这一轮的那一次起标题问完（最多 `thread_title.WAIT_SECONDS` 秒）才回。
+         *
+         *     - `title` / `titleAt`：这条对话现在的标题、最近一次换标题那一刻（没有是 null）。
+         *     - `changed`：**这一轮结束以后 AI 真的换了标题**——前端只在它是 true 时做换标题的动效。回保持、超时、出错、没按格式回、这一轮根本不问（停掉的、出错的、
+         *       继续抽卡 / 使用新版重做那种只换一张卡的）都是 false。连着两轮结束、中间那一轮跳过时，同一次换标题两轮问都是 true、`titleAt` 一样：按 `titleAt` 认
+         *       是不是同一次。
+         *     - `pending`：等满了管这一轮的那一次还没问完（前端可以再问一次）；进程重启过、不认得这个 runId 是 false、`changed` false。
+         */
+        AgentRunTitle: {
+            /** Threadid */
+            threadId: string;
+            /** Runid */
+            runId: string;
+            /** Title */
+            title: string | null;
+            /** Titleat */
+            titleAt: string | null;
+            /** Changed */
+            changed: boolean;
+            /** Pending */
+            pending: boolean;
+        };
         /** AgentSegment */
         AgentSegment: {
             /**
@@ -3658,6 +3700,10 @@ export interface components {
             handoffs: components["schemas"]["AgentHandoff"][];
             /** Modechanges */
             modeChanges: components["schemas"]["AgentModeChange"][];
+            /** Title */
+            title?: string | null;
+            /** Titleat */
+            titleAt?: string | null;
         };
         /** AgentThreadSummary */
         AgentThreadSummary: {
@@ -3677,6 +3723,10 @@ export interface components {
             firstMessage: string | null;
             /** Lastmessage */
             lastMessage?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Titleat */
+            titleAt?: string | null;
         };
         /** AgentToolCall */
         AgentToolCall: {
@@ -5364,6 +5414,7 @@ export interface components {
             raw: {
                 [key: string]: unknown;
             };
+            titleRequest?: components["schemas"]["DebugTitleRequest"] | null;
         };
         /**
          * DebugRoundRow
@@ -5477,6 +5528,61 @@ export interface components {
             info: components["schemas"]["DebugInfo"];
             /** Threads */
             threads: components["schemas"]["ManagedThreadSummary"][];
+        };
+        /**
+         * DebugTitleRequest
+         * @description 调试页那一轮下面单独那一段「标题」（作者 11-18，单子 order-ai-thread-title；`collab.round_title`）：这一轮结束以后问 AI 起标题的那一次。
+         *
+         *     `outcome`：changed 换了 / kept 保持（含「不保持」却给了空标题、清理以后和现在一样）/ failed 没成，`failure` 是 timeout（超时）/ error（服务商报错、
+         *     没有能用的模型）/ bad_format（没按格式回），`error` 是照实写的那一句（只在调试页，不上屏）。`previousTitle` 是问的时候的标题（没有是 null），`newTitle`
+         *     是这一次以后的标题。`instructions` / `prompt` 是真发出去的那两段（system、user），`response` 是模型交回来的原文（超时、出错是 null）。
+         */
+        DebugTitleRequest: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "changed" | "kept" | "failed";
+            /** Failure */
+            failure: ("timeout" | "error" | "bad_format") | null;
+            /** Error */
+            error: string | null;
+            /** Previoustitle */
+            previousTitle: string | null;
+            /** Newtitle */
+            newTitle: string | null;
+            /** Instructions */
+            instructions: string;
+            /** Prompt */
+            prompt: string;
+            /** Response */
+            response: string | null;
+            usage: components["schemas"]["DebugTitleUsage"];
+            /** At */
+            at: string;
+        };
+        /**
+         * DebugTitleUsage
+         * @description 起标题那一次用了多少（`collab.round_title`）：用的是这一轮作者选的那个模型（`profileName` / `model` / `reasoningEffort` 同这一轮 `model` 那一格），四样
+         *     token `null` = 不知道（同 `usage`），`elapsedMs` 是那一次花了多久（超时的是等满的那么久）。**不算进这一轮的 `usage`**。
+         */
+        DebugTitleUsage: {
+            /** Profilename */
+            profileName: string | null;
+            /** Model */
+            model: string | null;
+            /** Reasoningeffort */
+            reasoningEffort: string | null;
+            /** Inputtokens */
+            inputTokens: number | null;
+            /** Outputtokens */
+            outputTokens: number | null;
+            /** Cachereadtokens */
+            cacheReadTokens: number | null;
+            /** Cachewritetokens */
+            cacheWriteTokens: number | null;
+            /** Elapsedms */
+            elapsedMs: number;
         };
         /**
          * DebugTool
@@ -6596,6 +6702,10 @@ export interface components {
             handoffs: components["schemas"]["AgentHandoff"][];
             /** Modechanges */
             modeChanges: components["schemas"]["AgentModeChange"][];
+            /** Title */
+            title?: string | null;
+            /** Titleat */
+            titleAt?: string | null;
         };
         /**
          * ManagedThreadSummary
@@ -6627,6 +6737,10 @@ export interface components {
             firstMessage: string | null;
             /** Lastmessage */
             lastMessage: string | null;
+            /** Title */
+            title?: string | null;
+            /** Titleat */
+            titleAt?: string | null;
         };
         /** ManuscriptImportBody */
         ManuscriptImportBody: {
@@ -11286,6 +11400,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentRunSettled"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_run_title_agent_threads__thread_id__runs__run_id__title_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunTitle"];
                 };
             };
             /** @description Validation Error */
