@@ -10,6 +10,10 @@
 - `sample.txt`：期望——两份 Word 读出来的字走 `split_manuscript`，和它走 `split_manuscript` 逐项一样；
 - `latin.doc` / `latin.txt`：只有西文的一份。LibreOffice 写 .doc 一律用 Unicode 分段；8 位压缩分段那条路由测试把它当场改写出来。
 
+- `blank.docx` / `blank.doc`：段与段之间夹着空段落（空一个、空两个、只有全角空格的一段），`test_import_no_blank_lines.py` 用（作者 11-19：导入以后
+  段与段之间不留空行；单子 order-1119-layout-text E）。只重新生成这两份：`python3 backend/tests/fixtures/word/make_fixtures.py blank`
+  （别的样本不动，LibreOffice 每转一次字节都会变）。
+
 金山 WPS 的 .wps 这台机器上生成不了：它和 .doc 是同一个格式，测试拿 `sample.doc` 的字节换个名字当 .wps。
 """
 from __future__ import annotations
@@ -17,6 +21,7 @@ from __future__ import annotations
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -48,6 +53,12 @@ SAMPLE_TXT = """第一卷 雨夜
 """
 
 LATIN_TXT = "Chapter One\nPlain Latin text only: café, naïve, “quoted”.\n"
+
+# `blank.docx` / `blank.doc` 的段落，`None` 是一个空段落，「　　」是只有两个全角空格的一段。
+BLANK_PARAGRAPHS: list[str | None] = [
+    "第一章 入司", None, "第一段，雨还没停。", None, "第二段，沈砚出门。", None, None, "第三段，巡夜司的灯笼。", "　　",
+    "第四段，巷口那块石碑。", "第二章 点卯", None, "只有这一段。", None,
+]
 
 
 def cell(text: str) -> str:
@@ -102,9 +113,18 @@ def convert(work: pathlib.Path, source: str, extension: str, filter_name: str, t
     shutil.copyfile(work / f"{pathlib.Path(source).stem}.{extension}", HERE / target)
 
 
-def main() -> None:
+def blank_fodt() -> str:
+    return document("".join("<text:p/>" if one is None else f"<text:p>{one}</text:p>" for one in BLANK_PARAGRAPHS))
+
+
+def main(only: str | None = None) -> None:
     with tempfile.TemporaryDirectory() as raw:
         work = pathlib.Path(raw)
+        (work / "blank.fodt").write_text(blank_fodt(), encoding="utf-8")
+        convert(work, "blank.fodt", "docx", "MS Word 2007 XML", "blank.docx")
+        convert(work, "blank.fodt", "doc", "MS Word 97", "blank.doc")
+        if only == "blank":
+            return
         (work / "revised.fodt").write_text(sample_fodt(True), encoding="utf-8")
         (work / "plain.fodt").write_text(sample_fodt(False), encoding="utf-8")
         latin_body = "".join(f"<text:p>{line}</text:p>" for line in LATIN_TXT.splitlines())
@@ -117,4 +137,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1] if len(sys.argv) > 1 else None)
