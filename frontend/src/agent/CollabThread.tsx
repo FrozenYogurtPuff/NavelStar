@@ -2337,7 +2337,17 @@ function PinnedThread({
       );
     }
     const handoff = handoffs.handoffs.find((one) => one.id === handoffId);
-    if (handoff === undefined) return <p className="mt-2 text-[12px] leading-5 text-(color:--c-a0958a)">这张交接单已经不在了。</p>;
+    /*
+      列表里没有它：交接单不真删，没有它只会是后端把它藏起来了（be HANDOFFHIDE 8ee5f62：单删一轮以后，沾了那一轮——起草、AI 改过、批准过——的那张整张藏起来，
+      撤回删除以后回来）。这一句作者 11-19 定的，一字不差（~~这张交接单已经不在了。~~：撤回删除它就回来，那么说误导）。样式照旧。
+    */
+    if (handoff === undefined) {
+      return (
+        <p data-handoff-hidden="" className="mt-2 text-[12px] leading-5 text-(color:--c-a0958a)">
+          这张交接单已隐藏：相关的一轮已删除，撤回删除后会恢复。
+        </p>
+      );
+    }
     const latest = latestDraft.get(handoffId);
     if (latest !== undefined && (latest.roundId !== roundId || latest.toolId !== toolId)) {
       return <HandoffSuperseded handoff={handoff} roundOrdinal={latest.ordinal} />;

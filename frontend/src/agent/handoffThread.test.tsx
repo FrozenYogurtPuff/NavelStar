@@ -353,6 +353,21 @@ describe("卡上画的是活的那一份", () => {
     await waitFor(() => expect(document.querySelector("[data-handoff-unreadable]")).not.toBeNull());
     expect(document.querySelector("[data-handoff-card]")).toBeNull();
   });
+
+  it("列表里没有这一张（be HANDOFFHIDE：沾了单删的那一轮，后端整张藏起来）：那一格写作者 11-19 定的那一句（~~这张交接单已经不在了。~~），同一个灰、同一个字号；不画卡、没有开始撰写 / 修改 / 舍弃", async () => {
+    // 列表里还有别的交接单、就是没有这一张（`h1`）：认的是 id，不是列表空不空。
+    stubBackend({ lists: [[{ ...HANDOFF, id: "h2" }]] });
+    renderThread();
+    await waitFor(() => expect(document.querySelector("[data-handoff-hidden]")).not.toBeNull());
+    const line = document.querySelector("[data-handoff-hidden]") as HTMLElement;
+    expect(line.textContent).toBe("这张交接单已隐藏：相关的一轮已删除，撤回删除后会恢复。");
+    // 样式照旧：同改之前那一格（也同「正在读交接单…」）一样的类。
+    expect(line.className).toBe("mt-2 text-[12px] leading-5 text-(color:--c-a0958a)");
+    expect(line.closest("[data-handoff-slot]")).not.toBeNull();
+    expect(document.querySelector("[data-handoff-card]")).toBeNull();
+    for (const name of ["开始撰写", "修改", "舍弃", "撤回"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(document.body.textContent).not.toContain("已经不在了");
+  });
 });
 
 describe("开始撰写、舍弃（~~批准、不要了~~，返修 fix2 改字）", () => {
