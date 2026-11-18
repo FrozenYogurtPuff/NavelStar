@@ -13,6 +13,7 @@ import { parseHex, rgb2oklch } from "./theme/oklch";
   外加：`colorVar(键, 兜底)` 的兜底值要和调色板里那一格一致（兜底只在样式表没挂上时用，两处说法不许分叉）。
   颜色合并（作者 11-17「合，正文字色不动」，单子 order-color-merge-preview）以后：被并掉的那几格是别名（`--c-a1968b: var(--c-a0958a)`），守三件——别名指着一格
   真颜色、同一个角色组、差不超过 1.5；不许再留着两格差不多的颜色（只有角色名那几格和作者定不动的正文墨色之间许）；正文墨色不被并掉。
+  作者 11-18 又定一格不并：`#faf8f4`（时间轴节点摘要背后的底，并掉以后提示字只剩 2.98:1）——护栏里只放它这一格，它的邻居写死。
 */
 
 const SRC = __dirname;
@@ -164,6 +165,11 @@ describe("调色板（主题第 1 段）", () => {
     };
     /** 合并时当中心、谁也不吞的那几格：角色名指着的，加上作者定不动的正文墨色。 */
     const PROTECTED = new Set([...roleKeys().values(), "302d2a"]);
+    /**
+     * 作者明说不并的一格（11-18，看了 COLORMERGE 的时间轴截图「先修那 3 行」）：时间轴节点摘要那几行提示字压在 `#faf8f4` 上，它并进窗口底
+     * `#f7f3ee` 以后对比只剩 2.98:1（要 3）。它和下面这几格差不到 1.5，照样留着——护栏只放它这一格，邻居写死：以后再有一格颜色留在它旁边，照样红。
+     */
+    const KEPT_APART = { key: "faf8f4", neighbours: ["f7f3ee", "fdf8ef", "fffdf9"] };
 
     it("被并掉的那一格是别名，指着一格真颜色（不是别名）、同一个角色组、差不超过 1.5", () => {
       const aliases = paletteAliases();
@@ -177,22 +183,31 @@ describe("调色板（主题第 1 段）", () => {
       expect(bad).toEqual([]);
     });
 
-    it("不许再留着两格差不多的颜色：同一组里差 ≤ 1.5 的两格都还是真颜色，只许两格都是不动的那几格（角色名、正文墨色）——漏并的一格在这里红", () => {
+    it("不许再留着两格差不多的颜色：同一组里差 ≤ 1.5 的两格都还是真颜色，只许两格都是不动的那几格（角色名、正文墨色），外加作者明说不并的 #faf8f4 和它写死的那几格邻居——漏并的一格在这里红", () => {
       const aliases = paletteAliases();
       const kept = [...familyOf.keys()].filter((key) => /^[0-9a-f]{6}$/.test(key) && !aliases.has(key));
       const twins: string[] = [];
+      const apart: string[] = [];
       for (const [i, a] of kept.entries()) {
         for (const b of kept.slice(i + 1)) {
           if (familyOf.get(a) !== familyOf.get(b) || (PROTECTED.has(a) && PROTECTED.has(b))) continue;
-          if (distance(a, b) <= 1.5) twins.push(`${a} ≈ ${b}（${distance(a, b).toFixed(2)}）`);
+          if (distance(a, b) > 1.5) continue;
+          if (a === KEPT_APART.key || b === KEPT_APART.key) apart.push(a === KEPT_APART.key ? b : a);
+          else twins.push(`${a} ≈ ${b}（${distance(a, b).toFixed(2)}）`);
         }
       }
       expect(twins).toEqual([]);
+      expect(apart.sort()).toEqual(KEPT_APART.neighbours);
     });
 
     it("正文的墨色（「字」面板那一档，`#302d2a`）不被并掉：还是它自己的值", () => {
       expect(paletteAliases().has("302d2a")).toBe(false);
       expect(paletteDefaults().get("302d2a")).toBe("#302d2a");
+    });
+
+    it("时间轴节点摘要背后的底（`#faf8f4`，作者 11-18 定不并）还是它自己的值：并进窗口底那几行提示字只剩 2.98:1", () => {
+      expect(paletteAliases().has(KEPT_APART.key)).toBe(false);
+      expect(paletteDefaults().get(KEPT_APART.key)).toBe(`#${KEPT_APART.key}`);
     });
   });
 });
