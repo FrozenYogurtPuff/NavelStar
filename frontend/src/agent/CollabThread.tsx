@@ -1895,6 +1895,12 @@ function PinnedThread({
     const left = rounds.filter((one) => one.id !== target.round.id).length;
     setDeletedRounds((held) => new Set([...held, target.round.id]));
     onRoundDeleted?.(target.itemIds, left === 0);
+    /*
+      交接单重读一遍（HIDDENCOPY）：后端单删一轮以后，沾了那一轮的交接单整张藏起来（be HANDOFFHIDE 8ee5f62，起草、AI 改过、批准过、原话里记着的都算）。
+      删的是 AI 改它的那一轮时，「最新那一次写交接单在哪」跟着变，上面那个 effect 自己会重读；删的是**批准那一轮**（这一轮里没有写交接单的调用）就不变——
+      不在这里重读，卡就照旧挂在起草那一轮下面，点什么都是后端 404。这条对话里一张交接单都没有就不读（同那个 effect）。
+    */
+    if (handoffSignature !== "") void reloadHandoffs();
   };
 
   const roundListRef = useRef<HTMLDivElement>(null);

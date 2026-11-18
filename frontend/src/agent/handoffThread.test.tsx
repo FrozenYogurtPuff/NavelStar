@@ -122,11 +122,13 @@ type Options = {
   restore?: () => Response;
   /** 第 n 次真对话（不算探测）回什么；交回 `undefined` 照缺省那一轮回。 */
   chat?: (n: number) => Response | undefined;
+  /** 单删一轮（`DELETE …/rounds/{id}`）以后 `GET …/handoffs` 回什么（后端把沾了那一轮的整张藏起来，be HANDOFFHIDE）。不给就不收 DELETE。 */
+  listAfterDelete?: HandoffFixture[];
 };
 
 function stubBackend(options: Options = {}): Call[] {
   const calls: Call[] = [];
-  const lists = options.lists ?? [[HANDOFF]];
+  let lists = options.lists ?? [[HANDOFF]];
   let read = 0;
   let chats = 0;
   vi.stubGlobal(
@@ -141,6 +143,11 @@ function stubBackend(options: Options = {}): Call[] {
       if (url.endsWith("/handoffs/h1/discard") && method === "POST") return json(200, { ...HANDOFF, status: "discarded" });
       if (url.endsWith("/handoffs/h1/restore") && method === "POST") return (options.restore ?? (() => json(200, HANDOFF)))();
       if (url.endsWith("/handoffs/h1") && method === "PATCH") return (options.patch ?? (() => json(200, { ...HANDOFF, version: 3 })))(body);
+      if (method === "DELETE" && /\/agent\/threads\/[^/]+\/rounds\/[^/]+$/.test(url) && options.listAfterDelete !== undefined) {
+        lists = [options.listAfterDelete];
+        read = 0;
+        return json(200, { deletedRounds: 1, deletedItems: 0 });
+      }
       if (url.endsWith("/handoffs") && method === "GET") return json(200, lists[Math.min(read++, lists.length - 1)]);
       if (url.includes("/agent/threads/")) return json(200, { threadId: THREAD, focus: FOCUS, rounds: options.rounds ?? [draftRound("r1", 1)] });
       if (url.includes("/agent/chat")) {
@@ -367,6 +374,23 @@ describe("卡上画的是活的那一份", () => {
     expect(document.querySelector("[data-handoff-card]")).toBeNull();
     for (const name of ["开始撰写", "修改", "舍弃", "撤回"]) expect(screen.queryByRole("button", { name })).toBeNull();
     expect(document.body.textContent).not.toContain("已经不在了");
+  });
+
+  it("在这里单删的是批准那一轮（这一轮里没有写交接单的调用，「最新那一次写在哪」不变）：删成了也重读一遍交接单列表，起草那一轮下面当场换成「已隐藏」那一句", async () => {
+    // 第 2 轮：作者批准（那一轮里只有一句话，没有 `draft_handoff`）。
+    const approved = { id: "r2", userMessage: approveHandoffText(2), contextText: "", segments: [{ kind: "text", text: "写好了。" }], assistantText: "写好了。" };
+    const calls = stubBackend({ rounds: [draftRound("r1", 1), approved], listAfterDelete: [] });
+    renderThread();
+    await waitFor(() => expect(document.querySelector("[data-handoff-card]")).not.toBeNull());
+    const roundTwo = document.querySelectorAll("article[data-round-index]")[1] as HTMLElement;
+    fireEvent.click(within(roundTwo).getByRole("button", { name: "删除这一轮" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "删除" }));
+    await waitFor(() => expect(document.querySelector("[data-handoff-hidden]")?.textContent).toBe("这张交接单已隐藏：相关的一轮已删除，撤回删除后会恢复。"));
+    expect(document.querySelector("[data-handoff-card]")).toBeNull();
+    // 重读是删成了以后发的：DELETE 之后还有一次 `GET …/handoffs`。
+    const deletedAt = calls.findIndex((call) => call.method === "DELETE");
+    expect(deletedAt).toBeGreaterThanOrEqual(0);
+    expect(calls.slice(deletedAt + 1).some((call) => call.method === "GET" && call.url.endsWith("/handoffs"))).toBe(true);
   });
 });
 
