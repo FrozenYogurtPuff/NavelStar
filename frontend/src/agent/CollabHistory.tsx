@@ -25,6 +25,8 @@ import { Notice } from "./CollabThread";
 import { focusLabel } from "./focus";
 import type { LookupChapterName } from "./toolSummary";
 import { deleteThread, loadThreadList, type ThreadList, type ThreadSummary } from "./transport";
+import { noteThreadTitles, useThreadTitle } from "./threadTitles";
+import { TitleText } from "./TitleText";
 import { countItems, deleteThreadMessage, deleteThreadMessageUncounted } from "./collabDelete";
 import { DELETE_X_CLASS } from "./CollabRound";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
@@ -496,6 +498,8 @@ export function CollabHistory({
   useEffect(() => {
     let alive = true;
     void loadThreadList().then((result) => {
+      // 列表里每一条现在的标题记进这一页那一份（作者 11-18）：读到的不算换，不动；有一条正在问这一轮之后的标题就不记它（`threadTitles.ts` 头上）。
+      if (result.kind === "ok") noteThreadTitles(result.threads);
       if (alive) setList(result);
     });
     return () => {
@@ -923,7 +927,7 @@ function GroupHeader({ title, count }: { title: string; count: number }) {
  * 右边「钉在哪 · N 轮」」）。一张白底圆角卡（原型截图 3）。第一行时间左边照旧挂没处理的红点；第二行「钉在哪 · N 轮」左边照旧是提过东西的那几轮各一颗状态图标
  * （`RoundMarks`，作者 2026-10-19）——这两样原型上没画，留着、截图给作者定。
  * ~~第一句两行截短、上面一小行章名、「当前」（白底 + 描边）~~：作者 11-15「退出对话到历史列表的时候，就不应该有「当前」了」。
- * 「最新：」那一格后端还没给（`lastMessage` 是 `undefined`）或只说过一轮（就是第一句）时不写。
+ * 作者 11-18（单子 order-ai-thread-title）：第一行改写 AI 起的标题（没有照旧第一句），第二行去掉「最新：」、只有 1 轮的也写（见函数里头）。
  */
 function IndexRow({
   entry,
@@ -953,8 +957,18 @@ function IndexRow({
    */
   onDelete?: () => void;
 }) {
-  const empty = entry.firstMessage === null;
-  const latest = entry.lastMessage !== undefined && entry.lastMessage !== null && entry.roundCount > 1 ? entry.lastMessage : null;
+  /*
+    第一行（作者 11-18，单子 order-ai-thread-title fe 第 1 条）：AI 起的标题；没有（第一轮的还没回来、老对话从没起过）照旧第一轮作者的话。这一页里标题换了
+    （`threadTitles.ts`，问回来的那一下）这一行当场跟着换，AI 真换了的那一下先糊后打字（`TitleText`）。
+  */
+  const { title, change } = useThreadTitle(entry.threadId, entry);
+  const head = title ?? entry.firstMessage;
+  const empty = head === null;
+  /*
+    第二行：最新一轮作者的话，**不带「最新：」**、只有 1 轮的也写（作者 11-18「最下面最新一轮仍然保留，但是前面不再带第XX轮：的前缀」；~~只有 `roundCount > 1` 才写~~）。
+    和第一行一字不差时不写（还没有标题、只说过一轮：两行是同一句）。老后端没有这一格（`undefined`）不写。
+  */
+  const latest = entry.lastMessage !== undefined && entry.lastMessage !== null && entry.lastMessage !== head ? entry.lastMessage : null;
   const rounds = `${entry.roundCount} 轮`;
   return (
     <div className="group relative" data-thread-row={entry.threadId}>
@@ -967,9 +981,12 @@ function IndexRow({
       className="block w-full rounded-lg border border-(color:--c-e6ddd2) bg-white py-2 pl-3 pr-8 text-left transition hover:border-(color:--c-d1c2ae) disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-(color:--c-e6ddd2)"
     >
       <span className="flex items-center gap-2">
-        <span data-thread-first="" className={`min-w-0 flex-1 truncate text-[13px] leading-5 ${empty ? "text-(color:--c-b3a89c)" : "text-(color:--c-3f3934)"}`}>
-          {entry.firstMessage ?? NO_FIRST_MESSAGE}
-        </span>
+        <TitleText
+          data-thread-first=""
+          text={head ?? NO_FIRST_MESSAGE}
+          change={change}
+          className={`min-w-0 flex-1 truncate text-[13px] leading-5 ${empty ? "text-(color:--c-b3a89c)" : "text-(color:--c-3f3934)"}`}
+        />
         <AwaitingBadge count={awaiting} />
         {answering ? (
           <span data-thread-answering="" className="inline-flex shrink-0 items-center gap-1 text-[11px] text-(color:--c-8b6a3c)">
@@ -982,7 +999,7 @@ function IndexRow({
       </span>
       <span className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-4 text-(color:--c-a0958a)">
         <span data-thread-latest="" className="min-w-0 flex-1 truncate">
-          {latest !== null && `最新：${latest}`}
+          {latest}
         </span>
         {marks.length > 0 && <RoundMarks marks={marks} />}
         <span className="shrink-0">

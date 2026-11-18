@@ -693,6 +693,25 @@ body {
   }
 }
 
+/*
+  协作对话的标题换了的那一下，旧标题那几个字先糊掉、淡下去（作者 11-18「标题修改的时候标题栏可以加个高斯模糊」；`agent/TitleText.tsx`，时长同 `TITLE_BLUR_MS`）。
+  只挂在那几个字那一块上，旁边的按钮不糊。减少动态效果时 `TitleText` 根本不走这一段（直接换）。
+*/
+@keyframes title-blur-out {
+  from {
+    filter: blur(0);
+    opacity: 1;
+  }
+  to {
+    filter: blur(6px);
+    opacity: 0.2;
+  }
+}
+
+.title-blur-out {
+  animation: title-blur-out 160ms ease-out forwards;
+}
+
 @keyframes outline-drop-pulse {
   0%,
   100% {

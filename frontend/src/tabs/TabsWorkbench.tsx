@@ -23,7 +23,9 @@ import { ResizeHandle, TabSwapButton, type GroupWidth } from "../variants/Resize
 import { floatFormOf } from "./floatTabs";
 import { InTabsContext, TabFocusedContext, TabFocusHandoffContext, TabSideContext } from "./inTabs";
 import { floatDropRect, followPointer, inTabGroups, setDragChip, setDragGhost, setDropMark, swallowNextClick, tabBarHit, useDragChip, useDragGhost, useDropMark } from "./tabDrag";
-import { activeTab, findFloating, fixedGroup, type GroupSide, type Tab } from "./tabModel";
+import { activeTab, collabTarget, findFloating, fixedGroup, type GroupSide, type Tab } from "./tabModel";
+import { useThreadTitle } from "../agent/threadTitles";
+import { TitleText } from "../agent/TitleText";
 import { TAB_GLYPH, tabFullTitle, tabTitle } from "./tabPlaces";
 import { useTabs } from "./TabsProvider";
 
@@ -430,8 +432,15 @@ function TabMenu({ side, id, x, y, onClose }: { side: GroupSide; id: string; x: 
 function TabChip({ tab, side, active, onMenu }: { tab: Tab; side: GroupSide; active: boolean; onMenu: (x: number, y: number) => void }) {
   const api = useTabs();
   const session = useSession();
-  const { number, name } = tabTitle(session.planWork, tab);
-  const full = tabFullTitle(session.planWork, tab);
+  /*
+    协作对话那个标签写 AI 起的标题（作者 11-18，单子 order-ai-thread-title fe 第 2 条）：读这一页那一份（`threadTitles.ts`），标题一变当场换——同一条对话在哪个组、
+    浮窗里都是这一份；AI 真换了的那一下标签上那几个字先糊后打字（`TitleText`），× 不糊。没有标题照旧写标签记着的那一句（第一句）。
+  */
+  const thread = collabTarget(tab);
+  const { title: aiTitle, change: titleChange } = useThreadTitle(thread?.kind === "thread" ? thread.threadId : null);
+  const shown = aiTitle !== null && aiTitle.trim() !== "" ? { ...tab, label: aiTitle } : tab;
+  const { number, name } = tabTitle(session.planWork, shown);
+  const full = tabFullTitle(session.planWork, shown);
   const [dragging, setDragging] = useState(false);
   const stopRef = useRef<(() => void) | null>(null);
   // 拖到一半这个标签没了（别处关掉了它）：停下、竖线和虚线框收掉。
@@ -544,7 +553,7 @@ function TabChip({ tab, side, active, onMenu }: { tab: Tab; side: GroupSide; act
     >
       <Glyph name={TAB_GLYPH[tab.kind]} className="shrink-0 text-[13px] text-(color:--c-9b9086)" />
       {number !== "" && <span className="shrink-0 tabular-nums text-(color:--c-a1968b)">{number}</span>}
-      <span className="min-w-0 flex-1 truncate">{name}</span>
+      <TitleText data-tab-name="" text={name} change={titleChange} className="min-w-0 flex-1 truncate" />
       <button
         type="button"
         aria-label={`关闭「${full}」`}

@@ -475,6 +475,47 @@ export async function loadRunMeta(threadId: string, runId: string, baseFetch: ty
   }
 }
 
+/**
+ * 一轮结束以后问的那一条（合同 `AgentRunTitle`，作者 11-18，单子 order-ai-thread-title；`worker-out/thread-title-be/iface.md` 第 3 节）：这条对话现在的标题、
+ * 这一轮之后 AI 真换了没有（`changed`）、等满了还没问完（`pending`，再问一次）。
+ */
+export type RunTitle = {
+  readonly title: string | null;
+  readonly titleAt: string | null;
+  readonly changed: boolean;
+  readonly pending: boolean;
+};
+
+/** 认 `AgentRunTitle`；认不出是 `null`。 */
+export function parseRunTitle(body: unknown): RunTitle | null {
+  if (typeof body !== "object" || body === null) return null;
+  const { title, titleAt, changed, pending } = body as Record<string, unknown>;
+  const text = (value: unknown) => value === null || typeof value === "string";
+  if (!text(title) || !text(titleAt) || typeof changed !== "boolean" || typeof pending !== "boolean") return null;
+  return { title: title as string | null, titleAt: titleAt as string | null, changed, pending };
+}
+
+/**
+ * `GET /agent/threads/{threadId}/runs/{runId}/title`：后端等这一轮收完、再等管这一轮的那一次起标题问完才回（最多四十几秒），所以**不挡任何东西**——问的人
+ * 自己在后面等着。`runId` 同 `loadRunMeta`。没有这条对话（404）、连不上、不是 2xx、认不出都是 `null`（标题不动，不报错）。
+ */
+export async function loadRunTitle(threadId: string, runId: string, baseFetch: typeof fetch = fetch): Promise<RunTitle | null> {
+  let response: Response;
+  try {
+    response = await baseFetch(`${agentThreadUrl(threadId)}/runs/${encodeURIComponent(runId)}/title`, {
+      headers: { Accept: "application/json" },
+    });
+  } catch {
+    return null;
+  }
+  if (!response.ok) return null;
+  try {
+    return parseRunTitle(await response.json());
+  } catch {
+    return null;
+  }
+}
+
 export async function loadStoredThread(
   threadId: string,
   baseFetch: typeof fetch = fetch,
@@ -691,6 +732,12 @@ export type ThreadSummary = {
    * 后端那一格（be-threadlast，同「协作对话管理」那个接口的 `lastMessage`，main 5058e55 起有）照可选读：老后端没有这一格——`undefined`，那一行不画。
    */
   lastMessage?: string | null;
+  /**
+   * AI 起的标题（作者 11-18，单子 order-ai-thread-title）：主页那一条第一行写它，没有（第一轮的还没回来、老对话从没起过）是 `null`、照旧写第一句。老后端没有这一格：
+   * `undefined`。`titleAt` 是最近一次换标题那一刻（`threadTitles.ts` 拿它比新旧）。
+   */
+  title?: string | null;
+  titleAt?: string | null;
 };
 
 export type ThreadList =
@@ -727,6 +774,8 @@ export function parseThreadList(body: unknown): ThreadSummary[] {
           : 0,
       firstMessage: readString(row, "firstMessage"),
       ...("lastMessage" in row ? { lastMessage: readString(row, "lastMessage") } : {}),
+      // AI 起的标题（作者 11-18）：老后端没有这两格，`undefined`（照旧写第一句）。
+      ...("title" in row ? { title: readString(row, "title"), titleAt: readString(row, "titleAt") } : {}),
     });
   }
   return threads;

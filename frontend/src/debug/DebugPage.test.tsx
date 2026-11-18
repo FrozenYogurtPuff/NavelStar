@@ -361,3 +361,75 @@ describe("调试页", () => {
     expect(screen.queryByText("正在读取…")).not.toBeInTheDocument();
   });
 });
+
+/*
+  「标题」那一段（作者 11-18，单子 order-ai-thread-title fe 第 4 条）：这一轮结束以后另问的那一次起标题，单独一段——发了什么、回了什么、用时、用量，出错照实写；没有这一条的
+  轮（旧轮、停掉的、出错的……后端回 `titleRequest: null` 或根本没有这一格）不画。
+*/
+describe("调试页「标题」那一段", () => {
+  const asked = (over: Partial<NonNullable<DebugRound["titleRequest"]>> = {}): NonNullable<DebugRound["titleRequest"]> => ({
+    outcome: "changed",
+    failure: null,
+    error: null,
+    previousTitle: null,
+    newTitle: "雨夜来信",
+    instructions: "给这条对话起一个 16 个字以内的标题。",
+    prompt: "【现在的标题】\n（还没有标题）\n\n【作者这一轮说的话】\n开头那两段是不是太慢了？\n\n【AI 这一轮的回答】\n收到。",
+    response: '{"keep": false, "title": "雨夜来信"}',
+    usage: { profileName: "桩", model: "model-a", reasoningEffort: "medium", inputTokens: 120, outputTokens: 9, cacheReadTokens: null, cacheWriteTokens: null, elapsedMs: 1234 },
+    at: "2026-11-18T10:00:00+00:00",
+    ...over,
+  });
+
+  it("换了标题的一轮：「这一轮」后面一段「标题」——结果、原来的 / 现在的标题、模型、用量、耗时，发出去的两段和模型回的原文；「复制」是同一份字", async () => {
+    detail[TOOLS] = { ...detail[TOOLS], titleRequest: asked() };
+    await opened();
+    await showRound(TOOLS);
+    const titles = [...document.querySelectorAll("[data-debug-section] h2 button")].map((one) => one.querySelector("span:nth-child(2)")?.textContent);
+    expect(titles).toEqual(["概览", "系统提示词", "工具", "上下文", "历史", "这一轮", "标题", "原始数据"]);
+    expect(section("title").querySelector("[data-debug-size]")).toHaveTextContent("已更换 · 1.2 s");
+    fireEvent.click(toggle("title"));
+    const value = (key: string) => section("title").querySelector(`[data-debug-title-row="${key}"]`)?.textContent;
+    expect(value("outcome")).toBe("已更换");
+    expect(value("previous")).toBe("（没有标题）");
+    expect(value("new")).toBe("雨夜来信");
+    expect(value("model")).toBe("桩 · model-a · 思考深度 mid");
+    expect(value("io")).toBe("120 token / 9 token");
+    expect(value("cache")).toBe("未知 / 未知");
+    expect(value("elapsed")).toBe("1.2 s");
+    expect(value("error")).toBeUndefined();
+    expect(within(section("title")).getByText("这一次的用量单独记，不算进上面概览里的用量。")).toBeInTheDocument();
+    const blocks = [...section("title").querySelectorAll("[data-debug-block-title]")].map((one) => one.textContent);
+    expect(blocks).toEqual(["发给模型的说明", "发给模型的内容", "模型返回的原文"]);
+    expect(section("title").textContent).toContain('{"keep": false, "title": "雨夜来信"}');
+    fireEvent.click(within(section("title")).getByRole("button", { name: "复制标题" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalled());
+    const copied = String(vi.mocked(copyText).mock.calls.at(-1)?.[0]);
+    expect(copied).toContain("结果：已更换");
+    expect(copied).toContain("【发给模型的说明】\n给这条对话起一个 16 个字以内的标题。");
+    expect(copied).toContain("【模型返回的原文】\n{\"keep\": false");
+  });
+
+  it("没成的一轮：结果写为什么（返回格式不对 / 超时），错误照实写一行；超时没有原文就说没有返回", async () => {
+    detail[TOOLS] = { ...detail[TOOLS], titleRequest: asked({ outcome: "failed", failure: "bad_format", error: "没按格式回：标题：雨夜来信", newTitle: null, response: "标题：雨夜来信" }) };
+    detail[AFTER] = { ...detail[AFTER], titleRequest: asked({ outcome: "failed", failure: "timeout", error: "20 秒内没有回", newTitle: null, response: null, usage: { ...asked().usage, elapsedMs: 20000 } }) };
+    await opened();
+    await showRound(TOOLS);
+    expect(section("title").querySelector("[data-debug-size]")).toHaveTextContent("失败：返回格式不对");
+    fireEvent.click(toggle("title"));
+    expect(section("title").querySelector('[data-debug-title-row="error"]')).toHaveTextContent("没按格式回：标题：雨夜来信");
+    await showRound(AFTER);
+    expect(section("title").querySelector("[data-debug-size]")).toHaveTextContent("失败：超时 · 20 s");
+    expect(within(section("title")).getByText("模型没有返回（超时或出错）。")).toBeInTheDocument();
+  });
+
+  it("没有这一条的轮（旧轮、后端没有这一格、回 null）：不画「标题」那一段", async () => {
+    detail[AFTER] = { ...detail[AFTER], titleRequest: null };
+    await opened();
+    expect(document.querySelector('[data-debug-section="title"]')).toBeNull();
+    await showRound(TOOLS);
+    expect(document.querySelector('[data-debug-section="title"]')).toBeNull();
+    await showRound(OLD);
+    expect(document.querySelector('[data-debug-section="title"]')).toBeNull();
+  });
+});

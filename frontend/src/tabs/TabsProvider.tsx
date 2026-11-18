@@ -28,6 +28,7 @@ import {
   placeInAt,
   unfocusFloat,
   labelThread,
+  threadLabel,
   nextCollabPlace,
   openCollabHome,
   threadGone,
@@ -55,6 +56,7 @@ import {
   TABS_STORAGE_PREFIX,
 } from "./tabModel";
 import { navForPlace, navOnSwitch, placeExists, placeOfNav } from "./tabPlaces";
+import { threadTitleNow, useThreadTitlesVersion } from "../agent/threadTitles";
 
 /**
  * 标签页那一层（作者 11-15 批：「所有页面现在都存放管理在标签页容器中」，单子 order-tabs 第 1 节；模型在 `tabModel.ts`）。
@@ -427,6 +429,25 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     // 只在开书那一刻。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /*
+    协作对话标签上记着的那一句跟上 AI 起的标题（作者 11-18，单子 order-ai-thread-title fe 第 2 条）：这一页那一份（`threadTitles.ts`）有了 / 换了标题，指着那条对话
+    的标签记成标题——组里的、浮窗里的都是（`labelThread`）。标签栏上那一颗自己就读那一份、当场换；记在标签上是给刷新以后、⌄ 列表、收起来那一条、浮窗标签页那几处用的，
+    那条对话的协作格这会儿不在（标签没切过去、关掉了标签在后台答完）也照样记上。写法同协作格那一头（`threadLabel`），不会你改我、我改你。
+  */
+  const titlesVersion = useThreadTitlesVersion();
+  useEffect(() => {
+    const held = stateRef.current;
+    let next = held;
+    for (const tab of [...held.left.tabs, ...held.right.tabs, ...floatingOf(held)]) {
+      const at = collabTarget(tab);
+      if (at?.kind !== "thread") continue;
+      const known = threadTitleNow(at.threadId);
+      const title = known === null || !known.known || known.title === null ? "" : threadLabel(known.title);
+      if (title !== "" && tab.label !== title) next = labelThread(next, at.threadId, title);
+    }
+    if (next !== held) commit(next);
+  }, [titlesVersion, state, commit]);
 
   /*
     刚操作的换成了浮窗里那一页（图标栏 / ↗ 要开的那一页就在浮窗里、点在那一页里）：把那个浮窗摆到眼前、切到那个标签页。之后那个浮窗最小化了、切到了别的标签页、关了：

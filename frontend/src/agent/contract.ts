@@ -159,8 +159,11 @@ type ThreadSummaryShape = {
   readonly updatedAt: string;
   readonly roundCount: number;
   readonly firstMessage: string | null;
+  // AI 起的标题（作者 11-18）：DTO 里是真可选（老前端不认也读得动），所以源那边套 `Required<…>`（同上面 `_StoredSegmentFits` 第 2 条），只查键名。
+  readonly title: string | null;
+  readonly titleAt: string | null;
 };
 
 export type _ThreadSummaryFits = Assert<
-  components["schemas"]["AgentThreadSummary"] extends ThreadSummaryShape ? true : false
+  Required<components["schemas"]["AgentThreadSummary"]> extends ThreadSummaryShape ? true : false
 >;

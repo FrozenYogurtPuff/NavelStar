@@ -15,12 +15,14 @@ import { focusables, trapTarget } from "../settings/focusTrap";
 import { Glyph } from "../ui";
 import { readChangeList } from "./changeListReads";
 import { relativeTime } from "./collabOutcome";
+import { noteThreadTitles, useThreadTitle } from "./threadTitles";
+import { TitleText } from "./TitleText";
 
 /**
  * 「协作对话管理」（EXP-BATCH15 单 35，作者 11-10 批；盖住 R13）。
  *
  * 删对话不再真删：协作栏上那颗「删除」把一轮 / 一整条挪进「已删除」，这里找得回来。这本书所有的协作对话都在这里——显示中（协作栏列表里那些）、
- * 已归档（不在协作栏列表里，内容一样不少；在这里点开能接着说，接着说就自动取消归档）、已删除（整条，或单删的一轮）。按状态筛、搜索（后端按第一句搜）。
+ * 已归档（不在协作栏列表里，内容一样不少；在这里点开能接着说，接着说就自动取消归档）、已删除（整条，或单删的一轮）。按状态筛、搜索（后端按标题和第一句搜）。
  *
  * 点进一条：它所有的轮次都在，删掉的那几轮标「已删除」、能「撤回删除」；每一轮的提议卡都在（`renderItem`：同协作栏那一张卡，连已删除那几轮一起读，
  * `ChangeListPanel` 的 `manage`），已采纳的能「撤回」，撤不了的「撤回」灰着、写「已无法撤回」+ 原因。
@@ -172,7 +174,7 @@ export function CollabManage({ threadId, onClose, renderItem, onOpenInSidebar, o
 
 type Load<T> = { state: "loading" } | { state: "ready"; value: T } | { state: "failed"; detail: string };
 
-/** 列表：按状态筛、搜索（后端按第一句搜）。最近说过的在前（后端排的）。 */
+/** 列表：按状态筛、搜索（后端按标题和第一句搜，作者 11-18 起也搜标题）。最近说过的在前（后端排的）。 */
 function ThreadList({ onOpen }: { onOpen: (threadId: string) => void }) {
   const [status, setStatus] = useState<ThreadStatus | null>(null);
   const [typed, setTyped] = useState("");
@@ -187,6 +189,8 @@ function ThreadList({ onOpen }: { onOpen: (threadId: string) => void }) {
     let alive = true;
     setList({ state: "loading" });
     void fetchManagedThreads({ status, q: query }).then((answer) => {
+      // 每一条现在的标题记进这一页那一份（作者 11-18）：读到的不算换，不动。
+      if (answer.ok) noteThreadTitles(answer.value);
       if (!alive) return;
       setList(answer.ok ? { state: "ready", value: answer.value } : { state: "failed", detail: answer.failure.detail });
     });
@@ -239,15 +243,19 @@ function ThreadList({ onOpen }: { onOpen: (threadId: string) => void }) {
 /**
  * 外层列表里的一行（EXP-BATCH19 单 37，作者 11-11：「最外层应是对话列表，包括标题是什么……小字是什么……然后侧边显示有多少轮次」）。
  *
- * - 左边第一行**标题**：第一轮作者的话（`firstMessage`），一行截断；一轮都没有写「新对话」。
- * - 左边第二行**小字**：最新一轮作者的话（`lastMessage`，后端只算没单删的那几轮），一行截断；只有一轮、或者和标题一样时不显示。
+ * - 左边第一行**标题**：AI 起的标题（作者 11-18）；没有标题时第一轮作者的话（`firstMessage`），一行截断；一轮都没有写「新对话」。
+ * - 左边第二行**小字**：最新一轮作者的话（`lastMessage`，后端只算没单删的那几轮），一行截断；和标题一样时不显示（~~只有一轮时也不显示~~，作者 11-18）。
  * - 右边一栏：「N 轮」；有单删的轮次，底下小字「已删除 N 轮」；时间。
  * - 状态标签只给「已归档」「已删除」，「显示中」不标。
  */
 function ThreadRow({ thread, onOpen }: { thread: ManagedThreadSummary; onOpen: (threadId: string) => void }) {
-  const title = thread.firstMessage ?? NEW_THREAD;
-  const subtitle =
-    thread.roundCount > 1 && thread.lastMessage !== null && thread.lastMessage !== thread.firstMessage ? thread.lastMessage : null;
+  /*
+    作者 11-18（单子 order-ai-thread-title fe 第 3 条）：标题写 AI 起的标题，没有照旧第一句；第二行同协作主页——最新一轮作者的话，只有 1 轮的也写，和标题一字不差时不写。
+    ~~只有一轮、或者和第一句一样时不显示~~。这一页开着时标题换了（这一页里那一份，`threadTitles.ts`）当场跟着换。
+  */
+  const { title: aiTitle, change } = useThreadTitle(thread.threadId, thread);
+  const title = aiTitle ?? thread.firstMessage ?? NEW_THREAD;
+  const subtitle = thread.lastMessage !== null && thread.lastMessage !== title ? thread.lastMessage : null;
   return (
     <button
       type="button"
@@ -258,9 +266,7 @@ function ThreadRow({ thread, onOpen }: { thread: ManagedThreadSummary; onOpen: (
     >
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-2">
-          <span data-manage-title="" className="min-w-0 truncate text-[13px] leading-5 text-(color:--c-3f4844)">
-            {title}
-          </span>
+          <TitleText data-manage-title="" text={title} change={change} className="min-w-0 truncate text-[13px] leading-5 text-(color:--c-3f4844)" />
           {thread.status !== "shown" && (
             <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] leading-4 ${STATUS_CHIP[thread.status]}`}>{STATUS_LABEL[thread.status]}</span>
           )}
@@ -342,6 +348,8 @@ function ThreadDetail({
 
   const value = thread.state === "ready" ? thread.value : null;
   const first = useMemo(() => value?.rounds[0]?.userMessage ?? null, [value]);
+  // 抬头写 AI 起的标题（作者 11-18），没有照旧第一句。
+  const { title: aiTitle, change } = useThreadTitle(threadId, value ?? undefined);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -356,7 +364,12 @@ function ThreadDetail({
               <span className={`rounded-md px-1.5 py-0.5 text-[11px] ${STATUS_CHIP[value.status]}`} data-manage-thread-status={value.status}>
                 {STATUS_LABEL[value.status]}
               </span>
-              <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-(color:--c-3f4844)">{first ?? NEW_THREAD}</span>
+              <TitleText
+                data-manage-detail-title=""
+                text={aiTitle ?? first ?? NEW_THREAD}
+                change={change}
+                className="min-w-0 flex-1 truncate text-[14px] font-medium text-(color:--c-3f4844)"
+              />
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               {value.status !== "deleted" && (

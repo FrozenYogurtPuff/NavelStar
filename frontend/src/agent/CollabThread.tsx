@@ -84,6 +84,7 @@ import {
   AGENT_CHAT_URL,
   deleteRound,
   loadRunMeta,
+  loadRunTitle,
   loadStoredThread,
   makeChatFetch,
   NavelStarAgent,
@@ -98,6 +99,7 @@ import type { NeedsAuthorMark } from "./needsAuthor";
 import type { RuleScope } from "../ruleScopes";
 import type { ForcedSkill } from "./forcedSkills";
 import type { RoundMeta } from "./roundUsage";
+import { beginTitleAsk, endTitleAsk, noteThreadTitle } from "./threadTitles";
 import { adoptedByAi, adoptedInStoppedRounds, waitingAdoptions } from "./aiDecisions";
 import { landStoppedRound, stopAutoRun } from "./autoStop";
 import { useOptionalSession, type StoppedLanding } from "../session";
@@ -579,6 +581,27 @@ const NO_FORCED_SKILLS: readonly ForcedSkill[] = [];
  */
 const RUN_META_WAITS = [0, 250, 500, 1000, 2000, 4000];
 
+/** 一轮结束以后问标题（`…/runs/{runId}/title`）最多问几次：后端每次最多等四十几秒，等满了还没问完回 `pending`，再问。 */
+const RUN_TITLE_ASKS = 3;
+
+/**
+ * 一轮结束以后问这一轮之后的标题（作者 11-18，单子 order-ai-thread-title；iface 第 3 节）：**发这一轮的那一格**问，不挡任何东西（作者照样接着说），问着的时候
+ * 列表读到的标题不算数（`threadTitles.ts` 头上）。回来了交给 `threadTitles`：`changed` 才算换（各处做动效），没换就对一下现在的标题。这一格卸了（关掉标签、
+ * 切走）照样问完：标题是这一页一份，主页那一条、别处那个标签还要它。问不成（连不上、认不出）标题不动，不报错。
+ */
+async function askRunTitle(threadId: string, runId: string): Promise<void> {
+  beginTitleAsk(threadId);
+  let answer: Awaited<ReturnType<typeof loadRunTitle>> = null;
+  try {
+    for (let asked = 0; asked < RUN_TITLE_ASKS; asked += 1) {
+      answer = await loadRunTitle(threadId, runId);
+      if (answer === null || !answer.pending) break;
+    }
+  } finally {
+    endTitleAsk(threadId, answer);
+  }
+}
+
 /** `send` 的第二格：这一次带出去的、只属于这一次的那几格（`RunParams.once`）。「重试」照它原样重发（EXP-BATCH3 单 13 · U6）。 */
 export type SendForwarded = {
   readonly derivedFromItemId?: string | null;
@@ -989,6 +1012,9 @@ function PinnedThread({
   useEffect(() => {
     let alive = true;
     void loadStoredThread(threadId).then((result) => {
+      // 这条对话现在的标题（作者 11-18）：读到的不算换，不动。还没建（404）就是没有标题。
+      if (result.kind === "ok") noteThreadTitle(threadId, result.title, result.titleAt);
+      else if (result.kind === "absent") noteThreadTitle(threadId, null, null);
       if (alive) setStored(result);
     });
     return () => {
@@ -1544,6 +1570,18 @@ function PinnedThread({
         }
       }
     })();
+  }, [roundEnds, threadId]);
+
+  /**
+   * 这一轮结束了：问这一轮之后的标题（`askRunTitle`）。每一轮都问——停掉的、出错的、只换一张卡的后端当场回「没换」（iface 第 3 节「前端不用自己挑」）；全自动连跑
+   * 每一轮各有各的 runId，一样每轮问一次。
+   */
+  useEffect(() => {
+    if (roundEnds === 0) return;
+    const at = sentRunIds.current.length - 1;
+    const runId = at >= 0 ? sentRunIds.current[at] : null;
+    if (runId === null || runId === undefined) return;
+    void askRunTitle(threadId, runId);
   }, [roundEnds, threadId]);
 
   /*

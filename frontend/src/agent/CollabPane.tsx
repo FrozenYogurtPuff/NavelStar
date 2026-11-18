@@ -8,6 +8,8 @@ import {
 } from "./composerSlot";
 import { NoticeSlotProvider } from "./noticeSlot";
 import { CompressButton } from "./CompactionBits";
+import { useThreadTitle } from "./threadTitles";
+import { TitleText } from "./TitleText";
 /*
   ~~`COLLAB_HEADER_ROOM` / `CollabSplitHandle`：抬头下面那一格（「提议列表」卡、「上下文」摊开卡）的高度上限、和它与对话之间那条可拖的分割线~~——第二期（作者 11-15，
   单子 order-tabs 5.2「完全拿掉协作栏上半截的「提议列表」卡和「上下文」卡那两个容器」）：两张卡搬走了（提议 → 输入框上面那一条弹出来那一栏，上下文 → 弹窗），那一格和分割线
@@ -99,7 +101,7 @@ export function CollabPane({
   view: PaneView;
   /** 正在说的那一条钉在哪一章（抬头那一行小字）；认不出就 `null`。 */
   chapterLabel: string | null;
-  /** 正在说的那一条的第一句；一句都还没说是 `null`（抬头写「新对话」，同原型 D）。 */
+  /** 正在说的那一条的第一句；一句都还没说是 `null`（抬头写「新对话」，同原型 D）。有 AI 起的标题时抬头写标题（`liveThreadId` 那一条的，`threadTitles.ts`）。 */
   title: string | null;
   /** 「‹ 列表」（~~「‹ 历史」~~，作者 11-15 单子 order-tabs 5.1「对话页左上角「‹ 列表」切回主页」）：回到协作主页（标签页里是这个标签变回主页）。 */
   onHistory: () => void;
@@ -120,6 +122,7 @@ export function CollabPane({
   liveThreadId: string | null;
   landing: LiveLanding | null;
 }) {
+  const { title: aiTitle, change: titleChange } = useThreadTitle(liveThreadId);
   const outerSlot = useComposerSlot();
   // 外面那个挂点带着的另外三样（LB）：浮不浮、引用条点不点得回正文、「收起」做什么。这一格要重新给一层 context，
   // 得原样递下去——不然三页的输入框在这里被换成「浮着、点得回正文、不能收起」那个缺省。
@@ -244,7 +247,16 @@ export function CollabPane({
           </button>
           <div className="min-w-0 flex-1">
             {chapterLabel !== null && <div className="truncate text-[11px] text-(color:--c-a0958a)">{chapterLabel}</div>}
-            <div className="truncate text-[13px] font-medium text-(color:--c-3f4844)">{title ?? "新对话"}</div>
+            {/*
+              AI 起的标题（作者 11-18，单子 order-ai-thread-title 末尾「补」①）；没有照旧第一句、一句都还没说写「新对话」。AI 真换了的那一下只这几个字先糊后打字
+              （`TitleText`），左右两颗按钮不糊、照样点得了。
+            */}
+            <TitleText
+              data-collab-title=""
+              text={aiTitle ?? title ?? "新对话"}
+              change={titleChange}
+              className="block truncate text-[13px] font-medium text-(color:--c-3f4844)"
+            />
           </div>
           {/*
             作者 2026-09-12 选中的那一屏：「▸ 历史          ＋ 新对话」——历史在左、新对话在右。照原型 D 换成抬头之后

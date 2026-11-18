@@ -330,7 +330,16 @@ export function draftBecameThread(state: TabsState, tabId: string, threadId: str
   return label === undefined ? next : labelThread(next, threadId, label);
 }
 
-/** 记下一条对话标签上写的那句（第一轮问的）。没有这条对话的标签、或者一字不差：原样交回。 */
+/**
+ * 对话标签上记的那一句怎么写：空白压成一个空格、去首尾，长过 80 个字截断加「…」。AI 起的标题和第一句都照它写（记的地方不止一处——协作格那一头、`TabsProvider`
+ * 跟上标题那一头——写法不一样就会你改我、我改你）。
+ */
+export function threadLabel(text: string): string {
+  const said = text.replace(/\s+/g, " ").trim();
+  return said.length > 80 ? `${said.slice(0, 80)}…` : said;
+}
+
+/** 记下一条对话标签上写的那句（第一轮问的；作者 11-18 起有 AI 起的标题就是标题）。没有这条对话的标签、或者一字不差：原样交回。 */
 export function labelThread(state: TabsState, threadId: string, label: string): TabsState {
   const found = findPlace(state, threadPlace(threadId))?.tab ?? floatingPlace(state, threadPlace(threadId));
   if (found === null || found.label === label) return state;

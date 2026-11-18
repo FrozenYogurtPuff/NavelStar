@@ -218,7 +218,7 @@ import {
 import { useShownDiffView } from "./DiffViewPicker";
 import { CollabPaneSlot, useCollabInstance, useNoteCollabRunning, useRevealItem } from "./CollabDock";
 import { useOptionalTabs } from "../tabs/TabsProvider";
-import { collabTarget, locateTab } from "../tabs/tabModel";
+import { collabTarget, locateTab, threadLabel } from "../tabs/tabModel";
 import { tabFullTitle } from "../tabs/tabPlaces";
 import { collabFocus, focusChapterId, focusLabel, liveNowTimeId } from "../agent/focus";
 import { newThreadId } from "../agent/activeThread";
@@ -227,6 +227,7 @@ import type { ProposalGrouping, RenderProposedItem } from "../agent/CollabRound"
 import type { PickDirection } from "../agent/directions";
 import { fetchOpenThread, putOpenThread, sameOpenThread, type OpenThread } from "../api/openThread";
 import { loadThreadList } from "../agent/transport";
+import { noteThreadTitles, useThreadTitle } from "../agent/threadTitles";
 import { LANDING_MARGIN } from "../agent/roundTracking";
 import { cardDescriptionKey, categoryNameOf, failedProposals, proposalsInCardOrder, ruleHead, sameSpotRuns } from "../changeList";
 import type { InsertGroup, UndoApply, UndoWork, WorkText } from "../changeList";
@@ -2983,6 +2984,8 @@ function CollabTab({
       */
       let alive = true;
       void loadThreadList().then((result) => {
+        // 每条对话现在的标题（作者 11-18）：记进这一页那一份，标签上的名字跟着对上（`TabsProvider`）；读到的不算换，不动。
+        if (result.kind === "ok") noteThreadTitles(result.threads);
         if (!alive) return;
         // 只看这一份自己那个标签（每个协作标签一份，各问各的）。
         const own = ownTabRef.current;
@@ -3445,11 +3448,17 @@ function CollabTab({
    */
   const reportedThread = conversation.threadId;
   const reportedFirst = conversation.firstQuestion;
+  /*
+    作者 11-18（单子 order-ai-thread-title fe 第 2 条）：有 AI 起的标题就写标题（这一页那一份，`threadTitles.ts`），没有照旧第一句——新对话发出第一句以后先写第一句，
+    标题回来再换。标签栏上那一颗自己也读那一份（当场换、做动效，`TabsWorkbench` 的 `TabChip`）；记在标签上的这一句是给刷新以后、这一格还没读到时用的
+    （另有 `TabsProvider` 那一头把标签上的名字跟上那一份，这一格不在时也换）。
+  */
+  const { title: reportedTitle } = useThreadTitle(reportedThread);
   useEffect(() => {
-    if (collabTabs === null || reportedThread === null || reportedFirst === null || reportedThread !== pinnedThreadId) return;
-    const said = reportedFirst.replace(/\s+/g, " ").trim();
-    if (said !== "") collabTabs.label(reportedThread, said.length > 80 ? `${said.slice(0, 80)}…` : said);
-  }, [collabTabs, reportedThread, reportedFirst, pinnedThreadId, ownKey]);
+    if (collabTabs === null || reportedThread === null || reportedThread !== pinnedThreadId) return;
+    const said = threadLabel(reportedTitle ?? reportedFirst ?? "");
+    if (said !== "") collabTabs.label(reportedThread, said);
+  }, [collabTabs, reportedThread, reportedFirst, reportedTitle, pinnedThreadId, ownKey]);
 
   /**
    * 「协作对话管理」开着没有、开到哪一条（EXP-BATCH15 单 35）：目录抬头那颗「管理」开到列表；别处按 thread id 开（`requestCollabManage`，单 31 时间线用）。

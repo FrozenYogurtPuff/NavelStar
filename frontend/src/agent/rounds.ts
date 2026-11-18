@@ -715,7 +715,16 @@ export type StoredThread =
    * `modeChanges`：这条对话从第一轮到最后一轮之间换过的档（三个模式，作者 10-26：「换档那一刻在对话里留一行『从 A 换到 B』」），后端只带这一段时间里的；
    * 老后端没有这一格，是空的。
    */
-  | { readonly kind: "ok"; readonly rounds: Round[]; readonly modeChanges: readonly ModeChange[] }
+  /*
+    `title` / `titleAt`：这条对话现在的 AI 标题（作者 11-18，单子 order-ai-thread-title）；没有是 `null`，老后端没有这一格是 `undefined`。
+  */
+  | {
+      readonly kind: "ok";
+      readonly rounds: Round[];
+      readonly modeChanges: readonly ModeChange[];
+      readonly title?: string | null;
+      readonly titleAt?: string | null;
+    }
   | { readonly kind: "absent" }
   | { readonly kind: "unreadable"; readonly message: string }
   | { readonly kind: "unsupported" };
@@ -910,5 +919,13 @@ export function parseStoredThread(payload: unknown): StoredThread {
       };
     }),
     modeChanges: parseModeChanges((payload as { modeChanges?: unknown }).modeChanges),
+    ...storedTitle(payload),
   };
+}
+
+/** 读一条对话时带的标题（作者 11-18）：老后端没有这一格就不给（`undefined`，各处照旧写第一句）；不是字符串的当没有。 */
+function storedTitle(payload: object): { title?: string | null; titleAt?: string | null } {
+  if (!("title" in payload)) return {};
+  const { title, titleAt } = payload as { title?: unknown; titleAt?: unknown };
+  return { title: typeof title === "string" ? title : null, titleAt: typeof titleAt === "string" ? titleAt : null };
 }

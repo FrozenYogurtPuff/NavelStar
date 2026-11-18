@@ -25,6 +25,9 @@ import {
   systemPromptGroups,
   systemPromptText,
   thisRoundText,
+  titleMeta,
+  titleRows,
+  titleText,
   toolsText,
   toolSummary,
   totalSize,
@@ -32,13 +35,17 @@ import {
 } from "./format";
 
 /**
- * 选中那一轮分成七段（单子 order-debug-mode 第 2 节「中间」）：概览、系统提示词、工具、上下文、历史、这一轮、原始数据。每段能收起 / 展开（记在这个标签的页记忆里，换一轮照旧），
+ * 选中那一轮分成七段（单子 order-debug-mode 第 2 节「中间」）：概览、系统提示词、工具、上下文、历史、这一轮、原始数据；这一轮结束以后问过起标题的，「这一轮」后面多一段「标题」（作者 11-18）。每段能收起 / 展开（记在这个标签的页记忆里，换一轮照旧），
  * 抬头上写字数和估的 token 数，带「复制」；原始数据还能存成文件。**分段是后端做好的**（`GET /agent/debug/round`），这里只画；画的字和「复制」复制的字出自同一处（`format.ts`）。
  *
  * 旧的一轮（这一层之前存的）、没发出 / 没记下的一轮：系统提示词、工具、历史三段照实说那一句（`recordedNote`），不拿现在的代码补拼。
  */
 
-export const SECTION_KEYS = ["overview", "system", "tools", "context", "history", "thisRound", "raw"] as const;
+/*
+  「标题」（作者 11-18，单子 order-ai-thread-title fe 第 4 条）：这一轮结束以后另问的那一次起标题，单独一段、不和这一轮的主请求混在一起（用量也不算进概览）。
+  只在后端有这一条时画（`titleRequest`）——停掉的、出错的、只换一张卡的、连着几轮时跳过的中间那几轮，和这一段出现之前的旧轮都没有，不画。
+*/
+export const SECTION_KEYS = ["overview", "system", "tools", "context", "history", "thisRound", "title", "raw"] as const;
 export type SectionKey = (typeof SECTION_KEYS)[number];
 export const SECTION_TITLES: Readonly<Record<SectionKey, string>> = {
   overview: "概览",
@@ -47,6 +54,7 @@ export const SECTION_TITLES: Readonly<Record<SectionKey, string>> = {
   context: "上下文",
   history: "历史",
   thisRound: "这一轮",
+  title: "标题",
   raw: "原始数据",
 };
 
@@ -80,6 +88,7 @@ export function DebugSections({ round, book }: { round: DebugRound; book: string
   const lead = history !== null && historyHasLead(history);
   const here = round.thisRound;
   const requestSize = here.request === null ? null : totalSize(here.request);
+  const titled = round.titleRequest ?? null;
 
   const section = (key: SectionKey, meta: string, copy: () => string, body: ReactNode, extra?: ReactNode) => (
     <Section key={key} id={key} title={SECTION_TITLES[key]} meta={meta} open={open.includes(key)} onToggle={() => toggle(key)} copy={copy} extra={extra}>
@@ -253,6 +262,32 @@ export function DebugSections({ round, book }: { round: DebugRound; book: string
           )}
         </>,
       )}
+      {titled !== null &&
+        section(
+          "title",
+          titleMeta(titled),
+          () => titleText(titled),
+          <>
+            <dl data-debug-title="" className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-5 gap-y-1.5 text-[13px] leading-5">
+              {titleRows(titled).map((row) => (
+                <Fragment key={row.key}>
+                  <dt className="text-(color:--c-a1968b)">{row.label}</dt>
+                  <dd data-debug-title-row={row.key} className="min-w-0 break-words text-(color:--c-38332e)">
+                    {row.value}
+                  </dd>
+                </Fragment>
+              ))}
+            </dl>
+            <Note>这一次的用量单独记，不算进上面概览里的用量。</Note>
+            <TextBlock title="发给模型的说明" text={titled.instructions} />
+            <TextBlock title="发给模型的内容" text={titled.prompt} />
+            {titled.response === null ? (
+              <Missing text="模型没有返回（超时或出错）。" />
+            ) : (
+              <TextBlock title="模型返回的原文" text={titled.response} mono />
+            )}
+          </>,
+        )}
       {section(
         "raw",
         `${formatCount(raw.length)} 字（JSON）`,

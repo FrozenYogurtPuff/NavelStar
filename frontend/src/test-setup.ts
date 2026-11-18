@@ -13,6 +13,7 @@ import { forgetChangeListReads } from "./agent/changeListReads";
 import { forgetProposalEdits } from "./agent/proposalEdits";
 import { backupKey } from "./draftBackup";
 import { resetChatDraftsForTests } from "./agent/chatDrafts";
+import { resetThreadTitles } from "./agent/threadTitles";
 import type { Fielded, Tensed } from "./types";
 
 /**
@@ -357,6 +358,8 @@ beforeEach(() => {
   for (const key of Object.keys(window.localStorage)) if (key.startsWith(backupKey(""))) window.localStorage.removeItem(key);
   // 协作栏没发出去的字（`agent/chatDrafts.ts`，EXP-BATCH3 单 14 · U4）同一个道理：模块级、落在 localStorage 上。不抹的话上一条打了没发的那句话出现在下一条的框里。
   resetChatDraftsForTests();
+  // 协作对话的 AI 标题（`agent/threadTitles.ts`，作者 11-18）：模块级、这一页一份。不清的话上一条读到 / 问到的标题跟到下一条里，下一条的标签、主页那一行写的是别人的标题。
+  resetThreadTitles();
   // 标签页那一份（`tabs/TabsProvider.tsx`，作者 11-15 批的标签页：每本书各记一份）同一个道理：不抹的话上一条开过的标签、停在哪一页，下一条一开书就照着摆回来。
   for (const key of Object.keys(window.localStorage)) if (key.startsWith(TABS_STORAGE_PREFIX)) window.localStorage.removeItem(key);
   vi.stubGlobal(

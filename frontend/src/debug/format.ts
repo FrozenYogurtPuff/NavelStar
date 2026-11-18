@@ -77,9 +77,10 @@ export function rowMarks(row: Pick<DebugRoundRow, "ended" | "compressed" | "reco
   return marks;
 }
 
-/** 选对话那个下拉框里一项写什么：第一句（截短）· 几轮 · 状态（显示中不写）。 */
-export function threadOption(thread: Pick<DebugThreadSummary, "firstMessage" | "roundCount" | "status">): string {
-  const first = thread.firstMessage === null || thread.firstMessage.trim() === "" ? "（还没有说过话）" : truncate(thread.firstMessage.trim(), 28);
+/** 选对话那个下拉框里一项写什么：AI 起的标题（作者 11-18，没有就第一句，截短）· 几轮 · 状态（显示中不写）。 */
+export function threadOption(thread: Pick<DebugThreadSummary, "firstMessage" | "roundCount" | "status" | "title">): string {
+  const named = thread.title !== undefined && thread.title !== null && thread.title.trim() !== "" ? thread.title : thread.firstMessage;
+  const first = named === null || named.trim() === "" ? "（还没有说过话）" : truncate(named.trim(), 28);
   const status = thread.status === "archived" ? " · 已归档" : thread.status === "deleted" ? " · 已删除" : "";
   return `${first} · ${thread.roundCount} 轮${status}`;
 }
@@ -310,6 +311,56 @@ export function thisRoundText(round: DebugThisRound): string {
 
 export const proposalLine = (proposal: { readonly tool: string; readonly kind: string | null; readonly message: string | null }): string =>
   [proposal.tool, proposal.kind, proposal.message].filter((one): one is string => one !== null && one !== "").join(" · ");
+
+// ---------------------------------------------------------------------------
+// 标题（作者 11-18，单子 order-ai-thread-title fe 第 4 条）
+// ---------------------------------------------------------------------------
+
+export type DebugTitleRequest = NonNullable<DebugRound["titleRequest"]>;
+
+const TITLE_OUTCOME: Readonly<Record<DebugTitleRequest["outcome"], string>> = { changed: "已更换", kept: "保持不变", failed: "失败" };
+const TITLE_FAILURE: Readonly<Record<NonNullable<DebugTitleRequest["failure"]>, string>> = { timeout: "超时", error: "出错", bad_format: "返回格式不对" };
+const NO_TITLE = "（没有标题）";
+
+/** 这一次的结果一句话：「已更换」「保持不变」「失败：超时」。 */
+export function titleOutcome(request: Pick<DebugTitleRequest, "outcome" | "failure">): string {
+  const word = TITLE_OUTCOME[request.outcome];
+  return request.outcome === "failed" && request.failure !== null ? `${word}：${TITLE_FAILURE[request.failure]}` : word;
+}
+
+/** 「标题」那一段抬头上那一行：结果 · 耗时。 */
+export const titleMeta = (request: DebugTitleRequest): string => `${titleOutcome(request)} · ${formatDuration(request.usage.elapsedMs)}`;
+
+/**
+ * 「标题」那一段的几行（这一轮结束以后另问的那一次：发了什么、回了什么、用时、用量；出错照实写）。用量是这一次自己的，**不算进概览里的用量**（后端单记）。
+ */
+export function titleRows(request: DebugTitleRequest): OverviewRow[] {
+  const usage = request.usage;
+  const chosen = [usage.profileName, usage.model].filter((one): one is string => one !== null).join(" · ");
+  const effort = usage.reasoningEffort === null ? "" : ` · 思考深度 ${effortWord(usage.reasoningEffort)}`;
+  const rows: OverviewRow[] = [
+    { key: "outcome", label: "结果", value: titleOutcome(request) },
+    { key: "previous", label: "原来的标题", value: request.previousTitle ?? NO_TITLE },
+    { key: "new", label: "现在的标题", value: request.newTitle ?? NO_TITLE },
+    { key: "time", label: "时间", value: fullTime(request.at) },
+    { key: "model", label: "模型", value: `${chosen === "" ? "未知" : chosen}${effort}` },
+    { key: "io", label: "输入 / 输出", value: `${tokens(usage.inputTokens)} / ${tokens(usage.outputTokens)}` },
+    { key: "cache", label: "缓存读 / 写", value: `${tokens(usage.cacheReadTokens)} / ${tokens(usage.cacheWriteTokens)}` },
+    { key: "elapsed", label: "耗时", value: formatDuration(usage.elapsedMs) },
+  ];
+  if (request.error !== null && request.error !== "") rows.push({ key: "error", label: "错误", value: request.error });
+  return rows;
+}
+
+/** 「复制」那一段：几行 + 发出去的两段 + 模型回的原文。 */
+export function titleText(request: DebugTitleRequest): string {
+  return [
+    overviewText(titleRows(request)),
+    `【发给模型的说明】\n${request.instructions}`,
+    `【发给模型的内容】\n${request.prompt}`,
+    `【模型返回的原文】\n${request.response ?? "（没有返回）"}`,
+  ].join("\n\n");
+}
 
 /** 原始数据：这一轮整份（存下的各行原样）。 */
 export const rawText = (raw: DebugRound["raw"]): string => JSON.stringify(raw, null, 2);

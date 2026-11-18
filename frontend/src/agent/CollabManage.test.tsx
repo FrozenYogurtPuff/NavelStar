@@ -17,7 +17,8 @@ afterEach(() => {
 
 type Status = "shown" | "archived" | "deleted";
 type StoredRound = { id: string; userMessage: string; deletedAt: string | null; itemIds: string[] };
-type StoredThread = { threadId: string; status: Status; rounds: StoredRound[] };
+/** `title`：AI 起的标题（作者 11-18）；不给就是从没起过（回 `null`）。 */
+type StoredThread = { threadId: string; status: Status; rounds: StoredRound[]; title?: string };
 type Sent = { method: string; url: string };
 
 const AT = "2026-11-10T08:00:00Z";
@@ -80,6 +81,8 @@ function backend() {
     firstMessage: thread.rounds[0]?.userMessage ?? null,
     // 同后端 `_MANAGED_SELECT`：最新一轮没单删的那一句（整条删了的那一条照样有）。
     lastMessage: [...thread.rounds].reverse().find((round) => round.deletedAt === null)?.userMessage ?? null,
+    title: thread.title ?? null,
+    titleAt: thread.title === undefined ? null : AT,
   });
 
   vi.stubGlobal(
@@ -96,7 +99,8 @@ function backend() {
         return json(
           threads
             .filter((one) => status === null || one.status === status)
-            .filter((one) => q === null || one.rounds.some((round) => round.userMessage.includes(q)))
+            // 同后端：标题也搜（作者 11-18）。
+            .filter((one) => q === null || (one.title ?? "").includes(q) || one.rounds.some((round) => round.userMessage.includes(q)))
             .map(summary),
         );
       }
@@ -139,6 +143,8 @@ function backend() {
           })),
           handoffs: [],
           modeChanges: [],
+          title: thread.title ?? null,
+          titleAt: thread.title === undefined ? null : AT,
         });
       }
       if (method === "GET" && path.endsWith("/change-sets")) {
@@ -212,7 +218,7 @@ describe("协作对话管理", () => {
     expect(sent.at(-1)?.url).toBe(`/agent/manage/threads?q=${encodeURIComponent("整条")}`);
   });
 
-  it("外层每一行（单 37）：左边标题是第一轮那句、小字是最新一轮没单删的那句；只有一轮、或者和标题一样时没有小字；状态只标已归档 / 已删除", async () => {
+  it("外层每一行（单 37）：没有 AI 标题时左边标题是第一轮那句、小字是最新一轮没单删的那句；只有一轮（小字就是标题那一句）、或者和标题一样时没有小字；状态只标已归档 / 已删除", async () => {
     const { threads } = backend();
     // t-shown 再添一轮（三轮：第 1 轮单删过）：小字是最新那一轮。
     threads[0].rounds.push({ id: "r6", userMessage: "第 3 轮：最后一句再收紧", deletedAt: null, itemIds: [] });
@@ -222,7 +228,7 @@ describe("协作对话管理", () => {
     expect(rowOf("t-shown").querySelector("[data-manage-title]")).toHaveTextContent("第 1 轮：删掉三年前");
     expect(rowOf("t-shown").querySelector("[data-manage-subtitle]")).toHaveTextContent("第 3 轮：最后一句再收紧");
     expect(rowOf("t-shown").querySelector("[data-manage-rounds]")).toHaveTextContent("2 轮");
-    // 只有一轮的：没有小字。
+    // 只有一轮、没有 AI 标题的：小字就是标题那一句，不写。
     expect(rowOf("t-arch").querySelector("[data-manage-subtitle]")).toBeNull();
     // 状态：显示中不标；已归档、已删除标。
     expect(rowOf("t-shown")).not.toHaveTextContent(/显示中/);
@@ -230,6 +236,25 @@ describe("协作对话管理", () => {
     expect(rowOf("t-gone")).toHaveTextContent("已删除");
     // 弹窗里没有那几句旧话。
     expect(dialog.textContent ?? "").not.toMatch(/另删掉|正在读|没能读到|还没说过话|按第一句搜/);
+  });
+
+  it("有 AI 起的标题（作者 11-18）：左边写标题，小字是最新一轮那句——只有一轮的也写；按标题搜得到；点进去抬头也是标题", async () => {
+    const { threads, sent } = backend();
+    threads[1].title = "归档那条的标题";
+    const { dialog } = open();
+    await waitFor(() => expect(rows(dialog)).toHaveLength(3));
+    const row = dialog.querySelector<HTMLElement>('[data-manage-thread="t-arch"]')!;
+    expect(row.querySelector("[data-manage-title]")).toHaveTextContent("归档那条的标题");
+    expect(row.querySelector("[data-manage-subtitle]")).toHaveTextContent("归档的那一条");
+    // 没有标题的那几条照旧：第一句。
+    expect(dialog.querySelector('[data-manage-thread="t-shown"] [data-manage-title]')).toHaveTextContent("第 1 轮：删掉三年前");
+
+    fireEvent.change(within(dialog).getByRole("searchbox", { name: "搜索对话" }), { target: { value: "那条的标题" } });
+    await waitFor(() => expect(rows(dialog)).toEqual(["t-arch"]));
+    expect(sent.at(-1)?.url).toBe(`/agent/manage/threads?q=${encodeURIComponent("那条的标题")}`);
+
+    fireEvent.click(dialog.querySelector<HTMLElement>('[data-manage-thread="t-arch"]')!);
+    await waitFor(() => expect(dialog.querySelector("[data-manage-detail-title]")).toHaveTextContent("归档那条的标题"));
   });
 
   it("小字和标题一样（两轮说的同一句）时不显示；一轮都没有的标题写「新对话」", async () => {
