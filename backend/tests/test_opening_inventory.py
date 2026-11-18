@@ -331,7 +331,8 @@ def test_an_old_collab_database_migrates_on_open_without_losing_a_row(seeded: Pa
         columns = [row[1] for row in conn.execute("PRAGMA table_info(thread)")]
         version = conn.execute("PRAGMA user_version").fetchone()[0]
     # 单 35 起还补上 status / status_at（`thread`）、deleted_at（`round`）：老对话都是显示中。
-    assert columns == ["id", "focus_json", "created_at", "updated_at", "opening_text", "status", "status_at"]
+    # 作者 11-18（单子 order-ai-thread-title）起还补上 title / title_at：老对话都没有标题。
+    assert columns == ["id", "focus_json", "created_at", "updated_at", "opening_text", "status", "status_at", "title", "title_at"]
     assert version == 2
 
     after = sqlite3.connect(path)
@@ -339,8 +340,8 @@ def test_an_old_collab_database_migrates_on_open_without_losing_a_row(seeded: Pa
         for table, rows in before.items():
             now = after.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()
             if table == "thread":
-                # 原来那几格一个字不动，多出来的那几格：开场盘点空、显示中、从没换过状态。
-                assert [row[:4] for row in now] == rows and [row[4:] for row in now] == [(None, "shown", None)]
+                # 原来那几格一个字不动，多出来的那几格：开场盘点空、显示中、从没换过状态、没有标题（标题、换标题那一刻都空）。
+                assert [row[:4] for row in now] == rows and [row[4:] for row in now] == [(None, "shown", None, None, None)]
             elif table == "round":
                 assert [row[:6] for row in now] == rows and [row[6:] for row in now] == [(None,)]
             else:
