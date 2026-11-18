@@ -3423,3 +3423,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 门槛：be worker-gate @a6c73b1 PASS（21:57:32 起：ruff / mypy 0、pytest 5159 覆盖闸过、verify 8441 + schema、e2e 861 ✘ 0，44.3 分），CONTROL 核原始记录不重跑；546d71d 比 a6c73b1 只差 implement.md。刀 6 把都咬住。
   - 合入：QUIET_OK 22:57:35 → 备份四本（ts 20261118-225742-before-export-leftovers，integrity 全 ok）→ ff → 起 8000（22:57:59）；GET /work 200、OpenAPI 175 条；books_quick_check ALL_OK、history_index_count 四本 ok。
   - 在线的书那一处（单删一轮后沾了那一轮的交接单照样给 AI 看）：作者选「整张藏起来」，派 be HANDOFFHIDE（order-handoff-hide-deleted-rounds.md）。
+- **11-19 合入 `8ee5f62`（单删一轮以后，沾了那一轮的交接单整张藏起来）**：EXPORTLEFT 报告第 4 节查出（在线的书：在留下的一轮起草、被删那一轮里改过 / 批准过的交接单照样给对话模型、批准时被删那一轮的原话交给正文模型）。作者 11-18 选「整张藏起来」（~~只去掉那一轮的话~~ ~~先不改~~）；11-19 看完「合，那句也改」——只合、不出包、不推。只改后端。
+  - 后端（be-handoff-hide）：`handoff_store` 里「沾了」= `created_round_id` / `updated_round_id` / `author_words_json` 的 `roundId` 任一是已删除的轮次；协作栏、每轮开场不给；按 id 改 / 放弃 / 撤回放弃 / 加入提议列表 / 批准 / 对话模型带 id 改都照「这条对话里没有这一张」回（404）；撤回删除自动回来（查询时滤，不动行）。探针查出原来「被删那一轮起草的」那一张按 id 也没拦（能批准开写、原话交给正文模型），一起拦了。
+  - 门槛：be worker-gate @8ee5f62 PASS（23:19:31 起：ruff / mypy 0、pytest 5165 覆盖闸过、verify 8441 + schema、e2e 861 ✘ 0，32.0 分），CONTROL 核原始记录不重跑。刀 6 把都咬住。
+  - 合入：QUIET_OK 00:10:50 → 备份四本（ts 20261119-001059-before-handoff-hide，integrity 全 ok）→ ff → 起 8000（00:11:13）；GET /work 200、OpenAPI 175 条；books_quick_check ALL_OK、history_index_count 四本 ok。
+  - 起草那一轮卡位上「这张交接单已经不在了。」误导（撤回删除会回来）→ 作者定改成「这张交接单已隐藏：相关的一轮已删除，撤回删除后会恢复。」，派 fe HIDDENCOPY（order-handoff-hidden-copy.md）。压缩摘要里交接单那一行（只有 id 和状态、没有内容）不动。
