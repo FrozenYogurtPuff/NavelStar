@@ -21,6 +21,7 @@ import httpx
 import pytest
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+from starlette.testclient import TestClient
 
 import backend.agent as agent_module
 from backend import thread_title
@@ -435,6 +436,23 @@ def test_asking_for_a_run_this_process_never_saw_answers_at_once(seeded: Path, b
     assert missing == 404
     assert (news["changed"], news["pending"]) == (False, False)
     assert took < 2
+
+
+def test_the_title_route_through_the_test_client_has_the_declared_shape(seeded: Path, bench: Bench) -> None:
+    """同一个接口走 starlette `TestClient`（整套 pytest 收尾的「运行时响应覆盖闸」只认它打的请求，回包逐格比 OpenAPI 里登记的 `AgentRunTitle`）：一轮正常结束
+    以后问 `…/title`，回这一轮之后的标题。`with` 着用同一个事件循环：起标题那一次在这个循环上跑，`…/title` 等到它问完。"""
+    bench.answers = [_json(False, "雨夜来信")]
+    body = {"threadId": THREAD, "runId": "run-1", "messages": [{"id": "m-1", "role": "user", "content": "第三章那封信"}],
+            "tools": [], "context": [], "forwardedProps": {"contextText": ""}}
+    headers = {"x-agent-thread-id": THREAD, "x-agent-focus": json.dumps(FOCUS), "content-type": "application/json"}
+    with TestClient(create_app(seeded)) as client:
+        chat = client.post("/agent/chat", headers=headers, json=body)
+        assert chat.status_code == 200 and "RUN_FINISHED" in chat.text, chat.text[-1500:]
+        news = client.get(f"/agent/threads/{THREAD}/runs/run-1/title")
+    assert news.status_code == 200, news.text
+    found = news.json()
+    assert isinstance(found.pop("titleAt"), str)
+    assert found == {"threadId": THREAD, "runId": "run-1", "title": "雨夜来信", "changed": True, "pending": False}
 
 
 # —— 老书 ——
