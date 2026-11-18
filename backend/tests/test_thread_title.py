@@ -24,6 +24,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from starlette.testclient import TestClient
 
 import backend.agent as agent_module
+from backend import settings as settings_module
 from backend import thread_title
 from backend.app import create_app
 from backend.collab import list_thread_summaries, running_rounds
@@ -453,6 +454,56 @@ def test_the_title_route_through_the_test_client_has_the_declared_shape(seeded: 
     found = news.json()
     assert isinstance(found.pop("titleAt"), str)
     assert found == {"threadId": THREAD, "runId": "run-1", "title": "雨夜来信", "changed": True, "pending": False}
+
+
+@pytest.mark.parametrize("refused", [False, True], ids=["accepted", "provider-refuses-the-effort"])
+def test_the_title_request_asks_with_the_lightest_effort_whatever_the_round_used(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch, refused: bool,
+) -> None:
+    """起标题那一次固定最浅的思考深度（CONTROL 11-18 定，同人设改写）：这一轮作者选的是 xhigh，对话那几次照发 xhigh，标题那一次发 low；模型照旧是这一轮
+    那一个。服务商点名不认 `reasoning_effort`：照 `EffortRetryModel` 那一套去掉这一格重发，标题照样换上，调试页记的是真发出去的那一档（没发是 null）。
+    走真的 `EffortRetryModel`（OpenAI 兼容协议），服务商是 httpx 的 MockTransport，按请求带不带 tools 分对话那几次 / 起标题那一次。"""
+    import httpx2
+    from openai import AsyncOpenAI
+    from pydantic_ai.providers.openai import OpenAIProvider
+
+    monkeypatch.setattr(settings_module, "_EFFORT_CEILING", {})
+    seen: list[tuple[str, str | None]] = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        if "tools" in body:
+            seen.append(("chat", body.get("reasoning_effort")))
+            chunks = [{"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m",
+                       "choices": [{"index": 0, "delta": {"role": "assistant", "content": "好的。"}, "finish_reason": None}]},
+                      {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m",
+                       "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}]
+            return httpx2.Response(200, headers={"content-type": "text/event-stream"},
+                                  content="".join(f"data: {json.dumps(one)}\n\n" for one in chunks) + "data: [DONE]\n\n")
+        seen.append(("title", body.get("reasoning_effort")))
+        if refused and "reasoning_effort" in body:
+            return httpx2.Response(400, json={"error": {"message": "Unsupported parameter: reasoning_effort", "type": "invalid_request_error"}})
+        return httpx2.Response(200, json={"id": "t", "object": "chat.completion", "created": 0, "model": "m", "choices": [
+            {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": _json(False, "雨夜来信")}}],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}})
+
+    def model(choice: Any = None) -> Any:
+        client = AsyncOpenAI(base_url="http://fake.invalid/v1", api_key="sk-test",
+                             http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)))
+        return settings_module.EffortRetryModel("m", provider=OpenAIProvider(openai_client=client))
+
+    monkeypatch.setattr(agent_module, "configured_model", model)
+
+    async def scenario(client: httpx.AsyncClient) -> Any:
+        await _say(client, THREAD, "run-1", "第三章那封信", agentChoice={"model": None, "reasoningEffort": "xhigh"})
+        return await _title(client, THREAD, "run-1"), await _debug_title(client, THREAD, 1)
+
+    news, debug = _run(scenario, seeded)
+    assert seen[0] == ("chat", "xhigh")
+    titles = [effort for side, effort in seen if side == "title"]
+    assert titles == (["low", None] if refused else ["low"])
+    assert (news["title"], news["changed"]) == ("雨夜来信", True)
+    assert debug is not None and debug["usage"]["reasoningEffort"] == (None if refused else "low")
 
 
 # —— 老书 ——
