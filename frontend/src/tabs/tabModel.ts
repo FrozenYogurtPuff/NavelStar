@@ -453,7 +453,8 @@ export function fixedGroup(state: TabsState): { side: GroupSide; width: "collab"
  * - 两组都是页面（右组定宽 `rightWidthSwapped`）、两组都是协作（右组定宽 `rightWidth`）：互换后定宽的还是右组，可里面换成了原来左组那一页——写成 `measured.left`。
  * - 有一组最小化：谁都不定宽（竖条 + 占满），不写。
  *
- * 写下去的数画的时候照旧按这一刻的窗口夹（`groupWidth`：最宽窗口 70%、最窄 260），夹到了就差在那儿，`groupWidth` 头上那几条照实。
+ * 写下去的数画的时候照旧按这一刻的窗口夹（`groupWidth`）。~~最宽窗口 70%、最窄 260，夹到了就差在那儿~~：两组放同一种时两组的上下限是同一套（`pairedGroups`、
+ * `appearance.ts` 的 `pairedRange`，单子 order-1119-layout-text B 第 0 条），互换前另一组画得出来的宽，写给定宽那一组也画得出来，夹不到。
  */
 export function swapWidthPatch(
   state: TabsState,
@@ -466,6 +467,16 @@ export function swapWidthPatch(
   if (before !== null && before.width === after.width && after.side === otherSide(before.side)) return null;
   const width = Math.round(after.side === "right" ? measured.left : measured.right);
   return after.width === "collab" ? { rightWidth: width } : { rightWidthSwapped: width };
+}
+
+/**
+ * 两组放的是同一种（都是页面，或都是协作）：互换时宽度要从一组写给另一组（`swapWidthPatch` 写的那两种），两组的上下限得是同一套（`appearance.ts` 的
+ * `pairedRange`）。一组协作、一组页面时定宽的是协作那一组、互换时它带着自己的宽过去，照旧按右栏那一套夹；有一组最小化时谁都不定宽。
+ */
+export function pairedGroups(state: TabsState): boolean {
+  const before = fixedGroup(state);
+  const after = fixedGroup(swapGroups(state));
+  return before !== null && after !== null && before.side === after.side;
 }
 
 /**

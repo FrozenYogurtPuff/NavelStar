@@ -9,6 +9,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { setAppearance, useGroupWidth } from "../appearance";
 import { cardTitle } from "../cardTemplates";
@@ -23,7 +24,7 @@ import { ResizeHandle, TabSwapButton, type GroupWidth } from "../variants/Resize
 import { floatFormOf } from "./floatTabs";
 import { InTabsContext, TabFocusedContext, TabFocusHandoffContext, TabSideContext } from "./inTabs";
 import { floatDropRect, followPointer, inTabGroups, setDragChip, setDragGhost, setDropMark, swallowNextClick, tabBarHit, useDragChip, useDragGhost, useDropMark } from "./tabDrag";
-import { activeTab, collabTarget, findFloating, fixedGroup, otherSide, swapWidthPatch, type GroupSide, type Tab } from "./tabModel";
+import { activeTab, collabTarget, findFloating, fixedGroup, otherSide, pairedGroups, swapWidthPatch, type GroupSide, type Tab } from "./tabModel";
 import { useThreadTitle } from "../agent/threadTitles";
 import { TitleText } from "../agent/TitleText";
 import { TAB_GLYPH, tabFullTitle, tabTitle } from "./tabPlaces";
@@ -149,8 +150,15 @@ function TabGroups({ renderPage }: { renderPage: (tab: Tab) => ReactNode }) {
   const viewport = useViewportSize();
   // 谁定宽（协作窄、页面宽，见 `fixedGroup`）；另一组占剩下的。
   const fixed = fixedGroup(api.state);
+  const boxRef = useRef<HTMLDivElement>(null);
+  /*
+    两组放同一种（都是页面 / 都是协作，`pairedGroups`）：两组的上下限同一套，按两组合起来多宽算（`appearance.ts` 的 `pairedRange`，单子 order-1119-layout-text
+    B 第 0 条）——互换前摆得出来的，互换后也摆得出来、换回去回到原样。合起来多宽量这一层（量不出来是 0，照旧按右栏那一套夹）。
+  */
+  const space = useBoxWidth(boxRef);
+  const pairSpace = pairedGroups(api.state) ? space : 0;
   // 只订阅这一个数（不订阅整份外观）：拖故事线那几条线时这一层不动（`story-split.test`「大纲那一层一次都不画」）。
-  const fixedWidth = useGroupWidth(fixed?.width ?? "collab", viewport.width);
+  const fixedWidth = useGroupWidth(fixed?.width ?? "collab", viewport.width, pairSpace);
   /* 摆在左边那一组 `order: 0`、右边那一组 `order: 2`，中间那条线 `order: 1`（`GroupDivider`）：DOM 里谁先谁后见下面。 */
   const styleOf = (side: GroupSide): CSSProperties => {
     const order = side === "left" ? 0 : 2;
@@ -164,7 +172,6 @@ function TabGroups({ renderPage }: { renderPage: (tab: Tab) => ReactNode }) {
     代价同原来协作栏换位置（`variants/paneSwap.ts`「换的是摆法，不是 DOM 次序」）：换过奇数次以后 Tab 键先走右边那一组再走左边，和眼睛看的先后不一致。
   */
   const first: GroupSide = useGroupSlotsFlipped() ? "right" : "left";
-  const boxRef = useRef<HTMLDivElement>(null);
   /** 点互换：先量两组此刻画多宽，宽度跟着页面一起换过去（`swapWidthPatch`），再对调。同一拍里写，两样一起画。 */
   const swap = () => {
     const box = boxRef.current;
@@ -179,10 +186,26 @@ function TabGroups({ renderPage }: { renderPage: (tab: Tab) => ReactNode }) {
   return (
     <div ref={boxRef} data-tab-groups="" className="relative flex min-h-0 min-w-0 flex-1">
       <TabGroupView key="a" side={first} style={styleOf(first)} renderPage={renderPage} />
-      {fixed !== null && <GroupDivider key="divider" group={fixed} onSwap={swap} />}
+      {fixed !== null && <GroupDivider key="divider" group={{ ...fixed, pairSpace }} onSwap={swap} />}
       <TabGroupView key="b" side={otherSide(first)} style={styleOf(otherSide(first))} renderPage={renderPage} />
     </div>
   );
+}
+
+/** 这一格此刻多宽（取整）：挂上那一拍先量一次（画之前），之后跟着 `ResizeObserver`。量不出来（没排版，jsdom）是 0。 */
+function useBoxWidth(ref: RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (box === null) return;
+    const measure = () => setWidth(Math.round(box.getBoundingClientRect().width));
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [ref]);
+  return width;
 }
 
 function TabGroupView({ side, style, renderPage }: { side: GroupSide; style: CSSProperties; renderPage: (tab: Tab) => ReactNode }) {

@@ -7,9 +7,11 @@ import {
 } from "react";
 import {
   effectiveRightWidth,
+  fitGroupWidth,
   fitWidths,
   groupWidth,
   getAppearance,
+  pairedRange,
   railInRow,
   railWidth,
   rightMaxWidth,
@@ -124,18 +126,24 @@ export const SWAP_DRAG_THRESHOLD = 4;
  *   `pointercancel`），记号留到下一次按下才清，键盘回车 / 空格那一下（`detail` 为 0）不能被它吞掉。
  * - `live`：此刻在不在拖（算拖之后、松手之前）。交换按钮拿它把自己的光标换成 `col-resize`。
  */
-/** 标签页两组中间那条线拖的是哪一组的哪一个宽（`tabs/tabModel.ts` 的 `fixedGroup`）。 */
-export type GroupWidth = { side: "left" | "right"; width: "collab" | "page" };
+/**
+ * 标签页两组中间那条线拖的是哪一组的哪一个宽（`tabs/tabModel.ts` 的 `fixedGroup`）。`pairSpace`：两组放同一种（`pairedGroups`）时两组合起来多宽，按两组同一套
+ * 上下限拖（`appearance.ts` 的 `pairedRange`）；不传或 0 照旧按右栏那一套。
+ */
+export type GroupWidth = { side: "left" | "right"; width: "collab" | "page"; pairSpace?: number };
 
 function useWidthDrag(side: "left" | "right", { floor, threshold = 0, group }: { floor?: number; threshold?: number; group?: GroupWidth }) {
   /** 拖的是存着的哪一个宽：标签页里照 `group`（协作那一格 `rightWidth` / 右组那一页 `rightWidthSwapped`），没有标签页照换没换位置。 */
   const pageWidth = () => (group !== undefined ? group.width === "page" : getAppearance().panesSwapped);
   /** 往右拖是变宽：左栏那条；标签页里定宽的是左组（协作在左组）时也是。 */
   const grows = side === "left" || group?.side === "left";
+  const pairSpace = group?.pairSpace ?? 0;
   const range =
     side === "left"
       ? { min: railWidth(LEFT_RANGE.min, floor), max: LEFT_RANGE.max }
-      : { min: RIGHT_RANGE.min, max: rightMaxWidth(window.innerWidth, getAppearance().leftWidth, railInRow(getAppearance().railPosition)) };
+      : pairSpace > 0
+        ? pairedRange(pairSpace, window.innerWidth, getAppearance().leftWidth, railInRow(getAppearance().railPosition))
+        : { min: RIGHT_RANGE.min, max: rightMaxWidth(window.innerWidth, getAppearance().leftWidth, railInRow(getAppearance().railPosition)) };
   const dragging = useRef<{ startX: number; startY: number; startWidth: number; live: boolean } | null>(null);
   /** 这一次按下有没有算成拖。按下时清，算拖时置上；`clickEndsDrag` 读完就清。 */
   const dragged = useRef(false);
@@ -153,7 +161,7 @@ function useWidthDrag(side: "left" | "right", { floor, threshold = 0, group }: {
     side === "left"
       ? railWidth(getAppearance().leftWidth, floor)
       : group !== undefined
-        ? groupWidth(getAppearance(), group.width, window.innerWidth)
+        ? groupWidth(getAppearance(), group.width, window.innerWidth, pairSpace)
         : effectiveRightWidth(getAppearance(), window.innerWidth);
 
   /*
@@ -172,7 +180,8 @@ function useWidthDrag(side: "left" | "right", { floor, threshold = 0, group }: {
       });
       return;
     }
-    const right = fitWidths(held.leftWidth, next, window.innerWidth, railInRow(held.railPosition)).right;
+    // 两组放同一种时按两组同一套上下限夹（`fitGroupWidth`），存下的就是画得出来的那个数，互换写过去也一样。
+    const right = group !== undefined ? fitGroupWidth(held, next, window.innerWidth, pairSpace) : fitWidths(held.leftWidth, next, window.innerWidth, railInRow(held.railPosition)).right;
     // 换没换各记各的（`appearance.ts` 的 `rightWidthSwapped`）：换过时右边那一格放的是正文 / 计划 / 世界观，拖的是它那一个宽度。标签页里照 `group`。
     setAppearance(pageWidth() ? { rightWidthSwapped: right } : { rightWidth: right });
   };

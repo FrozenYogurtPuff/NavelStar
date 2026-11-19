@@ -615,11 +615,11 @@ export function usePageOnRight(): boolean {
  * （`rightWidth`），`"page"` 是右组放页面时的宽（`rightWidthSwapped`，缺省窗口一半）。算法同 `effectiveRightWidth`（按窗口夹）。理由同 `usePanesSwapped`：
  * 拖故事线那几条线、改别的外观时不跟着重画；拖两组中间那条线时只有这一个数变，两组的页面另有 `memo` 挡着（`TabBody`）。
  */
-export function useGroupWidth(width: "collab" | "page", windowWidth: number): number {
+export function useGroupWidth(width: "collab" | "page", windowWidth: number, pairSpace = 0): number {
   return useSyncExternalStore(
     subscribe,
-    () => groupWidth(getAppearance(), width, windowWidth),
-    () => groupWidth(DEFAULT_APPEARANCE, width, windowWidth),
+    () => groupWidth(getAppearance(), width, windowWidth, pairSpace),
+    () => groupWidth(DEFAULT_APPEARANCE, width, windowWidth, pairSpace),
   );
 }
 
@@ -794,13 +794,48 @@ export function groupWidth(
   appearance: Pick<Appearance, "leftWidth" | "rightWidth" | "rightWidthSwapped" | "railPosition">,
   width: "collab" | "page",
   windowWidth: number,
+  pairSpace = 0,
 ): number {
   const rail = railInRow(appearance.railPosition);
   const stored =
     width === "collab"
       ? appearance.rightWidth
       : (appearance.rightWidthSwapped ?? Math.round((windowWidth - rail - railWidth(appearance.leftWidth)) / 2));
-  return fitWidths(appearance.leftWidth, stored, windowWidth, rail).right;
+  return fitGroupWidth(appearance, stored, windowWidth, pairSpace);
+}
+
+/**
+ * 定宽那一组想要 `wanted` 宽，按这一刻的窗口夹成画得出来的那个数。两组放的是同一种（`pairSpace` 是两组合起来多宽，见 `pairedRange`）时按两组同一套上下限夹，
+ * 不然照旧按右栏那一套（`fitWidths`：最窄 260、最宽窗口 70%）。画（`groupWidth`）和拖（`ResizeHandle` 的 `group`）都走这一处。
+ */
+export function fitGroupWidth(
+  appearance: Pick<Appearance, "leftWidth" | "railPosition">,
+  wanted: number,
+  windowWidth: number,
+  pairSpace = 0,
+): number {
+  const rail = railInRow(appearance.railPosition);
+  const fit = fitWidths(appearance.leftWidth, wanted, windowWidth, rail);
+  if (!(pairSpace > 0)) return fit.right;
+  const range = pairedRange(pairSpace, windowWidth, fit.left, rail);
+  return clamp(Math.round(wanted), range.min, range.max);
+}
+
+/**
+ * 两组放的是同一种（都是页面 / 都是协作，`tabs/tabModel.ts` 的 `pairedGroups`）时，定宽那一组的上下限——**两组同一套**（作者 11-19 看 RAILPOS 截图时同意、
+ * CONTROL 定「取较严的那个」，单子 order-1119-layout-text B 第 0 条）：互换是把定宽那一组写成另一组的宽（`swapWidthPatch`），两组各有各的上下限的话，互换前
+ * 摆得出来的摆法互换后夹掉一截、换回去也回不到原样（RAILPOS 报：右组拖到最宽 1008，左组只剩 192，互换后右组夹到 260）。
+ *
+ * - 定宽那一组本来是 [260, `rightMaxWidth`]，另一组占剩下的，也就是 [`space` − `rightMaxWidth`, `space` − 260]；两组同一套就是最窄取两个最窄里大的那个、最宽取
+ *   两个最宽里小的那个。`space` 是两组合起来多宽（中间那条线不占宽），量的是那一层（`TabGroups`），不从窗口往回算：列表栏收没收、这一页的列表栏最窄多宽
+ *   （`railWidth` 的 `floor`）都已经在里面。
+ * - 1440 宽、图标栏在上：侧栏开着两组共 1200，各在 [260, 940]；侧栏收着共 1440（`rightMaxWidth` 照旧减着列表栏那 240，最宽 1008），各在 [432, 1008]。
+ * - 窄到两组连 260 都给不起（`space` < 520）：两组一样宽（一人一半），互换照样不变样。
+ */
+export function pairedRange(space: number, windowWidth: number, leftWidth: number, rail: number): { min: number; max: number } {
+  const whole = Math.round(space);
+  const min = Math.min(Math.max(RIGHT_RANGE.min, whole - rightMaxWidth(windowWidth, leftWidth, rail)), Math.floor(whole / 2));
+  return { min, max: whole - min };
 }
 
 /**

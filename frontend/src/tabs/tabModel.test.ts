@@ -23,6 +23,7 @@ import {
   minimizeGroup,
   openPlace,
   openSideFor,
+  pairedGroups,
   parseTabs,
   restoreGroup,
   swapGroups,
@@ -30,6 +31,7 @@ import {
   type TabPlace,
   type TabsState,
 } from "./tabModel";
+import { DEFAULT_APPEARANCE, fitGroupWidth, pairedRange, RIGHT_RANGE } from "../appearance";
 
 /** 两组标签页的模型（作者 11-15 批，单子 order-tabs 第 1–2 节；`tabModel.ts`）。 */
 const chapter = (id: string): TabPlace => ({ kind: "write", target: id });
@@ -181,6 +183,65 @@ describe("tabModel：两组谁定宽（协作窄、页面宽）", () => {
     expect(fixedGroup(state)).toEqual({ side: "right", width: "collab" });
     expect(fixedGroup(minimizeGroup(state, "left"))).toBeNull();
     expect(fixedGroup(minimizeGroup(state, "right"))).toBeNull();
+  });
+});
+
+/**
+ * 两组放同一种时两组的上下限同一套（单子 order-1119-layout-text B 第 0 条，CONTROL 定「取较严的那个」）：RAILPOS 报的那一种——两组都是页面、右组拖到最宽 1008，
+ * 左组只剩 192，互换后右组夹到 260、换回去回不到原样。改成两组各在同一个 [最窄, 最宽] 里，互换前摆得出来的摆法互换后也摆得出来。
+ */
+describe("tabModel：两组放同一种时上下限两边一样，互换两次回到原样", () => {
+  const top = { ...DEFAULT_APPEARANCE, railPosition: "top" as const };
+  const left = { ...DEFAULT_APPEARANCE, railPosition: "left" as const };
+  const pages = openPlace(defaultTabs("c1"), chapter("c3"), "right");
+
+  it("哪几种算「放同一种」：两组都是页面、两组都是协作算；一组协作一组页面不算（协作那一组带着自己的宽换过去）；有一组最小化不算", () => {
+    expect(pairedGroups(pages)).toBe(true);
+    expect(pairedGroups(openCollabHome(defaultTabs("c1")))).toBe(true);
+    expect(pairedGroups(defaultTabs("c1"))).toBe(false);
+    expect(pairedGroups(swapGroups(defaultTabs("c1")))).toBe(false);
+    expect(pairedGroups(minimizeGroup(pages, "left"))).toBe(false);
+  });
+
+  it("最窄取两个最窄里大的、最宽取两个最宽里小的：1440、图标栏在上，侧栏开着 [260, 940]，侧栏收着 [432, 1008]；图标栏在左 [260, 872] / [364, 1008]", () => {
+    // 侧栏开着：两组共 1440 − 240 = 1200。定宽那一组原来 [260, 1008]，另一组 [192, 940]。
+    expect(pairedRange(1200, 1440, 240, 0)).toEqual({ min: 260, max: 940 });
+    // 侧栏收着：两组共 1440（`rightMaxWidth` 照旧减着列表栏那 240，最宽还是 1008）。另一组 [432, 1180]。
+    expect(pairedRange(1440, 1440, 240, 0)).toEqual({ min: 432, max: 1008 });
+    expect(pairedRange(1132, 1440, 240, 68)).toEqual({ min: 260, max: 872 });
+    expect(pairedRange(1372, 1440, 240, 68)).toEqual({ min: 364, max: 1008 });
+    // 窄到两组连 260 都给不起：一人一半。
+    expect(pairedRange(500, 740, 240, 0)).toEqual({ min: 250, max: 250 });
+    expect(pairedRange(501, 741, 240, 0)).toEqual({ min: 250, max: 251 });
+  });
+
+  it("没量出两组多宽（0）照旧按右栏那一套夹；量出来了按两组同一套夹", () => {
+    expect(fitGroupWidth(top, 9999, 1440)).toBe(1008);
+    expect(fitGroupWidth(top, 100, 1440)).toBe(RIGHT_RANGE.min);
+    expect(fitGroupWidth(top, 9999, 1440, 1200)).toBe(940);
+    expect(fitGroupWidth(top, 100, 1440, 1440)).toBe(432);
+    expect(fitGroupWidth(top, 700, 1440, 1200)).toBe(700);
+  });
+
+  it("RAILPOS 那一种：右组拖到最宽（现在停在 940，左组 260），互换后右组写成 260、画 260，换回去 940——两头都不夹", () => {
+    for (const [look, space] of [
+      [top, 1200],
+      [top, 1440],
+      [left, 1132],
+      [left, 1372],
+    ] as const) {
+      const { min, max } = pairedRange(space, 1440, look.leftWidth, look === top ? 0 : 68);
+      for (const wanted of [0, min, Math.round((min + max) / 2), max, 99999]) {
+        const right = fitGroupWidth(look, wanted, 1440, space);
+        const once = swapWidthPatch(pages, { left: space - right, right });
+        expect(once).not.toBeNull();
+        const drawn = fitGroupWidth(look, (once as { rightWidthSwapped: number }).rightWidthSwapped, 1440, space);
+        // 互换后右组画的就是原来左组那个宽，左组就是原来右组那个宽。
+        expect(drawn).toBe(space - right);
+        const twice = swapWidthPatch(swapGroups(pages), { left: right, right: drawn });
+        expect(fitGroupWidth(look, (twice as { rightWidthSwapped: number }).rightWidthSwapped, 1440, space)).toBe(right);
+      }
+    }
   });
 });
 

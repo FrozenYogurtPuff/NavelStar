@@ -12,7 +12,8 @@ import { startSampleWorld, type World } from "./lib/world";
   - 两组都放正文（左第 3 章、右第 1 章，都写长），拖分隔线调成明显不等，两边各滚到不同的地方、左边放一个选区 → 互换 → 宽度对调（±1px）、两边各自滚到哪（scrollTop、
     同一段字离那一格顶上多远）不变、选区还在、正文还是原来那两个节点（没重挂）→ 再换回去 → 回到原样。图标栏在上 / 在左 × 侧栏开着 / 收着各一遍（侧栏宽度不算进去）。
   - 一组协作、一组正文（新书的样子）：宽度跟着协作那一组换过去、对调（±1px）；输入框里没发出去的字还在；正文滚到哪、选区不变。
-  - 互换后碰到上限：两组都是页面、左组拉到窗口 70% 以上（侧栏收着、图标栏在上时才拉得到），换到右边那一组夹在 70%，照实断言夹到的数。
+  - ~~互换后碰到上限：两组都是页面、左组拉到窗口 70% 以上（侧栏收着、图标栏在上时才拉得到），换到右边那一组夹在 70%，照实断言夹到的数~~。两组同一套上下限以后
+    （单子 B 第 0 条）：侧栏开着 / 收着各把右组拖到最宽、最窄，互换后宽度对调不夹、换回去回到原样（±1px）。
 */
 
 const test = base.extend<{ world: World }>({
@@ -322,21 +323,49 @@ test("一组协作、一组正文（新书的样子）：宽度跟着协作那�
   expect(head.folded).toBe(false);
 });
 
-test("互换后碰到上限：两组都是正文、侧栏收着、图标栏在上，左组拉到窗口 70% 以上——换到右边那一组夹在 70%（1008），左组占剩下的", async ({ page, world }) => {
-  test.setTimeout(120_000);
-  await api(world, "PUT", "/chapters/c3/text", { text: LONG("三") });
-  await page.goto("/");
-  await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
-  await twoChapters(page);
-  await railItem(page, "侧栏").click();
-  await expect(listColumn(page)).toHaveCount(0);
-  // 右组拖到最窄 260：左组 1440 − 260 = 1180，超过 70%（1008）。
-  await dragBy(page, page.getByRole("separator", { name: "调整右侧栏宽度" }), 600);
-  await expect.poll(() => width(page, "right")).toBe(260);
-  expect(await width(page, "left")).toBe(1180);
-  await swapButton(page).click();
-  await expect.poll(() => names(page, "right")).toEqual(["3 青绫纸"]);
-  // 右组要 1180，上限是 1440 × 70% = 1008（`rightMaxWidth`，图标栏在上不减 68；侧栏收着时上限照旧减着列表栏宽，1440 − 240 = 1200 不是最紧的那一道）。
-  await expect.poll(() => width(page, "right")).toBe(1008);
-  expect(await width(page, "left")).toBe(432);
-});
+/*
+  拖到头再互换（单子 order-1119-layout-text B 第 0 条，CONTROL 定「两组的最窄 / 最宽两边一样、取较严的那个」）：~~互换后碰到上限：右组拖到最窄 260、左组 1180，
+  互换后右组夹在 1008、左组 432~~，~~RAILPOS 报的下限那一种：右组拖到最宽 1008、左组 192，互换后右组夹到 260、换回去回不到原样~~。两组同一套上下限以后，
+  拖到哪一头互换都不夹：宽度对调（±1px）、换回去回到原样。1440、图标栏在上：侧栏开着两组共 1200，各在 [260, 940]；侧栏收着共 1440，各在 [432, 1008]
+  （`rightMaxWidth` 照旧减着列表栏那 240，最宽 1008；另一组最窄就是 1440 − 1008）。分隔线报的上下限（aria-valuemin / max）也是这一套。
+*/
+const LIMITS = [
+  { sidebar: "open", dx: -600, right: 940, left: 260, end: "最宽" },
+  { sidebar: "open", dx: 500, right: 260, left: 940, end: "最窄" },
+  { sidebar: "collapsed", dx: -600, right: 1008, left: 432, end: "最宽" },
+  { sidebar: "collapsed", dx: 600, right: 432, left: 1008, end: "最窄" },
+] as const;
+
+for (const one of LIMITS) {
+  test(`两组都是正文、图标栏在上、侧栏${one.sidebar === "open" ? "开着" : "收着"}：右组拖到${one.end}（${one.right}，左组 ${one.left}），互换后宽度对调不夹、换回去回到原样`, async ({
+    page,
+    world,
+  }) => {
+    test.setTimeout(120_000);
+    await api(world, "PUT", "/chapters/c3/text", { text: LONG("三") });
+    await page.goto("/");
+    await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
+    await twoChapters(page);
+    if (one.sidebar === "collapsed") {
+      await railItem(page, "侧栏").click();
+      await expect(listColumn(page)).toHaveCount(0);
+    }
+    const line = page.getByRole("separator", { name: "调整右侧栏宽度" });
+    const [low, high] = one.sidebar === "open" ? [260, 940] : [432, 1008];
+    await expect(line).toHaveAttribute("aria-valuemin", String(low));
+    await expect(line).toHaveAttribute("aria-valuemax", String(high));
+    await dragBy(page, line, one.dx);
+    await expect.poll(() => width(page, "right")).toBe(one.right);
+    expect(await width(page, "left")).toBe(one.left);
+
+    await swapButton(page).click();
+    await expect.poll(() => names(page, "right")).toEqual(["3 青绫纸"]);
+    await expect.poll(async () => Math.abs((await width(page, "right")) - one.left)).toBeLessThanOrEqual(1);
+    expect(Math.abs((await width(page, "left")) - one.right)).toBeLessThanOrEqual(1);
+
+    await swapButton(page).click();
+    await expect.poll(() => names(page, "right")).toEqual(["1 入司"]);
+    await expect.poll(async () => Math.abs((await width(page, "right")) - one.right)).toBeLessThanOrEqual(1);
+    expect(Math.abs((await width(page, "left")) - one.left)).toBeLessThanOrEqual(1);
+  });
+}
