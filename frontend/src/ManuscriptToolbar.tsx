@@ -1,6 +1,6 @@
 import { CHAPTER_HISTORY } from "./history/itemHistoryRequest";
 import { useState } from "react";
-import { usePageOnRight } from "./appearance";
+import { setAppearance, useHeaderPinned, usePageOnRight } from "./appearance";
 import { ChapterStructureButtons, type ChapterStructureControls } from "./ChapterStructureControls";
 import { CopyButton, PasteIcon } from "./CopyButton";
 import { Glyph } from "./ui";
@@ -72,6 +72,9 @@ export const COPY_SELECTION_LABEL = "复制选中的字（⌘C）";
 
 /** 合成的那一颗复制，没选时叫什么。 */
 export const COPY_CHAPTER_LABEL = "复制本章全文";
+
+/** 右头那颗图钉的名字（按下去 / 没按下去都是这个名字，`aria-pressed` 说按没按）。 */
+export const PIN_HEADER_LABEL = "固定标题栏";
 
 /** 粘贴读不到剪贴板时说的话。 */
 export const CLIPBOARD_READ_DENIED =
@@ -156,6 +159,7 @@ export function ManuscriptToolbar({
   /** 正文那一列换到了最右边那一格（`variants/paneSwap.ts`）：「字」那一片往左长，往右长会伸出窗口。 */
   // 贴着窗口右边时「字」那一片往左长（`usePageOnRight`：换过位置，或标签页里在右组）。
   const panesSwapped = usePageOnRight();
+  const headerPinned = useHeaderPinned();
 
   /** 选着的那段；没选（或只有一个光标）是 `null`，复制全文。 */
   const selection = selectedText !== null && selectedText !== "" ? selectedText : null;
@@ -270,10 +274,26 @@ export function ManuscriptToolbar({
           `useFocusComposer`）没有第二个调用方，一并清掉了——留着就是一条谁也走不到的路。
           要说话直接点底栏那个框；引用条本来就跟着正文当前的选区走，不靠这颗按钮。
         */}
+        {/*
+          固定标题栏（作者 11-19「添加pin固定钉按钮在历史按钮旁边」，单子 order-1119-layout-text C）：按下去章节抬头一直在；不按（缺省）往下滚时抬头收起、
+          只剩这一条。跟着这台电脑记住（`appearance.ts` 的 `headerPinned`）。摆在「本章历史」左边，右头那一格（`ml-auto`）从历史挪到它身上，两颗挨着。
+          图标同历史版本列表里「一直留着」那枚别针（`pin`）；按下去同查找那颗开着时的样子（白底 + 一圈边）。
+        */}
+        <button
+          type="button"
+          aria-pressed={headerPinned}
+          onClick={() => setAppearance({ headerPinned: !headerPinned })}
+          className={`${action} ml-auto ${headerPinned ? "bg-white text-(color:--c-9a5a00) ring-(color:--c-dfd2bd)" : ""}`}
+          aria-label={PIN_HEADER_LABEL}
+          title={headerPinned ? "取消固定标题栏（往下滚时收起）" : "固定标题栏（往下滚时不收起）"}
+          data-header-pin=""
+        >
+          <Glyph name="pin" />
+        </button>
         <button
           type="button"
           onClick={onOpenVersions}
-          className={`${action} ml-auto`}
+          className={action}
           aria-label={CHAPTER_HISTORY}
           title={CHAPTER_HISTORY}
         >

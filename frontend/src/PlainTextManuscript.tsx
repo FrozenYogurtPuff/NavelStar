@@ -34,6 +34,7 @@ import { editEndingAt, lineAround, mapSelection, mergeTyping, pastedText, plainT
 import type { TextEdit } from "./findReplace";
 import { FONTS, useAppearance, type Appearance } from "./appearance";
 import { textMetrics } from "./textLayout";
+import type { HeaderCover } from "./variants/headerRevealHook";
 import type {
   BeatRangeUpdate,
   BeatTextRange,
@@ -666,11 +667,18 @@ function SplitLineLayer({
   text,
   scrollRef,
   editorRef,
+  topInset,
 }: {
   line: ManuscriptSplitLine;
   text: string;
   scrollRef: RefObject<HTMLDivElement | null>;
   editorRef: RefObject<HTMLDivElement | null>;
+  /**
+   * 滚动区顶上留的空白（`PlainTextManuscript` 的 `topInset`）：变了字在滚动区里整体挪一截，量好的那几处高度跟着作废——放进 `measure` 的依赖里重量
+   * （编辑区自己的宽高没变，`ResizeObserver` 不报）。拆章没拆成时工具栏底下多出「还有改动没存上……」那一行，那一整块变高，就是这一下（11-19 HEADERPIN
+   * 跑旧 e2e author-split-merge 红出来的：线量在旧位置，指针停在两段正中出不来线）。
+   */
+  topInset: number;
 }) {
   const [boundaries, setBoundaries] = useState<readonly SplitBoundary[]>([]);
   const [box, setBox] = useState<{ left: number; width: number; bottom: number } | null>(null);
@@ -707,7 +715,9 @@ function SplitLineLayer({
       bottom: textBottom + 6,
     });
     // `candidatesKey` 代 `line.candidates`：外面每一拍给的是新数组，内容一样就不重量。
-  }, [candidatesKey, editorRef, scrollRef, text]);
+    // `topInset` 不在函数体里读，是「重量一次」的号（见上面那个参数）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [candidatesKey, editorRef, scrollRef, text, topInset]);
 
   useLayoutEffect(() => {
     measure();
@@ -914,6 +924,17 @@ type PlainTextManuscriptProps = {
   jump?: ManuscriptJump | null;
   /** 见 `ManuscriptScrollMemory`。不给 = 不登记、不滚回去。 */
   scrollMemory?: ManuscriptScrollMemory | null;
+  /**
+   * 滚动区顶上叠着的那一整块多高（章节抬头 + 工具栏 + 底下那几行，`VariantAWrite` 的 `data-header-zone`；作者 11-19 抬头随滚动收起，单子
+   * order-1119-layout-text C）：滚动区顶上留这么高一块空白（`padding-top`），字一开头不在那一块底下。收起 / 出来不改这个数，只有那一整块自己变高变矮
+   * （查找条开合、抬头折行）才变——变了重量一次节拍标签那一套（标签按滚动区量位置，空白一变字就挪了）。不给 / 0 = 上面没有叠着的东西（同从前）。
+   */
+  topInset?: number;
+  /**
+   * 叠着的那一块此刻盖住滚动区顶上多少、自己滚过去时该写多少 `scrollTop`（`headerRevealHook.ts` 的 `HeaderCover`）。章内查找、段落链接、切到一条节拍提议
+   * 那几下滚到「顶上往下 72px」量的是**露出来那一块的顶**，不是滚动区的顶——不然那一处正好落在工具栏底下。不给 = 不盖（同从前）。
+   */
+  headerCover?: HeaderCover | null;
   /*
    * ~~`openPanelToken`：「在当前位置打开协作卡」的一次性请求。形状照 `resetSelectionToken`：
    * **变一次就做一次**，不是一份「卡该开着」的状态——卡开着没开着仍然是这一层自己的事（作者
@@ -1385,9 +1406,13 @@ function typedEdits(editor: HTMLElement, before: string, next: string): readonly
  * 正文滚动区此刻**看得见**的上下沿（client 坐标）：就是滚动区自己的上下沿。~~创作页底下浮着协作栏（`[data-collab-dock]`），横着压在
  * 正文这一列上时作者眼里正文的下沿是它的上沿~~——作者 11-14 · A：输入框挪进协作栏最底下，不再浮在中间那一栏上，谁也不压正文。
  */
-function manuscriptViewport(container: HTMLElement): { top: number; bottom: number } {
+/**
+ * 正文露在外面的那一截（视口坐标）。`covered`：滚动区顶上被叠着的那一块（章节抬头 + 工具栏，`headerCover`）盖住多少——拖节拍时挨着「露出来那一块的上沿」
+ * 才开始往上滚，不是挨着工具栏底下藏着的那条滚动区上沿（那条线在工具栏里，指针拖进工具栏才滚就晚了）。
+ */
+function manuscriptViewport(container: HTMLElement, covered = 0): { top: number; bottom: number } {
   const box = container.getBoundingClientRect();
-  return { top: box.top, bottom: box.bottom };
+  return { top: Math.min(box.bottom, box.top + covered), bottom: box.bottom };
 }
 
 function closestParagraphIndex(
@@ -1447,6 +1472,8 @@ export function PlainTextManuscript({
   landing = null,
   jump = null,
   scrollMemory = null,
+  topInset = 0,
+  headerCover = null,
   onWritingTargetHandled,
   readOnly = false,
   embedded = false,
@@ -1454,6 +1481,15 @@ export function PlainTextManuscript({
   splitLine = null,
 }: PlainTextManuscriptProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  /*
+   * 顶上叠着的那一块（`headerCover`）：自己滚过去的那几下按「露出来那一块的顶」摆，判「看不看得见」也按它。经 ref 读，那几段 effect / callback 不用跟着它换身份。
+   * 不给的时候两样都退回从前（盖住 0、`contentTop - gap`）。
+   */
+  const headerCoverRef = useRef(headerCover);
+  headerCoverRef.current = headerCover;
+  const coveredNow = () => headerCoverRef.current?.now() ?? 0;
+  const scrollTopToShow = (scroll: HTMLDivElement, contentTop: number, gap: number) =>
+    headerCoverRef.current?.scrollTopFor(contentTop, gap, scroll.scrollTop) ?? Math.max(0, contentTop - gap);
   const editorRef = useRef<HTMLDivElement>(null);
   const previousChapterRef = useRef<string | null>(null);
   const lastEditorTextRef = useRef(text);
@@ -1870,8 +1906,8 @@ export function PlainTextManuscript({
       const scroll = scrollRef.current;
       if (embedded || scroll === null) return;
       const rect = startRect(editor, scroll, focus, next.length);
-      if (rect !== null && (rect.top < scroll.scrollTop || rect.top + rect.height > scroll.scrollTop + scroll.clientHeight)) {
-        scroll.scrollTop = Math.max(0, rect.top - 72);
+      if (rect !== null && (rect.top < scroll.scrollTop + coveredNow() || rect.top + rect.height > scroll.scrollTop + scroll.clientHeight)) {
+        scroll.scrollTop = scrollTopToShow(scroll, rect.top, 72);
       }
     },
     [embedded, resetFocus, syncSelection],
@@ -1986,7 +2022,7 @@ export function PlainTextManuscript({
       }
       return;
     }
-    scroll.scrollTop = Math.max(0, (visual.rects[0]?.top ?? 0) - 72);
+    scroll.scrollTop = scrollTopToShow(scroll, visual.rects[0]?.top ?? 0, 72);
     handledWritingTargetRef.current = writingTarget.requestId;
     onWritingTargetHandledRef.current?.();
   }, [beatBands, beatVisuals, chapterKey, writingTarget]);
@@ -2071,11 +2107,8 @@ export function PlainTextManuscript({
 
     const rect = range.getBoundingClientRect();
     const scrollRect = scroll.getBoundingClientRect();
-    if (rect.height > 0 && (rect.top < scrollRect.top || rect.bottom > scrollRect.bottom)) {
-      scroll.scrollTop = Math.max(
-        0,
-        rect.top - scrollRect.top + scroll.scrollTop - 72,
-      );
+    if (rect.height > 0 && (rect.top < scrollRect.top + coveredNow() || rect.bottom > scrollRect.bottom)) {
+      scroll.scrollTop = scrollTopToShow(scroll, rect.top - scrollRect.top + scroll.scrollTop, 72);
     }
   }, [chapterKey, reveal]);
 
@@ -2128,7 +2161,7 @@ export function PlainTextManuscript({
     const rect = startRect(editor, scroll, clamp(liveAnchor.at, 0, length), length);
     if (rect === null) return;
     handledAnchorRef.current = liveAnchor.key;
-    scroll.scrollTop = Math.max(0, rect.top - 72);
+    scroll.scrollTop = scrollTopToShow(scroll, rect.top, 72);
     // 对准的是正文里哪一处，记在滚动区上（判据读它：jsdom 不排版，滚到的像素说明不了对准的是哪儿）。
     scroll.dataset.liveAnchorAt = String(liveAnchor.at);
   }, [liveAnchor, text]);
@@ -2155,7 +2188,7 @@ export function PlainTextManuscript({
     const rect = startRect(editor, scroll, span.start, rawText.length);
     if (rect === null) return;
     handledJumpRef.current = jump.requestId;
-    scroll.scrollTop = Math.max(0, rect.top - JUMP_TOP);
+    scroll.scrollTop = scrollTopToShow(scroll, rect.top, JUMP_TOP);
     scroll.dataset.paragraphJump = `${span.start}:${span.end}`;
     setJumpFlash({ requestId: jump.requestId, rects: selectionLineRects(editor, scroll, span.start, span.end) });
   }, [jump, text]);
@@ -2212,8 +2245,8 @@ export function PlainTextManuscript({
     }
     const rect = range.getBoundingClientRect();
     const scrollRect = scroll.getBoundingClientRect();
-    if (rect.height > 0 && (rect.top < scrollRect.top || rect.bottom > scrollRect.bottom)) {
-      scroll.scrollTop = Math.max(0, rect.top - scrollRect.top + scroll.scrollTop - 72);
+    if (rect.height > 0 && (rect.top < scrollRect.top + coveredNow() || rect.bottom > scrollRect.bottom)) {
+      scroll.scrollTop = scrollTopToShow(scroll, rect.top - scrollRect.top + scroll.scrollTop, 72);
     }
   }, [landing]);
 
@@ -2234,6 +2267,23 @@ export function PlainTextManuscript({
   */
   const measureRef = useRef(measureBeatVisuals);
   measureRef.current = measureBeatVisuals;
+
+  /*
+   * 顶上叠着的那一块（`headerCover`）要知道正文滚动区是哪一个：挂上报一声、卸下报一声。嵌在别处的（`embedded`，没有自己的滚动区）不报。
+   * 那一块变高变矮（`topInset`：查找条开合、抬头折行）时顶上的空白跟着变，字在滚动区里挪了——节拍标签、色带按滚动区量位置，当场重量一次（这一帧画之前）。
+   * 收起 / 出来不改 `topInset`，不重量。
+   */
+  useLayoutEffect(() => {
+    if (embedded || headerCover === null) return;
+    headerCover.attach(scrollRef.current);
+    return () => headerCover.attach(null);
+  }, [embedded, headerCover]);
+  const insetMeasuredRef = useRef(topInset);
+  useLayoutEffect(() => {
+    if (insetMeasuredRef.current === topInset) return;
+    insetMeasuredRef.current = topInset;
+    measureRef.current();
+  }, [topInset]);
   useEffect(() => {
     const scroll = scrollRef.current;
     const editor = editorRef.current;
@@ -2493,7 +2543,7 @@ export function PlainTextManuscript({
       const container = scrollRef.current;
       if (at === null || editor === null || container === null) return null;
       const column = editor.getBoundingClientRect();
-      const view = manuscriptViewport(container);
+      const view = manuscriptViewport(container, coveredNow());
       const top = Math.max(view.top, column.top) + 1;
       const bottom = Math.min(view.bottom, column.bottom) - 1;
       if (bottom < top) return null;
@@ -2514,7 +2564,7 @@ export function PlainTextManuscript({
       if (embedded || container === null) return () => undefined;
       const stopScrolling = startAutoScroll({
         container,
-        viewport: () => manuscriptViewport(container),
+        viewport: () => manuscriptViewport(container, coveredNow()),
         pointer: () => dragPointerRef.current,
         onEdgeFrame,
       });
@@ -3055,11 +3105,13 @@ export function PlainTextManuscript({
       /* 正文背景 ~~`bg-[#fffdf9]`~~ ~~现在是作者挑的一档~~——主题的正文纸面（`manuscriptLook`）。
          **底色和墨色是一对，一起换**——只换底色的话，选到「夜间」就是深底深字（现在墨色按纸面自己的深浅算）。
          `data-theme-bg-key`：开着背景图时这一层也铺图（底色写在行内，认不出类名，`theme/engine.ts` 的 `imageRules`）。 */
-      style={
-        surfaceAlpha === undefined
+      style={{
+        ...(surfaceAlpha === undefined
           ? look.surface
-          : { background: `color-mix(in srgb, ${String(look.surface.backgroundColor)} calc(${surfaceAlpha} * 100%), transparent)` }
-      }
+          : { background: `color-mix(in srgb, ${String(look.surface.backgroundColor)} calc(${surfaceAlpha} * 100%), transparent)` }),
+        // 顶上叠着的那一块（`topInset`）底下留空白；浏览器自己把光标滚进来（打字到边上、Tab 进来）时也让出这一块（`scroll-padding-top`）。
+        ...(topInset > 0 && !embedded ? { paddingTop: topInset, scrollPaddingTop: topInset } : {}),
+      }}
       data-theme-bg-key={surfaceAlpha === undefined ? "fffdf9" : undefined}
       // 滚到哪记在这个标签的记忆里（作者 11-15 批的标签页，单子 order-tabs：「每个标签记着自己的样子……滚动位置」，`pageMemory.tsx`）：切走再切回来、两个正文标签各是各的。
       data-page-scroll={embedded ? undefined : `write:manuscript:${chapterKey}`}
@@ -3456,7 +3508,7 @@ export function PlainTextManuscript({
           ))}
         </div>
       )}
-      {splitLine !== null && <SplitLineLayer line={splitLine} text={text} scrollRef={scrollRef} editorRef={editorRef} />}
+      {splitLine !== null && <SplitLineLayer line={splitLine} text={text} scrollRef={scrollRef} editorRef={editorRef} topInset={topInset} />}
       {jumpFlash !== null && (
         <ParagraphFlash
           key={jumpFlash.requestId}

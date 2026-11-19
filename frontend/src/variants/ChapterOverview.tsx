@@ -51,7 +51,8 @@ export function ChapterOverview({ chapterId, text, onClose }: { chapterId: strin
         event.stopPropagation();
         onClose();
       }}
-      className="absolute inset-0 z-10 overflow-y-auto bg-(color:--c-fffdf9) outline-none"
+      // ~~`z-10`~~ `z-30`：正文抬头那一整块 11-19 起叠在正文上、是 `z-30`（`VariantAWrite` 的 `data-header-zone`），这一页要盖得住它——同一档、排在它后面，后画的在上。
+      className="absolute inset-0 z-30 overflow-y-auto bg-(color:--c-fffdf9) outline-none"
     >
       <div className="mx-auto max-w-[860px] px-10 pb-16 pt-6">
         <div className="flex items-center gap-2 text-[13px] text-(color:--c-a0958a)">

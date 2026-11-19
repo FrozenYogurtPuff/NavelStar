@@ -751,3 +751,13 @@ button {
   scrollbar-color: var(--c-r125-112-98-0_32) transparent;
 }
 
+
+/*
+  正文抬头那一整块（`VariantAWrite` 的 `data-header-zone`，11-19 起叠在正文滚动区上、`z-30`）自成一层：它里面弹出来的东西（「字」那一片、时间点、故事线节点那两个下拉，
+  都是 `LAYER.popup`）跑不出 `z-30`，会被浮窗（`float`）、底栏（`dock`）压住。弹着的时候整块抬到 `popup` 那一档（`layers.ts`：「常驻浮层自己弹出东西时整层抬到这一档」），
+  收了落回 `z-30`。认的是 `LAYER.popup` 那个类名（`z-[35]`），改了那一档这里跟着改（`layers.test.ts` 不管 CSS 文件）。
+  不认 `:has()` 的老浏览器：弹出来的东西还在 `z-30`，只有正好压着浮窗的那一块被浮窗盖住，别的照常。
+*/
+[data-header-zone][data-header-overlay]:has(.z-\[35\]) {
+  z-index: 35;
+}

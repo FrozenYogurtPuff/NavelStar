@@ -27,7 +27,7 @@ import { lineAround, pastedText } from "../textChange";
 import { FindReplaceBar } from "../FindReplaceBar";
 import { ManuscriptToolbar } from "../ManuscriptToolbar";
 import { beatCharacterCount, CHARACTER_COUNT_RULE, manuscriptCharacterCount, quotedText } from "../manuscript";
-import { MIN_VISIBLE_CENTER_WIDTH, usePageOnRight, usePanesSwapped } from "../appearance";
+import { MIN_VISIBLE_CENTER_WIDTH, useHeaderPinned, usePageOnRight, usePanesSwapped } from "../appearance";
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
 import { ChapterOverview } from "./ChapterOverview";
 import { TURNING_NOTE } from "../atMention";
@@ -117,6 +117,7 @@ import { NewStoryLineField, WorkTitleField } from "./Onboarding";
 import { useExistenceGate } from "./ExistenceHost";
 import { useTimeMoveGate } from "./TimeMoveHost";
 import { usePicker } from "./PickerHost";
+import { useHeaderReveal } from "./headerRevealHook";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import {
   assembleContextList,
@@ -2290,7 +2291,7 @@ function StructureTree({
  * 末尾一颗同样大小、同样淡的箭头（`Chevron`），三行右对齐，三颗箭头在同一条竖线上（e2e 量）。颜色另给（节点 / 时间点同一套，总览琥珀色）。
  * ~~带边框的那一颗时间点、节点那一枚~~（C 那一版）。
  */
-const HEADER_LINE = "inline-flex h-[26px] min-w-0 max-w-full shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[13px] transition";
+const HEADER_LINE = "inline-flex h-6 min-w-0 max-w-full shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[13px] transition";
 const HEADER_LINE_PLAIN = "text-(color:--c-514840) hover:bg-(color:--c-f2ede5)";
 
 /**
@@ -6798,9 +6799,9 @@ const UNDER_TOOLBAR_ACTION =
 
 // ~~`splitExplanation`：拆章那个起名窗抬头底下那一句（单 29）~~——作者 11-12 重做，起名的大框换成线下面的小确认（`SplitConfirm`）。
 
-/** 抬头底下那条状态格子的外观。两支共用，别让它们长得不一样。 */
+/** 抬头底下那条状态格子的外观。两支共用，别让它们长得不一样。离上面 ~~`mt-4`~~ `mt-2`（11-19 抬头压矮，同抬头那一段）。 */
 const STATUS_ROW =
-  "mt-4 flex items-center gap-2 rounded-lg bg-(color:--c-faf7f1) px-3 py-2 text-[12px] text-(color:--c-9a8c7e)";
+  "mt-2 flex items-center gap-2 rounded-lg bg-(color:--c-faf7f1) px-3 py-2 text-[12px] text-(color:--c-9a8c7e)";
 
 /** 正文先不能打字时那一句里「这一条要动什么」，按类说（单子 order-fe-preview-lock 第 2 条：「字可以按类微调，结构不变」）。 */
 const TYPING_LOCK_WHAT: ReadonlyMap<string, string> = new Map([
@@ -8248,6 +8249,12 @@ export function WriteSurface() {
    * 不在，协作格就没有落脚的地方，底栏那一条也跟着不画（`CollabDock` 的 `shown` 数的是侧栏里的空位置）。
    * 协作在这里钉的是整本书（`CollabTab` 的 `collabFocus`）。
    */
+  /*
+   * 正文抬头随滚动收起 / 出来、工具栏那颗图钉（作者 11-19，单子 order-1119-layout-text C；`headerReveal.ts` 头上写着为什么叠在正文上）。
+   * **两个 hook 都在这道闸前面**（记忆 hooks-before-early-return）：闸后面的三样条件经 `headerReveal.configure` 交进去。
+   */
+  const headerReveal = useHeaderReveal();
+  const headerPinned = useHeaderPinned();
   if (chapter === null) {
     return (
       <div className="relative flex min-h-0 flex-1">
@@ -8549,6 +8556,12 @@ export function WriteSurface() {
    */
   const titleEditing =
     titleEdit !== null && titleEdit.chapterId === chapter.id && !session.liveLocked;
+  /*
+   * 抬头叠在正文上、随滚动收起的条件（`useHeaderReveal`）：正文编辑那一支才叠（预览提议那一支是另一块正文 `PreviewManuscript`，抬头照旧在排版里、不收）；
+   * 调节拍时「完成」在抬头那一行里、改章名时框在抬头里，这两种时候整块露着。
+   */
+  const headerOverlay = !previewing;
+  headerReveal.configure({ enabled: headerOverlay, pinned: headerPinned, forceShown: beatModeActive || titleEditing });
   /** 框里印的字：动过就是作者敲的那串，没动过就是当前章名。 */
   const titleDraft = titleEdit?.draft ?? chapterName;
   /**
@@ -8633,8 +8646,31 @@ export function WriteSurface() {
           已经不在章树里了，光标落到了接在它后面那一章上；换到哪一章都在，点「知道了」才收。
         */}
         <HeldRemovedNotices held={session.heldRemoved} onDismiss={session.dismissHeldRemoved} />
+        {/*
+          抬头、工具栏和工具栏底下那几行（拆章那一句、撤销那一句、查找条）是一整块（`data-header-zone`），**叠在正文滚动区上面**（作者 11-19 抬头随滚动收起，
+          单子 order-1119-layout-text C；为什么叠着、不在排版里收，见 `headerReveal.ts` 头上）：正文顶上留同样高的空白（`topInset`），往下滚这一块跟着字往上走、
+          抬头那一截滑出去，只剩工具栏那几行贴在顶上；往上滚一下、回到这一章开头整块回来。`top` 由 `useHeaderReveal` 直接写，不经 React。
+          - 这一层（`data-write-stage`）竖着把上面那一截裁掉（`overflow-y: clip`）：滑出去的抬头不压到标签栏上。横着不裁，「字」那一片往外长照旧。
+          - 那一块 `z-30`（页面本身最高那一档，`layers.ts`）：正文里的节拍标签（`z-[22]`）滚到它底下时被它盖住。它自己弹的东西（「字」那一片 `popup`）
+            在它的层叠里，整块抬到 `popup` 那一档（`index.css` 的 `[data-header-zone]:has(…)`）。
+          - 右边让出正文的滚动条（`style.right`，`useHeaderReveal` 量）：不盖住滚动条上头那一截。
+          - 预览提议那一支（`PreviewManuscript`）不叠：这一块照旧在排版里、不收。
+        */}
+        <div data-write-stage="" className="relative flex min-h-0 flex-1 flex-col overflow-y-clip">
+        <div
+          ref={headerReveal.zoneRef}
+          data-header-zone=""
+          data-header-overlay={headerOverlay ? "" : undefined}
+          className={headerOverlay ? "absolute inset-x-0 top-0 z-30 bg-(color:--c-fffdf9)" : "shrink-0"}
+        >
+        {/*
+          抬头压矮（作者 11-19「压缩正文中顶端章节名等的空间：表头部分可适当减小高度」，单子 order-1119-layout-text C 第 1 条）：几样都留着——卷名 / 章号那一行、
+          章名 + 字数、右边三行（故事线节点、时间点、本章总览）——只收空：上下内边距 ~~`pt-6 pb-4`~~ `pt-3 pb-2.5`、章名 ~~31px~~ 26px、面包屑和章名之间
+          ~~`mt-2`~~ `mt-0.5`、右边三行每行 ~~26px~~ 24px（`HEADER_LINE`）、行间 ~~6px~~ 2px。三行仍旧第一行对面包屑、第二行对章名。
+        */}
         <header
-          className={`shrink-0 border-b border-(color:--c-e4ddd5) px-10 pb-4 pt-6 transition ${
+          ref={headerReveal.headerRef}
+          className={`shrink-0 border-b border-(color:--c-e4ddd5) px-10 pb-2.5 pt-3 transition ${
             beatModeActive ? "pointer-events-none opacity-35" : ""
           }`}
         >
@@ -8690,10 +8726,10 @@ export function WriteSurface() {
                   </>
                 )}
               </div>
-              <div className="mt-2 flex items-baseline justify-between gap-5">
+              <div className="mt-0.5 flex items-baseline justify-between gap-5">
                 {/*
                   h1 里只剩名字。名字是空的（标题就写着「第一章」，后面什么都没有）
-                  时印一句占位的话：一块 31px 高的空白看不出是「还没起名」还是「这里
+                  时印一句占位的话：一块 ~~31px~~ 26px 高的空白看不出是「还没起名」还是「这里
                   坏了」。侧栏那一行（`:547`）有一模一样的情形，这一趟没动它。
 
                   ~~**这一趟标题还点不动。** 就地改名等后端那条改名路由，所以这里不给
@@ -8702,14 +8738,14 @@ export function WriteSurface() {
                   按钮，点下去就地换成输入框（作者原话「并且标题部分可以点击修改」）。
                   于是下划线和光标反过来要给——现在点得动了，没有暗示才是骗人。
 
-                  **框和按钮共用一份排版**（`font-serif text-[31px] …`）：两者是同一
+                  **框和按钮共用一份排版**（`font-serif ~~text-[31px]~~ text-[26px] …`）：两者是同一
                   行字的两个态，字号或字体在一边改了另一边没跟上，点一下标题满页的字
                   会跳一下。
 
                   h1 两个态里都在：读屏器那边这一章的标题不该因为作者正在改它就消失，
                   测试里「抬头」这一块也是从 h1 往上找的。
                 */}
-                <h1 className="min-w-0 font-serif text-[31px] font-semibold tracking-tight text-(color:--c-2b3432)">
+                <h1 className="min-w-0 font-serif text-[26px] leading-[1.25] font-semibold tracking-tight text-(color:--c-2b3432)">
                   {titleEditing ? (
                     <input
                       ref={titleFieldRef}
@@ -8733,7 +8769,7 @@ export function WriteSurface() {
                         }
                         if (event.key === "Escape") setTitleEdit(null);
                       }}
-                      className="w-full border-0 bg-transparent p-0 font-serif text-[31px] font-semibold tracking-tight text-(color:--c-2b3432) outline-none"
+                      className="w-full border-0 bg-transparent p-0 font-serif text-[26px] leading-[1.25] font-semibold tracking-tight text-(color:--c-2b3432) outline-none"
                     />
                   ) : liveTitle !== null ? (
                     /*
@@ -8796,7 +8832,7 @@ export function WriteSurface() {
             <div
               data-chapter-header-meta=""
               data-chapter-header-folded={headerFolded ? "" : undefined}
-              className={headerFolded ? "flex flex-wrap items-center gap-x-1 gap-y-1" : "flex min-w-0 flex-1 flex-col items-end gap-1.5"}
+              className={headerFolded ? "flex flex-wrap items-center gap-x-1 gap-y-1" : "flex min-w-0 flex-1 flex-col items-end gap-0.5"}
             >
               <ChapterPlanNodes chapterId={chapter.id} />
               <CurrentStoryTimePicker time={time} derived={derived} rowLayout={headerFolded} />
@@ -9063,6 +9099,7 @@ export function WriteSurface() {
             onClose={closeFind}
           />
         )}
+        </div>
         {/*
           ~~live mode 那枚导航胶囊，摆在章抬头和正文之间。~~ **2026-09-18 挪到三页外面
           那一层**（`VariantA.tsx` 的 `Workbench`，`TopBar` 底下）：挂在这一页里的时候，
@@ -9210,8 +9247,11 @@ export function WriteSurface() {
              * 换一次。调度端的话是「照实报，别自己加规则」——这里**没有**加「查找开着就不跟」这一类
              * 判断；浏览器里量出来吵不吵，写在 131 的报告里。
              */
+            topInset={headerOverlay ? headerReveal.zoneHeight : 0}
+            headerCover={headerOverlay ? headerReveal.cover : null}
           />
         )}
+        </div>
         {/*
          * ~~协作输入框浮在正文底栏上的那个位置（`<main>` 底部一个空盒子，输入框 portal 过来）~~——LB（作者 2026-09-18「其它部分
          * 仍然占据完整height，协作栏在低端居中且float」）起底栏是三页外面**唯一的一条**浮层（`CollabDock.tsx`），横向铺的就是这一列

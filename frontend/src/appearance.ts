@@ -219,6 +219,11 @@ export type Appearance = {
    * 不看它以前一直在左——作者要的就是「以后就是最上边栏」。~~图标栏固定在最左（作者 11-14 左侧导航）~~。
    */
   railPosition: RailPosition;
+  /**
+   * 正文抬头钉住没有（作者 11-19：「添加pin固定钉按钮在历史按钮旁边，若未按下（默认）状态，向下滚动时表头也随滚动渐隐藏，只剩下工具栏」，单子
+   * order-1119-layout-text C）。正文工具栏右头「本章历史」旁边那颗图钉（`ManuscriptToolbar`）。跟着这台电脑，同主题、字号；缺省不钉（往下滚抬头收起）。
+   */
+  headerPinned: boolean;
 };
 
 /** 图标栏的四个位置（`Appearance.railPosition`）。先后就是设置里那四格的先后。 */
@@ -257,6 +262,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   storyOutlineShare: null,
   diffView: "compare",
   railPosition: "top",
+  headerPinned: false,
 };
 
 /*
@@ -431,6 +437,8 @@ function sanitize(raw: unknown): Appearance {
       RAIL_POSITIONS.map((one) => one.id),
       DEFAULT_APPEARANCE.railPosition,
     ),
+    // 只认 `true`：写坏了的值、老版本没有这一格的（升级上来的）当不钉，同缺省。
+    headerPinned: value.headerPinned === true,
   };
 }
 
@@ -590,7 +598,8 @@ export function setAppearance(patch: Partial<Appearance>): void {
     next.storyDetailsWidth === current.storyDetailsWidth &&
     next.storyOutlineShare === current.storyOutlineShare &&
     next.diffView === current.diffView &&
-    next.railPosition === current.railPosition
+    next.railPosition === current.railPosition &&
+    next.headerPinned === current.headerPinned
   ) {
     return;
   }
@@ -652,6 +661,15 @@ export function useRailPosition(): RailPosition {
     subscribe,
     () => getAppearance().railPosition,
     () => DEFAULT_APPEARANCE.railPosition,
+  );
+}
+
+/** 只订阅「正文抬头钉住没有」这一位（`headerPinned`）：正文工具栏那颗图钉、抬头收不收看它。理由同 `usePanesSwapped`：拖栏宽时不跟着重画。 */
+export function useHeaderPinned(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => getAppearance().headerPinned,
+    () => DEFAULT_APPEARANCE.headerPinned,
   );
 }
 
