@@ -333,13 +333,16 @@ def _too_long(c: dict[str, Any]) -> bool:
 
 
 def _body(lines: list[str]) -> str:
+    """一章（或开头那一段）的正文：每段一行，段与段之间**不留空行**（作者 11-19：「现在文本导入后有时候会手动在两段中添加空行，不要这样做；取而代之地，
+    在文本设置中可以勾选（段落间显示空行）代替」；单子 order-1119-layout-text E）。~~连续空行压成一个、留着一个空行~~：原文段间空一行的，导进来段间
+    就是空行。空白行（空格、制表符、全角空格、不换行空格这些，加上看不见的那几个字符）整行去掉；有字的行照旧只去行首行尾的空格、制表符、全角空格和
+    看不见的字符，段中的照留。Word 读成纯文本以后走同一条路（`word_import` 一段一行，空段落就是一行空白），预览、真导入同一个口径。
+    已经导进书里的不动（作者 11-19 选「不动已有的书」）。"""
     out: list[str] = []
     for raw in lines:
         value = raw.lstrip(" \t　" + _INVISIBLE).rstrip(" \t　" + _INVISIBLE)
-        if value or (out and out[-1] != ""):
+        if value.strip(_INVISIBLE).strip():
             out.append(value)
-    while out and not out[0]: out.pop(0)
-    while out and not out[-1]: out.pop()
     return "\n".join(out)
 
 
