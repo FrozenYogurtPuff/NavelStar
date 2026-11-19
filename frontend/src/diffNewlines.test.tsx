@@ -53,6 +53,48 @@ describe("markNewlines：一段字里的换行", () => {
     expect(stacked.querySelector('[data-newline="removed"]')).not.toBeNull();
     expect(shown(stacked)).toBe("甲\n乙");
   });
+
+  it("换行在这一截开头、后面还跟着字（删最后一段 / 插一段那一截「↵↵这一段的字」）：那几枚挂 data-newline-lead；字后面的、整截只有换行的不挂（OLDPREVIEW）", () => {
+    const leads = (text: string, kind: "added" | "removed") => {
+      const { container } = render(<span>{markNewlines(text, kind)}</span>);
+      return Array.from(container.querySelectorAll("[data-newline]")).map((mark) => mark.hasAttribute("data-newline-lead"));
+    };
+    expect(leads("\n\n丙段。", "removed")).toEqual([true, true]);
+    expect(leads("\n丙段。", "removed")).toEqual([true]);
+    expect(leads("\n乙段。\n\n丙段。", "removed")).toEqual([true, false, false]);
+    expect(leads("\n\n新写的一段。", "added")).toEqual([true, true]);
+    // 删第一段 / 中间一段、插在第一段前面：换行在那一段的字后面。
+    expect(leads("甲段。\n\n", "removed")).toEqual([false, false]);
+    expect(leads("新写的一段。\n\n", "added")).toEqual([false, false]);
+    // 替换时只删 / 只加两段之间的换行：整截只有换行，没有跟着的字。
+    expect(leads("\n\n", "removed")).toEqual([false, false]);
+    expect(leads("\n\n", "added")).toEqual([false, false]);
+    // 记号照打：屏幕上那一串字不变，记号还是那几枚。
+    const { container } = render(<span>{markNewlines("\n\n丙段。", "removed")}</span>);
+    expect(container.querySelectorAll('[data-newline="removed"]')).toHaveLength(2);
+    expect(shown(container)).toBe("丙段。");
+  });
+
+  it("加上的换行在这一截开头：后面那一处换行包进 data-newline-break（同样挂 data-newline-lead），字一个不差；能直接改的那一块（skip）、字后面的照旧不包（OLDPREVIEW ③ 补）", () => {
+    const lead = render(<span>{markNewlines("\n\n新写的一段。", "added")}</span>).container;
+    const breaks = Array.from(lead.querySelectorAll("[data-newline-break]"));
+    expect(breaks.map((one) => [one.textContent, one.hasAttribute("data-newline-lead")])).toEqual([
+      ["\n", true],
+      ["\n", true],
+    ]);
+    expect(lead.textContent).toBe("↵\n↵\n新写的一段。");
+    expect(shown(lead)).toBe("\n\n新写的一段。");
+
+    const editable = render(<span>{markNewlines("\n\n新写的一段。", "added", { skip: true })}</span>).container;
+    expect(editable.querySelector("[data-newline-break]")).toBeNull();
+    expect(editable.textContent).toBe("↵\n↵\n新写的一段。");
+
+    const trailing = render(<span>{markNewlines("新写的一段。\n\n", "added")}</span>).container;
+    expect(trailing.querySelector("[data-newline-break]")).toBeNull();
+    // 删掉的换行本来就不换行，没有那一处 `\n` 可包。
+    const removed = render(<span>{markNewlines("\n\n丙段。", "removed")}</span>).container;
+    expect(removed.querySelector("[data-newline-break]")).toBeNull();
+  });
 });
 
 describe("LiveCharDiff：行上、卡上那一份逐字 diff", () => {

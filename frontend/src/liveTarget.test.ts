@@ -2165,9 +2165,16 @@ describe("live target · 正文那两类按段号定位", () => {
     expect(text).toBe("\n换上去的字。");
   });
 
-  it("删除第 4 段：画的是那一段，顶上去的是空串", () => {
+  it("删除第 4 段（最后一段）：画的是那一段连着它前面那一处接缝，顶上去的是空串", () => {
+    // ~~画的只是那一段「第四段的字。」~~：DELBLANK 起删最后一段从上一段末尾删起（`changeList.ts` 的 `deletedSpan`），live 画的和采纳删的是同一截。
     const { cut, text } = painted(spanItem({ delete_from: 4, delete_to: 4, head: "第四段" }));
-    expect(cut).toBe("第四段的字。");
+    expect(cut).toBe("\n第四段的字。");
+    expect(text).toBe("");
+  });
+
+  it("删除第 2 段：画的是那一段连着它后面那一处接缝（删到第 3 段开头）", () => {
+    const { cut, text } = painted(spanItem({ delete_from: 2, delete_to: 2, head: "第二段" }));
+    expect(cut).toBe("第二段的字。\n");
     expect(text).toBe("");
   });
 

@@ -172,9 +172,77 @@ describe("按段号定位 · 三种写法切对了", () => {
     expect(applied(one)).toBe("第一段的字。\n第四段的字。");
   });
 
-  it("删除最后一段：后面没有换行可吃，也不该多吃前面那个", () => {
+  it("删除最后一段：后面没有换行可吃，连着前面那一处接缝一起删，章尾不多一个换行", () => {
+    // ~~也不该多吃前面那个~~（章尾留下「第三段的字。\n」）：DELBLANK 起删最后一段从上一段末尾删起（`deletedSpan` 第 2 条）。
     const one = item({ delete_from: 4, delete_to: 4, head: "第四段", anchor: "" });
-    expect(applied(one)).toBe("第一段的字。\n第二段的字。\n第三段的字。\n");
+    expect(applied(one)).toBe("第一段的字。\n第二段的字。\n第三段的字。");
+  });
+});
+
+describe("删段连着一处接缝：删完还是这一章原来的样子（DELBLANK，作者 11-19「看这一章原来的样子」）", () => {
+  /*
+    `deletedSpan` 那三条：后面还有段删到下一段开头；删的是最后一段从上一段末尾删起、章尾原来有的照留；整章删光同从前。
+    ~~只连着后面那一个换行一起删~~：段间空一行的章删中间一段留两个空行、删第一段章首留空行、删最后一段章尾留空行。
+    后端叠待定提议那一份（`agent_tools._deleted_span`）对拍 `contracts/paragraph-overlay-golden.json` 的 seam/ 那几条。
+  */
+  const [A, B, C] = ["甲段的字。", "乙段的字。", "丙段的字。"];
+  const spaced = `${A}\n\n${B}\n\n${C}`;
+  const del = (from: number, to: number, head: string, extra: Record<string, unknown> = {}) =>
+    item({ delete_from: from, delete_to: to, head, anchor: "", ...extra });
+
+  it.each([
+    { name: "段间空一行，删中间一段（~~留两个空行~~）", text: spaced, from: 2, to: 2, head: "乙段", expected: `${A}\n\n${C}` },
+    { name: "段间空一行，删第一段（~~章首留一个空行~~）", text: spaced, from: 1, to: 1, head: "甲段", expected: `${B}\n\n${C}` },
+    { name: "段间空一行，删最后一段（~~章尾留空行~~）", text: spaced, from: 3, to: 3, head: "丙段", expected: `${A}\n\n${B}` },
+    { name: "段间空一行，删第 2–3 段（删到最后）", text: spaced, from: 2, to: 3, head: "乙段", expected: A },
+    { name: "段间空一行，整章删光（同从前）", text: spaced, from: 1, to: 3, head: "甲段", expected: "" },
+    { name: "段间空两行，删中间一段（~~那一处成了四个空行~~）", text: `${A}\n\n\n${B}\n\n\n${C}`, from: 2, to: 2, head: "乙段", expected: `${A}\n\n\n${C}` },
+    { name: "段间空两行，删最后一段", text: `${A}\n\n\n${B}\n\n\n${C}`, from: 3, to: 3, head: "丙段", expected: `${A}\n\n\n${B}` },
+    { name: "段间不空行，删中间一段（同从前）", text: `${A}\n${B}\n${C}`, from: 2, to: 2, head: "乙段", expected: `${A}\n${C}` },
+    { name: "段间不空行，删第一段（同从前）", text: `${A}\n${B}\n${C}`, from: 1, to: 1, head: "甲段", expected: `${B}\n${C}` },
+    { name: "段间不空行，删最后一段（~~章尾多一个换行~~）", text: `${A}\n${B}\n${C}`, from: 3, to: 3, head: "丙段", expected: `${A}\n${B}` },
+    { name: "混着的章删中间一段：留它和前一段之间那一处接缝", text: `${A}\n${B}\n\n${C}`, from: 2, to: 2, head: "乙段", expected: `${A}\n${C}` },
+    { name: "章尾本来有一个换行，删最后一段：章尾那个照留", text: `${spaced}\n`, from: 3, to: 3, head: "丙段", expected: `${A}\n\n${B}\n` },
+    { name: "章首本来有一个换行，删第一段：章首那个照留", text: `\n${spaced}`, from: 1, to: 1, head: "甲段", expected: `\n${B}\n\n${C}` },
+    { name: "只有空格、制表符的空行也算接缝", text: `${A}\n \t\n${B}\n \t\n${C}`, from: 2, to: 2, head: "乙段", expected: `${A}\n \t\n${C}` },
+  ])("$name", ({ text, from, to, head, expected }) => {
+    expect(applied(del(from, to, head), work(text))).toBe(expected);
+  });
+
+  it("记着那几段原文、原样对上（`landByTexts` 第一支）：照段号落，连着一处接缝", () => {
+    const one = del(2, 2, "乙段", { paragraph_texts: [B] });
+    expect(assess(one, work(spaced)).outcome).toBe("ready");
+    expect(applied(one, work(spaced))).toBe(`${A}\n\n${C}`);
+  });
+
+  it("前面多了一段（作者在提议之后加的）：找回原来那一段（「覆盖应用」），删它连着一处接缝", () => {
+    const now = `新加的一段。\n\n${spaced}`;
+    const one = del(2, 2, "乙段", { paragraph_texts: [B] });
+    expect(assess(one, work(now)).outcome).toBe("drifted");
+    expect(applied(one, work(now))).toBe(`新加的一段。\n\n${A}\n\n${C}`);
+  });
+
+  it("最后一段在提议之后改过（「覆盖应用」照段号落）：从上一段末尾删起，章尾不留空行", () => {
+    const now = `${A}\n\n${B}\n\n丙段作者后来改过。`;
+    const one = del(3, 3, "丙段", { paragraph_texts: [C] });
+    expect(assess(one, work(now)).outcome).toBe("drifted");
+    expect(applied(one, work(now))).toBe(`${A}\n\n${B}`);
+  });
+
+  it("live 画的那一截和采纳改的那一截是同一对数（删第一段 / 中间一段 / 最后一段）", () => {
+    // 接缝算进 `[start, end)`，不在采纳那一侧另外吃：两处各吃一次就会差一个换行（真出过：live 画的少一个）。
+    for (const [from, head] of [
+      [1, "甲段"],
+      [2, "乙段"],
+      [3, "丙段"],
+    ] as const) {
+      const one = del(from, from, head);
+      const placed = textPlacement(one, work(spaced));
+      const verdict = assess(one, work(spaced));
+      if (placed?.at !== "found" || verdict.outcome !== "ready" || verdict.apply.to !== "chapter") throw new Error(`删第 ${from} 段切不出来`);
+      expect(verdict.apply.edits).toEqual([{ start: placed.start, end: placed.end, text: "" }]);
+      expect(spaced.slice(0, placed.start) + placed.text + spaced.slice(placed.end)).toBe(verdict.apply.text);
+    }
   });
 });
 

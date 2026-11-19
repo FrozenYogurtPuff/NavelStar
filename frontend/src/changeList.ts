@@ -1361,13 +1361,33 @@ export function landParagraphs(
   const last = at(span.to);
   if (first === null || last === null) return { at: "out-of-range" };
   if (!headFits(current.slice(first.from, first.to), head)) return { at: "head-mismatch" };
-  /*
-    删除那一档**连着那个换行一起算进区间**：只删字不删换行，章里会留下一个空段，而作者
-    说的是「删掉这几段」。算进 `end` 而不是在采纳那一侧另外吃一次——`end` 是 live 画影子
-    和采纳改字**共用的那一个数**，两处各吃一次就会差一个换行（真出过：live 画的少一个）。
-  */
-  const eat = span.of === "delete" && current[last.to] === "\n" ? last.to + 1 : last.to;
-  return { at: "found", start: first.from, end: eat };
+  if (span.of === "delete") return { at: "found", ...deletedSpan(current, ranges, first, last) };
+  return { at: "found", start: first.from, end: last.to };
+}
+
+/**
+ * 删第 N–M 段（`first` 是第 N 段、`last` 是第 M 段）删掉的那一截：**连着一处接缝一起删**（DELBLANK，作者 11-19「看这一章原来的样子」）。
+ *
+ * 1. 后面还有段：删到第 M+1 段开头（第 M 段和第 M+1 段之间的换行、空行都删掉）。留下的是第 N−1 段和第 N 段之间原来那一处接缝，正好是这一章的样子。
+ * 2. 第 M 段是最后一段、前面还有段：从第 N−1 段末尾删起（它和第 N 段之间那一处接缝删掉），第 M 段后面原来有什么（章尾的换行）照留。
+ * 3. 整章都删光：连着后面一个换行（同从前）。
+ *
+ * ~~只连着后面那一个换行一起删~~：段与段之间空一行的章，删中间一段留下两个空行、删第一段章首留一个空行、删最后一段章尾留空行（AINOBLANK 报告 6.1）。
+ *
+ * 接缝**算进区间**，不在采纳那一侧另外吃：`[start, end)` 是 live 画影子、采纳改字、采纳记录、撤回**共用的那一对数**，两处各吃一次就会差一个换行
+ * （真出过：live 画的少一个）。后端叠待定提议那一份（`agent_tools._land_paragraphs`）是它的镜像，对拍 `contracts/paragraph-overlay-golden.json`。
+ */
+function deletedSpan(
+  current: string,
+  ranges: readonly ManuscriptParagraphRange[],
+  first: ManuscriptParagraphRange,
+  last: ManuscriptParagraphRange,
+): { start: number; end: number } {
+  const next = ranges[last.index + 1];
+  if (next !== undefined) return { start: first.from, end: next.from };
+  const previous = ranges[first.index - 1];
+  if (previous !== undefined) return { start: previous.to, end: last.to };
+  return { start: first.from, end: current[last.to] === "\n" ? last.to + 1 : last.to };
 }
 
 /**
@@ -1383,7 +1403,7 @@ export function landParagraphs(
  *   补在后面的话，字会接在第 N 段屁股上，再加一个换行——出来的是「第二段的字。换上去的
  *   字。」加一个空段。
  * - 「插在全章最前」的落点是 0，前面没有东西可接，补在**后面**。
- * - 删除那一档顶上去的是空串（要删掉的那个换行已经算进 `end` 里了）。
+ * - 删除那一档顶上去的是空串（要删掉的那一处接缝已经算进 `[start, end)` 里了，`deletedSpan`）。
  */
 export function paragraphReplacement(span: ParagraphSpan, proposed: string): string {
   if (span.of === "delete") return "";
@@ -1431,9 +1451,9 @@ function landByTexts(
   const landing = (from: number, to: number, drift?: string): ParagraphLanding => {
     const first = ranges[from - 1];
     const last = ranges[to - 1];
-    // 删除那一档连着末段后面那个换行一起算进区间（理由同 `landParagraphs` 末尾那一段）。
-    const end = span.of === "delete" && current[last.to] === "\n" ? last.to + 1 : last.to;
-    return drift === undefined ? { at: "found", start: first.from, end } : { at: "found", start: first.from, end, drift };
+    // 删除那一档连着一处接缝一起算进区间（`deletedSpan`，同 `landParagraphs`）。
+    const { start, end } = span.of === "delete" ? deletedSpan(current, ranges, first, last) : { start: first.from, end: last.to };
+    return drift === undefined ? { at: "found", start, end } : { at: "found", start, end, drift };
   };
   if (inRange && texts.every((text, offset) => said[span.from - 1 + offset] === text)) return landing(span.from, span.to);
   const moved = relocateParagraphs(said, texts);
@@ -1854,8 +1874,8 @@ function assessText(
  * **不许有第四种**：尤其不许在越界时截断到最后一段、或者在校验头对不上时照旧应用。
  * 那两种都会改掉另一段字，而屏幕上看着像成功了——这一路最要紧的就是这一句。
  *
- * 「删除第 N–M 段」顶上去的是空串。连着的换行要一起吃掉：只把那几段的字删掉、换行留着，
- * 章里就会留下一个空段，而作者说的是「删掉这几段」。
+ * 「删除第 N–M 段」顶上去的是空串。连着一处接缝一起删（`deletedSpan`）：只把那几段的字删掉、换行留着，
+ * 章里就会留下一个空段，而作者说的是「删掉这几段」；删完剩下的接缝还是这一章原来的样子。
  */
 function assessParagraphSpan(
   chapterId: string,

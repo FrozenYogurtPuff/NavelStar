@@ -4,6 +4,7 @@ import { resolveColorVars } from "./colorVars.testkit";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { TextChange } from "./agent/changeText";
+import { CardFaces, CardPeek } from "./agent/proposalFaces";
 import { getAppearance, reloadAppearanceStore, resetAppearanceStore, setAppearance } from "./appearance";
 import type { ChangeItemView } from "./api/writes";
 import { DIFF_SIDE, DIFF_VIEWS, diffHiddenSelector, diffParagraphs, diffText, peekParts, type DiffView } from "./diff";
@@ -184,6 +185,120 @@ describe("diff 三种看法 · 提议卡上「对照」那一档（原文 / 修�
     const removed = Array.from(before.querySelectorAll(`.${DIFF_SIDE.removed}`));
     expect(removed.length).toBeGreaterThan(0);
     for (const mark of removed) expect(background(mark)).toBe(FAINT_RED);
+  });
+});
+
+/**
+ * 显示旧版、卡上收着的两行（`CardPeek`）开头那几枚删掉的换行（OLDPREVIEW，作者 11-19「先合，小毛病接着修」；单子 order-1119-followups-be 第 ③ 节）：
+ * AI 提议删最后一段，删的那一截是「↵↵这一段的字」（DELBLANK）。显示旧版时每一枚删掉的换行各换一行（上面那一条），两行的预览里就只剩两枚
+ * 「↵」——开头那几枚在预览里不画，直接从那一段的字摆起；摊开以后照画。删第一段 / 中间一段（接缝在字后面）、替换时删掉两段之间的换行，照旧。
+ * 卡上那一截删的是什么就照 `changeList.ts` 的 `deletedSpan` 摆（删最后一段：上一段末尾那一处接缝 + 这一段）。
+ */
+describe("diff 三种看法 · 卡上收着的两行：开头那几枚换行不画（OLDPREVIEW：显示旧版删最后一段；③ 补：插一段）", () => {
+  const LAST = "可火光已经亮了。";
+  const peekOf = (before: string, after: string) => {
+    const { container } = render(<CardPeek view={{ of: "faces", faces: { of: "text", before, after } }} />);
+    const peek = one(container, "[data-card-peek]");
+    return { peek, marks: Array.from(peek.querySelectorAll('[data-newline="removed"]')) };
+  };
+
+  it.each([
+    ["段间空一行，删最后一段", `\n\n${LAST}`, 2],
+    ["段间不空行，删最后一段", `\n${LAST}`, 1],
+  ])("%s：显示旧版时那几枚一枚都不画，预览从那一段的字摆起；显示对照照画", (_name, deleted, count) => {
+    look("old");
+    const old = peekOf(deleted, "");
+    expect(old.marks).toHaveLength(count);
+    expect(old.marks.map(shown)).toEqual(Array(count).fill(false));
+    // 那一段的字照摆（不是连字一起藏了）。
+    expect(shown(old.peek.firstElementChild)).toBe(true);
+    expect(old.peek.textContent).toContain(LAST);
+
+    look("compare");
+    const compare = peekOf(deleted, "");
+    expect(compare.marks.map(shown)).toEqual(Array(count).fill(true));
+  });
+
+  it.each([
+    ["段间空一行，删第一段", "雨落到第三更才停。\n\n"],
+    ["段间空一行，删中间一段", "「报。」沈砚把信收进袖里，「先报火班，再报我。」\n\n"],
+    ["段间不空行，删中间一段", "「报。」沈砚把信收进袖里。\n"],
+  ])("%s：接缝在那一段的字后面，显示旧版时照画（同改前）", (_name, deleted) => {
+    look("old");
+    const { marks } = peekOf(deleted, "");
+    expect(marks.length).toBeGreaterThan(0);
+    expect(marks.map(shown)).toEqual(Array(marks.length).fill(true));
+  });
+
+  it("替换时删掉两段之间的换行（两段并成一段）：那两枚在预览中间、后面没跟着字，显示旧版时照画（同改前）", () => {
+    look("old");
+    const { marks } = peekOf("甲段。\n\n乙段。", "甲段。乙段。");
+    expect(marks).toHaveLength(2);
+    expect(marks.map(shown)).toEqual([true, true]);
+  });
+
+  /*
+   * ③ 补（CONTROL 11-19）：段间空一行的章里 AI 插一段，插进去的那一截也是「↵↵这一段的字」（AINOBLANK），加上的换行每一档都真换一行——显示对照、
+   * 显示新版下开头那几枚（连同后面那一处换行）不画；显示旧版绿的整截不画（作者 10-15「去掉所有绿项」），同改前。
+   */
+  const INSERTED = "新写的一段，窗外又起了风。";
+  const insertPeek = (after: string) => {
+    const { container } = render(<CardPeek view={{ of: "faces", faces: { of: "text", before: "", after } }} />);
+    const peek = one(container, "[data-card-peek]");
+    return {
+      peek,
+      marks: Array.from(peek.querySelectorAll('[data-newline="added"]')),
+      breaks: Array.from(peek.querySelectorAll("[data-newline-break]")),
+    };
+  };
+
+  it.each(["compare", "new"] as const)("段间空一行的章插一段，%s：开头那两枚加上的换行连同后面那一处换行都不画，预览从那一段的字摆起", (view) => {
+    look(view);
+    const { peek, marks, breaks } = insertPeek(`\n\n${INSERTED}`);
+    expect(marks).toHaveLength(2);
+    expect(breaks).toHaveLength(2);
+    expect([...marks, ...breaks].map(shown)).toEqual([false, false, false, false]);
+    expect(shown(peek.firstElementChild)).toBe(true);
+    // 看得见的那一串（藏起来的那几格不算）就是那一段的字。
+    const copy = peek.cloneNode(true) as Element;
+    for (const hidden of copy.querySelectorAll("[data-newline-lead]")) hidden.remove();
+    expect(copy.textContent).toBe(INSERTED);
+  });
+
+  it("段间空一行的章插一段，显示旧版：绿的那一截整个不画（同改前）", () => {
+    look("old");
+    const { peek } = insertPeek(`\n\n${INSERTED}`);
+    expect(shown(peek.firstElementChild)).toBe(false);
+  });
+
+  it("插在第一段前面（「这一段的字↵↵」，开头不是换行）：那两枚照画、照换行（同改前）", () => {
+    look("compare");
+    const { marks, breaks } = insertPeek(`${INSERTED}\n\n`);
+    expect(marks).toHaveLength(2);
+    expect(breaks).toHaveLength(0);
+    expect(marks.map(shown)).toEqual([true, true]);
+  });
+
+  it("摊开以后（`CardFaces`）插一段：显示对照下开头那两枚加上的换行照画（逐字对照不能少记号）", () => {
+    look("compare");
+    const { container } = render(
+      <CardFaces view={{ of: "faces", faces: { of: "text", before: "", after: `\n\n${INSERTED}` } }} layoutKey="old-preview-insert-open" />,
+    );
+    expect(container.querySelector("[data-card-peek]")).toBeNull();
+    const marks = Array.from(container.querySelectorAll('[data-newline="added"]'));
+    expect(marks).toHaveLength(2);
+    expect([...marks, ...container.querySelectorAll("[data-newline-break]")].map(shown).every(Boolean)).toBe(true);
+  });
+
+  it("摊开以后（`CardFaces`）不是那两行：显示旧版时删最后一段那两枚照画（逐字对照不能少记号）", () => {
+    look("old");
+    const { container } = render(
+      <CardFaces view={{ of: "faces", faces: { of: "text", before: `\n\n${LAST}`, after: "" } }} layoutKey="old-preview-open" />,
+    );
+    expect(container.querySelector("[data-card-peek]")).toBeNull();
+    const marks = Array.from(container.querySelectorAll('[data-newline="removed"]'));
+    expect(marks).toHaveLength(2);
+    expect(marks.map(shown)).toEqual([true, true]);
   });
 });
 

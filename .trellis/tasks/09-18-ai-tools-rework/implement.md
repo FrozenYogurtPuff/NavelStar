@@ -3449,3 +3449,12 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 门槛：fe worker-gate @45ee0d1 PASS（13:41:24 起：pytest 5174 覆盖闸过、verify 8464 + schema、e2e 873 ✘ 0，51.3 分）。刀 8 把都咬住。a8c2944 = merge main 0a4a0ba（文件交集 0，patch-id 同 093c461..45ee0d1），CONTROL 在合并后的树上跑 chain-lock / handoff-unrecorded / paragraph-chain / thread-title 定向 12 过。
   - 合入：ff；只动前端，8000 不用重启；没有新目录，5174 不用重启。
   - 互换碰下限（两组都是页面、右组拖到最宽时左组 192，互换后右组夹到 260、换回去回不到原样）：作者知道、同意并进 B（TEXTSET 第 0 条：两边限制一样）。
+- **11-19 合入 `3076895`（空行样子的章里 AI 删段不再多留空行）**：AINOBLANK 报告 6.1 查出（老的）；CONTROL 定要修（作者选了「看这一章原来的样子」，一章一种样子）；作者自己删字 / 全书替换成空 / 把提议改成空再采纳照常见软件不改（CONTROL 定）；作者 11-19「先合，小毛病接着修」——只合、不出包、不推。前后端 + 金样一起（CONTROL 准 be 动 changeList.ts + 单测 + 金样）。
+  - be-delblank 2bf9662：删段连着一处接缝一起删——后面还有段就删到下一段开头、删最后一段就从上一段末尾删起（章尾原有的照留）、整章删光照旧；前端 changeList.ts 两处、后端 agent_tools._land_paragraphs 一处镜像；`contracts/paragraph-overlay-golden.json` 重出两条、加几条。
+  - 门槛：be worker-gate @2bf9662 PASS（15:29:51 起：pytest 5244、e2e 866 ✘ 0）；3076895 = merge main f961cb1（10 份同 2bf9662、其余同 f961cb1），be 在 3076895 上又跑整门槛 PASS（16:51:41 起：pytest 5244 覆盖闸过、vitest 8498 + schema、e2e 876 ✘ 0，45.3 分）。刀 3 把都咬住。
+  - 合入：QUIET_OK 17:54:59 → 备份四本（ts 20261119-175508-before-delblank，integrity 全 ok）→ ff → 起 8000（17:55:29）；GET /work 200、OpenAPI 175 条；books ALL_OK、history 四本 ok。
+  - 小毛病：「显示旧版」下删最后一段那张卡两行预览只剩换行记号 → be OLDPREVIEW（order-1119-followups-be.md ③）。
+- **11-19 合入 `3519bd9`（提议卡两行预览不再只剩换行记号）**：DELBLANK 报告（显示旧版下删最后一段）+ be 做着时查出的插入卡（段间空一行的章、显示对照 / 显示新版，AINOBLANK 起插入的是「↵↵这一段」）；作者 11-19「先合，小毛病接着修」→ 看改前改后截图「可以合」——只合、不出包、不推。只改前端（CONTROL 准 be 动 diffMarks.tsx / diffView.css + 单测）。
+  - be-oldpreview：卡上收着的两行开头那几枚（删掉的 / 加上的）换行不画、不另起行，直接从那一段的字摆起；展开后的逐字对照照画。显示旧版下插入卡照作者 10-15「去掉所有绿项」不画（同改前）。改前→改后逐格比只有那三格变、别的 123 格一样。
+  - 门槛：be worker-gate @3519bd9 PASS（18:27:47 起：pytest 5244 覆盖闸过、vitest 8512 + schema、e2e 885 ✘ 0）。刀 4 把都咬住。
+  - 合入：ff；只动前端，8000 不用重启；5174 发新文件。

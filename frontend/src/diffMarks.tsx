@@ -15,6 +15,16 @@ import { DIFF_SIDE, diffParagraphs, diffText, laidParts, markClass, type DiffPar
  * `inline-block` 里，记号本身不被划掉；`select-none`，复制一段 diff 时不把它带走。
  *
  * `keepBreak`：上下对照（「原文」「修改后」各摆一整段）那一种，原文那一侧的换行在原文里确实是一处换行——记号照打，换行也照换。
+ *
+ * `data-newline-lead`：换行在**这一截开头**（前面还没有字）、后面还跟着字的那几枚。两种：
+ *
+ * - 删掉的：AI 提议删最后一段时删的是「上一段末尾那一处接缝 + 这一段」（DELBLANK），这一截就是「↵↵这一段的字」。显示旧版时每一枚各换一行。
+ * - 加上的：段间空一行的章里 AI 插一段，插进去的那一截也是「↵↵这一段的字」（AINOBLANK，照这一章的样子排空行）。加上的换行本来就真换一行；
+ *   后面那一处换行（`\n`）包进一个同样挂 `data-newline-lead` 的 `span`（`data-newline-break`），样式表才摸得到它（光秃秃的 `\n` 是文字，藏不掉）。
+ *   字照旧是那几个字（`textContent` 不变）；能直接改的那一块（`skip`）不包，那一块的读字、落光标照旧。
+ *
+ * 记号照打，只是做个记号：卡上收着的两行（`CardPeek`）不让这几枚各占一行、把那一段的字挤出两行（`diffView.css`，OLDPREVIEW）。
+ * 字后面的、整截只有换行的都不挂。
  */
 export function markNewlines(
   text: string,
@@ -31,16 +41,20 @@ export function markNewlines(
   // 没动的、或者这一截里没有换行：原样一串字，DOM 形状和从前一模一样（有测试按孩子数认）。
   if (kind === "same" || !text.includes("\n")) return text;
   const lines = text.split("\n");
+  // 头一行有字的是第几行：在它之前的那几枚就是这一截开头的换行；整截只有换行（-1）就一枚都不算。
+  const firstText = lines.findIndex((line) => line !== "");
   const out: ReactNode[] = [];
   lines.forEach((line, at) => {
     if (line !== "") out.push(line);
     if (at === lines.length - 1) return;
+    const lead = at < firstText;
     out.push(
       <span
         key={`nl-${at}`}
         data-newline={kind}
         // 这一枚后面已经真的换了行（`keepBreak`）：显示旧版时不再替它补一处换行（`diffView.css`）。
         data-newline-kept={keepBreak && kind === "removed" ? "" : undefined}
+        data-newline-lead={lead ? "" : undefined}
         data-edit-skip={skip ? "" : undefined}
         contentEditable={skip ? false : undefined}
         title={kind === "added" ? "加了一处换行" : "删了一处换行"}
@@ -49,7 +63,13 @@ export function markNewlines(
         ↵
       </span>,
     );
-    if (kind === "added" || keepBreak) out.push("\n");
+    if (kind === "added" && lead && !skip) {
+      out.push(
+        <span key={`br-${at}`} data-newline-break="" data-newline-lead="">
+          {"\n"}
+        </span>,
+      );
+    } else if (kind === "added" || keepBreak) out.push("\n");
   });
   return out;
 }

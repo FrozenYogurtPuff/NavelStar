@@ -56,6 +56,34 @@
 }
 
 /*
+ * 显示旧版、卡上收着的两行（`agent/proposalFaces.tsx` 的 `CardPeek`，`data-card-peek`）：开头那几枚删掉的换行不画，直接从那一段的字摆起
+ * （OLDPREVIEW，作者 11-19「先合，小毛病接着修」；单子 order-1119-followups-be 第 ③ 节）。
+ *
+ * - 为什么：AI 提议删最后一段，删的那一截是「↵↵这一段的字」（DELBLANK：连着上一段末尾那一处接缝）。上面那一条让每一枚各换一行，两行的预览里
+ *   就只剩两枚「↵」，那一段的字到了第三行、被收起来了（~~要点「展开」才看得到删的是哪一段~~）。
+ * - 只管**预览的第一截**（`> :first-child`：预览里每一截都是一个 `span`）开头、后面还跟着字的那几枚（`markNewlines` 挂的 `data-newline-lead`）。
+ *   预览中间那几截（例如替换时删掉两段之间的换行）、字后面的那几枚（删第一段 / 中间一段）照旧。
+ * - 摊开以后（`CardFaces`）不在这一格里：逐字对照那几枚记号照画、照换行。显示对照那一档本来就不换行，两枚「↵」和字排在一行，不动。
+ * - 比上面 `display: inline !important` 那一条多几格，压得过它。
+ */
+:root[data-diff-view="old"] [data-card-peek] > :first-child > [data-newline="removed"][data-newline-lead] {
+  display: none !important;
+}
+
+/*
+ * 卡上收着的两行：开头那几枚**加上的**换行也不画、不另起行（OLDPREVIEW ③ 补，CONTROL 11-19）。段间空一行的章里 AI 插一段，插进去的那一截是
+ * 「↵↵这一段的字」（AINOBLANK），加上的换行本来就真换一行，~~显示对照下两行里只剩两枚绿「↵」、那一段的字到了第三行被收起来~~。
+ *
+ * - 每一档都管（显示对照、显示新版）：加上的换行哪一档都真换行。显示旧版绿的整截不画，本来就没有这几枚。
+ * - 藏的是记号和它后面那一处换行（`markNewlines` 把它包进 `data-newline-break`，同样挂 `data-newline-lead`）。只管预览第一截开头的那几枚；
+ *   开头不是换行的插入卡（「这一段的字↵↵」）、替换卡照旧。摊开以后（`CardFaces`）照画。
+ */
+[data-card-peek] > :first-child > [data-newline="added"][data-newline-lead],
+[data-card-peek] > :first-child > [data-newline-break][data-newline-lead] {
+  display: none !important;
+}
+
+/*
  * 悬停「撤销这一处」时指着的那一处（作者 10-17：「需要将 hover 的部分也高亮（红的更红、绿的更绿，也就是颜色更亮一些）以标明正在指向的部分」）：气泡出着时
  * 那一处的每一片挂 `data-hunk-hover`（`variants/diffEditing.tsx` 的 `hunkMarks`；红绿混的那一处，红那一截和绿那一截一起），底色加深一档，字色不动。只有
  * 能直接改的那几块（正文预览、能改的那几格）挂。
