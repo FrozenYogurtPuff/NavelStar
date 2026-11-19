@@ -1,5 +1,5 @@
 import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ICON_RAIL_WIDTH } from "../appearance";
+import { ICON_RAIL_WIDTH, railIsVertical, useRailPosition, type RailPosition } from "../appearance";
 import { useDeveloperMode } from "../developerMode";
 import { LAYER } from "../layers";
 import { useSession, type Session } from "../session";
@@ -9,7 +9,9 @@ import type { Page, PlanPane, Surface, WorldPane } from "../types";
 import { Glyph, Rule } from "../ui";
 
 /**
- * 最左边那一条图标栏（作者 11-14，exp 原型 `proto-rail4.mjs` 定稿；单子 order-left-rail）。作者原话：
+ * 图标栏（作者 11-14，exp 原型 `proto-rail4.mjs` 定稿；单子 order-left-rail）。~~最左边那一条~~——作者 11-19：「最左侧边栏可以指定位置，默认在最上（以后就是最上边栏），
+ * 也可以改为最左、最下、最右，在设置中进行调整」（单子 order-1119-layout-text A，`appearance.ts` 的 `railPosition`）：竖着（左 / 右）照下面这一段；横着（上 / 下）
+ * 先后一样、从左到右排，左下那一组到了右头（`RAIL_FRAME`、`Divider`、`railPopupPlacement`）。作者 11-14 原话：
  * - 「把创作 故事计划 世界观及对应的子类别改到左侧边栏里……这样做之后，感觉切换不同功能页的时候，好像只有中间页在变，两侧（列表与AI交互）不变。」
  * - 「故事大纲下面的四个子项目、世界观的两个子项目都合并到最左侧栏里，可以把这两个原本的母标题改为分割线+类别说明」
  * - 「浮窗不再使用圆钮，而是改动到最左侧边栏，放到最左下角。最左下角有：浮窗、设置和更多。」
@@ -143,15 +145,52 @@ function ItemBody({ glyph, label, on }: { glyph: string; label: string; on: bool
   );
 }
 
-/** 「创作」「故事计划」「世界观」那三处：细线中间一行小字，不能点。 */
-function Divider({ label }: { label: string }) {
+/**
+ * 「创作」「故事计划」「世界观」「智能体」那几处：细线 + 一行小字，不能点。竖着是「─创作─」横在那一组上面；横着（作者 11-19 图标栏在上 / 在下）是一道竖着的细线、
+ * 后面跟那一行小字，排在那一组前面——同一个「分割线 + 类别说明」（作者 11-14），只是转了个方向。
+ */
+function Divider({ label, vertical }: { label: string; vertical: boolean }) {
+  if (!vertical) {
+    return (
+      <div aria-hidden="true" data-rail-divider="" className="mr-1 flex h-10 shrink-0 items-center gap-1.5 text-[10px] tracking-[0.08em] text-(color:--c-a1968b)">
+        <i className="h-7 w-px bg-(color:--c-d8cfc4)" />
+        <b className="whitespace-nowrap font-medium">{label}</b>
+      </div>
+    );
+  }
   return (
-    <div aria-hidden="true" className="mb-1 mt-[10px] flex w-14 items-center gap-1 text-[10px] tracking-[0.08em] text-(color:--c-a1968b)">
+    <div aria-hidden="true" data-rail-divider="" className="mb-1 mt-[10px] flex w-14 items-center gap-1 text-[10px] tracking-[0.08em] text-(color:--c-a1968b)">
       <i className="h-px flex-1 bg-(color:--c-d8cfc4)" />
       <b className="whitespace-nowrap font-medium">{label}</b>
       <i className="h-px flex-1 bg-(color:--c-d8cfc4)" />
     </div>
   );
+}
+
+/**
+ * 图标栏上弹出来的那几样（「更多」菜单、浮窗列表）贴着那一颗往哪边弹（作者 11-19 单子 A 第 3 条「往窗口里面弹，不出窗口」）：
+ * - 在左：往右、底边对齐（那一组在左下角，往上长）——同原来；在右：镜像，往左、底边对齐。
+ * - 在上：往下、右边对齐（那一组在右头，往左长）；在下：往上、右边对齐。
+ * 返回的是那一层的定位类（`absolute` 由用的那一处自己写，间距用 `pl` / `pt` 这一类：浮窗列表那一层要让鼠标从按钮挪过去的路上不出这一格）。
+ */
+export function railPopupPlacement(position: RailPosition): string {
+  switch (position) {
+    case "left":
+      return "bottom-0 left-full pl-2";
+    case "right":
+      return "bottom-0 right-full pr-2";
+    case "top":
+      return "right-0 top-full pt-2";
+    case "bottom":
+      return "bottom-full right-0 pb-2";
+  }
+}
+
+/** 横着时中间那几组放不下、只能横着滚（滚动条不显）：鼠标滚轮竖着滚也带着它横着走（触控板本来就能横着滚）。 */
+function scrollAcross(event: { deltaX: number; deltaY: number; currentTarget: HTMLElement }) {
+  const box = event.currentTarget;
+  if (box.scrollWidth <= box.clientWidth || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+  box.scrollLeft += event.deltaY;
 }
 
 export function IconRail({
@@ -169,6 +208,9 @@ export function IconRail({
   const session = useSession();
   const tabs = useOptionalTabs();
   const developer = useDeveloperMode();
+  /* 摆在窗口哪一边（作者 11-19，`appearance.ts` 的 `railPosition`）：竖着（左 / 右）是一条竖栏，横着（上 / 下）是一条横栏，先后一样。 */
+  const position = useRailPosition();
+  const vertical = railIsVertical(position);
   /*
     亮哪一颗：标签页那一层在时认刚操作的那一组当前标签的那一种（作者 11-15 批，单子 order-tabs）；~~认 `page`~~（单挂图标栏的测试照旧认 `page`，不认 `surface`：
     在历史 / 设置页上 `surface` 还是进来之前那个内容页，那一颗不亮）。
@@ -217,7 +259,8 @@ export function IconRail({
   /*
     放不下时挪进「更多」（作者 11-17，单子 order-rail-overflow）：量中间那几组的自然高（`listRef`，里面那一层不被压）和它那一格给得出的高（`pagesRef`），
     差多少就按 `RAIL_SQUEEZE_ORDER` 挪几项（`squeezeCount`）。每一项高照「更多」那一颗量（同一身皮）。窗口变高、开发者模式关掉，下一次量就挪回来。
-    jsdom 里量出来都是 0：一项都不挪。
+    jsdom 里量出来都是 0：一项都不挪。横着（在上 / 在下，作者 11-19）量的是宽：中间那几组的自然宽和那一格给得出的宽，每挪一项省「更多」那一颗的宽，
+    先后同竖着（单子 A 第 2 条「照 11-17 的先后」）。
   */
   const squeezable = RAIL_SQUEEZE_ORDER.filter((key) => key !== "debug" || developer);
   const pagesRef = useRef<HTMLDivElement>(null);
@@ -237,9 +280,11 @@ export function IconRail({
     const more = moreRef.current;
     if (box === null || list === null || more === null) return;
     const measure = () => {
-      const step = more.offsetHeight + RAIL_ITEM_GAP;
-      // 现在挪走了 `movedRef` 项，那一格因此多了这么多高：加回去就是「一项都不挪时差多少」。
-      const deficit = list.offsetHeight - box.clientHeight + movedRef.current * step;
+      const step = (vertical ? more.offsetHeight : more.offsetWidth) + RAIL_ITEM_GAP;
+      // 现在挪走了 `movedRef` 项，那一格因此多了这么多高（横着是宽）：加回去就是「一项都不挪时差多少」。
+      const natural = vertical ? list.offsetHeight : list.offsetWidth;
+      const room = vertical ? box.clientHeight : box.clientWidth;
+      const deficit = natural - room + movedRef.current * step;
       setSqueezed(squeezeCount(deficit, step, availableRef.current));
     };
     measure();
@@ -248,7 +293,7 @@ export function IconRail({
     observer.observe(box);
     observer.observe(list);
     return () => observer.disconnect();
-  }, [squeezable.length]);
+  }, [squeezable.length, vertical]);
   const inMenu = new Set<RailSqueezable>(squeezable.slice(0, moved));
   /*
     浮窗那一格的挂点：在图标栏里就在原来的位置；挪进「更多」时挪到「更多」那一格里（带 `FLOAT_SLOT_IN_MENU`），`FloatLauncher` 跟着 portal 过去、不画自己那颗按钮，
@@ -305,13 +350,15 @@ export function IconRail({
     <nav
       aria-label={RAIL_NAV_LABEL}
       data-icon-rail=""
-      style={{ width: ICON_RAIL_WIDTH }}
+      data-rail-position={position}
+      style={vertical ? { width: ICON_RAIL_WIDTH } : undefined}
       /*
         整条不滚（不写 `overflow`）：「更多」菜单、浮窗列表都从底下那一组往右弹出去，`overflow` 不是 `visible` 会把它们裁掉。~~整条约 600px 高，
         1280×800 放得下~~——窗口矮过整条（约 600px），中间那几组换页的会被挤出窗口、点不到（e2e 在 330～480 高的窗口里量到「设定卡」在视口外）。
         所以只让中间那几组自己竖着滚（`data-rail-pages`，不显滚动条），书架钉在顶上、浮窗 / 设置 / 更多钉在底下，弹出去的东西不经过会裁的那一层。
+        横着（作者 11-19）同一个道理转过来：书架钉在左头、历史 / 浮窗 / 设置 / 更多钉在右头，中间那几组横着滚。分隔那一道边线贴着朝里的那一边。
       */
-      className="flex h-full shrink-0 flex-col items-center border-r border-(color:--c-ded4c9) bg-(color:--c-ece5dc) py-3"
+      className={`flex shrink-0 items-center bg-(color:--c-ece5dc) ${RAIL_FRAME[position]}`}
     >
       {exit !== null && (
         <>
@@ -333,23 +380,35 @@ export function IconRail({
           aria-expanded={!tabs.sidebarCollapsed}
           title={tabs.sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
           onClick={() => tabs.setSidebarCollapsed(!tabs.sidebarCollapsed)}
-          className={`mt-1 ${ITEM_CLASS} ${ITEM_OFF}`}
+          className={`${vertical ? "mt-1" : "ml-1"} ${ITEM_CLASS} ${ITEM_OFF}`}
         >
           <ItemBody glyph="railSidebar" label="侧栏" on={false} />
         </button>
       )}
-      {(exit !== null || tabs !== null) && <div aria-hidden="true" className="mt-[10px] h-px w-9 bg-(color:--c-d8cfc4)" />}
-      <div ref={pagesRef} data-rail-pages="" className="flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto [scrollbar-width:none]">
-      {/* 里面这一层不被压（`shrink-0`）：量它就是中间那几组的自然高（挪不挪进「更多」照它算）。`flex-col` 让第一组的上外边距算在它里头、不漏出去。 */}
-      <div ref={listRef} data-rail-pages-list="" className="flex w-full shrink-0 flex-col items-center py-px">
+      {(exit !== null || tabs !== null) && (
+        <div aria-hidden="true" className={`${vertical ? "mt-[10px] h-px w-9" : "ml-[10px] h-9 w-px"} shrink-0 bg-(color:--c-d8cfc4)`} />
+      )}
+      <div
+        ref={pagesRef}
+        data-rail-pages=""
+        onWheel={vertical ? undefined : scrollAcross}
+        className={`flex flex-1 items-center [scrollbar-width:none] ${vertical ? "min-h-0 w-full flex-col overflow-y-auto" : "min-w-0 self-stretch overflow-x-auto"}`}
+      >
+      {/*
+        里面这一层不被压（`shrink-0`）：量它就是中间那几组的自然高（横着是宽，挪不挪进「更多」照它算）。`flex-col` 让第一组的上外边距算在它里头、不漏出去
+        （横着同理是左外边距）。
+      */}
+      <div ref={listRef} data-rail-pages-list="" className={`flex shrink-0 items-center ${vertical ? "w-full flex-col py-px" : "flex-row px-px"}`}>
       {RAIL_GROUPS.map((group, index) => (
         <div
           key={group.label}
           role="group"
           aria-label={group.label}
-          className={`flex shrink-0 flex-col items-center gap-[2px] ${index === 0 ? (exit !== null ? "mt-1.5" : "") : "mt-3"}`}
+          className={`flex shrink-0 items-center gap-[2px] ${vertical ? "flex-col" : "flex-row"} ${
+            index === 0 ? (exit !== null ? (vertical ? "mt-1.5" : "ml-1.5") : "") : vertical ? "mt-3" : "ml-3"
+          }`}
         >
-          <Divider label={group.label} />
+          <Divider label={group.label} vertical={vertical} />
           {group.items.map((item) => {
             const on = isOn(item);
             return (
@@ -369,7 +428,10 @@ export function IconRail({
       ))}
       </div>
       </div>
-      <div data-rail-bottom="" className="mt-3 flex w-14 shrink-0 flex-col items-center gap-[2px] border-t border-(color:--c-ded4c9) pt-2">
+      <div
+        data-rail-bottom=""
+        className={`flex shrink-0 items-center gap-[2px] border-(color:--c-ded4c9) ${vertical ? "mt-3 w-14 flex-col border-t pt-2" : "ml-3 flex-row border-l pl-2"}`}
+      >
         {/* 调试（单子 order-debug-mode 第 1 节：「侧边栏有一个单独的调试按钮在历史上，也在左下方的区里」）：开发者模式开着才有。 */}
         {developer && !inMenu.has("debug") && pageButton("debug")}
         {!inMenu.has("history") && pageButton("history")}
@@ -378,6 +440,7 @@ export function IconRail({
         {/* 设置：~~开设置框（原来作品菜单里的「项目设置」）~~——作者 11-15「设置也做成全局页面吧」：换到设置页。 */}
         {!inMenu.has("settings") && pageButton("settings")}
         <MoreButton
+          position={position}
           menu={moreMenu}
           moved={movedRows}
           currentInside={currentInMenu}
@@ -399,6 +462,18 @@ const RAIL_PAGES: Record<RailPage, { label: string; glyph: string }> = {
 /** 左下那一组从上到下（挪进「更多」以后在菜单里也照这个顺序）。 */
 const RAIL_BOTTOM_ORDER: readonly RailSqueezable[] = ["debug", "history", "float", "settings"];
 
+/**
+ * 整条的框（作者 11-19 四个位置）：竖着占满高、上下留 12；横着占满宽、左右留 12、上下 5（一项 47 高，整条 57）。那一道边线画在朝里的那一边（在左画右边、
+ * 在上画下边……），同原来竖在最左时的右边线。
+ */
+const RAIL_FRAME: Record<RailPosition, string> = {
+  left: "h-full flex-col border-r border-(color:--c-ded4c9) py-3",
+  // 在右、在下：DOM 里照旧排在最前（换位置不重挂别的东西），`order-last` 画到最后（`VariantA` 的 `Workbench` 那一层横排 / 竖排跟着位置换）。
+  right: "order-last h-full flex-col border-l border-(color:--c-ded4c9) py-3",
+  top: "w-full flex-row border-b border-(color:--c-ded4c9) px-3 py-[5px]",
+  bottom: "order-last w-full flex-row border-t border-(color:--c-ded4c9) px-3 py-[5px]",
+};
+
 /** 「更多」菜单里一行（同 `VariantA` 递进来的那几行：图标 + 名字）。 */
 const MENU_ROW = "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-(color:--c-f5f1eb)";
 
@@ -419,19 +494,21 @@ function MovedPageRow({ page, on, onClick }: { page: RailPage; on: boolean; onCl
 }
 
 /**
- * 「更多」：点开是一张弹出菜单，项目和原来右上角「···」作品菜单里一样（除了「项目设置」挪成了「设置」那一项）。菜单贴着这一项、往右弹、
- * 底边对齐（这一项在左下角，往上长）。点菜单外面、按 Esc 收起；Esc 收起时焦点还给这一项。
+ * 「更多」：点开是一张弹出菜单，项目和原来右上角「···」作品菜单里一样（除了「项目设置」挪成了「设置」那一项）。菜单贴着这一项往窗口里面弹
+ * （`railPopupPlacement`：在左往右、底边对齐——这一项在左下角，往上长；在右镜像；在上往下、在下往上，右边对齐）。点菜单外面、按 Esc 收起；Esc 收起时焦点还给这一项。
  *
  * 左下那一组放不下时（单子 order-rail-overflow）：挪进来的那几项画在菜单最上面（`moved`）；当前那一页在里面时这一颗右上角一个小点（`currentInside`）——
  * 不穿选中那一身：「更多」是弹出来的，不是页（文件头「两种按钮」）。浮窗也挪进来时它的挂点在这一格里（`floatSlot`），浮窗列表贴着这一颗弹。
  */
 function MoreButton({
+  position,
   menu,
   moved,
   currentInside,
   buttonRef,
   floatSlot,
 }: {
+  position: RailPosition;
   menu: (close: () => void) => ReactNode;
   moved: (close: () => void) => ReactNode;
   currentInside: boolean;
@@ -477,12 +554,12 @@ function MoreButton({
       {floatSlot !== null && <div ref={floatSlot} data-rail-float-slot={FLOAT_SLOT_IN_MENU} className="contents" />}
       {open && (
         // 同原来作品菜单：一层普通的框，里面是按钮（不标 `role="menu"`：那要求里面是 `menuitem`、方向键走，原来那张也不是）。
-        <div
-          data-rail-more-menu=""
-          className={`absolute bottom-0 left-full ml-2 ${LAYER.popup} w-52 rounded-xl border border-(color:--c-d8cfc4) bg-white p-1.5 text-(color:--c-4d4742) shadow-xl`}
-        >
-          {moved(() => setOpen(false))}
-          {menu(() => setOpen(false))}
+        // 贴着这一颗往窗口里面弹（`railPopupPlacement`：在左往右、在右往左、在上往下、在下往上）。外面这一层只管位置，留出 8 的缝。
+        <div data-rail-more-menu-place={position} className={`absolute ${railPopupPlacement(position)} ${LAYER.popup}`}>
+          <div data-rail-more-menu="" className="w-52 rounded-xl border border-(color:--c-d8cfc4) bg-white p-1.5 text-(color:--c-4d4742) shadow-xl">
+            {moved(() => setOpen(false))}
+            {menu(() => setOpen(false))}
+          </div>
         </div>
       )}
     </div>

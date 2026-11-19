@@ -10,6 +10,7 @@ import {
   fitWidths,
   groupWidth,
   getAppearance,
+  railInRow,
   railWidth,
   rightMaxWidth,
   setAppearance,
@@ -134,7 +135,7 @@ function useWidthDrag(side: "left" | "right", { floor, threshold = 0, group }: {
   const range =
     side === "left"
       ? { min: railWidth(LEFT_RANGE.min, floor), max: LEFT_RANGE.max }
-      : { min: RIGHT_RANGE.min, max: rightMaxWidth(window.innerWidth, getAppearance().leftWidth) };
+      : { min: RIGHT_RANGE.min, max: rightMaxWidth(window.innerWidth, getAppearance().leftWidth, railInRow(getAppearance().railPosition)) };
   const dragging = useRef<{ startX: number; startY: number; startWidth: number; live: boolean } | null>(null);
   /** 这一次按下有没有算成拖。按下时清，算拖时置上；`clickEndsDrag` 读完就清。 */
   const dragged = useRef(false);
@@ -167,11 +168,11 @@ function useWidthDrag(side: "left" | "right", { floor, threshold = 0, group }: {
       // 这一页夹在它自己的最窄上、屏幕上没动：不写（存的若比它窄，那是别的页上拖的，留着）。
       if (wanted === widthNow()) return;
       setAppearance({
-        leftWidth: fitWidths(wanted, effectiveRightWidth(held, window.innerWidth), window.innerWidth).left,
+        leftWidth: fitWidths(wanted, effectiveRightWidth(held, window.innerWidth), window.innerWidth, railInRow(held.railPosition)).left,
       });
       return;
     }
-    const right = fitWidths(held.leftWidth, next, window.innerWidth).right;
+    const right = fitWidths(held.leftWidth, next, window.innerWidth, railInRow(held.railPosition)).right;
     // 换没换各记各的（`appearance.ts` 的 `rightWidthSwapped`）：换过时右边那一格放的是正文 / 计划 / 世界观，拖的是它那一个宽度。标签页里照 `group`。
     setAppearance(pageWidth() ? { rightWidthSwapped: right } : { rightWidth: right });
   };

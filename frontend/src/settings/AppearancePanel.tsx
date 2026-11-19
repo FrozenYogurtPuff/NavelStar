@@ -1,5 +1,5 @@
 import { useRef, useSyncExternalStore, type ReactNode } from "react";
-import { setAppearance, useThemeChoice } from "../appearance";
+import { RAIL_POSITIONS, setAppearance, useRailPosition, useThemeChoice, type RailPosition } from "../appearance";
 import { clearBackgroundImage, preparedBackgroundUrl, setBackgroundImage, setBackgroundOpacity, subscribeBackgroundImage } from "../theme/apply";
 import { MAIN_SWATCHES } from "../theme/choice";
 import {
@@ -26,6 +26,8 @@ import { Glyph } from "../ui";
  * - 选了「自定义」，下面展开五项：主配色、正文纸面、最左栏、强调色、背景图（+ 透明度）。五项先填成刚才那一套的值（`seedOf`），没动过的跟着那一套走
  *   （`theme/engine.ts` 头上写了为什么）。
  * - 「恢复成默认」：回到默认那一套，背景图一起拿掉。
+ *
+ * - 「图标栏位置」（作者 11-19）：顶部 / 左侧 / 底部 / 右侧，点了立刻换（`RailPositionRow`）。
  *
  * 存在这台电脑这个浏览器（`appearance.ts`，和字号、栏宽一起），刷新、重开都还在。
  */
@@ -73,7 +75,62 @@ export function AppearancePanel() {
         </button>
         <span className="text-[12px] text-(color:--c-a1968b)">字、框线、选中、悬停这些按上面几样自动配，保证看得清。</span>
       </div>
+      <RailPositionRow />
     </div>
+  );
+}
+
+/**
+ * 「图标栏位置」（作者 11-19：「最左侧边栏可以指定位置，默认在最上（以后就是最上边栏），也可以改为最左、最下、最右，在设置中进行调整」，单子
+ * order-1119-layout-text A 第 1 条）：四格，每格一张小示意图（窗口里那一条画在哪一边）+ 名字。点了**立刻生效**，同主题；存在这台电脑（`appearance.ts` 的
+ * `railPosition`），书里的设置页、书架上的设置框都是这一块。
+ */
+function RailPositionRow() {
+  const position = useRailPosition();
+  return (
+    <section data-rail-position-setting="" className="mt-7">
+      <h3 className="text-[14px] font-semibold text-(color:--c-38332e)">图标栏位置</h3>
+      <div role="radiogroup" aria-label="图标栏位置" className="mt-2.5 flex flex-wrap gap-2.5">
+        {RAIL_POSITIONS.map((one) => {
+          const picked = one.id === position;
+          return (
+            <button
+              key={one.id}
+              type="button"
+              role="radio"
+              aria-checked={picked}
+              data-rail-position-option={one.id}
+              onClick={() => setAppearance({ railPosition: one.id })}
+              className={`flex w-[104px] flex-col items-center gap-1.5 rounded-[11px] border bg-white px-2 pb-[7px] pt-2.5 text-[12.5px] transition ${
+                picked
+                  ? "border-2 border-(color:--c-8b5716) text-(color:--c-38332e) shadow-[0_0_0_3px_var(--c-fbf3e6)]"
+                  : "m-px border-(color:--c-e1d8ce) text-(color:--c-5c554e) hover:border-(color:--c-d8cfc4)"
+              }`}
+            >
+              <RailPositionSketch position={one.id} />
+              <span className="flex items-center gap-1">
+                <span className={picked ? "font-semibold" : ""}>{one.label}</span>
+                {picked && <Glyph name="check" className="text-[12px] text-(color:--c-8b5716)" />}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+/** 一扇小窗口：那一条（图标栏的底色）画在 `position` 那一边，其余是纸面。只是示意，不读主题以外的东西。 */
+function RailPositionSketch({ position }: { position: RailPosition }) {
+  const vertical = position === "left" || position === "right";
+  const strip = <i className={`shrink-0 bg-(color:--c-ece5dc) ${vertical ? "w-[11px]" : "h-[9px]"}`} />;
+  const rest = <i className="flex-1 bg-(color:--c-fffdf9)" />;
+  const first = position === "left" || position === "top";
+  return (
+    <span aria-hidden className={`flex h-[44px] w-[68px] overflow-hidden rounded-[5px] border border-(color:--c-d8cfc4) ${vertical ? "flex-row" : "flex-col"}`}>
+      {first ? strip : rest}
+      {first ? rest : strip}
+    </span>
   );
 }
 

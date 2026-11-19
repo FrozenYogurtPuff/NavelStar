@@ -19,9 +19,10 @@ import {
   RAIL_ITEM_CLASS,
   RAIL_ITEM_OFF,
   RailItemBody,
+  railPopupPlacement,
   type FloatListOpenDetail,
 } from "./IconRail";
-import { useAppearance } from "../appearance";
+import { useAppearance, useRailPosition } from "../appearance";
 import { cardGlyph, cardTitle, refKey, sameRef, type CardRef, type CardSource } from "../cardTemplates";
 import {
   FLOAT_DRAG_THRESHOLD,
@@ -994,6 +995,7 @@ function FloatLauncher({
   onClose: (windowId: string) => void;
 }) {
   const railHost = useContext(FloatLauncherHost);
+  const railPosition = useRailPosition();
   /*
     图标栏放不下、「浮窗」挪进了「更多」（作者 11-17，单子 order-rail-overflow；挂点带 `FLOAT_SLOT_IN_MENU`，挪到「更多」那一格里）：不画自己那颗按钮，
     列表从「更多」里那一行点开（`FLOAT_LIST_OPEN`），照旧往右弹、底边对齐——贴着的是「更多」那一颗。悬停、Esc、点外面收起同原来。
@@ -1178,9 +1180,12 @@ function FloatLauncher({
         <RailItemBody glyph="railWindows" label="浮窗" on={false} />
       </button>
       )}
-      {/* 往右弹、底边对齐（这一项在图标栏左下角，往上长；挪进「更多」时贴着「更多」那一颗）。 */}
+      {/*
+        贴着这一项往窗口里面弹（挪进「更多」时贴着「更多」那一颗）：图标栏在左时往右、底边对齐（这一项在左下角，往上长）；在右镜像往左；在上往下、在下往上，
+        右边对齐（那一组在右头）——作者 11-19 图标栏四个位置，`railPopupPlacement`。不在图标栏里（单挂的测试）照原来往右。
+      */}
       {open && (
-        <div data-float-list-placement="beside" className="absolute bottom-0 left-full pl-2">
+        <div data-float-list-placement="beside" className={`absolute ${railPopupPlacement(railHost === null ? "left" : railPosition)}`}>
           {listBox}
         </div>
       )}

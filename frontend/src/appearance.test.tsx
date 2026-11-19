@@ -361,7 +361,7 @@ describe("排版与栏宽 · 跟着人走，不跟着书走", () => {
     expect(getAppearance().rightWidthSwapped).toBeNull();
     expect(defaultSwappedRightWidth(1440)).toBe(720);
     expect(defaultSwappedRightWidth(900)).toBe(MIN_VISIBLE_CENTER_WIDTH);
-    const look = { leftWidth: 232, rightWidth: 300, panesSwapped: true, rightWidthSwapped: null };
+    const look = { leftWidth: 232, rightWidth: 300, panesSwapped: true, rightWidthSwapped: null, railPosition: "left" as const };
     expect(effectiveRightWidth(look, 1440)).toBe(720);
     expect(effectiveRightWidth({ ...look, panesSwapped: false }, 1440)).toBe(300);
     // 换过时那一个也照样按窗口夹：上限 70%。
@@ -606,11 +606,11 @@ describe("开着两个窗口 · 别的窗口改了，这一页跟上，不拿开
 
 describe("两栏宽度 · 上下限", () => {
   it("各自夹回自己的范围：左栏 [180, 420]，右栏最窄 260、最宽是窗口宽的 70%", () => {
-    const wide = fitWidths(9999, 9999, 4000);
+    const wide = fitWidths(9999, 9999, 4000, ICON_RAIL_WIDTH);
     expect(wide.left).toBe(LEFT_RANGE.max);
     expect(wide.right).toBe(2800);
 
-    const thin = fitWidths(0, 0, 4000);
+    const thin = fitWidths(0, 0, 4000, ICON_RAIL_WIDTH);
     expect(thin.left).toBe(LEFT_RANGE.min);
     expect(thin.right).toBe(RIGHT_RANGE.min);
   });
@@ -620,28 +620,28 @@ describe("两栏宽度 · 上下限", () => {
    * 拖的时候保得住~~——中间那一格可以被挤小，挤小了盖模糊（`variants/centerSqueeze.ts`）。
    */
   it("右栏最宽到窗口宽的 70%，跟着窗口走；中间那一格不再挡（挤小了另有一层模糊）", () => {
-    expect(fitWidths(232, 9999, 1440).right).toBe(1008);
-    expect(fitWidths(232, 9999, 1000).right).toBe(700);
+    expect(fitWidths(232, 9999, 1440, ICON_RAIL_WIDTH).right).toBe(1008);
+    expect(fitWidths(232, 9999, 1000, ICON_RAIL_WIDTH).right).toBe(700);
     // 70% 以内一个像素都不夹：中间只剩 1440 − 232 − 1000 = 208 也照样给。
-    expect(fitWidths(232, 1000, 1440).right).toBe(1000);
-    expect(fitWidths(232, 1009, 1440).right).toBe(1008);
+    expect(fitWidths(232, 1000, 1440, ICON_RAIL_WIDTH).right).toBe(1000);
+    expect(fitWidths(232, 1009, 1440, ICON_RAIL_WIDTH).right).toBe(1008);
   });
 
   it("右栏也不超过「窗口减图标栏、减左栏」：这一行装不下就不给", () => {
     // 1200 的 70% 是 840，但左栏 420 ~~只剩 780~~、最左边还有一条图标栏（`ICON_RAIL_WIDTH`，作者 11-14 批的左侧导航）：只剩 1200 − 68 − 420 = 712。
-    expect(fitWidths(420, 9999, 1200)).toEqual({ left: 420, right: 1200 - ICON_RAIL_WIDTH - 420 });
+    expect(fitWidths(420, 9999, 1200, ICON_RAIL_WIDTH)).toEqual({ left: 420, right: 1200 - ICON_RAIL_WIDTH - 420 });
     expect(ICON_RAIL_WIDTH).toBe(68);
   });
 
   it("窗口变窄：存下的数不改，画的时候按这一刻的窗口夹回去；窗口拉回来，作者拖的那个宽度还在", () => {
-    const stored = { leftWidth: 232, rightWidth: 1008, panesSwapped: false, rightWidthSwapped: null };
+    const stored = { leftWidth: 232, rightWidth: 1008, panesSwapped: false, rightWidthSwapped: null, railPosition: "left" as const };
     expect(effectiveRightWidth(stored, 1440)).toBe(1008);
     expect(effectiveRightWidth(stored, 1000)).toBe(700);
     expect(effectiveRightWidth(stored, 1440)).toBe(1008);
   });
 
   it("实在让不出来了就停在两边的下限上，不会算出负数", () => {
-    const tiny = fitWidths(400, 500, 200);
+    const tiny = fitWidths(400, 500, 200, ICON_RAIL_WIDTH);
     expect(tiny.left).toBe(LEFT_RANGE.min);
     expect(tiny.right).toBe(RIGHT_RANGE.min);
   });

@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { modelProbeSettled } from "./lib/floatList";
-import { clickRailPage, rail, railItem, type RailPage } from "./lib/nav";
+import { clickRailPage, pinRail, rail, railItem, type RailPage } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /*
@@ -28,6 +28,14 @@ const test = base.extend<{ world: World }>({
   baseURL: async ({ world }, use) => {
     await use(world.baseURL);
   },
+});
+
+/*
+  这一份守的是**竖着**那一条放不下时按高挪（作者 11-17）。11-19 起图标栏缺省在上（作者「以后就是最上边栏」），竖着那一种照旧能选（左 / 右）：整份钉在左边（`pinRail`），
+  判据一个不改。横着时按宽挪的那一套在 `rail-position.spec.ts`。
+*/
+test.beforeEach(async ({ page }) => {
+  await pinRail(page, "left");
 });
 
 const HERE = dirname(fileURLToPath(import.meta.url));

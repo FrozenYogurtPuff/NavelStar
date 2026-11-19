@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { modelProbeSettled } from "./lib/floatList";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
-import { putCollabOn, railItem } from "./lib/nav";
+import { pinRail, putCollabOn, railItem } from "./lib/nav";
 
 /**
  * 布局两处，真浏览器里量：
@@ -164,6 +164,8 @@ test("浮窗那一项在图标栏左下角（浮窗 / 设置 / 更多）：每�
 }) => {
   test.setTimeout(240_000);
   const VIEWS: View[] = ["创作", "故事线", "大纲", "时间轴", "时序图", "世界观"];
+  // 守的是竖着在左时「浮窗」那一项在左下角、列表往右弹：11-19 起图标栏缺省在上，这一条钉在左边，判据不改（四个位置各自往哪弹在 rail-position.spec.ts）。
+  await pinRail(page, "left");
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
   await go(page, "创作");
