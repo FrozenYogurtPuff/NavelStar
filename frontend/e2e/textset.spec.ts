@@ -79,6 +79,24 @@ async function openPanel(page: Page): Promise<Locator> {
   return panel;
 }
 
+/** 光标放在正文第 `offset` 个字前面（照文本节点数，占位里没有字）。 */
+async function caretAt(page: Page, offset: number): Promise<void> {
+  await page.evaluate((at) => {
+    const node = document.querySelector<HTMLElement>('[role="textbox"][aria-label="章节正文"]')!;
+    node.focus();
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    let left = at;
+    for (let text = walker.nextNode(); text !== null; text = walker.nextNode()) {
+      const length = text.textContent?.length ?? 0;
+      if (left <= length) {
+        window.getSelection()!.collapse(text, left);
+        return;
+      }
+      left -= length;
+    }
+  }, offset);
+}
+
 async function closePanel(page: Page): Promise<void> {
   await page.keyboard.press("Escape");
   await expect(page.getByRole("group", { name: "排版" })).toHaveCount(0);
@@ -330,6 +348,36 @@ test("截图：面板一张；作者附图那样（首行缩进 2 字符、段�
 });
 
 /*
+  「段落间显示空行」只是显示（单子第 2 条，刀「段落间空行真往正文里写了字」）：勾上以后打一个字，存下来的是原文加这个字；刷新（勾着的时候重铺这一章，走的是
+  另一条路：`renderEditorText`，不是勾那一下的 `retuneParagraphGaps`）以后再打一个字，还是只多这个字。读 `/work`，不读 DOM。
+*/
+test("勾「段落间显示空行」以后打字、刷新以后再打字：存下来的只多打的那两个字，一个换行都不多", async ({ page, world }) => {
+  test.setTimeout(60_000);
+  const { text } = await singleBreakChapter(world);
+  await openChapter3(page);
+  const panel = await openPanel(page);
+  await panel.getByRole("checkbox", { name: "段落间显示空行" }).check();
+  await closePanel(page);
+  const saved = async () => (await work(world)).chapters.find((chapter) => chapter.id === "c3")!.text;
+
+  const first = text.indexOf("沈砚");
+  await caretAt(page, first);
+  await page.keyboard.type("甲");
+  const once = text.slice(0, first) + "甲" + text.slice(first);
+  await expect.poll(saved, { timeout: 20_000 }).toBe(once);
+
+  // 整页重新打开（`goto`），勾着的时候重铺这一章。
+  await openChapter3(page);
+  await expect.poll(() => page.evaluate((key) => (JSON.parse(window.localStorage.getItem(key) ?? "{}") as { blankLineBetween?: boolean }).blankLineBetween, KEY)).toBe(true);
+  expect(await editorOf(page).evaluate((node) => node.textContent)).toBe(once);
+  // 第二段开头（单个 `\n` 分段处后面那一个字前面）。
+  const second = once.indexOf("\n", first) + 1;
+  await caretAt(page, second);
+  await page.keyboard.type("乙");
+  await expect.poll(saved, { timeout: 20_000 }).toBe(once.slice(0, second) + "乙" + once.slice(second));
+});
+
+/*
   ⌘V（单子第 7 条）：剪贴板里写一段带空行的字，真按 ⌘V（Chromium 走 `paste` 事件，产品截住按纯文本插、去掉空行）；⌘Z 一次，整次粘贴撤回。
 */
 test.describe("粘贴进正文时去掉段间空行（第 7 条）", () => {
@@ -347,20 +395,7 @@ test.describe("粘贴进正文时去掉段间空行（第 7 条）", () => {
       const editor = editorOf(page);
       // 光标放在第一段「沈砚」前面（一段中间）。
       const at = text.indexOf("沈砚");
-      await page.evaluate((offset) => {
-        const node = document.querySelector<HTMLElement>('[role="textbox"][aria-label="章节正文"]')!;
-        node.focus();
-        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-        let left = offset;
-        for (let text = walker.nextNode(); text !== null; text = walker.nextNode()) {
-          const length = text.textContent?.length ?? 0;
-          if (left <= length) {
-            window.getSelection()!.collapse(text, left);
-            return;
-          }
-          left -= length;
-        }
-      }, at);
+      await caretAt(page, at);
       await page.evaluate((clip) => navigator.clipboard.writeText(clip), one.clip);
       await page.keyboard.press("ControlOrMeta+v");
       /*

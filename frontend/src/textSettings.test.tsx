@@ -127,6 +127,24 @@ describe("「段落间显示空行」只是显示", () => {
     reloadAppearanceStore();
     expect(getAppearance().blankLineBetween).toBe(true);
   });
+
+  it("已经勾着再打开这一章（刷新、换章都是这样铺的）：占位照样高一整行、里头没有字；接着打一个字，交出去的就是原文加这个字", () => {
+    act(() => setAppearance({ blankLineBetween: true }));
+    const changed = vi.fn();
+    render(<PlainTextManuscript chapterKey="c1" chapterTitle="第一章" text={TEXT} resetSelectionToken={0} beatBands={[]} onTextChange={changed} />);
+    const editor = screen.getByRole("textbox", { name: "章节正文" });
+    const spacers = [...editor.querySelectorAll<HTMLElement>("[data-paragraph-gap]")];
+    expect(spacers.map((one) => Number.parseFloat(one.style.height))).toEqual([57 + 43]);
+    expect(spacers.map((one) => one.textContent)).toEqual([""]);
+    expect(editor.textContent).toBe(TEXT);
+
+    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+    let last: Text | null = null;
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) last = node as Text;
+    last!.data += "完";
+    fireEvent.input(editor);
+    expect(changed.mock.lastCall?.[0]).toBe(`${TEXT}完`);
+  });
 });
 
 describe("不认 `each-line` 的浏览器：悬挂缩进照样画（兜底的占位往左拉回）", () => {
