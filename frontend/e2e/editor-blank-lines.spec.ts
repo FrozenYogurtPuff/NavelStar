@@ -104,13 +104,18 @@ test("章末回车两次再写「新的一段」：存的是 \\n\\n新的一段�
   expect(await topOf(page, "新的一段")).toBe(typed);
 });
 
-test("粘贴「甲\\n\\n乙」（⌘V）：存的就是「甲\\n\\n乙」，刷新前后「乙」在同一个位置", async ({ page, world }) => {
+/*
+  粘贴进来的空行去掉（作者 11-19，单子 order-1119-layout-text B 第 7 条）：~~存的就是「甲\n\n乙」~~ 现在存「甲\n乙」。这一条原来守的「粘出来的空行数成
+  3 个换行」粘贴这一路已经造不出来了（同一件事回车造的空行由上一条、末一条守）；留下的是粘完以后「乙」那一段（浏览器包的 `<div>`、这回带段距）和换章重铺以后
+  在同一个位置。
+*/
+test("粘贴「甲\\n\\n乙」（⌘V）：空行去掉，存的是「甲\\n乙」，刷新前后「乙」在同一个位置", async ({ page, world }) => {
   test.setTimeout(90_000);
   await openWriting(page, "南市");
   await editor(page).click();
   await page.evaluate(() => navigator.clipboard.writeText("甲\n\n乙"));
   await page.keyboard.press(PASTE);
-  await savedIs(page, world, "南市", "甲\n\n乙");
+  await savedIs(page, world, "南市", "甲\n乙");
   const pasted = await topOf(page, "乙");
   await reopen(page, "南市");
   await expect(editor(page)).toContainText("乙");
@@ -120,7 +125,7 @@ test("粘贴「甲\\n\\n乙」（⌘V）：存的就是「甲\\n\\n乙」，刷�
 /** 样例那种一段话，第 `i` 段（同 exp 第六轮量粘贴卡多久那一份 `probe-paste-perf.mjs`）。 */
 const paragraph = (i: number) => `第${i}段，夜雨打在青瓦上，巡夜司的灯笼一盏一盏亮过去，没有人说话。`;
 
-test("粘一大段空行隔开的字（200 段，⌘V）：整章 layout 不随段数一遍遍重建、data-tight 不随攒下的 input 一遍遍对；存的字一字不差，每一段都不加段距，刷新前后最后一段在同一个位置", async ({ page, world }) => {
+test("粘一大段空行隔开的字（200 段，⌘V）：空行去掉、每段一行；整章 layout 不随段数一遍遍重建、data-tight 不随攒下的 input 一遍遍对；存的是去掉空行的那一串，每一段都加段距，刷新前后最后一段在同一个位置", async ({ page, world }) => {
   test.setTimeout(120_000);
   // 数整章 layout 重建了几遍（EXP-BATCH6 单 24 · R4）：`editorOffsets` 的 `buildLayout` 给正文里每个元素问一次 `getComputedStyle`，
   // 调的次数 ÷ 元素数 ≈ 重建了几遍。~~问一个 `<div>` 的字头、改一个 `data-tight`~~：改完那一下 layout 作废，下一个又整章重建，标几个就重建几遍。
@@ -151,7 +156,8 @@ test("粘一大段空行隔开的字（200 段，⌘V）：整章 layout 不随�
     return { calls: counters.styleCalls(), checks: counters.tightChecks() };
   });
   await page.keyboard.press(PASTE);
-  await savedIs(page, world, "南市", text);
+  // 空行去掉（单子 order-1119-layout-text B 第 7 条）：~~存的字一字不差~~，存的是每段一行的那一串。
+  await savedIs(page, world, "南市", text.replaceAll("\n\n", "\n"));
   const { calls, checks, elements, blocks, tight } = await editor(page).evaluate((root, before) => {
     const counters = window as unknown as { styleCalls: () => number; tightChecks: () => number };
     return {
@@ -162,10 +168,10 @@ test("粘一大段空行隔开的字（200 段，⌘V）：整章 layout 不随�
       tight: root.querySelectorAll(":scope > div[data-tight]").length,
     };
   }, before);
-  // 浏览器自己包的那几百个 `<div>` 还在（没重铺过）：数的就是边粘边标的那一条路。
-  expect(blocks).toBeGreaterThan(300);
-  // 空行隔开的段，重铺以后段和段之间都没有段距占位（`paragraphGapOffsets` 只认正好一个 `\n`）：浏览器包的每一个 `<div>` 都标 `data-tight`。
-  expect(tight).toBe(blocks);
+  // 浏览器自己包的那一两百个 `<div>` 还在（没重铺过）：数的就是边粘边标的那一条路。~~几百个（空行也包一个）~~：空行去掉了，每段一个。
+  expect(blocks).toBeGreaterThanOrEqual(199);
+  // 每段一行（正好一个 `\n` 分段），重铺以后段和段之间都有段距占位：浏览器包的 `<div>` 一个都不标 `data-tight`。~~每一个都标~~：那是空行隔开的时候。
+  expect(tight).toBe(0);
   const rebuilds = calls / elements;
   // 数记进报告（绿的时候也看得见量到多少）：底子 38e8962 上是 238203 次 ÷ 597 个元素 ≈ 399 遍——浏览器包的每个 `<div>` 一遍。
   test.info().annotations.push({ type: "layout-rebuilds", description: `getComputedStyle ${calls} 次、正文里 ${elements} 个元素、约 ${rebuilds.toFixed(1)} 遍` });

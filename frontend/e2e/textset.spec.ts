@@ -383,7 +383,8 @@ test("勾「段落间显示空行」以后打字、刷新以后再打字：存�
 test.describe("粘贴进正文时去掉段间空行（第 7 条）", () => {
   test.use({ permissions: ["clipboard-read", "clipboard-write"] });
   const CASES = [
-    { name: "粘在一段中间（多段、段间空行）", clip: "甲段。\n\n\n乙段。\r\n\r\n丙段。\n", inserted: "甲段。\n乙段。\n丙段。" },
+    // 末尾那个换行让后半段另起一段（粘完那一行是后半段，不空），照留；段间空行去掉。
+    { name: "粘在一段中间（多段、段间空行）", clip: "甲段。\n\n\n乙段。\r\n\r\n丙段。\n", inserted: "甲段。\n乙段。\n丙段。\n" },
     { name: "只粘一行", clip: "一行字", inserted: "一行字" },
     { name: "粘的全是空白（有换行）", clip: " \n\n　\n", inserted: "" },
   ];

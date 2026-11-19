@@ -30,7 +30,7 @@ import { DIFF_SIDE, diffTint, markClass } from "./diff";
 import { startAutoScroll } from "./dragAutoScroll";
 import { useDataColor } from "./theme/dataColor";
 import { editorLayoutStamp, editorOffsetOf, editorPointAt, editorText, editorTextLength } from "./editorOffsets";
-import { editEndingAt, mapSelection, mergeTyping, pastedText, plainText, textChangeSpan } from "./textChange";
+import { editEndingAt, lineAround, mapSelection, mergeTyping, pastedText, plainText, textChangeSpan } from "./textChange";
 import type { TextEdit } from "./findReplace";
 import { FONTS, useAppearance, type Appearance } from "./appearance";
 import { textMetrics } from "./textLayout";
@@ -3260,7 +3260,14 @@ export function PlainTextManuscript({
               if (readOnly) return;
               event.preventDefault();
               // 粘进来的空行去掉、每段一行，同导入一个口径（`textChange.ts` 的 `pastedText`，作者 11-19，单子 order-1119-layout-text B 第 7 条）。
-              const value = pastedText(event.clipboardData.getData("text/plain"));
+              // 头一截、末一截要看粘完以后那一行（光标前那半行、后那半行）：段末粘「\n贴一」那个换行是另起一段，不是空行。
+              const pasteInto = event.currentTarget;
+              const pasteSelection = window.getSelection();
+              const pasteRange = pasteSelection !== null && pasteSelection.rangeCount > 0 ? pasteSelection.getRangeAt(0) : null;
+              const pasteFrom = pasteRange === null ? null : editorOffsetOf(pasteInto, pasteRange.startContainer, pasteRange.startOffset);
+              const pasteTo = pasteRange === null ? null : editorOffsetOf(pasteInto, pasteRange.endContainer, pasteRange.endOffset);
+              const around = pasteFrom === null || pasteTo === null ? undefined : lineAround(editorText(pasteInto), pasteFrom, pasteTo);
+              const value = pastedText(event.clipboardData.getData("text/plain"), around);
               if (value !== "") document.execCommand("insertText", false, value);
             }}
             onDragStart={(event) => {

@@ -20,8 +20,9 @@ export function plainText(raw: string): string {
 const INVISIBLE = "﻿​‌‍⁠";
 /** 一个字算不算空白：同后端 `text_metrics.is_blank_char`（Python 的 `isspace()` 加上看不见的那几个；JS 的 `\s` 少 U+001C–001F、U+0085，补上）。 */
 const BLANK_CHAR = new RegExp(`[\\s\\u001c-\\u001f\\u0085${INVISIBLE}]`, "u");
-/** 有字的行行首行尾去掉的那几样：空格、制表符、全角空格、看不见的字符（同后端 `txt_import._body`）。 */
-const EDGE = new RegExp(`^[ \\t\\u3000${INVISIBLE}]+|[ \\t\\u3000${INVISIBLE}]+$`, "gu");
+/** 有字的行行首、行尾去掉的那几样：空格、制表符、全角空格、看不见的字符（同后端 `txt_import._body`）。 */
+const LEADING = new RegExp(`^[ \\t\\u3000${INVISIBLE}]+`, "u");
+const TRAILING = new RegExp(`[ \\t\\u3000${INVISIBLE}]+$`, "u");
 
 /** 整行只有空白和看不见的字符：算空行（同后端 `text_metrics.is_blank_line`）。 */
 export function isBlankLine(line: string): boolean {
@@ -36,19 +37,45 @@ export function isBlankLine(line: string): boolean {
  *
  * - 只粘一行（里面没有换行）：原样插——那是一段话里的一截，前后的空格可能就是要的（英文词之间）；粘的是几个空格也照插。
  * - 粘的有换行、可全是空白：什么都不插（返回空串）。
- * - 头尾的换行跟着空行一起去掉（同导入：`"甲\n乙\n"` 是两行，`"甲\n乙"`），粘在一段中间，第一行接在光标前那半段后面、最后一行接着后半段。
+ * - **头一截、末一截看粘完以后的那一行**（`around`，`lineAround` 取）：头一截接在光标前那半行后面，末一截接着光标后那半行，合起来是空行才去掉，
+ *   去掉时连着它那个换行一起去。粘完以后屏幕上不多出空行，分段照粘进来的样子：
+ *   - 段末粘「\n贴一\n贴二」：开头那个换行是「另起一段」（合起来那一行是上一段，不空），照留——~~头尾的换行一律去掉~~：「贴一」粘进了上一段，
+ *     节拍交界上贴的两段归错了节拍（`beat-edge.spec.ts`「同处一次贴两段」，门槛 fc37e1b 红出来的）；
+ *   - 一段中间粘「甲\n乙\n」：末尾那个换行让后半段另起一段（合起来那一行是后半段，不空），照留；
+ *   - 段末粘「甲\n乙\n」、段首粘「\n甲」：那一截合起来是空行，去掉。
+ *   不知道光标在哪（`around` 不给）时当两头都是行头行尾：头尾的换行跟着空行一起去掉（同导入：`"甲\n乙\n"` 是两行）。
+ * - 行首行尾的空白只削真的行头行尾：头一截前面接着光标前的字时，它前面的空格是一行中间的，不削；末一截后面同理。
  *
  * 编辑区的 ⌘V（`PlainTextManuscript` 的 `onPaste`，走 `execCommand("insertText")`，浏览器撤销栈里是一笔）和工具栏「粘贴」（`VariantAWrite` 的
  * `pasteAtCaret`，一笔草稿）都走这里。拖放进来的不走（照旧 `plainText`）。
  */
-export function pastedText(raw: string): string {
+export type PasteAround = { before: string; after: string };
+
+export function pastedText(raw: string, around: PasteAround = { before: "", after: "" }): string {
   const text = plainText(raw);
   if (!text.includes("\n")) return text;
-  return text
-    .split("\n")
-    .filter((line) => !isBlankLine(line))
-    .map((line) => line.replace(EDGE, ""))
-    .join("\n");
+  const lines = text.split("\n");
+  if (lines.every(isBlankLine)) return "";
+  const last = lines.length - 1;
+  const atLineStart = isBlankLine(around.before);
+  const atLineEnd = isBlankLine(around.after);
+  const kept: string[] = [];
+  lines.forEach((line, index) => {
+    const whole = index === 0 ? around.before + line : index === last ? line + around.after : line;
+    if (isBlankLine(whole)) return;
+    let trimmed = line;
+    if (index > 0 || atLineStart) trimmed = trimmed.replace(LEADING, "");
+    if (index < last || atLineEnd) trimmed = trimmed.replace(TRAILING, "");
+    kept.push(trimmed);
+  });
+  return kept.join("\n");
+}
+
+/** 选区 `[from, to)` 所在那一行里，选区前那半行、选区后那半行（给 `pastedText` 认头一截、末一截粘完以后是不是空行）。 */
+export function lineAround(text: string, from: number, to: number): PasteAround {
+  const start = from === 0 ? 0 : text.lastIndexOf("\n", from - 1) + 1;
+  const end = text.indexOf("\n", to);
+  return { before: text.slice(start, from), after: text.slice(to, end < 0 ? text.length : end) };
 }
 
 /**
