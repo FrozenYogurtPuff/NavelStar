@@ -346,7 +346,8 @@ def test_two_threads_in_continuous_mode_write_prose_into_one_chapter_at_once(see
         assert [one["name"] for one in round_["toolCalls"]] == ["read_chapter", "draft_handoff", "write_prose"]
         [item] = out["items"][who]
         assert item["kind"] == "text.insert" or item["kind"].startswith("text."), item["kind"]
-        assert item["payload"]["text"] == "".join(prose[who]), item["payload"]
+        # 接在第 6 段后面、c3 段间空一行：记下的那一份头上一个换行，落进书里第 6 段和它之间正好一个空行（AINOBLANK，作者 11-19「看这一章原来的样子」）。
+        assert item["payload"]["text"] == "\n" + "".join(prose[who]), item["payload"]
         [sheet] = out["handoffs"][who]
         assert (sheet["status"], sheet["approvedBy"], sheet["proposalItemId"]) == ("written", "continuous", item["id"])
     # 书一个字没动：两段正文都还在提议里。

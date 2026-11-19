@@ -133,6 +133,9 @@ def _recorded_tool_call_parts(package: Path) -> list[Any]:
 NEW_TEXT = "新的第一段。\n新的第二段。\n新的第三段。"
 # 模型发来的原始参数串里，new_text 那一格写成这样：每个换行是两个反斜杠 + n（JSON 里「一个反斜杠 + n」的写法）。
 NEW_TEXT_RAW = r"新的第一段。\\n新的第二段。\\n新的第三段。"
+# 记进提议的那一份：还原成真换行以后，再照第三章原来的样子排——c3 段与段之间空一行，AI 写的段间也空一行（AINOBLANK，作者 11-19「看这一章原来的样子」，
+# `agent_tools.chapter_spaced`）。还原那一步只管 `\\n` → 换行；段间空不空行是后面排的。
+NEW_TEXT_STORED = "新的第一段。\n\n新的第二段。\n\n新的第三段。"
 
 
 def _text_change_raw() -> str:
@@ -152,7 +155,7 @@ def test_double_escaped_new_text_is_stored_with_real_newlines(
 
     [item] = list_items(seeded)
     assert item["kind"] == "text.replace"
-    assert item["payload"]["text"] == NEW_TEXT
+    assert item["payload"]["text"] == NEW_TEXT_STORED
     assert all(LITERAL not in text for text in _strings(item["payload"]))
     # 模型的原话照旧：messages_json 里的 ToolCallPart.args 是那一串原样；tool_call 表里那一份是工具建的 args（解析过的模型原话），也照旧。
     assert _recorded_tool_call_parts(seeded) == [raw]
@@ -177,10 +180,10 @@ def test_adopting_the_restored_text_change_writes_real_newlines_into_the_chapter
         "contextBefore": "", "contextAfter": "",
     }})
     assert adopted.status_code == 200, adopted.text
-    assert adopted.json()["application"]["after"] == NEW_TEXT
+    assert adopted.json()["application"]["after"] == NEW_TEXT_STORED
 
     chapter = next(chapter for chapter in client.get("/work").json()["chapters"] if chapter["id"] == "c3")
-    assert chapter["text"].startswith(NEW_TEXT + "\n\n" + "信是用旧年的青绫纸封的。")
+    assert chapter["text"].startswith(NEW_TEXT_STORED + "\n\n" + "信是用旧年的青绫纸封的。")
     assert LITERAL not in chapter["text"]
 
 
@@ -226,7 +229,8 @@ def test_a_one_line_title_keeps_its_literal_backslash_n(client: TestClient, seed
 def test_mixed_real_and_literal_newlines_are_left_alone(
     client: TestClient, seeded: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """有真换行（JSON 里的 `\\n`）、又有一处字面的（JSON 里的 `\\\\n`）：说不准哪个是本意，一个字不动。"""
+    """有真换行（JSON 里的 `\\n`）、又有一处字面的（JSON 里的 `\\\\n`）：说不准哪个是本意，还原那一步一个字不动（字面的「\\n」照留）。
+    那个真换行是分段：c3 段间空一行，记下的那一份照这一章排成段间一个空行（AINOBLANK）。"""
     caplog.set_level(logging.INFO, logger=LOGGER)
     raw = _raw({"chapter_id": "c3", "action": "replace_exact", "exact_text": C3_P1, "rationale": "改开头"},
                new_text=r"第一段。\n第二段里写着 C:\\new 这个路径。")
@@ -235,14 +239,15 @@ def test_mixed_real_and_literal_newlines_are_left_alone(
     _say(client, monkeypatch, [("propose_text_change", raw)])
 
     [item] = list_items(seeded)
-    assert item["payload"]["text"] == sent
+    assert item["payload"]["text"] == "第一段。\n\n第二段里写着 C:" + LITERAL + "ew 这个路径。"
     assert _unescape_lines(caplog) == []
 
 
 def test_a_real_carriage_return_counts_as_a_real_newline(
     client: TestClient, seeded: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """只有真 \\r（JSON 里的 `\\r`，没有真 \\n）、又有一处字面的 \\n（JSON 里的 `\\\\n`）：\\r 也算真换行，照「混着的」不动（`agent._unescaped`）。"""
+    """只有真 \\r（JSON 里的 `\\r`，没有真 \\n）、又有一处字面的 \\n（JSON 里的 `\\\\n`）：\\r 也算真换行，照「混着的」不还原（`agent._unescaped`）。
+    记下的那一份里 \\r 是一处分段：换成 \\n、照 c3 的样子段间空一行（AINOBLANK，`agent_tools._unified_breaks`）；字面的「\\n」照留。"""
     caplog.set_level(logging.INFO, logger=LOGGER)
     raw = _raw({"chapter_id": "c3", "action": "replace_exact", "exact_text": C3_P1, "rationale": "改开头"},
                new_text=r"第一段。\r第二段里写着 C:\\new 这个路径。")
@@ -251,21 +256,25 @@ def test_a_real_carriage_return_counts_as_a_real_newline(
     _say(client, monkeypatch, [("propose_text_change", raw)])
 
     [item] = list_items(seeded)
-    assert item["payload"]["text"] == sent
+    assert item["payload"]["text"] == "第一段。\n\n第二段里写着 C:" + LITERAL + "ew 这个路径。"
     assert _unescape_lines(caplog) == []
 
 
-def test_ordinary_text_with_real_newlines_is_byte_for_byte_unchanged(
+def test_ordinary_text_with_real_newlines_keeps_every_character(
     client: TestClient, seeded: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
+    """正常的（真换行、制表符、引号）不还原：段里的字逐字节照留；段与段之间照 c3 的样子排成正好一个空行（AINOBLANK：原来第 1、2 段之间空一行、
+    第 2、3 段之间不空，记下的两处都是一个空行）。"""
     caplog.set_level(logging.INFO, logger=LOGGER)
     sent = "第一段。\n\n第二段，「引号」\t和制表符。\n第三段。"
     raw = json.dumps({"chapter_id": "c3", "action": "replace_exact", "exact_text": C3_P1, "new_text": sent, "rationale": "改开头"},
                      ensure_ascii=False)
     _say(client, monkeypatch, [("propose_text_change", raw)])
 
+    stored = "第一段。\n\n第二段，「引号」\t和制表符。\n\n第三段。"
+
     [item] = list_items(seeded)
-    assert item["payload"]["text"].encode("utf-8") == sent.encode("utf-8")
+    assert item["payload"]["text"].encode("utf-8") == stored.encode("utf-8")
     assert _unescape_lines(caplog) == []
 
 
@@ -322,6 +331,8 @@ TABLE: list[tuple[str, str, dict[str, Any], str, bool]] = [
     ("propose_relation", "fields", {"action": "add", "a_id": "k1", "b_id": "k4", "value": "旧识", "card_type": "师门"},
      "同一个师父。\n先后入门。", False),
 ]
+# 记下的那一份不是还原后的原字的那几格：正文改到 c3（段间空一行）的，照这一章排成段间一个空行（AINOBLANK）。别的格记的就是还原后的字。
+STORED: dict[tuple[str, str], str] = {("propose_text_change", "new_text"): "甲。\n\n乙。"}
 
 
 @pytest.mark.parametrize(("tool", "field", "arguments", "restored", "quoted"), TABLE, ids=[f"{row[0]}.{row[1]}" for row in TABLE])
@@ -347,7 +358,7 @@ def test_every_paragraph_argument_goes_through_the_shared_restore(
     strings = list(_strings(item["payload"]))
     assert all(LITERAL not in text for text in strings), item["payload"]
     if not quoted:
-        assert restored in strings, item["payload"]
+        assert STORED.get((tool, field), restored) in strings, item["payload"]
     assert _unescape_lines(caplog) == [f"agent args unescaped: tool={tool} field={field} count={restored.count(chr(10))}"]
 
 
