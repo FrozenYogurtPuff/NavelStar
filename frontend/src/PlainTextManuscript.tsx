@@ -30,16 +30,10 @@ import { DIFF_SIDE, diffTint, markClass } from "./diff";
 import { startAutoScroll } from "./dragAutoScroll";
 import { useDataColor } from "./theme/dataColor";
 import { editorLayoutStamp, editorOffsetOf, editorPointAt, editorText, editorTextLength } from "./editorOffsets";
-import { editEndingAt, mapSelection, mergeTyping, plainText, textChangeSpan } from "./textChange";
+import { editEndingAt, mapSelection, mergeTyping, pastedText, plainText, textChangeSpan } from "./textChange";
 import type { TextEdit } from "./findReplace";
-import {
-  FONTS,
-  MEASURE_WIDTH,
-  PARAGRAPH_SPACING_SHARE,
-  useAppearance,
-  type Appearance,
-  type ParagraphSpacing,
-} from "./appearance";
+import { FONTS, useAppearance, type Appearance } from "./appearance";
+import { textMetrics } from "./textLayout";
 import type {
   BeatRangeUpdate,
   BeatTextRange,
@@ -83,7 +77,7 @@ export const REMEASURE_SETTLE_MS = 100;
 
 /*
  * 上面那几个数都是**在 20px 这一个字号上量的**。2026-09-20 起字号是作者自己挑的
- * （`appearance.ts` 的 `fontSize`，16–28），所以它们全部改成按字号算的比例：
+ * （`appearance.ts` 的 `fontSize`，~~16–28~~ 11-19 起 12–48 手填），所以它们全部改成按字号算的比例（11-19 起再按行距算，`textLayout.ts`）：
  *
  * - `MANUSCRIPT_LEADING` 行高倍数，没动，20 × 2.15 = 43 就是量到的那个行盒；
  * - `GLYPH_RATIO` 字形盒占字号的比例，29 / 20 = 1.45，量出来的那两个数的比；
@@ -93,39 +87,17 @@ export const REMEASURE_SETTLE_MS = 100;
  * 而那里的空隙已经是 20px——标签会偏上 3px，屏幕上看着像贴着上一行。写成比例，
  * 20px 这一档的数一个没变，别的档才跟着对。
  */
-const MANUSCRIPT_LEADING = 2.15;
-const GLYPH_RATIO = 29 / 20;
-
-/** 这个字号下，行与行之间真正看得见的那道空隙。 */
-export function manuscriptLineGap(fontSize: number): number {
-  return Math.round(fontSize * (MANUSCRIPT_LEADING - GLYPH_RATIO));
-}
-
-/** 这个字号下的行盒高。 */
-export function manuscriptLineBox(fontSize: number): number {
-  return fontSize * MANUSCRIPT_LEADING;
-}
-
-/**
- * 段落之间比行与行之间**多出来**的那一道空隙。
+/*
+ * ~~`MANUSCRIPT_LEADING` / `GLYPH_RATIO` 两个常数和 `manuscriptLineGap`、`manuscriptLineBox`、`manuscriptParagraphGap` 三个按字号算的式子写在这里~~——
+ * 作者 11-19 的文本设置（行距、段前段后、段落间显示空行，单子 order-1119-layout-text B）以后，行盒、行间空隙、段与段之间多出来的那一道都不再只看字号：
+ * 挪进 `textLayout.ts` 的 `textMetrics`，这几个数原样跟过去（「1.5 倍行距」就是原来的 2.15，升级上来一个像素不变）。下面讲的「行间那道空隙」「段与段之间
+ * 多出来的那一道」是怎么来的、为什么是这个形状，照旧成立。
  *
- * 作者 2026-09-20：「现在行间距与段落间距的间距相同，看不出哪一行是换行，哪一行是
- * line wrap。」——他那本从 TXT 导进来的书**是单个 `\n` 分段**，而 `white-space: pre-wrap`
- * 把一个 `\n` 画得和一次自动折行一模一样，所以整本书没有一处看得出段落。
- *
- * **取的就是行间那道空隙本身，不是随手挑的数**：补上同样的一道之后，段落之间的油墨空隙
- * 是它的两倍——一眼分得出，又不至于把一章撑散。字号变了它跟着变，比例不变。
- *
- * 正文的字号与行高**写在行内样式上**，不走 `text-[20px] leading-[2.15]` 那两个类：占位的
- * 高度是从这两个数算出来的，三个数必须出自同一处；而且 jsdom 不认样式表、只认行内样式，
- * 「段间距 > 行间距」那一条因此能在单元测试里读计算样式比出来。
- *
- * **09-28 起分三档**（「字」里的段距，`appearance.ts` 的 `PARAGRAPH_SPACING_SHARE`）：上面说的「行间那道空隙本身」是「宽」，也是
- * 默认——改之前就是这个数；「标准」「窄」是它的几成，照样跟着字号走。
+ * 段落之间比行与行之间**多出来**的那一道空隙（来历）：作者 2026-09-20：「现在行间距与段落间距的间距相同，看不出哪一行是换行，哪一行是 line wrap。」
+ * ——他那本从 TXT 导进来的书**是单个 `\n` 分段**，而 `white-space: pre-wrap` 把一个 `\n` 画得和一次自动折行一模一样，所以整本书没有一处看得出段落。
+ * 正文的字号与行高**写在行内样式上**，不走 `text-[20px] leading-[2.15]` 那两个类：占位的高度是从这两个数算出来的，三个数必须出自同一处；而且 jsdom
+ * 不认样式表、只认行内样式，「段间距 > 行间距」那一条因此能在单元测试里读计算样式比出来。
  */
-export function manuscriptParagraphGap(fontSize: number, spacing: ParagraphSpacing = "wide"): number {
-  return Math.round(manuscriptLineGap(fontSize) * PARAGRAPH_SPACING_SHARE[spacing]);
-}
 
 /**
  * 「一个 Enter 就是新的一段」——和 `manuscript.ts` 的 `manuscriptParagraphRanges` 同一刀，
@@ -146,12 +118,12 @@ const PARAGRAPH_SEPARATOR = /\n(?:[\t ]*\n)*/g;
  * `normalizeEditorText` / `rangeOffset` / `domPointAtOffset` **一个字都不用改**——正文的
  * 偏移量换算是这个仓库里最不该被顺手动的东西，这一条绕开了它。
  */
-function paragraphGapNode(fontSize: number, spacing: ParagraphSpacing): HTMLElement {
+function paragraphGapNode(gapHeight: number): HTMLElement {
   const spacer = document.createElement("span");
   spacer.dataset.paragraphGap = "";
   // 读屏器不该在两段之间念出一个空元素来。
   spacer.setAttribute("aria-hidden", "true");
-  const style = paragraphGapStyle(fontSize, spacing);
+  const style = paragraphGapStyle(gapHeight);
   spacer.style.display = style.display;
   spacer.style.width = style.width;
   spacer.style.height = style.height;
@@ -163,16 +135,8 @@ function paragraphGapNode(fontSize: number, spacing: ParagraphSpacing): HTMLElem
  * 占位的样子（形状的来历见 `paragraphGapNode` 抬头）。编辑器那一个（`paragraphGapNode`）和 diff 视图那一个
  * （`PreviewManuscript`）**读这同一份**：两处各写一份的话，段距在正文里改了、预览里还是旧的。
  */
-export function paragraphGapStyle(
-  fontSize: number,
-  spacing: ParagraphSpacing,
-): { display: string; width: string; height: string; verticalAlign: string } {
-  return { display: "inline-block", width: "0", height: paragraphGapHeight(fontSize, spacing), verticalAlign: "top" };
-}
-
-/** 占位该多高：这个字号的行盒，加上要多出来的那一道（段距那一档）。 */
-function paragraphGapHeight(fontSize: number, spacing: ParagraphSpacing): string {
-  return `${manuscriptLineBox(fontSize) + manuscriptParagraphGap(fontSize, spacing)}px`;
+export function paragraphGapStyle(gapHeight: number): { display: string; width: string; height: string; verticalAlign: string } {
+  return { display: "inline-block", width: "0", height: `${gapHeight}px`, verticalAlign: "top" };
 }
 
 /**
@@ -215,19 +179,27 @@ export function supportsEachLineIndent(): boolean {
  * - 粘贴进来的多段字、Firefox 回车改出来的 `<div>` 里的换行，当场不补占位，下一次重铺（换章回来）才有——同段距那个占位。缩进敲没了的
  *   那一段同理。占位落到了一行中间（合段之后）当场拿掉（`dropStrayIndents`），不留一截空白。
  */
-export function paragraphIndentStyle(indent: number): { display: string; width: string; height: string } {
-  return { display: "inline-block", width: `${indent}em`, height: "0" };
+export function paragraphIndentStyle(indent: number): { display: string; width: string; height: string; marginLeft: string } {
+  // 悬挂缩进（作者 11-19 的文本设置，负数）：占位不占宽、往左拉回那几个字（左边整块已经多缩了这么多，`textMetrics` 的 `padLeft`），每段第一行就伸出去。
+  return indent >= 0
+    ? { display: "inline-block", width: `${indent}em`, height: "0", marginLeft: "" }
+    : { display: "inline-block", width: "0", height: "0", marginLeft: `${indent}em` };
 }
 
 function paragraphIndentNode(indent: number): HTMLElement {
   const spacer = document.createElement("span");
   spacer.dataset.paragraphIndent = "";
   spacer.setAttribute("aria-hidden", "true");
+  applyIndentStyle(spacer, indent);
+  return spacer;
+}
+
+function applyIndentStyle(spacer: HTMLElement, indent: number): void {
   const style = paragraphIndentStyle(indent);
   spacer.style.display = style.display;
   spacer.style.width = style.width;
   spacer.style.height = style.height;
-  return spacer;
+  spacer.style.marginLeft = style.marginLeft;
 }
 
 /**
@@ -267,24 +239,32 @@ export function manuscriptLook(appearance: Appearance): {
   text: CSSProperties;
   gap: ReturnType<typeof paragraphGapStyle>;
   indent: ReturnType<typeof paragraphIndentStyle> | null;
+  metrics: ReturnType<typeof textMetrics>;
 } {
   const eachLine = supportsEachLineIndent();
+  const metrics = textMetrics(appearance);
+  /* 文本之前 / 之后（悬挂缩进时左边再多那几个字）：编辑区本来左右各 4px（`px-1`），写进行内样式要连它一起写，不然把那 4px 盖掉。是 0 就不写，照旧走类。 */
+  const pad = (chars: number) => (chars > 0 ? `calc(0.25rem + ${chars}em)` : undefined);
   return {
     // 底色、墨色：~~「字」里挑的那一档（`BACKGROUNDS`）~~——并进了主题的「正文纸面」（主题第 2 段）：纸面是调色板里那一格，挑了别的纸面时整栏是另一块区域
     // （`theme/engine.ts` 的 `paper`），这两格在那一块里另有值，墨色按纸面自己的深浅算。默认主题下还是原来那两个色（`#fffdf9` / `#302d2a`）。
     // `backgroundColor` 不写 `background`：行内的简写会把背景图那条规则（`background-image`，`theme/engine.ts` 的 `imageRules`）压掉。
     surface: { backgroundColor: "var(--c-fffdf9)" },
-    column: { maxWidth: MEASURE_WIDTH[appearance.measure] },
+    // ~~`MEASURE_WIDTH[appearance.measure]` 三档~~：作者 11-19 起按 px 存一个数（`measureWidth`）。
+    column: { maxWidth: appearance.measureWidth },
     text: {
       fontFamily: FONTS.find((one) => one.id === appearance.font)?.stack,
-      fontSize: `${appearance.fontSize}px`,
-      lineHeight: MANUSCRIPT_LEADING,
+      fontSize: `${metrics.fontSize}px`,
+      lineHeight: metrics.lineHeight,
       color: "var(--c-302d2a)",
-      textIndent: appearance.indent > 0 ? `${appearance.indent}em${eachLine ? " each-line" : ""}` : undefined,
-      ["--paragraph-gap" as string]: `${manuscriptParagraphGap(appearance.fontSize, appearance.paragraphSpacing)}px`,
+      textIndent: metrics.textIndent !== 0 ? `${metrics.textIndent}em${eachLine ? " each-line" : ""}` : undefined,
+      paddingLeft: pad(metrics.padLeft),
+      paddingRight: pad(metrics.padRight),
+      ["--paragraph-gap" as string]: `${metrics.paragraphExtra}px`,
     },
-    gap: paragraphGapStyle(appearance.fontSize, appearance.paragraphSpacing),
-    indent: eachLine ? null : paragraphIndentStyle(appearance.indent),
+    gap: paragraphGapStyle(metrics.gapHeight),
+    indent: eachLine ? null : paragraphIndentStyle(metrics.textIndent),
+    metrics,
   };
 }
 
@@ -294,8 +274,8 @@ export function manuscriptLook(appearance: Appearance): {
  * 重铺一遍当然也对，但那会把光标丢掉（`renderEditorText` 之后要 `resetFocus`）。作者在
  * 正文里写着字、顺手把字号调大一档，光标不该因此跑掉。
  */
-function retuneParagraphGaps(editor: HTMLElement, fontSize: number, spacing: ParagraphSpacing): void {
-  const height = paragraphGapHeight(fontSize, spacing);
+function retuneParagraphGaps(editor: HTMLElement, gapHeight: number): void {
+  const height = `${gapHeight}px`;
   editor.querySelectorAll<HTMLElement>("[data-paragraph-gap]").forEach((one) => {
     one.style.height = height;
   });
@@ -312,8 +292,8 @@ function retuneParagraphGaps(editor: HTMLElement, fontSize: number, spacing: Par
 function renderEditorText(
   editor: HTMLElement,
   text: string,
-  fontSize: number,
-  spacing: ParagraphSpacing,
+  /** 单个 `\n` 分段处那个占位多高（px，`textMetrics` 的 `gapHeight`）。 */
+  gapHeight: number,
   /** 不认 `each-line` 时缩进几字（每段开头补 `paragraphIndentNode`）；认的浏览器是 `null`，不补。 */
   indent: number | null,
 ): void {
@@ -325,7 +305,7 @@ function renderEditorText(
     if (match.index > from) {
       editor.append(document.createTextNode(text.slice(from, match.index)));
     }
-    if (match[0] === "\n") editor.append(paragraphGapNode(fontSize, spacing));
+    if (match[0] === "\n") editor.append(paragraphGapNode(gapHeight));
     editor.append(document.createTextNode(match[0]));
     from = match.index + match[0].length;
     if (indent !== null && from < text.length) editor.append(paragraphIndentNode(indent));
@@ -338,9 +318,10 @@ function renderEditorText(
 
 /** 「字」里的首行缩进改了：已经铺着的缩进占位只改宽，不重铺（同 `retuneParagraphGaps`，重铺会把光标丢掉）。 */
 function retuneParagraphIndents(editor: HTMLElement, indent: number): void {
-  const width = paragraphIndentStyle(indent).width;
   editor.querySelectorAll<HTMLElement>("[data-paragraph-indent]").forEach((one) => {
-    one.style.width = width;
+    // 回车（Firefox）在整章末尾补的那个 0 宽、不可编辑的占位（`paragraphBreakHTML`）不跟着缩：它只是让浏览器画出新的那一行。
+    if (one.getAttribute("contenteditable") === "false") return;
+    applyIndentStyle(one, indent);
   });
 }
 
@@ -421,7 +402,7 @@ export function enterSplitsIntoBlocks(): boolean {
  * 那一段缩两倍（80px，占位是个行内块，里面又继承一份 `text-indent`）；不可编辑就打不进去（真 Firefox 158 并排量过）。只在 Firefox 这一路出现，Chromium
  * 里不可编辑的占位会让光标掉到编辑区上（`paragraphIndentStyle` 抬头），那边走不到这里。
  */
-export function paragraphBreakHTML(fontSize: number, spacing: ParagraphSpacing, indent: number | null, atEnd: boolean): string {
+export function paragraphBreakHTML(gapHeight: number, indent: number | null, atEnd: boolean): string {
   let tail = "";
   if (indent !== null) tail = paragraphIndentNode(indent).outerHTML;
   else if (atEnd) {
@@ -429,7 +410,7 @@ export function paragraphBreakHTML(fontSize: number, spacing: ParagraphSpacing, 
     line.setAttribute("contenteditable", "false");
     tail = line.outerHTML;
   }
-  return `${paragraphGapNode(fontSize, spacing).outerHTML}\n${tail}`;
+  return `${paragraphGapNode(gapHeight).outerHTML}\n${tail}`;
 }
 
 /**
@@ -1543,7 +1524,8 @@ export function PlainTextManuscript({
   // 节拍色是作者给的数据色：深色主题下只调明暗（`theme/dataColor.ts`）。只在画标签、色带、句柄那几处换，量位置、存回去的都是原值。
   const shownData = useDataColor("paper");
   const appearance = embedded
-    ? { ...authorAppearance, fontSize: Math.round(authorAppearance.fontSize * EMBEDDED_FONT_SCALE) }
+    ? // 固定行距是 px、不跟着字号走：缩字号时它一起缩，不然小窗里一行字配一大截行距（作者 11-19 的文本设置）。
+      { ...authorAppearance, fontSize: Math.round(authorAppearance.fontSize * EMBEDDED_FONT_SCALE), lineFixed: authorAppearance.lineFixed * EMBEDDED_FONT_SCALE }
     : authorAppearance;
   const look = manuscriptLook(appearance);
   /** 不认 `each-line`、首行缩进走每段开头那个占位（`paragraphIndentStyle`）。 */
@@ -1554,8 +1536,8 @@ export function PlainTextManuscript({
    */
   const indentHelpers = indentFallback || enterSplitsIntoBlocks();
   /** Firefox 里回车插进去的那一截照此刻的排版画（`paragraphBreakHTML`）：监听只挂一次，读这一格。 */
-  const breakLookRef = useRef({ fontSize: appearance.fontSize, spacing: appearance.paragraphSpacing, indent: indentFallback ? appearance.indent : null });
-  breakLookRef.current = { fontSize: appearance.fontSize, spacing: appearance.paragraphSpacing, indent: indentFallback ? appearance.indent : null };
+  const breakLookRef = useRef({ gapHeight: look.metrics.gapHeight, indent: indentFallback ? look.metrics.textIndent : null });
+  breakLookRef.current = { gapHeight: look.metrics.gapHeight, indent: indentFallback ? look.metrics.textIndent : null };
   const [beatVisuals, setBeatVisuals] = useState<readonly BeatVisual[]>([]);
   const [liveVisuals, setLiveVisuals] = useState<readonly LiveBandVisual[]>([]);
   /** 书里还没有、另画的那几行节拍标签（`liveBeatLabels` 里的 `added`）和量到的位置。 */
@@ -1859,7 +1841,7 @@ export function PlainTextManuscript({
         if (anchor !== null && focus !== null) held = { anchor, focus };
       }
       const look = breakLookRef.current;
-      renderEditorText(editor, next, look.fontSize, look.spacing, look.indent);
+      renderEditorText(editor, next, look.gapHeight, look.indent);
       lastEditorTextRef.current = next;
       // 重铺了：组字所在的节点没了，浏览器不会再为它发 `compositionend`。
       composingRef.current = false;
@@ -1924,7 +1906,7 @@ export function PlainTextManuscript({
     if (editor === null) return;
 
     if (previousChapterRef.current !== chapterKey) {
-      renderEditorText(editor, text, appearance.fontSize, appearance.paragraphSpacing, indentFallback ? appearance.indent : null);
+      renderEditorText(editor, text, look.metrics.gapHeight, indentFallback ? look.metrics.textIndent : null);
       lastEditorTextRef.current = text;
       previousChapterRef.current = chapterKey;
       // 组字中换了章：组字所在的节点跟着整章换掉，浏览器不发 `compositionend`。
@@ -1938,7 +1920,7 @@ export function PlainTextManuscript({
     const restored = restoredText !== null && restoredText.text === text && handledRestoredRef.current !== restoredText.requestId;
     if (restored) handledRestoredRef.current = restoredText.requestId;
     applyOutsideText(editor, text, restored ? "changeEnd" : "map");
-    // 依赖里**故意不带 `appearance.fontSize` / `paragraphSpacing` / `indent`**：字号、段距、缩进变了不重铺（会把光标丢掉），
+    // 依赖里**故意不带排版那几样（`look.metrics`）**：字号、行距、段距、缩进变了不重铺（会把光标丢掉），
     // 只由下面那个 effect 把已有占位的高度（宽度）调一遍。这里读它们只是为了新铺的那一份。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [applyOutsideText, chapterKey, resetFocus, restoredText, text]);
@@ -1950,9 +1932,9 @@ export function PlainTextManuscript({
   useLayoutEffect(() => {
     const editor = editorRef.current;
     if (editor === null) return;
-    retuneParagraphGaps(editor, appearance.fontSize, appearance.paragraphSpacing);
-    if (indentFallback) retuneParagraphIndents(editor, appearance.indent);
-  }, [appearance.fontSize, appearance.paragraphSpacing, appearance.indent, indentFallback, chapterKey, text]);
+    retuneParagraphGaps(editor, look.metrics.gapHeight);
+    if (indentFallback) retuneParagraphIndents(editor, look.metrics.textIndent);
+  }, [look.metrics.gapHeight, look.metrics.textIndent, indentFallback, chapterKey, text]);
 
   /*
     节拍标签、色带、选区高亮都是量出来再绝对定位的：字挪了就得重量。换章、改字、窗口缩放之外，**「字」里会改排版的那五样**（段距、
@@ -1966,11 +1948,16 @@ export function PlainTextManuscript({
     chapterKey,
     measureBeatVisuals,
     text,
-    appearance.paragraphSpacing,
-    appearance.fontSize,
     appearance.font,
-    appearance.measure,
-    appearance.indent,
+    appearance.measureWidth,
+    // 作者 11-19 的文本设置那几样（字号、行距、段前段后、空行、缩进）：落到像素上的那几个数一个变了就重量（`textMetrics`）。
+    look.metrics.fontSize,
+    look.metrics.lineHeight,
+    look.metrics.gapHeight,
+    look.metrics.paragraphExtra,
+    look.metrics.padLeft,
+    look.metrics.padRight,
+    look.metrics.textIndent,
   ]);
 
   useEffect(() => {
@@ -2316,7 +2303,7 @@ export function PlainTextManuscript({
       const selection = window.getSelection();
       if (selection === null || selection.rangeCount === 0 || !editor.contains(selection.anchorNode)) return;
       const look = breakLookRef.current;
-      const html = paragraphBreakHTML(look.fontSize, look.spacing, look.indent, caretAtEnd(editor, selection));
+      const html = paragraphBreakHTML(look.gapHeight, look.indent, caretAtEnd(editor, selection));
       event.preventDefault();
       document.execCommand("insertHTML", false, html);
       const after = window.getSelection();
@@ -3147,10 +3134,9 @@ export function PlainTextManuscript({
           </>
         )}
         {/*
-          正文那一列多宽 ~~`max-w-[760px]`~~ 现在是作者挑的三档之一（作者 2026-09-20：
-          「宽度（也就是每一行首尾的 width 占正文面积的比例，可以选择宽、标准、窄）」）。
-          760 是「标准」那一档，同一个数。三档各自的理由写在 `appearance.ts` 的
-          `MEASURE_WIDTH` 上。
+          正文那一列多宽 ~~`max-w-[760px]`~~ ~~现在是作者挑的三档之一（作者 2026-09-20：
+          「宽度（也就是每一行首尾的 width 占正文面积的比例，可以选择宽、标准、窄）」）~~：作者 11-19 起是按 px 存的一个数
+          （`appearance.ts` 的 `measureWidth`，档位和范围在 `textLayout.ts`），760 还是「标准」那一档。
 
           ~~**底栏那个输入框也读同一个数**（`CollabDock` 的 composer 位）：这两处从来就是
           「和正文同宽」的一对~~——作者 11-14 · A：输入框挪进协作栏最底下，不再浮在中间那一栏上，不再和正文同宽。
@@ -3273,7 +3259,8 @@ export function PlainTextManuscript({
             onPaste={(event) => {
               if (readOnly) return;
               event.preventDefault();
-              const value = plainText(event.clipboardData.getData("text/plain"));
+              // 粘进来的空行去掉、每段一行，同导入一个口径（`textChange.ts` 的 `pastedText`，作者 11-19，单子 order-1119-layout-text B 第 7 条）。
+              const value = pastedText(event.clipboardData.getData("text/plain"));
               if (value !== "") document.execCommand("insertText", false, value);
             }}
             onDragStart={(event) => {
@@ -3333,7 +3320,7 @@ export function PlainTextManuscript({
             data-float-beat-label={visual.id}
             className="pointer-events-none absolute z-[4] flex items-center gap-2 px-1 py-0 text-[11px] font-medium leading-[12px] tracking-[0.08em]"
             style={{
-              top: Math.max(6, visual.rects[0].top - manuscriptLineGap(appearance.fontSize) / 2 - BEAT_LABEL_HEIGHT / 2),
+              top: Math.max(6, visual.rects[0].top - look.metrics.lineGap / 2 - BEAT_LABEL_HEIGHT / 2),
               left: visual.rects[0].left - 3,
               color: `color-mix(in srgb, ${shownData(visual.color)} 68%, var(--c-8d847a))`,
             }}
@@ -3364,7 +3351,7 @@ export function PlainTextManuscript({
               top: Math.max(
                 6,
                 visual.rects[0].top -
-                  manuscriptLineGap(appearance.fontSize) / 2 -
+                  look.metrics.lineGap / 2 -
                   BEAT_LABEL_HEIGHT / 2,
               ),
               left: visual.rects[0].left - 3,
@@ -3400,7 +3387,7 @@ export function PlainTextManuscript({
             // 整枚是新版那一侧（`DIFF_SIDE.after`）：显示旧版时连同前面那一小截线一起不画。名字那一格自己带绿底（`markClass`）。
             className={`${DIFF_SIDE.after} pointer-events-none absolute z-[4] flex items-center gap-2 px-1 py-0 text-[11px] font-medium leading-[12px] tracking-[0.08em]`}
             style={{
-              top: Math.max(6, rect.top - manuscriptLineGap(appearance.fontSize) / 2 - BEAT_LABEL_HEIGHT / 2),
+              top: Math.max(6, rect.top - look.metrics.lineGap / 2 - BEAT_LABEL_HEIGHT / 2),
               left: rect.left - 3,
             }}
           >

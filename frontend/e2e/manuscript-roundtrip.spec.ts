@@ -112,11 +112,18 @@ function expectClean(got: Awaited<ReturnType<typeof readBack>>) {
   expect(got.textContent).not.toMatch(/[　\t]/);
 }
 
-/** 打开排版面板，在某一格里点一档。 */
+/**
+ * 打开排版面板，在某一格里点一档。~~「首行缩进」那一格点「2 字」~~：作者 11-19 的文本设置里首行缩进在「特殊格式」（缺省度量值 2 字符，单子
+ * order-1119-layout-text B），那一格改成选「首行缩进」。
+ */
 async function pickSetting(page: Page, group: string, option: string) {
   await page.getByRole("button", { name: "排版设置" }).click();
   const panel = page.getByRole("group", { name: "排版" });
-  await panel.getByRole("group", { name: group }).getByRole("button", { name: option }).click();
+  if (group === "首行缩进") {
+    await panel.getByRole("combobox", { name: "特殊格式" }).selectOption("first");
+    await expect(panel.getByRole("textbox", { name: "度量值" })).toHaveValue(option.replace(" 字", ""));
+  } else await panel.getByRole("group", { name: group }).getByRole("button", { name: option, exact: true }).click();
+  // ~~按名字认（不带 exact）~~：11-19 起宽度多了「很窄」「很宽」，「窄」会认到两颗——收紧成整名相同。
   // 收起来，免得这一片盖住后面要点的东西。
   await page.keyboard.press("Escape");
 }

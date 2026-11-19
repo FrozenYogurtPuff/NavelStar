@@ -3,6 +3,19 @@ import { useSyncExternalStore } from "react";
 import { DIFF_VIEWS, type DiffView } from "./diff";
 import { sameTheme, sanitizeTheme } from "./theme/choice";
 import { DEFAULT_THEME, type ThemeChoice } from "./theme/engine";
+import {
+  DEFAULT_TEXT_LAYOUT,
+  FIRST_LINES,
+  LEGACY_MEASURE_WIDTH,
+  LEGACY_SPACING_SHARE,
+  LINE_SPACINGS,
+  TEXT_RANGES,
+  fitNumber,
+  legacySpaceAfter,
+  type FirstLine,
+  type LineSpacing,
+  type TextLayout,
+} from "./textLayout";
 
 /**
  * 「程序设置」——**跟着人走，不跟着书走**。
@@ -33,27 +46,11 @@ import { DEFAULT_THEME, type ThemeChoice } from "./theme/engine";
  * `settings/store.ts` 头上，这里照它。
  */
 
-/** 正文那一列多宽：宽 / 标准 / 窄。作者原话：「每一行首尾的 width 占正文面积的比例」。 */
-export type Measure = "wide" | "standard" | "narrow";
-
-/**
- * 三档各自的最大宽度（px）。「标准」的 760 是这一版一直在用的那个数，改宽改窄都以它为准。
- *
- * 一行多少个字才读得下去是有定论的：20px 的字，760px 的列里一行 38 个字。「宽」放到 900
- * （45 字）、「窄」收到 620（31 字），三档都落在「一行 30–45 字」这个区间里——再宽眼睛
- * 找不回行首，再窄一句话要断三次。
+/*
+ * ~~正文那一列多宽：宽 / 标准 / 窄三档（`Measure`、`MEASURE_WIDTH` 900 / 760 / 620、`MEASURES`）~~——作者 11-19「宽度可调节更多档位（包括手工设置数字）」：
+ * 换成按 px 存的一个数（`measureWidth`），档位和范围在 `textLayout.ts`（`MEASURE_PRESETS`、`TEXT_RANGES`）。老版本存的那一档升级时换成它的 px
+ * （`textLayout.ts` 的 `LEGACY_MEASURE_WIDTH`），一个像素不变。
  */
-export const MEASURE_WIDTH: Record<Measure, number> = {
-  wide: 900,
-  standard: 760,
-  narrow: 620,
-};
-
-export const MEASURES: readonly { id: Measure; label: string }[] = [
-  { id: "wide", label: "宽" },
-  { id: "standard", label: "标准" },
-  { id: "narrow", label: "窄" },
-];
 
 /**
  * 可选的正文字体。**一份列表，不是自由输入**：作者敲进去的字体名这台机器上没有的话，
@@ -99,36 +96,12 @@ export type FontId = (typeof FONTS)[number]["id"];
  * 两样管的是同一块）。「字」里那一排色块现在是正文纸面的快捷入口，老存着的那一格读到时搬一次（`theme/choice.ts` 头上）。
  */
 
-/** 可选字号。给档位不给输入框：正文字号是**这一版的行高、段间距、节拍标签都跟着走的那个数**。 */
-export const FONT_SIZES: readonly number[] = [16, 18, 20, 22, 24, 28];
-
-/** 首行缩进几个字。中文正文的惯例是 2，**默认仍旧是 0**（作者：「现在默认是0」）。 */
-export const INDENTS: readonly number[] = [0, 1, 2, 3, 4];
-
-/**
- * 段落之间多出来的那一道空隙多大：宽 / 标准 / 窄（作者 2026-09-28：「在「字」中加一个段落间距的控制，现在的可以算宽，再来一个标准和
- * 窄」）。**默认「宽」= 改之前的样子**（CONTROL 定：不主动改作者眼前的排版）。
+/*
+ * ~~可选字号 `FONT_SIZES`（16–28 六档，「给档位不给输入框」）、首行缩进 `INDENTS`（0–4 字）、段距三档 `ParagraphSpacing` / `PARAGRAPH_SPACINGS` /
+ * `PARAGRAPH_SPACING_SHARE`~~——作者 11-19：「可以调节字号（支持手工输入）……参考 Word 的段落设置，可支持手工设置缩进，首行缩进，段落间距、行距。这些都要
+ * 支持手工设置数字，取代现在粗糙简陋的文本设置」（单子 order-1119-layout-text B）。原来「给档位不给输入框」怕的是填进一个屏幕上看不出错的值：现在每一格
+ * 都有范围，越界当场夹回来、面板上照实说（`textLayout.ts` 的 `TEXT_RANGES` / `fitNumber`）。新的几格和换算都在 `textLayout.ts`。
  */
-export type ParagraphSpacing = "wide" | "standard" | "narrow";
-
-export const PARAGRAPH_SPACINGS: readonly { id: ParagraphSpacing; label: string }[] = [
-  { id: "wide", label: "宽" },
-  { id: "standard", label: "标准" },
-  { id: "narrow", label: "窄" },
-];
-
-/**
- * 三档各是「宽」的几成。**存比例不存 px**：多出来的那一道本来就是按字号算的（行间那道空隙，`PlainTextManuscript` 的
- * `manuscriptParagraphGap`），三档都是它的几成，换字号时段距跟着走——同「首行缩进存字数」一个道理。
- *
- * 20px 字号下：宽 14px、标准 7px、窄 4px（3.5 取整）；加上行间本来那道 14px，段与段之间看得见的空隙是 28 / 21 / 18。
- * **「窄」不取 0**：那样段落之间和折行一样宽，作者 09-20 抱怨的「看不出哪一行是换行，哪一行是 line wrap」会原样回来。
- */
-export const PARAGRAPH_SPACING_SHARE: Record<ParagraphSpacing, number> = {
-  wide: 1,
-  standard: 0.5,
-  narrow: 0.25,
-};
 
 export type Appearance = {
   /**
@@ -153,18 +126,37 @@ export type Appearance = {
    */
   rightWidthMigrated: boolean;
   font: FontId;
+  /** 字号（px，整数，`TEXT_RANGES.fontSize`）。行高、段距、节拍标签都跟着它走。 */
   fontSize: number;
-  measure: Measure;
+  /** 正文那一列最宽多少 px（`TEXT_RANGES.measureWidth`）。~~`measure` 三档~~。 */
+  measureWidth: number;
   /**
    * 主题（单子 order-themes 第 2–4 节，作者 11-15 批）：选的哪一套预设，或者「自定义」五项。跟着这台电脑这个浏览器、不跟着书走，同字号、栏宽（单子第 4 节
    * 「照 appearance.ts 的规矩」）。~~`background` 正文背景那一格~~并进了这里的「正文纸面」（`theme/choice.ts`）。背景图本身太大，存在 IndexedDB
    * （`theme/themeImage.ts`），这里只记透明度。
    */
   theme: ThemeChoice;
-  /** 首行缩进**几个字**（不是 px）：换字号时缩进跟着字走，所以存的是字数，用 `em` 画。 */
-  indent: number;
-  /** 段距那一档（`PARAGRAPH_SPACING_SHARE`）。 */
-  paragraphSpacing: ParagraphSpacing;
+  /*
+    正文排版的段落那几格（作者 11-19 附图：Word「段落」对话框，单子 order-1119-layout-text B）。~~`indent` 首行缩进几个字、`paragraphSpacing` 段距三档~~。
+    缩进都存**几个字**（不是 px）：换字号时缩进跟着字走，用 `em` 画。怎么落到像素上见 `textLayout.ts` 的 `textMetrics`。
+  */
+  /** 文本之前缩进几个字（左边）。 */
+  indentBefore: number;
+  /** 文本之后缩进几个字（右边）。 */
+  indentAfter: number;
+  /** 特殊格式：无 / 首行缩进 / 悬挂缩进。 */
+  firstLine: FirstLine;
+  /** 特殊格式那一格缩几个字（选「无」时留着，换回来还是这个数）。 */
+  firstLineChars: number;
+  /** 段前、段后几行（一行 = 单倍行距那一行，`textLayout.ts` 的 `oneLinePx`）。 */
+  spaceBefore: number;
+  spaceAfter: number;
+  /** 行距那一种；多倍的倍数、固定值的 px 各存一格，换来换去各自留着。 */
+  lineSpacing: LineSpacing;
+  lineMultiple: number;
+  lineFixed: number;
+  /** 段落间显示空行：只是显示时段与段之间多空一行，**不往正文里加任何字**（复制、导出、字数、AI 读到的都不变）。缺省不勾。 */
+  blankLineBetween: boolean;
   /**
    * 协作那一格上半（上下文卡 + live mode 面板）最多占这一格多高，**按这一格的比例**存（作者 2026-09-26：「这个上半部分和下半部分的栏
    * 之间的分割线，也变成可以上下拖拽调整高度的」）。`null` = 默认，最多一半（作者 2026-09-17 定的）。
@@ -253,11 +245,9 @@ export const DEFAULT_APPEARANCE: Appearance = {
   rightWidth: 400,
   rightWidthMigrated: true,
   font: "serif",
-  fontSize: 20,
-  measure: "standard",
   theme: DEFAULT_THEME,
-  indent: 0,
-  paragraphSpacing: "wide",
+  // 正文排版那几格：和改之前缺省那一份一模一样的样子（`textLayout.ts` 的 `DEFAULT_TEXT_LAYOUT`）。
+  ...DEFAULT_TEXT_LAYOUT,
   collabSplit: null,
   panesSwapped: false,
   rightWidthSwapped: null,
@@ -393,24 +383,10 @@ function sanitize(raw: unknown): Appearance {
       FONTS.map((one) => one.id),
       DEFAULT_APPEARANCE.font,
     ),
-    fontSize: FONT_SIZES.includes(value.fontSize as number)
-      ? (value.fontSize as number)
-      : DEFAULT_APPEARANCE.fontSize,
-    measure: pick(
-      "measure",
-      MEASURES.map((one) => one.id),
-      DEFAULT_APPEARANCE.measure,
-    ),
+    // 正文排版那几格：新的认新的；老版本存的（宽度三档、首行缩进、段距三档）换算过来，一个像素不变（`sanitizeTextLayout`）。
+    ...sanitizeTextLayout(value),
     // 老版本存的是正文背景 `background`（纸白 / 纯白 / 米黄 / 豆绿 / 夜间）：没存过主题时搬成「自定义」的正文纸面（`theme/choice.ts`）。
     theme: sanitizeTheme(value.theme, value.background),
-    indent: INDENTS.includes(value.indent as number)
-      ? (value.indent as number)
-      : DEFAULT_APPEARANCE.indent,
-    paragraphSpacing: pick(
-      "paragraphSpacing",
-      PARAGRAPH_SPACINGS.map((one) => one.id),
-      DEFAULT_APPEARANCE.paragraphSpacing,
-    ),
     collabSplit:
       typeof value.collabSplit === "number" &&
       Number.isFinite(value.collabSplit) &&
@@ -456,6 +432,56 @@ function sanitize(raw: unknown): Appearance {
       DEFAULT_APPEARANCE.railPosition,
     ),
   };
+}
+
+/**
+ * 正文排版那几格过筛（单子 order-1119-layout-text B 第 1–3 条）。存着新的那一格就认它（不是数的、越界的掉回缺省）；没有那一格的是老版本存的，
+ * 从老的几格换算（`textLayout.ts` 头上「升级」那一段），屏幕上一个像素不变：
+ * - 字号：老的六档都在新范围里，原样；
+ * - 宽度：`measure` 那一档换成它的 px（宽 900 / 标准 760 / 窄 620）；
+ * - 首行缩进：`indent` 1–4 换成「首行缩进 N 字符」，0（缺省）是「无」；
+ * - 段距：`paragraphSpacing` 那一档在这个字号下的 px 换成「段后几行」（`legacySpaceAfter`），段前 0；
+ * - 行距「1.5 倍」（= 原来的 2.15），文本之前 / 之后 0，不勾「段落间显示空行」。
+ */
+function sanitizeTextLayout(value: Record<string, unknown>): TextLayout {
+  const has = (key: string) => Object.prototype.hasOwnProperty.call(value, key);
+  // 存着的数越界、不是数：掉回缺省（同别的几格「读回来过筛」）。面板上手填越界是夹回范围（`NumberField`），存下的永远在范围里，越界的只会是写坏了的。
+  const number = (key: keyof typeof TEXT_RANGES & keyof TextLayout, fallback: number) => {
+    const fit = fitNumber(TEXT_RANGES[key], value[key]);
+    return fit === null || fit.clamped !== null ? fallback : fit.value;
+  };
+  const fontSize = number("fontSize", DEFAULT_TEXT_LAYOUT.fontSize);
+  const legacyMeasure = LEGACY_MEASURE_WIDTH[value.measure as keyof typeof LEGACY_MEASURE_WIDTH] ?? DEFAULT_TEXT_LAYOUT.measureWidth;
+  const legacyIndent = typeof value.indent === "number" && Number.isInteger(value.indent) && value.indent >= 1 && value.indent <= 4 ? value.indent : 0;
+  const legacySpacing = (Object.keys(LEGACY_SPACING_SHARE) as (keyof typeof LEGACY_SPACING_SHARE)[]).includes(value.paragraphSpacing as keyof typeof LEGACY_SPACING_SHARE)
+    ? (value.paragraphSpacing as keyof typeof LEGACY_SPACING_SHARE)
+    : "wide";
+  const firstLine: FirstLine = FIRST_LINES.some((one) => one.id === value.firstLine)
+    ? (value.firstLine as FirstLine)
+    : has("firstLine")
+      ? DEFAULT_TEXT_LAYOUT.firstLine
+      : legacyIndent > 0
+        ? "first"
+        : "none";
+  return {
+    fontSize,
+    measureWidth: has("measureWidth") ? number("measureWidth", DEFAULT_TEXT_LAYOUT.measureWidth) : legacyMeasure,
+    indentBefore: number("indentBefore", DEFAULT_TEXT_LAYOUT.indentBefore),
+    indentAfter: number("indentAfter", DEFAULT_TEXT_LAYOUT.indentAfter),
+    firstLine,
+    firstLineChars: has("firstLineChars") ? number("firstLineChars", DEFAULT_TEXT_LAYOUT.firstLineChars) : legacyIndent > 0 ? legacyIndent : DEFAULT_TEXT_LAYOUT.firstLineChars,
+    spaceBefore: number("spaceBefore", DEFAULT_TEXT_LAYOUT.spaceBefore),
+    spaceAfter: has("spaceAfter") ? number("spaceAfter", DEFAULT_TEXT_LAYOUT.spaceAfter) : legacySpaceAfter(fontSize, legacySpacing),
+    lineSpacing: LINE_SPACINGS.some((one) => one.id === value.lineSpacing) ? (value.lineSpacing as LineSpacing) : DEFAULT_TEXT_LAYOUT.lineSpacing,
+    lineMultiple: number("lineMultiple", DEFAULT_TEXT_LAYOUT.lineMultiple),
+    lineFixed: number("lineFixed", DEFAULT_TEXT_LAYOUT.lineFixed),
+    // 只认 `true`：写坏了的值当不勾（同 `panesSwapped`）。
+    blankLineBetween: value.blankLineBetween === true,
+  };
+}
+
+function sameTextLayout(a: TextLayout, b: TextLayout): boolean {
+  return (Object.keys(DEFAULT_TEXT_LAYOUT) as (keyof TextLayout)[]).every((key) => a[key] === b[key]);
 }
 
 function widenedRightWidth(value: Record<string, unknown>): number {
@@ -554,11 +580,8 @@ export function setAppearance(patch: Partial<Appearance>): void {
     next.rightWidth === current.rightWidth &&
     next.rightWidthMigrated === current.rightWidthMigrated &&
     next.font === current.font &&
-    next.fontSize === current.fontSize &&
-    next.measure === current.measure &&
+    sameTextLayout(next, current) &&
     sameTheme(next.theme, current.theme) &&
-    next.indent === current.indent &&
-    next.paragraphSpacing === current.paragraphSpacing &&
     next.collabSplit === current.collabSplit &&
     next.panesSwapped === current.panesSwapped &&
     next.rightWidthSwapped === current.rightWidthSwapped &&

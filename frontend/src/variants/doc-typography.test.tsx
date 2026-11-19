@@ -65,7 +65,8 @@ function mount(surface: "plan" | "world" | "write") {
   );
 }
 
-const SIX = ["字体", "字号", "宽度", "背景", "首行缩进", "段距"];
+// ~~「首行缩进」「段距」两行~~：作者 11-19 的文本设置换成「缩进」「间距」两块（单子 order-1119-layout-text B），别的四行照旧。
+const SIX = ["字体", "字号", "宽度", "背景", "缩进", "间距"];
 
 /** 在这一块里打开「字」，挑 24 号，回来时那一片还开着。 */
 function pickSize24In(region: HTMLElement) {

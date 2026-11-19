@@ -43,14 +43,22 @@ async function openChapter(page: Page) {
   await expect(page.locator('button[aria-label^="调整节拍「"]').first()).toBeVisible();
 }
 
-/** 「字」面板（排版设置）里某一行挑一档，再把面板收起来。 */
+/**
+ * 「字」面板（排版设置）里某一行挑一档，再把面板收起来。~~「首行缩进」那一行挑「2 字」~~：作者 11-19 的文本设置里首行缩进在「特殊格式」（无 / 首行缩进 /
+ * 悬挂缩进 + 度量值，缺省 2 字符，单子 order-1119-layout-text B），那一行改成选「首行缩进」、看度量值是 2。
+ */
 async function pick(page: Page, row: "宽度" | "字号" | "首行缩进", choice: string) {
   const toggle = page.getByRole("button", { name: "排版设置" });
   await toggle.click();
   const panel = page.getByRole("group", { name: "排版" });
-  const button = panel.getByRole("group", { name: row }).getByRole("button", { name: choice, exact: true });
-  await button.click();
-  await expect(button).toHaveAttribute("aria-pressed", "true");
+  if (row === "首行缩进") {
+    await panel.getByRole("combobox", { name: "特殊格式" }).selectOption("first");
+    await expect(panel.getByRole("textbox", { name: "度量值" })).toHaveValue(choice.replace(" 字", ""));
+  } else {
+    const button = panel.getByRole("group", { name: row }).getByRole("button", { name: choice, exact: true });
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+  }
   await toggle.click();
   await expect(panel).toBeHidden();
 }

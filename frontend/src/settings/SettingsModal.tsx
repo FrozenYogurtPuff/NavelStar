@@ -4,6 +4,7 @@ import { Glyph } from "../ui";
 import { focusables, trapTarget } from "./focusTrap";
 import { LAYER } from "../layers";
 import { AppearancePanel } from "./AppearancePanel";
+import { TypographySettingsPanel } from "./TypographySettingsPanel";
 import { DeveloperPanel } from "./DeveloperPanel";
 import { ModelPanel } from "./ModelPanel";
 import { PersonaPanel } from "./PersonaPanel";
@@ -168,6 +169,7 @@ export function SettingsModal({ initialCategory = "model", onClose }: SettingsMo
             {/* 「开发者」（单子 order-debug-mode 第 1 节）：书架上的设置框里也有。 */}
             {active === "developer" && <DeveloperPanel />}
             {active === "appearance" && <AppearancePanel />}
+            {active === "typography" && <TypographySettingsPanel />}
           </div>
         </div>
       </div>

@@ -83,7 +83,7 @@ function layers(text: HTMLElement) {
 
 describe("live 预览里的 diff 跟着「字」走（真组合）", () => {
   it("字号 24、首行缩进 2、段距窄、宽度宽：进 live 看一条正文改动，diff 那一块和平时正文逐项一样", async () => {
-    setAppearance({ fontSize: 24, indent: 2, paragraphSpacing: "narrow", measure: "wide" });
+    setAppearance({ fontSize: 24, firstLine: "first", firstLineChars: 2, spaceAfter: 0.12, measureWidth: 900 });
     stub();
     render(
       <SessionProvider work={single} initialSurface="write">

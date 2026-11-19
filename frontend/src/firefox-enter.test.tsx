@@ -164,7 +164,7 @@ describe("Firefox 里按回车：正文那串字正好多一个 \\n", () => {
   it("夹具（真 Firefox 109、缩进 2、不认 each-line）：同上；插进去的那一截带着缩进占位，光标落在占位后面（接着打的字不进占位）", () => {
     asBrowser(FF109.ua);
     withoutEachLine();
-    act(() => setAppearance({ indent: Number(FF109.indent) }));
+    act(() => setAppearance({ firstLine: "first", firstLineChars: Number(FF109.indent) }));
     const calls = stubExecCommand();
     const { editor, onTextChange } = renderEditor(FF109.before.innerText);
     expect(editor.innerHTML).toBe(FF109.before.html);
@@ -203,8 +203,9 @@ describe("Firefox 里按回车：正文那串字正好多一个 \\n", () => {
     caretIn(editor, "丙段子丑寅卯。", 7);
     expect(pressEnter(editor)).toBe(true);
     expect(calls.map(([command]) => command)).toEqual(["insertHTML"]);
-    expect(paragraphBreakHTML(20, "wide", null, true)).toContain('data-paragraph-indent=""');
-    expect(paragraphBreakHTML(20, "wide", null, false)).not.toContain("data-paragraph-indent");
+    // ~~`paragraphBreakHTML(20, "wide", …)`~~：11-19 起传的是占位多高（20px 缺省：行盒 43 + 段后 14 = 57）。
+    expect(paragraphBreakHTML(57, null, true)).toContain('data-paragraph-indent=""');
+    expect(paragraphBreakHTML(57, null, false)).not.toContain("data-paragraph-indent");
     expect(onTextChange.mock.calls.at(-1)?.[0]).toBe(`${FF158.before.innerText}\n`);
     const indent = editor.querySelector<HTMLElement>("[data-paragraph-indent]")!;
     expect(indent.style.width).toBe("0em");

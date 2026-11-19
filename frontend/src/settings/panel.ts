@@ -59,7 +59,7 @@ export type SettingsScope = "work" | "home";
 
 /** 左侧分类。**由数组驱动**：加一项是加数据，不是改结构（design 8.7）。 */
 // ~~`"collab"`~~：「协作」那一类单 32 整个拿掉了（里面只有那两项设置）。
-export type SettingsCategoryId = "appearance" | "model" | "works" | "rules" | "skills" | "persona" | "developer";
+export type SettingsCategoryId = "appearance" | "typography" | "model" | "works" | "rules" | "skills" | "persona" | "developer";
 
 /**
  * 打开设置框以后落到哪一节（单子 order-compaction-fix：对话底下「窗口太小」那一句的「前往设置」）。
@@ -123,9 +123,18 @@ export const SKILLS_CATEGORY_LABEL = "技能";
 /** 「外观」（主题）这两个字只有这一份：设置页列表栏、书架设置框、别处指路都用它。 */
 export const APPEARANCE_CATEGORY_LABEL = "外观";
 
+/**
+ * 「正文排版」（作者 11-19：「这一部分可以也同步在设置中提供，双方共享相同的设置值」，单子 order-1119-layout-text B 第 1 条）：正文工具栏「字」那一片的
+ * 同一套（`TextSettings.tsx`），读写同一份值。单开一类、不塞进「外观」：外观那一类讲的是颜色（主题），这一套是排字（字号、缩进、间距），十来格加一块预览，
+ * 放进外观要往下翻一屏才找得到。跟着这台电脑，主页和书里都画。
+ */
+export const TYPOGRAPHY_CATEGORY_LABEL = "正文排版";
+
 export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   // 外观（主题，单子 order-themes 第 4 节，作者 11-15 批）：「通用 · 所有书都用这一份」那一组的第一类；跟着这台电脑（`appearance.ts`），主页和书里都画。
   { id: "appearance", label: APPEARANCE_CATEGORY_LABEL },
+  // 正文排版（单子 order-1119-layout-text B 第 1 条）：紧跟外观。
+  { id: "typography", label: TYPOGRAPHY_CATEGORY_LABEL },
   { id: "model", label: "模型" },
   { id: "works", label: WORKS_CATEGORY_LABEL },
   { id: "rules", label: RULES_CATEGORY_LABEL, bookBound: true },
@@ -150,7 +159,8 @@ export const SETTINGS_PAGE_GROUPS: readonly { readonly key: "book" | "general"; 
   { key: "book", title: "本书", ids: ["rules"] },
   // 「开发者」排在通用那一组最后（单子 order-debug-mode 第 1 节）。
   // 「外观」排在通用那一组最前（单子 order-themes 第 4 节）。
-  { key: "general", title: "通用 · 所有书都用这一份", ids: ["appearance", "model", "skills", "persona", "works", "developer"] },
+  // 「正文排版」紧跟「外观」（单子 order-1119-layout-text B 第 1 条）。
+  { key: "general", title: "通用 · 所有书都用这一份", ids: ["appearance", "typography", "model", "skills", "persona", "works", "developer"] },
 ];
 
 /**
@@ -159,6 +169,7 @@ export const SETTINGS_PAGE_GROUPS: readonly { readonly key: "book" | "general"; 
  */
 export const SETTINGS_SECTION_TITLES: Readonly<Record<SettingsCategoryId, readonly string[]>> = {
   appearance: ["主题", "自定义", "主配色", "正文纸面", "最左栏", "强调色", "背景图", "深色"],
+  typography: ["字体", "字号", "宽度", "缩进", "首行缩进", "悬挂缩进", "段前", "段后", "行距", "段落间显示空行", "预览"],
   model: ["服务商档案", "对话模型", "正文模型", "索引层", "上下文窗口设置", "启用的模型", "思考深度"],
   rules: ["适用范围", "新的写作守则"],
   skills: ["技能文件夹", "重新读取"],

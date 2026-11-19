@@ -186,11 +186,17 @@ test("正文：「字」里的段距三档——宽 > 标准 > 窄，窄也比�
       ].sort((a, b) => a - b);
       return { within: tops[1] - tops[0], across: tops[tops.length - 1] - tops[tops.length - 2], lines: tops.length };
     });
+  /*
+    ~~「段距」一行点「宽 / 标准 / 窄」~~：作者 11-19 的文本设置里段距是「段后」几行（单子 order-1119-layout-text B）。三档换成它们在 20px 下的那个数
+    （`textLayout.ts` 的 `legacySpaceAfter`：宽 0.5、标准 0.25、窄 0.15 行，取整正好是原来的 14 / 7 / 4px），判据一个不改。
+  */
+  const SPACE_AFTER: Record<string, string> = { 宽: "0.5", 标准: "0.25", 窄: "0.15" };
   const pick = async (label: string) => {
     await page.getByRole("button", { name: "排版设置" }).click();
-    const row = page.getByRole("group", { name: "段距" });
-    await row.getByRole("button", { name: label, exact: true }).click();
-    await expect(row.getByRole("button", { name: label, exact: true })).toHaveAttribute("aria-pressed", "true");
+    const field = page.getByRole("group", { name: "排版" }).getByRole("textbox", { name: "段后" });
+    await field.fill(SPACE_AFTER[label]);
+    await field.press("Enter");
+    await expect(field).toHaveValue(SPACE_AFTER[label]);
     await page.keyboard.press("Escape");
     return measure();
   };

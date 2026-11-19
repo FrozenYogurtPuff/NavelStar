@@ -324,10 +324,12 @@ test("设置：列表栏两组（本书 · 写作守则；通用 · 模型 / 技
   await openSettings(page);
   await expect(page.locator('[data-settings-group="book"] [data-settings-name]')).toHaveText(["写作守则"]);
   // 「开发者」（单子 order-debug-mode 第 1 节，11-16）排在通用那一组最后；「外观」（主题，单子 order-themes 第 4 节，11-17）排在最前。
-  await expect(page.locator('[data-settings-group="general"] [data-settings-name]')).toHaveText(["外观", "模型", "技能", "智能体人设", "作品文件夹", "开发者"]);
+  // 「正文排版」（单子 order-1119-layout-text B 第 1 条，11-19）紧跟「外观」。
+  await expect(page.locator('[data-settings-group="general"] [data-settings-name]')).toHaveText(["外观", "正文排版", "模型", "技能", "智能体人设", "作品文件夹", "开发者"]);
   for (const [id, title] of [
     ["rules", "写作守则"],
     ["appearance", "外观"],
+    ["typography", "正文排版"],
     ["model", "模型"],
     ["skills", "技能"],
     ["persona", "智能体人设"],
@@ -373,7 +375,8 @@ test("书架上的设置：照旧是框、叫「设置」，只有通用五类�
   await expect(dialog).toBeVisible();
   const nav = dialog.getByRole("navigation", { name: "设置分类" });
   // 「外观」（主题，单子 order-themes 第 4 节：书架页那个设置弹窗里也有）排最前；打开照旧落在「作品文件夹」。
-  await expect(nav.getByRole("button")).toHaveText(["外观", "模型", "作品文件夹", "技能", "智能体人设", "开发者"]);
+  // 「正文排版」（11-19）紧跟「外观」，书架上的框里也有（跟着这台电脑）。
+  await expect(nav.getByRole("button")).toHaveText(["外观", "正文排版", "模型", "作品文件夹", "技能", "智能体人设", "开发者"]);
   await expect(nav.getByRole("button", { name: "作品文件夹", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(dialog.getByLabel("作品文件夹的路径")).toBeVisible();
 
@@ -385,6 +388,7 @@ test("书架上的设置：照旧是框、叫「设置」，只有通用五类�
     ["作品文件夹", (box) => box.getByLabel("作品文件夹的路径")],
     ["开发者", (box) => box.getByRole("switch", { name: "开发者模式" })],
     ["外观", (box) => box.locator("[data-appearance-panel]")],
+    ["正文排版", (box) => box.locator("[data-typography-panel]")],
   ];
   for (const [label, panel] of opens) {
     await nav.getByRole("button", { name: label, exact: true }).click();

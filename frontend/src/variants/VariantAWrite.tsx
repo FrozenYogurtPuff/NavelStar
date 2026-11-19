@@ -23,7 +23,7 @@ import {
 import { createPortal } from "react-dom";
 import { settingsDropImpacts, type SettingsDropImpacts } from "../settingsDropImpact";
 import { useDraftHistory } from "../draftHistory";
-import { plainText } from "../textChange";
+import { pastedText } from "../textChange";
 import { FindReplaceBar } from "../FindReplaceBar";
 import { ManuscriptToolbar } from "../ManuscriptToolbar";
 import { beatCharacterCount, CHARACTER_COUNT_RULE, manuscriptCharacterCount, quotedText } from "../manuscript";
@@ -8512,7 +8512,9 @@ export function WriteSurface() {
   const pasteAtCaret = (raw: string) => {
     if (selection === null) return;
     // 剪贴板里的 `\r\n`、`\r` 换成 `\n`（`plainText`）：这一路不经浏览器插字，`\r` 不换就原样存进书里（单子 order-fe-editor-b2 第四条）。
-    const value = plainText(raw);
+    // 再去掉粘进来的空行、每段一行，同导入一个口径（`pastedText`，作者 11-19，单子 order-1119-layout-text B 第 7 条）；全是空白就什么都不贴。
+    const value = pastedText(raw);
+    if (value === "") return;
     const nextText =
       text.slice(0, selection.from) + value + text.slice(selection.to);
     // 贴在哪儿是确知的：选区那一截换成剪贴板里的字（单 36 · R14，节拍交界上贴的两段照位置归节拍）。

@@ -73,7 +73,7 @@ function caretAt(node: Node, offset: number) {
 
 describe("首行缩进 · 认 each-line 的浏览器（原路）", () => {
   it("照旧写 Nem each-line，一个占位都不插", () => {
-    act(() => setAppearance({ indent: 2 }));
+    act(() => setAppearance({ firstLine: "first", firstLineChars: 2 }));
     const { editor } = renderEditor();
     expect(CSS.supports("text-indent", "1em each-line")).toBe(true);
     expect(editor.style.textIndent).toBe("2em each-line");
@@ -85,7 +85,7 @@ describe("首行缩进 · 认 each-line 的浏览器（原路）", () => {
 describe("首行缩进 · 不认 each-line 的浏览器（兜底）", () => {
   it("text-indent 只写 Nem（缩整块第一行）；别的每段开头一个不含字的占位：宽 N em、高 0；三条取字路一字不差", () => {
     withoutEachLine();
-    act(() => setAppearance({ indent: 2 }));
+    act(() => setAppearance({ firstLine: "first", firstLineChars: 2 }));
     const { editor } = renderEditor();
     expect(editor.style.textIndent).toBe("2em");
     // 第二段、第三段（空行后）、第四段开头各一个；末尾那个换行后面没字，不补。
@@ -109,14 +109,14 @@ describe("首行缩进 · 不认 each-line 的浏览器（兜底）", () => {
 
   it("「字」里改缩进：占位只改宽、不重铺（还是那几个节点）；改成 0 字宽 0、不写 text-indent", () => {
     withoutEachLine();
-    act(() => setAppearance({ indent: 2 }));
+    act(() => setAppearance({ firstLine: "first", firstLineChars: 2 }));
     const { editor } = renderEditor();
     const placed = indents(editor);
-    act(() => setAppearance({ indent: 4 }));
+    act(() => setAppearance({ firstLine: "first", firstLineChars: 4 }));
     expect(indents(editor)).toEqual(placed);
     expect(placed.map((one) => one.style.width)).toEqual(["4em", "4em", "4em"]);
     expect(editor.style.textIndent).toBe("4em");
-    act(() => setAppearance({ indent: 0 }));
+    act(() => setAppearance({ firstLine: "none" }));
     expect(indents(editor)).toEqual(placed);
     expect(placed.map((one) => one.style.width)).toEqual(["0em", "0em", "0em"]);
     expect(editor.style.textIndent).toBe("");
@@ -124,7 +124,7 @@ describe("首行缩进 · 不认 each-line 的浏览器（兜底）", () => {
 
   it("光标停在占位前面（Firefox 109 回到行首）：挪到它后面；偏移、报上去的那一处都不变", () => {
     withoutEachLine();
-    act(() => setAppearance({ indent: 2 }));
+    act(() => setAppearance({ firstLine: "first", firstLineChars: 2 }));
     const { editor, onSelectionChange } = renderEditor();
     const second = textNodeWith(editor, "第二段");
     const separator = second.previousSibling!.previousSibling!;
@@ -148,7 +148,7 @@ describe("首行缩进 · 不认 each-line 的浏览器（兜底）", () => {
 
   it("段首退格：两段之间只有一个换行——占位先拿掉（浏览器再删换行，段并上来不留一截空白）；隔着空行的那一段不拿", () => {
     withoutEachLine();
-    act(() => setAppearance({ indent: 2 }));
+    act(() => setAppearance({ firstLine: "first", firstLineChars: 2 }));
     const { editor } = renderEditor();
     act(() => {
       editor.focus();
@@ -165,7 +165,7 @@ describe("首行缩进 · 不认 each-line 的浏览器（兜底）", () => {
 
   it("段尾 Delete：后面隔着那一个换行的占位先拿掉；隔着空行的不拿", () => {
     withoutEachLine();
-    act(() => setAppearance({ indent: 2 }));
+    act(() => setAppearance({ firstLine: "first", firstLineChars: 2 }));
     const { editor } = renderEditor();
     const third = textNodeWith(editor, "第三段");
     act(() => {
@@ -183,7 +183,7 @@ describe("首行缩进 · 不认 each-line 的浏览器（兜底）", () => {
 
   it("组字中的退格归输入法：不碰占位", () => {
     withoutEachLine();
-    act(() => setAppearance({ indent: 2 }));
+    act(() => setAppearance({ firstLine: "first", firstLineChars: 2 }));
     const { editor } = renderEditor();
     act(() => {
       editor.focus();
@@ -196,7 +196,7 @@ describe("首行缩进 · 不认 each-line 的浏览器（兜底）", () => {
 
   it("合了段（浏览器删掉了那个换行）占位落到一行中间：交字那一下当场拿掉，交上去的字一个不多", () => {
     withoutEachLine();
-    act(() => setAppearance({ indent: 2 }));
+    act(() => setAppearance({ firstLine: "first", firstLineChars: 2 }));
     const onTextChange = vi.fn();
     render(
       <PlainTextManuscript chapterKey="c1" chapterTitle="第一章" text={TEXT} resetSelectionToken={0} beatBands={NO_BEATS} onTextChange={onTextChange} />,
@@ -214,7 +214,7 @@ describe("首行缩进 · 不认 each-line 的浏览器（兜底）", () => {
   it("diff 视图读同一份：每段开头同样一个占位，取出来的字一个不多；认 each-line 时一个都没有", () => {
     const before = "第一段写得长一些。\n第二段。\n\n第三段。";
     const after = "第一段写得短些。\n第二段。\n\n第三段。";
-    act(() => setAppearance({ indent: 2 }));
+    act(() => setAppearance({ firstLine: "first", firstLineChars: 2 }));
     const { unmount } = render(<PreviewManuscript before={before} after={after} />);
     expect(indents(screen.getByLabelText("正文预览"))).toHaveLength(0);
     unmount();

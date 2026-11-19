@@ -220,8 +220,10 @@ describe("左侧分类", () => {
     // ~~四项~~ 11-12 加了「AI 人设」（单子 order-fe-persona）。~~五项~~ 11-16 加了「开发者」（单子 order-debug-mode 第 1 节，排最后）。
     // ~~六项~~ 11-17 加了「外观」（主题，单子 order-themes 第 4 节：「通用 · 所有书都用这一份」那一组的第一类）。「模型」承重的那两处（设置框
     // `initialCategory` 缺省、停用态「去设置里配」）都是按 id 点名落到「模型」，不靠它排第一：框打开照旧停在「模型」上（`SettingsModal.test.tsx`）。
+    // ~~七项~~ 11-19 加了「正文排版」（单子 order-1119-layout-text B 第 1 条：正文工具栏「字」那一套在设置里也有一份），紧跟「外观」。
     expect(SETTINGS_CATEGORIES.map((category) => category.id)).toEqual([
       "appearance",
+      "typography",
       "model",
       "works",
       "rules",
@@ -230,7 +232,8 @@ describe("左侧分类", () => {
       "developer",
     ]);
     expect(SETTINGS_CATEGORIES.map((category) => category.label)).not.toContain("协作");
-    expect(SETTINGS_CATEGORIES[2].label).toBe(WORKS_CATEGORY_LABEL);
+    // ~~`SETTINGS_CATEGORIES[2]`~~：前面多了「正文排版」，作品文件夹挪到第 4 个。
+    expect(SETTINGS_CATEGORIES[3].label).toBe(WORKS_CATEGORY_LABEL);
   });
 
   it("**没有**灰掉的占位分类", () => {
@@ -261,8 +264,10 @@ describe("左侧分类", () => {
     // 「技能」留着：技能跟着人走。~~只有清单里写作守则那一项跟着书走~~：作者 10-11 把那一项从技能列表里拿掉了（`skillsShown`）。
     // 「AI 人设」也留着：人设存在用户设置里，跟着人走。「开发者」也留着（跟着这台电脑，单子 order-debug-mode 第 1 节「书架上的设置弹窗里也有」）。
     // 「外观」也留着（跟着这台电脑，单子 order-themes 第 4 节「书架页那个设置弹窗里也有」）。
+    // 「正文排版」也留着（跟着这台电脑，同「外观」）。
     expect(categoriesFor("home").map((category) => category.id)).toEqual([
       "appearance",
+      "typography",
       "model",
       "works",
       "skills",

@@ -5,6 +5,7 @@ import { Glyph } from "../ui";
 import { LeftRail } from "../variants/LeftRail";
 import { LIST_ROW, LIST_ROW_NAME, LIST_ROW_OFF, LIST_ROW_ON, ListHead, ListNote, ListSearch, ListSection } from "../variants/ListSkeleton";
 import { AppearancePanel } from "./AppearancePanel";
+import { TypographySettingsPanel } from "./TypographySettingsPanel";
 import { DeveloperPanel } from "./DeveloperPanel";
 import { ModelPanel } from "./ModelPanel";
 import {
@@ -32,6 +33,8 @@ export const LANDING_WAIT_MS = 10_000;
 const CATEGORY_GLYPH: Readonly<Record<SettingsCategoryId, string>> = {
   // 「外观」：一块调色盘（`ui.tsx` 的 `palette`）。
   appearance: "palette",
+  // 「正文排版」：同正文工具栏「排版设置」那一颗（`ui.tsx` 的 `typography`）。
+  typography: "typography",
   rules: "file",
   model: "sparkle",
   skills: "pen",
@@ -193,6 +196,7 @@ export function SettingsPage({ mainStyle }: { mainStyle?: CSSProperties }) {
             {activeCategory.id === "persona" && <PersonaPanel />}
             {activeCategory.id === "developer" && <DeveloperPanel />}
             {activeCategory.id === "appearance" && <AppearancePanel />}
+            {activeCategory.id === "typography" && <TypographySettingsPanel />}
           </div>
         </div>
       </div>

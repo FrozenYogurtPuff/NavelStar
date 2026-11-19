@@ -215,7 +215,7 @@ describe("正文预览 · 排版跟着「字」走", () => {
 
   it("字号 24、首行缩进 2、段距窄、宽度宽、楷体、夜间：预览和正文逐项一样", () => {
     act(() =>
-      setAppearance({ fontSize: 24, indent: 2, paragraphSpacing: "narrow", measure: "wide", font: "kai", theme: { id: "custom", custom: { from: "default", paper: { mode: "custom", color: "#2c2b29" }, bg: null } } }),
+      setAppearance({ fontSize: 24, firstLine: "first", firstLineChars: 2, spaceAfter: 0.12, measureWidth: 900, font: "kai", theme: { id: "custom", custom: { from: "default", paper: { mode: "custom", color: "#2c2b29" }, bg: null } } }),
     );
     const { editor, article } = both();
     const seen = layers(article);
@@ -238,7 +238,7 @@ describe("正文预览 · 排版跟着「字」走", () => {
 
   it("调了之后预览当场跟着变（不用重开）", () => {
     const { article } = both();
-    act(() => setAppearance({ fontSize: 28, paragraphSpacing: "standard" }));
+    act(() => setAppearance({ fontSize: 28, spaceAfter: 0.25 }));
     expect(article.style.fontSize).toBe("28px");
     expect(article.style.getPropertyValue("--paragraph-gap")).toBe("10px");
   });

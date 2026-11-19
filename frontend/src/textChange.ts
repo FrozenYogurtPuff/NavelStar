@@ -15,6 +15,43 @@ export function plainText(raw: string): string {
 }
 
 /**
+ * 看不见的那几个字符（BOM、零宽空格、零宽连接符……）：认空白行时和空白一样算。同后端 `text_metrics.INVISIBLE`。
+ */
+const INVISIBLE = "﻿​‌‍⁠";
+/** 一个字算不算空白：同后端 `text_metrics.is_blank_char`（Python 的 `isspace()` 加上看不见的那几个；JS 的 `\s` 少 U+001C–001F、U+0085，补上）。 */
+const BLANK_CHAR = new RegExp(`[\\s\\u001c-\\u001f\\u0085${INVISIBLE}]`, "u");
+/** 有字的行行首行尾去掉的那几样：空格、制表符、全角空格、看不见的字符（同后端 `txt_import._body`）。 */
+const EDGE = new RegExp(`^[ \\t\\u3000${INVISIBLE}]+|[ \\t\\u3000${INVISIBLE}]+$`, "gu");
+
+/** 整行只有空白和看不见的字符：算空行（同后端 `text_metrics.is_blank_line`）。 */
+export function isBlankLine(line: string): boolean {
+  for (const char of line) if (!BLANK_CHAR.test(char)) return false;
+  return true;
+}
+
+/**
+ * 粘贴进正文的那一串（作者 11-19 选「两处都去掉」，单子 order-1119-layout-text B 第 7 条）：先同 `plainText` 换行规整，再**同导入一个口径**（后端
+ * `txt_import._body`，64edb96）——整行空白的（空格、制表符、全角空格、不换行空格、看不见的字符）一律去掉，有字的行去掉行首行尾的空格、制表符、全角空格
+ * 和看不见的字符，每段一行。段与段之间要空行，勾「段落间显示空行」（只是显示，不往正文里加字）。
+ *
+ * - 只粘一行（里面没有换行）：原样插——那是一段话里的一截，前后的空格可能就是要的（英文词之间）；粘的是几个空格也照插。
+ * - 粘的有换行、可全是空白：什么都不插（返回空串）。
+ * - 头尾的换行跟着空行一起去掉（同导入：`"甲\n乙\n"` 是两行，`"甲\n乙"`），粘在一段中间，第一行接在光标前那半段后面、最后一行接着后半段。
+ *
+ * 编辑区的 ⌘V（`PlainTextManuscript` 的 `onPaste`，走 `execCommand("insertText")`，浏览器撤销栈里是一笔）和工具栏「粘贴」（`VariantAWrite` 的
+ * `pasteAtCaret`，一笔草稿）都走这里。拖放进来的不走（照旧 `plainText`）。
+ */
+export function pastedText(raw: string): string {
+  const text = plainText(raw);
+  if (!text.includes("\n")) return text;
+  return text
+    .split("\n")
+    .filter((line) => !isBlankLine(line))
+    .map((line) => line.replace(EDGE, ""))
+    .join("\n");
+}
+
+/**
  * 两版字之间改了哪一段：前后相同的部分剥掉以后，旧版里 `[start, beforeEnd)` 换成了新版里 `[start, afterEnd)`。一模一样是 `null`。
  *
  * 剥的是最长的公共头、公共尾（尾不和头重叠）。同一串字连着出现几次时（「第一句。第一句。」里再插一个「第一句。」），认到的那一处可能不是真改的那一处，
