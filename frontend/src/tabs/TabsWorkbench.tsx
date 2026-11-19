@@ -10,7 +10,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { useGroupWidth } from "../appearance";
+import { setAppearance, useGroupWidth } from "../appearance";
 import { cardTitle } from "../cardTemplates";
 import { useViewportSize } from "../fabDrag";
 import { createWindowWith, FLOAT_DRAG_THRESHOLD, fitRect, updateFloatLayout } from "../floatLayout";
@@ -23,11 +23,11 @@ import { ResizeHandle, TabSwapButton, type GroupWidth } from "../variants/Resize
 import { floatFormOf } from "./floatTabs";
 import { InTabsContext, TabFocusedContext, TabFocusHandoffContext, TabSideContext } from "./inTabs";
 import { floatDropRect, followPointer, inTabGroups, setDragChip, setDragGhost, setDropMark, swallowNextClick, tabBarHit, useDragChip, useDragGhost, useDropMark } from "./tabDrag";
-import { activeTab, collabTarget, findFloating, fixedGroup, type GroupSide, type Tab } from "./tabModel";
+import { activeTab, collabTarget, findFloating, fixedGroup, otherSide, swapWidthPatch, type GroupSide, type Tab } from "./tabModel";
 import { useThreadTitle } from "../agent/threadTitles";
 import { TitleText } from "../agent/TitleText";
 import { TAB_GLYPH, tabFullTitle, tabTitle } from "./tabPlaces";
-import { useTabs } from "./TabsProvider";
+import { useGroupSlotsFlipped, useTabs } from "./TabsProvider";
 
 const viewportNow = () => ({ width: window.innerWidth, height: window.innerHeight });
 
@@ -151,16 +151,36 @@ function TabGroups({ renderPage }: { renderPage: (tab: Tab) => ReactNode }) {
   const fixed = fixedGroup(api.state);
   // 只订阅这一个数（不订阅整份外观）：拖故事线那几条线时这一层不动（`story-split.test`「大纲那一层一次都不画」）。
   const fixedWidth = useGroupWidth(fixed?.width ?? "collab", viewport.width);
+  /* 摆在左边那一组 `order: 0`、右边那一组 `order: 2`，中间那条线 `order: 1`（`GroupDivider`）：DOM 里谁先谁后见下面。 */
   const styleOf = (side: GroupSide): CSSProperties => {
-    if (api.state[side].minimized) return { width: MINIMIZED_STRIP_WIDTH, flex: "none" };
-    if (fixed !== null && fixed.side === side) return { width: fixedWidth, flex: "none" };
-    return { flex: "1 1 0%", minWidth: 0 };
+    const order = side === "left" ? 0 : 2;
+    if (api.state[side].minimized) return { width: MINIMIZED_STRIP_WIDTH, flex: "none", order };
+    if (fixed !== null && fixed.side === side) return { width: fixedWidth, flex: "none", order };
+    return { flex: "1 1 0%", minWidth: 0, order };
+  };
+  /*
+    DOM 里两格的先后**不跟着互换变**（作者 11-19 单子 A 第 6 条「保留状态和显示位置」）：前面那一格（键 `a`）没换过时画左组、换过一次画右组——互换是两组整组对调
+    （`swapGroups`），换完它画的还是同一组那几个标签，那一页不卸不挂；画到哪一边靠上面的 `order`。~~两格固定画左组 / 右组~~：一换两格里的标签全换了，整页按标签 id 重挂。
+    代价同原来协作栏换位置（`variants/paneSwap.ts`「换的是摆法，不是 DOM 次序」）：换过奇数次以后 Tab 键先走右边那一组再走左边，和眼睛看的先后不一致。
+  */
+  const first: GroupSide = useGroupSlotsFlipped() ? "right" : "left";
+  const boxRef = useRef<HTMLDivElement>(null);
+  /** 点互换：先量两组此刻画多宽，宽度跟着页面一起换过去（`swapWidthPatch`），再对调。同一拍里写，两样一起画。 */
+  const swap = () => {
+    const box = boxRef.current;
+    const widthOf = (side: GroupSide) => box?.querySelector<HTMLElement>(`:scope > [data-tab-group="${side}"]`)?.getBoundingClientRect().width ?? null;
+    const left = widthOf("left");
+    const right = widthOf("right");
+    // 量不出宽（没排版，jsdom）就不动宽度，只对调。
+    const patch = left === null || right === null || !(left > 0 && right > 0) ? null : swapWidthPatch(api.state, { left, right });
+    if (patch !== null) setAppearance(patch);
+    api.swap();
   };
   return (
-    <div data-tab-groups="" className="relative flex min-h-0 min-w-0 flex-1">
-      <TabGroupView side="left" style={styleOf("left")} renderPage={renderPage} />
-      {fixed !== null && <GroupDivider group={fixed} />}
-      <TabGroupView side="right" style={styleOf("right")} renderPage={renderPage} />
+    <div ref={boxRef} data-tab-groups="" className="relative flex min-h-0 min-w-0 flex-1">
+      <TabGroupView key="a" side={first} style={styleOf(first)} renderPage={renderPage} />
+      {fixed !== null && <GroupDivider key="divider" group={fixed} onSwap={swap} />}
+      <TabGroupView key="b" side={otherSide(first)} style={styleOf(otherSide(first))} renderPage={renderPage} />
     </div>
   );
 }
@@ -626,22 +646,21 @@ function MinimizedStrip({ side, style }: { side: GroupSide; style: CSSProperties
 }
 
 /** 两组中间那条分隔线（单子第 2 节）：拖它调右组宽度（照旧记住），顶上那颗互换钮常驻、不用悬停。 */
-function GroupDivider({ group }: { group: GroupWidth }) {
-  const api = useTabs();
+function GroupDivider({ group, onSwap }: { group: GroupWidth; onSwap: () => void }) {
   return (
     /*
       分界那一根线**不占宽**（`w-0`），画成一根 1px 的线压在定宽那一组靠里的那一边上：页面那一组和原来正文那一列一样宽（窗口 − 图标栏 − 列表栏 − 协作那一格），
       协作那一格还是存的那个宽、线压在它边上，同原来协作栏自己那一道左边线。~~线占 1px、不算进哪一组~~：页面那一组因此窄了 1px，量宽度的 e2e 全差 1
       （story-split，F1 @940c88e）。
     */
-    <div data-group-divider="" className="relative z-20 w-0 shrink-0">
+    <div data-group-divider="" style={{ order: 1 }} className="relative z-20 w-0 shrink-0">
       <div aria-hidden="true" className={`pointer-events-none absolute inset-y-0 w-px bg-(color:--c-e4ddd5) ${group.side === "right" ? "left-0" : "-left-px"}`} />
       <div className="absolute inset-y-0 -left-1 w-[9px]">
         <ResizeHandle side="right" fill group={group} />
       </div>
       <TabSwapButton
         group={group}
-        onSwap={() => api.swap()}
+        onSwap={onSwap}
         className={`absolute left-1/2 top-[6px] ${LAYER.popup} grid h-6 w-6 -translate-x-1/2 place-items-center rounded-full bg-white text-[13px] text-(color:--c-8d8277) shadow-[0_2px_8px_var(--c-r73-58-43-0_16)] ring-1 ring-(color:--c-d8cfc4) transition hover:text-(color:--c-b87819) hover:ring-(color:--c-b87819) focus-visible:text-(color:--c-b87819) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(color:--c-b87819)`}
       />
     </div>

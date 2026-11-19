@@ -443,6 +443,32 @@ export function fixedGroup(state: TabsState): { side: GroupSide; width: "collab"
 }
 
 /**
+ * 互换两组时宽度跟着页面走（作者 11-19：「交换左右栏位置的时候，左右栏的当前尺寸比例也应该交换，保留状态和显示位置，导致原页面观感不变。注意交换时忽略侧边栏
+ * 宽度、不要算错。」单子 order-1119-layout-text A 第 6 条）：互换前左组画 `measured.left`、右组画 `measured.right`（量的就是两组自己那两格，不含图标栏、列表栏、
+ * 中间那条不占宽的线），互换后左组要画 `right`、右组要画 `left`。两组里只有一组定宽（`fixedGroup`），另一组占剩下的——所以只要把互换后定宽那一组的宽写成它那一页
+ * 互换前的宽，另一组自然就是另一个数。
+ *
+ * - 一组协作、一组页面：定宽的是协作那一组（`rightWidth`），在左在右同一个数——互换前后定宽的都是**同一组**，宽度本来就跟着它走，不写（`null`）。写的话会把
+ *   按这一刻窗口夹过的数写回去，盖掉作者在宽窗口里拖的那个（`fitWidths` 头上「存下的数不改」）。
+ * - 两组都是页面（右组定宽 `rightWidthSwapped`）、两组都是协作（右组定宽 `rightWidth`）：互换后定宽的还是右组，可里面换成了原来左组那一页——写成 `measured.left`。
+ * - 有一组最小化：谁都不定宽（竖条 + 占满），不写。
+ *
+ * 写下去的数画的时候照旧按这一刻的窗口夹（`groupWidth`：最宽窗口 70%、最窄 260），夹到了就差在那儿，`groupWidth` 头上那几条照实。
+ */
+export function swapWidthPatch(
+  state: TabsState,
+  measured: { left: number; right: number },
+): { rightWidth: number } | { rightWidthSwapped: number } | null {
+  const before = fixedGroup(state);
+  const after = fixedGroup(swapGroups(state));
+  if (after === null) return null;
+  // 定宽的还是同一组（它从这一边换到了那一边）：宽度跟着它，不用写。
+  if (before !== null && before.width === after.width && after.side === otherSide(before.side)) return null;
+  const width = Math.round(after.side === "right" ? measured.left : measured.right);
+  return after.width === "collab" ? { rightWidth: width } : { rightWidthSwapped: width };
+}
+
+/**
  * 新打开一本书（单子第 1 节，作者 11-15「新打开一本书时，默认左栏是正文，右栏是协作主页」）：左组一个正文，右组一个协作。`first` 给的是开书那一刻
  * 会话停在的地方：产品里永远是正文第一章（会话开书停在那儿，不记上次那章）；只有测试用 `initialSurface` 从故事计划 / 世界观开书，左组才是那一页。
  */
