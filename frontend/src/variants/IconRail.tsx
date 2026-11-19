@@ -1,5 +1,5 @@
 import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ICON_RAIL_WIDTH, railIsVertical, useRailPosition, type RailPosition } from "../appearance";
+import { ICON_RAIL_HEIGHT, ICON_RAIL_WIDTH, railIsVertical, useRailPosition, type RailPosition } from "../appearance";
 import { useDeveloperMode } from "../developerMode";
 import { LAYER } from "../layers";
 import { useSession, type Session } from "../session";
@@ -351,7 +351,7 @@ export function IconRail({
       aria-label={RAIL_NAV_LABEL}
       data-icon-rail=""
       data-rail-position={position}
-      style={vertical ? { width: ICON_RAIL_WIDTH } : undefined}
+      style={vertical ? { width: ICON_RAIL_WIDTH } : { height: ICON_RAIL_HEIGHT }}
       /*
         整条不滚（不写 `overflow`）：「更多」菜单、浮窗列表都从底下那一组往右弹出去，`overflow` 不是 `visible` 会把它们裁掉。~~整条约 600px 高，
         1280×800 放得下~~——窗口矮过整条（约 600px），中间那几组换页的会被挤出窗口、点不到（e2e 在 330～480 高的窗口里量到「设定卡」在视口外）。

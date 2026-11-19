@@ -5,7 +5,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
 import { closeContextCard, openContextCard } from "./lib/contextCard";
-import { openMore, railItem } from "./lib/nav";
+import { openMore, pinRail, railItem } from "./lib/nav";
 import { openCapsule } from "./lib/proposalBar";
 
 /**
@@ -260,6 +260,9 @@ async function closeModal(page: Page, modal: Locator) {
 }
 
 test("临时弹出的东西压在浮窗上：模态框（作品包）、选择框（同一处）、浮窗按钮悬停出来的列表、顶栏作品菜单", async ({ page }) => {
+  // 下面把浮窗挪到「列表往右弹出来的那一块」底下（竖着在左时那一块在列表栏上）：11-19 起图标栏缺省在上，列表往下弹、那一块贴着顶上，照这一套挪过去窗口会盖住图标栏、
+  // 悬停不到「浮窗」那一颗。这一条守的是层级（弹出的压在浮窗上），钉在左边、判据不改；在上时列表压着浮窗另在 rail-position.spec.ts（开着浮窗量列表每一行最上面是它）。
+  await pinRail(page, "left");
   const world = await startSampleWorld();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);

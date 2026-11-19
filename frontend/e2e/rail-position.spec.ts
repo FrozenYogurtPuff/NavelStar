@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { openFloatList } from "./lib/floatList";
-import { clickRailPage, rail, railItem, type RailPage } from "./lib/nav";
+import { clickRailPage, RAIL_BAR_HEIGHT, rail, railItem, type RailPage } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /*
@@ -167,7 +167,7 @@ test("四个位置各走一遍（1440×900）：贴着那一边、列表栏挨�
       expect([frame.x, frame.width, frame.height]).toEqual([1440 - RAIL_WIDTH, RAIL_WIDTH, 900]);
       expect(Math.round(list.x)).toBe(0);
     } else {
-      expect([frame.x, frame.width]).toEqual([0, 1440]);
+      expect([frame.x, frame.width, frame.height]).toEqual([0, 1440, RAIL_BAR_HEIGHT]);
       expect(Math.round(list.x)).toBe(0);
       if (position === "top") {
         expect(frame.y).toBe(0);

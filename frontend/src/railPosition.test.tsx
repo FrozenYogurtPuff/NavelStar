@@ -2,12 +2,14 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_APPEARANCE,
+  ICON_RAIL_HEIGHT,
   ICON_RAIL_WIDTH,
   RAIL_POSITIONS,
   fitWidths,
   getAppearance,
   groupWidth,
   railInRow,
+  railInset,
   reloadAppearanceStore,
   rightMaxWidth,
   setAppearance,
@@ -83,6 +85,14 @@ describe("图标栏位置 · 存法", () => {
     expect(groupWidth({ ...DEFAULT_APPEARANCE, railPosition: "top" }, "page", 1440)).toBe(600);
     expect(groupWidth({ ...DEFAULT_APPEARANCE, railPosition: "left" }, "page", 1440)).toBe(566);
   });
+
+  it("贴着窗口边的常驻提示从图标栏那一边让开它那么宽 / 高（升级提示在左下、页面不是最新在顶上）", () => {
+    expect(ICON_RAIL_HEIGHT).toBe(58);
+    expect(railInset("top")).toEqual({ top: 58, left: 0, bottom: 0, right: 0 });
+    expect(railInset("left")).toEqual({ top: 0, left: ICON_RAIL_WIDTH, bottom: 0, right: 0 });
+    expect(railInset("bottom")).toEqual({ top: 0, left: 0, bottom: 58, right: 0 });
+    expect(railInset("right")).toEqual({ top: 0, left: 0, bottom: 0, right: ICON_RAIL_WIDTH });
+  });
 });
 
 function mount() {
@@ -104,8 +114,9 @@ describe("图标栏位置 · 排法", () => {
     mount();
     expect(rail().dataset.railPosition).toBe("top");
     expect(workbench().className).toContain("flex-col");
-    // 横着不写死宽（占满那一行）；底边一道线。
+    // 横着不写死宽（占满那一行）、写死高 58；底边一道线。
     expect(rail().style.width).toBe("");
+    expect(rail().style.height).toBe(`${ICON_RAIL_HEIGHT}px`);
     expect(rail().className).toContain("border-b");
     expect(rail().className).not.toContain("order-last");
     const pages = rail().querySelector<HTMLElement>("[data-rail-pages]")!;

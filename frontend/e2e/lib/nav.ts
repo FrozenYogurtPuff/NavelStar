@@ -177,3 +177,16 @@ export async function pinRail(page: Page, position: RailPosition): Promise<void>
     }
   }, position);
 }
+
+/** 图标栏竖着（在左 / 在右）时多宽（`appearance.ts` 的 `ICON_RAIL_WIDTH`）。 */
+export const RAIL_WIDTH = 68;
+/** 图标栏横着（在上 / 在下）时多高（`IconRail.tsx`：一项 47 + 上下各 5 + 一道边线）。`rail-position.spec.ts` 量着这个数。 */
+export const RAIL_BAR_HEIGHT = 58;
+/**
+ * 量页面宽高的 spec 从「图标栏在左」挪到缺省「在上」（作者 11-19）：窗口宽少 `RAIL_WIDTH`、高多 `RAIL_BAR_HEIGHT`，图标栏下面那一块就和原来一样大——那几份的数
+ * （夹到哪、停在哪、哪条线上换排法）都是按那一块排的，问的是页面本身，不是窗口多大。只改窗口，判据一个不改。
+ */
+export const sameRoomAsLeftRail = (width: number, height: number): { width: number; height: number } => ({
+  width: width - RAIL_WIDTH,
+  height: height + RAIL_BAR_HEIGHT,
+});

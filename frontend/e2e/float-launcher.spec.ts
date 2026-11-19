@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 import { openFloatList } from "./lib/floatList";
-import { railItem } from "./lib/nav";
+import { pinRail, railItem } from "./lib/nav";
 
 /**
  * 浮窗那颗按钮在图标栏下面那一组里，**不能拖**（作者 11-14 批的左侧导航，单子 order-left-rail：「浮窗」进图标栏）——~~常驻按钮能拖（作者 09-29：
@@ -60,6 +60,8 @@ function inside(inner: Box, viewport: { width: number; height: number }): boolea
 }
 
 test("浮窗按钮（图标栏里那一项）：悬停列表在按钮右边、底边齐、整个在窗口里；真鼠标拖它不挪；悬停着点一下收、再点开；窗口变矮挪进「更多」，从那里开的列表照样在窗口里", async ({ page }) => {
+  // 「列表在按钮右边、底边齐」「窗口变矮挪进更多」说的是竖着在左那一条：11-19 起图标栏缺省在上，这一条钉在左边，判据不改（四个位置各往哪弹在 rail-position.spec.ts）。
+  await pinRail(page, "left");
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(world.baseURL);
   await railItem(page, "正文").click();

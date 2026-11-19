@@ -111,6 +111,18 @@ async function lookOf(page: Page, chapter: string, paragraph: string): Promise<{
   }, paragraph);
 }
 
+/**
+ * 那一章抬头右边三行（故事线节点 / 时间点 / 本章总览）的样子：折没折、多宽多高。按章找它在哪一组（互换以后在另一组）。作者要「原页面观感不变」：同一页换到另一边、
+ * 宽度跟着走，抬头不该因为换了一边就变样（`VariantAWrite.tsx` 的 `useHeaderFold`：~~在右组就折~~，按那一行多宽折）。
+ */
+async function headerOf(page: Page, chapter: string): Promise<{ folded: boolean; width: number; height: number }> {
+  const meta = page.locator("[data-tab-group]").filter({ has: page.locator(`[data-probe-chapter="${chapter}"]`) }).locator("[data-chapter-header-meta]");
+  return meta.evaluate((node) => {
+    const r = node.getBoundingClientRect();
+    return { folded: node.hasAttribute("data-chapter-header-folded"), width: Math.round(r.width), height: Math.round(r.height) };
+  });
+}
+
 /** 在某一章的正文里选中一串字（程序里放选区，同作者拖选）。 */
 async function selectIn(page: Page, chapter: string, text: string): Promise<void> {
   await page.locator(`[data-probe-chapter="${chapter}"]`).evaluate((editor, wanted) => {
@@ -169,8 +181,9 @@ async function shoot(page: Page, name: string): Promise<void> {
 }
 
 const CASES = [
-  { rail: "top", sidebar: "open", shot: "1" },
-  { rail: "top", sidebar: "collapsed" },
+  { rail: "top", sidebar: "open" },
+  // 截图拍侧栏收着这一种：两组都宽过 520，正文都不糊（侧栏开着时右边那一组窄过 520、盖着模糊，照规矩）。
+  { rail: "top", sidebar: "collapsed", shot: "1" },
   { rail: "left", sidebar: "open" },
   { rail: "left", sidebar: "collapsed" },
 ] as const;
@@ -192,8 +205,8 @@ for (const one of CASES) {
       await railItem(page, "侧栏").click();
       await expect(listColumn(page)).toHaveCount(0);
     }
-    // 拉成明显不等：左大约 64%、右 36%。
-    await splitAt(page, 0.64);
+    // 拉成明显不等：左大约 62%、右 38%。
+    await splitAt(page, 0.62);
     await markEditors(page);
     const a = await width(page, "left");
     const b = await width(page, "right");
@@ -219,6 +232,7 @@ for (const one of CASES) {
     });
     await page.waitForTimeout(250);
     const before = { c3: await lookOf(page, "c3", "第20段"), c1: await lookOf(page, "c1", "第40段") };
+    const heads = { c3: await headerOf(page, "c3"), c1: await headerOf(page, "c1") };
     const picked = await selectionNow(page);
     expect(picked).toEqual({ chapter: "c3", text: "第14段：三" });
     if ("shot" in one) await shoot(page, "1-互换前-两组都是正文.png");
@@ -245,6 +259,12 @@ for (const one of CASES) {
       expect(Math.abs(now.width - was.width), `${chapter} 那一列换完宽度变了`).toBeLessThanOrEqual(1);
     }
     expect(await selectionNow(page), "换完选区丢了").toEqual(picked);
+    // 抬头右边三行：换到另一边样子不变（折没折一样、宽高 ±1）。
+    for (const chapter of ["c3", "c1"] as const) {
+      const now = await headerOf(page, chapter);
+      expect(now.folded, `${chapter} 抬头换完${heads[chapter].folded ? "不折了" : "折了"}`).toBe(heads[chapter].folded);
+      expect(Math.abs(now.width - heads[chapter].width) <= 1 && Math.abs(now.height - heads[chapter].height) <= 1, `${chapter} 抬头换完变了样 ${JSON.stringify(heads[chapter])} → ${JSON.stringify(now)}`).toBe(true);
+    }
     if ("shot" in one) await shoot(page, "2-互换后-两组都是正文.png");
 
     // 再换回去：回到原样。
@@ -265,7 +285,8 @@ test("一组协作、一组正文（新书的样子）：宽度跟着协作那�
   await api(world, "PUT", "/chapters/c1/text", { text: LONG("一") });
   await page.goto("/");
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
-  await splitAt(page, 0.45);
+  // 正文那一组 55%（1440、图标栏在上、侧栏开着：660 宽，抬头那一行 580，宽过 480 不折）：换到右组还是 660，抬头照旧竖着摞——~~在右组就折~~ 那一版换过去就变成一行。
+  await splitAt(page, 0.55);
   await group(page, "left").getByRole("textbox", { name: "章节正文" }).evaluate((node) => node.setAttribute("data-probe-chapter", "c1"));
   // 协作主页那个输入框（读屏名是「对这一章说点什么」，`chat-drafts.spec.ts` 同一个认法）。
   const composer = page.getByRole("textbox", { name: "对这一章说点什么" });
@@ -283,6 +304,7 @@ test("一组协作、一组正文（新书的样子）：宽度跟着协作那�
   const a = await width(page, "left");
   const b = await width(page, "right");
   const before = await lookOf(page, "c1", "第30段");
+  const head = await headerOf(page, "c1");
 
   await swapButton(page).click();
   await expect.poll(() => names(page, "left")).toEqual(["协作"]);
@@ -295,6 +317,9 @@ test("一组协作、一组正文（新书的样子）：宽度跟着协作那�
   expect(Math.abs(now.top - before.top)).toBeLessThanOrEqual(1);
   expect(Math.abs(now.offset - before.offset)).toBeLessThanOrEqual(1);
   expect(await selectionNow(page)).toEqual({ chapter: "c1", text: "第22段：一" });
+  // 正文换到右组、宽度没变：抬头右边三行还是竖着摞（~~在右组就折成一行~~），宽高不变。
+  expect(await headerOf(page, "c1")).toEqual(head);
+  expect(head.folded).toBe(false);
 });
 
 test("互换后碰到上限：两组都是正文、侧栏收着、图标栏在上，左组拉到窗口 70% 以上——换到右边那一组夹在 70%（1008），左组占剩下的", async ({ page, world }) => {

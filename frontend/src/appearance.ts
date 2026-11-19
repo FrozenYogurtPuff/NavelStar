@@ -307,6 +307,23 @@ export const RIGHT_MAX_SHARE = 0.7;
  */
 export const ICON_RAIL_WIDTH = 68;
 /**
+ * 图标栏横着（在上 / 在下，作者 11-19）时多高：一项 47 + 上下各 5 + 那一道边线 1。`IconRail` 横着时照这个数写死高，窗口边上那几样常驻的提示（升级提示、页面不是最新）
+ * 照它让开（`railInset`）。
+ */
+export const ICON_RAIL_HEIGHT = 58;
+/**
+ * 图标栏占掉窗口哪一边、多少（作者 11-19 四个位置）：贴着窗口边摆的常驻提示（`UpdateNotice` 左下角、`StaleVersionNotice` 顶上）从这一边让开这么多，不压着图标栏。
+ * 书架上没有图标栏，让开了也只是离边远一点。
+ */
+export function railInset(position: RailPosition): { top: number; left: number; bottom: number; right: number } {
+  return {
+    top: position === "top" ? ICON_RAIL_HEIGHT : 0,
+    left: position === "left" ? ICON_RAIL_WIDTH : 0,
+    bottom: position === "bottom" ? ICON_RAIL_HEIGHT : 0,
+    right: position === "right" ? ICON_RAIL_WIDTH : 0,
+  };
+}
+/**
  * 正文那一列最少多宽才显示内容（在中间、换过位置在右边那一格都是这个数）；再窄就盖模糊（`variants/centerSqueeze.ts`）。~~计划 / 世界观
  * 那一块也是这个数~~：那几块各有自己的数（`variants/paneFit.ts`），单编章纲 / 卷纲 / 参考资料正文和正文是同一个编辑器，用这一个。
  *

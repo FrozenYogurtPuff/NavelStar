@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { railItem, sameRoomAsLeftRail } from "./lib/nav";
 
 /**
  * 故事计划「故事线」那一块中间那条分隔线能拖（作者 10-12：「故事计划-故事线，中间区域的左侧显示各种故事线和右侧显示节点具体内容的分割线，
@@ -32,9 +32,13 @@ const OUTLINE_MIN = 352;
 /*
   窗口宽：~~1440~~ 1516。作者 11-14 批的左侧导航在最左边加了 68 宽的图标栏、左栏缺省 232 → 240（`CHROME` = 两样加起来 308），中间那一块窄了 76；
   这一份的数（左右排 / 上下排那条 700 的线、夹到哪、停在哪）都是按原来那一块的宽排的，窗口跟着宽 76，那一块和原来一样宽——问的是拖法，不是窗口多宽。
+  作者 11-19 起图标栏缺省在上（不占这一行、占 58 高）：窗口照「图标栏在左、1516 × 原来的高」那一块一样大开（`sameRoomAsLeftRail`：宽 − 68、高 + 58），`CHROME`
+  只剩左栏 240，各处 `W − CHROME − …` 算出来的数和原来一样。
 */
-const W = 1516;
-const CHROME = 68 + 240;
+const W = sameRoomAsLeftRail(1516, 0).width;
+const CHROME = 240;
+/** 图标栏在左时窗口多高 → 现在开多高（多出图标栏那 58）。 */
+const H = (height: number) => sameRoomAsLeftRail(0, height).height;
 const DETAILS_DEFAULT = 348;
 const DETAILS_MIN = 260;
 /** 样例书里对应正文最多的那个节点（5 处，每处带对应时间）：北衙旧案的第 2 个。 */
@@ -200,7 +204,7 @@ async function tagsApart(tags: Locator) {
 const SIDE_PANE = W - CHROME - 400;
 
 test("左右排：拖竖线——详情变宽、大纲变窄，加起来不变；拖的时候不选字、换光标；刷新、换到大纲再回来还是拖过的宽", async ({ page }) => {
-  await page.setViewportSize({ width: W, height: 900 });
+  await page.setViewportSize({ width: W, height: H(900) });
   await page.goto(world.baseURL);
   // 上下排那一个数先摆一个值：左右排拖完它原样（两个数各记各的）。
   await setStored(page, { storyOutlineShare: 0.3 });
@@ -255,7 +259,7 @@ test("左右排：拖竖线——详情变宽、大纲变窄，加起来不变�
 
 test("左右排：往两头拖到底——大纲停在 352、详情停在 260，存的就是停住的那个；两列不相交，对应正文小签两两不相交、按钮整颗在详情里，对应时间一行没截，跳转按钮至少露出两个字", async ({ page }) => {
   // 窗口高一点：900 高时底部协作栏（样例世界没配模型，白胶囊上多一张「对话暂时停用」）压住后几枚对应正文，截图里看不见、鼠标也指不到它们正中。
-  await page.setViewportSize({ width: W, height: 1100 });
+  await page.setViewportSize({ width: W, height: H(1100) });
   await page.goto(world.baseURL);
   await go(page, "故事线");
   await pick(page, BUSY_LINE, "2", BUSY_NODE);
@@ -316,7 +320,7 @@ test("左右排：往两头拖到底——大纲停在 352、详情停在 260，
 });
 
 test("左右排：拖宽以后把这一块挤窄（左栏拖宽、窗口变窄），详情跟着夹、存的数不改；放宽回到拖过的宽", async ({ page }) => {
-  await page.setViewportSize({ width: W, height: 900 });
+  await page.setViewportSize({ width: W, height: H(900) });
   await page.goto(world.baseURL);
   // 这一条的数（724、372……）按右栏 316 算：右栏缺省 11-14 起是 400（单子 order-collab-layout-abcf · A），这里照旧摆成 316，问的是夹不夹，和右栏缺省多宽无关。
   // 带上迁移记号：没记号的 316 会被当成没拖过、读成 400（`appearance.ts` 的 `rightWidthMigrated`）。
@@ -361,13 +365,13 @@ test("左右排：拖宽以后把这一块挤窄（左栏拖宽、窗口变窄�
   expect(restored.outlineWidth).toBe(W - CHROME - 316 - 500);
 
   // 窗口变窄到 ~~1300~~ W − 140：这一块 752，详情夹到 400；放回 W，又是 500。
-  await page.setViewportSize({ width: W - 140, height: 900 });
+  await page.setViewportSize({ width: W - 140, height: H(900) });
   await settle(page);
   const narrower = await sizes(page);
   expect(Math.round(narrower.pane.width)).toBe(752);
   expect(narrower.detailsWidth).toBe(752 - OUTLINE_MIN);
   expect(narrower.outlineWidth).toBe(OUTLINE_MIN);
-  await page.setViewportSize({ width: W, height: 900 });
+  await page.setViewportSize({ width: W, height: H(900) });
   await settle(page);
   expect((await sizes(page)).detailsWidth).toBe(500);
   expect((await stored(page)).storyDetailsWidth).toBe(500);
@@ -378,7 +382,7 @@ test("左右排：拖宽以后把这一块挤窄（左栏拖宽、窗口变窄�
  * 没配模型，白胶囊上多一张「对话暂时停用」，二百多高）底下，详情的抬头本来就露不全。
  */
 async function stacked(page: Page, extra: Record<string, unknown> = {}) {
-  await page.setViewportSize({ width: W, height: 1100 });
+  await page.setViewportSize({ width: W, height: H(1100) });
   await page.goto(world.baseURL);
   await setStored(page, { rightWidth: W - CHROME - 600, ...extra });
   await go(page, "故事线");
@@ -534,7 +538,7 @@ test.describe("上下排：大纲那棵树不伸出 <main>、不压在详情抬�
       ~~换过位置：协作栏在中间那一格底下，不横压这一块……没换位置时协作栏高到把 60% 下面的详情抬头整个盖住~~——作者 11-15 批的标签页：协作是另一组里的一个
       标签，不压这一页；这一条照旧在右组量（互换一次），这一块 556 宽 = 协作那一格让出剩下的（`W − CHROME − 556`）。
     */
-    await page.setViewportSize({ width: W, height: 700 });
+    await page.setViewportSize({ width: W, height: H(700) });
     await page.goto(world.baseURL);
     await setStored(page, { rightWidth: W - CHROME - 556 });
     await go(page, "故事线");
@@ -551,7 +555,7 @@ test.describe("上下排：大纲那棵树不伸出 <main>、不压在详情抬�
   });
 
   test("拖到最矮：没换位置、这一块 556 宽（工具条折成三行，最矮 229）、1516 × 900，大纲滚过一截", async ({ page }) => {
-    await page.setViewportSize({ width: W, height: 900 });
+    await page.setViewportSize({ width: W, height: H(900) });
     await page.goto(world.baseURL);
     await setStored(page, { rightWidth: W - CHROME - 556 });
     await go(page, "故事线");
@@ -580,7 +584,7 @@ test.describe("左右排对照", () => {
 
   test("两列都到底：大纲、详情各滚到底，最后一项落在各自那一列里（~~底部协作栏上方~~，作者 11-14（单子 order-collab-layout-abcf · A））", async ({ page }) => {
     // 高 ~~700~~ 630：作者 11-14 批的左侧导航拆了 68 高的顶栏，两列高了 69，700 时详情那一列装得下、不用滚，问不出滚到底落在哪。
-    await page.setViewportSize({ width: W, height: 630 });
+    await page.setViewportSize({ width: W, height: H(630) });
     await page.goto(world.baseURL);
     await go(page, "故事线");
     await pick(page, BUSY_LINE, "2", BUSY_NODE);
@@ -611,7 +615,7 @@ test.describe("左右排对照", () => {
   });
 
   test("窗口矮（1516 × 480）：树不伸出这一块，外框没有能滚的余量——选了节点，工具条顶上不被滚掉", async ({ page }) => {
-    await page.setViewportSize({ width: W, height: 480 });
+    await page.setViewportSize({ width: W, height: H(480) });
     await page.goto(world.baseURL);
     await go(page, "故事线");
     await pick(page, "主线", "1", "沈砚入巡夜司");
@@ -631,15 +635,16 @@ test("故事线在右组（~~换过位置，右边那一格~~）：左右排拖�
     这一条照旧 1440（不用 `W`）。~~换过去没拖过时右边那一格是窗口一半（720）~~：作者 11-15 批的标签页里互换是两组整组对换，协作那一格定宽（缺省 400），
     故事线那一页在右组占剩下的 1440 − 308 − 400 = 732。
   */
-  const page732 = 1440 - CHROME - 400;
-  await page.setViewportSize({ width: 1440, height: 900 });
+  const page732 = sameRoomAsLeftRail(1440, 0).width - CHROME - 400;
+  await page.setViewportSize({ width: sameRoomAsLeftRail(1440, 0).width, height: H(900) });
   await page.goto(world.baseURL);
   await go(page, "故事线");
   await page.locator("[data-tab-swap]").click();
   await expect(page.locator('[data-tab-group="right"] [data-pane-fit="故事线"]')).toBeVisible();
   const before = await sizes(page);
   expect(Math.round(before.pane.width)).toBe(page732);
-  expect(Math.round(right(before.pane))).toBe(1440);
+  // 右沿贴着窗口右边（窗口照 `sameRoomAsLeftRail` 开，~~1440~~ 1372）。
+  expect(Math.round(right(before.pane))).toBe(sameRoomAsLeftRail(1440, 0).width);
   expect(before.detailsWidth).toBe(DETAILS_DEFAULT);
 
   // 732 宽时详情最宽 732 − 352 = 380：往右拖 20 → 328。
@@ -664,7 +669,7 @@ test("故事线在右组（~~换过位置，右边那一格~~）：左右排拖�
 });
 
 test("双击复原缺省；方向键能挪（Shift 大步）——竖线、横线各一遍", async ({ page }) => {
-  await page.setViewportSize({ width: W, height: 900 });
+  await page.setViewportSize({ width: W, height: H(900) });
   await page.goto(world.baseURL);
   await go(page, "故事线");
   const line = widthLine(page);
@@ -722,7 +727,7 @@ test("缺省 348、一处对应时间长到放不下：对应时间一行、不�
   if (point === undefined) throw new Error("样例书里找不到「青绫抵司」那个时刻");
   await renamePoint(point.id, LONG_TIME);
   try {
-    await page.setViewportSize({ width: W, height: 1100 });
+    await page.setViewportSize({ width: W, height: H(1100) });
     await page.goto(world.baseURL);
     await go(page, "故事线");
     await pick(page, BUSY_LINE, "2", BUSY_NODE);

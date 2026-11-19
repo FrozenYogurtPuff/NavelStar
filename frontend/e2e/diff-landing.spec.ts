@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { card, landed, openRound, settle } from "./lib/landing";
 import { proposeToolRounds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
-import { putCollabOn, railItem } from "./lib/nav";
+import { putCollabOn, railItem, sameRoomAsLeftRail } from "./lib/nav";
 import { openCapsule } from "./lib/proposalBar";
 
 /**
@@ -201,8 +201,10 @@ test("关系删除（只在清单那一行上罩红）：作者滚到了下面�
   /*
     作者 11-14 批的左侧导航：清单在常驻的列表栏里、自己滚，不再和设定卡一起在 `world-list-scroll` 里滚。~~量 `world-list-scroll` 滚回来没有~~
     ——量列表栏落没落到那一行。~~560~~ 400：样书清单只有 5 张卡 2 条关系，560 时关系那一行在列表栏第一屏里，问不出落没落。
+    作者 11-19 起图标栏缺省在上：窗口照「图标栏在左、1440 × 400」那一块一样大开（`sameRoomAsLeftRail`：1372 × 458），前提和判据都不改（直接开 1440 × 400 时
+    「点之前那一行不在第一屏」那个前提不成立了）。
   */
-  await page.setViewportSize({ width: 1440, height: 400 });
+  await page.setViewportSize(sameRoomAsLeftRail(1440, 400));
   await proposeToolRounds(world, {
     threadId: "e2e-landing-relation-remove",
     chapterId: "c3",
