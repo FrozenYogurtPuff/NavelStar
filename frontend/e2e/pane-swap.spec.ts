@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readChapterTextFromDisk } from "./lib/db";
 import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { RAIL_BAR_HEIGHT, railItem } from "./lib/nav";
 
 /**
  * ~~协作栏和中间那一块交换位置（作者 2026-10-01，`variants/paneSwap.ts`）：指到分界线出交换按钮，点了协作栏换到中间、正文 / 计划 / 世界观换到右边那一格~~
@@ -18,7 +18,8 @@ import { railItem } from "./lib/nav";
  * - 定宽那一组拖到 70% 停住，页面被挤糊上、点不动、字还在；拉回来能打字。~~换过位置中间的协作栏被挤糊上~~：协作定宽，不在中间被挤。
  * - 按住互换按钮左右拖 = 拖线（作者 2026-10-20，没推翻）。
  *
- * 1440 宽时：图标栏 68 + 列表栏 240 + 页面那一组 732 + 协作那一组 400（两组中间那条线不占宽，压在协作那一格靠里的边上）。
+ * 1440 宽时：~~图标栏 68 +~~ 列表栏 240 + 页面那一组 ~~732~~ 800 + 协作那一组 400（两组中间那条线不占宽，压在协作那一格靠里的边上）。图标栏 11-19 起缺省在上
+ * （作者「以后就是最上边栏」），不占这一行、占顶上 58 高。
  */
 const test = base.extend<{ world: World }>({
   world: async ({}, use) => {
@@ -194,7 +195,9 @@ test("故事计划页在右组：四个视图整页在右组里、左栏在列�
   const list = await box(page.locator("[data-list-column]"));
   const side = await box(group(page, "left"));
   const body = await box(group(page, "right"));
-  expect(Math.round(list.x)).toBe(68);
+  // ~~列表栏从 68 起（图标栏在它左边）~~：图标栏缺省在上（作者 11-19），列表栏贴着窗口左边、在图标栏下面。
+  expect(Math.round(list.x)).toBe(0);
+  expect(Math.round(list.y)).toBe(RAIL_BAR_HEIGHT);
   expect(Math.round(list.width)).toBe(240);
   expect(Math.round(side.x)).toBe(Math.round(right(list)));
   expect(Math.round(right(body))).toBe(WIDTH);
@@ -348,8 +351,8 @@ test("协作那一格拖到 70% 停住；正文被挤小了糊上、点不动、
   await dragLine(page, -150);
   expect((await stored(page)).rightWidth).toBe(1008);
 
-  // 正文只剩 1440 − 68 − 240 − 1008 = 124，窄过 520：糊上、inert，里面刚打的字还在；点不动。
-  expect(Math.round((await box(column)).width)).toBe(124);
+  // 正文只剩 1440 − ~~68 −~~ 240 − 1008 = ~~124~~ 192（图标栏缺省在上，不占这一行，作者 11-19），照样窄过 520：糊上、inert，里面刚打的字还在；点不动。
+  expect(Math.round((await box(column)).width)).toBe(192);
   const squeezed = await veil(column);
   expect(squeezed.filter).toContain("blur(");
   expect(squeezed.inert).toBe(true);

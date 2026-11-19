@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readPlanNodeFromDisk } from "./lib/db";
 import { startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { railItem, sameRoomAsLeftRail } from "./lib/nav";
 
 /**
  * 故事线 / 大纲 / 时间轴 / 时序图（和世界观总览）被挤窄时也要能用（作者 2026-10-01：「故事线、大纲、时间轴、时序图在侧边栏的时候，没有
@@ -37,16 +37,21 @@ const test = base.extend<{ world: World }>({
     await use(world.baseURL);
   },
 });
-test.use({ viewport: { width: 1440, height: 900 } });
+/*
+  作者 11-19 起图标栏缺省在上（不占这一行、占 58 高）：窗口照「图标栏在左、1440 × 900」那一块一样大开（`sameRoomAsLeftRail`：1372 × 958），下面的数（732、260、
+  360、480……）一个不改。
+*/
+test.use({ viewport: sameRoomAsLeftRail(1440, 900) });
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/narrow-plan-views");
-const WIDTH = 1440;
+const WIDTH = sameRoomAsLeftRail(1440, 0).width;
 /**
  * ~~换过去、还没拖过时右边那一格多宽：窗口一半（720）~~。作者 11-15 批的标签页（单子 order-tabs）：协作那一格定宽，页面那一组占剩下的——1440 时
  * 剩下 1440 − 68（图标栏）− 240（列表栏）= `PAGE_SPACE`（两组中间那条线不占宽），协作默认 400，页面那一组 732。在左组、在右组同一个数。
  */
-const PAGE_SPACE = WIDTH - 68 - 240;
+// ~~`WIDTH − 68 − 240`~~：图标栏在上不占这一行（`WIDTH` 已经少了那 68），剩下的一样是 1132。
+const PAGE_SPACE = WIDTH - 240;
 const PAGE_DEFAULT = PAGE_SPACE - 400;
 
 /**
@@ -252,9 +257,10 @@ const collabOnLeft = async (page: Page) => (await page.locator('[data-tab-group=
  * 1200 + 图标栏 + 列表栏，同原来「没换」那一份）。写进程序设置那一份，刷新。
  */
 async function layOut(page: Page, layout: Layout) {
-  const viewport = layout.side === "right" ? WIDTH : 1200 + 68 + 240;
-  await page.setViewportSize({ width: viewport, height: 900 });
-  await page.evaluate((value) => window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify(value)), { rightWidth: viewport - 68 - 240 - layout.width });
+  // 图标栏在上（缺省）：~~1200 + 68 + 240~~、~~窗口 − 68 − 240 − width~~，不再减图标栏那 68；高照 `sameRoomAsLeftRail` 多 58。
+  const viewport = layout.side === "right" ? WIDTH : 1200 + 240;
+  await page.setViewportSize({ width: viewport, height: sameRoomAsLeftRail(0, 900).height });
+  await page.evaluate((value) => window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify(value)), { rightWidth: viewport - 240 - layout.width });
   await page.reload();
   // 先等协作那一格挂上再问它在哪一组：刚刷新那一拍它还没挂上，数出来是 0，会当成「在右组」再点一次互换——把已经换过去的又换回来（s11 @3a76b35 红过一次）。
   await expect(page.getByRole("complementary", { name: "统一侧边栏" })).toBeVisible();

@@ -174,6 +174,19 @@ export type CollabApi = {
 
 const TabsContext = createContext<TabsApi | null>(null);
 
+/**
+ * 两组在 DOM 里谁先谁后换没换过（作者 11-19 单子 A 第 6 条「互换两栏时……保留状态和显示位置」）：`false` 是左组那一份在前；点一次互换（`swap`）翻一次。
+ * 互换是两组整组对换（`swapGroups`：`left` / `right` 两份对调），**DOM 次序不跟着换**——`TabsWorkbench` 的 `TabGroups` 照这一位认「前面那一格现在画哪一组」，
+ * 摆位用 CSS `order`：同一个标签那一页一直挂在同一个节点里，不卸不挂，滚到哪、光标、选区、展开收起、没发出去的字都在。~~两组按 `left` / `right` 各画在固定的那一格~~：
+ * 那样一换，两格里的标签都换了一个、整页按标签 id 重挂，滚动、光标靠页记忆补回来。不存盘：重开时本来就是新挂的，从哪一份起都一样。
+ */
+const GroupSlotsFlipped = createContext(false);
+
+/** 两组在 DOM 里谁在前换没换过（`GroupSlotsFlipped`）。没挂标签页那一层时是 `false`。 */
+export function useGroupSlotsFlipped(): boolean {
+  return useContext(GroupSlotsFlipped);
+}
+
 export function useTabs(): TabsApi {
   const api = useContext(TabsContext);
   if (api === null) throw new Error("标签页那一层没挂（TabsProvider）");
@@ -305,6 +318,7 @@ export function TabsProvider({ children }: { children: ReactNode }) {
   });
   const [state, setState] = useState<TabsState>(initial.tabs);
   const stateRef = useRef(state);
+  const [slotsFlipped, setSlotsFlipped] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsedState] = useState(initial.sidebarCollapsed);
   /** 每个标签那一份导航快照（只在这一回里；不存盘，见 `Stored` 头上）。 */
   const navRef = useRef(new Map<string, NavPoint>());
@@ -380,7 +394,7 @@ export function TabsProvider({ children }: { children: ReactNode }) {
    * 换一份标签状态。刚操作的那一组的当前标签换了（切标签、换组、关掉了当前那个），把它的快照摆回会话；它是协作就不动会话。
    */
   const commit = useCallback(
-    (next: TabsState) => {
+    (next: TabsState, options?: { samePages?: boolean }) => {
       const prev = stateRef.current;
       if (next === prev) return;
       stateRef.current = next;
@@ -390,6 +404,8 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       if (tab === null || tab.kind === "collab") return;
       const before = focusedTab(prev);
       if (before !== null && before.id === tab.id && prev.focus === next.focus) return;
+      // 互换（`samePages`）：刚操作的还是同一个标签、那一页没卸没挂（`GroupSlotsFlipped`），会话本来就是它此刻那一份；再摆一遍快照会把它拉回上一次记下的那一处。
+      if (options?.samePages === true && before !== null && before.id === tab.id) return;
       applyTab(tab);
     },
     [applyTab, scheduleSave],
@@ -761,7 +777,11 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       },
       minimize: (side) => commit(minimizeGroup(stateRef.current, side)),
       restore: (side, id) => commit(restoreGroup(stateRef.current, side, id)),
-      swap: () => commit(swapGroups(stateRef.current)),
+      swap: () => {
+        // 两组对调、DOM 次序不动（`GroupSlotsFlipped`，作者 11-19）：同一拍里翻那一位，两样一起画，页面不卸。
+        setSlotsFlipped((was) => !was);
+        commit(swapGroups(stateRef.current), { samePages: true });
+      },
       focus: (side) => {
         const held = stateRef.current;
         if (held.focus === side && (held.floatFocus ?? null) === null) return;
@@ -802,5 +822,9 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     }),
     [state, shown, sidebarCollapsed, setSidebarCollapsed, commit, applyTab, keepNav, dropGone, navOfTab, memoryOf, collabApi, collabFor, initial.fromRecord],
   );
-  return <TabsContext.Provider value={api}>{children}</TabsContext.Provider>;
+  return (
+    <TabsContext.Provider value={api}>
+      <GroupSlotsFlipped.Provider value={slotsFlipped}>{children}</GroupSlotsFlipped.Provider>
+    </TabsContext.Provider>
+  );
 }

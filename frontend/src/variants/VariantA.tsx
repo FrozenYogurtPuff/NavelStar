@@ -93,7 +93,7 @@ import {
 } from "./VariantAWrite";
 import { SidebarBanner, UnifiedSidebar } from "./UnifiedSidebar";
 import { centerPaneStyle, swapCellStyle, swapPlaceStyle, swapRowStyle, swapThroughStyle } from "./paneSwap";
-import { usePanesSwapped } from "../appearance";
+import { railIsVertical, usePanesSwapped, useRailPosition } from "../appearance";
 import { LeftRail, LeftRailHandleHost, RAIL_SCROLL_END, useRailInListColumn } from "./LeftRail";
 import { FloatLauncherHost, IconRail } from "./IconRail";
 import { ListAction, ListHead, ListSearch, ListSegments } from "./ListSkeleton";
@@ -2157,6 +2157,11 @@ function Workbench() {
   const [noticeHost, setNoticeHost] = useState<HTMLElement | null>(null);
   const replaced = useWorkReplaced();
   /*
+    图标栏在哪一边（作者 11-19，单子 order-1119-layout-text A）：竖着（左 / 右）这一层横排，横着（上 / 下）竖排；在右、在下靠图标栏自己的 `order-last` 画到最后。
+    DOM 次序永远是「图标栏、列表栏和两组那一行」：换位置只换排法，里面一个节点都不挪、不重挂（正文的光标、各处滚到哪都在）。
+  */
+  const railVertical = railIsVertical(useRailPosition());
+  /*
     别处跳到历史页（此卡历史、此节点历史、此时间点历史、本章历史、还原回执上那颗；`itemHistoryRequest.ts`）：~~来一笔新请求就换到历史页~~——作者 11-15
     批的标签页起开一个历史标签（单项按那一项、全书一份），在 `TabsProvider` 里。
   */
@@ -2195,8 +2200,12 @@ function Workbench() {
   };
   return (
     <PageMemoryProvider>
-    <div data-workbench="" className="flex h-full bg-(color:--c-f7f3ee) text-(color:--c-38332e)">
+    <div data-workbench="" className={`flex h-full bg-(color:--c-f7f3ee) text-(color:--c-38332e) ${railVertical ? "flex-row" : "flex-col"}`}>
       <TopBar floatSlot={setFloatHost} noticeHost={noticeHost} replaced={replaced} />
+      {/*
+        列表栏和两组标签页那一行（作者 11-19：图标栏在上 / 在下时这一行在它下面 / 上面，在左 / 在右时在它旁边）。四个位置都有这一层，换位置不重挂。
+      */}
+      <div data-workbench-row="" className="flex min-h-0 min-w-0 flex-1">
       {/*
         左栏那条拖动边挂的那一层（`LeftRail.tsx` 文件头「拖动边不在这一栏里面」）：标签页布局里左栏都在列表栏里（或者不画），留着给单挂某一页的那种。
       */}
@@ -2220,6 +2229,7 @@ function Workbench() {
           }
         />
       </LeftRailHandleHost>
+      </div>
       {/*
         浮窗（按钮、窗口列表、一个个窗口）**也在三页外面只挂一份**，同协作那一格、同 live 胶囊（作者 09-29：「action button 跨页面，
         在其他页面也应该显示按钮和浮窗，就像AI协作按钮一样」）：换标签时窗口、标签页、位置、透明度都不动。书架上没有：没开书时这一整层 `VariantA` 都不在。

@@ -3442,3 +3442,10 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 门槛：be worker-gate @aebc416 第二趟 PASS（12:29:54 起：pytest 5212 覆盖闸过、verify 8443 + schema、e2e 863 ✘ 0，43.5 分）；第一趟 e2e 红 thread-title:505 是 main 上原有的偶发红（两边各 10 遍各红 2）。刀 7 把都咬住。
   - 合入：QUIET_OK 13:40:20 → 备份四本（ts 20261119-134028-before-ai-noblank，integrity 全 ok）→ ff → 起 8000（13:40:45）；GET /work 200、OpenAPI 175 条；books ALL_OK、history 四本 ok。
   - 报出来的两处：thread-title:505 偶发红 → be 改 spec（TTFLAKE）；空行样子的章里删段多留一个空行（老的）→ be 交 DELBLANK PLAN。order-1119-followups-be.md。
+- **11-19 合入 `0a4a0ba`（thread-title e2e 偶发红）**：be AINOBLANK 门槛里撞上、main 上原有（10 遍红 2）。CONTROL 定 be 改这一份 spec；作者 11-19「都可以合」——只合、不出包、不推。只改测试。
+  - be-ttflake：pauseTimers 不再「读页面时间 + 20ms 再 pauseAt」（机器忙时那一刻已过去 → Cannot fast-forward to the past），改成先 setFixedTime 定住、再 pauseAt 同一刻、再 setSystemTime；判据一条没动。改前锁里单跑 20 遍红 5、改后 0/20，整份 3 遍 0/18；拉长探针改前插 150ms 5/5 红、改后 0/5。
+- **11-19 合入 `a8c2944`（图标栏位置可选 + 互换两栏宽度跟着页面走）**：作者 11-19「最左侧边栏可以指定位置，默认在最上（以后就是最上边栏），也可以改为最左、最下、最右，在设置中进行调整」+ 追加「交换左右栏位置的时候，左右栏的当前尺寸比例也应该交换，保留状态和显示位置……注意交换时忽略侧边栏宽度、不要算错」；看 7 张截图「都可以合」——只合、不出包、不推。只改前端。
+  - 前端（fe-railpos 45ee0d1）：设置 → 外观「图标栏位置」上（缺省、升级上来的也落到上）/ 左 / 下 / 右，跟着这台电脑；横着时右头一组照 11-17 先后挪进「更多」（1280×800 放得下，1000×800 挪）；弹出往窗口里。互换两栏：DOM 次序不动、只换摆位，按互换前量到的两组宽度（只算两组分的那一块）对调；页面不重挂、滚动光标不动；抬头按那一行多宽折（~~在右组就折~~）；「页面不是最新」那一条、升级提示让开图标栏。旧 e2e：钉在左 6 份、照同样大的一块开 3 份、改数 3 处、vitest 2 份，没放松判据。
+  - 门槛：fe worker-gate @45ee0d1 PASS（13:41:24 起：pytest 5174 覆盖闸过、verify 8464 + schema、e2e 873 ✘ 0，51.3 分）。刀 8 把都咬住。a8c2944 = merge main 0a4a0ba（文件交集 0，patch-id 同 093c461..45ee0d1），CONTROL 在合并后的树上跑 chain-lock / handoff-unrecorded / paragraph-chain / thread-title 定向 12 过。
+  - 合入：ff；只动前端，8000 不用重启；没有新目录，5174 不用重启。
+  - 互换碰下限（两组都是页面、右组拖到最宽时左组 192，互换后右组夹到 260、换回去回不到原样）：作者知道、同意并进 B（TEXTSET 第 0 条：两边限制一样）。

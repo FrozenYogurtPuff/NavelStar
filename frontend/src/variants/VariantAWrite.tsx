@@ -2383,6 +2383,33 @@ function ChapterPlanNodes({ chapterId }: { chapterId: string }) {
   );
 }
 
+/**
+ * 正文抬头那一行窄过这么多就折（`useHeaderFold`）：章名那一块和右边三行并排放不下了。480 = 1280 宽、图标栏在左、协作 400 时左组那一页抬头那一行（1280 − 68 − 240 − 400 −
+ * 两边 40 = 492）还不折，作者在 1280 上一直看到的样子不变；两组都放正文、1280 宽、图标栏在上（各 520，抬头那一行 440）折。原来右边那一格（316 / 260）当然折。
+ */
+const HEADER_FOLD_WIDTH = 480;
+
+/**
+ * 抬头那一行（`node`）此刻窄不窄：量它自己的宽（不量里面：折了以后里面变高、宽不变，不会来回跳）。量不出（还没挂上、jsdom 里是 0）交 `fallback`。挂点用 state 递进来，
+ * 抬头晚挂上（先画「没有这一章」那一种）时照样接得上（记忆 mount-once-observer-misses-late-nodes）。
+ */
+function useHeaderFold(node: HTMLElement | null, fallback: boolean): boolean {
+  const [narrow, setNarrow] = useState<boolean | null>(null);
+  useLayoutEffect(() => {
+    if (node === null) return;
+    const measure = () => {
+      const width = node.clientWidth;
+      setNarrow(width > 0 ? width < HEADER_FOLD_WIDTH : null);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [node]);
+  return narrow ?? fallback;
+}
+
 function CurrentStoryTimePicker({
   time,
   derived,
@@ -7811,8 +7838,15 @@ export function WriteSurface() {
    * 拖栏宽时那一份每一帧都在变，订阅整份这一屏就每一帧重画、正文每一帧重量节拍标签。
    */
   const panesSwapped = usePanesSwapped();
-  // 抬头那几样折不折：贴着窗口右边那一格（换过位置，或标签页里在右组，`usePageOnRight`）。排法另读 `panesSwapped`（标签页里恒为 false）。
+  // 贴着窗口右边那一格（换过位置，或标签页里在右组，`usePageOnRight`）。排法另读 `panesSwapped`（标签页里恒为 false）。
   const pageOnRight = usePageOnRight();
+  /*
+    抬头那几样折不折（下面「右边三行」那一段）：~~在右组就折~~——作者 11-19 单子 A 第 6 条「互换左右栏……保留状态和显示位置，导致原页面观感不变」：互换以后宽度跟着页面走，
+    同一页换到右边还是那么宽，按「在不在右组」折的话一换抬头就变样（截图量到三行变一行）。折的理由本来就是**那一格窄**（换到右边那一格时默认 316、最窄 260），改成量抬头那一行
+    多宽（`useHeaderFold`）；量不出（jsdom）照旧按在不在右组。
+  */
+  const [headerRow, setHeaderRow] = useState<HTMLDivElement | null>(null);
+  const headerFolded = useHeaderFold(headerRow, pageOnRight);
   const centerStyle = centerPaneStyle(panesSwapped);
   /**
    * 正文那一列被挤得太窄就糊上、点不动，拉回来恢复（作者 2026-10-01，`centerSqueeze.ts`）。只是盖一层，不卸：光标、撤销那一摞、正在
@@ -8603,10 +8637,10 @@ export function WriteSurface() {
         >
           {/*
             换到右边那一格时（`paneSwap.ts`，默认 316px、最窄 260px）**这一行可以折**：不折的话左右两块一起挤，章名截成一个字加「…」、
-            右边那颗故事时间一个字一行竖着排（2026-10-01 真浏览器截到的）。折了右边那一块落到下一行，章名拿到整行。只在换过去时折：
-            中间那一格够宽，章名很长时照旧是章名截断、右边那块不动——那是作者一直看到的样子。
+            右边那颗故事时间一个字一行竖着排（2026-10-01 真浏览器截到的）。折了右边那一块落到下一行，章名拿到整行。~~只在换过去时折~~ 只在这一行窄时折
+            （`headerFolded`，作者 11-19 互换不变样）：够宽时章名很长照旧是章名截断、右边那块不动——那是作者一直看到的样子。
           */}
-          <div className={`flex items-start justify-between gap-x-5 gap-y-3 ${pageOnRight ? "flex-wrap" : ""}`}>
+          <div ref={setHeaderRow} data-chapter-header-row="" className={`flex items-start justify-between gap-x-5 gap-y-3 ${headerFolded ? "flex-wrap" : ""}`}>
             <div>
               {/*
                 卷名和「第X章」**一行**（作者 2026-09-19：「卷一·xx 第X章 可以合并成
@@ -8753,14 +8787,16 @@ export function WriteSurface() {
               - **~~「● 自动保存」~~ 那一行删了**（作者 11-15：「同时删掉正文右上角的正在保存指示；章节栏右上角已经有一个状态了」）：那是写死的一句字，
                 从不会变成「正在保存」「保存失败」；真正会变的保存状态在列表栏书名那一行（「● 已保存」），各种说法在那边。~~09-30 删「本章历史」以后这一行只剩
                 「自动保存」那个圆点和字~~，随这一行一起没了。
-              - 换到右边那一格时（~~`panesSwapped`~~ `pageOnRight`：标签页里是在右组，这一块折到下一行）：三样排成一行、自己折行，不竖着摞（那一格窄，竖着摞右边一大块空着）。
+              - 那一格窄时（~~`panesSwapped`~~ ~~`pageOnRight`：标签页里是在右组~~ `headerFolded`：抬头那一行窄过 `HEADER_FOLD_WIDTH`，作者 11-19 互换不变样）这一块折到下一行：
+                三样排成一行、自己折行，不竖着摞（那一格窄，竖着摞右边一大块空着）。
             */}
             <div
               data-chapter-header-meta=""
-              className={pageOnRight ? "flex flex-wrap items-center gap-x-1 gap-y-1" : "flex min-w-0 flex-1 flex-col items-end gap-1.5"}
+              data-chapter-header-folded={headerFolded ? "" : undefined}
+              className={headerFolded ? "flex flex-wrap items-center gap-x-1 gap-y-1" : "flex min-w-0 flex-1 flex-col items-end gap-1.5"}
             >
               <ChapterPlanNodes chapterId={chapter.id} />
-              <CurrentStoryTimePicker time={time} derived={derived} rowLayout={pageOnRight} />
+              <CurrentStoryTimePicker time={time} derived={derived} rowLayout={headerFolded} />
               {/*
                 第三行：本章总览（作者 11-14 批，`ChapterOverview.tsx`；11-15 从字数旁边挪到这里，前面一个小图标、末尾一颗「›」，同上面两行的箭头一样大、一样淡）。
                 预览提议时不给——那时这一列要给作者看的是提议改完的正文。

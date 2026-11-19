@@ -132,9 +132,13 @@ describe("两组中间那颗互换按钮", () => {
   it("两组都是页面：右组定宽、是右组放页面那一个宽（~~换过时正文那一格的宽~~ 同一个数 `rightWidthSwapped`），没拖过两组平分（~~缺省窗口一半~~：左组只剩 412、正文糊了）；正文最窄 520，放不进协作那 400", () => {
     mount();
     twoPages();
-    // 1600 − 68（图标栏）− 240（列表栏）= 1292，一人一半。
-    expect(groupWidth(DEFAULT_APPEARANCE, "page", 1600)).toBe(646);
-    isFixed(group("right"), 646);
+    // ~~1600 − 68（图标栏）− 240（列表栏）= 1292，一人一半~~：图标栏缺省在上（作者 11-19），不占这一行——1600 − 240（列表栏）= 1360，一人一半。
+    expect(groupWidth(DEFAULT_APPEARANCE, "page", 1600)).toBe(680);
+    // 图标栏在左 / 在右时照旧减它那 68：1292，一人一半。
+    expect(groupWidth({ ...DEFAULT_APPEARANCE, railPosition: "left" }, "page", 1600)).toBe(646);
+    expect(groupWidth({ ...DEFAULT_APPEARANCE, railPosition: "right" }, "page", 1600)).toBe(646);
+    expect(groupWidth({ ...DEFAULT_APPEARANCE, railPosition: "bottom" }, "page", 1600)).toBe(680);
+    isFixed(group("right"), 680);
     takesTheRest(group("left"));
   });
 
@@ -237,9 +241,10 @@ describe("两组中间那颗互换按钮", () => {
     fireEvent.pointerDown(separator(), { button: 0, clientX: 500, pointerId: 1 });
     fireEvent.pointerMove(separator(), { clientX: 470, pointerId: 1 });
     fireEvent.pointerUp(separator(), { pointerId: 1 });
-    expect(getAppearance().rightWidthSwapped).toBe(646 + 30);
+    // ~~646 + 30~~：缺省两组平分的那一半跟着图标栏在上变成 680（上一条）。
+    expect(getAppearance().rightWidthSwapped).toBe(680 + 30);
     expect(getAppearance().rightWidth).toBe(DEFAULT_APPEARANCE.rightWidth);
-    isFixed(group("right"), 676);
+    isFixed(group("right"), 710);
     undo();
   });
 
@@ -290,6 +295,79 @@ describe("两组中间那颗互换按钮", () => {
  * ~~三页都换：故事计划页、世界观页的左栏留在最左边，剩下的和协作栏对换（排成三格的网格）~~——标签页里各页不再自己换排法：互换的是两组，页面整页住在
  * 右组里（左栏照旧在列表栏里），协作在左组；没有哪一层排成网格、认格子。
  */
+/**
+ * 互换不卸页面、宽度跟着页面走（作者 11-19：「交换左右栏位置的时候，左右栏的当前尺寸比例也应该交换，保留状态和显示位置，导致原页面观感不变。注意交换时忽略侧边栏宽度、
+ * 不要算错。」单子 order-1119-layout-text A 第 6 条）。DOM 次序不动、只换 `order`（`TabsWorkbench` 的 `TabGroups`），宽度按互换前量到的两组那两格对调
+ * （`tabModel.ts` 的 `swapWidthPatch`）。jsdom 不排版：两组的宽照 `measured` 桩出来。真浏览器里量的（±1px、scrollTop、光标、侧栏开着 / 收着、图标栏在左 / 上）
+ * 在 e2e `tabs-swap-keep.spec.ts`。
+ */
+describe("互换：页面不卸、宽度跟着页面走", () => {
+  const rect = HTMLElement.prototype.getBoundingClientRect;
+  /** 两组那两格量出来多宽（`[data-tab-group]`）；别的照旧。 */
+  function measured(widths: { left: number; right: number }) {
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const side = this.dataset.tabGroup as "left" | "right" | undefined;
+      if (side === "left" || side === "right") return { ...rect.call(this), width: widths[side] } as DOMRect;
+      return rect.call(this);
+    };
+  }
+  afterEach(() => {
+    HTMLElement.prototype.getBoundingClientRect = rect;
+  });
+
+  it("两组都是页面：同一个正文节点换到右边那一组（不重挂），DOM 里谁先谁后不动、靠 order 摆；右组写成原来左组的宽，左组占剩下的；再换回来原样", () => {
+    mount();
+    twoPages();
+    const third = within(group("left")).getByRole("textbox", { name: "章节正文" });
+    const first = within(group("right")).getByRole("textbox", { name: "章节正文" });
+    const domOrder = () => [...document.querySelectorAll<HTMLElement>("[data-tab-groups] > [data-tab-group]")].map((node) => node.dataset.tabGroup);
+    const before = domOrder();
+    measured({ left: 920, right: 440 });
+    fireEvent.click(swapButton(), { detail: 1 });
+    expect(tabsIn("right")).toEqual(["3 青绫纸"]);
+    expect(tabsIn("left")).toEqual(["1 入司"]);
+    // 还是那两个节点，只是换了一组。
+    expect(group("right")).toContainElement(third);
+    expect(group("left")).toContainElement(first);
+    expect(third.isConnected && first.isConnected).toBe(true);
+    // DOM 里那两格没挪（换的是哪一格画哪一组）：原来在前面那一格现在是右组，画到右边靠 order。
+    expect(domOrder()).toEqual(before.map((side) => (side === "left" ? "right" : "left")));
+    expect(group("left").style.order).toBe("0");
+    expect(group("right").style.order).toBe("2");
+    expect(getAppearance().rightWidthSwapped).toBe(920);
+    isFixed(group("right"), 920);
+    takesTheRest(group("left"));
+
+    measured({ left: 440, right: 920 });
+    fireEvent.click(swapButton(), { detail: 1 });
+    expect(group("left")).toContainElement(third);
+    expect(group("right")).toContainElement(first);
+    expect(getAppearance().rightWidthSwapped).toBe(440);
+    isFixed(group("right"), 440);
+  });
+
+  it("一组协作、一组页面：协作那一组本来就定宽、跟着换过去，存着的宽不改（窗口窄时夹过的那个数不写回去）；协作那一格还是原来那个节点", () => {
+    setAppearance({ rightWidth: 1300 });
+    mount();
+    const pane = collab();
+    // 1600 宽、图标栏在上：最宽 1600 × 70% = 1120，画的是夹过的 1120。
+    isFixed(group("right"), 1120);
+    measured({ left: 240, right: 1120 });
+    fireEvent.click(swapButton(), { detail: 1 });
+    expect(group("left")).toContainElement(pane);
+    isFixed(group("left"), 1120);
+    expect(getAppearance().rightWidth).toBe(1300);
+  });
+
+  it("量不出宽（没排版）：只对调，宽度一个不写", () => {
+    mount();
+    twoPages();
+    const stored = getAppearance().rightWidthSwapped;
+    fireEvent.click(swapButton(), { detail: 1 });
+    expect(getAppearance().rightWidthSwapped).toBe(stored);
+  });
+});
+
 describe("页面在右组：整页住在右组里，不再排成网格", () => {
   it("故事计划页四个视图、世界观页：互换以后整页在右组、协作在左组；没有一层写着 grid-area；左栏照旧在列表栏里", () => {
     mount("plan");

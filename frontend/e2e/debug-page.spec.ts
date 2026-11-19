@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
-import { clickRailPage, railItem } from "./lib/nav";
+import { clickRailPage, pinRail, railItem } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /*
@@ -163,6 +163,9 @@ async function noHorizontalOverflow(page: Page) {
 
 test("设置里开 / 关开发者模式：图标栏「调试」出现在「历史」上面（1440×900 放不下，在「更多」最上面）、刷新后照旧；关掉就没了，开着的调试标签跟着关", async ({ page }) => {
   test.setTimeout(120_000);
+  // 「1440×900 放不下、窗口高到 1000 放得下」说的是竖着那一条（按高挪）：11-19 起图标栏缺省在上，这一条钉在左边，判据不改（横着时开发者模式开着 1100 宽才挪调试，
+  // 在 rail-position.spec.ts）。
+  await pinRail(page, "left");
   await page.goto("/");
   await expect(railItem(page, "历史")).toBeVisible();
   await expect(railItem(page, "调试")).toHaveCount(0);

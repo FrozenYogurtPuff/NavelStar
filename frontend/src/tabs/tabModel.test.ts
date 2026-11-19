@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   activateTab,
+  activeTab,
   closeOthers,
   closeRight,
   closeTab,
@@ -25,6 +26,7 @@ import {
   parseTabs,
   restoreGroup,
   swapGroups,
+  swapWidthPatch,
   type TabPlace,
   type TabsState,
 } from "./tabModel";
@@ -179,6 +181,37 @@ describe("tabModel：两组谁定宽（协作窄、页面宽）", () => {
     expect(fixedGroup(state)).toEqual({ side: "right", width: "collab" });
     expect(fixedGroup(minimizeGroup(state, "left"))).toBeNull();
     expect(fixedGroup(minimizeGroup(state, "right"))).toBeNull();
+  });
+});
+
+describe("tabModel：互换时宽度跟着页面走（作者 11-19 单子 A 第 6 条）", () => {
+  const measured = { left: 900, right: 500 };
+
+  it("一组协作、一组页面：定宽的就是协作那一组，换过去宽度本来就跟着它——不写（写了会把按窗口夹过的数盖回存着的那个）", () => {
+    const state = defaultTabs("c1");
+    expect(swapWidthPatch(state, measured)).toBeNull();
+    expect(swapWidthPatch(swapGroups(state), measured)).toBeNull();
+  });
+
+  it("两组都是页面：互换后右组定宽、里面换成了原来左组那一页——写成它互换前的宽（左 900 → 右 900，左组占剩下的就是 500）", () => {
+    const state = openPlace(defaultTabs("c1"), chapter("c3"), "right");
+    expect(fixedGroup(state)).toEqual({ side: "right", width: "page" });
+    expect(swapWidthPatch(state, measured)).toEqual({ rightWidthSwapped: 900 });
+    // 换回去：量到的是左 500、右 900，右组又写成 500。
+    expect(swapWidthPatch(swapGroups(state), { left: 500, right: 900 })).toEqual({ rightWidthSwapped: 500 });
+    // 小数四舍五入（量出来的宽可能带小数）。
+    expect(swapWidthPatch(state, { left: 899.6, right: 500.4 })).toEqual({ rightWidthSwapped: 900 });
+  });
+
+  it("两组都是协作：右组定宽（协作那一个宽 `rightWidth`），换成原来左组那一条的宽", () => {
+    const both = openCollabHome(defaultTabs("c1"));
+    expect(activeTab(both.left)?.kind).toBe("collab");
+    expect(fixedGroup(both)).toEqual({ side: "right", width: "collab" });
+    expect(swapWidthPatch(both, measured)).toEqual({ rightWidth: 900 });
+  });
+
+  it("有一组最小化：谁都不定宽，不写", () => {
+    expect(swapWidthPatch(minimizeGroup(defaultTabs("c1"), "right"), measured)).toBeNull();
   });
 });
 

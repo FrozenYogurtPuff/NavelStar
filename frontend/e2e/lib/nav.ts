@@ -156,3 +156,37 @@ export async function putCollabOn(page: Page, side: "left" | "right"): Promise<v
   if ((await there.count()) === 0) await page.locator("[data-tab-swap]").click();
   await expect(there).toBeVisible();
 }
+
+/** 图标栏的四个位置（`appearance.ts` 的 `railPosition`，作者 11-19：缺省在上）。 */
+export type RailPosition = "top" | "left" | "bottom" | "right";
+
+/**
+ * 这一页从头到尾把图标栏摆在 `position`（每次开页、刷新之前写进这台电脑的外观设置，别的格照旧）。**量竖着那一条的 spec 用它钉在左边**：图标栏 11-19 起缺省在上
+ * （作者「以后就是最上边栏」），那几条守的是竖着时的事（窗口矮了中间那几组自己滚、挪进「更多」按高量、浮窗列表往右弹……），竖着那一种照旧能选（左 / 右），判据
+ * 原样留着；横着的那一套另在 `rail-position.spec.ts`。在 `page.goto` 之前调。
+ */
+export async function pinRail(page: Page, position: RailPosition): Promise<void> {
+  await page.addInitScript((value) => {
+    const key = "navelstar.appearance.v1";
+    try {
+      const raw = window.localStorage.getItem(key);
+      const stored = raw === null ? {} : (JSON.parse(raw) as Record<string, unknown>);
+      window.localStorage.setItem(key, JSON.stringify({ ...stored, railPosition: value }));
+    } catch {
+      window.localStorage.setItem(key, JSON.stringify({ railPosition: value }));
+    }
+  }, position);
+}
+
+/** 图标栏竖着（在左 / 在右）时多宽（`appearance.ts` 的 `ICON_RAIL_WIDTH`）。 */
+export const RAIL_WIDTH = 68;
+/** 图标栏横着（在上 / 在下）时多高（`IconRail.tsx`：一项 47 + 上下各 5 + 一道边线）。`rail-position.spec.ts` 量着这个数。 */
+export const RAIL_BAR_HEIGHT = 58;
+/**
+ * 量页面宽高的 spec 从「图标栏在左」挪到缺省「在上」（作者 11-19）：窗口宽少 `RAIL_WIDTH`、高多 `RAIL_BAR_HEIGHT`，图标栏下面那一块就和原来一样大——那几份的数
+ * （夹到哪、停在哪、哪条线上换排法）都是按那一块排的，问的是页面本身，不是窗口多大。只改窗口，判据一个不改。
+ */
+export const sameRoomAsLeftRail = (width: number, height: number): { width: number; height: number } => ({
+  width: width - RAIL_WIDTH,
+  height: height + RAIL_BAR_HEIGHT,
+});

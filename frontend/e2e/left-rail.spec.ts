@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
-import { clickRailPage, goTo, openMore, rail, railItem, type RailPage } from "./lib/nav";
+import { clickRailPage, goTo, openMore, pinRail, rail, railItem, type RailPage } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
@@ -243,6 +243,8 @@ test("时序图：左栏线的清单当图例，点哪条线图上就换成哪�
   （挪的先后、点得开那一套见 rail-overflow.spec.ts）。这一条照旧守中间那几组滚得动、「更多」的菜单不被裁。
 */
 test("窗口矮（1440×400）：图标栏中间那几组自己滚，七页每一项滚得到、点得到；书架、更多整颗在窗口里（历史 / 浮窗 / 设置挪进了「更多」）；「更多」的菜单不被裁", async ({ page }) => {
+  // 守的是竖着那一条（窗口矮了中间那几组竖着滚）：11-19 起图标栏缺省在上，这一条钉在左边，判据不改（横着那一种在 rail-position.spec.ts）。
+  await pinRail(page, "left");
   await page.setViewportSize({ width: 1440, height: 400 });
   await page.goto("/");
   const inWindow = (box: { y: number; height: number } | null) => box !== null && box.y >= -0.5 && box.y + box.height <= 400.5;

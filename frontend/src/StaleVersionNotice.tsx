@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { railInset, useRailPosition } from "./appearance";
 import { LAYER } from "./layers";
 import { checkPageVersion, pageActions, STALE_PAGE_ACTION, STALE_PAGE_TEXT } from "./staleVersion";
 
@@ -11,6 +12,7 @@ import { checkPageVersion, pageActions, STALE_PAGE_ACTION, STALE_PAGE_TEXT } fro
  * - 放在会话外面（同 `UpdateNotice`）：作品选择主页上（还没开书）也出得来。顶上居中一条，层级 `LAYER.dock`（常驻浮层那一档），
  *   字色比升级提示深一点，看得出要处理；不弹框、不抢焦点。
  * - 落在切页按钮**下面**（`top-14` = 56px：顶栏正中那一排切页按钮底边约 54px，截图量的；e2e 断言它在切页按钮下面）：~~`top-3`~~ 压在顶栏正中那一排切页按钮上，刷新也不管用时会一直挡着。
+ *   作者 11-19 起图标栏缺省在上（58 高，`railInset`）：56 正好压着它的下沿（e2e stale-page「那一条压着图标栏」），在上时落在它下面 12（70）；别的位置照旧 56。
  */
 export function StaleVersionNotice() {
   const [stale, setStale] = useState(false);
@@ -33,12 +35,14 @@ export function StaleVersionNotice() {
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
+  const railTop = railInset(useRailPosition()).top;
   if (!stale) return null;
   return (
     <div
       role="alert"
       data-stale-page=""
-      className={`pointer-events-auto fixed left-1/2 top-14 ${LAYER.dock} flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-3 rounded-xl border border-(color:--c-e3cfb4) bg-(color:--c-fff8ee) py-1.5 pl-3.5 pr-1.5 text-[13px] leading-6 text-(color:--c-6b4a2b) shadow-[0_2px_10px_var(--c-r60-40-20-0_10)]`}
+      style={{ top: railTop > 0 ? railTop + 12 : 56 }}
+      className={`pointer-events-auto fixed left-1/2 ${LAYER.dock} flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-3 rounded-xl border border-(color:--c-e3cfb4) bg-(color:--c-fff8ee) py-1.5 pl-3.5 pr-1.5 text-[13px] leading-6 text-(color:--c-6b4a2b) shadow-[0_2px_10px_var(--c-r60-40-20-0_10)]`}
     >
       <span>{STALE_PAGE_TEXT}</span>
       <button

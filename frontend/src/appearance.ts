@@ -221,7 +221,30 @@ export type Appearance = {
    * 记住作者的选择，下次打开还是上次那一种：同栏宽、换位置，跟着人走、不跟着书走。缺省「显示对照」。
    */
   diffView: DiffView;
+  /**
+   * 图标栏摆在窗口哪一边（作者 11-19：「最左侧边栏可以指定位置，默认在最上（以后就是最上边栏），也可以改为最左、最下、最右，在设置中进行调整」，单子
+   * order-1119-layout-text A）。跟着这台电脑，同主题、字号。**缺省「上」，升级上来的也是「上」**：老版本存的那一份里没有这一格，读成缺省（`sanitize`），
+   * 不看它以前一直在左——作者要的就是「以后就是最上边栏」。~~图标栏固定在最左（作者 11-14 左侧导航）~~。
+   */
+  railPosition: RailPosition;
 };
+
+/** 图标栏的四个位置（`Appearance.railPosition`）。先后就是设置里那四格的先后。 */
+export type RailPosition = "top" | "left" | "bottom" | "right";
+export const RAIL_POSITIONS: readonly { id: RailPosition; label: string }[] = [
+  { id: "top", label: "顶部" },
+  { id: "left", label: "左侧" },
+  { id: "bottom", label: "底部" },
+  { id: "right", label: "右侧" },
+];
+/** 竖着（在左、在右）：占着那一行的宽（`ICON_RAIL_WIDTH`）；横着（在上、在下）占的是高，那一行不少宽。 */
+export function railIsVertical(position: RailPosition): boolean {
+  return position === "left" || position === "right";
+}
+/** 图标栏占掉那一行多宽：宽度账（`rightMaxWidth`、`fitWidths`、`groupWidth`）从窗口宽里先减它。横着时是 0。 */
+export function railInRow(position: RailPosition): number {
+  return railIsVertical(position) ? ICON_RAIL_WIDTH : 0;
+}
 
 export const DEFAULT_APPEARANCE: Appearance = {
   // ~~232~~ 240（作者 11-14 批的左侧导航，`leftWidthMigrated`）。
@@ -243,6 +266,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   storyDetailsWidth: null,
   storyOutlineShare: null,
   diffView: "compare",
+  railPosition: "top",
 };
 
 /*
@@ -282,6 +306,23 @@ export const RIGHT_MAX_SHARE = 0.7;
  * 不能拖、不存，每一页都在：两栏的宽度账（`rightMaxWidth`、`fitWidths`）先从窗口里减掉它，剩下的才分给左栏、中间、右栏。
  */
 export const ICON_RAIL_WIDTH = 68;
+/**
+ * 图标栏横着（在上 / 在下，作者 11-19）时多高：一项 47 + 上下各 5 + 那一道边线 1。`IconRail` 横着时照这个数写死高，窗口边上那几样常驻的提示（升级提示、页面不是最新）
+ * 照它让开（`railInset`）。
+ */
+export const ICON_RAIL_HEIGHT = 58;
+/**
+ * 图标栏占掉窗口哪一边、多少（作者 11-19 四个位置）：贴着窗口边摆的常驻提示（`UpdateNotice` 左下角、`StaleVersionNotice` 顶上）从这一边让开这么多，不压着图标栏。
+ * 书架上没有图标栏，让开了也只是离边远一点。
+ */
+export function railInset(position: RailPosition): { top: number; left: number; bottom: number; right: number } {
+  return {
+    top: position === "top" ? ICON_RAIL_HEIGHT : 0,
+    left: position === "left" ? ICON_RAIL_WIDTH : 0,
+    bottom: position === "bottom" ? ICON_RAIL_HEIGHT : 0,
+    right: position === "right" ? ICON_RAIL_WIDTH : 0,
+  };
+}
 /**
  * 正文那一列最少多宽才显示内容（在中间、换过位置在右边那一格都是这个数）；再窄就盖模糊（`variants/centerSqueeze.ts`）。~~计划 / 世界观
  * 那一块也是这个数~~：那几块各有自己的数（`variants/paneFit.ts`），单编章纲 / 卷纲 / 参考资料正文和正文是同一个编辑器，用这一个。
@@ -408,6 +449,12 @@ function sanitize(raw: unknown): Appearance {
       DIFF_VIEWS.map((one) => one.id),
       DEFAULT_APPEARANCE.diffView,
     ),
+    // 认不得的、老版本没有这一格的（升级上来的）一律当缺省「上」（作者 11-19「以后就是最上边栏」）。
+    railPosition: pick(
+      "railPosition",
+      RAIL_POSITIONS.map((one) => one.id),
+      DEFAULT_APPEARANCE.railPosition,
+    ),
   };
 }
 
@@ -519,7 +566,8 @@ export function setAppearance(patch: Partial<Appearance>): void {
     next.outlineAllBeats === current.outlineAllBeats &&
     next.storyDetailsWidth === current.storyDetailsWidth &&
     next.storyOutlineShare === current.storyOutlineShare &&
-    next.diffView === current.diffView
+    next.diffView === current.diffView &&
+    next.railPosition === current.railPosition
   ) {
     return;
   }
@@ -572,6 +620,15 @@ export function useGroupWidth(width: "collab" | "page", windowWidth: number): nu
     subscribe,
     () => groupWidth(getAppearance(), width, windowWidth),
     () => groupWidth(DEFAULT_APPEARANCE, width, windowWidth),
+  );
+}
+
+/** 只订阅图标栏位置（`railPosition`）这一格：图标栏、整页那一层的排法、往外弹的那几样看它；拖栏宽时不跟着重画（理由同 `usePanesSwapped`）。 */
+export function useRailPosition(): RailPosition {
+  return useSyncExternalStore(
+    subscribe,
+    () => getAppearance().railPosition,
+    () => DEFAULT_APPEARANCE.railPosition,
   );
 }
 
@@ -674,11 +731,11 @@ export function reloadAppearanceStore(): void {
  * 右边那一格此刻最宽多少：窗口宽的 `RIGHT_MAX_SHARE`，也不超过「窗口减图标栏、减左栏」（再宽这一行装不下）；无论如何不低于下限。
  * ~~「窗口减左栏」~~：作者 11-14 起最左边多一条图标栏（`ICON_RAIL_WIDTH`），这一行装得下的也少它那么宽。
  */
-export function rightMaxWidth(windowWidth: number, leftWidth: number): number {
+export function rightMaxWidth(windowWidth: number, leftWidth: number, rail: number): number {
   return Math.max(
     RIGHT_RANGE.min,
     // `+ 1e-9`：1440 × 0.7 在浮点里是 1007.999…，不垫这一点会落成 1007。
-    Math.min(Math.floor(windowWidth * RIGHT_MAX_SHARE + 1e-9), Math.floor(windowWidth - ICON_RAIL_WIDTH - leftWidth)),
+    Math.min(Math.floor(windowWidth * RIGHT_MAX_SHARE + 1e-9), Math.floor(windowWidth - rail - leftWidth)),
   );
 }
 
@@ -695,14 +752,15 @@ export function fitWidths(
   left: number,
   right: number,
   windowWidth: number,
+  rail: number,
 ): { left: number; right: number } {
   const fitLeft = clamp(
     left,
     LEFT_RANGE.min,
-    // 图标栏也占着这一行（`ICON_RAIL_WIDTH`，作者 11-14）。
-    Math.max(LEFT_RANGE.min, Math.min(LEFT_RANGE.max, windowWidth - ICON_RAIL_WIDTH - RIGHT_RANGE.min)),
+    // 图标栏竖着时也占着这一行（`rail` = `railInRow(位置)`：在左 / 在右是 `ICON_RAIL_WIDTH`，在上 / 在下是 0，作者 11-19）。
+    Math.max(LEFT_RANGE.min, Math.min(LEFT_RANGE.max, windowWidth - rail - RIGHT_RANGE.min)),
   );
-  const fitRight = clamp(right, RIGHT_RANGE.min, rightMaxWidth(windowWidth, fitLeft));
+  const fitRight = clamp(right, RIGHT_RANGE.min, rightMaxWidth(windowWidth, fitLeft, rail));
   return { left: fitLeft, right: fitRight };
 }
 
@@ -733,15 +791,16 @@ export function storedRightWidth(
  * （`variants/ResizeHandle.tsx` 的 `group`）。
  */
 export function groupWidth(
-  appearance: Pick<Appearance, "leftWidth" | "rightWidth" | "rightWidthSwapped">,
+  appearance: Pick<Appearance, "leftWidth" | "rightWidth" | "rightWidthSwapped" | "railPosition">,
   width: "collab" | "page",
   windowWidth: number,
 ): number {
+  const rail = railInRow(appearance.railPosition);
   const stored =
     width === "collab"
       ? appearance.rightWidth
-      : (appearance.rightWidthSwapped ?? Math.round((windowWidth - ICON_RAIL_WIDTH - railWidth(appearance.leftWidth)) / 2));
-  return fitWidths(appearance.leftWidth, stored, windowWidth).right;
+      : (appearance.rightWidthSwapped ?? Math.round((windowWidth - rail - railWidth(appearance.leftWidth)) / 2));
+  return fitWidths(appearance.leftWidth, stored, windowWidth, rail).right;
 }
 
 /**
@@ -749,8 +808,8 @@ export function groupWidth(
  * 都读它，不读存下的数。
  */
 export function effectiveRightWidth(
-  appearance: Pick<Appearance, "leftWidth" | "rightWidth" | "panesSwapped" | "rightWidthSwapped">,
+  appearance: Pick<Appearance, "leftWidth" | "rightWidth" | "panesSwapped" | "rightWidthSwapped" | "railPosition">,
   windowWidth: number,
 ): number {
-  return fitWidths(appearance.leftWidth, storedRightWidth(appearance, windowWidth), windowWidth).right;
+  return fitWidths(appearance.leftWidth, storedRightWidth(appearance, windowWidth), windowWidth, railInRow(appearance.railPosition)).right;
 }

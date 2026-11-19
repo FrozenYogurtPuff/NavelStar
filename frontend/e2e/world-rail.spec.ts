@@ -277,7 +277,8 @@ test("换过位置：在世界观总览、单编各拖一次，宽度照样共�
   // ~~清单贴着窗口左边（x = 0）~~：作者 11-14 批的左侧导航，最左边是图标栏（68 宽），列表栏紧贴着它；协作栏从列表栏右沿起。
   const list = await box(page.locator("[data-list-column]"));
   const collab = await box(page.getByRole("complementary", { name: "统一侧边栏" }));
-  expect(Math.round(list.x)).toBe(68);
+  // ~~68~~：作者 11-19 起图标栏缺省在上，列表栏又贴着窗口左边（在图标栏下面）。判的还是「清单在最左、协作栏从它右沿起」。
+  expect(Math.round(list.x)).toBe(0);
   expect(Math.round(collab.x)).toBe(Math.round(rightOf(list)));
   for (const where of ["创作", "故事线", "世界观单编"] as const) {
     await go(page, where);
