@@ -3428,3 +3428,12 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 门槛：be worker-gate @8ee5f62 PASS（23:19:31 起：ruff / mypy 0、pytest 5165 覆盖闸过、verify 8441 + schema、e2e 861 ✘ 0，32.0 分），CONTROL 核原始记录不重跑。刀 6 把都咬住。
   - 合入：QUIET_OK 00:10:50 → 备份四本（ts 20261119-001059-before-handoff-hide，integrity 全 ok）→ ff → 起 8000（00:11:13）；GET /work 200、OpenAPI 175 条；books_quick_check ALL_OK、history_index_count 四本 ok。
   - 起草那一轮卡位上「这张交接单已经不在了。」误导（撤回删除会回来）→ 作者定改成「这张交接单已隐藏：相关的一轮已删除，撤回删除后会恢复。」，派 fe HIDDENCOPY（order-handoff-hidden-copy.md）。压缩摘要里交接单那一行（只有 id 和状态、没有内容）不动。
+- **11-19 合入 `64edb96`（导入 txt / Word 时段间不留空行）**：作者 11-19「现在文本导入后有时候会手动在两段中添加空行，不要这样做；取而代之地，在文本设置中可以勾选（段落间显示空行）代替」；已有的书「不动已有的书」；看完「可以合」——只合、不出包、不推。只改后端。
+  - 后端（be-import-noblank）：`txt_import._body` 整行空白的（空格、制表符、全角空格、不换行空格、看不见的字符）一律去掉、每段一行（~~连续空行压成一个、留一个~~）；预览、真导入、Word 都经它。没加迁移。
+  - 门槛：be worker-gate @64edb96 PASS（00:42:35 起：pytest 5174 覆盖闸过、verify 8441 + schema、e2e 861 ✘ 0，31.4 分），CONTROL 核原始记录不重跑。刀 2 把都咬住。
+  - 合入：QUIET_OK 08:49:43 → 备份四本（ts 20261119-085007-before-import-noblank，integrity 全 ok）→ ff → 起 8000（08:50:22）；GET /work 200、OpenAPI 175 条；books ALL_OK、history 四本 ok。
+  - 别处塞空行（报告第 4 节：AI 提议的 new_text 原样进书、前端粘贴）：作者「两处都去掉」→ 粘贴并进 fe TEXTSET；AI 提议派 be AINOBLANK（先交 PLAN）。
+- **11-19 合入 `bf8c460`（被藏起来的交接单那一句改成「已隐藏」）**：作者 11-19 定「这张交接单已隐藏：相关的一轮已删除，撤回删除后会恢复。」（~~这张交接单已经不在了。~~）；看截图「可以合」——只合、不出包、不推。只改前端。
+  - 前端（fe-handoff-hidden-copy c9c2ee2）：那一句；单删一轮成了以后重读交接单列表（删的是批准那一轮时原来不重读，藏起来的卡挂在屏上、点什么都 404——单子外查出、一起修）。后端 404「这条对话里没有这一张交接单」在卡上按钮失败时原样上屏，CONTROL 定不改。
+  - 门槛：fe worker-gate @c9c2ee2 PASS（01:25:05 起：pytest 5165 覆盖闸过、verify 8443 + schema、e2e 863 ✘ 0，31.6 分），CONTROL 核原始记录。刀 4 把都咬住。bf8c460 = merge main 64edb96（文件不相交：对 c9c2ee2 只多后端 5 个、对 64edb96 只多前端 3 个），CONTROL 在合并后的树上跑定向：pytest import 9 过、vitest handoffThread 23 过、e2e handoff-hidden 2 过。
+  - 合入：ff；只动前端，8000 不用重启；5174 发新文件。
