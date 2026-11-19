@@ -329,7 +329,7 @@ test("减少动态效果：往下滚一下就整块收起、往上滚一下就�
   expect(Math.max(...jumps(samples))).toBeLessThanOrEqual(1);
   // 不渐变：那一块的位置只有「整块在」和「收完」两种。
   const stageTop = await page.locator("[data-write-stage]").evaluate((stage) => stage.getBoundingClientRect().top);
-  const header = await zoneOf(page).locator("header").evaluate((element) => element.offsetHeight);
+  const header = await zoneOf(page).locator("header").evaluate((element: HTMLElement) => element.offsetHeight);
   const offsets = new Set(samples.map((one) => Math.round(one.z - stageTop)));
   for (const offset of offsets) expect([0, -header]).toContain(offset);
 });
@@ -404,11 +404,11 @@ test("那一整块变高（开章内查找，工具栏底下多一行）：正�
   await page.locator("[data-list-column]").getByText("青绫纸", { exact: true }).click();
   await expect(page.locator('button[aria-label^="调整节拍「"]').first()).toBeVisible();
   const before = await labelGaps(page, beats);
-  const zoneBefore = await zoneOf(page).evaluate((zone) => zone.offsetHeight);
+  const zoneBefore = await zoneOf(page).evaluate((zone: HTMLElement) => zone.offsetHeight);
   await toolbarOf(page).getByRole("button", { name: "章内查找" }).click();
   await expect(page.getByRole("search", { name: "章内查找" })).toBeVisible();
   // 先等字真的往下挪了（那一整块变高 → 空白变大），再比标签：不然量到的可能还是挪之前那一帧，两边都没动、空对空。
-  const grown = (await zoneOf(page).evaluate((zone) => zone.offsetHeight)) - zoneBefore;
+  const grown = (await zoneOf(page).evaluate((zone: HTMLElement) => zone.offsetHeight)) - zoneBefore;
   expect(grown).toBeGreaterThan(20);
   await expect.poll(async () => (await labelGaps(page, beats))[0].glyphTop - before[0].glyphTop).toBeGreaterThan(grown - 2);
   const after = await labelGaps(page, beats);
@@ -425,6 +425,6 @@ test("截图：压矮以后的抬头（章开头）", async ({ page, world }) =>
   await shoot(page, "1-after.png");
   await mkdir(SHOTS, { recursive: true });
   await page.screenshot({ path: resolve(SHOTS, "1-after-header.png"), clip: await headerClip(page), animations: "disabled" });
-  const heights = await zoneOf(page).evaluate((zone) => ({ zone: zone.offsetHeight, header: zone.querySelector("header")!.offsetHeight }));
+  const heights = await zoneOf(page).evaluate((zone: HTMLElement) => ({ zone: zone.offsetHeight, header: zone.querySelector("header")!.offsetHeight }));
   console.log(`[header-pin] header=${heights.header} zone=${heights.zone}`);
 });
