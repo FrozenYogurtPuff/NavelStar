@@ -164,10 +164,13 @@ def test_the_paragraph_cut_is_the_one_read_chapter_numbers_by() -> None:
 def test_the_golden_still_carries_every_case_the_two_sides_agreed_on() -> None:
     """用例表被删空，下面那组参数化会一起消失，「一条都没跑」和「全过」长得一样：点名钉住那几条做决定的。"""
     ids = {case["id"] for case in GOLDEN["cases"]}
-    assert len(ids) == len(GOLDEN["cases"]) >= 28
-    for deciding in ("insert/middle", "insert/start", "delete/middle", "blank-lines/delete", "head/astral", "head/mismatch",
+    assert len(ids) == len(GOLDEN["cases"]) >= 43
+    # 删段连着一处接缝（DELBLANK）：三种章 × 删第一段 / 中间 / 最后一段，加删到最后、混着的章、章尾有换行、链式先删再插。
+    seams = [f"seam/{shape}/delete-{where}" for shape in ("spaced", "double", "plain") for where in ("first", "middle", "last")]
+    for deciding in ("insert/middle", "insert/start", "delete/middle", "delete/last", "blank-lines/delete", "head/astral", "head/mismatch",
                      "range/end-beyond", "chain/insert-after-the-first-block", "chain/second-numbered-against-the-book-drifts",
-                     "shape/two-forms-at-once"):
+                     "shape/two-forms-at-once", *seams, "seam/spaced/delete-to-the-end", "seam/mixed/delete-middle",
+                     "seam/trailing-newline/delete-last", "seam/chain/delete-then-insert-there"):
         assert deciding in ids, deciding
     outcomes = {outcome for case in GOLDEN["cases"] for outcome in case["expected"]["outcomes"]}
     assert {"ready", "drifted", "unrecognised"} <= outcomes

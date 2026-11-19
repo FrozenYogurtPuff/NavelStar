@@ -63,8 +63,24 @@ describe("段号提议照先后采纳 · 对拍合同", () => {
     // 用例表被删空，下面那组 it.each 会一起消失；「一条都没跑」和「全过」长得一样。
     const ids = CONTRACT.cases.map((one) => one.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids.length).toBeGreaterThanOrEqual(28);
-    for (const id of ["insert/middle", "insert/start", "delete/middle", "head/astral", "head/mismatch", "chain/insert-after-the-first-block"]) {
+    expect(ids.length).toBeGreaterThanOrEqual(43);
+    // 删段连着一处接缝（DELBLANK）：三种章 × 删第一段 / 中间 / 最后一段，加删到最后、混着的章、章尾有换行、链式先删再插。
+    const seams = ["spaced", "double", "plain"].flatMap((shape) => ["first", "middle", "last"].map((where) => `seam/${shape}/delete-${where}`));
+    for (const id of [
+      "insert/middle",
+      "insert/start",
+      "delete/middle",
+      "delete/last",
+      "blank-lines/delete",
+      "head/astral",
+      "head/mismatch",
+      "chain/insert-after-the-first-block",
+      ...seams,
+      "seam/spaced/delete-to-the-end",
+      "seam/mixed/delete-middle",
+      "seam/trailing-newline/delete-last",
+      "seam/chain/delete-then-insert-there",
+    ]) {
       expect(ids).toContain(id);
     }
   });

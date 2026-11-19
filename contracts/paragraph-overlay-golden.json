@@ -1,5 +1,5 @@
 {
- "why": "AI 读正文时叠这条对话里还没采纳的提议，「说段号」的那几种（插在第几段后 after_paragraph / 换掉第几到第几段 replace_from、replace_to / 删掉 delete_from、delete_to，带 head）要和作者在前端照先后采纳以后落在同一个地方（单子 order-be-merged-paragraph-proposals）。每条用例是一章正文（text）和照清单先后的几条待定提议（items，target 里另有 chapter_id: c1、anchor: 空串）。expected 是前端跑出来的，不是手算的：在 11d76e2 上（changeList.ts、manuscript.ts 到 main 5a286d7 一字没变）把每一条交给 frontend/src/changeList.ts 的 assess（采纳那一条路的判定；段号那一路是 landParagraphs + paragraphReplacement，分段是 manuscript.ts 的 manuscriptParagraphRanges），base 是 {exists: true, chapter_id: c1, text: 那一刻的正文}；判 ready 就把 apply.text（采纳时写进这一章的那一份）当成下一条的正文，别的下场（drifted 原文已变、unrecognised 不认识）不动正文、记下下场。expected.text 是全部采纳完的正文，expected.outcomes 是每一条的下场。后端 backend/tests/test_merged_paragraphs.py 把同样的几条记进清单、用 agent_tools._merged_work 叠一遍：叠完的正文逐字一样，每一条 applied ↔ ready、skipped 的 reason ↔ 那一条的下场。前端那一侧现在没有测试读这一份（要两边都跑另开 fe 单）；改了任一侧的落点，照上面的办法重新跑出 expected。",
+ "why": "AI 读正文时叠这条对话里还没采纳的提议，「说段号」的那几种（插在第几段后 after_paragraph / 换掉第几到第几段 replace_from、replace_to / 删掉 delete_from、delete_to，带 head）要和作者在前端照先后采纳以后落在同一个地方（单子 order-be-merged-paragraph-proposals）。每条用例是一章正文（text）和照清单先后的几条待定提议（items，target 里另有 chapter_id: c1、anchor: 空串）。expected 是前端跑出来的，不是手算的：在 11d76e2 上（changeList.ts、manuscript.ts 到 main 5a286d7 一字没变）把每一条交给 frontend/src/changeList.ts 的 assess（采纳那一条路的判定；段号那一路是 landParagraphs + paragraphReplacement，分段是 manuscript.ts 的 manuscriptParagraphRanges），base 是 {exists: true, chapter_id: c1, text: 那一刻的正文}；判 ready 就把 apply.text（采纳时写进这一章的那一份）当成下一条的正文，别的下场（drifted 原文已变、unrecognised 不认识）不动正文、记下下场。expected.text 是全部采纳完的正文，expected.outcomes 是每一条的下场。后端 backend/tests/test_merged_paragraphs.py 把同样的几条记进清单、用 agent_tools._merged_work 叠一遍：叠完的正文逐字一样，每一条 applied ↔ ready、skipped 的 reason ↔ 那一条的下场。前端那一侧 frontend/src/paragraphOverlay.golden.test.ts 读同一份、照同样的办法跑；改了任一侧的落点，照上面的办法重新跑出 expected。DELBLANK（11-19，作者「看这一章原来的样子」）：删段改成连着一处接缝一起删（后面还有段删到下一段开头；删的是最后一段从上一段末尾删起；整章删光同从前），在 be-delblank 上照上面的办法重新跑出全部 expected（变了的只有 delete/last、blank-lines/delete 两条），另加 seam/ 开头那几条。",
  "cases": [
   {
    "id": "insert/middle",
@@ -188,7 +188,7 @@
     }
    ],
    "expected": {
-    "text": "第1段，雨落在巷口的青石上，沈砚停了一停。\n第2段，雨落在巷口的青石上，沈砚停了一停。\n第3段，雨落在巷口的青石上，沈砚停了一停。\n第4段，雨落在巷口的青石上，沈砚停了一停。\n第5段，雨落在巷口的青石上，沈砚停了一停。\n第6段，雨落在巷口的青石上，沈砚停了一停。\n第7段，雨落在巷口的青石上，沈砚停了一停。\n",
+    "text": "第1段，雨落在巷口的青石上，沈砚停了一停。\n第2段，雨落在巷口的青石上，沈砚停了一停。\n第3段，雨落在巷口的青石上，沈砚停了一停。\n第4段，雨落在巷口的青石上，沈砚停了一停。\n第5段，雨落在巷口的青石上，沈砚停了一停。\n第6段，雨落在巷口的青石上，沈砚停了一停。\n第7段，雨落在巷口的青石上，沈砚停了一停。",
     "outcomes": [
      "ready"
     ]
@@ -231,8 +231,347 @@
     }
    ],
    "expected": {
-    "text": "甲段，灯下翻开那本旧名册。\n\n \t\n丙段，纸角有一点干了的墨。",
+    "text": "甲段，灯下翻开那本旧名册。\n\n丙段，纸角有一点干了的墨。",
     "outcomes": [
+     "ready"
+    ]
+   }
+  },
+  {
+   "id": "seam/spaced/delete-first",
+   "why": "段与段之间空一行的章删第一段：连着一处接缝一起删，剩下的段与段之间还是这一章的样子（DELBLANK）。",
+   "text": "甲段，灯下翻开那本旧名册。\n\n乙段，名册底下压着一张青绫纸。\n\n丙段，纸角有一点干了的墨。",
+   "items": [
+    {
+     "kind": "text.replace",
+     "target": {
+      "delete_from": 1,
+      "delete_to": 1,
+      "head": "甲段，灯下翻开那本旧名册"
+     },
+     "text": ""
+    }
+   ],
+   "expected": {
+    "text": "乙段，名册底下压着一张青绫纸。\n\n丙段，纸角有一点干了的墨。",
+    "outcomes": [
+     "ready"
+    ]
+   }
+  },
+  {
+   "id": "seam/spaced/delete-middle",
+   "why": "段与段之间空一行的章删中间一段：连着一处接缝一起删，剩下的段与段之间还是这一章的样子（DELBLANK）。",
+   "text": "甲段，灯下翻开那本旧名册。\n\n乙段，名册底下压着一张青绫纸。\n\n丙段，纸角有一点干了的墨。",
+   "items": [
+    {
+     "kind": "text.replace",
+     "target": {
+      "delete_from": 2,
+      "delete_to": 2,
+      "head": "乙段，名册底下压着一张青"
+     },
+     "text": ""
+    }
+   ],
+   "expected": {
+    "text": "甲段，灯下翻开那本旧名册。\n\n丙段，纸角有一点干了的墨。",
+    "outcomes": [
+     "ready"
+    ]
+   }
+  },
+  {
+   "id": "seam/spaced/delete-last",
+   "why": "段与段之间空一行的章删最后一段：连着一处接缝一起删，剩下的段与段之间还是这一章的样子（DELBLANK）。",
+   "text": "甲段，灯下翻开那本旧名册。\n\n乙段，名册底下压着一张青绫纸。\n\n丙段，纸角有一点干了的墨。",
+   "items": [
+    {
+     "kind": "text.replace",
+     "target": {
+      "delete_from": 3,
+      "delete_to": 3,
+      "head": "丙段，纸角有一点干了的墨"
+     },
+     "text": ""
+    }
+   ],
+   "expected": {
+    "text": "甲段，灯下翻开那本旧名册。\n\n乙段，名册底下压着一张青绫纸。",
+    "outcomes": [
+     "ready"
+    ]
+   }
+  },
+  {
+   "id": "seam/double/delete-first",
+   "why": "段与段之间空两行的章删第一段：连着一处接缝一起删，剩下的段与段之间还是这一章的样子（DELBLANK）。",
+   "text": "甲段，灯下翻开那本旧名册。\n\n\n乙段，名册底下压着一张青绫纸。\n\n\n丙段，纸角有一点干了的墨。",
+   "items": [
+    {
+     "kind": "text.replace",
+     "target": {
+      "delete_from": 1,
+      "delete_to": 1,
+      "head": "甲段，灯下翻开那本旧名册"
+     },
+     "text": ""
+    }
+   ],
+   "expected": {
+    "text": "乙段，名册底下压着一张青绫纸。\n\n\n丙段，纸角有一点干了的墨。",
+    "outcomes": [
+     "ready"
+    ]
+   }
+  },
+  {
+   "id": "seam/double/delete-middle",
+   "why": "段与段之间空两行的章删中间一段：连着一处接缝一起删，剩下的段与段之间还是这一章的样子（DELBLANK）。",
+   "text": "甲段，灯下翻开那本旧名册。\n\n\n乙段，名册底下压着一张青绫纸。\n\n\n丙段，纸角有一点干了的墨。",
+   "items": [
+    {
+     "kind": "text.replace",
+     "target": {
+      "delete_from": 2,
+      "delete_to": 2,
+      "head": "乙段，名册底下压着一张青"
+     },
+     "text": ""
+    }
+   ],
+   "expected": {
+    "text": "甲段，灯下翻开那本旧名册。\n\n\n丙段，纸角有一点干了的墨。",
+    "outcomes": [
+     "ready"
+    ]
+   }
+  },
+  {
+   "id": "seam/double/delete-last",
+   "why": "段与段之间空两行的章删最后一段：连着一处接缝一起删，剩下的段与段之间还是这一章的样子（DELBLANK）。",
+   "text": "甲段，灯下翻开那本旧名册。\n\n\n乙段，名册底下压着一张青绫纸。\n\n\n丙段，纸角有一点干了的墨。",
+   "items": [
+    {
+     "kind": "text.replace",
+     "target": {
+      "delete_from": 3,
+      "delete_to": 3,
+      "head": "丙段，纸角有一点干了的墨"
+     },
+     "text": ""
+    }
+   ],
+   "expected": {
+    "text": "甲段，灯下翻开那本旧名册。\n\n\n乙段，名册底下压着一张青绫纸。",
+    "outcomes": [
+     "ready"
+    ]
+   }
+  },
+  {
+   "id": "seam/plain/delete-first",
+   "why": "段与段之间不空行的章删第一段：连着一处接缝一起删，剩下的段与段之间还是这一章的样子（DELBLANK）。",
+   "text": "甲段，灯下翻开那本旧名册。\n乙段，名册底下压着一张青绫纸。\n丙段，纸角有一点干了的墨。",
+   "items": [
+    {
+     "kind": "text.replace",
+     "target": {
+      "delete_from": 1,
+      "delete_to": 1,
+      "head": "甲段，灯下翻开那本旧名册"
+     },
+     "text": ""
+    }
+   ],
+   "expected": {
+    "text": "乙段，名册底下压着一张青绫纸。\n丙段，纸角有一点干了的墨。",
+    "outcomes": [
+     "ready"
+    ]
+   }
+  },
+  {
+   "id": "seam/plain/delete-middle",
+   "why": "段与段之间不空行的章删中间一段：连着一处接缝一起删，剩下的段与段之间还是这一章的样子（DELBLANK）。",
+   "text": "甲段，灯下翻开那本旧名册。\n乙段，名册底下压着一张青绫纸。\n丙段，纸角有一点干了的墨。",
+   "items": [
+    {
+     "kind": "text.replace",
+     "target": {
+      "delete_from": 2,
+      "delete_to": 2,
+      "head": "乙段，名册底下压着一张青"
+     },
+     "text": ""
+    }
+   ],
+   "expected": {
+    "text": "甲段，灯下翻开那本旧名册。\n丙段，纸角有一点干了的墨。",
+    "outcomes": [
+     "ready"
+    ]
+   }
+  },
+  {
+   "id": "seam/plain/delete-last",
+   "why": "段与段之间不空行的章删最后一段：连着一处接缝一起删，剩下的段与段之间还是这一章的样子（DELBLANK）。",
+   "text": "甲段，灯下翻开那本旧名册。\n乙段，名册底下压着一张青绫纸。\n丙段，纸角有一点干了的墨。",
+   "items": [
+    {
+     "kind": "text.replace",
+     "target": {
+      "delete_from": 3,
+      "delete_to": 3,
+      "head": "丙段，纸角有一点干了的墨"
+     },
+     "text": ""
+    }
+   ],
+   "expected": {
+    "text": "甲段，灯下翻开那本旧名册。\n乙段，名册底下压着一张青绫纸。",
+    "outcomes": [
+     "ready"
+    ]
+   }
+  },
+  {
+   "id": "seam/spaced/delete-to-the-end",
+   "why": "段间空一行的章删第 2–3 段（删到最后）：从第 1 段末尾删起，章尾不留空行。",
+   "text": "甲段，灯下翻开那本旧名册。\n\n乙段，名册底下压着一张青绫纸。\n\n丙段，纸角有一点干了的墨。",
+   "items": [
+    {
+     "kind": "text.replace",
+     "target": {
+      "delete_from": 2,
+      "delete_to": 3,
+      "head": "乙段，名册底下压着一张青"
+     },
+     "text": ""
+    }
+   ],
+   "expected": {
+    "text": "甲段，灯下翻开那本旧名册。",
+    "outcomes": [
+     "ready"
+    ]
+   }
+  },
+  {
+   "id": "seam/spaced/delete-all",
+   "why": "整章删光：同从前，什么也不剩。",
+   "text": "甲段，灯下翻开那本旧名册。\n\n乙段，名册底下压着一张青绫纸。\n\n丙段，纸角有一点干了的墨。",
+   "items": [
+    {
+     "kind": "text.replace",
+     "target": {
+      "delete_from": 1,
+      "delete_to": 3,
+      "head": "甲段，灯下翻开那本旧名册"
+     },
+     "text": ""
+    }
+   ],
+   "expected": {
+    "text": "",
+    "outcomes": [
+     "ready"
+    ]
+   }
+  },
+  {
+   "id": "seam/mixed/delete-middle",
+   "why": "混着的章（第 1、2 段之间不空行，第 2、3 段之间空一行）删第 2 段：留第 1、2 段之间那一处接缝。",
+   "text": "甲段，灯下翻开那本旧名册。\n乙段，名册底下压着一张青绫纸。\n\n丙段，纸角有一点干了的墨。",
+   "items": [
+    {
+     "kind": "text.replace",
+     "target": {
+      "delete_from": 2,
+      "delete_to": 2,
+      "head": "乙段，名册底下压着一张青"
+     },
+     "text": ""
+    }
+   ],
+   "expected": {
+    "text": "甲段，灯下翻开那本旧名册。\n丙段，纸角有一点干了的墨。",
+    "outcomes": [
+     "ready"
+    ]
+   }
+  },
+  {
+   "id": "seam/trailing-newline/delete-last",
+   "why": "章尾本来有一个换行，删最后一段：从上一段末尾删起，章尾那个换行照留。",
+   "text": "甲段，灯下翻开那本旧名册。\n\n乙段，名册底下压着一张青绫纸。\n\n丙段，纸角有一点干了的墨。\n",
+   "items": [
+    {
+     "kind": "text.replace",
+     "target": {
+      "delete_from": 3,
+      "delete_to": 3,
+      "head": "丙段，纸角有一点干了的墨"
+     },
+     "text": ""
+    }
+   ],
+   "expected": {
+    "text": "甲段，灯下翻开那本旧名册。\n\n乙段，名册底下压着一张青绫纸。\n",
+    "outcomes": [
+     "ready"
+    ]
+   }
+  },
+  {
+   "id": "seam/leading-newline/delete-first",
+   "why": "章首本来有一个换行，删第一段：删到第二段开头，章首那个换行照留。",
+   "text": "\n甲段，灯下翻开那本旧名册。\n\n乙段，名册底下压着一张青绫纸。\n\n丙段，纸角有一点干了的墨。",
+   "items": [
+    {
+     "kind": "text.replace",
+     "target": {
+      "delete_from": 1,
+      "delete_to": 1,
+      "head": "甲段，灯下翻开那本旧名册"
+     },
+     "text": ""
+    }
+   ],
+   "expected": {
+    "text": "\n乙段，名册底下压着一张青绫纸。\n\n丙段，纸角有一点干了的墨。",
+    "outcomes": [
+     "ready"
+    ]
+   }
+  },
+  {
+   "id": "seam/chain/delete-then-insert-there",
+   "why": "段间空一行的章先删第 2 段，再插在（删完以后的）第 1 段后面：段号对着删完的样子，插进去的前后各空一行。",
+   "text": "甲段，灯下翻开那本旧名册。\n\n乙段，名册底下压着一张青绫纸。\n\n丙段，纸角有一点干了的墨。",
+   "items": [
+    {
+     "kind": "text.replace",
+     "target": {
+      "delete_from": 2,
+      "delete_to": 2,
+      "head": "乙段，名册底下压着一张青"
+     },
+     "text": ""
+    },
+    {
+     "kind": "text.insert",
+     "target": {
+      "after_paragraph": 1,
+      "head": "甲段，灯下翻开那本旧名册"
+     },
+     "text": "\n新的一段，窗外起了风。"
+    }
+   ],
+   "expected": {
+    "text": "甲段，灯下翻开那本旧名册。\n\n新的一段，窗外起了风。\n\n丙段，纸角有一点干了的墨。",
+    "outcomes": [
+     "ready",
      "ready"
     ]
    }

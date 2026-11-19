@@ -735,8 +735,8 @@ def _land_paragraphs(current: str, form: str, low: int, high: int, head: Any, pr
 
     同前端采纳那一条路（`changeList.ts` 的 `landParagraphs` + `paragraphReplacement`），作者按先后采纳以后章里是什么，AI 这里看到的就是
     什么：插在第 N 段后面，落点是第 N 段末尾、换行补在前面（`after_paragraph: 0` 落在全章最前、换行补在后面）；换掉 / 删掉第 a–b 段按段号
-    切，删掉连着后面那个换行一起删。段号越界、`head` 对不上（按码点比那一段开头 `len(head)` 个字；`head` 缺了、空着都算对不上，插在最前那一支
-    除外）不截断、不猜，同前端那一档「原文已变」。"""
+    切，删掉连着一处接缝一起删（`_deleted_span`）。段号越界、`head` 对不上（按码点比那一段开头 `len(head)` 个字；`head` 缺了、空着都算对不上，
+    插在最前那一支除外）不截断、不猜，同前端那一档「原文已变」。"""
     ranges = _paragraph_ranges(current)
     count = len(ranges)
     if form == "after":
@@ -754,8 +754,8 @@ def _land_paragraphs(current: str, form: str, low: int, high: int, head: Any, pr
         start, end = ranges[low - 1][0], ranges[high - 1][1]
         if not _head_fits(current[start:ranges[low - 1][1]], head):
             return None, _head_words(current[start:ranges[low - 1][1]], low, head)
-        if form == "delete" and current[end:end + 1] == "\n":
-            end += 1
+        if form == "delete":
+            start, end = _deleted_span(current, ranges, low, high)
     if form == "delete":
         replacement = ""
     elif form == "replace":
@@ -763,6 +763,18 @@ def _land_paragraphs(current: str, form: str, low: int, high: int, head: Any, pr
     else:
         replacement = f"{proposed}\n" if low == 0 else f"\n{proposed}"
     return current[:start] + replacement + current[end:], ""
+
+
+def _deleted_span(current: str, ranges: list[tuple[int, int]], low: int, high: int) -> tuple[int, int]:
+    """删第 low–high 段删掉的那一截 `[起, 止)`：连着一处接缝一起删，同前端 `changeList.ts` 的 `deletedSpan`（DELBLANK，作者 11-19「看这一章
+    原来的样子」）。后面还有段：删到第 high+1 段开头；第 high 段是最后一段、前面还有段：从第 low−1 段末尾删起，章尾原来有的照留；整章删光：
+    连着后面一个换行。~~只连着后面那一个换行一起删~~：段间空一行的章删中间一段留两个空行、删第一段章首留空行、删最后一段章尾留空行。"""
+    if high < len(ranges):
+        return ranges[low - 1][0], ranges[high][0]
+    if low > 1:
+        return ranges[low - 2][1], ranges[high - 1][1]
+    end = ranges[high - 1][1]
+    return ranges[low - 1][0], end + 1 if current[end:end + 1] == "\n" else end
 
 
 def _head_fits(paragraph: str, head: Any) -> bool:

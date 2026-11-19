@@ -189,12 +189,17 @@ def _span(current: str, item: dict[str, Any]) -> tuple[int, int, str]:
                 return 0, 0, f"{text}\n"
             assert current[ranges[low - 1][0]:ranges[low - 1][1]].startswith(target["head"])
             return ranges[low - 1][1], ranges[low - 1][1], f"\n{text}"
-        # 记着那几段原文的逐段比（前端 `landByTexts`）：对不上就不是 ready。删掉的连着后面那个换行一起删。
+        # 记着那几段原文的逐段比（前端 `landByTexts`）：对不上就不是 ready。
         assert [current[start:end] for start, end in ranges[low - 1:high]] == target[PARAGRAPH_TEXTS]
+        if form != "delete":
+            return ranges[low - 1][0], ranges[high - 1][1], text
+        # 删掉的连着一处接缝一起删（前端 `deletedSpan`，DELBLANK）：后面还有段删到下一段开头；删的是最后一段从上一段末尾删起；整章删光连着后面一个换行。
+        if high < len(ranges):
+            return ranges[low - 1][0], ranges[high][0], text
+        if low > 1:
+            return ranges[low - 2][1], ranges[high - 1][1], text
         end = ranges[high - 1][1]
-        if form == "delete" and current[end:end + 1] == "\n":
-            end += 1
-        return ranges[low - 1][0], end, text
+        return ranges[low - 1][0], end + 1 if current[end:end + 1] == "\n" else end, text
     if item["kind"] == "text.insert":
         return len(current), len(current), text
     anchor = str(target["anchor"])
