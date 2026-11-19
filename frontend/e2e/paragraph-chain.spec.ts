@@ -83,10 +83,12 @@ with TestClient(create_app(package)) as client:
         )
         assert response.status_code == 200, response.text
         assert "RUN_ERROR" not in response.text, response.text
-    # 按字认（/change-items 回来的先后不是提议的先后）。
+    # 按记下的字认（/change-items 回来的先后不是提议的先后）。第 3 章段间空一行，记下的那一份照这一章排（AINOBLANK，作者 11-19「看这一章原来的样子」）：
+    # 头上一个换行（落进书里和上一段之间正好一个空行）、段与段之间一个空行。
+    stored_first, stored_second = "\\n" + "\\n\\n".join(first_lines), "\\n" + second
     ids = {item["payload"]["text"]: item["id"] for item in client.get("/change-items", params={"threadId": thread}).json()}
-    assert set(ids) == {first, second}, ids
-    print(json.dumps([ids[first], ids[second]]))
+    assert set(ids) == {stored_first, stored_second}, ids
+    print(json.dumps([ids[stored_first], ids[stored_second]]))
 `;
 import { railItem } from "./lib/nav";
 
@@ -110,12 +112,15 @@ async function statuses(world: World): Promise<Record<string, string>> {
   return Object.fromEntries(items.map((item) => [item.id, item.status]));
 }
 
-async function chapterParagraphs(world: World): Promise<string[]> {
+async function chapterText(world: World): Promise<string> {
   const response = await fetch(`${world.backendBase}/work`);
   const work = (await response.json()) as { chapters: { id: string; text: string }[] };
-  const text = work.chapters.find((chapter) => chapter.id === "c3")?.text ?? "";
+  return work.chapters.find((chapter) => chapter.id === "c3")?.text ?? "";
+}
+
+async function chapterParagraphs(world: World): Promise<string[]> {
   // 一个换行一段、空行不算一段（同 `manuscriptParagraphRanges`）。
-  return text.split(/\n(?:[\t ]*\n)*/).filter((part) => part !== "");
+  return (await chapterText(world)).split(/\n(?:[\t ]*\n)*/).filter((part) => part !== "");
 }
 
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
@@ -130,6 +135,7 @@ async function shoot(target: Locator, page: Page, name: string) {
 test("第二块接在第一块后面：卡上不是「原文已变」，点「连同……」两块都落对", async ({ page, world }) => {
   const [first, second] = await propose(world);
   const before = await chapterParagraphs(world);
+  const beforeText = await chapterText(world);
 
   await page.goto("/");
   await railItem(page, "正文").click();
@@ -147,4 +153,6 @@ test("第二块接在第一块后面：卡上不是「原文已变」，点「�
   await two.getByRole("button", { name: TOGETHER }).click();
   await expect.poll(() => statuses(world)).toEqual({ [first]: "adopted", [second]: "adopted" });
   expect(await chapterParagraphs(world)).toEqual([...before, ...FIRST, SECOND]);
+  // 整章逐字（AINOBLANK）：第 3 章段间空一行，接上的三段和原来最后一段之间、彼此之间都正好一个空行，书里只有一种样子。
+  expect(await chapterText(world)).toBe(`${beforeText}\n\n${[...FIRST, SECOND].join("\n\n")}`);
 });

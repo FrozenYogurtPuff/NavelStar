@@ -3437,3 +3437,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 前端（fe-handoff-hidden-copy c9c2ee2）：那一句；单删一轮成了以后重读交接单列表（删的是批准那一轮时原来不重读，藏起来的卡挂在屏上、点什么都 404——单子外查出、一起修）。后端 404「这条对话里没有这一张交接单」在卡上按钮失败时原样上屏，CONTROL 定不改。
   - 门槛：fe worker-gate @c9c2ee2 PASS（01:25:05 起：pytest 5165 覆盖闸过、verify 8443 + schema、e2e 863 ✘ 0，31.6 分），CONTROL 核原始记录。刀 4 把都咬住。bf8c460 = merge main 64edb96（文件不相交：对 c9c2ee2 只多后端 5 个、对 64edb96 只多前端 3 个），CONTROL 在合并后的树上跑定向：pytest import 9 过、vitest handoffThread 23 过、e2e handoff-hidden 2 过。
   - 合入：ff；只动前端，8000 不用重启；5174 发新文件。
+- **11-19 合入 `aebc416`（AI 写进正文的字照这一章的样子排空行）**：IMPORTNOBLANK 报告查出 AI 提议的字原样进书；作者 11-19「两处都去掉」（粘贴并进 fe TEXTSET）；PLAN 里「改老书那一截一章两种样子」问作者，选「看这一章原来的样子」（~~一律去掉~~）；看完「可以合」——只合、不出包、不推。只改后端（另改 3 份 e2e 的预期字，CONTROL 定 be 改，判据是准确值、没放松）。
+  - 后端（be-ai-noblank）：text.insert / text.replace / chapter.add 在后端收提议那一刻规整，往下（预览、逐字对照、live、采纳、记账）都读存下的这一份。这一章接缝里空了行的多于没空的 = 空行样子：AI 写的段间正好一个空行、插在段间的前后也空一行（逐字对照不出红 ↵）；不空行的章和新章去掉空行。链式补一道按段找（恰好一处才认）。
+  - 门槛：be worker-gate @aebc416 第二趟 PASS（12:29:54 起：pytest 5212 覆盖闸过、verify 8443 + schema、e2e 863 ✘ 0，43.5 分）；第一趟 e2e 红 thread-title:505 是 main 上原有的偶发红（两边各 10 遍各红 2）。刀 7 把都咬住。
+  - 合入：QUIET_OK 13:40:20 → 备份四本（ts 20261119-134028-before-ai-noblank，integrity 全 ok）→ ff → 起 8000（13:40:45）；GET /work 200、OpenAPI 175 条；books ALL_OK、history 四本 ok。
+  - 报出来的两处：thread-title:505 偶发红 → be 改 spec（TTFLAKE）；空行样子的章里删段多留一个空行（老的）→ be 交 DELBLANK PLAN。order-1119-followups-be.md。

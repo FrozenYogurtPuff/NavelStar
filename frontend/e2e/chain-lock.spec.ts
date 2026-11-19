@@ -85,9 +85,12 @@ with TestClient(create_app(package)) as client:
         )
         assert response.status_code == 200, response.text
         assert "RUN_ERROR" not in response.text, response.text
+    # 按记下的字认。第 3 章段间空一行，记下的那一份照这一章排（AINOBLANK，作者 11-19「看这一章原来的样子」）：头上一个换行（落进书里和上一段之间
+    # 正好一个空行；后面那一处原来就是一个空行，不再补）、段与段之间一个空行。
+    stored_first, stored_second = "\\n" + "\\n\\n".join(first_lines), "\\n" + second
     ids = {item["payload"]["text"]: item["id"] for item in client.get("/change-items", params={"threadId": thread}).json()}
-    assert set(ids) == {first, second}, ids
-    print(json.dumps([ids[first], ids[second]]))
+    assert set(ids) == {stored_first, stored_second}, ids
+    print(json.dumps([ids[stored_first], ids[stored_second]]))
 `;
 import { railItem } from "./lib/nav";
 
@@ -120,10 +123,13 @@ async function statuses(world: World): Promise<Record<string, string>> {
   return Object.fromEntries(items.map((item) => [item.id, item.status]));
 }
 
-async function chapterParagraphs(world: World): Promise<string[]> {
+async function chapterText(world: World): Promise<string> {
   const work = (await api(world, "GET", "/work")) as { chapters: { id: string; text: string }[] };
-  const text = work.chapters.find((chapter) => chapter.id === "c3")?.text ?? "";
-  return text.split(/\n(?:[\t ]*\n)*/).filter((part) => part !== "");
+  return work.chapters.find((chapter) => chapter.id === "c3")?.text ?? "";
+}
+
+async function chapterParagraphs(world: World): Promise<string[]> {
+  return (await chapterText(world)).split(/\n(?:[\t ]*\n)*/).filter((part) => part !== "");
 }
 
 /** 锁第 3 章的某一拍（真 `POST /locks/toggle`），书里只这一把。 */
@@ -152,6 +158,8 @@ test("只锁了和两块落点都不相交的那一拍（b6「南市火光」）
   const [first, second] = await propose(world);
   await lockBeat(world, "b6");
   const before = await chapterParagraphs(world);
+  const beforeText = await chapterText(world);
+  expect(beforeText.startsWith(`${before[0]}\n\n`), "第 1、2 段之间原来空一行").toBe(true);
 
   await openThread(page);
   const one = card(page, first);
@@ -169,6 +177,8 @@ test("只锁了和两块落点都不相交的那一拍（b6「南市火光」）
   await together.click();
   await expect.poll(() => statuses(world)).toEqual({ [first]: "adopted", [second]: "adopted" });
   expect(await chapterParagraphs(world)).toEqual([before[0], ...FIRST, SECOND, ...before.slice(1)]);
+  // 整章逐字（AINOBLANK）：插在第 1、2 段之间的三段，前后、彼此之间都正好一个空行，同这一章原来的段间一样。
+  expect(await chapterText(world)).toBe(`${before[0]}\n\n${[...FIRST, SECOND].join("\n\n")}${beforeText.slice(before[0].length)}`);
 });
 
 test("对照：锁的那一拍正好盖住落点（b5「未拆的信」第 2 段）：第二块的卡挂小锁，「连同……」灰；书不动", async ({ page, world }) => {

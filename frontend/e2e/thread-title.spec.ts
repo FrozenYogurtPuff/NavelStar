@@ -208,10 +208,20 @@ const reachable = (button: Locator): Promise<boolean> =>
     return getComputedStyle(el).filter === "none" && hit !== null && (hit === el || el.contains(hit));
   });
 
-/** 停住页面里的定时器（动效那几步都是 `setTimeout` 排的）。之前要先 `page.clock.install()`（开页之前）。 */
+/**
+ * 停住页面里的定时器（动效那几步都是 `setTimeout` 排的）。之前要先 `page.clock.install()`（开页之前）。
+ *
+ * 不能「读页面里的时间、再 `pauseAt(读到的 + 20)`」：`install()` 以后页面里的时间跟着真时间走，`pauseAt` 要先在后台登记一段开页脚本、再到页面里停，
+ * 读和停之间隔着几次往返；机器忙的时候过了 20 ms，要停的那一刻已经过去，Playwright 抛「Cannot fast-forward to the past」（TTFLAKE，main 上 10 遍红 2 遍）。
+ * 现在先 `setFixedTime` 把页面里的时间定在一个时刻（定时器照走），再 `pauseAt` 同一个时刻——这时页面里的时间不再往前走，要往前拨的是 0 ms，不管隔了多久都落不到过去；
+ * 停住以后 `setSystemTime` 解开「定住」，时钟还停着，`resume()` 以后照常跟着真时间走。停住以后同原来：定时器不再走，`Date.now()` 是读到的那一刻往后 20 ms；
+ * 只差一处：原来往前拨那不到 20 ms 里到点的定时器会先跑掉，现在留到 `resume()` 以后（停的地方都是标题还压着、页面上没有在动的东西）。
+ */
 async function pauseTimers(page: Page): Promise<void> {
-  const now = await page.evaluate(() => Date.now());
-  await page.clock.pauseAt(now + 20);
+  const at = (await page.evaluate(() => Date.now())) + 20;
+  await page.clock.setFixedTime(at);
+  await page.clock.pauseAt(at);
+  await page.clock.setSystemTime(at);
 }
 
 /** 有没有冒出报错的那几种东西（弹窗、横幅、「无响应」）。 */

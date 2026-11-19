@@ -15,10 +15,10 @@ from typing import Any
 
 from .plan import _bump, _write_package
 from .storage import normalize_chapter_title
-from .text_metrics import manuscript_character_count
+from .text_metrics import INVISIBLE, is_blank_line, manuscript_character_count
 
 _DECOR = "【】〖〗〔〕★☆◆◇■□●○※＊*=＝-－_~〓|｜"
-_INVISIBLE = "\ufeff\u200b\u200c\u200d\u2060"
+_INVISIBLE = INVISIBLE
 _PUNCT = set("。，、；！？…;!? ") - {" "}
 _TITLE_PAIRS = {
     "（": "）",
@@ -337,13 +337,10 @@ def _body(lines: list[str]) -> str:
     在文本设置中可以勾选（段落间显示空行）代替」；单子 order-1119-layout-text E）。~~连续空行压成一个、留着一个空行~~：原文段间空一行的，导进来段间
     就是空行。空白行（空格、制表符、全角空格、不换行空格这些，加上看不见的那几个字符）整行去掉；有字的行照旧只去行首行尾的空格、制表符、全角空格和
     看不见的字符，段中的照留。Word 读成纯文本以后走同一条路（`word_import` 一段一行，空段落就是一行空白），预览、真导入同一个口径。
-    已经导进书里的不动（作者 11-19 选「不动已有的书」）。"""
-    out: list[str] = []
-    for raw in lines:
-        value = raw.lstrip(" \t　" + _INVISIBLE).rstrip(" \t　" + _INVISIBLE)
-        if value.strip(_INVISIBLE).strip():
-            out.append(value)
-    return "\n".join(out)
+    已经导进书里的不动（作者 11-19 选「不动已有的书」）。认空白行用 `text_metrics.is_blank_line`，AI 写进正文的字（`agent_tools.shaped_prose`）同一份。"""
+    return "\n".join(
+        raw.lstrip(" \t　" + _INVISIBLE).rstrip(" \t　" + _INVISIBLE) for raw in lines if not is_blank_line(raw)
+    )
 
 
 HEAD_NOTICE = "第一个标题之前的内容，默认不导入；认它做标题就会作为第一章带进来"

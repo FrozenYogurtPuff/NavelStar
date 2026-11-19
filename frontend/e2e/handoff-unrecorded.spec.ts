@@ -25,6 +25,9 @@ const MODELS = ["model-a"];
 const OLD_HEAD = "信是用旧年的青绫纸封的。";
 const MARKER = "封口的青绫纸边上起了一道毛";
 const PROSE = "沈砚把信翻过来，封口的青绫纸边上起了一道毛。\n他认得这种纸，北衙内库领纸要按手印。\n伍长的灯笼晃了一下，他把信收进袖里。";
+// 加入提议列表以后记下的那一份：第 3 章段间空一行，接在第 2 段后面的照这一章排（AINOBLANK，作者 11-19「看这一章原来的样子」）——头上一个换行（落进书里
+// 和第 2 段之间正好一个空行；后面原来就是一个空行，不再补）、段与段之间一个空行。卡上「写好的内容」是正文模型写的原样（PROSE），没进提议列表、不排。
+const STORED = "\n沈砚把信翻过来，封口的青绫纸边上起了一道毛。\n\n他认得这种纸，北衙内库领纸要按手印。\n\n伍长的灯笼晃了一下，他把信收进袖里。";
 const PLAN: HandoffPlan = {
   args: {
     action: "insert_after",
@@ -181,13 +184,13 @@ test("写好了还没放进提议列表：卡上那一块和「写好的内容�
   await expect(card.locator("[data-handoff-unrecorded-line]")).toHaveText("写好了，还没放进提议列表");
   await expect(card.locator("[data-handoff-unrecorded-reason]")).toHaveCount(0);
 
-  // 加入提议列表（~~再记一次~~）：不调正文模型，清单里出那一条（正文一字不差），卡变写好了。
+  // 加入提议列表（~~再记一次~~）：不调正文模型，清单里出那一条（段里的字一字不差、段间照第 3 章的样子排，见 STORED；~~正文一字不差~~），卡变写好了。
   await card.getByRole("button", { name: "加入提议列表" }).click();
   await expect(card).toHaveAttribute("data-handoff-status", "written", { timeout: 30_000 });
   await expect(card.locator("[data-handoff-unrecorded]")).toHaveCount(0);
   await expect(card.locator("[data-handoff-reveal]")).toBeVisible();
   const items = (await api(world, "GET", "/change-items")) as Item[];
-  expect(items.filter((item) => item.payload.text === PROSE).map((item) => [item.kind, item.status])).toEqual([["text.insert", "pending"]]);
+  expect(items.filter((item) => item.payload.text === STORED).map((item) => [item.kind, item.status])).toEqual([["text.insert", "pending"]]);
   expect(provider.writerSeen).toHaveLength(1);
 
   // 「查看正文」（~~看写好的那一条~~）：回复里没有它的卡（不是哪一次工具调用记的），照清单里点它的那一路打开——进预览、正文跳到那一章那一处（返修 fix1）。
@@ -270,6 +273,6 @@ test("舍弃了再撤回：已舍弃时卡上（展开也是）、框里都不�
   await expect(card).toHaveAttribute("data-handoff-status", "written", { timeout: 30_000 });
   await expect(card.locator("[data-handoff-unrecorded]")).toHaveCount(0);
   const items = (await api(world, "GET", "/change-items")) as Item[];
-  expect(items.filter((item) => item.payload.text === PROSE).map((item) => [item.kind, item.status])).toEqual([["text.insert", "pending"]]);
+  expect(items.filter((item) => item.payload.text === STORED).map((item) => [item.kind, item.status])).toEqual([["text.insert", "pending"]]);
   expect(provider.writerSeen).toHaveLength(1);
 });

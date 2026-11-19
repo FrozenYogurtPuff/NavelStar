@@ -92,6 +92,7 @@ from .storage import (
 )
 from .story_position import UNTIMED_TITLE, StoryClock, point_status
 from .structural_change import merge as merge_structural
+from .text_metrics import is_blank_char, is_blank_line
 
 
 def _new_ulid() -> str:
@@ -2627,14 +2628,18 @@ def marked_prose_message(text: str, what: str, then: str = "去掉标记再提�
 
 
 def propose_chapter_add(package: str, thread_id: str, round_id: str, volume_id: str | None, after_id: str | None, title: str, text: str = "", outline: str = "", rationale: str = "") -> dict[str, Any]:
+    """新增一章记进清单。正文一段一行、空行去掉（`paragraph_prose`，作者 11-19：新的一章不看别的章，照导入的口径），段号标记那一道照 AI 写的原样报
+    行号；大纲不动。"""
     marked = marked_prose_message(text, "新一章的正文")
     if marked is not None:
         raise InvalidTarget(marked)
     normalized = chapter_add_title(package, volume_id, after_id, title)
+    prose = paragraph_prose(text, 1)
     chapter_id = _new_ulid()
-    payload = {"chapterId": chapter_id, "volumeId": volume_id, "afterId": after_id, "title": normalized, "text": text, "outline": outline}
+    payload = {"chapterId": chapter_id, "volumeId": volume_id, "afterId": after_id, "title": normalized, "text": prose, "outline": outline}
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.add", target={"volumeId": volume_id, "afterId": after_id}, payload=payload, rationale=rationale, base={})
-    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+    note = "" if prose == _unified_breaks(text) else NEW_CHAPTER_PLAIN_NOTE
+    return {"message": f"已记入清单第 {item['position'] + 1} 条{note}", "item": item}
 
 
 def _split_error(exc: Exception) -> InvalidTarget:
@@ -3949,11 +3954,124 @@ def text_address(
     return TextAddress(kind, target, lock_target, unmapped)
 
 
+# ---------------------------------------------------------------------------
+# AI 写进正文的字：段与段之间照这一章的样子排（作者 11-19，单子 order-ai-text-noblank）
+# ---------------------------------------------------------------------------
+# 作者 11-19：导入以后段与段之间不留空行，改由文本设置里「段落间显示空行」显示；AI 提议写进正文的字「两处都去掉」。改老书里本来就有空行的那几段，
+# 作者选「看这一章原来的样子」（~~一律去掉~~）：这一章段间本来有空行，AI 写进去的也照这一章排（段间正好一个空行、插在段间的前后也空一行，逐字对照
+# 不出现「删了换行」）；没空行的章和新的一章才去掉。一章里始终是一种样子。
+# 在收提议那一刻排好（`propose_text_change`、`propose_chapter_add`，正文模型那一路 `writer.record_prose` 也走这两个），存进清单的就是排好的那一份：
+# 卡上的预览和逐字对照、live、前端采纳落点、采纳记录、叠着待定提议的 read_chapter 都读它。已经记下、还没采纳的老提议不动（同「已有的书不动」）。
+
+PROSE_SPACED_NOTE = "；段与段之间照这一章的样子空一行（这一章段间有空行）"
+PROSE_PLAIN_NOTE = "；段与段之间的空行去掉了（这一章一段一行，不空行）"
+NEW_CHAPTER_PLAIN_NOTE = "；段与段之间的空行去掉了（新的一章一段一行）"
+"""排过以后和 AI 写的不一样时，「已记入清单第 N 条」后面接的那半句：AI 下一次照自己写的抄原文、数段号时心里有数。"""
+
+EMPTY_PROSE = "new_text 去掉空行以后是空的，没记：插入、替换要给正文；要删掉这几段用 delete_range"
+BLANK_LEFT = "这样换完会在书里留下空行（换掉的是整段，前后都还有别的段），没记：要删掉整段用 delete_range"
+"""排过以后插进去 / 换进去的是空的（插个空串、整段换成空串都会在书里留下一个空行），退回的那两句。"""
+
+
+def _unified_breaks(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def chapter_spaced(text: str) -> bool:
+    """这一章是不是「段间空行」的样子（作者 11-19 选「看这一章原来的样子」）：数相邻两段之间的接缝——两行有字的行中间夹着几行空行（空行同
+    `text_metrics.is_blank_line`，只有全角空格、不换行空格的行也算）。空了行的接缝比没空的多才算；一样多、没有接缝（空章、只有一段）都算不空行。
+    只看这一章此刻在书里的正文；已经混着的章按这一条落一边。"""
+    spaced = plain = 0
+    gap: int | None = None
+    for line in _unified_breaks(text).split("\n"):
+        if is_blank_line(line):
+            if gap is not None:
+                gap += 1
+            continue
+        if gap is not None:
+            spaced, plain = (spaced + 1, plain) if gap else (spaced, plain + 1)
+        gap = 0
+    return spaced > plain
+
+
+def _breaks_before(text: str, at: int) -> int | None:
+    """`text[:at]` 末尾连着的那一串空白里有几个换行；再往前一个字都没有了（到了章首）是 `None`。"""
+    start = at
+    while start > 0 and is_blank_char(text[start - 1]):
+        start -= 1
+    return None if start == 0 else text[start:at].count("\n")
+
+
+def _breaks_after(text: str, at: int) -> int | None:
+    """`text[at:]` 开头连着的那一串空白里有几个换行；再往后一个字都没有了（到了章尾）是 `None`。"""
+    end = at
+    while end < len(text) and is_blank_char(text[end]):
+        end += 1
+    return None if end == len(text) else text[at:end].count("\n")
+
+
+def paragraph_prose(text: str, gap: int, *, lead: int = 0, tail: int = 0) -> str:
+    """按段落写进去的那一截（插在第 N 段后 / 换掉第 N–M 段 / 新的一章）：空行整行去掉，有字的行原样（行首行尾不动），段与段之间 `gap` 个换行
+    （2 是空一行，1 是一段一行）；头上补 `lead` 个、尾上补 `tail` 个换行（插在段间那一块和前后两段之间的接缝，落点自己已经补的那一个不算）。一行字
+    都没有交回空串。"""
+    kept = [line for line in _unified_breaks(text).split("\n") if not is_blank_line(line)]
+    return "\n" * lead + ("\n" * gap).join(kept) + "\n" * tail if kept else ""
+
+
+def edge_prose(text: str, gap: int, before: int | None, after: int | None) -> str:
+    """落在任意位置的那一截（抄原文换掉的 replace_exact、不带段号追加在章末的插入）：可以落在一段中间，头尾的换行是分段用的，不能一刀切。
+    `before` / `after` 是落点前后书里已经连着几个换行（`_breaks_before` / `_breaks_after`，`None` 是那一头到了章首 / 章尾）。
+
+    - 没有换行：原样（换几个字、补半句，跟分段无关）；
+    - 空行整行去掉，有字的行原样，段与段之间 `gap` 个换行；
+    - 头上（尾上）写了换行：那一头的接缝凑够 `gap` 个——书里已经有的算进去，到了章首 / 章尾就不要。把段中间的「他」换成「\\n\\n他」是要从这里另起
+      一段：不空行的章里进书是一个换行，空行的章里是一个空行；~~头尾的换行全去掉~~（分段跟着没了）；
+    - 一行字都没有、只写了换行：两头都有字时凑一个接缝，不然交回空串。"""
+    unified = _unified_breaks(text)
+    if "\n" not in unified:
+        return text
+    lines = unified.split("\n")
+    kept = [line for line in lines if not is_blank_line(line)]
+    if not kept:
+        return "" if before is None or after is None else "\n" * max(gap - before - after, 0)
+    lead = max(gap - before, 0) if is_blank_line(lines[0]) and before is not None else 0
+    tail = max(gap - after, 0) if is_blank_line(lines[-1]) and after is not None else 0
+    return "\n" * lead + ("\n" * gap).join(kept) + "\n" * tail
+
+
+def _anchor_by_lines(text: str, exact: str) -> str | None:
+    """抄的原文跨了几段、和书里只差在段与段之间隔了几个空行（AI 照它自己那次写的、带空行的字抄，书里已经排成一段一行；或者反过来，老书段间有空行、
+    它抄的时候漏了）：按段再找一遍，交回书里那一截原文；找不到、不止一处是 `None`。同划节拍范围那一道（`_beat_range_span`，作者 11-14）：两边都按行切、
+    丢掉空行，在书里有字的那几行里找连续这几行——中间几行整行相等，第一行对得上书里那一行的行尾，最后一行对得上行首；恰好一处才认。"""
+    wanted = [line for line in _unified_breaks(exact).split("\n") if not is_blank_line(line)]
+    if len(wanted) < 2:
+        return None
+    spans: list[tuple[int, int]] = []
+    at = 0
+    for line in text.split("\n"):
+        if not is_blank_line(line):
+            spans.append((at, at + len(line)))
+        at += len(line) + 1
+    rows = [text[start:end] for start, end in spans]
+    count = len(wanted)
+    hits = [
+        (spans[index][1] - len(wanted[0]), spans[index + count - 1][0] + len(wanted[-1]))
+        for index in range(len(rows) - count + 1)
+        if rows[index].endswith(wanted[0]) and rows[index + 1:index + count - 1] == wanted[1:-1]
+        and rows[index + count - 1].startswith(wanted[-1])
+    ]
+    if len(hits) != 1:
+        return None
+    found = text[hits[0][0]:hits[0][1]]
+    return found if text.count(found) == 1 else None
+
+
 def _exact_anchor(text: str, exact: str) -> tuple[str, int]:
     """replace_exact 的 `exact_text` 在书里认哪一段，交回（锚点，书里出现几次）。原样恰好一处就是它；不是的话，照 read_chapter 连行首的
     段号标记（`[N] `）一起抄进来的（抄了好几段时一段一行、每行一个），每一行摘掉开头那一个再找（单子 order-be-small-bundle-1028，同
     `head` 那一道 `without_marker`）。原样先找：书里本来就有以 `[3] ` 开头的行、AI 照原文抄的时候，先摘再找会只换掉后半截、把 `[3] `
-    留在书里。都不是恰好一处的，照摘过的那一份（有的话）说「没有 / 不止一次」。记下来的锚点就是找到的那一份。"""
+    留在书里。两样都一处没有的，再按段找（`_anchor_by_lines`：只差在段间空行，单子 order-ai-text-noblank），恰好一处就记书里那一截。
+    都不是恰好一处的，照摘过的那一份（有的话）说「没有 / 不止一次」。记下来的锚点就是找到的那一份（书里的原文，前端采纳照它数）。"""
     lines = exact.split("\n")
     candidates = [exact]
     if any(PARAGRAPH_MARKER.match(line) for line in lines):
@@ -3961,6 +4079,10 @@ def _exact_anchor(text: str, exact: str) -> tuple[str, int]:
         if stripped:
             candidates.append(stripped)
     counted = [(one, text.count(one)) for one in candidates]
+    if all(occurrences == 0 for _, occurrences in counted):
+        found = next((one for one in (_anchor_by_lines(text, candidate) for candidate in candidates) if one is not None), None)
+        if found is not None:
+            return found, 1
     return next((pair for pair in counted if pair[1] == 1), counted[-1])
 
 
@@ -3982,12 +4104,19 @@ def propose_text_change(
 
     `seen`：这一轮 AI 读到的那一份（对话模型那一路给，`AgentDeps.seen`；正文模型那一路、直接调的不给，不比）。替换 / 删除第 N–M 段时 AI 读到的那几段
     和现在的不一样、或者这一轮没读到（CONTROL 11-03 堵 H1 口子 1），退回、给现在的全文（`stale_span_refusal`，作者 11-03 定 D-1）；记成了照它记下的
-    那一条挪（`SeenParagraphs.wrote`）。"""
+    那一条挪（`SeenParagraphs.wrote`）。
+
+    `new_text` 记之前照这一章的样子排好（作者 11-19，单子 order-ai-text-noblank）：这一章段间有空行（`chapter_spaced`）就段间空一行、插在段间的前后
+    也空一行，没有就一段一行、空行去掉；按段号的走 `paragraph_prose`，抄原文的、不带段号追加的走 `edge_prose`。往下（草稿检查、`seen.wrote`、存进清单）
+    都用排好的这一份；段号标记那一道照 AI 写的原样报行号。排完插进去 / 换进去的是空的，退回（`EMPTY_PROSE` / `BLANK_LEFT`）。"""
     marked = marked_prose_message(new_text, "new_text ")
     if marked is not None:
         return {"error": "invalid_target", "message": marked}
+    written = _unified_breaks(new_text)
     work = load_work(package)
     chapter = _text_chapter(work, package, chapter_id)
+    book_text = str(chapter.get("text", ""))
+    gap = 2 if chapter_spaced(book_text) else 1
     target = {"chapter_id": chapter_id, "anchor": anchored_text}
     merged_text, origins = _merged_chapter_text(work, package, thread_id, chapter_id)
     paragraphs = _addressable_paragraphs(merged_text)
@@ -4017,7 +4146,15 @@ def propose_text_change(
                 check_proposal(package, kind, ambiguous, {"text": new_text})
                 note = ambiguous_anchor_note(work, kind, ambiguous)
                 return {"error": "invalid_target", "message": "当前正文里这段原文出现了不止一次，先重读这一章" + ("" if note is None else f"。{note}")}
+            start = book_text.index(anchored_text)
+            before, after = _breaks_before(book_text, start), _breaks_after(book_text, start + len(anchored_text))
+            new_text = edge_prose(new_text, gap, before, after)
+            if new_text == "" and before and after:
+                return {"error": "invalid_target", "message": BLANK_LEFT}
             target["anchor"] = anchored_text
+        else:
+            # 不带段号的插入：追加在章末（前端 `text.insert` 那一支，`current + text`）。
+            new_text = edge_prose(new_text, gap, _breaks_before(book_text, len(book_text)), None)
     else:
         kind, paragraph_target = addressed
         stale = None if seen is None else stale_span_refusal(seen, chapter_id, paragraphs, paragraph_target)
@@ -4030,6 +4167,14 @@ def propose_text_change(
     shifted = moved is not None and (moved[0], moved[1]) != (kind, target)
     if moved is not None:
         kind, target, origins = moved
+    if addressed is not None:
+        # 按段号的排在换算以后：同一家的新一版换掉的是前一版插进去的那几段时，记下的会换成插入（`family_free_target`），头上那个换行要跟着补。
+        form, low, _ = _paragraph_forms(target)[0]
+        if form != "delete":
+            landing = _family_free_text(work, package, thread_id, chapter_id) if shifted else merged_text
+            new_text = _paragraph_landing_prose(new_text, gap, landing, form, low)
+            if new_text == "":
+                return {"error": "invalid_target", "message": EMPTY_PROSE}
 
     checked = check_draft(work, chapter_id, new_text, now_time_id=now_time_id)
     # Defensive only: the chapter lookup above already rejected this case.
@@ -4055,11 +4200,34 @@ def propose_text_change(
             seen.wrote(chapter_id, *forms[0], _addressable_paragraphs(new_text))
         else:
             seen.forget(chapter_id)
+    shaped = "" if new_text == written else (PROSE_SPACED_NOTE if gap == 2 else PROSE_PLAIN_NOTE)
     return {
-        "message": f"已记入清单第 {item['position'] + 1} 条{FAMILY_FREE_NOTE if shifted else ''}",
+        "message": f"已记入清单第 {item['position'] + 1} 条{FAMILY_FREE_NOTE if shifted else ''}{shaped}",
         "draftIssues": issues,
         "item": item,
     }
+
+
+def _paragraph_landing_prose(text: str, gap: int, current: str, form: str, low: int) -> str:
+    """按段号那一路排好的 `new_text`（`paragraph_prose`）。`current` 是段号对着的那一份（叠着待定提议；同一家的新一版是不叠这一家的那一份）。
+    落点自己会补一个换行（`_land_paragraphs` / 前端 `paragraphReplacement`：插在第 N 段后是「\\n + 字」，插在最前是「字 + \\n」），换掉第 N–M 段的
+    接缝在那一截外面、不动；插进去的那一块和前后两段之间凑够 `gap` 个换行，书里已经有的算进去，后面没有段了就不补。"""
+    if form == "replace":
+        return paragraph_prose(text, gap)
+    if low == 0:
+        following = _breaks_after(current, 0)
+        return paragraph_prose(text, gap, tail=0 if following is None else max(gap - 1 - following, 0))
+    following = _breaks_after(current, _paragraph_ranges(current)[low - 1][1])
+    return paragraph_prose(text, gap, lead=gap - 1, tail=0 if following is None else max(gap - following, 0))
+
+
+def _family_free_text(work: Mapping[str, Any], package: str, thread_id: str, chapter_id: str) -> str:
+    """不叠这一家（同一家的新一版要并到的那一家，`change_set.joining_family`）的那一份里这一章的正文：换算过的段号对着它（同 `family_free_target`）。"""
+    parent = joining_family()
+    family = family_items(package, thread_id, parent) if parent is not None else None
+    merged, _, _ = _merged_work_and_origins(work, package, thread_id, without={str(one["id"]) for one in family or ()})
+    chapter = next((one for one in _items(merged, "chapters") if one.get("id") == chapter_id), None)
+    return str((chapter or {}).get("text", ""))
 
 
 def _append_structural(package: str, thread_id: str, round_id: str, kind: str, target: dict[str, Any], payload: dict[str, Any], rationale: str) -> dict[str, Any]:
