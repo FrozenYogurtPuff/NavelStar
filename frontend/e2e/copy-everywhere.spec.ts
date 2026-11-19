@@ -264,8 +264,9 @@ test("正文工具栏只一颗复制（在「字」后面，和粘贴一套）�
   await expect(copy).toHaveAccessibleName("复制本章全文");
   await expect(copy).toBeEnabled();
   const at = names.indexOf("排版设置");
-  // ~~「查看历史版本」~~：▤ 换成钟表图标「本章历史」（作者 11-15），还在最后一颗。
-  expect(names.slice(at)).toEqual(["排版设置", "复制本章全文", "粘贴", "拆分章节", "合并章节", "本章历史"]);
+  // ~~「查看历史版本」~~：▤ 换成钟表图标「本章历史」（作者 11-15），还在最后一颗。它左边是「固定标题栏」那颗图钉（作者 11-19「添加pin固定钉按钮在历史按钮旁边」，
+  // 单子 order-1119-layout-text C）。
+  expect(names.slice(at)).toEqual(["排版设置", "复制本章全文", "粘贴", "拆分章节", "合并章节", "固定标题栏", "本章历史"]);
   // 两颗一样大、同一排（竖直中心差不过 1px），都在「字」右边；同一排别的按钮也是这么大（36px）。
   const [copyBox, pasteBox, typeBox, undoBox] = await Promise.all(
     [copy, paste, toolbar.getByRole("button", { name: "排版设置" }), toolbar.getByRole("button", { name: "撤销" })].map(async (one) => (await one.boundingBox())!),
