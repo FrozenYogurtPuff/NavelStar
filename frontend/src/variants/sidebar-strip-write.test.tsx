@@ -73,7 +73,7 @@ describe("正文页：章树交给竖条的那一份", () => {
     fireEvent.click(within(strip()).getByRole("button", { name: "第3章 青绫纸" }));
     expect(heading()).toHaveTextContent("青绫纸");
     expect(within(strip()).getByRole("button", { name: "第3章 青绫纸" })).toHaveAttribute("aria-current", "true");
-    fireEvent.click(within(strip()).getByRole("button", { name: "第3章 青绫纸" }));
+    // 点一下当前那一章（只点一下：点两下的话「收 / 开」那一刀收了又开、看不出来，刀 2 打过）。
     fireEvent.click(within(strip()).getByRole("button", { name: "第3章 青绫纸" }));
     expect(heading()).toHaveTextContent("青绫纸");
     act(() => expand());
