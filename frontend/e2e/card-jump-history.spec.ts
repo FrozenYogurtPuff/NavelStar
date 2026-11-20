@@ -142,9 +142,9 @@ async function lookBack(
     const jump = card(page).getByRole("button", { name: "查看历史修改" });
     await expect(jump).toHaveAttribute("aria-pressed", "false");
     await jump.click();
-    // 采纳完 live 把那一条的正式页面开在了一个标签里（`adopt` 末尾才回第 3 章）：↗ 到的那一页开着（作者 11-19 多开，单子 order-1119-layout-text D 第 2 条：点到已经开着的弹小列表，点头一行切过去，`pickOpenCopy`）。
-    await pickOpenCopy(page);
+    // ↗ 看历史修改不弹小列表（`recallChange` 不报「要开那一页」，同进预览）：那一页开着也照直切过去。~~这里点头一行~~：全量 e2e 头一遍这里弹了，是上一下点眼前那一章报的那一声没人认领、留给了这一下（`lastGesture.ts` 修了）。
     await expect(capsule(page)).toHaveAttribute("data-live-recalled", "adopted", { timeout: 15_000 });
+    await expect(page.locator("[data-open-copies]")).toHaveCount(0);
     await expect(capsule(page)).toContainText("历史修改 · 已采纳");
     for (const name of ["应用", "放弃", "撤回", "上一处", "下一处"]) await expect(capsule(page).getByRole("button", { name, exact: true })).toHaveCount(0);
     // 主界面换到了那一处（不是只有侧栏滚了一下）。写作守则在「项目设置」框里，框盖在原来那一页上面（不换页）：那一条看框。
