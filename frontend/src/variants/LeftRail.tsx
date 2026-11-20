@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo
 import { usePageScrollPeek } from "../pageMemory";
 import { createPortal } from "react-dom";
 import { railWidth, useLeftWidth } from "../appearance";
+import type { StripList } from "../tabs/ListStrip";
 import { ResizeHandle } from "./ResizeHandle";
 
 /**
@@ -35,15 +36,22 @@ import { ResizeHandle } from "./ResizeHandle";
  * - **Tab 的先后**：那一层在 DOM 里摆在三页前面（顶栏后面），Tab 先到这条边、再进这一页——和原来「这一栏的头一个孩子」差不多。
  * - **认它管谁**：`aria-controls` 指着这一栏的 `id`（不在这一栏里面了，`contains` 认不出）。
  * - 脱开 `Workbench` 单挂（测试里单挂一页）没有那一层：照原来摆在这一栏里面。
+ *
+ * ## 侧栏收着：交一份条目清单给竖条（`strip`）
+ *
+ * 作者 11-21 侧栏收起后留一条细竖条（单子 order-sidebar-strip，`tabs/ListStrip.tsx`）：这一页是列表栏的主人、侧栏收着时（`useRailInStrip()` 为真）左栏一样都不画，
+ * 把 `strip` 那一份清单报给竖条。清单在调 `LeftRail` 的那一层算（左栏里面那几个组件这时不挂，算不了），只在要的时候算（`useRailInStrip`），用 `useMemo`、
+ * 不放字数和草稿：每打一个字清单还是同一份、这里不报、竖条不画（PLAN 第 3.1 节）。没给 `strip` 的页竖条里只有「展开侧栏」。
  */
 export function LeftRail({
   floor,
+  strip,
   style,
   className = "",
   children,
   id,
   ...rest
-}: ComponentPropsWithoutRef<"aside"> & { floor?: number }) {
+}: ComponentPropsWithoutRef<"aside"> & { floor?: number; strip?: StripList }) {
   const width = railWidth(useLeftWidth(), floor);
   const host = useContext(HandleHost);
   const column = useContext(ListColumnContext);
@@ -77,6 +85,13 @@ export function LeftRail({
     claim({ id: railId, floor });
     return () => claim(null, railId);
   }, [claim, railId, floor]);
+  // 侧栏收着（竖条）：报这一份清单；换了一份才报（同一份 React 不重跑这一格）。没给就报空，竖条里只剩「展开侧栏」。走了（卸掉、侧栏展开）清掉自己那一份。
+  const report = column?.strip ?? null;
+  useLayoutEffect(() => {
+    if (report === null) return;
+    report(railId, strip ?? null);
+  }, [report, railId, strip]);
+  useLayoutEffect(() => (report === null ? undefined : () => report(railId, null)), [report, railId]);
   if (column !== null) {
     if (column.host === null) return null;
     return createPortal(
@@ -134,6 +149,11 @@ type ListColumnApi = {
   host: HTMLElement | null;
   /** 这一页的左栏报到 / 走了（`null`；`leaving` 是走的那一个的 id，只在还是它的时候清，免得清掉刚报到的下一个）。 */
   claim: (next: { id: string; floor?: number } | null, leaving?: string) => void;
+  /**
+   * 侧栏收着、这一页是列表栏的主人（竖条，`tabs/ListStrip.tsx`）：左栏报条目清单的地方（`null` 清掉，只清还是它报的那一份，同 `claim`）。展开着、不是主人、
+   * 浮窗里那一格都是 `null`。
+   */
+  strip: ((id: string, list: StripList | null) => void) | null;
 };
 
 const ListColumnContext = createContext<ListColumnApi | null>(null);
@@ -147,7 +167,7 @@ const ListColumnContext = createContext<ListColumnApi | null>(null);
  * 这一页不是列表栏的主人（作者 11-15 批的标签页，单子 order-tabs 第 4 节：列表栏跟刚操作的那一组的当前标签；协作不要列表栏；侧栏收起时谁都不画）：
  * 包在这里面的那一页左栏一样都不画（`host` 为空，`LeftRail` 交回 `null`），也不去占列表栏的宽度。
  */
-const LIST_COLUMN_OFF: ListColumnApi = { host: null, claim: () => {} };
+const LIST_COLUMN_OFF: ListColumnApi = { host: null, claim: () => {}, strip: null };
 export function ListColumnOff({ children }: { children: ReactNode }) {
   return <ListColumnContext.Provider value={LIST_COLUMN_OFF}>{children}</ListColumnContext.Provider>;
 }
@@ -166,6 +186,11 @@ export function useRailInListColumn(): boolean {
   return useContext(ListColumnContext) !== null;
 }
 
+/** 这一页此刻要不要交竖条那一份条目清单（侧栏收着、这一页是列表栏的主人）：不要的时候各页不算清单（几百章那一遍省掉）。 */
+export function useRailInStrip(): boolean {
+  return (useContext(ListColumnContext)?.strip ?? null) !== null;
+}
+
 /**
  * 浮窗里的一整页（第三期）：这一页的左栏画在浮窗里头左边那一格，不进列表栏（作者 11-16 定的「点在浮窗里时左边列表栏不跟」）。宽同列表栏（共用的 `leftWidth`、按这一页报的最窄夹），
  * 但不超过 `max`（浮窗窄）；`open` 收起时那一格不画（同 `ListColumnOff`：左栏一样都不画）。没有拖动边：宽窄跟着浮窗。
@@ -180,7 +205,8 @@ export function ListColumnInFloat({ open, max, children }: { open: boolean; max:
     });
   }, []);
   const live = open ? host : null;
-  const api = useMemo<ListColumnApi>(() => ({ host: live, claim }), [live, claim]);
+  // 浮窗里那一格收起时不出竖条（CONTROL 11-21：延后到 SIDEBARSTRIP 合了另开一单）。
+  const api = useMemo<ListColumnApi>(() => ({ host: live, claim, strip: null }), [live, claim]);
   const width = Math.min(max, railWidth(useLeftWidth(), owner?.floor));
   return (
     <ListColumnContext.Provider value={api}>
@@ -199,10 +225,19 @@ export function ListColumnInFloat({ open, max, children }: { open: boolean; max:
   );
 }
 
+/**
+ * **侧栏收着时同一层画竖条**（作者 11-21，单子 order-sidebar-strip）：`collapsed` 时不画列表栏那一列，画 `renderStrip`（`tabs/ListStrip.tsx` 的 `ListStripView`，
+ * 递进去的是列表栏跟的那一页报上来的条目清单）；context 换成竖条那一份（`host` 空、`strip` 收清单）。
+ *
+ * 开 / 收都是这一层、`children` 摆在同一格（只换前面那一格画什么）：~~收着时外面不套这一层、直接摆两组~~——开收侧栏那一下第一格从两组那一块换成这一层，
+ * React 按位置认，两组整块卸了重挂（正文的光标、滚到哪、协作框里没发出去的字都靠重挂后的那一套找回来，找不回来的就丢了；e2e `sidebar-strip.spec.ts` 钉着）。
+ */
 export function ListColumn({
   head,
   children,
   scrollKey,
+  collapsed = false,
+  renderStrip,
 }: {
   head: ReactNode;
   children: ReactNode;
@@ -211,6 +246,10 @@ export function ListColumn({
    * （作者 11-15「九页各记各的状态」），换页时摆成那一页记下的位置，没记过就回到顶上（不带着上一页的位置）。
    */
   scrollKey?: string;
+  /** 侧栏收着：画竖条，不画这一列。 */
+  collapsed?: boolean;
+  /** 竖条怎么画（收着时用；没给就什么都不画）。递一个不变的函数：这一层每画一次它都调。 */
+  renderStrip?: (list: StripList | null) => ReactNode;
 }) {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const peekScroll = usePageScrollPeek();
@@ -227,8 +266,28 @@ export function ListColumn({
       return was !== null && was.id === leaving ? null : was;
     });
   }, []);
-  const api = useMemo<ListColumnApi>(() => ({ host, claim }), [host, claim]);
+  // 竖条那一份清单：只收还是它报的那一个的（`id`），同 `claim`。
+  const [strip, setStrip] = useState<{ id: string; list: StripList } | null>(null);
+  const report = useCallback((id: string, list: StripList | null) => {
+    setStrip((was) => {
+      if (list !== null) return was !== null && was.id === id && was.list === list ? was : { id, list };
+      return was !== null && was.id === id ? null : was;
+    });
+  }, []);
+  // `claim` 两种都给：收着时左栏照样报到，展开那一下这一列一画出来就照它夹宽（不用等左栏再报一次）。
+  const api = useMemo<ListColumnApi>(
+    () => (collapsed ? { host: null, claim, strip: report } : { host, claim, strip: null }),
+    [collapsed, host, claim, report],
+  );
   const width = railWidth(useLeftWidth(), owner?.floor);
+  if (collapsed) {
+    return (
+      <ListColumnContext.Provider value={api}>
+        {renderStrip?.(strip?.list ?? null) ?? null}
+        {children}
+      </ListColumnContext.Provider>
+    );
+  }
   return (
     <ListColumnContext.Provider value={api}>
       <div

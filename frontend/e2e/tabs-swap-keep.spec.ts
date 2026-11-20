@@ -221,9 +221,10 @@ for (const one of CASES) {
     const a = await width(page, "left");
     const b = await width(page, "right");
     expect(a - b, "两组拖得不够不等").toBeGreaterThan(250);
-    // 两组那一块 = 窗口 − 图标栏（在左时 68）− 列表栏（开着时）：侧栏不算进两组里。
+    // 两组那一块 = 窗口 − 图标栏（在左时 68）− 列表栏（开着时）/ 收起后那一条竖条（收着时 44，作者 11-21；~~收着时 0~~）：侧栏不算进两组里。
     const rail = one.rail === "left" ? 68 : 0;
-    const list = one.sidebar === "open" ? Math.round((await listColumn(page).boundingBox())!.width) : 0;
+    const list = Math.round((await page.locator(one.sidebar === "open" ? "[data-list-column]" : "[data-list-strip]").boundingBox())!.width);
+    if (one.sidebar === "collapsed") expect(list, "收起后那一条竖条不是 44 宽").toBe(44);
     expect(Math.abs(a + b - (1440 - rail - list)), "两组加起来不是窗口减图标栏、列表栏").toBeLessThanOrEqual(1);
 
     // 两边各滚到不同的地方，左边（第 3 章）放一个选区。
@@ -335,14 +336,15 @@ test("一组协作、一组正文（新书的样子）：宽度跟着协作那�
 /*
   拖到头再互换（单子 order-1119-layout-text B 第 0 条，CONTROL 定「两组的最窄 / 最宽两边一样、取较严的那个」）：~~互换后碰到上限：右组拖到最窄 260、左组 1180，
   互换后右组夹在 1008、左组 432~~，~~RAILPOS 报的下限那一种：右组拖到最宽 1008、左组 192，互换后右组夹到 260、换回去回不到原样~~。两组同一套上下限以后，
-  拖到哪一头互换都不夹：宽度对调（±1px）、换回去回到原样。1440、图标栏在上：侧栏开着两组共 1200，各在 [260, 940]；侧栏收着共 1440，各在 [432, 1008]
-  （`rightMaxWidth` 照旧减着列表栏那 240，最宽 1008；另一组最窄就是 1440 − 1008）。分隔线报的上下限（aria-valuemin / max）也是这一套。
+  拖到哪一头互换都不夹：宽度对调（±1px）、换回去回到原样。1440、图标栏在上：侧栏开着两组共 1200，各在 [260, 940]；侧栏收着共 1396（收起后留一条 44 宽的竖条，
+  作者 11-21；~~共 1440、各在 [432, 1008]~~），各在 [388, 1008]（`rightMaxWidth` 照旧减着列表栏那 240，最宽 1008；另一组最窄就是 1396 − 1008）。分隔线报的上下限
+  （aria-valuemin / max）也是这一套。
 */
 const LIMITS = [
   { sidebar: "open", dx: -600, right: 940, left: 260, end: "最宽" },
   { sidebar: "open", dx: 500, right: 260, left: 940, end: "最窄" },
-  { sidebar: "collapsed", dx: -600, right: 1008, left: 432, end: "最宽" },
-  { sidebar: "collapsed", dx: 600, right: 432, left: 1008, end: "最窄" },
+  { sidebar: "collapsed", dx: -600, right: 1008, left: 388, end: "最宽" },
+  { sidebar: "collapsed", dx: 600, right: 388, left: 1008, end: "最窄" },
 ] as const;
 
 for (const one of LIMITS) {
@@ -361,7 +363,7 @@ for (const one of LIMITS) {
       await expect(listColumn(page)).toHaveCount(0);
     }
     const line = page.getByRole("separator", { name: "调整右侧栏宽度" });
-    const [low, high] = one.sidebar === "open" ? [260, 940] : [432, 1008];
+    const [low, high] = one.sidebar === "open" ? [260, 940] : [388, 1008];
     await expect(line).toHaveAttribute("aria-valuemin", String(low));
     await expect(line).toHaveAttribute("aria-valuemax", String(high));
     await dragBy(page, line, one.dx);

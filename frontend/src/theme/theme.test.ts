@@ -99,7 +99,7 @@ describe("14 套预设", () => {
 
   it("砚台：图标栏 + 列表栏那一块深色、角色名在那一块里重新声明；纸面还是浅的", () => {
     const css = themeCss(preset("inkstone"));
-    const left = "nav[data-icon-rail], [data-list-column]";
+    const left = "nav[data-icon-rail], [data-list-column], [data-list-strip]";
     expect(luminance(rgbOf(declared(css, left, "--c-ece5dc")!))).toBeLessThan(0.05);
     expect(declared(css, left, "--color-rail")).toBe("var(--c-ece5dc)");
     expect(declared(css, left, "color-scheme")).toBe("dark");

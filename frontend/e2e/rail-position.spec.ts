@@ -185,10 +185,11 @@ test("四个位置各走一遍（1440×900）：贴着那一边、列表栏挨�
       await (label === "历史" || label === "设置" ? clickRailPage(page, label) : railItem(page, label).click());
       await expect(railItem(page, label), `${where}：点了「${label}」没亮`).toHaveAttribute("aria-current", "page");
     }
-    // 侧栏开合：~~图标栏「侧栏」、`aria-expanded` 认~~——书名左边「收起侧栏」↔ 最左那一组标签栏头「展开侧栏」（作者 11-20，单子 F 第 2 条；四个位置都收得起、展得开）。
+    // 侧栏开合：~~图标栏「侧栏」、`aria-expanded` 认~~——书名左边「收起侧栏」↔ 收起后那一条竖条最上面「展开侧栏」（作者 11-21，单子 order-sidebar-strip；~~最左那一组标签栏头~~，
+    // 作者 11-20 单子 F 第 2 条那一版）。四个位置都收得起、展得开。
     await sidebarToggle(page, "collapse").click();
     await expect(listColumn(page)).toHaveCount(0);
-    await expect(page.locator('[data-tab-bar="left"]').getByRole("button", { name: "展开侧栏", exact: true })).toBeVisible();
+    await expect(page.locator("[data-list-strip]").getByRole("button", { name: "展开侧栏", exact: true })).toBeVisible();
     await sidebarToggle(page, "expand").click();
     await expect(listColumn(page)).toBeVisible();
     await expect(page.locator("[data-book-title-row]").getByRole("button", { name: "收起侧栏", exact: true })).toBeVisible();

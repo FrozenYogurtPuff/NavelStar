@@ -290,7 +290,7 @@ test("两边各最小化一次：竖条里是「图标 + 首字」（正文是�
 
 test("侧栏收起 / 展开并记住；列表栏跟刚操作的那一组：正文是章树、设定卡是卡片清单；操作协作时是另一组那一页的；另一组最小化时空着", async ({ page }) => {
   await page.goto("/");
-  // 「侧栏」那一颗：~~图标栏里一颗、`aria-expanded` 认开没开~~——作者 11-20 挪到书名左边、收起后在最左那一组标签栏头（单子 F 第 2 条）：开着是「收起侧栏」、收着是「展开侧栏」，同一时间只有一颗。
+  // 「侧栏」那一颗：~~图标栏里一颗、`aria-expanded` 认开没开~~——作者 11-20 挪到书名左边（单子 F 第 2 条）、收起后在那一条竖条最上面（作者 11-21）：开着是「收起侧栏」、收着是「展开侧栏」，同一时间只有一颗。
   await expect(sidebarToggle(page, "collapse")).toBeVisible();
   await expect(sidebarToggle(page, "expand")).toHaveCount(0);
   await expect(listColumn(page).getByText("作品结构", { exact: true })).toBeVisible();
@@ -412,7 +412,7 @@ test("重开恢复：标签、先后、各组当前、左右、宽度、哪一�
     right: await names(on, "right"),
     rightActive: await activeTab(on, "right").getAttribute("aria-label"),
     leftMinimized: await group(on, "left").getAttribute("data-tab-minimized"),
-    // 收着：只有「展开侧栏」那一颗（左组最小化着，在那一条竖条最上面）；~~图标栏「侧栏」`aria-expanded="false"`~~。
+    // 收着：只有「展开侧栏」那一颗（在侧栏收起后那一条竖条最上面，左组最小化那一条里没有，作者 11-21）；~~图标栏「侧栏」`aria-expanded="false"`~~。
     sidebar: await on.locator("[data-sidebar-toggle]").getAttribute("data-sidebar-toggle"),
     heading: await on.getByRole("heading", { level: 1 }).textContent(),
   });

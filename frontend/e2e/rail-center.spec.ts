@@ -15,8 +15,9 @@ import { startSampleWorld, type World } from "./lib/world";
     挪的照旧是从头数的那几项；中间那几组不压两头；放不下、滑到头了，贴着书架那一头、同组和组之间一样空 12（F 补：不为了居中多挪）。
   - 放不下时慢慢滑、不跳（作者 11-20 看 40243d6 截图「改成慢慢滑」，单子 F「作者定了」）：从 1440 一路缩到 1000、每 20px 量一次（上 / 下 × 开发者模式开 / 关），
     中间那几组的左边单调不增、相邻两次差不超过 20px；每一步都不压两头。截图补 1300 / 1250 / 1200 宽（再加 1100，看得出滑到半路）。
-  - 「侧栏」：图标栏里没有了；侧栏展开时「收起侧栏」在书名左边，点了收起，「展开侧栏」在最左那一组标签栏的最左头（折叠按钮左边）、焦点跟过去，回车展开、按钮回到书名左边。
-    四个位置都收得起、展得开。互换以后还在摆在左边的那一组上；左组最小化时在那一条竖条最上面。
+  - 「侧栏」：图标栏里没有了；侧栏展开时「收起侧栏」在书名左边，点了收起，列表栏收成一条细竖条（作者 11-21，单子 order-sidebar-strip），「展开侧栏」在那一条最上面、
+    焦点跟过去，回车展开、按钮回到书名左边。~~收起后「展开侧栏」在最左那一组标签栏的最左头（折叠按钮左边）~~。四个位置都收得起、展得开。互换以后照旧在竖条里；
+    左组也最小化时两条竖条并排，侧栏那一条在左、最上面是「展开侧栏」，左组那一条最上面是「还原」、里面没有「展开侧栏」。
   截图（单子 F 第 5 条）：1440×900 上方位置侧栏展开 / 收起各一张、1000×800 挪进「更多」一张（「更多」打开）、左侧位置一张。
 */
 
@@ -50,6 +51,8 @@ const ORDER = ["debug", "history", "settings", "float"] as const;
 const more = (page: Page): Locator => railItem(page, "更多");
 const listColumn = (page: Page): Locator => page.locator("[data-list-column]");
 const leftBar = (page: Page): Locator => page.locator('[data-tab-bar="left"]');
+/** 侧栏收起后那一条竖条（作者 11-21，`tabs/ListStrip.tsx`）。 */
+const listStrip = (page: Page): Locator => page.locator("[data-list-strip]");
 
 async function putRail(page: Page, position: Position): Promise<void> {
   await page.evaluate(
@@ -186,7 +189,7 @@ test("1000×800（上 / 下，开发者模式开 / 关）：挪进「更多」�
   }
 });
 
-test("「侧栏」不在图标栏里；展开时在书名左边，收起后在最左那一组标签栏的最左头（折叠按钮左边）、焦点跟过去，回车展开、回到书名左边；四个位置都收得起、展得开", async ({ page }) => {
+test("「侧栏」不在图标栏里；展开时在书名左边，收起后列表栏收成一条竖条、「展开侧栏」在那一条最上面、焦点跟过去，回车展开、回到书名左边；四个位置都收得起、展得开", async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
@@ -212,20 +215,19 @@ test("「侧栏」不在图标栏里；展开时在书名左边，收起后在�
     }
     if (position === "left") await shoot(page, "4-1440x900-左侧.png");
 
-    // 点了收起：书名那一行跟着列表栏不见了；「展开侧栏」在左组标签栏最左头、折叠按钮左边，焦点在它上面。
+    // 点了收起：书名那一行跟着列表栏不见了，列表栏收成一条竖条；「展开侧栏」在那一条最上面、焦点在它上面；标签栏头没有它（~~在左组标签栏最左头、折叠按钮左边~~，作者 11-21）。
     await collapse.click();
     await expect(listColumn(page)).toHaveCount(0);
     const expand = sidebarToggle(page, "expand");
-    await expect(leftBar(page).getByRole("button", { name: "展开侧栏", exact: true }), `${where}：收起以后找不到「展开侧栏」`).toBeVisible();
+    await expect(listStrip(page).getByRole("button", { name: "展开侧栏", exact: true }), `${where}：收起以后竖条里找不到「展开侧栏」`).toBeVisible();
+    await expect(leftBar(page).getByRole("button", { name: "展开侧栏", exact: true }), `${where}：标签栏头还有「展开侧栏」`).toHaveCount(0);
     await expect(expand).toBeFocused();
     await expect(expand).toHaveAttribute("title", "展开侧栏");
-    const [open, fold, barBox] = [
-      (await expand.boundingBox())!,
-      (await leftBar(page).getByRole("button", { name: "最小化左边标签栏", exact: true }).boundingBox())!,
-      (await leftBar(page).boundingBox())!,
-    ];
-    expect(open.x + open.width, `${where}：「展开侧栏」不在折叠按钮左边`).toBeLessThanOrEqual(fold.x);
-    expect(open.x - barBox.x, `${where}：「展开侧栏」不在标签栏最左头`).toBeLessThan(8);
+    const [open, stripBox, barBox] = [(await expand.boundingBox())!, (await listStrip(page).boundingBox())!, (await leftBar(page).boundingBox())!];
+    expect(Math.round(stripBox.width), `${where}：竖条不是 44 宽`).toBe(44);
+    expect(Math.abs(stripBox.x + stripBox.width - barBox.x), `${where}：竖条没贴着左组`).toBeLessThanOrEqual(1);
+    expect(open.x >= stripBox.x && open.x + open.width <= stripBox.x + stripBox.width, `${where}：「展开侧栏」不在竖条里`).toBe(true);
+    expect(open.y - stripBox.y, `${where}：「展开侧栏」不在竖条最上面`).toBeLessThan(12);
     if (position === "top") {
       await page.mouse.move(720, 600);
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -240,21 +242,24 @@ test("「侧栏」不在图标栏里；展开时在书名左边，收起后在�
     await expect(row.getByRole("button", { name: "收起侧栏", exact: true })).toBeFocused();
   }
 
-  // 互换两组以后：还在摆在左边的那一组（协作那一组换过来了）标签栏头。
+  // 互换两组以后：照旧在竖条里（~~还在摆在左边的那一组标签栏头~~），竖条照旧在最左。
   await putRail(page, "top");
   await page.locator("[data-tab-swap]").click();
   await expect(leftBar(page).getByRole("tab", { name: "协作", exact: true })).toBeVisible();
   await sidebarToggle(page, "collapse").click();
   const swapped = sidebarToggle(page, "expand");
-  await expect(leftBar(page).getByRole("button", { name: "展开侧栏", exact: true })).toBeVisible();
+  await expect(listStrip(page).getByRole("button", { name: "展开侧栏", exact: true })).toBeVisible();
   expect((await swapped.boundingBox())!.x, "互换以后「展开侧栏」不在左边").toBeLessThan(80);
 
-  // 左组最小化：在那一条竖条最上面（那时它就是最左那一组），点了展开。
+  // 左组也最小化：两条竖条并排，侧栏那一条在左、最上面是「展开侧栏」；左组那一条最上面是「还原」、里面没有「展开侧栏」（~~在左组那一条最上面~~，作者 11-21）。
   await leftBar(page).getByRole("button", { name: "最小化左边标签栏", exact: true }).click();
   const strip = page.locator('[data-tab-group="left"][data-tab-minimized]');
-  await expect(strip.getByRole("button", { name: "展开侧栏", exact: true })).toBeVisible();
-  const [inStrip, restore] = [(await swapped.boundingBox())!, (await strip.getByRole("button", { name: "还原左边标签栏", exact: true }).boundingBox())!];
-  expect(inStrip.y + inStrip.height, "竖条里「展开侧栏」不在「还原」上面").toBeLessThanOrEqual(restore.y);
+  await expect(strip.getByRole("button", { name: "还原左边标签栏", exact: true })).toBeVisible();
+  await expect(strip.getByRole("button", { name: "展开侧栏", exact: true })).toHaveCount(0);
+  await expect(listStrip(page).getByRole("button", { name: "展开侧栏", exact: true })).toBeVisible();
+  const [sideBox, groupBox] = [(await listStrip(page).boundingBox())!, (await strip.boundingBox())!];
+  expect(Math.abs(sideBox.x + sideBox.width - groupBox.x), "两条竖条没并排（侧栏那一条在左）").toBeLessThanOrEqual(1);
+  expect([Math.round(sideBox.width), Math.round(groupBox.width)], "两条竖条不是都 44 宽").toEqual([44, 44]);
   await swapped.click();
   await expect(listColumn(page)).toBeVisible();
   await expect(sidebarToggle(page, "collapse")).toBeVisible();

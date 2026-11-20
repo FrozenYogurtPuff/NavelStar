@@ -25,7 +25,7 @@ import { ListColumn, ListColumnGate, ListColumnInFloat } from "../variants/LeftR
 import { ResizeHandle, TabSwapButton, type GroupWidth } from "../variants/ResizeHandle";
 import { floatFormOf } from "./floatTabs";
 import { noteOpenRequest } from "./lastGesture";
-import { SidebarToggle } from "./SidebarToggle";
+import { ListStripView, STRIP_WIDTH, stripItemClass, type StripList } from "./ListStrip";
 import { InTabsContext, TabFocusedContext, TabFocusHandoffContext, TabSideContext } from "./inTabs";
 import { floatDropRect, followPointer, inTabGroups, setDragChip, setDragGhost, setDropMark, swallowNextClick, tabBarHit, useDragChip, useDragGhost, useDropMark } from "./tabDrag";
 import { activeTab, collabTarget, findFloating, fixedGroup, otherSide, pairedGroups, swapWidthPatch, type GroupSide, type Tab, type TabKind } from "./tabModel";
@@ -56,8 +56,11 @@ const OTHER_GROUP_PATCH: Partial<Session> = {
 };
 
 const GROUP_LABEL: Record<GroupSide, string> = { left: "左边标签页", right: "右边标签页" };
-/** 最小化以后那一条竖条多宽。 */
-export const MINIMIZED_STRIP_WIDTH = 44;
+/** 最小化以后那一条竖条多宽（同侧栏收起后那一条，`ListStrip.tsx`）。 */
+export const MINIMIZED_STRIP_WIDTH = STRIP_WIDTH;
+
+/** 侧栏收着时那一条竖条（列表栏那一层调它，`ListColumn` 的 `renderStrip`）：一个不变的函数。 */
+const renderListStrip = (list: StripList | null): ReactNode => <ListStripView list={list} />;
 
 export function TabsShell({ listHead, notices, renderPage }: { listHead: ReactNode; notices: ReactNode; renderPage: (tab: Tab) => ReactNode }) {
   const api = useTabs();
@@ -69,7 +72,8 @@ export function TabsShell({ listHead, notices, renderPage }: { listHead: ReactNo
   apiRef.current = api;
   useEffect(() => {
     const take = (event: Event) => {
-      if (!(event.target instanceof Element) || event.target.closest("[data-list-column]") === null) return;
+      // 侧栏收着时那一条竖条（`[data-list-strip]`）同列表栏：它画的也是列表栏跟的那一组那一页的。
+      if (!(event.target instanceof Element) || event.target.closest("[data-list-column], [data-list-strip]") === null) return;
       const held = apiRef.current;
       if ((held.state.floatFocus ?? null) === null || held.listOwner === null) return;
       held.focus(held.listOwner);
@@ -87,15 +91,20 @@ export function TabsShell({ listHead, notices, renderPage }: { listHead: ReactNo
       <TabGroups renderPage={renderPage} />
     </div>
   );
+  /*
+    侧栏收着时留一条细竖条（作者 11-21，单子 order-sidebar-strip）：列表栏那一层照挂，收着时画竖条（`renderListStrip`）。~~收着时不套 `ListColumn`、直接摆 `main`~~：
+    开收那一下 `main` 前面那一格换了类型、两组整块重挂（`ListColumn` 头上那条）。
+  */
   return (
     <InTabsContext.Provider value>
-      {api.sidebarCollapsed ? (
-        main
-      ) : (
-        <ListColumn head={listHead} scrollKey={api.listOwner === null ? undefined : `tabs-${api.listOwner}`}>
-          {main}
-        </ListColumn>
-      )}
+      <ListColumn
+        head={listHead}
+        collapsed={api.sidebarCollapsed}
+        renderStrip={renderListStrip}
+        scrollKey={api.listOwner === null ? undefined : `tabs-${api.listOwner}`}
+      >
+        {main}
+      </ListColumn>
       <TabDragGhost />
       <TabDragChip />
     </InTabsContext.Provider>
@@ -289,8 +298,11 @@ const TabBody = memo(function TabBodyView({ tab, side, focused, renderPage }: { 
       <TabFocusedContext.Provider value={focused}>
         <TabSideContext.Provider value={side}>
           <TabFocusHandoffContext.Provider value={takesFocus}>
-            {/* 是不是列表栏的主人：同一个元素、只换值（~~`page` / `<ListColumnOff>{page}</ListColumnOff>` 两种~~：换主人那一下整页重挂，`ListColumnGate`）。 */}
-            <ListColumnGate on={api.listOwner === side && !api.sidebarCollapsed}>{page}</ListColumnGate>
+            {/*
+              是不是列表栏的主人：同一个元素、只换值（~~`page` / `<ListColumnOff>{page}</ListColumnOff>` 两种~~：换主人那一下整页重挂，`ListColumnGate`）。侧栏收着时主人照旧是它，
+              外面那一份是竖条的（这一页交条目清单，`LeftRail` 的 `strip`）——~~`&& !api.sidebarCollapsed`~~。
+            */}
+            <ListColumnGate on={api.listOwner === side}>{page}</ListColumnGate>
           </TabFocusHandoffContext.Provider>
         </TabSideContext.Provider>
       </TabFocusedContext.Provider>
@@ -355,12 +367,7 @@ function TabBar({ side }: { side: GroupSide }) {
         线在 `tablist` 外面：那一层横着滚（`overflow-x-auto` 连带竖着也裁），标签往下探一像素会被裁掉。
       */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-(color:--c-e4ddd5)" />
-      {/* 侧栏收起时「展开侧栏」在最左那一组标签栏的最左头、折叠按钮左边（作者 11-20，单子 F 第 2 条，`SidebarToggle.tsx`）。左组就是摆在左边的那一组（`styleOf`）。 */}
-      {side === "left" && api.sidebarCollapsed && (
-        <div className="flex shrink-0 items-center pl-1">
-          <SidebarToggle />
-        </div>
-      )}
+      {/* ~~侧栏收起时「展开侧栏」在最左那一组标签栏的最左头、折叠按钮左边（作者 11-20，单子 F 第 2 条）~~：作者 11-21 起收起后留一条竖条，「展开侧栏」在那一条最上面（`ListStrip.tsx`）。 */}
       {side === "left" && minimize}
       {/*
         标签之间要分得开（作者 11-16「标签页之间应该有分隔，现在看着都混到一起了」，order-tabs2-fixups ③G；~~一个挨一个、只隔一道浅竖线~~）：照原型，每个标签自己一块（上面两角圆、
@@ -764,8 +771,7 @@ function MinimizedStrip({ side, style }: { side: GroupSide; style: CSSProperties
       style={style}
       className={`flex min-h-0 flex-col items-center gap-1 bg-(color:--c-f3eee8) py-1.5 ${side === "right" ? "border-l" : "border-r"} border-(color:--c-e4ddd5)`}
     >
-      {/* 最左那一组最小化着、侧栏也收着：「展开侧栏」在这一条最上面（那时这一条就是最左那一组，`SidebarToggle.tsx`）。 */}
-      {side === "left" && api.sidebarCollapsed && <SidebarToggle />}
+      {/* ~~最左那一组最小化着、侧栏也收着：「展开侧栏」在这一条最上面~~：侧栏收着时它在侧栏那一条竖条最上面（作者 11-21，`ListStrip.tsx`），两条并排、这一条只管标签。 */}
       <button
         type="button"
         data-tab-restore={side}
@@ -792,9 +798,8 @@ function MinimizedStrip({ side, style }: { side: GroupSide; style: CSSProperties
               aria-current={active ? "true" : undefined}
               title={full}
               onClick={() => api.restore(side, tab.id)}
-              className={`flex w-9 flex-col items-center gap-0.5 rounded-md py-1 text-[11px] leading-none transition ${
-                active ? "bg-(color:--c-fffdf9) text-(color:--c-8b5716) shadow-sm" : "text-(color:--c-7d7268) hover:bg-(color:--c-ebe4da)"
-              }`}
+              // 同侧栏收起后那一条竖条里一颗（`ListStrip.tsx` 的 `stripItemClass`），两条一身皮。
+              className={stripItemClass(active)}
             >
               <Glyph name={TAB_GLYPH[tab.kind]} className="text-[13px]" />
               <span className="max-w-full truncate tabular-nums">{mark}</span>

@@ -20,7 +20,7 @@ export const railItem = (page: Page, label: RailPage | "历史" | "浮窗" | "�
 
 /**
  * 「侧栏」那一颗（作者 11-20「将侧栏按钮移动到图中书名左侧」，单子 order-1119-layout-text F 第 2 条，`tabs/SidebarToggle.tsx`）：侧栏展开时是书名左边的「收起侧栏」，
- * 收起时是最左那一组标签栏头的「展开侧栏」。同一时间只有一颗；按名字找，点了换成另一颗。
+ * 收起时是那一条细竖条最上面的「展开侧栏」（作者 11-21，单子 order-sidebar-strip；~~最左那一组标签栏头~~）。同一时间只有一颗；按名字找，点了换成另一颗。
  */
 export const sidebarToggle = (page: Page, state: "collapse" | "expand"): Locator =>
   page.getByRole("button", { name: state === "collapse" ? "收起侧栏" : "展开侧栏", exact: true });

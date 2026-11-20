@@ -48,8 +48,8 @@ const ANCHOR_L = { main: 0.96, paper: 0.994, rail: 0.924 } as const;
 export const ZONE_SELECTORS = {
   /** 最左边那条图标栏（`variants/IconRail.tsx`）。 */
   rail: "nav[data-icon-rail]",
-  /** 砚台：图标栏 + 列表栏（`variants/LeftRail.tsx` 的 `ListColumn`）。 */
-  left: "nav[data-icon-rail], [data-list-column]",
+  /** 砚台：图标栏 + 列表栏（`variants/LeftRail.tsx` 的 `ListColumn`）+ 侧栏收起后那一条竖条（`tabs/ListStrip.tsx`，作者 11-21：它就是列表栏收窄了，同列表栏一色）。 */
+  left: "nav[data-icon-rail], [data-list-column], [data-list-strip]",
   /** 正文页写字那一栏（含本章总览，`VariantAWrite` 的 `<main>`）。 */
   paper: '[data-theme-zone="paper"]',
 } as const;

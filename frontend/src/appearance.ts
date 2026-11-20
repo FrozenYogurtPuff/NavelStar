@@ -870,7 +870,7 @@ export function fitGroupWidth(
  * - 定宽那一组本来是 [260, `rightMaxWidth`]，另一组占剩下的，也就是 [`space` − `rightMaxWidth`, `space` − 260]；两组同一套就是最窄取两个最窄里大的那个、最宽取
  *   两个最宽里小的那个。`space` 是两组合起来多宽（中间那条线不占宽），量的是那一层（`TabGroups`），不从窗口往回算：列表栏收没收、这一页的列表栏最窄多宽
  *   （`railWidth` 的 `floor`）都已经在里面。
- * - 1440 宽、图标栏在上：侧栏开着两组共 1200，各在 [260, 940]；侧栏收着共 1440（`rightMaxWidth` 照旧减着列表栏那 240，最宽 1008），各在 [432, 1008]。
+ * - 1440 宽、图标栏在上：侧栏开着两组共 1200，各在 [260, 940]；侧栏收着共 1396（~~1440~~：作者 11-21 起收着留一条 44 宽的竖条，`tabs/ListStrip.tsx`；`rightMaxWidth` 照旧减着列表栏那 240，最宽 1008），各在 [388, 1008]（~~[432, 1008]~~）。
  * - 窄到两组连 260 都给不起（`space` < 520）：两组一样宽（一人一半），互换照样不变样。
  */
 export function pairedRange(space: number, windowWidth: number, leftWidth: number, rail: number): { min: number; max: number } {
