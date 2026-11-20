@@ -49,7 +49,7 @@ describe("centerShift", () => {
     expect(box.left + box.width / 2).toBe(630);
   });
 
-  it("对的是看得见的那一截（头一组的分隔线到最后一颗），不是连着头上那道空的整层：整层 688 宽、头上空 13、看得见的 674 宽，看得见那一截的中点在中线上", () => {
+  it("对的是看得见的那一截（头一组那一块的左边到最后一颗），不是连着头上那道空的整层：整层 688 宽、头上空 13、看得见的 674 宽，看得见那一截的中点在中线上", () => {
     const content = { lead: 13, width: 674 };
     const shift = centerShift(bar, box, 688, content);
     expect(box.left + shift + content.lead + content.width / 2).toBe(720);

@@ -133,6 +133,20 @@ describe("图标栏位置 · 排法", () => {
     expect(launcher().closest("[data-rail-bottom]")).toBe(bottom);
   });
 
+  it("分隔线：横着（上 / 下）头一组「创作」前面那道竖线不画、那一行小字照留，后三组前面各一道；竖着（左 / 右）四组照旧「─字─」两边各一道（作者 11-20「创作按钮前面不需要有分割线」，单子 order-rail-noline）", () => {
+    mount();
+    for (const { id: position } of RAIL_POSITIONS) {
+      act(() => setAppearance({ railPosition: position }));
+      const dividers = [...rail().querySelectorAll<HTMLElement>("[data-rail-divider]")];
+      expect(dividers.map((divider) => divider.textContent), position).toEqual(["创作", "故事计划", "世界观", "智能体"]);
+      const vertical = position === "left" || position === "right";
+      expect(
+        dividers.map((divider) => divider.querySelectorAll("i").length),
+        `${position}：每一组前面几道线`,
+      ).toEqual(vertical ? [2, 2, 2, 2] : [0, 1, 1, 1]);
+    }
+  });
+
   it("换位置当场生效，图标栏、正文都是原来那个节点（只换排法，不重挂）；在右、在下画到最后（order-last），边线跟着朝里", () => {
     mount();
     const nav = rail();
