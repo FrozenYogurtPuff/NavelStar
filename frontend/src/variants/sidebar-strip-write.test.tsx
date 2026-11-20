@@ -83,6 +83,19 @@ describe("正文页：章树交给竖条的那一份", () => {
   });
 });
 
+describe("竖条跟列表栏跟的那一组", () => {
+  it("两组互换（协作到左、正文到右）：竖条画的是右组那一页的章；点一章，右组那一页切过去", () => {
+    open();
+    fireEvent.click(document.querySelector<HTMLElement>("[data-tab-swap]")!);
+    expect(document.querySelector('[data-tab-group="left"] [data-tab-kind="collab"]')).not.toBeNull();
+    expect(document.querySelector('[data-tab-group="right"] [data-tab-kind="write"]')).not.toBeNull();
+    collapse();
+    expect(stripOrder()).toEqual(["1", "2", "3", "4", "5", "6", "—", "7", "8"]);
+    fireEvent.click(within(strip()).getByRole("button", { name: "第4章 南市" }));
+    expect(document.querySelector('[data-tab-group="right"] [role="tab"][aria-selected="true"]')).toHaveAttribute("aria-label", "4 南市");
+  });
+});
+
 describe("大纲页：卷与章交给竖条的那一份", () => {
   function toOutline() {
     fireEvent.click(screen.getByRole("button", { name: "大纲" }));
