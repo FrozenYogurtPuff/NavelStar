@@ -12,7 +12,7 @@ import { startSampleWorld, type World } from "./lib/world";
   - 同一章左右各一份：两边都能编辑，左边打字右边当场看到、右边打字左边当场看到，不报冲突；撤销共用一摞（在哪一份里撤都是撤这一章最近那一下）；刷新后两份都在、字都在。
   - 章树点一章、它已经开着（同一侧两个、另一侧一个）：贴着点的那一行弹小列表，开着的每一个一行（「名字 [左]」「名字 [右]」）+「新建页面」；× 关那一个、列表不收；
     键盘 ↑ / ↓ 换行、Delete 关、回车切过去（不挪）；Esc 收起什么都不变。
-  - 本章历史已经开着：再点那一颗也弹；点那一行切过去。
+  - 本章历史已经开着：再点那一颗也弹；点那一行切过去。小列表点完当场就在（React 后面的调度任务拖慢 150ms 也一样，`pickOpenCopy` 只看当场）。
   - [+]：下拉按图标栏的分段、段间分隔线，在窗口里（右组那一颗靠窗口右边也不出去）；点一项在这一组新开那一页。
   截图在 `.tmp/tabs-multi/`（交活时拷进 worker-out）。
 */
@@ -218,6 +218,31 @@ test("本章历史已经开着：再点那一颗也弹小列表，点那一行�
   await history.click();
   await copies(page).getByRole("button", { name: "新建页面", exact: true }).click();
   await expect.poll(() => names(page, "left")).toEqual(["1 入司", "历史 · 1 入司", "历史 · 1 入司"]);
+});
+
+/*
+  小列表在点那一下里就画好（同章树、清单那几处入口），点完当场数得到——e2e 的 `pickOpenCopy` 只看当场（`lib/nav.ts`）。本章历史 / 此卡历史走的是「记一笔请求，标签那一层收到再办」
+  （`itemHistoryRequest.ts` → `TabsProvider`）：~~收到那一下在 `useEffect` 里~~，小列表那一遍画排到 React 下一个调度任务，机器忙时测试点完当场找不到——RAILCENTER 整门槛
+  history-take-back 第二回拿回红过一次。这里把 React 的调度任务（`MessagePort` 发的那一声）拖慢 150ms，把那一道缝撑开：小列表照样当场就在。
+*/
+test("本章历史已经开着：小列表在点那一下里就画好——React 后面的调度任务拖慢 150ms，点完当场照样数得到", async ({ page }) => {
+  await page.goto("/");
+  const history = page.getByRole("button", { name: "本章历史", exact: true });
+  await history.click();
+  await expect(activeTab(page, "left")).toHaveAccessibleName("历史 · 1 入司");
+  await page.getByRole("tab", { name: "1 入司", exact: true }).click();
+  await expect(history).toBeVisible();
+  await page.evaluate(() => {
+    const send = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (this: MessagePort, ...args: unknown[]) {
+      window.setTimeout(() => (send as (...rest: unknown[]) => void).apply(this, args), 150);
+    } as typeof send;
+  });
+  await history.click();
+  // 不等：点完当场就要在（`toHaveCount` 会重试，等到了也算过——这里只认当场那一下）。
+  expect(await copies(page).count(), "点完当场没有小列表").toBe(1);
+  await copies(page).getByRole("button", { name: "切到左边的「历史 · 1 入司」", exact: true }).click();
+  await expect(activeTab(page, "left")).toHaveAccessibleName("历史 · 1 入司");
 });
 
 test("[+]：下拉按图标栏的分段、段间分隔线，在窗口里；点一项在这一组新开那一页（开着也照开）", async ({ page }) => {

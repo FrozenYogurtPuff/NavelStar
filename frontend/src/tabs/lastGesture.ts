@@ -18,7 +18,7 @@
  * 这一份没有 import（`session.tsx` 也引它）。
  */
 
-/** 报完多久之内认领的算数（会话换了以后标签页那一层同一下点击里就认领；此卡历史那一条在 effect 里认）。 */
+/** 报完多久之内认领的算数（会话换了以后标签页那一层同一下点击里就认领；此卡历史那一条在 layout effect 里认，也在那一下里——~~在 effect 里认~~，11-20 RAILCENTER 改，`TabsProvider` 那一处）。 */
 export const GESTURE_WINDOW = 1500;
 
 export type Gesture = {

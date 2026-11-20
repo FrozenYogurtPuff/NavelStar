@@ -202,7 +202,8 @@ export const sameRoomAsLeftRail = (width: number, height: number): { width: numb
 /**
  * 点到已经开着的那一页（章树里一章、清单里一张卡、主页里一条对话……）弹的小列表（作者 11-19 多开、11-20 同一条对话能开两份，单子 order-1119-layout-text D 第 2、4 条，
  * `OpenCopiesMenu`）在：点头一行，切到开着的那一个——同从前点一下就切过去；等它收起。没弹什么都不做。小列表挂在点击那一下里（React 在那一下派发里就画完、
- * 摆好），点完当场就在。按「挂没挂上」认（~~`isVisible`~~：摆好之前那一拍是 `visibility: hidden`，认「看不看得见」会漏过去）；点那一行等它看得见。
+ * 摆好），点完当场就在——本章历史 / 此卡历史那几处也是（`TabsProvider` 收历史请求那一处 11-20 起是 layout effect，~~effect~~：小列表排到下一个调度任务，
+ * 忙时这里当场数不到、history-take-back 红过；`tabs-multi.spec.ts` 拖慢调度任务那一条守着）。按「挂没挂上」认（~~`isVisible`~~：摆好之前那一拍是 `visibility: hidden`，认「看不看得见」会漏过去）；点那一行等它看得见。
  * 小列表本身（几行、贴着哪儿、×、键盘、新建页面）在 `tabs-multi.spec.ts`、`tabs-thread-twice.spec.ts`。
  */
 export async function pickOpenCopy(page: Page): Promise<void> {

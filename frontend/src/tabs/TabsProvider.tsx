@@ -573,7 +573,13 @@ export function TabsProvider({ children }: { children: ReactNode }) {
   // 别处要看历史（此卡历史、本章历史、还原回执……，`itemHistoryRequest.ts`）：开一个历史标签（单项按那一项、全书一份），换到历史页。
   const historyRequest = useHistoryRequest();
   const seenRequest = useRef<number | null>(null);
-  useEffect(() => {
+  /*
+    `useLayoutEffect`（~~`useEffect`~~）：小列表要在点「本章历史 / 此卡历史」那一下里就画好，同章树、清单那几处入口（它们直接调标签那一层，点击那一下里就画完）。
+    `useEffect` 里 `setCopiesRequest` 那一遍画排到下一个调度任务：机器忙时测试点完当场去找小列表找不到（e2e `pickOpenCopy` 只看当场，
+    history-take-back 第二回拿回 RAILCENTER 整门槛红过一次；把 React 的调度任务拖慢 150ms，三次红三次）。请求本身是点击里同步记的（`useSyncExternalStore` 那一遍是同步画），
+    这里跟着在那一遍提交时就办。
+  */
+  useLayoutEffect(() => {
     if (historyRequest === null || seenRequest.current === historyRequest.at) return;
     seenRequest.current = historyRequest.at;
     const place: TabPlace = { kind: "history", target: historyRequest.mode === "item" ? `${historyRequest.kind}:${historyRequest.id}` : null };
