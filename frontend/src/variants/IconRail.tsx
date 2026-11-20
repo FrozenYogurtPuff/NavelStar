@@ -125,7 +125,7 @@ export function squeezeCount(deficit: number, step: number, available: number): 
  * 横着时中间那几组（创作 / 故事计划 / 世界观 / 智能体，连同小标题和分隔线）在整条栏里居中（作者 11-20：「除了返回和侧栏，以及最后的几个按钮，剩下的功能按钮居中放置」，
  * 单子 order-1119-layout-text F 第 1 条）：按**整条栏的中线**（~~书架和右头那一组之间剩下那一块的中线~~：右头那一组宽、书架窄，差约 90px，CONTROL 定整条栏）。
  * 返回那几组往右让多少（那一层的 `marginLeft`）：`bar` 整条栏、`box` 中间那几组那一格（书架和右头那一组之间；宽照**一项都不挪进「更多」时**算，见下）、`natural` 那一层多宽；
- * `content` 是看得见的那一截（头一组的分隔线到「协作」那一颗）离那一层左边多远、多宽——那一层头上还有离书架那道空（头一组的 `ml-3`），按整层居中会往右偏半道空（6px），
+ * `content` 是看得见的那一截（头一组那一块的左边——~~分隔线~~，作者 11-20 拿掉了「创作」前面那道线，现在是「创作」那行字——到「协作」那一颗）离那一层左边多远、多宽——那一层头上还有离书架那道空（头一组的 `ml-3`），按整层居中会往右偏半道空（6px），
  * 对的是看得见的那一截。
  * **放不下时一点点往左滑、不跳**（作者 11-20 看 40243d6 截图：「改成慢慢滑」，单子 F「作者定了」；~~放不下就 0，一下跳到贴书架~~，F 补那一版）：
  * 左边 = max(贴着书架那一头, min(居中那一处, 贴着右头那一组那一处))——放得下就居中；居中会压到右头那一组就贴着它（留那道空），窗口每窄 1px 跟着往左 1px；
@@ -171,12 +171,14 @@ function ItemBody({ glyph, label, on }: { glyph: string; label: string; on: bool
 /**
  * 「创作」「故事计划」「世界观」「智能体」那几处：细线 + 一行小字，不能点。竖着是「─创作─」横在那一组上面；横着（作者 11-19 图标栏在上 / 在下）是一道竖着的细线、
  * 后面跟那一行小字，排在那一组前面——同一个「分割线 + 类别说明」（作者 11-14），只是转了个方向。
+ * 横着时头一组「创作」前面那道竖线不画（作者 11-20「创作按钮前面不需要有分割线」，单子 order-rail-noline）：前面只有书架、隔得远（中间那几组居中），一道线隔开的是空；
+ * 那一行小字照留。竖着「─创作─」两边那两道是那一行小字的样子，照旧（CONTROL 定）。居中量的是每一组那一块的外沿（`centerShift` 的 `content`），竖线没了头一组就从「创作」那行字起。
  */
-function Divider({ label, vertical }: { label: string; vertical: boolean }) {
+function Divider({ label, vertical, first }: { label: string; vertical: boolean; first: boolean }) {
   if (!vertical) {
     return (
       <div aria-hidden="true" data-rail-divider="" className="mr-1 flex h-10 shrink-0 items-center gap-1.5 text-[10px] tracking-[0.08em] text-(color:--c-a1968b)">
-        <i className="h-7 w-px bg-(color:--c-d8cfc4)" />
+        {!first && <i data-rail-divider-line="" className="h-7 w-px bg-(color:--c-d8cfc4)" />}
         <b className="whitespace-nowrap font-medium">{label}</b>
       </div>
     );
@@ -420,7 +422,7 @@ export function IconRail({
       {/*
         ~~「侧栏」（作者 11-15 批，单子 order-tabs 第 3 节：「最左边栏的书架下面加一个汉堡菜单按钮叫侧栏」）~~——作者 11-20 挪到列表栏书名左边、收起后在最左那一组标签栏头
         （单子 order-1119-layout-text F 第 2 条，`tabs/SidebarToggle.tsx`）。书架下面那一道短线竖着照旧；横着不画：中间那几组居中以后离书架远了，
-        每一组自己前面有一道竖线（`Divider`），书架后面再来一道就是两道线夹着一片空。
+        每一组自己前面有一道竖线（`Divider`），书架后面再来一道就是两道线夹着一片空。~~每一组~~：头一组「创作」前面那道作者 11-20 也拿掉了（单子 order-rail-noline，`Divider`）。
       */}
       {exit !== null && vertical && <div aria-hidden="true" className="mt-[10px] h-px w-9 shrink-0 bg-(color:--c-d8cfc4)" />}
       <div
@@ -444,7 +446,7 @@ export function IconRail({
             index === 0 ? (exit !== null ? (vertical ? "mt-1.5" : "ml-3") : "") : vertical ? "mt-3" : "ml-3"
           }`}
         >
-          <Divider label={group.label} vertical={vertical} />
+          <Divider label={group.label} vertical={vertical} first={index === 0} />
           {group.items.map((item) => {
             const on = isOn(item);
             return (

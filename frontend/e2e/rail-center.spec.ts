@@ -9,7 +9,7 @@ import { startSampleWorld, type World } from "./lib/world";
   图标栏中间那几组居中 + 「侧栏」挪到书名左边（作者 11-20：「除了返回和侧栏，以及最后的几个按钮，剩下的功能按钮居中放置。将侧栏按钮移动到图中书名左侧，这样更能看出是侧边栏，
   与现在的按钮栏脱钩。」单子 order-1119-layout-text F 节 + F 补）。真浏览器、真后端、样书。
 
-  - 横着（上 / 下）1440×900、开发者模式开 / 关：中间那几组（头一组的分隔线到「协作」）的中点在整条栏的中线 ±2px；书架贴左头、右头那一组贴右头（离栏边都是 12）；
+  - 横着（上 / 下）1440×900、开发者模式开 / 关：中间那几组（头一组那一块的左边到「协作」：~~头一组的分隔线~~，作者 11-20 拿掉「创作」前面那道线以后是「创作」那行字，单子 order-rail-noline）的中点在整条栏的中线 ±2px；书架贴左头、右头那一组贴右头（离栏边都是 12）；
     中间那几组不压两头。竖着（左 / 右）照旧顶头排、不居中（CONTROL 定）。
   - 1000×800（上 / 下，开发者模式开 / 关）：挪进「更多」的不比改之前多（改之前：关着挪历史、设置，开着挪调试、历史、设置——`rail-position.spec.ts` 0cf35b7 那一版的表），
     挪的照旧是从头数的那几项；中间那几组不压两头；放不下、滑到头了，贴着书架那一头、同组和组之间一样空 12（F 补：不为了居中多挪）。
@@ -78,7 +78,7 @@ async function settle(page: Page): Promise<void> {
 type Span = { left: number; right: number; top: number; bottom: number };
 
 /**
- * 量图标栏：整条栏、中间那几组看得见的那一截（头一组的分隔线到最后一组最后一颗）、书架、右头那一组（那几颗的外沿和那一道边线）、中间那一层的左外边距。
+ * 量图标栏：整条栏、中间那几组看得见的那一截（每一组那一块的外沿：头一组从「创作」那行字起——~~头一组的分隔线~~，11-20 拿掉了——到最后一组最后一颗）、书架、右头那一组（那几颗的外沿和那一道边线）、中间那一层的左外边距。
  */
 async function geometry(page: Page): Promise<{ bar: Span; middle: Span; shelf: Span; bottom: Span; bottomEdge: number; margin: string; scrolls: boolean }> {
   return page.evaluate(() => {
@@ -294,12 +294,13 @@ test("放不下时慢慢滑、不跳：从 1440 一路缩到 1000、每 20px 量
       expect(moves, `图标栏在${LABEL[position]} 开发者模式${developer ? "开" : "关"}：左边只动了 ${moves} 次`).toBeGreaterThan(3);
     }
   }
-  // 截图（单子 F「作者定了」）：1300 / 1250 / 1200 宽，再加 1100（滑到半路）；开发者模式关、开各一组，图标栏在上。
+  // 截图（单子 F「作者定了」）：1300 / 1250 / 1200 宽，再加 1100（滑到半路）；开发者模式关、开各一组，图标栏在上。1280（单子 order-rail-noline 第 5 条「1280 宽挤着的一张」：
+  // 开发者模式开着时那几组已经往左滑了）。
   for (const developer of [false, true]) {
     await setDeveloper(page, developer);
     await page.setViewportSize({ width: 1440, height: 800 });
     await putRail(page, "top");
-    for (const width of developer ? [1300, 1250, 1200] : [1300, 1250, 1200, 1100]) {
+    for (const width of developer ? [1300, 1280, 1250, 1200] : [1300, 1280, 1250, 1200, 1100]) {
       await page.setViewportSize({ width, height: 800 });
       await settle(page);
       await page.mouse.move(width / 2, 600);

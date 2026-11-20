@@ -298,6 +298,8 @@ async function movedNow(page: Page, developer: boolean): Promise<string[]> {
   作者 11-20「侧栏」挪出图标栏、书架后面那道短线横着不画了（单子 F），整条窄了 65（拿掉 60 + 11，头一组离书架从 6 改成 12 多回来 6）：关着 1019、开着 1077。判据不改（挪的是从头数的哪几项、一项不差；滚不滚；不相交），
   宽度跟着往里挪、每一种都还有一行守着：1060 开着只挪调试；1000 关着挪历史、开着挪调试和历史；950 关着挪历史、设置；900 关着挪光那一组、刚好放得下不滚；
   800 关着、700 开着挪光了还放不下，横着滚。
+  作者 11-20「创作按钮前面不需要有分割线」（单子 order-rail-noline）：横着时「创作」前面那道竖线不画，又窄了 7（线 1 + 线和字之间 6）：关着 1012、开着 1070。
+  ~~900 关着挪光那一组~~：900 关着差 112、挪两项（116）就放得下了——那一行挪到 890（差 122，挪三项、174 放得下不滚），判据不改；别的宽度那几行挪的项数没变。
 */
 const NARROW: { width: number; developer: boolean; moved: string[]; scrolls?: true; shot?: string }[] = [
   { width: 1280, developer: false, moved: [], shot: "5-1280x800-顶部-展开更多.png" },
@@ -307,7 +309,7 @@ const NARROW: { width: number; developer: boolean; moved: string[]; scrolls?: tr
   { width: 1000, developer: false, moved: ["history"], shot: "6-1000x800-顶部-挪进更多.png" },
   { width: 1000, developer: true, moved: ["debug", "history"] },
   { width: 950, developer: false, moved: ["history", "settings"] },
-  { width: 900, developer: false, moved: ["history", "settings", "float"] },
+  { width: 890, developer: false, moved: ["history", "settings", "float"] },
   { width: 800, developer: false, moved: ["history", "settings", "float"], scrolls: true },
   { width: 700, developer: true, moved: ["debug", "history", "settings", "float"], scrolls: true },
 ];
