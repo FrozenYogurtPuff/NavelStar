@@ -9,6 +9,7 @@ import { tabFullTitle } from "../tabs/tabPlaces";
 import { useOptionalTabs, type TabsApi } from "../tabs/TabsProvider";
 import type { Page, PlanPane, Surface, WorldPane } from "../types";
 import { Glyph, Rule } from "../ui";
+import { announceRailPopup, onRailPopup, railMenuOpen, setRailMenuOpen } from "./railPopup";
 
 /**
  * 图标栏（作者 11-14，exp 原型 `proto-rail4.mjs` 定稿；单子 order-left-rail）。~~最左边那一条~~——作者 11-19：「最左侧边栏可以指定位置，默认在最上（以后就是最上边栏），
@@ -276,6 +277,7 @@ export function IconRail({
     悬停那张列表（作者 11-19「参考浮窗设计，上面会弹出一个tooltip显示所有开着的标签页……」，11-20「移动上去就弹列表」，单子 order-rail-hover；`RailTabsList`）：
     同时只有一张，开在哪一颗上（`hoverKey`）。收起同浮窗（`FloatWindows.tsx` 的 `FloatLauncher`）：鼠标离开按钮和列表 `HOVER_CLOSE_DELAY` 之后收；从按钮挪进列表的路上
     不收（列表朝按钮那一边有一道垫着的空，贴着按钮）；Esc、点外面收；触控的「悬停」不算。键盘 Tab 到按钮也弹（只认键盘带过来的焦点，`keyboardLast`），↓ / ↑ 进列表。
+    和浮窗列表也只有一张（作者 11-21，单子 order-rail-one-popup，`railPopup.ts`）：哪张弹出来，另一张当场收；「更多」菜单开着时不弹。
     单挂图标栏（没有标签页那一层）没有这张。
   */
   const [hoverKey, setHoverKey] = useState<TabKind | null>(null);
@@ -293,11 +295,25 @@ export function IconRail({
   useEffect(() => () => cancelHoverClose(), []);
   useEffect(() => watchModality(), []);
   const showList = (key: TabKind) => {
+    // 「更多」菜单开着时不弹（菜单是点开的，留着它；`railPopup.ts`）。
+    if (railMenuOpen()) return;
+    // 浮窗列表开着就当场收，不等它那 250ms（单子 order-rail-one-popup）。
+    announceRailPopup("hover");
     cancelHoverClose();
     setHoverKey(key);
     // 点出来那张小列表（`OpenCopiesMenu`）开着就收掉：屏幕上只留一张。
     tabs?.dismissCopies();
   };
+  // 浮窗列表弹出来、「更多」点开：这张当场收（连离开以后那 250ms 的计时一起）。
+  useEffect(
+    () =>
+      onRailPopup((who) => {
+        if (who === "hover") return;
+        cancelHoverClose();
+        setHoverKey(null);
+      }),
+    [],
+  );
   const closeList = () => {
     cancelHoverClose();
     setHoverKey(null);
@@ -784,6 +800,12 @@ function MoreButton({
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  // 菜单开着时悬停列表、浮窗列表不弹（`railPopup.ts`）：画出来那一刻就记上，收起、卸下时记回去。
+  useLayoutEffect(() => {
+    if (!open) return;
+    setRailMenuOpen(true);
+    return () => setRailMenuOpen(false);
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -810,7 +832,11 @@ function MoreButton({
         data-rail-item="more"
         aria-expanded={open}
         aria-description={currentInside ? "当前页面在这里面" : undefined}
-        onClick={() => setOpen((was) => !was)}
+        onClick={() => {
+          // 点开那一下：开着的悬停列表 / 浮窗列表当场收（`railPopup.ts`）。
+          if (!open) announceRailPopup("more");
+          setOpen(!open);
+        }}
         className={`relative ${ITEM_CLASS} ${ITEM_OFF}`}
       >
         <ItemBody glyph="railMore" label="更多" on={false} />
