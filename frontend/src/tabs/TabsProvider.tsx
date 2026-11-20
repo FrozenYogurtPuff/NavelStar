@@ -101,6 +101,18 @@ export type TabsApi = {
    * 再没有就第一章（CONTROL 定）；设定卡、参考资料开列表页（没选中哪一张）；协作开一个新的协作主页；故事线这几页、历史（全书）、设置、调试开那一页。
    */
   newTab: (kind: TabKind, side: GroupSide) => void;
+  /**
+   * 图标栏点一颗（鼠标、回车 / 空格；挪进「更多」里的那几行同）和图标栏悬停那张列表里的「新建页面」（作者 11-20「移动上去就弹列表，点了直接在当前栏目新建标签页开新标签」，
+   * 单子 order-rail-hover 第 4 条）：在正在操作的那一组（`openSideFor`，同一处没开着时开在哪）新开一个这一种页面，开着几个都照开；开哪一章 / 哪一页同 `newTab`
+   * （标签栏 [+]）——三处一个口径（CONTROL 定）。~~开着就切到开着的那一个~~（`open`，图标栏原来那样）。
+   */
+  openNew: (kind: TabKind) => void;
+  /** 图标栏悬停那张列表点一行：切到那个开着的标签（组里的那一组切过去，浮窗里的那个浮窗摆到眼前），不挪。不在了就不动。 */
+  switchTo: (id: string) => void;
+  /** 那张列表里一行的 ×：关那个标签（浮窗里的连那个浮窗标签页一起拿掉）——同点出来那张小列表的 ×。 */
+  closeCopy: (copy: OpenCopy) => void;
+  /** 点出来那张小列表（`OpenCopiesMenu`）开着就收掉：图标栏悬停那张开出来时屏幕上只留一张。 */
+  dismissCopies: () => void;
   activate: (side: GroupSide, id: string) => void;
   close: (side: GroupSide, id: string) => void;
   closeOthers: (side: GroupSide, id: string) => void;
@@ -159,7 +171,7 @@ export type TabsApi = {
 };
 
 export type CollabApi = {
-  /** 图标栏「协作」：刚操作的那一组里有主页就切过去，没有就新开一个。 */
+  /** ~~图标栏「协作」~~：刚操作的那一组里有主页就切过去，没有就新开一个。作者 11-20 起图标栏点了新开一个（`TabsApi.openNew`，单子 order-rail-hover 第 4 条），现在没有入口调它。 */
   openHome: () => void;
   /** 新开一个协作主页 / 一条新对话（空状态「协作」、「＋ 新对话」）；不给 `side` 开在挂着协作的那一组（没有就是刚操作的那一组）。 */
   openNew: (what: "home" | "draft", side?: GroupSide) => void;
@@ -944,6 +956,18 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     [commit, dropGone],
   );
   const dismissCopies = useCallback(() => setCopiesRequest(null), []);
+  /** 在 `side` 那一组新开一个 `kind` 那一种页（标签栏 [+]、图标栏点一颗、图标栏悬停那张「新建页面」共用，见 `TabsApi` 的 `newTab` / `openNew`）。 */
+  const newTabAt = useCallback(
+    (kind: TabKind, side: GroupSide) => {
+      const held = stateRef.current;
+      if (kind === "collab") {
+        commit(openNewPlace(held, nextCollabPlace(held, "home"), side));
+        return;
+      }
+      commit(openNewPlace(held, { kind, target: kind === "write" ? chapterForNewTab(sessionRef.current.bookWork, held, side, lastChapterRef.current) : null }, side));
+    },
+    [commit],
+  );
 
   const api = useMemo<TabsApi>(
     () => ({
@@ -961,14 +985,15 @@ export function TabsProvider({ children }: { children: ReactNode }) {
         }
         commit(openPlace(held, place, at));
       },
-      newTab: (kind, side) => {
+      newTab: newTabAt,
+      openNew: (kind) => newTabAt(kind, openSideFor(stateRef.current, { kind, target: null })),
+      switchTo: (id) => {
         const held = stateRef.current;
-        if (kind === "collab") {
-          commit(openNewPlace(held, nextCollabPlace(held, "home"), side));
-          return;
-        }
-        commit(openNewPlace(held, { kind, target: kind === "write" ? chapterForNewTab(sessionRef.current.bookWork, held, side, lastChapterRef.current) : null }, side));
+        if (locateTab(held, id) === null) return;
+        commit(switchToTab(held, id));
       },
+      closeCopy,
+      dismissCopies,
       activate: (side, id) => commit(activateTab(stateRef.current, side, id)),
       close: (side, id) => {
         const next = closeTab(stateRef.current, side, id);
@@ -1030,7 +1055,7 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       collab: collabApi,
       collabFor,
     }),
-    [state, shown, sidebarCollapsed, setSidebarCollapsed, commit, applyTab, keepNav, dropGone, navOfTab, memoryOf, collabApi, collabFor, initial.fromRecord, askAbout],
+    [state, shown, sidebarCollapsed, setSidebarCollapsed, commit, applyTab, keepNav, dropGone, navOfTab, memoryOf, collabApi, collabFor, initial.fromRecord, askAbout, newTabAt, closeCopy, dismissCopies],
   );
   return (
     <TabsContext.Provider value={api}>

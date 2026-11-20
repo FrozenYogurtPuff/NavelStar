@@ -4,7 +4,8 @@
  * - **哪几下算**：入口自己报一声（`noteOpenRequest`）——章树点一章、清单点一张卡 / 一份资料、↗ / 「在主界面打开」、段落链接、此卡历史……各入口走的那几个会话动词
  *   （`session.tsx` 的 `setChapterId`、`jumpToParagraphs`、`openWritingAt`、`openOutlineAt`、`revealCard`、`setConceptId` / `setRelationId` / `setMaterialId`）和
  *   `requestItemHistory` 里报；空着那一组的「打开正文」自己报。**不报的**照旧切到开着的那一个、不弹（`tabModel` 的 `openPlace`）：退出 live 回到 ↗ 之前那一处、live 落点、
- *   删了一章落到下一章、图标栏换页（图标栏是「换到那一页」，开第二份用标签栏 [+]，fe 定，报告里写）。报了、要去的是整书视图（故事线、大纲……`target` 为 `null`）也不弹
+ *   删了一章落到下一章。~~图标栏换页（图标栏是「换到那一页」，开第二份用标签栏 [+]，fe 定）~~——作者 11-20「移动上去就弹列表，点了直接在当前栏目新建标签页开新标签」
+   （单子 order-rail-hover 第 4 条）：图标栏点了不经这里，直接新开一个（`TabsApi.openNew`）；开着的那几个在悬停出来的那张列表里切（`IconRail` 的 `RailTabsList`）。报了、要去的是整书视图（故事线、大纲……`target` 为 `null`）也不弹
  *   （`TabsProvider` 的 `askAbout`）。
  * - **而且得是作者的手**：报的那一刻正在派发作者的那一下（点、按下、回车 / 空格、带修饰键的快捷键；`watchGestures` 在 window 捕获阶段记上，冒泡回到 window 时清掉，
  *   万一有人 `stopPropagation` 冒不上来，下一个任务也清掉）。程序里、测试里事后直接调那几个动词不算，照旧切过去。~~离最近一下手不到 1.5 秒~~：点完一张卡紧跟着

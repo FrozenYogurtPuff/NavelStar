@@ -92,6 +92,17 @@ export function copiesOf(state: TabsState, place: TabPlace): { side: GroupSide |
   return copies;
 }
 
+/**
+ * 开着的**这一种**页面的每一个标签（图标栏悬停那张列表，作者 11-19「参考浮窗设计……显示所有开着的标签页」、单子 order-rail-hover：正文那颗列所有开着的正文标签、不管哪一章，
+ * 同 Windows 任务栏把同一个程序的窗口列在一起——CONTROL 定）：先左组、再右组、再浮窗里的，各自照标签先后（同 `copiesOf`）。
+ */
+export function copiesOfKind(state: TabsState, kind: TabKind): { side: GroupSide | null; tab: Tab }[] {
+  const copies: { side: GroupSide | null; tab: Tab }[] = [];
+  for (const side of ["left", "right"] as const) for (const tab of state[side].tabs) if (tab.kind === kind) copies.push({ side, tab });
+  for (const tab of floatingOf(state)) if (tab.kind === kind) copies.push({ side: null, tab });
+  return copies;
+}
+
 /** 切到一个开着的标签（组里的：那一组切过去、变成刚操作的；浮窗里的：刚操作的换成它，标签页那一层把那个浮窗摆到眼前）。哪儿都没有就原样交回。 */
 export function switchToTab(state: TabsState, id: string): TabsState {
   const at = findTab(state, id);
@@ -282,7 +293,8 @@ export const threadPlace = (threadId: string): TabPlace => ({ kind: "collab", ta
 export const nextCollabPlace = (state: TabsState, what: "home" | "draft"): TabPlace => ({ kind: "collab", target: `${what}:t${state.seq}` });
 
 /**
- * 图标栏「协作」（单子第 1 节）：刚操作的那一组里已经有协作主页就切过去，没有就在这一组新开一个。
+ * ~~图标栏「协作」（单子第 1 节）~~：刚操作的那一组里已经有协作主页就切过去，没有就在这一组新开一个。作者 11-20 起图标栏点「协作」是新开一个协作主页（单子 order-rail-hover
+ * 第 4 条，`TabsApi.openNew`），不走这里了；留着给 `collab.openHome`（现在没有入口调它）和模型测试。
  */
 export function openCollabHome(state: TabsState): TabsState {
   const side = state.focus;

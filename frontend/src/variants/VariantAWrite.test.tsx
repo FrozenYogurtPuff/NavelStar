@@ -1226,7 +1226,7 @@ describe("本章历史 · 正文按钮条那一颗进历史页单项 · 这一�
     await openChapterHistory();
     await waitFor(() => expect(selectedItem()).toBe("chapter:c3"));
 
-    // 换一章再进一次：先回正文页（图标栏「正文」，回到原来那一章），换到第一章，再点「本章历史」。
+    // 换一章再进一次：先回正文页（图标栏「正文」：~~回到原来那一章~~ 作者 11-20 起新开一个正文标签、开最近看过的那一章，单子 order-rail-hover 第 4 条），换到第一章，再点「本章历史」。
     fireEvent.click(railButton("正文"));
     goToChapter("入司");
     await openChapterHistory();
@@ -6475,7 +6475,12 @@ describe("底栏引用条：印的就是这一轮送出去的那一段", () => {
     selectInManuscript(later, later + 2);
 
     goToSurface("故事计划");
-    goToSurface("创作");
+    /*
+      ~~`goToSurface("创作")` 回来~~：作者 11-20 起图标栏点「正文」是新开一个正文标签（单子 order-rail-hover 第 4 条），新开的那一个没有这一份光标。「回来」是回到原来那个
+      正文标签：点标签栏里那一个（同从图标栏悬停那张列表里点那一行）。
+    */
+    fireEvent.click(document.querySelector<HTMLElement>('[data-tab-group="left"] [role="tab"][aria-label="3 青绫纸"]')!);
+    enterLiveThread();
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });

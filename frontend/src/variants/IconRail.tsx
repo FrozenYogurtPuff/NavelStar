@@ -1,9 +1,11 @@
-import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { ICON_RAIL_HEIGHT, ICON_RAIL_WIDTH, railIsVertical, useRailPosition, type RailPosition } from "../appearance";
 import { useDeveloperMode } from "../developerMode";
 import { LAYER } from "../layers";
-import { useSession, type Session } from "../session";
-import { focusedTab, type TabKind, type TabPlace } from "../tabs/tabModel";
+import { useSession } from "../session";
+import { COPIES_BOX, COPIES_WIDTH, CopiesRows } from "../tabs/OpenCopiesMenu";
+import { copiesOfKind, focusedTab, type TabKind } from "../tabs/tabModel";
+import { tabFullTitle } from "../tabs/tabPlaces";
 import { useOptionalTabs, type TabsApi } from "../tabs/TabsProvider";
 import type { Page, PlanPane, Surface, WorldPane } from "../types";
 import { Glyph, Rule } from "../ui";
@@ -65,18 +67,42 @@ const RAIL_GROUPS: { label: string; items: RailItem[] }[] = [
   { label: "智能体", items: [{ key: "collab", label: "协作", glyph: "railBot", surface: null }] },
 ];
 
+/*
+  ~~点图标栏的一项开哪一个地方（`railPlace`，作者 11-15 批，单子 order-tabs 第 1 节）：整书视图每种一份；正文 / 设定卡 / 参考资料开最近看过的那一章 / 那张卡 / 那份；
+  开着就切到开着的那一个~~——作者 11-20「移动上去就弹列表，点了直接在当前栏目新建标签页开新标签」（单子 order-rail-hover 第 4 条）：点了在正在操作的那一组新开一个，
+  开哪一章 / 哪一页同标签栏 [+]（`tabs.openNew`，`TabsProvider`）；开着的那几个在悬停出来的那张列表里切（`RailTabsList`）。
+*/
+
+/** 鼠标离开按钮和列表多久收起（同浮窗列表 `FloatWindows.tsx` 的 `LIST_CLOSE_DELAY`）。 */
+const HOVER_CLOSE_DELAY = 250;
+
+/** 悬停那张列表离窗口边至少留多少（同点出来那张 `OpenCopiesMenu`）。 */
+const HOVER_MARGIN = 8;
+
 /**
- * 点图标栏的一项开哪一个地方（作者 11-15 批，单子 order-tabs 第 1 节）：整书视图（故事线、大纲、时间轴、时序图、历史、设置）每种一份；正文 / 设定卡 /
- * 参考资料开最近看过的那一章 / 那张卡 / 那份（会话里那一份导航记着的，没有就那一页自己落到第一个）；协作开那一个协作标签。
+ * 最近那一下是键盘还是鼠标 / 触控（Tab 到按钮才弹：鼠标点按钮那一下也会把焦点给它，那一下不算「Tab 到它」——不然点完列表又弹出来；点过以后切走再切回窗口，焦点回到
+ * 按钮上也会弹）。同 `:focus-visible` 一个意思，自己在 window 捕获阶段记（jsdom 里 `:focus-visible` 量不出来）。
  */
-function railPlace(kind: TabKind, session: Session): TabPlace {
-  if (kind === "write") return { kind, target: session.chapterId };
-  if (kind === "setting") {
-    if (session.settingView === "relation" && session.relationId !== null) return { kind, target: `relation:${session.relationId}` };
-    return { kind, target: session.conceptId === null ? null : `concept:${session.conceptId}` };
+let keyboardLast = false;
+let modalityWatchers = 0;
+const onKeyModality = () => {
+  keyboardLast = true;
+};
+const onPointerModality = () => {
+  keyboardLast = false;
+};
+function watchModality(): () => void {
+  if (modalityWatchers++ === 0) {
+    window.addEventListener("keydown", onKeyModality, true);
+    window.addEventListener("pointerdown", onPointerModality, true);
+    window.addEventListener("mousedown", onPointerModality, true);
   }
-  if (kind === "material") return { kind, target: session.materialId };
-  return { kind, target: null };
+  return () => {
+    if (--modalityWatchers > 0) return;
+    window.removeEventListener("keydown", onKeyModality, true);
+    window.removeEventListener("pointerdown", onPointerModality, true);
+    window.removeEventListener("mousedown", onPointerModality, true);
+  };
 }
 
 /** 图标栏亮哪一颗（单子第 1 节）：刚操作的那一组当前标签的那一种。 */
@@ -244,16 +270,126 @@ export function IconRail({
       ? kindOn === item.key
       : session.page === item.surface &&
         (item.pane === undefined || (item.surface === "plan" ? session.planPane === item.pane : session.worldPane === item.pane));
+  /*
+    悬停那张列表（作者 11-19「参考浮窗设计，上面会弹出一个tooltip显示所有开着的标签页……」，11-20「移动上去就弹列表」，单子 order-rail-hover；`RailTabsList`）：
+    同时只有一张，开在哪一颗上（`hoverKey`）。收起同浮窗（`FloatWindows.tsx` 的 `FloatLauncher`）：鼠标离开按钮和列表 `HOVER_CLOSE_DELAY` 之后收；从按钮挪进列表的路上
+    不收（列表朝按钮那一边有一道垫着的空，贴着按钮）；Esc、点外面收；触控的「悬停」不算。键盘 Tab 到按钮也弹（只认键盘带过来的焦点，`keyboardLast`），↓ / ↑ 进列表。
+    单挂图标栏（没有标签页那一层）没有这张。
+  */
+  const [hoverKey, setHoverKey] = useState<TabKind | null>(null);
+  const hoverTimer = useRef<number | null>(null);
+  const pointerOver = useRef(false);
+  /** Esc 收起时把焦点还给按钮：还给它这一下别又把列表开起来（同浮窗的 `quietFocus`）。 */
+  const quietFocus = useRef(false);
+  /** ↓ / ↑ 开出来那一下：画好以后焦点交给列表头一行 / 最后一行。 */
+  const focusListOnOpen = useRef<"first" | "last" | null>(null);
+  const cancelHoverClose = () => {
+    if (hoverTimer.current === null) return;
+    window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+  };
+  useEffect(() => () => cancelHoverClose(), []);
+  useEffect(() => watchModality(), []);
+  const showList = (key: TabKind) => {
+    cancelHoverClose();
+    setHoverKey(key);
+    // 点出来那张小列表（`OpenCopiesMenu`）开着就收掉：屏幕上只留一张。
+    tabs?.dismissCopies();
+  };
+  const closeList = () => {
+    cancelHoverClose();
+    setHoverKey(null);
+  };
+  const listItems = () => [...document.querySelectorAll<HTMLButtonElement>("[data-rail-tabs] [data-open-copy-main], [data-rail-tabs] [data-open-copy-new]")];
+  useEffect(() => {
+    if (hoverKey === null || focusListOnOpen.current === null) return;
+    const items = listItems();
+    (focusListOnOpen.current === "first" ? items[0] : items.at(-1))?.focus({ preventScroll: true });
+    focusListOnOpen.current = null;
+  }, [hoverKey]);
+  useEffect(() => {
+    if (hoverKey === null) return;
+    const inside = (target: EventTarget | null) => target instanceof Element && target.closest(`[data-rail-hover="${hoverKey}"]`) !== null;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const back = inside(document.activeElement) ? document.querySelector<HTMLElement>(`[data-rail-hover="${hoverKey}"] [data-rail-item]`) : null;
+      setHoverKey(null);
+      if (back === null) return;
+      // 焦点在列表里时还给那一颗（同浮窗）；还给它这一下不再开（`quietFocus`）。
+      quietFocus.current = true;
+      back.focus({ preventScroll: true });
+      quietFocus.current = false;
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (!inside(event.target)) setHoverKey(null);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [hoverKey]);
   /**
-   * 点一项：标签页那一层在时开在刚操作的那一组（`railPlace`，`tabs.open`）；那一页已经开着就切到开着的那一个、不弹小列表（图标栏不报「要开那一页」，`lastGesture.ts`；
-   * ~~照「只有一份」：开着就切过去 / 挪过来~~——作者 11-19 不挪了，单子 order-1119-layout-text D 第 1 条）；~~换到那一页（`resumePage` + `setPlanPane` /
-   * `setWorldPane`）~~（单挂图标栏的测试照旧换页）。
+   * 一颗按钮外面那一层（`display: contents`，不占地方）：悬停 / 焦点认它，列表画在它里头（`fixed`，不被会滚的那一层裁掉）。焦点从按钮挪进列表、鼠标从按钮挪进列表都还在这一层里。
+   */
+  const hoverable = (key: TabKind, button: ReactNode) => {
+    if (tabs === null) return button;
+    return (
+      <div
+        key={key}
+        data-rail-hover={key}
+        className="contents"
+        onPointerEnter={(event) => {
+          if (event.pointerType !== "mouse") return;
+          pointerOver.current = true;
+          showList(key);
+        }}
+        onPointerLeave={(event) => {
+          if (event.pointerType !== "mouse") return;
+          pointerOver.current = false;
+          cancelHoverClose();
+          hoverTimer.current = window.setTimeout(() => {
+            hoverTimer.current = null;
+            setHoverKey((was) => (was === key ? null : was));
+          }, HOVER_CLOSE_DELAY);
+        }}
+        onFocus={() => {
+          if (quietFocus.current || !keyboardLast) return;
+          showList(key);
+        }}
+        onBlur={(event) => {
+          if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+          if (!pointerOver.current) setHoverKey((was) => (was === key ? null : was));
+        }}
+        onKeyDown={(event) => {
+          // ↓ / ↑ 在按钮上：进列表（头一行 / 最后一行）；列表没开着（点过一下收了）就开出来再进。列表里的 ↑ / ↓ 由那几行自己管（`CopiesRows`）。
+          if ((event.key !== "ArrowDown" && event.key !== "ArrowUp") || !(event.target instanceof HTMLElement) || event.target.dataset.railItem === undefined) return;
+          event.preventDefault();
+          const which = event.key === "ArrowDown" ? "first" : "last";
+          if (hoverKey === key) {
+            const items = listItems();
+            (which === "first" ? items[0] : items.at(-1))?.focus({ preventScroll: true });
+            return;
+          }
+          focusListOnOpen.current = which;
+          showList(key);
+        }}
+      >
+        {button}
+        {hoverKey === key && <RailTabsList kind={key} tabs={tabs} position={position} onDone={closeList} />}
+      </div>
+    );
+  };
+  /**
+   * 点一项：标签页那一层在时在正在操作的那一组新开一个这一种页（作者 11-20「点了直接在当前栏目新建标签页开新标签」，单子 order-rail-hover 第 4 条，`tabs.openNew`）——
+   * 开着几个都照开；悬停那张列表跟着收。~~开在刚操作的那一组、那一页已经开着就切到开着的那一个、不弹小列表（`railPlace`，`tabs.open`）~~；~~协作：刚操作的那一组里有协作主页
+   * 就切过去~~（新开一个协作主页，同标签栏 [+]）。~~换到那一页（`resumePage` + `setPlanPane` / `setWorldPane`）~~（单挂图标栏的测试照旧换页）。
    */
   const go = (item: RailItem) => {
+    closeList();
     if (tabs !== null) {
-      // 协作（第二期，单子 5.1）：刚操作的那一组里有协作主页就切过去，没有就新开一个。
-      if (item.key === "collab") tabs.collab.openHome();
-      else tabs.open(railPlace(item.key, session));
+      tabs.openNew(item.key);
       return;
     }
     if (item.surface === null) return;
@@ -263,13 +399,22 @@ export function IconRail({
   };
   /** 调试 / 历史 / 设置那几颗亮不亮、点了去哪（在图标栏里、挪进「更多」里都是这一份：亮的规矩同内容页那几颗，含第三期「刚操作的是浮窗里那一页」）。 */
   const pageOn = (key: RailPage) => (tabs !== null ? kindOn === key : session.page === key);
-  /** 点了开那一页（`tabs.open`）：已经开着（组里、浮窗里）就切到开着的那一个（浮窗里的就把那个浮窗摆到眼前），不弹小列表（图标栏不报，`lastGesture.ts`）。 */
-  const openPage = (key: RailPage) => (tabs !== null ? tabs.open({ kind: key, target: null }) : session.resumePage(key satisfies Page));
-  /** 调试 / 历史 / 设置那几颗（打开一页的，同内容页那几颗一身皮、一样亮）。 */
+  /**
+   * 点了在正在操作的那一组新开一份那一页（`tabs.openNew`，作者 11-20，单子 order-rail-hover 第 4 条；挪进「更多」里的那几行同——CONTROL 定，同一颗按钮挪了地方）。
+   * ~~已经开着（组里、浮窗里）就切到开着的那一个，不弹小列表（`tabs.open`）~~。
+   */
+  const openPage = (key: RailPage) => {
+    closeList();
+    if (tabs !== null) tabs.openNew(key);
+    else session.resumePage(key satisfies Page);
+  };
+  /** 调试 / 历史 / 设置那几颗（打开一页的，同内容页那几颗一身皮、一样亮；悬停同样弹开着的那几个）。 */
   const pageButton = (key: RailPage) => {
     const on = pageOn(key);
-    return (
+    return hoverable(
+      key,
       <button
+        key={key}
         type="button"
         data-rail-item={key}
         aria-current={on ? "page" : undefined}
@@ -277,7 +422,7 @@ export function IconRail({
         className={`${ITEM_CLASS} ${on ? ITEM_ON : ITEM_OFF}`}
       >
         <ItemBody glyph={RAIL_PAGES[key].glyph} label={RAIL_PAGES[key].label} on={on} />
-      </button>
+      </button>,
     );
   };
   /*
@@ -447,7 +592,8 @@ export function IconRail({
           <Divider label={group.label} vertical={vertical} />
           {group.items.map((item) => {
             const on = isOn(item);
-            return (
+            return hoverable(
+              item.key,
               <button
                 key={item.key}
                 type="button"
@@ -457,7 +603,7 @@ export function IconRail({
                 className={`${ITEM_CLASS} ${on ? ITEM_ON : ITEM_OFF}`}
               >
                 <ItemBody glyph={item.glyph} label={item.label} on={on} />
-              </button>
+              </button>,
             );
           })}
         </div>
@@ -509,6 +655,89 @@ const RAIL_FRAME: Record<RailPosition, string> = {
   top: "w-full flex-row border-b border-(color:--c-ded4c9) px-3 py-[5px]",
   bottom: "order-last w-full flex-row border-t border-(color:--c-ded4c9) px-3 py-[5px]",
 };
+
+/** 那一颗叫什么（悬停那张列表的读屏名「开着的「正文」」）。 */
+function railLabelOf(kind: TabKind): string {
+  for (const group of RAIL_GROUPS) for (const item of group.items) if (item.key === kind) return item.label;
+  return kind in RAIL_PAGES ? RAIL_PAGES[kind as RailPage].label : kind;
+}
+
+/**
+ * 图标栏悬停那张列表（作者 11-19 原话「参考浮窗设计，上面会弹出一个tooltip显示所有开着的标签页：XXX [左]（开着的名字）、XXX [右]（开着的名字），以及最下面的新建页面……
+ * 注意tooltip的每个item旁边也有 x」，11-20「移动上去就弹列表」，单子 order-rail-hover）：开着的**这一种**页面每一个一行（`copiesOfKind`：正文那颗列所有开着的正文标签，
+ * 不管哪一章——CONTROL 定），最下面「新建页面」；一个都没开着就只有「新建页面」。样子同点出来那张（`CopiesRows` / `COPIES_BOX`，`OpenCopiesMenu.tsx`），一份样子。
+ * - 点一行：切过去（不挪），收起。×：关那个标签、这一行跟着没了，不收。「新建页面」：在正在操作的那一组新开一个（同点按钮本身，`tabs.openNew`），收起。
+ * - 往窗口里面弹（同 `railPopupPlacement`）：在上往下、在下往上、在左往右、在右往左；横着时左右、竖着时上下夹在窗口里，太长自己滚。`fixed`、`popup` 那一层：中间那几组在
+ *   会滚的那一层里，`absolute` 会被它裁掉；压着标签栏、浮窗。朝按钮那一边垫一道 8 的空（`pt-2` 这一类）、贴着按钮：鼠标从按钮挪进来一路都在这一层里，不收。
+ * - 只在开出来那一刻摆（行少了不挪：作者正对着那几行点 ×，同点出来那张）；在下的照底边摆（`bottom`），行少了照旧贴着按钮。
+ */
+function RailTabsList({ kind, tabs, position, onDone }: { kind: TabKind; tabs: TabsApi; position: RailPosition; onDone: () => void }) {
+  const session = useSession();
+  const placeRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<{ place: CSSProperties; maxHeight: number } | null>(null);
+  useLayoutEffect(() => {
+    const place = placeRef.current;
+    // 按钮就是外面那一层（`data-rail-hover`）里的那一颗。
+    const button = place?.parentElement?.querySelector<HTMLElement>("[data-rail-item]") ?? null;
+    if (place === null || button === null) return;
+    const rect = button.getBoundingClientRect();
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const clampX = (left: number) => Math.min(Math.max(HOVER_MARGIN, left), Math.max(HOVER_MARGIN, width - place.offsetWidth - HOVER_MARGIN));
+    const clampY = (top: number) => Math.min(Math.max(HOVER_MARGIN, top), Math.max(HOVER_MARGIN, height - place.offsetHeight - HOVER_MARGIN));
+    // 垫着的那道空（8）也算在这一层里：列表本身离窗口边至少 `HOVER_MARGIN`。
+    const pad = 8;
+    switch (position) {
+      case "top":
+        setAt({ place: { left: clampX(rect.left), top: rect.bottom }, maxHeight: height - rect.bottom - pad - HOVER_MARGIN });
+        break;
+      case "bottom":
+        setAt({ place: { left: clampX(rect.left), bottom: height - rect.top }, maxHeight: rect.top - pad - HOVER_MARGIN });
+        break;
+      case "left":
+        setAt({ place: { left: rect.right, top: clampY(rect.top) }, maxHeight: height - 2 * HOVER_MARGIN });
+        break;
+      case "right":
+        setAt({ place: { right: width - rect.left, top: clampY(rect.top) }, maxHeight: height - 2 * HOVER_MARGIN });
+        break;
+    }
+    // 只在开出来那一刻摆（见上）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [position]);
+  const pad = { top: "pt-2", bottom: "pb-2", left: "pl-2", right: "pr-2" }[position];
+  return (
+    <div
+      ref={placeRef}
+      role="group"
+      aria-label={`开着的「${railLabelOf(kind)}」`}
+      data-rail-tabs={kind}
+      data-rail-tabs-place={position}
+      style={{ ...(at?.place ?? { left: 0, top: 0 }), visibility: at === null ? "hidden" : undefined }}
+      className={`fixed ${LAYER.popup} ${pad}`}
+      // 滚轮在列表上：别带着中间那几组横着滚（`scrollAcross`），列表就离开按钮了。
+      onWheel={(event) => event.stopPropagation()}
+    >
+      <div ref={boxRef} data-rail-tabs-box="" style={{ width: COPIES_WIDTH, maxHeight: at?.maxHeight }} className={`overflow-y-auto ${COPIES_BOX}`}>
+        <CopiesRows
+          boxRef={boxRef}
+          rows={copiesOfKind(tabs.state, kind)}
+          labelOf={(tab) => tabFullTitle(session.planWork, tab)}
+          onPick={(copy) => {
+            onDone();
+            tabs.switchTo(copy.tab.id);
+          }}
+          onCreate={() => {
+            onDone();
+            tabs.openNew(kind);
+          }}
+          onClose={(copy) => tabs.closeCopy(copy)}
+          tabbable={false}
+        />
+      </div>
+    </div>
+  );
+}
 
 /** 「更多」菜单里一行（同 `VariantA` 递进来的那几行：图标 + 名字）。 */
 const MENU_ROW = "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-(color:--c-f5f1eb)";

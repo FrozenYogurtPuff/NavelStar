@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { LAYER } from "../layers";
 import { Glyph } from "../ui";
@@ -104,6 +104,48 @@ export function OpenCopiesMenu({
     };
   }, [anchor]);
 
+  return createPortal(
+    <div
+      ref={boxRef}
+      role="group"
+      aria-label="这一页已经开着"
+      data-open-copies=""
+      style={{ left: at?.left ?? 0, top: at?.top ?? 0, width: WIDTH, visibility: at === null ? "hidden" : undefined }}
+      className={`fixed ${LAYER.popup} ${COPIES_BOX}`}
+    >
+      <CopiesRows boxRef={boxRef} rows={rows} labelOf={labelOf} onPick={onPick} onCreate={onCreate} onClose={onClose} />
+    </div>,
+    document.body,
+  );
+}
+
+/** 那一张的盒子（点出来那张、图标栏悬停那张共用，同浮窗列表 `FloatWindows.tsx` 的 `listBox`）：白底圆角、一道边、一层影；宽 `COPIES_WIDTH` 写在用的那一处的 `style` 里。 */
+export const COPIES_BOX =
+  "rounded-xl border border-(color:--c-dbd0c2) bg-white p-1.5 text-[13px] text-(color:--c-4d4742) shadow-[0_10px_28px_var(--c-r73-58-43-0_18)]";
+export const COPIES_WIDTH = WIDTH;
+
+/**
+ * 那一张里面：每一个开着的一行（「名字 [左]」+ ×），最下面「新建页面」（作者 11-19 D 第 2 条那几句；点出来那张和图标栏悬停那张一份样子，作者 11-20 / 单子 order-rail-hover）。
+ * 键盘：↑ / ↓ 在这几行之间换（含「新建页面」，到头接另一头），回车点那一行，Delete / Backspace 关那一行的标签、焦点落到下一行。`boxRef` 是装着这几行的那一层。
+ * `tabbable` 为 false（图标栏悬停那张）：这几行不进 Tab 的先后，Tab 从这一颗直接到图标栏下一颗（每一颗都弹一张，Tab 一路走过去不该每张都要走一遍），↓ / ↑ 从按钮进来。
+ */
+export function CopiesRows({
+  boxRef,
+  rows,
+  labelOf,
+  onPick,
+  onCreate,
+  onClose,
+  tabbable = true,
+}: {
+  boxRef: RefObject<HTMLElement | null>;
+  rows: readonly OpenCopy[];
+  labelOf: (tab: Tab) => string;
+  onPick: (copy: OpenCopy) => void;
+  onCreate: () => void;
+  onClose: (copy: OpenCopy) => void;
+  tabbable?: boolean;
+}) {
   /** ↑ / ↓ 在这几行（每一行的那一颗 + 最下面「新建页面」）之间换；到头接另一头。 */
   const move = (event: ReactKeyboardEvent<HTMLElement>, delta: 1 | -1) => {
     const items = [...(boxRef.current?.querySelectorAll<HTMLButtonElement>("[data-open-copy-main], [data-open-copy-new]") ?? [])];
@@ -126,15 +168,8 @@ export function OpenCopiesMenu({
     });
   };
 
-  return createPortal(
-    <div
-      ref={boxRef}
-      role="group"
-      aria-label="这一页已经开着"
-      data-open-copies=""
-      style={{ left: at?.left ?? 0, top: at?.top ?? 0, width: WIDTH, visibility: at === null ? "hidden" : undefined }}
-      className={`fixed ${LAYER.popup} rounded-xl border border-(color:--c-dbd0c2) bg-white p-1.5 text-[13px] text-(color:--c-4d4742) shadow-[0_10px_28px_var(--c-r73-58-43-0_18)]`}
-    >
+  return (
+    <>
       {rows.map((copy, index) => {
         const where = copy.side ?? "float";
         const name = labelOf(copy.tab);
@@ -144,6 +179,7 @@ export function OpenCopiesMenu({
               type="button"
               data-open-copy-main=""
               aria-label={`切到${SIDE_WORD[where]}的「${name}」`}
+              tabIndex={tabbable ? undefined : -1}
               onClick={() => onPick(copy)}
               onKeyDown={(event) => {
                 if (event.key === "ArrowDown") move(event, 1);
@@ -179,6 +215,7 @@ export function OpenCopiesMenu({
       <button
         type="button"
         data-open-copy-new=""
+        tabIndex={tabbable ? undefined : -1}
         onClick={onCreate}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown") move(event, 1);
@@ -191,7 +228,6 @@ export function OpenCopiesMenu({
         <Glyph name="plus" className="text-[15px]" />
         新建页面
       </button>
-    </div>,
-    document.body,
+    </>
   );
 }
