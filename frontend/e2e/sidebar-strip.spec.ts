@@ -282,3 +282,37 @@ test("大纲：竖条里一章一颗、卷和卷之间一道线；「筛选章�
   await expect(listStrip(page).getByRole("button", { name: "第3章 青绫纸", exact: true })).toBeVisible();
   await expect(listStrip(page)).toHaveAttribute("aria-label", "侧栏：卷与章");
 });
+
+/*
+  第 4 步：设定卡、参考资料交给竖条的那一份（`VariantA.tsx` 的 `WorldWorkbench`、`WorldSettingRail.tsx`）。卡片那一段竖条从上到下就是展开时那一列从上到下（同一份
+  `groupCardRows`），概念卡绿点、关系卡琥珀点；点一张关系卡，中间换成它。参考资料一份一颗。
+*/
+test("设定卡：竖条从上到下同展开时那一列、组和组之间一道线；点一张关系卡中间换成它；参考资料一份一颗", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto("/");
+  await expect(editor(page)).toBeVisible();
+  await goTo(page, "设定卡");
+  const expanded = await listColumn(page)
+    .locator("[data-setting-row]")
+    .evaluateAll((rows) => rows.map((row) => `${(row as HTMLElement).dataset.cardKind}:${(row as HTMLElement).dataset.settingRow}`));
+  expect(expanded.length).toBeGreaterThan(4);
+  await sidebarToggle(page, "collapse").click();
+  const keys = () =>
+    listStrip(page)
+      .locator("[data-strip-item]")
+      .evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.stripItem ?? ""));
+  await expect.poll(keys).toEqual(expanded);
+  await expect.poll(() => listStrip(page).locator("[data-strip-break]").count()).toBe(1);
+  await shoot(page, "5-1440x900-设定卡收着.png");
+  const relation = listStrip(page).locator('[data-strip-item^="relation:"]').first();
+  const wanted = (await relation.getAttribute("title")) ?? "";
+  await relation.click();
+  await expect(relation).toHaveAttribute("aria-current", "true");
+  await expect(page.locator("[data-tab-group] [role=\"tab\"][aria-selected=\"true\"]").first()).toBeVisible();
+  expect(wanted).toMatch(/→/);
+
+  await goTo(page, "参考资料");
+  await expect(listStrip(page)).toHaveAttribute("aria-label", "侧栏：参考资料");
+  await expect.poll(() => listStrip(page).locator("[data-strip-item]").count()).toBeGreaterThan(1);
+  await expect(listStrip(page).locator('[data-strip-item][aria-current="true"]')).toHaveCount(1);
+});

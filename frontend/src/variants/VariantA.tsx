@@ -4,7 +4,7 @@ import { SidebarToggle } from "../tabs/SidebarToggle";
 import { TabsShell } from "../tabs/TabsWorkbench";
 import type { Tab } from "../tabs/tabModel";
 import { PageMemoryProvider, usePageMemoryPeek, usePageMemoryWrite, useRemembered, useRestorePageScroll } from "../pageMemory";
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { deleteWithUndo } from "../history/deleteUndo";
 import { createPortal } from "react-dom";
 import {
@@ -74,15 +74,20 @@ import { RelationArrow, UNCATEGORIZED } from "./cardCategoryUi";
 import { LiveWholeDiff } from "./CardFieldValues";
 import { RelationValueInline } from "./RelationValueInline";
 import {
+  CARD_SORT_KEY,
   CardCategoryControl,
   CardList,
+  cardStripItems,
+  categoryStripItems,
   CategoryEditor,
   CategoryList,
   EmptyCategoryPane,
   SETTING_SEGMENTS,
   selectedCategory,
+  type CardSortId,
   type SettingSegment,
 } from "./WorldSettingRail";
+import { firstChar, type StripItem, type StripList } from "../tabs/ListStrip";
 import { TensedEditor } from "./TensedEditor";
 import { TimelineSurface } from "./TimelineWorkbench";
 import { VolumesSurface, outlineDocumentKey, outlineDocumentOf } from "./VolumesWorkbench";
@@ -94,8 +99,8 @@ import {
 } from "./VariantAWrite";
 import { SidebarBanner, UnifiedSidebar } from "./UnifiedSidebar";
 import { centerPaneStyle, swapCellStyle, swapPlaceStyle, swapRowStyle, swapThroughStyle } from "./paneSwap";
-import { railIsVertical, usePanesSwapped, useRailPosition } from "../appearance";
-import { LeftRail, LeftRailHandleHost, RAIL_SCROLL_END, useRailInListColumn } from "./LeftRail";
+import { railIsVertical, usePanesSwapped, useRailPosition, useWorldNowOnly } from "../appearance";
+import { LeftRail, LeftRailHandleHost, RAIL_SCROLL_END, useRailInListColumn, useRailInStrip } from "./LeftRail";
 import { FloatLauncherHost, IconRail } from "./IconRail";
 import { ListAction, ListHead, ListSearch, ListSegments } from "./ListSkeleton";
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
@@ -1764,6 +1769,80 @@ function WorldWorkbench() {
     else session.setSettingView(lastCardViewRef.current === "relation" && relation !== undefined ? "relation" : "concept");
   };
   const materialMatches = currentWork.materials.filter((item) => `${item.title}${item.body}${item.useWhen}`.includes(query));
+  /*
+    侧栏收着时那一条竖条（作者 11-21，单子 order-sidebar-strip 第 4 步，`tabs/ListStrip.tsx`，PLAN 1.6 / 1.7）：
+    - 设定卡「卡片」那一段：概念卡绿点、关系卡琥珀点 + 名字头一个字，分组和先后照排法（`cardStripItems`，同展开时那一列一份 `groupCardRows`）；「分类」那一段：
+      概念、关系两组分类（`categoryStripItems`）。排法记在页记忆里，收着时卡片那一列不挂，这里读一下（`CARD_SORT_KEY`）。
+    - 参考资料：琥珀点 + 名字头一个字，悬停带「何时参考」。
+    - 搜索框里的字都不照（框不进竖条），「仅显示此刻」照着筛；提议新建的绿影不进。点一条同点那一行。只在收着、这一页是列表栏的主人时算；依赖认整本书这一份
+      （`planWork` 打正文的字不换，改卡、改资料才换）和中间开着哪一条。
+  */
+  const inStrip = useRailInStrip();
+  const cardSort = (peekMemory(CARD_SORT_KEY) as CardSortId | undefined) ?? "title";
+  const nowOnly = useWorldNowOnly();
+  const stripPickRef = useRef<(key: string) => void>(() => {});
+  stripPickRef.current = (key: string) => {
+    if (session.worldPane === "material") {
+      session.setMaterialId(key);
+      // 单编模式里接着编那一份（总览里这一句什么都不做），同那一行。
+      materialDocumentMode.switchDocument(key);
+      return;
+    }
+    const [kind, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+    if (kind === "concept") {
+      session.setConceptId(id);
+      session.setSettingView("concept");
+    } else if (kind === "relation") {
+      session.setRelationId(id);
+      session.setSettingView("relation");
+    } else {
+      session.setCardCategoryId(key);
+      session.setSettingView("category");
+    }
+  };
+  const stripPick = useCallback((key: string) => stripPickRef.current(key), []);
+  const worldPane = session.worldPane;
+  const openMaterialId = material?.id ?? null;
+  const stripList = useMemo<StripList | undefined>(() => {
+    if (!inStrip) return undefined;
+    if (worldPane === "material") {
+      const items: StripItem[] = currentWork.materials.map((item) => ({
+        key: item.id,
+        dot: "var(--c-c59a62)",
+        mark: firstChar(item.title),
+        title: item.useWhen.trim() === "" ? item.title : `${item.title} · 何时参考：${item.useWhen}`,
+        current: item.id === openMaterialId,
+      }));
+      return { label: "参考资料", items, pick: stripPick };
+    }
+    const items =
+      settingSegment === "category"
+        ? categoryStripItems(currentWork, { cardCategoryId: session.cardCategoryId, settingView: session.settingView, liveLayers: session.liveLayers })
+        : cardStripItems(currentWork, {
+            sortBy: cardSort,
+            nowOnly,
+            at: session.worldTimeId,
+            conceptId: session.conceptId,
+            relationId: session.relationId,
+            settingView: session.settingView,
+          });
+    return { label: "设定卡", items, pick: stripPick };
+  }, [
+    inStrip,
+    worldPane,
+    settingSegment,
+    currentWork,
+    openMaterialId,
+    cardSort,
+    nowOnly,
+    session.worldTimeId,
+    session.conceptId,
+    session.relationId,
+    session.settingView,
+    session.cardCategoryId,
+    session.liveLayers,
+    stripPick,
+  ]);
 
   /**
    * Whichever card the right-hand pane is showing. The delete used to live in
@@ -1943,6 +2022,7 @@ function WorldWorkbench() {
     return (
       <LeftRail
         key={overview ? "overview-rail" : "list-rail"}
+        strip={stripList}
         data-swap-cell={overview ? "rail" : undefined}
         style={overview ? swapPlaceStyle("rail", panesSwapped) : undefined}
         className="flex shrink-0 flex-col border-r border-(color:--c-d8cfc4) bg-(color:--c-f7f3ee)"

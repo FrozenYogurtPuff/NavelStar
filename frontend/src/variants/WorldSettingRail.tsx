@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useRemembered } from "../pageMemory";
+import { firstChar, type StripItem } from "../tabs/ListStrip";
 import { deleteWithUndo } from "../history/deleteUndo";
 import { failedLine } from "../failureReason";
 import { fetchCardCategoryDeleteImpact, type CardCategoryDeleteImpact, type CardCategoryFieldsImpact } from "../api/writes";
@@ -90,7 +91,112 @@ const SORTS = [
   { id: "entrance", label: "按登场时间" },
 ] as const;
 
-type SortId = (typeof SORTS)[number]["id"];
+/** 卡片那一列的排法（记在这一页的记忆里，`CARD_SORT_KEY`）。 */
+export type CardSortId = (typeof SORTS)[number]["id"];
+type SortId = CardSortId;
+/** 排法记在页记忆里的那一格（`CardList` 改它；侧栏收着时 `CardList` 不挂，`WorldWorkbench` 读一下它给竖条排）。 */
+export const CARD_SORT_KEY = "world-setting:sort";
+
+/**
+ * 卡片那一列分几组、每组什么先后（展开时那一列、侧栏收起后那一条竖条共用这一份，作者 11-21 单子 order-sidebar-strip 第 4 步——两处各写一份，迟早排得不一样）：
+ * - 按分类：分类的先后照清单（概念那几类在前、关系那几类在后，各按作者排的先后）；同名的概念分类和关系分类并成一组。清单里没有的名字接在后面；
+ *   空的那一组（`key` 空串，「未分类」）排最后（作者 10-06）。一张都没有的组不出。`key` 是分类名。
+ * - 按标题 / 按登场时间：「设定卡」「关系」两组（`key` 是 `concept` / `relation`，可能是空的），每组照这一档排。
+ */
+export function groupCardRows<R extends { kind: CardKind }>(
+  work: Work,
+  rows: readonly R[],
+  sortBy: CardSortId,
+  of: { type: (row: R) => string; title: (row: R) => string; existsFrom: (row: R) => string | null },
+): { key: string; rows: R[] }[] {
+  if (sortBy === "type") {
+    const order = [...categoriesOf(work, "concept").map((one) => one.name), ...categoriesOf(work, "relation").map((one) => one.name)];
+    const groups = new Map<string, R[]>();
+    for (const name of order) groups.set(name, []);
+    for (const row of rows) {
+      const name = of.type(row);
+      if (name === "") continue;
+      const held = groups.get(name) ?? [];
+      held.push(row);
+      groups.set(name, held);
+    }
+    const shown = [...groups.entries()].filter(([, held]) => held.length > 0).map(([key, held]) => ({ key, rows: held }));
+    const loose = rows.filter((row) => of.type(row) === "");
+    if (loose.length > 0) shown.push({ key: "", rows: loose });
+    return shown;
+  }
+  const sorted =
+    sortBy === "entrance"
+      ? [...rows].sort((a, b) => pointRank(work, of.existsFrom(a)) - pointRank(work, of.existsFrom(b)))
+      : [...rows].sort((a, b) => of.title(a).localeCompare(of.title(b), "zh"));
+  return [
+    { key: "concept", rows: sorted.filter((row) => row.kind === "concept") },
+    { key: "relation", rows: sorted.filter((row) => row.kind === "relation") },
+  ];
+}
+
+/** 竖条里概念卡、关系卡那两色（同展开时那一行左头那颗点）。 */
+const STRIP_DOT: Record<CardKind, string> = { concept: "var(--c-7aa28f)", relation: "var(--c-c59a62)" };
+
+/**
+ * 侧栏收着时设定卡「卡片」那一段交给竖条的那几条（作者 11-21，单子 order-sidebar-strip 第 4 步，PLAN 1.6）：概念卡绿点、关系卡琥珀点 + 名字头一个字（关系是前一端
+ * 名字的头一个字，悬停整句「沈砚 —怀疑→ 程录事」）；分组、先后照排法（`groupCardRows`），组和组之间一道线；「仅显示此刻」照着筛，搜索框的字不照；提议新建的
+ * 绿影不进。当前那一张 = 中间开着的那一张。`key` 是「concept:<id>」/「relation:<id>」（点了交回 `openCardKey`）。
+ */
+export function cardStripItems(
+  work: Work,
+  view: { sortBy: CardSortId; nowOnly: boolean; at: string | null; conceptId: string | null; relationId: string | null; settingView: string },
+): StripItem[] {
+  type CardRow = { kind: "concept"; card: Concept } | { kind: "relation"; card: Relation };
+  const onStage = (card: Concept | Relation) => !view.nowOnly || project(work, card, view.at).state === "active";
+  const rows: CardRow[] = [
+    ...work.concepts.filter(onStage).map((card): CardRow => ({ kind: "concept", card })),
+    ...work.relations.filter(onStage).map((card): CardRow => ({ kind: "relation", card })),
+  ];
+  const titleOf = (row: CardRow) => (row.kind === "concept" ? row.card.title : relationLabel(work, row.card));
+  const items: StripItem[] = [];
+  for (const group of groupCardRows(work, rows, view.sortBy, { type: (row) => row.card.type, title: titleOf, existsFrom: (row) => row.card.existsFrom })) {
+    group.rows.forEach((row, at) => {
+      const current =
+        row.kind === "concept"
+          ? row.card.id === view.conceptId && view.settingView === "concept"
+          : row.card.id === view.relationId && view.settingView === "relation";
+      items.push({
+        key: `${row.kind}:${row.card.id}`,
+        dot: STRIP_DOT[row.kind],
+        mark: firstChar(row.kind === "concept" ? row.card.title : conceptTitle(work, row.card.aId)),
+        title: titleOf(row),
+        current,
+        breakBefore: at === 0,
+      });
+    });
+  }
+  return items;
+}
+
+/**
+ * 侧栏收着时设定卡「分类」那一段交给竖条的那几条（PLAN 1.6）：概念、关系两组，各列分类（设定卡那颗图标 + 分类名头一个字），两组之间一道线。「未分类」那一行不进：
+ * 它不是一个分类、点不了（只是一个数）。当前那一个 = 中间开着的那个分类（同 `CategoryList` 的 `selectedId`：live 正看着「分类新增」那一条时一个都不亮）。
+ */
+export function categoryStripItems(
+  work: Work,
+  view: { cardCategoryId: string | null; settingView: string; liveLayers: readonly LiveLayer[] },
+): StripItem[] {
+  const open =
+    view.settingView === "category" && proposedCategoryOf(work, view.liveLayers, view.cardCategoryId) === null
+      ? (selectedCategory(work, view.cardCategoryId)?.id ?? null)
+      : null;
+  return (["concept", "relation"] as const).flatMap((kind) =>
+    categoriesOf(work, kind).map((category, at) => ({
+      key: category.id,
+      glyph: "railCards",
+      mark: firstChar(category.name),
+      title: `${category.name}（${KIND_WORD[kind]}分类）`,
+      current: category.id === open,
+      breakBefore: at === 0,
+    })),
+  );
+}
 
 /** 卡片那一列删掉的一张概念卡（撤回那一叠里的一步）：领的号（`nextUndoStamp`）、删的那一刻手上那几张、这一笔删除交回的墓碑 id（落定前是 `undefined`）。 */
 type DeleteStep = { at: number; removed: RemovedConcept; tombstone: { id: string | null | undefined } };
@@ -107,7 +213,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
   const at = session.worldTimeId;
   const nowOnly = useWorldNowOnly();
   // 切走再切回来原样还在（作者 11-15「九页各记各的状态」，`pageMemory.tsx`）：排法、收起的那几组。
-  const [sortBy, setSortBy] = useRemembered<SortId>("world-setting:sort", "title");
+  const [sortBy, setSortBy] = useRemembered<SortId>(CARD_SORT_KEY, "title");
   const [shut, setShut] = useRemembered<Set<string>>("world-setting:shut", () => new Set());
   const toggleGroup = (name: string) =>
     setShut((held) => {
@@ -408,22 +514,8 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
       按分类：分类的先后照清单（概念那几类在前、关系那几类在后，各按作者排的先后）；同名的概念分类和关系分类并成一组——这一列按屏幕上那个
       小标签分组，作者看到的是同一个字。清单里没有的名字（老书、还没读回来）接在后面；空的那一组叫「未分类」，排最后（作者 10-06）。
     */
-    const order = [
-      ...categoriesOf(currentWork, "concept").map((one) => one.name),
-      ...categoriesOf(currentWork, "relation").map((one) => one.name),
-    ];
-    const groups = new Map<string, Row[]>();
-    for (const name of order) groups.set(name, []);
-    for (const row of rows) {
-      const name = typeOf(row);
-      if (name === "") continue;
-      const held = groups.get(name) ?? [];
-      held.push(row);
-      groups.set(name, held);
-    }
-    const loose = rows.filter((row) => typeOf(row) === "");
-    const shown: [string, Row[]][] = [...groups.entries()].filter(([, held]) => held.length > 0);
-    if (loose.length > 0) shown.push(["", loose]);
+    // 分组、先后同侧栏收起后那一条竖条（`groupCardRows`，两处一份）。
+    const shown: [string, Row[]][] = groupCardRows(currentWork, rows, sortBy, { type: typeOf, title: titleOf, existsFrom: existsFromOf }).map((group) => [group.key, group.rows]);
     return (
       <>
         {controls}
@@ -457,17 +549,14 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
     );
   }
 
-  const sorted =
-    sortBy === "entrance"
-      ? [...rows].sort((a, b) => pointRank(currentWork, existsFromOf(a)) - pointRank(currentWork, existsFromOf(b)))
-      : [...rows].sort((a, b) => titleOf(a).localeCompare(titleOf(b), "zh"));
+  const [conceptGroup, relationGroup] = groupCardRows(currentWork, rows, sortBy, { type: typeOf, title: titleOf, existsFrom: existsFromOf });
   /*
     按标题 / 按登场时间：~~概念、关系合成一列排~~ → 「设定卡」「关系」两组（作者 11-14 批的左侧导航：「设定卡：设定卡 + 关系两组」），每组照这一档排、
     绿影照旧跟着排在它采纳后会在的地方（只会在设定卡那一组：提议新建的只有概念卡）。一组一张都没有（筛掉了）就不摆那一组的标题。
     「设定卡」那一组标题右边的「＋」同页名那一行的「＋ 新建设定」（建一张、选中它）；关系要先挑两端，在卡上「＋ 新建关系」建，这里不摆。
   */
-  const concepts = sorted.filter((row) => row.kind === "concept");
-  const relations = sorted.filter((row) => row.kind === "relation");
+  const concepts = conceptGroup.rows;
+  const relations = relationGroup.rows;
   return (
     <>
       {controls}
