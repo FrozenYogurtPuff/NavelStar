@@ -1,5 +1,6 @@
 import { clearItemHistoryRequest, requestBookHistory } from "../history/itemHistoryRequest";
 import { TabsProvider, useTabs } from "../tabs/TabsProvider";
+import { SidebarToggle } from "../tabs/SidebarToggle";
 import { TabsShell } from "../tabs/TabsWorkbench";
 import type { Tab } from "../tabs/tabModel";
 import { PageMemoryProvider, usePageMemoryPeek, usePageMemoryWrite, useRemembered, useRestorePageScroll } from "../pageMemory";
@@ -2274,7 +2275,9 @@ function CollabTabPage({ tab }: { tab: Tab }) {
  */
 function BookTitleRow() {
   return (
-    <div data-book-title-row="" className="flex h-[52px] shrink-0 items-center gap-2 border-b border-(color:--c-ece5db) pl-[18px] pr-3">
+    <div data-book-title-row="" className="flex h-[52px] shrink-0 items-center gap-2 border-b border-(color:--c-ece5db) pl-2 pr-3">
+      {/* 「收起侧栏」在书名左边（作者 11-20「将侧栏按钮移动到图中书名左侧」，单子 order-1119-layout-text F 第 2 条，`SidebarToggle.tsx`）。~~在图标栏书架下面~~。 */}
+      <SidebarToggle />
       <div className="min-w-0 flex-1 truncate">
         <WorkTitleField
           className="max-w-full truncate font-serif text-[17px] font-semibold leading-tight text-(color:--c-38332e)"

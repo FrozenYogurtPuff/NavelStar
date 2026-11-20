@@ -10,7 +10,9 @@ import { startSampleWorld, type World } from "./lib/world";
   图标栏放不下时，把左下那一组的次要按钮挪进「更多」（作者 11-17：「下面不是有个更多按钮么，空间不够用的时候，把一些次要的按钮移动到更多里，优先挤压左下侧调试、历史、设置、浮窗」，
   单子 order-rail-overflow）。真浏览器、真后端、样书。
 
-  - 1440×900 / 1280×800 / 1280×700，开发者模式开 / 关：挪了哪几项（先调试，再历史、设置、浮窗），「协作」和图标栏每一项整颗看得见；矮到连中间几组都放不下时中间那几组自己滚。
+  - 1440×860 / 1280×745 / 1280×650（~~1440×900 / 1280×800 / 1280×700~~：作者 11-20「侧栏」挪出了图标栏，单子 F 第 2 条，这一条矮了 51——那一颗 47 高 + 上面 4 的空；
+    高度跟着往里挪，每一种差得和原来一样多、离挪多挪少那一道线留 5px 以上，判据不改），开发者模式开 / 关：挪了哪几项（先调试，再历史、设置、浮窗），「协作」和图标栏每一项整颗看得见；
+    矮到连中间几组都放不下时中间那几组自己滚。
   - 一格一格变矮：挪进去的总是从头数的那几项、越矮挪得越多；再变高，同一个高度挪的和变矮时一样（挪回原位）。
   - 挪进去的那几项在「更多」最上面、一条分隔线隔开原来那几项；点了效果同图标栏里那一颗（开那一页 / 浮窗列表）；当前那一页在里面时「更多」上一个小点。
   - 第三期那两条照守：刚操作的是浮窗里的历史 → 「更多」上的小点、菜单里那一行是当前；浮窗最小化了，从「更多」里点历史 → 那个浮窗摆回眼前，组里不另开。
@@ -88,7 +90,7 @@ async function wholeVisible(item: Locator): Promise<boolean> {
   });
 }
 
-/** 图标栏里现在有的每一颗（书架、侧栏、七页、协作、左下那一组还在的、更多）。 */
+/** 图标栏里现在有的每一颗（书架、七页、协作、左下那一组还在的、更多；~~侧栏~~ 11-20 挪出去了）。 */
 const railButtons = (page: Page): Locator => rail(page).locator("[data-rail-item], [data-float-launcher-button]");
 
 /** 「更多」菜单里每一颗的字（挪进来的在上、原来的在下）。 */
@@ -101,16 +103,20 @@ async function shoot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
 }
 
+/*
+  各高度一项不挪时差多少（e2e 探针量的，「侧栏」挪走以后）：关着 1440×860 差 −11、1280×745 差 104、1280×650 差 199；开着各多 49（调试那一颗）。每挪一项省 49。
+  ~~1440×900 / 1280×800 / 1280×700~~（原来差 0 / 100 / 200，开着 49 / 149 / 249）。
+*/
 const CASES: { width: number; height: number; developer: boolean; moved: Key[]; scrolls?: true; shot?: string }[] = [
-  { width: 1440, height: 900, developer: false, moved: [] },
-  { width: 1440, height: 900, developer: true, moved: ["debug"], shot: "1-1440x900-开发者模式-调试在更多里.png" },
-  { width: 1280, height: 800, developer: false, moved: ["history", "settings", "float"], shot: "2-1280x800-展开更多.png" },
-  { width: 1280, height: 800, developer: true, moved: ["debug", "history", "settings", "float"] },
-  { width: 1280, height: 700, developer: false, moved: ["history", "settings", "float"], scrolls: true },
-  { width: 1280, height: 700, developer: true, moved: ["debug", "history", "settings", "float"], scrolls: true },
+  { width: 1440, height: 860, developer: false, moved: [] },
+  { width: 1440, height: 860, developer: true, moved: ["debug"], shot: "1-1440x860-开发者模式-调试在更多里.png" },
+  { width: 1280, height: 745, developer: false, moved: ["history", "settings", "float"], shot: "2-1280x745-展开更多.png" },
+  { width: 1280, height: 745, developer: true, moved: ["debug", "history", "settings", "float"] },
+  { width: 1280, height: 650, developer: false, moved: ["history", "settings", "float"], scrolls: true },
+  { width: 1280, height: 650, developer: true, moved: ["debug", "history", "settings", "float"], scrolls: true },
 ];
 
-test("1440×900 / 1280×800 / 1280×700、开发者模式开 / 关：挪进「更多」的是从调试数起的那几项；「协作」和图标栏每一项整颗看得见（矮到放不下时中间那几组自己滚）；菜单里挪进来的在上、分隔线隔开原来那几项", async ({
+test("1440×860 / 1280×745 / 1280×650、开发者模式开 / 关：挪进「更多」的是从调试数起的那几项；「协作」和图标栏每一项整颗看得见（矮到放不下时中间那几组自己滚）；菜单里挪进来的在上、分隔线隔开原来那几项", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -123,8 +129,8 @@ test("1440×900 / 1280×800 / 1280×700、开发者模式开 / 关：挪进「�
     await expect(more(page)).toBeVisible();
     await settle(page);
     expect(await movedNow(page, one.developer), `${where}：挪进「更多」的`).toEqual(one.moved);
-    // 「更多」自己永远在、整颗看得见；书架、侧栏也是。
-    for (const key of ["more", "shelf", "sidebar"]) expect(await wholeVisible(rail(page).locator(`[data-rail-item="${key}"]`)), `${where}：${key} 不整颗在`).toBe(true);
+    // 「更多」自己永远在、整颗看得见；书架也是（~~侧栏~~：作者 11-20 挪到书名左边，单子 F 第 2 条，不在图标栏里了、不参与挪）。
+    for (const key of ["more", "shelf"]) expect(await wholeVisible(rail(page).locator(`[data-rail-item="${key}"]`)), `${where}：${key} 不整颗在`).toBe(true);
     if (one.scrolls === undefined) {
       expect(await wholeVisible(railItem(page, "协作")), `${where}：「协作」被挤出去了`).toBe(true);
       const all = railButtons(page);
@@ -210,7 +216,8 @@ test("挪进「更多」的那几项点得开：调试 / 历史 / 设置开那�
   test.setTimeout(180_000);
   await page.goto("/");
   await setDeveloper(page, true);
-  await page.setViewportSize({ width: 1280, height: 800 });
+  // ~~1280×800~~：「侧栏」挪走以后（单子 F）那里开着只挪调试、历史；四项都挪的高换到 745（同 CASES）。
+  await page.setViewportSize({ width: 1280, height: 745 });
   await page.reload();
   await expect(more(page)).toBeVisible();
   await settle(page);
@@ -252,7 +259,7 @@ test("挪进「更多」的那几项点得开：调试 / 历史 / 设置开那�
   const [listBox, moreBox, railBox] = [(await list.boundingBox())!, (await more(page).boundingBox())!, (await rail(page).boundingBox())!];
   expect(listBox.x, "列表压进了图标栏").toBeGreaterThanOrEqual(railBox.x + railBox.width);
   expect(Math.abs(listBox.y + listBox.height - (moreBox.y + moreBox.height)), "列表底边没对齐「更多」").toBeLessThan(2);
-  expect(listBox.y >= 0 && listBox.y + listBox.height <= 800).toBe(true);
+  expect(listBox.y >= 0 && listBox.y + listBox.height <= 745).toBe(true);
   await list.getByRole("button", { name: "新建窗口" }).click();
   await expect(floats(page)).toHaveCount(1);
   await expect(list).toHaveCount(0);
@@ -294,7 +301,8 @@ test("历史挪进了「更多」、又拖成了浮窗（第三期）：点在�
   page,
 }) => {
   test.setTimeout(150_000);
-  await page.setViewportSize({ width: 1280, height: 800 });
+  // ~~1280×800~~：「侧栏」挪走以后（单子 F）那里关着只挪历史；历史、设置、浮窗都挪的高换到 745（同 CASES）。
+  await page.setViewportSize({ width: 1280, height: 745 });
   await page.goto("/");
   await expect(more(page)).toBeVisible();
   await settle(page);

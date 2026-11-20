@@ -125,9 +125,11 @@ describe("图标栏位置 · 排法", () => {
     const bottom = rail().querySelector<HTMLElement>("[data-rail-bottom]")!;
     expect(bottom.className).toContain("flex-row");
     expect(bottom.className).toContain("border-l");
-    // 先后同竖着：（书架，单挂时没有）侧栏 | 正文 | 故事计划那四项 | 世界观两项 | 协作 …… 历史、浮窗、设置、更多。
+    // 先后同竖着：（书架，单挂时没有）| 正文 | 故事计划那四项 | 世界观两项 | 协作 …… 历史、浮窗、设置、更多。~~书架后面「侧栏」~~：作者 11-20 挪到列表栏书名左边
+    // （单子 order-1119-layout-text F 第 2 条，`tabs/SidebarToggle.tsx`），图标栏里没有它了。
     const order = [...rail().querySelectorAll<HTMLElement>("[data-rail-item]")].map((item) => item.dataset.railItem);
-    expect(order).toEqual(["sidebar", "write", "tree", "volumes", "timeline", "chronology", "setting", "material", "collab", "history", "settings", "more"]);
+    expect(order).toEqual(["write", "tree", "volumes", "timeline", "chronology", "setting", "material", "collab", "history", "settings", "more"]);
+    expect(rail().querySelector("[data-sidebar-toggle]")).toBeNull();
     expect(launcher().closest("[data-rail-bottom]")).toBe(bottom);
   });
 

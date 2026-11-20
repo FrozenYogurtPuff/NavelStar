@@ -25,6 +25,7 @@ import { ListColumn, ListColumnGate, ListColumnInFloat } from "../variants/LeftR
 import { ResizeHandle, TabSwapButton, type GroupWidth } from "../variants/ResizeHandle";
 import { floatFormOf } from "./floatTabs";
 import { noteOpenRequest } from "./lastGesture";
+import { SidebarToggle } from "./SidebarToggle";
 import { InTabsContext, TabFocusedContext, TabFocusHandoffContext, TabSideContext } from "./inTabs";
 import { floatDropRect, followPointer, inTabGroups, setDragChip, setDragGhost, setDropMark, swallowNextClick, tabBarHit, useDragChip, useDragGhost, useDropMark } from "./tabDrag";
 import { activeTab, collabTarget, findFloating, fixedGroup, otherSide, pairedGroups, swapWidthPatch, type GroupSide, type Tab, type TabKind } from "./tabModel";
@@ -354,6 +355,12 @@ function TabBar({ side }: { side: GroupSide }) {
         线在 `tablist` 外面：那一层横着滚（`overflow-x-auto` 连带竖着也裁），标签往下探一像素会被裁掉。
       */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-(color:--c-e4ddd5)" />
+      {/* 侧栏收起时「展开侧栏」在最左那一组标签栏的最左头、折叠按钮左边（作者 11-20，单子 F 第 2 条，`SidebarToggle.tsx`）。左组就是摆在左边的那一组（`styleOf`）。 */}
+      {side === "left" && api.sidebarCollapsed && (
+        <div className="flex shrink-0 items-center pl-1">
+          <SidebarToggle />
+        </div>
+      )}
       {side === "left" && minimize}
       {/*
         标签之间要分得开（作者 11-16「标签页之间应该有分隔，现在看着都混到一起了」，order-tabs2-fixups ③G；~~一个挨一个、只隔一道浅竖线~~）：照原型，每个标签自己一块（上面两角圆、
@@ -757,6 +764,8 @@ function MinimizedStrip({ side, style }: { side: GroupSide; style: CSSProperties
       style={style}
       className={`flex min-h-0 flex-col items-center gap-1 bg-(color:--c-f3eee8) py-1.5 ${side === "right" ? "border-l" : "border-r"} border-(color:--c-e4ddd5)`}
     >
+      {/* 最左那一组最小化着、侧栏也收着：「展开侧栏」在这一条最上面（那时这一条就是最左那一组，`SidebarToggle.tsx`）。 */}
+      {side === "left" && api.sidebarCollapsed && <SidebarToggle />}
       <button
         type="button"
         data-tab-restore={side}

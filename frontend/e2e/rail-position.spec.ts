@@ -3,14 +3,14 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { openFloatList } from "./lib/floatList";
-import { clickRailPage, RAIL_BAR_HEIGHT, rail, railItem, type RailPage } from "./lib/nav";
+import { clickRailPage, RAIL_BAR_HEIGHT, rail, railItem, sidebarToggle, type RailPage } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /*
   图标栏位置（作者 11-19：「最左侧边栏可以指定位置，默认在最上（以后就是最上边栏），也可以改为最左、最下、最右，在设置中进行调整。」单子 order-1119-layout-text A 第 1–5 条）。
   真浏览器、真后端、样书。
 
-  - 四个位置各走一遍（1440×900）：贴着那一边、列表栏挨着它；每一项都在窗口里、点得到（七页、协作、历史、设置亮成当前那一颗，侧栏开合）；图标栏里的可点元素两两不相交，
+  - 四个位置各走一遍（1440×900）：贴着那一边、列表栏挨着它；每一项都在窗口里、点得到（七页、协作、历史、设置亮成当前那一颗；侧栏开合——~~图标栏里那一颗~~，11-20 起在书名左边 / 标签栏头）；图标栏里的可点元素两两不相交，
     也不和两组标签栏、互换钮、浮窗相交（记忆 overflow-guard-misses-sibling-overlap：不横滚 ≠ 没压着兄弟）；「更多」菜单、浮窗列表打开在窗口里、最上面那一层就是它
     （量每一行正中那一点落在谁身上：没被标签栏 / 浮窗盖住）。
   - 换位置当场生效、刷新还在：书里设置页点了立刻换、设置页还是那一页（不重挂）；书架上的设置框里也能改。
@@ -74,7 +74,7 @@ async function settle(page: Page): Promise<void> {
 
 type Box = { name: string; left: number; top: number; right: number; bottom: number };
 
-/** 图标栏里每一颗可点的（书架、侧栏、七页、协作、左下 / 右头那一组、更多）和它不能压着的那几样（两组标签栏、互换钮、浮窗）。 */
+/** 图标栏里每一颗可点的（书架、七页、协作、左下 / 右头那一组、更多；~~侧栏~~ 11-20 挪出去了）和它不能压着的那几样（两组标签栏、互换钮、浮窗）。 */
 async function clickables(page: Page): Promise<{ rail: Box[]; others: Box[]; frame: Box }> {
   return page.evaluate(() => {
     const box = (name: string, node: Element) => {
@@ -109,7 +109,7 @@ const inside = (a: Box, frame: { left: number; top: number; right: number; botto
 async function expectNoClash(page: Page, where: string): Promise<void> {
   const view = page.viewportSize()!;
   const { rail: items, others, frame } = await clickables(page);
-  // 至少书架、侧栏、更多和中间露出来的几颗（窄到横着滚时露出来的少）。
+  // 至少书架、更多和中间露出来的几颗（窄到横着滚时露出来的少；~~侧栏~~ 11-20 挪出了图标栏）。
   expect(items.length, `${where}：图标栏里没量到几颗`).toBeGreaterThan(4);
   for (const item of items) {
     expect(inside(item, { left: 0, top: 0, right: view.width, bottom: view.height }), `${where}：${item.name} 出了窗口 ${JSON.stringify(item)}`).toBe(true);
@@ -185,10 +185,13 @@ test("四个位置各走一遍（1440×900）：贴着那一边、列表栏挨�
       await (label === "历史" || label === "设置" ? clickRailPage(page, label) : railItem(page, label).click());
       await expect(railItem(page, label), `${where}：点了「${label}」没亮`).toHaveAttribute("aria-current", "page");
     }
-    await railItem(page, "侧栏").click();
-    await expect(railItem(page, "侧栏")).toHaveAttribute("aria-expanded", "false");
-    await railItem(page, "侧栏").click();
-    await expect(railItem(page, "侧栏")).toHaveAttribute("aria-expanded", "true");
+    // 侧栏开合：~~图标栏「侧栏」、`aria-expanded` 认~~——书名左边「收起侧栏」↔ 最左那一组标签栏头「展开侧栏」（作者 11-20，单子 F 第 2 条；四个位置都收得起、展得开）。
+    await sidebarToggle(page, "collapse").click();
+    await expect(listColumn(page)).toHaveCount(0);
+    await expect(page.locator('[data-tab-bar="left"]').getByRole("button", { name: "展开侧栏", exact: true })).toBeVisible();
+    await sidebarToggle(page, "expand").click();
+    await expect(listColumn(page)).toBeVisible();
+    await expect(page.locator("[data-book-title-row]").getByRole("button", { name: "收起侧栏", exact: true })).toBeVisible();
     await railItem(page, "正文").click();
     /*
       右组点回协作那个标签：「协作」在左组新开了一个主页、「历史」「设置」跟着开在右组，「正文」切回左组那一章——~~把那一章挪到右组~~（作者 11-19「取消之前的
@@ -291,17 +294,21 @@ async function movedNow(page: Page, developer: boolean): Promise<string[]> {
 }
 
 /*
-  横着时（上 / 下）一行装得下多少照宽量（实测图标栏自然宽：开发者模式关着 1084、开着 1142）。1280 宽时两种都装得下，一项不挪；窄到 1100 开发者模式开着先挪调试，
-  1000 关着挪历史、设置；900 再挪浮窗，那一组挪光了中间那几组还是放不下，横着滚（700 同）。
+  横着时（上 / 下）一行装得下多少照宽量。~~实测图标栏自然宽：开发者模式关着 1084、开着 1142；1100 开着先挪调试，1000 关着挪历史、设置，900 挪光了还横着滚~~——
+  作者 11-20「侧栏」挪出图标栏、书架后面那道短线横着不画了（单子 F），整条窄了 71：关着 1019、开着 1077。判据不改（挪的是从头数的哪几项、一项不差；滚不滚；不相交），
+  宽度跟着往里挪、每一种都还有一行守着：1060 开着只挪调试；1000 关着挪历史、开着挪调试和历史；950 关着挪历史、设置；900 关着挪光那一组、刚好放得下不滚；
+  800 关着、700 开着挪光了还放不下，横着滚。
 */
 const NARROW: { width: number; developer: boolean; moved: string[]; scrolls?: true; shot?: string }[] = [
   { width: 1280, developer: false, moved: [], shot: "5-1280x800-顶部-展开更多.png" },
   { width: 1280, developer: true, moved: [] },
-  { width: 1100, developer: false, moved: [] },
-  { width: 1100, developer: true, moved: ["debug"] },
-  { width: 1000, developer: false, moved: ["history", "settings"], shot: "6-1000x800-顶部-挪进更多.png" },
-  { width: 1000, developer: true, moved: ["debug", "history", "settings"] },
-  { width: 900, developer: false, moved: ["history", "settings", "float"], scrolls: true },
+  { width: 1060, developer: false, moved: [] },
+  { width: 1060, developer: true, moved: ["debug"] },
+  { width: 1000, developer: false, moved: ["history"], shot: "6-1000x800-顶部-挪进更多.png" },
+  { width: 1000, developer: true, moved: ["debug", "history"] },
+  { width: 950, developer: false, moved: ["history", "settings"] },
+  { width: 900, developer: false, moved: ["history", "settings", "float"] },
+  { width: 800, developer: false, moved: ["history", "settings", "float"], scrolls: true },
   { width: 700, developer: true, moved: ["debug", "history", "settings", "float"], scrolls: true },
 ];
 
@@ -361,11 +368,12 @@ test("横着时窄窗口挪进「更多」：先后同竖着（调试 → 历史
     await page.reload();
     await expect(more(page)).toBeVisible();
     await settle(page);
-    expect(await movedNow(page, true)).toEqual(["debug", "history", "settings"]);
+    // ~~挪调试、历史、设置~~：整条窄了 71（「侧栏」挪出去了，单子 F），1000 宽开着挪调试、历史。
+    expect(await movedNow(page, true)).toEqual(["debug", "history"]);
     await page.setViewportSize({ width: 1440, height: 800 });
     await expect.poll(() => movedNow(page, true), { message: `图标栏在${LABEL[position]} 拉回 1440 宽没挪回来` }).toEqual([]);
     await page.setViewportSize({ width: 1000, height: 800 });
-    await expect.poll(() => movedNow(page, true), { message: `图标栏在${LABEL[position]} 再缩回 1000 宽` }).toEqual(["debug", "history", "settings"]);
+    await expect.poll(() => movedNow(page, true), { message: `图标栏在${LABEL[position]} 再缩回 1000 宽` }).toEqual(["debug", "history"]);
     await setDeveloper(page, false);
   }
 });

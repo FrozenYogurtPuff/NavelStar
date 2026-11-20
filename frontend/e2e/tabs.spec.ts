@@ -1,5 +1,5 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { clickRailPage, rail, railItem } from "./lib/nav";
+import { clickRailPage, rail, railItem, sidebarToggle } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
@@ -285,17 +285,20 @@ test("两边各最小化一次：竖条里是「图标 + 首字」（正文是�
 
 test("侧栏收起 / 展开并记住；列表栏跟刚操作的那一组：正文是章树、设定卡是卡片清单；操作协作时是另一组那一页的；另一组最小化时空着", async ({ page }) => {
   await page.goto("/");
-  const sidebar = () => railItem(page, "侧栏");
-  await expect(sidebar()).toHaveAttribute("aria-expanded", "true");
+  // 「侧栏」那一颗：~~图标栏里一颗、`aria-expanded` 认开没开~~——作者 11-20 挪到书名左边、收起后在最左那一组标签栏头（单子 F 第 2 条）：开着是「收起侧栏」、收着是「展开侧栏」，同一时间只有一颗。
+  await expect(sidebarToggle(page, "collapse")).toBeVisible();
+  await expect(sidebarToggle(page, "expand")).toHaveCount(0);
   await expect(listColumn(page).getByText("作品结构", { exact: true })).toBeVisible();
-  await sidebar().click();
-  await expect(sidebar()).toHaveAttribute("aria-expanded", "false");
+  await sidebarToggle(page, "collapse").click();
+  await expect(sidebarToggle(page, "expand")).toBeVisible();
+  await expect(sidebarToggle(page, "collapse")).toHaveCount(0);
   await expect(listColumn(page)).toHaveCount(0);
   await page.waitForTimeout(800);
   await page.reload();
-  await expect(sidebar()).toHaveAttribute("aria-expanded", "false");
+  await expect(sidebarToggle(page, "expand")).toBeVisible();
+  await expect(sidebarToggle(page, "collapse")).toHaveCount(0);
   await expect(listColumn(page)).toHaveCount(0);
-  await sidebar().click();
+  await sidebarToggle(page, "expand").click();
   await expect(listColumn(page).getByText("作品结构", { exact: true })).toBeVisible();
 
   // 右组放设定卡：互换（协作到左、正文到右，刚操作的是右组），图标栏「设定卡」开在右组。
@@ -396,7 +399,7 @@ test("重开恢复：标签、先后、各组当前、左右、宽度、哪一�
   await swapButton(page).click();
   await dragBy(page, page.getByRole("separator", { name: "调整右侧栏宽度" }), 40);
   await page.getByRole("button", { name: "最小化左边标签栏" }).click();
-  await railItem(page, "侧栏").click();
+  await sidebarToggle(page, "collapse").click();
   await page.waitForTimeout(800);
 
   const look = async (on: Page) => ({
@@ -404,7 +407,8 @@ test("重开恢复：标签、先后、各组当前、左右、宽度、哪一�
     right: await names(on, "right"),
     rightActive: await activeTab(on, "right").getAttribute("aria-label"),
     leftMinimized: await group(on, "left").getAttribute("data-tab-minimized"),
-    sidebar: await railItem(on, "侧栏").getAttribute("aria-expanded"),
+    // 收着：只有「展开侧栏」那一颗（左组最小化着，在那一条竖条最上面）；~~图标栏「侧栏」`aria-expanded="false"`~~。
+    sidebar: await on.locator("[data-sidebar-toggle]").getAttribute("data-sidebar-toggle"),
     heading: await on.getByRole("heading", { level: 1 }).textContent(),
   });
   const wanted = {
@@ -412,7 +416,7 @@ test("重开恢复：标签、先后、各组当前、左右、宽度、哪一�
     right: ["1 入司", "3 青绫纸", "5 火班", "时间轴"],
     rightActive: "3 青绫纸",
     leftMinimized: "",
-    sidebar: "false",
+    sidebar: "expand",
     heading: "青绫纸",
   };
   expect(await look(page)).toEqual(wanted);

@@ -12,11 +12,18 @@ export type RailPage = "正文" | "故事线" | "大纲" | "时间轴" | "时序
 export const rail = (page: Page): Locator => page.getByRole("navigation", { name: "页面", exact: true });
 
 /**
- * 图标栏左下那一组（作者 11-15：历史 / 浮窗 / 设置 / 更多；历史、设置是「页」），和标签页那一单加的两颗（作者 11-15，单子 order-tabs 第 3 节：「书架」
- * 下面的「侧栏」、「智能体」那一组的「协作」）。「调试」（单子 order-debug-mode 第 1 节）在「历史」上面，开发者模式开着才有。
+ * 图标栏左下那一组（作者 11-15：历史 / 浮窗 / 设置 / 更多；历史、设置是「页」），和标签页那一单加的「智能体」那一组的「协作」（作者 11-15，单子 order-tabs 第 3 节）。
+ * 「调试」（单子 order-debug-mode 第 1 节）在「历史」上面，开发者模式开着才有。~~「书架」下面的「侧栏」~~：作者 11-20 挪出了图标栏（`sidebarToggle`）。
  */
-export const railItem = (page: Page, label: RailPage | "历史" | "浮窗" | "设置" | "更多" | "协作" | "侧栏" | "调试"): Locator =>
+export const railItem = (page: Page, label: RailPage | "历史" | "浮窗" | "设置" | "更多" | "协作" | "调试"): Locator =>
   rail(page).getByRole("button", { name: label, exact: true });
+
+/**
+ * 「侧栏」那一颗（作者 11-20「将侧栏按钮移动到图中书名左侧」，单子 order-1119-layout-text F 第 2 条，`tabs/SidebarToggle.tsx`）：侧栏展开时是书名左边的「收起侧栏」，
+ * 收起时是最左那一组标签栏头的「展开侧栏」。同一时间只有一颗；按名字找，点了换成另一颗。
+ */
+export const sidebarToggle = (page: Page, state: "collapse" | "expand"): Locator =>
+  page.getByRole("button", { name: state === "collapse" ? "收起侧栏" : "展开侧栏", exact: true });
 
 export async function goTo(page: Page, label: RailPage): Promise<void> {
   await railItem(page, label).click();

@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { railItem } from "./lib/nav";
+import { railItem, sidebarToggle } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /*
@@ -211,7 +211,8 @@ for (const one of CASES) {
     await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
     await twoChapters(page);
     if (one.sidebar === "collapsed") {
-      await railItem(page, "侧栏").click();
+      // ~~图标栏「侧栏」~~：书名左边那一颗「收起侧栏」（作者 11-20，单子 F 第 2 条）。
+      await sidebarToggle(page, "collapse").click();
       await expect(listColumn(page)).toHaveCount(0);
     }
     // 拉成明显不等：左大约 62%、右 38%。
@@ -355,7 +356,8 @@ for (const one of LIMITS) {
     await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
     await twoChapters(page);
     if (one.sidebar === "collapsed") {
-      await railItem(page, "侧栏").click();
+      // ~~图标栏「侧栏」~~：书名左边那一颗「收起侧栏」（作者 11-20，单子 F 第 2 条）。
+      await sidebarToggle(page, "collapse").click();
       await expect(listColumn(page)).toHaveCount(0);
     }
     const line = page.getByRole("separator", { name: "调整右侧栏宽度" });

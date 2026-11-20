@@ -11,7 +11,8 @@ import { Glyph, Rule } from "../ui";
 /**
  * 图标栏（作者 11-14，exp 原型 `proto-rail4.mjs` 定稿；单子 order-left-rail）。~~最左边那一条~~——作者 11-19：「最左侧边栏可以指定位置，默认在最上（以后就是最上边栏），
  * 也可以改为最左、最下、最右，在设置中进行调整」（单子 order-1119-layout-text A，`appearance.ts` 的 `railPosition`）：竖着（左 / 右）照下面这一段；横着（上 / 下）
- * 先后一样、从左到右排，左下那一组到了右头（`RAIL_FRAME`、`Divider`、`railPopupPlacement`）。作者 11-14 原话：
+ * 先后一样、从左到右排，左下那一组到了右头（`RAIL_FRAME`、`Divider`、`railPopupPlacement`）。横着时书架留在最左、右头那一组留在最右，中间那几组在整条栏里居中
+ * （作者 11-20，单子 F，`centerShift`）；「侧栏」不在图标栏里了，挪到列表栏书名左边（`tabs/SidebarToggle.tsx`）。作者 11-14 原话：
  * - 「把创作 故事计划 世界观及对应的子类别改到左侧边栏里……这样做之后，感觉切换不同功能页的时候，好像只有中间页在变，两侧（列表与AI交互）不变。」
  * - 「故事大纲下面的四个子项目、世界观的两个子项目都合并到最左侧栏里，可以把这两个原本的母标题改为分割线+类别说明」
  * - 「浮窗不再使用圆钮，而是改动到最左侧边栏，放到最左下角。最左下角有：浮窗、设置和更多。」
@@ -118,6 +119,24 @@ const RAIL_ITEM_GAP = 2;
 export function squeezeCount(deficit: number, step: number, available: number): number {
   if (!(deficit > 0.5) || !(step > 0)) return 0;
   return Math.min(available, Math.ceil((deficit - 0.5) / step));
+}
+
+/**
+ * 横着时中间那几组（创作 / 故事计划 / 世界观 / 智能体，连同小标题和分隔线）在整条栏里居中（作者 11-20：「除了返回和侧栏，以及最后的几个按钮，剩下的功能按钮居中放置」，
+ * 单子 order-1119-layout-text F 第 1 条）：按**整条栏的中线**（~~书架和右头那一组之间剩下那一块的中线~~：右头那一组宽、书架窄，差约 90px，CONTROL 定整条栏）。
+ * 返回那几组往右让多少（那一层的 `marginLeft`）：`bar` 整条栏、`box` 中间那几组那一格（书架和右头那一组之间）、`natural` 那一层多宽；`content` 是看得见的那一截
+ * （头一组的分隔线到「协作」那一颗）离那一层左边多远、多宽——那一层头上还有离书架那道空（头一组的 `ml-3`），按整层居中会往右偏半道空（6px），对的是看得见的那一截。
+ * **放得下才居中**：居中那一处压到书架那一头或右头那一组（左边越出那一格、右边越出那一格）就 0——贴着书架那一头、留原来那道空（单子 F 补：不为了居中多挪进「更多」，
+ * 挪进「更多」只按实在放不下算，`squeezeCount` 照旧）。
+ */
+export function centerShift(
+  bar: { left: number; right: number },
+  box: { left: number; width: number },
+  natural: number,
+  content: { lead: number; width: number } = { lead: 0, width: natural },
+): number {
+  const shift = (bar.left + bar.right) / 2 - content.width / 2 - content.lead - box.left;
+  return shift >= 0 && shift + natural <= box.width ? shift : 0;
 }
 
 /** 「浮窗」挪进了「更多」时挂点上的记号（`data-rail-float-slot`）：`FloatLauncher` 认它，不画自己那颗按钮，列表从「更多」里那一行点开。 */
@@ -264,6 +283,7 @@ export function IconRail({
     先后同竖着（单子 A 第 2 条「照 11-17 的先后」）。
   */
   const squeezable = RAIL_SQUEEZE_ORDER.filter((key) => key !== "debug" || developer);
+  const navRef = useRef<HTMLElement>(null);
   const pagesRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -287,6 +307,24 @@ export function IconRail({
       const room = vertical ? box.clientHeight : box.clientWidth;
       const deficit = natural - room + movedRef.current * step;
       setSqueezed(squeezeCount(deficit, step, availableRef.current));
+      /*
+        横着时中间那几组居中（`centerShift`，单子 F）：直接写那一层的左外边距（不走 React：不多画一遍；外边距不算进 `offsetWidth`，上面量自然宽不受它影响，
+        那一格的宽也不跟着变——不会引出下一次量）。挪进「更多」以后右头那一组变窄、这一格变宽，`ResizeObserver` 再量一次、再摆。竖着照旧顶头排（CONTROL 定）。
+      */
+      const nav = navRef.current;
+      const first = list.firstElementChild;
+      const last = list.lastElementChild;
+      // 量不出宽（没排版，jsdom）就不摆、也不去量位置：别的页「滚到哪一行认第一个量过的」那一类探针（`volumes.test` 的 `scrolledRow`）不该数到图标栏。
+      if (vertical || room <= 0 || nav === null || first === null || last === null) {
+        list.style.marginLeft = "";
+      } else {
+        const bar = nav.getBoundingClientRect();
+        // 看得见的那一截按它离那一层多远量（量的是相对位置，那一层现在的外边距不影响）。
+        const from = list.getBoundingClientRect().left;
+        const head = first.getBoundingClientRect().left;
+        const content = { lead: head - from, width: last.getBoundingClientRect().right - head };
+        list.style.marginLeft = `${centerShift(bar, { left: box.getBoundingClientRect().left, width: room }, natural, content)}px`;
+      }
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
@@ -349,6 +387,7 @@ export function IconRail({
   const currentInMenu = RAIL_BOTTOM_ORDER.some((key) => key !== "float" && inMenu.has(key) && pageOn(key));
   return (
     <nav
+      ref={navRef}
       aria-label={RAIL_NAV_LABEL}
       data-icon-rail=""
       data-rail-position={position}
@@ -372,23 +411,12 @@ export function IconRail({
           </button>
         </>
       )}
-      {/* 「侧栏」（作者 11-15 批，单子 order-tabs 第 3 节：「最左边栏的书架下面加一个汉堡菜单按钮叫侧栏，点击后可以收回/展开左侧栏」）：记住（这本书重开照旧）。 */}
-      {tabs !== null && (
-        <button
-          type="button"
-          data-rail-item="sidebar"
-          aria-label="侧栏"
-          aria-expanded={!tabs.sidebarCollapsed}
-          title={tabs.sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
-          onClick={() => tabs.setSidebarCollapsed(!tabs.sidebarCollapsed)}
-          className={`${vertical ? "mt-1" : "ml-1"} ${ITEM_CLASS} ${ITEM_OFF}`}
-        >
-          <ItemBody glyph="railSidebar" label="侧栏" on={false} />
-        </button>
-      )}
-      {(exit !== null || tabs !== null) && (
-        <div aria-hidden="true" className={`${vertical ? "mt-[10px] h-px w-9" : "ml-[10px] h-9 w-px"} shrink-0 bg-(color:--c-d8cfc4)`} />
-      )}
+      {/*
+        ~~「侧栏」（作者 11-15 批，单子 order-tabs 第 3 节：「最左边栏的书架下面加一个汉堡菜单按钮叫侧栏」）~~——作者 11-20 挪到列表栏书名左边、收起后在最左那一组标签栏头
+        （单子 order-1119-layout-text F 第 2 条，`tabs/SidebarToggle.tsx`）。书架下面那一道短线竖着照旧；横着不画：中间那几组居中以后离书架远了，
+        每一组自己前面有一道竖线（`Divider`），书架后面再来一道就是两道线夹着一片空。
+      */}
+      {exit !== null && vertical && <div aria-hidden="true" className="mt-[10px] h-px w-9 shrink-0 bg-(color:--c-d8cfc4)" />}
       <div
         ref={pagesRef}
         data-rail-pages=""
@@ -406,7 +434,8 @@ export function IconRail({
           role="group"
           aria-label={group.label}
           className={`flex shrink-0 items-center gap-[2px] ${vertical ? "flex-col" : "flex-row"} ${
-            index === 0 ? (exit !== null ? (vertical ? "mt-1.5" : "ml-1.5") : "") : vertical ? "mt-3" : "ml-3"
+            // 横着时头一组离书架同组和组之间一样空 12（书架后面那道短线横着不画了，~~`ml-1.5`~~）：挤到贴着书架时也是这一道空（单子 F 补「留同样的间距」）。
+            index === 0 ? (exit !== null ? (vertical ? "mt-1.5" : "ml-3") : "") : vertical ? "mt-3" : "ml-3"
           }`}
         >
           <Divider label={group.label} vertical={vertical} />

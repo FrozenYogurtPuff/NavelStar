@@ -161,11 +161,16 @@ async function noHorizontalOverflow(page: Page) {
   expect(widths.list![0]).toBeLessThanOrEqual(widths.list![1] + 1);
 }
 
-test("设置里开 / 关开发者模式：图标栏「调试」出现在「历史」上面（1440×900 放不下，在「更多」最上面）、刷新后照旧；关掉就没了，开着的调试标签跟着关", async ({ page }) => {
+test("设置里开 / 关开发者模式：图标栏「调试」出现在「历史」上面（1440×860 放不下，在「更多」最上面）、刷新后照旧；关掉就没了，开着的调试标签跟着关", async ({ page }) => {
   test.setTimeout(120_000);
   // 「1440×900 放不下、窗口高到 1000 放得下」说的是竖着那一条（按高挪）：11-19 起图标栏缺省在上，这一条钉在左边，判据不改（横着时开发者模式开着 1100 宽才挪调试，
   // 在 rail-position.spec.ts）。
   await pinRail(page, "left");
+  /*
+    ~~1440×900 放不下~~：作者 11-20「侧栏」挪出了图标栏（单子 order-1119-layout-text F 第 2 条），竖着那一条矮了 51（那一颗 47 高 + 上面 4 的空），1440×900 开着开发者模式
+    刚好放得下（差 −2）。「放不下」那一种换到同样差那么多的高：860（差 38，同原来 900 差 49 一样只挪调试那一项）。判据不改。
+  */
+  await page.setViewportSize({ width: 1440, height: 860 });
   await page.goto("/");
   await expect(railItem(page, "历史")).toBeVisible();
   await expect(railItem(page, "调试")).toHaveCount(0);
@@ -182,7 +187,7 @@ test("设置里开 / 关开发者模式：图标栏「调试」出现在「历�
   await toggle.check();
   /*
     ~~图标栏「调试」出现在「历史」上面（1440×900）~~：1440×900 多一颗调试就放不下（「协作」被挤出去 49px，DEBUG-FE 报告第 1 条），作者 11-17 定放不下时挪进「更多」、先挪调试
-    （单子 order-rail-overflow，那一套见 rail-overflow.spec.ts）。所以 1440×900 它在「更多」最上面；窗口高到放得下（1440×1000）时在「历史」上面、挨着它（同一组）。
+    （单子 order-rail-overflow，那一套见 rail-overflow.spec.ts）。所以 1440×860（~~900~~，「侧栏」挪走以后）它在「更多」最上面；窗口高到放得下（1440×1000）时在「历史」上面、挨着它（同一组）。
   */
   await expect(railItem(page, "调试")).toHaveCount(0);
   await railItem(page, "更多").click();
@@ -195,7 +200,7 @@ test("设置里开 / 关开发者模式：图标栏「调试」出现在「历�
   expect(debugBox.y + debugBox.height).toBeLessThanOrEqual(historyBox.y + 1);
   expect(historyBox.y - (debugBox.y + debugBox.height)).toBeLessThan(8);
   await shoot(page, "9-设置-开发者模式.png");
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 860 });
   await expect(railItem(page, "调试")).toHaveCount(0);
 
   // 刷新：照旧开着（还在「更多」里）。
