@@ -1,13 +1,14 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRemembered, useRestorePageScroll } from "../pageMemory";
 import { ParagraphDiff } from "../diffMarks";
 import { CHARACTER_COUNT_RULE, manuscriptCharacterCount } from "../manuscript";
-import { chapterHeading, chapterLabel, UNNAMED_CHAPTER } from "../model";
+import { chapterHeading, chapterLabel, UNNAMED_CHAPTER, volumeBuckets } from "../model";
 import type { Chapter, Volume, Work } from "../types";
 import { setAppearance, useOutlineAllBeats, usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
 import { swapPlaceStyle, swapThroughStyle } from "./paneSwap";
-import { LeftRail, RAIL_SCROLL_END } from "./LeftRail";
+import { LeftRail, RAIL_SCROLL_END, useRailInStrip } from "./LeftRail";
+import { firstChar, type StripItem, type StripList } from "../tabs/ListStrip";
 import { firstLiveMark, useLandOnReveal } from "../landing";
 import { PANE_FIT_CLASS } from "./paneFit";
 import { SQUEEZE_CLASS, squeezeProps } from "./centerSqueeze";
@@ -826,6 +827,42 @@ export function VolumesSurface({
     expand(bucketKey);
     documentMode.switchDocument(outlineDocumentKey("chapter", chapterId));
   };
+  /*
+    侧栏收着时那一条竖条（作者 11-21，单子 order-sidebar-strip 第 2 步，`tabs/ListStrip.tsx`）：一章一颗——大纲那颗图标 + 章号，悬停「第3章 青绫纸」，单编正开着的那一章高亮
+    （总览里没有「选中」，一颗都不亮，同上面 `isOpen`），卷和卷之间一道细线。卷那一行不进（CONTROL 11-21 认了：收着时竖条里开不了卷纲），节拍不进。
+    「有章纲 / 没章纲」照着筛，「筛选章节」那一格的字不照（PLAN 第 0 节第 2 条：框不进竖条，照着筛的话收起前留着字、竖条少几章又看不出是谁筛的）。
+    点一章同点那一行（`pickChapter`）。只在收着、这一页是列表栏的主人时算；依赖只放书的结构、筛的那一档、单编开着哪一篇。
+  */
+  const inStrip = useRailInStrip();
+  const stripPickRef = useRef<(id: string) => void>(() => {});
+  stripPickRef.current = (id: string) => {
+    const bucket = volumeBuckets(work).find((one) => one.chapters.some((chapter) => chapter.id === id));
+    if (bucket !== undefined) pickChapter(bucket.key, id);
+  };
+  const stripPick = useCallback((id: string) => stripPickRef.current(id), []);
+  const stripList = useMemo<StripList | undefined>(() => {
+    if (!inStrip) return undefined;
+    const items: StripItem[] = [];
+    for (const bucket of volumeBuckets(work)) {
+      let first = true;
+      for (const chapter of bucket.chapters) {
+        if (outlineFilter !== "all" && (outlineFilter === "with") !== (chapter.outline.trim() !== "")) continue;
+        const { number, name } = chapterHeading(work, chapter.id);
+        items.push({
+          key: chapter.id,
+          glyph: "railOutline",
+          mark: number !== "" ? number : firstChar(name),
+          title: chapterLabel(work, chapter.id),
+          current: documentKey === outlineDocumentKey("chapter", chapter.id),
+          breakBefore: first,
+        });
+        first = false;
+      }
+    }
+    return { label: "卷与章", items, pick: stripPick };
+    // 只认章、卷那两份（同正文页章树那一份）：整本书那个对象在别的格子换时不跟着换。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inStrip, work.chapters, work.volumes, outlineFilter, documentKey, stripPick]);
 
   return (
     <div data-testid="volumes-surface" style={swapThroughStyle(panesSwapped)} className="flex min-h-0 flex-1 flex-col bg-(color:--c-f8f5f0)">
@@ -869,7 +906,7 @@ export function VolumesSurface({
           正文页那一个窗（`NewVolumeDialog`）。
         - ~~书里一卷一章都没有时整条不画~~：列表栏常驻了，空着时这一栏照样有页名和「＋ 新增卷」，下面一句话。
       */}
-      <LeftRail aria-label="卷与章" style={swapPlaceStyle("rail", panesSwapped)} className="flex min-h-0 flex-col">
+      <LeftRail aria-label="卷与章" strip={stripList} style={swapPlaceStyle("rail", panesSwapped)} className="flex min-h-0 flex-col">
         <ListHead title="大纲" action={<ListAction onClick={() => { if (!session.liveLocked) setCreatingVolume(true); }}>新增卷</ListAction>} />
         <ListSearch aria-label="筛选章节" placeholder="筛选章节" value={chapterQuery} onChange={(event) => setChapterQuery(event.target.value)} />
         <ListSegments label="按章纲筛" options={OUTLINE_FILTERS} value={outlineFilter} onChange={setOutlineFilter} />

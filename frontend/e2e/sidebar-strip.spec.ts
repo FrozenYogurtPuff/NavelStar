@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { sidebarToggle } from "./lib/nav";
+import { goTo, sidebarToggle } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /*
@@ -204,3 +204,81 @@ for (const position of ["top", "left"] as const) {
     await expect(listColumn(page)).toBeVisible();
   });
 }
+
+/*
+  第 2 步：正文页章树交给竖条的那一份（`VariantAWrite.tsx` 的 `StructureTree`）。样书卷一 c1–c6、卷二 c7–c8：一章一颗「正文图标 + 章号」，卷和卷之间一道线；点第 5 章正文切到
+  第 5 章（同点章树那一行，开一个新标签）。
+*/
+const stripOrder = (page: Page) =>
+  listStrip(page)
+    .locator("[data-strip-item], [data-strip-break]")
+    .evaluateAll((all) => all.map((one) => (one.hasAttribute("data-strip-break") ? "—" : (one.textContent ?? ""))));
+
+test("正文：竖条里一章一颗「图标 + 章号」、卷和卷之间一道线、当前那一章亮；悬停写「第5章 火班」，点了正文切到第 5 章", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto("/");
+  await expect(editor(page)).toBeVisible();
+  await sidebarToggle(page, "collapse").click();
+  await expect.poll(() => stripOrder(page)).toEqual(["1", "2", "3", "4", "5", "6", "—", "7", "8"]);
+  await expect(listStrip(page).locator('[data-strip-item][aria-current="true"]')).toHaveAttribute("title", "第1章 入司");
+  await shoot(page, "3-1440x900-正文收着.png");
+  const fifth = listStrip(page).getByRole("button", { name: "第5章 火班", exact: true });
+  await expect(fifth).toHaveAttribute("title", "第5章 火班");
+  await fifth.click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("火班");
+  await expect(fifth).toHaveAttribute("aria-current", "true");
+});
+
+/*
+  310 章（PLAN 第 3.2 节）：开着第 287 章收起，第 287 章那一颗整颗在竖条看得见的那一截里（当前那一条滚进眼前）；换到第 1 章那个标签（不经竖条点，Playwright 点竖条会先替它滚），
+  第 1 章那一颗也滚进来。
+*/
+async function inView(page: Page, title: string): Promise<boolean> {
+  return listStrip(page).evaluate((strip, wanted) => {
+    const items = strip.querySelector<HTMLElement>("[data-list-strip-items]")!;
+    const chip = [...items.querySelectorAll<HTMLElement>("[data-strip-item]")].find((one) => one.getAttribute("title") === wanted);
+    if (chip === undefined) return false;
+    const a = chip.getBoundingClientRect();
+    const f = items.getBoundingClientRect();
+    return a.top >= f.top - 0.5 && a.bottom <= f.bottom + 0.5;
+  }, title);
+}
+
+test("310 章：开着第 287 章收起，那一颗在竖条看得见的那一截里；换回第 1 章那个标签，第 1 章那一颗也滚进来", async ({ page, world }) => {
+  test.setTimeout(180_000);
+  for (let at = 0; at < 302; at += 1) {
+    // 章 id 要是 ULID（后端 `_validate_id`）：22 位固定头 + 4 位序号。
+    await api(world, "POST", "/chapters", { id: `01M5HS0000000000000000${String(at).padStart(4, "0")}`, volumeId: "v2", position: 2 + at, title: `长夜${at + 1}`, text: "一段。" });
+  }
+  await page.goto("/");
+  await expect(editor(page)).toBeVisible();
+  // 第 287 章 = 样书 8 章之后的第 279 章。
+  await listColumn(page).getByText("长夜279", { exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("长夜279");
+  await sidebarToggle(page, "collapse").click();
+  await expect(listStrip(page).locator("[data-strip-item]")).toHaveCount(310);
+  await expect(listStrip(page).locator('[data-strip-item][aria-current="true"]')).toHaveAttribute("title", "第287章 长夜279");
+  await expect.poll(() => inView(page, "第287章 长夜279"), { message: "第 287 章那一颗不在竖条看得见的那一截里" }).toBe(true);
+  expect(await inView(page, "第1章 入司")).toBe(false);
+  await shoot(page, "4-1440x900-310章收着滚到第287章.png");
+  await page.getByRole("tab", { name: "1 入司", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("入司");
+  await expect.poll(() => inView(page, "第1章 入司"), { message: "换回第 1 章，那一颗没滚进来" }).toBe(true);
+});
+
+/*
+  第 2 步：大纲页卷与章交给竖条的那一份（`VolumesWorkbench.tsx`）：一章一颗「大纲图标 + 章号」、卷和卷之间一道线；「筛选章节」里留着字照样全量（框不进竖条，PLAN 第 0 节第 2 条）。
+*/
+test("大纲：竖条里一章一颗、卷和卷之间一道线；「筛选章节」里留着字收起，竖条照样全量", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto("/");
+  await expect(editor(page)).toBeVisible();
+  await goTo(page, "大纲");
+  const rail = page.getByRole("complementary", { name: "卷与章" });
+  await rail.getByRole("textbox", { name: "筛选章节" }).fill("没有这一章");
+  await expect(rail.getByText("没有对得上的章。").first()).toBeVisible();
+  await sidebarToggle(page, "collapse").click();
+  await expect.poll(() => stripOrder(page)).toEqual(["1", "2", "3", "4", "5", "6", "—", "7", "8"]);
+  await expect(listStrip(page).getByRole("button", { name: "第3章 青绫纸", exact: true })).toBeVisible();
+  await expect(listStrip(page)).toHaveAttribute("aria-label", "侧栏：卷与章");
+});

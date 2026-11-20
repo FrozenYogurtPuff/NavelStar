@@ -32,7 +32,8 @@ import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
 import { ChapterOverview } from "./ChapterOverview";
 import { TURNING_NOTE } from "../atMention";
 import { centerPaneStyle } from "./paneSwap";
-import { LeftRail, RAIL_SCROLL_END } from "./LeftRail";
+import { LeftRail, RAIL_SCROLL_END, useRailInStrip } from "./LeftRail";
+import { firstChar, type StripItem, type StripList } from "../tabs/ListStrip";
 import { firstLiveMark, useLandOnReveal } from "../landing";
 import { DIFF_SIDE } from "../diff";
 import { buildWritingBrief } from "../writingBrief";
@@ -66,6 +67,7 @@ import {
   chapterSiblings,
   positionAfterByPosition,
   beatsInTextOrder,
+  volumeBuckets,
   type VolumeBucket,
 } from "../model";
 import {
@@ -1466,6 +1468,42 @@ function StructureTree({
   };
   const rowActsRef = useRef(rowActs);
   rowActsRef.current = rowActs;
+  /*
+    侧栏收着时那一条竖条（作者 11-21，单子 order-sidebar-strip 第 2 步，`tabs/ListStrip.tsx`）：一章一颗——正文那颗图标 + 章号（没有号写章名头一个字），悬停「第3章 青绫纸」，
+    当前那一章高亮，卷和卷之间一道细线（卷折着照样画它的章：竖条里展不开它）；节拍、绿影、改名框不进（PLAN 1.1）。
+    - 点一章同点章树那一行（`rowActs.select`：切过去、清段落和节拍；别处开着照样弹「开在哪」）。**点当前那一章不做事**：展开时那一下是收 / 开节拍，竖条里看不见节拍，
+      收了要等展开侧栏才发现。调节拍那一阵（`dimmed`）整条按不下去，同展开时整棵树灰着。
+    - 只在收着、这一页是列表栏的主人时算（`useRailInStrip`）。依赖只放书的结构（章、卷那两份）、当前那一章、`dimmed`，不放字数和草稿：作者打字时还是同一份，
+      竖条一行都不画（`structure-tree-renders.test.tsx`）。~~`bucketsWithGhosts`~~：那一份多一组只为影子摆的空「未分卷」，竖条不画影子，用不着。
+  */
+  const inStrip = useRailInStrip();
+  const stripCurrentRef = useRef(currentChapterId);
+  stripCurrentRef.current = currentChapterId;
+  const stripPick = useCallback((id: string) => {
+    if (id === stripCurrentRef.current) return;
+    rowActsRef.current.select(id);
+  }, []);
+  const stripWork = session.planWork;
+  const stripList = useMemo<StripList | undefined>(() => {
+    if (!inStrip) return undefined;
+    const items: StripItem[] = [];
+    for (const bucket of volumeBuckets(stripWork)) {
+      bucket.chapters.forEach((item, at) => {
+        const { number, name } = chapterHeading(stripWork, item.id);
+        items.push({
+          key: item.id,
+          glyph: "railWrite",
+          mark: number !== "" ? number : firstChar(name),
+          title: modelChapterLabel(stripWork, item.id),
+          current: item.id === currentChapterId,
+          breakBefore: at === 0,
+        });
+      });
+    }
+    return { label: "作品结构", items, pick: stripPick, disabled: dimmed };
+    // 只认章、卷那两份（换了一份才重算）：整本书那个对象在别的格子换时（打字、存档回来）这一份不跟着换。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inStrip, stripWork.chapters, stripWork.volumes, currentChapterId, dimmed, stripPick]);
   const latestWork = useRef(session.planWork);
   latestWork.current = session.planWork;
   const rowRecalled = session.liveRecalled !== null;
@@ -1507,7 +1545,7 @@ function StructureTree({
       `transition` 撤了：拖动时每一帧都在改宽度，留着的话栏会追着鼠标慢半拍，手感像在拉
       一根皮筋。
     */}
-    <LeftRail className="flex min-h-0 shrink-0 flex-col border-r border-(color:--c-d8cfc4) bg-(color:--c-f4f0ea)">
+    <LeftRail strip={stripList} className="flex min-h-0 shrink-0 flex-col border-r border-(color:--c-d8cfc4) bg-(color:--c-f4f0ea)">
       <div
         className={`flex items-center justify-between gap-2 pb-3 pl-[18px] pr-[10px] pt-[15px] transition ${
           dimmed ? "pointer-events-none opacity-35" : ""
