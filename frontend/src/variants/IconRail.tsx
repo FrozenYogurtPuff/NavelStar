@@ -124,10 +124,14 @@ export function squeezeCount(deficit: number, step: number, available: number): 
 /**
  * 横着时中间那几组（创作 / 故事计划 / 世界观 / 智能体，连同小标题和分隔线）在整条栏里居中（作者 11-20：「除了返回和侧栏，以及最后的几个按钮，剩下的功能按钮居中放置」，
  * 单子 order-1119-layout-text F 第 1 条）：按**整条栏的中线**（~~书架和右头那一组之间剩下那一块的中线~~：右头那一组宽、书架窄，差约 90px，CONTROL 定整条栏）。
- * 返回那几组往右让多少（那一层的 `marginLeft`）：`bar` 整条栏、`box` 中间那几组那一格（书架和右头那一组之间）、`natural` 那一层多宽；`content` 是看得见的那一截
- * （头一组的分隔线到「协作」那一颗）离那一层左边多远、多宽——那一层头上还有离书架那道空（头一组的 `ml-3`），按整层居中会往右偏半道空（6px），对的是看得见的那一截。
- * **放得下才居中**：居中那一处压到书架那一头或右头那一组（左边越出那一格、右边越出那一格）就 0——贴着书架那一头、留原来那道空（单子 F 补：不为了居中多挪进「更多」，
- * 挪进「更多」只按实在放不下算，`squeezeCount` 照旧）。
+ * 返回那几组往右让多少（那一层的 `marginLeft`）：`bar` 整条栏、`box` 中间那几组那一格（书架和右头那一组之间；宽照**一项都不挪进「更多」时**算，见下）、`natural` 那一层多宽；
+ * `content` 是看得见的那一截（头一组的分隔线到「协作」那一颗）离那一层左边多远、多宽——那一层头上还有离书架那道空（头一组的 `ml-3`），按整层居中会往右偏半道空（6px），
+ * 对的是看得见的那一截。
+ * **放不下时一点点往左滑、不跳**（作者 11-20 看 40243d6 截图：「改成慢慢滑」，单子 F「作者定了」；~~放不下就 0，一下跳到贴书架~~，F 补那一版）：
+ * 左边 = max(贴着书架那一头, min(居中那一处, 贴着右头那一组那一处))——放得下就居中；居中会压到右头那一组就贴着它（留那道空），窗口每窄 1px 跟着往左 1px；
+ * 滑到贴着书架那一头为止（离书架 12）。单子写的是 max(书架右边 + 间距, 居中时的左边)，「贴着右头那一组」那一截是 F 补「中间那一块不压两边」带来的。
+ * 挪进「更多」照旧只按实在放不下算（`squeezeCount`），不为了居中多挪。**宽照一项都不挪时算**：挪进去一项右头那一组窄 58、这一格宽 58，照实际的宽算那几组就往右跳回去
+ * （一路缩窄时左边先减后增）；照一项都不挪算，挪了以后照旧贴着书架那一头（同 `squeezeCount` 只看一项都不挪时差多少、不来回跳）。
  */
 export function centerShift(
   bar: { left: number; right: number },
@@ -136,7 +140,7 @@ export function centerShift(
   content: { lead: number; width: number } = { lead: 0, width: natural },
 ): number {
   const shift = (bar.left + bar.right) / 2 - content.width / 2 - content.lead - box.left;
-  return shift >= 0 && shift + natural <= box.width ? shift : 0;
+  return Math.max(0, Math.min(shift, box.width - natural));
 }
 
 /** 「浮窗」挪进了「更多」时挂点上的记号（`data-rail-float-slot`）：`FloatLauncher` 认它，不画自己那颗按钮，列表从「更多」里那一行点开。 */
@@ -323,7 +327,9 @@ export function IconRail({
         const from = list.getBoundingClientRect().left;
         const head = first.getBoundingClientRect().left;
         const content = { lead: head - from, width: last.getBoundingClientRect().right - head };
-        list.style.marginLeft = `${centerShift(bar, { left: box.getBoundingClientRect().left, width: room }, natural, content)}px`;
+        // 这一格一项都不挪时多宽：现在挪走了 `movedRef` 项，每项让出 `step`（同上面「差多少」那一算）。
+        const roomAsIfNoneMoved = room - movedRef.current * step;
+        list.style.marginLeft = `${centerShift(bar, { left: box.getBoundingClientRect().left, width: roomAsIfNoneMoved }, natural, content)}px`;
       }
     };
     measure();

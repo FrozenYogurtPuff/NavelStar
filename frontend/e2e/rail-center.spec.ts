@@ -12,7 +12,9 @@ import { startSampleWorld, type World } from "./lib/world";
   - 横着（上 / 下）1440×900、开发者模式开 / 关：中间那几组（头一组的分隔线到「协作」）的中点在整条栏的中线 ±2px；书架贴左头、右头那一组贴右头（离栏边都是 12）；
     中间那几组不压两头。竖着（左 / 右）照旧顶头排、不居中（CONTROL 定）。
   - 1000×800（上 / 下，开发者模式开 / 关）：挪进「更多」的不比改之前多（改之前：关着挪历史、设置，开着挪调试、历史、设置——`rail-position.spec.ts` 0cf35b7 那一版的表），
-    挪的照旧是从头数的那几项；中间那几组不压两头；居中放不下时贴着书架那一头、同组和组之间一样空 12（F 补：不为了居中多挪）。
+    挪的照旧是从头数的那几项；中间那几组不压两头；放不下、滑到头了，贴着书架那一头、同组和组之间一样空 12（F 补：不为了居中多挪）。
+  - 放不下时慢慢滑、不跳（作者 11-20 看 40243d6 截图「改成慢慢滑」，单子 F「作者定了」）：从 1440 一路缩到 1000、每 20px 量一次（上 / 下 × 开发者模式开 / 关），
+    中间那几组的左边单调不增、相邻两次差不超过 20px；每一步都不压两头。截图补 1300 / 1250 / 1200 宽（再加 1100，看得出滑到半路）。
   - 「侧栏」：图标栏里没有了；侧栏展开时「收起侧栏」在书名左边，点了收起，「展开侧栏」在最左那一组标签栏的最左头（折叠按钮左边）、焦点跟过去，回车展开、按钮回到书名左边。
     四个位置都收得起、展得开。互换以后还在摆在左边的那一组上；左组最小化时在那一条竖条最上面。
   截图（单子 F 第 5 条）：1440×900 上方位置侧栏展开 / 收起各一张、1000×800 挪进「更多」一张（「更多」打开）、左侧位置一张。
@@ -152,7 +154,7 @@ test("横着（上 / 下）1440×900、开发者模式开 / 关：中间那几�
   }
 });
 
-test("1000×800（上 / 下，开发者模式开 / 关）：挪进「更多」的不比改之前多、照旧从头数；中间那几组不压两头；居中放不下时贴着书架那一头、空一道组间距", async ({ page }) => {
+test("1000×800（上 / 下，开发者模式开 / 关）：挪进「更多」的不比改之前多、照旧从头数；中间那几组不压两头；放不下、滑到头了贴着书架那一头、空一道组间距", async ({ page }) => {
   test.setTimeout(180_000);
   // 改之前（0cf35b7，图标栏里还有「侧栏」）1000 宽挪的（`rail-position.spec.ts` 那张表）。
   const before: Record<"on" | "off", number> = { off: 2, on: 3 };
@@ -171,10 +173,8 @@ test("1000×800（上 / 下，开发者模式开 / 关）：挪进「更多」�
       expect(g.middle.left, `${where}：中间那几组压着书架`).toBeGreaterThanOrEqual(g.shelf.right + GROUP_GAP - 0.5);
       expect(g.middle.right, `${where}：中间那几组压着右头那一组`).toBeLessThanOrEqual(g.bottomEdge + 0.5);
       expect(g.scrolls, `${where}：中间那几组在横着滚`).toBe(false);
-      // 要么居中（放得下），要么贴着书架那一头、空一道组间距（放不下，F 补）——不停在半路。
-      const centered = Math.abs(centerX(g.middle) - centerX(g.bar)) <= 2;
-      const snug = Math.abs(g.middle.left - g.shelf.right - GROUP_GAP) <= 1;
-      expect(centered || snug, `${where}：中间那几组既没居中也没贴着书架（左 ${g.middle.left}，书架右 ${g.shelf.right}）`).toBe(true);
+      // 1000 宽放不下、滑到头了：贴着书架那一头、空一道组间距。~~要么居中要么贴书架、不停在半路~~（F 补那一版）——作者 11-20 改成慢慢滑，半路那几种在下面那一条。
+      expect(Math.abs(g.middle.left - g.shelf.right - GROUP_GAP), `${where}：没贴着书架（左 ${g.middle.left}，书架右 ${g.shelf.right}）`).toBeLessThanOrEqual(1);
       if (position === "top" && !developer) {
         await more(page).click();
         await expect(page.locator("[data-rail-more-menu]")).toBeVisible();
@@ -258,4 +258,52 @@ test("「侧栏」不在图标栏里；展开时在书名左边，收起后在�
   await swapped.click();
   await expect(listColumn(page)).toBeVisible();
   await expect(sidebarToggle(page, "collapse")).toBeVisible();
+});
+
+test("放不下时慢慢滑、不跳：从 1440 一路缩到 1000、每 20px 量一次，中间那几组的左边单调不增、相邻两次差不超过 20px，每一步都不压两头；1440 居中、1000 贴着书架", async ({ page }) => {
+  test.setTimeout(240_000);
+  const STEP = 20;
+  const widths = Array.from({ length: (1440 - 1000) / STEP + 1 }, (_, index) => 1440 - index * STEP);
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.goto("/");
+  for (const developer of [false, true]) {
+    await setDeveloper(page, developer);
+    for (const position of ["top", "bottom"] as const) {
+      await page.setViewportSize({ width: 1440, height: 800 });
+      await putRail(page, position);
+      const lefts: { width: number; left: number }[] = [];
+      for (const width of widths) {
+        const where = `图标栏在${LABEL[position]} ${width}×800 开发者模式${developer ? "开" : "关"}`;
+        // 不刷新：窗口一点点变窄，图标栏跟着量（`ResizeObserver`），同作者拖窗口边。
+        await page.setViewportSize({ width, height: 800 });
+        await settle(page);
+        const g = await geometry(page);
+        expect(g.middle.left, `${where}：中间那几组压着书架`).toBeGreaterThanOrEqual(g.shelf.right + GROUP_GAP - 0.5);
+        expect(g.middle.right, `${where}：中间那几组压着右头那一组`).toBeLessThanOrEqual(g.bottomEdge + 0.5);
+        const previous = lefts.at(-1);
+        if (previous !== undefined) {
+          expect(g.middle.left, `${where}：比 ${previous.width} 宽时往右挪了（${previous.left} → ${g.middle.left}）`).toBeLessThanOrEqual(previous.left + 0.5);
+          expect(previous.left - g.middle.left, `${where}：比 ${previous.width} 宽时一下挪了 ${previous.left - g.middle.left}px`).toBeLessThanOrEqual(STEP + 0.5);
+        }
+        lefts.push({ width, left: g.middle.left });
+        if (width === 1440) expect(Math.abs(centerX(g.middle) - centerX(g.bar)), `${where}：没居中`).toBeLessThanOrEqual(2);
+        if (width === 1000) expect(Math.abs(g.middle.left - g.shelf.right - GROUP_GAP), `${where}：滑到头了没贴着书架`).toBeLessThanOrEqual(1);
+      }
+      // 真在滑：1440 到 1000 之间左边动过不止一次（不是一直居中、最后一下跳过去）。
+      const moves = lefts.slice(1).filter((one, index) => lefts[index].left - one.left > 0.5).length;
+      expect(moves, `图标栏在${LABEL[position]} 开发者模式${developer ? "开" : "关"}：左边只动了 ${moves} 次`).toBeGreaterThan(3);
+    }
+  }
+  // 截图（单子 F「作者定了」）：1300 / 1250 / 1200 宽，再加 1100（滑到半路）；开发者模式关、开各一组，图标栏在上。
+  for (const developer of [false, true]) {
+    await setDeveloper(page, developer);
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await putRail(page, "top");
+    for (const width of developer ? [1300, 1250, 1200] : [1300, 1250, 1200, 1100]) {
+      await page.setViewportSize({ width, height: 800 });
+      await settle(page);
+      await page.mouse.move(width / 2, 600);
+      await shoot(page, `5-${width}x800-顶部-开发者模式${developer ? "开" : "关"}.png`);
+    }
+  }
 });

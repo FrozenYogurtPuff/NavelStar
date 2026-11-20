@@ -57,11 +57,30 @@ describe("centerShift", () => {
     expect(box.left + centerShift(bar, box, 688) + content.lead + content.width / 2).toBe(726);
   });
 
-  it("居中会压到右头那一组（右边越出那一格）：不居中、贴着书架那一头（0）", () => {
-    // 中线 720，自然宽 1000：居中要摆在 [220, 1220)，越过 1180。
-    expect(centerShift(bar, box, 1000)).toBe(0);
-    // 刚好贴着右头那一组还算放得下。
+  /*
+    ~~居中会压到右头那一组：不居中、贴着书架那一头（0）~~（F 补那一版，一下跳过去）——作者 11-20「改成慢慢滑」（单子 F「作者定了」）：贴着右头那一组往左滑，滑到贴着书架为止。
+  */
+  it("居中会压到右头那一组（右边越出那一格）：往左滑到贴着右头那一组（右边齐那一格右边），不是一下跳到贴着书架", () => {
+    // 中线 720，自然宽 1000：居中要摆在 [220, 1220)，越过 1180——贴着右头那一组：[180, 1180)。
+    expect(centerShift(bar, box, 1000)).toBe(100);
+    // 刚好贴着右头那一组：还是居中那一处。
     expect(centerShift(bar, box, 920)).toBe(720 - 460 - 80);
+  });
+
+  it("窗口一点点变窄：那几组的左边一点点往左（单调不增、每窄 1px 最多挪 1px），不跳；滑到贴着书架为止", () => {
+    const natural = 688;
+    const content = { lead: 13, width: 674 };
+    // 书架那一头占到 68，右头那一组 239 宽、离栏右边 12、离中间那一格 12：中间那一格 [68, W − 263)。
+    const leftAt = (width: number) => 68 + centerShift({ left: 0, right: width }, { left: 68, width: width - 263 - 68 }, natural, content);
+    let last = leftAt(1440);
+    for (let width = 1439; width >= 900; width -= 1) {
+      const now = leftAt(width);
+      expect(now, `${width}：往右挪了`).toBeLessThanOrEqual(last);
+      expect(last - now, `${width}：一下挪了 ${last - now}`).toBeLessThanOrEqual(1);
+      last = now;
+    }
+    expect(leftAt(1440) + content.lead + content.width / 2).toBe(720);
+    expect(leftAt(900)).toBe(68);
   });
 
   it("居中会压到书架那一头（左边越出那一格）：也贴着书架那一头", () => {
