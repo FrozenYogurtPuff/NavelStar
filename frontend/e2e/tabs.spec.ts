@@ -209,6 +209,11 @@ test("开 20 个标签：变窄到最窄再横着滚、当前那个在视野里�
   for (const material of work.materials.slice(1, 3)) await page.locator(`[data-world-list] [data-material-row="${material.id}"]`).click();
   await railItem(page, "历史").click();
   await railItem(page, "设置").click();
+  /*
+    作者 11-20 起图标栏点「设定卡」「参考资料」新开的是列表页（同标签栏 [+]，单子 order-rail-hover 第 4 条；~~开最近看的那一张 / 那一份~~），清单里点头一张卡 / 头一份是那个
+    标签就地落上去、不另开，比原来少两个；图标栏点了开着也照开，再点两下整书视图补上。
+  */
+  for (const label of ["故事线", "大纲"] as const) await railItem(page, label).click();
   const chips = group(page, "left").getByRole("tab");
   const count = await chips.count();
   expect(count).toBeGreaterThanOrEqual(20);

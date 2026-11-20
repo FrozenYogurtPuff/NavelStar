@@ -28,7 +28,7 @@ export type TabKind =
   | "material"
   | "history"
   | "settings"
-  // 调试页（单子 order-debug-mode）：同设置，整个只有一份；开发者模式关着就不开、开着的跟着关（`TabsProvider`）。
+  // 调试页（单子 order-debug-mode）：同设置（~~整个只有一份~~：标签栏 [+]、作者 11-20 起图标栏点了都新开一份）；开发者模式关着就不开、开着的跟着关（`TabsProvider`）。
   | "debug"
   | "collab";
 

@@ -1,7 +1,7 @@
 import { expect, test as base } from "@playwright/test";
 
 import { startGatedWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { railItem, railSwitchTo } from "./lib/nav";
 
 const test = base.extend<{ world: World }>({
   world: async ({}, use) => {
@@ -78,7 +78,8 @@ test("回答到一半换页，放行后第二条提议仍在同一轮", async ({
 
     所以先回世界观页、等那块预览真出来再断：两处一定同时在屏，全页按字找的写法每次都红，不靠时序碰。
   */
-  await railItem(page, "设定卡").click();
+  // 回世界观页那一张卡（~~点图标栏「设定卡」：开最近看的那张~~——作者 11-20 起点了是新开一个列表页，单子 order-rail-hover 第 4 条；回到开着的那一张从悬停那张列表里点）。
+  await railSwitchTo(page, "设定卡");
   await expect(page.locator("[data-live-card-text]")).toContainText("闸前的第一条提议。");
   await expect(row.getByText("闸前的第一条提议。", { exact: true })).toBeVisible();
   await expect(row.getByText("放行后的第二条提议。", { exact: true })).toBeVisible();

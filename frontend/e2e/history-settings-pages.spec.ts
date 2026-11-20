@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { goTo, openHistory, openSettings, rail, railItem, settingsCategory, settingsPage, type RailPage } from "./lib/nav";
+import { goTo, openHistory, openSettings, rail, railItem, railSwitchTo, settingsCategory, settingsPage, type RailPage } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
@@ -150,7 +150,8 @@ test("第 2 节那个例子：正文第 3 章滚到中间 → 本章历史 → �
   await expect(second).toHaveAttribute("aria-expanded", "true");
   await shoot(page, "example-2-本章历史-单项第3章.png");
 
-  await goTo(page, "正文");
+  // 回第 3 章那个正文标签（~~点图标栏「正文」~~：作者 11-20 起点了是新开一个，单子 order-rail-hover 第 4 条；悬停「正文」那张列表里点「3 青绫纸」那一行）。
+  await railSwitchTo(page, "正文", "3 青绫纸");
   await expect(railItem(page, "正文")).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { level: 1 })).toContainText("青绫纸");
   await expect.poll(() => manuscriptScroller(page).evaluate((el) => el.scrollTop), { message: "回到正文没回到原来的位置" }).toBeGreaterThan(middle - 3);
@@ -217,21 +218,26 @@ test("九页之间来回切：每一页回来都是原来的样子（筛选、�
       () => expect(settingsCategory(page, "skills")).toHaveAttribute("aria-current", "page"),
     ],
   ];
-  const visit = async (label: RailPage | "历史" | "设置") => {
-    await railItem(page, label).click();
+  /*
+    头一遍点图标栏开那一页；回去是回到开着的那一个（~~再点图标栏那一颗~~：作者 11-20 起点了是新开一个，单子 order-rail-hover 第 4 条——新开的那一页是缺省的样子；
+    悬停那一颗、点列表里那一行）。
+  */
+  const visit = async (label: RailPage | "历史" | "设置", back: boolean) => {
+    if (back) await railSwitchTo(page, label);
+    else await railItem(page, label).click();
     await expect(railItem(page, label)).toHaveAttribute("aria-current", "page");
   };
   for (const [label, change] of set) {
-    await visit(label);
+    await visit(label, false);
     await change();
   }
   // 倒着、再正着各走一遍：每一页回来都是改过的样子。
   for (const [label, , check] of [...set].reverse()) {
-    await visit(label);
+    await visit(label, true);
     await check();
   }
   for (const [label, , check] of set) {
-    await visit(label);
+    await visit(label, true);
     await check();
   }
 });

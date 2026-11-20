@@ -1,5 +1,5 @@
 import { expect, test as base, type Page } from "@playwright/test";
-import { railItem } from "./lib/nav";
+import { railItem, railSwitchTo } from "./lib/nav";
 import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
 
 /*
@@ -150,7 +150,8 @@ async function tabGaps(page: Page) {
 test("G 标签一块一块分开：开 3 个、开 10 个（变窄、横着滚）相邻两个之间都有空、每一块自己有边、上面两角圆", async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto("/");
-  await railItem(page, "正文").click();
+  // 开书就在正文那一页：~~点图标栏「正文」~~ 作者 11-20 起点了是再新开一个（单子 order-rail-hover 第 4 条），回到开着的那一个。
+  await railSwitchTo(page, "正文");
   const openChapter = async (title: string) => {
     await page.locator("[data-tree-row] [data-chapter-row]", { hasText: title }).first().click();
     await expect(page.getByRole("heading", { level: 1 })).toContainText(title);

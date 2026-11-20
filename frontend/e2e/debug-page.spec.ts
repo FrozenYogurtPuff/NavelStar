@@ -214,9 +214,9 @@ test("设置里开 / 关开发者模式：图标栏「调试」出现在「历�
   await railItem(page, "更多").click();
   await expect(page.locator("[data-rail-more-menu]").getByRole("button", { name: "调试", exact: true })).toHaveAttribute("aria-current", "page");
   await page.keyboard.press("Escape");
-  // 调试只有一份：再点一下还是那一个标签。
+  // ~~调试只有一份：再点一下还是那一个标签~~——作者 11-20「点了直接在当前栏目新建标签页开新标签」（单子 order-rail-hover 第 4 条；挪进「更多」里的那一行同，CONTROL 定）：再点一下再开一份。
   await clickRailPage(page, "调试");
-  await expect(page.getByRole("tab", { name: "调试", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("tab", { name: "调试", exact: true })).toHaveCount(2);
 
   // 回设置关掉：调试那一颗没了（图标栏里、「更多」里都没有），调试标签跟着关。
   await clickRailPage(page, "设置");
