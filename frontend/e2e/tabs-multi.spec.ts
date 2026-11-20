@@ -96,6 +96,8 @@ test("同一章左右各一份：两边都能编辑、一边打字另一边当�
   const LEFT = "【左边打的一句】";
   const RIGHT = "【右边打的一句】";
   await typeAtEnd(page, "left", LEFT);
+  // 先认打进去了、落在末尾（点进另一组那一下没丢字、光标没被另一份清掉）；再认另一份当场跟着变。
+  await expect(editorIn(page, "left")).toContainText(`没有月亮。${LEFT}`);
   await expect(editorIn(page, "right")).toContainText(LEFT);
   // 停一下再打（撤销按停顿分格）。
   await page.waitForTimeout(900);
