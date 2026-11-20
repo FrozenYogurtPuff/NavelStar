@@ -539,6 +539,12 @@ export type CollabThreadProps = {
    * （同换一条对话那一下）。正在回答时外面不加——重挂会把正在跑的那一轮停掉。
    */
   epoch?: number;
+  /**
+   * 这一条对话此刻在**另一个标签**里回答（同一条对话开了两份，作者 11-20 定「能开两份，在答时另一边等着」，单子 order-1119-layout-text「D 第 4 条定了」）：
+   * 这一份发不了（发送键灰着、框上面写「正在另一个标签里回答」；页边卡拟好的那一句、别的入口也不发，`send` 兜底），没有停止键（停止只在发起那一边）。
+   * 那一边答完，外面加一次 `epoch`、这一份重挂重读成完整内容（`VariantAWrite` 的 `CollabTab`）。
+   */
+  answeredElsewhere?: boolean;
   /*
     ~~`onAskContinuation`：判成 `ask` 时问作者一句「接着哪条对话」（设置里那个开关关着时才会走到）~~——单 32（作者 11-10）删掉了「跨章 + 超时」
     整条，判定只剩「接着 / 另起」两种，那个框连同这个口子一起拿掉（`continuation.ts` 头上写了为什么）。
@@ -750,8 +756,12 @@ function PinnedThread({
   globalLock = false,
   draftBook = "",
   draftSlot,
+  answeredElsewhere = false,
 }: CollabThreadProps & { focus: AgentFocus; threadId: string }) {
   const slot = draftSlot ?? threadId;
+  /** 另一个标签在答这一条（`answeredElsewhere`）：`send` 兜底读它（拟好的那一句、别的入口不经过发送键）。 */
+  const answeredElsewhereRef = useRef(answeredElsewhere);
+  answeredElsewhereRef.current = answeredElsewhere;
   const [failure, setFailureState] = useState<ChatFailure | null>(null);
   /**
    * 正在跑的那一句拟好的话（`pendingAsk`）：哪一号、它那一轮开跑了没有。那一轮一停、或者一失败就报结局（`onPendingAskDone`），
@@ -1186,6 +1196,11 @@ function PinnedThread({
         新的那一个、老的那一轮停不了。全自动模式替作者发的那一步排在上一轮收尾之后（`afterAutoRound`），不撞这一道。
       */
       if (roundInFlight.current !== null || runtime.thread.getState().isRunning) {
+        sendRefusal.current = "answering";
+        return false;
+      }
+      // 这一条在另一个标签里回答（同一条对话开了两份，作者 11-20）：同一时间这条对话只有一轮在答，这一份等着，兜底不发（同上面那一道）。
+      if (answeredElsewhereRef.current) {
         sendRefusal.current = "answering";
         return false;
       }
@@ -2483,6 +2498,8 @@ function PinnedThread({
     // 看得见的提示跟着页面走（作者 11-14 · B）；可访问名照旧是上面那一句。
     placeholder,
     contextChips,
+    // 这一条在另一个标签里回答（作者 11-20「在答时另一边等着」）：发送灰着、框上写原因（`Composer` 的 `elsewhere`）。
+    elsewhere: answeredElsewhere,
   };
   /**
    * 停用那一张的**后备版**：告示、「去设置里配」、两个下拉。
@@ -3100,7 +3117,13 @@ function Composer({
   maxStepsText = "",
   onMaxStepsText,
   autoActive = false,
+  elsewhere = false,
 }: {
+  /**
+   * 这一条对话此刻在另一个标签里回答（`CollabThreadProps.answeredElsewhere`，作者 11-20）：发送键灰着、框上面挂一张「正在另一个标签里回答」说清为什么。
+   * 框里照旧能打字（同停用：不是「不许想」），那一边答完这一份重挂，字住在 `chatDrafts.ts` 那一格里、还在。
+   */
+  elsewhere?: boolean;
   /** 框里看得见的提示（跟着页面走，作者 11-14 · B）；不给 = `${label}…`。可访问名照旧是 `label`。 */
   placeholder?: string;
   /** 引用条上面那一排上下文标签（作者 11-14 · B，`CollabThreadProps.contextChips`）。 */
@@ -3226,8 +3249,9 @@ function Composer({
   // 停用着当然也送不出去（`disabledReason`）——**加在这一条上，不另起一道闸**：发送键的
   // `disabled` 和 Enter 读的是同一个 `sendable`，另写一份迟早变成「按钮灰着、回车还能发」。
   // 自动模式跑着（`autoActive`）也送不出去：作者「运行期间不能干预」（作者 10-21），同一条 `sendable` 上加，不另起一道闸。
+  // 另一个标签在答这一条（`elsewhere`，作者 11-20「在答时另一边等着」）：同一条 `sendable` 上加。
   const sendable =
-    disabledReason === null && !running && !waiting && !autoActive && text.trim() !== "";
+    disabledReason === null && !running && !waiting && !autoActive && !elsewhere && text.trim() !== "";
   const submit = () => {
     if (!sendable) return;
     const trimmed = text.trim();
@@ -3426,6 +3450,12 @@ function Composer({
         <div className="mb-2 flex flex-col gap-2">
           <Notice title={COLLAB_DISABLED_TITLE}>{disabledReason}</Notice>
           {onOpenSettings !== undefined && <SettingsLink onClick={onOpenSettings} />}
+        </div>
+      )}
+      {/* 另一个标签在答这一条（作者 11-20）：同停用那一张，画在这条栏自己里面——「为什么按不下去」和「按不下去的那颗」在同一眼里。 */}
+      {elsewhere && disabledReason === null && (
+        <div data-answered-elsewhere="" className="mb-2">
+          <Notice title={ANSWERED_ELSEWHERE_TITLE}>{ANSWERED_ELSEWHERE_TEXT}</Notice>
         </div>
       )}
       {/* 上下文那一排标签（作者 11-14 · B）：框里最上面一样东西、引用条上面——说的是「这一轮带着什么」，比「这一句引了哪一段」更靠前。 */}
@@ -3645,6 +3675,9 @@ function Composer({
  * 两处写两遍的话，改一处就有两句不一样的「暂时停用」。
  */
 export const COLLAB_DISABLED_TITLE = "对话暂时停用";
+/** 同一条对话开了两份、另一个标签正在回答（作者 11-20「能开两份，在答时另一边等着」）：这一份框上那一张。 */
+export const ANSWERED_ELSEWHERE_TITLE = "正在另一个标签里回答";
+export const ANSWERED_ELSEWHERE_TEXT = "答完后这里会自动显示完整回答，到时再发送。";
 
 /**
  * 「去设置里配」。停用态里通向作者**点进来的那个目的**的唯一一条路，所以它跟着告示走

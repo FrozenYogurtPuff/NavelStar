@@ -4,8 +4,8 @@
  * - 一个标签 = 一个具体的「地方」（`TabPlace`：哪一种页 + 哪一个东西）+ 一个 id。「同一个页面」按 `kind + target` 认（`placeKey`）：正文按章、设定卡按每张卡 /
  *   每条关系（`concept:id` / `relation:id`）、参考资料按每份、历史 · 单项按每项；整书视图（故事线、大纲、时间轴、时序图、历史 · 全书、设置）`target` 是 `null`。
  * - **同一个页面可以开好几个**（作者 11-19「允许同一个页面多开，取消之前的移动策略等」，单子 order-1119-layout-text D 第 1 条）：两组里都能有、同一组里也能有好几个，
- *   各记各的（标签 id 不同，页记忆、导航快照都按 id）。~~同一个页面只有一份；在另一组开着就把那个标签挪过来~~（作者 11-15 标签页第 1 节）。只剩协作的一条对话还是一份
- *   （`singleCopy`：第 4 条「同一条协作对话开两份」等 CONTROL 定）。
+ *   各记各的（标签 id 不同，页记忆、导航快照都按 id）。~~同一个页面只有一份；在另一组开着就把那个标签挪过来~~（作者 11-15 标签页第 1 节）。协作的一条对话也一样
+ *   （作者 11-20 定「能开两份，在答时另一边等着」，单子「D 第 4 条定了」；在答时另一边等着那一半在协作格那一头，`CollabDock` 的 `useAnsweredElsewhere`）。
  * - 「刚操作的那一组」（`focus`）：最后点过 / 打过字的那一组；图标栏、↗、「此卡历史」这类入口都开在这一组（`openPlace` 不给 `side` 就是它）。
  * - 要开的页面已经开着：作者点出来的那几条先弹一个小列表（开着的每一个 +「新建页面」，`TabsProvider` 的 `OpenCopies`）；不经手的那几条（live 落点、协作那几下）切到开着的那一个、
  *   不挪（`openPlace`）。
@@ -83,14 +83,6 @@ export function placeKey(place: TabPlace): string {
 }
 
 export const samePlace = (a: TabPlace, b: TabPlace): boolean => placeKey(a) === placeKey(b);
-
-/**
- * 这个地方只许开一份（文件头「同一个页面可以开好几个」的例外）：协作的一条对话。一轮回答的流只走发起那个标签那一份协作格（回包断开就是停止，`CollabDock` 文件头），
- * 对话那一格是一个常驻节点、同一时间只挂在一处，两个标签同时看不到同一条流（单子 D 第 4 条，fe 11-20 报 CONTROL 先评估、等定）。协作主页、新对话本来就一个标签一份。
- */
-export function singleCopy(place: TabPlace): boolean {
-  return collabTarget(place)?.kind === "thread";
-}
 
 /** 这个地方开着的每一个标签：左组、右组按先后，再浮窗里的（`side` 是 `null`）。没开是空的。 */
 export function copiesOf(state: TabsState, place: TabPlace): { side: GroupSide | null; tab: Tab }[] {
@@ -181,22 +173,20 @@ export function openPlace(state: TabsState, place: TabPlace, side: GroupSide = s
 }
 
 /**
- * 在 `side` 那一组新开一个标签放在当前标签右边、切过去（小列表最下面「新建页面」、标签栏 [+]，单子 D 第 2、5 条）：开着也照开（多开）。只许一份的（`singleCopy`）
- * 开着就切过去。那一组变成刚操作的、最小化着的话还原。
+ * 在 `side` 那一组新开一个标签放在当前标签右边、切过去（小列表最下面「新建页面」、标签栏 [+]，单子 D 第 2、5 条）：开着也照开（多开）。
+ * 那一组变成刚操作的、最小化着的话还原。~~只许一份的（协作的一条对话）开着就切过去~~：作者 11-20 定同一条对话也能开两份（单子「D 第 4 条定了」）。
  */
 export function openNewPlace(state: TabsState, place: TabPlace, side: GroupSide = state.focus): TabsState {
-  if (singleCopy(place) && copiesOf(state, place).length > 0) return openPlace(state, place, side);
   const tab: Tab = { ...place, id: `t${state.seq}` };
   return { ...state, seq: state.seq + 1, focus: side, floatFocus: null, [side]: { tabs: insertAfterActive(state[side], tab), active: tab.id, minimized: false } };
 }
 
 /**
  * 一个标签就地换成另一个地方（不新开）：只给「还没落到哪一个东西上」的那种（`target` 为 `null`）用——空书上建出第一章、设定卡页还没选卡时选了一张。
- * 只许一份的（`singleCopy`）别处已经开着就不换（交回原样，由 `openPlace` 去切过去）；~~别处开着那个地方就不换~~（多开以后别的都照换）。
+ * ~~别处已经开着那个地方就不换~~（只有一份那时候）：多开以后照换。
  */
 export function retargetTab(state: TabsState, id: string, place: TabPlace): TabsState {
   if (locateTab(state, id) === null) return state;
-  if (singleCopy(place) && copiesOf(state, place).length > 0) return state;
   // 浮窗里的整页标签也照这样就地换（第三期：浮窗里的历史换一项、协作换一条对话）。
   return updateTab(state, id, () => ({ ...place, id }));
 }
@@ -303,7 +293,8 @@ export function openCollabHome(state: TabsState): TabsState {
 
 /**
  * 在一个协作标签里打开一条对话（主页里点一行，单子 5.1「点主页里的一条：在当前这个标签里打开那个对话」）：这个标签就地变成那条对话；那条对话已经在别的标签开着
- * （一条对话只开一份，`singleCopy`），就切到那个标签（不挪，作者 11-19「取消之前的移动策略」；~~挪到这个标签右边~~），这个标签不动。
+ * 就切到那个标签（不挪，作者 11-19「取消之前的移动策略」；~~挪到这个标签右边~~），这个标签不动——这是不经手的那一路（程序里调）；作者在主页里点的、那一条别处开着，
+ * 先弹小列表（`TabsProvider` 的 `askThread`：挑开着的切过去，「新建页面」这个主页就地变成那一条，同一条对话开两份，作者 11-20）。
  */
 export function enterThread(state: TabsState, tabId: string, threadId: string, label?: string): TabsState {
   const at = findTab(state, tabId);
@@ -438,7 +429,7 @@ export function floatInTab(state: TabsState, id: string, side: GroupSide, index:
 
 /**
  * 浮窗里一张卡拖到标签栏、松手在 `side` 那一组第 `index` 个位置：换成那一页的标签、新开一个插在那里（卡 → 地方的换算在 `floatTabs.ts`）。那一页已经开着也照开
- * （多开，作者 11-19；~~开着就挪那个过来，不开第二份~~）——拖到哪儿就是要它在哪儿。卡换算出来的没有协作对话，`singleCopy` 碰不到这里。
+ * （多开，作者 11-19；~~开着就挪那个过来，不开第二份~~）——拖到哪儿就是要它在哪儿。
  */
 export function placeInAt(state: TabsState, place: TabPlace, side: GroupSide, index: number): TabsState {
   const tab: Tab = { ...place, id: `t${state.seq}` };
@@ -533,13 +524,12 @@ const KINDS: readonly TabKind[] = ["write", "tree", "volumes", "timeline", "chro
 
 /**
  * 读回存着的那一份（单子第 1 节「重新打开这本书」）：形状不对整份不要（交 `null`，照新书摆）；书里已经没有的章 / 卡对应的标签跳过
- * （`exists` 说这个地方还在不在）；同一个页面开着好几个照样都读回来（多开，作者 11-19），只许一份的（`singleCopy`，协作的一条对话）重复了只留第一个；
+ * （`exists` 说这个地方还在不在）；同一个页面开着好几个照样都读回来（多开，作者 11-19；协作的一条对话也是，作者 11-20）；同一个 id 只认头一次；
  * 当前标签没了就落到第一个；两组都最小化了就都还原。
  */
 export function parseTabs(raw: unknown, exists: (place: TabPlace) => boolean): TabsState | null {
   if (typeof raw !== "object" || raw === null) return null;
   const value = raw as Record<string, unknown>;
-  const seen = new Set<string>();
   let seq = typeof value.seq === "number" && Number.isInteger(value.seq) && value.seq >= 0 ? value.seq : 0;
   /** 同一个 id 只认头一次（两组、浮窗里那几个合起来认；拿来认标签的就是它）。 */
   const ids = new Set<string>();
@@ -553,8 +543,7 @@ export function parseTabs(raw: unknown, exists: (place: TabPlace) => boolean): T
       // ~~协作只有一个、`target` 是 `null`~~（第一期）：第二期起协作分主页 / 对话 / 新对话（`collabTarget`），第一期存下的那个读成主页。
       const legacyCollab = tab.kind === "collab" && tab.target === null;
       const place: TabPlace = { kind: tab.kind as TabKind, target: legacyCollab ? `home:${tab.id}` : (tab.target as string | null) };
-      if ((singleCopy(place) && seen.has(placeKey(place))) || ids.has(tab.id) || !exists(place)) continue;
-      seen.add(placeKey(place));
+      if (ids.has(tab.id) || !exists(place)) continue;
       ids.add(tab.id);
       tabs.push(typeof tab.label === "string" && place.kind === "collab" ? { ...place, id: tab.id, label: tab.label } : { ...place, id: tab.id });
       const number = /^t(\d+)$/.exec(tab.id);

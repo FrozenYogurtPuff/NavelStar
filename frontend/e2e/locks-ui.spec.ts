@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeTextRounds, startDecideWorld, startSampleWorld, type World } from "./lib/world";
-import { openChapterInTree, railItem } from "./lib/nav";
+import { openChapterInTree, pickOpenCopy, railItem } from "./lib/nav";
 
 /**
  * 锁定（作者 10-21：「可以对卷、章节、节拍落锁，可以对故事计划落锁，可以对时间轴落锁，可以对卡片整体或某个版本落锁，可以对参考资料落锁。落锁后ai工具
@@ -226,6 +226,8 @@ sampleTest("卡 → 版本：列表里锁上「沈砚」，单编页抬头、两
   const openCard = async (id: string) => {
     await railItem(page, "设定卡").click();
     await list.locator(`[data-setting-row="${id}"]`).click();
+    // 刷新以后再点一遍：这张卡的标签还开着（作者 11-19 多开，单子 order-1119-layout-text D 第 2 条：点到已经开着的弹小列表，点头一行切过去，`pickOpenCopy`）。
+    await pickOpenCopy(page);
     /*
       等这张卡那个标签切过去、版本轴换成这张卡的再数要不要展开（每张卡一个标签，作者 11-15 批的标签页）。~~点完马上数~~：数到的是上一张卡那条轴（CONTROL
       整门槛 @71a6303）。~~等 `card_version:<id>:origin` 那颗锁挂上就算~~：点一行原来是先换会话、下一拍才切标签，中间那一段上一个标签那一页就画着这张卡、

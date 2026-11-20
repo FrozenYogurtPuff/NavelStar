@@ -166,6 +166,22 @@ export function useCollabInstance(): CollabInstance {
   return useContext(InstanceContext);
 }
 
+/** 正在回答 / 全自动在跑的那几份（按那一份的钥匙，`CollabDock` 的 `running`）。 */
+const RunningByKey = createContext<ReadonlyMap<string, CollabRunning>>(new Map());
+
+/**
+ * 这一条对话此刻在**另一份**协作格里回答（同一条对话开了两份，作者 11-20 定「能开两份，在答时另一边等着」，单子 order-1119-layout-text「D 第 4 条定了」）：
+ * 别的钥匙那一份报着在答这一条。自己这一份在答不算；关掉了标签、在后台答的那一份被这个标签接回去（`bound`）以后它就是自己这一份，也不算——那时候这一份看到的就是正在吐的字。
+ * 外面没包 `CollabDock` / 没挂标签页那一层：`false`。
+ */
+export function useAnsweredElsewhere(threadId: string | null): boolean {
+  const running = useContext(RunningByKey);
+  const { key, tabId } = useContext(InstanceContext);
+  if (threadId === null || tabId === null) return false;
+  for (const [other, run] of running) if (other !== key && run.threadId === threadId) return true;
+  return false;
+}
+
 /** 一份协作格那两个常驻节点 + 交出去之前记下的滚动位置 + 被几个空位置领着。 */
 type Host = { paneHost: HTMLElement; composerHost: HTMLElement; scroll: Map<string, number>; slots: number };
 
@@ -472,6 +488,7 @@ export function CollabDock({ body, head, bar, children }: { body: ReactNode; hea
   );
   return (
     <HostsContext.Provider value={hosts}>
+      <RunningByKey.Provider value={running}>
       <AnsweringThreads.Provider value={answering}>
       <DockContext.Provider value={outerDock}>
         <div
@@ -518,6 +535,7 @@ export function CollabDock({ body, head, bar, children }: { body: ReactNode; hea
         ))}
       </DockContext.Provider>
       </AnsweringThreads.Provider>
+      </RunningByKey.Provider>
     </HostsContext.Provider>
   );
 }

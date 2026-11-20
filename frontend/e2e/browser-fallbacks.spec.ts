@@ -4,7 +4,7 @@ import { expect, test as base, type Page } from "@playwright/test";
 import { withIndent, withoutEachLine, withoutScrollEnd } from "./lib/browserFallbacks";
 import { readChapterTextFromDisk } from "./lib/db";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { pickOpenCopy, railItem } from "./lib/nav";
 
 /**
  * 浏览器支持按「caniuse 全球完整支持 ≥ 95%，不到就特性检测 + 兜底」补齐的那几处（作者 10-20：「验证下现在用的特性是否在 caniuse >= 95%
@@ -119,6 +119,8 @@ const saveStatus = (page: Page) => page.locator("[data-book-title-row]").getByTe
 
 async function openChapter(page: Page, title: string) {
   await page.getByRole("complementary").first().getByText(title, { exact: true }).first().click();
+  // 那一章已经开着（作者 11-19 多开）：小列表点头一行切过去（同从前）。
+  await pickOpenCopy(page);
   await expect(editor(page)).toBeVisible();
 }
 

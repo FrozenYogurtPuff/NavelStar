@@ -68,6 +68,26 @@ describe("入口报一声：只在派发作者那一下时算", () => {
     expect(takeOpenRequest(performance.now() + GESTURE_WINDOW + 1)).toBeNull();
   });
 
+  it("报了没人认领（那一下没换到哪，点的是眼前这一章那一行）：作者再点一下（这一下不报，提议卡 ↗ 进预览），认领不到上一下那一声", () => {
+    const row = button();
+    row.addEventListener("click", () => noteOpenRequest());
+    const preview = button("在正文里看这一处");
+    fireEvent.click(row);
+    fireEvent.click(preview);
+    expect(takeOpenRequest()).toBeNull();
+    // 再点一下报的那一声照旧认领得到、贴着的是这一下点的那一个。
+    fireEvent.click(row);
+    expect(takeOpenRequest()?.anchor).toBe(row);
+  });
+
+  it("报了没人认领：到下一个任务作废，不留给后面程序里换的那一处（live 落点……）", async () => {
+    const row = button();
+    row.addEventListener("click", () => noteOpenRequest());
+    fireEvent.click(row);
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    expect(takeOpenRequest()).toBeNull();
+  });
+
   it("有人 stopPropagation（冒不上来清不掉）：下一个任务也清掉，不一直把后面程序里的调用算成作者点的", async () => {
     const row = button();
     row.addEventListener("click", (event) => event.stopPropagation());

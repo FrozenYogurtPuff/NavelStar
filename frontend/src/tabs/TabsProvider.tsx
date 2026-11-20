@@ -48,7 +48,6 @@ import {
   restoreGroup,
   retargetTab,
   samePlace,
-  singleCopy,
   swapGroups,
   switchToTab,
   type GroupSide,
@@ -62,7 +61,7 @@ import { buildNarrativeOrder } from "../model";
 import type { Work } from "../types";
 import { navForPlace, navOnSwitch, placeExists, placeOfNav, tabFullTitle } from "./tabPlaces";
 import { threadTitleNow, useThreadTitlesVersion } from "../agent/threadTitles";
-import { takeOpenRequest, watchGestures, type Gesture } from "./lastGesture";
+import { noteOpenRequest, takeOpenRequest, watchGestures, type Gesture } from "./lastGesture";
 import { OpenCopiesMenu, type OpenCopy } from "./OpenCopiesMenu";
 
 /**
@@ -244,6 +243,8 @@ type CopiesRequest = {
   /** 「新建页面」开出来的那一个接谁的记忆（同一种页：列表栏那一截跟过去，`inheritMemory`）。 */
   from: string | null;
   anchor: Gesture;
+  /** 协作的一条对话：标签上记的那一句（主页里点一条时带着的；「新建页面」就地变过去时记上，`labelThread`）。 */
+  label?: string;
 };
 
 function storage(): Storage | null {
@@ -417,13 +418,13 @@ export function TabsProvider({ children }: { children: ReactNode }) {
   useEffect(() => watchGestures(), []);
   /**
    * 要开的这一处已经开着、而且是作者点了一下要开它（入口报过一声，`lastGesture.ts`）：交回那一下手（该弹小列表）；不然 `null`（照 `openPlace` 切过去 / 新开）。
-   * 只许一份的（`singleCopy`）不弹。**整书视图（`target` 是 `null`：故事线、大纲、时间轴、时序图、全书历史、设置……）不弹**，同图标栏换到那一页（切到开着的那一个）：
+   * **整书视图（`target` 是 `null`：故事线、大纲、时间轴、时序图、全书历史、设置……）不弹**，同图标栏换到那一页（切到开着的那一个）：
    * 弹的是「那一样东西已经开着」——某一章、某一张卡 / 一条关系、某一份资料、某一项的历史（fe 定，报告的入口表里写）。
    * 报过的那一声每换一处都认领掉（开着没开着都是）：一下点击只换一次页，后面不经手的那几下不借它的名。
    */
   const askAbout = useCallback((held: TabsState, place: TabPlace): Gesture | null => {
     const asked = takeOpenRequest();
-    if (asked === null || place.target === null || singleCopy(place) || copiesOf(held, place).length === 0) return null;
+    if (asked === null || place.target === null || copiesOf(held, place).length === 0) return null;
     return asked;
   }, []);
 
@@ -777,6 +778,23 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     commit(next);
   }, [developer, commit, dropGone]);
 
+  /**
+   * 协作主页里点一条（「回到正在说的那一条」、对话管理「在侧栏打开」同）、那一条已经在别的标签开着、是作者点的（作者 11-20 定同一条对话能开两份，单子 order-1119-layout-text
+   * 「D 第 4 条定了」）：贴着点的那一行弹小列表——挑开着的那一个就切过去，「新建页面」是这个主页就地变成那一条（同那一条没开着时，`retarget`）。弹了交回 `true`。
+   * ~~那一条开着就挪过来 / 切过去~~（一条对话只开一份那时候）。
+   */
+  const askThread = useCallback(
+    (tabId: string, side: GroupSide, threadId: string, label?: string): boolean => {
+      noteOpenRequest();
+      const place = threadPlace(threadId);
+      const asked = askAbout(stateRef.current, place);
+      if (asked === null) return false;
+      setCopiesRequest({ place, side, nav: null, retarget: tabId, from: tabId, anchor: asked, label });
+      return true;
+    },
+    [askAbout],
+  );
+
   const collabApi = useMemo<CollabApi>(() => {
     // 看得见的那个协作标签（主页也算）：这几下改的是它（~~`liveCollabOf`~~：主页不跟 live 以后，从主页点一条要改的还是这个主页标签）。
     const live = () => visibleCollabOf(stateRef.current, shownRef.current);
@@ -787,7 +805,9 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       openNew: (what, side) => commit(openPlace(stateRef.current, nextCollabPlace(stateRef.current, what), side ?? collabSide())),
       enterThread: (threadId, label) => {
         const at = live();
-        if (at !== null) commit(enterThread(stateRef.current, at.tab.id, threadId, label));
+        if (at === null) return;
+        if (askThread(at.tab.id, at.side ?? stateRef.current.focus, threadId, label)) return;
+        commit(enterThread(stateRef.current, at.tab.id, threadId, label));
       },
       backHome: () => {
         const at = live();
@@ -816,7 +836,7 @@ export function TabsProvider({ children }: { children: ReactNode }) {
         commit(label === undefined ? opened : labelThread(opened, threadId, label));
       },
     };
-  }, [commit]);
+  }, [commit, askThread]);
 
   /** 每个协作标签那一份（`collabFor`），同一个标签拿到的是同一份（它在 effect 依赖里）。 */
   const collabForCache = useRef(new Map<string, CollabApi>());
@@ -844,7 +864,10 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       const made: CollabApi = {
         openHome: collabApi.openHome,
         openNew: (what, at) => commitFrom(openPlace(stateRef.current, nextCollabPlace(stateRef.current, what), at ?? side())),
-        enterThread: (threadId, label) => on((state, id) => enterThread(state, id, threadId, label)),
+        enterThread: (threadId, label) => {
+          if (exists() && askThread(tabId, side(), threadId, label)) return;
+          on((state, id) => enterThread(state, id, threadId, label));
+        },
         backHome: () => on(collabBackHome),
         toDraft: () => on(collabToDraft),
         openThread: (threadId, label) => {
@@ -863,7 +886,7 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       collabForCache.current.set(tabId, made);
       return made;
     },
-    [collabApi, commit, inheritMemory],
+    [collabApi, commit, inheritMemory, askThread],
   );
 
   /*
@@ -887,8 +910,12 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     const held = stateRef.current;
     const before = focusedTab(held);
     const inPlace = request.retarget !== null && locateTab(held, request.retarget) !== null;
-    const next = inPlace && request.retarget !== null ? retargetTab(held, request.retarget, request.place) : openNewPlace(held, request.place, request.side);
-    const landed = focusedTab(next);
+    // 落到哪一个：就地改指的就是那一个，新开的是 `t<seq>`（`openNewPlace` 照 `seq` 发）。~~认刚操作的那一个~~：协作主页那一下就地变过去时，刚操作的不一定是它。
+    const landedId = inPlace && request.retarget !== null ? request.retarget : `t${held.seq}`;
+    let next = inPlace && request.retarget !== null ? retargetTab(held, request.retarget, request.place) : openNewPlace(held, request.place, request.side);
+    const thread = collabTarget(request.place);
+    if (request.label !== undefined && thread?.kind === "thread") next = labelThread(next, thread.threadId, request.label);
+    const landed = locateTab(next, landedId);
     if (landed === null || next === held) return;
     if (request.nav !== null && landed.kind !== "collab") keepNav(landed.id, request.nav);
     if (request.from !== null && request.from !== landed.id) inheritMemory(request.from, landed.id);

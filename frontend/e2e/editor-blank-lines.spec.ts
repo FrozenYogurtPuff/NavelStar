@@ -1,7 +1,7 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readChapterTextFromDisk } from "./lib/db";
 import { startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { pickOpenCopy, railItem } from "./lib/nav";
 
 /**
  * 屏幕上空几行，书里就存几行（单子 order-fe-editor-r 第一条；exp 11-04 审 main 355586f 的 R1）。
@@ -38,6 +38,8 @@ const saveStatus = (page: Page): Locator => page.locator("[data-book-title-row]"
 
 async function openChapter(page: Page, title: string) {
   await page.getByRole("complementary").first().getByText(title, { exact: true }).first().click();
+  // 换走再换回来、刷新以后标签记录摆回来的：那一章开着（作者 11-19 多开，单子 order-1119-layout-text D 第 2 条：点到已经开着的弹小列表，点头一行切过去，`pickOpenCopy`）。
+  await pickOpenCopy(page);
   await expect(editor(page)).toBeVisible();
 }
 

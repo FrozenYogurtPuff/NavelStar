@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import { pickOpenCopy } from "./nav";
 
 /**
  * 开页那一下「上次开着哪条」落定了（EXP-BATCH13 单 32：刷新、重开书以后回到原来开着的那一条，`GET /agent/open-thread`）。
@@ -32,8 +33,11 @@ export async function backToDirectory(page: Page, sidebar: Locator): Promise<voi
   if (await live.isVisible()) await sidebar.getByRole("button", { name: "列表", exact: true }).click();
 }
 
-/** 从目录点进一条：先回到目录（`backToDirectory`），再点那一行。 */
+/**
+ * 从目录点进一条：先回到目录（`backToDirectory`），再点那一行。那一条在别的标签开着（作者 11-20 同一条对话能开两份）：弹小列表，点头一行切过去（`pickOpenCopy`，同从前）。
+ */
 export async function enterFromDirectory(page: Page, sidebar: Locator, row: Locator): Promise<void> {
   await backToDirectory(page, sidebar);
   await row.click();
+  await pickOpenCopy(page);
 }

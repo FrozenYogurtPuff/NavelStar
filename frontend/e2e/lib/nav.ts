@@ -128,13 +128,14 @@ export async function leaveHistory(page: Page): Promise<void> {
 
 /**
  * 在章树里打开某一章（先在正文那一页）。作者 11-15 批的标签页起刷新会照这本书的标签记录摆回上次那一章（~~刷新以后总在第一章~~）：已经在这一章就不点——
- * 点当前那一章那一行是收起 / 展开它的节拍（作者 09-14），点下去节拍就收了。
+ * 点当前那一章那一行是收起 / 展开它的节拍（作者 09-14），点下去节拍就收了。那一章在别的标签开着（重开以后标签记录摆回来的）弹小列表：点头一行切过去（`pickOpenCopy`）。
  */
 export async function openChapterInTree(page: Page, title: string): Promise<void> {
   const heading = page.getByRole("heading", { level: 1 }).first();
   await expect(heading).toBeVisible();
   if (((await heading.textContent()) ?? "").trim() === title) return;
   await page.getByRole("complementary").first().getByText(title, { exact: true }).click();
+  await pickOpenCopy(page);
   await expect(heading).toHaveText(title);
 }
 
@@ -190,3 +191,16 @@ export const sameRoomAsLeftRail = (width: number, height: number): { width: numb
   width: width - RAIL_WIDTH,
   height: height + RAIL_BAR_HEIGHT,
 });
+
+/**
+ * 点到已经开着的那一页（章树里一章、清单里一张卡、主页里一条对话……）弹的小列表（作者 11-19 多开、11-20 同一条对话能开两份，单子 order-1119-layout-text D 第 2、4 条，
+ * `OpenCopiesMenu`）在：点头一行，切到开着的那一个——同从前点一下就切过去；等它收起。没弹什么都不做。小列表挂在点击那一下里（React 在那一下派发里就画完、
+ * 摆好），点完当场就在。按「挂没挂上」认（~~`isVisible`~~：摆好之前那一拍是 `visibility: hidden`，认「看不看得见」会漏过去）；点那一行等它看得见。
+ * 小列表本身（几行、贴着哪儿、×、键盘、新建页面）在 `tabs-multi.spec.ts`、`tabs-thread-twice.spec.ts`。
+ */
+export async function pickOpenCopy(page: Page): Promise<void> {
+  const box = page.locator("[data-open-copies]");
+  if ((await box.count()) === 0) return;
+  await box.locator("[data-open-copy-main]").first().click();
+  await expect(box).toHaveCount(0);
+}

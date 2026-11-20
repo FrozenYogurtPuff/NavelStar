@@ -205,7 +205,7 @@ describe("协作标签（第二期 2a）", () => {
     await waitFor(() => expect(row(/北衙三年前/)).toBeInTheDocument());
   });
 
-  it("那条对话已经在别的标签开着：从另一个主页点它，挪过来、切过去，那个主页不动、不开第二份", async () => {
+  it("那条对话已经在别的标签开着：从另一个主页点它，弹小列表（作者 11-20 同一条对话能开两份，~~挪过来、不开第二份~~）——点那一行切过去、主页不动；「新建页面」这个主页就地变成那一条（两份）", async () => {
     stubBackend();
     open();
     await waitFor(() => expect(row(/这一章开头会不会太慢/)).toBeInTheDocument());
@@ -217,9 +217,22 @@ describe("协作标签（第二期 2a）", () => {
     await waitFor(() => expect(groupTabs("right")).toEqual([A.question, "协作"]));
     await waitFor(() => expect(row(/这一章开头会不会太慢/)).toBeInTheDocument());
     fireEvent.click(row(/这一章开头会不会太慢/));
+    const menu = document.querySelector<HTMLElement>("[data-open-copies]")!;
+    expect(menu).not.toBeNull();
+    expect([...menu.querySelectorAll("[data-open-copy-tag]")].map((tag) => tag.textContent)).toEqual(["[右]"]);
+    // 点那一行：切到开着的那一个，主页不动、不开第二份。
+    fireEvent.click(within(menu).getByRole("button", { name: `切到右边的「${A.question}」` }));
     await waitFor(() => expect(selected("right")).toBe(A.question));
     expect(groupTabs("right")).toEqual([A.question, "协作"]);
     expect(screen.getAllByRole("tab", { name: A.question })).toHaveLength(1);
+    // 回主页再点，选「新建页面」：这个主页就地变成那一条（标签写那一句），同一条对话两份。
+    fireEvent.pointerDown(group("right"));
+    fireEvent.click(screen.getByRole("tab", { name: "协作" }));
+    await waitFor(() => expect(row(/这一章开头会不会太慢/)).toBeInTheDocument());
+    fireEvent.click(row(/这一章开头会不会太慢/));
+    fireEvent.click(within(document.querySelector<HTMLElement>("[data-open-copies]")!).getByRole("button", { name: "新建页面" }));
+    await waitFor(() => expect(groupTabs("right")).toEqual([A.question, A.question]));
+    expect(selected("right")).toBe(A.question);
   });
 
   it("「＋ 新对话」：开一个新标签「新对话」、切过去，主页不动", async () => {

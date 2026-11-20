@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
-import { railItem } from "./lib/nav";
+import { pickOpenCopy, railItem } from "./lib/nav";
 
 /**
  * 提议卡 ↗ 一律跳到主界面看 diff（作者 10-29：「为什么正文修改卡片我点右上角的↗ 给我原地跳转卡片，而不是展示正文diff页面？其它卡片同理」「之前不是说，
@@ -134,6 +134,8 @@ const lineHeight = (page: Page): Promise<number> =>
 /** 站到第 1 章、滚到中间那一截（记下滚到了哪）。 */
 async function midChapterOne(page: Page): Promise<number> {
   await page.getByRole("complementary").first().getByText("入司", { exact: true }).click();
+  // 第 1 章开页就有一个标签（作者 11-19 多开，单子 order-1119-layout-text D 第 2 条：点到已经开着的弹小列表，点头一行切过去，`pickOpenCopy`）。
+  await pickOpenCopy(page);
   await expect(page.getByRole("textbox", { name: "章节正文" })).toContainText("第80段");
   const top = await manuscriptTop(page, 1500);
   expect(top).toBeGreaterThan(1000);
@@ -152,6 +154,8 @@ async function backMidChapterOne(page: Page, top: number): Promise<void> {
 async function reopenThread(page: Page): Promise<void> {
   await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  // 重开以后标签记录摆回了第 3 章那个标签（作者 11-19 多开，单子 order-1119-layout-text D 第 2 条：点到已经开着的弹小列表，点头一行切过去，`pickOpenCopy`）。
+  await pickOpenCopy(page);
   const thread = sidebar(page).getByRole("button", { name: /改一处/ });
   if (await thread.isVisible()) await thread.click();
 }

@@ -12,7 +12,9 @@
  *   照旧切过去——入口都是点下去当场调的（表在报告里）。
  * - **贴着哪儿弹**：那一下手点在谁身上（往上找到可点的那一个）；它后来没了（点完那一行被换掉）就用点的那一刻记下的位置。
  *
- * 报了的那一声由标签页那一层认领一次（`takeOpenRequest`），认领了就作废；过了 `GESTURE_WINDOW` 没人认领也作废。时间用 `performance.now()`（假时钟的测试里也走真时间）。
+ * 报了的那一声由标签页那一层认领一次（`takeOpenRequest`），认领了就作废；没人认领的（那一下没换到哪：点眼前这一章那一行是收起节拍）**作者再点一下、或者到了下一个任务
+ * 就作废**，过了 `GESTURE_WINDOW` 也作废（假时钟的测试里任务不往下走时兜底）。~~只认 `GESTURE_WINDOW`~~：e2e card-jump-diff 点眼前第 1 章那一行（不换章）报的那一声
+ * 没人认领，紧跟着点提议卡 ↗ 进预览、会话换到第 3 章，认领到了那一声，给预览弹了小列表。时间用 `performance.now()`（假时钟的测试里也走真时间）。
  * 这一份没有 import（`session.tsx` 也引它）。
  */
 
@@ -47,6 +49,8 @@ function rectOf(element: Element | null): Gesture["rect"] {
 function begin(target: EventTarget | null) {
   const anchor = anchorOf(target);
   current = { at: performance.now(), anchor, rect: rectOf(anchor) };
+  // 作者新的一下：上一下报了、没人认领的那一声作废（那一下没换到哪：点的是眼前这一章那一行——收起节拍——眼前这张卡……），不留给这一下去开的那一处。
+  pending = null;
   // 冒不上来（有人 `stopPropagation`）也不一直挂着：下一个任务清掉。
   const held = current;
   window.setTimeout(() => {
@@ -88,6 +92,12 @@ export function watchGestures(): () => void {
 export function noteOpenRequest(now: number = performance.now()): void {
   const hand = current;
   pending = hand === null ? null : { at: now, anchor: hand.anchor, rect: hand.rect };
+  // 认领都在这一下的派发里（React 在这一下里就画完、跑完 effect）：到下一个任务还没人认领就作废，不留给后面程序里换的那一处（live 落点……）。
+  const held = pending;
+  if (held !== null)
+    window.setTimeout(() => {
+      if (pending === held) pending = null;
+    }, 0);
 }
 
 /** 认领报过的那一声：没过 `GESTURE_WINDOW` 才交回；交回、过期都作废。 */

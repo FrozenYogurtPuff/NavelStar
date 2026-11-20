@@ -10,7 +10,7 @@ import {
   readWorkFromDisk,
 } from "./lib/db";
 import { seedHistory, startSampleWorld, type World } from "./lib/world";
-import { historyArea, historyPage, leaveHistory, openBookHistory, railItem } from "./lib/nav";
+import { historyArea, historyPage, leaveHistory, openBookHistory, pickOpenCopy, railItem } from "./lib/nav";
 
 /**
  * 「历史版本」面板 H2b（后端 H1 的摘要 / 对照，作者 2026-09-30）在真浏览器、真后端上走一遍。
@@ -51,6 +51,8 @@ async function openWriting(page: Page, world: World) {
 /** 结构树里点那一章（只在左边那一栏里找，别点到同名的卡）。 */
 async function goToChapter(page: Page, title: string) {
   await page.getByRole("complementary").first().getByText(title, { exact: true }).first().click();
+  // 回到开过的那一章：开着（作者 11-19 多开，单子 order-1119-layout-text D 第 2 条：点到已经开着的弹小列表，点头一行切过去，`pickOpenCopy`）。
+  await pickOpenCopy(page);
   await expect(page.getByRole("heading", { level: 1 })).toContainText(title);
 }
 

@@ -217,7 +217,7 @@ import {
   type LivePreviewSide,
 } from "./liveShadowUi";
 import { useShownDiffView } from "./DiffViewPicker";
-import { CollabPaneSlot, useCollabInstance, useNoteCollabRunning, useRevealItem } from "./CollabDock";
+import { CollabPaneSlot, useAnsweredElsewhere, useCollabInstance, useNoteCollabRunning, useRevealItem } from "./CollabDock";
 import { useOptionalTabs } from "../tabs/TabsProvider";
 import { collabTarget, locateTab, threadLabel } from "../tabs/tabModel";
 import { tabFullTitle } from "../tabs/tabPlaces";
@@ -3499,6 +3499,19 @@ function CollabTab({
    */
   const [manageEpoch, setManageEpoch] = useState(0);
   const [threadEpoch, setThreadEpoch] = useState(0);
+  /*
+    同一条对话开了两份、另一个标签正在答这一条（作者 11-20 定「能开两份，在答时另一边等着」，单子 order-1119-layout-text「D 第 4 条定了」；`CollabDock` 的
+    `useAnsweredElsewhere`）：这一份发不了、写明原因（`CollabThread` 的 `answeredElsewhere`）。**那一边答完：这一份重挂、从库里重读**（`threadEpoch` 加一，
+    同对话管理里改了这一条那一下）——~~只重读库里那几轮~~：这一份本次自己答过的几轮在 runtime 里，库里那一份也有，叠两遍；重挂连 runtime 一起换。框里没发的字
+    住在 `chatDrafts.ts` 那一格里，重挂不丢。换了一条对话不算「答完」（认的是同一条）。
+  */
+  const answeredElsewhere = useAnsweredElsewhere(threadId);
+  const elsewhereSeen = useRef<{ threadId: string | null; elsewhere: boolean }>({ threadId, elsewhere: answeredElsewhere });
+  useEffect(() => {
+    const was = elsewhereSeen.current;
+    elsewhereSeen.current = { threadId, elsewhere: answeredElsewhere };
+    if (was.threadId === threadId && was.elsewhere && !answeredElsewhere) setThreadEpoch((value) => value + 1);
+  }, [threadId, answeredElsewhere]);
 
   /** 「＋ 新对话」：目录抬头上一颗、正在说的那一条抬头上一颗（D68），按了都回到这一条新的。 */
   const newThread = {
@@ -3740,6 +3753,7 @@ function CollabTab({
       <CollabThread
         threadId={threadId}
         epoch={threadEpoch}
+        answeredElsewhere={answeredElsewhere}
         // 框里没发出去的字记在这本书名下（`chatDrafts.ts`，同 `draftBackup.ts` 认 `packageName`，EXP-BATCH3 单 14 · U4）。
         draftBook={session.bookWork.packageName}
         draftSlot={draftSlot}

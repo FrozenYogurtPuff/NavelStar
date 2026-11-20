@@ -222,7 +222,8 @@ export function IconRail({
       : session.page === item.surface &&
         (item.pane === undefined || (item.surface === "plan" ? session.planPane === item.pane : session.worldPane === item.pane));
   /**
-   * 点一项：标签页那一层在时开在刚操作的那一组（`railPlace`；那一页已经开着就贴着这一颗弹小列表，作者 11-19 单子 D 第 2 条，`tabs.open`；~~照「只有一份」：开着就切过去 / 挪过来~~）；~~换到那一页（`resumePage` + `setPlanPane` /
+   * 点一项：标签页那一层在时开在刚操作的那一组（`railPlace`，`tabs.open`）；那一页已经开着就切到开着的那一个、不弹小列表（图标栏不报「要开那一页」，`lastGesture.ts`；
+   * ~~照「只有一份」：开着就切过去 / 挪过来~~——作者 11-19 不挪了，单子 order-1119-layout-text D 第 1 条）；~~换到那一页（`resumePage` + `setPlanPane` /
    * `setWorldPane`）~~（单挂图标栏的测试照旧换页）。
    */
   const go = (item: RailItem) => {
@@ -239,7 +240,7 @@ export function IconRail({
   };
   /** 调试 / 历史 / 设置那几颗亮不亮、点了去哪（在图标栏里、挪进「更多」里都是这一份：亮的规矩同内容页那几颗，含第三期「刚操作的是浮窗里那一页」）。 */
   const pageOn = (key: RailPage) => (tabs !== null ? kindOn === key : session.page === key);
-  /** 点了开那一页（`tabs.open`）：已经开着（组里、浮窗里）就贴着这一颗弹小列表、挑了才切 / 新开（作者 11-19 单子 D 第 2 条；~~照「只有一份」，在浮窗里就把那个浮窗摆到眼前~~）。 */
+  /** 点了开那一页（`tabs.open`）：已经开着（组里、浮窗里）就切到开着的那一个（浮窗里的就把那个浮窗摆到眼前），不弹小列表（图标栏不报，`lastGesture.ts`）。 */
   const openPage = (key: RailPage) => (tabs !== null ? tabs.open({ kind: key, target: null }) : session.resumePage(key satisfies Page));
   /** 调试 / 历史 / 设置那几颗（打开一页的，同内容页那几颗一身皮、一样亮）。 */
   const pageButton = (key: RailPage) => {

@@ -5,6 +5,7 @@ import { LAYER } from "../layers";
 import { formatTokens } from "../settings/ContextWindowSection";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import { Glyph } from "../ui";
+import { useAnsweringThreads } from "./answering";
 import { compressThread, shouldHintCompaction, undoThreadCompress, useThreadCompaction } from "./compactionStore";
 import { usageCells } from "./roundUsage";
 
@@ -96,7 +97,9 @@ const LINK = "text-(color:--c-8b5716) underline-offset-2 transition hover:underl
 export function CompressButton({ threadId, answering, tone }: { threadId: string | null; answering: boolean; tone: "header" | "inline" }) {
   const { length, pending } = useThreadCompaction(threadId);
   const running = length?.compaction.running === true;
-  const blocked = threadId === null || answering || running || pending !== null;
+  // 同一条对话开了两份、另一个标签正在答这一条（作者 11-20 定「能开两份，在答时另一边等着」）：这一份也灰着（`answering` 只说这一份自己在答）。
+  const answeringAnywhere = useAnsweringThreads();
+  const blocked = threadId === null || answering || (threadId !== null && answeringAnywhere.has(threadId)) || running || pending !== null;
   const className =
     tone === "header"
       ? "flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[12px] text-(color:--c-8b5716) transition hover:bg-(color:--c-efe7db) disabled:cursor-default disabled:text-(color:--c-c4bab0) disabled:hover:bg-transparent"

@@ -9,7 +9,7 @@ import {
   collabTarget,
   copiesOf,
   openNewPlace,
-  singleCopy,
+  retargetTab,
   draftBecameThread,
   enterThread,
   homeBecameThread,
@@ -113,17 +113,24 @@ describe("tabModel：开在刚操作的那一组；开着就切过去、不挪�
     expect(ids(state, "left").filter((id) => id === "tree:")).toHaveLength(2);
   });
 
-  it("协作的一条对话只许一份（`singleCopy`，单子 D 第 4 条等定）：openNewPlace 开着就切过去，不开第二份；主页、新对话、别的页不受这一条管", () => {
+  it("协作的一条对话也能开两份（作者 11-20 定「能开两份，在答时另一边等着」；~~只许一份~~）：openNewPlace 照开；主页就地变成那一条也照变；openPlace（不经手的）切到开着的那一个、不挪", () => {
     let state = defaultTabs("c1");
     state = openPlace(state, threadPlace("th1"), "right");
-    const before = state.right.tabs.length;
     state = activateTab(state, "left", "t0");
     state = openNewPlace(state, threadPlace("th1"), "left");
-    expect(state.right.tabs).toHaveLength(before);
-    expect(ids(state, "left")).toEqual(["write:c1"]);
+    expect(ids(state, "left")).toEqual(["write:c1", "collab:thread:th1"]);
+    expect(ids(state, "right")).toEqual(["collab:home:t1", "collab:thread:th1"]);
     expect(focusedTab(state)?.target).toBe("thread:th1");
-    expect(singleCopy(threadPlace("th1"))).toBe(true);
-    expect([singleCopy({ kind: "collab", target: "home:t5" }), singleCopy({ kind: "collab", target: "draft:t5" }), singleCopy(chapter("c1"))]).toEqual([false, false, false]);
+    expect(state.focus).toBe("left");
+    // 右组的主页就地变成同一条（「新建页面」那一路，`retargetTab`）：现在三份。
+    state = retargetTab(state, "t1", threadPlace("th1"));
+    expect(copiesOf(state, threadPlace("th1"))).toHaveLength(3);
+    // 记标题、对话删了：每一份都改。
+    state = labelThread(state, "th1", "雨夜来信");
+    expect(copiesOf(state, threadPlace("th1")).map((copy) => copy.tab.label)).toEqual(["雨夜来信", "雨夜来信", "雨夜来信"]);
+    state = threadGone(state, "th1");
+    expect(copiesOf(state, threadPlace("th1"))).toHaveLength(0);
+    expect([...state.left.tabs, ...state.right.tabs].filter((tab) => collabTarget(tab)?.kind === "home")).toHaveLength(3);
   });
 });
 
@@ -187,7 +194,7 @@ describe("tabModel：关、最小化、互换", () => {
 });
 
 describe("tabModel：读回存着的那一份", () => {
-  it("书里没有了的章跳过、当前没了落到第一个、同一个页面开着好几个照样都读回来（多开）、同一条对话重复的只留一个、同一个 id 只认头一次、形状不对整份不要", () => {
+  it("书里没有了的章跳过、当前没了落到第一个、同一个页面开着好几个照样都读回来（多开，同一条对话也是）、同一个 id 只认头一次、形状不对整份不要", () => {
     let state = defaultTabs("c1");
     state = openPlace(state, chapter("c3"));
     state = openPlace(state, chapter("gone"));
@@ -197,7 +204,7 @@ describe("tabModel：读回存着的那一份", () => {
     raw.right.tabs.push({ id: "t10", kind: "collab", target: "thread:th1" }, { id: "t11", kind: "collab", target: "thread:th1" });
     const back = parseTabs(raw, (place) => place.target !== "gone")!;
     expect(ids(back, "left")).toEqual(["write:c1", "write:c3", "write:c3"]);
-    expect(ids(back, "right")).toEqual(["collab:home:t1", "collab:thread:th1"]);
+    expect(ids(back, "right")).toEqual(["collab:home:t1", "collab:thread:th1", "collab:thread:th1"]);
     expect(back.left.active).toBe(back.left.tabs[0].id);
     expect(back.seq).toBeGreaterThanOrEqual(state.seq);
     expect(parseTabs({ left: "x" }, () => true)).toBeNull();

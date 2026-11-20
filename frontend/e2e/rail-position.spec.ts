@@ -190,6 +190,12 @@ test("四个位置各走一遍（1440×900）：贴着那一边、列表栏挨�
     await railItem(page, "侧栏").click();
     await expect(railItem(page, "侧栏")).toHaveAttribute("aria-expanded", "true");
     await railItem(page, "正文").click();
+    /*
+      右组点回协作那个标签：「协作」在左组新开了一个主页、「历史」「设置」跟着开在右组，「正文」切回左组那一章——~~把那一章挪到右组~~（作者 11-19「取消之前的
+      移动策略」，单子 order-1119-layout-text D 第 1 条），右组停在「设置」、看得见的协作没了，底下浮窗列表那一段等的协作栏探模型就等不到。摆回开页时那样（左正文、
+      右协作）再往下量。
+    */
+    await page.locator('[data-tab-group="right"]').getByRole("tab", { name: "协作", exact: true }).click();
     await expectNoClash(page, `${where}（点过一遍以后）`);
 
     // 「更多」：在窗口里、不被盖住；Esc 收起。
