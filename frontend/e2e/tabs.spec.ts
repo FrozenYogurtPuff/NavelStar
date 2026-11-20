@@ -7,7 +7,7 @@ import { startSampleWorld, type World } from "./lib/world";
  * （`worker-out/tabs-fe/shots/`）。新书默认那一条在 `tabs-default.spec.ts`；每本书各记一份（换一本书再换回来）在 vitest `tabs/TabsWorkbench.test.tsx`
  * （这一套世界里只有一本书）；EXP-BATCH28 那个例子（第 3 章滚到中间 → 本章历史 → 回正文）在 `history-settings-pages.spec.ts`。
  *
- * - 同一个页面只有一份：同一章点两次一个标签；在另一组开着的章，从这一组打开就挪过来。
+ * - 眼前这一章点两次一个标签；在另一组开着的章，从这一组打开先弹小列表（作者 11-19 多开，~~同一个页面只有一份、挪过来~~；多开那一整套在 `tabs-multi.spec.ts`）。
  * - 两个正文标签各记各的滚动位置和光标。
  * - 图标栏开在刚操作的那一组、亮的那一颗对；操作协作时开在另一组。
  * - 开 20 个标签：变窄、横滚、「⌄」、右键三项、中键关。
@@ -53,6 +53,11 @@ const names = (page: Page, side: Side) =>
     .locator('[data-tab-id]:not([role="menuitem"])')
     .evaluateAll((all) => all.map((one) => one.getAttribute("aria-label") ?? ""));
 const activeTab = (page: Page, side: Side): Locator => group(page, side).locator('[role="tab"][aria-selected="true"]');
+/** 点到已经开着的那一页时弹的小列表里一行行写的（「名字 [左]」，单子 order-1119-layout-text D 第 2 条）。 */
+const copyRows = (page: Page) =>
+  page
+    .locator("[data-open-copies] [data-open-copy]")
+    .evaluateAll((all) => all.map((row) => `${row.querySelector("[data-open-copy-name]")?.textContent ?? ""} ${row.querySelector("[data-open-copy-tag]")?.textContent ?? ""}`));
 const tab = (page: Page, name: string): Locator => page.getByRole("tab", { name, exact: true });
 const listColumn = (page: Page): Locator => page.locator("[data-list-column]");
 const swapButton = (page: Page): Locator => page.locator("[data-tab-swap]");
@@ -101,25 +106,41 @@ async function dragBy(page: Page, target: Locator, dx: number) {
 
 const LONG = (tag: string) => Array.from({ length: 48 }, (_, at) => `第${at + 1}段：${tag}夜雨把青绫纸的边角泡软了，沈砚把它摊在灯下一寸一寸地看。`).join("\n");
 
-test("同一章点两次只有一个标签（章号 + 章名）；在另一组开着的章，从这一组打开就挪过来、原来那一组落到旁边那一个", async ({ page }) => {
+test("眼前这一章点两次只有一个标签（章号 + 章名）；在另一组开着的章，从这一组打开先弹小列表：点那一行切过去（不挪），「新建页面」在这一组开第二份（作者 11-19 多开；~~挪过来~~）", async ({ page }) => {
   await page.goto("/");
   await expect.poll(() => names(page, "left")).toEqual(["1 入司"]);
   await expect.poll(() => names(page, "right")).toEqual(["协作"]);
   await openChapter(page, "青绫纸");
   await openChapter(page, "青绫纸");
   await expect.poll(() => names(page, "left")).toEqual(["1 入司", "3 青绫纸"]);
+  await expect(page.locator("[data-open-copies]")).toHaveCount(0);
   // 互换：两组整组对换，刚操作的那一组跟着内容走（右组）。
   await swapButton(page).click();
   await expect.poll(() => names(page, "left")).toEqual(["协作"]);
   await expect.poll(() => names(page, "right")).toEqual(["1 入司", "3 青绫纸"]);
-  // 左组的协作关掉 → 空状态 → 「打开正文」开的是此刻那一章（第 3 章），它在右组开着：挪过来。
+  // 左组的协作关掉 → 空状态 → 「打开正文」开的是此刻那一章（第 3 章），它在右组开着：贴着那颗按钮弹小列表，两组都不变。
   await page.getByRole("button", { name: "关闭「协作」", exact: true }).click();
   await expect(group(page, "left").getByText("这一栏没有打开的页面。")).toBeVisible();
-  await group(page, "left").getByRole("button", { name: "打开正文", exact: true }).click();
+  const openButton = group(page, "left").getByRole("button", { name: "打开正文", exact: true });
+  await openButton.click();
+  const menu = page.locator("[data-open-copies]");
+  await expect.poll(() => copyRows(page)).toEqual(["3 青绫纸 [右]"]);
+  const box = (await openButton.boundingBox())!;
+  const at = (await menu.boundingBox())!;
+  expect(Math.abs(at.y - (box.y + box.height)), "贴着点的那一颗往下弹").toBeLessThanOrEqual(8);
+  await expect.poll(() => names(page, "left")).toEqual([]);
+  // 点那一行：切到右组那一个（不挪），列表收起。
+  await menu.getByRole("button", { name: "切到右边的「3 青绫纸」" }).click();
+  await expect(menu).toHaveCount(0);
+  await expect.poll(() => names(page, "right")).toEqual(["1 入司", "3 青绫纸"]);
+  await expect(activeTab(page, "right")).toHaveAccessibleName("3 青绫纸");
+  await expect(group(page, "left").getByText("这一栏没有打开的页面。")).toBeVisible();
+  // 再点一次，选「新建页面」：在这一组（左组）开第二份。
+  await openButton.click();
+  await menu.getByRole("button", { name: "新建页面", exact: true }).click();
   await expect.poll(() => names(page, "left")).toEqual(["3 青绫纸"]);
-  await expect.poll(() => names(page, "right")).toEqual(["1 入司"]);
-  await expect(activeTab(page, "right")).toHaveAccessibleName("1 入司");
-  await expect(tab(page, "3 青绫纸")).toHaveCount(1);
+  await expect.poll(() => names(page, "right")).toEqual(["1 入司", "3 青绫纸"]);
+  await expect(tab(page, "3 青绫纸")).toHaveCount(2);
 });
 
 test("两个正文标签各记各的滚动位置和光标：来回切都在", async ({ page, world }) => {

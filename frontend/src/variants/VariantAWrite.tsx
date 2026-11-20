@@ -7984,6 +7984,8 @@ export function WriteSurface() {
     chapterId: chapter?.id ?? null,
     text: text ?? "",
     resetKey: structureEpoch,
+    // 同一章开两份（左右两组各一份……）共用这一摞（作者 11-19 多开，单子 order-1119-layout-text D 第 3 条；理由在 `draftHistory.ts` 文件头）。
+    share: true,
     onRestore: (restored) => {
       if (chapter === null) return;
       session.setDraftText(chapter.id, restored);

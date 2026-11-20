@@ -17,10 +17,10 @@ import {
   draftBecameThread,
   enterThread,
   closeFloating,
+  copiesOf,
   findFloating,
   floatInTab,
   floatingOf,
-  floatingPlace,
   floatOutTab,
   focusFloat,
   homeBecameThread,
@@ -36,10 +36,10 @@ import {
   defaultTabs,
   focusedTab,
   focusSide,
-  findPlace,
   findTab,
   locateTab,
   minimizeGroup,
+  openNewPlace,
   openPlace,
   openSideFor,
   otherSide,
@@ -48,15 +48,22 @@ import {
   restoreGroup,
   retargetTab,
   samePlace,
+  singleCopy,
   swapGroups,
+  switchToTab,
   type GroupSide,
   type Tab,
+  type TabKind,
   type TabPlace,
   type TabsState,
   TABS_STORAGE_PREFIX,
 } from "./tabModel";
-import { navForPlace, navOnSwitch, placeExists, placeOfNav } from "./tabPlaces";
+import { buildNarrativeOrder } from "../model";
+import type { Work } from "../types";
+import { navForPlace, navOnSwitch, placeExists, placeOfNav, tabFullTitle } from "./tabPlaces";
 import { threadTitleNow, useThreadTitlesVersion } from "../agent/threadTitles";
+import { takeOpenRequest, watchGestures, type Gesture } from "./lastGesture";
+import { OpenCopiesMenu, type OpenCopy } from "./OpenCopiesMenu";
 
 /**
  * 标签页那一层（作者 11-15 批：「所有页面现在都存放管理在标签页容器中」，单子 order-tabs 第 1 节；模型在 `tabModel.ts`）。
@@ -66,8 +73,11 @@ import { threadTitleNow, useThreadTitlesVersion } from "../agent/threadTitles";
  * - 切标签、换组：把那个标签存着的快照摆回会话（`session.applyNav`）。
  * - 会话里那一份变了（各处入口照旧改它：章树点一章、清单点一张卡、图标栏换页、↗、live 落点……）：
  *   - 「那一个东西」没变（同一章里挪光标、换节拍、拨此刻）→ 只更新当前标签的快照；
- *   - 变了 → 照「只有一份」开 / 挪 / 切标签（`openPlace`），原来那个标签留着它最后那一份快照。「要换页面的点击默认开新标签」因此不用一处处改入口。
- *   - 当前标签还没落到哪一个东西上（空书上的正文、没选卡的设定卡页）就地换（`retargetTab`），不另开一个。
+ *   - 变了、那一处没开着 → 新开一个标签（`openPlace`），原来那个标签留着它最后那一份快照。「要换页面的点击默认开新标签」因此不用一处处改入口。
+ *   - 变了、那一处已经开着（多开以后可能不止一个，作者 11-19，单子 order-1119-layout-text D）→ 作者点出来的（`lastGesture.ts`）：会话**摆回刚才那一页**、贴着点的那一处弹小列表
+ *     （`OpenCopiesMenu`：开着的每一个 +「新建页面」），挑了才切过去 / 新开；不经手的（live 落点、删了一章落到下一章……）切到开着的那一个、不挪（`openPlace`）。
+ *     ~~照「只有一份」切过去 / 从另一组挪过来~~。
+ *   - 当前标签还没落到哪一个东西上（空书上的正文、没选卡的设定卡页）、那一处没开着：就地换（`retargetTab`），不另开一个。
  * - 协作标签不带导航：刚操作的是协作时，会话照旧停在另一组那个标签上（协作的上下文跟着它）；这时候会话里那一份变了（图标栏、提议卡上的 ↗）照样开在
  *   刚操作的那一组。
  *
@@ -87,6 +97,11 @@ export type TabsApi = {
   sidebarCollapsed: boolean;
   setSidebarCollapsed: (next: boolean) => void;
   open: (place: TabPlace, side?: GroupSide) => void;
+  /**
+   * 标签栏 [+]（作者 11-19，单子 order-1119-layout-text D 第 5 条）：在 `side` 那一组新开那一种页，开着也照开（多开）。正文开这一组正在看的那一章，没有就最近看过的那一章，
+   * 再没有就第一章（CONTROL 定）；设定卡、参考资料开列表页（没选中哪一张）；协作开一个新的协作主页；故事线这几页、历史（全书）、设置、调试开那一页。
+   */
+  newTab: (kind: TabKind, side: GroupSide) => void;
   activate: (side: GroupSide, id: string) => void;
   close: (side: GroupSide, id: string) => void;
   closeOthers: (side: GroupSide, id: string) => void;
@@ -214,6 +229,23 @@ const MOVED_KEYS = new Set(["write:renaming", "write:chapter-draft", "write:just
 */
 type Stored = { tabs: TabsState; sidebarCollapsed: boolean };
 
+/** 点到已经开着的那一页时弹的小列表（单子 D 第 2 条，`OpenCopiesMenu`）等着作者挑的那一笔。 */
+type CopiesRequest = {
+  place: TabPlace;
+  /** 「新建页面」开在哪一组（正在操作的那一组，同没开着时开在哪，`openSideFor`）。 */
+  side: GroupSide;
+  /**
+   * 点出来那一刻会话那一份（哪一章、跳到哪一段、选中哪一张……）：挑了哪一个就摆到哪一个上，同从前切过去 / 挪过来时那个标签接着会话那一份。图标栏、此卡历史那几条
+   * 不经会话，是 `null`（挑的那一个照它自己那一份摆）。
+   */
+  nav: NavPoint | null;
+  /** 刚操作的那一个还没落到哪一个东西上（空书正文、没选卡的设定卡页、同一种）：「新建页面」就地改指它（同没开着时），不另开。 */
+  retarget: string | null;
+  /** 「新建页面」开出来的那一个接谁的记忆（同一种页：列表栏那一截跟过去，`inheritMemory`）。 */
+  from: string | null;
+  anchor: Gesture;
+};
+
 function storage(): Storage | null {
   try {
     return typeof window === "undefined" ? null : window.localStorage;
@@ -277,6 +309,37 @@ function sessionTabOf(state: TabsState, listOwner: GroupSide | null): string | n
   const floated = state.floatFocus === undefined || state.floatFocus === null ? null : findFloating(state, state.floatFocus);
   if (floated !== null && floated.kind !== "collab") return floated.id;
   return listOwner === null ? null : state[listOwner].active;
+}
+
+/**
+ * 标签栏 [+]「正文」开哪一章（单子 D 第 5 条，CONTROL 定）：这一组正在看的那一章（这一组当前是正文）；没有就最近看过的那一章（`recent`）；再没有就第一章（全书读的次序，
+ * `buildNarrativeOrder`）；书里一章都没有是 `null`（空书上的正文）。书里已经没了的章不算。
+ */
+export function chapterForNewTab(work: Work, state: TabsState, side: GroupSide, recent: string | null): string | null {
+  const has = (id: string | null): id is string => id !== null && work.chapters.some((chapter) => chapter.id === id);
+  const here = activeTab(state[side]);
+  if (here !== null && here.kind === "write" && has(here.target)) return here.target;
+  if (has(recent)) return recent;
+  let first: string | null = null;
+  let best = Number.POSITIVE_INFINITY;
+  for (const [id, at] of buildNarrativeOrder(work).chapterOrder) {
+    if (at < best) {
+      best = at;
+      first = id;
+    }
+  }
+  return first;
+}
+
+/**
+ * 「眼前就是它」（点到开着的弹小列表那几条不弹，单子 D 第 2 条）：要开在的那一组（`side`）当前那个、或者刚操作的浮窗里那一页就是这一处。~~认刚操作的那一组~~：空着那一组里
+ * 「打开正文」开在空着那一组，刚操作的另一组眼前那一章不算「眼前」。
+ */
+function showingAlready(state: TabsState, place: TabPlace, side: GroupSide): boolean {
+  const front = activeTab(state[side]);
+  if (front !== null && samePlace(front, place)) return true;
+  const floated = state.floatFocus === undefined || state.floatFocus === null ? null : findFloating(state, state.floatFocus);
+  return floated !== null && samePlace(floated, place);
 }
 
 /** 列表栏跟哪一组：一组的当前标签是一页（不是协作、不是空的）才算。 */
@@ -343,6 +406,27 @@ export function TabsProvider({ children }: { children: ReactNode }) {
   }, []);
   const saveTimer = useRef<number | null>(null);
 
+  /*
+    点到已经开着的那一页（单子 D 第 2 条）：等作者在小列表里挑的那一笔。作者的那一下手在捕获阶段记（`watchGestures`），这一层挂着就记。
+  */
+  /** 最近看过的那一章（会话停在正文上时那一章；`newTab`）。 */
+  const lastChapterRef = useRef<string | null>(null);
+  const [copiesRequest, setCopiesRequest] = useState<CopiesRequest | null>(null);
+  const copiesRequestRef = useRef(copiesRequest);
+  copiesRequestRef.current = copiesRequest;
+  useEffect(() => watchGestures(), []);
+  /**
+   * 要开的这一处已经开着、而且是作者点了一下要开它（入口报过一声，`lastGesture.ts`）：交回那一下手（该弹小列表）；不然 `null`（照 `openPlace` 切过去 / 新开）。
+   * 只许一份的（`singleCopy`）不弹。**整书视图（`target` 是 `null`：故事线、大纲、时间轴、时序图、全书历史、设置……）不弹**，同图标栏换到那一页（切到开着的那一个）：
+   * 弹的是「那一样东西已经开着」——某一章、某一张卡 / 一条关系、某一份资料、某一项的历史（fe 定，报告的入口表里写）。
+   * 报过的那一声每换一处都认领掉（开着没开着都是）：一下点击只换一次页，后面不经手的那几下不借它的名。
+   */
+  const askAbout = useCallback((held: TabsState, place: TabPlace): Gesture | null => {
+    const asked = takeOpenRequest();
+    if (asked === null || place.target === null || singleCopy(place) || copiesOf(held, place).length === 0) return null;
+    return asked;
+  }, []);
+
   // 「协作栏换到中间」那个开关退休：标签页布局里不再读它（`usePanesSwapped`），存着的 true 收掉，免得拖宽度时写到另一格（`rightWidthSwapped`）。
   useEffect(() => {
     if (getAppearance().panesSwapped) setAppearance({ panesSwapped: false });
@@ -391,7 +475,9 @@ export function TabsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   /**
-   * 换一份标签状态。刚操作的那一组的当前标签换了（切标签、换组、关掉了当前那个），把它的快照摆回会话；它是协作就不动会话。
+   * 换一份标签状态。刚操作的那一组的当前标签换了（切标签、换组、关掉了当前那个），把它的快照摆回会话。
+   * 刚操作的是协作 / 空着那一组：会话跟着的是另一组当前那一页（`sessionTabOf`），**它换了**也摆一次——小列表挂在 `body` 上（单子 D 第 2 条），点里面的 × 不会把哪一组
+   * 变成刚操作的；这时关掉另一组当前那一页，那一组落到的旁边那一页照着会话画，~~不动会话~~画的就是关掉的那一页。
    */
   const commit = useCallback(
     (next: TabsState, options?: { samePages?: boolean }) => {
@@ -401,7 +487,12 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       setState(next);
       scheduleSave();
       const tab = focusedTab(next);
-      if (tab === null || tab.kind === "collab") return;
+      if (tab === null || tab.kind === "collab") {
+        const followed = sessionTabOf(next, listOwnerOf(next));
+        const page = followed === null ? null : locateTab(next, followed);
+        if (page !== null && page.kind !== "collab" && followed !== sessionTabOf(prev, listOwnerOf(prev))) applyTab(page);
+        return;
+      }
       const before = focusedTab(prev);
       if (before !== null && before.id === tab.id && prev.focus === next.focus) return;
       // 互换（`samePages`）：刚操作的还是同一个标签、那一页没卸没挂（`GroupSlotsFlipped`），会话本来就是它此刻那一份；再摆一遍快照会把它拉回上一次记下的那一处。
@@ -485,13 +576,21 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     if (historyRequest === null || seenRequest.current === historyRequest.at) return;
     seenRequest.current = historyRequest.at;
     const place: TabPlace = { kind: "history", target: historyRequest.mode === "item" ? `${historyRequest.kind}:${historyRequest.id}` : null };
-    const next = openPlace(stateRef.current, place, openSideFor(stateRef.current, place));
+    const held = stateRef.current;
+    const side = openSideFor(held, place);
+    // 那一项的历史已经开着、是作者点出来的（此卡历史、本章历史……）：弹小列表（单子 D 第 2 条）；眼前就是它就不弹。
+    const asked = showingAlready(held, place, side) ? null : askAbout(held, place);
+    if (asked !== null) {
+      setCopiesRequest({ place, side, nav: null, retarget: null, from: null, anchor: asked });
+      return;
+    }
+    const next = openPlace(held, place, side);
     const opened = focusedTab(next);
     stateRef.current = next;
     setState(next);
     scheduleSave();
     if (opened !== null) applyTab(opened);
-  }, [historyRequest, applyTab, scheduleSave]);
+  }, [historyRequest, applyTab, scheduleSave, askAbout]);
 
   /*
     书里删掉的章 / 卡：开着的那个标签跟着关（`bookWork`：只认真的书，live 预览画出来的那一份不算）。**刚操作的那一组当前那个不关**：删的多半就是眼前这一张，
@@ -533,6 +632,8 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       if (handoff.seen) focusHandoffRef.current = null;
       else handoff.seen = true;
     }
+    // 最近看过的那一章（标签栏 [+]「正文」那一组没在看哪一章时开它，`newTab`）：会话停在正文上就是那一章。
+    if (session.page === "write" && session.chapterId !== null) lastChapterRef.current = session.chapterId;
     const now = stateRef.current;
     const current = focusedTab(now);
     const place = placeOfNav(session, current);
@@ -553,32 +654,44 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (before === null || key === before) return;
-    // 当前那个标签指的东西书里没了（刚删掉，见上面那个 effect 为什么留着它）：会话换到同一种的别处就改指过去，换到别种 / 那一处另有标签就关掉它。
+    // 当前那个标签指的东西书里没了（刚删掉，见上面那个 effect 为什么留着它）：会话换到同一种的别处就改指过去，换到别种就关掉它。
     const gone = current !== null && current.kind !== "collab" && current.target !== null && !placeExists(work, current);
+    /*
+      那一处已经开着、是作者点出来的（单子 D 第 2 条）：会话摆回刚才那一页（会话跟着的那个标签，`sessionTab`——刚操作的是协作时是另一组那一页），贴着点的那一处弹小列表，
+      挑了才切 / 新开（`pickCopy` / `createCopy`）。这一拍里刚才那一页画过一遍新那一处，摆回去那一下在画出来之前（layout effect 里），屏幕上看不到。眼前这一页指的东西没了
+      （`gone`）不弹：那是删了以后会话自己落到下一处。
+    */
+    const asked = gone ? null : askAbout(now, place);
+    if (asked !== null) {
+      const unlanded = current !== null && current.kind === place.kind && current.target === null ? current.id : null;
+      setCopiesRequest({
+        place,
+        side: openSideFor(now, place),
+        nav: session.captureNav({ scroll: false }),
+        retarget: unlanded,
+        from: current !== null && current.kind === place.kind ? current.id : null,
+        anchor: asked,
+      });
+      const backId = sessionTabOf(now, listOwnerOf(now));
+      const back = backId === null ? null : locateTab(now, backId);
+      if (back !== null && back.kind !== "collab") applyTab(back);
+      return;
+    }
+    const open = copiesOf(now, place).length > 0;
     let next: TabsState;
     if (current !== null && current.kind === place.kind && gone) {
       /*
-        眼前这一页指的东西没了、会话换到同一种的另一处：**这一页留着、改指过去**；那一处要是另有一个标签开着，关掉那一个（不是关眼前这一个）。这一页里刚做的
-        那一下还挂着——拆出来的那一章里按「撤销」合回去，「已撤销拆分」那一句就在这一页上（e2e author-split-merge）；~~切到那一处原来那个标签、关掉这一个~~：
-        那一个标签里的页还停在拆分之前，回执是旧的那一句。
+        眼前这一页指的东西没了、会话换到同一种的另一处：**这一页留着、改指过去**。这一页里刚做的那一下还挂着——拆出来的那一章里按「撤销」合回去，「已撤销拆分」那一句
+        就在这一页上（e2e author-split-merge）；~~切到那一处原来那个标签、关掉这一个~~：那一个标签里的页还停在拆分之前，回执是旧的那一句。
+        ~~那一处要是另有一个标签开着，关掉那一个~~（只有一份那时候）：多开以后（作者 11-19）别处开着的那一个是作者自己开的，不替他关。
       */
-      const other = findPlace(now, place);
-      next = other === null ? now : closeTab(now, other.side, other.tab.id);
-      next = retargetTab(next, current.id, place);
+      next = retargetTab(now, current.id, place);
       dropGone(next);
-    } else if (
-      current !== null &&
-      current.kind !== "collab" &&
-      current.kind === place.kind &&
-      findFloating(now, current.id) !== null &&
-      findPlace(now, place) === null &&
-      floatingPlace(now, place) === null
-    ) {
+    } else if (current !== null && current.kind !== "collab" && current.kind === place.kind && findFloating(now, current.id) !== null && !open) {
       // 刚操作的是浮窗里那一页、在那一页里换到同一种的另一处（历史换一项、设定卡那一页里点另一张卡）：那个浮窗标签就地改过去（第三期，design-3「会话 → 标签」）；别处开着那一处
-      // 就照「只有一份」切过去（下一支），换到别种页照旧开在组里。
+      // 不是作者点的（点的上面弹小列表）就切过去（下一支），换到别种页照旧开在组里。
       next = retargetTab(now, current.id, place);
-    } else if (current !== null && current.kind === place.kind && current.target === null && findPlace(now, place) === null && floatingPlace(now, place) === null)
-      next = retargetTab(now, current.id, place);
+    } else if (current !== null && current.kind === place.kind && current.target === null && !open) next = retargetTab(now, current.id, place);
     else next = openPlace(now, place, openSideFor(now, place));
     if (gone && current !== null && current.kind !== place.kind) {
       // 换到了别种页（删掉以后落到别处）：没了的那个标签关掉。
@@ -753,12 +866,76 @@ export function TabsProvider({ children }: { children: ReactNode }) {
     [collabApi, commit, inheritMemory],
   );
 
+  /*
+    小列表里那几下（单子 D 第 2 条）。挑一个开着的：切过去（不挪），点出来那一刻会话那一份摆到它上面（`nav`）；「新建页面」：在正在操作的那一组新开一个（还没落到东西上的那一页
+    就地改指），接上一页的记忆；×：关那个标签（浮窗里的连那个浮窗标签页一起拿掉），列表不收。
+  */
+  const pickCopy = useCallback(
+    (copy: OpenCopy) => {
+      const request = copiesRequestRef.current;
+      setCopiesRequest(null);
+      if (request === null || locateTab(stateRef.current, copy.tab.id) === null) return;
+      if (request.nav !== null && copy.tab.kind !== "collab") keepNav(copy.tab.id, request.nav);
+      commit(switchToTab(stateRef.current, copy.tab.id));
+    },
+    [commit, keepNav],
+  );
+  const createCopy = useCallback(() => {
+    const request = copiesRequestRef.current;
+    setCopiesRequest(null);
+    if (request === null) return;
+    const held = stateRef.current;
+    const before = focusedTab(held);
+    const inPlace = request.retarget !== null && locateTab(held, request.retarget) !== null;
+    const next = inPlace && request.retarget !== null ? retargetTab(held, request.retarget, request.place) : openNewPlace(held, request.place, request.side);
+    const landed = focusedTab(next);
+    if (landed === null || next === held) return;
+    if (request.nav !== null && landed.kind !== "collab") keepNav(landed.id, request.nav);
+    if (request.from !== null && request.from !== landed.id) inheritMemory(request.from, landed.id);
+    commit(next);
+    // 就地改指（同一个标签、同一组）：`commit` 认的是「换没换标签」，不重摆——这里把点出来的那一处摆上去。
+    if (before !== null && before.id === landed.id && landed.kind !== "collab") applyTab(landed);
+  }, [commit, keepNav, inheritMemory, applyTab]);
+  const closeCopy = useCallback(
+    (copy: OpenCopy) => {
+      const held = stateRef.current;
+      const next = copy.side === null ? closeFloating(held, copy.tab.id) : closeTab(held, copy.side, copy.tab.id);
+      if (next === held) return;
+      dropGone(next);
+      commit(next);
+      if (copy.side === null) {
+        const kept = new Set(floatingOf(next).map((tab) => tab.id));
+        updateFloatLayout((layout) => dropMissingPages(layout, kept));
+      }
+    },
+    [commit, dropGone],
+  );
+  const dismissCopies = useCallback(() => setCopiesRequest(null), []);
+
   const api = useMemo<TabsApi>(
     () => ({
       state,
       sidebarCollapsed,
       setSidebarCollapsed,
-      open: (place, side) => commit(openPlace(stateRef.current, place, side ?? openSideFor(stateRef.current, place))),
+      open: (place, side) => {
+        const held = stateRef.current;
+        const at = side ?? openSideFor(held, place);
+        // 那一页已经开着、是作者点出来的（空着那一组里「打开正文」……；图标栏不报，`lastGesture.ts`）：弹小列表（单子 D 第 2 条）；眼前就是它就不弹。
+        const asked = showingAlready(held, place, at) ? null : askAbout(held, place);
+        if (asked !== null) {
+          setCopiesRequest({ place, side: at, nav: null, retarget: null, from: null, anchor: asked });
+          return;
+        }
+        commit(openPlace(held, place, at));
+      },
+      newTab: (kind, side) => {
+        const held = stateRef.current;
+        if (kind === "collab") {
+          commit(openNewPlace(held, nextCollabPlace(held, "home"), side));
+          return;
+        }
+        commit(openNewPlace(held, { kind, target: kind === "write" ? chapterForNewTab(sessionRef.current.bookWork, held, side, lastChapterRef.current) : null }, side));
+      },
       activate: (side, id) => commit(activateTab(stateRef.current, side, id)),
       close: (side, id) => {
         const next = closeTab(stateRef.current, side, id);
@@ -820,11 +997,22 @@ export function TabsProvider({ children }: { children: ReactNode }) {
       collab: collabApi,
       collabFor,
     }),
-    [state, shown, sidebarCollapsed, setSidebarCollapsed, commit, applyTab, keepNav, dropGone, navOfTab, memoryOf, collabApi, collabFor, initial.fromRecord],
+    [state, shown, sidebarCollapsed, setSidebarCollapsed, commit, applyTab, keepNav, dropGone, navOfTab, memoryOf, collabApi, collabFor, initial.fromRecord, askAbout],
   );
   return (
     <TabsContext.Provider value={api}>
       <GroupSlotsFlipped.Provider value={slotsFlipped}>{children}</GroupSlotsFlipped.Provider>
+      {copiesRequest !== null && (
+        <OpenCopiesMenu
+          anchor={copiesRequest.anchor}
+          rows={copiesOf(state, copiesRequest.place)}
+          labelOf={(tab) => tabFullTitle(session.planWork, tab)}
+          onPick={pickCopy}
+          onCreate={createCopy}
+          onClose={closeCopy}
+          onDismiss={dismissCopies}
+        />
+      )}
     </TabsContext.Provider>
   );
 }

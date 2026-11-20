@@ -53,10 +53,15 @@ export function navForPlace(base: NavPoint, place: TabPlace): NavPoint {
       const world = { ...base, surface: "world" as const, page: "world" as const, worldPane: "setting" as const, manuscript: null };
       if (target?.startsWith("relation:") === true) return { ...world, settingView: "relation", relationId: target.slice("relation:".length) };
       if (target?.startsWith("concept:") === true) return { ...world, settingView: "concept", conceptId: target.slice("concept:".length) };
-      return world;
+      /*
+        没指哪一张（标签栏 [+]「设定卡」开的列表页，单子 order-1119-layout-text D 第 5 条「没有选中哪一张」）：选中那一格清掉，那一页照旧画第一张。~~`world` 原样~~：
+        接着会话里上一张卡，摆上去那一拍认成「那一张」，这个标签当场就被改指过去（那张卡别处开着还会弹小列表）。
+      */
+      return { ...world, settingView: world.settingView === "relation" ? "concept" : world.settingView, conceptId: null, relationId: null };
     }
     case "material":
-      return { ...base, surface: "world", page: "world", worldPane: "material", materialId: target ?? base.materialId, manuscript: null };
+      // 没指哪一份（[+]「参考资料」开的列表页）同上：不接会话里上一份（~~`target ?? base.materialId`~~）。
+      return { ...base, surface: "world", page: "world", worldPane: "material", materialId: target, manuscript: null };
     case "history":
       return { ...base, page: "history", manuscript: null };
     case "settings":

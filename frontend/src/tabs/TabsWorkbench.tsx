@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -13,18 +14,20 @@ import {
 } from "react";
 import { setAppearance, useGroupWidth } from "../appearance";
 import { cardTitle } from "../cardTemplates";
+import { useDeveloperMode } from "../developerMode";
 import { useViewportSize } from "../fabDrag";
 import { createWindowWith, FLOAT_DRAG_THRESHOLD, fitRect, updateFloatLayout } from "../floatLayout";
 import { LAYER } from "../layers";
 import { PageMemoryProvider } from "../pageMemory";
 import { SessionNavOverride, useSession, type Session } from "../session";
 import { Chevron, Glyph } from "../ui";
-import { ListColumn, ListColumnInFloat, ListColumnOff } from "../variants/LeftRail";
+import { ListColumn, ListColumnGate, ListColumnInFloat } from "../variants/LeftRail";
 import { ResizeHandle, TabSwapButton, type GroupWidth } from "../variants/ResizeHandle";
 import { floatFormOf } from "./floatTabs";
+import { noteOpenRequest } from "./lastGesture";
 import { InTabsContext, TabFocusedContext, TabFocusHandoffContext, TabSideContext } from "./inTabs";
 import { floatDropRect, followPointer, inTabGroups, setDragChip, setDragGhost, setDropMark, swallowNextClick, tabBarHit, useDragChip, useDragGhost, useDropMark } from "./tabDrag";
-import { activeTab, collabTarget, findFloating, fixedGroup, otherSide, pairedGroups, swapWidthPatch, type GroupSide, type Tab } from "./tabModel";
+import { activeTab, collabTarget, findFloating, fixedGroup, otherSide, pairedGroups, swapWidthPatch, type GroupSide, type Tab, type TabKind } from "./tabModel";
 import { useThreadTitle } from "../agent/threadTitles";
 import { TitleText } from "../agent/TitleText";
 import { TAB_GLYPH, tabFullTitle, tabTitle } from "./tabPlaces";
@@ -285,7 +288,8 @@ const TabBody = memo(function TabBodyView({ tab, side, focused, renderPage }: { 
       <TabFocusedContext.Provider value={focused}>
         <TabSideContext.Provider value={side}>
           <TabFocusHandoffContext.Provider value={takesFocus}>
-            {api.listOwner === side && !api.sidebarCollapsed ? page : <ListColumnOff>{page}</ListColumnOff>}
+            {/* 是不是列表栏的主人：同一个元素、只换值（~~`page` / `<ListColumnOff>{page}</ListColumnOff>` 两种~~：换主人那一下整页重挂，`ListColumnGate`）。 */}
+            <ListColumnGate on={api.listOwner === side && !api.sidebarCollapsed}>{page}</ListColumnGate>
           </TabFocusHandoffContext.Provider>
         </TabSideContext.Provider>
       </TabFocusedContext.Provider>
@@ -355,7 +359,11 @@ function TabBar({ side }: { side: GroupSide }) {
         标签之间要分得开（作者 11-16「标签页之间应该有分隔，现在看着都混到一起了」，order-tabs2-fixups ③G；~~一个挨一个、只隔一道浅竖线~~）：照原型，每个标签自己一块（上面两角圆、
         自己的底色和边），相邻之间空 3px，贴着底下那条线；当前那个白底、盖住底线；悬停浅一档。开多了变窄、横着滚也照样一个个分得开。
       */}
-      <div ref={listRef} role="tablist" aria-label={`${GROUP_LABEL[side]}的标签`} className="relative flex min-w-0 flex-1 items-end gap-[3px] overflow-x-auto px-1 [scrollbar-width:none]">
+      {/*
+        ~~`flex-1`~~：按标签多宽就多宽（开多了照旧缩、横着滚——`min-w-0`），后面紧跟 [+]（作者 11-19「标签页栏添加 [+] 按钮」，单子 D 第 5 条「每一组标签栏最后加一个 [+]」：
+        同浏览器，挨着最后一个标签），再后面一块空白把「⌄」和收起那一颗推到头。落点算的是整条栏（`tabBarHit`），这一块变窄不影响拖。
+      */}
+      <div ref={listRef} role="tablist" aria-label={`${GROUP_LABEL[side]}的标签`} className="relative flex min-w-0 items-end gap-[3px] overflow-x-auto px-1 [scrollbar-width:none]">
         {group.tabs.map((tab) => (
           <TabChip
             key={tab.id}
@@ -366,6 +374,8 @@ function TabBar({ side }: { side: GroupSide }) {
           />
         ))}
       </div>
+      <NewTabButton side={side} />
+      <div aria-hidden="true" className="min-w-0 flex-1" />
       {group.tabs.length > 0 && <TabListButton side={side} />}
       {side === "right" && minimize}
       {markX !== null && (
@@ -440,6 +450,125 @@ function TabListButton({ side }: { side: GroupSide }) {
               </button>
             );
           })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 标签栏 [+] 那个下拉（作者 11-19：「标签页栏添加 [+] 按钮，点击时有个简单的dropdown栏可选是添加正文、故事线、大纲、时间轴还是…，总之有个简单的列表，列表也按照现在的section
+ * 分别有个简单的分隔。点击后新建页面。」单子 order-1119-layout-text D 第 5 条）：按图标栏的分段，段和段之间一条分隔线。名字、图标同图标栏那一颗。
+ */
+const NEW_TAB_SECTIONS: readonly (readonly { kind: TabKind; label: string }[])[] = [
+  [{ kind: "write", label: "正文" }],
+  [
+    { kind: "tree", label: "故事线" },
+    { kind: "volumes", label: "大纲" },
+    { kind: "timeline", label: "时间轴" },
+    { kind: "chronology", label: "时序图" },
+  ],
+  [
+    { kind: "setting", label: "设定卡" },
+    { kind: "material", label: "参考资料" },
+  ],
+  [{ kind: "collab", label: "协作" }],
+  [
+    { kind: "history", label: "历史" },
+    { kind: "settings", label: "设置" },
+    { kind: "debug", label: "调试" },
+  ],
+];
+const NEW_TAB_MENU_WIDTH = 176;
+
+/**
+ * 每一组标签栏最后那颗 [+]（单子 D 第 5 条）：点了一个小下拉，点一项在这一组新开那一页（开着也照开，`TabsApi.newTab`）。挨着最后一个标签，标签开多了横着滚时停在右头
+ * （不跟着滚走）。下拉挂成 `fixed`、贴着这一颗往下弹、夹在窗口里（右组那一颗靠窗口右边）。调试那一项只在开发者模式开着时有（同图标栏）。键盘：↑ / ↓ 换项，回车开，Esc 收。
+ */
+function NewTabButton({ side }: { side: GroupSide }) {
+  const api = useTabs();
+  const developer = useDeveloperMode();
+  const [open, setOpen] = useState<{ keyboard: boolean } | null>(null);
+  const close = useCallback(() => setOpen(null), []);
+  const ref = useDismiss(open !== null, close);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const button = buttonRef.current;
+    const menu = menuRef.current;
+    if (open === null || button === null || menu === null) {
+      setAt(null);
+      return;
+    }
+    const box = button.getBoundingClientRect();
+    const left = Math.min(Math.max(8, box.left), Math.max(8, window.innerWidth - NEW_TAB_MENU_WIDTH - 8));
+    const top = Math.min(box.bottom + 4, Math.max(8, window.innerHeight - 8 - menu.offsetHeight));
+    setAt({ left, top });
+  }, [open]);
+  // 键盘点开的：摆好（看得见）以后焦点给第一项（摆好之前 `visibility: hidden`，真浏览器里拿不到焦点）。
+  const placed = at !== null;
+  const byKeyboard = open?.keyboard === true;
+  useEffect(() => {
+    if (placed && byKeyboard) menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+  }, [placed, byKeyboard]);
+  const sections = NEW_TAB_SECTIONS.map((items) => items.filter((item) => item.kind !== "debug" || developer)).filter((items) => items.length > 0);
+  const move = (event: ReactKeyboardEvent<HTMLButtonElement>, delta: 1 | -1) => {
+    const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
+    event.preventDefault();
+    const index = items.indexOf(event.currentTarget);
+    items[(index + delta + items.length) % items.length]?.focus({ preventScroll: true });
+  };
+  return (
+    <div ref={ref} className="relative flex shrink-0 items-center pl-0.5 pr-1">
+      {/* 挨着最后一个标签：28 见方圆角、悬停半透明白底，同这一条栏上收起那一颗。 */}
+      <button
+        ref={buttonRef}
+        type="button"
+        data-tab-new={side}
+        aria-label="新建标签页"
+        aria-haspopup="menu"
+        aria-expanded={open !== null}
+        title="新建标签页"
+        onClick={(event) => setOpen((was) => (was === null ? { keyboard: event.detail === 0 } : null))}
+        className={`grid h-7 w-7 place-items-center rounded-[7px] text-[15px] text-(color:--c-81766d) transition hover:bg-(color:--c-fffdf9)/60 hover:text-(color:--c-514840) ${open !== null ? "bg-(color:--c-fffdf9)/60 text-(color:--c-514840)" : ""}`}
+      >
+        <Glyph name="plus" />
+      </button>
+      {open !== null && (
+        <div
+          ref={menuRef}
+          role="menu"
+          aria-label="新建标签页"
+          data-tab-new-menu={side}
+          style={{ left: at?.left ?? 0, top: at?.top ?? 0, width: NEW_TAB_MENU_WIDTH, visibility: at === null ? "hidden" : undefined }}
+          className={`fixed ${LAYER.popup} rounded-xl border border-(color:--c-ddd2c5) bg-(color:--c-fffdf9) p-1.5 shadow-xl`}
+        >
+          {sections.map((items, index) => (
+            <div key={items[0].kind} role="group" data-tab-new-section="">
+              {index > 0 && <div role="separator" className="mx-1.5 my-1 h-px bg-(color:--c-e4ddd5)" />}
+              {items.map((item) => (
+                <button
+                  key={item.kind}
+                  type="button"
+                  role="menuitem"
+                  data-tab-new-kind={item.kind}
+                  onClick={() => {
+                    setOpen(null);
+                    api.newTab(item.kind, side);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "ArrowDown") move(event, 1);
+                    else if (event.key === "ArrowUp") move(event, -1);
+                  }}
+                  className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-(color:--c-514840) outline-none transition hover:bg-(color:--c-f2ede5) focus-visible:bg-(color:--c-f2ede5)"
+                >
+                  <Glyph name={TAB_GLYPH[item.kind]} className="shrink-0 text-[13px] text-(color:--c-9b9086)" />
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                </button>
+              ))}
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -700,7 +829,11 @@ function EmptyGroup({ side }: { side: GroupSide }) {
       <div className="flex gap-2">
         <button
           type="button"
-          onClick={() => api.open({ kind: "write", target: session.chapterId }, side)}
+          onClick={() => {
+            // 那一章别处开着：贴着这一颗弹小列表（作者 11-19，单子 order-1119-layout-text D 第 2 条，`lastGesture.ts`）。
+            noteOpenRequest();
+            api.open({ kind: "write", target: session.chapterId }, side);
+          }}
           className="rounded-md border border-(color:--c-e4ddd5) bg-white px-3 py-1.5 text-(color:--c-514840) transition hover:border-(color:--c-c69745)"
         >
           打开正文

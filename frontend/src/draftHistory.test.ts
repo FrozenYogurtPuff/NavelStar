@@ -1,5 +1,5 @@
 import { createElement, StrictMode, useState, type ReactNode } from "react";
-import { act, renderHook } from "@testing-library/react";
+import { act, render, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   DRAFT_HISTORY_PAUSE_MS,
@@ -274,5 +274,115 @@ describe("正文撤销 / 重做", () => {
     });
     expect(onRestore).toHaveBeenCalledTimes(1);
     expect(onRestore).toHaveBeenCalledWith("第一版");
+  });
+});
+
+/**
+ * 同一章开两份（作者 11-19「允许同一个页面多开」，单子 order-1119-layout-text D 第 3 条「撤销各撤各的还是共用（fe 定、写理由）」）：两个正文页拿同一摞（`share`）。
+ * 夹具照真实的接线：两份读写**同一份**字（真实里是 `session.drafts` 那一章），各自一个 `resetKey`（真实里各自数的拆合那一步）。
+ */
+describe("同一章开两份：共用一摞（share）", () => {
+  type Copies = { text: string; type: (next: string) => void; a: DraftHistory | null; b: DraftHistory | null };
+
+  function Copy({ name, out, text, setText, now, resetKey }: { name: "a" | "b"; out: Copies; text: string; setText: (next: string) => void; now: () => number; resetKey: number }) {
+    out[name] = useDraftHistory({ chapterId: "c1", text, onRestore: setText, now, resetKey, share: true });
+    return null;
+  }
+
+  function twoCopies() {
+    let clock = 1_000;
+    const now = () => clock;
+    const out: Copies = { text: "", type: () => {}, a: null, b: null };
+    let setShown: (next: { a: boolean; b: boolean; resetA: number; resetB: number }) => void = () => {};
+    function Host() {
+      const [text, setText] = useState("");
+      const [shown, show] = useState({ a: true, b: true, resetA: 0, resetB: 0 });
+      out.text = text;
+      out.type = setText;
+      setShown = show;
+      if (!shown.a) out.a = null;
+      if (!shown.b) out.b = null;
+      return createElement(
+        "div",
+        null,
+        shown.a ? createElement(Copy, { name: "a", out, text, setText, now, resetKey: shown.resetA }) : null,
+        shown.b ? createElement(Copy, { name: "b", out, text, setText, now, resetKey: shown.resetB }) : null,
+      );
+    }
+    render(createElement(StrictMode, null, createElement(Host)));
+    return {
+      out,
+      wait: (ms: number) => {
+        clock += ms;
+      },
+      type: (next: string) => act(() => out.type(next)),
+      show: (next: { a: boolean; b: boolean; resetA?: number; resetB?: number }) => act(() => setShown({ resetA: 0, resetB: 0, ...next })),
+      undo: (who: "a" | "b") => act(() => out[who]!.undo()),
+      redo: (who: "a" | "b") => act(() => out[who]!.redo()),
+    };
+  }
+
+  it("在一份里打的字、另一份里撤：撤的是这一章最近那一下；接着在头一份里撤，接着往回撤（不是把另一份刚撤掉的那一下又撤回来）", () => {
+    const h = twoCopies();
+    h.type(P1);
+    h.wait(PAST);
+    h.type(`${P1}\n\n${P2}`);
+    expect(h.out.a!.canUndo).toBe(true);
+    expect(h.out.b!.canUndo).toBe(true);
+    h.undo("b");
+    expect(h.out.text).toBe(P1);
+    // 共用一摞：另一份也看得见「能重做」，再撤接着往回走。
+    expect(h.out.a!.canRedo).toBe(true);
+    h.undo("a");
+    expect(h.out.text).toBe("");
+    expect([h.out.a!.canUndo, h.out.b!.canUndo]).toEqual([false, false]);
+    h.redo("b");
+    expect(h.out.text).toBe(P1);
+    h.redo("a");
+    expect(h.out.text).toBe(`${P1}\n\n${P2}`);
+  });
+
+  it("两份各自数的拆合那一步不一样多（后挂上的从 0 数起）：不会你清我、我清你；其中一份的数变了（拆合落地）整摞清成眼前这一份", () => {
+    const h = twoCopies();
+    h.show({ a: true, b: false, resetA: 3 });
+    h.show({ a: true, b: true, resetA: 3, resetB: 0 });
+    h.type(P1);
+    h.wait(PAST);
+    h.type(`${P1}\n\n${P2}`);
+    h.undo("b");
+    expect(h.out.text).toBe(P1);
+    expect(h.out.a!.canUndo).toBe(true);
+    // a 那一份的数变了：清成眼前这一份（两份都撤不动了）。
+    h.show({ a: true, b: true, resetA: 4, resetB: 0 });
+    expect([h.out.a!.canUndo, h.out.a!.canRedo, h.out.b!.canUndo, h.out.b!.canRedo]).toEqual([false, false, false, false]);
+    expect(h.out.text).toBe(P1);
+  });
+
+  it("这一章最后一份卸掉：那一摞扔掉；再挂上的从眼前这一份字起一摞新的（不接卸掉以前那一摞）", () => {
+    const h = twoCopies();
+    h.type(P1);
+    h.wait(PAST);
+    h.type(`${P1}\n\n${P2}`);
+    h.show({ a: false, b: false });
+    h.show({ a: true, b: false });
+    expect(h.out.a!.canUndo).toBe(false);
+    h.wait(PAST);
+    h.type(`${P1}\n\n${P2}\n\n${P3}`);
+    h.undo("a");
+    expect(h.out.text).toBe(`${P1}\n\n${P2}`);
+    expect(h.out.a!.canUndo).toBe(false);
+  });
+
+  it("只卸掉一份：另一份手上那一摞照旧（同一组里两个同章标签互切、左右两组各一份关掉一份）", () => {
+    const h = twoCopies();
+    h.type(P1);
+    h.wait(PAST);
+    h.type(`${P1}\n\n${P2}`);
+    h.show({ a: false, b: true });
+    h.undo("b");
+    expect(h.out.text).toBe(P1);
+    h.show({ a: true, b: true });
+    // 新挂上的那一份接的是共用的那一摞（b 还挂着）：能撤、能重做。
+    expect([h.out.a!.canUndo, h.out.a!.canRedo]).toEqual([true, true]);
   });
 });

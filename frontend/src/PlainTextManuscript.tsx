@@ -1881,6 +1881,18 @@ export function PlainTextManuscript({
       lastEditorTextRef.current = next;
       // 重铺了：组字所在的节点没了，浏览器不会再为它发 `compositionend`。
       composingRef.current = false;
+      const typingElsewhere = document.activeElement instanceof HTMLElement && document.activeElement !== editor && document.activeElement.isContentEditable;
+      if (!focused && typingElsewhere && (selection === null || !selectionTouches(editor, selection))) {
+        /*
+          作者正在另一块可编辑的正文里打字（同一章开了两份，那一份打的字这一份跟着重铺——作者 11-19 多开，单子 order-1119-layout-text D 第 3 条；浮窗里的章卡同理）：
+          选区是那一块的，**不清、不报**——~~`resetFocus()`~~ 清的是整页选区，那一块的光标跟着没了，接着打的字一个个倒着插在章首（e2e `tabs-multi.spec.ts` 量到的）。
+          只收掉这一块自己画的那一层。
+        */
+        savedSelectionRef.current = null;
+        setSelectionVisuals([]);
+        setNativeSelectionHere(false);
+        return;
+      }
       if (!focused || selection === null) {
         resetFocus();
         return;

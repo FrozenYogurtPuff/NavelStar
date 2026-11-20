@@ -1,12 +1,14 @@
 /**
  * 两组标签页（作者 11-15 批：「所有页面现在都存放管理在标签页容器中」，单子 order-tabs 第 1–2 节）的模型：纯函数，不碰 React、不碰会话。
  *
- * - 一个标签 = 一个具体的「地方」（`TabPlace`：哪一种页 + 哪一个东西）+ 一个 id。
- * - **同一个页面只有一份**：按 `kind + target` 认（`placeKey`）。正文按章、设定卡按每张卡 / 每条关系（`concept:id` / `relation:id`）、参考资料按每份、
- *   历史 · 单项按每项；整书视图（故事线、大纲、时间轴、时序图、历史 · 全书、设置）`target` 是 `null`，每种一份。协作第一期也只有一份（第二期起主页可以
- *   开任意多个）。
+ * - 一个标签 = 一个具体的「地方」（`TabPlace`：哪一种页 + 哪一个东西）+ 一个 id。「同一个页面」按 `kind + target` 认（`placeKey`）：正文按章、设定卡按每张卡 /
+ *   每条关系（`concept:id` / `relation:id`）、参考资料按每份、历史 · 单项按每项；整书视图（故事线、大纲、时间轴、时序图、历史 · 全书、设置）`target` 是 `null`。
+ * - **同一个页面可以开好几个**（作者 11-19「允许同一个页面多开，取消之前的移动策略等」，单子 order-1119-layout-text D 第 1 条）：两组里都能有、同一组里也能有好几个，
+ *   各记各的（标签 id 不同，页记忆、导航快照都按 id）。~~同一个页面只有一份；在另一组开着就把那个标签挪过来~~（作者 11-15 标签页第 1 节）。只剩协作的一条对话还是一份
+ *   （`singleCopy`：第 4 条「同一条协作对话开两份」等 CONTROL 定）。
  * - 「刚操作的那一组」（`focus`）：最后点过 / 打过字的那一组；图标栏、↗、「此卡历史」这类入口都开在这一组（`openPlace` 不给 `side` 就是它）。
- * - 要开的页面已经开着：在同一组 → 切过去；在另一组 → 那个标签挪到这一组、放在当前标签右边、切过去。不开第二份。
+ * - 要开的页面已经开着：作者点出来的那几条先弹一个小列表（开着的每一个 +「新建页面」，`TabsProvider` 的 `OpenCopies`）；不经手的那几条（live 落点、协作那几下）切到开着的那一个、
+ *   不挪（`openPlace`）。
  */
 /**
  * 每本书一份标签页那一份存在哪（`<前缀><包名>`，`TabsProvider.tsx` 读写）。测试每一条开头抹掉（`test-setup.ts`）——放在这一份没有 import 的文件里：
@@ -82,7 +84,31 @@ export function placeKey(place: TabPlace): string {
 
 export const samePlace = (a: TabPlace, b: TabPlace): boolean => placeKey(a) === placeKey(b);
 
-/** 这个地方开在哪一组的哪一个标签上；没开是 `null`。 */
+/**
+ * 这个地方只许开一份（文件头「同一个页面可以开好几个」的例外）：协作的一条对话。一轮回答的流只走发起那个标签那一份协作格（回包断开就是停止，`CollabDock` 文件头），
+ * 对话那一格是一个常驻节点、同一时间只挂在一处，两个标签同时看不到同一条流（单子 D 第 4 条，fe 11-20 报 CONTROL 先评估、等定）。协作主页、新对话本来就一个标签一份。
+ */
+export function singleCopy(place: TabPlace): boolean {
+  return collabTarget(place)?.kind === "thread";
+}
+
+/** 这个地方开着的每一个标签：左组、右组按先后，再浮窗里的（`side` 是 `null`）。没开是空的。 */
+export function copiesOf(state: TabsState, place: TabPlace): { side: GroupSide | null; tab: Tab }[] {
+  const copies: { side: GroupSide | null; tab: Tab }[] = [];
+  for (const side of ["left", "right"] as const) for (const tab of state[side].tabs) if (samePlace(tab, place)) copies.push({ side, tab });
+  for (const tab of floatingOf(state)) if (samePlace(tab, place)) copies.push({ side: null, tab });
+  return copies;
+}
+
+/** 切到一个开着的标签（组里的：那一组切过去、变成刚操作的；浮窗里的：刚操作的换成它，标签页那一层把那个浮窗摆到眼前）。哪儿都没有就原样交回。 */
+export function switchToTab(state: TabsState, id: string): TabsState {
+  const at = findTab(state, id);
+  if (at !== null) return activateTab(state, at.side, id);
+  if (findFloating(state, id) === null) return state;
+  return state.floatFocus === id ? state : { ...state, floatFocus: id };
+}
+
+/** 这个地方开在哪一组的哪一个标签上（两组里头一个）；没开是 `null`。 */
 export function findPlace(state: TabsState, place: TabPlace): { side: GroupSide; tab: Tab } | null {
   for (const side of ["left", "right"] as const) {
     const tab = state[side].tabs.find((one) => samePlace(one, place));
@@ -132,35 +158,45 @@ function withoutTab(group: TabGroup, id: string): TabGroup {
 }
 
 /**
- * 打开一个地方（单子第 1 节「同一个页面只有一份」「要换页面的点击默认开新标签」）：开在 `side`（不给就是刚操作的那一组），那一组变成刚操作的、
- * 最小化着的话还原。已经开着：同一组切过去；另一组挪过来放在当前标签右边、切过去。没开：新开一个放在当前标签右边。
+ * 打开一个地方（单子第 1 节「要换页面的点击默认开新标签」）：开在 `side`（不给就是刚操作的那一组）。**已经开着就切过去、不挪**（作者 11-19「取消之前的移动策略」，
+ * 单子 D 第 2 条「点已有的那一行：切过去（不挪）」）：`side` 那一组里有就切那一组的（有好几个切头一个），不然切另一组的（那一组变成刚操作的），再不然切浮窗里的。
+ * 没开：新开一个放在 `side` 那一组当前标签右边（`openNewPlace`）。~~另一组开着就挪过来放在当前标签右边~~。
+ * 作者点出来的那几条碰到已经开着的不走这里，先弹小列表（`TabsProvider`）；走这里的是不经手的（live 落点、协作那几下、开书）。
  */
 export function openPlace(state: TabsState, place: TabPlace, side: GroupSide = state.focus): TabsState {
-  // 已经在浮窗里（整页）：那个就是它，刚操作的换成它（标签页那一层把那个浮窗拉到最上面、切到那个标签），不在组里另开一份。
-  const floated = floatingPlace(state, place);
-  if (floated !== null) return state.floatFocus === floated.id ? state : { ...state, floatFocus: floated.id };
-  const found = findPlace(state, place);
-  if (found !== null && found.side === side) return activateTab(state, side, found.tab.id);
+  const copies = copiesOf(state, place);
+  if (copies.length === 0) return openNewPlace(state, place, side);
+  // 刚操作的就是浮窗里的它：不动。
+  const floated = state.floatFocus === undefined || state.floatFocus === null ? null : findFloating(state, state.floatFocus);
+  if (floated !== null && samePlace(floated, place)) return state;
+  // 先认 `side` 那一组当前那个（眼前就是它：同一组里另有一份也不换走），再认那一组里别的、另一组当前那个、另一组别的、浮窗里的。
   const other = otherSide(side);
-  const tab: Tab = found !== null ? found.tab : { ...place, id: `t${state.seq}` };
-  const target = state[side];
-  const next: TabsState = {
-    ...state,
-    seq: found !== null ? state.seq : state.seq + 1,
-    focus: side,
-    floatFocus: null,
-    [side]: { tabs: insertAfterActive(target, tab), active: tab.id, minimized: false },
-  };
-  if (found !== null) next[other] = withoutTab(state[other], tab.id);
-  return next;
+  const pick =
+    copies.find((copy) => copy.side === side && copy.tab.id === state[side].active) ??
+    copies.find((copy) => copy.side === side) ??
+    copies.find((copy) => copy.side === other && copy.tab.id === state[other].active) ??
+    copies.find((copy) => copy.side !== null) ??
+    copies[0];
+  return switchToTab(state, pick.tab.id);
+}
+
+/**
+ * 在 `side` 那一组新开一个标签放在当前标签右边、切过去（小列表最下面「新建页面」、标签栏 [+]，单子 D 第 2、5 条）：开着也照开（多开）。只许一份的（`singleCopy`）
+ * 开着就切过去。那一组变成刚操作的、最小化着的话还原。
+ */
+export function openNewPlace(state: TabsState, place: TabPlace, side: GroupSide = state.focus): TabsState {
+  if (singleCopy(place) && copiesOf(state, place).length > 0) return openPlace(state, place, side);
+  const tab: Tab = { ...place, id: `t${state.seq}` };
+  return { ...state, seq: state.seq + 1, focus: side, floatFocus: null, [side]: { tabs: insertAfterActive(state[side], tab), active: tab.id, minimized: false } };
 }
 
 /**
  * 一个标签就地换成另一个地方（不新开）：只给「还没落到哪一个东西上」的那种（`target` 为 `null`）用——空书上建出第一章、设定卡页还没选卡时选了一张。
- * 别处已经开着那个地方就不换（交回原样，由 `openPlace` 去切过去）。
+ * 只许一份的（`singleCopy`）别处已经开着就不换（交回原样，由 `openPlace` 去切过去）；~~别处开着那个地方就不换~~（多开以后别的都照换）。
  */
 export function retargetTab(state: TabsState, id: string, place: TabPlace): TabsState {
-  if (locateTab(state, id) === null || findPlace(state, place) !== null || floatingPlace(state, place) !== null) return state;
+  if (locateTab(state, id) === null) return state;
+  if (singleCopy(place) && copiesOf(state, place).length > 0) return state;
   // 浮窗里的整页标签也照这样就地换（第三期：浮窗里的历史换一项、协作换一条对话）。
   return updateTab(state, id, () => ({ ...place, id }));
 }
@@ -266,8 +302,8 @@ export function openCollabHome(state: TabsState): TabsState {
 }
 
 /**
- * 在一个协作标签里打开一条对话（主页里点一行，单子 5.1「点主页里的一条：在当前这个标签里打开那个对话」）：这个标签就地变成那条对话；那条对话已经在别的标签开着，
- * 就照「只有一份」把那个标签挪到这个标签右边、切过去，这个标签不动。
+ * 在一个协作标签里打开一条对话（主页里点一行，单子 5.1「点主页里的一条：在当前这个标签里打开那个对话」）：这个标签就地变成那条对话；那条对话已经在别的标签开着
+ * （一条对话只开一份，`singleCopy`），就切到那个标签（不挪，作者 11-19「取消之前的移动策略」；~~挪到这个标签右边~~），这个标签不动。
  */
 export function enterThread(state: TabsState, tabId: string, threadId: string, label?: string): TabsState {
   const at = findTab(state, tabId);
@@ -275,11 +311,11 @@ export function enterThread(state: TabsState, tabId: string, threadId: string, l
   if (at === null) {
     // 浮窗里的协作主页（第三期）：那条对话别处开着就切过去（那一处），不然这个标签就地变成它。
     if (findFloating(state, tabId) === null) return state;
-    if (findPlace(state, place) !== null || floatingPlace(state, place) !== null) return openPlace(state, place, state.focus);
+    if (copiesOf(state, place).length > 0) return openPlace(state, place, state.focus);
     const next = retargetTab(state, tabId, place);
     return label === undefined ? next : labelThread(next, threadId, label);
   }
-  if (findPlace(state, place) !== null || floatingPlace(state, place) !== null) return openPlace(activateTab(state, at.side, tabId), place, at.side);
+  if (copiesOf(state, place).length > 0) return openPlace(state, place, at.side);
   const next = retargetTab(state, tabId, place);
   return label === undefined ? next : labelThread(next, threadId, label);
 }
@@ -315,7 +351,7 @@ export function homeBecameThread(state: TabsState, tabId: string, threadId: stri
   }
   if (collabTarget(at.tab)?.kind !== "home") return state;
   const place = threadPlace(threadId);
-  if (findPlace(state, place) !== null) return openPlace(state, place, at.side);
+  if (copiesOf(state, place).length > 0) return openPlace(state, place, at.side);
   const home: Tab = { id: `t${state.seq}`, kind: "collab", target: `home:t${state.seq}` };
   const group = state[at.side];
   const tabs = group.tabs.flatMap((tab) => (tab.id === tabId ? [home, { ...place, id: tabId }] : [tab]));
@@ -339,17 +375,21 @@ export function threadLabel(text: string): string {
   return said.length > 80 ? `${said.slice(0, 80)}…` : said;
 }
 
-/** 记下一条对话标签上写的那句（第一轮问的；作者 11-18 起有 AI 起的标题就是标题）。没有这条对话的标签、或者一字不差：原样交回。 */
+/**
+ * 记下一条对话标签上写的那句（第一轮问的；作者 11-18 起有 AI 起的标题就是标题）。指着这条对话的每一个标签都记（~~头一个~~：多开以后不止一个也照记）。
+ * 没有这条对话的标签、或者一字不差：原样交回。
+ */
 export function labelThread(state: TabsState, threadId: string, label: string): TabsState {
-  const found = findPlace(state, threadPlace(threadId))?.tab ?? floatingPlace(state, threadPlace(threadId));
-  if (found === null || found.label === label) return state;
-  return updateTab(state, found.id, (tab) => ({ ...tab, label }));
+  let next = state;
+  for (const { tab } of copiesOf(state, threadPlace(threadId))) if (tab.label !== label) next = updateTab(next, tab.id, (one) => ({ ...one, label }));
+  return next;
 }
 
-/** 一条对话删掉了：指着它的那个标签变回协作主页（删的多半是眼前这一条，作者 10-07「删的是当前正开着的对话，回到对话清单」）。 */
+/** 一条对话删掉了：指着它的每一个标签变回协作主页（删的多半是眼前这一条，作者 10-07「删的是当前正开着的对话，回到对话清单」）。 */
 export function threadGone(state: TabsState, threadId: string): TabsState {
-  const found = findPlace(state, threadPlace(threadId))?.tab ?? floatingPlace(state, threadPlace(threadId));
-  return found === null ? state : collabBackHome(state, found.id);
+  let next = state;
+  for (const { tab } of copiesOf(state, threadPlace(threadId))) next = collabBackHome(next, tab.id);
+  return next;
 }
 
 /* ———————————————————— 第三期：拖标签、变浮窗（作者 11-16，`worker-out/tabs-fe/design-3.md`）———————————————————— */
@@ -397,14 +437,10 @@ export function floatInTab(state: TabsState, id: string, side: GroupSide, index:
 }
 
 /**
- * 浮窗里一张卡拖到标签栏、松手在 `side` 那一组第 `index` 个位置：换成那一页的标签插在那里（卡 → 地方的换算在 `floatTabs.ts`）。那一页已经开着（组里、浮窗里）就挪那个过来，
- * 不开第二份。
+ * 浮窗里一张卡拖到标签栏、松手在 `side` 那一组第 `index` 个位置：换成那一页的标签、新开一个插在那里（卡 → 地方的换算在 `floatTabs.ts`）。那一页已经开着也照开
+ * （多开，作者 11-19；~~开着就挪那个过来，不开第二份~~）——拖到哪儿就是要它在哪儿。卡换算出来的没有协作对话，`singleCopy` 碰不到这里。
  */
 export function placeInAt(state: TabsState, place: TabPlace, side: GroupSide, index: number): TabsState {
-  const floated = floatingPlace(state, place);
-  if (floated !== null) return floatInTab(state, floated.id, side, index);
-  const found = findPlace(state, place);
-  if (found !== null) return moveTabTo(state, found.side, found.tab.id, side, index);
   const tab: Tab = { ...place, id: `t${state.seq}` };
   return { ...state, seq: state.seq + 1, floatFocus: null, focus: side, [side]: { tabs: insertAt(state[side].tabs, tab, index), active: tab.id, minimized: false } };
 }
@@ -497,7 +533,8 @@ const KINDS: readonly TabKind[] = ["write", "tree", "volumes", "timeline", "chro
 
 /**
  * 读回存着的那一份（单子第 1 节「重新打开这本书」）：形状不对整份不要（交 `null`，照新书摆）；书里已经没有的章 / 卡对应的标签跳过
- * （`exists` 说这个地方还在不在）；重复的同一个页面只留第一个；当前标签没了就落到第一个；两组都最小化了就都还原。
+ * （`exists` 说这个地方还在不在）；同一个页面开着好几个照样都读回来（多开，作者 11-19），只许一份的（`singleCopy`，协作的一条对话）重复了只留第一个；
+ * 当前标签没了就落到第一个；两组都最小化了就都还原。
  */
 export function parseTabs(raw: unknown, exists: (place: TabPlace) => boolean): TabsState | null {
   if (typeof raw !== "object" || raw === null) return null;
@@ -516,7 +553,7 @@ export function parseTabs(raw: unknown, exists: (place: TabPlace) => boolean): T
       // ~~协作只有一个、`target` 是 `null`~~（第一期）：第二期起协作分主页 / 对话 / 新对话（`collabTarget`），第一期存下的那个读成主页。
       const legacyCollab = tab.kind === "collab" && tab.target === null;
       const place: TabPlace = { kind: tab.kind as TabKind, target: legacyCollab ? `home:${tab.id}` : (tab.target as string | null) };
-      if (seen.has(placeKey(place)) || ids.has(tab.id) || !exists(place)) continue;
+      if ((singleCopy(place) && seen.has(placeKey(place))) || ids.has(tab.id) || !exists(place)) continue;
       seen.add(placeKey(place));
       ids.add(tab.id);
       tabs.push(typeof tab.label === "string" && place.kind === "collab" ? { ...place, id: tab.id, label: tab.label } : { ...place, id: tab.id });

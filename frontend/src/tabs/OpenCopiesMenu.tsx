@@ -1,0 +1,197 @@
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { createPortal } from "react-dom";
+import { LAYER } from "../layers";
+import { Glyph } from "../ui";
+import type { Gesture } from "./lastGesture";
+import type { GroupSide, Tab } from "./tabModel";
+import { TAB_GLYPH } from "./tabPlaces";
+
+/**
+ * 点到已经开着的那一页时弹的小列表（作者 11-19，单子 order-1119-layout-text D 第 2 条：「参考浮窗设计，上面会弹出一个tooltip显示所有开着的标签页：XXX [左]（开着的名字）、
+ * XXX [右]（开着的名字），以及最下面的新建页面。点击新建页面时才新开标签，点击已有标签页时就切过去。如果同一侧存在多个相同标签页，那就显示多个。注意tooltip的每个item旁边也有 x，
+ * 用户发现多了或者不需要也能顺手x关闭标签。」）。
+ *
+ * - 样子照图标栏「浮窗」那个列表（`FloatWindows.tsx` 的 `FloatLauncher`）：264 宽、白底圆角、每一行「名字 [左]」后面一颗 ×，最下面一行虚线框「新建页面」。在浮窗里的写「[浮窗]」。
+ * - 贴着点的那一处弹（`Gesture`：点在谁身上；它后来没了就用点的那一刻记下的位置）：下面放得下往下、放不下往上，左右夹在窗口里。挂在 `body` 上（`fixed`、`popup` 那一层），
+ *   不被标签栏、浮窗盖住，也不落在哪一组里头（点它不算点在那一组里）。
+ * - 点一行：切过去（不挪）。×：关掉那个标签、这一行跟着没了，列表不收（行是外面照标签状态现算的）。「新建页面」：在正在操作的那一组新开一个。
+ * - Esc、点外面收起，什么都不变（会话已经摆回刚才那一页）。键盘：开出来时焦点在第一行，↑ / ↓ 换行（含「新建页面」），回车点那一行，Delete / Backspace 关那一行的标签。
+ *   收起时焦点在列表里就还给点的那一处（还在、能拿焦点的话）。
+ */
+export type OpenCopy = { side: GroupSide | null; tab: Tab };
+
+const WIDTH = 264;
+const MARGIN = 8;
+const GAP = 4;
+
+const SIDE_TAG: Record<"left" | "right" | "float", string> = { left: "[左]", right: "[右]", float: "[浮窗]" };
+const SIDE_WORD: Record<"left" | "right" | "float", string> = { left: "左边", right: "右边", float: "浮窗里" };
+
+export function OpenCopiesMenu({
+  anchor,
+  rows,
+  labelOf,
+  onPick,
+  onCreate,
+  onClose,
+  onDismiss,
+}: {
+  anchor: Gesture;
+  rows: readonly OpenCopy[];
+  labelOf: (tab: Tab) => string;
+  onPick: (copy: OpenCopy) => void;
+  onCreate: () => void;
+  onClose: (copy: OpenCopy) => void;
+  onDismiss: () => void;
+}) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  /** 开出来那一刻（`performance.now()`）：这之前按下去的那一下（就是点出这个列表的那一下）不算「点外面」。 */
+  const openedAt = useRef(performance.now());
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (box === null) return;
+    const live = anchor.anchor !== null && anchor.anchor.isConnected ? anchor.anchor.getBoundingClientRect() : null;
+    const rect = live ?? anchor.rect;
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const own = box.offsetHeight;
+    if (rect === null) {
+      setAt({ left: Math.max(MARGIN, (width - WIDTH) / 2), top: Math.max(MARGIN, (height - own) / 2) });
+      return;
+    }
+    const left = Math.min(Math.max(MARGIN, rect.left), Math.max(MARGIN, width - WIDTH - MARGIN));
+    const below = rect.bottom + GAP;
+    const above = rect.top - GAP - own;
+    const top = below + own <= height - MARGIN || above < MARGIN ? Math.min(below, Math.max(MARGIN, height - MARGIN - own)) : above;
+    setAt({ left, top });
+    // 只在开出来那一刻摆（行少了不挪：作者正对着那几行点 ×）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anchor]);
+
+  // 开出来时焦点交给第一行（键盘接着就能 ↑ / ↓）。等摆好了再给（`placed`）：摆好之前这一块是 `visibility: hidden`，真浏览器里拿不到焦点（jsdom 不管这个）。
+  const placed = at !== null;
+  useEffect(() => {
+    if (!placed) return;
+    boxRef.current?.querySelector<HTMLButtonElement>("[data-open-copy-main], [data-open-copy-new]")?.focus({ preventScroll: true });
+  }, [placed, anchor]);
+
+  useEffect(() => {
+    const returnFocus = () => {
+      if (boxRef.current?.contains(document.activeElement) !== true) return;
+      const back = anchor.anchor;
+      if (back instanceof HTMLElement && back.isConnected) back.focus({ preventScroll: true });
+    };
+    const onDown = (event: PointerEvent) => {
+      if (event.timeStamp <= openedAt.current) return;
+      if (event.target instanceof Node && boxRef.current?.contains(event.target) === true) return;
+      onDismissRef.current();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      returnFocus();
+      onDismissRef.current();
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [anchor]);
+
+  /** ↑ / ↓ 在这几行（每一行的那一颗 + 最下面「新建页面」）之间换；到头接另一头。 */
+  const move = (event: ReactKeyboardEvent<HTMLElement>, delta: 1 | -1) => {
+    const items = [...(boxRef.current?.querySelectorAll<HTMLButtonElement>("[data-open-copy-main], [data-open-copy-new]") ?? [])];
+    if (items.length === 0) return;
+    event.preventDefault();
+    const at = items.indexOf(event.currentTarget as HTMLButtonElement);
+    items[(at + delta + items.length) % items.length].focus({ preventScroll: true });
+  };
+
+  const close = (copy: OpenCopy, index: number) => {
+    // 关掉以后焦点落到下一行（没有下一行就上一行，都没有就「新建页面」）：键盘连着按 Delete 一行行关。
+    const items = [...(boxRef.current?.querySelectorAll<HTMLButtonElement>("[data-open-copy-main]") ?? [])];
+    const keep = items[index + 1] ?? items[index - 1] ?? null;
+    const focusKeep = boxRef.current?.contains(document.activeElement) === true;
+    onClose(copy);
+    if (!focusKeep) return;
+    window.requestAnimationFrame(() => {
+      if (keep !== null && keep.isConnected) keep.focus({ preventScroll: true });
+      else boxRef.current?.querySelector<HTMLButtonElement>("[data-open-copy-new]")?.focus({ preventScroll: true });
+    });
+  };
+
+  return createPortal(
+    <div
+      ref={boxRef}
+      role="group"
+      aria-label="这一页已经开着"
+      data-open-copies=""
+      style={{ left: at?.left ?? 0, top: at?.top ?? 0, width: WIDTH, visibility: at === null ? "hidden" : undefined }}
+      className={`fixed ${LAYER.popup} rounded-xl border border-(color:--c-dbd0c2) bg-white p-1.5 text-[13px] text-(color:--c-4d4742) shadow-[0_10px_28px_var(--c-r73-58-43-0_18)]`}
+    >
+      {rows.map((copy, index) => {
+        const where = copy.side ?? "float";
+        const name = labelOf(copy.tab);
+        return (
+          <div key={copy.tab.id} data-open-copy={copy.tab.id} data-open-copy-side={where} className="flex items-center gap-0.5 rounded-lg hover:bg-(color:--c-f5f1eb)">
+            <button
+              type="button"
+              data-open-copy-main=""
+              aria-label={`切到${SIDE_WORD[where]}的「${name}」`}
+              onClick={() => onPick(copy)}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowDown") move(event, 1);
+                else if (event.key === "ArrowUp") move(event, -1);
+                else if (event.key === "Delete" || event.key === "Backspace") {
+                  event.preventDefault();
+                  close(copy, index);
+                }
+              }}
+              className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg py-2 pl-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-(color:--c-c59a62)"
+            >
+              <Glyph name={TAB_GLYPH[copy.tab.kind]} className="shrink-0 text-[13px] text-(color:--c-9b9086)" />
+              <span data-open-copy-name="" className="min-w-0 truncate text-(color:--c-38332e)">
+                {name}
+              </span>
+              <span data-open-copy-tag="" className="shrink-0 text-(color:--c-a0958a)">
+                {SIDE_TAG[where]}
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-label={`关闭${SIDE_WORD[where]}的「${name}」`}
+              title="关闭"
+              tabIndex={-1}
+              onClick={() => close(copy, index)}
+              className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-[15px] text-(color:--c-8d8277) hover:bg-(color:--c-ebe4da) hover:text-(color:--c-4d4742)"
+            >
+              <Glyph name="close" />
+            </button>
+          </div>
+        );
+      })}
+      <button
+        type="button"
+        data-open-copy-new=""
+        onClick={onCreate}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown") move(event, 1);
+          else if (event.key === "ArrowUp") move(event, -1);
+        }}
+        className={`flex w-full items-center gap-2 rounded-lg border border-dashed border-(color:--c-d8cfc4) px-2.5 py-2 text-left text-(color:--c-8d8277) outline-none transition-colors hover:border-(color:--c-c4b5a3) hover:bg-(color:--c-faf7f3) hover:text-(color:--c-5c554e) focus-visible:ring-2 focus-visible:ring-(color:--c-c59a62) ${
+          rows.length > 0 ? "mt-1" : ""
+        }`}
+      >
+        <Glyph name="plus" className="text-[15px]" />
+        新建页面
+      </button>
+    </div>,
+    document.body,
+  );
+}

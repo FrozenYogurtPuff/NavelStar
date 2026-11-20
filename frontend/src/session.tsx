@@ -12,6 +12,7 @@ import {
 import { fetchCardCategories, fetchWork, type WorkLoadFailure } from "./api/client";
 import { DEFAULT_AI_MODE, fetchAiMode, putAiMode, type AiMode, type AiModeState, type ModeChange } from "./api/aiMode";
 import type { ThreadPin } from "./agent/activeThread";
+import { noteOpenRequest } from "./tabs/lastGesture";
 import {
   createBeat,
   createChapter as sendCreateChapter,
@@ -3968,6 +3969,22 @@ function SessionState({
   const [heldCategoryChange, holdCategoryChange] = useState<HeldCategoryChange | null>(null);
   const [conceptId, setConceptId] = useState<string | null>(initial.conceptId);
   const [materialId, setMaterialId] = useState<string | null>(initial.materialId);
+  /*
+    交出去的「选一张卡 / 一条关系 / 一份资料」（清单里点一张、↗ 落到那一张……）：先报一声「这一下是要开那一页」（作者 11-19，单子 order-1119-layout-text D 第 2 条：
+    那一页已经开着就贴着点的那一处弹小列表，`tabs/lastGesture.ts`），再选。身份稳（`useCallback`），同原来交出去的那个 state setter。会话自己里头照旧直接调 setter。
+  */
+  const openConcept = useCallback((id: string) => {
+    noteOpenRequest();
+    setConceptId(id);
+  }, []);
+  const openMaterial = useCallback((id: string) => {
+    noteOpenRequest();
+    setMaterialId(id);
+  }, []);
+  const openRelation = useCallback((id: string | null) => {
+    if (id !== null) noteOpenRequest();
+    setRelationId(id);
+  }, []);
   // `undefined` — still following 此刻 — is not the same as `null`, which is a
   // moment the author can genuinely be looking at (初始). Hence the third state
   // rather than seeding this with 此刻 once at mount and letting it go stale.
@@ -10516,7 +10533,7 @@ function SessionState({
       settingView,
       setSettingView,
       relationId,
-      setRelationId,
+      setRelationId: openRelation,
       cardCategoryId,
       setCardCategoryId,
       conceptId,
@@ -10544,11 +10561,22 @@ function SessionState({
       beatsByChapter,
       // 界面上换页（顶部导航、页面里的跨页跳转）。~~作者自己换页算接手本轮（`authorTurn`）~~：10-15 起 live 不拽人，不用问。
       setSurface,
-      setChapterId: goToChapter,
+      /*
+        章树点一章、段落链接、跳到正文那一处、「去故事计划里改纲目」、浮窗卡「在主界面打开 ↗」：先报一声「这一下是要开那一页」（作者 11-19，单子 order-1119-layout-text D
+        第 2 条，`tabs/lastGesture.ts`：那一页已经开着就弹小列表），再去。会话自己里头照旧直接调 `goToChapter` / `landAt`（不报：不经手的不弹）。
+      */
+      setChapterId: (id) => {
+        noteOpenRequest();
+        goToChapter(id);
+      },
       manuscriptJump,
-      jumpToParagraphs,
+      jumpToParagraphs: (targetChapterId, from, to) => {
+        noteOpenRequest();
+        jumpToParagraphs(targetChapterId, from, to);
+      },
       setBeatId,
       openWritingAt: (point) => {
+        noteOpenRequest();
         goToChapter(point.chapterId);
         setBeatId(null);
         setParagraph(null);
@@ -10564,10 +10592,12 @@ function SessionState({
        * 那一格是新挂上来的，`outlineTarget` 已经在，它挂上来就能吃掉这一号。
        */
       openOutlineAt: (target) => {
+        noteOpenRequest();
         openOutline(target);
       },
       clearOutlineTarget: () => setOutlineTarget(null),
       revealCard: (card) => {
+        noteOpenRequest();
         const where = cardReveal(planWork, card);
         if (where === null) return;
         // 浮窗卡上的「在主界面打开 ↗」：借的是 live 落点那一条去法（`landAt`）。~~在 `landAt` 之前问 `authorTurn`~~（10-15 拿掉了）。
@@ -10976,8 +11006,8 @@ function SessionState({
       setLineId,
       setNodeId,
       setWorldPane,
-      setConceptId,
-      setMaterialId,
+      setConceptId: openConcept,
+      setMaterialId: openMaterial,
       setWorldTimeId,
       setTimeOverride,
       setContextIncluded: (id, included) =>

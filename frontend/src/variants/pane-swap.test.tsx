@@ -53,13 +53,19 @@ function takesTheRest(node: HTMLElement) {
   expect(node.style.width).toBe("");
 }
 
-/** 两组都放页面：左组开第 3 章、互换（协作到左组）、关掉协作、从空状态「打开正文」——第 3 章挪回左组，右组留着第 1 章。 */
+/**
+ * 两组都放页面：左组开第 3 章、互换（协作到左组）、关掉协作、从空状态「打开正文」——第 3 章在右组开着，弹小列表（作者 11-19 多开，单子 order-1119-layout-text D 第 2 条）：
+ * 那一行的 × 关掉右组那一个、「新建页面」开在左组，右组留着第 1 章。~~第 3 章挪回左组~~。
+ */
 function twoPages() {
   const tree = screen.getAllByRole("complementary")[0];
   fireEvent.click(within(tree).getByText("青绫纸").closest("button")!);
   fireEvent.click(swapButton(), { detail: 1 });
   fireEvent.click(screen.getByRole("button", { name: "关闭「协作」" }));
   fireEvent.click(within(group("left")).getByRole("button", { name: "打开正文" }));
+  const menu = document.querySelector<HTMLElement>("[data-open-copies]")!;
+  fireEvent.click(within(menu).getByRole("button", { name: "关闭右边的「3 青绫纸」" }));
+  fireEvent.click(within(menu).getByRole("button", { name: "新建页面" }));
   expect(tabsIn("left")).toEqual(["3 青绫纸"]);
   expect(tabsIn("right")).toEqual(["1 入司"]);
 }

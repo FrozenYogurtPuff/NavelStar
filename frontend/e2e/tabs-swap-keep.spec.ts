@@ -156,13 +156,21 @@ async function selectionNow(page: Page): Promise<{ chapter: string | null; text:
   });
 }
 
-/** 左组第 3 章、右组第 1 章（两组都是正文）：左组开第 3 章 → 互换（协作到左组）→ 关协作 → 空着那一组「打开正文」（第 3 章照「只有一份」挪过来）。 */
+/**
+ * 左组第 3 章、右组第 1 章（两组都是正文）：左组开第 3 章 → 互换（协作到左组）→ 关协作 → 空着那一组「打开正文」：第 3 章在右组开着，弹小列表（作者 11-19 多开，
+ * 单子 order-1119-layout-text D 第 2 条）→ 那一行的 × 关掉右组那一个 →「新建页面」开在左组。~~第 3 章照「只有一份」挪过来~~。
+ */
 async function twoChapters(page: Page): Promise<void> {
   await listColumn(page).getByText("青绫纸", { exact: true }).click();
   await expect(page.getByRole("tab", { name: "3 青绫纸", selected: true })).toBeVisible();
   await swapButton(page).click();
   await page.getByRole("button", { name: "关闭「协作」", exact: true }).click();
   await group(page, "left").getByRole("button", { name: "打开正文", exact: true }).click();
+  const menu = page.locator("[data-open-copies]");
+  await menu.getByRole("button", { name: "关闭右边的「3 青绫纸」", exact: true }).click();
+  await expect(menu.locator("[data-open-copy]")).toHaveCount(0);
+  await menu.getByRole("button", { name: "新建页面", exact: true }).click();
+  await expect(menu).toHaveCount(0);
   await expect.poll(() => names(page, "left")).toEqual(["3 青绫纸"]);
   await expect.poll(() => names(page, "right")).toEqual(["1 入司"]);
 }

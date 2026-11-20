@@ -318,13 +318,13 @@ test("新对话发第一句：标签、抬头先写第一句；标题回来三�
   await expect(bar(page, "right").getByRole("tab", { name: TITLE1, exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(headerIn(group(page, "right"))).toHaveText(TITLE1, { timeout: 30_000 });
   await expect(rowFirst(group(page, "left"), thread.threadId)).toHaveText(TITLE1, { timeout: 30_000 });
-  // 从主页点进来（左组主页点这一条：它开在右组，照「只有一份」挪到左组、切过去）也不动。
+  // 从主页点进来（左组主页点这一条：它开在右组，一条对话只开一份、切到右组那一个，不挪——作者 11-19「取消之前的移动策略」；~~照「只有一份」挪到左组~~）也不动。
   await rowFirst(group(page, "left"), thread.threadId).click();
+  await expect(bar(page, "right").locator('[role="tab"][aria-selected="true"]')).toHaveAttribute("data-tab-id", tabId);
   await expect(page.locator('[data-collab-view="live"]:not([hidden]) [data-collab-title]').filter({ visible: true })).toHaveText([TITLE1]);
   expect((await anims(page)).starts).toEqual([]);
 
-  // —— 管理页：按标题搜得到；那一行标题是 AI 起的、小字是那一句（这条对话刚挪到了左组：先「‹ 列表」回主页）——
-  await headerButton(group(page, "left"), "列表").click();
+  // —— 管理页：按标题搜得到；那一行标题是 AI 起的、小字是那一句（左组还是主页，~~这条对话刚挪到了左组：先「‹ 列表」回主页~~）——
   await group(page, "left").getByRole("button", { name: "打开协作对话管理" }).click();
   const manage = page.getByRole("dialog", { name: "协作对话管理" });
   await expect(manage).toBeVisible();

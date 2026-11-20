@@ -152,6 +152,16 @@ export function ListColumnOff({ children }: { children: ReactNode }) {
   return <ListColumnContext.Provider value={LIST_COLUMN_OFF}>{children}</ListColumnContext.Provider>;
 }
 
+/**
+ * 这一页是不是列表栏的主人（`on`）：是就照外面那一份（列表栏），不是就同 `ListColumnOff`（左栏一样都不画）。**两种是同一个元素、只换值**（标签页那一层 `TabBody` 用）：
+ * ~~主人那一页裸着放、不是主人的包一层 `ListColumnOff`~~——两种元素类型不同，列表栏一换主人（点进另一组），那一组整页卸了重挂：点进另一组正文的那一下，光标落在卸掉的节点上，
+ * 接着打的字没处去（作者 11-19 多开、同一章左右各一份「两个标签都能编辑……不丢字」，单子 order-1119-layout-text D 第 3 条；e2e `tabs-multi.spec.ts` 量到的）。
+ */
+export function ListColumnGate({ on, children }: { on: boolean; children: ReactNode }) {
+  const outer = useContext(ListColumnContext);
+  return <ListColumnContext.Provider value={on ? outer : LIST_COLUMN_OFF}>{children}</ListColumnContext.Provider>;
+}
+
 export function useRailInListColumn(): boolean {
   return useContext(ListColumnContext) !== null;
 }

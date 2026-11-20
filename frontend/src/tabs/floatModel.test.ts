@@ -89,7 +89,7 @@ describe("整页进出浮窗", () => {
     expect(back.focus).toBe("right");
   });
 
-  it("同一个页面只有一份：要开的那一页在浮窗里 → 刚操作的换成它，组里不另开", () => {
+  it("要开的那一页只开在浮窗里（openPlace，不经手的那几条）：切过去 = 刚操作的换成它，组里不另开（~~同一个页面只有一份~~，作者 11-19 多开；点出来的弹小列表，`TabsProvider`）", () => {
     const out = floatOutTab(s, "left", "t5");
     const unfocused = focusSide(out, "left");
     expect(unfocused.floatFocus).toBeNull();
@@ -120,11 +120,14 @@ describe("浮窗里的卡落进标签栏", () => {
     expect(next.seq).toBe(11);
   });
 
-  it("已经开着（组里）：挪那一个过来，不开第二份", () => {
+  it("已经开着（组里）：照样新开一个插在指的位置，原来那个不动（多开，作者 11-19；~~挪那一个过来，不开第二份~~）", () => {
     const next = placeInAt(s, { kind: "write", target: "c1" }, "right", 1);
-    expect(ids(next, "left")).toEqual([]);
-    expect(ids(next, "right")).toEqual(["t4", "t1"]);
-    expect(next.seq).toBe(10);
+    expect(ids(next, "left")).toEqual(["t1"]);
+    expect(ids(next, "right")).toEqual(["t4", "t10"]);
+    expect(next.right.tabs[1]).toEqual({ id: "t10", kind: "write", target: "c1" });
+    expect(next.right.active).toBe("t10");
+    expect(next.focus).toBe("right");
+    expect(next.seq).toBe(11);
   });
 });
 
@@ -153,7 +156,7 @@ describe("浮窗里的协作照样改（主页点一条、‹ 列表、主页发
 });
 
 describe("读存", () => {
-  it("浮窗里的整页一起读回来；和组里重的、书里没了的跳过；开书刚操作的是一组", () => {
+  it("浮窗里的整页一起读回来；和组里同一个 id 的跳过、同一个页面（另一个 id）照样读回来（多开）；开书刚操作的是一组", () => {
     const raw = {
       left: { tabs: [{ id: "t1", kind: "write", target: "c1" }], active: "t1", minimized: false },
       right: { tabs: [{ id: "t2", kind: "collab", target: "home:t2" }], active: "t2", minimized: false },
@@ -167,9 +170,14 @@ describe("读存", () => {
       floatFocus: "t5",
     };
     const read = parseTabs(raw, () => true)!;
-    expect(read.floating).toEqual([{ id: "t5", kind: "history", target: null }]);
+    expect(read.floating).toEqual([
+      { id: "t5", kind: "history", target: null },
+      { id: "t7", kind: "write", target: "c1" },
+    ]);
     expect(read.floatFocus).toBeNull();
-    expect(read.seq).toBe(6);
+    expect(read.seq).toBe(8);
+    // 书里没了的跳过。
+    expect(parseTabs(raw, (place) => place.kind !== "history")!.floating).toEqual([{ id: "t7", kind: "write", target: "c1" }]);
     // 老记录没有这两格。
     const legacy = parseTabs({ left: raw.left, right: raw.right, focus: "left", seq: 3 }, () => true)!;
     expect(legacy.floating).toEqual([]);

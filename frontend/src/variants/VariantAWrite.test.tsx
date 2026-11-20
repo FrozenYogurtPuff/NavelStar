@@ -1443,6 +1443,14 @@ function goToChapter(shortTitle: string) {
   const row = within(structure).getByText(shortTitle).closest("button");
   if (row === null) throw new Error(`章名「${shortTitle}」不在一颗按钮里`);
   fireEvent.click(row);
+  // 那一章已经开着（作者 11-19 多开，单子 order-1119-layout-text D 第 2 条）：弹小列表，点头一行切过去——同从前点一下就切过去。小列表本身在 `tabs/TabsWorkbench.test.tsx`。
+  pickOpenCopy();
+}
+
+/** 点到已经开着的那一页弹的小列表（`OpenCopiesMenu`）在：点头一行（切到开着的那一个）。没弹就什么都不做。 */
+function pickOpenCopy() {
+  const first = document.querySelector<HTMLElement>("[data-open-copies] [data-open-copy-main]");
+  if (first !== null) fireEvent.click(first);
 }
 
 /**
