@@ -634,6 +634,7 @@ def _get_agent() -> Any:
             "看这一章对应的计划节点；理由写一句话。涉及事实、范围不明或上下文不足时必须调工具，"
             "但开场清单已经给出充分证据时可以不重复调用。"
             "动笔前看这一章相关的计划节点；写完在回答里说清这一处埋了什么 / 回收了什么；要记账就用 propose_plan_node 落到计划节点上。"
+            "起草交接单或改写正文前，先核清连续性细节（时间点、物件在哪、数字账目、人物此刻的状态与能力边界），写进交接笔记的 details 和 avoid 里，避免前后穿帮、前文已经交代过的背景重复解释、同一个表情或动作反复用。"
             "一章通常两三千字；写到接近这一章篇幅时收在让人想看下一章的地方。"
             "不硬查字数，不要因为字数拒绝提议。"
             "开放式或改法见仁见智的请求，先调 offer_directions 给 2–3 个方向，不要直接写全文。"
@@ -2514,8 +2515,8 @@ class ProseRef(BaseModel):
 class HandoffNotes(BaseModel):
     """交接笔记：动笔前写下的思路和要保持一致的细节；正文模型只看得到交接包。"""
 
-    approach: Annotated[str, Field(description="这一段怎么写：从哪里起、怎么推进、情绪怎么起落、收在哪里。")]
-    details: Annotated[list[str], Field(description="要保持一致的细节，一条一件，至少一条：人物状态和情绪、彼此的叫法、物件在哪、时间天气、前文写过的事实、埋着的伏笔。")]
+    approach: Annotated[str, Field(description="这一段怎么写：从哪里起、分几拍推进、情绪怎么起落、重点写谁的什么反应、收在哪里。")]
+    details: Annotated[list[str], Field(description="要保持一致的细节，一条一件，至少一条：时间点（防『今天/昨天/两天前』写串）、物件在哪、数字与账目、人物此刻的状态与能力边界、彼此的叫法、前文写过的事实、埋着的伏笔。")]
     open_questions: Annotated[list[str], Field(default_factory=list, description="拿不准的地方，一条一件（正文模型会挑最稳妥的写法）；没有给 []。")]
 
 
@@ -2715,7 +2716,7 @@ def draft_handoff_tool(
     viewpoint: Annotated[str | None, Field(description="视点人物（名字）。")] = None,
     characters: Annotated[list[str] | None, Field(description="出场的人（名字或叫法），后端按名字附上他们以前怎么说话。")] = None,
     length: Annotated[int | None, Field(description="大约写多少字。")] = None,
-    avoid: Annotated[list[str] | None, Field(description="不许写的，一条一件，如此刻之后才发生的事、作者说过不要的。")] = None,
+    avoid: Annotated[list[str] | None, Field(description="不许写的，一条一件，如此刻之后才发生的事、作者说过不要的、前文已经交代过不必重复解释的背景、不要原句照抄的描写。")] = None,
     refs: Annotated[list[ProseRef] | None, Field(description=f"要照应的前文，最多 {PROSE_REFS_LIMIT} 处，每处 {{chapter_id, paragraph_start, paragraph_end}}（0 起、左闭右开）；只写位置，不抄原文。")] = None,
     notes: Annotated[HandoffNotes, Field(description="交接笔记，必填：{approach 思路, details 要保持一致的细节（至少一条）, open_questions 拿不准的}。")],
     rationale: Rationale,
