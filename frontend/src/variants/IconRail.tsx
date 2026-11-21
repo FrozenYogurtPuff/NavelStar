@@ -70,14 +70,15 @@ const RAIL_GROUPS: { label: string; items: RailItem[] }[] = [
 
 /*
   ~~点图标栏的一项开哪一个地方（`railPlace`，作者 11-15 批，单子 order-tabs 第 1 节）：整书视图每种一份；正文 / 设定卡 / 参考资料开最近看过的那一章 / 那张卡 / 那份；
-  开着就切到开着的那一个~~——作者 11-20「移动上去就弹列表，点了直接在当前栏目新建标签页开新标签」（单子 order-rail-hover 第 4 条）：点了在正在操作的那一组新开一个，
-  开哪一章 / 哪一页同标签栏 [+]（`tabs.openNew`，`TabsProvider`）；开着的那几个在悬停出来的那张列表里切（`RailTabsList`）。
+  开着就切到开着的那一个~~——~~作者 11-20「移动上去就弹列表，点了直接在当前栏目新建标签页开新标签」（单子 order-rail-hover 第 4 条）：点了在正在操作的那一组新开一个~~——
+  作者 11-21「如果之前已打开的页面中有，就切换到对应页面最前；否则再新建页面吧」（单子 order-copies-active「补」）：这一种页面开着就切到最近用过的那一份、摆到最前，
+  没开才新开，开哪一章 / 哪一页同标签栏 [+]（`tabs.openOrSwitch`，`TabsProvider`）；开着的每一个在悬停出来的那张列表里切（`RailTabsList`）。
 */
 
 /** 鼠标离开按钮和列表多久收起（同浮窗列表 `FloatWindows.tsx` 的 `LIST_CLOSE_DELAY`）。 */
 const HOVER_CLOSE_DELAY = 250;
 
-/** 悬停那张列表离窗口边至少留多少（同点出来那张 `OpenCopiesMenu`）。 */
+/** 悬停那张列表离窗口边至少留多少（同 ~~点出来那张 `OpenCopiesMenu`~~，作者 11-21 拆了那张）。 */
 const HOVER_MARGIN = 8;
 
 /**
@@ -301,8 +302,7 @@ export function IconRail({
     announceRailPopup("hover");
     cancelHoverClose();
     setHoverKey(key);
-    // 点出来那张小列表（`OpenCopiesMenu`）开着就收掉：屏幕上只留一张。
-    tabs?.dismissCopies();
+    // ~~点出来那张小列表（`OpenCopiesMenu`）开着就收掉~~：那张作者 11-21 拆了（单子 order-copies-active「补 2」）。
   };
   // 浮窗列表弹出来、「更多」点开：这张当场收（连离开以后那 250ms 的计时一起）。
   useEffect(
@@ -400,14 +400,15 @@ export function IconRail({
     );
   };
   /**
-   * 点一项：标签页那一层在时在正在操作的那一组新开一个这一种页（作者 11-20「点了直接在当前栏目新建标签页开新标签」，单子 order-rail-hover 第 4 条，`tabs.openNew`）——
-   * 开着几个都照开；悬停那张列表跟着收。~~开在刚操作的那一组、那一页已经开着就切到开着的那一个、不弹小列表（`railPlace`，`tabs.open`）~~；~~协作：刚操作的那一组里有协作主页
-   * 就切过去~~（新开一个协作主页，同标签栏 [+]）。~~换到那一页（`resumePage` + `setPlanPane` / `setWorldPane`）~~（单挂图标栏的测试照旧换页）。
+   * 点一项（标签页那一层在时）：这一种页面开着就切到最近用过的那一份、摆到最前（折叠的栏展开、最小化的浮窗打开），一个都没开才在正在操作的那一组新开（`tabs.openOrSwitch`，
+   * 作者 11-21「如果之前已打开的页面中有，就切换到对应页面最前；否则再新建页面吧」，单子 order-copies-active「补」）；悬停那张列表跟着收。
+   * ~~开着几个都照开（`tabs.openNew`）~~：作者 11-20「点了直接在当前栏目新建标签页开新标签」那一版（单子 order-rail-hover 第 4 条）。~~开在刚操作的那一组、那一页已经开着就切到
+   * 开着的那一个、不弹小列表（`railPlace`，`tabs.open`）~~。~~换到那一页（`resumePage` + `setPlanPane` / `setWorldPane`）~~（单挂图标栏的测试照旧换页）。
    */
   const go = (item: RailItem) => {
     closeList();
     if (tabs !== null) {
-      tabs.openNew(item.key);
+      tabs.openOrSwitch(item.key);
       return;
     }
     if (item.surface === null) return;
@@ -418,12 +419,12 @@ export function IconRail({
   /** 调试 / 历史 / 设置那几颗亮不亮、点了去哪（在图标栏里、挪进「更多」里都是这一份：亮的规矩同内容页那几颗，含第三期「刚操作的是浮窗里那一页」）。 */
   const pageOn = (key: RailPage) => (tabs !== null ? kindOn === key : session.page === key);
   /**
-   * 点了在正在操作的那一组新开一份那一页（`tabs.openNew`，作者 11-20，单子 order-rail-hover 第 4 条；挪进「更多」里的那几行同——CONTROL 定，同一颗按钮挪了地方）。
-   * ~~已经开着（组里、浮窗里）就切到开着的那一个，不弹小列表（`tabs.open`）~~。
+   * 点了同内容页那几颗（`tabs.openOrSwitch`：开着就切到最近用过的那一份、摆到最前，没开才新开；作者 11-21，单子 order-copies-active「补」；挪进「更多」里的那几行同——
+   * CONTROL 定，同一颗按钮挪了地方）。~~在正在操作的那一组新开一份（`tabs.openNew`，作者 11-20）~~。
    */
   const openPage = (key: RailPage) => {
     closeList();
-    if (tabs !== null) tabs.openNew(key);
+    if (tabs !== null) tabs.openOrSwitch(key);
     else session.resumePage(key satisfies Page);
   };
   /** 调试 / 历史 / 设置那几颗（打开一页的，同内容页那几颗一身皮、一样亮；悬停同样弹开着的那几个）。 */
@@ -683,8 +684,9 @@ function railLabelOf(kind: TabKind): string {
 /**
  * 图标栏悬停那张列表（作者 11-19 原话「参考浮窗设计，上面会弹出一个tooltip显示所有开着的标签页：XXX [左]（开着的名字）、XXX [右]（开着的名字），以及最下面的新建页面……
  * 注意tooltip的每个item旁边也有 x」，11-20「移动上去就弹列表」，单子 order-rail-hover）：开着的**这一种**页面每一个一行（`copiesOfKind`：正文那颗列所有开着的正文标签，
- * 不管哪一章——CONTROL 定），最下面「新建页面」；一个都没开着就只有「新建页面」。样子同点出来那张（`CopiesRows` / `COPIES_BOX`，`OpenCopiesMenu.tsx`），一份样子。
- * - 点一行：切过去（不挪），收起。×：关那个标签、这一行跟着没了，不收。「新建页面」：在正在操作的那一组新开一个（同点按钮本身，`tabs.openNew`），收起。
+ * 不管哪一章——CONTROL 定），最下面「新建页面」；一个都没开着就只有「新建页面」。行和盒子在 `OpenCopiesMenu.tsx`（`CopiesRows` / `COPIES_BOX`；~~同点出来那张一份样子~~，那张作者 11-21 拆了）。
+ * - 点一行：切过去（不挪），收起。×：关那个标签、这一行跟着没了，不收。「新建页面」：在正在操作的那一组新开一个（同标签栏 [+]，`tabs.openNew`；~~同点按钮本身~~——作者 11-21 起
+ *   点按钮本身开着时是切到最近用过的那一份，`tabs.openOrSwitch`），收起。
  * - 往窗口里面弹（同 `railPopupPlacement`）：在上往下、在下往上、在左往右、在右往左；横着时左右、竖着时上下夹在窗口里，太长自己滚。`fixed`、`popup` 那一层：中间那几组在
  *   会滚的那一层里，`absolute` 会被它裁掉；压着标签栏、浮窗。朝按钮那一边垫一道 8 的空（`pt-2` 这一类）、贴着按钮：鼠标从按钮挪进来一路都在这一层里，不收。
  * - 只在开出来那一刻摆（行少了不挪：作者正对着那几行点 ×，同点出来那张）；在下的照底边摆（`bottom`），行少了照旧贴着按钮。

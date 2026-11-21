@@ -24,7 +24,6 @@ import { Chevron, Glyph } from "../ui";
 import { ListColumn, ListColumnGate, ListColumnInFloat } from "../variants/LeftRail";
 import { ResizeHandle, TabSwapButton, type GroupWidth } from "../variants/ResizeHandle";
 import { floatFormOf } from "./floatTabs";
-import { noteOpenRequest } from "./lastGesture";
 import { ListStripView, STRIP_WIDTH, stripItemClass, type StripList } from "./ListStrip";
 import { InTabsContext, TabFocusedContext, TabFocusHandoffContext, TabSideContext } from "./inTabs";
 import { floatDropRect, followPointer, inTabGroups, setDragChip, setDragGhost, setDropMark, swallowNextClick, tabBarHit, useDragChip, useDragGhost, useDropMark } from "./tabDrag";
@@ -844,8 +843,6 @@ function EmptyGroup({ side }: { side: GroupSide }) {
         <button
           type="button"
           onClick={() => {
-            // 那一章别处开着：贴着这一颗弹小列表（作者 11-19，单子 order-1119-layout-text D 第 2 条，`lastGesture.ts`）。
-            noteOpenRequest();
             api.open({ kind: "write", target: session.chapterId }, side);
           }}
           className="rounded-md border border-(color:--c-e4ddd5) bg-white px-3 py-1.5 text-(color:--c-514840) transition hover:border-(color:--c-c69745)"

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
-import { pickOpenCopy, railItem } from "./lib/nav";
+import { railItem } from "./lib/nav";
 
 /**
  * 设定卡分类（作者 10-06：分类清单与正文模板、关系的值写在箭头上；order-fe-card-categories 接真接口那一节）。真后端、真浏览器，不拦网络。
@@ -194,9 +194,8 @@ test("清单跟着卡走 + 套模板：新建套、换分类套（说一句、�
 
   // 换分类：北衙 地点 → 势力。正文空着 → 换成势力的模板，说一句；地点最后一张卡没了、模板空 → 清单里跟着没了。
   await segment(page, "卡片").click();
-  // 北衙是进设定卡页时摆着的那一张、标签还开着（作者 11-19 多开，单子 order-1119-layout-text D 第 2 条：点到已经开着的弹小列表，点头一行切过去，`pickOpenCopy`）。
+  // 北衙是进设定卡页时摆着的那一张、标签还开着（作者 11-19 多开；点到已经开着的直接切过去——作者 11-21，单子 order-copies-active「补 2」；~~弹小列表、点头一行切过去，`pickOpenCopy`~~）。
   await cardRow(page, "k4").click();
-  await pickOpenCopy(page);
   await setCategory(page, "势力");
   const note = main(page).getByRole("status").filter({ hasText: "正文换成了『势力』的模板" });
   await expect(note).toBeVisible();

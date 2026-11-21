@@ -6,13 +6,13 @@ import { railItem } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /*
-  同一个页面多开 + 点到已开着的弹小列表 + 标签栏 [+]（作者 11-19，单子 order-1119-layout-text D：「允许同一个页面多开，取消之前的移动策略等」「标签页栏添加 [+] 按钮……」；
-  点到已开着的那一段是作者答 CONTROL 的那一段）。真浏览器、真后端、样书。
+  同一个页面多开 + 点到已开着的直接切过去 + 标签栏 [+]（作者 11-19，单子 order-1119-layout-text D：「允许同一个页面多开，取消之前的移动策略等」「标签页栏添加 [+] 按钮……」；
+  点到已开着的那一段作者 11-21 改成直接切过去，单子 order-copies-active「补 2」）。真浏览器、真后端、样书。
 
   - 同一章左右各一份：两边都能编辑，左边打字右边当场看到、右边打字左边当场看到，不报冲突；撤销共用一摞（在哪一份里撤都是撤这一章最近那一下）；刷新后两份都在、字都在。
-  - 章树点一章、它已经开着（同一侧两个、另一侧一个）：贴着点的那一行弹小列表，开着的每一个一行（「名字 [左]」「名字 [右]」）+「新建页面」；× 关那一个、列表不收；
-    键盘 ↑ / ↓ 换行、Delete 关、回车切过去（不挪）；Esc 收起什么都不变。
-  - 本章历史已经开着：再点那一颗也弹；点那一行切过去。小列表点完当场就在（React 后面的调度任务拖慢 150ms 也一样，`pickOpenCopy` 只看当场）。
+  - 章树点一章、它已经开着（同一侧两个、另一侧一个）：不弹小列表，直接切到最近用过的那一份、不挪、标签数不变。~~贴着点的那一行弹小列表……× 关那一个、键盘 ↑ / ↓、Delete、回车、
+    Esc~~（作者 11-21 拆了那张，行、×、键盘留在图标栏悬停那张）。
+  - 本章历史已经开着：再点那一颗也直接切过去，点完当场就切好（React 后面的调度任务拖慢 150ms 也一样）。~~也弹；点那一行切过去~~。
   - [+]：下拉按图标栏的分段、段间分隔线，在窗口里（右组那一颗靠窗口右边也不出去）；点一项在这一组新开那一页。
   截图在 `.tmp/tabs-multi/`（交活时拷进 worker-out）。
 */
@@ -44,19 +44,7 @@ const names = (page: Page, side: Side) =>
 const activeTab = (page: Page, side: Side): Locator => group(page, side).locator('[role="tab"][aria-selected="true"]');
 const listColumn = (page: Page): Locator => page.locator("[data-list-column]");
 const editorIn = (page: Page, side: Side): Locator => group(page, side).getByRole("textbox", { name: "章节正文" });
-const copies = (page: Page): Locator => page.locator("[data-open-copies]");
-/** 小列表里一行行写的（「名字 [左]」）。 */
-const copyRows = (page: Page) =>
-  copies(page)
-    .locator("[data-open-copy]")
-    .evaluateAll((all) => all.map((row) => `${row.querySelector("[data-open-copy-name]")?.textContent ?? ""} ${row.querySelector("[data-open-copy-tag]")?.textContent ?? ""}`));
 const saveStatus = (page: Page): Locator => page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/);
-/** 焦点在小列表的第几行（每一行那一颗 + 最下面「新建页面」，从 0 数；不在列表里是 -1）。 */
-const focusedRow = (page: Page) =>
-  page.evaluate(() => {
-    const items = [...document.querySelectorAll("[data-open-copies] [data-open-copy-main], [data-open-copies] [data-open-copy-new]")];
-    return items.indexOf(document.activeElement as Element);
-  });
 
 async function chapterText(world: World, id: string): Promise<string> {
   const answer = await fetch(`${world.backendBase}/work`);
@@ -139,7 +127,12 @@ test("同一章左右各一份：两边都能编辑、一边打字另一边当�
   expect(saved).toContain(RIGHT);
 });
 
-test("章树点一章、它已经开着（左边两个、右边一个）：贴着那一行弹小列表；× 关那一个、列表不收；↑ / ↓、Delete、回车切过去（不挪）；Esc / 点外面收起什么都不变", async ({ page }) => {
+/*
+  ~~章树点一章、它已经开着：贴着那一行弹小列表（开着的每一个 +「新建页面」）；× 关那一个、列表不收；↑ / ↓、Delete、回车切过去；Esc / 点外面收起~~——作者 11-21「已经打开过的页面
+  再点击的时候，应该直接切换到那个页面最前；否则新建页面。现在竟然是弹出一个tooltip让选择……点击侧边栏不应该出现」（单子 order-copies-active「补 2」）：不弹，直接切到最近用过的
+  那一份、不挪、不另开。那张列表的行、×、键盘留在图标栏悬停那张（`rail-hover.spec.ts`）。
+*/
+test("章树点一章、它已经开着（左边两个、右边一个）：不弹小列表，直接切到最近用过的那一份、不挪、标签数不变", async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto("/");
   await listColumn(page).getByText("青绫纸", { exact: true }).click();
@@ -150,87 +143,52 @@ test("章树点一章、它已经开着（左边两个、右边一个）：贴�
   await expect.poll(() => names(page, "left")).toEqual(["1 入司", "3 青绫纸", "3 青绫纸"]);
   await expect.poll(() => names(page, "right")).toEqual(["协作", "3 青绫纸"]);
   const leftIds = await group(page, "left").locator('[role="tab"]').evaluateAll((all) => all.map((one) => one.getAttribute("data-tab-id")));
+  const rightIds = await group(page, "right").locator('[role="tab"]').evaluateAll((all) => all.map((one) => one.getAttribute("data-tab-id")));
 
-  // 回到第 1 章，再点章树里的「青绫纸」：开着三个，列三行 +「新建页面」，贴着点的那一行往下弹。
+  // 回到第 1 章，再点章树里的「青绫纸」：最近用过的那一份是右组那一个（刚在那里开的）——切过去，不弹、不挪、不另开。
   await page.getByRole("tab", { name: "1 入司", exact: true }).click();
-  const row = listColumn(page).getByText("青绫纸", { exact: true });
-  await row.click();
-  await expect(copies(page)).toBeVisible();
-  await expect.poll(() => copyRows(page)).toEqual(["3 青绫纸 [左]", "3 青绫纸 [左]", "3 青绫纸 [右]"]);
-  await expect(copies(page).getByRole("button", { name: "新建页面", exact: true })).toBeVisible();
-  const rowBox = (await row.boundingBox())!;
-  const menuBox = (await copies(page).boundingBox())!;
-  expect(Math.abs(menuBox.y - (rowBox.y + rowBox.height)), "贴着点的那一行往下弹").toBeLessThanOrEqual(12);
-  expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(1440);
-  // 点了以后两组、会话都没动：左组眼前还是第 1 章。
-  await expect(activeTab(page, "left")).toHaveAccessibleName("1 入司");
-  await expect(page.locator('[data-tab-group="left"] h1')).toContainText("入司");
-  await shoot(page, "2-点到已开着的小列表.png");
-
-  // 键盘：开出来焦点在第一行；↓ 到第二行（左边第二个），Delete 关掉它，列表不收、焦点落到下一行（右边那一个）。
-  await expect.poll(() => focusedRow(page)).toBe(0);
-  await page.keyboard.press("ArrowDown");
-  await expect.poll(() => focusedRow(page)).toBe(1);
-  await page.keyboard.press("Delete");
-  await expect.poll(() => copyRows(page)).toEqual(["3 青绫纸 [左]", "3 青绫纸 [右]"]);
-  await expect.poll(() => names(page, "left")).toEqual(["1 入司", "3 青绫纸"]);
-  await expect(group(page, "left").locator(`[data-tab-id="${leftIds[2]}"]`)).toHaveCount(0);
-  await expect.poll(() => focusedRow(page)).toBe(1);
-  // ↑ 再 ↓ 回到右边那一行，回车：切到右组那一个，不挪。
-  await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Enter");
-  await expect(copies(page)).toHaveCount(0);
-  await expect(activeTab(page, "right")).toHaveAccessibleName("3 青绫纸");
+  await listColumn(page).getByText("青绫纸", { exact: true }).click();
+  await expect(activeTab(page, "right")).toHaveAttribute("data-tab-id", rightIds[1]!);
+  await expect(page.locator("[data-open-copy]"), "点到已经开着的不该弹出开着的那几行").toHaveCount(0);
+  await expect.poll(() => names(page, "left")).toEqual(["1 入司", "3 青绫纸", "3 青绫纸"]);
   await expect.poll(() => names(page, "right")).toEqual(["协作", "3 青绫纸"]);
-  await expect.poll(() => names(page, "left")).toEqual(["1 入司", "3 青绫纸"]);
+  await expect(activeTab(page, "left")).toHaveAccessibleName("1 入司");
 
-  // 点 ×（鼠标）：关掉右边那一个，列表不收、少一行。先点回左组的第 1 章（刚才切到了右组那一份第 3 章：列表栏跟着它，再点第 3 章是眼前这一章、不弹）。
+  // 点一下左组头一份第 3 章（它成了最近用过的），回到第 1 章，再点章树「青绫纸」：切到左组头一份那一个（不是左组后面那一份、也不是右组那一个）。
+  await group(page, "left").locator(`[data-tab-id="${leftIds[1]}"]`).click();
   await page.getByRole("tab", { name: "1 入司", exact: true }).click();
   await listColumn(page).getByText("青绫纸", { exact: true }).click();
-  await expect.poll(() => copyRows(page)).toEqual(["3 青绫纸 [左]", "3 青绫纸 [右]"]);
-  await copies(page).getByRole("button", { name: "关闭右边的「3 青绫纸」", exact: true }).click();
-  await expect.poll(() => copyRows(page)).toEqual(["3 青绫纸 [左]"]);
-  await expect.poll(() => names(page, "right")).toEqual(["协作"]);
-  // Esc：收起，什么都不变。
-  await page.keyboard.press("Escape");
-  await expect(copies(page)).toHaveCount(0);
-  await expect.poll(() => names(page, "left")).toEqual(["1 入司", "3 青绫纸"]);
-  // 点外面：收起。
-  await listColumn(page).getByText("青绫纸", { exact: true }).click();
-  await expect(copies(page)).toBeVisible();
-  await page.mouse.click(720, 880);
-  await expect(copies(page)).toHaveCount(0);
+  await expect(activeTab(page, "left")).toHaveAttribute("data-tab-id", leftIds[1]!);
+  await expect(page.locator('[data-tab-group="left"] h1')).toContainText("青绫纸");
+  await expect.poll(() => names(page, "left")).toEqual(["1 入司", "3 青绫纸", "3 青绫纸"]);
+  await expect.poll(() => names(page, "right")).toEqual(["协作", "3 青绫纸"]);
+  await expect(page.locator("[data-open-copy]"), "点到已经开着的不该弹出开着的那几行").toHaveCount(0);
 });
 
-test("本章历史已经开着：再点那一颗也弹小列表，点那一行切过去；「新建页面」再开一份", async ({ page }) => {
+test("本章历史已经开着：再点那一颗不弹小列表，直接切过去、不再开一份", async ({ page }) => {
   await page.goto("/");
   const history = page.getByRole("button", { name: "本章历史", exact: true });
   await history.click();
   await expect(activeTab(page, "left")).toHaveAccessibleName("历史 · 1 入司");
   await page.getByRole("tab", { name: "1 入司", exact: true }).click();
   await history.click();
-  await expect.poll(() => copyRows(page)).toEqual(["历史 · 1 入司 [左]"]);
-  await copies(page).getByRole("button", { name: "切到左边的「历史 · 1 入司」", exact: true }).click();
   await expect(activeTab(page, "left")).toHaveAccessibleName("历史 · 1 入司");
+  await expect(page.locator("[data-open-copy]"), "点到已经开着的不该弹出开着的那几行").toHaveCount(0);
   await expect.poll(() => names(page, "left")).toEqual(["1 入司", "历史 · 1 入司"]);
-  await page.getByRole("tab", { name: "1 入司", exact: true }).click();
-  await history.click();
-  await copies(page).getByRole("button", { name: "新建页面", exact: true }).click();
-  await expect.poll(() => names(page, "left")).toEqual(["1 入司", "历史 · 1 入司", "历史 · 1 入司"]);
 });
 
 /*
-  小列表在点那一下里就画好（同章树、清单那几处入口），点完当场数得到——e2e 的 `pickOpenCopy` 只看当场（`lib/nav.ts`）。本章历史 / 此卡历史走的是「记一笔请求，标签那一层收到再办」
-  （`itemHistoryRequest.ts` → `TabsProvider`）：~~收到那一下在 `useEffect` 里~~，小列表那一遍画排到 React 下一个调度任务，机器忙时测试点完当场找不到——RAILCENTER 整门槛
-  history-take-back 第二回拿回红过一次。这里把 React 的调度任务（`MessagePort` 发的那一声）拖慢 150ms，把那一道缝撑开：小列表照样当场就在。
+  本章历史 / 此卡历史走的是「记一笔请求，标签那一层收到再办」（`itemHistoryRequest.ts` → `TabsProvider`）：收到那一下在 layout effect 里（~~`useEffect`~~），点那一下里就切好，
+  同章树、清单那几处入口。~~小列表那一遍画排到 React 下一个调度任务，机器忙时测试点完当场找不到——RAILCENTER 整门槛 history-take-back 第二回拿回红过一次~~：小列表作者 11-21
+  拆了（单子 order-copies-active「补 2」），切过去这一下照样要在点的那一下里。这里把 React 的调度任务（`MessagePort` 发的那一声）拖慢 150ms，把那一道缝撑开：点完当场就切好了。
 */
-test("本章历史已经开着：小列表在点那一下里就画好——React 后面的调度任务拖慢 150ms，点完当场照样数得到", async ({ page }) => {
+test("本章历史已经开着：点那一下里就切过去——React 后面的调度任务拖慢 150ms，点完当场照样是它", async ({ page }) => {
   await page.goto("/");
   const history = page.getByRole("button", { name: "本章历史", exact: true });
   await history.click();
   await expect(activeTab(page, "left")).toHaveAccessibleName("历史 · 1 入司");
   await page.getByRole("tab", { name: "1 入司", exact: true }).click();
+  await expect(activeTab(page, "left")).toHaveAccessibleName("1 入司");
   await expect(history).toBeVisible();
   await page.evaluate(() => {
     const send = MessagePort.prototype.postMessage;
@@ -239,10 +197,8 @@ test("本章历史已经开着：小列表在点那一下里就画好——React
     } as typeof send;
   });
   await history.click();
-  // 不等：点完当场就要在（`toHaveCount` 会重试，等到了也算过——这里只认当场那一下）。
-  expect(await copies(page).count(), "点完当场没有小列表").toBe(1);
-  await copies(page).getByRole("button", { name: "切到左边的「历史 · 1 入司」", exact: true }).click();
-  await expect(activeTab(page, "left")).toHaveAccessibleName("历史 · 1 入司");
+  // 不等：点完当场就要是它（`toHaveAccessibleName` 会重试，等到了也算过——这里只认当场那一下）。
+  expect(await activeTab(page, "left").getAttribute("aria-label"), "点完当场没切过去").toBe("历史 · 1 入司");
 });
 
 test("[+]：下拉按图标栏的分段、段间分隔线，在窗口里；点一项在这一组新开那一页（开着也照开）", async ({ page }) => {

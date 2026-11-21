@@ -10,7 +10,7 @@ import {
   readWorkFromDisk,
 } from "./lib/db";
 import { seedHistory, startSampleWorld, type World } from "./lib/world";
-import { historyArea, historyPage, openBookHistory, pickOpenCopy, railItem, railSwitchTo } from "./lib/nav";
+import { historyArea, historyPage, leaveHistory, openBookHistory, railItem } from "./lib/nav";
 
 /**
  * 「历史版本」面板 H2b（后端 H1 的摘要 / 对照，作者 2026-09-30）在真浏览器、真后端上走一遍。
@@ -44,16 +44,14 @@ async function withSampleWorld(run: (world: World) => Promise<void>) {
 
 async function openWriting(page: Page, world: World) {
   await page.goto(world.baseURL);
-  // 开书就在正文那一页（左组那一个正文标签）：~~点图标栏「正文」~~ 作者 11-20 起点了是再新开一个（单子 order-rail-hover 第 4 条），回到开着的那一个。
-  await railSwitchTo(page, "正文");
+  await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 }
 
 /** 结构树里点那一章（只在左边那一栏里找，别点到同名的卡）。 */
 async function goToChapter(page: Page, title: string) {
   await page.getByRole("complementary").first().getByText(title, { exact: true }).first().click();
-  // 回到开过的那一章：开着（作者 11-19 多开，单子 order-1119-layout-text D 第 2 条：点到已经开着的弹小列表，点头一行切过去，`pickOpenCopy`）。
-  await pickOpenCopy(page);
+  // 回到开过的那一章：开着（作者 11-19 多开；点到已经开着的直接切过去——作者 11-21，单子 order-copies-active「补 2」；~~弹小列表、点头一行切过去，`pickOpenCopy`~~）。
   await expect(page.getByRole("heading", { level: 1 })).toContainText(title);
 }
 
@@ -79,10 +77,8 @@ async function openHistory(page: Page): Promise<Locator> {
 }
 
 async function closeHistory(history: Locator) {
-  // ~~关掉面板~~：离开历史页、回到正文那一页。~~`leaveHistory`（点图标栏「正文」）~~：作者 11-20 起点了是新开一个正文标签（单子 order-rail-hover 第 4 条），新开的那一页
-  // 树是缺省的样子（当前章节拍展开，「名册」那个节拍排在第 2 章前面）；回到开着的那一个（头一个正文标签：这一条一直写第 1 章）。
-  await railSwitchTo(history.page(), "正文");
-  await expect(historyPage(history.page())).toHaveCount(0);
+  // ~~关掉面板~~：离开历史页。
+  await leaveHistory(history.page());
 }
 
 const row = (history: Locator, id: string) => history.locator(`[role='option'][data-version-id='${id}']`);

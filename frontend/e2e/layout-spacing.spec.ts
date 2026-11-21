@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
-import { pickOpenCopy, railItem } from "./lib/nav";
+import { railItem } from "./lib/nav";
 
 /**
  * 两件**只有真排版才量得出来**的事（作者 2026-09-20 提的四条里的两条）：
@@ -17,8 +17,8 @@ import { pickOpenCopy, railItem } from "./lib/nav";
  */
 
 /*
-  整份共用一个世界，标签记录跟着书走：章树里点的那一章常常已经在一个标签里开着（换走再换回来、上一条开过的）——作者 11-19 多开起点到开着的弹小列表
-  （单子 order-1119-layout-text D 第 2 条），点头一行切过去（`pickOpenCopy`），同从前点一下就切过去。
+  整份共用一个世界，标签记录跟着书走：章树里点的那一章常常已经在一个标签里开着（换走再换回来、上一条开过的）——点了直接切过去（作者 11-21，单子 order-copies-active
+  「补 2」）。~~作者 11-19 多开起点到开着的弹小列表（单子 order-1119-layout-text D 第 2 条），点头一行切过去（`pickOpenCopy`）~~。
 */
 let world: World;
 
@@ -112,7 +112,6 @@ test("正文：段与段之间，比一段之内两行之间更开", async ({ pa
 
   // 挑一章空的来写：自己铺文字，不去动样例书里已有的正文。
   await page.getByText("南市", { exact: true }).first().click();
-  await pickOpenCopy(page);
   const editor = page.getByRole("textbox", { name: "章节正文" });
   await expect(editor).toBeVisible();
   await editor.click();
@@ -128,10 +127,8 @@ test("正文：段与段之间，比一段之内两行之间更开", async ({ pa
 
   // 换走再换回来：让正文走「重新铺一遍」那条路——作者打开一本已有的书走的就是它。
   await page.getByText("火班", { exact: true }).first().click();
-  await pickOpenCopy(page);
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await page.getByText("南市", { exact: true }).first().click();
-  await pickOpenCopy(page);
   await expect(editor).toContainText("青绫纸");
 
   const lines = await page.evaluate(() => {
@@ -169,7 +166,6 @@ test("正文：「字」里的段距三档——宽 > 标准 > 窄，窄也比�
   await page.goto(world.baseURL);
   await railItem(page, "正文").click();
   await page.getByText("火班", { exact: true }).first().click();
-  await pickOpenCopy(page);
   const editor = page.getByRole("textbox", { name: "章节正文" });
   await expect(editor).toBeVisible();
   await editor.click();
@@ -178,10 +174,8 @@ test("正文：「字」里的段距三档——宽 > 标准 > 窄，窄也比�
   await editor.pressSequentially("火光已经亮了。");
   // 换走再换回来：走「重新铺一遍」那条路（同上一条）。
   await page.getByText("对质", { exact: true }).first().click();
-  await pickOpenCopy(page);
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await page.getByText("火班", { exact: true }).first().click();
-  await pickOpenCopy(page);
   await expect(editor).toContainText("火光已经亮了");
 
   const measure = () =>
@@ -368,7 +362,6 @@ test("章名被截断时，那一行右边没有剩下的空间", async ({ page 
   await page.goto(world.baseURL);
   await railItem(page, "正文").click();
   await page.getByText("南市", { exact: true }).first().click();
-  await pickOpenCopy(page);
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
   // 抬头上那颗章名按钮点开就是输入框。

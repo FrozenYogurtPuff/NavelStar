@@ -12,6 +12,8 @@ import { startSampleWorld, type World } from "./lib/world";
   - 正文左两份（一份当前）+ 右一份 → 悬停「正文」：左当前那行按下、左另一行不按下、右那行按下；鼠标停在不按下那一行上时，两行底色还分得开（悬停底色 ≠ 按下底色）。截一张。
   - 折叠左栏（标签栏那颗最小化）再悬停：左当前那行照样按下。
   - 历史拖进浮窗（开着）→ 悬停「历史」：[浮窗] 那一行按下；最小化浮窗 → 不按下。（正文拖进浮窗变章卡、不在正文那张列表里，所以浮窗这一条用历史。）
+  - 「补 2」：参考资料侧栏点已经开着的「小说设定」（作者 11-21 附图那一处；样书里没有这一份，先建一份同名的）→ 不弹小列表、直接切过去、不另开。截切过去以后的样子。
+  点图标栏按钮开着就切（「补」）在 `rail-hover.spec.ts`；最小化的浮窗摆回来在 `tabs-drag.spec.ts` / `rail-overflow.spec.ts`。
   截图在 `.tmp/copies-active/`（交活时拷进 worker-out）。
 */
 
@@ -75,6 +77,11 @@ async function expectPressed(main: Locator, on: boolean, what: string): Promise<
 }
 
 const background = (locator: Locator) => locator.evaluate((node) => getComputedStyle(node).backgroundColor);
+
+async function post(world: World, route: string, body: unknown): Promise<void> {
+  const answer = await fetch(`${world.backendBase}${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  expect(answer.ok, `POST ${route} → ${answer.status}`).toBe(true);
+}
 
 test("正文左两份（一份当前）+ 右一份 → 悬停「正文」：左当前那行、右那行按下，左另一行不按下；悬停底色和按下分得开；折叠左栏照样按下；截一张", async ({ page }) => {
   test.setTimeout(120_000);
@@ -153,4 +160,25 @@ test("历史拖进浮窗（开着）→ 悬停「历史」：[浮窗] 那一行�
   await hoverRail(page, "历史");
   await expect(rowsAt(page, "float")).toHaveCount(1);
   await expectPressed(mainOf(rowsAt(page, "float").nth(0)), false, "最小化了的浮窗里那一页");
+});
+
+test("参考资料侧栏点已经开着的「小说设定」：不弹小列表、直接切过去、不另开（「补 2」），截一张", async ({ page, world }) => {
+  test.setTimeout(120_000);
+  await post(world, "/materials", { id: "01M5HS0000000000000000M3XS", position: 2, title: "小说设定", useWhen: "写设定时", body: "世界观的几条总规矩。" });
+  await page.goto("/");
+  await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
+  // 参考资料没开：点图标栏新开列表页；侧栏点「小说设定」落上去，再点「唐代巡夜职掌摘录」开第二个。
+  await railItem(page, "参考资料").click();
+  await listColumn(page).getByText("小说设定", { exact: true }).click();
+  await expect(activeTab(page, "left")).toHaveAccessibleName(/小说设定/);
+  await listColumn(page).getByText("唐代巡夜职掌摘录", { exact: true }).click();
+  await expect(activeTab(page, "left")).toHaveAccessibleName(/唐代巡夜职掌摘录/);
+  const before = await names(page, "left");
+  // 再点「小说设定」：它开着——直接切过去，不弹那张选择的列表、不另开。
+  await listColumn(page).getByText("小说设定", { exact: true }).click();
+  await expect(activeTab(page, "left")).toHaveAccessibleName(/小说设定/);
+  await expect(page.locator("[data-open-copy]"), "点到已经开着的不该弹出开着的那几行").toHaveCount(0);
+  await expect.poll(() => names(page, "left")).toEqual(before);
+  await page.mouse.move(REST.x, REST.y);
+  await shoot(page, "2-1440x900-参考资料侧栏点开着的小说设定.png");
 });

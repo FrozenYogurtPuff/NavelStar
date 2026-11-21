@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readBeatsFromDisk, readChapterTextFromDisk } from "./lib/db";
 import { startSampleWorld, type World } from "./lib/world";
-import { historyArea, historyPage, leaveHistory, openBookHistory, openChapterInTree, pickOpenCopy, railItem } from "./lib/nav";
+import { historyArea, historyPage, leaveHistory, openBookHistory, openChapterInTree, railItem } from "./lib/nav";
 
 /**
  * 「只恢复当前章」走后端一趟（EXP-BATCH4 B2 前端那一半，单子 order-fe-history-takeback；后端 be-history 3276d62，合同 `contracts/history-take-back.json`）。
@@ -80,8 +80,7 @@ async function saveManual(history: Locator, label: string) {
 async function takeBack(page: Page): Promise<Locator> {
   await railItem(page, "正文").click();
   await page.getByRole("button", { name: "本章历史", exact: true }).click();
-  // 第二回拿回：上一回开的「单项 · 第 3 章」那一页还开着（作者 11-19 多开，单子 order-1119-layout-text D 第 2 条：点到已经开着的弹小列表，点头一行切过去，`pickOpenCopy`）。
-  await pickOpenCopy(page);
+  // 第二回拿回：上一回开的「单项 · 第 3 章」那一页还开着（作者 11-19 多开；点到已经开着的直接切过去——作者 11-21，单子 order-copies-active「补 2」；~~弹小列表、点头一行切过去，`pickOpenCopy`~~）。
   const timeline = historyPage(page).locator("[data-item-timeline='chapter:c3']");
   // 认抬头那一行里的标题（展开的那一张里还有逐字对照，按字找可能撞上）。
   const card = timeline.locator("[data-item-card]").filter({ has: page.locator("button[aria-expanded]").getByText(LABEL, { exact: true }) });

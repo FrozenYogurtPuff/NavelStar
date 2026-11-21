@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from "react";
 import type { HistoryKind } from "./itemTakeBack";
-import { noteOpenRequest } from "../tabs/lastGesture";
 
 /**
  * 从别处跳到历史页的那一下（作者 11-15 批，单子 order-history-settings-pages：「别处跳过来的（此卡历史、此节点历史、此时间点历史、▤……）= 切到那一页，
@@ -28,8 +27,7 @@ function set(next: HistoryRequest | null): void {
 }
 
 export function requestItemHistory(kind: HistoryKind, id: string): void {
-  // 此卡历史、本章历史……那一项的历史已经开着：贴着点的那一颗弹小列表（作者 11-19，单子 order-1119-layout-text D 第 2 条；`tabs/lastGesture.ts`）。
-  noteOpenRequest();
+  // 此卡历史、本章历史……那一项的历史已经开着：标签页那一层摆到最前（作者 11-21，单子 order-copies-active「补 2」；~~贴着点的那一颗弹小列表，`tabs/lastGesture.ts`~~）。
   clock += 1;
   set({ mode: "item", kind, id, at: clock });
 }
