@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { usePageMemoryPeek, usePageMemoryWrite, useRemembered, useRestorePageScroll } from "../pageMemory";
 import { useSession } from "../session";
+import { firstChar, type StripItem, type StripList } from "../tabs/ListStrip";
 import { Glyph } from "../ui";
-import { LeftRail } from "../variants/LeftRail";
+import { LeftRail, useRailInStrip } from "../variants/LeftRail";
 import { LIST_ROW, LIST_ROW_NAME, LIST_ROW_OFF, LIST_ROW_ON, ListHead, ListNote, ListSearch, ListSection } from "../variants/ListSkeleton";
 import { AppearancePanel } from "./AppearancePanel";
 import { TypographySettingsPanel } from "./TypographySettingsPanel";
@@ -136,9 +137,34 @@ export function SettingsPage({ mainStyle }: { mainStyle?: CSSProperties }) {
   const activeCategory = byId.get(active) ?? categories[0];
   const activeGroup = SETTINGS_PAGE_GROUPS.find((group) => group.ids.includes(activeCategory.id))?.key ?? "general";
 
+  /*
+    侧栏收着时那一条竖条（作者 11-21，单子 order-sidebar-strip，PLAN 第 1.9 节）：每一类一条，图标同那一行、字是类名头一个字；两组之间一道细线。
+    搜索框不照（收起前框里留着字，竖条也不少几条）。点了同点那一行（走 ref 里最新的 `pick`）。
+  */
+  const inStrip = useRailInStrip();
+  const pickRef = useRef(pick);
+  pickRef.current = pick;
+  const stripPick = useCallback((key: string) => pickRef.current(key as SettingsCategoryId), []);
+  const activeId = activeCategory.id;
+  const strip = useMemo<StripList | undefined>(() => {
+    if (!inStrip) return undefined;
+    const known = new Map(categories.map((category) => [category.id, category] as const));
+    const items: StripItem[] = [];
+    for (const group of SETTINGS_PAGE_GROUPS) {
+      let first = true;
+      for (const id of group.ids) {
+        const category = known.get(id);
+        if (category === undefined) continue;
+        items.push({ key: id, glyph: CATEGORY_GLYPH[id], mark: firstChar(category.label), title: category.label, current: id === activeId, breakBefore: first });
+        first = false;
+      }
+    }
+    return { label: GENERAL_SETTINGS_TITLE, items, pick: stripPick };
+  }, [inStrip, categories, activeId, stripPick]);
+
   return (
     <>
-      <LeftRail aria-label={GENERAL_SETTINGS_TITLE} className="flex min-h-0 flex-col">
+      <LeftRail aria-label={GENERAL_SETTINGS_TITLE} strip={strip} className="flex min-h-0 flex-col">
         <ListHead title={GENERAL_SETTINGS_TITLE} />
         <ListSearch aria-label="搜索设置" placeholder="搜索设置" value={query} onChange={(event) => setQuery(event.target.value)} />
         <nav aria-label="设置分类" data-page-scroll="settings:list" className="min-h-0 flex-1 overflow-y-auto pb-3">

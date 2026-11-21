@@ -51,10 +51,11 @@ import { focusables, trapTarget } from "../settings/focusTrap";
 import { Glyph } from "../ui";
 import { chapterLabel } from "../model";
 import { usePageMemoryPeek, usePageMemoryWrite, useRemembered, useRestorePageScroll } from "../pageMemory";
-import { LeftRail } from "../variants/LeftRail";
+import { firstChar, type StripItem, type StripList } from "../tabs/ListStrip";
+import { LeftRail, useRailInStrip } from "../variants/LeftRail";
 import { ListHead, ListSearch, ListSegments } from "../variants/ListSkeleton";
 import { useHistoryRequest } from "./itemHistoryRequest";
-import { ItemRestoreButton, ItemTimeline, ItemTree, openWordOf } from "./ItemHistoryPage";
+import { buildItemGroups, itemKey, ItemRestoreButton, ItemTimeline, ItemTree, openWordOf } from "./ItemHistoryPage";
 import {
   TAKE_BACK_CHAPTER,
   chapterRestoreConfirmView,
@@ -836,6 +837,16 @@ function itemOfTarget(target: string): { kind: HistoryKindName; id: string } | n
   return { kind: target.slice(0, at) as HistoryKindName, id: target.slice(at + 1) };
 }
 
+/** 竖条里单项那一半每一组的图标（同图标栏那几页；「其他」用 `file`，PLAN 第 1.8 节）。 */
+const ITEM_STRIP_GLYPH: Readonly<Record<string, string>> = {
+  writing: "railWrite",
+  plan: "railLines",
+  timeline: "railTimeline",
+  cards: "railCards",
+  materials: "railBook",
+  others: "file",
+};
+
 export function HistoryPage({
   onRestored,
   chapterText = () => null,
@@ -1488,6 +1499,76 @@ export function HistoryPage({
 
   const currentLine = currentSummaryLine(current, latestTitle);
 
+  /*
+    侧栏收着时那一条竖条（作者 11-21，单子 order-sidebar-strip，PLAN 第 1.8 节）。画哪一半照「全书 / 单项」：
+    - 全书：「当前」一条（琥珀点、字「当」，同那一行永远在最上面），每一天前面一道细线，版本一条（图标同图标栏「历史」、字写时分：版本名的头一个字一天几十条全是
+      「自」，CONTROL 11-21 照 PLAN 第 7 节定），删除一条（图标 `trash`、时分）；悬停「今天 14:05 · 自动保存」。「全部 / 手动保存 / 删除」照着筛，搜索框不照。
+    - 单项：六组，组和组之间一道细线（组折着照样画），卷、故事线、章、节点、时间点、卡、资料、其他各一条（同组的图标；章写章号，别的写名字头一个字）；
+      章纲、节拍不进（只在开着的那一章底下才有）。搜索框不照。
+    点了同点那一行（走 ref 里最新的那一份）。
+  */
+  const inStrip = useRailInStrip();
+  const stripPickNow = (key: string) => {
+    const at = key.indexOf(":");
+    const head = key.slice(0, at);
+    const rest = key.slice(at + 1);
+    if (head === "book") pick(null);
+    else if (head === "version") pick(rest);
+    else if (head === "deletion") setPickedDeletion(rest);
+    else {
+      // 单项：`itemKey` 那一种键（类在冒号前，id 里可能还有冒号）。
+      setItem({ kind: head as HistoryKindName, id: rest });
+    }
+  };
+  const stripPickRef = useRef(stripPickNow);
+  stripPickRef.current = stripPickNow;
+  const stripPick = useCallback((key: string) => stripPickRef.current(key), []);
+  const bookCurrent = pickedEntry !== null ? `deletion:${pickedEntry.tombstoneId}` : selected === null ? "book:current" : `version:${selected.id}`;
+  const itemCurrent = item === null ? null : itemKey(item);
+  const strip = useMemo<StripList | undefined>(() => {
+    if (!inStrip) return undefined;
+    const items: StripItem[] = [];
+    if (mode === "book") {
+      items.push({ key: "book:current", dot: "var(--c-c59a62)", mark: "当", title: "当前", current: bookCurrent === "book:current" });
+      const listed = historyListView(load, now, filter === "deleted" ? "all" : filter, null);
+      const versions = filter === "deleted" || listed.state !== "ready" ? [] : listed.sections.flatMap((section) => section.rows);
+      const gone = filter === "all" || filter === "deleted" ? (deletions !== null && deletions.ok ? deletions.value : []) : [];
+      for (const section of mergeTimeline(versions, gone, now)) {
+        section.items.forEach((entry, at) => {
+          if (entry.type === "version") {
+            const key = `version:${entry.row.id}`;
+            const clock = rowClock(entry.row.createdAt);
+            items.push({ key, glyph: "railHistory", mark: clock, title: `${section.heading} ${clock} · ${versionTitle(entry.row)}`, current: bookCurrent === key, breakBefore: at === 0 });
+          } else {
+            const key = `deletion:${entry.entry.tombstoneId}`;
+            const clock = rowClock(entry.entry.at);
+            items.push({ key, glyph: "trash", mark: clock, title: `${section.heading} ${clock} · 已删除 · ${deletionTitle(entry.entry)}`, current: bookCurrent === key, breakBefore: at === 0 });
+          }
+        });
+      }
+    } else if (work !== null) {
+      for (const group of buildItemGroups(work, null, "")) {
+        const glyph = ITEM_STRIP_GLYPH[group.key] ?? "file";
+        let first = true;
+        for (const row of group.rows) {
+          if (row.child === true) continue;
+          const key = itemKey(row);
+          const chapter = row.kind === "chapter";
+          items.push({
+            key,
+            glyph,
+            mark: chapter && row.mark !== undefined ? row.mark : firstChar(row.name),
+            title: chapter ? `第${row.mark ?? ""}章 ${row.name}` : row.meta !== undefined ? `${row.name} · ${row.meta}` : row.name,
+            current: key === itemCurrent,
+            breakBefore: first,
+          });
+          first = false;
+        }
+      }
+    }
+    return { label: "历史", items, pick: stripPick };
+  }, [inStrip, mode, bookCurrent, load, now, filter, deletions, work, itemCurrent, stripPick]);
+
   const currentDetail = (
     <>
       <div className="min-h-0 flex-1 overflow-y-auto px-8 py-7">
@@ -1552,7 +1633,7 @@ export function HistoryPage({
         列表栏那一截（作者 11-15 批：历史是图标栏里的一页，同 RAIL 的骨架）：书名行下面「历史」+ 主按钮「手动保存」（存整本书）；「全书 | 单项」；下面按那一半列。
         ~~弹窗：遮罩、Esc 关、焦点陷阱、单栏 / 两栏~~——拿掉了；列表、详情、对照、确认框这些本事都在（确认框照旧是弹出确认）。
       */}
-      <LeftRail aria-label="历史" data-history-pane="list" className="flex min-h-0 flex-col">
+      <LeftRail aria-label="历史" data-history-pane="list" strip={strip} className="flex min-h-0 flex-col">
         <ListHead
           title="历史"
           action={

@@ -10,6 +10,9 @@ import type {
   HistoryVersion,
 } from "../api/writes";
 import { copyText } from "../copy";
+import { work as fixtureWork } from "../fixture";
+import { ListStripView, type StripList } from "../tabs/ListStrip";
+import { ListColumn } from "../variants/LeftRail";
 import { HistoryPage } from "./HistoryPanel";
 import { clearItemHistoryRequest, requestBookHistory, requestItemHistory } from "./itemHistoryRequest";
 import type { ItemHistory } from "./itemTakeBack";
@@ -2175,5 +2178,147 @@ describe("每一处改动右上角一颗「复制」（作者 10-28：「历史�
     vi.mocked(copyText).mockClear();
     fireEvent.click(panel().querySelector('[data-entry-detail="note:o1"] [data-copy-button]') as HTMLElement);
     await waitFor(() => expect(copyText).toHaveBeenCalledWith("灯芯要挑两次。"));
+  });
+});
+
+describe("侧栏收着时那一条竖条（作者 11-21，单子 order-sidebar-strip，PLAN 第 1.8 节）", () => {
+  const renderStrip = (list: StripList | null) => <ListStripView list={list} />;
+  function Page({ collapsed }: { collapsed: boolean }) {
+    return (
+      <div data-testid="history-page">
+        <ListColumn head={<div />} collapsed={collapsed} renderStrip={renderStrip}>
+          <HistoryPage onRestored={() => {}} chapterText={() => "现在的正文。"} onChapterRestored={() => {}} />
+        </ListColumn>
+      </div>
+    );
+  }
+  const strip = () => document.querySelector<HTMLElement>("[data-list-strip]");
+  const chips = () => [...document.querySelectorAll<HTMLButtonElement>("[data-strip-item]")];
+  const keys = () => chips().map((one) => one.dataset.stripItem);
+  const current = () => chips().filter((one) => one.getAttribute("aria-current") === "true").map((one) => one.dataset.stripItem);
+  const chip = (key: string) => chips().find((one) => one.dataset.stripItem === key)!;
+  /** 条目和细线的先后：细线写「—」，条目写下面那一个字（时分）。 */
+  const sequence = () =>
+    [...strip()!.querySelectorAll("[data-strip-item], [data-strip-break]")].map((one) => (one.hasAttribute("data-strip-break") ? "—" : (one.lastElementChild?.textContent ?? "")));
+  const iconOf = (one: HTMLElement) => {
+    const dot = one.querySelector<HTMLElement>("[data-strip-dot]");
+    return dot !== null ? `dot:${dot.style.backgroundColor}` : (one.querySelector("svg")?.getAttribute("data-icon") ?? "");
+  };
+
+  const today = version({ id: "t1", source: "manual", label: "凌晨那一版", createdAt: at(9, 30, 0, 40) });
+  const gone = {
+    type: "deletion",
+    at: at(9, 29, 11, 0),
+    tombstoneId: "tomb-1",
+    kind: "storyLineRemove",
+    title: "北衙旧案",
+    carried: [],
+    by: "author",
+    proposal: null,
+    restorable: true,
+    why: null,
+    restoredAt: null,
+    dependsOn: [],
+  };
+  /** 今天一份手动的；昨天一条删除（11:00）、一份自动的（10:30）、一份手动的（09:30）。 */
+  function serve() {
+    service((call) => (new URL(call.url, "http://test").pathname.endsWith("/history/timeline") ? json(200, { entries: [gone] }) : null), [today, manual, auto]);
+  }
+
+  it("全书：「当前」一条（琥珀点、字「当」），每一天前面一道线，版本 / 删除各一条（历史 / 删除图标，字写时分），悬停「今天 00:40 · 凌晨那一版」；当前是「当前」", async () => {
+    serve();
+    const view = render(<Page collapsed={false} />);
+    await loaded();
+    await waitFor(() => expect(panel().querySelector('[data-deletion-id="tomb-1"]')).not.toBeNull());
+    view.rerender(<Page collapsed />);
+    expect(strip()!.getAttribute("aria-label")).toBe("侧栏：历史");
+    expect(keys()).toEqual(["book:current", "version:t1", "deletion:tomb-1", "version:a1", "version:m1"]);
+    expect(sequence()).toEqual(["当", "—", "00:40", "—", "11:00", "10:30", "09:30"]);
+    expect(chips().map(iconOf)).toEqual(["dot:var(--c-c59a62)", "rail-history", "trash", "rail-history", "rail-history"]);
+    expect(chip("book:current").title).toBe("当前");
+    expect(chip("version:t1").title).toBe("今天 00:40 · 凌晨那一版");
+    expect(chip("version:m1").title).toBe("昨天 09:30 · 改结局之前");
+    expect(chip("deletion:tomb-1").title).toBe("昨天 11:00 · 已删除 · 故事线「北衙旧案」");
+    expect(current()).toEqual(["book:current"]);
+  });
+
+  it("「全部 / 手动保存 / 删除」照着筛，搜索框不照（框里留着字收起，竖条照样全量）", async () => {
+    serve();
+    const view = render(<Page collapsed={false} />);
+    await loaded();
+    await waitFor(() => expect(panel().querySelector('[data-deletion-id="tomb-1"]')).not.toBeNull());
+    fireEvent.change(within(panel()).getByRole("searchbox"), { target: { value: "凌晨" } });
+    expect(rowIds()).toEqual(["current", "t1"]);
+    view.rerender(<Page collapsed />);
+    expect(keys()).toEqual(["book:current", "version:t1", "deletion:tomb-1", "version:a1", "version:m1"]);
+    view.rerender(<Page collapsed={false} />);
+    fireEvent.change(within(panel()).getByRole("searchbox"), { target: { value: "" } });
+    fireEvent.click(filter("手动保存"));
+    view.rerender(<Page collapsed />);
+    expect(sequence()).toEqual(["当", "—", "00:40", "—", "09:30"]);
+    view.rerender(<Page collapsed={false} />);
+    fireEvent.click(filter("删除"));
+    view.rerender(<Page collapsed />);
+    expect(sequence()).toEqual(["当", "—", "11:00"]);
+  });
+
+  it("点了同点那一行：点一份版本，它是当前、展开回去那一行选中；点删除那一条同样；点「当前」回去", async () => {
+    serve();
+    const view = render(<Page collapsed={false} />);
+    await loaded();
+    await waitFor(() => expect(panel().querySelector('[data-deletion-id="tomb-1"]')).not.toBeNull());
+    view.rerender(<Page collapsed />);
+    fireEvent.click(chip("version:m1"));
+    expect(current()).toEqual(["version:m1"]);
+    view.rerender(<Page collapsed={false} />);
+    expect(row(/改结局之前/)).toHaveAttribute("aria-selected", "true");
+    view.rerender(<Page collapsed />);
+    fireEvent.click(chip("deletion:tomb-1"));
+    expect(current()).toEqual(["deletion:tomb-1"]);
+    view.rerender(<Page collapsed={false} />);
+    expect(panel().querySelector('[data-deletion-id="tomb-1"]')).toHaveAttribute("aria-selected", "true");
+    expect(row(/改结局之前/)).toHaveAttribute("aria-selected", "false");
+    view.rerender(<Page collapsed />);
+    fireEvent.click(chip("book:current"));
+    expect(current()).toEqual(["book:current"]);
+    view.rerender(<Page collapsed={false} />);
+    expect(panel().querySelector('[data-version-id="current"]')).toHaveAttribute("aria-selected", "true");
+    expect(panel().querySelector('[data-deletion-id="tomb-1"]')).toHaveAttribute("aria-selected", "false");
+  });
+
+  it("单项：六组之间各一道线（组折着照样画），章写章号、别的写名字头一个字，图标同组；章纲、节拍不进；搜索框不照；点一样同点那一行", async () => {
+    serve();
+    sessionStub.current = { planWork: fixtureWork };
+    const view = render(<Page collapsed={false} />);
+    await loaded();
+    fireEvent.click(within(panel()).getByRole("tab", { name: "单项" }));
+    // 展开时把收着的几组都打开，记下框里没字时那几行（章纲、节拍这时没有：还没选中哪一章）。
+    for (const header of within(panel()).getAllByRole("button", { expanded: false })) fireEvent.click(header);
+    const expanded = [...panel().querySelectorAll<HTMLElement>("[data-history-item]")].map((one) => one.dataset.historyItem);
+    const groups = [...panel().querySelectorAll<HTMLElement>("[data-item-group]")].map((one) => one.querySelectorAll("[data-history-item]").length);
+    expect(expanded.length).toBeGreaterThan(10);
+    // 收回去几组、框里打几个字：竖条照样是那一份。
+    fireEvent.click(within(panel()).getByRole("button", { name: /故事计划/ }));
+    fireEvent.change(within(panel()).getByRole("textbox", { name: "搜索章节、设定卡、节点" }), { target: { value: "青绫" } });
+    view.rerender(<Page collapsed />);
+    expect(keys()).toEqual(expanded);
+    expect(strip()!.querySelectorAll("[data-strip-break]")).toHaveLength(groups.filter((count) => count > 0).length - 1);
+    const c3 = chip("chapter:c3");
+    expect(iconOf(c3)).toBe("rail-write");
+    expect(c3.lastElementChild?.textContent).toBe("3");
+    expect(c3.title).toMatch(/^第3章 /);
+    expect(iconOf(chip("planNode:n1"))).toBe("rail-lines");
+    expect(chip("planNode:n1").lastElementChild?.textContent).toBe("沈");
+    expect(iconOf(chip("timeNode:t3"))).toBe("rail-timeline");
+    expect(current()).toEqual([]);
+
+    fireEvent.click(c3);
+    expect(current()).toEqual(["chapter:c3"]);
+    // 选中了第 3 章：展开时它底下多了章纲、节拍，竖条里照旧没有。
+    expect(keys().some((key) => key?.startsWith("chapterOutline:") || key?.startsWith("beat:"))).toBe(false);
+    view.rerender(<Page collapsed={false} />);
+    expect(panel().querySelector('[data-history-item="chapter:c3"]')).toHaveAttribute("aria-selected", "true");
+    fireEvent.change(within(panel()).getByRole("textbox", { name: "搜索章节、设定卡、节点" }), { target: { value: "" } });
+    expect(panel().querySelector('[data-history-item^="chapterOutline:"]')).not.toBeNull();
   });
 });

@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { sidebarToggle } from "./lib/nav";
+import { clickRailPage, goTo, sidebarToggle } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /*
@@ -204,3 +204,136 @@ for (const position of ["top", "left"] as const) {
     await expect(listColumn(page)).toBeVisible();
   });
 }
+
+/*
+  各页交的条目：故事线、时序图、时间轴、历史、设置、调试（单子 order-sidebar-strip 第 3、5 步，fe 那一支；PLAN 第 1.2 / 1.4 / 1.5 / 1.8 / 1.9 / 1.10 节）。
+  每页：图标栏点开那一页、收起侧栏，竖条里是那几条（字、悬停的全名、当前那一条），文字筛选不照、分段照着；点一条，展开回去那一行是选中的那一行。
+  条目的图标、分隔线、每一种的细节在 vitest（`tabs/listStripPlanPages.test.tsx`、`history/HistoryPanel.test.tsx`、`debug/DebugPage.test.tsx`）。
+*/
+test.describe("各页交的条目（故事线 / 时序图 / 时间轴 / 历史 / 设置 / 调试）", () => {
+  const chips = (page: Page): Locator => listStrip(page).locator("[data-strip-item]");
+  const titlesOf = (page: Page) => chips(page).evaluateAll((all) => all.map((one) => (one as HTMLElement).title));
+  const keysOf = (page: Page) => chips(page).evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.stripItem ?? ""));
+  const marksOf = (page: Page) => chips(page).evaluateAll((all) => all.map((one) => one.lastElementChild?.textContent ?? ""));
+  const currentOf = (page: Page) => chips(page).evaluateAll((all) => all.filter((one) => one.getAttribute("aria-current") === "true").map((one) => (one as HTMLElement).title));
+  const chip = (page: Page, title: string): Locator => listStrip(page).locator(`[data-strip-item][title="${title}"]`);
+
+  async function collapse(page: Page): Promise<void> {
+    await sidebarToggle(page, "collapse").click();
+    await expect(listStrip(page)).toBeVisible();
+    await expect(listColumn(page)).toHaveCount(0);
+  }
+  async function expand(page: Page): Promise<void> {
+    await sidebarToggle(page, "expand").click();
+    await expect(listColumn(page)).toBeVisible();
+  }
+  async function start(page: Page): Promise<void> {
+    await page.goto("/");
+    await expect(editor(page)).toBeVisible();
+  }
+
+  test("故事线：「全部」+ 每条线，筛选框里的字不照；点一条线，展开回去那一行选中、框里的字还在", async ({ page }) => {
+    await start(page);
+    await goTo(page, "故事线");
+    const filterBox = listColumn(page).getByLabel("筛选故事线");
+    await filterBox.fill("北衙");
+    await expect(listColumn(page).getByRole("button", { name: /^主线/ })).toHaveCount(0);
+    await collapse(page);
+    await expect(listStrip(page)).toHaveAttribute("aria-label", "侧栏：故事线");
+    expect(await titlesOf(page)).toEqual(["全部", "主线", "北衙旧案"]);
+    expect(await marksOf(page)).toEqual(["全", "主", "北"]);
+    expect(await currentOf(page)).toEqual(["全部"]);
+    await chip(page, "北衙旧案").click();
+    await expect(chip(page, "北衙旧案")).toHaveAttribute("aria-current", "true");
+    await expand(page);
+    await expect(filterBox).toHaveValue("北衙");
+    await expect(listColumn(page).getByRole("button", { name: /^北衙旧案/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("时序图：每条线一条，当前是选中的线；点另一条，展开回去那一行选中", async ({ page }) => {
+    await start(page);
+    await goTo(page, "时序图");
+    await expect(listColumn(page).locator("[data-chronology-line]")).toHaveCount(2);
+    await collapse(page);
+    await expect(listStrip(page)).toHaveAttribute("aria-label", "侧栏：时序图");
+    expect(await titlesOf(page)).toEqual(["主线", "北衙旧案"]);
+    expect(await currentOf(page)).toEqual(["主线"]);
+    await chip(page, "北衙旧案").click();
+    await expect(chip(page, "北衙旧案")).toHaveAttribute("aria-current", "true");
+    await expand(page);
+    await expect(listColumn(page).locator('[data-chronology-line="l2"]')).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("时间轴：分段照着、筛选框不照（竖条 = 那一档框里没字时展开的那几行）；悬停带路径；点文件夹收 / 开它并选中", async ({ page }) => {
+    await start(page);
+    await goTo(page, "时间轴");
+    const rows = () => listColumn(page).locator("[data-row-id]").evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.rowId ?? ""));
+    await listColumn(page).getByRole("button", { name: "有节点", exact: true }).click();
+    const withNodes = await rows();
+    expect(withNodes.length).toBeGreaterThan(0);
+    await listColumn(page).getByLabel("筛选时间点").fill("青绫");
+    expect(await rows()).not.toEqual(withNodes);
+    await collapse(page);
+    await expect(listStrip(page)).toHaveAttribute("aria-label", "侧栏：时间轴");
+    expect(await keysOf(page)).toEqual(withNodes);
+    await expand(page);
+    await listColumn(page).getByLabel("筛选时间点").fill("");
+    await listColumn(page).getByRole("button", { name: "全部", exact: true }).click();
+    await collapse(page);
+    expect(await keysOf(page)).toEqual(["sf1", "t0", "sf2", "t1", "t2", "sf3", "t3", "t4", "t5", "sf4"]);
+    await expect(chip(page, "卷一 · 青绫 / 青绫案发 / 青绫抵司")).toHaveCount(1);
+    await chip(page, "卷一 · 青绫 / 青绫案发").click();
+    await expect(chip(page, "卷一 · 青绫 / 青绫案发")).toHaveAttribute("aria-current", "true");
+    expect(await keysOf(page)).toEqual(["sf1", "t0", "sf2", "t1", "t2", "sf3", "sf4"]);
+    await expand(page);
+    expect(await rows()).toEqual(["sf1", "t0", "sf2", "t1", "t2", "sf3", "sf4"]);
+  });
+
+  test("历史：「当前」+ 每一份（字写时分），当前是「当前」；点一份，展开回去那一行选中", async ({ page, world }) => {
+    await api(world, "POST", "/history", { label: "竖条里点的那一份" });
+    await start(page);
+    await clickRailPage(page, "历史");
+    const saved = listColumn(page).getByRole("option", { name: /竖条里点的那一份/ });
+    await expect(saved).toBeVisible();
+    const options = await listColumn(page).getByRole("option").count();
+    await collapse(page);
+    await expect(listStrip(page)).toHaveAttribute("aria-label", "侧栏：历史");
+    await expect(chips(page)).toHaveCount(options);
+    expect((await titlesOf(page))[0]).toBe("当前");
+    expect((await marksOf(page))[0]).toBe("当");
+    expect(await currentOf(page)).toEqual(["当前"]);
+    const mine = listStrip(page).locator("[data-strip-item]").filter({ has: page.locator("xpath=self::*[contains(@title, '竖条里点的那一份')]") });
+    await expect(mine).toHaveCount(1);
+    expect(await mine.evaluate((one) => one.lastElementChild?.textContent ?? "")).toMatch(/^\d\d:\d\d$/);
+    await mine.click();
+    await expect(mine).toHaveAttribute("aria-current", "true");
+    await expand(page);
+    await expect(saved).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("设置：每一类一条，当前是开着的那一类，搜索框不照；点「外观」，中间换成外观", async ({ page }) => {
+    await start(page);
+    await clickRailPage(page, "设置");
+    await listColumn(page).getByLabel("搜索设置").fill("外观");
+    await collapse(page);
+    await expect(listStrip(page)).toHaveAttribute("aria-label", "侧栏：设置");
+    expect(await titlesOf(page)).toEqual(["写作守则", "外观", "正文排版", "模型", "技能", "智能体人设", "作品文件夹", "开发者"]);
+    expect(await currentOf(page)).toEqual(["模型"]);
+    await chip(page, "外观").click();
+    await expect(page.getByRole("heading", { level: 1, name: "外观", exact: true })).toBeVisible();
+    await expand(page);
+    await expect(listColumn(page).locator('[data-settings-category="appearance"]')).toHaveAttribute("aria-current", "page");
+  });
+
+  test("调试：竖条里的轮次 = 展开时那几行（样书没有协作对话时只有「展开侧栏」）", async ({ page }) => {
+    await page.addInitScript(() => window.localStorage.setItem("navelstar.developer.v1", JSON.stringify({ on: true })));
+    await start(page);
+    await clickRailPage(page, "调试");
+    await expect(listColumn(page).getByText(/正在读取/)).toHaveCount(0);
+    const rounds = await listColumn(page).locator("[data-debug-round]").evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.debugRound ?? ""));
+    await collapse(page);
+    await expect(listStrip(page)).toHaveAttribute("aria-label", "侧栏：调试");
+    expect(await keysOf(page)).toEqual(rounds);
+    await expect(listStrip(page).getByRole("button", { name: "展开侧栏", exact: true })).toBeVisible();
+  });
+});

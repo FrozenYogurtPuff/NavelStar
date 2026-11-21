@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAnsweringThreads } from "../agent/answering";
 import { API_BASE } from "../api/client";
 import { fetchDebugRound, fetchDebugRounds, fetchDebugThreads, type DebugInfo, type DebugRound, type DebugRoundRow, type DebugThreads } from "../api/debug";
@@ -6,10 +6,11 @@ import type { WriteFailure } from "../api/writes";
 import { CopyButton } from "../CopyButton";
 import { useRemembered, useRestorePageScroll } from "../pageMemory";
 import { pageVersion } from "../staleVersion";
+import type { StripItem, StripList } from "../tabs/ListStrip";
 import { collabTarget } from "../tabs/tabModel";
 import { useOptionalTabs } from "../tabs/TabsProvider";
 import { Glyph } from "../ui";
-import { LeftRail } from "../variants/LeftRail";
+import { LeftRail, useRailInStrip } from "../variants/LeftRail";
 import { LIST_ROW_OFF, LIST_ROW_ON, ListHead, ListNote, ListSection } from "../variants/ListSkeleton";
 import { DebugSections } from "./DebugSections";
 import { formatCount, pickRound, pickThread, recordedNote, roundName, rowMarks, shortTime, threadOption, truncate, type RowMark } from "./format";
@@ -28,6 +29,8 @@ import { formatCount, pickRound, pickThread, recordedNote, roundName, rowMarks, 
 type Loaded<T> = { state: "loading" } | { state: "failed"; detail: string } | { state: "ready"; value: T };
 
 const failureText = (failure: WriteFailure): string => (failure.detail.trim() !== "" ? failure.detail : "读不出来。");
+/** 轮次还没读回来时那一份（同一个空表：竖条那一份清单不用每画一次就重算）。 */
+const NO_ROWS: readonly DebugRoundRow[] = [];
 
 export function DebugPage() {
   const tabs = useOptionalTabs();
@@ -66,7 +69,7 @@ export function DebugPage() {
     };
   }, [threadId, refresh]);
   const roundsHere = rounds !== null && rounds.threadId === threadId ? rounds.loaded : ({ state: "loading" } as const);
-  const rows = roundsHere.state === "ready" ? roundsHere.value : [];
+  const rows = roundsHere.state === "ready" ? roundsHere.value : NO_ROWS;
   const roundId = pickRound(rows, pickedRound);
 
   const [round, setRound] = useState<{ roundId: string; loaded: Loaded<DebugRound> } | null>(null);
@@ -109,9 +112,27 @@ export function DebugPage() {
     setPickedRound(null);
   };
 
+  /*
+    侧栏收着时那一条竖条（作者 11-21，单子 order-sidebar-strip，PLAN 第 1.10 节）：下拉框选着的那一条对话的每一轮一条，图标同图标栏「调试」、字是轮号；
+    悬停「第 N 轮 · 时间 · 作者那一句前 30 字」。读取中 / 读不出来 / 没有对话时一条都没有（只有「展开侧栏」）。点了同点那一行。
+  */
+  const inStrip = useRailInStrip();
+  const stripPick = useCallback((key: string) => setPickedRound(key), [setPickedRound]);
+  const strip = useMemo<StripList | undefined>(() => {
+    if (!inStrip) return undefined;
+    const items: StripItem[] = rows.map((row) => ({
+      key: row.roundId,
+      glyph: "railDebug",
+      mark: row.number === null ? "删" : String(row.number),
+      title: `${roundName(row.number)} · ${shortTime(row.createdAt)} · ${row.userMessage.trim() === "" ? "（没有字）" : truncate(row.userMessage.trim(), 30)}`,
+      current: row.roundId === roundId,
+    }));
+    return { label: "调试", items, pick: stripPick };
+  }, [inStrip, rows, roundId, stripPick]);
+
   return (
     <>
-      <LeftRail aria-label="调试" className="flex min-h-0 flex-col">
+      <LeftRail aria-label="调试" strip={strip} className="flex min-h-0 flex-col">
         <ListHead
           title="调试"
           action={

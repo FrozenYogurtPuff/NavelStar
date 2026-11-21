@@ -41,7 +41,8 @@ import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
 import { liveAddedWord, LiveGhostCapsule, liveGhostTone, LiveHit, LiveName, liveMarkClass, liveMarkLabel, LiveValuePreviewOf, useLiveRecalled, type LivePreviewSide } from "../variants/liveShadowUi";
 import { useShownDiffView } from "../variants/DiffViewPicker";
 import { NewStoryLineField, NO_STORY_LINES_YET } from "../variants/Onboarding";
-import { RAIL_SCROLL_END } from "../variants/LeftRail";
+import { firstChar, type StripItem, type StripList } from "../tabs/ListStrip";
+import { RAIL_SCROLL_END, useRailInStrip } from "../variants/LeftRail";
 import { LIST_ROW, LIST_ROW_MARK, LIST_ROW_META, LIST_ROW_NAME, LIST_ROW_OFF, LIST_ROW_ON, ListAction, ListDot, ListHead, ListNote, ListSearch, ListSection } from "../variants/ListSkeleton";
 import { cameraOf, liveMoveOf, liveNodeAddOf, liveNodeFieldsChange, liveRefsChange, moveTagText, type LiveMove } from "./liveOutline";
 import { CUSTOM_TEMPLATE, templateFieldsWords, templateTitle } from "../changeList";
@@ -91,8 +92,14 @@ export type DetailsEdit = {
   setFieldValues: (nodeId: string, changes: Record<string, FieldValue>) => void;
 };
 
-/** 左栏和右边那一块交给外面摆（故事计划页那一层管换位置、挤窄那一套，`VariantA` 的 `PlanWorkbench`）。 */
-export type OutlineFrame = (parts: { rail: ReactNode; pane: ReactNode }) => ReactNode;
+/**
+ * 左栏和右边那一块交给外面摆（故事计划页那一层管换位置、挤窄那一套，`VariantA` 的 `PlanWorkbench`）。`strip`：侧栏收着时竖条那一份条目清单（作者 11-21，
+ * 单子 order-sidebar-strip），外面递给那一颗 `LeftRail`；不在竖条里时是 `undefined`。
+ */
+export type OutlineFrame = (parts: { rail: ReactNode; pane: ReactNode; strip?: StripList }) => ReactNode;
+
+/** 竖条里「全部」那一条的键（线的 id 不会是它）。 */
+const STRIP_ALL_LINES = "strip:all-lines";
 
 const defaultFrame: OutlineFrame = ({ rail, pane }) => (
   <div className="grid h-full min-h-0 grid-cols-[232px_minmax(0,1fr)] overflow-hidden">
@@ -2336,9 +2343,38 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   const dragged = drag === null ? undefined : model.findNode(present, drag.id);
   const draggedBelow = dragged === undefined ? 0 : model.subtreeIds(present, dragged.id).size - 1;
 
+  /*
+    侧栏收着时那一条竖条（作者 11-21，单子 order-sidebar-strip，PLAN 第 1.2 节）：「全部」一条（图标同图标栏「故事线」、字「全」），一道细线，每条线一条
+    （色点同那一行、字是线名头一个字）。当前那一条同那一行亮着的（没只看一条线是「全部」）。「筛选故事线」不照；新建线那一格、live 的影子不进。
+    点了同点那一行（走 ref 里最新的那一份）。清单只认线、看哪几条线，不认节点和字：每打一个字不重算。
+  */
+  const inStrip = useRailInStrip();
+  const shownList = useDataColor("list");
+  const stripPickNow = (key: string) => {
+    if (key === STRIP_ALL_LINES) {
+      setLineFilter(null);
+      return;
+    }
+    setLineFilter(key);
+    session.setLineId(key);
+  };
+  const stripPickRef = useRef(stripPickNow);
+  stripPickRef.current = stripPickNow;
+  const stripPick = useCallback((key: string) => stripPickRef.current(key), []);
+  const viewKey = viewLines === null ? null : viewLines.join("\n");
+  const strip = useMemo<StripList | undefined>(() => {
+    if (!inStrip) return undefined;
+    const viewing = viewKey === null ? null : new Set(viewKey.split("\n"));
+    const items: StripItem[] = [{ key: STRIP_ALL_LINES, glyph: "railLines", mark: "全", title: "全部", current: viewing === null }];
+    for (const line of model.linesInOrder(present)) {
+      items.push({ key: line.id, dot: shownList(line.color), mark: firstChar(line.title), title: line.title, current: viewing !== null && viewing.has(line.id), breakBefore: items.length === 1 });
+    }
+    return { label: "故事线", items, pick: stripPick };
+  }, [inStrip, present, viewKey, shownList, stripPick]);
+
   return (
     <RowCtx.Provider value={rowCtx}>
-      {frame({ rail, pane })}
+      {frame({ rail, pane, strip })}
       {drag !== null &&
         dragged !== undefined &&
         createPortal(
