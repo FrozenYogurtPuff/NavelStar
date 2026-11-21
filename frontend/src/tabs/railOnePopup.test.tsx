@@ -1,4 +1,4 @@
-import { act, fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setAppearance, type RailPosition } from "../appearance";
 import { work } from "../fixture";
@@ -173,5 +173,24 @@ describe("「浮窗」挪进了「更多」：从菜单里那一行点开的浮�
     act(() => vi.advanceTimersByTime(1000));
     expect(hoverList()?.dataset.railTabs).toBe("write");
     expect(floatList()).toBeNull();
+  });
+});
+
+describe("点出来那张「已经开着」小列表（`OpenCopiesMenu`）开着时，浮窗列表弹出来它当场收（SIDEBARSTRIP fe 那一支顺手一处，RAILONEPOPUP 报告第 5 节）", () => {
+  const copiesMenu = () => document.querySelector<HTMLElement>("[data-open-copies]");
+  const clickChapter = (title: string) => fireEvent.click(within(screen.getAllByRole("complementary")[0]).getByText(title).closest("button")!);
+  /** 屏幕上弹着的那几张，连这一张小列表一起数。 */
+  const shownNow = () => document.querySelectorAll("[data-rail-tabs], [data-float-list], [data-rail-more-menu], [data-open-copies]").length;
+
+  it.each(["top", "left"] as const)("图标栏在%s：章树点开着的那一章弹出小列表，鼠标移到「浮窗」上：浮窗列表弹出来那一刻小列表已经收了，屏幕上一张", (position) => {
+    vi.useFakeTimers();
+    open(position);
+    clickChapter("青绫纸");
+    clickChapter("入司");
+    expect(copiesMenu()).not.toBeNull();
+    move(null, floatButton());
+    expect(floatList()).not.toBeNull();
+    expect(copiesMenu()).toBeNull();
+    expect(shownNow()).toBe(1);
   });
 });

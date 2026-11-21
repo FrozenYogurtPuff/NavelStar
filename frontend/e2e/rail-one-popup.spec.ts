@@ -51,7 +51,7 @@ async function putRail(page: Page, position: Position): Promise<void> {
 }
 
 /** 从这一刻起数屏幕上同时弹着几张：DOM 每变一次数一次，记最多的那一次（`popupsMax`）。两张各画各的那一下（先弹一张、过一会儿才收另一张）一定数得到。 */
-async function watchPopups(page: Page): Promise<void> {
+async function watchPopups(page: Page, popups: string = POPUPS): Promise<void> {
   await page.evaluate((selector) => {
     const box = window as unknown as { __popupsMax: number; __popupsWatch?: MutationObserver };
     const count = () => document.querySelectorAll(selector).length;
@@ -61,7 +61,7 @@ async function watchPopups(page: Page): Promise<void> {
       box.__popupsMax = Math.max(box.__popupsMax, count());
     });
     box.__popupsWatch.observe(document.body, { childList: true, subtree: true });
-  }, POPUPS);
+  }, popups);
 }
 const popupsMax = (page: Page) => page.evaluate(() => (window as unknown as { __popupsMax: number }).__popupsMax);
 
@@ -129,5 +129,30 @@ for (const position of ["top", "left"] as const) {
     await expect(moreMenu(page)).toHaveCount(0);
     await moveTo(page, railItem(page, "设置"));
     await expect(hoverList(page)).toHaveAttribute("data-rail-tabs", "settings");
+  });
+}
+
+/*
+  点出来那张「已经开着」小列表（`OpenCopiesMenu`，章树点一章、清单点一张卡时弹的）开着时，移到图标栏「浮窗」上：浮窗列表弹出来那一刻它已经收了（SIDEBARSTRIP fe 那一支顺手一处，
+  RAILONEPOPUP 报告第 5 节）。~~它只在点外面、Esc 时收（悬停列表弹出来时会收它，RAILHOVER 做的），浮窗列表照样弹、两张叠着~~。鼠标直接落到「浮窗」上（不一步步挪：路上擦过
+  别的图标、悬停列表弹出来会先替它收掉那张小列表，量不到这一处）。
+*/
+for (const position of ["top", "left"] as const) {
+  test(`图标栏在${LABEL[position]}：章树点开着的那一章弹出小列表，移到「浮窗」上，浮窗列表弹出来那一刻小列表已经收了，全程屏幕上最多一张`, async ({ page }) => {
+    test.setTimeout(90_000);
+    await openAt(page, position);
+    const tree = page.locator("[data-list-column]");
+    await tree.getByText("青绫纸", { exact: true }).click();
+    await tree.getByText("入司", { exact: true }).click();
+    const copies = page.locator("[data-open-copies]");
+    await expect(copies).toBeVisible();
+    await watchPopups(page, `${POPUPS}, [data-open-copies]`);
+    await floatButton(page).hover();
+    await expect(floatList(page)).toBeVisible();
+    expect(await copies.count()).toBe(0);
+    expect(await popupsMax(page)).toBe(1);
+    await page.waitForTimeout(600);
+    await expect(floatList(page)).toBeVisible();
+    await expect(copies).toHaveCount(0);
   });
 }
