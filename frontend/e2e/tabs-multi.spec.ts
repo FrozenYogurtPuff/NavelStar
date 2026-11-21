@@ -148,6 +148,8 @@ test("章树点一章、它已经开着（左边两个、右边一个）：不�
   // 回到第 1 章，再点章树里的「青绫纸」：最近用过的那一份是右组那一个（刚在那里开的）——切过去，不弹、不挪、不另开。
   await page.getByRole("tab", { name: "1 入司", exact: true }).click();
   await listColumn(page).getByText("青绫纸", { exact: true }).click();
+  // 切过去 = 右组成了刚操作的那一组、当前是那一份（右组本来就停在它上面，光看当前那个不够）；左组照旧停在第 1 章、没被切走。
+  await expect(page.locator('[data-tab-group="right"][data-tab-focused]')).toHaveCount(1);
   await expect(activeTab(page, "right")).toHaveAttribute("data-tab-id", rightIds[1]!);
   await expect(page.locator("[data-open-copy]"), "点到已经开着的不该弹出开着的那几行").toHaveCount(0);
   await expect.poll(() => names(page, "left")).toEqual(["1 入司", "3 青绫纸", "3 青绫纸"]);

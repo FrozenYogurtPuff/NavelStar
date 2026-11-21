@@ -116,10 +116,14 @@ async function openChapter3(page: Page): Promise<void> {
   await expect(composerIn(group(page, "right"))).toBeVisible();
 }
 
-/** 左组也开一个协作主页（点左组当前那个标签让它成为刚操作的那一组，再点图标栏「协作」）。 */
+/**
+ * 左组也开一个协作主页（点左组当前那个标签让它成为刚操作的那一组，再点左组 [+]「协作」）。~~再点图标栏「协作」~~：作者 11-21 起协作开着（右组那一个）就切过去不新开
+ * （单子 order-copies-active「补」）。
+ */
 async function homeOnLeft(page: Page): Promise<void> {
   await group(page, "left").getByRole("tab", { name: /青绫纸/ }).click();
-  await railItem(page, "协作").click();
+  await page.locator('[data-tab-new="left"]').click();
+  await page.locator('[data-tab-new-menu="left"]').getByRole("menuitem", { name: "协作", exact: true }).click();
   await expect(group(page, "left").getByRole("tab", { name: "协作", exact: true, selected: true })).toBeVisible();
 }
 

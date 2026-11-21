@@ -247,6 +247,8 @@ const MOVED_KEYS = new Set(["write:renaming", "write:chapter-draft", "write:just
 type Stored = { tabs: TabsState; sidebarCollapsed: boolean; used?: string[] };
 
 const USED_LIMIT = 64;
+/** 只换了刚操作的是哪一组（各组当前那个没换）时，那一个停多久才算用过（见 `usedRef`）：比按下到点击那一下长、比真看一眼短。 */
+const FOCUS_DWELL = 600;
 
 /**
  * 开着的这几份里**最近用过的**那一份（作者 11-21「如果之前已打开的页面中有，就切换到对应页面最前」，开着好几份切到最近用过的那一份——CONTROL 定，单子 order-copies-active
@@ -419,11 +421,35 @@ export function TabsProvider({ children }: { children: ReactNode }) {
   /**
    * 最近用过的标签 id，最近的在前（见 `Stored` 头上；`openOrSwitch` 读）。开书那一刻刚操作的那一个先记上；之后标签状态每换一份（`commit` 和会话那一边直接换的几处都算），
    * 刚操作的那个换了就记一笔——「被切到 / 点进去」就是它成了刚操作的那一个。不另起一次画：只是个 ref，跟着下一次存盘写下去。
+   * **只换了「刚操作的是哪一组 / 浮窗里哪一页」、各组当前那个都没换**（点进另一组、按下另一组的标签栏）：那一个要停够 `FOCUS_DWELL` 才记。按下另一组标签栏去点那一组别的
+   * 标签时，按下那一刻那一组先成了刚操作的、它当前那个跟着成了「刚操作的」，紧跟着点击才切到点的那一个——不等这一下，按下时眼前那一个就被记成最近用过的、排到真用过的
+   * 前面（e2e tabs-multi：右组刚开的第 3 章被左组后面那一份第 3 章挤到第二，章树点第 3 章切去了左组）。
    */
   const usedRef = useRef<readonly string[]>(noteUsed(initial.used ?? [], initial.tabs));
+  const usedPrevRef = useRef(initial.tabs);
+  const usedTimer = useRef<number | null>(null);
   useEffect(() => {
-    usedRef.current = noteUsed(usedRef.current, state);
+    const prev = usedPrevRef.current;
+    usedPrevRef.current = state;
+    if (usedTimer.current !== null) window.clearTimeout(usedTimer.current);
+    usedTimer.current = null;
+    const onlyFocusMoved =
+      prev.left.active === state.left.active && prev.right.active === state.right.active && floatingOf(prev).length === floatingOf(state).length && focusedTab(prev)?.id !== focusedTab(state)?.id;
+    if (!onlyFocusMoved) {
+      usedRef.current = noteUsed(usedRef.current, state);
+      return;
+    }
+    usedTimer.current = window.setTimeout(() => {
+      usedTimer.current = null;
+      usedRef.current = noteUsed(usedRef.current, stateRef.current);
+    }, FOCUS_DWELL);
   }, [state]);
+  useEffect(
+    () => () => {
+      if (usedTimer.current !== null) window.clearTimeout(usedTimer.current);
+    },
+    [],
+  );
   /**
    * 开着的那一份摆到最前（「补」点图标栏按钮、「补 2」侧栏这几处共用这一处，不另写一套）：组里的切成那一组当前、那一组成刚操作的、折叠着的还原（`switchToTab` →
    * `activateTab`）；浮窗里的当场把那扇浮窗摆到最上面、最小化了先打开、切到装着它的那一页（`revealPage`）——不只靠「刚操作的换成它」那个 effect：它已经是刚操作的那一个时

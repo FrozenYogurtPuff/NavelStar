@@ -309,12 +309,15 @@ test("点在浮窗那一页里，会话跟它走：浮窗里的设定卡页点�
   const work = await readWork(world);
   const [first, second] = work.concepts;
   await page.goto("/");
-  // 设定卡那一页「分类」那一段是整页（还没落到哪一张卡上，标签叫「设定卡」）；图标栏点进来落在第一张卡上，那个标签先关掉（不然「卡片」那一段回到它就是切过去）。
+  /*
+    设定卡那一页「分类」那一段是整页（还没落到哪一张卡上，标签叫「设定卡」）。~~图标栏点进来落在第一张卡上，那个标签先关掉（不然「卡片」那一段回到它就是切过去）~~——
+    作者 11-20 起图标栏点了新开的是列表页（同标签栏 [+]，单子 order-rail-hover 第 4 条），标签本来就叫「设定卡」，没有落到第一张卡上的那一个。
+  */
   await railItem(page, "设定卡").click();
-  await expect(chip(page, "left", first.title)).toHaveAttribute("aria-selected", "true");
+  await expect(chip(page, "left", "设定卡")).toHaveAttribute("aria-selected", "true");
   await listColumn(page).getByRole("tab", { name: "分类", exact: true }).click();
   await expect(chip(page, "left", "设定卡")).toHaveAttribute("aria-selected", "true");
-  await chip(page, "left", first.title).getByRole("button", { name: `关闭「${first.title}」` }).click();
+  await expect(chip(page, "left", first.title)).toHaveCount(0);
   await drag(page, chip(page, "left", "设定卡"), await middleOf(page, "left"));
   const win = floats(page).first();
   await expect(win.locator('[data-float-page-kind="setting"]')).toBeVisible();
@@ -331,8 +334,12 @@ test("点在浮窗那一页里，会话跟它走：浮窗里的设定卡页点�
   await expect(railItem(page, "正文")).toHaveAttribute("aria-current", "page");
   const before = await names(page, "left");
 
-  // 刚操作的是左组了。点浮窗里那一栏，切回「卡片」：会话换到浮窗那一页，落在第一张卡上，浮窗那个标签就地变成它（不是开到左组去）。
+  /*
+    刚操作的是左组了。点浮窗里那一栏，切回「卡片」、点第一张卡：会话换到浮窗那一页，浮窗那个标签就地变成它（不是开到左组去）。~~切回「卡片」就落在第一张卡上~~：那是图标栏点进来时
+    落过第一张卡、会话记着它；作者 11-20 起图标栏点「设定卡」新开的是列表页（单子 order-rail-hover 第 4 条），没落到过哪一张卡上，切回「卡片」浮窗那个标签还叫「设定卡」。
+  */
   await win.locator("[data-float-page-list]").getByRole("tab", { name: "卡片", exact: true }).click();
+  await win.locator(`[data-float-page-list] [data-setting-row="${first.id}"]`).click();
   await expect(floatTab(page, first.title)).toBeVisible();
   await win.locator(`[data-float-page-list] [data-setting-row="${second.id}"]`).click();
   await expect(floatTab(page, second.title)).toBeVisible();

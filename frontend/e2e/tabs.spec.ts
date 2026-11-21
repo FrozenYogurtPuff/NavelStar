@@ -198,6 +198,14 @@ test("开 20 个标签：变窄到最窄再横着滚、当前那个在视野里�
   for (const material of work.materials.slice(1, 3)) await page.locator(`[data-world-list] [data-material-row="${material.id}"]`).click();
   await railItem(page, "历史").click();
   await railItem(page, "设置").click();
+  /*
+    图标栏点「设定卡」「参考资料」没开着时新开的是列表页（同标签栏 [+]，作者 11-20 起），清单里点头一张卡 / 头一份是那个标签就地落上去、不另开，比原来少两个；整书视图用标签栏 [+]
+    再开两份补上（~~图标栏再点两下~~：作者 11-21 起开着就切过去、不新开，单子 order-copies-active「补」）。
+  */
+  for (const label of ["故事线", "大纲"] as const) {
+    await page.locator('[data-tab-new="left"]').click();
+    await page.locator('[data-tab-new-menu="left"]').getByRole("menuitem", { name: label, exact: true }).click();
+  }
   const chips = group(page, "left").getByRole("tab");
   const count = await chips.count();
   expect(count).toBeGreaterThanOrEqual(20);

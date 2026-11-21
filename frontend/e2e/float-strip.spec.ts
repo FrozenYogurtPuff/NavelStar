@@ -176,8 +176,9 @@ test("设定卡总览拖成浮窗、主界面也开着设定卡、侧栏也收�
   await expect(chip(page, "left", "设定卡")).toHaveAttribute("aria-selected", "true");
   const win = await floatOut(page, "设定卡");
   await expect(win.locator('[data-float-page-kind="setting"]')).toBeVisible();
-  // 主界面那一组也新开一个设定卡（图标栏点了新开），侧栏收起。
-  await railItem(page, "设定卡").click();
+  // 主界面那一组也新开一个设定卡（左组 [+]「设定卡」；~~图标栏点了新开~~——作者 11-21 起设定卡开着（浮窗里那一页）就切过去，单子 order-copies-active「补」），侧栏收起。
+  await page.locator('[data-tab-new="left"]').click();
+  await page.locator('[data-tab-new-menu="left"]').getByRole("menuitem", { name: "设定卡", exact: true }).click();
   await expect(chip(page, "left", "设定卡")).toHaveAttribute("aria-selected", "true");
   await sidebarToggle(page, "collapse").click();
   await expect(mainStrip(page)).toHaveAttribute("aria-label", "侧栏：设定卡");
