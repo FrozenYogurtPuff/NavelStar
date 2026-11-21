@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -23,6 +24,7 @@ import { SessionNavOverride, useSession, type Session } from "../session";
 import { Chevron, Glyph } from "../ui";
 import { ListColumn, ListColumnGate, ListColumnInFloat } from "../variants/LeftRail";
 import { ResizeHandle, TabSwapButton, type GroupWidth } from "../variants/ResizeHandle";
+import { FloatListToggle } from "./FloatListToggle";
 import { floatFormOf } from "./floatTabs";
 import { noteOpenRequest } from "./lastGesture";
 import { ListStripView, STRIP_WIDTH, stripItemClass, type StripList } from "./ListStrip";
@@ -866,16 +868,41 @@ function EmptyGroup({ side }: { side: GroupSide }) {
 
 /**
  * 浮窗里的一整页（第三期，`design-3.md`「浮窗里的整页」）：同组里那一页一样——这个标签那一份页记忆（`memoryOf`）、不是会话跟着的那一个就套它自己的快照（`sessionTab`，同
- * `TabBody`）、`renderPage` 照画。这一页自己那一栏（`LeftRail`）画在浮窗里头左边（`ListColumnInFloat`，`listOpen` 收起就不画）——**不进列表栏**：作者定的「点在浮窗里时左边
+ * `TabBody`）、`renderPage` 照画。这一页自己那一栏（`LeftRail`）画在浮窗里头左边（`ListColumnInFloat`）——**不进列表栏**：作者定的「点在浮窗里时左边
  * 列表栏不跟」。点 / 打字落在这一页里（原生捕获，同 `TabGroupView`）：刚操作的换成它，会话跟它走。
+ *
+ * `listOpen` 收起时那一格不画、**留一条竖条**（单子 order-float-strip）：同主界面侧栏收起后那一条（`ListStripView`），里面是这一页交的条目清单，最上面那颗是「显示列表」
+ * （`onShowList`，浮窗标签条上那一颗这时挪到这里，`FloatListToggle`）。竖条在这一格里头（`boxRef` 底下）：点竖条那一下同点那一栏里一行——按下去先经过下面那道原生捕获，
+ * 会话换到这一页，再做那一行的事；~~画在这一格外面~~，会话还跟着主界面那一页，点一章动的是主界面那一组。协作那一种照旧什么都不画。
  */
-export function FloatPagePanel({ pageId, renderPage, listOpen, width }: { pageId: string; renderPage: (tab: Tab) => ReactNode; listOpen: boolean; width: number }) {
+export function FloatPagePanel({
+  pageId,
+  renderPage,
+  listOpen,
+  onShowList,
+  width,
+}: {
+  pageId: string;
+  renderPage: (tab: Tab) => ReactNode;
+  listOpen: boolean;
+  /** 竖条最上面那颗「显示列表」点了：展开那一栏（`floatLayout.ts` 的 `setSidebarOpen`）。 */
+  onShowList: () => void;
+  width: number;
+}) {
   const api = useTabs();
   const tab = findFloating(api.state, pageId);
   const focusRef = useRef(api.focusFloat);
   focusRef.current = api.focusFloat;
   const boxRef = useRef<HTMLDivElement>(null);
   const present = tab !== null;
+  // 竖条：一个不变的函数、一个不变的「显示列表」（竖条 `memo` 只认清单这一份），点了走最新那一份 `onShowList`。
+  const showRef = useRef(onShowList);
+  showRef.current = onShowList;
+  const showList = useCallback(() => showRef.current(), []);
+  const renderStrip = useMemo(() => {
+    const head = <FloatListToggle open={false} onToggle={showList} size="strip" />;
+    return (list: StripList | null): ReactNode => <ListStripView list={list} head={head} inFloat />;
+  }, [showList]);
   useEffect(() => {
     const box = boxRef.current;
     if (box === null) return;
@@ -904,7 +931,11 @@ export function FloatPagePanel({ pageId, renderPage, listOpen, width }: { pageId
         <SessionNavOverride nav={nav} patch={nav === null ? undefined : OTHER_GROUP_PATCH}>
           <TabFocusedContext.Provider value={focused}>
             <TabFocusHandoffContext.Provider value={takesFocus}>
-              <ListColumnInFloat open={listOpen && tab.kind !== "collab"} max={Math.max(160, Math.round(width * 0.42))}>
+              <ListColumnInFloat
+                mode={tab.kind === "collab" ? "none" : listOpen ? "list" : "strip"}
+                max={Math.max(160, Math.round(width * 0.42))}
+                renderStrip={renderStrip}
+              >
                 <PageMemoryProvider key={tab.id} memory={api.memoryOf(tab.id)}>
                   {renderPage(tab)}
                 </PageMemoryProvider>

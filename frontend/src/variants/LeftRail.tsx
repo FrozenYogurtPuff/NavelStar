@@ -150,8 +150,8 @@ type ListColumnApi = {
   /** 这一页的左栏报到 / 走了（`null`；`leaving` 是走的那一个的 id，只在还是它的时候清，免得清掉刚报到的下一个）。 */
   claim: (next: { id: string; floor?: number } | null, leaving?: string) => void;
   /**
-   * 侧栏收着、这一页是列表栏的主人（竖条，`tabs/ListStrip.tsx`）：左栏报条目清单的地方（`null` 清掉，只清还是它报的那一份，同 `claim`）。展开着、不是主人、
-   * 浮窗里那一格都是 `null`。
+   * 侧栏收着、这一页是列表栏的主人（竖条，`tabs/ListStrip.tsx`）：左栏报条目清单的地方（`null` 清掉，只清还是它报的那一份，同 `claim`）。展开着、不是主人
+   * 都是 `null`。浮窗里那一页收起它那一栏时是浮窗里那一条的（`ListColumnInFloat`），那一栏开着、协作那一种是 `null`。
    */
   strip: ((id: string, list: StripList | null) => void) | null;
 };
@@ -186,16 +186,50 @@ export function useRailInListColumn(): boolean {
   return useContext(ListColumnContext) !== null;
 }
 
-/** 这一页此刻要不要交竖条那一份条目清单（侧栏收着、这一页是列表栏的主人）：不要的时候各页不算清单（几百章那一遍省掉）。 */
+/**
+ * 这一页此刻要不要交竖条那一份条目清单（侧栏收着、这一页是列表栏的主人；或者这一页在浮窗里、收起了它那一栏，`ListColumnInFloat`）：不要的时候各页不算清单（几百章那一遍省掉）。
+ */
 export function useRailInStrip(): boolean {
   return (useContext(ListColumnContext)?.strip ?? null) !== null;
 }
 
 /**
- * 浮窗里的一整页（第三期）：这一页的左栏画在浮窗里头左边那一格，不进列表栏（作者 11-16 定的「点在浮窗里时左边列表栏不跟」）。宽同列表栏（共用的 `leftWidth`、按这一页报的最窄夹），
- * 但不超过 `max`（浮窗窄）；`open` 收起时那一格不画（同 `ListColumnOff`：左栏一样都不画）。没有拖动边：宽窄跟着浮窗。
+ * 竖条那一份清单（`ListColumn`、`ListColumnInFloat` 都用）：只收还是它报的那一个的（`id`），同 `claim`；同一份不换（`setState` 交回原来那一个，这一层不重画）。
  */
-export function ListColumnInFloat({ open, max, children }: { open: boolean; max: number; children: ReactNode }) {
+function useStripReport(): [{ id: string; list: StripList } | null, (id: string, list: StripList | null) => void] {
+  const [strip, setStrip] = useState<{ id: string; list: StripList } | null>(null);
+  const report = useCallback((id: string, list: StripList | null) => {
+    setStrip((was) => {
+      if (list !== null) return was !== null && was.id === id && was.list === list ? was : { id, list };
+      return was !== null && was.id === id ? null : was;
+    });
+  }, []);
+  return [strip, report];
+}
+
+/**
+ * 浮窗里的一整页（第三期）：这一页的左栏画在浮窗里头左边那一格，不进列表栏（作者 11-16 定的「点在浮窗里时左边列表栏不跟」）。宽同列表栏（共用的 `leftWidth`、按这一页报的最窄夹），
+ * 但不超过 `max`（浮窗窄）。没有拖动边：宽窄跟着浮窗。`mode`：
+ * - `list`：那一格开着，左栏 portal 进来。
+ * - `strip`：那一页收起了它那一栏——**留一条竖条**（单子 order-float-strip，SIDEBARSTRIP 延后的那一条）：左栏一样都不画，把它那一份条目清单（各页交给 `LeftRail` 的
+ *   `strip`，同主界面那一条，不另算）报到这里，画 `renderStrip`（`ListStripView`，44 宽，从浮窗那一页里扣）。~~收起时那一格整个不画~~。这一层的清单只收这一页的：
+ *   主界面那一条跟列表栏（`ListColumn`），浮窗里这一条跟这一扇浮窗的这一页，各管各的。
+ * - `none`：不画那一格、也不出竖条（协作那一种浮窗本来就没有那一栏）。
+ *
+ * 三种都是同一层、页面摆在同一格（只换前面那一格画什么），开收那一下页面不卸不重挂（同 `ListColumn`）。
+ */
+export function ListColumnInFloat({
+  mode,
+  max,
+  renderStrip,
+  children,
+}: {
+  mode: "list" | "strip" | "none";
+  max: number;
+  /** 竖条怎么画（`strip` 时用；没给就什么都不画）。递一个不变的函数。 */
+  renderStrip?: (list: StripList | null) => ReactNode;
+  children: ReactNode;
+}) {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [owner, setOwner] = useState<{ id: string; floor?: number } | null>(null);
   const claim = useCallback((next: { id: string; floor?: number } | null, leaving?: string) => {
@@ -204,14 +238,15 @@ export function ListColumnInFloat({ open, max, children }: { open: boolean; max:
       return was !== null && was.id === leaving ? null : was;
     });
   }, []);
-  const live = open ? host : null;
-  // 浮窗里那一格收起时不出竖条（CONTROL 11-21：延后到 SIDEBARSTRIP 合了另开一单）。
-  const api = useMemo<ListColumnApi>(() => ({ host: live, claim, strip: null }), [live, claim]);
+  const [strip, report] = useStripReport();
+  const live = mode === "list" ? host : null;
+  const inStrip = mode === "strip";
+  const api = useMemo<ListColumnApi>(() => ({ host: live, claim, strip: inStrip ? report : null }), [live, claim, inStrip, report]);
   const width = Math.min(max, railWidth(useLeftWidth(), owner?.floor));
   return (
     <ListColumnContext.Provider value={api}>
       <div className="flex h-full min-h-0 min-w-0 flex-1">
-        {open && (
+        {mode === "list" && (
           <div
             ref={setHost}
             data-float-page-list=""
@@ -219,6 +254,7 @@ export function ListColumnInFloat({ open, max, children }: { open: boolean; max:
             className="flex min-h-0 shrink-0 flex-col overflow-y-auto border-r border-(color:--c-e4ddd5) bg-(color:--c-f5f1eb)"
           />
         )}
+        {inStrip && (renderStrip?.(strip?.list ?? null) ?? null)}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
       </div>
     </ListColumnContext.Provider>
@@ -267,13 +303,7 @@ export function ListColumn({
     });
   }, []);
   // 竖条那一份清单：只收还是它报的那一个的（`id`），同 `claim`。
-  const [strip, setStrip] = useState<{ id: string; list: StripList } | null>(null);
-  const report = useCallback((id: string, list: StripList | null) => {
-    setStrip((was) => {
-      if (list !== null) return was !== null && was.id === id && was.list === list ? was : { id, list };
-      return was !== null && was.id === id ? null : was;
-    });
-  }, []);
+  const [strip, report] = useStripReport();
   // `claim` 两种都给：收着时左栏照样报到，展开那一下这一列一画出来就照它夹宽（不用等左栏再报一次）。
   const api = useMemo<ListColumnApi>(
     () => (collapsed ? { host: null, claim, strip: report } : { host, claim, strip: null }),
