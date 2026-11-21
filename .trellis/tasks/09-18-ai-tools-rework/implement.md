@@ -3495,3 +3495,4 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 门槛：be worker-gate @55b22b6 PASS（09:47:57 起：pytest 5244 覆盖闸过、verify 8635 + schema、e2e 948 ✘ 0，50 分）。刀：be 7 把合完重打全咬、K0 全绿；fe 10 把（report-fe 第 5 节）。310 章打字竖条 0 行重画；收着打字墙钟量了两遍在噪声里（没写成断言）。
   - 合入：ff；只动前端、新文件都在已有目录里，8000、5174 都不用重启。agy 未提交的后端改动不相交。
   - 延后（不是不做）：浮窗里的整页收起侧栏也出竖条（PLAN 第 0 节第 6 条，要改 FloatWindows.tsx）。
+- **11-21 提交 `c6c0a8c`（agy 11-21 技能与提示词改动，EXP-BATCH43）**：作者授意 agy（w5:pM）改、exp 审 5 轮、作者点头交 CONTROL 提交。55 个路径（agent.py / writer.py / auto_step_instructions.md + builtin_skills 43 改、4 个新技能文件夹 9 新）。指纹提交前重算对上；gate.sh @7d13ba1（同一份改动的游离提交）PASS：pytest 5244、verify 8635 + schema、e2e 948 ✘0；提交后 backend 树 = 门槛那一份（f68bd07）。只提交、不出包、不推；8000 本来就在跑这些文字，不用重启。
