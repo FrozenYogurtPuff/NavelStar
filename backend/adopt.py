@@ -287,11 +287,12 @@ class AdoptOutcome:
     stopped_at: int | None
     revision: int
     history_version_id: str | None
+    batch_id: str | None = None
 
     def public(self) -> dict[str, Any]:
         return {
             "results": [one.public() for one in self.results], "stoppedAt": self.stopped_at,
-            "revision": self.revision, "historyVersionId": self.history_version_id,
+            "revision": self.revision, "historyVersionId": self.history_version_id, "batchId": self.batch_id,
         }
 
 
@@ -456,7 +457,7 @@ def _writes(verdict: Mapping[str, Any], seen: Mapping[str, Any] | None, by: By, 
 def adopt_items(
     package: str | Path, thread_id: str | None, item_ids: Sequence[str], *, by: By,
     seen: Mapping[str, Mapping[str, Any]] | None = None, batch: Sequence[str] | None = None,
-    still_open: Callable[[], bool] | None = None,
+    still_open: Callable[[], bool] | None = None, batch_id: str | None = None,
 ) -> AdoptOutcome:
     """按 `item_ids` 的先后逐条采纳；一条不成就停，前面写成的不回滚（同「一起采纳」）。
 
@@ -547,8 +548,67 @@ def adopt_items(
                 one.code, one.why = "record_failed", "作品已经改了，可没记成已采纳（采纳记录没核过，是程序的问题）"
                 break
             one.outcome = "adopted"
+            if batch_id is not None:
+                _remember_batch(package, batch_id, item_id)
         stopped = next((index for index, one in enumerate(results) if one.outcome == "refused"), None)
-        return AdoptOutcome(results=results, stopped_at=stopped, revision=_revision(package), history_version_id=point)
+        return AdoptOutcome(results=results, stopped_at=stopped, revision=_revision(package), history_version_id=point, batch_id=batch_id)
+
+
+# ---------------------------------------------------------------------------
+# 一趟一起采纳的：批号（单子 order-batch-delete-be 第 4 条，PLAN 5.2 的 A）
+# ---------------------------------------------------------------------------
+#
+# 作者 11-21：应用提议一起删的，卡上加「撤回这一批」；每张卡自己的「撤回」照旧。前端「全部应用」是逐条调 `POST /change-items/adopt` 的，后端认不出哪几条
+# 是同一趟，所以前端每一趟带同一个 `batchId`（一次调里给了好几条、又没带的，后端自己起一个）。记在协作库另一张表里（`adopt_batch_member`），不往
+# 采纳记录（`application_json`）里加格子：那是一张写死的联合（`change_set._validate_application`），前后端都照它核，多一格每一类都要改。
+
+_BATCH_TABLE = "adopt_batch_member"
+
+
+def _ensure_batch_table(conn: sqlite3.Connection) -> None:
+    conn.execute(f"CREATE TABLE IF NOT EXISTS {_BATCH_TABLE} (item_id TEXT PRIMARY KEY, batch_id TEXT NOT NULL, seq INTEGER NOT NULL, created_at TEXT NOT NULL)")
+    conn.execute(f"CREATE INDEX IF NOT EXISTS {_BATCH_TABLE}_batch ON {_BATCH_TABLE}(batch_id, seq)")
+
+
+def _remember_batch(package: str, batch_id: str, item_id: str) -> None:
+    """记下「这一条是这一批的第几条」（采纳的先后）。记不上不拦采纳（书已经写了、条目已经记成已采纳）：这一条只是没有「撤回这一批」，自己的撤回照旧。"""
+    from datetime import UTC, datetime
+
+    try:
+        with closed_after(_collab(package)) as conn:
+            _ensure_batch_table(conn)
+            seq = conn.execute(f"SELECT COALESCE(MAX(seq) + 1, 0) FROM {_BATCH_TABLE} WHERE batch_id=?", (batch_id,)).fetchone()[0]
+            conn.execute(f"INSERT OR REPLACE INTO {_BATCH_TABLE}(item_id, batch_id, seq, created_at) VALUES(?,?,?,?)",
+                         (item_id, batch_id, int(seq), datetime.now(UTC).isoformat()))
+            conn.commit()
+    except (OSError, sqlite3.DatabaseError) as exc:
+        _LOG.warning("adopt batch not recorded: item=%s reason=%s", item_id, type(exc).__name__)
+
+
+def batch_members(package: str | Path, batch_id: str) -> list[str]:
+    """这一批的条目 id，照采纳的先后。只读：表还没有就是空的，不建表。"""
+    with closed_after(_collab(str(package))) as conn:
+        try:
+            return [str(row[0]) for row in conn.execute(f"SELECT item_id FROM {_BATCH_TABLE} WHERE batch_id=? ORDER BY seq", (batch_id,))]
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc):
+                return []
+            raise
+
+
+def batch_of_item(package: str | Path, item_id: str) -> tuple[str, int] | None:
+    """这一条在哪一批、这一批一共几条；不在哪一批是 None。只读。"""
+    with closed_after(_collab(str(package))) as conn:
+        try:
+            row = conn.execute(f"SELECT batch_id FROM {_BATCH_TABLE} WHERE item_id=?", (item_id,)).fetchone()
+            if row is None:
+                return None
+            size = conn.execute(f"SELECT COUNT(*) FROM {_BATCH_TABLE} WHERE batch_id=?", (row[0],)).fetchone()[0]
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc):
+                return None
+            raise
+    return str(row[0]), int(size)
 
 
 # ---------------------------------------------------------------------------
@@ -603,15 +663,18 @@ def undo_check(package: str | Path, item_id: str) -> dict[str, Any]:
     """问一下这一条现在撤不撤得回（`GET /change-items/{id}/undo-check`，单 35），不写、不拿采纳锁。`canUndo`：true 撤得回；false 撤不回，`why` 是
     那一句、`reasons` / `plain` 是哪几样变了（`tombstone.plain_reasons` 那一句人话）；`null` 是这一类不归后端撤回（`not_on_backend`），照卡上
     原来那一路。"""
+    # 这一条在哪一批（一趟一起采纳的，单子 order-batch-delete-be 第 4 条）：卡上认出自己在哪一批、要不要摆「撤回这一批」。不在哪一批是 null / 0。
+    in_batch = batch_of_item(str(package), item_id)
+    batch = {"batchId": None if in_batch is None else in_batch[0], "batchSize": 0 if in_batch is None else in_batch[1]}
     plan = _plan_undo(str(package), item_id)
     if isinstance(plan, _UndoPlan):
-        return {"canUndo": True, "code": None, "why": None, "reasons": [], "plain": None}
+        return {"canUndo": True, "code": None, "why": None, "reasons": [], "plain": None, **batch}
     code, why, item, reasons = plan
     # 有原因就是 `adopt_undo.assess` 照这一条的墓碑核出来的：种类就是采纳记录的那一种（按种类挑那一句，单 COPYA A 段 1）。
     application = adopt_undo.parse_application(item) if item is not None and reasons else None
     kind = str(application["kind"]) if application is not None else ""
     return {"canUndo": None if code == "not_on_backend" else False, "code": code, "why": why, "reasons": reasons,
-            "plain": tombstone_module.plain_reasons(kind, reasons) if reasons else None}
+            "plain": tombstone_module.plain_reasons(kind, reasons) if reasons else None, **batch}
 
 
 def undo_item(package: str | Path, item_id: str, *, still_open: Callable[[], bool] | None = None) -> UndoOutcome:
@@ -652,3 +715,78 @@ def undo_item(package: str | Path, item_id: str, *, still_open: Callable[[], boo
         except (KeyError, RuntimeError, sqlite3.DatabaseError) as exc:
             return refused("record_failed", f"作品已经写回了，可这一条没回到待处理（{exc}）", item, None, point)
         return UndoOutcome("reverted", None, None, reverted, _revision(package), point)
+
+
+class AdoptBatchNotFound(Exception):
+    """没有这一批（404）。"""
+
+
+def undo_batch(package: str | Path, batch_id: str, *, still_open: Callable[[], bool] | None = None) -> dict[str, Any]:
+    """「撤回这一批」（`POST /change-items/batches/{batchId}/undo`）：这一趟一起采纳的，**倒着**逐条撤回（同一卷里删了好几章，正着撤会撞同级顺序，
+    PLAN 5.2）。已经各自撤回过的（不是已采纳的）跳过。一把采纳锁、一个「撤回变更前」的点（不是每条一个）。
+
+    撤到一半撞上撤不回的那一条：**停在那儿**——前面撤回的照旧撤回了（各自的卡回到待处理），这一条和后面没撤的还是已采纳、各自的「撤回」照旧；回包说停在
+    哪一条、为什么。不整批回滚：每一条的撤回各是一个事务、各自改了那张卡的状态，要回滚得跨类拼一个大事务，第一版不做（报告里写理由）。
+    """
+    from .change_set import revert_status
+
+    package = str(package)
+    members = batch_members(package, batch_id)
+    if not members:
+        raise AdoptBatchNotFound(batch_id)
+    undone: list[str] = []
+    skipped: list[str] = []
+    stopped: dict[str, Any] | None = None
+    point: str | None = None
+
+    def result() -> dict[str, Any]:
+        return {"batchId": batch_id, "undone": undone, "skipped": skipped, "stoppedAt": None if stopped is None else stopped["itemId"],
+                "code": None if stopped is None else stopped["code"], "why": None if stopped is None else stopped["why"],
+                "reasons": [] if stopped is None else stopped["reasons"], "plain": None if stopped is None else stopped["plain"],
+                "revision": _revision(package), "historyVersionId": point}
+
+    with book_lock(package):
+        gated = _gate(still_open)
+        if gated is not None:
+            stopped = {"itemId": members[-1], "code": gated[0], "why": gated[1], "reasons": [], "plain": None}
+            return result()
+        for item_id in reversed(members):
+            plan = _plan_undo(package, item_id)
+            if not isinstance(plan, _UndoPlan):
+                code, why, item, reasons = plan
+                if code == "not_adopted":
+                    skipped.append(item_id)
+                    continue
+                application = adopt_undo.parse_application(item) if item is not None and reasons else None
+                kind = str(application["kind"]) if application is not None else ""
+                stopped = {"itemId": item_id, "code": code, "why": why, "reasons": reasons,
+                           "plain": tombstone_module.plain_reasons(kind, reasons) if reasons else None}
+                break
+            if point is None:
+                _session_point(package)
+                try:
+                    from .history import before_revert
+                    point = str(before_revert(package, [one for one in reversed(members)])["id"])
+                except (OSError, sqlite3.DatabaseError, PackageError, ValueError) as exc:
+                    _LOG.warning("before-revert point failed: batch=%s reason=%s", batch_id, type(exc).__name__)
+                    stopped = {"itemId": item_id, "code": "no_point", "why": UNDO_NO_POINT, "reasons": [], "plain": None}
+                    break
+            try:
+                tombstone_module.restore_tombstone(package, plan.tombstone)
+            except tombstone_module.RestoreConflict as exc:
+                application = adopt_undo.parse_application(plan.item)
+                kind = str(application["kind"]) if application is not None else ""
+                stopped = {"itemId": item_id, "code": "modified", "why": UNDO_MODIFIED, "reasons": exc.reasons,
+                           "plain": tombstone_module.plain_reasons(kind, exc.reasons)}
+                break
+            except (NotFoundError, PackageError, sqlite3.DatabaseError, OSError, ValueError) as exc:
+                _LOG.warning("batch undo write failed: item=%s reason=%s", item_id, type(exc).__name__)
+                stopped = {"itemId": item_id, "code": "write_failed", "why": UNDO_WRITE_FAILED, "reasons": [], "plain": None}
+                break
+            try:
+                revert_status(package, item_id)
+            except (KeyError, RuntimeError, sqlite3.DatabaseError) as exc:
+                stopped = {"itemId": item_id, "code": "record_failed", "why": f"作品已经写回了，可这一条没回到待处理（{exc}）", "reasons": [], "plain": None}
+                break
+            undone.append(item_id)
+        return result()

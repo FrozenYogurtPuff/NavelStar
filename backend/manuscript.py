@@ -172,46 +172,53 @@ def chapter_delete_impact(package_path: str | Path, chapter_id: str) -> dict[str
     }
 
 
+def _delete_chapter_conn(
+    conn: sqlite3.Connection, chapter_id: str, *, tombstone: bool = False
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """在给定的写事务里删一章：不提交、不 bump revision、不存墓碑（批量删除那一路一个事务删一批，单子 order-batch-delete-be）。
+    回（`{"deleted", "cleared"}`，删之前记下的那一份墓碑或 None）。单条口子 `delete_chapter` 调它再 bump、提交、存墓碑，行为不变。"""
+    from .tombstone import capture
+
+    payload: dict[str, Any] | None = None
+    chapter = conn.execute(
+        "SELECT id, volume_id FROM chapter WHERE id = ?", (chapter_id,)
+    ).fetchone()
+    if chapter is None:
+        raise NotFoundError("no such chapter")
+    if tombstone:
+        payload = capture(conn, "chapterRemove", chapter_id)
+    refs = [
+        str(row[0])
+        for row in conn.execute(
+            "SELECT id FROM text_ref WHERE from_chapter_id = ? OR to_chapter_id = ? ORDER BY position, id",
+            (chapter_id, chapter_id),
+        )
+    ]
+    beats = [
+        str(row[0])
+        for row in conn.execute(
+            "SELECT id FROM beat WHERE chapter_id = ? ORDER BY position, id", (chapter_id,)
+        )
+    ]
+    conn.execute(
+        "DELETE FROM text_ref WHERE from_chapter_id = ? OR to_chapter_id = ?",
+        (chapter_id, chapter_id),
+    )
+    conn.execute("DELETE FROM chapter WHERE id = ?", (chapter_id,))
+    siblings = _ordered_ids(conn, "chapter", "volume_id IS ?", (chapter["volume_id"],))
+    _set_order(conn, "chapter", "volume_id IS ?", (chapter["volume_id"],), siblings)
+    return {"deleted": [chapter_id], "cleared": {"textRefs": refs, "beats": beats}}, payload
+
+
 def delete_chapter(
     package_path: str, chapter_id: str, *, tombstone: bool = False
 ) -> dict[str, Any]:
-    from .tombstone import capture, save
+    from .tombstone import save
 
-    payload: dict[str, Any] | None = None
     with _write_package(package_path) as conn:
-        chapter = conn.execute(
-            "SELECT id, volume_id FROM chapter WHERE id = ?", (chapter_id,)
-        ).fetchone()
-        if chapter is None:
-            raise NotFoundError("no such chapter")
-        if tombstone:
-            payload = capture(conn, "chapterRemove", chapter_id)
-        refs = [
-            str(row[0])
-            for row in conn.execute(
-                "SELECT id FROM text_ref WHERE from_chapter_id = ? OR to_chapter_id = ? ORDER BY position, id",
-                (chapter_id, chapter_id),
-            )
-        ]
-        beats = [
-            str(row[0])
-            for row in conn.execute(
-                "SELECT id FROM beat WHERE chapter_id = ? ORDER BY position, id", (chapter_id,)
-            )
-        ]
-        conn.execute(
-            "DELETE FROM text_ref WHERE from_chapter_id = ? OR to_chapter_id = ?",
-            (chapter_id, chapter_id),
-        )
-        conn.execute("DELETE FROM chapter WHERE id = ?", (chapter_id,))
-        siblings = _ordered_ids(conn, "chapter", "volume_id IS ?", (chapter["volume_id"],))
-        _set_order(conn, "chapter", "volume_id IS ?", (chapter["volume_id"],), siblings)
+        body, payload = _delete_chapter_conn(conn, chapter_id, tombstone=tombstone)
         revision = _bump(conn)
-    result: dict[str, Any] = {
-        "revision": revision,
-        "deleted": [chapter_id],
-        "cleared": {"textRefs": refs, "beats": beats},
-    }
+    result: dict[str, Any] = {"revision": revision, **body}
     if payload is not None:
         from .collab import _connect
 
