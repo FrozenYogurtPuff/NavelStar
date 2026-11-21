@@ -53,6 +53,8 @@ async function api(world: World, method: string, route: string, body?: unknown):
 
 const acceptDialogs = (page: Page) => page.on("dialog", (dialog) => void dialog.accept());
 const undoBar = (page: Page): Locator => page.locator("[data-delete-undo]");
+/** 删完底下那一行 5 秒后自己收（作者 11-21）：后面还要点「撤回删除」的那两条，先把指针停在那一行的字上（停着不收）。 */
+const holdUndoBar = (page: Page) => undoBar(page).locator("[data-delete-undo-note]").hover();
 
 async function openWrite(page: Page) {
   await page.goto("/");
@@ -103,6 +105,7 @@ test("同一个 409，删完底下那一条「撤回删除」：撤回删除失�
   acceptDialogs(page);
   await openWrite(page);
   await deleteChapterInTree(page, "c2");
+  await holdUndoBar(page);
   await expect.poll(async () => ((await api(world, "GET", "/work")) as { chapters: { id: string }[] }).chapters.some((one) => one.id === "c2")).toBe(false);
   await failRestore(page, CONFLICT("already_modified", SENTENCE));
   await undoBar(page).getByRole("button", { name: "撤回删除「第2章 名册」", exact: true }).click();
@@ -179,6 +182,7 @@ test("撤回时那一条删除记录已经不在了（404）：撤回删除失�
   acceptDialogs(page);
   await openWrite(page);
   await deleteChapterInTree(page, "c2");
+  await holdUndoBar(page);
   await expect.poll(async () => ((await api(world, "GET", "/work")) as { chapters: { id: string }[] }).chapters.some((one) => one.id === "c2")).toBe(false);
   await failRestore(page, { status: 404, contentType: "application/json", body: JSON.stringify({ error: "not_found", detail: GONE_SENTENCE }) });
   await undoBar(page).getByRole("button", { name: "撤回删除「第2章 名册」", exact: true }).click();
