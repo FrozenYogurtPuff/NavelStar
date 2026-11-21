@@ -750,27 +750,30 @@ const OutlineRowView = memo(function OutlineRowBody({ row, cascade = false }: { 
         </div>
         {/*
           行尾那颗 ×（BATCHDELETE 第 1 步；作者 11-15「统一成× 🔒↗ 吧」：从左到右删除、锁）：16px、同设定卡那一行；平时看不见、照样占位（同锁），指到这一行
-          才出来；和标题第一行对齐（`mt-1.5`：行高 28、× 16）。点了走工具栏红色「删除」那一条（`ctx.requestDelete`）。画着 AI 影子时不画（大纲只读）。
+          才出来；和标题第一行对齐（`mt-1.5`：行高 28、× 16）。点了走工具栏红色「删除」那一条（`ctx.requestDelete`）。
+          画着 AI 影子时（大纲只读）照样占位、按不下去、指着也不出来：~~不画~~——一进一出这一行的东西就少一颗，live 亮着 / 退出时抬头那一条带上的可点元素
+          对不上（e2e live-capsule-float「亮着和退出之后位置一样」红在这）。点了也拦得住（`requestDelete` 头上的 `blocked()`）。
           不进 Tab 次序（同「＋ 摘要」那一颗）：1,500 行一行一个停靠点，Tab 在标题之间走不动；键盘删照旧走工具栏「删除」、空节点 Backspace。
           锁着的（作者的锁）照样能删：锁只管 AI 的提议。
         */}
-        {!ctx.locked && (
-          <button
-            type="button"
-            data-outline-remove={node.id}
-            aria-label={`删除「${node.title === "" ? "未命名节点" : node.title}」`}
-            title="删除"
-            tabIndex={-1}
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation();
-              ctx.requestDelete(node);
-            }}
-            className="mt-1.5 grid h-4 w-4 shrink-0 self-start place-items-center rounded text-[13px] leading-none text-(color:--c-a79b90) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:bg-white focus-visible:opacity-100 group-hover/row:opacity-100"
-          >
-            <Glyph name="close" />
-          </button>
-        )}
+        <button
+          type="button"
+          data-outline-remove={node.id}
+          aria-label={`删除「${node.title === "" ? "未命名节点" : node.title}」`}
+          title="删除"
+          tabIndex={-1}
+          disabled={ctx.locked}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            ctx.requestDelete(node);
+          }}
+          className={`mt-1.5 grid h-4 w-4 shrink-0 self-start place-items-center rounded text-[13px] leading-none text-(color:--c-a79b90) opacity-0 transition ${
+            ctx.locked ? "cursor-default" : "hover:bg-white hover:text-(color:--c-a66060) group-hover/row:opacity-100"
+          }`}
+        >
+          <Glyph name="close" />
+        </button>
         {/* 锁定（作者 10-21）：这一行最右边，和标题第一行对齐（`mt-1`：行高 28、锁 20）。没锁时指到这一行才显。 */}
         <LockButton
           view={ctx.lockView(lockTarget)}
