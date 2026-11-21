@@ -350,7 +350,7 @@ describe("tabModel：协作标签（第二期，单子 5.1）", () => {
     expect(ids(parseTabs(raw, () => true)!, "right")).toEqual(["collab:home:t1"]);
   });
 
-  it("协作主页可以开任意多个；`openCollabHome`（~~图标栏「协作」~~，作者 11-20 起图标栏点了新开）：这一组有主页就切过去，没有就新开一个", () => {
+  it("协作主页可以开任意多个；`openCollabHome`（~~图标栏「协作」~~：作者 11-20 起图标栏点了新开，11-21 起开着就切到最近用过的那一个协作标签——`TabsProvider.openOrSwitch`）：这一组有主页就切过去，没有就新开一个", () => {
     let state = defaultTabs("c1");
     // 左组（刚操作的）没有主页：新开一个。
     state = openCollabHome(state);

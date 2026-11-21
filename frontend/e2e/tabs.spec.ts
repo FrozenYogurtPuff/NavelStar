@@ -53,11 +53,6 @@ const names = (page: Page, side: Side) =>
     .locator('[data-tab-id]:not([role="menuitem"])')
     .evaluateAll((all) => all.map((one) => one.getAttribute("aria-label") ?? ""));
 const activeTab = (page: Page, side: Side): Locator => group(page, side).locator('[role="tab"][aria-selected="true"]');
-/** 点到已经开着的那一页时弹的小列表里一行行写的（「名字 [左]」，单子 order-1119-layout-text D 第 2 条）。 */
-const copyRows = (page: Page) =>
-  page
-    .locator("[data-open-copies] [data-open-copy]")
-    .evaluateAll((all) => all.map((row) => `${row.querySelector("[data-open-copy-name]")?.textContent ?? ""} ${row.querySelector("[data-open-copy-tag]")?.textContent ?? ""}`));
 const tab = (page: Page, name: string): Locator => page.getByRole("tab", { name, exact: true });
 const listColumn = (page: Page): Locator => page.locator("[data-list-column]");
 const swapButton = (page: Page): Locator => page.locator("[data-tab-swap]");
@@ -106,41 +101,35 @@ async function dragBy(page: Page, target: Locator, dx: number) {
 
 const LONG = (tag: string) => Array.from({ length: 48 }, (_, at) => `第${at + 1}段：${tag}夜雨把青绫纸的边角泡软了，沈砚把它摊在灯下一寸一寸地看。`).join("\n");
 
-test("眼前这一章点两次只有一个标签（章号 + 章名）；在另一组开着的章，从这一组打开先弹小列表：点那一行切过去（不挪），「新建页面」在这一组开第二份（作者 11-19 多开；~~挪过来~~）", async ({ page }) => {
+test("眼前这一章点两次只有一个标签（章号 + 章名）；在另一组开着的章，从这一组打开直接切过去（不挪、不弹小列表、这一组不另开）（作者 11-19 多开、11-21「补 2」；~~先弹小列表~~、~~挪过来~~）", async ({ page }) => {
   await page.goto("/");
   await expect.poll(() => names(page, "left")).toEqual(["1 入司"]);
   await expect.poll(() => names(page, "right")).toEqual(["协作"]);
   await openChapter(page, "青绫纸");
   await openChapter(page, "青绫纸");
   await expect.poll(() => names(page, "left")).toEqual(["1 入司", "3 青绫纸"]);
-  await expect(page.locator("[data-open-copies]")).toHaveCount(0);
+  await expect(page.locator("[data-open-copy]"), "点到已经开着的不该弹出开着的那几行").toHaveCount(0);
   // 互换：两组整组对换，刚操作的那一组跟着内容走（右组）。
   await swapButton(page).click();
   await expect.poll(() => names(page, "left")).toEqual(["协作"]);
   await expect.poll(() => names(page, "right")).toEqual(["1 入司", "3 青绫纸"]);
-  // 左组的协作关掉 → 空状态 → 「打开正文」开的是此刻那一章（第 3 章），它在右组开着：贴着那颗按钮弹小列表，两组都不变。
+  /*
+    左组的协作关掉 → 空状态 → 「打开正文」开的是此刻那一章（第 3 章），它在右组开着：直接切到右组那一个（不挪），左组照旧空着。~~贴着那颗按钮弹小列表：点那一行切过去，
+    「新建页面」在这一组开第二份~~——作者 11-21「已经打开过的页面再点击的时候，应该直接切换到那个页面最前」（单子 order-copies-active「补 2」）。
+  */
   await page.getByRole("button", { name: "关闭「协作」", exact: true }).click();
   await expect(group(page, "left").getByText("这一栏没有打开的页面。")).toBeVisible();
   const openButton = group(page, "left").getByRole("button", { name: "打开正文", exact: true });
   await openButton.click();
-  const menu = page.locator("[data-open-copies]");
-  await expect.poll(() => copyRows(page)).toEqual(["3 青绫纸 [右]"]);
-  const box = (await openButton.boundingBox())!;
-  const at = (await menu.boundingBox())!;
-  expect(Math.abs(at.y - (box.y + box.height)), "贴着点的那一颗往下弹").toBeLessThanOrEqual(8);
-  await expect.poll(() => names(page, "left")).toEqual([]);
-  // 点那一行：切到右组那一个（不挪），列表收起。
-  await menu.getByRole("button", { name: "切到右边的「3 青绫纸」" }).click();
-  await expect(menu).toHaveCount(0);
-  await expect.poll(() => names(page, "right")).toEqual(["1 入司", "3 青绫纸"]);
+  await expect(page.locator("[data-open-copy]"), "点到已经开着的不该弹出开着的那几行").toHaveCount(0);
   await expect(activeTab(page, "right")).toHaveAccessibleName("3 青绫纸");
   await expect(group(page, "left").getByText("这一栏没有打开的页面。")).toBeVisible();
-  // 再点一次，选「新建页面」：在这一组（左组）开第二份。
-  await openButton.click();
-  await menu.getByRole("button", { name: "新建页面", exact: true }).click();
-  await expect.poll(() => names(page, "left")).toEqual(["3 青绫纸"]);
+  await expect.poll(() => names(page, "left")).toEqual([]);
   await expect.poll(() => names(page, "right")).toEqual(["1 入司", "3 青绫纸"]);
-  await expect(tab(page, "3 青绫纸")).toHaveCount(2);
+  // 再点一次：照旧，不另开。
+  await openButton.click();
+  await expect.poll(() => names(page, "left")).toEqual([]);
+  await expect(tab(page, "3 青绫纸")).toHaveCount(1);
 });
 
 test("两个正文标签各记各的滚动位置和光标：来回切都在", async ({ page, world }) => {
@@ -210,10 +199,13 @@ test("开 20 个标签：变窄到最窄再横着滚、当前那个在视野里�
   await railItem(page, "历史").click();
   await railItem(page, "设置").click();
   /*
-    作者 11-20 起图标栏点「设定卡」「参考资料」新开的是列表页（同标签栏 [+]，单子 order-rail-hover 第 4 条；~~开最近看的那一张 / 那一份~~），清单里点头一张卡 / 头一份是那个
-    标签就地落上去、不另开，比原来少两个；图标栏点了开着也照开，再点两下整书视图补上。
+    图标栏点「设定卡」「参考资料」没开着时新开的是列表页（同标签栏 [+]，作者 11-20 起），清单里点头一张卡 / 头一份是那个标签就地落上去、不另开，比原来少两个；整书视图用标签栏 [+]
+    再开两份补上（~~图标栏再点两下~~：作者 11-21 起开着就切过去、不新开，单子 order-copies-active「补」）。
   */
-  for (const label of ["故事线", "大纲"] as const) await railItem(page, label).click();
+  for (const label of ["故事线", "大纲"] as const) {
+    await page.locator('[data-tab-new="left"]').click();
+    await page.locator('[data-tab-new-menu="left"]').getByRole("menuitem", { name: label, exact: true }).click();
+  }
   const chips = group(page, "left").getByRole("tab");
   const count = await chips.count();
   expect(count).toBeGreaterThanOrEqual(20);

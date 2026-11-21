@@ -27,11 +27,11 @@ const newTabButton = (side: "left" | "right") => document.querySelector<HTMLElem
 /** [+] 下拉里一段一段的项（分隔线隔开的那几段）。 */
 const sections = (menu: HTMLElement) =>
   [...menu.querySelectorAll("[data-tab-new-section]")].map((section) => [...section.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent));
-/** 点到已经开着的那一页时弹的小列表（单子 D 第 2 条，`OpenCopiesMenu`）；没弹是 `null`。 */
-const copiesMenu = () => document.querySelector<HTMLElement>("[data-open-copies]");
-/** 小列表里一行行写的（「名字 [左]」）。 */
-const rows = (menu: HTMLElement) =>
-  [...menu.querySelectorAll("[data-open-copy]")].map((row) => `${row.querySelector("[data-open-copy-name]")?.textContent} ${row.querySelector("[data-open-copy-tag]")?.textContent}`);
+/**
+ * 屏幕上开着的那几行（`CopiesRows`，只该出在图标栏悬停那张里）。~~点到已经开着的那一页时弹的小列表（`OpenCopiesMenu`）~~：作者 11-21 拆了（单子 order-copies-active「补 2」），
+ * 点到已经开着的不该冒出这几行。
+ */
+const copiesRows = () => [...document.querySelectorAll("[data-open-copy]")];
 const waitForSave = () =>
   act(async () => {
     await new Promise((resolve) => setTimeout(resolve, SAVE_WAIT));
@@ -59,7 +59,7 @@ describe("标签页接在工作台上", () => {
     clickChapter("青绫纸");
     expect(groupTabs("left")).toEqual(["1 入司", "3 青绫纸"]);
     expect(selected("left")).toBe("3 青绫纸");
-    expect(copiesMenu()).toBeNull();
+    expect(copiesRows()).toHaveLength(0);
     clickTab("1 入司");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("入司");
     clickTab("3 青绫纸");
@@ -67,51 +67,44 @@ describe("标签页接在工作台上", () => {
     expect(screen.getAllByRole("tab", { name: "3 青绫纸" })).toHaveLength(1);
   });
 
-  it("点章树里已经开着的那一章（作者 11-19 单子 D 第 2 条）：弹小列表「1 入司 [左]」+「新建页面」，标签、正文都不变；点那一行切过去（不挪）；再点一次选「新建页面」开第二份", () => {
+  /*
+    ~~点章树里已经开着的那一章：弹小列表「1 入司 [左]」+「新建页面」……；小列表 × / Esc~~（作者 11-19 单子 D 第 2 条）——作者 11-21「已经打开过的页面再点击的时候，应该直接切换到
+    那个页面最前；否则新建页面。现在竟然是弹出一个tooltip让选择」（单子 order-copies-active「补 2」）：不弹，直接切过去；开着好几份切到最近用过的那一份。
+  */
+  it("点章树里已经开着的那一章：不弹小列表，直接切过去（不挪、不另开），正文是那一章", () => {
     open();
     clickChapter("青绫纸");
     clickChapter("入司");
-    const menu = copiesMenu()!;
-    expect(menu).not.toBeNull();
-    expect(rows(menu)).toEqual(["1 入司 [左]"]);
-    expect(within(menu).getByRole("button", { name: "新建页面" })).toBeInTheDocument();
-    expect(groupTabs("left")).toEqual(["1 入司", "3 青绫纸"]);
-    expect(selected("left")).toBe("3 青绫纸");
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("青绫纸");
-    fireEvent.click(within(menu).getByRole("button", { name: "切到左边的「1 入司」" }));
-    expect(copiesMenu()).toBeNull();
+    expect(copiesRows()).toHaveLength(0);
     expect(groupTabs("left")).toEqual(["1 入司", "3 青绫纸"]);
     expect(selected("left")).toBe("1 入司");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("入司");
-    const first = screen.getByRole("tab", { name: "3 青绫纸" }).getAttribute("data-tab-id");
     clickChapter("青绫纸");
-    fireEvent.click(within(copiesMenu()!).getByRole("button", { name: "新建页面" }));
-    // 新开的那一个插在当前那个（入司）右边、切过去；原来那个青绫纸还在。
-    expect(groupTabs("left")).toEqual(["1 入司", "3 青绫纸", "3 青绫纸"]);
-    const chips = [...document.querySelectorAll('[data-tab-group="left"] [role="tab"][data-tab-id]')].map((chip) => chip.getAttribute("data-tab-id"));
-    expect(chips[2]).toBe(first);
-    expect(document.querySelector('[data-tab-group="left"] [role="tab"][aria-selected="true"]')?.getAttribute("data-tab-id")).toBe(chips[1]);
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("青绫纸");
+    expect(groupTabs("left")).toEqual(["1 入司", "3 青绫纸"]);
+    expect(selected("left")).toBe("3 青绫纸");
+    expect(screen.getAllByRole("tab", { name: "3 青绫纸" })).toHaveLength(1);
   });
 
-  it("小列表：× 关掉那个标签、那一行跟着少（列表不收）；Esc 收起什么都不变", () => {
+  it("开着两份同一章：章树点它，切到最近用过的那一份（不是排在前面的那一份）", () => {
     open();
     clickChapter("青绫纸");
-    clickChapter("入司");
-    fireEvent.click(within(copiesMenu()!).getByRole("button", { name: "新建页面" }));
-    expect(groupTabs("left")).toEqual(["1 入司", "3 青绫纸", "1 入司"]);
-    clickTab("3 青绫纸");
-    // 入司开着两个：从青绫纸点入司，列两行（同一侧两个同名的就列两行，作者原话）。
-    clickChapter("入司");
-    expect(rows(copiesMenu()!)).toEqual(["1 入司 [左]", "1 入司 [左]"]);
-    fireEvent.click(within(copiesMenu()!).getAllByRole("button", { name: "关闭左边的「1 入司」" })[0]);
-    expect(rows(copiesMenu()!)).toEqual(["1 入司 [左]"]);
-    expect(groupTabs("left")).toEqual(["3 青绫纸", "1 入司"]);
-    expect(selected("left")).toBe("3 青绫纸");
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    expect(copiesMenu()).toBeNull();
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("青绫纸");
-    expect(groupTabs("left")).toEqual(["3 青绫纸", "1 入司"]);
+    // [+]「正文」再开一份第 3 章（开这一组正在看的那一章），排在第一份右边、当前。
+    fireEvent.click(newTabButton("left"));
+    fireEvent.click(document.querySelector<HTMLElement>('[data-tab-new-menu="left"] [data-tab-new-kind="write"]')!);
+    expect(groupTabs("left")).toEqual(["1 入司", "3 青绫纸", "3 青绫纸"]);
+    const ids = [...document.querySelectorAll('[data-tab-group="left"] [role="tab"][data-tab-id]')].map((chip) => chip.getAttribute("data-tab-id"));
+    const current = () => document.querySelector('[data-tab-group="left"] [role="tab"][aria-selected="true"]')?.getAttribute("data-tab-id");
+    // 刚用的是第二份：回第 1 章，再点青绫纸 → 第二份。
+    clickTab("1 入司");
+    clickChapter("青绫纸");
+    expect(current()).toBe(ids[2]);
+    // 点一下第一份（它成了最近用过的），回第 1 章，再点青绫纸 → 第一份。
+    fireEvent.click(document.querySelector<HTMLElement>(`[data-tab-group="left"] [role="tab"][data-tab-id="${ids[1]}"]`)!);
+    clickTab("1 入司");
+    clickChapter("青绫纸");
+    expect(current()).toBe(ids[1]);
+    expect(groupTabs("left")).toEqual(["1 入司", "3 青绫纸", "3 青绫纸"]);
+    expect(copiesRows()).toHaveLength(0);
   });
 
   it("切走再切回来：这个标签里章树上收起的节拍还收着（每个标签记着自己的样子）", () => {
@@ -159,14 +152,23 @@ describe("标签页接在工作台上", () => {
     expect(groupTabs("left")).toEqual(["1 入司", "3 青绫纸"]);
   });
 
-  it("「本章历史」开「历史 · 3 青绫纸」、是单项那一章；图标栏「历史」开全书那一份、是全书（不被上一笔带成单项）；点回单项那个标签还是那一章", () => {
+  /*
+    全书那一份用标签栏 [+]「历史」开（~~图标栏「历史」开全书那一份~~：作者 11-21 起点图标栏按钮、这一种开着就切到最近用过的那一份——单项那个「历史 · 3 青绫纸」也是历史，
+    单子 order-copies-active「补」；这一条先认这一下）。守的还是那一件：全书那一份不被上一笔带成单项。
+  */
+  it("「本章历史」开「历史 · 3 青绫纸」、是单项那一章；图标栏「历史」切回它（开着就切）；[+]「历史」开全书那一份、是全书（不被上一笔带成单项）；点回单项那个标签还是那一章", () => {
     open();
     clickChapter("青绫纸");
     fireEvent.click(screen.getByRole("button", { name: "本章历史" }));
     const mode = (name: "全书" | "单项") => within(screen.getByRole("tablist", { name: "全书或单项" })).getByRole("tab", { name });
     expect(selected("left")).toBe("历史 · 3 青绫纸");
     expect(mode("单项")).toHaveAttribute("aria-selected", "true");
+    clickTab("3 青绫纸");
     fireEvent.click(within(screen.getByRole("navigation", { name: "页面" })).getByRole("button", { name: "历史" }));
+    expect(selected("left")).toBe("历史 · 3 青绫纸");
+    expect(groupTabs("left")).toEqual(["1 入司", "3 青绫纸", "历史 · 3 青绫纸"]);
+    fireEvent.click(newTabButton("left"));
+    fireEvent.click(document.querySelector<HTMLElement>('[data-tab-new-menu="left"] [data-tab-new-kind="history"]')!);
     expect(selected("left")).toBe("历史");
     expect(mode("全书")).toHaveAttribute("aria-selected", "true");
     clickTab("历史 · 3 青绫纸");

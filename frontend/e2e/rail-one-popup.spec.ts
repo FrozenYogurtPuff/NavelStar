@@ -133,26 +133,7 @@ for (const position of ["top", "left"] as const) {
 }
 
 /*
-  点出来那张「已经开着」小列表（`OpenCopiesMenu`，章树点一章、清单点一张卡时弹的）开着时，移到图标栏「浮窗」上：浮窗列表弹出来那一刻它已经收了（SIDEBARSTRIP fe 那一支顺手一处，
-  RAILONEPOPUP 报告第 5 节）。~~它只在点外面、Esc 时收（悬停列表弹出来时会收它，RAILHOVER 做的），浮窗列表照样弹、两张叠着~~。鼠标直接落到「浮窗」上（不一步步挪：路上擦过
-  别的图标、悬停列表弹出来会先替它收掉那张小列表，量不到这一处）。
+  ~~点出来那张「已经开着」小列表（`OpenCopiesMenu`，章树点一章、清单点一张卡时弹的）开着时，移到图标栏「浮窗」上：浮窗列表弹出来那一刻它已经收了（SIDEBARSTRIP fe 那一支顺手一处，
+  RAILONEPOPUP 报告第 5 节）~~——那张小列表作者 11-21 整个拆了（「这个tooltip选择的状态应且只应出现在最左/最下/最上的那个按钮栏里。点击侧边栏不应该出现」，单子
+  order-copies-active「补 2」），这一条跟着拿掉（图上一张也没有了，不用再数）。
 */
-for (const position of ["top", "left"] as const) {
-  test(`图标栏在${LABEL[position]}：章树点开着的那一章弹出小列表，移到「浮窗」上，浮窗列表弹出来那一刻小列表已经收了，全程屏幕上最多一张`, async ({ page }) => {
-    test.setTimeout(90_000);
-    await openAt(page, position);
-    const tree = page.locator("[data-list-column]");
-    await tree.getByText("青绫纸", { exact: true }).click();
-    await tree.getByText("入司", { exact: true }).click();
-    const copies = page.locator("[data-open-copies]");
-    await expect(copies).toBeVisible();
-    await watchPopups(page, `${POPUPS}, [data-open-copies]`);
-    await floatButton(page).hover();
-    await expect(floatList(page)).toBeVisible();
-    expect(await copies.count()).toBe(0);
-    expect(await popupsMax(page)).toBe(1);
-    await page.waitForTimeout(600);
-    await expect(floatList(page)).toBeVisible();
-    await expect(copies).toHaveCount(0);
-  });
-}

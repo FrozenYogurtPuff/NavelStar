@@ -90,10 +90,10 @@ describe("图标栏「调试」和调试标签", () => {
     );
 
   /*
-    ~~再点不开第二份~~：作者 11-20「点了直接在当前栏目新建标签页开新标签」（单子 order-rail-hover 第 4 条）——图标栏点一颗就在正在操作的那一组新开一个，开着几个都照开；
-    开着的那几个在悬停出来的那张列表里切。
+    再点不开第二份：作者 11-21「如果之前已打开的页面中有，就切换到对应页面最前；否则再新建页面吧」（单子 order-copies-active「补」）——开着就切到那一个。
+    ~~再点再开一份~~（作者 11-20「点了直接在当前栏目新建标签页开新标签」，单子 order-rail-hover 第 4 条）。
   */
-  it("没开：没有那一颗；开了：出现在左下那一组「历史」上面（紧挨着）；点了开调试标签、那一颗亮着；再点再开一份（作者 11-20 点了新开）", async () => {
+  it("没开：没有那一颗；开了：出现在左下那一组「历史」上面（紧挨着）；点了开调试标签、那一颗亮着；再点不开第二份（作者 11-21 开着就切过去）", async () => {
     open();
     expect(debugButton()).toBeNull();
     act(() => setDeveloperMode(true));
@@ -107,7 +107,7 @@ describe("图标栏「调试」和调试标签", () => {
     expect(debugButton()).toHaveAttribute("aria-current", "page");
     await waitFor(() => expect(screen.getByRole("navigation", { name: "轮次" }).querySelectorAll("[data-debug-round]")).toHaveLength(5));
     fireEvent.click(debugButton()!);
-    expect([...tabNames("left"), ...tabNames("right")].filter((name) => name === "调试")).toHaveLength(2);
+    expect([...tabNames("left"), ...tabNames("right")].filter((name) => name === "调试")).toHaveLength(1);
   });
 
   it("关掉开发者模式：那一颗没了，开着的调试标签跟着关、那一组回到旁边那个标签", () => {

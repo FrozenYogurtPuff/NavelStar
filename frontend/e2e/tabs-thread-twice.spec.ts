@@ -4,14 +4,13 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
-import { railItem } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /*
   同一条协作对话开两份（作者 11-20 定「能开两份，在答时另一边等着」，单子 order-1119-layout-text「D 第 4 条定了」）。真浏览器、真后端、假服务商（`hold` 让回话停在闸上 =
   「正在回答」）。
 
-  - 同一条对话左右各一份（左组主页点那一条：它在右组开着，弹小列表 →「新建页面」这个主页就地变成那一条）。
+  - 同一条对话左右各一份：左组主页点那一条、它在右组开着 → 直接切到右组那一份（作者 11-21「补 2」，~~弹小列表 →「新建页面」这个主页就地变成那一条~~）；两份照标签记录摆。
   - 左边发 → 右边框上写「正在另一个标签里回答」、发送键按不下去、没有停止键 → 放闸答完 → 右边自动刷新出完整回答、又能发。
   - 右边再发 → 左边等着、发不了；关掉正在答的右边 → 那一轮在后台答完（照 dual-run 的规矩，左边接回那一份），左边出完整回答。后端那一条三轮都在、各答完。
   截图 `.tmp/tabs-multi/4-同一条对话两份-另一边等着.png`。
@@ -100,16 +99,37 @@ test("同一条对话左右各一份：一边在答，另一边写「正在另�
   await expect.poll(() => threadIdOf(world, Q1), { timeout: 30_000 }).not.toBeNull();
   const threadId = (await threadIdOf(world, Q1))!;
 
-  // —— 左组开一个协作主页、点这一条：它在右组开着，弹小列表；「新建页面」——这个主页就地变成这一条（同一条对话开两份）——
+  /*
+    —— 左组也开一份这一条（同一条对话开两份）——
+    ~~左组开一个协作主页、点这一条：它在右组开着，弹小列表；「新建页面」——这个主页就地变成这一条~~：作者 11-21 起点到已经开着的直接切过去（单子 order-copies-active「补 2」），
+    主页点它就切到右组那一份（先认这一下：不弹、左组那个主页不变），界面上点不出第二份了。两份照标签记录摆（同刷新以后摆回来的那样）：作者 11-20 定的「能开两份，在答时
+    另一边等着」那一套照旧要守。~~`railItem(page, "协作")` 开主页~~：作者 11-21 起点图标栏「协作」开着就切到最近用过的那一份（单子「补」），左组主页用 [+] 开。
+  */
   await page.getByRole("tab", { name: /青绫纸/ }).click();
-  await railItem(page, "协作").click();
+  await page.locator('[data-tab-new="left"]').click();
+  await page.locator('[data-tab-new-menu="left"]').getByRole("menuitem", { name: "协作", exact: true }).click();
   const row = group(page, "left").locator(`[data-thread-row="${threadId}"] > button`).first();
   await expect(row).toBeVisible({ timeout: 30_000 });
   await row.click();
-  const copies = page.locator("[data-open-copies]");
-  await expect(copies).toBeVisible();
-  await expect(copies.locator("[data-open-copy-tag]")).toHaveText(["[右]"]);
-  await copies.getByRole("button", { name: "新建页面", exact: true }).click();
+  await expect(group(page, "right").getByRole("tab", { name: Q1, exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("[data-open-copy]"), "点到已经开着的不该弹出开着的那几行").toHaveCount(0);
+  await expect(group(page, "left").getByRole("tab", { name: Q1, exact: true })).toHaveCount(0);
+  await page.addInitScript(
+    ({ threadId: id, label }) => {
+      if (window.sessionStorage.getItem("tabs-thread-twice-seeded") !== null) return;
+      window.sessionStorage.setItem("tabs-thread-twice-seeded", "1");
+      const key = Object.keys(window.localStorage).find((one) => one.startsWith("navelstar.tabs.v1:"));
+      if (key === undefined) return;
+      const stored = JSON.parse(window.localStorage.getItem(key) ?? "{}") as { tabs: { left: { tabs: unknown[]; active: string | null; minimized: boolean }; focus: string } };
+      stored.tabs.left.tabs.push({ id: "tdup", kind: "collab", target: `thread:${id}`, label });
+      stored.tabs.left.active = "tdup";
+      stored.tabs.left.minimized = false;
+      stored.tabs.focus = "left";
+      window.localStorage.setItem(key, JSON.stringify(stored));
+    },
+    { threadId, label: Q1 },
+  );
+  await page.reload();
   await expect(group(page, "left").getByRole("tab", { name: Q1, exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(group(page, "right").getByRole("tab", { name: Q1, exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(threadIn(page, "left").getByText(ANSWER, { exact: true })).toBeVisible({ timeout: 30_000 });

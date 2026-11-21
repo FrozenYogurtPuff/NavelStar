@@ -195,8 +195,8 @@ describe("创作页 → 故事计划 · 跳到那一段纲目", () => {
 
     fireEvent.click(railButton("正文"));
     jumpTo("去故事计划改「第1章 入司」的章纲");
-    // 大纲那一页已经开着：整书视图不弹小列表（作者 11-19 多开那一单，fe 定：弹的是「那一样东西已经开着」），切过去、落点照样落到那一段的框里。
-    expect(document.querySelector("[data-open-copies]")).toBeNull();
+    // 大纲那一页已经开着：切过去（作者 11-21「补 2」：点到已经开着的直接摆到最前；~~整书视图不弹小列表~~），落点照样落到那一段的框里。
+    expect(document.querySelectorAll("[data-open-copy]")).toHaveLength(0);
     expect(document.activeElement).toBe(box("章纲 · 第1章 入司"));
   });
 });

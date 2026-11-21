@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
-import { pickOpenCopy, railItem } from "./lib/nav";
+import { railItem } from "./lib/nav";
 
 /**
  * **取出来的字，和写进去的一字不差。**
@@ -26,8 +26,8 @@ import { pickOpenCopy, railItem } from "./lib/nav";
  */
 
 /*
-  整份共用一个世界，标签记录跟着书走：章树里点的那一章常常已经在一个标签里开着（换走再换回来、上一条开过的）——作者 11-19 多开起点到开着的弹小列表
-  （单子 order-1119-layout-text D 第 2 条），点头一行切过去（`pickOpenCopy`），同从前点一下就切过去。
+  整份共用一个世界，标签记录跟着书走：章树里点的那一章常常已经在一个标签里开着（换走再换回来、上一条开过的）——点了直接切过去（作者 11-21，单子 order-copies-active
+  「补 2」）。~~作者 11-19 多开起点到开着的弹小列表（单子 order-1119-layout-text D 第 2 条），点头一行切过去（`pickOpenCopy`）~~。
 */
 let world: World;
 
@@ -50,7 +50,6 @@ async function writeThreeParagraphs(page: Page) {
   await page.goto(world.baseURL);
   await railItem(page, "正文").click();
   await page.getByText("南市", { exact: true }).first().click();
-  await pickOpenCopy(page);
   const editor = page.getByRole("textbox", { name: "章节正文" });
   await expect(editor).toBeVisible();
   await editor.click();
@@ -72,10 +71,8 @@ async function writeThreeParagraphs(page: Page) {
 /** 换走再换回来：走「重新铺一遍」那条路——作者打开一本已有的书走的就是它。 */
 async function reload(page: Page) {
   await page.getByText("火班", { exact: true }).first().click();
-  await pickOpenCopy(page);
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await page.getByText("南市", { exact: true }).first().click();
-  await pickOpenCopy(page);
   await expect(page.getByRole("textbox", { name: "章节正文" })).toContainText("青绫纸");
 }
 

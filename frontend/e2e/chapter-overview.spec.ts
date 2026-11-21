@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { goTo, railItem, railSwitchTo } from "./lib/nav";
+import { goTo, railItem } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
@@ -152,8 +152,7 @@ test("点节点去故事计划选中它；回正文那一页还开着，点卡�
   await expect(railItem(page, "故事线")).toHaveAttribute("aria-current", "page");
   await expect(page.locator('[role="treeitem"][data-node-id="n8"]')).toHaveAttribute("aria-selected", "true");
 
-  // 回正文那一页（~~点图标栏「正文」~~：作者 11-20 起点了是新开一个，单子 order-rail-hover 第 4 条；回到开着的那一页从悬停那张列表里点那一行）。
-  await railSwitchTo(page, "正文", "3 青绫纸");
+  await railItem(page, "正文").click();
   await expect(overview(page)).toBeVisible();
   await overview(page).locator('[data-overview-label="程录事"]').click();
   const main = page.locator("[data-world-main]");

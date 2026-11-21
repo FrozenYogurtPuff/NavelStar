@@ -7,8 +7,8 @@
  *   各记各的（标签 id 不同，页记忆、导航快照都按 id）。~~同一个页面只有一份；在另一组开着就把那个标签挪过来~~（作者 11-15 标签页第 1 节）。协作的一条对话也一样
  *   （作者 11-20 定「能开两份，在答时另一边等着」，单子「D 第 4 条定了」；在答时另一边等着那一半在协作格那一头，`CollabDock` 的 `useAnsweredElsewhere`）。
  * - 「刚操作的那一组」（`focus`）：最后点过 / 打过字的那一组；图标栏、↗、「此卡历史」这类入口都开在这一组（`openPlace` 不给 `side` 就是它）。
- * - 要开的页面已经开着：作者点出来的那几条先弹一个小列表（开着的每一个 +「新建页面」，`TabsProvider` 的 `OpenCopies`）；不经手的那几条（live 落点、协作那几下）切到开着的那一个、
- *   不挪（`openPlace`）。
+ * - 要开的页面已经开着：摆到最前、不挪（`TabsProvider` 的 `openFront`：要开在的那一组当前就是它就是它，不然最近用过的那一份；作者 11-21，单子 order-copies-active「补 2」）；
+ *   协作那几下切到开着的那一个（`openPlace`）。~~作者点出来的那几条先弹一个小列表（开着的每一个 +「新建页面」）~~：TABS4 D 第 2 条，作者 11-21 推翻。
  */
 /**
  * 每本书一份标签页那一份存在哪（`<前缀><包名>`，`TabsProvider.tsx` 读写）。测试每一条开头抹掉（`test-setup.ts`）——放在这一份没有 import 的文件里：
@@ -28,7 +28,7 @@ export type TabKind =
   | "material"
   | "history"
   | "settings"
-  // 调试页（单子 order-debug-mode）：同设置（~~整个只有一份~~：标签栏 [+]、作者 11-20 起图标栏点了都新开一份）；开发者模式关着就不开、开着的跟着关（`TabsProvider`）。
+  // 调试页（单子 order-debug-mode）：同设置（~~整个只有一份~~：标签栏 [+] 新开一份；图标栏开着就切过去、没开才新开——作者 11-21「补」，~~11-20 起图标栏点了都新开一份~~）；开发者模式关着就不开、开着的跟着关（`TabsProvider`）。
   | "debug"
   | "collab";
 
@@ -164,7 +164,8 @@ function withoutTab(group: TabGroup, id: string): TabGroup {
  * 打开一个地方（单子第 1 节「要换页面的点击默认开新标签」）：开在 `side`（不给就是刚操作的那一组）。**已经开着就切过去、不挪**（作者 11-19「取消之前的移动策略」，
  * 单子 D 第 2 条「点已有的那一行：切过去（不挪）」）：`side` 那一组里有就切那一组的（有好几个切头一个），不然切另一组的（那一组变成刚操作的），再不然切浮窗里的。
  * 没开：新开一个放在 `side` 那一组当前标签右边（`openNewPlace`）。~~另一组开着就挪过来放在当前标签右边~~。
- * 作者点出来的那几条碰到已经开着的不走这里，先弹小列表（`TabsProvider`）；走这里的是不经手的（live 落点、协作那几下、开书）。
+ * 侧栏、↗、此卡历史这几处和会话那一边换页不走这里，走 `TabsProvider` 的 `openFront`（开着的切到最近用过的那一份，作者 11-21「补 2」；~~作者点出来的先弹小列表~~）；
+ * 走这里的是协作那几下、开书。
  */
 export function openPlace(state: TabsState, place: TabPlace, side: GroupSide = state.focus): TabsState {
   const copies = copiesOf(state, place);
@@ -306,7 +307,7 @@ export function openCollabHome(state: TabsState): TabsState {
 /**
  * 在一个协作标签里打开一条对话（主页里点一行，单子 5.1「点主页里的一条：在当前这个标签里打开那个对话」）：这个标签就地变成那条对话；那条对话已经在别的标签开着
  * 就切到那个标签（不挪，作者 11-19「取消之前的移动策略」；~~挪到这个标签右边~~），这个标签不动——这是不经手的那一路（程序里调）；作者在主页里点的、那一条别处开着，
- * 先弹小列表（`TabsProvider` 的 `askThread`：挑开着的切过去，「新建页面」这个主页就地变成那一条，同一条对话开两份，作者 11-20）。
+ * 摆到最近用过的那一份最前（`TabsProvider` 的 `frontThread`，作者 11-21「补 2」；~~先弹小列表：挑开着的切过去，「新建页面」这个主页就地变成那一条~~）。
  */
 export function enterThread(state: TabsState, tabId: string, threadId: string, label?: string): TabsState {
   const at = findTab(state, tabId);

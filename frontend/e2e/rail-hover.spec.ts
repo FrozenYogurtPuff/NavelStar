@@ -6,7 +6,7 @@ import { rail, railItem } from "./lib/nav";
 import { startSampleWorld, type World } from "./lib/world";
 
 /*
-  图标栏悬停那张列表 + 点按钮本身新开（作者 11-19「参考浮窗设计，上面会弹出一个tooltip显示所有开着的标签页：XXX [左]、XXX [右]，以及最下面的新建页面……每个item旁边也有 x」，
+  图标栏悬停那张列表 + 点按钮本身（作者 11-21 起开着就切过去、没开才新开；作者 11-19「参考浮窗设计，上面会弹出一个tooltip显示所有开着的标签页：XXX [左]、XXX [右]，以及最下面的新建页面……每个item旁边也有 x」，
   11-20「移动上去就弹列表，点了直接在当前栏目新建标签页开新标签」，单子 order-rail-hover）。真浏览器、真后端、样书。
 
   - 正文开三个（左两份同一章 + 右一份别的章）→ 移到「正文」上：三行、写对 [左] [右]、最下面「新建页面」；× 一行关那个标签、列表还在、少一行；点一行切过去；「新建页面」在正在操作的
@@ -15,7 +15,7 @@ import { startSampleWorld, type World } from "./lib/world";
   - 一个都没开的那一种（时序图）：只有「新建页面」。
   - 图标栏四个位置：列表整个在窗口里、每一颗正中那一点最上面是它自己（不被标签栏 / 浮窗盖住，同 rail-position 量「更多」菜单、浮窗列表那一条）、列表里可点的两两不相交、
     往窗口里面弹（在上往下、在左往右、在下往上、在右往左）。
-  - 点按钮本身：开着也在正在操作的那一组新开一个，悬停那张跟着收。
+  - 点按钮本身：开着就切到最近用过的那一份、没开才新开（作者 11-21「补」；~~开着也在正在操作的那一组新开一个~~），悬停那张跟着收；回车、空格同样。
   截图在 `.tmp/rail-hover/`（交活时拷进 worker-out）。
 */
 
@@ -290,18 +290,34 @@ test("图标栏四个位置：列表往窗口里面弹、整个在窗口里、�
   }
 });
 
-test("点按钮本身：开着也在正在操作的那一组新开一个（开哪一章同标签栏 [+]），悬停那张跟着收；整书视图点两下开两份", async ({ page }) => {
+/*
+  ~~点按钮本身：开着也在正在操作的那一组新开一个（开哪一章同标签栏 [+]）；整书视图点两下开两份~~（作者 11-20）——作者 11-21「点击按钮的逻辑改成：如果之前已打开的页面中有，
+  就切换到对应页面最前；否则再新建页面吧」（单子 order-copies-active「补」）。
+*/
+test("点按钮本身：开着就切到最近用过的那一份（不新开），悬停那张跟着收；回车、空格同样；一个都没开才新开、再点切过去", async ({ page }) => {
   test.setTimeout(90_000);
   await page.goto("/");
   await listColumn(page).getByText("青绫纸", { exact: true }).click();
   await expect.poll(() => names(page, "left")).toEqual(["1 入司", "3 青绫纸"]);
+  // 时间轴没开：点了新开（同 [+]）；再点切过去、不另开。
+  await railItem(page, "时间轴").click();
+  await expect.poll(() => names(page, "left")).toEqual(["1 入司", "3 青绫纸", "时间轴"]);
+  await railItem(page, "时间轴").click();
+  await expect.poll(() => names(page, "left")).toEqual(["1 入司", "3 青绫纸", "时间轴"]);
+  // 正文开着两份：最近用过的是第 3 章那一份（刚在那里），点「正文」切过去，标签数不变；悬停那张跟着收。
   await railItem(page, "正文").hover();
   await expect(hoverList(page)).toBeVisible();
   await railItem(page, "正文").click();
   await expect(hoverList(page)).toHaveCount(0);
-  await expect.poll(() => names(page, "left")).toEqual(["1 入司", "3 青绫纸", "3 青绫纸"]);
-  await railItem(page, "时间轴").click();
-  await railItem(page, "时间轴").click();
-  await expect.poll(() => names(page, "left")).toEqual(["1 入司", "3 青绫纸", "3 青绫纸", "时间轴", "时间轴"]);
+  await expect(activeTab(page, "left")).toHaveAccessibleName("3 青绫纸");
+  await expect.poll(() => names(page, "left")).toEqual(["1 入司", "3 青绫纸", "时间轴"]);
+  // 键盘：焦点在「时间轴」上回车 → 切到时间轴；焦点在「正文」上空格 → 切回第 3 章。都不另开。
+  await railItem(page, "时间轴").focus();
+  await page.keyboard.press("Enter");
+  await expect(activeTab(page, "left")).toHaveAccessibleName("时间轴");
+  await railItem(page, "正文").focus();
+  await page.keyboard.press(" ");
+  await expect(activeTab(page, "left")).toHaveAccessibleName("3 青绫纸");
+  await expect.poll(() => names(page, "left")).toEqual(["1 入司", "3 青绫纸", "时间轴"]);
   await expect.poll(() => names(page, "right")).toEqual(["协作"]);
 });

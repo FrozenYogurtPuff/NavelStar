@@ -55,7 +55,7 @@ export function navForPlace(base: NavPoint, place: TabPlace): NavPoint {
       if (target?.startsWith("concept:") === true) return { ...world, settingView: "concept", conceptId: target.slice("concept:".length) };
       /*
         没指哪一张（标签栏 [+]「设定卡」开的列表页，单子 order-1119-layout-text D 第 5 条「没有选中哪一张」）：选中那一格清掉，那一页照旧画第一张。~~`world` 原样~~：
-        接着会话里上一张卡，摆上去那一拍认成「那一张」，这个标签当场就被改指过去（那张卡别处开着还会弹小列表）。
+        接着会话里上一张卡，摆上去那一拍认成「那一张」，这个标签当场就被改指过去（那张卡别处开着还会切过去）。
       */
       return { ...world, settingView: world.settingView === "relation" ? "concept" : world.settingView, conceptId: null, relationId: null };
     }

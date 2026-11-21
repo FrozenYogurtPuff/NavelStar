@@ -25,27 +25,12 @@ export const railItem = (page: Page, label: RailPage | "历史" | "浮窗" | "�
 export const sidebarToggle = (page: Page, state: "collapse" | "expand"): Locator =>
   page.getByRole("button", { name: state === "collapse" ? "收起侧栏" : "展开侧栏", exact: true });
 
-/** 点图标栏那一颗：在正在操作的那一组新开一个那一页（作者 11-20「点了直接在当前栏目新建标签页开新标签」，单子 order-rail-hover 第 4 条）。回到开着的那一个用 `railSwitchTo`。 */
+/**
+ * 点图标栏那一颗：那一种页面开着就切到最近用过的那一份、摆到最前，没开才在正在操作的那一组新开（作者 11-21「如果之前已打开的页面中有，就切换到对应页面最前；否则再新建页面吧」，
+ * 单子 order-copies-active「补」）。~~在正在操作的那一组新开一个（作者 11-20，单子 order-rail-hover 第 4 条）~~；回到开着的某一个指定的那一份从悬停那张列表里点。
+ */
 export async function goTo(page: Page, label: RailPage): Promise<void> {
   await railItem(page, label).click();
-}
-
-/** 图标栏悬停出来的那张「开着的这一种页面」列表（单子 order-rail-hover，`IconRail` 的 `RailTabsList`）。 */
-export const railTabsList = (page: Page): Locator => page.locator("[data-rail-tabs]");
-
-/**
- * 回到开着的那一页（作者 11-20 起图标栏点了是新开一个，单子 order-rail-hover 第 4 条；~~点图标栏那一颗：开着就切到开着的那一个~~）：鼠标停到图标栏那一颗上，
- * 在悬停出来的那张列表里点头一行（`row` 给了就点写着它的那一行，例如 `"3 青绫纸"`、`/浮窗/`）；一个都没开着就点「新建页面」。等列表收起（点了一行就收）。
- */
-export async function railSwitchTo(page: Page, label: RailPage | "历史" | "设置" | "协作" | "调试", row?: string | RegExp): Promise<void> {
-  await railItem(page, label).hover();
-  const list = railTabsList(page);
-  await expect(list).toBeVisible();
-  const rows = list.locator("[data-open-copy]");
-  if (row !== undefined) await rows.filter({ hasText: row }).first().locator("[data-open-copy-main]").click();
-  else if ((await rows.count()) > 0) await rows.first().locator("[data-open-copy-main]").click();
-  else await list.locator("[data-open-copy-new]").click();
-  await expect(list).toHaveCount(0);
 }
 
 /** 左下那一组里打开一页的那几颗。 */
@@ -154,14 +139,14 @@ export async function leaveHistory(page: Page): Promise<void> {
 
 /**
  * 在章树里打开某一章（先在正文那一页）。作者 11-15 批的标签页起刷新会照这本书的标签记录摆回上次那一章（~~刷新以后总在第一章~~）：已经在这一章就不点——
- * 点当前那一章那一行是收起 / 展开它的节拍（作者 09-14），点下去节拍就收了。那一章在别的标签开着（重开以后标签记录摆回来的）弹小列表：点头一行切过去（`pickOpenCopy`）。
+ * 点当前那一章那一行是收起 / 展开它的节拍（作者 09-14），点下去节拍就收了。那一章在别的标签开着（重开以后标签记录摆回来的）：直接切过去（作者 11-21，单子 order-copies-active
+ * 「补 2」；~~弹小列表、点头一行，`pickOpenCopy`~~）。
  */
 export async function openChapterInTree(page: Page, title: string): Promise<void> {
   const heading = page.getByRole("heading", { level: 1 }).first();
   await expect(heading).toBeVisible();
   if (((await heading.textContent()) ?? "").trim() === title) return;
   await page.getByRole("complementary").first().getByText(title, { exact: true }).click();
-  await pickOpenCopy(page);
   await expect(heading).toHaveText(title);
 }
 
@@ -218,16 +203,3 @@ export const sameRoomAsLeftRail = (width: number, height: number): { width: numb
   height: height + RAIL_BAR_HEIGHT,
 });
 
-/**
- * 点到已经开着的那一页（章树里一章、清单里一张卡、主页里一条对话……）弹的小列表（作者 11-19 多开、11-20 同一条对话能开两份，单子 order-1119-layout-text D 第 2、4 条，
- * `OpenCopiesMenu`）在：点头一行，切到开着的那一个——同从前点一下就切过去；等它收起。没弹什么都不做。小列表挂在点击那一下里（React 在那一下派发里就画完、
- * 摆好），点完当场就在——本章历史 / 此卡历史那几处也是（`TabsProvider` 收历史请求那一处 11-20 起是 layout effect，~~effect~~：小列表排到下一个调度任务，
- * 忙时这里当场数不到、history-take-back 红过；`tabs-multi.spec.ts` 拖慢调度任务那一条守着）。按「挂没挂上」认（~~`isVisible`~~：摆好之前那一拍是 `visibility: hidden`，认「看不看得见」会漏过去）；点那一行等它看得见。
- * 小列表本身（几行、贴着哪儿、×、键盘、新建页面）在 `tabs-multi.spec.ts`、`tabs-thread-twice.spec.ts`。
- */
-export async function pickOpenCopy(page: Page): Promise<void> {
-  const box = page.locator("[data-open-copies]");
-  if ((await box.count()) === 0) return;
-  await box.locator("[data-open-copy-main]").first().click();
-  await expect(box).toHaveCount(0);
-}

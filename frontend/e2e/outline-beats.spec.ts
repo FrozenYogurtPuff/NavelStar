@@ -2,7 +2,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
-import { pickOpenCopy, railItem } from "./lib/nav";
+import { railItem } from "./lib/nav";
 
 /**
  * 故事计划 →「大纲」里列出当前章的节拍（作者 10-06：「大纲界面现在应该也要在界面中列举显示当前章的节拍」）。
@@ -83,8 +83,7 @@ test("创作页开着「青绫纸」：大纲里章树、章卡、单编列着�
 
   // 点章树里的第二拍。
   await rail.locator('[data-outline-beats="rail"]').getByRole("button", { name: /未拆的信$/ }).click();
-  // 创作页那个第 3 章的标签开着（作者 11-19 多开，单子 order-1119-layout-text D 第 2 条：点到已经开着的弹小列表，点头一行切过去，`pickOpenCopy`）：挑它，选第二拍、滚到它照旧。
-  await pickOpenCopy(page);
+  // 创作页那个第 3 章的标签开着（作者 11-19 多开；点到已经开着的直接切过去——作者 11-21，单子 order-copies-active「补 2」；~~弹小列表、点头一行切过去，`pickOpenCopy`~~）：挑它，选第二拍、滚到它照旧。
 
   // 回到创作页、还是这一章、选中的是第二拍：进了「未拆的信」的节拍模式（起止把手是它的）。
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();

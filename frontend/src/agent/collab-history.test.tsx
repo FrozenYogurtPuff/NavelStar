@@ -196,10 +196,8 @@ function goToChapter(shortTitle: string) {
   const structure = screen.getAllByRole("complementary")[0];
   const row = within(structure).getByText(shortTitle).closest("button");
   if (row === null) throw new Error(`章名「${shortTitle}」不在一颗按钮里`);
+  // 那一章已经开着（作者 11-19 多开）：直接切过去（作者 11-21，单子 order-copies-active「补 2」；~~弹小列表，点头一行切过去~~）。
   fireEvent.click(row);
-  // 那一章已经开着（作者 11-19 多开，单子 order-1119-layout-text D 第 2 条）：弹小列表，点头一行切过去——同从前点一下就切过去。小列表本身在 `tabs/TabsWorkbench.test.tsx`。
-  const first = document.querySelector<HTMLElement>("[data-open-copies] [data-open-copy-main]");
-  if (first !== null) fireEvent.click(first);
 }
 
 /**
