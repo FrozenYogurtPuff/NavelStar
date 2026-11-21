@@ -51,8 +51,14 @@ export type TimeDeleteEffect = {
  * 字段值那一句是 B1 加的：几张卡、一共几格。文件夹说「这几刻」。
  */
 export function timeDeleteEffects(impact: TimeDeleteImpact): TimeDeleteEffect[] {
-  const at = impact.kind === "folder" ? "这几刻" : "这一刻";
-  const account = impact.account;
+  return timeAccountEffects(impact.account, impact.kind === "folder" ? "这几刻" : "这一刻");
+}
+
+/**
+ * 同上，按一份账说（`at` 是「这一刻」还是「这几刻」）。「全部应用」里一次删好几个时间点 / 文件夹（BATCHDELETE 第 0 步，`batchDeleteAsk.ts`）把几棵
+ * 子树并成一份账再说——同一个时刻只数一次，文件夹里的时间点又单独提了删也不多数。
+ */
+export function timeAccountEffects(account: TimeDeleteAccount, at: "这一刻" | "这几刻"): TimeDeleteEffect[] {
   return [
     { key: "planNodes", count: account.planNodes.length, text: `${account.planNodes.length} 个计划节点的对应时间会被清空` },
     { key: "textRefs", count: account.textRefs.length, text: `${account.textRefs.length} 处对应正文的对应时间会被清空` },
