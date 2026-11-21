@@ -22,6 +22,7 @@ import {
   railPopupPlacement,
   type FloatListOpenDetail,
 } from "./IconRail";
+import { announceRailPopup, onRailPopup, railMenuOpen } from "./railPopup";
 import { useAppearance, useRailPosition } from "../appearance";
 import { cardGlyph, cardTitle, refKey, sameRef, type CardRef, type CardSource } from "../cardTemplates";
 import {
@@ -978,6 +979,8 @@ function StripButton({ label, glyph, onClick }: { label: string; glyph: string; 
  * - 行序是建的先后，不跟着上下层变：点一下哪个窗口，列表里的行不跳。
  * - **列表往右弹、底边对齐**：这一项在图标栏左下角，往右是页面、往上有地方长；图标栏不裁它（`IconRail` 那一条不写 `overflow`）。
  * - 列表开着时连这一项一起抬到 `popup`：列表压着浮窗（文件头「层级」）。
+ * - **图标栏上同一时间只有一张**（作者 11-21，单子 order-rail-one-popup，`railPopup.ts`）：旁边那几颗的悬停列表弹出来，这张当场收、不等 `LIST_CLOSE_DELAY`；
+ *   这张弹出来，那张也当场收。「更多」菜单开着时这张不弹（从菜单里那一行点开的除外）。
  */
 function FloatLauncher({
   windows,
@@ -1019,6 +1022,26 @@ function FloatLauncher({
     closeTimer.current = null;
   };
   useEffect(() => cancelClose, []);
+  /**
+   * 弹出来（单子 order-rail-one-popup，`railPopup.ts`）：图标栏那几颗的悬停列表开着就当场收，不等它那 250ms；「更多」菜单开着时不弹（菜单留着）——
+   * 从「更多」里那一行点开的除外（`fromMenu`：那一下菜单正在收）。
+   */
+  const openList = (fromMenu = false) => {
+    if (!fromMenu && railMenuOpen()) return;
+    announceRailPopup("float");
+    cancelClose();
+    setOpen(true);
+  };
+  // 悬停列表弹出来、「更多」点开：这张当场收（连离开以后那 250ms 的计时一起）。
+  useEffect(
+    () =>
+      onRailPopup((who) => {
+        if (who === "float") return;
+        cancelClose();
+        setOpen(false);
+      }),
+    [],
+  );
 
   useEffect(() => {
     if (railHost === null || !inMenu) return;
@@ -1026,11 +1049,7 @@ function FloatLauncher({
       const detail = (event as CustomEvent<FloatListOpenDetail>).detail;
       returnFocus.current = detail.returnFocus;
       focusListOnOpen.current = detail.keyboard;
-      if (closeTimer.current !== null) {
-        window.clearTimeout(closeTimer.current);
-        closeTimer.current = null;
-      }
-      setOpen(true);
+      openList(true);
     };
     railHost.addEventListener(FLOAT_LIST_OPEN, onOpen);
     return () => railHost.removeEventListener(FLOAT_LIST_OPEN, onOpen);
@@ -1139,8 +1158,7 @@ function FloatLauncher({
       onPointerEnter={(event) => {
         if (event.pointerType !== "mouse") return;
         hovering.current = true;
-        cancelClose();
-        setOpen(true);
+        openList();
       }}
       onPointerLeave={(event) => {
         if (event.pointerType !== "mouse") return;
@@ -1153,8 +1171,7 @@ function FloatLauncher({
       }}
       onFocus={() => {
         if (quietFocus.current) return;
-        cancelClose();
-        setOpen(true);
+        openList();
       }}
       onBlur={(event) => {
         if (event.relatedTarget instanceof Node && rootRef.current?.contains(event.relatedTarget) === true) return;
@@ -1173,7 +1190,8 @@ function FloatLauncher({
         aria-controls={open ? listId : undefined}
         onClick={() => {
           cancelClose();
-          setOpen((was) => !was);
+          if (open) setOpen(false);
+          else openList();
         }}
         className={`${RAIL_ITEM_CLASS} ${RAIL_ITEM_OFF}`}
       >
