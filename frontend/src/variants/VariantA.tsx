@@ -1016,7 +1016,7 @@ function PlanWorkbench() {
           理由在上面那段删线注释里。外面这一层框（换位置、挤窄、底栏留白）照原样给它。
         */
         <OutlineWorkbench
-          frame={({ rail, pane }) => (
+          frame={({ rail, pane, strip }) => (
             /*
               ~~左栏只剩胶囊和建线框，收到 208（原来那棵节点树要 272），省下来的宽度给大纲。~~ 10-12 起和创作页章树共用一个宽（`LeftRail`，
               作者：「故事计划的系列页面中，左侧栏不像创作页中的左侧栏那样能够调整宽度……」），缺省 232；列宽是 `auto`，跟着那一栏自己的宽。
@@ -1025,7 +1025,7 @@ function PlanWorkbench() {
             */
             <div style={swapThroughStyle(panesSwapped)} className={`grid min-h-0 flex-1 ${railInColumn ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[auto_minmax(0,1fr)]"} grid-rows-[minmax(0,1fr)] overflow-hidden`}>
               {/* ~~外面套一层会滚的、带内边距的~~：作者 11-14 批的左侧导航，这一栏是七页同一个骨架，页名、筛选框不滚、清单那一截自己滚（`rail` 里面）。 */}
-              <LeftRail aria-label="故事线" style={swapPlaceStyle("rail", panesSwapped)} className="flex min-h-0 flex-col border-r border-(color:--c-ded5cb) bg-(color:--c-f4f0ea)">
+              <LeftRail aria-label="故事线" strip={strip} style={swapPlaceStyle("rail", panesSwapped)} className="flex min-h-0 flex-col border-r border-(color:--c-ded5cb) bg-(color:--c-f4f0ea)">
                 {rail}
               </LeftRail>
               <div data-swap-cell="center" style={swapCellStyle("center", panesSwapped)}>

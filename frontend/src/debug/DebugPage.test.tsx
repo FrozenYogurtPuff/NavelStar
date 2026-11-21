@@ -7,6 +7,8 @@ import { copyText } from "../copy";
 import { saveBlob } from "../packages/download";
 import { PageMemoryProvider } from "../pageMemory";
 import type { Tab } from "../tabs/tabModel";
+import { ListStripView, type StripList } from "../tabs/ListStrip";
+import { ListColumn } from "../variants/LeftRail";
 import { DebugPage } from "./DebugPage";
 import { debugFixture } from "./debugFixtures.testkit";
 import { HISTORY_THINKING_NOTE, LEAD_NOTE, NO_THINKING_NOTE } from "./format";
@@ -436,5 +438,63 @@ describe("调试页「标题」那一段", () => {
     expect(document.querySelector('[data-debug-section="title"]')).toBeNull();
     await showRound(OLD);
     expect(document.querySelector('[data-debug-section="title"]')).toBeNull();
+  });
+});
+
+describe("侧栏收着时那一条竖条（作者 11-21，单子 order-sidebar-strip，PLAN 第 1.10 节）", () => {
+  const renderStrip = (list: StripList | null) => <ListStripView list={list} />;
+  function InColumn({ collapsed }: { collapsed: boolean }) {
+    return (
+      <AnsweringThreads.Provider value={new Map()}>
+        <PageMemoryProvider>
+          <ListColumn head={<div />} collapsed={collapsed} renderStrip={renderStrip}>
+            <DebugPage />
+          </ListColumn>
+        </PageMemoryProvider>
+      </AnsweringThreads.Provider>
+    );
+  }
+  const strip = () => document.querySelector<HTMLElement>("[data-list-strip]");
+  const chips = () => [...document.querySelectorAll<HTMLButtonElement>("[data-strip-item]")];
+  const keys = () => chips().map((one) => one.dataset.stripItem);
+  const current = () => chips().filter((one) => one.getAttribute("aria-current") === "true").map((one) => one.dataset.stripItem);
+  const expandedRows = () => [...list().querySelectorAll<HTMLElement>("[data-debug-round]")].map((one) => one.dataset.debugRound);
+
+  it("读回来之前竖条里一条都没有；读回来以后：下拉框选着的那一条对话每一轮一条（调试图标、字是轮号），悬停「第 N 轮 · 时间 · 那句话」；当前是选着的那一轮；点了同点那一行", async () => {
+    const view = render(<InColumn collapsed />);
+    expect(strip()).not.toBeNull();
+    expect(chips()).toHaveLength(0);
+    await waitFor(() => expect(chips()).toHaveLength(5));
+    expect(strip()!.getAttribute("aria-label")).toBe("侧栏：调试");
+    expect(strip()!.querySelectorAll("[data-strip-break]")).toHaveLength(0);
+    view.rerender(<InColumn collapsed={false} />);
+    await waitFor(() => expect(expandedRows()).toHaveLength(5));
+    const order = expandedRows();
+    const picked = list().querySelector<HTMLElement>('[data-debug-round][aria-current="true"]')!.dataset.debugRound;
+    const numbers = [...list().querySelectorAll<HTMLElement>("[data-debug-round]")].map((one) => /第 (\d+) 轮/.exec(one.textContent ?? "")?.[1]);
+    view.rerender(<InColumn collapsed />);
+    expect(keys()).toEqual(order);
+    expect(chips().map((one) => one.lastElementChild?.textContent)).toEqual(numbers);
+    expect(chips().every((one) => one.querySelector('svg[data-icon="rail-debug"]') !== null)).toBe(true);
+    expect(chips()[0].title).toMatch(/^第 1 轮 · \d\d-\d\d \d\d:\d\d · /);
+    // 作者那一句截到 30 个字（同那一行的截法）。
+    expect(chips().find((one) => one.dataset.stripItem === TOOLS)!.title).toMatch(/ · 我的 key 是 〔密钥已隐去.*…$/);
+    expect(chips().find((one) => one.dataset.stripItem === LONG_3)!.title).toMatch(/…$/);
+    expect(current()).toEqual([picked]);
+
+    fireEvent.click(chips().find((one) => one.dataset.stripItem === TOOLS)!);
+    expect(current()).toEqual([TOOLS]);
+    await waitFor(() => expect(shownRound()).toBe(TOOLS));
+    view.rerender(<InColumn collapsed={false} />);
+    expect(row(TOOLS)).toHaveAttribute("aria-current", "true");
+  });
+
+  it("一条对话都没有：竖条里一条都没有（工作台上只剩「展开侧栏」那一颗；这里没挂标签页那一层，那一颗不画）", async () => {
+    threads = { ...threads, threads: [] };
+    render(<InColumn collapsed />);
+    await waitFor(() => expect(calls).toContain("/api/agent/debug/threads"));
+    await act(async () => {});
+    expect(strip()).not.toBeNull();
+    expect(chips()).toHaveLength(0);
   });
 });

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useDataColor } from "../theme/dataColor";
 import { useRemembered, useRestorePageScroll } from "../pageMemory";
 import {
@@ -14,7 +14,8 @@ import { useSession } from "../session";
 import type { Work } from "../types";
 import { Caret } from "../ui";
 import { CHRONOLOGY_NO_STORY_LINES, NO_VOLUMES_OR_CHAPTERS_YET } from "./Onboarding";
-import { LeftRail } from "./LeftRail";
+import { firstChar, type StripList } from "../tabs/ListStrip";
+import { LeftRail, useRailInStrip } from "./LeftRail";
 import { LIST_ROW, LIST_ROW_MARK, LIST_ROW_META, LIST_ROW_NAME, LIST_ROW_OFF, LIST_ROW_ON, ListDot, ListHead, ListNote, ListSearch, ListSection } from "./ListSkeleton";
 
 // Sized to the text they hold: every one of these grew when the labels did.
@@ -652,8 +653,30 @@ function ChronologyLegend({ mode }: { mode: ChronologyMode }) {
   const [query, setQuery] = useRemembered("plan-chronology:line-query", "");
   const wanted = query.trim();
   const lines = currentWork.lines.filter((line) => wanted === "" || line.title.includes(wanted));
+  /*
+    侧栏收着时那一条竖条（作者 11-21，单子 order-sidebar-strip，PLAN 第 1.5 节）：每条线一条，色点同那一行、字是线名头一个字，当前那一条是选中的线。
+    「筛选故事线」不照（收起前框里留着字，竖条也不少几条）。没有线时一条都没有。点了同点那一行（`session.setLineId`，走 ref 里最新的那一份）。
+  */
+  const inStrip = useRailInStrip();
+  const shown = useDataColor("list");
+  const pickRef = useRef((id: string) => session.setLineId(id));
+  pickRef.current = (id: string) => session.setLineId(id);
+  const stripPick = useCallback((key: string) => pickRef.current(key), []);
+  const allLines = currentWork.lines;
+  const lineId = session.lineId;
+  const strip = useMemo<StripList | undefined>(
+    () =>
+      inStrip
+        ? {
+            label: "时序图",
+            items: allLines.map((line) => ({ key: line.id, dot: shown(line.color ?? NEUTRAL), mark: firstChar(line.title), title: line.title, current: line.id === lineId })),
+            pick: stripPick,
+          }
+        : undefined,
+    [inStrip, allLines, lineId, shown, stripPick],
+  );
   return (
-    <LeftRail aria-label="时序图" className="flex min-h-0 flex-col">
+    <LeftRail aria-label="时序图" strip={strip} className="flex min-h-0 flex-col">
       <ListHead title="时序图" />
       {currentWork.lines.length > 0 && (
         <ListSearch aria-label="筛选故事线" placeholder="筛选故事线" value={query} onChange={(event) => setQuery(event.target.value)} />

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDataColor } from "../theme/dataColor";
 import { useRemembered, useRestorePageScroll } from "../pageMemory";
 import { deleteWithUndo } from "../history/deleteUndo";
@@ -24,7 +24,8 @@ import { useTimeMoveGate } from "./TimeMoveHost";
 import { openCardAt } from "./openCardAt";
 import type { TimeNode, Work } from "../types";
 import { swapCellStyle, swapThroughStyle } from "./paneSwap";
-import { LeftRail, RAIL_SCROLL_END, useRailInListColumn } from "./LeftRail";
+import { LeftRail, RAIL_SCROLL_END, useRailInListColumn, useRailInStrip } from "./LeftRail";
+import { firstChar, type StripItem, type StripList } from "../tabs/ListStrip";
 import { ListAction, ListHead, ListSearch, ListSegments } from "./ListSkeleton";
 import { firstLiveMark, useLandOnReveal } from "../landing";
 import { PANE_FIT_CLASS } from "./paneFit";
@@ -462,9 +463,65 @@ function TimelineList({
     setScrollTo(nowId);
   };
 
+  /*
+    侧栏收着时那一条竖条（作者 11-21，单子 order-sidebar-strip，PLAN 第 1.4 节）：文件夹、时间点各一条（图标 `folder` / 同图标栏「时间轴」，字是名字头一个字），
+    不缩进，悬停是带路径的全名（「卷宗 / 入司夜」）。文件夹收着，它里面的也不进（同展开时）。最外一层每个文件夹前一道细线，它里面的走完、后面又是最外一层的
+    时间点时再一道。「全部 / 有节点 / 有快照 / 无引用」照着筛，筛选框不照（收起前框里留着字，竖条也不少几条）。点了同点那一行（文件夹是收 / 开并选中）。
+  */
+  const inStrip = useRailInStrip();
+  const stripPickNow = (key: string) => {
+    const node = currentWork.timeNodes.find((one) => one.id === key);
+    if (node === undefined) return;
+    if (node.kind === "folder") onToggle(key);
+    session.setTimeNodeId(key);
+  };
+  const stripPickRef = useRef(stripPickNow);
+  stripPickRef.current = stripPickNow;
+  const stripPick = useCallback((key: string) => stripPickRef.current(key), []);
+  const pickedNode = session.timeNodeId;
+  const strip = useMemo<StripList | undefined>(() => {
+    if (!inStrip) return undefined;
+    const tree = timeOrder(currentWork);
+    // 只照分段筛（同上面 `kept` 那一段，筛选框的字当空串）。
+    const shown = new Set<string>();
+    [...tree.flat].reverse().forEach(({ node }) => {
+      if (node.kind === "point") {
+        if (matchesFilter(currentWork, node, filter)) shown.add(node.id);
+        return;
+      }
+      const range = tree.subtree.get(node.id);
+      if (filter === "all" || (range !== undefined && tree.flat.slice(range[0] + 1, range[1] + 1).some((row) => shown.has(row.node.id)))) shown.add(node.id);
+    });
+    const byId = new Map(currentWork.timeNodes.map((node) => [node.id, node] as const));
+    const pathOf = (node: TimeNode): string => {
+      const names = [node.title];
+      for (let up = node.parentId === null ? undefined : byId.get(node.parentId); up !== undefined && names.length < 64; up = up.parentId === null ? undefined : byId.get(up.parentId)) names.unshift(up.title);
+      return names.join(" / ");
+    };
+    const items: StripItem[] = [];
+    let hiddenUntil = -1;
+    let inFolder = false;
+    tree.flat.forEach(({ node, depth }, index) => {
+      if (index <= hiddenUntil) return;
+      if (node.kind === "folder" && collapsed.has(node.id)) hiddenUntil = Math.max(hiddenUntil, tree.subtree.get(node.id)?.[1] ?? index);
+      if (!shown.has(node.id)) return;
+      const opensGroup = depth === 0 && (node.kind === "folder" || inFolder);
+      if (depth === 0) inFolder = node.kind === "folder";
+      items.push({
+        key: node.id,
+        glyph: node.kind === "folder" ? "folder" : "railTimeline",
+        mark: firstChar(node.title),
+        title: pathOf(node),
+        current: node.id === pickedNode,
+        breakBefore: opensGroup,
+      });
+    });
+    return { label: "时间轴", items, pick: stripPick };
+  }, [inStrip, currentWork, filter, collapsed, pickedNode, stripPick]);
+
   return (
     // ~~320 宽写死在外面那一格的网格列上~~：10-12 起和创作页章树共用一个宽、挂同一条拖动边（`LeftRail`），这一栏自己说多宽。
-    <LeftRail floor={TIMELINE_RAIL_FLOOR} className="flex min-h-0 flex-col">
+    <LeftRail floor={TIMELINE_RAIL_FLOOR} strip={strip} className="flex min-h-0 flex-col">
       {/*
         作者 11-14 批的左侧导航（单子 order-left-rail：「时间点树从中间区域挪进左栏」，七页同一个骨架 `ListSkeleton.tsx`）：这一栏住进列表栏，
         上面换成页名「时间轴」+「⟳ 此刻」+ 主按钮「＋ 新建时间点」、筛选框、「全部 / 有节点 / 有快照 / 无引用」分段；筛选、此刻、新建时间点、

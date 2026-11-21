@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { createPortal } from "react-dom";
 import { LAYER } from "../layers";
 import { Glyph } from "../ui";
+import { onRailPopup } from "../variants/railPopup";
 import type { Gesture } from "./lastGesture";
 import type { GroupSide, Tab } from "./tabModel";
 import { TAB_GLYPH } from "./tabPlaces";
@@ -50,6 +51,11 @@ export function OpenCopiesMenu({
   const openedAt = useRef(performance.now());
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
+  /*
+    图标栏上弹出来哪一张（悬停列表、浮窗列表、「更多」菜单），这一张当场收，屏幕上只留一张（`variants/railPopup.ts` 那一声，同一个事件里收、同一次画出来）。
+    ~~只有悬停列表弹出来时收它（`TabsApi.dismissCopies`）~~：开着时移到「浮窗」上，浮窗列表照样弹、两张叠着（RAILONEPOPUP 报告第 5 节，SIDEBARSTRIP fe 那一支顺手改）。
+  */
+  useEffect(() => onRailPopup(() => onDismissRef.current()), []);
 
   useLayoutEffect(() => {
     const box = boxRef.current;
