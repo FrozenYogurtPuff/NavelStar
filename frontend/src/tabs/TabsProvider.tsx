@@ -62,7 +62,7 @@ import type { Work } from "../types";
 import { navForPlace, navOnSwitch, placeExists, placeOfNav, tabFullTitle } from "./tabPlaces";
 import { threadTitleNow, useThreadTitlesVersion } from "../agent/threadTitles";
 import { noteOpenRequest, takeOpenRequest, watchGestures, type Gesture } from "./lastGesture";
-import { OpenCopiesMenu, type OpenCopy } from "./OpenCopiesMenu";
+import { copyShown, OpenCopiesMenu, type OpenCopy } from "./OpenCopiesMenu";
 
 /**
  * 标签页那一层（作者 11-15 批：「所有页面现在都存放管理在标签页容器中」，单子 order-tabs 第 1 节；模型在 `tabModel.ts`）。
@@ -1064,6 +1064,7 @@ export function TabsProvider({ children }: { children: ReactNode }) {
         <OpenCopiesMenu
           anchor={copiesRequest.anchor}
           rows={copiesOf(state, copiesRequest.place)}
+          shown={(copy) => copyShown(state, shown, copy)}
           labelOf={(tab) => tabFullTitle(session.planWork, tab)}
           onPick={pickCopy}
           onCreate={createCopy}

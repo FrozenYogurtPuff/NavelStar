@@ -3,7 +3,7 @@ import { ICON_RAIL_HEIGHT, ICON_RAIL_WIDTH, railIsVertical, useRailPosition, typ
 import { useDeveloperMode } from "../developerMode";
 import { LAYER } from "../layers";
 import { useSession } from "../session";
-import { COPIES_BOX, COPIES_WIDTH, CopiesRows } from "../tabs/OpenCopiesMenu";
+import { COPIES_BOX, COPIES_WIDTH, CopiesRows, copyShown } from "../tabs/OpenCopiesMenu";
 import { copiesOfKind, focusedTab, type TabKind } from "../tabs/tabModel";
 import { tabFullTitle } from "../tabs/tabPlaces";
 import { useOptionalTabs, type TabsApi } from "../tabs/TabsProvider";
@@ -740,6 +740,7 @@ function RailTabsList({ kind, tabs, position, onDone }: { kind: TabKind; tabs: T
         <CopiesRows
           boxRef={boxRef}
           rows={copiesOfKind(tabs.state, kind)}
+          shown={(copy) => copyShown(tabs.state, tabs.floatShown, copy)}
           labelOf={(tab) => tabFullTitle(session.planWork, tab)}
           onPick={(copy) => {
             onDone();
