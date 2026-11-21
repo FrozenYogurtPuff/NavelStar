@@ -64,12 +64,15 @@ class BatchNotFound(Exception):
 
 
 class BatchRestoreConflict(Exception):
-    """这一批拿不回（409）：`code` 是 `already_restored`（拿回过了）或 `already_modified`（书变了，哪一样、为什么在 `detail`）。"""
+    """这一批拿不回（409）：`code` 是 `already_restored`（拿回过了）或 `already_modified`（书变了）。`detail` 只放原因句、不带动作前缀，
+    同 `/tombstones/{id}/restore`（`tombstone.plain_reasons` 头上 CONTROL 11-12 那条规矩，PLAN 3.3「同 `/tombstones/{id}/restore`」）；
+    ~~「这一批里有一章章拿不回：……」~~（第一版自带动作、量词和名词同字时叠成「一章章」）。是哪一样在 `item`：`{kind, id, title}`，`kind` 同入参那一套。"""
 
-    def __init__(self, code: str, detail: str, reasons: list[str] | None = None) -> None:
+    def __init__(self, code: str, detail: str, reasons: list[str] | None = None, item: dict[str, str] | None = None) -> None:
         self.code = code
         self.detail = detail
         self.reasons = reasons or []
+        self.item = item
         super().__init__(detail)
 
 
@@ -276,7 +279,8 @@ def _missing_detail(missing: list[dict[str, str]]) -> str:
     counts: dict[str, int] = {}
     for one in missing:
         counts[one["kind"]] = counts.get(one["kind"], 0) + 1
-    return f"要删除的内容里有 {summary(counts)}已经不在了，这一批没有删除。请刷新后重选。"
+    # 只说原因（PLAN 3.2「第 105 章已经不在了。」那一类），「删除失败：」前端加；~~「……已经不在了，这一批没有删除。请刷新后重选。」~~（第一版带了动作和建议）。
+    return f"要删除的内容里有 {summary(counts)}已经不在了。"
 
 
 @dataclass
@@ -366,7 +370,8 @@ def restore_batch(package: str | Path, batch_id: str) -> dict[str, Any]:
         raise BatchNotFound(batch_id)
     spent = [row for row in rows if tombstone.is_spent(package, row["id"])]
     if spent:
-        raise BatchRestoreConflict("already_restored", "这一批删除已经撤回过了。")
+        # 同单个那一句「这条删除已撤回。」、时间线上这一批的 why。
+        raise BatchRestoreConflict("already_restored", "这一批删除已撤回。")
     restored: list[dict[str, str]] = []
     with open_package(package) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -375,11 +380,16 @@ def restore_batch(package: str | Path, batch_id: str) -> dict[str, Any]:
                 try:
                     tombstone.restore(conn, row["kind"], row["payload"])
                 except tombstone.RestoreConflict as exc:
-                    noun = next((kind for kind, stone_kind in TOMBSTONE_KIND.items() if stone_kind == row["kind"]), "")
-                    what = NOUN.get(noun, ("内容", "样"))[0]
+                    from .tombstone_more import describe
+
+                    kind = next((kind for kind, stone_kind in TOMBSTONE_KIND.items() if stone_kind == row["kind"]), str(row["kind"]))
+                    try:
+                        title = describe(str(row["kind"]), row["payload"])[0]
+                    except (AttributeError, KeyError, TypeError, ValueError):
+                        title = ""
                     raise BatchRestoreConflict(
-                        "already_modified", f"这一批里有一{NOUN.get(noun, ('', '样'))[1]}{what}拿不回：{tombstone.plain_reasons(row['kind'], exc.reasons)}",
-                        exc.reasons,
+                        "already_modified", tombstone.plain_reasons(row["kind"], exc.reasons), exc.reasons,
+                        {"kind": kind, "id": str(row["targetId"]), "title": title},
                     ) from None
                 restored.append({"kind": row["kind"], "id": row["targetId"]})
             conn.execute("UPDATE work SET revision=revision+1 WHERE id=1")

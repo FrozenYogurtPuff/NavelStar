@@ -3977,7 +3977,11 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         except BatchNotFound:
             raise NotFoundError("这一批删除不存在。") from None
         except BatchRestoreConflict as exc:
-            return JSONResponse(status_code=409, content={"error": exc.code, "detail": exc.detail})
+            # `already_modified` 另带 `item`：对不上的是哪一样（`{kind, id, title}`），`detail` 只是原因句（同单个拿回）。
+            body: dict[str, Any] = {"error": exc.code, "detail": exc.detail}
+            if exc.item is not None:
+                body["item"] = exc.item
+            return JSONResponse(status_code=409, content=body)
 
     @app.post("/tombstones/{tombstone_id}/restore", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_tombstone_restore(tombstone_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
