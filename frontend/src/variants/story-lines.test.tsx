@@ -140,8 +140,14 @@ const capsuleRow = (): HTMLElement => {
   return all.parentElement;
 };
 
+/**
+ * 那一列里选线的那几行（带 `aria-pressed` 的那几颗）。~~那一列里的全部按钮~~：BATCHDELETE 第 1 步起每条线那一行旁边挂着 × 和锁（锁也带 `aria-pressed`，
+ * 另有 `data-lock`），它们不是「选哪条线」的那一行。
+ */
 const capsules = () =>
-  within(capsuleRow()).getAllByRole("button") as HTMLButtonElement[];
+  (within(capsuleRow()).getAllByRole("button") as HTMLButtonElement[]).filter(
+    (button) => button.hasAttribute("aria-pressed") && !button.hasAttribute("data-lock"),
+  );
 
 /**
  * 那一行的名字后面跟着这条线有几个节点（~~「主线6」~~ → 「主线6 个节点」：作者 11-14 批的左侧导航，列表行右边写「N 个节点」；「全部」那一行还是
@@ -186,13 +192,13 @@ afterEach(() => {
 
 describe("故事计划 · 左栏 · 删一条线", () => {
   /**
-   * × 长在**段头那一行**上，不在上面那排胶囊上。
+   * × 长在**段头那一行**上；左栏每条线那一行也有一颗（BATCHDELETE 第 1 步，作者「故事线侧栏每条线悬停出「删除」「锁」两颗……侧栏只摆按钮、调正页同一个
+   * 处理」）。~~胶囊那一列一颗都没有~~（「一次滑过去点过滤就可能删掉一条线」）：那是 fe 当时的判断，作者这次要侧栏里有；× 平时看不见、点不到，指到那一行
+   * 才出来，点了照旧先问。左栏那一颗叫「删除「X」」（段头那一颗叫「删除故事线「X」」，两颗名字分得开）。
    *
-   * 作者指的是「左侧栏故事线标题旁」，而胶囊那一排现在是过滤器（见下面那一族）：
-   * 把删混进去，一次滑过去点过滤就可能删掉一条线。另一半是 DOM 的老规矩——× 不许
-   * 是另一颗按钮的孩子，浏览器里没有「按钮套按钮」这回事，同创作页那颗 ↗ 与 ×。
+   * 另一半是 DOM 的老规矩——× 不许是另一颗按钮的孩子，浏览器里没有「按钮套按钮」这回事，同创作页那颗 ↗ 与 ×。
    */
-  it("× 在段头上，胶囊那一列一颗都没有，而且不套在别的按钮里", () => {
+  it("× 在段头上；左栏每条线那一行也有一颗，两处都不套在别的按钮里", () => {
     stubServer();
     openPlan();
 
@@ -201,8 +207,12 @@ describe("故事计划 · 左栏 · 删一条线", () => {
       "删除故事线「北衙旧案」",
     ]);
     expect(
-      within(capsuleRow()).queryByRole("button", { name: /^删除故事线/ }),
-    ).toBeNull();
+      within(capsuleRow())
+        .getAllByRole("button", { name: /^删除「/ })
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["删除「主线」", "删除「北衙旧案」"]);
+    const inRail = within(capsuleRow()).getByRole("button", { name: "删除「主线」" });
+    expect(inRail.parentElement?.closest("button")).toBeNull();
 
     const button = lineDelete("主线");
     // `closest("button")` 从自己开始往上找：找回它自己就是「上头没有别的按钮」。
@@ -458,5 +468,51 @@ describe("故事计划 · 空线上的添加", () => {
     const created = calls.filter((call) => call.method === "POST" && call.url === "/api/plan-nodes");
     expect(created).toHaveLength(1);
     expect(document.activeElement?.getAttribute("aria-label")).toBe("1 标题");
+  });
+});
+
+/*
+  BATCHDELETE 第 1 步：左栏每条线悬停出「× 🔒」，调段头那两颗同一个处理（不是新功能）：× → `deleteLine`（先问后端预检、同一个框、点头才删、带墓碑），
+  锁 → 同一个 `story_line` 目标。
+*/
+describe("BATCHDELETE 第 1 步：左栏那一行的 × 和锁", () => {
+  const railRemove = (title: string) => within(capsuleRow()).getByRole("button", { name: `删除「${title}」` });
+
+  it("左栏的 ×：同段头那颗一样先预检、弹同一个框（同一句话）；取消一个 DELETE 都不发", async () => {
+    const calls = stubServer();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    openPlan();
+    fireEvent.click(lineDelete("北衙旧案"));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    const fromHeader = String(confirm.mock.calls[0][0]);
+
+    fireEvent.click(railRemove("北衙旧案"));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+    expect(String(confirm.mock.calls[1][0])).toBe(fromHeader);
+    expect(deletionsSent(calls)).toEqual([]);
+    expect(lineSections()).toHaveLength(2);
+  });
+
+  it("左栏的 × 点头：带墓碑删这一条线，左栏和大纲里一起没了", async () => {
+    const calls = stubServer();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    openPlan();
+    fireEvent.click(railRemove("北衙旧案"));
+    await waitFor(() => expect(deletionsSent(calls)).toEqual(["/api/story-lines/l2?tombstone=1"]));
+    await settled();
+    expect(lineSections()).toEqual(["删除故事线「主线」"]);
+    expect(within(capsuleRow()).queryByRole("button", { name: "删除「北衙旧案」" })).toBeNull();
+  });
+
+  it("左栏的锁和段头那颗锁的是同一条线（同一个目标、同一句说明），排在 × 右边", () => {
+    stubServer();
+    openPlan();
+    const remove = railRemove("主线");
+    const railLock = remove.parentElement?.querySelector<HTMLElement>('[data-lock-target="story_line:l1"]');
+    const headerLock = lineDelete("主线").closest("header")?.querySelector<HTMLElement>('[data-lock-target="story_line:l1"]');
+    expect(railLock).not.toBeNull();
+    expect(headerLock).not.toBeNull();
+    expect(railLock?.getAttribute("aria-label")).toBe(headerLock?.getAttribute("aria-label"));
+    expect(remove.compareDocumentPosition(railLock!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

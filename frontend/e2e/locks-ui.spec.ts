@@ -173,14 +173,16 @@ sampleTest("故事线 → 节点：锁上主线，它底下的节点显示继承
   };
   await page.goto("/");
   await open();
-  await expectLock(page, "story_line:l1", "none");
-  await clickLock(page, "story_line:l1");
+  // 线的锁有两颗：大纲里那一段的段头、左栏那一行（BATCHDELETE 第 1 步，同一个目标）。这里点、认的是段头那一颗（在大纲里）。
+  const tree = page.getByRole("tree", { name: "故事线大纲" });
+  await expectLock(tree, "story_line:l1", "none");
+  await clickLock(tree, "story_line:l1");
   const after = async () => {
-    await expectLock(page, "story_line:l1", "own");
+    await expectLock(tree, "story_line:l1", "own");
     await expectLock(page, "plan_node:n1", "inherited");
     await expect(lockOf(page, "plan_node:n1")).toHaveAttribute("title", /^随故事线「主线」锁定/);
     // 另一条线没碰。
-    await expectLock(page, "story_line:l2", "none");
+    await expectLock(tree, "story_line:l2", "none");
   };
   await after();
   expect(await explicitLocks(world)).toEqual(["story_line:l1"]);
