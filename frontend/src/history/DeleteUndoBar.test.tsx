@@ -207,7 +207,11 @@ describe("删完底下那一行：5 秒后自己收", () => {
     expect(latestDelete()).toBeNull();
   });
 
-  it("撤回失败那一句同样 5 秒后收（下面压着的那一笔一起放下）", async () => {
+  /*
+    报错那几句不自己收（CONTROL 11-21，单子「交活回复」；~~失败那一句同样 5 秒后收~~）：一句自己消失的报错，作者回头看到的是一块空白，会读成撤回成了。
+    等作者点 ×；点了这一叠一起放下，同别的时候点 ×。
+  */
+  it("撤回失败那一句不自己收：过 10 秒还在（指针、焦点都不在上面）；点 × 才没，下面压着的那一笔一起放下", async () => {
     stub(() => json({ error: "already_modified", detail: "删除之后这一章又被改过，无法按原样撤回。" }, 409));
     open();
     record("第1章 入司");
@@ -215,14 +219,32 @@ describe("删完底下那一行：5 秒后自己收", () => {
     fireEvent.click(undoButton("第2章 名册"));
     await settle();
     expect(note()).toMatch(/^撤回删除失败：/);
-    await pass(4900);
+    (document.activeElement as HTMLElement | null)?.blur();
+    await pass(10_000);
     expect(note()).toMatch(/^撤回删除失败：/);
-    await pass(100);
+    expect(latestDelete()?.label).toBe("第1章 入司");
+    fireEvent.click(within(bar()!).getByRole("button", { name: "关闭" }));
     expect(bar()).toBeNull();
     expect(latestDelete()).toBeNull();
   });
 
-  it("删除那一笔没存上（墓碑是 null）：「删除…保存失败，内容仍在。」同样 5 秒后收", async () => {
+  it("对照：撤回失败之后又删了一样——换成「已删除」那一句，照旧 5 秒后收", async () => {
+    stub(() => json({ error: "already_modified", detail: "删除之后这一章又被改过，无法按原样撤回。" }, 409));
+    open();
+    record("第2章 名册");
+    fireEvent.click(undoButton("第2章 名册"));
+    await settle();
+    expect(note()).toMatch(/^撤回删除失败：/);
+    await pass(10_000);
+    record("第3章 青绫纸");
+    expect(note()).toBe("已删除「第3章 青绫纸」");
+    await pass(4900);
+    expect(bar()).not.toBeNull();
+    await pass(100);
+    expect(bar()).toBeNull();
+  });
+
+  it("删除那一笔没存上（墓碑是 null）：「删除…保存失败，内容仍在。」也是报错，同样不自己收、点 × 才没", async () => {
     const restores = stub();
     open();
     record("第2章 名册", null);
@@ -230,9 +252,10 @@ describe("删完底下那一行：5 秒后自己收", () => {
     await settle();
     expect(restores).toEqual([]);
     expect(note()).toBe("删除「第2章 名册」保存失败，内容仍在。");
-    await pass(4900);
-    expect(bar()).not.toBeNull();
-    await pass(100);
+    (document.activeElement as HTMLElement | null)?.blur();
+    await pass(10_000);
+    expect(note()).toBe("删除「第2章 名册」保存失败，内容仍在。");
+    fireEvent.click(within(bar()!).getByRole("button", { name: "关闭" }));
     expect(bar()).toBeNull();
   });
 });
