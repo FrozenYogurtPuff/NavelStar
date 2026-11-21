@@ -318,6 +318,24 @@ test("设定卡：竖条从上到下同展开时那一列、组和组之间一�
 });
 
 /*
+  第 6 步：历史收着那一张截图（CONTROL 11-21「PLAN 回复」要的五张之一）。历史的清单是 fe 那一支交的（`history/HistoryPanel.tsx`），条目细节在下面「各页交的条目」那一条和
+  vitest；这里只存几份、收起，竖条条数同展开时那几行，截一张。
+*/
+test("历史收着：竖条条数同展开时那几行（「当前」+ 存的几份），截一张", async ({ page, world }) => {
+  for (const label of ["开头那一版", "改完第二章", "收尾前"]) await api(world, "POST", "/history", { label });
+  await page.goto("/");
+  await expect(editor(page)).toBeVisible();
+  await clickRailPage(page, "历史");
+  await expect(listColumn(page).getByRole("option", { name: /收尾前/ })).toBeVisible();
+  const options = await listColumn(page).getByRole("option").count();
+  await sidebarToggle(page, "collapse").click();
+  await expect(listStrip(page)).toHaveAttribute("aria-label", "侧栏：历史");
+  await expect(listStrip(page).locator("[data-strip-item]")).toHaveCount(options);
+  await expect(listStrip(page).locator('[data-strip-item][aria-current="true"]')).toHaveAttribute("title", "当前");
+  await shoot(page, "6-1440x900-历史收着.png");
+});
+
+/*
   各页交的条目：故事线、时序图、时间轴、历史、设置、调试（单子 order-sidebar-strip 第 3、5 步，fe 那一支；PLAN 第 1.2 / 1.4 / 1.5 / 1.8 / 1.9 / 1.10 节）。
   每页：图标栏点开那一页、收起侧栏，竖条里是那几条（字、悬停的全名、当前那一条），文字筛选不照、分段照着；点一条，展开回去那一行是选中的那一行。
   条目的图标、分隔线、每一种的细节在 vitest（`tabs/listStripPlanPages.test.tsx`、`history/HistoryPanel.test.tsx`、`debug/DebugPage.test.tsx`）。
