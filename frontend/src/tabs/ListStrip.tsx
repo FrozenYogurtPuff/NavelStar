@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Fragment, memo, useCallback, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Glyph } from "../ui";
 import { SidebarToggle } from "./SidebarToggle";
 
@@ -64,9 +64,23 @@ export function firstChar(name: string): string {
 }
 
 /**
- * 那一条竖条（`ListColumn` 收着时画它，`list` 是列表栏跟的那一页报上来的清单，没有是 `null`）。`memo`：只认这一份清单。
+ * 那一条竖条（`ListColumn` 收着时画它，`list` 是列表栏跟的那一页报上来的清单，没有是 `null`）。`memo`：只认这一份清单（`head` 递一个不变的元素）。
+ *
+ * **浮窗里那一页收起它那一栏时也画这一条**（`inFloat`，单子 order-float-strip，`variants/LeftRail.tsx` 的 `ListColumnInFloat`）：同宽、同一身、同一份清单；
+ * 最上面那颗换成浮窗自己那颗「显示列表」（`head`，`FloatListToggle`）——主界面那颗「展开侧栏」管的是列表栏，不管浮窗。记号换成 `data-float-list-strip`：
+ * 主题的「砚台」认 `[data-list-strip]`（`theme/engine.ts`），浮窗里那一栏本来就不在砚台里，这一条也不进；按 `[data-list-strip]` 找主界面那一条的测试也不会多认一条。
  */
-export const ListStripView = memo(function ListStripView({ list }: { list: StripList | null }) {
+export const ListStripView = memo(function ListStripView({
+  list,
+  head,
+  inFloat = false,
+}: {
+  list: StripList | null;
+  /** 最上面那一颗（没给是「展开侧栏」）。 */
+  head?: ReactNode;
+  /** 画在浮窗里（那一页收起了它那一栏）。 */
+  inFloat?: boolean;
+}) {
   const itemsRef = useRef<HTMLDivElement>(null);
   const items = list?.items ?? [];
   const disabled = list?.disabled === true;
@@ -98,15 +112,16 @@ export const ListStripView = memo(function ListStripView({ list }: { list: Strip
     event.preventDefault();
     all[Math.min(all.length - 1, Math.max(0, at + (event.key === "ArrowDown" ? 1 : -1)))]?.focus({ preventScroll: false });
   };
+  const name = inFloat ? "列表" : "侧栏";
   return (
     <div
-      data-list-strip=""
+      {...(inFloat ? { "data-float-list-strip": "" } : { "data-list-strip": "" })}
       role="group"
-      aria-label={list === null ? "侧栏" : `侧栏：${list.label}`}
+      aria-label={list === null ? name : `${name}：${list.label}`}
       style={{ width: STRIP_WIDTH }}
       className="flex h-full min-h-0 shrink-0 flex-col items-center gap-1 border-r border-(color:--c-e4ddd5) bg-(color:--c-f5f1eb) py-1.5"
     >
-      <SidebarToggle size="strip" />
+      {head ?? <SidebarToggle size="strip" />}
       <div ref={itemsRef} data-list-strip-items="" onKeyDown={onKeyDown} className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto [scrollbar-width:none]">
         {items.map((item, at) => (
           <Fragment key={item.key}>

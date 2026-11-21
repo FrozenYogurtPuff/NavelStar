@@ -78,6 +78,7 @@ import { findFloating, type Tab } from "../tabs/tabModel";
 import { TAB_GLYPH, tabFullTitle } from "../tabs/tabPlaces";
 import { useOptionalTabs, type TabsApi } from "../tabs/TabsProvider";
 import { FloatPagePanel } from "../tabs/TabsWorkbench";
+import { FloatListToggle } from "../tabs/FloatListToggle";
 import { FLOAT_ALPHA_ATTR } from "../floatAlphaCss";
 
 /**
@@ -598,6 +599,10 @@ function FloatWindowFrame({
   const tabListRef = useRef<HTMLDivElement>(null);
   const activeTab = activeTabOf(win);
   const activeLabel = labelOf(activeTab);
+  // 整页那一种收起了它那一栏、那一页留着竖条（`FloatPagePanel`）：开 / 收那一颗在竖条最上面，标签条上不画。协作那一种、这一页已经关了的没有竖条。
+  const tabs = useOptionalTabs();
+  const pageKind = activeTab.page === undefined || tabs === null ? null : (findFloating(tabs.state, activeTab.page)?.kind ?? null);
+  const listInStrip = renderPage !== undefined && !win.sidebarOpen && pageKind !== null && pageKind !== "collab";
   const percent = Math.round(win.opacity * 100);
   const layers = floatOpacities(win.opacity);
 
@@ -849,10 +854,11 @@ function FloatWindowFrame({
           glyph="plus"
           onClick={() => updateFloatLayout((current) => addTab(current, win.id))}
         />
-        {/* 整页标签（第三期）：这一页自己那一栏（章树之外那几页的清单）在浮窗里开 / 收——那一页的列表不进左边列表栏。 */}
-        {activeTab.page !== undefined && (
-          <StripButton label={win.sidebarOpen ? "收起列表" : "显示列表"} glyph="menu" onClick={onToggleSidebar} />
-        )}
+        {/*
+          整页标签（第三期）：这一页自己那一栏（章树之外那几页的清单）在浮窗里开 / 收——那一页的列表不进左边列表栏。收起时那一页留一条竖条，这一颗挪进竖条最上面
+          （`listInStrip`，单子 order-float-strip，`FloatListToggle.tsx`）；协作那一种、这一页已经关了的不出竖条，这一颗照旧在这里。
+        */}
+        {activeTab.page !== undefined && !listInStrip && <FloatListToggle open={win.sidebarOpen} onToggle={onToggleSidebar} size="tab" />}
         {/* 标签右边那一截空白：按住它拖整个窗口（`onStripPointerDown`）。至少留这么宽，标签页再多也挤不没。 */}
         <div data-float-drag="" aria-hidden="true" className="h-full min-w-7 flex-1" />
       </div>
@@ -877,7 +883,7 @@ function FloatWindowFrame({
           renderPage === undefined ? (
             <div className="grid h-full place-items-center text-[13px] text-(color:--c-8d8277)">这一页已经关了。</div>
           ) : (
-            <FloatPagePanel pageId={activeTab.page} renderPage={renderPage} listOpen={win.sidebarOpen} width={rect.width} />
+            <FloatPagePanel pageId={activeTab.page} renderPage={renderPage} listOpen={win.sidebarOpen} onShowList={onToggleSidebar} width={rect.width} />
           )
         ) : (
         <FloatPanel
