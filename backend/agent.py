@@ -1812,10 +1812,12 @@ def propose_writing_rule_tool(
     id: Annotated[str | None, Field(description="add 以外都要填：守则 id（read_writing_rules 查：启用的在 rules，停用的在 disabled）。")] = None,
     text: Annotated[str | None, Field(description="add / edit 用：守则原文，一句话说清怎么写或不许怎么写；edit 时是改完的整条。")] = None,
     enabled: Annotated[bool | None, Field(description="set_enabled 用：true 启用、false 停用。")] = None,
-    scope: Annotated[list[str] | None, Field(
+    # 取值挂在每一项上（`list[Annotated[str, …enum…]]`，同 `read_card` 的 `include`）：enum 落在 anyOf 里 array 那一支的 items 里。
+    # ~~`json_schema_extra={"items": …}` 挂在整个参数上~~：`list[str] | None` 生成的是 anyOf，那样写最外层多出一个 `items`、却没有 `type: array`，
+    # 中转转成 Gemini 的 function_declarations 时整份请求 400（作者 11-21 撞上，单子 order-gemini-schema）。照旧不用 `Literal`（见 `_choices`）。
+    scope: Annotated[list[Annotated[str, Field(json_schema_extra={"enum": list(RULE_SCOPES)})]] | None, Field(
         description="add / set_scope 用：适用范围，多选——text 正文；outline 大纲（卷纲、章纲、节拍）；plan 故事计划（故事线、计划节点、时间轴）；"
                     "setting 设定（设定卡、关系卡、参考资料）。add 不给是全部；set_scope 是改完的整份，给 [] 改回全部。",
-        json_schema_extra={"items": {"type": "string", "enum": list(RULE_SCOPES)}},
     )] = None,
     rationale: Rationale,
     version_of: VersionOf = None,
