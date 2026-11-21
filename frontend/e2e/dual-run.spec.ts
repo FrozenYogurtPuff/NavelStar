@@ -195,9 +195,11 @@ test("live 跟哪一条：只一个对话标签看得见跟它；两组都是对
   await expect(preview(page).locator('[data-diff="added"]').first()).toBeVisible();
 
   // —— 2. 两组都是对话：左组开一个协作主页、点 B → 左组 B（聚焦）、右组 A ——
-  // 让左组成为刚操作的那一组（图标栏「协作」开在那一组）：点它当前那个标签（预览时正文换成了「正文预览」，不点在改动标记上）。
+  // 让左组成为刚操作的那一组：点它当前那个标签（预览时正文换成了「正文预览」，不点在改动标记上），再用左组 [+]「协作」开一个主页。~~图标栏「协作」开在那一组~~：
+  // 作者 11-21 起点图标栏按钮、协作开着（右组那一条）就切过去不新开（单子 order-copies-active「补」）。
   await group(page, "left").getByRole("tab", { name: /青绫纸/ }).click();
-  await railItem(page, "协作").click();
+  await page.locator('[data-tab-new="left"]').click();
+  await page.locator('[data-tab-new-menu="left"]').getByRole("menuitem", { name: "协作", exact: true }).click();
   await expect(group(page, "left").getByRole("button", { name: /第 1 轮：请改这几处/ })).toHaveCount(2, { timeout: 30_000 });
   await rowOf("left", "e2e-dual-b").click();
   await expect(page.locator('[data-tab-group="left"][data-tab-focused]')).toHaveCount(1);
@@ -282,9 +284,10 @@ test("一组是协作主页（聚焦）、另一组是对话：提议条在对�
   await openChapter3(page);
   await group(page, "right").locator('[data-thread-row="e2e-dual-a"] > button').first().click();
   await expect(barIn(page, "right").locator("[data-proposal-pending]")).toHaveText("1 条待处理", { timeout: 30_000 });
-  // 左组成为刚操作的那一组、在那里开一个协作主页（图标栏「协作」开在刚操作的那一组）。
+  // 左组成为刚操作的那一组、在那里开一个协作主页（左组 [+]「协作」；~~图标栏「协作」开在刚操作的那一组~~——作者 11-21 起协作开着就切过去，单子 order-copies-active「补」）。
   await group(page, "left").getByRole("tab", { name: /青绫纸/ }).click();
-  await railItem(page, "协作").click();
+  await page.locator('[data-tab-new="left"]').click();
+  await page.locator('[data-tab-new-menu="left"]').getByRole("menuitem", { name: "协作", exact: true }).click();
   const leftHome = group(page, "left").locator('[data-thread-row="e2e-dual-a"]');
   await expect(leftHome).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('[data-tab-group="left"][data-tab-focused]')).toHaveCount(1);

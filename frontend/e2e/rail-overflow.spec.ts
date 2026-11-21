@@ -297,7 +297,7 @@ async function dragToMiddle(page: Page, chip: Locator, side: "left" | "right"): 
   await page.mouse.up();
 }
 
-test("历史挪进了「更多」、又拖成了浮窗（第三期）：点在浮窗里 → 「更多」上的小点、菜单里历史是当前；点回组里小点没了；浮窗最小化后从「更多」里点历史 → 组里新开一个历史（作者 11-20 点了新开）、浮窗照旧最小化", async ({
+test("历史挪进了「更多」、又拖成了浮窗（第三期）：点在浮窗里 → 「更多」上的小点、菜单里历史是当前；点回组里小点没了；浮窗最小化后从「更多」里点历史 → 那个浮窗摆回眼前，组里不另开", async ({
   page,
 }) => {
   test.setTimeout(150_000);
@@ -327,15 +327,12 @@ test("历史挪进了「更多」、又拖成了浮窗（第三期）：点在�
   await expect(railItem(page, "正文")).toHaveAttribute("aria-current", "page");
   await expect(dot(page)).toHaveCount(0);
 
-  /*
-    浮窗最小化，从「更多」里点历史：~~那个浮窗摆回眼前，组里不另开一个历史~~——作者 11-20「点了直接在当前栏目新建标签页开新标签」（单子 order-rail-hover 第 4 条；挪进「更多」里的
-    那几行同，CONTROL 定）：正在操作的那一组（左组）新开一个历史、亮它；浮窗照旧最小化着。当前那一页（历史）在「更多」里：小点在。
-  */
+  // 浮窗最小化，从「更多」里点历史：那个浮窗摆回眼前，组里不另开一个历史。
   await win.getByRole("button", { name: "最小化", exact: true }).click();
   await expect(win).toBeHidden();
   await clickRailPage(page, "历史");
-  await expect(bar(page, "left").getByRole("tab", { name: "历史", exact: true })).toHaveAttribute("aria-selected", "true");
-  await expect(win).toBeHidden();
+  await expect(win).toBeVisible();
   await expect(floats(page)).toHaveCount(1);
+  expect([...(await names(page, "left")), ...(await names(page, "right"))]).not.toContain("历史");
   await expect(dot(page)).toBeVisible();
 });

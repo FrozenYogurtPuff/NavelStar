@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
-import { pickOpenCopy, railItem, settingsArea, settingsPage } from "./lib/nav";
+import { railItem, settingsArea, settingsPage } from "./lib/nav";
 
 /**
  * 开着哪条对话就发进哪条，刷新 / 重开书后回到原来那一条（EXP-BATCH13 单 32，作者 11-10「派。刷新后，停在原来开着的那一条。」）。
@@ -191,8 +191,7 @@ test.describe("开着哪条对话就发进哪条（EXP-BATCH13 单 32）", () =>
     const rowA = (await threadOf(world, firstA))!.threadId;
     const rowB = (await threadOf(world, firstB))!.threadId;
     await sidebar(page).locator(`[data-thread-row="${rowA}"] > button`).first().click();
-    // A 那一条在别的标签开着（作者 11-20 同一条对话能开两份）：弹小列表，点那一行切过去（同从前）。
-    await pickOpenCopy(page);
+    // A 那一条在别的标签开着（作者 11-20 同一条对话能开两份）：直接切过去（作者 11-21，单子 order-copies-active「补 2」；~~弹小列表，点那一行~~）。
     await expect(rounds(page).first()).toContainText(firstA);
     await sidebar(page).getByRole("button", { name: "列表", exact: true }).click();
     await sidebar(page).locator(`[data-thread-row="${rowB}"] > button`).first().click();

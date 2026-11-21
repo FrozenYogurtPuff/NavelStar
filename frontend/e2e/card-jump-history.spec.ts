@@ -6,7 +6,7 @@ import { expect, test as base, type Locator, type Page, type Request } from "@pl
 import { WRITE_DELAY } from "../src/api/writeDelay";
 import { startFakeChatProvider, type FakeChatProvider } from "./lib/fakeChatProvider";
 import { startSampleWorld, type World } from "./lib/world";
-import { pickOpenCopy, railItem, settingsCategory, settingsPage } from "./lib/nav";
+import { railItem, settingsCategory, settingsPage } from "./lib/nav";
 
 /**
  * 已采纳的卡每一类都画 ↗、看历史修改（作者 10-29：「其它卡片同理」「所以点击↗ 的时候应该跳转到当时的diff」；单子 order-fe-card-jump-diff-fix1）：
@@ -114,8 +114,7 @@ async function adopt(page: Page, world: World, provider: FakeChatProvider, tool:
   // 采纳完 live 会把主界面切到那一条的正式页面：回到第 3 章，从这里点 ↗。
   await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
-  // 第 3 章说话那会儿就开着一个标签（作者 11-19 多开，单子 order-1119-layout-text D 第 2 条：点到已经开着的弹小列表，点头一行切过去，`pickOpenCopy`）。
-  await pickOpenCopy(page);
+  // 第 3 章说话那会儿就开着一个标签（作者 11-19 多开；点到已经开着的直接切过去——作者 11-21，单子 order-copies-active「补 2」；~~弹小列表、点头一行切过去，`pickOpenCopy`~~）。
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 }
 
@@ -142,9 +141,8 @@ async function lookBack(
     const jump = card(page).getByRole("button", { name: "查看历史修改" });
     await expect(jump).toHaveAttribute("aria-pressed", "false");
     await jump.click();
-    // ↗ 看历史修改不弹小列表（`recallChange` 不报「要开那一页」，同进预览）：那一页开着也照直切过去。~~这里点头一行~~：全量 e2e 头一遍这里弹了，是上一下点眼前那一章报的那一声没人认领、留给了这一下（`lastGesture.ts` 修了）。
+    // ↗ 看历史修改：那一页开着照直切过去。~~不弹小列表（`recallChange` 不报「要开那一页」）~~：点出来那张小列表作者 11-21 整个拆了（单子 order-copies-active「补 2」），这里不用再看。
     await expect(capsule(page)).toHaveAttribute("data-live-recalled", "adopted", { timeout: 15_000 });
-    await expect(page.locator("[data-open-copies]")).toHaveCount(0);
     await expect(capsule(page)).toContainText("历史修改 · 已采纳");
     for (const name of ["应用", "放弃", "撤回", "上一处", "下一处"]) await expect(capsule(page).getByRole("button", { name, exact: true })).toHaveCount(0);
     // 主界面换到了那一处（不是只有侧栏滚了一下）。写作守则在「项目设置」框里，框盖在原来那一页上面（不换页）：那一条看框。

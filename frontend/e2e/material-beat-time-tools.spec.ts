@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
-import { pickOpenCopy, railItem } from "./lib/nav";
+import { railItem } from "./lib/nav";
 
 /*
   H 单（作者 10-15「建议做的全做」）：AI 提议参考资料改标题 / 挪 / 删，节拍改名字 / 颜色 / 跟着正文长，时间轴新建分组 / 解散分组。真浏览器、
@@ -132,8 +132,7 @@ async function beatRow(page: Page, chapter: string, id: string): Promise<Locator
   // 打开对话时点过的那一章（`openConversation` 点的是「青绫纸」）本来就展开着，再点一下是收起来：那一拍不在才点。
   if (!(await row.isVisible())) {
     await name.click();
-    // 那一章开着（开页就有的第 1 章）（作者 11-19 多开，单子 order-1119-layout-text D 第 2 条：点到已经开着的弹小列表，点头一行切过去，`pickOpenCopy`）。
-    await pickOpenCopy(page);
+    // 那一章开着（开页就有的第 1 章）（作者 11-19 多开；点到已经开着的直接切过去——作者 11-21，单子 order-copies-active「补 2」；~~弹小列表、点头一行切过去，`pickOpenCopy`~~）。
   }
   return row;
 }

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
-import { pickOpenCopy, railItem } from "./lib/nav";
+import { railItem } from "./lib/nav";
 
 /**
  * 世界观卡的标题整条显示（作者 10-21：「世界观卡的标题应该显示全，修改」，截图里「木漏日漫画喫茶（网…」被右边登场 / 退场那一块挡住一半），
@@ -79,11 +79,6 @@ const settingsDialog = (page: Page) => page.getByRole("dialog", { name: "故事�
 async function openConcept(page: Page, id: string) {
   await railItem(page, "设定卡").click();
   await cardRow(page, id).click();
-  /*
-    刷新以后那张卡的标签还开着（标签记录摆回来的）：点清单里那一行弹「已经开着」那张小列表，点头一行切过去（`pickOpenCopy`）。~~图标栏「设定卡」开最近看的那一张，点那一行不换~~：
-    作者 11-20 起图标栏点了新开的是列表页（单子 order-rail-hover 第 4 条）。
-  */
-  await pickOpenCopy(page);
 }
 
 /**

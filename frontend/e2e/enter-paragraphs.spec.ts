@@ -1,7 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { readChapterTextFromDisk } from "./lib/db";
 import { startSampleWorld, type World } from "./lib/world";
-import { pickOpenCopy, railItem } from "./lib/nav";
+import { railItem } from "./lib/nav";
 
 /**
  * 正文里按回车分段，存进书里的字（CONTROL 10-20：Firefox 里在正文中间按一次回车，书里多出两个空行——它把那一段前后两截各包进一个 `<div>`，
@@ -37,8 +37,7 @@ const UNDO = process.platform === "darwin" ? "Meta+z" : "Control+z";
 
 async function openChapter(page: Page, title: string) {
   await page.getByRole("complementary").first().getByText(title, { exact: true }).first().click();
-  // 换走再换回来：那一章开着（作者 11-19 多开，单子 order-1119-layout-text D 第 2 条：点到已经开着的弹小列表，点头一行切过去，`pickOpenCopy`）。
-  await pickOpenCopy(page);
+  // 换走再换回来：那一章开着（作者 11-19 多开；点到已经开着的直接切过去——作者 11-21，单子 order-copies-active「补 2」；~~弹小列表、点头一行切过去，`pickOpenCopy`~~）。
   await expect(editor(page)).toBeVisible();
 }
 

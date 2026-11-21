@@ -202,27 +202,33 @@ describe("图标栏悬停：收起同浮窗", () => {
   });
 });
 
-describe("点按钮本身：在正在操作的那一组新开一个（作者 11-20「点了直接在当前栏目新建标签页开新标签」）", () => {
-  it("正文开着也新开一份（开这一组正在看的那一章）；悬停那张跟着收", () => {
+/*
+  ~~点按钮本身：在正在操作的那一组新开一个（作者 11-20「点了直接在当前栏目新建标签页开新标签」）~~——作者 11-21「点击按钮的逻辑改成：如果之前已打开的页面中有，就切换到对应页面最前；
+  否则再新建页面吧」（单子 order-copies-active「补」）。好几份挑最近用过的、折叠的栏展开、最小化的浮窗打开那几条在 `copiesActive.test.tsx`（要先摆好标签记录）。
+*/
+describe("点按钮本身：开着就切到那一个，没开才新开（作者 11-21）", () => {
+  it("正文开着：点「正文」切过去、不新开，标签数不变；悬停那张跟着收", () => {
     open();
     expect(groupTabs("left")).toEqual(["1 入司"]);
     hover("write");
     fireEvent.click(railButton("write"));
     expect(list()).toBeNull();
-    expect(groupTabs("left")).toEqual(["1 入司", "1 入司"]);
+    expect(groupTabs("left")).toEqual(["1 入司"]);
     expect(selected("left")).toBe("1 入司");
-    expect(document.querySelectorAll('[data-tab-group="left"] [role="tab"][aria-selected="true"]')).toHaveLength(1);
   });
 
-  it("整书视图（时序图）点两下开两份；设定卡开列表页（同标签栏 [+]）；协作新开一个协作主页，开在正在操作的那一组", () => {
+  it("时序图没开：点了新开，再点切过去、不另开；设定卡没开就开列表页（同标签栏 [+]）；协作开着（右组）：切到右组那一个，左组不多", () => {
     open();
     fireEvent.click(railButton("chronology"));
+    expect(groupTabs("left")).toEqual(["1 入司", "时序图"]);
+    expect(selected("left")).toBe("时序图");
     fireEvent.click(railButton("chronology"));
-    expect(groupTabs("left")).toEqual(["1 入司", "时序图", "时序图"]);
+    expect(groupTabs("left")).toEqual(["1 入司", "时序图"]);
     fireEvent.click(railButton("setting"));
-    expect(groupTabs("left")).toEqual(["1 入司", "时序图", "时序图", "设定卡"]);
+    expect(groupTabs("left")).toEqual(["1 入司", "时序图", "设定卡"]);
     fireEvent.click(railButton("collab"));
-    expect(groupTabs("left")).toEqual(["1 入司", "时序图", "时序图", "设定卡", "协作"]);
+    expect(groupTabs("left")).toEqual(["1 入司", "时序图", "设定卡"]);
     expect(groupTabs("right")).toEqual(["协作"]);
+    expect(selected("right")).toBe("协作");
   });
 });
