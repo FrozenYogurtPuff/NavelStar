@@ -3500,3 +3500,12 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 前端（fe-float-strip）：整页进浮窗的那几种（故事线 / 大纲 / 时间轴 / 时序图 / 历史 / 设定卡和参考资料总览；协作不画）收起那一栏时浮窗里头左边留 44 宽竖条，同一份各页 strip 清单；开 / 收那颗收起时挪进竖条最上面（`FloatListToggle.tsx`）；浮窗竖条和主界面那条各管各的。正文进浮窗是章卡（卡片目录 `FloatSidebar`），不出竖条（前提更正，作者没问）。最窄 220 也留竖条（fe 定、作者看过取舍）。
   - 门槛：fe worker-gate @148d6a6 PASS（13:21:44 起：pytest 5244 覆盖闸过、verify 8641 + schema、e2e 951 ✘ 0）。刀 6 把都咬住。
   - 合 main：148d6a6 没有 cf7f070（一行技能文字）；CONTROL 在游离树里 `merge --no-ff` 出 72f549b，核过 frontend 树 = 148d6a6、backend 树 = cf7f070（各自测过），再 ff main。8000、5174 都不用重启（新文件在已有目录里）。
+- **11-21 合入 `9403584`（Gemini 那一路拒收工具参数格式，GEMINISCHEMA）**：作者撞上 400 `properties[scope].items: field predicate failed: $type == ARRAY`；作者问「会不会导致 openai 等其他模型不接受」→ CONTROL 收窄成只修这一处、修成通用写法；作者选「两件都合」——只合、不出包、不推。
+  - 后端（be-gemini-schema）：`propose_writing_rule` 的 `scope` 改成 `list[Annotated[str, …enum…]] | None`（同 `read_card` 的 include），enum 落在 anyOf 里 array 那一支的 items，最外层不再挂 items；没用 Literal；说明、参数名、取值不动。守卫 `test_tool_schema_items_array.py`：真生成的 42 个工具里带 items 的那一层必须 type array。报告里记着没动的：Gemini 可能把 `dict[str, …]` 参数丢成空（propose_card / propose_relation / propose_plan_node 的 fields），没实测。
+  - 门槛：be worker-gate @9403584 PASS（16:47:36 起：pytest 5248 覆盖闸过、verify 8641 + schema、e2e 951 ✘ 0）。刀 2 把都咬住。
+  - 合入：quiet-8000 → 备份 20261121-210313（4 本 integrity ok）→ ff → 重启 8000（/work 200、OpenAPI 175、books ALL_OK、history 索引照旧）。
+- **11-21 合入 `a7d308c`（开着的标签页列表正在显示的行按下 + 点图标栏按钮开着就切 + 侧栏点到开着的不弹小列表；COPIESACTIVE 93095ba + 合 main 9403584）**：作者 11-21 三句（见 order-copies-active.md）；看截图选「两件都合」——只合、不出包、不推。只改前端（58 份）。
+  - 前端（be 做，be-copies-active）：①按下：左右栏当前那一个（折叠也算）、开着的浮窗当前那一页（最小化不算），底色 `--c-ebe4da`（f5f1eb 是悬停色分不开）；②点图标栏按钮：开着切到最近用过的那一份、摆最前（折叠栏展开、最小化浮窗打开），没开才新开；最近用过记在标签记录同一格（`used`），刷新还在；只换了刚操作的那一组时停够 0.6 秒才算用过；③侧栏 / ↗ / 此卡历史 / 空组「打开正文」/ 协作主页点一条：开着直接摆最前、不弹；点出来那张小列表和 `lastGesture.ts` 整套拆掉（TABS4 D2 推翻，作者 11-21）。
+  - 代价（告诉作者了）：界面上开不出同一条协作对话的第二份（原来唯一的路是小列表「新建页面」）；图标栏「协作」开着就切过去不再新开主页。
+  - 门槛：be worker-gate @93095ba PASS（18:36:16 起：pytest 5244、verify 8642 + schema、e2e 952 ✘ 0）。刀 K1 K2 K4–K10 咬住（K3 作废）。
+  - 合 main：CONTROL 游离树 merge 出 a7d308c，核过 frontend 树 = 93095ba、backend 树 = 9403584，再 ff。前端新删文件、5174 不用重启。
