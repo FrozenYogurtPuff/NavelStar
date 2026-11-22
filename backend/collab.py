@@ -171,6 +171,12 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           id INTEGER PRIMARY KEY AUTOINCREMENT, round_id TEXT NOT NULL REFERENCES round(id),
           skill_id TEXT NOT NULL, name TEXT NOT NULL
         );
+        -- 读一条对话时每一轮都按 round_id 查这三张（`_round_view`）：~~round_id 不是主键、没有索引，每一轮把整张表扫一遍~~（EXP-BATCH45 第 4 条，
+        -- 外部审查报：500 轮、7500 次工具调用回读一次 6003 句 SELECT）。带上 id 是因为都按 id 排（context_snapshot 取最后一份）。
+        -- 同 round_forced_skill：老库打开时建上、一行数据不动，不升版本号；建好以后这几句不拿写锁（`test_collab_reads_take_no_write_lock`）。
+        CREATE INDEX IF NOT EXISTS ix_context_snapshot_round ON context_snapshot(round_id, id);
+        CREATE INDEX IF NOT EXISTS ix_tool_call_round ON tool_call(round_id, id);
+        CREATE INDEX IF NOT EXISTS ix_round_forced_skill_round ON round_forced_skill(round_id, id);
         -- 这一轮作者那句话引用的是上文哪一块（作者 10-11）：一轮最多一条。`kind` 是 card（指一条提议，`target_id` 是 change_item 的 id）
         -- 或 direction（指一次 offer_directions，`target_id` 是那一次的 tool_call_id）；`label` 是气泡上显示的那几个字，存当时的快照；
         -- `choice` 只给 direction：点的是 AI 给的哪一个方向（id），「其他：我自己说」是 NULL。同 round_forced_skill：只加一张表、不升版本号。
@@ -340,6 +346,8 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           decisions_json TEXT NOT NULL, dropped_json TEXT NOT NULL, next_json TEXT, error_json TEXT,
           created_at TEXT NOT NULL
         );
+        -- `_round_view` 每一轮也按 after_round_id 查它（EXP-BATCH45 第 4 条跑 EXPLAIN QUERY PLAN 查出来的那一处 SCAN）：同上。
+        CREATE INDEX IF NOT EXISTS ix_auto_step_after_round ON auto_step(after_round_id, id);
         -- 这本书上次开着哪条对话（作者 11-10「刷新后，停在原来开着的那一条」；单子 order-be-thread-stay，EXP-BATCH13 单 32）：整本书一个，同 `ai_mode`
         -- 至多一行（id = 1）。`kind` 是 thread（`thread_id` 那一条）/ list（停在对话目录）/ new（一条还没说过话的新对话）。没有这一行 = 停在目录。
         -- 同 ai_mode：只加表、不升版本号。
