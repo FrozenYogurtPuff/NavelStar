@@ -75,10 +75,11 @@ test("时间点那一行：指到它出「× 🔒」；点 × 弹同详情「删
   await remove.click();
   await expect.poll(() => said.length).toBe(1);
   expect(said[0].split("\n")[0]).toBe("删除「三年前」？");
+  // 删完底下那一行 5 秒后自己收（UNDOTOAST，作者 11-21），停着不收：确认框一点完就把指针停在那一行的字上，再去等盘上——
+  // ~~等盘上、等那一行没了以后再停上去~~：那两步慢起来（负载高时）会超过 5 秒，那一行先收了（合 main 6926d7f 以后挪的，同 history-deletions 的 holdUndoBar）。
+  await undoBar(page).locator("[data-delete-undo-note]").hover();
   await expect.poll(async () => (await book(page, world)).timeNodes.some((one) => one.id === "t0"), { timeout: 15_000 }).toBe(false);
   await expect(row).toHaveCount(0);
-  // 删完底下那一行：先停在它上面（它会自己收），再点「撤回删除」。
-  await undoBar(page).locator("[data-delete-undo-note]").hover();
   await expect(undoBar(page).locator("[data-delete-undo-note]")).toHaveText("已删除「三年前」");
   await undoBar(page).getByRole("button", { name: "撤回删除「三年前」", exact: true }).click();
   await expect.poll(async () => (await book(page, world)).timeNodes.some((one) => one.id === "t0"), { timeout: 15_000 }).toBe(true);
