@@ -49,6 +49,7 @@ import { editEndingAt, textChangeSpan } from "../textChange";
 import { cardExists } from "../cardTemplates";
 import { DRAFT_HISTORY_PAUSE_MS } from "../draftHistory";
 import { MentionMenu } from "./MentionMenu";
+import { MentionMirror } from "./MentionMirror";
 import {
   CollabRound,
   revealProposedItem,
@@ -3274,6 +3275,9 @@ function Composer({
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const [composing, setComposing] = useState(false);
+  /** 正在拼的那一截在哪（镜像那一层画虚线用：框里有链接时字透明，输入法那道下划线也跟着透明）。没在拼是 `null`。 */
+  const [compose, setCompose] = useState<{ start: number; length: number } | null>(null);
+  const composeStart = useRef(0);
   const [caret, setCaret] = useState<number | null>(null);
   /** 挪之前光标在哪（方向键进链接时往走的方向推，`snapSelection` 的 `from`）；鼠标按下时清掉（点进去的推到近的那一头）。 */
   const lastCaret = useRef<number | null>(null);
@@ -3517,7 +3521,16 @@ function Composer({
     **不要时不许多包一层。** 包了的话，框的爹就从这个白盒子变成那层壳，而「两个下拉在不在
     输入框那个盒子里」那条判据取的正是 `textarea.parentElement`——侧栏那一版当场红（真红过）。
   */
-  const box = (
+  /** 框里有链接：挂镜像（`MentionMirror`）。没有就照旧，框自己画字。 */
+  const mirrored = draft.mentions.length > 0;
+  /*
+    镜像和框是兄弟、**不多包一层**（同下面「不要时不许多包一层」那一段：「两个下拉在不在输入框那个盒子里」那条判据取的是 `textarea.parentElement`）。镜像绝对定位，
+    位置照框的 `offsetTop` / `offsetLeft` 量——两个是兄弟，量的参照和镜像自己的定位参照是同一个祖先。
+  */
+  const mirror = mirrored ? (
+    <MentionMirror box={boxRef} text={text} mentions={draft.mentions} compose={compose} dim={autoActive} />
+  ) : null;
+  const textarea = (
     <textarea
         ref={boxRef}
         aria-label={label}
@@ -3556,9 +3569,15 @@ function Composer({
           lastCaret.current = node.selectionStart === node.selectionEnd ? node.selectionStart : null;
           setCaret(node.selectionStart);
         }}
-        onCompositionStart={() => setComposing(true)}
+        onCompositionStart={(event) => {
+          setComposing(true);
+          composeStart.current = event.currentTarget.selectionStart;
+          setCompose({ start: composeStart.current, length: 0 });
+        }}
+        onCompositionUpdate={(event) => setCompose({ start: composeStart.current, length: event.data.length })}
         onCompositionEnd={(event) => {
           setComposing(false);
+          setCompose(null);
           setCaret(event.currentTarget.selectionStart);
         }}
         aria-activedescendant={mentionOpen && mentionList[mentionActive] !== undefined ? `mention-${mentionList[mentionActive].key}` : undefined}
@@ -3646,10 +3665,18 @@ function Composer({
               ? (placeholder ?? `${label}…`)
               : `${(placeholder ?? `${label}…`).replace(/…$/, "")}${MENTION_HINT}`
         }
-        className={`w-full resize-none bg-transparent text-[13px] leading-5 text-(color:--c-3f4844) outline-none disabled:cursor-not-allowed disabled:opacity-50${
-          floating ? " shrink-0 overflow-y-auto" : ""
-        }`}
+        // 框里有链接：字由底下那一层镜像画（`MentionMirror`），框自己的字透明、光标照旧看得见，压在镜像上面（`relative`）。字色两样只挂一样（同一属性两个类谁赢看
+        // 样式表里的先后，不看这里的先后）。
+        className={`w-full resize-none bg-transparent text-[13px] leading-5 outline-none disabled:cursor-not-allowed disabled:opacity-50 ${
+          mirrored ? "relative text-transparent caret-(color:--c-3f4844)" : "text-(color:--c-3f4844)"
+        }${floating ? " shrink-0 overflow-y-auto" : ""}`}
       />
+  );
+  const box = (
+    <>
+      {mirror}
+      {textarea}
+    </>
   );
 
   return (

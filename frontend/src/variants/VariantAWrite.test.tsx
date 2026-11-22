@@ -7393,6 +7393,25 @@ describe("输入框里打 @ 引用（F）", () => {
     expect(await sentContextText(calls)).not.toContain("放在结案前夜之后");
   });
 
+  it("框里有链接才挂底下那一层镜像（框的字透明、光标照旧）；镜像和框是兄弟，框的父元素不变；链接删光了镜像就撤、框自己画字", () => {
+    openWriteWithSession();
+    const parentBefore = box().parentElement;
+    expect(document.querySelector("[data-mention-mirror]")).toBeNull();
+    expect(box().className).not.toContain("text-transparent");
+    type("看看@北");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    const mirror = document.querySelector<HTMLElement>("[data-mention-mirror]");
+    expect(mirror).not.toBeNull();
+    expect(mirror!.getAttribute("aria-hidden")).toBe("true");
+    expect(mirror!.querySelector('[data-mirror-link="concept:k4"]')?.textContent).toBe("@北衙");
+    expect(box().className).toContain("text-transparent");
+    expect(box().parentElement).toBe(parentBefore);
+    expect(mirror!.parentElement).toBe(parentBefore);
+    fireEvent.keyDown(box(), { key: "Backspace" });
+    expect(document.querySelector("[data-mention-mirror]")).toBeNull();
+    expect(box().className).not.toContain("text-transparent");
+  });
+
   it("框里的提示后面接一句 @ 的用法", () => {
     openWriteWithSession();
     expect(box()).toHaveAttribute("placeholder", "对这一章说点什么，输入 @ 引用设定或章节…");
