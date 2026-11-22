@@ -19,6 +19,7 @@ export function ConfirmDeleteDialog({
   confirmLabel = "删除",
   tone = "danger",
   busy = false,
+  lines = false,
 }: {
   /** 读屏名（「删除文件夹」「删除笔记」）。 */
   title: string;
@@ -33,6 +34,11 @@ export function ConfirmDeleteDialog({
   tone?: "danger" | "plain";
   /** 确认之后正在做（等它落定）：那颗按不下去，免得连按两下。 */
   busy?: boolean;
+  /**
+   * `message` 里的换行、行首缩进照摆，太长就在框里滚（「全部应用」一次删好几章那一问：标题、删了什么、「会受影响：」下面缩进两格的几行数，
+   * 混着两类分两段，BATCHDELETE 第 0 步）。缺省照旧一段字。
+   */
+  lines?: boolean;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -81,7 +87,10 @@ export function ConfirmDeleteDialog({
         className="w-[420px] max-w-full rounded-2xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) p-6 shadow-2xl outline-none"
         onClick={(event) => event.stopPropagation()}
       >
-        <p id={messageId} className="text-[14px] leading-6 text-(color:--c-3f3934)">
+        <p
+          id={messageId}
+          className={`text-[14px] leading-6 text-(color:--c-3f3934)${lines ? " max-h-[60vh] overflow-y-auto whitespace-pre-wrap" : ""}`}
+        >
           {message}
         </p>
         <div className="mt-5 flex justify-end gap-2">
