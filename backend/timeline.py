@@ -440,31 +440,38 @@ def time_node_impact(package_path: str | Path, time_node_id: str) -> dict[str, i
         }
 
 
+def _delete_time_node_conn(conn: sqlite3.Connection, time_node_id: str, *, tombstone: bool = False) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """在给定的写事务里删一个时间点 / 文件夹（连同子树）：不提交、不 bump revision、不存墓碑（批量删除那一路，单子 order-batch-delete-be）。
+    回（`{"deleted", "cleared"}`，墓碑那一份或 None）。单条口子 `delete_time_node` 调它再 bump、提交、存墓碑，行为不变。"""
+    doomed = time_subtree_ids(conn, time_node_id)
+    tombstone_payload: dict[str, Any] | None = None
+    if tombstone:
+        from .tombstone import capture
+        tombstone_payload = capture(conn, "timePointRemove", time_node_id)
+    cleared = {
+        "planNodes": _referencing_ids(conn, "plan_node", doomed),
+        "textRefs": _referencing_ids(conn, "text_ref", doomed),
+        "chapters": _referencing_ids(conn, "chapter", doomed),
+        "cards": card_ids_referencing_time_nodes(conn, doomed),
+    }
+    root = _node(conn, time_node_id)
+    survivors = [
+        row["id"] for row in _siblings(conn, root["parent_id"]) if row["id"] != time_node_id
+    ]
+    for node_id in doomed:
+        cascade_registry.clear_time_node(conn, node_id)
+    # The self-referencing FK is ON DELETE CASCADE; deleting the root
+    # removes the subtree after every registered reference is cleared.
+    conn.execute("DELETE FROM time_node WHERE id=?", (time_node_id,))
+    _park(conn, survivors)
+    _write_order(conn, root["parent_id"], survivors)
+    return {"deleted": doomed, "cleared": cleared}, tombstone_payload
+
+
 def delete_time_node(package_path: str | Path, time_node_id: str, *, tombstone: bool = False) -> dict[str, Any]:
     tombstone_id: str | None = None
-    tombstone_payload: dict[str, Any] | None = None
     with _write_package(package_path) as conn:
-        doomed = time_subtree_ids(conn, time_node_id)
-        if tombstone:
-            from .tombstone import capture
-            tombstone_payload = capture(conn, "timePointRemove", time_node_id)
-        cleared = {
-            "planNodes": _referencing_ids(conn, "plan_node", doomed),
-            "textRefs": _referencing_ids(conn, "text_ref", doomed),
-            "chapters": _referencing_ids(conn, "chapter", doomed),
-            "cards": card_ids_referencing_time_nodes(conn, doomed),
-        }
-        root = _node(conn, time_node_id)
-        survivors = [
-            row["id"] for row in _siblings(conn, root["parent_id"]) if row["id"] != time_node_id
-        ]
-        for node_id in doomed:
-            cascade_registry.clear_time_node(conn, node_id)
-        # The self-referencing FK is ON DELETE CASCADE; deleting the root
-        # removes the subtree after every registered reference is cleared.
-        conn.execute("DELETE FROM time_node WHERE id=?", (time_node_id,))
-        _park(conn, survivors)
-        _write_order(conn, root["parent_id"], survivors)
+        body, tombstone_payload = _delete_time_node_conn(conn, time_node_id, tombstone=tombstone)
         revision = _bump_revision(conn)
         if tombstone_payload is not None:
             from .collab import _connect
@@ -472,7 +479,7 @@ def delete_time_node(package_path: str | Path, time_node_id: str, *, tombstone: 
             with closed_after(_connect(package_path)) as collab_conn:
                 tombstone_id = save(collab_conn, kind="timePointRemove", target_id=time_node_id, payload=tombstone_payload)
                 collab_conn.commit()
-    result = {"revision": revision, "deleted": doomed, "cleared": cleared}
+    result = {"revision": revision, **body}
     if tombstone_id is not None:
         result["tombstoneId"] = tombstone_id
     return result

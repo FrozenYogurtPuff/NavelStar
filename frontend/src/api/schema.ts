@@ -1780,6 +1780,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/deletions/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Deletion Impact
+         * @description 批量删除的影响面（单子 order-batch-delete-be，PLAN 3.1）：只读。按类合起来的数，每样只数一次（`batch_delete.impact`）；批里已经不在的列在 `missing`。
+         */
+        post: operations["post_deletion_impact_deletions_impact_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deletions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Deletions
+         * @description 作者自己多选删除那一批（PLAN 3.2）：一个事务全写或全不写，墓碑同一个批号。有一样已经不在：409 `changed`，一个字不写，`missing` 是哪几样。
+         *     锁、只读锁定不拦（只管 AI）。
+         */
+        post: operations["post_deletions_deletions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deletions/{batch_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Deletion Batch Restore
+         * @description 整批拿回（PLAN 3.3、5.1）：倒着逐块放回、一个事务。没有这一批 404；拿回过 409 `already_restored`；书变了、哪一块对不上 409 `already_modified`
+         *     （`detail` 人话，整批一个字不写）。
+         */
+        post: operations["post_deletion_batch_restore_deletions__batch_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tombstones/{tombstone_id}/restore": {
         parameters: {
             query?: never;
@@ -1856,6 +1918,27 @@ export interface paths {
         put?: never;
         /** Post Change Items Adopt */
         post: operations["post_change_items_adopt_change_items_adopt_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/change-items/batches/{batch_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Change Item Batch Undo
+         * @description 「撤回这一批」（单子 order-batch-delete-be 第 4 条）：这一趟一起采纳的倒着逐条撤回；撞上撤不回的停在那儿，前面撤回的照旧撤回了（`adopt.undo_batch`）。
+         *     没有这一批 404。
+         */
+        post: operations["post_change_item_batch_undo_change_items_batches__batch_id__undo_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3214,6 +3297,59 @@ export interface components {
             cacheReadTokens: number | null;
         };
         /**
+         * AdoptBatchUndoResponse
+         * @description `POST /change-items/batches/{batchId}/undo`「撤回这一批」：倒着逐条撤回，已经各自撤回过的跳过；撞上撤不回的那一条停在那儿（前面撤回的照旧撤回了）。
+         */
+        AdoptBatchUndoResponse: {
+            /** Batchid */
+            batchId: string;
+            /**
+             * Undone
+             * @description 撤回了的条目 id，照撤的先后（倒着）。
+             */
+            undone: string[];
+            /**
+             * Skipped
+             * @description 已经不是已采纳的（各自撤回过），跳过。
+             */
+            skipped: string[];
+            /**
+             * Stoppedat
+             * @description 停在哪一条（撤不回的那一条）；全撤回了是 null。
+             */
+            stoppedAt: string | null;
+            /**
+             * Code
+             * @description 停下那一条是哪一种撤不回（同单条撤回的 code）；全撤回了是 null。
+             */
+            code: ("missing" | "not_adopted" | "no_application" | "not_on_backend" | "modified" | "locked" | "readonly" | "migration_busy" | "package_switched" | "no_point" | "write_failed" | "record_failed") | null;
+            /**
+             * Why
+             * @description 停下那一条给作者看的那一句；全撤回了是 null。
+             */
+            why: string | null;
+            /**
+             * Reasons
+             * @description 停下那一条哪几样变了（短语，给日志、测试看）。
+             */
+            reasons: string[];
+            /**
+             * Plain
+             * @description reasons 说成的一句人话；没有是 null。
+             */
+            plain: string | null;
+            /**
+             * Revision
+             * @description 走完以后作品的 revision。
+             */
+            revision: number;
+            /**
+             * Historyversionid
+             * @description 这一趟打的「撤回变更前」那个历史点（整批一个）；一条都没走到写回是 null。
+             */
+            historyVersionId: string | null;
+        };
+        /**
          * AdoptBody
          * @description 卡上「应用」那一路（`POST /change-items/adopt`）。前端逐条调，`batch` 给这一趟剩下的那几条（只拿来给「应用变更前」那个点起名字）。
          */
@@ -3235,6 +3371,11 @@ export interface components {
              * @description 这一趟要应用的那几条（从这一条起还没走的）；不给就是 itemIds。
              */
             batch?: string[] | null;
+            /**
+             * Batchid
+             * @description 这一趟一起采纳的批号（单子 order-batch-delete-be）：「全部应用」逐条调时每一次带同一个，「撤回这一批」认它。一次给了好几条又没带，后端自己起一个；单采纳一条不带就不记批。
+             */
+            batchId?: string | null;
         };
         /**
          * AdoptResponse
@@ -3261,6 +3402,11 @@ export interface components {
              * @description 这一趟打的、或沿用的「应用变更前」那个历史点；一条都没走到写书那一步是 null。
              */
             historyVersionId: string | null;
+            /**
+             * Batchid
+             * @description 这一趟一起采纳的批号（请求里带的 batchId；一次给了好几条又没带时后端起的）：「撤回这一批」认它。一条一条单采纳没带是 null。
+             */
+            batchId?: string | null;
         };
         /**
          * AdoptResult
@@ -4037,6 +4183,92 @@ export interface components {
             stopped: true;
             /** Adopted */
             adopted: string[];
+        };
+        /**
+         * BatchDeletionImpactResponse
+         * @description `POST /deletions/impact`：按类合起来的数（只列勾了的那几类，先后同删的先后），外加批里已经不在的那几样。
+         */
+        BatchDeletionImpactResponse: {
+            /** Sections */
+            sections: components["schemas"]["BatchDeletionImpactSection"][];
+            /** Missing */
+            missing: components["schemas"]["BatchDeletionRef"][];
+        };
+        /**
+         * BatchDeletionImpactSection
+         * @description 影响面里的一类：勾了几样（`count`），连带动到什么（`impact`，键同那一类单个删除的影响框；这一批已经带走的不再算，每样只数一次）。
+         */
+        BatchDeletionImpactSection: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "storyLine" | "planNode" | "chapter" | "timePoint" | "relation" | "concept" | "material";
+            /** Count */
+            count: number;
+            /** Impact */
+            impact: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * BatchDeletionRef
+         * @description 批量删除里的一样：哪一类、哪一个。
+         */
+        BatchDeletionRef: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "storyLine" | "planNode" | "chapter" | "timePoint" | "relation" | "concept" | "material";
+            /** Id */
+            id: string;
+        };
+        /**
+         * BatchDeletionResponse
+         * @description `POST /deletions`：一个事务删了一批。`deleted`：每一类删掉的全部 id（这一样连同它连带删掉的，同单个删除回包的 deleted）；`cleared`：引用被清空 /
+         *     跟着删掉的那几样（同单个删除回包的 cleared，按键合起来）；`skipped`：被同一批前面那一样连带删掉、没单另记的那几样。
+         */
+        BatchDeletionResponse: {
+            /** Revision */
+            revision: number;
+            /** Batchid */
+            batchId: string;
+            /** Deleted */
+            deleted: {
+                [key: string]: string[];
+            };
+            /** Cleared */
+            cleared: {
+                [key: string]: string[];
+            };
+            /** Skipped */
+            skipped: components["schemas"]["BatchDeletionRef"][];
+        };
+        /**
+         * BatchDeletionRestoreResponse
+         * @description `POST /deletions/{batchId}/restore`：整批放回（倒着逐块、一个事务）。
+         */
+        BatchDeletionRestoreResponse: {
+            /** Revision */
+            revision: number;
+            /** Batchid */
+            batchId: string;
+            /**
+             * Restored
+             * @description 放回的每一块，照放的先后（倒着）。
+             */
+            restored: components["schemas"]["BatchDeletionRestored"][];
+        };
+        /** BatchDeletionRestored */
+        BatchDeletionRestored: {
+            /**
+             * Kind
+             * @description 放回的那一块是哪一种删除（墓碑的种类，如 chapterRemove）。
+             */
+            kind: string;
+            /** Id */
+            id: string;
         };
         /** Beat */
         Beat: {
@@ -5642,6 +5874,35 @@ export interface components {
             chapters: number;
             /** Cards */
             cards: number;
+        };
+        /**
+         * DeletionBody
+         * @description `POST /deletions`：作者自己多选删除那一批，一个事务全写或全不写。
+         */
+        DeletionBody: {
+            /** Items */
+            items: components["schemas"]["DeletionItem"][];
+        };
+        /**
+         * DeletionImpactBody
+         * @description `POST /deletions/impact`：要删的那几样，可以混好几类。
+         */
+        DeletionImpactBody: {
+            /** Items */
+            items: components["schemas"]["DeletionItem"][];
+        };
+        /**
+         * DeletionItem
+         * @description 批量删除里的一样（单子 order-batch-delete-be）：哪一类、哪一个。
+         */
+        DeletionItem: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "storyLine" | "planNode" | "chapter" | "timePoint" | "relation" | "concept" | "material";
+            /** Id */
+            id: string;
         };
         /** ExportPart */
         ExportPart: {
@@ -8617,6 +8878,11 @@ export interface components {
             restoredAt: string | null;
             /** Dependson */
             dependsOn: components["schemas"]["TimelineDependency"][];
+            /**
+             * Batchid
+             * @description 一批删除合成的那一条（`kind` 是 `batch`）：批号，「拿回」走 `POST /deletions/{batchId}/restore`；单个删除是 null。
+             */
+            batchId?: string | null;
         };
         /**
          * TimelineDependency
@@ -8750,6 +9016,17 @@ export interface components {
             reasons: string[];
             /** Plain */
             plain: string | null;
+            /**
+             * Batchid
+             * @description 这一条是哪一趟一起采纳的（「撤回这一批」认它，单子 order-batch-delete-be）；不在哪一批是 null。
+             */
+            batchId?: string | null;
+            /**
+             * Batchsize
+             * @description 那一批一共几条；不在哪一批是 0。
+             * @default 0
+             */
+            batchSize: number;
         };
         /**
          * UndoResponse
@@ -12695,6 +12972,109 @@ export interface operations {
             };
         };
     };
+    post_deletion_impact_deletions_impact_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeletionImpactBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDeletionImpactResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_deletions_deletions_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeletionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDeletionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_deletion_batch_restore_deletions__batch_id__restore_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDeletionRestoreResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     post_tombstone_restore_tombstones__tombstone_id__restore_post: {
         parameters: {
             query?: {
@@ -12827,6 +13207,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdoptResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_change_item_batch_undo_change_items_batches__batch_id__undo_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdoptBatchUndoResponse"];
                 };
             };
             /** @description Validation Error */

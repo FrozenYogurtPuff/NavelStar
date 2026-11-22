@@ -280,21 +280,27 @@ def story_line_delete_impact(package: str | Path, line_id: str) -> dict[str, int
     return {"textRefs": int(text_refs), "planNodes": int(plan_nodes)}
 
 
+def _delete_story_line_conn(conn: sqlite3.Connection, line_id: str, *, tombstone: bool = False) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """在给定的写事务里删一条故事线（连同它的节点、对应正文）：不提交、不 bump、不存墓碑（批量删除那一路，单子 order-batch-delete-be）。"""
+    _require(conn, "story_line", line_id, "story line")
+    payload = tombstone_more.capture(conn, "storyLineRemove", line_id) if tombstone else None  # 单 31 第一步 ①
+    node_ids = [str(row[0]) for row in conn.execute(
+        "SELECT id FROM plan_node WHERE line_id=? ORDER BY position,id", (line_id,)
+    )]
+    ref_ids = [str(row[0]) for row in conn.execute(
+        "SELECT r.id FROM text_ref r JOIN plan_node n ON n.id=r.node_id "
+        "WHERE n.line_id=? ORDER BY r.position,r.id", (line_id,)
+    )]
+    conn.execute("DELETE FROM story_line WHERE id=?", (line_id,))
+    _set_order(conn, "story_line", "1=1", (), _ordered_ids(conn, "story_line"))
+    return {"deleted": [line_id, *node_ids, *ref_ids]}, payload
+
+
 def delete_story_line(package: str | Path, line_id: str, *, tombstone: bool = False) -> dict[str, Any]:
     with _write_package(package) as conn:
-        _require(conn, "story_line", line_id, "story line")
-        payload = tombstone_more.capture(conn, "storyLineRemove", line_id) if tombstone else None  # 单 31 第一步 ①
-        node_ids = [str(row[0]) for row in conn.execute(
-            "SELECT id FROM plan_node WHERE line_id=? ORDER BY position,id", (line_id,)
-        )]
-        ref_ids = [str(row[0]) for row in conn.execute(
-            "SELECT r.id FROM text_ref r JOIN plan_node n ON n.id=r.node_id "
-            "WHERE n.line_id=? ORDER BY r.position,r.id", (line_id,)
-        )]
-        conn.execute("DELETE FROM story_line WHERE id=?", (line_id,))
-        _set_order(conn, "story_line", "1=1", (), _ordered_ids(conn, "story_line"))
+        body, payload = _delete_story_line_conn(conn, line_id, tombstone=tombstone)
         revision = _bump(conn)
-    return tombstone_more.attach(package, {"revision": revision, "deleted": [line_id, *node_ids, *ref_ids]}, "storyLineRemove", line_id, payload)
+    return tombstone_more.attach(package, {"revision": revision, **body}, "storyLineRemove", line_id, payload)
 
 
 def validate_plan_node_landing(
@@ -441,30 +447,36 @@ def move_plan_node(
     return {"revision": revision}
 
 
+def _delete_plan_node_conn(conn: sqlite3.Connection, node_id: str, *, tombstone: bool = False) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """在给定的写事务里删一个计划节点（连同子树、对应正文）：不提交、不 bump、不存墓碑（批量删除那一路，单子 order-batch-delete-be）。"""
+    node = _require(conn, "plan_node", node_id, "plan node")
+    tombstone_payload: dict[str, Any] | None = None
+    if tombstone:
+        from .tombstone import capture
+        tombstone_payload = capture(conn, "planNodeRemove", node_id)
+    doomed = [str(row[0]) for row in conn.execute(
+        "WITH RECURSIVE doomed(id) AS (SELECT id FROM plan_node WHERE id=? "
+        "UNION ALL SELECT n.id FROM plan_node n JOIN doomed d ON n.parent_id=d.id) "
+        "SELECT id FROM doomed", (node_id,)
+    )]
+    refs = [str(row[0]) for row in conn.execute(
+        "WITH RECURSIVE doomed(id) AS (SELECT id FROM plan_node WHERE id=? "
+        "UNION ALL SELECT n.id FROM plan_node n JOIN doomed d ON n.parent_id=d.id) "
+        "SELECT r.id FROM text_ref r JOIN doomed d ON d.id=r.node_id ORDER BY r.position,r.id",
+        (node_id,),
+    )]
+    conn.execute("DELETE FROM plan_node WHERE id=?", (node_id,))
+    siblings = _ordered_ids(
+        conn, "plan_node", "line_id=? AND parent_id IS ?", (node["line_id"], node["parent_id"])
+    )
+    _set_order(conn, "plan_node", "line_id=? AND parent_id IS ?", (node["line_id"], node["parent_id"]), siblings)
+    return {"deleted": [*doomed, *refs]}, tombstone_payload
+
+
 def delete_plan_node(package: str | Path, node_id: str, *, tombstone: bool = False) -> dict[str, Any]:
     tombstone_id: str | None = None
-    tombstone_payload: dict[str, Any] | None = None
     with _write_package(package) as conn:
-        node = _require(conn, "plan_node", node_id, "plan node")
-        if tombstone:
-            from .tombstone import capture
-            tombstone_payload = capture(conn, "planNodeRemove", node_id)
-        doomed = [str(row[0]) for row in conn.execute(
-            "WITH RECURSIVE doomed(id) AS (SELECT id FROM plan_node WHERE id=? "
-            "UNION ALL SELECT n.id FROM plan_node n JOIN doomed d ON n.parent_id=d.id) "
-            "SELECT id FROM doomed", (node_id,)
-        )]
-        refs = [str(row[0]) for row in conn.execute(
-            "WITH RECURSIVE doomed(id) AS (SELECT id FROM plan_node WHERE id=? "
-            "UNION ALL SELECT n.id FROM plan_node n JOIN doomed d ON n.parent_id=d.id) "
-            "SELECT r.id FROM text_ref r JOIN doomed d ON d.id=r.node_id ORDER BY r.position,r.id",
-            (node_id,),
-        )]
-        conn.execute("DELETE FROM plan_node WHERE id=?", (node_id,))
-        siblings = _ordered_ids(
-            conn, "plan_node", "line_id=? AND parent_id IS ?", (node["line_id"], node["parent_id"])
-        )
-        _set_order(conn, "plan_node", "line_id=? AND parent_id IS ?", (node["line_id"], node["parent_id"]), siblings)
+        body, tombstone_payload = _delete_plan_node_conn(conn, node_id, tombstone=tombstone)
         revision = _bump(conn)
         if tombstone_payload is not None:
             from .collab import _connect
@@ -472,7 +484,7 @@ def delete_plan_node(package: str | Path, node_id: str, *, tombstone: bool = Fal
             with closed_after(_connect(package)) as collab_conn:
                 tombstone_id = save(collab_conn, kind="planNodeRemove", target_id=node_id, payload=tombstone_payload)
                 collab_conn.commit()
-    result = {"revision": revision, "deleted": [*doomed, *refs]}
+    result = {"revision": revision, **body}
     if tombstone_id is not None:
         result["tombstoneId"] = tombstone_id
     return result

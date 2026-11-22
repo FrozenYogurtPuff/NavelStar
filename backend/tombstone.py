@@ -41,6 +41,8 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def ensure_table(conn: sqlite3.Connection) -> None:
+    """建表；老库补上批量删除那两列（单子 order-batch-delete-be）：`batch_id` 同一批删除记同一个、`batch_seq` 是这一批里删的先后（整批拿回时倒着来）。
+    单个删除两格都是 NULL。老书里原有的墓碑只多出两格 NULL，内容一个字不动。"""
     conn.execute(
         """CREATE TABLE IF NOT EXISTS tombstone (
           id TEXT PRIMARY KEY,
@@ -50,14 +52,27 @@ def ensure_table(conn: sqlite3.Connection) -> None:
           payload_json TEXT NOT NULL
         )"""
     )
+    columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(tombstone)")}
+    if "batch_id" not in columns:
+        conn.execute("ALTER TABLE tombstone ADD COLUMN batch_id TEXT")
+    if "batch_seq" not in columns:
+        conn.execute("ALTER TABLE tombstone ADD COLUMN batch_seq INTEGER")
+    conn.execute("CREATE INDEX IF NOT EXISTS tombstone_batch ON tombstone(batch_id, batch_seq)")
 
 
-def save(conn: sqlite3.Connection, *, kind: str, target_id: str, payload: dict[str, Any]) -> str:
+def has_batch_columns(conn: sqlite3.Connection) -> bool:
+    """只读那几处问：这个库的墓碑表有没有批量那两列（老库从来没存过新墓碑就还没有）。表都没有也是 False。不建表、不改表。"""
+    columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(tombstone)")}
+    return "batch_id" in columns and "batch_seq" in columns
+
+
+def save(conn: sqlite3.Connection, *, kind: str, target_id: str, payload: dict[str, Any],
+         batch_id: str | None = None, batch_seq: int | None = None) -> str:
     ensure_table(conn)
     tombstone_id = uuid4().hex
     conn.execute(
-        "INSERT INTO tombstone(id,kind,target_id,created_at,payload_json) VALUES(?,?,?,?,?)",
-        (tombstone_id, kind, target_id, _now(), _json({"v": 1, **payload})),
+        "INSERT INTO tombstone(id,kind,target_id,created_at,payload_json,batch_id,batch_seq) VALUES(?,?,?,?,?,?,?)",
+        (tombstone_id, kind, target_id, _now(), _json({"v": 1, **payload}), batch_id, batch_seq),
     )
     return tombstone_id
 
@@ -79,7 +94,26 @@ def get(package: str, tombstone_id: str) -> dict[str, Any] | None:
     result["payload"] = json.loads(result.pop("payload_json"))
     result["createdAt"] = result.pop("created_at")
     result["targetId"] = result.pop("target_id")
+    # 批量那两列不进回包（`GET /tombstones/{id}` 把这一份原样回出去，多一格回包就变了形，同 `_mark_spent` 头上那一条）；批号另有 `batch_of`。
+    result.pop("batch_id", None)
+    result.pop("batch_seq", None)
     return result
+
+
+def batch_of(package: str, tombstone_id: str) -> str | None:
+    """这一块墓碑是哪一批删除的（单个删除是 None）。只读：表、列都还没有就是 None。"""
+    from .collab import _connect
+
+    with closed_after(_connect(package)) as conn:
+        try:
+            if not has_batch_columns(conn):
+                return None
+            row = conn.execute("SELECT batch_id FROM tombstone WHERE id=?", (tombstone_id,)).fetchone()
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc):
+                return None
+            raise
+    return None if row is None or row[0] is None else str(row[0])
 
 
 # 通用复原口子（`POST /tombstones/{id}/restore`，CONTROL 10-06）认这几种：作者自己删了之后的 ⌘Z，删的时候带 `?tombstone=1`——

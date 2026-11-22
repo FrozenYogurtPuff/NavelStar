@@ -90,23 +90,29 @@ def update_material(package_path: str, material_id: str, changes: dict[str, Any]
     return {"revision": revision}
 
 
+def _delete_material_conn(conn: sqlite3.Connection, material_id: str, *, tombstone: bool = False) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """在给定的写事务里删一份参考资料：不提交、不 bump、不存墓碑（批量删除那一路，单子 order-batch-delete-be）。"""
+    if conn.execute("SELECT 1 FROM material WHERE id = ?", (material_id,)).fetchone() is None:
+        raise NotFoundError("no such material")
+    payload = tombstone_more.capture(conn, "materialRemove", material_id) if tombstone else None  # 单 31 第一步 ①
+    conn.execute("DELETE FROM material WHERE id = ?", (material_id,))
+    survivors = [row[0] for row in conn.execute("SELECT id FROM material ORDER BY position, id")]
+    conn.executemany("UPDATE material SET position = ? WHERE id = ?", [(-1000000000 - i, item) for i, item in enumerate(survivors)])
+    conn.executemany("UPDATE material SET position = ? WHERE id = ?", [(i, item) for i, item in enumerate(survivors)])
+    return {"deleted": [material_id]}, payload
+
+
 def delete_material(package_path: str, material_id: str, *, tombstone: bool = False) -> dict[str, Any]:
     with open_package(package_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
-            if conn.execute("SELECT 1 FROM material WHERE id = ?", (material_id,)).fetchone() is None:
-                raise NotFoundError("no such material")
-            payload = tombstone_more.capture(conn, "materialRemove", material_id) if tombstone else None  # 单 31 第一步 ①
-            conn.execute("DELETE FROM material WHERE id = ?", (material_id,))
-            survivors = [row[0] for row in conn.execute("SELECT id FROM material ORDER BY position, id")]
-            conn.executemany("UPDATE material SET position = ? WHERE id = ?", [(-1000000000 - i, item) for i, item in enumerate(survivors)])
-            conn.executemany("UPDATE material SET position = ? WHERE id = ?", [(i, item) for i, item in enumerate(survivors)])
+            body, payload = _delete_material_conn(conn, material_id, tombstone=tombstone)
             revision = _bump_revision(conn)
             conn.commit()
         except Exception:
             conn.rollback()
             raise
-    return tombstone_more.attach(package_path, {"revision": revision, "deleted": [material_id]}, "materialRemove", material_id, payload)
+    return tombstone_more.attach(package_path, {"revision": revision, **body}, "materialRemove", material_id, payload)
 
 
 def reorder_materials(package_path: str, material_ids: list[str]) -> dict[str, int]:

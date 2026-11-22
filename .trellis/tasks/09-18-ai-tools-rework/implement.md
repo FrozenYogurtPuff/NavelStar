@@ -3521,3 +3521,7 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 前端（fe-batch-0）：一趟里删章 / 删时间点两条以上，开跑前用应用里的确认框（`ConfirmDeleteDialog` 版式）只问一次，点删除照旧逐条采纳（进度、每张卡撤回照旧），取消一条不采；数在本地去重（`batchDeleteAsk.ts`），协作脉络逐章问单章口子相加、没问回来不当 0。顺带：从提议弹出栏问出来的框，点框里不再把整栏收起。后端批量影响面（BATCHDELETE-BE）合了以后换过去。
   - 门槛：fe worker-gate @b60177c 第二遍 PASS（20:38:04 起：pytest 5248、verify 8673 + schema、e2e 956 ✘ 0）；第一遍 6 红全是 19:29 那半分钟 ERR_NETWORK_CHANGED 白屏。刀 6 把咬住。
   - 合入：游离树 merge 出 18372f4（frontend 树 = b60177c、backend 树 = 6926d7f）→ ff。8000、5174 都不用重启。
+- **11-22 合入 `dc8e90d`（批量删除的后端，BATCHDELETE-BE beef8c6 + 合 main）**：作者 11-21 批量删除只问一次 / 按类批量接口 / 整批撤回（「整批一起回来就够」，提议那一路加「撤回这一批」）；作者 11-22「合」——只合、不出包、不推。
+  - 后端（be-batch-delete）：六类删除拆出「在给定事务里删」那一半（单条口子行为不变）；`POST /deletions/impact`（按类去重）、`POST /deletions`（一个事务、墓碑 `batch_id` / `batch_seq`）、`POST /deletions/{batchId}/restore`（倒序整批拿回，对不上带 item）、历史时间线按批合成一条（`history-timeline.json` 加 batchId）、采纳批号 + 「撤回这一批」（`collab-manage.json` undoCheck 加 batchId / batchSize，撞上撤不回的停在那儿回 `stoppedAt`，CONTROL 认）；409 只放原因句。300 章一批：请求 17 KB、影响面 0.012 s、删 0.13 s、拿回 1.45 s、拿回后 1861 行逐行一样。OpenAPI 175 → 179。
+  - 门槛：be worker-gate @beef8c6 PASS（pytest 5266、verify 8642、e2e 952）；CONTROL gate.sh @5e421ab（合 main 6926d7f）第一遍 FAIL 1 条（editor-blank-lines 白屏、trace 92 条 ERR_NETWORK_CHANGED），复跑 PASS（e2e 954）；再合 main 2d484c4（fe 第 0 步，前端只差 schema.ts）出 dc8e90d，CONTROL 在它上面 `npm run verify` 过（vitest 8673、tsc、api:check）。刀 4 把咬住。
+  - 合入：quiet-8000 → 备份 20261122-232457（4 本 integrity ok）→ ff → 在 w5:p9 重起 8000（/work 200、OpenAPI 179、books ALL_OK）。协作库墓碑表下一次存墓碑时补两列、第一次带批号采纳建 adopt_batch_member 表。

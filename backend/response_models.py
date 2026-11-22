@@ -660,6 +660,74 @@ class AdoptResponse(ResponseModel):
     history_version_id: str | None = Field(
         description="这一趟打的、或沿用的「应用变更前」那个历史点；一条都没走到写书那一步是 null。",
     )
+    batch_id: str | None = Field(
+        default=None,
+        description="这一趟一起采纳的批号（请求里带的 batchId；一次给了好几条又没带时后端起的）：「撤回这一批」认它。一条一条单采纳没带是 null。",
+    )
+
+
+class AdoptBatchUndoResponse(ResponseModel):
+    """`POST /change-items/batches/{batchId}/undo`「撤回这一批」：倒着逐条撤回，已经各自撤回过的跳过；撞上撤不回的那一条停在那儿（前面撤回的照旧撤回了）。"""
+
+    batch_id: str
+    undone: list[str] = Field(description="撤回了的条目 id，照撤的先后（倒着）。")
+    skipped: list[str] = Field(description="已经不是已采纳的（各自撤回过），跳过。")
+    stopped_at: str | None = Field(description="停在哪一条（撤不回的那一条）；全撤回了是 null。")
+    code: UndoRefusal | None = Field(description="停下那一条是哪一种撤不回（同单条撤回的 code）；全撤回了是 null。")
+    why: str | None = Field(description="停下那一条给作者看的那一句；全撤回了是 null。")
+    reasons: list[str] = Field(description="停下那一条哪几样变了（短语，给日志、测试看）。")
+    plain: str | None = Field(description="reasons 说成的一句人话；没有是 null。")
+    revision: int = Field(description="走完以后作品的 revision。")
+    history_version_id: str | None = Field(description="这一趟打的「撤回变更前」那个历史点（整批一个）；一条都没走到写回是 null。")
+
+
+BatchDeletionKind = Literal["storyLine", "planNode", "chapter", "timePoint", "relation", "concept", "material"]
+
+
+class BatchDeletionRef(ResponseModel):
+    """批量删除里的一样：哪一类、哪一个。"""
+
+    kind: BatchDeletionKind
+    id: str
+
+
+class BatchDeletionImpactSection(ResponseModel):
+    """影响面里的一类：勾了几样（`count`），连带动到什么（`impact`，键同那一类单个删除的影响框；这一批已经带走的不再算，每样只数一次）。"""
+
+    kind: BatchDeletionKind
+    count: int
+    impact: dict[str, int]
+
+
+class BatchDeletionImpactResponse(ResponseModel):
+    """`POST /deletions/impact`：按类合起来的数（只列勾了的那几类，先后同删的先后），外加批里已经不在的那几样。"""
+
+    sections: list[BatchDeletionImpactSection]
+    missing: list[BatchDeletionRef]
+
+
+class BatchDeletionResponse(ResponseModel):
+    """`POST /deletions`：一个事务删了一批。`deleted`：每一类删掉的全部 id（这一样连同它连带删掉的，同单个删除回包的 deleted）；`cleared`：引用被清空 /
+    跟着删掉的那几样（同单个删除回包的 cleared，按键合起来）；`skipped`：被同一批前面那一样连带删掉、没单另记的那几样。"""
+
+    revision: int
+    batch_id: str
+    deleted: dict[str, list[str]]
+    cleared: dict[str, list[str]]
+    skipped: list[BatchDeletionRef]
+
+
+class BatchDeletionRestored(ResponseModel):
+    kind: str = Field(description="放回的那一块是哪一种删除（墓碑的种类，如 chapterRemove）。")
+    id: str
+
+
+class BatchDeletionRestoreResponse(ResponseModel):
+    """`POST /deletions/{batchId}/restore`：整批放回（倒着逐块、一个事务）。"""
+
+    revision: int
+    batch_id: str
+    restored: list[BatchDeletionRestored] = Field(description="放回的每一块，照放的先后（倒着）。")
 
 
 class UndoResponse(ResponseModel):

@@ -56,8 +56,8 @@
   "undoCheck": {
     "method": "get",
     "path": "/change-items/{item_id}/undo-check",
-    "response": ["canUndo", "code", "why", "reasons", "plain"],
-    "note": "这一条现在撤不撤得回，只问不写（同真点「撤回」那一份判法）。canUndo：true 撤得回；false 撤不回——code / why 同真撤回时回的那一句（modified「已经修改，无法撤回」、no_application、not_adopted、missing、锁着的……），reasons 是哪几样变了、plain 是它们说成的一句人话（「复原不了：……」，没有原因时是 null）；null 是这一类不归后端撤回（code not_on_backend），照卡上原来那一路。已删除那几轮里的提议照样问、照样撤（POST /change-items/{item_id}/undo，adopted_by 规矩照旧）。"
+    "response": ["canUndo", "code", "why", "reasons", "plain", "batchId", "batchSize"],
+    "note": "这一条现在撤不撤得回，只问不写（同真点「撤回」那一份判法）。canUndo：true 撤得回；false 撤不回——code / why 同真撤回时回的那一句（modified「已经修改，无法撤回」、no_application、not_adopted、missing、锁着的……），reasons 是哪几样变了、plain 是它们说成的一句人话（「复原不了：……」，没有原因时是 null）；null 是这一类不归后端撤回（code not_on_backend），照卡上原来那一路。已删除那几轮里的提议照样问、照样撤（POST /change-items/{item_id}/undo，adopted_by 规矩照旧）。batchId / batchSize（单子 order-batch-delete-be）：这一条是哪一趟一起采纳的、那一趟一共几条；不在哪一批是 null / 0。batchId 不为 null 且 batchSize 大于 1 就摆「撤回这一批」（POST /change-items/batches/{batchId}/undo）。"
   },
   "openThread": "GET /agent/open-thread（单 32）：记着的那一条已删除 / 已归档 → 回 {kind: list}。",
   "migration": "协作库只加三列、不升版本号：thread.status（缺省 shown）、thread.status_at、round.deleted_at。老库打开时补上，原有的对话、轮次都是显示中；上线之前真删掉的库里本来就没有，不显示。",

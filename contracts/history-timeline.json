@@ -53,7 +53,8 @@
       "restorable",
       "why",
       "restoredAt",
-      "dependsOn"
+      "dependsOn",
+      "batchId"
     ],
     "carried": [
       "kind",
