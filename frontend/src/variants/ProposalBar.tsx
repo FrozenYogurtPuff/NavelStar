@@ -93,6 +93,11 @@ export function ProposalBar() {
     const onClick = (event: MouseEvent) => {
       const target = event.target instanceof Node ? event.target : null;
       if (target === null || shellRef.current?.contains(target)) return;
+      /*
+        点在盖住整页的确认框里（`ConfirmDeleteDialog`，挂在 body 上）不算点外面：「全部应用」一次删好几章那一问（BATCHDELETE 第 0 步）就是从这一栏问出来的，
+        点「删除」「取消」把这一栏收了，「正在应用 3 / 108」、停下那一句（「已取消」）都看不见了。~~浏览器的 `window.confirm`~~ 不落 DOM 点击，从前碰不到这一下。
+      */
+      if (target instanceof Element && target.closest("[data-confirm-delete]") !== null) return;
       setOpen(false);
     };
     document.addEventListener("click", onClick, true);

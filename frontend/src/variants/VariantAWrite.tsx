@@ -111,6 +111,7 @@ import type { PlanNode, Volume } from "../types";
 import type { Surface } from "../types";
 import { chapterOrderAfterDrop, chapterPlanNodeLabel, chapterPlanNodes, planNodesAnchoredAtBeat } from "../model";
 import { timeDeleteConfirmText, timeDeleteImpact } from "../timeDelete";
+import { batchDeleteMessage, chapterBatchThreads } from "../batchDeleteAsk";
 import { invertedAfterMove } from "../timeMove";
 import { noteFolderTitle } from "../noteFolders";
 import { LAYER } from "../layers";
@@ -4703,6 +4704,26 @@ function ChangeListTab({
     setAskingDrop(null);
     askingDrop.settle(ok);
   };
+  /*
+    「全部应用」里一次删好几章 / 好几个时间点只问一次（BATCHDELETE 第 0 步，`remote.gateMany`、`batchDeleteAsk.ts`）：一个应用里的确认框
+    （~~`window.confirm`~~：108 章的名字和几段数排不下、也截不到图）。上一问还悬着又来一问：上一个结成「取消」（同 `askingDrop`）。
+  */
+  const [askingBatch, setAskingBatch] = useState<{ message: string; settle: (ok: boolean) => void } | null>(null);
+  const askBatchOf = useCallback(
+    (message: string) =>
+      new Promise<boolean>((settle) => {
+        setAskingBatch((held) => {
+          held?.settle(false);
+          return { message, settle };
+        });
+      }),
+    [],
+  );
+  const answerBatch = (ok: boolean) => {
+    if (askingBatch === null) return;
+    setAskingBatch(null);
+    askingBatch.settle(ok);
+  };
   /**
    * 替 AI 按的那只手（`by === "ai"`，`decide_proposals`、全自动替身）碰上换字段表 / 节点模板：不替作者确认（合同 `aiHand`）。先把压着的那几笔推出去、等它们落定
    * （后端是对着盘上那一份算的），再问按现在的书会不会清掉值；会就回 `needs_author`（`aiDropWhy`），一笔不发。问不到就照样不带 `dropValues` 发——会清值的话
@@ -6043,6 +6064,16 @@ function ChangeListTab({
           const impact = await fetchChapterDeleteImpact(apply.id);
           return confirmDeleteChapter(modelChapterLabel(session.planWork, apply.id), impact.ok ? impact.value : null);
         },
+        /*
+          一趟里要问的有两条以上（BATCHDELETE 第 0 步）：开跑之前一个框问完。对应正文、计划节点、节拍按这一份书去重数，协作脉络逐章问单章那个口子加起来
+          （`batchDeleteAsk.ts`）。点了「删除」照旧逐条采纳，问过的那几条不再走上面那一个框。
+        */
+        gateMany: async (asked, others) => {
+          const chapters = asked.flatMap((apply) => (apply.to === "chapterRemove" ? [apply.id] : []));
+          const timeNodes = asked.flatMap((apply) => (apply.to === "timePointRemove" ? [apply.id] : []));
+          const threads = chapters.length === 0 ? 0 : await chapterBatchThreads(chapters);
+          return askBatchOf(batchDeleteMessage(session.planWork, { chapters, timeNodes, others }, threads));
+        },
       }}
       // AI、全自动替身让后端采纳成了的那几条：接书之前就照已采纳画，不等清单重读（见 `Session.adoptedAhead`）。
       adoptedAhead={session.adoptedAhead}
@@ -6093,6 +6124,15 @@ function ChangeListTab({
         message={askingDrop.message}
         onCancel={() => answerDrop(false)}
         onConfirm={() => answerDrop(true)}
+      />
+    )}
+    {askingBatch !== null && (
+      <ConfirmDeleteDialog
+        title="一起删除"
+        message={askingBatch.message}
+        lines
+        onCancel={() => answerBatch(false)}
+        onConfirm={() => answerBatch(true)}
       />
     )}
     </>

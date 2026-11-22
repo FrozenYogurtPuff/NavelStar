@@ -3517,3 +3517,7 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 后端（be-gemini-transform）：`settings.py` `is_gemini_model`（末段以 gemini / gemma 开头）→ `profile_for` 用 `merge_profile(provider.model_profile(name), ModelProfile(json_schema_transformer=GoogleOpenAPISchemaTransformer))`；别家 `None`（逐字节同改前，测试钉住）。已知风险：`propose_story_line.template` 三支联合仍是 anyOf、无最外层 type，Gemini 收不收没证（报告建议撞了再定）；已知代价：`propose_card` / `propose_relation` / `propose_plan_node` 的 `fields`、`offer_directions` 的 `directions` 每项在 Gemini 那一路是空对象。
   - 门槛：be worker-gate @e57f11c 第一遍 FAIL 1 条（skills.spec 205 白屏、trace 里 24 条 ERR_NETWORK_CHANGED），复跑 PASS（23:56:21 起：pytest 5271 覆盖闸过、verify 8642 + schema、e2e 951 ✘ 0）。刀 2 把咬住。
   - 合入：游离树 merge 出 1b18c0d（backend 树 = e57f11c、frontend 树 = b2179e7）→ quiet-8000 → 备份 20261122-184618（4 本 integrity ok）→ ff → 重启 8000（/work 200、OpenAPI 175、books ALL_OK、history 照旧）。
+- **11-22 合入 `18372f4`（「全部应用」里删好几章 / 时间点只问一次，BATCHDELETE 第 0 步「先止痛」，fe-batch-0 b60177c + 合 main 6926d7f）**：作者 11-21「批量应用删除时……每一章都是单独一个对话框」；看截图选「可以合」——只合、不出包、不推。只改前端。
+  - 前端（fe-batch-0）：一趟里删章 / 删时间点两条以上，开跑前用应用里的确认框（`ConfirmDeleteDialog` 版式）只问一次，点删除照旧逐条采纳（进度、每张卡撤回照旧），取消一条不采；数在本地去重（`batchDeleteAsk.ts`），协作脉络逐章问单章口子相加、没问回来不当 0。顺带：从提议弹出栏问出来的框，点框里不再把整栏收起。后端批量影响面（BATCHDELETE-BE）合了以后换过去。
+  - 门槛：fe worker-gate @b60177c 第二遍 PASS（20:38:04 起：pytest 5248、verify 8673 + schema、e2e 956 ✘ 0）；第一遍 6 红全是 19:29 那半分钟 ERR_NETWORK_CHANGED 白屏。刀 6 把咬住。
+  - 合入：游离树 merge 出 18372f4（frontend 树 = b60177c、backend 树 = 6926d7f）→ ff。8000、5174 都不用重启。
