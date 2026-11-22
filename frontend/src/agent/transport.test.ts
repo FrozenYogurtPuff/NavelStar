@@ -117,6 +117,21 @@ describe("请求真正带出去的东西", () => {
     expect(JSON.parse(String(capture[0].body)).forwardedProps.derivedFromItemId).toBe("item-1");
   });
 
+  it("@ 点名的几样走 forwardedProps.mentions（只交合同那五格）；没点名整格不带（作者 11-21，单子 order-mention-link）", async () => {
+    const capture: RequestInit[] = [];
+    const base = { threadId: "chapter:c1", focus: FOCUS, nowTimeId: null, contextText: "", includeRecap: true };
+    const once = { derivedFromItemId: null, direction: null, forcedSkillIds: [], quote: null };
+    const named = { kind: "concept" as const, targetId: "k4", label: "北衙", start: 2, end: 5 };
+    // 多一格框里才用的（key 之类）也不带出去。
+    await runOnce({ ...base, once: { ...once, mentions: [{ ...named, key: "m1" } as typeof named] } }, capture);
+    await runOnce({ ...base, once: { ...once, mentions: [] } }, capture);
+    await runOnce({ ...base, once }, capture);
+    const sent = capture.map((init) => JSON.parse(String(init.body)).forwardedProps);
+    expect(sent[0].mentions).toEqual([named]);
+    expect("mentions" in sent[1]).toBe(false);
+    expect("mentions" in sent[2]).toBe(false);
+  });
+
   it("作者点了一个方向：那一条的 id 走 forwardedProps.chosenDirectionId", async () => {
     // 同 `derivedFromItemId`：走错通道不报错——这一轮照样有回答，只是模型不知道作者
     // 选了哪个方向，于是它自己挑一个写，而屏幕上看不出差别。

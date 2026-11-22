@@ -964,6 +964,12 @@ export type Session = {
    * 跳去故事计划 / 世界观页时浮窗照样在（~~跟着创作页卸掉，回创作页再出来~~——作者 09-29 要浮窗跨页，那一层挪到了三页外面）。
    */
   revealCard: (card: CardRef) => void;
+  /**
+   * 打开一张笔记（协作气泡里 @ 笔记那个链接，作者 11-21，单子 order-mention-link）。笔记只在浮窗里、卡片模板没有 `reveal`（补了浮窗笔记卡上会多一颗
+   * 「跳转 ↗」），所以单开这一个口子：走 live 落点那一条去法的笔记那一支（`landAt` 的 `notes`，`revealInFloat`）——浮窗摆到眼前，那一张开着就切过去、
+   * 没开就在最上面那个窗口新开一页。笔记不在了什么都不做。
+   */
+  openNote: (noteId: string) => void;
   /** 跳到了、滚过了。消费者吃掉这一号之后调它，跟 `clearWritingTarget` 同一个意思。 */
   clearOutlineTarget: () => void;
   /** 改一段卷纲 / 章纲。空串就是「还没写」。 */
@@ -10595,6 +10601,10 @@ function SessionState({
         // 浮窗卡上的「在主界面打开 ↗」：借的是 live 落点那一条去法（`landAt`）。~~在 `landAt` 之前问 `authorTurn`~~（10-15 拿掉了）。
         if (where.to === "outline") openOutline({ scope: where.scope, id: where.id });
         else landAt(where.place);
+      },
+      openNote: (noteId) => {
+        if (!notesRef.current.some((note) => note.id === noteId)) return;
+        landAt({ page: "notes", noteId, folderId: null });
       },
       setOutlineText,
       flushOutlineWrites: queue.flush,

@@ -7156,46 +7156,191 @@ describe("本章总览（只读的一页）", () => {
 
 /*
   输入框里打 @ 引用设定卡、章节、节点（作者 11-14 批，单子 order-collab-layout-abcf · F；`atMention.ts`、`Composer`、`MentionMenu`）：选中 = 在上下文清单里手动加了它
-  （同一个 `ContextAddition`、同一条 `addContextEntry`），框里那截「@…」收掉，上面那排多一枚它的名字带 ×；Esc 关、字留着；输入法拼字时不弹、不接键。
+  （同一个 `ContextAddition`、同一条 `addContextEntry`），上面那排多一枚它的名字带 ×；Esc 关、字留着；输入法拼字时不弹、不接键。
+  ~~框里那截「@…」收掉~~——作者 11-21（单子 order-mention-link，`mentionLinks.ts`）：换成「@名字」留在原位当链接（整块、跟着字挪、自己一摞撤销），删了链接清单
+  那一条只在「这一下加进来、没动过」时跟着拿掉；已经在清单里的照样能选、排到后面；发出去带位置表，气泡里画成链接、点了打开。
 */
 describe("输入框里打 @ 引用（F）", () => {
   const box = () => screen.getByLabelText("对这一章说点什么") as HTMLTextAreaElement;
   const menu = () => screen.queryByRole("listbox", { name: "引用到上下文" });
   const type = (value: string) => fireEvent.change(box(), { target: { value } });
+  /**
+   * 改完以后光标停在 `caret`（真浏览器里插字、删字光标就停在改动那一处；jsdom 的 `fireEvent.change` 把光标丢到末尾，框认改动在哪就认错了）。
+   * 走原生 setter 换字（绕开 React 自己记的那一份，不然它当字没变、不派 onChange），摆好光标再派 change。
+   */
+  const typeAt = (value: string, caret: number) => {
+    const node = box();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(node, value);
+    node.setSelectionRange(caret, caret);
+    fireEvent.change(node);
+  };
   const pinnedChip = (id: string) => document.querySelector<HTMLElement>(`[data-context-pinned="${id}"]`);
 
-  it("打「@北」弹选单、北衙在最前；回车选中：清单里手动加了这张卡、框里那截 @ 收掉、上面那排多一枚「北衙 ×」，点 × 移除", () => {
+  it("打「@北」弹选单、北衙在最前；回车选中：清单里手动加了这张卡、框里留「@北衙」、上面那排多一枚「北衙 ×」，点 × 移除（链接照留）", () => {
     const session = openWriteWithSession();
     type("看看@北");
     expect(menu()).not.toBeNull();
     expect(within(menu()!).getAllByRole("option")[0]).toHaveTextContent("北衙");
     fireEvent.keyDown(box(), { key: "Enter" });
     expect(menu()).toBeNull();
-    expect(box().value).toBe("看看");
+    // ~~框里那截 @ 收掉（`"看看"`）~~——作者 11-21：换成全名留着，光标在链接后面；贴着链接后面不再弹选单。
+    expect(box().value).toBe("看看@北衙");
+    expect(box().selectionStart).toBe(5);
     expect(session().contextAdditions).toContainEqual({ id: "card:k4", section: "setting" });
     expect(pinnedChip("card:k4")).toHaveTextContent("北衙");
     fireEvent.click(within(pinnedChip("card:k4")!).getByRole("button", { name: "从上下文移除「北衙」" }));
     expect(session().contextAdditions).toEqual([]);
     expect(pinnedChip("card:k4")).toBeNull();
+    // 点 × 不碰框里的链接（它是字的一部分）。
+    expect(box().value).toBe("看看@北衙");
   });
 
-  it("↓ 挪到下一行再回车选它；鼠标点一行也是选；已经加过的那一行写「已添加」、挑不动", () => {
+  it("↓ 挪到下一行再回车选它；鼠标点一行也是选；每一行前面一颗分类图标；已经加过的照样能选（排到这一类后面、写「已添加」），选了只多一个链接、清单不重复加", () => {
     const session = openWriteWithSession();
     type("@青绫");
     const options = () => within(menu()!).getAllByRole("option");
+    for (const one of options()) expect(one.querySelector('[aria-hidden="true"]')).not.toBeNull();
     const second = options()[1].getAttribute("data-mention-option");
     fireEvent.keyDown(box(), { key: "ArrowDown" });
     expect(options()[1]).toHaveAttribute("aria-selected", "true");
     fireEvent.keyDown(box(), { key: "Enter" });
     expect(session().contextAdditions).toHaveLength(1);
-    type("@青绫");
+    const linked = box().value;
+    type(`${linked}和@青绫`);
+    // ~~挑不动（`aria-disabled`）~~：照样列着、能选，排到这一类最后，后面写「已添加」。
     const taken = options().find((one) => one.getAttribute("data-mention-option") === second)!;
-    expect(taken).toHaveAttribute("aria-disabled", "true");
+    expect(taken).not.toHaveAttribute("aria-disabled");
     expect(taken).toHaveTextContent("已添加");
+    const sameGroup = options().filter((one) => one.getAttribute("data-mention-option")!.split(":")[0] === second!.split(":")[0]);
+    expect(sameGroup.at(-1)).toBe(taken);
     fireEvent.click(taken);
     expect(session().contextAdditions).toHaveLength(1);
-    fireEvent.click(options().find((one) => one.getAttribute("aria-disabled") !== "true")!);
+    expect(box().value.split("@").length - 1).toBe(2);
+    type(`${box().value}和@青绫`);
+    fireEvent.click(options().find((one) => !one.hasAttribute("data-mention-taken"))!);
     expect(session().contextAdditions).toHaveLength(2);
+  });
+
+  it("退格整块删链接：这一下加进来、没动过的那一条跟着从清单拿掉；⌘Z 带回链接、清单照原样加回去（带默认那几刻）；⇧⌘Z 再删", () => {
+    const session = openWriteWithSession();
+    type("看看@北");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    const seeded = session().contextOverrides["card:k4"];
+    expect(session().contextAdditions).toContainEqual({ id: "card:k4", section: "setting" });
+    box().setSelectionRange(5, 5);
+    fireEvent.keyDown(box(), { key: "Backspace" });
+    expect(box().value).toBe("看看");
+    expect(session().contextAdditions).toEqual([]);
+    expect(pinnedChip("card:k4")).toBeNull();
+    fireEvent.keyDown(box(), { key: "z", metaKey: true });
+    expect(box().value).toBe("看看@北衙");
+    expect(session().contextAdditions).toContainEqual({ id: "card:k4", section: "setting" });
+    expect(session().contextOverrides["card:k4"]).toEqual(seeded);
+    fireEvent.keyDown(box(), { key: "z", metaKey: true, shiftKey: true });
+    expect(box().value).toBe("看看");
+    expect(session().contextAdditions).toEqual([]);
+    // 链接开头按 Delete 同样整块删。
+    fireEvent.keyDown(box(), { key: "z", metaKey: true });
+    box().setSelectionRange(2, 2);
+    fireEvent.keyDown(box(), { key: "Delete" });
+    expect(box().value).toBe("看看");
+  });
+
+  it("删了链接、清单那一条不跟着拿掉的几种：本来就手动加过的；加进来以后改过时刻的；框里还有别的链接指着它的", () => {
+    const session = openWriteWithSession();
+    // 先手动加过（同「＋ 添加」那一路），再 @：链接不是它加的。
+    act(() => session().addContextEntry({ id: "card:k4", section: "setting" }));
+    type("@北");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    fireEvent.keyDown(box(), { key: "Backspace" });
+    expect(box().value).toBe("");
+    expect(session().contextAdditions).toContainEqual({ id: "card:k4", section: "setting" });
+    act(() => session().removeContextEntry("card:k4"));
+    // 加进来以后改过时刻。
+    type("@北");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    act(() => session().setContextMoments("card:k4", [null]));
+    fireEvent.keyDown(box(), { key: "Backspace" });
+    expect(session().contextAdditions).toContainEqual({ id: "card:k4", section: "setting" });
+    act(() => session().removeContextEntry("card:k4"));
+    // 同一句里 @ 两次：删一个、清单还在；两个都删了才拿掉（「加进来的」交给留下的那一个）。
+    type("@北");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    type(`${box().value}和@北`);
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(box().value).toBe("@北衙和@北衙");
+    box().setSelectionRange(3, 3);
+    fireEvent.keyDown(box(), { key: "Backspace" });
+    expect(box().value).toBe("和@北衙");
+    expect(session().contextAdditions).toContainEqual({ id: "card:k4", section: "setting" });
+    box().setSelectionRange(4, 4);
+    fireEvent.keyDown(box(), { key: "Backspace" });
+    expect(box().value).toBe("和");
+    expect(session().contextAdditions).toEqual([]);
+  });
+
+  it("光标落不进链接中间：点进去推到近的那一头、方向键从左边进来推到末尾；选区一头落进去扩到整块；链接前面插字链接跟着挪、贴着后面打字不弹选单", () => {
+    openWriteWithSession();
+    type("看看@北");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(box().value).toBe("看看@北衙");
+    // React 的 onSelect 不认原生 select 事件：框有焦点时 mouseup / keyup 那一下比选区变没变（同浏览器里 selectionchange 那一路）。
+    box().focus();
+    const click = (start: number, end = start) => {
+      fireEvent.mouseDown(box());
+      box().setSelectionRange(start, end);
+      fireEvent.mouseUp(box());
+      return [box().selectionStart, box().selectionEnd];
+    };
+    const arrow = (at: number) => {
+      box().setSelectionRange(at, at);
+      fireEvent.keyUp(box(), { key: "ArrowRight" });
+      return [box().selectionStart, box().selectionEnd];
+    };
+    expect(click(3)).toEqual([2, 2]);
+    expect(click(4)).toEqual([5, 5]);
+    click(2);
+    expect(arrow(3)).toEqual([5, 5]);
+    expect(click(0, 3)).toEqual([0, 5]);
+    // 链接前面插字：链接跟着挪，删的时候照样整块删。
+    typeAt("先看看@北衙", 1);
+    box().setSelectionRange(6, 6);
+    fireEvent.keyDown(box(), { key: "Backspace" });
+    expect(box().value).toBe("先看看");
+    fireEvent.keyDown(box(), { key: "z", metaKey: true });
+    type("先看看@北衙看");
+    expect(menu()).toBeNull();
+  });
+
+  it("发出去：请求里带 mentions（trim 以后的下标）、开场清单里有它；气泡里画成带图标的链接（不画 @），点了打开北衙那张卡；复制照旧是原字", async () => {
+    const calls = stubChangeList([]);
+    const session = openWriteWithSession();
+    type("  看看@北");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    type(`${box().value}那边  `);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "发送" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const last = calls.filter((call) => call.url.includes("/agent/chat") && call.body !== null).at(-1)!;
+    const forwarded = (last.body as { forwardedProps: Record<string, unknown>; messages: { role: string; content: unknown }[] }).forwardedProps;
+    const said = (last.body as { messages: { role: string; content: unknown }[] }).messages.at(-1)!.content;
+    expect(said).toBe("看看@北衙那边");
+    expect(forwarded.mentions).toEqual([{ kind: "concept", targetId: "k4", label: "北衙", start: 2, end: 5 }]);
+    expect(String(forwarded.contextText)).toContain("k4");
+    expect(box().value).toBe("");
+    const link = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-mention-link="concept:k4"]');
+      if (found === null) throw new Error("气泡里还没有链接");
+      return found;
+    });
+    expect(link.tagName).toBe("BUTTON");
+    expect(link.textContent).toContain("北衙");
+    expect(link.textContent).not.toContain("@");
+    expect(link.closest("[data-user-bubble]")?.textContent).toContain("看看");
+    fireEvent.click(link);
+    expect(session().conceptId).toBe("k4");
+    expect(session().page).toBe("world");
   });
 
   it("Esc 关选单，框里的字原样留着；接着打也不再弹，再打一个 @ 才弹", () => {
@@ -7236,7 +7381,14 @@ describe("输入框里打 @ 引用（F）", () => {
     type("@当众");
     fireEvent.keyDown(box(), { key: "Enter" });
     expect(pinnedChip("plan:n6")).not.toBeNull();
-    expect(await sentContextText(calls)).toContain("放在结案前夜之后");
+    // 接着链接后面打字发出去（~~整框换成另一句~~：那是把链接删了，作者 11-21 起这一下加进来的那一条跟着拿掉）。
+    type(`${box().value}这一段放哪`);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "发送" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const sent = calls.filter((call) => call.url.includes("/agent/chat") && call.body !== null).at(-1)!;
+    expect(String((sent.body as { forwardedProps: { contextText?: unknown } }).forwardedProps.contextText)).toContain("放在结案前夜之后");
     fireEvent.click(within(pinnedChip("plan:n6")!).getByRole("button", { name: /^从上下文移除/ }));
     expect(await sentContextText(calls)).not.toContain("放在结案前夜之后");
   });
