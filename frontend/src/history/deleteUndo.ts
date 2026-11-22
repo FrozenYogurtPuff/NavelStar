@@ -95,3 +95,13 @@ export const undoneLine = (label: string): string => `已撤回删除「${label}
 export const notDeletedLine = (label: string): string => `删除「${label}」保存失败，内容仍在。`;
 /** 撤回失败那一句的前缀（同 `timeline.ts` 的 `RESTORE_FAILED`，后面接 `actionFailedLine` 那一句原因）。 */
 export const UNDO_FAILED = "撤回删除失败：";
+
+/**
+ * 底下那一行出来多久自己收（作者 11-21「最下侧的删除后toast大概5秒后消失」；口径 CONTROL 定，单子 `orders/order-undo-toast.md`）。
+ * 收 = 点 ×：这一叠一起放下，⌘Z 不再撤这一笔；要拿回去走「历史」里删除那一栏。
+ * - 鼠标停在那一行上、键盘焦点在那一行里：不计时，离开后重新数；
+ * - 又删了一样、「已撤回删除「X」」出来：都重新数；撤回进行中不收；
+ * - **撤回失败、被拦、删除没存上那几句不自己收**，等作者点 ×（CONTROL 11-21 定，单子「交活回复」；同设置面板 `SAVED_NOTICE_MS` 那条规矩）：
+ *   一句自己消失的报错，作者回头看到的是一块空白，会读成撤回成了。~~失败那一句同样 5 秒后收~~。
+ */
+export const DELETE_UNDO_DISMISS_MS = 5000;

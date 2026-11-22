@@ -53,6 +53,24 @@ async function api(world: World, method: string, route: string, body?: unknown):
 
 const acceptDialogs = (page: Page) => page.on("dialog", (dialog) => void dialog.accept());
 const undoBar = (page: Page): Locator => page.locator("[data-delete-undo]");
+/** 删完底下那一行 5 秒后自己收（作者 11-21）：后面还要点「撤回删除」的那两条，先把指针停在那一行的字上（停着不收）。 */
+const holdUndoBar = (page: Page) => undoBar(page).locator("[data-delete-undo-note]").hover();
+/**
+ * 撤回失败那一句不自己收（CONTROL 11-21，单子 order-undo-toast「交活回复」；~~同样 5 秒后收~~）：指针挪开、焦点离开这一行，在页面里过 6 秒，那一句还在。
+ * 时间在页面里量（`performance.now()`），同 undo-toast.spec。
+ */
+async function failureStays(page: Page, text: string) {
+  await page.mouse.move(2, 2);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const since = await page.evaluate(() => performance.now());
+  await page.waitForFunction((start) => performance.now() - start >= 6_000, since, { timeout: 20_000 });
+  await expect(undoBar(page).locator("[data-delete-undo-note]")).toHaveText(text);
+}
+/** 点 × 才没（这一叠一起放下）。 */
+async function closeUndoBar(page: Page) {
+  await undoBar(page).getByRole("button", { name: "关闭" }).click();
+  await expect(undoBar(page)).toHaveCount(0);
+}
 
 async function openWrite(page: Page) {
   await page.goto("/");
@@ -99,15 +117,18 @@ test("同一个 409，时间线「撤回删除」：撤回删除失败：{后端
   await shoot(page.locator("[data-workbench]"), "1-409-timeline.png");
 });
 
-test("同一个 409，删完底下那一条「撤回删除」：撤回删除失败：{后端那一句原因}", async ({ page, world }) => {
+test("同一个 409，删完底下那一条「撤回删除」：撤回删除失败：{后端那一句原因}；这一句不自己收（过 6 秒还在），点 × 才没", async ({ page, world }) => {
   acceptDialogs(page);
   await openWrite(page);
   await deleteChapterInTree(page, "c2");
+  await holdUndoBar(page);
   await expect.poll(async () => ((await api(world, "GET", "/work")) as { chapters: { id: string }[] }).chapters.some((one) => one.id === "c2")).toBe(false);
   await failRestore(page, CONFLICT("already_modified", SENTENCE));
   await undoBar(page).getByRole("button", { name: "撤回删除「第2章 名册」", exact: true }).click();
   await expect(undoBar(page).locator("[data-delete-undo-note]")).toHaveText(`撤回删除失败：${SENTENCE}`);
+  await failureStays(page, `撤回删除失败：${SENTENCE}`);
   await shoot(undoBar(page), "2-409-undo-bar.png");
+  await closeUndoBar(page);
 });
 
 test("同一个 409，「只恢复当前项」：恢复失败：{后端那一句原因}", async ({ page, world }) => {
@@ -175,17 +196,20 @@ test("牵连没勾全（409 needs_more）：恢复失败：{后端那一句原�
   await expect(dialog.locator("[data-take-back-note]")).not.toContainText("恢复失败：恢复失败：");
 });
 
-test("撤回时那一条删除记录已经不在了（404）：撤回删除失败：{后端那一句}", async ({ page, world }) => {
+test("撤回时那一条删除记录已经不在了（404）：撤回删除失败：{后端那一句}；这一句不自己收（过 6 秒还在），点 × 才没", async ({ page, world }) => {
   acceptDialogs(page);
   await openWrite(page);
   await deleteChapterInTree(page, "c2");
+  await holdUndoBar(page);
   await expect.poll(async () => ((await api(world, "GET", "/work")) as { chapters: { id: string }[] }).chapters.some((one) => one.id === "c2")).toBe(false);
   await failRestore(page, { status: 404, contentType: "application/json", body: JSON.stringify({ error: "not_found", detail: GONE_SENTENCE }) });
   await undoBar(page).getByRole("button", { name: "撤回删除「第2章 名册」", exact: true }).click();
   const note = undoBar(page).locator("[data-delete-undo-note]");
   await expect(note).toHaveText(`撤回删除失败：${GONE_SENTENCE}`);
   await expect(note).not.toContainText("墓碑");
+  await failureStays(page, `撤回删除失败：${GONE_SENTENCE}`);
   await shoot(undoBar(page), "4-404-undo-bar.png");
+  await closeUndoBar(page);
 });
 
 /*
