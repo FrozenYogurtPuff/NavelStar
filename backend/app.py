@@ -1029,7 +1029,8 @@ class TimelineDeletion(ResponseModel):
 
 
 class HistoryTimeline(ResponseModel):
-    """按时间倒排（新的在前）。`next_before`：还有更早的，下一页带 `before=<它>`；没有了是空。"""
+    """按 (时刻, 条目类型, id) 倒排（新的在前；同一毫秒的几条先后固定，EXP-BATCH45 第 2 条）。`next_before`：还有更早的，下一页带
+    `before=<它>`（不透明的字串，原样带回）；没有了是空。"""
 
     entries: list[Annotated[TimelineSnapshot | TimelineDeletion, Field(discriminator="type")]]
     next_before: str | None
@@ -3687,13 +3688,16 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def get_history_timeline(
         show: Literal["all", "deleted", "manual"] = "all",
         q: str | None = None,
-        before: str | None = None,
+        before: Annotated[str | None, Query(description="往前翻页：上一页回包的 nextBefore，原样带回（不透明的字串，不是时刻）")] = None,
         limit: Annotated[int, Query(ge=1, le=500)] = 100,
         package: str | None = None,
     ) -> dict[str, Any]:
-        from .history_timeline import timeline
+        from .history_timeline import BadCursor, timeline
 
-        return timeline(str(selected_package(package)), show=show, q=q, before=before, limit=limit)
+        try:
+            return timeline(str(selected_package(package)), show=show, q=q, before=before, limit=limit)
+        except BadCursor as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.get("/history/current", response_model=None, responses={200: {"model": HistoryCurrent}})
     def get_history_current(package: str | None = None) -> dict[str, Any]:

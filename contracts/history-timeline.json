@@ -29,7 +29,7 @@
     "query": {
       "show": "all（缺省）/ deleted（只看删除）/ manual（只看手动保存）",
       "q": "按名字搜：存档的标签、删除的名字和连带删掉的名字（子串）",
-      "before": "往前翻页：上一页回包的 nextBefore",
+      "before": "往前翻页：上一页回包的 nextBefore，原样带回。不透明的字串（EXP-BATCH45 第 2 条起不再是时刻）；不是这里发出去的回 422「翻页位置认不出来，请从头加载。」",
       "limit": "一页几条，缺省 100，最多 500"
     },
     "response": [
@@ -66,7 +66,7 @@
       "threadId",
       "threadTitle"
     ],
-    "note": "entries 按 at 倒排（新的在前），type 是 snapshot / deletion。snapshot 的 version 同 GET /history 的一行。deletion：kind 是墓碑那一种（见 tombstones.routes），title 是删了什么（给人看的名字），carried 是连带删掉的每一类（几样、最多列几个名字），by 是 author（作者删的）/ proposal（AI 提议、作者采纳的：proposal 带提议卡的 id、哪一条对话；拿回就是那张卡上的「撤回」，不走通用口子），restorable / why 是现在拿不拿得回、拿不回的一句人话，restoredAt 是已经拿回过（还留在时间线上）。删除条目不过期、不设清空；协作对话本身的删除不在这里（归协作对话管理）。",
+    "note": "entries 按 (at, type, id) 倒排（新的在前；id 是删除的 tombstoneId、存档的 version.id；at 只到毫秒，同一毫秒的几条靠后两样定先后、翻页不漏不重，EXP-BATCH45 第 2 条），type 是 snapshot / deletion。snapshot 的 version 同 GET /history 的一行。deletion：kind 是墓碑那一种（见 tombstones.routes），title 是删了什么（给人看的名字），carried 是连带删掉的每一类（几样、最多列几个名字），by 是 author（作者删的）/ proposal（AI 提议、作者采纳的：proposal 带提议卡的 id、哪一条对话；拿回就是那张卡上的「撤回」，不走通用口子），restorable / why 是现在拿不拿得回、拿不回的一句人话，restoredAt 是已经拿回过（还留在时间线上）。删除条目不过期、不设清空；协作对话本身的删除不在这里（归协作对话管理）。",
     "dependsOn": [
       "tombstoneId",
       "kind",

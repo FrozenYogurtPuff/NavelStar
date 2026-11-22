@@ -281,9 +281,11 @@ def test_filters_search_and_order(client: TestClient) -> None:
     assert line in [one.get("tombstoneId") for one in _timeline(client, q=node_title)]
     assert material in [one["tombstoneId"] for one in _timeline(client, show="deleted")]
     page = _ok(client.get("/history/timeline", params={"limit": 1}))
-    assert len(page["entries"]) == 1 and page["nextBefore"] == page["entries"][0]["at"]
+    # 游标是不透明的字串（EXP-BATCH45 第 2 条，~~就是上一页最后那一条的 at~~）；翻下去接得上、一条不重，细的在 test_history_timeline_paging.py。
+    assert len(page["entries"]) == 1 and isinstance(page["nextBefore"], str)
     rest = _timeline(client, before=page["nextBefore"])
-    assert rest and all(one["at"] < page["nextBefore"] for one in rest)
+    ident = [(one["type"], one.get("tombstoneId") or one["version"]["id"]) for one in [*page["entries"], *rest]]
+    assert ident == [(one["type"], one.get("tombstoneId") or one["version"]["id"]) for one in every]
 
 
 # —— ④ 每小时自动存一份 ——
