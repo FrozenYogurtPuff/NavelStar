@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
@@ -47,6 +47,17 @@ async function openChapter(page: Page, title: string) {
   await expect(page.getByRole("heading", { level: 1 })).toContainText(title);
 }
 
+/**
+ * 镜像里一个链接画出来的字：盖在「@」上的那枚图标不算（有的图标就是一个字符，章节那一枚是 ✎；它绝对定位、不占地方），
+ * 剩下的要和框里那一截一字不差。
+ */
+const linkText = (link: Locator) =>
+  link.evaluate((node) => {
+    const copy = node.cloneNode(true) as Element;
+    for (const icon of copy.querySelectorAll(".absolute")) icon.remove();
+    return copy.textContent;
+  });
+
 const twoFrames = (page: Page) => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 
 async function shoot(target: Page | Locator, name: string) {
@@ -62,33 +73,15 @@ async function mention(page: Page, query: string, option: string) {
   await expect(menu(page)).toHaveCount(0);
 }
 
-/** 截图里要跳过的几块（截图自己的像素坐标）。 */
-type Mask = { x: number; y: number; width: number; height: number };
-
-/**
- * 镜像里「@」那几格（链接里那一个小框）在框截图里的位置：成品里那个字画成透明、上面盖图标，看不见；而它单包了一层元素，抗锯齿和框里那个「@」差一点
- * （探针 PLAN 1.3：滚到 0 那 93 个像素就是一个「@」）。比的时候只跳过这几格，别的字一个像素都不许差。
+/*
+ * ~~比的时候跳过镜像里「@」那几格（`atCells`）~~：探针页上那一个字差 93 个像素（PLAN 1.3），当时以为是它单包了一层、抗锯齿差一点，就跳过了。
+ * 产品里真正错开的是整段字：镜像按取整的 `offsetTop` 摆，往下错了半个像素（`MentionMirror` 的 `place`）；摆对以后「@」那一格也一个像素不差，不跳了。
  */
-async function atCells(page: Page): Promise<Mask[]> {
-  return box(page).evaluate((node: HTMLTextAreaElement) => {
-    const frame = node.getBoundingClientRect();
-    const scale = window.devicePixelRatio;
-    return [...document.querySelectorAll("[data-mention-mirror] [data-mirror-link] > .relative")].map((cell) => {
-      const rect = cell.getBoundingClientRect();
-      return {
-        x: Math.floor((rect.left - frame.left - 1) * scale),
-        y: Math.floor((rect.top - frame.top - 1) * scale),
-        width: Math.ceil((rect.width + 2) * scale),
-        height: Math.ceil((rect.height + 2) * scale),
-      };
-    });
-  });
-}
 
-/** 两张截图每通道比（`pixel-compare-per-channel`：转灰度会把只差一点蓝的像素舍掉），跳过 `masks` 那几块：交回不同的像素数、最大差、红字像素数。 */
-async function differ(page: Page, a: Buffer, b: Buffer, masks: readonly Mask[]): Promise<{ differ: number; worst: number; inked: number; masked: number }> {
+/** 两张截图每通道比（`pixel-compare-per-channel`：转灰度会把只差一点蓝的像素舍掉）：交回不同的像素数、最大差、红字像素数。 */
+async function differ(page: Page, a: Buffer, b: Buffer): Promise<{ differ: number; worst: number; inked: number }> {
   return page.evaluate(
-    async ([x, y, skip]) => {
+    async ([x, y]) => {
       const load = (src: string) =>
         new Promise<HTMLImageElement>((done) => {
           const img = new Image();
@@ -109,24 +102,16 @@ async function differ(page: Page, a: Buffer, b: Buffer, masks: readonly Mask[]):
       let count = 0;
       let worst = 0;
       let inked = 0;
-      let masked = 0;
       for (let i = 0; i < pa.length; i += 4) {
-        const at = i / 4;
-        const px = at % ia.width;
-        const py = Math.floor(at / ia.width);
-        if (skip.some((one) => px >= one.x && px < one.x + one.width && py >= one.y && py < one.y + one.height)) {
-          masked += 1;
-          continue;
-        }
         let d = 0;
         for (let k = 0; k < 3; k += 1) d = Math.max(d, Math.abs(pa[i + k] - pb[i + k]));
         if (d > 0) count += 1;
         worst = Math.max(worst, d);
         if (pa[i] > 200 && pa[i + 1] < 120 && pa[i + 2] < 120) inked += 1;
       }
-      return { differ: count, worst, inked, masked };
+      return { differ: count, worst, inked };
     },
-    [`data:image/png;base64,${a.toString("base64")}`, `data:image/png;base64,${b.toString("base64")}`, masks] as const,
+    [`data:image/png;base64,${a.toString("base64")}`, `data:image/png;base64,${b.toString("base64")}`] as const,
   );
 }
 
@@ -152,8 +137,14 @@ test("框里两个链接（一张设定卡、一章）：链接色、图标在 @
   await page.keyboard.type("里怎么写");
   await expect(box(page)).toHaveValue("看看@北衙在@第3章 青绫纸里怎么写");
   await expect(mirror(page).locator("[data-mirror-link]")).toHaveCount(2);
-  await expect(mirror(page).locator('[data-mirror-link="concept:k4"]')).toHaveText("@北衙");
-  await expect(mirror(page).locator('[data-mirror-link="chapter:c3"]')).toHaveText("@第3章 青绫纸");
+  for (const [option, words] of [
+    ["concept:k4", "@北衙"],
+    ["chapter:c3", "@第3章 青绫纸"],
+  ] as const) {
+    const link = mirror(page).locator(`[data-mirror-link="${option}"]`);
+    await expect.poll(() => linkText(link), option).toBe(words);
+    await expect(link.locator(".absolute"), `${option} 的「@」那一格盖着一枚图标`).toHaveCount(1);
+  }
   await page.mouse.move(2, 2);
   await shoot(composer(page), "1-框里两个链接.png");
   await shoot(page, "1b-框里两个链接（整页）.png");
@@ -166,12 +157,18 @@ test("框里两个链接（一张设定卡、一章）：链接色、图标在 @
   await page.keyboard.type(" 和 ");
   await mention(page, "巡夜", "concept:k2");
   await page.keyboard.type(" 的关系要不要改，标点“引号”（括号）——破折号……省略号。还有一行。再一行。最后一行。");
+  // 框长到五行封顶、再往下才滚：多垫几行，滚到中间、滚到底那两个位置才有东西可比。
+  for (const line of ["第三段：滚到中间这一行也要对得上。", "A plain English line that is long enough to wrap around the edge of the box once.", "第五段。", "第六段，结尾。"]) {
+    await page.keyboard.press("Shift+Enter");
+    await page.keyboard.type(line);
+  }
   await expect(mirror(page).locator("[data-mirror-link]")).toHaveCount(4);
   const scroll = await box(page).evaluate((node: HTMLTextAreaElement) => node.scrollHeight - node.clientHeight);
   expect(scroll, "框没有长到要滚，滚动那两个位置问不出东西").toBeGreaterThan(20);
   await box(page).evaluate((node: HTMLTextAreaElement) => node.blur());
 
-  const style = await page.addStyleTag({ content: "" });
+  // 空串会被当成没给 content：先放一句注释占位，下面每张截图前换成那一套。
+  const style = await page.addStyleTag({ content: "/* 截图前换 */" });
   const capture = async (css: string) => {
     await style.evaluate((node, text) => {
       node.textContent = text;
@@ -186,11 +183,13 @@ test("框里两个链接（一张设定卡、一章）：链接色、图标在 @
     await twoFrames(page);
     const own = await capture(BOX_INK);
     const drawn = await capture(MIRROR_INK);
-    const result = await differ(page, own, drawn, await atCells(page));
+    const result = await differ(page, own, drawn);
+    // 两张都留着：红了直接拿来叠着看错在哪。
+    await mkdir(SHOTS, { recursive: true });
+    await writeFile(resolve(SHOTS, `比-滚到${top}-框自己画.png`), own);
+    await writeFile(resolve(SHOTS, `比-滚到${top}-镜像画.png`), drawn);
     expect(result.inked, `滚到 ${top}：截图里没有红字，比的是两张白图`).toBeGreaterThan(500);
-    // 跳过的只是那几个「@」：远小于整张图（跳多了等于没比）。
-    expect(result.masked, `滚到 ${top}：跳过的太多`).toBeLessThan(result.inked);
-    expect(result, `滚到 ${top}`).toMatchObject({ differ: 0 });
+    expect(result, `滚到 ${top}：${JSON.stringify(result)}`).toMatchObject({ differ: 0 });
   }
   await style.evaluate((node) => (node as Element).remove());
 });
@@ -221,8 +220,14 @@ test("链接末尾退格整块删、清单那一枚跟着去掉；⌘Z 带回链
   await twoFrames(page);
   await expect(mirror(page).locator("[data-mirror-composing]")).toHaveText("zai");
   await shoot(composer(page), "2-拼字时的虚线.png");
+  // 上面那张里拼字那一截是一块黄底（255,221,85）：CDP 拼字给不了下划线样式，Blink 照缺省垫的底色（真输入法给下划线、不垫底），把底下镜像的字盖住了。
+  // 另截一张把框调成全透明（不动焦点、拼字照旧），只看镜像画的那一层。
+  const bare = await page.addStyleTag({ content: "[data-composer-box] textarea { opacity: 0 !important; }" });
+  await shoot(composer(page), "2b-拼字时的虚线（只看镜像那一层）.png");
+  await bare.evaluate((node) => (node as Element).remove());
+  await expect(mirror(page).locator("[data-mirror-composing]")).toHaveText("zai");
   await cdp.send("Input.insertText", { text: "在" });
   await expect(box(page)).toHaveValue("看看@北衙在");
   await expect(mirror(page).locator("[data-mirror-composing]")).toHaveCount(0);
-  await expect(mirror(page).locator('[data-mirror-link="concept:k4"]')).toHaveText("@北衙");
+  await expect.poll(() => linkText(mirror(page).locator('[data-mirror-link="concept:k4"]'))).toBe("@北衙");
 });

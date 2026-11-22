@@ -8,9 +8,10 @@ import { Glyph } from "../ui";
  * PLAN `worker-out/mention-link/plan.md` 第 1 节做法 ②）。
  *
  * 框还是那个 `<textarea>`：输入法、粘贴、光标、选区都是浏览器原生的。框里有链接时它的字设成透明（光标照旧看得见），这一层垫在它底下、照**同一份字、
- * 同一份排版**（字号、行高、`pre-wrap`、断行、宽度取框的 `clientWidth`、跟着框的 `scrollTop` 平移）把全部的字画出来：链接那几截画成链接色 + 下划线，
+ * 同一份排版**（字号、行高、`pre-wrap`、断行、位置和宽度按框的内容区带小数量（`place`）、跟着框的 `scrollTop` 平移）把全部的字画出来：链接那几截画成链接色 + 下划线，
  * 「@」那一格字透明、图标盖在它的位置上（`cardGlyph`，同选单、气泡）。选中的那一截照全局 `::selection` 换深色字，框自己那几个字显出来、和底下逐像素叠着。
- * 探针（headless Chromium + 产品自带的 Noto Sans SC）：三个滚动位置，镜像和框自己画的字除了「@」那一格都是 0 处不同（PLAN 1.3）。
+ * 探针（headless Chromium + 产品自带的 Noto Sans SC）：三个滚动位置，镜像和框自己画的字除了「@」那一格都是 0 处不同（PLAN 1.3）；产品里（e2e mention-link）
+ * 摆对半个像素以后（`place`）连「@」那一格也是 0 处不同。
  *
  * - 框里没有链接就不挂（框里的字照旧自己画）：只有带链接的那几句走这一层。
  * - 输入法拼字那一截：框的字透明、输入法那道下划线也跟着透明，这一层照拼字的位置画一道虚线（`compose`）。
@@ -37,7 +38,7 @@ export function MentionMirror({
     if (node === null) return;
     const measure = () =>
       setFrame((held) => {
-        const next = { top: node.offsetTop, left: node.offsetLeft, width: node.clientWidth, height: node.clientHeight, scroll: node.scrollTop };
+        const next = place(node);
         return held !== null &&
           held.top === next.top &&
           held.left === next.left &&
@@ -51,6 +52,8 @@ export function MentionMirror({
     node.addEventListener("scroll", measure);
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     observer?.observe(node);
+    // 框上面那一块（标签、引用条）变高变矮时框整个往下 / 往上挪、自己大小不变：白框跟着变大小，看它也就看到了框挪没挪。
+    if (node.offsetParent instanceof HTMLElement) observer?.observe(node.offsetParent);
     return () => {
       node.removeEventListener("scroll", measure);
       observer?.disconnect();
@@ -100,6 +103,28 @@ export function MentionMirror({
       </div>
     </div>
   );
+}
+
+/**
+ * 镜像摆在哪、多大：和框的内容区叠齐，**带小数**。~~`offsetTop` / `offsetLeft` / `clientWidth`~~ 是取整过的：协作栏那颗白框上面那一块高度带半个像素
+ * （e2e mention-link：框的定位父元素在 568.5），框落在整数 739 上、`offsetTop` 报 170（实为 169.5），镜像就摆到 739.5，整段字往下错一个像素，
+ * 光标、选区和看到的字对不齐。所以按框和它定位父元素的 `getBoundingClientRect` 相减（再扣父元素的边框、加它滚过的），宽高也按真宽扣掉边框 / 滚动条。
+ * jsdom 没有 `offsetParent`（也不排版），那里照旧读那几个取整的数。
+ */
+function place(node: HTMLTextAreaElement): { top: number; left: number; width: number; height: number; scroll: number } {
+  const parent = node.offsetParent;
+  if (!(parent instanceof HTMLElement)) {
+    return { top: node.offsetTop, left: node.offsetLeft, width: node.clientWidth, height: node.clientHeight, scroll: node.scrollTop };
+  }
+  const own = node.getBoundingClientRect();
+  const frame = parent.getBoundingClientRect();
+  return {
+    top: own.top - frame.top - parent.clientTop + parent.scrollTop,
+    left: own.left - frame.left - parent.clientLeft + parent.scrollLeft,
+    width: own.width - (node.offsetWidth - node.clientWidth),
+    height: own.height - (node.offsetHeight - node.clientHeight),
+    scroll: node.scrollTop,
+  };
 }
 
 type MirrorPiece =
