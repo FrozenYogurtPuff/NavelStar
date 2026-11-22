@@ -6593,7 +6593,8 @@ export interface components {
         };
         /**
          * HistoryTimeline
-         * @description 按时间倒排（新的在前）。`next_before`：还有更早的，下一页带 `before=<它>`；没有了是空。
+         * @description 按 (时刻, 条目类型, id) 倒排（新的在前；同一毫秒的几条先后固定，EXP-BATCH45 第 2 条）。`next_before`：还有更早的，下一页带
+         *     `before=<它>`（不透明的字串，原样带回）；没有了是空。
          */
         HistoryTimeline: {
             /** Entries */
@@ -12161,6 +12162,7 @@ export interface operations {
             query?: {
                 show?: "all" | "deleted" | "manual";
                 q?: string | null;
+                /** @description 往前翻页：上一页回包的 nextBefore，原样带回（不透明的字串，不是时刻） */
                 before?: string | null;
                 limit?: number;
                 package?: string | null;
