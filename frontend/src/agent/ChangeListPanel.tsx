@@ -185,7 +185,15 @@ export type RemoteHands = {
   close: (run: RemoteRun) => Promise<boolean>;
   undo: (itemId: string, chapters: readonly string[]) => Promise<RemoteUndoEnd>;
   gate: (apply: ChangeApply) => Promise<boolean>;
+  /**
+   * 一趟「一起采纳」里要过 `gate` 的有两条以上时（多选「全部应用」108 条删章……）：开跑之前一次问完，只弹一个框（BATCHDELETE 第 0 步，
+   * `batchDeleteAsk.ts`）。`asked` 是要问的那几条（删章、删时间点），`others` 是这一趟里另外几条。按取消回 `false`：这一趟一条都不采纳。
+   */
+  gateMany: (asked: readonly ChangeApply[], others: number) => Promise<boolean>;
 };
+
+/** `gate` 里要问作者的那两类（删章、删时间点 / 连内容删文件夹）。一趟里这两类有两条以上就开跑之前一次问完（`RemoteHands.gateMany`）。 */
+const ASKS_BEFORE_ADOPT: ReadonlySet<ChangeApply["to"]> = new Set(["chapterRemove", "timePointRemove"]);
 
 export type ChangeListPanelProps = {
   /** 当前钉住的那根脉络。换一根就是另一份清单。 */
@@ -2952,6 +2960,11 @@ export function ChangeListPanel({
    * 走到任何一个终点都叫一次 `finish`，等着的那一步才知道该往下走还是就此停下。
    */
   const landed = useRef<((ok: boolean, why?: string, code?: "needs_author") => void) | null>(null);
+  /**
+   * 这一趟「一起采纳」开跑之前已经一次问过的那几条（`RemoteHands.gateMany`，BATCHDELETE 第 0 步）。轮到它时 `adoptRemotely` 认出来就不再弹框、当场拿掉；
+   * 这一趟走完 / 停下整份清掉。只记是哪一条：删章 / 删时间点删的是哪一个写死在条目上（`target`），轮到它时重判出来还是那一个。
+   */
+  const askedAhead = useRef(new Set<string>());
   /** 「一起采纳」停在哪儿（`ItemActions.togetherStop`）。 */
   const [togetherStop, setTogetherStop] = useState<{ card: string; text: string } | null>(null);
   /** `why`：没走成时「一起采纳」停下那句话里的理由（会话那一层一笔没写时有，见 `adopt`）；没给就是那句通用的。 */
@@ -3417,8 +3430,10 @@ export function ChangeListPanel({
     });
     // 按下去那一刻卡上那一种：渲染这一次的判定（同老路 `applyNow` 拿的 `work`）。
     const seen = seenOf(assess(item, work)) ?? { outcome: "ready" as const };
+    // 这一趟开跑之前一次问过了（`gateMany`）：不再弹框。问过的只放行这一次。
+    const asked = askedAhead.current.delete(item.id);
     void (async () => {
-      if (!(await hands.gate(apply))) {
+      if (!asked && !(await hands.gate(apply))) {
         finish(false);
         return;
       }
@@ -4140,6 +4155,32 @@ export function ChangeListPanel({
     };
     void (async () => {
       /*
+        要问作者的（删章、删时间点）这一趟里有两条以上：开跑之前一次问完，只弹一个框（BATCHDELETE 第 0 步，单子「PLAN 回复」）。~~一条一个框~~：
+        「全部应用」108 条删章，作者要点 108 个框。只看这一刻判得成 `ready` / `drifted` 的那几条，判不了的轮到时照旧停下或单独问。
+        按取消：一条都不采纳——不发采纳、不打点，卡照旧待处理，停在第 1 条「已取消」。替 AI 按的那只手照旧（一个框都不弹是设计如此）。
+      */
+      if (by === "author" && remote !== undefined) {
+        const asking = askAheadOf(itemIds);
+        if (asking.length >= 2) {
+          const ok = await remote.gateMany(
+            asking.map((one) => one.apply),
+            itemIds.length - asking.length,
+          );
+          if (!ok) {
+            stop(0, "已取消");
+            return;
+          }
+          for (const one of asking) askedAhead.current.add(one.itemId);
+        }
+      }
+      try {
+        await walk();
+      } finally {
+        for (const itemId of itemIds) askedAhead.current.delete(itemId);
+      }
+    })();
+    async function walk(): Promise<void> {
+      /*
         名单里的类（采纳搬到后端）带着同一趟走：前端仍一条一条调（「正在应用 3 / 7」要逐条报），整本书只在这一趟走完、停下、或者轮到一条走前端老路的
         那一刻读一次（设计 5.3：后端判下一条不要页面上的新书；最大那本书读一次要好几兆）。名单内外混着走时各走各的路：轮到老路那一条之前先把书接上，
         它判、写的是后端写过之后那一份。
@@ -4186,8 +4227,21 @@ export function ChangeListPanel({
       await land();
       onEnd?.({ written, stop: null });
       watch?.({ written, stop: null });
-    })();
+    }
   };
+
+  /** 这一趟里开跑之前就要问作者的那几条（`ASKS_BEFORE_ADOPT`）：名单里的类、待处理、这一刻判得成 `ready` / `drifted`、写的是删章 / 删时间点。 */
+  const askAheadOf = (itemIds: readonly string[]): { itemId: string; apply: ChangeApply }[] =>
+    itemIds.flatMap((itemId) => {
+      const one = Object.values(latest.current.itemsBySet)
+        .flat()
+        .find((entry) => entry.id === itemId);
+      if (one === undefined || one.status !== "pending" || !adoptsOnBackend(one.kind)) return [];
+      const verdict = assess(one, latest.current.work);
+      if (verdict.outcome !== "ready" && verdict.outcome !== "drifted") return [];
+      const apply = verdict.apply;
+      return apply !== null && ASKS_BEFORE_ADOPT.has(apply.to) ? [{ itemId, apply }] : [];
+    });
 
   /**
    * 「继续抽卡」（作者 2026-10-11；原「在此基础上继续修改」，L7）。

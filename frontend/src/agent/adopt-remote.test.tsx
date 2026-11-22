@@ -129,6 +129,8 @@ const UNDO_WORK: UndoWork = {
 
 type Calls = {
   gate: UndoApply[];
+  /** 开跑之前一次问完的那几次（`gateMany`，BATCHDELETE 第 0 步）：问了哪几条、另外几条。 */
+  gateMany: { asked: UndoApply[]; others: number }[];
   adopt: { itemId: string; seen: unknown; chapters: readonly string[]; batch: readonly string[] | null }[];
   opened: number;
   closed: number;
@@ -142,9 +144,9 @@ type Calls = {
  */
 function hands(
   items: ChangeItemView[],
-  options: { gate?: boolean; answer?: (itemId: string) => RemoteAdoptEnd; undo?: (itemId: string) => RemoteUndoEnd } = {},
+  options: { gate?: boolean; gateMany?: boolean; answer?: (itemId: string) => RemoteAdoptEnd; undo?: (itemId: string) => RemoteUndoEnd } = {},
 ): { remote: RemoteHands; calls: Calls } {
-  const calls: Calls = { gate: [], adopt: [], opened: 0, closed: 0, undo: [], applied: [], order: [] };
+  const calls: Calls = { gate: [], gateMany: [], adopt: [], opened: 0, closed: 0, undo: [], applied: [], order: [] };
   const adopted = (itemId: string): RemoteAdoptEnd => ({
     sent: true,
     response: { results: [{ itemId, outcome: "adopted", code: null, why: null, item: null }], stoppedAt: null, revision: 2, historyVersionId: "h1" },
@@ -187,6 +189,11 @@ function hands(
       calls.gate.push(apply);
       calls.order.push(`gate:${apply.to}`);
       return options.gate ?? true;
+    },
+    gateMany: async (asked, others) => {
+      calls.gateMany.push({ asked: [...asked], others });
+      calls.order.push(`gateMany:${asked.map((one) => one.to).join("+")}`);
+      return options.gateMany ?? true;
     },
   };
   return { remote, calls };
@@ -355,12 +362,124 @@ describe("一起采纳：名单内外混着走（设计 5.3）", () => {
     // 走不完时红在这一句上、带着走到了哪（`calls.order`），不是挂满测试的时限。
     await waitFor(() => expect({ ended, order: calls.order }).toMatchObject({ ended: { written: ["i1", "i2", "i3"], stop: null } }),);
     // 两条删章带着同一趟、一次接书；轮到改章名（名单外）之前接上，它走老路。
-    // 这一趟在头一条之前开（只是记下这一刻各章动过几次，没有副作用），框照旧在每一条调后端之前问。
-    expect(calls.order).toEqual(["open", "gate:chapterRemove", "adopt:i1", "gate:chapterRemove", "adopt:i2", "close", "old:chapterRename"]);
+    // 两条删章开跑之前一次问完（`gateMany`，BATCHDELETE 第 0 步；~~框照旧在每一条调后端之前问~~），之后各自不再走单个那一个框；
+    // 这一趟在头一条之前开（只是记下这一刻各章动过几次，没有副作用）。
+    expect(calls.order).toEqual(["gateMany:chapterRemove+chapterRemove", "open", "adopt:i1", "adopt:i2", "close", "old:chapterRename"]);
+    expect(calls.gateMany).toEqual([{ asked: [{ to: "chapterRemove", id: "c2" }, { to: "chapterRemove", id: "c3" }], others: 1 }]);
+    expect(calls.gate).toEqual([]);
     expect(calls.adopt.map((one) => one.batch)).toEqual([["i1", "i2", "i3"], ["i2", "i3"]]);
     // 老路那一条：写进作品、记成已采纳；「应用变更前」的点后端打过了（同一个变更集），这一头不另打。
     expect(sent.filter((one) => one.method === "PATCH" && one.url.endsWith("/change-items/i3/status"))).toHaveLength(1);
     expect(sent.filter((one) => one.url.endsWith("/history"))).toEqual([]);
+  });
+});
+
+/*
+  BATCHDELETE 第 0 步（单子「PLAN 回复」）：一趟「一起采纳」（多选「全部应用」、✓✓、多选 ✓）里要问作者的（删章、删时间点）有两条以上时，开跑之前
+  一次问完（`gateMany`，产品里是一个 `ConfirmDeleteDialog`）；点了「删除」照旧逐条采纳，问过的那几条不再走单个那一个框（`gate`）。
+*/
+describe("一趟里要问的有两条以上：开跑之前一次问完", () => {
+  const removeChapter = (id: string, chapterId: string, position: number, title: string) =>
+    item({ id, position, kind: "chapter.remove", target: { chapterId }, payload: { chapterId }, base: { title, volumeId: "v1" } });
+  const removeTime = (id: string, position: number) =>
+    item({
+      id,
+      position,
+      kind: "time.point.remove",
+      target: { id: "t1" },
+      payload: { id: "t1" },
+      base: { exists: true, title: "入司夜", description: "", parent_id: null, after_id: null },
+    });
+  const rename = (id: string, position: number) =>
+    item({ id, position, kind: "chapter.rename", target: { chapterId: "c1" }, payload: { chapterId: "c1", title: "新名字" }, base: { title: "雨夜" } });
+  const withTime = (): WorkText => ({
+    ...work(),
+    timePoint: (id) => (id === "t1" ? { id, kind: "point", title: "入司夜", description: "", parentId: null, afterId: null } : undefined),
+  });
+  async function together(items: ChangeItemView[], onlyItemId: string, remote: RemoteHands, calls: Calls) {
+    const registered = new Map<string, LiveDeckHandle>();
+    mount(onlyItemId, remote, calls, {
+      work: withTime(),
+      liveDeck: (handle) => {
+        registered.set(handle.itemId, handle);
+        return () => undefined;
+      },
+    });
+    await waitFor(() => expect(registered.get(onlyItemId)?.adoptTogether ?? null).not.toBeNull());
+    let ended: unknown = null;
+    act(() => registered.get(onlyItemId)?.adoptTogether?.(items.map((one) => one.id), (end) => (ended = end)));
+    return () => ended;
+  }
+
+  it("两条删章 + 一条删时间点 + 一条改章名：三条一次交给 gateMany（另外 1 条），单个那一个框一次都不弹；照旧逐条采纳、一趟接一次书", async () => {
+    const items = [removeChapter("i1", "c2", 0, "渡口"), removeTime("i2", 1), removeChapter("i3", "c3", 2, "回城"), rename("i4", 3)];
+    backend(items);
+    const { remote, calls } = hands(items);
+    const ended = await together(items, "i4", remote, calls);
+    await waitFor(() => expect({ ended: ended(), order: calls.order }).toMatchObject({ ended: { written: ["i1", "i2", "i3", "i4"], stop: null } }));
+    expect(calls.gateMany).toEqual([
+      { asked: [{ to: "chapterRemove", id: "c2" }, { to: "timePointRemove", id: "t1" }, { to: "chapterRemove", id: "c3" }], others: 1 },
+    ]);
+    expect(calls.gate).toEqual([]);
+    expect(calls.order).toEqual([
+      "gateMany:chapterRemove+timePointRemove+chapterRemove",
+      "open",
+      "adopt:i1",
+      "adopt:i2",
+      "adopt:i3",
+      "close",
+      "old:chapterRename",
+    ]);
+  });
+
+  it("框上按取消：一条都不采纳——不开这一趟、不调后端、单个那一个框也不弹；停在第 1 条「已取消」，几条都还是待处理", async () => {
+    const items = [removeChapter("i1", "c2", 0, "渡口"), removeChapter("i2", "c3", 1, "回城"), rename("i3", 2)];
+    const sent = backend(items);
+    const { remote, calls } = hands(items, { gateMany: false });
+    const ended = await together(items, "i3", remote, calls);
+    await waitFor(() => expect(ended()).toEqual({ written: [], stop: { index: 0, why: "已取消" } }));
+    expect(calls.gateMany).toHaveLength(1);
+    expect(calls.order).toEqual(["gateMany:chapterRemove+chapterRemove"]);
+    expect(calls.opened).toBe(0);
+    expect(calls.applied).toEqual([]);
+    expect(oldPath(sent)).toEqual([]);
+    expect(items.map((one) => one.status)).toEqual(["pending", "pending", "pending"]);
+  });
+
+  it("只有一条要问：照旧单个那一个框，不走 gateMany", async () => {
+    const items = [removeChapter("i1", "c2", 0, "渡口"), rename("i2", 1)];
+    backend(items);
+    const { remote, calls } = hands(items);
+    const ended = await together(items, "i2", remote, calls);
+    await waitFor(() => expect(ended()).toMatchObject({ written: ["i1", "i2"], stop: null }));
+    expect(calls.gateMany).toEqual([]);
+    expect(calls.order).toEqual(["open", "gate:chapterRemove", "adopt:i1", "close", "old:chapterRename"]);
+  });
+
+  it("问过的只管这一趟：这一趟停在第 1 条（后端没采纳成），再单点第 2 条「应用」照旧问单个那一个框", async () => {
+    const items = [removeChapter("i1", "c2", 0, "渡口"), removeChapter("i2", "c3", 1, "回城")];
+    backend(items);
+    const { remote, calls } = hands(items, {
+      answer: (itemId) =>
+        itemId === "i1"
+          ? {
+              sent: true,
+              response: { results: [{ itemId, outcome: "refused", code: "target_missing", why: "这一章已经不在了。", item: null }], stoppedAt: 0, revision: 1, historyVersionId: null },
+            }
+          : {
+              sent: true,
+              response: { results: [{ itemId, outcome: "adopted", code: null, why: null, item: null }], stoppedAt: null, revision: 2, historyVersionId: "h1" },
+            },
+    });
+    const ended = await together(items, "i2", remote, calls);
+    await waitFor(() => expect(ended()).toMatchObject({ written: [], stop: { index: 0 } }));
+    expect(calls.gateMany).toHaveLength(1);
+    expect(calls.gate).toEqual([]);
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(calls.adopt.map((one) => one.itemId)).toEqual(["i1", "i2"]));
+    expect(calls.gate).toEqual([{ to: "chapterRemove", id: "c3" }]);
+    expect(calls.gateMany).toHaveLength(1);
   });
 });
 
