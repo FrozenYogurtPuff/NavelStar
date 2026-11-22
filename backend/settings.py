@@ -28,6 +28,7 @@ from pydantic_ai.models.openai import (
     OpenAIChatModelSettings,
     OpenAIStreamedResponse,
 )
+from pydantic_ai.profiles import ModelProfile, merge_profile
 from pydantic_ai.providers.openai import OpenAIProvider
 
 from . import auto_retry
@@ -2076,6 +2077,35 @@ def with_auto_retry(model: OpenAIChatModel | AnthropicModel | None) -> OpenAICha
     return model
 
 
+_GEMINI_NAME = re.compile(r"^(gemini|gemma)(?![a-z0-9])", re.IGNORECASE)
+
+
+def is_gemini_model(model_name: str) -> bool:
+    """模型名认不认得是 Google 的 Gemini / Gemma（单子 order-gemini-transform）：取最后一段（`google/gemini-2.5-flash`、`models/gemini-…`
+    这种带厂商前缀、路径的只看斜杠后面那一截），不分大小写，以 `gemini` 或 `gemma` 开头、后面不是紧跟字母数字（`gemini-…`、`gemini_…`、`Gemini 2.5`
+    都认；`geminix`、`my-gemini` 不认）。中转把模型改了名、名字里没有这几个字的认不出来——认不出就照通用写法发（同改之前）。"""
+    last = model_name.strip().rsplit("/", 1)[-1]
+    return _GEMINI_NAME.match(last) is not None
+
+
+def profile_for(model_name: str, provider: OpenAIProvider) -> ModelProfile | None:
+    """OpenAI 兼容那一路给这个模型名用的 profile：**Gemini 的名字**换成 pydantic-ai 自带的 `GoogleOpenAPISchemaTransformer`（工具参数转成 Gemini 函数
+    声明认的 OpenAPI 3.0 子集：每一层都有 `type`、`anyOf [X, null]` 写成 `X + nullable: true`、内联 `$defs`、去 `additionalProperties`……），
+    其余设定照 `OpenAIProvider` 给这个名字的缺省那一份，一样不丢；别家回 `None`（照旧用缺省，一个字不变）。
+
+    作者 11-21：GEMINISCHEMA 合了以后又整轮 400——「`search_manuscript` functionDeclaration `parameters.chapter_ids` schema didn't specify the schema
+    type field」。可空参数生成的 `anyOf` 是标准 JSON Schema（OpenAI / Anthropic 收），这条 Gemini 线路走的是 OpenAPI 子集那一版函数声明、不收；
+    通用格式不改（作者问过会不会让别家不接受），只给 Gemini 那一路换写法。
+
+    已知代价（pydantic-ai 源码注释）：`dict[str, …]` 参数的 `additionalProperties` 被去掉，Gemini 那一路这几格总是空的——`propose_card` /
+    `propose_relation` / `propose_plan_node` 的 `fields`。这一单不改，见报告。"""
+    if not is_gemini_model(model_name):
+        return None
+    from pydantic_ai.profiles.google import GoogleOpenAPISchemaTransformer
+
+    return merge_profile(provider.model_profile(model_name), ModelProfile(json_schema_transformer=GoogleOpenAPISchemaTransformer))
+
+
 def build_model(provider: dict[str, Any], model_name: str) -> OpenAIChatModel | AnthropicModel | None:
     """一档的一个模型做成 pydantic-ai 的模型对象（对话那一轮 `configured_model`、后台整理器 `organizer` 共用）。档案没填地址是 `None`。"""
     base_url = provider.get("baseUrl")
@@ -2094,4 +2124,6 @@ def build_model(provider: dict[str, Any], model_name: str) -> OpenAIChatModel | 
         return ClaudeModel(model, provider=AnthropicProvider(anthropic_client=anthropic_client))
     # 同上：连接 10 秒、读 `CHAT_READ_TIMEOUT`、不自动重试。~~`timeout=10.0`~~（连读一起 10 秒，深一点的思考就掐断）。
     client = AsyncOpenAI(base_url=base_url, api_key=safe_key, max_retries=0, timeout=httpx2.Timeout(10.0, read=CHAT_READ_TIMEOUT))
-    return EffortRetryModel(model, provider=OpenAIProvider(openai_client=client))
+    openai_provider = OpenAIProvider(openai_client=client)
+    # Gemini 的名字换工具参数的写法（`profile_for`）；别家 `None` = 照 `OpenAIProvider` 的缺省，同改之前一个字不变。
+    return EffortRetryModel(model, provider=openai_provider, profile=profile_for(model, openai_provider))

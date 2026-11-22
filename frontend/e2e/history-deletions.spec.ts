@@ -62,6 +62,8 @@ const book = async (world: World): Promise<Book> => (await api(world, "GET", "/w
 const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
 const tree = (page: Page): Locator => page.getByRole("complementary").first();
 const undoBar = (page: Page): Locator => page.locator("[data-delete-undo]");
+/** 删完底下那一行 5 秒后自己收（作者 11-21）：后面还要按 ⌘Z / 点它 / 量它的那几条，先把指针停在那一行的字上（停着不收；字上没有悬停样子）。 */
+const holdUndoBar = (page: Page) => undoBar(page).locator("[data-delete-undo-note]").hover();
 
 /** 原生确认框一律点头（删章、删时间点、删卡都先问一句）。 */
 const acceptDialogs = (page: Page) => page.on("dialog", (dialog) => void dialog.accept());
@@ -168,12 +170,13 @@ test("删章：删完当场 ⌘Z 回到删之前", async ({ page, world }) => {
   const before = (await book(world)).chapters.find((one) => one.id === "c2")!;
   await openWrite(page);
   await deleteChapterInTree(page, "c2");
+  await holdUndoBar(page);
   await expect.poll(async () => (await book(world)).chapters.some((one) => one.id === "c2")).toBe(false);
   // 删了以后底下那一条（单子第一步交活的截图）：章树上没了这一章，底下「已删除「…」」和「撤回删除「…」」。
   await expect(undoBar(page)).toContainText("已删除「第2章 名册」");
   await expect(undoBar(page).getByRole("button", { name: "撤回删除「第2章 名册」", exact: true })).toBeVisible();
   await mkdir(SHOTS, { recursive: true });
-  await page.mouse.move(2, 2);
+  // ~~`page.mouse.move(2, 2)` 再截~~：指针停在那一行的字上截（字上没有悬停样子，章树那一行也不在指针下）——挪开了那一行会在 ⌘Z 之前自己收。
   await page.screenshot({ path: resolve(SHOTS, "2-undo-bar-after-delete.png"), animations: "disabled" });
   await page.keyboard.press("ControlOrMeta+z");
   await expect(undoBar(page)).toContainText("已撤回删除");
@@ -189,6 +192,7 @@ test("删时间点：删完当场 ⌘Z 回到删之前", async ({ page, world })
   const said = (await book(world)).concepts.find((one) => one.id === "k1")?.snapshots?.t3;
   await page.goto("/");
   await deleteTimePoint(page, "t3");
+  await holdUndoBar(page);
   await expect.poll(async () => (await book(world)).timeNodes.some((one) => one.id === "t3")).toBe(false);
   await page.keyboard.press("ControlOrMeta+z");
   await expect(undoBar(page)).toContainText("已撤回删除");
@@ -202,6 +206,7 @@ test("删关系卡：删完当场 ⌘Z 回到删之前", async ({ page, world })
   const before = (await book(world)).relations.find((one) => one.id === "rel1")!;
   await page.goto("/");
   await deleteWorldRow(page, "rel1");
+  await holdUndoBar(page);
   await expect.poll(async () => (await book(world)).relations.some((one) => one.id === "rel1")).toBe(false);
   await page.keyboard.press("ControlOrMeta+z");
   await expect(undoBar(page)).toContainText("已撤回删除");
@@ -345,6 +350,7 @@ test("删完底下那一条排在协作栏上方：和模型那一格、AI 模�
   const dock = page.locator("[data-collab-dock]");
   await expect(dock).toBeVisible();
   await deleteChapterInTree(page, "c2");
+  await holdUndoBar(page);
   await expect.poll(async () => (await book(world)).chapters.some((one) => one.id === "c2")).toBe(false);
   await expect(undoBar(page)).toContainText("已删除「第2章 名册」");
   const parts: [string, Locator][] = [
