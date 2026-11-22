@@ -62,10 +62,33 @@ async function mention(page: Page, query: string, option: string) {
   await expect(menu(page)).toHaveCount(0);
 }
 
-/** 两张截图每通道比（`pixel-compare-per-channel`：转灰度会把只差一点蓝的像素舍掉）：交回不同的像素数、最大差。 */
-async function differ(page: Page, a: Buffer, b: Buffer): Promise<{ differ: number; worst: number; inked: number }> {
+/** 截图里要跳过的几块（截图自己的像素坐标）。 */
+type Mask = { x: number; y: number; width: number; height: number };
+
+/**
+ * 镜像里「@」那几格（链接里那一个小框）在框截图里的位置：成品里那个字画成透明、上面盖图标，看不见；而它单包了一层元素，抗锯齿和框里那个「@」差一点
+ * （探针 PLAN 1.3：滚到 0 那 93 个像素就是一个「@」）。比的时候只跳过这几格，别的字一个像素都不许差。
+ */
+async function atCells(page: Page): Promise<Mask[]> {
+  return box(page).evaluate((node: HTMLTextAreaElement) => {
+    const frame = node.getBoundingClientRect();
+    const scale = window.devicePixelRatio;
+    return [...document.querySelectorAll("[data-mention-mirror] [data-mirror-link] > .relative")].map((cell) => {
+      const rect = cell.getBoundingClientRect();
+      return {
+        x: Math.floor((rect.left - frame.left - 1) * scale),
+        y: Math.floor((rect.top - frame.top - 1) * scale),
+        width: Math.ceil((rect.width + 2) * scale),
+        height: Math.ceil((rect.height + 2) * scale),
+      };
+    });
+  });
+}
+
+/** 两张截图每通道比（`pixel-compare-per-channel`：转灰度会把只差一点蓝的像素舍掉），跳过 `masks` 那几块：交回不同的像素数、最大差、红字像素数。 */
+async function differ(page: Page, a: Buffer, b: Buffer, masks: readonly Mask[]): Promise<{ differ: number; worst: number; inked: number; masked: number }> {
   return page.evaluate(
-    async ([x, y]) => {
+    async ([x, y, skip]) => {
       const load = (src: string) =>
         new Promise<HTMLImageElement>((done) => {
           const img = new Image();
@@ -86,16 +109,24 @@ async function differ(page: Page, a: Buffer, b: Buffer): Promise<{ differ: numbe
       let count = 0;
       let worst = 0;
       let inked = 0;
+      let masked = 0;
       for (let i = 0; i < pa.length; i += 4) {
+        const at = i / 4;
+        const px = at % ia.width;
+        const py = Math.floor(at / ia.width);
+        if (skip.some((one) => px >= one.x && px < one.x + one.width && py >= one.y && py < one.y + one.height)) {
+          masked += 1;
+          continue;
+        }
         let d = 0;
         for (let k = 0; k < 3; k += 1) d = Math.max(d, Math.abs(pa[i + k] - pb[i + k]));
         if (d > 0) count += 1;
         worst = Math.max(worst, d);
         if (pa[i] > 200 && pa[i + 1] < 120 && pa[i + 2] < 120) inked += 1;
       }
-      return { differ: count, worst, inked };
+      return { differ: count, worst, inked, masked };
     },
-    [`data:image/png;base64,${a.toString("base64")}`, `data:image/png;base64,${b.toString("base64")}`],
+    [`data:image/png;base64,${a.toString("base64")}`, `data:image/png;base64,${b.toString("base64")}`, masks] as const,
   );
 }
 
@@ -155,8 +186,10 @@ test("框里两个链接（一张设定卡、一章）：链接色、图标在 @
     await twoFrames(page);
     const own = await capture(BOX_INK);
     const drawn = await capture(MIRROR_INK);
-    const result = await differ(page, own, drawn);
+    const result = await differ(page, own, drawn, await atCells(page));
     expect(result.inked, `滚到 ${top}：截图里没有红字，比的是两张白图`).toBeGreaterThan(500);
+    // 跳过的只是那几个「@」：远小于整张图（跳多了等于没比）。
+    expect(result.masked, `滚到 ${top}：跳过的太多`).toBeLessThan(result.inked);
     expect(result, `滚到 ${top}`).toMatchObject({ differ: 0 });
   }
   await style.evaluate((node) => (node as Element).remove());
