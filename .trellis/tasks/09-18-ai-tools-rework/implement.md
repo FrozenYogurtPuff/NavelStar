@@ -3509,3 +3509,7 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 代价（告诉作者了）：界面上开不出同一条协作对话的第二份（原来唯一的路是小列表「新建页面」）；图标栏「协作」开着就切过去不再新开主页。
   - 门槛：be worker-gate @93095ba PASS（18:36:16 起：pytest 5244、verify 8642 + schema、e2e 952 ✘ 0）。刀 K1 K2 K4–K10 咬住（K3 作废）。
   - 合 main：CONTROL 游离树 merge 出 a7d308c，核过 frontend 树 = 93095ba、backend 树 = 9403584，再 ff。前端新删文件、5174 不用重启。
+- **11-22 合入 `4f50477`（删除后底下那一行 5 秒后自己收，UNDOTOAST）**：作者 11-21「最下侧的删除后toast大概5秒后消失」；作者选「可以合」——只合、不出包、不推。只改前端。
+  - 前端（fe-undo-toast）：「已删除 / 已撤回」5 秒后收（收 = 点 ×，⌘Z 不再撤；要拿回走历史删除栏）；悬停 / 焦点在里面不计时、离开重数；又删一样重数；撤回中不收。撤回失败、被拦、删除没存上那几句报错不自己收、等点 ×（CONTROL 定，同设置面板 `SAVED_NOTICE_MS` 那条规矩）。老 e2e history-deletions / failure-lines 删完先把指针停在那一行上（断言不改）。
+  - 门槛：fe worker-gate @4f50477（合了 main 73af51a）第三遍 PASS（23:08:55 起：pytest 5248、verify 8653 + schema、e2e 954 ✘ 0）；第一遍 chapter-overview.spec.ts:163 偶发红（不碰删除，单跑 3/3 过，记在 control-todo），第二遍让锁给 GEMINITRANSFORM。刀 6 把咬住。
+  - 合入：ff；只动前端，8000、5174 都不用重启。
