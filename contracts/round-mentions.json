@@ -1,0 +1,117 @@
+{
+  "why": "协作输入框里 @ 选中一样东西以后，原位置留一个带分类图标的链接（作者 11-21：「在协作对话框中输入 @xxx 回车选择命中的时候，协作原位置也要有文本对应，是链接形式的。最好链接前面还有个条目对应分类的icon。」；单子 order-mention-link，PLAN worker-out/mention-link/plan.md）。作者那句话里原样写「@名字」，前端另交一张位置表；后端核过存进 round_mention，读对话时每一轮回 mentions，气泡照它画链接；开场那一段另起一行告诉 AI 每一个是哪个 id。后端 test_round_mention.py 拿 agent._round_mentions / _mention_line 真跑 cases 比这里，前端 mentions.contract.test.ts 照这里认下标和形状。",
+  "request": {
+    "path": "/agent/chat",
+    "in": "forwardedProps",
+    "field": "mentions",
+    "shape": "数组，每一项 {kind, targetId, label, start, end}：kind 是哪一类（kinds 里的一个），targetId 是那一样的 id，label 是名字（选单那一行的名字），start / end 是作者那句话（最后一条 user 消息的 content，前端发的是 trim 以后的那一份）里那一截的 UTF-16 下标，左闭右开，含「@」——那一截必须正好是「@」+ label。按先后。",
+    "omitted": "没有点名就整格不带（同 quote：后端按「键在不在」判）。",
+    "invalid": "整格不是数组：当没带。某一项对不上（kind 认不出、targetId / label 不是非空字符串、start / end 不是整数、越界或切在代理对中间、那一截不是「@」+ label、书里没有这一样、和前面留下的重叠）：只丢那一项，其余照存，这一轮照发、不报错。最多认 limit 条，多的丢掉。"
+  },
+  "kinds": {
+    "concept": {"name": "设定卡", "workKey": "concepts", "glyph": "card"},
+    "relation": {"name": "关系卡", "workKey": "relations", "glyph": "card"},
+    "chapter": {"name": "章节", "workKey": "chapters", "glyph": "write"},
+    "planNode": {"name": "故事计划节点", "workKey": "nodes", "glyph": "plan"},
+    "material": {"name": "参考资料", "workKey": "materials", "glyph": "book"},
+    "note": {"name": "笔记", "workKey": "notes", "glyph": "note"}
+  },
+  "limit": 20,
+  "response": {
+    "path": "/agent/threads/{thread_id}",
+    "field": "rounds[].mentions",
+    "shape": "数组，每一项 {kind, targetId, label, start, end}，同 request 那一份核过留下的、按 start 排好；旧轮、没点名的轮是 []，格子一直在。userMessage 一字不改。",
+    "oldBackend": "前端读的时候没有这一格（老后端）当 []。"
+  },
+  "opening": {
+    "where": "这一轮开场那一段（round_pieces），紧跟「本轮开场上下文清单」那一块，块名 mentions；不碰固定段和历史。",
+    "format": "抬头 + 每一样「@label → targetId（类名）」，用「；」隔开；同一样（kind + targetId）点了两次只写一次（按头一次的名字）。没有点名整块不出现。",
+    "head": "作者这句话里用 @ 点名的几样（按 id 认：本轮上下文清单里有的就是那一条；清单里没有的照类用 read_card / read_chapter / read_plan_node / read_material / read_note 按 id 读）："
+  },
+  "work": {
+    "concepts": [{"id": "k4"}, {"id": "k1"}],
+    "relations": [{"id": "r1"}],
+    "chapters": [{"id": "c3"}],
+    "nodes": [{"id": "n5"}],
+    "materials": [{"id": "m1"}],
+    "notes": [{"id": "note-1"}]
+  },
+  "cases": [
+    {
+      "name": "两样都对：设定卡一张、章一章，按先后",
+      "userMessage": "北衙那边@北衙的人和@第3章 青绫纸对一下",
+      "mentions": [
+        {"kind": "concept", "targetId": "k4", "label": "北衙", "start": 4, "end": 7},
+        {"kind": "chapter", "targetId": "c3", "label": "第3章 青绫纸", "start": 10, "end": 18}
+      ],
+      "kept": [0, 1],
+      "line": "@北衙 → k4（设定卡）；@第3章 青绫纸 → c3（章节）"
+    },
+    {
+      "name": "前面有 emoji：UTF-16 里它占两格，下标照 UTF-16 算",
+      "userMessage": "🙂看@沈砚",
+      "mentions": [
+        {"kind": "concept", "targetId": "k1", "label": "沈砚", "start": 3, "end": 6}
+      ],
+      "kept": [0],
+      "line": "@沈砚 → k1（设定卡）"
+    },
+    {
+      "name": "按 Python 的下标（emoji 算一格）交来的：那一截对不上，丢掉",
+      "userMessage": "🙂看@沈砚",
+      "mentions": [
+        {"kind": "concept", "targetId": "k1", "label": "沈砚", "start": 2, "end": 5}
+      ],
+      "kept": [],
+      "line": null
+    },
+    {
+      "name": "交来的先后乱了：照 start 排好；同一样点两次，开场那一行只写一次",
+      "userMessage": "@北衙和@北衙",
+      "mentions": [
+        {"kind": "concept", "targetId": "k4", "label": "北衙", "start": 4, "end": 7},
+        {"kind": "concept", "targetId": "k4", "label": "北衙", "start": 0, "end": 3}
+      ],
+      "kept": [1, 0],
+      "line": "@北衙 → k4（设定卡）"
+    },
+    {
+      "name": "关系卡、故事计划节点、参考资料、笔记都认",
+      "userMessage": "@甲乙@主线 · 1 起@地图@随手记",
+      "mentions": [
+        {"kind": "relation", "targetId": "r1", "label": "甲乙", "start": 0, "end": 3},
+        {"kind": "planNode", "targetId": "n5", "label": "主线 · 1 起", "start": 3, "end": 12},
+        {"kind": "material", "targetId": "m1", "label": "地图", "start": 12, "end": 15},
+        {"kind": "note", "targetId": "note-1", "label": "随手记", "start": 15, "end": 19}
+      ],
+      "kept": [0, 1, 2, 3],
+      "line": "@甲乙 → r1（关系卡）；@主线 · 1 起 → n5（故事计划节点）；@地图 → m1（参考资料）；@随手记 → note-1（笔记）"
+    },
+    {
+      "name": "对不上的各丢一条、对的照留：书里没有、kind 认不出、label 对不上、没有 @、越界、下标不是整数、和前面重叠",
+      "userMessage": "@北衙看@沈砚",
+      "mentions": [
+        {"kind": "concept", "targetId": "k404", "label": "北衙", "start": 0, "end": 3},
+        {"kind": "timeNode", "targetId": "k4", "label": "北衙", "start": 0, "end": 3},
+        {"kind": "concept", "targetId": "k4", "label": "北门", "start": 0, "end": 3},
+        {"kind": "concept", "targetId": "k4", "label": "北衙", "start": 1, "end": 3},
+        {"kind": "concept", "targetId": "k1", "label": "沈砚", "start": 4, "end": 9},
+        {"kind": "concept", "targetId": "k1", "label": "沈砚", "start": "4", "end": 7},
+        {"kind": "concept", "targetId": "k1", "label": "沈砚", "start": 4, "end": 7},
+        {"kind": "chapter", "targetId": "c3", "label": "沈砚", "start": 4, "end": 7}
+      ],
+      "kept": [6],
+      "line": "@沈砚 → k1（设定卡）"
+    },
+    {
+      "name": "名字是空白、id 是空串：丢掉",
+      "userMessage": "@ 看",
+      "mentions": [
+        {"kind": "concept", "targetId": "k4", "label": " ", "start": 0, "end": 2},
+        {"kind": "concept", "targetId": "", "label": "北衙", "start": 0, "end": 3}
+      ],
+      "kept": [],
+      "line": null
+    }
+  ]
+}
