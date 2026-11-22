@@ -1,7 +1,7 @@
 """Keyword search over the loaded work aggregate."""
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from . import field_templates
@@ -72,15 +72,22 @@ def _hit(
     return hit
 
 
+class _Full(Exception):
+    """命中已经收到 limit + 1 条：后面的不用再找了，截断提示只要知道「还有」（EXP-BATCH45 第 3 条）。"""
+
+
 def search_work(
     work: Mapping[str, Any], query: str, limit: int = DEFAULT_SEARCH_LIMIT
 ) -> dict[str, Any]:
-    """Search author-facing fields in deterministic domain and field order."""
+    """Search author-facing fields in deterministic domain and field order.
+
+    命中收到 limit + 1 条就停（EXP-BATCH45 第 3 条；~~全部收完再截~~）：次序是固定的，前 limit 条、每条的命中次数、`truncated`
+    （多于 limit 条）都和收完再截一样。
+    """
     if not query.strip():
         return {"query": query, "truncated": False, "hits": []}
 
     hits: list[dict[str, Any]] = []
-    volumes = {str(volume["id"]): volume for volume in work.get("volumes", [])}
 
     def add(
         kind: str,
@@ -95,6 +102,19 @@ def search_work(
         hit = _hit(kind, item, title, path, field, text, query, time_point_id, slot)
         if hit is not None:
             hits.append(hit)
+            if len(hits) > limit:
+                raise _Full
+
+    try:
+        _walk(work, add)
+    except _Full:
+        pass
+    return {"query": query, "truncated": len(hits) > limit, "hits": hits[:limit]}
+
+
+def _walk(work: Mapping[str, Any], add: Callable[..., None]) -> None:
+    """按域序、域内格子次序把每一格交给 `add`（`SEARCH_FIELDS` 那张表的次序）。"""
+    volumes = {str(volume["id"]): volume for volume in work.get("volumes", [])}
 
     for chapter in work.get("chapters", []):
         volume = volumes.get(str(chapter.get("volumeId")))
@@ -213,8 +233,6 @@ def search_work(
                 field,
                 str(material.get(field, "")),
             )
-
-    return {"query": query, "truncated": len(hits) > limit, "hits": hits[:limit]}
 
 
 def concept_mentions(work: Mapping[str, Any], concept: Mapping[str, Any]) -> int:
