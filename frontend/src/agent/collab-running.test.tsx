@@ -332,7 +332,7 @@ describe("U6：「重试」照原来那一次原样发", () => {
   it("点「重试」真发出去了才报给上层（SENDFOLLOW：协作栏到最底下、跟着回答长）；第一次发、失败、写入没存上没发出去那一下都不报", async () => {
     const chats = stub((threadId, n) => (n === 1 ? failing() : answered(threadId, n)));
     const retried = vi.fn();
-    let flush: () => unknown = () => undefined;
+    let flush: () => Promise<boolean> | undefined = () => undefined;
     render(thread({ onRetrySent: retried, onFlushWrites: () => flush() }));
     await say("你好");
     const retry = await screen.findByRole("button", { name: "重试" });

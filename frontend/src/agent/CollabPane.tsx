@@ -35,12 +35,14 @@ import { TitleText } from "./TitleText";
  * 落点（§13.2 那张表里「正在说的那一条」那几行）：
  *
  * - 回来（目录里点「当前」、目录读不回来时那一片底下的「返回当前」）：离开时的位置。
- * - `landing` 给 `land`（从目录里发了一句、或者「使用新版重做」）：等新的那一轮出来，把它的顶端
- *   放在可视区顶端下方 10px（同导航条的落点）。
- * - `landing` 给 `bottom`（目录里点一行进了那条对话）：等**那一条**的轮次读回来，停在最底下（原型 D：「打开一条就停在最底下」）。换过去
- *   那一下手上的轮数还是上一条的，只看「有没有轮次」会当场落在上一条的高度上。换章不给：光标换章不许把侧栏拽走
+ * - ~~`landing` 给 `land`（从目录里发了一句、或者「使用新版重做」）：等新的那一轮出来，把它的顶端
+ *   放在可视区顶端下方 10px（同导航条的落点）~~——SENDFOLLOW（作者 11-22「回车后页面总是跳到开始」，单子 order-send-follow「口径」同常见聊天软件）：
+ *   作者发出一句（输入框、「重试」、从目录 / 主页发、拟好的那一句）一律给 `bottom`，到最底下、跟着回答长。「顶端 +10」够着了就不再跟，回答一长过一屏，
+ *   后面那截长在视线下面。
+ * - `landing` 给 `bottom`（目录里点一行进了那条对话；作者发出一句）：等**那一条**的轮次读回来（给了 `threadId` 时），停在最底下（原型 D：「打开一条就停在最底下」）。换过去
+ *   那一下手上的轮数还是上一条的，只看「有没有轮次」会当场落在上一条的高度上。新的那一条要等第一轮出来。换章不给：光标换章不许把侧栏拽走
  *   （`VariantAWrite.test`「光标换章不会把侧栏拽走」），照今天。
- * - 落下之后内容还在长（提议卡读回来、回答长出来）：跟着再落，作者自己动手才放手（`chase`，B8-5）。
+ * - 落下之后内容还在长（提议卡读回来、回答长出来）：跟着贴底，作者自己动手才放手、自己滚回最底下接着跟（`chase`，B8-5）。
  * - `landing` 给 `top`（「＋ 新对话」）：顶上。浏览器里空的那一条自己就顶到头了，可记下的位置不一定跟着清（内容缩短、位置
  *   被夹回去那一下不保证有滚动事件），下次回来会把上一条的位置写回去，所以明写。
  *
@@ -56,33 +58,20 @@ export type PaneView = { readonly kind: "live" } | { readonly kind: "index" };
  * 手上的轮数还是上一条报的（新那一条挂上、报一次之前），得等这一条报上来再落。
  */
 export type LiveLanding = {
-  readonly kind: "land" | "bottom" | "top";
+  /** ~~`land`（新的那一轮顶端 +10）~~：SENDFOLLOW 起作者发出一句也落到底，没有发送方了，拆掉（见文件头那张表）。 */
+  readonly kind: "bottom" | "top";
   readonly token: number;
   readonly threadId?: string;
 };
 
-/** 跳过去之后卡片顶端离可视区顶端留多少，同导航条（`JumpRail` 的落点、原型 D 的 `LANDING_MARGIN`）。 */
-const LANDING_MARGIN = 10;
-
 /**
- * 把正在说的那一条落到 `kind` 那个落点上：`bottom` 是最底下；`land` 是最后一轮顶端 +10，够不着就停在够得着的最底下（同原型 D
- * 的 `jump`：「滚不到让它贴顶，就停在最底下，不另垫空白」）。位置没变就不写。
- *
- * 返回「这一回够着了没有」：`land` 目标够得着才算；`bottom` 永远不算——内容再长还得跟着贴底。
+ * 把正在说的那一条落到最底下。位置没变就不写。~~`landAt(pane, kind)`：`land` 是最后一轮顶端 +10（`LANDING_MARGIN`，同原型 D 的 `jump`），
+ * 交回够没够着~~——`land` 拆了（见 `LiveLanding`），贴底永远「还没够着」：内容再长还得跟着贴。
  */
-function landAt(pane: HTMLElement, kind: "land" | "bottom", liveTop: { current: number }): boolean {
+function landAtBottom(pane: HTMLElement, liveTop: { current: number }): void {
   const max = Math.max(0, pane.scrollHeight - pane.clientHeight);
-  let want = max;
-  if (kind === "land") {
-    const cards = pane.querySelectorAll<HTMLElement>("[data-round-index]");
-    const last = cards[cards.length - 1];
-    if (last === undefined) return true;
-    want = Math.max(0, last.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - LANDING_MARGIN);
-  }
-  const next = Math.min(want, max);
-  if (Math.abs(pane.scrollTop - next) > 0.5) pane.scrollTop = next;
+  if (Math.abs(pane.scrollTop - max) > 0.5) pane.scrollTop = max;
   liveTop.current = pane.scrollTop;
-  return kind === "land" && want <= max + 0.5;
 }
 
 /** 离底不到这么多就算在最底下（滚动位置可能带小数，缩放时差一两像素）。 */
@@ -148,24 +137,24 @@ export function CollabPane({
   const liveTop = useRef(0);
   const contentRef = useRef<HTMLDivElement>(null);
   /**
-   * 落下之后还在追的那个落点（B8-5 真浏览器抓到的）。落点在轮次一报上来就落，可提议卡、回答随后才长出来：
+   * 落到底之后还在跟着贴底（B8-5 真浏览器抓到的）。落点在轮次一报上来就落，可提议卡、回答随后才长出来：
    * - 目录里点一行、停到底之后，提议卡读回来又长了 424px，离底差一截；
-   * - 从目录发一句时，新那一轮只有问的那句，停在当时的最底下，回答长出来之后既不在底、也没到「顶端 +10」。
+   * - 发一句时，新那一轮只有问的那句，停在当时的最底下，回答长出来之后不在底了。
    *
-   * 所以内容再长（`ResizeObserver` 盯着对话那一片），就再落一次：`bottom` 一直贴底，`land` 追到「顶端 +10」够得着为止。
+   * 所以内容再长（`ResizeObserver` 盯着对话那一片），就再贴一次底。~~`land` 追到「顶端 +10」够得着为止~~（`land` 拆了，见 `LiveLanding`）。
    * 作者自己动手（滚轮、触摸、按下指针、按键——同导航条认的那几样），或者离开正在说的那一条，就放手。贴着底往下滚不算放手（滚不动）。
    *
-   * 作者发出一句（输入框、「重试」，SENDFOLLOW）也要一个 `bottom` 落点（`VariantAWrite` 的 `land("bottom")`）：~~在对话里发一句不要落点~~——作者往上翻看过
-   * 再发，协作栏停在原地，刚发的那句和回答长在视线下面（作者 11-22「回车后页面总是跳到开始」，SENDJUMP 记的 A′）。放手以后作者自己滚回最底下，
-   * 接着跟（下面那个 effect 的 `onScroll`）。
+   * 作者发出一句（输入框、「重试」、从目录 / 主页发、拟好的那一句，SENDFOLLOW）都要一个 `bottom` 落点（`VariantAWrite` 的 `land("bottom")`）：~~在对话里发一句不要落点~~
+   * ——作者往上翻看过再发，协作栏停在原地，刚发的那句和回答长在视线下面（作者 11-22「回车后页面总是跳到开始」，SENDJUMP 记的 A′）。放手以后作者自己
+   * 滚回最底下，接着跟（下面那个 effect 的 `onScroll`）。
    */
-  const chase = useRef<"land" | "bottom" | null>(null);
+  const chase = useRef(false);
   const isLive = view.kind === "live";
 
   // 回到正在说的那一条：还原离开时的位置（D66）。
   useLayoutEffect(() => {
     if (!isLive) {
-      chase.current = null;
+      chase.current = false;
       return;
     }
     const pane = liveRef.current;
@@ -173,12 +162,12 @@ export function CollabPane({
     if (pane !== null && pane.scrollTop !== liveTop.current) pane.scrollTop = liveTop.current;
   }, [isLive]);
 
-  // 要一个落点：记下要的时候有几轮；新的那一轮 / 读回来的轮次出来之后再落。
-  const pending = useRef<{ kind: LiveLanding["kind"]; token: number; from: number; thread?: string } | null>(null);
+  // 要一个落点：~~记下要的时候有几轮；新的那一轮~~（`land` 拆了）读回来的轮次 / 新的那一条第一轮出来之后再落。
+  const pending = useRef<{ kind: LiveLanding["kind"]; token: number; thread?: string } | null>(null);
   const token = landing?.token;
   useLayoutEffect(() => {
     if (landing === null) return;
-    pending.current = { kind: landing.kind, token: landing.token, from: liveRoundCount, thread: landing.threadId };
+    pending.current = { kind: landing.kind, token: landing.token, thread: landing.threadId };
     // `landing` 整个对象不进依赖：同一次要求只认一次（`token`）。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
@@ -188,22 +177,16 @@ export function CollabPane({
     if (want === null || pane === null || !isLive) return;
     if (want.kind === "top") {
       pending.current = null;
-      chase.current = null;
+      chase.current = false;
       if (pane.scrollTop !== 0) pane.scrollTop = 0;
       liveTop.current = 0;
       return;
     }
-    if (want.kind === "bottom") {
-      if (want.thread !== undefined && liveThreadId !== want.thread) return;
-      if (liveRoundCount === 0) return;
-      pending.current = null;
-      landAt(pane, "bottom", liveTop);
-      chase.current = "bottom";
-      return;
-    }
-    if (liveRoundCount <= want.from) return;
+    if (want.thread !== undefined && liveThreadId !== want.thread) return;
+    if (liveRoundCount === 0) return;
     pending.current = null;
-    chase.current = landAt(pane, "land", liveTop) ? null : "land";
+    landAtBottom(pane, liveTop);
+    chase.current = true;
   }, [liveRoundCount, liveThreadId, isLive, token]);
 
   // 追落点：对话那一片长了就再落一次；作者自己动手就放手、自己滚回最底下就接着跟（见 `chase`）。
@@ -212,12 +195,11 @@ export function CollabPane({
     const content = contentRef.current;
     if (pane === null || content === null) return;
     const stop = () => {
-      chase.current = null;
+      chase.current = false;
     };
     const grew = () => {
-      const kind = chase.current;
-      if (kind === null || pane.closest("[hidden]") !== null) return;
-      if (landAt(pane, kind, liveTop)) chase.current = null;
+      if (!chase.current || pane.closest("[hidden]") !== null) return;
+      landAtBottom(pane, liveTop);
     };
     /*
       作者自己滚回最底下 → 接着跟（SENDFOLLOW，单子 order-send-follow「口径」：「回答长的过程中作者自己往上滚 → 停住不跟；滚回底部 → 接着跟」）。
@@ -254,9 +236,9 @@ export function CollabPane({
       if (!onRail(event)) handAt = performance.now();
     };
     const onScroll = () => {
-      if (chase.current !== null || pane.closest("[hidden]") !== null) return;
+      if (chase.current || pane.closest("[hidden]") !== null) return;
       if (!dragging && performance.now() - handAt > AUTHOR_SCROLL_MS) return;
-      if (atBottom(pane)) chase.current = "bottom";
+      if (atBottom(pane)) chase.current = true;
     };
     pane.addEventListener("wheel", onWheel, { passive: true });
     pane.addEventListener("touchstart", onTouch, { passive: true });
