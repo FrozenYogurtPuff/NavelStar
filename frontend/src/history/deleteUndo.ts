@@ -88,6 +88,26 @@ export function resetDeleteUndo(): void {
   set([]);
 }
 
+const restoredListeners = new Set<(id: string) => void>();
+
+/**
+ * 别处已经把这一笔拿回来了（历史页「撤回删除」/「撤回这一批」，BATCHDELETE 4b，CONTROL 11-24「回来以后底下那一行、历史那一条的状态跟着对」）：`id` 是单个删除的墓碑 id
+ * 或一批的批号。底下那一行放下这一笔，设定卡页那一行（`onRestoredElsewhere`）也放下——不然那里还挂着「撤回删除」，再点撞上「已撤回」。
+ */
+export function noteRestoredElsewhere(id: string): void {
+  const kept = stack.filter((entry) => entry.tombstone.id !== id);
+  if (kept.length !== stack.length) set(kept);
+  for (const listener of restoredListeners) listener(id);
+}
+
+/** 别处拿回了哪一笔（设定卡页那一行听它）。交回退订。 */
+export function onRestoredElsewhere(listener: (id: string) => void): () => void {
+  restoredListeners.add(listener);
+  return () => {
+    restoredListeners.delete(listener);
+  };
+}
+
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => {

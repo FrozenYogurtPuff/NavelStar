@@ -27,8 +27,10 @@ import {
   type HistoryChange,
   type HistoryRestoreResponse,
   type WriteFailure,
+  restoreDeletionBatch,
   restoreTombstone,
 } from "../api/writes";
+import { batchUndoFailedLine, noteRestoredElsewhere } from "./deleteUndo";
 import { UNDO_CONFIRM } from "../agent/ChangeListPanel";
 import { askBlockedNow, useAskBlocked } from "../agent/roundRunning";
 import { DeletionDetail, DeletionRow } from "./DeletionTimeline";
@@ -40,6 +42,8 @@ import {
   fetchDeletions,
   mergeTimeline,
   RESTORE_FAILED,
+  batchRestoredLine,
+  isBatchDeletion,
   restoredLine,
   sectionCountLine,
   type TimelineDeletion,
@@ -1189,6 +1193,9 @@ export function HistoryPage({
    * 时间线上一条删除「拿回」（单 31 第一步）。作者的操作，同整本还原、只拿回这一章：画着 AI 影子 / 一轮还在回答 / 全自动在跑时按不下去；先冲写入链，
    * 冲不掉就拦（`blockedBefore("拿回删除")`）；拿回以后整份重读。
    * - 作者删的：`POST /tombstones/{id}/restore`，拿不回照后端那一句说（409 的 detail）。
+   * - 作者自己多选删的一批（`batchId`，BATCHDELETE 4b，CONTROL 11-24）：整批拿回（`POST /deletions/{batchId}/restore`）——单拿其中一块后端回 409 `in_batch`，一样都拿不回。
+   *   拿不回整批一个字不写，那一句带上是哪一样（同底下那一行撤一批，`batchUndoFailedLine`）。
+   * - 拿回成了：底下那一行、设定卡页那一行挂着的同一笔放下（`noteRestoredElsewhere`），不然那里再点撞上「已撤回」。
    * - AI 提议、作者采纳的：就是提议卡上「撤回」那一个动作（`session.undoRemote`，先问同一句 `UNDO_CONFIRM`），两边状态一样。
    */
   const restoreDeletion = async (entry: TimelineDeletion, dependencies: readonly string[] = []) => {
@@ -1217,19 +1224,27 @@ export function HistoryPage({
       if (!end.sent) setNotice(failedLine(RESTORE_FAILED, "refusal" in end ? end.refusal.why : end.failure));
       else if (end.response.outcome !== "reverted") setNotice(failedLine(RESTORE_FAILED, end.response.why ?? "无法撤回这一条。"));
       else setNotice(restoredLine(title));
+    } else if (isBatchDeletion(entry)) {
+      const back = await restoreDeletionBatch(entry.batchId);
+      if (back.ok) {
+        await session.reloadWork();
+        noteRestoredElsewhere(entry.batchId);
+      }
+      setNotice(back.ok ? batchRestoredLine(entry.title) : batchUndoFailedLine(back));
     } else {
       // 先拿回作者勾上的那几条依赖（按列出来的先后），一条没成就停，说那一句；都成了再拿回这一条。拿回过一条就整份重读。
       let failed: WriteFailure | null = null;
-      let restoredAny = false;
+      const restored: string[] = [];
       for (const id of [...dependencies, entry.tombstoneId]) {
         const answered = await restoreTombstone(id);
         if (!answered.ok) {
           failed = answered.failure;
           break;
         }
-        restoredAny = true;
+        restored.push(id);
       }
-      if (restoredAny) await session.reloadWork();
+      if (restored.length > 0) await session.reloadWork();
+      for (const id of restored) noteRestoredElsewhere(id);
       setNotice(failed === null ? restoredLine(title) : actionFailedLine(RESTORE_FAILED, failed));
     }
     await refreshAfterChange();

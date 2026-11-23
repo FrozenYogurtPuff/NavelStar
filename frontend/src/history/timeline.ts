@@ -84,8 +84,11 @@ const CARRIED_LABELS: Readonly<Record<string, string>> = {
 };
 const carriedLabel = (kind: string): string => CARRIED_LABELS[kind] ?? kind;
 
-/** 名字整句由后端拼好的那几种（卡在某一刻那一版：「设定卡「X」（时间点：Y）」），前端不再套「{种类}「…」」。 */
-const WHOLE_TITLE_KINDS: ReadonlySet<string> = new Set(["cardVersionClear"]);
+/**
+ * 名字整句由后端拼好的那几种（卡在某一刻那一版：「设定卡「X」（时间点：Y）」），前端不再套「{种类}「…」」。作者自己多选删的一批（`kind` 是 `batch`）名字是数
+ * （「3 章」「2 张概念卡、1 张关系卡」，后端 `batch_delete.summary`）：照印，~~「内容「3 章」」~~。
+ */
+const WHOLE_TITLE_KINDS: ReadonlySet<string> = new Set(["cardVersionClear", "batch"]);
 
 /** 列表那一行的名字：「章「青绫纸」」；卡在某一刻那一版照后端那一整句。 */
 export const deletionTitle = (entry: Pick<TimelineDeletion, "kind" | "title">): string =>
@@ -117,6 +120,20 @@ export const RESTORE_DELETION = "撤回删除";
 export const RESTORING_DELETION = "正在撤回删除…";
 /** `title` 是 `deletionTitle` 那一句（「章「青绫纸」」）。 */
 export const restoredLine = (title: string): string => `已撤回删除${title}。`;
+
+/**
+ * 作者自己多选删的一批（`POST /deletions` 删的，时间线上合成一条：`kind` 是 `batch`、带 `batchId`；BATCHDELETE 4b，CONTROL 11-24）。「撤回删除」是整批拿回
+ * （`POST /deletions/{batchId}/restore`）：单拿其中一块后端回 409 `in_batch`。「全部应用」一起采纳删的那几条**不在这里**：那一路的批号记在采纳记录上、墓碑上没有，
+ * 时间线上照旧一条一条（`by` 是 `proposal`、`batchId` 是 `null`），撤回同提议卡上那一颗「撤回」。
+ */
+export const isBatchDeletion = (entry: Pick<TimelineDeletion, "batchId">): entry is { batchId: string } =>
+  typeof entry.batchId === "string" && entry.batchId !== "";
+/** 一批那一条的按钮：看得出是整批回来（同提议卡上「撤回这一批」那一颗的叫法）。 */
+export const RESTORE_BATCH = "撤回这一批";
+/** 按钮旁边那一句：「这一批删的 3 章一起回来」。 */
+export const batchRestoreHint = (title: string): string => `这一批删的 ${title}一起回来`;
+/** 一批撤回成了（同底下那一行撤一批那一句，`entryUndoneLine`）：「已撤回删除 3 章。」。 */
+export const batchRestoredLine = (title: string): string => `已撤回删除 ${title}。`;
 /** 撤回删除失败那一句的前缀（单 copy-pass A 段第 1 条：后面接 `actionFailedLine` 那一句原因，三处同一个函数）。 */
 export const RESTORE_FAILED = "撤回删除失败：";
 export const ALREADY_RESTORED = "已撤回删除";

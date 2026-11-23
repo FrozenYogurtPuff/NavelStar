@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type P
 import { useAskBlocked } from "../agent/roundRunning";
 import { useRemembered } from "../pageMemory";
 import { firstChar, type StripItem } from "../tabs/ListStrip";
-import { batchUndoFailedLine, deleteWithUndo } from "../history/deleteUndo";
+import { batchUndoFailedLine, deleteWithUndo, onRestoredElsewhere } from "../history/deleteUndo";
 import { failedLine } from "../failureReason";
 import { fetchCardCategoryDeleteImpact, restoreDeletionBatch, type CardCategoryDeleteImpact, type CardCategoryFieldsImpact } from "../api/writes";
 import { setAppearance, useWorldNowOnly } from "../appearance";
@@ -301,6 +301,14 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
   const [deletes, setDeletes] = useState<readonly DeleteStep[]>([]);
   const [note, setNote] = useState<string | null>(null);
   const top = deletes.length === 0 ? null : deletes[deletes.length - 1];
+  // 历史页里把这一笔（一批的批号、一张卡的墓碑）拿回来了：这一行放下它，免得再点撞上「已撤回」（CONTROL 11-24）。
+  useEffect(
+    () =>
+      onRestoredElsewhere((id) =>
+        setDeletes((held) => held.filter((one) => (one.batch !== undefined ? one.batch.id !== id : one.tombstone.id !== id))),
+      ),
+    [],
+  );
   const askBlocked = useAskBlocked("撤回删除");
   const undoingBatch = useRef(false);
   /*

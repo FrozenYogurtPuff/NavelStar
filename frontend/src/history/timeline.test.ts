@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { deleteWithUndo, deleteWithUndoAsync, dropDeleteUndo, latestDelete, resetDeleteUndo } from "./deleteUndo";
+import { deleteBatchWithUndo, deleteWithUndo, deleteWithUndoAsync, dropDeleteUndo, latestDelete, noteRestoredElsewhere, onRestoredElsewhere, resetDeleteUndo } from "./deleteUndo";
 import {
+  batchRestoreHint,
+  batchRestoredLine,
   carriedLine,
   deletionByLine,
   deletionMatches,
   deletionTitle,
   dependenciesOf,
   fetchDeletions,
+  isBatchDeletion,
   mergeTimeline,
   sectionCountLine,
   type TimelineDeletion,
@@ -125,5 +128,40 @@ describe("删完当场撤回那一叠（deleteUndo）", () => {
     expect(latestDelete()?.label).toBe("一");
     resetDeleteUndo();
     expect(latestDelete()).toBeNull();
+  });
+});
+
+describe("一批删除那一条（BATCHDELETE 4b，CONTROL 11-24：历史页整批拿回）", () => {
+  afterEach(() => resetDeleteUndo());
+
+  it("作者多选删的一批（带批号）：名字照后端那一句数印，不套「内容「…」」；认得出是一批；按钮旁那一句、成了那一句说数", () => {
+    const batch = deletion({ kind: "batch", title: "3 章", batchId: "b-1" });
+    expect(deletionTitle(batch)).toBe("3 章");
+    expect(isBatchDeletion(batch)).toBe(true);
+    expect(batchRestoreHint(batch.title)).toBe("这一批删的 3 章一起回来");
+    expect(batchRestoredLine(batch.title)).toBe("已撤回删除 3 章。");
+  });
+
+  it("单个删除、AI 提议采纳删的（「全部应用」那一路批号不在墓碑上，`batchId` 是 null）：不算一批", () => {
+    expect(isBatchDeletion(deletion())).toBe(false);
+    expect(isBatchDeletion(deletion({ batchId: null }))).toBe(false);
+    expect(isBatchDeletion(deletion({ by: "proposal", proposal: { itemId: "i1", threadId: "t", threadTitle: "第 1 轮" }, batchId: null }))).toBe(false);
+  });
+
+  it("别处拿回了：底下那一叠里同一笔（单个按墓碑 id、一批按批号）放下，别的不动；听的人收到那个 id", async () => {
+    const heard: string[] = [];
+    const stop = onRestoredElsewhere((id) => heard.push(id));
+    deleteWithUndo("青绫纸", (option) => {
+      option.onTombstone?.("tomb-1");
+      return true;
+    });
+    expect(await deleteBatchWithUndo("3 章", async () => "batch-1")).toBe(true);
+    noteRestoredElsewhere("batch-1");
+    expect(latestDelete()?.label).toBe("青绫纸");
+    noteRestoredElsewhere("tomb-1");
+    expect(latestDelete()).toBeNull();
+    stop();
+    noteRestoredElsewhere("again");
+    expect(heard).toEqual(["batch-1", "tomb-1"]);
   });
 });
