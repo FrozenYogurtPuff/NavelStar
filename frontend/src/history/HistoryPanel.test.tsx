@@ -2432,6 +2432,48 @@ describe("删除记录：加载更早的记录、搜索走后端（EXP-BATCH45 �
     expect(deletionIds()).toEqual(["d1", "d2", "d3"]);
   });
 
+  it("一批删除那一条「撤回这一批」（BATCHDELETE 4b，CONTROL 11-24）：整批拿回、不碰 /tombstones；拿回以后重读不缩回第一页", async () => {
+    // 第一页：一条单个删除 + 一批（章树多选删的两章，`kind: batch`、带批号）；更早那一页是最早那一条。
+    const batch = { ...deletionOf("b-stone", "2 章", at(9, 29, 10, 50)), kind: "batch", batchId: "batch-7" };
+    let restored = false;
+    const calls = service((call) => {
+      const url = new URL(call.url, "http://test");
+      if (call.method === "POST" && url.pathname.endsWith("/deletions/batch-7/restore")) {
+        restored = true;
+        return json(200, { revision: 9, batchId: "batch-7", restored: [] });
+      }
+      if (call.method === "POST" && url.pathname.includes("/tombstones/")) throw new Error("一批那一条不该走单个拿回");
+      if (!url.pathname.endsWith("/history/timeline")) return null;
+      if (url.searchParams.get("before") === "cur-1") return json(200, { entries: [oldest], nextBefore: null });
+      const now = restored ? { ...batch, restorable: false, why: "这一批删除已撤回。", restoredAt: at(9, 29, 11, 5) } : batch;
+      return json(200, { entries: [newest, now], nextBefore: "cur-1" });
+    });
+    const reloadWork = vi.fn(async () => {});
+    sessionStub.current = { flushAllWrites: vi.fn(), settleWrites: vi.fn(() => null), retryWrite: null, saveStatus: "saved", reloadWork };
+    open();
+    await loaded();
+    await waitFor(() => expect(loadOlder()).not.toBeNull());
+    fireEvent.click(loadOlder()!);
+    await waitFor(() => expect(deletionIds()).toEqual(["d1", "b-stone", "d3"]));
+
+    fireEvent.click(panel().querySelector<HTMLElement>('[data-deletion-id="b-stone"]')!);
+    const detail = await waitFor(() => {
+      const found = panel().querySelector<HTMLElement>('[data-deletion-detail="b-stone"]');
+      if (found === null) throw new Error("详情没打开");
+      return found;
+    });
+    expect(within(detail).getByRole("heading", { name: "2 章" })).toBeInTheDocument();
+    expect(detail.querySelector("[data-deletion-batch-hint]")?.textContent).toBe("这一批删的 2 章一起回来");
+    fireEvent.click(within(detail).getByRole("button", { name: "撤回这一批" }));
+    expect(await within(panel()).findByText("已撤回删除 2 章。")).toBeInTheDocument();
+    expect(reloadWork).toHaveBeenCalledTimes(1);
+    expect(calls.filter((call) => call.method === "POST" && call.url.includes("/deletions/batch-7/restore"))).toHaveLength(1);
+    // 重读：两页都从头读回来（读到不少于原来那几条），没缩回第一页；那一条变「已撤回删除」。
+    await waitFor(() => expect(timelineCalls(calls).map((params) => params.get("before"))).toEqual([null, "cur-1", null, "cur-1"]));
+    expect(deletionIds()).toEqual(["d1", "b-stone", "d3"]);
+    await waitFor(() => expect(panel().querySelector('[data-deletion-detail="b-stone"] [data-deletion-restored]')).not.toBeNull());
+  });
+
   it("收起以后的竖条读不搜的那一串：加载更早以后跟着多出来；框里留着字收起，竖条照样全量", async () => {
     serveTimeline();
     const renderStrip = (strip: StripList | null) => <ListStripView list={strip} />;
