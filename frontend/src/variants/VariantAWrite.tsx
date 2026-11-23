@@ -3815,6 +3815,8 @@ function CollabTab({
         }}
         /* ⑤ 接续规则判成「另起一条」那一条出路（走 `pendingAsk`）。~~另一条是问作者一句（「接着哪条对话」那个框）~~：单 32 拿掉了。 */
         onStartNewThread={startNewThreadWith}
+        // 作者点「重试」发出去了（SENDTOP）：同从输入框发一句，停在新的那一轮顶端（重试新起一轮，失败那一轮原样留着）。
+        onRetrySent={() => land("land")}
         // 长对话提示条、太长失败那一句里的「＋ 新对话」（单 33 第二步）：同抬头那一颗。
         newThread={newThread}
         // AI 照作者的话采纳之前的提议（`decide_proposals`，作者 10-11）：后端正在等的那几条交给会话，照点「应用」那条路去做。
@@ -3859,10 +3861,14 @@ function CollabTab({
             else if (ownTarget.kind === "home") collabTabs.homeBecame(threadId);
           }
           // B8-3（D69）：~~收起历史、摊开「协作」~~ 在目录里发了一句，回到正在说的那一条，停在新的那一轮。
-          if (view.kind !== "live") {
-            setView({ kind: "live" });
-            land("land");
-          }
+          if (view.kind !== "live") setView({ kind: "live" });
+          /*
+            **在哪发都停在新的那一轮顶端**（SENDTOP，作者 11-23「应该在最下面一条的顶端，不跟随」；单子 order-send-follow 末尾「作者改主意」）：顶端放到可视区顶端下方
+            10px，那一轮还没一屏高就停在最底下，回答长到够得着了停在那儿、不再跟着往下滚（`CollabPane` 的 `land`）。
+            - ~~在正在说的那一条里发不要落点~~：作者往上翻看过再发，协作栏停在原地，刚发的那句和回答长在视线下面（作者 11-22「回车后页面总是跳到开始」，SENDJUMP 记的 A′）。
+            - ~~到最底下、一直跟着回答长~~（SENDFOLLOW f1e5952，作者先选了又推翻，没合）。
+          */
+          land("land");
         }}
         /*
          * 输入框上方那条引用（作者 2026-09-12）。**印的字从清单里原样读回来**：清单那一格由

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PROPOSAL_SECTIONS, setAppearance } from "../appearance";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { decideCard } from "../agent/cardDecisions";
 import { work } from "../fixture";
@@ -233,6 +234,12 @@ async function enter(n: number) {
   await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeEnabled());
 }
 
+/**
+ * 这几条问的是行本身（次序、状态、行上那几颗），不是分段：先把各段都打开。作者 11-21 起这张列表按状态分段、缺省只开待处理（单子 order-proposal-sections），
+ * 处理过的那几行在收着的段里不画；分段本身（先后、数、开收、记住、跳过去自己打开）在 `proposalSections.test.tsx`。
+ */
+const openAllSections = () => setAppearance({ proposalSections: Object.fromEntries(PROPOSAL_SECTIONS.map((one) => [one, true])) });
+
 describe("live 面板 · ✓ ✕ 继续抽卡（~~✎~~）平时作用于当前那一条", () => {
   /*
     ~~面板上的 ✓ 和胶囊上的 ✓ 是同一个入口（decideCard 两处都调到）~~——~~2026-10-05 胶囊并进卡的抬头，全卡只剩一组~~，10-14 起胶囊挪到页面
@@ -363,6 +370,7 @@ describe("live 面板 · 多选、全选", () => {
   });
 
   it("决策过的那一条选不了：选择框按不下去，全选也不算它", async () => {
+    openAllSections();
     const items = three();
     stub(items);
     open();

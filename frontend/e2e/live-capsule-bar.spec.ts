@@ -6,7 +6,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { proposeTextRounds, startCarouselWorld, startReviseWorld, startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
 import { putCollabOn, railItem, railLabelOf, settingsArea, settingsPage } from "./lib/nav";
-import { openProposalPopup, proposalBar } from "./lib/proposalBar";
+import { allProposalSectionsOpen, openProposalPopup, proposalBar } from "./lib/proposalBar";
 
 /*
   live mode 的胶囊条（作者 2026-10-14 / 10-15）：
@@ -536,6 +536,8 @@ test("提议列表每一行最右边：待处理一个空心圈、已采纳 ✓�
   test.setTimeout(120_000);
   // 三条放在同一轮（最近一轮）：处理过的留在队列里（作者 2026-10-12，`recount`），列表里才同时有三档。
   await proposeTextRounds(world, { threadId: "e2e-capsule-bar", chapterId: "c3", rounds: [[A, B, C]] });
+  // 问的是行本身，不是分段：各段先都开着（作者 11-21 起按状态分段、缺省只开待处理，单子 order-proposal-sections；`allProposalSectionsOpen`）。
+  await allProposalSectionsOpen(page);
   await page.goto("/");
   await openConversation(page);
   await proposalBar(page).getByRole("button", { name: "进入审阅提议" }).click();

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PROPOSAL_SECTIONS, setAppearance } from "../appearance";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { decideCard } from "../agent/cardDecisions";
 import { work } from "../fixture";
@@ -238,6 +239,12 @@ const selectionUntouched = (session: () => Session) => {
   expect(session().selection).toBeNull();
 };
 
+/**
+ * 这几条问的是行本身（次序、状态、行上那几颗），不是分段：先把各段都打开。作者 11-21 起这张列表按状态分段、缺省只开待处理（单子 order-proposal-sections），
+ * 处理过的那几行在收着的段里不画；分段本身（先后、数、开收、记住、跳过去自己打开）在 `proposalSections.test.tsx`。
+ */
+const openAllSections = () => setAppearance({ proposalSections: Object.fromEntries(PROPOSAL_SECTIONS.map((one) => [one, true])) });
+
 describe("live mode · 批阅完跳下一条待处理的；一条都不剩才停在正式页面", () => {
   it("正文类：胶囊上 ✓ → 跳到下一条的预览；最后一条 ✓ → 没有下一条了，停在它的正式页面（不画预览 diff、不锁、落点罩着），胶囊完成绿；按 ‹ 回到上一条的预览", async () => {
     const items = three();
@@ -293,6 +300,7 @@ describe("live mode · 批阅完跳下一条待处理的；一条都不剩才停
   });
 
   it("按完 ✓ 马上走开（同一拍按 ›）：写成之后不把作者拽回那一条，也不再自动跳", async () => {
+    openAllSections();
     const items = three();
     stub(items);
     const session = open();

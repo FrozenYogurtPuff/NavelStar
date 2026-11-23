@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startReviseWorld, type World } from "./lib/world";
 import { railItem } from "./lib/nav";
-import { openCapsule } from "./lib/proposalBar";
+import { allProposalSectionsOpen, openCapsule } from "./lib/proposalBar";
 
 /**
  * live 的队列随时重算（作者 10-12：「每一轮对话结束、生成了新的条目，以及每次一点击接受/拒绝导致旧的条目失效等等后，就重新计算live mode
@@ -158,6 +158,8 @@ test("两轮：第 1 轮采纳的那一条到第 2 轮就不在队里；第 2 �
   world,
 }) => {
   test.setTimeout(120_000);
+  // 问的是行本身，不是分段：各段先都开着（作者 11-21 起按状态分段、缺省只开待处理，单子 order-proposal-sections；`allProposalSectionsOpen`）。
+  await allProposalSectionsOpen(page);
   await page.goto("/");
   await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();

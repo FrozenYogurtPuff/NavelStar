@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { startReviseWorld, type World } from "./lib/world";
 import { railItem } from "./lib/nav";
-import { openCapsule } from "./lib/proposalBar";
+import { allProposalSectionsOpen, openCapsule } from "./lib/proposalBar";
 
 /**
  * 同一处有两版、采纳一版另一版自动拒绝（作者 10-28；~~作废~~）之后，live 胶囊的计数、拖动条、各档的数不许乱（作者 10-11：「接纳新出的修改，导致旧修改作废之后，好像
@@ -57,9 +57,18 @@ async function countsOf(page: Page): Promise<string> {
 
 /** 队列里每一处的状态（不用指上去，轮询用它）。 */
 async function rowsOf(page: Page): Promise<string[]> {
+  /*
+    照队里的先后（`data-live-queue-index`），~~照画出来的先后~~：作者 11-21 起列表按状态分段（单子 order-proposal-sections），已采纳那一段画在待处理上面，
+    画出来的第 2 行不再是队里第 2 处。
+  */
   return panel(page)
-    .locator("[data-live-queue-status]")
-    .evaluateAll((items) => items.map((one) => one.getAttribute("data-live-queue-status") ?? ""));
+    .locator("[data-live-queue-row]")
+    .evaluateAll((items) =>
+      items
+        .map((one) => ({ at: Number(one.getAttribute("data-live-queue-index")), status: one.querySelector("[data-live-queue-status]")?.getAttribute("data-live-queue-status") ?? "" }))
+        .sort((a, b) => a.at - b.at)
+        .map((one) => one.status),
+    );
 }
 
 /**
@@ -122,6 +131,8 @@ async function goTo(page: Page, at: number, total: number, then?: () => Promise<
 
 /** 开书、到第 3 章、发第一句：三处（或点到的那几处）流过来，live 自己进预览。 */
 async function open(page: Page, words: string, total: number) {
+  // 问的是行本身，不是分段：各段先都开着（作者 11-21 起按状态分段、缺省只开待处理，单子 order-proposal-sections；`allProposalSectionsOpen`）。
+  await allProposalSectionsOpen(page);
   await page.goto("/");
   await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
