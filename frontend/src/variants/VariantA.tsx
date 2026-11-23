@@ -1962,6 +1962,8 @@ function WorldWorkbench() {
    * ——那一栏现在是 `LeftRail`（共用 `leftWidth`、挂拖动边，见下面 `worldRail`），这里只是装进去的内容；内边距、底边（`RAIL_SCROLL_END.world`）
    * 写在装它的那一层上，那一层在单编、换过位置时自己滚，内边距要在滚的那一层里面。
    */
+  /** 这一列能多选（BATCHDELETE 4b）：设定卡「卡片」那一段、参考资料那一列；「分类」那一段不做。 */
+  const worldPicks = !(settingSegment === "category" && session.worldPane === "setting");
   const listBody = (
     <>{/*
                 七页同一个骨架（作者 11-14 批的左侧导航，`ListSkeleton.tsx`）：~~搜索框在最上面、底下一行「＋ 新建」和「≡」~~ → 页名（设定卡 / 参考资料）+
@@ -1976,10 +1978,6 @@ function WorldWorkbench() {
                 title={session.worldPane === "setting" ? "设定卡" : "参考资料"}
                 action={
                   <span className="flex shrink-0 items-center gap-1">
-                    {/* 多选（BATCHDELETE 4b）：设定卡「卡片」那一段、参考资料那一列；「分类」那一段不做（PLAN 8.2「分类第一版不做」）。 */}
-                    {settingSegment === "category" && session.worldPane === "setting" ? null : (
-                      <WorldSelectToggle key={session.worldPane} scope={session.worldPane === "setting" ? "setting" : "material"} />
-                    )}
                     {settingSegment === "category" && session.worldPane === "setting" ? null : (
                       <ListAction
                         onClick={() => {
@@ -2000,7 +1998,19 @@ function WorldWorkbench() {
                     )}
                   </span>
                 }
-              /><ListSearch aria-label="搜索设定与参考资料" placeholder="搜索设定与参考资料" value={query} onChange={(event) => setQuery(event.target.value)} />{session.worldPane === "setting" && <ListSegments kind="tabs" label="设定" options={SETTING_SEGMENTS} value={settingSegment} onChange={openSegment} />}<div data-world-list="" className="flex flex-col gap-[2px]">{session.worldPane === "setting" ? (settingSegment === "category" ? <CategoryList currentWork={currentWork} query={query} /> : <CardList currentWork={currentWork} query={query} />) : <MaterialSelectList work={currentWork} ids={materialMatches.map((item) => item.id)}>{(pick) => <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark, session.liveRecalled !== null) ?? liveChangedLabel(mark, ["title"]); return <Fragment key={item.id}>{/*
+              />{/*
+                「多选」（BATCHDELETE 4b）在搜索框右边，同时间轴那一页（be 4d，84cb1b0）。~~页名那一行、「＋ 新建…」左边（同正文章树那一排）~~：最窄 180 宽时参考资料那一行
+                「多选」「＋ 新建参考资料」挤在一起，后一颗露出栏外（world-rail.spec「控件露出栏外」），缺省 232 宽时页名被挤成「参考…」。设定卡「卡片」那一段、参考资料那一列有；
+                「分类」那一段不做（PLAN 8.2「分类第一版不做」），搜索框照旧占满一行。
+                外面这一层一直在（只换右边那颗画不画），切「分类 / 卡片」时搜索框不卸。
+              */}<div data-world-search-row="" className={`flex shrink-0 items-center ${worldPicks ? "pr-[10px]" : ""}`}>
+                <ListSearch aria-label="搜索设定与参考资料" placeholder="搜索设定与参考资料" value={query} onChange={(event) => setQuery(event.target.value)} className="min-w-0 flex-1" />
+                {worldPicks && (
+                  <span className="mb-[10px] shrink-0">
+                    <WorldSelectToggle key={session.worldPane} scope={session.worldPane === "setting" ? "setting" : "material"} />
+                  </span>
+                )}
+              </div>{session.worldPane === "setting" && <ListSegments kind="tabs" label="设定" options={SETTING_SEGMENTS} value={settingSegment} onChange={openSegment} />}<div data-world-list="" className="flex flex-col gap-[2px]">{session.worldPane === "setting" ? (settingSegment === "category" ? <CategoryList currentWork={currentWork} query={query} /> : <CardList currentWork={currentWork} query={query} />) : <MaterialSelectList work={currentWork} ids={materialMatches.map((item) => item.id)}>{(pick) => <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark, session.liveRecalled !== null) ?? liveChangedLabel(mark, ["title"]); return <Fragment key={item.id}>{/*
                     删除从右栏那一节搬到**每一行自己身上**（作者 2026-09-20：「移动到
                     已有条目上hover有删除按钮」）。照的是这一页设定那一侧早就有的那一套
                     （`SettingList` 的 `row`，`:1997`）：行本身是跳转，×  是它的**兄弟
