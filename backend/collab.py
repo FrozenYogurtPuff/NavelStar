@@ -356,6 +356,11 @@ def _connect(package: str | Path) -> sqlite3.Connection:
         );
         -- `_round_view` 每一轮也按 after_round_id 查它（EXP-BATCH45 第 4 条跑 EXPLAIN QUERY PLAN 查出来的那一处 SCAN）：同上。
         CREATE INDEX IF NOT EXISTS ix_auto_step_after_round ON auto_step(after_round_id, id);
+        -- `load_thread` 按对话的那两句（EXP-BATCH45 第 4 条，CONTROL 11-23「凡是还有 SCAN 的都补上」）：~~round 按 thread_id 扫的是全书所有
+        -- 对话的轮、mode_change 按时间整张扫，各自还要临时排一次序~~。round 这个也给对话目录、时间线、瘦身那几句按 thread_id 查的用；
+        -- 带上 created_at（mode_change 带上 id）是因为都按它排，排好的索引顺着读、不用另排。同上：老库打开时建上、一行数据不动、不升版本号。
+        CREATE INDEX IF NOT EXISTS ix_round_thread ON round(thread_id, created_at);
+        CREATE INDEX IF NOT EXISTS ix_mode_change_at ON mode_change(changed_at, id);
         -- 这本书上次开着哪条对话（作者 11-10「刷新后，停在原来开着的那一条」；单子 order-be-thread-stay，EXP-BATCH13 单 32）：整本书一个，同 `ai_mode`
         -- 至多一行（id = 1）。`kind` 是 thread（`thread_id` 那一条）/ list（停在对话目录）/ new（一条还没说过话的新对话）。没有这一行 = 停在目录。
         -- 同 ai_mode：只加表、不升版本号。
