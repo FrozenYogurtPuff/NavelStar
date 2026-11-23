@@ -53,6 +53,15 @@ describe("三处长字段：认出是 Markdown 就画出来，编辑换回输入
     expect(container.textContent).not.toContain("|---|");
   });
 
+  it("格子外面的 `<br>` 照原样是字（原始 HTML 不画），只有表格格子里的才换行", () => {
+    const text = "## 甲\n\n第一行<br>还是同一段\n\n| 时期 | 用途 |\n|---|---|\n| 前朝 | 誊录<br>内府 |";
+    render(<Field initial={text} />);
+    const shown = screen.getByRole("document", { name: "参考资料正文" });
+    expect(shown.querySelector("p")?.textContent).toBe("第一行<br>还是同一段");
+    expect(shown.querySelectorAll("br")).toHaveLength(1);
+    expect(shown.querySelector("td br")).not.toBeNull();
+  });
+
   it("点「编辑」换回输入框、拿到光标，里面是原文一字不差；离开输入框再画回去", () => {
     render(<Field initial={MD} />);
     fireEvent.click(screen.getByRole("button", { name: "编辑参考资料正文" }));
