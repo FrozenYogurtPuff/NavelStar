@@ -5,7 +5,9 @@ import { CHARACTER_COUNT_RULE, manuscriptCharacterCount } from "../manuscript";
 import { chapterHeading, chapterLabel, UNNAMED_CHAPTER, volumeBuckets } from "../model";
 import type { Chapter, Volume, Work } from "../types";
 import { setAppearance, useOutlineAllBeats, usePanesSwapped } from "../appearance";
-import { useSession } from "../session";
+import { useLiveLock, useSession } from "../session";
+import { batchDeleteMessage } from "../batchDeleteAsk";
+import { SelectBar, SelectBox, SelectToggle, useBatchDelete, useListSelection } from "./listSelection";
 import { swapPlaceStyle, swapThroughStyle } from "./paneSwap";
 import { LeftRail, RAIL_SCROLL_END, useRailInStrip } from "./LeftRail";
 import { firstChar, type StripItem, type StripList } from "../tabs/ListStrip";
@@ -409,6 +411,31 @@ export function VolumesSurface({
     if (wanted !== "" && !chapterLabel(work, chapter.id).includes(wanted)) return false;
     if (outlineFilter === "all") return true;
     return (outlineFilter === "with") === (chapter.outline.trim() !== "");
+  };
+  /*
+    多选删章（BATCHDELETE 第 4 步 4c，作者 11-21「大纲……都要支持批量删除」、「要，大纲左边也能勾选删」；PLAN 8.2 大纲那一行「同正文」；共用件 `listSelection.tsx`，不改）：
+    - 能勾的是左边列表里筛出来的那几章，照列表的先后（「全选」、Shift 区间只管筛出来的）；卷那一行的勾 = 勾这一卷里（筛出来的）全部章，卷本身不删（卷第一版不进批量）。
+    - 「删除 N 项」：先等写入链落定 → 一次影响面 → 一个框（同正文那一个，`batchDeleteMessage`）→ 一次批量删除 → 底下那一行一笔整批撤回（同正文，`useBatchDelete`）。
+    - 章纲旁边那颗单个删除照作者 09-09 不放回来（单子「大纲左边也能勾选删」是这一处多选，不是那一颗）。
+    - 画着影子时「多选」「删除 N 项」都灰着；锁着的章照样勾得上、删得掉（锁只管 AI 的提议）。
+  */
+  const pickKey = buckets.map((bucket) => bucket.chapters.filter(keepChapter).map((one) => one.id).join(",")).join(",");
+  const pickOrder = useMemo(() => pickKey.split(",").filter((id) => id !== ""), [pickKey]);
+  // 按「大纲」这一页共用一份：换标签卸了再挂勾选不丢（同正文章树那一份的理由）。
+  const selection = useListSelection(pickOrder, "plan-volumes");
+  const batchDelete = useBatchDelete(selection);
+  const pickLiveLock = useLiveLock();
+  const deleteBlocked = session.liveLocked ? pickLiveLock.step("删除") : null;
+  const deletePicked = () => {
+    if (session.liveLocked) return;
+    const chapters = pickOrder.filter((id) => selection.picked.has(id));
+    void batchDelete.run(
+      chapters.map((id) => ({ kind: "chapter" as const, id })),
+      (impact) => ({
+        title: "删除章",
+        message: batchDeleteMessage(session.planWork, { chapters, timeNodes: [], others: 0 }, impact?.sections.find((one) => one.kind === "chapter")?.impact.threads ?? null),
+      }),
+    );
   };
   const livePlace = liveTarget?.place ?? null;
   useLandOnReveal(
@@ -907,8 +934,26 @@ export function VolumesSurface({
         - ~~书里一卷一章都没有时整条不画~~：列表栏常驻了，空着时这一栏照样有页名和「＋ 新增卷」，下面一句话。
       */}
       <LeftRail aria-label="卷与章" strip={stripList} style={swapPlaceStyle("rail", panesSwapped)} className="flex min-h-0 flex-col">
-        <ListHead title="大纲" action={<ListAction onClick={() => { if (!session.liveLocked) setCreatingVolume(true); }}>新增卷</ListAction>} />
+        <ListHead
+          title="大纲"
+          action={
+            // 「多选」在「＋ 新增卷」左边（同正文章树那一排）。
+            <span className="flex shrink-0 items-center gap-1.5">
+              <SelectToggle selection={selection} blocked={deleteBlocked} />
+              <ListAction onClick={() => { if (!session.liveLocked) setCreatingVolume(true); }}>新增卷</ListAction>
+            </span>
+          }
+        />
         <ListSearch aria-label="筛选章节" placeholder="筛选章节" value={chapterQuery} onChange={(event) => setChapterQuery(event.target.value)} />
+        <SelectBar
+          selection={selection}
+          blocked={deleteBlocked}
+          busy={batchDelete.busy}
+          note={batchDelete.note}
+          onDelete={deletePicked}
+          className="mx-[10px] mb-2"
+        />
+        {batchDelete.dialog}
         <ListSegments label="按章纲筛" options={OUTLINE_FILTERS} value={outlineFilter} onChange={setOutlineFilter} />
         {/*
           「显示全部节拍」（作者 10-06 加的勾选框，10-07 改名、改成勾上列全部章，见 `showBeatsOf`）：单独一行。~~摆在卷胶囊那一排下面~~（作者 10-07
@@ -940,6 +985,15 @@ export function VolumesSurface({
                 data-live-faint={mark?.faint ? "" : undefined}
                 className={`mb-1 mt-3 flex h-[22px] items-center gap-1.5 rounded-md pl-[18px] pr-3 text-[11.5px] text-(color:--c-81766d) ${liveMarkClass(mark)}`}
               >
+                {/* 多选开着时卷那一行的勾：勾这一卷里筛出来的全部章（卷本身不删）；勾了其中几章是半勾。一章都没有的卷勾不了。 */}
+                {selection.on && (
+                  <SelectBox
+                    label={`选中「${bucket.title}」里的全部章`}
+                    state={selection.stateOf(shown.map((one) => one.id))}
+                    disabled={shown.length === 0}
+                    onPick={(checked, shift) => selection.pick(shown.map((one) => one.id), checked, shift)}
+                  />
+                )}
                 <button
                   type="button"
                   aria-current={volumeOpen ? "true" : undefined}
@@ -965,6 +1019,14 @@ export function VolumesSurface({
                 <Fragment key={chapter.id}>
                 {/* 「正在写」摆在按钮外面、和它并排：放进按钮就成了这颗按钮名字的一部分，按章名认这一行的地方全认不出来；读屏照样念得到它。 */}
                 <div className={`${LIST_ROW} ${open ? LIST_ROW_ON : LIST_ROW_OFF}`}>
+                  {/* 多选开着时行前那个勾：勾的是这一章；按着 Shift 点勾上一段。点它不打开这一章。 */}
+                  {selection.on && (
+                    <SelectBox
+                      label={`选中「${chapterLabel(work, chapter.id)}」`}
+                      state={selection.stateOf([chapter.id])}
+                      onPick={(checked, shift) => selection.pick([chapter.id], checked, shift)}
+                    />
+                  )}
                   <button
                     type="button"
                     aria-current={open ? "true" : undefined}
