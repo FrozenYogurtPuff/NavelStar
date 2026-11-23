@@ -53,6 +53,7 @@ import { OutlineWorkbench } from "../outline/OutlineWorkbench";
 import type { Concept, Material, Relation, Work } from "../types";
 import { Glyph, Rule } from "../ui";
 import { LockToggle } from "./LockToggle";
+import { MaterialSelectList, WorldSelectToggle } from "./worldSelect";
 import { ChronologySurface } from "./ChronologyWorkbench";
 import { CollabDock, CollabPaneSlot } from "./CollabDock";
 import { FloatWindows } from "./FloatWindows";
@@ -1960,6 +1961,10 @@ function WorldWorkbench() {
                 title={session.worldPane === "setting" ? "设定卡" : "参考资料"}
                 action={
                   <span className="flex shrink-0 items-center gap-1">
+                    {/* 多选（BATCHDELETE 4b）：设定卡「卡片」那一段、参考资料那一列；「分类」那一段不做（PLAN 8.2「分类第一版不做」）。 */}
+                    {settingSegment === "category" && session.worldPane === "setting" ? null : (
+                      <WorldSelectToggle key={session.worldPane} scope={session.worldPane === "setting" ? "setting" : "material"} />
+                    )}
                     {settingSegment === "category" && session.worldPane === "setting" ? null : (
                       <ListAction
                         onClick={() => {
@@ -1980,7 +1985,7 @@ function WorldWorkbench() {
                     )}
                   </span>
                 }
-              /><ListSearch aria-label="搜索设定与参考资料" placeholder="搜索设定与参考资料" value={query} onChange={(event) => setQuery(event.target.value)} />{session.worldPane === "setting" && <ListSegments kind="tabs" label="设定" options={SETTING_SEGMENTS} value={settingSegment} onChange={openSegment} />}<div data-world-list="" className="flex flex-col gap-[2px]">{session.worldPane === "setting" ? (settingSegment === "category" ? <CategoryList currentWork={currentWork} query={query} /> : <CardList currentWork={currentWork} query={query} />) : <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark, session.liveRecalled !== null) ?? liveChangedLabel(mark, ["title"]); return <Fragment key={item.id}>{/*
+              /><ListSearch aria-label="搜索设定与参考资料" placeholder="搜索设定与参考资料" value={query} onChange={(event) => setQuery(event.target.value)} />{session.worldPane === "setting" && <ListSegments kind="tabs" label="设定" options={SETTING_SEGMENTS} value={settingSegment} onChange={openSegment} />}<div data-world-list="" className="flex flex-col gap-[2px]">{session.worldPane === "setting" ? (settingSegment === "category" ? <CategoryList currentWork={currentWork} query={query} /> : <CardList currentWork={currentWork} query={query} />) : <MaterialSelectList work={currentWork} ids={materialMatches.map((item) => item.id)}>{(pick) => <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark, session.liveRecalled !== null) ?? liveChangedLabel(mark, ["title"]); return <Fragment key={item.id}>{/*
                     删除从右栏那一节搬到**每一行自己身上**（作者 2026-09-20：「移动到
                     已有条目上hover有删除按钮」）。照的是这一页设定那一侧早就有的那一套
                     （`SettingList` 的 `row`，`:1997`）：行本身是跳转，×  是它的**兄弟
@@ -1991,13 +1996,13 @@ function WorldWorkbench() {
                     指到它们时整行照样要亮着。
 
                     有 live 记号的时候只给记号那一套、不叠选中那一套（理由同 `SettingList` 的 `row`：叠在一起 `bg-white` 盖掉底色）。
-                  */}<div className="group relative mx-[10px]">{/*
+                  */}<div className={`group relative mx-[10px]${pick.on ? " flex items-center gap-1" : ""}`}>{pick.box(item.id, item.title)}{/*
                     一行（作者 11-15 · 导航3「参考资料每行压成一行，「何时参考」挪进鼠标停上去的提示」）：色点 + 名字，~~名字底下一行「何时参考」~~ 进这一行的 `title`。
                     何时参考的 diff 跟着离开这一行（规矩同 `LiveCell` 头上：行上只画它平时显示的那几格），画在右边详情那一框里；这一行改了何时参考时挂「改动」
                     （`liveChangedLabel` 只列名字）。
                     右边一串从左到右 ×、锁、↗（作者 11-15「统一成× 🔒↗ 吧」），同设定卡那一行（`WorldSettingRail`）：~~↗ 钉右上、× 钉右下、锁画在最左边色点那一格~~
                     （作者 10-21，那时行是两行高、右边只放得下两颗）。× 和 ↗ 平时看不见照样占位，锁着的行平时只露锁，指上去两边出来，锁不挪。
-                  */}<button type="button" data-material-row={item.id} title={item.useWhen.trim() === "" ? undefined : `何时参考：${item.useWhen}`} onClick={() => { session.setMaterialId(item.id); materialDocumentMode.switchDocument(item.id); }} className={`flex min-h-[30px] w-full items-center gap-2 rounded-lg border py-1 pl-3 pr-14 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : item.id === material?.id ? "border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) shadow-sm" : "border-transparent group-hover:bg-(color:--c-fffdf9)/60"}`}><span className="h-2 w-2 shrink-0 rounded-full bg-(color:--c-c59a62)" /><span data-material-title-line="" className={`min-w-0 flex-1 truncate text-[13.5px] ${item.id === material?.id ? "font-semibold text-(color:--c-38332e)" : "text-(color:--c-4d4540)"}`}><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-(color:--c-7c6f63)">{markLabel}</span>}</span></button><span data-row-actions="" className="pointer-events-none absolute right-0.5 top-1/2 flex -translate-y-1/2 items-center gap-0.5 text-[12px]"><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) deleteWithUndo(item.title, (option) => { session.deleteMaterial(item.id, option); return true; }); }} className="pointer-events-auto grid h-4 w-4 place-items-center rounded text-[13px] leading-none text-(color:--c-a79b90) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"><Glyph name="close" /></button><LockToggle target={{ kind: "material", id: item.id }} className="pointer-events-auto !text-(color:--c-a87d45)" /><Glyph name="arrow" className="text-(color:--c-bdb1a5) opacity-0 transition group-hover:opacity-100" /></span></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></>
+                  */}<button type="button" data-material-row={item.id} title={item.useWhen.trim() === "" ? undefined : `何时参考：${item.useWhen}`} onClick={() => { session.setMaterialId(item.id); materialDocumentMode.switchDocument(item.id); }} className={`flex min-h-[30px] w-full items-center gap-2 rounded-lg border py-1 pl-3 pr-14 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : item.id === material?.id ? "border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) shadow-sm" : "border-transparent group-hover:bg-(color:--c-fffdf9)/60"}`}><span className="h-2 w-2 shrink-0 rounded-full bg-(color:--c-c59a62)" /><span data-material-title-line="" className={`min-w-0 flex-1 truncate text-[13.5px] ${item.id === material?.id ? "font-semibold text-(color:--c-38332e)" : "text-(color:--c-4d4540)"}`}><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-(color:--c-7c6f63)">{markLabel}</span>}</span></button><span data-row-actions="" className="pointer-events-none absolute right-0.5 top-1/2 flex -translate-y-1/2 items-center gap-0.5 text-[12px]"><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) deleteWithUndo(item.title, (option) => { session.deleteMaterial(item.id, option); return true; }); }} className="pointer-events-auto grid h-4 w-4 place-items-center rounded text-[13px] leading-none text-(color:--c-a79b90) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"><Glyph name="close" /></button><LockToggle target={{ kind: "material", id: item.id }} className="pointer-events-auto !text-(color:--c-a87d45)" /><Glyph name="arrow" className="text-(color:--c-bdb1a5) opacity-0 transition group-hover:opacity-100" /></span></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</MaterialSelectList>}</div></>
   );
   /**
    * 世界观的左栏（总览、单编各一处）：`LeftRail`——宽度读共用的 `leftWidth`（同创作页章树、故事线 / 卷与章 / 时间轴，`LeftRail.tsx`），
