@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from "react";
+import type { BatchRestoreFailed } from "../api/writes";
 import type { TombstoneWrite } from "../session";
 import { nextUndoStamp } from "../variants/worldUndo";
+import { actionFailedLine } from "./versions";
 
 /**
  * 删完当场能撤回（单 31 第一步「删完当场能 ⌘Z / 撤回删除」；单子 `orders/order-fe-history-tm.md`）：作者从界面删的那几种（章、卷、节拍、时间点、
@@ -17,8 +19,13 @@ export type DeleteUndoEntry = {
   readonly at: number;
   /** 删了什么（给人看的名字，「撤回删除「X」」那个 X）。 */
   readonly label: string;
-  /** 删除那一笔落定时交回来的墓碑 id；`undefined` = 还没落定，`null` = 没成（或回包里没有）。 */
+  /** 删除那一笔落定时交回来的墓碑 id；`undefined` = 还没落定，`null` = 没成（或回包里没有）。一批（`batch`）装的是批号。 */
   readonly tombstone: { id: string | null | undefined };
+  /**
+   * 作者自己多选删的一批（BATCHDELETE 第 4 步，PLAN 5.1「整批一次撤回」，作者 11-22「整批一起回来就够」）：`tombstone.id` 是 `POST /deletions` 回的批号，
+   * 撤回是整批拿回（`POST /deletions/{batchId}/restore`），一下回来；`label` 是数（「108 章」「108 章、2 个时间点」，`batchLabel`），那几句不加书名号。
+   */
+  readonly batch?: true;
 };
 
 let stack: readonly DeleteUndoEntry[] = [];
@@ -60,6 +67,17 @@ export async function deleteWithUndoAsync(label: string, run: (option: Tombstone
   return true;
 }
 
+/**
+ * 删一批、记**一笔**（作者自己多选删除，BATCHDELETE 第 4 步）：`run` 一次删完那一批，回批号；回 `null` 是没删（取消了、被拦了、没存上）——那就不记。
+ * 批号是删完才有的（一个事务、不走写入链），记下这一笔时手上已经有了，撤回不用等。
+ */
+export async function deleteBatchWithUndo(label: string, run: () => Promise<string | null>): Promise<boolean> {
+  const batchId = await run();
+  if (batchId === null) return false;
+  set([...stack, { at: nextUndoStamp(), label, tombstone: { id: batchId }, batch: true }]);
+  return true;
+}
+
 /** 撤掉（或放弃）这一笔。 */
 export function dropDeleteUndo(entry: DeleteUndoEntry): void {
   set(stack.filter((one) => one !== entry));
@@ -93,8 +111,19 @@ export const undoDeleteLabel = (label: string): string => `撤回删除「${labe
 export const undoneLine = (label: string): string => `已撤回删除「${label}」。`;
 /** 删除那一笔没存上（回滚了）：东西本来就还在。 */
 export const notDeletedLine = (label: string): string => `删除「${label}」保存失败，内容仍在。`;
+
+/**
+ * 底下那一行的三句，一笔一批时换成数的说法（PLAN 5.1：「已删除 108 章 · 撤回删除 ×」，混类「已删除 108 章、2 个时间点」）：数不加书名号，撤回那一颗只写「撤回删除」
+ * （后面再接一遍「108 章」是重复）。单删一样照旧（`deletedLine` / `undoDeleteLabel` / `undoneLine`）。
+ */
+export const entryDeletedLine = (entry: DeleteUndoEntry): string => (entry.batch ? `已删除 ${entry.label}` : deletedLine(entry.label));
+export const entryUndoLabel = (entry: DeleteUndoEntry): string => (entry.batch ? "撤回删除" : undoDeleteLabel(entry.label));
+export const entryUndoneLine = (entry: DeleteUndoEntry): string => (entry.batch ? `已撤回删除 ${entry.label}。` : undoneLine(entry.label));
 /** 撤回失败那一句的前缀（同 `timeline.ts` 的 `RESTORE_FAILED`，后面接 `actionFailedLine` 那一句原因）。 */
 export const UNDO_FAILED = "撤回删除失败：";
+/** 整批拿不回那一句（底下那一行、设定卡页那一行共用）：带上对不上的是哪一样——「撤回删除失败（「第4章 南市」）：〈原因〉」；认不出是哪一样就照单个那一句。 */
+export const batchUndoFailedLine = (failed: Pick<BatchRestoreFailed, "failure" | "itemTitle">): string =>
+  actionFailedLine(failed.itemTitle !== null && failed.itemTitle !== "" ? `撤回删除失败（「${failed.itemTitle}」）：` : UNDO_FAILED, failed.failure);
 
 /**
  * 底下那一行出来多久自己收（作者 11-21「最下侧的删除后toast大概5秒后消失」；口径 CONTROL 定，单子 `orders/order-undo-toast.md`）。
