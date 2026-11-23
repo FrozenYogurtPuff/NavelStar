@@ -1708,6 +1708,40 @@ describe("进出落点（§13.2）", () => {
     }
   });
 
+  it("一大段平滑滚回去比 600ms 还长：一路滚着，到底那一帧也算作者滚的，接着跟", async () => {
+    const observer = stubResizeObserver();
+    let extra = 0;
+    try {
+      vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+        return this instanceof HTMLElement && this.dataset.collabScroll === "live" ? 3000 + extra : 0;
+      });
+      stubBackend();
+      openWrite();
+      goToChapter("青绫纸");
+      await waitFor(() => expect(composer()).toBeInTheDocument());
+      await ask("第一句。");
+      await waitFor(() => expect(within(live()).getByText("第一句。")).toBeVisible());
+      const pane = live();
+      fireEvent.wheel(pane, { deltaY: -2000 });
+      pane.scrollTop = 1000;
+      fireEvent.scroll(pane);
+      await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+      // 滚轮往下一大格，浏览器平滑滚过去：一帧一帧地到，前后 800ms 多（帧与帧之间 50ms，远小于 600ms）。
+      fireEvent.wheel(pane, { deltaY: 2000 });
+      for (let step = 1; step <= 16; step += 1) {
+        await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+        pane.scrollTop = Math.min(3000, 1000 + step * 125);
+        fireEvent.scroll(pane);
+      }
+      expect(pane.scrollTop).toBe(3000);
+      extra = 500;
+      observer.grew();
+      expect(pane.scrollTop).toBe(3500);
+    } finally {
+      observer.restore();
+    }
+  });
+
   it("放手以后过了一阵，程序把协作栏滚到了最底下（导航条跳到最后一轮、回来还原位置）：不算作者滚回去，不接着跟", async () => {
     const observer = stubResizeObserver();
     let extra = 0;
