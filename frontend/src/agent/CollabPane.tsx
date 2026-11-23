@@ -85,6 +85,19 @@ function landAt(pane: HTMLElement, kind: "land" | "bottom", liveTop: { current: 
   return kind === "land" && want <= max + 0.5;
 }
 
+/** 离底不到这么多就算在最底下（滚动位置可能带小数，缩放时差一两像素）。 */
+const BOTTOM_SLACK = 2;
+
+/**
+ * 作者动过手（滚轮、触摸、按键、松开滚动条）之后这么久之内的 `scroll` 算作者滚的。滚轮带惯性那一段一路都有滚轮事件；按键的平滑滚动一两百毫秒。
+ * 超过这么久的滚动是程序滚的（导航条跳过去、回来时还原位置），停在底上也不接着跟。
+ */
+const AUTHOR_SCROLL_MS = 600;
+
+function atBottom(pane: HTMLElement): boolean {
+  return pane.scrollHeight - pane.clientHeight - pane.scrollTop <= BOTTOM_SLACK;
+}
+
 export function CollabPane({
   view,
   chapterLabel,
@@ -140,7 +153,11 @@ export function CollabPane({
    * - 从目录发一句时，新那一轮只有问的那句，停在当时的最底下，回答长出来之后既不在底、也没到「顶端 +10」。
    *
    * 所以内容再长（`ResizeObserver` 盯着对话那一片），就再落一次：`bottom` 一直贴底，`land` 追到「顶端 +10」够得着为止。
-   * 作者自己动手（滚轮、触摸、按下指针、按键——同导航条认的那几样），或者离开正在说的那一条，就放手。
+   * 作者自己动手（滚轮、触摸、按下指针、按键——同导航条认的那几样），或者离开正在说的那一条，就放手。贴着底往下滚不算放手（滚不动）。
+   *
+   * 作者发出一句（输入框、「重试」，SENDFOLLOW）也要一个 `bottom` 落点（`VariantAWrite` 的 `land("bottom")`）：~~在对话里发一句不要落点~~——作者往上翻看过
+   * 再发，协作栏停在原地，刚发的那句和回答长在视线下面（作者 11-22「回车后页面总是跳到开始」，SENDJUMP 记的 A′）。放手以后作者自己滚回最底下，
+   * 接着跟（下面那个 effect 的 `onScroll`）。
    */
   const chase = useRef<"land" | "bottom" | null>(null);
   const isLive = view.kind === "live";
@@ -189,7 +206,7 @@ export function CollabPane({
     chase.current = landAt(pane, "land", liveTop) ? null : "land";
   }, [liveRoundCount, liveThreadId, isLive, token]);
 
-  // 追落点：对话那一片长了就再落一次；作者自己动手就放手（见 `chase`）。
+  // 追落点：对话那一片长了就再落一次；作者自己动手就放手、自己滚回最底下就接着跟（见 `chase`）。
   useEffect(() => {
     const pane = liveRef.current;
     const content = contentRef.current;
@@ -202,17 +219,64 @@ export function CollabPane({
       if (kind === null || pane.closest("[hidden]") !== null) return;
       if (landAt(pane, kind, liveTop)) chase.current = null;
     };
-    pane.addEventListener("wheel", stop, { passive: true });
-    pane.addEventListener("touchstart", stop, { passive: true });
-    pane.addEventListener("pointerdown", stop, { passive: true });
-    pane.addEventListener("keydown", stop);
+    /*
+      作者自己滚回最底下 → 接着跟（SENDFOLLOW，单子 order-send-follow「口径」：「回答长的过程中作者自己往上滚 → 停住不跟；滚回底部 → 接着跟」）。
+      「作者自己滚的」= 作者刚动过手（`AUTHOR_SCROLL_MS` 之内）或者正按着滚动条拖：导航条跳过去、回来时还原位置、内容缩短被夹回去这些程序滚动
+      碰巧停在底上，不算（导航条跳到最后一轮停在底上，再跟着贴底就和它的「钉在那一轮」抢）。在导航条上按指针、按键是在用导航条，不算动手滚
+      （同 `JumpRail` 的 `handledOutsideRail`），照旧放手。
+    */
+    let handAt = Number.NEGATIVE_INFINITY;
+    let dragging = false;
+    const onRail = (event: Event) => event.target instanceof Element && event.target.closest("[data-jump-rail]") !== null;
+    const onWheel = (event: WheelEvent) => {
+      handAt = performance.now();
+      // 贴着底往下滚：滚不动、也没有 `scroll` 事件，在这里放手就再也接不回来（要等作者往上滚一下再滚回来）。
+      if (!(event.deltaY > 0 && atBottom(pane))) stop();
+    };
+    const onTouch = () => {
+      handAt = performance.now();
+      stop();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      stop();
+      // 按在滚动区自己身上（滚动条、留白），没按在哪一张卡上：拖滚动条那一路。按在卡里的按钮、字上不算滚。
+      if (event.target !== pane) return;
+      dragging = true;
+      handAt = performance.now();
+    };
+    const onPointerUp = () => {
+      if (!dragging) return;
+      dragging = false;
+      handAt = performance.now();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      stop();
+      if (!onRail(event)) handAt = performance.now();
+    };
+    const onScroll = () => {
+      if (chase.current !== null || pane.closest("[hidden]") !== null) return;
+      if (!dragging && performance.now() - handAt > AUTHOR_SCROLL_MS) return;
+      if (atBottom(pane)) chase.current = "bottom";
+    };
+    pane.addEventListener("wheel", onWheel, { passive: true });
+    pane.addEventListener("touchstart", onTouch, { passive: true });
+    pane.addEventListener("touchend", onTouch, { passive: true });
+    pane.addEventListener("pointerdown", onPointerDown, { passive: true });
+    window.addEventListener("pointerup", onPointerUp, { passive: true });
+    window.addEventListener("pointercancel", onPointerUp, { passive: true });
+    pane.addEventListener("keydown", onKeyDown);
+    pane.addEventListener("scroll", onScroll, { passive: true });
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(grew);
     observer?.observe(content);
     return () => {
-      pane.removeEventListener("wheel", stop);
-      pane.removeEventListener("touchstart", stop);
-      pane.removeEventListener("pointerdown", stop);
-      pane.removeEventListener("keydown", stop);
+      pane.removeEventListener("wheel", onWheel);
+      pane.removeEventListener("touchstart", onTouch);
+      pane.removeEventListener("touchend", onTouch);
+      pane.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+      pane.removeEventListener("keydown", onKeyDown);
+      pane.removeEventListener("scroll", onScroll);
       observer?.disconnect();
     };
   }, []);

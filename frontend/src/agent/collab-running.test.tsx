@@ -328,6 +328,33 @@ describe("U6：「重试」照原来那一次原样发", () => {
       expect(forwarded(chats[1])).not.toHaveProperty(key);
     }
   });
+
+  it("点「重试」真发出去了才报给上层（SENDFOLLOW：协作栏到最底下、跟着回答长）；第一次发、失败、写入没存上没发出去那一下都不报", async () => {
+    const chats = stub((threadId, n) => (n === 1 ? failing() : answered(threadId, n)));
+    const retried = vi.fn();
+    let flush: () => unknown = () => undefined;
+    render(thread({ onRetrySent: retried, onFlushWrites: () => flush() }));
+    await say("你好");
+    const retry = await screen.findByRole("button", { name: "重试" });
+    expect(retried).not.toHaveBeenCalled();
+
+    // 正文的改动没存上：这一次没发出去，不报。
+    flush = () => Promise.resolve(false);
+    await act(async () => {
+      fireEvent.click(retry);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(chats).toHaveLength(1);
+    expect(retried).not.toHaveBeenCalled();
+
+    flush = () => undefined;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "重试" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(chats).toHaveLength(2));
+    expect(retried).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("U5：读回来那一轮记着半路出错（ended: failed）", () => {

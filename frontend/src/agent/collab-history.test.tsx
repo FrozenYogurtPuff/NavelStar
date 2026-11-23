@@ -1640,6 +1640,97 @@ describe("进出落点（§13.2）", () => {
     }
   });
 
+  /*
+    SENDFOLLOW（作者 11-22「现在在协作对话栏输入内容回车后页面总是跳到开始」；SENDJUMP 记的 A′）：作者往上翻看过前面、再在这一条里发一句，
+    ~~协作栏停在原地~~——刚发的那句和回答长在视线下面，看着就是「停在上面、看不见刚发的」。口径同常见聊天软件（单子 order-send-follow）。
+    jsdom 的可视高是 0，最底下 = `scrollHeight`。
+  */
+  it("在正在说的那一条里往上翻过再发一句：当场到最底下、回答长出来跟着贴底；长的时候往上滚就不跟，滚回最底下接着跟", async () => {
+    const observer = stubResizeObserver();
+    let extra = 0;
+    try {
+      vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+        return this instanceof HTMLElement && this.dataset.collabScroll === "live" ? 3000 + extra : 0;
+      });
+      stubBackend();
+      openWrite();
+      goToChapter("青绫纸");
+      await waitFor(() => expect(composer()).toBeInTheDocument());
+      await ask("第一句。");
+      await waitFor(() => expect(within(live()).getByText("第一句。")).toBeVisible());
+      const pane = live();
+      // 作者往上翻回去看前面。
+      fireEvent.wheel(pane, { deltaY: -400 });
+      pane.scrollTop = 200;
+      fireEvent.scroll(pane);
+
+      await ask("第二句。");
+
+      await waitFor(() => expect(within(live()).getByText("第二句。")).toBeVisible());
+      // 还是这一条（接续规则判成接着说），不是另起了一条落在新的那一格上。
+      expect(live()).toBe(pane);
+      await waitFor(() => expect(pane.scrollTop).toBe(3000));
+      // 回答长出来：跟着贴底。
+      extra = 500;
+      observer.grew();
+      expect(pane.scrollTop).toBe(3500);
+
+      // 回答长着，作者往上滚：放手，内容再长也不拽他。
+      fireEvent.wheel(pane, { deltaY: -300 });
+      pane.scrollTop = 3200;
+      fireEvent.scroll(pane);
+      extra = 900;
+      observer.grew();
+      expect(pane.scrollTop).toBe(3200);
+
+      // 作者自己滚回最底下：接着跟。
+      fireEvent.wheel(pane, { deltaY: 300 });
+      pane.scrollTop = 3900;
+      fireEvent.scroll(pane);
+      extra = 1400;
+      observer.grew();
+      expect(pane.scrollTop).toBe(4400);
+
+      // 贴着底再往下滚（滚不动、没有滚动事件）：不算放手，照样跟。
+      fireEvent.wheel(pane, { deltaY: 200 });
+      extra = 1800;
+      observer.grew();
+      expect(pane.scrollTop).toBe(4800);
+    } finally {
+      observer.restore();
+    }
+  });
+
+  it("放手以后过了一阵，程序把协作栏滚到了最底下（导航条跳到最后一轮、回来还原位置）：不算作者滚回去，不接着跟", async () => {
+    const observer = stubResizeObserver();
+    let extra = 0;
+    try {
+      vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+        return this instanceof HTMLElement && this.dataset.collabScroll === "live" ? 3000 + extra : 0;
+      });
+      stubBackend();
+      openWrite();
+      goToChapter("青绫纸");
+      await waitFor(() => expect(composer()).toBeInTheDocument());
+      await ask("第一句。");
+      await waitFor(() => expect(within(live()).getByText("第一句。")).toBeVisible());
+      const pane = live();
+      // 作者往上滚过（放手了）。要是不分谁滚的，下面那一下程序滚到底就会接着跟，内容长了被拽到 3500。
+      fireEvent.wheel(pane, { deltaY: -300 });
+      pane.scrollTop = 2000;
+      fireEvent.scroll(pane);
+      // 作者动手之后过了 `AUTHOR_SCROLL_MS`（600ms）还多：再来的滚动是程序滚的。真等，不假时钟（React 排程也读 `performance.now`）；机器再慢只会等得更久。
+      await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+      pane.scrollTop = 3000;
+      fireEvent.scroll(pane);
+      extra = 500;
+      observer.grew();
+      expect(pane.scrollTop).toBe(3000);
+    } finally {
+      observer.restore();
+    }
+  });
+
   it("「＋ 新对话」：停在顶上", async () => {
     const pane = await liveAt500();
     fireEvent.click(within(sidebar()).getByRole("button", { name: "＋ 新对话" }));

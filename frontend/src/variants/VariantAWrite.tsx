@@ -3815,6 +3815,8 @@ function CollabTab({
         }}
         /* ⑤ 接续规则判成「另起一条」那一条出路（走 `pendingAsk`）。~~另一条是问作者一句（「接着哪条对话」那个框）~~：单 32 拿掉了。 */
         onStartNewThread={startNewThreadWith}
+        // 作者点「重试」发出去了（SENDFOLLOW）：同在这一条里从输入框发一句，协作栏到最底下、跟着回答长。
+        onRetrySent={() => land("bottom")}
         // 长对话提示条、太长失败那一句里的「＋ 新对话」（单 33 第二步）：同抬头那一颗。
         newThread={newThread}
         // AI 照作者的话采纳之前的提议（`decide_proposals`，作者 10-11）：后端正在等的那几条交给会话，照点「应用」那条路去做。
@@ -3862,6 +3864,12 @@ function CollabTab({
           if (view.kind !== "live") {
             setView({ kind: "live" });
             land("land");
+          } else {
+            /*
+              在正在说的那一条里发的（SENDFOLLOW，作者 11-22「回车后页面总是跳到开始」）：协作栏当场到最底下、跟着回答往下长——~~不要落点~~，作者往上翻看过
+              再发，协作栏停在原地，刚发的那句和回答长在视线下面。这一拍就落（`CollabPane` 那一格当拍落到底，再由 `chase` 跟着长），不等回答第一块到。
+            */
+            land("bottom");
           }
         }}
         /*
