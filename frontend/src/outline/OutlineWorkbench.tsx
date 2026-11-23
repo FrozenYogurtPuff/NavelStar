@@ -41,7 +41,7 @@ import { lockKey } from "../locks";
 import { lockStateOf, type LockTarget } from "../lockTouches";
 import { lockViewOf, type LockView } from "../lockView";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
-import { SelectBar, SelectBox, SelectToggle, useListSelection } from "../variants/listSelection";
+import { SelectBar, SelectBox, SelectToggle, useBatchDelete, useListSelection } from "../variants/listSelection";
 import { liveAddedWord, LiveGhostCapsule, liveGhostTone, LiveHit, LiveName, liveMarkClass, liveMarkLabel, LiveValuePreviewOf, useLiveRecalled, type LivePreviewSide } from "../variants/liveShadowUi";
 import { useShownDiffView } from "../variants/DiffViewPicker";
 import { NewStoryLineField, NO_STORY_LINES_YET } from "../variants/Onboarding";
@@ -1138,6 +1138,23 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     undoSlot.set(next);
   };
   const remember = (step: UndoStep, typing: string | null = null) => setUndo(record(undoRef.current, step, typing));
+  /*
+    多选删的那一批（BATCHDELETE 第 4 步 4c）删完、撤回、重做都整份重读（`session.deleteMany` / `reloadWork`），重读把 `workGeneration` 加一，上面那一叠按书认、跟着作废
+    （那是给「换了一本书」用的）。这一批换的不是书：节点 id 删前删后、拿回前后都一样，前面那几步照样对得上。所以这三下各自记下「走完以后撤回栈该是什么样」，
+    走完了在新的那一格里摆回去（`carryUndo`）。~~直接 `remember`~~：记进的是重读之前那一格，下一拍换了格就没了（vitest 实测：删完按 ⌘Z 说「没有可以撤回的了」）。
+  */
+  const carried = useRef<UndoState | null>(null);
+  const [carryTick, setCarryTick] = useState(0);
+  const carryUndo = (state: UndoState) => {
+    carried.current = state;
+    setCarryTick((tick) => tick + 1);
+  };
+  useEffect(() => {
+    if (carried.current === null) return;
+    setUndo(carried.current);
+    carried.current = null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在记下了一份、或者换了格（重读）的那一拍摆回去
+  }, [carryTick, session.workGeneration]);
 
   /*
     下面几格切走再切回来原样还在（作者 11-15「九页各记各的状态」，`pageMemory.tsx`）：看哪一条线、收起了哪些、显示哪几样、搜的词。滚到哪见 `data-page-scroll`。
@@ -1539,10 +1556,12 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         });
       }
       case "deleteBatch": {
+        // 撤回栈此刻的样子（`travel` 刚把这一步挪过去）：重读换了格以后摆回去（`carryUndo`）。
+        const keep = undoRef.current;
         if (direction === "undo") {
           const id = step.batch.id;
           if (id === null || id === undefined) return refusal("删除未保存，节点仍在。");
-          void undoBatch(step, id);
+          void undoBatch(step, id, keep);
           return undefined;
         }
         // 重做：同一批再删一次（不再问，同单个删除的重做）、换一个新批号（下一次撤回照新的这个拿回）。
@@ -1555,6 +1574,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             return;
           }
           step.batch.id = again.value.batchId;
+          carryUndo(keep);
+          say(`已删除 ${step.label}。`);
         })();
         return undefined;
       }
@@ -1566,7 +1587,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
    * 说一句，同底下那一行「撤回删除」被拦），再 `POST /deletions/{batchId}/restore`、整份重读。拿不回照后端那一句说（哪一样、为什么），这一步不放回去：
    * 后端那一批原样还在删除记录里，历史页也能拿回。
    */
-  const undoBatch = async (step: Extract<UndoStep, { kind: "deleteBatch" }>, batchId: string) => {
+  const undoBatch = async (step: Extract<UndoStep, { kind: "deleteBatch" }>, batchId: string, keep: UndoState) => {
     const leave = await settleBeforeLeaving({
       flushAllWrites: session.flushAllWrites,
       settleWrites: session.settleWrites,
@@ -1585,6 +1606,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       return;
     }
     await session.reloadWork();
+    carryUndo(keep);
     say(`已撤回删除 ${step.label}。`);
   };
 
@@ -1888,8 +1910,9 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     多选删除（BATCHDELETE 第 4 步 4c，作者 11-21「故事线……都要支持批量删除」；PLAN 8.2 故事线那一行；共用件 `variants/listSelection.tsx`，不改）：
     - 能勾的是中间这棵树里摊开着的节点，照屏幕上的先后（Shift 区间照它；收着的子树不单独列——勾它的上级就连它一起删）；搜着的时候只算命中的那几行
       （「全选」只管筛出来的，没命中、只为连上命中的子孙才摆出来的祖先不算）。左栏的线第一版不做多选（几条线，单个 × 够，PLAN 8.2）。
-    - 「删除 N 项」：先等写入链落定 → 一次影响面 → 一个框（`outlineBatchPrompt`：子树并集几个子节点、几处对应正文）→ 一次批量删除。撤回进大纲撤回栈、一步回整批
-      （`deleteBatch`），不进底下那一行；删完焦点落到批里最前那一行的上一个还在的节点（`landingAfterBatch`，同退格删的落点）。
+    - 「删除 N 项」：共用件 `useBatchDelete`（先等写入链落定 → 一次影响面 → 一个框 → 一次批量删除），框里写的是 `outlineBatchPrompt`（子树并集几个子节点、
+      几处对应正文）；撤回进大纲撤回栈、一步回整批（`record` 接 `deleteBatch`），不进底下那一行；删完焦点落到批里最前那一行的上一个还在的节点（`landingAfterBatch`，
+      同退格删的落点）。
     - 画着影子时「多选」「删除 N 项」都灰着（同单个删除的闸）；锁着的节点照样勾得上、删得掉（锁只管 AI 的提议）。
   */
   const pickOrder = useMemo(() => flat.filter((row) => row.matched).map((row) => row.node.id), [flat]);
@@ -1897,15 +1920,30 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   useLayoutEffect(() => {
     picks.set(selection.on, selection.picked);
   }, [picks, selection.on, selection.picked]);
-  const [batchAsk, setBatchAsk] = useState<{ title: string; message: string; settle: (ok: boolean) => void } | null>(null);
-  const [batchBusy, setBatchBusy] = useState(false);
-  const [batchNote, setBatchNote] = useState<string | null>(null);
-  useEffect(() => {
-    if (!selection.on) setBatchNote(null);
-  }, [selection.on]);
+  /*
+    删成了那一笔记进大纲撤回栈（共用件 `useBatchDelete` 的 `record`，fe 794a436；~~大纲这一路自己跑落定 / 影响面 / 框 / 删除~~，CONTROL 11-24「别另起一套」）：
+    一步 `deleteBatch`（⌘Z 整批拿回、⇧⌘Z 同一批再删），状态行「已删除 N 个计划节点。按 ⌘Z 撤回删除。」，焦点落到批里最前那一行的上一个还在的节点。
+    重做要那一批是哪几样、落点要删之前那一份树：点「删除 N 项」那一刻记在 `pendingBatch` 里，`record` 拿出来用。
+  */
+  const pendingBatch = useRef<{ items: DeletionItem[]; landing: string | null; undo: UndoState } | null>(null);
+  const recordInOutline = async (label: string, run: () => Promise<string | null>): Promise<boolean> => {
+    const batchId = await run();
+    const pending = pendingBatch.current;
+    pendingBatch.current = null;
+    if (batchId === null || pending === null) return false;
+    // 记进删之前那一叠的后面，重读换了格以后摆回去（`carryUndo`）。
+    carryUndo(record(pending.undo, { kind: "deleteBatch", items: pending.items, label, batch: { id: batchId }, focus: null }));
+    say(`已删除 ${label}。按 ⌘Z 撤回删除。`);
+    if (pending.landing !== null) {
+      select(pending.landing);
+      requestFocus({ id: pending.landing, field: "title", caret: "end" });
+    } else keepKeyboard();
+    return true;
+  };
+  const batchDelete = useBatchDelete(selection, recordInOutline);
   const deleteBlocked = locked ? liveLock.step("删除") : null;
-  const deletePicked = async () => {
-    if (blocked() || batchBusy) return;
+  const deletePicked = () => {
+    if (blocked()) return;
     const ids = pickOrder.filter((id) => selection.picked.has(id));
     if (ids.length === 0) return;
     const nodes = ids.flatMap((id) => {
@@ -1913,48 +1951,11 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       return node === undefined ? [] : [node];
     });
     // 落点照删之前那一份摊平的树、连子树一起算（删完那几行就不在了）。
-    const before = flat.map((row) => row.node.id);
     const doomed = new Set<string>();
     for (const id of ids) for (const one of model.subtreeIds(present, id)) doomed.add(one);
-    setBatchBusy(true);
-    setBatchNote(null);
-    try {
-      const leave = await settleBeforeLeaving({
-        flushAllWrites: session.flushAllWrites,
-        settleWrites: session.settleWrites,
-        retryable: () => session.retryWrite !== null,
-      });
-      if (leave === "stop") {
-        setBatchNote(blockedBefore("删除"));
-        return;
-      }
-      const items: DeletionItem[] = ids.map((id) => ({ kind: "planNode", id }));
-      const answered = await session.deleteMany(items, (impact) => {
-        const { title, message } = outlineBatchPrompt(nodes, impact);
-        return new Promise<boolean>((settle) => setBatchAsk({ title, message, settle }));
-      });
-      if (answered === false) return;
-      if (!answered.ok) {
-        setBatchNote(actionFailedLine("删除失败：", answered.failure));
-        return;
-      }
-      const label = batchLabel(items);
-      remember({ kind: "deleteBatch", items, label, batch: { id: answered.value.batchId }, focus: null });
-      selection.setOn(false);
-      say(`已删除 ${label}。按 ⌘Z 撤回删除。`);
-      const landing = landingAfterBatch(before, doomed);
-      if (landing !== null) {
-        select(landing);
-        requestFocus({ id: landing, field: "title", caret: "end" });
-      } else keepKeyboard();
-    } finally {
-      setBatchBusy(false);
-    }
-  };
-  const answerBatch = (ok: boolean) => {
-    if (batchAsk === null) return;
-    setBatchAsk(null);
-    batchAsk.settle(ok);
+    const items: DeletionItem[] = ids.map((id) => ({ kind: "planNode", id }));
+    pendingBatch.current = { items, landing: landingAfterBatch(flat.map((row) => row.node.id), doomed), undo: endTyping(undoRef.current) };
+    void batchDelete.run(items, (impact) => outlineBatchPrompt(nodes, impact));
   };
 
   /** 删线照原来那一页：先问后端这一刀带走多少（预检），拿到数再摆确认（`confirmDeleteLine`）。不进大纲的撤回。 */
@@ -2468,9 +2469,9 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             <SelectBar
               selection={selection}
               blocked={deleteBlocked}
-              busy={batchBusy}
-              note={batchNote}
-              onDelete={() => void deletePicked()}
+              busy={batchDelete.busy}
+              note={batchDelete.note}
+              onDelete={deletePicked}
               className="px-2 pt-2"
             />
           }
@@ -2621,9 +2622,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
           </div>,
           document.body,
         )}
-      {batchAsk !== null && (
-        <ConfirmDeleteDialog title={batchAsk.title} message={batchAsk.message} lines onCancel={() => answerBatch(false)} onConfirm={() => answerBatch(true)} />
-      )}
+      {batchDelete.dialog}
       {confirming !== null && (
         <ConfirmDeleteDialog
           title="删除节点"
