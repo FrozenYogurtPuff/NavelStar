@@ -89,6 +89,7 @@ import { fetchCardCategoryFieldsImpact, fetchStoryLineFieldsImpact } from "../ap
 import { normalizeTemplate } from "../fieldTemplates";
 import { aiDropWhy, dropsAny } from "../settingsDropImpact";
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
+import { SelectBar, SelectBox, SelectToggle, useBatchDelete, useListSelection, type PickState } from "./listSelection";
 import {
   chaptersInBookOrder,
   charactersAfter,
@@ -748,6 +749,8 @@ type TreeRowCtx = {
     jump: (id: string) => void;
     remove: (id: string) => void;
     toggleLock: (target: LockTarget) => void;
+    /** 多选开着时行前那个勾（`useListSelection.pick`，BATCHDELETE 第 4 步）。 */
+    pick: (ids: readonly string[], checked: boolean, shift: boolean) => void;
   };
   layers: readonly LiveLayer[];
   previewSide: LivePreviewSide;
@@ -785,6 +788,7 @@ const ChapterRow = memo(function ChapterRow({
   rename,
   beats,
   ghosts,
+  pick,
 }: {
   item: Chapter;
   number: string;
@@ -801,6 +805,8 @@ const ChapterRow = memo(function ChapterRow({
   rename: ReactNode;
   beats: ReactNode;
   ghosts: ReactNode;
+  /** 多选开着时这一章勾没勾（`null` = 多选没开，行前没有勾）。一个字串、不是对象：310 行照旧按 props 一样就不重画。 */
+  pick: PickState | null;
 }) {
   const ctx = useTreeRowContext();
   const lockTarget = useMemo<LockTarget>(() => ({ kind: "chapter", id: item.id }), [item.id]);
@@ -837,6 +843,16 @@ const ChapterRow = memo(function ChapterRow({
                 : "border-transparent hover:bg-(color:--c-fffdf9)/60"
         }`}
       >
+        {/* 多选开着时行前那个勾（BATCHDELETE 第 4 步，`listSelection.tsx`）：勾的是这一章；按着 Shift 点勾上一段。点它不切章、不拖。 */}
+        {pick !== null && (
+          <SelectBox
+            label={`选中「${label}」`}
+            state={pick}
+            onPick={(checked, shift) => ctx.acts.pick([item.id], checked, shift)}
+            // 和卷那一行的勾左沿对齐（树 10px + 行的边框 1px + 4px = 卷那一行的 `pl-1` 4px + 1px）。
+            className="ml-1"
+          />
+        )}
         {rename !== null ? (
           rename
         ) : (
@@ -1441,6 +1457,31 @@ function StructureTree({
     里面读 ref 的），live 那几层、留哪一版、看历史修改时按不下去那一句、锁的样子跟着它们自己换——作者打字时这几样都不动，310 行的 props 也一样，
     就一行都不重画（EXP-BATCH2 单 5 · M4）。锁的样子照最新那一份书算（`latestWork`）：章挪了卷、行对象跟着换，那一行自己会重画。
   */
+  /*
+    多选删章（BATCHDELETE 第 4 步 4a，作者 11-21「正文……都要支持批量删除」；PLAN 8.1 / 8.2 正文那一行；共用件 `listSelection.tsx`）。
+    - 能勾的是章，照树上的先后（卷的先后、卷里章的先后，折着的卷也算在里头）：Shift 区间照这个先后——从第 9 章 Shift 点到第 116 章，中间折着的那几卷的章
+      也勾上；卷那一行就在两头之间，「勾卷 = 勾这一卷全部章」是同一个意思，确认框里会照号写成「第 9–116 章」。节拍不勾，卷本身不删（卷第一版不进批量，CONTROL 定）。
+    - 章树没有筛选框：「全选」就是全书的章。
+    - 画着 AI 影子时「多选」「删除 N 项」都灰着（同单删一章的闸，`treeLocked`）；锁着的章照样勾得上、删得掉（锁只管 AI 的提议）。
+  */
+  const pickOrderKey = buckets.map((bucket) => bucket.chapters.map((one) => one.id).join(",")).join(",");
+  const pickOrder = useMemo(() => pickOrderKey.split(",").filter((id) => id !== ""), [pickOrderKey]);
+  // 按「正文」这一页共用一份（`scope`）：一章一个标签，点开另一章章树卸了再挂，勾选不能跟着没了（e2e 探针查出来的）。
+  const selection = useListSelection(pickOrder, "write");
+  const batchDelete = useBatchDelete(selection);
+  const pickLiveLock = useLiveLock();
+  const deleteBlocked = treeLocked ? pickLiveLock.step("删除") : null;
+  const deletePicked = () => {
+    if (treeLocked) return;
+    const chapters = pickOrder.filter((id) => selection.picked.has(id));
+    void batchDelete.run(
+      chapters.map((id) => ({ kind: "chapter" as const, id })),
+      (impact) => ({
+        title: "删除章",
+        message: batchDeleteMessage(session.planWork, { chapters, timeNodes: [], others: 0 }, impact?.sections.find((one) => one.kind === "chapter")?.impact.threads ?? null),
+      }),
+    );
+  };
   const rowActs = {
     select: (id: string) => {
       // 刚按着「·」拖完松手：那一下 `click` 落在这颗按钮上（指针捕获在它里面），不是作者点了这一章。
@@ -1461,6 +1502,7 @@ function StructureTree({
       const label = modelChapterLabel(session.planWork, id);
       void deleteWithUndoAsync(label, async (option) => (await session.deleteChapter(id, (impact) => confirmDeleteChapter(label, impact), option)) === true);
     },
+    pick: (ids: readonly string[], checked: boolean, shift: boolean) => selection.pick(ids, checked, shift),
     // 同 `LockToggle` 的那一下：看历史修改时按不下去；照点下去那一刻最新的书算锁着没有。
     toggleLock: (target: LockTarget) => {
       if (rowLockBlocked !== null) return;
@@ -1522,6 +1564,7 @@ function StructureTree({
         jump: (id) => rowActsRef.current.jump(id),
         remove: (id) => rowActsRef.current.remove(id),
         toggleLock: (target) => rowActsRef.current.toggleLock(target),
+        pick: (ids, checked, shift) => rowActsRef.current.pick(ids, checked, shift),
       },
       layers: liveLayers,
       previewSide: rowPreviewSide,
@@ -1556,7 +1599,7 @@ function StructureTree({
         {/* ~~小号 `Kicker`「作品结构」+ 底下一行「卷与章」~~ 作者 2026-09-14：「结构树顶部只留「作品
             结构」四个字并放大；下面「卷与章」那行删掉。」 */}
         {/* 七页同一个骨架的页名那一行（作者 11-14 批的左侧导航）：~~16px~~ 15px、主字色，右边主按钮；~~搜索框在它上面~~，搜索框挪到它底下（原型）。 */}
-        <div className="text-[15px] font-semibold tracking-[0.01em] text-(color:--c-38332e)">作品结构</div>
+        <div className="min-w-0 flex-1 text-[15px] font-semibold tracking-[0.01em] text-(color:--c-38332e)">作品结构</div>
         {/*
           ~~新建章从前是树底下那一颗常驻按钮。作者 2026-09-09 实测把它挪到了这里
           （原话：「最后，删掉这里的新建章，取而代之使用目前左侧右上角的 + 按钮实现
@@ -1574,6 +1617,9 @@ function StructureTree({
           dimmed 那条约束没有丢，它长在外面那一行上：`pointer-events-none` 管到里面每一个
           后代，`opacity-35` 也是整行一起淡。
         */}
+        {/* 「多选」（BATCHDELETE 第 4 步）：在「+ 新增卷」左边，同提议列表那一颗；开着时搜索框下面多一行「全选」「删除 N 项」。
+            和「作品结构」「+ 新增卷」排在同一行里、不另包一层（页名那一格 `flex-1` 吃掉多出来的宽，两颗靠右）。 */}
+        <SelectToggle selection={selection} blocked={deleteBlocked} />
         <TinyButton
           // 画着影子的时候新建不了卷。
           onClick={() => {
@@ -1600,6 +1646,15 @@ function StructureTree({
           <Glyph name="search" className="text-[14px]" />搜索全书
           <kbd data-shortcut="" className="ml-auto rounded-[5px] border border-b-2 border-(color:--c-e1d8ce) bg-white px-1 font-sans text-[10.5px] leading-[15px] text-(color:--c-81766d)">{accelLabel("k")}</kbd>
         </button>
+        <SelectBar
+          selection={selection}
+          blocked={deleteBlocked}
+          busy={batchDelete.busy}
+          note={batchDelete.note}
+          onDelete={deletePicked}
+          className="mx-[10px] mb-[10px]"
+        />
+        {batchDelete.dialog}
         {/*
           这里原来还有第二颗——「章内查找」，紧挨着上面那颗，因为在作者脑子里它们是
           一对。作者 2026-09-09 实测把它裁掉了（原话：「因此可以删去左上角的章内查找
@@ -1710,6 +1765,16 @@ function StructureTree({
 
                 拖着一章指到这一行上（落点是「放进这一卷末尾」）这颗按钮亮一下，底色照「字」面板里挑中那一档。
               */}
+              {/* 多选开着时卷那一行也有一个勾：勾卷 = 勾这一卷里全部章（卷本身不删）；勾了其中几章是半勾。一章都没有的卷勾不了。 */}
+              {selection.on && (
+                <SelectBox
+                  label={`选中「${bucket.title}」里的全部章`}
+                  state={selection.stateOf(bucket.chapters.map((one) => one.id))}
+                  disabled={bucket.chapters.length === 0}
+                  onPick={(checked, shift) => selection.pick(bucket.chapters.map((one) => one.id), checked, shift)}
+                  className="ml-px"
+                />
+              )}
               <button
                 type="button"
                 aria-expanded={!foldedVolumes.has(bucket.key)}
@@ -2220,6 +2285,7 @@ function StructureTree({
                   rename={rename}
                   beats={beats}
                   ghosts={ghosts}
+                  pick={selection.on ? selection.stateOf([item.id]) : null}
                 />
               );
             })}
