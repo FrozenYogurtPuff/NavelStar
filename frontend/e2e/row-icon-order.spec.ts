@@ -9,13 +9,14 @@ import { startSampleWorld, type World } from "./lib/world";
  * 七页行上那几颗操作小图标一律「× 🔒 ↗」（作者 11-15「统一成× 🔒↗ 吧」，exp EXP-BATCH30 · 导航2，单子 order-collab-rail-fixups-1115）：从左到右删除、锁、
  * 跳过去；某一页没有某一颗就空着不画，剩下的照同一个先后。~~↗ 在锁左边~~（作者 10-21）推翻了。
  *
- * 每一种行按 DOM 先后认那三颗（删除 = `aria-label` 以「删除」打头的按钮；锁 = `data-lock-target`；跳过去 = 「去故事计划改…」那颗按钮，或者字是「↗」的那一枚），
+ * 每一种行按 DOM 先后认那三颗（删除 = `aria-label` 以「删除」或「连内容删除」打头的按钮；锁 = `data-lock-target`；跳过去 = 「去故事计划改…」那颗按钮，或者字是「↗」的那一枚），
  * 只看这三种、不看别的按钮（故事线抬头上的「＋ 在末尾添节点」、齿轮）。行里嵌着的下一层行（章里的节拍、节点下面的子节点）不算这一行的。
  *
  * - 正文：卷、章 × 🔒 ↗；节拍 × 🔒（没有 ↗）。
- * - 故事线：线抬头 × 🔒（没有 ↗）；节点 🔒。
+ * - 故事线：线抬头 × 🔒（没有 ↗）；节点 × 🔒（~~节点 🔒~~）；左栏每条线 × 🔒。
  * - 大纲（卷与章）、时序图（线清单）：行上一颗都没有。
- * - 时间轴：时间点 🔒（没有删除、没有 ↗）。
+ * - 时间轴：时间点、文件夹 × 🔒（没有 ↗；~~时间点 🔒，没有删除~~）。
+ * 节点、时间点、左栏那几颗 × 是 BATCHDELETE 第 1 步加的（作者要「时间点 / 故事线节点行旁加删除按钮」「故事线侧栏每条线悬停出「删除」「锁」两颗」）。
  * - 设定卡、参考资料：× 🔒 ↗。
  * 锁着的行（正文那一章、设定卡、参考资料各锁一条）：平时只露锁（× 和 ↗ 透明），指上去两边出来，锁的 x 坐标不变；正文那一行锁和字数不相交。
  * 截图在 `.tmp/row-icon-order/`（七页各一张指在行上的，锁着的行各一张）。
@@ -51,7 +52,8 @@ async function iconsOf(row: Locator, skip = ""): Promise<Kind[]> {
         if (nested !== null && nested !== root && root.contains(nested)) continue;
       }
       const label = node.getAttribute("aria-label") ?? "";
-      if (node.tagName === "BUTTON" && label.startsWith("删除")) out.push("delete");
+      // 时间轴文件夹那一行的 × 叫「连内容删除「X」」（同详情里那一颗的说法，CONTROL 11-21 定 × = 连内容删除），也是删除那一颗。
+      if (node.tagName === "BUTTON" && (label.startsWith("删除") || label.startsWith("连内容删除"))) out.push("delete");
       else if (node.hasAttribute("data-lock-target")) out.push("lock");
       else if (node.tagName === "BUTTON" && label.startsWith("去故事计划改")) out.push("jump");
       // 字是「↗」的那一枚（不在「去故事计划改」那颗按钮里面：那颗上面已经算过）。
@@ -128,7 +130,7 @@ test("正文章树：节拍那一行的锁和章那一行的锁上下对齐（�
   await shoot(page, "7-正文-节拍锁对齐.png");
 });
 
-test("故事线：线抬头 × 🔒，节点 🔒", async ({ page }) => {
+test("故事线：线抬头 × 🔒，节点 × 🔒，左栏每条线 × 🔒", async ({ page }) => {
   await page.goto("/");
   await goTo(page, "故事线");
   const header = page.getByRole("tree", { name: "故事线大纲" }).locator("header").filter({ has: page.locator('[data-lock-target^="story_line:"]') }).first();
@@ -136,7 +138,10 @@ test("故事线：线抬头 × 🔒，节点 🔒", async ({ page }) => {
   expect(await iconsOf(header)).toEqual(["delete", "lock"]);
   const node = page.locator("[data-outline-row]").first();
   await node.hover();
-  expect(await iconsOf(node, "[data-outline-row]")).toEqual(["lock"]);
+  expect(await iconsOf(node, "[data-outline-row]")).toEqual(["delete", "lock"]);
+  const railLine = page.getByRole("complementary", { name: "故事线" }).locator('[data-rail-line-actions="l1"]').locator("xpath=..");
+  await railLine.hover();
+  expect(await iconsOf(railLine)).toEqual(["delete", "lock"]);
   await shoot(page, "2-故事线.png");
 });
 
@@ -156,14 +161,17 @@ test("大纲（卷与章）、时序图（线清单）：行上一颗都没有",
   await shoot(page, "5-时序图.png");
 });
 
-test("时间轴：时间点 🔒（没有删除、没有 ↗）", async ({ page }) => {
+test("时间轴：时间点、文件夹 × 🔒（没有 ↗）", async ({ page }) => {
   await page.goto("/");
   await goTo(page, "时间轴");
   const point = page.locator('[data-row-id="t3"]').first();
   if (!(await point.isVisible())) await page.locator('[data-row-id="sf3"] button').first().click();
   const holder = page.locator('[data-lock-target="time_point:t3"]').locator("xpath=..");
   await point.hover();
-  expect(await iconsOf(holder)).toEqual(["lock"]);
+  expect(await iconsOf(holder)).toEqual(["delete", "lock"]);
+  const folder = page.locator('[data-lock-target="time_point:sf3"]').locator("xpath=..");
+  await page.locator('[data-row-id="sf3"]').hover();
+  expect(await iconsOf(folder)).toEqual(["delete", "lock"]);
   await shoot(page, "4-时间轴.png");
 });
 

@@ -19,7 +19,7 @@ import { timeDeleteConfirmText, timeDeleteImpact } from "../timeDelete";
 import { ghostsAfter, liveFieldsOf, liveShadowOf, type LiveFaint, type LiveGhost, type LiveShadow } from "../liveShadow";
 import { liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { usePanesSwapped } from "../appearance";
-import { useSession } from "../session";
+import { useSession, type Session } from "../session";
 import { useTimeMoveGate } from "./TimeMoveHost";
 import { openCardAt } from "./openCardAt";
 import type { TimeNode, Work } from "../types";
@@ -134,6 +134,19 @@ function TimeGhostRun({
       ))}
     </>
   );
+}
+
+/**
+ * 删一个时间点、连内容删一个文件夹：先问（`timeDeleteConfirmText`，同一把尺 `timeDeleteAccount` 数的；采纳 AI 提的删也是这一个框）、带墓碑删、记一笔
+ * （删完底下「撤回删除」/ ⌘Z，单 31 第一步）。详情抬头那一颗和列表那一行的 ×（BATCHDELETE 第 1 步）都走这里，一个框、一条路。回 `true` = 删了。
+ * 画着 AI 影子时（`liveLocked`）由调用处先拦：锁着的时候连问都不该问一句。
+ */
+function askAndDeleteTime(session: Session, work: Work, id: string): boolean {
+  const impact = timeDeleteImpact(work, id);
+  if (impact === undefined) return false;
+  if (!window.confirm(timeDeleteConfirmText(impact))) return false;
+  deleteWithUndo(impact.title, (option) => session.deleteTimeNode(id, option) === undefined);
+  return true;
 }
 
 function matchesFilter(work: Work, node: TimeNode, filter: Filter): boolean {
@@ -269,6 +282,37 @@ function TimelineList({
    * 闸放在每一个写入口的处理器里，不是靠外面罩一层 `pointer-events-none`。
    */
   const timelineLocked = session.liveLocked;
+  /**
+   * 列表那一行的 ×（BATCHDELETE 第 1 步；作者 11-15「统一成× 🔒↗ 吧」：行尾从左到右删除、锁）：时间点是「删除」、文件夹是「连内容删除」（CONTROL 11-21
+   * 定：× 在全软件一个意思，解散分组不是删除，留在详情里）。走详情抬头那一颗同一条路（`askAndDeleteTime`）：同一个框、同一套撤回。删掉的那一棵里有正选中的，
+   * 选中清空（同详情里删）；删的是别的，选中不动。锁着的（作者的锁）照样能删：锁只管 AI 的提议（`LockToggle.tsx` 头上）。
+   */
+  const removeRow = (node: TimeNode) => {
+    if (timelineLocked) return;
+    const picked = session.timeNodeId;
+    if (!askAndDeleteTime(session, currentWork, node.id)) return;
+    if (picked !== null && timeSubtreeIds(currentWork.timeNodes, node.id).has(picked)) session.setTimeNodeId(null);
+  };
+  /**
+   * 那颗 ×：16px、同设定卡那一行（`WorldSettingRail`）。平时看不见、也点不到（不然盖在引用数那一截上，点那一行会点到它），指到这一行、键盘停上去才出来；
+   * 贴着锁的左边（锁 20 宽：没锁时浮在最右、锁着时占流里最后一格；`right-5` 正好挨着，~~`right-[22px]`~~ 中间漏 2px 底下的字），带一层纸色盖住底下的引用数，同锁。画着 AI 影子时不画。
+   */
+  const removeButton = (node: TimeNode) => {
+    if (timelineLocked) return null;
+    const label = `${node.kind === "folder" ? "连内容删除" : "删除"}「${node.title}」`;
+    return (
+      <button
+        type="button"
+        data-time-remove={node.id}
+        aria-label={label}
+        title={label}
+        onClick={() => removeRow(node)}
+        className="pointer-events-none absolute right-5 top-1/2 grid h-4 w-4 -translate-y-1/2 place-items-center rounded bg-(color:--c-fbf9f6) text-[13px] leading-none text-(color:--c-a79b90) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:pointer-events-auto focus-visible:bg-white focus-visible:opacity-100 group-hover/time:pointer-events-auto group-hover/time:opacity-100"
+      >
+        <Glyph name="close" />
+      </button>
+    );
+  };
   /** 这一行现在叫什么。绿影上挪来的那一行照书里这一份走，不从提议里另抄。 */
   const timeNameOf = (id: string): string | undefined =>
     currentWork.timeNodes.find((one) => one.id === id)?.title;
@@ -700,6 +744,7 @@ function TimelineList({
                     diff 由 `LiveName` 画在原位）；描述平时显示在右边详情那一框里，改描述的前后画在那儿（`TimelineDetail`）。
                   */}
                 </div>
+                {removeButton(node)}
                 {/* 锁一个分组 = 锁它底下所有时间点（后端同一个 `time_point`，分组也收）。 */}
                 <LockToggle target={{ kind: "time_point", id: node.id }} folder openClass={LOCK_FLOAT_RIGHT} reveal="group-hover/time:opacity-60" />
                 </div>
@@ -820,12 +865,14 @@ function TimelineList({
                     {markLabel}
                   </span>
                 )}
-                <span title={countsOf(usage)} className="ml-auto min-w-0 shrink-[1000] truncate text-right text-[11.5px] text-(color:--c-a1968b)">
+                {/* 指到这一行时隐掉（行尾「× 🔒」叠在这一截上，同章树那一行的字数、故事线左栏的「N 个节点」）：~~半截字露在 × 左边~~。 */}
+                <span title={countsOf(usage)} className="ml-auto min-w-0 shrink-[1000] truncate text-right text-[11.5px] text-(color:--c-a1968b) transition group-hover/time:opacity-0">
                   {countsOf(usage)}
                 </span>
               </button>
               {/* ~~`<LiveFields mark={mark} />`~~：同文件夹那一行——这一行显示名字和引用数，描述画在详情那一框里。 */}
               </div>
+              {removeButton(node)}
               <LockToggle target={{ kind: "time_point", id: node.id }} openClass={LOCK_FLOAT_RIGHT} reveal="group-hover/time:opacity-60" />
               </div>
               {after.map((ghost, at) => (
@@ -1009,13 +1056,8 @@ function TimelineDetail({
   const confirmDelete = () => {
     // 闸在**确认框之前**：锁着的时候连问都不该问一句。
     if (locked) return;
-    const impact = timeDeleteImpact(currentWork, node.id);
-    if (impact === undefined) return;
-    if (window.confirm(timeDeleteConfirmText(impact))) {
-      // 带墓碑删、记一笔（单 31 第一步）：删完底下「撤回删除」/ ⌘Z。
-      deleteWithUndo(node.title, (option) => session.deleteTimeNode(node.id, option) === undefined);
-      session.setTimeNodeId(null);
-    }
+    // 同列表那一行的 ×（`askAndDeleteTime`）：一个框、一条路。
+    if (askAndDeleteTime(session, currentWork, node.id)) session.setTimeNodeId(null);
   };
 
   return (

@@ -3529,3 +3529,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - be 三步（be-mention-link）：后端 `forwardedProps.mentions` 逐条核、存 `round_mention`、读对话每轮回 `mentions`、开场紧跟清单一行「@名字 → id（类）」；前端 @ 选中留「@名字」+ 位置表，气泡画成带图标的链接、点了走「开着就切、没开才新开」；输入框 textarea 不换、底下垫镜像画链接色 / 下划线 / 图标、拼字那截画虚线（Chromium 逐像素比、Safari / Firefox 看过）。真中文输入法没打过，请作者在 5174 打几句。
   - 门槛：be worker-gate @937dadd PASS（pytest 5303、verify 8700 + schema、e2e 958 ✘ 0）。刀 K1–K9 咬住（K7 的 F 块那句在夹具上是空断言，记在报告「已知」）。
   - 合入：quiet-8000 → 备份 20261123-091518（4 本 integrity ok）→ ff → w5:p9 重起 8000（/work 200、OpenAPI 179、books ALL_OK）；开书时建 `round_mention` 表。
+- **11-23 合入 `fcdd173`（时间点 / 故事线节点 / 故事线侧栏的线悬停出 × 🔒，BATCHDELETE 第 1 步，fe-batch-1 f81c7d4 + 合 main）**：作者 11-21「时间轴的时间点、故事线的节点条目旁边添加删除按钮」「故事线侧栏的线……移动上去要有删除和锁按钮」（正页已有，侧栏只摆按钮）；看截图选「测试过了就合」——只合、不出包、不推。只改前端。
+  - 前端（fe-batch-1）：三处行尾「× 🔒」（作者 11-15「统一成× 🔒↗」），点了走原来那条删除的路（同框、同撤回）；时间轴文件夹的 × =「连内容删除」；节点那一颗从 `RowContext` 递手、按钮 memo。7001e1b：合了 UNDOTOAST 后时间点那条删完先停到底下那一行上（同 holdUndoBar），断言没放宽。
+  - 门槛：fe worker-gate @f81c7d4 PASS（23:20 起：pytest 5271、verify 8685、e2e 959）；CONTROL 合 main 9a68277（BATCHDELETE-BE + MENTIONLINK，两边都动前端）出 fcdd173，gate.sh 整套 PASS（pytest 5303、verify 8712 + schema、e2e 961 ✘ 0）。刀 7 把咬住。
+  - 合入：ff；只动前端，8000、5174 都不用重启。
+- **11-23 记**：SENDJUMP（协作栏回车后自己滚回最上面）作者在 fe 那边说复现不出来、先搁置（fe 记录在 worker-out/send-jump/report.md）。

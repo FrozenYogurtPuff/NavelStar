@@ -1711,6 +1711,23 @@ describe("故事计划页 · 画着影子的时候写不出去", () => {
     expect(confirm).not.toHaveBeenCalled();
     confirm.mockRestore();
   });
+
+  /*
+    BATCHDELETE 第 1 步的行尾 ×：大纲节点那一颗画着影子时照样在（占位不变，live 亮着 / 退出时抬头那一条带上的东西对得上）、按不下去、点了不弹框；故事线
+    左栏那一颗不画（左栏叠着画的，不占位）。
+  */
+  it("节点那一行的 ×：照样在、按不下去，点了不弹「删除节点」；左栏每条线不画 ×", async () => {
+    open("plan");
+    pick(removeItem());
+    const tree = screen.getByRole("tree", { name: "故事线大纲" });
+    const removes = within(tree).getAllByRole("button", { name: /^删除「/ });
+    expect(removes.length).toBeGreaterThan(0);
+    removes.forEach((button) => expect(button).toBeDisabled());
+    fireEvent.click(removes[0]);
+    await settleWrites();
+    expect(screen.queryByRole("alertdialog", { name: "删除节点" })).toBeNull();
+    expect(within(screen.getByRole("complementary", { name: "故事线" })).queryAllByRole("button", { name: /^删除「/ })).toEqual([]);
+  });
 });
 
 /* ==========================================================================

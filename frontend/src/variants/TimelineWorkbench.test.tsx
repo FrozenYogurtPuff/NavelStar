@@ -110,11 +110,11 @@ describe("timeline page", () => {
 
   it("folds a folder away and back", () => {
     openTimeline();
-    fireEvent.click(screen.getByRole("button", { name: /青绫案发/ }));
-    expect(screen.queryByRole("button", { name: /南市火后/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^青绫案发/ }));
+    expect(screen.queryByRole("button", { name: /^南市火后/ })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: /青绫案发/ }));
-    expect(screen.getByRole("button", { name: /南市火后/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^青绫案发/ }));
+    expect(screen.getByRole("button", { name: /^南市火后/ })).toBeInTheDocument();
   });
 
   it("filters by title without breaking the tree apart", () => {
@@ -122,8 +122,8 @@ describe("timeline page", () => {
     fireEvent.change(screen.getByLabelText("筛选时间点"), {
       target: { value: "火后" },
     });
-    expect(screen.getByRole("button", { name: /南市火后/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /入司夜/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^南市火后/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^入司夜/ })).toBeNull();
     // 祖先文件夹要留着，否则命中项会变成孤儿行。
     expect(rowStates()).toContain("open:青绫案发");
   });
@@ -137,8 +137,8 @@ describe("timeline page", () => {
     fireEvent.change(screen.getByLabelText("筛选时间点"), {
       target: { value: "意外" },
     });
-    expect(screen.getByRole("button", { name: /南市火后/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /入司夜/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^南市火后/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^入司夜/ })).toBeNull();
   });
 
   /**
@@ -235,7 +235,7 @@ describe("timeline page", () => {
 
   it("shows what is happening at a moment and what changes there", () => {
     openTimeline();
-    fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^青绫抵司/ }));
 
     expect(screen.getByText("此刻发生的计划节点")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /青绫私信/ })).toBeInTheDocument();
@@ -252,7 +252,7 @@ describe("timeline page", () => {
    */
   it("jumps from a plan node listed at the moment to that node on the story line", () => {
     openTimeline();
-    fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^青绫抵司/ }));
     fireEvent.click(screen.getByRole("button", { name: /青绫私信/ }));
 
     expect(screen.getByLabelText("节点标题")).toHaveValue("青绫私信");
@@ -260,7 +260,7 @@ describe("timeline page", () => {
 
   it("names the line on a node number, since each line numbers from one", () => {
     openTimeline();
-    fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^青绫抵司/ }));
 
     // 两条线都有自己的 2，只写数字会撞车。
     expect(screen.getByText("主线 · 2")).toBeInTheDocument();
@@ -269,7 +269,7 @@ describe("timeline page", () => {
 
   it("carries the node's own words so the list reads on its own", () => {
     openTimeline();
-    fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^青绫抵司/ }));
 
     expect(
       screen.getByText("信只露纸，不露字。沈砚因纸识人。"),
@@ -278,7 +278,7 @@ describe("timeline page", () => {
 
   it("shows what a card said before against what it says now", () => {
     openTimeline();
-    fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^青绫抵司/ }));
 
     expect(screen.getByText(/− 巡夜司夜官。三年前曾在北衙抄档/)).toBeInTheDocument();
     expect(screen.getByText(/＋ 巡夜司夜官。已认出青绫纸/)).toBeInTheDocument();
@@ -286,7 +286,7 @@ describe("timeline page", () => {
 
   it("marks a card as new rather than inventing a previous version", () => {
     openTimeline();
-    fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^青绫抵司/ }));
 
     // 这张关系卡的存在区间就从此刻开始，没有旧版本可对照——所以它属于
     // 「新出现」，而不该在「改变」里跟一个不存在的旧版本对照。
@@ -307,19 +307,19 @@ describe("timeline page", () => {
 
   it("dissolves a folder without disturbing what was inside", () => {
     openTimeline();
-    fireEvent.click(screen.getByRole("button", { name: /青绫案发/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^青绫案发/ }));
     fireEvent.click(screen.getByRole("button", { name: "解散分组" }));
 
     expect(rowStates()).not.toContain("open:青绫案发");
     ["青绫抵司", "南市火后", "结案前夜"].forEach((title) => {
-      expect(screen.getByRole("button", { name: new RegExp(title) })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: new RegExp(`^${title}`) })).toBeInTheDocument();
     });
   });
 
   it("spells out the damage before deleting a moment", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     openTimeline();
-    fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^青绫抵司/ }));
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
 
     const prompt = confirm.mock.calls[0][0] as string;
@@ -337,7 +337,7 @@ describe("timeline page", () => {
     await settled();
     expect(deletionsSent()).toEqual([]);
     expect(writeErrorText()).toBeNull();
-    expect(screen.getByRole("button", { name: /青绫抵司/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^青绫抵司/ })).toBeInTheDocument();
     confirm.mockRestore();
   });
 
@@ -352,7 +352,7 @@ describe("timeline page", () => {
   it("确认框把登场 / 退场时间也数上：删青绫抵司，快照 3 张、登场或退场 2 张", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     openTimeline();
-    fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^青绫抵司/ }));
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
 
     const prompt = confirm.mock.calls[0][0] as string;
@@ -379,7 +379,7 @@ describe("timeline page", () => {
       </SessionProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
-    fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^青绫抵司/ }));
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
 
     expect(confirm.mock.calls[0][0] as string).toContain(
@@ -420,14 +420,14 @@ describe("timeline page", () => {
     fireEvent.click(screen.getByRole("button", { name: "无引用" }));
     // ……但不在「无引用」里。
     expect(
-      within(listPanel()).queryByRole("button", { name: /只有退场的一刻/ }),
+      within(listPanel()).queryByRole("button", { name: /^只有退场的一刻/ }),
     ).toBeNull();
   });
 
   it("clears the references a deleted moment leaves behind", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     openTimeline();
-    fireEvent.click(screen.getByRole("button", { name: /青绫抵司/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^青绫抵司/ }));
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
 
     /**
@@ -438,7 +438,7 @@ describe("timeline page", () => {
      */
     await settled();
     expect(writeErrorText()).toBeNull();
-    expect(screen.queryByRole("button", { name: /青绫抵司/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^青绫抵司/ })).toBeNull();
 
     // 计划页的对应时间选择里也不该再有它。
     fireEvent.click(screen.getByRole("button", { name: "故事线" }));
@@ -460,15 +460,15 @@ describe("timeline page", () => {
     openTimeline();
     // 点两下：行既选中也折叠，第二下把它重新展开——里面那三个时刻要留在屏幕上，
     // 才看得见它们有没有被放回来。
-    fireEvent.click(screen.getByRole("button", { name: /青绫案发/ }));
-    fireEvent.click(screen.getByRole("button", { name: /青绫案发/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^青绫案发/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^青绫案发/ }));
     fireEvent.click(screen.getByRole("button", { name: "连内容删除" }));
 
     await settled();
     expect(writeErrorText()).toBeNull();
     ["青绫案发", "青绫抵司", "南市火后", "结案前夜"].forEach((title) => {
       expect(
-        screen.queryByRole("button", { name: new RegExp(title) }),
+        screen.queryByRole("button", { name: new RegExp(`^${title}`) }),
       ).toBeNull();
     });
     confirm.mockRestore();
@@ -505,8 +505,17 @@ function transfer() {
 /** Titles also appear inside the detail panel's diff, so rows are found in the list. */
 const listPanel = () => screen.getByLabelText("筛选时间点").closest("aside")!;
 
-const listRow = (name: RegExp) =>
-  within(listPanel()).getByRole("button", { name });
+/**
+ * 列表里名字对得上的那一行（行按钮）。~~名字对得上的那一颗按钮~~：BATCHDELETE 第 1 步起每一行行尾有一颗 ×，读屏名「删除「X」」/「连内容删除「X」」里也带着
+ * 名字，按名字找会多找到它（`data-time-remove`），这里只认行按钮。
+ */
+const listRow = (name: RegExp) => {
+  const rows = within(listPanel())
+    .getAllByRole("button", { name })
+    .filter((button) => !button.hasAttribute("data-time-remove"));
+  if (rows.length !== 1) throw new Error(`列表里名字对得上 ${String(name)} 的行有 ${rows.length} 个`);
+  return rows[0];
+};
 
 /**
  * Which half of a moment's row was hit decides above vs below. It cannot be
@@ -535,8 +544,8 @@ const plainOrder = () =>
 const listOrder = () => {
   return within(listPanel())
     .getAllByRole("button")
-    // 锁定（作者 10-21）那一颗锁（`data-lock`）跟在每一行旁边，不是一行。
-    .filter((button) => !button.hasAttribute("data-lock"))
+    // 锁定（作者 10-21）那一颗锁（`data-lock`）、行尾那颗 ×（`data-time-remove`，BATCHDELETE 第 1 步）跟在每一行旁边，不是一行。
+    .filter((button) => !button.hasAttribute("data-lock") && !button.hasAttribute("data-time-remove"))
     .map((button) => button.textContent?.trim() ?? "")
     .filter((text) => !text.includes("新建") && !["全部", "有节点", "有快照", "无引用"].includes(text));
 };
@@ -868,7 +877,7 @@ describe("timeline page: its own viewing time, and the way back to 此刻", () =
     fireEvent.click(listRow(/结案前夜/));
     // 把 t1 所在的文件夹折起来，行就不在列表里了。
     fireEvent.click(listRow(/卷一 · 青绫/));
-    expect(within(listPanel()).queryByRole("button", { name: /入司夜/ })).toBeNull();
+    expect(within(listPanel()).queryByRole("button", { name: /^入司夜/ })).toBeNull();
 
     goToNow();
     expect(listRow(/入司夜/)).toBeInTheDocument();
@@ -881,7 +890,7 @@ describe("timeline page: its own viewing time, and the way back to 此刻", () =
     fireEvent.change(screen.getByLabelText("筛选时间点"), {
       target: { value: "南市" },
     });
-    expect(within(listPanel()).queryByRole("button", { name: /入司夜/ })).toBeNull();
+    expect(within(listPanel()).queryByRole("button", { name: /^入司夜/ })).toBeNull();
 
     goToNow();
     expect(screen.getByLabelText("筛选时间点")).toHaveValue("");
@@ -925,7 +934,7 @@ describe("timeline page: its own viewing time, and the way back to 此刻", () =
 
     expect(probe.written).toHaveLength(1);
     const list = probe.written[0] as HTMLElement;
-    expect(within(list).getByRole("button", { name: /入司夜/ })).toBeInTheDocument();
+    expect(within(list).getByRole("button", { name: /^入司夜/ })).toBeInTheDocument();
     // 筛选框在列表**外面**：被滚的要是更外面那一层，它会跟着一起走。
     expect(list.contains(screen.getByLabelText("筛选时间点"))).toBe(false);
     // 量的是此刻那一行——只断「滚过」的话，滚到别处也绿。

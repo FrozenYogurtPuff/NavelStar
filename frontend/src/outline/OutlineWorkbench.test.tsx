@@ -722,3 +722,46 @@ describe("大纲 · 删除", () => {
     expect(dialog()).toHaveTextContent("删除「青绫私信」，连同 1 个子节点？");
   });
 });
+
+/*
+  BATCHDELETE 第 1 步：大纲里每个节点那一行行尾「× 🔒」（作者 11-15「统一成× 🔒↗ 吧」）。× 走工具栏红色「删除」那一条（`requestDelete`，经 `RowContext`
+  递）：非空先问同一个框（「删除节点」）、删整棵子树、进大纲同一个撤回栈。
+*/
+describe("BATCHDELETE 第 1 步：节点那一行的 ×", () => {
+  const rowRemove = (title: string) => within(screen.getByRole("tree", { name: "故事线大纲" })).getByRole("button", { name: `删除「${title}」` });
+
+  it("不空的节点：同工具栏「删除」那一个框（连同几个子节点）；取消一个 DELETE 都不发", async () => {
+    const { server } = openOutline();
+    fireEvent.click(rowRemove("青绫私信"));
+    const dialog = screen.getByRole("alertdialog", { name: "删除节点" });
+    expect(dialog).toHaveTextContent("删除「青绫私信」，连同 1 个子节点？");
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await settle();
+    expect(server.log.filter((one) => one.method === "DELETE")).toEqual([]);
+    expect(titles()).toEqual(ORIGINAL);
+  });
+
+  it("确认：删整棵子树；⌘Z 照墓碑复原（大纲同一个撤回栈）", async () => {
+    const { server } = openOutline();
+    fireEvent.click(rowRemove("青绫私信"));
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "删除节点" })).getByRole("button", { name: "删除" }));
+    await settle();
+    expect(server.log.at(-1)).toMatchObject({ method: "DELETE", path: "/plan-nodes/n3" });
+    expect(titles()).toEqual(["1:沈砚入巡夜司", "1.1:名册第三十七行", "1.1.1:墨点是谁点的", "2:当众揭穿"]);
+    fireEvent.keyDown(screen.getByRole("tree", { name: "故事线大纲" }), { key: "z", metaKey: true });
+    await settle();
+    expect(server.log.at(-1)).toEqual({ method: "POST", path: "/tombstones/tomb-1/restore", body: undefined });
+    expect(titles()).toEqual(ORIGINAL);
+  });
+
+  it("× 不套在别的按钮里，排在那一行的锁左边；不进 Tab 次序（同「＋ 摘要」）", () => {
+    openOutline();
+    const remove = rowRemove("青绫私信");
+    expect(remove.parentElement?.closest("button")).toBeNull();
+    expect(remove.getAttribute("tabindex")).toBe("-1");
+    const row = remove.closest("[data-outline-row]");
+    const lock = row?.querySelector('[data-lock-target="plan_node:n3"]');
+    expect(lock).not.toBeNull();
+    expect(remove.compareDocumentPosition(lock!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});

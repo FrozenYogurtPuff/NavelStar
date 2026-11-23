@@ -33,7 +33,7 @@ import { LAYER } from "../layers";
 import { landOn } from "../landing";
 import { ghostsAfter, liveShadowOf, liveValueMarkOf, type LiveFaint, type LiveGhost, type LiveLayer, type LiveRowMark, type LiveShadow } from "../liveShadow";
 import { Caret, Glyph } from "../ui";
-import { LockButton, LockToggle } from "../variants/LockToggle";
+import { LockButton, LockToggle, lockLookOf } from "../variants/LockToggle";
 import { lockKey } from "../locks";
 import { lockStateOf, type LockTarget } from "../lockTouches";
 import { lockViewOf, type LockView } from "../lockView";
@@ -226,6 +226,11 @@ type RowContext = {
   /** 这个节点底下一共几个节点（不含它自己）：挪来的那一行绿影说「连同 N 个子节点」。 */
   descendantsOf: (id: string) => number;
   startDrag: (row: model.OutlineRow, event: ReactPointerEvent<HTMLElement>) => void;
+  /**
+   * 行尾那颗 ×（BATCHDELETE 第 1 步）：同工具栏红色「删除」、详情栏「删除」那一条（`requestDelete`：非空先问、同一个确认框、同一个撤回栈）。经 `rowActs` 递
+   * （同上面那几只手）：引用不换，`rowCtx` 不跟着它换，1,500 行的 `memo` 照旧挡得住（`OutlineWorkbench.tsx` 里那条打字卡的注释）。
+   */
+  requestDelete: (node: PlanNode) => void;
 };
 
 const RowCtx = createContext<RowContext | null>(null);
@@ -743,6 +748,32 @@ const OutlineRowView = memo(function OutlineRowBody({ row, cascade = false }: { 
             </button>
           ) : null}
         </div>
+        {/*
+          行尾那颗 ×（BATCHDELETE 第 1 步；作者 11-15「统一成× 🔒↗ 吧」：从左到右删除、锁）：16px、同设定卡那一行；平时看不见、照样占位（同锁），指到这一行
+          才出来；和标题第一行对齐（`mt-1.5`：行高 28、× 16）。点了走工具栏红色「删除」那一条（`ctx.requestDelete`）。
+          画着 AI 影子时（大纲只读）照样占位、按不下去、指着也不出来：~~不画~~——一进一出这一行的东西就少一颗，live 亮着 / 退出时抬头那一条带上的可点元素
+          对不上（e2e live-capsule-float「亮着和退出之后位置一样」红在这）。点了也拦得住（`requestDelete` 头上的 `blocked()`）。
+          不进 Tab 次序（同「＋ 摘要」那一颗）：1,500 行一行一个停靠点，Tab 在标题之间走不动；键盘删照旧走工具栏「删除」、空节点 Backspace。
+          锁着的（作者的锁）照样能删：锁只管 AI 的提议。
+        */}
+        <button
+          type="button"
+          data-outline-remove={node.id}
+          aria-label={`删除「${node.title === "" ? "未命名节点" : node.title}」`}
+          title="删除"
+          tabIndex={-1}
+          disabled={ctx.locked}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            ctx.requestDelete(node);
+          }}
+          className={`mt-1.5 grid h-4 w-4 shrink-0 self-start place-items-center rounded text-[13px] leading-none text-(color:--c-a79b90) opacity-0 transition ${
+            ctx.locked ? "cursor-default" : "hover:bg-white hover:text-(color:--c-a66060) group-hover/row:opacity-100"
+          }`}
+        >
+          <Glyph name="close" />
+        </button>
         {/* 锁定（作者 10-21）：这一行最右边，和标题第一行对齐（`mt-1`：行高 28、锁 20）。没锁时指到这一行才显。 */}
         <LockButton
           view={ctx.lockView(lockTarget)}
@@ -1617,6 +1648,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   const rowActs = {
     register,
     select,
+    // 行尾那颗 ×：`requestDelete` 在下面才定义，这里点的时候才去拿（`rowActsRef` 每次画都换成这一份）。
+    requestDelete: (node: PlanNode) => requestDelete(node),
     toggle: (id: string) =>
       setFold((current) => {
         const nodes = new Set(current.nodes);
@@ -1700,6 +1733,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       descendantsOf: (id) => model.subtreeIds(latestPresent.current, id).size - 1,
       startDrag: (row, event) => acts().startDrag(row, event),
       closeSummary: (id) => acts().closeSummary(id),
+      requestDelete: (node) => acts().requestDelete(node),
     };
     // 时间点、章、卷：时间那一枚、对应正文那一枚小签照它们说（`timeTag` / `refsTag` 读 `work`），它们换了每一行都要重画。
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 读 `work` 走 getter，这三样只是「要重画」的记号
@@ -2045,6 +2079,14 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             const active = viewLines !== null && viewLines.includes(line.id);
             return (
               <Fragment key={line.id}>
+                {/*
+                  行尾「× 🔒」（BATCHDELETE 第 1 步；作者「故事线侧栏每条线悬停出「删除」「锁」两颗……侧栏只摆按钮、调正页同一个处理」；11-15「统一成× 🔒↗ 吧」）：
+                  指到这一行才出来，叠在「N 个节点」那一格上（那一格跟着隐掉，同章树那一行的字数）；锁着的线平时只露锁，「N 个节点」往左让出锁那一格。
+                  两颗都不套在这一行的按钮里（按钮里不许再有按钮），挂在外面这一层上。× 走中间段头那一颗同一个处理（`deleteLine`：先问后端预检、同一个框、
+                  底下那一行撤回），锁同一个目标（`story_line`）。~~侧栏不放锁、不放删除~~：10-21 那次把锁挪去段头是 fe 为了让开版式（85b2428），不是作者定的。
+                  画着 AI 影子时不画 ×（大纲只读）。
+                */}
+                <div className="group/railline relative">
                 <button
                   type="button"
                   data-live-mark={mark?.of}
@@ -2063,8 +2105,31 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
                     <LiveName mark={mark} title={line.title} />
                   </span>
                   {label !== undefined && <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-(color:--c-7d7268)">{label}</span>}
-                  <span className={LIST_ROW_META}>{countOf(line.id)} 个节点</span>
+                  <span
+                    data-rail-line-count=""
+                    className={`${LIST_ROW_META} transition group-hover/railline:opacity-0 ${
+                      lockLookOf(session, { kind: "story_line", id: line.id }) === "none" ? "" : "mr-[22px]"
+                    }`}
+                  >
+                    {countOf(line.id)} 个节点
+                  </span>
                 </button>
+                <span data-rail-line-actions={line.id} className="pointer-events-none absolute right-[16px] top-1/2 flex -translate-y-1/2 items-center gap-0.5">
+                  {!locked && (
+                    <button
+                      type="button"
+                      aria-label={`删除「${line.title}」`}
+                      title="删除这条故事线"
+                      onClick={() => deleteLine(line)}
+                      className="grid h-4 w-4 place-items-center rounded text-[13px] leading-none text-(color:--c-a79b90) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:pointer-events-auto focus-visible:bg-white focus-visible:opacity-100 group-hover/railline:pointer-events-auto group-hover/railline:opacity-100"
+                    >
+                      <Glyph name="close" />
+                    </button>
+                  )}
+                  {/* 指到这一行才点得到：没锁时它看不见，叠在「N 个节点」上，平时也点得到的话，点那一行选线会点成上锁。 */}
+                  <LockToggle target={{ kind: "story_line", id: line.id }} reveal="group-hover/railline:opacity-60" className="group-hover/railline:pointer-events-auto" />
+                </span>
+                </div>
                 {capsulesAfter(line.id).map((ghost, at) => (
                   <LiveGhostCapsule key={`line-ghost-${line.id}-${at}`} ghost={ghost} />
                 ))}
