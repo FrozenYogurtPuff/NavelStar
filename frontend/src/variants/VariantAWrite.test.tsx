@@ -4253,6 +4253,45 @@ describe("变更清单接进 MarginPanel", () => {
   });
 
   /*
+    SENDFOLLOW（单子 order-send-follow「口径」：重试 / 使用新版重做这类「作者让它开始答」的动作都算发出一句）：拟好的那一句发出去，协作栏到最底下、跟着回答长。
+    ~~落在新的那一轮顶端 +10、够着了就不再跟~~（B8-3）。jsdom 的可视高是 0，最底下 = `scrollHeight`；作者先往上翻过（滚轮 + 停在 100）。
+  */
+  it("「使用新版重做」发出去：协作栏到最底下（往上翻过也一样）", async () => {
+    const anchor = "浆色也对不上";
+    const was = seedChapterText("c3").replace("外面仿得再像", "外面仿得再真");
+    expect(was.split(anchor)).toHaveLength(2);
+    const calls = stubChangeList([changeItem({ base: { exists: true, chapter_id: "c3", text: was } })]);
+    const tall = vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+      return this instanceof HTMLElement && this.dataset.collabScroll === "live" ? 4000 : 0;
+    });
+    try {
+      openWrite();
+      const reask = await screen.findByRole("button", { name: "使用新版重做" });
+      const pane = document.querySelector<HTMLElement>('[data-collab-scroll="live"]');
+      if (pane === null) throw new Error("协作那一片不在");
+      fireEvent.wheel(pane, { deltaY: -400 });
+      pane.scrollTop = 100;
+      fireEvent.scroll(pane);
+
+      await act(async () => {
+        fireEvent.click(reask);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "继续抽卡" }));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await waitFor(() => saidInChat(calls));
+
+      const live = [...document.querySelectorAll<HTMLElement>('[data-collab-scroll="live"]')].filter((one) => one.closest("[hidden]") === null);
+      expect(live).toHaveLength(1);
+      await waitFor(() => expect(live[0].scrollTop).toBe(4000));
+    } finally {
+      tall.mockRestore();
+    }
+  });
+
+  /*
    * 这里原来还有一条：**摊开着协作历史的时候点重出**，判据是那句话照样进了活脉络
    * （`CollabTab` 里「`pendingAsk` 一来就收起历史」那个 effect 的靶子）。
    *
