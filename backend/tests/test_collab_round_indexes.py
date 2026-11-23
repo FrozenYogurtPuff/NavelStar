@@ -96,7 +96,8 @@ def test_an_old_collab_database_gets_the_indexes_when_opened_and_keeps_every_row
     _thread(package)
     with closed_after(sqlite3.connect(package / "collab.sqlite3")) as conn:  # 这几个索引出现之前的库
         for index in NEW_INDEXES.values():
-            conn.execute(f"DROP INDEX {index}")
+            # IF EXISTS：哪天建索引那一句丢了，这条要红在下面「开一次就建上」，不是红在这里拿不掉（11-23 刀 K4 / K5 打出来的）。
+            conn.execute(f"DROP INDEX IF EXISTS {index}")
     assert not _indexes(package) & set(NEW_INDEXES.values())
     before = _rows(package)
     assert all(before[table] for table in NEW_INDEXES), {table: len(before[table]) for table in NEW_INDEXES}
