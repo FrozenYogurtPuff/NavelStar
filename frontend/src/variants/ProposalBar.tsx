@@ -10,7 +10,7 @@ import { BarJoinContext } from "./barJoin";
 import { useDiffViewOnPage } from "./DiffViewPicker";
 import { LiveBar } from "./LiveHead";
 import { useLiveDeckUi } from "./liveDeckUi";
-import { Progress, STATUS_GLYPH, TogglePill } from "./LiveProgressCard";
+import { Progress, STATUS_GLYPH, StatusSections, TogglePill } from "./LiveProgressCard";
 
 /**
  * 输入框上面那一条（作者 11-15，单子 order-tabs 5.2「提议 + 待处理合成一条，钉在输入框上面」）：「提议 N 条 · M 条待处理 · 最新：……」+ ⌃。这条对话一条提议都没有、
@@ -298,31 +298,36 @@ function ProposalList({ previewing }: { previewing: boolean }) {
           {ui.batchNote}
         </p>
       )}
-      <ol className="mt-2 space-y-0.5">
-        {rows.map((row) => (
-          <OverviewRow
-            key={row.itemId}
-            row={row}
-            pick={
-              ui.selecting
-                ? {
-                    on: ui.openIds.has(row.itemId) && ui.picked.has(row.itemId),
-                    // 决策过的不能选（同预览时那一串）。
-                    disabled: !ui.openIds.has(row.itemId) || ui.running,
-                    onChange: (checked) =>
-                      ui.setPicked((held) => {
-                        const next = new Set(held);
-                        if (checked) next.add(row.itemId);
-                        else next.delete(row.itemId);
-                        return next;
-                      }),
-                  }
-                : null
-            }
-            onPreview={() => session.liveEnter(row.itemId)}
-          />
-        ))}
-      </ol>
+      {/* 按状态分段（作者 11-21，单子 order-proposal-sections，`StatusSections`；~~一串排下来~~）。不在预览时没有光标停着的那一行。 */}
+      <div className="mt-2">
+        <StatusSections
+          rows={rows}
+          focus={null}
+          renderRow={(row) => (
+            <OverviewRow
+              key={row.itemId}
+              row={row}
+              pick={
+                ui.selecting
+                  ? {
+                      on: ui.openIds.has(row.itemId) && ui.picked.has(row.itemId),
+                      // 决策过的不能选（同预览时那一串）。
+                      disabled: !ui.openIds.has(row.itemId) || ui.running,
+                      onChange: (checked) =>
+                        ui.setPicked((held) => {
+                          const next = new Set(held);
+                          if (checked) next.add(row.itemId);
+                          else next.delete(row.itemId);
+                          return next;
+                        }),
+                    }
+                  : null
+              }
+              onPreview={() => session.liveEnter(row.itemId)}
+            />
+          )}
+        />
+      </div>
     </div>
   );
 }
@@ -388,7 +393,7 @@ function OverviewRow({
   const badges = row.face === null ? null : kindBadges(row.face.kind);
   const title = row.face?.title ?? "";
   return (
-    <li data-proposal-row={row.itemId} className="flex items-center gap-1 rounded-md px-1 py-1 hover:bg-(color:--c-f1ebe2)">
+    <li data-proposal-row={row.itemId} data-section-row={row.itemId} className="flex items-center gap-1 rounded-md px-1 py-1 hover:bg-(color:--c-f1ebe2)">
       {pick !== null && (
         <input
           type="checkbox"

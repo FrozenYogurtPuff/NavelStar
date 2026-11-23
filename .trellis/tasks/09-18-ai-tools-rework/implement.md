@@ -3542,3 +3542,7 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 前端（be 做，be-tab-overflow）：最窄 100（图标 + 三个字 + ×，`CHIP_MIN`）；放不下的不画、进「⌄ N」，当前那个一直在栏里；「⌄」菜单先列画着的、一道线下是没画的；拖动插在哪按这一组里排第几算（`tabDrag.ts` 的 `tabBarHit`，`data-tab-order`）。右组默认 400 宽时最窄只画得下 2 个（作者看过）。老 e2e 5 条照新口径改（tabs 开 20 个、tabs2-fixups G、dual-run、thread-title、collab-running U2）。
   - 门槛：be worker-gate @86a7322 PASS（14:34:45 起：pytest 5322、verify 8722 + schema、e2e 964 ✘ 0）；第一遍 @64a21f5 红在 collab-running U2（点了进「⌄」那个），只改测试。刀 4 把咬住。
   - 合入：ff；只动前端，8000、5174 都不用重启。
+- **11-23 合入 `df2a10a`（协作输入框上面那张提议列表按状态分段、能折叠，PROPSECTIONS）**：作者 11-21「待处理、已采纳的那个列表，可以在内部进行聚类section显示」（→「在协作对话框上面……那个展开的列表」）；看截图选「可以合」——只合、不出包、不推。只改前端。
+  - 前端（be 做，be-proposal-sections）：段先后 已采纳 / 已拒绝 / 已作废 / 已过期 / 已撤回 / 待处理（贴输入框），空段不画、失败算进待处理；缺省待处理开、别的收；开收记在 `navelstar.appearance.v1`（同 headerPinned）；光标换到收着的段里那一段自动打开并记住；预览 / 不在预览同一组件；顶上那一行数照留（多选 / 全选在那一行）。预览行加 `data-live-queue-index`。老测试 14 条照新口径改（断言不改）。
+  - 门槛：be worker-gate @df2a10a PASS（16:47:31 起：pytest 5322、verify 8730 + schema、e2e 966 ✘ 0）。刀 3 把咬住。
+  - 合入：ff；只动前端，8000、5174 都不用重启。

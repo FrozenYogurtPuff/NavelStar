@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PROPOSAL_SECTIONS, setAppearance } from "../appearance";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
 import { SessionProvider, useSession, type Session } from "../session";
@@ -149,6 +150,12 @@ async function cards(n: number) {
   await act(async () => undefined);
 }
 
+/**
+ * 这几条问的是行本身（次序、状态、行上那几颗），不是分段：先把各段都打开。作者 11-21 起这张列表按状态分段、缺省只开待处理（单子 order-proposal-sections），
+ * 处理过的那几行在收着的段里不画；分段本身（先后、数、开收、记住、跳过去自己打开）在 `proposalSections.test.tsx`。
+ */
+const openAllSections = () => setAppearance({ proposalSections: Object.fromEntries(PROPOSAL_SECTIONS.map((one) => [one, true])) });
+
 describe("live mode 进度面板", () => {
   /*
     ~~「挂在「上下文」卡紧上面，和它同一格」（作者 2026-09-26）~~——第二期 2c / 2d（单子 5.2「完全拿掉协作栏上半截的「提议列表」卡和「上下文」卡那两个容器」）：
@@ -194,6 +201,7 @@ describe("live mode 进度面板", () => {
   });
 
   it("预览中：胶囊上应用一条 → 数跟着变、跳到下一条待处理的第 2 / 3 处；点队列第 3 行 → 胶囊跳到 3/3，再点第 1 行回到 1/3", async () => {
+    openAllSections();
     stub(threeInTwoRounds());
     const session = open();
     await cards(3);
@@ -243,6 +251,7 @@ describe("live mode 进度面板", () => {
   });
 
   it("预览中途变得用不上的那一条：面板那一行是「失败」，失败那个数跟着加一（和胶囊上那一句同一个判据）", async () => {
+    openAllSections();
     // 同 `live-deck.test.tsx` P6 那一条：第 2 条要改的「浸透一角」就在第 1 条要换掉的那一截里。
     stub([
       rewrite("a", "s1", 0, "被潮气浸透一角", "被雨气浸透了半边"),
@@ -332,6 +341,7 @@ describe("live mode 进度面板", () => {
     ~~顶上「全部应用」直接把全部待处理的都采纳~~。
   */
   it("弹出栏一行的「应用」：那一条真采纳（落盘），那一行换成「已采纳 · 撤回」；多选、全选、「全部应用」把勾上的剩下两条都采纳", async () => {
+    openAllSections();
     const items = threeInTwoRounds();
     stub(items);
     open();

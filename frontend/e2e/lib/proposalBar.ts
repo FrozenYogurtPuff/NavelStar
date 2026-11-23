@@ -30,3 +30,23 @@ export async function openCapsule(page: Page, timeout = 30_000): Promise<Locator
   await expect(capsule).toBeVisible();
   return capsule;
 }
+
+/**
+ * 提议列表各段都开着（作者 11-21 起这张列表按状态分段、缺省只开待处理，处理过的几行在收着的段里不画，单子 order-proposal-sections）。问的是行本身的老测试
+ * （次序、每一行的状态图标、各档的数和行对得上、点第几行）在页面脚本跑之前把「各段都开着」写进这台电脑的外观记录（`navelstar.appearance.v1` 的 `proposalSections`，
+ * 同作者把各段都点开过），处理过的那几行照旧画。别的外观照原样留着。分段本身（先后、缺省开收、跳过去自己打开）在 `proposal-sections.spec.ts`。在 `page.goto` 之前调。
+ */
+export async function allProposalSectionsOpen(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const key = "navelstar.appearance.v1";
+    let held: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = JSON.parse(window.localStorage.getItem(key) ?? "{}");
+      if (typeof parsed === "object" && parsed !== null) held = parsed as Record<string, unknown>;
+    } catch {
+      held = {};
+    }
+    held.proposalSections = { adopted: true, rejected: true, superseded: true, stale: true, reverted: true, pending: true };
+    window.localStorage.setItem(key, JSON.stringify(held));
+  });
+}
