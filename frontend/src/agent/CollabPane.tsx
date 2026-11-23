@@ -78,8 +78,8 @@ function landAtBottom(pane: HTMLElement, liveTop: { current: number }): void {
 const BOTTOM_SLACK = 2;
 
 /**
- * 作者动过手（滚轮、触摸、按键、松开滚动条）之后这么久之内的 `scroll` 算作者滚的。滚轮带惯性那一段一路都有滚轮事件；按键的平滑滚动一两百毫秒。
- * 超过这么久的滚动是程序滚的（导航条跳过去、回来时还原位置），停在底上也不接着跟。
+ * 作者动过手（滚轮、触摸、按键、松开滚动条）之后这么久之内的 `scroll` 算作者滚的，一路滚着就一路往后接（平滑滚动、惯性每一帧都有 `scroll`）。
+ * 停下来超过这么久以后的滚动是程序滚的（导航条跳过去、回来时还原位置），停在底上也不接着跟。
  */
 const AUTHOR_SCROLL_MS = 600;
 
@@ -221,8 +221,12 @@ export function CollabPane({
     };
     const onPointerDown = (event: PointerEvent) => {
       stop();
-      // 按在滚动区自己身上（滚动条、留白），没按在哪一张卡上：拖滚动条那一路。按在卡里的按钮、字上不算滚。
-      if (event.target !== pane) return;
+      // 按在滚动区自己身上（滚动条、留白），没按在哪一张卡上：拖滚动条那一路。按在卡里的按钮、字上、导航条上不算滚——
+      // 连刚才那一路滚动也掐断（接着来的是按下去那一下引起的程序滚动，比如导航条平滑滚过去）。
+      if (event.target !== pane) {
+        handAt = Number.NEGATIVE_INFINITY;
+        return;
+      }
       dragging = true;
       handAt = performance.now();
     };
@@ -233,11 +237,14 @@ export function CollabPane({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       stop();
-      if (!onRail(event)) handAt = performance.now();
+      handAt = onRail(event) ? Number.NEGATIVE_INFINITY : performance.now();
     };
     const onScroll = () => {
       if (chase.current || pane.closest("[hidden]") !== null) return;
-      if (!dragging && performance.now() - handAt > AUTHOR_SCROLL_MS) return;
+      const now = performance.now();
+      if (!dragging && now - handAt > AUTHOR_SCROLL_MS) return;
+      // 一路滚着（平滑滚动、惯性）：每一帧接上，滚到停为止都算作者滚的——一大段平滑滚动可能比 `AUTHOR_SCROLL_MS` 长，到底的是最后那一帧。
+      handAt = now;
       if (atBottom(pane)) chase.current = true;
     };
     pane.addEventListener("wheel", onWheel, { passive: true });

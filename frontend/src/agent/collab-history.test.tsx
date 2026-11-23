@@ -1722,17 +1722,31 @@ describe("进出落点（§13.2）", () => {
       await ask("第一句。");
       await waitFor(() => expect(within(live()).getByText("第一句。")).toBeVisible());
       const pane = live();
+      // 刚滚过，紧接着按在卡上（导航条、卡里的按钮）：按下去引起的程序滚动停在底上，不接着跟——滚动那一路在按下去那一下掐断。
+      fireEvent.wheel(pane, { deltaY: -300 });
+      pane.scrollTop = 2000;
+      fireEvent.scroll(pane);
+      const card = pane.querySelector<HTMLElement>("article[data-round-index]");
+      if (card === null) throw new Error("那一轮的卡不在");
+      fireEvent.pointerDown(card);
+      pane.scrollTop = 3000;
+      fireEvent.scroll(pane);
+      extra = 200;
+      observer.grew();
+      expect(pane.scrollTop).toBe(3000);
+
       // 作者往上滚过（放手了）。要是不分谁滚的，下面那一下程序滚到底就会接着跟，内容长了被拽到 3500。
       fireEvent.wheel(pane, { deltaY: -300 });
       pane.scrollTop = 2000;
       fireEvent.scroll(pane);
       // 作者动手之后过了 `AUTHOR_SCROLL_MS`（600ms）还多：再来的滚动是程序滚的。真等，不假时钟（React 排程也读 `performance.now`）；机器再慢只会等得更久。
       await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
-      pane.scrollTop = 3000;
+      // 停在此刻的最底下（3200）。
+      pane.scrollTop = pane.scrollHeight;
       fireEvent.scroll(pane);
       extra = 500;
       observer.grew();
-      expect(pane.scrollTop).toBe(3000);
+      expect(pane.scrollTop).toBe(3200);
     } finally {
       observer.restore();
     }
