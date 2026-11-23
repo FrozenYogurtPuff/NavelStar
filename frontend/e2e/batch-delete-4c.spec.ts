@@ -132,6 +132,10 @@ test("大纲页左边章列表：勾卷二那一行（= 第 7、8 章）→ 一�
   const counts = impact.sections.find((one) => one.kind === "chapter")!.impact;
   const dialog = confirmDialog(page, "删除章");
   await expect(dialog).toContainText("删除这 2 章？");
+  // 整个框照这一次影响面回的数印（后端去重）。
+  await expect(dialog).toContainText(`${counts.textRefs} 处对应正文会消失`);
+  await expect(dialog).toContainText(`${counts.planNodes} 条计划安排会少掉它们的对应处`);
+  await expect(dialog).toContainText(`${counts.beats} 个节拍会跟着删掉`);
   await expect(dialog).toContainText(`${counts.threads} 条协作脉络会失去它钉着的章`);
   await shoot(page, "4-大纲-确认框.png");
 

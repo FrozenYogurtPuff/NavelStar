@@ -88,7 +88,10 @@ describe("大纲页左边章列表 · 多选删除", () => {
     const dialog = await screen.findByRole("alertdialog", { name: "删除章" });
     const said = dialog.textContent ?? "";
     expect(said).toContain("删除这 3 章？");
-    // 协作脉络那一行是后端那一份（4a 底子上的 `batchDeleteMessage` 只拿后端的脉络数；合进 main 以后整个框都照后端影响面印，BATCHDELETE-3）。
+    // 整个框照后端影响面印（BATCHDELETE 第 3 步合进 main 以后的 `batchDeleteMessage`）：四个数都是假后端那一份，不是这一份书数出来的。
+    expect(said).toContain(`${IMPACT.textRefs} 处对应正文会消失`);
+    expect(said).toContain(`${IMPACT.planNodes} 条计划安排会少掉它们的对应处`);
+    expect(said).toContain(`${IMPACT.beats} 个节拍会跟着删掉`);
     expect(said).toContain(`${IMPACT.threads} 条协作脉络会失去它钉着的章`);
     expect(of(calls, "POST", "/api/deletions/impact")[0].body).toEqual({
       items: [

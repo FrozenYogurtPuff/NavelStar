@@ -433,7 +433,8 @@ export function VolumesSurface({
       chapters.map((id) => ({ kind: "chapter" as const, id })),
       (impact) => ({
         title: "删除章",
-        message: batchDeleteMessage(session.planWork, { chapters, timeNodes: [], others: 0 }, impact?.sections.find((one) => one.kind === "chapter")?.impact.threads ?? null),
+        // 整份影响面（后端去重的数，BATCHDELETE 第 3 步；同正文章树那一个，fe f5e08df）。
+        message: batchDeleteMessage(session.planWork, { chapters, timeNodes: [], others: 0 }, impact),
       }),
     );
   };
