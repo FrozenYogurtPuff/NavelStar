@@ -1443,13 +1443,9 @@ describe("进出落点（§13.2）", () => {
     }
   });
 
-  /*
-    ~~it「在目录上从输入框发一句：回到正在说的那一条，新的那一轮顶端停在可视区顶端下方 10px」~~——SENDFOLLOW（作者 11-22「回车后页面总是跳到开始」，
-    单子 order-send-follow「口径」：从协作主页发第一句也算作者发出一句）：到最底下、跟着回答长。「顶端 +10」够着了就不再跟，回答一长过一屏，后面那截
-    长在视线下面。卡的位置照旧摆着（第一张顶在内容里 30）：退回 +10 那一路就停在 20，这一条红。
-  */
-  it("在目录上从输入框发一句：回到正在说的那一条，停在最底下", async () => {
-    // 每一轮卡 400 高、一张接一张，第一张顶在内容顶端下 30；正在说的那一条的滚动区顶在 0。
+  it("在目录上从输入框发一句：回到正在说的那一条，新的那一轮顶端停在可视区顶端下方 10px", async () => {
+    // 每一轮卡 400 高、一张接一张，第一张顶在内容顶端下 30；正在说的那一条的滚动区顶在 0。内容够高，顶端 +10 够得着
+    // （够不着的那一路见下面「一时够不着」那一条）。
     vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
       return this instanceof HTMLElement && this.dataset.collabScroll === "live" ? 5000 : 0;
     });
@@ -1475,9 +1471,62 @@ describe("进出落点（§13.2）", () => {
       ~~第二轮（`data-round-index` 1）的顶端在内容里 430，停在 430 − 10 = 420。~~
 
       ⑤-3b 起在目录上发一句**开的是一条新的**（规则一：目录 = 不在任何具体对话）。新那一条只有
-      刚问的这一轮，`data-round-index` 是 0、顶端在内容里 30，~~所以停在 30 − 10~~ 停在最底下（jsdom 的可视高是 0，最底下 = `scrollHeight`）。
+      刚问的这一轮，`data-round-index` 是 0、顶端在内容里 30，所以停在 30 − 10。**「顶端 +10」这条
+      规矩一个字没变**，变的是这一句落进了哪条对话。
     */
-    await waitFor(() => expect(live().scrollTop).toBe(5000));
+    await waitFor(() => expect(live().scrollTop).toBe(20));
+  });
+
+  /*
+    SENDTOP（作者 11-23「应该在最下面一条的顶端，不跟随」；单子 order-send-follow 末尾「作者改主意」）：在正在说的那一条里发一句，也落在新的那一轮顶端（同上一条）。
+    - ~~不要落点~~：作者往上翻看过再发，协作栏停在原地，刚发的那句和回答长在视线下面（作者 11-22「回车后页面总是跳到开始」，SENDJUMP 记的 A′）。
+    - ~~到最底下、一直跟着回答长~~（SENDFOLLOW f1e5952，作者先选了又推翻，没合）。
+    每一轮卡 400 高、一张接一张，第一张顶在内容顶端下 30：第二轮顶端在内容里 430，落点 420。内容高度由这一条手动给，先给 300（够不着），再长到够得着、再接着长。
+  */
+  it("在正在说的那一条里往上翻过再发一句：新的那一轮还没一屏高先停在最底下，长到够得着停在顶端下方 10px，之后回答再长也不跟着滚", async () => {
+    const observer = stubResizeObserver();
+    let height = 3000;
+    try {
+      vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+        return this instanceof HTMLElement && this.dataset.collabScroll === "live" ? height : 0;
+      });
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const pane = document.querySelector<HTMLElement>('[data-collab-scroll="live"]');
+        const index = this.dataset.roundIndex;
+        const top = index === undefined ? 0 : 30 + Number(index) * 400 - (pane?.scrollTop ?? 0);
+        return { top, bottom: top + 400, left: 0, right: 0, width: 0, height: 400, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+      });
+      stubBackend();
+      openWrite();
+      goToChapter("青绫纸");
+      await waitFor(() => expect(composer()).toBeInTheDocument());
+      await ask("第一句。");
+      await waitFor(() => expect(within(live()).getByText("第一句。")).toBeVisible());
+      const pane = live();
+      // 作者往上翻回去看前面。
+      fireEvent.wheel(pane, { deltaY: -400 });
+      pane.scrollTop = 0;
+      fireEvent.scroll(pane);
+      height = 300;
+
+      await ask("第二句。");
+
+      await waitFor(() => expect(within(live()).getByText("第二句。")).toBeVisible());
+      // 还是这一条（接续规则判成接着说），不是另起了一条落在新的那一格上。
+      expect(live()).toBe(pane);
+      // 新的那一轮还没一屏高（落点 420 够不着）：先停在最底下，不垫空白。
+      await waitFor(() => expect(pane.scrollTop).toBe(300));
+      // 回答长到够得着：停在新的那一轮顶端下方 10px。
+      height = 1000;
+      observer.grew();
+      expect(pane.scrollTop).toBe(420);
+      // 回答接着长：不跟着往下滚。
+      height = 3000;
+      observer.grew();
+      expect(pane.scrollTop).toBe(420);
+    } finally {
+      observer.restore();
+    }
   });
 
   it("在结构树里换章：正在说的那一条不动滚动区（光标换章不许把侧栏拽走）", async () => {
@@ -1603,12 +1652,8 @@ describe("进出落点（§13.2）", () => {
     }
   });
 
-  /*
-    ~~it「从目录发一句、新那一轮顶端 +10 一时够不着：先停在最底下，内容长了再追到 +10」~~——SENDFOLLOW 起从目录发也落到底（见上面「在目录上从输入框发一句」
-    那一条的删线）：回答长出来一直跟着贴底，不再停在 +10。内容从 10 长到 1400：退回 +10 那一路就停在 20，这一条红。
-  */
-  it("从目录发一句：先停在当时的最底下，回答长出来跟着贴底", async () => {
-    // 副本上量到的：新那一轮只有问的那句，下面内容不够一屏，停在当时的最底下（B8-5）。回答长出来之后要跟上去。
+  it("从目录发一句、新那一轮顶端 +10 一时够不着：先停在最底下，内容长了再追到 +10", async () => {
+    // 副本上量到的：新那一轮只有问的那句，下面内容不够一屏，停在当时的最底下（B8-5）。回答长出来之后要追上去。
     const observer = stubResizeObserver();
     /*
       ~~300~~ —— ⑤-3b 起在目录上发一句开的是一条新的，新那一条只有一轮、落点是 30 − 10 = 20，
@@ -1637,150 +1682,11 @@ describe("进出落点（§13.2）", () => {
       await ask("第二句。");
 
       expectLive();
-      // 内容只有 10 高（jsdom 的可视高是 0）：停在最底下。~~新那一条第一轮顶端在内容里 30，要停在 20~~。
+      // 新那一条第一轮顶端在内容里 30，要停在 20；可内容只有 10 高（jsdom 的可视高是 0），先停在够得着的最底下。
       await waitFor(() => expect(live().scrollTop).toBe(10));
       height = 1400;
       observer.grew();
-      expect(live().scrollTop).toBe(1400);
-    } finally {
-      observer.restore();
-    }
-  });
-
-  /*
-    SENDFOLLOW（作者 11-22「现在在协作对话栏输入内容回车后页面总是跳到开始」；SENDJUMP 记的 A′）：作者往上翻看过前面、再在这一条里发一句，
-    ~~协作栏停在原地~~——刚发的那句和回答长在视线下面，看着就是「停在上面、看不见刚发的」。口径同常见聊天软件（单子 order-send-follow）。
-    jsdom 的可视高是 0，最底下 = `scrollHeight`。
-  */
-  it("在正在说的那一条里往上翻过再发一句：当场到最底下、回答长出来跟着贴底；长的时候往上滚就不跟，滚回最底下接着跟", async () => {
-    const observer = stubResizeObserver();
-    let extra = 0;
-    try {
-      vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
-        return this instanceof HTMLElement && this.dataset.collabScroll === "live" ? 3000 + extra : 0;
-      });
-      stubBackend();
-      openWrite();
-      goToChapter("青绫纸");
-      await waitFor(() => expect(composer()).toBeInTheDocument());
-      await ask("第一句。");
-      await waitFor(() => expect(within(live()).getByText("第一句。")).toBeVisible());
-      const pane = live();
-      // 作者往上翻回去看前面。
-      fireEvent.wheel(pane, { deltaY: -400 });
-      pane.scrollTop = 200;
-      fireEvent.scroll(pane);
-
-      await ask("第二句。");
-
-      await waitFor(() => expect(within(live()).getByText("第二句。")).toBeVisible());
-      // 还是这一条（接续规则判成接着说），不是另起了一条落在新的那一格上。
-      expect(live()).toBe(pane);
-      await waitFor(() => expect(pane.scrollTop).toBe(3000));
-      // 回答长出来：跟着贴底。
-      extra = 500;
-      observer.grew();
-      expect(pane.scrollTop).toBe(3500);
-
-      // 回答长着，作者往上滚：放手，内容再长也不拽他。
-      fireEvent.wheel(pane, { deltaY: -300 });
-      pane.scrollTop = 3200;
-      fireEvent.scroll(pane);
-      extra = 900;
-      observer.grew();
-      expect(pane.scrollTop).toBe(3200);
-
-      // 作者自己滚回最底下：接着跟。
-      fireEvent.wheel(pane, { deltaY: 300 });
-      pane.scrollTop = 3900;
-      fireEvent.scroll(pane);
-      extra = 1400;
-      observer.grew();
-      expect(pane.scrollTop).toBe(4400);
-
-      // 贴着底再往下滚（滚不动、没有滚动事件）：不算放手，照样跟。
-      fireEvent.wheel(pane, { deltaY: 200 });
-      extra = 1800;
-      observer.grew();
-      expect(pane.scrollTop).toBe(4800);
-    } finally {
-      observer.restore();
-    }
-  });
-
-  it("一大段平滑滚回去比 600ms 还长：一路滚着，到底那一帧也算作者滚的，接着跟", async () => {
-    const observer = stubResizeObserver();
-    let extra = 0;
-    try {
-      vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
-        return this instanceof HTMLElement && this.dataset.collabScroll === "live" ? 3000 + extra : 0;
-      });
-      stubBackend();
-      openWrite();
-      goToChapter("青绫纸");
-      await waitFor(() => expect(composer()).toBeInTheDocument());
-      await ask("第一句。");
-      await waitFor(() => expect(within(live()).getByText("第一句。")).toBeVisible());
-      const pane = live();
-      fireEvent.wheel(pane, { deltaY: -2000 });
-      pane.scrollTop = 1000;
-      fireEvent.scroll(pane);
-      await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
-      // 滚轮往下一大格，浏览器平滑滚过去：一帧一帧地到，前后 800ms 多（帧与帧之间 50ms，远小于 600ms）。
-      fireEvent.wheel(pane, { deltaY: 2000 });
-      for (let step = 1; step <= 16; step += 1) {
-        await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-        pane.scrollTop = Math.min(3000, 1000 + step * 125);
-        fireEvent.scroll(pane);
-      }
-      expect(pane.scrollTop).toBe(3000);
-      extra = 500;
-      observer.grew();
-      expect(pane.scrollTop).toBe(3500);
-    } finally {
-      observer.restore();
-    }
-  });
-
-  it("放手以后过了一阵，程序把协作栏滚到了最底下（导航条跳到最后一轮、回来还原位置）：不算作者滚回去，不接着跟", async () => {
-    const observer = stubResizeObserver();
-    let extra = 0;
-    try {
-      vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
-        return this instanceof HTMLElement && this.dataset.collabScroll === "live" ? 3000 + extra : 0;
-      });
-      stubBackend();
-      openWrite();
-      goToChapter("青绫纸");
-      await waitFor(() => expect(composer()).toBeInTheDocument());
-      await ask("第一句。");
-      await waitFor(() => expect(within(live()).getByText("第一句。")).toBeVisible());
-      const pane = live();
-      // 刚滚过，紧接着按在卡上（导航条、卡里的按钮）：按下去引起的程序滚动停在底上，不接着跟——滚动那一路在按下去那一下掐断。
-      fireEvent.wheel(pane, { deltaY: -300 });
-      pane.scrollTop = 2000;
-      fireEvent.scroll(pane);
-      const card = pane.querySelector<HTMLElement>("article[data-round-index]");
-      if (card === null) throw new Error("那一轮的卡不在");
-      fireEvent.pointerDown(card);
-      pane.scrollTop = 3000;
-      fireEvent.scroll(pane);
-      extra = 200;
-      observer.grew();
-      expect(pane.scrollTop).toBe(3000);
-
-      // 作者往上滚过（放手了）。要是不分谁滚的，下面那一下程序滚到底就会接着跟，内容长了被拽到 3500。
-      fireEvent.wheel(pane, { deltaY: -300 });
-      pane.scrollTop = 2000;
-      fireEvent.scroll(pane);
-      // 作者动手之后过了 `AUTHOR_SCROLL_MS`（600ms）还多：再来的滚动是程序滚的。真等，不假时钟（React 排程也读 `performance.now`）；机器再慢只会等得更久。
-      await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
-      // 停在此刻的最底下（3200）。
-      pane.scrollTop = pane.scrollHeight;
-      fireEvent.scroll(pane);
-      extra = 500;
-      observer.grew();
-      expect(pane.scrollTop).toBe(3200);
+      expect(live().scrollTop).toBe(20);
     } finally {
       observer.restore();
     }

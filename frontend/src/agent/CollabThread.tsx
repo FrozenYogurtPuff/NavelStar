@@ -543,7 +543,7 @@ export type CollabThreadProps = {
    */
   onComposerSend?: () => void;
   /**
-   * 作者点「重试」、那一句真发出去了（SENDFOLLOW）。上层同输入框发出去那一下：协作栏到最底下、跟着回答长。不经过 `onComposerSend`——那个口子还管
+   * 作者点「重试」、那一句真发出去了（SENDTOP）。上层同输入框发出去那一下：协作栏停在新的那一轮顶端（~~到最底下、跟着回答长~~，SENDFOLLOW 被作者推翻）。不经过 `onComposerSend`——那个口子还管
    * 「这条对话此刻建起来」（钉、标签改指），重试的那一条早就建起来了。太长失败压完以后自动重发那一次不报（不是作者点的）。
    */
   onRetrySent?: () => void;
@@ -1761,7 +1761,7 @@ function PinnedThread({
       lastRound === null || !lastRetryable
         ? undefined
         : () => {
-            // 作者点的：真发出去了，上层同输入框发出去那一下（协作栏到最底下、跟着回答长，SENDFOLLOW）。
+            // 作者点的：真发出去了，上层同输入框发出去那一下（协作栏停在新的那一轮顶端，SENDTOP）。
             void retryOfLatest.current(lastRound)?.().then((sent) => {
               if (sent) onRetrySentRef.current?.();
             });

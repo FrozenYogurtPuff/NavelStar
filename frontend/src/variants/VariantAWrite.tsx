@@ -2990,7 +2990,7 @@ function CollabTab({
   const [contextReveal, setContextReveal] = useState<ContextReveal | null>(null);
   const clearContextReveal = useCallback(() => setContextReveal(null), []);
   const focusChip = useContextFocusChip();
-  /** 正在说的那一条要换的落点（`CollabPane`）：~~新的那一轮顶端 +10、~~最底下（进一条、作者发出一句，SENDFOLLOW），或者顶上（「＋ 新对话」）。 */
+  /** 正在说的那一条要换的落点（`CollabPane`）：新的那一轮顶端 +10、最底下，或者顶上（「＋ 新对话」）。 */
   const [landing, setLanding] = useState<LiveLanding | null>(null);
   const land = useCallback((kind: LiveLanding["kind"], threadId?: string) => {
     setLanding((was) => ({ kind, threadId, token: (was?.token ?? 0) + 1 }));
@@ -3184,7 +3184,7 @@ function CollabTab({
   const pendingAskRef = useRef(pendingAsk);
   pendingAskRef.current = pendingAsk;
   useEffect(() => {
-    // B8-3（D69）：~~收起历史~~ 回到正在说的那一条，~~停在新的那一轮~~ 到最底下（SENDFOLLOW，见下面 `land("bottom")`）。
+    // B8-3（D69）：~~收起历史~~ 回到正在说的那一条，停在新的那一轮。
     if (pendingAsk === null) return;
     // 标签页里：话是对着哪一条拟的，协作标签就切到那一条（开着就切过去，没开就在挂着协作的那一组新开；协作这会儿看不见就不动标签）。
     const tabs = collabTabsRef.current;
@@ -3202,11 +3202,7 @@ function CollabTab({
       } else if (!(at.kind === "thread" && at.threadId === pendingAsk.threadId)) tabs.focusThread(pendingAsk.threadId);
     }
     setView({ kind: "live" });
-    /*
-      ~~`land("land")`：停在新的那一轮（顶端 +10）~~——拟好的那一句（「使用新版重做」、选方向、接续规则另起一条）也是作者让它开始答的：到最底下、跟着回答长
-      （SENDFOLLOW，单子 order-send-follow「口径」）。
-    */
-    land("bottom");
+    land("land");
     // `session` 只用它的 `pinThreadIfUnpinned`（这一份自己的，身份稳）。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingAsk, land]);
@@ -3496,11 +3492,9 @@ function CollabTab({
       appliedTab.current = ownKey;
       session.pinThread({ threadId: id });
       setView({ kind: "live" });
-      /*
-        停在最底下，等**这一条**读回来再落。这个标签是为接一句拟好的话开的（一条对话里另起一条 → 开在新标签里，`startNewThreadWith`）也一样：
-        ~~落点照那一句那一轮（新的那一轮顶端 +10，同上面 `pendingAsk` 那个 effect），不落到底~~——那一句是作者发的，到底、跟着回答长（SENDFOLLOW）。
-      */
-      land("bottom", id);
+      // 这个标签是为接一句拟好的话开的（一条对话里另起一条 → 开在新标签里，`startNewThreadWith`）：落点照那一句那一轮（新的那一轮顶端 +10，同上面 `pendingAsk` 那个 effect），不落到底。
+      if (pendingAskRef.current?.threadId === id) land("land");
+      else land("bottom", id);
       return;
     }
     if (pinnedThreadId !== null) {
@@ -3821,8 +3815,8 @@ function CollabTab({
         }}
         /* ⑤ 接续规则判成「另起一条」那一条出路（走 `pendingAsk`）。~~另一条是问作者一句（「接着哪条对话」那个框）~~：单 32 拿掉了。 */
         onStartNewThread={startNewThreadWith}
-        // 作者点「重试」发出去了（SENDFOLLOW）：同在这一条里从输入框发一句，协作栏到最底下、跟着回答长。
-        onRetrySent={() => land("bottom")}
+        // 作者点「重试」发出去了（SENDTOP）：同从输入框发一句，停在新的那一轮顶端（重试新起一轮，失败那一轮原样留着）。
+        onRetrySent={() => land("land")}
         // 长对话提示条、太长失败那一句里的「＋ 新对话」（单 33 第二步）：同抬头那一颗。
         newThread={newThread}
         // AI 照作者的话采纳之前的提议（`decide_proposals`，作者 10-11）：后端正在等的那几条交给会话，照点「应用」那条路去做。
@@ -3866,15 +3860,15 @@ function CollabTab({
             if (ownTarget.kind === "draft") collabTabs.draftBecame(threadId);
             else if (ownTarget.kind === "home") collabTabs.homeBecame(threadId);
           }
-          // B8-3（D69）：~~收起历史、摊开「协作」~~ 在目录里发了一句，回到正在说的那一条，~~停在新的那一轮~~。
+          // B8-3（D69）：~~收起历史、摊开「协作」~~ 在目录里发了一句，回到正在说的那一条，停在新的那一轮。
           if (view.kind !== "live") setView({ kind: "live" });
           /*
-            发出去了：协作栏当场到最底下、跟着回答往下长（SENDFOLLOW，单子 order-send-follow「口径」：作者发出一句——回车、点发送、从协作主页发第一句——都算）。
-            - 在正在说的那一条里发的：~~不要落点~~——作者往上翻看过再发，协作栏停在原地，刚发的那句和回答长在视线下面（作者 11-22「回车后页面总是跳到开始」）。
-            - 在目录 / 主页上发的：~~`land("land")`，新的那一轮顶端停在可视区顶端下方 10px，够着了就不再跟~~——回答一长过一屏，后面那截长在视线下面，同上。
-            这一拍就落（`CollabPane` 当拍落到底、新的那一条要等第一轮出来），再由 `chase` 跟着长，不等回答第一块到。
+            **在哪发都停在新的那一轮顶端**（SENDTOP，作者 11-23「应该在最下面一条的顶端，不跟随」；单子 order-send-follow 末尾「作者改主意」）：顶端放到可视区顶端下方
+            10px，那一轮还没一屏高就停在最底下，回答长到够得着了停在那儿、不再跟着往下滚（`CollabPane` 的 `land`）。
+            - ~~在正在说的那一条里发不要落点~~：作者往上翻看过再发，协作栏停在原地，刚发的那句和回答长在视线下面（作者 11-22「回车后页面总是跳到开始」，SENDJUMP 记的 A′）。
+            - ~~到最底下、一直跟着回答长~~（SENDFOLLOW f1e5952，作者先选了又推翻，没合）。
           */
-          land("bottom");
+          land("land");
         }}
         /*
          * 输入框上方那条引用（作者 2026-09-12）。**印的字从清单里原样读回来**：清单那一格由
