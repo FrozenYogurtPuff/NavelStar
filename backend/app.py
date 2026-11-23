@@ -1323,6 +1323,21 @@ class AgentRoundQuote(ResponseModel):
     choice: str | None
 
 
+class AgentRoundMention(ResponseModel):
+    """作者那句话里用 @ 点名的一样（作者 11-21，单子 order-mention-link；合同 `contracts/round-mentions.json`）：气泡上那一截画成带图标的链接，点了
+    打开那一样。
+
+    `kind` 是哪一类，`targetId` 是那一样的 id，`label` 是存下时的名字（以后改名也照旧显示当时的）。`start` / `end` 是 `userMessage` 里那一截的
+    UTF-16 下标（左闭右开，含「@」，那一截就是「@」+ `label`）。
+    """
+
+    kind: Literal["concept", "relation", "chapter", "planNode", "material", "note"]
+    target_id: str
+    label: str
+    start: int
+    end: int
+
+
 class AgentRoundUsage(ResponseModel):
     """这一轮用了多少（`collab.round_usage`，作者 2026-10-15：气泡最下面那一行 ↑ ↓ token、缓存、耗时、TPS）。
 
@@ -1585,6 +1600,8 @@ class AgentRound(ResponseModel):
     forced_skills: list[AgentForcedSkill]
     # 没有引用的轮（旧轮、底下输入框发的）是 `null`，格子照在。
     quote: AgentRoundQuote | None
+    # 作者那句话里 @ 点名的几样（作者 11-21，单子 order-mention-link），按先后；旧轮、没点名的轮是 `[]`，格子照在。
+    mentions: list[AgentRoundMention]
     # 这一轮没有好好说完（作者 2026-10-15 停止回复）：`stopped` 作者点了停止（连接断了），`failed` 流到半路出错；跑完的轮、这一格出现
     # 之前的旧轮是 `null`。气泡上「已停止」读它。
     ended: Literal["stopped", "failed"] | None

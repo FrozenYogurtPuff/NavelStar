@@ -3476,6 +3476,87 @@ def _round_quote(
     return {"kind": kind, "targetId": target_id, "label": label.strip(), "choice": choice}
 
 
+# 作者那句话里用 @ 点名的几样（作者 11-21，单子 order-mention-link）：能点哪几类、开场那一行里怎么叫、书里在哪一格找。
+MENTION_KINDS: dict[str, tuple[str, str]] = {
+    "concept": ("设定卡", "concepts"),
+    "relation": ("关系卡", "relations"),
+    "chapter": ("章节", "chapters"),
+    "planNode": ("故事计划节点", "nodes"),
+    "material": ("参考资料", "materials"),
+    "note": ("笔记", "notes"),
+}
+# 一句话最多认几条：再多就不是在点名了（前端选单也不会一句塞这么多）。
+MENTION_LIMIT = 20
+# 开场那一段里那一行的抬头（`_mention_line`）。读取工具照类说清：清单里没有那一条时 AI 知道拿哪一个按 id 读。
+MENTION_HEAD = (
+    "作者这句话里用 @ 点名的几样（按 id 认：本轮上下文清单里有的就是那一条；清单里没有的照类用 read_card / read_chapter / "
+    "read_plan_node / read_material / read_note 按 id 读）："
+)
+
+
+def _utf16_slice(text: str, start: int, end: int) -> str | None:
+    """`text` 里 UTF-16 下标 `[start, end)` 那一截（前端的字符串下标就是 UTF-16）；越界、切在一个代理对中间都是 `None`。"""
+    units = text.encode("utf-16-le")
+    if not 0 <= start < end <= len(units) // 2:
+        return None
+    try:
+        return units[start * 2:end * 2].decode("utf-16-le")
+    except UnicodeDecodeError:
+        return None
+
+
+def _round_mentions(payload: dict[str, Any], work: Mapping[str, Any], user_message: str) -> list[dict[str, Any]]:
+    """作者这句话里 @ 点名的几样（`forwardedProps.mentions`，作者 11-21，单子 order-mention-link）：`[{kind, targetId, label, start, end}]`，
+    `start` / `end` 是那句话里的 UTF-16 下标（左闭右开，含「@」）。气泡上那几截画成带图标的链接、点了打开那一样；开场那一段另起一行告诉 AI
+    每一个对的是哪个 id（`_mention_line`）。作者那句话一字不改。
+
+    逐条核，口径同 `_round_quote`：**对不上的那一条丢掉，这一轮照发**（显示用的一格不该把作者这一轮打死）。核的是：`kind` 认得
+    （`MENTION_KINDS`）；书里有这一样；下标落在那句话里、那一截正好是「@」+ `label`；和前面留下的不重叠；最多 `MENTION_LIMIT` 条。
+    整格不是数组当没带。按 `start` 排好交回。
+    """
+    forwarded = payload.get("forwardedProps")
+    given = forwarded.get("mentions") if isinstance(forwarded, dict) else None
+    if not isinstance(given, list):
+        return []
+    found: list[dict[str, Any]] = []
+    for one in given:
+        if not isinstance(one, dict):
+            continue
+        kind, target_id, label, start, end = (one.get(key) for key in ("kind", "targetId", "label", "start", "end"))
+        if not isinstance(kind, str) or kind not in MENTION_KINDS:
+            continue
+        if not isinstance(target_id, str) or not target_id or not isinstance(label, str) or not label.strip():
+            continue
+        if type(start) is not int or type(end) is not int:
+            continue
+        if _utf16_slice(user_message, start, end) != f"@{label}":
+            continue
+        shelf = work.get(MENTION_KINDS[kind][1]) or []
+        if not any(isinstance(entity, Mapping) and entity.get("id") == target_id for entity in shelf):
+            continue
+        found.append({"kind": kind, "targetId": target_id, "label": label, "start": start, "end": end})
+    kept: list[dict[str, Any]] = []
+    for mention in sorted(found, key=lambda item: (item["start"], item["end"])):
+        if kept and mention["start"] < kept[-1]["end"]:
+            continue
+        kept.append(mention)
+    return kept[:MENTION_LIMIT]
+
+
+def _mention_line(mentions: Sequence[Mapping[str, Any]]) -> str | None:
+    """开场那一段里那一行：「@北衙 → k4（设定卡）；@第3章 青绫纸 → c3（章节）」。同一样点了两次只写一次（按头一次的名字）。没有就是 `None`
+    （这一块整个不出现，开场一个字都不变）。"""
+    seen: set[tuple[str, str]] = set()
+    pairs: list[str] = []
+    for mention in mentions:
+        key = (str(mention["kind"]), str(mention["targetId"]))
+        if key in seen:
+            continue
+        seen.add(key)
+        pairs.append(f"@{mention['label']} → {mention['targetId']}（{MENTION_KINDS[key[0]][0]}）")
+    return f"{MENTION_HEAD}{'；'.join(pairs)}" if pairs else None
+
+
 # 开场那一段里的书名那一行。书没起名（空）不印一对空书名号，说清还没起名。
 WORK_UNTITLED_LINE = "书名：这本书还没有起名"
 
@@ -4538,6 +4619,8 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     # 引用那一格对不上不拦这一轮（见 `_round_quote`），所以不在上面那一串核验里。
     quote = _round_quote(payload, package, thread_id, chosen_direction_id)
+    # @ 点名同引用：对不上的那一条丢掉、这一轮照发（见 `_round_mentions`），不在上面那一串核验里。
+    mentions = _round_mentions(payload, work, user_message)
     # 这一轮照哪一档放行（单子 order-be-ai-modes）：带着 `auto` 的那几轮（全自动模式跑的时候）不管书里存的是哪一档，都照允许修改·连贯放行，记成 auto；
     # 别的轮照书里存的。只读锁定只给不改书的那几个工具（`_global_lock_tools`）。
     mode = "auto" if auto_mark is not None else stored_mode
@@ -4632,6 +4715,9 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
         ("recap", recap_text),
         # 段号那半句（单子 order-be-paragraph-markers）写在这一行、不写进 SYSTEM_OVERVIEW：总览有 1500 字的上限（`test_system_prompt_overview.py`）。
         ("context", f"本轮开场上下文清单（作者已确认，原文如下；正文每段行首的 [N] 是那一段在那一章里的段号，说第几段照它、不要自己数，[N] 不是正文）：\n{context_text}" if context_text else None),
+        # 作者那句话里 @ 点名的几样各是哪个 id（作者 11-21，单子 order-mention-link）：那句话里只写「@名字」，id 在这一行，紧跟清单。在这一段里、
+        # 不碰固定段和历史，缓存前缀照旧；没点名就整块没有。
+        ("mentions", _mention_line(mentions)),
         # 作者在「上下文」里点名这一轮直接带上的技能（作者 10-10）：正文整段附上，**在这一段里、不在固定段里**——固定段（「可用技能」）
         # 和历史照旧逐字一样，缓存前缀不作废；下一轮不点名就没有。
         ("forced_skills", forced_skills_section(picked_skills)),
@@ -4670,7 +4756,7 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
                    user_message=user_message, context_text=context_text,
                    messages=messages, tool_calls=calls, opening_text=opening_text,
                    forced_skills=[{"id": skill.id, "name": skill.name} for skill in picked_skills],
-                   quote=quote, ended=ended, auto=auto_mark,
+                   quote=quote, mentions=mentions, ended=ended, auto=auto_mark,
                    # 这一轮真用的模型（作者 2026-10-15）：选的哪一个、每一次请求真发出去的那一档思考深度、服务商回包里说的模型名。
                    model_record={**selection, "sentEfforts": sent_efforts(model), "responded": responded_models(messages)},
                    # 这一轮用了多少、花了多久（作者 2026-10-15）：停掉、出错的轮照样记到停下这一刻。

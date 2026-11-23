@@ -1,5 +1,7 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Chevron, Glyph } from "../ui";
+import { cardGlyph } from "../cardTemplates";
+import { mentionSegments, type RoundMention } from "../mentionLinks";
 import { imeComposing } from "../ime";
 import { colorVar } from "../colorVar";
 import { withoutIds } from "../contextList";
@@ -102,6 +104,15 @@ export type RoundLookups = {
   readonly lookupPendingName?: (id: string) => string | undefined;
 };
 
+/**
+ * 气泡里 @ 链接那两样（作者 11-21，单子 order-mention-link）：`open` 点了打开那一样（设定卡、关系卡、章、故事计划节点、参考资料走 `session.revealCard`，
+ * 开着就切过去、没开才新开；笔记走 `session.openNote`），`gone` 那一样已经不在了（灰字、点不动）。
+ */
+export type MentionLinks = {
+  readonly open: (mention: RoundMention) => void;
+  readonly gone: (mention: RoundMention) => boolean;
+};
+
 export type CollabRoundProps = {
   round: Round;
   /** 第几轮，从 1 数：库里读回来的和本次的合在一起数（D31）。导航条上是同一个号。 */
@@ -164,6 +175,11 @@ export type CollabRoundProps = {
    * **不传 = 点不动**：指向的东西已经不在了（那一轮被删了），引用块照显示，不是按钮、不报错。
    */
   onQuote?: () => void;
+  /**
+   * 作者那句话里 @ 链接点了做什么、指的东西还在不在（作者 11-21，单子 order-mention-link；`MentionLinks`）。画轮次那一层给一份**身份稳定的**（读会话
+   * 用 ref——这一格要是跟着作品每次换，正文里每打一个字全部轮跟着重画）。不给 = 链接照画、点不动。
+   */
+  mentionLinks?: MentionLinks;
   /**
    * 别的轮的引用块点中了**这一轮里的**那张卡 / 那一块方向：切到「回复」、滚过去、闪一下（同「过程」里点提议那一步，`revealProposedItem`）。
    * `token` 每点一次换一个，同一处连点两次也滚得动。只是跳过去看：不进 live，不改状态。
@@ -457,6 +473,7 @@ export const CollabRound = memo(function CollabRoundBody({
   onCardOrder,
   onDelete,
   onQuote,
+  mentionLinks,
   revealRequest = null,
   directionMarks,
   auto = null,
@@ -672,7 +689,7 @@ export const CollabRound = memo(function CollabRoundBody({
           </span>
         )}
       </div>
-      <UserBubble text={round.question} quote={round.quote ?? null} onQuote={onQuote} auto={auto} />
+      <UserBubble text={round.question} quote={round.quote ?? null} onQuote={onQuote} auto={auto} mentions={round.mentions ?? NO_MENTIONS} links={mentionLinks} />
       <Sources
         sources={sources}
         onPick={(toolId) => {
@@ -963,12 +980,17 @@ function UserBubble({
   quote,
   onQuote,
   auto,
+  mentions,
+  links,
 }: {
   text: string;
   quote: RoundQuote | null;
   onQuote: (() => void) | undefined;
   /** 自动模式替作者发的这一句（见 `CollabRoundProps.auto`）。`null` = 作者自己说的。 */
   auto: { readonly step: number; readonly line: string | null } | null;
+  /** 这句话里 @ 点名的几样（`Round.mentions`）：那几截画成带图标的链接。 */
+  mentions: readonly RoundMention[];
+  links: MentionLinks | undefined;
 }) {
   if (auto !== null) {
     /*
@@ -985,7 +1007,9 @@ function UserBubble({
             {autoBubbleHead(auto.step)}
           </div>
           {quote !== null && <QuoteLine quote={quote} onQuote={onQuote} />}
-          <div className="whitespace-pre-wrap break-words">{text}</div>
+          <div className="whitespace-pre-wrap break-words">
+            <MentionText text={text} mentions={mentions} links={links} />
+          </div>
           {auto.line !== null && (
             <div data-auto-tally="" className="mt-1 border-t border-auto-edge pt-1 text-[12px] leading-5 text-auto-mark">
               {auto.line}
@@ -1000,10 +1024,64 @@ function UserBubble({
     <div className="mt-1.5 flex flex-col items-end">
       <div data-user-bubble="" className="min-w-0 max-w-[88%] rounded-2xl rounded-br-md bg-(color:--c-ebe2d4) px-3 py-2 text-[13px] leading-5 text-(color:--c-3a332d)">
         {quote !== null && <QuoteLine quote={quote} onQuote={onQuote} />}
-        <div className="whitespace-pre-wrap break-words">{text}</div>
+        <div className="whitespace-pre-wrap break-words">
+          <MentionText text={text} mentions={mentions} links={links} />
+        </div>
       </div>
       <BubbleCopy text={text} />
     </div>
+  );
+}
+
+const NO_MENTIONS: readonly RoundMention[] = [];
+
+/**
+ * 作者那句话，@ 点名的那几截画成链接（作者 11-21：「协作原位置也要有文本对应，是链接形式的。最好链接前面还有个条目对应分类的icon」，单子 order-mention-link）：
+ * 分类图标（`cardGlyph`，同浮窗卡顶栏、浮窗侧栏搜索结果那一套）+ 名字，**不画「@」**；链接色、下划线同输入框里那一份。复制那颗照旧复制原字（含「@名字」）。
+ * 对不上的那一截当普通字（`mentionSegments`）。没有链接就是原字。
+ */
+function MentionText({ text, mentions, links }: { text: string; mentions: readonly RoundMention[]; links: MentionLinks | undefined }) {
+  if (mentions.length === 0) return <>{text}</>;
+  return (
+    <>
+      {mentionSegments(text, mentions).map((segment, index) =>
+        segment.kind === "text" ? (
+          <Fragment key={index}>{segment.text}</Fragment>
+        ) : (
+          <MentionLink key={index} mention={segment.mention} links={links} />
+        ),
+      )}
+    </>
+  );
+}
+
+/** 一个链接。指的东西不在了（删了）：灰字、点不动，悬停说「已经不在了」（同引用块指的东西不在了那一种）。 */
+function MentionLink({ mention, links }: { mention: RoundMention; links: MentionLinks | undefined }) {
+  const gone = links === undefined || links.gone(mention);
+  const mark = `${mention.kind}:${mention.targetId}`;
+  const body = (
+    <>
+      <Glyph name={cardGlyph(mention.kind)} className="mr-px align-[-1px] text-[11px]" />
+      {mention.label}
+    </>
+  );
+  if (gone) {
+    return (
+      <span data-mention-link={mark} data-mention-gone="" title={`「${mention.label}」已经不在了`} className="text-(color:--c-b3a89c)">
+        {body}
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      data-mention-link={mark}
+      title={`打开「${mention.label}」`}
+      onClick={() => links.open(mention)}
+      className="inline cursor-pointer text-left text-(color:--c-8b5716) underline decoration-(color:--c-cdbfac) underline-offset-[3px] hover:text-(color:--c-9a5a00) hover:decoration-current"
+    >
+      {body}
+    </button>
   );
 }
 

@@ -1,7 +1,7 @@
 import { cardContext } from "./cardTemplates";
-import type { CardKind } from "./cardRef";
 import { chapterLabel, chapterPlanNodeLabel, noteTitle, relationLabel, UNNAMED_CHAPTER } from "./model";
 import { defaultMoments } from "./pickers";
+import type { MentionKind } from "./mentionLinks";
 import type { ContextAddition, ContextOverride, Work } from "./types";
 
 /**
@@ -10,7 +10,12 @@ import type { ContextAddition, ContextOverride, Work } from "./types";
  * - **选中一项 = 在上下文清单里「手动加」了它**：同一个 `ContextAddition`、同一条 `session.addContextEntry`，进哪一条照卡片模板说（`cardContext`，浮窗开着它、
  *   「＋ 添加」挑它都是这一个）。设定卡另带默认的那几刻（`defaultMoments`，同「＋ 添加设定」那个框缺省勾的；此刻正在转变的照旧带那一句），不再弹框问。
  * - 一直留着直到作者移除，和手动加的一样（输入框上面那一排标签多一枚它的名字，带 ×）。
- * - 输入框里的「@…」那一截选完就收掉，不发给 AI。
+ * - ~~输入框里的「@…」那一截选完就收掉，不发给 AI。~~ 作者 11-21 改（单子 order-mention-link）：「@…」那一截**换成「@名字」留在原位**，画成带分类
+ *   图标的链接（`DraftMention`，框底下那一层镜像画）；发出去那句话里原样是「@名字」，另带一张位置表（`RoundMention`，`forwardedProps.mentions`），
+ *   后端在开场那一段告诉 AI 每一个是哪个 id。已发的气泡照位置表画链接，点了打开那一样。
+ * - 已经在清单里的照样能选（作者 11-21「照样能选但是优先级要下移」）：选单每一类里没加过的排前面、加过的排后面；选了只在框里多一个链接，清单不重复加。
+ *   ~~已经手动加过的挑不动、写「已添加」~~（11-14）。
+ * - 框里把链接删掉：只有这个链接加进来的、还没动过的那一条跟着从清单拿掉（作者 11-21，`Composer` 的 `reconcileContext`）。
  */
 
 /** 输入框里那句提示后面接的用法（作者看截图定）。 */
@@ -21,11 +26,14 @@ export const MENTION_GROUPS = ["设定卡", "章节", "故事计划节点", "参
 export type MentionGroup = (typeof MENTION_GROUPS)[number];
 
 export type MentionCandidate = {
-  /** `card:kind:id`，选单里的键。 */
+  /** `kind:id`，选单里的键。 */
   key: string;
+  /** 哪一类、哪一个（链接、发出去的那一项用它）。 */
+  kind: MentionKind;
+  id: string;
   group: MentionGroup;
   label: string;
-  /** 进清单的那一条（`cardContext` 给的）；同一张卡已经在清单里手动加过就挑不动。 */
+  /** 进清单的那一条（`cardContext` 给的）；~~同一张卡已经在清单里手动加过就挑不动~~，作者 11-21：照样能选，只在框里多一个链接。 */
   addition: ContextAddition;
   seed?: ContextOverride;
 };
@@ -52,24 +60,23 @@ export function mentionQuery(text: string, caret: number): { start: number; quer
   return null;
 }
 
-/** 选完把「@…」那一截从框里拿掉：交回新的字和光标该落在哪。 */
-export function withoutMention(text: string, start: number, caret: number): { text: string; caret: number } {
-  return { text: text.slice(0, start) + text.slice(caret), caret: start };
-}
+/*
+  ~~`withoutMention`：选完把「@…」那一截从框里拿掉~~——作者 11-21 改成留着（`withMention`）。
+*/
 
 /**
  * 按名字搜（卡名和别名、章「第3章 青绫纸」、节点「主线 · 1 沈砚入巡夜司」、资料名、笔记第一行），不分大小写、包含就算；空着列每一类前几个。
- * 每一类按书里原来的先后，最多 `MENTION_PER_GROUP` 个。
+ * 每一类按书里原来的先后，**已经在清单里的（`added`，条目 id）挪到这一类后面**（作者 11-21「照样能选但是优先级要下移」），再取前 `MENTION_PER_GROUP` 个——
+ * 挤出去就挤出去。
  */
-export function mentionCandidates(work: Work, nowId: string | null, query: string): MentionCandidate[] {
+export function mentionCandidates(work: Work, nowId: string | null, query: string, added: ReadonlySet<string> = new Set()): MentionCandidate[] {
   const needle = query.trim().toLowerCase();
   const hit = (...names: readonly string[]) => needle === "" || names.some((name) => name.toLowerCase().includes(needle));
   const out: MentionCandidate[] = [];
-  const push = (group: MentionGroup, kind: CardKind, id: string, label: string, seed?: ContextOverride) => {
-    if (out.filter((one) => one.group === group).length >= MENTION_PER_GROUP) return;
+  const push = (group: MentionGroup, kind: MentionKind, id: string, label: string, seed?: ContextOverride) => {
     const addition = cardContext(work, { kind, id });
     if (addition === null) return;
-    out.push({ key: `${kind}:${id}`, group, label, addition, ...(seed === undefined ? {} : { seed }) });
+    out.push({ key: `${kind}:${id}`, kind, id, group, label, addition, ...(seed === undefined ? {} : { seed }) });
   };
   const momentsOf = (card: Parameters<typeof defaultMoments>[1]): ContextOverride => {
     const moments = defaultMoments(work, card, nowId);
@@ -99,7 +106,12 @@ export function mentionCandidates(work: Work, nowId: string | null, query: strin
     const label = noteTitle(note.body);
     if (hit(label, note.body)) push("笔记", "note", note.id, label);
   }
-  return MENTION_GROUPS.flatMap((group) => out.filter((one) => one.group === group));
+  return MENTION_GROUPS.flatMap((group) => {
+    const all = out.filter((one) => one.group === group);
+    const fresh = all.filter((one) => !added.has(one.addition.id));
+    const taken = all.filter((one) => added.has(one.addition.id));
+    return [...fresh, ...taken].slice(0, MENTION_PER_GROUP);
+  });
 }
 
 /** 此刻正在转变的卡加进来时那一句（同「＋ 添加设定」那一路的 `TURNING_NOTE`）。 */

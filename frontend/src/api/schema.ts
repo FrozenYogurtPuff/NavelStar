@@ -3577,6 +3577,8 @@ export interface components {
             /** Forcedskills */
             forcedSkills: components["schemas"]["AgentForcedSkill"][];
             quote: components["schemas"]["AgentRoundQuote"] | null;
+            /** Mentions */
+            mentions: components["schemas"]["AgentRoundMention"][];
             /** Ended */
             ended: ("stopped" | "failed") | null;
             usage: components["schemas"]["AgentRoundUsage"] | null;
@@ -3598,6 +3600,29 @@ export interface components {
             runId: string;
             /** Step */
             step: number;
+        };
+        /**
+         * AgentRoundMention
+         * @description 作者那句话里用 @ 点名的一样（作者 11-21，单子 order-mention-link；合同 `contracts/round-mentions.json`）：气泡上那一截画成带图标的链接，点了
+         *     打开那一样。
+         *
+         *     `kind` 是哪一类，`targetId` 是那一样的 id，`label` 是存下时的名字（以后改名也照旧显示当时的）。`start` / `end` 是 `userMessage` 里那一截的
+         *     UTF-16 下标（左闭右开，含「@」，那一截就是「@」+ `label`）。
+         */
+        AgentRoundMention: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "concept" | "relation" | "chapter" | "planNode" | "material" | "note";
+            /** Targetid */
+            targetId: string;
+            /** Label */
+            label: string;
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
         };
         /**
          * AgentRoundMeta
@@ -6925,6 +6950,8 @@ export interface components {
             /** Forcedskills */
             forcedSkills: components["schemas"]["AgentForcedSkill"][];
             quote: components["schemas"]["AgentRoundQuote"] | null;
+            /** Mentions */
+            mentions: components["schemas"]["AgentRoundMention"][];
             /** Ended */
             ended: ("stopped" | "failed") | null;
             usage: components["schemas"]["AgentRoundUsage"] | null;

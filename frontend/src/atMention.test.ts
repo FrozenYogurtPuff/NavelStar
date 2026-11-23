@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cardContext } from "./cardTemplates";
-import { mentionCandidates, mentionQuery, MENTION_GROUPS, MENTION_PER_GROUP, withoutMention } from "./atMention";
+import { mentionCandidates, mentionQuery, MENTION_GROUPS, MENTION_PER_GROUP } from "./atMention";
+import { withMention } from "./mentionLinks";
 import { work } from "./fixture";
 import type { Work } from "./types";
 
@@ -23,8 +24,10 @@ describe("mentionQuery：光标前面是不是正在打「@…」", () => {
     expect(mentionQuery("看看北衙", 4)).toBeNull();
   });
 
-  it("选完把「@…」那一截拿掉，光标落回 @ 原来那一格", () => {
-    expect(withoutMention("看看@北衙这张卡", 2, 5)).toEqual({ text: "看看这张卡", caret: 2 });
+  // ~~选完把「@…」那一截拿掉，光标落回 @ 原来那一格~~——作者 11-21：换成「@名字」留着（单子 order-mention-link）。
+  it("选完「@查询」那一截换成「@名字」（选单那一行的名字，查询打了一半也是全名），光标落在链接后面", () => {
+    expect(withMention("看看@北这张卡", 2, 4, "北衙")).toEqual({ text: "看看@北衙这张卡", caret: 5 });
+    expect(withMention("@第3", 0, 3, "第3章 青绫纸")).toEqual({ text: "@第3章 青绫纸", caret: 8 });
   });
 });
 
@@ -55,6 +58,22 @@ describe("mentionCandidates：按名字搜五类，选中进清单的就是「�
     for (const group of MENTION_GROUPS) {
       expect(mentionCandidates(work, "t3", "").filter((one) => one.group === group).length).toBeLessThanOrEqual(MENTION_PER_GROUP);
     }
+  });
+
+  it("已经在清单里的（作者 11-21「照样能选但是优先级要下移」）：照样列着、每一类里排到没加过的后面；每类最多几个照旧，挤出去就挤出去", () => {
+    // 样书设定卡 5 张 + 关系 2 条 = 7 个，空着列前 5：k1…k5。
+    const plain = mentionCandidates(work, "t3", "").filter((one) => one.group === "设定卡");
+    expect(plain.map((one) => one.key)).toEqual(["concept:k1", "concept:k2", "concept:k3", "concept:k4", "concept:k5"]);
+    // k1 加过了：没加过的往前补（关系第一条补进来），k1 挤出前 5、不再列。
+    const moved = mentionCandidates(work, "t3", "", new Set(["card:k1"])).filter((one) => one.group === "设定卡");
+    expect(moved).toHaveLength(MENTION_PER_GROUP);
+    expect(moved.map((one) => one.key).slice(0, 4)).toEqual(["concept:k2", "concept:k3", "concept:k4", "concept:k5"]);
+    expect(moved[4].kind).toBe("relation");
+    expect(moved.map((one) => one.key)).not.toContain("concept:k1");
+    // 搜「北衙」只有一张设定卡：加过了照样列着（在这一类最后）。
+    const beiya = mentionCandidates(work, "t3", "北衙", new Set(["card:k4"])).filter((one) => one.group === "设定卡");
+    expect(beiya.map((one) => one.addition.id)).toEqual(["card:k4"]);
+    expect(beiya[0]).toMatchObject({ kind: "concept", id: "k4" });
   });
 
   it("此刻正在转变的卡：带上前一刻和这一刻，外加「这一刻正在转变」那一句（同「＋ 添加设定」那个框缺省的）", () => {

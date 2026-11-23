@@ -27,6 +27,7 @@ import { AUTO_RETRY_EVENT, parseAutoRetry, type AutoRetry } from "./autoRetry";
 import { PERSONA_EVENT, parseStoredPersona, scanPersona, type RoundPersona } from "./persona";
 import { parseFocus, sameFocus, type AgentFocus } from "./focus";
 import { parseForcedSkills, type ForcedSkill } from "./forcedSkills";
+import { parseRoundMentions, type RoundMention } from "../mentionLinks";
 import { parseRoundQuote, type RoundQuote } from "./quote";
 import {
   LIVE_USAGE_EVENT,
@@ -211,6 +212,11 @@ export type Round = {
    * 里的轮次用发送那一刻交出去的那一份（`buildRounds` 的 `sentQuotes`，同 `contextText` 按发送顺序配回）。没有这一格 = 没引用。
    */
   readonly quote?: RoundQuote | null;
+  /**
+   * 作者这句话里 @ 点名的几样（作者 11-21，单子 order-mention-link）：气泡上那几截画成带图标的链接。库里读回来的轮次从服务端那一轮的 `mentions` 认
+   * （老后端没有这一格 = `[]`）；本次会话里的轮次用发送那一刻交出去的那一份（`buildRounds` 的 `sentMentions`，同 `sentQuotes`）。没有这一格 = 没点名。
+   */
+  readonly mentions?: readonly RoundMention[];
   /**
    * 这一轮是作者点「停止回复」停下的（作者 2026-10-15）：气泡底下写「已停止」，说到一半的那段话照旧摆着。库里读回来的轮次从服务端那一轮的
    * `ended`（`"stopped"`）认；本次会话里的轮次用作者按停止那一下记下的（`buildRounds` 的 `sentStopped`，同 `contextText` 按发送顺序配回）。
@@ -555,6 +561,7 @@ function toolsOfSegments(segments: readonly RoundSegment[]): ToolTrace[] {
  * @param sentQuotes   第 n 次发送引用的上文那一块（`quote.ts`），同上按位置配回。少于轮数时是 `null`（不画引用块）。
  * @param sentStopped  第 n 次发送那一轮作者按没按「停止回复」，同上按位置配回。少于轮数时是没停。
  * @param sentMeta     第 n 次发送那一轮结束后按 runId 要回来的用量和模型（`roundUsage.ts`），同上按位置配回。少于轮数、还没要回来时是 `null`（不画）。
+ * @param sentMentions 第 n 次发送那句话里 @ 点名的几样（`mentionLinks.ts`，作者 11-21），同上按位置配回。少于轮数时是 `[]`（不画链接）。
  */
 /**
  * 第 `index` 轮的抬头上印不印「这一轮钉在哪」。
@@ -583,6 +590,7 @@ export function buildRounds(
   sentMeta: readonly (RoundMeta | null)[] = [],
   sentAuto: readonly (RoundAuto | null)[] = [],
   sentFailed: readonly boolean[] = [],
+  sentMentions: readonly (readonly RoundMention[])[] = [],
 ): Round[] {
   const rounds: Round[] = [];
   let question = "";
@@ -605,6 +613,7 @@ export function buildRounds(
       focus: index < sentFocus.length ? sentFocus[index] : null,
       forcedSkills: index < sentForcedSkills.length ? sentForcedSkills[index] : [],
       quote: index < sentQuotes.length ? sentQuotes[index] : null,
+      mentions: index < sentMentions.length ? sentMentions[index] : [],
       stopped: sentStopped[index] === true,
       failed: sentFailed[index] === true,
       usage: sentMeta[index]?.usage ?? null,
@@ -859,6 +868,7 @@ export function parseStoredThread(payload: unknown): StoredThread {
         focus?: unknown;
         forcedSkills?: unknown;
         quote?: unknown;
+        mentions?: unknown;
         ended?: unknown;
         usage?: unknown;
         model?: unknown;
@@ -901,6 +911,8 @@ export function parseStoredThread(payload: unknown): StoredThread {
         focus: parseFocus(record.focus),
         forcedSkills: parseForcedSkills(record.forcedSkills),
         quote: parseRoundQuote(record.quote),
+        // @ 点名（作者 11-21）：老后端没有这一格、认不出的那几项都当没有。
+        mentions: parseRoundMentions(record.mentions),
         // 旧轮没有这一格（`null`）就是好好说完了。中途断线后端记成 `stopped`（它看到的是断开），照旧读成「已停止」。
         stopped: record.ended === "stopped",
         // 半路出错（EXP-BATCH3 单 13 · U5）：~~只认 `"stopped"`，`"failed"` 那一种「气泡上有它自己的话」~~——那句话刷新以后就没了。

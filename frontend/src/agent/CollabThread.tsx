@@ -32,21 +32,38 @@ import { chosenAgent, useAgentWrites, useModelSettings } from "../settings/store
 import type { SettingsLanding } from "../settings/panel";
 import { Glyph } from "../ui";
 import { imeComposing } from "../ime";
-import { MENTION_HINT, mentionCandidates, mentionQuery, withoutMention, type MentionCandidate } from "../atMention";
+import { MENTION_HINT, mentionCandidates, mentionQuery, type MentionCandidate } from "../atMention";
+import {
+  mentionEndingAt,
+  mentionStartingAt,
+  mentionsForSend,
+  newMentionKey,
+  removableEntry,
+  shiftMentions,
+  snapSelection,
+  withMention,
+  type DraftMention,
+  type RoundMention,
+} from "../mentionLinks";
+import { editEndingAt, textChangeSpan } from "../textChange";
+import { cardExists } from "../cardTemplates";
+import { DRAFT_HISTORY_PAUSE_MS } from "../draftHistory";
 import { MentionMenu } from "./MentionMenu";
+import { MentionMirror } from "./MentionMirror";
 import {
   CollabRound,
   revealProposedItem,
   roundSteps,
   type ProposalGrouping,
   type RenderHandoff,
+  type MentionLinks,
   type RenderProposedItem,
   type RoundLookups,
 } from "./CollabRound";
 import { approveHandoffText, discardHandoff, fetchHandoffs, restoreHandoff, saveHandoff, type HandoffsLoad } from "../api/handoffs";
 import { HandoffCard, HandoffSuperseded } from "./HandoffCard";
 import { foldedVersions, rootOf, versionVoices } from "./versionFamilies";
-import { chatDraftOf, setChatDraft, useChatDraft } from "./chatDrafts";
+import { chatDraftOf, setChatDraft, useChatDraftEntry, type ChatDraft } from "./chatDrafts";
 import { ChangeLine } from "./ChangeLine";
 import { RerollLine, VersionThreadContext, type VersionThread } from "./VersionDeck";
 import { railResultLine, roundOutcome } from "./collabOutcome";
@@ -172,6 +189,11 @@ export type PendingAsk = {
   direction: DirectionPick | null;
   /** 这一句引用的是上文哪一块（作者 10-11，`quote.ts`）。`null` = 不引用。同上走 `send` 的第二个参数。 */
   quote: QuoteTarget | null;
+  /**
+   * 这句话里 @ 点名的几样（作者 11-21，单子 order-mention-link）：停在协作主页上另开一条时，输入框里那句话连同链接一起交过去（`startAnother`）。
+   * 不写 = 没点名（别处拟的话都不带）。
+   */
+  mentions?: readonly RoundMention[];
 };
 
 /** 没给 `modeChanges` 时的那一份（缺省参数每次新建一个空数组，依赖表会以为它变了）。 */
@@ -528,7 +550,7 @@ export type CollabThreadProps = {
    * **交回 `true` = 话真的被接走了**（框可以清）；`false` = 没接走，这一句还在调用方手上。
    * 不传 = 没人接，规则退化成只在本条里说。
    */
-  onStartNewThread?: (text: string) => boolean;
+  onStartNewThread?: (text: string, mentions?: readonly RoundMention[]) => boolean;
   /**
    * 「＋ 新对话」那一颗（同抬头那一颗，`VariantAWrite` 的 `newThread`）：长对话提示条、太长失败那一句里各摆一颗（单 33 第二步：「＋ 新对话」照单 32 新开）。
    * 不传 = 那两处的「＋ 新对话」灰着（单独挂这一格的测试）。
@@ -621,6 +643,8 @@ export type SendForwarded = {
   readonly approveHandoff?: { readonly id: string; readonly version: number } | null;
   /** 拟好的那句话（`pendingAsk`）那一号：这一轮的结局报给等它的人（卡组那一页、多选逐条）。不进请求体。 */
   readonly askId?: number;
+  /** 这句话里 @ 点名的几样（`forwardedProps.mentions`，作者 11-21）。不给 = 没点名。 */
+  readonly mentions?: readonly RoundMention[];
 };
 
 /** 拟好的那句话碰上有一轮还在回答、没发出去时，报给等它的人的那一句（卡组那一页「没抽出来：……」）。 */
@@ -870,6 +894,32 @@ function PinnedThread({
   */
   const session = useOptionalSession();
   const openModelSettings = (landing?: SettingsLanding) => session?.openSettingsAt("model", landing);
+  /*
+    气泡里 @ 链接那两样（作者 11-21，单子 order-mention-link）：点了打开那一样，指的东西不在了就灰着。**身份稳定**、读会话走 ref——会话每打一个字换一次，
+    这一格跟着换的话全部轮都要重画（`RoundList` 头上那一段）。代价：一张卡刚被删掉时，已经画好的那个链接要等那一轮下一次重画才变灰；点下去照
+    `revealCard` 的口径什么都不做（卡不在了）。没有会话（单挂这一格的测试）就不给，链接照画、点不动。
+  */
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const hasSession = session !== null;
+  const mentionLinks = useMemo<MentionLinks | undefined>(
+    () =>
+      hasSession
+        ? {
+            open: (mention) => {
+              const live = sessionRef.current;
+              if (live === null) return;
+              if (mention.kind === "note") live.openNote(mention.targetId);
+              else live.revealCard({ kind: mention.kind, id: mention.targetId });
+            },
+            gone: (mention) => {
+              const live = sessionRef.current;
+              return live === null || !cardExists(live.planWork, { kind: mention.kind, id: mention.targetId });
+            },
+          }
+        : undefined,
+    [hasSession],
+  );
   const [stored, setStored] = useState<StoredThread | null>(null);
   /*
     输入框里的字**不住在这一层**（EXP-BATCH3 单 14 · U3 / U4，`chatDrafts.ts`）：~~`useState` 提到这一层来管~~——框和画全部轮的是同一个组件，作者每打一个字
@@ -1159,6 +1209,8 @@ function PinnedThread({
   const sentForcedSkills = useRef<(readonly ForcedSkill[])[]>([]);
   /** 第 n 次发送引用的上文那一块（`quote.ts`），同上按位置配回——气泡顶上那一条引用块。库里读回来的轮次用服务端存下的。 */
   const sentQuotes = useRef<(RoundQuote | null)[]>([]);
+  /** 第 n 次发送那句话里 @ 点名的几样（作者 11-21），同 `sentQuotes` 按发送顺序配回：本次会话里的气泡照它画链接。 */
+  const sentMentions = useRef<(readonly RoundMention[])[]>([]);
   /** 第 n 次发送那一轮作者按没按「停止回复」（作者 2026-10-15），同上按位置配回——气泡底下那句「已停止」。库里读回来的轮次用服务端记下的。 */
   const sentStopped = useRef<boolean[]>([]);
   /** 第 n 次发送那一轮是不是自动模式替作者发的（作者 10-21），同上按位置配回——「AI 自动」气泡。库里读回来的轮次用服务端记下的 `auto`。 */
@@ -1221,6 +1273,7 @@ function PinnedThread({
           quote,
           auto,
           approveHandoff: forwarded.approveHandoff ?? null,
+          mentions: forwarded.mentions ?? [],
         };
         forcedInFlight.current = forced.map((skill) => skill.id);
         // ~~`onRoundStart?.()`：一轮的边界就在这一下（L11）~~——10-15 拿掉了（见那个入参上的删除线）。
@@ -1233,6 +1286,7 @@ function PinnedThread({
         sentForcedSkills.current = [...sentForcedSkills.current, forced];
         // 气泡顶上那一条引用块（作者 10-11）：同一拍按发送顺序压一笔，选方向的那一路配上选的是哪一个。
         sentQuotes.current = [...sentQuotes.current, sentQuote(quote, forwarded.direction ?? null)];
+        sentMentions.current = [...sentMentions.current, forwarded.mentions ?? []];
         sentStopped.current = [...sentStopped.current, false];
         sentAuto.current = [...sentAuto.current, auto];
         sentRunIds.current = [...sentRunIds.current, null];
@@ -1359,6 +1413,7 @@ function PinnedThread({
         direction: ask.direction,
         quote: ask.quote,
         askId: ask.id,
+        ...(ask.mentions === undefined || ask.mentions.length === 0 ? {} : { mentions: ask.mentions }),
       });
       onPendingAskSent?.();
       // 没发出去（写入没存上、正卡在上一次的等待里、有一轮还在回答）：这句话落回输入框，不许丢。上层那一份已经
@@ -1389,6 +1444,7 @@ function PinnedThread({
         sentMeta,
         sentAuto.current,
         sentFailures.current.map((one) => one !== null),
+        sentMentions.current,
       ),
     // `sentContexts` / `sentAt` 是 ref，改了不会触发重算，所以把发送次数一起列进来（按停止那一下也加一，见 `stop`；没说完那一下见 `setFailure`）。
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 那几份 ref 靠这两个计数重算
@@ -1951,11 +2007,11 @@ function PinnedThread({
    * **没人接就交回 `false`**，不是 `true`：交回 `true` 会让 `Composer` 照样清框，而那句话哪儿
    * 都没去——作者打完一句按下发送，框空了，话没了。
    */
-  const startAnother = (text: string): boolean => onStartNewThread?.(text) ?? false;
+  const startAnother = (text: string, mentions: readonly RoundMention[]): boolean => onStartNewThread?.(text, mentions) ?? false;
 
   /** 就在这一条里说。~~从前 `sendFromComposer` 的全部内容~~，现在是接续规则三条出路中的一条。 */
-  const sendHere = (text: string): boolean | Promise<boolean> => {
-    const result = send(text);
+  const sendHere = (text: string, mentions: readonly RoundMention[]): boolean | Promise<boolean> => {
+    const result = send(text, mentions.length === 0 ? {} : { mentions });
     // 「是从输入框发的」只在真发出去时才说：被拦下的那一句还在框里，上层不该当它发过了（收历史、
     // 亮出协作那一格）。
     if (result === true) onComposerSend?.();
@@ -2215,7 +2271,7 @@ function PinnedThread({
    *
    * 不走接续规则（`continuationFor`）：作者就是在这一条里开的自动模式，判成「另起一条」会把圈子连同这一格一起换掉。
    */
-  const startAuto = async (goal: string): Promise<boolean> => {
+  const startAuto = async (goal: string, mentions: readonly RoundMention[] = []): Promise<boolean> => {
     if (autoRef.current !== null || waitingRef.current) return false;
     setAutoEnd(null);
     setAutoSnapshotFailure(null);
@@ -2254,7 +2310,8 @@ function PinnedThread({
     autoRef.current = run;
     setAutoActive(true);
     setAutoRunning(true, threadIdRef.current);
-    const sent = await Promise.resolve(send(goal));
+    // 开跑那一句是作者自己的话：@ 点名同普通一轮带上（替身后面说的话没有）。
+    const sent = await Promise.resolve(send(goal, mentions.length === 0 ? {} : { mentions }));
     if (!sent) {
       if (autoRef.current === run) {
         autoRef.current = null;
@@ -2307,9 +2364,9 @@ function PinnedThread({
     return null;
   };
 
-  const sendFromComposer = (text: string): boolean | Promise<boolean> => {
+  const sendFromComposer = (text: string, mentions: readonly RoundMention[] = []): boolean | Promise<boolean> => {
     // 开着开关按发送：开跑（`startAuto`），不走下面的接续规则。
-    if (autoOn) return startAuto(text);
+    if (autoOn) return startAuto(text, mentions);
     setAutoEnd(null);
     const decision = continuationFor({
       // 「在某条具体对话里」= 眼前就是它、而且它说过话。看目录时这一片是藏着的
@@ -2317,10 +2374,10 @@ function PinnedThread({
       // ~~还要拿上一轮的章、时刻和设置里那两项判「跨章 + 超时」~~：单 32（作者 11-10）删了——开着哪一条就进哪一条，换章、隔多久都不另开。
       inThread: !transcriptHidden && roundCountRef.current > 0,
     });
-    if (decision === "continue") return sendHere(text);
+    if (decision === "continue") return sendHere(text, mentions);
     // 手上这条本来就是空的（刚点过「＋ 新对话」、或者打开一条一句没说）：不用再换一条，
     // 就在它里面说。判定层只说 `new`，「要不要真换一条」只有这一层知道（它知道轮数）。
-    return roundCountRef.current === 0 ? sendHere(text) : startAnother(text);
+    return roundCountRef.current === 0 ? sendHere(text, mentions) : startAnother(text, mentions);
   };
   /** 「还没存上、这句先不发」。只在写入链还挂着失败时挂着（`saveFailing`，理由见那一格）。 */
   const unsavedNotice =
@@ -2600,6 +2657,7 @@ function PinnedThread({
                 autoOf={autoOf}
                 renderHandoff={renderHandoff}
                 retryLast={tooLongFailure !== null ? undefined : retryLast}
+                mentionLinks={mentionLinks}
                 threadId={threadId}
                 compacted={compaction.length?.compaction.active ?? null}
                 resentNotes={resent.notes}
@@ -2812,6 +2870,10 @@ const COMPOSER_MAX_LINES = 5;
 
 /** 输入框那句话（可访问名 + 占位字）。钉在某一章上时是这一句。 */
 const COMPOSER_LABEL = "对这一章说点什么";
+/** 清空的那一格（发出去以后）。 */
+const EMPTY_DRAFT: ChatDraft = { text: "", mentions: [] };
+/** 输入框自己那一摞撤销最多几格（一格是一句话，几十格足够；满了从最老的一头丢）。 */
+const COMPOSER_HISTORY_LIMIT = 100;
 /* ~~`NEW_THREAD_HINT`：停在对话目录上时框上面那一句「在这里发，会开一条新对话」（单 32）~~——作者 11-14（看完左侧导航原型）：「+在这里发，会开一条新对话 这行小字去掉。」 */
 /** 钉在整本书上（书里还没有章）时那一句。 */
 const COMPOSER_LABEL_WHOLE_BOOK = "对这本书说点什么";
@@ -2893,6 +2955,8 @@ type RoundListProps = {
   renderHandoff: RenderHandoff;
   /** 最后一轮那颗「重试」（`retryOf` 那一份，按「哪一轮、能不能重试」记一个）。 */
   retryLast: (() => void) | undefined;
+  /** 气泡里 @ 链接那两样（作者 11-21，`CollabRound` 的 `mentionLinks`）：身份稳定的那一份（见 `PinnedThread` 的 `mentionLinks`）。 */
+  mentionLinks: MentionLinks | undefined;
   /** 这一格跑的是哪条对话（分隔线上「撤回压缩」「查看摘要」要它）。 */
   threadId: string | null;
   /** 正在用的那一份压缩摘要（单 33 第二步）：分隔线画在它管到的最后一轮后面。没压过、撤回了是 `null`。 */
@@ -2930,6 +2994,7 @@ const RoundList = memo(function RoundListBody({
   autoOf,
   renderHandoff,
   retryLast,
+  mentionLinks,
   threadId,
   compacted,
   resentNotes,
@@ -3025,6 +3090,7 @@ const RoundList = memo(function RoundListBody({
           onDelete={handlersOf(round.id).remove}
           directionMarks={marks}
           onQuote={quote === null || home === null ? undefined : handlersOf(round.id).quote}
+          mentionLinks={mentionLinks}
           revealRequest={quoteReveal !== null && quoteReveal.roundId === round.id ? quoteReveal : null}
           auto={autoOf(round)}
           renderHandoff={renderHandoff}
@@ -3138,7 +3204,7 @@ function Composer({
    * 交回 `true` = 发出去了，框清空；`false` = 没发，字留着；承诺 = 正在等写入落定，兑现 `true` 才清空
    * （见 `CollabThread` 的 `send`）。
    */
-  onSend: (text: string) => boolean | Promise<boolean>;
+  onSend: (text: string, mentions?: readonly RoundMention[]) => boolean | Promise<boolean>;
   /** 一轮在跑时发送键换成「停止回复」，按下去做什么（`CollabThread` 的 `stop`）。不给就不换（照旧灰着的发送键）。 */
   onStop?: () => void;
   running: boolean;
@@ -3189,20 +3255,40 @@ function Composer({
   /** 自动模式正在跑：框、发送灰掉，悬停那一句；停止那一颗一直在（等替身那一下也在），按下去就是中断（`onStop`）。 */
   autoActive?: boolean;
 }) {
-  const [text, onTextChange] = useChatDraft(draftBook, draftSlot);
+  const [draft, setDraft] = useChatDraftEntry(draftBook, draftSlot);
+  const text = draft.text;
   /*
     输入框里打 @ 引用设定卡、章节、节点（作者 11-14 批，单子 order-collab-layout-abcf · F；搜、进清单的口径在 `atMention.ts`）：光标前面正打着「@…」就弹选单
-    （`MentionMenu`）。选中 = 在上下文清单里手动加了它（`session.addContextEntry`，同「＋ 添加」那一路），框里那一截「@…」收掉。
+    （`MentionMenu`）。选中 = 在上下文清单里手动加了它（`session.addContextEntry`，同「＋ 添加」那一路）。~~框里那一截「@…」收掉~~——作者 11-21（单子
+    order-mention-link）：**换成「@名字」留在原位，画成带分类图标的链接**（框底下那一层镜像画），发出去那句话里原样是「@名字」，链接的位置表随这一轮走。
     - **输入法拼字那一段不认**（`composing`）：拼音字母、选字那一下的回车 / 方向键都是输入法的，选单不弹、不接键、不改框里的字；拼完（`compositionend`）再认。
     - Esc 关的是这一个 @（`mentionShut` 记它的位置），框里的字原样留着；再打一个 @ 才再弹。
+    - **链接是整块**（`mentionLinks.ts`）：光标、选区不落在链接中间（`snapSelection`）；链接末尾退格、开头 Delete 删整块；别处改字，链接跟着挪
+      （`shiftMentions`）；紧贴着链接两头打字算链接外面。
+    - **撤销 / 重做是这个框自己的一摞**（⌘Z / ⇧⌘Z / Ctrl+Y）：浏览器那一摞只知道字、不知道哪一截是链接，撤回来的「@北衙」只剩字。快照是「字 + 链接 + 光标」，
+      停顿 `DRAFT_HISTORY_PAUSE_MS` 之内的连续输入合成一格（同正文的 `draftHistory.ts`）。
+    - **删了链接，清单那一条**（作者 11-21）：只去掉这个链接加进来的、还没动过的（`removableEntry`）；撤销把链接带回来时照原样加回去（`reconcileContext`）。
+      同一条 @ 两次、已经在清单里的再 @：只插链接，清单不重复加。
   */
   const mentionSession = useOptionalSession();
+  /** 最新那一份（事件里读它、不读闭包里那一份：一次输入里 change 和 select 挨着到，中间还没重画）。 */
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const [composing, setComposing] = useState(false);
+  /** 正在拼的那一截在哪（镜像那一层画虚线用：框里有链接时字透明，输入法那道下划线也跟着透明）。没在拼是 `null`。 */
+  const [compose, setCompose] = useState<{ start: number; length: number } | null>(null);
+  const composeStart = useRef(0);
   const [caret, setCaret] = useState<number | null>(null);
+  /** 挪之前光标在哪（方向键进链接时往走的方向推，`snapSelection` 的 `from`）；鼠标按下时清掉（点进去的推到近的那一头）。 */
+  const lastCaret = useRef<number | null>(null);
   const [mentionShut, setMentionShut] = useState<number | null>(null);
   const [mentionActive, setMentionActive] = useState(0);
-  /** 光标前面那个「@…」（不管拼没拼完）；拼字那一段不认（`mention`）。 */
-  const mentionToken = mentionSession === null || caret === null ? null : mentionQuery(text, caret);
+  /**
+   * 光标前面那个「@…」（不管拼没拼完）；拼字那一段不认（`mention`）。往回找到的「@」是框里一个链接自己的（贴着链接后面接着打字）就不算：那不是在点名。
+   */
+  const rawToken = mentionSession === null || caret === null ? null : mentionQuery(text, caret);
+  const mentionToken =
+    rawToken !== null && draft.mentions.some((one) => one.start <= rawToken.start && rawToken.start < one.end) ? null : rawToken;
   const mention = composing ? null : mentionToken;
   const mentionOpen = mention !== null && mention.start !== mentionShut && !autoActive && !waiting;
   // Esc 关掉的那个 @ 不在了（删掉了、框清空了、光标挪到别处）就忘掉：同一格再打一个 @ 照样弹。拼字那一段不算「不在了」。
@@ -3213,24 +3299,146 @@ function Composer({
   const mentionWork = mentionSession?.planWork;
   const mentionNow = mentionSession?.nowTimeId ?? null;
   const mentionText = mentionOpen ? mention.query : null;
-  const mentionList = useMemo(
-    () => (mentionText === null || mentionWork === undefined ? [] : mentionCandidates(mentionWork, mentionNow, mentionText)),
-    [mentionText, mentionWork, mentionNow],
-  );
   const mentionAdditions = mentionSession?.contextAdditions;
   const mentionAdded = useMemo(() => new Set((mentionAdditions ?? []).map((one) => one.id)), [mentionAdditions]);
+  const mentionList = useMemo(
+    () => (mentionText === null || mentionWork === undefined ? [] : mentionCandidates(mentionWork, mentionNow, mentionText, mentionAdded)),
+    [mentionText, mentionWork, mentionNow, mentionAdded],
+  );
   // 换了搜的字：亮第一行。
   useEffect(() => setMentionActive(0), [mentionText]);
-  /** 选完要把光标摆回「@」原来那一格（框的字从外面换了，浏览器会把光标丢到末尾）。 */
+  /** 选完、整块删完、撤销完要把光标摆回去（框的字从外面换了，浏览器会把光标丢到末尾）。 */
   const pendingCaret = useRef<number | null>(null);
+
+  /**
+   * 框里的链接变了，清单跟着（作者 11-21）：没了的那个链接要是这个链接加进来的、还没动过（`removableEntry`）就从清单拿掉；新出现的（选中、撤销带回来）
+   * 是「这一下加进来的」、清单里又没有，就照原样加回去。**只管框里改字这一条路**：发出去以后清框、换对话、外面写这一格都不经过这里——那几种不是作者删了链接。
+   */
+  const reconcileContext = (before: readonly DraftMention[], after: readonly DraftMention[]) => {
+    if (mentionSession === null) return;
+    const afterKeys = new Set(after.map((one) => one.key));
+    const beforeKeys = new Set(before.map((one) => one.key));
+    const { contextAdditions: additions, contextOverrides: overrides } = mentionSession;
+    const dropped = new Set<string>();
+    for (const one of before) {
+      if (afterKeys.has(one.key) || dropped.has(one.entry.id)) continue;
+      if (removableEntry(one, after, additions, overrides)) {
+        mentionSession.removeContextEntry(one.entry.id);
+        dropped.add(one.entry.id);
+      }
+    }
+    for (const one of after) {
+      if (beforeKeys.has(one.key) || !one.added || additions.some((held) => held.id === one.entry.id)) continue;
+      mentionSession.addContextEntry(one.entry, one.seed);
+    }
+  };
+  /**
+   * 这个链接加进来的那一条，链接删了、框里还有别的链接指着它：「加进来的」交给留下的那一个（撤销、再删那一个时还认得它是这一下加进来的）。
+   */
+  const inheritAdded = (before: readonly DraftMention[], after: readonly DraftMention[]): readonly DraftMention[] => {
+    const afterKeys = new Set(after.map((one) => one.key));
+    let out = after;
+    for (const gone of before) {
+      if (afterKeys.has(gone.key) || !gone.added) continue;
+      const heir = out.findIndex((one) => one.entry.id === gone.entry.id && !one.added);
+      if (heir < 0) continue;
+      out = out.map((one, index) => (index === heir ? { ...one, added: true, ...(gone.seed === undefined ? {} : { seed: gone.seed }) } : one));
+    }
+    return out;
+  };
+
+  /** 撤销那一摞：一格一份「字 + 链接 + 光标」。换了一格（另一条对话）整摞重来。 */
+  type Snap = { readonly draft: ChatDraft; readonly caret: number };
+  const history = useRef<{ slot: string; entries: Snap[]; index: number; lastAt: number }>({
+    slot: "",
+    entries: [],
+    index: -1,
+    lastAt: Number.NEGATIVE_INFINITY,
+  });
+  const slotKey = `${draftBook}\u0000${draftSlot}`;
+  const historyNow = () => {
+    if (history.current.slot !== slotKey) {
+      const held = draftRef.current;
+      history.current = { slot: slotKey, entries: [{ draft: held, caret: held.text.length }], index: 0, lastAt: Number.NEGATIVE_INFINITY };
+    }
+    // 外面改过这一格（没发出去的话落回框、另一份框打的字）：先把现在这一份记一格，撤销回得到它。
+    const held = history.current;
+    if (held.entries[held.index]?.draft !== draftRef.current) {
+      const entries = [...held.entries.slice(0, held.index + 1), { draft: draftRef.current, caret: draftRef.current.text.length }];
+      history.current = { ...held, entries, index: entries.length - 1, lastAt: Number.NEGATIVE_INFINITY };
+    }
+    return history.current;
+  };
+  const record = (next: ChatDraft, at: number, coalesce: boolean) => {
+    const held = historyNow();
+    const now = Date.now();
+    const entries = held.entries.slice(0, held.index + 1);
+    if (coalesce && now - held.lastAt < DRAFT_HISTORY_PAUSE_MS && entries.length > 1) entries[entries.length - 1] = { draft: next, caret: at };
+    else entries.push({ draft: next, caret: at });
+    const kept = entries.length > COMPOSER_HISTORY_LIMIT ? entries.slice(entries.length - COMPOSER_HISTORY_LIMIT) : entries;
+    history.current = { slot: held.slot, entries: kept, index: kept.length - 1, lastAt: coalesce ? now : Number.NEGATIVE_INFINITY };
+  };
+  const forgetHistory = () => {
+    history.current = { slot: "", entries: [], index: -1, lastAt: Number.NEGATIVE_INFINITY };
+  };
+  /** 换上这一份：清单跟着框里的链接（`reconcileContext`），再写进那一格。 */
+  const commitDraft = (next: ChatDraft) => {
+    const before = draftRef.current;
+    reconcileContext(before.mentions, next.mentions);
+    draftRef.current = next;
+    setDraft(next);
+  };
+  /** 框里改了一下（打字、选中、整块删）：记一格撤销、换上。`coalesce` 只给连续打字。 */
+  const apply = (next: ChatDraft, at: number, coalesce: boolean) => {
+    const settled = inheritAdded(draftRef.current.mentions, next.mentions);
+    const final = settled === next.mentions ? next : { text: next.text, mentions: settled };
+    record(final, at, coalesce);
+    commitDraft(final);
+  };
+  const placeCaret = (at: number) => {
+    pendingCaret.current = at;
+    lastCaret.current = at;
+    setCaret(at);
+  };
+  /** 撤销（`-1`）/ 重做（`1`）。 */
+  const travel = (step: -1 | 1) => {
+    const held = historyNow();
+    const target = held.index + step;
+    if (target < 0 || target >= held.entries.length) return;
+    const snap = held.entries[target];
+    history.current = { ...held, index: target, lastAt: Number.NEGATIVE_INFINITY };
+    commitDraft(snap.draft);
+    placeCaret(snap.caret);
+  };
+  /** 整块删一个链接（链接末尾退格、开头 Delete）。 */
+  const removeLink = (link: DraftMention) => {
+    const held = draftRef.current;
+    apply(
+      { text: held.text.slice(0, link.start) + held.text.slice(link.end), mentions: shiftMentions(held.mentions, link.start, link.end, 0) },
+      link.start,
+      false,
+    );
+    placeCaret(link.start);
+  };
   const pickMention = (candidate: MentionCandidate) => {
     if (mentionSession === null || mention === null || caret === null) return;
-    if (mentionAdded.has(candidate.addition.id)) return;
-    mentionSession.addContextEntry(candidate.addition, candidate.seed);
-    const next = withoutMention(text, mention.start, caret);
-    pendingCaret.current = next.caret;
-    setCaret(next.caret);
-    onTextChange(next.text);
+    const held = draftRef.current;
+    const next = withMention(held.text, mention.start, caret, candidate.label);
+    const kept = shiftMentions(held.mentions, mention.start, caret, next.caret - mention.start);
+    const link: DraftMention = {
+      key: newMentionKey(),
+      kind: candidate.kind,
+      targetId: candidate.id,
+      label: candidate.label,
+      start: mention.start,
+      end: next.caret,
+      entry: candidate.addition,
+      ...(candidate.seed === undefined ? {} : { seed: candidate.seed }),
+      // 选中前清单里没有它：这一下把它加进去（`reconcileContext` 加），删这个链接时可以跟着拿掉。
+      added: !mentionAdded.has(candidate.addition.id),
+    };
+    apply({ text: next.text, mentions: [...kept, link].sort((a, b) => a.start - b.start) }, next.caret, false);
+    placeCaret(next.caret);
   };
   useLayoutEffect(() => {
     const at = pendingCaret.current;
@@ -3238,7 +3446,7 @@ function Composer({
     if (at === null || node === null) return;
     pendingCaret.current = null;
     node.setSelectionRange(at, at);
-  }, [text]);
+  }, [draft]);
   /**
    * 这一下送不送得出去。**只此一条**：发送按钮的 `disabled` 和 Enter 读的是同一个
    * 它。两处各写一份迟早会分家——按钮灰着、Enter 还能发，或者反过来。
@@ -3254,20 +3462,26 @@ function Composer({
     disabledReason === null && !running && !waiting && !autoActive && !elsewhere && text.trim() !== "";
   const submit = () => {
     if (!sendable) return;
-    const trimmed = text.trim();
+    // 发出去的是 trim 过的那一句，链接下标跟着减掉开头去掉的那几格（`mentionsForSend`）。
+    const sending = mentionsForSend(text, draftRef.current.mentions);
     /*
       ~~先清框、再 `onSend`~~：那时发送一定成功。现在它可能被拦下（写入没存上，这一句不发），先清框
       的话作者刚打的字就没了——所以**发出去了才清**。没东西可等时 `onSend` 同步交回 `true`，框和从前
-      一样当场就空。
+      一样当场就空。清框不经过 `reconcileContext`：发出去不是删了链接，清单里那几条照旧留着（同从前）。
     */
-    const result = onSend(trimmed);
+    const clear = () => {
+      draftRef.current = EMPTY_DRAFT;
+      setDraft(EMPTY_DRAFT);
+      forgetHistory();
+    };
+    const result = onSend(sending.text, sending.mentions);
     if (result === true) {
-      onTextChange("");
+      clear();
       return;
     }
     if (result === false) return;
     void result.then((sent) => {
-      if (sent) onTextChange("");
+      if (sent) clear();
     });
   };
   /**
@@ -3307,20 +3521,63 @@ function Composer({
     **不要时不许多包一层。** 包了的话，框的爹就从这个白盒子变成那层壳，而「两个下拉在不在
     输入框那个盒子里」那条判据取的正是 `textarea.parentElement`——侧栏那一版当场红（真红过）。
   */
-  const box = (
+  /** 框里有链接：挂镜像（`MentionMirror`）。没有就照旧，框自己画字。 */
+  const mirrored = draft.mentions.length > 0;
+  /*
+    镜像和框是兄弟、**不多包一层**（同下面「不要时不许多包一层」那一段：「两个下拉在不在输入框那个盒子里」那条判据取的是 `textarea.parentElement`）。镜像绝对定位，
+    位置照框的 `offsetTop` / `offsetLeft` 量——两个是兄弟，量的参照和镜像自己的定位参照是同一个祖先。
+  */
+  const mirror = mirrored ? (
+    <MentionMirror box={boxRef} text={text} mentions={draft.mentions} compose={compose} dim={autoActive} />
+  ) : null;
+  const textarea = (
     <textarea
         ref={boxRef}
         aria-label={label}
         value={text}
         onChange={(event) => {
-          onTextChange(event.target.value);
-          setCaret(event.target.selectionStart);
+          // 改在哪儿：光标停在改动末尾（`editEndingAt`），认不出退回剥公共头尾（`textChangeSpan`）。链接照它挪（`shiftMentions`）。
+          const after = event.target.value;
+          const at = event.target.selectionStart;
+          const held = draftRef.current;
+          const edit = editEndingAt(held.text, after, at);
+          const span =
+            edit !== null
+              ? { start: edit.start, end: edit.end, inserted: edit.text.length }
+              : (() => {
+                  const found = textChangeSpan(held.text, after);
+                  return found === null ? null : { start: found.start, end: found.beforeEnd, inserted: found.afterEnd - found.start };
+                })();
+          const mentions = span === null ? held.mentions : shiftMentions(held.mentions, span.start, span.end, span.inserted);
+          apply({ text: after, mentions }, at, true);
+          lastCaret.current = at;
+          setCaret(at);
         }}
-        // @ 选单认光标在哪（`mention`）：点、挪光标、选字都会动它。
-        onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
-        onCompositionStart={() => setComposing(true)}
+        onMouseDown={() => {
+          lastCaret.current = null;
+        }}
+        // @ 选单认光标在哪（`mention`）：点、挪光标、选字都会动它。光标、选区落进链接中间就推到一头 / 扩到整块（`snapSelection`）。
+        onSelect={(event) => {
+          const node = event.currentTarget;
+          const links = draftRef.current.mentions;
+          if (!composing && links.length > 0) {
+            const snapped = snapSelection(links, node.selectionStart, node.selectionEnd, node.selectionStart === node.selectionEnd ? lastCaret.current : null);
+            if (snapped.start !== node.selectionStart || snapped.end !== node.selectionEnd) {
+              node.setSelectionRange(snapped.start, snapped.end, node.selectionDirection);
+            }
+          }
+          lastCaret.current = node.selectionStart === node.selectionEnd ? node.selectionStart : null;
+          setCaret(node.selectionStart);
+        }}
+        onCompositionStart={(event) => {
+          setComposing(true);
+          composeStart.current = event.currentTarget.selectionStart;
+          setCompose({ start: composeStart.current, length: 0 });
+        }}
+        onCompositionUpdate={(event) => setCompose({ start: composeStart.current, length: event.data.length })}
         onCompositionEnd={(event) => {
           setComposing(false);
+          setCompose(null);
           setCaret(event.currentTarget.selectionStart);
         }}
         aria-activedescendant={mentionOpen && mentionList[mentionActive] !== undefined ? `mention-${mentionList[mentionActive].key}` : undefined}
@@ -3329,6 +3586,35 @@ function Composer({
         disabled={autoActive}
         title={autoActive ? AUTO_RUNNING_TITLE : undefined}
         onKeyDown={(event) => {
+          /*
+            框自己的撤销 / 重做（⌘Z、⇧⌘Z、Ctrl+Y）和整块删链接（链接末尾退格、开头 Delete）。输入法拼字那一下一律不接；正在等写入、自动模式跑着也不接（框改不了）。
+          */
+          if (!imeComposing(event) && !waiting && !autoActive) {
+            const mod = event.metaKey || event.ctrlKey;
+            const key = event.key.toLowerCase();
+            if (mod && !event.altKey && key === "z") {
+              event.preventDefault();
+              travel(event.shiftKey ? 1 : -1);
+              return;
+            }
+            if (event.ctrlKey && !event.metaKey && !event.altKey && key === "y") {
+              event.preventDefault();
+              travel(1);
+              return;
+            }
+            if ((event.key === "Backspace" || event.key === "Delete") && !mod && !event.altKey) {
+              const node = event.currentTarget;
+              if (node.selectionStart === node.selectionEnd) {
+                const links = draftRef.current.mentions;
+                const hit = event.key === "Backspace" ? mentionEndingAt(links, node.selectionStart) : mentionStartingAt(links, node.selectionStart);
+                if (hit !== undefined) {
+                  event.preventDefault();
+                  removeLink(hit);
+                  return;
+                }
+              }
+            }
+          }
           /*
             @ 选单开着：↑↓ 挪、回车 / Tab 选、Esc 关（字留着）。**输入法拼字那一下一律不接**（同下面发送那一支）：选字的回车、翻候选的方向键是输入法的。
             一个都没搜到时回车照旧是发送。
@@ -3348,9 +3634,9 @@ function Composer({
             }
             const picked = mentionList[mentionActive];
             if (picked !== undefined && ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab")) {
-              // 亮着的那一行已经加过：这一下什么都不做（不发送——框里还挂着「@…」那一截）。
+              // ~~亮着的那一行已经加过：这一下什么都不做~~——作者 11-21：已经在清单里的照样能选，只在框里多一个链接。
               event.preventDefault();
-              if (!mentionAdded.has(picked.addition.id)) pickMention(picked);
+              pickMention(picked);
               return;
             }
           }
@@ -3379,10 +3665,18 @@ function Composer({
               ? (placeholder ?? `${label}…`)
               : `${(placeholder ?? `${label}…`).replace(/…$/, "")}${MENTION_HINT}`
         }
-        className={`w-full resize-none bg-transparent text-[13px] leading-5 text-(color:--c-3f4844) outline-none disabled:cursor-not-allowed disabled:opacity-50${
-          floating ? " shrink-0 overflow-y-auto" : ""
-        }`}
+        // 框里有链接：字由底下那一层镜像画（`MentionMirror`），框自己的字透明、光标照旧看得见，压在镜像上面（`relative`）。字色两样只挂一样（同一属性两个类谁赢看
+        // 样式表里的先后，不看这里的先后）。
+        className={`w-full resize-none bg-transparent text-[13px] leading-5 outline-none disabled:cursor-not-allowed disabled:opacity-50 ${
+          mirrored ? "relative text-transparent caret-(color:--c-3f4844)" : "text-(color:--c-3f4844)"
+        }${floating ? " shrink-0 overflow-y-auto" : ""}`}
       />
+  );
+  const box = (
+    <>
+      {mirror}
+      {textarea}
+    </>
   );
 
   return (
