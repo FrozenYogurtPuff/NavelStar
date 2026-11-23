@@ -126,8 +126,10 @@ import {
   postLockToggle,
   adoptOnBackend,
   undoOnBackend,
+  undoBatchOnBackend,
   type AdoptResponse,
   type AdoptSeen,
+  type BatchUndoResponse,
   type UndoResponse,
 } from "./api/writes";
 import { lockKey } from "./locks";
@@ -1993,9 +1995,10 @@ export type Session = {
   settleWrites: () => Promise<boolean> | null;
   /**
    * 卡上「应用」名单里的那几类（采纳搬到后端，`adoptRemote.ts`）：`openRemoteRun` 开一趟，逐条 `adoptRemote`（落定 → 冻住碰到的那几章 →
-   * `POST /change-items/adopt`），`closeRemoteRun` 收（后端写成过就接一次书，再放开冻住的章）。见 `RemoteRun`。
+   * `POST /change-items/adopt`），`closeRemoteRun` 收（后端写成过就接一次书，再放开冻住的章）。见 `RemoteRun`。`batchId`：这一趟是一起采纳的哪一批
+   * （BATCHDELETE 第 3 步，「撤回这一批」认它），单点「应用」不带。
    */
-  openRemoteRun: () => RemoteRun;
+  openRemoteRun: (batchId?: string | null) => RemoteRun;
   adoptRemote: (
     run: RemoteRun,
     itemId: string,
@@ -2009,6 +2012,11 @@ export type Session = {
    * `chapters` 是要冻住的那几章。确认框调用方先问。
    */
   undoRemote: (itemId: string, chapters: readonly string[]) => Promise<RemoteUndoEnd>;
+  /**
+   * 「撤回这一批」（BATCHDELETE 第 3 步，`POST /change-items/batches/{batchId}/undo`，后端倒着逐条撤、整批一个点）：先落定，撤回了至少一条就接书；发出去了没回话也接一次
+   * （同 `undoRemote`）。不冻章：前端不知道这一批碰了哪几章（一批可能上百章），往返途中作者打的字照接书那一道（`landRemoteWork` 的 `since`）留着。确认框调用方先问。
+   */
+  undoRemoteBatch: (batchId: string) => Promise<RemoteBatchUndoEnd>;
   /**
    * AI 那一路（`decide_proposals` 的结果里有 `outcome: "adopted"`，全自动替身的回包里有后端已经做了的那几条）：后端已经把书写了，把新的那一份接进来
    * （`landRemoteWork`，4.2 第 3 步）。往返途中作者又打过字的那几格按上一次「全落定」那一刻算（发这一句话之前那一道 `settleWrites`）。
@@ -2184,6 +2192,12 @@ export type RemoteRun = {
    * `adopted`~~：那一章删了、屏幕上还在，接着写保存回 404，等满宽限期挂失败横条。
    */
   lost: boolean;
+  /**
+   * 这一趟是哪一批一起采纳的（BATCHDELETE 第 3 步，作者 11-22「整批一起回来就够」）：一趟「一起采纳」（多选「全部应用」、✓✓、多选 ✓、「连同它依赖的那几条
+   * 一起采纳」）两条以上时前端起一个批号，逐条 `POST /change-items/adopt` 每一次都带它（`batchId`），后端记进 `adopt_batch_member`，卡上「撤回这一批」认它。
+   * 单点「应用」是 `null`（不记批）。
+   */
+  readonly batchId: string | null;
 };
 
 /** `adoptRemote` 交回的：后端那一趟的回包；没发出去是 `WriteRefusal`（有改动没存上、那一章正冻着）；发了没回话是失败那一句。 */
@@ -2195,6 +2209,12 @@ export type RemoteAdoptEnd =
 /** `undoRemote` 交回的：同 `RemoteAdoptEnd`，回包是撤回那一份。 */
 export type RemoteUndoEnd =
   | { sent: true; response: UndoResponse }
+  | { sent: false; refusal: WriteRefusal }
+  | { sent: false; failure: string };
+
+/** `undoRemoteBatch` 交回的：同 `RemoteUndoEnd`，回包是「撤回这一批」那一份。 */
+export type RemoteBatchUndoEnd =
+  | { sent: true; response: BatchUndoResponse }
   | { sent: false; refusal: WriteRefusal }
   | { sent: false; failure: string };
 
@@ -10213,7 +10233,7 @@ function SessionState({
   const removedNow = (id: string): boolean => removedRemotelyRef.current.has(id);
 
   /** 见 `RemoteRun`。 */
-  const openRemoteRun = (): RemoteRun => ({ since: editMarks(), frozen: new Set(), adopted: 0, lost: false });
+  const openRemoteRun = (batchId: string | null = null): RemoteRun => ({ since: editMarks(), frozen: new Set(), adopted: 0, lost: false, batchId });
 
   /**
    * 卡上「应用」名单里的一条（设计 4.1 第 1–3 步）：**先落定**（有改动没存上就不发，同发一句话之前那一道）→ **冻住这一条碰到的那几章**（`chapters`，
@@ -10239,7 +10259,7 @@ function SessionState({
       freezeChapters(fresh, "正在应用…", "这一章正在应用一条提议", true);
       fresh.forEach((id) => run.frozen.add(id));
     }
-    const answered = await adoptOnBackend([itemId], { [itemId]: seen }, batch);
+    const answered = await adoptOnBackend([itemId], { [itemId]: seen }, batch, run.batchId);
     if (!answered.ok) {
       // 发出去了、没回话（`sent: false` 而且不是被拒）：后端可能已经写了，`closeRemoteRun` 照样接一次书（`RemoteRun.lost`）。
       run.lost = true;
@@ -10296,6 +10316,27 @@ function SessionState({
     } finally {
       thawChapters([...chapters]);
     }
+  };
+
+  /** 见 `Session.undoRemoteBatch`。 */
+  const undoRemoteBatch = async (batchId: string): Promise<RemoteBatchUndoEnd> => {
+    const settling = queue.settle();
+    if (settling !== null && !(await settling)) return { sent: false, refusal: refuse(UNSETTLED_BEFORE_REMOTE, true) };
+    const since = editMarks();
+    const answered = await undoBatchOnBackend(batchId);
+    if (!answered.ok) {
+      // 发出去了、没回话：后端可能已经撤回了几条，照样接一次书（同 `undoRemote`）。
+      await landRemoteWork("author", since);
+      return { sent: false, failure: answered.failure.detail };
+    }
+    const undone = new Set(answered.value.undone);
+    // 撤回了的读成待处理：不再叠成已采纳（`adoptedAhead`）。
+    setAdoptedAhead((held) => {
+      if (![...held].some((one) => undone.has(one))) return held;
+      return new Set([...held].filter((one) => !undone.has(one)));
+    });
+    if (undone.size > 0) await landRemoteWork("author", since);
+    return { sent: true, response: answered.value };
   };
 
   /** 见 `Session.dismissHeldRemoved`。 */
@@ -11239,6 +11280,7 @@ function SessionState({
       adoptRemote,
       closeRemoteRun,
       undoRemote,
+      undoRemoteBatch,
       landAiAdoptions,
       landAfterStop,
       adoptedAhead,

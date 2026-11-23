@@ -9,6 +9,7 @@ import { liveCardOf, liveFieldsOf, liveValueOf, type LiveFaint, type LiveFieldDi
 import { useSession, type CardKind } from "../session";
 import { HISTORY_WORD } from "../statusWords";
 import { LiveCharDiff, LiveHit } from "./liveShadowUi";
+import { LiveMarkdownDiff, MarkdownTextField } from "./MarkdownField";
 import type { Concept, FieldDef, FieldValue, Relation, Work } from "../types";
 import { FIELD_LIVE_KEY_PREFIX, fieldLiveDiffs, fieldLiveKey, LiveWholeDiff } from "./CardFieldValues";
 import { useExistenceGate } from "./ExistenceHost";
@@ -785,24 +786,39 @@ export function TensedEditor({
                   {session.liveRecalled === null ? "提议改成" : `${HISTORY_WORD} · ${session.liveRecalled.outcome === "adopted" ? "改成" : "提议改成"}`}（
                   {viewingId === null ? "初始" : timeTitle(currentWork, viewingId)} 这一版）
                 </div>
-                  <LiveCharDiff before={liveText.before} after={liveText.after} editable />
+                  <LiveMarkdownDiff before={liveText.before} after={liveText.after} label="描述" />
                 </div>
               </LiveHit>
             ) : (
-              <textarea
-                aria-label="描述"
-                readOnly={inherited || locked}
-                value={inForce.text}
-                onChange={(event) => {
-                  if (locked) return;
-                  session.writeCardText(kind, id, viewingId, event.target.value);
-                }}
-                className={`${DESCRIPTION_HEIGHT} w-full resize-none rounded-xl border font-serif text-[19px] leading-9 outline-none ${
+              /* 认出是 Markdown 就画出来，点「编辑」或点在上面换回这个输入框（MDFIELDS，作者 11-22）。沿用别的时间点那一版（`inherited`）照旧改不动。 */
+              <MarkdownTextField
+                text={inForce.text}
+                label="描述"
+                editable={!inherited && !locked}
+                boxClassName={`${DESCRIPTION_MIN} max-h-[60vh] w-full rounded-xl border font-serif text-[19px] leading-9 ${
                   inherited
-                    ? // Room for the marker sitting over the corner of the box.
-                      "px-5 pb-5 pt-16 border-(color:--c-e8e1d9) bg-(color:--c-f7f4ef) text-(color:--c-7b736c)"
-                    : "p-5 border-(color:--c-e4ddd5) bg-white text-(color:--c-3b3631) focus:border-(color:--c-c69745)"
+                    ? "px-5 pb-5 pt-16 border-(color:--c-e8e1d9) bg-(color:--c-f7f4ef) text-(color:--c-7b736c)"
+                    : "p-5 pr-16 border-(color:--c-e4ddd5) bg-white text-(color:--c-3b3631)"
                 }`}
+                renderEditor={({ autoFocus, onLeave }) => (
+                  <textarea
+                    aria-label="描述"
+                    autoFocus={autoFocus}
+                    readOnly={inherited || locked}
+                    value={inForce.text}
+                    onChange={(event) => {
+                      if (locked) return;
+                      session.writeCardText(kind, id, viewingId, event.target.value);
+                    }}
+                    onBlur={onLeave}
+                    className={`${DESCRIPTION_HEIGHT} w-full resize-none rounded-xl border font-serif text-[19px] leading-9 outline-none ${
+                      inherited
+                        ? // Room for the marker sitting over the corner of the box.
+                          "px-5 pb-5 pt-16 border-(color:--c-e8e1d9) bg-(color:--c-f7f4ef) text-(color:--c-7b736c)"
+                        : "p-5 border-(color:--c-e4ddd5) bg-white text-(color:--c-3b3631) focus:border-(color:--c-c69745)"
+                    }`}
+                  />
+                )}
               />
             )}
           </div>
