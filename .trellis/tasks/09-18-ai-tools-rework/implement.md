@@ -3534,3 +3534,7 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 门槛：fe worker-gate @f81c7d4 PASS（23:20 起：pytest 5271、verify 8685、e2e 959）；CONTROL 合 main 9a68277（BATCHDELETE-BE + MENTIONLINK，两边都动前端）出 fcdd173，gate.sh 整套 PASS（pytest 5303、verify 8712 + schema、e2e 961 ✘ 0）。刀 7 把咬住。
   - 合入：ff；只动前端，8000、5174 都不用重启。
 - **11-23 记**：SENDJUMP（协作栏回车后自己滚回最上面）作者在 fe 那边说复现不出来、先搁置（fe 记录在 worker-out/send-jump/report.md）。
+- **11-23 合入 `0d33ee7`（外部审查后端四条，EXP45-BE fb35b6c + 合 main）**：作者 11-22「验证并修复 gpt 提供的漏洞」（exp 核过，EXP-BATCH45）；作者选「两件都合」——只合、不出包、不推。
+  - 后端（be-exp45）：①`load_work` connect 后 BEGIN、assemble 完 rollback（14 个 loader 全只读），一次读不再拼两个版本；②历史时间线 (at, 类型, id) 倒序 + 不透明游标（before / nextBefore 名不变，认不出回 422），同一毫秒跨页不漏不重，`GET /history` 无上限不分页（报告）；③搜索空词在 `load_work` 前返回、命中收到 limit+1 就停；④协作库索引 tool_call / context_snapshot / round_forced_skill / auto_step + round(thread_id, created_at) / mode_change(changed_at, id)，load_thread 每句 SELECT 无 SCAN，500 轮回读 303 → 48 ms，目录 58 → 2 ms / 117 → 2 ms。
+  - 门槛：be worker-gate @fb35b6c PASS（pytest 5322、verify 8700、e2e 958）。刀 K1–K5 咬住（K4 原先红在造夹具那一步、报告更正，改 DROP INDEX IF EXISTS 后真咬）。
+  - 合入：游离树合 main 05724a5（只差前端界面）出 0d33ee7，CONTROL `npm run verify` 过（vitest 8712、api:check）→ quiet-8000 → 备份 20261123-121812 → ff → w5:p9 重起 8000（/work 200、OpenAPI 179、books ALL_OK）；旧书开库时自动建索引。

@@ -6,12 +6,14 @@
   采纳的，带那张提议卡和那一条对话；拿回就是卡上的「撤回」，不走通用口子）、拿回过没有（`tombstone_spent`）、现在拿不拿得回（拿现在的书
   照 `tombstone.validate` 核一遍，拿不回的说一句人话 `plain_reasons`）。
 
-筛「全部 / 只看删除 / 只看手动保存」、按名字搜（存档的标签；删除的名字和连带删掉的名字）、往前翻页（`before` 是上一页最后那一条的 `at`）。
+筛「全部 / 只看删除 / 只看手动保存」、按名字搜（存档的标签；删除的名字和连带删掉的名字）、往前翻页（`before` 是上一页回包的 `nextBefore`，
+一个不透明的游标，见 `timeline`）。
 删除条目一直留着：不过期、不设清空（作者「为什么非要已删除留30天呢？」）；存档照 `history._cleanup` 越老越稀。协作对话本身的删除不在这里
 （归协作对话管理）。时间统一成 UTC、毫秒、`Z` 结尾（存档和墓碑原来的写法不一样，排序前对齐）。
 """
 from __future__ import annotations
 
+import base64
 import json
 import sqlite3
 from datetime import UTC, datetime
@@ -178,9 +180,40 @@ def _matches(entry: dict[str, Any], needle: str) -> bool:
     return any(needle in str(name) for name in names)
 
 
+class BadCursor(ValueError):
+    """`before` 不是这里发出去的游标（路由回 422）。"""
+
+
+def _key(entry: dict[str, Any]) -> tuple[str, str, str]:
+    """一条的位置：(时刻, 条目类型, id)，id 是删除的 `tombstoneId`（一批删除是这一批头一块，它自己不另成一条）、存档的版本 id。三样合起来
+    每条都不一样，同一毫秒的几条也有固定的先后。"""
+    own = entry["tombstoneId"] if entry["type"] == "deletion" else entry["version"].get("id", "")
+    return entry["at"], entry["type"], str(own)
+
+
+def _cursor(key: tuple[str, str, str]) -> str:
+    return base64.urlsafe_b64encode(json.dumps(list(key), ensure_ascii=False, separators=(",", ":")).encode("utf-8")).decode("ascii")
+
+
+def _uncursor(raw: str) -> tuple[str, str, str]:
+    try:
+        key = json.loads(base64.urlsafe_b64decode(raw.encode("ascii")).decode("utf-8"))
+    except (ValueError, UnicodeError) as exc:  # binascii.Error、JSONDecodeError 都是 ValueError
+        raise BadCursor("翻页位置认不出来，请从头加载。") from exc
+    if not (isinstance(key, list) and len(key) == 3 and all(isinstance(part, str) for part in key)):
+        raise BadCursor("翻页位置认不出来，请从头加载。")
+    return key[0], key[1], key[2]
+
+
 def timeline(package: str, *, show: str = "all", q: str | None = None, before: str | None = None, limit: int = 100) -> dict[str, Any]:
+    """按 (时刻, 条目类型, id) 倒排（EXP-BATCH45 第 2 条）；`nextBefore` 是这一页最后一条的位置编成的不透明字串，下一页从它之后接着取。
+
+    ~~只按时刻排、`before` 是时刻、取「严格早于」~~：时刻只到毫秒，和上一页最后一条同一毫秒、没进上一页的那几条，下一页也取不到，
+    同一毫秒的几条先后也不固定。
+    """
     from .history import list_history
 
+    after = None if before is None else _uncursor(before)
     entries: list[dict[str, Any]] = []
     if show in ("all", "manual"):
         for version in list_history(package):
@@ -192,8 +225,8 @@ def timeline(package: str, *, show: str = "all", q: str | None = None, before: s
     needle = (q or "").strip()
     if needle:
         entries = [one for one in entries if _matches(one, needle)]
-    entries.sort(key=lambda one: one["at"], reverse=True)
-    if before is not None:
-        entries = [one for one in entries if one["at"] < _at(before)]
+    entries.sort(key=_key, reverse=True)
+    if after is not None:
+        entries = [one for one in entries if _key(one) < after]
     page = entries[:limit]
-    return {"entries": page, "nextBefore": page[-1]["at"] if len(entries) > limit else None}
+    return {"entries": page, "nextBefore": _cursor(_key(page[-1])) if len(entries) > limit else None}

@@ -1402,7 +1402,17 @@ def load_work(package_path: str | Path) -> dict[str, Any]:
 
     Every section is a loader registered on `aggregate_assembler`; `08-15` adds
     its cards the same way rather than editing this function.
+
+    十几个 loader 包在一个读事务里（EXP-BATCH45 第 1 条）：sqlite3 默认 SELECT 各自提交、各看各的快照，中途别的连接提交一笔，
+    同一份回包会前半旧后半新（版本号是旧的、卷名却是新的）。`connect` 跑完迁移（迁移自己 commit）以后才 BEGIN；读快照从这之后
+    第一句 SELECT 定下，后面的 loader 都看这一份。WAL 下别的连接照常提交，不被卡住。
     """
     with open_package(package_path) as conn:
         base = {"packageName": _package_root(package_path).name}
-        return aggregate_assembler.assemble(conn, base)
+        conn.execute("BEGIN")
+        try:
+            return aggregate_assembler.assemble(conn, base)
+        finally:
+            # 登记的 loader 全是只读的（`test_load_work_snapshot.py` 逐句核），回滚只是结束这个读事务；哪天有 loader 写了没提交，
+            # 也和原来一样不落盘（原来是关连接时丢掉）。
+            conn.rollback()
