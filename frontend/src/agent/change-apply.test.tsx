@@ -285,6 +285,11 @@ function stubChangeList(
           historyVersionId: "h1",
         });
       }
+      // 卡认自己在哪一批（BATCHDELETE 第 3 步，`GET …/undo-check`，只问不写）：这几条都是单点「应用」的，不在哪一批。~~落到下面那一支~~——那一支把每个
+      // `/change-items/` 请求都当成改状态的 PATCH，一个 GET 就把卡的状态改成了 undefined。
+      if (method === "GET" && /^\/api\/change-items\/[^/]+\/undo-check$/.test(pathOnly)) {
+        return json({ canUndo: true, code: null, why: null, reasons: [], plain: null, batchId: null, batchSize: 0 });
+      }
       if (method === "POST" && /^\/api\/change-items\/[^/]+\/undo$/.test(pathOnly)) {
         const target = items.find((entry) => pathOnly.includes(`/change-items/${entry.id}/`));
         if (target !== undefined) {

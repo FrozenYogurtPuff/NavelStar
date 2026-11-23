@@ -48,6 +48,38 @@ async function openOverview(page: Page) {
   await expect(overview(page)).toBeVisible();
 }
 
+/**
+ * 正文往下滚过以后，先让抬头露出来再点抬头里的「本章总览」。
+ *
+ * 抬头随滚动收起（作者 11-19「向下滚动时表头也随滚动渐隐藏……除非用户向上滚动一下、或者在章节开始的位置才会重现」，8925d17 HEADERPIN，
+ * `headerReveal.ts`）。往下滚过、抬头收满时，「本章总览」被裁在标签栏底下：矩形还在，Playwright 认它看得见、稳定，点下去落在标签栏那块空白上。
+ * 11-21、11-23 两次整门槛红在这里（SENDTOP 报告第 8 节）：光标那一处滚完停在三分之一以上时，「滚到三分之一」那一下是往下滚，抬头一直收着。
+ *
+ * 照作者的用法：在正文上往上滚一下滚轮（超过 `REVEAL_AFTER_UP` 的 8px），等那颗钮的中心点上摸到的是它自己。不回章首：这一条要的就是停在
+ * 中间一处（`before.top > 0`）。
+ */
+async function revealHeader(page: Page) {
+  const center = await page.evaluate(() => {
+    let scroller = document.querySelector<HTMLElement>('[contenteditable="true"]')?.parentElement ?? null;
+    while (scroller !== null && getComputedStyle(scroller).overflowY !== "auto") scroller = scroller.parentElement;
+    const rect = scroller?.getBoundingClientRect();
+    return rect === undefined ? null : { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  });
+  if (center === null) throw new Error("找不到正文的滚动区");
+  await page.mouse.move(center.x, center.y);
+  await page.mouse.wheel(0, -60);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const button = document.querySelector<HTMLElement>("[data-chapter-overview-open]");
+        const rect = button?.getBoundingClientRect();
+        if (button === null || rect === undefined) return false;
+        return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      }),
+    )
+    .toBe(true);
+}
+
 async function shoot(page: Page, name: string) {
   await mkdir(SHOTS, { recursive: true });
   await page.mouse.move(2, 2);
@@ -213,6 +245,8 @@ test("从总览回正文：光标和滚动位置都还在", async ({ page }) => 
     while (scroller !== null && getComputedStyle(scroller).overflowY !== "auto") scroller = scroller.parentElement;
     if (scroller !== null) scroller.scrollTop = Math.round((scroller.scrollHeight - scroller.clientHeight) / 3);
   });
+  // 抬头可能收着（上面这一下是往下滚的时候），照作者的用法往上滚一下等它出来，再记「之前」（`revealHeader` 头上）。
+  await revealHeader(page);
   const before = await settle();
   expect(before.max).toBeGreaterThan(0);
   expect(before.top).toBeGreaterThan(0);

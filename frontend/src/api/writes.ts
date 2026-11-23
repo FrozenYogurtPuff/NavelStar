@@ -3838,12 +3838,45 @@ export async function adoptOnBackend(
   itemIds: readonly string[],
   seen: Readonly<Record<string, AdoptSeen>>,
   batch: readonly string[] | null = null,
+  /** 一趟一起采纳的批号（`RemoteRun.batchId`，BATCHDELETE 第 3 步）：这一趟逐条调时每一次带同一个；单点「应用」不带（不记批）。 */
+  batchId: string | null = null,
 ): Promise<Fetched<AdoptResponse>> {
   const body: AdoptBody = { itemIds: [...itemIds] };
   if (Object.keys(seen).length > 0) body.seen = { ...seen };
   if (batch !== null) body.batch = [...batch];
+  if (batchId !== null) body.batchId = batchId;
   const answered = await request("/change-items/adopt", "POST", body);
   return checked(answered, isAdoptResponse, "采纳");
+}
+
+/** 「撤回这一批」的回包（`POST /change-items/batches/{batchId}/undo`）。 */
+export type BatchUndoResponse = components["schemas"]["AdoptBatchUndoResponse"];
+
+const isStringArrayField = (value: unknown, key: string): boolean => {
+  const got = field(value, key);
+  return Array.isArray(got) && got.every((one) => typeof one === "string");
+};
+function isBatchUndoResponse(value: unknown): value is BatchUndoResponse {
+  return (
+    typeof field(value, "batchId") === "string" &&
+    isStringArrayField(value, "undone") &&
+    isStringArrayField(value, "skipped") &&
+    isStringOrNullField(value, "stoppedAt") &&
+    isStringOrNullField(value, "code") &&
+    isStringOrNullField(value, "why") &&
+    isStringOrNullField(value, "plain") &&
+    typeof field(value, "revision") === "number"
+  );
+}
+
+/**
+ * 「撤回这一批」（`POST /change-items/batches/{batchId}/undo`，BATCHDELETE 第 3 步，后端那一半已合 dc8e90d）：一趟一起采纳的那一批倒着逐条撤（同一卷删了好几章，
+ * 正着撤会撞同级顺序），各自撤回过的跳过（`skipped`），整批只打一个「撤回变更前」的点。撞上撤不回的那一条停在那儿（`stoppedAt`，`code` / `plain` 说为什么），
+ * 前面（后采纳的）撤回了的照旧撤回了，不整批回滚。404 是没有这一批。
+ */
+export async function undoBatchOnBackend(batchId: string): Promise<Fetched<BatchUndoResponse>> {
+  const answered = await request(`/change-items/batches/${id(batchId)}/undo`, "POST");
+  return checked(answered, isBatchUndoResponse, "撤回这一批");
 }
 
 /** `POST /change-items/{id}/undo`：判 → 打「撤回变更前」的点 → 写回 → 回到待处理，一趟做完。没成照 `code` / `why` 说。 */

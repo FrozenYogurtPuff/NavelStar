@@ -23,6 +23,32 @@ import { markNewlines } from "../diffMarks";
 import { TextChange, type TextPreview } from "./changeText";
 import { FoldText } from "./CollabRound";
 import { useShownDiffView } from "../variants/DiffViewPicker";
+import { looksLikeMarkdown } from "../markdownDetect";
+import { MarkdownBlockDiff } from "../markdownDiff";
+
+/**
+ * 卡上摊开那一块里，哪几格两边都认得出是 Markdown 时按块比（MDFIELDS，作者 11-22「提议卡的 diff 也按 Markdown 的样子显示」；单子
+ * order-markdown-fields 口径 4）：参考资料改正文、笔记改正文那一格（`body`），设定卡改描述那一段（文本那一族，`TEXT_FACE`）。别的类、
+ * 别的格照旧。收着那两行（`CardPeek`）照旧：两行里画不下一张表。
+ */
+export type MarkdownFaces = ReadonlySet<string>;
+/** 文本那一族（`FacesView` 的 `text`）那一整段的键。 */
+export const TEXT_FACE = "text";
+const NO_MARKDOWN: MarkdownFaces = new Set();
+const MARKDOWN_FACES: ReadonlyMap<string, MarkdownFaces> = new Map([
+  ["material.edit", new Set(["body"])],
+  ["note.edit", new Set(["body"])],
+  ["card.description", new Set([TEXT_FACE])],
+]);
+
+export function markdownFacesOf(kind: string): MarkdownFaces {
+  return MARKDOWN_FACES.get(kind) ?? NO_MARKDOWN;
+}
+
+/** 这一对两边都认得出是 Markdown（才按块比）。 */
+function bothMarkdown(before: string | null | undefined, after: string | null): before is string {
+  return typeof before === "string" && after !== null && looksLikeMarkdown(before) && looksLikeMarkdown(after);
+}
 
 /**
  * 一张提议卡上「前→后」那一块的画法：正文那一族的逐字 / 对照（`TextChange`）、结构族的逐字段（`FieldRows`）、
@@ -108,11 +134,14 @@ export function FieldRows({
   before,
   after,
   faint = false,
+  markdown = NO_MARKDOWN,
 }: {
   before: Fields | null;
   after: Fields;
   /** 已处理那张卡压暗着：值降到灰、新添那一格走淡绿（`markClass` 的 `faint`）。 */
   faint?: boolean;
+  /** 哪几格两边都是 Markdown 时按块比（`MarkdownFaces`）。 */
+  markdown?: MarkdownFaces;
 }) {
   return (
     <dl className="space-y-1">
@@ -151,6 +180,11 @@ export function FieldRows({
                 <span className={`rounded px-1 ${markClass("added", faint)}`}>
                   {fieldValue(key, field.value)}
                 </span>
+              </FoldText>
+            ) : markdown.has(key) && before !== null && bothMarkdown(before[key]?.value, field.value) ? (
+              // 两边都是 Markdown：按块比（整段划掉再整段新值，一张表改一格读不出改了哪一格）。同样折成五行、给「展开」。
+              <FoldText measureKey={field.value ?? ""} className="leading-7">
+                <MarkdownBlockDiff before={before[key]?.value ?? ""} after={field.value ?? ""} faint={faint} />
               </FoldText>
             ) : (
               <>
@@ -320,6 +354,7 @@ export function Faces({
   layoutKey,
   preview = null,
   faint = false,
+  markdown = NO_MARKDOWN,
 }: {
   view: FacesView;
   /** 手动切过「逐字 / 对照」记在哪个键上（D7）。 */
@@ -328,7 +363,18 @@ export function Faces({
   preview?: TextPreview | null;
   /** 已处理那张卡压暗着（`CardFaces`）。 */
   faint?: boolean;
+  /** 哪几格两边都是 Markdown 时按块比（`MarkdownFaces`）。 */
+  markdown?: MarkdownFaces;
 }) {
+  if (view.of === "text" && markdown.has(TEXT_FACE) && bothMarkdown(view.before, view.after)) {
+    return (
+      <div data-md-card-diff="" className={`font-serif text-[15px] leading-7 ${faint ? "text-(color:--c-9a938c)" : "text-(color:--c-5a5149)"}`}>
+        <FoldText measureKey={view.after} className="leading-7">
+          <MarkdownBlockDiff before={view.before} after={view.after} faint={faint} />
+        </FoldText>
+      </div>
+    );
+  }
   if (view.of === "text") {
     return (
       <TextChange before={view.before} after={view.after} layoutKey={layoutKey} preview={preview} faint={faint} />
@@ -349,7 +395,7 @@ export function Faces({
   if (view.of === "existence") return <ExistenceRows ends={view.ends} faint={faint} />;
   if (view.of === "conceptRemove") return <ConceptRemoveRows face={view.face} faint={faint} />;
   if (view.of === "timeRemove") return <TimeRemoveRows face={view.face} faint={faint} />;
-  return <FieldRows before={view.before} after={view.after} faint={faint} />;
+  return <FieldRows before={view.before} after={view.after} faint={faint} markdown={markdown} />;
 }
 
 /** `ready` / `drifted` 带的那份 detail 摆出来的样子。 */
@@ -375,13 +421,16 @@ export function CardFaces({
   view,
   layoutKey,
   faint = false,
+  markdown = NO_MARKDOWN,
 }: {
   view: CardView;
   layoutKey: string;
   faint?: boolean;
+  /** 哪几格两边都是 Markdown 时按块比（`markdownFacesOf(item.kind)`）。 */
+  markdown?: MarkdownFaces;
 }) {
   if (view.of === "faces") {
-    return <Faces view={view.faces} layoutKey={layoutKey} preview={view.preview ?? null} faint={faint} />;
+    return <Faces view={view.faces} layoutKey={layoutKey} preview={view.preview ?? null} faint={faint} markdown={markdown} />;
   }
   const detail = view.detail;
   if (detail.of === "text") {

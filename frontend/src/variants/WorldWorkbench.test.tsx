@@ -1095,3 +1095,42 @@ describe("世界观页 · 关系区在中间那一栏", () => {
     expect(within(sidebar()).queryByText("关系")).toBeNull();
   });
 });
+
+/*
+  MDFIELDS（作者 11-22）：设定卡描述认出是 Markdown 就画出来，点「编辑」换回输入框改原文，离开再画回去；存的永远是原文。
+*/
+describe("world page: 描述认出是 Markdown（MDFIELDS）", () => {
+  const md = (when: string) => [`### ${when}`, "", "| 身份 | 去向 |", "|---|---|", "| 巡夜司夜官 | 北衙<br>内库 |", "", "- 认得青绫纸", "- 未拆信"].join("\n");
+  function openMarkdownCard() {
+    render(
+      <SessionProvider
+        work={{ ...work, concepts: work.concepts.map((card) => (card.id === "k1" ? { ...card, description: md("初始"), snapshots: { t3: md("青绫抵司") } } : card)) }}
+      >
+        <VariantA />
+      </SessionProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^·\s*3\s*青绫纸/ }));
+    fireEvent.click(railButton("设定卡"));
+  }
+  const shown = () => screen.getByRole("document", { name: "描述" });
+
+  it("平时画出来（标题、表格、格子里的换行、列表），没有输入框；点「编辑」是这一版的原文，改了离开再画回去", () => {
+    openMarkdownCard();
+    expect(screen.queryByLabelText("描述", { selector: "textarea" })).toBeNull();
+    expect(shown().querySelector("h5")?.textContent).toBe("青绫抵司");
+    expect(shown().querySelector("table td br")).not.toBeNull();
+    expect(shown().querySelectorAll("li")).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑描述" }));
+    expect(description()).toHaveValue(md("青绫抵司"));
+    expect(description()).toHaveFocus();
+    const next = md("青绫抵司").replace("未拆信", "已拆信");
+    fireEvent.change(description(), { target: { value: next } });
+    act(() => description().blur());
+    expect(screen.queryByLabelText("描述", { selector: "textarea" })).toBeNull();
+    expect(shown().textContent).toContain("已拆信");
+    // 再点「编辑」：存下的是整段原文（记号、`<br>` 都在）。
+    fireEvent.click(screen.getByRole("button", { name: "编辑描述" }));
+    expect(description()).toHaveValue(next);
+  });
+});

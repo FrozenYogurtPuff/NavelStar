@@ -3885,3 +3885,72 @@ describe("提议的次序 · 一份顺序两处共用", () => {
   ~~留在这里的只有「还有 N 条」的口径（`fitNames`）~~——作者 2026-09-23 晚（P2）把那一行的抬头改成只写类名 + 圈数，不再列名字，
   也就没有「还有几条没摆下」要数；`fitNames` 和它那两条一起删了。
 */
+
+/*
+  MDFIELDS（作者 11-22「提议卡的 diff 也按 Markdown 的样子显示」）：参考资料改正文、设定卡改描述，两边都认得出是 Markdown 时卡上摊开那一块按块比；
+  表格改一格，那一行那一格标出来。资料是模型写的那一类（GFM 表格、格子里字面的 `<br>`），照转述造的。
+*/
+describe("提议卡 · 两边都是 Markdown 时按块比（MDFIELDS）", () => {
+  const TABLE = (cell: string) => ["## 青绫纸的来历", "", "| 时期 | 用途 |", "|---|---|", "| 前朝 | 宫中誊录<br>只供内府 |", `| 本朝 | ${cell} |`].join("\n");
+
+  it("参考资料改正文：那一行标「改了」，那一格逐字标；别的行原样、看不到一根竖线", async () => {
+    stub([
+      item({
+        kind: "material.edit",
+        target: { id: "m1" },
+        payload: { materialId: "m1", before: { body: TABLE("北衙档案") }, after: { body: TABLE("北衙文书") } },
+        base: { exists: true, before: { body: TABLE("北衙档案") } },
+      }),
+    ]);
+    mount({}, "idle", {
+      work: {
+        material: (id) => (id === "m1" ? { id: "m1", title: "唐代巡夜职掌摘录", useWhen: "写值夜程序", body: TABLE("北衙档案"), afterId: null } : undefined),
+      },
+    });
+    await expandCards();
+    const rows = [...document.querySelectorAll("[data-md-diff-root] tbody tr")];
+    expect(rows.map((row) => row.getAttribute("data-md-row"))).toEqual(["same", "changed"]);
+    const cells = [...rows[1].querySelectorAll("td")];
+    expect(cells.map((cell) => cell.getAttribute("data-md-cell"))).toEqual([null, "changed"]);
+    expect([...cells[1].querySelectorAll("[data-diff]")].map((one) => `${one.getAttribute("data-diff")}:${one.textContent}`)).toEqual([
+      "removed:档案",
+      "added:文书",
+    ]);
+    expect(rows[0].querySelector("td br")).not.toBeNull();
+    expect(document.querySelector("[data-md-diff-root]")?.textContent).not.toContain("|");
+  });
+
+  it("设定卡改描述：两边都是 Markdown 也按块比", async () => {
+    const before = "### 沈砚\n\n- 巡夜司夜官\n- 未拆信";
+    stub([
+      item({
+        kind: "card.description",
+        target: { kind: "concept", id: "k1" },
+        payload: { description: before.replace("未拆信", "已拆信") },
+        base: { exists: true, kind: "concept", id: "k1", description: before },
+      }),
+    ]);
+    mount({}, "idle", { work: { cardTextAt: cardsAt({ "concept:k1@": before }) } });
+    await expandCards();
+    const list = [...document.querySelectorAll("[data-md-card-diff] [data-md-list-row]")];
+    expect(list.map((row) => row.getAttribute("data-md-list-row"))).toEqual(["same", "changed"]);
+  });
+
+  it("有一边不是 Markdown：照旧（旧值划掉 → 新值）", async () => {
+    stub([
+      item({
+        kind: "material.edit",
+        target: { id: "m1" },
+        payload: { materialId: "m1", before: { body: "夜漏尽，街使巡行。" }, after: { body: TABLE("北衙文书") } },
+        base: { exists: true, before: { body: "夜漏尽，街使巡行。" } },
+      }),
+    ]);
+    mount({}, "idle", {
+      work: {
+        material: (id) => (id === "m1" ? { id: "m1", title: "唐代巡夜职掌摘录", useWhen: "写值夜程序", body: "夜漏尽，街使巡行。", afterId: null } : undefined),
+      },
+    });
+    await expandCards();
+    expect(document.querySelector("[data-md-diff-root]")).toBeNull();
+  });
+});

@@ -816,3 +816,44 @@ describe("资料 · 「何时参考」怎么写", () => {
     expect(useWhen()).toHaveAttribute("placeholder", "几个关键词，用顿号隔开");
   });
 });
+
+/*
+  MDFIELDS（作者 11-22）：参考资料正文认出是 Markdown 就画出来，点「编辑」换回输入框改原文，离开再画回去；存的永远是原文。
+  资料是模型写的那一类：GFM 表格、格子里换行写字面的 `<br>`（照转述造的，不是书里那一条）。
+*/
+describe("资料 · 正文认出是 Markdown（MDFIELDS）", () => {
+  const MD_BODY = ["## 青绫纸的来历", "", "| 时期 | 用途 |", "|---|---|", "| 前朝 | 宫中誊录<br>只供内府 |", "| 本朝 | 北衙档案 |"].join("\n");
+  const seeded = (): Work => ({ ...work, materials: work.materials.map((one) => (one.id === "m1" ? { ...one, body: MD_BODY } : one)) });
+  const shown = () => screen.getByRole("document", { name: "参考资料正文" });
+
+  it("平时按 Markdown 画（标题、表格、格子里的换行），没有输入框；认不出的那一份照旧是输入框", () => {
+    stubService();
+    openMaterials(seeded());
+    expect(shown().querySelector("h4")?.textContent).toBe("青绫纸的来历");
+    expect(shown().querySelector("table td br")).not.toBeNull();
+    expect(screen.queryByRole("textbox", { name: "参考资料正文" })).toBeNull();
+    // 另一份是普通的字：照旧是输入框。
+    const row = [...(document.querySelector("[data-world-list]")?.querySelectorAll("button") ?? [])].find((button) =>
+      button.textContent?.includes("青绫与笺纸笔记"),
+    );
+    if (row === undefined) throw new Error("清单里没有 m2");
+    fireEvent.click(row);
+    expect(body()).toHaveValue(work.materials[1].body);
+  });
+
+  it("点「编辑」是原文；改一格、离开：写下去的是整段原文（记号、`<br>` 都在），再画回去", async () => {
+    const calls = stubService();
+    openMaterials(seeded());
+    fireEvent.click(screen.getByRole("button", { name: "编辑参考资料正文" }));
+    expect(body()).toHaveValue(MD_BODY);
+    expect(body()).toHaveFocus();
+    const next = MD_BODY.replace("北衙档案", "北衙文书");
+    fireEvent.change(body(), { target: { value: next } });
+    fireEvent.blur(body());
+    await waitFor(() => expect(writes(calls, "PATCH")).toHaveLength(1));
+    expect(writes(calls, "PATCH")[0].body).toEqual({ body: next });
+    expect(activeSession().planWork.materials.find((one) => one.id === "m1")?.body).toBe(next);
+    expect(screen.queryByRole("textbox", { name: "参考资料正文" })).toBeNull();
+    expect(shown().querySelector("table")?.textContent).toContain("北衙文书");
+  });
+});

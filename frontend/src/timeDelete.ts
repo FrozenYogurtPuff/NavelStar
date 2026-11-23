@@ -55,28 +55,51 @@ export function timeDeleteEffects(impact: TimeDeleteImpact): TimeDeleteEffect[] 
 }
 
 /**
- * 同上，按一份账说（`at` 是「这一刻」还是「这几刻」）。「全部应用」里一次删好几个时间点 / 文件夹（BATCHDELETE 第 0 步，`batchDeleteAsk.ts`）把几棵
- * 子树并成一份账再说——同一个时刻只数一次，文件夹里的时间点又单独提了删也不多数。
+ * 同上，按一份账说（`at` 是「这一刻」还是「这几刻」）。
  */
 export function timeAccountEffects(account: TimeDeleteAccount, at: "这一刻" | "这几刻"): TimeDeleteEffect[] {
+  return timeCountEffects(
+    {
+      planNodes: account.planNodes.length,
+      textRefs: account.textRefs.length,
+      chapters: account.chapters.length,
+      snapshots: account.snapshotCards.length,
+      valueCards: account.valueCards.length,
+      values: account.valueCells,
+      bounds: account.boundCards.length,
+    },
+    at,
+  );
+}
+
+/** 那六句要的数（键同后端 `POST /deletions/impact` 里时间点那一段的 `impact`）。 */
+export type TimeEffectCounts = {
+  planNodes: number;
+  textRefs: number;
+  chapters: number;
+  snapshots: number;
+  /** 写了字段值的卡几张。 */
+  valueCards: number;
+  /** 那几张卡一共几格字段值。 */
+  values: number;
+  bounds: number;
+};
+
+/**
+ * 同上，按数说。「全部应用」里一次删好几个时间点 / 文件夹（BATCHDELETE 第 3 步，`batchDeleteAsk.ts`）用后端合起来的那一份（`POST /deletions/impact`：几棵子树
+ * 同一个时刻只数一次，文件夹里的时间点又单独提了删也不多数；~~第 0 步前端照屏幕上那一份书并成一份账~~），句子和单个删时间点那一个框是同一套。
+ */
+export function timeCountEffects(counts: TimeEffectCounts, at: "这一刻" | "这几刻"): TimeDeleteEffect[] {
   return [
-    { key: "planNodes", count: account.planNodes.length, text: `${account.planNodes.length} 个计划节点的对应时间会被清空` },
-    { key: "textRefs", count: account.textRefs.length, text: `${account.textRefs.length} 处对应正文的对应时间会被清空` },
-    { key: "chapters", count: account.chapters.length, text: `${account.chapters.length} 个章节钉住的时间点会被清空` },
-    {
-      key: "snapshots",
-      count: account.snapshotCards.length,
-      text: `${account.snapshotCards.length} 张设定/关系卡在${at}的快照会被删除`,
-    },
-    {
-      key: "values",
-      count: account.valueCells,
-      text: `${account.valueCards.length} 张设定/关系卡在${at}写的 ${account.valueCells} 格字段值会被删除`,
-    },
+    { key: "planNodes", count: counts.planNodes, text: `${counts.planNodes} 个计划节点的对应时间会被清空` },
+    { key: "textRefs", count: counts.textRefs, text: `${counts.textRefs} 处对应正文的对应时间会被清空` },
+    { key: "chapters", count: counts.chapters, text: `${counts.chapters} 个章节钉住的时间点会被清空` },
+    { key: "snapshots", count: counts.snapshots, text: `${counts.snapshots} 张设定/关系卡在${at}的快照会被删除` },
+    { key: "values", count: counts.values, text: `${counts.valueCards} 张设定/关系卡在${at}写的 ${counts.values} 格字段值会被删除` },
     {
       key: "bounds",
-      count: account.boundCards.length,
-      text: `${account.boundCards.length} 张设定/关系卡的登场或退场时间会被清空（之后它就当作从头就在 / 一直都在）`,
+      count: counts.bounds,
+      text: `${counts.bounds} 张设定/关系卡的登场或退场时间会被清空（之后它就当作从头就在 / 一直都在）`,
     },
   ];
 }
