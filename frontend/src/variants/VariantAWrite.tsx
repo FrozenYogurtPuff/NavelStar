@@ -1476,10 +1476,8 @@ function StructureTree({
     const chapters = pickOrder.filter((id) => selection.picked.has(id));
     void batchDelete.run(
       chapters.map((id) => ({ kind: "chapter" as const, id })),
-      (impact) => ({
-        title: "删除章",
-        message: batchDeleteMessage(session.planWork, { chapters, timeNodes: [], others: 0 }, impact?.sections.find((one) => one.kind === "chapter")?.impact.threads ?? null),
-      }),
+      // 框里四个数是后端批量影响面那一份（第 3 步起 `batchDeleteMessage` 收整份影响面；读不回来是 `null`，框里明说没能算出来）。
+      (impact) => ({ title: "删除章", message: batchDeleteMessage(session.planWork, { chapters, timeNodes: [], others: 0 }, impact) }),
     );
   };
   const rowActs = {
