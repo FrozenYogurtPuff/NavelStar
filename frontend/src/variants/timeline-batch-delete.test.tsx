@@ -17,7 +17,7 @@ import { resetSharedSelections } from "./listSelection";
 
 type Call = { url: string; method: string; body: unknown };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-/** 后端影响面时间点那一段：故意和本地数得出来的不一样（4a 底子上的框只照后端印协作脉络，合进 main 以后整个框照后端印）。 */
+/** 后端影响面时间点那一段：故意和本地数得出来的不一样，框里印的得是这一份。 */
 const IMPACT = { isGroup: 0, points: 0, folders: 0, planNodes: 2, textRefs: 1, chapters: 0, snapshots: 3, valueCards: 0, values: 0, bounds: 0 };
 
 function stubServer() {
@@ -98,6 +98,10 @@ describe("时间轴左栏 · 多选删除", () => {
     const dialog = await screen.findByRole("alertdialog", { name: "删除时间点" });
     expect(dialog).toHaveTextContent("删除这 2 个时间点？");
     expect(dialog).toHaveTextContent("「入司夜」、「名册被点」");
+    // 六句照后端影响面印（BATCHDELETE 第 3 步合进 main 以后的 `batchDeleteMessage`），不是这一份书数出来的。
+    expect(dialog).toHaveTextContent(`${IMPACT.planNodes} 个计划节点的对应时间会被清空`);
+    expect(dialog).toHaveTextContent(`${IMPACT.textRefs} 处对应正文的对应时间会被清空`);
+    expect(dialog).toHaveTextContent(`${IMPACT.snapshots} 张设定/关系卡在这几刻的快照会被删除`);
     expect(of(calls, "POST", "/api/deletions/impact")[0].body).toEqual({
       items: [
         { kind: "timePoint", id: "t1" },

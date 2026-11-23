@@ -3,6 +3,7 @@ import { useDataColor } from "../theme/dataColor";
 import { useRemembered, useRestorePageScroll } from "../pageMemory";
 import { deleteBatchWithUndo, deleteWithUndo } from "../history/deleteUndo";
 import { batchDeleteMessage } from "../batchDeleteAsk";
+import type { BatchDeletionImpact } from "../api/writes";
 import { SelectBar, SelectBox, SelectToggle, useBatchDelete, useListSelection } from "./listSelection";
 import { FOLDER_HISTORY, TIME_POINT_HISTORY, requestItemHistory } from "../history/itemHistoryRequest";
 import {
@@ -509,9 +510,10 @@ function TimelineList({
   const sweep = useBatchDelete(sweepSelection, recordTimeBatch(unusedIds));
   const pickLiveLock = useLiveLock();
   const deleteBlocked = timelineLocked ? pickLiveLock.step("删除") : null;
-  const describeTime = (ids: readonly string[]) => () => ({
+  /** 那一个框：同「全部应用」那一个，时间点那一段六句照后端影响面印（几棵子树同一个时刻只数一次，BATCHDELETE 第 3 步），读不回来明说没能算出来。 */
+  const describeTime = (ids: readonly string[]) => (impact: BatchDeletionImpact | null) => ({
     title: "删除时间点",
-    message: batchDeleteMessage(currentWork, { chapters: [], timeNodes: ids, others: 0 }, 0),
+    message: batchDeleteMessage(currentWork, { chapters: [], timeNodes: ids, others: 0 }, impact),
   });
   const deletePicked = () => {
     if (timelineLocked || picked.length === 0) return;

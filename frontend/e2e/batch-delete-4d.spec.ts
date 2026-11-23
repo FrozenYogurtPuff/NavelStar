@@ -83,10 +83,14 @@ test("勾两个时间点（一个锁着）→ 一个框，数是这一次影响�
   const impactAsked = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/deletions/impact");
   await rail.getByRole("button", { name: "删除 2 项" }).click();
   const impact = (await (await impactAsked).json()) as { sections: { kind: string; impact: Record<string, number> }[] };
-  expect(impact.sections.find((one) => one.kind === "timePoint")).toBeDefined();
+  const counts = impact.sections.find((one) => one.kind === "timePoint")!.impact;
   const dialog = confirmDialog(page);
   await expect(dialog).toContainText("删除这 2 个时间点？");
   await expect(dialog).toContainText(`「${first.title}」、「${second.title}」`);
+  // 六句照这一次影响面回的数印（后端去重）。
+  await expect(dialog).toContainText(`${counts.planNodes} 个计划节点的对应时间会被清空`);
+  await expect(dialog).toContainText(`${counts.textRefs} 处对应正文的对应时间会被清空`);
+  await expect(dialog).toContainText(`${counts.snapshots} 张设定/关系卡在这几刻的快照会被删除`);
   await shoot(page, "2-时间轴-确认框.png");
 
   await dialog.getByRole("button", { name: "删除", exact: true }).click();
