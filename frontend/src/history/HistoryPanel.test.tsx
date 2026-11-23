@@ -2222,7 +2222,7 @@ describe("侧栏收着时那一条竖条（作者 11-21，单子 order-sidebar-s
   };
   /** 今天一份手动的；昨天一条删除（11:00）、一份自动的（10:30）、一份手动的（09:30）。 */
   function serve() {
-    service((call) => (new URL(call.url, "http://test").pathname.endsWith("/history/timeline") ? json(200, { entries: [gone] }) : null), [today, manual, auto]);
+    service((call) => (new URL(call.url, "http://test").pathname.endsWith("/history/timeline") ? json(200, { entries: [gone], nextBefore: null }) : null), [today, manual, auto]);
   }
 
   it("全书：「当前」一条（琥珀点、字「当」），每一天前面一道线，版本 / 删除各一条（历史 / 删除图标，字写时分），悬停「今天 00:40 · 凌晨那一版」；当前是「当前」", async () => {
@@ -2320,5 +2320,137 @@ describe("侧栏收着时那一条竖条（作者 11-21，单子 order-sidebar-s
     expect(panel().querySelector('[data-history-item="chapter:c3"]')).toHaveAttribute("aria-selected", "true");
     fireEvent.change(within(panel()).getByRole("textbox", { name: "搜索章节、设定卡、节点" }), { target: { value: "" } });
     expect(panel().querySelector('[data-history-item^="chapterOutline:"]')).not.toBeNull();
+  });
+});
+
+/**
+ * 删除记录「加载更早的记录」、搜索走后端 `q`（EXP-BATCH45 第 2 条前端那一半）。~~挂上时只取一次 500 条、`nextBefore` 没人用、搜索只在这 500 条里筛~~。
+ * 真后端 502 条那一条在 e2e `history-load-older.spec.ts`；这里桩回包，问翻页带的位置、失败那一句、搜回来的那一串、竖条、重读不缩回第一页。
+ */
+describe("删除记录：加载更早的记录、搜索走后端（EXP-BATCH45 第 2 条）", () => {
+  const deletionOf = (tombstoneId: string, title: string, when: string) => ({
+    type: "deletion",
+    at: when,
+    tombstoneId,
+    kind: "noteRemove",
+    title,
+    carried: [],
+    by: "author",
+    proposal: null,
+    restorable: true,
+    why: null,
+    restoredAt: null,
+    dependsOn: [],
+  });
+  const newest = deletionOf("d1", "第一页那张·雨夜", at(9, 29, 11, 0));
+  const second = deletionOf("d2", "第一页那张·名册", at(9, 29, 10, 50));
+  const oldest = deletionOf("d3", "最早那张·鹤顶红", at(9, 20, 9, 0));
+  const timelineCalls = (calls: { url: string }[]) =>
+    calls.filter((call) => new URL(call.url, "http://test").pathname.endsWith("/history/timeline")).map((call) => new URL(call.url, "http://test").searchParams);
+  /** 不搜：第一页两条（还有更早的），`before=cur-1` 那一页是最早那一条；搜「鹤顶红」：最早那一条。`older` 换掉第二页的回包。 */
+  function serveTimeline(older: () => Response = () => json(200, { entries: [oldest], nextBefore: null })) {
+    return service((call) => {
+      const url = new URL(call.url, "http://test");
+      if (!url.pathname.endsWith("/history/timeline")) return null;
+      if (url.searchParams.get("q") === "鹤顶红") return json(200, { entries: [oldest], nextBefore: null });
+      if (url.searchParams.get("before") === "cur-1") return older();
+      return json(200, { entries: [newest, second], nextBefore: "cur-1" });
+    });
+  }
+  const deletionIds = () => [...panel().querySelectorAll("[data-deletion-id]")].map((one) => one.getAttribute("data-deletion-id"));
+  const loadOlder = () => within(panel()).queryByRole("button", { name: "加载更早的记录" });
+
+  it("还有更早的：列表最下面「加载更早的记录」，点了带上一页的 nextBefore 接着取、接在后面；没有更早的了那一颗就没了", async () => {
+    const calls = serveTimeline();
+    open();
+    await loaded();
+    await waitFor(() => expect(deletionIds()).toEqual(["d1", "d2"]));
+    expect(loadOlder()).not.toBeNull();
+    expect(timelineCalls(calls).map((params) => [params.get("show"), params.get("limit"), params.get("before")])).toEqual([["deleted", "500", null]]);
+
+    fireEvent.click(loadOlder()!);
+    await waitFor(() => expect(deletionIds()).toEqual(["d1", "d2", "d3"]));
+    expect(timelineCalls(calls).map((params) => params.get("before"))).toEqual([null, "cur-1"]);
+    expect(loadOlder()).toBeNull();
+  });
+
+  it("「加载更早的记录」没读成：上面说一句为什么，那一颗还在，再点就是重试", async () => {
+    let fail = true;
+    serveTimeline(() => (fail ? json(500, { error: "boom", detail: "读不出来。" }) : json(200, { entries: [oldest], nextBefore: null })));
+    open();
+    await loaded();
+    await waitFor(() => expect(loadOlder()).not.toBeNull());
+    fireEvent.click(loadOlder()!);
+    expect(await within(panel()).findByText(/^加载更早的记录失败：/)).toBeInTheDocument();
+    expect(deletionIds()).toEqual(["d1", "d2"]);
+    expect(loadOlder()).toBeEnabled();
+
+    fail = false;
+    fireEvent.click(loadOlder()!);
+    await waitFor(() => expect(deletionIds()).toEqual(["d1", "d2", "d3"]));
+    expect(within(panel()).queryByText(/^加载更早的记录失败：/)).toBeNull();
+  });
+
+  it("搜索框有字：停一下带 q 去后端搜，搜得到第一页里没有的更早那一条；清空回到不搜的那几页（「加载更早的记录」还在）", async () => {
+    const calls = serveTimeline();
+    open();
+    await loaded();
+    await waitFor(() => expect(deletionIds()).toEqual(["d1", "d2"]));
+
+    fireEvent.change(within(panel()).getByRole("searchbox"), { target: { value: " 鹤顶红 " } });
+    await waitFor(() => expect(deletionIds()).toEqual(["d3"]));
+    expect(timelineCalls(calls).map((params) => params.get("q"))).toEqual([null, "鹤顶红"]);
+    expect(loadOlder()).toBeNull();
+
+    fireEvent.change(within(panel()).getByRole("searchbox"), { target: { value: "" } });
+    expect(deletionIds()).toEqual(["d1", "d2"]);
+    expect(loadOlder()).not.toBeNull();
+  });
+
+  it("搜着、后端那一串还没回来：先说「正在搜索…」，不抢先说「没有找到」；回来了真没有才说", async () => {
+    serveTimeline();
+    open();
+    await loaded();
+    await waitFor(() => expect(deletionIds()).toEqual(["d1", "d2"]));
+    fireEvent.change(within(panel()).getByRole("searchbox"), { target: { value: "无此名" } });
+    expect(panel().querySelector("[data-history-empty]")).toHaveTextContent("正在搜索…");
+    await waitFor(() => expect(panel().querySelector("[data-history-empty]")).toHaveTextContent("没有找到「无此名」。"));
+  });
+
+  it("重读（存了一份以后）：不缩回第一页，加载过的那几页照样在", async () => {
+    const calls = serveTimeline();
+    open();
+    await loaded();
+    await waitFor(() => expect(loadOlder()).not.toBeNull());
+    fireEvent.click(loadOlder()!);
+    await waitFor(() => expect(deletionIds()).toEqual(["d1", "d2", "d3"]));
+
+    fireEvent.click(headerSave());
+    fireEvent.submit((nameBox() as HTMLInputElement).form as HTMLFormElement);
+    expect(await within(panel()).findByRole("status")).toHaveTextContent("已保存。");
+    await waitFor(() => expect(timelineCalls(calls).map((params) => params.get("before"))).toEqual([null, "cur-1", null, "cur-1"]));
+    expect(deletionIds()).toEqual(["d1", "d2", "d3"]);
+  });
+
+  it("收起以后的竖条读不搜的那一串：加载更早以后跟着多出来；框里留着字收起，竖条照样全量", async () => {
+    serveTimeline();
+    const renderStrip = (strip: StripList | null) => <ListStripView list={strip} />;
+    const Page = ({ collapsed }: { collapsed: boolean }) => (
+      <div data-testid="history-page">
+        <ListColumn head={<div />} collapsed={collapsed} renderStrip={renderStrip}>
+          <HistoryPage onRestored={() => {}} chapterText={() => "现在的正文。"} onChapterRestored={() => {}} />
+        </ListColumn>
+      </div>
+    );
+    const stripDeletions = () =>
+      [...document.querySelectorAll<HTMLElement>("[data-strip-item]")].map((one) => one.dataset.stripItem ?? "").filter((key) => key.startsWith("deletion:"));
+    const view = render(<Page collapsed={false} />);
+    await loaded();
+    await waitFor(() => expect(loadOlder()).not.toBeNull());
+    fireEvent.click(loadOlder()!);
+    await waitFor(() => expect(deletionIds()).toEqual(["d1", "d2", "d3"]));
+    fireEvent.change(within(panel()).getByRole("searchbox"), { target: { value: "雨夜" } });
+    view.rerender(<Page collapsed />);
+    expect(stripDeletions()).toEqual(["deletion:d1", "deletion:d2", "deletion:d3"]);
   });
 });

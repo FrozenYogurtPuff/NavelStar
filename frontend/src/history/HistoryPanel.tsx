@@ -32,12 +32,11 @@ import {
 import { UNDO_CONFIRM } from "../agent/ChangeListPanel";
 import { askBlockedNow, useAskBlocked } from "../agent/roundRunning";
 import { DeletionDetail, DeletionRow } from "./DeletionTimeline";
+import { useDeletionFeed, type DeletionFeed } from "./deletionFeed";
 import {
   NO_DELETIONS,
   TIMELINE_SEARCH_PLACEHOLDER,
-  deletionMatches,
   deletionTitle,
-  fetchDeletions,
   mergeTimeline,
   RESTORE_FAILED,
   restoredLine,
@@ -257,6 +256,25 @@ function Row({
       </span>
       {/* 摘要还没回来（刚存下、当场插进来的那一行）就先不画——编一句「没有差别」是假话。 */}
       <SummaryText line={version.summary === null ? null : summaryLine(version.summary)} />
+    </div>
+  );
+}
+
+/**
+ * 列表最下面「加载更早的记录」（EXP-BATCH45 第 2 条）：列着的那一串删除条目还有更早的（`nextBefore`）才有。点了接着往下取一页，读着时按不下去、写「正在加载…」；
+ * 没读成，上面说一句为什么，这一颗还在，再点就是重试。文案照常见软件（preamble）。
+ */
+function LoadOlder({ feed, onLoad }: { feed: DeletionFeed; onLoad: () => void }) {
+  return (
+    <div data-history-load-older="" className="px-4 pt-3">
+      {feed.failure !== null && (
+        <p role="status" className="mb-2 rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[12px] leading-5 text-(color:--c-9a5a00)">
+          {failedLine("加载更早的记录失败：", reasonOf(feed.failure))}
+        </p>
+      )}
+      <button type="button" disabled={feed.loading} aria-busy={feed.loading || undefined} onClick={onLoad} className={`w-full ${COMPACT_TAKE_BACK}`}>
+        {feed.loading ? "正在加载…" : "加载更早的记录"}
+      </button>
     </div>
   );
 }
@@ -899,10 +917,15 @@ export function HistoryPage({
   const [mode, setMode] = useRemembered<"book" | "item">("history:mode", tabItem !== null ? "item" : "book");
   /** 筛选（单 31 第一步：全部 / 手动保存 / 删除；~~另有「本章」~~——作者 11-15：看一章去单项里点那一章）。「删除」那一档存档一份不列。 */
   const [filter, setFilter] = useRemembered<PanelFilter>("history:filter", "all");
-  /** 时间线上的删除条目（`GET /history/timeline?show=deleted`，`timeline.ts`）；没读回来是 `null`。 */
-  const [deletions, setDeletions] = useState<Fetched<TimelineDeletion[]> | null>(null);
   /** 按名字搜（存档的名字、删除的名字和连带删掉的名字）。 */
   const [query, setQuery] = useRemembered("history:query", "");
+  /** 「全部」「删除」两档列删除条目，「手动保存」那一档不列。 */
+  const listsDeletions = filter === "all" || filter === "deleted";
+  /**
+   * 时间线上的删除条目（`GET /history/timeline?show=deleted`，`deletionFeed.ts`）：一页一页接着读，最下面「加载更早的记录」；框里有字时带 `q` 去后端搜
+   * （EXP-BATCH45 第 2 条，~~只读一次 500 条、只在这 500 条里筛~~）。不列删除条目的那一档不去后端搜。
+   */
+  const deletionFeed = useDeletionFeed(listsDeletions ? query.trim() : "");
   /** 选中的那一条删除（墓碑 id）；选中存档 / 「当前」时是 `null`。 */
   const [pickedDeletion, setPickedDeletion] = useRemembered<string | null>("history:deletion", null);
   // 时间线上那一条删除的「撤回删除」：回答中 / 全自动在跑时按不下去那一句里的动作（单 copy-pass B 段，~~拿回~~）。
@@ -991,15 +1014,13 @@ export function HistoryPage({
     setCurrent(await fetchHistoryCurrent());
   }, []);
 
-  const reloadDeletions = useCallback(async () => {
-    setDeletions(await fetchDeletions());
-  }, []);
+  /** 删除条目重读（读到不少于已经加载的条数）。挂上时那一次第一页 `useDeletionFeed` 自己读。 */
+  const reloadDeletions = deletionFeed.reload;
 
   useEffect(() => {
     void reload();
     void reloadCurrent();
-    void reloadDeletions();
-  }, [reload, reloadCurrent, reloadDeletions]);
+  }, [reload, reloadCurrent]);
 
   // ~~打开时焦点进列表，关掉时还给打开它的那颗按钮（同 `SettingsModal`）~~——历史是一页，不抢焦点、也没有「关掉」那一下；点一下列表就能 ↑ / ↓ 走。
 
@@ -1010,11 +1031,12 @@ export function HistoryPage({
     filter === "deleted" || view.state !== "ready"
       ? []
       : view.sections.flatMap((section) => section.rows).filter((row) => needle === "" || versionTitle(row).includes(needle));
-  const deletionList = deletions !== null && deletions.ok ? deletions.value : [];
-  /** 列出来的删除条目：「全部」「删除」两档里有，「手动保存」「本章」里没有；搜的词照样筛。删除条目不过期，一条都不按日子筛。 */
-  const shownDeletions = filter === "all" || filter === "deleted" ? deletionList.filter((entry) => deletionMatches(entry, needle)) : [];
+  /** 列出来的删除条目：「全部」「删除」两档里有，「手动保存」里没有；搜的词照样筛（有字时是后端搜回来的）。删除条目不过期，一条都不按日子筛。 */
+  const shownDeletions = listsDeletions ? deletionFeed.shown : [];
   const timeline = mergeTimeline(rows, shownDeletions, now);
-  const pickedEntry = pickedDeletion === null ? null : (deletionList.find((entry) => entry.tombstoneId === pickedDeletion) ?? null);
+  /** 列着的那一串删除条目（搜着、新的还没回来时是 `null`）：「加载更早的记录」和「读取删除记录失败」都说的是它。 */
+  const deletionsListed = listsDeletions ? deletionFeed.listed : null;
+  const pickedEntry = pickedDeletion === null ? null : (deletionFeed.known.find((entry) => entry.tombstoneId === pickedDeletion) ?? null);
   /** 选中的那一份此刻不在列表里（筛掉了、被自动清理掉了、还没读回来）：当作「当前」。 */
   const selected = rows.find((row) => row.id === selectedId) ?? null;
   const allRows = load !== null && load.ok ? load.value : [];
@@ -1532,7 +1554,8 @@ export function HistoryPage({
       items.push({ key: "book:current", dot: "var(--c-c59a62)", mark: "当", title: "当前", current: bookCurrent === "book:current" });
       const listed = historyListView(load, now, filter === "deleted" ? "all" : filter, null);
       const versions = filter === "deleted" || listed.state !== "ready" ? [] : listed.sections.flatMap((section) => section.rows);
-      const gone = filter === "all" || filter === "deleted" ? (deletions !== null && deletions.ok ? deletions.value : []) : [];
+      // 竖条读不搜的那一串（框里留着字收起，竖条照样全量）；「加载更早的记录」以后跟着多出来。
+      const gone = listsDeletions ? (deletionFeed.browse.entries ?? []) : [];
       for (const section of mergeTimeline(versions, gone, now)) {
         section.items.forEach((entry, at) => {
           if (entry.type === "version") {
@@ -1567,7 +1590,7 @@ export function HistoryPage({
       }
     }
     return { label: "历史", items, pick: stripPick };
-  }, [inStrip, mode, bookCurrent, load, now, filter, deletions, work, itemCurrent, stripPick]);
+  }, [inStrip, mode, bookCurrent, load, now, filter, listsDeletions, deletionFeed.browse, work, itemCurrent, stripPick]);
 
   const currentDetail = (
     <>
@@ -1789,13 +1812,25 @@ export function HistoryPage({
             )}
             {timeline.length === 0 && (view.state === "empty" || view.state === "ready") && (
               <p data-history-empty="" className="px-4 py-6 text-center text-[13px] leading-6 text-(color:--c-a1968b)">
-                {needle !== "" ? `没有找到「${needle}」。` : filter === "deleted" ? NO_DELETIONS : view.state === "empty" ? view.message : NO_DELETIONS}
+                {/* 搜着、后端那一串还没回来：先不说「没有找到」——更早的那几条可能就在路上（EXP-BATCH45 第 2 条）。 */}
+                {needle !== "" && listsDeletions && (deletionsListed === null || (deletionsListed.entries === null && deletionsListed.failure === null))
+                  ? "正在搜索…"
+                  : needle !== ""
+                    ? `没有找到「${needle}」。`
+                    : filter === "deleted"
+                      ? NO_DELETIONS
+                      : view.state === "empty"
+                        ? view.message
+                        : NO_DELETIONS}
               </p>
             )}
-            {deletions !== null && !deletions.ok && (filter === "all" || filter === "deleted") && (
+            {deletionsListed !== null && deletionsListed.entries === null && deletionsListed.failure !== null && (
               <p className="mx-4 mt-2 rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[12px] leading-5 text-(color:--c-9a5a00)">
-                {failedLine("读取删除记录失败：", reasonOf(deletions.failure))}
+                {failedLine("读取删除记录失败：", reasonOf(deletionsListed.failure))}
               </p>
+            )}
+            {deletionsListed !== null && deletionsListed.entries !== null && deletionsListed.nextBefore !== null && (
+              <LoadOlder feed={deletionsListed} onLoad={deletionFeed.loadMore} />
             )}
             {(view.state === "ready" || view.state === "empty") && (
               <p data-retention-note className="px-4 pt-4 text-[11px] leading-5 text-(color:--c-a0958a)">
