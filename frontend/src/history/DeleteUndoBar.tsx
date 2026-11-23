@@ -9,6 +9,7 @@ import { useCollabDockRoot } from "../variants/collabDockRoot";
 import { useWorldUndo } from "../variants/worldUndo";
 import { actionFailedLine } from "./versions";
 import {
+  batchUndoFailedLine,
   DELETE_UNDO_DISMISS_MS,
   dropDeleteUndo,
   entryDeletedLine,
@@ -106,8 +107,7 @@ export function DeleteUndoBar() {
       const back = await restoreDeletionBatch(id);
       if (!back.ok) {
         setBusy(false);
-        const which = back.itemTitle !== null && back.itemTitle !== "" ? `撤回删除失败（「${back.itemTitle}」）：` : UNDO_FAILED;
-        setNote(actionFailedLine(which, back.failure), true);
+        setNote(batchUndoFailedLine(back), true);
         return;
       }
     } else {
