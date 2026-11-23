@@ -83,7 +83,8 @@ type ListBlock = { kind: "list"; ordered: boolean; start: number; items: ListIte
 
 type Block =
   | { kind: "heading"; level: Level; text: string }
-  | { kind: "code"; lang: string; lines: string[] }
+  /** `closed`：收尾那道栅栏在不在（认不认 Markdown 只认合上的那种，`markdownDetect.ts`）。画法不看它。 */
+  | { kind: "code"; lang: string; lines: string[]; closed: boolean }
   | { kind: "quote"; lines: string[] }
   | ListBlock
   | { kind: "table"; aligns: Align[]; head: string[]; rows: string[][] }
@@ -373,8 +374,9 @@ function parse(source: string): Block[] {
       }
       // 没有收尾那道栅栏也照样成块：半截的围栏是 agent 写了一半，把它后面所有的
       // 字当代码显示，总比整段消失强。收尾在的时候把它吃掉。
-      if (i < lines.length) i += 1;
-      blocks.push({ kind: "code", lang: fence[1].trim(), lines: body });
+      const closed = i < lines.length;
+      if (closed) i += 1;
+      blocks.push({ kind: "code", lang: fence[1].trim(), lines: body, closed });
       continue;
     }
 
@@ -543,6 +545,19 @@ function delSpan(text: string, i: number): Span | null {
 }
 
 /**
+ * 行内那一遍认哪几样（MDFIELDS，作者 11-22：参考资料 / 笔记 / 设定卡描述认出是 Markdown 就按 Markdown 画）。
+ *
+ * - `breaks`：认不认 `<br>`。协作回答哪里都认；那三格只在**表格格子里**认（模型在格子里换行只能这么写，格子外面要换行直接回车），
+ *   别处的 `<br>` 照原样显示——那三格是作者的字，「原始 HTML 不画」（单子口径 2）。
+ * - `refs`：普通字里的「第N章第a—b段」挂不挂成跳到正文的链接（`ParagraphRefText`）。只在协作回答里挂：那三格单子说的是「按 Markdown
+ *   显示」，没说要链接，而且平时点那一格是要改字。
+ */
+type InlineMode = { readonly breaks: boolean; readonly refs: boolean };
+const ANSWER: InlineMode = { breaks: true, refs: true };
+const FIELD_TEXT: InlineMode = { breaks: false, refs: false };
+const FIELD_CELL: InlineMode = { breaks: true, refs: false };
+
+/**
  * 一段文字里的行内标记。
  *
  * 顺序是承重的：**先转义**（`\*` 后面那颗星不是标记），**再代码**（`` `**x**` `` 里的
@@ -552,7 +567,7 @@ function delSpan(text: string, i: number): Span | null {
  * 每一步只在**完整配对**时才吃字符；配不上就把当前这一个字符原样推进缓冲区往下
  * 走。所以「半截 `**`」自动就是逐字显示——不是特判出来的，是这套走法的结果。
  */
-function inline(text: string): ReactNode[] {
+function inline(text: string, mode: InlineMode = ANSWER): ReactNode[] {
   const out: ReactNode[] = [];
   let buffer = "";
   let i = 0;
@@ -564,7 +579,7 @@ function inline(text: string): ReactNode[] {
         交过去，别的照旧原样出字；认不出、章不在书里、没挂 `ParagraphLinkHost` 的时候它也是原样出字——一个字符都不动，同这一份的承诺。行内代码、
         链接的网址不走这里，所以那里面的不认。
       */
-      out.push(mayHoldParagraphRef(buffer) ? <ParagraphRefText key={key++} text={buffer} /> : buffer);
+      out.push(mode.refs && mayHoldParagraphRef(buffer) ? <ParagraphRefText key={key++} text={buffer} /> : buffer);
       buffer = "";
     }
   };
@@ -592,7 +607,7 @@ function inline(text: string): ReactNode[] {
       continue;
     }
 
-    const lineBreak = BREAK.exec(rest);
+    const lineBreak = mode.breaks ? BREAK.exec(rest) : null;
     if (lineBreak !== null) {
       flush();
       out.push(<br key={key++} />);
@@ -618,7 +633,7 @@ function inline(text: string): ReactNode[] {
     const del = rest.startsWith("~~") ? delSpan(text, i) : null;
     if (del !== null) {
       flush();
-      out.push(<del key={key++}>{inline(text.slice(...del.inner))}</del>);
+      out.push(<del key={key++}>{inline(text.slice(...del.inner), mode)}</del>);
       i = del.end;
       continue;
     }
@@ -628,7 +643,7 @@ function inline(text: string): ReactNode[] {
       flush();
       out.push(
         <strong key={key++} className="font-medium text-(color:--c-3f4844)">
-          {inline(text.slice(...strong.inner))}
+          {inline(text.slice(...strong.inner), mode)}
         </strong>,
       );
       i = strong.end;
@@ -640,7 +655,7 @@ function inline(text: string): ReactNode[] {
       flush();
       out.push(
         <em key={key++} className="italic">
-          {inline(text.slice(...em.inner))}
+          {inline(text.slice(...em.inner), mode)}
         </em>,
       );
       i = em.end;
@@ -680,7 +695,8 @@ const HEADING_CLASS: Record<Level, string> = {
 /** 套几层用什么点：最外层实心圆，往里空心圆、方块（同浏览器默认，只是这里每层都写明）。 */
 const BULLET_STYLE = ["list-disc", "list-[circle]", "list-[square]"] as const;
 
-function renderList(list: ListBlock, depth: number, key: number): ReactNode {
+function renderList(list: ListBlock, depth: number, key: number, field = false): ReactNode {
+  const mode = field ? FIELD_TEXT : ANSWER;
   const items = list.items.map((item, index) => (
     <li
       key={index}
@@ -698,12 +714,12 @@ function renderList(list: ListBlock, depth: number, key: number): ReactNode {
       )}
       {item.parts.map((part, at) =>
         part.kind === "list" ? (
-          renderList(part.list, depth + 1, at)
+          renderList(part.list, depth + 1, at, field)
         ) : at === 0 ? (
-          <span key={at}>{inline(part.text)}</span>
+          <span key={at}>{inline(part.text, mode)}</span>
         ) : (
           <div key={at} className="mt-1">
-            {inline(part.text)}
+            {inline(part.text, mode)}
           </div>
         ),
       )}
@@ -730,6 +746,22 @@ const ALIGN_STYLE: Record<Exclude<Align, null>, CSSProperties> = {
   right: { textAlign: "right" },
 };
 
+/** 表格一格的框、格子里那一块的宽（至少 5 个字、最多 16 个字，见 `renderTable` 头上）。按块比那一份画表格也用它（`markdownDiff.tsx`）。 */
+export const TABLE_CELL = "border border-(color:--c-cdbfb0) px-2 py-1 align-top";
+export const TABLE_CELL_BODY = "min-w-[5em] max-w-[16em] break-words";
+/**
+ * 那三格里的表格（`MarkdownField`）：字号同回答里小一档，**行距跟着那一页走**（`leading-[1.6]`，不写死 20px）——资料正文是 19px，写死
+ * `leading-5` 一行字挤得上下贴着。
+ */
+export const FIELD_TABLE = "border-collapse text-[0.92em] leading-[1.6]";
+/** 引用块（同回答里那一份）。 */
+export const QUOTE_CLASS = "mt-1.5 whitespace-pre-wrap border-l-2 border-(color:--c-ded5ca) pl-2 text-(color:--c-a0958a)";
+const CODE_PRE = "overflow-x-auto rounded-lg bg-(color:--c-f2ede6) p-2 font-mono text-[0.92em] text-(color:--c-75695f)";
+/** 那三格里的围栏代码：行距跟着那一页走（同 `FIELD_TABLE`）。 */
+export const FIELD_CODE = `${CODE_PRE} leading-[1.6]`;
+/** 那三格里的一段：段与段之间的空由外面那一层给（`MarkdownField` 的 `fieldBlockGap`），这里不另加。 */
+const FIELD_PARA = "whitespace-pre-wrap";
+
 /**
  * 表格。侧栏最窄 260px，6 列挤进去每格不到两个字——所以**表格在自己的容器里横着滚**，页面
  * 不滚：外面那一层 `overflow-x-auto` 就够。~~再加 `contain: inline-size` + `max-w-full`，
@@ -740,10 +772,10 @@ const ALIGN_STYLE: Record<Exclude<Align, null>, CSSProperties> = {
  * 折行。字号小一档（同行内代码），表头一层底色。边框比引用块那条线深一档：浮窗半透明压在上面时
  * 还看得清（`.tmp/collab-markdown/3-…` 那张截图）。
  */
-function renderTable(block: Extract<Block, { kind: "table" }>, key: number): ReactNode {
-  const cell = "border border-(color:--c-cdbfb0) px-2 py-1 align-top";
+function renderTable(block: Extract<Block, { kind: "table" }>, key: number, field = false): ReactNode {
+  const cell = TABLE_CELL;
   const body = (text: string) => (
-    <div className="min-w-[5em] max-w-[16em] break-words">{inline(text.replace(/\\\|/g, "|"))}</div>
+    <div className={TABLE_CELL_BODY}>{inline(text.replace(/\\\|/g, "|"), field ? FIELD_CELL : ANSWER)}</div>
   );
   const align = (column: number) => {
     const one = block.aligns[column];
@@ -751,7 +783,7 @@ function renderTable(block: Extract<Block, { kind: "table" }>, key: number): Rea
   };
   return (
     <div key={key} className="mt-1.5 overflow-x-auto">
-      <table className="border-collapse text-[0.92em] leading-5">
+      <table className={field ? FIELD_TABLE : "border-collapse text-[0.92em] leading-5"}>
         <thead>
           <tr>
             {block.head.map((text, column) => (
@@ -781,12 +813,13 @@ function renderTable(block: Extract<Block, { kind: "table" }>, key: number): Rea
   );
 }
 
-function renderBlock(block: Block, key: number): ReactNode {
+function renderBlock(block: Block, key: number, field = false): ReactNode {
+  const mode = field ? FIELD_TEXT : ANSWER;
   if (block.kind === "heading") {
     const Tag = HEADING_TAG[block.level];
     return (
       <Tag key={key} className={HEADING_CLASS[block.level]}>
-        {inline(block.text)}
+        {inline(block.text, mode)}
       </Tag>
     );
   }
@@ -800,7 +833,7 @@ function renderBlock(block: Block, key: number): ReactNode {
         {block.lang !== "" && (
           <div className="text-[0.9em] text-(color:--c-a0958a)">{block.lang}</div>
         )}
-        <pre className="overflow-x-auto rounded-lg bg-(color:--c-f2ede6) p-2 font-mono text-[0.92em] leading-5 text-(color:--c-75695f)">
+        <pre className={field ? FIELD_CODE : `${CODE_PRE} leading-5`}>
           {block.lines.join("\n")}
         </pre>
       </div>
@@ -808,22 +841,19 @@ function renderBlock(block: Block, key: number): ReactNode {
   }
   if (block.kind === "quote") {
     return (
-      <blockquote
-        key={key}
-        className="mt-1.5 whitespace-pre-wrap border-l-2 border-(color:--c-ded5ca) pl-2 text-(color:--c-a0958a)"
-      >
-        {inline(block.lines.join("\n"))}
+      <blockquote key={key} className={QUOTE_CLASS}>
+        {inline(block.lines.join("\n"), mode)}
       </blockquote>
     );
   }
-  if (block.kind === "list") return renderList(block, 0, key);
-  if (block.kind === "table") return renderTable(block, key);
+  if (block.kind === "list") return renderList(block, 0, key, field);
+  if (block.kind === "table") return renderTable(block, key, field);
   if (block.kind === "rule") {
     return <hr key={key} className="my-2 border-t border-(color:--c-ece5dc)" />;
   }
   return (
-    <p key={key} className="mt-1 whitespace-pre-wrap">
-      {inline(block.lines.join("\n"))}
+    <p key={key} className={field ? FIELD_PARA : "mt-1 whitespace-pre-wrap"}>
+      {inline(block.lines.join("\n"), mode)}
     </p>
   );
 }
@@ -890,7 +920,7 @@ function listPlain(list: ListBlock, depth: number): string[] {
 }
 
 /** 一段字里的行内标记吃掉以后剩下的字。次序、配对规矩同 `inline`（那里写了为什么是这个次序）。 */
-function inlinePlain(text: string): string {
+function inlinePlain(text: string, breaks = true): string {
   let out = "";
   let i = 0;
   while (i < text.length) {
@@ -906,7 +936,7 @@ function inlinePlain(text: string): string {
       i += code[0].length;
       continue;
     }
-    const lineBreak = BREAK.exec(rest);
+    const lineBreak = breaks ? BREAK.exec(rest) : null;
     if (lineBreak !== null) {
       out += "\n";
       i += lineBreak[0].length;
@@ -923,7 +953,7 @@ function inlinePlain(text: string): string {
       (rest.startsWith("**") ? strongSpan(text, i) : null) ??
       (text[i] === "*" ? emSpan(text, i) : null);
     if (span !== null) {
-      out += inlinePlain(text.slice(...span.inner));
+      out += inlinePlain(text.slice(...span.inner), breaks);
       i = span.end;
       continue;
     }
@@ -932,3 +962,67 @@ function inlinePlain(text: string): string {
   }
   return out;
 }
+
+/* ==========================================================================
+ * 参考资料正文 / 笔记正文 / 设定卡描述（MDFIELDS，作者 11-22）
+ * ========================================================================== */
+
+/** 解析出来的一块（认法 `markdownDetect.ts`、按块比 `markdownDiff.tsx` 拿它）。 */
+export type MarkdownBlock = Block;
+export type MarkdownListBlock = ListBlock;
+export type MarkdownListItem = ListItem;
+export type MarkdownLevel = Level;
+
+/** 同 `Markdown` 画的那一份解析：认法、按块比和画法看到的是同一串块，认出一张表就画得出那一张表。 */
+export function markdownBlocks(source: string): MarkdownBlock[] {
+  return parse(source);
+}
+
+/** 标题那一级落在哪个标签、什么样子（同 `renderBlock`）：按块比那一份画改了字的标题用。 */
+export function headingLook(level: Level): { tag: "h4" | "h5" | "h6"; className: string } {
+  return { tag: HEADING_TAG[level], className: HEADING_CLASS[level] };
+}
+
+/**
+ * 那三格里一截字画出来以后的纯文字（按块比在改了的那一块里逐字标，比的是这一份，不是带星号的原文）。`inCell`：表格格子里，`<br>` 算换行；
+ * 别处的 `<br>` 照原样是字（同画法）。
+ */
+export function fieldInlinePlain(text: string, inCell: boolean): string {
+  return inlinePlain(inCell ? text.replace(/\\\|/g, "|") : text, inCell);
+}
+
+/** 那三格里一截字的行内标记画出来（`inCell`：表格格子里，认 `<br>`）。按块比那一份画没改的列表项、表格格子用。 */
+export function renderFieldInline(text: string, inCell: boolean): ReactNode[] {
+  return inline(inCell ? text.replace(/\\\|/g, "|") : text, inCell ? FIELD_CELL : FIELD_TEXT);
+}
+
+/** 那三格里一块画成什么（同 `MarkdownField` 里那一块）：按块比那一份没改的块原样画。 */
+export function renderFieldBlock(block: MarkdownBlock, key: number): ReactNode {
+  return renderBlock(block, key, true);
+}
+
+/** 块与块之间空多少（那三格）：标题上面多空一点，同正文里另起一节。块里面自己那一层的上边距不要（`[&>*]:mt-0`），空只由这里给。 */
+export function fieldBlockGap(block: MarkdownBlock, first: boolean): string {
+  if (first) return "[&>*]:mt-0";
+  return `${block.kind === "heading" ? "mt-[1em]" : "mt-[0.6em]"} [&>*]:mt-0`;
+}
+
+/**
+ * 参考资料正文、笔记正文、设定卡描述认出是 Markdown 时那一格的样子（作者 11-22；单子 order-markdown-fields 口径 2）。
+ *
+ * - **同一份解析、同一套画法**（同 `Markdown`），只差两样（`InlineMode`）：`<br>` 只在表格格子里认，别处原样；不挂段落链接。
+ * - 字号、行距、字体、颜色**由外面那一格给**（每一页原来那个框的样子），这里只管块的样子。
+ * - 存的、发给 AI 的都是原文：这里只读 `text`，没有任何写入口。
+ */
+export const MarkdownField = memo(function MarkdownField({ text }: { text: string }) {
+  const blocks = useMemo(
+    () =>
+      parse(text).map((block, index) => (
+        <div key={index} data-md-block={block.kind} className={fieldBlockGap(block, index === 0)}>
+          {renderBlock(block, index, true)}
+        </div>
+      )),
+    [text],
+  );
+  return <>{blocks}</>;
+});
