@@ -46,12 +46,33 @@ describe("时间线上的删除条目", () => {
     const snapshot = { type: "snapshot", at: "2026-11-11T09:00:00Z", version: {} };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ entries: [snapshot, deletion(), { type: "deletion" }], nextBefore: null }), { status: 200, headers: { "content-type": "application/json" } })));
     const got = await fetchDeletions();
-    expect(got.ok && got.value.map((one) => one.tombstoneId)).toEqual(["t1"]);
+    expect(got.ok && got.value.entries.map((one) => one.tombstoneId)).toEqual(["t1"]);
+    expect(got.ok && got.value.nextBefore).toBeNull();
     const url = String((fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls[0][0]);
     expect(url).toContain("/history/timeline?show=deleted");
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } })));
     const bad = await fetchDeletions();
     expect(bad.ok).toBe(false);
+    // 合同里 `nextBefore` 一定在（字串或 null）；缺了就是形状不对，不当成「没有更早的了」。
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ entries: [] }), { status: 200, headers: { "content-type": "application/json" } })));
+    expect((await fetchDeletions()).ok).toBe(false);
+  });
+
+  it("往下接着取、按名字搜：before 原样带回、q 去掉两头空格才带，空词不带（EXP-BATCH45 第 2 条）", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: unknown) => {
+        urls.push(String(input));
+        return new Response(JSON.stringify({ entries: [deletion()], nextBefore: "cur sor/2" }), { status: 200, headers: { "content-type": "application/json" } });
+      }),
+    );
+    const page = await fetchDeletions({ q: "  青绫 ", before: "cur sor/1" });
+    expect(page.ok && page.value.nextBefore).toBe("cur sor/2");
+    await fetchDeletions({ q: "   " });
+    const params = urls.map((url) => new URL(url, "http://test").searchParams);
+    expect([params[0].get("show"), params[0].get("limit"), params[0].get("q"), params[0].get("before")]).toEqual(["deleted", "500", "青绫", "cur sor/1"]);
+    expect([params[1].has("q"), params[1].has("before")]).toEqual([false, false]);
   });
 
   it("名字、连带删掉的、谁删的；认不出的种类不编", () => {

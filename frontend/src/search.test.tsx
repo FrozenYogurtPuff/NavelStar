@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Shell } from "./App";
+import { SEARCH_DEBOUNCE_MS } from "./SearchLayer";
 import type { SearchHit, SearchHitKind, SearchResults } from "./api/writes";
 import { work } from "./fixture";
 import {
@@ -109,7 +110,7 @@ const json = (status: number, body: unknown) =>
  * 界面照样渲染得出来。同 `manuscriptExport.test.tsx` 那处的写法。抛之前记进 `stray`：
  * ~~按意思找那一条（`/api/search/semantic`）~~第 2f 步删了，它要是还在发，「只发按词找那一条」那一条问得到。
  */
-function stubSearch(reply: (query: string) => Response = (q) => json(200, found(q, HITS))) {
+function stubSearch(reply: (query: string) => Response | Promise<Response> = (q) => json(200, found(q, HITS))) {
   const calls: string[] = [];
   const stray: string[] = [];
   vi.stubGlobal(
@@ -703,5 +704,110 @@ describe("全书搜索 · 设定里的字（单 21 · B4）", () => {
     expect(row).toHaveTextContent("境界");
     expect(row).toHaveTextContent("◷ 初始");
     expect(row).not.toHaveTextContent("fieldValue");
+  });
+});
+
+/**
+ * 停一下再发、输入法拼着不发、旧结果点不进去（EXP-BATCH45 第 3 条前端那一半）。后端每搜一次（空词除外）都把整本书读一遍，一个字发一次
+ * 就是连敲几个字读几遍；新词的结果回来之前，列表里那一份是上一个词的，点下去会被送到和框里这个词无关的地方。
+ */
+describe("全书搜索 · 停一下再发、输入法、旧结果（EXP-BATCH45 第 3 条）", () => {
+  const box = () => screen.getByPlaceholderText("搜正文、计划、设定、参考资料");
+  /** 发出去的非空词，按先后。 */
+  const asked = (calls: string[]) =>
+    calls.map((url) => new URL(url, "http://localhost").searchParams.get("q") ?? "").filter((q) => q !== "");
+  /** 等过好几个停顿：该发的都发了。 */
+  const settle = () => new Promise((resolve) => setTimeout(resolve, SEARCH_DEBOUNCE_MS * 3));
+
+  it("连着敲三下只发最后那一个词；停下来以前一条都不发；删了又敲回问过的那个词，不再发", async () => {
+    const { calls } = stubSearch();
+    openSearch();
+    // 打开面板那一次空词照发、不等。
+    await waitFor(() => expect(calls).toContain("/api/search?q="));
+
+    typeQuery("青");
+    typeQuery("青绫");
+    typeQuery("青绫纸");
+    expect(asked(calls)).toEqual([]);
+    await screen.findByRole("list", { name: "搜索结果" });
+    await settle();
+    expect(asked(calls)).toEqual(["青绫纸"]);
+
+    typeQuery("青绫");
+    typeQuery("青绫纸");
+    await settle();
+    expect(asked(calls)).toEqual(["青绫纸"]);
+  });
+
+  it("输入法拼着的时候不发（框里是拼音字母），上屏以后发一次，发的是上屏的字", async () => {
+    const { calls } = stubSearch();
+    openSearch();
+    await waitFor(() => expect(calls).toContain("/api/search?q="));
+
+    fireEvent.compositionStart(box());
+    for (const letters of ["q", "qing", "qingl", "qinglin"]) fireEvent.change(box(), { target: { value: letters } });
+    await settle();
+    expect(asked(calls)).toEqual([]);
+
+    // 上屏：最后那一下 input 带着上屏的字，接着 compositionend。
+    fireEvent.change(box(), { target: { value: "青绫" } });
+    fireEvent.compositionEnd(box());
+    await screen.findByRole("list", { name: "搜索结果" });
+    await settle();
+    expect(asked(calls)).toEqual(["青绫"]);
+  });
+
+  it("词变了、新结果还没回来：旧的那一份变淡、点不进去（面板不关、不说「点不过去」）；新的回来就点得进去", async () => {
+    let release: (() => void) | null = null;
+    const { calls } = stubSearch((q) =>
+      q === "沈砚"
+        ? new Promise<Response>((resolve) => {
+            release = () => resolve(json(200, found(q, HITS)));
+          })
+        : json(200, found(q, HITS)),
+    );
+    openSearch();
+    typeQuery("青绫");
+    const fresh = await screen.findByRole("list", { name: "搜索结果" });
+    await waitFor(() => expect(fresh).not.toHaveAttribute("data-search-stale"));
+    expect(fresh).not.toHaveAttribute("inert");
+
+    typeQuery("沈砚");
+    const old = screen.getByRole("list", { name: "搜索结果" });
+    // 停着等发那一段：已经是旧的。
+    expect(old).toHaveAttribute("data-search-stale");
+    expect(old).toHaveAttribute("inert");
+    expect(old).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(within(old).getByRole("button", { name: HIT_LABELS[0] }));
+    expect(box()).toBeInTheDocument();
+    expect(screen.queryByText(SEARCH_STRANDED_NOTICE)).not.toBeInTheDocument();
+
+    // 请求在路上那一段：还是旧的、还是点不进去。
+    await waitFor(() => expect(asked(calls)).toEqual(["青绫", "沈砚"]));
+    fireEvent.click(within(screen.getByRole("list", { name: "搜索结果" })).getByRole("button", { name: HIT_LABELS[0] }));
+    expect(box()).toBeInTheDocument();
+    expect(screen.queryByText(SEARCH_STRANDED_NOTICE)).not.toBeInTheDocument();
+
+    // 新的回来：不再变淡，点下去就过去了（面板收起）。
+    act(() => release!());
+    const back = screen.getByRole("list", { name: "搜索结果" });
+    await waitFor(() => expect(back).not.toHaveAttribute("data-search-stale"));
+    expect(back).not.toHaveAttribute("inert");
+    fireEvent.click(within(back).getByRole("button", { name: HIT_LABELS[0] }));
+    expect(screen.queryByPlaceholderText("搜正文、计划、设定、参考资料")).not.toBeInTheDocument();
+  });
+
+  it("输入法拼着的时候，列表里那一份也算旧的：变淡、点不进去", async () => {
+    stubSearch();
+    openSearch();
+    typeQuery("青绫");
+    const list = await screen.findByRole("list", { name: "搜索结果" });
+    await waitFor(() => expect(list).not.toHaveAttribute("data-search-stale"));
+
+    fireEvent.compositionStart(box());
+    fireEvent.change(box(), { target: { value: "青绫s" } });
+    expect(screen.getByRole("list", { name: "搜索结果" })).toHaveAttribute("data-search-stale");
+    fireEvent.click(within(screen.getByRole("list", { name: "搜索结果" })).getByRole("button", { name: HIT_LABELS[0] }));
+    expect(box()).toBeInTheDocument();
   });
 });

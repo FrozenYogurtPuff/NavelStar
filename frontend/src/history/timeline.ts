@@ -33,16 +33,33 @@ function isDeletion(value: unknown): value is TimelineDeletion {
   );
 }
 
-/** 一页最多几条（合同 `limit` 最多 500）。删除条目不过期，攒多了再接「往前翻」。 */
-const PAGE = 500;
+/**
+ * 一页最多几条（合同 `limit` 最多 500）。删除条目不过期，更早的点列表最下面「加载更早的记录」接着往下取（EXP-BATCH45 第 2 条）。
+ * ~~只取一次 500 条、`nextBefore` 没人用~~：第 501 条起永远看不到，搜也只在这 500 条里搜。
+ */
+export const DELETION_PAGE = 500;
 
-/** 全部删除条目（新的在前）。`GET /history/timeline?show=deleted`。 */
-export async function fetchDeletions(): Promise<Fetched<TimelineDeletion[]>> {
-  const answered = await request(`/history/timeline?show=deleted&limit=${PAGE}`, "GET");
+/** 一页删除条目（新的在前）和往下接着取的位置（`nextBefore`，后端编的不透明字串，原样带回；`null` = 没有更早的了）。 */
+export type DeletionPage = { entries: TimelineDeletion[]; nextBefore: string | null };
+
+/**
+ * 删除条目一页。`GET /history/timeline?show=deleted`。
+ * - `q`：按名字搜（删了什么、连带删掉的名字，同 `deletionMatches`），后端在全部删除记录里搜，不只是已经读回来的那几页；
+ * - `before`：上一页的 `nextBefore`，接着往下取。
+ */
+export async function fetchDeletions(options: { q?: string; before?: string | null } = {}): Promise<Fetched<DeletionPage>> {
+  const params = new URLSearchParams({ show: "deleted", limit: String(DELETION_PAGE) });
+  const q = (options.q ?? "").trim();
+  if (q !== "") params.set("q", q);
+  if (options.before !== undefined && options.before !== null) params.set("before", options.before);
+  const answered = await request(`/history/timeline?${params.toString()}`, "GET");
   if (!answered.ok) return answered;
-  const entries = isObject(answered.payload) ? answered.payload.entries : undefined;
-  if (!Array.isArray(entries)) return { ok: false, failure: { kind: "invalid_response", detail: "时间线的响应形状不对。" } };
-  return { ok: true, value: entries.filter(isDeletion) };
+  const payload: Record<string, unknown> = isObject(answered.payload) ? answered.payload : {};
+  const { entries, nextBefore } = payload;
+  if (!Array.isArray(entries) || !(nextBefore === null || typeof nextBefore === "string")) {
+    return { ok: false, failure: { kind: "invalid_response", detail: "时间线的响应形状不对。" } };
+  }
+  return { ok: true, value: { entries: entries.filter(isDeletion), nextBefore } };
 }
 
 /** 墓碑那几种叫什么（合同 `tombstones.routes`）。认不出的不编，退到「内容」。 */
