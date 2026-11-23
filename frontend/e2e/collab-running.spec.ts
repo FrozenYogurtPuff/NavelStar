@@ -366,7 +366,13 @@ test("U2 · 回答中、全自动开着时在目录里点别的一行：开在�
   await expect(mineTab).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
   const mineId = await mineTab.getAttribute("data-tab-id");
   const backToMine = async () => {
-    await page.locator(`[role="tab"][data-tab-id="${mineId}"]`).click();
+    /*
+      从右组「⌄」切回它（~~直接点栏里那个标签~~）：右组缺省 400 宽画得下两个标签，作者 11-22 起放不下的不画、挪进「⌄ N」（单子 order-tab-overflow）。第二回点进
+      另一条以后右组是 [协作, 它, 另一条]、当前是另一条，它正好在「⌄」里（门槛 @64a21f5 红在这里）。「⌄」里每次都列着全部，画没画在栏里都这样切。
+    */
+    await page.locator('[data-tab-list="right"]').click();
+    await page.getByRole("menu", { name: "这一栏全部标签" }).locator(`[role="menuitem"][data-tab-id="${mineId}"]`).click();
+    await expect(page.locator(`[role="tab"][data-tab-id="${mineId}"]`)).toHaveAttribute("aria-selected", "true");
     // 那个标签答着时回过主页（「列表」）：从它的目录点回它自己那一条，就地回去（不另开标签）。
     const row = sidebar(page).locator(`[data-thread-row="${mine.threadId}"] > button`).first();
     if (await row.isVisible()) await row.click();

@@ -3538,3 +3538,7 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 后端（be-exp45）：①`load_work` connect 后 BEGIN、assemble 完 rollback（14 个 loader 全只读），一次读不再拼两个版本；②历史时间线 (at, 类型, id) 倒序 + 不透明游标（before / nextBefore 名不变，认不出回 422），同一毫秒跨页不漏不重，`GET /history` 无上限不分页（报告）；③搜索空词在 `load_work` 前返回、命中收到 limit+1 就停；④协作库索引 tool_call / context_snapshot / round_forced_skill / auto_step + round(thread_id, created_at) / mode_change(changed_at, id)，load_thread 每句 SELECT 无 SCAN，500 轮回读 303 → 48 ms，目录 58 → 2 ms / 117 → 2 ms。
   - 门槛：be worker-gate @fb35b6c PASS（pytest 5322、verify 8700、e2e 958）。刀 K1–K5 咬住（K4 原先红在造夹具那一步、报告更正，改 DROP INDEX IF EXISTS 后真咬）。
   - 合入：游离树合 main 05724a5（只差前端界面）出 0d33ee7，CONTROL `npm run verify` 过（vitest 8712、api:check）→ quiet-8000 → 备份 20261123-121812 → ff → w5:p9 重起 8000（/work 200、OpenAPI 179、books ALL_OK）；旧书开库时自动建索引。
+- **11-23 合入 `86a7322`（标签多了先变窄、再挪进「⌄ N」，标签栏不再横着滚，TABOVERFLOW）**：作者 11-22「页签多了之后，会出现滚动条……更多标签挪动到下拉菜单中吗」；看截图选「留三个字」「可以合」——只合、不出包、不推。只改前端。
+  - 前端（be 做，be-tab-overflow）：最窄 100（图标 + 三个字 + ×，`CHIP_MIN`）；放不下的不画、进「⌄ N」，当前那个一直在栏里；「⌄」菜单先列画着的、一道线下是没画的；拖动插在哪按这一组里排第几算（`tabDrag.ts` 的 `tabBarHit`，`data-tab-order`）。右组默认 400 宽时最窄只画得下 2 个（作者看过）。老 e2e 5 条照新口径改（tabs 开 20 个、tabs2-fixups G、dual-run、thread-title、collab-running U2）。
+  - 门槛：be worker-gate @86a7322 PASS（14:34:45 起：pytest 5322、verify 8722 + schema、e2e 964 ✘ 0）；第一遍 @64a21f5 红在 collab-running U2（点了进「⌄」那个），只改测试。刀 4 把咬住。
+  - 合入：ff；只动前端，8000、5174 都不用重启。
