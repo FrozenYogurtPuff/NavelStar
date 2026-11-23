@@ -33,16 +33,33 @@ function isDeletion(value: unknown): value is TimelineDeletion {
   );
 }
 
-/** 一页最多几条（合同 `limit` 最多 500）。删除条目不过期，攒多了再接「往前翻」。 */
-const PAGE = 500;
+/**
+ * 一页最多几条（合同 `limit` 最多 500）。删除条目不过期，更早的点列表最下面「加载更早的记录」接着往下取（EXP-BATCH45 第 2 条）。
+ * ~~只取一次 500 条、`nextBefore` 没人用~~：第 501 条起永远看不到，搜也只在这 500 条里搜。
+ */
+export const DELETION_PAGE = 500;
 
-/** 全部删除条目（新的在前）。`GET /history/timeline?show=deleted`。 */
-export async function fetchDeletions(): Promise<Fetched<TimelineDeletion[]>> {
-  const answered = await request(`/history/timeline?show=deleted&limit=${PAGE}`, "GET");
+/** 一页删除条目（新的在前）和往下接着取的位置（`nextBefore`，后端编的不透明字串，原样带回；`null` = 没有更早的了）。 */
+export type DeletionPage = { entries: TimelineDeletion[]; nextBefore: string | null };
+
+/**
+ * 删除条目一页。`GET /history/timeline?show=deleted`。
+ * - `q`：按名字搜（删了什么、连带删掉的名字，同 `deletionMatches`），后端在全部删除记录里搜，不只是已经读回来的那几页；
+ * - `before`：上一页的 `nextBefore`，接着往下取。
+ */
+export async function fetchDeletions(options: { q?: string; before?: string | null } = {}): Promise<Fetched<DeletionPage>> {
+  const params = new URLSearchParams({ show: "deleted", limit: String(DELETION_PAGE) });
+  const q = (options.q ?? "").trim();
+  if (q !== "") params.set("q", q);
+  if (options.before !== undefined && options.before !== null) params.set("before", options.before);
+  const answered = await request(`/history/timeline?${params.toString()}`, "GET");
   if (!answered.ok) return answered;
-  const entries = isObject(answered.payload) ? answered.payload.entries : undefined;
-  if (!Array.isArray(entries)) return { ok: false, failure: { kind: "invalid_response", detail: "时间线的响应形状不对。" } };
-  return { ok: true, value: entries.filter(isDeletion) };
+  const payload: Record<string, unknown> = isObject(answered.payload) ? answered.payload : {};
+  const { entries, nextBefore } = payload;
+  if (!Array.isArray(entries) || !(nextBefore === null || typeof nextBefore === "string")) {
+    return { ok: false, failure: { kind: "invalid_response", detail: "时间线的响应形状不对。" } };
+  }
+  return { ok: true, value: { entries: entries.filter(isDeletion), nextBefore } };
 }
 
 /** 墓碑那几种叫什么（合同 `tombstones.routes`）。认不出的不编，退到「内容」。 */
@@ -84,8 +101,11 @@ const CARRIED_LABELS: Readonly<Record<string, string>> = {
 };
 const carriedLabel = (kind: string): string => CARRIED_LABELS[kind] ?? kind;
 
-/** 名字整句由后端拼好的那几种（卡在某一刻那一版：「设定卡「X」（时间点：Y）」），前端不再套「{种类}「…」」。 */
-const WHOLE_TITLE_KINDS: ReadonlySet<string> = new Set(["cardVersionClear"]);
+/**
+ * 名字整句由后端拼好的那几种（卡在某一刻那一版：「设定卡「X」（时间点：Y）」），前端不再套「{种类}「…」」。作者自己多选删的一批（`kind` 是 `batch`）名字是数
+ * （「3 章」「2 张概念卡、1 张关系卡」，后端 `batch_delete.summary`）：照印，~~「内容「3 章」」~~。
+ */
+const WHOLE_TITLE_KINDS: ReadonlySet<string> = new Set(["cardVersionClear", "batch"]);
 
 /** 列表那一行的名字：「章「青绫纸」」；卡在某一刻那一版照后端那一整句。 */
 export const deletionTitle = (entry: Pick<TimelineDeletion, "kind" | "title">): string =>
@@ -117,6 +137,20 @@ export const RESTORE_DELETION = "撤回删除";
 export const RESTORING_DELETION = "正在撤回删除…";
 /** `title` 是 `deletionTitle` 那一句（「章「青绫纸」」）。 */
 export const restoredLine = (title: string): string => `已撤回删除${title}。`;
+
+/**
+ * 作者自己多选删的一批（`POST /deletions` 删的，时间线上合成一条：`kind` 是 `batch`、带 `batchId`；BATCHDELETE 4b，CONTROL 11-24）。「撤回删除」是整批拿回
+ * （`POST /deletions/{batchId}/restore`）：单拿其中一块后端回 409 `in_batch`。「全部应用」一起采纳删的那几条**不在这里**：那一路的批号记在采纳记录上、墓碑上没有，
+ * 时间线上照旧一条一条（`by` 是 `proposal`、`batchId` 是 `null`），撤回同提议卡上那一颗「撤回」。
+ */
+export const isBatchDeletion = (entry: Pick<TimelineDeletion, "batchId">): entry is { batchId: string } =>
+  typeof entry.batchId === "string" && entry.batchId !== "";
+/** 一批那一条的按钮：看得出是整批回来（同提议卡上「撤回这一批」那一颗的叫法）。 */
+export const RESTORE_BATCH = "撤回这一批";
+/** 按钮旁边那一句：「这一批删的 3 章一起回来」。 */
+export const batchRestoreHint = (title: string): string => `这一批删的 ${title}一起回来`;
+/** 一批撤回成了（同底下那一行撤一批那一句，`entryUndoneLine`）：「已撤回删除 3 章。」。 */
+export const batchRestoredLine = (title: string): string => `已撤回删除 ${title}。`;
 /** 撤回删除失败那一句的前缀（单 copy-pass A 段第 1 条：后面接 `actionFailedLine` 那一句原因，三处同一个函数）。 */
 export const RESTORE_FAILED = "撤回删除失败：";
 export const ALREADY_RESTORED = "已撤回删除";
