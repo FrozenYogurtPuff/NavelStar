@@ -1,3 +1,4 @@
+import type { DeletionItem } from "../deleteMany";
 import type { FieldValue, PlanNode } from "../types";
 import type { Placement } from "./outlineModel";
 
@@ -11,6 +12,8 @@ import type { Placement } from "./outlineModel";
  * - `move`：缩进、提级、上下移、拖动。撤 = 挪回 `before`；重做 = 挪到 `after`。
  * - `delete`：删的时候要了墓碑（`tombstone`，删除落定时由写入链交回）。撤 = 照墓碑原样复原整棵子树连对应正文、时间点；重做 = 再删
  *   一次、换一张新墓碑。
+ * - `deleteBatch`：多选一次删的那一批（BATCHDELETE 第 4 步 4c，PLAN 8.2 故事线那一行「撤回进大纲撤回栈，**一步**撤回整批」）。`batch` 是删完后端交回的
+ *   批号（`POST /deletions`）。撤 = 整批拿回（`POST /deletions/{batchId}/restore`）；重做 = 同一批再删一次（不再问，同单个删除的重做）、换一个新批号。
  *
  * 详情栏里对应正文的加 / 删 / 改不进这一套（报告里写了为什么）。
  */
@@ -34,7 +37,8 @@ export type UndoStep =
   | { kind: "create"; node: PlanNode; focus: FocusTarget | null }
   | { kind: "fields"; id: string; before: FieldPatch; after: FieldPatch; focus: FocusTarget | null }
   | { kind: "move"; id: string; before: Placement; after: Placement; focus: FocusTarget | null }
-  | { kind: "delete"; root: PlanNode; removed: PlanNode[]; tombstone: TombstoneHold; focus: FocusTarget | null };
+  | { kind: "delete"; root: PlanNode; removed: PlanNode[]; tombstone: TombstoneHold; focus: FocusTarget | null }
+  | { kind: "deleteBatch"; items: readonly DeletionItem[]; label: string; batch: TombstoneHold; focus: FocusTarget | null };
 
 export type UndoState = {
   past: UndoStep[];
