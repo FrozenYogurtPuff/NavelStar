@@ -42,6 +42,7 @@ import { LAYER } from "../layers";
 import { ghostsAfter, liveCardOf, liveFieldsOf, liveShadowOf } from "../liveShadow";
 import type { LivePaint } from "../liveTarget";
 import { LiveCell, liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { LiveMarkdownDiff, MarkdownTextField } from "./MarkdownField";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { MaterialCardLayout } from "./CardLayout";
 import { OneLineTitle } from "./OneLineTitle";
@@ -1653,20 +1654,34 @@ function MaterialCard({
                 data-live-material-body=""
                 className="h-64 w-full overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-(color:--c-e4ddd5) bg-white p-5 font-serif text-[19px] leading-9 text-(color:--c-3b3631)"
               >
-                <LiveCharDiff before={liveBody.before} after={liveBody.after} editable />
+                {/* 两边都是 Markdown 按块比，不然照旧逐字（MDFIELDS，`LiveMarkdownDiff`）。 */}
+                <LiveMarkdownDiff before={liveBody.before} after={liveBody.after} label="参考资料正文" />
               </div>
             </LiveHit>
           ) : (
-          <textarea
-            aria-label="参考资料正文"
-            readOnly={locked}
-            value={material.body}
-            onChange={(event) => {
-              if (locked) return;
-              session.updateMaterial(material.id, { body: event.target.value });
-            }}
-            onBlur={commit}
-            className="h-64 w-full resize-none rounded-xl border border-(color:--c-e4ddd5) bg-white p-5 font-serif text-[19px] leading-9 text-(color:--c-3b3631) outline-none focus:border-(color:--c-c69745)"
+          /* 认出是 Markdown 就画出来，点「编辑」或点在上面换回这个输入框（MDFIELDS，作者 11-22）。框同输入框一个样子。 */
+          <MarkdownTextField
+            text={material.body}
+            label="参考资料正文"
+            editable={!locked}
+            boxClassName="h-64 w-full rounded-xl border border-(color:--c-e4ddd5) bg-white p-5 pr-16 font-serif text-[19px] leading-9 text-(color:--c-3b3631)"
+            renderEditor={({ autoFocus, onLeave }) => (
+              <textarea
+                aria-label="参考资料正文"
+                autoFocus={autoFocus}
+                readOnly={locked}
+                value={material.body}
+                onChange={(event) => {
+                  if (locked) return;
+                  session.updateMaterial(material.id, { body: event.target.value });
+                }}
+                onBlur={() => {
+                  commit();
+                  onLeave();
+                }}
+                className="h-64 w-full resize-none rounded-xl border border-(color:--c-e4ddd5) bg-white p-5 font-serif text-[19px] leading-9 text-(color:--c-3b3631) outline-none focus:border-(color:--c-c69745)"
+              />
+            )}
           />
           )}
         </div>

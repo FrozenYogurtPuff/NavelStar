@@ -31,7 +31,8 @@ import { fieldsOfCategory } from "../fieldTemplates";
 import { useFloatBackDepth, type FloatTab } from "../floatLayout";
 import { imeComposing } from "../ime";
 import { liveFieldsOf, liveValueOf, type LiveLayer } from "../liveShadow";
-import { LiveCharDiff, LiveHit } from "./liveShadowUi";
+import { LiveHit } from "./liveShadowUi";
+import { LiveMarkdownDiff, MarkdownTextField } from "./MarkdownField";
 import { manuscriptParagraphRanges } from "../manuscript";
 import { fieldValuesAt, standingAt, timeTitle, versionAt } from "../model";
 import { manuscriptLook, PlainTextManuscript, type ManuscriptBeatBand } from "../PlainTextManuscript";
@@ -642,7 +643,7 @@ function EditableField({
         <div className={`${bare ? "sr-only" : ""} mb-0.5 text-[11px] text-(color:--c-a0958a)`}>{field.label}</div>
         <LiveHit faint={live.faint} className="block rounded-md border border-(color:--c-efe8df) px-2 py-1.5 text-[13px] leading-relaxed text-(color:--c-38332e)">
           <div data-live-note-body="" className="whitespace-pre-wrap break-words">
-            <LiveCharDiff before={live.before} after={live.after} editable />
+            <LiveMarkdownDiff before={live.before} after={live.after} label="笔记正文" />
           </div>
         </LiveHit>
       </div>
@@ -660,6 +661,30 @@ function EditableField({
           readOnly={locked}
           onWrite={(text) => write(edit.writers, text)}
           onClaim={onClaim}
+        />
+      ) : value.type === "longText" && card.ref.kind === "note" ? (
+        /*
+          笔记正文认出是 Markdown 就画出来，点「编辑」或点在上面换回这个输入框（MDFIELDS，作者 11-22）。只认笔记：别的卡在浮窗里的长字段（章纲、
+          资料正文……）单子没点，照旧是输入框。框同输入框一个样子（底色按滑条走，同 `LongTextEditor`）。
+        */
+        <MarkdownTextField
+          text={value.text}
+          label={name}
+          editable={!locked}
+          boxClassName="block w-full rounded-md border border-(color:--c-e8e0d6) px-2 py-1.5 pr-14 text-[13px] leading-relaxed text-(color:--c-38332e)"
+          boxStyle={{ backgroundColor: "color-mix(in srgb, var(--c-fdfbf8) calc(var(--float-bg-in-text, 1) * 100%), transparent)" }}
+          renderEditor={({ autoFocus: back, onLeave }) => (
+            <LongTextEditor
+              label={name}
+              value={value.text}
+              placeholder={field.empty}
+              readOnly={locked}
+              autoFocus={(autoFocus || back) && !locked}
+              onFocused={onFocused}
+              onWrite={(text) => write(edit.writers, text)}
+              onBlur={onLeave}
+            />
+          )}
         />
       ) : value.type === "longText" ? (
         <LongTextEditor
@@ -746,11 +771,14 @@ function LongTextEditor({
   autoFocus = false,
   onFocused,
   onWrite,
+  onBlur,
 }: {
   label: string;
   value: string;
   placeholder: string | undefined;
   readOnly: boolean;
+  /** 离开这一格（笔记正文认出是 Markdown 时，离开就画回去：`MarkdownTextField`）。 */
+  onBlur?: () => void;
   /** 挂上就拿焦点（刚新建的笔记：像 Apple Notes，点了「新建」就能直接写）。 */
   autoFocus?: boolean;
   onFocused?: () => void;
@@ -797,6 +825,7 @@ function LongTextEditor({
         if (readOnly) return;
         onWrite(event.target.value);
       }}
+      onBlur={onBlur}
       // 框的底色算背景：它坐在文字那一层里，再乘 `--float-bg-in-text`，看起来跟窗口底色一样按滑条走（`floatOpacities`）。
       style={{ backgroundColor: "color-mix(in srgb, var(--c-fdfbf8) calc(var(--float-bg-in-text, 1) * 100%), transparent)" }}
       className="block w-full resize-none overflow-hidden rounded-md border border-(color:--c-e8e0d6) px-2 py-1.5 text-[13px] leading-relaxed text-(color:--c-38332e) outline-none placeholder:text-(color:--c-b7aca1) focus:border-(color:--c-c69745) read-only:border-(color:--c-efe8df) read-only:bg-(color:--c-f7f4ef) read-only:text-(color:--c-6d6258)"

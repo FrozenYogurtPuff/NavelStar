@@ -84,7 +84,7 @@ import { useAskBlocked } from "./roundRunning";
 import { STILL_SAVING_TITLE, aiPayloadOf, dropProposalEdit, holdUntilListed, rememberProposals, useUnsavedProposalEdits } from "./proposalEdits";
 import { HISTORY_WORD, inkTint, LINE_TINT, LINE_TINT_HOVER, STATUS_INK, STATUS_WORD, statusInk, type CardStatus } from "../statusWords";
 import { planChains, type PlanChain } from "../planChain";
-import { CardFaces, CardPeek, type CardView, Faces, facesFromDetail, NO_VALUE, stopRow } from "./proposalFaces";
+import { CardFaces, CardPeek, type CardView, Faces, facesFromDetail, markdownFacesOf, NO_VALUE, stopRow } from "./proposalFaces";
 import { useFoldAnchor } from "./foldAnchor";
 import { Chevron, Glyph } from "../ui";
 import { CopyButton, QUIET_ICON_BUTTON } from "../CopyButton";
@@ -1653,7 +1653,7 @@ function AuthorEditRow({ item, work, actions }: { item: ChangeItemView; work: Wo
         <div data-ai-original="" className="mt-1.5 rounded-lg border border-dashed border-(color:--c-e2d7c8) bg-white/60 px-2.5 py-2">
           <div className="mb-1 text-[11px] text-(color:--c-a0958a)">AI 原稿</div>
           {faces !== null ? (
-            <CardFaces view={{ of: "faces", faces }} layoutKey={`${item.id}:ai`} faint={false} />
+            <CardFaces view={{ of: "faces", faces }} layoutKey={`${item.id}:ai`} faint={false} markdown={markdownFacesOf(item.kind)} />
           ) : (
             <p className="text-[12px] leading-5 text-(color:--c-81766d)">AI 原稿对着书里现在的字已经定位不住了。</p>
           )}
@@ -1900,7 +1900,7 @@ function CardFrame({
         {view !== null &&
           (open ? (
             <div className="mt-2">
-              <CardFaces view={view} layoutKey={layoutKey} faint={faint} />
+              <CardFaces view={view} layoutKey={layoutKey} faint={faint} markdown={markdownFacesOf(item.kind)} />
             </div>
           ) : (
             <div className="mt-1">
