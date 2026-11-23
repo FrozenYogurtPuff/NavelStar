@@ -1,7 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDataColor } from "../theme/dataColor";
 import { useRemembered, useRestorePageScroll } from "../pageMemory";
-import { deleteWithUndo } from "../history/deleteUndo";
+import { deleteBatchWithUndo, deleteWithUndo } from "../history/deleteUndo";
+import { batchDeleteMessage } from "../batchDeleteAsk";
+import { SelectBar, SelectBox, SelectToggle, useBatchDelete, useListSelection } from "./listSelection";
 import { FOLDER_HISTORY, TIME_POINT_HISTORY, requestItemHistory } from "../history/itemHistoryRequest";
 import {
   cardChangesAt,
@@ -19,7 +21,7 @@ import { timeDeleteConfirmText, timeDeleteImpact } from "../timeDelete";
 import { ghostsAfter, liveFieldsOf, liveShadowOf, type LiveFaint, type LiveGhost, type LiveShadow } from "../liveShadow";
 import { liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { usePanesSwapped } from "../appearance";
-import { useSession, type Session } from "../session";
+import { useLiveLock, useSession, type Session } from "../session";
 import { useTimeMoveGate } from "./TimeMoveHost";
 import { openCardAt } from "./openCardAt";
 import type { TimeNode, Work } from "../types";
@@ -476,6 +478,59 @@ function TimelineList({
     .filter((point) => matchesFilter(currentWork, point, "unused"))
     .map((point) => point.id);
 
+  /*
+    多选删除（BATCHDELETE 第 4 步 4d，CONTROL 定「时间轴也接、『全部删除』改走批量变一笔撤回」；PLAN 8.2 补的时间轴那一条；共用件 `listSelection.tsx`，不改）：
+    - 能勾的是这一栏画着的那几行（时间点、文件夹），照屏幕先后（Shift 区间照它；收着的文件夹里面那几个不单列——勾文件夹就是连内容删）。筛着的时候「全选」只管筛出来的：
+      时间点照筛；文件夹只有它自己的名字对上了才算，~~为了连上对得上的子孙才摆出来的文件夹~~不算（勾它会连没对上的内容一起删）。
+    - 「删除 N 项」：一次影响面 → 一个框（同「全部应用」那一个，`batchDeleteMessage` 的时间点那一段）→ 一次批量删除 → 底下那一行一笔整批撤回（同单个删时间点，
+      时间轴的删除一直记在底下那一行）。删掉的那几棵里有正选中的，选中清空（同单个删）。
+    - 「无引用 · 全部删除」也走这一条：~~浏览器确认框 + 一个一个带墓碑删、各记一笔~~（撤回一下只拿回最后那一个），改成一个框、一次批量删除、一笔撤回。
+    - 画着影子时「多选」「删除 N 项」灰着；锁着的照样勾得上、删得掉（锁只管 AI 的提议）。
+  */
+  const pickable = (node: TimeNode): boolean => node.kind === "point" || !filtering || (text !== "" && hits(node));
+  const pickKey = rows
+    .filter((row) => pickable(row.node))
+    .map((row) => row.node.id)
+    .join(",");
+  const pickOrder = useMemo(() => pickKey.split(",").filter((id) => id !== ""), [pickKey]);
+  const selection = useListSelection(pickOrder, "plan-timeline");
+  /** 删成了：照缺省记进底下那一行（`deleteBatchWithUndo`）；删掉的那几棵里有正选中的，选中清空。 */
+  const recordTimeBatch = (ids: readonly string[]) => async (label: string, run: () => Promise<string | null>) => {
+    const doomed = new Set<string>();
+    for (const id of ids) for (const one of timeSubtreeIds(currentWork.timeNodes, id)) doomed.add(one);
+    const done = await deleteBatchWithUndo(label, run);
+    if (done && session.timeNodeId !== null && doomed.has(session.timeNodeId)) session.setTimeNodeId(null);
+    return done;
+  };
+  const picked = pickOrder.filter((id) => selection.picked.has(id));
+  const batchDelete = useBatchDelete(selection, recordTimeBatch(picked));
+  // 「全部删除」那一下另一份（它不跟着「多选」开关：多选关着也按得下去，删不成那一句挂在它自己那一行底下）。
+  const sweepSelection = useListSelection(unusedIds);
+  const sweep = useBatchDelete(sweepSelection, recordTimeBatch(unusedIds));
+  const pickLiveLock = useLiveLock();
+  const deleteBlocked = timelineLocked ? pickLiveLock.step("删除") : null;
+  const describeTime = (ids: readonly string[]) => () => ({
+    title: "删除时间点",
+    message: batchDeleteMessage(currentWork, { chapters: [], timeNodes: ids, others: 0 }, 0),
+  });
+  const deletePicked = () => {
+    if (timelineLocked || picked.length === 0) return;
+    void batchDelete.run(
+      picked.map((id) => ({ kind: "timePoint" as const, id })),
+      describeTime(picked),
+    );
+  };
+  const pickBox = (node: TimeNode) =>
+    selection.on && (
+      <SelectBox
+        label={`选中「${node.title}」`}
+        state={selection.stateOf([node.id])}
+        disabled={!pickable(node)}
+        onPick={(checked, shift) => selection.pick([node.id], checked, shift)}
+        className="mr-0.5"
+      />
+    );
+
   const nowId = session.nowTimeId;
   /**
    * 此刻 in a list that can run to hundreds of rows. Selecting it is not
@@ -575,6 +630,8 @@ function TimelineList({
         title="时间轴"
         action={
           <span className="flex shrink-0 items-center gap-1">
+            {/* 「多选」（BATCHDELETE 第 4 步 4d）：排在「⟳ 此刻」「＋ 新建时间点」左边，同正文章树那一排。一个时间节点都没有时不画（没东西可勾）。 */}
+            {!none && <SelectToggle selection={selection} blocked={deleteBlocked} />}
             {!none && (
               <button
                 type="button"
@@ -603,35 +660,47 @@ function TimelineList({
         <>
           <ListSearch aria-label="筛选时间点" placeholder="筛选时间点" value={query} onChange={(event) => setQuery(event.target.value)} />
           <ListSegments label="按引用筛时间点" options={FILTERS} value={filter} onChange={setFilter} />
+          <SelectBar
+            selection={selection}
+            blocked={deleteBlocked}
+            busy={batchDelete.busy}
+            note={batchDelete.note}
+            onDelete={deletePicked}
+            className="mx-[10px] mb-2"
+          />
         </>
       )}
+      {batchDelete.dialog}
+      {sweep.dialog}
 
       {filter === "unused" && unusedIds.length > 0 && (
         <div className="mx-4 mb-2 flex shrink-0 items-center justify-between rounded-lg bg-(color:--c-f6f0e4) px-3 py-2 text-[12px] text-(color:--c-7a6a52)">
           <span>{unusedIds.length} 个时间点没有任何引用</span>
           <button
             type="button"
+            disabled={sweep.busy}
             onClick={() => {
               // 闸在**确认框之前**：锁着的时候连问都不该问一句。
               if (timelineLocked) return;
-              if (
-                window.confirm(
-                  `删除这 ${unusedIds.length} 个没有任何引用的时间点？`,
-                )
-              ) {
-                // 一个一个带墓碑删、各记一笔（单 31 第一步）：撤回一下拿回最后那一个，再按再拿回前一个。
-                unusedIds.forEach((id) => {
-                  const title = currentWork.timeNodes.find((one) => one.id === id)?.title ?? "时间点";
-                  deleteWithUndo(title, (option) => session.deleteTimeNode(id, option) === undefined);
-                });
-                session.setTimeNodeId(null);
-              }
+              /*
+                一个框、一次批量删除、底下那一行一笔（BATCHDELETE 第 4 步 4d，CONTROL 定）。~~浏览器确认框「删除这 N 个没有任何引用的时间点？」+ 一个一个带墓碑删、各记一笔~~
+                （单 31 第一步）：撤回一下只拿回最后那一个，再按再拿回前一个。
+              */
+              void sweep.run(
+                unusedIds.map((id) => ({ kind: "timePoint" as const, id })),
+                describeTime(unusedIds),
+              );
             }}
-            className="rounded px-2 py-1 text-(color:--c-a66060) hover:bg-white"
+            className="rounded px-2 py-1 text-(color:--c-a66060) hover:bg-white disabled:opacity-50"
           >
             全部删除
           </button>
         </div>
+      )}
+      {filter === "unused" && sweep.note !== null && (
+        <p data-sweep-note="" role="status" className="mx-4 mb-2 text-[12px] leading-5 text-(color:--c-9b4f45)">
+          {sweep.note}
+        </p>
       )}
 
       <div
@@ -690,6 +759,7 @@ function TimelineList({
                   没锁时不占地方、指到这一行才叠出来（`group/time`、`LOCK_FLOAT_RIGHT`）。
                 */}
                 <div className="group/time relative mb-0.5 flex items-center gap-0.5">
+                {pickBox(node)}
                 <div
                   data-row-id={node.id}
                   style={{ paddingLeft: depth * 14 }}
@@ -809,6 +879,7 @@ function TimelineList({
                   back with nothing to say for itself. */}
               {/* 锁定（作者 10-21）：同文件夹那一行，外面一层并排摆锁，`data-row-id` 那一格里照旧只有行按钮。 */}
               <div className="group/time relative mb-0.5 flex items-center gap-0.5">
+              {pickBox(node)}
               <div
                 data-row-id={node.id}
                 style={{ paddingLeft: depth * 14 + 16 }}

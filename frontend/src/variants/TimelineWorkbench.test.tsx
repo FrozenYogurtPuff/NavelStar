@@ -713,44 +713,87 @@ describe("timeline dragging", () => {
   });
 });
 
+/**
+ * 「无引用 · 全部删除」走批量（BATCHDELETE 第 4 步 4d，CONTROL 定）：一个框（应用里的，不是浏览器的）、一次 `POST /deletions`、底下那一行一笔。~~浏览器确认框 + 一个一个带墓碑删~~。
+ * 这里桩那三条：影响面、批量删除、整份重读（`GET /work` 照夹具、拿掉删了的那几个）；别的照默认那一份（`test-setup.ts`）。
+ */
+function stubBatchDeletes() {
+  const fallback = globalThis.fetch;
+  const calls: { url: string; method: string; body: unknown }[] = [];
+  let gone = new Set<string>();
+  let revision = work.revision;
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : null;
+      calls.push({ url, method, body });
+      if (method === "GET" && url === "/api/work") return json({ ...work, revision, timeNodes: work.timeNodes.filter((one) => !gone.has(one.id)) });
+      if (method === "POST" && url === "/api/deletions/impact") {
+        const items = (body as { items: { kind: string; id: string }[] }).items;
+        const impact = { isGroup: 0, points: 0, folders: 0, planNodes: 0, textRefs: 0, chapters: 0, snapshots: 0, valueCards: 0, values: 0, bounds: 0 };
+        return json({ sections: [{ kind: "timePoint", count: items.length, impact }], missing: [] });
+      }
+      if (method === "POST" && url === "/api/deletions") {
+        const items = (body as { items: { kind: string; id: string }[] }).items;
+        gone = new Set([...gone, ...items.map((item) => item.id)]);
+        revision += 1;
+        return json({ revision, batchId: "batch-1", deleted: { timePoint: items.map((item) => item.id) }, cleared: {}, skipped: [] });
+      }
+      return fallback(input, init);
+    }),
+  );
+  return calls;
+}
+
 describe("timeline at scale", () => {
-  it("offers to clear every unreferenced moment at once", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  it("offers to clear every unreferenced moment at once：一个框、一次批量删除、一个浏览器确认框都不弹", async () => {
+    const calls = stubBatchDeletes();
+    const confirm = vi.spyOn(window, "confirm");
     openTimeline();
     // 先造两个没人引用的时间点。
     fireEvent.click(screen.getByRole("button", { name: "新建时间点" }));
     fireEvent.click(screen.getByRole("button", { name: "新建时间点" }));
+    await settled();
 
     fireEvent.click(screen.getByRole("button", { name: "无引用" }));
     expect(screen.getByText("2 个时间点没有任何引用")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "全部删除" }));
-    // 两笔删除，两个来回。回滚会把这两个时刻放回来，而它们仍然没人引用——「无引用」
-    // 这一档于是重新数得出东西来，所以这条空列表的断言要等链收场之后再问。
-    await settled();
+    const dialog = await screen.findByRole("alertdialog", { name: "删除时间点" });
+    expect(dialog).toHaveTextContent("删除这 2 个时间点？");
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+    await waitFor(() => expect(screen.getByText("没有符合的时间点。")).toBeInTheDocument());
+    const batches = calls.filter((call) => call.method === "POST" && call.url === "/api/deletions");
+    expect(batches).toHaveLength(1);
+    expect((batches[0].body as { items: unknown[] }).items).toHaveLength(2);
+    // 一个一个删的那一条路一笔都没走：没有逐个的 DELETE，也没有浏览器确认框。
+    expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(0);
+    expect(confirm).not.toHaveBeenCalled();
     expect(writeErrorText()).toBeNull();
-    expect(screen.getByText("没有符合的时间点。")).toBeInTheDocument();
-    confirm.mockRestore();
   });
 
   it("leaves referenced moments alone when clearing", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const calls = stubBatchDeletes();
     openTimeline();
     fireEvent.click(screen.getByRole("button", { name: "新建时间点" }));
+    await settled();
     fireEvent.click(screen.getByRole("button", { name: "无引用" }));
     fireEvent.click(screen.getByRole("button", { name: "全部删除" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "删除时间点" })).getByRole("button", { name: "删除" }));
+    await waitFor(() => expect(calls.some((call) => call.method === "POST" && call.url === "/api/deletions")).toBe(true));
 
-    /**
-     * 这一条问的是「有引用的那些一个都没动」，而一次失败的删除**回滚之后屏幕也是
-     * 原样**——所以光看青绫抵司还在，答不出「它是没被删」还是「它被删了又被放回
-     * 来」。横条是这两件事分得开的地方：真没动的话，那上面一句话都没有。
-     */
+    // 批里只有那一个没人引用的；有引用的一个都不在里头。
+    const sent = (calls.find((call) => call.method === "POST" && call.url === "/api/deletions")!.body as { items: { id: string }[] }).items;
+    expect(sent).toHaveLength(1);
+    expect(work.timeNodes.some((one) => one.id === sent[0].id)).toBe(false);
     await settled();
     expect(writeErrorText()).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "全部" }));
     expect(listRow(/青绫抵司/)).toBeInTheDocument();
-    confirm.mockRestore();
   });
 });
 
