@@ -518,7 +518,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
             ~~`min-h-[44px] rounded-xl py-2.5 pl-3`、选中白底细圈~~ → 七页同一个骨架的列表行（作者 11-14 批的左侧导航，`ListSkeleton.tsx`）：一行字时 30 高、
             选中白底细边框、悬停半透明白底；放不下一行（关系那一行折行）照旧长高。
           */
-          className={`flex min-h-[30px] w-full items-center gap-2 rounded-lg border py-1 pl-3 pr-14 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : selected ? "border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) shadow-sm" : "border-transparent group-hover:bg-(color:--c-fffdf9)/60"}`}
+          className={`flex min-h-[30px] w-full min-w-0 items-center gap-2 rounded-lg border py-1 pl-3 pr-14 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : selected ? "border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) shadow-sm" : "border-transparent group-hover:bg-(color:--c-fffdf9)/60"}`}
         >
           {/*
             那颗分类色点：一直在。~~锁显出来时让给锁（锁画在它那一格上、同色），没锁时指到这一行它也让开~~——作者 11-15「统一成× 🔒↗ 吧」：锁挪回右边
