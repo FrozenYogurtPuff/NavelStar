@@ -106,6 +106,16 @@ describe("故事线大纲树 · 多选删除", () => {
     expect(sentTo(server, "/deletions/batch-2/restore")).toHaveLength(1);
   });
 
+  it("勾一项不选中那一行（详情栏那一个不跟着换）", () => {
+    openOutline();
+    fireEvent.click(multi());
+    const row = () => tree().querySelector(`[role="treeitem"][data-node-id="${ID["当众揭穿"]}"]`);
+    fireEvent.mouseDown(box("当众揭穿"));
+    fireEvent.click(box("当众揭穿"));
+    expect(box("当众揭穿").checked).toBe(true);
+    expect(row()?.getAttribute("aria-selected")).toBe("false");
+  });
+
   it("按取消：一个都不删、一个写请求都不发，勾选留着", async () => {
     const { server } = openOutline();
     fireEvent.click(multi());

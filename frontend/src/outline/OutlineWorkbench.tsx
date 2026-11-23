@@ -589,8 +589,9 @@ const OutlineRowView = memo(function OutlineRowBody({ row, cascade = false }: { 
         tabIndex={-1}
         aria-current={ctx.caretNodeId === node.id ? "true" : undefined}
         onMouseDown={(event) => {
-          // 点在行上（不是点进字里）：选中这个节点，详情栏跟过来；不进编辑。
-          if (event.target instanceof HTMLTextAreaElement) return;
+          // 点在行上（不是点进字里）：选中这个节点，详情栏跟过来；不进编辑。点的是多选那个勾（`SelectBox`，BATCHDELETE 4c）也不选中：勾一项不该换掉详情栏那一个
+          // （共用件只拦了按下 / 点击的指针事件，这一行认的是 mousedown——截图里勾第 3 个、详情栏跟着换成了它）。
+          if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return;
           ctx.select(node.id);
         }}
         /*
@@ -623,7 +624,7 @@ const OutlineRowView = memo(function OutlineRowBody({ row, cascade = false }: { 
         )}
         {/*
           多选开着时行前那个勾（BATCHDELETE 第 4 步 4c，共用件 `SelectBox`）：勾的是这一个节点（删它连同子树，框里写一起删掉几个子节点）；按着 Shift 点勾上一段。
-          点它不选中这一行、不拖（`SelectBox` 自己拦了按下和点击）。
+          点它不拖（`SelectBox` 拦了按下和点击）、不选中这一行（这一行的 mousedown 认出点的是勾就不选）。
         */}
         {pick !== null && (
           <SelectBox
