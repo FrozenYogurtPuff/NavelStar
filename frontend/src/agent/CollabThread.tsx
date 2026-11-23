@@ -543,6 +543,11 @@ export type CollabThreadProps = {
    */
   onComposerSend?: () => void;
   /**
+   * 作者点「重试」、那一句真发出去了（SENDTOP）。上层同输入框发出去那一下：协作栏停在新的那一轮顶端（~~到最底下、跟着回答长~~，SENDFOLLOW 被作者推翻）。不经过 `onComposerSend`——那个口子还管
+   * 「这条对话此刻建起来」（钉、标签改指），重试的那一条早就建起来了。太长失败压完以后自动重发那一次不报（不是作者点的）。
+   */
+  onRetrySent?: () => void;
+  /**
    * 这一句该**另起一条对话**（接续规则判成 `new`，而手上这条已经说过话了）。由上层钉新的一条
    * 并把话交给它（走 `pendingAsk`——换一条就是换 `key`，这一格连同输入框里的字一起重挂，话得有
    * 人接着拿）。
@@ -764,6 +769,7 @@ function PinnedThread({
   transcriptHidden = false,
   transcriptMounted = true,
   onComposerSend,
+  onRetrySent,
   onStartNewThread,
   newThread,
   onConversationState,
@@ -1716,7 +1722,8 @@ function PinnedThread({
    *   「正在生成」（`onPendingAskRetry`），结局照旧报回去。
    * - 读回来的那一轮（`ended: "failed"`，U5）：库里记着的那几格能补的补上（`storedRetry`）；批准交接单那一轮补不回，不摆。
    */
-  const retryOf = (round: Round): (() => void) | undefined => {
+  /** 交回的那一下兑现「真发出去了没有」（同 `send`）：按钮那一路（`retryLast`）发出去了才报给上层（`onRetrySent`），太长失败的自动重发不报。 */
+  const retryOf = (round: Round): (() => Promise<boolean>) | undefined => {
     if (round.source === "live") {
       if (roundFailure === null) return undefined;
       return () => {
@@ -1727,19 +1734,18 @@ function PinnedThread({
           askInFlight.current = { id: askId, started: false };
           onPendingAskRetryRef.current?.(askId);
         }
-        void Promise.resolve(send(round.question, again)).then((sent) => {
-          if (sent || askId === undefined) return;
+        return Promise.resolve(send(round.question, again)).then((sent) => {
+          if (sent || askId === undefined) return sent;
           if (askInFlight.current?.id === askId) askInFlight.current = null;
           reportAsk(askId, { ok: false, why: sendRefusal.current === "answering" ? ASK_WHILE_ANSWERING : "没发出去：正文的改动还没存上" });
+          return sent;
         });
       };
     }
     if (round.failed !== true) return undefined;
     const again = storedRetry(round);
     if (again === null) return undefined;
-    return () => {
-      void send(round.question, again);
-    };
+    return () => Promise.resolve(send(round.question, again));
   };
   /*
     最后一轮那颗「重试」（`RoundList` 照 props memo）：~~每画一次 `retryOf(最后一轮)` 一个新的~~——按「哪一轮、能不能重试」记一个，按下去照最新的 `retryOf`
@@ -1748,8 +1754,18 @@ function PinnedThread({
   const retryOfLatest = useRef(retryOf);
   retryOfLatest.current = retryOf;
   const lastRetryable = lastRound !== null && retryOf(lastRound) !== undefined;
+  const onRetrySentRef = useRef(onRetrySent);
+  onRetrySentRef.current = onRetrySent;
   const retryLast = useMemo(
-    () => (lastRound === null || !lastRetryable ? undefined : () => retryOfLatest.current(lastRound)?.()),
+    () =>
+      lastRound === null || !lastRetryable
+        ? undefined
+        : () => {
+            // 作者点的：真发出去了，上层同输入框发出去那一下（协作栏停在新的那一轮顶端，SENDTOP）。
+            void retryOfLatest.current(lastRound)?.().then((sent) => {
+              if (sent) onRetrySentRef.current?.();
+            });
+          },
     [lastRound, lastRetryable],
   );
 
@@ -1793,7 +1809,7 @@ function PinnedThread({
         const over = { firstRound: active.firstRound, lastRound: active.lastRound };
         setResentOver((was) => new Map(was).set(round.id, over));
       }
-      again();
+      void again();
     });
     return () => {
       alive = false;

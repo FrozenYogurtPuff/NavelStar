@@ -112,7 +112,7 @@ import type { PlanNode, Volume } from "../types";
 import type { Surface } from "../types";
 import { chapterOrderAfterDrop, chapterPlanNodeLabel, chapterPlanNodes, planNodesAnchoredAtBeat } from "../model";
 import { timeDeleteConfirmText, timeDeleteImpact } from "../timeDelete";
-import { batchDeleteMessage, chapterBatchThreads } from "../batchDeleteAsk";
+import { batchDeleteMessage } from "../batchDeleteAsk";
 import { invertedAfterMove } from "../timeMove";
 import { noteFolderTitle } from "../noteFolders";
 import { LAYER } from "../layers";
@@ -201,7 +201,7 @@ import {
   type ChangePreview,
 } from "../agent/ChangeListPanel";
 import type { VersionDeckState } from "../agent/VersionDeck";
-import { fetchChapterDeleteImpact, type ChangeItemView, type ChapterDeleteImpact } from "../api/writes";
+import { fetchChapterDeleteImpact, fetchDeletionImpact, type ChangeItemView, type ChapterDeleteImpact } from "../api/writes";
 import { HeldRemovedNotices } from "./HeldRemoved";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { accelLabel, isAccelKey } from "../platform";
@@ -3815,6 +3815,8 @@ function CollabTab({
         }}
         /* ⑤ 接续规则判成「另起一条」那一条出路（走 `pendingAsk`）。~~另一条是问作者一句（「接着哪条对话」那个框）~~：单 32 拿掉了。 */
         onStartNewThread={startNewThreadWith}
+        // 作者点「重试」发出去了（SENDTOP）：同从输入框发一句，停在新的那一轮顶端（重试新起一轮，失败那一轮原样留着）。
+        onRetrySent={() => land("land")}
         // 长对话提示条、太长失败那一句里的「＋ 新对话」（单 33 第二步）：同抬头那一颗。
         newThread={newThread}
         // AI 照作者的话采纳之前的提议（`decide_proposals`，作者 10-11）：后端正在等的那几条交给会话，照点「应用」那条路去做。
@@ -3859,10 +3861,14 @@ function CollabTab({
             else if (ownTarget.kind === "home") collabTabs.homeBecame(threadId);
           }
           // B8-3（D69）：~~收起历史、摊开「协作」~~ 在目录里发了一句，回到正在说的那一条，停在新的那一轮。
-          if (view.kind !== "live") {
-            setView({ kind: "live" });
-            land("land");
-          }
+          if (view.kind !== "live") setView({ kind: "live" });
+          /*
+            **在哪发都停在新的那一轮顶端**（SENDTOP，作者 11-23「应该在最下面一条的顶端，不跟随」；单子 order-send-follow 末尾「作者改主意」）：顶端放到可视区顶端下方
+            10px，那一轮还没一屏高就停在最底下，回答长到够得着了停在那儿、不再跟着往下滚（`CollabPane` 的 `land`）。
+            - ~~在正在说的那一条里发不要落点~~：作者往上翻看过再发，协作栏停在原地，刚发的那句和回答长在视线下面（作者 11-22「回车后页面总是跳到开始」，SENDJUMP 记的 A′）。
+            - ~~到最底下、一直跟着回答长~~（SENDFOLLOW f1e5952，作者先选了又推翻，没合）。
+          */
+          land("land");
         }}
         /*
          * 输入框上方那条引用（作者 2026-09-12）。**印的字从清单里原样读回来**：清单那一格由
@@ -6053,6 +6059,7 @@ function ChangeListTab({
         adopt: session.adoptRemote,
         close: session.closeRemoteRun,
         undo: session.undoRemote,
+        undoBatch: session.undoRemoteBatch,
         gate: async (apply) => {
           /*
             删时间点 / 连内容删文件夹（EXP-BATCH4 P1，作者 11-03）：采纳前问作者，同作者自己在时间轴里删时那一个框、那几个数（`timeDeleteConfirmText`，
@@ -6068,14 +6075,18 @@ function ChangeListTab({
           return confirmDeleteChapter(modelChapterLabel(session.planWork, apply.id), impact.ok ? impact.value : null);
         },
         /*
-          一趟里要问的有两条以上（BATCHDELETE 第 0 步）：开跑之前一个框问完。对应正文、计划节点、节拍按这一份书去重数，协作脉络逐章问单章那个口子加起来
-          （`batchDeleteAsk.ts`）。点了「删除」照旧逐条采纳，问过的那几条不再走上面那一个框。
+          一趟里要问的有两条以上（BATCHDELETE 第 0 步）：开跑之前一个框问完。数读后端的批量影响面（第 3 步，`POST /deletions/impact`，章和时间点一起问一次，
+          后端去重；~~按这一份书去重数、协作脉络逐章问单章那个口子加起来~~），读不回来框里明说没能算出来（`batchDeleteAsk.ts`）。点了「删除」照旧逐条采纳，
+          问过的那几条不再走上面那一个框。
         */
         gateMany: async (asked, others) => {
           const chapters = asked.flatMap((apply) => (apply.to === "chapterRemove" ? [apply.id] : []));
           const timeNodes = asked.flatMap((apply) => (apply.to === "timePointRemove" ? [apply.id] : []));
-          const threads = chapters.length === 0 ? 0 : await chapterBatchThreads(chapters);
-          return askBatchOf(batchDeleteMessage(session.planWork, { chapters, timeNodes, others }, threads));
+          const impact = await fetchDeletionImpact([
+            ...chapters.map((id) => ({ kind: "chapter" as const, id })),
+            ...timeNodes.map((id) => ({ kind: "timePoint" as const, id })),
+          ]);
+          return askBatchOf(batchDeleteMessage(session.planWork, { chapters, timeNodes, others }, impact.ok ? impact.value : null));
         },
       }}
       // AI、全自动替身让后端采纳成了的那几条：接书之前就照已采纳画，不等清单重读（见 `Session.adoptedAhead`）。

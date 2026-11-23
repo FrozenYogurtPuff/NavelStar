@@ -2379,6 +2379,39 @@ export async function fetchChapterDeleteImpact(
   return checked(answered, isChapterDeleteImpact, "删章预检");
 }
 
+/** 批量删除里的一样（`POST /deletions/impact` / `POST /deletions` 的 `items`）。 */
+export type DeletionRef = components["schemas"]["DeletionItem"];
+/** 批量删除的影响面：按类合起来的数（后端去重，每样只数一次），批里已经不在的列在 `missing`。 */
+export type BatchDeletionImpact = components["schemas"]["BatchDeletionImpactResponse"];
+
+const DELETION_KINDS: ReadonlySet<string> = new Set(["storyLine", "planNode", "chapter", "timePoint", "relation", "concept", "material"]);
+const isDeletionRef = (value: unknown): value is DeletionRef =>
+  isRecord(value) && typeof value.kind === "string" && DELETION_KINDS.has(value.kind) && typeof value.id === "string";
+const isBatchDeletionImpact = (value: unknown): value is BatchDeletionImpact =>
+  isRecord(value) &&
+  Array.isArray(value.sections) &&
+  value.sections.every(
+    (section) =>
+      isRecord(section) &&
+      typeof section.kind === "string" &&
+      DELETION_KINDS.has(section.kind) &&
+      typeof section.count === "number" &&
+      isRecord(section.impact) &&
+      Object.values(section.impact).every((count) => typeof count === "number"),
+  ) &&
+  Array.isArray(value.missing) &&
+  value.missing.every(isDeletionRef);
+
+/**
+ * 一批删除的影响面（`POST /deletions/impact`，只读；BATCHDELETE 第 3 步，后端那一半已合 dc8e90d）。「全部应用」里一次删好几章 / 时间点时那一个框的数
+ * 都读它：后端去重，一处对应正文钉在两章上只数一次、一条协作脉络只数一次、几棵时间子树同一刻只数一次；~~第 0 步前端照屏幕上那一份书自己数、协作脉络逐章问
+ * 单章那个口子加起来~~。读不回来**不当成 0**，调用点在框里明说这次没能算出来（同 `fetchChapterDeleteImpact`）。
+ */
+export async function fetchDeletionImpact(items: readonly DeletionRef[]): Promise<Fetched<BatchDeletionImpact>> {
+  const answered = await request("/deletions/impact", "POST", { items: [...items] });
+  return checked(answered, isBatchDeletionImpact, "删除影响面");
+}
+
 /**
  * 删一章。回包里的 `deleted` 只有这一章自己（卷不动、别的章只是重新编号），
  * `cleared` 是跟着一起没了的两组行：`text_ref` 被后端显式删掉，`beat` 靠
@@ -3755,12 +3788,45 @@ export async function adoptOnBackend(
   itemIds: readonly string[],
   seen: Readonly<Record<string, AdoptSeen>>,
   batch: readonly string[] | null = null,
+  /** 一趟一起采纳的批号（`RemoteRun.batchId`，BATCHDELETE 第 3 步）：这一趟逐条调时每一次带同一个；单点「应用」不带（不记批）。 */
+  batchId: string | null = null,
 ): Promise<Fetched<AdoptResponse>> {
   const body: AdoptBody = { itemIds: [...itemIds] };
   if (Object.keys(seen).length > 0) body.seen = { ...seen };
   if (batch !== null) body.batch = [...batch];
+  if (batchId !== null) body.batchId = batchId;
   const answered = await request("/change-items/adopt", "POST", body);
   return checked(answered, isAdoptResponse, "采纳");
+}
+
+/** 「撤回这一批」的回包（`POST /change-items/batches/{batchId}/undo`）。 */
+export type BatchUndoResponse = components["schemas"]["AdoptBatchUndoResponse"];
+
+const isStringArrayField = (value: unknown, key: string): boolean => {
+  const got = field(value, key);
+  return Array.isArray(got) && got.every((one) => typeof one === "string");
+};
+function isBatchUndoResponse(value: unknown): value is BatchUndoResponse {
+  return (
+    typeof field(value, "batchId") === "string" &&
+    isStringArrayField(value, "undone") &&
+    isStringArrayField(value, "skipped") &&
+    isStringOrNullField(value, "stoppedAt") &&
+    isStringOrNullField(value, "code") &&
+    isStringOrNullField(value, "why") &&
+    isStringOrNullField(value, "plain") &&
+    typeof field(value, "revision") === "number"
+  );
+}
+
+/**
+ * 「撤回这一批」（`POST /change-items/batches/{batchId}/undo`，BATCHDELETE 第 3 步，后端那一半已合 dc8e90d）：一趟一起采纳的那一批倒着逐条撤（同一卷删了好几章，
+ * 正着撤会撞同级顺序），各自撤回过的跳过（`skipped`），整批只打一个「撤回变更前」的点。撞上撤不回的那一条停在那儿（`stoppedAt`，`code` / `plain` 说为什么），
+ * 前面（后采纳的）撤回了的照旧撤回了，不整批回滚。404 是没有这一批。
+ */
+export async function undoBatchOnBackend(batchId: string): Promise<Fetched<BatchUndoResponse>> {
+  const answered = await request(`/change-items/batches/${id(batchId)}/undo`, "POST");
+  return checked(answered, isBatchUndoResponse, "撤回这一批");
 }
 
 /** `POST /change-items/{id}/undo`：判 → 打「撤回变更前」的点 → 写回 → 回到待处理，一趟做完。没成照 `code` / `why` 说。 */

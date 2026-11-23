@@ -1477,6 +1477,58 @@ describe("进出落点（§13.2）", () => {
     await waitFor(() => expect(live().scrollTop).toBe(20));
   });
 
+  /*
+    SENDTOP（作者 11-23「应该在最下面一条的顶端，不跟随」；单子 order-send-follow 末尾「作者改主意」）：在正在说的那一条里发一句，也落在新的那一轮顶端（同上一条）。
+    - ~~不要落点~~：作者往上翻看过再发，协作栏停在原地，刚发的那句和回答长在视线下面（作者 11-22「回车后页面总是跳到开始」，SENDJUMP 记的 A′）。
+    - ~~到最底下、一直跟着回答长~~（SENDFOLLOW f1e5952，作者先选了又推翻，没合）。
+    每一轮卡 400 高、一张接一张，第一张顶在内容顶端下 30：第二轮顶端在内容里 430，落点 420。内容高度由这一条手动给，先给 300（够不着），再长到够得着、再接着长。
+  */
+  it("在正在说的那一条里往上翻过再发一句：新的那一轮还没一屏高先停在最底下，长到够得着停在顶端下方 10px，之后回答再长也不跟着滚", async () => {
+    const observer = stubResizeObserver();
+    let height = 3000;
+    try {
+      vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+        return this instanceof HTMLElement && this.dataset.collabScroll === "live" ? height : 0;
+      });
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const pane = document.querySelector<HTMLElement>('[data-collab-scroll="live"]');
+        const index = this.dataset.roundIndex;
+        const top = index === undefined ? 0 : 30 + Number(index) * 400 - (pane?.scrollTop ?? 0);
+        return { top, bottom: top + 400, left: 0, right: 0, width: 0, height: 400, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+      });
+      stubBackend();
+      openWrite();
+      goToChapter("青绫纸");
+      await waitFor(() => expect(composer()).toBeInTheDocument());
+      await ask("第一句。");
+      await waitFor(() => expect(within(live()).getByText("第一句。")).toBeVisible());
+      const pane = live();
+      // 作者往上翻回去看前面。
+      fireEvent.wheel(pane, { deltaY: -400 });
+      pane.scrollTop = 0;
+      fireEvent.scroll(pane);
+      height = 300;
+
+      await ask("第二句。");
+
+      await waitFor(() => expect(within(live()).getByText("第二句。")).toBeVisible());
+      // 还是这一条（接续规则判成接着说），不是另起了一条落在新的那一格上。
+      expect(live()).toBe(pane);
+      // 新的那一轮还没一屏高（落点 420 够不着）：先停在最底下，不垫空白。
+      await waitFor(() => expect(pane.scrollTop).toBe(300));
+      // 回答长到够得着：停在新的那一轮顶端下方 10px。
+      height = 1000;
+      observer.grew();
+      expect(pane.scrollTop).toBe(420);
+      // 回答接着长：不跟着往下滚。
+      height = 3000;
+      observer.grew();
+      expect(pane.scrollTop).toBe(420);
+    } finally {
+      observer.restore();
+    }
+  });
+
   it("在结构树里换章：正在说的那一条不动滚动区（光标换章不许把侧栏拽走）", async () => {
     // 滚动区要有高度，「停到最底下」才写得下去——jsdom 里 `scrollHeight` 是 0，换章时要是落了一次也看不出来
     // （`VariantAWrite.test.tsx`「光标换章不会把侧栏拽走」那一条就是这样漏过去的）。

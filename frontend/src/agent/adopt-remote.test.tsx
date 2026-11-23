@@ -2,9 +2,16 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { BeatNow, ChapterNow, UndoApply, UndoWork, WorkText } from "../changeList";
-import type { RemoteAdoptEnd, RemoteRun, RemoteUndoEnd } from "../session";
+import type { RemoteAdoptEnd, RemoteBatchUndoEnd, RemoteRun, RemoteUndoEnd } from "../session";
 import type { LiveDeckHandle } from "./cardDecisions";
-import { ChangeListPanel, type ApplyEcho, type ChangeListPanelProps, type RemoteHands } from "./ChangeListPanel";
+import {
+  batchUndoConfirm,
+  ChangeListPanel,
+  forgetBatchMemberships,
+  type ApplyEcho,
+  type ChangeListPanelProps,
+  type RemoteHands,
+} from "./ChangeListPanel";
 
 /*
  * 卡上「应用」「撤回」名单里的那几类走后端那一趟（采纳搬到后端第 1 批，`ChangeListPanel` 的 `adoptRemotely`、`undo` 里那一支、`adoptTogether`）：
@@ -47,6 +54,10 @@ function backend(
   tombstones: Record<string, unknown> = {},
   /** 给了：`PATCH …/status` 回 409 `not_pending`，那一条照它记成这个结论（作者按下去之前 AI 已经拍了板）。 */
   decidedFirst?: ChangeItemView["status"],
+  /** 按条目 id：`GET …/undo-check` 回的那一批（BATCHDELETE 第 3 步）。没给的照旧落到最后那一支（形状不对，读成不在哪一批）。给函数：每问一次现算。 */
+  batches:
+    | Record<string, { batchId: string | null; batchSize: number }>
+    | ((itemId: string) => { batchId: string | null; batchSize: number } | undefined) = {},
 ): Sent[] {
   const sent: Sent[] = [];
   vi.stubGlobal(
@@ -75,6 +86,11 @@ function backend(
         return json(target);
       }
       if (url.endsWith("/history")) return json({ id: "h1", createdAt: "", label: "应用变更前", packageTitle: "", source: "before-apply" });
+      const checked = /\/change-items\/([^/]+)\/undo-check$/.exec(url);
+      const answer = checked === null ? undefined : typeof batches === "function" ? batches(checked[1]) : batches[checked[1]];
+      if (method === "GET" && answer !== undefined) {
+        return json({ canUndo: true, code: null, why: null, reasons: [], plain: null, ...answer });
+      }
       return json({ revision: 1 });
     }),
   );
@@ -131,7 +147,7 @@ type Calls = {
   gate: UndoApply[];
   /** 开跑之前一次问完的那几次（`gateMany`，BATCHDELETE 第 0 步）：问了哪几条、另外几条。 */
   gateMany: { asked: UndoApply[]; others: number }[];
-  adopt: { itemId: string; seen: unknown; chapters: readonly string[]; batch: readonly string[] | null }[];
+  adopt: { itemId: string; seen: unknown; chapters: readonly string[]; batch: readonly string[] | null; batchId: string | null }[];
   opened: number;
   closed: number;
   undo: { itemId: string; chapters: readonly string[] }[];
@@ -144,7 +160,14 @@ type Calls = {
  */
 function hands(
   items: ChangeItemView[],
-  options: { gate?: boolean; gateMany?: boolean; answer?: (itemId: string) => RemoteAdoptEnd; undo?: (itemId: string) => RemoteUndoEnd } = {},
+  options: {
+    gate?: boolean;
+    gateMany?: boolean;
+    answer?: (itemId: string) => RemoteAdoptEnd | Promise<RemoteAdoptEnd>;
+    undo?: (itemId: string) => RemoteUndoEnd;
+    /** 「撤回这一批」回什么；回包里撤回了的那几条照后端那样记回待处理。没给：没回话。 */
+    undoBatch?: (batchId: string) => RemoteBatchUndoEnd;
+  } = {},
 ): { remote: RemoteHands; calls: Calls } {
   const calls: Calls = { gate: [], gateMany: [], adopt: [], opened: 0, closed: 0, undo: [], applied: [], order: [] };
   const adopted = (itemId: string): RemoteAdoptEnd => ({
@@ -152,15 +175,15 @@ function hands(
     response: { results: [{ itemId, outcome: "adopted", code: null, why: null, item: null }], stoppedAt: null, revision: 2, historyVersionId: "h1" },
   });
   const remote: RemoteHands = {
-    open: () => {
+    open: (batchId = null) => {
       calls.opened += 1;
       calls.order.push("open");
-      return { since: { text: {}, outline: {} }, frozen: new Set(), adopted: 0, lost: false } satisfies RemoteRun;
+      return { since: { text: {}, outline: {} }, frozen: new Set(), adopted: 0, lost: false, batchId } satisfies RemoteRun;
     },
     adopt: async (run, itemId, seen, chapters, batch) => {
-      calls.adopt.push({ itemId, seen, chapters, batch });
+      calls.adopt.push({ itemId, seen, chapters, batch, batchId: run.batchId });
       calls.order.push(`adopt:${itemId}`);
-      const end = (options.answer ?? adopted)(itemId);
+      const end = await (options.answer ?? adopted)(itemId);
       if (end.sent && end.response.results.some((one) => one.outcome === "adopted")) {
         run.adopted += 1;
         const target = items.find((one) => one.id === itemId);
@@ -182,6 +205,17 @@ function hands(
       if (end.sent && end.response.outcome === "reverted") {
         const target = items.find((one) => one.id === itemId);
         if (target !== undefined) target.status = "pending";
+      }
+      return end;
+    },
+    undoBatch: async (batchId) => {
+      calls.order.push(`undoBatch:${batchId}`);
+      const end: RemoteBatchUndoEnd = options.undoBatch?.(batchId) ?? { sent: false, failure: "这一组用例不撤批" };
+      if (end.sent) {
+        for (const itemId of end.response.undone) {
+          const target = items.find((one) => one.id === itemId);
+          if (target !== undefined) target.status = "pending";
+        }
       }
       return end;
     },
@@ -235,7 +269,8 @@ describe("卡上「应用」名单里的类：走后端那一趟", () => {
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
     expect(await screen.findByText("已采纳")).toBeTruthy();
     expect(calls.order).toEqual(["gate:chapterRemove", "open", "adopt:i1", "close"]);
-    expect(calls.adopt).toEqual([{ itemId: "i1", seen: { outcome: "ready" }, chapters: ["c2"], batch: ["i1"] }]);
+    // 单点「应用」不带批号（不记批，BATCHDELETE 第 3 步）。
+    expect(calls.adopt).toEqual([{ itemId: "i1", seen: { outcome: "ready" }, chapters: ["c2"], batch: ["i1"], batchId: null }]);
     expect(calls.applied).toEqual([]);
     expect(oldPath(sent)).toEqual([]);
   });
@@ -272,7 +307,7 @@ describe("卡上「应用」名单里的类：走后端那一趟", () => {
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
     expect(await screen.findByText("这个节拍已经不在了，这一条没有写进作品、也没有记成已采纳。")).toBeTruthy();
     // 删节拍不弹框：卡上本来就把后果写清了。冻的是那一拍所在的那一章。
-    expect(calls.adopt).toEqual([{ itemId: "i1", seen: { outcome: "ready" }, chapters: ["c1"], batch: ["i1"] }]);
+    expect(calls.adopt).toEqual([{ itemId: "i1", seen: { outcome: "ready" }, chapters: ["c1"], batch: ["i1"], batchId: null }]);
     expect(items[0].status).toBe("pending");
   });
 
@@ -368,9 +403,46 @@ describe("一起采纳：名单内外混着走（设计 5.3）", () => {
     expect(calls.gateMany).toEqual([{ asked: [{ to: "chapterRemove", id: "c2" }, { to: "chapterRemove", id: "c3" }], others: 1 }]);
     expect(calls.gate).toEqual([]);
     expect(calls.adopt.map((one) => one.batch)).toEqual([["i1", "i2", "i3"], ["i2", "i3"]]);
+    // 一趟一起采纳带同一个批号（BATCHDELETE 第 3 步，「撤回这一批」认它）：前端起的 ULID，逐条每一次都带它。
+    const batchIds = calls.adopt.map((one) => one.batchId);
+    expect(batchIds[0]).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
+    expect(new Set(batchIds).size).toBe(1);
     // 老路那一条：写进作品、记成已采纳；「应用变更前」的点后端打过了（同一个变更集），这一头不另打。
     expect(sent.filter((one) => one.method === "PATCH" && one.url.endsWith("/change-items/i3/status"))).toHaveLength(1);
     expect(sent.filter((one) => one.url.endsWith("/history"))).toEqual([]);
+  });
+
+  it("后端、老路、后端：轮到老路那一条之前收一趟、之后再开一趟，两趟带同一个批号（BATCHDELETE 第 3 步）", async () => {
+    const items = [
+      item({ id: "i1", position: 0 }),
+      item({ id: "i2", position: 1, kind: "chapter.rename", target: { chapterId: "c1" }, payload: { chapterId: "c1", title: "新名字" }, base: { title: "雨夜" } }),
+      item({ id: "i3", position: 2, kind: "chapter.remove", target: { chapterId: "c3" }, payload: { chapterId: "c3" }, base: { title: "回城", volumeId: "v1" } }),
+    ];
+    backend(items);
+    const { remote, calls } = hands(items);
+    const registered = new Map<string, LiveDeckHandle>();
+    mount("i3", remote, calls, {
+      liveDeck: (handle) => {
+        registered.set(handle.itemId, handle);
+        return () => undefined;
+      },
+    });
+    await waitFor(() => expect(registered.get("i3")?.adoptTogether ?? null).not.toBeNull());
+    let ended: unknown = null;
+    act(() => registered.get("i3")?.adoptTogether?.(["i1", "i2", "i3"], (end) => (ended = end)));
+    await waitFor(() => expect({ ended, order: calls.order }).toMatchObject({ ended: { written: ["i1", "i2", "i3"], stop: null } }));
+    expect(calls.order.filter((one) => one === "open" || one === "close" || one.startsWith("adopt:") || one.startsWith("old:"))).toEqual([
+      "open",
+      "adopt:i1",
+      "close",
+      "old:chapterRename",
+      "open",
+      "adopt:i3",
+      "close",
+    ]);
+    const [first, second] = calls.adopt.map((one) => one.batchId);
+    expect(first).not.toBeNull();
+    expect(second).toBe(first);
   });
 });
 
@@ -736,5 +808,144 @@ describe("回包丢了：卡上照后端的实情说", () => {
     expect(calls.undo).toHaveLength(1);
     expect(items[0].status).toBe("adopted");
     expect(document.querySelector("[data-card-status]")?.getAttribute("data-card-status")).toBe("adopted");
+  });
+});
+
+/*
+  BATCHDELETE 第 3 步：一趟一起采纳两条以上的那一批，每张卡上多一颗「撤回这一批」（作者 11-22 选「整批一起回来就够」）。卡认自己在哪一批读 `GET …/undo-check` 的
+  `batchId` / `batchSize`；点了先问一句，调会话的 `undoRemoteBatch`（假的那只手），撞上撤不回的停在那一条，卡上说停在第几条、为什么、比它后采纳的撤回了。
+  每张卡自己的「撤回」照旧。
+*/
+describe("撤回这一批（BATCHDELETE 第 3 步）", () => {
+  afterEach(() => {
+    forgetBatchMemberships();
+  });
+  const adoptedThree = () =>
+    ["i1", "i2", "i3"].map((id, position) =>
+      item({
+        id,
+        position,
+        status: "adopted",
+        adoptedAt: "2026-11-23T10:00:00Z",
+        target: { chapterId: `c${position + 1}` },
+        payload: { chapterId: `c${position + 1}` },
+        application: { kind: "chapterRemove", targetId: `c${position + 1}`, tombstoneId: `stone-${id}` },
+      }),
+    );
+  const inBatch = { batchId: "B1", batchSize: 3 };
+  const batchButton = () => screen.queryByRole("button", { name: "撤回这一批" });
+
+  it("一批里的一张卡：「撤回这一批」+「这一批共 3 条」；先问一句，点头才调后端那一批；整批撤回了，卡回到待处理、那一颗没了", async () => {
+    const items = adoptedThree();
+    backend(items, {}, undefined, { i1: inBatch, i2: inBatch, i3: inBatch });
+    const { remote, calls } = hands(items, {
+      undoBatch: (batchId) => ({
+        sent: true,
+        response: { batchId, undone: ["i3", "i2", "i1"], skipped: [], stoppedAt: null, code: null, why: null, reasons: [], plain: null, revision: 9, historyVersionId: "h9" },
+      }),
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+    mount("i2", remote, calls);
+    expect(await screen.findByRole("button", { name: "撤回这一批" })).toBeEnabled();
+    expect(screen.getByText("这一批共 3 条")).toBeInTheDocument();
+
+    // 先问一句；按取消什么都不发。
+    fireEvent.click(batchButton()!);
+    expect(confirm).toHaveBeenLastCalledWith(batchUndoConfirm(3));
+    expect(calls.order.filter((one) => one.startsWith("undoBatch:"))).toEqual([]);
+
+    fireEvent.click(batchButton()!);
+    await waitFor(() => expect(calls.order.filter((one) => one.startsWith("undoBatch:"))).toEqual(["undoBatch:B1"]));
+    await waitFor(() => expect(items.map((one) => one.status)).toEqual(["pending", "pending", "pending"]));
+    await waitFor(() => expect(batchButton()).toBeNull());
+    // 每张卡自己的「撤回」一次都没走。
+    expect(calls.undo).toEqual([]);
+  });
+
+  it("撞上撤不回的那一条：停在那儿，卡上说停在第几条、为什么、比它后采纳的撤回了；不整批回滚", async () => {
+    const items = adoptedThree();
+    backend(items, {}, undefined, { i1: inBatch, i2: inBatch, i3: inBatch });
+    const { remote, calls } = hands(items, {
+      undoBatch: (batchId) => ({
+        sent: true,
+        response: {
+          batchId,
+          undone: ["i3"],
+          skipped: [],
+          stoppedAt: "i2",
+          code: "modified",
+          why: "这一处采纳之后改过",
+          reasons: ["sibling order changed"],
+          plain: "这一章前后的章顺序变了。",
+          revision: 9,
+          historyVersionId: "h9",
+        },
+      }),
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    // 两张卡各一个面板（协作栏一卡一个）：点的是第 1 条（没轮到、还是已采纳），停下的是第 2 条。
+    mount("i1", remote, calls);
+    mount("i2", remote, calls);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "撤回这一批" })).toHaveLength(2));
+    fireEvent.click(screen.getAllByRole("button", { name: "撤回这一批" })[0]);
+    const sentence = "撤回这一批停在第 2 条（共 3 条）：这一章前后的章顺序变了。比它后采纳的 1 条已经撤回；它和比它先采纳的 1 条这一次没有动。";
+    // 两张卡上都挂着：停下的那一张（「停在那儿」）、点的那一张。
+    await waitFor(() => expect(screen.getAllByText(sentence)).toHaveLength(2));
+    expect(items.map((one) => one.status)).toEqual(["adopted", "adopted", "pending"]);
+  });
+
+  it("一趟一起采纳走着时卡就问过（那时这一批只有 1 条）：走完再问一次，卡上「撤回这一批」「这一批共 3 条」", async () => {
+    const items = ["i1", "i2", "i3"].map((id, position) =>
+      item({ id, position, target: { chapterId: `c${position + 1}` }, payload: { chapterId: `c${position + 1}` }, base: { title: "章", volumeId: "v1" } }),
+    );
+    // 后端那一批跟着采纳长：问的那一刻采纳了几条就是几条（真后端 `adopt_batch_member` 逐条记）。
+    const adopted = () => items.filter((one) => one.status === "adopted").length;
+    const sent = backend(items, {}, undefined, (itemId) => {
+      const one = items.find((entry) => entry.id === itemId);
+      if (one === undefined || one.status !== "adopted") return undefined;
+      return { batchId: "B7", batchSize: adopted() };
+    });
+    // 第二条按住：等第一张卡在「这一批只有 1 条」的时候问过了再放。
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { remote, calls } = hands(items, {
+      answer: async (itemId) => {
+        if (itemId === "i2") await held;
+        const target = items.find((one) => one.id === itemId);
+        if (target !== undefined) target.adoptedAt = `2026-11-23T10:00:0${target.position}Z`;
+        return {
+          sent: true,
+          response: { results: [{ itemId, outcome: "adopted", code: null, why: null, item: null }], stoppedAt: null, revision: 2, historyVersionId: "h1" },
+        };
+      },
+    });
+    const registered = new Map<string, LiveDeckHandle>();
+    mount("i1", remote, calls, {
+      liveDeck: (handle) => {
+        registered.set(handle.itemId, handle);
+        return () => undefined;
+      },
+    });
+    await waitFor(() => expect(registered.get("i1")?.adoptTogether ?? null).not.toBeNull());
+    let ended: unknown = null;
+    act(() => registered.get("i1")?.adoptTogether?.(["i1", "i2", "i3"], (end) => (ended = end)));
+    await waitFor(() => expect(sent.some((one) => one.method === "GET" && one.url.endsWith("/change-items/i1/undo-check"))).toBe(true));
+    // 那时问到的是 1 条：不摆。
+    expect(screen.queryByRole("button", { name: "撤回这一批" })).toBeNull();
+    act(() => release());
+    await waitFor(() => expect(ended).toMatchObject({ written: ["i1", "i2", "i3"], stop: null }));
+    expect(await screen.findByRole("button", { name: "撤回这一批" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("这一批共 3 条")).toBeInTheDocument());
+  });
+
+  it("单点「应用」采纳的（不在哪一批，batchSize 0）：没有「撤回这一批」", async () => {
+    const items = adoptedThree();
+    backend(items, {}, undefined, { i1: { batchId: null, batchSize: 0 } });
+    const { remote, calls } = hands(items);
+    mount("i1", remote, calls);
+    await waitFor(() => expect(screen.getByText("已采纳")).toBeInTheDocument());
+    // 等那一次 undo-check 回来再看。
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(batchButton()).toBeNull();
   });
 });
