@@ -112,7 +112,7 @@ import type { PlanNode, Volume } from "../types";
 import type { Surface } from "../types";
 import { chapterOrderAfterDrop, chapterPlanNodeLabel, chapterPlanNodes, planNodesAnchoredAtBeat } from "../model";
 import { timeDeleteConfirmText, timeDeleteImpact } from "../timeDelete";
-import { batchDeleteMessage, chapterBatchThreads } from "../batchDeleteAsk";
+import { batchDeleteMessage } from "../batchDeleteAsk";
 import { invertedAfterMove } from "../timeMove";
 import { noteFolderTitle } from "../noteFolders";
 import { LAYER } from "../layers";
@@ -201,7 +201,7 @@ import {
   type ChangePreview,
 } from "../agent/ChangeListPanel";
 import type { VersionDeckState } from "../agent/VersionDeck";
-import { fetchChapterDeleteImpact, type ChangeItemView, type ChapterDeleteImpact } from "../api/writes";
+import { fetchChapterDeleteImpact, fetchDeletionImpact, type ChangeItemView, type ChapterDeleteImpact } from "../api/writes";
 import { HeldRemovedNotices } from "./HeldRemoved";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { accelLabel, isAccelKey } from "../platform";
@@ -6053,6 +6053,7 @@ function ChangeListTab({
         adopt: session.adoptRemote,
         close: session.closeRemoteRun,
         undo: session.undoRemote,
+        undoBatch: session.undoRemoteBatch,
         gate: async (apply) => {
           /*
             删时间点 / 连内容删文件夹（EXP-BATCH4 P1，作者 11-03）：采纳前问作者，同作者自己在时间轴里删时那一个框、那几个数（`timeDeleteConfirmText`，
@@ -6068,14 +6069,18 @@ function ChangeListTab({
           return confirmDeleteChapter(modelChapterLabel(session.planWork, apply.id), impact.ok ? impact.value : null);
         },
         /*
-          一趟里要问的有两条以上（BATCHDELETE 第 0 步）：开跑之前一个框问完。对应正文、计划节点、节拍按这一份书去重数，协作脉络逐章问单章那个口子加起来
-          （`batchDeleteAsk.ts`）。点了「删除」照旧逐条采纳，问过的那几条不再走上面那一个框。
+          一趟里要问的有两条以上（BATCHDELETE 第 0 步）：开跑之前一个框问完。数读后端的批量影响面（第 3 步，`POST /deletions/impact`，章和时间点一起问一次，
+          后端去重；~~按这一份书去重数、协作脉络逐章问单章那个口子加起来~~），读不回来框里明说没能算出来（`batchDeleteAsk.ts`）。点了「删除」照旧逐条采纳，
+          问过的那几条不再走上面那一个框。
         */
         gateMany: async (asked, others) => {
           const chapters = asked.flatMap((apply) => (apply.to === "chapterRemove" ? [apply.id] : []));
           const timeNodes = asked.flatMap((apply) => (apply.to === "timePointRemove" ? [apply.id] : []));
-          const threads = chapters.length === 0 ? 0 : await chapterBatchThreads(chapters);
-          return askBatchOf(batchDeleteMessage(session.planWork, { chapters, timeNodes, others }, threads));
+          const impact = await fetchDeletionImpact([
+            ...chapters.map((id) => ({ kind: "chapter" as const, id })),
+            ...timeNodes.map((id) => ({ kind: "timePoint" as const, id })),
+          ]);
+          return askBatchOf(batchDeleteMessage(session.planWork, { chapters, timeNodes, others }, impact.ok ? impact.value : null));
         },
       }}
       // AI、全自动替身让后端采纳成了的那几条：接书之前就照已采纳画，不等清单重读（见 `Session.adoptedAhead`）。
