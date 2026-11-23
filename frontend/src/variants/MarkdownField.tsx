@@ -40,7 +40,9 @@ export function MarkdownTextField({
     if (editable) setEditing(true);
   };
   return (
-    <div className="relative">
+    // 只有给「编辑」时才 `relative`（那颗钮挂在右上角）：改不动时外面那一格可能自己在框上压着东西（设定卡沿用别的时间点那一版时左上角那颗
+    // 「跳转到当前版本起始位置」），这一层一 `relative`、又带着底色，就排到它上面把它盖住了。
+    <div className={editable ? "relative" : undefined}>
       <div
         role="document"
         aria-label={label}
