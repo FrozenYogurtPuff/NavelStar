@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PROPOSAL_SECTIONS, setAppearance } from "../appearance";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
@@ -124,6 +125,12 @@ async function noneLeft(n: number) {
 const bar = () => document.querySelector<HTMLElement>("[data-proposal-bar]");
 const popup = () => document.querySelector<HTMLElement>("[data-proposal-popup]");
 
+/**
+ * 这几条问的是行本身（次序、状态、行上那几颗），不是分段：先把各段都打开。作者 11-21 起这张列表按状态分段、缺省只开待处理（单子 order-proposal-sections），
+ * 处理过的那几行在收着的段里不画；分段本身（先后、数、开收、记住、跳过去自己打开）在 `proposalSections.test.tsx`。
+ */
+const openAllSections = () => setAppearance({ proposalSections: Object.fromEntries(PROPOSAL_SECTIONS.map((one) => [one, true])) });
+
 describe("输入框上面那一条（第二期 2c）", () => {
   it("没进对话（书里一段对话都没有）：那一条不出现；也没有「目前无待处理」", async () => {
     stub([], { conversations: false });
@@ -135,6 +142,7 @@ describe("输入框上面那一条（第二期 2c）", () => {
   });
 
   it("进了对话、两条都处理过了：「提议 2 条」，没有「待处理」那一截、没有进入钮；弹出栏里两行都是「已拒绝」那颗图标", async () => {
+    openAllSections();
     stub(twoItems("rejected"));
     mount();
     openConversation();
@@ -203,6 +211,7 @@ describe("输入框上面那一条（第二期 2c）", () => {
   });
 
   it("弹出栏里一行的「拒绝」（~~不要~~，5.2 补）：那一条记成已拒绝（同卡上「放弃」那一路），那一行「已拒绝 · 撤回」", async () => {
+    openAllSections();
     const items = twoItems("pending");
     stub(items);
     mount();

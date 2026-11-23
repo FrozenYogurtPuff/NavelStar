@@ -224,7 +224,24 @@ export type Appearance = {
    * order-1119-layout-text C）。正文工具栏右头「本章历史」旁边那颗图钉（`ManuscriptToolbar`）。跟着这台电脑，同主题、字号；缺省不钉（往下滚抬头收起）。
    */
   headerPinned: boolean;
+  /**
+   * 协作输入框上面那张提议列表各段开着没有（作者 11-21：「待处理、已采纳的那个列表，可以在内部进行聚类section显示：> 已采纳 (xx 条) v 待处理 (xx 条)」，单子
+   * order-proposal-sections）。只记作者点过的那几段；没点过的照缺省（待处理开着、别的收着，`proposalSectionOpen`）。跟着这台电脑，同正文抬头钉没钉。
+   */
+  proposalSections: Partial<Record<ProposalSection, boolean>>;
 };
+
+/**
+ * 提议列表的几段（`Appearance.proposalSections`，画法在 `variants/LiveProgressCard.tsx` 的 `StatusSections`）：一种状态一段，「失败」算进待处理那一段（显示层那一档，
+ * 后端还是 pending）。先后是那张列表里从上到下的先后。
+ */
+export const PROPOSAL_SECTIONS = ["adopted", "rejected", "superseded", "stale", "reverted", "pending"] as const;
+export type ProposalSection = (typeof PROPOSAL_SECTIONS)[number];
+
+/** 这一段此刻开着没有：作者点过就照点的，没点过待处理开着、别的收着（单子 order-proposal-sections「缺省：待处理开着，别的段收着」）。 */
+export function proposalSectionOpen(remembered: Partial<Record<ProposalSection, boolean>>, section: ProposalSection): boolean {
+  return remembered[section] ?? section === "pending";
+}
 
 /** 图标栏的四个位置（`Appearance.railPosition`）。先后就是设置里那四格的先后。 */
 export type RailPosition = "top" | "left" | "bottom" | "right";
@@ -263,6 +280,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   diffView: "compare",
   railPosition: "top",
   headerPinned: false,
+  proposalSections: {},
 };
 
 /*
@@ -439,7 +457,23 @@ function sanitize(raw: unknown): Appearance {
     ),
     // 只认 `true`：写坏了的值、老版本没有这一格的（升级上来的）当不钉，同缺省。
     headerPinned: value.headerPinned === true,
+    // 只留认得的段、值是真假的那几格；整格写坏了（不是对象）当没点过。
+    proposalSections: proposalSectionsFrom(value.proposalSections),
   };
+}
+
+function proposalSectionsFrom(value: unknown): Partial<Record<ProposalSection, boolean>> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  const kept: Partial<Record<ProposalSection, boolean>> = {};
+  for (const section of PROPOSAL_SECTIONS) {
+    const one = (value as Record<string, unknown>)[section];
+    if (typeof one === "boolean") kept[section] = one;
+  }
+  return kept;
+}
+
+function sameSections(a: Partial<Record<ProposalSection, boolean>>, b: Partial<Record<ProposalSection, boolean>>): boolean {
+  return PROPOSAL_SECTIONS.every((section) => a[section] === b[section]);
 }
 
 /**
@@ -599,7 +633,8 @@ export function setAppearance(patch: Partial<Appearance>): void {
     next.storyOutlineShare === current.storyOutlineShare &&
     next.diffView === current.diffView &&
     next.railPosition === current.railPosition &&
-    next.headerPinned === current.headerPinned
+    next.headerPinned === current.headerPinned &&
+    sameSections(next.proposalSections, current.proposalSections)
   ) {
     return;
   }
@@ -670,6 +705,15 @@ export function useHeaderPinned(): boolean {
     subscribe,
     () => getAppearance().headerPinned,
     () => DEFAULT_APPEARANCE.headerPinned,
+  );
+}
+
+/** 只订阅提议列表各段开没开（`proposalSections`）：弹出栏那一块常驻在协作那一格里，拖栏宽时不跟着重画（理由同 `usePanesSwapped`）。存的那一份没换就是同一个对象。 */
+export function useProposalSections(): Partial<Record<ProposalSection, boolean>> {
+  return useSyncExternalStore(
+    subscribe,
+    () => getAppearance().proposalSections,
+    () => DEFAULT_APPEARANCE.proposalSections,
   );
 }
 

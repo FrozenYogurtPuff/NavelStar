@@ -7,6 +7,7 @@ import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
 import { previewJumps } from "./lib/cardJump";
 import { enterFromDirectory } from "./lib/openThread";
 import { railItem } from "./lib/nav";
+import { allProposalSectionsOpen } from "./lib/proposalBar";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp");
@@ -274,6 +275,8 @@ test("胶囊上 ✕ 点一下就放弃（不开框、不带理由）；第 1 轮
   const firstId = created[0]?.[0];
   const thirdId = created[1]?.[0];
   if (firstId === undefined || thirdId === undefined) throw new Error("夹具没造出第 1、3 条");
+  // 问的是行本身，不是分段：各段先都开着（作者 11-21 起按状态分段、缺省只开待处理，单子 order-proposal-sections；`allProposalSectionsOpen`）。
+  await allProposalSectionsOpen(page);
   await page.goto("/");
   const sidebar = await openConversation(page);
   const heads = () => previewJumps(sidebar, HEAD);
@@ -320,7 +323,8 @@ test("胶囊上 ✕ 点一下就放弃（不开框、不带理由）；第 1 轮
   await capsule.getByRole("button", { name: "放弃" }).click();
   await expect(sidebar.locator(`[data-proposed-item-id="${thirdId}"] [data-settled-tag]`)).toHaveText("已拒绝", { timeout: 15_000 });
   await expect(position).toHaveText("1/3", { timeout: 15_000 });
-  await rows.nth(2).click();
+  // 点第 3 处那一行（按 id 找，~~`rows.nth(2)`~~：作者 11-21 起列表按状态分段，已拒绝那一段画在待处理上面，画出来的第 3 行不是队里第 3 处）。
+  await rows.and(page.locator(`[data-live-queue-row="${thirdId}"]`)).click();
   await expect(position).toHaveText("3/3");
   await expect(capsule).toHaveAttribute("data-live-tone", "rejected");
   await expect(capsule.locator("[data-live-status]")).toHaveText("已拒绝");

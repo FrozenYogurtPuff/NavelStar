@@ -6,7 +6,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
 import { railItem } from "./lib/nav";
-import { openProposalPopup, proposalBar, proposalPopup } from "./lib/proposalBar";
+import { allProposalSectionsOpen, openProposalPopup, proposalBar, proposalPopup } from "./lib/proposalBar";
 
 /*
   第二期 5.2 补（作者 11-16，exp EXP-BATCH36，单子 order-tabs「5.2 补」）：输入框上面那一条往上弹出的那一栏——
@@ -81,6 +81,8 @@ test("不在预览时打开弹出栏：一打开「应用」「拒绝」就按�
   const before = await chapter3(page, world);
   for (const edit of EDITS) expect(before, `样书第 3 章里没有「${edit.exact}」`).toContain(edit.exact);
 
+  // 问的是行本身，不是分段：各段先都开着（作者 11-21 起按状态分段、缺省只开待处理，单子 order-proposal-sections；`allProposalSectionsOpen`）。
+  await allProposalSectionsOpen(page);
   await page.goto("/");
   await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();

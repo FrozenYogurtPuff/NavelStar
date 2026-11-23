@@ -6,7 +6,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
 import { enterFromDirectory } from "./lib/openThread";
 import { railItem } from "./lib/nav";
-import { openProposalPopup, proposalBar, proposalPopup } from "./lib/proposalBar";
+import { allProposalSectionsOpen, openProposalPopup, proposalBar, proposalPopup } from "./lib/proposalBar";
 
 /*
   第二期 5.2 补 2（作者 11-16，exp EXP-BATCH38，单子 order-tabs「5.2 补 2」）：输入框上面那一条「提议 5 条 · 5 条待处理 · 第 2 轮：和下一句「这条线」接上」，~~最新：第3章 青绫纸~~。
@@ -46,6 +46,8 @@ const sidebar = (page: Page): Locator => page.getByRole("complementary", { name:
 const latest = (page: Page): Locator => proposalBar(page).locator("[data-proposal-latest]");
 
 async function openThread(page: Page, threadQuestion: RegExp, pending: number): Promise<void> {
+  // 问的是行本身，不是分段：各段先都开着（作者 11-21 起按状态分段、缺省只开待处理，单子 order-proposal-sections；`allProposalSectionsOpen`）。
+  await allProposalSectionsOpen(page);
   await page.goto("/");
   await railItem(page, "正文").click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
