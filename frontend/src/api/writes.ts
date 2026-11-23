@@ -2379,6 +2379,39 @@ export async function fetchChapterDeleteImpact(
   return checked(answered, isChapterDeleteImpact, "删章预检");
 }
 
+/** 批量删除里的一样（`POST /deletions/impact` / `POST /deletions` 的 `items`）。 */
+export type DeletionRef = components["schemas"]["DeletionItem"];
+/** 批量删除的影响面：按类合起来的数（后端去重，每样只数一次），批里已经不在的列在 `missing`。 */
+export type BatchDeletionImpact = components["schemas"]["BatchDeletionImpactResponse"];
+
+const DELETION_KINDS: ReadonlySet<string> = new Set(["storyLine", "planNode", "chapter", "timePoint", "relation", "concept", "material"]);
+const isDeletionRef = (value: unknown): value is DeletionRef =>
+  isRecord(value) && typeof value.kind === "string" && DELETION_KINDS.has(value.kind) && typeof value.id === "string";
+const isBatchDeletionImpact = (value: unknown): value is BatchDeletionImpact =>
+  isRecord(value) &&
+  Array.isArray(value.sections) &&
+  value.sections.every(
+    (section) =>
+      isRecord(section) &&
+      typeof section.kind === "string" &&
+      DELETION_KINDS.has(section.kind) &&
+      typeof section.count === "number" &&
+      isRecord(section.impact) &&
+      Object.values(section.impact).every((count) => typeof count === "number"),
+  ) &&
+  Array.isArray(value.missing) &&
+  value.missing.every(isDeletionRef);
+
+/**
+ * 一批删除的影响面（`POST /deletions/impact`，只读；BATCHDELETE 第 3 步，后端那一半已合 dc8e90d）。「全部应用」里一次删好几章 / 时间点时那一个框的数
+ * 都读它：后端去重，一处对应正文钉在两章上只数一次、一条协作脉络只数一次、几棵时间子树同一刻只数一次；~~第 0 步前端照屏幕上那一份书自己数、协作脉络逐章问
+ * 单章那个口子加起来~~。读不回来**不当成 0**，调用点在框里明说这次没能算出来（同 `fetchChapterDeleteImpact`）。
+ */
+export async function fetchDeletionImpact(items: readonly DeletionRef[]): Promise<Fetched<BatchDeletionImpact>> {
+  const answered = await request("/deletions/impact", "POST", { items: [...items] });
+  return checked(answered, isBatchDeletionImpact, "删除影响面");
+}
+
 /**
  * 删一章。回包里的 `deleted` 只有这一章自己（卷不动、别的章只是重新编号），
  * `cleared` 是跟着一起没了的两组行：`text_ref` 被后端显式删掉，`beat` 靠
@@ -2700,6 +2733,56 @@ export function movePlanNode(
  */
 export function restoreTombstone(tombstoneId: string): Promise<WriteResult> {
   return send(`/tombstones/${id(tombstoneId)}/restore`, "POST");
+}
+
+/** 作者自己多选删的一批（`POST /deletions` 的回包，BATCHDELETE 第 4 步）。 */
+export type BatchDeletion = components["schemas"]["BatchDeletionResponse"];
+/** 整批拿回的回包（`POST /deletions/{batchId}/restore`）。 */
+export type BatchDeletionRestore = components["schemas"]["BatchDeletionRestoreResponse"];
+
+const isIdLists = (value: unknown): boolean =>
+  typeof value === "object" &&
+  value !== null &&
+  Object.values(value).every((ids) => Array.isArray(ids) && ids.every((one) => typeof one === "string"));
+const isBatchDeletion = (value: unknown): value is BatchDeletion =>
+  typeof field(value, "revision") === "number" &&
+  typeof field(value, "batchId") === "string" &&
+  isIdLists(field(value, "deleted")) &&
+  isIdLists(field(value, "cleared")) &&
+  Array.isArray(field(value, "skipped"));
+const isBatchDeletionRestore = (value: unknown): value is BatchDeletionRestore =>
+  typeof field(value, "revision") === "number" && typeof field(value, "batchId") === "string" && Array.isArray(field(value, "restored"));
+
+/**
+ * 作者自己多选删的一批，一个事务删完（`POST /deletions`，BATCHDELETE 第 4 步；后端 dc8e90d，`worker-out/batch-delete/report-be.md`「给 fe 的接口说明」）：
+ * 一个字不写的两种——409 `changed`（批里有一样已经不在了，`detail` 一句人话）、别的失败照常。成了回 `batchId`，撤回整批拿回交它（`restoreDeletionBatch`）。
+ * 锁、只读锁定不拦这一路（锁只管 AI，同单个删除）。删完由调用方整份重读（同撤回删除）。
+ */
+export async function deleteBatch(items: readonly { kind: string; id: string }[]): Promise<Fetched<BatchDeletion>> {
+  const answered = await request("/deletions", "POST", { items: items.map((item) => ({ kind: item.kind, id: item.id })) });
+  return checked(answered, isBatchDeletion, "批量删除");
+}
+
+/** 整批拿回没成：`itemTitle` 是对不上的那一样删之前的名字（409 `already_modified` 才有，认不出是空串、没有是 `null`），前端拼「撤回删除失败：〈名字〉〈原因〉」。 */
+export type BatchRestoreFailed = { ok: false; failure: WriteFailure; itemTitle: string | null };
+
+/**
+ * 整批拿回（`POST /deletions/{batchId}/restore`）：倒着逐块、一个事务，哪一块对不上整批一个字不写。409 三种：`already_restored`（撤回过了）、`already_modified`
+ * （`detail` 只放原因句，CONTROL 11-12；`item.title` 是哪一样）；404 没有这一批。`item` 不在 `WriteFailure` 里（那里只有 `error` / `detail`），所以这一条另读一份回包。
+ */
+export async function restoreDeletionBatch(batchId: string): Promise<{ ok: true; value: BatchDeletionRestore } | BatchRestoreFailed> {
+  const sent = await attempt(`/deletions/${id(batchId)}/restore`, { method: "POST" });
+  let itemTitle: string | null = null;
+  if (sent.ok && !sent.response.ok) {
+    const payload: unknown = await sent.response
+      .clone()
+      .json()
+      .catch(() => null);
+    const title = field(field(payload, "item"), "title");
+    itemTitle = typeof title === "string" ? title : null;
+  }
+  const answered = checked(await answeredOf(sent), isBatchDeletionRestore, "撤回删除");
+  return answered.ok ? answered : { ...answered, itemTitle };
 }
 
 export function createTextRef(

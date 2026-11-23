@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { restoreTombstone } from "../api/writes";
+import { restoreDeletionBatch, restoreTombstone } from "../api/writes";
 import { useAskBlocked } from "../agent/roundRunning";
 import { LAYER } from "../layers";
 import { blockedBefore, settleBeforeLeaving } from "../packages/library";
@@ -10,13 +10,13 @@ import { useWorldUndo } from "../variants/worldUndo";
 import { actionFailedLine } from "./versions";
 import {
   DELETE_UNDO_DISMISS_MS,
-  deletedLine,
   dropDeleteUndo,
+  entryDeletedLine,
+  entryUndoLabel,
+  entryUndoneLine,
   notDeletedLine,
   resetDeleteUndo,
-  undoDeleteLabel,
   UNDO_FAILED,
-  undoneLine,
   useLatestDelete,
   type DeleteUndoEntry,
 } from "./deleteUndo";
@@ -27,6 +27,8 @@ import {
  * - 画着 AI 影子、协作栏一轮还在回答、全自动在跑时按不下去，说为什么；
  * - 先冲写入链（`settleBeforeLeaving`），冲不掉就拦（`blockedBefore("撤回删除")`）；冲完删除那一笔也落定了，墓碑 id 在手上；
  * - `POST /tombstones/{id}/restore`，成了整份重读；拿不回照后端那一句说（409 `already_modified` 的 detail 是一句人话）。
+ * - 作者自己多选删的一批（`entry.batch`，BATCHDELETE 第 4 步）：一下整批拿回（`POST /deletions/{batchId}/restore`），同样整份重读；那几句说数（「已删除 108 章」）。
+ *   拿不回整批一个字不写，那一句带上对不上的是哪一样（「撤回删除失败（「第3章 青绫纸」）：〈原因〉」）。
  *
  * 摆在哪（CONTROL 11-12 定）：~~贴着窗口底边居中（`bottom-5`）~~——压在协作栏输入框上，挡住模型那一格。有协作栏那一层时画进那一层
  * （`useCollabDockRoot`），底边 = `BAR_BOTTOM`；没挂（画在原处）照旧贴底。~~排到底栏上方（`--collab-dock-space`）~~——作者 11-14 · A：输入框挪进协作栏最底下，不再浮在中间那一栏上，
@@ -100,22 +102,32 @@ export function DeleteUndoBar() {
       setNote(notDeletedLine(entry.label), true);
       return;
     }
-    const answered = await restoreTombstone(id);
-    if (!answered.ok) {
-      setBusy(false);
-      setNote(actionFailedLine(UNDO_FAILED, answered.failure), true);
-      return;
+    if (entry.batch) {
+      const back = await restoreDeletionBatch(id);
+      if (!back.ok) {
+        setBusy(false);
+        const which = back.itemTitle !== null && back.itemTitle !== "" ? `撤回删除失败（「${back.itemTitle}」）：` : UNDO_FAILED;
+        setNote(actionFailedLine(which, back.failure), true);
+        return;
+      }
+    } else {
+      const answered = await restoreTombstone(id);
+      if (!answered.ok) {
+        setBusy(false);
+        setNote(actionFailedLine(UNDO_FAILED, answered.failure), true);
+        return;
+      }
     }
     await session.reloadWork();
     setBusy(false);
-    setNote(undoneLine(entry.label));
+    setNote(entryUndoneLine(entry));
   };
 
   useWorldUndo(latest === null || busy ? null : latest.at, () => {
     if (latest !== null) void undo(latest);
   });
 
-  const said = note ?? (latest !== null ? deletedLine(latest.label) : null);
+  const said = note ?? (latest !== null ? entryDeletedLine(latest) : null);
   // 这一行没了（点 × 时指针正停在上面：元素拿掉不会再来 pointerleave），「停在上面」跟着清掉，下一句照常数。
   if (said === null && hovered) setHovered(false);
 
@@ -160,7 +172,7 @@ export function DeleteUndoBar() {
             onClick={() => void undo(latest)}
             className="font-medium text-(color:--c-9a5a00) hover:underline disabled:text-(color:--c-c4bab0) disabled:no-underline"
           >
-            {undoDeleteLabel(latest.label)}
+            {entryUndoLabel(latest)}
           </button>
         )}
         <button

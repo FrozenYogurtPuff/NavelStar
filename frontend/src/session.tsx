@@ -40,6 +40,10 @@ import {
   deleteWritingRule as deleteWritingRuleWrite,
   dissolveTimeNode,
   fetchChapterDeleteImpact,
+  fetchDeletionImpact,
+  deleteBatch,
+  type BatchDeletion,
+  type BatchDeletionImpact,
   fetchStoryLineDeleteImpact,
   patchBeat as patchBeatWrite,
   patchChapter as patchChapterWrite,
@@ -127,6 +131,7 @@ import {
   type UndoResponse,
 } from "./api/writes";
 import { lockKey } from "./locks";
+import { chapterAfterDelete, type DeletionItem } from "./deleteMany";
 import { useBookLease } from "./bookLease";
 import { backupOffers, dropBackups, readBackups, writeBackups, type BackupOffer, type BookBackups } from "./draftBackup";
 import { invertsAfterMove, pointRanksOf, swapRange } from "./timeMove";
@@ -1448,6 +1453,21 @@ export type Session = {
     ask: (impact: ChapterDeleteImpact | null) => boolean,
     option?: TombstoneWrite,
   ) => Promise<boolean | WriteRefusal>;
+  /**
+   * 作者自己多选删一批（BATCHDELETE 第 4 步，PLAN 4.2；章树、设定卡、资料、大纲节点、时间轴几页共用）。顺序同 `deleteChapter`、不许换：
+   * 1. 先冲写入链（调用方先 `settleBeforeLeaving` 等落定，冲不掉就别调；这里再冲一下）；
+   * 2. `await` 一次 `POST /deletions/impact`（后端去重，一处对应正文钉在两章上只数一次）；读不回来交 `null`，框里明说没能算出来、**不当成 0**；
+   * 3. 拿到数才问作者（`ask`，一个框）；取消回 `false`，一个请求都不再发；
+   * 4. 点头才发 `POST /deletions`（一个事务）。批里已经不在的（影响面的 `missing`）不再交——框里说过了。
+   *
+   * 成了：整份重读（同撤回删除；后端回包说「删完照旧整本重读一次」），正打开的那一章被删就落到它后面第一章还在的、没有落到前面（`chapterAfterDelete`，同单删一章），
+   * 这一拍的节拍在删掉的章里就清掉。回包里有批号，底下那一行记一笔整批撤回（`deleteBatchWithUndo`）。没成回那一次的失败，书一个字没动；409 `changed`
+   * （有一样别处刚删了）顺手重读一次，屏幕跟上。
+   */
+  deleteMany: (
+    items: readonly DeletionItem[],
+    ask: (impact: BatchDeletionImpact | null) => Promise<boolean>,
+  ) => Promise<Fetched<BatchDeletion> | false>;
   /**
    * 末位那个 `id` 是给**采纳 agent 提议**这一条路用的：提议在后端生成的那一刻就把
    * 新节点的 ULID 铸好了，同一轮里后面几条提议（「把刚才那个节点的正文改成…」）
@@ -6962,6 +6982,39 @@ function SessionState({
     });
   };
 
+  /** 见 `Session.deleteMany`。 */
+  const deleteMany = async (
+    items: readonly DeletionItem[],
+    ask: (impact: BatchDeletionImpact | null) => Promise<boolean>,
+  ): Promise<Fetched<BatchDeletion> | false> => {
+    queue.flush();
+    const load = await fetchDeletionImpact(items);
+    const impact = load.ok ? load.value : null;
+    if (!(await ask(impact))) return false;
+    const keyOf = (item: { kind: string; id: string }) => `${item.kind}:${item.id}`;
+    const gone = new Set((impact?.missing ?? []).map(keyOf));
+    const sending = items.filter((item) => !gone.has(keyOf(item)));
+    // 框里说过「其中 N 项已经不在了」，勾的全不在了：一个都不用删，屏幕跟上（后端也不收空的一批）。
+    if (sending.length === 0) {
+      void reloadWork();
+      return { ok: false, failure: { kind: "changed", detail: "要删除的内容都已经不在了。" } };
+    }
+    // 章序、正打开的那一章、这一拍的节拍属于哪一章：都在删之前那一份上记（删完重读，删掉的就查不到了）。
+    const order = chaptersRef.current.map((one) => one.id);
+    const beatHome = beatId === null ? null : (Object.entries(beatsByChapterRef.current).find(([, beats]) => beats.some((beat) => beat.id === beatId))?.[0] ?? null);
+    const answered = await deleteBatch(sending);
+    if (!answered.ok) {
+      if (answered.failure.kind === "changed") void reloadWork();
+      return answered;
+    }
+    const doomed = new Set(answered.value.deleted.chapter ?? []);
+    const landing = chapterAfterDelete(order, chapterId, doomed);
+    await reloadWork();
+    if (landing !== chapterId) setChapterId(landing);
+    if (beatHome !== null && doomed.has(beatHome)) setBeatId(null);
+    return answered;
+  };
+
   /**
    * 删一章，连它的正文、节拍与对应正文一起。
    *
@@ -11084,6 +11137,7 @@ function SessionState({
       renameChapter,
       relocateChapter,
       deleteChapter,
+      deleteMany,
       insertPlanNode,
       reorderPlanNode,
       movePlanNode,
