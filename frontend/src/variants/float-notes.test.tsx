@@ -267,3 +267,38 @@ describe("搜：按标题搜得到（前端、零请求）；「连正文一起�
     expect(FULLTEXT_KINDS).not.toContain("note");
   });
 });
+
+/*
+  MDFIELDS（作者 11-22）：笔记正文认出是 Markdown 就画出来，点「编辑」换回输入框改原文，离开再画回去；存的永远是原文。
+*/
+describe("笔记正文认出是 Markdown（MDFIELDS）", () => {
+  const MD_NOTE = ["## 巡夜用鼓还是用铃", "", "- 《北衙志》：鼓", "- 《夜禁考》：鼓，三更换铃"].join("\n");
+  const book = (): Work => ({ ...cardsBook, notes: cardsBook.notes.map((note) => (note.id === "nt1" ? { ...note, body: MD_NOTE } : note)) });
+  const shown = (frame: HTMLElement) => within(frame).getByRole("document", { name: "浮窗 · 笔记 · 正文" });
+
+  it("平时画出来（标题、列表），点「编辑」是原文、拿到光标；改了离开，存的是整段原文，再画回去", () => {
+    mount(book());
+    const frame = newWindow();
+    openFromIndex(frame, { kind: "note", id: "nt1" });
+    expect(noteBody(frame)).toBeNull();
+    expect(shown(frame).querySelector("h4")?.textContent).toBe("巡夜用鼓还是用铃");
+    expect([...shown(frame).querySelectorAll("li")].map((one) => one.textContent)).toEqual(["《北衙志》：鼓", "《夜禁考》：鼓，三更换铃"]);
+
+    fireEvent.click(within(frame).getByRole("button", { name: "编辑浮窗 · 笔记 · 正文" }));
+    expect(noteBody(frame)).toHaveValue(MD_NOTE);
+    expect(document.activeElement).toBe(noteBody(frame));
+    const next = `${MD_NOTE}\n- 《坊市录》：铃`;
+    fireEvent.change(noteBody(frame)!, { target: { value: next } });
+    expect(session().planWork.notes.find((note) => note.id === "nt1")?.body).toBe(next);
+    act(() => noteBody(frame)!.blur());
+    expect(noteBody(frame)).toBeNull();
+    expect(shown(frame).querySelectorAll("li")).toHaveLength(3);
+  });
+
+  it("认不出的笔记照旧是输入框", () => {
+    mount();
+    const frame = newWindow();
+    openFromIndex(frame, { kind: "note", id: "nt1" });
+    expect(noteBody(frame)).toHaveValue(cardsBook.notes[0].body);
+  });
+});

@@ -104,6 +104,10 @@ describe("正文章树 · 多选删除", () => {
     const said = dialog.textContent ?? "";
     expect(said).toContain("删除这 3 章？");
     expect(said).toContain("「第3章 青绫纸」、「第4章 南市」、「第5章 火班」");
+    // 四个数都是后端影响面那一份（`IMPACT`，故意和样书本地数得出来的不一样）。
+    expect(said).toContain("11 处对应正文会消失");
+    expect(said).toContain("7 条计划安排会少掉它们的对应处");
+    expect(said).toContain("5 个节拍会跟着删掉");
     expect(said).toContain("2 条协作脉络会失去它钉着的章");
     expect(of(calls, "POST", "/api/deletions/impact")).toHaveLength(1);
     expect(of(calls, "POST", "/api/deletions/impact")[0].body).toEqual({
