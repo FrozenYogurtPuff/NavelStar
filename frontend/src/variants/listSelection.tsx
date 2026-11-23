@@ -232,7 +232,7 @@ export function SelectBar({
             data-select-delete=""
             disabled={none || blocked !== null || busy}
             onClick={onDelete}
-            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-(color:--c-e8c9c3) bg-white px-2 text-[11px] font-medium leading-4 text-(color:--c-9b4f45) transition hover:bg-(color:--c-fbefec) disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-(color:--c-e6cccc) bg-white px-2 text-[11px] font-medium leading-4 text-(color:--c-9b4f45) transition hover:bg-(color:--c-f8ebe8) disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Glyph name="trash" />
             {none ? "删除" : `删除 ${selection.count} 项`}
@@ -297,7 +297,14 @@ export function SelectBox({
  * 成了：底下那一行记一笔（「已删除 108 章 · 撤回删除」，`deleteBatchWithUndo`），多选关掉。取消：一个都不删、勾选留着（作者可能只是想少勾几项）。没成：
  * 那一句摆在 `SelectBar` 底下（「删除失败：……」），勾选留着。
  */
-export function useBatchDelete(selection: ListSelection): {
+export function useBatchDelete(
+  selection: ListSelection,
+  /**
+   * 删成了那一笔记在哪（PLAN 5.1「批量删的那一笔各进各页自己那一套」）：缺省底下那一行（`deleteBatchWithUndo`）；设定卡页记进它自己那一行（`data-card-undo`）。
+   * 同 `deleteBatchWithUndo`：`run` 回批号、回 `null` 是没删（不记）；这只手回「记没记」。
+   */
+  record: (label: string, run: () => Promise<string | null>) => Promise<boolean> = deleteBatchWithUndo,
+): {
   run: (items: readonly DeletionItem[], describe: (impact: BatchDeletionImpact | null) => { title: string; message: string }) => Promise<void>;
   busy: boolean;
   note: string | null;
@@ -328,9 +335,9 @@ export function useBatchDelete(selection: ListSelection): {
         setNote(blockedBefore("删除"));
         return;
       }
-      // 删不成那一句：在 `deleteBatchWithUndo` 那只手里拿到，出来再摆（那只手回 `null` 只说「没记」，不说为什么）。
+      // 删不成那一句：在 `record` 那只手里拿到，出来再摆（那只手回 `null` 只说「没记」，不说为什么）。
       const out: { failed: string | null } = { failed: null };
-      const done = await deleteBatchWithUndo(batchLabel(items), async () => {
+      const done = await record(batchLabel(items), async () => {
         const answered = await session.deleteMany(items, (impact) => {
           const { title, message } = describe(impact);
           return new Promise<boolean>((settle) => setAsking({ title, message, settle }));

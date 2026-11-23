@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from "react";
+import type { BatchRestoreFailed } from "../api/writes";
 import type { TombstoneWrite } from "../session";
 import { nextUndoStamp } from "../variants/worldUndo";
+import { actionFailedLine } from "./versions";
 
 /**
  * 删完当场能撤回（单 31 第一步「删完当场能 ⌘Z / 撤回删除」；单子 `orders/order-fe-history-tm.md`）：作者从界面删的那几种（章、卷、节拍、时间点、
@@ -119,6 +121,9 @@ export const entryUndoLabel = (entry: DeleteUndoEntry): string => (entry.batch ?
 export const entryUndoneLine = (entry: DeleteUndoEntry): string => (entry.batch ? `已撤回删除 ${entry.label}。` : undoneLine(entry.label));
 /** 撤回失败那一句的前缀（同 `timeline.ts` 的 `RESTORE_FAILED`，后面接 `actionFailedLine` 那一句原因）。 */
 export const UNDO_FAILED = "撤回删除失败：";
+/** 整批拿不回那一句（底下那一行、设定卡页那一行共用）：带上对不上的是哪一样——「撤回删除失败（「第4章 南市」）：〈原因〉」；认不出是哪一样就照单个那一句。 */
+export const batchUndoFailedLine = (failed: Pick<BatchRestoreFailed, "failure" | "itemTitle">): string =>
+  actionFailedLine(failed.itemTitle !== null && failed.itemTitle !== "" ? `撤回删除失败（「${failed.itemTitle}」）：` : UNDO_FAILED, failed.failure);
 
 /**
  * 底下那一行出来多久自己收（作者 11-21「最下侧的删除后toast大概5秒后消失」；口径 CONTROL 定，单子 `orders/order-undo-toast.md`）。

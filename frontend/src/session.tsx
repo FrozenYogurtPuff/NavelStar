@@ -7002,6 +7002,8 @@ function SessionState({
     // 章序、正打开的那一章、这一拍的节拍属于哪一章：都在删之前那一份上记（删完重读，删掉的就查不到了）。
     const order = chaptersRef.current.map((one) => one.id);
     const beatHome = beatId === null ? null : (Object.entries(beatsByChapterRef.current).find(([, beats]) => beats.some((beat) => beat.id === beatId))?.[0] ?? null);
+    const conceptOrder = conceptsRef.current.map((one) => one.id);
+    const materialOrder = materialsRef.current.map((one) => one.id);
     const answered = await deleteBatch(sending);
     if (!answered.ok) {
       if (answered.failure.kind === "changed") void reloadWork();
@@ -7009,9 +7011,15 @@ function SessionState({
     }
     const doomed = new Set(answered.value.deleted.chapter ?? []);
     const landing = chapterAfterDelete(order, chapterId, doomed);
+    // 连带删掉的也在里头：概念卡那一类的 `deleted` 连着两端的关系卡（后端 `_delete_card_conn`）。
+    const goneIds = new Set(Object.values(answered.value.deleted).flat());
     await reloadWork();
     if (landing !== chapterId) setChapterId(landing);
     if (beatHome !== null && doomed.has(beatHome)) setBeatId(null);
+    // 开着的卡、资料被删：同单个删（`deleteConcept` / `deleteRelation` / `deleteMaterial`）——概念卡、资料落到还在的第一张，关系卡清空。
+    if (conceptId !== null && goneIds.has(conceptId)) setConceptId(conceptOrder.find((id) => !goneIds.has(id)) ?? null);
+    if (relationId !== null && goneIds.has(relationId)) setRelationId(null);
+    if (materialId !== null && goneIds.has(materialId)) setMaterialId(materialOrder.find((id) => !goneIds.has(id)) ?? null);
     return answered;
   };
 
