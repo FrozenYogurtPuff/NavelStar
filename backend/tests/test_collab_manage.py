@@ -134,7 +134,9 @@ def test_a_deleted_round_is_hidden_from_the_model_and_the_lists_and_its_card_sti
     assert sets[second] is True
 
     # 在管理里撤回那张卡：撤得回，时间点回来。
-    assert client.get(f"/change-items/{removal}/undo-check").json() == {"canUndo": True, "code": None, "why": None, "reasons": [], "plain": None}
+    # batchId / batchSize：这一条是哪一趟一起采纳的（「撤回这一批」，单子 order-batch-delete-be）；单采纳一条不记批。
+    assert client.get(f"/change-items/{removal}/undo-check").json() == {
+        "canUndo": True, "code": None, "why": None, "reasons": [], "plain": None, "batchId": None, "batchSize": 0}
     undone = client.post(f"/change-items/{removal}/undo").json()
     assert undone["outcome"] == "reverted", undone
     assert "t0" in _time_points(client)

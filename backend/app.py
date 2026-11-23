@@ -16,6 +16,7 @@ from email.utils import parsedate
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast, get_args
 from urllib.parse import quote
+from uuid import uuid4
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -218,11 +219,16 @@ from .plan_request_models import (
 )
 from .request_source import LoopbackOnly
 from .response_models import (
+    AdoptBatchUndoResponse,
     AdoptResponse,
     AdoptResult,
     AiDecisionReport,
     AiModeState,
     AppVersionResponse,
+    BatchDeletionImpactResponse,
+    BatchDeletionKind,
+    BatchDeletionResponse,
+    BatchDeletionRestoreResponse,
     BeatDeletionResponse,
     BeatStructureChange,
     BeatTextRange,
@@ -1016,6 +1022,10 @@ class TimelineDeletion(ResponseModel):
     why: str | None
     restored_at: str | None
     depends_on: list[TimelineDependency]
+    batch_id: str | None = Field(
+        default=None,
+        description="一批删除合成的那一条（`kind` 是 `batch`）：批号，「拿回」走 `POST /deletions/{batchId}/restore`；单个删除是 null。",
+    )
 
 
 class HistoryTimeline(ResponseModel):
@@ -1312,6 +1322,21 @@ class AgentRoundQuote(ResponseModel):
     choice: str | None
 
 
+class AgentRoundMention(ResponseModel):
+    """作者那句话里用 @ 点名的一样（作者 11-21，单子 order-mention-link；合同 `contracts/round-mentions.json`）：气泡上那一截画成带图标的链接，点了
+    打开那一样。
+
+    `kind` 是哪一类，`targetId` 是那一样的 id，`label` 是存下时的名字（以后改名也照旧显示当时的）。`start` / `end` 是 `userMessage` 里那一截的
+    UTF-16 下标（左闭右开，含「@」，那一截就是「@」+ `label`）。
+    """
+
+    kind: Literal["concept", "relation", "chapter", "planNode", "material", "note"]
+    target_id: str
+    label: str
+    start: int
+    end: int
+
+
 class AgentRoundUsage(ResponseModel):
     """这一轮用了多少（`collab.round_usage`，作者 2026-10-15：气泡最下面那一行 ↑ ↓ token、缓存、耗时、TPS）。
 
@@ -1574,6 +1599,8 @@ class AgentRound(ResponseModel):
     forced_skills: list[AgentForcedSkill]
     # 没有引用的轮（旧轮、底下输入框发的）是 `null`，格子照在。
     quote: AgentRoundQuote | None
+    # 作者那句话里 @ 点名的几样（作者 11-21，单子 order-mention-link），按先后；旧轮、没点名的轮是 `[]`，格子照在。
+    mentions: list[AgentRoundMention]
     # 这一轮没有好好说完（作者 2026-10-15 停止回复）：`stopped` 作者点了停止（连接断了），`failed` 流到半路出错；跑完的轮、这一格出现
     # 之前的旧轮是 `null`。气泡上「已停止」读它。
     ended: Literal["stopped", "failed"] | None
@@ -2004,6 +2031,8 @@ class UndoCheck(ResponseModel):
     why: str | None
     reasons: list[str]
     plain: str | None
+    batch_id: str | None = Field(default=None, description="这一条是哪一趟一起采纳的（「撤回这一批」认它，单子 order-batch-delete-be）；不在哪一批是 null。")
+    batch_size: int = Field(default=0, description="那一批一共几条；不在哪一批是 0。")
 
 
 class HandoffRefBody(StrictRequest):
@@ -2086,6 +2115,26 @@ class AdoptBody(StrictRequest):
     itemIds: list[str] = Field(min_length=1, max_length=50, description="按先后逐条采纳；一条不成就停，前面写成的不回滚。")
     seen: dict[str, AdoptSeen] | None = Field(default=None, description="按条目 id：按下那一刻卡上是哪一种。没给的那一条当 ready 看（最严的那一档）。")
     batch: list[str] | None = Field(default=None, max_length=200, description="这一趟要应用的那几条（从这一条起还没走的）；不给就是 itemIds。")
+    batchId: str | None = Field(
+        default=None, min_length=1, max_length=64,
+        description="这一趟一起采纳的批号（单子 order-batch-delete-be）：「全部应用」逐条调时每一次带同一个，「撤回这一批」认它。一次给了好几条又没带，后端自己起一个；单采纳一条不带就不记批。",
+    )
+
+
+class DeletionItem(StrictRequest):
+    """批量删除里的一样（单子 order-batch-delete-be）：哪一类、哪一个。"""
+    kind: BatchDeletionKind
+    id: str = Field(min_length=1, max_length=64)
+
+
+class DeletionImpactBody(StrictRequest):
+    """`POST /deletions/impact`：要删的那几样，可以混好几类。"""
+    items: list[DeletionItem] = Field(min_length=1, max_length=5000)
+
+
+class DeletionBody(StrictRequest):
+    """`POST /deletions`：作者自己多选删除那一批，一个事务全写或全不写。"""
+    items: list[DeletionItem] = Field(min_length=1, max_length=5000)
 
 
 class AiDecisionMissBody(StrictRequest):
@@ -2187,7 +2236,8 @@ async def package_generation_guard(request: Request) -> None:
         )
 
 
-_CHANGE_ITEM_UNDO = re.compile(r"/change-items/[^/]+/undo/?")
+# 撤回一条（`/change-items/{id}/undo`）、「撤回这一批」（`/change-items/batches/{batchId}/undo`，单子 order-batch-delete-be）：自己打点，不走这一层。
+_CHANGE_ITEM_UNDO = re.compile(r"/change-items/(batches/)?[^/]+/undo/?")
 
 
 async def history_write_guard(request: Request) -> None:
@@ -2196,7 +2246,7 @@ async def history_write_guard(request: Request) -> None:
     「当天」按这台机器的本地日历（`history.LOCAL_ZONE`，CONTROL 09-30；~~按 UTC 日子~~）：和面板按日期分段是同一把尺。
     History endpoints themselves are excluded because they are metadata actions.
     """
-    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/book-replace/preview", "/change-items/adopt", "/agent/open-thread", "/packages/import/model-settings") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact", "/auto-step/stop", "/compress", "/compress/undo")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/", "/agent/manage/")):
+    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/book-replace/preview", "/change-items/adopt", "/deletions/impact", "/agent/open-thread", "/packages/import/model-settings") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact", "/auto-step/stop", "/compress", "/compress/undo")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/", "/agent/manage/")):
         # 全自动模式点了停止（`/agent/threads/{id}/auto-step/stop`，单子 order-be-auto-stop）：只记下「这一次停了」、等在跑的那一步收完，一个字不写。
         # 采纳 / 撤回搬到后端那两条（`adopt.py`）：判过了才打点，「当天第一次改动前」那个点由入口自己打（三条路一份），判不过的一个点都不多打。
         # Preview and collaboration-only actions must not create work history.
@@ -3915,6 +3965,41 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             return JSONResponse(status_code=409, content={"error": "already_modified", "detail": exc.reasons})
         return {"revision": revision, "restored": restored}
 
+    @app.post("/deletions/impact", response_model=None, responses={200: {"model": BatchDeletionImpactResponse}})
+    def post_deletion_impact(body: DeletionImpactBody, package: str | None = None) -> dict[str, Any]:
+        """批量删除的影响面（单子 order-batch-delete-be，PLAN 3.1）：只读。按类合起来的数，每样只数一次（`batch_delete.impact`）；批里已经不在的列在 `missing`。"""
+        from .batch_delete import impact
+
+        return impact(selected_package(package), [item.model_dump() for item in body.items])
+
+    @app.post("/deletions", response_model=None, responses={200: {"model": BatchDeletionResponse}})
+    def post_deletions(body: DeletionBody, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        """作者自己多选删除那一批（PLAN 3.2）：一个事务全写或全不写，墓碑同一个批号。有一样已经不在：409 `changed`，一个字不写，`missing` 是哪几样。
+        锁、只读锁定不拦（只管 AI）。"""
+        from .batch_delete import BatchChanged, delete_batch
+
+        try:
+            return delete_batch(selected_package(package), [item.model_dump() for item in body.items])
+        except BatchChanged as exc:
+            return JSONResponse(status_code=409, content={"error": "changed", "detail": exc.detail, "missing": exc.missing})
+
+    @app.post("/deletions/{batch_id}/restore", response_model=None, responses={200: {"model": BatchDeletionRestoreResponse}})
+    def post_deletion_batch_restore(batch_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        """整批拿回（PLAN 3.3、5.1）：倒着逐块放回、一个事务。没有这一批 404；拿回过 409 `already_restored`；书变了、哪一块对不上 409 `already_modified`
+        （`detail` 人话，整批一个字不写）。"""
+        from .batch_delete import BatchNotFound, BatchRestoreConflict, restore_batch
+
+        try:
+            return restore_batch(selected_package(package), batch_id)
+        except BatchNotFound:
+            raise NotFoundError("这一批删除不存在。") from None
+        except BatchRestoreConflict as exc:
+            # `already_modified` 另带 `item`：对不上的是哪一样（`{kind, id, title}`），`detail` 只是原因句（同单个拿回）。
+            body: dict[str, Any] = {"error": exc.code, "detail": exc.detail}
+            if exc.item is not None:
+                body["item"] = exc.item
+            return JSONResponse(status_code=409, content=body)
+
     @app.post("/tombstones/{tombstone_id}/restore", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_tombstone_restore(tombstone_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         """通用的墓碑复原口子（CONTROL 10-06）：作者自己删了之后的 ⌘Z——大纲上删节点（`DELETE /plan-nodes/{id}?tombstone=1`）、
@@ -3944,6 +4029,12 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             return JSONResponse(status_code=409, content={"error": "unsupported_kind", "detail": "这类删除不支持撤回。"})
         if is_spent(selected, tombstone_id):
             return JSONResponse(status_code=409, content={"error": "already_restored", "detail": "这条删除已撤回。"})
+        # 批量删除里的一块（单子 order-batch-delete-be）：整批一起拿回（`POST /deletions/{batchId}/restore`），不单拿其中一样——作者 11-21 选「整批一起
+        # 回来就够」，单拿一章前后的章都不在时也会撞同级顺序。一个字不写，回批号给前端改走整批那一路。
+        from .tombstone import batch_of
+        in_batch = batch_of(selected, tombstone_id)
+        if in_batch is not None:
+            return JSONResponse(status_code=409, content={"error": "in_batch", "detail": "这条删除是一批删除里的一项，请整批撤回。", "batchId": in_batch})
         # 采纳 AI 提议时打的那一份归那张提议卡（`GENERIC_RESTORE_KINDS` 头上）：一个字不写。排在「复原过了」后面：卡上撤回过的照旧说复原过了。
         if adopted_by(selected, tombstone_id) is not None:
             return JSONResponse(status_code=409, content={"error": "adopted_proposal", "detail": ADOPTED_BY_PROPOSAL})
@@ -4020,9 +4111,22 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def post_change_items_adopt(body: AdoptBody, package: str | None = None) -> dict[str, Any]:
         from . import adopt as adopt_module
         seen = None if body.seen is None else {item_id: one.model_dump() for item_id, one in body.seen.items()}
+        # 一次给了好几条又没带批号：这几条是一起采纳的，后端起一个（单子 order-batch-delete-be）。
+        batch_id = body.batchId if body.batchId is not None else (uuid4().hex if len(body.itemIds) > 1 else None)
         return adopt_module.adopt_items(
-            str(selected_package(package)), None, body.itemIds, by="author", seen=seen, batch=body.batch,
+            str(selected_package(package)), None, body.itemIds, by="author", seen=seen, batch=body.batch, batch_id=batch_id,
         ).public()
+
+    @app.post("/change-items/batches/{batch_id}/undo", response_model=None, responses={200: {"model": AdoptBatchUndoResponse}})
+    def post_change_item_batch_undo(batch_id: str, package: str | None = None) -> dict[str, Any]:
+        """「撤回这一批」（单子 order-batch-delete-be 第 4 条）：这一趟一起采纳的倒着逐条撤回；撞上撤不回的停在那儿，前面撤回的照旧撤回了（`adopt.undo_batch`）。
+        没有这一批 404。"""
+        from . import adopt as adopt_module
+
+        try:
+            return adopt_module.undo_batch(str(selected_package(package)), batch_id)
+        except adopt_module.AdoptBatchNotFound:
+            raise NotFoundError("这一批采纳不存在。") from None
 
     # 撤得回吗（单 35「协作对话管理」：已删除那几轮里已采纳的，撤不回的灰着「已无法撤回」加一句为什么）：同真点「撤回」那一份判法（`adopt._plan_undo`），
     # 只问不写、不拿采纳锁。没有这一条也是 200（`canUndo: false`、`code: missing`）。

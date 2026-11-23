@@ -178,6 +178,14 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           round_id TEXT PRIMARY KEY REFERENCES round(id),
           kind TEXT NOT NULL, target_id TEXT NOT NULL, label TEXT NOT NULL, choice TEXT
         );
+        -- 这一轮作者那句话里用 @ 点名的几样（作者 11-21，单子 order-mention-link）：一轮可以几条，`seq` 是先后。`kind` 是 concept / relation /
+        -- chapter / planNode / material / note，`target_id` 是那一样的 id，`label` 是当时的名字（以后改名也照旧显示当时的），`start` / `end` 是
+        -- `round.user_message` 里那一截的 UTF-16 下标（左闭右开，含「@」）。同 round_quote：只加一张表、不升版本号；这一张出现之前的旧轮没有这一行。
+        CREATE TABLE IF NOT EXISTS round_mention (
+          round_id TEXT NOT NULL REFERENCES round(id), seq INTEGER NOT NULL,
+          kind TEXT NOT NULL, target_id TEXT NOT NULL, label TEXT NOT NULL, start INTEGER NOT NULL, "end" INTEGER NOT NULL,
+          PRIMARY KEY (round_id, seq)
+        );
         -- 这一轮真用的是哪个模型（作者 2026-10-15：「看似生效实则还在用之前模型」）：`source` 是 request（这一轮请求里带了作者在界面上选的
         -- 那一个）或 settings（没带，读的全局设置）；`profile_id` / `profile_name` / `model` / `reasoning_effort` 是选的那一个（思考深度是照
         -- 合同读出来、要发的那一档）；`sent_efforts_json` 是每一次请求真发出去的那一档（服务商认不到这么高、退过一档的就是退之后的，整格
@@ -827,6 +835,9 @@ def _round_view(conn: sqlite3.Connection, row: sqlite3.Row, *, thread_status: st
     quote = conn.execute(
         "SELECT kind, target_id, label, choice FROM round_quote WHERE round_id=?", (row["id"],)
     ).fetchone()
+    mentions = conn.execute(
+        'SELECT kind, target_id, label, start, "end" FROM round_mention WHERE round_id=? ORDER BY seq', (row["id"],)
+    ).fetchall()
     ended = conn.execute("SELECT ended FROM round_end WHERE round_id=?", (row["id"],)).fetchone()
     auto = conn.execute("SELECT run_id, step FROM round_auto WHERE round_id=?", (row["id"],)).fetchone()
     auto_steps = [_auto_step_view(step) for step in conn.execute(
@@ -864,6 +875,11 @@ def _round_view(conn: sqlite3.Connection, row: sqlite3.Row, *, thread_status: st
             "kind": quote["kind"], "targetId": quote["target_id"],
             "label": quote["label"], "choice": quote["choice"],
         },
+        # 作者那句话里 @ 点名的几样（作者 11-21，单子 order-mention-link）：按先后；旧轮、没点名的轮是 `[]`。
+        "mentions": [
+            {"kind": one["kind"], "targetId": one["target_id"], "label": one["label"], "start": one["start"], "end": one["end"]}
+            for one in mentions
+        ],
         # 这一轮没有好好说完：stopped（作者停掉）/ failed（半路出错）；跑完的轮、这一格出现之前的旧轮是 `None`。
         "ended": None if ended is None else ended["ended"],
         # 推不出来的（存档里一个用量、一个模型名都没有）是 `None`，气泡上不画。
@@ -1363,6 +1379,7 @@ def save_round(
     user_message: str, context_text: str, messages: list[Any], tool_calls: list[dict[str, Any]],
     opening_text: str | None = None, forced_skills: Sequence[Mapping[str, str]] = (),
     quote: Mapping[str, str | None] | None = None,
+    mentions: Sequence[Mapping[str, Any]] = (),
     model_record: Mapping[str, Any] | None = None,
     ended: str | None = None,
     usage_record: Mapping[str, Any] | None = None,
@@ -1377,6 +1394,9 @@ def save_round(
 
     `quote`：这一轮引用的上文那一块（`round_quote`，`{kind, targetId, label, choice}`），已经由 `agent.dispatch` 核过指向的东西在这条对话里；
     `None` = 不引用。
+
+    `mentions`：作者那句话里 @ 点名的几样（`round_mention`，`[{kind, targetId, label, start, end}]`，按先后），已经由 `agent._round_mentions`
+    核过（书里有、下标那一截正好是「@」+ 名字、不重叠）；空 = 没点名。
 
     `model_record`：这一轮真用的模型（`round_model`，`{source, profileId, profileName, model, reasoningEffort, sentEfforts, responded}`，
     `agent.dispatch` 交来的）；`None` = 不记（老调用方、夹具）。
@@ -1428,6 +1448,11 @@ def save_round(
                 "INSERT INTO round_quote(round_id,kind,target_id,label,choice) VALUES(?,?,?,?,?)",
                 (round_id, quote["kind"], quote["targetId"], quote["label"], quote.get("choice")),
             )
+        conn.executemany(
+            'INSERT INTO round_mention(round_id,seq,kind,target_id,label,start,"end") VALUES(?,?,?,?,?,?,?)',
+            [(round_id, seq, one["kind"], one["targetId"], one["label"], one["start"], one["end"])
+             for seq, one in enumerate(mentions)],
+        )
         if model_record is not None:
             conn.execute(
                 "INSERT INTO round_model(round_id,source,profile_id,profile_name,model,reasoning_effort,sent_efforts_json,responded_json) "

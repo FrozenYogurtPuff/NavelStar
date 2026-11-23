@@ -5,6 +5,7 @@
  */
 import type { DirectionPick } from "./agent/directions";
 import type { QuoteTarget } from "./agent/quote";
+import type { RoundMention } from "./mentionLinks";
 import type { LiveTarget } from "./liveTarget";
 
 export type Surface = "write" | "plan" | "world";
@@ -321,6 +322,11 @@ export type PendingAskTarget = {
    * （开新一条对话时带过去的那句话）。必填，理由同上：漏传一次，气泡上就少了那一条引用块，而发出去的那一轮看着一切正常。
    */
   quote: QuoteTarget | null;
+  /**
+   * 这句话里 @ 点名的几样（作者 11-21，单子 order-mention-link，`mentionLinks.ts`）：只有一条路带——停在协作主页上、手上那条已经说过话时从输入框发的一句
+   * 另开一条新对话（`startNewThreadWith`），话连同链接一起交过去。**可选**：别处拟的话（重做、继续修改、选方向……）里没有 @，不带就是没点名。
+   */
+  mentions?: readonly RoundMention[];
 };
 
 /**

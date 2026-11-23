@@ -273,6 +273,31 @@ describe("分轮", () => {
   });
 });
 
+describe("@ 点名的几样（作者 11-21，单子 order-mention-link）", () => {
+  it("库里读回来的轮次从服务端那一轮的 mentions 认；老后端没有这一格是 []，认不出的那几项丢掉", () => {
+    const named = { kind: "concept", targetId: "k4", label: "北衙", start: 2, end: 5 };
+    const parsed = parseStoredThread({
+      rounds: [
+        { id: "r1", userMessage: "看看@北衙", mentions: [named, { ...named, kind: "timeNode" }] },
+        { id: "r2", userMessage: "老轮" },
+      ],
+    });
+    expect(parsed.kind).toBe("ok");
+    if (parsed.kind !== "ok") return;
+    expect(parsed.rounds.map((round) => round.mentions)).toEqual([[named], []]);
+  });
+
+  it("本次会话里的轮次按发送顺序配回发送那一刻交出去的那一份；少于轮数的是 []", () => {
+    const named = { kind: "chapter" as const, targetId: "c3", label: "第3章", start: 0, end: 4 };
+    const rounds = buildRounds(
+      [user("@第3章"), assistant([text("好")]), user("再说")],
+      [], [], [], [], [], [], [], [], [],
+      [[named]],
+    );
+    expect(rounds.map((round) => round.mentions)).toEqual([[named], []]);
+  });
+});
+
 describe("每一轮的时间", () => {
   it("库里读回来的轮次带着服务端给的 createdAt", () => {
     const parsed = parseStoredThread({

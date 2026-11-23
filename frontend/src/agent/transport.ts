@@ -15,6 +15,7 @@ import {
 } from "./errors";
 import { focusHeader, parseFocus, type AgentFocus } from "./focus";
 import type { NeedsAuthorMark } from "./needsAuthor";
+import type { RoundMention } from "../mentionLinks";
 import type { QuoteTarget } from "./quote";
 import { parseRoundMeta, type RoundMeta } from "./roundUsage";
 import { parseStoredThread, type StoredThread } from "./rounds";
@@ -129,6 +130,11 @@ export type SendOnce = {
    * （be 单子「10-26 再改」第 3 条）。`null` / 不写 = 这一轮不是批准。
    */
   readonly approveHandoff?: { readonly id: string; readonly version: number } | null;
+  /**
+   * 作者这句话里 @ 点名的几样（作者 11-21，单子 order-mention-link；合同 `contracts/round-mentions.json`）：那句话里原样是「@名字」，这里是位置表。
+   * 后端核过存下、开场那一段告诉 AI 每一个是哪个 id。不写 / 空 = 没点名（整格不带）。
+   */
+  readonly mentions?: readonly RoundMention[];
 };
 
 function ticksFields(ticks: ContextTicks | undefined): { includedRuleIds?: string[]; contextIncluded?: Record<string, boolean> } {
@@ -177,6 +183,7 @@ export class NavelStarAgent extends HttpAgent {
     const { derivedFromItemId, direction, forcedSkillIds, quote } = once;
     const auto = once.auto ?? null;
     const approveHandoff = once.approveHandoff ?? null;
+    const mentions = once.mentions ?? [];
     // 在这里读，不存进 `params`：`requestInit` 每次请求现调一次，读到的就是发出去这一刻的（同上面「此刻」那一句）。
     const agentChoice = chosenAgent();
     const headers: Record<string, string> = {
@@ -248,6 +255,12 @@ export class NavelStarAgent extends HttpAgent {
             不是批准的一轮整格不带。
           */
           ...(approveHandoff === null ? {} : { approveHandoff: { id: approveHandoff.id, version: approveHandoff.version } }),
+          /*
+            @ 点名（作者 11-21，单子 order-mention-link）：没点名就整格不带（同 quote，后端按「键在不在」判）。只交合同那五格；对不上的那一项后端丢掉、这一轮照发。
+          */
+          ...(mentions.length === 0
+            ? {}
+            : { mentions: mentions.map((one) => ({ kind: one.kind, targetId: one.targetId, label: one.label, start: one.start, end: one.end })) }),
           /*
             这一轮用哪个模型、想多久：**发出去这一刻**选择器上显示的那一个（`settings/store.ts` 的 `chosenAgent`，作者刚选、`PUT
             /settings/agent` 还没落地的也算）。后端照它用、不读设置（作者 10-15：「偶现切换模型不生效，或看似生效实则还在用之前模型」——

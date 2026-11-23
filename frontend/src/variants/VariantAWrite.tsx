@@ -31,6 +31,7 @@ import { MIN_VISIBLE_CENTER_WIDTH, useHeaderPinned, usePageOnRight, usePanesSwap
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
 import { ChapterOverview } from "./ChapterOverview";
 import { TURNING_NOTE } from "../atMention";
+import type { RoundMention } from "../mentionLinks";
 import { centerPaneStyle } from "./paneSwap";
 import { LeftRail, RAIL_SCROLL_END, useRailInStrip } from "./LeftRail";
 import { firstChar, type StripItem, type StripList } from "../tabs/ListStrip";
@@ -3381,19 +3382,21 @@ function CollabTab({
    *
    * ~~没有焦点章就 mint 不出 id：**交回 `false`**~~——焦点永远在了（没有章就是整本书），这一支随它删。
    */
-  const startNewThreadWith = (text: string): boolean => {
+  const startNewThreadWith = (text: string, mentions: readonly RoundMention[] = []): boolean => {
     const id = newThreadId(focus);
+    // 输入框里那句话的 @ 链接一起交过去（作者 11-21，单子 order-mention-link）：没有就整格不带。
+    const named = mentions.length === 0 ? {} : { mentions };
     /*
       标签页里在一条对话里另起：开在新标签里，**那个标签那一份协作格**接这一句（钉、发、落点都在那一份上，`pendingAsk` 只交给 live 的那一份）；这一份手上那一条不动
       （每个协作标签一份，单子 order-dual-run）。~~这一份先钉上新那一条再开标签~~：钉了就是换了这一份的 `CollabThread`，而这一份马上就看不见、卸掉了。
     */
     if (collabTabs !== null && ownTarget?.kind === "thread") {
-      session.askAgainAt({ threadId: id, text, derivedFromItemId: null, direction: null, quote: null });
+      session.askAgainAt({ threadId: id, text, derivedFromItemId: null, direction: null, quote: null, ...named });
       collabTabs.openThread(id);
       return true;
     }
     session.pinThread({ threadId: id });
-    session.askAgainAt({ threadId: id, text, derivedFromItemId: null, direction: null, quote: null });
+    session.askAgainAt({ threadId: id, text, derivedFromItemId: null, direction: null, quote: null, ...named });
     /*
       手上是还没建的新对话那个标签：就是它自己变成这一条。主页上（目录里发的一句）：这个主页标签就地变成那一条、左边原位补一个新主页（`homeBecame`，同输入框那一路），
       ~~开在新标签里~~——那一句是这一份发出去的，新标签是另一份。
@@ -6207,6 +6210,7 @@ export function CollabBody() {
             derivedFromItemId: pending.derivedFromItemId,
             direction: pending.direction,
             quote: pending.quote,
+            ...(pending.mentions === undefined ? {} : { mentions: pending.mentions }),
           },
     [pending],
   );

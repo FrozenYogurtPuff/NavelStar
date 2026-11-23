@@ -267,7 +267,8 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/agent/manage/threads/{thread_id}/unarchive"): ("ManagedThreadSummary", MANAGED_SUMMARY),
         ("post", "/agent/manage/threads/{thread_id}/restore"): ("ManagedThreadSummary", MANAGED_SUMMARY),
         ("post", "/agent/manage/threads/{thread_id}/rounds/{round_id}/restore"): ("ManagedThreadSummary", MANAGED_SUMMARY),
-        ("get", "/change-items/{item_id}/undo-check"): ("UndoCheck", {"canUndo", "code", "why", "reasons", "plain"}),
+        # batchId / batchSize：「撤回这一批」认它（单子 order-batch-delete-be，合同 contracts/collab-manage.json）。
+        ("get", "/change-items/{item_id}/undo-check"): ("UndoCheck", {"canUndo", "code", "why", "reasons", "plain", "batchId", "batchSize"}),
         # 全书替换（EXP-BATCH11 单 30，合同 contracts/book-replace.json）。
         ("post", "/book-replace/preview"): ("BookReplacePreview", {"revision", "rows", "choiceHits", "counts"}),
         ("post", "/book-replace"): ("BookReplaceResult", {"revision", "replaceId", "beforeVersionId", "counts", "rows"}),
@@ -452,7 +453,13 @@ def test_write_responses_describe_contract_shapes(
         # 作者自己拆章 / 合章 / 并入下一章之后撤销一步（EXP-BATCH10 单 29；作者 11-12 拆章重做）：~~回包同上面那一条~~，`restored` 多一种两章的结构。
         ("post", "/chapters/structure-undo"): ("ChapterStructureUndoResponse", {"revision", "restored"}),
         # 采纳 / 撤回搬到后端（设计 docs/ai-decide/design-adopt-on-backend.md 3.1、第七节）：卡上「应用」那一路。
-        ("post", "/change-items/adopt"): ("AdoptResponse", {"results", "stoppedAt", "revision", "historyVersionId"}),
+        ("post", "/change-items/adopt"): ("AdoptResponse", {"results", "stoppedAt", "revision", "historyVersionId", "batchId"}),
+        # 批量删除、整批拿回、「撤回这一批」（单子 order-batch-delete-be，PLAN worker-out/batch-delete/plan.md 第 3、5 节）。
+        ("post", "/deletions/impact"): ("BatchDeletionImpactResponse", {"sections", "missing"}),
+        ("post", "/deletions"): ("BatchDeletionResponse", {"revision", "batchId", "deleted", "cleared", "skipped"}),
+        ("post", "/deletions/{batch_id}/restore"): ("BatchDeletionRestoreResponse", {"revision", "batchId", "restored"}),
+        ("post", "/change-items/batches/{batch_id}/undo"): ("AdoptBatchUndoResponse", {
+            "batchId", "undone", "skipped", "stoppedAt", "code", "why", "reasons", "plain", "revision", "historyVersionId"}),
         ("post", "/change-items/{item_id}/undo"): (
             "UndoResponse", {"outcome", "code", "why", "item", "revision", "historyVersionId"}
         ),

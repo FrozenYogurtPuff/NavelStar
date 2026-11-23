@@ -43,8 +43,12 @@ def _collab_rows(package: str) -> tuple[list[Any], dict[str, str], dict[str, dic
 
     if not (Path(package).expanduser() / "collab.sqlite3").is_file():
         return [], {}, {}
+    from .tombstone import has_batch_columns
+
     with closed_after(_connect(package)) as conn:
-        tombstones = conn.execute("SELECT id, kind, target_id, created_at, payload_json FROM tombstone ORDER BY created_at DESC, id DESC"
+        # 批量删除那两列（单子 order-batch-delete-be）老库还没有：没有就当每一块都是单个删除（NULL），不改表。
+        batch = "batch_id, batch_seq" if _table(conn, "tombstone") and has_batch_columns(conn) else "NULL, NULL"
+        tombstones = conn.execute(f"SELECT id, kind, target_id, created_at, payload_json, {batch} FROM tombstone ORDER BY created_at DESC, id DESC"
                                   ).fetchall() if _table(conn, "tombstone") else []
         spent = {str(row[0]): str(row[1]) for row in conn.execute("SELECT tombstone_id, restored_at FROM tombstone_spent")} if _table(
             conn, "tombstone_spent") else {}
@@ -77,8 +81,16 @@ def _deletions(package: str) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     missing: dict[str, set[Any]] = {}
     provided: dict[str, set[Any]] = {}
+    batches: dict[str, list[Any]] = {}
+    for row in rows:
+        if row[5] is not None:
+            batches.setdefault(str(row[5]), []).append(row)
     with open_package(package) as conn:
-        for tombstone_id, kind, _target_id, created_at, payload_json in rows:
+        for batch_id, members in batches.items():
+            out.append(_batch_entry(conn, batch_id, members, spent))
+        for tombstone_id, kind, _target_id, created_at, payload_json, batch_id, _seq in rows:
+            if batch_id is not None:
+                continue
             payload = json.loads(payload_json)
             title, carried = tombstone_more.describe(str(kind), payload)
             restored_at = spent.get(str(tombstone_id))
@@ -97,7 +109,7 @@ def _deletions(package: str) -> list[dict[str, Any]]:
             proposal = proposals.get(str(tombstone_id))
             out.append({"type": "deletion", "at": _at(created_at), "tombstoneId": str(tombstone_id), "kind": str(kind), "title": title,
                         "carried": carried, "by": "proposal" if proposal else "author", "proposal": proposal, "restorable": restorable,
-                        "why": why, "restoredAt": None if restored_at is None else _at(restored_at), "dependsOn": []})
+                        "why": why, "restoredAt": None if restored_at is None else _at(restored_at), "dependsOn": [], "batchId": None})
     by_id = {one["tombstoneId"]: one for one in out}
     for one in out:
         wanted = missing.get(one["tombstoneId"])
@@ -106,6 +118,52 @@ def _deletions(package: str) -> list[dict[str, Any]]:
                                  "restorable": by_id[other]["restorable"]}
                                 for other, gives in provided.items() if other != one["tombstoneId"] and gives & wanted]
     return out
+
+
+def _batch_entry(conn: sqlite3.Connection, batch_id: str, members: list[Any], spent: dict[str, str]) -> dict[str, Any]:
+    """一批删除合成一条（单子 order-batch-delete-be，PLAN 3.3）：「108 章、2 个时间点」，详情里先列这一批删的每一类（几样、头几个名字），再列连带删掉的
+    （各块墓碑的 `carried` 按类加起来）。那一条的「拿回」是整批拿回（`POST /deletions/{batchId}/restore`）。`kind` 是 `batch`、`batchId` 是批号，
+    `tombstoneId` 是这一批头一块（删的先后）。
+
+    拿不拿得回：拿回过（这一批的墓碑都记了「复原过」）不行；不然拿**最先放回去的那一块**（删得最晚的那一块）照现在的书核一遍。不把整批模拟放一遍：
+    300 章一批放一遍要好几秒（PLAN 第 6 节），时间线每次打开都跑一遍不行；真拿回时一个事务里倒着逐块核，哪一块不行整批回滚、409 说清是哪一样。"""
+    from . import tombstone, tombstone_more
+    from .batch_delete import NOUN, TOMBSTONE_KIND, summary
+
+    ordered = sorted(members, key=lambda row: (row[6] if row[6] is not None else 0, str(row[0])))
+    kind_of = {stone_kind: kind for kind, stone_kind in TOMBSTONE_KIND.items()}
+    counts: dict[str, int] = {}
+    own: dict[str, list[str]] = {}
+    carried_by_kind: dict[str, dict[str, Any]] = {}
+    for _id, stone_kind, _target, _at_text, payload_json, _batch, _seq in ordered:
+        kind = kind_of.get(str(stone_kind), str(stone_kind))
+        counts[kind] = counts.get(kind, 0) + 1
+        try:
+            title, carried = tombstone_more.describe(str(stone_kind), json.loads(payload_json))
+        except (TypeError, ValueError):
+            title, carried = "", []
+        own.setdefault(kind, []).append(title)
+        for one in carried:
+            bucket = carried_by_kind.setdefault(str(one["kind"]), {"kind": str(one["kind"]), "count": 0, "names": []})
+            bucket["count"] += int(one["count"])
+            bucket["names"] = (bucket["names"] + list(one["names"]))[:tombstone_more.NAMES_SHOWN]
+    carried_out = [{"kind": kind, "count": len(names), "names": [name for name in names if name][:tombstone_more.NAMES_SHOWN]}
+                   for kind, names in own.items() if kind in NOUN]
+    carried_out += list(carried_by_kind.values())
+    restored = [spent[str(row[0])] for row in ordered if str(row[0]) in spent]
+    why: str | None
+    if restored:
+        restorable, why = False, "这一批删除已撤回。"
+    else:
+        last = ordered[-1]
+        try:
+            reasons = tombstone.validate(conn, str(last[1]), json.loads(last[4]))
+        except (KeyError, TypeError, ValueError, sqlite3.Error):
+            reasons = ["删除记录无法读取。"]
+        restorable, why = (not reasons), (tombstone.plain_reasons(str(last[1]), reasons) if reasons else None)
+    return {"type": "deletion", "at": _at(ordered[0][3]), "tombstoneId": str(ordered[0][0]), "kind": "batch", "title": summary(counts),
+            "carried": carried_out, "by": "author", "proposal": None, "restorable": restorable, "why": why,
+            "restoredAt": max(_at(one) for one in restored) if restored else None, "dependsOn": [], "batchId": batch_id}
 
 
 def depends_on(package: str, tombstone_id: str) -> list[dict[str, Any]]:
