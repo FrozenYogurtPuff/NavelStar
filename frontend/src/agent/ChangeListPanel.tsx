@@ -1,5 +1,5 @@
 import { useThemeChoice } from "../appearance";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import type { WriteStatus } from "../api/writeQueue";
 import {
   createHistoryVersion,
@@ -51,7 +51,7 @@ import {
   withPendingNames,
   type WorkText,
 } from "../changeList";
-import type { RemoteAdoptEnd, RemoteRun, RemoteUndoEnd, WriteRefusal } from "../session";
+import type { RemoteAdoptEnd, RemoteBatchUndoEnd, RemoteRun, RemoteUndoEnd, WriteRefusal } from "../session";
 import type { AdoptSeen } from "../api/writes";
 import { fetchUndoCheck, type UndoCheck } from "../api/collabManage";
 import { adoptsOnBackend, chaptersTouchedBy, seenOf } from "../adoptRemote";
@@ -87,6 +87,7 @@ import { planChains, type PlanChain } from "../planChain";
 import { CardFaces, CardPeek, type CardView, Faces, facesFromDetail, markdownFacesOf, NO_VALUE, stopRow } from "./proposalFaces";
 import { useFoldAnchor } from "./foldAnchor";
 import { Chevron, Glyph } from "../ui";
+import { ulid } from "../ids";
 import { CopyButton, QUIET_ICON_BUTTON } from "../CopyButton";
 import { proposalCopyText } from "./proposalCopy";
 import { GLOBAL_LOCK_PROPOSAL_TITLE, LOCKED_PROPOSAL_TITLE } from "../lockView";
@@ -174,7 +175,8 @@ export type ApplyEcho = {
  * 连内容删文件夹那个框，EXP-BATCH4 P1——按取消就什么都不发，不发 adopt、不打点）。
  */
 export type RemoteHands = {
-  open: () => RemoteRun;
+  /** 开一趟。`batchId`：一起采纳两条以上时那一批的批号（见 `RemoteRun.batchId`）；单点「应用」不给。 */
+  open: (batchId?: string | null) => RemoteRun;
   adopt: (
     run: RemoteRun,
     itemId: string,
@@ -184,6 +186,8 @@ export type RemoteHands = {
   ) => Promise<RemoteAdoptEnd>;
   close: (run: RemoteRun) => Promise<boolean>;
   undo: (itemId: string, chapters: readonly string[]) => Promise<RemoteUndoEnd>;
+  /** 「撤回这一批」（BATCHDELETE 第 3 步，会话的 `undoRemoteBatch`）：后端倒着逐条撤、整批一个点，撞上撤不回的停在那一条（`stoppedAt`）。 */
+  undoBatch: (batchId: string) => Promise<RemoteBatchUndoEnd>;
   gate: (apply: ChangeApply) => Promise<boolean>;
   /**
    * 一趟「一起采纳」里要过 `gate` 的有两条以上时（多选「全部应用」108 条删章……）：开跑之前一次问完，只弹一个框（BATCHDELETE 第 0 步，
@@ -875,6 +879,10 @@ type ItemActions = {
      * 「协作对话管理」里（`manage`）撤不回的那一条为什么撤不回——非 `null` 时卡上「撤回」灰着、写「已无法撤回：…」。协作栏那几处恒为 `null`。
      */
     blocked: (item: ChangeItemView) => string | null;
+    /** 这一条在哪一批（BATCHDELETE 第 3 步）：已采纳、走后端的那几类、一趟一起采纳两条以上的才有；还没问回来、不在哪一批是 `null`。 */
+    batch: (item: ChangeItemView) => BatchMembership | null;
+    /** 「撤回这一批」：整批倒着撤，撞上撤不回的停在那一条，卡上说停在哪、为什么、前面的撤回了（`batchUndoStopped`）。 */
+    runBatch: (item: ChangeItemView) => void;
   };
 };
 
@@ -1000,6 +1008,93 @@ type RemoteEnd = { ok: true } | { ok: false; card: string; why: string; lost?: t
 
 /** 后端的那一句去掉句末的句号：接在后面的那半句（「，这一条没有写进作品……」）自己带标点。 */
 const bareWhy = (why: string | null | undefined, fallback: string): string => (why ?? fallback).replace(/[。.]$/, "");
+
+/** 一条已采纳的在哪一批（一趟一起采纳两条以上的那一批，BATCHDELETE 第 3 步）：批号、一共几条。 */
+export type BatchMembership = { batchId: string; size: number };
+
+/** `undo-check` 回包里那两格（`batchId` / `batchSize`）：一批两条以上才算（单条采纳不记批，后端回 null / 0）。 */
+function membershipOf(check: UndoCheck | null): BatchMembership | null {
+  if (check === null) return null;
+  const { batchId, batchSize } = check as { batchId?: unknown; batchSize?: unknown };
+  return typeof batchId === "string" && batchId !== "" && typeof batchSize === "number" && batchSize > 1 ? { batchId, size: batchSize } : null;
+}
+
+/**
+ * 协作栏的卡认自己在哪一批（`GET /change-items/{id}/undo-check` 的 `batchId` / `batchSize`）：**一次采纳问一次**——批号跟着那一次采纳走、不会变，按
+ * 「条目 id + 采纳时刻」记（撤回再采纳是另一次，`adoptedAt` 换了再问）。一卡一个面板（`onlyItemId`），同一条对话里几张卡、重挂、清单每重读一次都不再问；
+ * ~~跟着读回来的那一趟（`readAt`）每次重问~~（「协作对话管理」那一份照旧，它要的是撤不撤得回，会变）。读不回来不记，下一次再问。
+ */
+const BATCH_MEMO = new Map<string, Promise<BatchMembership | null>>();
+/**
+ * 一趟一起采纳带着批号走完（或者停下）那一下加一（`batchesSettled`）：挂着的卡跟着再问一次。~~一次采纳只问一次、一直记着~~——一趟里头一条采纳完、清单重读时
+ * 它那张卡就问了，那时这一批只有 1 条（后端回 batchSize 1，读成不在哪一批），记住了就永远没有「撤回这一批」（e2e 108 条实测）。
+ */
+let batchEpoch = 0;
+const batchEpochListeners = new Set<() => void>();
+function batchesSettled(): void {
+  BATCH_MEMO.clear();
+  batchEpoch += 1;
+  for (const listener of batchEpochListeners) listener();
+}
+const subscribeBatchEpoch = (listener: () => void) => {
+  batchEpochListeners.add(listener);
+  return () => {
+    batchEpochListeners.delete(listener);
+  };
+};
+const useBatchEpoch = (): number => useSyncExternalStore(subscribeBatchEpoch, () => batchEpoch, () => 0);
+function batchMembership(item: ChangeItemView): Promise<BatchMembership | null> {
+  const key = `${item.id}@${item.adoptedAt ?? ""}`;
+  const held = BATCH_MEMO.get(key);
+  if (held !== undefined) return held;
+  const asking = fetchUndoCheck(item.id).then((check) => {
+    if (check === null) BATCH_MEMO.delete(key);
+    return membershipOf(check);
+  });
+  BATCH_MEMO.set(key, asking);
+  return asking;
+}
+/**
+ * 「撤回这一批」停下那一句挂在哪几张卡上（按条目 id）：**停下的那一张**（`stoppedAt`，还是已采纳，「停在那儿」），和点下去的那一张（它要是还是已采纳——比停下那一张
+ * 先采纳、没轮到）。~~只挂在点下去的那一张上~~：点的多半是后采纳的那一张，它撤回了、回到待处理，已采纳那一截不画了，那一句跟着没了（e2e 实测）。一卡一个面板，
+ * 跨面板共用这一份；下一次「撤回这一批」开跑时清掉。
+ */
+const BATCH_STOPS = new Map<string, string>();
+const batchStopListeners = new Set<() => void>();
+function noteBatchStop(itemIds: readonly string[], text: string | null): void {
+  if (text === null) BATCH_STOPS.clear();
+  else for (const itemId of itemIds) BATCH_STOPS.set(itemId, text);
+  for (const listener of batchStopListeners) listener();
+}
+const subscribeBatchStops = (listener: () => void) => {
+  batchStopListeners.add(listener);
+  return () => {
+    batchStopListeners.delete(listener);
+  };
+};
+function useBatchStop(itemId: string): string | null {
+  return useSyncExternalStore(subscribeBatchStops, () => BATCH_STOPS.get(itemId) ?? null, () => null);
+}
+
+/** 测试用：每条用例从空的记法起。 */
+export function forgetBatchMemberships(): void {
+  BATCH_MEMO.clear();
+  BATCH_STOPS.clear();
+}
+
+/** 「撤回这一批」的确认（同单条那一句 `UNDO_CONFIRM`）。 */
+export const batchUndoConfirm = (size: number): string => `撤回这一批（${size} 条）？作品会改回这一批采纳之前的样子。`;
+
+/**
+ * 「撤回这一批」撞上撤不回的那一条停下时卡上那一句（CONTROL 认的口径：停在哪一条、为什么、前面的已经撤回了）。后端倒着撤（后采纳的先撤），所以停下的那一条在这一批里
+ * 是第 `size − undone − skipped` 条（按采纳的先后）；比它后采纳的都撤回了（或者之前就各自撤回过），它和比它先采纳的那几条没有动。
+ */
+export function batchUndoStopped(size: number, undone: number, skipped: number, why: string): string {
+  const at = size - undone - skipped;
+  const before = skipped > 0 ? `比它后采纳的 ${undone} 条已经撤回（另有 ${skipped} 条之前就撤回过）` : `比它后采纳的 ${undone} 条已经撤回`;
+  const untouched = at > 1 ? `它和比它先采纳的 ${at - 1} 条这一次没有动` : "它这一次没有动";
+  return `撤回这一批停在第 ${at} 条（共 ${size} 条）：${why}。${before}；${untouched}。`;
+}
 
 /**
  * 后端那一趟（或没发出去）落成哪一句（采纳搬到后端）。后端回的 `why` 是给作者看的那一句（`AdoptRefusal` 那几种各一句），照它说：
@@ -1968,6 +2063,10 @@ function SettledItem({
   const unreject = rejectionUndoable(item, actions);
   /** 「协作对话管理」里撤不回的那一条：「撤回」灰着、写「已无法撤回：…」（`manage`，单 35）。 */
   const blocked = look === null ? null : actions.undo.blocked(item);
+  /** 一趟一起采纳两条以上里的一条：卡上多一颗「撤回这一批」（BATCHDELETE 第 3 步）。 */
+  const batch = actions.undo.batch(item);
+  /** 「撤回这一批」停在这一张（或者点的是这一张、它没轮到）：那一句挂在这里。 */
+  const batchStop = useBatchStop(item.id);
   const reveal = actions.reveal;
   const replacedBy = item.status === "superseded" ? actions.supersededBy(item) : null;
   const show = settledShow(item, work);
@@ -2096,6 +2195,33 @@ function SettledItem({
                 <p className="text-[12px] text-(color:--c-8f867d)">{actions.undo.why(item) ?? UNDO_MODIFIED}</p>
               )}
             </div>
+          )}
+          {/*
+            「撤回这一批」（BATCHDELETE 第 3 步，作者 11-22「整批一起回来就够」）：这一条是一趟一起采纳两条以上里的一条（多选「全部应用」、✓✓、多选 ✓……）就摆，每张卡都有；
+            点了整批倒着撤，停下那一句挂在这张卡上。这一条自己撤不回（灰着的「撤回」）也摆：比它后采纳的那几条照样撤得回，撤到它停下、说清楚。
+          */}
+          {batch !== null && item.status === "adopted" && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <button
+                type="button"
+                data-card-button="undo-batch"
+                className={CARD_ICON_BUTTON}
+                disabled={actions.busyId !== null}
+                title={`这一条是和另外 ${batch.size - 1} 条一起采纳的，整批撤回`}
+                onClick={stopRow(() => actions.undo.runBatch(item))}
+              >
+                <Glyph name="undo" />
+                撤回这一批
+              </button>
+              <p data-undo-batch-size="" className="text-[12px] text-(color:--c-8f867d)">
+                这一批共 {batch.size} 条
+              </p>
+            </div>
+          )}
+          {batchStop !== null && item.status === "adopted" && (
+            <p data-batch-undo-stopped="" className={WARN_NOTE}>
+              {batchStop}
+            </p>
           )}
           {note === "unwritten" && <p className={WARN_NOTE}>{UNDO_UNWRITTEN}</p>}
           {note === "unrecorded" && <p className={WARN_NOTE}>{UNDO_UNRECORDED}</p>}
@@ -4049,6 +4175,71 @@ export function ChangeListPanel({
     return null;
   };
 
+  /*
+    已采纳、走后端那几类的卡在哪一批（BATCHDELETE 第 3 步，「撤回这一批」）：「协作对话管理」里照上面那一份 `undoChecks`（本来就问，带着 `batchId` / `batchSize`）；
+    协作栏一次采纳问一次（`batchMembership`，按条目 id + 采纳时刻记，清单每重读一次不再问）。
+  */
+  const [memberships, setMemberships] = useState<Record<string, BatchMembership | null>>({});
+  const epoch = useBatchEpoch();
+  useEffect(() => {
+    if (manage || remote === undefined) return;
+    const adopted = Object.values(itemsBySet)
+      .flat()
+      .filter((one) => one.status === "adopted" && adoptsOnBackend(one.kind) && (onlyItemId === undefined || one.id === onlyItemId));
+    if (adopted.length === 0) return;
+    let alive = true;
+    void Promise.all(adopted.map(async (one) => [`${one.id}@${one.adoptedAt ?? ""}`, await batchMembership(one)] as const)).then((pairs) => {
+      if (!alive) return;
+      setMemberships((held) => (pairs.every(([key, got]) => held[key] === got) ? held : { ...held, ...Object.fromEntries(pairs) }));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [manage, remote, itemsBySet, onlyItemId, epoch]);
+  const batchOf = (item: ChangeItemView): BatchMembership | null => {
+    if (item.status !== "adopted" || remote === undefined || !adoptsOnBackend(item.kind)) return null;
+    if (manage) return membershipOf(undoChecks[item.id]?.check ?? null);
+    return memberships[`${item.id}@${item.adoptedAt ?? ""}`] ?? null;
+  };
+
+  /**
+   * 「撤回这一批」（BATCHDELETE 第 3 步，作者 11-22 选「整批一起回来就够」）：先问一句（`batchUndoConfirm`），会话那一层落定、调后端（`undoRemoteBatch`：倒着逐条撤、
+   * 整批一个「撤回变更前」的点）、接书；重读清单、叫一声。撞上撤不回的那一条停在那儿，卡上说停在第几条、为什么、比它后采纳的已经撤回（`batchUndoStopped`）——
+   * 不整批回滚（后端那一半的建议，CONTROL 认）。每张卡自己的「撤回」照旧。
+   */
+  const undoBatch = (item: ChangeItemView) => {
+    const batch = batchOf(item);
+    if (batch === null || remote === undefined) return;
+    if (!window.confirm(batchUndoConfirm(batch.size))) return;
+    void (async () => {
+      setUndoingId(item.id);
+      noteUndo(item.id, null);
+      noteBatchStop([], null);
+      const sent = await remote.undoBatch(batch.batchId);
+      if (!sent.sent) {
+        // 发出去了、没回话：后端可能已经撤回了几条（书会话那一层接过了）。重读清单照后端那一份画，卡上说这一下没回话。
+        const refusal = "refusal" in sent ? sent.refusal : { why: bareWhy(sent.failure, "后端没有回话"), wait: false };
+        await reload(afterWrite(!("refusal" in sent)));
+        noteUndo(item.id, { refused: refusedSentence(refusal, "撤回") });
+        setUndoingId(null);
+        return;
+      }
+      const { response } = sent;
+      const changed = response.undone.length > 0;
+      const reading = reload(afterWrite(changed));
+      if (changed) onDecision?.();
+      await reading;
+      if (response.stoppedAt !== null) {
+        const why =
+          response.code === "locked" || response.code === "readonly"
+            ? UNDO_LOCKED[response.code]
+            : bareWhy(response.plain ?? response.why, "这一条已经无法撤回");
+        noteBatchStop([response.stoppedAt, item.id], batchUndoStopped(batch.size, response.undone.length, response.skipped.length, why));
+      }
+      setUndoingId(null);
+    })();
+  };
+
   /**
    * 预览只能亮在**还是 `pending` 的那一条**上。不在清单上了要熄，还在清单上但已经
    * 收了口（放弃 / 被同组顶掉 / 过期 / 采纳）也要熄。
@@ -4140,6 +4331,11 @@ export function ChangeListPanel({
     // 点下去的是最后那一条（它自己）；停下那句话挂在它的卡上。
     const card = itemIds[itemIds.length - 1];
     if (card === undefined) return;
+    /*
+      这一趟的批号（BATCHDELETE 第 3 步）：两条以上才起，逐条调后端每一次都带同一个（`RemoteRun.batchId`），后端记成一批，卡上「撤回这一批」认它。一趟里轮到老路那一条
+      之前先把书接上、之后再开一趟（`land`）：两趟带的是同一个批号。只有一条（卡上「连同……」碰巧只剩自己）不起，同单点「应用」。
+    */
+    const batchId = itemIds.length >= 2 ? ulid() : null;
     setTogetherStop(null);
     /** 这一趟真写成的那几条（按次序）。停下时交回去：写成的不回滚，调的人要说得出前面写了几条。 */
     const written: string[] = [];
@@ -4177,6 +4373,8 @@ export function ChangeListPanel({
         await walk();
       } finally {
         for (const itemId of itemIds) askedAhead.current.delete(itemId);
+        // 这一批走完（或者停下）了：挂着的卡再问一次自己在哪一批、一共几条（`batchesSettled`）。
+        if (batchId !== null) batchesSettled();
       }
     })();
     async function walk(): Promise<void> {
@@ -4212,7 +4410,7 @@ export function ChangeListPanel({
         // 不给采纳的那种 `drifted`（拆分两类）：停，同认不出。
         const apply = verdict.apply;
         if (apply === null) return halt(index, headline(verdict));
-        if (onBackend && run === null && remote !== undefined) run = remote.open();
+        if (onBackend && run === null && remote !== undefined) run = remote.open(batchId);
         const carried = onBackend ? (run ?? undefined) : undefined;
         const outcome = await new Promise<{ ok: boolean; why?: string; code?: "needs_author" }>((resolve) => {
           landed.current = (ok, why, code) => resolve({ ok, why, code });
@@ -4370,6 +4568,8 @@ export function ChangeListPanel({
       why: undoWhy,
       run: undo,
       blocked: undoBlocked,
+      batch: batchOf,
+      runBatch: undoBatch,
     },
     inDeletedRound: (item) => deletedSetIds.has(item.setId),
   };
