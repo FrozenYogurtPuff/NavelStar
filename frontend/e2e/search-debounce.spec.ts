@@ -83,14 +83,15 @@ test("连着三下只发最后那一个词；输入法拼着不发、旧结果�
   expect(asked()).toEqual(["青绫纸", "沈砚"]);
   const fresh = await list(page).getByRole("button").first().getAttribute("aria-label");
 
-  // 再拼一个字：列表里「沈砚」那一份又是旧的。真鼠标点在第一条上（`force`：不等它变得点得动）→ 面板不关、不跳，那一条还在。
-  // （这一下点走了焦点，浏览器把拼到一半的字母上了屏，之后发不发不在这里问。）
+  // 再拼一个字：列表里「沈砚」那一份又是旧的。真鼠标点在第一条上（`force`：不等它变得点得动）→ 面板不关、不跳（跳成了那一下就收起面板，
+  // 同一个事件里卸掉）。这一下点走了焦点，浏览器把拼到一半的「q」上了屏、停一下就去搜「q」，列表随后换成「q」的结果——~~再问「那一条还在」~~：
+  // 负载高时「q」的结果抢在那一句前面回来，10 次红过 1 次（`rep10-new-search-debounce.txt`），问的不是这一条要证的事。
+  await expect(page.getByRole("button", { name: fresh! })).toBeVisible();
   await box(page).press("ControlOrMeta+A");
   await compose(cdp, "q");
   await expect(list(page)).toHaveAttribute("data-search-stale", "");
   await list(page).getByRole("button").first().click({ force: true });
   await expect(box(page)).toBeVisible();
-  await expect(page.getByRole("button", { name: fresh! })).toBeVisible();
 
   // 换一个词、新的回来：点得进去，面板收起。
   await box(page).fill("青绫纸");
