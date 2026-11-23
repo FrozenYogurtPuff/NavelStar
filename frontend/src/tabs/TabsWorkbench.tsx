@@ -1,4 +1,5 @@
 import {
+  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -311,16 +312,86 @@ const TabBody = memo(function TabBodyView({ tab, side, focused, renderPage }: { 
   );
 });
 
-/** 标签栏（单子第 2 节）：左组最左、右组最右一颗最小化；中间一个个标签（图标 + 名字 + ×），放不下时横着滚。 */
+/*
+  标签最窄多宽（作者 11-22，单子 order-tab-overflow 口径 1「最窄留图标 + 两三个字」）：100（~~112~~：不带章号的标签写得下四个字，比要的多一个字；1440 宽时左组标签栏
+  800 宽，112 画得下 5 个、100 画得下 6 个；右组缺省 400 宽，两种都是 2 个）。100 是「页面名字整个写得下」的最窄：各种页面的名字（新对话、故事线、设定卡、时间轴……）最长三个字，
+  图标 + 三个字 + × 真浏览器里量是 98.5；再窄「新对话」就成了「新…」，几个协作标签分不出来。正文那一种前面多一个章号，章名剩一个字（「3 青…」，悬停看全名，同原来）。
+*/
+const CHIP_MIN = 100;
+/** 右头「⌄」那一颗多宽：一个都没藏时照原来（28，只有 ⌄）；藏了几个时带上数（「⌄ 3」），宽 40。两档都是定数：算画几个时要知道「藏了以后」它多宽，不能先画了再量。 */
+const LIST_BUTTON_WIDTH = { plain: 28, counted: 40 } as const;
+const cssPx = (value: string) => Number.parseFloat(value) || 0;
+
+/**
+ * 标签栏画得下几个标签（`null` = 都画得下）。`room` 是标签那一排能用的宽（整条栏减掉两头的空、最小化、[+]、标签那一排自己两头的空；「⌄」那一颗在这里减，
+ * 它带不带数宽度不一样）。都画得下就全画、「⌄」不带数；画不下就按「⌄」带着数的宽算，至少一个（当前那个一直在）。
+ */
+function chipsThatFit(count: number, room: number, gap: number): number | null {
+  const need = (n: number) => n * CHIP_MIN + Math.max(0, n - 1) * gap;
+  if (count === 0 || need(count) <= room - LIST_BUTTON_WIDTH.plain) return null;
+  return Math.max(1, Math.floor((room - LIST_BUTTON_WIDTH.counted + gap) / (CHIP_MIN + gap)));
+}
+
+/**
+ * 标签栏里画哪几个（单子 order-tab-overflow 口径 2、3）：画得下 `fit` 个就画前 `fit` 个；当前那个排在后面那一截时，它顶掉第 `fit` 个（先后照旧，藏的是它前后那几个）。
+ * 没画的那几个（`hidden`）进右头「⌄」。
+ */
+function tabsInBar(tabs: readonly Tab[], active: string | null, fit: number | null): { shown: Tab[]; hidden: Tab[] } {
+  if (fit === null || fit >= tabs.length) return { shown: [...tabs], hidden: [] };
+  const at = tabs.findIndex((one) => one.id === active);
+  const shown = at < fit ? tabs.slice(0, fit) : [...tabs.slice(0, fit - 1), tabs[at]];
+  const drawn = new Set(shown.map((one) => one.id));
+  return { shown, hidden: tabs.filter((one) => !drawn.has(one.id)) };
+}
+
+/**
+ * 标签栏（单子第 2 节）：左组最左、右组最右一颗最小化；中间一个个标签（图标 + 名字 + ×），开多了先变窄（最窄 `CHIP_MIN`），最窄也放不下时排在后面的不画、挪进右头「⌄ N」，
+ * 当前那个一直在（作者 11-22，单子 order-tab-overflow；~~放不下时横着滚~~：作者那里滚动条照样画出来、占了高度把标签往上顶，上沿像被切掉）。
+ */
 function TabBar({ side }: { side: GroupSide }) {
   const api = useTabs();
   const group = api.state[side];
+  const barRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const padded = !(api.state.left.minimized || api.state.right.minimized);
+  /*
+    画得下几个：量整条栏多宽、减掉别的几样（量出来的，`data-tab-bar-fixed`），换算成个数——不量标签自己（一个个缩着、宽度跟着名字变），也不量「⌄」（它带不带数宽度不同，
+    用定数）。开关几个标签、另一组最小化（这一条两头的空变了）、窗口 / 分隔线拖宽拖窄（`ResizeObserver`）都重算。量不出来（没排版，jsdom）就全画；不调 `getBoundingClientRect`
+    （常驻的这一条会混进别处数「量过谁」的探针里，`volumes.test`）。
+  */
+  const [fit, setFit] = useState<number | null>(null);
+  const count = group.tabs.length;
+  useLayoutEffect(() => {
+    const bar = barRef.current;
+    const list = listRef.current;
+    if (bar === null || list === null) return;
+    const measure = () => {
+      const width = bar.clientWidth;
+      if (width === 0) {
+        setFit(null);
+        return;
+      }
+      const barStyle = getComputedStyle(bar);
+      const listStyle = getComputedStyle(list);
+      const fixed = [...bar.querySelectorAll<HTMLElement>(":scope > [data-tab-bar-fixed]")].reduce((sum, one) => sum + one.offsetWidth, 0);
+      // 减 1：clientWidth / offsetWidth 是取整的，差半个像素也别让最后一个顶出去。
+      const room =
+        width - cssPx(barStyle.paddingLeft) - cssPx(barStyle.paddingRight) - fixed - cssPx(listStyle.paddingLeft) - cssPx(listStyle.paddingRight) - 1;
+      setFit(chipsThatFit(count, room, cssPx(listStyle.columnGap)));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [count, padded]);
+  const { shown, hidden } = tabsInBar(group.tabs, group.active, fit);
   /*
     收起这一组那一颗：原型那颗「侧边面板」线条图标（作者 11-16「原来原型里面标签页的折叠按钮很好看，现在改成最小化按钮不好看了，请改回去」，order-tabs2-fixups ③F；
     ~~「−」~~）。28 见方圆角、悬停半透明白底，同原型 `.tbtn`；竖着居中在标签那一排里。读屏名照旧（「最小化左边标签栏」）。
   */
   const minimize = (
-    <div className="flex shrink-0 items-center px-1">
+    <div data-tab-bar-fixed="" className="flex shrink-0 items-center px-1">
       <button
         type="button"
         data-tab-minimize={side}
@@ -334,56 +405,44 @@ function TabBar({ side }: { side: GroupSide }) {
       </button>
     </div>
   );
-  const listRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   /** 拖着一个标签（这一组、另一组、浮窗里的）指在这一条栏上：插在哪画一道金色竖线（第三期，`tabDrag.ts`）。 */
   const markX = useDropMark(side);
   /*
-    当前那个标签横着滚进视野（开多了横着滚，切过去的那个要看得见）。自己算 `scrollLeft`，只动标签栏这一条，不用 `scrollIntoView`：它连带滚外面那几层
-    （同 `DocumentEditorMode` 那一段），量「滚的是谁」的那几条测试也会数到它（`saveStatus.test`「from the red dot to that sentence」）。
+    ~~当前那个标签横着滚进视野（自己算 `scrollLeft`）~~：标签栏不再横着滚（作者 11-22），当前那个一直画在栏里（`tabsInBar`）。
   */
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    const chip = list?.querySelector<HTMLElement>(`[data-tab-id="${group.active ?? ""}"]`);
-    if (list === null || list === undefined || chip === null || chip === undefined) return;
-    // 没开多（不横滚）就不量：量了也不用滚，还会混进别处数「量过谁」的探针里（`volumes.test`「点一章，右边滚到那一章那一格」认的是第一个量过的那一行）。
-    if (list.scrollWidth <= list.clientWidth) return;
-    const box = chip.getBoundingClientRect();
-    const frame = list.getBoundingClientRect();
-    if (box.left < frame.left) list.scrollLeft -= frame.left - box.left;
-    else if (box.right > frame.right) list.scrollLeft += box.right - frame.right;
-  }, [group.active]);
   return (
     /*
       两组中间那颗互换钮（24 宽、骑在分隔线上）左右各伸出 12：两组都展开时，标签栏靠里那一边各让出 12，钮不压着「⌄」和右组第一个标签（截图 1、6 看到压着）。
     */
     <div
+      ref={barRef}
       data-tab-bar={side}
-      className={`relative flex h-9 shrink-0 items-stretch bg-(color:--c-f3eee8) ${
-        api.state.left.minimized || api.state.right.minimized ? "" : side === "left" ? "pr-3" : "pl-3"
-      }`}
+      className={`relative flex h-9 shrink-0 items-stretch bg-(color:--c-f3eee8) ${padded ? (side === "left" ? "pr-3" : "pl-3") : ""}`}
     >
       {/*
         底下那条线（~~整条栏的 `border-b`~~）：画成垫在标签底下的一道，当前那个标签白底盖住它、和下面那一页连成一片（同原型 `.tab.on::after`）；别的标签自己带一道底边。
-        线在 `tablist` 外面：那一层横着滚（`overflow-x-auto` 连带竖着也裁），标签往下探一像素会被裁掉。
+        线在 `tablist` 外面：那一层裁着（`overflow-hidden`，~~横着滚的 `overflow-x-auto`~~，连带竖着也裁），标签往下探一像素会被裁掉。
       */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-(color:--c-e4ddd5)" />
       {/* ~~侧栏收起时「展开侧栏」在最左那一组标签栏的最左头、折叠按钮左边（作者 11-20，单子 F 第 2 条）~~：作者 11-21 起收起后留一条竖条，「展开侧栏」在那一条最上面（`ListStrip.tsx`）。 */}
       {side === "left" && minimize}
       {/*
         标签之间要分得开（作者 11-16「标签页之间应该有分隔，现在看着都混到一起了」，order-tabs2-fixups ③G；~~一个挨一个、只隔一道浅竖线~~）：照原型，每个标签自己一块（上面两角圆、
-        自己的底色和边），相邻之间空 3px，贴着底下那条线；当前那个白底、盖住底线；悬停浅一档。开多了变窄、横着滚也照样一个个分得开。
+        自己的底色和边），相邻之间空 3px，贴着底下那条线；当前那个白底、盖住底线；悬停浅一档。开多了变窄也照样一个个分得开。
       */}
       {/*
-        ~~`flex-1`~~：按标签多宽就多宽（开多了照旧缩、横着滚——`min-w-0`），后面紧跟 [+]（作者 11-19「标签页栏添加 [+] 按钮」，单子 D 第 5 条「每一组标签栏最后加一个 [+]」：
+        ~~`flex-1`~~：按标签多宽就多宽（开多了照旧缩——`min-w-0`），后面紧跟 [+]（作者 11-19「标签页栏添加 [+] 按钮」，单子 D 第 5 条「每一组标签栏最后加一个 [+]」：
         同浏览器，挨着最后一个标签），再后面一块空白把「⌄」和收起那一颗推到头。落点算的是整条栏（`tabBarHit`），这一块变窄不影响拖。
+        只画 `shown` 那几个（~~全画、放不下横着滚~~）；`data-tab-order` 是它在这一组里排第几（藏了几个以后，栏里第几个 ≠ 这一组里第几个，拖过来插在哪按这个算，`tabBarHit`）。
       */}
-      <div ref={listRef} role="tablist" aria-label={`${GROUP_LABEL[side]}的标签`} className="relative flex min-w-0 items-end gap-[3px] overflow-x-auto px-1 [scrollbar-width:none]">
-        {group.tabs.map((tab) => (
+      <div ref={listRef} role="tablist" aria-label={`${GROUP_LABEL[side]}的标签`} className="relative flex min-w-0 items-end gap-[3px] overflow-hidden px-1">
+        {shown.map((tab) => (
           <TabChip
             key={tab.id}
             tab={tab}
             side={side}
+            order={group.tabs.indexOf(tab)}
             active={tab.id === group.active}
             onMenu={(x, y) => setMenu({ id: tab.id, x, y })}
           />
@@ -391,7 +450,7 @@ function TabBar({ side }: { side: GroupSide }) {
       </div>
       <NewTabButton side={side} />
       <div aria-hidden="true" className="min-w-0 flex-1" />
-      {group.tabs.length > 0 && <TabListButton side={side} />}
+      {group.tabs.length > 0 && <TabListButton side={side} hidden={hidden} />}
       {side === "right" && minimize}
       {markX !== null && (
         <div data-tab-drop-mark="" aria-hidden="true" style={{ left: markX - 1 }} className="pointer-events-none absolute bottom-0 top-[5px] z-[2] w-[3px] rounded-full bg-(color:--c-c8901f)" />
@@ -423,46 +482,59 @@ function useDismiss(open: boolean, close: () => void) {
   return ref;
 }
 
-/** 右头那颗「⌄」（单子第 2 节「开多了……右头一个「⌄」列出这一组全部标签、点了切过去」）。 */
-function TabListButton({ side }: { side: GroupSide }) {
+/**
+ * 右头那颗「⌄」（单子第 2 节「开多了……右头一个「⌄」列出这一组全部标签、点了切过去」）。标签栏里没画下的（`hidden`，作者 11-22 单子 order-tab-overflow）：
+ * 钮上带个数（「⌄ 3」，一个都没藏时照原来只有 ⌄）；点开照旧列全部，先列栏里画着的、一道线下面是没画的那几个（各自照这一组的先后）——藏着的正是点开它要找的，
+ * 不淡（~~淡一档~~），分开放、一眼看得出哪几个在栏里看不见。
+ */
+function TabListButton({ side, hidden }: { side: GroupSide; hidden: readonly Tab[] }) {
   const api = useTabs();
   const session = useSession();
   const [open, setOpen] = useState(false);
   const ref = useDismiss(open, () => setOpen(false));
   const group = api.state[side];
+  const away = new Set(hidden.map((one) => one.id));
+  const listed = hidden.length === 0 ? group.tabs : [...group.tabs.filter((one) => !away.has(one.id)), ...hidden];
   return (
     <div ref={ref} className="relative flex shrink-0">
       <button
         type="button"
         data-tab-list={side}
-        aria-label="列出这一栏全部标签"
+        data-tab-hidden-count={hidden.length}
+        aria-label={hidden.length === 0 ? "列出这一栏全部标签" : `列出这一栏全部标签（${hidden.length} 个未显示）`}
         aria-expanded={open}
-        title="全部标签"
+        title={hidden.length === 0 ? "全部标签" : `全部标签（${hidden.length} 个未显示）`}
         onClick={() => setOpen((was) => !was)}
-        className="grid w-7 place-items-center text-(color:--c-9b9086) transition hover:bg-(color:--c-ebe4da) hover:text-(color:--c-514840)"
+        style={{ width: hidden.length === 0 ? LIST_BUTTON_WIDTH.plain : LIST_BUTTON_WIDTH.counted }}
+        className="flex items-center justify-center gap-0.5 text-(color:--c-9b9086) transition hover:bg-(color:--c-ebe4da) hover:text-(color:--c-514840)"
       >
         <Chevron open={open} />
+        {hidden.length > 0 && <span className="text-[11.5px] tabular-nums leading-none">{hidden.length}</span>}
       </button>
       {open && (
         <div role="menu" aria-label="这一栏全部标签" className={`absolute right-0 top-full mt-1 ${LAYER.popup} max-h-[60vh] w-64 overflow-y-auto rounded-xl border border-(color:--c-ddd2c5) bg-(color:--c-fffdf9) p-1.5 shadow-xl`}>
-          {group.tabs.map((tab) => {
+          {listed.map((tab) => {
             const full = tabFullTitle(session.planWork, tab);
             const active = tab.id === group.active;
+            const first = tab.id === hidden[0]?.id;
             return (
-              <button
-                key={tab.id}
-                type="button"
-                role="menuitem"
-                data-tab-id={tab.id}
-                onClick={() => {
-                  setOpen(false);
-                  api.activate(side, tab.id);
-                }}
-                className={`flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] transition hover:bg-(color:--c-f2ede5) ${active ? "text-(color:--c-8b5716)" : "text-(color:--c-514840)"}`}
-              >
-                <Glyph name={TAB_GLYPH[tab.kind]} className="shrink-0 text-[13px] text-(color:--c-9b9086)" />
-                <span className="min-w-0 flex-1 truncate">{full}</span>
-              </button>
+              <Fragment key={tab.id}>
+                {first && <div role="separator" data-tab-hidden-line="" className="mx-1.5 my-1 h-px bg-(color:--c-e4ddd5)" />}
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-tab-id={tab.id}
+                  data-tab-hidden={away.has(tab.id) ? "" : undefined}
+                  onClick={() => {
+                    setOpen(false);
+                    api.activate(side, tab.id);
+                  }}
+                  className={`flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] transition hover:bg-(color:--c-f2ede5) ${active ? "text-(color:--c-8b5716)" : "text-(color:--c-514840)"}`}
+                >
+                  <Glyph name={TAB_GLYPH[tab.kind]} className="shrink-0 text-[13px] text-(color:--c-9b9086)" />
+                  <span className="min-w-0 flex-1 truncate">{full}</span>
+                </button>
+              </Fragment>
             );
           })}
         </div>
@@ -497,8 +569,8 @@ const NEW_TAB_SECTIONS: readonly (readonly { kind: TabKind; label: string }[])[]
 const NEW_TAB_MENU_WIDTH = 176;
 
 /**
- * 每一组标签栏最后那颗 [+]（单子 D 第 5 条）：点了一个小下拉，点一项在这一组新开那一页（开着也照开，`TabsApi.newTab`）。挨着最后一个标签，标签开多了横着滚时停在右头
- * （不跟着滚走）。下拉挂成 `fixed`、贴着这一颗往下弹、夹在窗口里（右组那一颗靠窗口右边）。调试那一项只在开发者模式开着时有（同图标栏）。键盘：↑ / ↓ 换项，回车开，Esc 收。
+ * 每一组标签栏最后那颗 [+]（单子 D 第 5 条）：点了一个小下拉，点一项在这一组新开那一页（开着也照开，`TabsApi.newTab`）。挨着最后一个标签（开多了藏进「⌄」的那几个不画，它跟着画着的最后一个）。
+ * 下拉挂成 `fixed`、贴着这一颗往下弹、夹在窗口里（右组那一颗靠窗口右边）。调试那一项只在开发者模式开着时有（同图标栏）。键盘：↑ / ↓ 换项，回车开，Esc 收。
  */
 function NewTabButton({ side }: { side: GroupSide }) {
   const api = useTabs();
@@ -535,7 +607,7 @@ function NewTabButton({ side }: { side: GroupSide }) {
     items[(index + delta + items.length) % items.length]?.focus({ preventScroll: true });
   };
   return (
-    <div ref={ref} className="relative flex shrink-0 items-center pl-0.5 pr-1">
+    <div ref={ref} data-tab-bar-fixed="" className="relative flex shrink-0 items-center pl-0.5 pr-1">
       {/* 挨着最后一个标签：28 见方圆角、悬停半透明白底，同这一条栏上收起那一颗。 */}
       <button
         ref={buttonRef}
@@ -616,7 +688,7 @@ function TabMenu({ side, id, x, y, onClose }: { side: GroupSide; id: string; x: 
   );
 }
 
-function TabChip({ tab, side, active, onMenu }: { tab: Tab; side: GroupSide; active: boolean; onMenu: (x: number, y: number) => void }) {
+function TabChip({ tab, side, order, active, onMenu }: { tab: Tab; side: GroupSide; order: number; active: boolean; onMenu: (x: number, y: number) => void }) {
   const api = useTabs();
   const session = useSession();
   /*
@@ -709,12 +781,14 @@ function TabChip({ tab, side, active, onMenu }: { tab: Tab; side: GroupSide; act
       role="tab"
       data-tab-id={tab.id}
       data-tab-kind={tab.kind}
+      data-tab-order={order}
       data-dragging={dragging ? "" : undefined}
       onPointerDown={onPointerDown}
       aria-selected={active}
       aria-label={full}
       title={full}
       tabIndex={active ? 0 : -1}
+      style={{ minWidth: CHIP_MIN }}
       onClick={() => api.activate(side, tab.id)}
       onContextMenu={(event: ReactMouseEvent) => {
         event.preventDefault();
@@ -732,9 +806,9 @@ function TabChip({ tab, side, active, onMenu }: { tab: Tab; side: GroupSide; act
           api.activate(side, tab.id);
         }
       }}
-      // 最窄 112（~~72~~：开到 8 个章名就只剩一个字，截图 1）：章号 + 三个字的章名 + ×；再多就横着滚（单子第 2 节「先变窄到一个最窄宽度，再多横着滚」）。
+      // 最窄 `CHIP_MIN`（100，~~112~~，~~72~~：开到 8 个章名就只剩一个字，截图 1；理由在 `CHIP_MIN` 那里）；再多就挪进「⌄」（作者 11-22，~~再多就横着滚~~）。
       // 一块一块（③G，见标签栏那一段）：高 30、上面两角圆 8；当前那个白底、边框、盖住底线（z 高一层、没有底边）；别的浅底、带底边，悬停再浅一档。~~`border-r` 一道浅竖线~~。
-      className={`group/tab relative flex h-[30px] min-w-[112px] max-w-[200px] shrink cursor-pointer touch-none items-center gap-1.5 rounded-t-[8px] border border-(color:--c-e4ddd5) pl-2.5 pr-1 text-[12.5px] outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-(color:--c-c59a62) ${
+      className={`group/tab relative flex h-[30px] max-w-[200px] shrink cursor-pointer touch-none items-center gap-1.5 rounded-t-[8px] border border-(color:--c-e4ddd5) pl-2.5 pr-1 text-[12.5px] outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-(color:--c-c59a62) ${
         active ? "z-[1] border-b-transparent bg-(color:--c-fffdf9) text-(color:--c-38332e)" : "bg-(color:--c-f9f5ef) text-(color:--c-7d7268) hover:bg-(color:--c-fffdf9)/70 hover:text-(color:--c-514840)"
       } ${dragging ? "border-dashed opacity-[0.35]" : ""}`}
     >

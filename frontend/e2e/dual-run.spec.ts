@@ -165,7 +165,15 @@ test("A 正在回答时切到 B 发一句：B 马上开始回答、A 照常答�
   await expect.poll(() => storedRounds(world, B_TEXT), { timeout: 30_000 }).toEqual([{ question: B_TEXT, answer: "收到（model-a）。" }]);
   expect(aborted).toEqual([]);
   await expect(sidebar.getByText("收到（model-a）。", { exact: true })).toBeVisible();
-  await tabA.click();
+  /*
+    切回 A：这一组三个标签（协作主页、A、B），缺省 400 宽画得下两个，A 这时挪进了「⌄ 1」（作者 11-22 起放不下的不画、不横着滚，单子 order-tab-overflow）——从「⌄」切过去，
+    切过去以后它画回栏里。~~直接点栏里的 A~~。
+  */
+  const tabsOfB = page.locator("[data-tab-group]").filter({ has: page.getByRole("tab", { name: B_TEXT, exact: true }) });
+  await expect(tabA).toHaveCount(0);
+  await tabsOfB.locator("[data-tab-list]").click();
+  await page.getByRole("menu", { name: "这一栏全部标签" }).getByRole("menuitem").filter({ hasText: A_TEXT }).click();
+  await expect(tabA).toHaveAttribute("aria-selected", "true");
   await expect(sidebar.getByTestId("collab-thread").getByText(A_TEXT)).toBeVisible();
   await expect(sidebar.getByText("收到（model-a）。", { exact: true })).toBeVisible();
   await expect(sidebar.getByText(B_TEXT)).toHaveCount(0);

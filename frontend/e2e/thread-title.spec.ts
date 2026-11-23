@@ -583,6 +583,12 @@ test("动到一半又来一个新标题：落到后来那个、不糊；动的�
   expect((await anims(page)).starts).toEqual([]);
 
   // —— 再换一次（第四轮）：动的过程中真点「＋ 新对话」——开出一个新对话标签；这条对话那个标签落到 TITLE4、不糊 ——
+  /*
+    右组缺省 400 宽画得下两个标签（作者 11-22 起放不下的挪进「⌄ N」、不横着滚，单子 order-tab-overflow）：右组这时是 [协作主页, 这条对话]，再开一个新对话就是三个，
+    这条对话那个标签挪进「⌄」、量不到它上面的字。先关掉开头那个协作主页（中键），开了新对话以后栏里是 [这条对话, 新对话]。
+  */
+  await bar(page, "right").getByRole("tab", { name: "协作", exact: true }).click({ button: "middle" });
+  await expect(bar(page, "right").getByRole("tab", { name: "协作", exact: true })).toHaveCount(0);
   provider.holdTitle();
   await say(right, Q4);
   await expect.poll(() => provider.titleSeen.length, { timeout: 30_000 }).toBe(4);

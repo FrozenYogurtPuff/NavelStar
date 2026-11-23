@@ -147,7 +147,7 @@ async function tabGaps(page: Page) {
   });
 }
 
-test("G 标签一块一块分开：开 3 个、开 10 个（变窄、横着滚）相邻两个之间都有空、每一块自己有边、上面两角圆", async ({ page }) => {
+test("G 标签一块一块分开：开 3 个、开 10 个（变窄、放不下的挪进「⌄ N」）相邻两个之间都有空、每一块自己有边、上面两角圆", async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto("/");
   await railItem(page, "正文").click();
@@ -166,7 +166,10 @@ test("G 标签一块一块分开：开 3 个、开 10 个（变窄、横着滚�
   await railItem(page, "故事线").click();
   await railItem(page, "大纲").click();
   const ten = await tabGaps(page);
-  expect(ten.count).toBe(10);
+  // 栏里画着的 + 「⌄」上的数 = 10（~~栏里 10 个、横着滚~~：作者 11-22 起放不下的挪进「⌄ N」，单子 order-tab-overflow）；画着的至少两个才量得出缝。
+  const hidden = Number(await page.locator('[data-tab-list="left"]').getAttribute("data-tab-hidden-count"));
+  expect(ten.count + hidden).toBe(10);
+  expect(ten.count).toBeGreaterThanOrEqual(2);
   for (const gap of ten.gaps) expect(gap).toBeGreaterThanOrEqual(2);
   expect(new Set(ten.borders)).toEqual(new Set(["1px"]));
   await page.setViewportSize({ width: 1280, height: 800 });

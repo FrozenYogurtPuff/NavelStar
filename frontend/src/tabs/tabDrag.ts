@@ -23,15 +23,32 @@ export function tabBarHit(x: number, y: number, draggedId: string | null): BarHi
     const box = bar.getBoundingClientRect();
     if (box.width === 0 || x < box.left || x > box.right || y < box.top - BAR_SLOP || y > box.bottom + BAR_SLOP) continue;
     const side = bar.dataset.tabBar === "right" ? "right" : "left";
-    const chips = [...bar.querySelectorAll<HTMLElement>('[role="tab"][data-tab-id]')].filter((chip) => chip.dataset.tabId !== draggedId);
+    const all = [...bar.querySelectorAll<HTMLElement>('[role="tab"][data-tab-id]')];
+    const chips = all.filter((chip) => chip.dataset.tabId !== draggedId);
     const boxes = chips.map((chip) => chip.getBoundingClientRect());
-    const index = boxes.filter((one) => one.left + one.width / 2 < x).length;
+    const before = boxes.filter((one) => one.left + one.width / 2 < x).length;
     const list = bar.querySelector<HTMLElement>('[role="tablist"]')?.getBoundingClientRect() ?? box;
     // 竖线骑在两个标签中间那道 3px 的缝上；插在最后就贴着最后一个的右边；一个标签都没有就在栏的最左边。
-    const at = boxes[index] !== undefined ? boxes[index].left - 2 : boxes.length > 0 ? boxes[boxes.length - 1].right + 1 : list.left + 4;
-    return { side, index, x: Math.round(at - box.left) };
+    const at = boxes[before] !== undefined ? boxes[before].left - 2 : boxes.length > 0 ? boxes[boxes.length - 1].right + 1 : list.left + 4;
+    return { side, index: orderIndex(all, chips, before, draggedId), x: Math.round(at - box.left) };
   }
   return null;
+}
+
+/**
+ * 栏里第 `before` 个缝换成这一组里插在第几个（`moveTabTo` / `floatInTab` 认的那个数：同一组时不算拖着的那一个）。标签多了有几个没画在栏里（挪进「⌄」，作者 11-22
+ * 单子 order-tab-overflow），栏里第几个 ≠ 这一组里第几个：每个标签带着自己在这一组里排第几（`data-tab-order`），插在右边那个的前面、在最后就插在最后一个画着的后面。
+ * 没带（都画着）就是栏里第几个，同原来。
+ */
+function orderIndex(all: readonly HTMLElement[], chips: readonly HTMLElement[], before: number, draggedId: string | null): number {
+  const order = (chip: HTMLElement | undefined) => (chip?.dataset.tabOrder === undefined ? null : Number(chip.dataset.tabOrder));
+  const right = order(chips[before]);
+  const left = order(chips[before - 1]);
+  const slot = right ?? (left === null ? null : left + 1);
+  if (slot === null) return before;
+  // 拖的是这一组里排在插入处前面的那一个：它拿走以后后面的都往前挪一格。
+  const dragged = order(all.find((chip) => chip.dataset.tabId === draggedId));
+  return dragged !== null && dragged < slot ? slot - 1 : slot;
 }
 
 /** 指针在不在两组那一块里（`[data-tab-groups]`）：拖到中间松手变浮窗只认这一块，拖到图标栏、列表栏上松手是取消。 */

@@ -10,7 +10,7 @@ import { startSampleWorld, type World } from "./lib/world";
  * - 眼前这一章点两次一个标签；在另一组开着的章，从这一组打开先弹小列表（作者 11-19 多开，~~同一个页面只有一份、挪过来~~；多开那一整套在 `tabs-multi.spec.ts`）。
  * - 两个正文标签各记各的滚动位置和光标。
  * - 图标栏开在刚操作的那一组、亮的那一颗对；操作协作时开在另一组。
- * - 开 20 个标签：变窄、横滚、「⌄」、右键三项、中键关。
+ * - 开 20 个标签：变窄、放不下的挪进「⌄ N」（~~横滚~~，作者 11-22，单子 order-tab-overflow；那一套细的在 `tabs-overflow.spec.ts`）、「⌄」、右键三项、中键关。
  * - 两边各最小化一次。
  * - 侧栏收起 / 展开并记住；列表栏跟随（左组、右组、操作协作时 / 另一组最小化时空着）。
  * - 互换按钮常驻；宽度记住；按住互换钮拖也是拖线；键盘回车互换。
@@ -187,7 +187,7 @@ test("图标栏开在刚操作的那一组、亮的是那一组当前标签那�
   await expect(railItem(page, "更多")).not.toHaveAttribute("aria-current", "page");
 });
 
-test("开 20 个标签：变窄到最窄再横着滚、当前那个在视野里；「⌄」列出全部、点了切过去；右键「关闭 / 关闭其他 / 关闭右侧」；中键关", async ({ page, world }) => {
+test("开 20 个标签：变窄到最窄、放不下的挪进「⌄ N」（不横滚）、当前那个在栏里；「⌄」列出全部、点了切过去；右键「关闭 / 关闭其他 / 关闭右侧」；中键关", async ({ page, world }) => {
   test.setTimeout(180_000);
   const work = await readWork(world);
   await page.goto("/");
@@ -207,14 +207,22 @@ test("开 20 个标签：变窄到最窄再横着滚、当前那个在视野里�
     await page.locator('[data-tab-new-menu="left"]').getByRole("menuitem", { name: label, exact: true }).click();
   }
   const chips = group(page, "left").getByRole("tab");
-  const count = await chips.count();
+  // 栏里画着的 + 「⌄」上写着没画的 = 开着的全部（~~栏里一个个数，横着滚~~：作者 11-22 起放不下的不画、挪进「⌄ N」）。
+  const hidden = Number(await group(page, "left").locator("[data-tab-list]").getAttribute("data-tab-hidden-count"));
+  const count = (await chips.count()) + hidden;
   expect(count).toBeGreaterThanOrEqual(20);
+  expect(hidden).toBeGreaterThan(0);
+  await expect(group(page, "left").locator("[data-tab-list]")).toHaveText(String(hidden));
 
   const list = group(page, "left").getByRole("tablist");
   const widths = await chips.evaluateAll((all) => all.map((one) => one.getBoundingClientRect().width));
-  // 都缩到了最窄（112）。
-  expect(Math.max(...widths), `标签宽：${widths.join(" / ")}`).toBeLessThanOrEqual(113);
-  expect(await list.evaluate((el) => el.scrollWidth > el.clientWidth + 10)).toBe(true);
+  /*
+    缩到了最窄（100，~~112~~）：栏里画着的都不比 100 窄、有缩到 100 的；没画的挪走以后栏里还剩一点空，名字长的可以不缩到底（11-23 量过栏里一个 111）。
+    不横着溢出（~~`scrollWidth > clientWidth + 10`，横着滚~~）。
+  */
+  expect(Math.min(...widths), `标签宽：${widths.join(" / ")}`).toBeGreaterThanOrEqual(99.5);
+  expect(widths.some((one) => one < 100.5), `标签宽：${widths.join(" / ")}`).toBe(true);
+  expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   const activeInView = () =>
     list.evaluate((el) => {
       const chip = el.querySelector('[aria-selected="true"]')!.getBoundingClientRect();
