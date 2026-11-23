@@ -232,7 +232,7 @@ export function SelectBar({
             data-select-delete=""
             disabled={none || blocked !== null || busy}
             onClick={onDelete}
-            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-(color:--c-e8c9c3) bg-white px-2 text-[11px] font-medium leading-4 text-(color:--c-9b4f45) transition hover:bg-(color:--c-fbefec) disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-(color:--c-e6cccc) bg-white px-2 text-[11px] font-medium leading-4 text-(color:--c-9b4f45) transition hover:bg-(color:--c-f8ebe8) disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Glyph name="trash" />
             {none ? "删除" : `删除 ${selection.count} 项`}
