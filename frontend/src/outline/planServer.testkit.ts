@@ -59,6 +59,9 @@ export function stubPlanServer(work: Work) {
   let nodes: PlanNode[] = work.nodes.map((node) => ({ ...node, textRefs: node.textRefs.map((ref) => ({ ...ref })) }));
   let lines: StoryLine[] = work.lines.map((line) => ({ ...line, fields: line.fields.map((field) => ({ ...field })) }));
   const tombstones = new Map<string, { removed: PlanNode[]; restored: boolean }>();
+  /** 多选删的一批（`POST /deletions`，BATCHDELETE 第 4 步 4c）：批号 → 删掉的那几棵子树（删之前的样子）。 */
+  const batches = new Map<string, { removed: PlanNode[]; restored: boolean }>();
+  let batchCount = 0;
   const log: Sent[] = [];
   let revision = 0;
   let failing: { match: (sent: Sent) => boolean; status: number } | null = null;
@@ -182,6 +185,46 @@ export function stubPlanServer(work: Work) {
       held.restored = true;
       nodes = [...insertNodeAt(nodes, { ...root }, root.position), ...held.removed.filter((node) => node.id !== root.id)];
       return ok();
+    }
+    /*
+      批量删除那三条（BATCHDELETE 第 4 步 4c；后端 `batch_delete.py`，dc8e90d）：只认计划节点。影响面「计划节点」那一段：`children` 是勾了的那几个底下一起删掉的
+      （子树并集、勾了的本身不算），`textRefs` 是这几棵子树里的对应正文；不在的列进 `missing`。删：子树并集一个事务删掉。拿回：整批放回原位（倒着逐块，同后端）。
+    */
+    if (method === "POST" && (path === "/deletions/impact" || path === "/deletions")) {
+      const items = ((body.items ?? []) as { kind: string; id: string }[]).filter((item) => item.kind === "planNode");
+      const missing = items.filter((item) => !nodes.some((node) => node.id === item.id));
+      if (path === "/deletions" && missing.length > 0) {
+        return json(409, { error: "changed", detail: `要删除的内容里有 ${missing.length} 项已经不在了。`, missing });
+      }
+      const picked = new Set(items.map((item) => item.id));
+      const union = new Map<string, PlanNode>();
+      for (const item of items) for (const node of subtree(item.id)) union.set(node.id, node);
+      const removed = [...union.values()];
+      if (path === "/deletions/impact") {
+        const impact = { children: removed.filter((node) => !picked.has(node.id)).length, textRefs: removed.reduce((sum, node) => sum + node.textRefs.length, 0) };
+        return json(200, { sections: items.length === missing.length ? [] : [{ kind: "planNode", count: items.length - missing.length, impact }], missing });
+      }
+      const ids = new Set(removed.map((node) => node.id));
+      nodes = nodes.filter((node) => !ids.has(node.id));
+      const batchId = `batch-${++batchCount}`;
+      batches.set(batchId, { removed: removed.map((node) => ({ ...node, textRefs: node.textRefs.map((ref) => ({ ...ref })) })), restored: false });
+      revision += 1;
+      return json(200, { revision, batchId, deleted: { planNode: [...ids] }, cleared: { textRefs: removed.flatMap((node) => node.textRefs.map((ref) => ref.id)) }, skipped: [] });
+    }
+    if (method === "POST" && (hit = /^\/deletions\/([^/]+)\/restore$/.exec(path)) !== null) {
+      const batchId = decodeURIComponent(hit[1]);
+      const held = batches.get(batchId);
+      if (held === undefined) return json(404, { error: "not_found", detail: "这一批删除不存在。" });
+      if (held.restored) return json(409, { error: "already_restored", detail: "这一批删除已撤回。" });
+      const ids = new Set(held.removed.map((node) => node.id));
+      if (nodes.some((node) => ids.has(node.id))) return json(409, { error: "already_modified", detail: "这些计划节点的 id 已被其他节点占用。", item: { kind: "planNode", id: "", title: "" } });
+      held.restored = true;
+      // 根（上级不在这一批里的）照原位一个个插回去（同一组里按原来的先后），下面的整棵跟回来。
+      const roots = held.removed.filter((node) => node.parentId === null || !ids.has(node.parentId)).sort((left, right) => left.position - right.position);
+      for (const root of roots) nodes = insertNodeAt(nodes, { ...root }, root.position);
+      nodes = [...nodes, ...held.removed.filter((node) => !roots.includes(node))];
+      revision += 1;
+      return json(200, { revision, batchId, restored: [...roots].reverse().map((node) => ({ kind: "planNodeRemove", id: node.id })) });
     }
     if (method === "POST" && (hit = /^\/plan-nodes\/([^/]+)\/move$/.exec(path)) !== null) {
       if (!nodes.some((node) => node.id === decodeURIComponent(hit![1]))) return json(404, { error: "not_found", detail: "没有这个节点" });
