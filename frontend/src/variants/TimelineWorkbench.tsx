@@ -630,8 +630,6 @@ function TimelineList({
         title="时间轴"
         action={
           <span className="flex shrink-0 items-center gap-1">
-            {/* 「多选」（BATCHDELETE 第 4 步 4d）：排在「⟳ 此刻」「＋ 新建时间点」左边，同正文章树那一排。一个时间节点都没有时不画（没东西可勾）。 */}
-            {!none && <SelectToggle selection={selection} blocked={deleteBlocked} />}
             {!none && (
               <button
                 type="button"
@@ -658,7 +656,16 @@ function TimelineList({
       />
       {!none && (
         <>
-          <ListSearch aria-label="筛选时间点" placeholder="筛选时间点" value={query} onChange={(event) => setQuery(event.target.value)} />
+          {/*
+            「多选」（BATCHDELETE 第 4 步 4d）在筛选框右边。~~页名那一行、「⟳ 此刻」左边（同正文章树那一排）~~：这一页页名那一行已经有「⟳ 此刻」「＋ 新建时间点」两颗，
+            再挤一颗，默认宽（240）下页名「时间轴」被挤得只剩半个字（截图实测）。一个时间节点都没有时筛选框不画，它跟着不画（没东西可勾）。
+          */}
+          <div className="flex shrink-0 items-center pr-[10px]">
+            <ListSearch aria-label="筛选时间点" placeholder="筛选时间点" value={query} onChange={(event) => setQuery(event.target.value)} className="min-w-0 flex-1" />
+            <span className="mb-[10px] shrink-0">
+              <SelectToggle selection={selection} blocked={deleteBlocked} />
+            </span>
+          </div>
           <ListSegments label="按引用筛时间点" options={FILTERS} value={filter} onChange={setFilter} />
           <SelectBar
             selection={selection}
