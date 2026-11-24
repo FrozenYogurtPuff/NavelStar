@@ -256,10 +256,68 @@ def test_history_shows_one_entry_per_batch_and_its_take_back_is_the_whole_batch(
     assert entry["kind"] == "batch"
     assert entry["title"] == "2 章、1 个时间点"
     assert entry["restorable"] is True
-    assert [one["kind"] for one in entry["carried"]][:2] == ["chapter", "timePoint"]
+    assert [one["kind"] for one in entry["deleted"]] == ["chapter", "timePoint"]
+    assert not {"chapter", "timePoint"} & {one["kind"] for one in entry["carried"]}
     client.post(f"/deletions/{batch_id}/restore")
     entry = next(one for one in client.get("/history/timeline", params={"show": "deleted"}).json()["entries"] if one.get("batchId") == batch_id)
     assert entry["restorable"] is False and entry["restoredAt"] is not None
+
+
+def _batch_entry(client: TestClient, batch_id: str, q: str | None = None) -> dict[str, Any] | None:
+    params = {"show": "deleted", **({"q": q} if q is not None else {})}
+    return next((one for one in client.get("/history/timeline", params=params).json()["entries"] if one.get("batchId") == batch_id), None)
+
+
+def test_a_batch_entry_lists_what_it_deleted_apart_from_what_went_with_it(client: TestClient, seeded: Path) -> None:
+    """单 order-batch-own-vs-carried：`deleted` 是这一批自己删的（按类、头几个名字，先后同标题），`carried` 只放连带删掉的。
+    ~~自己删的也在 `carried` 头上~~：历史页照它印「连带删除：2 个章……」，读着像那两章是被连带删的。"""
+    beats = sum(chapter_delete_impact(seeded, chapter_id)["beats"] for chapter_id in ("c2", "c3"))
+    assert beats > 0
+    batch_id = client.post("/deletions", json={"items": _items(("chapter", "c3"), ("chapter", "c2"))}).json()["batchId"]
+    entry = _batch_entry(client, batch_id)
+    assert entry is not None
+    assert entry["title"] == "2 章"
+    # 同一类里的名字照删的先后（这一批墓碑的 seq，= 请求里的先后：先 c3「青绫纸」、再 c2「名册」），同拆开之前。
+    assert entry["deleted"] == [{"kind": "chapter", "count": 2, "names": ["青绫纸", "名册"]}]
+    carried = {one["kind"]: one for one in entry["carried"]}
+    assert "chapter" not in carried
+    assert carried["beat"]["count"] == beats
+    assert carried["textRef"]["count"] > 0
+
+
+def test_a_batch_that_carried_nothing_has_an_empty_carried_list(client: TestClient, seeded: Path) -> None:
+    batch_id = client.post("/deletions", json={"items": _items(("timePoint", "t0"))}).json()["batchId"]
+    entry = _batch_entry(client, batch_id)
+    assert entry is not None
+    assert entry["deleted"] == [{"kind": "timePoint", "count": 1, "names": ["三年前"]}]
+    assert entry["carried"] == []
+
+
+def test_deleted_follows_the_title_order_not_the_order_things_were_deleted_in(client: TestClient, seeded: Path) -> None:
+    batch_id = client.post("/deletions", json={"items": _items(("timePoint", "t0"), ("chapter", "c2"))}).json()["batchId"]
+    entry = _batch_entry(client, batch_id)
+    assert entry is not None
+    assert entry["title"] == "1 章、1 个时间点"
+    assert [one["kind"] for one in entry["deleted"]] == ["chapter", "timePoint"]
+
+
+def test_a_single_deletion_has_no_deleted_list_and_keeps_its_carried(client: TestClient, seeded: Path) -> None:
+    tombstone_id = client.delete("/story-lines/l2?tombstone=1").json()["tombstoneId"]
+    entry = next(one for one in client.get("/history/timeline", params={"show": "deleted"}).json()["entries"] if one["tombstoneId"] == tombstone_id)
+    assert entry["batchId"] is None and entry["deleted"] is None
+    assert (entry["kind"], entry["title"]) == ("storyLineRemove", "北衙旧案")
+    assert any(one["kind"] == "planNode" and one["count"] >= 1 for one in entry["carried"])
+
+
+def test_searching_by_name_finds_a_batch_by_what_it_deleted_and_by_what_went_with_it(client: TestClient, seeded: Path) -> None:
+    batch_id = client.post("/deletions", json={"items": _items(("chapter", "c2"), ("chapter", "c3"))}).json()["batchId"]
+    entry = _batch_entry(client, batch_id)
+    assert entry is not None
+    beat_name = next(one for one in entry["carried"] if one["kind"] == "beat")["names"][0]
+    # 「青绫纸」只在 `deleted` 里（标题是「2 章」）；节拍的名字只在 `carried` 里。
+    assert _batch_entry(client, batch_id, q="青绫纸") is not None
+    assert _batch_entry(client, batch_id, q=beat_name) is not None
+    assert _batch_entry(client, batch_id, q="没有这个名字") is None
 
 
 # ---------------------------------------------------------------------------

@@ -111,7 +111,8 @@ def _deletions(package: str) -> list[dict[str, Any]]:
             proposal = proposals.get(str(tombstone_id))
             out.append({"type": "deletion", "at": _at(created_at), "tombstoneId": str(tombstone_id), "kind": str(kind), "title": title,
                         "carried": carried, "by": "proposal" if proposal else "author", "proposal": proposal, "restorable": restorable,
-                        "why": why, "restoredAt": None if restored_at is None else _at(restored_at), "dependsOn": [], "batchId": None})
+                        "why": why, "restoredAt": None if restored_at is None else _at(restored_at), "dependsOn": [], "batchId": None,
+                        "deleted": None})
     by_id = {one["tombstoneId"]: one for one in out}
     for one in out:
         wanted = missing.get(one["tombstoneId"])
@@ -123,14 +124,15 @@ def _deletions(package: str) -> list[dict[str, Any]]:
 
 
 def _batch_entry(conn: sqlite3.Connection, batch_id: str, members: list[Any], spent: dict[str, str]) -> dict[str, Any]:
-    """一批删除合成一条（单子 order-batch-delete-be，PLAN 3.3）：「108 章、2 个时间点」，详情里先列这一批删的每一类（几样、头几个名字），再列连带删掉的
-    （各块墓碑的 `carried` 按类加起来）。那一条的「拿回」是整批拿回（`POST /deletions/{batchId}/restore`）。`kind` 是 `batch`、`batchId` 是批号，
-    `tombstoneId` 是这一批头一块（删的先后）。
+    """一批删除合成一条（单子 order-batch-delete-be，PLAN 3.3）：「108 章、2 个时间点」；`deleted` 是这一批自己删的每一类（几样、头几个名字，照 `KINDS`
+    的先后、同标题），`carried` 只放连带删掉的（各块墓碑的 `carried` 按类加起来）。~~自己删的也放在 `carried` 头上~~：历史页照 `carried` 印「连带删除：3 个章……」，
+    作者读着像那 3 章是被连带删的（单 order-batch-own-vs-carried，fe 4b 报告第 9 节）。那一条的「拿回」是整批拿回（`POST /deletions/{batchId}/restore`）。
+    `kind` 是 `batch`、`batchId` 是批号，`tombstoneId` 是这一批头一块（删的先后）。
 
     拿不拿得回：拿回过（这一批的墓碑都记了「复原过」）不行；不然拿**最先放回去的那一块**（删得最晚的那一块）照现在的书核一遍。不把整批模拟放一遍：
     300 章一批放一遍要好几秒（PLAN 第 6 节），时间线每次打开都跑一遍不行；真拿回时一个事务里倒着逐块核，哪一块不行整批回滚、409 说清是哪一样。"""
     from . import tombstone, tombstone_more
-    from .batch_delete import NOUN, TOMBSTONE_KIND, summary
+    from .batch_delete import KINDS, TOMBSTONE_KIND, summary
 
     ordered = sorted(members, key=lambda row: (row[6] if row[6] is not None else 0, str(row[0])))
     kind_of = {stone_kind: kind for kind, stone_kind in TOMBSTONE_KIND.items()}
@@ -149,9 +151,8 @@ def _batch_entry(conn: sqlite3.Connection, batch_id: str, members: list[Any], sp
             bucket = carried_by_kind.setdefault(str(one["kind"]), {"kind": str(one["kind"]), "count": 0, "names": []})
             bucket["count"] += int(one["count"])
             bucket["names"] = (bucket["names"] + list(one["names"]))[:tombstone_more.NAMES_SHOWN]
-    carried_out = [{"kind": kind, "count": len(names), "names": [name for name in names if name][:tombstone_more.NAMES_SHOWN]}
-                   for kind, names in own.items() if kind in NOUN]
-    carried_out += list(carried_by_kind.values())
+    deleted = [{"kind": kind, "count": len(own[kind]), "names": [name for name in own[kind] if name][:tombstone_more.NAMES_SHOWN]}
+               for kind in KINDS if kind in own]
     restored = [spent[str(row[0])] for row in ordered if str(row[0]) in spent]
     why: str | None
     if restored:
@@ -164,7 +165,7 @@ def _batch_entry(conn: sqlite3.Connection, batch_id: str, members: list[Any], sp
             reasons = ["删除记录无法读取。"]
         restorable, why = (not reasons), (tombstone.plain_reasons(str(last[1]), reasons) if reasons else None)
     return {"type": "deletion", "at": _at(ordered[0][3]), "tombstoneId": str(ordered[0][0]), "kind": "batch", "title": summary(counts),
-            "carried": carried_out, "by": "author", "proposal": None, "restorable": restorable, "why": why,
+            "deleted": deleted, "carried": list(carried_by_kind.values()), "by": "author", "proposal": None, "restorable": restorable, "why": why,
             "restoredAt": max(_at(one) for one in restored) if restored else None, "dependsOn": [], "batchId": batch_id}
 
 
@@ -176,7 +177,8 @@ def depends_on(package: str, tombstone_id: str) -> list[dict[str, Any]]:
 def _matches(entry: dict[str, Any], needle: str) -> bool:
     if entry["type"] == "snapshot":
         return needle in str(entry["version"].get("label", ""))
-    names = [entry["title"], *(name for one in entry["carried"] for name in one["names"])]
+    # 一批那一条：自己删的（`deleted`）和连带删的名字都认，同拆开之前。
+    names = [entry["title"], *(name for one in [*(entry.get("deleted") or []), *entry["carried"]] for name in one["names"])]
     return any(needle in str(name) for name in names)
 
 

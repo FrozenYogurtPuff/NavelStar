@@ -54,7 +54,8 @@
       "why",
       "restoredAt",
       "dependsOn",
-      "batchId"
+      "batchId",
+      "deleted"
     ],
     "carried": [
       "kind",

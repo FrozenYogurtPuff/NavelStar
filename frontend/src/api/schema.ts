@@ -8884,6 +8884,11 @@ export interface components {
              * @description 一批删除合成的那一条（`kind` 是 `batch`）：批号，「拿回」走 `POST /deletions/{batchId}/restore`；单个删除是 null。
              */
             batchId?: string | null;
+            /**
+             * Deleted
+             * @description 一批删除合成的那一条（`kind` 是 `batch`）：这一批自己删的每一类（几样、头几个名字），先后同 `title`；`carried` 只放连带删掉的。单个删除是 null（删的就是 `title` 那一样）。
+             */
+            deleted?: components["schemas"]["TimelineCarried"][] | null;
         };
         /**
          * TimelineDependency
