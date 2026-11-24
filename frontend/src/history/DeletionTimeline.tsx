@@ -4,8 +4,11 @@ import {
   CANNOT_RESTORE_NOW,
   CANNOT_RESTORE_PREFIX,
   DEPENDENCY_UNRESTORABLE,
+  RESTORE_BATCH,
   RESTORE_DELETION,
   RESTORING_DELETION,
+  batchRestoreHint,
+  isBatchDeletion,
   DEPENDS_ON_HEAD,
   carriedLine,
   deletionByLine,
@@ -109,9 +112,15 @@ export function DeletionDetail({
               onClick={() => onRestore([])}
               className="rounded-lg bg-(color:--c-2f4f4a) px-4 py-2 text-[13px] text-(color:--c-f2f7f5) transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8)"
             >
-              {busy ? RESTORING_DELETION : RESTORE_DELETION}
+              {busy ? RESTORING_DELETION : isBatchDeletion(entry) ? RESTORE_BATCH : RESTORE_DELETION}
             </button>
             {proposal && <span className="text-[12px] text-(color:--c-8d8277)">与提议卡上的「撤回」相同</span>}
+            {/* 一批（作者自己多选删的）：整批一起回来，按钮上写「撤回这一批」、旁边说回来的是哪些（CONTROL 11-24「按钮上的字要让作者看得出是整批回来」）。 */}
+            {isBatchDeletion(entry) && (
+              <span data-deletion-batch-hint="" className="text-[12px] text-(color:--c-8d8277)">
+                {batchRestoreHint(entry.title)}
+              </span>
+            )}
             {blocked !== null && (typeof blocked === "string" ? <span className="text-[12px] leading-5 text-(color:--c-a1968b)">{blocked}</span> : blocked)}
           </>
         ) : (

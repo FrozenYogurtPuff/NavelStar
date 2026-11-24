@@ -36,6 +36,12 @@ import { REPLACE_TOGGLE } from "./bookReplace";
  * 下次打开是一次干净的重读。写成「一直挂着、只是 `return null`」的话，作者上一次
  * 搜的词和上一次的结果会在下一次打开时先闪一下，而那份结果那时早就可能过期了。
  */
+/**
+ * 最后一下敲完停多久才发（EXP-BATCH45 第 3 条，外审建议 150 ms 左右）。比侧栏「连正文一起搜」那一条（`FULLTEXT_DEBOUNCE_MS` 250）短：
+ * 这一格整格就是搜索，停下来就该看到结果。
+ */
+export const SEARCH_DEBOUNCE_MS = 150;
+
 export function SearchLayer() {
   const session = useSession();
   const open = session.searchOpen;
@@ -66,42 +72,65 @@ export function SearchLayer() {
 function SearchPanel() {
   const session = useSession();
   const [query, setQuery] = useState("");
-  /** `null` = 第一次请求还没回来。回来之后成败两态都在这一格里。 */
-  const [found, setFound] = useState<Fetched<SearchResults> | null>(null);
+  /** 输入法正在拼字（`compositionstart` 到 `compositionend`）：框里是拼音字母，不是作者要搜的词。 */
+  const [composing, setComposing] = useState(false);
+  /** 发出去（或停够了、马上要发）的那个词。打开面板时是空词，一打开就发。 */
+  const [asked, setAsked] = useState("");
+  /** `null` = 第一次请求还没回来。回来之后成败两态都在这一格里，`for` 是这一份回包是替哪个词问的。 */
+  const [found, setFound] = useState<{ for: string; result: Fetched<SearchResults> } | null>(null);
   const [stranded, setStranded] = useState(false);
   /** 全书替换（EXP-BATCH11 单 30）：开着时下面那一片换成替换那一格（替换为、范围、预览），查找的词还是上面这一格。 */
   const [replacing, setReplacing] = useState(false);
 
   /**
-   * 敲一个字发一次。
+   * 停一下再发（EXP-BATCH45 第 3 条）。
    *
-   * **没有防抖。** 后端那一头是本机的一次全量扫描（`search_work` 走的是已经载进
-   * 内存的那份聚合），加一层防抖就是加一份要单独推敲的计时状态，而它挡掉的是本机
-   * 环回上几毫秒的往返。
+   * ~~**没有防抖。** 后端那一头是本机的一次全量扫描（`search_work` 走的是已经载进内存的那份聚合）~~——不对：后端每搜一次
+   * （空词除外）都先把整本书从库里读一遍（`load_work`；外审报的数：310 章、约 174 万字的书中位数约 43 ms），再在读出来的那一份上找，
+   * 没有常驻内存的那一份。
+   * 一个字发一次，连敲五个字就是读五遍整本书。所以：
+   * - 最后一下敲完停 `SEARCH_DEBOUNCE_MS` 才发，连着敲只发最后那一个词；
+   * - 输入法拼着的时候不发（框里是拼音字母），上屏（`compositionend`）以后照上面那条停一下再发；
+   * - 停下来时框里的词就是上一次问过的（删了又敲回去、输入法拼了又撤掉），不再发。
    *
-   * **`live` 这一闸不是可选的。** 没有它，两次请求回来的先后一乱，作者会看着一份
-   * 属于上一个词的结果——而那份结果里的每一条都点得动，点下去把他送到一个和他眼前
-   * 这个词无关的地方去。这是这一段里唯一真正承重的一行。
-   *
-   * 空词也照发（见 `searchWork` 的注释）：该显示初始态还是「没找到」，判据是回包里
-   * 那个 `query`，不是输入框里现在有什么。
+   * 空词也照发（见 `searchWork` 的注释），打开面板那一次不等：该显示初始态还是「没找到」，判据是回包里那个 `query`。
+   * 后端碰到空词不读书、直接回空（EXP-BATCH45 第 3 条后端那一半）。
+   */
+  useEffect(() => {
+    if (composing || query === asked) return;
+    const timer = window.setTimeout(() => setAsked(query), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [query, composing, asked]);
+
+  /**
+   * **`live` 这一闸不是可选的。** 没有它，两次请求回来的先后一乱，作者会看着一份属于上一个词的结果。回来的那一份记着它是替哪个词
+   * 问的（`for`），框里的词跟它对不上时那一份就是旧的，见下面的 `stale`。
    */
   useEffect(() => {
     let live = true;
-    void searchWork(query).then((result) => {
+    void searchWork(asked).then((result) => {
       if (!live) return;
-      setFound(result);
+      setFound({ for: asked, result });
       // 换了一个词，上一条「点不过去」就不再说谁了。
       setStranded(false);
     });
     return () => {
       live = false;
     };
-  }, [query]);
+  }, [asked]);
 
   // ~~按意思找的那一次（防抖、空词不发、自己那一把 `live`）~~：第 2f 步删了。
 
+  /**
+   * 列表里那一份是上一个词的：框里的词变了（停着等发、请求在路上），或者输入法正拼着。那一份变淡、点不动（`inert` + 按下去也不走，
+   * 见 `openHit`），新的回来就换上。不收起：结果就是这一格的全部，收起来整个框一敲一停就矮下去又撑回来。
+   */
+  const stale = composing || (found !== null && found.for !== query);
+
   const openHit = (hit: ShownHit) => {
+    // 旧的那一份点下去会把作者送到一个和框里这个词无关的地方去（EXP-BATCH45 第 3 条）。`inert` 已经挡住真鼠标和键盘，这一闸挡的是
+    // 不认 `inert` 的浏览器（还有不实现它的 jsdom）。
+    if (stale) return;
     if (jumpToHit(session, hit)) {
       session.setSearchOpen(false);
       return;
@@ -125,6 +154,13 @@ function SearchPanel() {
             data-search-input=""
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={(event) => {
+              // 上屏的字以框里的为准：各家浏览器上屏那一下的 input 和 compositionend 谁先谁后不一样。后到的那一下 input 是同一个字，
+              // `query` 不变，不会多发。
+              setQuery(event.currentTarget.value);
+              setComposing(false);
+            }}
             placeholder="搜正文、计划、设定、参考资料"
             className="min-w-0 flex-1 bg-transparent text-[16px] text-(color:--c-3f3934) outline-none"
           />
@@ -141,7 +177,11 @@ function SearchPanel() {
             Esc
           </span>
         </div>
-        {replacing ? <BookReplace query={query} /> : <SearchBody found={found} onOpen={openHit} />}
+        {replacing ? (
+          <BookReplace query={query} />
+        ) : (
+          <SearchBody found={found?.result ?? null} stale={stale} onOpen={openHit} />
+        )}
         {/* 「点不过去」和「没全列」都摆在滚动区外面：一句在列表里面的话，作者滚
             到别处就看不见了，而这两句说的都是整次搜索的事。 */}
         {stranded && (
@@ -159,9 +199,12 @@ function SearchPanel() {
 
 function SearchBody({
   found,
+  stale,
   onOpen,
 }: {
   found: Fetched<SearchResults> | null;
+  /** 画着的是上一个词的结果（见 `SearchPanel` 的 `stale`）：列表变淡、点不动。 */
+  stale: boolean;
   onOpen: (hit: SearchHit) => void;
 }) {
   if (found === null) return <Quiet>{SEARCH_IDLE_HINT}</Quiet>;
@@ -186,7 +229,10 @@ function SearchBody({
     <>
       <ul
         aria-label="搜索结果"
-        className="min-h-0 flex-1 overflow-y-auto px-2 py-2"
+        aria-busy={stale || undefined}
+        data-search-stale={stale ? "" : undefined}
+        inert={stale}
+        className={`min-h-0 flex-1 overflow-y-auto px-2 py-2 transition-opacity ${stale ? "opacity-50" : ""}`}
       >
         {/* `hits` 照后端给的次序画。**这里没有 `sort`，也不许有**——见 `search.ts`
             顶上那一段。 */}

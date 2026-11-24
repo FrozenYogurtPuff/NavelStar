@@ -1,9 +1,10 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useAskBlocked } from "../agent/roundRunning";
 import { useRemembered } from "../pageMemory";
 import { firstChar, type StripItem } from "../tabs/ListStrip";
-import { deleteWithUndo } from "../history/deleteUndo";
+import { batchUndoFailedLine, deleteWithUndo, onRestoredElsewhere } from "../history/deleteUndo";
 import { failedLine } from "../failureReason";
-import { fetchCardCategoryDeleteImpact, type CardCategoryDeleteImpact, type CardCategoryFieldsImpact } from "../api/writes";
+import { fetchCardCategoryDeleteImpact, restoreDeletionBatch, type CardCategoryDeleteImpact, type CardCategoryFieldsImpact } from "../api/writes";
 import { setAppearance, useWorldNowOnly } from "../appearance";
 import { liveCategoryAddOf, liveCategoryChanges, type LiveCategoryAdd, type LiveCategoryChange } from "../cardCategoryLive";
 import { DIFF_SIDE, markClass } from "../diff";
@@ -23,7 +24,8 @@ import {
 } from "../liveShadow";
 import type { LiveCardCells } from "../liveTarget";
 import { conceptTitle, fieldValuesAt, pointRank, project, relationLabel, relationsOf } from "../model";
-import { useSession, type CardKind, type HeldCategoryChange, type RemovedConcept } from "../session";
+import { blockedBefore, settleBeforeLeaving } from "../packages/library";
+import { useLiveLock, useSession, type CardKind, type HeldCategoryChange, type RemovedConcept } from "../session";
 import type { CardCategory, Concept, FieldDef, Relation, Work } from "../types";
 import { Caret, Glyph } from "../ui";
 import { ListNote, ListSection, ListSegments } from "./ListSkeleton";
@@ -32,9 +34,11 @@ import { CardFieldValues, fieldLiveDiffs, fieldLiveKey, LiveWholeDiff } from "./
 import { CategoryField, CategoryTag, RelationArrow, UNCATEGORIZED } from "./cardCategoryUi";
 import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
 import { FieldTemplateEditor } from "./FieldTemplateEditor";
+import { SelectBar, SelectBox, useBatchDelete, useListSelection } from "./listSelection";
 import { LiveCell, liveChangedLabel, LiveCharDiff, liveGhostTone, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel, useLiveRecalled } from "./liveShadowUi";
 import { DropLine, gripClass, GripDots, reorderedIds, useRowDrag, type RowDrag } from "./rowDrag";
 import { nextUndoStamp, useWorldUndo } from "./worldUndo";
+import { cardBatchMessage } from "../worldBatchAsk";
 
 /**
  * 世界观左栏「设定」那一侧（作者 10-06，order-fe-card-categories）：顶上分两段「分类 / 卡片」，取代原来的「概念 / 关系 / 此刻」三格。
@@ -198,8 +202,24 @@ export function categoryStripItems(
   );
 }
 
-/** 卡片那一列删掉的一张概念卡（撤回那一叠里的一步）：领的号（`nextUndoStamp`）、删的那一刻手上那几张、这一笔删除交回的墓碑 id（落定前是 `undefined`）。 */
-type DeleteStep = { at: number; removed: RemovedConcept; tombstone: { id: string | null | undefined } };
+/**
+ * 卡片那一列撤回那一叠里的一步：
+ * - 删掉的一张概念卡：领的号（`nextUndoStamp`）、删的那一刻手上那几张、这一笔删除交回的墓碑 id（落定前是 `undefined`）；
+ * - 多选删的一批（BATCHDELETE 4b，PLAN 5.1「一笔撤回进设定页那一行」）：批号、那一句里的数（「2 张概念卡、1 张关系卡」）、跟着概念卡连带删掉几张关系卡。
+ */
+type DeleteStep =
+  | { at: number; removed: RemovedConcept; tombstone: { id: string | null | undefined }; batch?: undefined }
+  | { at: number; batch: BatchStep; removed?: undefined };
+type BatchStep = { id: string; label: string; relations: number };
+
+/** 多选里一行的键：概念卡、关系卡两张表，id 各管各的。 */
+const pickKey = (kind: CardKind, id: string): string => `${kind}:${id}`;
+const pickOf = (key: string): { kind: CardKind; id: string } => {
+  const at = key.indexOf(":");
+  return { kind: key.slice(0, at) === "relation" ? "relation" : "concept", id: key.slice(at + 1) };
+};
+/** 「已删除 2 张概念卡（连同 3 张关系卡）。」那半句。 */
+const alsoRelations = (relations: number): string => (relations > 0 ? `（连同 ${relations} 张关系卡）` : "");
 
 /**
  * 卡片那一列：概念、关系合在一起。
@@ -281,8 +301,55 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
   const [deletes, setDeletes] = useState<readonly DeleteStep[]>([]);
   const [note, setNote] = useState<string | null>(null);
   const top = deletes.length === 0 ? null : deletes[deletes.length - 1];
+  // 历史页里把这一笔（一批的批号、一张卡的墓碑）拿回来了：这一行放下它，免得再点撞上「已撤回」（CONTROL 11-24）。
+  useEffect(
+    () =>
+      onRestoredElsewhere((id) =>
+        setDeletes((held) => held.filter((one) => (one.batch !== undefined ? one.batch.id !== id : one.tombstone.id !== id))),
+      ),
+    [],
+  );
+  const askBlocked = useAskBlocked("撤回删除");
+  const undoingBatch = useRef(false);
+  /*
+    多选删的一批：一下整批拿回（`POST /deletions/{batchId}/restore`），规矩同底下那一行撤回一批（`DeleteUndoBar`）——协作栏一轮还在回答时按不下去、说为什么；
+    先冲写入链、冲不掉就拦；拿回来整份重读；拿不回整批一个字不写，那一句带上是哪一张（`batchUndoFailedLine`）。这一步先拿下来再拿回（拿不回也不再挂着，同底下那一行）。
+  */
+  const undoBatch = async (step: DeleteStep & { batch: BatchStep }) => {
+    if (undoingBatch.current) return;
+    if (askBlocked !== null) {
+      setNote(askBlocked);
+      return;
+    }
+    undoingBatch.current = true;
+    try {
+      const leave = await settleBeforeLeaving({
+        flushAllWrites: session.flushAllWrites,
+        settleWrites: session.settleWrites,
+        retryable: () => session.retryWrite !== null,
+      });
+      if (leave === "stop") {
+        setNote(blockedBefore("撤回删除"));
+        return;
+      }
+      setDeletes((held) => held.filter((one) => one !== step));
+      const back = await restoreDeletionBatch(step.batch.id);
+      if (!back.ok) {
+        setNote(batchUndoFailedLine(back));
+        return;
+      }
+      await session.reloadWork();
+      setNote(`已撤回删除 ${step.batch.label}${alsoRelations(step.batch.relations)}。`);
+    } finally {
+      undoingBatch.current = false;
+    }
+  };
   const undoDelete = () => {
     if (top === null || session.liveLocked) return;
+    if (top.batch !== undefined) {
+      void undoBatch(top);
+      return;
+    }
     setDeletes((held) => held.slice(0, -1));
     const { concept, relations } = top.removed;
     // 删除那一笔没存上、回滚了：卡本来就还在，没有东西要复原（同大纲「删除未保存，节点仍在。」）。
@@ -302,6 +369,48 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
     });
   };
   useWorldUndo(top === null ? null : top.at, undoDelete);
+
+  // 分组、先后同侧栏收起后那一条竖条（`groupCardRows`，两处一份）；多选的先后也照它（Shift 区间、全选）。
+  const groups = groupCardRows(currentWork, rows, sortBy, { type: typeOf, title: titleOf, existsFrom: existsFromOf });
+  /*
+    多选删除（BATCHDELETE 第 4 步 4b，单子 `orders/order-batch-delete-4.md`，PLAN 8.2「设定卡」那一行）：概念卡、关系卡两种行都能勾（提议新建的绿影不能勾：
+    还不在书里）；先后照屏幕上那一列（分组、排法），筛掉的（搜索、仅显示此刻）不算——「全选」只管筛出来的；按分类时收起的那一组照算（同章树里折着的卷：
+    组标题就摆在两头之间）。勾选按页共用一份（`scope`「setting」）：点另一张卡是换标签、这一列卸了再挂，勾的还在；换页、换到「分类」那一段清空。
+    删成了那一笔记进上面这一行（`deletes`，同删一张概念卡），不进底下那一行（PLAN 5.1「各进各页自己那一套」）。
+  */
+  const pickOrderKey = groups.flatMap((group) => group.rows.flatMap((row) => (row.card === null ? [] : [pickKey(row.kind, row.card.id)]))).join("\n");
+  const pickOrder = useMemo(() => (pickOrderKey === "" ? [] : pickOrderKey.split("\n")), [pickOrderKey]);
+  const selection = useListSelection(pickOrder, "setting");
+  /** 框里那一份影响面说的连带几张关系卡（删成了那一句、撤回那一句要说「连同 N 张关系卡」，同删一张概念卡）。 */
+  const cascade = useRef(0);
+  const batchDelete = useBatchDelete(selection, async (label, run) => {
+    const id = await run();
+    if (id === null) return false;
+    const relations = cascade.current;
+    setDeletes((held) => [...held, { at: nextUndoStamp(), batch: { id, label, relations } }]);
+    setNote(`已删除 ${label}${alsoRelations(relations)}。`);
+    return true;
+  });
+  const liveLock = useLiveLock();
+  const deleteBlocked = session.liveLocked ? liveLock.step("删除") : null;
+  const deletePicked = () => {
+    if (session.liveLocked) return;
+    const items = pickOrder.filter((key) => selection.picked.has(key)).map(pickOf);
+    const picked = {
+      concepts: items.filter((item) => item.kind === "concept").map((item) => item.id),
+      relations: items.filter((item) => item.kind === "relation").map((item) => item.id),
+    };
+    void batchDelete.run(items, (impact) => {
+      cascade.current = impact?.sections.find((one) => one.kind === "concept")?.impact.relations ?? 0;
+      return { title: "删除设定卡", message: cardBatchMessage(currentWork, picked, impact) };
+    });
+  };
+  const selectBar = (
+    <>
+      <SelectBar selection={selection} blocked={deleteBlocked} busy={batchDelete.busy} note={batchDelete.note} onDelete={deletePicked} className="mx-[10px] mb-2" />
+      {batchDelete.dialog}
+    </>
+  );
 
   /*
    * **画着影子的时候删不动**（判据只有 `session.liveLocked` 一个，同别处）。闸摆在确认框**之前**：先弹框再拦，作者会以为自己删掉了。
@@ -346,7 +455,8 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
       {note !== null && <span data-card-undo-note="">{note}</span>}
       {top !== null && (
         <button type="button" title="⌘Z" onClick={undoDelete} className="font-medium text-(color:--c-9a5a00) hover:underline">
-          撤回删除「{top.removed.concept.title}」
+          {/* 一批只写「撤回删除」：数在前面那一句里（同底下那一行，`entryUndoLabel`）。 */}
+          {top.batch !== undefined ? "撤回删除" : `撤回删除「${top.removed.concept.title}」`}
         </button>
       )}
     </div>
@@ -387,8 +497,13 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
     const note =
       liveMarkLabel(mark, session.liveRecalled !== null) ??
       liveChangedLabel(mark, ["title", "cardType", "value", "ends", "direction", ...rowLive.map((diff) => diff.key)]);
+    const key = pickKey(row.kind, card.id);
     return (
-      <div key={`${row.kind}-${card.id}`} className="group relative mx-[10px]">
+      <div key={`${row.kind}-${card.id}`} className={`group relative mx-[10px]${selection.on ? " flex items-center gap-1" : ""}`}>
+        {/* 多选开着时行前一个勾（锁着的照样勾得上：锁只管 AI 的提议）。点它不点到这一行。 */}
+        {selection.on && (
+          <SelectBox label={`选中「${label}」`} state={selection.stateOf([key])} onPick={(checked, shift) => selection.pick([key], checked, shift)} className="ml-1" />
+        )}
         <button
           type="button"
           aria-label={label}
@@ -403,7 +518,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
             ~~`min-h-[44px] rounded-xl py-2.5 pl-3`、选中白底细圈~~ → 七页同一个骨架的列表行（作者 11-14 批的左侧导航，`ListSkeleton.tsx`）：一行字时 30 高、
             选中白底细边框、悬停半透明白底；放不下一行（关系那一行折行）照旧长高。
           */
-          className={`flex min-h-[30px] w-full items-center gap-2 rounded-lg border py-1 pl-3 pr-14 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : selected ? "border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) shadow-sm" : "border-transparent group-hover:bg-(color:--c-fffdf9)/60"}`}
+          className={`flex min-h-[30px] w-full min-w-0 items-center gap-2 rounded-lg border py-1 pl-3 pr-14 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : selected ? "border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) shadow-sm" : "border-transparent group-hover:bg-(color:--c-fffdf9)/60"}`}
         >
           {/*
             那颗分类色点：一直在。~~锁显出来时让给锁（锁画在它那一格上、同色），没锁时指到这一行它也让开~~——作者 11-15「统一成× 🔒↗ 吧」：锁挪回右边
@@ -514,10 +629,10 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
       按分类：分类的先后照清单（概念那几类在前、关系那几类在后，各按作者排的先后）；同名的概念分类和关系分类并成一组——这一列按屏幕上那个
       小标签分组，作者看到的是同一个字。清单里没有的名字（老书、还没读回来）接在后面；空的那一组叫「未分类」，排最后（作者 10-06）。
     */
-    // 分组、先后同侧栏收起后那一条竖条（`groupCardRows`，两处一份）。
-    const shown: [string, Row[]][] = groupCardRows(currentWork, rows, sortBy, { type: typeOf, title: titleOf, existsFrom: existsFromOf }).map((group) => [group.key, group.rows]);
+    const shown: [string, Row[]][] = groups.map((group) => [group.key, group.rows]);
     return (
       <>
+        {selectBar}
         {controls}
         {undoLine}
         {empty}
@@ -549,7 +664,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
     );
   }
 
-  const [conceptGroup, relationGroup] = groupCardRows(currentWork, rows, sortBy, { type: typeOf, title: titleOf, existsFrom: existsFromOf });
+  const [conceptGroup, relationGroup] = groups;
   /*
     按标题 / 按登场时间：~~概念、关系合成一列排~~ → 「设定卡」「关系」两组（作者 11-14 批的左侧导航：「设定卡：设定卡 + 关系两组」），每组照这一档排、
     绿影照旧跟着排在它采纳后会在的地方（只会在设定卡那一组：提议新建的只有概念卡）。一组一张都没有（筛掉了）就不摆那一组的标题。
@@ -559,6 +674,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
   const relations = relationGroup.rows;
   return (
     <>
+      {selectBar}
       {controls}
       {undoLine}
       {empty}

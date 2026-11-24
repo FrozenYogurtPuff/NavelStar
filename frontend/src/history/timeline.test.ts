@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { deleteWithUndo, deleteWithUndoAsync, dropDeleteUndo, latestDelete, resetDeleteUndo } from "./deleteUndo";
+import { deleteBatchWithUndo, deleteWithUndo, deleteWithUndoAsync, dropDeleteUndo, latestDelete, noteRestoredElsewhere, onRestoredElsewhere, resetDeleteUndo } from "./deleteUndo";
 import {
+  batchRestoreHint,
+  batchRestoredLine,
   carriedLine,
   deletionByLine,
   deletionMatches,
   deletionTitle,
   dependenciesOf,
   fetchDeletions,
+  isBatchDeletion,
   mergeTimeline,
   sectionCountLine,
   type TimelineDeletion,
@@ -43,12 +46,33 @@ describe("时间线上的删除条目", () => {
     const snapshot = { type: "snapshot", at: "2026-11-11T09:00:00Z", version: {} };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ entries: [snapshot, deletion(), { type: "deletion" }], nextBefore: null }), { status: 200, headers: { "content-type": "application/json" } })));
     const got = await fetchDeletions();
-    expect(got.ok && got.value.map((one) => one.tombstoneId)).toEqual(["t1"]);
+    expect(got.ok && got.value.entries.map((one) => one.tombstoneId)).toEqual(["t1"]);
+    expect(got.ok && got.value.nextBefore).toBeNull();
     const url = String((fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls[0][0]);
     expect(url).toContain("/history/timeline?show=deleted");
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } })));
     const bad = await fetchDeletions();
     expect(bad.ok).toBe(false);
+    // 合同里 `nextBefore` 一定在（字串或 null）；缺了就是形状不对，不当成「没有更早的了」。
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ entries: [] }), { status: 200, headers: { "content-type": "application/json" } })));
+    expect((await fetchDeletions()).ok).toBe(false);
+  });
+
+  it("往下接着取、按名字搜：before 原样带回、q 去掉两头空格才带，空词不带（EXP-BATCH45 第 2 条）", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: unknown) => {
+        urls.push(String(input));
+        return new Response(JSON.stringify({ entries: [deletion()], nextBefore: "cur sor/2" }), { status: 200, headers: { "content-type": "application/json" } });
+      }),
+    );
+    const page = await fetchDeletions({ q: "  青绫 ", before: "cur sor/1" });
+    expect(page.ok && page.value.nextBefore).toBe("cur sor/2");
+    await fetchDeletions({ q: "   " });
+    const params = urls.map((url) => new URL(url, "http://test").searchParams);
+    expect([params[0].get("show"), params[0].get("limit"), params[0].get("q"), params[0].get("before")]).toEqual(["deleted", "500", "青绫", "cur sor/1"]);
+    expect([params[1].has("q"), params[1].has("before")]).toEqual([false, false]);
   });
 
   it("名字、连带删掉的、谁删的；认不出的种类不编", () => {
@@ -125,5 +149,40 @@ describe("删完当场撤回那一叠（deleteUndo）", () => {
     expect(latestDelete()?.label).toBe("一");
     resetDeleteUndo();
     expect(latestDelete()).toBeNull();
+  });
+});
+
+describe("一批删除那一条（BATCHDELETE 4b，CONTROL 11-24：历史页整批拿回）", () => {
+  afterEach(() => resetDeleteUndo());
+
+  it("作者多选删的一批（带批号）：名字照后端那一句数印，不套「内容「…」」；认得出是一批；按钮旁那一句、成了那一句说数", () => {
+    const batch = deletion({ kind: "batch", title: "3 章", batchId: "b-1" });
+    expect(deletionTitle(batch)).toBe("3 章");
+    expect(isBatchDeletion(batch)).toBe(true);
+    expect(batchRestoreHint(batch.title)).toBe("这一批删的 3 章一起回来");
+    expect(batchRestoredLine(batch.title)).toBe("已撤回删除 3 章。");
+  });
+
+  it("单个删除、AI 提议采纳删的（「全部应用」那一路批号不在墓碑上，`batchId` 是 null）：不算一批", () => {
+    expect(isBatchDeletion(deletion())).toBe(false);
+    expect(isBatchDeletion(deletion({ batchId: null }))).toBe(false);
+    expect(isBatchDeletion(deletion({ by: "proposal", proposal: { itemId: "i1", threadId: "t", threadTitle: "第 1 轮" }, batchId: null }))).toBe(false);
+  });
+
+  it("别处拿回了：底下那一叠里同一笔（单个按墓碑 id、一批按批号）放下，别的不动；听的人收到那个 id", async () => {
+    const heard: string[] = [];
+    const stop = onRestoredElsewhere((id) => heard.push(id));
+    deleteWithUndo("青绫纸", (option) => {
+      option.onTombstone?.("tomb-1");
+      return true;
+    });
+    expect(await deleteBatchWithUndo("3 章", async () => "batch-1")).toBe(true);
+    noteRestoredElsewhere("batch-1");
+    expect(latestDelete()?.label).toBe("青绫纸");
+    noteRestoredElsewhere("tomb-1");
+    expect(latestDelete()).toBeNull();
+    stop();
+    noteRestoredElsewhere("again");
+    expect(heard).toEqual(["batch-1", "tomb-1"]);
   });
 });
