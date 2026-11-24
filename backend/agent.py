@@ -799,11 +799,51 @@ REMOVED_NOUNS: dict[str, str] = {
 """删的是什么，照卡上的叫法（「章节删除」「节拍删除」……）。删对应正文另说（`_adopted_line`）。"""
 
 
-def _adopted_line(kind: str, title: str, impact: dict[str, int]) -> str:
-    """后端采纳成了，回给模型的那一句（单子 order-be-adopt-b1 第 5 条）：删了什么、连带删掉什么（删之前现算，同删除影响框）、能撤回；
+ADDED_VERBS: dict[str, str] = {
+    "card.add": "新建了设定卡",
+    "relation.add": "新建了关系",
+    "chapter.add": "新增了章节",
+    "volume.add": "新增了卷",
+    "story_line.add": "新增了故事线",
+    "plan.node.add": "新增了计划节点",
+    "time.point.add": "新增了时间点",
+    "time.folder.add": "新增了时间分组",
+    "material.add": "新增了参考资料",
+    "note.add": "新增了笔记",
+    "note.folder.add": "新增了笔记文件夹",
+}
+"""第 2 批新增类回给模型的那一句里说的是新建 / 新增了什么（`beat.add` / `plan.node.ref.add` / `card_category.add` / `writing.rule.add` 另说）。"""
+
+
+def _adopted_line(
+    kind: str,
+    title: str,
+    impact: dict[str, int],
+    *,
+    item: Mapping[str, Any] | None = None,
+    work: Mapping[str, Any] | None = None,
+) -> str:
+    """后端采纳成了，回给模型的那一句（第 1 批删除：删了什么、连带删掉什么、能撤回；第 2 批新增：新建 / 新增了什么、能撤回）。
     连带的数是 0 的不说。~~`drifted` 的再说一句「原文已变，照现在的原文写了」~~：作者 11-03 定 D-1 起 AI 不写「原文已变」的（`adopt._writes`）。"""
     if kind == "time.point.remove":
         return _time_removed_line(title, impact)
+    if kind == "beat.add":
+        chapter_title = ""
+        if item is not None and work is not None:
+            cid = (item.get("payload") or {}).get("chapterId")
+            chapter = next((c for c in work.get("chapters", []) if isinstance(c, Mapping) and c.get("id") == cid), None)
+            if chapter is not None:
+                chapter_title = str(chapter.get("title") or "")
+        what = f"在「{chapter_title}」里新增了节拍「{title}」" if chapter_title else f"新增了节拍「{title}」"
+        return f"已采纳：{what}（能撤回）"
+    if kind == "plan.node.ref.add":
+        return f"已采纳：给计划节点「{title}」加了一段对应正文（能撤回）"
+    if kind == "card_category.add":
+        return f"已采纳：新建了{title}（能撤回）"
+    if kind == "writing.rule.add":
+        return f"已采纳：新增了{title}（能撤回）"
+    if kind in ADDED_VERBS:
+        return f"已采纳：{ADDED_VERBS[kind]}「{title}」（能撤回）"
     if kind == "plan.node.ref.remove":
         what = f"删掉了计划节点「{title}」的一段对应正文"
     else:
@@ -938,7 +978,7 @@ async def _decide_one(deps: AgentDeps, call_id: str, one: DecisionArg, seen: set
         if done.outcome != "adopted":
             return _decided(item_id, title, "not_adopted", f"没采纳：{done.why}")
         await asyncio.to_thread(deps.refresh_work)
-        return _decided(item_id, title, "adopted", _adopted_line(str(item["kind"]), title, done.impact))
+        return _decided(item_id, title, "adopted", _adopted_line(str(item["kind"]), title, done.impact, item=item, work=deps.work))
     if not deps.can_decide:
         return _decided(item_id, title, "not_adopted", "没采纳：这一轮不是从界面上发的，作者那边没法执行")
     adopted, why = await _await_adoption(deps, call_id, item_id, halted)
@@ -3578,7 +3618,7 @@ def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
     target = item["target"]
     payload = item["payload"]
     kind = str(item["kind"])
-    if kind in {"chapter.add", "beat.add", "material.add", "plan.node.add", "time.point.add", "story_line.add", "volume.add", "note.folder.add", "time.folder.add"}:
+    if kind in {"card.add", "chapter.add", "beat.add", "material.add", "plan.node.add", "time.point.add", "story_line.add", "volume.add", "note.folder.add", "time.folder.add"}:
         return str(payload.get("title") or "未命名新增项")
     if kind == "writing.rule.add":
         return f"写作守则「{str(payload.get('text', ''))[:24]}」"
@@ -3636,6 +3676,8 @@ def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
         ids = [target.get("materialId", payload.get("materialId"))]
     elif kind.startswith("volume."):
         ids = [target.get("volume_id", target.get("volumeId"))]
+    elif kind.startswith("plan.node.ref."):
+        ids = [target.get("node_id")]
     elif kind.startswith("note.folder.") or kind == "time.folder.dissolve":
         ids = [target.get("folderId")]
     elif kind.startswith("note."):

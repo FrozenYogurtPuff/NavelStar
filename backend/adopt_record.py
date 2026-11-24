@@ -31,6 +31,195 @@ def _ref_removed(apply: Mapping[str, Any], before: Mapping[str, Any], after: Map
     return {"kind": "planNodeRefRemove", "targetId": apply["refId"], "tombstoneId": tombstone_id}
 
 
+def _time_point_added(apply: Mapping[str, Any], before: Mapping[str, Any], after: Mapping[str, Any],
+                      receipt: Mapping[str, Any]) -> dict[str, Any] | None:
+    node_id = receipt.get("createdId") if receipt.get("createdId") is not None else apply.get("id")
+    if node_id is None:
+        return None
+    return {
+        "kind": "timePointAdd",
+        "timeNodeId": node_id,
+        "parentId": apply["parentId"],
+        "afterId": apply["afterId"],
+        "title": apply["title"],
+        "description": apply["description"],
+    }
+
+
+def _time_folder_added(apply: Mapping[str, Any], before: Mapping[str, Any], after: Mapping[str, Any],
+                       receipt: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": "timeFolderAdd",
+        "folderId": apply["folderId"],
+        "parentId": apply["parentId"],
+        "afterId": apply["afterId"],
+        "title": apply["title"],
+        "description": apply["description"],
+    }
+
+
+def _plan_node_added(apply: Mapping[str, Any], before: Mapping[str, Any], after: Mapping[str, Any],
+                     receipt: Mapping[str, Any]) -> dict[str, Any]:
+    node_id = receipt.get("createdId") if receipt.get("createdId") is not None else apply["id"]
+    return {
+        "kind": "planNodeAdd",
+        "planNodeId": node_id,
+        "lineId": apply["lineId"],
+        "parentId": apply["parentId"],
+        "afterId": apply["afterId"],
+        "title": apply["title"],
+        "body": apply["body"],
+    }
+
+
+def _plan_node_ref_added(apply: Mapping[str, Any], before: Mapping[str, Any], after: Mapping[str, Any],
+                         receipt: Mapping[str, Any]) -> dict[str, Any]:
+    span = apply["span"]
+    return {
+        "kind": "planNodeRefAdd",
+        "nodeId": apply["nodeId"],
+        "refId": apply["refId"],
+        "fromChapterId": span["from"]["chapterId"],
+        "fromBeatId": span["from"]["beatId"],
+        "toChapterId": span["to"]["chapterId"],
+        "toBeatId": span["to"]["beatId"],
+        "timePointId": apply["timePointId"],
+    }
+
+
+def _chapter_added(apply: Mapping[str, Any], before: Mapping[str, Any], after: Mapping[str, Any],
+                   receipt: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": "chapterAdd",
+        "chapterId": apply["chapterId"],
+        "volumeId": apply["volumeId"],
+        "afterId": apply["afterId"],
+        "title": apply["title"],
+        "text": apply["text"],
+        "outline": apply["outline"],
+    }
+
+
+def _beat_added(apply: Mapping[str, Any], before: Mapping[str, Any], after: Mapping[str, Any],
+                receipt: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": "beatAdd",
+        "beatId": apply["beatId"],
+        "chapterId": apply["chapterId"],
+        "afterId": apply["afterId"],
+        "title": apply["title"],
+        "rangeStart": apply["rangeStart"],
+        "rangeEnd": apply["rangeEnd"],
+        "color": apply["color"],
+        "tailFollowing": apply["tailFollowing"],
+    }
+
+
+def _volume_added(apply: Mapping[str, Any], before: Mapping[str, Any], after: Mapping[str, Any],
+                  receipt: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": "volumeAdd",
+        "volumeId": apply["volumeId"],
+        "afterId": apply["afterId"],
+        "title": apply["title"],
+        "outline": apply["outline"],
+    }
+
+
+def _story_line_added(apply: Mapping[str, Any], before: Mapping[str, Any], after: Mapping[str, Any],
+                      receipt: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": "storyLineAdd",
+        "lineId": apply["id"],
+        "afterId": apply["afterId"],
+        "title": apply["title"],
+        "color": apply["color"],
+    }
+
+
+def _relation_added(apply: Mapping[str, Any], before: Mapping[str, Any], after: Mapping[str, Any],
+                    receipt: Mapping[str, Any]) -> dict[str, Any]:
+    rel_id = receipt.get("createdId") if receipt.get("createdId") is not None else apply["id"]
+    return {
+        "kind": "relationAdd",
+        "relationId": rel_id,
+        "aId": apply["aId"],
+        "bId": apply["bId"],
+        "type": apply["type"],
+        "value": apply["value"],
+        "directed": apply["directed"],
+        "description": apply["description"],
+    }
+
+
+def _card_added(apply: Mapping[str, Any], before: Mapping[str, Any], after: Mapping[str, Any],
+                receipt: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": "cardAdd",
+        "cardKind": apply["cardKind"],
+        "cardId": apply["cardId"],
+        "cardType": apply["cardType"],
+        "title": apply["title"],
+        "description": apply["description"],
+        "existsFrom": apply["existsFrom"],
+        "existsUntil": apply["existsUntil"],
+        "afterId": apply["afterId"],
+    }
+
+
+def _card_category_added(apply: Mapping[str, Any], before: Mapping[str, Any], after: Mapping[str, Any],
+                         receipt: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": "cardCategoryAdd",
+        "categoryId": apply["id"],
+        "cardKind": apply["cardKind"],
+        "afterId": apply["afterId"],
+        "name": apply["name"],
+    }
+
+
+def _material_added(apply: Mapping[str, Any], before: Mapping[str, Any], after: Mapping[str, Any],
+                    receipt: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": "materialAdd",
+        "materialId": apply["materialId"],
+        "afterId": apply["afterId"],
+        "title": apply["title"],
+        "body": apply["body"],
+        "useWhen": apply["useWhen"],
+    }
+
+
+def _writing_rule_added(apply: Mapping[str, Any], before: Mapping[str, Any], after: Mapping[str, Any],
+                        receipt: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": "writingRuleAdd",
+        "ruleId": apply["ruleId"],
+        "text": apply["text"],
+        "scope": list(apply["scope"]),
+    }
+
+
+def _note_added(apply: Mapping[str, Any], before: Mapping[str, Any], after: Mapping[str, Any],
+                receipt: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": "noteAdd",
+        "noteId": apply["noteId"],
+        "folderId": apply["folderId"],
+        "body": apply["body"],
+    }
+
+
+def _note_folder_added(apply: Mapping[str, Any], before: Mapping[str, Any], after: Mapping[str, Any],
+                       receipt: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": "noteFolderAdd",
+        "folderId": apply["folderId"],
+        "title": apply["title"],
+        "parentId": apply["parentId"],
+    }
+
+
 RECORDERS: dict[str, Callable[[Mapping[str, Any], Mapping[str, Any], Mapping[str, Any], Mapping[str, Any]], dict[str, Any] | None]] = {
     "chapterRemove": _removed,
     "beatRemove": _removed,
@@ -39,6 +228,21 @@ RECORDERS: dict[str, Callable[[Mapping[str, Any], Mapping[str, Any], Mapping[str
     "relationRemove": _removed,
     "conceptRemove": _removed,
     "planNodeRefRemove": _ref_removed,
+    "timePointAdd": _time_point_added,
+    "timeFolderAdd": _time_folder_added,
+    "planNodeAdd": _plan_node_added,
+    "planNodeRefAdd": _plan_node_ref_added,
+    "chapterAdd": _chapter_added,
+    "beatAdd": _beat_added,
+    "volumeAdd": _volume_added,
+    "storyLineAdd": _story_line_added,
+    "relationAdd": _relation_added,
+    "cardAdd": _card_added,
+    "cardCategoryAdd": _card_category_added,
+    "materialAdd": _material_added,
+    "writingRuleAdd": _writing_rule_added,
+    "noteAdd": _note_added,
+    "noteFolderAdd": _note_folder_added,
 }
 """按 `apply.to` 分：已经搬到后端的那几类会交出来的写法。"""
 

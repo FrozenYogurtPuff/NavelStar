@@ -2,8 +2,18 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ChangeItemView } from "./api/writes";
-import { assess, assessUndo, changeKinds, withoutEdits, type ChangeApply, type TombstoneRead, type UndoApply } from "./changeList";
-import type { Beat, Chapter, Concept, PlanNode, Relation, TextRef, Work } from "./types";
+import {
+  applicationOf,
+  assess,
+  assessUndo,
+  changeKinds,
+  withoutEdits,
+  type ApplyReceipt,
+  type ChangeApply,
+  type TombstoneRead,
+  type UndoApply,
+} from "./changeList";
+import type { Beat, CardCategory, Chapter, Concept, FieldDef, Material, Note, NoteFolder, PlanNode, Relation, StoryLine, TextRef, Work, WritingRule } from "./types";
 import { undoWorkOf, workTextOf } from "./variants/VariantAWrite";
 
 /**
@@ -504,8 +514,20 @@ type Case = { name: string; work: Work; item: ChangeItemView; expect: Expect<Cha
 type RecordCase = Record<string, unknown>;
 type UndoCase = { name: string; item: ChangeItemView; now: Work; tombstone: TombstoneRead | null; expect: Expect<UndoApply> };
 
+const BATCH1_RECORD_TO = new Set([
+  "chapterRemove",
+  "beatRemove",
+  "timePointRemove",
+  "planNodeRemove",
+  "relationRemove",
+  "conceptRemove",
+  "planNodeRefRemove",
+]);
+
 const cases: Case[] = [];
-const records: RecordCase[] = (JSON.parse(readFileSync(OUT, "utf8")) as { records: RecordCase[] }).records;
+const records: RecordCase[] = (JSON.parse(readFileSync(OUT, "utf8")) as { records: RecordCase[] }).records.filter((one) =>
+  BATCH1_RECORD_TO.has(String((one.apply as Record<string, unknown> | undefined)?.to)),
+);
 const undo: UndoCase[] = [];
 
 function judge(name: string, work: Work, one: ChangeItemView): void {
@@ -513,6 +535,11 @@ function judge(name: string, work: Work, one: ChangeItemView): void {
   // 章节正文那一种摘掉 `edits` 再冻（`withoutEdits`：前端给节拍范围用的改动位置，不进合同，EXP-BATCH17「单 36 补」）。
   const apply = withoutEdits("apply" in verdict ? verdict.apply : null);
   cases.push({ name, work, item: one, expect: { outcome: verdict.outcome, apply } });
+}
+
+function record(name: string, apply: ChangeApply, before: Work, after: Work, receipt: ApplyReceipt = { createdId: null }): void {
+  const expectValue = applicationOf(apply, undoWorkOf(before), undoWorkOf(after), receipt);
+  records.push({ name, apply: withoutEdits(apply), before, after, receipt, expect: expectValue });
 }
 
 /*
@@ -807,6 +834,651 @@ function revert(name: string, one: ChangeItemView, now: Work, tombstone: Tombsto
   }), stone);
 }
 
+// ===========================================================================
+// 第 2 批：新增 15 类（单子 order-adopt-b2）
+// ===========================================================================
+
+const FIELD_DEFS: FieldDef[] = [
+  { id: "fld-note", name: "备注", type: "text", options: [] },
+  {
+    id: "fld-camp",
+    name: "阵营",
+    type: "single",
+    options: [
+      { id: "opt-a", label: "正派" },
+      { id: "opt-b", label: "反派" },
+    ],
+  },
+  {
+    id: "fld-tags",
+    name: "标签",
+    type: "multi",
+    options: [
+      { id: "opt-x", label: "伏笔" },
+      { id: "opt-y", label: "主线" },
+    ],
+  },
+];
+
+function category(
+  id: string,
+  kind: "concept" | "relation",
+  name: string,
+  position: number,
+  extra: Partial<CardCategory> = {},
+): CardCategory {
+  return { id, kind, name, description: "", template: "", position, fields: [], ...extra };
+}
+
+function material(id: string, position: number, title: string, useWhen = "", body = ""): Material {
+  return { id, position, title, useWhen, body };
+}
+
+function noteFolder(id: string, parentId: string | null, title: string): NoteFolder {
+  return { id, parentId, title };
+}
+
+function note(id: string, folderId: string | null, body: string): Note {
+  return { id, folderId, body, createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z" };
+}
+
+function writingRule(id: string, text: string, extra: Partial<WritingRule> = {}): WritingRule {
+  return {
+    id,
+    text,
+    enabled: true,
+    createdAt: "2026-11-01T00:00:00Z",
+    updatedAt: "2026-11-01T00:00:00Z",
+    sourceChangeItemId: null,
+    scope: [],
+    ...extra,
+  };
+}
+
+function line(id: string, position: number, title: string, color: string, extra: Partial<StoryLine> = {}): StoryLine {
+  return { id, position, title, color, description: "", fields: [], ...extra };
+}
+
+function adoptedAdd(
+  kind: string,
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  application: Record<string, unknown>,
+): ChangeItemView {
+  return item(kind, target, payload, {}, { status: "adopted", application, adoptedAt: "2026-11-24T00:00:00Z" });
+}
+
+// --- time.point.add -------------------------------------------------------
+
+{
+  const kind = "time.point.add";
+  const target = { parent_id: "f1", after_id: "t1" };
+  const payload = { id: "t-new", title: "雨水", description: "雨落雾港。" };
+  judge(`${kind} · 落在分组里`, book(), item(kind, target, payload, {}));
+  judge(`${kind} · 最外层最前 · 老提议没铸 id、没给说明`, book(), item(kind, { parent_id: null, after_id: null }, { title: "冬至" }, {}));
+  judge(`${kind} · 上级分组不在`, book(), item(kind, { parent_id: "f-gone", after_id: null }, payload, {}));
+  judge(`${kind} · 上级是时间点不是分组`, book(), item(kind, { parent_id: "t3", after_id: null }, payload, {}));
+  judge(`${kind} · 前一个不在这一层`, book(), item(kind, { parent_id: "f1", after_id: "t3" }, payload, {}));
+  judge(`${kind} · 空标题`, book(), item(kind, target, { id: "t-new", title: "" }, {}));
+  judge(`${kind} · 缺 parent_id`, book(), item(kind, { after_id: null }, payload, {}));
+
+  const addedBook = book((work) => {
+    work.timeNodes.push({ id: "t-new", parentId: "f1", position: 1, kind: "point", title: "雨水", description: "雨落雾港。" });
+  });
+  const appObj = { to: "timePointAdd" as const, id: "t-new", parentId: "f1", afterId: "t1", title: "雨水", description: "雨落雾港。" };
+  record(`${kind} · 有铸好的 id`, appObj, book(), addedBook);
+  record(`${kind} · 老提议用回执里的 createdId`, { ...appObj, id: null }, book(), addedBook, { createdId: "t-legacy" });
+  record(`${kind} · 老提议没拿到 id 记不下来`, { ...appObj, id: null }, book(), addedBook);
+
+  const rec = { kind: "timePointAdd", timeNodeId: "t-new", parentId: "f1", afterId: "t1", title: "雨水", description: "雨落雾港。" };
+  const one = () => adoptedAdd(kind, target, payload, rec);
+  revert(`${kind} · 撤得回`, one(), addedBook, null);
+  revert(`${kind} · 改过标题`, one(), book((work) => {
+    work.timeNodes.push({ id: "t-new", parentId: "f1", position: 1, kind: "point", title: "谷雨", description: "雨落雾港。" });
+  }), null);
+  revert(`${kind} · 改过说明`, one(), book((work) => {
+    work.timeNodes.push({ id: "t-new", parentId: "f1", position: 1, kind: "point", title: "雨水", description: "改过了。" });
+  }), null);
+  revert(`${kind} · 换了上级`, one(), book((work) => {
+    work.timeNodes.push({ id: "t-new", parentId: null, position: 2, kind: "point", title: "雨水", description: "雨落雾港。" });
+  }), null);
+  revert(`${kind} · 挂了子时刻`, one(), book((work) => {
+    work.timeNodes.push({ id: "t-new", parentId: "f1", position: 1, kind: "point", title: "雨水", description: "雨落雾港。" });
+    work.timeNodes.push({ id: "t-sub", parentId: "t-new", position: 0, kind: "point", title: "子刻", description: "" });
+  }), null);
+  revert(`${kind} · 计划节点钉上去了`, one(), book((work) => {
+    work.timeNodes.push({ id: "t-new", parentId: "f1", position: 1, kind: "point", title: "雨水", description: "雨落雾港。" });
+    nodeIn(work, "n3").timePointId = "t-new";
+  }), null);
+  revert(`${kind} · 对应正文钉上去了`, one(), book((work) => {
+    work.timeNodes.push({ id: "t-new", parentId: "f1", position: 1, kind: "point", title: "雨水", description: "雨落雾港。" });
+    nodeIn(work, "n1").textRefs[0].timePointId = "t-new";
+  }), null);
+  revert(`${kind} · 章钉上去了`, one(), book((work) => {
+    work.timeNodes.push({ id: "t-new", parentId: "f1", position: 1, kind: "point", title: "雨水", description: "雨落雾港。" });
+    chapterIn(work, "c2").timePointId = "t-new";
+  }), null);
+  revert(`${kind} · 卡片写了快照`, one(), book((work) => {
+    work.timeNodes.push({ id: "t-new", parentId: "f1", position: 1, kind: "point", title: "雨水", description: "雨落雾港。" });
+    work.concepts[0].snapshots["t-new"] = "这一刻的样子。";
+  }), null);
+  revert(`${kind} · 卡片设了退场时间`, one(), book((work) => {
+    work.timeNodes.push({ id: "t-new", parentId: "f1", position: 1, kind: "point", title: "雨水", description: "雨落雾港。" });
+    work.relations[0].existsUntil = "t-new";
+  }), null);
+  revert(`${kind} · 已经不在`, one(), book(), null);
+}
+
+// --- time.folder.add ------------------------------------------------------
+
+{
+  const kind = "time.folder.add";
+  const payload = { folderId: "f-new", parentId: null, afterId: "f1", title: "仲春", description: "二月。" };
+  judge(`${kind} · 落在最外层`, book(), item(kind, { parentId: null, afterId: "f1" }, payload, {}));
+  judge(`${kind} · 落在分组里、没给说明`, book(), item(kind, { parentId: "f1", afterId: null }, { folderId: "f-new", parentId: "f1", afterId: null, title: "子组" }, {}));
+  judge(`${kind} · 上级是时间点`, book(), item(kind, {}, { ...payload, parentId: "t3", afterId: null }, {}));
+  judge(`${kind} · 前一个不在这一层`, book(), item(kind, {}, { ...payload, parentId: null, afterId: "t1" }, {}));
+  judge(`${kind} · 标题全是空白`, book(), item(kind, {}, { ...payload, title: "   " }, {}));
+
+  const addedBook = book((work) => {
+    work.timeNodes.push({ id: "f-new", parentId: null, position: 1, kind: "folder", title: "仲春", description: "二月。" });
+  });
+  record(`${kind} · 正常`, { to: "timeFolderAdd", folderId: "f-new", parentId: null, afterId: "f1", title: "仲春", description: "二月。" }, book(), addedBook);
+
+  const rec = { kind: "timeFolderAdd", folderId: "f-new", parentId: null, afterId: "f1", title: "仲春", description: "二月。" };
+  const one = () => adoptedAdd(kind, { parentId: null, afterId: "f1" }, payload, rec);
+  revert(`${kind} · 撤得回`, one(), addedBook, null);
+  revert(`${kind} · 改过名`, one(), book((work) => {
+    work.timeNodes.push({ id: "f-new", parentId: null, position: 1, kind: "folder", title: "晚春", description: "二月。" });
+  }), null);
+  revert(`${kind} · 里面放了东西`, one(), book((work) => {
+    work.timeNodes.push({ id: "f-new", parentId: null, position: 1, kind: "folder", title: "仲春", description: "二月。" });
+    work.timeNodes.push({ id: "t-in", parentId: "f-new", position: 0, kind: "point", title: "春分", description: "" });
+  }), null);
+}
+
+// --- plan.node.add --------------------------------------------------------
+
+{
+  const kind = "plan.node.add";
+  const withFieldsBook = () => book((work) => {
+    work.lines[0].fields = structuredClone(FIELD_DEFS);
+  });
+  const target = { line_id: "L1", parent_id: null, after_id: "n1" };
+  const payload = { id: "n-new", title: "拆信", body: "她拆开了旧信。" };
+  const values = { "fld-note": "关键", "fld-camp": "opt-a", "fld-tags": ["opt-x"] };
+  const payloadWithValues = { ...payload, values };
+
+  judge(`${kind} · 顶层不带字段`, book(), item(kind, target, payload, {}));
+  judge(`${kind} · 子节点带合法字段值`, withFieldsBook(), item(kind, { line_id: "L1", parent_id: "n1", after_id: "n2" }, payloadWithValues, {}));
+  judge(`${kind} · 故事线不在`, book(), item(kind, { line_id: "L-gone", parent_id: null, after_id: null }, payload, {}));
+  judge(`${kind} · 上级节点不在`, book(), item(kind, { line_id: "L1", parent_id: "n-gone", after_id: null }, payload, {}));
+  judge(`${kind} · 前一个不在这一组`, book(), item(kind, { line_id: "L1", parent_id: null, after_id: "n2" }, payload, {}));
+  judge(`${kind} · 字段不在模板里`, book(), item(kind, target, payloadWithValues, {}));
+  judge(`${kind} · 选项不在字段里`, withFieldsBook(), item(kind, target, { ...payload, values: { "fld-camp": "opt-bad" } }, {}));
+  judge(`${kind} · values 是空对象认不出`, withFieldsBook(), item(kind, target, { ...payload, values: {} }, {}));
+  judge(`${kind} · 缺 id`, book(), item(kind, target, { title: "拆信" }, {}));
+
+  const addedBook = book((work) => {
+    work.nodes.push({ id: "n-new", lineId: "L1", parentId: null, position: 1, title: "拆信", body: "她拆开了旧信。", textRefs: [], timePointId: null, fieldValues: {} });
+  });
+  const appObj = { to: "planNodeAdd" as const, id: "n-new", lineId: "L1", parentId: null, afterId: "n1", title: "拆信", body: "她拆开了旧信。" };
+  record(`${kind} · 正常`, appObj, book(), addedBook);
+  record(`${kind} · 带字段值记录照旧六格`, { ...appObj, values }, withFieldsBook(), addedBook);
+
+  const rec = { kind: "planNodeAdd", planNodeId: "n-new", lineId: "L1", parentId: null, afterId: "n1", title: "拆信", body: "她拆开了旧信。" };
+  const one = (p: Record<string, unknown> = payload) => adoptedAdd(kind, target, p, rec);
+  revert(`${kind} · 撤得回 · 不带字段`, one(), addedBook, null);
+  revert(`${kind} · 撤得回 · 带字段值且空值未存`, one({ ...payload, values: { "fld-note": "关键", "fld-camp": null } }), book((work) => {
+    work.lines[0].fields = structuredClone(FIELD_DEFS);
+    work.nodes.push({ id: "n-new", lineId: "L1", parentId: null, position: 1, title: "拆信", body: "她拆开了旧信。", textRefs: [], timePointId: null, fieldValues: { "fld-note": "关键" } });
+  }), null);
+  revert(`${kind} · 改过正文`, one(), book((work) => {
+    work.nodes.push({ id: "n-new", lineId: "L1", parentId: null, position: 1, title: "拆信", body: "改过了。", textRefs: [], timePointId: null, fieldValues: {} });
+  }), null);
+  revert(`${kind} · 钉了时间点`, one(), book((work) => {
+    work.nodes.push({ id: "n-new", lineId: "L1", parentId: null, position: 1, title: "拆信", body: "她拆开了旧信。", textRefs: [], timePointId: "t1", fieldValues: {} });
+  }), null);
+  revert(`${kind} · 字段值改过`, one(payloadWithValues), book((work) => {
+    work.lines[0].fields = structuredClone(FIELD_DEFS);
+    work.nodes.push({ id: "n-new", lineId: "L1", parentId: null, position: 1, title: "拆信", body: "她拆开了旧信。", textRefs: [], timePointId: null, fieldValues: { "fld-note": "改过", "fld-camp": "opt-a", "fld-tags": ["opt-x"] } });
+  }), null);
+  revert(`${kind} · 底下挂了子节点`, one(), book((work) => {
+    work.nodes.push({ id: "n-new", lineId: "L1", parentId: null, position: 1, title: "拆信", body: "她拆开了旧信。", textRefs: [], timePointId: null, fieldValues: {} });
+    work.nodes.push(node("n-child", "n-new", 0, "子节点", null, []));
+  }), null);
+  revert(`${kind} · 挂了对应正文`, one(), book((work) => {
+    work.nodes.push({ id: "n-new", lineId: "L1", parentId: null, position: 1, title: "拆信", body: "她拆开了旧信。", textRefs: [ref("r-new", 0, ["c1", null], ["c1", null], null)], timePointId: null, fieldValues: {} });
+  }), null);
+}
+
+// --- plan.node.ref.add ----------------------------------------------------
+
+{
+  const kind = "plan.node.ref.add";
+  const target = { node_id: "n3" };
+  const payload = { id: "r-new", from_chapter_id: "c1", from_beat_id: "b1", to_chapter_id: "c2", to_beat_id: null, time_point_id: "t1" };
+  judge(`${kind} · 带节拍和时刻`, book(), item(kind, target, payload, {}));
+  judge(`${kind} · 整章不带时刻`, book(), item(kind, target, { id: "r-new", from_chapter_id: "c3", from_beat_id: null, to_chapter_id: "c3", to_beat_id: null, time_point_id: null }, {}));
+  judge(`${kind} · 节点不在`, book(), item(kind, { node_id: "n-gone" }, payload, {}));
+  judge(`${kind} · 章不在`, book(), item(kind, target, { ...payload, from_chapter_id: "c-gone" }, {}));
+  judge(`${kind} · 节拍不在那一章`, book(), item(kind, target, { ...payload, from_chapter_id: "c2", from_beat_id: "b1" }, {}));
+  judge(`${kind} · 时刻不在`, book(), item(kind, target, { ...payload, time_point_id: "t-gone" }, {}));
+  judge(`${kind} · 缺 from_beat_id 键`, book(), item(kind, target, { id: "r-new", from_chapter_id: "c1", to_chapter_id: "c2", to_beat_id: null, time_point_id: null }, {}));
+
+  const addedBook = book((work) => {
+    nodeIn(work, "n3").textRefs.push(ref("r-new", 0, ["c1", "b1"], ["c2", null], "t1"));
+  });
+  record(`${kind} · 正常`, {
+    to: "planNodeRefAdd",
+    nodeId: "n3",
+    refId: "r-new",
+    span: { from: { chapterId: "c1", beatId: "b1" }, to: { chapterId: "c2", beatId: null } },
+    timePointId: "t1",
+  }, book(), addedBook);
+
+  const rec = { kind: "planNodeRefAdd", nodeId: "n3", refId: "r-new", fromChapterId: "c1", fromBeatId: "b1", toChapterId: "c2", toBeatId: null, timePointId: "t1" };
+  const one = () => adoptedAdd(kind, target, payload, rec);
+  revert(`${kind} · 撤得回`, one(), addedBook, null);
+  revert(`${kind} · 起止变了`, one(), book((work) => {
+    nodeIn(work, "n3").textRefs.push(ref("r-new", 0, ["c1", "b2"], ["c2", null], "t1"));
+  }), null);
+  revert(`${kind} · 对应时间变了`, one(), book((work) => {
+    nodeIn(work, "n3").textRefs.push(ref("r-new", 0, ["c1", "b1"], ["c2", null], null));
+  }), null);
+}
+
+// --- chapter.add ----------------------------------------------------------
+
+{
+  const kind = "chapter.add";
+  const payload = { chapterId: "c-new", volumeId: "v1", afterId: "c1", title: "夜雾", text: "雾起来了。", outline: "起雾。" };
+  judge(`${kind} · 落在卷一 c1 后`, book(), item(kind, { volumeId: "v1", afterId: "c1" }, payload, {}));
+  judge(`${kind} · 卷外最前`, book(), item(kind, { volumeId: null, afterId: null }, { ...payload, volumeId: null, afterId: null, text: "", outline: "" }, {}));
+  judge(`${kind} · 卷不在`, book(), item(kind, {}, { ...payload, volumeId: "v-gone", afterId: null }, {}));
+  judge(`${kind} · afterId 在别的卷`, book(), item(kind, {}, { ...payload, volumeId: "v1", afterId: "c4" }, {}));
+  judge(`${kind} · 标题为空白`, book(), item(kind, {}, { ...payload, title: " " }, {}));
+  judge(`${kind} · 缺 volumeId`, book(), item(kind, {}, { chapterId: "c-new", afterId: null, title: "夜雾", text: "", outline: "" }, {}));
+
+  const addedBook = book((work) => {
+    work.chapters.push(chapter("c-new", 1, "夜雾", "雾起来了。", null, [], "v1"));
+    work.chapters[work.chapters.length - 1].outline = "起雾。";
+  });
+  record(`${kind} · 正常`, { to: "chapterAdd", chapterId: "c-new", volumeId: "v1", afterId: "c1", title: "夜雾", text: "雾起来了。", outline: "起雾。" }, book(), addedBook);
+
+  const rec = { kind: "chapterAdd", chapterId: "c-new", volumeId: "v1", afterId: "c1", title: "夜雾", text: "雾起来了。", outline: "起雾。" };
+  const one = () => adoptedAdd(kind, { volumeId: "v1", afterId: "c1" }, payload, rec);
+  revert(`${kind} · 撤得回`, one(), addedBook, null);
+  revert(`${kind} · 正文改过`, one(), book((work) => {
+    const added = chapter("c-new", 1, "夜雾", "雾散了。", null, [], "v1");
+    added.outline = "起雾。";
+    work.chapters.push(added);
+  }), null);
+  revert(`${kind} · 钉了时间点`, one(), book((work) => {
+    const added = chapter("c-new", 1, "夜雾", "雾起来了。", "t1", [], "v1");
+    added.outline = "起雾。";
+    work.chapters.push(added);
+  }), null);
+  revert(`${kind} · 里面加了节拍`, one(), book((work) => {
+    const added = chapter("c-new", 1, "夜雾", "雾起来了。", null, [beat("b-in", 0, "起雾", null, null)], "v1");
+    added.outline = "起雾。";
+    work.chapters.push(added);
+  }), null);
+  revert(`${kind} · 对应正文终点落在这一章`, one(), book((work) => {
+    const added = chapter("c-new", 1, "夜雾", "雾起来了。", null, [], "v1");
+    added.outline = "起雾。";
+    work.chapters.push(added);
+    nodeIn(work, "n3").textRefs.push(ref("r-to", 0, ["c1", null], ["c-new", null], null));
+  }), null);
+}
+
+// --- beat.add -------------------------------------------------------------
+
+{
+  const kind = "beat.add";
+  const payloadUnset = { beatId: "b-new", chapterId: "c1", afterId: "b1", title: "回信", rangeStart: null, rangeEnd: null, color: "#64748b", tailFollowing: false };
+  const payloadRange = { beatId: "b-new", chapterId: "c3", afterId: null, title: "进城", rangeStart: 0, rangeEnd: 5, color: "", tailFollowing: true };
+  judge(`${kind} · 没定范围`, book(), item(kind, { chapterId: "c1", afterId: "b1" }, payloadUnset, {}));
+  judge(`${kind} · 有范围且落得下`, book(), item(kind, { chapterId: "c3", afterId: null }, payloadRange, {}));
+  judge(`${kind} · 范围出了正文（原文已变、照给采纳）`, book(), item(kind, { chapterId: "c3", afterId: null }, { ...payloadRange, rangeEnd: 99 }, {}));
+  judge(`${kind} · 范围压到现有节拍（原文已变、照给采纳）`, book(), item(kind, { chapterId: "c1", afterId: null }, { ...payloadUnset, afterId: null, rangeStart: 2, rangeEnd: 8 }, {}));
+  judge(`${kind} · 章不在`, book(), item(kind, {}, { ...payloadUnset, chapterId: "c-gone", afterId: null }, {}));
+  judge(`${kind} · afterId 在别的章`, book(), item(kind, {}, { ...payloadUnset, chapterId: "c1", afterId: "b3" }, {}));
+  judge(`${kind} · 半边范围认不出`, book(), item(kind, {}, { ...payloadUnset, rangeStart: 0, rangeEnd: null }, {}));
+  judge(`${kind} · tailFollowing 不是布尔`, book(), item(kind, {}, { ...payloadUnset, tailFollowing: 1 }, {}));
+
+  const addedBook = book((work) => {
+    chapterIn(work, "c3").beats.push({ id: "b-new", position: 0, title: "进城", range: { start: 0, end: 5 }, color: "", tailFollowing: true });
+  });
+  record(`${kind} · 正常`, { to: "beatAdd", ...payloadRange }, book(), addedBook);
+
+  const rec = { kind: "beatAdd", ...payloadRange };
+  const one = () => adoptedAdd(kind, { chapterId: "c3", afterId: null }, payloadRange, rec);
+  revert(`${kind} · 撤得回`, one(), addedBook, null);
+  revert(`${kind} · 范围变了`, one(), book((work) => {
+    chapterIn(work, "c3").beats.push({ id: "b-new", position: 0, title: "进城", range: { start: 0, end: 6 }, color: "", tailFollowing: true });
+  }), null);
+  revert(`${kind} · 对应正文指着它`, one(), book((work) => {
+    chapterIn(work, "c3").beats.push({ id: "b-new", position: 0, title: "进城", range: { start: 0, end: 5 }, color: "", tailFollowing: true });
+    nodeIn(work, "n3").textRefs.push(ref("r-b", 0, ["c3", "b-new"], ["c3", "b-new"], null));
+  }), null);
+}
+
+// --- volume.add -----------------------------------------------------------
+
+{
+  const kind = "volume.add";
+  const payload = { volumeId: "v-new", afterId: "v1", title: "第三卷", outline: "雾散。" };
+  judge(`${kind} · 落在 v1 后带卷纲`, book(), item(kind, { afterId: "v1" }, payload, {}));
+  judge(`${kind} · 最前空卷纲`, book(), item(kind, { afterId: null }, { ...payload, afterId: null, outline: "" }, {}));
+  judge(`${kind} · afterId 不在`, book(), item(kind, { afterId: "v-gone" }, { ...payload, afterId: "v-gone" }, {}));
+  judge(`${kind} · 空标题`, book(), item(kind, {}, { ...payload, title: "" }, {}));
+
+  const addedBook = book((work) => {
+    work.volumes.push({ id: "v-new", position: 1, title: "第三卷", outline: "雾散。" });
+  });
+  record(`${kind} · 正常`, { to: "volumeAdd", ...payload }, book(), addedBook);
+
+  const rec = { kind: "volumeAdd", ...payload };
+  const one = () => adoptedAdd(kind, { afterId: "v1" }, payload, rec);
+  revert(`${kind} · 撤得回`, one(), addedBook, null);
+  revert(`${kind} · 卷纲改过`, one(), book((work) => {
+    work.volumes.push({ id: "v-new", position: 1, title: "第三卷", outline: "改过。" });
+  }), null);
+  revert(`${kind} · 卷里加了章`, one(), book((work) => {
+    work.volumes.push({ id: "v-new", position: 1, title: "第三卷", outline: "雾散。" });
+    work.chapters.push(chapter("c-in", 0, "新章", "", null, [], "v-new"));
+  }), null);
+}
+
+// --- story_line.add -------------------------------------------------------
+
+{
+  const kind = "story_line.add";
+  const target = { after_id: "L1" };
+  const payloadLegacy = { id: "L-new", title: "暗线", color: "#2563eb" };
+  const payloadFull = { id: "L-new", title: "暗线", color: "#2563eb", description: "查信。", fields: structuredClone(FIELD_DEFS) };
+  judge(`${kind} · 老提议不带描述和模板`, book(), item(kind, target, payloadLegacy, {}));
+  judge(`${kind} · 最前带描述和模板`, book(), item(kind, { after_id: null }, payloadFull, {}));
+  judge(`${kind} · after_id 不在`, book(), item(kind, { after_id: "L-gone" }, payloadLegacy, {}));
+  judge(`${kind} · 模板里字段重名认不出`, book(), item(kind, target, {
+    ...payloadLegacy,
+    fields: [
+      { id: "f1", name: "方向", type: "text", options: [] },
+      { id: "f2", name: " 方向 ", type: "text", options: [] },
+    ],
+  }, {}));
+
+  const addedBook = book((work) => {
+    work.lines.push(line("L-new", 1, "暗线", "#2563eb", { description: "查信。", fields: structuredClone(FIELD_DEFS) }));
+  });
+  record(`${kind} · 正常`, { to: "storyLineAdd", id: "L-new", afterId: "L1", title: "暗线", color: "#2563eb", description: "查信。", fields: structuredClone(FIELD_DEFS) }, book(), addedBook);
+
+  const rec = { kind: "storyLineAdd", lineId: "L-new", afterId: "L1", title: "暗线", color: "#2563eb" };
+  const one = (p: Record<string, unknown> = payloadFull) => adoptedAdd(kind, target, p, rec);
+  revert(`${kind} · 撤得回 · 带描述和模板`, one(), addedBook, null);
+  revert(`${kind} · 撤得回 · 老提议`, one(payloadLegacy), book((work) => {
+    work.lines.push(line("L-new", 1, "暗线", "#2563eb"));
+  }), null);
+  revert(`${kind} · 模板改过`, one(), book((work) => {
+    work.lines.push(line("L-new", 1, "暗线", "#2563eb", { description: "查信。", fields: [] }));
+  }), null);
+  revert(`${kind} · 线下加了节点`, one(), book((work) => {
+    work.lines.push(line("L-new", 1, "暗线", "#2563eb", { description: "查信。", fields: structuredClone(FIELD_DEFS) }));
+    work.nodes.push({ id: "n-in", lineId: "L-new", parentId: null, position: 0, title: "节点", body: "", textRefs: [], timePointId: null, fieldValues: {} });
+  }), null);
+}
+
+// --- relation.add ---------------------------------------------------------
+
+{
+  const kind = "relation.add";
+  const withRelCat = () => book((work) => {
+    work.cardCategories.push(category("cat-r1", "relation", "人物关系", 0, { fields: structuredClone(FIELD_DEFS) }));
+  });
+  const target = { a_id: "k2", b_id: "k3" };
+  const payload = { id: "rel-new", type: "人物关系", value: "追查", directed: true, description: "林照追查旧信。" };
+  const payloadWithValues = { ...payload, values: { "fld-note": "初遇" } };
+  const payloadLegacy = { id: "rel-old", type: "追查", directed: false, description: "老提议。" };
+
+  judge(`${kind} · 正常不带字段`, book(), item(kind, target, payload, {}));
+  judge(`${kind} · 带分类字段值`, withRelCat(), item(kind, target, payloadWithValues, {}));
+  judge(`${kind} · 迁移前老提议没 value 键`, book(), item(kind, target, payloadLegacy, {}));
+  judge(`${kind} · 一端概念卡不在`, book(), item(kind, { a_id: "k2", b_id: "k-gone" }, payload, {}));
+  judge(`${kind} · 字段不在分类模板里`, book(), item(kind, target, payloadWithValues, {}));
+  judge(`${kind} · 两端是同一张卡`, book(), item(kind, { a_id: "k2", b_id: "k2" }, payload, {}));
+
+  const addedBook = withRelCat();
+  addedBook.relations.push({
+    id: "rel-new", aId: "k2", bId: "k3", type: "人物关系", value: "追查", directed: true,
+    aliases: [], description: "林照追查旧信。", snapshots: {}, existsFrom: null, existsUntil: null,
+    fieldValues: { "fld-note": { "": "初遇" } },
+  });
+  record(`${kind} · 正常`, {
+    to: "relationAdd", id: "rel-new", aId: "k2", bId: "k3", type: "人物关系", value: "追查",
+    directed: true, description: "林照追查旧信。", values: { "fld-note": "初遇" },
+  }, withRelCat(), addedBook);
+
+  const rec = { kind: "relationAdd", relationId: "rel-new", aId: "k2", bId: "k3", type: "人物关系", value: "追查", directed: true, description: "林照追查旧信。" };
+  const one = (p: Record<string, unknown> = payloadWithValues) => adoptedAdd(kind, target, p, rec);
+  revert(`${kind} · 撤得回 · 带字段值`, one(), addedBook, null);
+  revert(`${kind} · 写了某一刻的字段值`, one(), book((work) => {
+    work.cardCategories.push(category("cat-r1", "relation", "人物关系", 0, { fields: structuredClone(FIELD_DEFS) }));
+    work.relations.push({
+      id: "rel-new", aId: "k2", bId: "k3", type: "人物关系", value: "追查", directed: true,
+      aliases: [], description: "林照追查旧信。", snapshots: {}, existsFrom: null, existsUntil: null,
+      fieldValues: { "fld-note": { "": "初遇", t1: "后改" } },
+    });
+  }), null);
+  revert(`${kind} · 改过线上的字`, one(payload), book((work) => {
+    work.relations.push({
+      id: "rel-new", aId: "k2", bId: "k3", type: "人物关系", value: "改了", directed: true,
+      aliases: [], description: "林照追查旧信。", snapshots: {}, existsFrom: null, existsUntil: null, fieldValues: {},
+    });
+  }), null);
+}
+
+// --- card.add -------------------------------------------------------------
+
+{
+  const kind = "card.add";
+  const withCat = () => book((work) => {
+    work.cardCategories.push(category("cat-c1", "concept", "人物", 0, { fields: structuredClone(FIELD_DEFS) }));
+  });
+  const target = { kind: "concept", id: "k-new" };
+  const payload = { id: "k-new", title: "周老板", type: "人物", description: "渡口茶铺掌柜。", exists_from: "t1", exists_until: "t2", values: { "fld-camp": "opt-a" } };
+  const payloadUncat = { id: "k-new", title: "青石码头", type: "", description: "", exists_from: null, exists_until: null };
+
+  judge(`${kind} · 带分类、在场区间和字段值`, withCat(), item(kind, target, payload, {}));
+  judge(`${kind} · 未分类无区间`, book(), item(kind, target, payloadUncat, {}));
+  judge(`${kind} · 登场时刻不在`, withCat(), item(kind, target, { ...payload, exists_from: "t-gone" }, {}));
+  judge(`${kind} · 字段不在分类模板里`, book(), item(kind, target, payload, {}));
+  judge(`${kind} · target.kind 不是 concept`, book(), item(kind, { kind: "relation", id: "k-new" }, payloadUncat, {}));
+  judge(`${kind} · 分类只有空白`, book(), item(kind, target, { ...payloadUncat, type: "  " }, {}));
+
+  const addedBook = withCat();
+  addedBook.concepts.push(concept("k-new", "周老板", "人物", {
+    description: "渡口茶铺掌柜。", existsFrom: "t1", existsUntil: "t2", fieldValues: { "fld-camp": { "": "opt-a" } },
+  }));
+  record(`${kind} · 正常`, {
+    to: "cardAdd", cardKind: "concept", cardId: "k-new", cardType: "人物", title: "周老板",
+    description: "渡口茶铺掌柜。", existsFrom: "t1", existsUntil: "t2", afterId: null, values: { "fld-camp": "opt-a" },
+  }, withCat(), addedBook);
+
+  const rec = { kind: "cardAdd", cardKind: "concept", cardId: "k-new", cardType: "人物", title: "周老板", description: "渡口茶铺掌柜。", existsFrom: "t1", existsUntil: "t2", afterId: null };
+  const one = () => adoptedAdd(kind, target, payload, rec);
+  revert(`${kind} · 撤得回`, one(), addedBook, null);
+  revert(`${kind} · 加了别名`, one(), book((work) => {
+    work.cardCategories.push(category("cat-c1", "concept", "人物", 0, { fields: structuredClone(FIELD_DEFS) }));
+    work.concepts.push(concept("k-new", "周老板", "人物", {
+      aliases: ["老周"], description: "渡口茶铺掌柜。", existsFrom: "t1", existsUntil: "t2", fieldValues: { "fld-camp": { "": "opt-a" } },
+    }));
+  }), null);
+  revert(`${kind} · 挂了关系卡`, one(), book((work) => {
+    work.cardCategories.push(category("cat-c1", "concept", "人物", 0, { fields: structuredClone(FIELD_DEFS) }));
+    work.concepts.push(concept("k-new", "周老板", "人物", {
+      description: "渡口茶铺掌柜。", existsFrom: "t1", existsUntil: "t2", fieldValues: { "fld-camp": { "": "opt-a" } },
+    }));
+    work.relations.push(relation("rel-k", "k1", "k-new", "", "熟人", false));
+  }), null);
+}
+
+// --- card_category.add ----------------------------------------------------
+
+{
+  const kind = "card_category.add";
+  const withCats = () => book((work) => {
+    work.cardCategories.push(
+      category("cat-c1", "concept", "人物", 0),
+      category("cat-r1", "relation", "人物关系", 0),
+    );
+  });
+  const target = { card_kind: "concept", after_id: "cat-c1" };
+  const payload = { id: "cat-new", name: "器物", description: "关键物件。", template: "来历：", fields: structuredClone(FIELD_DEFS) };
+
+  judge(`${kind} · 落在人物分类后`, withCats(), item(kind, target, payload, {}));
+  judge(`${kind} · 关系分类最前`, withCats(), item(kind, { card_kind: "relation", after_id: null }, { ...payload, name: "师徒" }, {}));
+  judge(`${kind} · 同类已有同名（不给采纳）`, withCats(), item(kind, { card_kind: "concept", after_id: null }, { ...payload, name: "人物" }, {}));
+  judge(`${kind} · after_id 不在同类`, withCats(), item(kind, { card_kind: "concept", after_id: "cat-r1" }, payload, {}));
+  judge(`${kind} · card_kind 不认识`, withCats(), item(kind, { card_kind: "chapter", after_id: null }, payload, {}));
+
+  const addedBook = withCats();
+  addedBook.cardCategories.push(category("cat-new", "concept", "器物", 1, { description: "关键物件。", template: "来历：", fields: structuredClone(FIELD_DEFS) }));
+  record(`${kind} · 正常`, {
+    to: "cardCategoryAdd", id: "cat-new", cardKind: "concept", afterId: "cat-c1", name: "器物",
+    description: "关键物件。", template: "来历：", fields: structuredClone(FIELD_DEFS),
+  }, withCats(), addedBook);
+
+  const rec = { kind: "cardCategoryAdd", categoryId: "cat-new", cardKind: "concept", afterId: "cat-c1", name: "器物" };
+  const one = () => adoptedAdd(kind, target, payload, rec);
+  revert(`${kind} · 撤得回`, one(), addedBook, null);
+  revert(`${kind} · 模板改过`, one(), book((work) => {
+    work.cardCategories.push(category("cat-new", "concept", "器物", 0, { description: "关键物件。", template: "改了：", fields: structuredClone(FIELD_DEFS) }));
+  }), null);
+  revert(`${kind} · 有卡用这个分类`, one(), book((work) => {
+    work.cardCategories.push(category("cat-new", "concept", "器物", 0, { description: "关键物件。", template: "来历：", fields: structuredClone(FIELD_DEFS) }));
+    work.concepts.push(concept("k-use", "铜铃", "器物"));
+  }), null);
+}
+
+// --- material.add ---------------------------------------------------------
+
+{
+  const kind = "material.add";
+  const withMats = () => book((work) => {
+    work.materials.push(material("m1", 0, "雾港地图", "写地理时看", "南市在码头西。"));
+  });
+  const payload = { materialId: "m-new", afterId: "m1", title: "潮汐表", body: "初一十五大潮。", useWhen: "写渡口时看" };
+
+  judge(`${kind} · 落在 m1 后`, withMats(), item(kind, { afterId: "m1" }, payload, {}));
+  judge(`${kind} · 最前`, book(), item(kind, { afterId: null }, { ...payload, afterId: null }, {}));
+  judge(`${kind} · afterId 不在`, withMats(), item(kind, { afterId: "m-gone" }, { ...payload, afterId: "m-gone" }, {}));
+  judge(`${kind} · 空标题`, book(), item(kind, {}, { ...payload, afterId: null, title: "  " }, {}));
+
+  const addedBook = withMats();
+  addedBook.materials.push(material("m-new", 1, "潮汐表", "写渡口时看", "初一十五大潮。"));
+  record(`${kind} · 正常`, { to: "materialAdd", ...payload }, withMats(), addedBook);
+
+  const rec = { kind: "materialAdd", ...payload };
+  const one = () => adoptedAdd(kind, { afterId: "m1" }, payload, rec);
+  revert(`${kind} · 撤得回`, one(), addedBook, null);
+  revert(`${kind} · 正文改过`, one(), book((work) => {
+    work.materials.push(material("m-new", 0, "潮汐表", "写渡口时看", "改过了。"));
+  }), null);
+}
+
+// --- writing.rule.add -----------------------------------------------------
+
+{
+  const kind = "writing.rule.add";
+  const payload = { ruleId: "wr-new", text: "对白不加多余说明。", scope: ["text", "outline"] };
+  judge(`${kind} · 带适用范围`, book(), item(kind, {}, payload, {}));
+  judge(`${kind} · 老提议不带 scope`, book(), item(kind, {}, { ruleId: "wr-old", text: "保持克制。" }, {}));
+  judge(`${kind} · 空正文`, book(), item(kind, {}, { ruleId: "wr-new", text: "   " }, {}));
+  judge(`${kind} · scope 次序不对认不出`, book(), item(kind, {}, { ruleId: "wr-new", text: "规矩。", scope: ["outline", "text"] }, {}));
+
+  const addedBook = book((work) => {
+    work.writingRules.push(writingRule("wr-new", "对白不加多余说明。", { scope: ["text", "outline"] }));
+  });
+  record(`${kind} · 正常`, { to: "writingRuleAdd", ruleId: "wr-new", text: "对白不加多余说明。", scope: ["text", "outline"], sourceItemId: "item-wr" }, book(), addedBook);
+
+  const rec = { kind: "writingRuleAdd", ruleId: "wr-new", text: "对白  不加\n多余说明。", scope: ["text", "outline"] };
+  const one = () => adoptedAdd(kind, {}, payload, rec);
+  revert(`${kind} · 撤得回 · 折空白后相等`, one(), book((work) => {
+    work.writingRules.push(writingRule("wr-new", "对白 不加 多余说明。", { scope: ["text", "outline"] }));
+  }), null);
+  // 老形状记录（第 14 版前没有 scope 键）：照旧撤得回。
+  revert(`${kind} · 撤得回 · 老形状记录没 scope`, adoptedAdd(kind, {}, { ruleId: "wr-old", text: "保持克制。" }, { kind: "writingRuleAdd", ruleId: "wr-old", text: "保持克制。" }), book((work) => {
+    work.writingRules.push(writingRule("wr-old", "保持克制。"));
+  }), null);
+  revert(`${kind} · 已停用`, one(), book((work) => {
+    work.writingRules.push(writingRule("wr-new", "对白 不加 多余说明。", { enabled: false, scope: ["text", "outline"] }));
+  }), null);
+  revert(`${kind} · 正文改过`, one(), book((work) => {
+    work.writingRules.push(writingRule("wr-new", "对白要短。", { scope: ["text", "outline"] }));
+  }), null);
+}
+
+// --- note.add -------------------------------------------------------------
+
+{
+  const kind = "note.add";
+  const withFolder = () => book((work) => {
+    work.noteFolders.push(noteFolder("nf1", null, "灵感"));
+  });
+  const payload = { noteId: "nt-new", folderId: "nf1", body: "码头雨声\n记一笔细节。" };
+
+  judge(`${kind} · 放进文件夹`, withFolder(), item(kind, {}, payload, {}));
+  judge(`${kind} · 最外层`, book(), item(kind, {}, { noteId: "nt-new", folderId: null, body: "随记。" }, {}));
+  judge(`${kind} · 文件夹不在`, book(), item(kind, {}, payload, {}));
+  judge(`${kind} · 正文空白`, book(), item(kind, {}, { noteId: "nt-new", folderId: null, body: "  " }, {}));
+
+  const addedBook = withFolder();
+  addedBook.notes.push(note("nt-new", "nf1", "码头雨声\n记一笔细节。"));
+  record(`${kind} · 正常`, { to: "noteAdd", ...payload }, withFolder(), addedBook);
+
+  const rec = { kind: "noteAdd", ...payload };
+  const one = () => adoptedAdd(kind, {}, payload, rec);
+  revert(`${kind} · 撤得回`, one(), addedBook, null);
+  revert(`${kind} · 正文改过`, one(), book((work) => {
+    work.noteFolders.push(noteFolder("nf1", null, "灵感"));
+    work.notes.push(note("nt-new", "nf1", "改过了。"));
+  }), null);
+}
+
+// --- note.folder.add ------------------------------------------------------
+
+{
+  const kind = "note.folder.add";
+  const withFolder = () => book((work) => {
+    work.noteFolders.push(noteFolder("nf1", null, "灵感"));
+  });
+  const payload = { folderId: "nf-new", parentId: "nf1", title: "人物碎片" };
+
+  judge(`${kind} · 放进上级文件夹`, withFolder(), item(kind, {}, payload, {}));
+  judge(`${kind} · 最外层`, book(), item(kind, {}, { folderId: "nf-new", parentId: null, title: "杂记" }, {}));
+  judge(`${kind} · 上级不在`, book(), item(kind, {}, payload, {}));
+  judge(`${kind} · 空标题`, book(), item(kind, {}, { folderId: "nf-new", parentId: null, title: "" }, {}));
+
+  const addedBook = withFolder();
+  addedBook.noteFolders.push(noteFolder("nf-new", "nf1", "人物碎片"));
+  record(`${kind} · 正常`, { to: "noteFolderAdd", ...payload }, withFolder(), addedBook);
+
+  const rec = { kind: "noteFolderAdd", ...payload };
+  const one = () => adoptedAdd(kind, {}, payload, rec);
+  revert(`${kind} · 撤得回`, one(), addedBook, null);
+  revert(`${kind} · 改过名`, one(), book((work) => {
+    work.noteFolders.push(noteFolder("nf1", null, "灵感"), noteFolder("nf-new", "nf1", "改名"));
+  }), null);
+  revert(`${kind} · 里面放了笔记`, one(), book((work) => {
+    work.noteFolders.push(noteFolder("nf1", null, "灵感"), noteFolder("nf-new", "nf1", "人物碎片"));
+    work.notes.push(note("nt-in", "nf-new", "放进来的笔记。"));
+  }), null);
+  revert(`${kind} · 里面放了子文件夹`, one(), book((work) => {
+    work.noteFolders.push(noteFolder("nf1", null, "灵感"), noteFolder("nf-new", "nf1", "人物碎片"), noteFolder("nf-sub", "nf-new", "子夹"));
+  }), null);
+}
+
 // ---------------------------------------------------------------------------
 // 落盘：上面三层逐行展开，再往里（作品、条目、墓碑里的每一格）一行写完
 // ---------------------------------------------------------------------------
@@ -826,9 +1498,9 @@ function format(value: unknown, depth: number, indent = ""): string {
 const WHY =
   "采纳搬到后端（设计 docs/ai-decide/design-adopt-on-backend.md 2.1）的对拍用例：判定（cases）、采纳记录（records）、撤回判定（undo）。" +
   "期望值是前端现在的判定跑出来冻住的（生成脚本 frontend/src/adoptCases.generate.test.ts，不许手改这份 json）；前端 adoptCases.contract.test.ts、" +
-  "后端各拿同一份逐条比。kinds 是全部 69 类（= 前端 changeKinds()）；三段只写已经搬到后端的那几类（第 1 批：七类带墓碑的删除）。" +
+  "后端各拿同一份逐条比。kinds 是全部 69 类（= 前端 changeKinds()）；三段只写已经搬到后端的那几类（第 1 批：七类带墓碑的删除；第 2 批：十五类新增）。" +
   "作品（work / before / after / now）是 GET /work 那一份的形状；条目是 ChangeItemView；墓碑是 GET /tombstones/{id} 回的 {kind, targetId, payload}。" +
-  "只比 outcome + apply：卡面上摆的字（detail、why、changedField）不进合同。records 里 expect 为 null = 记不下来（没拿到墓碑 id）。";
+  "只比 outcome + apply：卡面上摆的字（detail、why、changedField）不进合同。records 里 expect 为 null = 记不下来（没拿到墓碑 id 或新增 id）。";
 
 describe.runIf(process.env.WRITE_ADOPT_CASES === "1")("生成 contracts/adopt-cases.json", () => {
   it("写盘", () => {
