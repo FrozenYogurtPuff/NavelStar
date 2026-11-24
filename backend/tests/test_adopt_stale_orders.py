@@ -79,6 +79,18 @@ PROBES: dict[str, Probe] = {
         lambda c: _ok(c.delete("/beats/b6")),
         lambda c, new: _ok(c.post("/chapters/c3/beats", json={"id": new, "position": 3, "title": "新节拍"})),
     ),
+    "chapter-text-with-beat-ranges": Probe(
+        "PUT /chapters/{id}/text (with beatRanges)",
+        lambda c: ("put", "/chapters/c3/text", {
+            "text": _ok(c.get("/work"))["chapters"][2]["text"] + "\n补一句。",
+            "beatRanges": [
+                {"beatId": "b4", "range": {"start": 0, "end": 30}}, {"beatId": "b5", "range": {"start": 39, "end": 103}},
+                {"beatId": "b6", "range": {"start": 105, "end": 242}},
+            ],
+        }),
+        lambda c: _ok(c.delete("/beats/b6")),
+        lambda c, new: _ok(c.post("/chapters/c3/beats", json={"id": new, "position": 3, "title": "新节拍"})),
+    ),
     "time-location": Probe(
         "PUT /time-nodes/{id}/location",
         lambda c: ("put", "/time-nodes/t3/location", {"parentId": "sf3", "orderedSiblingIds": ["t4", "t3", "t5"]}),
@@ -162,3 +174,39 @@ def test_the_same_list_is_accepted_when_it_is_not_stale(name: str, seeded: Path)
     response = client.request(method.upper(), path, json=body)
     assert response.status_code == 200, (name, response.text)
     assert _dump(seeded) != before, "收下了就得真写了"
+
+
+def test_note_and_folder_location_writes_do_not_drop_backend_added_rows(seeded: Path) -> None:
+    """ADOPTB2 第 5 条补核：`PUT /notes/{id}/location`、`PUT /note-folders/{id}/location` 按单个实体挪动，不收整组 id。
+    后端刚新增了别的笔记 / 文件夹之后，前端发挪位置请求不会把后端新加的行盖掉或丢掉。"""
+    client = TestClient(create_app(seeded))
+    folder_a, folder_b = new_ulid(), new_ulid()
+    note_a, note_b = new_ulid(), new_ulid()
+    _ok(client.post("/note-folders", json={"id": folder_a, "parentId": None, "title": "旧夹"}))
+    _ok(client.post("/notes", json={"id": note_a, "folderId": None, "body": "旧笔记"}))
+
+    # 后端刚新增的另一张笔记和另一个文件夹（前端视图还不知道）
+    _ok(client.post("/note-folders", json={"id": folder_b, "parentId": None, "title": "后端新夹"}))
+    _ok(client.post("/notes", json={"id": note_b, "folderId": folder_a, "body": "后端新笔记"}))
+
+    # 前端按老视图挪旧笔记、挪旧文件夹
+    _ok(client.put(f"/notes/{note_a}/location", json={"folderId": folder_a}))
+    _ok(client.put(f"/note-folders/{folder_a}/location", json={"parentId": None}))
+
+    work = _ok(client.get("/work"))
+    note_ids = {one["id"] for one in work["notes"]}
+    folder_ids = {one["id"] for one in work["noteFolders"]}
+    assert {note_a, note_b} <= note_ids
+    assert {folder_a, folder_b} <= folder_ids
+
+
+def test_writing_rules_have_no_whole_list_order_route_and_edits_preserve_added_rows(seeded: Path) -> None:
+    """ADOPTB2 第 5 条补核：写作守则按 created_at 排，没有整组先后接口；后端刚加一条守则后，前端改 / 删别的守则不会把新加的弄丢。"""
+    client = TestClient(create_app(seeded))
+    rule_old, rule_new = new_ulid(), new_ulid()
+    _ok(client.post("/writing-rules", json={"id": rule_old, "text": "旧守则"}))
+    _ok(client.post("/writing-rules", json={"id": rule_new, "text": "后端新守则"}))
+
+    _ok(client.patch(f"/writing-rules/{rule_old}", json={"text": "旧守则改过"}))
+    rule_ids = {one["id"] for one in _ok(client.get("/work"))["writingRules"]}
+    assert {rule_old, rule_new} <= rule_ids

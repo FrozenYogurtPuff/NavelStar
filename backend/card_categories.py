@@ -258,14 +258,21 @@ def _require_category(conn: sqlite3.Connection, category_id: str) -> sqlite3.Row
     return row
 
 
+_UNSET = object()
+
+
 def create_category(
     package_path: str | Path, kind: str, name: str, template: str = "", description: str = "",
     fields: Sequence[Mapping[str, Any]] | None = None, category_id: str | None = None,
+    *, after_id: str | None | object = _UNSET,
 ) -> dict[str, Any]:
     """作者手动建一个分类（往往先写好模板、还没有卡）。没卡也没模板的照样建、留着（作者自己建的）。可以一并带描述、字段表（C2）。
 
     `category_id`：照这个 id 建（AI 提议新建分类时提议里就铸好了 id，采纳照它建；撤回删分类时照原 id 建回来，同故事线，作者 10-14
     分类工具）。不给照旧由这里铸。给了却已经有这个 id 的分类：422（不是同名那种 409）。
+
+    `after_id`：不给（`_UNSET`）排在这一类最后；给 `None` 排最前、给同类的分类 id 排在它后面——插入与重排在同一个事务里完成
+    （ADOPTB2：`card_category.add` 采纳建分类 + 排先后合事务，省掉半个状态的空档）。
     """
     card_kind = _kind(kind)
     _require_name(name)
@@ -277,6 +284,20 @@ def create_category(
             raise CategoryConflictError("category already exists")
         if category_id is not None and conn.execute("SELECT 1 FROM card_category WHERE id=?", (category_id,)).fetchone() is not None:
             raise CategoryConstraintError("a category with this id already exists")
+        order: list[str] | None = None
+        slot: int | None = None
+        if after_id is not _UNSET:
+            order = [
+                str(row[0])
+                for row in conn.execute("SELECT id FROM card_category WHERE kind=? ORDER BY position, id", (card_kind,))
+            ]
+            if after_id is None:
+                slot = 0
+            else:
+                after_key = str(after_id)
+                if after_key not in order:
+                    raise CategoryConstraintError("after category must exist in the same kind")
+                slot = order.index(after_key) + 1
         # 照给定的 id 建（AI 提议新建 / 撤回删分类）：撤回删分类时卡上留着的这几格的值是它自己的，不算撞（`restoring`）。新建的那一种字段
         # id 是提议时现铸的，卡上本来就没有值，放过也一样。
         restoring = category_id is not None
@@ -289,6 +310,9 @@ def create_category(
             "INSERT INTO card_category(id, kind, name, template, position, description, fields) VALUES(?,?,?,?,?,?,?)",
             (category_id, card_kind, name, template, position, description, field_templates.dumps(normalized)),
         )
+        if order is not None and slot is not None:
+            order.insert(slot, category_id)
+            _renumber(conn, card_kind, order)
         revision = _bump_revision(conn)
     return {"revision": revision, "id": category_id}
 

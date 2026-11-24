@@ -85,17 +85,20 @@ function stub(calls: Call[]): Sent[] {
   const sets: ChangeSetView[] = [
     { id: "s1", threadId: "chapter:c3", roundId: "r1", createdAt: "2026-10-10T00:00:00Z", status: "pending" },
   ];
+  let revision = 1;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
       const method = (init?.method ?? "GET").toUpperCase();
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
+      const pathOnly = new URL(url, "http://localhost").pathname;
       sent.push({ url, method, body: raw === null ? null : JSON.parse(raw) });
       // 写作品那几趟晚一拍回来，同真网络。
       if (method !== "GET") await new Promise((resolve) => setTimeout(resolve, 10));
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+      if (method === "GET" && pathOnly === "/api/work") return json(work);
       if (url.endsWith("/agent/threads")) return json([]);
       if (url.includes("/agent/threads/")) {
         return json({
@@ -112,6 +115,18 @@ function stub(calls: Call[]): Sent[] {
       if (url.includes("/agent/chat")) return json({});
       if (url.includes("/history")) {
         return json({ id: "h1", createdAt: "2026-10-10T00:00:00Z", label: "应用变更前", packageTitle: "巡夜录", source: "before-apply" });
+      }
+      if (method === "POST" && pathOnly === "/api/change-items/adopt") {
+        const [itemId] = (JSON.parse(raw ?? "{}") as { itemIds?: string[] }).itemIds ?? [];
+        const target = items.find((entry) => entry.id === itemId);
+        if (target !== undefined) target.status = "adopted";
+        revision += 1;
+        return json({
+          results: [{ itemId, outcome: "adopted", code: null, why: null, item: target ?? null }],
+          stoppedAt: null,
+          revision,
+          historyVersionId: "h1",
+        });
       }
       if (url.includes("/change-items/")) {
         const target = items.find((entry) => url.includes(`/change-items/${entry.id}/`));
@@ -164,10 +179,10 @@ function lastDecision(): unknown {
   return calls[calls.length - 1]?.[2];
 }
 
-const statusPatches = (sent: Sent[]) =>
+const adoptedIds = (sent: Sent[]) =>
   sent
-    .filter((one) => one.method === "PATCH" && one.url.includes("/change-items/"))
-    .map((one) => one.url.replace(/^.*\/change-items\/([^/]+)\/.*$/, "$1"));
+    .filter((one) => one.method === "POST" && one.url.endsWith("/change-items/adopt"))
+    .flatMap((one) => ((one.body as { itemIds?: string[] } | null)?.itemIds ?? []));
 
 describe("一轮里排一串新时间点：在后面那一个上点应用，连同排在它前面的那几条一起采纳", () => {
   it("t2 上：交给 adoptTogether 的是 [T, t1, t2]（U 不在里面），卡上写它排在待定的「渡河」后面", async () => {
@@ -182,7 +197,7 @@ describe("一轮里排一串新时间点：在后面那一个上点应用，连�
 
     fireEvent.click(within(t2).getByRole("button", { name: TOGETHER }));
     expect(lastDecision()).toMatchObject({ kind: "adoptTogether", itemIds: ["i-T", "i-t1", "i-t2"] });
-    await waitFor(() => expect(statusPatches(sent)).toEqual(["i-T", "i-t1", "i-t2"]));
+    await waitFor(() => expect(adoptedIds(sent)).toEqual(["i-T", "i-t1", "i-t2"]));
   });
 
   // 每一条都等那一串真落完再收：没落完就收，后半截的请求会打进下一条测试的桩里（同一个全局 fetch）。
@@ -192,7 +207,7 @@ describe("一轮里排一串新时间点：在后面那一个上点应用，连�
     await expandPoints();
     fireEvent.click(within(card("i-U") as HTMLElement).getByRole("button", { name: TOGETHER }));
     expect(lastDecision()).toMatchObject({ kind: "adoptTogether", itemIds: ["i-T", "i-U"] });
-    await waitFor(() => expect(statusPatches(sent)).toEqual(["i-T", "i-U"]));
+    await waitFor(() => expect(adoptedIds(sent)).toEqual(["i-T", "i-U"]));
   });
 
   it("T 上：一颗普通的「应用」，只落它自己", async () => {
@@ -203,27 +218,26 @@ describe("一轮里排一串新时间点：在后面那一个上点应用，连�
     expect(within(first).queryByRole("button", { name: TOGETHER })).toBeNull();
     fireEvent.click(within(first).getByRole("button", { name: "应用" }));
     expect(lastDecision()).toMatchObject({ kind: "adopt" });
-    await waitFor(() => expect(statusPatches(sent)).toEqual(["i-T"]));
+    await waitFor(() => expect(adoptedIds(sent)).toEqual(["i-T"]));
   });
 
-  it("一路真落下去：T、t1、t2 依次建在最上层第 3、4、5 格；状态按 T、t1、t2 记成已采纳，U 不动", async () => {
+  it("一路真落下去：按 T、t1、t2 次序交给后端采纳（同批号）；前端不自己建时间点，U 不动", async () => {
     const sent = stub(round());
     open();
     await expandPoints();
     fireEvent.click(within(card("i-t2") as HTMLElement).getByRole("button", { name: TOGETHER }));
-    await waitFor(() => expect(statusPatches(sent)).toEqual(["i-T", "i-t1", "i-t2"]));
-    const created = sent
-      .filter((one) => one.method === "POST" && one.url.endsWith("/time-nodes"))
-      .map((one) => {
-        const body = one.body as Record<string, unknown>;
-        return [body["id"], body["parentId"] ?? null, body["position"], body["kind"]];
-      });
-    expect(created).toEqual([
-      [T, null, 3, "point"],
-      [T1, null, 4, "point"],
-      [T2, null, 5, "point"],
+    await waitFor(() => expect(adoptedIds(sent)).toEqual(["i-T", "i-t1", "i-t2"]));
+    const adoptCalls = sent.filter((one) => one.method === "POST" && one.url.endsWith("/change-items/adopt"));
+    expect(adoptCalls.map((one) => (one.body as { batch?: string[] }).batch)).toEqual([
+      ["i-T", "i-t1", "i-t2"],
+      ["i-t1", "i-t2"],
+      ["i-t2"],
     ]);
-    expect(statusPatches(sent)).not.toContain("i-U");
+    const batchIds = adoptCalls.map((one) => (one.body as { batchId?: string }).batchId);
+    expect(batchIds[0]).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
+    expect(new Set(batchIds).size).toBe(1);
+    expect(sent.filter((one) => one.method === "POST" && one.url.endsWith("/time-nodes"))).toEqual([]);
+    expect(adoptedIds(sent)).not.toContain("i-U");
   });
 });
 

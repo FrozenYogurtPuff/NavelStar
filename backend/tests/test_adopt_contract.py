@@ -64,13 +64,17 @@ def _book_of(work: dict[str, Any], where: Path) -> Path:
             for index, row in enumerate(sorted(members, key=lambda row: (row.get("position", 0), row["id"]))):
                 row["position"] = index
 
+    renumber(seed.get("volumes", []), lambda row: None)
     renumber(seed["chapters"], lambda row: row.get("volumeId"))
     for chapter in seed["chapters"]:
         renumber(chapter.get("beats", []), lambda row: None)
     renumber(seed["timeNodes"], lambda row: row.get("parentId"))
+    renumber(seed.get("lines", []), lambda row: None)
     renumber(seed["nodes"], lambda row: (row["lineId"], row.get("parentId")))
     for node in seed["nodes"]:
         renumber(node.get("textRefs", []), lambda row: None)
+    renumber(seed.get("materials", []), lambda row: None)
+    renumber(seed.get("cardCategories", []), lambda row: row.get("kind"))
     package = where / "case.navelstar"
     create_package(package, seed)
     return package
@@ -91,7 +95,7 @@ def test_the_list_equals_the_registry_and_the_judges() -> None:
     assert sorted(adopt_judge.JUDGES) == sorted(adopt.ADOPT_KINDS)
     assert sorted(adopt_judge.OUTCOMES) == sorted(adopt.ADOPT_KINDS)
     assert set(LISTED) <= set(CASES["kinds"]), "名单里的类都得是前端认得的 69 类之一"
-    assert {adopt_undo.TOMBSTONE_UNDO_KINDS[kind] for kind in adopt_undo.TOMBSTONE_UNDO_KINDS} == set(adopt.ADOPT_KINDS)
+    assert {adopt_undo.UNDO_KINDS[kind] for kind in adopt_undo.UNDO_KINDS} == set(adopt.ADOPT_KINDS)
 
 
 @pytest.mark.parametrize("kind", sorted(json.loads((ROOT / "contracts" / "adopt-on-backend.json").read_text(encoding="utf-8"))["kinds"]))
@@ -102,6 +106,6 @@ def test_every_listed_kind_has_a_case_for_every_outcome_its_judge_writes(kind: s
     assert covered - {"ready", "drifted"}, f"{kind} 没有一条采纳不了的用例"
     assert covered == written, f"{kind}：判定函数写着 {sorted(written)}，合同里有用例的是 {sorted(covered)}"
     records = {case["apply"]["to"] for case in CASES["records"] if case["expect"] is not None}
-    assert any(adopt_undo.TOMBSTONE_UNDO_KINDS.get(to) == kind for to in records), f"{kind} 没有一条记录用例"
+    assert any(adopt_undo.UNDO_KINDS.get(to) == kind for to in records), f"{kind} 没有一条记录用例"
     undo = {case["expect"]["outcome"] for case in CASES["undo"] if case["item"]["kind"] == kind}
     assert undo == {"revertible", "modified"}, f"{kind} 的撤回用例要撤得回、撤不回各至少一条，现在是 {sorted(undo)}"

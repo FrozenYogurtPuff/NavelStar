@@ -29,6 +29,7 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import threading
@@ -41,7 +42,7 @@ from typing import Any, Literal
 
 from . import adopt_judge, adopt_record, adopt_undo
 from . import tombstone as tombstone_module
-from .storage import NotFoundError, PackageError, closed_after, load_work, open_package
+from .storage import NotFoundError, PackageError, closed_after, load_work, new_ulid, open_package
 
 _LOG = logging.getLogger(__name__)
 
@@ -120,6 +121,11 @@ def needs_author_why(kind: str | None, package: str | Path | None = None, item: 
 TARGET_NOUNS: dict[str, str] = {
     "chapter.remove": "这一章", "beat.remove": "这个节拍", "time.point.remove": "这个时间点", "plan.node.remove": "这个计划节点",
     "relation.remove": "这条关系", "card.remove": "这张概念卡", "plan.node.ref.remove": "这一段对应正文",
+    "time.point.add": "要落进的时间位置", "time.folder.add": "要落进的时间位置", "plan.node.add": "要落进的计划位置",
+    "plan.node.ref.add": "对应的计划节点或正文位置", "chapter.add": "要落进的卷或位置", "beat.add": "要落进的章或位置",
+    "volume.add": "要排在后面的那一卷", "story_line.add": "要排在后面的那条故事线", "relation.add": "要连起来的概念卡或分类字段",
+    "card.add": "关联的时间点或分类字段", "card_category.add": "要排在后面的那个分类", "material.add": "要排在后面的那份参考资料",
+    "note.add": "要放进的文件夹", "note.folder.add": "上级文件夹",
 }
 """判成「找不到」时那一句说的是什么（照卡上的叫法）。"""
 
@@ -249,6 +255,223 @@ def _concept_impact(package: str, work: Mapping[str, Any], apply: Mapping[str, A
     return {"relations": sum(1 for row in work.get("relations", []) if card_id in (row.get("aId"), row.get("bId")))}
 
 
+def _slot_after(ordered_ids: Sequence[str], after_id: str | None) -> int:
+    if after_id is None:
+        return 0
+    if after_id not in ordered_ids:
+        raise NotFoundError(f"after target not found: {after_id}")
+    return ordered_ids.index(after_id) + 1
+
+
+def _add_time_point(package: str, apply: Mapping[str, Any]) -> Receipt:
+    from .timeline import create_time_node
+    node_id = str(apply["id"]) if apply.get("id") else new_ulid()
+    parent_id = apply["parentId"]
+    with open_package(package) as conn:
+        if parent_id is None:
+            siblings = [str(row[0]) for row in conn.execute("SELECT id FROM time_node WHERE parent_id IS NULL ORDER BY position, id")]
+        else:
+            siblings = [str(row[0]) for row in conn.execute("SELECT id FROM time_node WHERE parent_id=? ORDER BY position, id", (parent_id,))]
+    position = _slot_after(siblings, apply["afterId"])
+    create_time_node(
+        package, node_id=node_id, kind="point", parent_id=parent_id, position=position,
+        title=str(apply["title"]), description=str(apply["description"]),
+    )
+    return {"createdId": node_id, "tombstoneId": None}
+
+
+def _add_time_folder(package: str, apply: Mapping[str, Any]) -> Receipt:
+    from .timeline import create_time_node
+    folder_id = str(apply["folderId"])
+    parent_id = apply["parentId"]
+    with open_package(package) as conn:
+        if parent_id is None:
+            siblings = [str(row[0]) for row in conn.execute("SELECT id FROM time_node WHERE parent_id IS NULL ORDER BY position, id")]
+        else:
+            siblings = [str(row[0]) for row in conn.execute("SELECT id FROM time_node WHERE parent_id=? ORDER BY position, id", (parent_id,))]
+    position = _slot_after(siblings, apply["afterId"])
+    create_time_node(
+        package, node_id=folder_id, kind="folder", parent_id=parent_id, position=position,
+        title=str(apply["title"]), description=str(apply["description"]),
+    )
+    return {"createdId": folder_id, "tombstoneId": None}
+
+
+def _add_plan_node(package: str, apply: Mapping[str, Any]) -> Receipt:
+    from .plan import create_plan_node
+    node_id = str(apply["id"])
+    line_id, parent_id = str(apply["lineId"]), apply["parentId"]
+    with open_package(package) as conn:
+        siblings = [
+            str(row[0])
+            for row in conn.execute(
+                "SELECT id FROM plan_node WHERE line_id=? AND parent_id IS ? ORDER BY position, id", (line_id, parent_id)
+            )
+        ]
+    position = _slot_after(siblings, apply["afterId"])
+    data: dict[str, Any] = {
+        "id": node_id, "lineId": line_id, "parentId": parent_id, "position": position,
+        "title": str(apply["title"]), "body": str(apply["body"]),
+    }
+    if "values" in apply:
+        data["fieldValues"] = dict(apply["values"])
+    create_plan_node(package, data)
+    return {"createdId": node_id, "tombstoneId": None}
+
+
+def _add_plan_node_ref(package: str, apply: Mapping[str, Any]) -> Receipt:
+    from .plan import create_text_ref
+    node_id, ref_id = str(apply["nodeId"]), str(apply["refId"])
+    with open_package(package) as conn:
+        position = int(conn.execute("SELECT COUNT(*) FROM text_ref WHERE node_id=?", (node_id,)).fetchone()[0])
+    span = apply["span"]
+    create_text_ref(package, node_id, {
+        "id": ref_id, "position": position,
+        "from": dict(span["from"]), "to": dict(span["to"]), "timePointId": apply["timePointId"],
+    })
+    return {"createdId": ref_id, "tombstoneId": None}
+
+
+def _add_chapter(package: str, apply: Mapping[str, Any]) -> Receipt:
+    from .manuscript import create_chapter
+    chapter_id = str(apply["chapterId"])
+    volume_id = apply["volumeId"]
+    with open_package(package) as conn:
+        siblings = [
+            str(row[0])
+            for row in conn.execute("SELECT id FROM chapter WHERE volume_id IS ? ORDER BY position, id", (volume_id,))
+        ]
+    position = _slot_after(siblings, apply["afterId"])
+    create_chapter(package, {
+        "id": chapter_id, "volumeId": volume_id, "position": position,
+        "title": str(apply["title"]), "text": str(apply["text"]), "outline": str(apply["outline"]),
+    })
+    return {"createdId": chapter_id, "tombstoneId": None}
+
+
+def _add_beat(package: str, apply: Mapping[str, Any]) -> Receipt:
+    from .manuscript import create_beat
+    beat_id, chapter_id = str(apply["beatId"]), str(apply["chapterId"])
+    with open_package(package) as conn:
+        siblings = [
+            str(row[0])
+            for row in conn.execute("SELECT id FROM beat WHERE chapter_id=? ORDER BY position, id", (chapter_id,))
+        ]
+    position = _slot_after(siblings, apply["afterId"])
+    r_start, r_end = apply["rangeStart"], apply["rangeEnd"]
+    rng = None if r_start is None or r_end is None else {"start": r_start, "end": r_end}
+    create_beat(package, chapter_id, {
+        "id": beat_id, "position": position, "title": str(apply["title"]),
+        "range": rng, "color": str(apply["color"]), "tailFollowing": bool(apply["tailFollowing"]),
+    })
+    return {"createdId": beat_id, "tombstoneId": None}
+
+
+def _add_volume(package: str, apply: Mapping[str, Any]) -> Receipt:
+    from .manuscript import create_volume
+    volume_id = str(apply["volumeId"])
+    with open_package(package) as conn:
+        siblings = [str(row[0]) for row in conn.execute("SELECT id FROM volume ORDER BY position, id")]
+    position = _slot_after(siblings, apply["afterId"])
+    create_volume(package, {
+        "id": volume_id, "position": position, "title": str(apply["title"]), "outline": str(apply["outline"]),
+    })
+    return {"createdId": volume_id, "tombstoneId": None}
+
+
+def _add_story_line(package: str, apply: Mapping[str, Any]) -> Receipt:
+    from .plan import create_story_line
+    line_id = str(apply["id"])
+    with open_package(package) as conn:
+        siblings = [str(row[0]) for row in conn.execute("SELECT id FROM story_line ORDER BY position, id")]
+    position = _slot_after(siblings, apply["afterId"])
+    data: dict[str, Any] = {
+        "id": line_id, "position": position, "title": str(apply["title"]), "color": str(apply["color"]),
+    }
+    if "description" in apply:
+        data["description"] = str(apply["description"])
+    if "fields" in apply:
+        data["fields"] = list(apply["fields"])
+    create_story_line(package, data)
+    return {"createdId": line_id, "tombstoneId": None}
+
+
+def _add_relation(package: str, apply: Mapping[str, Any]) -> Receipt:
+    from .cards import create_relation
+    rel_id = str(apply["id"])
+    data: dict[str, Any] = {
+        "id": rel_id, "aId": str(apply["aId"]), "bId": str(apply["bId"]),
+        "type": str(apply["type"]), "value": str(apply["value"]),
+        "directed": bool(apply["directed"]), "description": str(apply["description"]),
+    }
+    if "values" in apply:
+        data["fieldValues"] = dict(apply["values"])
+    create_relation(package, data)
+    return {"createdId": rel_id, "tombstoneId": None}
+
+
+def _add_card(package: str, apply: Mapping[str, Any]) -> Receipt:
+    from .cards import create_concept
+    card_id = str(apply["cardId"])
+    data: dict[str, Any] = {
+        "id": card_id, "title": str(apply["title"]), "type": str(apply["cardType"]),
+        "description": str(apply["description"]),
+        "existsFrom": apply["existsFrom"], "existsUntil": apply["existsUntil"],
+    }
+    if "values" in apply:
+        data["fieldValues"] = dict(apply["values"])
+    create_concept(package, data)
+    return {"createdId": card_id, "tombstoneId": None}
+
+
+def _add_card_category(package: str, apply: Mapping[str, Any]) -> Receipt:
+    from .card_categories import create_category
+    cat_id = str(apply["id"])
+    create_category(
+        package, str(apply["cardKind"]), str(apply["name"]),
+        template=str(apply["template"]), description=str(apply["description"]),
+        fields=list(apply["fields"]), category_id=cat_id, after_id=apply["afterId"],
+    )
+    return {"createdId": cat_id, "tombstoneId": None}
+
+
+def _add_material(package: str, apply: Mapping[str, Any]) -> Receipt:
+    from .materials import create_material
+    material_id = str(apply["materialId"])
+    with open_package(package) as conn:
+        siblings = [str(row[0]) for row in conn.execute("SELECT id FROM material ORDER BY position, id")]
+    position = _slot_after(siblings, apply["afterId"])
+    create_material(package, {
+        "id": material_id, "position": position, "title": str(apply["title"]),
+        "body": str(apply["body"]), "useWhen": str(apply["useWhen"]),
+    })
+    return {"createdId": material_id, "tombstoneId": None}
+
+
+def _add_writing_rule(package: str, apply: Mapping[str, Any]) -> Receipt:
+    from .writing_rules import create_writing_rule
+    rule_id = str(apply["ruleId"])
+    create_writing_rule(
+        package, str(apply["text"]), rule_id=rule_id,
+        source_change_item_id=str(apply["sourceItemId"]), scope=list(apply["scope"]),
+    )
+    return {"createdId": rule_id, "tombstoneId": None}
+
+
+def _add_note(package: str, apply: Mapping[str, Any]) -> Receipt:
+    from .notes import create_note
+    note_id = str(apply["noteId"])
+    create_note(package, {"id": note_id, "folderId": apply["folderId"], "body": str(apply["body"])})
+    return {"createdId": note_id, "tombstoneId": None}
+
+
+def _add_note_folder(package: str, apply: Mapping[str, Any]) -> Receipt:
+    from .notes import create_note_folder
+    folder_id = str(apply["folderId"])
+    create_note_folder(package, {"id": folder_id, "parentId": apply["parentId"], "title": str(apply["title"])})
+    return {"createdId": folder_id, "tombstoneId": None}
+
+
 ADOPT_KINDS: dict[str, AdoptKind] = {
     "chapter.remove": AdoptKind(_tombstoned(_delete_chapter), _chapter_impact),
     "beat.remove": AdoptKind(_tombstoned(_delete_beat)),
@@ -257,8 +480,23 @@ ADOPT_KINDS: dict[str, AdoptKind] = {
     "relation.remove": AdoptKind(_tombstoned(_delete_relation)),
     "card.remove": AdoptKind(_tombstoned(_delete_concept), _concept_impact),
     "plan.node.ref.remove": AdoptKind(_tombstoned(_delete_text_ref, "refId")),
+    "time.point.add": AdoptKind(_add_time_point),
+    "time.folder.add": AdoptKind(_add_time_folder),
+    "plan.node.add": AdoptKind(_add_plan_node),
+    "plan.node.ref.add": AdoptKind(_add_plan_node_ref),
+    "chapter.add": AdoptKind(_add_chapter),
+    "beat.add": AdoptKind(_add_beat),
+    "volume.add": AdoptKind(_add_volume),
+    "story_line.add": AdoptKind(_add_story_line),
+    "relation.add": AdoptKind(_add_relation),
+    "card.add": AdoptKind(_add_card),
+    "card_category.add": AdoptKind(_add_card_category),
+    "material.add": AdoptKind(_add_material),
+    "writing.rule.add": AdoptKind(_add_writing_rule),
+    "note.add": AdoptKind(_add_note),
+    "note.folder.add": AdoptKind(_add_note_folder),
 }
-"""已经搬到后端采纳的类（第 1 批：七类带墓碑的删除）。键 = `contracts/adopt-on-backend.json` 的 `kinds` = `adopt_judge.JUDGES` 的键。"""
+"""已经搬到后端采纳的类（第 1 批：七类带墓碑的删除；第 2 批：十五类新增）。键 = `contracts/adopt-on-backend.json` 的 `kinds` = `adopt_judge.JUDGES` 的键。"""
 
 
 # ---------------------------------------------------------------------------
@@ -423,22 +661,32 @@ def _locked(package: str, owner: str, item: Mapping[str, Any], work: Mapping[str
     return None
 
 
+def _blocked_drifted_why(kind: str, item: Mapping[str, Any] | None) -> str:
+    if kind == "card_category.add" and item is not None:
+        raw_target, raw_payload = item.get("target"), item.get("payload")
+        target: Mapping[str, Any] = raw_target if isinstance(raw_target, Mapping) else {}
+        payload: Mapping[str, Any] = raw_payload if isinstance(raw_payload, Mapping) else {}
+        word = "概念分类" if target.get("card_kind") == "concept" else "关系分类"
+        name = str(payload.get("name") or "")
+        return f"{word}里已经有叫「{name}」的了，同一类里分类名不能重；先把那一个改个名，再来采纳"
+    return "这一处已经和提议时的前提冲突，不能采纳"
+
+
 def _writes(verdict: Mapping[str, Any], seen: Mapping[str, Any] | None, by: By, kind: str) -> tuple[bool, str | None, str | None]:
     """判定 + 按下那一刻看到的 → 写不写（设计 2.2 那张表）。回（写不写，没写时的 code，那一句）。
 
     - 后端此刻判成 `ready`：写。
-    - `drifted`：作者按的那一路只在按下那一刻也是 `drifted` 时写（对着「原文已变」按的「覆盖应用」），按下那一刻是 `ready` 就回 `stale`。
-      AI 和替身**不写**，回 `needs_author`（`NEEDS_AUTHOR`）：作者 11-03 定 D-1：AI 和替身替作者采纳时，「原文已变」的一律不写，回给作者。
-      ~~AI 和替身照写（同现在替 AI 按的那只手，CONTROL 11-01 定第 5 条）~~：作者在提议之后改过的那几格，被 AI 一句「已采纳」悄悄盖掉了。
-      两条路都由这一道挡（`test_adopt.py` 的模块探针钉着），不在 `decide_proposals`、`auto_step` 各写一份。
-    - `ambiguous`：不写。作者在卡上选了第几处（`seen.occurrence` + `textHash`）照那一处写的那一支，跟正文两类一起在第 4 批接上——第 1 批的类
-      判不出 `ambiguous`。
+    - `drifted`：不带 `apply`（如 `card_category.add` 同类已有同名）一律拒绝（作者、AI、替身都不写）。带 `apply` 时作者按的那一路只在按下
+      那一刻也是 `drifted` 时写（对着「原文已变」按的「覆盖应用」），按下那一刻是 `ready` 就回 `stale`；AI 和替身不写，回 `needs_author`。
+    - `ambiguous`：不写。
     - 别的：不写，说为什么。
     """
     outcome = verdict["outcome"]
     if outcome == "ready":
         return True, None, None
     if outcome == "drifted":
+        if verdict.get("apply") is None:
+            return False, "conflict", "这一处已经和提议时的前提冲突，不能采纳"
         if by != "author":
             return False, "needs_author", NEEDS_AUTHOR
         seen_outcome = "ready" if seen is None else seen.get("outcome", "ready")
@@ -448,6 +696,108 @@ def _writes(verdict: Mapping[str, Any], seen: Mapping[str, Any] | None, by: By, 
     if outcome == "missing":
         return False, "target_missing", f"{TARGET_NOUNS.get(kind, '要动的那一处')}已经不在了"
     return False, "unrecognised", UNRECOGNISED
+
+
+_ORDERED_ADD_CREATED_KEY: dict[str, str] = {
+    "timePointAdd": "timeNodeId",
+    "timeFolderAdd": "folderId",
+    "planNodeAdd": "planNodeId",
+    "chapterAdd": "chapterId",
+    "materialAdd": "materialId",
+    "beatAdd": "beatId",
+    "storyLineAdd": "lineId",
+    "volumeAdd": "volumeId",
+    "cardCategoryAdd": "categoryId",
+}
+"""同锚点多条新增跳过前面已采纳卡（EXP-BATCH4 P5，同前端 `createdIdOf`）。"""
+
+
+def _earlier_created(package: str, thread_id: str, item_id: str) -> set[str]:
+    """这条对话里排在 `item_id` 前面、已采纳的有序新增卡各自建出来的实体 id。"""
+    out: set[str] = set()
+    with closed_after(_collab(package)) as conn:
+        rows = conn.execute(
+            "SELECT i.id, i.status, i.application_json "
+            "FROM change_item i JOIN change_set s ON s.id = i.set_id "
+            "WHERE s.thread_id = ? ORDER BY s.created_at, s.rowid, i.position",
+            (thread_id,),
+        ).fetchall()
+    for row in rows:
+        if str(row[0]) == item_id:
+            break
+        if row[1] != "adopted" or not row[2]:
+            continue
+        try:
+            app = json.loads(row[2])
+        except (TypeError, ValueError):
+            continue
+        if isinstance(app, Mapping):
+            key = _ORDERED_ADD_CREATED_KEY.get(str(app.get("kind")))
+            if key is not None and isinstance(app.get(key), str):
+                out.add(str(app[key]))
+    return out
+
+
+def _siblings_for_ordered_add(apply: Mapping[str, Any], work: Mapping[str, Any]) -> tuple[list[str], str | None] | None:
+    """九类有序新增各自的同组兄弟 id 列表（按 position 排）和自身 id（同前端 `insertOf` + `siblingIds`）。"""
+    to = str(apply.get("to"))
+    if to in ("timePointAdd", "timeFolderAdd"):
+        parent_id = apply.get("parentId")
+        rows = [n for n in work.get("timeNodes", []) if isinstance(n, Mapping) and n.get("parentId") == parent_id]
+        self_id = apply.get("id") if to == "timePointAdd" else apply.get("folderId")
+    elif to == "planNodeAdd":
+        line_id, parent_id = apply.get("lineId"), apply.get("parentId")
+        rows = [n for n in work.get("nodes", []) if isinstance(n, Mapping) and n.get("lineId") == line_id and n.get("parentId") == parent_id]
+        self_id = apply.get("id")
+    elif to == "chapterAdd":
+        vol_id = apply.get("volumeId")
+        rows = [c for c in work.get("chapters", []) if isinstance(c, Mapping) and c.get("volumeId") == vol_id]
+        self_id = apply.get("chapterId")
+    elif to == "materialAdd":
+        rows = [m for m in work.get("materials", []) if isinstance(m, Mapping)]
+        self_id = apply.get("materialId")
+    elif to == "beatAdd":
+        ch = next((c for c in work.get("chapters", []) if isinstance(c, Mapping) and c.get("id") == apply.get("chapterId")), None)
+        if ch is None:
+            return None
+        rows = [b for b in ch.get("beats", []) if isinstance(b, Mapping)]
+        self_id = apply.get("beatId")
+    elif to == "storyLineAdd":
+        rows = [line for line in work.get("lines", []) if isinstance(line, Mapping)]
+        self_id = apply.get("id")
+    elif to == "volumeAdd":
+        rows = [v for v in work.get("volumes", []) if isinstance(v, Mapping)]
+        self_id = apply.get("volumeId")
+    elif to == "cardCategoryAdd":
+        ck = apply.get("cardKind")
+        rows = [c for c in work.get("cardCategories", []) if isinstance(c, Mapping) and c.get("kind") == ck]
+        self_id = apply.get("id")
+    else:
+        return None
+    ordered = [str(r["id"]) for r in sorted(rows, key=lambda r: (int(r.get("position", 0)), str(r.get("id", ""))))]
+    return ordered, (str(self_id) if isinstance(self_id, str) else None)
+
+
+def _after_earlier_cards(package: str, thread_id: str, item_id: str, apply: Mapping[str, Any], work: Mapping[str, Any]) -> Mapping[str, Any]:
+    """同锚点多条新增按卡的先后落位（EXP-BATCH4 P5，同前端 `afterEarlierCards`）：只改写书那一笔的 `afterId`，采纳记录照旧记提议里的。"""
+    group = _siblings_for_ordered_add(apply, work)
+    if group is None:
+        return apply
+    earlier = _earlier_created(package, thread_id, item_id)
+    if not earlier:
+        return apply
+    siblings, self_id = group
+    after_id = apply.get("afterId")
+    if after_id is None:
+        at = -1
+    elif str(after_id) in siblings:
+        at = siblings.index(str(after_id))
+    else:
+        return apply
+    while at + 1 < len(siblings) and siblings[at + 1] in earlier and siblings[at + 1] != self_id:
+        at += 1
+    placed_after = None if at == -1 else siblings[at]
+    return apply if placed_after == after_id else {**apply, "afterId": placed_after}
 
 
 # ---------------------------------------------------------------------------
@@ -511,7 +861,8 @@ def adopt_items(
             verdict = adopt_judge.judge(item, work)
             writes, code, why = _writes(verdict, None if seen is None else seen.get(item_id), by, kind)
             if not writes:
-                one.code, one.why = code, why
+                one.code = code
+                one.why = _blocked_drifted_why(kind, item) if code == "conflict" else why
                 break
             apply = verdict["apply"]
             if not session_done:
@@ -524,13 +875,14 @@ def adopt_items(
                 one.code, one.why = "no_point", NO_POINT
                 break
             one.impact = spec.impact(package, work, apply)
+            placed = _after_earlier_cards(package, owner, item_id, apply, work)
             try:
-                receipt = spec.write(package, apply)
+                receipt = spec.write(package, placed)
             except (NotFoundError, PackageError, sqlite3.DatabaseError, OSError, ValueError) as exc:
                 _LOG.warning("adopt write failed: item=%s kind=%s reason=%s", item_id, kind, type(exc).__name__)
                 one.code, one.why = "write_failed", WRITE_FAILED
                 break
-            # 第 1 批的类都带墓碑、`before` / `after` 用不上；后面几批要「写之后那一份」时在这里读。
+            # 写书用跳过前面同锚点卡之后的 `placed`，采纳记录照旧记提议里的 `apply`（`change_set.update_status` 核 `afterId` 对提议）。
             application = adopt_record.application_of(apply, work, {}, receipt)
             try:
                 one.item = update_status(package, item_id, "adopted", application, require_pending=True)
@@ -625,43 +977,100 @@ UNDO_WRITE_FAILED = "写回作品那一步没成，书没动"
 
 @dataclass
 class _UndoPlan:
-    """撤回判得过：要写回的那一份墓碑、这一条。"""
+    """撤回判得过：要写回的那一份墓碑（删除类）或撤回动作（新增类）、这一条。"""
 
     item: dict[str, Any]
-    tombstone: dict[str, Any]
+    apply: dict[str, Any]
+    tombstone: dict[str, Any] | None = None
 
 
-def _plan_undo(package: str, item_id: str) -> _UndoPlan | tuple[str, str, dict[str, Any] | None, list[str]]:
-    """撤回这一条判不判得过（不写）：过了回 `_UndoPlan`，不过回（code, why, 这一条, 原因）。`undo_item` 真撤回、`undo_check` 只问，都走这一份
+def _execute_undo(package: str, plan: _UndoPlan) -> None:
+    """执行一次已判过的撤回：墓碑类还原墓碑，新增类执行不带墓碑的删除。"""
+    apply = plan.apply
+    to = str(apply["to"])
+    if to == "restoreRemoved":
+        assert plan.tombstone is not None
+        tombstone_module.restore_tombstone(package, plan.tombstone)
+        return
+    if to == "timePointRemove":
+        from .timeline import delete_time_node
+        delete_time_node(package, str(apply["id"]), tombstone=False)
+    elif to == "planNodeRemove":
+        from .plan import delete_plan_node
+        delete_plan_node(package, str(apply["id"]), tombstone=False)
+    elif to == "planNodeRefRemove":
+        from .plan import delete_text_ref
+        delete_text_ref(package, str(apply["refId"]), tombstone=False)
+    elif to == "chapterRemove":
+        from .manuscript import delete_chapter
+        delete_chapter(package, str(apply["id"]), tombstone=False)
+    elif to == "beatRemove":
+        from .manuscript import delete_beat
+        delete_beat(package, str(apply["id"]), tombstone=False)
+    elif to == "volumeRemove":
+        from .manuscript import delete_volume
+        delete_volume(package, str(apply["volumeId"]), tombstone=False)
+    elif to == "storyLineRemove":
+        from .plan import delete_story_line
+        delete_story_line(package, str(apply["id"]), tombstone=False)
+    elif to == "relationRemove":
+        from .cards import delete_card
+        delete_card(package, "relation", str(apply["id"]), tombstone=False)
+    elif to == "cardRemove":
+        from .cards import delete_card
+        delete_card(package, "concept", str(apply["cardId"]), tombstone=False)
+    elif to == "cardCategoryRemove":
+        from .card_categories import delete_category
+        delete_category(package, str(apply["id"]), tombstone=False)
+    elif to == "materialRemove":
+        from .materials import delete_material
+        delete_material(package, str(apply["materialId"]), tombstone=False)
+    elif to == "writingRuleRemove":
+        from .writing_rules import delete_writing_rule
+        delete_writing_rule(package, str(apply["ruleId"]), tombstone=False)
+    elif to == "noteRemove":
+        from .notes import delete_note
+        delete_note(package, str(apply["noteId"]), tombstone=False)
+    elif to == "noteFolderRemove":
+        from .notes import delete_note_folder
+        delete_note_folder(package, str(apply["folderId"]), tombstone=False)
+    else:
+        raise ValueError(f"unsupported backend undo apply: {to}")
+
+
+def _plan_undo(package: str, item_id: str) -> _UndoPlan | tuple[str, str, dict[str, Any] | None, list[str], str | None]:
+    """撤回这一条判不判得过（不写）：过了回 `_UndoPlan`，不过回（code, why, 这一条, 原因, 人话 plain）。`undo_item` 真撤回、`undo_check` 只问，都走这一份
     （单 35「协作对话管理」灰着「已无法撤回」要的那一句，跟真点下去回的那一句是同一句）。已删除那几轮里的提议照样能撤：这里按 id 读，不看删没删。"""
     from .change_set import get_item_in_thread
 
     found = get_item_in_thread(package, item_id)
     if found is None:
-        return "missing", MISSING, None, []
+        return "missing", MISSING, None, [], None
     item, owner = found
     if str(item["kind"]) not in ADOPT_KINDS:
-        return "not_on_backend", UNDO_NOT_ON_BACKEND, item, []
+        return "not_on_backend", UNDO_NOT_ON_BACKEND, item, [], None
     if item["status"] != "adopted":
-        return "not_adopted", UNDO_NOT_ADOPTED, item, []
+        return "not_adopted", UNDO_NOT_ADOPTED, item, [], None
     application = adopt_undo.parse_application(item)
     if application is None:
-        return "no_application", UNDO_NO_APPLICATION, item, []
+        return "no_application", UNDO_NO_APPLICATION, item, [], None
     work = load_work(package)
     locked = _locked(package, owner, item, work)
     if locked is not None:
-        return locked[0], locked[1], item, []
-    tombstone = tombstone_module.get(package, str(application.get("tombstoneId")))
+        return locked[0], locked[1], item, [], None
+    is_tombstone = str(application["kind"]) in adopt_undo.TOMBSTONE_UNDO_KINDS
+    tombstone = tombstone_module.get(package, str(application.get("tombstoneId"))) if is_tombstone else None
     with open_package(package) as conn:
-        verdict = adopt_undo.assess(item, conn, tombstone)
-    if verdict["outcome"] != "revertible" or tombstone is None:
-        return "modified", UNDO_MODIFIED, item, list(verdict["reasons"])
-    return _UndoPlan(item, tombstone)
+        verdict = adopt_undo.assess(item, conn, tombstone, work=work)
+    if verdict["outcome"] != "revertible" or verdict.get("apply") is None or (is_tombstone and tombstone is None):
+        plain = verdict.get("plain")
+        return "modified", plain or UNDO_MODIFIED, item, list(verdict["reasons"]), plain
+    return _UndoPlan(item=item, apply=dict(verdict["apply"]), tombstone=tombstone)
 
 
 def undo_check(package: str | Path, item_id: str) -> dict[str, Any]:
     """问一下这一条现在撤不撤得回（`GET /change-items/{id}/undo-check`，单 35），不写、不拿采纳锁。`canUndo`：true 撤得回；false 撤不回，`why` 是
-    那一句、`reasons` / `plain` 是哪几样变了（`tombstone.plain_reasons` 那一句人话）；`null` 是这一类不归后端撤回（`not_on_backend`），照卡上
+    那一句、`reasons` / `plain` 是哪几样变了（`tombstone.plain_reasons` 或新增撤回自带的那一句人话）；`null` 是这一类不归后端撤回（`not_on_backend`），照卡上
     原来那一路。"""
     # 这一条在哪一批（一趟一起采纳的，单子 order-batch-delete-be 第 4 条）：卡上认出自己在哪一批、要不要摆「撤回这一批」。不在哪一批是 null / 0。
     in_batch = batch_of_item(str(package), item_id)
@@ -669,12 +1078,13 @@ def undo_check(package: str | Path, item_id: str) -> dict[str, Any]:
     plan = _plan_undo(str(package), item_id)
     if isinstance(plan, _UndoPlan):
         return {"canUndo": True, "code": None, "why": None, "reasons": [], "plain": None, **batch}
-    code, why, item, reasons = plan
+    code, why, item, reasons, custom_plain = plan
     # 有原因就是 `adopt_undo.assess` 照这一条的墓碑核出来的：种类就是采纳记录的那一种（按种类挑那一句，单 COPYA A 段 1）。
     application = adopt_undo.parse_application(item) if item is not None and reasons else None
     kind = str(application["kind"]) if application is not None else ""
+    plain = custom_plain if custom_plain is not None else (tombstone_module.plain_reasons(kind, reasons) if reasons else None)
     return {"canUndo": None if code == "not_on_backend" else False, "code": code, "why": why, "reasons": reasons,
-            "plain": tombstone_module.plain_reasons(kind, reasons) if reasons else None, **batch}
+            "plain": plain, **batch}
 
 
 def undo_item(package: str | Path, item_id: str, *, still_open: Callable[[], bool] | None = None) -> UndoOutcome:
@@ -693,9 +1103,9 @@ def undo_item(package: str | Path, item_id: str, *, still_open: Callable[[], boo
             return refused(*gated, None)
         plan = _plan_undo(package, item_id)
         if not isinstance(plan, _UndoPlan):
-            code, why, refused_item, reasons = plan
+            code, why, refused_item, reasons, _ = plan
             return refused(code, why, refused_item, reasons)
-        item, tombstone = plan.item, plan.tombstone
+        item = plan.item
         _session_point(package)
         try:
             from .history import before_revert
@@ -704,7 +1114,7 @@ def undo_item(package: str | Path, item_id: str, *, still_open: Callable[[], boo
             _LOG.warning("before-revert point failed: item=%s reason=%s", item_id, type(exc).__name__)
             return refused("no_point", UNDO_NO_POINT, item)
         try:
-            tombstone_module.restore_tombstone(package, tombstone)
+            _execute_undo(package, plan)
         except tombstone_module.RestoreConflict as exc:
             return refused("modified", UNDO_MODIFIED, item, exc.reasons, point)
         except (NotFoundError, PackageError, sqlite3.DatabaseError, OSError, ValueError) as exc:
@@ -753,14 +1163,14 @@ def undo_batch(package: str | Path, batch_id: str, *, still_open: Callable[[], b
         for item_id in reversed(members):
             plan = _plan_undo(package, item_id)
             if not isinstance(plan, _UndoPlan):
-                code, why, item, reasons = plan
+                code, why, item, reasons, custom_plain = plan
                 if code == "not_adopted":
                     skipped.append(item_id)
                     continue
                 application = adopt_undo.parse_application(item) if item is not None and reasons else None
                 kind = str(application["kind"]) if application is not None else ""
-                stopped = {"itemId": item_id, "code": code, "why": why, "reasons": reasons,
-                           "plain": tombstone_module.plain_reasons(kind, reasons) if reasons else None}
+                plain = custom_plain if custom_plain is not None else (tombstone_module.plain_reasons(kind, reasons) if reasons else None)
+                stopped = {"itemId": item_id, "code": code, "why": why, "reasons": reasons, "plain": plain}
                 break
             if point is None:
                 _session_point(package)
@@ -772,7 +1182,7 @@ def undo_batch(package: str | Path, batch_id: str, *, still_open: Callable[[], b
                     stopped = {"itemId": item_id, "code": "no_point", "why": UNDO_NO_POINT, "reasons": [], "plain": None}
                     break
             try:
-                tombstone_module.restore_tombstone(package, plan.tombstone)
+                _execute_undo(package, plan)
             except tombstone_module.RestoreConflict as exc:
                 application = adopt_undo.parse_application(plan.item)
                 kind = str(application["kind"]) if application is not None else ""

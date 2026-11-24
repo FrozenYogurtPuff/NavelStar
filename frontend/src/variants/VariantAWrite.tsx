@@ -52,7 +52,6 @@ import {
   nodeLabel,
   noteTitle,
   planAfterIdOf,
-  planPositionAfter,
   refOrdinalAt,
   relationLabel,
   subtreeOf,
@@ -4961,84 +4960,6 @@ function ChangeListTab({
   };
 
   /**
-   * 计划树那一族的同一件事，同一条不变量（见上面 `slotFor` 那一整段）。
-   *
-   * 分成两个函数而不是一个带 `lineId?` 的：一层由**脉络 + 上级**两件事说定，脉络那一格
-   * 不是可选的。写成可选的话，漏给一次不会有任何东西报错，只会把别根脉络的顶层算进
-   * 同一组，槽号于是指到另一根脉络里去。
-   *
-   * 把它判成「落不下去」的那道门是 `planLandingExists`（`changeList.ts`），**不是**
-   * 时间轴那个 `landingExists`。
-   */
-  const planSlotFor = (
-    lineId: string,
-    parentId: string | null,
-    afterId: string | null,
-  ): number => {
-    const slot = planPositionAfter(planWork.nodes, lineId, parentId, afterId);
-    if (slot === null) {
-      throw new Error(
-        `落点已经不在了（脉络 ${lineId}、上级 ${parentId ?? "顶层"}、` +
-          `排在 ${afterId ?? "最前"} 后面）：` +
-          "判定那一层的 planLandingExists 本该先把这一条判成「目标已经找不到」。",
-      );
-    }
-    return slot;
-  };
-
-  /**
-   * 稿子那一族的同一件事，同一条不变量（见上面 `slotFor` 那一整段）。
-   *
-   * **章那一组严格按卷分**，所以换出来的是**卷内槽号**——`Chapter.position` 每卷从 0 重新
-   * 数，后端 `POST /chapters` 收的也是这一个。拿全书顺序去数，一本有两卷的书上这两个数不
-   * 一样，新章会落到本卷的另一个位置上，而且不报错。
-   *
-   * 把它判成「落不下去」的那道门是 `assessChapterAdd`（查卷在不在、`afterId` 在不在这一卷
-   * 那一组里），**不是**时间轴那个 `landingExists`。
-   */
-  const chapterSlotFor = (
-    volumeId: string | null,
-    afterId: string | null,
-  ): number => {
-    const slot = chapterPositionAfter(planWork.chapters, volumeId, afterId);
-    if (slot === null) {
-      throw new Error(
-        `落点已经不在了（卷 ${volumeId ?? "卷外"}、排在 ${afterId ?? "最前"} 后面）：` +
-          "判定那一层的 assessChapterAdd 本该先把这一条判成「目标已经找不到」。",
-      );
-    }
-    return slot;
-  };
-
-  /** 参考资料那一组：**全书一组**，按 `position` 排，没有分组这一维。同上那条不变量。 */
-  const materialSlotFor = (afterId: string | null): number => {
-    const slot = positionAfterByPosition(planWork.materials, afterId);
-    if (slot === null) {
-      throw new Error(
-        `落点已经不在了（排在 ${afterId ?? "最前"} 后面）：` +
-          "判定那一层的 assessMaterialAdd 本该先把这一条判成「目标已经找不到」。",
-      );
-    }
-    return slot;
-  };
-
-  /**
-   * 节拍那一组：**一组就是一章**，按 `position` 排。同上那条不变量；判成「落不下去」的那道门是
-   * `assessBeatAdd`（章不在、`afterId` 不在本章）。
-   */
-  const beatSlotFor = (chapterId: string, afterId: string | null): number => {
-    const beats = planWork.chapters.find((one) => one.id === chapterId)?.beats;
-    const slot = beats === undefined ? null : positionAfterByPosition(beats, afterId);
-    if (slot === null) {
-      throw new Error(
-        `落点已经不在了（章 ${chapterId}、排在 ${afterId ?? "最前"} 后面）：` +
-          "判定那一层的 assessBeatAdd 本该先把这一条判成「目标已经找不到」。",
-      );
-    }
-    return slot;
-  };
-
-  /**
    * payload 里的范围是**两个数**，写入口收的是**一个对象**（`BeatBody` / `BeatPatch` 的
    * `range: {start, end} | null`）。这一道转换只在这一层做，采纳与撤回共用。
    *
@@ -5287,9 +5208,9 @@ function ChangeListTab({
           session.updateTimeNode(apply.id, apply.patch, "rollback");
           return true;
         }
-        // 撤回「新增时刻」（~~采纳「删时刻」带墓碑~~：搬到后端了，见上）。
+        // ~~`timePointRemove`~~：第 1 批删时间点与第 2 批新增时间点/分组均已搬到后端，撤回也不经前端。
         if (apply.to === "timePointRemove") {
-          return session.deleteTimeNode(apply.id) ?? true;
+          return { why: "时间点删除与撤回由后端执行，这一层不写", wait: false };
         }
         // 落点二：从变更清单采纳 agent 提的那一笔。**和作者自己去点卡片上那颗
         // 「登场时间」是同一道门**（`ExistenceHost`）——两条路的后果一模一样，
@@ -5322,52 +5243,9 @@ function ChangeListTab({
             },
           );
         }
-        // 新建再补内容：`insertTimeNode` 同步给回新 id（`session.tsx`），所以标题和
-        // 描述能立刻写上去，不用等一轮往返。
-        //
-        // **id 递下去、不让它现铸**，同下面 `planNodeAdd` 那一段（理由写在那里）。
-        // 差别只有一处：时刻这条的 `apply.id` 可空，`null` 时 `insertTimeNode` 照旧
-        // 自己铸——所以往下写标题用的是 `created`，不是 `apply.id`。
-        if (apply.to === "timePointAdd") {
-          const created = session.insertTimeNode(
-            "point",
-            apply.parentId,
-            slotFor(apply.parentId, apply.afterId),
-            apply.id,
-          );
-          session.updateTimeNode(created, {
-            title: apply.title,
-            description: apply.description,
-          }, "rollback");
-          echo.created?.(created);
-          return true;
-        }
-
-        // 计划树那三条。
-        //
-        // **id 是判定层递下来的那个**（`apply.id`），不让 `insertPlanNode` 现铸一个：
-        // 同一轮里 agent 常常接着提「把刚才那个节点的正文改成…」，那一条指名道姓就是
-        // 提议里铸好的那个 ULID。这一层另铸一个，第二条提议会落到一个不存在的节点上，
-        // 而且是安静地落空——采纳链不报错，屏幕上只是少了一次改动。
-        if (apply.to === "planNodeAdd") {
-          // 字段值（C2 B 步）：提议带了就随建节点那一笔一起发（第 6 个参数，`POST /plan-nodes` 的 `fieldValues`）；没带就和从前一样。
-          const created = session.insertPlanNode(
-            apply.lineId,
-            apply.parentId,
-            planSlotFor(apply.lineId, apply.parentId, apply.afterId),
-            apply.id,
-            undefined,
-            apply.values,
-          );
-          session.updateNode(created, { title: apply.title, body: apply.body }, "rollback");
-          echo.created?.(created);
-          return true;
-        }
-        if (apply.to === "planNodeRemove") {
-          // **走 `deletePlanNode`，不自己发 DELETE。** 它先 `queue.flush()`：这棵子树上
-          // 可能还压着没发出去的标题 / 正文编辑，不先发就成了「先删后写」，那一笔回来
-          // 是 404——顺序不对，不是内容不对。撤回「新增节点」走它（~~采纳「删节点」带墓碑~~：搬到后端了）。
-          return session.deletePlanNode(apply.id) ?? true;
+        // ~~`timePointAdd` / `planNodeAdd` / `planNodeRemove`~~：第 1 批删与第 2 批新增均已搬到后端，采纳与撤回都不经前端。
+        if (apply.to === "timePointAdd" || apply.to === "planNodeAdd" || apply.to === "planNodeRemove") {
+          return { why: "这一类已由后端采纳与撤回，这一层不写", wait: false };
         }
         if (apply.to === "planNodeMove") {
           /*
@@ -5484,20 +5362,11 @@ function ChangeListTab({
           }
           return true;
         }
-        // 加进写作守则。**id 与来源都得给**：id 是后端提议那一刻铸好的（不给，服务端自己
-        // 铸一个，和记录里那个对不上，撤回就找不到那一条）；`sourceChangeItemId` 指回这条
-        // 变更条目，是「AI 提的这一条」和「作者自己写的那一条」唯一的分别。
+        // ~~`writingRuleAdd`~~：第 2 批新增已搬到后端。
         if (apply.to === "writingRuleAdd") {
-          session.insertWritingRule(apply.text, {
-            id: apply.ruleId,
-            sourceChangeItemId: apply.sourceItemId,
-            // 适用范围（作者 10-21 使用意见第 8 条）：照提议的建（全部是空的，请求体和从前一样）。
-            scope: apply.scope,
-          });
-          return true;
+          return { why: "新增写作守则由后端采纳，这一层不写", wait: false };
         }
-        // 撤回「加进写作守则」= 删掉它（§5.2）；F 单起采纳「写作守则删除」也走这一支。**不带墓碑**：守则没有墓碑那一套，撤回「写作守则
-        // 删除」照采纳记录建回来（下面 `writingRuleRestore`），不靠墓碑。
+        // 采纳「写作守则删除」（第 5 批，待搬）：保留前端写法；撤回「加进写作守则」已搬到后端。
         if (apply.to === "writingRuleRemove") {
           session.deleteWritingRule(apply.ruleId);
           return true;
@@ -5525,114 +5394,17 @@ function ChangeListTab({
           session.setWorkTitle(apply.title);
           return true;
         }
-        /*
-         * 稿子那一族的两条「新添」。**id 一律用后端提议那一刻铸好的那个**
-         * （`design.md §10`），这一层不重铸：另铸一个，后端采纳绑定当场 422；就算绕过去了，
-         * 撤回也按记录里那个 id 去删，删的是一条根本不存在的东西。
-         *
-         * **`afterId` → 槽号的换算只在这一层做一次**，而且各走各的入口：章按卷分组
-         * （`chapterSlotFor`），参考资料全书一组（`materialSlotFor`）。判定层与面板全程只认
-         * 「排在谁后面」。
-         */
-        if (apply.to === "chapterAdd") {
-          session.addChapter({
-            id: apply.chapterId,
-            volumeId: apply.volumeId,
-            position: chapterSlotFor(apply.volumeId, apply.afterId),
-            title: apply.title,
-            text: apply.text,
-            outline: apply.outline,
-          });
-          /*
-           * **不叫 `echo.created`**：id 不是这一层铸的，`applicationOf` 那一支也不看
-           * `receipt.createdId`（同 `writingRuleAdd`）。
-           *
-           * **也不把光标切过去**（§9.1 第 1 条）：作者可能正在别处写，采纳一条提议就把他
-           * 从正在写的地方拉走，正是那一条明写着不要的。`session.addChapter` 因此不叫
-           * `goToChapter`——那一下留在 `createChapter` 里，两条路分开就是为了这个。
-           */
-          return true;
+        // ~~`chapterAdd` / `materialAdd` / `cardAdd` / `cardRemove` / `chapterRemove`~~：第 1 批删与第 2 批新增均已搬到后端。
+        if (
+          apply.to === "chapterAdd" ||
+          apply.to === "materialAdd" ||
+          apply.to === "cardAdd" ||
+          apply.to === "cardRemove" ||
+          apply.to === "chapterRemove"
+        ) {
+          return { why: "这一类已由后端采纳与撤回，这一层不写", wait: false };
         }
-        if (apply.to === "materialAdd") {
-          session.insertMaterial({
-            id: apply.materialId,
-            position: materialSlotFor(apply.afterId),
-            title: apply.title,
-            useWhen: apply.useWhen,
-            body: apply.body,
-          });
-          return true;
-        }
-        /*
-         * 新建设定卡（第 16 类）。**id 同上面两条「新添」**：后端提议那一刻铸好的，
-         * 这一层不重铸。
-         *
-         * **没有 `afterId` → 槽号这一道**：设定卡没有作者可见的顺序（`Concept` 上没有
-         * `position`，`POST /concepts` 也不收），所以这一支和上面两条差的正是那一道。
-         *
-         * **在场区间那两头要第二笔**：`POST /concepts` 只收 id / 标题 / 分类 / 描述，
-         * 区间走 `PATCH /cards/concept/{id}/existence`。两头都没说（提议里一律是 `null`，
-         * 那是「不设限」这个真值）就不发那一笔——发一笔把 `null` 写成 `null` 是一次空写，
-         * 在写入链上它和一次真的收窄长得一模一样。
-         *
-         * **不走 `existenceGate`**，和采纳一条 `card.existence` 那一支正相反：那道门问的
-         * 是「收窄之后有几份版本落到区间外」，而这张卡是这一刻刚建出来的，一份版本都还
-         * 没有，那个数必然是 0。把一个永远答 0 的框摆给作者，是一次纯粹的打扰。
-         *
-         * **不切光标**（§9.1 第 1 条）：作者可能正在别处写，同 `chapterAdd` 那一支。
-         */
-        if (apply.to === "cardAdd") {
-          // 不套模板：后端记提议时已经套好了（spec「模板怎么套」最后一条），提议里的正文原样写。
-          // 字段值（C2）：提议带了最初那一份就随建卡那一笔一起发（`POST /concepts` 的 `fieldValues`）；没带就和从前一样。
-          session.insertConcept(
-            {
-              id: apply.cardId,
-              title: apply.title,
-              type: apply.cardType,
-              description: apply.description,
-              ...(apply.values === undefined ? {} : { fieldValues: apply.values }),
-            },
-            { template: false },
-          );
-          if (apply.existsFrom !== null || apply.existsUntil !== null) {
-            session.setCardExistence(apply.cardKind, apply.cardId, {
-              existsFrom: apply.existsFrom,
-              existsUntil: apply.existsUntil,
-            });
-          }
-          return true;
-        }
-        /*
-         * 撤回一条「新建设定卡」= 删掉它（§5.2）。**不带墓碑**，同 `writingRuleRemove` /
-         * `materialRemove`：撤回一条「新增」以后没有人会去复原它。
-         *
-         * **也没有确认框**：`deleteConcept` 会连带删掉两端里有它的关系卡，而撤回判定
-         * 那一层已经要求那份级联为空才给得出「撤回」那颗按钮（`assessUndo` 的 `cardAdd`
-         * 那一支）——走到这里，要删的就只有这一张卡。
-         */
-        if (apply.to === "cardRemove") {
-          session.deleteConcept(apply.cardId);
-          return true;
-        }
-        /*
-         * 删章（`ChangeApply.chapterRemove` 头上）。~~两条路，要不要墓碑就是分岔：面板只在采纳时给 `echo.tombstone`。**采纳一条「删章」**
-         * 带墓碑，并且弹删章影响确认框（`confirmDeleteChapter`）……作者按取消 → `deleteChapter` 回 `false`、一个 `DELETE` 都不发~~——
-         * 采纳那一条搬到了后端（采纳搬到后端第 1 批）：框照旧是那一个、那四个数照旧现算，挪到调后端之前问（`remote.gate`）。
-         *
-         * **撤回一条「新添一章」**（§5.2）：不带墓碑，**`ask` 写成恒 `true`**：撤回那条路已经问过作者
-         * 一次了（`ChangeListPanel` 的 `UNDO_CONFIRM`），那个框在这里只是第二次打扰——而且它要报的那几个数
-         * 在这一刻必然全是 0：撤回判定要求级联为空才给得出「撤回」那颗按钮。
-         *
-         * 两条都复用 `deleteChapter` 而不另写一条：级联对账那一套（`chapterCascadeMismatch`）只该有一份。
-         */
-        /*
-          ~~采纳一条「删章」那一支（带墓碑、弹删章影响框 `confirmDeleteChapter`）~~：搬到了后端（采纳搬到后端第 1 批）——框挪到调后端之前问
-          （`ChangeListPanel` 的 `remote.gate`，见下面 `remote` 那一格），删在后端做。剩下撤回「新添一章」这一支，不要墓碑，`ask` 恒 `true`（理由见上）。
-        */
-        if (apply.to === "chapterRemove") {
-          // ~~`await …; return true;`~~：章已经不在时它回的「没写」被扔掉了（fe-frozen 清点表）。
-          return await session.deleteChapter(apply.id, () => true);
-        }
+        // 采纳「参考资料删除」（第 5 批，待搬）：保留前端写法。
         if (apply.to === "materialRemove") {
           session.deleteMaterial(apply.materialId);
           return true;
@@ -5669,14 +5441,9 @@ function ChangeListTab({
           if (tailFollowing !== undefined) session.setBeatTailFollowing(apply.beatId, tailFollowing);
           return true;
         }
-        /*
-          时间轴分组（H 单）。新建同 `timePointAdd`（id 用提议铸的，建好再写名字和说明）；解散走作者在时间轴上点「解散」那一个写法；撤回
-          解散在原处把分组建回来、里面那几个放回去。
-        */
+        // ~~`timeFolderAdd`~~：第 2 批新增已搬到后端。
         if (apply.to === "timeFolderAdd") {
-          const created = session.insertTimeNode("folder", apply.parentId, slotFor(apply.parentId, apply.afterId), apply.folderId);
-          session.updateTimeNode(created, { title: apply.title, description: apply.description }, "rollback");
-          return true;
+          return { why: "新增时间分组由后端采纳，这一层不写", wait: false };
         }
         if (apply.to === "timeFolderDissolve") {
           session.dissolveFolder(apply.folderId);
@@ -5694,15 +5461,9 @@ function ChangeListTab({
             }) ?? true
           );
         }
-        /*
-         * 笔记那 8 类（G 单）。走作者在浮窗侧栏里用的那几个写法（`session` 的笔记那一片：乐观改本地、写入队列、失败回滚），不另发请求。
-         * 新建两类的 id 用后端提议那一刻铸的（理由同 `materialAdd`）。都不切到笔记那里去：作者可能正在别处写（§9.1 第 1 条）。
-         *
-         * 会话那几个写法自己有闸（笔记 / 文件夹不在了、挪进自己底下就一笔不写），判定那一层已经先拦过；走到这里那几道闸不会落下。
-         */
+        // ~~`noteAdd`~~：第 2 批新增已搬到后端；`noteFolderAdd` 仍留给第 5 批「删除笔记文件夹」的撤回用。
         if (apply.to === "noteAdd") {
-          session.insertNote(apply.folderId, { id: apply.noteId, body: apply.body });
-          return true;
+          return { why: "新增笔记由后端采纳，这一层不写", wait: false };
         }
         if (apply.to === "noteRestore") {
           session.insertNote(apply.folderId, {
@@ -5726,6 +5487,7 @@ function ChangeListTab({
           session.deleteNote(apply.noteId);
           return true;
         }
+        // 撤回「删除笔记文件夹」（第 5 批，待搬）仍走这一支；采纳「新增笔记文件夹」已搬到后端。
         if (apply.to === "noteFolderAdd") {
           session.insertNoteFolder(apply.parentId, apply.title, apply.folderId);
           return true;
@@ -5742,33 +5504,12 @@ function ChangeListTab({
           session.deleteNoteFolder(apply.folderId);
           return true;
         }
-        /*
-         * 节拍那两类（S4）。**id 用后端铸好的那个**（理由同上面两条「新添」）；**槽号按本章那一组
-         * 换**（`beatSlotFor`）；**范围转成对象**（`beatRangeOf`）。三件事都只在这一层做一次。
-         *
-         * `insertBeat` 不替作者交棒、`setBeatRange` 走单个节拍那一条写——理由各写在
-         * `session.tsx` 那两个实现头上。都不切光标：作者可能正在别处写（§9.1 第 1 条的同一个
-         * 道理）。
-         */
-        if (apply.to === "beatAdd") {
-          return (
-            session.insertBeat({
-              chapterId: apply.chapterId,
-              id: apply.beatId,
-              position: beatSlotFor(apply.chapterId, apply.afterId),
-              title: apply.title,
-              range: beatRangeOf(apply.rangeStart, apply.rangeEnd),
-              color: apply.color,
-              tailFollowing: apply.tailFollowing,
-            }) ?? true
-          );
+        // ~~`beatAdd` / `beatRemove`~~：第 1 批删与第 2 批新增均已搬到后端。
+        if (apply.to === "beatAdd" || apply.to === "beatRemove") {
+          return { why: "节拍新增与删除由后端采纳与撤回，这一层不写", wait: false };
         }
         if (apply.to === "beatRange") {
           return session.setBeatRange(apply.beatId, beatRangeOf(apply.rangeStart, apply.rangeEnd)) ?? true;
-        }
-        // 删节拍：撤回「新添节拍」= 删掉它，不带墓碑（~~采纳一条「删节拍」带墓碑（S6）~~：搬到了后端）。没有确认框：删节拍不连带删别的。
-        if (apply.to === "beatRemove") {
-          return session.deleteBeat(apply.id) ?? true;
         }
         /*
          * 挪动那两类（S5），采纳与撤回同一条路。**整组的新顺序在这一层从当前作品现拼**
@@ -5843,19 +5584,9 @@ function ChangeListTab({
         if (apply.to === "volumeOutline") {
           return session.setOutlineText("volume", apply.volumeId, apply.outline, "rollback") ?? true;
         }
+        // ~~`storyLineAdd`~~：第 2 批新增已搬到后端。
         if (apply.to === "storyLineAdd") {
-          const position = positionAfterByPosition(planWork.lines, apply.afterId);
-          if (position === null) return false;
-          // 作用描述、节点模板（C2 B 步）：提议里写好的、套好的（字段连 id 原样），随建线那一笔一起发；老提议没有就是空的。
-          session.addStoryLine({
-            id: apply.id,
-            position,
-            title: apply.title,
-            color: apply.color,
-            ...(apply.description === undefined ? {} : { description: apply.description }),
-            ...(apply.fields === undefined ? {} : { fields: apply.fields }),
-          });
-          return true;
+          return { why: "新增故事线由后端采纳，这一层不写", wait: false };
         }
         if (apply.to === "storyLineRestore") {
           // 撤回「故事线删除」照原样建回来，连作用描述、节点模板（C2 B 步起的记录才有这两格）。
@@ -5924,11 +5655,9 @@ function ChangeListTab({
         if (apply.to === "storyLineRemove") {
           return await session.deleteStoryLine(apply.id, () => true);
         }
+        // ~~`volumeAdd`~~：第 2 批新增已搬到后端。
         if (apply.to === "volumeAdd") {
-          const position = positionAfterByPosition(planWork.volumes, apply.afterId);
-          if (position === null) return false;
-          session.addVolume({ id: apply.volumeId, position, title: apply.title, outline: apply.outline });
-          return true;
+          return { why: "新增卷由后端采纳，这一层不写", wait: false };
         }
         if (apply.to === "volumeRestore") {
           session.addVolume({
@@ -5957,14 +5686,12 @@ function ChangeListTab({
          * 左栏分类那一段改走的那几条（规格 §6.7）。「排在谁后面」拼成这一类整份先后在这一层做一次（`categoryOrderWith` / `orderAfter`），会话那一层
          * 只认整份先后（`PUT /card-categories/order` 要这一类全部分类，同 `relocateChapter` 的分工）。落点那一条已经不在（判定之后刚被删）回 `false`。
          */
-        if (apply.to === "cardCategoryAdd" || apply.to === "cardCategoryRestore") {
-          // 新建一个分类，照提议里铸好的 id（撤回删分类时是原来那个 id），连描述、正文模板、字段表（字段连 id 原样）一起建，建好排到该在的那一格。
-          const order = categoryOrderWith(
-            planWork.cardCategories,
-            apply.cardKind,
-            apply.id,
-            apply.to === "cardCategoryAdd" ? { afterId: apply.afterId } : { position: apply.position },
-          );
+        // ~~`cardCategoryAdd`~~：第 2 批新增已搬到后端；`cardCategoryRestore` 仍留给第 5 批「删分类」的撤回用。
+        if (apply.to === "cardCategoryAdd") {
+          return { why: "新增分类由后端采纳，这一层不写", wait: false };
+        }
+        if (apply.to === "cardCategoryRestore") {
+          const order = categoryOrderWith(planWork.cardCategories, apply.cardKind, apply.id, { position: apply.position });
           if (order === null) return false;
           return (
             session.createCardCategory(apply.cardKind, apply.name, apply.template, {
@@ -6039,58 +5766,9 @@ function ChangeListTab({
           return true;
         }
 
-        // 关系那两条。
-        if (apply.to === "relationAdd") {
-          // id 的理由同 `planNodeAdd`。描述走 `writeCardText` 而不是 `updateRelation`：
-          // 关系卡的描述是**分时刻**的那一份（`session.tsx` 的写入分工），`at` 给 `null`
-          // 就是写初始那一份——一条刚建出来的关系还没有任何一刻的分叉。
-          /*
-            字段值（C2 B 步，`propose_relation` 的 add 带 `fields`）：最初那一份随建关系那一笔一起发（`POST /relations` 的 `fieldValues`）——后端
-            按**这一笔里的分类**校验字段值，所以带值的那一种分类、线上的字、方向也在建的那一笔里一起给（`insertRelation` 第 4 个参数）。不带值的
-            照旧：先建一条空的，再 `updateRelation`。
-          */
-          if (apply.values !== undefined) {
-            const created = session.insertRelation(apply.aId, apply.bId, apply.id, {
-              type: apply.type,
-              value: apply.value,
-              directed: apply.directed,
-              fieldValues: apply.values,
-            });
-            session.writeCardText("relation", created, null, apply.description, "rollback");
-            echo.created?.(created);
-            return true;
-          }
-          const created = session.insertRelation(apply.aId, apply.bId, apply.id);
-          // 作者 10-06：`type` 是分类（可空）、`value` 是线上的字，两格都写（空也写）。~~值空着就不带这一格~~：那是夹具阶段老后端不认这个键时的权宜。
-          session.updateRelation(created, {
-            type: apply.type,
-            value: apply.value,
-            directed: apply.directed,
-          });
-          session.writeCardText("relation", created, null, apply.description, "rollback");
-          echo.created?.(created);
-          return true;
-        }
-        // 撤回「新建关系」（~~采纳「删关系」带墓碑~~：搬到了后端）。
-        if (apply.to === "relationRemove") {
-          session.deleteRelation(apply.id);
-          return true;
-        }
-
-        /*
-          对应正文那三条（作者 10-05）。走会话的 `addTextRef` / `updateTextRef` / `removeTextRef`——作者自己在节点详情里
-          编辑走的那一条（单子口径 4），不另写一个写入口。
-
-          加：id 是提议铸好的那一个（理由同 `planNodeAdd`：同一轮里后一条提议指名道姓改的就是它），对应时间照提议挂上。
-          `addTextRef` 节点不在手上时一笔不写、照样回 id——判定层先判过节点在不在，这里再拦一道，不在就交回「没写」，
-          不让面板拿链上别人的落定当这一条写成了（fe-frozen）。
-        */
-        if (apply.to === "planNodeRefAdd") {
-          if (!planWork.nodes.some((node) => node.id === apply.nodeId)) {
-            return { why: "这条计划节点已经不在了", wait: false };
-          }
-          session.addTextRef(apply.nodeId, apply.span, { id: apply.refId, timePointId: apply.timePointId });
-          return true;
+        // ~~`relationAdd` / `relationRemove` / `planNodeRefAdd`~~：第 1 批删与第 2 批新增均已搬到后端。
+        if (apply.to === "relationAdd" || apply.to === "relationRemove" || apply.to === "planNodeRefAdd") {
+          return { why: "这一类已由后端采纳与撤回，这一层不写", wait: false };
         }
         if (apply.to === "planNodeRefUpdate") {
           const holder = planWork.nodes.find((node) => node.id === apply.nodeId);
@@ -6105,8 +5783,8 @@ function ChangeListTab({
           });
           return true;
         }
-        // 删：撤回一条「加对应正文」，不要墓碑（~~采纳「删对应正文」那一笔面板给了 `echo.tombstone`，要墓碑~~：搬到了后端）。
-        return session.removeTextRef(apply.nodeId, apply.refId) ?? true;
+        // ~~`planNodeRefRemove`~~：第 1 批删与第 2 批新增均已搬到后端，撤回也不经前端。
+        return { why: "对应正文删除与撤回由后端执行，这一层不写", wait: false };
       }}
       // 推出去并且等落定（`writeQueue.settle`）。写入链只有一条，上面那几条路分别压在章正文、计划树、卡片几个槽里，
       // 一次全发、一起等。~~`flushWork={() => session.flushCardWrites()}` 只发不等~~：面板从前靠看 `saveStatus` 的

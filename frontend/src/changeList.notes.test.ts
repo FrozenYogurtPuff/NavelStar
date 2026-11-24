@@ -294,11 +294,9 @@ function adopted(kind: string, application: Application): ChangeItemView {
 
 describe("笔记那 8 类 · 采纳记录", () => {
   const cases: [string, ChangeApply][] = [
-    ["noteAdd", { to: "noteAdd", noteId: "n9", folderId: "f1", body: "南市火情" }],
     ["noteEdit", { to: "noteEdit", noteId: "n2", body: "火班名单\n甲班：沈砚" }],
     ["noteMove", { to: "noteMove", noteId: "n1", folderId: null }],
     ["noteRemove", { to: "noteRemove", noteId: "n1" }],
-    ["noteFolderAdd", { to: "noteFolderAdd", folderId: "f9", title: "人物小传", parentId: null }],
     ["noteFolderRename", { to: "noteFolderRename", folderId: "f1", title: "旧稿（废）" }],
     ["noteFolderMove", { to: "noteFolderMove", folderId: "f2", parentId: "f3" }],
     ["noteFolderRemove", { to: "noteFolderRemove", folderId: "f3" }],
@@ -308,6 +306,18 @@ describe("笔记那 8 类 · 采纳记录", () => {
     const one = recordOf(apply);
     expect(Object.keys(one).sort()).toEqual([...applicationContract.kinds[kind].fields].sort());
     expect(parseApplication(JSON.parse(JSON.stringify(one)))).toEqual(one);
+  });
+
+  it("noteAdd / noteFolderAdd：记录由后端拼（键集合照合同、读得回来，前端不再拼）", () => {
+    expect(applicationOf({ to: "noteAdd", noteId: "n9", folderId: "f1", body: "南市火情" }, undoWork(), undoWork(), RECEIPT)).toBeNull();
+    expect(applicationOf({ to: "noteFolderAdd", folderId: "f9", title: "人物小传", parentId: null }, undoWork(), undoWork(), RECEIPT)).toBeNull();
+    for (const one of [
+      { kind: "noteAdd", noteId: "n9", folderId: "f1", body: "南市火情" } as Application,
+      { kind: "noteFolderAdd", folderId: "f9", title: "人物小传", parentId: null } as Application,
+    ]) {
+      expect(Object.keys(one).sort()).toEqual([...applicationContract.kinds[one.kind].fields].sort());
+      expect(parseApplication(JSON.parse(JSON.stringify(one)))).toEqual(one);
+    }
   });
 
   it("读不懂的形状读成 `null`（撤回那一格就说「已经修改，无法撤回」，不猜）", () => {
@@ -393,13 +403,14 @@ describe("笔记那 8 类 · 撤回", () => {
   });
 
   it("撤回新建笔记 = 删掉它；作者接手改过一个字就撤不回", () => {
+    const noteAdded = adopted("note.add", { kind: "noteAdd", noteId: "n9", folderId: "f1", body: "南市火情" });
     const added = [note("n9", "南市火情", "f1"), ...NOTES];
-    expect(undo("note.add", { to: "noteAdd", noteId: "n9", folderId: "f1", body: "南市火情" }, undoWork(added))).toEqual({
+    expect(assessUndo(noteAdded, undoWork(added))).toEqual({
       outcome: "revertible",
       apply: { to: "noteRemove", noteId: "n9" },
     });
     const touched = [note("n9", "南市火情！", "f1"), ...NOTES];
-    expect(undo("note.add", { to: "noteAdd", noteId: "n9", folderId: "f1", body: "南市火情" }, undoWork(touched)).outcome).toBe("modified");
+    expect(assessUndo(noteAdded, undoWork(touched)).outcome).toBe("modified");
   });
 
   it("撤回改正文 / 挪笔记：现在还是写进去的那一份才撤；原来那个文件夹没了说为什么", () => {
@@ -423,13 +434,13 @@ describe("笔记那 8 类 · 撤回", () => {
 
   it("撤回新建文件夹：只删空的（删文件夹连里面的一起删，不能顺手删掉作者后来放进去的）", () => {
     const folders = [...FOLDERS, folder("f9", "人物小传", null)];
-    const apply: ChangeApply = { to: "noteFolderAdd", folderId: "f9", title: "人物小传", parentId: null };
-    expect(undo("note.folder.add", apply, undoWork(NOTES, folders))).toEqual({
+    const folderAdded = adopted("note.folder.add", { kind: "noteFolderAdd", folderId: "f9", title: "人物小传", parentId: null });
+    expect(assessUndo(folderAdded, undoWork(NOTES, folders))).toEqual({
       outcome: "revertible",
       apply: { to: "noteFolderRemove", folderId: "f9" },
     });
     const filled = [...NOTES, note("n8", "沈砚", "f9")];
-    expect(undo("note.folder.add", apply, undoWork(filled, folders))).toEqual({ outcome: "modified", why: NOTE_FOLDER_ADD_NOT_EMPTY(1, 0) });
+    expect(assessUndo(folderAdded, undoWork(filled, folders))).toEqual({ outcome: "modified", why: NOTE_FOLDER_ADD_NOT_EMPTY(1, 0) });
   });
 
   it("撤回文件夹改名 / 挪 / 删：同 id、同名字、同上级建回来；挪回去会套圈就说出来", () => {

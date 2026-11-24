@@ -987,6 +987,18 @@ def _insert_seed(conn: sqlite3.Connection, seed: dict[str, Any]) -> None:
             "INSERT INTO note(id,body,created_at,updated_at,folder_id) VALUES(?,?,?,?,?)",
             (item["id"], item.get("body", ""), item["createdAt"], item["updatedAt"], item.get("folderId")),
         )
+    if _has_table(conn, "writing_rule"):
+        rule_columns = _columns(conn, "writing_rule")
+        for item in seed.get("writingRules", []):
+            _insert_present(conn, "writing_rule", rule_columns, {
+                "id": item["id"],
+                "text": item["text"],
+                "enabled": int(bool(item.get("enabled", True))),
+                "created_at": item["createdAt"],
+                "updated_at": item["updatedAt"],
+                "source_change_item_id": item.get("sourceChangeItemId"),
+                "scope": json.dumps(item.get("scope", []), ensure_ascii=False),
+            })
 
 
 def _has_table(conn: sqlite3.Connection, name: str) -> bool:

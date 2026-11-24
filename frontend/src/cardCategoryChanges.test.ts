@@ -372,14 +372,17 @@ const verdictApply = (item: ChangeItemView): ChangeApply => {
 };
 
 describe("设定卡分类 · 采纳记录", () => {
-  it("新建：五格原样从提议来（id 是提议里铸好的那个）", () => {
-    expect(recorded(verdictApply(addCategoryItem()))).toEqual({
+  it("新建：记录由后端拼（键集合逐字等于合同、读得回来，前端不再拼）", () => {
+    expect(applicationOf(verdictApply(addCategoryItem()), categoryUndoWork(), categoryUndoWork(), NO_RECEIPT)).toBeNull();
+    const record: Application = {
       kind: "cardCategoryAdd",
       categoryId: NEW_CATEGORY_ID,
       cardKind: "concept",
       afterId: "cat-person",
       name: "法器",
-    });
+    };
+    expect(Object.keys(record).sort()).toEqual([...applications.kinds[record.kind].fields].sort());
+    expect(parseApplication(JSON.parse(JSON.stringify(record)))).toEqual(record);
   });
 
   it("改名：前是按下采纳那一刻的名字，后是提议那一个", () => {

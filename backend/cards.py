@@ -129,6 +129,7 @@ def create_concept(package_path: str | Path, data: dict[str, Any]) -> dict[str, 
     _require_ulid(card_id)
     card_type = data.get("type", "")
     card_categories.require_card_type(card_type)
+    existence = {key: data[key] for key in ("existsFrom", "existsUntil") if key in data and data[key] is not None}
     with _write_package(package_path) as conn:
         _ensure_unique_id(conn, card_id)
         conn.execute(
@@ -137,6 +138,8 @@ def create_concept(package_path: str | Path, data: dict[str, Any]) -> dict[str, 
         )
         card_categories.ensure(conn, "concept", card_type)
         _write_field_values(conn, "concept", card_id, card_type, None, data.get("fieldValues") or {}, [])
+        if existence:
+            _set_card_existence_conn(conn, "concept", card_id, existence)
         revision = _bump_revision(conn)
     return {"revision": revision}
 
@@ -385,6 +388,40 @@ def delete_card_snapshot(
     return tombstone_more.attach(package_path, {"revision": revision}, "cardVersionClear", target, payload)
 
 
+def _set_card_existence_conn(
+    conn: sqlite3.Connection,
+    kind: CardKind,
+    card_id: str,
+    changes: dict[str, Any],
+) -> None:
+    """在给定的写事务里写一张卡的在场区间（不提交、不 bump）。`create_concept` 采纳建卡带登场 / 退场时与 `set_card_existence` 共用。"""
+    present = [key for key in ("existsFrom", "existsUntil") if key in changes]
+    if not present:
+        raise CardConstraintError("card existence update is empty")
+    _require_card(conn, kind, card_id)
+    row = conn.execute(
+        f"SELECT exists_from,exists_until FROM {_table(kind)} WHERE id=?", (card_id,)
+    ).fetchone()
+    assert row is not None
+    exists_from = changes.get("existsFrom", row["exists_from"])
+    exists_until = changes.get("existsUntil", row["exists_until"])
+    for point_id in (exists_from, exists_until):
+        if point_id is not None:
+            _require_time_point(conn, point_id)
+    if (
+        exists_from is not None
+        and exists_until is not None
+        and _point_rank(conn, exists_from) > _point_rank(conn, exists_until)
+    ):
+        raise CardConstraintError("card existence start must not follow its end")
+    assignments = ["exists_from=?" if key == "existsFrom" else "exists_until=?" for key in present]
+    values = [changes[key] for key in present]
+    conn.execute(
+        f"UPDATE {_table(kind)} SET {', '.join(assignments)} WHERE id=?",
+        (*values, card_id),
+    )
+
+
 def set_card_existence(
     package_path: str | Path,
     kind: CardKind,
@@ -395,28 +432,7 @@ def set_card_existence(
     if not present:
         raise CardConstraintError("card existence update is empty")
     with _write_package(package_path) as conn:
-        _require_card(conn, kind, card_id)
-        row = conn.execute(
-            f"SELECT exists_from,exists_until FROM {_table(kind)} WHERE id=?", (card_id,)
-        ).fetchone()
-        assert row is not None
-        exists_from = changes.get("existsFrom", row["exists_from"])
-        exists_until = changes.get("existsUntil", row["exists_until"])
-        for point_id in (exists_from, exists_until):
-            if point_id is not None:
-                _require_time_point(conn, point_id)
-        if (
-            exists_from is not None
-            and exists_until is not None
-            and _point_rank(conn, exists_from) > _point_rank(conn, exists_until)
-        ):
-            raise CardConstraintError("card existence start must not follow its end")
-        assignments = ["exists_from=?" if key == "existsFrom" else "exists_until=?" for key in present]
-        values = [changes[key] for key in present]
-        conn.execute(
-            f"UPDATE {_table(kind)} SET {', '.join(assignments)} WHERE id=?",
-            (*values, card_id),
-        )
+        _set_card_existence_conn(conn, kind, card_id, changes)
         revision = _bump_revision(conn)
     return {"revision": revision}
 

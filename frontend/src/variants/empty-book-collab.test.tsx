@@ -126,6 +126,7 @@ function stubBackend(options: { proposeChapterOnFirst?: boolean; live?: boolean 
   const saved: Record<string, Record<string, unknown>[]> = {};
   const sets: ChangeSetView[] = [];
   const items: ChangeItemView[] = [];
+  let remoteBook: Work | undefined;
   const json = (value: unknown, status = 200) =>
     new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
 
@@ -136,6 +137,7 @@ function stubBackend(options: { proposeChapterOnFirst?: boolean; live?: boolean 
       const method = (init?.method ?? "GET").toUpperCase();
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
       const path = new URL(url, "http://localhost").pathname;
+      if (method === "GET" && path === "/api/work" && remoteBook !== undefined) return json(remoteBook);
       if (path === "/api/agent/chat") {
         // 探模型那一下（`probeModel`）不带请求体：照真后端回 400，那一侧当「配好了」。
         if (raw === null) return json({ detail: "request body must be non-empty JSON" }, 400);
@@ -210,6 +212,47 @@ function stubBackend(options: { proposeChapterOnFirst?: boolean; live?: boolean 
         return json(asked === null ? sets : sets.filter((one) => one.threadId === asked));
       }
       if (path === "/api/change-items" && method === "GET") return json(items);
+      if (path === "/api/change-items/adopt" && method === "POST") {
+        const body = JSON.parse(raw ?? "{}") as { itemIds?: string[] };
+        writes.push({ method, url, body });
+        const [itemId] = body.itemIds ?? [];
+        const target = items.find((one) => one.id === itemId);
+        if (target !== undefined) {
+          target.status = "adopted";
+          target.application = {
+            kind: "chapterAdd",
+            chapterId: NEW_CHAPTER_ID,
+            volumeId: null,
+            afterId: null,
+            title: "夜巡",
+            text: "他推开门，海风把桌上的纸吹得翻了个身。",
+            outline: "写他第一次巡夜",
+          } as never;
+        }
+        remoteBook = {
+          ...emptyBook(),
+          chapters: [
+            {
+              id: NEW_CHAPTER_ID,
+              volumeId: null,
+              position: 0,
+              title: "夜巡",
+              text: "他推开门，海风把桌上的纸吹得翻了个身。",
+              wordCount: 19,
+              version: 1,
+              outline: "写他第一次巡夜",
+              beats: [],
+              timePointId: null,
+            },
+          ],
+        };
+        return json({
+          results: [{ itemId, outcome: "adopted", code: null, why: null, item: target ?? null }],
+          stoppedAt: null,
+          revision: writes.length,
+          historyVersionId: "h1",
+        });
+      }
       if (path.startsWith("/api/change-items/") && method === "PATCH") {
         const target = items.find((one) => path.includes(one.id));
         const patch = JSON.parse(raw ?? "{}") as Record<string, unknown>;
@@ -485,10 +528,11 @@ describe("空书 · 采纳 AI 提的第一章", () => {
     const box = screen.getByRole("textbox", { name: BOX });
     fireEvent.click(apply);
 
-    // 写进作品：`POST /chapters`，id 是 AI 提议那一刻铸好的那个。
+    // 写进作品：交由后端 `POST /change-items/adopt`，页面接书落出 AI 提议那一刻铸好的 id。
     await waitFor(() =>
-      expect(backend.writes.some((one) => one.method === "POST" && one.url.endsWith("/chapters"))).toBe(true),
+      expect(backend.writes.some((one) => one.method === "POST" && one.url.endsWith("/change-items/adopt"))).toBe(true),
     );
+    expect(backend.writes.some((one) => one.method === "POST" && one.url.endsWith("/chapters"))).toBe(false);
     // 创作页换成有章的样子：光标落到了这第一章上（采纳不切章，但空书上「别处」不存在）。
     await waitFor(() => expect(session().chapterId).toBe(NEW_CHAPTER_ID));
     await waitFor(() => expect(screen.queryByText("这个作品还没有任何卷章")).toBeNull());
@@ -535,8 +579,9 @@ describe("空书 · live mode 开着时采纳 AI 提的第一章", () => {
       expect(ghost?.textContent).toContain("夜巡");
       fireEvent.click(within(deck).getByRole("button", { name: "应用" }));
       await waitFor(() =>
-        expect(backend.writes.some((one) => one.method === "POST" && one.url.endsWith("/chapters"))).toBe(true),
+        expect(backend.writes.some((one) => one.method === "POST" && one.url.endsWith("/change-items/adopt"))).toBe(true),
       );
+      expect(backend.writes.some((one) => one.method === "POST" && one.url.endsWith("/chapters"))).toBe(false);
       await waitFor(() => expect(session().chapterId).toBe(NEW_CHAPTER_ID));
       await waitFor(() => expect(screen.queryByText("这个作品还没有任何卷章")).toBeNull());
       expect(lifecycle.unmounts).toBe(0);

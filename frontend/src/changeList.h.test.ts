@@ -312,13 +312,26 @@ describe("H 单 · 采纳记录", () => {
     ["materialMove", { to: "materialMove", materialId: "m1", afterId: "m3" }, undoWork(MOVED)],
     ["materialRemove", { to: "materialRemove", materialId: "m2" }, undoWork(MATERIALS.filter((one) => one.id !== "m2"))],
     ["beatFields", { to: "beatFields", beatId: "b2", patch: { color: "#d4679a" } }, undoWork()],
-    ["timeFolderAdd", { to: "timeFolderAdd", folderId: "f9", parentId: null, afterId: "t1", title: "卷二", description: "" }, undoWork()],
     ["timeFolderDissolve", { to: "timeFolderDissolve", folderId: "f1" }, undoWork(MATERIALS, BEATS, DISSOLVED)],
   ];
 
   it.each(cases)("%s：键集合恰好是合同那一张、读得回来", (kind, apply, after) => {
     const one = recordOf(apply, undoWork(), after);
     expect(Object.keys(one).sort()).toEqual([...applicationContract.kinds[kind].fields].sort());
+    expect(parseApplication(JSON.parse(JSON.stringify(one)))).toEqual(one);
+  });
+
+  it("timeFolderAdd：记录由后端拼（键集合照合同、读得回来，前端不再拼）", () => {
+    expect(
+      applicationOf(
+        { to: "timeFolderAdd", folderId: "f9", parentId: null, afterId: "t1", title: "卷二", description: "" },
+        undoWork(),
+        undoWork(),
+        RECEIPT,
+      ),
+    ).toBeNull();
+    const one: Application = { kind: "timeFolderAdd", folderId: "f9", parentId: null, afterId: "t1", title: "卷二", description: "" };
+    expect(Object.keys(one).sort()).toEqual([...applicationContract.kinds.timeFolderAdd.fields].sort());
     expect(parseApplication(JSON.parse(JSON.stringify(one)))).toEqual(one);
   });
 
@@ -406,11 +419,11 @@ describe("H 单 · 撤回", () => {
   });
 
   it("撤回新建分组：还空着、名字没改才撤（删掉它）；里面已经放了东西就说出来", () => {
-    const apply: ChangeApply = { to: "timeFolderAdd", folderId: "f9", parentId: null, afterId: "t1", title: "卷二", description: "" };
+    const folderAdded = adopted("time.folder.add", { kind: "timeFolderAdd", folderId: "f9", parentId: null, afterId: "t1", title: "卷二", description: "" });
     const withFolder = [...NODES.map((one) => (one.parentId === null && one.position > 0 ? { ...one, position: one.position + 1 } : one)), node("f9", "folder", "卷二", null, 1)];
-    expect(undo("time.folder.add", apply, undoWork(MATERIALS, BEATS, withFolder))).toEqual({ outcome: "revertible", apply: { to: "timePointRemove", id: "f9" } });
+    expect(assessUndo(folderAdded, undoWork(MATERIALS, BEATS, withFolder))).toEqual({ outcome: "revertible", apply: { to: "timePointRemove", id: "f9" } });
     const filled = [...withFolder, node("t9", "point", "新的", "f9", 0)];
-    expect(undo("time.folder.add", apply, undoWork(MATERIALS, BEATS, filled))).toEqual({ outcome: "modified", why: TIME_FOLDER_ADD_NOT_EMPTY(1) });
+    expect(assessUndo(folderAdded, undoWork(MATERIALS, BEATS, filled))).toEqual({ outcome: "modified", why: TIME_FOLDER_ADD_NOT_EMPTY(1) });
   });
 
   it("撤回解散分组：在原处把分组建回来、里面那几个按原先后放回去；那几个后来挪过了就说出来", () => {

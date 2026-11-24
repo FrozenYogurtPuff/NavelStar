@@ -985,15 +985,26 @@ export function refusedSentence(refusal: WriteRefusal, verb: "应用" | "撤回"
 }
 
 /**
- * 撤回名单里那一条时要冻住的那几章：撤回删节拍——节拍放回它原来那一章（墓碑里记着；读不到退回提议那一刻的 `base.chapterId`），往返途中那一章打不进字；
- * 别的几类放回来的不在哪一章的正文、章纲、节拍上（删章放回来的那一章此刻本来不在屏幕上），一章都不冻。
+ * 撤回名单里那一条时要冻住的那几章：
+ * - 撤回删节拍（`beat.remove`）：节拍放回它原来那一章（墓碑里记着；读不到退回 `base.chapterId`）；
+ * - 撤回新增章（`chapter.add`）：删掉那一章，往返途中那一章打不进字；
+ * - 撤回新增节拍（`beat.add`）：从那一章删掉这一拍，往返途中那一章打不进字；
+ * - 别的几类不碰任何一章的正文、章纲、节拍（删章放回来的那一章此刻本来不在屏幕上），一章都不冻。
  */
 function undoChapters(item: ChangeItemView, tombstone: TombstoneRead | null): string[] {
-  if (item.kind !== "beat.remove") return [];
-  const beat = tombstone?.payload.beat;
-  const fromTomb = typeof beat === "object" && beat !== null ? (beat as Record<string, unknown>).chapterId : undefined;
-  const chapterId = typeof fromTomb === "string" ? fromTomb : (item.base as Record<string, unknown>).chapterId;
-  return typeof chapterId === "string" ? [chapterId] : [];
+  if (item.kind === "beat.remove") {
+    const beat = tombstone?.payload.beat;
+    const fromTomb = typeof beat === "object" && beat !== null ? (beat as Record<string, unknown>).chapterId : undefined;
+    const chapterId = typeof fromTomb === "string" ? fromTomb : (item.base as Record<string, unknown>).chapterId;
+    return typeof chapterId === "string" ? [chapterId] : [];
+  }
+  if (item.kind === "chapter.add" || item.kind === "beat.add") {
+    const app = item.application as Record<string, unknown> | null | undefined;
+    const payload = item.payload as Record<string, unknown> | null | undefined;
+    const chapterId = typeof app?.chapterId === "string" ? app.chapterId : payload?.chapterId;
+    return typeof chapterId === "string" ? [chapterId] : [];
+  }
+  return [];
 }
 
 /** 撤回名单里那一条、后端回锁着 / 只读锁定中时卡上那一句：同 `LOCKED_PROPOSAL_TITLE` / `GLOBAL_LOCK_PROPOSAL_TITLE`，说的是撤回。 */
@@ -3132,7 +3143,7 @@ export function ChangeListPanel({
     workGeneration,
     applyToWork,
     settleWork,
-    adopt: (_i: ChangeItemView, _a: ChangeApply, _b?: readonly string[], _r?: RemoteRun, _by?: AdoptBy, _o?: number) => {},
+    adopt: (_i: ChangeItemView, _a: ChangeApply | null, _b?: readonly string[], _r?: RemoteRun, _by?: AdoptBy, _o?: number) => {},
   });
 
   /**
@@ -3542,7 +3553,7 @@ export function ChangeListPanel({
   const adoptRemotely = (
     hands: RemoteHands,
     item: ChangeItemView,
-    apply: ChangeApply,
+    apply: ChangeApply | null,
     batch: readonly string[],
     run: RemoteRun | undefined,
   ) => {
@@ -3559,7 +3570,7 @@ export function ChangeListPanel({
     // 这一趟开跑之前一次问过了（`gateMany`）：不再弹框。问过的只放行这一次。
     const asked = askedAhead.current.delete(item.id);
     void (async () => {
-      if (!asked && !(await hands.gate(apply))) {
+      if (apply !== null && !asked && !(await hands.gate(apply))) {
         finish(false);
         return;
       }
@@ -3567,7 +3578,14 @@ export function ChangeListPanel({
       const active = run ?? hands.open();
       let end: RemoteEnd;
       try {
-        const sent = await hands.adopt(active, item.id, seen, chaptersTouchedBy(apply, latest.current.work), batch);
+        // 依赖链上后续条目的 `apply` 可能因前面刚在后端新建的行尚未接书而为 `null`：`beat.add` 仍照 payload 冻住目标章。
+        const chapters =
+          apply !== null
+            ? chaptersTouchedBy(apply, latest.current.work)
+            : item.kind === "beat.add" && typeof (item.payload as Record<string, unknown>)?.chapterId === "string"
+              ? [(item.payload as Record<string, unknown>).chapterId as string]
+              : [];
+        const sent = await hands.adopt(active, item.id, seen, chapters, batch);
         end = remoteAdoptEnd(item.id, sent);
       } finally {
         if (own) await hands.close(active);
@@ -3624,7 +3642,7 @@ export function ChangeListPanel({
    */
   const adopt = (
     item: ChangeItemView,
-    apply: ChangeApply,
+    apply: ChangeApply | null,
     batch: readonly string[] = [item.id],
     run?: RemoteRun,
     /** 谁按的（`CardDecision` 的 `adoptTogether.by`）：替 AI 按的那只手，写进作品那一步要问作者的不问（`applyToWork` 第三格）。 */
@@ -3658,6 +3676,11 @@ export function ChangeListPanel({
     // 名单里的类：一趟在后端做完（判、打点、写书、记账），这里只问作者、落定、冻结、接书（`adoptRemotely`）。下面那一套是前端那条老路。
     if (remote !== undefined && adoptsOnBackend(item.kind)) {
       adoptRemotely(remote, item, apply, batch, run);
+      return;
+    }
+    if (apply === null) {
+      landed.current?.(false);
+      landed.current = null;
       return;
     }
     setAdopting(item.id);
@@ -4404,12 +4427,18 @@ export function ChangeListPanel({
         const onBackend = remote !== undefined && adoptsOnBackend(one.kind);
         if (!onBackend) await land();
         const verdict = assess(one, latest.current.work);
-        if (verdict.outcome !== "ready" && verdict.outcome !== "drifted") {
+        /*
+          这一趟已经在后端落过至少一条、整本书还没接回来（设计 5.3：等整趟收完再读一次整本）：依赖前面新建出来的行的后续条目
+          （新故事线 → 新节点、时间点链、卷 → 章 → 节拍、卡 → 关系等）对着页面上未接书的旧 `work` 会判成 `missing`。交给后端对着
+          真库重判——确实找不到时后端照旧回 `target_missing` 停下。
+        */
+        const chainedOnBackend = onBackend && run !== null && verdict.outcome === "missing";
+        if (!chainedOnBackend && verdict.outcome !== "ready" && verdict.outcome !== "drifted") {
           return halt(index, headline(verdict));
         }
-        // 不给采纳的那种 `drifted`（拆分两类）：停，同认不出。
-        const apply = verdict.apply;
-        if (apply === null) return halt(index, headline(verdict));
+        // 不给采纳的那种 `drifted`（拆分两类、同名分类）：停，同认不出。
+        const apply = verdict.outcome === "ready" || verdict.outcome === "drifted" ? verdict.apply : null;
+        if (!chainedOnBackend && apply === null) return halt(index, headline(verdict));
         if (onBackend && run === null && remote !== undefined) run = remote.open(batchId);
         const carried = onBackend ? (run ?? undefined) : undefined;
         const outcome = await new Promise<{ ok: boolean; why?: string; code?: "needs_author" }>((resolve) => {
