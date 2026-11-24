@@ -12,9 +12,10 @@ export type ProviderProtocol = components["schemas"]["ProviderProfileView"]["pro
 
 /*
   认得的那几种，**和生成的类型逐个对齐**：`satisfies` 让后端多一种（少一个键）或少一种（多一个键）时 tsc 当场红，
-  不会悄悄漏认一种、把它的档案整份拒掉。顺序就是界面上两颗切换的先后：`openai` 在前，它是缺省的那一种。
+  不会悄悄漏认一种、把它的档案整份拒掉。顺序就是界面上那几颗切换的先后：`openai` 在前，它是缺省的那一种；`gemini` 是作者 11-24
+  加的第三种（「就是现在有openai的，anthropic的，现在再加一个gemini的」），排在最后。
 */
-const KNOWN = { openai: true, anthropic: true } satisfies Record<ProviderProtocol, true>;
+const KNOWN = { openai: true, anthropic: true, gemini: true } satisfies Record<ProviderProtocol, true>;
 
 export const PROVIDER_PROTOCOLS = Object.keys(KNOWN) as ProviderProtocol[];
 

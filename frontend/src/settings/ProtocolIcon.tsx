@@ -15,10 +15,32 @@ import type { ProviderProtocol } from "../api/providerProtocol";
  */
 export function ProtocolIcon({ protocol, muted = false }: { protocol: ProviderProtocol; muted?: boolean }) {
   /*
-    `muted`：没选中的那颗切换上压淡。只压 Claude 那个——它的橙是写死的，不跟着字变浅，不压的话没选中的那颗比选中的
+    `muted`：没选中的那颗切换上压淡。只压颜色写死的那两个（Claude 的橙、Gemini 的蓝）——不跟着字变浅，不压的话没选中的那颗比选中的
     还显眼；OpenAI 那朵花用的是字色，字已经淡了，再压一层就看不清了。
   */
-  return protocol === "anthropic" ? <ClaudeMark className={muted ? "opacity-50" : ""} /> : <OpenAIMark />;
+  if (protocol === "anthropic") return <ClaudeMark className={muted ? "opacity-50" : ""} />;
+  if (protocol === "gemini") return <GeminiMark className={muted ? "opacity-50" : ""} />;
+  return <OpenAIMark />;
+}
+
+/*
+  Gemini 那颗四角星（作者 11-24 加的第三种协议）：四个尖朝上下左右、四条边往里凹，四段二次曲线写死，不是从别处抄的轮廓。
+  颜色取蓝（`#3B6FD8`）：在 `#f2ede6` 那种浅底上对比度约 4.0（图形要 3 以上）。
+*/
+const GEMINI_SPARK = "M12 1.5Q13.2 10.8 22.5 12Q13.2 13.2 12 22.5Q10.8 13.2 1.5 12Q10.8 10.8 12 1.5Z";
+
+function GeminiMark({ className }: { className: string }) {
+  return (
+    <svg
+      data-mark="gemini"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+      className={`inline-block h-[1em] w-[1em] shrink-0 ${className}`}
+    >
+      <path d={GEMINI_SPARK} fill="#3B6FD8" />
+    </svg>
+  );
 }
 
 /*

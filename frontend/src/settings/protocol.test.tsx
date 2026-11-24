@@ -10,7 +10,7 @@ import { baseUrlPlaceholder, OTHER_PROVIDER_KEY_NOTE } from "./panel";
  * 可以选择是哪种类型的协议」）。
  *
  * 夹具照真后端（`acf5efa` 合进来的那一半）的形状写，不多一格：
- * - `GET /settings/model` 的 `profiles[]` 每一档都带 `protocol: "openai" | "anthropic"`；
+ * - `GET /settings/model` 的 `profiles[]` 每一档都带 `protocol: "openai" | "anthropic" | "gemini"`；
  * - `PUT /settings/provider` 请求体的 `protocol` 可选：不给保留原值，新建默认 `"openai"`；
  * - `POST /settings/provider/models` 请求体的 `protocol` 可选：编辑里没存的草稿按它拉。
  *
@@ -24,8 +24,10 @@ import { baseUrlPlaceholder, OTHER_PROVIDER_KEY_NOTE } from "./panel";
 
 const RELAY = "中转站";
 const OFFICIAL = "OpenAI 正式";
+const GEMINI = "Gemini 正式";
 const RELAY_URL = "https://relay.example.com";
 const OFFICIAL_URL = "https://api.openai.com/v1";
+const GEMINI_URL = "https://generativelanguage.googleapis.com";
 
 type Profile = {
   id: string;
@@ -73,6 +75,20 @@ function official(): Profile {
   };
 }
 
+function geminiProfile(): Profile {
+  return {
+    id: "profile-gemini",
+    name: GEMINI,
+    baseUrl: GEMINI_URL,
+    apiKey: { configured: true, hint: "…7a7a" },
+    enabledModels: ["gemini-2.5-flash"],
+    availableModels: ["gemini-2.5-pro", "gemini-2.5-flash"],
+    keyless: false,
+    enabled: true,
+    protocol: "gemini",
+  };
+}
+
 /** 请求体认的那几格（后端 `ProviderSettingsBody`）。多一格就是 StrictRequest 的 422。 */
 const PROVIDER_FIELDS = ["profileId", "name", "baseUrl", "apiKey", "enabledModels", "keyless", "protocol"];
 
@@ -80,6 +96,7 @@ const PROVIDER_FIELDS = ["profileId", "name", "baseUrl", "apiKey", "enabledModel
 const LISTED: Record<ProviderProtocol, string[]> = {
   openai: ["gpt-4o", "gpt-4.1", "gpt-5.1"],
   anthropic: ["claude-opus-4-8", "claude-sonnet-4-5", "claude-haiku-4-5"],
+  gemini: ["gemini-2.5-pro", "gemini-2.5-flash"],
 };
 
 /**
@@ -110,8 +127,8 @@ function backend({ profiles }: { profiles: Profile[] }) {
   const strict = (body: Record<string, unknown>) => {
     const extra = Object.keys(body).filter((field) => !allowed.includes(field));
     if (extra.length > 0) return json(422, { detail: `Extra inputs are not permitted: ${extra.join(", ")}` });
-    if (body.protocol !== undefined && body.protocol !== "openai" && body.protocol !== "anthropic") {
-      return json(422, { detail: "protocol 只能是 openai 或 anthropic" });
+    if (body.protocol !== undefined && body.protocol !== "openai" && body.protocol !== "anthropic" && body.protocol !== "gemini") {
+      return json(422, { detail: "protocol 只能是 openai、anthropic 或 gemini" });
     }
     return null;
   };
@@ -173,7 +190,7 @@ function backend({ profiles }: { profiles: Profile[] }) {
   return { state, sent };
 }
 
-const protocolRadio = (label: "OpenAI 兼容" | "Anthropic") =>
+const protocolRadio = (label: "OpenAI 兼容" | "Anthropic" | "Gemini") =>
   within(screen.getByRole("radiogroup", { name: "协议" })).getByRole("radio", { name: label });
 const baseUrlInput = () => screen.getByLabelText("Base URL");
 const keyInput = () => screen.getByLabelText("API key");
@@ -236,8 +253,10 @@ describe("协议：「看」锁着，「编辑」里能改", () => {
 
     expect(protocolRadio("Anthropic")).toBeChecked();
     expect(protocolRadio("OpenAI 兼容")).not.toBeChecked();
+    expect(protocolRadio("Gemini")).not.toBeChecked();
     expect(protocolRadio("Anthropic")).toBeDisabled();
     expect(protocolRadio("OpenAI 兼容")).toBeDisabled();
+    expect(protocolRadio("Gemini")).toBeDisabled();
     // 和地址、key 同一道锁。
     expect(baseUrlInput()).toBeDisabled();
     expectNoHint();
@@ -246,6 +265,7 @@ describe("协议：「看」锁着，「编辑」里能改", () => {
 
     expect(protocolRadio("Anthropic")).toBeEnabled();
     expect(protocolRadio("OpenAI 兼容")).toBeEnabled();
+    expect(protocolRadio("Gemini")).toBeEnabled();
     expectNoHint();
   });
 
@@ -440,34 +460,43 @@ describe("协议：换协议不算换服务商", () => {
 });
 
 describe("协议：列表上的小标、地址的空态示例、新建", () => {
-  it("两种都挂图标小标：Anthropic 那一档是 Claude 的星芒，OpenAI 兼容那一档是 OpenAI 那朵花；名字在小标上，不并进单选钮", async () => {
+  it("三种都挂图标小标：Anthropic 是星芒、OpenAI 兼容是那朵花、Gemini 是四角星；名字在小标上，不并进单选钮", async () => {
     /*
       ~~说 Anthropic 的那一档挂个写着字的小标，OpenAI 兼容的不挂~~——作者 2026-10-05 看了截图：「带一个小标 claude 的那个
-      * 号，OPENAI 兼容是 GPT 那个 icon」，两种都挂、换成图标。
+      * 号，OPENAI 兼容是 GPT 那个 icon」，两种都挂、换成图标。作者 11-24 加第三种 Gemini，同规矩挂四角星。
 
-      认图标按图形自己身上的 `data-mark`（`ProtocolIcon.tsx`），再比一次两行画出来的 SVG 不一样：只看外层的话，两种挂成
+      认图标按图形自己身上的 `data-mark`（`ProtocolIcon.tsx`），再比一次三行画出来的 SVG 互不一样：只看外层的话，挂成
       同一个图形它也认不出来。
 
-      证伪：「两种挂同一个图标」（`ProtocolIcon` 一律画星芒）——红在 OpenAI 那一行的 `data-mark` 上。
+      证伪：「挂同一个图标」（`ProtocolIcon` 一律画星芒）——红在 OpenAI / Gemini 那一行的 `data-mark` 上。
     */
-    backend({ profiles: [official(), relay()] });
+    backend({ profiles: [official(), relay(), geminiProfile()] });
     render(<ModelPanel />);
 
     const relayRow = await rowOf(RELAY);
     const officialRow = await rowOf(OFFICIAL);
+    const geminiRow = await rowOf(GEMINI);
     expect(markIn(relayRow).getAttribute("data-mark")).toBe("claude");
     expect(markIn(officialRow).getAttribute("data-mark")).toBe("openai");
+    expect(markIn(geminiRow).getAttribute("data-mark")).toBe("gemini");
     expect(markIn(relayRow).innerHTML).not.toBe(markIn(officialRow).innerHTML);
+    expect(markIn(geminiRow).innerHTML).not.toBe(markIn(relayRow).innerHTML);
+    expect(markIn(geminiRow).innerHTML).not.toBe(markIn(officialRow).innerHTML);
     // 读屏听到的名字：`sr-only` 那几个字；鼠标停上去看到的是 `title`。图标本身不出声。
     expect(within(relayRow).getByText("Anthropic")).toBeInTheDocument();
     expect(within(officialRow).getByText("OpenAI 兼容")).toBeInTheDocument();
+    expect(within(geminiRow).getByText("Gemini")).toBeInTheDocument();
     expect(markIn(relayRow).closest("[title]")).toHaveAttribute("title", "Anthropic");
     expect(markIn(officialRow).closest("[title]")).toHaveAttribute("title", "OpenAI 兼容");
+    expect(markIn(geminiRow).closest("[title]")).toHaveAttribute("title", "Gemini");
     expect(markIn(relayRow)).toHaveAttribute("aria-hidden", "true");
+    expect(markIn(geminiRow)).toHaveAttribute("aria-hidden", "true");
     expect(markIn(relayRow).querySelector("title")).toBeNull();
+    expect(markIn(geminiRow).querySelector("title")).toBeNull();
     // 小标在 `<label>` 外面：单选钮的名字一个字都没多。
     expect(screen.getByRole("radio", { name: RELAY })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: OFFICIAL })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: GEMINI })).toBeInTheDocument();
   });
 
   /*
@@ -475,23 +504,63 @@ describe("协议：列表上的小标、地址的空态示例、新建", () => {
     每一档都带着它，小标照它挂；回包缺这一格是坏回包，整份拒绝，那一行根本画不出来（`api/settings.test.ts`）。
   */
 
-  it("详情里那两颗切换：字前面带同一个图标，单选钮的名字照旧只有那几个字", async () => {
+  it("详情里那三颗切换：字前面带同一个图标，单选钮的名字照旧只有那几个字", async () => {
     /*
-      证伪：「两种挂同一个图标」——红在「OpenAI 兼容」那一颗的 `data-mark` 上。
+      证伪：「挂同一个图标」——红在「OpenAI 兼容」「Gemini」那一颗的 `data-mark` 上。
     */
-    backend({ profiles: [official(), relay()] });
+    backend({ profiles: [official(), relay(), geminiProfile()] });
     await look(RELAY, RELAY_URL);
 
     const openaiPill = protocolRadio("OpenAI 兼容").closest("label");
     const anthropicPill = protocolRadio("Anthropic").closest("label");
-    if (openaiPill === null || anthropicPill === null) throw new Error("切换按钮不在 <label> 里");
+    const geminiPill = protocolRadio("Gemini").closest("label");
+    if (openaiPill === null || anthropicPill === null || geminiPill === null) throw new Error("切换按钮不在 <label> 里");
     expect(markIn(anthropicPill).getAttribute("data-mark")).toBe("claude");
     expect(markIn(openaiPill).getAttribute("data-mark")).toBe("openai");
+    expect(markIn(geminiPill).getAttribute("data-mark")).toBe("gemini");
     // 名字逐字（`protocolRadio` 按名字精确认的，能认出来就是没多字）；图标在名字前面。
     expect(anthropicPill.textContent).toBe("Anthropic");
     expect(openaiPill.textContent).toBe("OpenAI 兼容");
+    expect(geminiPill.textContent).toBe("Gemini");
     expect(markIn(anthropicPill).nextSibling?.textContent).toBe("Anthropic");
     expect(markIn(openaiPill).nextSibling?.textContent).toBe("OpenAI 兼容");
+    expect(markIn(geminiPill).nextSibling?.textContent).toBe("Gemini");
+  });
+
+  it("第三种协议 Gemini（作者 11-24）：切成 Gemini 后空态示例也是 https://api.example.com（不写官方域名）、拉列表带 gemini、保存读回来停在 Gemini 并锁上", async () => {
+    /*
+      证伪：
+      - 「Gemini 空态示例写成官方地址」——红在写死的 `https://api.example.com` 这一句（CONTROL 11-24 照作者 10-05 更正）；
+      - 「拉列表或保存不带 gemini」——红在请求体逐字比。
+    */
+    const { sent, state } = backend({ profiles: [official(), relay()] });
+    await look(OFFICIAL, OFFICIAL_URL);
+    await startEditing();
+
+    fireEvent.click(protocolRadio("Gemini"));
+    expect(protocolRadio("Gemini")).toBeChecked();
+    expect(baseUrlInput()).toHaveAttribute("placeholder", "https://api.example.com");
+    // 只换协议不换地址：key 照旧，不出「Base URL 变了」。
+    expect(screen.queryByText(OTHER_PROVIDER_KEY_NOTE)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
+    await waitFor(() => expect(pulls(sent)).toHaveLength(1));
+    expect(pulls(sent)[0].body).toMatchObject({ profileId: "profile-official", baseUrl: OFFICIAL_URL, protocol: "gemini" });
+    expect(await screen.findByRole("checkbox", { name: "gemini-2.5-pro" })).toBeInTheDocument();
+
+    fireEvent.click(saveButton());
+    await saved();
+    expect(providerWrites(sent)[0].body).toEqual({
+      profileId: "profile-official",
+      baseUrl: OFFICIAL_URL,
+      apiKey: null,
+      enabledModels: ["gpt-4o"],
+      keyless: false,
+      protocol: "gemini",
+    });
+    expect(state.profiles.find((one) => one.id === "profile-official")?.protocol).toBe("gemini");
+    await waitFor(() => expect(protocolRadio("Gemini")).toBeDisabled());
+    expect(protocolRadio("Gemini")).toBeChecked();
   });
 
   it("新建一档：落在「编辑」，默认「OpenAI 兼容」；切成 Anthropic，地址那一格的空态示例跟着换，保存带上它", async () => {

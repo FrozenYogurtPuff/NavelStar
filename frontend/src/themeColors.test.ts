@@ -41,7 +41,7 @@ const KEPT: Record<string, { values: string[]; why: string }> = {
     why: "书架上每本书的封面配色（一本书一种，像封面图）",
   },
   "packages/WorkHome.tsx": { values: ["rgba(0,0,0,0.10)", "rgba(0,0,0,0.30)", "rgba(0,0,0,0.6)", "rgba(255,255,255,0.14)", "rgba(255,255,255,0.9)"], why: "封面上的明暗（压在封面配色上）" },
-  "settings/ProtocolIcon.tsx": { values: ["#c15f3c"], why: "服务商的品牌色" },
+  "settings/ProtocolIcon.tsx": { values: ["#c15f3c", "#3b6fd8"], why: "服务商的品牌色" },
   "fixture.ts": { values: ["#0f766e", "#b45309"], why: "开发用的夹具数据" },
   "agent/CollabThread.tsx": { values: ["#000"], why: "遮罩（mask-image）只看透明度，不是显示出来的颜色" },
   "statusWords.ts": { values: ["#22c55e", "#5f5a55", "#8da394", "#9e6f6b", "#c98579", "#cdc5bb"], why: "状态墨点色：JS 里取通道算透明度、混白、压黑（第 2 段在 JS 里换）" },

@@ -235,7 +235,8 @@ describe("畸形的模型设置响应被具名拒绝", () => {
     ["keyless 不是布尔", { keyless: "no" }],
     ["enabled 不是布尔", { enabled: "yes" }],
     // 认不出的协议不当成 openai：当了的话作者勾个模型一保存，这一格就被发回去、把那一档改掉了。
-    ["protocol 不是认得的那两种", { protocol: "gemini" }],
+    // ~~`gemini`~~：作者 11-24 加成了第三种，认不出的拿别的词。
+    ["protocol 不是认得的那几种", { protocol: "vertex" }],
     ["protocol 不是字符串", { protocol: 7 }],
   ];
 

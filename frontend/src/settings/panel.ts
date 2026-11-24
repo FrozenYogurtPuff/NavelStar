@@ -492,6 +492,7 @@ export function showsOtherProviderKeyNote(
 export const PROTOCOL_LABELS: Record<ProviderProtocol, string> = {
   openai: "OpenAI 兼容",
   anthropic: "Anthropic",
+  gemini: "Gemini",
 };
 
 /*
@@ -505,10 +506,11 @@ export const PROTOCOL_LABELS: Record<ProviderProtocol, string> = {
  * 的地址一般带到 `/v1`，Anthropic 那条填到根就行。
  *
  * ~~Anthropic 时是 `https://api.anthropic.com`~~ —— 作者 2026-10-05：「Anthropic 的时候，placeholder 的域名依旧是
- * api.example.com」。示例只是个样子，不替作者挑哪一家。
+ * api.example.com」。示例只是个样子，不替作者挑哪一家。Gemini（作者 11-24 加的第三种）照这一条：同 Anthropic 填到根
+ * （后端自己接 `/v1beta/…`，`settings.gemini_base_url`），~~官方地址作缺省提示~~（CONTROL 11-24 照作者 10-05 改回）。
  */
 export function baseUrlPlaceholder(protocol: ProviderProtocol): string {
-  return protocol === "anthropic" ? "https://api.example.com" : "https://api.example.com/v1";
+  return protocol === "openai" ? "https://api.example.com/v1" : "https://api.example.com";
 }
 
 /*
