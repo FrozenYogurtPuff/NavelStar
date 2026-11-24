@@ -3571,3 +3571,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 前端 EXP45-FE（be-exp45-fe b3fe422，fe 合进 4b 一起测——两单同改 HistoryPanel.tsx）：全书搜索停 150 ms 再发、输入法拼着不发、新结果回来前旧结果变淡 + inert；删除记录一页 500 条、最下面「加载更早的记录」，搜索框有字停 150 ms 带 q 走后端、新的没回来先本地筛；拿回 / 存一份以后的重读不缩回第一页。be worker-gate @b3fe422 PASS（03:50:41 起：pytest 5322、verify 8791、e2e 975 ✘ 0），刀 K1–K7 咬住；第三遍门槛被 be 自己 3 小时超时连排锁一起算掐掉（两份 preamble 补「超时从拿到锁算」）。
   - 门槛：fe worker-gate @4070586 PASS（07:18:59 起：pytest 5322、verify 8850、e2e 984 ✘ 0）；第三遍 @ba8a1d6 红 world-rail:381 两条（见上）。刀 6 把咬住（单子三把 + 设定卡那一笔进设定页那一行 + 见了 batchId 还照单个撤回 + 拿回后底下那一行放下，最后一把只有 vitest 咬）。合 main 时 main 已进 4d（f45b582，两边都改前端、文件不相交）→ CONTROL 游离树合出 7aff2a0，gate.sh @7aff2a0 PASS（08:10:34 起：ruff / mypy 0、pytest 5322、verify 8855 + schema、e2e 986 ✘ 0）。
   - 合入：ff f45b582 → 7aff2a0；只动前端，8000、5174 都不用重启。截图 `worker-out/batch-delete-4/shots-4b/`（6 张）、`worker-out/exp45-fe/shots/load-older.png`。历史页一批那一条「连带删除」把自己删的也写进去 → 派 be BATCHOWN。
+- **11-24 合入 `3942984`（历史页一批删除那一条：自己删的和连带删的分两行，BATCHOWN）**：fe 4b 报告第 9 节报——`_batch_entry` 把这一批自己删的（own）也塞进 `carried`，详情读成「连带删除：3 个章……」；CONTROL 核过、派 be。作者 11-23 常设授权「以后测试过了都直接合，不用问我」——只合、不出包、不推。前后端都改。
+  - 后端：时间线 `kind: "batch"` 那一条加 `deleted`（形状同 `carried`：类、几样、头几个名字；`list | None = None`，单个删除那一条是 null），`carried` 只放真正连带的；契约 history-timeline.json 加字段，schema.ts 生成成 `deleted?`。按名字搜（后端 q）也认 `deleted`。
+  - 前端：详情两行「删除：3 章（青绫纸、南市、火班）」在上、「连带删除：……」在下，没有连带只印第一行；量词同标题那一句；本地先筛也认 `deleted`；fe 4b 的 history-batch-restore.test 假后端照新回包形状改。
+  - 门槛：be worker-gate @3942984 PASS（09:16:22 起：pytest 5327、verify 8859 + schema、e2e 987 ✘ 0）。刀 5 把咬住（自己删的又塞回 carried / 前端不印删除那一行 / 后端搜不认 deleted / 前端本地筛不认 deleted / 量词写成「3 个章」）。
+  - 合入：quiet-8000 → 备份（20261124-102000，integrity 全 ok）→ ff 63f630d → 3942984 → 重启 8000；/work 200、OpenAPI 179 条且带 `deleted`、books_quick_check ALL_OK、history_index_count 正常。截图 `worker-out/batch-own/shots/1-批删除详情两行.png`。
+  - 顺带看到没改：连带那一行写「4 个对应正文」、删除确认框写「4 处对应正文」；按名字搜只认每一类头 5 个名字（拆开之前也这样）。
