@@ -7,9 +7,11 @@ fastapi==0.141.1
 starlette==1.6.0
 uvicorn==0.52.4
 pydantic==2.13.4
-pydantic-ai-slim[openai,ag-ui,anthropic]==2.56.0
+pydantic-ai-slim[openai,ag-ui,anthropic,google]==2.56.0
 openai==3.31.0
 # 服务商档案选 Anthropic 协议（Messages API）时走 pydantic-ai 的 AnthropicModel（2026-10-05）。
 anthropic==1.15.0
+# 服务商档案选 Gemini 协议时走 pydantic-ai 的 GoogleModel（2026-11-24）。
+google-genai==3.6.1
 # 后端直接 import 它（Anthropic 那条的超时、拉模型列表的客户端），原来只是 openai / anthropic 的传递依赖；版本照锁文件里那一个。
 httpx2==2.13.1

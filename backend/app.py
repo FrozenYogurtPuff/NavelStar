@@ -702,7 +702,7 @@ class ProviderSettingsBody(StrictRequest):
     name: str | None = None
     keyless: bool = False
     # 协议（作者 10-05）。存档时不给就保留这一档原来的、新建的档就是 openai；拉模型列表时给的是编辑里还没存的草稿，不给就用存着的。
-    protocol: Literal["openai", "anthropic"] | None = None
+    protocol: Literal["openai", "anthropic", "gemini"] | None = None
 
 
 class ProviderProfileRenameBody(StrictRequest):
@@ -2943,12 +2943,23 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             if body.apiKey is None and not same_base and not keyless:
                 return {"models": [], "error": "model_list_failed", "reason": "这个地址还没有密钥，请先填写"}
             request_key = None if keyless else (body.apiKey if body.apiKey is not None else saved_key)
-            from .settings import MODEL_LIST_NOT_A_LIST, list_anthropic_models, profile_protocol
+            from .settings import (
+                MODEL_LIST_NOT_A_LIST,
+                list_anthropic_models,
+                list_gemini_models,
+                profile_protocol,
+            )
             protocol = body.protocol or profile_protocol(saved_provider)
             if protocol == "anthropic":
                 # Anthropic 协议：`GET {根}/v1/models`，带 `x-api-key`（无需 key 的不带）和 `anthropic-version`。
                 try:
                     models = await list_anthropic_models(body.baseUrl, request_key if isinstance(request_key, str) else None)
+                except TypeError:
+                    return {"models": [], "error": "model_list_failed", "reason": MODEL_LIST_NOT_A_LIST}
+            elif protocol == "gemini":
+                # Gemini 协议（作者 11-24）：`GET {根}/v1beta/models`，key 放 `x-goog-api-key`（无需 key 的不带），只列能生成内容的。
+                try:
+                    models = await list_gemini_models(body.baseUrl, request_key if isinstance(request_key, str) else None)
                 except TypeError:
                     return {"models": [], "error": "model_list_failed", "reason": MODEL_LIST_NOT_A_LIST}
             else:

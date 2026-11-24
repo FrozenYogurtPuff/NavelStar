@@ -513,10 +513,15 @@ def list_thread_summaries(package: str | Path) -> list[dict[str, Any]]:
             for row in rows]
 
 
-# 读命中数时 pydantic-ai 没映射的那几个名字，按先后取第一个有的（`details` 里那份由 `settings._with_cache_usage` 从原始用量补齐，嵌着的
-# 用点连名字）：DeepSeek 的顶层 `prompt_cache_hit_tokens`；Anthropic 原生的 `cache_read_input_tokens`——中转原样转回来时在顶层，有的
-# 塞进 `prompt_tokens_details` 里。
-CACHE_HIT_FIELDS = ("prompt_cache_hit_tokens", "cache_read_input_tokens", "prompt_tokens_details.cache_read_input_tokens")
+# 读命中数时 pydantic-ai 没映射的那几个名字，按先后取第一个有的（`details` 里那份由 `settings._with_cache_usage` / pydantic-ai 从原始用量补齐，
+# 嵌着的用点连名字）：DeepSeek 的顶层 `prompt_cache_hit_tokens`；Anthropic 原生的 `cache_read_input_tokens`——中转原样转回来时在顶层，有的
+# 塞进 `prompt_tokens_details` 里；Gemini 原生的 `cachedContentTokenCount`（pydantic-ai 记进 `details.cached_content_tokens`）。
+CACHE_HIT_FIELDS = (
+    "prompt_cache_hit_tokens",
+    "cache_read_input_tokens",
+    "prompt_tokens_details.cache_read_input_tokens",
+    "cached_content_tokens",
+)
 
 # 一轮的用量（`round_usage`，作者 2026-10-15：「气泡最下侧显示使用的↑ ↓ token 数量、缓存、耗时、TPS等信息」）里缓存读 / 写那两格
 # 「服务商回没回」认这几个原始名字（`details` 里那份，`settings._with_cache_usage` / pydantic-ai 补进去的）：回了，哪怕是 0，就是知道；一个都没有、

@@ -195,7 +195,8 @@ def test_a_new_profile_without_protocol_is_openai_and_a_bad_value_is_refused(tmp
     client.put("/settings/provider", json={"profileId": "new", "baseUrl": "https://x/v1", "apiKey": "k-12345", "enabledModels": []})
     stored = json.loads((tmp_path / "config" / "settings.json").read_text(encoding="utf-8"))["profiles"][0]
     assert stored["protocol"] == "openai"
-    assert client.put("/settings/provider", json={"profileId": "new", "baseUrl": "https://x/v1", "protocol": "gemini"}).status_code == 422
+    # ~~`gemini`~~：作者 11-24 加成了第三种（`test_gemini_protocol`），认不出的拿别的词。
+    assert client.put("/settings/provider", json={"profileId": "new", "baseUrl": "https://x/v1", "protocol": "vertex"}).status_code == 422
 
 
 # ---------------------------------------------------------------------------

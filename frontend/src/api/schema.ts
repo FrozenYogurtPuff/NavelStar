@@ -7910,7 +7910,7 @@ export interface components {
              * Protocol
              * @enum {string}
              */
-            protocol: "openai" | "anthropic";
+            protocol: "openai" | "anthropic" | "gemini";
             /** Contextwindows */
             contextWindows?: {
                 [key: string]: number;
@@ -7934,7 +7934,7 @@ export interface components {
              */
             keyless: boolean;
             /** Protocol */
-            protocol?: ("openai" | "anthropic") | null;
+            protocol?: ("openai" | "anthropic" | "gemini") | null;
         };
         /**
          * RejectVersionsResponse

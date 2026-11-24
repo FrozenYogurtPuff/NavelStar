@@ -80,11 +80,14 @@ def mask_keys(value: Any, keys: Sequence[str]) -> Any:
 
 
 def model_key(model: Any) -> str | None:
-    """这一轮模型自己带的那一把 key（包着的一层层剥开；OpenAI / Anthropic 的客户端都叫 `api_key`）。"""
+    """这一轮模型自己带的那一把 key（包着的一层层剥开；OpenAI / Anthropic 在 `client.api_key`，Google 在 `client._api_client.api_key`）。"""
     seen = 0
     while hasattr(model, "wrapped") and seen < 8:
         model, seen = model.wrapped, seen + 1
-    key = getattr(getattr(model, "client", None), "api_key", None)
+    client = getattr(model, "client", None)
+    key = getattr(client, "api_key", None)
+    if not isinstance(key, str):
+        key = getattr(getattr(client, "_api_client", None), "api_key", None)
     return key if isinstance(key, str) else None
 
 

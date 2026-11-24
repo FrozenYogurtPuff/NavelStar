@@ -10,12 +10,12 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, ParamSpec, TypeVar
 from urllib.parse import urlparse
 
 import httpx2
@@ -33,6 +33,9 @@ from pydantic_ai.providers.openai import OpenAIProvider
 
 from . import auto_retry
 from .history_pointers import SUMMARY_LEAD
+
+if TYPE_CHECKING:
+    from .gemini_model import GeminiModel
 
 _PACKAGE: ContextVar[str | None] = ContextVar("settings_package", default=None)
 
@@ -449,13 +452,15 @@ def safe_api_key(key: Any) -> str:
 
 
 # 档案走哪种协议（作者 10-05：「需要支持 anthropic 格式的 api，在编辑 provider 的时候加个 endpoint 格式选项，可以选择是哪种类型的协议」）。
-# 合同：contracts/model-settings.json 的 `protocol`。
-PROTOCOLS: tuple[str, ...] = ("openai", "anthropic")
+# 合同：contracts/model-settings.json 的 `protocol`。`gemini`：作者 11-24「就是现在有openai的，anthropic的，现在再加一个gemini的」——
+# 按 Gemini 自己的格式发（`GeminiModel`）；OpenAI 兼容那一路上按模型名转换的那一套（`profile_for`）照留，作者两种都可能用。
+PROTOCOLS: tuple[str, ...] = ("openai", "anthropic", "gemini")
 
 
 def profile_protocol(profile: dict[str, Any]) -> str:
     """这一档走哪种协议。旧档没有这一格的（以及认不出的值）当 `openai`——读的时候这么当，**不改盘**。"""
-    return "anthropic" if profile.get("protocol") == "anthropic" else "openai"
+    value = profile.get("protocol")
+    return value if isinstance(value, str) and value in PROTOCOLS else "openai"
 
 
 def masked_key(key: Any) -> dict[str, Any]:
@@ -872,7 +877,7 @@ def _portable_profile(item: Any) -> dict[str, Any] | None:
         out[key] = [str(one) for one in value if isinstance(one, str)] if isinstance(value, list) else []
     if isinstance(item.get("availableModelsBaseUrl"), str):
         out["availableModelsBaseUrl"] = item["availableModelsBaseUrl"]
-    if item.get("protocol") in ("openai", "anthropic"):
+    if item.get("protocol") in PROTOCOLS:
         out["protocol"] = item["protocol"]
     # 作者填的「能接多长」（单 33 第一步）：跟着这一档走；只收设置里能填的那个范围。这一档是**加**进来的（同 id 的换了新 id），这台电脑上已有的档案
     # 一格不动，所以已经填过的盖不着。
@@ -1675,17 +1680,21 @@ def _http_client() -> Any:
 
 
 class ModelListStatusError(RuntimeError):
-    """拉模型列表时服务商回了非 2xx：带着状态码（`model_list_failure_reason` 照它翻成人话）。"""
+    """拉模型列表时服务商回了非 2xx：带着状态码（`model_list_failure_reason` 照它翻成人话）。`key_rejected`：回包点名是密钥不对
+    （Gemini 密钥错回的是 400 `API_KEY_INVALID`，不是 401）。"""
 
-    def __init__(self, status_code: int) -> None:
+    def __init__(self, status_code: int, *, key_rejected: bool = False) -> None:
         super().__init__(f"{status_code} model list failed")
         self.status_code = status_code
+        self.key_rejected = key_rejected
 
 
 MODEL_LIST_NOT_A_LIST = "服务商返回的不是模型列表"
 MODEL_LIST_CANNOT_CONNECT = "无法连接服务商，请检查域名和 Base URL"
 MODEL_LIST_TIMEOUT = "连接服务商超时"
 MODEL_LIST_REFUSED = "服务商拒绝了请求（401）"
+# Gemini 密钥错（`API_KEY_INVALID`）回 400：照「别的 4xx」那一句会叫作者去手动添加模型名，不会去查密钥。
+MODEL_LIST_KEY_INVALID = "服务商说这个密钥无效（400），请检查密钥"
 
 
 def model_list_failure_reason(exc: BaseException) -> str:
@@ -1700,6 +1709,8 @@ def model_list_failure_reason(exc: BaseException) -> str:
     if isinstance(status, int) and not isinstance(status, bool):
         if status == 401:
             return MODEL_LIST_REFUSED
+        if status == 400 and getattr(exc, "key_rejected", False):
+            return MODEL_LIST_KEY_INVALID
         if status == 403:
             return "服务商不让这个密钥获取模型列表（403）：可能是密钥没有这个权限、或者被限制了；可以手动添加模型名"
         if status == 404:
@@ -1749,6 +1760,160 @@ async def list_anthropic_models(base_url: str, api_key: str | None) -> list[str]
             if not isinstance(after, str) or not after:
                 break
     return models
+
+
+# ---------------------------------------------------------------------------
+# Gemini 协议（作者 11-24）：Base URL、拉模型列表。对话那一档见 `GeminiModel`。合同：contracts/model-settings.json 的 `protocol`。
+# ---------------------------------------------------------------------------
+
+GEMINI_API_VERSION = "v1beta"
+"""Gemini 缺省的接口版本那一截（官方稳定模型、`-preview` 模型和多数中转原生接口都在 `v1beta`；显式写 `/v1` 才走 `v1`）。"""
+
+
+def gemini_endpoint(base_url: str) -> tuple[str, str]:
+    """把作者填的 Gemini Base URL 拆成 `(根地址, api_version)`，拉模型列表（`list_gemini_models`）和发对话（`build_gemini_model`）共用这一份：
+
+    - 末尾带 `/v1` 或 `/v1/models` → `(根, "v1")`；
+    - 末尾带 `/v1beta` 或 `/v1beta/models` → `(根, "v1beta")`；
+    - 只填根地址（或 `/models`）→ `(根, "v1beta")`（缺省 `v1beta`，避免 `google-genai 3.6.1` 缺省 `v1` 把 preview 模型和中转打成 404）。"""
+    url = base_url.strip().rstrip("/")
+    url = url.removesuffix("/models").rstrip("/")
+    if url.endswith("/v1"):
+        return url.removesuffix("/v1").rstrip("/"), "v1"
+    if url.endswith("/v1beta"):
+        return url.removesuffix("/v1beta").rstrip("/"), "v1beta"
+    return url, GEMINI_API_VERSION
+
+
+def gemini_base_url(base_url: str) -> str:
+    """Gemini 那一档拆出来的根地址（不含 `/v1` / `/v1beta` / `/models`；版本段由 `gemini_endpoint` 一并给出）。"""
+    return gemini_endpoint(base_url)[0]
+
+
+def _gemini_key_rejected(response: Any) -> bool:
+    """Gemini 回 400 时，回包是不是在说密钥不对（`API_KEY_INVALID`）。只看有没有那个词，回包内容不往外带。"""
+    try:
+        return "API_KEY_INVALID" in response.text
+    except Exception:  # noqa: BLE001 - 读不出回包就当不是
+        return False
+
+
+async def list_gemini_models(base_url: str, api_key: str | None) -> list[str]:
+    """Gemini 协议那一档的模型列表：`GET {根}/v1beta/models`，密钥放请求头 `x-goog-api-key`（无需 key 的档不带；**不放 `?key=`**，网址会进
+    日志）。一页最多 1000 个，有 `nextPageToken` 就接着翻（最多翻 10 页）。只列 `supportedGenerationMethods` 里有 `generateContent` 的
+    （嵌入、生成图片那些不列）；名字去掉 `models/` 那一截（`models/gemini-2.5-pro` → `gemini-2.5-pro`，SDK 两种都认）。没有
+    `supportedGenerationMethods` 这一格的（中转常删掉）照列，不替作者挑。回非 2xx 就抛，错误里带状态码（调用处照它翻成人话）。"""
+    headers = {"x-goog-api-key": api_key} if api_key else {}
+    root, api_version = gemini_endpoint(base_url)
+    models: list[str] = []
+    token: str | None = None
+    async with _http_client() as client:
+        for _ in range(10):
+            params = {"pageSize": "1000", **({"pageToken": token} if token else {})}
+            response = await client.get(f"{root}/{api_version}/models", headers=headers, params=params)
+            if response.status_code >= 400:
+                raise ModelListStatusError(response.status_code,
+                                           key_rejected=response.status_code == 400 and _gemini_key_rejected(response))
+            try:
+                body = response.json()
+            except ValueError as exc:
+                raise TypeError("服务商返回的不是模型列表") from exc
+            data = body.get("models") if isinstance(body, dict) else None
+            if not isinstance(data, list):
+                raise TypeError("服务商返回的不是模型列表")
+            for item in data:
+                if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                    continue
+                methods = item.get("supportedGenerationMethods")
+                if isinstance(methods, list) and "generateContent" not in methods:
+                    continue
+                models.append(item["name"].removeprefix("models/"))
+            token = body.get("nextPageToken")
+            if not isinstance(token, str) or not token:
+                break
+    return models
+
+
+# 思考深度五档 → pydantic-ai 统一的 `thinking`（`GeminiModel` 读同一格 `openai_reasoning_effort`，翻成这一格再交给 `GoogleModel._translate_thinking`：
+# Gemini 3+ 走 `thinking_level` LOW / MEDIUM / HIGH，2.5 走 `thinking_budget` 2048 / 8192 / 24576，均带 `include_thoughts=True`）。
+GEMINI_THINKING_EFFORTS: dict[str, Literal["low", "medium", "high", "xhigh"]] = {
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "xhigh",
+}
+
+
+def gemini_thinking_effort(level: str | None) -> Literal["low", "medium", "high", "xhigh"] | None:
+    """五档思考深度翻成 pydantic-ai 统一的 `thinking` 档位。`None` = 这一格不发。"""
+    if level is None:
+        return None
+    return GEMINI_THINKING_EFFORTS.get(level)
+
+
+def should_retry_gemini_thinking(exc: Exception, sent_thinking: bool) -> bool:
+    """服务商点名 `thinking` / `include_thoughts`（不支持这一档、或不认 `thinkingConfig`）：退一档或整格不发。5xx 临时错不算。"""
+    if not sent_thinking:
+        return False
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int) and not isinstance(status, bool) and status >= 500:
+        return False
+    text = str(exc).lower()
+    return "thinking" in text or "include_thoughts" in text
+
+
+def gemini_round_layout(
+    system_instruction: Any,
+    contents: list[Any],
+    parts: list[Any] | None,
+    messages: list[ModelMessage],
+) -> tuple[Any, list[Any]]:
+    """Gemini 原生协议那一档的排法（同 `claude_round_layout` / `round_instructions_last` 的规矩）。
+
+    pydantic-ai 的 `GoogleModel._map_messages` 把每一轮都会变的那一段（`dynamic=True` 的 instructions）塞进 `system_instruction`；
+    留在那里会让每轮前缀都变，吃不到 Gemini 2.5+ 的隐式缓存。所以把它从 `system_instruction` 拿掉，做成一块文字
+    （开头写明 `ROUND_TEXT_LEAD`）插进**作者这一轮那句话所在的那条 user 消息**里、那句话正前面。找不到作者那句话就原样不动。
+    """
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+
+    dynamic = [part.content for part in parts or [] if getattr(part, "dynamic", False)]
+    if not dynamic or not isinstance(system_instruction, Mapping):
+        return system_instruction, contents
+    system_parts = list(system_instruction.get("parts") or [])
+    kept = [part for part in system_parts if not (isinstance(part, Mapping) and part.get("text") in dynamic)]
+    moved = [str(part["text"]) for part in system_parts if isinstance(part, Mapping) and part.get("text") in dynamic]
+    if not moved:
+        return system_instruction, contents
+
+    user_text = next(
+        (part.content for message in reversed(messages) if isinstance(message, ModelRequest)
+         for part in reversed(message.parts) if isinstance(part, UserPromptPart)),
+        None,
+    )
+    out: list[Any] = [
+        {**item, "parts": [dict(part) if isinstance(part, Mapping) else part for part in item.get("parts") or []]}
+        if isinstance(item, Mapping)
+        else item
+        for item in contents
+    ]
+    author: tuple[int, int] | None = None
+    if isinstance(user_text, str):
+        author = next(
+            ((at, index) for at in range(len(out) - 1, -1, -1)
+             if isinstance(out[at], Mapping) and out[at].get("role") == "user"
+             for index in range(len(out[at]["parts"]) - 1, -1, -1)
+             if isinstance(out[at]["parts"][index], Mapping)
+             and out[at]["parts"][index].get("text") == user_text
+             and not out[at]["parts"][index].get("thought")),
+            None,
+        )
+    if author is None:
+        return system_instruction, contents
+    at, index = author
+    out[at]["parts"].insert(index, {"text": "\n".join([ROUND_TEXT_LEAD, *moved])})
+    new_system = {**system_instruction, "parts": kept} if kept else None
+    return new_system, out
 
 
 @_one_writer_at_a_time
@@ -2061,7 +2226,7 @@ def chat_selection(choice: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def configured_model(package: str | Path | None = None,
-                     choice: dict[str, Any] | None = None) -> OpenAIChatModel | AnthropicModel | None:
+                     choice: dict[str, Any] | None = None) -> OpenAIChatModel | AnthropicModel | GeminiModel | None:
     """这一轮的模型。`choice`：这一轮请求里带来的作者选的那一个，带了就照它、不读设置（`chosen_agent`）。"""
     found = _chat_profile(choice)
     if found is None:
@@ -2070,7 +2235,9 @@ def configured_model(package: str | Path | None = None,
     return with_auto_retry(build_model(provider, model_name))
 
 
-def with_auto_retry(model: OpenAIChatModel | AnthropicModel | None) -> OpenAIChatModel | AnthropicModel | None:
+def with_auto_retry(
+    model: OpenAIChatModel | AnthropicModel | GeminiModel | None,
+) -> OpenAIChatModel | AnthropicModel | GeminiModel | None:
     """对话、正文模型打开「临时出错自动重试一次」（`auto_retry`）；整理索引那一路直接用 `build_model`，不打开。"""
     if model is not None:
         model.auto_retry_once = True  # type: ignore[union-attr]
@@ -2106,7 +2273,7 @@ def profile_for(model_name: str, provider: OpenAIProvider) -> ModelProfile | Non
     return merge_profile(provider.model_profile(model_name), ModelProfile(json_schema_transformer=GoogleOpenAPISchemaTransformer))
 
 
-def build_model(provider: dict[str, Any], model_name: str) -> OpenAIChatModel | AnthropicModel | None:
+def build_model(provider: dict[str, Any], model_name: str) -> OpenAIChatModel | AnthropicModel | GeminiModel | None:
     """一档的一个模型做成 pydantic-ai 的模型对象（对话那一轮 `configured_model`、后台整理器 `organizer` 共用）。档案没填地址是 `None`。"""
     base_url = provider.get("baseUrl")
     if not isinstance(base_url, str) or not base_url:
@@ -2114,7 +2281,8 @@ def build_model(provider: dict[str, Any], model_name: str) -> OpenAIChatModel | 
     model = model_name
     key = provider.get("apiKey")
     safe_key = safe_api_key(key)
-    if profile_protocol(provider) == "anthropic":
+    protocol = profile_protocol(provider)
+    if protocol == "anthropic":
         # 不自动重试（失败交给 `ClaudeModel` 的退一步和 dispatch 的日志）；连接 10 秒、读 `CHAT_READ_TIMEOUT`。
         from anthropic import AsyncAnthropic
         from pydantic_ai.providers.anthropic import AnthropicProvider
@@ -2122,6 +2290,11 @@ def build_model(provider: dict[str, Any], model_name: str) -> OpenAIChatModel | 
         anthropic_client = AsyncAnthropic(base_url=anthropic_base_url(base_url), api_key=safe_key, max_retries=0,
                                           timeout=httpx2.Timeout(10.0, read=CHAT_READ_TIMEOUT))
         return ClaudeModel(model, provider=AnthropicProvider(anthropic_client=anthropic_client))
+    if protocol == "gemini":
+        # Gemini 原生协议（作者 11-24）：`GoogleProvider` + `GeminiModel`；OpenAI 兼容那一路按模型名转换（`profile_for`）照留不动。
+        from .gemini_model import build_gemini_model
+
+        return build_gemini_model(base_url, safe_key, model)
     # 同上：连接 10 秒、读 `CHAT_READ_TIMEOUT`、不自动重试。~~`timeout=10.0`~~（连读一起 10 秒，深一点的思考就掐断）。
     client = AsyncOpenAI(base_url=base_url, api_key=safe_key, max_retries=0, timeout=httpx2.Timeout(10.0, read=CHAT_READ_TIMEOUT))
     openai_provider = OpenAIProvider(openai_client=client)

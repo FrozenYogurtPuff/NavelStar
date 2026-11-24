@@ -755,8 +755,8 @@ class ProviderProfileView(ResponseModel):
     available_models: list[str]
     keyless: bool
     enabled: bool
-    # 这一档走哪种协议（作者 10-05）；旧档没有这一格的读出来是 `openai`（`settings.profile_protocol`）。
-    protocol: Literal["openai", "anthropic"]
+    # 这一档走哪种协议（作者 10-05；`gemini` 作者 11-24）；旧档没有这一格的读出来是 `openai`（`settings.profile_protocol`）。
+    protocol: Literal["openai", "anthropic", "gemini"]
     # 作者给这一档哪几个模型填了「能接多长」（单 33 第一步 ②，`settings.CONTEXT_WINDOWS_KEY`）：模型名 → token；没填过是空的。
     context_windows: dict[str, int] | None = None
 

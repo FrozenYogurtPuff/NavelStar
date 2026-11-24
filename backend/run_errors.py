@@ -94,6 +94,9 @@ def run_error_code(error: BaseException) -> str | None:
         return CONTEXT_TOO_LONG
     if status in (401, 403):
         return PROVIDER_AUTH
+    # Gemini 密钥不对回的是 400（回包 `API_KEY_INVALID`），不是 401（GEMINIPROTO，作者 11-24 加的第三种协议）。
+    if status == 400 and "api_key_invalid" in text:
+        return PROVIDER_AUTH
     if status == 404:
         return PROVIDER_NOT_FOUND
     if status == 429:
