@@ -1390,14 +1390,15 @@ def _decide_model() -> Any:
 
 
 def _sample_calls(said: str) -> list[tuple[str, dict[str, Any]]]:
-    """作者那句话里的「把「X」这一章删掉」「把「X」改名叫「Y」」「把节拍「X」删掉」→ 照样书（``seed/sample_work.json``）的名字认 id，各拼一条
-    ``propose_chapter`` / ``propose_beat``，按在句子里的先后。
+    """作者那句话里的删 / 改 / 新增指令 → 照样书（``seed/sample_work.json``）的名字认 id，各拼一条
+    ``propose_*``，按在句子里的先后。
 
     只给 AI-decide 那一份确定模型用（``_decide_model``）：e2e 里打的是作者读得懂的话，不打 id。认不出的名字不提。
     """
     sample = json.loads((Path(__file__).parent / "seed" / "sample_work.json").read_text(encoding="utf-8"))
     chapters = {str(chapter.get("title", "")): str(chapter["id"]) for chapter in sample.get("chapters", [])}
     beats = {str(beat.get("title", "")): str(beat["id"]) for chapter in sample.get("chapters", []) for beat in chapter.get("beats", [])}
+    lines = {str(line.get("title", "")): str(line["id"]) for line in sample.get("lines", [])}
     blank = {"volume_id": None, "after_id": None, "title": None, "text": None, "outline": None}
     found: list[tuple[int, str, dict[str, Any]]] = []
     for match in re.finditer(r"把「([^」]+)」这一章删掉", said):
@@ -1414,6 +1415,32 @@ def _sample_calls(said: str) -> list[tuple[str, dict[str, Any]]]:
                 "action": "remove", "id": beats[match.group(1)], "chapter_id": None, "after_id": None, "title": None, "range_text": None,
                 "color": None, "tail_following": None, "rationale": "照作者的话删掉这个节拍",
             }))
+    # 采纳搬到后端第 2 批（新增 15 类）的 e2e：真书最多的四类新增（新建设定卡、新增节拍、新增计划节点、新增故事线）。
+    for match in re.finditer(r"新建设定卡「([^」]+)」", said):
+        found.append((match.start(), "propose_card", {
+            "action": "add", "id": None, "at": None, "title": match.group(1), "card_type": "人物",
+            "description": "巡夜司外勤档录，掌夜巡名册。", "exists_from": None, "exists_until": None,
+            "rationale": "照作者的话新建设定卡",
+        }))
+    for match in re.finditer(r"在「([^」]+)」里新添节拍「([^」]+)」", said):
+        if match.group(1) in chapters:
+            found.append((match.start(), "propose_beat", {
+                "action": "add", "id": None, "chapter_id": chapters[match.group(1)], "after_id": None,
+                "title": match.group(2), "range_text": None, "color": None, "tail_following": False,
+                "rationale": "照作者的话新添节拍",
+            }))
+    for match in re.finditer(r"在「([^」]+)」线上新添计划节点「([^」]+)」", said):
+        if match.group(1) in lines:
+            found.append((match.start(), "propose_plan_node", {
+                "action": "add", "id": None, "line_id": lines[match.group(1)], "parent_id": None, "after_id": None,
+                "title": match.group(2), "body": "雨夜查账，核对青绫纸出库单。",
+                "rationale": "照作者的话新添计划节点",
+            }))
+    for match in re.finditer(r"新添故事线「([^」]+)」", said):
+        found.append((match.start(), "propose_story_line", {
+            "action": "add", "id": None, "title": match.group(1), "color": "#d9822b", "after_id": None,
+            "rationale": "照作者的话新添故事线",
+        }))
     return [(tool, args) for _, tool, args in sorted(found, key=lambda one: one[0])]
 
 
