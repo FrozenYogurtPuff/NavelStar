@@ -4,6 +4,7 @@ import {
   batchRestoreHint,
   batchRestoredLine,
   carriedLine,
+  deletedLine,
   deletionByLine,
   deletionMatches,
   deletionTitle,
@@ -95,6 +96,35 @@ describe("时间线上的删除条目", () => {
     expect(deletionMatches(entry, "夜试")).toBe(true);
     expect(deletionMatches(entry, "沈砚")).toBe(false);
     expect(deletionMatches(entry, "  ")).toBe(true);
+  });
+
+  it("一批那一条自己删的（`deleted`，单 order-batch-own-vs-carried）：「删除：3 章（…）」，量词同标题那一句；单个删除没有这一行", () => {
+    expect(deletedLine(null)).toBeNull();
+    expect(deletedLine(undefined)).toBeNull();
+    expect(deletedLine([])).toBeNull();
+    expect(deletedLine([{ kind: "chapter", count: 3, names: ["青绫纸", "南市", "火班"] }])).toBe("删除：3 章（青绫纸、南市、火班）");
+    expect(
+      deletedLine([
+        { kind: "storyLine", count: 1, names: ["北衙旧案"] },
+        { kind: "planNode", count: 2, names: ["沈砚入巡夜司"] },
+        { kind: "chapter", count: 108, names: ["入司", "名册", "青绫纸", "南市", "火班"] },
+        { kind: "timePoint", count: 1, names: ["三年前"] },
+        { kind: "relation", count: 1, names: [] },
+        { kind: "concept", count: 2, names: ["沈砚", "程录事"] },
+        { kind: "material", count: 1, names: ["旧档摘抄"] },
+      ]),
+    ).toBe(
+      "删除：1 条故事线（北衙旧案）、2 个计划节点（沈砚入巡夜司 等）、108 章（入司、名册、青绫纸、南市、火班 等）、1 个时间点（三年前）、1 张关系卡、" +
+        "2 张设定卡（沈砚、程录事）、1 份参考资料（旧档摘抄）",
+    );
+    // 认不出的种类照连带那一行的叫法，不编量词。
+    expect(deletedLine([{ kind: "somethingNew", count: 2, names: [] }])).toBe("删除：2 个somethingNew");
+  });
+
+  it("按名字搜：一批那一条自己删的名字（在 `deleted` 里、标题只是「3 章」）也认", () => {
+    const batch = deletion({ kind: "batch", title: "3 章", batchId: "b-1", deleted: [{ kind: "chapter", count: 3, names: ["青绫纸", "南市", "火班"] }] });
+    expect(deletionMatches(batch, "南市")).toBe(true);
+    expect(deletionMatches(batch, "入司")).toBe(false);
   });
 
   it("和存档并成一条线：新的在前、按日期切段，段上的数分开说", () => {

@@ -111,15 +111,36 @@ const WHOLE_TITLE_KINDS: ReadonlySet<string> = new Set(["cardVersionClear", "bat
 export const deletionTitle = (entry: Pick<TimelineDeletion, "kind" | "title">): string =>
   WHOLE_TITLE_KINDS.has(entry.kind) ? entry.title : `${deletionKindLabel(entry.kind)}「${entry.title}」`;
 
+/** 「（夜试、名册）」；后端只给头几个名字，没列全的带「等」；一个名字都没有的不加括号。 */
+const namesOf = (one: TimelineCarried): string =>
+  one.names.length === 0 ? "" : `（${one.names.join("、")}${one.names.length < one.count ? " 等" : ""}）`;
+
 /** 「连带删除：2 个节拍（夜试、名册）、1 条对应正文」；没有连带的是 `null`。 */
 export function carriedLine(carried: readonly TimelineCarried[]): string | null {
-  const parts = carried
-    .filter((one) => one.count > 0)
-    .map((one) => {
-      const names = one.names.length === 0 ? "" : `（${one.names.join("、")}${one.names.length < one.count ? " 等" : ""}）`;
-      return `${one.count} 个${carriedLabel(one.kind)}${names}`;
-    });
+  const parts = carried.filter((one) => one.count > 0).map((one) => `${one.count} 个${carriedLabel(one.kind)}${namesOf(one)}`);
   return parts.length === 0 ? null : `连带删除：${parts.join("、")}`;
+}
+
+/** 一批自己删的那几类几样怎么说：同标题那一句的量词（后端 `batch_delete.NOUN`，「3 章、2 个时间点、1 张设定卡」）。 */
+const DELETED_AMOUNTS: Readonly<Record<string, (count: number) => string>> = {
+  storyLine: (count) => `${count} 条故事线`,
+  planNode: (count) => `${count} 个计划节点`,
+  chapter: (count) => `${count} 章`,
+  timePoint: (count) => `${count} 个时间点`,
+  relation: (count) => `${count} 张关系卡`,
+  concept: (count) => `${count} 张设定卡`,
+  material: (count) => `${count} 份参考资料`,
+};
+
+/**
+ * 一批删除那一条自己删的（`deleted`，单 order-batch-own-vs-carried）：「删除：3 章（青绫纸、南市、火班）」，印在「连带删除」那一行上面；
+ * ~~放在 `carried` 头上、印成「连带删除：3 个章（青绫纸、南市、火班）、……」~~（作者读着像那 3 章是被连带删的）。单个删除（`deleted` 是 null）是 `null`。
+ */
+export function deletedLine(deleted: readonly TimelineCarried[] | null | undefined): string | null {
+  const parts = (deleted ?? [])
+    .filter((one) => one.count > 0)
+    .map((one) => `${(DELETED_AMOUNTS[one.kind] ?? ((count: number) => `${count} 个${carriedLabel(one.kind)}`))(one.count)}${namesOf(one)}`);
+  return parts.length === 0 ? null : `删除：${parts.join("、")}`;
 }
 
 /** 谁删的：作者自己；AI 提议、作者采纳的说是哪一条对话。 */
@@ -158,11 +179,11 @@ export const ALREADY_RESTORED = "已撤回删除";
 export const TIMELINE_SEARCH_PLACEHOLDER = "按名字搜索";
 export const NO_DELETIONS = "还没有删除记录。";
 
-/** 这一条和搜的词对不对得上：删了什么、连带删掉的名字（子串，同后端 `q`）。 */
-export function deletionMatches(entry: Pick<TimelineDeletion, "title" | "carried">, needle: string): boolean {
+/** 这一条和搜的词对不对得上：删了什么（一批那一条是 `deleted` 里的名字）、连带删掉的名字（子串，同后端 `q`）。 */
+export function deletionMatches(entry: Pick<TimelineDeletion, "title" | "carried" | "deleted">, needle: string): boolean {
   const word = needle.trim();
   if (word === "") return true;
-  return entry.title.includes(word) || entry.carried.some((one) => one.names.some((name) => name.includes(word)));
+  return entry.title.includes(word) || [...(entry.deleted ?? []), ...entry.carried].some((one) => one.names.some((name) => name.includes(word)));
 }
 
 /** 时间线上的一条：一份存档，或者一次删除。 */

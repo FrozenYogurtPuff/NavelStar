@@ -11,6 +11,7 @@ import {
   isBatchDeletion,
   DEPENDS_ON_HEAD,
   carriedLine,
+  deletedLine,
   deletionByLine,
   deletionTitle,
   dependenciesOf,
@@ -72,6 +73,8 @@ export function DeletionDetail({
   /** 拿回：`dependencies` 是作者勾上的那几条依赖（墓碑 id，按列出来的先后），先拿回它们、再拿回这一条。 */
   onRestore: (dependencies: readonly string[]) => void;
 }) {
+  // 一批那一条两行：自己删的（「删除：3 章（…）」）在上、连带删的在下；单个删除只有连带那一行（删的是什么在标题里）。
+  const deleted = deletedLine(entry.deleted);
   const carried = carriedLine(entry.carried);
   /*
     拿不回是因为依赖也被删了（`dependsOn`，CONTROL 11-11）：列出来让作者勾，能拿回的缺省勾上；勾齐了「拿回所选的 N 项和这一条」按顺序拿回。
@@ -93,10 +96,11 @@ export function DeletionDetail({
       <p className="mt-2 text-[13px] leading-6 text-(color:--c-8d8277)">
         {clockLabel(entry.at, now)} · {deletionByLine(entry)}
       </p>
-      {carried !== null && (
-        <p data-deletion-carried="" className="mt-4 text-[13px] leading-6 text-(color:--c-5c554e)">
-          {carried}
-        </p>
+      {(deleted !== null || carried !== null) && (
+        <div className="mt-4 text-[13px] leading-6 text-(color:--c-5c554e)">
+          {deleted !== null && <p data-deletion-deleted="">{deleted}</p>}
+          {carried !== null && <p data-deletion-carried="">{carried}</p>}
+        </div>
       )}
       <div className="mt-6 flex flex-wrap items-center gap-3">
         {entry.restoredAt !== null ? (

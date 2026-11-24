@@ -27,7 +27,7 @@ const json = (body: unknown, status = 200) =>
 
 const AT = "2026-11-24T04:00:00Z";
 
-function stubServer(options: { restoreFails?: boolean; adopted?: boolean } = {}) {
+function stubServer(options: { restoreFails?: boolean; adopted?: boolean; carried?: readonly unknown[] } = {}) {
   const calls: Call[] = [];
   let gone = new Set<string>();
   let restoredAt: string | null = null;
@@ -38,7 +38,9 @@ function stubServer(options: { restoreFails?: boolean; adopted?: boolean } = {})
     tombstoneId: "stone-1",
     kind: "batch",
     title: `${gone.size || 2} 章`,
-    carried: [{ kind: "chapter", count: 2, names: ["青绫纸", "南市"] }],
+    // 后端现在的形状（单 order-batch-own-vs-carried）：自己删的在 `deleted`，`carried` 只放连带的；~~两章放在 `carried` 头上~~。
+    deleted: [{ kind: "chapter", count: 2, names: ["青绫纸", "南市"] }],
+    carried: options.carried ?? [{ kind: "beat", count: 3, names: ["抵司", "火起", "雨停"] }],
     by: "author",
     proposal: null,
     restorable: restoredAt === null,
@@ -173,6 +175,26 @@ describe("历史页 · 一批删除那一条撤回", () => {
     fireEvent.click(railButton(railLabel("正文")));
     await waitFor(() => expect(chapterShown("c3")).toBe(true));
     expect(chapterShown("c4")).toBe(true);
+  });
+
+  it("详情两行（单 order-batch-own-vs-carried）：「删除：2 章（…）」在上、「连带删除：3 个节拍（…）」在下；连带那一行里没有那两章", async () => {
+    stubServer();
+    openApp();
+    await deleteTwoChapters();
+    const detail = await openDeletion("stone-1");
+    const lines = [...detail.querySelectorAll("[data-deletion-deleted], [data-deletion-carried]")];
+    expect(lines.map((line) => line.textContent)).toEqual(["删除：2 章（青绫纸、南市）", "连带删除：3 个节拍（抵司、火起、雨停）"]);
+    expect(lines.map((line) => line.hasAttribute("data-deletion-deleted"))).toEqual([true, false]);
+  });
+
+  it("只删、没有连带：只印「删除：2 章（…）」那一行，没有「连带删除」", async () => {
+    stubServer({ carried: [] });
+    openApp();
+    await deleteTwoChapters();
+    const detail = await openDeletion("stone-1");
+    expect(detail.querySelector("[data-deletion-deleted]")?.textContent).toBe("删除：2 章（青绫纸、南市）");
+    expect(detail.querySelector("[data-deletion-carried]")).toBeNull();
+    expect(detail.textContent).not.toContain("连带删除");
   });
 
   it("拿不回：整批一个字不写，那一句带上是哪一样、为什么；底下那一行那一笔不动", async () => {
