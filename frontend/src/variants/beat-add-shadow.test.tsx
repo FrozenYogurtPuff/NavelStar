@@ -61,22 +61,63 @@ const SETS: ChangeSetView[] = [
 ];
 
 function stub(items: ChangeItemView[]) {
+  let remoteBook: Work | undefined;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
       const method = (init?.method ?? "GET").toUpperCase();
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
+      const pathOnly = new URL(url, "http://localhost").pathname;
       // 写作品那几趟晚一拍回来，同真网络（`live-deck.test.tsx` 那份桩写了为什么）。
       if (method === "PUT" || method === "POST") await new Promise((resolve) => setTimeout(resolve, 20));
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+      if (method === "GET" && pathOnly === "/api/work" && remoteBook !== undefined) return json(remoteBook);
       if (url.endsWith("/agent/threads")) return json([]);
       if (url.includes("/agent/threads/")) return json(storedThreadWithProposals(items.map((entry) => entry.id)));
       // 空体那一趟是探测模型配没配：回 400 = 配了。
       if (url.includes("/agent/chat")) return json({ detail: "request body must be non-empty JSON" }, 400);
       if (url.includes("/history")) {
         return json({ id: "h1", createdAt: "2026-09-27T00:00:00Z", label: "应用变更前", packageTitle: "巡夜录", source: "before-apply" });
+      }
+      if (method === "POST" && pathOnly === "/api/change-items/adopt") {
+        const [itemId] = (JSON.parse(raw ?? "{}") as { itemIds?: string[] }).itemIds ?? [];
+        const target = items.find((entry) => entry.id === itemId);
+        if (target !== undefined) {
+          target.status = "adopted";
+          target.application = {
+            kind: "beatAdd",
+            beatId: "b9",
+            chapterId: "c3",
+            afterId: "b6",
+            title: "旧纸",
+            rangeStart: 39,
+            rangeEnd: 103,
+            color: "#b45309",
+            tailFollowing: false,
+          } as ChangeItemView["application"];
+        }
+        remoteBook = {
+          ...book,
+          chapters: book.chapters.map((chapter) =>
+            chapter.id !== "c3"
+              ? chapter
+              : {
+                  ...chapter,
+                  beats: [
+                    ...chapter.beats,
+                    { id: "b9", title: "旧纸", position: 3, range: { start: 39, end: 103 }, color: "#b45309", tailFollowing: false },
+                  ],
+                },
+          ),
+        };
+        return json({
+          results: [{ itemId, outcome: "adopted", code: null, why: null, item: target ?? null }],
+          stoppedAt: null,
+          revision: 2,
+          historyVersionId: "h1",
+        });
       }
       if (url.includes("/change-items/")) {
         const target = items.find((entry) => url.includes(`/change-items/${entry.id}`));

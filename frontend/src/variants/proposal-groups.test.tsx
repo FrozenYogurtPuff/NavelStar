@@ -161,6 +161,7 @@ function stub(rounds: readonly (readonly ChangeItemView[])[]): Call[] {
       const url = String(input instanceof Request ? input.url : input);
       const method = (init?.method ?? "GET").toUpperCase();
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
+      const pathOnly = new URL(url, "http://localhost").pathname;
       calls.push({ url, method, body: raw === null ? null : JSON.parse(raw) });
       /*
         写作品那几趟晚一拍回来，同真网络（`live-deck.test.tsx` 那份桩写了为什么）。新资料卡是 `POST /materials`，
@@ -172,6 +173,7 @@ function stub(rounds: readonly (readonly ChangeItemView[])[]): Call[] {
           status,
           headers: { "Content-Type": "application/json" },
         });
+      if (method === "GET" && pathOnly === "/api/work") return json(work);
       if (url.endsWith("/agent/threads")) return json([]);
       if (url.includes("/agent/threads/")) return json(storedThread(rounds));
       if (url.includes("/agent/chat")) {
@@ -185,6 +187,18 @@ function stub(rounds: readonly (readonly ChangeItemView[])[]): Call[] {
           label: "应用变更前",
           packageTitle: "巡夜录",
           source: "before-apply",
+        });
+      }
+      if (method === "POST" && pathOnly === "/api/change-items/adopt") {
+        const [itemId] = (JSON.parse(raw ?? "{}") as { itemIds?: string[] }).itemIds ?? [];
+        const target = items.find((entry) => entry.id === itemId);
+        if (target !== undefined) target.status = "adopted";
+        revision += 1;
+        return json({
+          results: [{ itemId, outcome: "adopted", code: null, why: null, item: target ?? null }],
+          stoppedAt: null,
+          revision,
+          historyVersionId: `h${calls.length}`,
         });
       }
       if (url.includes("/change-items/")) {

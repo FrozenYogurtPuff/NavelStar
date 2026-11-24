@@ -354,50 +354,43 @@ describe("采纳记录 · 键集合", () => {
     expect(parseApplication({ ...recorded, after: { useWhen: 1 } })).toBeNull();
   });
 
-  it("加进写作守则 · 采纳记录的键集合逐字等于后端合同", () => {
-    const recorded = applicationOf(
-      { to: "writingRuleAdd", ruleId: "r1", text: "别写回忆杀。", scope: [], sourceItemId: "i1" },
-      work(),
-      work({ writingRules: [ruleRow("r1", "别写回忆杀。")] }),
-      NO_RECEIPT,
-    );
-    expect(recorded).not.toBeNull();
+  it("加进写作守则 · 采纳记录由后端拼（键集合逐字等于合同、读得回来，前端不再拼）", () => {
+    expect(
+      applicationOf(
+        { to: "writingRuleAdd", ruleId: "r1", text: "别写回忆杀。", scope: [], sourceItemId: "i1" },
+        work(),
+        work({ writingRules: [ruleRow("r1", "别写回忆杀。")] }),
+        NO_RECEIPT,
+      ),
+    ).toBeNull();
+    const recorded: Application = { kind: "writingRuleAdd", ruleId: "r1", text: "别写回忆杀。", scope: [] };
 
-    expect(Object.keys(recorded ?? {}).sort()).toEqual(
+    expect(Object.keys(recorded).sort()).toEqual(
       [...applicationContract.kinds["writingRuleAdd"].fields].sort(),
     );
-    // `sourceItemId` **不进记录**：合同的键集合是 `{kind, ruleId, text}`，后端 `_exact_keys`
-    // 多一个键就是 422。它只活在采纳那一笔的请求体里。
-    // 适用范围（作者 10-21 使用意见第 8 条）：建出来那一条的范围也记下（全部是空的）。
-    expect(recorded).toEqual({ kind: "writingRuleAdd", ruleId: "r1", text: "别写回忆杀。", scope: [] });
     expect(parseApplication(recorded)).toEqual(recorded);
     // 空正文后端存不下（那一类单查 `text.strip()`），这一端同一道判据。
     expect(parseApplication({ ...recorded, text: "   " })).toBeNull();
   });
 
-  it("新添一章 · 采纳记录的键集合逐字等于后端合同", () => {
-    const recorded = applicationOf(
-      {
-        to: "chapterAdd",
-        chapterId: "c9",
-        volumeId: "v2",
-        afterId: "c7",
-        title: "过渡",
-        text: "夜里没有人说话。",
-        outline: "把南市那条线收一收。",
-      },
-      work(),
-      work({ chapters: [chapterRow("c9", { title: "过渡", volumeId: "v2" })] }),
-      NO_RECEIPT,
-    );
-    expect(recorded).not.toBeNull();
-
-    expect(Object.keys(recorded ?? {}).sort()).toEqual(
-      [...applicationContract.kinds["chapterAdd"].fields].sort(),
-    );
-    // id **不走 `receipt.createdId`**：它是后端提议那一刻铸好的，一路随 payload 传下来
-    // （`NO_RECEIPT` 里两格都是 `null`，这一条照样记得下来）。
-    expect(recorded).toEqual({
+  it("新添一章 · 采纳记录由后端拼（键集合逐字等于合同、读得回来，前端不再拼）", () => {
+    expect(
+      applicationOf(
+        {
+          to: "chapterAdd",
+          chapterId: "c9",
+          volumeId: "v2",
+          afterId: "c7",
+          title: "过渡",
+          text: "夜里没有人说话。",
+          outline: "把南市那条线收一收。",
+        },
+        work(),
+        work({ chapters: [chapterRow("c9", { title: "过渡", volumeId: "v2" })] }),
+        NO_RECEIPT,
+      ),
+    ).toBeNull();
+    const recorded: Application = {
       kind: "chapterAdd",
       chapterId: "c9",
       volumeId: "v2",
@@ -405,7 +398,11 @@ describe("采纳记录 · 键集合", () => {
       title: "过渡",
       text: "夜里没有人说话。",
       outline: "把南市那条线收一收。",
-    });
+    };
+
+    expect(Object.keys(recorded).sort()).toEqual(
+      [...applicationContract.kinds["chapterAdd"].fields].sort(),
+    );
     expect(parseApplication(recorded)).toEqual(recorded);
     // 可空那两格收 `null`（卷外那一组 / 排在最前），别的格收严。
     expect(parseApplication({ ...recorded, volumeId: null, afterId: null })).not.toBeNull();
@@ -415,68 +412,60 @@ describe("采纳记录 · 键集合", () => {
     expect(parseApplication({ ...recorded, outline: 1 })).toBeNull();
   });
 
-  it("新资料卡 · 采纳记录的键集合逐字等于后端合同", () => {
-    const recorded = applicationOf(
-      {
-        to: "materialAdd",
-        materialId: "m9",
-        afterId: "m1",
-        title: "南市火情备忘",
-        body: "夜禁三刻落锁。",
-        useWhen: "写火情",
-      },
-      work(),
-      work({ materials: [materialRow("m9", { title: "南市火情备忘" })] }),
-      NO_RECEIPT,
-    );
-    expect(recorded).not.toBeNull();
-
-    expect(Object.keys(recorded ?? {}).sort()).toEqual(
-      [...applicationContract.kinds["materialAdd"].fields].sort(),
-    );
-    /*
-     * **`afterId` 照旧记进来**——合同的键集合含它，后端采纳绑定也比它。撤回不拿它当判据
-     * 是另一回事（CONTROL 2026-09-17 裁决，见下面「前面又插了一张卡」那一条）：记下来是
-     * 为了说清这一笔当时落在哪儿，不是为了回头逐字对。
-     */
-    expect(recorded).toEqual({
+  it("新资料卡 · 采纳记录由后端拼（键集合逐字等于合同、读得回来，前端不再拼）", () => {
+    expect(
+      applicationOf(
+        {
+          to: "materialAdd",
+          materialId: "m9",
+          afterId: "m1",
+          title: "南市火情备忘",
+          body: "夜禁三刻落锁。",
+          useWhen: "写火情",
+        },
+        work(),
+        work({ materials: [materialRow("m9", { title: "南市火情备忘" })] }),
+        NO_RECEIPT,
+      ),
+    ).toBeNull();
+    const recorded: Application = {
       kind: "materialAdd",
       materialId: "m9",
       afterId: "m1",
       title: "南市火情备忘",
       body: "夜禁三刻落锁。",
       useWhen: "写火情",
-    });
+    };
+
+    expect(Object.keys(recorded).sort()).toEqual(
+      [...applicationContract.kinds["materialAdd"].fields].sort(),
+    );
     expect(parseApplication(recorded)).toEqual(recorded);
     expect(parseApplication({ ...recorded, afterId: null })).not.toBeNull();
     expect(parseApplication({ ...recorded, title: " " })).toBeNull();
     expect(parseApplication({ ...recorded, useWhen: 1 })).toBeNull();
   });
 
-  it("新添节拍 · 采纳记录的键集合逐字等于后端合同", () => {
-    const recorded = applicationOf(
-      {
-        to: "beatAdd",
-        beatId: "b9",
-        chapterId: "c1",
-        afterId: "b1",
-        title: "火光",
-        rangeStart: 37,
-        rangeEnd: 45,
-        color: "#64748b",
-        tailFollowing: false,
-      },
-      work(),
-      work(),
-      NO_RECEIPT,
-    );
-    expect(recorded).not.toBeNull();
-
-    expect(Object.keys(recorded ?? {}).sort()).toEqual(
-      [...applicationContract.kinds["beatAdd"].fields].sort(),
-    );
-    // id 不走 `receipt.createdId`（`NO_RECEIPT` 两格都是 `null`，照样记得下来）；八格原样是 payload。
-    expect(recorded).toEqual({
+  it("新添节拍 · 采纳记录由后端拼（键集合逐字等于合同、读得回来，前端不再拼）", () => {
+    expect(
+      applicationOf(
+        {
+          to: "beatAdd",
+          beatId: "b9",
+          chapterId: "c1",
+          afterId: "b1",
+          title: "火光",
+          rangeStart: 37,
+          rangeEnd: 45,
+          color: "#64748b",
+          tailFollowing: false,
+        },
+        work(),
+        work(),
+        NO_RECEIPT,
+      ),
+    ).toBeNull();
+    const recorded: Application = {
       kind: "beatAdd",
       beatId: "b9",
       chapterId: "c1",
@@ -486,7 +475,11 @@ describe("采纳记录 · 键集合", () => {
       rangeEnd: 45,
       color: "#64748b",
       tailFollowing: false,
-    });
+    };
+
+    expect(Object.keys(recorded).sort()).toEqual(
+      [...applicationContract.kinds["beatAdd"].fields].sort(),
+    );
     expect(parseApplication(recorded)).toEqual(recorded);
     // 可空的：`afterId`（排在最前）、范围两格**一起**为 `null`（还没定范围）。
     expect(
@@ -1120,9 +1113,9 @@ describe("E 单 · 删概念卡（conceptRemove）· 采纳记录与撤回", () 
   });
 
   it("「撤回概念新增」那条路照旧不带墓碑：交回的是 `cardRemove`，和删概念卡的撤回分开", () => {
-    const added = adopt(
+    const added = item(
       {
-        to: "cardAdd",
+        kind: "cardAdd",
         cardKind: "concept",
         cardId: "k9",
         cardType: "person",
@@ -1132,10 +1125,9 @@ describe("E 单 · 删概念卡（conceptRemove）· 采纳记录与撤回", () 
         existsUntil: null,
         afterId: null,
       },
-      work(),
-      work({ concepts: [concept("k1"), concept("k2"), concept("k9")] }),
+      { kind: "card.add" },
     );
-    expect(assessUndo({ ...added, kind: "card.add" }, work({ concepts: [concept("k1"), concept("k2"), concept("k9")] }))).toEqual({
+    expect(assessUndo(added, work({ concepts: [concept("k1"), concept("k2"), concept("k9")] }))).toEqual({
       outcome: "revertible",
       apply: { to: "cardRemove", cardId: "k9" },
     });
@@ -1345,11 +1337,7 @@ describe("撤回 · 加进写作守则", () => {
   const RULE = "别写回忆杀， 交代过的事不再重述。";
 
   const added = (): ChangeItemView =>
-    adopt(
-      { to: "writingRuleAdd", ruleId: "r1", text: RULE, scope: [], sourceItemId: "i1" },
-      work(),
-      work({ writingRules: [ruleRow("r1", RULE)] }),
-    );
+    item({ kind: "writingRuleAdd", ruleId: "r1", text: RULE, scope: [] });
 
   it("加进写作守则 · 撤回：删掉它", () => {
     const one = added();
@@ -1412,7 +1400,15 @@ describe("撤回 · 新添一章", () => {
 
   /** 采纳那一笔。正文落在**屏幕上那一份**（`chapterTexts`）里。 */
   const added = (): ChangeItemView =>
-    adopt(ADDED, work(), work({ chapters: [placed()], chapterTexts: { c9: ADDED.text } }));
+    item({
+      kind: "chapterAdd",
+      chapterId: ADDED.chapterId,
+      volumeId: ADDED.volumeId,
+      afterId: ADDED.afterId,
+      title: ADDED.title,
+      text: ADDED.text,
+      outline: ADDED.outline,
+    });
 
   /** 撤回那一刻的书。 */
   const now = (
@@ -1515,11 +1511,14 @@ describe("撤回 · 新资料卡", () => {
 
   /** 采纳那一笔：书里本来有 `m1`，写完之后 `m9` 排在它后面。 */
   const added = (): ChangeItemView =>
-    adopt(
-      ADDED,
-      work({ materials: [materialRow("m1")] }),
-      work({ materials: [materialRow("m1"), card()] }),
-    );
+    item({
+      kind: "materialAdd",
+      materialId: ADDED.materialId,
+      afterId: ADDED.afterId,
+      title: ADDED.title,
+      body: ADDED.body,
+      useWhen: ADDED.useWhen,
+    });
 
   it("新资料卡 · 撤回：删掉它", () => {
     expect(assessUndo(added(), work({ materials: [materialRow("m1"), card()] }))).toEqual({
@@ -1586,9 +1585,20 @@ describe("撤回 · 新建设定卡", () => {
       ...extra,
     });
 
+  const CARD_ADD_APP: Application = {
+    kind: "cardAdd",
+    cardKind: ADDED.cardKind,
+    cardId: ADDED.cardId,
+    cardType: ADDED.cardType,
+    title: ADDED.title,
+    description: ADDED.description,
+    existsFrom: ADDED.existsFrom,
+    existsUntil: ADDED.existsUntil,
+    afterId: ADDED.afterId,
+  };
+
   /** 采纳那一笔：书里本来只有 `k1` / `k2`，写完之后多出 `k9`。 */
-  const added = (): ChangeItemView =>
-    adopt(ADDED, work(), work({ concepts: [concept("k1"), concept("k2"), card()] }));
+  const added = (): ChangeItemView => item(CARD_ADD_APP);
 
   const now = (extra: Partial<Concept> = {}, rest: Partial<UndoWork> = {}) =>
     work({ concepts: [concept("k1"), concept("k2"), card(extra)], ...rest });
@@ -1639,7 +1649,7 @@ describe("撤回 · 新建设定卡", () => {
       提议里那几格（`payload.values`）——空值不存（建卡那一笔滤掉），所以提议里写空的那一格「卡上没有那一行」是对得上的。
     */
     const values = { "f-side": "o-good", "f-rank": "" };
-    const proposed = item(applicationOf(ADDED, work(), now(), NO_RECEIPT), { payload: { id: "k9", values } });
+    const proposed = item(CARD_ADD_APP, { payload: { id: "k9", values } });
     const cardRemove = { outcome: "revertible", apply: { to: "cardRemove", cardId: "k9" } };
     expect(assessUndo(proposed, now({ fieldValues: { "f-side": { "": "o-good" } } }))).toEqual(cardRemove);
     const touchedOnes: Concept["fieldValues"][] = [
@@ -1677,31 +1687,14 @@ describe("撤回 · 新建设定卡", () => {
     ).toEqual({ outcome: "revertible", apply: { to: "cardRemove", cardId: "k9" } });
   });
 
-  it("新建设定卡 · 采纳记录的键集合逐字等于后端合同", () => {
-    const recorded = applicationOf(ADDED, work(), now(), NO_RECEIPT);
-    expect(recorded).not.toBeNull();
+  it("新建设定卡 · 采纳记录由后端拼（键集合逐字等于合同、读得回来，前端不再拼）", () => {
+    expect(applicationOf(ADDED, work(), now(), NO_RECEIPT)).toBeNull();
+    const recorded = CARD_ADD_APP;
 
     // 键集合从合同 JSON 读，这一端不抄一份名单。
-    expect(Object.keys(recorded ?? {}).sort()).toEqual(
+    expect(Object.keys(recorded).sort()).toEqual(
       [...applicationContract.kinds["cardAdd"].fields].sort(),
     );
-    /*
-      `afterId` 照旧记进来（合同的键集合含它），但它**恒 `null`**：设定卡没有作者可见的
-      顺序——`Concept` 上没有 `position`，`POST /concepts` 也不收。后端那一头对这一类
-      **不拿它和 payload 比**（`cardAdd` 那一支只比 `cardId` / `cardType` / `title` /
-      `cardKind`），所以它在这里是一格如实的「没有落点」，不是一个占位。
-    */
-    expect(recorded).toEqual({
-      kind: "cardAdd",
-      cardKind: "concept",
-      cardId: "k9",
-      cardType: "人物",
-      title: "程录事",
-      description: "巡夜司的录事，管名册。",
-      existsFrom: "t1",
-      existsUntil: null,
-      afterId: null,
-    });
     expect(parseApplication(recorded)).toEqual(recorded);
     // 可空那三格收 `null`。
     expect(
@@ -1762,7 +1755,18 @@ describe("撤回 · 新添节拍", () => {
       ...rest,
     });
 
-  const added = (): ChangeItemView => adopt(ADDED, work(), book());
+  const added = (): ChangeItemView =>
+    item({
+      kind: "beatAdd",
+      beatId: ADDED.beatId,
+      chapterId: ADDED.chapterId,
+      afterId: ADDED.afterId,
+      title: ADDED.title,
+      rangeStart: ADDED.rangeStart,
+      rangeEnd: ADDED.rangeEnd,
+      color: ADDED.color,
+      tailFollowing: ADDED.tailFollowing,
+    });
 
   /** 一条引用，两端各落在哪个节拍上。 */
   const ref = (fromBeat: string | null, toBeat: string | null) => ({
@@ -2240,9 +2244,17 @@ describe("撤回 · 新增那三类（级联必须为空，D58）", () => {
     description: "描述",
   };
   const base = { timeNodes: [folder, time("t1", "f1", 0), added] };
-  const adoptedTime = adopt(addApply, work(), work(), { createdId: "t9" });
+  const adoptedTime = item({
+    kind: "timePointAdd",
+    timeNodeId: "t9",
+    parentId: "f1",
+    afterId: "t1",
+    title: "新时刻",
+    description: "描述",
+  });
 
-  it("新增时刻：没被动过、没挂东西 → 删掉它", () => {
+  it("新增时刻：没被动过、没挂东西 → 删掉它（前端不再拼记录）", () => {
+    expect(applicationOf(addApply, work(), work(), { createdId: "t9" })).toBeNull();
     expect(assessUndo(adoptedTime, work(base))).toEqual({
       outcome: "revertible",
       apply: { to: "timePointRemove", id: "t9" },
@@ -2278,11 +2290,15 @@ describe("撤回 · 新增那三类（级联必须为空，D58）", () => {
   });
 
   it("新增计划节点：没被动过 → 删掉；有了子节点 / 对应正文 / 对应时间 → 撤不回", () => {
-    const adopted = adopt(
-      { to: "planNodeAdd", id: "n9", lineId: "l1", parentId: null, afterId: null, title: "新节点", body: "正文" },
-      work(),
-      work(),
-    );
+    const adopted = item({
+      kind: "planNodeAdd",
+      planNodeId: "n9",
+      lineId: "l1",
+      parentId: null,
+      afterId: null,
+      title: "新节点",
+      body: "正文",
+    });
     const node = plan("n9", null, 0, { title: "新节点", body: "正文" });
     expect(assessUndo(adopted, work({ nodes: [node] }))).toEqual({
       outcome: "revertible",
@@ -2299,12 +2315,16 @@ describe("撤回 · 新增那三类（级联必须为空，D58）", () => {
   });
 
   it("新增关系：没被动过 → 删掉；有了某一刻的版本 / 设了登场 → 撤不回", () => {
-    const adopted = adopt(
-      { to: "relationAdd", id: "rel9", aId: "k1", bId: "k2", type: "人物关系", value: "怀疑", directed: true, description: "起疑" },
-      work(),
-      work(),
-    );
-    // 采纳记录总带 `value`（后端要这一格）。
+    const adopted = item({
+      kind: "relationAdd",
+      relationId: "rel9",
+      aId: "k1",
+      bId: "k2",
+      type: "人物关系",
+      value: "怀疑",
+      directed: true,
+      description: "起疑",
+    });
     expect(adopted.application).toMatchObject({ kind: "relationAdd", type: "人物关系", value: "怀疑" });
     const card = relation("rel9", { type: "人物关系", value: "怀疑", directed: true, description: "起疑" });
     expect(assessUndo(adopted, work({ relations: [card] }))).toEqual({
@@ -2319,14 +2339,9 @@ describe("撤回 · 新增那三类（级联必须为空，D58）", () => {
   });
 
   it("新增关系 · 迁移之前记下的老记录（没有 `value`）：那时的 `type` 是线上的字，照迁移的规矩比", () => {
-    const legacy = {
-      ...adopt(
-        { to: "relationAdd", id: "rel9", aId: "k1", bId: "k2", type: "", value: "", directed: false, description: "" },
-        work(),
-        work(),
-      ),
-      application: { kind: "relationAdd", relationId: "rel9", aId: "k1", bId: "k2", type: "怀疑", directed: false, description: "" },
-    };
+    const legacy = item(
+      { kind: "relationAdd", relationId: "rel9", aId: "k1", bId: "k2", type: "怀疑", directed: false, description: "" } as Application,
+    );
     // 迁移把「怀疑」搬进了 `value`、分类置空——这张卡就是没被动过的样子。
     const migrated = relation("rel9", { type: "", value: "怀疑" });
     expect(assessUndo(legacy, work({ relations: [migrated] }))).toEqual({
@@ -2340,16 +2355,8 @@ describe("撤回 · 新增那三类（级联必须为空，D58）", () => {
   it("C2 逆序（结构）：先加一个时刻、再在它下面加一个——先撤父撤不回，先撤子再撤父能撤", () => {
     const parent = time("p1", null, 0, { title: "父", description: "" });
     const child = time("c9", "p1", 0, { title: "子", description: "" });
-    const parentItem = adopt(
-      { to: "timePointAdd", id: "p1", parentId: null, afterId: null, title: "父", description: "" },
-      work(),
-      work(),
-    );
-    const childItem = adopt(
-      { to: "timePointAdd", id: "c9", parentId: "p1", afterId: null, title: "子", description: "" },
-      work(),
-      work(),
-    );
+    const parentItem = item({ kind: "timePointAdd", timeNodeId: "p1", parentId: null, afterId: null, title: "父", description: "" });
+    const childItem = item({ kind: "timePointAdd", timeNodeId: "c9", parentId: "p1", afterId: null, title: "子", description: "" });
     const both = work({ timeNodes: [parent, child] });
     expect(assessUndo(parentItem, both).outcome).toBe("modified");
     expect(assessUndo(childItem, both).outcome).toBe("revertible");
@@ -3115,9 +3122,14 @@ describe("提议卡 fe-newkinds · 采纳记录", () => {
 
   it.each(rows)("$name · 记录逐格对、键集合逐字等于后端合同、读得回来", ({ apply, before, after, recorded }) => {
     const got = applicationOf(apply, before, after, NO_RECEIPT);
-    expect(got).toEqual(recorded);
-    expect(Object.keys(got ?? {}).sort()).toEqual([...applicationContract.kinds[recorded.kind].fields].sort());
-    expect(parseApplication(got)).toEqual(recorded);
+    if (recorded.kind === "storyLineAdd" || recorded.kind === "volumeAdd") {
+      // 新增那两类搬到了后端（第 2 批）：前端不再拼，仍核键集合与读得回来。
+      expect(got).toBeNull();
+    } else {
+      expect(got).toEqual(recorded);
+    }
+    expect(Object.keys(recorded).sort()).toEqual([...applicationContract.kinds[recorded.kind].fields].sort());
+    expect(parseApplication(recorded)).toEqual(recorded);
   });
 
   it("读回时照后端那几道判：颜色不是 #rrggbb、改名改成空、挪动那一组丢了它自己、位置是负数，都读不回来", () => {
@@ -3261,19 +3273,31 @@ describe("对应正文那三类 · 采纳记录与撤回", () => {
   const NEW_REF = { id: "ref-new", position: 2, ...span("c3", null, "c3", null), timePointId: "t2" };
 
   it("三类采纳记录的键集合逐字等于后端合同", () => {
-    const added = applicationOf(
-      { to: "planNodeRefAdd", nodeId: "n1", refId: "ref-new", span: span("c3", null, "c3", null), timePointId: "t2" },
-      refBook(),
-      refBook([REF_A, REF_B, NEW_REF]),
-      NO_RECEIPT,
-    );
+    // 加与删两类记录均由后端拼（第 2 批 / 第 1 批）：这里只核键集合、这一端读得懂；`applicationOf` 不再拼它们。
+    expect(
+      applicationOf(
+        { to: "planNodeRefAdd", nodeId: "n1", refId: "ref-new", span: span("c3", null, "c3", null), timePointId: "t2" },
+        refBook(),
+        refBook([REF_A, REF_B, NEW_REF]),
+        NO_RECEIPT,
+      ),
+    ).toBeNull();
+    const added: Application = {
+      kind: "planNodeRefAdd",
+      nodeId: "n1",
+      refId: "ref-new",
+      fromChapterId: "c3",
+      fromBeatId: null,
+      toChapterId: "c3",
+      toBeatId: null,
+      timePointId: "t2",
+    };
     const updated = applicationOf(
       { to: "planNodeRefUpdate", nodeId: "n1", refId: "ref-a", span: span("c2", "b2", "c3", null), timePointId: null },
       refBook(),
       refBook(),
       NO_RECEIPT,
     );
-    // 删的那一类记录由后端拼（采纳搬到后端第 1 批）：这里只核它的键集合、这一端读得懂；`applicationOf` 不再拼它。
     const removed = { kind: "planNodeRefRemove", targetId: "ref-b", tombstoneId: "stone" };
     expect(applicationOf({ to: "planNodeRefRemove", nodeId: "n1", refId: "ref-b" }, refBook(), refBook([REF_A]), NO_RECEIPT)).toBeNull();
     for (const [recorded, kind] of [
@@ -3298,11 +3322,16 @@ describe("对应正文那三类 · 采纳记录与撤回", () => {
   });
 
   it("撤回「加」：那一段原样还在 → 删掉它（不要墓碑）；之后被拖过两端 / 换过对应时间 / 删了 → 已经修改", () => {
-    const adopted = adopt(
-      { to: "planNodeRefAdd", nodeId: "n1", refId: "ref-new", span: span("c3", null, "c3", null), timePointId: "t2" },
-      refBook(),
-      refBook([REF_A, REF_B, NEW_REF]),
-    );
+    const adopted = item({
+      kind: "planNodeRefAdd",
+      nodeId: "n1",
+      refId: "ref-new",
+      fromChapterId: "c3",
+      fromBeatId: null,
+      toChapterId: "c3",
+      toBeatId: null,
+      timePointId: "t2",
+    });
     expect(assessUndo(adopted, refBook([REF_A, REF_B, NEW_REF]))).toEqual({
       outcome: "revertible",
       apply: { to: "planNodeRefRemove", nodeId: "n1", refId: "ref-new" },

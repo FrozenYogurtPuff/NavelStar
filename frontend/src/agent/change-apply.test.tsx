@@ -172,10 +172,14 @@ function stubChangeList(
     /** 写（GET 以外）按方法 + 网址 + 请求体自定回包——照真后端的校验回 422 那种（fe-stale）。交回 `undefined` 就照常回。 */
     replyWrite?: (method: string, url: string, body: unknown) => { status: number; body: unknown } | undefined;
     /**
-     * 采纳搬到后端（第 1 批）：名单里的类卡上「应用」「撤回」调 `POST /change-items/adopt` / `…/undo`，判、打点、写书、记账在后端一趟做完。桩照后端
+     * 采纳搬到后端（第 1、2 批）：名单里的类卡上「应用」「撤回」调 `POST /change-items/adopt` / `…/undo`，判、打点、写书、记账在后端一趟做完。桩照后端
      * 那样把那一条记成已采纳（带 `application`）/ 回到待处理，之后 `GET /api/work` 回后端写过之后的那一份（`book`，页面拿它接书）。
      */
-    remote?: { book?: Work; application?: Record<string, unknown> };
+    remote?: {
+      book?: Work;
+      application?: Record<string, unknown>;
+      onAdopt?: (itemId: string) => { book?: Work; application?: Record<string, unknown> };
+    };
     /**
      * `GET /api/card-categories` 回书里那一刻的分类清单（分类那一路写失败都靠这一读回滚，`refreshCardCategories`）。交回的要是真后端那时候的样子
      * ——测试自己跟着写入改它，不许写死成「回滚之后该是的样子」。不给照旧：这一读读不懂，页面上的清单不换。
@@ -272,12 +276,13 @@ function stubChangeList(
       const pathOnly = new URL(url, "http://x").pathname;
       if (method === "POST" && pathOnly === "/api/change-items/adopt") {
         const [itemId] = (JSON.parse(body ?? "{}") as { itemIds?: string[] }).itemIds ?? [];
+        const step = itemId !== undefined ? extra.remote?.onAdopt?.(itemId) : undefined;
         const target = items.find((entry) => entry.id === itemId);
         if (target !== undefined) {
           target.status = "adopted";
-          target.application = extra.remote?.application ?? null;
+          target.application = step?.application ?? extra.remote?.application ?? null;
         }
-        remoteBook = extra.remote?.book;
+        remoteBook = step?.book ?? extra.remote?.book;
         return json({
           results: [{ itemId, outcome: "adopted", code: null, why: null, item: target ?? null }],
           stoppedAt: null,
@@ -599,15 +604,21 @@ async function adoptedOnBackend(wire: Wire[], itemId = "i1"): Promise<void> {
     { itemIds: [itemId], seen: { [itemId]: { outcome: "ready" } }, batch: [itemId] },
   ]);
   expect(wire.filter((one) => one.method === "DELETE").map((one) => one.url)).toEqual([]);
+  expect(
+    wire
+      .filter((one) => one.method === "POST" && !one.url.endsWith("/change-items/adopt") && !one.url.includes("/agent/"))
+      .map((one) => one.url),
+  ).toEqual([]);
   expect(wire.filter((one) => one.method === "PATCH" && one.url.includes("/change-items/")).map((one) => one.url)).toEqual([]);
   expect(wire.filter((one) => one.method === "POST" && one.url.includes("/history")).map((one) => one.url)).toEqual([]);
 }
 
-/** 撤回名单里的那一条：后端一趟做完（`POST …/undo`），页面不调复原接口、不记账、不打「撤回变更前」的点。 */
+/** 撤回名单里的那一条：后端一趟做完（`POST …/undo`），页面不调复原 / 删除接口、不记账、不打「撤回变更前」的点。 */
 async function undoneOnBackend(wire: Wire[], itemId = "i1"): Promise<void> {
   const isUndo = (one: Wire) => one.method === "POST" && one.url.endsWith(`/change-items/${itemId}/undo`);
   await waitFor(() => expect(wire.some(isUndo), "POST …/undo 没有发出去").toBe(true));
   expect(wire.filter(isUndo)).toHaveLength(1);
+  expect(wire.filter((one) => one.method === "DELETE").map((one) => one.url)).toEqual([]);
   expect(
     wire.filter((one) => one.url.endsWith("/restore-removed") || one.url.endsWith("/revert") || one.url.includes("/history")).map((one) => one.url),
   ).toEqual([]);
@@ -746,8 +757,13 @@ describe("采纳 · 结构族五条路由各自落到哪条 session.* 上", () =
     expect(wire.some((one) => one.url.includes("/cards/concept/k1/text"))).toBe(false);
   });
 
-  it("hands an add to session.insertTimeNode, 然后把标题写到它给回的那个 id 上", async () => {
-    // `sf4` 是空文件夹，`after_id` 为 `null` 就是排在这一层最前 —— 0 号槽。
+  // ~~「hands an add to session.insertTimeNode」~~：新增时刻搬到了后端（第 2 批），卡上「应用」调 `POST /change-items/adopt`，页面接书。
+  it("新增时刻（名单里的类）：卡上「应用」交给后端（POST /change-items/adopt），页面不发 POST/PATCH /time-nodes；接书之后本地多出它", async () => {
+    const minted = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const after: Work = {
+      ...work,
+      timeNodes: [...work.timeNodes, { id: minted, parentId: "sf4", position: 0, kind: "point", title: "卷二第一刻", description: "卷二从这里起头。" }],
+    };
     const wire = await adoptOne(
       structuralItem({
         kind: "time.point.add",
@@ -755,34 +771,25 @@ describe("采纳 · 结构族五条路由各自落到哪条 session.* 上", () =
         payload: { title: "卷二第一刻", description: "卷二从这里起头。" },
         base: { exists: true, siblings: [] },
       }),
+      work,
+      {
+        remote: {
+          book: after,
+          application: { kind: "timePointAdd", timeNodeId: minted, parentId: "sf4", afterId: null, title: "卷二第一刻", description: "卷二从这里起头。" },
+        },
+      },
     );
-
-    const created = await sentBody(wire, "POST", "/time-nodes");
-    expect(created["parentId"]).toBe("sf4");
-    expect(created["position"]).toBe(0);
-    expect(created["kind"]).toBe("point");
-    const newId = created["id"];
-    expect(typeof newId).toBe("string");
-
-    // 新建那一笔发出去的标题是 `session.insertTimeNode` 自己的默认名。提议的标题靠
-    // **紧跟着的那一笔 PATCH** 落到同一个 id 上；少了它，作品里会多出一条叫「新时间点」
-    // 的空时刻，而屏幕上这一条已经记成采纳了。
-    const patched = await sentBody(wire, "PATCH", `/time-nodes/${String(newId)}`);
-    expect(patched).toEqual({ title: "卷二第一刻", description: "卷二从这里起头。" });
-
-    // 采纳记录记的是**实际建出来的那个 id**（BU-F，§4.4.2）：提议里没铸，是这一层现铸的，经 `echo.created` 交回面板。
-    // 记成别的，撤回时就去删一条不存在的时刻。
-    await adopted(wire, "i1");
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    expect(status["application"]).toMatchObject({ kind: "timePointAdd", timeNodeId: newId });
+    await adoptedOnBackend(wire);
+    expect(wire.some((one) => one.url.includes("/time-nodes"))).toBe(false);
+    await waitFor(() => expect(session().planWork.timeNodes.find((one) => one.id === minted)).toMatchObject({ title: "卷二第一刻", parentId: "sf4" }));
   });
 
-  it("builds that 时刻 on the id the proposal already minted —— 不现铸一个", async () => {
-    // 判据 7 在线上的那一半。后端 `propose_time_point_add` 在 payload 里就铸好了新时刻
-    // 的 ULID，同一轮里后面那条「把刚才那一刻的描述改成…」指名道姓就是它。这一层另铸
-    // 一个，那条后续提议会落到一个不存在的时刻上——采纳链不报错，屏幕上只是少了一次
-    // 改动。所以判的是**发出去那一笔的 id**，不是「有一个 id」。
+  it("新增时刻带铸好 id（名单里的类）：交给后端（POST /change-items/adopt），接书后落成提议铸好的那个 id", async () => {
     const minted = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const after: Work = {
+      ...work,
+      timeNodes: [...work.timeNodes, { id: minted, parentId: "sf4", position: 0, kind: "point", title: "卷二第一刻", description: "" }],
+    };
     const wire = await adoptOne(
       structuralItem({
         kind: "time.point.add",
@@ -790,14 +797,12 @@ describe("采纳 · 结构族五条路由各自落到哪条 session.* 上", () =
         payload: { id: minted, title: "卷二第一刻" },
         base: { exists: true, siblings: [] },
       }),
+      work,
+      { remote: { book: after } },
     );
-
-    const created = await sentBody(wire, "POST", "/time-nodes");
-    expect(created["id"]).toBe(minted);
-    // 标题那一笔也得落在同一个 id 上：两笔各走各的 id，作品里会多出一条叫「新时间点」
-    // 的空时刻，而这一条在屏幕上已经记成采纳了。
-    const patched = await sentBody(wire, "PATCH", `/time-nodes/${minted}`);
-    expect(patched).toEqual({ title: "卷二第一刻", description: "" });
+    await adoptedOnBackend(wire);
+    expect(wire.some((one) => one.url.includes("/time-nodes"))).toBe(false);
+    await waitFor(() => expect(session().planWork.timeNodes.some((one) => one.id === minted)).toBe(true));
   });
 });
 
@@ -932,8 +937,8 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
     expect(session().planWork.relations.find((one) => one.id === "rX")).toMatchObject({ aId: "kX", bId: "k2" });
   });
 
-  it("撤回一条「新增」就是删它，但**不要墓碑**：那一笔以后没有人会去复原", async () => {
-    // 夹具里两条关系都有登场时刻，撤不回（D58：挂着东西就不删）；这里另放一条什么都没挂的，照 rel2 的样子。
+  // ~~撤回新增 5 类走前端 DELETE + POST /revert~~：15 类新增搬到了后端（第 2 批），撤回调 `POST …/undo`，页面接书。
+  it("新增关系 · 撤回（名单里的类）：交给后端（POST …/undo），页面不发 DELETE；接书之后本地没了它", async () => {
     const like = work.relations.find((card) => card.id === "rel2");
     if (like === undefined) throw new Error("fixture broken: 没有 rel2");
     const fresh = { ...like, id: "rNew", snapshots: {}, existsFrom: null, existsUntil: null };
@@ -946,40 +951,32 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
         aId: fresh.aId,
         bId: fresh.bId,
         type: fresh.type,
-        // 新记的采纳记录总带 `value`（作者 10-06）；没有这一格的是迁移之前的老记录，照迁移的规矩读（`changeList.undo.test.ts`）。
         value: fresh.value,
         directed: fresh.directed,
         description: fresh.description,
       },
     });
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    const wire = stubChangeList([item]);
+    const wire = stubChangeList([item], { remote: { book: work } });
     render(
       <SessionProvider work={{ ...work, relations: [...work.relations, fresh] }} initialSurface="write">
         <VariantA />
       </SessionProvider>,
     );
     goToChapter("青绫纸");
-    // 这一条自己挂（作品要多一条关系），所以 `openChangeList` 里那一句在这里要再写一遍：⑤-3c 起
-    // 开页停在目录，卡在正在说的那一条里藏着。
     enterLiveThread();
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
 
-    await reverted(wire);
-    const removed = wire.find((one) => one.method === "DELETE" && one.url.includes("/relations/rNew"));
-    expect(removed?.url, "DELETE /relations/rNew 没有发出去").toMatch(/\/relations\/rNew$/);
+    await undoneOnBackend(wire);
+    expect(vi.mocked(window.confirm).mock.calls).toHaveLength(1);
   });
 
-  it("新添一章 · 撤回：删掉它，不带墓碑，而且没有第二个确认框", async () => {
+  it("新添一章 · 撤回（名单里的类）：只问一次，交给后端（POST …/undo）；接书之后本地没了它", async () => {
+    const withoutC5: Work = { ...work, chapters: work.chapters.filter((one) => one.id !== "c5") };
     const wire = await undoOne(
       structuralItem({
         kind: "chapter.add",
         status: "adopted",
-        /*
-         * 夹具里 `c5`「火班」在卷一、正文与章纲都是空的、没有节拍、没钉时刻，也**没有任何一
-         * 条引用的两端落在它上面**（引用碰的是 c1/c2/c3/c4/c6/c8）——撤回判定要求级联为空，
-         * 挑一条被引用着的章会红在一个和这条测试无关的地方。
-         */
         application: {
           kind: "chapterAdd",
           chapterId: "c5",
@@ -990,27 +987,20 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
           outline: "",
         },
       }),
+      { remote: { book: withoutC5 } },
     );
 
-    await reverted(wire);
-    const removed = wire.find((one) => one.method === "DELETE" && one.url.includes("/chapters/c5"));
-    expect(removed?.url, "DELETE /chapters/c5 没有发出去").toMatch(/\/chapters\/c5$/);
-    // **不带墓碑**：撤回一条「新增」以后没有人会去复原它。
-    expect(removed?.url).not.toContain("tombstone");
-    /*
-     * **只问一次。** 撤回那条路自己已经问过一句了（`UNDO_CONFIRM`）；删章那个「这一章连带会
-     * 删掉 N 个节拍、N 条对应正文」的框在这里只是第二次打扰——而且它要报的那几个数在这一刻
-     * 必然全是 0，判定那一层要求级联为空才给得出这颗按钮。
-     */
+    await undoneOnBackend(wire);
+    await waitFor(() => expect(session().planWork.chapters.some((one) => one.id === "c5")).toBe(false));
     expect(vi.mocked(window.confirm).mock.calls).toHaveLength(1);
   });
 
-  it("新资料卡 · 撤回：删掉它", async () => {
+  it("新资料卡 · 撤回（名单里的类）：交给后端（POST …/undo）；接书之后本地没了它", async () => {
+    const withoutM2: Work = { ...work, materials: work.materials.filter((one) => one.id !== "m2") };
     const wire = await undoOne(
       structuralItem({
         kind: "material.add",
         status: "adopted",
-        // 夹具里 `m2`「青绫与笺纸笔记」排在 `m1` 后面，三格照抄它现在的样子。
         application: {
           kind: "materialAdd",
           materialId: "m2",
@@ -1020,21 +1010,17 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
           body: "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。市面仿纸偏白，易辨。",
         },
       }),
+      { remote: { book: withoutM2 } },
     );
 
-    await reverted(wire);
-    const removed = wire.find((one) => one.method === "DELETE" && one.url.includes("/materials/m2"));
-    expect(removed?.url, "DELETE /materials/m2 没有发出去").toMatch(/\/materials\/m2$/);
+    await undoneOnBackend(wire);
+    await waitFor(() => expect(session().planWork.materials.some((one) => one.id === "m2")).toBe(false));
   });
 
-  it("新建设定卡 · 撤回：那张卡从作品里没了，DELETE /concepts/{id} 发出去、不带墓碑", async () => {
-    /*
-      夹具里 `k4`「北衙」没有任何一条关系卡的一端落在它身上，也没有快照 / 别名 / 称谓
-      ——撤回判定要求级联为空、而且作者没在这张卡上另写过东西，挑一张被关系连着的会红在
-      一个和这条测试无关的地方。五格照抄它现在的样子。
-    */
+  it("新建设定卡 · 撤回（名单里的类）：只问一次，交给后端（POST …/undo）；接书之后本地没了它", async () => {
     const k4 = work.concepts.find((one) => one.id === "k4");
     expect(k4, "夹具里没有 k4，这条测试的前提不成立").toBeDefined();
+    const withoutK4: Work = { ...work, concepts: work.concepts.filter((one) => one.id !== "k4") };
     const wire = await undoOne(
       structuralItem({
         kind: "card.add",
@@ -1051,25 +1037,22 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
           afterId: null,
         },
       }),
+      { remote: { book: withoutK4 } },
     );
 
-    await reverted(wire);
-    const removed = wire.find((one) => one.method === "DELETE" && one.url.includes("/concepts/k4"));
-    expect(removed?.url, "DELETE /concepts/k4 没有发出去").toMatch(/\/concepts\/k4$/);
-    // **不带墓碑**：撤回一条「新增」以后没有人会去复原它。
-    expect(removed?.url).not.toContain("tombstone");
-    // 屏幕那一侧也要断：只断线上那一笔，接线层绕过 `session` 直接发也照样绿。
-    expect(session().planWork.concepts.some((one) => one.id === "k4")).toBe(false);
-    // 撤回那条路自己已经问过一句了，这里不该再有第二个框。
+    await undoneOnBackend(wire);
+    await waitFor(() => expect(session().planWork.concepts.some((one) => one.id === "k4")).toBe(false));
     expect(vi.mocked(window.confirm).mock.calls).toHaveLength(1);
   });
 
-  it("新添节拍 · 撤回：删掉它，走 DELETE /beats/{id}，不带墓碑", async () => {
-    // 5174 上：「青绫纸」节拍栏里那个 AI 加的节拍，卡上「撤回」一按就没了。
-    //
-    // 夹具里 `b4`「雨停」压着第一段、没有任何引用的一端落在它上面（引用碰的是 b2/b3/b5）。
-    // 记录的五格照抄它现在的样子——撤回判定要求逐格没变。
+  it("新添节拍 · 撤回（名单里的类）：交给后端（POST …/undo）；接书之后本地没了它，后面两个压实", async () => {
     const b4 = fixtureBeat("c3", "b4");
+    const withoutB4: Work = {
+      ...work,
+      chapters: work.chapters.map((one) =>
+        one.id !== "c3" ? one : { ...one, beats: one.beats.filter((beat) => beat.id !== "b4").map((beat, position) => ({ ...beat, position })) },
+      ),
+    };
     const wire = await undoOne(
       structuralItem({
         kind: "beat.add",
@@ -1086,20 +1069,20 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
           tailFollowing: b4.tailFollowing,
         },
       }),
+      { remote: { book: withoutB4 } },
     );
 
-    await reverted(wire);
-    const removed = wire.find((one) => one.method === "DELETE" && one.url.includes("/beats/b4"));
-    expect(removed?.url, "DELETE /beats/b4 没有发出去").toMatch(/\/beats\/b4$/);
-    // 本地那一组里也没了，后面两个压实。
-    expect(
-      session()
-        .planWork.chapters.find((one) => one.id === "c3")
-        ?.beats.map((beat) => [beat.id, beat.position]),
-    ).toEqual([
-      ["b5", 0],
-      ["b6", 1],
-    ]);
+    await undoneOnBackend(wire);
+    await waitFor(() =>
+      expect(
+        session()
+          .planWork.chapters.find((one) => one.id === "c3")
+          ?.beats.map((beat) => [beat.id, beat.position]),
+      ).toEqual([
+        ["b5", 0],
+        ["b6", 1],
+      ]),
+    );
   });
 
   it("改节拍范围 · 撤回：写回旧范围，走 PATCH /beats/{id}", async () => {
@@ -1301,6 +1284,14 @@ describe("采纳 · 稿子那一族：改资料卡", () => {
 
 describe("采纳 · 稿子那一族：加进写作守则", () => {
   const RULE = "别写回忆杀，交代过的事不再重述。";
+  const RULE_APP = { kind: "writingRuleAdd", ruleId: "rule-7", text: RULE, scope: [] };
+  const withRule: Work = {
+    ...work,
+    writingRules: [
+      ...(work.writingRules ?? []),
+      { id: "rule-7", text: RULE, enabled: true, createdAt: "2026-11-24T00:00:00Z", updatedAt: "2026-11-24T00:00:00Z", sourceChangeItemId: "i1", scope: [] },
+    ],
+  };
 
   const addItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
     structuralItem({
@@ -1311,37 +1302,11 @@ describe("采纳 · 稿子那一族：加进写作守则", () => {
       ...overrides,
     });
 
-  it("加进写作守则 · 采纳：走 POST /writing-rules，请求体逐字段对", async () => {
-    const wire = await adoptOne(addItem());
-
-    const sent = await sentBody(wire, "POST", "/writing-rules");
-    expect(sent).toEqual({
-      // **后端提议那一刻铸好的那个 id**，不是前端现铸的。不给它，服务端自己铸一个，
-      // 和采纳记录里那个对不上——撤回时按记录去删，删的是一条根本不存在的守则。
-      id: "rule-7",
-      text: RULE,
-      // 指回这条变更条目：「AI 提的这一条」和「作者自己在守则页写的那一条」唯一的分别。
-      sourceChangeItemId: "i1",
-    });
-  });
-
-  it("加进写作守则 · 采纳后卡上有「撤回」，记录逐字段对", async () => {
-    const wire = await adoptOne(addItem());
-    await adopted(wire, "i1");
-
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    // 记录里**没有** `sourceChangeItemId`：合同的键集合是 `{kind, ruleId, text}`，
-    // 多一格后端就是 422。它只活在上面那一笔请求体里。
-    expect(status["application"]).toEqual({
-      kind: "writingRuleAdd",
-      ruleId: "rule-7",
-      text: RULE,
-      // 适用范围（作者 10-21 使用意见第 8 条）：全部是空的。
-      scope: [],
-    });
-    expect(
-      await screen.findByRole("button", { name: "撤回" }),
-    ).toBeInTheDocument();
+  it("加进写作守则 · 采纳（名单里的类）：交给后端（POST /change-items/adopt），接书后本地多出它、卡上有「撤回」", async () => {
+    const wire = await adoptOne(addItem(), work, { remote: { book: withRule, application: RULE_APP } });
+    await adoptedOnBackend(wire);
+    await waitFor(() => expect(session().planWork.writingRules?.some((one) => one.id === "rule-7")).toBe(true));
+    expect(await screen.findByRole("button", { name: "撤回" })).toBeInTheDocument();
   });
 });
 
@@ -1363,24 +1328,32 @@ describe("采纳 · 稿子那一族：新添一章", () => {
       ...overrides,
     });
 
-  it("新添一章 · 采纳：走 POST /chapters，请求体逐字段对", async () => {
-    const wire = await adoptOne(addItem());
+  const CHAPTER_APP = {
+    kind: "chapterAdd",
+    chapterId: "c9",
+    volumeId: "v2",
+    afterId: "c7",
+    title: "过渡",
+    text: "夜里没有人说话。",
+    outline: "把南市那条线收一收。",
+  };
 
-    const sent = await sentBody(wire, "POST", "/chapters");
-    /*
-     * **`position` 是卷内槽号，不是「全书第几章」。** 样例书两卷：卷一 c1–c6、卷二 c7 与 c8。
-     * 落在 `c7` 后面，在卷二那一组里是 1 号槽；而它在全书里排第 7。这本书有两卷正是为了让
-     * 这两个数不一样——换算漏掉分组、按全书顺序数的话，这一行当场就是 7。
-     */
-    expect(sent).toEqual({
-      // id 用的是 payload 里**后端铸好的那个**，不是这一层现铸的。
-      id: "c9",
-      volumeId: "v2",
-      position: 1,
-      title: "过渡",
-      text: "夜里没有人说话。",
-      outline: "把南市那条线收一收。",
-    });
+  const withC9: Work = {
+    ...work,
+    chapters: [
+      ...work.chapters.map((one) => (one.id === "c8" ? { ...one, position: 2 } : one)),
+      { id: "c9", volumeId: "v2", position: 1, title: "过渡", text: "夜里没有人说话。", wordCount: 8, version: 1, outline: "把南市那条线收一收。", beats: [], timePointId: null },
+    ],
+  };
+
+  it("新添一章 · 采纳（名单里的类）：交给后端（POST /change-items/adopt），接书后本地多出它、卡上有「撤回」、光标没跳过去", async () => {
+    const wire = await adoptOne(addItem(), work, { remote: { book: withC9, application: CHAPTER_APP } });
+    await adoptedOnBackend(wire);
+    await waitFor(() => expect(session().planWork.chapters.find((one) => one.id === "c9")).toMatchObject({ title: "过渡", volumeId: "v2", position: 1 }));
+    expect(await screen.findByRole("button", { name: "撤回" })).toBeInTheDocument();
+    // §9.1 第 1 条：采纳之后光标不跳到新那一章。
+    expect(screen.getByRole("heading", { name: "青绫纸" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "过渡" })).not.toBeInTheDocument();
   });
 
   it("新添一章 · 落点在别卷 → 目标已经找不到，一个 POST 都不发", async () => {
@@ -1407,32 +1380,6 @@ describe("采纳 · 稿子那一族：新添一章", () => {
     expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument();
     expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/chapters"))).toBe(false);
   });
-
-  it("新添一章 · 采纳后卡上有「撤回」、记录逐字段对；光标没跳过去", async () => {
-    const wire = await adoptOne(addItem());
-    await adopted(wire, "i1");
-
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    expect(status["application"]).toEqual({
-      kind: "chapterAdd",
-      chapterId: "c9",
-      volumeId: "v2",
-      afterId: "c7",
-      title: "过渡",
-      text: "夜里没有人说话。",
-      outline: "把南市那条线收一收。",
-    });
-    expect(
-      await screen.findByRole("button", { name: "撤回" }),
-    ).toBeInTheDocument();
-    /*
-     * §9.1 第 1 条：采纳之后**光标不跳**到新那一章——依据是作者 2026-09-16 那句「跳过去会把
-     * 光标从你正在写的地方拉走」。抬头那颗 h1 上仍旧是进来时停着的那一章
-     * （`openChangeList` 停在「青绫纸」）。
-     */
-    expect(screen.getByRole("heading", { name: "青绫纸" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "过渡" })).not.toBeInTheDocument();
-  });
 });
 
 describe("采纳 · 稿子那一族：新资料卡", () => {
@@ -1452,68 +1399,40 @@ describe("采纳 · 稿子那一族：新资料卡", () => {
       ...overrides,
     });
 
-  it("新资料卡 · 采纳：走 POST /materials，请求体逐字段对", async () => {
-    const wire = await adoptOne(addItem());
+  const MATERIAL_APP = {
+    kind: "materialAdd",
+    materialId: "m9",
+    afterId: "m1",
+    title: "南市火情备忘",
+    body: "夜禁三刻落锁。",
+    useWhen: "写火情",
+  };
 
-    const sent = await sentBody(wire, "POST", "/materials");
-    expect(sent).toEqual({
-      id: "m9",
-      // 夹具里 `m1` 排 0、`m2` 排 1；落在 `m1` 后面就是 1 号槽。
-      position: 1,
-      title: "南市火情备忘",
-      /*
-       * **`useWhen` 一定要发。** 后端那一格写的是 `useWhen: str = ""`，而生成器把「有默认值」
-       * 也发成**必填**属性——不发它，作者在提议里看到的那句使用提示落地就是空的，而且不报错。
-       */
-      useWhen: "写火情",
-      body: "夜禁三刻落锁。",
-    });
-    // 新建一张不许走成改一张。
+  const withM9: Work = {
+    ...work,
+    materials: [
+      work.materials[0],
+      { id: "m9", position: 1, title: "南市火情备忘", body: "夜禁三刻落锁。", useWhen: "写火情" },
+      { ...work.materials[1], position: 2 },
+    ],
+  };
+
+  it("新资料卡 · 采纳（名单里的类）：交给后端（POST /change-items/adopt），接书后本地按后端顺序落位、卡上有「撤回」", async () => {
+    const wire = await adoptOne(addItem(), work, { remote: { book: withM9, application: MATERIAL_APP } });
+    await adoptedOnBackend(wire);
     expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/materials/"))).toBe(false);
-  });
-
-  it("新资料卡 · 采纳后卡上有「撤回」，记录逐字段对", async () => {
-    const wire = await adoptOne(addItem());
-    await adopted(wire, "i1");
-
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    expect(status["application"]).toEqual({
-      kind: "materialAdd",
-      materialId: "m9",
-      afterId: "m1",
-      title: "南市火情备忘",
-      body: "夜禁三刻落锁。",
-      useWhen: "写火情",
-    });
-    expect(
-      await screen.findByRole("button", { name: "撤回" }),
-    ).toBeInTheDocument();
-  });
-
-  it("新资料卡 · 采纳：本地那一列里它就落在 afterId 后面（不是追加到末尾）", async () => {
-    // 5174 上：采纳之后切到「参考资料」，那一列是「巡夜司规矩 / 南市火情备忘 / 青绫与笺纸笔记」，
-    // 不是新卡先排在最后、刷新一次才跳回中间。
-    //
-    // **线上那一笔管不到这件事**：请求体里的 `position` 是接线层换好的槽号，本地那一列怎么插
-    // 是 `insertMaterial` 自己的事。S3 核的时候把那里的 `splice` 换成一律 `push`，上面那条
-    // 「请求体逐字段对」照样绿。资料页那一列按数组的先后画，所以断的是数组的先后，连同重编过的
-    // `position`。
-    const wire = await adoptOne(addItem());
-    await adopted(wire, "i1");
-
-    expect(session().planWork.materials.map((one) => [one.id, one.position])).toEqual([
-      ["m1", 0],
-      ["m9", 1],
-      ["m2", 2],
-    ]);
+    await waitFor(() =>
+      expect(session().planWork.materials.map((one) => [one.id, one.position])).toEqual([
+        ["m1", 0],
+        ["m9", 1],
+        ["m2", 2],
+      ]),
+    );
+    expect(await screen.findByRole("button", { name: "撤回" })).toBeInTheDocument();
   });
 });
 
 describe("采纳 · 稿子那一族：新建设定卡", () => {
-  /**
-   * 新建一张人物卡。**payload 是 snake_case**，照后端 `propose_card` 的 `add` 那一支原样摆
-   * （这一族只有它这样）。`k9` 不在夹具里，是这一笔要建出来的那张。
-   */
   const addItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
     structuralItem({
       kind: "card.add",
@@ -1530,86 +1449,43 @@ describe("采纳 · 稿子那一族：新建设定卡", () => {
       ...overrides,
     });
 
-  it("新建设定卡 · 采纳：走 POST /concepts，请求体逐字段对", async () => {
-    const wire = await adoptOne(addItem());
+  const CARD_APP = {
+    kind: "cardAdd",
+    cardKind: "concept",
+    cardId: "k9",
+    cardType: "人物",
+    title: "程录事",
+    description: "巡夜司的录事，管名册。",
+    existsFrom: null,
+    existsUntil: null,
+    afterId: null,
+  };
 
-    const sent = await sentBody(wire, "POST", "/concepts");
-    expect(sent).toEqual({
-      // **后端提议那一刻铸好的那个 id**，这一层不重铸：另铸一个，采纳绑定当场 422；
-      // 就算绕过去了，撤回也按记录里那个去删，删的是一张不存在的卡。
-      id: "k9",
-      title: "程录事",
-      type: "人物",
-      description: "巡夜司的录事，管名册。",
-    });
-    // 新建一张不许走成改一张。
-    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/concepts/"))).toBe(false);
-    // 两头都没说（都是 `null` = 不设限）就不发那一笔在场区间：把 `null` 写成 `null` 是一次
-    // 空写，在写入链上它和一次真的收窄长得一模一样。
+  const withK9 = (existsFrom: string | null = null, existsUntil: string | null = null): Work => ({
+    ...work,
+    concepts: [
+      ...work.concepts,
+      { id: "k9", title: "程录事", type: "人物", description: "巡夜司的录事，管名册。", aliases: [], snapshots: {}, existsFrom, existsUntil, fieldValues: {} },
+    ],
+  });
+
+  it("新建设定卡 · 采纳（名单里的类）：交给后端（POST /change-items/adopt），接书后卡进作品、卡上有「撤回」", async () => {
+    const wire = await adoptOne(addItem(), work, { remote: { book: withK9(), application: CARD_APP } });
+    await adoptedOnBackend(wire);
     expect(wire.some((one) => one.url.includes("/existence"))).toBe(false);
+    await waitFor(() => expect(session().planWork.concepts.find((one) => one.id === "k9")).toMatchObject({ title: "程录事", type: "人物", description: "巡夜司的录事，管名册。" }));
+    expect(await screen.findByRole("button", { name: "撤回" })).toBeInTheDocument();
   });
 
-  it("新建设定卡 · 采纳：那张卡真的进了作品，不只是请求发出去了", async () => {
-    /*
-      **这一条问的是屏幕，不是线上那一笔。** 只断 `POST /concepts` 的话，接线层把
-      `session.insertConcept` 那一句删掉、直接调 `writes.ts` 也照样绿——而作者的设定页上
-      一张新卡都不会出现（不进乐观链，屏幕上的字和链手上的已确认值分了叉）。
-    */
-    const wire = await adoptOne(addItem());
-    await adopted(wire, "i1");
-
-    const made = session().planWork.concepts.find((one) => one.id === "k9");
-    expect(made, "作品的 concepts 里没有这张新卡").toBeDefined();
-    expect([made?.title, made?.type, made?.description]).toEqual([
-      "程录事",
-      "人物",
-      "巡夜司的录事，管名册。",
-    ]);
-  });
-
-  it("新建设定卡 · 采纳：说了在场区间就再发一笔 PATCH existence", async () => {
-    /*
-      `POST /concepts` 收的只有 id / 标题 / 分类 / 描述（`ConceptCreate`），区间要另发一笔。
-      漏掉那一笔，作者在提议卡上读到的「登场时间：入司夜」落地就是空的，而且不报错。
-
-      **不走 `existenceGate` 那道确认框**：那道门问的是「收窄之后有几份版本落到区间外」，
-      而这张卡是这一刻刚建出来的，一份版本都还没有，那个数必然是 0。
-    */
+  it("新建设定卡带在场区间 · 采纳（名单里的类）：后端一趟写完，不走 existenceGate 确认框", async () => {
     const wire = await adoptOne(
-      addItem({
-        payload: { ...addItem().payload, exists_from: "t1", exists_until: "t4" },
-      }),
+      addItem({ payload: { ...addItem().payload, exists_from: "t1", exists_until: "t4" } }),
+      work,
+      { remote: { book: withK9("t1", "t4"), application: { ...CARD_APP, existsFrom: "t1", existsUntil: "t4" } } },
     );
-
-    const sent = await sentBody(wire, "PATCH", "/cards/concept/k9/existence");
-    expect(sent).toEqual({ existsFrom: "t1", existsUntil: "t4" });
-    /*
-      采纳真的走完了——**这一句是「没被那道门挡住」的判据**：`existenceGate` 拦住的话
-      采纳链当场停下（`ChangeListPanel` 的 `adopt` 收到 `false`），条目不会变成已采纳。
-    */
-    await adopted(wire, "i1");
-  });
-
-  it("新建设定卡 · 采纳后卡上有「撤回」，记录逐字段对", async () => {
-    const wire = await adoptOne(addItem());
-    await adopted(wire, "i1");
-
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    expect(status["application"]).toEqual({
-      kind: "cardAdd",
-      cardKind: "concept",
-      cardId: "k9",
-      cardType: "人物",
-      title: "程录事",
-      description: "巡夜司的录事，管名册。",
-      existsFrom: null,
-      existsUntil: null,
-      // 设定卡没有顺序这一维，这一格恒 `null`（合同的键集合含它，所以照记）。
-      afterId: null,
-    });
-    expect(
-      await screen.findByRole("button", { name: "撤回" }),
-    ).toBeInTheDocument();
+    await adoptedOnBackend(wire);
+    expect(wire.some((one) => one.url.includes("/existence"))).toBe(false);
+    await waitFor(() => expect(session().planWork.concepts.find((one) => one.id === "k9")).toMatchObject({ existsFrom: "t1", existsUntil: "t4" }));
   });
 });
 
@@ -1649,62 +1525,52 @@ describe("采纳 · 稿子那一族：新添节拍", () => {
       ...overrides,
     });
 
-  it("新添节拍 · 采纳：走 POST /chapters/{id}/beats，请求体逐字段对", async () => {
-    // 5174 上：「青绫纸」节拍栏里「雨停」下面多出一个「旧纸」，标记压着第二段。
-    const wire = await adoptOne(addItem(), freed);
+  const BEAT_APP = {
+    kind: "beatAdd",
+    beatId: "b9",
+    chapterId: "c3",
+    afterId: "b4",
+    title: "旧纸",
+    rangeStart: 39,
+    rangeEnd: 103,
+    color: "#b45309",
+    tailFollowing: true,
+  };
 
-    const sent = await sentBody(wire, "POST", "/chapters/c3/beats");
-    expect(sent).toEqual({
-      // id 是 payload 里**后端铸好的那个**，不是这一层现铸的。
-      id: "b9",
-      // 本章那一组是 [b4, b5, b6]，落在 `b4` 后面是 1 号槽——追加到末尾会是 3。
-      position: 1,
-      title: "旧纸",
-      // **是一个对象**：payload 里的两个数在接线层转成写入口要的 `range`。转漏了，服务端照
-      // 缺省建一个「还没定范围」的节拍，不报错。
-      range: { start: 39, end: 103 },
-      color: "#b45309",
-      tailFollowing: true,
-    });
-    /*
-     * **不替作者交棒**：`b6`「南市火光」原来跟着正文长，采纳之后照旧跟着——作者自己在章上加
-     * 节拍那条路（`addBeat`）会补一笔 `PATCH` 把旧的旗摘掉，这一条路没有那一笔。
-     */
-    await adopted(wire, "i1");
+  const withB9: Work = {
+    ...freed,
+    chapters: freed.chapters.map((chapter) =>
+      chapter.id !== "c3"
+        ? chapter
+        : {
+            ...chapter,
+            beats: [
+              chapter.beats[0],
+              { id: "b9", position: 1, title: "旧纸", range: { start: 39, end: 103 }, color: "#b45309", tailFollowing: true },
+              { ...chapter.beats[1], position: 2 },
+              { ...chapter.beats[2], position: 3 },
+            ],
+          },
+    ),
+  };
+
+  it("新添节拍 · 采纳（名单里的类）：交给后端（POST /change-items/adopt），接书后本地按后端顺序落位、卡上有「撤回」、光标没跳走", async () => {
+    const wire = await adoptOne(addItem(), freed, { remote: { book: withB9, application: BEAT_APP } });
+    await adoptedOnBackend(wire);
     expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/beats/"))).toBe(false);
-    // 本地那一组也是这个先后，后面两个顺延（服务端 `create_beat` 同样插入并顺延）。
-    expect(
-      session()
-        .planWork.chapters.find((one) => one.id === "c3")
-        ?.beats.map((beat) => [beat.id, beat.position, beat.tailFollowing]),
-    ).toEqual([
-      ["b4", 0, false],
-      ["b9", 1, true],
-      ["b5", 2, false],
-      ["b6", 3, true],
-    ]);
-  });
-
-  it("新添节拍 · 采纳后卡上有「撤回」、记录逐字段对；光标没跳走", async () => {
-    const wire = await adoptOne(addItem(), freed);
-    await adopted(wire, "i1");
-
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    // 八格原样是 payload——后端采纳绑定逐个比；范围在记录里**仍是两个数**。
-    expect(status["application"]).toEqual({
-      kind: "beatAdd",
-      beatId: "b9",
-      chapterId: "c3",
-      afterId: "b4",
-      title: "旧纸",
-      rangeStart: 39,
-      rangeEnd: 103,
-      color: "#b45309",
-      tailFollowing: true,
-    });
-    expect(
-      await screen.findByRole("button", { name: "撤回" }),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        session()
+          .planWork.chapters.find((one) => one.id === "c3")
+          ?.beats.map((beat) => [beat.id, beat.position, beat.tailFollowing]),
+      ).toEqual([
+        ["b4", 0, false],
+        ["b9", 1, true],
+        ["b5", 2, false],
+        ["b6", 3, true],
+      ]),
+    );
+    expect(await screen.findByRole("button", { name: "撤回" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "青绫纸" })).toBeInTheDocument();
   });
 
@@ -2289,8 +2155,15 @@ const MINTED_NODE = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const MINTED_RELATION = "01ARZ3NDEKTSV4RRFFQ69G5FBW";
 
 describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.* 上", () => {
-  it("hands a plan-node add to session.insertPlanNode —— POST 带的是提议铸好的那个 id", async () => {
-    // `l1` 顶层现在是 [n1, n3, n6]。「排在 `n1` 后面」是 1 号槽。
+  // ~~「hands a plan-node add to session.insertPlanNode」~~：新增计划节点搬到了后端（第 2 批）。
+  it("新增计划节点（名单里的类）：交给后端（POST /change-items/adopt），接书之后本地多出它", async () => {
+    const after: Work = {
+      ...work,
+      nodes: [
+        ...work.nodes,
+        { id: MINTED_NODE, lineId: "l1", parentId: null, position: 1, title: "北衙抄档旧事", body: "从名册第三十七行起头。", textRefs: [], timePointId: null, fieldValues: {} },
+      ],
+    };
     const wire = await adoptOne(
       structuralItem({
         kind: "plan.node.add",
@@ -2298,21 +2171,12 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
         payload: { id: MINTED_NODE, title: "北衙抄档旧事", body: "从名册第三十七行起头。" },
         base: { exists: true, siblings: [{ id: "n1", title: "沈砚入巡夜司" }] },
       }),
+      work,
+      { remote: { book: after } },
     );
-
-    const created = await sentBody(wire, "POST", "/plan-nodes");
-    // **这一行就是判据。** `insertPlanNode` 自己铸一个，这里会是另一串 ULID。
-    expect(created["id"]).toBe(MINTED_NODE);
-    expect(created["lineId"]).toBe("l1");
-    expect(created["parentId"]).toBeNull();
-    // 槽号换算漏掉或用错一层，新节点会落在这一层的别处。
-    expect(created["position"]).toBe(1);
-
-    // 新建那一笔发出去的是 `insertPlanNode` 自己的默认名，提议的标题与正文靠**紧跟着
-    // 的那一笔 PATCH** 落到同一个 id 上——同 `time.point.add` 那一条。
-    expect(created["title"]).toBe("新节点");
-    const patched = await sentBody(wire, "PATCH", `/plan-nodes/${MINTED_NODE}`);
-    expect(patched).toEqual({ title: "北衙抄档旧事", body: "从名册第三十七行起头。" });
+    await adoptedOnBackend(wire);
+    expect(wire.some((one) => one.url.includes("/plan-nodes"))).toBe(false);
+    await waitFor(() => expect(session().planWork.nodes.find((one) => one.id === MINTED_NODE)).toMatchObject({ title: "北衙抄档旧事", body: "从名册第三十七行起头。" }));
   });
 
   // ~~「hands a plan-node removal to session.deletePlanNode —— DELETE 到那一条自己身上」~~：删计划节点搬到了后端。
@@ -2431,8 +2295,28 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
     });
   });
 
-  it("hands a relation add to session.insertRelation, 然后分类、值与描述各走各的路由", async () => {
-    // `k1` 与 `k3` 之间现在没有关系（夹具里只有 k1→k5、k1→k2 两条）。
+  // ~~「hands a relation add to session.insertRelation」~~：新建关系搬到了后端（第 2 批）。
+  it("新建关系（名单里的类）：交给后端（POST /change-items/adopt），接书之后本地多出它", async () => {
+    const after: Work = {
+      ...work,
+      relations: [
+        ...work.relations,
+        {
+          id: MINTED_RELATION,
+          aId: "k1",
+          bId: "k3",
+          type: "物证",
+          value: "凭证",
+          directed: true,
+          aliases: [],
+          description: "青绫纸是沈砚手里唯一拿得出的东西。",
+          snapshots: {},
+          existsFrom: null,
+          existsUntil: null,
+          fieldValues: {},
+        },
+      ],
+    };
     const wire = await adoptOne(
       structuralItem({
         kind: "relation.add",
@@ -2446,28 +2330,22 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
         },
         base: { exists: true, a_id: "k1", b_id: "k3" },
       }),
+      work,
+      { remote: { book: after } },
     );
-
-    const created = await sentBody(wire, "POST", "/relations");
-    expect(created["id"]).toBe(MINTED_RELATION);
-    expect(created["aId"]).toBe("k1");
-    expect(created["bId"]).toBe("k3");
-    // 建关系总带 `value`（生成类型里必填，空也带）。
-    expect(created["value"]).toBe("");
-
-    // 分类、线上的字、有向走 `updateRelation`（作者 10-06 把分类和值分开）。
-    const patched = await sentBody(wire, "PATCH", `/relations/${MINTED_RELATION}`);
-    expect(patched).toEqual({ type: "物证", value: "凭证", directed: true });
-    // 描述走的是**卡片正文**那条路：关系卡的描述是分时刻的那一份，`at` 给 `null` 就是
-    // 初始那一份。塞进上面那笔 PATCH 里会是一次 422（`extra="forbid"`）。
-    const text = await sentBody(wire, "PUT", `/cards/relation/${MINTED_RELATION}/text`);
-    expect(text).toEqual({
-      timePointId: null,
-      text: "青绫纸是沈砚手里唯一拿得出的东西。",
-    });
+    await adoptedOnBackend(wire);
+    expect(wire.some((one) => one.url.includes("/relations") || one.url.includes("/cards/relation/"))).toBe(false);
+    await waitFor(() => expect(session().planWork.relations.find((one) => one.id === MINTED_RELATION)).toMatchObject({ type: "物证", value: "凭证", directed: true }));
   });
 
-  it("迁移之前记下的老提议（payload 没有 `value`）：那时的 `type` 是线上的字——采纳时写成值、分类空着", async () => {
+  it("迁移之前记下的老提议（relation.add 无 value，名单里的类）：交给后端（POST /change-items/adopt），接书之后本地多出它", async () => {
+    const after: Work = {
+      ...work,
+      relations: [
+        ...work.relations,
+        { id: MINTED_RELATION, aId: "k1", bId: "k3", type: "", value: "凭证", directed: true, aliases: [], description: "", snapshots: {}, existsFrom: null, existsUntil: null, fieldValues: {} },
+      ],
+    };
     const wire = await adoptOne(
       structuralItem({
         kind: "relation.add",
@@ -2475,10 +2353,11 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
         payload: { id: MINTED_RELATION, type: "凭证", description: "", directed: true },
         base: { exists: true, a_id: "k1", b_id: "k3" },
       }),
+      work,
+      { remote: { book: after } },
     );
-    const patched = await sentBody(wire, "PATCH", `/relations/${MINTED_RELATION}`);
-    // 照新形状读的话会建成分类「凭证」、线上一个字都没有。
-    expect(patched).toEqual({ type: "", value: "凭证", directed: true });
+    await adoptedOnBackend(wire);
+    await waitFor(() => expect(session().planWork.relations.find((one) => one.id === MINTED_RELATION)).toMatchObject({ type: "", value: "凭证" }));
   });
 
   it("改设定卡的几格（card.fields）· 换分类连同模板正文：分类走 PATCH、正文写「最初那一份」——照提议原样写，不再套一遍模板；记录两侧同一组键", async () => {
@@ -2779,7 +2658,14 @@ describe("采纳 / 撤回 · 改设定卡的字段值（card.field_values，C2�
     });
   });
 
-  it("新建设定卡带字段值：最初那一份随 POST /concepts 一起发（空值不发），那张卡建出来就带着", async () => {
+  it("新建设定卡带字段值（名单里的类）：交给后端（POST /change-items/adopt），接书后那张卡带着字段值", async () => {
+    const after: Work = {
+      ...FIELD_BOOK,
+      concepts: [
+        ...FIELD_BOOK.concepts,
+        { id: "k9", title: "林照", type: "人物", description: "", aliases: [], snapshots: {}, existsFrom: null, existsUntil: null, fieldValues: { "f-side": { "": "o-bad" } } },
+      ],
+    };
     const wire = await adoptOne(
       structuralItem({
         kind: "card.add",
@@ -2796,19 +2682,10 @@ describe("采纳 / 撤回 · 改设定卡的字段值（card.field_values，C2�
         base: {},
       }),
       FIELD_BOOK,
+      { remote: { book: after } },
     );
-    expect(await sentBody(wire, "POST", "/concepts")).toEqual({
-      id: "k9",
-      title: "林照",
-      type: "人物",
-      description: "",
-      fieldValues: { "f-side": "o-bad" },
-    });
-    await adopted(wire, "i1");
-    expect(session().planWork.concepts.find((one) => one.id === "k9")?.fieldValues).toEqual({ "f-side": { "": "o-bad" } });
-    // 字段值不进采纳记录（合同 `cardAdd` 的键集合没有它），撤回删卡连它一起删。
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    expect(Object.keys(status["application"] as object)).not.toContain("fieldValues");
+    await adoptedOnBackend(wire);
+    await waitFor(() => expect(session().planWork.concepts.find((one) => one.id === "k9")?.fieldValues).toEqual({ "f-side": { "": "o-bad" } }));
   });
 });
 
@@ -2993,7 +2870,14 @@ describe("采纳 / 撤回 · 故事线的设置、计划节点的字段值、带
     expect(cell).toBeLessThan(wire.findIndex(isRevert));
   });
 
-  it("新添计划节点带字段值：随 POST /plan-nodes 一起发，那个节点建出来就带着", async () => {
+  it("新添计划节点带字段值（名单里的类）：交给后端（POST /change-items/adopt），接书后那个节点带着字段值", async () => {
+    const after: Work = {
+      ...LINE_BOOK,
+      nodes: [
+        ...LINE_BOOK.nodes,
+        { id: MINTED_NODE, lineId: "l1", parentId: null, position: 1, title: "北衙抄档旧事", body: "", textRefs: [], timePointId: null, fieldValues: { "f-stage": "o-bury" } },
+      ],
+    };
     const wire = await adoptOne(
       structuralItem({
         kind: "plan.node.add",
@@ -3002,18 +2886,20 @@ describe("采纳 / 撤回 · 故事线的设置、计划节点的字段值、带
         base: { exists: true, siblings: [{ id: "n1", title: "沈砚入巡夜司" }] },
       }),
       LINE_BOOK,
+      { remote: { book: after } },
     );
-    await adopted(wire, "i1");
-    const created = await sentBody(wire, "POST", "/plan-nodes");
-    expect(created["id"]).toBe(MINTED_NODE);
-    expect(created["fieldValues"]).toEqual({ "f-stage": "o-bury" });
-    expect(nodeIn(MINTED_NODE)?.fieldValues).toEqual({ "f-stage": "o-bury" });
-    // 字段值不进采纳记录（合同 `planNodeAdd` 的键集合没有它）。
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    expect(Object.keys(status["application"] as object)).not.toContain("values");
+    await adoptedOnBackend(wire);
+    await waitFor(() => expect(nodeIn(MINTED_NODE)?.fieldValues).toEqual({ "f-stage": "o-bury" }));
   });
 
-  it("新建关系带字段值：分类、线上的字、方向和最初那一份字段值随 POST /relations 一起发（后端按这一笔的分类校验），不再另发一笔改分类", async () => {
+  it("新建关系带字段值（名单里的类）：交给后端（POST /change-items/adopt），接书后那条关系带着字段值", async () => {
+    const after: Work = {
+      ...LINE_BOOK,
+      relations: [
+        ...LINE_BOOK.relations,
+        { id: MINTED_RELATION, aId: "k1", bId: "k3", type: "师徒", value: "传授", directed: true, aliases: [], description: "", snapshots: {}, existsFrom: null, existsUntil: null, fieldValues: { "f-trust": { "": "o-hi" } } },
+      ],
+    };
     const wire = await adoptOne(
       structuralItem({
         kind: "relation.add",
@@ -3022,54 +2908,38 @@ describe("采纳 / 撤回 · 故事线的设置、计划节点的字段值、带
         base: { exists: true, a_id: "k1", b_id: "k3" },
       }),
       LINE_BOOK,
+      { remote: { book: after } },
     );
-    await adopted(wire, "i1");
-    expect(await sentBody(wire, "POST", "/relations")).toEqual({
-      id: MINTED_RELATION,
-      aId: "k1",
-      bId: "k3",
-      type: "师徒",
-      value: "传授",
-      directed: true,
-      description: "",
-      fieldValues: { "f-trust": "o-hi" },
-    });
-    expect(wire.some((one) => one.method === "PATCH" && one.url.includes(`/relations/${MINTED_RELATION}`))).toBe(false);
-    expect(session().planWork.relations.find((one) => one.id === MINTED_RELATION)?.fieldValues).toEqual({ "f-trust": { "": "o-hi" } });
+    await adoptedOnBackend(wire);
+    await waitFor(() => expect(session().planWork.relations.find((one) => one.id === MINTED_RELATION)?.fieldValues).toEqual({ "f-trust": { "": "o-hi" } }));
   });
 
-  it("新添故事线带作用描述和节点模板：随 POST /story-lines 一起发（字段连 id 原样）", async () => {
+  it("新添故事线带作用描述和节点模板（名单里的类）：交给后端（POST /change-items/adopt），接书后那条线带着模板", async () => {
+    const lineId = "01ARZ3NDEKTSV4RRFFQ69G5LNE";
+    const after: Work = {
+      ...LINE_BOOK,
+      lines: [
+        LINE_BOOK.lines[0],
+        { id: lineId, position: 1, title: "南市火案", color: "#d9822b", description: "火案那一路", fields: [STAGE_FIELD] },
+        ...LINE_BOOK.lines.slice(1).map((one, idx) => ({ ...one, position: idx + 2 })),
+      ],
+    };
     const wire = await adoptOne(
       structuralItem({
         kind: "story_line.add",
         target: { after_id: "l1" },
-        payload: { id: "01ARZ3NDEKTSV4RRFFQ69G5LNE", title: "南市火案", color: "#d9822b", description: "火案那一路", fields: [STAGE_FIELD] },
+        payload: { id: lineId, title: "南市火案", color: "#d9822b", description: "火案那一路", fields: [STAGE_FIELD] },
         base: { siblings: ["l1", "l2"] },
       }),
       LINE_BOOK,
+      { remote: { book: after } },
     );
-    await adopted(wire, "i1");
-    expect(await sentBody(wire, "POST", "/story-lines")).toEqual({
-      id: "01ARZ3NDEKTSV4RRFFQ69G5LNE",
-      position: 1,
-      title: "南市火案",
-      color: "#d9822b",
-      description: "火案那一路",
-      fields: [STAGE_FIELD],
-    });
+    await adoptedOnBackend(wire);
+    await waitFor(() => expect(lineIn(lineId)).toMatchObject({ title: "南市火案", description: "火案那一路", fields: [STAGE_FIELD] }));
   });
 });
 
 describe("采纳 · 同一轮里后一条提议指名道姓的就是前一条建出来的那个 id", () => {
-  /**
-   * agent 一轮里常常先建一条、再接着改它：第二条提议里写的 id 是**提议那一刻铸好的
-   * 那个**。这一侧新建时另铸一个，第二条就落到一个不存在的东西上——而且是安静地落空：
-   * 判定层只会把它判成「目标已经找不到」，屏幕上少了一次改动，没有任何一处报错。
-   *
-   * 所以这两条测试都先证一次「在它之前，第二条确实还落不下去」——不然把新建那一步整个
-   * 删掉，第二条照样绿。
-   */
-
   it("lets the next proposal land on the plan node this one just created", async () => {
     const first = structuralItem({
       id: "i1",
@@ -3080,7 +2950,6 @@ describe("采纳 · 同一轮里后一条提议指名道姓的就是前一条建
       base: { exists: true, siblings: [] },
       rationale: "先在主线上补出这一处。",
     });
-    // 建完之后 `l1` 顶层是 [n1, 新的那条, n3, n6]，所以它现在「排在 n1 后面」。
     const second = structuralItem({
       id: "i2",
       variantGroup: "g2",
@@ -3090,25 +2959,28 @@ describe("采纳 · 同一轮里后一条提议指名道姓的就是前一条建
       base: { exists: true, id: MINTED_NODE, parent_id: null, after_id: "n1" },
       rationale: "再把刚补出来的那一处挪到这一层的末尾。",
     });
-    const wire = openChangeList([first, second]);
+    const afterAdd: Work = {
+      ...work,
+      nodes: [
+        ...work.nodes.map((one) => (one.lineId === "l1" && one.parentId === null && one.position >= 1 ? { ...one, position: one.position + 1 } : one)),
+        { id: MINTED_NODE, lineId: "l1", parentId: null, position: 1, title: "北衙抄档旧事", body: "从名册第三十七行起头。", textRefs: [], timePointId: null, fieldValues: {} },
+      ],
+    };
+    const wire = openChangeList([first, second], { remote: { book: afterAdd } });
 
-    // 建之前：那条节点还不存在，第二条落不下去，采纳按钮压根不亮。
     await screen.findByText(first.rationale);
     const later = rowOf(second.rationale);
     expect(within(later).getByText("失败")).toBeInTheDocument();
     expect(within(later).queryByRole("button", { name: "应用" })).toBeNull();
 
     fireEvent.click(within(rowOf(first.rationale)).getByRole("button", { name: "应用" }));
-    await adopted(wire, first.id);
+    await adoptedOnBackend(wire, first.id);
 
-    // 建完之后：第二条自己就亮了。`insertPlanNode` 现铸一个 id 的话，这一句等不到——
-    // 那个 ULID 在树上找不到，第二条就一直停在「目标已经找不到」，按钮不会出现。
     const next = await waitFor(() =>
       within(rowOf(second.rationale)).getByRole("button", { name: "应用" }),
     );
     fireEvent.click(next);
 
-    // 作者 10-07 起挪节点走「挪」接口：三格里线和上级是它现在那两个（老形状的提议）。
     expect(await sentBody(wire, "POST", `/plan-nodes/${MINTED_NODE}/move`)).toEqual({ lineId: "l1", parentId: null, afterId: "n6" });
   });
 
@@ -3127,7 +2999,6 @@ describe("采纳 · 同一轮里后一条提议指名道姓的就是前一条建
       base: { exists: true, a_id: "k1", b_id: "k3" },
       rationale: "先把这两张卡之间那条关系立起来。",
     });
-    // 刚建出来的关系两头都不设限，提议给它收一个「起于」。
     const second = structuralItem({
       id: "i2",
       variantGroup: "g2",
@@ -3143,7 +3014,14 @@ describe("采纳 · 同一轮里后一条提议指名道姓的就是前一条建
       },
       rationale: "再把刚立起来的那条关系收到那一刻之后。",
     });
-    const wire = openChangeList([first, second]);
+    const afterAdd: Work = {
+      ...work,
+      relations: [
+        ...work.relations,
+        { id: MINTED_RELATION, aId: "k1", bId: "k3", type: "", value: "凭证", directed: true, aliases: [], description: "青绫纸是沈砚手里唯一拿得出的东西。", snapshots: {}, existsFrom: null, existsUntil: null, fieldValues: {} },
+      ],
+    };
+    const wire = openChangeList([first, second], { remote: { book: afterAdd } });
 
     await screen.findByText(first.rationale);
     const later = rowOf(second.rationale);
@@ -3151,7 +3029,7 @@ describe("采纳 · 同一轮里后一条提议指名道姓的就是前一条建
     expect(within(later).queryByRole("button", { name: "应用" })).toBeNull();
 
     fireEvent.click(within(rowOf(first.rationale)).getByRole("button", { name: "应用" }));
-    await adopted(wire, first.id);
+    await adoptedOnBackend(wire, first.id);
 
     const next = await waitFor(() =>
       within(rowOf(second.rationale)).getByRole("button", { name: "应用" }),
@@ -4125,9 +4003,19 @@ describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", 
   const sentTo = (wire: Wire[], method: string, path: string) =>
     wire.findIndex((one) => one.method === method && new URL(one.url, "http://x").pathname.endsWith(path));
 
-  it.each(rows)("$name · 采纳：先写作品（照接口说明那几条路由），再 PATCH 记 adopted，采纳记录逐格对", async (row) => {
-    const wire = openChangeList([row.item], {}, book);
+  it.each(rows)("$name · 采纳：名单内走后端、名单外照老路由写后记账", async (row) => {
+    const onBackend = row.item.kind === "story_line.add" || row.item.kind === "volume.add";
+    const wire = openChangeList([row.item], onBackend ? { remote: { book: afterAdopting(row.application), application: row.application } } : {}, book);
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    if (onBackend) {
+      await adoptedOnBackend(wire, "i1");
+      if (row.item.kind === "story_line.add") {
+        await waitFor(() => expect(session().planWork.lines.some((one) => one.id === MINTED_LINE)).toBe(true));
+      } else {
+        await waitFor(() => expect(session().planWork.volumes.some((one) => one.id === MINTED_VOLUME)).toBe(true));
+      }
+      return;
+    }
     await adopted(wire, "i1");
 
     let last = -1;
@@ -4143,12 +4031,22 @@ describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", 
     expect(status).toEqual({ status: "adopted", application: row.application });
   });
 
-  it.each(rows)("$name · 撤回：先写回（照记录），再 POST …/revert", async (row) => {
+  it.each(rows)("$name · 撤回：名单内走后端、名单外先写回再 POST …/revert", async (row) => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
+    const onBackend = row.item.kind === "story_line.add" || row.item.kind === "volume.add";
     // 采纳之后的那本书：把这一行的采纳写进去，再挂一条带着记录的已采纳条目。
     const after: Work = afterAdopting(row.application);
-    const wire = openChangeList([{ ...row.item, status: "adopted", application: row.application }], {}, after);
+    const wire = openChangeList([{ ...row.item, status: "adopted", application: row.application }], onBackend ? { remote: { book } } : {}, after);
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    if (onBackend) {
+      await undoneOnBackend(wire, "i1");
+      if (row.item.kind === "story_line.add") {
+        await waitFor(() => expect(session().planWork.lines.some((one) => one.id === MINTED_LINE)).toBe(false));
+      } else {
+        await waitFor(() => expect(session().planWork.volumes.some((one) => one.id === MINTED_VOLUME)).toBe(false));
+      }
+      return;
+    }
     const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
     await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
     const undo = undoWrite(row.application);
@@ -4566,42 +4464,10 @@ describe("fe-frozen · 会话那一层一笔没写：不记已采纳、不发 �
     expect(wire.filter((one) => one.method !== "GET")).toHaveLength(writesBefore);
   });
 
-  it("撤回 · 新添一章（deleteChapter：章不在了——从前这一支连它回的 false 都扔掉）：卡上说为什么，不发 …/revert", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    let release: () => void = () => {};
-    const historyGate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const item = structuralItem({
-      kind: "chapter.add",
-      status: "adopted",
-      application: { kind: "chapterAdd", chapterId: "c5", volumeId: "v1", afterId: "c4", title: "火班", text: "", outline: "" },
-    });
-    const wire = openChangeList([item], { historyGate }, work);
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
-    await waitFor(() => expect(historyPosted(wire)).toBe(true));
-
-    await act(async () => {
-      await session().deleteChapter("c5", () => true);
-      await new Promise((done) => setTimeout(done, 20));
-    });
-    typeElsewhere();
-    await act(async () => {
-      release();
-      await historyGate;
-    });
-
-    // fe-stale-undo 起撤回写回之前对着最新的作品重判：章在打点那段空档里没了，重判先挡住，~~卡上是会话给的「这一章已经不在了，
-    // 撤回没有写进去。」~~。会话那一道（`deleteChapter` 章不在了）在下面「会话那一层的每一道」里直接咬。
-    await waitFor(
-      () =>
-        expect(within(rowOf(RATIONALE)).getByText("按下「撤回」之后这一处又被改过了，撤回没有写进去。看一眼再撤。")).toBeInTheDocument(),
-    );
-    await act(async () => {
-      await new Promise((done) => setTimeout(done, 400));
-    });
-    expect(wire.some((one) => one.url.endsWith("/change-items/i1/revert"))).toBe(false);
-  });
+  /*
+    ~~撤回 · 新添一章（deleteChapter：章不在了）~~：新添一章搬到了后端（第 2 批），撤回不先打点再在前端删，竞态在后端采纳锁里判。
+    会话那一道（`deleteChapter` 章不在了）仍在下面「会话那一层的每一道」里直接咬。
+  */
 
   it("改名三个入口：名字规整之后是空的，一笔不发、交回「没写」和为什么", async () => {
     // 采纳走不到这几支（判定层、后端提议那一关都挡空名）；撤回「改章名」、采纳之前没有名字那一种判定层现在也挡
@@ -5779,34 +5645,37 @@ describe("采纳 / 撤回 · 设定卡的分类（D，作者 10-14）", () => {
   };
   const position = (wire: Wire[], test: (one: Wire) => boolean) => wire.findIndex(test);
 
-  it("新建：照提议里的 id 建（描述、模板、字段一起发），建好排到「人物」后面；采纳记录五格", async () => {
+  it("新建（名单里的类）：交给后端（POST /change-items/adopt），接书之后新分类在本地、卡上有「撤回」", async () => {
     const item = structuralItem({
       kind: "card_category.add",
       target: { card_kind: "concept", after_id: "cat-person" },
       payload: { id: NEW_ID, name: "法器", description: "拿在手里用的", template: "来历：", fields: [GRADE] },
       base: { siblings: ["cat-person", "cat-faction", "cat-object", "cat-place", "cat-empty"] },
     });
-    const wire = openChangeList([item], categoryReplies, CATEGORY_BOOK);
+    const after: Work = {
+      ...CATEGORY_BOOK,
+      cardCategories: [
+        CATEGORY_BOOK.cardCategories[0],
+        { id: NEW_ID, kind: "concept", name: "法器", template: "来历：", position: 1, description: "拿在手里用的", fields: [GRADE] },
+        ...CATEGORY_BOOK.cardCategories.slice(1).map((one, idx) => (one.kind === "concept" ? { ...one, position: idx + 2 } : one)),
+      ],
+    };
+    const wire = openChangeList(
+      [item],
+      {
+        ...categoryReplies,
+        remote: { book: after, application: { kind: "cardCategoryAdd", categoryId: NEW_ID, cardKind: "concept", afterId: "cat-person", name: "法器" } },
+      },
+      CATEGORY_BOOK,
+    );
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    await adopted(wire, "i1");
-    expect(await sentBody(wire, "POST", "/card-categories")).toEqual({
-      kind: "concept",
-      name: "法器",
-      template: "来历：",
-      id: NEW_ID,
-      description: "拿在手里用的",
-      fields: [GRADE],
-    });
-    expect(await sentBody(wire, "PUT", "/card-categories/order")).toEqual({
-      kind: "concept",
-      ids: ["cat-person", NEW_ID, "cat-faction", "cat-object", "cat-place", "cat-empty"],
-    });
-    expect(categoryIn(NEW_ID)).toMatchObject({ name: "法器", description: "拿在手里用的", template: "来历：", fields: [GRADE] });
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    expect(status["application"]).toEqual({ kind: "cardCategoryAdd", categoryId: NEW_ID, cardKind: "concept", afterId: "cat-person", name: "法器" });
+    await adoptedOnBackend(wire);
+    expect(wire.some((one) => one.url.includes("/card-categories"))).toBe(false);
+    await waitFor(() => expect(categoryIn(NEW_ID)).toMatchObject({ name: "法器", description: "拿在手里用的", template: "来历：", fields: [GRADE] }));
+    expect(await screen.findByRole("button", { name: "撤回" })).toBeInTheDocument();
   });
 
-  it("撤回新建：删掉那个分类，在 …/revert 之前", async () => {
+  it("撤回新建（名单里的类）：交给后端（POST …/undo），接书之后本地没了那个分类", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const book: Work = {
       ...CATEGORY_BOOK,
@@ -5823,13 +5692,10 @@ describe("采纳 / 撤回 · 设定卡的分类（D，作者 10-14）", () => {
       status: "adopted",
       application: { kind: "cardCategoryAdd", categoryId: NEW_ID, cardKind: "concept", afterId: "cat-person", name: "法器" },
     });
-    const wire = openChangeList([item], categoryReplies, book);
+    const wire = openChangeList([item], { ...categoryReplies, remote: { book: CATEGORY_BOOK } }, book);
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
-    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
-    const removed = position(wire, (one) => one.method === "DELETE" && one.url.includes(`/card-categories/${NEW_ID}`));
-    expect(removed, "分类没有删掉").toBeGreaterThan(-1);
-    expect(removed).toBeLessThan(position(wire, isRevert));
-    expect(categoryIn(NEW_ID)).toBeUndefined();
+    await undoneOnBackend(wire);
+    await waitFor(() => expect(categoryIn(NEW_ID)).toBeUndefined());
   });
 
   it("改名：PATCH 只带名字，用它的卡跟着改名；撤回改回旧名", async () => {
@@ -6126,31 +5992,50 @@ describe("采纳 · 同一个锚点后面挂着两条新添一章（EXP-BATCH4 P
       payload: { chapterId, volumeId: "v2", afterId: "c7", title, text: "", outline: "" },
       base: {},
     });
-  const statusPatch = (wire: Wire[], itemId: string) =>
-    wire.find((one) => one.method === "PATCH" && one.url.includes(`/change-items/${itemId}/status`));
+  const adoptCalls = (wire: Wire[]) =>
+    wire
+      .filter((one) => one.method === "POST" && one.url.endsWith("/change-items/adopt"))
+      .flatMap((one) => ((JSON.parse(String(one.body ?? "{}")) as { itemIds?: string[] }).itemIds ?? []));
   const volumeTwo = () =>
     session()
       .planWork.chapters.filter((one) => one.volumeId === "v2")
       .sort((a, b) => a.position - b.position)
       .map((one) => one.id);
 
-  it("按卡的先后：乙写进书落在甲后面（c7 → 甲 → 乙 → c8）；两条的采纳记录都照提议记 afterId c7", async () => {
-    const wire = openChangeList([add("i1", "c9", "甲", 0), add("i2", "c10", "乙", 1)]);
+  // 新添一章搬到了后端（第 2 批）：同锚点跳过前面已采纳的卡由后端 `_after_earlier_cards` 算（`backend/tests/test_adopt_b2.py` 咬住）；这一头逐条交给后端并接书。
+  it("按卡的先后（名单里的类）：逐条交给后端（POST /change-items/adopt），接书后落成 c7 → 甲 → 乙 → c8", async () => {
+    const withC9: Work = {
+      ...work,
+      chapters: [
+        ...work.chapters.map((one) => (one.id === "c8" ? { ...one, position: 2 } : one)),
+        { id: "c9", volumeId: "v2", position: 1, title: "甲", text: "", wordCount: 0, version: 1, outline: "", beats: [], timePointId: null },
+      ],
+    };
+    const withBoth: Work = {
+      ...work,
+      chapters: [
+        ...work.chapters.map((one) => (one.id === "c8" ? { ...one, position: 3 } : one)),
+        { id: "c9", volumeId: "v2", position: 1, title: "甲", text: "", wordCount: 0, version: 1, outline: "", beats: [], timePointId: null },
+        { id: "c10", volumeId: "v2", position: 2, title: "乙", text: "", wordCount: 0, version: 1, outline: "", beats: [], timePointId: null },
+      ],
+    };
+    const wire = openChangeList([add("i1", "c9", "甲", 0), add("i2", "c10", "乙", 1)], {
+      remote: {
+        onAdopt: (id) =>
+          id === "i1"
+            ? { book: withC9, application: { kind: "chapterAdd", chapterId: "c9", volumeId: "v2", afterId: "c7", title: "甲", text: "", outline: "" } }
+            : { book: withBoth, application: { kind: "chapterAdd", chapterId: "c10", volumeId: "v2", afterId: "c7", title: "乙", text: "", outline: "" } },
+      },
+    });
     const [first] = await screen.findAllByRole("button", { name: "应用" });
     fireEvent.click(first);
-    await waitFor(() => expect(statusPatch(wire, "i1"), "甲没记账").toBeDefined());
+    await waitFor(() => expect(adoptCalls(wire)).toEqual(["i1"]));
     await waitFor(() => expect(screen.getAllByRole("button", { name: "应用" })).toHaveLength(1));
     fireEvent.click(screen.getByRole("button", { name: "应用" }));
-    await waitFor(() => expect(statusPatch(wire, "i2"), "乙没记账").toBeDefined());
+    await waitFor(() => expect(adoptCalls(wire)).toEqual(["i1", "i2"]));
 
     await waitFor(() => expect(volumeTwo()).toEqual(["c7", "c9", "c10", "c8"]));
-    // 写进书：乙那一笔的槽号在甲后面（卷二那一组里第 2 号）。
-    const posts = wire.filter((one) => one.method === "POST" && new URL(one.url, "http://x").pathname === "/api/chapters");
-    expect(posts.map((one) => JSON.parse(String(one.body)).position)).toEqual([1, 2]);
-    // 记账：两条都照提议记 afterId c7（后端照提议核）。
-    for (const itemId of ["i1", "i2"]) {
-      expect(JSON.parse(String(statusPatch(wire, itemId)?.body)).application.afterId, itemId).toBe("c7");
-    }
+    expect(wire.filter((one) => one.method === "POST" && new URL(one.url, "http://x").pathname === "/api/chapters")).toEqual([]);
   });
 });
 

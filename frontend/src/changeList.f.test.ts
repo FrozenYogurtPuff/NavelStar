@@ -346,13 +346,16 @@ describe("写作守则的适用范围", () => {
     expect(moved.outcome).toBe("drifted");
   });
 
-  it("采纳记录：新增记范围；改范围记前后整份；删的那一条记范围——键集合照合同、读得回来", () => {
-    const added = recordOf(
-      { to: "writingRuleAdd", ruleId: "r9", text: "设定卡只写事实。", scope: ["setting"], sourceItemId: "i1" },
-      undoWork(),
-      undoWork([...RULES, rule("r9", "设定卡只写事实。", { scope: ["setting"] })]),
-    );
-    expect(added).toEqual({ kind: "writingRuleAdd", ruleId: "r9", text: "设定卡只写事实。", scope: ["setting"] });
+  it("采纳记录：新增由后端拼（前端不再拼、键集合照合同、读得回来）；改范围记前后整份；删的那一条记范围", () => {
+    expect(
+      applicationOf(
+        { to: "writingRuleAdd", ruleId: "r9", text: "设定卡只写事实。", scope: ["setting"], sourceItemId: "i1" },
+        undoWork(),
+        undoWork([...RULES, rule("r9", "设定卡只写事实。", { scope: ["setting"] })]),
+        RECEIPT,
+      ),
+    ).toBeNull();
+    const added: Application = { kind: "writingRuleAdd", ruleId: "r9", text: "设定卡只写事实。", scope: ["setting"] };
     expect(Object.keys(added).sort()).toEqual([...applicationContract.kinds.writingRuleAdd.fields].sort());
     const edited = recordOf({ to: "writingRuleEdit", ruleId: "r1", patch: { scope: ["text", "outline"] } }, undoWork(SCOPED));
     expect(edited).toMatchObject({ before: { scope: ["text"] }, after: { scope: ["text", "outline"] } });

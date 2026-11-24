@@ -12120,40 +12120,14 @@ export function applicationOf(
         after: { ...apply.patch },
       };
     }
-    case "timePointAdd": {
-      const id = receipt.createdId ?? apply.id;
-      if (id === null) return null;
-      return {
-        kind: "timePointAdd",
-        timeNodeId: id,
-        parentId: apply.parentId,
-        afterId: apply.afterId,
-        title: apply.title,
-        description: apply.description,
-      };
-    }
+    /*
+     * ~~新增三类（`timePointAdd` / `planNodeAdd` / `relationAdd`）~~：第 2 批十五类新增已搬到后端（`adoptRemote.ts`），记录由后端 `adopt_record.py` 拼，
+     * 拼法冻在 `contracts/adopt-cases.json` 的 `records` 里。还走到这里就是接线错了：记不下来。
+     */
+    case "timePointAdd":
     case "planNodeAdd":
-      return {
-        kind: "planNodeAdd",
-        planNodeId: receipt.createdId ?? apply.id,
-        lineId: apply.lineId,
-        parentId: apply.parentId,
-        afterId: apply.afterId,
-        title: apply.title,
-        body: apply.body,
-      };
     case "relationAdd":
-      return {
-        kind: "relationAdd",
-        relationId: receipt.createdId ?? apply.id,
-        aId: apply.aId,
-        bId: apply.bId,
-        type: apply.type,
-        // 总带（后端 `APPLICATION_FIELDS` 要这一格，空也带），撤回时跟着比。
-        value: apply.value,
-        directed: apply.directed,
-        description: apply.description,
-      };
+      return null;
     case "timePointMove": {
       const node = before.timeNodes.find((one) => one.id === apply.id);
       if (node === undefined) return null;
@@ -12283,11 +12257,9 @@ export function applicationOf(
         after: { ...apply.values },
       };
     }
+    // ~~`writingRuleAdd`~~：搬到了后端（第 2 批），记录在后端拼。
     case "writingRuleAdd":
-      // **不走 `receipt.createdId`**：id 是后端提议那一刻就铸好的，随 payload 一路传下来
-      // （`design.md §10`）。新增那三类要 `createdId` 是因为它们的 id 由接线层现铸，
-      // 这一类不是——拿 `createdId` 去兜底，反而会在接线层没交回 id 时悄悄记成 `null`。
-      return { kind: "writingRuleAdd", ruleId: apply.ruleId, text: apply.text, scope: [...apply.scope] };
+      return null;
     // 写作守则改一格 / 删、改书名（F 单）：「前」是按下采纳那一刻的（`before`），删的那一条记它删之前的六格。
     case "writingRuleEdit": {
       const rule = before.writingRules.find((one) => one.id === apply.ruleId);
@@ -12311,21 +12283,10 @@ export function applicationOf(
     }
     case "workTitle":
       return before.title === undefined ? null : { kind: "workTitle", before: before.title, after: apply.title };
+    // ~~`chapterAdd` / `noteAdd`~~：搬到了后端（第 2 批），记录在后端拼。
     case "chapterAdd":
-      // id 同 `writingRuleAdd`：后端提议那一刻铸好的，**不走 `receipt.createdId`**。
-      // 六格原样从 `apply` 抄——它们就是 payload 那六格，后端绑定逐个比的也是这六格。
-      return {
-        kind: "chapterAdd",
-        chapterId: apply.chapterId,
-        volumeId: apply.volumeId,
-        afterId: apply.afterId,
-        title: apply.title,
-        text: apply.text,
-        outline: apply.outline,
-      };
-    // 笔记那 8 类（G 单）。新建两类照 `apply` 抄（id 是后端提议那一刻铸的）；别的从按下采纳那一刻的作品上取「前」。
     case "noteAdd":
-      return { kind: "noteAdd", noteId: apply.noteId, folderId: apply.folderId, body: apply.body };
+      return null;
     case "noteEdit": {
       const note = before.notes?.find((one) => one.id === apply.noteId);
       if (note === undefined) return null;
@@ -12349,8 +12310,9 @@ export function applicationOf(
         updatedAt: note.updatedAt,
       };
     }
+    // ~~`noteFolderAdd`~~：搬到了后端（第 2 批），记录在后端拼。
     case "noteFolderAdd":
-      return { kind: "noteFolderAdd", folderId: apply.folderId, title: apply.title, parentId: apply.parentId };
+      return null;
     case "noteFolderRename": {
       const folder = before.noteFolders?.find((one) => one.id === apply.folderId);
       if (folder === undefined) return null;
@@ -12371,44 +12333,11 @@ export function applicationOf(
       if (folder === undefined) return null;
       return { kind: "noteFolderRemove", folderId: folder.id, title: folder.title, parentId: folder.parentId };
     }
+    // ~~`materialAdd` / `cardAdd` / `beatAdd`~~：搬到了后端（第 2 批），记录在后端拼。
     case "materialAdd":
-      return {
-        kind: "materialAdd",
-        materialId: apply.materialId,
-        afterId: apply.afterId,
-        title: apply.title,
-        body: apply.body,
-        useWhen: apply.useWhen,
-      };
     case "cardAdd":
-      // id 同 `chapterAdd`：后端提议那一刻铸好的，**不走 `receipt.createdId`**。
-      // 八格原样从 `apply` 抄——它们就是记录里那八格，后端那一头逐个比的是其中四格
-      // （`cardId` / `cardType` / `title` / `cardKind`）。
-      return {
-        kind: "cardAdd",
-        cardKind: apply.cardKind,
-        cardId: apply.cardId,
-        cardType: apply.cardType,
-        title: apply.title,
-        description: apply.description,
-        existsFrom: apply.existsFrom,
-        existsUntil: apply.existsUntil,
-        afterId: apply.afterId,
-      };
     case "beatAdd":
-      // id 同 `chapterAdd`：后端提议那一刻铸好的，不走 `receipt.createdId`。八格原样从
-      // `apply` 抄——它们就是 payload 那八格，后端绑定逐个比的也是这八格。
-      return {
-        kind: "beatAdd",
-        beatId: apply.beatId,
-        chapterId: apply.chapterId,
-        afterId: apply.afterId,
-        title: apply.title,
-        rangeStart: apply.rangeStart,
-        rangeEnd: apply.rangeEnd,
-        color: apply.color,
-        tailFollowing: apply.tailFollowing,
-      };
+      return null;
     case "beatRange": {
       // 「前」是**按下采纳那一刻**的范围，从 `before` 那份作品上取——**不是 `base`**，理由同
       // `chapterRename`：那是提议那一刻的，中间作者可能又拖过。「后」就是 payload 那两格
@@ -12487,8 +12416,9 @@ export function applicationOf(
      * 对应正文那两类。加：五格抄 apply（就是 payload 那五格），id 是提议铸好的那一个。改：`before` 是按下采纳那一刻这一段的
      * 样子，那一段那时就不在了就记不下来。~~删：同上面五类，墓碑 id 没拿到就记不下来~~（搬到了后端，见上）。
      */
+    // ~~`planNodeRefAdd`~~：搬到了后端（第 2 批），记录在后端拼。
     case "planNodeRefAdd":
-      return { kind: "planNodeRefAdd", nodeId: apply.nodeId, refId: apply.refId, ...refCells(apply.span, apply.timePointId) };
+      return null;
     case "planNodeRefUpdate": {
       const ref = before.nodes.find((one) => one.id === apply.nodeId)?.textRefs.find((one) => one.id === apply.refId);
       if (ref === undefined) return null;
@@ -12567,9 +12497,9 @@ export function applicationOf(
       if (volume === undefined) return null;
       return { kind: "volumeOutline", volumeId: apply.volumeId, before: volume.outline, after: apply.outline };
     }
-    // id 同 `chapterAdd`：后端提议那一刻铸好的，不走 `receipt.createdId`。四格原样从 `apply` 抄。
+    // ~~`storyLineAdd`~~：搬到了后端（第 2 批），记录在后端拼。
     case "storyLineAdd":
-      return { kind: "storyLineAdd", lineId: apply.id, afterId: apply.afterId, title: apply.title, color: apply.color };
+      return null;
     case "storyLineRename": {
       const line = before.lines.find((one) => one.id === apply.id);
       if (line === undefined) return null;
@@ -12623,14 +12553,9 @@ export function applicationOf(
         droppedValues: apply.fields === undefined ? {} : nodeValuesDropped(before.nodes, line.fields ?? [], apply.fields),
       };
     }
+    // ~~`volumeAdd`~~：搬到了后端（第 2 批），记录在后端拼。
     case "volumeAdd":
-      return {
-        kind: "volumeAdd",
-        volumeId: apply.volumeId,
-        afterId: apply.afterId,
-        title: apply.title,
-        outline: apply.outline,
-      };
+      return null;
     case "volumeRename": {
       const volume = before.volumes.find((one) => one.id === apply.volumeId);
       if (volume === undefined) return null;
@@ -12647,16 +12572,9 @@ export function applicationOf(
       if (!was.includes(apply.volumeId) || !now.includes(apply.volumeId)) return null;
       return { kind: "volumeMove", volumeId: apply.volumeId, before: { siblings: was }, after: { siblings: now } };
     }
-    // 时间轴分组（H 单）。新建照 `apply` 抄（id 是提议铸的）；解散从按下采纳那一刻的作品上取它原来的样子和里面那几个。
+    // ~~`timeFolderAdd`~~：搬到了后端（第 2 批），记录在后端拼。
     case "timeFolderAdd":
-      return {
-        kind: "timeFolderAdd",
-        folderId: apply.folderId,
-        parentId: apply.parentId,
-        afterId: apply.afterId,
-        title: apply.title,
-        description: apply.description,
-      };
+      return null;
     case "timeFolderDissolve": {
       const folder = before.timeNodes.find((one) => one.id === apply.folderId);
       if (folder === undefined || folder.kind !== "folder") return null;
@@ -12703,8 +12621,9 @@ export function applicationOf(
      * 设定卡的分类那五类（D）。「前」同样取按下采纳那一刻的作品（`before.cardCategories`），「后」是 payload 那一份；挪动是写完之后那一类的先后。
      * id 是提议里那一个（新建那一类同 `storyLineAdd`：后端提议那一刻铸好的，不走 `receipt.createdId`）。
      */
+    // ~~`cardCategoryAdd`~~：搬到了后端（第 2 批），记录在后端拼。
     case "cardCategoryAdd":
-      return { kind: "cardCategoryAdd", categoryId: apply.id, cardKind: apply.cardKind, afterId: apply.afterId, name: apply.name };
+      return null;
     case "cardCategoryRename": {
       const category = categoryById(before.cardCategories, apply.id);
       if (category === undefined) return null;

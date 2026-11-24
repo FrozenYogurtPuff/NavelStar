@@ -3,12 +3,10 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ChangeItemView } from "./api/writes";
 import {
-  applicationOf,
   assess,
   assessUndo,
   changeKinds,
   withoutEdits,
-  type ApplyReceipt,
   type ChangeApply,
   type TombstoneRead,
   type UndoApply,
@@ -514,20 +512,10 @@ type Case = { name: string; work: Work; item: ChangeItemView; expect: Expect<Cha
 type RecordCase = Record<string, unknown>;
 type UndoCase = { name: string; item: ChangeItemView; now: Work; tombstone: TombstoneRead | null; expect: Expect<UndoApply> };
 
-const BATCH1_RECORD_TO = new Set([
-  "chapterRemove",
-  "beatRemove",
-  "timePointRemove",
-  "planNodeRemove",
-  "relationRemove",
-  "conceptRemove",
-  "planNodeRefRemove",
-]);
-
 const cases: Case[] = [];
-const records: RecordCase[] = (JSON.parse(readFileSync(OUT, "utf8")) as { records: RecordCase[] }).records.filter((one) =>
-  BATCH1_RECORD_TO.has(String((one.apply as Record<string, unknown> | undefined)?.to)),
-);
+// 第 1 批（7 类删除）与第 2 批（15 类新增）的采纳记录均已冻在 `contracts/adopt-cases.json` 的 `records` 里，前端 `applicationOf` 已删去这 22 支；
+// 重生成时原样保留冻住的 `records`，后端 `test_adopt_contract.py` 照它逐字对拍。
+const records: RecordCase[] = (JSON.parse(readFileSync(OUT, "utf8")) as { records: RecordCase[] }).records;
 const undo: UndoCase[] = [];
 
 function judge(name: string, work: Work, one: ChangeItemView): void {
@@ -535,11 +523,6 @@ function judge(name: string, work: Work, one: ChangeItemView): void {
   // 章节正文那一种摘掉 `edits` 再冻（`withoutEdits`：前端给节拍范围用的改动位置，不进合同，EXP-BATCH17「单 36 补」）。
   const apply = withoutEdits("apply" in verdict ? verdict.apply : null);
   cases.push({ name, work, item: one, expect: { outcome: verdict.outcome, apply } });
-}
-
-function record(name: string, apply: ChangeApply, before: Work, after: Work, receipt: ApplyReceipt = { createdId: null }): void {
-  const expectValue = applicationOf(apply, undoWorkOf(before), undoWorkOf(after), receipt);
-  records.push({ name, apply: withoutEdits(apply), before, after, receipt, expect: expectValue });
 }
 
 /*
@@ -925,10 +908,6 @@ function adoptedAdd(
   const addedBook = book((work) => {
     work.timeNodes.push({ id: "t-new", parentId: "f1", position: 1, kind: "point", title: "雨水", description: "雨落雾港。" });
   });
-  const appObj = { to: "timePointAdd" as const, id: "t-new", parentId: "f1", afterId: "t1", title: "雨水", description: "雨落雾港。" };
-  record(`${kind} · 有铸好的 id`, appObj, book(), addedBook);
-  record(`${kind} · 老提议用回执里的 createdId`, { ...appObj, id: null }, book(), addedBook, { createdId: "t-legacy" });
-  record(`${kind} · 老提议没拿到 id 记不下来`, { ...appObj, id: null }, book(), addedBook);
 
   const rec = { kind: "timePointAdd", timeNodeId: "t-new", parentId: "f1", afterId: "t1", title: "雨水", description: "雨落雾港。" };
   const one = () => adoptedAdd(kind, target, payload, rec);
@@ -983,7 +962,6 @@ function adoptedAdd(
   const addedBook = book((work) => {
     work.timeNodes.push({ id: "f-new", parentId: null, position: 1, kind: "folder", title: "仲春", description: "二月。" });
   });
-  record(`${kind} · 正常`, { to: "timeFolderAdd", folderId: "f-new", parentId: null, afterId: "f1", title: "仲春", description: "二月。" }, book(), addedBook);
 
   const rec = { kind: "timeFolderAdd", folderId: "f-new", parentId: null, afterId: "f1", title: "仲春", description: "二月。" };
   const one = () => adoptedAdd(kind, { parentId: null, afterId: "f1" }, payload, rec);
@@ -1022,9 +1000,6 @@ function adoptedAdd(
   const addedBook = book((work) => {
     work.nodes.push({ id: "n-new", lineId: "L1", parentId: null, position: 1, title: "拆信", body: "她拆开了旧信。", textRefs: [], timePointId: null, fieldValues: {} });
   });
-  const appObj = { to: "planNodeAdd" as const, id: "n-new", lineId: "L1", parentId: null, afterId: "n1", title: "拆信", body: "她拆开了旧信。" };
-  record(`${kind} · 正常`, appObj, book(), addedBook);
-  record(`${kind} · 带字段值记录照旧六格`, { ...appObj, values }, withFieldsBook(), addedBook);
 
   const rec = { kind: "planNodeAdd", planNodeId: "n-new", lineId: "L1", parentId: null, afterId: "n1", title: "拆信", body: "她拆开了旧信。" };
   const one = (p: Record<string, unknown> = payload) => adoptedAdd(kind, target, p, rec);
@@ -1069,13 +1044,6 @@ function adoptedAdd(
   const addedBook = book((work) => {
     nodeIn(work, "n3").textRefs.push(ref("r-new", 0, ["c1", "b1"], ["c2", null], "t1"));
   });
-  record(`${kind} · 正常`, {
-    to: "planNodeRefAdd",
-    nodeId: "n3",
-    refId: "r-new",
-    span: { from: { chapterId: "c1", beatId: "b1" }, to: { chapterId: "c2", beatId: null } },
-    timePointId: "t1",
-  }, book(), addedBook);
 
   const rec = { kind: "planNodeRefAdd", nodeId: "n3", refId: "r-new", fromChapterId: "c1", fromBeatId: "b1", toChapterId: "c2", toBeatId: null, timePointId: "t1" };
   const one = () => adoptedAdd(kind, target, payload, rec);
@@ -1104,7 +1072,6 @@ function adoptedAdd(
     work.chapters.push(chapter("c-new", 1, "夜雾", "雾起来了。", null, [], "v1"));
     work.chapters[work.chapters.length - 1].outline = "起雾。";
   });
-  record(`${kind} · 正常`, { to: "chapterAdd", chapterId: "c-new", volumeId: "v1", afterId: "c1", title: "夜雾", text: "雾起来了。", outline: "起雾。" }, book(), addedBook);
 
   const rec = { kind: "chapterAdd", chapterId: "c-new", volumeId: "v1", afterId: "c1", title: "夜雾", text: "雾起来了。", outline: "起雾。" };
   const one = () => adoptedAdd(kind, { volumeId: "v1", afterId: "c1" }, payload, rec);
@@ -1150,7 +1117,6 @@ function adoptedAdd(
   const addedBook = book((work) => {
     chapterIn(work, "c3").beats.push({ id: "b-new", position: 0, title: "进城", range: { start: 0, end: 5 }, color: "", tailFollowing: true });
   });
-  record(`${kind} · 正常`, { to: "beatAdd", ...payloadRange }, book(), addedBook);
 
   const rec = { kind: "beatAdd", ...payloadRange };
   const one = () => adoptedAdd(kind, { chapterId: "c3", afterId: null }, payloadRange, rec);
@@ -1177,7 +1143,6 @@ function adoptedAdd(
   const addedBook = book((work) => {
     work.volumes.push({ id: "v-new", position: 1, title: "第三卷", outline: "雾散。" });
   });
-  record(`${kind} · 正常`, { to: "volumeAdd", ...payload }, book(), addedBook);
 
   const rec = { kind: "volumeAdd", ...payload };
   const one = () => adoptedAdd(kind, { afterId: "v1" }, payload, rec);
@@ -1212,7 +1177,6 @@ function adoptedAdd(
   const addedBook = book((work) => {
     work.lines.push(line("L-new", 1, "暗线", "#2563eb", { description: "查信。", fields: structuredClone(FIELD_DEFS) }));
   });
-  record(`${kind} · 正常`, { to: "storyLineAdd", id: "L-new", afterId: "L1", title: "暗线", color: "#2563eb", description: "查信。", fields: structuredClone(FIELD_DEFS) }, book(), addedBook);
 
   const rec = { kind: "storyLineAdd", lineId: "L-new", afterId: "L1", title: "暗线", color: "#2563eb" };
   const one = (p: Record<string, unknown> = payloadFull) => adoptedAdd(kind, target, p, rec);
@@ -1254,10 +1218,6 @@ function adoptedAdd(
     aliases: [], description: "林照追查旧信。", snapshots: {}, existsFrom: null, existsUntil: null,
     fieldValues: { "fld-note": { "": "初遇" } },
   });
-  record(`${kind} · 正常`, {
-    to: "relationAdd", id: "rel-new", aId: "k2", bId: "k3", type: "人物关系", value: "追查",
-    directed: true, description: "林照追查旧信。", values: { "fld-note": "初遇" },
-  }, withRelCat(), addedBook);
 
   const rec = { kind: "relationAdd", relationId: "rel-new", aId: "k2", bId: "k3", type: "人物关系", value: "追查", directed: true, description: "林照追查旧信。" };
   const one = (p: Record<string, unknown> = payloadWithValues) => adoptedAdd(kind, target, p, rec);
@@ -1300,10 +1260,6 @@ function adoptedAdd(
   addedBook.concepts.push(concept("k-new", "周老板", "人物", {
     description: "渡口茶铺掌柜。", existsFrom: "t1", existsUntil: "t2", fieldValues: { "fld-camp": { "": "opt-a" } },
   }));
-  record(`${kind} · 正常`, {
-    to: "cardAdd", cardKind: "concept", cardId: "k-new", cardType: "人物", title: "周老板",
-    description: "渡口茶铺掌柜。", existsFrom: "t1", existsUntil: "t2", afterId: null, values: { "fld-camp": "opt-a" },
-  }, withCat(), addedBook);
 
   const rec = { kind: "cardAdd", cardKind: "concept", cardId: "k-new", cardType: "人物", title: "周老板", description: "渡口茶铺掌柜。", existsFrom: "t1", existsUntil: "t2", afterId: null };
   const one = () => adoptedAdd(kind, target, payload, rec);
@@ -1344,10 +1300,6 @@ function adoptedAdd(
 
   const addedBook = withCats();
   addedBook.cardCategories.push(category("cat-new", "concept", "器物", 1, { description: "关键物件。", template: "来历：", fields: structuredClone(FIELD_DEFS) }));
-  record(`${kind} · 正常`, {
-    to: "cardCategoryAdd", id: "cat-new", cardKind: "concept", afterId: "cat-c1", name: "器物",
-    description: "关键物件。", template: "来历：", fields: structuredClone(FIELD_DEFS),
-  }, withCats(), addedBook);
 
   const rec = { kind: "cardCategoryAdd", categoryId: "cat-new", cardKind: "concept", afterId: "cat-c1", name: "器物" };
   const one = () => adoptedAdd(kind, target, payload, rec);
@@ -1377,7 +1329,6 @@ function adoptedAdd(
 
   const addedBook = withMats();
   addedBook.materials.push(material("m-new", 1, "潮汐表", "写渡口时看", "初一十五大潮。"));
-  record(`${kind} · 正常`, { to: "materialAdd", ...payload }, withMats(), addedBook);
 
   const rec = { kind: "materialAdd", ...payload };
   const one = () => adoptedAdd(kind, { afterId: "m1" }, payload, rec);
@@ -1396,11 +1347,6 @@ function adoptedAdd(
   judge(`${kind} · 老提议不带 scope`, book(), item(kind, {}, { ruleId: "wr-old", text: "保持克制。" }, {}));
   judge(`${kind} · 空正文`, book(), item(kind, {}, { ruleId: "wr-new", text: "   " }, {}));
   judge(`${kind} · scope 次序不对认不出`, book(), item(kind, {}, { ruleId: "wr-new", text: "规矩。", scope: ["outline", "text"] }, {}));
-
-  const addedBook = book((work) => {
-    work.writingRules.push(writingRule("wr-new", "对白不加多余说明。", { scope: ["text", "outline"] }));
-  });
-  record(`${kind} · 正常`, { to: "writingRuleAdd", ruleId: "wr-new", text: "对白不加多余说明。", scope: ["text", "outline"], sourceItemId: "item-wr" }, book(), addedBook);
 
   const rec = { kind: "writingRuleAdd", ruleId: "wr-new", text: "对白  不加\n多余说明。", scope: ["text", "outline"] };
   const one = () => adoptedAdd(kind, {}, payload, rec);
@@ -1435,7 +1381,6 @@ function adoptedAdd(
 
   const addedBook = withFolder();
   addedBook.notes.push(note("nt-new", "nf1", "码头雨声\n记一笔细节。"));
-  record(`${kind} · 正常`, { to: "noteAdd", ...payload }, withFolder(), addedBook);
 
   const rec = { kind: "noteAdd", ...payload };
   const one = () => adoptedAdd(kind, {}, payload, rec);
@@ -1462,7 +1407,6 @@ function adoptedAdd(
 
   const addedBook = withFolder();
   addedBook.noteFolders.push(noteFolder("nf-new", "nf1", "人物碎片"));
-  record(`${kind} · 正常`, { to: "noteFolderAdd", ...payload }, withFolder(), addedBook);
 
   const rec = { kind: "noteFolderAdd", ...payload };
   const one = () => adoptedAdd(kind, {}, payload, rec);

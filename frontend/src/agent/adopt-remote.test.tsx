@@ -949,3 +949,322 @@ describe("撤回这一批（BATCHDELETE 第 3 步）", () => {
     expect(batchButton()).toBeNull();
   });
 });
+
+describe("第 2 批十五类新增：卡上「应用」「撤回」全部走后端，不经老路", () => {
+  const richWork = (): WorkText => ({
+    ...work(),
+    chapter: (id) =>
+      id in CHAPTERS
+        ? ({ id, title: CHAPTERS[id], label: `第1章 ${CHAPTERS[id]}`, volumeId: "v1", beats: id === "c1" ? ["b1"] : [] } as ChapterNow)
+        : undefined,
+    timePoint: (id) =>
+      id === "f1"
+        ? { id: "f1", parentId: null, afterId: null, kind: "folder", title: "初春", description: "" }
+        : id === "t1"
+          ? { id: "t1", parentId: "f1", afterId: null, kind: "point", title: "立春", description: "" }
+          : undefined,
+    storyLine: (id) => (id === "l1" ? { id: "l1", title: "主线", color: "#64748b", afterId: null, nodeCount: 0, siblings: ["l1"], fields: [] } : undefined),
+    planNode: (id) =>
+      id === "n1"
+        ? { id: "n1", lineId: "l1", parentId: null, title: "开篇", body: "", afterId: null, timePointId: null, textRefs: [], fieldValues: {} }
+        : undefined,
+    cardTextAt: (cardKind, id) => (cardKind === "concept" && (id === "k1" || id === "k2") ? "设定" : undefined),
+    volume: (id) => (id === "v1" ? { id: "v1", title: "第一卷", outline: "", afterId: null, chapterCount: 1, siblings: ["v1"] } : undefined),
+    material: (id) => (id === "m1" ? { id: "m1", title: "雾港地图", useWhen: "", body: "", afterId: null } : undefined),
+    noteFolder: (id) => (id === "nf1" ? { id: "nf1", parentId: null, title: "灵感", notes: 0, folders: 0 } : undefined),
+    cardCategories: [{ id: "cat1", kind: "concept", name: "人物", description: "", template: "", position: 0, fields: [] }],
+  });
+
+  const ADD_CASES: readonly {
+    kind: string;
+    target: Record<string, unknown>;
+    payload: Record<string, unknown>;
+    application: Record<string, unknown>;
+    undoWork: Partial<UndoWork>;
+    expectAdoptChapters?: string[];
+    expectUndoChapters?: string[];
+  }[] = [
+    {
+      kind: "time.point.add",
+      target: { parent_id: "f1", after_id: "t1" },
+      payload: { id: "t-new", title: "雨水", description: "" },
+      application: { kind: "timePointAdd", timeNodeId: "t-new", parentId: "f1", afterId: "t1", title: "雨水", description: "" },
+      undoWork: { timeNodes: [{ id: "t-new", parentId: "f1", position: 1, kind: "point", title: "雨水", description: "" }] },
+    },
+    {
+      kind: "time.folder.add",
+      target: { parentId: null, afterId: "f1" },
+      payload: { folderId: "f-new", parentId: null, afterId: "f1", title: "仲春", description: "" },
+      application: { kind: "timeFolderAdd", folderId: "f-new", parentId: null, afterId: "f1", title: "仲春", description: "" },
+      undoWork: { timeNodes: [{ id: "f-new", parentId: null, position: 1, kind: "folder", title: "仲春", description: "" }] },
+    },
+    {
+      kind: "plan.node.add",
+      target: { line_id: "l1", parent_id: null, after_id: "n1" },
+      payload: { id: "n-new", title: "拆信", body: "拆信。" },
+      application: { kind: "planNodeAdd", planNodeId: "n-new", lineId: "l1", parentId: null, afterId: "n1", title: "拆信", body: "拆信。" },
+      undoWork: { nodes: [{ id: "n-new", lineId: "l1", parentId: null, position: 1, title: "拆信", body: "拆信。", textRefs: [], timePointId: null, fieldValues: {} }] },
+    },
+    {
+      kind: "plan.node.ref.add",
+      target: { node_id: "n1" },
+      payload: { id: "r-new", from_chapter_id: "c1", from_beat_id: null, to_chapter_id: "c1", to_beat_id: null, time_point_id: null },
+      application: { kind: "planNodeRefAdd", nodeId: "n1", refId: "r-new", fromChapterId: "c1", fromBeatId: null, toChapterId: "c1", toBeatId: null, timePointId: null },
+      undoWork: {
+        nodes: [{
+          id: "n1", lineId: "l1", parentId: null, position: 0, title: "开篇", body: "", timePointId: null, fieldValues: {},
+          textRefs: [{ id: "r-new", position: 0, from: { chapterId: "c1", beatId: null }, to: { chapterId: "c1", beatId: null }, timePointId: null }],
+        }],
+      },
+    },
+    {
+      kind: "chapter.add",
+      target: { volumeId: "v1", afterId: "c1" },
+      payload: { chapterId: "c-new", volumeId: "v1", afterId: "c1", title: "夜雾", text: "起雾。", outline: "" },
+      application: { kind: "chapterAdd", chapterId: "c-new", volumeId: "v1", afterId: "c1", title: "夜雾", text: "起雾。", outline: "" },
+      undoWork: {
+        chapterTexts: { ...UNDO_WORK.chapterTexts, "c-new": "起雾。" },
+        chapters: [...UNDO_WORK.chapters, { id: "c-new", volumeId: "v1", position: 1, title: "夜雾", timePointId: null, outline: "", beats: [] }],
+      },
+      expectUndoChapters: ["c-new"],
+    },
+    {
+      kind: "beat.add",
+      target: { chapterId: "c1", afterId: "b1" },
+      payload: { beatId: "b-new", chapterId: "c1", afterId: "b1", title: "回信", rangeStart: null, rangeEnd: null, color: "", tailFollowing: false },
+      application: { kind: "beatAdd", beatId: "b-new", chapterId: "c1", afterId: "b1", title: "回信", rangeStart: null, rangeEnd: null, color: "", tailFollowing: false },
+      undoWork: {
+        chapters: [{
+          ...UNDO_WORK.chapters[0],
+          beats: [...UNDO_WORK.chapters[0].beats, { id: "b-new", position: 1, title: "回信", range: null, color: "", tailFollowing: false }],
+        }],
+      },
+      expectAdoptChapters: ["c1"],
+      expectUndoChapters: ["c1"],
+    },
+    {
+      kind: "volume.add",
+      target: { afterId: "v1" },
+      payload: { volumeId: "v-new", afterId: "v1", title: "第二卷", outline: "" },
+      application: { kind: "volumeAdd", volumeId: "v-new", afterId: "v1", title: "第二卷", outline: "" },
+      undoWork: { volumes: [...UNDO_WORK.volumes, { id: "v-new", position: 1, title: "第二卷", outline: "" }] },
+    },
+    {
+      kind: "story_line.add",
+      target: { after_id: "l1" },
+      payload: { id: "l-new", title: "暗线", color: "#2563eb" },
+      application: { kind: "storyLineAdd", lineId: "l-new", afterId: "l1", title: "暗线", color: "#2563eb" },
+      undoWork: { lines: [{ id: "l-new", position: 1, title: "暗线", color: "#2563eb", description: "", fields: [] }] },
+    },
+    {
+      kind: "relation.add",
+      target: { a_id: "k1", b_id: "k2" },
+      payload: { id: "rel-new", type: "", value: "追查", directed: true, description: "旧案。" },
+      application: { kind: "relationAdd", relationId: "rel-new", aId: "k1", bId: "k2", type: "", value: "追查", directed: true, description: "旧案。" },
+      undoWork: {
+        relations: [{
+          id: "rel-new", aId: "k1", bId: "k2", type: "", value: "追查", directed: true,
+          aliases: [], description: "旧案。", snapshots: {}, existsFrom: null, existsUntil: null, fieldValues: {},
+        }],
+      },
+    },
+    {
+      kind: "card.add",
+      target: { kind: "concept", id: "k-new" },
+      payload: { id: "k-new", title: "周掌柜", type: "人物", description: "掌柜。", exists_from: null, exists_until: null },
+      application: { kind: "cardAdd", cardKind: "concept", cardId: "k-new", cardType: "人物", title: "周掌柜", description: "掌柜。", existsFrom: null, existsUntil: null, afterId: null },
+      undoWork: {
+        concepts: [{
+          id: "k-new", title: "周掌柜", type: "人物", aliases: [], description: "掌柜。",
+          snapshots: {}, existsFrom: null, existsUntil: null, fieldValues: {},
+        }],
+      },
+    },
+    {
+      kind: "card_category.add",
+      target: { card_kind: "concept", after_id: "cat1" },
+      payload: { id: "cat-new", name: "器物", description: "", template: "", fields: [] },
+      application: { kind: "cardCategoryAdd", categoryId: "cat-new", cardKind: "concept", afterId: "cat1", name: "器物" },
+      undoWork: { cardCategories: [{ id: "cat-new", kind: "concept", name: "器物", description: "", template: "", position: 1, fields: [] }] },
+    },
+    {
+      kind: "material.add",
+      target: { afterId: "m1" },
+      payload: { materialId: "m-new", afterId: "m1", title: "潮汐表", body: "初一。", useWhen: "渡口" },
+      application: { kind: "materialAdd", materialId: "m-new", afterId: "m1", title: "潮汐表", body: "初一。", useWhen: "渡口" },
+      undoWork: { materials: [{ id: "m-new", position: 1, title: "潮汐表", body: "初一。", useWhen: "渡口" }] },
+    },
+    {
+      kind: "writing.rule.add",
+      target: {},
+      payload: { ruleId: "wr-new", text: "对白简短。" },
+      application: { kind: "writingRuleAdd", ruleId: "wr-new", text: "对白简短。", scope: [] },
+      undoWork: {
+        writingRules: [{
+          id: "wr-new", text: "对白简短。", enabled: true,
+          createdAt: "2026-11-24T00:00:00Z", updatedAt: "2026-11-24T00:00:00Z", sourceChangeItemId: null, scope: [],
+        }],
+      },
+    },
+    {
+      kind: "note.add",
+      target: {},
+      payload: { noteId: "nt-new", folderId: "nf1", body: "码头雨声" },
+      application: { kind: "noteAdd", noteId: "nt-new", folderId: "nf1", body: "码头雨声" },
+      undoWork: {
+        noteFolders: [{ id: "nf1", parentId: null, title: "灵感" }],
+        notes: [{ id: "nt-new", folderId: "nf1", body: "码头雨声", createdAt: "2026-11-24T00:00:00Z", updatedAt: "2026-11-24T00:00:00Z" }],
+      },
+    },
+    {
+      kind: "note.folder.add",
+      target: {},
+      payload: { folderId: "nf-new", parentId: "nf1", title: "碎片" },
+      application: { kind: "noteFolderAdd", folderId: "nf-new", parentId: "nf1", title: "碎片" },
+      undoWork: {
+        noteFolders: [
+          { id: "nf1", parentId: null, title: "灵感" },
+          { id: "nf-new", parentId: "nf1", title: "碎片" },
+        ],
+        notes: [],
+      },
+    },
+  ];
+
+  for (const row of ADD_CASES) {
+    it(`${row.kind}：点「应用」走 remote.adopt，不走 applyToWork / PATCH status`, async () => {
+      const items = [item({ id: "i1", kind: row.kind, target: row.target, payload: row.payload, base: {} })];
+      const sent = backend(items);
+      const { remote, calls } = hands(items);
+      mount("i1", remote, calls, { work: richWork() });
+      fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+      await waitFor(() => expect(calls.adopt).toHaveLength(1));
+      expect(calls.adopt[0].itemId).toBe("i1");
+      expect(calls.adopt[0].chapters).toEqual(row.expectAdoptChapters ?? []);
+      expect(calls.applied).toEqual([]);
+      expect(oldPath(sent)).toEqual([]);
+    });
+
+    it(`${row.kind}：点「撤回」走 remote.undo，不走 applyToWork / POST revert`, async () => {
+      const items = [
+        item({
+          id: "i1",
+          kind: row.kind,
+          target: row.target,
+          payload: row.payload,
+          base: {},
+          status: "adopted",
+          application: row.application,
+          adoptedAt: "2026-11-24T00:00:00Z",
+        }),
+      ];
+      const sent = backend(items);
+      const { remote, calls } = hands(items);
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      mount("i1", remote, calls, { work: richWork(), undoWork: { ...UNDO_WORK, ...row.undoWork } });
+      fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+      await waitFor(() => expect(calls.undo).toHaveLength(1));
+      expect(calls.undo[0]).toEqual({ itemId: "i1", chapters: row.expectUndoChapters ?? [] });
+      expect(calls.applied).toEqual([]);
+      expect(oldPath(sent)).toEqual([]);
+    });
+  }
+
+  it("依赖链一起采纳（story_line.add → plan.node.add）：前一条未接书时后一条不因旧 work 判成 missing 停下，同一趟全交后端并在收尾接书一次", async () => {
+    const lineId = "01J9CHAINLINE000000000000L";
+    const items = [
+      item({
+        id: "i-line",
+        position: 0,
+        kind: "story_line.add",
+        target: { after_id: "l1" },
+        payload: { id: lineId, title: "新线", color: "#d9822b" },
+        base: {},
+      }),
+      item({
+        id: "i-node",
+        position: 1,
+        kind: "plan.node.add",
+        target: { line_id: lineId, parent_id: null, after_id: null },
+        payload: { id: "01J9CHAINNODE000000000000A", title: "新节点", body: "" },
+        base: {},
+      }),
+    ];
+    backend(items);
+    const { remote, calls } = hands(items);
+    const registered = new Map<string, LiveDeckHandle>();
+    mount("i-node", remote, calls, {
+      work: richWork(),
+      liveDeck: (handle) => {
+        registered.set(handle.itemId, handle);
+        return () => undefined;
+      },
+    });
+    await waitFor(() => expect(registered.get("i-node")?.adoptTogether ?? null).not.toBeNull());
+    let ended: unknown = null;
+    act(() => registered.get("i-node")?.adoptTogether?.(["i-line", "i-node"], (end) => (ended = end)));
+    await waitFor(() => expect({ ended, order: calls.order }).toMatchObject({ ended: { written: ["i-line", "i-node"], stop: null } }));
+    expect(calls.order).toEqual(["open", "gate:storyLineAdd", "adopt:i-line", "adopt:i-node", "close"]);
+    expect(calls.applied).toEqual([]);
+  });
+
+  it("依赖链一起采纳：后端对后续条目回 target_missing 时照样停下、收尾接书并报后端理由", async () => {
+    const lineId = "01J9CHAINLINE000000000000L";
+    const items = [
+      item({
+        id: "i-line",
+        position: 0,
+        kind: "story_line.add",
+        target: { after_id: "l1" },
+        payload: { id: lineId, title: "新线", color: "#d9822b" },
+        base: {},
+      }),
+      item({
+        id: "i-node",
+        position: 1,
+        kind: "plan.node.add",
+        target: { line_id: lineId, parent_id: null, after_id: null },
+        payload: { id: "01J9CHAINNODE000000000000A", title: "新节点", body: "" },
+        base: {},
+      }),
+    ];
+    backend(items);
+    const { remote, calls } = hands(items, {
+      answer: (itemId) =>
+        itemId === "i-node"
+          ? {
+              sent: true,
+              response: {
+                results: [{ itemId, outcome: "refused", code: "target_missing", why: "那条故事线已经不在了。", item: null }],
+                stoppedAt: 0,
+                revision: 2,
+                historyVersionId: null,
+              },
+            }
+          : {
+              sent: true,
+              response: {
+                results: [{ itemId, outcome: "adopted", code: null, why: null, item: items.find((one) => one.id === itemId) ?? null }],
+                stoppedAt: null,
+                revision: 2,
+                historyVersionId: "h1",
+              },
+            },
+    });
+    const registered = new Map<string, LiveDeckHandle>();
+    mount("i-node", remote, calls, {
+      work: richWork(),
+      liveDeck: (handle) => {
+        registered.set(handle.itemId, handle);
+        return () => undefined;
+      },
+    });
+    await waitFor(() => expect(registered.get("i-node")?.adoptTogether ?? null).not.toBeNull());
+    let ended: unknown = null;
+    act(() => registered.get("i-node")?.adoptTogether?.(["i-line", "i-node"], (end) => (ended = end)));
+    await waitFor(() =>
+      expect(ended).toEqual({ written: ["i-line"], stop: { index: 1, why: "那条故事线已经不在了" } }),
+    );
+    expect(calls.order).toEqual(["open", "gate:storyLineAdd", "adopt:i-line", "adopt:i-node", "close"]);
+  });
+});

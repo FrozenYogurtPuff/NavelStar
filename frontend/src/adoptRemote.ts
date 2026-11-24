@@ -14,13 +14,28 @@ import type { ChangeApply, ChangeVerdict, WorkText } from "./changeList";
  * 抄一份而不是 import 那份 json：产品代码不读仓库根上的 `contracts/`（开发服务只供 `frontend/` 里的文件）。
  */
 export const ADOPT_ON_BACKEND: ReadonlySet<string> = new Set([
+  "beat.add",
   "beat.remove",
+  "card.add",
   "card.remove",
+  "card_category.add",
+  "chapter.add",
   "chapter.remove",
+  "material.add",
+  "note.add",
+  "note.folder.add",
+  "plan.node.add",
+  "plan.node.ref.add",
   "plan.node.ref.remove",
   "plan.node.remove",
+  "relation.add",
   "relation.remove",
+  "story_line.add",
+  "time.folder.add",
+  "time.point.add",
   "time.point.remove",
+  "volume.add",
+  "writing.rule.add",
 ]);
 
 export function adoptsOnBackend(kind: string | undefined): boolean {
