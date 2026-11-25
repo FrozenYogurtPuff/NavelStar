@@ -2223,6 +2223,14 @@ export const UNSETTLED_BEFORE_REMOTE = "刚才的改动还没存进包里，存�
 /** 在路上的那一笔回 404 时，等「刚被采纳删掉」那一次接书最多等多久（工具结果和那一笔的回包几乎同时到，先到的不一定是哪一个）。 */
 export const LANDING_GRACE_MS = 3000;
 
+/** 接书时读回来的那一份比写入链见过的旧，马上再读几次（BASECHECK F3，`landRemoteWork`）。 */
+export const LANDING_READS = 3;
+/**
+ * 接书没接上（读不回来，或者读回来的一直比写入链旧）以后隔多久再接（BASECHECK F5）：书在后端已经改了，不接上的话那几格的已确认值一直是旧的，作者
+ * 下一笔保存就弹「内容已过时」。~~交回 `false` 就算了~~：两个调用点都不看它。几次都没接上照旧算了（屏幕上要等下一次接书或刷新），同改之前。
+ */
+export const LANDING_RETRY_DELAYS = [1_000, 2_000, 4_000, 8_000] as const;
+
 const copyTensed = <T extends Tensed>(card: T): T => {
   const copy: T = { ...card, snapshots: { ...card.snapshots } };
   // 卡上的字段值（C2）是两层的对象，同快照一个理由：浅拷一层，本地编辑会改到「已确认」那一份。
@@ -4320,6 +4328,7 @@ function SessionState({
   /** 正在接的那一次（`landRemoteWork`），一次接完再接下一次；`unlessRemoved` 碰上 404 时等它。没有在接的是 `null`。 */
   const landingRef = useRef<Promise<void> | null>(null);
   const landingChainRef = useRef<Promise<unknown>>(Promise.resolve());
+  const landingRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 上一次「全落定」那一刻各章被动过几次（`settleWrites`）。 */
   const settledMarksRef = useRef<{ text: Record<string, number>; outline: Record<string, number> }>({ text: {}, outline: {} });
   /** 见 `Session.frozenChapters`。读它的判断走 ref（同一 tick 里可能刚冻上）。 */
@@ -5217,8 +5226,16 @@ function SessionState({
    */
   const [catchingUp, setCatchingUp] = useState(false);
   const catchingUpRef = useRef(false);
+  /**
+   * 写入链这一场里见过的最大 revision（每一笔存上了后端回的那一个，BASECHECK F3）。接书读回来的那一份 revision 比它小，就是在这几笔落库之前读的：
+   * 换上去会把这几格的已确认值、连同屏幕上那一份翻回旧的（`landRemoteWork`）。整本重读（还原、导入）会让 revision 往回走，那时跟着读回来的那一份重置。
+   */
+  const writtenRevisionRef = useRef(0);
   const queue = useWriteQueue({
-    onRevision: setRevision,
+    onRevision: (next) => {
+      writtenRevisionRef.current = Math.max(writtenRevisionRef.current, next);
+      setRevision(next);
+    },
     onStatus: setSaveStatus,
     onFailure: (message, retryable) => {
       setWriteError(message);
@@ -9801,6 +9818,8 @@ function SessionState({
     const next = { ...withMockedPanels(result.work), cardCategories: result.work.cardCategories };
     setWorkState(next);
     setRevision(next.revision);
+    // 换了一整本：revision 可能往回走（还原、导入），写入链见过的那个数跟着这一本重来（F3）。
+    writtenRevisionRef.current = next.revision;
 
     /**
      * 本地状态整份换成新包的样子。
@@ -10069,13 +10088,32 @@ function SessionState({
    * 读不回来就什么都不动，交回 `false`（书在后端已经写了：清单那一侧照旧重读，屏幕上要等下一次接书或刷新）。一次接完再接下一次：两次读回来的先后
    * 要是反了，后接的那一份比先接的旧，三方合并会把新写的那几格翻回去。
    */
-  const landRemoteWork = (by: RemoteBy, since: EditMarks = editMarks()): Promise<boolean> => {
+  const landRemoteWork = (by: RemoteBy, since: EditMarks = editMarks(), retry = 0): Promise<boolean> => {
+    if (landingRetryRef.current !== null) {
+      clearTimeout(landingRetryRef.current);
+      landingRetryRef.current = null;
+    }
     const run = landingChainRef.current.then(async () => {
-      const result = await fetchWork();
-      if (!result.ok) return false;
-      landRemote(result.work, by, since);
-      return true;
+      /*
+        读回来的那一份比写入链已经见过的旧（BASECHECK F3）：这一份是在某一笔落库之前读的，那一笔的回包又先到、提交那一步先跑了；换上去会把那一格的
+        已确认值翻回旧的（作者下一笔保存就弹「内容已过时」），屏幕上那一格也跟着三方合并翻回旧的（作者没动过那一格，就换成「后端那一份」）。
+        马上再读，最多 3 次；还旧（作者一直在打字、每一份大书读回来之前都被一笔写插了队）就当这一次没读回来，交给 `landRemoteLater` 隔一会儿再接。
+      */
+      for (let attempt = 0; attempt < LANDING_READS; attempt += 1) {
+        const result = await fetchWork();
+        if (!result.ok) return false;
+        if (result.work.revision < writtenRevisionRef.current) continue;
+        landRemote(result.work, by, since);
+        return true;
+      }
+      return false;
     });
+    void run.then(
+      (landed) => {
+        if (!landed) landRemoteLater(by, since, retry);
+      },
+      () => landRemoteLater(by, since, retry),
+    );
     landingChainRef.current = run.catch(() => false);
     const settled = run.then(
       () => undefined,
@@ -10091,6 +10129,22 @@ function SessionState({
   /** 给只挂载时取一次的那几只手（`decideForAuto`，`useCallback` 的依赖是空的）：叫到的那一刻取最新那一次渲染的。 */
   const landRemoteWorkRef = useRef(landRemoteWork);
   landRemoteWorkRef.current = landRemoteWork;
+
+  /** 没接上，隔一会儿再接（F5，`LANDING_RETRY_DELAYS`）；只留最近那一次。中间又有一次接书（采纳、撤回、AI 那一路）就作废，由它接。 */
+  const landRemoteLater = (by: RemoteBy, since: EditMarks, retry: number) => {
+    if (retry >= LANDING_RETRY_DELAYS.length) return;
+    if (landingRetryRef.current !== null) clearTimeout(landingRetryRef.current);
+    landingRetryRef.current = setTimeout(() => {
+      landingRetryRef.current = null;
+      void landRemoteWorkRef.current(by, since, retry + 1);
+    }, LANDING_RETRY_DELAYS[retry]);
+  };
+  useEffect(
+    () => () => {
+      if (landingRetryRef.current !== null) clearTimeout(landingRetryRef.current);
+    },
+    [],
+  );
 
   /** 一片的已确认值换成读回来的那一份，交回换之前那一份（三方合并的「包里原来」）。 */
   const swapConfirmed = <T,>(slot: Slot<T>, remote: T): T => {

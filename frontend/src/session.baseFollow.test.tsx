@@ -209,3 +209,58 @@ describe("F2：删章（等 delete-impact 回来那一会儿）里打的字，�
     });
   });
 });
+
+describe("F3：接书读回来的那一份比写入链还旧（读在一笔落库之前、回包在它后面到），不许换上去", () => {
+  it("刚存上的章纲：读回来的那一份 revision 比写入链见过的小，就再读一次；屏幕上不翻回旧的", async () => {
+    const typed = "作者刚存上的章纲。";
+    const stale: Work = { ...work, revision: 40 };
+    const fresh: Work = { ...work, revision: 51, chapters: work.chapters.map((one) => (one.id === "c2" ? { ...one, outline: typed } : one)) };
+    let reads = 0;
+    backend((url, method) => {
+      if (method === "PUT" && url === "/api/chapters/c2/outline") return { status: 200, body: { revision: 50 } };
+      if (method === "GET" && url === "/api/work") {
+        reads += 1;
+        return { status: 200, body: reads === 1 ? stale : fresh };
+      }
+      return undefined;
+    });
+    const session = live(work);
+    act(() => {
+      session().setOutlineText("chapter", "c2", typed);
+      session().flushAllWrites();
+    });
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(await land(session)).toBe(true);
+    expect(chapterOutline(session, "c2")).toBe(typed);
+    expect(reads).toBe(2);
+    expect(session().planWork.revision).toBe(51);
+  });
+
+  it("连读 3 次都还旧：这一次不接（屏幕、已确认值都不动），过一会儿再接一次", async () => {
+    const typed = "作者刚存上的章纲。";
+    const stale: Work = { ...work, revision: 40 };
+    const fresh: Work = { ...work, revision: 51, chapters: work.chapters.map((one) => (one.id === "c2" ? { ...one, outline: typed } : one)) };
+    let reads = 0;
+    backend((url, method) => {
+      if (method === "PUT" && url === "/api/chapters/c2/outline") return { status: 200, body: { revision: 50 } };
+      if (method === "GET" && url === "/api/work") {
+        reads += 1;
+        return { status: 200, body: reads <= 3 ? stale : fresh };
+      }
+      return undefined;
+    });
+    const session = live(work);
+    act(() => {
+      session().setOutlineText("chapter", "c2", typed);
+      session().flushAllWrites();
+    });
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(await land(session)).toBe(false);
+    expect(chapterOutline(session, "c2")).toBe(typed);
+    expect(reads).toBe(3);
+    // 隔 1 秒再接一次（`LANDING_RETRY_DELAYS[0]`）：这一次读回来的是新的那一份，接上。
+    await waitFor(() => expect(session().planWork.revision).toBe(51), { timeout: 3000 });
+    expect(reads).toBe(4);
+    expect(chapterOutline(session, "c2")).toBe(typed);
+  });
+});
