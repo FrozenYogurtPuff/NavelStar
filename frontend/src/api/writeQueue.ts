@@ -122,8 +122,6 @@ export type WriteQueueHandlers = {
    * 不接的话这几格的已确认值一直是写之前那一份，作者下一笔保存就弹「内容已过时」。不给 = 不管（同改之前）。
    */
   onMaybeWritten?: (failure: WriteFailure) => void;
-  /** 扣着等作者选的那几格变了（多了一格、作者在那一格又打了字、选完了一格，BASECHECK）。给横条和原地那一行画。 */
-  onConflicts?: (conflicts: Conflict[]) => void;
 };
 
 /** 回不回滚都说「没存上」、可后端多半已经写了的那几种失败（见 `WriteQueueHandlers.onMaybeWritten`）。 */

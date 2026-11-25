@@ -5248,8 +5248,6 @@ function SessionState({
     onMaybeWritten: () => {
       void landRemoteWorkRef.current("author");
     },
-    // 扣着等作者选的那几格（BASECHECK）：横条、原地那一行照它画。
-    onConflicts: setConflicts,
   });
 
   /**
