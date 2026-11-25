@@ -1,5 +1,5 @@
 import { act, render, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { work } from "./fixture";
 import { isUlid } from "./ids";
 import { SessionProvider, useSession, type Session } from "./session";
@@ -1066,6 +1066,16 @@ describe("时间轴 · 还原之后紧接一次写入失败", () => {
   });
 
   it("读不回来就什么都不动，压在防抖里的那一笔照旧会发出去", async () => {
+    /*
+      「压在防抖里」这个前提要是真的，不能靠墙钟赌：~~真计时器下八轮微任务够不到 `WRITE_DELAY` 的 300ms~~——整门槛满负载（11-26 dc66af5 第三轮 verify，
+      十个 worker、tests 合计 2212s）时一轮事件循环能被卡过 300ms，合并器到点先把那一笔发了，第一句前提就红（红在调 `reloadWork` 之前，跟读不回来那一段
+      无关）。只把 setTimeout / clearTimeout 换成假的：防抖不到点就不发；`flush` 走 `flushMaterialWrites`、当场发，不经计时器；读回来那一下（桩，不用计时器）
+      和读不回来以后排的那一次接书（F5，`landRemoteLater` 隔 1 秒）照旧——后者挂在假计时器上不会自己跑，这一条也不等它。
+    */
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const calls = stubPackage({ reload: () => ({ nope: true }) });
     const session = open();
     act(() => session().updateTimeNode("t3", { title: "还原前改的" }));
