@@ -174,7 +174,7 @@ export function ProposalBar() {
           <span className="shrink-0">提议 {rows.length} 条</span>
           {pending > 0 && (
             <>
-              <span aria-hidden="true" className="text-(color:--c-c4bab0)">·</span>
+              <span aria-hidden="true" className="text-(color:--c-8d8277)">·</span>
               <span data-proposal-pending="" className="shrink-0 font-medium text-(color:--c-8b5716)">
                 {pending} 条待处理
               </span>
@@ -182,7 +182,7 @@ export function ProposalBar() {
           )}
           {latest !== null && (
             <>
-              <span aria-hidden="true" className="text-(color:--c-c4bab0)">·</span>
+              <span aria-hidden="true" className="text-(color:--c-8d8277)">·</span>
               <span
                 data-proposal-latest=""
                 // 截短了的那一截悬停看得到全句。
@@ -411,7 +411,7 @@ function OverviewRow({
       <span className="min-w-0 flex-1 text-[12px] leading-5">
         <span className="flex min-w-0 items-baseline gap-1.5">
           {row.face?.name !== undefined && row.face.name !== null && <span className="shrink-0 font-medium text-(color:--c-3f3934)">{row.face.name}</span>}
-          <span className="min-w-0 truncate text-[11px] text-(color:--c-a0958a)">
+          <span className="min-w-0 truncate text-[11px] text-(color:--c-8d8277)">
             {title}
             {row.versions > 1 && ` · ${row.versions} 版`}
           </span>
@@ -422,6 +422,7 @@ function OverviewRow({
         role="img"
         aria-label={STATUS_WORD[row.status]}
         title={STATUS_WORD[row.status]}
+        data-status-ink=""
         className="flex h-4 w-4 shrink-0 items-center justify-center text-[11px]"
         style={{ color: statusInk(row.status) }}
       >
@@ -487,7 +488,7 @@ function RowActions({ itemId, status, title, onPreview }: { itemId: string; stat
   const word = STATUS_WORD[status];
   const undo = deck?.undo ?? null;
   return (
-    <span data-proposal-actions="" className="flex shrink-0 items-center gap-1 text-[11px] leading-4 text-(color:--c-a0958a)">
+    <span data-proposal-actions="" className="flex shrink-0 items-center gap-1 text-[11px] leading-4 text-(color:--c-8d8277)">
       <span data-proposal-done={status}>{word}</span>
       {undo !== null && (status === "adopted" || status === "rejected") && (
         <>

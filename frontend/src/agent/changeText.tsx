@@ -55,7 +55,7 @@ const PARAGRAPH = "whitespace-pre-wrap break-words font-serif text-[15px] leadin
  * 已处理那张卡压暗时的字色（作者 2026-09-23：「可以颜色是dim的或者是灰色的表示已经应用或拒绝」）。字样一格不变，
  * 只把字降到灰；红绿走 `markClass` 的淡那一档（和 live 胶囊「已应用」淡画同一组色值）。
  */
-const PARAGRAPH_FAINT = "whitespace-pre-wrap break-words font-serif text-[15px] leading-7 text-(color:--c-9a938c)";
+const PARAGRAPH_FAINT = "whitespace-pre-wrap break-words font-serif text-[15px] leading-7 text-(color:--c-8d8277)";
 /** 读不出行高时按这个算：`leading-7` 就是 28px。 */
 const FALLBACK_LINE_HEIGHT = 28;
 const FADE = "linear-gradient(to bottom, black 55%, transparent)";
@@ -366,7 +366,7 @@ export function TextChange({
                 aria-pressed={layout === one}
                 onClick={stop(() => choose(one))}
                 className={
-                  layout === one ? "font-medium text-(color:--c-5c4a33)" : "text-(color:--c-b3a89c) transition hover:text-(color:--c-75695f)"
+                  layout === one ? "font-medium text-(color:--c-5c4a33)" : "text-(color:--c-8d8277) transition hover:text-(color:--c-75695f)"
                 }
               >
                 {one === "inline" ? "逐字" : "对照"}

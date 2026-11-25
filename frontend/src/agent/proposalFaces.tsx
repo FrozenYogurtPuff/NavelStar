@@ -148,7 +148,7 @@ export function FieldRows({
       {Object.entries(after).map(([key, field]) => (
         <div key={key} className="flex flex-wrap items-baseline gap-x-2 text-[14px] leading-7">
           <dt className="text-[12px] text-(color:--c-8b8177)">{field.label}</dt>
-          <dd className={`whitespace-pre-wrap break-words font-serif ${faint ? "text-(color:--c-9a938c)" : "text-(color:--c-5a5149)"}`}>
+          <dd className={`whitespace-pre-wrap break-words font-serif ${faint ? "text-(color:--c-8d8277)" : "text-(color:--c-5a5149)"}`}>
             {/*
               **新添的那一行只摆新值，不摆「（无）→」**（作者 2026-09-20：「新增的内容
               不需要~(无)~，看着很丑。所有修改应该都可以写成 diff 形式，会更好看一点。」）。
@@ -257,10 +257,10 @@ function StructureColumn({
             className={`flex min-w-0 flex-wrap items-baseline gap-x-1.5 rounded px-1.5 text-[14px] leading-7 ${
               line.changed
                 ? faint
-                  ? "bg-(color:--c-f3ecdf)/40 text-(color:--c-9a938c)"
+                  ? "bg-(color:--c-f3ecdf)/40 text-(color:--c-8d8277)"
                   : "bg-(color:--c-f3ecdf) text-(color:--c-4a4038)"
                 : faint
-                  ? "text-(color:--c-9a938c)"
+                  ? "text-(color:--c-8d8277)"
                   : "text-(color:--c-5a5149)"
             }`}
           >
@@ -368,7 +368,7 @@ export function Faces({
 }) {
   if (view.of === "text" && markdown.has(TEXT_FACE) && bothMarkdown(view.before, view.after)) {
     return (
-      <div data-md-card-diff="" className={`font-serif text-[15px] leading-7 ${faint ? "text-(color:--c-9a938c)" : "text-(color:--c-5a5149)"}`}>
+      <div data-md-card-diff="" className={`font-serif text-[15px] leading-7 ${faint ? "text-(color:--c-8d8277)" : "text-(color:--c-5a5149)"}`}>
         <FoldText measureKey={view.after} className="leading-7">
           <MarkdownBlockDiff before={view.before} after={view.after} faint={faint} />
         </FoldText>
@@ -435,7 +435,7 @@ export function CardFaces({
   const detail = view.detail;
   if (detail.of === "text") {
     return (
-      <p className={`whitespace-pre-wrap break-words font-serif text-[15px] leading-7 ${faint ? "text-(color:--c-9a938c)" : "text-(color:--c-5a5149)"}`}>
+      <p className={`whitespace-pre-wrap break-words font-serif text-[15px] leading-7 ${faint ? "text-(color:--c-8d8277)" : "text-(color:--c-5a5149)"}`}>
         {detail.proposed}
       </p>
     );
@@ -483,7 +483,7 @@ export function CardPeek({ view, faint = false }: { view: CardView; faint?: bool
   return (
     <p
       data-card-peek=""
-      className={`line-clamp-2 whitespace-pre-wrap break-words font-serif text-[14px] leading-6 ${faint ? "text-(color:--c-9a938c)" : "text-(color:--c-5a5149)"}`}
+      className={`line-clamp-2 whitespace-pre-wrap break-words font-serif text-[14px] leading-6 ${faint ? "text-(color:--c-8d8277)" : "text-(color:--c-5a5149)"}`}
     >
       {text === null ? peekOf(view, faint, side) : textPeek}
     </p>
@@ -508,7 +508,7 @@ function peekOf(view: CardView, faint: boolean, side: "after" | "before") {
       // 窗口同样对准第一处改动（fe-peek）：开头那一截没改的收成「…」，从改动所在那一句起；中间几截照摆。
       return foldPeekLead(parts).map((part, index) =>
         part.kind === "folded" ? (
-          <span key={index} className="text-(color:--c-b3a99e)">
+          <span key={index} className="text-(color:--c-8d8277)">
             …
           </span>
         ) : (
@@ -528,7 +528,7 @@ function peekOf(view: CardView, faint: boolean, side: "after" | "before") {
         : [lead, ...(kept !== undefined && kept.kind === "same" ? [kept] : []), ...foldUnchanged(parts.slice(1))];
     return pieces.map((part, index) =>
       part.kind === "folded" ? (
-        <span key={index} className="text-(color:--c-b3a99e)">
+        <span key={index} className="text-(color:--c-8d8277)">
           …
         </span>
       ) : part.kind === "same" ? (
@@ -558,7 +558,7 @@ function peekOf(view: CardView, faint: boolean, side: "after" | "before") {
  * K、M 为 0 时那一行不写。名字一律是查得到的那个（卡删了以后照提议那一刻记下的），**不印任何 id**（作者 10-15）。数据见 `conceptRemoveFace`。
  */
 function ConceptRemoveRows({ face, faint }: { face: ConceptRemoveFace; faint: boolean }) {
-  const ink = faint ? "text-(color:--c-9a938c)" : "text-(color:--c-5a5149)";
+  const ink = faint ? "text-(color:--c-8d8277)" : "text-(color:--c-5a5149)";
   return (
     <div data-concept-remove-face="" className="space-y-1.5">
       <dl className="flex flex-wrap items-baseline gap-x-2 text-[14px] leading-7">
@@ -611,7 +611,7 @@ function conceptRemovePeek(face: ConceptRemoveFace, faint: boolean) {
       {face.relations.length > 0 && (
         // 同 `ConceptRemoveRows`：连带删掉的那几张整块是旧版那一侧，前面那个「·」跟着它走。
         <span className={DIFF_SIDE.before}>
-          <span className="text-(color:--c-b3a99e)"> · </span>
+          <span className="text-(color:--c-8d8277)"> · </span>
           <span data-cascade-relations="">
             {CASCADE_RELATIONS(face.relations.length)}
             {face.proposedRelations !== undefined && <span data-cascade-was="">{CASCADE_WAS(face.proposedRelations)}</span>}：
@@ -621,7 +621,7 @@ function conceptRemovePeek(face: ConceptRemoveFace, faint: boolean) {
       )}
       {face.mentions > 0 && (
         <>
-          <span className="text-(color:--c-b3a99e)"> · </span>
+          <span className="text-(color:--c-8d8277)"> · </span>
           <span data-mentions="">{MENTIONS_LEFT(face.mentions)}</span>
         </>
       )}
@@ -639,7 +639,7 @@ function conceptRemovePeek(face: ConceptRemoveFace, faint: boolean) {
  * 不印任何 id。数据见 `timeRemoveFace`。
  */
 function TimeRemoveRows({ face, faint }: { face: TimeRemoveFace; faint: boolean }) {
-  const ink = faint ? "text-(color:--c-9a938c)" : "text-(color:--c-5a5149)";
+  const ink = faint ? "text-(color:--c-8d8277)" : "text-(color:--c-5a5149)";
   return (
     <div data-time-remove-face={face.kind} className="space-y-1.5">
       <dl className="flex flex-wrap items-baseline gap-x-2 text-[14px] leading-7">
@@ -680,13 +680,13 @@ function timeRemovePeek(face: TimeRemoveFace, faint: boolean) {
       <span className={DIFF_SIDE.after}> {REMOVED}</span>
       {face.members !== null && (
         <span className={DIFF_SIDE.before}>
-          <span className="text-(color:--c-b3a99e)"> · </span>
+          <span className="text-(color:--c-8d8277)"> · </span>
           <span data-time-members="">{face.members}</span>
         </span>
       )}
       {face.effects.map((effect) => (
         <span key={effect.key}>
-          <span className="text-(color:--c-b3a99e)"> · </span>
+          <span className="text-(color:--c-8d8277)"> · </span>
           <span data-time-effect={effect.key}>{effect.text}</span>
         </span>
       ))}
@@ -705,7 +705,7 @@ function ExistenceRows({ ends, faint }: { ends: readonly ExistenceEnd[]; faint: 
       {ends.map((end) => (
         <div key={end.side} data-existence-end={end.side} className="flex flex-wrap items-baseline gap-x-2 text-[14px] leading-7">
           <dt className="text-[12px] text-(color:--c-8b8177)">{end.label}</dt>
-          <dd className={`break-words font-serif ${faint ? "text-(color:--c-9a938c)" : "text-(color:--c-5a5149)"}`}>
+          <dd className={`break-words font-serif ${faint ? "text-(color:--c-8d8277)" : "text-(color:--c-5a5149)"}`}>
             {!end.changed ? (
               <>
                 {end.after}
@@ -731,7 +731,7 @@ function ExistenceRows({ ends, faint }: { ends: readonly ExistenceEnd[]; faint: 
 function existencePeek(ends: readonly ExistenceEnd[], faint: boolean) {
   return ends.map((end, index) => (
     <span key={end.side}>
-      {index > 0 && <span className="text-(color:--c-b3a99e)"> · </span>}
+      {index > 0 && <span className="text-(color:--c-8d8277)"> · </span>}
       <span className="text-[12px] text-(color:--c-8b8177)">{end.label}：</span>
       {end.changed && end.before !== "" && <span className={markClass("removed", faint)}>{end.before}</span>}
       {end.changed && end.before !== "" && " "}
@@ -754,7 +754,7 @@ function fieldsPeek(before: Fields | null, after: Fields, faint: boolean) {
     const changed = before !== null && before[key] !== undefined && old !== field.value;
     return (
       <span key={key}>
-        {index > 0 && <span className="text-(color:--c-b3a99e)"> · </span>}
+        {index > 0 && <span className="text-(color:--c-8d8277)"> · </span>}
         <span className="text-[12px] text-(color:--c-8b8177)">{field.label}：</span>
         {changed && <span className={markClass("removed", faint)}>{fieldValue(key, old ?? null)}</span>}
         {changed && " "}

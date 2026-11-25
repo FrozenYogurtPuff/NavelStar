@@ -167,7 +167,7 @@ function WhereText({ where, jump }: { where: HandoffWhere; jump: ReturnType<type
         )}
       </span>
       {where.opening !== null && (
-        <span data-handoff-opening="" className="mt-0.5 block text-[11px] leading-4 text-(color:--c-a0958a)">
+        <span data-handoff-opening="" className="mt-0.5 block text-[11px] leading-4 text-(color:--c-978c82)">
           {where.opening}
         </span>
       )}

@@ -22,6 +22,8 @@ export type TextSample = {
   loose: boolean;
   /** 底下有一层铺了图（背景图、渐变）：只按颜色算的。 */
   image: boolean;
+  /** 这一条量的是一个 SVG 小图标（`svg: true` 才有），不是字。 */
+  svg?: true;
 };
 
 /**
@@ -29,10 +31,17 @@ export type TextSample = {
  * `only`：只量落在它里面的（CSS 选择器），比如 AI 提议新设定卡的预览只量那张卡（`[data-proposed-card]`；协作栏那一轮的淡字是 CONTRAST3 的事）。
  * `placeholders`：空着的输入框的占位字也量（`::placeholder` 的颜色，压在输入框里左边那一点上；键是那个输入框的键加 `::placeholder`）。不给就不量——九页上
  * 别的占位字还没过一遍（CONTRAST3），守卫这一次只在空书引导页那一块用它。
+ * `svg`：SVG 画的小图标也量（单子 CONTRAST3：只量字的时候，历史行的小三角这种画出来的记号量不到）。每个最外层的 `<svg>`、宽高都不过 `SVG_ICON_MAX`
+ * 的算一个记号：取它里面每一笔实际算出来的 `stroke` / `fill`（`currentColor` 算出来就是字色；带上这一笔和它上面几层的透明度、`stroke-opacity` /
+ * `fill-opacity`），叠在图标中心那一点背后的底上，取最显眼的那一笔（有的图标拿一块底色的形状垫在下面），按单个记号 3:1。比它大的（时序图、连线那种图）
+ * 不是记号，不量。键是那个 `<svg>` 的键，字写成「svg:」加它的 `aria-label` / `title` / 头一个 `data-*`。
  * 都不给就和原来一样。
  */
-export async function sampleText(page: Page, options: { skip?: string; only?: string; placeholders?: boolean } = {}): Promise<TextSample[]> {
-  return page.evaluate(([skip, only, withPlaceholders]) => {
+export async function sampleText(
+  page: Page,
+  options: { skip?: string; only?: string; placeholders?: boolean; svg?: boolean } = {},
+): Promise<TextSample[]> {
+  return page.evaluate(([skip, only, withPlaceholders, withSvg, svgMax]) => {
     const parse = (value: string): [number, number, number, number] | null => {
       const m = /rgba?\(([^)]+)\)/.exec(value);
       if (m !== null) {
@@ -105,9 +114,36 @@ export async function sampleText(page: Page, options: { skip?: string; only?: st
       ratio: number;
       loose: boolean;
       image: boolean;
+      svg?: true;
     }[] = [];
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    // 那一点从上往下叠着的每一层，按真实叠放合成出底色（半透明的一层层往下叠，叠到不透明的那一层为止）；哪一层铺了图记 `image`。
+    const backdrop = (stack: Element[]): { bg: number[]; image: boolean } => {
+      const layers: [number, number, number, number][] = [];
+      let image = false;
+      for (const layer of stack) {
+        const ls = getComputedStyle(layer);
+        if (ls.backgroundImage !== "none") image = true;
+        const c = parse(ls.backgroundColor);
+        if (c === null || c[3] === 0) continue;
+        layers.push(c);
+        if (c[3] >= 0.999) break;
+      }
+      let bg: number[] = [255, 255, 255];
+      const opaque = layers.length > 0 && layers[layers.length - 1][3] >= 0.999;
+      if (!opaque) {
+        const root = parse(getComputedStyle(document.documentElement).backgroundColor);
+        const body = parse(getComputedStyle(document.body).backgroundColor);
+        bg = body !== null && body[3] > 0 ? body.slice(0, 3) : root !== null && root[3] > 0 ? root.slice(0, 3) : [255, 255, 255];
+      }
+      for (let i = layers.length - 1; i >= 0; i -= 1) {
+        const [r, g, b, a] = layers[i];
+        bg = [r * a + bg[0] * (1 - a), g * a + bg[1] * (1 - a), b * a + bg[2] * (1 - a)];
+      }
+      return { bg, image };
+    };
+    const SKIPPED = ":disabled, [aria-disabled='true'], [inert], [data-theme-swatch], label:has(input:disabled)";
     for (const el of document.body.querySelectorAll("*")) {
       if (el instanceof HTMLScriptElement || el instanceof HTMLStyleElement) continue;
       const textNode = [...el.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "");
@@ -117,7 +153,7 @@ export async function sampleText(page: Page, options: { skip?: string; only?: st
           : null;
       if (textNode === undefined && holder === null) continue;
       // 禁用的控件不量（WCAG 1.4.3 不管不能用的控件）。包着一颗禁用单选 / 勾选框的 label 也是那颗控件（模型档案「看」的时候锁着的那几种协议，CONTRAST2）。
-      if (el.closest(":disabled, [aria-disabled='true'], [inert], [data-theme-swatch], label:has(input:disabled)") !== null) continue;
+      if (el.closest(SKIPPED) !== null) continue;
       if (skip !== null && el.closest(skip) !== null) continue;
       if (only !== null && el.closest(only) === null) continue;
       const cs = getComputedStyle(el);
@@ -142,27 +178,7 @@ export async function sampleText(page: Page, options: { skip?: string; only?: st
       let opacity = 1;
       for (let node: Element | null = el; node !== null; node = node.parentElement) opacity *= Number(getComputedStyle(node).opacity);
       if (opacity < 0.5) continue;
-      const layers: [number, number, number, number][] = [];
-      let image = false;
-      for (const layer of stack) {
-        const ls = getComputedStyle(layer);
-        if (ls.backgroundImage !== "none") image = true;
-        const c = parse(ls.backgroundColor);
-        if (c === null || c[3] === 0) continue;
-        layers.push(c);
-        if (c[3] >= 0.999) break;
-      }
-      let bg: number[] = [255, 255, 255];
-      const opaque = layers.length > 0 && layers[layers.length - 1][3] >= 0.999;
-      if (!opaque) {
-        const root = parse(getComputedStyle(document.documentElement).backgroundColor);
-        const body = parse(getComputedStyle(document.body).backgroundColor);
-        bg = body !== null && body[3] > 0 ? body.slice(0, 3) : root !== null && root[3] > 0 ? root.slice(0, 3) : [255, 255, 255];
-      }
-      for (let i = layers.length - 1; i >= 0; i -= 1) {
-        const [r, g, b, a] = layers[i];
-        bg = [r * a + bg[0] * (1 - a), g * a + bg[1] * (1 - a), b * a + bg[2] * (1 - a)];
-      }
+      const { bg, image } = backdrop(stack);
       const fgc = parse(holder !== null ? getComputedStyle(el, "::placeholder").color : cs.color);
       if (fgc === null) continue;
       const fg = [fgc[0] * fgc[3] + bg[0] * (1 - fgc[3]), fgc[1] * fgc[3] + bg[1] * (1 - fgc[3]), fgc[2] * fgc[3] + bg[2] * (1 - fgc[3])];
@@ -180,9 +196,68 @@ export async function sampleText(page: Page, options: { skip?: string; only?: st
         image,
       });
     }
+    if (withSvg) {
+      for (const icon of document.body.querySelectorAll("svg")) {
+        if (icon.parentElement?.closest("svg") != null) continue;
+        if (icon.closest(SKIPPED) !== null) continue;
+        if (skip !== null && icon.closest(skip) !== null) continue;
+        if (only !== null && icon.closest(only) === null) continue;
+        const cs = getComputedStyle(icon);
+        if (cs.visibility !== "visible" || cs.display === "none") continue;
+        const box = icon.getBoundingClientRect();
+        if (box.width <= 1 || box.height <= 1 || box.width > svgMax || box.height > svgMax) continue;
+        const x = box.left + box.width / 2;
+        const y = box.top + box.height / 2;
+        if (x < 0 || y < 0 || x >= vw || y >= vh) continue;
+        // 同字那一支：那一点最上面得是它自己、它里面的，或者包着它的（图标常带 pointer-events: none，点到的是外面那颗按钮）。
+        const stack = document.elementsFromPoint(x, y);
+        if (stack.length === 0 || !(stack[0] === icon || icon.contains(stack[0]) || stack[0].contains(icon))) continue;
+        let opacity = 1;
+        for (let node: Element | null = icon; node !== null; node = node.parentElement) opacity *= Number(getComputedStyle(node).opacity);
+        if (opacity < 0.5) continue;
+        const { bg, image } = backdrop(stack);
+        let best: { fg: number[]; ratio: number } | null = null;
+        let painted = false;
+        for (const shape of icon.querySelectorAll("path, line, polyline, polygon, circle, ellipse, rect")) {
+          const ss = getComputedStyle(shape);
+          if (ss.display === "none" || ss.visibility !== "visible") continue;
+          let own = 1;
+          for (let node: Element | null = shape; node !== null && node !== icon; node = node.parentElement) own *= Number(getComputedStyle(node).opacity);
+          const paints: [string, number][] = [];
+          if (ss.stroke !== "none" && parseFloat(ss.strokeWidth) > 0) paints.push([ss.stroke, Number(ss.strokeOpacity)]);
+          if (ss.fill !== "none") paints.push([ss.fill, Number(ss.fillOpacity)]);
+          for (const [value, alpha] of paints) {
+            const c = parse(value);
+            if (c === null) continue;
+            const a = c[3] * alpha * own;
+            if (a <= 0) continue;
+            painted = true;
+            const fg = [c[0] * a + bg[0] * (1 - a), c[1] * a + bg[1] * (1 - a), c[2] * a + bg[2] * (1 - a)];
+            const ratio = ratioOf(fg, bg);
+            if (best === null || ratio > best.ratio) best = { fg, ratio };
+          }
+        }
+        if (!painted || best === null) continue;
+        const mark = [...icon.attributes].find((one) => one.name.startsWith("data-"));
+        const label = icon.getAttribute("aria-label") ?? icon.querySelector("title")?.textContent ?? (mark === undefined ? "" : `${mark.name}=${mark.value}`);
+        out.push({
+          key: keyOf(icon),
+          text: `svg:${label}`.slice(0, 30),
+          fg: best.fg.map(Math.round) as [number, number, number],
+          bg: bg.map(Math.round) as [number, number, number],
+          ratio: Math.round(best.ratio * 100) / 100,
+          loose: true,
+          image,
+          svg: true,
+        });
+      }
+    }
     return out;
-  }, [options.skip ?? null, options.only ?? null, options.placeholders === true] as const);
+  }, [options.skip ?? null, options.only ?? null, options.placeholders === true, options.svg === true, SVG_ICON_MAX] as const);
 }
+
+/** 量 SVG 图标时多大以内算一个记号（宽高都不过它，CSS 像素）。九页上的图标 10–20，时序图、连线那种图比它大得多。 */
+export const SVG_ICON_MAX = 32;
 
 /** 这一个元素要够多少：大字 / 记号 3；默认主题里同一个元素本来就没到 4.5 的（提示字）3；其余 4.5。 */
 export function thresholdOf(sample: TextSample, baseline?: Map<string, TextSample>): number {

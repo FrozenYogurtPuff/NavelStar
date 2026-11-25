@@ -1,7 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { expect, test as base, type Page } from "@playwright/test";
-import { sampleText, type TextSample } from "./lib/contrast";
+import { sampleText } from "./lib/contrast";
+import { EXEMPT, failuresOn, report, revealAndMeasure, type Failure, type Seen } from "./lib/contrastGuard";
 import { card, openRound } from "./lib/landing";
 import { clickRailPage, openBookHistory, railItem, type RailPage } from "./lib/nav";
 import { proposeToolRounds, startSampleWorld, startWorld, type World } from "./lib/world";
@@ -12,10 +13,11 @@ import { proposeToolRounds, startSampleWorld, startWorld, type World } from "./l
   ~~默认主题自己 315 处不到 3:1（最左栏分类名 2.35、协作栏上下文那一行的分隔点 1.47、各页章号 / 计数 / 「＋」…）~~——CONTRAST 把写字那一处的颜色换成调色板里
   同一条梯子上的深一档（纸面上 978c82、窗口 / 面板上 8d8277），调色板本身的值一格没动。
   这里只量默认主题：别的 13 套是从默认算出来的，前后按同一个元素比在 worker-out/default-contrast 的探针里（不进门槛，太慢）。
-  不量的：「字正文排版」预览里前后两段示意文字（`[data-text-preview]`，aria-hidden、故意画淡，看的是段距）。
+  不量的那几格点名在 `lib/contrastGuard.ts` 的 `EXEMPT`（「字正文排版」预览的示意文字、状态墨点、正文里节拍的标签），为什么也写在那里。
   后面三条（单子 CONTRAST2）量九页上平时看不到的几种状态：空书引导页（连占位字）；全书历史和最近的版本比、单项历史（没选、加载中、有版本、没进过版本的新卡）、
-  故事线拖到半路的影子、AI 提议新设定卡的预览（只量那张卡，协作栏那一轮是 CONTRAST3 的事）；设置里人设加载中 / 新建人设、技能读着 / 展开、写作守则适用范围、
-  外观自定义、模型新建档案 / 存好一档、书架上的设置框。
+  故事线拖到半路的影子、AI 提议新设定卡的预览；设置里人设加载中 / 新建人设、技能读着 / 展开、写作守则适用范围、外观自定义、模型新建档案 / 存好一档、书架上的设置框。
+  单子 CONTRAST3：SVG 画的小图标也量（`svg: true`，按单个记号 3:1；每一条写「至少量到 N 个」防空对空）；平时透明、指到那一行才显的删除「×」指过去量（最后一条）；
+  协作栏那一轮的几种状态在 `default-contrast-collab.spec.ts`（假模型，单独一个文件好和别的文件并行跑）。
 */
 function worldTest(start: () => Promise<World>) {
   return base.extend<{ world: World }>({
@@ -39,30 +41,6 @@ emptyTest.use({ viewport: { width: 1440, height: 900 } });
 
 const PAGES: RailPage[] = ["故事线", "大纲", "时间轴", "时序图", "设定卡", "参考资料"];
 
-type Failure = { where: string; text: string; ratio: number; fg: number[]; bg: number[] };
-
-async function failuresOn(
-  page: Page,
-  where: string,
-  options: { only?: string; placeholders?: boolean; keepPointer?: boolean; skipAlso?: string } = {},
-): Promise<Failure[]> {
-  // 鼠标挪开、焦点放掉：量的是平时的样子，不是悬停 / 聚焦那一下（拖到半路那一下不挪：一挪就放下了）。
-  if (options.keepPointer !== true) {
-    await page.mouse.move(1436, 450);
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
-  }
-  // 等颜色过渡跑完再量：按钮刚从「不能点」变成能点（`transition` 带着颜色），切过来马上量会量到半路的颜色——设置 · 作品文件夹的「保存」红过一次
-  // （浅字压在禁用那一格灰底上 1.6）。只等 CSS 过渡，不等转圈那种一直转的动画。
-  await page.waitForTimeout(300);
-  await page.evaluate(() => Promise.all(document.getAnimations().filter((one) => one instanceof CSSTransition).map((one) => one.finished.catch(() => undefined))));
-  const skip = options.skipAlso === undefined ? "[data-text-preview]" : `[data-text-preview], ${options.skipAlso}`;
-  const samples: TextSample[] = await sampleText(page, { skip, only: options.only, placeholders: options.placeholders });
-  expect(samples.length, `${where} 一个带字的元素都没量到`).toBeGreaterThan(0);
-  return samples
-    .filter((one) => !one.image && one.ratio < 3 - 0.005)
-    .map((one) => ({ where, text: one.text, ratio: one.ratio, fg: one.fg, bg: one.bg }));
-}
-
 test("默认主题：九页 + 设置每一类 + 书架，字和记号对背后的底都到 3:1", async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto("/");
@@ -71,14 +49,15 @@ test("默认主题：九页 + 设置每一类 + 书架，字和记号对背后�
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "default");
 
-  const failures: Failure[] = [...(await failuresOn(page, "正文"))];
+  const seen: Seen = { svg: 0 };
+  const failures: Failure[] = [...(await failuresOn(page, "正文", { seen }))];
   for (const label of PAGES) {
     await railItem(page, label).click();
     await expect(railItem(page, label)).toHaveAttribute("aria-current", "page");
-    failures.push(...(await failuresOn(page, label)));
+    failures.push(...(await failuresOn(page, label, { seen })));
   }
   await openBookHistory(page);
-  failures.push(...(await failuresOn(page, "历史")));
+  failures.push(...(await failuresOn(page, "历史", { seen })));
 
   await clickRailPage(page, "设置");
   const nav = page.getByRole("navigation", { name: "设置分类" });
@@ -88,17 +67,17 @@ test("默认主题：九页 + 设置每一类 + 书架，字和记号对背后�
   for (const [index, label] of labels.entries()) {
     await nav.getByRole("button").nth(index).click();
     await expect(nav.getByRole("button").nth(index)).toHaveAttribute("aria-current", "page");
-    failures.push(...(await failuresOn(page, `设置 · ${label}`)));
+    failures.push(...(await failuresOn(page, `设置 · ${label}`, { seen })));
   }
 
   await page.getByRole("button", { name: "回到书架", exact: true }).click();
   await expect(page.getByRole("heading", { name: "选择作品" })).toBeVisible();
-  failures.push(...(await failuresOn(page, "书架")));
+  failures.push(...(await failuresOn(page, "书架", { seen })));
 
-  expect(failures, failures.map((one) => `${one.where}「${one.text}」${one.ratio} fg ${one.fg} bg ${one.bg}`).join("\n")).toEqual([]);
+  // SVG 那一支在量（CONTRAST3 探针在这几页上量到 549 个）：没了这个数就是 0。
+  expect(seen.svg, "九页 + 设置 + 书架上一个 SVG 图标都没量到几个").toBeGreaterThanOrEqual(400);
+  expect(failures, report(failures)).toEqual([]);
 });
-
-const report = (failures: Failure[]) => failures.map((one) => `${one.where}「${one.text}」${one.ratio} fg ${one.fg} bg ${one.bg}`).join("\n");
 
 /** 直接打后端（同 e2e history-filter-item）：存一版、改字、建卡。 */
 async function call(world: World, method: string, route: string, body?: unknown): Promise<unknown> {
@@ -128,7 +107,7 @@ emptyTest("默认主题：空书引导页（三件事、「＋ 新建故事线�
   await expect(onboarding).toBeVisible();
   const failures = await failuresOn(page, "引导页");
   // 占位字只在这一块量（九页上别的占位字是 CONTRAST3 的事）。
-  const holders = await sampleText(page, { only: "[data-testid='empty-onboarding']", placeholders: true });
+  const holders = await sampleText(page, { only: "[data-testid='empty-onboarding']", placeholders: true, skip: EXEMPT });
   expect(holders.filter((one) => one.key.endsWith("::placeholder")).length, "引导页的占位字没量到").toBeGreaterThan(0);
   failures.push(...holders.filter((one) => one.ratio < 3 - 0.005).map((one) => ({ where: "引导页 · 占位字", text: one.text, ratio: one.ratio, fg: one.fg, bg: one.bg })));
   expect(failures, report(failures)).toEqual([]);
@@ -154,6 +133,9 @@ test("默认主题：全书历史比较、单项历史几种样子、故事线�
   for (let i = 0; i < Math.min(await rows.count(), 3); i += 1) await rows.nth(i).click();
   await expect(page.locator("[data-entry-diff]").first()).toBeVisible();
   const failures = await failuresOn(page, "全书历史 · 和最近的版本比");
+  // 历史行那颗折叠小三角是 SVG 画的（`ChangeSection.tsx`，改前 2.20）：只量字的时候量不到。上面那一遍量了它；这里另数一遍，SVG 那一支没了这一条红。
+  const carets = (await sampleText(page, { only: "[data-change-row] [data-caret]", skip: EXEMPT, svg: true })).filter((one) => one.svg === true);
+  expect(carets.length, "历史行的折叠小三角一个都没量到").toBeGreaterThan(0);
 
   await page.locator('[aria-label="全书或单项"]').getByText("单项", { exact: true }).click();
   await expect(page.locator("[data-item-none]")).toBeVisible();
@@ -187,14 +169,14 @@ test("默认主题：全书历史比较、单项历史几种样子、故事线�
     return found.length;
   });
   expect(ghosts, "拖动影子没出来").toBe(1);
-  // 光标停在哪一行，那一行指上去才出来的删除 × 就出来：那一类（指上去才出现的）是 CONTRAST3 的事，这里不量。
-  const ghostFailures = await failuresOn(page, "故事线 · 拖到半路", { keepPointer: true, skipAlso: "[data-outline-remove]" });
+  // 光标停在哪一行，那一行指上去才出来的删除 × 就出来：CONTRAST3 换过色了，一起量（~~`skipAlso: "[data-outline-remove]"`~~）。
+  const ghostFailures = await failuresOn(page, "故事线 · 拖到半路", { keepPointer: true });
   await page.keyboard.press("Escape");
   await page.mouse.up();
   failures.push(...ghostFailures);
 
-  // AI 提议新设定卡：中间那一栏画着那张还没有的卡（「登场时间」「退场时间」）。只量那张卡；放在最后——那一轮点开以后协作栏一直开着它（轮抬头、页签、↗ 那些是 CONTRAST3 的事），
-  // 放前面的话后面几样会把它一起量进去。
+  // AI 提议新设定卡：中间那一栏画着那张还没有的卡（「登场时间」「退场时间」）。~~只量那张卡~~——协作栏那一轮 CONTRAST3 换过色了，整页一起量（轮抬头、页签、
+  // ↗、提议列表那几行）。放在最后：那一轮点开以后协作栏一直开着它。
   await proposeToolRounds(world, {
     threadId: "e2e-contrast-new-card",
     chapterId: "c3",
@@ -203,7 +185,7 @@ test("默认主题：全书历史比较、单项历史几种样子、故事线�
   const sidebar = await openRound(page);
   await card(sidebar, "card.add").click();
   await expect(page.locator("[data-world-main] [data-proposed-card]")).toContainText("新来的人物");
-  failures.push(...(await failuresOn(page, "提议新卡的预览", { only: "[data-proposed-card]" })));
+  failures.push(...(await failuresOn(page, "提议新卡的预览")));
 
   expect(failures, report(failures)).toEqual([]);
 });
@@ -291,5 +273,33 @@ test("默认主题：设置里人设加载中 / 新建人设、技能读着 / �
   await dialog.getByRole("button", { name: "模型", exact: true }).click();
   await expect(dialog.locator("[data-index-layer-section]")).toBeVisible();
   failures.push(...(await failuresOn(page, "书架 · 设置框 · 模型")));
+  expect(failures, report(failures)).toEqual([]);
+});
+
+test("默认主题：平时透明、指到那一行才显的删除「×」（正文章树、故事线、时间轴、设定卡、参考资料），指到那一行时到 3:1", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto("/");
+  await expect(railItem(page, "正文")).toBeVisible();
+  await railItem(page, "正文").click();
+  await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
+  // 每一页点名那几颗（CONTRAST3 探针在九页上找出来的全部「指到才显」、不到 3:1 的那几处）。
+  const failures: Failure[] = [];
+  for (const selector of ['[aria-label="删除「卷一 · 青绫」"]', '[aria-label="删除「第1章 入司」"]', "[data-beat-delete]"]) {
+    failures.push(...(await revealAndMeasure(page, "正文", selector)));
+  }
+  await railItem(page, "故事线").click();
+  await expect(railItem(page, "故事线")).toHaveAttribute("aria-current", "page");
+  for (const selector of ['[data-outline-remove="n1"]', '[data-rail-line-actions] [aria-label="删除「主线」"]', '[aria-label="删除故事线「主线」"]']) {
+    failures.push(...(await revealAndMeasure(page, "故事线", selector)));
+  }
+  await railItem(page, "时间轴").click();
+  await expect(railItem(page, "时间轴")).toHaveAttribute("aria-current", "page");
+  failures.push(...(await revealAndMeasure(page, "时间轴", '[data-time-remove="sf1"]')));
+  await railItem(page, "设定卡").click();
+  await expect(railItem(page, "设定卡")).toHaveAttribute("aria-current", "page");
+  failures.push(...(await revealAndMeasure(page, "设定卡", '[data-row-actions] [aria-label="删除 北衙"]')));
+  await railItem(page, "参考资料").click();
+  await expect(railItem(page, "参考资料")).toHaveAttribute("aria-current", "page");
+  failures.push(...(await revealAndMeasure(page, "参考资料", '[data-row-actions] [aria-label="删除 唐代巡夜职掌摘录"]')));
   expect(failures, report(failures)).toEqual([]);
 });

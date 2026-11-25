@@ -237,7 +237,7 @@ export function VersionRail({
                     }}
                     className="absolute flex h-5 items-center gap-1 truncate rounded border border-(color:--c-e0d6c9) bg-white/70 px-2 text-[12px] text-(color:--c-8b8177) transition hover:border-(color:--c-c69745)"
                   >
-                    <Caret open className="text-[13px] text-(color:--c-a79b8d)" />
+                    <Caret open className="text-[13px] text-(color:--c-8d8277)" />
                     <span className="truncate">{band.title}</span>
                   </button>
                 ))}
@@ -300,7 +300,7 @@ export function VersionRail({
                        opens». A closed caret does. */
                     <Caret
                       open={false}
-                      className={`text-[13px] ${tick.updated ? "text-(color:--c-b87819)" : "text-(color:--c-a79b8d)"}`}
+                      className={`text-[13px] ${tick.updated ? "text-(color:--c-b87819)" : "text-(color:--c-8d8277)"}`}
                     />
                   ) : (
                     <span

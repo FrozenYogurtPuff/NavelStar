@@ -813,7 +813,7 @@ function TabChip({ tab, side, order, active, onMenu }: { tab: Tab; side: GroupSi
         active ? "z-[1] border-b-transparent bg-(color:--c-fffdf9) text-(color:--c-38332e)" : "bg-(color:--c-f9f5ef) text-(color:--c-7d7268) hover:bg-(color:--c-fffdf9)/70 hover:text-(color:--c-514840)"
       } ${dragging ? "border-dashed opacity-[0.35]" : ""}`}
     >
-      <Glyph name={TAB_GLYPH[tab.kind]} className="shrink-0 text-[13px] text-(color:--c-9b9086)" />
+      <Glyph name={TAB_GLYPH[tab.kind]} className="shrink-0 text-[13px] text-(color:--c-8d8277)" />
       {number !== "" && <span className="shrink-0 tabular-nums text-(color:--c-8d8277)">{number}</span>}
       <TitleText data-tab-name="" text={name} change={titleChange} className="min-w-0 flex-1 truncate" />
       <button

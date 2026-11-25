@@ -248,7 +248,7 @@ export function CollabPane({
             列表
           </button>
           <div className="min-w-0 flex-1">
-            {chapterLabel !== null && <div className="truncate text-[11px] text-(color:--c-a0958a)">{chapterLabel}</div>}
+            {chapterLabel !== null && <div className="truncate text-[11px] text-(color:--c-8d8277)">{chapterLabel}</div>}
             {/*
               AI 起的标题（作者 11-18，单子 order-ai-thread-title 末尾「补」①）；没有照旧第一句、一句都还没说写「新对话」。AI 真换了的那一下只这几个字先糊后打字
               （`TitleText`），左右两颗按钮不糊、照样点得了。

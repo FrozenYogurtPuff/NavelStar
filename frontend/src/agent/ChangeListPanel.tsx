@@ -1752,7 +1752,7 @@ function AuthorEditRow({ item, work, actions }: { item: ChangeItemView; work: Wo
           type="button"
           aria-expanded={open}
           onClick={stopRow(() => setOpen(!open))}
-          className="inline-flex items-center gap-1 text-(color:--c-9a8f84) underline decoration-(color:--c-d8cfc4) underline-offset-2 hover:text-(color:--c-5a5149)"
+          className="inline-flex items-center gap-1 text-(color:--c-81766d) underline decoration-(color:--c-d8cfc4) underline-offset-2 hover:text-(color:--c-5a5149)"
         >
           <Chevron open={open} className="!h-[1em] !w-[1em]" />
           {open ? "收起 AI 原稿" : "看 AI 原稿"}
@@ -1761,7 +1761,7 @@ function AuthorEditRow({ item, work, actions }: { item: ChangeItemView; work: Wo
           type="button"
           disabled={actions.busyId !== null}
           onClick={stopRow(() => actions.resetToAi(item))}
-          className="inline-flex items-center gap-1 text-(color:--c-9a8f84) underline decoration-(color:--c-d8cfc4) underline-offset-2 hover:text-(color:--c-5a5149) disabled:opacity-40"
+          className="inline-flex items-center gap-1 text-(color:--c-81766d) underline decoration-(color:--c-d8cfc4) underline-offset-2 hover:text-(color:--c-5a5149) disabled:opacity-40"
         >
           <Glyph name="undo" />
           恢复 AI 原稿
@@ -1853,7 +1853,7 @@ function CardBadges({
   children?: ReactNode;
 }) {
   const badges = kindBadges(kind);
-  const quietText = faint ? "text-(color:--c-9a938c)" : "text-(color:--c-6f665e)";
+  const quietText = faint ? "text-(color:--c-8d8277)" : "text-(color:--c-6f665e)";
   return (
     <div data-card-badges="" className="flex flex-wrap items-center gap-1.5">
       <span
@@ -2034,7 +2034,7 @@ function CardFrame({
               aria-expanded={open}
               onClick={stopRow(() => setOpen(!open))}
               className={`inline-flex items-center gap-0.5 text-[11px] underline decoration-(color:--c-d8cfc4) underline-offset-2 ${
-                faint ? "text-(color:--c-b3aba3)" : "text-(color:--c-9a8f84) hover:text-(color:--c-5a5149)"
+                faint ? "text-(color:--c-8d8277)" : "text-(color:--c-81766d) hover:text-(color:--c-5a5149)"
               }`}
             >
               <Chevron open={open} className="!h-[1em] !w-[1em]" />
@@ -2710,7 +2710,7 @@ function SameSpotSummary({
               data-card-expand=""
               aria-expanded={full}
               onClick={() => setFull(!full)}
-              className="inline-flex items-center gap-0.5 text-[11px] text-(color:--c-9a8f84) underline decoration-(color:--c-d8cfc4) underline-offset-2 hover:text-(color:--c-5a5149)"
+              className="inline-flex items-center gap-0.5 text-[11px] text-(color:--c-81766d) underline decoration-(color:--c-d8cfc4) underline-offset-2 hover:text-(color:--c-5a5149)"
             >
               <Chevron open={full} className="!h-[1em] !w-[1em]" />
               {full ? "收起" : "展开"}

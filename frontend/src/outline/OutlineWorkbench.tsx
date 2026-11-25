@@ -643,7 +643,7 @@ const OutlineRowView = memo(function OutlineRowBody({ row, cascade = false }: { 
           aria-hidden={hasChildren ? undefined : true}
           disabled={!hasChildren || ctx.searching}
           onClick={() => ctx.toggle(node.id)}
-          className={`grid h-7 w-4 shrink-0 place-items-center text-(color:--c-c3b6a8) transition hover:text-(color:--c-7f7266) disabled:cursor-default ${fade}`}
+          className={`grid h-7 w-4 shrink-0 place-items-center text-(color:--c-8d8277) transition hover:text-(color:--c-7f7266) disabled:cursor-default ${fade}`}
         >
           {hasChildren && <Caret open={!collapsed} className="!text-[10px]" />}
         </button>
@@ -794,7 +794,7 @@ const OutlineRowView = memo(function OutlineRowBody({ row, cascade = false }: { 
             event.stopPropagation();
             ctx.requestDelete(node);
           }}
-          className={`mt-1.5 grid h-4 w-4 shrink-0 self-start place-items-center rounded text-[13px] leading-none text-(color:--c-a79b90) opacity-0 transition ${
+          className={`mt-1.5 grid h-4 w-4 shrink-0 self-start place-items-center rounded text-[13px] leading-none text-(color:--c-8d8277) opacity-0 transition ${
             ctx.locked ? "cursor-default" : "hover:bg-white hover:text-(color:--c-a66060) group-hover/row:opacity-100"
           }`}
         >
@@ -2281,7 +2281,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
                       aria-label={`删除「${line.title}」`}
                       title="删除这条故事线"
                       onClick={() => deleteLine(line)}
-                      className="grid h-4 w-4 place-items-center rounded text-[13px] leading-none text-(color:--c-a79b90) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:pointer-events-auto focus-visible:bg-white focus-visible:opacity-100 group-hover/railline:pointer-events-auto group-hover/railline:opacity-100"
+                      className="grid h-4 w-4 place-items-center rounded text-[13px] leading-none text-(color:--c-8d8277) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:pointer-events-auto focus-visible:bg-white focus-visible:opacity-100 group-hover/railline:pointer-events-auto group-hover/railline:opacity-100"
                     >
                       <Glyph name="close" />
                     </button>
@@ -2330,7 +2330,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
                 return { ...current, lines };
               })
             }
-            className="grid h-7 w-4 shrink-0 place-items-center text-(color:--c-b3a597) transition hover:text-(color:--c-6f6459)"
+            className="grid h-7 w-4 shrink-0 place-items-center text-(color:--c-8d8277) transition hover:text-(color:--c-6f6459)"
           >
             <Caret open={!folded} className="!text-[10px]" />
           </button>
@@ -2377,7 +2377,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             type="button"
             aria-label={`删除故事线「${line.title}」`}
             onClick={() => deleteLine(line)}
-            className={`grid h-6 w-6 place-items-center rounded-md text-(color:--c-bdb2a6) transition hover:bg-white hover:text-(color:--c-a03c2e) ${LINE_ACTION_HOVER}`}
+            className={`grid h-6 w-6 place-items-center rounded-md text-(color:--c-8d8277) transition hover:bg-white hover:text-(color:--c-a03c2e) ${LINE_ACTION_HOVER}`}
           >
             <Glyph name="close" />
           </button>

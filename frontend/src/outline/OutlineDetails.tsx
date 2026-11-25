@@ -207,7 +207,7 @@ export function OutlineDetails({
             className="flex w-full items-center justify-between px-3 py-2 text-left text-[12px] text-(color:--c-8b6c42)"
           >
             <span>计划检查 · {checks.length}</span>
-            <Chevron open={checksOpen} className="text-(color:--c-aa9a89)" />
+            <Chevron open={checksOpen} className="text-(color:--c-978c82)" />
           </button>
           {checksOpen && (
             <div className="space-y-2 px-3 pb-3">

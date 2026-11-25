@@ -248,10 +248,10 @@ export function Progress({
                   <span className="min-w-0 flex-1">
                     <span className="flex min-w-0 items-baseline gap-1.5">
                       {row.face?.name !== undefined && row.face.name !== null && <span className="shrink-0 font-medium">{row.face.name}</span>}
-                      <span className={`min-w-0 truncate ${row.face?.name ? "text-[11px] text-(color:--c-a0958a)" : ""}`}>
+                      <span className={`min-w-0 truncate ${row.face?.name ? "text-[11px] text-(color:--c-8d8277)" : ""}`}>
                         {row.face?.title ?? ""}
                         {/* 一家几版算一行（单子 order-fe-reroll-version-deck 第 6 条）：「第3章 青绫纸 · 3 版」。 */}
-                        {row.versions > 1 && <span data-live-queue-versions="" className="text-(color:--c-a0958a)"> · {row.versions} 版</span>}
+                        {row.versions > 1 && <span data-live-queue-versions="" className="text-(color:--c-8d8277)"> · {row.versions} 版</span>}
                       </span>
                     </span>
                     {row.face?.note !== undefined && row.face.note !== "" && (
@@ -355,7 +355,7 @@ export function StatusSections<Row extends { itemId: string; status: CardStatus 
               onClick={() => setOpen(section, !open)}
               className="flex w-full items-center gap-1 rounded-md px-1 py-0.5 text-left text-[12px] font-medium leading-5 text-(color:--c-5a5149) outline-none transition hover:bg-(color:--c-f1ebe2) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-(color:--c-c59a62)"
             >
-              <Chevron className={`text-(color:--c-9b9086) ${open ? "" : "-rotate-90"}`} />
+              <Chevron className={`text-(color:--c-8d8277) ${open ? "" : "-rotate-90"}`} />
               <span>{`${STATUS_WORD[section]} (${entries.length} 条)`}</span>
             </button>
             {open && <ol className="mt-0.5 space-y-0.5">{entries.map(({ row, index }) => renderRow(row, index))}</ol>}

@@ -578,7 +578,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
             type="button"
             aria-label={`删除 ${label}`}
             onClick={() => remove(row)}
-            className="pointer-events-auto grid h-4 w-4 place-items-center rounded text-[13px] leading-none text-(color:--c-a79b90) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"
+            className="pointer-events-auto grid h-4 w-4 place-items-center rounded text-[13px] leading-none text-(color:--c-978c82) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"
           >
             <Glyph name="close" />
           </button>

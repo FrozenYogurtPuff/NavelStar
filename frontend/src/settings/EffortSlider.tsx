@@ -135,7 +135,7 @@ export function EffortSlider({
         className={button}
       >
         <span>{labelOf(value)}</span>
-        <Chevron open={open} className="text-(color:--c-a0958a)" />
+        <Chevron open={open} className="text-(color:--c-978c82)" />
       </button>
       {open && (
         <div

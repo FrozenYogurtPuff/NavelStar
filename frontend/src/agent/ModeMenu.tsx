@@ -324,7 +324,7 @@ export function ModeMenu({
           className={`text-[15px] ${look.ink}${value === "auto" && disabled ? " motion-safe:animate-pulse" : ""}`}
         />
         <span data-mode-label="">{MODE_LABEL[value]}</span>
-        <Chevron open={open} className="!h-3 !w-3 text-(color:--c-a39686) motion-reduce:transition-none" />
+        <Chevron open={open} className="!h-3 !w-3 text-(color:--c-978c82) motion-reduce:transition-none" />
       </button>
       {open && (
         <div
