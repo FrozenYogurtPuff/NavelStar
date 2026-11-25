@@ -11,7 +11,7 @@ import { startSampleWorld, type World } from "./lib/world";
  * - 第 2 节那个例子原样走一遍（正文第 3 章滚到中间 → 本章历史 → 单项 · 第 3 章 → 正文回到原位 → 历史还是第 3 章、点开的还开着），前后截图；
  * - 九页之间来回切，每一页回来都是原来的样子；
  * - 历史：全书 / 单项各自的选中互不影响，「此项历史 ›」「在全书里看这一份 ›」两头能跳，四处「此…历史」和「本章历史」落到对的那一项，「本章」那一档没有了；
- * - 设置：五类都能打开，搜得到小节标题，「去设置里配」落到模型，书架上的设置还是弹窗；
+ * - 设置：五类都能打开，搜得到小节标题，「前往设置」落到模型，书架上的设置还是弹窗；
  * - 截图：和 exp 原型 r5-1440 同样的 12 张（先存几份再截），`.tmp/histpage/`。
  */
 
@@ -317,7 +317,7 @@ test("四处「此…历史」和正文按钮条的「本章历史」：都换�
   await landed(`timeNode:${folder.id}`);
 });
 
-test("设置：列表栏两组（本书 · 写作守则；通用 · 模型 / 技能 / 智能体人设 / 作品文件夹 / 开发者），六类都打得开；搜「上下文窗口」只剩模型；「去设置里配」落到模型；书架上的设置还是弹窗", async ({
+test("设置：列表栏两组（本书 · 写作守则；通用 · 模型 / 技能 / 智能体人设 / 作品文件夹 / 开发者），六类都打得开；搜「上下文窗口」只剩模型；「前往设置」落到模型；书架上的设置还是弹窗", async ({
   page,
 }) => {
   await page.goto("/");
@@ -343,10 +343,14 @@ test("设置：列表栏两组（本书 · 写作守则；通用 · 模型 / 技
   await expect(page.locator("[data-settings-name]")).toHaveText(["模型"]);
   await page.getByLabel("搜索设置").fill("");
 
-  // 「去设置里配」（样书没配模型，协作栏底下那条停用告示里那一颗）：换到设置页、落到模型。
+  // 「前往设置」（样书没配模型，协作栏底下那条停用告示里那一颗）：换到设置页、落到模型。
   await settingsCategory(page, "skills").click();
   await goTo(page, "正文");
-  await page.getByRole("button", { name: "去设置里配" }).first().click();
+  // 单 COPYSET（作者 11-25）：~~「去设置里配」~~ 改叫「前往设置」，屏幕上一个旧叫法都不剩。
+  await expect(page.getByText("去设置里配")).toHaveCount(0);
+  await expect(page.locator("[data-collab-dock]").getByRole("button", { name: "前往设置", exact: true })).toBeVisible();
+  await shoot(page, "copyset-1-对话停用-前往设置.png");
+  await page.getByRole("button", { name: "前往设置" }).first().click();
   await expect(railItem(page, "设置")).toHaveAttribute("aria-current", "page");
   await expect(settingsCategory(page, "model")).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("dialog")).toHaveCount(0);

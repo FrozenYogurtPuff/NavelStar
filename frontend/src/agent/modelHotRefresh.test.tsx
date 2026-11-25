@@ -235,20 +235,20 @@ describe("D-2b 配好模型之后，对话面板当场活过来", () => {
     expect(screen.getByTestId("collab-thread")).toBe(thread);
   });
 
-  it("恢复之后「去设置里配」那个入口也跟着走了", async () => {
+  it("恢复之后「前往设置」那个入口也跟着走了", async () => {
     // 停用态是一整套：提示语、输入框、那个按钮。只让提示语消失、按钮留在那儿，
     // 作者面前就是一个「已经配好了，却还挂着一条去配的路」的界面。
     statefulBackend();
     renderBoth();
 
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "去设置里配" })).toBeInTheDocument(),
+      expect(screen.getByRole("button", { name: "前往设置" })).toBeInTheDocument(),
     );
 
     await configureAModel();
     await waitFor(() => expect(screen.getByText("已保存。")).toBeInTheDocument());
 
-    await waitFor(() => expect(screen.queryByRole("button", { name: "去设置里配" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "前往设置" })).toBeNull());
   });
 });
 

@@ -112,7 +112,7 @@ const HISTORY_UNREADABLE_PREFIX = "协作历史无法读取";
  * 所以这里只在**这一个错误码**上换成前端的说法。`model_unavailable`、422 和
  * 其余通用失败照旧原样转发。
  *
- * 这句话里**不许出现任何环境变量名**。作者接下来该按的是那个「去设置里配」的
+ * 这句话里**不许出现任何环境变量名**。作者接下来该按的是那个「前往设置」的
  * 按钮，而不是去改一个 shell 配置。
  */
 // ~~「项目设置 · 模型」~~——作者 11-15：书里的设置是图标栏「设置」那一页，「项目设置」那个名字没了（前端自己的这一句 c809529 先改；合同 run-errors 那两句 be SETTINGSNAME 11e4958 改了、上面 `RUN_ERROR_SENTENCES` 照抄）。
@@ -160,7 +160,7 @@ export function classifyChatFailure(status: number | null, body: unknown): ChatF
       kind: "model_not_configured",
       // 故意**不**读 `detailOf(body)`，见上面那段。
       message: MODEL_NOT_CONFIGURED_SENTENCE,
-      // 下一步是界面上那个「去设置里配」的按钮。写成 remedy 会在停用态里被
+      // 下一步是界面上那个「前往设置」的按钮。写成 remedy 会在停用态里被
       // `Notice` 丢掉（它只渲染 message），等于什么都没说。
       remedy: null,
       disablesChat: true,
@@ -176,9 +176,9 @@ export function classifyChatFailure(status: number | null, body: unknown): ChatF
   if (status === 503 && errorCodeOf(body) === "model_unavailable") {
     return {
       kind: "model_unavailable",
-      // 服务端那句「这本书指定的模型本机没有，去设置里选」原样用。
+      // 服务端那句「这本书指定的模型本机没有，请前往设置重新选择」原样用。
       message: detailOf(body) ?? "此作品指定的模型在本机未启用。",
-      // 下一步是界面上那个「去设置里配」的按钮，不是一句话。写成 remedy 会在
+      // 下一步是界面上那个「前往设置」的按钮，不是一句话。写成 remedy 会在
       // 停用态里被 `Notice` 丢掉（它只渲染 message），等于什么都没说。
       remedy: null,
       disablesChat: true,

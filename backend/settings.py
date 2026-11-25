@@ -139,7 +139,7 @@ def works_root_source() -> str:
 def works_root_missing_detail(root: Path, source: str, then: str) -> str:
     """指定出来的作品文件夹不在时那句话（``works_root_missing``）。``then``：要做的那件事（新建、导入……），落在句尾「再{then}」。"""
     if source == "settings":
-        return f"作品文件夹 {root} 找不到了。先在「设置」里的「作品文件夹」换一个已有的文件夹，或者改回用 data，再{then}。"
+        return f"作品文件夹 {root} 找不到了。请前往「设置 · 作品文件夹」换一个已有的文件夹，或者改回用 data，再{then}。"
     return f"作品文件夹 {root} 找不到了（是环境变量 NAVELSTAR_WORKS_HOME 指的）。先把这个文件夹建好，再{then}。"
 
 
@@ -503,7 +503,7 @@ def _qualified(value: Any, profiles: list[dict[str, Any]]) -> str | None:
         return None
     found = _find_model(value, profiles)
     if found is None:
-        raise ModelUnavailableError("这本书指定的模型本机没有，去设置里选")
+        raise ModelUnavailableError("这本书指定的模型本机没有，请前往设置重新选择")
     profile, model = found
     return f"{profile.get('id')}:{model}"
 

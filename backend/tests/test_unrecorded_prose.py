@@ -154,7 +154,7 @@ def test_sentences_already_for_people_pass_through_unchanged() -> None:
     sentences = [
         *(sentence + writer_module.NOT_WRITTEN for sentence in writer_module.ERROR_SENTENCES.values()),
         WRITE_STOPPED, ROUND_ENDED_WRITING,
-        "正文模型“pen-1”所在的档案“档案乙”已停用，这一段没写，也没加入提议列表。去「设置 · 模型」换一个正文模型，或者把正文模型清空（清空就用对话模型写）。",
+        "正文模型“pen-1”所在的档案“档案乙”已停用，这一段没写，也没加入提议列表。请前往「设置 · 模型」更换正文模型，或者把正文模型清空（清空就用对话模型写）。",
     ]
     for sentence in sentences:
         assert "你" not in sentence and "重读" not in sentence, sentence

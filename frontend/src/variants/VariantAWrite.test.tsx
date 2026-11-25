@@ -5716,11 +5716,11 @@ describe("协作输入框 · 浮在正文底栏上", () => {
    * 哪怕现在的模型没有正确配置」）：上面那句理由把「没有输入框」当成前提，而那个前提是
    * 那一支自己造出来的——停用时本来可以有输入框，只是发不出去。
    *
-   * **这一条要问的事一个字没变**，换的是答案：改的人眼里只有输入框、把「去设置里配」
+   * **这一条要问的事一个字没变**，换的是答案：改的人眼里只有输入框、把「前往设置」
    * 顺手做没，仍旧是这次最容易发生的坏事——停用态是作者唯一一条「我现在就要换一个能用的
    * 模型」的路。所以下面照旧钉那颗按钮，只是钉在它今天所在的地方。
    */
-  it("对话停用的时候，告示和「去设置里配」跟着输入框一起在协作栏最底下那一截里", async () => {
+  it("对话停用的时候，告示和「前往设置」跟着输入框一起在协作栏最底下那一截里", async () => {
     stubChangeList([], undefined, { notConfigured: true });
     openWrite();
     await waitFor(() =>
@@ -5731,7 +5731,7 @@ describe("协作输入框 · 浮在正文底栏上", () => {
     expect(dock, "底栏那一条不在").not.toBeNull();
     expect(dock).toContainElement(screen.getByText("对话暂时停用"));
     // **这一颗是重点**：搬家最容易把它搬丢，而它正是作者点进来的目的。
-    expect(within(dock as HTMLElement).getByRole("button", { name: "去设置里配" })).toBeVisible();
+    expect(within(dock as HTMLElement).getByRole("button", { name: "前往设置" })).toBeVisible();
     // ~~停用态本来就没有输入框~~：现在它在，而且在同一条栏里——按不下去这件事由
     // `agent/disabled-notice.test.tsx` 那一条断（它断的是一条请求都没出门）。
     expect(within(dock as HTMLElement).getByLabelText("对这一章说点什么")).toBeVisible();

@@ -208,10 +208,10 @@ ADOPTED_LINES = {
     "beat.remove": "已采纳：删掉了节拍「旧档」（正文不动；能撤回）",
     # 删时间点连带的数（单 18 fe 报的后端那一处，H1 跟进单顺带）：「三年前」上钉着一个计划节点、一处对应正文。~~None~~：原来只说「删掉了时间点「X」（能撤回）」。
     "time.point.remove": "已采纳：删掉了时间点「三年前」（连带清空 1 个计划节点的对应时间、1 处对应正文的对应时间；能撤回）",
-    "plan.node.remove": "（连带 1 个下级节点、2 段对应正文；能撤回）",
+    "plan.node.remove": "（连带 1 个下级节点、2 处对应正文；能撤回）",
     "relation.remove": None,
     "card.remove": "（连带 2 张关系卡；能撤回）",
-    "plan.node.ref.remove": "的一段对应正文（能撤回）",
+    "plan.node.ref.remove": "的一处对应正文（能撤回）",
 }
 
 
@@ -231,7 +231,7 @@ def test_decide_proposals_adopts_each_kind_on_the_backend_without_the_page(
     assert message.startswith("已采纳：删掉了") and message.endswith("能撤回）"), message
     if impact is not None:
         parts = [f"{impact['beats']} 个节拍"] if impact["beats"] else []
-        parts += [f"{impact['textRefs']} 段对应正文"] if impact["textRefs"] else []
+        parts += [f"{impact['textRefs']} 处对应正文"] if impact["textRefs"] else []
         assert f"（连带 {'、'.join(parts)}；能撤回）" in message, message
     elif ADOPTED_LINES[kind] is not None:
         assert str(ADOPTED_LINES[kind]) in message, message

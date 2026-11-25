@@ -88,7 +88,7 @@ export const CREATE_EXPLANATION =
  * 境变量谁赢），在这儿印一条猜出来的，比不印更坏。它就在那一格里等着。
  */
 export function rosterEmptySentence(settingsEntry: string): string {
-  return `这里一部作品都没有列出来。去「${settingsEntry}」里的「${WORKS_CATEGORY_LABEL}」看看程序在哪儿找。`;
+  return `这里一部作品都没有列出来。请前往「${settingsEntry}」里的「${WORKS_CATEGORY_LABEL}」，查看程序在哪里查找作品。`;
 }
 
 /**
@@ -645,7 +645,7 @@ export function worksRootGone(root: WorksRoot): WorksRootGone | null {
   const createBlocked =
     root.source === "env"
       ? "作品文件夹找不到了，先把它建好，才能新建。"
-      : "作品文件夹找不到了，先改回用 data 或在设置里换一个，才能新建。";
+      : "作品文件夹找不到了，请改回用 data 或前往设置换一个，才能新建。";
   if (root.source === "settings" && root.defaultPackageCount > 0) {
     return {
       sentence: `${missing}这台电脑上 data 里有 ${root.defaultPackageCount} 本书，要改回用 data 吗？`,

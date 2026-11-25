@@ -837,7 +837,7 @@ def _adopted_line(
         what = f"在「{chapter_title}」里新增了节拍「{title}」" if chapter_title else f"新增了节拍「{title}」"
         return f"已采纳：{what}（能撤回）"
     if kind == "plan.node.ref.add":
-        return f"已采纳：给计划节点「{title}」加了一段对应正文（能撤回）"
+        return f"已采纳：给计划节点「{title}」加了一处对应正文（能撤回）"
     if kind == "card_category.add":
         return f"已采纳：新建了{title}（能撤回）"
     if kind == "writing.rule.add":
@@ -845,12 +845,12 @@ def _adopted_line(
     if kind in ADDED_VERBS:
         return f"已采纳：{ADDED_VERBS[kind]}「{title}」（能撤回）"
     if kind == "plan.node.ref.remove":
-        what = f"删掉了计划节点「{title}」的一段对应正文"
+        what = f"删掉了计划节点「{title}」的一处对应正文"
     else:
         what = f"删掉了{REMOVED_NOUNS.get(kind, '')}「{title}」"
     tied = {
-        "chapter.remove": [(impact.get("beats", 0), "个节拍"), (impact.get("textRefs", 0), "段对应正文")],
-        "plan.node.remove": [(impact.get("children", 0), "个下级节点"), (impact.get("textRefs", 0), "段对应正文")],
+        "chapter.remove": [(impact.get("beats", 0), "个节拍"), (impact.get("textRefs", 0), "处对应正文")],
+        "plan.node.remove": [(impact.get("children", 0), "个下级节点"), (impact.get("textRefs", 0), "处对应正文")],
         "card.remove": [(impact.get("relations", 0), "张关系卡")],
     }.get(kind, [])
     parts = [f"{count} {unit}" for count, unit in tied if count]
@@ -2641,7 +2641,7 @@ async def _write_prose(ctx: RunContext[AgentDeps], handoff: Handoff, author_word
         choice = chosen if chosen is not None else writer_module.choose_writer(deps.chat_model, deps.chat_selection)
     except ModelUnavailableError as exc:
         # 选了正文模型却用不了：不写，**不悄悄换成对话模型**（作者 10-26 改；作者 10-15「看似生效实则还在用之前模型」）。
-        return {"error": "writer_unavailable", "message": f"{exc}，{writer_module.NOT_WRITTEN}去「设置 · 模型」换一个正文模型，"
+        return {"error": "writer_unavailable", "message": f"{exc}，{writer_module.NOT_WRITTEN}请前往「设置 · 模型」更换正文模型，"
                                                           "或者把正文模型清空（清空就用对话模型写）。"}, None
     except writer_module.WriterModelMissing:
         return {"error": writer_module.MODEL_MISSING,
@@ -2801,7 +2801,7 @@ def _write_on_draft(deps: AgentDeps, saved: dict[str, Any]) -> dict[str, Any]:
     try:
         choice = writer_module.choose_writer(deps.chat_model, deps.chat_selection)
     except ModelUnavailableError as exc:
-        return not_written(f"{exc}，去「设置 · 模型」换一个正文模型，或者把正文模型清空（清空就用对话模型写）")
+        return not_written(f"{exc}，请前往「设置 · 模型」更换正文模型，或者把正文模型清空（清空就用对话模型写）")
     except writer_module.WriterModelMissing:
         return not_written(writer_module.error_sentence(writer_module.MODEL_MISSING))
     try:
@@ -2953,7 +2953,7 @@ def _approve(package: str, thread_id: str, round_id: str, ask: dict[str, Any], u
     try:
         choice = writer_module.choose_writer(model, selection)
     except ModelUnavailableError as exc:
-        return refused(f"{exc}，去「设置 · 模型」换一个正文模型，或者把正文模型清空（清空就用对话模型写）")
+        return refused(f"{exc}，请前往「设置 · 模型」更换正文模型，或者把正文模型清空（清空就用对话模型写）")
     except writer_module.WriterModelMissing:
         return refused(writer_module.error_sentence(writer_module.MODEL_MISSING))
     # 存着的那一份（连留底一起）。写在哪和书对不上不拦（单子 order-be-writer-auto-resolve：开写、记的时候对着现在的书放），锁、章没了照旧拦。

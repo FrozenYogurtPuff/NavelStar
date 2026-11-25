@@ -58,7 +58,7 @@ const SCOPE_LINE: Readonly<Record<"book" | "general", string>> = {
  * - 列表栏（同各页的骨架）：「设置」+ 搜索框（按分类名和每一类里的小节标题筛，`settingsCategoryMatches`）+ 两组：本书 · 写作守则；通用 · 所有书都用
  *   这一份 · 模型、技能、智能体人设、作品文件夹（`SETTINGS_PAGE_GROUPS`）。
  * - 中间：一行小字（本书 / 通用 · …）+ 衬线大字分类名 + 那一类原来的面板，内容一个字不改。
- * - 别处要落到某一类 / 某一节（「去设置里配」「前往设置」、上下文清单里写作守则那一行、live 落到写作守则）走 `session.openSettingsAt`：换到这一页，
+ * - 别处要落到某一类 / 某一节（停用告示和「窗口太小」那一句的「前往设置」、上下文清单里写作守则那一行、live 落到写作守则）走 `session.openSettingsAt`：换到这一页，
  *   照 `session.settingsRequest` 落一次（认 `requestId`，落过的不再落）；「上下文窗口设置」那一节先点开那一档、画出来以后滚到它（同原来设置框）。
  * - 换到别的页再回来：停在原来那一类、搜的词还在、滚到的位置还在（`pageMemory.tsx`）。
  */

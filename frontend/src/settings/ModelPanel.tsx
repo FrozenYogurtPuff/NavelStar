@@ -91,7 +91,7 @@ type Shown = { id: string; mode: "view" | "edit" } | null;
 type Notice = { kind: "saved" } | { kind: "failed"; detail: string };
 
 /**
- * 从哪儿打开的：`"work"` 是在一本书里面（作品菜单 → 项目设置、对话停用时那句「去设置里配」），`"home"` 是作品
+ * 从哪儿打开的：`"work"` 是在一本书里面（作品菜单 → 项目设置、对话停用时那句「前往设置」），`"home"` 是作品
  * 选择主页（那颗「⚙ 设置」）。主页上不画跟某一本书绑定的那一节（向量检索），见 `BOOK_BOUND_ON_HOME`。
  */
 /**

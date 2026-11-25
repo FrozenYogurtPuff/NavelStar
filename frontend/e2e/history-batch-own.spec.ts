@@ -75,6 +75,11 @@ test("章树多选删三章（带节拍）→ 历史页那一条详情两行：�
   const carried = detail.locator("[data-deletion-carried]");
   await expect(carried).toContainText(`连带删除：${beats!.count} 个节拍（${beats!.names.join("、")}`);
   await expect(carried).not.toContainText("个章");
+  // 单 COPYSET（作者 11-25）：连带那一行和「删除：」那一行同一张量词表，对应正文是「处」（同删章确认框「N 处对应正文会消失」）。
+  await expect(carried).not.toContainText("个对应正文");
+  const refs = entry.carried.find((one) => one.kind === "textRef");
+  expect(refs?.count ?? 0, "样书第 3–5 章没有对应正文").toBeGreaterThan(0);
+  await expect(carried).toContainText(`${refs!.count} 处对应正文`);
   await expect(carried).not.toContainText("青绫纸、南市、火班");
   // 两行的先后：自己删的在前。
   const lines = await detail.locator("[data-deletion-deleted], [data-deletion-carried]").allTextContents();

@@ -85,21 +85,35 @@ const KIND_LABELS: Readonly<Record<string, string>> = {
 };
 export const deletionKindLabel = (kind: string): string => KIND_LABELS[kind] ?? "内容";
 
-/** 连带删掉的那几类叫什么（`carried[].kind`）。认不出的照抄后端那个词，不编。 */
-const CARRIED_LABELS: Readonly<Record<string, string>> = {
-  chapter: "章",
-  beat: "节拍",
-  timePoint: "时间点",
-  relation: "关系卡",
-  textRef: "对应正文",
-  concept: "设定卡",
-  planNode: "计划节点",
-  note: "笔记",
-  noteFolder: "笔记文件夹",
-  fieldValue: "字段值",
-  snapshot: "设定卡版本",
+/**
+ * 「删除：」「连带删除：」两行每一类几样怎么说，**同一张表**（单 COPYSET，作者 11-25「都做」）。~~连带那一行一律「N 个X」（「3 个章」「2 个设定卡」「1 个对应正文」），
+ * 自己删那一行另一张表照后端 `NOUN`~~：同一样东西两种说法，删章确认框又写「4 处对应正文会消失」。
+ * - 量词以后端 `batch_delete.NOUN` 为准：章（「3 章」，章自己就是量词）/ 条故事线 / 个计划节点 / 个时间点 / 张关系卡 / 张设定卡 / 份参考资料。
+ * - 连带那几类照屏幕上别处已有的说法：对应正文「处」（删章、删节点确认框「N 处对应正文会消失」）、节拍「个」（提议卡上「N 个节拍」）、笔记「条」（删笔记文件夹那一句
+ *   「N 条笔记」）、笔记文件夹「个」（同一句「N 个文件夹」）、设定卡版本「个」（历史页「N 个版本」）；字段值屏幕上别处没数过，用「个」。
+ * - 表里没有的：名字照抄后端那个词（`carried[].kind`），量词用「个」，不编。
+ */
+const AMOUNTS: Readonly<Record<string, { unit: string; noun: string }>> = {
+  chapter: { unit: "章", noun: "" },
+  storyLine: { unit: "条", noun: "故事线" },
+  planNode: { unit: "个", noun: "计划节点" },
+  timePoint: { unit: "个", noun: "时间点" },
+  relation: { unit: "张", noun: "关系卡" },
+  concept: { unit: "张", noun: "设定卡" },
+  material: { unit: "份", noun: "参考资料" },
+  beat: { unit: "个", noun: "节拍" },
+  textRef: { unit: "处", noun: "对应正文" },
+  note: { unit: "条", noun: "笔记" },
+  noteFolder: { unit: "个", noun: "笔记文件夹" },
+  fieldValue: { unit: "个", noun: "字段值" },
+  snapshot: { unit: "个", noun: "设定卡版本" },
 };
-const carriedLabel = (kind: string): string => CARRIED_LABELS[kind] ?? kind;
+
+/** 「3 章」「2 张设定卡」「4 处对应正文」；表里没有的「2 个somethingNew」。 */
+function amountText(kind: string, count: number): string {
+  const known = AMOUNTS[kind];
+  return known === undefined ? `${count} 个${kind}` : `${count} ${known.unit}${known.noun}`;
+}
 
 /**
  * 名字整句由后端拼好的那几种（卡在某一刻那一版：「设定卡「X」（时间点：Y）」），前端不再套「{种类}「…」」。作者自己多选删的一批（`kind` 是 `batch`）名字是数
@@ -115,22 +129,11 @@ export const deletionTitle = (entry: Pick<TimelineDeletion, "kind" | "title">): 
 const namesOf = (one: TimelineCarried): string =>
   one.names.length === 0 ? "" : `（${one.names.join("、")}${one.names.length < one.count ? " 等" : ""}）`;
 
-/** 「连带删除：2 个节拍（夜试、名册）、1 条对应正文」；没有连带的是 `null`。 */
+/** 「连带删除：2 个节拍（夜试、名册）、1 处对应正文」；没有连带的是 `null`。量词同「删除：」那一行（`amountText`）。 */
 export function carriedLine(carried: readonly TimelineCarried[]): string | null {
-  const parts = carried.filter((one) => one.count > 0).map((one) => `${one.count} 个${carriedLabel(one.kind)}${namesOf(one)}`);
+  const parts = carried.filter((one) => one.count > 0).map((one) => `${amountText(one.kind, one.count)}${namesOf(one)}`);
   return parts.length === 0 ? null : `连带删除：${parts.join("、")}`;
 }
-
-/** 一批自己删的那几类几样怎么说：同标题那一句的量词（后端 `batch_delete.NOUN`，「3 章、2 个时间点、1 张设定卡」）。 */
-const DELETED_AMOUNTS: Readonly<Record<string, (count: number) => string>> = {
-  storyLine: (count) => `${count} 条故事线`,
-  planNode: (count) => `${count} 个计划节点`,
-  chapter: (count) => `${count} 章`,
-  timePoint: (count) => `${count} 个时间点`,
-  relation: (count) => `${count} 张关系卡`,
-  concept: (count) => `${count} 张设定卡`,
-  material: (count) => `${count} 份参考资料`,
-};
 
 /**
  * 一批删除那一条自己删的（`deleted`，单 order-batch-own-vs-carried）：「删除：3 章（青绫纸、南市、火班）」，印在「连带删除」那一行上面；
@@ -139,7 +142,7 @@ const DELETED_AMOUNTS: Readonly<Record<string, (count: number) => string>> = {
 export function deletedLine(deleted: readonly TimelineCarried[] | null | undefined): string | null {
   const parts = (deleted ?? [])
     .filter((one) => one.count > 0)
-    .map((one) => `${(DELETED_AMOUNTS[one.kind] ?? ((count: number) => `${count} 个${carriedLabel(one.kind)}`))(one.count)}${namesOf(one)}`);
+    .map((one) => `${amountText(one.kind, one.count)}${namesOf(one)}`);
   return parts.length === 0 ? null : `删除：${parts.join("、")}`;
 }
 

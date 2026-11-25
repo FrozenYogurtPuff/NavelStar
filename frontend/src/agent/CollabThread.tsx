@@ -895,7 +895,7 @@ function PinnedThread({
   }, []);
   const [probe, setProbe] = useState<ModelProbe | null>(null);
   /*
-    ~~`settingsOpen` / `settingsLanding`：这一格自己开的那个设置框~~——作者 11-15「设置也做成全局页面吧」：「去设置里配」、输入框旁边那颗设置入口、「窗口太小」那一句的
+    ~~`settingsOpen` / `settingsLanding`：这一格自己开的那个设置框~~——作者 11-15「设置也做成全局页面吧」：停用告示里那颗「前往设置」、输入框旁边那颗设置入口、「窗口太小」那一句的
     「前往设置」一律换到设置页、落到「模型」那一类；「前往设置」再落到那一档的「上下文窗口设置」（`landing`，同原来）。
   */
   const session = useOptionalSession();
@@ -2575,7 +2575,7 @@ function PinnedThread({
     elsewhere: answeredElsewhere,
   };
   /**
-   * 停用那一张的**后备版**：告示、「去设置里配」、两个下拉。
+   * 停用那一张的**后备版**：告示、「前往设置」、两个下拉。
    *
    * **今天只有没有挂点时才走到这里**（单独挂这一格）：有挂点时停用态和能说话时一样
    * 去底栏那一条，见下面那个三元和 `Composer` 的 `disabledReason`。
@@ -2757,7 +2757,7 @@ function PinnedThread({
             时候就不应该提示模型未配置之类的了」）。
 
             所以现在：有挂点时**两支都在底栏那一条里**——位置、宽度、圆角、浮不浮和能说话时
-            一模一样，输入框在、但发不出去，停用的那句话和「去设置里配」都读得到、点得到
+            一模一样，输入框在、但发不出去，停用的那句话和「前往设置」都读得到、点得到
             （`Composer` 的 `disabledReason`）。没有挂点那一支一个字没动，见下面。
           */
           createPortal(
@@ -3255,7 +3255,7 @@ function Composer({
    * 发不出去这件事由发送键自己说——它是灰的，而理由就在同一条栏里，抬眼就看得见。
    */
   disabledReason?: string | null;
-  /** 「去设置里配」按下去做什么。停用着却不给这颗，等于把作者点进来的目的收走。 */
+  /** 「前往设置」按下去做什么。停用着却不给这颗，等于把作者点进来的目的收走。 */
   onOpenSettings?: () => void;
   /** 框上那句话（可访问名，占位字后面多一个「…」）。缺省是「对这一章说点什么」。 */
   label?: string;
@@ -3749,7 +3749,7 @@ function Composer({
       >
       {notice}
       {/*
-        停用着那一张，**画在这条栏自己里面**（作者 2026-09-21）：那句话、那颗「去设置里配」
+        停用着那一张，**画在这条栏自己里面**（作者 2026-09-21）：那句话、那颗「前往设置」
         和框、发送键在同一个盒子里，所以「为什么按不下去」和「按不下去的那颗」在同一眼里。
 
         摆在引用条上面、输入框上面：这一张说的是「整条现在用不了」，比「这一句引了哪一段」
@@ -3990,7 +3990,7 @@ export const ANSWERED_ELSEWHERE_TITLE = "正在另一个标签里回答";
 export const ANSWERED_ELSEWHERE_TEXT = "答完后这里会自动显示完整回答，到时再发送。";
 
 /**
- * 「去设置里配」。停用态里通向作者**点进来的那个目的**的唯一一条路，所以它跟着告示走
+ * 「前往设置」（~~去设置里配~~，单 COPYSET 11-25：同「窗口太小」那一句那颗的叫法）。停用态里通向作者**点进来的那个目的**的唯一一条路，所以它跟着告示走
  * ——底栏那一条和后备那一支用的是同一颗，样子和字一次都不许分家。
  */
 function SettingsLink({ onClick }: { onClick: () => void }) {
@@ -4000,7 +4000,7 @@ function SettingsLink({ onClick }: { onClick: () => void }) {
       onClick={onClick}
       className="self-start rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1.5 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec)"
     >
-      去设置里配
+      前往设置
     </button>
   );
 }

@@ -81,7 +81,7 @@ describe("时间线上的删除条目", () => {
     expect(deletionTitle(deletion({ kind: "somethingNew", title: "X" }))).toBe("内容「X」");
     expect(carriedLine([])).toBeNull();
     expect(carriedLine([{ kind: "beat", count: 3, names: ["夜试", "名册"] }, { kind: "textRef", count: 1, names: [] }])).toBe(
-      "连带删除：3 个节拍（夜试、名册 等）、1 个对应正文",
+      "连带删除：3 个节拍（夜试、名册 等）、1 处对应正文",
     );
     expect(deletionByLine(deletion())).toBe("你删除的");
     expect(deletionByLine(deletion({ by: "proposal", proposal: { itemId: "i1", threadId: "th", threadTitle: "第一章收紧" } }))).toBe(
@@ -119,6 +119,44 @@ describe("时间线上的删除条目", () => {
     );
     // 认不出的种类照连带那一行的叫法，不编量词。
     expect(deletedLine([{ kind: "somethingNew", count: 2, names: [] }])).toBe("删除：2 个somethingNew");
+  });
+
+  /*
+    单 COPYSET（作者 11-25「都做」）：两行同一张量词表。~~连带那一行一律「N 个X」~~（「3 个章」「2 个设定卡」「4 个对应正文」，删章确认框却写「4 处对应正文会消失」）。
+    每一类一条：后端 `batch_delete.NOUN` 那七类 + 连带那几类；表里没有的照抄后端那个词、量词用「个」。
+  */
+  const EVERY_KIND: ReadonlyArray<readonly [kind: string, said: string]> = [
+    ["chapter", "2 章"],
+    ["storyLine", "2 条故事线"],
+    ["planNode", "2 个计划节点"],
+    ["timePoint", "2 个时间点"],
+    ["relation", "2 张关系卡"],
+    ["concept", "2 张设定卡"],
+    ["material", "2 份参考资料"],
+    ["beat", "2 个节拍"],
+    ["textRef", "2 处对应正文"],
+    ["note", "2 条笔记"],
+    ["noteFolder", "2 个笔记文件夹"],
+    ["fieldValue", "2 个字段值"],
+    ["snapshot", "2 个设定卡版本"],
+    ["somethingNew", "2 个somethingNew"],
+  ];
+
+  it.each(EVERY_KIND)("「删除：」「连带删除：」两行同一个量词：%s →「%s」", (kind, said) => {
+    const one = [{ kind, count: 2, names: [] }];
+    expect(deletedLine(one)).toBe(`删除：${said}`);
+    expect(carriedLine(one)).toBe(`连带删除：${said}`);
+  });
+
+  it("两行里不再出现「N 个章」「N 个设定卡」「N 个对应正文」", () => {
+    const all = EVERY_KIND.map(([kind]) => ({ kind, count: 3, names: [] }));
+    for (const line of [deletedLine(all), carriedLine(all)]) {
+      // 「设定卡版本」那一类是「个」，不算（它是另一样东西）。
+      expect(line).not.toMatch(/\d+ 个(章|设定卡(?!版本)|对应正文)/);
+      expect(line).toContain("3 章");
+      expect(line).toContain("3 张设定卡");
+      expect(line).toContain("3 处对应正文");
+    }
   });
 
   it("按名字搜：一批那一条自己删的名字（在 `deleted` 里、标题只是「3 章」）也认", () => {

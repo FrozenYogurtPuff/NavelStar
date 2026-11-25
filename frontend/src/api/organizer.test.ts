@@ -31,11 +31,11 @@ const STATUS = {
   blocked: {
     code: "provider_auth",
     message:
-      "服务商拒绝了索引请求：密钥可能不对、过期，或这个模型没开通。去「设置 · 模型」看一眼索引模型。索引先停下了，改了索引模型的设置或者点「继续」，再接着来。",
+      "服务商拒绝了索引请求：密钥可能不对、过期，或这个模型没开通。请前往「设置 · 模型」检查索引模型。索引先停下了，改了索引模型的设置或者点「继续」，再接着来。",
   },
   retryInSeconds: null,
   reason:
-    "服务商拒绝了索引请求：密钥可能不对、过期，或这个模型没开通。去「设置 · 模型」看一眼索引模型。索引先停下了，改了索引模型的设置或者点「继续」，再接着来。",
+    "服务商拒绝了索引请求：密钥可能不对、过期，或这个模型没开通。请前往「设置 · 模型」检查索引模型。索引先停下了，改了索引模型的设置或者点「继续」，再接着来。",
   chapters: 4,
   done: 1,
   stale: 1,
@@ -49,7 +49,7 @@ const STATUS = {
     chapterId: "01JCH000000000000000000003",
     title: "青绫纸",
     code: "provider_auth",
-    message: "服务商拒绝了索引请求：密钥可能不对、过期，或这个模型没开通。去「设置 · 模型」看一眼索引模型。",
+    message: "服务商拒绝了索引请求：密钥可能不对、过期，或这个模型没开通。请前往「设置 · 模型」检查索引模型。",
     detail: "error=ModelHTTPError status=401 at=backend/organizer.py:456 _ask detail=invalid api key …",
     at: "2026-10-25T17:28:55+00:00",
   },
@@ -132,7 +132,7 @@ const CHAPTERS = {
       builtAt: null,
       error: {
         code: "provider_auth",
-        message: "服务商拒绝了索引请求：密钥可能不对、过期，或这个模型没开通。去「设置 · 模型」看一眼索引模型。",
+        message: "服务商拒绝了索引请求：密钥可能不对、过期，或这个模型没开通。请前往「设置 · 模型」检查索引模型。",
         detail: "error=ModelHTTPError status=401 at=backend/organizer.py:456 _ask detail=invalid api key …",
         at: "2026-10-25T17:28:55+00:00",
         attempts: 1,
