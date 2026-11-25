@@ -2619,9 +2619,9 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             className={`pointer-events-none fixed ${LAYER.drag} flex max-w-[260px] items-center gap-2 rounded-xl bg-(color:--c-fffaf0)/95 px-3 py-1.5 text-[13px] text-(color:--c-403a35) shadow-[0_10px_26px_var(--c-r73-58-43-0_18)] ring-1 ring-(color:--c-d9b77a)/70`}
             style={{ left: drag.x + 14, top: drag.y + 12 }}
           >
-            <span className="tabular-nums text-[12px] text-(color:--c-a3907c)">{nodeNumber(work, dragged.id)}</span>
+            <span className="tabular-nums text-[12px] text-(color:--c-a0866a)">{nodeNumber(work, dragged.id)}</span>
             <span className="min-w-0 truncate font-medium">{dragged.title || "未命名节点"}</span>
-            {draggedBelow > 0 && <span className="shrink-0 text-[12px] text-(color:--c-a0958a)">+{draggedBelow}</span>}
+            {draggedBelow > 0 && <span className="shrink-0 text-[12px] text-(color:--c-978c82)">+{draggedBelow}</span>}
           </div>,
           document.body,
         )}

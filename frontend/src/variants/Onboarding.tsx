@@ -178,7 +178,7 @@ export function NewStoryLineField({
     <div
       className={`flex items-center gap-2 rounded-md border border-dashed border-(color:--c-cfc4b8) px-2 py-1.5 ${className}`}
     >
-      <span className="w-2.5 text-center text-[14px] text-(color:--c-b29f89)">＋</span>
+      <span className="w-2.5 text-center text-[14px] text-(color:--c-a0866a)">＋</span>
       <input
         aria-label="新建故事线"
         value={title}
@@ -198,7 +198,7 @@ export function NewStoryLineField({
         }}
         autoFocus={autoFocus}
         placeholder="新建故事线"
-        className="min-w-0 flex-1 bg-transparent text-[12px] text-(color:--c-6f655c) outline-none placeholder:text-(color:--c-aa9e92)"
+        className="min-w-0 flex-1 bg-transparent text-[12px] text-(color:--c-6f655c) outline-none placeholder:text-(color:--c-978c82)"
       />
       <button
         type="button"

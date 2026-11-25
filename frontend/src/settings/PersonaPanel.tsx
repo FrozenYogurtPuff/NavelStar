@@ -111,7 +111,7 @@ export function PersonaPanel() {
     return result;
   };
 
-  if (load.state === "loading") return <p className="text-[13px] text-(color:--c-a09585)">正在读取…</p>;
+  if (load.state === "loading") return <p className="text-[13px] text-(color:--c-978c82)">正在读取…</p>;
   if (load.state === "failed") {
     return (
       <div className="flex flex-col gap-3">
@@ -427,12 +427,12 @@ function PersonaEditor({
               <label htmlFor={id} className="text-[12px] font-medium text-(color:--c-5c554e)">
                 {FIELD_LABELS[field]}
               </label>
-              <span data-persona-counter={field} className={`text-[11px] tabular-nums ${shown !== null ? "text-(color:--c-a0524a)" : "text-(color:--c-a09585)"}`}>
+              <span data-persona-counter={field} className={`text-[11px] tabular-nums ${shown !== null ? "text-(color:--c-a0524a)" : "text-(color:--c-978c82)"}`}>
                 {counterOf(field, form)}
               </span>
             </div>
             {field === "description" ? <textarea rows={8} placeholder={DESCRIPTION_PLACEHOLDER} {...common} /> : <input {...common} />}
-            {field === "description" && shown === null && <p className="mt-1 text-[11px] text-(color:--c-a09585)">{DESCRIPTION_HINT}</p>}
+            {field === "description" && shown === null && <p className="mt-1 text-[11px] text-(color:--c-978c82)">{DESCRIPTION_HINT}</p>}
             {shown !== null && <p className="mt-1 text-[11px] text-(color:--c-a0524a)">{shown}</p>}
           </div>
         );
