@@ -101,7 +101,8 @@ test("点箭头上的「怀疑」改成「猜忌」回车 → 刷新后还是「
   await expect(arrowValue(page)).toHaveText("猜忌");
   await expect.poll(() => valueOf(page, world)).toBe("猜忌");
   await settled();
-  expect(patches.map((body) => JSON.parse(body))).toEqual([{ value: "猜忌" }]);
+  // 那一笔带着底稿（BASECHECK）：改之前箭头上是「怀疑」。
+  expect(patches.map((body) => JSON.parse(body))).toEqual([{ value: "猜忌", base: { value: "怀疑" } }]);
 
   // Esc：放弃，箭头上回到「猜忌」，一笔不发。
   await main(page).getByRole("button", { name: "关系的值：猜忌，点击修改" }).click();

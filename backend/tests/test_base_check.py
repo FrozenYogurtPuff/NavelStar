@@ -202,3 +202,21 @@ def test_e2e_log_records_each_refusal(book: tuple[Path, TestClient], tmp_path: P
     assert client.put("/chapters/c2/outline", json={"text": "我打的", "base": {"text": ""}}).status_code == 409
     lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
     assert lines == [{"method": "PUT", "path": "/chapters/c2/outline", "fields": ["text"]}]
+
+
+def test_gone_time_point_wins_over_a_stale_base(book: tuple[Path, TestClient]) -> None:
+    """判据：那一刻的描述那一笔在路上、那个时间点连同那一版被删了 → 照旧 404 `time_point_not_found`（页面认得出「时间点不在了」、把字摆出来），
+    不是 409 `base_changed`（删的时候那一版跟着没了，先比底稿就会说成「被别处改过」，按「保留我的修改」又是 404）。字段值那一刻同理照旧 422。
+    gate-1 的 e2e card-time-gone 撞出来的。"""
+    package, client = book
+    _ok(client.put("/cards/concept/k1/text", json={"timePointId": "t3", "text": "那一刻原来那一版"}))
+    _ok(client.delete("/time-nodes/t3"))
+    before = load_work(package)
+    gone = client.put("/cards/concept/k1/text", json={"timePointId": "t3", "text": "补一句", "base": {"text": "那一刻原来那一版"}})
+    assert (gone.status_code, gone.json()["error"]) == (404, "time_point_not_found")
+    values = client.put(
+        "/cards/concept/k1/field-values",
+        json={"timePointId": "t3", "values": {FIXTURE["cardTextField"]: "x"}, "base": {"unset": [FIXTURE["cardTextField"]]}},
+    )
+    assert values.status_code == 422
+    assert load_work(package) == before

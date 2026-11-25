@@ -275,6 +275,15 @@ def write_card_text(
     `base`（BASECHECK）：`{text: 改之前那一份}`。写某一刻那一版时 `text: null` = 那一刻原来没有自己那一版（和存了一份空的分开）。"""
     with _write_package(package_path) as conn:
         _require_card(conn, kind, card_id)
+        if time_point_id is not None:
+            # 时间点书里没有了单独说（EXP-BATCH8 单 26 · R6）：~~一律走 `_require_time_point` 的 422 `constraint_violated`~~——前端只认 404 才把
+            # 这一笔扔掉、把字摆出来，422 走通用失败：横条收不掉、重试又 422。先查卡、后查时间点（两样都不在时说卡不在）；是文件夹的照旧 422。
+            # `_require_time_point` 不动：字段值、出场区间那几处还靠它回 422。
+            if conn.execute("SELECT 1 FROM time_node WHERE id=?", (time_point_id,)).fetchone() is None:
+                raise CardTimePointGoneError("这个时间点已经不在书里了")
+            _require_time_point(conn, time_point_id)
+        # 底稿（BASECHECK）在「卡在不在、那个时间点在不在」**之后**比：那一刻连同时间点被删了，删的时候那一版跟着没了，先比底稿就成了 409「被别处改过」，
+        # 页面认不出「时间点不在了」那一种（e2e card-time-gone，gate-1 撞出来的）。
         if base:
             if time_point_id is None:
                 held = conn.execute(f"SELECT description FROM {_table(kind)} WHERE id=?", (card_id,)).fetchone()[0]
@@ -288,12 +297,6 @@ def write_card_text(
         if time_point_id is None:
             conn.execute(f"UPDATE {_table(kind)} SET description=? WHERE id=?", (text, card_id))
         else:
-            # 时间点书里没有了单独说（EXP-BATCH8 单 26 · R6）：~~一律走 `_require_time_point` 的 422 `constraint_violated`~~——前端只认 404 才把
-            # 这一笔扔掉、把字摆出来，422 走通用失败：横条收不掉、重试又 422。先查卡、后查时间点（两样都不在时说卡不在）；是文件夹的照旧 422。
-            # `_require_time_point` 不动：字段值、出场区间那几处还靠它回 422。
-            if conn.execute("SELECT 1 FROM time_node WHERE id=?", (time_point_id,)).fetchone() is None:
-                raise CardTimePointGoneError("这个时间点已经不在书里了")
-            _require_time_point(conn, time_point_id)
             conn.execute(
                 """
                 INSERT INTO card_snapshot(card_id,card_kind,time_point_id,text)
@@ -418,6 +421,9 @@ def write_card_field_values(
         _require_card(conn, kind, card_id)
         card_type = card_categories.card_types(conn, kind, [card_id])[0]
         if base:
+            # 同描述那一笔：那一刻（时间点）不在了照旧先说不在（422，`_require_time_point`），再比底稿。
+            if time_point_id is not None:
+                _require_time_point(conn, time_point_id)
             _verify_field_values_base(conn, kind, card_id, card_type, time_point_id, values, list(unset or []), base)
         _write_field_values(conn, kind, card_id, card_type, time_point_id, values, list(unset or []))
         revision = _bump_revision(conn)

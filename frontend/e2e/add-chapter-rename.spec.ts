@@ -91,7 +91,8 @@ test("点「＋ 添加章」：建好「未命名」、全选着；敲「雨夜�
   await expect
     .poll(() => readChapterPlacesFromDisk(world.packagePath).find((one) => one.id === rain.id)?.title)
     .toBe("雨夜");
-  expect(renames).toEqual([{ path: `/api/chapters/${rain.id}`, body: { title: "雨夜" } }]);
+  // 改名那一笔带着底稿（BASECHECK）：这一章刚建出来、已确认的名字就是「未命名」。
+  expect(renames).toEqual([{ path: `/api/chapters/${rain.id}`, body: { title: "雨夜", base: { title: "未命名" } } }]);
 
   // —— ③ 刷新页面还是「雨夜」。——
   await openWrite(page, world);
@@ -128,7 +129,7 @@ test("点「＋ 添加章」：建好「未命名」、全选着；敲「雨夜�
   // 收尾问磁盘：Esc 那一章还叫「未命名」。它比「霜降」先建，那一笔要是发了改名，「霜降」落库之前就该到了——改名请求只听到这两笔。
   expect(readChapterPlacesFromDisk(world.packagePath).find((one) => one.id === skipped.id)?.title).toBe("未命名");
   expect(renames).toEqual([
-    { path: `/api/chapters/${rain.id}`, body: { title: "雨夜" } },
-    { path: `/api/chapters/${frost.id}`, body: { title: "霜降" } },
+    { path: `/api/chapters/${rain.id}`, body: { title: "雨夜", base: { title: "未命名" } } },
+    { path: `/api/chapters/${frost.id}`, body: { title: "霜降", base: { title: "未命名" } } },
   ]);
 });
