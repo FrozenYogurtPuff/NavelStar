@@ -40,8 +40,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from . import adopt_judge, adopt_record, adopt_undo
+from . import adopt_cells, adopt_judge, adopt_record, adopt_undo
 from . import tombstone as tombstone_module
+from .base_check import BaseChanged
 from .storage import NotFoundError, PackageError, closed_after, load_work, new_ulid, open_package
 
 _LOG = logging.getLogger(__name__)
@@ -126,6 +127,13 @@ TARGET_NOUNS: dict[str, str] = {
     "volume.add": "要排在后面的那一卷", "story_line.add": "要排在后面的那条故事线", "relation.add": "要连起来的概念卡或分类字段",
     "card.add": "关联的时间点或分类字段", "card_category.add": "要排在后面的那个分类", "material.add": "要排在后面的那份参考资料",
     "note.add": "要放进的文件夹", "note.folder.add": "上级文件夹",
+    "plan.node.body": "这个计划节点", "card.description": "这张设定卡", "time.point.rename": "这个时间点",
+    "card.existence": "这张设定卡或在场区间那一头的时间点", "chapter.rename": "这一章", "material.edit": "这份参考资料",
+    "card.fields": "这张设定卡或关系那两端", "card.field_values": "这张设定卡、那一刻或那几格字段", "writing.rule.edit": "这条写作守则",
+    "work.title": "这本书", "note.edit": "这条笔记", "note.folder.rename": "这个笔记文件夹", "beat.fields": "这个节拍",
+    "chapter.outline": "这一章", "volume.outline": "这一卷", "story_line.rename": "这条故事线", "card_category.rename": "这个分类",
+    "volume.rename": "这一卷", "plan.node.ref.update": "这一处对应正文或它要改到的位置",
+    "plan.node.fields": "这个计划节点、要改成的时间点或那几格字段",
 }
 """判成「找不到」时那一句说的是什么（照卡上的叫法）。"""
 
@@ -142,8 +150,11 @@ Receipt = dict[str, Any]
 class AdoptKind:
     """一类怎么写（`write(package, apply) -> Receipt`）、写之前数一数连带动到什么（`impact`，回给模型那一句用，同 `delete-impact`）。"""
 
-    write: Callable[[str, Mapping[str, Any]], Receipt]
+    write: Callable[..., Receipt]
     impact: Callable[[str, Mapping[str, Any], Mapping[str, Any]], dict[str, int]] = lambda package, work, apply: {}
+    wants_work: bool = False
+    """第 3 批整格改字那二十类：`write(package, apply, work)`——拿判定读的那一份书当底稿（`adopt_cells`），判定和写之间那一格被作者的保存
+    改掉了就 `BaseChanged`、一个字不写。别的类照旧 `write(package, apply)`。"""
 
 
 def _tombstoned(delete: Callable[[str, str], Mapping[str, Any]], key: str = "id") -> Callable[[str, Mapping[str, Any]], Receipt]:
@@ -472,6 +483,27 @@ def _add_note_folder(package: str, apply: Mapping[str, Any]) -> Receipt:
     return {"createdId": folder_id, "tombstoneId": None}
 
 
+def _no_impact(package: str, work: Mapping[str, Any], apply: Mapping[str, Any]) -> dict[str, int]:
+    return {}
+
+
+def _existence_impact(package: str, work: Mapping[str, Any], apply: Mapping[str, Any]) -> dict[str, int]:
+    """改在场区间：改完以后有几份版本落到区间外、读不到（同 `existence-impact`，作者点「应用」时那道门问的就是它）。AI / 替身那一路不弹框
+    （单子 order-adopt-b3、设计 5.4），回给模型的那一句带上这个数。数不出来（卡或时刻刚被删）当 0，写那一步自己会失败。"""
+    from .cards import card_existence_impact
+
+    card = next((row for row in work.get("concepts" if apply["cardKind"] == "concept" else "relations", []) if row.get("id") == apply["id"]), None)
+    if card is None:
+        return {}
+    patch = apply["patch"]
+    start = patch["existsFrom"] if "existsFrom" in patch else card.get("existsFrom")
+    end = patch["existsUntil"] if "existsUntil" in patch else card.get("existsUntil")
+    try:
+        return card_existence_impact(package, apply["cardKind"], str(apply["id"]), start, end)
+    except (NotFoundError, PackageError):
+        return {}
+
+
 ADOPT_KINDS: dict[str, AdoptKind] = {
     "chapter.remove": AdoptKind(_tombstoned(_delete_chapter), _chapter_impact),
     "beat.remove": AdoptKind(_tombstoned(_delete_beat)),
@@ -495,8 +527,17 @@ ADOPT_KINDS: dict[str, AdoptKind] = {
     "writing.rule.add": AdoptKind(_add_writing_rule),
     "note.add": AdoptKind(_add_note),
     "note.folder.add": AdoptKind(_add_note_folder),
+    **{kind: AdoptKind(adopt_cells.write, impact, wants_work=True) for kind, impact in (
+        ("plan.node.body", _no_impact), ("card.description", _no_impact), ("time.point.rename", _no_impact),
+        ("card.existence", _existence_impact), ("chapter.rename", _no_impact), ("material.edit", _no_impact),
+        ("card.fields", _no_impact), ("card.field_values", _no_impact), ("writing.rule.edit", _no_impact),
+        ("work.title", _no_impact), ("note.edit", _no_impact), ("note.folder.rename", _no_impact),
+        ("beat.fields", _no_impact), ("chapter.outline", _no_impact), ("volume.outline", _no_impact),
+        ("story_line.rename", _no_impact), ("card_category.rename", _no_impact), ("volume.rename", _no_impact),
+        ("plan.node.ref.update", _no_impact), ("plan.node.fields", _no_impact),
+    )},
 }
-"""已经搬到后端采纳的类（第 1 批：七类带墓碑的删除；第 2 批：十五类新增）。键 = `contracts/adopt-on-backend.json` 的 `kinds` = `adopt_judge.JUDGES` 的键。"""
+"""已经搬到后端采纳的类（第 1 批：七类带墓碑的删除；第 2 批：十五类新增；第 3 批：二十类整格改字）。键 = `contracts/adopt-on-backend.json` 的 `kinds` = `adopt_judge.JUDGES` 的键。"""
 
 
 # ---------------------------------------------------------------------------
@@ -669,6 +710,13 @@ def _blocked_drifted_why(kind: str, item: Mapping[str, Any] | None) -> str:
         word = "概念分类" if target.get("card_kind") == "concept" else "关系分类"
         name = str(payload.get("name") or "")
         return f"{word}里已经有叫「{name}」的了，同一类里分类名不能重；先把那一个改个名，再来采纳"
+    if kind == "card_category.rename" and item is not None:
+        # 同 `card_category.add` 同名那一种（前端 `CATEGORY_NAME_TAKEN`）：作者、AI、替身都不写。哪一类照这个分类自己（提议那一刻的 base 不记 kind，
+        # 判定那一刻读的书里有），这里拿不到书，说「同一类里」。
+        raw_payload = item.get("payload")
+        payload = raw_payload if isinstance(raw_payload, Mapping) else {}
+        name = str(payload.get("name") or "")
+        return f"同一类里已经有叫「{name}」的分类了，分类名不能重；先把那一个改个名，再来采纳"
     return "这一处已经和提议时的前提冲突，不能采纳"
 
 
@@ -877,8 +925,13 @@ def adopt_items(
             one.impact = spec.impact(package, work, apply)
             placed = _after_earlier_cards(package, owner, item_id, apply, work)
             try:
-                receipt = spec.write(package, placed)
-            except (NotFoundError, PackageError, sqlite3.DatabaseError, OSError, ValueError) as exc:
+                receipt = spec.write(package, placed, work) if spec.wants_work else spec.write(package, placed)
+            except BaseChanged:
+                # 判定读书和写之间那一格被作者的保存改掉了（作者的保存不走采纳锁）：领域函数比底稿对不上、一个字没写（`adopt_cells` 抬头）。
+                # 作者那一路说「按下之后又被改过了」，AI / 替身照 D-1 留给作者。
+                one.code, one.why = ("stale", STALE) if by == "author" else ("needs_author", NEEDS_AUTHOR)
+                break
+            except (NotFoundError, PackageError, sqlite3.DatabaseError, OSError, ValueError, KeyError) as exc:
                 _LOG.warning("adopt write failed: item=%s kind=%s reason=%s", item_id, kind, type(exc).__name__)
                 one.code, one.why = "write_failed", WRITE_FAILED
                 break
@@ -982,6 +1035,8 @@ class _UndoPlan:
     item: dict[str, Any]
     apply: dict[str, Any]
     tombstone: dict[str, Any] | None = None
+    work: Mapping[str, Any] = field(default_factory=dict)
+    """判撤回时读的那一份书：第 3 批写回那一笔拿它当底稿（`adopt_cells`）。"""
 
 
 def _execute_undo(package: str, plan: _UndoPlan) -> None:
@@ -991,6 +1046,9 @@ def _execute_undo(package: str, plan: _UndoPlan) -> None:
     if to == "restoreRemoved":
         assert plan.tombstone is not None
         tombstone_module.restore_tombstone(package, plan.tombstone)
+        return
+    if to in adopt_cells.CELL_WRITERS:
+        adopt_cells.write(package, apply, plan.work)
         return
     if to == "timePointRemove":
         from .timeline import delete_time_node
@@ -1065,7 +1123,7 @@ def _plan_undo(package: str, item_id: str) -> _UndoPlan | tuple[str, str, dict[s
     if verdict["outcome"] != "revertible" or verdict.get("apply") is None or (is_tombstone and tombstone is None):
         plain = verdict.get("plain")
         return "modified", plain or UNDO_MODIFIED, item, list(verdict["reasons"]), plain
-    return _UndoPlan(item=item, apply=dict(verdict["apply"]), tombstone=tombstone)
+    return _UndoPlan(item=item, apply=dict(verdict["apply"]), tombstone=tombstone, work=work)
 
 
 def undo_check(package: str | Path, item_id: str) -> dict[str, Any]:
@@ -1117,7 +1175,10 @@ def undo_item(package: str | Path, item_id: str, *, still_open: Callable[[], boo
             _execute_undo(package, plan)
         except tombstone_module.RestoreConflict as exc:
             return refused("modified", UNDO_MODIFIED, item, exc.reasons, point)
-        except (NotFoundError, PackageError, sqlite3.DatabaseError, OSError, ValueError) as exc:
+        except BaseChanged:
+            # 判撤回读书和写回之间那一格又被改了（同采纳那一笔，`adopt_cells` 抬头）：一个字没写，照「已经修改，无法撤回」说。
+            return refused("modified", UNDO_MODIFIED, item, None, point)
+        except (NotFoundError, PackageError, sqlite3.DatabaseError, OSError, ValueError, KeyError) as exc:
             _LOG.warning("undo write failed: item=%s reason=%s", item_id, type(exc).__name__)
             return refused("write_failed", UNDO_WRITE_FAILED, item, None, point)
         try:
@@ -1189,7 +1250,10 @@ def undo_batch(package: str | Path, batch_id: str, *, still_open: Callable[[], b
                 stopped = {"itemId": item_id, "code": "modified", "why": UNDO_MODIFIED, "reasons": exc.reasons,
                            "plain": tombstone_module.plain_reasons(kind, exc.reasons)}
                 break
-            except (NotFoundError, PackageError, sqlite3.DatabaseError, OSError, ValueError) as exc:
+            except BaseChanged:
+                stopped = {"itemId": item_id, "code": "modified", "why": UNDO_MODIFIED, "reasons": [], "plain": None}
+                break
+            except (NotFoundError, PackageError, sqlite3.DatabaseError, OSError, ValueError, KeyError) as exc:
                 _LOG.warning("batch undo write failed: item=%s reason=%s", item_id, type(exc).__name__)
                 stopped = {"itemId": item_id, "code": "write_failed", "why": UNDO_WRITE_FAILED, "reasons": [], "plain": None}
                 break

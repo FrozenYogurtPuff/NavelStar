@@ -202,6 +202,16 @@ def _update_card_fields(
 ) -> dict[str, int]:
     """改卡上的几格（概念：标题 / 分类 / 别名；关系：两端 / 分类 / 线上的字 / 方向 / 别名）。`base`（BASECHECK）：那几格改之前的值，别名照
     `_aliases` 规整了再比，方向按真假比。"""
+    with _write_package(package_path) as conn:
+        _update_card_fields_conn(conn, kind, card_id, changes, base)
+        revision = _bump_revision(conn)
+    return {"revision": revision}
+
+
+def _update_card_fields_conn(
+    conn: sqlite3.Connection, kind: CardKind, card_id: str, changes: dict[str, Any], base: Mapping[str, Any] | None = None,
+) -> None:
+    """`_update_card_fields` 在给定的写事务里做的那一段：不提交、不 bump（采纳「改设定卡几格」那一笔连描述一起写，同一个事务，单子 order-adopt-b3）。"""
     columns = (
         {"title": "title", "type": "type", "aliases": "aliases_json"}
         if kind == "concept"
@@ -227,38 +237,35 @@ def _update_card_fields(
         values.append(value)
     if not assignments:
         raise CardConstraintError("card update is empty")
-    with _write_package(package_path) as conn:
-        _require_card(conn, kind, card_id)
-        if base:
-            row = conn.execute(f"SELECT * FROM {_table(kind)} WHERE id=?", (card_id,)).fetchone()
-            stored: dict[str, Any] = {"type": row["type"], "aliases": json.loads(row["aliases_json"] or "[]")}
-            if kind == "concept":
-                stored["title"] = row["title"]
-            else:
-                stored.update({"aId": row["a_id"], "bId": row["b_id"], "value": row["value"], "directed": bool(row["directed"])})
-            base_check.verify(base, changes, stored, {"aliases": _aliases, "directed": bool})
-        old_type = card_categories.card_types(conn, kind, [card_id])[0]
-        if kind == "relation":
-            row = conn.execute("SELECT a_id,b_id FROM relation WHERE id=?", (card_id,)).fetchone()
-            assert row is not None
-            a_id = changes.get("aId", row["a_id"])
-            b_id = changes.get("bId", row["b_id"])
-            _require_concept(conn, a_id)
-            _require_concept(conn, b_id)
-            if a_id == b_id:
-                raise CardConstraintError("relation endpoints must be different concepts")
-        conn.execute(
-            f"UPDATE {_table(kind)} SET {', '.join(assignments)} WHERE id=?",
-            (*values, card_id),
-        )
-        if "type" in changes and changes["type"] != old_type:
-            # 换分类：新名字不在清单里就加；旧分类因此再没有卡、又没写模板，就从清单拿掉（同一个事务）。字段值先按旧分类的字段表
-            # 搬（prune 可能把旧分类拿掉，但它有字段就不会被拿掉）。
-            card_categories.ensure(conn, kind, changes["type"])
-            carry_field_values(conn, kind, card_id, old_type, changes["type"])
-            card_categories.prune(conn, kind, old_type)
-        revision = _bump_revision(conn)
-    return {"revision": revision}
+    _require_card(conn, kind, card_id)
+    if base:
+        row = conn.execute(f"SELECT * FROM {_table(kind)} WHERE id=?", (card_id,)).fetchone()
+        stored: dict[str, Any] = {"type": row["type"], "aliases": json.loads(row["aliases_json"] or "[]")}
+        if kind == "concept":
+            stored["title"] = row["title"]
+        else:
+            stored.update({"aId": row["a_id"], "bId": row["b_id"], "value": row["value"], "directed": bool(row["directed"])})
+        base_check.verify(base, changes, stored, {"aliases": _aliases, "directed": bool})
+    old_type = card_categories.card_types(conn, kind, [card_id])[0]
+    if kind == "relation":
+        row = conn.execute("SELECT a_id,b_id FROM relation WHERE id=?", (card_id,)).fetchone()
+        assert row is not None
+        a_id = changes.get("aId", row["a_id"])
+        b_id = changes.get("bId", row["b_id"])
+        _require_concept(conn, a_id)
+        _require_concept(conn, b_id)
+        if a_id == b_id:
+            raise CardConstraintError("relation endpoints must be different concepts")
+    conn.execute(
+        f"UPDATE {_table(kind)} SET {', '.join(assignments)} WHERE id=?",
+        (*values, card_id),
+    )
+    if "type" in changes and changes["type"] != old_type:
+        # 换分类：新名字不在清单里就加；旧分类因此再没有卡、又没写模板，就从清单拿掉（同一个事务）。字段值先按旧分类的字段表
+        # 搬（prune 可能把旧分类拿掉，但它有字段就不会被拿掉）。
+        card_categories.ensure(conn, kind, changes["type"])
+        carry_field_values(conn, kind, card_id, old_type, changes["type"])
+        card_categories.prune(conn, kind, old_type)
 
 
 def write_card_text(
@@ -274,37 +281,68 @@ def write_card_text(
 
     `base`（BASECHECK）：`{text: 改之前那一份}`。写某一刻那一版时 `text: null` = 那一刻原来没有自己那一版（和存了一份空的分开）。"""
     with _write_package(package_path) as conn:
-        _require_card(conn, kind, card_id)
-        if time_point_id is not None:
-            # 时间点书里没有了单独说（EXP-BATCH8 单 26 · R6）：~~一律走 `_require_time_point` 的 422 `constraint_violated`~~——前端只认 404 才把
-            # 这一笔扔掉、把字摆出来，422 走通用失败：横条收不掉、重试又 422。先查卡、后查时间点（两样都不在时说卡不在）；是文件夹的照旧 422。
-            # `_require_time_point` 不动：字段值、出场区间那几处还靠它回 422。
-            if conn.execute("SELECT 1 FROM time_node WHERE id=?", (time_point_id,)).fetchone() is None:
-                raise CardTimePointGoneError("这个时间点已经不在书里了")
-            _require_time_point(conn, time_point_id)
-        # 底稿（BASECHECK）在「卡在不在、那个时间点在不在」**之后**比：那一刻连同时间点被删了，删的时候那一版跟着没了，先比底稿就成了 409「被别处改过」，
-        # 页面认不出「时间点不在了」那一种（e2e card-time-gone，gate-1 撞出来的）。
-        if base:
-            if time_point_id is None:
-                held = conn.execute(f"SELECT description FROM {_table(kind)} WHERE id=?", (card_id,)).fetchone()[0]
-            else:
-                own = conn.execute(
-                    "SELECT text FROM card_snapshot WHERE card_id=? AND card_kind=? AND time_point_id=?",
-                    (card_id, kind, time_point_id),
-                ).fetchone()
-                held = None if own is None else own[0]
-            base_check.verify(base, {"text": text}, {"text": held})
+        _write_card_text_conn(conn, kind, card_id, time_point_id, text, base)
+        revision = _bump_revision(conn)
+    return {"revision": revision}
+
+
+def _write_card_text_conn(
+    conn: sqlite3.Connection, kind: CardKind, card_id: str, time_point_id: str | None, text: str, base: Mapping[str, Any] | None = None,
+) -> None:
+    """`write_card_text` 在给定的写事务里做的那一段：不提交、不 bump。"""
+    _require_card(conn, kind, card_id)
+    if time_point_id is not None:
+        # 时间点书里没有了单独说（EXP-BATCH8 单 26 · R6）：~~一律走 `_require_time_point` 的 422 `constraint_violated`~~——前端只认 404 才把
+        # 这一笔扔掉、把字摆出来，422 走通用失败：横条收不掉、重试又 422。先查卡、后查时间点（两样都不在时说卡不在）；是文件夹的照旧 422。
+        # `_require_time_point` 不动：字段值、出场区间那几处还靠它回 422。
+        if conn.execute("SELECT 1 FROM time_node WHERE id=?", (time_point_id,)).fetchone() is None:
+            raise CardTimePointGoneError("这个时间点已经不在书里了")
+        _require_time_point(conn, time_point_id)
+    # 底稿（BASECHECK）在「卡在不在、那个时间点在不在」**之后**比：那一刻连同时间点被删了，删的时候那一版跟着没了，先比底稿就成了 409「被别处改过」，
+    # 页面认不出「时间点不在了」那一种（e2e card-time-gone，gate-1 撞出来的）。
+    if base:
         if time_point_id is None:
-            conn.execute(f"UPDATE {_table(kind)} SET description=? WHERE id=?", (text, card_id))
+            held = conn.execute(f"SELECT description FROM {_table(kind)} WHERE id=?", (card_id,)).fetchone()[0]
         else:
-            conn.execute(
-                """
-                INSERT INTO card_snapshot(card_id,card_kind,time_point_id,text)
-                VALUES(?,?,?,?)
-                ON CONFLICT(card_id,card_kind,time_point_id) DO UPDATE SET text=excluded.text
-                """,
-                (card_id, kind, time_point_id, text),
-            )
+            own = conn.execute(
+                "SELECT text FROM card_snapshot WHERE card_id=? AND card_kind=? AND time_point_id=?",
+                (card_id, kind, time_point_id),
+            ).fetchone()
+            held = None if own is None else own[0]
+        base_check.verify(base, {"text": text}, {"text": held})
+    if time_point_id is None:
+        conn.execute(f"UPDATE {_table(kind)} SET description=? WHERE id=?", (text, card_id))
+    else:
+        conn.execute(
+            """
+            INSERT INTO card_snapshot(card_id,card_kind,time_point_id,text)
+            VALUES(?,?,?,?)
+            ON CONFLICT(card_id,card_kind,time_point_id) DO UPDATE SET text=excluded.text
+            """,
+            (card_id, kind, time_point_id, text),
+        )
+
+
+def update_card_cells(
+    package_path: str | Path,
+    kind: CardKind,
+    card_id: str,
+    changes: dict[str, Any],
+    text: str | None,
+    *,
+    base: Mapping[str, Any] | None = None,
+    text_base: Mapping[str, Any] | None = None,
+) -> dict[str, int]:
+    """采纳「改设定卡几格」（`card.fields`，单子 order-adopt-b3）：卡上那几格（`_update_card_fields` 那一套）和最初那一份描述，**一个事务**里写完。
+    前端原来分两三笔（改卡、别名、描述），中间失败会只写一半。`changes` 空了只写描述，`text` 是 `None` 不写描述；两样都空是程序错。
+    `base` / `text_base`：两样各自的底稿（BASECHECK），对不上整笔回滚、一个字不写。"""
+    if not changes and text is None:
+        raise CardConstraintError("card update is empty")
+    with _write_package(package_path) as conn:
+        if changes:
+            _update_card_fields_conn(conn, kind, card_id, changes, base)
+        if text is not None:
+            _write_card_text_conn(conn, kind, card_id, None, text, text_base)
         revision = _bump_revision(conn)
     return {"revision": revision}
 

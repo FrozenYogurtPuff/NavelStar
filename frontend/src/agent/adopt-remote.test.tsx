@@ -4,6 +4,8 @@ import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { BeatNow, ChapterNow, UndoApply, UndoWork, WorkText } from "../changeList";
 import type { RemoteAdoptEnd, RemoteBatchUndoEnd, RemoteRun, RemoteUndoEnd } from "../session";
 import type { LiveDeckHandle } from "./cardDecisions";
+import type { FieldDef, Work } from "../types";
+import { undoWorkOf, workTextOf } from "../variants/VariantAWrite";
 import {
   batchUndoConfirm,
   ChangeListPanel,
@@ -375,10 +377,10 @@ describe("一起采纳：名单内外混着走（设计 5.3）", () => {
       item({
         id: "i3",
         position: 2,
-        kind: "chapter.rename",
+        kind: "chapter.move",
         target: { chapterId: "c1" },
-        payload: { chapterId: "c1", title: "新名字" },
-        base: { title: "雨夜" },
+        payload: { chapterId: "c1", volumeId: null, afterId: null },
+        base: {},
       }),
     ];
     const sent = backend(items);
@@ -396,10 +398,10 @@ describe("一起采纳：名单内外混着走（设计 5.3）", () => {
     act(() => registered.get("i3")?.adoptTogether?.(["i1", "i2", "i3"], (end) => (ended = end)));
     // 走不完时红在这一句上、带着走到了哪（`calls.order`），不是挂满测试的时限。
     await waitFor(() => expect({ ended, order: calls.order }).toMatchObject({ ended: { written: ["i1", "i2", "i3"], stop: null } }),);
-    // 两条删章带着同一趟、一次接书；轮到改章名（名单外）之前接上，它走老路。
+    // 两条删章带着同一趟、一次接书；轮到挪章（名单外；~~改章名~~第 3 批搬到了后端）之前接上，它走老路。
     // 两条删章开跑之前一次问完（`gateMany`，BATCHDELETE 第 0 步；~~框照旧在每一条调后端之前问~~），之后各自不再走单个那一个框；
     // 这一趟在头一条之前开（只是记下这一刻各章动过几次，没有副作用）。
-    expect(calls.order).toEqual(["gateMany:chapterRemove+chapterRemove", "open", "adopt:i1", "adopt:i2", "close", "old:chapterRename"]);
+    expect(calls.order).toEqual(["gateMany:chapterRemove+chapterRemove", "open", "adopt:i1", "adopt:i2", "close", "old:chapterMove"]);
     expect(calls.gateMany).toEqual([{ asked: [{ to: "chapterRemove", id: "c2" }, { to: "chapterRemove", id: "c3" }], others: 1 }]);
     expect(calls.gate).toEqual([]);
     expect(calls.adopt.map((one) => one.batch)).toEqual([["i1", "i2", "i3"], ["i2", "i3"]]);
@@ -415,7 +417,7 @@ describe("一起采纳：名单内外混着走（设计 5.3）", () => {
   it("后端、老路、后端：轮到老路那一条之前收一趟、之后再开一趟，两趟带同一个批号（BATCHDELETE 第 3 步）", async () => {
     const items = [
       item({ id: "i1", position: 0 }),
-      item({ id: "i2", position: 1, kind: "chapter.rename", target: { chapterId: "c1" }, payload: { chapterId: "c1", title: "新名字" }, base: { title: "雨夜" } }),
+      item({ id: "i2", position: 1, kind: "chapter.move", target: { chapterId: "c1" }, payload: { chapterId: "c1", volumeId: null, afterId: null }, base: {} }),
       item({ id: "i3", position: 2, kind: "chapter.remove", target: { chapterId: "c3" }, payload: { chapterId: "c3" }, base: { title: "回城", volumeId: "v1" } }),
     ];
     backend(items);
@@ -435,7 +437,7 @@ describe("一起采纳：名单内外混着走（设计 5.3）", () => {
       "open",
       "adopt:i1",
       "close",
-      "old:chapterRename",
+      "old:chapterMove",
       "open",
       "adopt:i3",
       "close",
@@ -463,7 +465,7 @@ describe("一趟里要问的有两条以上：开跑之前一次问完", () => {
       base: { exists: true, title: "入司夜", description: "", parent_id: null, after_id: null },
     });
   const rename = (id: string, position: number) =>
-    item({ id, position, kind: "chapter.rename", target: { chapterId: "c1" }, payload: { chapterId: "c1", title: "新名字" }, base: { title: "雨夜" } });
+    item({ id, position, kind: "chapter.move", target: { chapterId: "c1" }, payload: { chapterId: "c1", volumeId: null, afterId: null }, base: {} });
   const withTime = (): WorkText => ({
     ...work(),
     timePoint: (id) => (id === "t1" ? { id, kind: "point", title: "入司夜", description: "", parentId: null, afterId: null } : undefined),
@@ -483,7 +485,7 @@ describe("一趟里要问的有两条以上：开跑之前一次问完", () => {
     return () => ended;
   }
 
-  it("两条删章 + 一条删时间点 + 一条改章名：三条一次交给 gateMany（另外 1 条），单个那一个框一次都不弹；照旧逐条采纳、一趟接一次书", async () => {
+  it("两条删章 + 一条删时间点 + 一条挪章：三条一次交给 gateMany（另外 1 条），单个那一个框一次都不弹；照旧逐条采纳、一趟接一次书", async () => {
     const items = [removeChapter("i1", "c2", 0, "渡口"), removeTime("i2", 1), removeChapter("i3", "c3", 2, "回城"), rename("i4", 3)];
     backend(items);
     const { remote, calls } = hands(items);
@@ -500,7 +502,7 @@ describe("一趟里要问的有两条以上：开跑之前一次问完", () => {
       "adopt:i2",
       "adopt:i3",
       "close",
-      "old:chapterRename",
+      "old:chapterMove",
     ]);
   });
 
@@ -525,7 +527,7 @@ describe("一趟里要问的有两条以上：开跑之前一次问完", () => {
     const ended = await together(items, "i2", remote, calls);
     await waitFor(() => expect(ended()).toMatchObject({ written: ["i1", "i2"], stop: null }));
     expect(calls.gateMany).toEqual([]);
-    expect(calls.order).toEqual(["open", "gate:chapterRemove", "adopt:i1", "close", "old:chapterRename"]);
+    expect(calls.order).toEqual(["open", "gate:chapterRemove", "adopt:i1", "close", "old:chapterMove"]);
   });
 
   it("问过的只管这一趟：这一趟停在第 1 条（后端没采纳成），再单点第 2 条「应用」照旧问单个那一个框", async () => {
@@ -1267,4 +1269,228 @@ describe("第 2 批十五类新增：卡上「应用」「撤回」全部走后�
     );
     expect(calls.order).toEqual(["open", "gate:storyLineAdd", "adopt:i-line", "adopt:i-node", "close"]);
   });
+});
+
+describe("第 3 批二十类整格改字：卡上「应用」「撤回」全部走后端，不经老路（单子 order-adopt-b3）", () => {
+  /*
+    一本小书（同 `adoptCases.generate.test.ts` 那一本的样子），交给面板的是 `workTextOf` / `undoWorkOf` 那两份——判定、撤回判定照真的那一份书跑，
+    卡上摆的是「应用」「撤回」才点得到。
+  */
+  const FIELDS: FieldDef[] = [
+    { id: "fld-camp", name: "阵营", type: "single", options: [{ id: "opt-a", label: "正派" }, { id: "opt-b", label: "反派" }] },
+  ];
+  const book = (edit: (work: Work) => void = () => {}): Work => {
+    const work: Work = {
+      title: "雾港旧事",
+      packageName: "b3",
+      revision: 1,
+      volumes: [{ id: "v1", position: 0, title: "第一卷", outline: "" }],
+      chapters: [
+        {
+          id: "c1", volumeId: "v1", position: 0, title: "雨夜", wordCount: 6, version: 1, timePointId: null, outline: "", text: "雨下了一夜。",
+          beats: [{ id: "b1", position: 0, title: "等信", range: null, color: "", tailFollowing: false }],
+        },
+      ],
+      timeNodes: [
+        { id: "t1", parentId: null, position: 0, kind: "point", title: "立春", description: "" },
+        { id: "t2", parentId: null, position: 1, kind: "point", title: "惊蛰", description: "" },
+      ],
+      lines: [{ id: "L1", position: 0, title: "主线", color: "#6b7280", description: "", fields: structuredClone(FIELDS) }],
+      nodes: [{
+        id: "n1", lineId: "L1", parentId: null, position: 0, title: "她等到了信", body: "", timePointId: null, fieldValues: {},
+        textRefs: [{ id: "r1", position: 0, from: { chapterId: "c1", beatId: null }, to: { chapterId: "c1", beatId: null }, timePointId: null }],
+      }],
+      concepts: [
+        { id: "k1", title: "沈砚", type: "人物", aliases: [], description: "", snapshots: {}, existsFrom: null, existsUntil: null, fieldValues: {} },
+        { id: "k2", title: "林照", type: "人物", aliases: [], description: "", snapshots: {}, existsFrom: null, existsUntil: null, fieldValues: {} },
+      ],
+      relations: [],
+      cardCategories: [{ id: "cat-p", kind: "concept", name: "人物", description: "", template: "", position: 0, fields: structuredClone(FIELDS) }],
+      materials: [{ id: "m1", position: 0, title: "潮汐", useWhen: "", body: "初一大潮。" }],
+      notes: [{ id: "nt1", folderId: null, body: "第一条笔记。", createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z" }],
+      noteFolders: [{ id: "nf1", parentId: null, title: "灵感" }],
+      writingRules: [{
+        id: "wr1", text: "少用形容词。", enabled: true, createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z",
+        sourceChangeItemId: null, scope: [],
+      }],
+      locks: [],
+      revisions: [],
+      context: [],
+      candidates: [],
+      analysis: [],
+      thread: [],
+    };
+    edit(work);
+    return work;
+  };
+  const chapter = (work: Work) => work.chapters[0];
+
+  const CHANGE_CASES: readonly {
+    kind: string;
+    target: Record<string, unknown>;
+    payload: Record<string, unknown>;
+    base: Record<string, unknown>;
+    application: Record<string, unknown>;
+    adopted: (work: Work) => void;
+    expectChapters?: string[];
+    expectUndoChapters?: string[];
+  }[] = [
+    {
+      kind: "chapter.outline", target: { chapter_id: "c1" }, payload: { outline: "她等到了信。" }, base: { exists: true, chapter_id: "c1", outline: "" },
+      application: { kind: "chapterOutline", chapterId: "c1", before: "", after: "她等到了信。" },
+      adopted: (w) => { chapter(w).outline = "她等到了信。"; }, expectChapters: ["c1"],
+    },
+    {
+      kind: "volume.outline", target: { volume_id: "v1" }, payload: { outline: "雨季。" }, base: { exists: true, volume_id: "v1", outline: "" },
+      application: { kind: "volumeOutline", volumeId: "v1", before: "", after: "雨季。" },
+      adopted: (w) => { w.volumes[0].outline = "雨季。"; },
+    },
+    {
+      kind: "card.description", target: { id: "k1" }, payload: { description: "沈砚。" }, base: { exists: true, kind: "concept", id: "k1", description: "", at: null },
+      application: { kind: "card", cardKind: "concept", cardId: "k1", at: null, hadOwnVersion: true, before: "", after: "沈砚。" },
+      adopted: (w) => { w.concepts[0].description = "沈砚。"; },
+    },
+    {
+      kind: "plan.node.body", target: { id: "n1", type: "plan.node" }, payload: { description: "拆信。" }, base: { exists: true, id: "n1", body: "" },
+      application: { kind: "node", nodeId: "n1", before: "", after: "拆信。" },
+      adopted: (w) => { w.nodes[0].body = "拆信。"; },
+    },
+    {
+      kind: "plan.node.fields", target: { id: "n1" }, payload: { title: "信来了" }, base: { exists: true, title: "她等到了信", timePointId: null, values: {} },
+      application: { kind: "planNodeFields", planNodeId: "n1", before: { title: "她等到了信" }, after: { title: "信来了" } },
+      adopted: (w) => { w.nodes[0].title = "信来了"; },
+    },
+    {
+      kind: "plan.node.ref.update", target: { node_id: "n1", ref_id: "r1" },
+      payload: { from_chapter_id: "c1", from_beat_id: "b1", to_chapter_id: "c1", to_beat_id: null, time_point_id: "t1" },
+      base: { exists: true, node_id: "n1", ref_id: "r1", from_chapter_id: "c1", from_beat_id: null, to_chapter_id: "c1", to_beat_id: null, time_point_id: null },
+      application: {
+        kind: "planNodeRefUpdate", nodeId: "n1", refId: "r1",
+        before: { fromChapterId: "c1", fromBeatId: null, toChapterId: "c1", toBeatId: null, timePointId: null },
+        after: { fromChapterId: "c1", fromBeatId: "b1", toChapterId: "c1", toBeatId: null, timePointId: "t1" },
+      },
+      adopted: (w) => { w.nodes[0].textRefs[0] = { id: "r1", position: 0, from: { chapterId: "c1", beatId: "b1" }, to: { chapterId: "c1", beatId: null }, timePointId: "t1" }; },
+    },
+    {
+      kind: "time.point.rename", target: { id: "t1" }, payload: { title: "立春日" }, base: { exists: true, title: "立春", description: "" },
+      application: { kind: "timePointEdit", timeNodeId: "t1", before: { title: "立春" }, after: { title: "立春日" } },
+      adopted: (w) => { w.timeNodes[0].title = "立春日"; },
+    },
+    {
+      kind: "card.existence", target: { id: "k2" }, payload: { exists_from: "t2" },
+      base: { exists: true, kind: "concept", id: "k2", exists_from: null, exists_until: null },
+      application: { kind: "cardExistence", cardKind: "concept", cardId: "k2", before: { existsFrom: null }, after: { existsFrom: "t2" } },
+      adopted: (w) => { w.concepts[1].existsFrom = "t2"; },
+    },
+    {
+      kind: "chapter.rename", target: { chapterId: "c1" }, payload: { chapterId: "c1", title: "雨夜来信" }, base: { title: "雨夜" },
+      application: { kind: "chapterRename", chapterId: "c1", before: { title: "雨夜" }, after: { title: "雨夜来信" } },
+      adopted: (w) => { chapter(w).title = "雨夜来信"; },
+    },
+    {
+      kind: "material.edit", target: { materialId: "m1" }, payload: { materialId: "m1", after: { body: "初一十五大潮。" } },
+      base: { materialId: "m1", before: { body: "初一大潮。" } },
+      application: { kind: "materialEdit", materialId: "m1", before: { body: "初一大潮。" }, after: { body: "初一十五大潮。" } },
+      adopted: (w) => { w.materials[0].body = "初一十五大潮。"; },
+    },
+    {
+      kind: "card.fields", target: { id: "k1" }, payload: { title: "沈砚之" },
+      base: { exists: true, kind: "concept", id: "k1", cardType: "人物", description: "", aliases: [], title: "沈砚" },
+      application: { kind: "cardFields", cardKind: "concept", cardId: "k1", before: { title: "沈砚" }, after: { title: "沈砚之" } },
+      adopted: (w) => { w.concepts[0].title = "沈砚之"; },
+    },
+    {
+      kind: "card.field_values", target: { id: "k1", at: null, fields: ["fld-camp"] }, payload: { at: null, values: { "fld-camp": "opt-a" } },
+      base: { exists: true, kind: "concept", id: "k1", at: null, values: { "fld-camp": null }, own: { "fld-camp": false } },
+      application: {
+        kind: "cardFieldValues", cardKind: "concept", cardId: "k1", at: null, hadOwnValues: { "fld-camp": false },
+        before: { "fld-camp": null }, after: { "fld-camp": "opt-a" },
+      },
+      adopted: (w) => { w.concepts[0].fieldValues = { "fld-camp": { "": "opt-a" } }; },
+    },
+    {
+      kind: "writing.rule.edit", target: { ruleId: "wr1" }, payload: { ruleId: "wr1", before: { text: "少用形容词。" }, after: { text: "少用副词。" } },
+      base: { text: "少用形容词。", enabled: true },
+      application: { kind: "writingRuleEdit", ruleId: "wr1", before: { text: "少用形容词。" }, after: { text: "少用副词。" }, updatedAt: "2026-11-01T00:00:00Z" },
+      adopted: (w) => { w.writingRules[0].text = "少用副词。"; },
+    },
+    {
+      kind: "work.title", target: {}, payload: { title: "雾港新事" }, base: { exists: true, title: "雾港旧事" },
+      application: { kind: "workTitle", before: "雾港旧事", after: "雾港新事" },
+      adopted: (w) => { w.title = "雾港新事"; },
+    },
+    {
+      kind: "note.edit", target: { noteId: "nt1" }, payload: { noteId: "nt1", after: { body: "改过的笔记。" } }, base: { noteId: "nt1", before: { body: "第一条笔记。" } },
+      application: { kind: "noteEdit", noteId: "nt1", before: { body: "第一条笔记。" }, after: { body: "改过的笔记。" }, updatedAt: "2026-11-01T00:00:00Z" },
+      adopted: (w) => { w.notes[0].body = "改过的笔记。"; },
+    },
+    {
+      kind: "note.folder.rename", target: { folderId: "nf1" }, payload: { folderId: "nf1", after: { title: "灵感碎片" } }, base: { folderId: "nf1", before: { title: "灵感" } },
+      application: { kind: "noteFolderRename", folderId: "nf1", before: { title: "灵感" }, after: { title: "灵感碎片" } },
+      adopted: (w) => { w.noteFolders[0].title = "灵感碎片"; },
+    },
+    {
+      kind: "beat.fields", target: { beatId: "b1" }, payload: { beatId: "b1", after: { title: "等一封信" } }, base: { chapterId: "c1", before: { title: "等信" } },
+      application: { kind: "beatFields", beatId: "b1", before: { title: "等信" }, after: { title: "等一封信" } },
+      adopted: (w) => { chapter(w).beats[0].title = "等一封信"; }, expectChapters: ["c1"],
+    },
+    {
+      kind: "story_line.rename", target: { id: "L1" }, payload: { title: "明线" }, base: { exists: true, title: "主线" },
+      application: { kind: "storyLineRename", lineId: "L1", before: { title: "主线" }, after: { title: "明线" } },
+      adopted: (w) => { w.lines[0].title = "明线"; },
+    },
+    {
+      kind: "volume.rename", target: { volumeId: "v1" }, payload: { volumeId: "v1", title: "卷一 · 雾港" }, base: { exists: true, title: "第一卷" },
+      application: { kind: "volumeRename", volumeId: "v1", before: { title: "第一卷" }, after: { title: "卷一 · 雾港" } },
+      adopted: (w) => { w.volumes[0].title = "卷一 · 雾港"; },
+    },
+    {
+      kind: "card_category.rename", target: { id: "cat-p" }, payload: { name: "角色" }, base: { exists: true, name: "人物", cards: 2 },
+      application: { kind: "cardCategoryRename", categoryId: "cat-p", before: { name: "人物" }, after: { name: "角色" } },
+      adopted: (w) => { w.cardCategories[0].name = "角色"; },
+    },
+  ];
+
+  it("二十类一类不少（名单里第 3 批那几类）", () => {
+    expect(CHANGE_CASES.map((one) => one.kind).sort()).toEqual([
+      "beat.fields", "card.description", "card.existence", "card.field_values", "card.fields", "card_category.rename", "chapter.outline",
+      "chapter.rename", "material.edit", "note.edit", "note.folder.rename", "plan.node.body", "plan.node.fields", "plan.node.ref.update",
+      "story_line.rename", "time.point.rename", "volume.outline", "volume.rename", "work.title", "writing.rule.edit",
+    ]);
+  });
+
+  for (const row of CHANGE_CASES) {
+    it(`${row.kind}：点「应用」走 remote.adopt（冻住该冻的那一章），不走 applyToWork / PATCH status`, async () => {
+      const items = [item({ id: "i1", kind: row.kind, target: row.target, payload: row.payload, base: row.base })];
+      const sent = backend(items);
+      const { remote, calls } = hands(items);
+      mount("i1", remote, calls, { work: workTextOf(book(), {}), undoWork: undoWorkOf(book()) });
+      fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+      await waitFor(() => expect(calls.adopt).toHaveLength(1));
+      expect(calls.adopt[0].itemId).toBe("i1");
+      expect(calls.adopt[0].chapters).toEqual(row.expectChapters ?? []);
+      expect(calls.gate.map((one) => one.to)).toHaveLength(1);
+      expect(calls.applied).toEqual([]);
+      expect(oldPath(sent)).toEqual([]);
+    });
+
+    it(`${row.kind}：点「撤回」走 remote.undo（冻住该冻的那一章），不走 applyToWork / POST revert`, async () => {
+      const items = [
+        item({
+          id: "i1", kind: row.kind, target: row.target, payload: row.payload, base: row.base,
+          status: "adopted", application: row.application, adoptedAt: "2026-11-25T00:00:00Z",
+        }),
+      ];
+      const sent = backend(items);
+      const { remote, calls } = hands(items);
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      const now = book(row.adopted);
+      mount("i1", remote, calls, { work: workTextOf(now, {}), undoWork: undoWorkOf(now) });
+      fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+      await waitFor(() => expect(calls.undo).toHaveLength(1));
+      expect(calls.undo[0]).toEqual({ itemId: "i1", chapters: row.expectUndoChapters ?? [] });
+      expect(calls.applied).toEqual([]);
+      expect(oldPath(sent)).toEqual([]);
+    });
+  }
 });

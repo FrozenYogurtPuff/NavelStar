@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ChangeItemView } from "./api/writes";
 import {
+  applicationOf,
   assess,
   assessUndo,
   changeKinds,
@@ -1423,6 +1424,513 @@ function adoptedAdd(
   }), null);
 }
 
+// ===========================================================================
+// 第 3 批：整格改字 20 类（单子 order-adopt-b3）
+//
+// `records` 这一段现在由 `applicationOf` 现算（`recordFrom`，同名的替换掉冻住的那一条，重生成不会重复）。前端删掉这 20 支 `applicationOf`
+// 那一笔要连 `recordFrom` 这几行一起删、改成原样带上冻住的那一份（同第 1、2 批，见抬头），不然重生成会把记录冲成 `null`。
+// ===========================================================================
+
+function recordFrom(name: string, work: Work, one: ChangeItemView): Record<string, unknown> {
+  const verdict = assess(one, workTextOf(work, {}));
+  const apply = "apply" in verdict ? verdict.apply : null;
+  if (apply === null || apply === undefined) throw new Error(`${name}：判不出写法，记不了`);
+  const receipt = { createdId: null };
+  const expect = applicationOf(apply, undoWorkOf(work), undoWorkOf(work), receipt);
+  if (expect === null) throw new Error(`${name}：applicationOf 记不下来`);
+  const entry: RecordCase = { name, apply, before: work, after: work, receipt, expect };
+  const at = records.findIndex((old) => old.name === name);
+  if (at >= 0) records.splice(at, 1, entry);
+  else records.push(entry);
+  return expect as unknown as Record<string, unknown>;
+}
+
+function adoptedChange(
+  kind: string,
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  application: Record<string, unknown>,
+): ChangeItemView {
+  return item(kind, target, payload, base, { status: "adopted", application, adoptedAt: "2026-11-25T00:00:00Z" });
+}
+
+// --- plan.node.body -------------------------------------------------------
+
+{
+  const kind = "plan.node.body";
+  const target = { id: "n1", type: "plan.node" };
+  const payload = { description: "她拆开信，手在抖。" };
+  const base = { exists: true, id: "n1", body: "" };
+  judge(`${kind} · 能应用`, book(), item(kind, target, payload, base));
+  judge(`${kind} · 作者改过正文`, book((work) => { nodeIn(work, "n1").body = "作者自己写的摘要。"; }), item(kind, target, payload, base));
+  judge(`${kind} · 节点不在`, book(), item(kind, { id: "n-gone" }, payload, { ...base, id: "n-gone" }));
+  judge(`${kind} · 提议那一刻就不在`, book(), item(kind, target, payload, { exists: false, id: "n1" }));
+  judge(`${kind} · 没给正文`, book(), item(kind, target, {}, base));
+
+  const before = book((work) => { nodeIn(work, "n1").body = "旧摘要。"; });
+  const rec = recordFrom(`${kind} · 记录`, before, item(kind, target, payload, { ...base, body: "旧摘要。" }));
+  const one = () => adoptedChange(kind, target, payload, base, rec);
+  revert(`${kind} · 撤得回`, one(), book((work) => { nodeIn(work, "n1").body = "她拆开信，手在抖。"; }), null);
+  revert(`${kind} · 采纳之后又改过`, one(), book((work) => { nodeIn(work, "n1").body = "又改了一遍。"; }), null);
+  revert(`${kind} · 节点不在了`, one(), book((work) => { work.nodes = work.nodes.filter((node) => node.id !== "n1" && node.parentId !== "n1"); }), null);
+}
+
+// --- card.description -----------------------------------------------------
+
+{
+  const kind = "card.description";
+  const payload = { description: "沈砚，巡夜司的人。" };
+  const initial = { exists: true, kind: "concept", id: "k1", description: "", at: null };
+  const atT1 = { exists: true, kind: "concept", id: "k1", description: "沈砚立春那天到了雾港。", at: "t1" };
+  const atT2 = { exists: true, kind: "concept", id: "k1", description: "沈砚立春那天到了雾港。", at: "t2" };
+  judge(`${kind} · 最初那一份 · 能应用`, book(), item(kind, { id: "k1" }, payload, initial));
+  judge(`${kind} · 那一刻自己那一版 · 能应用`, book(), item(kind, { id: "k1", at: "t1" }, payload, atT1));
+  judge(`${kind} · 那一刻接着用前面的 · 能应用`, book(), item(kind, { id: "k1", at: "t2" }, payload, atT2));
+  judge(`${kind} · AI 把关系卡报成概念卡 · 照 base 认关系卡`, book(), item(kind, { id: "rel1", kind: "concept" }, payload,
+    { exists: true, kind: "relation", id: "rel1", description: "", at: null }));
+  judge(`${kind} · 作者改过描述`, book((work) => { work.concepts[0].description = "作者写的。"; }), item(kind, { id: "k1" }, payload, initial));
+  judge(`${kind} · 卡不在`, book(), item(kind, { id: "k-gone" }, payload, { ...initial, id: "k-gone" }));
+  judge(`${kind} · base 里的 kind 认不出`, book(), item(kind, { id: "n1" }, payload, { ...initial, kind: "plan.node", id: "n1" }));
+  judge(`${kind} · 没给描述`, book(), item(kind, { id: "k1" }, {}, initial));
+
+  const recInitial = recordFrom(`${kind} · 记录 · 最初那一份`, book((work) => { work.concepts[0].description = "旧描述。"; }),
+    item(kind, { id: "k1" }, payload, { ...initial, description: "旧描述。" }));
+  const recOwn = recordFrom(`${kind} · 记录 · 那一刻原来有自己那一版`, book(), item(kind, { id: "k1", at: "t1" }, payload, atT1));
+  const recInherited = recordFrom(`${kind} · 记录 · 那一刻原来没有自己那一版`, book(), item(kind, { id: "k1", at: "t2" }, payload, atT2));
+
+  revert(`${kind} · 最初那一份 · 撤得回`, adoptedChange(kind, { id: "k1" }, payload, initial, recInitial),
+    book((work) => { work.concepts[0].description = "沈砚，巡夜司的人。"; }), null);
+  revert(`${kind} · 那一刻原来有自己那一版 · 撤得回`, adoptedChange(kind, { id: "k1", at: "t1" }, payload, atT1, recOwn),
+    book((work) => { work.concepts[0].snapshots = { t1: "沈砚，巡夜司的人。" }; }), null);
+  revert(`${kind} · 那一刻原来没有自己那一版 · 撤回删掉那一版`, adoptedChange(kind, { id: "k1", at: "t2" }, payload, atT2, recInherited),
+    book((work) => { work.concepts[0].snapshots = { t1: "沈砚立春那天到了雾港。", t2: "沈砚，巡夜司的人。" }; }), null);
+  revert(`${kind} · 采纳之后又改过`, adoptedChange(kind, { id: "k1" }, payload, initial, recInitial),
+    book((work) => { work.concepts[0].description = "又改了。"; }), null);
+}
+
+// --- time.point.rename ----------------------------------------------------
+
+{
+  const kind = "time.point.rename";
+  const base = { exists: true, title: "立春", description: "" };
+  judge(`${kind} · 改名 · 能应用`, book(), item(kind, { id: "t1" }, { title: "立春日" }, base));
+  judge(`${kind} · 只改说明 · 能应用`, book(), item(kind, { id: "t1" }, { description: "春天来了。" }, base));
+  judge(`${kind} · 分组也是一条时刻`, book(), item(kind, { id: "f1" }, { title: "早春" }, { exists: true, title: "初春", description: "" }));
+  judge(`${kind} · 作者改过名字`, book((work) => { work.timeNodes[1].title = "立春前"; }), item(kind, { id: "t1" }, { title: "立春日" }, base));
+  judge(`${kind} · 只改说明、作者改过名字不碍事`, book((work) => { work.timeNodes[1].title = "立春前"; }),
+    item(kind, { id: "t1" }, { description: "春天来了。" }, base));
+  judge(`${kind} · 时刻不在`, book(), item(kind, { id: "t-gone" }, { title: "立春日" }, base));
+  judge(`${kind} · 空标题`, book(), item(kind, { id: "t1" }, { title: "" }, base));
+  judge(`${kind} · payload 多一格（叠加认不出）`, book(), item(kind, { id: "t1" }, { title: "立春日", color: "#fff" }, base));
+
+  const rec = recordFrom(`${kind} · 记录`, book(), item(kind, { id: "t1" }, { title: "立春日" }, base));
+  const one = () => adoptedChange(kind, { id: "t1" }, { title: "立春日" }, base, rec);
+  revert(`${kind} · 撤得回`, one(), book((work) => { work.timeNodes[1].title = "立春日"; }), null);
+  revert(`${kind} · 采纳之后又改过`, one(), book((work) => { work.timeNodes[1].title = "立春日后"; }), null);
+}
+
+// --- card.existence -------------------------------------------------------
+
+{
+  const kind = "card.existence";
+  const base = { exists: true, kind: "concept", id: "k2", exists_from: "t1", exists_until: null };
+  judge(`${kind} · 改登场 · 能应用`, book(), item(kind, { id: "k2" }, { exists_from: "t2" }, base));
+  judge(`${kind} · 改退场为一直在 · 能应用`, book(), item(kind, { id: "k2" }, { exists_until: null }, base));
+  judge(`${kind} · 作者改过登场`, book((work) => { work.concepts[1].existsFrom = "t3"; }), item(kind, { id: "k2" }, { exists_from: "t2" }, base));
+  judge(`${kind} · 要落的那一刻不在`, book(), item(kind, { id: "k2" }, { exists_from: "t-gone" }, base));
+  judge(`${kind} · 卡不在`, book(), item(kind, { id: "k-gone" }, { exists_from: "t2" }, { ...base, id: "k-gone" }));
+  judge(`${kind} · 两头都没给`, book(), item(kind, { id: "k2" }, {}, base));
+  judge(`${kind} · 给的不是时刻 id`, book(), item(kind, { id: "k2" }, { exists_from: 3 }, base));
+
+  const rec = recordFrom(`${kind} · 记录`, book(), item(kind, { id: "k2" }, { exists_from: "t2" }, base));
+  const one = () => adoptedChange(kind, { id: "k2" }, { exists_from: "t2" }, base, rec);
+  revert(`${kind} · 撤得回`, one(), book((work) => { work.concepts[1].existsFrom = "t2"; }), null);
+  revert(`${kind} · 采纳之后又改过`, one(), book((work) => { work.concepts[1].existsFrom = "t3"; }), null);
+}
+
+// --- chapter.rename -------------------------------------------------------
+
+{
+  const kind = "chapter.rename";
+  const target = { chapterId: "c1" };
+  const payload = { chapterId: "c1", title: "雨夜来信" };
+  judge(`${kind} · 能应用`, book(), item(kind, target, payload, { title: "雨夜" }));
+  judge(`${kind} · 作者改过章名`, book((work) => { chapterIn(work, "c1").title = "夜雨"; }), item(kind, target, payload, { title: "雨夜" }));
+  judge(`${kind} · 章不在`, book(), item(kind, { chapterId: "c-gone" }, { chapterId: "c-gone", title: "雨夜来信" }, { title: "雨夜" }));
+  judge(`${kind} · base 里没有章名`, book(), item(kind, target, payload, {}));
+  judge(`${kind} · 空章名`, book(), item(kind, target, { chapterId: "c1", title: "" }, { title: "雨夜" }));
+
+  const rec = recordFrom(`${kind} · 记录`, book(), item(kind, target, payload, { title: "雨夜" }));
+  const one = () => adoptedChange(kind, target, payload, { title: "雨夜" }, rec);
+  revert(`${kind} · 撤得回`, one(), book((work) => { chapterIn(work, "c1").title = "雨夜来信"; }), null);
+  revert(`${kind} · 采纳之后又改过`, one(), book((work) => { chapterIn(work, "c1").title = "雨夜的信"; }), null);
+  revert(`${kind} · 采纳之前没有名字`, adoptedChange(kind, target, payload, { title: "" },
+    { kind: "chapterRename", chapterId: "c1", before: { title: "第3章" }, after: { title: "雨夜来信" } }),
+    book((work) => { chapterIn(work, "c1").title = "雨夜来信"; }), null);
+}
+
+// --- material.edit --------------------------------------------------------
+
+{
+  const kind = "material.edit";
+  const withMaterial = (edit: (work: Work) => void = () => {}) => book((work) => {
+    work.materials.push(material("m1", 0, "潮汐", "写渡口时看", "初一大潮。"));
+    edit(work);
+  });
+  const payload = { materialId: "m1", before: { body: "初一大潮。" }, after: { body: "初一十五大潮。" } };
+  const base = { materialId: "m1", before: { body: "初一大潮。" } };
+  judge(`${kind} · 能应用`, withMaterial(), item(kind, { materialId: "m1", fields: ["body"] }, payload, base));
+  judge(`${kind} · 改两格 · 能应用`, withMaterial(), item(kind, { materialId: "m1" },
+    { materialId: "m1", before: { title: "潮汐", useWhen: "写渡口时看" }, after: { title: "潮汐表", useWhen: "写海上时看" } },
+    { materialId: "m1", before: { title: "潮汐", useWhen: "写渡口时看" } }));
+  judge(`${kind} · 作者改过正文`, withMaterial((work) => { work.materials[0].body = "作者改的。"; }), item(kind, { materialId: "m1" }, payload, base));
+  judge(`${kind} · 资料不在`, book(), item(kind, { materialId: "m1" }, payload, base));
+  judge(`${kind} · 改成空名字`, withMaterial(), item(kind, { materialId: "m1" }, { materialId: "m1", after: { title: "  " } }, base));
+  judge(`${kind} · after 里有认不出的格`, withMaterial(), item(kind, { materialId: "m1" }, { materialId: "m1", after: { color: "#fff" } }, base));
+
+  const rec = recordFrom(`${kind} · 记录`, withMaterial(), item(kind, { materialId: "m1" }, payload, base));
+  const one = () => adoptedChange(kind, { materialId: "m1" }, payload, base, rec);
+  revert(`${kind} · 撤得回`, one(), withMaterial((work) => { work.materials[0].body = "初一十五大潮。"; }), null);
+  revert(`${kind} · 采纳之后又改过`, one(), withMaterial((work) => { work.materials[0].body = "又改了。"; }), null);
+}
+
+// --- card.fields ----------------------------------------------------------
+
+{
+  const kind = "card.fields";
+  const conceptBase = { exists: true, kind: "concept", id: "k1", cardType: "人物", description: "", aliases: [], title: "沈砚" };
+  const relationBase = { exists: true, kind: "relation", id: "rel1", cardType: "人物关系", description: "", aliases: [], value: "旧识", aId: "k1", bId: "k2", directed: false };
+  judge(`${kind} · 概念卡改名加别名 · 能应用`, book(), item(kind, { id: "k1" }, { title: "沈砚之", aliases: ["阿砚"] }, conceptBase));
+  judge(`${kind} · 关系卡改线上的字和描述 · 能应用`, book(), item(kind, { id: "rel1" }, { value: "故交", description: "多年旧识。" }, relationBase));
+  judge(`${kind} · 关系卡换两端 · 能应用`, book(), item(kind, { id: "rel1" }, { aId: "k3", bId: "k2" }, relationBase));
+  judge(`${kind} · 作者改过别名`, book((work) => { work.concepts[0].aliases = ["砚哥"]; }), item(kind, { id: "k1" }, { title: "沈砚之", aliases: ["阿砚"] }, conceptBase));
+  judge(`${kind} · 卡不在`, book(), item(kind, { id: "k-gone" }, { title: "沈砚之" }, { ...conceptBase, id: "k-gone" }));
+  judge(`${kind} · 换两端、那一端不在`, book(), item(kind, { id: "rel1" }, { aId: "k-gone", bId: "k2" }, relationBase));
+  judge(`${kind} · 概念卡给了关系卡才有的格`, book(), item(kind, { id: "k1" }, { value: "旧识" }, conceptBase));
+  judge(`${kind} · 只给描述（不算一次改格）`, book(), item(kind, { id: "k1" }, { description: "新描述。" }, conceptBase));
+
+  const recConcept = recordFrom(`${kind} · 记录 · 概念卡`, book(), item(kind, { id: "k1" }, { title: "沈砚之", aliases: ["阿砚"] }, conceptBase));
+  const recRelation = recordFrom(`${kind} · 记录 · 关系卡带描述`, book(), item(kind, { id: "rel1" }, { value: "故交", description: "多年旧识。" }, relationBase));
+  const recEnds = recordFrom(`${kind} · 记录 · 换两端`, book(), item(kind, { id: "rel1" }, { aId: "k3", bId: "k2" }, relationBase));
+  revert(`${kind} · 概念卡 · 撤得回`, adoptedChange(kind, { id: "k1" }, { title: "沈砚之", aliases: ["阿砚"] }, conceptBase, recConcept),
+    book((work) => { work.concepts[0].title = "沈砚之"; work.concepts[0].aliases = ["阿砚"]; }), null);
+  revert(`${kind} · 关系卡 · 撤得回`, adoptedChange(kind, { id: "rel1" }, { value: "故交", description: "多年旧识。" }, relationBase, recRelation),
+    book((work) => { work.relations[0].value = "故交"; work.relations[0].description = "多年旧识。"; }), null);
+  revert(`${kind} · 采纳之后又改过`, adoptedChange(kind, { id: "k1" }, { title: "沈砚之", aliases: ["阿砚"] }, conceptBase, recConcept),
+    book((work) => { work.concepts[0].title = "沈砚之"; work.concepts[0].aliases = ["砚哥"]; }), null);
+  revert(`${kind} · 原来那一端不在了`, adoptedChange(kind, { id: "rel1" }, { aId: "k3", bId: "k2" }, relationBase, recEnds),
+    book((work) => {
+      work.relations[0].aId = "k3";
+      work.relations = work.relations.filter((one) => one.id !== "rel2");
+      work.concepts = work.concepts.filter((one) => one.id !== "k1");
+    }), null);
+}
+
+// --- card.field_values ----------------------------------------------------
+
+{
+  const kind = "card.field_values";
+  const withFields = (edit: (work: Work) => void = () => {}) => book((work) => {
+    work.cardCategories.push(category("cat-p", "concept", "人物", 0, { fields: structuredClone(FIELD_DEFS) }));
+    edit(work);
+  });
+  const initial = { exists: true, kind: "concept", id: "k1", at: null, values: { "fld-note": null }, own: { "fld-note": false } };
+  const atT1 = { exists: true, kind: "concept", id: "k1", at: "t1", values: { "fld-camp": null }, own: { "fld-camp": false } };
+  const payloadInitial = { at: null, values: { "fld-note": "巡夜司" } };
+  const payloadT1 = { at: "t1", values: { "fld-camp": "opt-a" } };
+  judge(`${kind} · 最初那一份 · 能应用`, withFields(), item(kind, { id: "k1", at: null, fields: ["fld-note"] }, payloadInitial, initial));
+  judge(`${kind} · 某一刻 · 能应用`, withFields(), item(kind, { id: "k1", at: "t1", fields: ["fld-camp"] }, payloadT1, atT1));
+  judge(`${kind} · 作者填过那一格`, withFields((work) => { work.concepts[0].fieldValues = { "fld-note": { "": "作者填的" } }; }),
+    item(kind, { id: "k1" }, payloadInitial, initial));
+  judge(`${kind} · 选项不在了`, withFields(), item(kind, { id: "k1", at: "t1" }, { at: "t1", values: { "fld-camp": "opt-gone" } }, atT1));
+  judge(`${kind} · 那一刻不在`, withFields(), item(kind, { id: "k1", at: "t-gone" }, { at: "t-gone", values: { "fld-camp": "opt-a" } }, { ...atT1, at: "t-gone" }));
+  judge(`${kind} · 分类里没有那一格`, book(), item(kind, { id: "k1" }, payloadInitial, initial));
+  judge(`${kind} · 没给值`, withFields(), item(kind, { id: "k1" }, { at: null, values: {} }, initial));
+
+  const recInitial = recordFrom(`${kind} · 记录 · 最初那一份`, withFields(), item(kind, { id: "k1" }, payloadInitial, initial));
+  const recT1 = recordFrom(`${kind} · 记录 · 某一刻原来有自己那一行`,
+    withFields((work) => { work.concepts[0].fieldValues = { "fld-camp": { t1: "opt-b" } }; }),
+    item(kind, { id: "k1", at: "t1" }, payloadT1, { ...atT1, values: { "fld-camp": "opt-b" }, own: { "fld-camp": true } }));
+  const recT1Inherited = recordFrom(`${kind} · 记录 · 某一刻原来接着用前面的`,
+    withFields((work) => { work.concepts[0].fieldValues = { "fld-camp": { "": "opt-b" } }; }),
+    item(kind, { id: "k1", at: "t1" }, payloadT1, { ...atT1, values: { "fld-camp": "opt-b" } }));
+
+  revert(`${kind} · 最初那一份 · 撤得回（写回空值）`, adoptedChange(kind, { id: "k1" }, payloadInitial, initial, recInitial),
+    withFields((work) => { work.concepts[0].fieldValues = { "fld-note": { "": "巡夜司" } }; }), null);
+  revert(`${kind} · 某一刻原来有自己那一行 · 撤得回`, adoptedChange(kind, { id: "k1", at: "t1" }, payloadT1, atT1, recT1),
+    withFields((work) => { work.concepts[0].fieldValues = { "fld-camp": { t1: "opt-a" } }; }), null);
+  revert(`${kind} · 某一刻原来接着用前面的 · 撤回撤掉那一行`, adoptedChange(kind, { id: "k1", at: "t1" }, payloadT1, atT1, recT1Inherited),
+    withFields((work) => { work.concepts[0].fieldValues = { "fld-camp": { "": "opt-b", t1: "opt-a" } }; }), null);
+  revert(`${kind} · 采纳之后又改过`, adoptedChange(kind, { id: "k1", at: "t1" }, payloadT1, atT1, recT1),
+    withFields((work) => { work.concepts[0].fieldValues = { "fld-camp": { t1: "opt-b" } }; }), null);
+  revert(`${kind} · 那一格已经不在分类里`, adoptedChange(kind, { id: "k1", at: "t1" }, payloadT1, atT1, recT1),
+    book((work) => {
+      work.cardCategories.push(category("cat-p", "concept", "人物", 0, { fields: [] }));
+      work.concepts[0].fieldValues = { "fld-camp": { t1: "opt-a" } };
+    }), null);
+}
+
+// --- writing.rule.edit ----------------------------------------------------
+
+{
+  const kind = "writing.rule.edit";
+  const withRule = (edit: (work: Work) => void = () => {}) => book((work) => {
+    work.writingRules.push(writingRule("wr1", "少用形容词。"));
+    edit(work);
+  });
+  const base = { text: "少用形容词。", enabled: true };
+  const textPayload = { ruleId: "wr1", before: { text: "少用形容词。" }, after: { text: "少用形容词和副词。" } };
+  judge(`${kind} · 改正文 · 能应用`, withRule(), item(kind, { ruleId: "wr1" }, textPayload, base));
+  judge(`${kind} · 作者只动了首尾空白、换行 · 照能应用`, withRule((work) => { work.writingRules[0].text = "  少用形容词。\n"; }), item(kind, { ruleId: "wr1" }, textPayload, base));
+  judge(`${kind} · 作者在字中间加了空格 · 算改过`, withRule((work) => { work.writingRules[0].text = "少用 形容词。"; }), item(kind, { ruleId: "wr1" }, textPayload, base));
+  judge(`${kind} · 作者改过正文`, withRule((work) => { work.writingRules[0].text = "少用副词。"; }), item(kind, { ruleId: "wr1" }, textPayload, base));
+  judge(`${kind} · 停用 · 能应用`, withRule(), item(kind, { ruleId: "wr1" }, { ruleId: "wr1", before: { enabled: true }, after: { enabled: false } }, base));
+  judge(`${kind} · 停用、作者已经停了又开过`, withRule((work) => { work.writingRules[0].enabled = false; }),
+    item(kind, { ruleId: "wr1" }, { ruleId: "wr1", before: { enabled: true }, after: { enabled: false } }, base));
+  judge(`${kind} · 改适用范围 · 能应用`, withRule(), item(kind, { ruleId: "wr1" },
+    { ruleId: "wr1", before: { scope: [] }, after: { scope: ["text", "outline"] } }, { ...base, scope: [] }));
+  judge(`${kind} · 改适用范围、作者已经改过范围`, withRule((work) => { work.writingRules[0].scope = ["plan"]; }), item(kind, { ruleId: "wr1" },
+    { ruleId: "wr1", before: { scope: [] }, after: { scope: ["text", "outline"] } }, { ...base, scope: [] }));
+  judge(`${kind} · 范围里有认不出的档`, withRule(), item(kind, { ruleId: "wr1" }, { ruleId: "wr1", after: { scope: ["chat"] } }, base));
+  judge(`${kind} · 守则不在`, book(), item(kind, { ruleId: "wr1" }, textPayload, base));
+  judge(`${kind} · 改成空正文`, withRule(), item(kind, { ruleId: "wr1" }, { ruleId: "wr1", after: { text: "  " } }, base));
+
+  const rec = recordFrom(`${kind} · 记录`, withRule(), item(kind, { ruleId: "wr1" }, textPayload, base));
+  const one = () => adoptedChange(kind, { ruleId: "wr1" }, textPayload, base, rec);
+  revert(`${kind} · 撤得回`, one(), withRule((work) => { work.writingRules[0].text = "少用形容词和副词。"; }), null);
+  revert(`${kind} · 采纳之后又改过`, one(), withRule((work) => { work.writingRules[0].text = "全删了。"; }), null);
+}
+
+// --- work.title -----------------------------------------------------------
+
+{
+  const kind = "work.title";
+  const base = { exists: true, title: "雾港旧事" };
+  judge(`${kind} · 能应用`, book(), item(kind, {}, { title: "雾港新事" }, base));
+  judge(`${kind} · 作者改过书名`, book((work) => { work.title = "雾港"; }), item(kind, {}, { title: "雾港新事" }, base));
+  judge(`${kind} · 书里没有书名那一格`, book((work) => { delete (work as Partial<Work>).title; }), item(kind, {}, { title: "雾港新事" }, base));
+  judge(`${kind} · 空书名`, book(), item(kind, {}, { title: " " }, base));
+
+  const rec = recordFrom(`${kind} · 记录`, book(), item(kind, {}, { title: "雾港新事" }, base));
+  const one = () => adoptedChange(kind, {}, { title: "雾港新事" }, base, rec);
+  revert(`${kind} · 撤得回`, one(), book((work) => { work.title = "雾港新事"; }), null);
+  revert(`${kind} · 采纳之后又改过`, one(), book((work) => { work.title = "雾港往事"; }), null);
+  revert(`${kind} · 采纳之前没有书名`, adoptedChange(kind, {}, { title: "雾港新事" }, { exists: true, title: "" },
+    { kind: "workTitle", before: "", after: "雾港新事" }), book((work) => { work.title = "雾港新事"; }), null);
+}
+
+// --- note.edit ------------------------------------------------------------
+
+{
+  const kind = "note.edit";
+  const withNote = (edit: (work: Work) => void = () => {}) => book((work) => {
+    work.notes.push(note("nt1", null, "第一条笔记。"));
+    edit(work);
+  });
+  const payload = { noteId: "nt1", before: { body: "第一条笔记。" }, after: { body: "改过的笔记。" } };
+  const base = { noteId: "nt1", before: { body: "第一条笔记。" } };
+  judge(`${kind} · 能应用`, withNote(), item(kind, { noteId: "nt1" }, payload, base));
+  judge(`${kind} · 作者改过笔记`, withNote((work) => { work.notes[0].body = "作者改的。"; }), item(kind, { noteId: "nt1" }, payload, base));
+  judge(`${kind} · 笔记不在`, book(), item(kind, { noteId: "nt1" }, payload, base));
+  judge(`${kind} · 改成空的`, withNote(), item(kind, { noteId: "nt1" }, { noteId: "nt1", after: { body: "" } }, base));
+
+  const rec = recordFrom(`${kind} · 记录`, withNote(), item(kind, { noteId: "nt1" }, payload, base));
+  const one = () => adoptedChange(kind, { noteId: "nt1" }, payload, base, rec);
+  revert(`${kind} · 撤得回`, one(), withNote((work) => { work.notes[0].body = "改过的笔记。"; }), null);
+  revert(`${kind} · 采纳之后又改过`, one(), withNote((work) => { work.notes[0].body = "又改了。"; }), null);
+}
+
+// --- note.folder.rename ---------------------------------------------------
+
+{
+  const kind = "note.folder.rename";
+  const withFolder = (edit: (work: Work) => void = () => {}) => book((work) => {
+    work.noteFolders.push(noteFolder("nf1", null, "灵感"));
+    edit(work);
+  });
+  const payload = { folderId: "nf1", before: { title: "灵感" }, after: { title: "灵感碎片" } };
+  const base = { folderId: "nf1", before: { title: "灵感" } };
+  judge(`${kind} · 能应用`, withFolder(), item(kind, { folderId: "nf1" }, payload, base));
+  judge(`${kind} · 作者改过名字`, withFolder((work) => { work.noteFolders[0].title = "杂记"; }), item(kind, { folderId: "nf1" }, payload, base));
+  judge(`${kind} · 文件夹不在`, book(), item(kind, { folderId: "nf1" }, payload, base));
+  judge(`${kind} · 空名字`, withFolder(), item(kind, { folderId: "nf1" }, { folderId: "nf1", after: { title: " " } }, base));
+
+  const rec = recordFrom(`${kind} · 记录`, withFolder(), item(kind, { folderId: "nf1" }, payload, base));
+  const one = () => adoptedChange(kind, { folderId: "nf1" }, payload, base, rec);
+  revert(`${kind} · 撤得回`, one(), withFolder((work) => { work.noteFolders[0].title = "灵感碎片"; }), null);
+  revert(`${kind} · 采纳之后又改过`, one(), withFolder((work) => { work.noteFolders[0].title = "杂记"; }), null);
+}
+
+// --- beat.fields ----------------------------------------------------------
+
+{
+  const kind = "beat.fields";
+  const payload = { beatId: "b1", before: { title: "等信" }, after: { title: "等一封信" } };
+  const base = { chapterId: "c1", before: { title: "等信" } };
+  judge(`${kind} · 改名 · 能应用`, book(), item(kind, { beatId: "b1" }, payload, base));
+  judge(`${kind} · 改颜色 · 能应用`, book(), item(kind, { beatId: "b1" }, { beatId: "b1", before: { color: "" }, after: { color: "#2563eb" } },
+    { chapterId: "c1", before: { color: "" } }));
+  judge(`${kind} · 改跟着正文长 · 能应用`, book(), item(kind, { beatId: "b2" }, { beatId: "b2", before: { tailFollowing: false }, after: { tailFollowing: true } },
+    { chapterId: "c1", before: { tailFollowing: false } }));
+  judge(`${kind} · 作者改过名字`, book((work) => { chapterIn(work, "c1").beats[0].title = "盼信"; }), item(kind, { beatId: "b1" }, payload, base));
+  judge(`${kind} · 节拍不在`, book(), item(kind, { beatId: "b-gone" }, { ...payload, beatId: "b-gone" }, base));
+  judge(`${kind} · 一次改两格`, book(), item(kind, { beatId: "b1" }, { beatId: "b1", after: { title: "等一封信", color: "#fff" } }, base));
+
+  const rec = recordFrom(`${kind} · 记录`, book(), item(kind, { beatId: "b1" }, payload, base));
+  const one = () => adoptedChange(kind, { beatId: "b1" }, payload, base, rec);
+  revert(`${kind} · 撤得回`, one(), book((work) => { chapterIn(work, "c1").beats[0].title = "等一封信"; }), null);
+  revert(`${kind} · 采纳之后又改过`, one(), book((work) => { chapterIn(work, "c1").beats[0].title = "盼信"; }), null);
+}
+
+// --- chapter.outline / volume.outline -------------------------------------
+
+for (const scope of ["chapter", "volume"] as const) {
+  const kind = `${scope}.outline`;
+  const key = scope === "chapter" ? "chapter_id" : "volume_id";
+  const id = scope === "chapter" ? "c1" : "v1";
+  const target = { [key]: id };
+  const payload = { outline: scope === "chapter" ? "她等到了信。" : "这一卷写雾港的雨季。" };
+  const base = { exists: true, [key]: id, outline: "" };
+  const setOutline = (work: Work, outline: string) => {
+    if (scope === "chapter") chapterIn(work, "c1").outline = outline;
+    else work.volumes[0].outline = outline;
+  };
+  judge(`${kind} · 能应用`, book(), item(kind, target, payload, base));
+  judge(`${kind} · 作者改过`, book((work) => setOutline(work, "作者写的纲。")), item(kind, target, payload, base));
+  judge(`${kind} · 不在`, book(), item(kind, { [key]: `${id}-gone` }, payload, { ...base, [key]: `${id}-gone` }));
+  judge(`${kind} · base 里没有那一份`, book(), item(kind, target, payload, { exists: false, [key]: id, outline: null }));
+
+  const rec = recordFrom(`${kind} · 记录`, book((work) => setOutline(work, "旧纲。")), item(kind, target, payload, { ...base, outline: "旧纲。" }));
+  const one = () => adoptedChange(kind, target, payload, base, rec);
+  revert(`${kind} · 撤得回`, one(), book((work) => setOutline(work, payload.outline)), null);
+  revert(`${kind} · 采纳之后又改过`, one(), book((work) => setOutline(work, "又改了。")), null);
+}
+
+// --- story_line.rename / volume.rename ------------------------------------
+
+{
+  const kind = "story_line.rename";
+  const base = { exists: true, title: "主线" };
+  judge(`${kind} · 能应用`, book(), item(kind, { id: "L1" }, { title: "明线" }, base));
+  judge(`${kind} · 作者改过名字`, book((work) => { work.lines[0].title = "暗线"; }), item(kind, { id: "L1" }, { title: "明线" }, base));
+  judge(`${kind} · 线不在`, book(), item(kind, { id: "L-gone" }, { title: "明线" }, base));
+  judge(`${kind} · 空名字`, book(), item(kind, { id: "L1" }, { title: " " }, base));
+
+  const rec = recordFrom(`${kind} · 记录`, book(), item(kind, { id: "L1" }, { title: "明线" }, base));
+  const one = () => adoptedChange(kind, { id: "L1" }, { title: "明线" }, base, rec);
+  revert(`${kind} · 撤得回`, one(), book((work) => { work.lines[0].title = "明线"; }), null);
+  revert(`${kind} · 采纳之后又改过`, one(), book((work) => { work.lines[0].title = "暗线"; }), null);
+}
+
+{
+  const kind = "volume.rename";
+  const payload = { volumeId: "v1", title: "卷一 · 雾港" };
+  const base = { exists: true, title: "第一卷" };
+  judge(`${kind} · 能应用`, book(), item(kind, { volumeId: "v1" }, payload, base));
+  judge(`${kind} · 作者改过卷名`, book((work) => { work.volumes[0].title = "上卷"; }), item(kind, { volumeId: "v1" }, payload, base));
+  judge(`${kind} · 卷不在`, book(), item(kind, { volumeId: "v-gone" }, { volumeId: "v-gone", title: "卷一 · 雾港" }, base));
+  judge(`${kind} · 空卷名`, book(), item(kind, { volumeId: "v1" }, { volumeId: "v1", title: "" }, base));
+
+  const rec = recordFrom(`${kind} · 记录`, book(), item(kind, { volumeId: "v1" }, payload, base));
+  const one = () => adoptedChange(kind, { volumeId: "v1" }, payload, base, rec);
+  revert(`${kind} · 撤得回`, one(), book((work) => { work.volumes[0].title = "卷一 · 雾港"; }), null);
+  revert(`${kind} · 采纳之后又改过`, one(), book((work) => { work.volumes[0].title = "上卷"; }), null);
+}
+
+// --- card_category.rename -------------------------------------------------
+
+{
+  const kind = "card_category.rename";
+  const withCats = (edit: (work: Work) => void = () => {}) => book((work) => {
+    work.cardCategories.push(category("cat-p", "concept", "人物", 0), category("cat-o", "concept", "物件", 1));
+    edit(work);
+  });
+  const base = { exists: true, name: "人物", cards: 2 };
+  judge(`${kind} · 能应用`, withCats(), item(kind, { id: "cat-p" }, { name: "角色" }, base));
+  judge(`${kind} · 作者改过名字`, withCats((work) => { work.cardCategories[0].name = "人"; }), item(kind, { id: "cat-p" }, { name: "角色" }, base));
+  judge(`${kind} · 同一类里已经有那个名字`, withCats(), item(kind, { id: "cat-p" }, { name: "物件" }, base));
+  judge(`${kind} · 分类不在`, book(), item(kind, { id: "cat-p" }, { name: "角色" }, base));
+  judge(`${kind} · 空名字`, withCats(), item(kind, { id: "cat-p" }, { name: " " }, base));
+
+  const rec = recordFrom(`${kind} · 记录`, withCats(), item(kind, { id: "cat-p" }, { name: "角色" }, base));
+  const one = () => adoptedChange(kind, { id: "cat-p" }, { name: "角色" }, base, rec);
+  // 改分类名同一类里用旧名的卡跟着改（`update_category`，同一个事务）：采纳之后那几张卡的分类也是新名字，书才是真的那样。
+  const retype = (work: Work, from: string, to: string) => {
+    for (const card of work.concepts) if (card.type === from) card.type = to;
+  };
+  revert(`${kind} · 撤得回`, one(), withCats((work) => { work.cardCategories[0].name = "角色"; retype(work, "人物", "角色"); }), null);
+  revert(`${kind} · 采纳之后又改过`, one(), withCats((work) => { work.cardCategories[0].name = "人"; retype(work, "人物", "人"); }), null);
+  revert(`${kind} · 旧名字又被别的分类用了`, one(), withCats((work) => {
+    work.cardCategories[0].name = "角色";
+    retype(work, "人物", "角色");
+    work.cardCategories[1].name = "人物";
+    retype(work, "物件", "人物");
+  }), null);
+}
+
+// --- plan.node.ref.update -------------------------------------------------
+
+{
+  const kind = "plan.node.ref.update";
+  const target = { node_id: "n1", ref_id: "r1" };
+  const payload = { from_chapter_id: "c1", from_beat_id: "b1", to_chapter_id: "c2", to_beat_id: null, time_point_id: "t1" };
+  const base = {
+    exists: true, node_id: "n1", title: "她等到了信", ref_id: "r1", position: 0,
+    from_chapter_id: "c1", from_beat_id: "b1", to_chapter_id: "c1", to_beat_id: "b2", time_point_id: null,
+  };
+  judge(`${kind} · 能应用`, book(), item(kind, target, payload, base));
+  judge(`${kind} · 作者改过那一段的时间`, book((work) => { nodeIn(work, "n1").textRefs[0].timePointId = "t3"; }), item(kind, target, payload, base));
+  judge(`${kind} · 要改到的那一章不在`, book(), item(kind, target, { ...payload, to_chapter_id: "c-gone" }, base));
+  judge(`${kind} · 那一段不在`, book(), item(kind, { node_id: "n1", ref_id: "r-gone" }, payload, base));
+  judge(`${kind} · 少一格`, book(), item(kind, target, { from_chapter_id: "c1", to_chapter_id: "c2" }, base));
+
+  const rec = recordFrom(`${kind} · 记录`, book(), item(kind, target, payload, base));
+  const one = () => adoptedChange(kind, target, payload, base, rec);
+  revert(`${kind} · 撤得回`, one(), book((work) => {
+    nodeIn(work, "n1").textRefs[0] = ref("r1", 0, ["c1", "b1"], ["c2", null], "t1");
+  }), null);
+  revert(`${kind} · 采纳之后又改过`, one(), book((work) => {
+    nodeIn(work, "n1").textRefs[0] = ref("r1", 0, ["c1", "b1"], ["c2", null], "t2");
+  }), null);
+}
+
+// --- plan.node.fields -----------------------------------------------------
+
+{
+  const kind = "plan.node.fields";
+  const withTemplate = (edit: (work: Work) => void = () => {}) => book((work) => {
+    work.lines[0].fields = structuredClone(FIELD_DEFS);
+    edit(work);
+  });
+  const payload = { title: "她终于等到了信", timePointId: "t3", values: { "fld-camp": "opt-a" } };
+  const base = { exists: true, title: "她等到了信", timePointId: "t2", values: {} };
+  judge(`${kind} · 能应用`, withTemplate(), item(kind, { id: "n1" }, payload, base));
+  judge(`${kind} · 只改标题 · 能应用`, withTemplate(), item(kind, { id: "n1" }, { title: "她终于等到了信" }, base));
+  judge(`${kind} · 作者改过标题`, withTemplate((work) => { nodeIn(work, "n1").title = "信来了"; }), item(kind, { id: "n1" }, payload, base));
+  judge(`${kind} · 作者填过那一格字段`, withTemplate((work) => { nodeIn(work, "n1").fieldValues = { "fld-camp": "opt-b" }; }),
+    item(kind, { id: "n1" }, payload, base));
+  judge(`${kind} · 要改成的时间点不在`, withTemplate(), item(kind, { id: "n1" }, { ...payload, timePointId: "t-gone" }, base));
+  judge(`${kind} · 那一格不在线的模板里`, book(), item(kind, { id: "n1" }, payload, base));
+  judge(`${kind} · 节点不在`, withTemplate(), item(kind, { id: "n-gone" }, payload, base));
+  judge(`${kind} · 认不出的格`, withTemplate(), item(kind, { id: "n1" }, { color: "#fff" }, base));
+
+  const rec = recordFrom(`${kind} · 记录`, withTemplate(), item(kind, { id: "n1" }, payload, base));
+  const one = () => adoptedChange(kind, { id: "n1" }, payload, base, rec);
+  const adoptedBook = (edit: (work: Work) => void = () => {}) => withTemplate((work) => {
+    const node = nodeIn(work, "n1");
+    node.title = "她终于等到了信";
+    node.timePointId = "t3";
+    node.fieldValues = { "fld-camp": "opt-a" };
+    edit(work);
+  });
+  revert(`${kind} · 撤得回`, one(), adoptedBook(), null);
+  revert(`${kind} · 采纳之后又改过标题`, one(), adoptedBook((work) => { nodeIn(work, "n1").title = "信来了"; }), null);
+  revert(`${kind} · 采纳之后又改过那一格字段`, one(), adoptedBook((work) => { nodeIn(work, "n1").fieldValues = { "fld-camp": "opt-b" }; }), null);
+  revert(`${kind} · 原来的时间点不在了`, one(), adoptedBook((work) => { work.timeNodes = work.timeNodes.filter((one) => one.id !== "t2"); }), null);
+  revert(`${kind} · 那一格不在模板里了`, one(), adoptedBook((work) => { work.lines[0].fields = []; }), null);
+}
+
 // ---------------------------------------------------------------------------
 // 落盘：上面三层逐行展开，再往里（作品、条目、墓碑里的每一格）一行写完
 // ---------------------------------------------------------------------------
@@ -1442,7 +1950,7 @@ function format(value: unknown, depth: number, indent = ""): string {
 const WHY =
   "采纳搬到后端（设计 docs/ai-decide/design-adopt-on-backend.md 2.1）的对拍用例：判定（cases）、采纳记录（records）、撤回判定（undo）。" +
   "期望值是前端现在的判定跑出来冻住的（生成脚本 frontend/src/adoptCases.generate.test.ts，不许手改这份 json）；前端 adoptCases.contract.test.ts、" +
-  "后端各拿同一份逐条比。kinds 是全部 69 类（= 前端 changeKinds()）；三段只写已经搬到后端的那几类（第 1 批：七类带墓碑的删除；第 2 批：十五类新增）。" +
+  "后端各拿同一份逐条比。kinds 是全部 69 类（= 前端 changeKinds()）；三段只写已经搬到后端的那几类（第 1 批：七类带墓碑的删除；第 2 批：十五类新增；第 3 批：二十类整格改字）。" +
   "作品（work / before / after / now）是 GET /work 那一份的形状；条目是 ChangeItemView；墓碑是 GET /tombstones/{id} 回的 {kind, targetId, payload}。" +
   "只比 outcome + apply：卡面上摆的字（detail、why、changedField）不进合同。records 里 expect 为 null = 记不下来（没拿到墓碑 id 或新增 id）。";
 

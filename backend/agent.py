@@ -815,6 +815,28 @@ ADDED_VERBS: dict[str, str] = {
 """第 2 批新增类回给模型的那一句里说的是新建 / 新增了什么（`beat.add` / `plan.node.ref.add` / `card_category.add` / `writing.rule.add` 另说）。"""
 
 
+CHANGED_WHAT: dict[str, str] = {
+    "plan.node.body": "改了计划节点「{title}」的正文",
+    "card.fields": "改了设定卡「{title}」的几格",
+    "card.field_values": "改了设定卡「{title}」的字段值",
+    "material.edit": "改了参考资料「{title}」",
+    "note.edit": "改了笔记「{title}」",
+    "beat.fields": "改了节拍「{title}」",
+    "chapter.outline": "改了章节「{title}」的章纲",
+    "volume.outline": "改了「{title}」的卷纲",
+    "plan.node.ref.update": "改了计划节点「{title}」的一处对应正文",
+    "plan.node.fields": "改了计划节点「{title}」的几格",
+    "writing.rule.edit": "改了{title}",
+    "work.title": "把{title}",
+}
+"""第 3 批整格改字回给模型的那一句里说的是改了什么（照卡上的叫法；改名那几类、在场区间、卡片描述另说，见 `_changed_line`）。"""
+
+RENAMED_NOUNS: dict[str, str] = {
+    "chapter.rename": "章节", "volume.rename": "卷", "story_line.rename": "故事线", "note.folder.rename": "笔记文件夹",
+}
+"""改名那几类：「把章节「旧名」改名为「新名」」。"""
+
+
 def _adopted_line(
     kind: str,
     title: str,
@@ -844,6 +866,9 @@ def _adopted_line(
         return f"已采纳：新增了{title}（能撤回）"
     if kind in ADDED_VERBS:
         return f"已采纳：{ADDED_VERBS[kind]}「{title}」（能撤回）"
+    changed = _changed_line(kind, title, impact, item, work)
+    if changed is not None:
+        return changed
     if kind == "plan.node.ref.remove":
         what = f"删掉了计划节点「{title}」的一处对应正文"
     else:
@@ -857,6 +882,35 @@ def _adopted_line(
     notes = (["连带 " + "、".join(parts)] if parts else []) + (["正文不动"] if kind == "beat.remove" else [])
     line = f"已采纳：{what}（{'；'.join([*notes, '能撤回'])}）"
     return line
+
+
+def _changed_line(
+    kind: str, title: str, impact: dict[str, int], item: Mapping[str, Any] | None, work: Mapping[str, Any] | None,
+) -> str | None:
+    """第 3 批整格改字采纳成了回给模型的那一句：改了什么、能撤回；改在场区间那一类带上有几份版本落到区间外（`adopt._existence_impact`，
+    同作者自己点「应用」时那道门问的数，AI 那一路不弹框，单子 order-adopt-b3）。不是这一批的类回 `None`。"""
+    payload = (item or {}).get("payload") or {}
+    if kind in RENAMED_NOUNS or kind in ("time.point.rename", "card_category.rename"):
+        new_name = payload.get("name") if kind == "card_category.rename" else payload.get("title")
+        if isinstance(payload.get("after"), Mapping):
+            new_name = payload["after"].get("title", new_name)
+        if kind == "time.point.rename" and not isinstance(new_name, str):
+            return f"已采纳：改了时间点「{title}」的说明（能撤回）"
+        noun = "时间点" if kind == "time.point.rename" else RENAMED_NOUNS.get(kind, "")
+        old = title if kind == "card_category.rename" else f"{noun}「{title}」"
+        return f"已采纳：把{old}改名为「{new_name}」（能撤回）"
+    if kind == "card.description":
+        at = ((item or {}).get("base") or {}).get("at")
+        moment = next((str(row.get("title") or "") for row in (work or {}).get("timeNodes", []) if row.get("id") == at), "") if at else ""
+        where = f"在「{moment}」那一刻的" if moment else "的"
+        return f"已采纳：改了设定卡「{title}」{where}描述（能撤回）"
+    if kind == "card.existence":
+        hidden = int(impact.get("snapshotsOutsideRange", 0) or 0)
+        notes = ([f"有 {hidden} 份版本落到在场区间外、暂时读不到"] if hidden else []) + ["能撤回"]
+        return f"已采纳：改了设定卡「{title}」的在场区间（{'；'.join(notes)}）"
+    if kind in CHANGED_WHAT:
+        return f"已采纳：{CHANGED_WHAT[kind].format(title=title)}（能撤回）"
+    return None
 
 
 def _time_removed_line(title: str, impact: dict[str, int]) -> str:

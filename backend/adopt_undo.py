@@ -15,7 +15,7 @@ import sqlite3
 from collections.abc import Mapping
 from typing import Any
 
-from . import adopt_judge, card_categories, cards, storage  # noqa: F401
+from . import adopt_judge, adopt_record, card_categories, cards, storage  # noqa: F401
 from . import tombstone as tombstone_module
 from .aggregate import aggregate_assembler
 from .change_set import ChangeApplicationError, _validate_application
@@ -50,7 +50,31 @@ ADD_UNDO_KINDS: dict[str, str] = {
 }
 """采纳记录的类 → 提议类：撤回走不带墓碑删除的十五类新增（第 2 批）。"""
 
-UNDO_KINDS: dict[str, str] = {**TOMBSTONE_UNDO_KINDS, **ADD_UNDO_KINDS}
+CHANGE_UNDO_KINDS: dict[str, str] = {
+    "node": "plan.node.body",
+    "card": "card.description",
+    "timePointEdit": "time.point.rename",
+    "cardExistence": "card.existence",
+    "chapterRename": "chapter.rename",
+    "materialEdit": "material.edit",
+    "cardFields": "card.fields",
+    "cardFieldValues": "card.field_values",
+    "writingRuleEdit": "writing.rule.edit",
+    "workTitle": "work.title",
+    "noteEdit": "note.edit",
+    "noteFolderRename": "note.folder.rename",
+    "beatFields": "beat.fields",
+    "chapterOutline": "chapter.outline",
+    "volumeOutline": "volume.outline",
+    "storyLineRename": "story_line.rename",
+    "cardCategoryRename": "card_category.rename",
+    "volumeRename": "volume.rename",
+    "planNodeRefUpdate": "plan.node.ref.update",
+    "planNodeFields": "plan.node.fields",
+}
+"""采纳记录的类 → 提议类：撤回是「写回采纳之前那一份」的二十类整格改字（第 3 批）。"""
+
+UNDO_KINDS: dict[str, str] = {**TOMBSTONE_UNDO_KINDS, **ADD_UNDO_KINDS, **CHANGE_UNDO_KINDS}
 """所有已搬到后端撤回的采纳记录类 → 提议类。"""
 
 MODIFIED: dict[str, Any] = {"outcome": "modified", "apply": None}
@@ -383,6 +407,296 @@ def _assess_add(item: Mapping[str, Any], application: Mapping[str, Any], work: M
     return _modified()
 
 
+# ---------------------------------------------------------------------------
+# 第 3 批：整格改字二十类（前端 `assessUndo` 那二十支，笔记那两支在 `undoNote` 里）
+#
+# 一律「这一笔写进去的那几格现在还是写进去时那个值」才撤，写回采纳之前那一份；有一格动过就是「已经修改，无法撤回」。有几类另有一句具体的为什么
+# （`plain`，同前端那几句，`undo_check` 用）。
+# ---------------------------------------------------------------------------
+
+CHAPTER_WAS_UNNAMED = "这一章采纳之前没有名字，章名改不回「没有名字」，所以不能撤回"
+WORK_WAS_UNNAMED = "这本书采纳之前还没有名字，书名改不回「没有名字」，所以不能撤回"
+ENDS_GONE = "原来那两端里有一张概念卡已经不在了，两端改不回去，所以不能撤回"
+DELETED_FIELD = "已删掉的字段"
+_CATEGORY_KIND_WORD = {"concept": "概念分类", "relation": "关系分类"}
+
+
+def _named(names: list[str]) -> str:
+    return "、".join(f"「{name}」" for name in names)
+
+
+def _field_values_touched(names: list[str]) -> str:
+    return f"{_named(names)}采纳之后又改过，所以不能撤回"
+
+
+def _field_values_homeless(names: list[str]) -> str:
+    return f"{_named(names)}已经不在这张卡现在的分类里了（换了分类，或在分类设置里删掉了那一格、那个选项），写不回去，所以不能撤回"
+
+
+def _node_field_values_homeless(names: list[str]) -> str:
+    return f"{_named(names)}已经不在这个节点那条线的节点模板里了（换了模板、删了那个选项，或节点挪到了别的线上），写不回去，所以不能撤回"
+
+
+def _same(a: Any, b: Any) -> bool:
+    return adopt_judge._same(a, b)
+
+
+def _all_same(row: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
+    """前端 `Object.entries(after).every(([key, value]) => row[key] === value)`。"""
+    return all(_same(row.get(key), value) for key, value in after.items())
+
+
+def _card_of(work: Mapping[str, Any], card_kind: Any, card_id: Any) -> Mapping[str, Any] | None:
+    return _find(work.get("concepts" if card_kind == "concept" else "relations"), str(card_id))
+
+
+def _empty_value(field_type: Any) -> Any:
+    return "" if field_type == "text" else [] if field_type == "multi" else None
+
+
+def _assess_change(item: Mapping[str, Any], application: Mapping[str, Any], work: Mapping[str, Any]) -> dict[str, Any]:
+    from .projection import INITIAL_VALUE_KEY
+    from .storage import normalize_chapter_title
+
+    kind = str(application["kind"])
+    # 记录的形状 `parse_application` 核过（`change_set._validate_application`）：这二十类都有 `before` / `after`。
+    after: Any = application["after"]
+    before: Any = application["before"]
+
+    if kind == "node":
+        node = _find(work.get("nodes"), str(application["nodeId"]))
+        if node is None or not _same(node.get("body"), after):
+            return _modified()
+        return _revertible({"to": "node", "nodeId": application["nodeId"], "body": before})
+
+    if kind == "card":
+        card = _card_of(work, application["cardKind"], application["cardId"])
+        if card is None:
+            return _modified()
+        at = application.get("at")
+        current = card.get("description") if at is None else (card.get("snapshots") or {}).get(at)
+        if not _same(current, after):
+            return _modified()
+        if not application.get("hadOwnVersion") and at is not None:
+            return _revertible({"to": "cardSnapshotRemove", "cardKind": application["cardKind"], "id": application["cardId"], "at": at})
+        return _revertible({"to": "card", "cardKind": application["cardKind"], "id": application["cardId"], "at": at,
+                            "description": "" if before is None else before})
+
+    if kind == "timePointEdit":
+        node = _find(work.get("timeNodes"), str(application["timeNodeId"]))
+        if node is None or not _all_same(node, after):
+            return _modified()
+        return _revertible({"to": "timePointEdit", "id": application["timeNodeId"], "patch": dict(before)})
+
+    if kind == "cardExistence":
+        card = _card_of(work, application["cardKind"], application["cardId"])
+        if card is None or not _all_same(card, after):
+            return _modified()
+        return _revertible({"to": "cardExistence", "cardKind": application["cardKind"], "id": application["cardId"], "patch": dict(before)})
+
+    if kind == "planNodeFields":
+        node = _find(work.get("nodes"), str(application["planNodeId"]))
+        if node is None:
+            return _modified()
+        wrote = after.get("values")
+        current = {"title": node.get("title"), "timePointId": node.get("timePointId")}
+        unchanged = all(_same(current[key], value) for key, value in after.items() if key != "values")
+        back = before.get("timePointId")
+        if not unchanged or (back is not None and _find(work.get("timeNodes"), str(back)) is None):
+            return _modified()
+        if isinstance(wrote, Mapping):
+            line = _find(work.get("lines"), str(node.get("lineId")))
+            template = _rows(line.get("fields")) if line is not None else []
+            ids = adopt_judge._in_template_order(list(wrote), template)
+            every_field = [field for one in _rows(work.get("lines")) for field in _rows(one.get("fields"))]
+
+            def name_of(field_id: str) -> str:
+                return next((str(field.get("name")) for field in every_field if field.get("id") == field_id), DELETED_FIELD)
+
+            held = node.get("fieldValues") or {}
+            touched = [field_id for field_id in ids if not adopt_judge._same_value(held.get(field_id), wrote[field_id])]
+            if touched:
+                return _modified(_field_values_touched([name_of(one) for one in touched]))
+            restore = before.get("values") or {}
+            stranded: list[str] = []
+            for field_id in ids:
+                field = next((one for one in template if one.get("id") == field_id), None)
+                value = restore.get(field_id)
+                if field is None or not adopt_judge._value_ok(field, _empty_value(field.get("type")) if value is None else value):
+                    stranded.append(field_id)
+            if stranded:
+                return _modified(_node_field_values_homeless([name_of(one) for one in stranded]))
+        return _revertible({"to": "planNodeFields", "id": application["planNodeId"], "patch": dict(before)})
+
+    if kind == "chapterRename":
+        chapter = _find(work.get("chapters"), str(application["chapterId"]))
+        if chapter is None or not _same(chapter.get("title"), after.get("title")):
+            return _modified()
+        if normalize_chapter_title(str(before.get("title") or "")) == "":
+            return _modified(CHAPTER_WAS_UNNAMED)
+        return _revertible({"to": "chapterRename", "chapterId": application["chapterId"], "title": before.get("title")})
+
+    if kind == "materialEdit":
+        material = _find(work.get("materials"), str(application["materialId"]))
+        if material is None or not _all_same(material, after):
+            return _modified()
+        return _revertible({"to": "materialEdit", "materialId": application["materialId"], "patch": dict(before)})
+
+    if kind == "cardFields":
+        card = _card_of(work, application["cardKind"], application["cardId"])
+        if card is None:
+            return _modified()
+        current = adopt_record._card_fields_of(card)
+        if not all(adopt_judge._same_cell(current.get(key), value) for key, value in after.items()):
+            return _modified()
+        if "aId" in before and "bId" in before and not all(_find(work.get("concepts"), str(end)) is not None for end in (before["aId"], before["bId"])):
+            return _modified(ENDS_GONE)
+        return _revertible({"to": "cardFields", "cardKind": application["cardKind"], "id": application["cardId"],
+                            "patch": {key: (list(value) if isinstance(value, list) else value) for key, value in before.items()}})
+
+    if kind == "cardFieldValues":
+        card = _card_of(work, application["cardKind"], application["cardId"])
+        if card is None:
+            return _modified()
+        at = application.get("at")
+        key = at if at is not None else INITIAL_VALUE_KEY
+        fields = adopt_judge._category_fields(work, str(application["cardKind"]), str(card.get("type", "")))
+        ids = adopt_judge._in_template_order(list(after), fields)
+
+        def field_name(field_id: str) -> str:
+            for category in _rows(work.get("cardCategories")):
+                if category.get("kind") != application["cardKind"]:
+                    continue
+                found = next((field for field in _rows(category.get("fields")) if field.get("id") == field_id), None)
+                if found is not None:
+                    return str(found.get("name"))
+            return field_id
+
+        history = card.get("fieldValues") or {}
+        touched = []
+        for field_id in ids:
+            rows = history.get(field_id) or {}
+            if (key != INITIAL_VALUE_KEY and key not in rows) or not adopt_judge._same_value(rows.get(key), after[field_id]):
+                touched.append(field_id)
+        if touched:
+            return _modified(_field_values_touched([field_name(one) for one in touched]))
+        write: dict[str, Any] = {}
+        unset: list[str] = []
+        homeless: list[str] = []
+        had_own = application.get("hadOwnValues") or {}
+        for field_id in ids:
+            field = next((one for one in fields if one.get("id") == field_id), None)
+            if field is None:
+                homeless.append(field_id)
+            elif had_own.get(field_id):
+                if adopt_judge._value_ok(field, before.get(field_id)):
+                    write[field_id] = before.get(field_id)
+                else:
+                    homeless.append(field_id)
+            elif at is None:
+                write[field_id] = _empty_value(field.get("type"))
+            else:
+                unset.append(field_id)
+        if homeless:
+            return _modified(_field_values_homeless([field_name(one) for one in homeless]))
+        return _revertible({"to": "cardFieldValuesRestore", "cardKind": application["cardKind"], "id": application["cardId"], "at": at,
+                            "write": write, "unset": unset})
+
+    if kind == "writingRuleEdit":
+        rule = _find(work.get("writingRules"), str(application["ruleId"]))
+        if rule is None:
+            return _modified()
+        if "text" in after:
+            same = _fold_spaces(str(rule.get("text", ""))) == _fold_spaces(str(after["text"]))
+        elif "scope" in after:
+            scope = list(rule.get("scope") or [])
+            wanted = after["scope"]
+            same = isinstance(wanted, list) and len(scope) == len(wanted) and all(_same(x, y) for x, y in zip(scope, wanted, strict=True))
+        else:
+            same = _same(rule.get("enabled"), after.get("enabled"))
+        if not same:
+            return _modified()
+        out: dict[str, Any] = {"to": "writingRuleEdit", "ruleId": rule.get("id"), "patch": dict(before)}
+        if "updatedAt" in application:
+            out["updatedAt"] = application["updatedAt"]
+        return _revertible(out)
+
+    if kind == "workTitle":
+        title = work.get("title")
+        if not isinstance(title, str) or not _same(title, after):
+            return _modified()
+        if str(before).strip() == "":
+            return _modified(WORK_WAS_UNNAMED)
+        return _revertible({"to": "workTitle", "title": before})
+
+    if kind == "noteEdit":
+        note = _find(work.get("notes"), str(application["noteId"]))
+        if note is None or not _same(note.get("body"), after.get("body")):
+            return _modified()
+        out = {"to": "noteEdit", "noteId": note.get("id"), "body": before.get("body")}
+        if "updatedAt" in application:
+            out["updatedAt"] = application["updatedAt"]
+        return _revertible(out)
+
+    if kind == "noteFolderRename":
+        folder = _find(work.get("noteFolders"), str(application["folderId"]))
+        if folder is None or not _same(folder.get("title"), after.get("title")):
+            return _modified()
+        return _revertible({"to": "noteFolderRename", "folderId": folder.get("id"), "title": before.get("title")})
+
+    if kind == "planNodeRefUpdate":
+        node = _find(work.get("nodes"), str(application["nodeId"]))
+        ref = None if node is None else _find(node.get("textRefs"), str(application["refId"]))
+        if ref is None:
+            return _modified()
+        now = adopt_record._ref_cells(ref, ref.get("timePointId"))
+        if not all(_same(now[key], after.get(key)) for key in now):
+            return _modified()
+        span = {"from": {"chapterId": before.get("fromChapterId"), "beatId": before.get("fromBeatId")},
+                "to": {"chapterId": before.get("toChapterId"), "beatId": before.get("toBeatId")}}
+        return _revertible({"to": "planNodeRefUpdate", "nodeId": application["nodeId"], "refId": application["refId"], "span": span,
+                            "timePointId": before.get("timePointId")})
+
+    if kind in ("chapterOutline", "volumeOutline"):
+        owner_key = "chapterId" if kind == "chapterOutline" else "volumeId"
+        owner = _find(work.get("chapters" if kind == "chapterOutline" else "volumes"), str(application[owner_key]))
+        if owner is None or not _same(owner.get("outline"), after):
+            return _modified()
+        return _revertible({"to": kind, owner_key: application[owner_key], "outline": before})
+
+    if kind == "storyLineRename":
+        line = _find(work.get("lines"), str(application["lineId"]))
+        if line is None or not _same(line.get("title"), after.get("title")):
+            return _modified()
+        return _revertible({"to": "storyLineRename", "id": line.get("id"), "title": before.get("title")})
+
+    if kind == "volumeRename":
+        volume = _find(work.get("volumes"), str(application["volumeId"]))
+        if volume is None or not _same(volume.get("title"), after.get("title")):
+            return _modified()
+        return _revertible({"to": "volumeRename", "volumeId": volume.get("id"), "title": before.get("title")})
+
+    if kind == "cardCategoryRename":
+        category = _find(work.get("cardCategories"), str(application["categoryId"]))
+        if category is None or not _same(category.get("name"), after.get("name")):
+            return _modified()
+        old_name = before.get("name")
+        if any(one.get("kind") == category.get("kind") and one.get("id") != category.get("id") and one.get("name") == old_name
+               for one in _rows(work.get("cardCategories"))):
+            word = _CATEGORY_KIND_WORD.get(str(category.get("kind")), "分类")
+            return _modified(f"{word}里现在已经有叫「{old_name}」的了，同一类里分类名不能重，所以不能撤回")
+        return _revertible({"to": "cardCategoryRename", "id": category.get("id"), "name": old_name})
+
+    if kind == "beatFields":
+        beat = next((one for chapter in _rows(work.get("chapters")) for one in _rows(chapter.get("beats")) if one.get("id") == application["beatId"]), None)
+        field = next(iter(after), None)
+        if beat is None or field is None or not _same(beat.get(field), after[field]):
+            return _modified()
+        return _revertible({"to": "beatFields", "beatId": beat.get("id"), "patch": dict(before)})
+
+    return _modified()
+
+
 def parse_application(item: Mapping[str, Any]) -> dict[str, Any] | None:
     """这一条的采纳记录，读不懂（没有、形状不对）是 `None`。同 `update_status` 收记录时那一道核对（`_validate_application`）。"""
     application = item.get("application")
@@ -420,4 +734,7 @@ def assess(
     if kind in ADD_UNDO_KINDS:
         current = work if work is not None else aggregate_assembler.assemble(conn, {})
         return _assess_add(item, application, current)
+    if kind in CHANGE_UNDO_KINDS:
+        current = work if work is not None else aggregate_assembler.assemble(conn, {})
+        return _assess_change(item, application, current)
     return _modified()
