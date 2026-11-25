@@ -318,8 +318,8 @@ def test_the_ai_hand_does_not_confirm_and_reports_needs_author(seeded: Path, cli
 
 
 def test_another_kind_reported_needs_author_still_gets_the_h1_sentence(seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """别的类（这里是改时间点的名字，也是前端那只手替它按的）报 needs_author：照旧回 H1 那一句。"""
-    proposed = agent_tools.propose_time_point_rename(str(seeded), THREAD, "round-0", "t1", "入司那夜", None, "改个名")
+    """别的类（这里是挪章，也是前端那只手替它按的；~~改时间点的名字~~第 3 批 order-adopt-b3 搬到了后端、不经前端那只手）报 needs_author：照旧回 H1 那一句。"""
+    proposed = agent_tools.propose_chapter_move(str(seeded), THREAD, "round-0", "c1", "v1", "c2", "挪一下")
     message, reported = _ai_hand_round(seeded, client, monkeypatch, str(proposed["item"]["id"]))
     assert reported == 200
     assert message == f"没采纳成：{NEEDS_AUTHOR}"

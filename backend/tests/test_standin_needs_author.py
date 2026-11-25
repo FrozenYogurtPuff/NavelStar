@@ -73,9 +73,9 @@ def _ask(client: TestClient, monkeypatch: pytest.MonkeyPatch, step: int = 1, **b
     return stand_in, response.json()
 
 
-def _rename(package: Path, chapter_id: str, title: str) -> str:
-    """名单外、后端判不了的一类：改章名（`_drifted` 交回 None）。"""
-    return str(agent_tools.propose_chapter_rename(str(package), THREAD, _round(), chapter_id, title, "补齐第一章")["item"]["id"])
+def _move(package: Path, chapter_id: str, after_id: str) -> str:
+    """名单外、后端判不了的一类：挪章（`_drifted` 交回 None；第 5 批才搬）。~~改章名~~第 3 批（order-adopt-b3）搬到了后端，后端自己判得了。"""
+    return str(agent_tools.propose_chapter_move(str(package), THREAD, _round(), chapter_id, "v1", after_id, "补齐第一章")["item"]["id"])
 
 
 def _drifted_removal(client: TestClient, package: Path) -> str:
@@ -122,11 +122,11 @@ def test_items_the_frontend_marks_carry_the_needs_author_line_and_its_why_in_the
     book: tuple[Path, TestClient], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     package, client = book
-    marked, plain = _rename(package, "c1", "入司之夜"), _rename(package, "c2", "名册之夜")
-    stand_in, _ = _ask(client, monkeypatch, needsAuthor=[{"itemId": marked, "why": "已经变过 · 章名"}])
+    marked, plain = _move(package, "c1", "c2"), _move(package, "c2", "c3")
+    stand_in, _ = _ask(client, monkeypatch, needsAuthor=[{"itemId": marked, "why": "已经变过 · 位置"}])
     lines = _lines(stand_in)
     # 变异点：后端不读那一格，这一行没有「要作者自己定」。
-    assert NEEDS_AUTHOR_LINE.format(why="已经变过 · 章名") in lines[marked], lines[marked]
+    assert NEEDS_AUTHOR_LINE.format(why="已经变过 · 位置") in lines[marked], lines[marked]
     assert "要作者自己定" not in lines[plain] and DRIFTED_LINE not in lines[plain]
 
 
@@ -168,7 +168,7 @@ def test_ids_not_in_the_pending_list_are_ignored_and_the_first_why_counts(
     book: tuple[Path, TestClient], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     package, client = book
-    marked = _rename(package, "c1", "入司之夜")
+    marked = _move(package, "c1", "c2")
     stand_in, body = _ask(client, monkeypatch, needsAuthor=[
         {"itemId": "no-such-item", "why": "不在清单里的那一条"}, {"itemId": marked, "why": "第一句"}, {"itemId": marked, "why": "第二句"},
     ])
@@ -184,7 +184,7 @@ def test_an_old_request_without_the_cell_gets_the_same_brief_as_before(
     book: tuple[Path, TestClient], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     package, client = book
-    plain = _rename(package, "c1", "入司之夜")
+    plain = _move(package, "c1", "c2")
     drifted = _drifted_removal(client, package)
     briefs = [_ask(client, monkeypatch, step, **extra)[0].briefs[-1].replace(f"现在是第 {step} 步", "现在是第 N 步")
               for step, extra in ((1, {}), (2, {"needsAuthor": None}), (3, {"needsAuthor": []}))]
@@ -200,19 +200,19 @@ def test_a_marked_item_the_stand_in_adopts_is_still_stopped_by_the_usual_gates(
     """这一格不挡：替身照样拍 adopt。名单内那一条后端照旧回 needs_author、书不动；名单外那一条照旧交给前端那只手（后端不写，回包里没有 result）。"""
     package, client = book
     drifted = _drifted_removal(client, package)
-    renamed = _rename(package, "c1", "入司之夜")
-    stand_in = _StandIn({"decisions": [{"itemId": drifted, "decision": "adopt"}, {"itemId": renamed, "decision": "adopt"}], "next": SAY})
+    moved = _move(package, "c1", "c2")
+    stand_in = _StandIn({"decisions": [{"itemId": drifted, "decision": "adopt"}, {"itemId": moved, "decision": "adopt"}], "next": SAY})
     _stand_in(monkeypatch, stand_in)
-    response = _step(client, needsAuthor=[{"itemId": drifted, "why": "标题改过"}, {"itemId": renamed, "why": "已经变过 · 章名"}])
+    response = _step(client, needsAuthor=[{"itemId": drifted, "why": "标题改过"}, {"itemId": moved, "why": "已经变过 · 位置"}])
     assert response.status_code == 200, response.text
     decisions = {one["itemId"]: one for one in response.json()["decisions"]}
-    assert set(decisions) == {drifted, renamed}
+    assert set(decisions) == {drifted, moved}
     assert (decisions[drifted]["result"]["outcome"], decisions[drifted]["result"]["code"]) == ("refused", "needs_author")
-    assert "result" not in decisions[renamed]
+    assert "result" not in decisions[moved]
     work = load_work(package)
     assert any(one["id"] == "t0" for one in work["timeNodes"])
-    assert next(one for one in work["chapters"] if one["id"] == "c1")["title"] != "入司之夜"
-    assert {item["id"] for item in list_pending_thread_items(str(package), THREAD)} == {drifted, renamed}
+    assert [one["id"] for one in work["chapters"] if one.get("volumeId") == "v1"][:2] == ["c1", "c2"]
+    assert {item["id"] for item in list_pending_thread_items(str(package), THREAD)} == {drifted, moved}
 
 
 # ---------------------------------------------------------------------------

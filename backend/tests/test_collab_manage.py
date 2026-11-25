@@ -226,10 +226,10 @@ def test_an_adopted_change_edited_later_says_it_cannot_be_undone_and_why(seeded:
 
 
 def test_undo_check_says_null_for_a_kind_not_undone_on_the_backend_and_false_for_a_missing_one(seeded: Path) -> None:
-    from backend.change_set import append_item
     client = TestClient(create_app(seeded))
-    item = append_item(seeded, thread_id=T, round_id="r", kind="chapter.rename", target={"chapterId": "c1"},
-                       payload={"title": "新名"}, rationale="r", base={"title": "旧名"})
+    # 名单外的一类：挪章（第 5 批才搬；~~改章名~~第 3 批 order-adopt-b3 搬到后端、后端撤得回了）。走产品的提议路记。
+    from backend import agent_tools
+    item = agent_tools.propose_chapter_move(str(seeded), T, "r", "c1", "v1", "c2", "r")["item"]
     assert client.get(f"/change-items/{item['id']}/undo-check").json()["canUndo"] is None
     missing = client.get("/change-items/nope/undo-check").json()
     assert (missing["canUndo"], missing["code"]) == (False, "missing")

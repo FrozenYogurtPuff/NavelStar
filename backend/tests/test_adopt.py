@@ -11,7 +11,7 @@
 - 历史点：一个变更集里第二条起沿用；写失败再点一次，revision 没变就沿用、变了另打。
 - 并发：AI 和按钮同时采纳同一条只成一次；写书和记账之间作者放弃了，不盖掉作者那一个（「只认 pending」的带条件写）。
 - 一份实现：按钮路由、`decide_proposals`、`auto-step` 三条路调的都是 `adopt.adopt_items`（模块探针）。
-- 不在名单里的类（`chapter.rename`）：`decide_proposals` 照旧走等前端那条老路，按钮路由回 `not_on_backend`。
+- 不在名单里的类（`chapter.move`，第 5 批才搬；~~`chapter.rename`~~第 3 批搬到了后端）：`decide_proposals` 照旧走等前端那条老路，按钮路由回 `not_on_backend`。
 - 老书：没有 `adopt_point` 那张表的协作库，打开采纳时自己建上。
 """
 from __future__ import annotations
