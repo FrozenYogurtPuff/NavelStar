@@ -36,6 +36,18 @@ class StoryLineCreate(StrictRequest):
     fields: list[FieldDefBody] = Field(default=[])
 
 
+BASE_DESCRIPTION = (
+    "这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份"
+    "（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。"
+)
+
+
+class StoryLineBase(StrictRequest):
+    title: str | None = None
+    color: str | None = None
+    description: str | None = None
+
+
 class StoryLinePatch(StrictRequest):
     title: str | None = None
     color: str | None = None
@@ -43,6 +55,7 @@ class StoryLinePatch(StrictRequest):
     # 节点模板整份换（C2 B 步）。删掉的字段 / 选项在节点上有值时要带 `dropValues: true`（作者在确认框里点了），不然 409。
     fields: list[FieldDefBody] | None = None
     dropValues: bool | None = None
+    base: StoryLineBase | None = Field(default=None, description=BASE_DESCRIPTION)
 
     @field_validator("title", "color", "description", "fields", mode="before")
     @classmethod
@@ -72,12 +85,21 @@ class PlanNodeCreate(StrictRequest):
     fieldValues: dict[str, FieldValueBody] = Field(default={})
 
 
+class PlanNodeBase(StrictRequest):
+    title: str | None = None
+    body: str | None = None
+    timePointId: str | None = None
+    # 字段 id → 改之前的值（没有那一格给 null）。
+    fieldValues: dict[str, FieldValueBody] | None = None
+
+
 class PlanNodePatch(StrictRequest):
     title: str | None = None
     body: str | None = None
     timePointId: str | None = None
     # 只改给了的那几格（C2 B 步）：空值 = 清掉那一格，没给的格子原样。
     fieldValues: dict[str, FieldValueBody] | None = None
+    base: PlanNodeBase | None = Field(default=None, description=BASE_DESCRIPTION)
 
 
 class PlanNodeOrder(StrictRequest):
@@ -113,13 +135,23 @@ class TextRefCreate(StrictRequest):
         return data
 
 
-class TextRefPatch(StrictRequest):
+class TextRefBase(StrictRequest):
     from_: NarrativePoint | None = Field(default=None, alias="from")
     to: NarrativePoint | None = None
     timePointId: str | None = None
 
+
+class TextRefPatch(StrictRequest):
+    from_: NarrativePoint | None = Field(default=None, alias="from")
+    to: NarrativePoint | None = None
+    timePointId: str | None = None
+    base: TextRefBase | None = Field(default=None, description=BASE_DESCRIPTION)
+
     def domain_data(self) -> dict[str, Any]:
-        return self.model_dump(by_alias=True, exclude_unset=True)
+        return self.model_dump(by_alias=True, exclude_unset=True, exclude={"base"})
+
+    def base_data(self) -> dict[str, Any] | None:
+        return None if self.base is None else self.base.model_dump(by_alias=True, exclude_unset=True)
 
 
 class TextRefOrder(StrictRequest):

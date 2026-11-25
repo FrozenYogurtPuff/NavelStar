@@ -1,0 +1,2124 @@
+{
+  "why": "保存时检查内容有没有过时（BASECHECK，采纳设计第八节「2½ 底稿校验」，CONTROL 11-25 定）。整格保存带 base：这一笔是从哪一份改来的，键是这一笔写的那几格，值是改之前的原值（写入链里那一格的已确认值）。后端在写之前、同一个写事务里比：规整（底稿）等于库里存着的 → 写；不等但规整（来的值）已经等于存着的 → 也写；都不等 → 409 base_changed，一个字不写。规整用这个接口落库时本来就用的那个函数，所以带原值、不带指纹。不带 base、或 base 里没有某一格 → 那一格不比（老页面）。后端 test_base_check.py 拿真路由逐条跑 cases；前端 baseCheck.contract.test.ts 核每个接口带的底稿键不出 endpoints[*].base。",
+  "error": {
+    "status": 409,
+    "error": "base_changed",
+    "body": [
+      "error",
+      "detail",
+      "fields",
+      "current"
+    ],
+    "fields": "过时的那几格（字段值那种写成「values.字段 id」「fieldValues.字段 id」）",
+    "current": "那几格库里现在的值，形状同请求里那一格（卡上字段值是 {values, unset}）",
+    "detail": "只放原因句；前缀前端加"
+  },
+  "fixture": {
+    "note": "01JBASECHECK0000000000NT01",
+    "rule": "01JBASECHECK0000000000RV01",
+    "folder": "01JBASECHECK0000000000FD01",
+    "cardMultiField": "01JBASECHECK0000000000FM01",
+    "cardTextField": "01JBASECHECK0000000000FT01",
+    "cardOptions": [
+      "01JBASECHECK0000000000P001",
+      "01JBASECHECK0000000000P002",
+      "01JBASECHECK0000000000P003"
+    ],
+    "lineMultiField": "01JBASECHECK0000000000KM01",
+    "lineTextField": "01JBASECHECK0000000000KT01",
+    "lineOptions": [
+      "01JBASECHECK0000000000Q001",
+      "01JBASECHECK0000000000Q002"
+    ],
+    "textRef": "01JBASECHECK0000000000TR01",
+    "seed": "样书《巡夜录》；「人物」分类加一个多选（三个选项）一个任意值字段，主线 l1 加一个多选（两个选项）一个任意值字段，n7 上加一处对应正文（c1→c1），建一条守则「少用比喻」、一张笔记「旧笔记」、一个文件夹「旧文件夹」。"
+  },
+  "endpoints": {
+    "chapterText": {
+      "method": "put",
+      "path": "/chapters/{chapter_id}/text",
+      "body": "ChapterTextBody",
+      "base": [
+        "text"
+      ],
+      "normalize": {},
+      "notInBase": [
+        "beatRanges"
+      ]
+    },
+    "chapterOutline": {
+      "method": "put",
+      "path": "/chapters/{chapter_id}/outline",
+      "body": "OutlineBody",
+      "base": [
+        "text"
+      ],
+      "normalize": {}
+    },
+    "volumeOutline": {
+      "method": "put",
+      "path": "/volumes/{volume_id}/outline",
+      "body": "OutlineBody",
+      "base": [
+        "text"
+      ],
+      "normalize": {}
+    },
+    "planNode": {
+      "method": "patch",
+      "path": "/plan-nodes/{node_id}",
+      "body": "PlanNodePatch",
+      "base": [
+        "title",
+        "body",
+        "timePointId",
+        "fieldValues"
+      ],
+      "normalize": {
+        "fieldValues": "按节点所在那条线的模板逐格比：多选按选项表排；空值（null、空串、空表）= 没有这一格"
+      }
+    },
+    "cardText": {
+      "method": "put",
+      "path": "/cards/{kind}/{card_id}/text",
+      "body": "CardTextBody",
+      "base": [
+        "text"
+      ],
+      "normalize": {},
+      "null": "写某一刻那一版时 text: null = 那一刻原来没有自己那一版（和存了一份空的分开）"
+    },
+    "cardFieldValues": {
+      "method": "put",
+      "path": "/cards/{kind}/{card_id}/field-values",
+      "body": "CardFieldValuesBody",
+      "base": [
+        "values",
+        "unset"
+      ],
+      "normalize": {
+        "values": "按卡现在的分类的字段表：多选按选项表排；最初那一刻空值 = 没有那一行（和 unset 同一种）；某一刻存的空值是一行，和 unset 不同"
+      }
+    },
+    "cardExistence": {
+      "method": "patch",
+      "path": "/cards/{kind}/{card_id}/existence",
+      "body": "CardExistencePatch",
+      "base": [
+        "existsFrom",
+        "existsUntil"
+      ],
+      "normalize": {}
+    },
+    "concept": {
+      "method": "patch",
+      "path": "/concepts/{concept_id}",
+      "body": "ConceptPatch",
+      "base": [
+        "title",
+        "type",
+        "aliases"
+      ],
+      "normalize": {
+        "aliases": "逐条去首尾空白、扔掉空的、去重（留第一次出现的）"
+      }
+    },
+    "relation": {
+      "method": "patch",
+      "path": "/relations/{relation_id}",
+      "body": "RelationPatch",
+      "base": [
+        "aId",
+        "bId",
+        "type",
+        "value",
+        "directed",
+        "aliases"
+      ],
+      "normalize": {
+        "aliases": "同 concept",
+        "directed": "按真假比"
+      }
+    },
+    "timeNode": {
+      "method": "patch",
+      "path": "/time-nodes/{node_id}",
+      "body": "TimeNodePatch",
+      "base": [
+        "title",
+        "description"
+      ],
+      "normalize": {}
+    },
+    "chapter": {
+      "method": "patch",
+      "path": "/chapters/{chapter_id}",
+      "body": "ChapterPatch",
+      "base": [
+        "title"
+      ],
+      "normalize": {
+        "title": "normalize_chapter_title（去编号、去首尾空白；合同 chapter-title-cases.json）"
+      }
+    },
+    "volume": {
+      "method": "patch",
+      "path": "/volumes/{volume_id}",
+      "body": "VolumePatch",
+      "base": [
+        "title"
+      ],
+      "normalize": {
+        "title": "去首尾空白"
+      }
+    },
+    "material": {
+      "method": "patch",
+      "path": "/materials/{material_id}",
+      "body": "MaterialPatch",
+      "base": [
+        "title",
+        "useWhen",
+        "body"
+      ],
+      "normalize": {}
+    },
+    "writingRule": {
+      "method": "patch",
+      "path": "/writing-rules/{rule_id}",
+      "body": "WritingRulePatch",
+      "base": [
+        "text",
+        "enabled",
+        "scope"
+      ],
+      "normalize": {
+        "text": "去首尾空白",
+        "enabled": "按真假比",
+        "scope": "rule_scopes.normalize_scope（去重、按固定次序）"
+      },
+      "notInBase": [
+        "updatedAt"
+      ]
+    },
+    "note": {
+      "method": "patch",
+      "path": "/notes/{note_id}",
+      "body": "NotePatch",
+      "base": [
+        "body"
+      ],
+      "normalize": {},
+      "notInBase": [
+        "updatedAt"
+      ]
+    },
+    "noteFolder": {
+      "method": "patch",
+      "path": "/note-folders/{folder_id}",
+      "body": "NoteFolderPatch",
+      "base": [
+        "title"
+      ],
+      "normalize": {}
+    },
+    "beat": {
+      "method": "patch",
+      "path": "/beats/{beat_id}",
+      "body": "BeatPatch",
+      "base": [
+        "title",
+        "color",
+        "tailFollowing"
+      ],
+      "normalize": {
+        "tailFollowing": "按真假比"
+      },
+      "notInBase": [
+        "range"
+      ]
+    },
+    "storyLine": {
+      "method": "patch",
+      "path": "/story-lines/{line_id}",
+      "body": "StoryLinePatch",
+      "base": [
+        "title",
+        "color",
+        "description"
+      ],
+      "normalize": {},
+      "notInBase": [
+        "fields",
+        "dropValues"
+      ]
+    },
+    "cardCategory": {
+      "method": "patch",
+      "path": "/card-categories/{category_id}",
+      "body": "CardCategoryPatch",
+      "base": [
+        "name",
+        "template",
+        "description"
+      ],
+      "normalize": {},
+      "notInBase": [
+        "fields",
+        "dropValues"
+      ]
+    },
+    "textRef": {
+      "method": "patch",
+      "path": "/text-refs/{ref_id}",
+      "body": "TextRefPatch",
+      "base": [
+        "from",
+        "to",
+        "timePointId"
+      ],
+      "normalize": {
+        "from": "{chapterId, beatId}，没写节拍 = null",
+        "to": "同 from"
+      }
+    },
+    "work": {
+      "method": "patch",
+      "path": "/work",
+      "body": "WorkPatch",
+      "base": [
+        "title"
+      ],
+      "normalize": {}
+    }
+  },
+  "cases": [
+    {
+      "id": "text-base-matches",
+      "endpoint": "chapterText",
+      "path": "/chapters/c4/text",
+      "prep": [
+        [
+          "put",
+          "/chapters/c4/text",
+          {
+            "text": "旧的一段"
+          }
+        ]
+      ],
+      "body": {
+        "text": "新的一段",
+        "base": {
+          "text": "旧的一段"
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "chapters",
+        {
+          "id": "c4"
+        },
+        "text"
+      ],
+      "after": "新的一段",
+      "why": "底稿对 → 存"
+    },
+    {
+      "id": "text-base-stale",
+      "endpoint": "chapterText",
+      "path": "/chapters/c4/text",
+      "prep": [
+        [
+          "put",
+          "/chapters/c4/text",
+          {
+            "text": "别处改的"
+          }
+        ]
+      ],
+      "body": {
+        "text": "我打的",
+        "base": {
+          "text": "旧的一段"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "chapters",
+        {
+          "id": "c4"
+        },
+        "text"
+      ],
+      "after": "别处改的",
+      "why": "底稿旧 → 409，一个字不写"
+    },
+    {
+      "id": "text-no-base",
+      "endpoint": "chapterText",
+      "path": "/chapters/c4/text",
+      "prep": [
+        [
+          "put",
+          "/chapters/c4/text",
+          {
+            "text": "别处改的"
+          }
+        ]
+      ],
+      "body": {
+        "text": "老页面存的"
+      },
+      "expect": "saved",
+      "read": [
+        "chapters",
+        {
+          "id": "c4"
+        },
+        "text"
+      ],
+      "after": "老页面存的",
+      "why": "不带底稿 → 照旧存（老页面）"
+    },
+    {
+      "id": "text-incoming-equals-stored",
+      "endpoint": "chapterText",
+      "path": "/chapters/c4/text",
+      "prep": [
+        [
+          "put",
+          "/chapters/c4/text",
+          {
+            "text": "已经存上的"
+          }
+        ]
+      ],
+      "body": {
+        "text": "已经存上的",
+        "base": {
+          "text": "旧的一段"
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "chapters",
+        {
+          "id": "c4"
+        },
+        "text"
+      ],
+      "after": "已经存上的",
+      "why": "来的值已经等于存着的 → 照收（回包丢了重发的那一笔）"
+    },
+    {
+      "id": "text-newline-not-normalized",
+      "endpoint": "chapterText",
+      "path": "/chapters/c4/text",
+      "prep": [
+        [
+          "put",
+          "/chapters/c4/text",
+          {
+            "text": "甲\n乙"
+          }
+        ]
+      ],
+      "body": {
+        "text": "甲\n乙丙",
+        "base": {
+          "text": "甲\r\n乙"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "chapters",
+        {
+          "id": "c4"
+        },
+        "text"
+      ],
+      "after": "甲\n乙",
+      "why": "换行：正文原样存，底稿也原样比，\\r\\n 和 \\n 不是同一份"
+    },
+    {
+      "id": "text-newline-same",
+      "endpoint": "chapterText",
+      "path": "/chapters/c4/text",
+      "prep": [
+        [
+          "put",
+          "/chapters/c4/text",
+          {
+            "text": "甲\r\n乙"
+          }
+        ]
+      ],
+      "body": {
+        "text": "甲\r\n乙丙",
+        "base": {
+          "text": "甲\r\n乙"
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "chapters",
+        {
+          "id": "c4"
+        },
+        "text"
+      ],
+      "after": "甲\r\n乙丙",
+      "why": "换行：一样的 \\r\\n 照收"
+    },
+    {
+      "id": "text-emoji",
+      "endpoint": "chapterText",
+      "path": "/chapters/c4/text",
+      "prep": [
+        [
+          "put",
+          "/chapters/c4/text",
+          {
+            "text": "夜色😀🌙"
+          }
+        ]
+      ],
+      "body": {
+        "text": "夜色😀🌙。",
+        "base": {
+          "text": "夜色😀🌙"
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "chapters",
+        {
+          "id": "c4"
+        },
+        "text"
+      ],
+      "after": "夜色😀🌙。",
+      "why": "emoji（UTF-16 两格的字）原样比"
+    },
+    {
+      "id": "text-emoji-stale",
+      "endpoint": "chapterText",
+      "path": "/chapters/c4/text",
+      "prep": [
+        [
+          "put",
+          "/chapters/c4/text",
+          {
+            "text": "夜色😀"
+          }
+        ]
+      ],
+      "body": {
+        "text": "夜色🌙。",
+        "base": {
+          "text": "夜色🌙"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "chapters",
+        {
+          "id": "c4"
+        },
+        "text"
+      ],
+      "after": "夜色😀",
+      "why": "emoji 不同就是不同"
+    },
+    {
+      "id": "text-empty-base",
+      "endpoint": "chapterText",
+      "path": "/chapters/c4/text",
+      "prep": [
+        [
+          "put",
+          "/chapters/c4/text",
+          {
+            "text": ""
+          }
+        ]
+      ],
+      "body": {
+        "text": "第一句",
+        "base": {
+          "text": ""
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "chapters",
+        {
+          "id": "c4"
+        },
+        "text"
+      ],
+      "after": "第一句",
+      "why": "空串底稿：库里也是空的 → 存"
+    },
+    {
+      "id": "text-empty-base-stale",
+      "endpoint": "chapterText",
+      "path": "/chapters/c4/text",
+      "prep": [
+        [
+          "put",
+          "/chapters/c4/text",
+          {
+            "text": "别处写了一句"
+          }
+        ]
+      ],
+      "body": {
+        "text": "第一句",
+        "base": {
+          "text": ""
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "chapters",
+        {
+          "id": "c4"
+        },
+        "text"
+      ],
+      "after": "别处写了一句",
+      "why": "空串底稿：库里已经有字 → 409"
+    },
+    {
+      "id": "text-whitespace-not-normalized",
+      "endpoint": "chapterText",
+      "path": "/chapters/c4/text",
+      "prep": [
+        [
+          "put",
+          "/chapters/c4/text",
+          {
+            "text": "正文"
+          }
+        ]
+      ],
+      "body": {
+        "text": "正文。",
+        "base": {
+          "text": " 正文"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "chapters",
+        {
+          "id": "c4"
+        },
+        "text"
+      ],
+      "after": "正文",
+      "why": "首尾空白：正文不去空白，底稿也不去"
+    },
+    {
+      "id": "outline-base-matches",
+      "endpoint": "chapterOutline",
+      "path": "/chapters/c2/outline",
+      "prep": [
+        [
+          "put",
+          "/chapters/c2/outline",
+          {
+            "text": "章纲旧"
+          }
+        ]
+      ],
+      "body": {
+        "text": "章纲新",
+        "base": {
+          "text": "章纲旧"
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "chapters",
+        {
+          "id": "c2"
+        },
+        "outline"
+      ],
+      "after": "章纲新",
+      "why": ""
+    },
+    {
+      "id": "outline-base-stale",
+      "endpoint": "chapterOutline",
+      "path": "/chapters/c2/outline",
+      "prep": [
+        [
+          "put",
+          "/chapters/c2/outline",
+          {
+            "text": "AI 改的章纲"
+          }
+        ]
+      ],
+      "body": {
+        "text": "我打的章纲",
+        "base": {
+          "text": "章纲旧"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "chapters",
+        {
+          "id": "c2"
+        },
+        "outline"
+      ],
+      "after": "AI 改的章纲",
+      "why": ""
+    },
+    {
+      "id": "outline-empty-base",
+      "endpoint": "chapterOutline",
+      "path": "/chapters/c2/outline",
+      "prep": [
+        [
+          "put",
+          "/chapters/c2/outline",
+          {
+            "text": ""
+          }
+        ]
+      ],
+      "body": {
+        "text": "第一句章纲",
+        "base": {
+          "text": ""
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "chapters",
+        {
+          "id": "c2"
+        },
+        "outline"
+      ],
+      "after": "第一句章纲",
+      "why": ""
+    },
+    {
+      "id": "volume-outline-stale",
+      "endpoint": "volumeOutline",
+      "path": "/volumes/v1/outline",
+      "prep": [
+        [
+          "put",
+          "/volumes/v1/outline",
+          {
+            "text": "别处改的卷纲"
+          }
+        ]
+      ],
+      "body": {
+        "text": "我打的卷纲",
+        "base": {
+          "text": "卷纲旧"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "volumes",
+        {
+          "id": "v1"
+        },
+        "outline"
+      ],
+      "after": "别处改的卷纲",
+      "why": ""
+    },
+    {
+      "id": "node-body-stale",
+      "endpoint": "planNode",
+      "path": "/plan-nodes/n7",
+      "prep": [
+        [
+          "patch",
+          "/plan-nodes/n7",
+          {
+            "body": "AI 改的正文"
+          }
+        ]
+      ],
+      "body": {
+        "body": "我打的",
+        "base": {
+          "body": "旧正文"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "nodes",
+        {
+          "id": "n7"
+        },
+        "body"
+      ],
+      "after": "AI 改的正文",
+      "why": ""
+    },
+    {
+      "id": "node-title-matches",
+      "endpoint": "planNode",
+      "path": "/plan-nodes/n7",
+      "prep": [
+        [
+          "patch",
+          "/plan-nodes/n7",
+          {
+            "title": "旧标题"
+          }
+        ]
+      ],
+      "body": {
+        "title": "新标题",
+        "base": {
+          "title": "旧标题"
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "nodes",
+        {
+          "id": "n7"
+        },
+        "title"
+      ],
+      "after": "新标题",
+      "why": ""
+    },
+    {
+      "id": "node-time-null-base",
+      "endpoint": "planNode",
+      "path": "/plan-nodes/n7",
+      "prep": [
+        [
+          "patch",
+          "/plan-nodes/n7",
+          {
+            "timePointId": null
+          }
+        ]
+      ],
+      "body": {
+        "timePointId": "t2",
+        "base": {
+          "timePointId": null
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "nodes",
+        {
+          "id": "n7"
+        },
+        "timePointId"
+      ],
+      "after": "t2",
+      "why": "null 底稿 = 原来没设"
+    },
+    {
+      "id": "node-time-stale",
+      "endpoint": "planNode",
+      "path": "/plan-nodes/n7",
+      "prep": [
+        [
+          "patch",
+          "/plan-nodes/n7",
+          {
+            "timePointId": "t1"
+          }
+        ]
+      ],
+      "body": {
+        "timePointId": "t2",
+        "base": {
+          "timePointId": null
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "nodes",
+        {
+          "id": "n7"
+        },
+        "timePointId"
+      ],
+      "after": "t1",
+      "why": ""
+    },
+    {
+      "id": "node-multi-reordered",
+      "endpoint": "planNode",
+      "path": "/plan-nodes/n7",
+      "prep": [
+        [
+          "patch",
+          "/plan-nodes/n7",
+          {
+            "fieldValues": {
+              "01JBASECHECK0000000000KM01": [
+                "01JBASECHECK0000000000Q001",
+                "01JBASECHECK0000000000Q002"
+              ]
+            }
+          }
+        ]
+      ],
+      "body": {
+        "fieldValues": {
+          "01JBASECHECK0000000000KM01": [
+            "01JBASECHECK0000000000Q001"
+          ]
+        },
+        "base": {
+          "fieldValues": {
+            "01JBASECHECK0000000000KM01": [
+              "01JBASECHECK0000000000Q002",
+              "01JBASECHECK0000000000Q001"
+            ]
+          }
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "nodes",
+        {
+          "id": "n7"
+        },
+        "fieldValues"
+      ],
+      "after": {
+        "01JBASECHECK0000000000KM01": [
+          "01JBASECHECK0000000000Q001"
+        ]
+      },
+      "why": "多选换了顺序算同一份"
+    },
+    {
+      "id": "node-value-empty-is-absent",
+      "endpoint": "planNode",
+      "path": "/plan-nodes/n7",
+      "prep": [],
+      "body": {
+        "fieldValues": {
+          "01JBASECHECK0000000000KT01": "填上"
+        },
+        "base": {
+          "fieldValues": {
+            "01JBASECHECK0000000000KT01": ""
+          }
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "nodes",
+        {
+          "id": "n7"
+        },
+        "fieldValues"
+      ],
+      "after": {
+        "01JBASECHECK0000000000KT01": "填上"
+      },
+      "why": "空值 = 没有这一格"
+    },
+    {
+      "id": "node-value-stale",
+      "endpoint": "planNode",
+      "path": "/plan-nodes/n7",
+      "prep": [
+        [
+          "patch",
+          "/plan-nodes/n7",
+          {
+            "fieldValues": {
+              "01JBASECHECK0000000000KT01": "别处填的"
+            }
+          }
+        ]
+      ],
+      "body": {
+        "fieldValues": {
+          "01JBASECHECK0000000000KT01": "我填的"
+        },
+        "base": {
+          "fieldValues": {
+            "01JBASECHECK0000000000KT01": null
+          }
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "nodes",
+        {
+          "id": "n7"
+        },
+        "fieldValues"
+      ],
+      "after": {
+        "01JBASECHECK0000000000KT01": "别处填的"
+      },
+      "why": ""
+    },
+    {
+      "id": "card-text-stale",
+      "endpoint": "cardText",
+      "path": "/cards/concept/k2/text",
+      "prep": [
+        [
+          "put",
+          "/cards/concept/k2/text",
+          {
+            "text": "AI 改的描述"
+          }
+        ]
+      ],
+      "body": {
+        "text": "我打的描述",
+        "base": {
+          "text": "旧描述"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "concepts",
+        {
+          "id": "k2"
+        },
+        "description"
+      ],
+      "after": "AI 改的描述",
+      "why": ""
+    },
+    {
+      "id": "card-text-matches",
+      "endpoint": "cardText",
+      "path": "/cards/concept/k2/text",
+      "prep": [
+        [
+          "put",
+          "/cards/concept/k2/text",
+          {
+            "text": "旧描述"
+          }
+        ]
+      ],
+      "body": {
+        "text": "新描述",
+        "base": {
+          "text": "旧描述"
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "concepts",
+        {
+          "id": "k2"
+        },
+        "description"
+      ],
+      "after": "新描述",
+      "why": ""
+    },
+    {
+      "id": "card-moment-none-base",
+      "endpoint": "cardText",
+      "path": "/cards/concept/k2/text",
+      "prep": [],
+      "body": {
+        "timePointId": "t3",
+        "text": "这一刻的描述",
+        "base": {
+          "text": null
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "concepts",
+        {
+          "id": "k2"
+        },
+        "snapshots",
+        "t3"
+      ],
+      "after": "这一刻的描述",
+      "why": "null 底稿 = 那一刻原来没有自己那一版"
+    },
+    {
+      "id": "card-moment-none-base-stale",
+      "endpoint": "cardText",
+      "path": "/cards/concept/k2/text",
+      "prep": [
+        [
+          "put",
+          "/cards/concept/k2/text",
+          {
+            "timePointId": "t3",
+            "text": "别处写的那一版"
+          }
+        ]
+      ],
+      "body": {
+        "timePointId": "t3",
+        "text": "我写的",
+        "base": {
+          "text": null
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "concepts",
+        {
+          "id": "k2"
+        },
+        "snapshots",
+        "t3"
+      ],
+      "after": "别处写的那一版",
+      "why": "那一刻原来没有、现在有了 → 409"
+    },
+    {
+      "id": "card-moment-empty-own",
+      "endpoint": "cardText",
+      "path": "/cards/concept/k2/text",
+      "prep": [
+        [
+          "put",
+          "/cards/concept/k2/text",
+          {
+            "timePointId": "t3",
+            "text": ""
+          }
+        ]
+      ],
+      "body": {
+        "timePointId": "t3",
+        "text": "补一句",
+        "base": {
+          "text": ""
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "concepts",
+        {
+          "id": "k2"
+        },
+        "snapshots",
+        "t3"
+      ],
+      "after": "补一句",
+      "why": "存了一份空的那一版，底稿 \"\" 对得上；和 null 分开"
+    },
+    {
+      "id": "card-moment-empty-own-vs-null",
+      "endpoint": "cardText",
+      "path": "/cards/concept/k2/text",
+      "prep": [
+        [
+          "put",
+          "/cards/concept/k2/text",
+          {
+            "timePointId": "t3",
+            "text": ""
+          }
+        ]
+      ],
+      "body": {
+        "timePointId": "t3",
+        "text": "补一句",
+        "base": {
+          "text": null
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "concepts",
+        {
+          "id": "k2"
+        },
+        "snapshots",
+        "t3"
+      ],
+      "after": "",
+      "why": "那一刻有一份空的，底稿说没有 → 409"
+    },
+    {
+      "id": "values-origin-empty-is-unset",
+      "endpoint": "cardFieldValues",
+      "path": "/cards/concept/k1/field-values",
+      "prep": [],
+      "body": {
+        "values": {
+          "01JBASECHECK0000000000FT01": "第一次填"
+        },
+        "base": {
+          "values": {
+            "01JBASECHECK0000000000FT01": ""
+          }
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "concepts",
+        {
+          "id": "k1"
+        },
+        "fieldValues"
+      ],
+      "after": {
+        "01JBASECHECK0000000000FT01": {
+          "": "第一次填"
+        }
+      },
+      "why": "最初那一刻空值 = 没有那一行"
+    },
+    {
+      "id": "values-origin-unset-base",
+      "endpoint": "cardFieldValues",
+      "path": "/cards/concept/k1/field-values",
+      "prep": [],
+      "body": {
+        "values": {
+          "01JBASECHECK0000000000FT01": "第一次填"
+        },
+        "base": {
+          "unset": [
+            "01JBASECHECK0000000000FT01"
+          ]
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "concepts",
+        {
+          "id": "k1"
+        },
+        "fieldValues"
+      ],
+      "after": {
+        "01JBASECHECK0000000000FT01": {
+          "": "第一次填"
+        }
+      },
+      "why": ""
+    },
+    {
+      "id": "values-origin-stale",
+      "endpoint": "cardFieldValues",
+      "path": "/cards/concept/k1/field-values",
+      "prep": [
+        [
+          "put",
+          "/cards/concept/k1/field-values",
+          {
+            "values": {
+              "01JBASECHECK0000000000FT01": "别处填的"
+            }
+          }
+        ]
+      ],
+      "body": {
+        "values": {
+          "01JBASECHECK0000000000FT01": "我填的"
+        },
+        "base": {
+          "unset": [
+            "01JBASECHECK0000000000FT01"
+          ]
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "concepts",
+        {
+          "id": "k1"
+        },
+        "fieldValues"
+      ],
+      "after": {
+        "01JBASECHECK0000000000FT01": {
+          "": "别处填的"
+        }
+      },
+      "why": ""
+    },
+    {
+      "id": "values-multi-reordered",
+      "endpoint": "cardFieldValues",
+      "path": "/cards/concept/k1/field-values",
+      "prep": [
+        [
+          "put",
+          "/cards/concept/k1/field-values",
+          {
+            "values": {
+              "01JBASECHECK0000000000FM01": [
+                "01JBASECHECK0000000000P001",
+                "01JBASECHECK0000000000P003"
+              ]
+            }
+          }
+        ]
+      ],
+      "body": {
+        "values": {
+          "01JBASECHECK0000000000FM01": [
+            "01JBASECHECK0000000000P002"
+          ]
+        },
+        "base": {
+          "values": {
+            "01JBASECHECK0000000000FM01": [
+              "01JBASECHECK0000000000P003",
+              "01JBASECHECK0000000000P001"
+            ]
+          }
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "concepts",
+        {
+          "id": "k1"
+        },
+        "fieldValues"
+      ],
+      "after": {
+        "01JBASECHECK0000000000FM01": {
+          "": [
+            "01JBASECHECK0000000000P002"
+          ]
+        }
+      },
+      "why": "多选换了顺序算同一份"
+    },
+    {
+      "id": "values-moment-row-vs-unset",
+      "endpoint": "cardFieldValues",
+      "path": "/cards/concept/k1/field-values",
+      "prep": [
+        [
+          "put",
+          "/cards/concept/k1/field-values",
+          {
+            "timePointId": "t3",
+            "values": {
+              "01JBASECHECK0000000000FT01": ""
+            }
+          }
+        ]
+      ],
+      "body": {
+        "timePointId": "t3",
+        "values": {
+          "01JBASECHECK0000000000FT01": "这一刻"
+        },
+        "base": {
+          "unset": [
+            "01JBASECHECK0000000000FT01"
+          ]
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "concepts",
+        {
+          "id": "k1"
+        },
+        "fieldValues"
+      ],
+      "after": {
+        "01JBASECHECK0000000000FT01": {
+          "t3": ""
+        }
+      },
+      "why": "某一刻存的空值是一行（从这一刻起清掉），和 unset 不同"
+    },
+    {
+      "id": "values-moment-row-matches",
+      "endpoint": "cardFieldValues",
+      "path": "/cards/concept/k1/field-values",
+      "prep": [
+        [
+          "put",
+          "/cards/concept/k1/field-values",
+          {
+            "timePointId": "t3",
+            "values": {
+              "01JBASECHECK0000000000FT01": ""
+            }
+          }
+        ]
+      ],
+      "body": {
+        "timePointId": "t3",
+        "values": {
+          "01JBASECHECK0000000000FT01": "这一刻"
+        },
+        "base": {
+          "values": {
+            "01JBASECHECK0000000000FT01": ""
+          }
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "concepts",
+        {
+          "id": "k1"
+        },
+        "fieldValues"
+      ],
+      "after": {
+        "01JBASECHECK0000000000FT01": {
+          "t3": "这一刻"
+        }
+      },
+      "why": ""
+    },
+    {
+      "id": "existence-stale",
+      "endpoint": "cardExistence",
+      "path": "/cards/concept/k2/existence",
+      "prep": [
+        [
+          "patch",
+          "/cards/concept/k2/existence",
+          {
+            "existsFrom": "t1"
+          }
+        ]
+      ],
+      "body": {
+        "existsFrom": "t2",
+        "base": {
+          "existsFrom": null
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "concepts",
+        {
+          "id": "k2"
+        },
+        "existsFrom"
+      ],
+      "after": "t1",
+      "why": ""
+    },
+    {
+      "id": "existence-matches",
+      "endpoint": "cardExistence",
+      "path": "/cards/concept/k2/existence",
+      "prep": [],
+      "body": {
+        "existsUntil": "t4",
+        "base": {
+          "existsUntil": null
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "concepts",
+        {
+          "id": "k2"
+        },
+        "existsUntil"
+      ],
+      "after": "t4",
+      "why": ""
+    },
+    {
+      "id": "aliases-normalized",
+      "endpoint": "concept",
+      "path": "/concepts/k2",
+      "prep": [
+        [
+          "patch",
+          "/concepts/k2",
+          {
+            "aliases": [
+              "北司",
+              "夜巡"
+            ]
+          }
+        ]
+      ],
+      "body": {
+        "aliases": [
+          "北司",
+          "夜巡",
+          "巡司"
+        ],
+        "base": {
+          "aliases": [
+            " 北司 ",
+            "夜巡",
+            "北司"
+          ]
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "concepts",
+        {
+          "id": "k2"
+        },
+        "aliases"
+      ],
+      "after": [
+        "北司",
+        "夜巡",
+        "巡司"
+      ],
+      "why": "别名逐条去空白、去重以后再比"
+    },
+    {
+      "id": "concept-title-stale",
+      "endpoint": "concept",
+      "path": "/concepts/k2",
+      "prep": [
+        [
+          "patch",
+          "/concepts/k2",
+          {
+            "title": "AI 改的名"
+          }
+        ]
+      ],
+      "body": {
+        "title": "我改的名",
+        "base": {
+          "title": "巡夜司"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "concepts",
+        {
+          "id": "k2"
+        },
+        "title"
+      ],
+      "after": "AI 改的名",
+      "why": ""
+    },
+    {
+      "id": "relation-directed-bool",
+      "endpoint": "relation",
+      "path": "/relations/rel1",
+      "prep": [],
+      "body": {
+        "value": "疑心",
+        "directed": true,
+        "base": {
+          "value": "怀疑",
+          "directed": true
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "relations",
+        {
+          "id": "rel1"
+        },
+        "value"
+      ],
+      "after": "疑心",
+      "why": "方向按真假比（库里是 0 / 1）"
+    },
+    {
+      "id": "relation-value-stale",
+      "endpoint": "relation",
+      "path": "/relations/rel1",
+      "prep": [
+        [
+          "patch",
+          "/relations/rel1",
+          {
+            "value": "别处改的"
+          }
+        ]
+      ],
+      "body": {
+        "value": "我改的",
+        "base": {
+          "value": "怀疑"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "relations",
+        {
+          "id": "rel1"
+        },
+        "value"
+      ],
+      "after": "别处改的",
+      "why": ""
+    },
+    {
+      "id": "time-node-stale",
+      "endpoint": "timeNode",
+      "path": "/time-nodes/t2",
+      "prep": [
+        [
+          "patch",
+          "/time-nodes/t2",
+          {
+            "description": "别处写的说明"
+          }
+        ]
+      ],
+      "body": {
+        "description": "我写的说明",
+        "base": {
+          "description": "旧说明"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "timeNodes",
+        {
+          "id": "t2"
+        },
+        "description"
+      ],
+      "after": "别处写的说明",
+      "why": ""
+    },
+    {
+      "id": "chapter-title-normalized",
+      "endpoint": "chapter",
+      "path": "/chapters/c1",
+      "prep": [],
+      "body": {
+        "title": "入司夜",
+        "base": {
+          "title": "第一章 入司"
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "chapters",
+        {
+          "id": "c1"
+        },
+        "title"
+      ],
+      "after": "入司夜",
+      "why": "章名底稿也去编号、去空白再比（库里是「入司」）"
+    },
+    {
+      "id": "chapter-title-stale",
+      "endpoint": "chapter",
+      "path": "/chapters/c1",
+      "prep": [
+        [
+          "patch",
+          "/chapters/c1",
+          {
+            "title": "AI 起的名"
+          }
+        ]
+      ],
+      "body": {
+        "title": "我起的名",
+        "base": {
+          "title": "入司"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "chapters",
+        {
+          "id": "c1"
+        },
+        "title"
+      ],
+      "after": "AI 起的名",
+      "why": ""
+    },
+    {
+      "id": "volume-title-trimmed",
+      "endpoint": "volume",
+      "path": "/volumes/v1",
+      "prep": [],
+      "body": {
+        "title": "卷一 · 青绫夜",
+        "base": {
+          "title": "  卷一 · 青绫  "
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "volumes",
+        {
+          "id": "v1"
+        },
+        "title"
+      ],
+      "after": "卷一 · 青绫夜",
+      "why": "卷名底稿去首尾空白再比"
+    },
+    {
+      "id": "volume-title-stale",
+      "endpoint": "volume",
+      "path": "/volumes/v1",
+      "prep": [
+        [
+          "patch",
+          "/volumes/v1",
+          {
+            "title": "别处改的卷名"
+          }
+        ]
+      ],
+      "body": {
+        "title": "我改的卷名",
+        "base": {
+          "title": "卷一 · 青绫"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "volumes",
+        {
+          "id": "v1"
+        },
+        "title"
+      ],
+      "after": "别处改的卷名",
+      "why": ""
+    },
+    {
+      "id": "material-body-stale",
+      "endpoint": "material",
+      "path": "/materials/m1",
+      "prep": [
+        [
+          "patch",
+          "/materials/m1",
+          {
+            "body": "AI 改的资料"
+          }
+        ]
+      ],
+      "body": {
+        "body": "我改的资料",
+        "base": {
+          "body": "旧资料"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "materials",
+        {
+          "id": "m1"
+        },
+        "body"
+      ],
+      "after": "AI 改的资料",
+      "why": ""
+    },
+    {
+      "id": "rule-text-trimmed",
+      "endpoint": "writingRule",
+      "path": "/writing-rules/01JBASECHECK0000000000RV01",
+      "prep": [
+        [
+          "patch",
+          "/writing-rules/01JBASECHECK0000000000RV01",
+          {
+            "text": "少用比喻"
+          }
+        ]
+      ],
+      "body": {
+        "text": "少用比喻和排比",
+        "base": {
+          "text": "  少用比喻\n"
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "writingRules",
+        {
+          "id": "01JBASECHECK0000000000RV01"
+        },
+        "text"
+      ],
+      "after": "少用比喻和排比",
+      "why": "守则正文底稿去首尾空白再比"
+    },
+    {
+      "id": "rule-scope-reordered",
+      "endpoint": "writingRule",
+      "path": "/writing-rules/01JBASECHECK0000000000RV01",
+      "prep": [
+        [
+          "patch",
+          "/writing-rules/01JBASECHECK0000000000RV01",
+          {
+            "scope": [
+              "text",
+              "plan"
+            ]
+          }
+        ]
+      ],
+      "body": {
+        "scope": [
+          "outline"
+        ],
+        "base": {
+          "scope": [
+            "plan",
+            "text",
+            "plan"
+          ]
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "writingRules",
+        {
+          "id": "01JBASECHECK0000000000RV01"
+        },
+        "scope"
+      ],
+      "after": [
+        "outline"
+      ],
+      "why": "范围去重、按固定次序再比"
+    },
+    {
+      "id": "rule-enabled-stale",
+      "endpoint": "writingRule",
+      "path": "/writing-rules/01JBASECHECK0000000000RV01",
+      "prep": [
+        [
+          "patch",
+          "/writing-rules/01JBASECHECK0000000000RV01",
+          {
+            "enabled": false
+          }
+        ]
+      ],
+      "body": {
+        "enabled": true,
+        "text": "改一句",
+        "base": {
+          "enabled": true,
+          "text": "少用比喻"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "writingRules",
+        {
+          "id": "01JBASECHECK0000000000RV01"
+        },
+        "enabled"
+      ],
+      "after": false,
+      "why": ""
+    },
+    {
+      "id": "note-body-stale",
+      "endpoint": "note",
+      "path": "/notes/01JBASECHECK0000000000NT01",
+      "prep": [
+        [
+          "patch",
+          "/notes/01JBASECHECK0000000000NT01",
+          {
+            "body": "AI 改的笔记"
+          }
+        ]
+      ],
+      "body": {
+        "body": "我写的笔记",
+        "base": {
+          "body": "旧笔记"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "notes",
+        {
+          "id": "01JBASECHECK0000000000NT01"
+        },
+        "body"
+      ],
+      "after": "AI 改的笔记",
+      "why": ""
+    },
+    {
+      "id": "note-folder-stale",
+      "endpoint": "noteFolder",
+      "path": "/note-folders/01JBASECHECK0000000000FD01",
+      "prep": [
+        [
+          "patch",
+          "/note-folders/01JBASECHECK0000000000FD01",
+          {
+            "title": "别处改的文件夹"
+          }
+        ]
+      ],
+      "body": {
+        "title": "我改的文件夹",
+        "base": {
+          "title": "旧文件夹"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "noteFolders",
+        {
+          "id": "01JBASECHECK0000000000FD01"
+        },
+        "title"
+      ],
+      "after": "别处改的文件夹",
+      "why": ""
+    },
+    {
+      "id": "beat-title-stale",
+      "endpoint": "beat",
+      "path": "/beats/b4",
+      "prep": [
+        [
+          "patch",
+          "/beats/b4",
+          {
+            "title": "AI 改的节拍"
+          }
+        ]
+      ],
+      "body": {
+        "title": "我改的节拍",
+        "base": {
+          "title": "旧节拍"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "chapters",
+        {
+          "id": "c3"
+        },
+        "beats",
+        {
+          "id": "b4"
+        },
+        "title"
+      ],
+      "after": "AI 改的节拍",
+      "why": ""
+    },
+    {
+      "id": "beat-tail-bool",
+      "endpoint": "beat",
+      "path": "/beats/b4",
+      "prep": [
+        [
+          "patch",
+          "/beats/b4",
+          {
+            "tailFollowing": false
+          }
+        ]
+      ],
+      "body": {
+        "tailFollowing": true,
+        "base": {
+          "tailFollowing": false
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "chapters",
+        {
+          "id": "c3"
+        },
+        "beats",
+        {
+          "id": "b4"
+        },
+        "tailFollowing"
+      ],
+      "after": true,
+      "why": "末尾跟着按真假比（库里是 0 / 1）"
+    },
+    {
+      "id": "story-line-description-stale",
+      "endpoint": "storyLine",
+      "path": "/story-lines/l2",
+      "prep": [
+        [
+          "patch",
+          "/story-lines/l2",
+          {
+            "description": "别处写的作用"
+          }
+        ]
+      ],
+      "body": {
+        "description": "我写的作用",
+        "base": {
+          "description": ""
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "lines",
+        {
+          "id": "l2"
+        },
+        "description"
+      ],
+      "after": "别处写的作用",
+      "why": ""
+    },
+    {
+      "id": "category-template-stale",
+      "endpoint": "cardCategory",
+      "path": "/card-categories/{category:人物}",
+      "prep": [
+        [
+          "patch",
+          "/card-categories/{category:人物}",
+          {
+            "template": "别处写的模板"
+          }
+        ]
+      ],
+      "body": {
+        "template": "我写的模板",
+        "base": {
+          "template": ""
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "cardCategories",
+        {
+          "name": "人物"
+        },
+        "template"
+      ],
+      "after": "别处写的模板",
+      "why": ""
+    },
+    {
+      "id": "text-ref-time-stale",
+      "endpoint": "textRef",
+      "path": "/text-refs/01JBASECHECK0000000000TR01",
+      "prep": [
+        [
+          "patch",
+          "/text-refs/01JBASECHECK0000000000TR01",
+          {
+            "timePointId": "t1"
+          }
+        ]
+      ],
+      "body": {
+        "timePointId": "t2",
+        "base": {
+          "timePointId": null
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "nodes",
+        {
+          "id": "n7"
+        },
+        "textRefs",
+        {
+          "id": "01JBASECHECK0000000000TR01"
+        },
+        "timePointId"
+      ],
+      "after": "t1",
+      "why": ""
+    },
+    {
+      "id": "text-ref-point-normalized",
+      "endpoint": "textRef",
+      "path": "/text-refs/01JBASECHECK0000000000TR01",
+      "prep": [],
+      "body": {
+        "to": {
+          "chapterId": "c2"
+        },
+        "base": {
+          "to": {
+            "chapterId": "c1"
+          }
+        }
+      },
+      "expect": "saved",
+      "read": [
+        "nodes",
+        {
+          "id": "n7"
+        },
+        "textRefs",
+        {
+          "id": "01JBASECHECK0000000000TR01"
+        },
+        "to"
+      ],
+      "after": {
+        "chapterId": "c2",
+        "beatId": null
+      },
+      "why": "一头没写节拍 = beatId null"
+    },
+    {
+      "id": "work-title-stale",
+      "endpoint": "work",
+      "path": "/work",
+      "prep": [
+        [
+          "patch",
+          "/work",
+          {
+            "title": "别处改的书名"
+          }
+        ]
+      ],
+      "body": {
+        "title": "我改的书名",
+        "base": {
+          "title": "巡夜录"
+        }
+      },
+      "expect": "base_changed",
+      "read": [
+        "title"
+      ],
+      "after": "别处改的书名",
+      "why": ""
+    }
+  ]
+}

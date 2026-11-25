@@ -53,7 +53,8 @@ def test_create_patch_and_root_reorder_round_trip(seeded: Path) -> None:
 
 
 def test_patch_updates_fields_without_moving_node(seeded: Path) -> None:
-    assert set(TimeNodePatch.model_fields) == {"title", "description"}
+    # `base`（BASECHECK）：底稿，只用来比、不写进书里（合同 contracts/base-check.json）。
+    assert set(TimeNodePatch.model_fields) == {"title", "description", "base"}
     client = TestClient(create_app(seeded), raise_server_exceptions=False)
     before = next(node for node in load_work(seeded)["timeNodes"] if node["id"] == "t1")
     response = client.patch(

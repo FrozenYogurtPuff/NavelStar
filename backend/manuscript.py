@@ -4,10 +4,11 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
-from . import tombstone_more
+from . import base_check, tombstone_more
 from .manuscript_structure import utf16_len
 from .plan import (
     PlanConstraintError,
@@ -32,6 +33,11 @@ _DEFAULT_COLOR = "#64748b"
 
 class DuplicateIdError(PackageError):
     """The client-provided id is already used by another entity."""
+
+
+def _stripped(value: Any) -> Any:
+    """卷名那种「去首尾空白再存」的格：底稿也照它规整了再比（BASECHECK）。"""
+    return value.strip() if isinstance(value, str) else value
 
 
 def _require_id(value: str) -> None:
@@ -273,13 +279,17 @@ def create_volume(package_path: str, data: dict[str, Any]) -> dict[str, int]:
     return {"revision": revision}
 
 
-def update_volume(package_path: str, volume_id: str, title: str) -> dict[str, int]:
-    """Rename a volume; the title is trimmed and must not be blank."""
+def update_volume(
+    package_path: str, volume_id: str, title: str, base: Mapping[str, Any] | None = None
+) -> dict[str, int]:
+    """Rename a volume; the title is trimmed and must not be blank. `base`（BASECHECK）：`{title}`，同样去首尾空白再比。"""
     title = title.strip()
     if not title:
         raise PlanConstraintError("volume title must not be blank")
     with _write_package(package_path) as conn:
         _volume(conn, volume_id)
+        stored = conn.execute("SELECT title FROM volume WHERE id = ?", (volume_id,)).fetchone()
+        base_check.verify(base, {"title": title}, {"title": str(stored[0])}, {"title": _stripped})
         conn.execute("UPDATE volume SET title = ? WHERE id = ?", (title, volume_id))
         revision = _bump(conn)
     return {"revision": revision}
@@ -378,20 +388,30 @@ def create_chapter(package_path: str, data: dict[str, Any]) -> dict[str, int]:
     return {"revision": revision}
 
 
-def save_outline(package_path: str, owner: str, owner_id: str, outline: str) -> dict[str, int]:
-    """Save non-temporal volume or chapter intent without changing text versions."""
+def save_outline(
+    package_path: str, owner: str, owner_id: str, outline: str, base: Mapping[str, Any] | None = None
+) -> dict[str, int]:
+    """Save non-temporal volume or chapter intent without changing text versions.
+
+    `base`（BASECHECK）：`{text: 改之前那一份}`，库里已经不是那一份 → `BaseChanged`，一个字不写。比和写在同一个写事务里（~~先查在不在、再
+    `with conn:` 写~~：查和写中间别人能插一笔进来）。"""
+    if owner not in ("volume", "chapter"):
+        raise PackageError("invalid outline owner")
     with open_package(package_path) as conn:
-        if owner == "volume":
-            _volume(conn, owner_id)
-            table = "volume"
-        elif owner == "chapter":
-            _chapter(conn, owner_id)
-            table = "chapter"
-        else:
-            raise PackageError("invalid outline owner")
-        with conn:
-            conn.execute(f"UPDATE {table} SET outline = ? WHERE id = ?", (outline, owner_id))
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if owner == "volume":
+                _volume(conn, owner_id)
+            else:
+                _chapter(conn, owner_id)
+            row = conn.execute(f"SELECT outline FROM {owner} WHERE id = ?", (owner_id,)).fetchone()
+            base_check.verify(base, {"text": outline}, {"text": str(row[0] or "")})
+            conn.execute(f"UPDATE {owner} SET outline = ? WHERE id = ?", (outline, owner_id))
             revision = _bump_revision(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
         return {"revision": revision}
 
 
@@ -400,36 +420,36 @@ class BeatRangesRejected(PackageError):
 
 
 def save_chapter_text(
-    package_path: str, chapter_id: str, text: str, beat_ranges: list[dict[str, Any]] | None = None
+    package_path: str,
+    chapter_id: str,
+    text: str,
+    beat_ranges: list[dict[str, Any]] | None = None,
+    base: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Single write point for chapter text, reserved for future revisions.
 
     `beat_ranges`（可选，这一章全部节拍的新范围，形状同 `update_beat_ranges`）：带了就和正文在同一个写事务里写完、按**新正文**核，核不过
     （`BeatRangesRejected`）整笔回滚——正文也不写。为的是「新正文 + 旧范围」那几十毫秒不再有：前端从前先存正文、回来了再另发一笔范围，
-    中间读书、导出的会看到落在正文外的范围，第二笔失败时就一直留着（BEATUNDO 查因，order-be-text-with-ranges）。不带照旧：只写正文。"""
+    中间读书、导出的会看到落在正文外的范围，第二笔失败时就一直留着（BEATUNDO 查因，order-be-text-with-ranges）。不带照旧：只写正文。
+
+    `base`（BASECHECK）：`{text: 改之前那一份正文}`，库里已经不是那一份 → `BaseChanged`，正文、范围都不写。范围不进底稿（范围跟着正文走，
+    正文对上了范围才有意义；整组范围那几笔归第 5 批）。不带范围时也在写锁里比（~~先查在不在、再 `with conn:` 写~~）。"""
     with open_package(package_path) as conn:
-        if beat_ranges is None:
-            _chapter(conn, chapter_id)
-            with conn:
-                # Shortened text is re-aligned by the client; the server does not clamp old ranges
-                # (a client that re-aligns sends them along in `beat_ranges`).
-                conn.execute(
-                    "UPDATE chapter SET text = ?, version = version + 1 WHERE id = ?",
-                    (text, chapter_id),
-                )
-                revision = _bump_revision(conn)
-            return {"revision": revision}
         conn.execute("BEGIN IMMEDIATE")
         try:
-            _chapter(conn, chapter_id)
+            row = _chapter(conn, chapter_id)
+            base_check.verify(base, {"text": text}, {"text": str(row["text"])})
+            # Shortened text is re-aligned by the client; the server does not clamp old ranges
+            # (a client that re-aligns sends them along in `beat_ranges`).
             conn.execute(
                 "UPDATE chapter SET text = ?, version = version + 1 WHERE id = ?",
                 (text, chapter_id),
             )
-            try:
-                _write_beat_ranges(conn, chapter_id, beat_ranges, utf16_len(text))
-            except PackageError as error:
-                raise BeatRangesRejected(str(error)) from error
+            if beat_ranges is not None:
+                try:
+                    _write_beat_ranges(conn, chapter_id, beat_ranges, utf16_len(text))
+                except PackageError as error:
+                    raise BeatRangesRejected(str(error)) from error
             revision = _bump_revision(conn)
             conn.commit()
         except Exception:
@@ -544,7 +564,10 @@ def _write_beat_ranges(conn: sqlite3.Connection, chapter_id: str, ranges: list[d
         _validate_no_overlap(conn, chapter_id, beat_id, value)
 
 
-def update_chapter(package_path: str, chapter_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+def update_chapter(
+    package_path: str, chapter_id: str, changes: dict[str, Any], base: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """改章名。`base`（BASECHECK）：`{title}`，照 `normalize_chapter_title` 规整了再比（去编号、去首尾空白）。规整完是空的那一种本来就不写，也不比。"""
     with open_package(package_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
@@ -558,6 +581,8 @@ def update_chapter(package_path: str, chapter_id: str, changes: dict[str, Any]) 
             if normalized == "":
                 revision = int(conn.execute("SELECT revision FROM work WHERE id = 1").fetchone()[0])
             else:
+                stored = conn.execute("SELECT title FROM chapter WHERE id = ?", (chapter_id,)).fetchone()
+                base_check.verify(base, {"title": title}, {"title": str(stored[0])}, {"title": normalize_chapter_title})
                 conn.execute("UPDATE chapter SET title = ? WHERE id = ?", (normalized, chapter_id))
                 revision = _bump_revision(conn)
             conn.commit()
@@ -567,17 +592,26 @@ def update_chapter(package_path: str, chapter_id: str, changes: dict[str, Any]) 
         return {"revision": revision}
 
 
-def update_beat(package_path: str, beat_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+def update_beat(
+    package_path: str, beat_id: str, changes: dict[str, Any], base: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """改节拍名、颜色、末尾跟着、范围。`base`（BASECHECK）：名字 / 颜色 / 末尾跟着那几格改之前的值；范围不收底稿（整组那几笔归第 5 批）。"""
     with open_package(package_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
             row = conn.execute(
-                "SELECT b.chapter_id, c.text FROM beat b JOIN chapter c ON c.id = b.chapter_id "
+                "SELECT b.chapter_id, c.text, b.title, b.color, b.tail_following FROM beat b JOIN chapter c ON c.id = b.chapter_id "
                 "WHERE b.id = ?",
                 (beat_id,),
             ).fetchone()
             if row is None:
                 raise NotFoundError("no such beat")
+            base_check.verify(
+                base,
+                changes,
+                {"title": str(row["title"]), "color": str(row["color"]), "tailFollowing": bool(row["tail_following"])},
+                {"tailFollowing": bool},
+            )
             if "range" in changes:
                 rng = changes["range"]
                 _validate_range(rng, utf16_len(str(row["text"])))

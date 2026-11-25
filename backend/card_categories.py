@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-from . import field_templates, tombstone_more
+from . import base_check, field_templates, tombstone_more
 from .aggregate import aggregate_assembler
 from .storage import NotFoundError, PackageError, new_ulid, open_package
 
@@ -410,12 +410,16 @@ def _drop_values(conn: sqlite3.Connection, old: list[dict[str, Any]], new: list[
                 )
 
 
-def update_category(package_path: str | Path, category_id: str, changes: dict[str, Any]) -> dict[str, int]:
+def update_category(
+    package_path: str | Path, category_id: str, changes: dict[str, Any], base: Mapping[str, Any] | None = None
+) -> dict[str, int]:
     """改名、改模板、改描述、改字段表。**改名一起改**：同一类里分类名是旧名的卡全改成新名（另一类同名的卡不动），同一个事务。
 
     字段表整份换（C2）：同一个字段（同 id）改名、改选项文字，值不动（值按 id 存）；不许换类型（422）；删掉的字段 / 选项在卡上有值
     （连各时间点的历史），没带 `dropValues: true` 回 409（`FieldValuesWouldDropError`，带着确认框要的数），带了就在同一个事务里
     一起清掉（`_drop_values`）。
+
+    `base`（BASECHECK）：名字 / 模板 / 描述三格改之前的值；字段表（`fields` + `dropValues`）整份换的那一种不收底稿（第 5 批再说）。
     """
     drop_values = bool(changes.pop("dropValues", False))
     changes = {key: value for key, value in changes.items() if value is not None}
@@ -427,6 +431,11 @@ def update_category(package_path: str | Path, category_id: str, changes: dict[st
     new_fields = field_templates.normalize_template(changes["fields"]) if "fields" in changes else None
     with _write_package(package_path) as conn:
         row = _require_category(conn, category_id)
+        base_check.verify(
+            base,
+            {key: changes[key] for key in ("name", "template", "description") if key in changes},
+            {"name": row["name"], "template": row["template"], "description": row["description"]},
+        )
         kind = _kind(str(row["kind"]))
         old_name = str(row["name"])
         if name is not None and name != old_name:

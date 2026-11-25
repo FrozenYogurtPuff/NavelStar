@@ -26,7 +26,7 @@ from starlette.background import BackgroundTask
 from starlette.staticfiles import NotModifiedResponse
 
 from . import agent as _agent
-from . import auto_retry, autosave
+from . import auto_retry, autosave, base_check
 from . import book_replace as _book_replace
 
 # This module is the composition root. Modules that register aggregate loaders
@@ -203,6 +203,7 @@ from .plan import (
     update_text_ref,
 )
 from .plan_request_models import (
+    BASE_DESCRIPTION,
     FieldDefBody,
     FieldValueBody,
     PlanNodeCreate,
@@ -375,6 +376,17 @@ class TextBody(StrictRequest):
     text: str
 
 
+class TextBase(StrictRequest):
+    text: str
+
+
+class OutlineBody(StrictRequest):
+    """`PUT /chapters/{id}/outline`、`PUT /volumes/{id}/outline`：整格换掉章纲 / 卷纲。"""
+
+    text: str
+    base: TextBase | None = Field(default=None, description=BASE_DESCRIPTION)
+
+
 class PackageNameBody(StrictRequest):
     name: str
 
@@ -497,8 +509,13 @@ class VolumeCreate(StrictRequest):
     title: str
 
 
+class TitleBase(StrictRequest):
+    title: str
+
+
 class VolumePatch(StrictRequest):
     title: str
+    base: TitleBase | None = Field(default=None, description=BASE_DESCRIPTION)
 
 
 class VolumeOrder(StrictRequest):
@@ -507,6 +524,7 @@ class VolumeOrder(StrictRequest):
 
 class ChapterPatch(StrictRequest):
     title: str | None = None
+    base: TitleBase | None = Field(default=None, description=BASE_DESCRIPTION)
 
 
 class BeatBody(StrictRequest):
@@ -518,11 +536,20 @@ class BeatBody(StrictRequest):
     tailFollowing: bool = False
 
 
+class BeatBase(StrictRequest):
+    """节拍改之前的名字 / 颜色 / 末尾跟着；范围不收底稿（整组那几笔归第 5 批）。"""
+
+    title: str | None = None
+    color: str | None = None
+    tailFollowing: bool | None = None
+
+
 class BeatPatch(StrictRequest):
     title: str | None = None
     range: dict[str, int] | None = None
     color: str | None = None
     tailFollowing: bool | None = None
+    base: BeatBase | None = Field(default=None, description=BASE_DESCRIPTION)
 
 
 class BeatOrder(StrictRequest):
@@ -547,6 +574,7 @@ class ChapterTextBody(StrictRequest):
         description="这一章全部节拍按新正文的范围（每一项同 PUT /chapters/{chapter_id}/beat-ranges 的 ranges 那一项）。带了就和正文在同一个写事务里"
                     "写完；按新正文核，越界、重叠、不是恰好这一章的那几个节拍 → 422 invalid_beat_ranges，正文、范围都不动。不带只写正文（照旧）。",
     )
+    base: TextBase | None = Field(default=None, description=BASE_DESCRIPTION + "范围不进底稿。")
 
 
 class TimeNodeCreate(StrictRequest):
@@ -558,9 +586,15 @@ class TimeNodeCreate(StrictRequest):
     description: str = ""
 
 
+class TimeNodeBase(StrictRequest):
+    title: str | None = None
+    description: str | None = None
+
+
 class TimeNodePatch(StrictRequest):
     title: str | None = None
     description: str | None = None
+    base: TimeNodeBase | None = Field(default=None, description=BASE_DESCRIPTION)
 
 
 class ChapterLocation(StrictRequest):
@@ -601,6 +635,12 @@ class WritingRuleCreate(StrictRequest):
     # 适用范围（作者 10-21 使用意见第 8 条，`rule_scopes`）：text / outline / plan / setting 多选，不给 / 空 = 全部。
     scope: list[str] | None = None
 
+class WritingRuleBase(StrictRequest):
+    text: str | None = None
+    enabled: bool | None = None
+    scope: list[str] | None = None
+
+
 class WritingRulePatch(StrictRequest):
     """改守则的正文 / 启用。`updatedAt`（F 单）：**只有撤回 AI 提议的「改守则一格」时前端带**，连最后修改时间一起写回去（照 `NotePatch`）；
     不给照旧是现在。"""
@@ -610,6 +650,7 @@ class WritingRulePatch(StrictRequest):
     updatedAt: str | None = None
     # 改适用范围：整份替换，空 = 全部（`rule_scopes`）。
     scope: list[str] | None = None
+    base: WritingRuleBase | None = Field(default=None, description=BASE_DESCRIPTION + "`updatedAt` 不收底稿。")
 
 
 class AiModeBody(StrictRequest):
@@ -634,10 +675,17 @@ class MaterialCreate(StrictRequest):
     body: str = ""
 
 
+class MaterialBase(StrictRequest):
+    title: str | None = None
+    useWhen: str | None = None
+    body: str | None = None
+
+
 class MaterialPatch(StrictRequest):
     title: str | None = None
     useWhen: str | None = None
     body: str | None = None
+    base: MaterialBase | None = Field(default=None, description=BASE_DESCRIPTION)
 
 
 class MaterialOrder(StrictRequest):
@@ -660,12 +708,17 @@ class NoteCreate(StrictRequest):
     updatedAt: str | None = None
 
 
+class NoteBase(StrictRequest):
+    body: str
+
+
 class NotePatch(StrictRequest):
     """改笔记正文。`updatedAt`（G 单）：**只有撤回 AI 提议的「改正文」时前端带**，连最后修改时间一起写回去——笔记按它排，记成现在它就
     跳到最前面，不是原样。不给照旧是现在。"""
 
     body: str | None = None
     updatedAt: str | None = None
+    base: NoteBase | None = Field(default=None, description=BASE_DESCRIPTION + "`updatedAt` 不收底稿。")
 
 
 class NoteLocation(StrictRequest):
@@ -686,6 +739,7 @@ class NoteFolderPatch(StrictRequest):
     """改文件夹只改名字；挪它走 `PUT /note-folders/{id}/location`。"""
 
     title: str | None = None
+    base: TitleBase | None = Field(default=None, description=BASE_DESCRIPTION)
 
 
 class NoteFolderLocation(StrictRequest):
@@ -815,6 +869,7 @@ class WorkPatch(StrictRequest):
     # The sole editable work field is intentionally required; an empty body
     # should be rejected rather than bumping the revision for no change.
     title: str
+    base: TitleBase | None = Field(default=None, description=BASE_DESCRIPTION)
 
 
 # 一格字段值（C2）：任意值是字符串，单选是选项 id 或 null，多选是选项 id 的数组。按卡的分类的字段表校验（`field_templates`）。
@@ -830,10 +885,17 @@ class ConceptCreate(StrictRequest):
     fieldValues: dict[str, FieldValueBody] | None = None
 
 
+class ConceptBase(StrictRequest):
+    title: str | None = None
+    type: str | None = None
+    aliases: list[str] | None = None
+
+
 class ConceptPatch(StrictRequest):
     title: str | None = None
     type: str | None = None
     aliases: list[str] | None = None
+    base: ConceptBase | None = Field(default=None, description=BASE_DESCRIPTION)
 
 
 class RelationCreate(StrictRequest):
@@ -848,6 +910,15 @@ class RelationCreate(StrictRequest):
     fieldValues: dict[str, FieldValueBody] | None = None
 
 
+class RelationBase(StrictRequest):
+    aId: str | None = None
+    bId: str | None = None
+    type: str | None = None
+    value: str | None = None
+    directed: bool | None = None
+    aliases: list[str] | None = None
+
+
 class RelationPatch(StrictRequest):
     aId: str | None = None
     bId: str | None = None
@@ -855,6 +926,7 @@ class RelationPatch(StrictRequest):
     value: str | None = None
     directed: bool | None = None
     aliases: list[str] | None = None
+    base: RelationBase | None = Field(default=None, description=BASE_DESCRIPTION)
 
 
 class CardCategoryCreate(StrictRequest):
@@ -867,6 +939,12 @@ class CardCategoryCreate(StrictRequest):
     id: str | None = None
 
 
+class CardCategoryBase(StrictRequest):
+    name: str | None = None
+    template: str | None = None
+    description: str | None = None
+
+
 class CardCategoryPatch(StrictRequest):
     name: str | None = None
     template: str | None = None
@@ -874,10 +952,16 @@ class CardCategoryPatch(StrictRequest):
     # 整份换。删掉的字段 / 选项在卡上有值时要带 `dropValues: true`（作者在确认框里点了），不然 409。
     fields: list[FieldDefBody] | None = None
     dropValues: bool | None = None
+    base: CardCategoryBase | None = Field(default=None, description=BASE_DESCRIPTION + "字段表不收底稿。")
 
 
 class CardCategoryFieldsBody(StrictRequest):
     fields: list[FieldDefBody]
+
+
+class CardFieldValuesBase(StrictRequest):
+    values: dict[str, FieldValueBody] = Field(default_factory=dict)
+    unset: list[str] = Field(default_factory=list)
 
 
 class CardFieldValuesBody(StrictRequest):
@@ -886,6 +970,10 @@ class CardFieldValuesBody(StrictRequest):
     timePointId: str | None = None
     values: dict[str, FieldValueBody]
     unset: list[str] | None = None
+    base: CardFieldValuesBase | None = Field(
+        default=None,
+        description=BASE_DESCRIPTION + "`values` 是那一刻原来有自己那一格的（值可以是空的），`unset` 是那一刻原来没有自己那一格的。",
+    )
 
 
 class CardCategoryOrder(StrictRequest):
@@ -893,14 +981,26 @@ class CardCategoryOrder(StrictRequest):
     ids: list[str]
 
 
+class CardTextBase(StrictRequest):
+    # 写某一刻那一版时 null = 那一刻原来没有自己那一版（和存了一份空的分开）。
+    text: str | None
+
+
 class CardTextBody(StrictRequest):
     timePointId: str | None = None
     text: str
+    base: CardTextBase | None = Field(default=None, description=BASE_DESCRIPTION)
+
+
+class CardExistenceBase(StrictRequest):
+    existsFrom: str | None = None
+    existsUntil: str | None = None
 
 
 class CardExistencePatch(StrictRequest):
     existsFrom: str | None = None
     existsUntil: str | None = None
+    base: CardExistenceBase | None = Field(default=None, description=BASE_DESCRIPTION)
 
 
 class HistoryCreate(StrictRequest):
@@ -2384,6 +2484,14 @@ class _StripApiPrefix:
         await self.app(scope, receive, send)
 
 
+def _base_of(body: BaseModel) -> dict[str, Any] | None:
+    """请求体里的 `base`（BASECHECK）：只要作者那一页真给了的那几格（`exclude_unset`），`null` 照原样留着（「原来没有」）。没带 = `None`。"""
+    held = getattr(body, "base", None)
+    if held is None:
+        return None
+    return cast(dict[str, Any], held.model_dump(exclude_unset=True))
+
+
 def _portable_web_dir(web_dir: str | Path | None) -> Path | None:
     chosen = web_dir if web_dir is not None else os.getenv("NAVELSTAR_WEB_DIR")
     if not chosen:
@@ -2494,6 +2602,12 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     @app.exception_handler(DuplicateIdError)
     async def duplicate_id_handler(_: Any, exc: DuplicateIdError) -> JSONResponse:
         return JSONResponse(status_code=409, content={"error": "duplicate_id", "detail": str(exc)})
+
+    # BASECHECK：整格保存带的底稿对不上（`base_check`）。一个字没写；`current` 是那几格库里现在的值，页面拿它把那一格读回来。
+    @app.exception_handler(base_check.BaseChanged)
+    async def base_changed_handler(request: Request, exc: base_check.BaseChanged) -> JSONResponse:
+        base_check.note_for_e2e(request.method, request.url.path, exc)
+        return JSONResponse(status_code=409, content=base_check.response_body(exc))
 
     @app.exception_handler(NoNextChapterError)
     async def no_next_chapter_handler(_: Any, exc: NoNextChapterError) -> JSONResponse:
@@ -4275,7 +4389,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     @app.patch("/concepts/{concept_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_concept(concept_id: str, body: ConceptPatch, package: str | None = None) -> dict[str, int]:
-        return update_concept(str(selected_package(package)), concept_id, body.model_dump(exclude_unset=True))
+        changes = body.model_dump(exclude_unset=True, exclude={"base"})
+        return update_concept(str(selected_package(package)), concept_id, changes, _base_of(body))
 
     @app.delete("/concepts/{concept_id}", response_model=None, responses={200: {"model": ConceptDeletionResponse}})
     def remove_concept(concept_id: str, tombstone: int = Query(0, ge=0, le=1), package: str | None = None) -> dict[str, Any]:
@@ -4291,7 +4406,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     @app.patch("/relations/{relation_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_relation(relation_id: str, body: RelationPatch, package: str | None = None) -> dict[str, int]:
-        return update_relation(str(selected_package(package)), relation_id, body.model_dump(exclude_unset=True))
+        changes = body.model_dump(exclude_unset=True, exclude={"base"})
+        return update_relation(str(selected_package(package)), relation_id, changes, _base_of(body))
 
     @app.delete("/relations/{relation_id}", response_model=None, responses={200: {"model": RelationDeletionResponse}})
     def remove_relation(relation_id: str, tombstone: int = Query(0, ge=0, le=1), package: str | None = None) -> dict[str, Any]:
@@ -4333,7 +4449,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     @app.patch("/card-categories/{category_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_card_category(category_id: str, body: CardCategoryPatch, package: str | None = None) -> dict[str, int]:
-        return update_category(str(selected_package(package)), category_id, body.model_dump(exclude_unset=True))
+        changes = body.model_dump(exclude_unset=True, exclude={"base"})
+        return update_category(str(selected_package(package)), category_id, changes, _base_of(body))
 
     @app.get(
         "/card-categories/{category_id}/delete-impact", response_model=None,
@@ -4354,13 +4471,15 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def put_card_text(kind: CardKind, card_id: str, body: CardTextBody, package: str | None = None) -> dict[str, int]:
         """写卡描述：`timePointId` 为空写最初那一份，否则整份换掉那个时间点的那一版。卡不在 404 `not_found`；卡在、那个时间点书里已经没有了
         404 `time_point_not_found`（先查卡，两样都不在时说卡不在）；时间点是文件夹 422 `constraint_violated`。"""
-        return write_card_text(str(selected_package(package)), kind, card_id, time_point_id=body.timePointId, text=body.text)
+        return write_card_text(
+            str(selected_package(package)), kind, card_id, time_point_id=body.timePointId, text=body.text, base=_base_of(body),
+        )
 
     @app.put("/cards/{kind}/{card_id}/field-values", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_card_field_values(kind: CardKind, card_id: str, body: CardFieldValuesBody, package: str | None = None) -> dict[str, int]:
         return write_card_field_values(
             str(selected_package(package)), kind, card_id, time_point_id=body.timePointId, values=dict(body.values),
-            unset=list(body.unset or []),
+            unset=list(body.unset or []), base=None if body.base is None else body.base.model_dump(),
         )
 
     @app.delete("/cards/{kind}/{card_id}/snapshots/{time_point_id}", response_model=None, responses={200: {"model": TombstonedRevisionResponse}})
@@ -4373,11 +4492,13 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     @app.patch("/cards/{kind}/{card_id}/existence", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_card_existence(kind: CardKind, card_id: str, body: CardExistencePatch, package: str | None = None) -> dict[str, int]:
-        return set_card_existence(str(selected_package(package)), kind, card_id, body.model_dump(exclude_unset=True))
+        return set_card_existence(
+            str(selected_package(package)), kind, card_id, body.model_dump(exclude_unset=True, exclude={"base"}), _base_of(body),
+        )
 
     @app.patch("/work", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_work(body: WorkPatch, package: str | None = None) -> dict[str, int]:
-        return update_work_title(str(selected_package(package)), body.title)
+        return update_work_title(str(selected_package(package)), body.title, _base_of(body))
 
     @app.post("/writing-rules", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_writing_rule(body: WritingRuleCreate, package: str | None = None) -> dict[str, int]:
@@ -4388,7 +4509,9 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     @app.patch("/writing-rules/{rule_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_writing_rule(rule_id: str, body: WritingRulePatch, package: str | None = None) -> dict[str, int]:
-        return update_writing_rule(str(selected_package(package)), rule_id, body.model_dump(exclude_unset=True))
+        return update_writing_rule(
+            str(selected_package(package)), rule_id, body.model_dump(exclude_unset=True, exclude={"base"}), _base_of(body),
+        )
 
     @app.delete("/writing-rules/{rule_id}", response_model=None, responses={200: {"model": TombstonedDeletionResponse}})
     def remove_writing_rule(rule_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
@@ -4400,7 +4523,9 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     @app.patch("/materials/{material_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_material(material_id: str, body: MaterialPatch, package: str | None = None) -> dict[str, int]:
-        return update_material(str(selected_package(package)), material_id, body.model_dump(exclude_unset=True))
+        return update_material(
+            str(selected_package(package)), material_id, body.model_dump(exclude_unset=True, exclude={"base"}), _base_of(body),
+        )
 
     @app.delete("/materials/{material_id}", response_model=None, responses={200: {"model": TombstonedDeletionResponse}})
     def remove_material(material_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
@@ -4417,7 +4542,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     @app.patch("/notes/{note_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_note(note_id: str, body: NotePatch, package: str | None = None) -> dict[str, int]:
-        return update_note(str(selected_package(package)), note_id, body.model_dump(exclude_unset=True))
+        return update_note(str(selected_package(package)), note_id, body.model_dump(exclude_unset=True, exclude={"base"}), _base_of(body))
 
     @app.delete("/notes/{note_id}", response_model=None, responses={200: {"model": TombstonedDeletionResponse}})
     def remove_note(note_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
@@ -4435,7 +4560,9 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     @app.patch("/note-folders/{folder_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_note_folder(folder_id: str, body: NoteFolderPatch, package: str | None = None) -> dict[str, int]:
-        return rename_note_folder(str(selected_package(package)), folder_id, body.model_dump(exclude_unset=True))
+        return rename_note_folder(
+            str(selected_package(package)), folder_id, body.model_dump(exclude_unset=True, exclude={"base"}), _base_of(body),
+        )
 
     @app.put("/note-folders/{folder_id}/location", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_note_folder_location(folder_id: str, body: NoteFolderLocation, package: str | None = None) -> dict[str, int]:
@@ -4451,7 +4578,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     @app.patch("/volumes/{volume_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_volume(volume_id: str, body: VolumePatch, package: str | None = None) -> dict[str, int]:
-        return update_volume(str(selected_package(package)), volume_id, body.title)
+        return update_volume(str(selected_package(package)), volume_id, body.title, _base_of(body))
 
     @app.put("/volumes/order", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_volume_order(body: VolumeOrder, package: str | None = None) -> dict[str, int]:
@@ -4517,7 +4644,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     @app.patch("/chapters/{chapter_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_chapter(chapter_id: str, body: ChapterPatch, package: str | None = None) -> dict[str, Any]:
         return update_chapter(
-            str(selected_package(package)), chapter_id, body.model_dump(exclude_unset=True)
+            str(selected_package(package)), chapter_id, body.model_dump(exclude_unset=True, exclude={"base"}), _base_of(body),
         )
 
     @app.put("/chapters/{chapter_id}/location", response_model=None, responses={200: {"model": RevisionResponse}})
@@ -4531,19 +4658,19 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         chapter_id: str, body: ChapterTextBody, package: str | None = None
     ) -> dict[str, Any]:
         ranges = None if body.beatRanges is None else [item.model_dump() for item in body.beatRanges]
-        return _manuscript.save_chapter_text(str(selected_package(package)), chapter_id, body.text, ranges)
+        return _manuscript.save_chapter_text(str(selected_package(package)), chapter_id, body.text, ranges, _base_of(body))
 
     @app.put("/volumes/{volume_id}/outline", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_volume_outline(
-        volume_id: str, body: TextBody, package: str | None = None
+        volume_id: str, body: OutlineBody, package: str | None = None
     ) -> dict[str, Any]:
-        return _manuscript.save_outline(str(selected_package(package)), "volume", volume_id, body.text)
+        return _manuscript.save_outline(str(selected_package(package)), "volume", volume_id, body.text, _base_of(body))
 
     @app.put("/chapters/{chapter_id}/outline", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_chapter_outline(
-        chapter_id: str, body: TextBody, package: str | None = None
+        chapter_id: str, body: OutlineBody, package: str | None = None
     ) -> dict[str, Any]:
-        return _manuscript.save_outline(str(selected_package(package)), "chapter", chapter_id, body.text)
+        return _manuscript.save_outline(str(selected_package(package)), "chapter", chapter_id, body.text, _base_of(body))
 
     @app.post("/chapters/{chapter_id}/beats", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_beat(chapter_id: str, body: BeatBody, package: str | None = None) -> dict[str, Any]:
@@ -4554,7 +4681,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     @app.patch("/beats/{beat_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_beat(beat_id: str, body: BeatPatch, package: str | None = None) -> dict[str, Any]:
         return _manuscript.update_beat(
-            str(selected_package(package)), beat_id, body.model_dump(exclude_unset=True)
+            str(selected_package(package)), beat_id, body.model_dump(exclude_unset=True, exclude={"base"}), _base_of(body),
         )
 
     @app.delete("/beats/{beat_id}", response_model=None, responses={200: {"model": BeatDeletionResponse}})
@@ -4590,7 +4717,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         line_id: str, data: StoryLinePatch, package: str | None = None
     ) -> dict[str, Any]:
         return update_story_line(
-            selected_package(package), line_id, data.model_dump(exclude_unset=True)
+            selected_package(package), line_id, data.model_dump(exclude_unset=True, exclude={"base"}), _base_of(data),
         )
 
     @app.post(
@@ -4624,7 +4751,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         node_id: str, data: PlanNodePatch, package: str | None = None
     ) -> dict[str, Any]:
         return update_plan_node(
-            selected_package(package), node_id, data.model_dump(exclude_unset=True)
+            selected_package(package), node_id, data.model_dump(exclude_unset=True, exclude={"base"}), _base_of(data),
         )
 
     @app.delete("/plan-nodes/{node_id}", response_model=None, responses={200: {"model": PlanDeletionResponse}})
@@ -4654,7 +4781,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def patch_text_ref(
         ref_id: str, data: TextRefPatch, package: str | None = None
     ) -> dict[str, Any]:
-        return update_text_ref(selected_package(package), ref_id, data.domain_data())
+        return update_text_ref(selected_package(package), ref_id, data.domain_data(), data.base_data())
 
     @app.delete("/text-refs/{ref_id}", response_model=None, responses={200: {"model": TextRefDeletionResponse}})
     def remove_text_ref(ref_id: str, tombstone: int = Query(0, ge=0, le=1), package: str | None = None) -> dict[str, Any]:
@@ -4684,7 +4811,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         node_id: str, body: TimeNodePatch, package: str | None = None
     ) -> dict[str, int]:
         return update_time_node(
-            selected_package(package), node_id, title=body.title, description=body.description
+            selected_package(package), node_id, title=body.title, description=body.description, base=_base_of(body),
         )
 
     # 挪时间点会让设定卡的在场区间颠倒（EXP-BATCH3 单 10 · T6）：会颠倒、作者没确认（`confirmInverted` 没盖住）的，409 `card_existence_inverts`

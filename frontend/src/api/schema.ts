@@ -4284,6 +4284,18 @@ export interface components {
             /** Tailfollowing */
             tailFollowing: boolean;
         };
+        /**
+         * BeatBase
+         * @description 节拍改之前的名字 / 颜色 / 末尾跟着；范围不收底稿（整组那几笔归第 5 批）。
+         */
+        BeatBase: {
+            /** Title */
+            title?: string | null;
+            /** Color */
+            color?: string | null;
+            /** Tailfollowing */
+            tailFollowing?: boolean | null;
+        };
         /** BeatBody */
         BeatBody: {
             /** Id */
@@ -4340,6 +4352,8 @@ export interface components {
             color?: string | null;
             /** Tailfollowing */
             tailFollowing?: boolean | null;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。 */
+            base?: components["schemas"]["BeatBase"] | null;
         };
         /** BeatRangeUpdate */
         BeatRangeUpdate: {
@@ -4602,6 +4616,15 @@ export interface components {
              */
             fields: components["schemas"]["FieldDef"][];
         };
+        /** CardCategoryBase */
+        CardCategoryBase: {
+            /** Name */
+            name?: string | null;
+            /** Template */
+            template?: string | null;
+            /** Description */
+            description?: string | null;
+        };
         /** CardCategoryCreate */
         CardCategoryCreate: {
             /**
@@ -4713,6 +4736,15 @@ export interface components {
             fields?: components["schemas"]["FieldDefBody"][] | null;
             /** Dropvalues */
             dropValues?: boolean | null;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。字段表不收底稿。 */
+            base?: components["schemas"]["CardCategoryBase"] | null;
+        };
+        /** CardExistenceBase */
+        CardExistenceBase: {
+            /** Existsfrom */
+            existsFrom?: string | null;
+            /** Existsuntil */
+            existsUntil?: string | null;
         };
         /** CardExistenceImpact */
         CardExistenceImpact: {
@@ -4743,6 +4775,17 @@ export interface components {
             existsFrom?: string | null;
             /** Existsuntil */
             existsUntil?: string | null;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。 */
+            base?: components["schemas"]["CardExistenceBase"] | null;
+        };
+        /** CardFieldValuesBase */
+        CardFieldValuesBase: {
+            /** Values */
+            values?: {
+                [key: string]: string | string[] | null;
+            };
+            /** Unset */
+            unset?: string[];
         };
         /**
          * CardFieldValuesBody
@@ -4757,6 +4800,13 @@ export interface components {
             };
             /** Unset */
             unset?: string[] | null;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。`values` 是那一刻原来有自己那一格的（值可以是空的），`unset` 是那一刻原来没有自己那一格的。 */
+            base?: components["schemas"]["CardFieldValuesBase"] | null;
+        };
+        /** CardTextBase */
+        CardTextBase: {
+            /** Text */
+            text: string | null;
         };
         /** CardTextBody */
         CardTextBody: {
@@ -4764,6 +4814,8 @@ export interface components {
             timePointId?: string | null;
             /** Text */
             text: string;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。 */
+            base?: components["schemas"]["CardTextBase"] | null;
         };
         /**
          * CardTextTargetMissing
@@ -5033,6 +5085,8 @@ export interface components {
         ChapterPatch: {
             /** Title */
             title?: string | null;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。 */
+            base?: components["schemas"]["TitleBase"] | null;
         };
         /** ChapterRow */
         ChapterRow: {
@@ -5176,6 +5230,8 @@ export interface components {
              * @description 这一章全部节拍按新正文的范围（每一项同 PUT /chapters/{chapter_id}/beat-ranges 的 ranges 那一项）。带了就和正文在同一个写事务里写完；按新正文核，越界、重叠、不是恰好这一章的那几个节拍 → 422 invalid_beat_ranges，正文、范围都不动。不带只写正文（照旧）。
              */
             beatRanges?: components["schemas"]["BeatRangeUpdate"][] | null;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。范围不进底稿。 */
+            base?: components["schemas"]["TextBase"] | null;
         };
         /**
          * ChatLines
@@ -5335,6 +5391,15 @@ export interface components {
              */
             aliases: string[];
         };
+        /** ConceptBase */
+        ConceptBase: {
+            /** Title */
+            title?: string | null;
+            /** Type */
+            type?: string | null;
+            /** Aliases */
+            aliases?: string[] | null;
+        };
         /** ConceptCreate */
         ConceptCreate: {
             /** Id */
@@ -5378,6 +5443,8 @@ export interface components {
             type?: string | null;
             /** Aliases */
             aliases?: string[] | null;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。 */
+            base?: components["schemas"]["ConceptBase"] | null;
         };
         /** ContextItem */
         ContextItem: {
@@ -7121,6 +7188,15 @@ export interface components {
             /** Body */
             body: string;
         };
+        /** MaterialBase */
+        MaterialBase: {
+            /** Title */
+            title?: string | null;
+            /** Usewhen */
+            useWhen?: string | null;
+            /** Body */
+            body?: string | null;
+        };
         /** MaterialCreate */
         MaterialCreate: {
             /** Id */
@@ -7153,6 +7229,8 @@ export interface components {
             useWhen?: string | null;
             /** Body */
             body?: string | null;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。 */
+            base?: components["schemas"]["MaterialBase"] | null;
         };
         /** ModelOption */
         ModelOption: {
@@ -7307,6 +7385,11 @@ export interface components {
              */
             folderId: string | null;
         };
+        /** NoteBase */
+        NoteBase: {
+            /** Body */
+            body: string;
+        };
         /**
          * NoteCreate
          * @description 笔记：只有 id 和正文（照 `MaterialCreate`）。没有标题（正文第一行就是）、没有位置（按最后修改时间排）、时间由后端记。
@@ -7392,6 +7475,8 @@ export interface components {
         NoteFolderPatch: {
             /** Title */
             title?: string | null;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。 */
+            base?: components["schemas"]["TitleBase"] | null;
         };
         /**
          * NoteLocation
@@ -7411,6 +7496,8 @@ export interface components {
             body?: string | null;
             /** Updatedat */
             updatedAt?: string | null;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。`updatedAt` 不收底稿。 */
+            base?: components["schemas"]["NoteBase"] | null;
         };
         /**
          * OpenThreadBody
@@ -7628,6 +7715,16 @@ export interface components {
             progress: string;
             lastError: components["schemas"]["LedgerError"] | null;
         };
+        /**
+         * OutlineBody
+         * @description `PUT /chapters/{id}/outline`、`PUT /volumes/{id}/outline`：整格换掉章纲 / 卷纲。
+         */
+        OutlineBody: {
+            /** Text */
+            text: string;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。 */
+            base?: components["schemas"]["TextBase"] | null;
+        };
         /** PackageDetail */
         PackageDetail: {
             /** Name */
@@ -7802,6 +7899,19 @@ export interface components {
                 [key: string]: string | string[] | null;
             };
         };
+        /** PlanNodeBase */
+        PlanNodeBase: {
+            /** Title */
+            title?: string | null;
+            /** Body */
+            body?: string | null;
+            /** Timepointid */
+            timePointId?: string | null;
+            /** Fieldvalues */
+            fieldValues?: {
+                [key: string]: string | string[] | null;
+            } | null;
+        };
         /** PlanNodeCreate */
         PlanNodeCreate: {
             /** Id */
@@ -7862,6 +7972,8 @@ export interface components {
             fieldValues?: {
                 [key: string]: string | string[] | null;
             } | null;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。 */
+            base?: components["schemas"]["PlanNodeBase"] | null;
         };
         /** ProfileDeletedResponse */
         ProfileDeletedResponse: {
@@ -7991,6 +8103,21 @@ export interface components {
              */
             aliases: string[];
         };
+        /** RelationBase */
+        RelationBase: {
+            /** Aid */
+            aId?: string | null;
+            /** Bid */
+            bId?: string | null;
+            /** Type */
+            type?: string | null;
+            /** Value */
+            value?: string | null;
+            /** Directed */
+            directed?: boolean | null;
+            /** Aliases */
+            aliases?: string[] | null;
+        };
         /** RelationCreate */
         RelationCreate: {
             /** Id */
@@ -8044,6 +8171,8 @@ export interface components {
             directed?: boolean | null;
             /** Aliases */
             aliases?: string[] | null;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。 */
+            base?: components["schemas"]["RelationBase"] | null;
         };
         /**
          * ReplaceRow
@@ -8409,6 +8538,15 @@ export interface components {
              */
             fields: components["schemas"]["FieldDef"][];
         };
+        /** StoryLineBase */
+        StoryLineBase: {
+            /** Title */
+            title?: string | null;
+            /** Color */
+            color?: string | null;
+            /** Description */
+            description?: string | null;
+        };
         /** StoryLineCreate */
         StoryLineCreate: {
             /** Id */
@@ -8477,6 +8615,8 @@ export interface components {
             fields?: components["schemas"]["FieldDefBody"][] | null;
             /** Dropvalues */
             dropValues?: boolean | null;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。 */
+            base?: components["schemas"]["StoryLineBase"] | null;
         };
         /**
          * StructureAlreadyModified
@@ -8492,8 +8632,8 @@ export interface components {
             /** Detail */
             detail: string[];
         };
-        /** TextBody */
-        TextBody: {
+        /** TextBase */
+        TextBase: {
             /** Text */
             text: string;
         };
@@ -8507,6 +8647,13 @@ export interface components {
             to: components["schemas"]["NarrativePoint-Output"];
             /** Timepointid */
             timePointId: string | null;
+        };
+        /** TextRefBase */
+        TextRefBase: {
+            from?: components["schemas"]["NarrativePoint-Input"] | null;
+            to?: components["schemas"]["NarrativePoint-Input"] | null;
+            /** Timepointid */
+            timePointId?: string | null;
         };
         /** TextRefCreate */
         TextRefCreate: {
@@ -8542,6 +8689,8 @@ export interface components {
             to?: components["schemas"]["NarrativePoint-Input"] | null;
             /** Timepointid */
             timePointId?: string | null;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。 */
+            base?: components["schemas"]["TextRefBase"] | null;
         };
         /** TextRefRow */
         TextRefRow: {
@@ -8774,6 +8923,13 @@ export interface components {
             /** Description */
             description: string;
         };
+        /** TimeNodeBase */
+        TimeNodeBase: {
+            /** Title */
+            title?: string | null;
+            /** Description */
+            description?: string | null;
+        };
         /** TimeNodeCreate */
         TimeNodeCreate: {
             /** Id */
@@ -8815,6 +8971,8 @@ export interface components {
             title?: string | null;
             /** Description */
             description?: string | null;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。 */
+            base?: components["schemas"]["TimeNodeBase"] | null;
         };
         /**
          * TimeNodeRegroup
@@ -8929,6 +9087,11 @@ export interface components {
             /** At */
             at: string;
             version: components["schemas"]["HistoryListEntry"];
+        };
+        /** TitleBase */
+        TitleBase: {
+            /** Title */
+            title: string;
         };
         /** TombstoneView */
         TombstoneView: {
@@ -9146,6 +9309,8 @@ export interface components {
         VolumePatch: {
             /** Title */
             title: string;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。 */
+            base?: components["schemas"]["TitleBase"] | null;
         };
         /**
          * WordExtractResponse
@@ -9228,6 +9393,8 @@ export interface components {
         WorkPatch: {
             /** Title */
             title: string;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。 */
+            base?: components["schemas"]["TitleBase"] | null;
         };
         /** WorksRootBody */
         WorksRootBody: {
@@ -9279,6 +9446,15 @@ export interface components {
             /** Scope */
             scope: string[];
         };
+        /** WritingRuleBase */
+        WritingRuleBase: {
+            /** Text */
+            text?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Scope */
+            scope?: string[] | null;
+        };
         /**
          * WritingRuleCreate
          * @description 建一条写作守则。~~启用、时间都由后端记~~：撤回 AI 提议的「删守则」要一样不少地放回（F 单，作者 10-15）——同启用、同建的时间、
@@ -9315,6 +9491,8 @@ export interface components {
             updatedAt?: string | null;
             /** Scope */
             scope?: string[] | null;
+            /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。`updatedAt` 不收底稿。 */
+            base?: components["schemas"]["WritingRuleBase"] | null;
         };
     };
     responses: never;
@@ -15397,7 +15575,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TextBody"];
+                "application/json": components["schemas"]["OutlineBody"];
             };
         };
         responses: {
@@ -15434,7 +15612,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TextBody"];
+                "application/json": components["schemas"]["OutlineBody"];
             };
         };
         responses: {

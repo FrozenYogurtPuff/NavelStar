@@ -12,12 +12,12 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
-from . import tombstone_more
+from . import base_check, tombstone_more
 from .aggregate import cascade_registry
 from .cards import card_ids_referencing_time_nodes, point_order
 from .storage import PackageError, closed_after, open_package
@@ -193,11 +193,17 @@ def update_time_node(
     *,
     title: str | None = None,
     description: str | None = None,
+    base: Mapping[str, Any] | None = None,
 ) -> dict[str, int]:
+    """改时间点 / 分组的名字、说明（`None` = 不改那一格）。`base`（BASECHECK）：`{title?, description?}` 改之前的那几格。"""
     if title is None and description is None:
         raise TimeNodeConstraintError("time node update is empty")
     with _write_package(package_path) as conn:
         _node(conn, node_id)
+        if base:
+            row = conn.execute("SELECT title, description FROM time_node WHERE id=?", (node_id,)).fetchone()
+            incoming = {key: value for key, value in (("title", title), ("description", description)) if value is not None}
+            base_check.verify(base, incoming, {"title": row["title"], "description": row["description"]})
         fields: list[str] = []
         values: list[Any] = []
         if title is not None:

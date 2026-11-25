@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Mapping
 from typing import Any
 
-from . import tombstone_more
+from . import base_check, tombstone_more
 from .manuscript import DuplicateIdError
 from .storage import NotFoundError, PackageError, open_package
 
@@ -66,12 +67,21 @@ def create_material(package_path: str, material: dict[str, Any]) -> dict[str, in
     return {"revision": revision}
 
 
-def update_material(package_path: str, material_id: str, changes: dict[str, Any]) -> dict[str, int]:
+def update_material(
+    package_path: str, material_id: str, changes: dict[str, Any], base: Mapping[str, Any] | None = None
+) -> dict[str, int]:
+    """改资料的名字 / 什么时候用 / 正文（`None` = 不改那一格）。`base`（BASECHECK）：那几格改之前的值。"""
     with open_package(package_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
-            if conn.execute("SELECT 1 FROM material WHERE id = ?", (material_id,)).fetchone() is None:
+            row = conn.execute("SELECT title, use_when, body FROM material WHERE id = ?", (material_id,)).fetchone()
+            if row is None:
                 raise NotFoundError("no such material")
+            base_check.verify(
+                base,
+                {key: value for key, value in changes.items() if value is not None},
+                {"title": row[0], "useWhen": row[1], "body": row[2]},
+            )
             columns = {"title": "title", "useWhen": "use_when", "body": "body"}
             assignments = [
                 f"{column} = ?"
@@ -132,10 +142,13 @@ def reorder_materials(package_path: str, material_ids: list[str]) -> dict[str, i
     return {"revision": revision}
 
 
-def update_work_title(package_path: str, title: str) -> dict[str, int]:
+def update_work_title(package_path: str, title: str, base: Mapping[str, Any] | None = None) -> dict[str, int]:
+    """改作品名。`base`（BASECHECK）：`{title}` 改之前那一个。"""
     with open_package(package_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
+            stored = conn.execute("SELECT title FROM work WHERE id = 1").fetchone()
+            base_check.verify(base, {"title": title}, {"title": None if stored is None else stored[0]})
             conn.execute("UPDATE work SET title = ? WHERE id = 1", (title,))
             revision = _bump_revision(conn)
             conn.commit()

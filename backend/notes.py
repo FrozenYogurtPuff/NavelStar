@@ -24,10 +24,11 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from . import tombstone_more
+from . import base_check, tombstone_more
 from .history import before_delete_folder
 from .manuscript import DuplicateIdError
 from .storage import NotFoundError, PackageError, open_package
@@ -108,7 +109,10 @@ def create_note(package_path: str, note: dict[str, Any]) -> dict[str, int]:
     return {"revision": revision}
 
 
-def update_note(package_path: str, note_id: str, changes: dict[str, Any]) -> dict[str, int]:
+def update_note(
+    package_path: str, note_id: str, changes: dict[str, Any], base: Mapping[str, Any] | None = None
+) -> dict[str, int]:
+    """改笔记正文。`base`（BASECHECK）：`{body}` 改之前那一份；`updatedAt` 不收底稿（本地自己打的时间，和库里的对不上）。"""
     with open_package(package_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
@@ -118,6 +122,7 @@ def update_note(package_path: str, note_id: str, changes: dict[str, Any]) -> dic
             body = changes.get("body")
             if body is None:
                 raise NoteConstraintError("note update is empty")
+            base_check.verify(base, {"body": body}, {"body": row[0]})
             # 撤回 AI 提议的「改正文」带着原来的最后修改时间（G 单，`NotePatch.updatedAt`）：照它写，笔记回到列表里原来那一格。
             given = _given_time(changes.get("updatedAt"))
             if body != row[0] or given is not None:
@@ -209,14 +214,18 @@ def create_note_folder(package_path: str, folder: dict[str, Any]) -> dict[str, i
     return {"revision": revision}
 
 
-def rename_note_folder(package_path: str, folder_id: str, changes: dict[str, Any]) -> dict[str, int]:
+def rename_note_folder(
+    package_path: str, folder_id: str, changes: dict[str, Any], base: Mapping[str, Any] | None = None
+) -> dict[str, int]:
+    """改文件夹名字。`base`（BASECHECK）：`{title}` 改之前那一个。"""
     with open_package(package_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
-            _folder_title(conn, folder_id)
+            held = _folder_title(conn, folder_id)
             title = changes.get("title")
             if title is None:
                 raise NoteConstraintError("note folder update is empty")
+            base_check.verify(base, {"title": title}, {"title": held})
             conn.execute("UPDATE note_folder SET title = ? WHERE id = ?", (title, folder_id))
             revision = _bump_revision(conn)
             conn.commit()

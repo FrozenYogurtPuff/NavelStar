@@ -156,7 +156,7 @@ type _ChapterCreateBodyRequired = Assert<
  * 键集合和必填集合都钉：`text` 必填、`beatRanges` 可选——后端哪天把 `beatRanges` 变成必填（老前端、只改正文的那一路就全 422），红在这里。
  * （be 55e8f16 也补了这两条，同一处；合并时留这一份。）
  */
-type _ChapterTextBodyKeys = Assert<Same<keyof ChapterTextBody, "text" | "beatRanges">>;
+type _ChapterTextBodyKeys = Assert<Same<keyof ChapterTextBody, "text" | "beatRanges" | "base">>;
 type _ChapterTextBodyRequired = Assert<Same<RequiredKeys<ChapterTextBody>, "text">>;
 type _MaterialCreateBodyKeys = Assert<
   Same<keyof MaterialCreateBody, "id" | "position" | "title" | "useWhen" | "body">
@@ -204,7 +204,7 @@ type _PlanNodeCreateBodyKeys = Assert<
 type _StoryLineCreateBodyKeys = Assert<
   Same<keyof StoryLineCreateBody, "id" | "position" | "title" | "color" | "description" | "fields">
 >;
-type _WorkPatchBodyKeys = Assert<Same<keyof WorkPatchBody, "title">>;
+type _WorkPatchBodyKeys = Assert<Same<keyof WorkPatchBody, "title" | "base">>;
 type _TextRefCreateBodyKeys = Assert<
   Same<keyof TextRefCreateBody, "id" | "position" | "from" | "to" | "timePointId">
 >;
@@ -334,36 +334,36 @@ type _ChapterTextIsJustTheText = Assert<
 // --- 补丁：可写键集合精确到字，且一个都不许是必填 ---------------------------
 
 type _MaterialPatchKeys = Assert<
-  Same<keyof MaterialPatch, "title" | "useWhen" | "body">
+  Same<keyof MaterialPatch, "title" | "useWhen" | "body" | "base">
 >;
 /** 笔记整张卡能改的只有正文：时间是后端记的，不从这里写；放在哪个文件夹走 `PUT /notes/{id}/location`，也不从这里写。 */
 // `updatedAt`（G 单）：只有撤回 AI 提议的「改正文」带，连最后修改时间写回去；真可选。
-type _NotePatchKeys = Assert<Same<keyof NotePatch, "body" | "updatedAt">>;
+type _NotePatchKeys = Assert<Same<keyof NotePatch, "body" | "updatedAt" | "base">>;
 /** 文件夹能改的只有名字：挪走 location。 */
-type _NoteFolderPatchKeys = Assert<Same<keyof NoteFolderPatch, "title">>;
+type _NoteFolderPatchKeys = Assert<Same<keyof NoteFolderPatch, "title" | "base">>;
 type _BeatPatchKeys = Assert<
-  Same<keyof BeatPatchBody, "title" | "range" | "color" | "tailFollowing">
+  Same<keyof BeatPatchBody, "title" | "range" | "color" | "tailFollowing" | "base">
 >;
 /**
  * 章的补丁今天只有名字一格。**这一行就是「今天只能改名」这句话本身**：后端哪天往
  * `ChapterPatch` 里加一格（比方说把 `timePointId` 也放进来），红的是这里，而不是某
  * 个调用点在半年后发现自己少发了一个字段。
  */
-type _ChapterPatchKeys = Assert<Same<keyof ChapterPatchBody, "title">>;
+type _ChapterPatchKeys = Assert<Same<keyof ChapterPatchBody, "title" | "base">>;
 /**
  * 故事线、卷的补丁（提议卡 fe-newkinds）。线今天改得动名字和颜色两格（颜色这一端没有入口，提议只改名）；卷只有名字
  * ——后端哪天往 `VolumePatch` 里加一格卷纲，红在这里：卷纲另有 `PUT /volumes/{id}/outline` 那一条路。
  */
-type _StoryLinePatchKeys = Assert<Same<keyof StoryLinePatchBody, "title" | "color" | "description" | "fields" | "dropValues">>;
-type _VolumePatchKeys = Assert<Same<keyof VolumePatchBody, "title">>;
+type _StoryLinePatchKeys = Assert<Same<keyof StoryLinePatchBody, "title" | "color" | "description" | "fields" | "dropValues" | "base">>;
+type _VolumePatchKeys = Assert<Same<keyof VolumePatchBody, "title" | "base">>;
 type _PlanNodePatchKeys = Assert<
-  Same<keyof PlanNodePatchBody, "title" | "body" | "timePointId" | "fieldValues">
+  Same<keyof PlanNodePatchBody, "title" | "body" | "timePointId" | "fieldValues" | "base">
 >;
 type _TextRefPatchKeys = Assert<
-  Same<keyof TextRefPatchBody, "from" | "to" | "timePointId">
+  Same<keyof TextRefPatchBody, "from" | "to" | "timePointId" | "base">
 >;
 type _TimeNodePatchKeys = Assert<
-  Same<keyof TimeNodePatchBody, "title" | "description">
+  Same<keyof TimeNodePatchBody, "title" | "description" | "base">
 >;
 
 /**
@@ -387,18 +387,18 @@ type _TimeNodePatchIsAllOptional = Assert<Empty<RequiredKeys<TimeNodePatchBody>>
  * name goes red — nothing else would notice until a caller exists.
  */
 type _NotePatchTakesNoteValues = Assert<
-  Pick<Note, keyof NotePatch & keyof Note> extends Required<NotePatch> ? true : false
+  Pick<Note, keyof Omit<NotePatch, "base"> & keyof Note> extends Required<Omit<NotePatch, "base">> ? true : false
 >;
 type _NoteFolderPatchTakesNoteFolderValues = Assert<
-  Pick<NoteFolder, keyof NoteFolderPatch & keyof NoteFolder> extends Required<NoteFolderPatch> ? true : false
+  Pick<NoteFolder, keyof NoteFolderPatch & keyof NoteFolder> extends Required<Omit<NoteFolderPatch, "base">> ? true : false
 >;
 type _MaterialPatchTakesMaterialValues = Assert<
-  Pick<Material, keyof MaterialPatch & keyof Material> extends Required<MaterialPatch>
+  Pick<Material, keyof MaterialPatch & keyof Material> extends Required<Omit<MaterialPatch, "base">>
     ? true
     : false
 >;
 type _BeatPatchTakesBeatValues = Assert<
-  Pick<Beat, keyof BeatPatchBody & keyof Beat> extends Required<BeatPatchBody>
+  Pick<Beat, keyof BeatPatchBody & keyof Beat> extends Required<Omit<BeatPatchBody, "base">>
     ? true
     : false
 >;
@@ -408,22 +408,22 @@ type _BeatPatchTakesBeatValues = Assert<
  * `string | null` 要是漏了进来，`Pick<Chapter, "title">` 就装不进去，这一行红。
  */
 type _ChapterPatchTakesChapterValues = Assert<
-  Pick<Chapter, keyof ChapterPatchBody & keyof Chapter> extends Required<ChapterPatchBody>
+  Pick<Chapter, keyof ChapterPatchBody & keyof Chapter> extends Required<Omit<ChapterPatchBody, "base">>
     ? true
     : false
 >;
 type _PlanNodePatchTakesPlanNodeValues = Assert<
-  Pick<PlanNode, keyof PlanNodePatchBody & keyof PlanNode> extends Required<PlanNodePatchBody>
+  Pick<PlanNode, keyof PlanNodePatchBody & keyof PlanNode> extends Required<Omit<PlanNodePatchBody, "base">>
     ? true
     : false
 >;
 type _TextRefPatchTakesTextRefValues = Assert<
-  Pick<TextRef, keyof TextRefPatchBody & keyof TextRef> extends Required<TextRefPatchBody>
+  Pick<TextRef, keyof TextRefPatchBody & keyof TextRef> extends Required<Omit<TextRefPatchBody, "base">>
     ? true
     : false
 >;
 type _TimeNodePatchTakesTimeNodeValues = Assert<
-  Pick<TimeNode, keyof TimeNodePatchBody & keyof TimeNode> extends Required<TimeNodePatchBody>
+  Pick<TimeNode, keyof TimeNodePatchBody & keyof TimeNode> extends Required<Omit<TimeNodePatchBody, "base">>
     ? true
     : false
 >;

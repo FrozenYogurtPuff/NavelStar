@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from . import tombstone_more
+from . import base_check, tombstone_more
 from .rule_scopes import RuleScopeError, normalize_scope
 from .storage import NotFoundError, PackageError, open_package
 
@@ -66,15 +67,32 @@ def create_writing_rule(
         c.execute('UPDATE work SET revision=revision+1 WHERE id=1'); rev = c.execute('SELECT revision FROM work WHERE id=1').fetchone()[0]; c.commit()
     return {'revision': rev}
 
-def update_writing_rule(package_path: str, rid: str, changes: dict[str,Any]) -> dict[str,int]:
+def _base_text(value: Any) -> Any:
+    """守则正文那种「去首尾空白再存」的格：底稿也照它规整了再比（BASECHECK）。"""
+    return value.strip() if isinstance(value, str) else value
+
+
+def _base_scope(value: Any) -> Any:
+    """适用范围底稿照 `normalize_scope` 规整（去重、按固定次序）再比；规整不了原样（`base_check.lenient`）。"""
+    return normalize_scope(value)
+
+
+def update_writing_rule(package_path: str, rid: str, changes: dict[str,Any], base: Mapping[str, Any] | None = None) -> dict[str,int]:
     """改一条守则的正文 / 启用 / 适用范围（`scope`，空 = 全部）。`updatedAt`（F 单）：**只有撤回 AI 提议的「改守则一格」时前端带**，连最后修改时间一起写回去（照 G 单
     `notes.update_note` 收的 `updatedAt`）——不然撤回之后那一格回去了、最后修改时间却成了撤回那一刻，不是原样。不给照旧是现在；
     只给它、不给正文 / 启用照旧是空更新。"""
     if not changes or not any(k in changes for k in ('text','enabled','scope')): raise WritingRuleConstraintError('writing rule update is empty')
     given = _given_time(changes.get('updatedAt'))
     with open_package(package_path) as c:
-        c.execute('BEGIN IMMEDIATE'); row=c.execute('SELECT text,enabled FROM writing_rule WHERE id=?',(rid,)).fetchone()
+        c.execute('BEGIN IMMEDIATE'); row=c.execute('SELECT text,enabled,scope FROM writing_rule WHERE id=?',(rid,)).fetchone()
         if row is None: raise NotFoundError('no such writing rule')
+        # BASECHECK：正文 / 开关 / 范围三格收底稿；`updatedAt` 不收（只存不比，撤回时写回旧时间用的，会往回走）。
+        base_check.verify(
+            base,
+            {key: changes[key] for key in ('text', 'enabled', 'scope') if key in changes},
+            {'text': row[0], 'enabled': bool(row[1]), 'scope': base_check.lenient(_base_scope)(json.loads(row[2] or '[]'))},
+            {'text': _base_text, 'enabled': bool, 'scope': _base_scope},
+        )
         vals: list[str | int] = []; sets: list[str] = []
         if 'text' in changes: sets.append('text=?'); vals.append(_text(changes['text']))
         if 'enabled' in changes: sets.append('enabled=?'); vals.append(1 if changes['enabled'] else 0)

@@ -1,15 +1,16 @@
 """Transactional write use cases for the story-plan tree."""
 from __future__ import annotations
 
+import functools
 import json
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
-from . import field_templates, tombstone_more
+from . import base_check, field_templates, tombstone_more
 from .storage import NotFoundError, PackageError, closed_after, open_package
 
 
@@ -216,7 +217,9 @@ def story_line_fields_impact(package: str | Path, line_id: str, fields: list[dic
         return field_templates.values_impact(old, normalized, _node_values(conn))
 
 
-def update_story_line(package: str | Path, line_id: str, data: dict[str, Any]) -> dict[str, int]:
+def update_story_line(
+    package: str | Path, line_id: str, data: dict[str, Any], base: Mapping[str, Any] | None = None
+) -> dict[str, int]:
     """改线名、颜色、作用描述、节点模板。
 
     节点模板整份换（C2 B 步，同分类的字段表那一套）：同一个字段（同 id）改名、改选项文字，节点上的值不动；不许换类型（422）；删掉的
@@ -226,7 +229,13 @@ def update_story_line(package: str | Path, line_id: str, data: dict[str, Any]) -
     drop_values = bool(data.get("dropValues"))
     new_fields = field_templates.normalize_template(list(data["fields"])) if data.get("fields") is not None else None
     with _write_package(package) as conn:
-        _require(conn, "story_line", line_id, "story line")
+        line = _require(conn, "story_line", line_id, "story line")
+        # BASECHECK：线名 / 颜色 / 说明三格收底稿；节点模板（`fields` + `dropValues`）是整份换的那一种，不收（第 5 批再说）。
+        base_check.verify(
+            base,
+            {key: str(data[key]) for key in ("title", "color", "description") if data.get(key) is not None},
+            {"title": str(line["title"]), "color": str(line["color"]), "description": str(line["description"])},
+        )
         columns: list[str] = []
         values: list[Any] = []
         for key in ("title", "color", "description"):
@@ -254,6 +263,16 @@ def update_story_line(package: str | Path, line_id: str, data: dict[str, Any]) -
             conn.execute(f"UPDATE story_line SET {', '.join(columns)} WHERE id=?", (*values, line_id))
         revision = _bump(conn)
     return {"revision": revision}
+
+
+def _node_value(field: Mapping[str, Any] | None, value: Any) -> Any:
+    """节点上一格字段值规整成库里存的样子（BASECHECK 比底稿用）：空的就是没有这一格（`None`），多选按选项表排；字段不在模板里了原样。"""
+    if field_templates.is_empty(value):
+        return None
+    if field is None:
+        return value
+    normalized = field_templates.normalize_value(field, value)
+    return None if field_templates.is_empty(normalized) else normalized
 
 
 def _dumps_values(values: dict[str, Any]) -> str:
@@ -346,11 +365,34 @@ def create_plan_node(package: str | Path, data: dict[str, Any]) -> dict[str, int
     return {"revision": revision}
 
 
-def update_plan_node(package: str | Path, node_id: str, data: dict[str, Any]) -> dict[str, int]:
+def update_plan_node(
+    package: str | Path, node_id: str, data: dict[str, Any], base: Mapping[str, Any] | None = None
+) -> dict[str, int]:
     """改标题、摘要、时间点、字段值。`fieldValues` 只改给了的那几格（C2 B 步）：每一格的字段得在节点所在那条线的模板里，空值 = 清掉
-    那一格；没给的格子（连同挪过线、留着不显示的那几格）原样。"""
+    那一格；没给的格子（连同挪过线、留着不显示的那几格）原样。
+
+    `base`（BASECHECK）：`{title?, body?, timePointId?, fieldValues?: {字段 id: 改之前的值 | null}}`。字段值按那条线的模板规整了再比（多选按
+    选项表排，空值 = 没有这一格）。"""
     with _write_package(package) as conn:
         node = _require(conn, "plan_node", node_id, "plan node")
+        if base:
+            stored_values = field_templates.loads_values(node["fields_json"])
+            fields_by_id = {str(field["id"]): field for field in _line_fields(conn, str(node["line_id"]))}
+
+            check = base_check.Check().cells(
+                {key: value for key, value in base.items() if key != "fieldValues"},
+                data,
+                {"title": node["title"], "body": node["body"], "timePointId": node["time_point_id"]},
+            )
+            held_values = base.get("fieldValues")
+            incoming_values = data.get("fieldValues")
+            if isinstance(held_values, dict) and isinstance(incoming_values, dict):
+                for field_id in held_values:
+                    check.values(
+                        "fieldValues", {field_id: held_values[field_id]}, incoming_values, stored_values,
+                        functools.partial(_node_value, fields_by_id.get(field_id)),
+                    )
+            check.done()
         columns = {"title": "title", "body": "body", "timePointId": "time_point_id"}
         keys = [key for key in columns if key in data]
         if keys:
@@ -507,9 +549,29 @@ def create_text_ref(package: str | Path, node_id: str, data: dict[str, Any]) -> 
     return {"revision": revision}
 
 
-def update_text_ref(package: str | Path, ref_id: str, data: dict[str, Any]) -> dict[str, int]:
+def _narrative_point(value: Any) -> Any:
+    """对应正文的一头规整成 `{chapterId, beatId}`（没写节拍 = `None`），BASECHECK 比底稿用。"""
+    if not isinstance(value, Mapping):
+        return value
+    return {"chapterId": value.get("chapterId"), "beatId": value.get("beatId")}
+
+
+def update_text_ref(
+    package: str | Path, ref_id: str, data: dict[str, Any], base: Mapping[str, Any] | None = None
+) -> dict[str, int]:
+    """改一处对应正文的起止、时间点。`base`（BASECHECK）：`{from?, to?, timePointId?}` 改之前的那几格。"""
     with _write_package(package) as conn:
         current = _require(conn, "text_ref", ref_id, "text reference")
+        base_check.verify(
+            base,
+            data,
+            {
+                "from": {"chapterId": current["from_chapter_id"], "beatId": current["from_beat_id"]},
+                "to": {"chapterId": current["to_chapter_id"], "beatId": current["to_beat_id"]},
+                "timePointId": current["time_point_id"],
+            },
+            {"from": _narrative_point, "to": _narrative_point},
+        )
         start = data.get("from", {"chapterId": current["from_chapter_id"], "beatId": current["from_beat_id"]})
         end = data.get("to", {"chapterId": current["to_chapter_id"], "beatId": current["to_beat_id"]})
         from_chapter, from_beat = _validate_point(conn, start)
