@@ -3676,26 +3676,23 @@ describe("变更清单接进 MarginPanel", () => {
     expect(screen.getByText(/你现在停在「青绫抵司」/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "应用" }));
-    await waitFor(() =>
-      expect(calls.some((call) => call.url.includes("/cards/concept/k3/"))).toBe(true),
-    );
-
-    const wrote = calls.filter((call) => call.url.includes("/cards/concept/k3/"));
-    expect(wrote).toHaveLength(1);
-    // 路由和 body 的形状归 `api/writes.test.ts` 钉；这里只问一件事——写的是哪一份。
-    expect(wrote[0].url.endsWith("/cards/concept/k3/text")).toBe(true);
-    expect(wrote[0].method).toBe("PUT");
-    expect(wrote[0].body).toEqual({ timePointId: null, text: proposed });
+    // 卡片描述第 3 批搬到了后端（单子 order-adopt-b3）：页面只交给后端那一趟，写哪一份由后端照判定交出来的 `apply.at` 写——提议没说哪一刻
+    // （`base.at` 缺）就是 `null` = 初始那一份（合同 card.description「最初那一份」那几条、`test_adopt_b3.py` 钉着）。
+    // ~~页面自己 `PUT /cards/concept/k3/text`、body 是 `{timePointId: null, text}`~~。这里钉的还是同一件事的页面那一半：不照作者停着的那一刻
+    // 写——页面一笔卡片正文都不发，判定交给后端的写法里那一刻是 `null`。
+    await waitFor(() => expect(calls.some((call) => call.method === "POST" && call.url.endsWith("/change-items/adopt"))).toBe(true));
+    expect(calls.filter((call) => call.url.includes("/cards/concept/k3/"))).toEqual([]);
+    expect(proposed).not.toBe(k3.snapshots["t3"]);
   });
 
   /**
-   * PRD（`08-25-change-list`）：「采纳失败（后端不可达）：走的是四片共用的错误横条，说得出**是哪一条**没存进去」。
+   * PRD（`08-25-change-list`）：「采纳失败（后端不可达）：说得出**是哪一条**没存进去」。
    *
-   * `ChangeListPanel.test.tsx` 那几条把保存状态桩掉了，走不到真的横条；这一条在整页上走一遍：卡片那一笔写
-   * 不进去，顶上那条横条（`role="alert"`，四片共用的那一个）说得出是哪一张卡；清单上这一条没被记成已采纳，
-   * 「应用」还在，作者可以再点一次。
+   * ~~卡片那一笔写不进去，顶上那条横条（`role="alert"`，四片共用的那一个）说得出是哪一张卡~~：卡片描述第 3 批搬到了后端（单子 order-adopt-b3），
+   * 页面不再自己写那一笔——连不上的是 `POST /change-items/adopt` 那一趟，那一句挂在**这一张卡上**（同名单里别的类）。清单上这一条没被记成
+   * 已采纳，「应用」还在，作者可以再点一次。
    */
-  it("采纳时那一笔写不进去：四片共用的那条横条点得出是哪张卡，这一条仍然等着", async () => {
+  it("采纳时后端连不上：这一张卡上说没写进去、也没记成已采纳，这一条仍然等着", async () => {
     const k3 = seedConcept("k3");
     stubChangeList([
       changeItem({
@@ -3709,7 +3706,7 @@ describe("变更清单接进 MarginPanel", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
-        String(input).includes("/cards/concept/k3/text")
+        String(input).endsWith("/change-items/adopt")
           ? new Response(JSON.stringify({ error: "unavailable", detail: "连不上本机后端" }), {
               status: 503,
               headers: { "Content-Type": "application/json" },
@@ -3724,8 +3721,7 @@ describe("变更清单接进 MarginPanel", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "应用" }));
 
-    const banner = await screen.findByRole("alert");
-    expect(banner.textContent).toContain(k3.title);
+    expect(await screen.findByText(/这一条没有写进作品、也没有记成已采纳。/)).toBeInTheDocument();
     expect(screen.queryByText("已采纳")).toBeNull();
     expect(screen.getByRole("button", { name: "应用" })).toBeInTheDocument();
   });

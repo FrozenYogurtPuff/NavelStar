@@ -1004,6 +1004,18 @@ function undoChapters(item: ChangeItemView, tombstone: TombstoneRead | null): st
     const chapterId = typeof app?.chapterId === "string" ? app.chapterId : payload?.chapterId;
     return typeof chapterId === "string" ? [chapterId] : [];
   }
+  /*
+    第 3 批（单子 order-adopt-b3）：撤回章纲、撤回改节拍一格，写回的那一格有防抖、会被整格覆盖，同采纳那一侧（`chaptersTouchedBy`）冻那一章。
+    章纲那一章在记录里（`chapterId`）；节拍那一章在提议那一刻记下的 `base.chapterId`（`propose_beat_fields`）。卷纲不在任何一章上，不冻（同采纳）。
+  */
+  if (item.kind === "chapter.outline") {
+    const app = item.application as Record<string, unknown> | null | undefined;
+    return typeof app?.chapterId === "string" ? [app.chapterId] : [];
+  }
+  if (item.kind === "beat.fields") {
+    const base = item.base as Record<string, unknown> | null | undefined;
+    return typeof base?.chapterId === "string" ? [base.chapterId] : [];
+  }
   return [];
 }
 
@@ -4003,6 +4015,11 @@ export function ChangeListPanel({
         「已经修改，无法撤回」，书写回去了、记账没成（`record_failed`）同老路「作品已经改回去了，但清单上还记着已采纳」。
       */
       if (remote !== undefined && adoptsOnBackend(now.kind)) {
+        // 撤回改在场区间（第 3 批）：写回去也可能收窄区间，作者点「撤回」时照旧先问那道门（同采纳那一侧，`remote.gate` 只问不写）；按取消什么都不发。
+        if (verdict.apply.to === "cardExistence" && !(await remote.gate(verdict.apply))) {
+          stop(null);
+          return;
+        }
         const sent = await remote.undo(item.id, undoChapters(now, tombstone));
         if (!sent.sent) {
           /*

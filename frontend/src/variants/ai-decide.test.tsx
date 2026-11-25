@@ -289,8 +289,9 @@ describe("AI 照作者的话采纳（decide_proposals，作者 2026-10-11）：�
 
 /**
  * 卡上判成「原文已变」、那一颗是「覆盖应用」的（EXP-BATCH2 单 2 · H1 (c)，合同 `contracts/no-overwrite.json` 的 `needsAuthor` / `miss`）：AI 说「可以」也不替作者按，
- * 报回去那一笔带 `code: "needs_author"`、why 是卡上那一句（后端认 code，回给模型合同里那一句，be 那一半测）。所有类都一样，不只正文：这里一条记着原文的段号
- * 正文提议、一条计划节点正文，都不在采纳搬到后端的名单里（前端那只手）。~~照样按「仍然应用」~~：作者后来改的字一句「可以」就没了。
+ * 报回去那一笔带 `code: "needs_author"`、why 是卡上那一句（后端认 code，回给模型合同里那一句，be 那一半测）。这里一条记着原文的段号正文提议（不在采纳搬到
+ * 后端的名单里，前端那只手）；~~一条计划节点正文也走这只手~~——计划节点正文第 3 批搬到了后端（单子 order-adopt-b3），原文已变由后端在工具里回
+ * `needs_author`（`backend/tests/test_adopt_b3.py`），这只手对它不按、也不报。~~照样按「仍然应用」~~：作者后来改的字一句「可以」就没了。
  */
 describe("原文已变（卡上「覆盖应用」）：AI 说「可以」也不替作者按，报回去带 needs_author", () => {
   const first = chapterText.slice(0, manuscriptParagraphRanges(chapterText)[0].to);
@@ -321,21 +322,23 @@ describe("原文已变（卡上「覆盖应用」）：AI 说「可以」也不�
     };
   }
 
-  it("一条段号正文、一条计划节点正文，作者都在提议之后改过：卡没被应用、还是待处理，作品没写；报回去两笔，都带 needs_author、why 是卡上那一句", async () => {
+  it("一条段号正文、一条计划节点正文，作者都在提议之后改过：卡没被应用、还是待处理，作品没写；正文那一笔报回去带 needs_author、why 是卡上那一句，计划节点正文（名单里的类）这只手不按也不报", async () => {
     const items = [paragraphDrift(), nodeBodyDrift()];
     const calls = stub(items);
     const session = open();
     await listed(2);
     act(() => session().noteAiDecision(THREAD, "call-1", ["p", "n"]));
-    await waitFor(() => expect(reports(calls)).toHaveLength(2));
+    await waitFor(() => expect(reports(calls)).toHaveLength(1));
+    await tick();
     await tick();
     expect(statusOf(items)).toEqual(["p:pending", "n:pending"]);
     // 「开着哪条」那一笔（`PUT /agent/open-thread`，单 32：进到新对话界面那一下就写）只进协作库、不写作品，不算。
     expect(calls.filter((call) => (call.method === "PUT" && !call.url.endsWith("/agent/open-thread")) || (call.method === "PATCH" && call.url.includes("/change-items/")))).toEqual([]);
     expect(reports(calls).map((one) => one.body)).toEqual([
       { itemId: "p", why: "第 1 段在提议之后改过。按「覆盖应用」会换掉现在的第 1 段，改过的字也会一起换掉。", code: "needs_author" },
-      { itemId: "n", why: "已经变过 · 正文", code: "needs_author" },
     ]);
+    // 名单里的类（计划节点正文）：后端在工具里自己判、自己回 needs_author，这只手不碰它——不按（没有 adopt）、不报。
+    expect(calls.filter((call) => call.url.endsWith("/change-items/adopt"))).toEqual([]);
     expect(reports(calls).every((one) => one.url.includes("/decisions/call-1"))).toBe(true);
   });
 

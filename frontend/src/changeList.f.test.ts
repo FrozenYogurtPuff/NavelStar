@@ -18,6 +18,7 @@ import {
 } from "./changeList";
 import type { WritingRule } from "./types";
 import applicationsRaw from "../../contracts/change-applications.json?raw";
+import { backendRecordOf } from "./test-fixtures/backendRecord";
 
 /*
   F 单（作者 10-15「建议做的全做」）：写作守则改字 / 停用启用 / 删，改书名——判定、卡面（守则写正文头几个字、书名「旧 → 新」，不印编号）、
@@ -198,7 +199,8 @@ describe("F 单 · 判定与卡面", () => {
 const RECEIPT = {} as ApplyReceipt;
 
 function recordOf(apply: ChangeApply, before: UndoWork = undoWork(), after: UndoWork = undoWork()): Application {
-  const one = applicationOf(apply, before, after, RECEIPT);
+  // 第 3 批那二十类的记录前端不拼了（单子 order-adopt-b3）：拿后端那一份的抄本（`test-fixtures/backendRecord.ts`，合同里冻住的那几条钉着它）。
+  const one = applicationOf(apply, before, after, RECEIPT) ?? backendRecordOf(apply, before);
   if (one === null) throw new Error(`没记下：${apply.to}`);
   return one;
 }

@@ -72,6 +72,19 @@ export function useExistenceGate(): ExistenceGate {
   return useContext(ExistenceContext);
 }
 
+/**
+ * 同一道门，**只问、不写**（采纳搬到后端第 3 批，单子 order-adopt-b3）：卡上「应用」「撤回」一条改在场区间的提议，写那一笔在后端
+ * （`POST /change-items/adopt`、`…/undo`），前端只在调后端之前问作者（设计 5.4、10.1 第 2 条：门照旧弹，挪到调后端之前）。交回 `true` 才调后端；
+ * 作者按取消交回 `false`，什么都不发、不打点。数和框都同 `useExistenceGate`。
+ */
+const ExistenceAskContext = createContext<ExistenceGate>(() => {
+  throw new Error("ExistenceHost 不在上面：登场区间的采纳没有经过预检那道门。");
+});
+
+export function useExistenceAsk(): ExistenceGate {
+  return useContext(ExistenceAskContext);
+}
+
 type Asking = {
   verdict: Extract<ExistenceVerdict, { decide: "ask" }>;
   /** 作者点「仍然改」时真正落下去的那一笔。 */
@@ -91,7 +104,7 @@ export function ExistenceHost({ children }: { children: ReactNode }) {
   // 它就再也没人 settle，采纳链会永远挂在半空。
   const pending = useRef<((ok: boolean) => void) | null>(null);
 
-  const gate = useCallback<ExistenceGate>(async (kind, cardId, patch) => {
+  const run = useCallback(async (kind: CardKind, cardId: string, patch: ExistencePatch, write: boolean): Promise<boolean> => {
     const held = latest.current.session;
     // 见抬头：先把压在链上的那一版推出去，否则后端数的是一份少了它的包。
     held.flushCardWrites();
@@ -101,9 +114,12 @@ export function ExistenceHost({ children }: { children: ReactNode }) {
     // `existenceGateVerdict(null)` 会走「这次没能算出来」那一支。
     const load = range === null ? null : await fetchCardExistenceImpact(kind, cardId, range);
     const verdict = existenceGateVerdict(load);
-    // 往返回来之后落笔，用的是**这一刻**的 session，不是发问那一刻的那份。
+    // 往返回来之后落笔，用的是**这一刻**的 session，不是发问那一刻的那份。只问不写那一种（`useExistenceAsk`）不落笔，写在后端。
+    const commit = () => {
+      if (write) latest.current.session.setCardExistence(kind, cardId, patch);
+    };
     if (verdict.decide === "apply") {
-      latest.current.session.setCardExistence(kind, cardId, patch);
+      commit();
       return true;
     }
     return await new Promise<boolean>((settle) => {
@@ -111,13 +127,15 @@ export function ExistenceHost({ children }: { children: ReactNode }) {
       if (previous !== null) previous(false);
       const next: Asking = {
         verdict,
-        apply: () => latest.current.session.setCardExistence(kind, cardId, patch),
+        apply: commit,
         settle,
       };
       pending.current = settle;
       setAsking(next);
     });
   }, []);
+  const gate = useCallback<ExistenceGate>((kind, cardId, patch) => run(kind, cardId, patch, true), [run]);
+  const ask = useCallback<ExistenceGate>((kind, cardId, patch) => run(kind, cardId, patch, false), [run]);
 
   const answer = (ok: boolean) => {
     if (asking === null) return;
@@ -129,6 +147,7 @@ export function ExistenceHost({ children }: { children: ReactNode }) {
 
   return (
     <ExistenceContext.Provider value={gate}>
+      <ExistenceAskContext.Provider value={ask}>
       {children}
       {asking !== null && (
         <div
@@ -165,6 +184,7 @@ export function ExistenceHost({ children }: { children: ReactNode }) {
           </div>
         </div>
       )}
+      </ExistenceAskContext.Provider>
     </ExistenceContext.Provider>
   );
 }

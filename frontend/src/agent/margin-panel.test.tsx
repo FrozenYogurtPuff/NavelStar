@@ -770,31 +770,21 @@ describe("页边协作接进 MarginPanel", () => {
     return wire;
   }
 
-  it("采纳落到 agent 说的那一刻 —— 写出去的是 t3，不是初始、也不是作者站着的那一刻", async () => {
-    // 判据 B3。作者站在第二章（`t2`），提议说的是 `t3`：这两个数**必须不一样**，
-    // 否则「跟着 agent 走」和「跟着作者站的地方走」在屏幕上看不出分别。
+  it("采纳落到 agent 说的那一刻：交给后端（POST /change-items/adopt），页面不自己写那一刻的描述", async () => {
+    // 判据 B3。作者站在第二章（`t2`），提议说的是 `t3`：这两个数**必须不一样**，否则「跟着 agent 走」和「跟着作者站的地方走」看不出分别。
     //
-    // 断的不是 `apply.at` 这个字段等于 `"t3"`（那只是把判定层的结论照抄一遍），
-    // 是 `session.writeCardText` 的**第三个实参**——它再往外一跳就是这条 `PUT`
-    // 的 `timePointId`（`session.tsx` 的 `writeCardText` → `putCardText`）。丢了
-    // 这个参数，作品上被改的就是另一份描述，而屏幕上一切正常。
+    // ~~断 `session.writeCardText` 的第三个实参（再往外一跳就是那条 `PUT` 的 `timePointId`）~~：卡片描述第 3 批搬到了后端（单子 order-adopt-b3），
+    // 写哪一刻由后端照判定交出来的 `apply.at` 写（`backend/adopt_cells.py`；`apply.at` 等于 `base.at` 由合同 `contracts/adopt-cases.json` 的
+    // card.description 那几条、`test_adopt_b3.py` 钉着）。这里钉页面这一头：只交给后端那一趟，一笔卡片正文的 PUT 都不发（发了就是两边各写一次）。
     const { atT3 } = k1Texts();
     const wire = openChangeList("名册", { description: atT3, at: "t3" });
 
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
 
-    await waitFor(() =>
-      expect(
-        wire.some((one) => one.method === "PUT" && one.url.includes("/cards/concept/k1/text")),
-      ).toBe(true),
-    );
-    const put = wire.find(
-      (one) => one.method === "PUT" && one.url.includes("/cards/concept/k1/text"),
-    );
-    if (put === undefined || put.body === null) throw new Error("卡片正文那条 PUT 没发出去");
-    const sent = JSON.parse(put.body);
-    expect(sent.timePointId).toBe("t3");
-    expect(sent.text).toBe(PROPOSED);
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/change-items/adopt"))).toBe(true));
+    const adopt = wire.find((one) => one.method === "POST" && one.url.endsWith("/change-items/adopt"));
+    expect(JSON.parse(adopt?.body ?? "{}").itemIds).toHaveLength(1);
+    expect(wire.some((one) => one.method === "PUT" && one.url.includes("/cards/concept/k1/text"))).toBe(false);
   });
 
   it("卡片这一头真的查得到 —— 查表断了就成了「目标已经找不到」", async () => {

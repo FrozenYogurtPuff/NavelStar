@@ -118,7 +118,7 @@ import { noteFolderTitle } from "../noteFolders";
 import { LAYER } from "../layers";
 import { useChapterDrag } from "./chapterDrag";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
-import { useExistenceGate } from "./ExistenceHost";
+import { useExistenceAsk, useExistenceGate } from "./ExistenceHost";
 import { useTimeMoveGate } from "./TimeMoveHost";
 import { usePicker } from "./PickerHost";
 import { useHeaderReveal } from "./headerRevealHook";
@@ -4304,6 +4304,13 @@ export function lockWorkOf(planWork: Work, chapters: Readonly<Record<string, str
  *
  * `drafts` 优先于已存的正文：判定比的是**作者眼前**那一份。
  */
+/** 第 3 批整格改字搬到后端以后，`applyToWork` 不再写的那几种（采纳二十种 + 撤回才有的两种）。 */
+const BACKEND_CELL_WRITES: ReadonlySet<UndoApply["to"]> = new Set<UndoApply["to"]>([
+  "node", "card", "cardSnapshotRemove", "timePointEdit", "cardExistence", "planNodeFields", "chapterRename", "materialEdit", "cardFields",
+  "cardFieldValues", "cardFieldValuesRestore", "writingRuleEdit", "workTitle", "beatFields", "noteEdit", "noteFolderRename", "chapterOutline",
+  "volumeOutline", "storyLineRename", "volumeRename", "cardCategoryRename", "planNodeRefUpdate",
+]);
+
 export function workTextOf(
   planWork: Work,
   drafts: Record<string, string>,
@@ -4753,7 +4760,8 @@ function ChangeListTab({
     }),
     [session.versionShown, session.showVersion, session.noteVersionFamily, session.versionDrawings, session.dropVersionDrawing, session.redrawVersion],
   );
-  const existenceGate = useExistenceGate();
+  // 卡上「应用」「撤回」一条改在场区间的提议：写在后端，调之前照旧问那道门（只问不写，`remote.gate`，单子 order-adopt-b3）。
+  const existenceAsk = useExistenceAsk();
   // 挪时间点那道门（EXP-BATCH3 单 10 · T6）：AI「挪时间点」卡上按「应用」同作者自己拖那一下，会颠倒的先问。
   const timeMoveGate = useTimeMoveGate();
   /*
@@ -5169,28 +5177,17 @@ function ChangeListTab({
           // ~~只交改完的整章、走掐头去尾比~~：A 最后一段后面插的一段归了 B（exp 复现）。
           return session.setDraftText(apply.chapterId, apply.text, apply.edits, apply.edits === undefined ? undefined : "located") ?? true;
         }
-        if (apply.to === "node") {
-          session.updateNode(apply.nodeId, { body: apply.body }, "rollback");
-          return true;
+        /*
+          第 3 批整格改字那二十类（单子 order-adopt-b3），连同它们撤回才有的两支（删某一刻那一版、写回字段值）：卡上「应用」「撤回」、AI、替身都调后端
+          （`POST /change-items/adopt`、`…/undo`，写法在 `backend/adopt_cells.py`），一笔都不经这里。还走到这里就是接线错了：一笔不写，交回为什么。
+          ~~`node`、`card`、`timePointEdit`、`cardExistence`（登场区间那道门）、`chapterOutline` … 各走 `session.*` 那二十二支~~。
+          登场区间那道门挪到了调后端之前（`remote.gate`，只问不写）。
+        */
+        if (BACKEND_CELL_WRITES.has(apply.to)) {
+          return { why: "这一类已由后端采纳与撤回，这一层不写", wait: false };
         }
-        // 落点跟着 **agent 说的那一刻**走：`apply.at` 是 `null` 就写初始那一份，
-        // 否则写那一刻自己的那一份（`session.tsx` 的 `writeCardText` 第三个参数）。
-        //
-        // **仍然不许改成「写作者现在停着的那一刻」。** 那条道理一个字没变，而且现在
-        // 更要紧：`at` 落地之后这一行看着像是可以顺手接上 `nowTimeId` 了，但作者站在
-        // 哪一刻是他自己在读稿，agent 没说过要往那儿写——照他站的地方写，就是替 agent
-        // 决定它没说过的事，而且会**悄悄**写到另一份描述上。两者对不上时的落差已经在
-        // 面板上说出来了，作者看得见，由他决定采不采纳。
-        if (apply.to === "card") {
-          session.writeCardText(apply.cardKind, apply.id, apply.at, apply.description, "rollback");
-          return true;
-        }
-        // 撤回才有的两支。卡片描述写的那一刻原来没有自己的版本：撤回就删掉那一份快照（D44），走作者自己在卡上删
-        // 某一刻版本的同一条路。删除三类的撤回交给复原接口，一个事务放回去（D55），结局经 `echo.restored` 交回。
-        if (apply.to === "cardSnapshotRemove") {
-          session.clearCardVersion(apply.cardKind, apply.id, apply.at);
-          return true;
-        }
+        // 撤回才有的一支：删除三类的撤回交给复原接口，一个事务放回去（D55），结局经 `echo.restored` 交回。
+        // ~~卡片描述写的那一刻原来没有自己的版本：撤回就删掉那一份快照（D44）~~——搬到了后端（第 3 批）。
         if (apply.to === "restoreRemoved") {
           session.restoreRemoved(apply.itemId, (outcome) => echo.restored?.(outcome));
           return true;
@@ -5205,26 +5202,9 @@ function ChangeListTab({
         // **`afterId` → 槽号的换算只有 `model.ts` 的 `positionAfter` 一处**：
         // `session.insertTimeNode` / `relocateTimeNode` 收的是位置数字，判定层与面板
         // 全程只认「排在谁后面」，换算在这一层做一次。
-        if (apply.to === "timePointEdit") {
-          session.updateTimeNode(apply.id, apply.patch, "rollback");
-          return true;
-        }
         // ~~`timePointRemove`~~：第 1 批删时间点与第 2 批新增时间点/分组均已搬到后端，撤回也不经前端。
         if (apply.to === "timePointRemove") {
           return { why: "时间点删除与撤回由后端执行，这一层不写", wait: false };
-        }
-        // 落点二：从变更清单采纳 agent 提的那一笔。**和作者自己去点卡片上那颗
-        // 「登场时间」是同一道门**（`ExistenceHost`）——两条路的后果一模一样，
-        // 不该只有一条路上有话说。
-        //
-        // `apply.patch` 可能只带一头（`changeList.ts` 的 `cardExistence`），另一
-        // 头由门里的 `resolveExistenceRange` 从当前卡上补；那不是可有可无的补全，
-        // 见 `cardExistence.ts` 里为什么。
-        //
-        // 作者在门上按取消 → 回 `false` → 采纳链当场停下（`ChangeListPanel` 的
-        // `adopt`）。
-        if (apply.to === "cardExistence") {
-          return await existenceGate(apply.cardKind, apply.id, apply.patch);
         }
         if (apply.to === "timePointMove") {
           // 「落点还在不在」不在这一层判——见 `slotFor` 的注释：那道门在判定那一层，
@@ -5261,79 +5241,7 @@ function ChangeListTab({
             session.movePlanNode(apply.id, { lineId: apply.lineId, parentId: apply.parentId, afterId: apply.afterId }) ?? true
           );
         }
-        /*
-          改计划节点的标题 / 对应时间（`plan.node.fields`，作者 10-07）。走 `updateNode`——大纲和详情栏里作者自己改标题、选时间走的那一条，
-          `patch` 原样递（只含要改的那一格；`timePointId: null` 是清掉）。撤回写回采纳记录的 `before`，走的也是这一支。
-        */
-        if (apply.to === "planNodeFields") {
-          if (!planWork.nodes.some((node) => node.id === apply.id)) {
-            return { why: "这条计划节点已经不在了", wait: false };
-          }
-          /*
-            字段值那一格（C2 B 步，`set_fields`）走 `setNodeFieldValues`——作者在节点详情里改值走的那一条（只改给了的几格、空值清掉、按线的模板
-            校验）；`values` 原样递（就是 payload，采纳记录的 `after` 要和它逐字相等）。会话那一层看见那几格不在模板里、选项外的值，一笔不写、
-            交回为什么，原样往上交（不许吞成 `true`）。标题 / 时间那两格照旧 `updateNode`。
-          */
-          const { values, ...cells } = apply.patch;
-          if (values !== undefined) {
-            const refused = session.setNodeFieldValues(apply.id, values);
-            if (refused !== undefined) return refused;
-          }
-          if (Object.keys(cells).length > 0) session.updateNode(apply.id, cells, "rollback");
-          return true;
-        }
 
-        // 稿子那一族。**走 `session.renameChapter`，不自己发 `PATCH`**（规格 §6.7）：
-        // 它那一头有一道闸（章不在就不写）、走的是合并器（改名是打字，一个字一次 PATCH
-        // 是三十次写入），还会再规整一次标题——payload 里那个已经是规整过的，所以那一次
-        // 是空操作，写进去的字和 payload 一字不差。
-        if (apply.to === "chapterRename") {
-          return session.renameChapter(apply.chapterId, apply.title, "rollback") ?? true;
-        }
-        // 改参考资料。**`apply.patch` 原样递下去，不补全另一个键**：它就是 `payload.after`，
-        // 而后端采纳绑定比的是 `application["after"] == payload["after"]`，补全那一笔当场
-        // 422。`updateMaterial` 收的正是一份补丁（没给的键不写），两处的语义本来就对得上。
-        if (apply.to === "materialEdit") {
-          session.updateMaterial(apply.materialId, apply.patch, "rollback");
-          return true;
-        }
-        /*
-          改设定卡的几格（`card.fields`，作者 10-06）。**照原样写，不走 `changeCardCategory`**：那一条按规矩套模板，而提议里的正文后端
-          记提议时已经套好了（`patch.description`，同一条里），再套一遍就成了两次。分类、值走卡片那一槽（落定后读回分类清单——后端自动加 /
-          删分类），正文写「最初那一份」。撤回写回采纳记录的 `before`，走的也是这一支。
-        */
-        /*
-          E 单（作者 10-15）多出来的几格，各走作者界面改那一格走的那一条：改名 `updateConcept({title})`（同卡上「设定标题」那一格，**旧名不进别名**——
-          作者界面改名时也不放）；别名 `writeCardAliases`（同别名那一段，整份换，合并器那一条路）；两端 / 方向 `updateRelation({aId, bId, directed})`
-          （后端 `PATCH /relations` 核两端在且不同）。撤回写回 `before`，同一支。
-
-          卡已经不在了（判定之后、写之前那段空档里被删）：一笔不写，交回为什么——这几条写入回 `void`，往链上放一笔指着不存在的卡的 PATCH，404 是
-          整条链的失败横条，面板还拿链上别人的落定当这一条写成了（同 `planNodeRefAdd` 那一支，fe-frozen）。
-        */
-        if (apply.to === "cardFields") {
-          const { cardType, value, description, title, aliases, aId, bId, directed } = apply.patch;
-          const cards: readonly { id: string }[] = apply.cardKind === "concept" ? planWork.concepts : planWork.relations;
-          if (!cards.some((card) => card.id === apply.id)) return { why: "这张设定卡已经不在了", wait: false };
-          if (apply.cardKind === "concept") {
-            if (cardType !== undefined || title !== undefined) {
-              session.updateConcept(apply.id, {
-                ...(cardType === undefined ? {} : { type: cardType }),
-                ...(title === undefined ? {} : { title }),
-              });
-            }
-          } else if (cardType !== undefined || value !== undefined || aId !== undefined || bId !== undefined || directed !== undefined) {
-            session.updateRelation(apply.id, {
-              ...(cardType === undefined ? {} : { type: cardType }),
-              ...(value === undefined ? {} : { value }),
-              ...(aId === undefined ? {} : { aId }),
-              ...(bId === undefined ? {} : { bId }),
-              ...(directed === undefined ? {} : { directed }),
-            });
-          }
-          if (aliases !== undefined) session.writeCardAliases(apply.cardKind, apply.id, [...aliases], "rollback");
-          if (description !== undefined) session.writeCardText(apply.cardKind, apply.id, null, description, "rollback");
-          return true;
-        }
         /*
           ~~`session.deleteConcept(apply.id, tombstoneWrite())`~~：「删概念卡」只有采纳这一条路走它（撤回「新建设定卡」走的是 `cardRemove`），这一类
           搬到了后端（采纳搬到后端第 1 批）——卡上「应用」、AI、替身都调 `POST /change-items/adopt`，一笔都不经这里。还走到这里就是接线错了：
@@ -5341,27 +5249,6 @@ function ChangeListTab({
         */
         if (apply.to === "conceptRemove") {
           return { why: "删概念卡由后端采纳，这一层不写", wait: false };
-        }
-        /*
-          改字段值（`card.field_values`，C2）：那几格从 `apply.at` 那一刻起写（`null` = 最初那一份），**跟着提议说的那一刻走**，理由同上面
-          `card` 那一支。`values` 原样递下去——它就是 payload，采纳记录的 `after` 要和它逐字相等。
-        */
-        if (apply.to === "cardFieldValues") {
-          session.writeCardFieldValues(apply.cardKind, apply.id, apply.at, apply.values);
-          return true;
-        }
-        /*
-          撤回一条「改字段值」：原来有自己一行的那几格写回去（`write`；最初那一份原来没填的那几格，写的是那一类的空值——最初那一份写空值
-          就是删那一行），原来没有的那几格撤掉这一笔立的那一行（`unset`，回到接着用前面的，同作者在卡上撤掉某一刻自己那一格）。
-        */
-        if (apply.to === "cardFieldValuesRestore") {
-          if (Object.keys(apply.write).length > 0) {
-            session.writeCardFieldValues(apply.cardKind, apply.id, apply.at, apply.write);
-          }
-          if (apply.at !== null && apply.unset.length > 0) {
-            session.clearCardFieldValues(apply.cardKind, apply.id, apply.at, apply.unset);
-          }
-          return true;
         }
         // ~~`writingRuleAdd`~~：第 2 批新增已搬到后端。
         if (apply.to === "writingRuleAdd") {
@@ -5373,15 +5260,8 @@ function ChangeListTab({
           return true;
         }
         /*
-          写作守则改一格、撤回删守则、改书名（F 单）。改一格走守则页那一个写法（`updateWritingRule`），写完马上发出去：守则页上是失焦才发，
-          这里没有失焦。撤回删守则照采纳记录六格建回来（同 id、同正文、同启用、同两个时刻、同来源）。改书名走顶栏那一个写法。
+          撤回删守则（F 单）：照采纳记录六格建回来（同 id、同正文、同启用、同两个时刻、同来源）。~~改守则一格、改书名~~搬到了后端（第 3 批）。
         */
-        if (apply.to === "writingRuleEdit") {
-          // 撤回那一路带着采纳之前的「改的时刻」，一起写回（见 `ChangeApply` 那一支）。
-          session.updateWritingRule(apply.ruleId, apply.updatedAt === undefined ? apply.patch : { ...apply.patch, updatedAt: apply.updatedAt }, "rollback");
-          session.flushWritingRuleWrites();
-          return true;
-        }
         if (apply.to === "writingRuleRestore") {
           session.insertWritingRule(apply.text, {
             id: apply.ruleId,
@@ -5389,10 +5269,6 @@ function ChangeListTab({
             restore: { enabled: apply.enabled, createdAt: apply.createdAt, updatedAt: apply.updatedAt },
             scope: apply.scope,
           });
-          return true;
-        }
-        if (apply.to === "workTitle") {
-          session.setWorkTitle(apply.title);
           return true;
         }
         // ~~`chapterAdd` / `materialAdd` / `cardAdd` / `cardRemove` / `chapterRemove`~~：第 1 批删与第 2 批新增均已搬到后端。
@@ -5430,18 +5306,6 @@ function ChangeListTab({
           });
           return true;
         }
-        /*
-          改节拍的一格（H 单）：走作者在节拍上用的那三个写法，只写 `patch` 里那一格。改名要所在的章（`renameBeat` 按章找节拍），从作品里查。
-        */
-        if (apply.to === "beatFields") {
-          const holder = planWork.chapters.find((chapter) => chapter.beats.some((beat) => beat.id === apply.beatId));
-          if (holder === undefined) return false;
-          const { title, color, tailFollowing } = apply.patch;
-          if (title !== undefined) session.renameBeat(holder.id, apply.beatId, title, "rollback");
-          if (color !== undefined) session.setBeatColor(apply.beatId, color);
-          if (tailFollowing !== undefined) session.setBeatTailFollowing(apply.beatId, tailFollowing);
-          return true;
-        }
         // ~~`timeFolderAdd`~~：第 2 批新增已搬到后端。
         if (apply.to === "timeFolderAdd") {
           return { why: "新增时间分组由后端采纳，这一层不写", wait: false };
@@ -5475,11 +5339,6 @@ function ChangeListTab({
           });
           return true;
         }
-        if (apply.to === "noteEdit") {
-          // 撤回那一支带着原来的最后修改时间（`updatedAt`），照它写回去；采纳那一支不带，时间是现在。
-          session.updateNote(apply.noteId, apply.body, apply.updatedAt, "rollback");
-          return true;
-        }
         if (apply.to === "noteMove") {
           session.moveNote(apply.noteId, apply.folderId);
           return true;
@@ -5491,10 +5350,6 @@ function ChangeListTab({
         // 撤回「删除笔记文件夹」（第 5 批，待搬）仍走这一支；采纳「新增笔记文件夹」已搬到后端。
         if (apply.to === "noteFolderAdd") {
           session.insertNoteFolder(apply.parentId, apply.title, apply.folderId);
-          return true;
-        }
-        if (apply.to === "noteFolderRename") {
-          session.renameNoteFolder(apply.folderId, apply.title);
           return true;
         }
         if (apply.to === "noteFolderMove") {
@@ -5579,12 +5434,6 @@ function ChangeListTab({
          * 章纲 / 卷纲走现成的 `setOutlineText`（合并器；`settleWork` 会把它推出去并等它落定）。删线走现成的 `deleteStoryLine`，
          * 问作者那一下恒 `true`：判定那一层只在线下**没有**节点时才给这一支，没有东西要连带删，框里说不出一件后果。
          */
-        if (apply.to === "chapterOutline") {
-          return session.setOutlineText("chapter", apply.chapterId, apply.outline, "rollback") ?? true;
-        }
-        if (apply.to === "volumeOutline") {
-          return session.setOutlineText("volume", apply.volumeId, apply.outline, "rollback") ?? true;
-        }
         // ~~`storyLineAdd`~~：第 2 批新增已搬到后端。
         if (apply.to === "storyLineAdd") {
           return { why: "新增故事线由后端采纳，这一层不写", wait: false };
@@ -5644,9 +5493,6 @@ function ChangeListTab({
           }
           return true;
         }
-        if (apply.to === "storyLineRename") {
-          return session.renameStoryLine(apply.id, apply.title) ?? true;
-        }
         if (apply.to === "storyLineMove") {
           const order = orderAfter(planWork.lines, apply.id, apply.afterId);
           if (order === null) return false;
@@ -5668,9 +5514,6 @@ function ChangeListTab({
             outline: apply.outline,
           });
           return true;
-        }
-        if (apply.to === "volumeRename") {
-          return session.renameVolume(apply.volumeId, apply.title) ?? true;
         }
         if (apply.to === "volumeMove") {
           const order = orderAfter(planWork.volumes, apply.volumeId, apply.afterId);
@@ -5702,9 +5545,6 @@ function ChangeListTab({
               order,
             }) ?? true
           );
-        }
-        if (apply.to === "cardCategoryRename") {
-          return session.renameCardCategory(apply.id, apply.name) ?? true;
         }
         if (apply.to === "cardCategoryMove") {
           const category = planWork.cardCategories.find((one) => one.id === apply.id);
@@ -5771,19 +5611,6 @@ function ChangeListTab({
         if (apply.to === "relationAdd" || apply.to === "relationRemove" || apply.to === "planNodeRefAdd") {
           return { why: "这一类已由后端采纳与撤回，这一层不写", wait: false };
         }
-        if (apply.to === "planNodeRefUpdate") {
-          const holder = planWork.nodes.find((node) => node.id === apply.nodeId);
-          if (holder === undefined || !holder.textRefs.some((ref) => ref.id === apply.refId)) {
-            return { why: "这一处对应正文已经不在了", wait: false };
-          }
-          // 整段换：两端和对应时间三格都写（`null` 的对应时间就是把它摘掉），不是只写变了的那几格。
-          session.updateTextRef(apply.nodeId, apply.refId, {
-            from: apply.span.from,
-            to: apply.span.to,
-            timePointId: apply.timePointId,
-          });
-          return true;
-        }
         // ~~`planNodeRefRemove`~~：第 1 批删与第 2 批新增均已搬到后端，撤回也不经前端。
         return { why: "对应正文删除与撤回由后端执行，这一层不写", wait: false };
       }}
@@ -5813,6 +5640,11 @@ function ChangeListTab({
             const impact = timeDeleteImpact(session.planWork, apply.id);
             return impact === undefined || window.confirm(timeDeleteConfirmText(impact));
           }
+          /*
+            改在场区间（第 3 批，单子 order-adopt-b3；设计 5.4、10.1 第 2 条）：收窄会让区间外的版本读不到，作者自己点「应用」「撤回」时照旧先问那道门
+            （`existence-impact`，没有代价就不弹），问完才调后端；按取消什么都不发。~~`applyToWork` 那一支里问、问完前端自己写~~。AI / 替身那一路不经这里、不弹。
+          */
+          if (apply.to === "cardExistence") return existenceAsk(apply.cardKind, apply.id, apply.patch);
           if (apply.to !== "chapterRemove") return true;
           const impact = await fetchChapterDeleteImpact(apply.id);
           return confirmDeleteChapter(modelChapterLabel(session.planWork, apply.id), impact.ok ? impact.value : null);

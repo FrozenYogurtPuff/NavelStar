@@ -187,7 +187,8 @@ describe("adoptForAi：替 AI 按下「应用」", () => {
 describe("名单里的类：AI 的采纳后端在工具里做了", () => {
   it("adoptForAi 不替它按、也不报（按下去就是同一条再采纳一次）", async () => {
     const removed = handle("a", { kind: "chapter.remove" });
-    const renamed = handle("b", { kind: "chapter.rename" });
+    // 名单外的例子：挪章（第 5 批；~~改章名~~第 3 批搬到了后端）。
+    const renamed = handle("b", { kind: "chapter.move" });
     const h = hands((itemId) => (itemId === "a" ? removed : itemId === "b" ? renamed : null));
     await adoptForAi(["a", "b"], h);
     expect(removed.pressed).toBe(0);
@@ -234,7 +235,8 @@ describe("原文已变（卡上「覆盖应用」）：替 AI 按的那只手不
   const NOTE = "第 3 段在提议之后改过。按「覆盖应用」会换掉现在的第 2–3 段，改过的字也会一起换掉。";
 
   it("decide_proposals 那一路：不按，报卡上那一句、带 needs_author", async () => {
-    const b = handle("b", { kind: "plan.node.body", needsAuthor: NOTE });
+    // 名单外的类（正文，第 4 批；~~计划节点正文~~第 3 批搬到了后端，原文已变由后端回 needs_author）。
+    const b = handle("b", { kind: "text.replace", needsAuthor: NOTE });
     const h = hands(() => b);
     await adoptForAi(["b"], h);
     expect(b.pressed).toBe(0);

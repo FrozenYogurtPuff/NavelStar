@@ -3,7 +3,6 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ChangeItemView } from "./api/writes";
 import {
-  applicationOf,
   assess,
   assessUndo,
   changeKinds,
@@ -514,7 +513,7 @@ type RecordCase = Record<string, unknown>;
 type UndoCase = { name: string; item: ChangeItemView; now: Work; tombstone: TombstoneRead | null; expect: Expect<UndoApply> };
 
 const cases: Case[] = [];
-// 第 1 批（7 类删除）与第 2 批（15 类新增）的采纳记录均已冻在 `contracts/adopt-cases.json` 的 `records` 里，前端 `applicationOf` 已删去这 22 支；
+// 第 1 批（7 类删除）、第 2 批（15 类新增）、第 3 批（20 类整格改字）的采纳记录均已冻在 `contracts/adopt-cases.json` 的 `records` 里，前端 `applicationOf` 已删去这 42 支；
 // 重生成时原样保留冻住的 `records`，后端 `test_adopt_contract.py` 照它逐字对拍。
 const records: RecordCase[] = (JSON.parse(readFileSync(OUT, "utf8")) as { records: RecordCase[] }).records;
 const undo: UndoCase[] = [];
@@ -1427,22 +1426,15 @@ function adoptedAdd(
 // ===========================================================================
 // 第 3 批：整格改字 20 类（单子 order-adopt-b3）
 //
-// `records` 这一段现在由 `applicationOf` 现算（`recordFrom`，同名的替换掉冻住的那一条，重生成不会重复）。前端删掉这 20 支 `applicationOf`
-// 那一笔要连 `recordFrom` 这几行一起删、改成原样带上冻住的那一份（同第 1、2 批，见抬头），不然重生成会把记录冲成 `null`。
+// `records` 这一段是 2ce33fa 那一次拿当时的 `applicationOf` 跑出来冻住的；之后前端删了这 20 支（记录在后端拼），重生成原样带上冻住的那一份
+// （同第 1、2 批，见抬头）。~~由 `applicationOf` 现算、同名的替换掉冻住的那一条~~。
 // ===========================================================================
 
-function recordFrom(name: string, work: Work, one: ChangeItemView): Record<string, unknown> {
-  const verdict = assess(one, workTextOf(work, {}));
-  const apply = "apply" in verdict ? verdict.apply : null;
-  if (apply === null || apply === undefined) throw new Error(`${name}：判不出写法，记不了`);
-  const receipt = { createdId: null };
-  const expect = applicationOf(apply, undoWorkOf(work), undoWorkOf(work), receipt);
-  if (expect === null) throw new Error(`${name}：applicationOf 记不下来`);
-  const entry: RecordCase = { name, apply, before: work, after: work, receipt, expect };
-  const at = records.findIndex((old) => old.name === name);
-  if (at >= 0) records.splice(at, 1, entry);
-  else records.push(entry);
-  return expect as unknown as Record<string, unknown>;
+function recordFrom(name: string, _work: Work, _one: ChangeItemView): Record<string, unknown> {
+  // 照名字取冻住的那一条（撤回那几条用的采纳记录就是它的 `expect`）；`_work` / `_one` 留着：哪一份书、哪一条提议跑出来的，读用例时对得上。
+  const frozen = records.find((old) => old.name === name);
+  if (frozen === undefined || frozen.expect === null || typeof frozen.expect !== "object") throw new Error(`${name}：冻住的记录里没有这一条`);
+  return frozen.expect as Record<string, unknown>;
 }
 
 function adoptedChange(

@@ -300,6 +300,16 @@ function stubChangeList(items: ChangeItemView[], impact: Impact): Wire[] {
           source: "before-apply",
         });
       }
+      // 改在场区间第 3 批搬到了后端（单子 order-adopt-b3）：卡上「应用」问过那道门以后调 `POST /change-items/adopt`，后端写、记账。桩照后端那样记成已采纳。
+      if (method === "POST" && url.endsWith("/change-items/adopt")) {
+        const [itemId] = (JSON.parse(body ?? "{}") as { itemIds?: string[] }).itemIds ?? [];
+        const target = items.find((entry) => entry.id === itemId);
+        if (target !== undefined) target.status = "adopted";
+        return json({ results: [{ itemId, outcome: "adopted", code: null, why: null, item: target ?? null }], stoppedAt: null, revision: 2, historyVersionId: "h1" });
+      }
+      if (method === "GET" && /\/change-items\/[^/]+\/undo-check$/.test(url)) {
+        return json({ canUndo: true, code: null, why: null, reasons: [], plain: null, batchId: null, batchSize: 0 });
+      }
       if (url.includes("/change-items/")) {
         const target = items.find((entry) => url.includes(entry.id));
         if (target !== undefined) target.status = JSON.parse(body ?? "{}")["status"];
@@ -358,8 +368,10 @@ describe("登场区间预检 · 采纳走的是同一道门", () => {
     expect(query.get("exists_from")).toBe("t3");
     expect(query.get("exists_until")).toBeNull();
 
+    // 点了「仍然改」才调后端（第 3 批：写在后端，`POST /change-items/adopt`）；~~页面自己 `PATCH …/existence`~~。
     fireEvent.click(within(dialog).getByRole("button", { name: "仍然改" }));
-    await waitFor(() => expect(wroteExistence(wire, "/cards/concept/k1/existence")).toBe(true));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/change-items/adopt"))).toBe(true));
+    expect(wroteExistence(wire, "/cards/concept/k1/existence")).toBe(false);
   });
 
   it("在门上取消，作品没被改，条目也不记「已采纳」", async () => {
@@ -370,7 +382,8 @@ describe("登场区间预检 · 采纳走的是同一道门", () => {
     await settle();
 
     expect(wroteExistence(wire, "/cards/concept/k1/existence")).toBe(false);
-    // 清单不许撒谎：作品一个字没动，这一条就还是 `pending`。
+    // 清单不许撒谎：作品一个字没动，这一条就还是 `pending`——门上按取消，后端那一趟根本没调。
+    expect(wire.some((one) => one.url.endsWith("/change-items/adopt"))).toBe(false);
     expect(
       wire.some(
         (one) => one.url.includes("/change-items/") && (one.body ?? "").includes("adopted"),
@@ -378,12 +391,9 @@ describe("登场区间预检 · 采纳走的是同一道门", () => {
     ).toBe(false);
 
     /*
-      **这是记在账上的代价，不是漏。** 历史点是在 `applyToWork` 之前打的
-      （`ChangeListPanel` 的 `ensurePoint`），而门是在 `applyToWork` 里面才问的，
-      所以取消之后历史里留着一个没用上的 `before-apply` 点。方向在安全的一侧
-      （宁可多存一份也不能没有）；要消掉它得把门的判定提到面板那一层去，那就成了
-      两处各写一遍收窄区间的后果，正是这一单要消灭的东西。见 `ensurePoint` 抬头。
+      ~~**这是记在账上的代价，不是漏。** 历史点是在 `applyToWork` 之前打的，门在 `applyToWork` 里面才问，取消之后历史里留着一个没用上的
+      `before-apply` 点~~——第 3 批起门挪到了调后端之前（`remote.gate`，只问不写），点是后端判过了才打：按取消一个点都不多打。
     */
-    expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(true);
+    expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(false);
   });
 });

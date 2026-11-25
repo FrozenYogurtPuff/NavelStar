@@ -10812,6 +10812,17 @@ function SessionState({
     chapters: readonly string[],
     batch: readonly string[] | null,
   ): Promise<RemoteAdoptEnd> => {
+    /*
+      改章名（第 3 批搬到了后端，单子 order-adopt-b3）：这一章在**章级**拆 / 合那一笔里时不开（fe-frozen2 B：落地按回包整个盖掉这一章的名字，途中改的名字
+      屏幕上退回旧的），卡上照旧说「这一章正在拆分，等它存好再应用。」。~~老路在 `renameChapter` 里拦（`chapterShapedRefusal`）~~。节拍那两种拆 / 合
+      不动章表，不拦（同老路）。改章名不在 `chaptersTouchedBy` 那张冻结表里（没有防抖、不会被整格覆盖），所以单拿出来问。
+    */
+    const proposal = proposalOf(itemId);
+    const renaming = proposal?.kind === "chapter.rename" ? (proposal.payload as Record<string, unknown> | null)?.chapterId : undefined;
+    if (typeof renaming === "string") {
+      const shaped = chapterShapedRefusal(renaming);
+      if (shaped !== undefined) return { sent: false, refusal: shaped };
+    }
     const frozen = firstFrozenRefusal(chapters.filter((id) => !run.frozen.has(id)));
     if (frozen !== undefined) return { sent: false, refusal: frozen };
     const settling = queue.settle();

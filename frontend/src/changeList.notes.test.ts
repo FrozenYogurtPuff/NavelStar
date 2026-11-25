@@ -20,6 +20,7 @@ import {
 } from "./changeList";
 import type { Note, NoteFolder } from "./types";
 import applicationsRaw from "../../contracts/change-applications.json?raw";
+import { backendRecordOf } from "./test-fixtures/backendRecord";
 
 /*
   笔记、笔记文件夹那 8 类（G 单，作者 10-15「建议做的全做」）：判定、卡面（名字照查得到的写、不印 id）、采纳记录（键集合照合同）、撤回。
@@ -283,7 +284,8 @@ const RECEIPT: ApplyReceipt = {} as ApplyReceipt;
 
 /** 采纳那一刻的记录：按下采纳时的作品 → 写完之后的作品。 */
 function recordOf(apply: ChangeApply, before: UndoWork = undoWork(), after: UndoWork = undoWork()): Application {
-  const one = applicationOf(apply, before, after, RECEIPT);
+  // 第 3 批那二十类的记录前端不拼了（单子 order-adopt-b3）：拿后端那一份的抄本（`test-fixtures/backendRecord.ts`，合同里冻住的那几条钉着它）。
+  const one = applicationOf(apply, before, after, RECEIPT) ?? backendRecordOf(apply, before);
   if (one === null) throw new Error(`没记下：${apply.to}`);
   return one;
 }

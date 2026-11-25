@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import casesRaw from "../../contracts/adopt-cases.json?raw";
 import movedRaw from "../../contracts/adopt-on-backend.json?raw";
 import type { ChangeItemView } from "./api/writes";
-import { assess, assessUndo, changeKinds, withoutEdits, type ChangeApply, type TombstoneRead, type UndoApply } from "./changeList";
+import { applicationOf, assess, assessUndo, changeKinds, withoutEdits, type ChangeApply, type TombstoneRead, type UndoApply } from "./changeList";
+import { backendRecordOf } from "./test-fixtures/backendRecord";
 import type { Work } from "./types";
 import { undoWorkOf, workTextOf } from "./variants/VariantAWrite";
 
@@ -69,6 +70,27 @@ describe("判定（contracts/adopt-cases.json 的 cases）", () => {
   ~~「采纳记录（records）」逐条比 `applicationOf`~~：名单里的类前端不再拼记录（`applicationOf` 那几支删了，采纳搬到后端第 1 批）。`records` 是 5fb5022 那一次
   拿前端当时那几支跑出来冻住的，后端照它逐字对拍。
 */
+
+/*
+  第 3 批整格改字那二十类：前端 `applicationOf` 那二十支也删了（单子 order-adopt-b3），记录同样只有后端拼。撤回判定那几份单元测试要一份真样子的记录
+  当输入，拿测试里那一份抄本（`test-fixtures/backendRecord.ts`）拼——它得和后端那一份逐字一样，这里拿冻住的那 26 条钉住；顺手钉产品那一侧一份都不拼。
+*/
+const BACKEND_RECORDED = new Set(["node", "card", "timePointEdit", "cardExistence", "planNodeFields", "chapterRename", "materialEdit", "cardFields",
+  "cardFieldValues", "writingRuleEdit", "workTitle", "noteEdit", "noteFolderRename", "planNodeRefUpdate", "chapterOutline", "volumeOutline",
+  "storyLineRename", "volumeRename", "beatFields", "cardCategoryRename"]);
+
+describe("第 3 批的记录：测试那一份抄本 = 冻住的那一份；产品那一侧不拼", () => {
+  const frozen = contract.records.filter((one) => BACKEND_RECORDED.has(one.apply.to));
+  it("二十种写法每一种都有冻住的记录", () => {
+    expect(new Set(frozen.map((one) => one.apply.to))).toEqual(BACKEND_RECORDED);
+  });
+  for (const one of frozen) {
+    it(one.name, () => {
+      expect(backendRecordOf(one.apply, undoWorkOf(one.before))).toEqual(one.expect);
+      expect(applicationOf(one.apply, undoWorkOf(one.before), undoWorkOf(one.after), { createdId: null })).toBeNull();
+    });
+  }
+});
 
 describe("撤回判定（contracts/adopt-cases.json 的 undo）", () => {
   for (const one of contract.undo) {

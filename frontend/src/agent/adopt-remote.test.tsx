@@ -1338,7 +1338,7 @@ describe("第 3 批二十类整格改字：卡上「应用」「撤回」全部�
     {
       kind: "chapter.outline", target: { chapter_id: "c1" }, payload: { outline: "她等到了信。" }, base: { exists: true, chapter_id: "c1", outline: "" },
       application: { kind: "chapterOutline", chapterId: "c1", before: "", after: "她等到了信。" },
-      adopted: (w) => { chapter(w).outline = "她等到了信。"; }, expectChapters: ["c1"],
+      adopted: (w) => { chapter(w).outline = "她等到了信。"; }, expectChapters: ["c1"], expectUndoChapters: ["c1"],
     },
     {
       kind: "volume.outline", target: { volume_id: "v1" }, payload: { outline: "雨季。" }, base: { exists: true, volume_id: "v1", outline: "" },
@@ -1432,7 +1432,7 @@ describe("第 3 批二十类整格改字：卡上「应用」「撤回」全部�
     {
       kind: "beat.fields", target: { beatId: "b1" }, payload: { beatId: "b1", after: { title: "等一封信" } }, base: { chapterId: "c1", before: { title: "等信" } },
       application: { kind: "beatFields", beatId: "b1", before: { title: "等信" }, after: { title: "等一封信" } },
-      adopted: (w) => { chapter(w).beats[0].title = "等一封信"; }, expectChapters: ["c1"],
+      adopted: (w) => { chapter(w).beats[0].title = "等一封信"; }, expectChapters: ["c1"], expectUndoChapters: ["c1"],
     },
     {
       kind: "story_line.rename", target: { id: "L1" }, payload: { title: "明线" }, base: { exists: true, title: "主线" },
@@ -1493,4 +1493,24 @@ describe("第 3 批二十类整格改字：卡上「应用」「撤回」全部�
       expect(oldPath(sent)).toEqual([]);
     });
   }
+
+  it("改在场区间：撤回之前先过那道门（作者点「撤回」时登场区间那个框照旧问，挪到调后端之前）；门上按取消不调后端", async () => {
+    const row = CHANGE_CASES.find((one) => one.kind === "card.existence");
+    if (row === undefined) throw new Error("card.existence");
+    const items = [
+      item({
+        id: "i1", kind: row.kind, target: row.target, payload: row.payload, base: row.base,
+        status: "adopted", application: row.application, adoptedAt: "2026-11-25T00:00:00Z",
+      }),
+    ];
+    backend(items);
+    const { remote, calls } = hands(items, { gate: false });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const now = book(row.adopted);
+    mount("i1", remote, calls, { work: workTextOf(now, {}), undoWork: undoWorkOf(now) });
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(calls.gate.map((one) => one.to)).toEqual(["cardExistence"]));
+    expect(calls.undo).toEqual([]);
+    expect(calls.applied).toEqual([]);
+  });
 });

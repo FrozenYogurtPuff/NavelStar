@@ -118,6 +118,39 @@ function stub(items: ChangeItemView[], historyFails = false): Call[] {
       if (url.includes("/history")) {
         return json({ id: `h${calls.length}`, createdAt: "2026-09-23T00:00:00Z", label: "应用变更前", packageTitle: "巡夜录", source: "before-apply" });
       }
+      /*
+        名单里的类（设定卡描述第 3 批搬到了后端，单子 order-adopt-b3）：卡上 ✓ 调 `POST /change-items/adopt`，后端写、记账；页面照 `GET /api/work` 接书。
+        桩照后端那样把那一条记成已采纳，`GET /api/work` 回写过之后的那一本（那一刻那一版换成提议那一份）。
+      */
+      if (method === "POST" && url.endsWith("/change-items/adopt")) {
+        const [itemId] = (JSON.parse(raw ?? "{}") as { itemIds?: string[] }).itemIds ?? [];
+        const target = items.find((entry) => entry.id === itemId);
+        if (target !== undefined) target.status = "adopted";
+        revision += 1;
+        return json({ results: [{ itemId, outcome: "adopted", code: null, why: null, item: target ?? null }], stoppedAt: null, revision, historyVersionId: "h1" });
+      }
+      if (method === "GET" && /\/change-items\/[^/]+\/undo-check$/.test(url)) {
+        return json({ canUndo: true, code: null, why: null, reasons: [], plain: null, batchId: null, batchSize: 0 });
+      }
+      if (method === "GET" && new URL(url, "http://x").pathname === "/api/work") {
+        const book = structuredClone(work);
+        // 老路那几笔正文（名单外的正文那一类，页面自己 PUT 的）也在书里：同一本书，接书不许把它们退回去。
+        for (const call of calls) {
+          const wrote = call.method === "PUT" ? /\/api\/chapters\/([^/]+)\/text$/.exec(new URL(call.url, "http://x").pathname) : null;
+          const chapter = wrote === null ? undefined : book.chapters.find((one) => one.id === wrote[1]);
+          const text = (call.body as { text?: unknown } | null)?.text;
+          if (chapter !== undefined && typeof text === "string") chapter.text = text;
+        }
+        for (const entry of items) {
+          if (entry.kind !== "card.description" || entry.status !== "adopted") continue;
+          const base = entry.base as { id: string; at: string | null };
+          const card = book.concepts.find((one) => one.id === base.id);
+          const text = (entry.payload as { description: string }).description;
+          if (card !== undefined && base.at !== null) card.snapshots = { ...card.snapshots, [base.at]: text };
+          else if (card !== undefined) card.description = text;
+        }
+        return json({ ...book, revision });
+      }
       if (url.includes("/change-items/")) {
         const target = items.find((entry) => url.includes(`/change-items/${entry.id}`));
         if (target !== undefined && raw !== null) {
