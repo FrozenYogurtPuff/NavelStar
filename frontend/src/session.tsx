@@ -9765,6 +9765,13 @@ function SessionState({
     // 覆盖表清空——作者重新钉过的那些章属于旧包，新包自己带着它的钉住。
     chapterTimePointsRef.current = {};
     setChapterTimePoints({});
+    /*
+      章纲 / 卷纲那一层同样属于旧包（BASECHECK F1）：读回来的章、卷那几行带着包里现在的纲目，这一层空着就是它们（同 `landRemote`）。~~不清~~：这一场改过
+      章纲的那几章，还原、拿回、全书替换、导入以后屏幕上还是旧章纲，再打一个字就把还原回来的那一份盖掉；已确认值那一层也停在旧的，一笔不相干的失败
+      回滚又把旧章纲放回屏幕。
+    */
+    outlinesRef.current = { volumes: {}, chapters: {} };
+    setOutlines(outlinesRef.current);
 
     queue.resetConfirmed();
     setWorkGeneration((held) => held + 1);
@@ -9795,6 +9802,7 @@ function SessionState({
     storyLineSlot.commit(next.lines.map((line) => ({ ...line })));
     chapterSlot.commit(next.chapters.map(copyChapter));
     volumeSlot.commit(next.volumes.map(copyVolume));
+    outlineSlot.commit({ volumes: {}, chapters: {} });
     timeSlot.commit(next.timeNodes.map((node) => ({ ...node })));
     chapterTimePointSlot.commit(
       Object.fromEntries(
