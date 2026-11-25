@@ -26,10 +26,13 @@ export type TextSample = {
 
 /**
  * `skip`：另外不量的那几处（CSS 选择器，落在它里面的都跳过），比如「字正文排版」预览里前后两段示意文字（`[data-text-preview]`，aria-hidden、故意画淡）。
- * 不给就和原来一样。
+ * `only`：只量落在它里面的（CSS 选择器），比如 AI 提议新设定卡的预览只量那张卡（`[data-proposed-card]`；协作栏那一轮的淡字是 CONTRAST3 的事）。
+ * `placeholders`：空着的输入框的占位字也量（`::placeholder` 的颜色，压在输入框里左边那一点上；键是那个输入框的键加 `::placeholder`）。不给就不量——九页上
+ * 别的占位字还没过一遍（CONTRAST3），守卫这一次只在空书引导页那一块用它。
+ * 都不给就和原来一样。
  */
-export async function sampleText(page: Page, options: { skip?: string } = {}): Promise<TextSample[]> {
-  return page.evaluate((skip) => {
+export async function sampleText(page: Page, options: { skip?: string; only?: string; placeholders?: boolean } = {}): Promise<TextSample[]> {
+  return page.evaluate(([skip, only, withPlaceholders]) => {
     const parse = (value: string): [number, number, number, number] | null => {
       const m = /rgba?\(([^)]+)\)/.exec(value);
       if (m !== null) {
@@ -38,6 +41,38 @@ export async function sampleText(page: Page, options: { skip?: string } = {}): P
       }
       const srgb = /color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)/.exec(value);
       if (srgb !== null) return [Number(srgb[1]) * 255, Number(srgb[2]) * 255, Number(srgb[3]) * 255, srgb[4] === undefined ? 1 : Number(srgb[4])];
+      /*
+        Tailwind 4 的透明度写法（`bg-white/50`、`text-(color:--c-55483f)/70` 都是 `color-mix(in oklab, …)`）和它自带的具名色（`emerald-500` 那些是 oklch）
+        算出来是 `oklab(L a b / α)` / `oklch(L C h / α)`。~~只认 rgb() / color(srgb)~~：读不出来的底层被当成没有（引导页那一块 `bg-white/50`
+        量成了底下那一栏的底），读不出来的字整个跳过（CONTRAST2 发现）。按 OKLab 的定义换回 sRGB。
+      */
+      const ok = /okl(ab|ch)\(([-\d.e]+%?) ([-\d.e]+%?) ([-\d.e]+|none)(?: \/ ([\d.]+%?))?\)/.exec(value);
+      if (ok !== null) {
+        const num = (s: string, full: number) => (s === "none" ? 0 : s.endsWith("%") ? (Number(s.slice(0, -1)) / 100) * full : Number(s));
+        const L = num(ok[2], 1);
+        let a = num(ok[3], 0.4);
+        let b = num(ok[4], 0.4);
+        if (ok[1] === "ch") {
+          const c = num(ok[3], 0.4);
+          const h = (num(ok[4], 1) * Math.PI) / 180;
+          a = c * Math.cos(h);
+          b = c * Math.sin(h);
+        }
+        const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+        const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+        const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+        const linear = [
+          4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+          -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+          -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+        ];
+        const enc = linear.map((v) => {
+          const c = Math.min(1, Math.max(0, v));
+          return (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055) * 255;
+        });
+        const alpha = ok[5] === undefined ? 1 : ok[5].endsWith("%") ? Number(ok[5].slice(0, -1)) / 100 : Number(ok[5]);
+        return [enc[0], enc[1], enc[2], alpha];
+      }
       return null;
     };
     const lin = (c: number) => {
@@ -76,14 +111,26 @@ export async function sampleText(page: Page, options: { skip?: string } = {}): P
     for (const el of document.body.querySelectorAll("*")) {
       if (el instanceof HTMLScriptElement || el instanceof HTMLStyleElement) continue;
       const textNode = [...el.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "");
-      if (textNode === undefined) continue;
-      if (el.closest(":disabled, [aria-disabled='true'], [inert], [data-theme-swatch]") !== null) continue;
+      const holder =
+        withPlaceholders && textNode === undefined && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.placeholder.trim() !== "" && el.value === ""
+          ? el
+          : null;
+      if (textNode === undefined && holder === null) continue;
+      // 禁用的控件不量（WCAG 1.4.3 不管不能用的控件）。包着一颗禁用单选 / 勾选框的 label 也是那颗控件（模型档案「看」的时候锁着的那几种协议，CONTRAST2）。
+      if (el.closest(":disabled, [aria-disabled='true'], [inert], [data-theme-swatch], label:has(input:disabled)") !== null) continue;
       if (skip !== null && el.closest(skip) !== null) continue;
+      if (only !== null && el.closest(only) === null) continue;
       const cs = getComputedStyle(el);
       if (cs.visibility !== "visible" || cs.display === "none") continue;
-      const range = document.createRange();
-      range.selectNodeContents(textNode);
-      const rect = [...range.getClientRects()].find((r) => r.width > 1 && r.height > 1);
+      let rect: DOMRect | undefined;
+      if (textNode !== undefined) {
+        const range = document.createRange();
+        range.selectNodeContents(textNode);
+        rect = [...range.getClientRects()].find((r) => r.width > 1 && r.height > 1);
+      } else {
+        const box = el.getBoundingClientRect();
+        rect = box.width > 1 && box.height > 1 ? box : undefined;
+      }
       if (rect === undefined) continue;
       const x = Math.min(vw - 1, Math.max(0, rect.left + Math.min(rect.width / 2, 12)));
       const y = rect.top + rect.height / 2;
@@ -116,15 +163,15 @@ export async function sampleText(page: Page, options: { skip?: string } = {}): P
         const [r, g, b, a] = layers[i];
         bg = [r * a + bg[0] * (1 - a), g * a + bg[1] * (1 - a), b * a + bg[2] * (1 - a)];
       }
-      const fgc = parse(cs.color);
+      const fgc = parse(holder !== null ? getComputedStyle(el, "::placeholder").color : cs.color);
       if (fgc === null) continue;
       const fg = [fgc[0] * fgc[3] + bg[0] * (1 - fgc[3]), fgc[1] * fgc[3] + bg[1] * (1 - fgc[3]), fgc[2] * fgc[3] + bg[2] * (1 - fgc[3])];
       const size = parseFloat(cs.fontSize);
       const bold = Number(cs.fontWeight) >= 700;
-      const text = (textNode.textContent ?? "").trim();
+      const text = holder !== null ? holder.placeholder.trim() : (textNode?.textContent ?? "").trim();
       const symbol = [...text].length === 1 && !/[\p{L}\p{N}]/u.test(text);
       out.push({
-        key: keyOf(el),
+        key: holder !== null ? `${keyOf(el)}::placeholder` : keyOf(el),
         text: text.slice(0, 30),
         fg: fg.map(Math.round) as [number, number, number],
         bg: bg.map(Math.round) as [number, number, number],
@@ -134,7 +181,7 @@ export async function sampleText(page: Page, options: { skip?: string } = {}): P
       });
     }
     return out;
-  }, options.skip ?? null);
+  }, [options.skip ?? null, options.only ?? null, options.placeholders === true] as const);
 }
 
 /** 这一个元素要够多少：大字 / 记号 3；默认主题里同一个元素本来就没到 4.5 的（提示字）3；其余 4.5。 */
