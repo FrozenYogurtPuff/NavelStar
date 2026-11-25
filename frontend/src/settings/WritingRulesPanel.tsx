@@ -240,7 +240,7 @@ export function WritingRulesPanel() {
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-[12px] leading-5 text-(color:--c-a09585)">{RULES_EXPLANATION}</p>
+      <p className="text-[12px] leading-5 text-(color:--c-978c82)">{RULES_EXPLANATION}</p>
 
       {rules.length === 0 && draft === null ? (
         <p className="text-[13px] leading-5 text-(color:--c-5c554e)">{RULES_EMPTY}</p>

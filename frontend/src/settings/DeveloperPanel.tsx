@@ -15,7 +15,7 @@ export function DeveloperPanel() {
           <input type="checkbox" role="switch" data-developer-mode="" checked={on} onChange={(event) => setDeveloperMode(event.target.checked)} />
           {DEVELOPER_MODE_LABEL}
         </label>
-        <p className="mt-1 text-[12px] leading-5 text-(color:--c-a09585)">{DEVELOPER_MODE_HINT}</p>
+        <p className="mt-1 text-[12px] leading-5 text-(color:--c-978c82)">{DEVELOPER_MODE_HINT}</p>
       </div>
     </div>
   );

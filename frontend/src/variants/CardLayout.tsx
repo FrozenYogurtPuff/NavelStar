@@ -59,9 +59,9 @@ export function MaterialCardLayout({
       </div>
       <div className="mt-8 rounded-xl bg-(color:--c-f6f0e4) p-4">
         {useWhenLabelFor === undefined ? (
-          <div className="text-[12px] text-(color:--c-a0958a)">何时参考</div>
+          <div className="text-[12px] text-(color:--c-8d8277)">何时参考</div>
         ) : (
-          <label htmlFor={useWhenLabelFor} className="text-[12px] text-(color:--c-a0958a)">
+          <label htmlFor={useWhenLabelFor} className="text-[12px] text-(color:--c-8d8277)">
             何时参考
           </label>
         )}
@@ -69,7 +69,7 @@ export function MaterialCardLayout({
       </div>
       <div className="mt-6">{body}</div>
       {footnote === undefined ? null : (
-        <div className="mt-3 text-[12px] text-(color:--c-a0958a)">{footnote}</div>
+        <div className="mt-3 text-[12px] text-(color:--c-978c82)">{footnote}</div>
       )}
     </>
   );

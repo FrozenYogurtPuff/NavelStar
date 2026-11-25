@@ -84,11 +84,11 @@ export function WriterSection() {
   return (
     <div data-writer-model-section="" className="border-t border-(color:--c-e1d8ce) pt-4">
       <div className="mb-1.5 text-[13px] font-medium text-(color:--c-3f3934)">{WRITER_TITLE}</div>
-      <p className="mb-3 text-[12px] leading-5 text-(color:--c-a09585)">{WRITER_PURPOSE}</p>
+      <p className="mb-3 text-[12px] leading-5 text-(color:--c-978c82)">{WRITER_PURPOSE}</p>
 
       {load !== null &&
         (load.models.length === 0 ? (
-          <p className="text-[13px] leading-5 text-(color:--c-a1968b)">{NO_MODELS_TO_CHOOSE}</p>
+          <p className="text-[13px] leading-5 text-(color:--c-978c82)">{NO_MODELS_TO_CHOOSE}</p>
         ) : (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">

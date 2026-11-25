@@ -48,7 +48,7 @@ export function ListSearch({
   return (
     <label
       data-list-search=""
-      className={`mx-[10px] mb-[10px] flex h-8 shrink-0 items-center gap-[7px] rounded-[9px] border border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) pl-[10px] pr-2 text-[12.5px] text-(color:--c-a1968b) focus-within:border-(color:--c-c59a62) ${className}`}
+      className={`mx-[10px] mb-[10px] flex h-8 shrink-0 items-center gap-[7px] rounded-[9px] border border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) pl-[10px] pr-2 text-[12.5px] text-(color:--c-978c82) focus-within:border-(color:--c-c59a62) ${className}`}
     >
       <Glyph name="search" className="text-[14px]" />
       <input {...input} className="min-w-0 flex-1 bg-transparent text-(color:--c-4d4540) outline-none placeholder:text-(color:--c-a1968b)" />
@@ -114,7 +114,7 @@ export function ListSection({
   return (
     <div data-list-section="" className={`mb-1 mt-3 flex h-[22px] items-center gap-1.5 pl-[18px] pr-3 text-[11.5px] text-(color:--c-81766d) ${className}`}>
       <b className="min-w-0 truncate font-semibold text-(color:--c-6b6058)">{title}</b>
-      {count !== undefined && <span className="shrink-0 text-(color:--c-a1968b)">{count}</span>}
+      {count !== undefined && <span className="shrink-0 text-(color:--c-8d8277)">{count}</span>}
       {add !== undefined && (
         <button
           type="button"
@@ -122,7 +122,7 @@ export function ListSection({
           title={add.label}
           disabled={add.disabled}
           onClick={add.onClick}
-          className="ml-auto grid h-5 w-5 shrink-0 place-items-center rounded-md text-[13px] text-(color:--c-a1968b) transition-colors hover:bg-(color:--c-fffdf9) hover:text-(color:--c-6b6058) disabled:cursor-not-allowed disabled:opacity-50"
+          className="ml-auto grid h-5 w-5 shrink-0 place-items-center rounded-md text-[13px] text-(color:--c-8d8277) transition-colors hover:bg-(color:--c-fffdf9) hover:text-(color:--c-6b6058) disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Glyph name="plus" />
         </button>
@@ -137,12 +137,12 @@ export const LIST_ROW = "relative mx-[10px] flex h-[30px] items-center gap-2 rou
 export const LIST_ROW_OFF = "border-transparent text-(color:--c-4d4540) hover:bg-(color:--c-fffdf9)/60";
 /** 选中：白底细边框，名字加粗（名字那一格自己加 `font-semibold`，或者用 `LIST_ROW_NAME_ON`）。 */
 export const LIST_ROW_ON = "border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) text-(color:--c-38332e) shadow-sm";
-/** 行首那一格（序号 / 圆点）：18 宽、右对齐、淡字。 */
-export const LIST_ROW_MARK = "inline-flex w-[18px] shrink-0 justify-end text-[11.5px] text-(color:--c-a1968b)";
+/** 行首那一格（序号 / 圆点）：18 宽、右对齐、淡字（8d8277：默认主题对比度单 CONTRAST，对列表栏底 3.3:1；~~a1968b~~ 只有 2.6）。行尾那一格、分组条数、分组「＋」、底下那句说明同。 */
+export const LIST_ROW_MARK = "inline-flex w-[18px] shrink-0 justify-end text-[11.5px] text-(color:--c-8d8277)";
 /** 名字那一格。 */
 export const LIST_ROW_NAME = "min-w-0 flex-1 truncate";
 /** 右边那一格（数字 / 「N 个节点」）。 */
-export const LIST_ROW_META = "shrink-0 whitespace-nowrap text-[11.5px] text-(color:--c-a1968b)";
+export const LIST_ROW_META = "shrink-0 whitespace-nowrap text-[11.5px] text-(color:--c-8d8277)";
 
 /** 行首的小圆点。`color` 是作者给的线色（数据色）：深色主题下只调明暗（`theme/dataColor.ts`），传进来的是原值。 */
 export function ListDot({ color }: { color: string }) {
@@ -164,5 +164,5 @@ export function ListKids({ children, className = "" }: { children: ReactNode; cl
 
 /** 列表底下的一句说明（原型 `.note`）。 */
 export function ListNote({ children }: { children: ReactNode }) {
-  return <p className="mx-4 my-2 text-[11.5px] leading-[17px] text-(color:--c-a1968b)">{children}</p>;
+  return <p className="mx-4 my-2 text-[11.5px] leading-[17px] text-(color:--c-8d8277)">{children}</p>;
 }

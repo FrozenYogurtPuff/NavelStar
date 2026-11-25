@@ -629,7 +629,7 @@ export function ModelPanel({
           )}
 
           {load.profiles.length === 0 && (
-            <p className="text-[13px] leading-5 text-(color:--c-a1968b)">{NO_PROFILES_YET}</p>
+            <p className="text-[13px] leading-5 text-(color:--c-978c82)">{NO_PROFILES_YET}</p>
           )}
 
           <ul aria-label="服务商档案" className="space-y-1">
@@ -1074,7 +1074,7 @@ export function ModelPanel({
       */}
       <div className="border-t border-(color:--c-e1d8ce) pt-4">
         <div className="mb-1.5 text-[13px] font-medium text-(color:--c-3f3934)">对话模型</div>
-        <p className="text-[12px] leading-5 text-(color:--c-a09585)">{CHAT_MODEL_PURPOSE}</p>
+        <p className="text-[12px] leading-5 text-(color:--c-978c82)">{CHAT_MODEL_PURPOSE}</p>
       </div>
       {/*
         正文模型（作者 10-26，调研第 2 步）：跟人走，主页上和书里一个样子（`WriterSection`）。挨着对话模型：写正文是对话那一轮里的一步，不选就是它写。

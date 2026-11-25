@@ -892,7 +892,7 @@ function Directory({
       >
         <div>
           {threads.length === 0 && answeringRows.length === 0 && (
-            <p className="pb-1 pt-3 text-[12px] leading-5 text-(color:--c-a0958a)">
+            <p className="pb-1 pt-3 text-[12px] leading-5 text-(color:--c-8d8277)">
               {/*
                 停用时只说前一半（CONTROL 2026-09-17）：下面没有输入框，「在下面写下想问的」指的是一片空白。怎么才用得了
                 由这一格顶上那张告示和「前往设置」说，这里不另编一个作者做不了的动作。

@@ -184,7 +184,7 @@ export function SettingsPage({ mainStyle }: { mainStyle?: CSSProperties }) {
                         onClick={() => pick(category.id)}
                         className={`${LIST_ROW} ${on ? LIST_ROW_ON : LIST_ROW_OFF} text-left`}
                       >
-                        <Glyph name={CATEGORY_GLYPH[category.id]} className="shrink-0 text-[13px] text-(color:--c-a1968b)" />
+                        <Glyph name={CATEGORY_GLYPH[category.id]} className="shrink-0 text-[13px] text-(color:--c-8d8277)" />
                         <span data-settings-name="" className={`${LIST_ROW_NAME} ${on ? "font-semibold" : ""}`}>
                           {category.label}
                         </span>
@@ -206,7 +206,7 @@ export function SettingsPage({ mainStyle }: { mainStyle?: CSSProperties }) {
         className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-(color:--c-fffdf9)"
       >
         <div className="mx-auto max-w-[760px] px-10 pb-12 pt-9">
-          <p data-settings-scope="" className="text-[12px] text-(color:--c-a1968b)">
+          <p data-settings-scope="" className="text-[12px] text-(color:--c-978c82)">
             {SCOPE_LINE[activeGroup]}
           </p>
           <h1 className="mt-1 font-serif text-[26px] font-semibold text-(color:--c-38332e)">{activeCategory.label}</h1>

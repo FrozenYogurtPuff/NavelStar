@@ -99,7 +99,7 @@ export function WorksRootPanel() {
   return (
     <div className="flex flex-col gap-4">
       {/* 说明在最上面，在作者动手之前。 */}
-      <p className="text-[12px] leading-5 text-(color:--c-a09585)">{WORKS_ROOT_EXPLANATION}</p>
+      <p className="text-[12px] leading-5 text-(color:--c-978c82)">{WORKS_ROOT_EXPLANATION}</p>
 
       {load.state === "failed" ? (
         <p role="status" className="text-[13px] leading-5 text-(color:--c-5c554e)">
@@ -123,7 +123,7 @@ export function WorksRootPanel() {
               aria-label={WORKS_ROOT_LABEL}
               className="w-full min-w-0 rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-2 text-[13px] text-(color:--c-3f3934) outline-none read-only:bg-(color:--c-f2ede5) read-only:text-(color:--c-8b8377) placeholder:text-(color:--c-b5aca2)"
             />
-            <p className="mt-1.5 text-[12px] leading-5 text-(color:--c-a09585)">{WORKS_ROOT_BLANK_NOTE}</p>
+            <p className="mt-1.5 text-[12px] leading-5 text-(color:--c-978c82)">{WORKS_ROOT_BLANK_NOTE}</p>
           </div>
 
           {locked ? (
@@ -140,7 +140,7 @@ export function WorksRootPanel() {
           </div>
 
           {root.exists ? null : (
-            <p className="text-[12px] leading-5 text-(color:--c-a09585)">{WORKS_ROOT_MISSING}</p>
+            <p className="text-[12px] leading-5 text-(color:--c-978c82)">{WORKS_ROOT_MISSING}</p>
           )}
         </>
       )}

@@ -857,7 +857,7 @@ function TimelineList({
                       className={`rounded-lg border border-dashed px-2 py-1.5 text-[12px] transition ${
                         isTarget && canAccept
                           ? "border-(color:--c-c69745) bg-(color:--c-fff4dc) text-(color:--c-8b5716)"
-                          : "border-(color:--c-e2d9cf) text-(color:--c-b7aca1)"
+                          : "border-(color:--c-e2d9cf) text-(color:--c-8d8277)"
                       }`}
                     >
                       {dragging ? "放到这里，收进这个文件夹" : "空文件夹"}
@@ -946,7 +946,7 @@ function TimelineList({
                   </span>
                 )}
                 {/* 指到这一行时隐掉（行尾「× 🔒」叠在这一截上，同章树那一行的字数、故事线左栏的「N 个节点」）：~~半截字露在 × 左边~~。 */}
-                <span title={countsOf(usage)} className="ml-auto min-w-0 shrink-[1000] truncate text-right text-[11.5px] text-(color:--c-a1968b) transition group-hover/time:opacity-0">
+                <span title={countsOf(usage)} className="ml-auto min-w-0 shrink-[1000] truncate text-right text-[11.5px] text-(color:--c-8d8277) transition group-hover/time:opacity-0">
                   {countsOf(usage)}
                 </span>
               </button>
@@ -1023,10 +1023,10 @@ function CardGroup({
     <div role="group" aria-label={title} className="mt-5">
       <div className="mb-2 flex items-center justify-between text-[13px]">
         <span className="font-medium text-(color:--c-4f4842)">{title}</span>
-        <span className="text-(color:--c-a79b8d)">{cards.length}</span>
+        <span className="text-(color:--c-978c82)">{cards.length}</span>
       </div>
       {cards.length === 0 && (
-        <p className="text-[13px] text-(color:--c-a0958a)">{empty}</p>
+        <p className="text-[13px] text-(color:--c-978c82)">{empty}</p>
       )}
       {cards.map((card) => (
         <button
@@ -1145,7 +1145,7 @@ function TimelineDetail({
     <section ref={detailRef} data-page-scroll={`plan-timeline:detail:${node.id}`} className="min-h-0 flex-1 overflow-y-auto bg-(color:--c-f3eee8) px-3 pt-4 pb-5 @min-[400px]:px-5 @min-[400px]:pt-5">
       <div className="rounded-2xl border border-(color:--c-ddd4ca) bg-(color:--c-fffdf9) p-4 shadow-sm @min-[400px]:p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <Kicker className="text-(color:--c-a0958a)">
+          <Kicker className="text-(color:--c-978c82)">
             {isFolder ? "文件夹 · 一段时间" : "时间点 · 时间轴上的一个点"}
           </Kicker>
           <div className="flex flex-wrap gap-1">
@@ -1247,10 +1247,10 @@ function TimelineDetail({
                 <span className="font-medium text-(color:--c-4f4842)">
                   此刻发生的计划节点
                 </span>
-                <span className="text-(color:--c-a79b8d)">{atThisTime.length}</span>
+                <span className="text-(color:--c-978c82)">{atThisTime.length}</span>
               </div>
               {atThisTime.length === 0 && (
-                <p className="text-[13px] text-(color:--c-a0958a)">没有计划节点标在这一刻。</p>
+                <p className="text-[13px] text-(color:--c-978c82)">没有计划节点标在这一刻。</p>
               )}
               {atThisTime.map((planNode) => (
                 <button

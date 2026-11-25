@@ -355,7 +355,7 @@ export function VolumesSurface({
    */
   const writingNow = (chapterId: string) =>
     chapterId === currentChapterId ? (
-      <span data-writing-now="" className="shrink-0 text-[11px] font-normal text-(color:--c-b3a89b)">
+      <span data-writing-now="" className="shrink-0 text-[11px] font-normal text-(color:--c-8d8277)">
         正在写
       </span>
     ) : null;
@@ -1009,7 +1009,7 @@ export function VolumesSurface({
                     {liveMarkLabel(mark, session.liveRecalled !== null)}
                   </span>
                 )}
-                <span className="shrink-0 text-(color:--c-a1968b)">{bucket.chapters.length} 章</span>
+                <span className="shrink-0 text-(color:--c-8d8277)">{bucket.chapters.length} 章</span>
               </div>
               <div className="flex flex-col gap-[2px]">
               {shown.map((chapter) => {
@@ -1150,7 +1150,7 @@ export function VolumesSurface({
               <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-(color:--c-4f4842)">
                 {bucket.title}
               </span>
-              <span className="shrink-0 text-[12px] text-(color:--c-aaa095)">
+              <span className="shrink-0 text-[12px] text-(color:--c-978c82)">
                 {bucket.chapters.length} 章
               </span>
             </button>
@@ -1248,7 +1248,7 @@ export function VolumesSurface({
                         让作者去猜它是「零」还是「没读到」。
                       */}
                       {count > 0 && (
-                        <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[12px] text-(color:--c-aaa095)">
+                        <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[12px] text-(color:--c-978c82)">
                           {count}
                         </span>
                       )}

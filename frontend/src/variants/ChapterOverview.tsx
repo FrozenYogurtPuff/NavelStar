@@ -55,7 +55,7 @@ export function ChapterOverview({ chapterId, text, onClose }: { chapterId: strin
       className="absolute inset-0 z-30 overflow-y-auto bg-(color:--c-fffdf9) outline-none"
     >
       <div className="mx-auto max-w-[860px] px-10 pb-16 pt-6">
-        <div className="flex items-center gap-2 text-[13px] text-(color:--c-a0958a)">
+        <div className="flex items-center gap-2 text-[13px] text-(color:--c-978c82)">
           {volume !== undefined && (
             <>
               <span>{volume}</span>

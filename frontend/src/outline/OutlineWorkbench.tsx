@@ -125,7 +125,9 @@ const TITLE_TONE = [
   "text-[14.5px] font-normal text-(color:--c-5b524a)",
   "text-[14px] font-normal text-(color:--c-6d635a)",
 ];
-const NUMBER_TONE = ["font-semibold text-(color:--c-a3907c)", "text-(color:--c-b0a091)", "text-(color:--c-bbad9f)", "text-(color:--c-c4b8ab)"];
+// 按层级那四档（默认主题对比度单 CONTRAST，11-25）：~~a3907c / b0a091 / bbad9f / c4b8ab 一档比一档淡~~——后三档对窗口底都不到 3:1，到 3:1 最浅也得 8d8277，
+// 三档并成一档；层级照旧看得出（序号本身写成「1.1」「1.1.1」）。第一档还是琥珀、加粗。
+const NUMBER_TONE = ["font-semibold text-(color:--c-a0866a)", "text-(color:--c-8d8277)", "text-(color:--c-8d8277)", "text-(color:--c-8d8277)"];
 const BULLET_SIZE = [8, 7, 6, 6];
 const toneAt = <T,>(list: readonly T[], depth: number): T => list[Math.min(depth, list.length - 1)];
 
@@ -754,7 +756,7 @@ const OutlineRowView = memo(function OutlineRowBody({ row, cascade = false }: { 
             <p
               onClick={() => ctx.openSummary(node.id)}
               title="点一下改摘要（Shift+回车）"
-              className={`mb-0.5 line-clamp-1 cursor-text text-[13px] leading-5 text-(color:--c-9b8f84) ${fade}`}
+              className={`mb-0.5 line-clamp-1 cursor-text text-[13px] leading-5 text-(color:--c-8d8277) ${fade}`}
             >
               {/* 改摘要（`plan.node.body`）：这一行摘要预览画那一整段的 diff，从改动那一行起，行数照旧一行（同原来节点树那一行）。 */}
               <LiveValuePreviewOf layers={ctx.layers} side={ctx.previewSide} subject={node.id} oneLine>
@@ -977,7 +979,7 @@ function Toolbar({
           </button>
         </div>
         <label className="ml-auto flex h-8 min-w-0 max-w-[260px] flex-1 basis-[140px] items-center gap-1.5 rounded-xl bg-(color:--c-f6f2ec) px-2.5 ring-1 ring-transparent transition focus-within:bg-white focus-within:ring-(color:--c-d2ad6b)">
-          <Glyph name="search" className="shrink-0 text-[14px] text-(color:--c-a0958a)" />
+          <Glyph name="search" className="shrink-0 text-[14px] text-(color:--c-8d8277)" />
           <input
             type="search"
             aria-label="搜索标题和摘要"
@@ -1000,7 +1002,7 @@ function Toolbar({
         </label>
       </div>
       {multiBar}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-2 pt-2 text-[12px] text-(color:--c-a0958a)">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-2 pt-2 text-[12px] text-(color:--c-8d8277)">
         <div role="group" aria-label="展开收起" className="flex flex-wrap items-center rounded-full bg-(color:--c-efe9e1) p-0.5">
           {(
             [
@@ -2349,7 +2351,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         >
           {lineTemplateWords(line.fields)}
         </button>
-        <span className="shrink-0 pt-1 text-[12px] tabular-nums text-(color:--c-aa9e93)">{countOf(line.id)} 个节点</span>
+        <span className="shrink-0 pt-1 text-[12px] tabular-nums text-(color:--c-8d8277)">{countOf(line.id)} 个节点</span>
         <span className="ml-auto flex shrink-0 items-center gap-1">
           <button
             type="button"
@@ -2359,7 +2361,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             ＋ 在末尾添节点
           </button>
           {/*
-            故事线设置（C2 B 步）：作用描述、节点模板。画着影子时也能打开看（框里整块只读）。**一直显示**，淡色（作者 10-21，同上那枚小签）；
+            故事线设置（C2 B 步）：作用描述、节点模板。画着影子时也能打开看（框里整块只读）。**一直显示**（作者 10-21，同上那枚小签）；~~淡色~~——CONTROL 11-25 核了 10-21 原话：作者问的是模板字段前端能不能改、找不到这颗齿轮，「淡色」是当时实现的人配的，不是作者定的；默认主题对比度单（CONTRAST）换成 `--c-8d8277`（对窗口底 3.4:1）；
             ~~同「＋ 在末尾添节点」「×」一起平时透明~~。
           */}
           <button
@@ -2367,7 +2369,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             aria-label={`设置故事线「${line.title}」`}
             title="作用描述、节点模板"
             onClick={() => setSettingsLineId(line.id)}
-            className="grid h-6 w-6 place-items-center rounded-md text-[13px] text-(color:--c-c9bfb3) transition hover:bg-white hover:text-(color:--c-6f6459)"
+            className="grid h-6 w-6 place-items-center rounded-md text-[13px] text-(color:--c-8d8277) transition hover:bg-white hover:text-(color:--c-6f6459)"
           >
             <Glyph name="settings" />
           </button>

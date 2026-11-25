@@ -69,7 +69,7 @@ export function RelationSection({
       <div className="mb-3 flex items-center justify-between">
         <div className="text-[14px] font-medium text-(color:--c-4f4842)">
           关系
-          <span className="ml-2 text-[13px] font-normal text-(color:--c-a0958a)">
+          <span className="ml-2 text-[13px] font-normal text-(color:--c-978c82)">
             {related.length}
           </span>
         </div>
@@ -108,7 +108,7 @@ export function RelationSection({
       )}
 
       {related.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-(color:--c-ded5cb) px-4 py-6 text-center text-[13px] text-(color:--c-b0a498)">
+        <p className="rounded-xl border border-dashed border-(color:--c-ded5cb) px-4 py-6 text-center text-[13px] text-(color:--c-978c82)">
           还没有关系连着这张卡。
         </p>
       ) : (

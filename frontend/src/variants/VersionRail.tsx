@@ -325,7 +325,7 @@ export function VersionRail({
                     {tick.now ? (
                       <span className="text-(color:--c-9a5a00)">此刻</span>
                     ) : tick.folded ? (
-                      <span className="text-(color:--c-b7aca1)">
+                      <span className="text-(color:--c-8d8277)">
                         {tick.folded.points}
                       </span>
                     ) : null}
@@ -359,7 +359,7 @@ export function VersionRail({
       </div>
 
       {/* 图例窄了整颗换行，不把「更新」拆成一字一行（世界观那一块被挤窄时，`paneFit.ts`）。 */}
-      <div className="flex items-center justify-between text-[12px] text-(color:--c-a0958a)">
+      <div className="flex items-center justify-between text-[12px] text-(color:--c-8d8277)">
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="flex items-center gap-1 whitespace-nowrap">
             <span className="inline-block h-2 w-2 rounded-full bg-(color:--c-b87819)" />

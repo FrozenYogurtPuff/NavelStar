@@ -1126,8 +1126,10 @@ describe("摘要那一行", () => {
     // 灰色、一行、超出省略、等宽数字；没差别那一行再淡一档。
     expect(summaryRowOf("multi")?.className).toMatch(/truncate/);
     expect(summaryRowOf("multi")?.className).toMatch(/tabular-nums/);
-    expect(summaryRowOf("same")?.className).toMatch(/text-\(color:--c-c4bab0\)/);
-    expect(summaryRowOf("multi")?.className).not.toMatch(/text-\(color:--c-c4bab0\)/);
+    // 默认主题对比度单（CONTRAST 11-25）：淡的那一档 8d8277（到 3:1 最浅的那一格），平时那一档跟着深一格到 81766d。
+    expect(summaryRowOf("same")?.className).toMatch(/text-\(color:--c-8d8277\)/);
+    expect(summaryRowOf("multi")?.className).toMatch(/text-\(color:--c-81766d\)/);
+    expect(summaryRowOf("multi")?.className).not.toMatch(/text-\(color:--c-8d8277\)/);
   });
 
   it("刚存下、当场插进来的那一行：摘要还没回来就先不画（不编一句「没有差别」），重读回来才画后端算的那一句", async () => {
