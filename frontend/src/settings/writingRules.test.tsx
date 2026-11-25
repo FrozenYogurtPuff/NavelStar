@@ -13,6 +13,7 @@ import {
 import { SettingsModal } from "./SettingsModal";
 import { renderSettingsPage } from "./settingsPageKit";
 import { WritingRulesPanel } from "./WritingRulesPanel";
+import { withoutBase } from "../test-fixtures/withoutBase";
 
 /**
  * 写作守则那一栏（C1，设计稿 `design-rules-aliases-steps.md` §3.1–§3.4、§6.1）。
@@ -117,7 +118,7 @@ describe("写作守则 · 增删改走的是写入队列", () => {
           sent.push({
             url,
             method,
-            body: body === undefined || body === null ? null : JSON.parse(String(body)),
+            body: body === undefined || body === null ? null : withoutBase(JSON.parse(String(body))),
           });
         }
         return json(200, { revision: 7 });

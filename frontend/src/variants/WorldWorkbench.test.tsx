@@ -4,6 +4,7 @@ import { SessionProvider } from "../session";
 import { work } from "../fixture";
 import { VariantA } from "./VariantA";
 import { railButton, railLabel } from "./railTestKit";
+import { withoutBase } from "../test-fixtures/withoutBase";
 
 /*
   每一条桩的 `window.confirm` 都在这里还原（EXP-BATCH2 单 5 带的测试卫生）：~~各条末尾手动 `confirm.mockRestore()`~~——断言先红了就走不到那一句，
@@ -617,7 +618,7 @@ describe("world page: 别名", () => {
           sent.push({
             url,
             method,
-            body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+            body: typeof init?.body === "string" ? withoutBase(JSON.parse(init.body)) : null,
           });
         }
         return new Response(JSON.stringify({ revision: 3 }), {

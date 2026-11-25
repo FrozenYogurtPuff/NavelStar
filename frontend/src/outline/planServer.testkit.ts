@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import { droppedNodeValues, mergeNodeValues, normalizeValue, valueProblem } from "../fieldTemplates";
 import { insertNodeAt, planSiblings, relocatePlanNode, removeNodeSubtree, withSiblingOrder } from "../model";
 import type { FieldDef, FieldValue, PlanNode, StoryLine, Work } from "../types";
+import { withoutBase } from "../test-fixtures/withoutBase";
 
 /**
  * 大纲测试用的假后端：照后端的规矩在内存里管一份计划节点（`backend/plan.py`、`backend/tombstone.py`），会话发出去的每一笔写入都落到
@@ -256,7 +257,7 @@ export function stubPlanServer(work: Work) {
     const url = new URL(String(input instanceof Request ? input.url : input), "http://localhost");
     const method = (init?.method ?? "GET").toUpperCase();
     const path = url.pathname.replace(/^\/api/, "");
-    const body = init?.body === undefined || init.body === null ? undefined : JSON.parse(String(init.body));
+    const body = init?.body === undefined || init.body === null ? undefined : withoutBase(JSON.parse(String(init.body)));
     const sent: Sent = { method, path, body };
     if (method !== "GET") log.push(sent);
     return handle(sent, url.searchParams);

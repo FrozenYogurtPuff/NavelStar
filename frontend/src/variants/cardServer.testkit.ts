@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import { carriedFieldValues, droppedFieldValues, fold, isEmptyValue, normalizeValue, valueProblem } from "../fieldTemplates";
 import type { CardCategory, Concept, FieldDef, FieldValue, Relation, Work } from "../types";
+import { withoutBase } from "../test-fixtures/withoutBase";
 
 /**
  * 设定卡分类那一单（作者 10-06，`spec-card-categories.md`）的假后端：照 spec 的规矩在内存里管设定卡、关系卡和分类清单，会话发出去的
@@ -414,7 +415,7 @@ export function stubCardServer(work: Work) {
     const url = new URL(String(input instanceof Request ? input.url : input), "http://localhost");
     const method = (init?.method ?? "GET").toUpperCase();
     const path = url.pathname.replace(/^\/api/, "");
-    const body = init?.body === undefined || init.body === null ? undefined : JSON.parse(String(init.body));
+    const body = init?.body === undefined || init.body === null ? undefined : withoutBase(JSON.parse(String(init.body)));
     const sent: Sent = { method, path, body };
     if (method !== "GET") log.push(sent);
     return handle(sent, url.searchParams);

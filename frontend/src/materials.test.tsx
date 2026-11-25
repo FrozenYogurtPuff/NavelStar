@@ -8,6 +8,7 @@ import type { LiveTarget } from "./liveTarget";
 import type { Work } from "./types";
 import { VariantA } from "./variants/VariantA";
 import { railButton, railLabel } from "./variants/railTestKit";
+import { withoutBase } from "./test-fixtures/withoutBase";
 
 /**
  * 资料 is the first slice that actually reaches disk (parent design 3.4 stage
@@ -38,7 +39,7 @@ function stubService(respond: (call: Call) => Response = () => accepted()): Call
         method: init?.method ?? "GET",
         body:
           typeof init?.body === "string"
-            ? (JSON.parse(init.body) as Record<string, unknown>)
+            ? (withoutBase(JSON.parse(init.body)) as Record<string, unknown>)
             : null,
       };
       calls.push(call);

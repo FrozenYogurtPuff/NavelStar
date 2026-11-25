@@ -139,6 +139,9 @@ key 就在那个文件里**，那个文件在这台机器上是真的存在的�
    拖晚：只截那一趟（`GET /change-sets/{id}/items`），写的那一趟（PATCH / 恢复原稿）不碰；`route.fetch()` 当场问
    后端，回包一个字不改，晚一点再 `fulfill`；放行之后当场撤掉（`unrouteAll`），之后的请求一趟都不截。`world.pauseBackend()` 做不到：要在 PATCH 回来以后、那一趟重读被回答
    之前（几十毫秒）把后端停住，是在和后端赛跑，停早了 PATCH 也回不来，停晚了重读已经回来了。
+   **BASECHECK 那几条**（CONTROL 11-25，单子 order-base-check 第 4 步明写「拦住那一笔保存」）：`base-check.spec.ts` 的 `holdNextPut` 只压住 A 那一页发出的
+   **下一笔** `PUT`（章纲 / 正文那一格），等 B 在另一个浏览器环境里把同一格存上，再 `route.continue()` 原样放给后端——地址、请求体一个字不改，回包也是后端
+   自己回的（409 `base_changed`）；放行以后当场 `unrouteAll`。`pauseBackend()` 做不到：B 和 A 用的是同一个后端，停住它 B 也存不上。
 2. **skip 是最贵的绿。** 浏览器没装、端口占了、python 不对、后端没起来——一律
    fail。没有 `test.skip`、没有 `test.fixme`、没有吞掉异常的 try/catch。
    `playwright.config.ts` 里 `retries: 0`：红了就是红了，不许重跑洗白。
@@ -212,6 +215,7 @@ vite」的问题——uvicorn 的 keep-alive 缺省也是空闲 5 秒，直连�
 
 | 文件 | 管的是 |
 |---|---|
+| `base-check.spec.ts` | BASECHECK（保存时检查内容有没有过时，合同 `contracts/base-check.json`）：**两个浏览器环境**开同一本样书（同一个浏览器里后开的那一页只能看，D-2），A 在章纲 / 正文里打字、那一笔压在路上（`holdNextPut`，见「四件不许做的事」第 1 条），B 改同一格存上；放行 A → 409 `base_changed`，A 上横条和原地那一行说那一句、A 的字还在、书里是 B 的；没选之前 A 接着打字也不存；〔保留我的修改〕→ 书里是 A 的；〔改用最新内容〕→ A 的屏幕换成 B 的、不再发。另一条防误报：整本还原以后在被还原的那一章、章纲里接着打字，照常存上、一次都不撞。截图 `.tmp/base-check/`。**全套另有一道防误报守卫**（`lib/world.ts` 的 `expectBaseChanged`）：没声明要撞的用例只要后端回过一次 `base_changed`，收尾时就红，记录抄在 `test-results/base-changed-guard.log` |
 | `write-chain.spec.ts` | 丙 #9 / 父级 AC-P2：空包 → 起名 → 建线 → 建章 → 打字，四样都进库 |
 | `restore.spec.ts` | 丙 #7 前一半：存一份 → 再改 → 还原 → 屏幕和库里都停在还原出来的那一段（还原那一刻压在防抖里的字不会到点自己发出去） |
 | `restore-confirmed-state.spec.ts` | 丙 #7 后一半：**还原之后，写入链手上那份已确认状态有没有跟着换世界**。两条各起一套世界，各自把后端真的停掉一次 |

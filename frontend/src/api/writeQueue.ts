@@ -122,6 +122,8 @@ export type WriteQueueHandlers = {
    * 不接的话这几格的已确认值一直是写之前那一份，作者下一笔保存就弹「内容已过时」。不给 = 不管（同改之前）。
    */
   onMaybeWritten?: (failure: WriteFailure) => void;
+  /** 扣着等作者选的那几格变了（多了一格、作者在那一格又打了字、选完了一格，BASECHECK）。给横条和原地那一行画。 */
+  onConflicts?: (conflicts: Conflict[]) => void;
 };
 
 /** 回不回滚都说「没存上」、可后端多半已经写了的那几种失败（见 `WriteQueueHandlers.onMaybeWritten`）。 */
@@ -173,6 +175,48 @@ export function typedTextOf(merged: unknown): string {
     .join("\n\n");
 }
 
+/**
+ * 后端说「这一格在你编辑期间已被其他地方修改」的 error 名（BASECHECK，合同 `contracts/base-check.json`）：这一笔带的底稿（`base`）和库里存着的对不上，
+ * 一个字没写；回包 `current` 是那几格库里现在的值。
+ */
+export const BASE_CHANGED = "base_changed";
+
+/** 一笔保存的底稿 / 库里现在那几格：键是请求体里那几格的名字，值同请求体里那一格的形状（合同 `endpoints[*].base`）。 */
+export type BaseCells = Record<string, unknown>;
+
+/**
+ * 一笔整格保存要不要带底稿、撞上了怎么办（BASECHECK）。给了就带：发出去那一刻按 `base` 从已确认值里取这一格改之前那一份，放进请求体的 `base`；
+ * 后端回 409 `base_changed` 时链**不重发、不回滚**：那一格的已确认值换成回包里库里现在那一份（`adopt`），作者打的字留在屏幕上，扣在链手里等作者选
+ * （`WriteQueue.conflicts`）——〔保留我的修改〕拿新的底稿再存一次，〔改用最新内容〕丢掉没存的、屏幕上换成库里那一份（`show`）。没选之前这一格接着打字
+ * 也不发。
+ */
+export type BaseCheck<T, M> = {
+  /** 这一格叫什么（原地那一行认它：`chapterText:c3`、`chapterOutline:c3`、`cardText:concept:k1:`……）。同一格两笔（打字那一笔、`:once` 那一笔）同一个。 */
+  cell: string;
+  /** 横条上怎么说这一格（「「第三章」的章纲」）。 */
+  label: string;
+  /** 这一笔的底稿：已确认值里这几格（请求体 `base` 的形状）。 */
+  base: (confirmed: T, merged: M) => BaseCells;
+  /** 回包 `current`（库里现在那几格）落进已确认值。纯函数。 */
+  adopt: (confirmed: T, current: BaseCells) => T;
+  /** 〔改用最新内容〕：屏幕上这一格换成库里那一份（已确认值这时已经是它了）。 */
+  show: (current: BaseCells) => void;
+  /**
+   * 这一笔存上了（只在后端点头之后调）。给「已确认值不在槽里」的那几格用（设定卡分类的名字 / 模板 / 说明，`session.tsx` 的 `confirmedCategoriesRef`）：
+   * 槽的 `confirm` 是纯函数、回滚时也会拿来套，不能在里面推进槽外的东西。
+   */
+  saved?: (merged: M) => void;
+};
+
+/** 扣在链手里、等作者选的那一格（`WriteQueue.conflicts`）。`key` 拿去调 `keepMine` / `takeLatest`；`mine` 是作者打的那一份字（`typedTextOf`）。 */
+export type Conflict = {
+  key: string;
+  cell: string;
+  label: string;
+  mine: string;
+  current: BaseCells;
+};
+
 /** 一片的登记：它当下长什么样、怎么放回去、载入时是什么。 */
 export type SlotSpec<T> = {
   /**
@@ -204,7 +248,10 @@ export type SlotSpec<T> = {
 };
 
 export type SlotWriteJob<T> = {
-  send: () => Promise<WriteResult>;
+  /** `base`：给了 `baseCheck` 才有，发出去那一刻照已确认值取的这一笔的底稿，原样放进请求体。 */
+  send: (base?: BaseCells) => Promise<WriteResult>;
+  /** 带底稿（BASECHECK，见 `BaseCheck`）。不给 = 不带。 */
+  baseCheck?: BaseCheck<T, undefined>;
   /** 只有服务端点头后才跑。**纯函数，不许在里面 setState。** */
   confirm: (held: T) => T;
   describe: WriteDescription;
@@ -223,7 +270,10 @@ export type SlotPatchJob<T, M> = {
   /** 同 key 的编辑互相合并。 */
   key: string;
   merge: (previous: M | undefined) => M;
-  send: (merged: M) => Promise<WriteResult>;
+  /** `base`：同 `SlotWriteJob.send`。 */
+  send: (merged: M, base?: BaseCells) => Promise<WriteResult>;
+  /** 带底稿（BASECHECK，见 `BaseCheck`）。不给 = 不带。 */
+  baseCheck?: BaseCheck<T, M>;
   confirm: (held: T, merged: M) => T;
   describe: WriteDescription;
   failureMode?: FailureMode;
@@ -245,6 +295,12 @@ export type Slot<T> = {
    * 拼进去就等于替那几个字打了「已经进包」的包票，下一次回滚照着它放，那几个字就不会重发。
    */
   amend: (change: (confirmed: T) => T) => void;
+  /**
+   * 后端写了书、读回来的那一份换上来（`session.tsx` 的 `landRemote`，BASECHECK）：同 `commit`，交回换之前那一份；另外替还没发出去的那几笔**钉住底稿**——
+   * 这一格换上来的和原来的不一样、作者手上又有一笔排着没发，那一笔就还带原来那一份当底稿，到后端撞上 409，交给作者选。不钉的话，它带着后端刚写的
+   * 那一份当底稿发出去，正好照收，把后端刚写的盖掉（采纳设计 4.2 第 4 步那一种）。
+   */
+  rebase: (next: T) => T;
 };
 
 /**
@@ -346,6 +402,17 @@ export type WriteQueue = {
    * | 收起失败的痕迹 | 横条还挂着一句讲旧包的话，顶栏那颗点还红着——而新包刚从磁盘读出来，一个字都没未保存 |
    */
   resetConfirmed: () => void;
+  /**
+   * 一整批换已确认值之前叫它（`session.tsx` 的 `landRemote`，BASECHECK）：先把每一笔还没发出去的底稿记一遍，交回的那个函数在这一批换完以后叫——
+   * 底稿变了的那几笔钉住换之前那一份（同 `Slot.rebase`，只是跨槽：章纲的底稿要看纲目那一层，没有再看章那一行，两槽先后换，单看一槽看不出变没变）。
+   */
+  snapshotBases: () => () => void;
+  /** 撞上 409 `base_changed`、扣在链手里等作者选的那几格（BASECHECK）。 */
+  conflicts: () => Conflict[];
+  /** 〔保留我的修改〕：拿库里现在那一份当新的底稿，把作者那一份再存一次（又撞上就再扣一次）。 */
+  keepMine: (key: string) => void;
+  /** 〔改用最新内容〕：丢掉作者没存的那一份，屏幕上那一格换成库里那一份。 */
+  takeLatest: (key: string) => void;
 };
 
 /** 打字停多久才发：数和来历在 `writeDelay.ts`（挪过去是为了 e2e 也读得到，见那里），这里原样转出去，别处照旧从这里取。 */
@@ -569,11 +636,50 @@ type Pending = {
    * 再也不重试，顶栏还可能说「已保存」。
    */
   remerge: (previous: unknown) => unknown;
-  send: (merged: unknown) => Promise<WriteResult>;
+  send: (merged: unknown, base?: BaseCells) => Promise<WriteResult>;
   confirm: (held: unknown, merged: unknown) => unknown;
   describe: WriteDescription;
   mode: FailureMode;
+  /** 带底稿（BASECHECK）。 */
+  baseCheck?: BaseCheck<unknown, unknown>;
+  /**
+   * 钉住的底稿（`Slot.rebase`）：后端写了书、那一格换了，这一笔还没发出去——它是从换之前那一份改来的，就带换之前那一份去，撞上 409 交给作者选。
+   * 不钉 = 发出去那一刻照已确认值现取。
+   */
+  pinned?: BaseCells;
 };
+
+/** 扣在链手里等作者选的那一格（`Conflict` 是给外面看的那一份）。 */
+type HeldConflict = {
+  key: string;
+  slot: SlotState<unknown>;
+  check: BaseCheck<unknown, unknown>;
+  current: BaseCells;
+  /** 作者那一份（补丁那一种是合并器里那一项；立即写那一种是 `undefined`）。 */
+  merged: unknown;
+  /** 屏幕上留着作者那一份：别人的回滚放回已确认值以后，这一格照它再套一遍（同合并器里排着的）。 */
+  confirm: (held: unknown, merged: unknown) => unknown;
+  /** 作者在这一格接着改了一笔：补丁那一种拿它的合并器再并一次，立即写那一种整个换成新的那一笔。 */
+  absorb: (merged: unknown, latest: Pending | null) => void;
+  /** 〔保留我的修改〕：再存一次（底稿发出去那一刻照已确认值现取——这时已经是库里那一份了）。 */
+  resend: () => void;
+};
+
+/** 两份底稿一样不一样：按 JSON 比，键的先后不算（同后端 `base_check.same`）。 */
+function sameCells(left: unknown, right: unknown): boolean {
+  const canonical = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(canonical);
+    if (value !== null && typeof value === "object") {
+      return Object.fromEntries(
+        Object.keys(value as Record<string, unknown>)
+          .sort()
+          .map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
+      );
+    }
+    return value;
+  };
+  return JSON.stringify(canonical(left)) === JSON.stringify(canonical(right));
+}
 
 export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
   // 处理器每次渲染都是新的闭包；链是跨渲染活着的，所以读 ref 而不是捕获。
@@ -659,10 +765,26 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
    * 另一格一笔结构写入失败，就把这一格刚打、恰好排在后面的字也抹了（EXP-BATCH2 单 4 · M2）。回滚时把它们捞回合并器（`rescueQueued`）。
    */
   const queuedKeeps = new Map<symbol, { key: string; item: Pending }>();
+  /** 推出去了、排在链上还没轮到发的每一笔（不分 keep 不 keep，连立即写的那几笔）：`Slot.rebase` 要替它们钉底稿（BASECHECK）。 */
+  const queuedAll = new Map<symbol, Pending>();
+  /** 撞上 409 `base_changed`、扣着等作者选的那几格，按 key（BASECHECK）。 */
+  const conflicts = new Map<string, HeldConflict>();
+  const conflictList = (): Conflict[] =>
+    [...conflicts.values()].map((one) => ({
+      key: one.key,
+      cell: one.check.cell,
+      label: one.check.label,
+      mine: typedTextOf(one.merged),
+      current: one.current,
+    }));
+  const tellConflicts = () => handlersRef.current.onConflicts?.(conflictList());
   const putBack = (key: string, item: Pending) => {
     const newer = pending.get(key);
     if (newer === undefined) pending.set(key, item);
-    else newer.merged = newer.remerge(item.merged);
+    else {
+      newer.merged = newer.remerge(item.merged);
+      newer.pinned ??= item.pinned;
+    }
   };
   /** 捞回来了几笔。捞回来的这几笔没失败过，照打字那样防抖后发（`rollBack` 末尾）。 */
   const rescueQueued = (): number => {
@@ -700,6 +822,10 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
       let target = slot.confirmed;
       for (const item of pending.values()) {
         if (item.slot === slot) target = item.confirm(target, item.merged);
+      }
+      // 扣着等作者选的那几格（BASECHECK）：作者那一份还在屏幕上，别人的回滚不许把它抹掉。
+      for (const held of conflicts.values()) {
+        if (held.slot === slot) target = held.confirm(target, held.merged);
       }
       slot.spec.restore(target);
     }
@@ -832,9 +958,85 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     handlersRef.current.onRevision(revision);
     // 别人还挂着 keep 失败时不要收横条：那句话说的是另一片的事，还没解决。
     if (!slots.some((item) => item.keepFailed)) {
-      failed = false;
+      // 还有扣着等作者选的那几格（BASECHECK）：顶栏那颗点照旧停在没存上。
+      failed = conflicts.size > 0;
       handlersRef.current.onFailure(null, false);
     }
+  };
+
+  /**
+   * 撞上 409 `base_changed`（BASECHECK）：那一格的已确认值换成库里现在那一份，作者那一份扣下——不重发、不回滚、不挂通用的失败横条（横条上那一行由
+   * `onConflicts` 画），顶栏那颗点停在没存上。
+   */
+  const holdConflict = (held: HeldConflict) => {
+    held.slot.confirmed = held.check.adopt(held.slot.confirmed, held.current);
+    const already = conflicts.get(held.key);
+    if (already !== undefined) {
+      already.current = held.current;
+      already.absorb(held.merged, null);
+    } else conflicts.set(held.key, held);
+    failed = true;
+    status("error");
+    tellConflicts();
+  };
+
+  /** 选完一格以后顶栏那颗点：没别的没存上的就回到「已保存」。 */
+  const afterChoice = () => {
+    if (conflicts.size === 0 && !slots.some((slot) => slot.keepFailed)) {
+      failed = false;
+      if (outstanding === 0 && pending.size === 0) status("saved");
+    }
+    tellConflicts();
+  };
+
+  /** 合并器那一种撞上了：作者那一份（合并器里那一项）扣下，`resend` 放回合并器、马上发。 */
+  const patchConflict = (key: string, item: Pending, merged: unknown, current: BaseCells): HeldConflict | null => {
+    const check = item.baseCheck;
+    if (check === undefined) return null;
+    let latest = item;
+    const held: HeldConflict = {
+      key,
+      slot: item.slot,
+      check,
+      current,
+      merged,
+      confirm: item.confirm,
+      // `more` 是调用方并好的那一份（`newer.remerge(held.merged)`：新的那一笔套在扣着的那一份上）。
+      absorb: (more, newer) => {
+        held.merged = more;
+        if (newer === null) return;
+        latest = newer;
+        held.confirm = newer.confirm;
+        held.check = newer.baseCheck ?? held.check;
+      },
+      resend: () => {
+        putBack(key, { ...latest, merged: held.merged, pinned: undefined });
+        flushPending();
+      },
+    };
+    return held;
+  };
+
+  /** 立即写那一种撞上了：作者那一笔扣下，`resend` 原样再交一次（底稿那时照已确认值现取）。 */
+  const writeConflict = (
+    key: string,
+    slot: SlotState<unknown>,
+    check: BaseCheck<unknown, unknown>,
+    current: BaseCells,
+    confirm: (held: unknown) => unknown,
+    resend: () => void,
+  ): HeldConflict => {
+    const held: HeldConflict = {
+      key,
+      slot,
+      check,
+      current,
+      merged: undefined,
+      confirm: (target) => confirm(target),
+      absorb: () => {},
+      resend,
+    };
+    return held;
   };
 
   /**
@@ -884,7 +1086,8 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     describe: WriteDescription,
     mode: FailureMode,
     slot: SlotState<unknown> | null,
-    run: () => Promise<WriteResult>,
+    /** 交回 `null`：轮到它时那一格正扣着等作者选（BASECHECK），这一笔并进去了、不发、不算成也不算败。 */
+    run: () => Promise<WriteResult | null>,
     confirm: () => void,
     keepPending?: () => void,
     settled?: () => void,
@@ -894,6 +1097,8 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
      * 写在的那个时间点）。只有合并器那一路给。
      */
     gone?: (missing: "item" | "moment") => GoneWrite,
+    /** 回 409 `base_changed`（BASECHECK）：这一笔扣下等作者选（`holdConflict`），不走通用的失败那一套。只有带底稿的那几笔给。 */
+    conflictOf?: (failure: WriteFailure) => void,
   ) => {
     const at = epoch;
     outstanding += 1;
@@ -915,6 +1120,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
           return;
         }
         const result = await run();
+        if (result === null) return;
         if (at !== epoch) return;
         // **只有这一处**决定 confirm 跑不跑。守卫写成两份的话，删掉其中一份
         // 测试照样绿——那种测试看起来在守、实际什么都没守住。
@@ -923,6 +1129,12 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
           if (answered?.(result.failure) === true) {
             failures += 1;
             rollBack();
+            return;
+          }
+          // 这一格在作者编辑期间被别处改过了（BASECHECK）：扣下等作者选，不重发、不回滚。
+          if (result.failure.kind === BASE_CHANGED && conflictOf !== undefined) {
+            failures += 1;
+            conflictOf(result.failure);
             return;
           }
           // 打字那一笔指着的东西不在书里了（EXP-BATCH7 单 25 · R5），或者它写在的那个时间点不在了（EXP-BATCH8 单 26 · R6）：扔掉，不等重发。
@@ -968,16 +1180,29 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
       const merged = item.merged;
       const token = Symbol(key);
       if (item.mode === "keep") queuedKeeps.set(token, { key, item });
+      queuedAll.set(token, item);
       submit(
         item.describe,
         item.mode,
         item.slot,
-        () => {
+        async () => {
           queuedKeeps.delete(token);
-          return item.send(merged);
+          queuedAll.delete(token);
+          const waiting = conflicts.get(key);
+          if (waiting !== undefined) {
+            // 这一格正扣着等作者选：这一笔是作者接着改的，并进去，不发（BASECHECK）。
+            waiting.absorb(item.remerge(waiting.merged), item);
+            tellConflicts();
+            return null;
+          }
+          // 底稿：钉住的那一份（接书时这一格换过，`Slot.rebase`），不然发出去这一刻照已确认值现取。
+          const base =
+            item.baseCheck === undefined ? undefined : (item.pinned ?? item.baseCheck.base(item.slot.confirmed, merged));
+          return item.send(merged, base);
         },
         () => {
           item.slot.confirmed = item.confirm(item.slot.confirmed, merged);
+          item.baseCheck?.saved?.(merged);
         },
         () => {
           // keep 失败：这一项回到合并器里等重发。**作者在这期间又敲过就不覆盖**
@@ -997,6 +1222,15 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
               ...(missing === "moment" ? { moment: item.describe.moment ?? { name: "", cell: "字" } } : {}),
             })
           : undefined,
+        item.baseCheck === undefined
+          ? undefined
+          : (failure) => {
+              // 作者在路上接着改的那一笔（合并器里同一个 key 的）一起扣下：它发出去时底稿已经是库里那一份了，正好照收，把别处的改动盖掉。
+              const newer = pending.get(key);
+              if (newer !== undefined) pending.delete(key);
+              const held = patchConflict(key, newer ?? item, newer === undefined ? merged : newer.remerge(merged), failure.current ?? {});
+              if (held !== null) holdConflict(held);
+            },
       );
     }
   };
@@ -1026,32 +1260,102 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
           'write() 不接受 failureMode "keep"：没有合并器就没有可重发的东西，请改用 patch()。',
         );
       }
+      const check = job.baseCheck as BaseCheck<unknown, unknown> | undefined;
+      const key = check === undefined ? null : `${slots.indexOf(state as SlotState<unknown>)} cell:${check.cell}`;
+      if (key !== null && check !== undefined) {
+        const waiting = conflicts.get(key);
+        if (waiting !== undefined) {
+          // 这一格正扣着等作者选（BASECHECK）：作者又改了一次，扣着的那一笔换成这一笔，不发。
+          waiting.confirm = (target) => job.confirm(target as T);
+          waiting.resend = () => slotWrite(job);
+          tellConflicts();
+          return;
+        }
+      }
+      // 排在链上还没轮到它的那一会儿，接书换了这一格就替它钉底稿（`rebase`）。
+      const record: Pending | null =
+        check === undefined
+          ? null
+          : {
+              slot: state as SlotState<unknown>,
+              merged: undefined,
+              remerge: () => undefined,
+              send: async () => ({ ok: true, revision: 0 }),
+              confirm: (held) => job.confirm(held as T),
+              describe: job.describe,
+              mode,
+              baseCheck: check,
+            };
+      const token = Symbol("write");
+      if (record !== null) queuedAll.set(token, record);
       submit(
         job.describe,
         mode,
         state as SlotState<unknown>,
-        job.send,
+        async () => {
+          queuedAll.delete(token);
+          if (record === null || check === undefined || key === null) return job.send();
+          const waiting = conflicts.get(key);
+          if (waiting !== undefined) {
+            waiting.confirm = (target) => job.confirm(target as T);
+            waiting.resend = () => slotWrite(job);
+            tellConflicts();
+            return null;
+          }
+          return job.send(record.pinned ?? check.base(state.confirmed, undefined));
+        },
         () => {
           state.confirmed = job.confirm(state.confirmed);
+          check?.saved?.(undefined);
         },
         undefined,
         job.settled,
         job.answered,
+        undefined,
+        check === undefined || key === null
+          ? undefined
+          : (failure) =>
+              holdConflict(
+                writeConflict(
+                  key,
+                  state as SlotState<unknown>,
+                  check,
+                  failure.current ?? {},
+                  (held) => job.confirm(held as T),
+                  () => slotWrite(job),
+                ),
+              ),
       );
     };
 
     const slotPatch =<M,>(job: SlotPatchJob<T, M>) => {
       const key = `${slots.indexOf(state as SlotState<unknown>)} ${job.key}`;
-      const previous = pending.get(key)?.merged as M | undefined;
-      pending.set(key, {
+      const item: Pending = {
         slot: state as SlotState<unknown>,
-        merged: job.merge(previous),
+        merged: undefined,
         remerge: (older) => job.merge(older as M),
-        send: (merged) => job.send(merged as M),
+        // 没有底稿就不多传那一个参数（老写法的桩照「只收合并值」那样认）。
+        send: (merged, base) => (base === undefined ? job.send(merged as M) : job.send(merged as M, base)),
         confirm: (held, merged) => job.confirm(held as T, merged as M),
         describe: job.describe,
         mode: job.failureMode ?? "rollback",
-      });
+        baseCheck: job.baseCheck as BaseCheck<unknown, unknown> | undefined,
+      };
+      const waiting = conflicts.get(key);
+      if (waiting !== undefined) {
+        /*
+          这一格正扣着等作者选（BASECHECK）：作者接着打的字并进扣着的那一份，**不发**——没选之前这一格不再自动存。屏幕上调用方已经先改了；顶栏那颗点
+          照旧停在没存上。
+        */
+        waiting.absorb(job.merge(waiting.merged as M), item);
+        tellConflicts();
+        return;
+      }
+      const previous = pending.get(key);
+      item.merged = job.merge(previous?.merged as M | undefined);
+      // 钉住的底稿跟着这一项走（作者接着打字，这一笔还是从换之前那一份改来的）。
+      item.pinned = previous?.pinned;
+      pending.set(key, item);
       /**
        * **进了合并器就算「保存中」，不必等它真的发出去**（design.md 4.1：saving
        * 是「链上有未完成的写入，**或防抖里有待发的补丁**」）。
@@ -1074,6 +1378,16 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
       amend: (change: (confirmed: T) => T) => {
         state.confirmed = change(state.confirmed);
       },
+      rebase: (next: T) => {
+        const before = state.confirmed;
+        for (const item of [...pending.values(), ...queuedAll.values()]) {
+          if (item.slot !== (state as SlotState<unknown>) || item.baseCheck === undefined || item.pinned !== undefined) continue;
+          const was = item.baseCheck.base(before, item.merged);
+          if (!sameCells(was, item.baseCheck.base(next, item.merged))) item.pinned = was;
+        }
+        state.confirmed = next;
+        return before;
+      },
     };
   };
 
@@ -1085,7 +1399,8 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
    * 作者等的这一下之后又做的事，不在这次要问的范围里。
    */
   const settle = (): Promise<boolean> | null => {
-    const keeping = () => slots.some((slot) => slot.keepFailed);
+    // 扣着等作者选的那几格（BASECHECK）同 keep 失败：屏幕上有、包里没有。
+    const keeping = () => slots.some((slot) => slot.keepFailed) || conflicts.size > 0;
     if (pending.size === 0 && outstanding === 0 && !keeping()) return null;
     const before = failures;
     const resetsBefore = resets;
@@ -1101,8 +1416,37 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     },
     flush: flushPending,
     settle,
-    unsaved: () => pending.size > 0 || outstanding > 0 || slots.some((slot) => slot.keepFailed),
+    unsaved: () => pending.size > 0 || outstanding > 0 || slots.some((slot) => slot.keepFailed) || conflicts.size > 0,
     retry: flushPending,
+    snapshotBases: () => {
+      const before = new Map<Pending, BaseCells>();
+      for (const item of [...pending.values(), ...queuedAll.values()]) {
+        if (item.baseCheck === undefined || item.pinned !== undefined) continue;
+        before.set(item, item.baseCheck.base(item.slot.confirmed, item.merged));
+      }
+      return () => {
+        for (const [item, was] of before) {
+          if (item.baseCheck === undefined || item.pinned !== undefined) continue;
+          if (!sameCells(was, item.baseCheck.base(item.slot.confirmed, item.merged))) item.pinned = was;
+        }
+      };
+    },
+    conflicts: conflictList,
+    keepMine: (key) => {
+      const held = conflicts.get(key);
+      if (held === undefined) return;
+      conflicts.delete(key);
+      // 先重发再收尾：重发那一笔一上链顶栏就是「保存中」，不先闪一下「已保存」。
+      held.resend();
+      afterChoice();
+    },
+    takeLatest: (key) => {
+      const held = conflicts.get(key);
+      if (held === undefined) return;
+      conflicts.delete(key);
+      held.check.show(held.current);
+      afterChoice();
+    },
     /**
      * 四件一起做，一个请求都不发。每一件为什么缺不得，见 `WriteQueue.resetConfirmed`。
      *
@@ -1118,6 +1462,11 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
       // 还原前的字覆盖作者刚还原出来的包。
       pending.clear();
       queuedKeeps.clear();
+      queuedAll.clear();
+      // 扣着等作者选的那几格也属于旧世界（BASECHECK）：新包是刚读回来的，屏幕上那一份跟着换了。
+      const hadConflicts = conflicts.size > 0;
+      conflicts.clear();
+      if (hadConflicts) tellConflicts();
       stopTimer();
       stopRetry();
       retryAttempt = 0;
@@ -1145,6 +1494,8 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
   disposeRef.current = () => {
     pending.clear();
     queuedKeeps.clear();
+    queuedAll.clear();
+    conflicts.clear();
     stopTimer();
     stopRetry();
   };

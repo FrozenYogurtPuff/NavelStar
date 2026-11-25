@@ -154,6 +154,9 @@ import {
 } from "./manuscriptStructure";
 import {
   useWriteQueue,
+  type BaseCells,
+  type BaseCheck,
+  type Conflict,
   type FailureMode,
   type GoneWrite,
   type Slot,
@@ -889,6 +892,15 @@ export type Session = {
    * 包里是落地那一份，两份不一样。创作页抬头据此说一句话（`WriteSurface`）。重新载入这本书之前一直在。
    */
   heldDrafts: Record<string, true>;
+  /**
+   * 保存时撞上「这一格在你编辑期间已被其他地方修改」（409 `base_changed`，BASECHECK）、扣着等作者选的那几格。横条（`ConflictNotices`）和正文 / 章纲 /
+   * 卷纲 / 描述原地那一行照它画。没选之前那一格接着打字也不存。
+   */
+  conflicts: Conflict[];
+  /** 〔保留我的修改〕：拿库里现在那一份当底稿，把屏幕上作者那一份再存一次。 */
+  keepMine: (key: string) => void;
+  /** 〔改用最新内容〕：丢掉作者没存的那一份，那一格换成库里那一份。 */
+  takeLatest: (key: string) => void;
   /**
    * 后端写书时删掉的章 / 节拍上作者还没存进包里的字（采纳搬到后端 10.2，见 `HeldRemoved`）：创作页抬头说一句、字摆在下面能选中复制走，作者点「知道了」
    * 才收（`dismissHeldRemoved`）。重新载入这本书之前一直在。
@@ -4120,6 +4132,44 @@ function SessionState({
     setCardCategoriesState(next);
   };
   /**
+   * 分类那几格（名字、模板、说明）书里存着的是什么（BASECHECK 的底稿从这里取）：分类不在写入链的槽里，那几笔写入的 `confirm` 不推进它（`held => held`），
+   * 所以单记一份——从后端读回来、而且认了那一份时（`categoriesRead`）整份换；某一笔存上了（`BaseCheck.saved`）、撞上 409 时（`adopt`）改那一格。
+   */
+  const confirmedCategoriesRef = useRef(
+    new Map((work.cardCategories ?? []).map((one) => [one.id, { name: one.name, template: one.template, description: one.description }])),
+  );
+  const categoriesRead = (list: readonly CardCategory[]) => {
+    confirmedCategoriesRef.current = new Map(
+      list.map((one) => [one.id, { name: one.name, template: one.template, description: one.description }]),
+    );
+  };
+  /** 一个分类的几格带底稿（BASECHECK）。已确认值在 `confirmedCategoriesRef`，不在卡片那一槽里：槽原样交回。 */
+  const categoryBase = <M,>(id: string, keys: (merged: M) => readonly string[], label: string): BaseCheck<CardState, M> => ({
+    cell: `cardCategory:${id}`,
+    label,
+    base: (_held, merged) => {
+      const row = confirmedCategoriesRef.current.get(id) as Record<string, unknown> | undefined;
+      return row === undefined ? {} : Object.fromEntries(keys(merged).map((key) => [key, row[key]]));
+    },
+    adopt: (held, current) => {
+      const row = confirmedCategoriesRef.current.get(id);
+      if (row !== undefined) confirmedCategoriesRef.current.set(id, { ...row, ...(current as Partial<typeof row>) });
+      return held;
+    },
+    show: (current) =>
+      setCardCategoriesAhead(cardCategoriesRef.current.map((one) => (one.id === id ? { ...one, ...(current as Partial<CardCategory>) } : one))),
+    saved: (merged) => {
+      const row = confirmedCategoriesRef.current.get(id);
+      const sent = merged as Partial<CardCategory> | undefined;
+      if (row === undefined || sent === undefined) return;
+      confirmedCategoriesRef.current.set(id, {
+        name: sent.name ?? row.name,
+        template: sent.template ?? row.template,
+        description: sent.description ?? row.description,
+      });
+    },
+  });
+  /**
    * 整份分类清单从后端读回来。一串写入挨着落定时只要最后那一次的结果：每一次读都记一个号，回来时号不是最新的就扔掉（先发的那一次
    * 可能后回来）。读的是 `GET /card-categories`（只回这一份清单；~~读整本 `GET /work` 只取一格~~，真书 160 万字）——不走 `fetchWork`：
    * 那一个会顺手记下包的代次，这里只是看一眼清单，不该替写入链认一个新包。读不到就不动（屏幕上留着乐观改过的那一份，下一次写入落定再读）。
@@ -4138,6 +4188,7 @@ function SessionState({
     const ticket = (categoryReadRef.current += 1);
     void fetchCardCategories().then((loaded) => {
       if (loaded === null || ticket !== categoryReadRef.current || categoryUnsettledRef.current > 0) return;
+      categoriesRead(loaded);
       setCardCategories(loaded.map((one) => ({ ...one })));
     });
   };
@@ -4306,6 +4357,7 @@ function SessionState({
   const textEditsRef = useRef<Record<string, number>>({});
   const outlineEditsRef = useRef<Record<string, number>>({});
   const [heldDrafts, setHeldDrafts] = useState<Record<string, true>>({});
+  const [conflicts, setConflicts] = useState<Conflict[]>([]);
   /** 见 `Session.heldRemoved`。 */
   const [heldRemoved, setHeldRemoved] = useState<readonly HeldRemoved[]>([]);
   /** 见 `Session.heldGone`。 */
@@ -4640,6 +4692,58 @@ function SessionState({
     return id;
   };
 
+  /**
+   * 一张按 id 认行的表上那一行的几格带底稿（BASECHECK，`api/writeQueue.ts` 的 `BaseCheck`）：底稿从已确认值里那一行取（`keys` 是这一笔写的那几格），
+   * 撞上 409 时库里现在那一份落回已确认值那一行，〔改用最新内容〕屏幕上那一行换上它。那一行已确认值里还没有（这一场新建、还没落定）就不带底稿——
+   * 后端照旧收，只是这一笔不比。
+   */
+  const rowBase = <Row extends { id: string }, M>(spec: {
+    cell: string;
+    label: string;
+    id: string;
+    keys: (merged: M) => readonly string[];
+    screen: { read: () => Row[]; write: (rows: Row[]) => void };
+    read?: (row: Row, key: string, merged: M) => unknown;
+    put?: (row: Row, key: string, value: unknown) => Row;
+  }): BaseCheck<Row[], M> => {
+    const read = spec.read ?? ((row: Row, key: string, _merged: M) => (row as Record<string, unknown>)[key]);
+    const put = spec.put ?? ((row: Row, key: string, value: unknown) => ({ ...row, [key]: value }) as Row);
+    const apply = (rows: Row[], current: BaseCells): Row[] =>
+      rows.map((row) => (row.id === spec.id ? Object.entries(current).reduce((one, [key, value]) => put(one, key, value), row) : row));
+    return {
+      cell: spec.cell,
+      label: spec.label,
+      base: (confirmed, merged) => {
+        const row = confirmed.find((one) => one.id === spec.id);
+        return row === undefined ? {} : Object.fromEntries(spec.keys(merged).map((key) => [key, read(row, key, merged)]));
+      },
+      adopt: (confirmed, current) => apply(confirmed, current),
+      show: (current) => spec.screen.write(apply(spec.screen.read(), current)),
+    };
+  };
+  /** 这一笔补丁里哪几格要带底稿：补丁本身有的、又在这个接口收底稿的那几格里的（合同 `contracts/base-check.json` 的 `endpoints[*].base`）。 */
+  const sentKeys =
+    (allowed: readonly string[]) =>
+    (merged: unknown): string[] =>
+      merged !== null && typeof merged === "object" ? Object.keys(merged).filter((key) => allowed.includes(key)) : [];
+  /** 一个节拍上的几格带底稿（BASECHECK）：节拍那一槽是按章分的，按节拍 id 翻遍整张表找那一个（同 `patchBeat`）。 */
+  const beatBase = <M,>(beatId: string, keys: (merged: M) => readonly string[]): BaseCheck<Record<string, Beat[]>, M> => {
+    const apply = (beat: Beat, current: BaseCells): Beat => ({ ...beat, ...(current as Partial<Beat>) });
+    return {
+      cell: `beat:${beatId}`,
+      label: `节拍「${beatLabel(beatId)}」`,
+      base: (held, merged) => {
+        const beat = Object.values(held).flat().find((one) => one.id === beatId) as unknown as Record<string, unknown> | undefined;
+        return beat === undefined ? {} : Object.fromEntries(keys(merged).map((key) => [key, beat[key]]));
+      },
+      adopt: (held, current) =>
+        Object.fromEntries(Object.entries(held).map(([holder, beats]) => [holder, beats.map((beat) => (beat.id === beatId ? apply(beat, current) : beat))])),
+      show: (current) => {
+        patchBeat(beatId, (beat) => apply(beat, current));
+      },
+    };
+  };
+
   const updateTimeNode = (
     id: string,
     patch: Partial<Pick<TimeNode, "title" | "description">>,
@@ -4666,10 +4770,17 @@ function SessionState({
        * （`relocateTimeNode`）——一个还能改 `parentId` 的 PATCH 会让「移动」以
        * 「换了爹但没给兄弟顺序」的样子落库，那正是整组端点存在的理由。
        */
-      send: (merged) => patchTimeNode(id, merged),
+      send: (merged, base) => patchTimeNode(id, base === undefined ? merged : { ...merged, base }),
       confirm: (held, merged) =>
         held.map((node) => (node.id === id ? { ...node, ...merged } : node)),
       describe: { scope: "时间轴", subject: name, action: "update" },
+      baseCheck: rowBase<TimeNode, typeof patch>({
+        cell: `timeNode:${id}`,
+        label: `时间轴上的「${name}」`,
+        id,
+        keys: sentKeys(["title", "description"]),
+        screen: { read: () => timeNodesRef.current, write: setTimeNodes },
+      }),
     });
   };
 
@@ -4948,17 +5059,20 @@ function SessionState({
    * 那几笔压根不发，`send` 里那一句就轮不到它们），先把「还有几笔没落定」减掉再读（`categoryUnsettledRef`）。
    */
   const categoryWrite = (
-    send: () => Promise<WriteResult>,
+    send: (base?: BaseCells) => Promise<WriteResult>,
     confirm: (held: CardState) => CardState,
     subject: string,
     action: WriteAction,
     /** 这一种失败调用方自己向作者交代过（`SlotWriteJob.answered`，作者在「一起清掉」那个框上点了取消）：照样回滚，不挂横条。 */
     answered?: (failure: WriteFailure) => boolean,
+    /** 带底稿（BASECHECK，改名那一笔）。 */
+    baseCheck?: BaseCheck<CardState, undefined>,
   ) => {
     categoryUnsettledRef.current += 1;
     cards.write({
       send,
       confirm,
+      ...(baseCheck === undefined ? {} : { baseCheck }),
       describe: { scope: "设定卡分类", subject, action },
       settled: () => {
         categoryUnsettledRef.current -= 1;
@@ -5027,7 +5141,20 @@ function SessionState({
     const now = retype({ concepts: conceptsRef.current, relations: relationsRef.current }, kind, from, trimmed);
     setConcepts(now.concepts);
     setRelations(now.relations);
-    categoryWrite(() => patchCardCategory(id, { name: trimmed }), (held) => retype(held, kind, from, trimmed), from, "update");
+    categoryWrite(
+      (base) => patchCardCategory(id, base === undefined ? { name: trimmed } : { name: trimmed, base }),
+      (held) => retype(held, kind, from, trimmed),
+      from,
+      "update",
+      undefined,
+      {
+        ...categoryBase<undefined>(id, () => ["name"], `${categoryKindWord(kind)}分类「${from}」`),
+        saved: () => {
+          const row = confirmedCategoriesRef.current.get(id);
+          if (row !== undefined) confirmedCategoriesRef.current.set(id, { ...row, name: trimmed });
+        },
+      },
+    );
     return undefined;
   };
 
@@ -5043,12 +5170,13 @@ function SessionState({
       failureMode: mode,
       key: mode === "keep" ? `card-category:${id}:template` : `${`card-category:${id}:template`}:once`,
       merge: () => ({ template }),
-      send: async (merged) => {
-        const result = await patchCardCategory(id, merged);
+      send: async (merged, base) => {
+        const result = await patchCardCategory(id, base === undefined ? merged : { ...merged, base });
         refreshCardCategories();
         return result;
       },
       confirm: (held) => held,
+      baseCheck: categoryBase<{ template: string }>(id, () => ["template"], `${categoryKindWord(category.kind)}分类「${category.name}」的模板`),
       describe: { scope: "设定卡分类", subject: category.name, action: "update" },
     });
     return undefined;
@@ -5065,12 +5193,13 @@ function SessionState({
       failureMode: mode,
       key: mode === "keep" ? `card-category:${id}:description` : `${`card-category:${id}:description`}:once`,
       merge: () => ({ description }),
-      send: async (merged) => {
-        const result = await patchCardCategory(id, merged);
+      send: async (merged, base) => {
+        const result = await patchCardCategory(id, base === undefined ? merged : { ...merged, base });
         refreshCardCategories();
         return result;
       },
       confirm: (held) => held,
+      baseCheck: categoryBase<{ description: string }>(id, () => ["description"], `${categoryKindWord(category.kind)}分类「${category.name}」的说明`),
       describe: { scope: "设定卡分类", subject: category.name, action: "update" },
     });
     return undefined;
@@ -5248,6 +5377,8 @@ function SessionState({
     onMaybeWritten: () => {
       void landRemoteWorkRef.current("author");
     },
+    // 扣着等作者选的那几格（BASECHECK）：横条、原地那一行照它画。
+    onConflicts: setConflicts,
   });
 
   /**
@@ -5298,6 +5429,38 @@ function SessionState({
    * 状态（会 setState），这一个是 `confirm` 的一部分，必须是纯函数——在
    * `confirm` 里 setState 会让「已确认」跑到磁盘前面去（规格第 3 节）。
    */
+  /**
+   * 一张卡上的几格带底稿（BASECHECK）：底稿从卡片那一槽的已确认值里那张卡取（`read`），撞上 409 时库里现在那一份落回那张卡（`put`），〔改用最新内容〕
+   * 屏幕上那张卡换上它。
+   */
+  const cardBase = <M,>(spec: {
+    kind: CardKind;
+    id: string;
+    cell: string;
+    label: string;
+    keys: (merged: M) => readonly string[];
+    read?: (card: Concept | Relation, key: string) => unknown;
+    put?: (card: Concept | Relation, key: string, value: unknown) => Concept | Relation;
+  }): BaseCheck<CardState, M> => {
+    const read = spec.read ?? ((card: Concept | Relation, key: string) => (card as unknown as Record<string, unknown>)[key]);
+    const put = spec.put ?? ((card: Concept | Relation, key: string, value: unknown) => ({ ...card, [key]: value }) as Concept | Relation);
+    const apply = (card: Concept | Relation, current: BaseCells) =>
+      Object.entries(current).reduce((one, [key, value]) => put(one, key, value), card);
+    const find = (held: CardState) =>
+      (spec.kind === "concept" ? held.concepts : held.relations).find((card) => card.id === spec.id) as Concept | Relation | undefined;
+    return {
+      cell: spec.cell,
+      label: spec.label,
+      base: (held, merged) => {
+        const card = find(held);
+        return card === undefined ? {} : Object.fromEntries(spec.keys(merged).map((key) => [key, read(card, key)]));
+      },
+      adopt: (held, current) => confirmedWithCard(held, spec.kind, spec.id, (card) => apply(card as Concept | Relation, current) as Tensed),
+      show: (current) => patchCard(spec.kind, spec.id, (card) => apply(card, current)),
+    };
+  };
+  const cardWord = (kind: CardKind, id: string) => `${cardScope(kind)}「${cardLabel(kind, id)}」`;
+
   const confirmedWithCard = (
     held: CardState,
     kind: CardKind,
@@ -5401,7 +5564,14 @@ function SessionState({
     );
     cards.write({
       // 换了分类：后端可能顺手加了新分类、删了旧分类（自动跟着卡走），落定后读回清单。
-      send: () => withCategoryRead(patchConcept(id, patch), patch.type !== undefined),
+      send: (base) => withCategoryRead(patchConcept(id, base === undefined ? patch : { ...patch, base }), patch.type !== undefined),
+      baseCheck: cardBase<undefined>({
+        kind: "concept",
+        id,
+        cell: `card:concept:${id}`,
+        label: cardWord("concept", id),
+        keys: () => sentKeys(["title", "type"])(patch),
+      }),
       confirm: (held) => ({
         ...held,
         concepts: held.concepts.map((card) =>
@@ -5609,7 +5779,14 @@ function SessionState({
       ),
     );
     cards.write({
-      send: () => withCategoryRead(patchRelation(id, patch), patch.type !== undefined),
+      send: (base) => withCategoryRead(patchRelation(id, base === undefined ? patch : { ...patch, base }), patch.type !== undefined),
+      baseCheck: cardBase<undefined>({
+        kind: "relation",
+        id,
+        cell: `card:relation:${id}`,
+        label: cardWord("relation", id),
+        keys: () => sentKeys(["type", "value", "directed", "aId", "bId"])(patch),
+      }),
       confirm: (held) => ({
         ...held,
         relations: held.relations.map((card) =>
@@ -6235,7 +6412,14 @@ function SessionState({
     if (title === "") return;
     setTitle(title);
     workTitleSlot.write({
-      send: () => patchWork({ title }),
+      send: (base) => patchWork(base === undefined ? { title } : { title, base: { title: String(base.title ?? "") } }),
+      baseCheck: {
+        cell: "workTitle",
+        label: "作品名",
+        base: (held) => ({ title: held }),
+        adopt: (_held, current) => String(current.title ?? ""),
+        show: (current) => setTitle(String(current.title ?? "")),
+      },
       confirm: () => title,
       describe: { scope: "作品", subject: title, action: "update" },
     });
@@ -6668,7 +6852,14 @@ function SessionState({
     if (!storyLinesRef.current.some((line) => line.id === targetLineId)) return refuse("这条故事线已经不在了");
     setStoryLines(storyLinesRef.current.map((line) => (line.id === targetLineId ? { ...line, title } : line)));
     storyLineSlot.write({
-      send: () => updateStoryLineWrite(targetLineId, { title }),
+      send: (base) => updateStoryLineWrite(targetLineId, base === undefined ? { title } : { title, base: { title: String(base.title ?? "") } }),
+      baseCheck: rowBase<StoryLine, undefined>({
+        cell: `storyLine:${targetLineId}`,
+        label: `故事线「${storyLinesRef.current.find((line) => line.id === targetLineId)?.title ?? title}」`,
+        id: targetLineId,
+        keys: () => ["title"],
+        screen: { read: () => storyLinesRef.current, write: setStoryLines },
+      }),
       confirm: (held) => held.map((line) => (line.id === targetLineId ? { ...line, title } : line)),
       describe: { scope: "故事线", subject: title, action: "update" },
     });
@@ -6690,7 +6881,14 @@ function SessionState({
       failureMode: mode,
       key: mode === "keep" ? `story-line:${targetLineId}:description` : `${`story-line:${targetLineId}:description`}:once`,
       merge: () => ({ description }),
-      send: (merged) => updateStoryLineWrite(targetLineId, merged),
+      send: (merged, base) => updateStoryLineWrite(targetLineId, base === undefined ? merged : { ...merged, base: { description: String(base.description ?? "") } }),
+      baseCheck: rowBase<StoryLine, { description: string }>({
+        cell: `storyLine:${targetLineId}:description`,
+        label: `故事线「${line.title}」的作用描述`,
+        id: targetLineId,
+        keys: () => ["description"],
+        screen: { read: () => storyLinesRef.current, write: setStoryLines },
+      }),
       confirm: (held, merged) => held.map((one) => (one.id === targetLineId ? { ...one, ...merged } : one)),
       describe: { scope: "故事线", subject: line.title, action: "update" },
     });
@@ -6822,7 +7020,14 @@ function SessionState({
     if (!volumesRef.current.some((volume) => volume.id === targetVolumeId)) return refuse("这一卷已经不在了");
     setVolumes(volumesRef.current.map((volume) => (volume.id === targetVolumeId ? { ...volume, title } : volume)));
     volumeSlot.write({
-      send: () => updateVolumeWrite(targetVolumeId, { title }),
+      send: (base) => updateVolumeWrite(targetVolumeId, base === undefined ? { title } : { title, base: { title: String(base.title ?? "") } }),
+      baseCheck: rowBase<Volume, undefined>({
+        cell: `volumeTitle:${targetVolumeId}`,
+        label: `「${volumesRef.current.find((volume) => volume.id === targetVolumeId)?.title ?? title}」的卷名`,
+        id: targetVolumeId,
+        keys: () => ["title"],
+        screen: { read: () => volumesRef.current, write: setVolumes },
+      }),
       confirm: (held) => held.map((volume) => (volume.id === targetVolumeId ? { ...volume, title } : volume)),
       describe: { scope: "卷章", subject: title, action: "update" },
     });
@@ -6988,7 +7193,14 @@ function SessionState({
       failureMode: mode,
       key: mode === "keep" ? targetChapterId : `${targetChapterId}:once`,
       merge: () => ({ title }),
-      send: (merged) => patchChapterWrite(targetChapterId, merged),
+      send: (merged, base) => patchChapterWrite(targetChapterId, base === undefined ? merged : { ...merged, base: { title: String(base.title ?? "") } }),
+      baseCheck: rowBase<Chapter, { title: string }>({
+        cell: `chapterTitle:${targetChapterId}`,
+        label: `「${current.find((chapter) => chapter.id === targetChapterId)?.title ?? title}」的章名`,
+        id: targetChapterId,
+        keys: () => ["title"],
+        screen: { read: () => chaptersRef.current, write: setChapters },
+      }),
       confirm: (held, merged) =>
         held.map((chapter) =>
           chapter.id === targetChapterId ? { ...chapter, ...merged } : chapter,
@@ -7460,7 +7672,18 @@ function SessionState({
       // 两份各自合并，谁也不吞谁。
       key: `${targetNodeId}:fieldValues`,
       merge: (previous) => ({ fieldValues: { ...previous?.fieldValues, ...checked } }),
-      send: (merged) => patchPlanNode(targetNodeId, merged),
+      send: (merged, base) => patchPlanNode(targetNodeId, base === undefined ? merged : { ...merged, base }),
+      // 底稿（BASECHECK）：这一笔写的那几格字段改之前的值，没有那一格给 null（后端空值也算没有）。
+      baseCheck: rowBase<PlanNode, { fieldValues: Record<string, FieldValue> }>({
+        cell: `planNode:${targetNodeId}:fieldValues`,
+        label: `计划节点「${nodeLabel(targetNodeId)}」的字段`,
+        id: targetNodeId,
+        keys: () => ["fieldValues"],
+        screen: { read: () => nodesRef.current, write: setPlanNodes },
+        read: (node, _key, merged) =>
+          Object.fromEntries(Object.keys(merged.fieldValues).map((fieldId) => [fieldId, node.fieldValues[fieldId] ?? null])),
+        put: (node, _key, value) => ({ ...node, fieldValues: mergeNodeValues(node.fieldValues, (value ?? {}) as Record<string, FieldValue>) }),
+      }),
       confirm: (held, merged) =>
         held.map((one) =>
           one.id === targetNodeId ? { ...one, fieldValues: mergeNodeValues(one.fieldValues, merged.fieldValues) } : one,
@@ -7489,7 +7712,7 @@ function SessionState({
       // 静止 300ms 或失焦时发出去。
       key: mode === "keep" ? targetNodeId : `${targetNodeId}:once`,
       merge: (previous) => ({ ...previous, ...patch }),
-      send: (merged) => patchPlanNode(targetNodeId, merged),
+      send: (merged, base) => patchPlanNode(targetNodeId, base === undefined ? merged : { ...merged, base }),
       confirm: (held, merged) =>
         held.map((node) =>
           node.id === targetNodeId ? { ...node, ...merged } : node,
@@ -7499,6 +7722,13 @@ function SessionState({
         subject: nodeLabel(targetNodeId),
         action: "update",
       },
+      baseCheck: rowBase<PlanNode, Partial<Pick<PlanNode, "title" | "body" | "timePointId">>>({
+        cell: `planNode:${targetNodeId}`,
+        label: `计划节点「${nodeLabel(targetNodeId)}」`,
+        id: targetNodeId,
+        keys: sentKeys(["title", "body", "timePointId"]),
+        screen: { read: () => nodesRef.current, write: setPlanNodes },
+      }),
       /**
        * ~~**不传 `failureMode`。**~~（EXP-BATCH2 单 4 · M2，作者 11-03 定 D-3：打字的格子存不上一律留在屏幕上、等重试，传 `"keep"`；下面这一段是当时的理由，留着看为什么改） 标题与正文确实是作者打进去的字，但它们是一个结构
        * 对象的属性，不是那份「本地状态本身就是劳动」的东西——规格 5.1 的名单上只
@@ -7549,10 +7779,35 @@ function SessionState({
       failureMode: mode,
       key: mode === "keep" ? `${scope}:${targetId}` : `${`${scope}:${targetId}`}:once`,
       merge: () => text,
-      send: (merged) =>
-        scope === "volume"
-          ? saveVolumeOutline(targetId, { text: merged })
-          : unlessRemoved(targetId, () => saveChapterOutline(targetId, { text: merged })),
+      send: (merged, base) => {
+        const body = base === undefined ? { text: merged } : { text: merged, base: { text: String(base.text ?? "") } };
+        return scope === "volume" ? saveVolumeOutline(targetId, body) : unlessRemoved(targetId, () => saveChapterOutline(targetId, body));
+      },
+      /*
+        底稿（BASECHECK）：纲目那一槽是「存进去了、盖在章 / 卷那一行上的」那一层，这一格没有就是那一行上的（章 / 卷那一槽的已确认值）。〔改用最新内容〕
+        屏幕上这一格换成库里那一份（覆盖层写上它）。
+      */
+      baseCheck: {
+        cell: `${scope}Outline:${targetId}`,
+        label:
+          scope === "volume"
+            ? `「${outlineLabel(scope, targetId)}」的卷纲`
+            : `「${chapterLabel({ ...workRef.current, chapters: chaptersRef.current }, targetId)}」的章纲`,
+        base: (held) => {
+          if (targetId in held[slotKey]) return { text: held[slotKey][targetId] };
+          const rows: readonly { id: string; outline?: string }[] = scope === "volume" ? peekConfirmed(volumeSlot) : peekConfirmed(chapterSlot);
+          const row = rows.find((one) => one.id === targetId);
+          return row === undefined ? {} : { text: row.outline ?? "" };
+        },
+        adopt: (held, current) => ({ ...held, [slotKey]: { ...held[slotKey], [targetId]: String(current.text ?? "") } }),
+        show: (current) => {
+          outlinesRef.current = {
+            ...outlinesRef.current,
+            [slotKey]: { ...outlinesRef.current[slotKey], [targetId]: String(current.text ?? "") },
+          };
+          setOutlines(outlinesRef.current);
+        },
+      },
       confirm: (held, merged) =>
         scope === "chapter" && removedNow(targetId)
           ? held
@@ -7638,7 +7893,23 @@ function SessionState({
       // 拖两端是连续动作，和改标题同一个理由走合并器。
       key: refId,
       merge: (previous) => ({ ...previous, ...patch }),
-      send: (merged) => patchTextRef(refId, merged),
+      send: (merged, base) => patchTextRef(refId, base === undefined ? merged : { ...merged, base }),
+      // 底稿（BASECHECK）：那一处对应正文改之前的起止 / 时间点（在节点那一行的 `textRefs` 里）。
+      baseCheck: rowBase<PlanNode, Partial<Pick<TextRef, "from" | "to" | "timePointId">>>({
+        cell: `textRef:${refId}`,
+        label: `计划节点「${nodeLabel(targetNodeId)}」的对应正文`,
+        id: targetNodeId,
+        keys: sentKeys(["from", "to", "timePointId"]),
+        screen: { read: () => nodesRef.current, write: setPlanNodes },
+        read: (node, key) => {
+          const ref = node.textRefs.find((one) => one.id === refId) as unknown as Record<string, unknown> | undefined;
+          return ref?.[key];
+        },
+        put: (node, key, value) => ({
+          ...node,
+          textRefs: node.textRefs.map((ref) => (ref.id === refId ? copyTextRef({ ...ref, [key]: value } as TextRef) : ref)),
+        }),
+      }),
       confirm: (held, merged) =>
         held.map((node) =>
           node.id === targetNodeId
@@ -7769,11 +8040,13 @@ function SessionState({
         ...manuscriptOnScreen(chapter),
       }),
       // 这一章刚被后端删掉（采纳搬到后端 10.2）：不再发，在路上的那一笔回 404 照成功收场（`unlessRemoved`）。
-      send: (merged) =>
+      send: (merged, base) =>
         unlessRemoved(targetChapterId, async () => {
           const ranges = rangesBody(merged.ranges);
+          // 底稿（BASECHECK）只跟正文走：只拖范围那一笔（`putBeatRanges`）不带。
+          const held = base === undefined ? {} : { base: { text: String(base.text ?? "") } };
           if (ranges.ranges.length === 0) {
-            const saved = await saveChapterText(targetChapterId, { text: merged.text });
+            const saved = await saveChapterText(targetChapterId, { text: merged.text, ...held });
             // 存成了：这一章存好的那一份换成它，留底跟着重算（M1）。
             if (saved.ok) noteChapterSavedRef.current(targetChapterId, merged.text);
             return saved;
@@ -7789,6 +8062,7 @@ function SessionState({
           const stored = await saveChapterText(targetChapterId, {
             text: merged.text,
             beatRanges: ranges.ranges,
+            ...held,
           });
           if (stored.ok) {
             noteChapterSavedRef.current(targetChapterId, merged.text);
@@ -7801,7 +8075,7 @@ function SessionState({
             （同一个核法，核不过回 `invalid_package`，照 keep 留着重发；接完书重发的那一笔已经是新的那一组，存上了横条就收掉——和改之前第二笔被拒时一模一样）。
             不在这里另编一句横条：那三种说法（`writeQueue.ts` 的 `stateClauseOf`）是作者看着做事的，说法不变最稳。
           */
-          const textOnly = await saveChapterText(targetChapterId, { text: merged.text });
+          const textOnly = await saveChapterText(targetChapterId, { text: merged.text, ...held });
           // 正文没存住就不动范围：范围是拿已存的正文长度校验的，先发范围会被判越界。
           if (!textOnly.ok) return textOnly;
           noteChapterSavedRef.current(targetChapterId, merged.text);
@@ -7864,6 +8138,24 @@ function SessionState({
        * `setBeatTailFollowing` **一律默认回滚**——它们是结构性变更，不是打进去的字。
        */
       failureMode: "keep",
+      /*
+        底稿（BASECHECK）：这一章正文那一槽的已确认值（这一场新建的章那一格不存在，算 ""——刚建出来就是空的）。〔改用最新内容〕屏幕上换成库里那一份，
+        再接一次书：后端改正文时可能跟着挪了节拍范围，范围那一槽要跟上。
+      */
+      baseCheck: {
+        cell: `chapterText:${targetChapterId}`,
+        label: `「${chapterLabel({ ...workRef.current, chapters: chaptersRef.current }, targetChapterId)}」的正文`,
+        base: (held) => ({ text: held[targetChapterId]?.text ?? "" }),
+        adopt: (held, current) => ({
+          ...held,
+          [targetChapterId]: { text: String(current.text ?? ""), ranges: held[targetChapterId]?.ranges ?? {} },
+        }),
+        show: (current) => {
+          draftsRef.current = { ...draftsRef.current, [targetChapterId]: String(current.text ?? "") };
+          setDrafts(draftsRef.current);
+          void landRemoteWorkRef.current("author");
+        },
+      },
     });
   };
 
@@ -8043,7 +8335,9 @@ function SessionState({
     change: (beat: Beat) => Beat,
   ) => {
     beatSlot.write({
-      send: () => patchBeatWrite(beatId, body),
+      send: (base) => patchBeatWrite(beatId, base === undefined ? body : { ...body, base }),
+      // 范围不收底稿（整组那几笔归第 5 批，CONTROL 11-25）：只带名字 / 颜色 / 末尾跟着。
+      baseCheck: beatBase<undefined>(beatId, () => sentKeys(["title", "color", "tailFollowing"])(body)),
       confirm: (held) =>
         Object.fromEntries(
           Object.entries(held).map(([holderId, beats]) => [
@@ -8118,7 +8412,14 @@ function SessionState({
       failureMode: mode,
       key: mode === "keep" ? id : `${id}:once`,
       merge: (previous) => ({ ...previous, ...patch }),
-      send: (merged) => patchMaterial(id, merged),
+      send: (merged, base) => patchMaterial(id, base === undefined ? merged : { ...merged, base }),
+      baseCheck: rowBase<Material, MaterialPatch>({
+        cell: `material:${id}`,
+        label: `资料「${materialLabel(id)}」`,
+        id,
+        keys: sentKeys(["title", "useWhen", "body"]),
+        screen: { read: () => materialsRef.current, write: setMaterials },
+      }),
       confirm: (held, merged) =>
         held.map((item) => (item.id === id ? { ...item, ...merged } : item)),
       describe: { scope: "参考资料", subject: materialLabel(id), action: "update" },
@@ -8214,7 +8515,15 @@ function SessionState({
       failureMode: mode,
       key: mode === "keep" ? id : `${id}:once`,
       merge: () => ({ body }),
-      send: (merged) => patchNote(id, merged),
+      send: (merged, base) => patchNote(id, base === undefined ? merged : { ...merged, base: { body: String(base.body ?? "") } }),
+      // 底稿（BASECHECK）只带正文：`updatedAt` 是本地自己打的时间，和库里的对不上。
+      baseCheck: rowBase<Note, { body: string }>({
+        cell: `note:${id}`,
+        label: `笔记「${noteLabel(id)}」`,
+        id,
+        keys: () => ["body"],
+        screen: { read: () => notesRef.current, write: setNotes },
+      }),
       confirm: (held, merged) => noteToFront(held, id, merged.body, at),
       describe: { scope: "笔记", subject: noteLabel(id), action: "update" },
     });
@@ -8238,7 +8547,15 @@ function SessionState({
       // 撤回 AI 提议那一路，不是打字：照旧回滚（~~D-3 那一批也传 keep~~：采纳 / 撤回存不上要退回去，卡上才说得了「没有写进作品」）。
       key: id,
       merge: () => ({ body, updatedAt }),
-      send: (merged) => patchNote(id, merged),
+      send: (merged, base) => patchNote(id, base === undefined ? merged : { ...merged, base: { body: String(base.body ?? "") } }),
+      // 底稿（BASECHECK）只带正文：`updatedAt` 是本地自己打的时间，和库里的对不上。
+      baseCheck: rowBase<Note, { body: string }>({
+        cell: `note:${id}`,
+        label: `笔记「${noteLabel(id)}」`,
+        id,
+        keys: () => ["body"],
+        screen: { read: () => notesRef.current, write: setNotes },
+      }),
       confirm: (held) => place(held),
       describe: { scope: "笔记", subject: noteLabel(id), action: "update" },
     });
@@ -8310,7 +8627,14 @@ function SessionState({
       orderNoteFolders(held.map((folder) => (folder.id === id ? { ...folder, title } : folder)));
     setNoteFolders(rename(noteFoldersRef.current));
     noteFolderSlot.write({
-      send: () => patchNoteFolder(id, { title }),
+      send: (base) => patchNoteFolder(id, base === undefined ? { title } : { title, base: { title: String(base.title ?? "") } }),
+      baseCheck: rowBase<NoteFolder, undefined>({
+        cell: `noteFolder:${id}`,
+        label: `笔记文件夹「${noteFolderTitle(found)}」`,
+        id,
+        keys: () => ["title"],
+        screen: { read: () => noteFoldersRef.current, write: (rows) => setNoteFolders(orderNoteFolders(rows)) },
+      }),
       confirm: (held) => rename(held),
       describe: { scope: "笔记文件夹", subject: noteFolderTitle(found), action: "update" },
     });
@@ -8434,7 +8758,15 @@ function SessionState({
       failureMode: mode,
       key: mode === "keep" ? id : `${id}:once`,
       merge: (previous) => ({ ...previous, ...patch }),
-      send: (merged) => patchWritingRule(id, merged),
+      send: (merged, base) => patchWritingRule(id, base === undefined ? merged : { ...merged, base }),
+      // 底稿（BASECHECK）不带 `updatedAt`（只存不比，撤回时写回旧时间用的）。
+      baseCheck: rowBase<WritingRule, WritingRulePatch>({
+        cell: `writingRule:${id}`,
+        label: `写作守则「${writingRuleLabel(id)}」`,
+        id,
+        keys: sentKeys(["text", "enabled", "scope"]),
+        screen: { read: () => writingRulesRef.current, write: setWritingRules },
+      }),
       confirm: (held, merged) =>
         held.map((rule) => (rule.id === id ? { ...rule, ...merged } : rule)),
       describe: {
@@ -8510,7 +8842,26 @@ function SessionState({
       key: mode === "keep" ? `${kind}:${id}:${timeId ?? ""}` : `${`${kind}:${id}:${timeId ?? ""}`}:once`,
       // 整段文本是一次全量 PUT，后一次直接盖掉前一次——没有要累加的东西。
       merge: () => ({ timePointId: timeId, text }),
-      send: (merged) => putCardText(kind, id, merged),
+      send: (merged, base) => putCardText(kind, id, base === undefined ? merged : { ...merged, base: { text: (base.text ?? null) as string | null } }),
+      /*
+        底稿（BASECHECK）：最初那一份是卡上的 `description`；某一刻是那一刻自己那一版，那一刻原来没有自己那一版就是 `null`（和存了一份空的分开，后端同一个
+        分法）。
+      */
+      baseCheck: cardBase<{ timePointId: string | null; text: string }>({
+        kind,
+        id,
+        cell: `cardText:${kind}:${id}:${timeId ?? ""}`,
+        label: timeId === null ? `${cardWord(kind, id)}的描述` : `${cardWord(kind, id)}在「${timeNodeLabel(timeId)}」那一刻的描述`,
+        keys: () => ["text"],
+        read: (card) => (timeId === null ? card.description : (card.snapshots[timeId] ?? null)),
+        put: (card, _key, value) => {
+          if (timeId === null) return { ...card, description: typeof value === "string" ? value : "" };
+          const snapshots = { ...card.snapshots };
+          if (typeof value === "string") snapshots[timeId] = value;
+          else delete snapshots[timeId];
+          return { ...card, snapshots };
+        },
+      }),
       confirm: (held, merged) =>
         confirmedWithCard(held, kind, id, (card) =>
           merged.timePointId === null
@@ -8560,6 +8911,42 @@ function SessionState({
       ? { ...held, concepts: held.concepts.map((card) => (card.id === id ? change(card) : card)) }
       : { ...held, relations: held.relations.map((card) => (card.id === id ? change(card) : card)) };
 
+  /**
+   * 卡上某一刻几格字段值的底稿（BASECHECK）：照请求的形状——`values` 是那一刻原来有自己那一格的（值可以是空的），`unset` 是那一刻原来没有自己那一格的
+   * （后端 `_verify_field_values_base` 同一个分法；最初那一刻存空值就是没有，`withFieldValues` 本来就删掉它）。
+   */
+  const fieldValuesBase = <M,>(kind: CardKind, id: string, timeId: string | null, fieldIds: (merged: M) => readonly string[]): BaseCheck<CardState, M> => {
+    const key = timeId ?? "";
+    const find = (held: CardState) => (kind === "concept" ? held.concepts : held.relations).find((card) => card.id === id) as Concept | Relation | undefined;
+    const apply = <C extends Concept | Relation>(card: C, current: BaseCells): C => {
+      const values = (current.values ?? {}) as Record<string, FieldValue>;
+      const unset = Array.isArray(current.unset) ? (current.unset as string[]) : [];
+      return withFieldValues(card, timeId, values, unset);
+    };
+    return {
+      cell: `cardValues:${kind}:${id}:${key}`,
+      label: `${cardWord(kind, id)}的字段`,
+      base: (held, merged) => {
+        const card = find(held);
+        if (card === undefined) return {};
+        const values: Record<string, FieldValue> = {};
+        const unset: string[] = [];
+        for (const fieldId of fieldIds(merged)) {
+          const history = card.fieldValues[fieldId] ?? {};
+          if (key in history) values[fieldId] = history[key];
+          else unset.push(fieldId);
+        }
+        return { values, unset };
+      },
+      adopt: (held, current) => patchCardValues(held, kind, id, (one) => apply(one, current)),
+      show: (current) => {
+        const now = patchCardValues({ concepts: conceptsRef.current, relations: relationsRef.current }, kind, id, (one) => apply(one, current));
+        if (kind === "concept") setConcepts(now.concepts);
+        else setRelations(now.relations);
+      },
+    };
+  };
+
   const writeCardFieldValues = (kind: CardKind, id: string, timeId: string | null, values: Record<string, FieldValue>) => {
     const card = (kind === "concept" ? conceptsRef.current : relationsRef.current).find((one) => one.id === id);
     if (card === undefined) return;
@@ -8579,7 +8966,8 @@ function SessionState({
       key: `${kind}:${id}:fields:${timeId ?? ""}`,
       // 同一刻接着改别的格子：攒成一笔（前面那几格还要发）；同一格后写的盖掉先写的。
       merge: (previous) => ({ timePointId: timeId, values: { ...(previous?.values ?? {}), ...normalized } }),
-      send: (merged) => putCardFieldValues(kind, id, merged),
+      send: (merged, base) => putCardFieldValues(kind, id, base === undefined ? merged : { ...merged, base: base as { values: Record<string, FieldValue>; unset: string[] } }),
+      baseCheck: fieldValuesBase<{ timePointId: string | null; values: Record<string, FieldValue> }>(kind, id, timeId, (merged) => Object.keys(merged.values)),
       confirm: (held, merged) =>
         patchCardValues(held, kind, id, (one) => withFieldValues(one, merged.timePointId, merged.values)),
       describe: { scope: cardScope(kind), subject: cardLabel(kind, id), action: "update" },
@@ -8595,7 +8983,14 @@ function SessionState({
     if (kind === "concept") setConcepts(now.concepts);
     else setRelations(now.relations);
     cards.write({
-      send: () => putCardFieldValues(kind, id, { timePointId: timeId, values: {}, unset }),
+      send: (base) =>
+        putCardFieldValues(kind, id, {
+          timePointId: timeId,
+          values: {},
+          unset,
+          ...(base === undefined ? {} : { base: base as { values: Record<string, FieldValue>; unset: string[] } }),
+        }),
+      baseCheck: fieldValuesBase<undefined>(kind, id, timeId, () => unset),
       confirm: (held) => patchCardValues(held, kind, id, (one) => withFieldValues(one, timeId, {}, unset)),
       describe: { scope: cardScope(kind), subject: cardLabel(kind, id), action: "update" },
     });
@@ -8620,8 +9015,11 @@ function SessionState({
       failureMode: mode,
       key: mode === "keep" ? `${kind}:${id}:aliases` : `${`${kind}:${id}:aliases`}:once`,
       merge: () => ({ aliases: aliases.filter((alias) => alias.trim() !== "") }),
-      send: (merged) =>
-        kind === "concept" ? patchConcept(id, merged) : patchRelation(id, merged),
+      send: (merged, base) => {
+        const body = base === undefined ? merged : { ...merged, base: { aliases: base.aliases as string[] } };
+        return kind === "concept" ? patchConcept(id, body) : patchRelation(id, body);
+      },
+      baseCheck: cardBase<{ aliases: string[] }>({ kind, id, cell: `card:${kind}:${id}:aliases`, label: `${cardWord(kind, id)}的别名`, keys: () => ["aliases"] }),
       confirm: (held, merged) =>
         confirmedWithCard(held, kind, id, (card) => ({ ...card, ...merged })),
       describe: {
@@ -8673,7 +9071,14 @@ function SessionState({
     queue.flush();
     patchCard(kind, id, (card) => ({ ...card, ...patch }));
     cards.write({
-      send: () => patchCardExistence(kind, id, patch),
+      send: (base) => patchCardExistence(kind, id, base === undefined ? patch : { ...patch, base }),
+      baseCheck: cardBase<undefined>({
+        kind,
+        id,
+        cell: `card:${kind}:${id}:existence`,
+        label: `${cardWord(kind, id)}的登场 / 退场`,
+        keys: () => sentKeys(["existsFrom", "existsUntil"])(patch),
+      }),
       confirm: (held) =>
         confirmedWithCard(held, kind, id, (card) => ({ ...card, ...patch })),
       describe: {
@@ -9848,6 +10253,7 @@ function SessionState({
     setConcepts(next.concepts.map(copyTensed));
     setRelations(next.relations.map(copyTensed));
     categoryReadRef.current += 1; // 换了一整本：还在路上的那一次清单读回来也作废
+    categoriesRead(next.cardCategories);
     setCardCategories(next.cardCategories.map((one) => ({ ...one })));
     setMaterials(next.materials.map((item) => ({ ...item })));
     setNotes(next.notes.map((item) => ({ ...item })));
@@ -10159,16 +10565,15 @@ function SessionState({
   );
 
   /** 一片的已确认值换成读回来的那一份，交回换之前那一份（三方合并的「包里原来」）。 */
-  const swapConfirmed = <T,>(slot: Slot<T>, remote: T): T => {
-    let base = remote;
-    slot.amend((held) => {
-      base = held;
-      return remote;
-    });
-    return base;
-  };
+  /*
+    换的时候替作者还排着没发的那几笔钉住底稿（BASECHECK，`Slot.rebase`）：后端刚写的那一格作者手上又有一笔没发出去，那一笔照旧带换之前那一份当底稿，
+    到后端撞上 409、交给作者选。~~`amend` 直接换~~：那一笔带着后端刚写的那一份当底稿发出去，正好照收，把后端刚写的盖掉（采纳设计 4.2 第 4 步）。
+  */
+  const swapConfirmed = <T,>(slot: Slot<T>, remote: T): T => slot.rebase(remote);
 
   const landRemote = (next: Work, by: RemoteBy, since: EditMarks) => {
+    // 换之前把作者还排着没发的那几笔的底稿记一遍，下面整批换完再比（BASECHECK F4，`queue.snapshotBases`）：章纲的底稿跨两槽，单看一槽看不出变没变。
+    const pinBases = queue.snapshotBases();
     // 一、已确认值换成读回来的那一份。槽里一份、屏幕那一侧合并用另一份（各拷各的，本地改一格不许改到「包里那份」）。
     const remoteBeats = (): Record<string, Beat[]> =>
       Object.fromEntries(next.chapters.map((chapter) => [chapter.id, chapter.beats.map((beat) => ({ ...beat }))]));
@@ -10196,6 +10601,7 @@ function SessionState({
     const baseFolders = swapConfirmed(noteFolderSlot, orderNoteFolders(next.noteFolders.map((folder) => ({ ...folder }))));
     const baseRules = swapConfirmed(writingRuleSlot, next.writingRules.map((rule) => ({ ...rule })));
     const baseLocks = swapConfirmed(lockSlot, next.locks.map((ref) => ({ ...ref })));
+    pinBases();
 
     // 二、后端删掉的章 / 节拍上作者没存的字（10.2）：先从屏幕上那一份取走，下面合并就把它们删了。
     const removedChapters = new Set(removedKeys(baseChapters, next.chapters, (chapter) => chapter.id));
@@ -10257,15 +10663,20 @@ function SessionState({
     // 分类清单后端在删卡、建卡的同一个事务里自动加 / 删：还有分类那几样写入没落定时不认（同 `refreshCardCategories`），落定那一笔自己会再读。
     if (categoryUnsettledRef.current === 0) {
       categoryReadRef.current += 1;
-      setCardCategories(next.cardCategories.map((one) => ({ ...one })));
+      categoriesRead(next.cardCategories);
+    setCardCategories(next.cardCategories.map((one) => ({ ...one })));
     }
     setRevision(next.revision);
 
-    // 四、盖在章上的三层：后端动过的那一格才清；往返途中又打过字的留着、记进 `heldDrafts`（同 `landChapterRows`）。删掉的章整格去掉（字在 `heldRemoved`）。
+    /*
+      四、盖在章上的三层：后端动过的那一格才清；屏幕上那一份还有没存进去的字（≠ 包里原来那一份：合并器里排着的、在路上的、存失败等重发的）留着。删掉的章
+      整格去掉（字在 `heldRemoved`）。
+      BASECHECK：留着的那几格，作者那一笔带的是包里原来那一份当底稿（`swapConfirmed` 钉住的），到后端撞上 409，横条和正文上头那一行让作者选
+      （〔保留我的修改〕/〔改用最新内容〕）。~~往返途中打过字就留着、记进 `heldDrafts`、再打字就存进去~~：再打字存进去的就把后端刚写的整章盖掉；而往返途中
+      打的字要是已经存上了（包里原来那一份就是它），后端是照着它写的，屏幕上该换成后端那一份。
+    */
     const editedText = (id: string) => (textEditsRef.current[id] ?? 0) !== (since.text[id] ?? 0);
-    const editedOutline = (id: string) => (outlineEditsRef.current[id] ?? 0) !== (since.outline[id] ?? 0);
     const nextDrafts = { ...draftsRef.current };
-    const keptDrafts: string[] = [];
     for (const id of Object.keys(nextDrafts)) {
       if (removedChapters.has(id)) {
         delete nextDrafts[id];
@@ -10273,14 +10684,10 @@ function SessionState({
       }
       const now = remoteTexts[id]?.text;
       if (now === undefined || baseTexts[id]?.text === now) continue;
-      if (editedText(id)) keptDrafts.push(id);
-      else delete nextDrafts[id];
+      if (nextDrafts[id] === (baseTexts[id]?.text ?? baseChapters.find((chapter) => chapter.id === id)?.text)) delete nextDrafts[id];
     }
     draftsRef.current = nextDrafts;
     setDrafts(nextDrafts);
-    if (keptDrafts.length > 0) {
-      setHeldDrafts((current) => ({ ...current, ...Object.fromEntries(keptDrafts.map((id) => [id, true as const])) }));
-    }
     const remoteChapterOf = new Map(next.chapters.map((chapter) => [chapter.id, chapter]));
     const remoteVolumeOf = new Map(next.volumes.map((volume) => [volume.id, volume]));
     const nextOutlineChapters = { ...outlinesRef.current.chapters };
@@ -10290,8 +10697,9 @@ function SessionState({
         delete nextOutlineChapters[id];
         continue;
       }
+      // 屏幕上那一份就是包里原来那一份（没存的改动一格都没有）才换，同卷纲（BASECHECK：~~往返途中没改过才换~~，理由同上面正文那一层）。
       const was = id in baseOutlines.chapters ? baseOutlines.chapters[id] : baseChapters.find((chapter) => chapter.id === id)?.outline;
-      if (was !== now.outline && !editedOutline(id)) delete nextOutlineChapters[id];
+      if (was !== now.outline && nextOutlineChapters[id] === was) delete nextOutlineChapters[id];
     }
     const nextOutlineVolumes = { ...outlinesRef.current.volumes };
     for (const id of Object.keys(nextOutlineVolumes)) {
@@ -10801,6 +11209,9 @@ function SessionState({
       searchOpen,
       drafts,
       heldDrafts,
+      conflicts,
+      keepMine: queue.keepMine,
+      takeLatest: queue.takeLatest,
       heldRemoved,
       dismissHeldRemoved,
       heldGone,
@@ -11734,7 +12145,9 @@ function SessionState({
           key: mode === "keep" ? targetBeatId : `${targetBeatId}:once`,
           merge: () => ({ title }),
           // 这个节拍刚被后端删掉（10.2）：改的名字不再发，留在 `heldRemoved` 里。
-          send: (merged) => unlessRemoved(targetBeatId, () => patchBeatWrite(targetBeatId, merged)),
+          send: (merged, base) =>
+            unlessRemoved(targetBeatId, () => patchBeatWrite(targetBeatId, base === undefined ? merged : { ...merged, base: { title: String(base.title ?? "") } })),
+          baseCheck: beatBase<{ title: string }>(targetBeatId, () => ["title"]),
           confirm: (held, merged) =>
             removedNow(targetBeatId)
               ? held
@@ -12027,6 +12440,8 @@ function SessionState({
       searchOpen,
       drafts,
       heldDrafts,
+      // 扣着等作者选的那几格（BASECHECK）：漏掉它，横条和原地那一行要等下一次别的变动才出来。
+      conflicts,
       // 后端删掉的那几样上没存的字（10.2）：漏掉它，抬头那一句要等下一次别的变动才出来。
       heldRemoved,
       // 打字那一笔回「找不到」扔掉时的字（单 25 · R5）：漏掉它，外壳上那一块要等下一次别的变动才出来。

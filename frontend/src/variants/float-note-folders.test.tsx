@@ -11,6 +11,7 @@ import { HOVER_EXPAND_MS } from "./FloatSidebar";
 import { VariantA } from "./VariantA";
 import { COMPOSING } from "../ime.testkit";
 import { workTextOf } from "./VariantAWrite";
+import { withoutBase } from "../test-fixtures/withoutBase";
 
 /**
  * 笔记文件夹的界面（作者 09-29：「笔记支持文件夹，「+ 新建」点击后下面有下拉选项新建笔记和新建文件夹，可以多层次嵌套，可以拖动文件进行
@@ -88,7 +89,7 @@ function stubNotesServer(book: Work, fail?: (sent: Sent) => boolean) {
       if (method === "GET" || !(url.startsWith("/api/notes") || url.startsWith("/api/note-folders"))) {
         return base(input, init);
       }
-      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null;
+      const body = typeof init?.body === "string" ? (withoutBase(JSON.parse(init.body)) as Record<string, unknown>) : null;
       const sent = { method, url, body };
       log.push(sent);
       if (fail?.(sent) === true) return json({ error: "boom", detail: "测试让它失败" }, 500);

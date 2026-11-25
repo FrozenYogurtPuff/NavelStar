@@ -203,6 +203,7 @@ import {
 import type { VersionDeckState } from "../agent/VersionDeck";
 import { fetchChapterDeleteImpact, fetchDeletionImpact, type ChangeItemView, type ChapterDeleteImpact } from "../api/writes";
 import { HeldRemovedNotices } from "./HeldRemoved";
+import { ConflictInline } from "./ConflictNotices";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { accelLabel, isAccelKey } from "../platform";
 import { imeComposing } from "../ime";
@@ -8827,6 +8828,8 @@ export function WriteSurface() {
             作者再敲一个字，屏幕上这一份就存进包里了，「重新打开就是包里那一份」在下一个字之后就不成立。只说此刻真的
             成立的两件事：屏幕上是作者那一份；再打字存进去的是屏幕上这一份。
           */}
+          {/* 这一章正文保存时撞上了别处的修改（BASECHECK）：原地说一句，两颗钮同横条那一行。 */}
+          <ConflictInline cell={`chapterText:${chapter.id}`} className="mt-2" />
           {session.heldDrafts[chapter.id] === true && (
             <div role="status" className={STATUS_ROW}>
               <Glyph name="write" className="text-(color:--c-b87819)" />

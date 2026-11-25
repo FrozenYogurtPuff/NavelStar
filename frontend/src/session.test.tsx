@@ -30,6 +30,7 @@ import {
   SB_TEXT,
   splitBook,
 } from "./structureSplit.testkit";
+import { withoutBase } from "./test-fixtures/withoutBase";
 
 function TimeNodeCount() {
   const session = useSession();
@@ -382,7 +383,7 @@ function packageServer(initial: Work) {
       applyText(
         text[1],
         decodeURIComponent(text[2]),
-        JSON.parse(String(init?.body)) as {
+        withoutBase(JSON.parse(String(init?.body))) as {
           timePointId: string | null;
           text: string;
         },
@@ -449,7 +450,7 @@ describe("SessionProvider · 改了设定描述，刷新之后还在", () => {
     expect(card.description).toBe("初始那一版");
     expect(card.snapshots.t3).toBe("t3 那一版");
     const put = fetchSpy.mock.calls.find(([, init]) => init?.method === "PUT");
-    expect(JSON.parse(String(put?.[1]?.body))).toEqual({
+    expect(withoutBase(JSON.parse(String(put?.[1]?.body)))).toEqual({
       timePointId: "t3",
       text: "t3 那一版",
     });
@@ -632,7 +633,7 @@ const traffic = (spy: ReturnType<typeof recorder>): Sent[] =>
   spy.mock.calls.map(([input, init]) => ({
     url: String(input),
     method: (init?.method ?? "GET").toUpperCase(),
-    body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+    body: init?.body === undefined ? undefined : withoutBase(JSON.parse(String(init.body))),
   }));
 
 /** 和 `held` 一样，但交出去的是取 session 的函数——写入之后要读新的那个。 */

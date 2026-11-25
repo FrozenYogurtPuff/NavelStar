@@ -28,6 +28,7 @@ import {
   SA_TEXT,
   splitBook,
 } from "../structureSplit.testkit";
+import { withoutBaseText } from "../test-fixtures/withoutBase";
 
 /**
  * 采纳一条**结构族**提议之后，作品上到底发生了什么。
@@ -195,7 +196,7 @@ function stubChangeList(
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
       const method = init?.method ?? "GET";
-      const body = init?.body === undefined || init.body === null ? null : String(init.body);
+      const body = init?.body === undefined || init.body === null ? null : withoutBaseText(String(init.body));
       wire.push({ url, method, body });
       // **隔一轮再回话**，同真的服务端：它不会在发请求的那一个微任务里就把话说完。
       //

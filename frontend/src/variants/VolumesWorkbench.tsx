@@ -37,6 +37,7 @@ import { chapterTextCount } from "../contextList";
 import { LIST_ROW, LIST_ROW_MARK, LIST_ROW_META, LIST_ROW_NAME, LIST_ROW_OFF, LIST_ROW_ON, ListAction, ListHead, ListNote, ListSearch, ListSegments } from "./ListSkeleton";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { OutlineBeats } from "./OutlineBeats";
+import { ConflictInline } from "./ConflictNotices";
 
 /**
  * 总览里那一行的章纲 / 卷纲换成 diff（提议卡 fe-newkinds）：live 正看着这一篇纲的修改、作者又缩小回了总览（这一次 live 里不再拽回
@@ -1184,6 +1185,7 @@ export function VolumesSurface({
                 className="mt-3 min-h-24 w-full rounded-lg border border-(color:--c-e4ddd5) bg-(color:--c-faf8f4) p-3 text-[14px] leading-6 text-(color:--c-5f554c)"
               />
             )}
+            {!folded && volume !== null && <ConflictInline cell={`volumeOutline:${volume.id}`} className="mt-3" />}
             {!folded && volume !== null && liveOutlineOf("volume", volume.id) === null && (
               <textarea
                 ref={holdBox(`volume:${volume.id}`)}
@@ -1293,6 +1295,8 @@ export function VolumesSurface({
                         className="mt-2 min-h-20 w-full rounded-lg border border-(color:--c-e4ddd5) bg-white p-2.5 text-[13px] leading-6 text-(color:--c-5f554c)"
                       />
                     ) : (
+                    <>
+                    <ConflictInline cell={`chapterOutline:${chapter.id}`} className="mt-2" />
                     <textarea
                       ref={holdBox(`chapter:${chapter.id}`)}
                       aria-label={`章纲 · ${chapterLabel(work, chapter.id)}`}
@@ -1311,6 +1315,7 @@ export function VolumesSurface({
                       placeholder="这一章要发生什么……"
                       className="mt-2 h-20 w-full resize-none rounded-lg border border-(color:--c-e4ddd5) bg-white p-2.5 text-[13px] leading-6 text-(color:--c-5f554c) outline-none focus:border-(color:--c-c69745)"
                     />
+                    </>
                     )}
                     {/* 预览拆 / 合章、这一章是它动到的那几章之一：章纲只读，说为什么（EXP-BATCH4 P7）。 */}
                     {outlineLocked(chapter.id) && (

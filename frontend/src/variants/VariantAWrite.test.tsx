@@ -32,6 +32,7 @@ import { changedEntries, sectionSummaries, sendableCount } from "./VariantAWrite
 // 落点那个数只有一份：判据照它算，不在测试里另写一个 10。
 import { LANDING_MARGIN } from "../agent/roundTracking";
 import { railButton, railLabel } from "./railTestKit";
+import { withoutBase } from "../test-fixtures/withoutBase";
 
 /**
  * 关联正文 fills backwards until the word budget runs out, and the budget is a
@@ -836,7 +837,7 @@ describe("正文抬头 · 标题点一下就地改名", () => {
       .mock.calls.map(([input, init]) => ({
         url: String(input),
         method: (init?.method ?? "GET").toUpperCase(),
-        body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+        body: init?.body === undefined ? undefined : withoutBase(JSON.parse(String(init.body))),
       }))
       .filter(
         (sent) =>
@@ -3135,7 +3136,7 @@ function chapterCreations() {
     .mock.calls.map(([input, init]) => ({
       url: String(input),
       method: (init?.method ?? "GET").toUpperCase(),
-      body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+      body: init?.body === undefined ? undefined : withoutBase(JSON.parse(String(init.body))),
     }))
     .filter((sent) => sent.method === "POST" && sent.url.endsWith("/chapters"));
 }
@@ -3415,7 +3416,7 @@ function stubChangeList(
       const headers = (init?.headers ?? {}) as Record<string, string>;
       const raw =
         init?.body === undefined || init.body === null ? null : String(init.body);
-      calls.push({ url, method, body: raw === null ? null : JSON.parse(raw) });
+      calls.push({ url, method, body: raw === null ? null : withoutBase(JSON.parse(raw)) });
       const json = (value: unknown) =>
         new Response(JSON.stringify(value), {
           status: 200,
@@ -6156,7 +6157,7 @@ describe("章号归系统管 · 号看位置，名看整条标题", () => {
       .mock.calls.map(([input, init]) => ({
         url: String(input),
         method: (init?.method ?? "GET").toUpperCase(),
-        body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+        body: init?.body === undefined ? undefined : withoutBase(JSON.parse(String(init.body))),
       }))
       .filter(
         (sent) =>

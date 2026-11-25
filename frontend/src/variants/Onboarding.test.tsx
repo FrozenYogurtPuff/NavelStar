@@ -5,6 +5,7 @@ import { COMPOSING } from "../ime.testkit";
 import { SessionProvider, useSession, type Session } from "../session";
 import type { Surface } from "../types";
 import { VariantA } from "./VariantA";
+import { withoutBase } from "../test-fixtures/withoutBase";
 
 /**
  * 空包上作者能做的三件事：起名（AC2）、建线（AC3）、建章（AC5、AC6），外加
@@ -32,7 +33,7 @@ function requestsTo(path: string) {
     .mock.calls.map(([input, init]) => ({
       url: String(input),
       method: (init?.method ?? "GET").toUpperCase(),
-      body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+      body: init?.body === undefined ? undefined : withoutBase(JSON.parse(String(init.body))),
     }))
     /*
       认的是**路径那一段**（`/api` 后面、`?` 前面），~~`url.includes(path)`~~：空书上协作钉在整本书上（2026-10-01），开页那一拍

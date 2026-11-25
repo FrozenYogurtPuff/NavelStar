@@ -103,8 +103,35 @@ export type World = {
    */
   pauseBackend(): void;
   resumeBackend(): void;
+  /**
+   * 这条用例**就是要**撞上「这一格在你编辑期间已被其他地方修改」（409 `base_changed`，BASECHECK）。不声明的用例，后端回了一次 `base_changed`，
+   * `dispose()` 收尾时就红（防误报守卫，单子 order-base-check 第 4 步）：作者正常打字也弹「内容已过时」，就是这一种红。
+   */
+  expectBaseChanged(): void;
   dispose(): Promise<void>;
 };
+
+/**
+ * BASECHECK 防误报守卫：后端每回一次 409 `base_changed` 就往这一个世界的这份日志里记一行（`backend/base_check.py` 的 `E2E_LOG_ENV`）。收尾时读它。
+ * 整轮跑完各条的记录另抄一份到 `test-results/base-changed-guard.log`，报告照它数「守卫拦下几次」。
+ */
+const BASE_CHANGED_LOG = "base-changed.log";
+const BASE_CHANGED_TALLY = path.join(FRONTEND_DIR, "test-results", "base-changed-guard.log");
+
+/** 守卫日志里的每一行（一次 409 `base_changed`）。没有文件 = 一次都没有。 */
+function readBaseChanged(file: string): string[] {
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, "utf8").split("\n").filter((line) => line.trim() !== "");
+}
+
+/** 正在跑的那一条用例叫什么（守卫那一行记它）；`globalTeardown` 扫孤儿时没有。 */
+function currentTitle(): string {
+  try {
+    return test.info().titlePath.join(" › ");
+  } catch {
+    return "（用例外）";
+  }
+}
 
 /** 还活着的世界。`globalTeardown` 会再扫一遍，免得某次崩溃留下孤儿进程。 */
 const live = new Set<World>();
@@ -393,6 +420,8 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
   fs.mkdirSync(configHome, { recursive: true });
   fs.mkdirSync(runFolder, { recursive: true });
   const env = childEnv(configHome, runFolder);
+  env.NAVELSTAR_E2E_BASE_CHANGED_LOG = path.join(dir, BASE_CHANGED_LOG);
+  let expectsBaseChanged = false;
 
   // 默认仍是空包。**只有显式的 `startSampleWorld()` 才加 `--sample`**：AC-P2 要的
   // 是「从起名开始」，一个已经有书名有章的包会让「起名」变成「改名」。
@@ -491,7 +520,22 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
     // 下活着的那个。走 `stopBackend()` 是为了先续上：用例红在 `pauseBackend()` 之后时，后端还停着。
     await stopBackend();
     await attachBackendOutput(backendRuns);
+    const refusals = readBaseChanged(path.join(dir, BASE_CHANGED_LOG));
     fs.rmSync(dir, { recursive: true, force: true });
+    if (refusals.length > 0) {
+      const title = currentTitle();
+      fs.mkdirSync(path.dirname(BASE_CHANGED_TALLY), { recursive: true });
+      fs.appendFileSync(
+        BASE_CHANGED_TALLY,
+        refusals.map((line) => `${expectsBaseChanged ? "expected" : "UNEXPECTED"}\t${title}\t${line}\n`).join(""),
+        "utf8",
+      );
+      if (!expectsBaseChanged) {
+        throw new Error(
+          `BASECHECK 防误报守卫：这条用例没声明要撞 base_changed（world.expectBaseChanged()），后端却回了 ${refusals.length} 次 409 base_changed：\n${refusals.join("\n")}`,
+        );
+      }
+    }
   };
   const world: World = {
     dir,
@@ -530,6 +574,9 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
     startBackend,
     pauseBackend,
     resumeBackend,
+    expectBaseChanged: () => {
+      expectsBaseChanged = true;
+    },
     dispose,
   };
 

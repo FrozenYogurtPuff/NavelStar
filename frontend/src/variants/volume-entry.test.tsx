@@ -6,6 +6,7 @@ import { SessionProvider } from "../session";
 import type { Work } from "../types";
 import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
+import { withoutBase } from "../test-fixtures/withoutBase";
 
 /**
  * 「卷与章」入口改版（作者 2026-09-12）：
@@ -50,7 +51,7 @@ function posts(path: "/volumes" | "/chapters") {
     .mock.calls.map(([input, init]) => ({
       url: String(input),
       method: (init?.method ?? "GET").toUpperCase(),
-      body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+      body: init?.body === undefined ? undefined : withoutBase(JSON.parse(String(init.body))),
     }))
     .filter((sent) => sent.method === "POST" && sent.url.endsWith(path));
 }
@@ -328,7 +329,7 @@ describe("每卷末尾那一行「＋ 添加章」：点一下就建「未命名
       .mock.calls.map(([input, init]) => ({
         url: String(input),
         method: (init?.method ?? "GET").toUpperCase(),
-        body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+        body: init?.body === undefined ? undefined : withoutBase(JSON.parse(String(init.body))),
       }))
       .filter((sent) => sent.method === "PATCH" && /\/api\/chapters\/[^/?]+$/.test(sent.url))
       .map((sent) => ({ url: sent.url, body: sent.body }));

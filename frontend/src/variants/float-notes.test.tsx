@@ -6,6 +6,7 @@ import { FULLTEXT_KINDS } from "../cardDirectory";
 import { SessionProvider, useSession, type Session } from "../session";
 import type { Work } from "../types";
 import { VariantA } from "./VariantA";
+import { withoutBase } from "../test-fixtures/withoutBase";
 
 /**
  * 笔记卡（N2，设计 `docs/float-cards-design.md` §12.1；作者 09-29：「再加一个额外的笔记卡，用户可以写任意想写的内容，就是类似草稿本，
@@ -96,7 +97,7 @@ function writes(): { method: string; url: string; body: unknown }[] {
     const method = (init?.method ?? "GET").toUpperCase();
     const url = String(input instanceof Request ? input.url : input);
     if (method === "GET" || !url.startsWith("/api/notes")) return [];
-    return [{ method, url, body: typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : null }];
+    return [{ method, url, body: typeof init?.body === "string" ? (withoutBase(JSON.parse(init.body)) as unknown) : null }];
   });
 }
 

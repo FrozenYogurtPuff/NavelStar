@@ -63,6 +63,7 @@ import { LiveDeckUiProvider } from "./liveDeckUi";
 import { ExistenceHost } from "./ExistenceHost";
 import { TimeMoveHost } from "./TimeMoveHost";
 import { HeldGoneNotices } from "./HeldRemoved";
+import { ConflictNotices } from "./ConflictNotices";
 import {
   DocumentEditorMode,
   FullscreenIcon,
@@ -2330,6 +2331,7 @@ function Workbench() {
               <BookElsewhereNotice />
               <DraftRecoveryNotice />
               <WriteErrorNotice />
+              <ConflictNotices />
               <HeldGoneNoticeSlot />
               {/*
                 批阅按钮的兜底登记（返修 R1）：预览开着时把这条对话每一条都登记一遍，卡画没画出来（那一轮切到了「过程」）live 卡抬头上都有按钮。不画任何东西。

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "./fixture";
 import { isUlid } from "./ids";
 import { SessionProvider, useSession, type Session } from "./session";
+import { withoutBase } from "./test-fixtures/withoutBase";
 
 /**
  * 时间轴接上写入之后的行为。
@@ -150,7 +151,7 @@ function stubPackage(
         method: (init?.method ?? "GET").toUpperCase(),
         body:
           typeof init?.body === "string"
-            ? (JSON.parse(init.body) as Record<string, unknown>)
+            ? (withoutBase(JSON.parse(init.body)) as Record<string, unknown>)
             : null,
       };
       calls.push(call);

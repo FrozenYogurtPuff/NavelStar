@@ -6,6 +6,7 @@ import { SessionProvider } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { VariantA } from "./VariantA";
 import { railButton } from "./railTestKit";
+import { withoutBaseText } from "../test-fixtures/withoutBase";
 
 /**
  * 收窄登场区间之前，先把「会有几份版本读不到」说给作者听。
@@ -57,7 +58,7 @@ function stubWorld(impact: Impact): Wire[] {
       wire.push({
         url,
         method,
-        body: init?.body === undefined || init.body === null ? null : String(init.body),
+        body: init?.body === undefined || init.body === null ? null : withoutBaseText(String(init.body)),
       });
       if (url.includes("/existence-impact")) return impactResponse(impact);
       if (method === "GET") throw new Error(`没有预料到的读请求 ${method} ${url}`);
@@ -282,7 +283,7 @@ function stubChangeList(items: ChangeItemView[], impact: Impact): Wire[] {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
       const method = (init?.method ?? "GET").toUpperCase();
-      const body = init?.body === undefined || init.body === null ? null : String(init.body);
+      const body = init?.body === undefined || init.body === null ? null : withoutBaseText(String(init.body));
       wire.push({ url, method, body });
       if (url.includes("/existence-impact")) return impactResponse(impact);
       // 清单面板只从「协作」里 `propose_*` 底下那张卡长出来，所以这条脉络上得真有

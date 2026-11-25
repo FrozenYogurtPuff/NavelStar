@@ -18,6 +18,7 @@ import { OptionPicker, usesOptionPicker } from "./OptionPicker";
 import { usePicker } from "./PickerHost";
 import { VersionDiff } from "./VersionDiff";
 import { VersionRail } from "./VersionRail";
+import { ConflictInline } from "./ConflictNotices";
 
 /**
  * Everything below a tensed card's heading: when it is on stage, the moment
@@ -768,6 +769,8 @@ export function TensedEditor({
                 </span>
               </button>
             )}
+            {/* 这一刻的描述保存时撞上了别处的修改（BASECHECK）：原地说一句，两颗钮同横条那一行。 */}
+            <ConflictInline cell={`cardText:${kind}:${id}:${viewingId ?? ""}`} className="mb-2" />
             {liveText !== null ? (
               /*
                 ~~候选**另铺一块**，真实那一块照旧画着作者的字~~——作者 10-15：「现在上面有diff细节，下面又有之前的原文，冗余了……删去下面的

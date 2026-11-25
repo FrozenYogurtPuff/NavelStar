@@ -130,7 +130,8 @@ describe("接书（landRemoteWork）：已确认值换成读回来的那一份�
   it("后端动过、作者往返途中没动过的那一章：正文换成后端那一份，草稿那一层清掉", async () => {
     const c2 = work.chapters.find((one) => one.id === "c2");
     if (c2 === undefined) throw new Error("fixture broken");
-    const remote: Work = { ...work, chapters: work.chapters.map((one) => (one.id === "c2" ? { ...one, text: "后端写进去的第二章。" } : one)) };
+    // revision 比作者那一笔存上时回的大：后端是在那一笔之后写的（BASECHECK F3：读回来的比写入链见过的旧就再读，不换上去）。
+    const remote: Work = { ...work, revision: 100, chapters: work.chapters.map((one) => (one.id === "c2" ? { ...one, text: "后端写进去的第二章。" } : one)) };
     const spy = backend(workAnswer(remote));
     const session = live(work);
     // 这一趟之前打的字已经存进去了（落定），这一趟里没再动它。
@@ -147,9 +148,11 @@ describe("接书（landRemoteWork）：已确认值换成读回来的那一份�
     expect(traffic(spy).filter((call) => call.method === "GET" && call.url === "/api/work")).toHaveLength(1);
   });
 
-  it("往返途中作者又在那一章上打过字：草稿留着、记进「屏幕上是你打的那一份」，不被接书清掉", async () => {
+  it("往返途中作者又在那一章上打过字、还没存：草稿留着，不被接书清掉；那一笔带接书之前那一份当底稿去（BASECHECK，后端才拦得住）", async () => {
+    const c2 = work.chapters.find((one) => one.id === "c2");
+    if (c2 === undefined) throw new Error("fixture broken");
     const remote: Work = { ...work, chapters: work.chapters.map((one) => (one.id === "c2" ? { ...one, text: "后端写进去的第二章。" } : one)) };
-    backend(workAnswer(remote));
+    const spy = backend(workAnswer(remote));
     const session = live(work);
     const run = session().openRemoteRun();
     run.adopted = 1;
@@ -161,7 +164,13 @@ describe("接书（landRemoteWork）：已确认值换成读回来的那一份�
       await session().closeRemoteRun(run);
     });
     expect(session().drafts["c2"]).toBe(typed);
-    expect(session().heldDrafts).toEqual({ c2: true });
+    // ~~记进 heldDrafts「屏幕上是你打的那一份；再打字，存进去的就是屏幕上这一份」~~：再存进去就把后端刚写的整章盖掉。现在那一笔钉住接书之前那一份当底稿，
+    // 后端那一份已经不是它 → 409 base_changed、交给作者选（`session.baseCheck.test.tsx`、e2e base-check.spec.ts）。
+    expect(session().heldDrafts).toEqual({});
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(traffic(spy).some((call) => call.method === "PUT" && call.url === "/api/chapters/c2/text")).toBe(true));
+    const put = traffic(spy).find((call) => call.method === "PUT" && call.url === "/api/chapters/c2/text");
+    expect((put?.body as { base?: { text?: string } } | undefined)?.base?.text).toBe(c2.text);
   });
 });
 

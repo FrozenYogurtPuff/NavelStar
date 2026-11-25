@@ -259,7 +259,7 @@ describe("F3：接书读回来的那一份比写入链还旧（读在一笔落�
     expect(chapterOutline(session, "c2")).toBe(typed);
     expect(reads).toBe(3);
     // 隔 1 秒再接一次（`LANDING_RETRY_DELAYS[0]`）：这一次读回来的是新的那一份，接上。
-    await waitFor(() => expect(session().planWork.revision).toBe(51), { timeout: 3000 });
+    await waitFor(() => expect(session().planWork.revision).toBe(51));
     expect(reads).toBe(4);
     expect(chapterOutline(session, "c2")).toBe(typed);
   });
@@ -280,7 +280,7 @@ describe("F5：后端多半已经写了、这一页没接上的那几个出口�
     await act(async () => {
       expect(await session().reloadWork()).toBe(false);
     });
-    await waitFor(() => expect(session().planWork.revision).toBe(remote.revision), { timeout: 3000 });
+    await waitFor(() => expect(session().planWork.revision).toBe(remote.revision));
     expect(chapterOutline(session, "c2")).toBe("撤回删除放回来的章纲。");
   });
 

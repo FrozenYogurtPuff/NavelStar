@@ -5,6 +5,7 @@ import { PlainTextManuscript } from "../PlainTextManuscript";
 import { SessionProvider, useSession } from "../session";
 import { DocumentEditorMode } from "./DocumentEditorMode";
 import { VariantA } from "./VariantA";
+import { withoutBase } from "../test-fixtures/withoutBase";
 
 let observedSession: ReturnType<typeof useSession> | null = null;
 
@@ -54,7 +55,7 @@ function sentWrites() {
         url: String(input instanceof Request ? input.url : input),
         body:
           typeof init?.body === "string"
-            ? (JSON.parse(init.body) as unknown)
+            ? (withoutBase(JSON.parse(init.body)) as unknown)
             : null,
       },
     ];

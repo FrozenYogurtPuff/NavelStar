@@ -14,6 +14,7 @@ import type { BeatTextRange } from "./types";
 import { VariantA } from "./variants/VariantA";
 import { PlainTextManuscript } from "./PlainTextManuscript";
 import { selectManuscriptRange } from "./test-setup";
+import { withoutBase } from "./test-fixtures/withoutBase";
 
 /**
  * 正文与节拍这一片接上写入之后的行为。
@@ -89,7 +90,7 @@ function stubPackage(fail: (call: Call) => Response | null = () => null): Call[]
         method: (init?.method ?? "GET").toUpperCase(),
         body:
           typeof init?.body === "string"
-            ? (JSON.parse(init.body) as Record<string, unknown>)
+            ? (withoutBase(JSON.parse(init.body)) as Record<string, unknown>)
             : null,
       };
       calls.push(call);

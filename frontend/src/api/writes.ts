@@ -122,6 +122,12 @@ export type WriteFailure = {
   /** The backend's own `error` slug, or `unreachable` when nothing answered. */
   kind: string;
   detail: string;
+  /**
+   * 409 `base_changed`（BASECHECK，合同 `contracts/base-check.json`）带的那两格：过时的是哪几格（`fields`），那几格库里现在是什么（`current`，形状同请求体
+   * 里那一格）。别的失败没有。
+   */
+  fields?: string[];
+  current?: Record<string, unknown>;
 };
 
 export type WriteResult =
@@ -167,9 +173,12 @@ type Body<O extends keyof operations> = operations[O] extends {
  * all; that assertion is only meaningful because this one preserves them.
  */
 type Patch<O extends keyof operations, Domain> = {
-  [K in keyof Body<O>]: K extends keyof Domain
-    ? Exclude<Body<O>[K], null> | Extract<Domain[K], null>
-    : never;
+  [K in keyof Body<O>]: K extends "base"
+    ? // 底稿（BASECHECK）只在传输层有、领域模型里没有这一格：照生成的那一份原样放过去。
+      Body<O>[K]
+    : K extends keyof Domain
+      ? Exclude<Body<O>[K], null> | Extract<Domain[K], null>
+      : never;
 };
 
 function stringField(body: unknown, key: keyof ErrorBody): string | null {
@@ -315,12 +324,19 @@ async function failureOf(response: Response): Promise<WriteFailure> {
   const kind = unreachable
     ? "unreachable"
     : (slug ?? (switched ? PACKAGE_SWITCHED : `http_${response.status}`));
-  return {
+  const failure: WriteFailure = {
     kind,
     detail:
       stringField(payload, "detail") ??
       (kind === PACKAGE_SWITCHED ? PACKAGE_SWITCHED_DETAIL : response.statusText),
   };
+  // BASECHECK：底稿对不上那一种带着那几格库里现在的值，页面拿它把那一格读回来（`writeQueue` 的 `holdConflict`）。
+  if (kind === "base_changed" && typeof payload === "object" && payload !== null) {
+    const { fields, current } = payload as { fields?: unknown; current?: unknown };
+    if (Array.isArray(fields)) failure.fields = fields.filter((one): one is string => typeof one === "string");
+    if (typeof current === "object" && current !== null && !Array.isArray(current)) failure.current = current as Record<string, unknown>;
+  }
+  return failure;
 }
 
 /** 回话读成 JSON。成功体读不出来时 `payload` 是 `null`，由各自的 guard 去说。 */
