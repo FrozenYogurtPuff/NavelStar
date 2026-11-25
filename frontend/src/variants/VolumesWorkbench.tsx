@@ -1146,7 +1146,7 @@ export function VolumesSurface({
               onClick={() => toggle(bucket.key)}
               className="flex min-w-0 flex-1 items-center gap-2 text-left"
             >
-              <Chevron open={!folded} className="text-(color:--c-c0b4a6)" />
+              <Chevron open={!folded} className="text-(color:--c-978c82)" />
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-(color:--c-d79a35)" />
               <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-(color:--c-4f4842)">
                 {bucket.title}

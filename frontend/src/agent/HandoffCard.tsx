@@ -337,7 +337,7 @@ export function HandoffCard({
             {tools}
           </div>
           {!expanded && where !== null && (
-            <p data-handoff-place="" title={where.place} className="mt-0.5 truncate text-[12px] leading-5 text-(color:--c-a0958a)">
+            <p data-handoff-place="" title={where.place} className="mt-0.5 truncate text-[12px] leading-5 text-(color:--c-978c82)">
               {where.place}
             </p>
           )}
@@ -362,7 +362,7 @@ export function HandoffCard({
             </p>
           )}
           {!expanded && counts.length > 0 && (
-            <p data-handoff-counts="" className="text-[12px] leading-5 text-(color:--c-a0958a)">
+            <p data-handoff-counts="" className="text-[12px] leading-5 text-(color:--c-978c82)">
               <Dotted parts={counts} />
             </p>
           )}
@@ -388,7 +388,7 @@ export function HandoffCard({
             type="button"
             data-handoff-expand=""
             aria-expanded={expanded}
-            className="mt-1.5 w-full rounded py-0.5 text-[11px] leading-5 text-(color:--c-a0958a) transition hover:bg-(color:--c-f3eadb) hover:text-(color:--c-5c554e)"
+            className="mt-1.5 w-full rounded py-0.5 text-[11px] leading-5 text-(color:--c-978c82) transition hover:bg-(color:--c-f3eadb) hover:text-(color:--c-5c554e)"
             onClick={() => setExpanded(!expanded)}
           >
             {expanded ? "收起 ▴" : "展开全部 ▾"}

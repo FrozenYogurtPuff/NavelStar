@@ -188,7 +188,7 @@ export function LongThreadNotes({
         </div>
       )}
       {running && (
-        <p role="status" data-long-thread-running="" className="text-[12px] leading-5 text-(color:--c-a0958a)">
+        <p role="status" data-long-thread-running="" className="text-[12px] leading-5 text-(color:--c-8d8277)">
           {COMPACTING_NOTE}
         </p>
       )}
@@ -239,7 +239,7 @@ export function CompactedDivider({ threadId, active }: { threadId: string; activ
         <span aria-hidden className="h-px flex-1 bg-(color:--c-e0d6ca)" />
       </div>
       {cells.length > 0 && (
-        <p data-compacted-usage="" className="mt-0.5 flex flex-wrap justify-center gap-x-1.5 text-[11px] leading-4 text-(color:--c-b3a89c) tabular-nums">
+        <p data-compacted-usage="" className="mt-0.5 flex flex-wrap justify-center gap-x-1.5 text-[11px] leading-4 text-(color:--c-8d8277) tabular-nums">
           {cells.map((cell, index) => (
             <span key={cell.key} className="flex gap-x-1.5">
               {index > 0 && <span aria-hidden>·</span>}

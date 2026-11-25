@@ -31,7 +31,7 @@ export const PRIMARY =
 export const GO =
   "inline-flex items-center gap-1 rounded-lg bg-(color:--c-2f7d55) px-2.5 py-1 text-[12px] text-white transition hover:bg-(color:--c-276a48) disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)";
 /** 弱一档的字按钮（「舍弃」：不抢「开始撰写」）。 */
-export const WEAK = "rounded px-0.5 py-1 text-[12px] text-(color:--c-a0958a) transition hover:text-(color:--c-5c554e) disabled:cursor-not-allowed disabled:text-(color:--c-c9c2b8)";
+export const WEAK = "rounded px-0.5 py-1 text-[12px] text-(color:--c-978c82) transition hover:text-(color:--c-5c554e) disabled:cursor-not-allowed disabled:text-(color:--c-c9c2b8)";
 
 /** 状态那一颗的颜色：待批准是要作者动手的那一种，深一点；写好了 / 已舍弃淡下去。 */
 const STATUS_CLASS: Readonly<Record<Handoff["status"], string>> = {
@@ -55,7 +55,7 @@ export function HandoffHead({ handoff, titleId, large = false }: { handoff: Hand
       <span data-handoff-status-label="" className={`rounded px-1.5 text-[11px] leading-5 ${STATUS_CLASS[handoff.status]}`}>
         {HANDOFF_STATUS_LABELS[handoff.status]}
       </span>
-      <span data-handoff-version-line="" className="text-[11px] text-(color:--c-a0958a)">
+      <span data-handoff-version-line="" className="text-[11px] text-(color:--c-978c82)">
         {handoffVersionLine(handoff)}
       </span>
       {approvedBy !== null && (

@@ -310,7 +310,7 @@ function TimelineList({
         aria-label={label}
         title={label}
         onClick={() => removeRow(node)}
-        className="pointer-events-none absolute right-5 top-1/2 grid h-4 w-4 -translate-y-1/2 place-items-center rounded bg-(color:--c-fbf9f6) text-[13px] leading-none text-(color:--c-a79b90) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:pointer-events-auto focus-visible:bg-white focus-visible:opacity-100 group-hover/time:pointer-events-auto group-hover/time:opacity-100"
+        className="pointer-events-none absolute right-5 top-1/2 grid h-4 w-4 -translate-y-1/2 place-items-center rounded bg-(color:--c-fbf9f6) text-[13px] leading-none text-(color:--c-978c82) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:pointer-events-auto focus-visible:bg-white focus-visible:opacity-100 group-hover/time:pointer-events-auto group-hover/time:opacity-100"
       >
         <Glyph name="close" />
       </button>
@@ -807,7 +807,7 @@ function TimelineList({
                               : "border-transparent text-(color:--c-6b6058)"
                     }`}
                   >
-                    <Caret open={open} className="text-(color:--c-a79b8d)" />
+                    <Caret open={open} className="text-(color:--c-8d8277)" />
                     {/* 名字那一格挂 `data-time-name`（同时间点那一行，e2e 量它看不看得全，EXP-BATCH4 单 19 · 五）。 */}
                     <span data-time-name="" className="min-w-0 flex-1 truncate">
                       <LiveName mark={mark} title={node.title} />

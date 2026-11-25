@@ -84,7 +84,7 @@ export function RelationArrow({
           </span>
         )
       )}
-      <span aria-hidden="true" className="flex items-center text-(color:--c-b3a594)">
+      <span aria-hidden="true" className="flex items-center text-(color:--c-8d8277)">
         {directed && pointing === "left" && head("left")}
         <span className={`flex-1 bg-current ${large ? "h-[1.5px]" : "h-px"}`} />
         {directed && pointing === "right" && head("right")}

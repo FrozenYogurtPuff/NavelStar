@@ -267,7 +267,7 @@ export function ChangeSection({
                       onClick={() => toggle(row.key, row.change)}
                       className="flex min-w-0 flex-1 items-baseline gap-2 rounded-md px-1 py-1.5 text-left text-[13px] transition hover:bg-(color:--c-f5f1eb)"
                     >
-                      <span className="shrink-0 self-center text-(color:--c-b3a89c)">
+                      <span className="shrink-0 self-center text-(color:--c-978c82)">
                         <Caret open={expanded} />
                       </span>
                       {row.verb !== null && (

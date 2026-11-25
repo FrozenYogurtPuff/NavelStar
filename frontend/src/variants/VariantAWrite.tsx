@@ -510,7 +510,7 @@ function OutlineJump({
         type="button"
         aria-label={`删除「${title}」`}
         onClick={onDelete}
-        className="grid h-4 w-4 shrink-0 place-items-center rounded text-[13px] leading-none text-(color:--c-bdb1a5) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"
+        className="grid h-4 w-4 shrink-0 place-items-center rounded text-[13px] leading-none text-(color:--c-8d8277) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"
       >
         <Glyph name="close" />
       </button>
@@ -1781,7 +1781,7 @@ function StructureTree({
                   dropLine?.header === bucket.key ? "bg-(color:--c-f3e6d2) ring-1 ring-(color:--c-dcc49a)" : ""
                 }`}
               >
-                <Caret open={!foldedVolumes.has(bucket.key)} className="text-(color:--c-d79a35)" />
+                <Caret open={!foldedVolumes.has(bucket.key)} className="text-(color:--c-b87819)" />
                 <span className="flex min-w-0 flex-col">
                   <span className="truncate text-[11.5px] font-semibold text-(color:--c-6b6058)">
                     {bucket.title}
@@ -2179,7 +2179,7 @@ function StructureTree({
                                   return refused === undefined;
                                 });
                               }}
-                              className="absolute right-[57px] top-1/2 grid h-4 w-4 -translate-y-1/2 place-items-center rounded text-[13px] leading-none text-(color:--c-bdb1a5) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:bg-white focus-visible:opacity-100 group-hover/beat:opacity-100"
+                              className="absolute right-[57px] top-1/2 grid h-4 w-4 -translate-y-1/2 place-items-center rounded text-[13px] leading-none text-(color:--c-8d8277) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:bg-white focus-visible:opacity-100 group-hover/beat:opacity-100"
                             >
                               <Glyph name="close" />
                             </button>
@@ -2454,7 +2454,7 @@ function ChapterPlanNodes({ chapterId }: { chapterId: string }) {
         <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: colorOf(first) }} />
         <span className="min-w-0 truncate">{firstLabel}</span>
         {more !== "" && <span className="shrink-0 text-(color:--c-978c82)">等 {nodes.length} 个</span>}
-        <Chevron open={open} className="text-(color:--c-aa9a89)" />
+        <Chevron open={open} className="text-(color:--c-978c82)" />
       </button>
       {open && (
         <div
@@ -2588,7 +2588,7 @@ function CurrentStoryTimePicker({
               {conflicts.length} 处冲突
             </Tag>
           )}
-          <Chevron open={open} className="text-(color:--c-aa9a89)" />
+          <Chevron open={open} className="text-(color:--c-978c82)" />
         </button>
         {overridden && (
           <button
@@ -6651,7 +6651,7 @@ const UNDER_TOOLBAR_ACTION =
 
 /** 抬头底下那条状态格子的外观。两支共用，别让它们长得不一样。离上面 ~~`mt-4`~~ `mt-2`（11-19 抬头压矮，同抬头那一段）。 */
 const STATUS_ROW =
-  "mt-2 flex items-center gap-2 rounded-lg bg-(color:--c-faf7f1) px-3 py-2 text-[12px] text-(color:--c-9a8c7e)";
+  "mt-2 flex items-center gap-2 rounded-lg bg-(color:--c-faf7f1) px-3 py-2 text-[12px] text-(color:--c-8d8277)";
 
 /** 正文先不能打字时那一句里「这一条要动什么」，按类说（单子 order-fe-preview-lock 第 2 条：「字可以按类微调，结构不变」）。 */
 const TYPING_LOCK_WHAT: ReadonlyMap<string, string> = new Map([
@@ -8702,7 +8702,7 @@ export function WriteSurface() {
                 >
                   <Glyph name="outline" className="text-[13px]" />
                   <span>本章总览</span>
-                  <Chevron className="-rotate-90 text-(color:--c-aa9a89)" />
+                  <Chevron className="-rotate-90 text-(color:--c-978c82)" />
                 </button>
               )}
             </div>

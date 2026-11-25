@@ -15,7 +15,7 @@ import { copyText } from "./copy";
 
 /** 淡色按钮那一档的颜色：平时淡、悬停 / 焦点加深带浅底。图标那一档和字那一档共用。 */
 const QUIET_INK =
-  "rounded-md text-(color:--c-a0958a) transition hover:bg-(color:--c-f1e7d6) hover:text-(color:--c-3f3934) focus-visible:bg-(color:--c-f1e7d6) focus-visible:text-(color:--c-3f3934) focus-visible:outline-none";
+  "rounded-md text-(color:--c-8d8277) transition hover:bg-(color:--c-f1e7d6) hover:text-(color:--c-3f3934) focus-visible:bg-(color:--c-f1e7d6) focus-visible:text-(color:--c-3f3934) focus-visible:outline-none";
 
 /** 这一类淡色图标按钮的样子（交接单抬头那颗放大图标、提议卡卡头的 ↗ 同一档）。不含外边距：各处按自己那一行对齐。 */
 export const QUIET_ICON_BUTTON = `inline-grid h-7 w-7 shrink-0 place-items-center ${QUIET_INK}`;

@@ -461,7 +461,7 @@ describe("返修 fix2（作者 10-28 看截图：按钮名和颜色、表头只�
     const place = head.nextElementSibling as HTMLElement;
     expect(place.getAttribute("data-handoff-place")).toBe("");
     expect(place.textContent).toBe("青绫纸 · 插在第 2 段之后");
-    expect(place.className.split(/\s+/)).toEqual(expect.arrayContaining(["text-[12px]", "text-(color:--c-a0958a)"]));
+    expect(place.className.split(/\s+/)).toEqual(expect.arrayContaining(["text-[12px]", "text-(color:--c-978c82)"]));
     expect(card().textContent).not.toContain("信是用旧年的青绫纸封的");
 
     const firstCell = (root: Element) => {
