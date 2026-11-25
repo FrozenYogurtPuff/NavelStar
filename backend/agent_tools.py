@@ -5465,7 +5465,7 @@ def propose_text_ref_update(
     ref = _text_ref_of(work, node, ref_id)
     cells = _text_ref_landing(work, from_chapter_id, from_beat_id, to_chapter_id, to_beat_id, time_point_id, package=package)
     if text_ref_cells(ref) == cells:
-        raise InvalidTarget("这一段对应正文的起止和对应时间和现在一样，什么都没改。")
+        raise InvalidTarget("这一处对应正文的起止和对应时间和现在一样，什么都没改。")
     return _append_structural(
         package, thread_id, round_id, "plan.node.ref.update", {"node_id": node_id, "ref_id": ref_id}, cells, rationale,
     )

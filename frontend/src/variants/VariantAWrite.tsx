@@ -5773,7 +5773,7 @@ function ChangeListTab({
         if (apply.to === "planNodeRefUpdate") {
           const holder = planWork.nodes.find((node) => node.id === apply.nodeId);
           if (holder === undefined || !holder.textRefs.some((ref) => ref.id === apply.refId)) {
-            return { why: "这一段对应正文已经不在了", wait: false };
+            return { why: "这一处对应正文已经不在了", wait: false };
           }
           // 整段换：两端和对应时间三格都写（`null` 的对应时间就是把它摘掉），不是只写变了的那几格。
           session.updateTextRef(apply.nodeId, apply.refId, {

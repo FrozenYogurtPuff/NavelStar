@@ -63,7 +63,7 @@ CASES: dict[str, tuple[str, Step | None, Step, str]] = {
     ),
     "text-ref-whose-chapter-is-gone": (
         "/text-refs/ref-n1-1", None, lambda c: _ok(c.delete("/chapters/c1")),
-        "这条对应正文指向的章已被删除。",
+        "这一处对应正文指向的章已被删除。",
     ),
     # k4 没有关系卡、没有哪一刻的描述：删了它，没了的只有「存在时间设在 t3 上的那张卡」这一样（k5 也从 t3 起，但它还在）。
     "time-point-whose-card-is-gone": (

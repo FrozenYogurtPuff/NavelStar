@@ -194,9 +194,9 @@ _PLAIN_REASONS_BY_KIND: dict[str, dict[str, str]] = {
     },
     # 删一条对应正文：「它」就是这一条，不是哪个节点「挂的」。
     "planNodeRefRemove": {
-        "text reference chapter is missing": "这条对应正文指向的章已被删除。",
-        "text reference beat is missing": "这条对应正文指向的节拍已被删除或移到了其他章。",
-        "text reference time point is missing": "这条对应正文所在的时间点已被删除。",
+        "text reference chapter is missing": "这一处对应正文指向的章已被删除。",
+        "text reference beat is missing": "这一处对应正文指向的节拍已被删除或移到了其他章。",
+        "text reference time point is missing": "这一处对应正文所在的时间点已被删除。",
     },
     # 删时间点：没了的是存在时间设在这个时间点上的那张卡（`validate_time` 的 `refs["existence"]`），不是「这张卡」。
     "timePointRemove": {
