@@ -3593,3 +3593,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 后端：`settings.py` `_qualified`「…请前往设置重新选择」（fe 核出这句现在到不了页面，`_view_model` 吞了）；`organizer.py` / `writer.py` 服务商出错表、`agent.py` 正文模型用不了那三句、作品文件夹那句改「请前往「设置 · …」」；采纳回给模型的话「段对应正文」→「处」。新增 `test_copy_settings.py`。
   - 门槛与刀：worker-gate @3eeb567 PASS（12:32:11 起，晚于提交 12:30:03：ruff 0、mypy 316 文件 0、pytest 5614 覆盖闸干净、verify 9058 + schema.ts matches、e2e 993 ✘ 0，42.7 分）；刀「carriedLine 改回一律『个』」红 9 条。
   - 合入：QUIET_OK 13:30:50 → 备份（ts `20261125-133105-before-copyset`，integrity 全 ok）→ ff `17d5b9b..3eeb567` → w5:p9 重启 8000；GET /work 200、OpenAPI 179、books_quick_check ALL_OK、history_index_count ok。截图 `worker-out/copy-settings-measure/shots/`。
+- **11-25 合入 `ffc27f2`（默认主题里不到 3:1 的字和记号提到 3:1，CONTRAST）**：作者 11-25「都做」+ 11-23 常设授权——只合、不出包、不推。单子 `orders/order-default-contrast.md`，报告 `worker-out/default-contrast/report.md`。
+  - 颜色（`74f3c50`）：默认主题量到 315 处（元素×页）不到 3:1，落在 68 处写字的类、9 堆（协作栏上下文分隔点、最左栏分类名、标签栏、搜索框、章号 / 节点序号、计数字数时刻、单个记号「＋→↗」、圆点、提示字）；只换写字那一处的类，同一条暖灰梯子上取刚到 3:1 的最浅一格，只用到已有三格 `--c-978c82` / `--c-8d8277` / `--c-a0866a`，调色板色值一格没改。故事线设置「⚙」换深（CONTROL 核了作者 10-21 原话，「淡色」是实现者配的）；大纲节拍编号、正文当前章章号、历史摘要平时那一档各深一格保层次；故事线节点序号后三档并成一档。
+  - 文案（`dbc9d88`）：「N 份版本」→「N 个版本」；「这条 / 这一段对应正文」→「这一处对应正文」（`session.tsx:7626` 留到 BASECHECK 合后）。
+  - 守卫（`ffc27f2`）：`e2e/default-contrast.spec.ts` 默认主题九页 + 设置每一类 + 书架 0 处不到 3:1（15–18 秒）。
+  - 判据：13 套预设按改前要求逐元素比，改前够改后不够 0；逐像素 35 张 JUDGE-PASS（只有换了类的元素变，底色 / 框线 0 变）。刀 2/2（「＋」改回原色 → 守卫红；改 `--c-8d8277` 色值 → 判据 JUDGE-FAIL 712 处）。worker-gate @ffc27f2 PASS（14:28:07 起，晚于提交 14:20:35：ruff 0、mypy 316 文件 0、pytest 5614 覆盖闸干净、verify 9058 + schema.ts matches、e2e 994 ✘ 0）。
+  - 合入：QUIET_OK 15:49:17 → 备份（ts `20261125-154924-before-contrast`，四本 integrity ok）→ ff `d0ad5e2..ffc27f2` → w5:p9 重启 8000；GET /work 200、OpenAPI 179、books_quick_check ALL_OK、history_index_count 四本 ok。对比图 `worker-out/default-contrast/shots/`（六张）。
