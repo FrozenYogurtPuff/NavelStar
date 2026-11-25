@@ -1409,6 +1409,14 @@ def _sample_calls(said: str) -> list[tuple[str, dict[str, Any]]]:
         if match.group(1) in chapters:
             found.append((match.start(), "propose_chapter",
                           {"action": "rename", "id": chapters[match.group(1)], **blank, "title": match.group(2), "rationale": "照作者的话改章名"}))
+    # 挪章（第 5 批，还走前端老路）：「混着一起采纳」那一条拿它当名单外的例子（~~改章名~~第 3 批搬到了后端）。
+    chapter_volumes = {str(chapter.get("title", "")): chapter.get("volumeId") for chapter in sample.get("chapters", [])}
+    for match in re.finditer(r"把「([^」]+)」挪到「([^」]+)」后面", said):
+        if match.group(1) in chapters and match.group(2) in chapters:
+            found.append((match.start(), "propose_chapter", {
+                **blank, "action": "move", "id": chapters[match.group(1)], "volume_id": chapter_volumes[match.group(2)],
+                "after_id": chapters[match.group(2)], "rationale": "照作者的话挪这一章",
+            }))
     for match in re.finditer(r"把节拍「([^」]+)」删掉", said):
         if match.group(1) in beats:
             found.append((match.start(), "propose_beat", {
@@ -1435,6 +1443,38 @@ def _sample_calls(said: str) -> list[tuple[str, dict[str, Any]]]:
                 "action": "add", "id": None, "line_id": lines[match.group(1)], "parent_id": None, "after_id": None,
                 "title": match.group(2), "body": "雨夜查账，核对青绫纸出库单。",
                 "rationale": "照作者的话新添计划节点",
+            }))
+    # 采纳搬到后端第 3 批（整格改字 20 类，单子 order-adopt-b3）的 e2e：真书最多的四类（章纲、卡片描述、计划节点几格、卷纲）。
+    volumes = {str(volume.get("title", "")): str(volume["id"]) for volume in sample.get("volumes", [])}
+    concepts = {str(card.get("title", "")): str(card["id"]) for card in sample.get("concepts", [])}
+    nodes = {str(node.get("title", "")): str(node["id"]) for node in sample.get("nodes", [])}
+    for match in re.finditer(r"把「([^」]+)」的章纲改成「([^」]+)」", said):
+        if match.group(1) in chapters:
+            found.append((match.start(), "propose_outline", {
+                "scope": "chapter", "id": chapters[match.group(1)], "outline": match.group(2), "rationale": "照作者的话改章纲",
+            }))
+    for match in re.finditer(r"把「([^」]+)」的卷纲改成「([^」]+)」", said):
+        if match.group(1) in volumes:
+            found.append((match.start(), "propose_outline", {
+                "scope": "volume", "id": volumes[match.group(1)], "outline": match.group(2), "rationale": "照作者的话改卷纲",
+            }))
+    for match in re.finditer(r"把设定卡「([^」]+)」的描述改成「([^」]+)」", said):
+        if match.group(1) in concepts:
+            found.append((match.start(), "propose_card", {
+                "action": "set_description", "id": concepts[match.group(1)], "at": "origin", "description": match.group(2),
+                "rationale": "照作者的话改描述",
+            }))
+    points = {str(node.get("title", "")): str(node["id"]) for node in sample.get("timeNodes", []) if node.get("kind") == "point"}
+    for match in re.finditer(r"把设定卡「([^」]+)」的登场改到「([^」]+)」", said):
+        if match.group(1) in concepts and match.group(2) in points:
+            found.append((match.start(), "propose_card", {
+                "action": "set_existence", "id": concepts[match.group(1)], "at": "origin", "exists_from": points[match.group(2)],
+                "exists_until": "unchanged", "rationale": "照作者的话改登场",
+            }))
+    for match in re.finditer(r"把计划节点「([^」]+)」改名叫「([^」]+)」", said):
+        if match.group(1) in nodes:
+            found.append((match.start(), "propose_plan_node", {
+                "action": "set_title", "id": nodes[match.group(1)], "title": match.group(2), "rationale": "照作者的话改计划节点标题",
             }))
     for match in re.finditer(r"新添故事线「([^」]+)」", said):
         found.append((match.start(), "propose_story_line", {

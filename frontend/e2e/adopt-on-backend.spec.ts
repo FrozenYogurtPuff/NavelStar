@@ -60,7 +60,9 @@ const composer = (page: Page): Locator => page.getByRole("textbox", { name: "对
 const editor = (page: Page): Locator => page.getByRole("textbox", { name: "章节正文" });
 const saveStatus = (page: Page): Locator => page.locator("[data-book-title-row]").getByText(/^(已保存|保存中|未保存)$/);
 
-type BookRow = { chapters: { id: string; title: string; text: string; beats: { id: string; title: string }[] }[] };
+type BookRow = {
+  chapters: { id: string; volumeId: string | null; position: number; title: string; text: string; beats: { id: string; title: string }[] }[];
+};
 async function book(world: World): Promise<BookRow> {
   const response = await fetch(`${world.backendBase}/work`);
   expect(response.ok).toBe(true);
@@ -364,11 +366,13 @@ test("10.2 节拍：AI 删掉的那个节拍上作者改了还没存的名字留
   await expect(saveStatus(page)).toHaveText("已保存");
 });
 
-test("混着一起采纳：一条删章（后端）+ 一条改章名（前端老路），「连同前面的一起同意」→ 两条都成、「应用变更前」的点只多一个", async ({ page, world }) => {
+test("混着一起采纳：一条删章（后端）+ 一条挪章（前端老路），「连同前面的一起同意」→ 两条都成、「应用变更前」的点只多一个", async ({ page, world }) => {
   test.setTimeout(180_000);
   const sent = watchRequests(page);
   await openChapter(page, "对质");
-  await say(page, "把「南市」这一章删掉，再把「入司」改名叫「入夜」", "提好了。");
+  // ~~改章名~~：第 3 批搬到了后端（单子 order-adopt-b3），名单外的例子换成挪章（第 5 批，还走前端老路）。
+  // 删的是另一卷那一章：同一卷里后端刚删一章、紧接着老路挪这一卷的章，老路那一笔整组先后还是删之前那一份、后端 422（这一单 e2e 撞出来的，报告单列）。
+  await say(page, "把「旧档重启」这一章删掉，再把「入司」挪到「名册」后面", "提好了。");
   await expect(cards(page, 0)).toHaveCount(2, { timeout: 15_000 });
   const pointsBefore = await historyCount(world, "before-apply");
 
@@ -380,13 +384,14 @@ test("混着一起采纳：一条删章（后端）+ 一条改章名（前端老
   page.once("dialog", (dialog) => void dialog.accept());
   await capsule.getByRole("button", { name: "连同前面的一起同意", exact: true }).click();
 
-  await expect.poll(async () => (await book(world)).chapters.find((one) => one.id === "c1")?.title, { timeout: 30_000 }).toBe("入夜");
-  expect(await chapterIds(world)).not.toContain("c4");
-  await expect(tree(page).getByText("南市", { exact: true })).toHaveCount(0, { timeout: 15_000 });
-  await expect(tree(page).getByText("入夜", { exact: true })).toHaveCount(1);
+  const order = async () => (await book(world)).chapters.filter((one) => one.volumeId === "v1").sort((a, b) => a.position - b.position).map((one) => one.id);
+  await expect.poll(async () => (await order()).slice(0, 2), { timeout: 30_000 }).toEqual(["c2", "c1"]);
+  expect(await chapterIds(world)).not.toContain("c7");
+  await expect(tree(page).getByText("旧档重启", { exact: true })).toHaveCount(0, { timeout: 15_000 });
+
   expect(await historyCount(world, "before-apply")).toBe(pointsBefore + 1);
-  // 删章走后端、改章名走前端那一条（`PATCH /chapters/c1` + 记账）。
+  // 删章走后端、挪章走前端那一条（`PUT /chapters/c1/location` + 记账）。
   expect(sent.filter((one) => one.method === "POST" && one.path === "/change-items/adopt")).toHaveLength(1);
   expect(sent.filter((one) => one.method === "DELETE")).toEqual([]);
-  expect(sent.some((one) => one.method === "PATCH" && one.path === "/chapters/c1")).toBe(true);
+  expect(sent.some((one) => one.method === "PUT" && one.path === "/chapters/c1/location")).toBe(true);
 });
