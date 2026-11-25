@@ -94,6 +94,8 @@ export function TakeBackDialog({
       onDone(takenBackLine(preview.name, also.length));
       return;
     }
+    // 回 200 却读不懂回包（BASECHECK F5）：后端多半已经拿回了，照成功那样整份重读（同「只拿回这一章」那一处）。
+    if (outcome.kind === "failed" && outcome.failure.kind === "invalid_response") await session.reloadWork();
     setBusy(false);
     if (outcome.kind === "needsMore") {
       // 后端那句只是原因（be 1b266ff，CONTROL 11-12：前缀一律前端加），同拿不回那一路「恢复失败：{原因}」。

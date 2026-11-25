@@ -116,7 +116,18 @@ export type WriteQueueHandlers = {
    * 这一笔写在的那个时间点不在了（`TIME_POINT_GONE`，EXP-BATCH8 单 26 · R6）同一套，交出来的那一份带着 `moment`（那一刻叫什么、哪一格）。
    */
   onGone?: (gone: GoneWrite) => void;
+  /**
+   * 这一笔失败了，可**后端多半已经写了**（BASECHECK F5，`MAYBE_WRITTEN`）：回 200 却读不懂回包（`invalid_response`），或者删的时候两边对的账对不上
+   * （`cascade_mismatch`，对账在后端写完以后才做）。链照旧回滚、照旧说没存上；回滚完叫这里，调用方去接一次书，已确认值和屏幕才跟上书里真实的样子——
+   * 不接的话这几格的已确认值一直是写之前那一份，作者下一笔保存就弹「内容已过时」。不给 = 不管（同改之前）。
+   */
+  onMaybeWritten?: (failure: WriteFailure) => void;
+  /** 扣着等作者选的那几格变了（多了一格、作者在那一格又打了字、选完了一格，BASECHECK）。给横条和原地那一行画。 */
+  onConflicts?: (conflicts: Conflict[]) => void;
 };
+
+/** 回不回滚都说「没存上」、可后端多半已经写了的那几种失败（见 `WriteQueueHandlers.onMaybeWritten`）。 */
+export const MAYBE_WRITTEN: ReadonlySet<string> = new Set(["invalid_response", "cascade_mismatch"]);
 
 /**
  * 扔掉的那一笔里作者打的字（`WriteQueueHandlers.onGone`）。`key` 是合并器里那一项的键（同一格又扔一次就换成新的那一份），`label` 是横条上说它的那个名字
@@ -923,6 +934,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
             return;
           }
           handleFailure(result.failure, describe, mode, slot, keepPending);
+          if (MAYBE_WRITTEN.has(result.failure.kind)) handlersRef.current.onMaybeWritten?.(result.failure);
           return;
         }
         landed = true;

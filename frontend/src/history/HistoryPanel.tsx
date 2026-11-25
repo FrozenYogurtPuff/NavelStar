@@ -1182,6 +1182,8 @@ export function HistoryPage({
     }
     const result = await restoreHistoryVersion(version.id);
     if (!result.ok) {
+      // 回 200 却读不懂回包（BASECHECK F5）：后端多半已经还原了，照样整份重读，不然这一页的已确认值还是还原前那一份，下一笔保存就弹「内容已过时」。
+      if (result.failure.kind === "invalid_response") await session?.reloadWork();
       setNotice(restoreOutcomeMessage(result, version, null, now));
       setConfirming(null);
       setBusy(false);

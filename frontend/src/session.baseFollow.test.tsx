@@ -264,3 +264,44 @@ describe("F3：接书读回来的那一份比写入链还旧（读在一笔落�
     expect(chapterOutline(session, "c2")).toBe(typed);
   });
 });
+
+describe("F5：后端多半已经写了、这一页没接上的那几个出口，过后要接上", () => {
+  it("整本重读读不回来（撤回删除那几处不看返回值）：过一会儿接一次书，已确认值跟上", async () => {
+    const remote: Work = { ...work, revision: work.revision + 3, chapters: work.chapters.map((one) => (one.id === "c2" ? { ...one, outline: "撤回删除放回来的章纲。" } : one)) };
+    let reads = 0;
+    backend((url, method) => {
+      if (method === "GET" && url === "/api/work") {
+        reads += 1;
+        return reads === 1 ? { status: 503, body: { error: "backend_unreachable", detail: "down" } } : { status: 200, body: remote };
+      }
+      return undefined;
+    });
+    const session = live(work);
+    await act(async () => {
+      expect(await session().reloadWork()).toBe(false);
+    });
+    await waitFor(() => expect(session().planWork.revision).toBe(remote.revision), { timeout: 3000 });
+    expect(chapterOutline(session, "c2")).toBe("撤回删除放回来的章纲。");
+  });
+
+  it("删时间点对账对不上（后端已经删了）：照旧回滚、说没存上，回滚以后接一次书，屏幕上是书里那一份", async () => {
+    const doomed = work.timeNodes.find((one) => one.kind === "point" && !work.timeNodes.some((other) => other.parentId === one.id));
+    if (doomed === undefined) throw new Error("fixture broken: 没有能删的时间点");
+    const remote: Work = { ...work, revision: work.revision + 2, timeNodes: work.timeNodes.filter((one) => one.id !== doomed.id) };
+    backend((url, method) => {
+      if (method === "DELETE" && url.startsWith(`/api/time-nodes/${doomed.id}`)) {
+        // 后端删了，可回包点名的跟这边数的对不上（对账在后端写完以后才做）。
+        return { status: 200, body: { revision: work.revision + 1, deleted: [], cleared: { planNodes: [], textRefs: [], chapters: [], cards: [] } } };
+      }
+      if (method === "GET" && url === "/api/work") return { status: 200, body: remote };
+      return undefined;
+    });
+    const session = live(work);
+    act(() => {
+      session().deleteTimeNode(doomed.id);
+    });
+    await waitFor(() => expect(session().saveStatus).toBe("error"));
+    await waitFor(() => expect(session().planWork.timeNodes.some((one) => one.id === doomed.id)).toBe(false));
+    expect(session().planWork.revision).toBe(remote.revision);
+  });
+});

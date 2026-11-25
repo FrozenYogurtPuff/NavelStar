@@ -5244,6 +5244,12 @@ function SessionState({
     canSend: () => leaseRef.current !== "elsewhere" && !catchingUpRef.current,
     // 打字那一笔指着的东西不在书里了（单 25 · R5）：字摆到外壳上那一块（`Session.heldGone`）。
     onGone: (gone) => setHeldGone((current) => [...current.filter((one) => one.key !== gone.key), gone]),
+    // 后端多半已经写了、这边认成了失败（对账对不上、回包读不懂；BASECHECK F5）：回滚完接一次书。
+    onMaybeWritten: () => {
+      void landRemoteWorkRef.current("author");
+    },
+    // 扣着等作者选的那几格（BASECHECK）：横条、原地那一行照它画。
+    onConflicts: setConflicts,
   });
 
   /**
@@ -9811,7 +9817,15 @@ function SessionState({
   const reloadWork = async (): Promise<boolean> => {
     // 这本书是哪一档一起读（同载入那一处）：换了一整本，档也是那一本的。
     const [result, nextAiMode] = await Promise.all([fetchWork(), fetchAiMode()]);
-    if (!result.ok) return false;
+    if (!result.ok) {
+      /*
+        读不回来（BASECHECK F5）：书在后端多半已经改了（还原、拿回、撤回删除、替换都是写完了才叫这里），这一页的已确认值还是改之前的，作者下一笔保存
+        就弹「内容已过时」。~~交回 `false` 就算了~~：撤回删除那几处调用点都不看它。过一会儿接一次书（`landRemoteWork` 那一套：保留作者没存的字、
+        读不回来再隔一会儿）。整本还原那一路自己会整页重读，这一页卸掉时排着的那一次跟着作废。
+      */
+      landRemoteLater("author", editMarks(), 0);
+      return false;
+    }
     // 还没有表的那两个面板照旧由种子填（~~五个~~ → 两个，见 `withMockedPanels`：
     // `revisions` / `context` / `analysis` 三格背后已经没有面板了）——重载一次不该
     // 让剩下这两个变成空矩形。
