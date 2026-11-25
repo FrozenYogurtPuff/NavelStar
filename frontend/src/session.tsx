@@ -467,7 +467,7 @@ export type LiveOverview = { readonly rows: readonly LiveOverviewRow[] };
 export type TypingLock = { kind: string; chapterIds: readonly string[]; outlineChapterIds: readonly string[] };
 
 /**
- * 要设置页落到哪一类 / 哪一节（「去设置里配」「前往设置」、上下文清单里写作守则那一行、live 落到写作守则）。设置页认 `requestId`：每来一个新号落一次，
+ * 要设置页落到哪一类 / 哪一节（两处「前往设置」、上下文清单里写作守则那一行、live 落到写作守则）。设置页认 `requestId`：每来一个新号落一次，
  * 落完作者自己点别的类照旧（作者 11-15 批，单子 order-history-settings-pages）。
  */
 export type SettingsRequest = { category: SettingsCategoryId; landing: SettingsLanding | null; requestId: number };
@@ -7933,7 +7933,7 @@ function SessionState({
     const holder = nodesRef.current.find((node) => node.id === targetNodeId);
     // 一笔不写就说为什么（fe-frozen）：采纳链拿到的是「没写」，不是链上别人的落定。作者自己点删除时这两种都不会发生。
     if (holder === undefined) return refuse("这条计划节点已经不在了");
-    if (!holder.textRefs.some((ref) => ref.id === refId)) return refuse("这一段对应正文已经不在了");
+    if (!holder.textRefs.some((ref) => ref.id === refId)) return refuse("这一处对应正文已经不在了");
     // 这一处上可能还压着没发出去的编辑，同 `deletePlanNode`：先发再删。
     queue.flush();
     setPlanNodes(
