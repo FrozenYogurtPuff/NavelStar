@@ -119,3 +119,93 @@ describe("F1：整本重读（还原、拿回、全书替换、导入……）�
     expect((puts.at(-1)?.body as { text?: string } | undefined)?.text).toBe("替换以后的章纲。补一句。");
   });
 });
+
+/** 当作后端写成了一条，收这一趟（接书、放开冻住的章）。同 `session.landRemote.test.tsx` 的 `land`。 */
+async function land(session: () => Session) {
+  const run = session().openRemoteRun();
+  run.adopted = 1;
+  let landed = false;
+  await act(async () => {
+    landed = await session().closeRemoteRun(run);
+  });
+  return landed;
+}
+
+/** 一道闸：`release` 之前 `gate` 一直不兑现。 */
+function gated() {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { gate, release };
+}
+
+const nodeBody = (session: () => Session, id: string) => session().planWork.nodes.find((one) => one.id === id)?.body;
+
+describe("F2：删章（等 delete-impact 回来那一会儿）里打的字，不许被当成已经存进包里", () => {
+  it("等确认那一会儿改的节点正文：删章落定以后接一次书（后端那一份还是旧的），屏幕上还是作者打的那一份", async () => {
+    const doomedId = "c3";
+    const doomed = work.chapters.find((one) => one.id === doomedId);
+    const typedNode = work.nodes[0];
+    if (doomed === undefined || typedNode === undefined) throw new Error("fixture broken");
+    const touches = (ref: { from: { chapterId: string }; to: { chapterId: string } }) =>
+      ref.from.chapterId === doomedId || ref.to.chapterId === doomedId;
+    // 后端删掉 c3 之后的那一份书：节点正文还是旧的（作者那一笔还在路上）。
+    const remote: Work = {
+      ...work,
+      revision: work.revision + 2,
+      chapters: work.chapters
+        .filter((one) => one.id !== doomedId)
+        .map((one) => (one.volumeId === doomed.volumeId && one.position > doomed.position ? { ...one, position: one.position - 1 } : one)),
+      nodes: work.nodes.map((node) => ({ ...node, textRefs: node.textRefs.filter((ref) => !touches(ref)) })),
+    };
+    const impact = gated();
+    const bodySave = gated();
+    backend(async (url, method) => {
+      if (method === "GET" && url === `/api/chapters/${doomedId}/delete-impact`) {
+        await impact.gate;
+        return { status: 200, body: { beats: doomed.beats.length, textRefs: 0, planNodes: 0 } };
+      }
+      if (method === "DELETE" && url.startsWith(`/api/chapters/${doomedId}`)) {
+        return {
+          status: 200,
+          body: {
+            revision: work.revision + 1,
+            deleted: [doomedId],
+            cleared: {
+              textRefs: work.nodes.flatMap((node) => node.textRefs.filter(touches).map((ref) => ref.id)),
+              beats: doomed.beats.map((beat) => beat.id),
+            },
+          },
+        };
+      }
+      if (method === "PATCH" && url === `/api/plan-nodes/${typedNode.id}`) {
+        await bodySave.gate;
+        return { status: 200, body: { revision: work.revision + 3 } };
+      }
+      if (method === "GET" && url === "/api/work") return { status: 200, body: remote };
+      return undefined;
+    });
+    const session = live(work);
+    let deleting: Promise<unknown> = Promise.resolve();
+    act(() => {
+      deleting = session().deleteChapter(doomedId, () => true);
+    });
+    // 删章那一下在等 delete-impact：作者在计划树里接着打字（这一笔排在合并器里，还没进包）。
+    const typed = `${typedNode.body}作者等删章确认时补的一句。`;
+    act(() => session().updateNode(typedNode.id, { body: typed }));
+    await act(async () => {
+      impact.release();
+      await deleting;
+    });
+    await waitFor(() => expect(session().planWork.chapters.some((one) => one.id === doomedId)).toBe(false));
+    // 正文那一笔发出去了、还在路上（回包压着）。
+    act(() => session().flushAllWrites());
+    await land(session);
+    expect(nodeBody(session, typedNode.id)).toBe(typed);
+    await act(async () => {
+      bodySave.release();
+      await bodySave.gate;
+    });
+  });
+});

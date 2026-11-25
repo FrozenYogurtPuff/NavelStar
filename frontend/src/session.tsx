@@ -6370,9 +6370,12 @@ function SessionState({
         handTombstone(option, answered);
         return { ok: true, revision: answered.revision };
       },
+      // 在已确认值上做同样的删（BASECHECK F2，理由同 `deleteChapter`：屏幕上那一份是等 `delete-impact` 回来以后才读的）。
       confirm: () => {
-        storyLineSlot.commit(nextLines.map((line) => ({ ...line })));
-        planSlot.commit(nextNodes.map(copyPlanNode));
+        storyLineSlot.amend((confirmed) =>
+          confirmed.filter((line) => line.id !== targetLineId).map((line, position) => ({ ...line, position })),
+        );
+        planSlot.amend((confirmed) => confirmed.filter((node) => node.lineId !== targetLineId).map(copyPlanNode));
       },
       describe: { scope: "故事线", subject: doomed.title, action: "delete" },
     });
@@ -6879,9 +6882,17 @@ function SessionState({
         handTombstone(option, answered);
         return answered;
       },
+      /*
+        在已确认值上做同样的并卷（BASECHECK F2）：照 `dissolveVolumeIn` 在已确认的卷、章上再算一遍。~~整份 commit 屏幕上那一份~~：先推出去的那几笔
+        （改章名、卷名）要是没存上，屏幕上那一份里的字也被当成「已经进包」。算不出来（已确认值里那一卷已经不在）就不动。
+      */
       confirm: () => {
-        volumeSlot.commit(plan.volumes.map(copyVolume));
-        chapterSlot.commit(plan.chapters.map(copyChapter));
+        const confirmedVolumes = peekConfirmed(volumeSlot);
+        const confirmedChapters = peekConfirmed(chapterSlot);
+        const replanned = dissolveVolumeIn(confirmedVolumes, confirmedChapters, targetVolumeId);
+        if (replanned === null) return;
+        volumeSlot.commit(replanned.volumes.map(copyVolume));
+        chapterSlot.commit(replanned.chapters.map(copyChapter));
       },
       describe: { scope: "卷章", subject: doomed.title, action: "delete" },
     });
@@ -7193,17 +7204,24 @@ function SessionState({
         if (option.tombstone === true) option.onTombstone?.(answered.tombstoneId ?? null);
         return { ok: true, revision: answered.revision };
       },
+      /*
+        在已确认值上做同样的删（BASECHECK F2）。~~整份 commit 屏幕上算出来的那一份~~：那一份是等 `delete-impact` 回来以后才读的 ref，作者在等的那一会儿
+        改的节点标题 / 正文、章名还在合并器里，跟着被当成「已经进包」——那一笔发出去时底稿等于它自己、和库里对不上，正常打字也弹「内容已过时」。
+      */
       confirm: () => {
-        chapterSlot.commit(nextChapters.map(copyChapter));
-        beatSlot.commit(
-          Object.fromEntries(
-            Object.entries(restBeats).map(([id, beats]) => [
-              id,
-              beats.map((beat) => ({ ...beat })),
-            ]),
-          ),
+        chapterSlot.amend((confirmed) => {
+          let at = 0;
+          return confirmed
+            .filter((chapter) => chapter.id !== targetChapterId)
+            .map((chapter) => (chapter.volumeId === doomed.volumeId ? { ...copyChapter(chapter), position: at++ } : copyChapter(chapter)));
+        });
+        beatSlot.amend((confirmed) => {
+          const { [targetChapterId]: _gone, ...rest } = confirmed;
+          return rest;
+        });
+        planSlot.amend((confirmed) =>
+          confirmed.map((node) => copyPlanNode({ ...node, textRefs: node.textRefs.filter((ref) => !touchesChapter(ref)) })),
         );
-        planSlot.commit(nextNodes.map(copyPlanNode));
       },
       describe: { scope: "卷章", subject: doomedLabel, action: "delete" },
     });
@@ -8713,7 +8731,7 @@ function SessionState({
 
     const nextTimeNodes = removeTimeSubtree(held, id);
     setTimeNodes(nextTimeNodes);
-    const nextNodes = nodesRef.current.map((node) => ({
+    const clearNode = (node: PlanNode): PlanNode => ({
       ...node,
       timePointId:
         node.timePointId && doomed.has(node.timePointId)
@@ -8726,7 +8744,8 @@ function SessionState({
             ? null
             : ref.timePointId,
       })),
-    }));
+    });
+    const nextNodes = nodesRef.current.map(clearNode);
     setPlanNodes(nextNodes);
     /**
      * 本地只存作者重新钉过的那些章，槽里存的是**合并之后**的整张表（见槽的
@@ -8740,12 +8759,6 @@ function SessionState({
     });
     chapterTimePointsRef.current = nextPins;
     setChapterTimePoints(nextPins);
-    const nextConfirmedPins = Object.fromEntries(
-      chaptersRef.current.map((chapter) => [
-        chapter.id,
-        chapter.id in nextPins ? nextPins[chapter.id] : chapter.timePointId,
-      ]),
-    );
     const forget = <T extends Tensed & Fielded>(card: T): T => {
       const snapshots = Object.fromEntries(
         Object.entries(card.snapshots).filter(([at]) => !doomed.has(at)),
@@ -8814,14 +8827,22 @@ function SessionState({
         if (option.tombstone === true) option.onTombstone?.(answered.tombstoneId ?? null);
         return { ok: true, revision: answered.revision };
       },
+      /*
+        在已确认值上做同样的清（BASECHECK F2）。~~整份 commit 屏幕上那一份~~：先推出去的那几笔（卡片描述、节点正文……）要是没存上，屏幕上那一份
+        里的字也被当成「已经进包」，下一笔发出去时底稿等于它自己、和库里对不上。
+      */
       confirm: () => {
-        timeSlot.commit(nextTimeNodes.map((node) => ({ ...node })));
-        planSlot.commit(nextNodes.map(copyPlanNode));
-        chapterTimePointSlot.commit(nextConfirmedPins);
-        cards.commit({
-          concepts: nextConcepts.map(copyTensed),
-          relations: nextRelations.map(copyTensed),
-        });
+        timeSlot.amend((confirmed) => removeTimeSubtree(confirmed, id).map((node) => ({ ...node })));
+        planSlot.amend((confirmed) => confirmed.map((node) => copyPlanNode(clearNode(node))));
+        chapterTimePointSlot.amend((confirmed) =>
+          Object.fromEntries(
+            Object.entries(confirmed).map(([chapterId, pinned]) => [chapterId, pinned !== null && doomed.has(pinned) ? null : pinned]),
+          ),
+        );
+        cards.amend((confirmed) => ({
+          concepts: confirmed.concepts.map(forget).map(copyTensed),
+          relations: confirmed.relations.map(forget).map(copyTensed),
+        }));
       },
       describe: { scope: "时间轴", subject: name, action: "delete" },
     });
@@ -9479,10 +9500,21 @@ function SessionState({
    * `_restore_sibling_order`（`backend/tombstone.py`）重排：现在那一组按先后，在根原来的 `position` 处插回根，再从 0
    * 连续编号。时刻一层按上级，计划节点一层按「线 + 上级」。子树里别的那几层是整层一起回来的，位置照回包。
    */
-  const applyRestored = (rows: RestoredRows, since: EditMarks) => {
+  /** 复原回来的那一批放到「一份作品」上（屏幕上那一份、已确认值那一份各套一遍，见 `applyRestored`）。纯函数：不读 ref、不 setState。 */
+  type RestoreBase = {
+    timeNodes: TimeNode[];
+    nodes: PlanNode[];
+    chapters: Chapter[];
+    beats: Record<string, Beat[]>;
+    /** 章的钉：屏幕上那一份是覆盖层（只有作者重新钉过的章），已确认值那一份是整张表；放回只改给了的那几章，两种形状都对。 */
+    pins: Record<string, string | null>;
+    concepts: Concept[];
+    relations: Relation[];
+  };
+  const restoredOnto = (base: RestoreBase, rows: RestoredRows): RestoreBase => {
     const timeIds = new Set(rows.timeNodes.map((node) => node.id));
     let nextTimeNodes: TimeNode[] = [
-      ...timeNodesRef.current.filter((node) => !timeIds.has(node.id)),
+      ...base.timeNodes.filter((node) => !timeIds.has(node.id)),
       ...rows.timeNodes.map((node) => ({ ...node })),
     ];
     for (const root of rows.timeNodes.filter((node) => node.parentId === null || !timeIds.has(node.parentId))) {
@@ -9493,7 +9525,7 @@ function SessionState({
 
     const planIds = new Set(rows.planNodes.map((node) => node.id));
     let nextNodes: PlanNode[] = [
-      ...nodesRef.current.filter((node) => !planIds.has(node.id)),
+      ...base.nodes.filter((node) => !planIds.has(node.id)),
       ...rows.planNodes.map((node) => copyPlanNode(node as PlanNode)),
     ];
     for (const root of rows.planNodes.filter((node) => node.parentId === null || !planIds.has(node.parentId))) {
@@ -9511,7 +9543,7 @@ function SessionState({
      * （`insertChapterAt` 头上）。
      */
     const chapterIds = new Set(rows.chapters.map((chapter) => chapter.id));
-    let nextChapters: Chapter[] = chaptersRef.current.filter((chapter) => !chapterIds.has(chapter.id));
+    let nextChapters: Chapter[] = base.chapters.filter((chapter) => !chapterIds.has(chapter.id));
     for (const row of [...rows.chapters].sort((a, b) => a.position - b.position)) {
       nextChapters = insertChapterAt(nextChapters, copyChapter(row as Chapter), row.position);
     }
@@ -9521,7 +9553,7 @@ function SessionState({
      * `beats`，那几条跳过，不插第二遍）；单独复原的那个节拍（删节拍）按号插回它那一章，本章重编——同
      * 章的节拍删的时候已经压实过，道理同上面的章。
      */
-    const nextBeats: Record<string, Beat[]> = { ...beatsByChapterRef.current };
+    const nextBeats: Record<string, Beat[]> = { ...base.beats };
     for (const row of rows.chapters) {
       nextBeats[row.id] = row.beats.map((beat) => ({ ...beat }));
     }
@@ -9554,7 +9586,7 @@ function SessionState({
     }
 
     // 删时刻时被清空的对应时间：计划节点、对应正文、章的钉。
-    const nextPins = { ...chapterTimePointsRef.current };
+    const nextPins = { ...base.pins };
     for (const link of rows.timeLinks) {
       if (link.kind === "planNode") {
         nextNodes = nextNodes.map((node) => (node.id === link.id ? { ...node, timePointId: link.timePointId } : node));
@@ -9582,11 +9614,11 @@ function SessionState({
     const conceptIds = new Set(rows.concepts.map((card) => card.id));
     const relationIds = new Set(rows.relations.map((card) => card.id));
     let nextConcepts: Concept[] = [
-      ...conceptsRef.current.filter((card) => !conceptIds.has(card.id)),
+      ...base.concepts.filter((card) => !conceptIds.has(card.id)),
       ...rows.concepts.map((card) => copyTensed(card as Concept)),
     ];
     let nextRelations: Relation[] = [
-      ...relationsRef.current.filter((card) => !relationIds.has(card.id)),
+      ...base.relations.filter((card) => !relationIds.has(card.id)),
       ...rows.relations.map((card) => copyTensed(card as Relation)),
     ];
     const mapCards = <T extends Tensed & { id: string }>(
@@ -9624,37 +9656,81 @@ function SessionState({
       else nextRelations = mapCards(nextRelations, entry.cardId, withValue);
     }
 
-    setTimeNodes(nextTimeNodes);
-    setPlanNodes(nextNodes);
-    setChapters(nextChapters);
-    beatsByChapterRef.current = nextBeats;
-    setBeatsByChapter(nextBeats);
-    chapterTimePointsRef.current = nextPins;
-    setChapterTimePoints(nextPins);
-    setConcepts(nextConcepts);
-    setRelations(nextRelations);
-    timeSlot.commit(nextTimeNodes.map((node) => ({ ...node })));
-    planSlot.commit(nextNodes.map(copyPlanNode));
-    chapterSlot.commit(nextChapters.map(copyChapter));
+    return {
+      timeNodes: nextTimeNodes,
+      nodes: nextNodes,
+      chapters: nextChapters,
+      beats: nextBeats,
+      pins: nextPins,
+      concepts: nextConcepts,
+      relations: nextRelations,
+    };
+  };
+
+  /** 读一槽的已确认值，不改它（`amend` 原样交回）。 */
+  const peekConfirmed = <T,>(slot: Slot<T>): T => {
+    let held: T | undefined;
+    slot.amend((confirmed) => {
+      held = confirmed;
+      return confirmed;
+    });
+    return held as T;
+  };
+
+  const applyRestored = (rows: RestoredRows, since: EditMarks) => {
+    const screen = restoredOnto(
+      {
+        timeNodes: timeNodesRef.current,
+        nodes: nodesRef.current,
+        chapters: chaptersRef.current,
+        beats: beatsByChapterRef.current,
+        pins: { ...chapterTimePointsRef.current },
+        concepts: conceptsRef.current,
+        relations: relationsRef.current,
+      },
+      rows,
+    );
+    setTimeNodes(screen.timeNodes);
+    setPlanNodes(screen.nodes);
+    setChapters(screen.chapters);
+    beatsByChapterRef.current = screen.beats;
+    setBeatsByChapter(screen.beats);
+    chapterTimePointsRef.current = screen.pins;
+    setChapterTimePoints(screen.pins);
+    setConcepts(screen.concepts);
+    setRelations(screen.relations);
+    /*
+      已确认值：在已确认值上做同样的放回（BASECHECK F2）。~~整份 commit 屏幕上那一份~~：合并器里还没发出去的字（作者在往返途中打的、别的格排着的）
+      跟着被当成「已经进包」，那一笔发出去时底稿等于它自己、和库里对不上，作者正常打字也弹「内容已过时」；它要是失败了，回滚也照着它放。
+    */
+    const heldCards = peekConfirmed(cards);
+    const confirmed = restoredOnto(
+      {
+        timeNodes: peekConfirmed(timeSlot),
+        nodes: peekConfirmed(planSlot),
+        chapters: peekConfirmed(chapterSlot),
+        beats: peekConfirmed(beatSlot),
+        pins: { ...peekConfirmed(chapterTimePointSlot) },
+        concepts: heldCards.concepts,
+        relations: heldCards.relations,
+      },
+      rows,
+    );
+    timeSlot.commit(confirmed.timeNodes.map((node) => ({ ...node })));
+    planSlot.commit(confirmed.nodes.map(copyPlanNode));
+    chapterSlot.commit(confirmed.chapters.map(copyChapter));
     beatSlot.commit(
       Object.fromEntries(
-        Object.entries(nextBeats).map(([id, beats]) => [id, beats.map((beat) => ({ ...beat }))]),
+        Object.entries(confirmed.beats).map(([id, beats]) => [id, beats.map((beat) => ({ ...beat }))]),
       ),
     );
-    chapterTimePointSlot.commit(
-      Object.fromEntries(
-        chaptersRef.current.map((chapter) => [
-          chapter.id,
-          chapter.id in nextPins ? nextPins[chapter.id] : chapter.timePointId,
-        ]),
-      ),
-    );
+    chapterTimePointSlot.commit(confirmed.pins);
     cards.commit({
-      concepts: nextConcepts.map(copyTensed),
-      relations: nextRelations.map(copyTensed),
+      concepts: confirmed.concepts.map(copyTensed),
+      relations: confirmed.relations.map(copyTensed),
     });
     // 复原回来的那几章整章落地：盖在上面的草稿、章纲覆盖、钉的覆盖清掉，已存值换成回包那一份（提议卡 S6 修）。
-    // 排在最后：节拍已经放进 `beatsByChapterRef`（已存正文那一格的范围要读它），钉那一槽上面整份 commit 过一次。
+    // 排在最后：节拍已经放进 `beatsByChapterRef`（已存正文那一格的范围要读它），钉那一槽上面 commit 过一次。
     landChapterRows(rows.chapters, since);
   };
 
