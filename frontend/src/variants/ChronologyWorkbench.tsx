@@ -263,7 +263,7 @@ function Chart({
                     aria-label={`${rowExpanded.has(row.id) ? "收起" : "展开"}时间分组 ${row.label}`}
                     title={row.label}
                     onClick={() => onToggleRow(row.id)}
-                    className="flex min-w-0 items-center gap-1 text-left text-(color:--c-a0958a) transition hover:text-(color:--c-6f655c)"
+                    className="flex min-w-0 items-center gap-1 text-left text-(color:--c-8d8277) transition hover:text-(color:--c-6f655c)"
                   >
                     <Caret open={rowExpanded.has(row.id)} className="text-(color:--c-8b7f72)" />
                     <span className="min-w-0 truncate text-[12px] font-semibold uppercase tracking-[0.04em]">
@@ -624,7 +624,7 @@ export function ChronologySurface() {
         这一行只留自己的内边距。
       */}
       {!lineless && (
-      <div className="shrink-0 border-t border-(color:--c-eee6dd) px-4 pt-2 pb-2 text-[12px] text-(color:--c-a0958a) @min-[600px]:px-6">
+      <div className="shrink-0 border-t border-(color:--c-eee6dd) px-4 pt-2 pb-2 text-[12px] text-(color:--c-8d8277) @min-[600px]:px-6">
         纵轴是故事时间，横轴是叙述顺序。顺叙向右下走；某一列往上跳，就是插叙或倒叙。
         {mode === "chapter" &&
           " 一列有多个点，说明这一段内部时间不一致——展开看是哪一节拍。同色细线连着的，是同一个计划节点挂的几处正文。"}

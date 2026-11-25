@@ -24,7 +24,7 @@ const FOCUS: AgentFocus = { kind: "chapter", id: "c1" };
 const HISTORY_SENTENCE = "协作历史无法读取；请保留作品包并联系支持人员";
 /** 后端 `agent.py:142` 现在还在说的那句。前端**不转发**它，见 `errors.ts`。 */
 const STALE_MODEL_SENTENCE = "未配置模型；请设置 NAVELSTAR_AGENT_MODEL 或 OPENAI_MODEL";
-const UNAVAILABLE_SENTENCE = "这本书指定的模型本机没有，去设置里选";
+const UNAVAILABLE_SENTENCE = "这本书指定的模型本机没有，请前往设置重新选择";
 
 /** 右下那两个下拉要读的设置。这一格默认给一份配好的。 */
 /**
@@ -232,7 +232,7 @@ function stubBackend(options: BackendOptions = {}): Call[] {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
       calls.push({ url, init });
-      // 「去设置里配」会把整个「模型」面板挂起来，那一段最下面（索引层）要读一次索引进度。
+      // 「前往设置」会把整个「模型」面板挂起来，那一段最下面（索引层）要读一次索引进度。
       // **这一条要在 `/settings/` 前面**：不然它会被那一条顺手接走，答一份模型设置
       // 回去——而屏幕上就会多出一句读不到索引进度的报错。
       if (url.endsWith("/organizer/status")) return json(200, organizerStatus());
@@ -1711,7 +1711,7 @@ describe("没配模型时优雅停用", () => {
     expect(screen.queryByText(STALE_MODEL_SENTENCE)).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain("NAVELSTAR_AGENT_MODEL");
     // 不是空白也不是报错：~~焦点照样钉在那儿~~（那个横幅 2026-09-14 删了）去配的那条路在。
-    expect(screen.getByRole("button", { name: "去设置里配" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "前往设置" })).toBeInTheDocument();
     expect(screen.queryByLabelText("对这一章说点什么")).not.toBeInTheDocument();
   });
 
@@ -1743,7 +1743,7 @@ describe("没配模型时优雅停用", () => {
       expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument(),
     );
     expect(screen.queryByText("对话暂时停用")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "去设置里配" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "前往设置" })).not.toBeInTheDocument();
   });
 });
 
@@ -1752,7 +1752,7 @@ describe("停用时有一条去得到设置的路", () => {
     ~~「去设置里配」直接打开项目设置框~~——作者 11-15「设置也做成全局页面吧」：换到设置页、落在「模型」那一类（`session.openSettingsAt("model")`）。这一格单挂、
     没有会话，问的是它要的那一下：落到「模型」、不带落到哪一节。设置页真落到模型、右边真是模型面板，在挂着整个主界面的 `disabled-notice.test.tsx` 守。
   */
-  it("「去设置里配」换到设置页，并落在「模型」那一类（不弹框）", async () => {
+  it("「前往设置」换到设置页，并落在「模型」那一类（不弹框）", async () => {
     const { fireEvent } = await import("@testing-library/react");
     const openSettingsAt = vi.fn();
     sessionStub.current = { openSettingsAt };
@@ -1762,7 +1762,7 @@ describe("停用时有一条去得到设置的路", () => {
     renderThread();
 
     await waitFor(() => expect(screen.getByText("对话暂时停用")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "去设置里配" }));
+    fireEvent.click(screen.getByRole("button", { name: "前往设置" }));
     expect(openSettingsAt).toHaveBeenCalledWith("model", undefined);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -1779,10 +1779,28 @@ describe("停用时有一条去得到设置的路", () => {
     renderThread();
 
     await waitFor(() => expect(screen.getByText("对话暂时停用")).toBeInTheDocument());
-    const button = screen.getByRole("button", { name: "去设置里配" });
+    const button = screen.getByRole("button", { name: "前往设置" });
     // 提示语不在按钮里面：按钮删掉，那句话照样在。
     expect(button).not.toContainElement(screen.getByText(MODEL_NOT_CONFIGURED_SENTENCE));
-    expect(button.textContent).toBe("去设置里配");
+    expect(button.textContent).toBe("前往设置");
+  });
+
+  /*
+    单 COPYSET（作者 11-25「都做」）：~~「去设置里配」~~ 不像常见软件的说法，同「窗口太小」那一句那颗一样叫「前往设置」；后端那句同步改成
+    「……请前往设置重新选择」。停用的两种都问：屏幕上一个「去设置里配」都不许剩。
+  */
+  it.each([
+    ["model_not_configured", STALE_MODEL_SENTENCE],
+    ["model_unavailable", UNAVAILABLE_SENTENCE],
+  ])("停用（%s）时那颗叫「前往设置」，屏幕上没有「去设置里配」", async (error, detail) => {
+    stubBackend({ probe: () => json(503, { error, detail }) });
+    renderThread();
+
+    await waitFor(() => expect(screen.getByText("对话暂时停用")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "前往设置" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "去设置里配" })).toBeNull();
+    expect(document.body.textContent).not.toContain("去设置里配");
+    expect(document.body.textContent).not.toContain("去设置里选");
   });
 });
 

@@ -515,7 +515,7 @@ function NewBookOnShelf({
             300 真的画得出来，这个「＋」会变细——所以照作者一直看到的那一档写，代码也照实说。 */}
         <div
           aria-hidden="true"
-          className={`grid place-items-center rounded-[2px_5px_5px_2px] border-2 border-dashed border-(color:--c-cdbfae) bg-(color:--c-fbf8f3)/70 text-[34px] font-normal text-(color:--c-b2a595) transition ${blocked === null ? "group-hover:border-(color:--c-b99a6f) group-hover:text-(color:--c-8b6a3e)" : "opacity-50"}`}
+          className={`grid place-items-center rounded-[2px_5px_5px_2px] border-2 border-dashed border-(color:--c-cdbfae) bg-(color:--c-fbf8f3)/70 text-[34px] font-normal text-(color:--c-8d8277) transition ${blocked === null ? "group-hover:border-(color:--c-b99a6f) group-hover:text-(color:--c-8b6a3e)" : "opacity-50"}`}
           style={{ height: COVER_HEIGHT }}
         >
           ＋

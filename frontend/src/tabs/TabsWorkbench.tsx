@@ -507,7 +507,7 @@ function TabListButton({ side, hidden }: { side: GroupSide; hidden: readonly Tab
         title={hidden.length === 0 ? "全部标签" : `全部标签（${hidden.length} 个未显示）`}
         onClick={() => setOpen((was) => !was)}
         style={{ width: hidden.length === 0 ? LIST_BUTTON_WIDTH.plain : LIST_BUTTON_WIDTH.counted }}
-        className="flex items-center justify-center gap-0.5 text-(color:--c-9b9086) transition hover:bg-(color:--c-ebe4da) hover:text-(color:--c-514840)"
+        className="flex items-center justify-center gap-0.5 text-(color:--c-8d8277) transition hover:bg-(color:--c-ebe4da) hover:text-(color:--c-514840)"
       >
         <Chevron open={open} />
         {hidden.length > 0 && <span className="text-[11.5px] tabular-nums leading-none">{hidden.length}</span>}
@@ -814,7 +814,7 @@ function TabChip({ tab, side, order, active, onMenu }: { tab: Tab; side: GroupSi
       } ${dragging ? "border-dashed opacity-[0.35]" : ""}`}
     >
       <Glyph name={TAB_GLYPH[tab.kind]} className="shrink-0 text-[13px] text-(color:--c-9b9086)" />
-      {number !== "" && <span className="shrink-0 tabular-nums text-(color:--c-a1968b)">{number}</span>}
+      {number !== "" && <span className="shrink-0 tabular-nums text-(color:--c-8d8277)">{number}</span>}
       <TitleText data-tab-name="" text={name} change={titleChange} className="min-w-0 flex-1 truncate" />
       <button
         type="button"
@@ -825,7 +825,7 @@ function TabChip({ tab, side, order, active, onMenu }: { tab: Tab; side: GroupSi
           event.stopPropagation();
           api.close(side, tab.id);
         }}
-        className={`grid h-5 w-5 shrink-0 place-items-center rounded text-[13px] leading-none text-(color:--c-a1968b) transition hover:bg-(color:--c-ebe4da) hover:text-(color:--c-514840) ${
+        className={`grid h-5 w-5 shrink-0 place-items-center rounded text-[13px] leading-none text-(color:--c-978c82) transition hover:bg-(color:--c-ebe4da) hover:text-(color:--c-514840) ${
           active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100"
         }`}
       >

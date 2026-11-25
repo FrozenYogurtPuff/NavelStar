@@ -460,7 +460,7 @@ describe("作品文件夹找不到了", () => {
   const generic = () => screen.queryByText(rosterEmptySentence(HOME_SETTINGS_LABEL));
   const newWork = () => screen.getByRole("button", { name: NEW_WORK_LABEL });
   /** 「新建作品」那一格点不动时底下那句（CONTROL 10-11）。逐字写在这儿。 */
-  const BLOCKED_SETTINGS = "作品文件夹找不到了，先改回用 data 或在设置里换一个，才能新建。";
+  const BLOCKED_SETTINGS = "作品文件夹找不到了，请改回用 data 或前往设置换一个，才能新建。";
   const BLOCKED_ENV = "作品文件夹找不到了，先把它建好，才能新建。";
   /** 新建点不动：灰着、说为什么、点了不开起名小窗、也不发 `POST /packages`。 */
   function expectCreateBlocked(reason: string, calls: Call[]) {

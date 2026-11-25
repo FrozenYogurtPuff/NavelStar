@@ -408,12 +408,12 @@ describe("模型配没配 —— 零副作用探测", () => {
       (async () =>
         jsonResponse(503, {
           error: "model_unavailable",
-          detail: "这本书指定的模型本机没有，去设置里选",
+          detail: "这本书指定的模型本机没有，请前往设置重新选择",
         })) as typeof fetch,
     );
     expect(probe).toEqual({
       kind: "unavailable",
-      message: "这本书指定的模型本机没有，去设置里选",
+      message: "这本书指定的模型本机没有，请前往设置重新选择",
     });
   });
 

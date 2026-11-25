@@ -454,7 +454,7 @@ function OutlineJump({
       /* `focus-visible:bg-white`：这一摞是叠在行上的，键盘走到它身上时它正压着字数
          那一格，没有底色就是两样字叠在一起。点击不触发 `focus-visible`，所以这一笔
          不会在鼠标那条路上冒出来。 */
-      className={`grid h-6 w-6 shrink-0 place-items-center rounded-md text-(color:--c-b3a89c) transition hover:bg-white hover:text-(color:--c-9a5a00)${
+      className={`grid h-6 w-6 shrink-0 place-items-center rounded-md text-(color:--c-8d8277) transition hover:bg-white hover:text-(color:--c-9a5a00)${
         scope === "volume" ? "" : " opacity-0 focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"
       }`}
     >
@@ -574,7 +574,7 @@ function AddRowField({
   };
   return (
     <div className={ADD_ROW_FRAME}>
-      <span className="w-2.5 text-center text-[14px] text-(color:--c-b29f89)">＋</span>
+      <span className="w-2.5 text-center text-[14px] text-(color:--c-a0866a)">＋</span>
       <input
         aria-label={label}
         value={title}
@@ -589,7 +589,7 @@ function AddRowField({
           if (event.key === "Escape") setTitle("");
         }}
         placeholder={placeholder}
-        className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-(color:--c-6f655c) outline-none placeholder:text-(color:--c-aa9e92)"
+        className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-(color:--c-6f655c) outline-none placeholder:text-(color:--c-8d8277)"
       />
       <button
         type="button"
@@ -1067,16 +1067,16 @@ const ChapterRow = memo(function ChapterRow({
 function chapterHandle(current: boolean, beatsFolded: boolean): { glyph: string; tone: string } {
   return {
     glyph: !current ? "·" : beatsFolded ? CARET_CLOSED : CARET_OPEN,
-    tone: current ? "text-[11px] text-(color:--c-b87819)" : "text-[13px] text-(color:--c-a79b8d)",
+    tone: current ? "text-[11px] text-(color:--c-b87819)" : "text-[13px] text-(color:--c-8d8277)",
   };
 }
 
-/** 章那一行号那一格（`ChapterRow` 和改名那一阵同一份）。 */
+/** 章那一行号那一格（`ChapterRow` 和改名那一阵同一份）。平时 8d8277、当前那一章 81766d（默认主题对比度单 CONTRAST：平时那一格换深到 3:1 以后，当前那一章跟着深一格，还比平时深）。 */
 function ChapterNumberCell({ current, number }: { current: boolean; number: string }) {
   return (
     <span
       className={`shrink-0 min-w-[calc(2ch+0.16em)] text-right text-[12px] font-semibold tabular-nums tracking-[0.08em] ${
-        current ? "text-(color:--c-8d7f6d)" : "text-(color:--c-b3a89c)"
+        current ? "text-(color:--c-81766d)" : "text-(color:--c-8d8277)"
       }`}
     >
       {number}
@@ -1639,7 +1639,7 @@ function StructureTree({
           type="button"
           onClick={() => session.setSearchOpen(true)}
           // 七页同一个骨架的搜索框（作者 11-14 批的左侧导航，`ListSkeleton.tsx` 的 `ListSearch`）：这一页它是一颗按钮（开全书搜索），样子同那一格，快捷键画成键帽。
-          className="mx-[10px] mb-[10px] flex h-8 w-[calc(100%-20px)] items-center gap-[7px] rounded-[9px] border border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) pl-[10px] pr-2 text-left text-[12.5px] text-(color:--c-a1968b) transition-colors hover:border-(color:--c-c59a62)"
+          className="mx-[10px] mb-[10px] flex h-8 w-[calc(100%-20px)] items-center gap-[7px] rounded-[9px] border border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) pl-[10px] pr-2 text-left text-[12.5px] text-(color:--c-978c82) transition-colors hover:border-(color:--c-c59a62)"
         >
           <Glyph name="search" className="text-[14px]" />搜索全书
           <kbd data-shortcut="" className="ml-auto rounded-[5px] border border-b-2 border-(color:--c-e1d8ce) bg-white px-1 font-sans text-[10.5px] leading-[15px] text-(color:--c-81766d)">{accelLabel("k")}</kbd>
@@ -1789,7 +1789,7 @@ function StructureTree({
                   <OutlinePreview outline={bucket.volume?.outline ?? ""} layers={liveLayers} side={rowPreviewSide} />
                 </span>
                 {/* 「N 章」（骨架的分组标题带条数，作者 11-14 批的左侧导航）：摆在卷名那一格外面、紧跟着它，卷名那一格里照旧只有卷名和纲目那一行。 */}
-                <span className="mr-auto shrink-0 self-start text-[11.5px] leading-[1.6] text-(color:--c-a1968b)">{bucket.chapters.length} 章</span>
+                <span className="mr-auto shrink-0 self-start text-[11.5px] leading-[1.6] text-(color:--c-8d8277)">{bucket.chapters.length} 章</span>
               </button>
               {/* 「未分卷」是一个虚构的分组、不是一个卷：它没有大纲，也就没有
                   「去改它的大纲」这个地方可以跳。这里判的是 `bucket.volume`，
@@ -2306,8 +2306,8 @@ function StructureTree({
                   onClick={() => createUnnamedChapterIn(bucket.volume?.id ?? null)}
                   className={`${ADD_ROW_FRAME} text-left hover:bg-white/60`}
                 >
-                  <span className="w-2.5 text-center text-[14px] text-(color:--c-b29f89)">＋</span>
-                  <span className="font-mono text-[12px] text-(color:--c-aa9e92)">添加章</span>
+                  <span className="w-2.5 text-center text-[14px] text-(color:--c-a0866a)">＋</span>
+                  <span className="font-mono text-[12px] text-(color:--c-8d8277)">添加章</span>
                 </button>
               </div>
             )}
@@ -2453,7 +2453,7 @@ function ChapterPlanNodes({ chapterId }: { chapterId: string }) {
       >
         <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: colorOf(first) }} />
         <span className="min-w-0 truncate">{firstLabel}</span>
-        {more !== "" && <span className="shrink-0 text-(color:--c-a1968b)">等 {nodes.length} 个</span>}
+        {more !== "" && <span className="shrink-0 text-(color:--c-978c82)">等 {nodes.length} 个</span>}
         <Chevron open={open} className="text-(color:--c-aa9a89)" />
       </button>
       {open && (
@@ -5774,7 +5774,7 @@ function ChangeListTab({
         if (apply.to === "planNodeRefUpdate") {
           const holder = planWork.nodes.find((node) => node.id === apply.nodeId);
           if (holder === undefined || !holder.textRefs.some((ref) => ref.id === apply.refId)) {
-            return { why: "这一段对应正文已经不在了", wait: false };
+            return { why: "这一处对应正文已经不在了", wait: false };
           }
           // 整段换：两端和对应时间三格都写（`null` 的对应时间就是把它摘掉），不是只写变了的那几格。
           session.updateTextRef(apply.nodeId, apply.refId, {
@@ -6074,7 +6074,7 @@ function ContextChips({
   });
   /** 一项之间那个「·」（读屏不念）。 */
   const dot = (key: string) => (
-    <span key={`dot-${key}`} aria-hidden="true" className="shrink-0 text-(color:--c-cfc6bb)">
+    <span key={`dot-${key}`} aria-hidden="true" className="shrink-0 text-(color:--c-8d8277)">
       ·
     </span>
   );
@@ -8553,7 +8553,7 @@ export function WriteSurface() {
                 是「卷一 · 青绫 · 第章」，或者一根挂在半空的点。两截各自成段（不是拼成
                 一个字符串），判据才分得开「卷名」和「号」这两样。
               */}
-              <div className="flex items-center gap-2 text-[13px] text-(color:--c-a0958a)">
+              <div className="flex items-center gap-2 text-[13px] text-(color:--c-978c82)">
                 {/*
                   没有卷的那一支：印「未分卷」，**不是印一个空的**（作者 2026-09-20：
                   「未分卷的话应该显示 未分卷·第1章」）。空的时候画出来是

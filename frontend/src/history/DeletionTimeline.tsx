@@ -44,7 +44,7 @@ export function DeletionRow({
     >
       <span className="flex items-center gap-2">
         {/* 同存档那一行只写钟点（`rowClock`）：日期在这一段的抬头上（单 copy-pass A 段第 5 条，~~`clockLabel`「今天 02:10」，窄栏里折成两行~~）。 */}
-        <span className="w-10 shrink-0 text-[12px] tabular-nums text-(color:--c-a1968b)">{rowClock(entry.at)}</span>
+        <span className="w-10 shrink-0 text-[12px] tabular-nums text-(color:--c-8d8277)">{rowClock(entry.at)}</span>
         <span data-row-title className="min-w-0 truncate text-[13px] text-(color:--c-3f3934)">
           <span className="text-(color:--c-a66060)">已删除</span> · {deletionTitle(entry)}
         </span>

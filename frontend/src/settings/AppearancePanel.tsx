@@ -73,7 +73,7 @@ export function AppearancePanel() {
         >
           恢复成默认
         </button>
-        <span className="text-[12px] text-(color:--c-a1968b)">字、框线、选中、悬停这些按上面几样自动配，保证看得清。</span>
+        <span className="text-[12px] text-(color:--c-978c82)">字、框线、选中、悬停这些按上面几样自动配，保证看得清。</span>
       </div>
       <RailPositionRow />
     </div>
@@ -191,7 +191,7 @@ function PresetCard({ preset, picked, onPick }: { preset: ThemePreset; picked: b
       </span>
       <span className="flex items-center gap-1.5 px-2.5 pb-[7px] pt-1.5 text-[12.5px] text-(color:--c-38332e)">
         <b className="font-semibold">{preset.name}</b>
-        {dark && <span className="rounded-[5px] border border-(color:--c-e1d8ce) px-1 text-[11px] text-(color:--c-a1968b)">深色</span>}
+        {dark && <span className="rounded-[5px] border border-(color:--c-e1d8ce) px-1 text-[11px] text-(color:--c-978c82)">深色</span>}
         {picked && <Glyph name="check" className="ml-auto text-[12px] text-(color:--c-8b5716)" />}
       </span>
     </button>

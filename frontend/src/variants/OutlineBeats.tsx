@@ -137,10 +137,11 @@ export function OutlineBeats({
               data-live-faint={mark?.faint ? "" : undefined}
               onClick={() => onPick(beat.id)}
               className={`flex w-full min-w-0 items-center gap-1.5 rounded-md text-left transition ${
-                variant === "rail" ? "px-1.5 py-0.5 text-[12px] text-(color:--c-8a7f74)" : "px-2 py-1 text-[13px] text-(color:--c-6f655c)"
+                variant === "rail" ? "px-1.5 py-0.5 text-[12px] text-(color:--c-81766d)" : "px-2 py-1 text-[13px] text-(color:--c-6f655c)"
               } ${mark === undefined ? "hover:bg-white/70" : liveMarkClass(mark)}`}
             >
-              <span className="w-4 shrink-0 text-right tabular-nums text-[11px] text-(color:--c-aca192)">{index + 1}</span>
+              {/* 编号到 3:1 是 8d8277，左栏那一份的节拍名跟着深一格到 81766d，编号还比名字淡（CONTROL 11-25 定）。 */}
+              <span className="w-4 shrink-0 text-right tabular-nums text-[11px] text-(color:--c-8d8277)">{index + 1}</span>
               <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: shownData(beat.color) }} />
               <span className="min-w-0 flex-1 truncate">
                 <LiveName mark={mark} title={label(beat.title)} />
@@ -149,7 +150,7 @@ export function OutlineBeats({
                 <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-(color:--c-7d7268)">{badge}</span>
               )}
               {variant === "card" && count > 0 && (
-                <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[12px] tabular-nums text-(color:--c-b0a598)">{count}</span>
+                <span title={CHARACTER_COUNT_RULE} className="shrink-0 text-[12px] tabular-nums text-(color:--c-978c82)">{count}</span>
               )}
             </button>
           </li>,

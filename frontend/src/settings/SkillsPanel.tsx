@@ -171,7 +171,7 @@ export function SkillsPanel() {
     <div className="flex flex-col gap-4">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <div className="mb-1 text-[12px] text-(color:--c-a09585)">技能文件夹</div>
+          <div className="mb-1 text-[12px] text-(color:--c-978c82)">技能文件夹</div>
           {list === null ? null : (
             /*
               完整路径，单独一个元素装着、**点一下整条选中**（`select-all`）：作者要拿它去
@@ -199,7 +199,7 @@ export function SkillsPanel() {
       ) : null}
 
       {list === null ? null : (
-        <div className="-mt-2 flex flex-col gap-0.5 text-[12px] leading-5 text-(color:--c-a09585)">
+        <div className="-mt-2 flex flex-col gap-0.5 text-[12px] leading-5 text-(color:--c-978c82)">
           {list.rootExists ? null : <p className="text-(color:--c-5c554e)">{SKILLS_ROOT_MISSING}</p>}
           <p>{SKILLS_HOW_TO}</p>
         </div>

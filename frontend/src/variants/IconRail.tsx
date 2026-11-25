@@ -205,14 +205,14 @@ function ItemBody({ glyph, label, on }: { glyph: string; label: string; on: bool
 function Divider({ label, vertical, first }: { label: string; vertical: boolean; first: boolean }) {
   if (!vertical) {
     return (
-      <div aria-hidden="true" data-rail-divider="" className="mr-1 flex h-10 shrink-0 items-center gap-1.5 text-[10px] tracking-[0.08em] text-(color:--c-a1968b)">
+      <div aria-hidden="true" data-rail-divider="" className="mr-1 flex h-10 shrink-0 items-center gap-1.5 text-[10px] tracking-[0.08em] text-(color:--c-8d8277)">
         {!first && <i data-rail-divider-line="" className="h-7 w-px bg-(color:--c-d8cfc4)" />}
         <b className="whitespace-nowrap font-medium">{label}</b>
       </div>
     );
   }
   return (
-    <div aria-hidden="true" data-rail-divider="" className="mb-1 mt-[10px] flex w-14 items-center gap-1 text-[10px] tracking-[0.08em] text-(color:--c-a1968b)">
+    <div aria-hidden="true" data-rail-divider="" className="mb-1 mt-[10px] flex w-14 items-center gap-1 text-[10px] tracking-[0.08em] text-(color:--c-8d8277)">
       <i className="h-px flex-1 bg-(color:--c-d8cfc4)" />
       <b className="whitespace-nowrap font-medium">{label}</b>
       <i className="h-px flex-1 bg-(color:--c-d8cfc4)" />

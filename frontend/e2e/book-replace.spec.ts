@@ -208,7 +208,7 @@ test("只勾正文 + 设定卡：预览的数对；换完只有勾了的那几�
   await expect(rowBox(page, `替换设定「${NAME}」的卡名`)).toBeChecked();
   await expect(rowBox(page, new RegExp(`^替换设定「${NAME}」的出身`))).toBeChecked();
   await expect(page.locator("[data-replace-row]")).toHaveCount(5);
-  await expect(page.locator("[data-replace-choice-note]")).toHaveText("单选 / 多选字段里有 1 处。单选 / 多选字段的选项文字不在这里替换，请到分类设置中修改。");
+  await expect(page.locator("[data-replace-choice-note]")).toHaveText("单选 / 多选字段里有 1 处。单选 / 多选字段的选项文字不在这里替换，请前往分类设置修改。");
   await expect(runButton(page)).toHaveText("替换所选（7 处）");
   await shoot(panel(page), "2-preview.png");
 

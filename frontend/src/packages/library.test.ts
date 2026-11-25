@@ -364,7 +364,7 @@ describe("三条路由失败时怎么说", () => {
   it("作品文件夹找不到了（409 works_root_missing）：后端那句是人话，原样带上", () => {
     // CONTROL 10-11：指定出来的作品文件夹不在，后端拒绝新建、不建文件夹；那句话说了路径和先改哪儿。选书页那时新建已经
     // 灰着，这一句是兜底（比如书里的「作品包」对话框，或者文件夹刚被挪走）。
-    const detail = "作品文件夹 /Volumes/旧U盘/NavelStar/data 找不到了。先在「设置」里的「作品文件夹」换一个已有的文件夹，或者改回用 data，再新建。";
+    const detail = "作品文件夹 /Volumes/旧U盘/NavelStar/data 找不到了。请前往「设置 · 作品文件夹」换一个已有的文件夹，或者改回用 data，再新建。";
     expect(createFailureMessage(failed("works_root_missing", detail))).toBe(`新建失败：${detail}`);
   });
 

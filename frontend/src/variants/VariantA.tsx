@@ -1623,7 +1623,7 @@ function MaterialCard({
             斜杠、空格）切成几个词，每个词（两个字起）在正文里出现一次算一次。写成一整句，那一句得在正文里一字不差出现才算，几乎匹配不上。
             ~~占位字「写清楚什么时候该翻出这份材料。」~~：照着它写就是一整句。
           */}
-          <p id={`material-use-when-hint-${material.id}`} data-use-when-hint="" className="mt-1 text-[12px] leading-5 text-(color:--c-a0958a)">
+          <p id={`material-use-when-hint-${material.id}`} data-use-when-hint="" className="mt-1 text-[12px] leading-5 text-(color:--c-8d8277)">
             {USE_WHEN_HINT}
           </p>
         </>
@@ -1635,7 +1635,7 @@ function MaterialCard({
           className="group/material-body"
         >
           <div className="mb-2 flex items-center justify-end gap-2">
-            <span title={CHARACTER_COUNT_RULE} className="text-[12px] tabular-nums text-(color:--c-a0958a)">
+            <span title={CHARACTER_COUNT_RULE} className="text-[12px] tabular-nums text-(color:--c-978c82)">
               正文 {manuscriptCharacterCount(material.body, 0, material.body.length)} 字
             </span>
             <button

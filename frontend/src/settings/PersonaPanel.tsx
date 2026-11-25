@@ -153,7 +153,7 @@ export function PersonaPanel() {
           />
           {PERSONA_ENABLE_LABEL}
         </label>
-        <p className="mt-1 text-[12px] leading-5 text-(color:--c-a09585)">{PERSONA_EXPLANATION}</p>
+        <p className="mt-1 text-[12px] leading-5 text-(color:--c-978c82)">{PERSONA_EXPLANATION}</p>
         {/* 「未改写完成前显示原文」（作者 11-12，缺省勾上）：开关关着也能改（同列表照常能编辑），下一轮起照它。 */}
         <label className="mt-3 flex items-center gap-2 text-[13px] text-(color:--c-3f3934)">
           <input
@@ -169,7 +169,7 @@ export function PersonaPanel() {
           />
           {PERSONA_SHOW_ORIGINAL_LABEL}
         </label>
-        <p className="mt-1 text-[12px] leading-5 text-(color:--c-a09585)">{PERSONA_SHOW_ORIGINAL_HINT}</p>
+        <p className="mt-1 text-[12px] leading-5 text-(color:--c-978c82)">{PERSONA_SHOW_ORIGINAL_HINT}</p>
       </div>
 
       {notice !== null && (
@@ -199,7 +199,7 @@ export function PersonaPanel() {
         />
       ) : (
         <section aria-label={PERSONA_LIST_LABEL} className="flex flex-col gap-2 border-t border-(color:--c-e1d8ce) pt-4">
-          {!settings.enabled && <p data-persona-off="" className="text-[12px] leading-5 text-(color:--c-a09585)">{PERSONA_OFF_NOTE}</p>}
+          {!settings.enabled && <p data-persona-off="" className="text-[12px] leading-5 text-(color:--c-978c82)">{PERSONA_OFF_NOTE}</p>}
           {settings.personas.length === 0 ? (
             <p data-persona-empty="" className="text-[13px] text-(color:--c-8d8277)">
               {PERSONA_EMPTY}
@@ -334,10 +334,10 @@ function PersonaModelSection({
   return (
     <section data-persona-model-section="" aria-label={PERSONA_MODEL_TITLE} className="border-t border-(color:--c-e1d8ce) pt-4">
       <div className="mb-1.5 text-[13px] font-medium text-(color:--c-3f3934)">{PERSONA_MODEL_TITLE}</div>
-      <p className="mb-3 text-[12px] leading-5 text-(color:--c-a09585)">{PERSONA_MODEL_PURPOSE}</p>
+      <p className="mb-3 text-[12px] leading-5 text-(color:--c-978c82)">{PERSONA_MODEL_PURPOSE}</p>
       {models !== null &&
         (models.length === 0 ? (
-          <p data-persona-no-models="" className="text-[13px] leading-5 text-(color:--c-a1968b)">{PERSONA_NO_MODELS}</p>
+          <p data-persona-no-models="" className="text-[13px] leading-5 text-(color:--c-978c82)">{PERSONA_NO_MODELS}</p>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-1.5">

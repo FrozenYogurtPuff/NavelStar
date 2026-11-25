@@ -67,7 +67,7 @@ export function resolveExistenceRange(
  * 不能说「这一改会让 N 份失效」。
  */
 export function outsideRangeSentence(count: number): string {
-  return `改完之后，这张卡有 ${count} 份版本落在登场区间之外，读不到。`;
+  return `改完之后，这张卡有 ${count} 个版本落在登场区间之外，读不到。`;
 }
 
 /** 这道门的裁决：直接写下去，还是先问作者一句。 */
@@ -99,7 +99,7 @@ export function existenceGateVerdict(
     return {
       decide: "ask",
       count: null,
-      message: "这次没能算出来会有几份版本落在登场区间之外。",
+      message: "这次没能算出来会有几个版本落在登场区间之外。",
       detail: "改还是不改由你定；改完之后可以回到这张卡上看一眼哪几刻还读得到。",
     };
   }

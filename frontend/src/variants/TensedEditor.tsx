@@ -88,7 +88,7 @@ function AliasSection({
       <div className="mb-2 flex items-center justify-between">
         <div className="text-[14px] font-medium text-(color:--c-4f4842)">
           别名
-          <span className="ml-2 text-[13px] font-normal text-(color:--c-a0958a)">
+          <span className="ml-2 text-[13px] font-normal text-(color:--c-978c82)">
             {aliases.length}
           </span>
         </div>
@@ -154,7 +154,7 @@ function LiveAliases({ before, after, faint }: { before: readonly string[]; afte
     <div className="mt-6">
       <div className="mb-2 text-[14px] font-medium text-(color:--c-4f4842)">
         别名
-        <span className="ml-2 text-[13px] font-normal text-(color:--c-a0958a)">{after.length}</span>
+        <span className="ml-2 text-[13px] font-normal text-(color:--c-978c82)">{after.length}</span>
       </div>
       <LiveHit className="block w-full" faint={faint}>
         <ul data-live-aliases="" className="flex flex-wrap gap-1.5 rounded-lg border border-dashed border-(color:--c-d8cfc4) bg-(color:--c-fbf7f0) px-3 py-2 text-[14px] text-(color:--c-3b3631)">
@@ -647,7 +647,7 @@ export function TensedEditor({
           className="flex w-1/2 shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-2 rounded-xl border border-(color:--c-e0d6c9) bg-(color:--c-faf7f1) px-4 py-3 @max-[639px]:w-full"
         >
           <span className="flex items-center gap-2.5 whitespace-nowrap">
-            <span className="text-[13px] text-(color:--c-a0958a)">登场时间</span>
+            <span className="text-[13px] text-(color:--c-8d8277)">登场时间</span>
             {liveFrom !== undefined ? (
               <LiveExistence side="existsFrom" diff={liveFrom} unbound="初始" />
             ) : (
@@ -664,9 +664,9 @@ export function TensedEditor({
               </button>
             )}
           </span>
-          <span className="text-(color:--c-c2b6a9)">→</span>
+          <span className="text-(color:--c-8d8277)">→</span>
           <span className="flex items-center gap-2.5 whitespace-nowrap">
-            <span className="text-[13px] text-(color:--c-a0958a)">退场时间</span>
+            <span className="text-[13px] text-(color:--c-8d8277)">退场时间</span>
             {liveUntil !== undefined ? (
               <LiveExistence side="existsUntil" diff={liveUntil} unbound="结束" />
             ) : (
@@ -832,7 +832,7 @@ export function TensedEditor({
               and the reference count would rise, and they were only looking.
               One click buys out a whole class of accidents. */}
           {!describing && (
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-(color:--c-a0958a)">
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-(color:--c-978c82)">
             {inherited ? (
               <>
                 <span>沿用 {timeTitle(currentWork, inForce.asOf)} 版本</span>

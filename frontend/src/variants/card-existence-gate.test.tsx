@@ -193,7 +193,7 @@ describe("登场区间预检 · 有没有代价决定拦不拦", () => {
       （要差值得再发一发 GET 再相减），所以不许写成「这一改会让 2 份失效」。
     */
     expect(
-      within(dialog).getByText("改完之后，这张卡有 2 份版本落在登场区间之外，读不到。"),
+      within(dialog).getByText("改完之后，这张卡有 2 个版本落在登场区间之外，读不到。"),
     ).toBeInTheDocument();
     // 摆着确认的时候一个字都还没写下去。
     expect(wroteExistence(wire, "/cards/relation/rel1/existence")).toBe(false);
@@ -348,7 +348,7 @@ describe("登场区间预检 · 采纳走的是同一道门", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "登场区间确认" });
     expect(
-      within(dialog).getByText("改完之后，这张卡有 2 份版本落在登场区间之外，读不到。"),
+      within(dialog).getByText("改完之后，这张卡有 2 个版本落在登场区间之外，读不到。"),
     ).toBeInTheDocument();
     // 预检问的是 `k1`：提议只给了「起于」那一头，另一头照 `k1` 当前的值——它是
     // `null`（不设限），而 `null` 的编码方式是**不出现这个参数**。

@@ -211,6 +211,7 @@ function Marks({ version }: { version: HistoryRow }) {
 
 /**
  * 名字下面那一行摘要：灰色、一行、超出省略（`truncate`）；数字 `tabular-nums`。「和上一份没有差别」那几种再淡一档。
+ * 默认主题对比度单（CONTRAST，11-25）：淡的那一档到 3:1 最浅是 8d8277，平时那一档跟着深一格到 81766d，「再淡一档」还在。
  * 行首和名字对齐（左边让出时间那一格）。
  */
 function SummaryText({ line }: { line: SummaryLine | null }) {
@@ -219,7 +220,7 @@ function SummaryText({ line }: { line: SummaryLine | null }) {
     <span
       data-row-summary
       className={`mt-0.5 block truncate pl-12 text-[12px] tabular-nums ${
-        line.faint ? "text-(color:--c-c4bab0)" : "text-(color:--c-a1968b)"
+        line.faint ? "text-(color:--c-8d8277)" : "text-(color:--c-81766d)"
       }`}
     >
       {line.text}
@@ -250,7 +251,7 @@ function Row({
     >
       <span className="flex items-center gap-2">
         {/* 真实时钟，只写时分；日期在段抬头上。版本轴那边用的是时间点名，两者靠词形分开。 */}
-        <span data-row-clock className="w-10 shrink-0 text-[12px] tabular-nums text-(color:--c-a1968b)">
+        <span data-row-clock className="w-10 shrink-0 text-[12px] tabular-nums text-(color:--c-8d8277)">
           {rowClock(version.createdAt)}
         </span>
         <span data-row-title className="min-w-0 truncate text-[13px] text-(color:--c-3f3934)">
@@ -587,7 +588,7 @@ function VersionDetail({
   const summary = row.summary;
   const section = comparing ? (
     summary !== null && summary.status === "missing" ? (
-      <p className="mt-6 text-[13px] text-(color:--c-a1968b)">此版本的文件已不存在，无法比较还原后的变化。</p>
+      <p className="mt-6 text-[13px] text-(color:--c-978c82)">此版本的文件已不存在，无法比较还原后的变化。</p>
     ) : (
       <ChangeSection
         key={`restore:${generation}`}
@@ -602,7 +603,7 @@ function VersionDetail({
       />
     )
   ) : summary === null ? (
-    <p className="mt-6 text-[13px] text-(color:--c-a1968b)">刚保存，正在比较此版本的修改…</p>
+    <p className="mt-6 text-[13px] text-(color:--c-978c82)">刚保存，正在比较此版本的修改…</p>
   ) : summary.status !== "ok" ? (
     <section aria-label={SECTION_TITLE.since} className="mt-6">
       <h4 className="text-[12px] font-semibold text-(color:--c-766b60)">{SECTION_TITLE.since}</h4>
@@ -1618,19 +1619,19 @@ export function HistoryPage({
         </div>
         <p className="mt-2 text-[13px] leading-6 text-(color:--c-8d8277)">作品当前内容，尚未保存为版本。</p>
         {current === null ? (
-          <p className="mt-6 text-[13px] text-(color:--c-a1968b)">正在与最近的版本比较…</p>
+          <p className="mt-6 text-[13px] text-(color:--c-978c82)">正在与最近的版本比较…</p>
         ) : !current.ok ? (
           <p className="mt-6 rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[13px] leading-6 text-(color:--c-9a5a00)">
             {failedLine("与最近的版本比较失败：", reasonOf(current.failure))}仍可正常保存。
           </p>
         ) : current.value.latestId === null ? (
-          <p className="mt-6 text-[13px] text-(color:--c-a1968b)">还没有保存任何版本，无可比较。</p>
+          <p className="mt-6 text-[13px] text-(color:--c-978c82)">还没有保存任何版本，无可比较。</p>
         ) : current.value.identical ? (
-          <p className="mt-6 text-[13px] text-(color:--c-a1968b)">
+          <p className="mt-6 text-[13px] text-(color:--c-978c82)">
             {latestTitle === null ? "与最近的版本相同" : `与「${latestTitle}」相同`}，没有需要保存的修改。
           </p>
         ) : current.value.summary.status !== "ok" ? (
-          <p className="mt-6 text-[13px] text-(color:--c-a1968b)">
+          <p className="mt-6 text-[13px] text-(color:--c-978c82)">
             {sectionStatusSentence(current.value.summary.status)}
           </p>
         ) : (
@@ -1660,7 +1661,7 @@ export function HistoryPage({
             onClick={() => openNaming("detail")}
           />
           {identical && (
-            <span className="text-[12px] text-(color:--c-a1968b)">与最近的版本相同，无需保存。</span>
+            <span className="text-[12px] text-(color:--c-978c82)">与最近的版本相同，无需保存。</span>
           )}
         </div>
       </div>
@@ -1781,7 +1782,7 @@ export function HistoryPage({
                       <span className="min-w-0 truncate text-[12px] font-semibold text-(color:--c-766b60)">
                         {section.heading}
                       </span>
-                      <span className="ml-auto shrink-0 text-[11px] tabular-nums text-(color:--c-b3a89c)">
+                      <span className="ml-auto shrink-0 text-[11px] tabular-nums text-(color:--c-8d8277)">
                         {sectionCountLine(section.items)}
                       </span>
                     </div>
@@ -1850,7 +1851,7 @@ export function HistoryPage({
               <LoadOlder feed={deletionsListed} onLoad={deletionFeed.loadMore} />
             )}
             {(view.state === "ready" || view.state === "empty") && (
-              <p data-retention-note className="px-4 pt-4 text-[11px] leading-5 text-(color:--c-a0958a)">
+              <p data-retention-note className="px-4 pt-4 text-[11px] leading-5 text-(color:--c-8d8277)">
                 {RETENTION_NOTE}
               </p>
             )}

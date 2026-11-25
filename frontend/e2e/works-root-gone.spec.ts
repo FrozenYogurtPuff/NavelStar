@@ -64,7 +64,7 @@ test("作品文件夹指着不存在的地方、data 里有两本：书架上方
 
   // —— 新建点不动、底下说为什么；点了也不开起名小窗。后端那一层同样拒：409，旧路径没被建出来。——
   const newWork = shelf.getByRole("button", { name: "新建作品" });
-  const blocked = "作品文件夹找不到了，先改回用 data 或在设置里换一个，才能新建。";
+  const blocked = "作品文件夹找不到了，请改回用 data 或前往设置换一个，才能新建。";
   await expect(newWork).toBeDisabled();
   await expect(newWork).toHaveAccessibleDescription(blocked);
   await expect(shelf.getByText(blocked, { exact: true })).toBeVisible();

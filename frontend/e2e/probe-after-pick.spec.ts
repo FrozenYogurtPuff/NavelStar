@@ -54,7 +54,7 @@ test("停用这本书钉着的那一档 → 协作框停用 → 底栏换到另�
   // 不点别处：告示自己走，探测说配好了。
   await expect(thread).toHaveAttribute("data-model-probe", "configured");
   await expect(page.getByText("对话暂时停用", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "去设置里配", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "前往设置", exact: true })).toHaveCount(0);
   /*
     ~~最后断「焦点还在选择器上」，证明不是焦点变化碰巧刷掉的~~：选择器在保存那一下是 `disabled` 的（`AgentPicker` 的
     `saving`），浏览器自己会把焦点从被禁用的元素上拿走，这一句在修好的代码上也不成立。「不是焦点刷出来的」由变异证：拿掉

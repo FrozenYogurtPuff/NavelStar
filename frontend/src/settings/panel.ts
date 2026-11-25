@@ -99,7 +99,7 @@ export const WORKS_CATEGORY_LABEL = "作品文件夹";
  * 它点得开，里面有一个真的输入框和一句「程序现在去这儿找」。
  *
  * 「模型」在前：`SettingsModal` 的 `initialCategory` 缺省是 `"model"`，停用态那句
- * 「去设置里配」也落在它上面。
+ * 「前往设置」也落在它上面。
  */
 /*
  * ~~「协作」这一节（⑤：接着哪条对话）：`COLLAB_CATEGORY_LABEL = "协作"`，里面两项「超时时间（分钟）」「跨章超过超时时间时，直接开新对话」~~——

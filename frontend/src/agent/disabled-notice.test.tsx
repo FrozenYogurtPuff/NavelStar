@@ -25,7 +25,7 @@ async function settingsPage(): Promise<HTMLElement> {
  * 第 179 行下面那一条）。**作者 09-21 推翻**：「这个部分怎么又回去了，能不能保持下面
  * 对话协作栏的形式，哪怕现在的模型没有正确配置」——模型配错那一刻，底栏整条消失、
  * 所有东西退回侧栏，界面换了个样子。现在停用态和能说话时同一条栏：输入框在、发不出去，
- * 告示和「去设置里配」就在那条栏里。
+ * 告示和「前往设置」就在那条栏里。
  *
  * **这一族改了四条，改的是「去哪儿找」，不是「问什么」**：
  *
@@ -189,7 +189,7 @@ async function openAtDirectory() {
 }
 
 describe("对话停用的告示挂在底栏那一条里，目录上也看得见", () => {
-  it("没配模型、停在目录上：底栏那条里看得见「对话暂时停用」和「去设置里配」，点它换到设置页并落在「模型」那一类（~~打开项目设置~~）", async () => {
+  it("没配模型、停在目录上：底栏那条里看得见「对话暂时停用」和「前往设置」，点它换到设置页并落在「模型」那一类（~~打开项目设置~~）", async () => {
     stubBook();
     await openAtDirectory();
 
@@ -202,7 +202,7 @@ describe("对话停用的告示挂在底栏那一条里，目录上也看得见"
     // 还在目录上：没有谁替作者点进哪一条去。
     expect(within(sidebar()).getByRole("group", { name: "筛选" })).toBeVisible();
 
-    const go = within(dock()).getByRole("button", { name: "去设置里配" });
+    const go = within(dock()).getByRole("button", { name: "前往设置" });
     expect(go).toBeVisible();
     fireEvent.click(go);
 
@@ -264,7 +264,7 @@ describe("对话停用的告示挂在底栏那一条里，目录上也看得见"
     const notices = screen.getAllByText("对话暂时停用");
     expect(notices).toHaveLength(1);
     expect(notices[0]).toBeVisible();
-    const buttons = screen.getAllByRole("button", { name: "去设置里配" });
+    const buttons = screen.getAllByRole("button", { name: "前往设置" });
     expect(buttons).toHaveLength(1);
     expect(buttons[0]).toBeVisible();
   });
@@ -283,7 +283,7 @@ describe("对话停用的告示挂在底栏那一条里，目录上也看得见"
     fireEvent.change(box, { target: { value: "停用着也让我先打一句" } });
     expect(sendButton()).toBeDisabled();
 
-    fireEvent.click(within(dock()).getByRole("button", { name: "去设置里配" }));
+    fireEvent.click(within(dock()).getByRole("button", { name: "前往设置" }));
     // 设置页（作者 11-15，~~项目设置框~~）：协作栏在设置页上照旧在，配好以后同一条栏当场能发。
     const dialog = await settingsPage();
     // 点开那一档、按「编辑档案」：地址和 key 只在「编辑」里填得进（2026-10-04）。
@@ -303,7 +303,7 @@ describe("对话停用的告示挂在底栏那一条里，目录上也看得见"
     await waitFor(() => expect(within(dialog).getByText("已保存。")).toBeInTheDocument());
 
     await waitFor(() => expect(screen.queryByText("对话暂时停用")).toBeNull());
-    expect(screen.queryByRole("button", { name: "去设置里配" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "前往设置" })).toBeNull();
     // 还是同一条栏、同一个框，里面那半句也还在——配好模型不该把作者刚打的字带走。
     expect(within(dock()).getByLabelText("对这一章说点什么")).toHaveValue(
       "停用着也让我先打一句",

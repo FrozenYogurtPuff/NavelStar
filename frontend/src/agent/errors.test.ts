@@ -11,7 +11,7 @@ const HISTORY_SENTENCE = "协作历史无法读取；请保留作品包并联系
 const CONFLICT_SENTENCE = "服务端拒绝了这次协作请求";
 /** 后端 `agent.py:142` 现在还在说的那句——**已经过时**，见下面那一组用例。 */
 const STALE_MODEL_SENTENCE = "未配置模型；请设置 NAVELSTAR_AGENT_MODEL 或 OPENAI_MODEL";
-const UNAVAILABLE_SENTENCE = "这本书指定的模型本机没有，去设置里选";
+const UNAVAILABLE_SENTENCE = "这本书指定的模型本机没有，请前往设置重新选择";
 
 /**
  * 服务端**真的**会返回的那几种。每一行的 body 都是实测抄下来的，不是照文档写

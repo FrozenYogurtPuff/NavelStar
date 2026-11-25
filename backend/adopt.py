@@ -120,7 +120,7 @@ def needs_author_why(kind: str | None, package: str | Path | None = None, item: 
 
 TARGET_NOUNS: dict[str, str] = {
     "chapter.remove": "这一章", "beat.remove": "这个节拍", "time.point.remove": "这个时间点", "plan.node.remove": "这个计划节点",
-    "relation.remove": "这条关系", "card.remove": "这张概念卡", "plan.node.ref.remove": "这一段对应正文",
+    "relation.remove": "这条关系", "card.remove": "这张概念卡", "plan.node.ref.remove": "这一处对应正文",
     "time.point.add": "要落进的时间位置", "time.folder.add": "要落进的时间位置", "plan.node.add": "要落进的计划位置",
     "plan.node.ref.add": "对应的计划节点或正文位置", "chapter.add": "要落进的卷或位置", "beat.add": "要落进的章或位置",
     "volume.add": "要排在后面的那一卷", "story_line.add": "要排在后面的那条故事线", "relation.add": "要连起来的概念卡或分类字段",

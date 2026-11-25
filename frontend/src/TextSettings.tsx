@@ -62,7 +62,7 @@ export function TextSettingsFields({ previewScale = 0.45, extra }: { previewScal
           </div>
           <div className="flex items-center gap-2">
             <NumberField label="宽度" range={TEXT_RANGES.measureWidth} value={appearance.measureWidth} onChange={(measureWidth) => set({ measureWidth })} />
-            <span data-chars-per-line="" className="text-[12px] text-(color:--c-a1968b)">{`约 ${charsPerLine(appearance)} 字一行`}</span>
+            <span data-chars-per-line="" className="text-[12px] text-(color:--c-978c82)">{`约 ${charsPerLine(appearance)} 字一行`}</span>
           </div>
         </div>
       </Row>
@@ -159,7 +159,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div role="group" aria-label={label} className="flex items-start gap-3">
-      <span className="mt-1.5 w-[56px] shrink-0 text-[12px] text-(color:--c-a1968b)">{label}</span>
+      <span className="mt-1.5 w-[56px] shrink-0 text-[12px] text-(color:--c-978c82)">{label}</span>
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );

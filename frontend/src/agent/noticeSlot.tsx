@@ -9,7 +9,7 @@ import type { ReactNode } from "react";
  * 目录那句「在下面写下想问的」还指着一片没有输入框的空白。所以告示提到这一格顶上，目录和对话两种视图都看得见，
  * 只挂这一处。
  *
- * **搬的是画到哪里，不是搬组件**，同 `composerSlot.tsx`：探模型、热刷新、「去设置里配」开的那个框全在
+ * **搬的是画到哪里，不是搬组件**，同 `composerSlot.tsx`：探模型、热刷新、「前往设置」开的那个框全在
  * `CollabThread` 里一个字没动，它拿到挂点就 `createPortal` 过去，拿不到（单独挂这一格的那些测试）就照旧画在原地。
  */
 const NoticeSlotContext = createContext<HTMLElement | null>(null);

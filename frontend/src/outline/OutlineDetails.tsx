@@ -120,11 +120,11 @@ export function OutlineDetails({
     setRangeMode(false);
     setRefEditorOpen((open) => !open);
   };
-  const label = "text-[12px] tracking-[0.04em] text-(color:--c-a0958a)";
+  const label = "text-[12px] tracking-[0.04em] text-(color:--c-8d8277)";
 
   return (
     <aside aria-label="节点详情" className="flex flex-col">
-      <header className="flex items-center gap-1.5 text-[12px] text-(color:--c-a0958a)">
+      <header className="flex items-center gap-1.5 text-[12px] text-(color:--c-8d8277)">
         <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: shownData(line?.color ?? "#9a8f84") }} />
         <span className="min-w-0 truncate">{line?.title ?? "故事线"}</span>
         <span aria-hidden="true">·</span>
@@ -241,7 +241,7 @@ export function OutlineDetails({
               )}
             </div>
             {line.fields.length === 0 ? (
-              <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-(color:--c-b3a89c)">
+              <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-(color:--c-8d8277)">
                 这条线还没有节点模板
                 <button
                   type="button"
@@ -284,7 +284,7 @@ export function OutlineDetails({
               <span className="text-[12px] text-(color:--c-a0958a)">取自子节点：{timeText}</span>
             )}
           </div>
-          {point?.description ? <p className="mt-1.5 text-[12px] leading-5 text-(color:--c-9b8f84)">{point.description}</p> : null}
+          {point?.description ? <p className="mt-1.5 text-[12px] leading-5 text-(color:--c-8d8277)">{point.description}</p> : null}
         </section>
 
         <section>
@@ -483,13 +483,13 @@ export function OutlineDetails({
  * - 对应时间、对应正文：提议里没有（`propose_plan_node` 的 add 不收），照新节点的样子空着。
  */
 export function ProposedNodeDetails({ add }: { add: LiveNodeAdd }) {
-  const label = "text-[12px] tracking-[0.04em] text-(color:--c-a0958a)";
+  const label = "text-[12px] tracking-[0.04em] text-(color:--c-8d8277)";
   const recalled = useLiveRecalled();
   const shownData = useDataColor();
   return (
     // 整份是新版那一侧（这个节点还不在书里，`DIFF_SIDE.after`）：显示旧版时不画——旧版里没有这个节点。
     <aside aria-label="节点详情" data-live-node-add={add.id} className={`${DIFF_SIDE.after} flex flex-col`}>
-      <header className="flex items-center gap-1.5 text-[12px] text-(color:--c-a0958a)">
+      <header className="flex items-center gap-1.5 text-[12px] text-(color:--c-8d8277)">
         <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: shownData(add.line.color ?? "#9a8f84") }} />
         <span className="min-w-0 truncate">{add.line.title}</span>
         <span aria-hidden="true">·</span>
