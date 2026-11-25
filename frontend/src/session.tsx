@@ -10288,6 +10288,13 @@ function SessionState({
 
     queue.resetConfirmed();
     setWorkGeneration((held) => held + 1);
+    /*
+      AI 那一路删掉、记进「刚被后端删掉」的章 / 节拍（`removedRemotelyRef`，10.2），这一回读回来的书里又有了（历史还原、拿回、撤回删除都是整本重读）：
+      从那一份表里拿掉，指着它的保存照常发（同 `landRemote` 的 `back`）。~~整本重读不碰它~~：在放回来的那一章上打字，正文那一笔被当成「刚被删掉的章」，
+      一笔不发、照成功收场，顶栏说「已保存」，书里一个字没有（BASECHECK 附带发现 2，探针 worker-out/base-check/runs/probe-removed.json）。
+    */
+    const present = new Set([...next.chapters.map((chapter) => chapter.id), ...next.chapters.flatMap((chapter) => chapter.beats.map((beat) => beat.id))]);
+    removedRemotelyRef.current = new Set([...removedRemotelyRef.current].filter((id) => !present.has(id)));
 
     /**
      * 十个槽一个不落。**漏掉哪一个，那一片的已确认值就还停在还原前**，下一次不
