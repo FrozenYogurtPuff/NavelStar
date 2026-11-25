@@ -24,8 +24,12 @@ export type TextSample = {
   image: boolean;
 };
 
-export async function sampleText(page: Page): Promise<TextSample[]> {
-  return page.evaluate(() => {
+/**
+ * `skip`：另外不量的那几处（CSS 选择器，落在它里面的都跳过），比如「字正文排版」预览里前后两段示意文字（`[data-text-preview]`，aria-hidden、故意画淡）。
+ * 不给就和原来一样。
+ */
+export async function sampleText(page: Page, options: { skip?: string } = {}): Promise<TextSample[]> {
+  return page.evaluate((skip) => {
     const parse = (value: string): [number, number, number, number] | null => {
       const m = /rgba?\(([^)]+)\)/.exec(value);
       if (m !== null) {
@@ -74,6 +78,7 @@ export async function sampleText(page: Page): Promise<TextSample[]> {
       const textNode = [...el.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "");
       if (textNode === undefined) continue;
       if (el.closest(":disabled, [aria-disabled='true'], [inert], [data-theme-swatch]") !== null) continue;
+      if (skip !== null && el.closest(skip) !== null) continue;
       const cs = getComputedStyle(el);
       if (cs.visibility !== "visible" || cs.display === "none") continue;
       const range = document.createRange();
@@ -129,7 +134,7 @@ export async function sampleText(page: Page): Promise<TextSample[]> {
       });
     }
     return out;
-  });
+  }, options.skip ?? null);
 }
 
 /** 这一个元素要够多少：大字 / 记号 3；默认主题里同一个元素本来就没到 4.5 的（提示字）3；其余 4.5。 */
