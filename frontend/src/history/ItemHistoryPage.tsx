@@ -187,11 +187,11 @@ export function ItemTree({
                 onClick={() => onToggle(group.key)}
                 className="mb-1 mt-3 flex h-[22px] w-full items-center gap-1.5 pl-[10px] pr-3 text-left text-[11.5px] text-(color:--c-81766d)"
               >
-                <span aria-hidden="true" className={`inline-block w-3 text-[10px] text-(color:--c-a1968b) transition-transform ${shut ? "" : "rotate-90"}`}>
+                <span aria-hidden="true" className={`inline-block w-3 text-[10px] text-(color:--c-8d8277) transition-transform ${shut ? "" : "rotate-90"}`}>
                   ›
                 </span>
                 <b className="min-w-0 truncate font-semibold text-(color:--c-6b6058)">{group.title}</b>
-                <span className="shrink-0 text-(color:--c-a1968b)">{group.count}</span>
+                <span className="shrink-0 text-(color:--c-8d8277)">{group.count}</span>
               </button>
               {!shut && (
                 <div className="flex flex-col gap-[2px]">
@@ -212,7 +212,7 @@ export function ItemTree({
                         }`}
                       >
                         {row.mark !== undefined && <span className={LIST_ROW_MARK}>{row.mark}</span>}
-                        {row.child === true && row.kind === "chapterOutline" && <Glyph name="file" className="shrink-0 text-[12px] text-(color:--c-a1968b)" />}
+                        {row.child === true && row.kind === "chapterOutline" && <Glyph name="file" className="shrink-0 text-[12px] text-(color:--c-8d8277)" />}
                         <span className={`${LIST_ROW_NAME} ${on ? "font-semibold" : ""}`}>{row.name}</span>
                         {row.meta !== undefined && <span className={LIST_ROW_META}>{row.meta}</span>}
                       </button>
@@ -340,7 +340,7 @@ export function ItemTimeline({
       <div className="mx-auto max-w-[760px] px-10 pb-12 pt-9">
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
-            <p data-item-kind="" className="text-[12px] text-(color:--c-a1968b)">
+            <p data-item-kind="" className="text-[12px] text-(color:--c-978c82)">
               {kicker ?? KIND_WORD[kind]}
               {item !== null && item.current.presence === "absent" && " · 已删除"}
             </p>
@@ -352,7 +352,7 @@ export function ItemTimeline({
             </button>
           )}
         </div>
-        {load === null && <p className="mt-4 text-[13px] text-(color:--c-a1968b)">正在加载…</p>}
+        {load === null && <p className="mt-4 text-[13px] text-(color:--c-978c82)">正在加载…</p>}
         {load !== null && !load.ok && <p className="mt-4 text-[13px] text-(color:--c-9a5a00)">{failedLine("读取历史失败：", reasonOf(load.failure))}</p>}
         {item !== null && (
           <>
@@ -364,7 +364,7 @@ export function ItemTimeline({
               照样是真的，两样都出（e2e history-filter-item「一张没进过任何版本的新卡」红过）。
             */}
             {shown.length === 0 && (
-              <p data-item-history-empty="" className="mt-6 text-[13px] text-(color:--c-a1968b)">
+              <p data-item-history-empty="" className="mt-6 text-[13px] text-(color:--c-978c82)">
                 {ITEM_HISTORY_EMPTY}
               </p>
             )}
@@ -456,7 +456,7 @@ function TimelineCard({
           onClick={onToggle}
           className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-(color:--c-f5f1eb)/60"
         >
-          <span className="w-[86px] shrink-0 text-[12px] tabular-nums text-(color:--c-a1968b)">{clock}</span>
+          <span className="w-[86px] shrink-0 text-[12px] tabular-nums text-(color:--c-978c82)">{clock}</span>
           <span className="min-w-0 text-[13.5px] font-semibold text-(color:--c-38332e)">{title}</span>
           <span className="rounded-md bg-(color:--c-f5f1eb) px-1.5 py-0.5 text-[11px] text-(color:--c-81766d)">{chip}</span>
           <span data-item-version-line="" className="min-w-0 text-[12.5px] text-(color:--c-81766d)">

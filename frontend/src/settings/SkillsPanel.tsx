@@ -290,7 +290,7 @@ function SkillRow({
               {skill.description}
             </span>
           )}
-          <span className="mt-0.5 block text-[11.5px] leading-5 text-(color:--c-a09585)">{skillSourceLabel(skill)}</span>
+          <span className="mt-0.5 block text-[11.5px] leading-5 text-(color:--c-978c82)">{skillSourceLabel(skill)}</span>
           {skill.error === null ? null : (
             <span data-skill-error className="mt-0.5 block text-[12px] leading-5 text-(color:--c-a4685c)">
               认不出这个技能：{skill.error}
@@ -332,7 +332,7 @@ function SkillBody({ id, detail }: { id: string; detail: Detail | null }) {
   return (
     <div id={id} data-skill-body className="border-t border-(color:--c-f0eae2) px-3 py-3">
       {detail === null || detail.state === "loading" ? (
-        <p className="text-[12px] text-(color:--c-a09585)">正在读…</p>
+        <p className="text-[12px] text-(color:--c-978c82)">正在读…</p>
       ) : detail.state === "failed" ? (
         <p role="status" className="text-[12px] leading-5 text-(color:--c-5c554e)">
           没能读到正文：{detail.detail}
@@ -348,15 +348,15 @@ function SkillBody({ id, detail }: { id: string; detail: Detail | null }) {
             className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-(color:--c-fbf8f3) px-3 py-2 text-[12.5px] leading-6 text-(color:--c-3f3934)"
           >
             {detail.skill.body === "" ? (
-              <span className="text-(color:--c-a09585)">（没有正文）</span>
+              <span className="text-(color:--c-8d8277)">（没有正文）</span>
             ) : (
               detail.skill.body
             )}
           </div>
           {detail.skill.files.length === 0 ? (
-            <p className="mt-2 text-[12px] leading-5 text-(color:--c-a09585)">文件夹里没有别的文件。</p>
+            <p className="mt-2 text-[12px] leading-5 text-(color:--c-978c82)">文件夹里没有别的文件。</p>
           ) : (
-            <div className="mt-2 text-[12px] leading-5 text-(color:--c-a09585)">
+            <div className="mt-2 text-[12px] leading-5 text-(color:--c-978c82)">
               <div>文件夹里还有：</div>
               <ul data-skill-files className="mt-0.5 flex flex-col font-mono text-[12px] text-(color:--c-5c554e)">
                 {detail.skill.files.map((file) => (

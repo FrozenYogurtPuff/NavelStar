@@ -76,7 +76,7 @@ export function ContextWindowSection({ profile, models }: { profile: ProviderPro
       <div id={headingId} className="text-[13px] font-medium text-(color:--c-3f3934)">
         {CONTEXT_WINDOW_TITLE}
       </div>
-      <p className="mb-2 mt-0.5 text-[12px] leading-5 text-(color:--c-a09585)">{CONTEXT_WINDOW_DESCRIPTION}</p>
+      <p className="mb-2 mt-0.5 text-[12px] leading-5 text-(color:--c-978c82)">{CONTEXT_WINDOW_DESCRIPTION}</p>
       <ul aria-labelledby={headingId} className="space-y-1">
         {rows.map((row) => (
           <ContextWindowRow key={row.model} profileId={profile.id} profileEnabled={profile.enabled} row={row} />
@@ -128,7 +128,7 @@ function ContextWindowRow({ profileId, profileEnabled, row }: { profileId: strin
       <div className="flex items-center gap-3">
         <span className="min-w-0 flex-1">
           <span className="block truncate">{row.model}</span>
-          <span data-context-window-source="" className="block text-[12px] leading-5 text-(color:--c-a09585)">
+          <span data-context-window-source="" className="block text-[12px] leading-5 text-(color:--c-978c82)">
             {row.source !== null ? CONTEXT_WINDOW_SOURCE_LABELS[row.source] : profileEnabled ? PENDING_SAVE : PENDING_ENABLE}
           </span>
         </span>

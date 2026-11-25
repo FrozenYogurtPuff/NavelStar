@@ -1683,7 +1683,7 @@ function StructureTree({
               data-testid="empty-onboarding"
               className="mb-3 rounded-xl border border-dashed border-(color:--c-d8cfc4) bg-white/50 px-3 py-3"
             >
-              <p className="text-[13px] leading-6 text-(color:--c-a1968b)">
+              <p className="text-[13px] leading-6 text-(color:--c-978c82)">
                 还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。
               </p>
               <div className="mt-3">
@@ -1711,7 +1711,7 @@ function StructureTree({
                 >
                   建第一章
                 </button>
-                <p className="mt-1 text-[12px] leading-5 text-(color:--c-a1968b)">
+                <p className="mt-1 text-[12px] leading-5 text-(color:--c-978c82)">
                   第一章先放在「未分卷」里，卷可以以后再用「+ 新增卷」分。
                 </p>
               </div>
@@ -8125,7 +8125,7 @@ export function WriteSurface() {
               <div className="text-[15px] font-medium text-(color:--c-6b6058)">
                 这个作品还没有任何卷章
               </div>
-              <p className="mt-2 text-[13px] leading-6 text-(color:--c-a1968b)">
+              <p className="mt-2 text-[13px] leading-6 text-(color:--c-978c82)">
                 正文写在章里，所以这一页暂时空着。故事计划与世界两页不依赖卷章，现在就可以用。
               </p>
             </div>

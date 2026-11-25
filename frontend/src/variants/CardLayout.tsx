@@ -111,11 +111,11 @@ export function ConceptCardLayout({
       </div>
       <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2">
         <div className="flex items-center gap-2">
-          <span className="text-[13px] text-(color:--c-a0958a)">登场时间</span>
+          <span className="text-[13px] text-(color:--c-978c82)">登场时间</span>
           <div>{existsFrom}</div>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-[13px] text-(color:--c-a0958a)">退场时间</span>
+          <span className="text-[13px] text-(color:--c-978c82)">退场时间</span>
           <div>{existsUntil}</div>
         </div>
       </div>

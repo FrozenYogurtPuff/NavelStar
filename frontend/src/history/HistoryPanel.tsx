@@ -1885,7 +1885,7 @@ export function HistoryPage({
         <div data-history-pane="detail" className="flex min-h-0 flex-1 flex-col">
           {mode === "item" ? (
             item === null ? (
-              <p data-item-none="" className="px-10 pt-9 text-[13px] text-(color:--c-a1968b)">
+              <p data-item-none="" className="px-10 pt-9 text-[13px] text-(color:--c-978c82)">
                 在左边选一样，看它的历史。
               </p>
             ) : (

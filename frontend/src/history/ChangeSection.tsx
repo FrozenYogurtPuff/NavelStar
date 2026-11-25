@@ -95,7 +95,7 @@ export function DetailFields({ detail }: { detail: HistoryChangeDetail }) {
       {fieldViews(detail).map((view) => (
           <div key={view.key} data-field-view className="py-1.5">
             <div className="flex items-center gap-2">
-              <div className="min-w-0 flex-1 text-[11px] text-(color:--c-a1968b)">
+              <div className="min-w-0 flex-1 text-[11px] text-(color:--c-978c82)">
                 {view.label}
                 {view.shape === "diff" && view.delta !== null && (
                   <span className="tabular-nums"> · {view.delta}</span>
@@ -108,13 +108,13 @@ export function DetailFields({ detail }: { detail: HistoryChangeDetail }) {
             ) : (
               <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] leading-6 text-(color:--c-3f3934)">
                 {view.before === null ? (
-                  <span className="text-(color:--c-b3a89c)">（没有）</span>
+                  <span className="text-(color:--c-978c82)">（没有）</span>
                 ) : (
                   <span className={view.after === null ? "" : "text-(color:--c-8d8277)"}>{view.before}</span>
                 )}
-                <span className="mx-1.5 text-(color:--c-b3a89c)">→</span>
+                <span className="mx-1.5 text-(color:--c-978c82)">→</span>
                 {view.after === null ? (
-                  <span className="text-(color:--c-b3a89c)">（没有）</span>
+                  <span className="text-(color:--c-978c82)">（没有）</span>
                 ) : (
                   <span>{view.after}</span>
                 )}
@@ -248,7 +248,7 @@ export function ChangeSection({
           <div key={block.kind} data-change-block={block.kind} className="mt-4">
             <div className="flex items-baseline gap-2 border-b border-(color:--c-ece5dc) pb-1.5">
               <span className="text-[12px] font-semibold text-(color:--c-5c554e)">{block.heading}</span>
-              <span className="text-[11px] tabular-nums text-(color:--c-b3a89c)">{block.rows.length}</span>
+              <span className="text-[11px] tabular-nums text-(color:--c-978c82)">{block.rows.length}</span>
             </div>
             <ul>
               {block.rows.map((row) => {
@@ -275,7 +275,7 @@ export function ChangeSection({
                       )}
                       <span className="min-w-0 truncate text-(color:--c-3f3934)">{row.label}</span>
                       {row.meta !== null && (
-                        <span className="min-w-0 shrink truncate text-[12px] tabular-nums text-(color:--c-a1968b)">
+                        <span className="min-w-0 shrink truncate text-[12px] tabular-nums text-(color:--c-978c82)">
                           · {row.meta}
                         </span>
                       )}

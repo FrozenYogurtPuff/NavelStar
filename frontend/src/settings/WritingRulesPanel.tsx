@@ -160,7 +160,7 @@ export function WritingRulesPanel() {
                 aria-label={`第 ${index + 1} 条写作守则的${RULES_SCOPE_LABEL}`}
                 className="mt-2 flex flex-wrap items-center gap-1.5"
               >
-                <span className="mr-1 text-[11px] text-(color:--c-a09585)">{RULES_SCOPE_LABEL}</span>
+                <span className="mr-1 text-[11px] text-(color:--c-978c82)">{RULES_SCOPE_LABEL}</span>
                 {/* 「全部」：一档都不勾。按下去就是清掉所有勾。 */}
                 <button
                   type="button"

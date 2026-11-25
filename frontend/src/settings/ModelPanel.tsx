@@ -972,7 +972,7 @@ export function ModelPanel({
             )}
 
             {pool.length === 0 ? (
-              <p className="text-[13px] leading-5 text-(color:--c-a1968b)">
+              <p className="text-[13px] leading-5 text-(color:--c-978c82)">
                 还没有可勾选的模型。可以「获取模型列表」，也可以直接在下面填一个模型名。
               </p>
             ) : (
