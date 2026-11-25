@@ -127,7 +127,7 @@ export function WorksRootPanel() {
           </div>
 
           {locked ? (
-            <p className="text-[12px] leading-5 text-(color:--c-a09585)">{WORKS_ROOT_ENV_NOTE}</p>
+            <p className="text-[12px] leading-5 text-(color:--c-978c82)">{WORKS_ROOT_ENV_NOTE}</p>
           ) : null}
 
           {/*

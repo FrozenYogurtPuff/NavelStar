@@ -270,7 +270,7 @@ export function IndexSection({ scope = "work", onLeave }: { scope?: SettingsScop
       )}
 
       {scope === "home" ? (
-        <p className="mt-3 text-[12px] leading-5 text-(color:--c-a09585)">{INDEX_BOOK_BOUND_ON_HOME}</p>
+        <p className="mt-3 text-[12px] leading-5 text-(color:--c-978c82)">{INDEX_BOOK_BOUND_ON_HOME}</p>
       ) : (
         <>
           <div data-organizer-progress="" className="mt-3 space-y-1 text-[12px] leading-5 text-(color:--c-8d8277)">

@@ -204,7 +204,7 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
       <span className="text-[13px] text-(color:--c-81766d)">{label}</span>
       <div className="flex flex-wrap items-center gap-2.5">
         {children}
-        {hint !== undefined && <span className="text-[12px] text-(color:--c-a1968b)">{hint}</span>}
+        {hint !== undefined && <span className="text-[12px] text-(color:--c-978c82)">{hint}</span>}
       </div>
     </div>
   );
@@ -283,7 +283,7 @@ function CustomRows({ theme }: { theme: ThemeChoice }) {
     <div data-theme-custom="" className="mt-7">
       <div className="mb-1.5 flex items-baseline gap-2.5">
         <h3 className="text-[14px] font-semibold text-(color:--c-38332e)">自定义</h3>
-        <span className="text-[12px] text-(color:--c-a1968b)">从刚才选的那一套出发改；改了立刻生效</span>
+        <span className="text-[12px] text-(color:--c-978c82)">从刚才选的那一套出发改；改了立刻生效</span>
       </div>
       <Row label="主配色" hint="列表栏、右栏、弹窗这些按它配；选深色就是深色界面">
         <ColorChip label="主配色" value={main} onChange={(hex) => edit({ main: hex })} />
@@ -370,7 +370,7 @@ function CustomRows({ theme }: { theme: ThemeChoice }) {
             className="w-[220px] accent-(color:--c-8b5716)"
           />
           <span className="text-[12.5px] tabular-nums text-(color:--c-4d4540)">{Math.round(c.bg.opacity * 100)}%</span>
-          <span className="text-[12px] text-(color:--c-a1968b)">0–50%</span>
+          <span className="text-[12px] text-(color:--c-978c82)">0–50%</span>
         </Row>
       )}
     </div>
