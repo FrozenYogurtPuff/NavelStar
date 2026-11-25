@@ -422,6 +422,7 @@ function OverviewRow({
         role="img"
         aria-label={STATUS_WORD[row.status]}
         title={STATUS_WORD[row.status]}
+        data-status-ink=""
         className="flex h-4 w-4 shrink-0 items-center justify-center text-[11px]"
         style={{ color: statusInk(row.status) }}
       >
