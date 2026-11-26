@@ -133,8 +133,12 @@ def _frames(text: str) -> list[dict[str, Any]]:
     return frames
 
 
+FRAME_WAIT = 5.0
+
+
 def _first_frames(app: Any, monkeypatch: pytest.MonkeyPatch, headers: dict[str, str], count: int) -> tuple[Any, list[dict[str, Any]]]:
-    """经 `TestClient` 连 `/events`，读够 `count` 条就收（真的流照旧走：路由、页面钥匙那一道、`events.stream`，只是收在第 `count` 条后面）。"""
+    """经 `TestClient` 连 `/events`，读够 `count` 条就收（真的流照旧走：路由、页面钥匙那一道、`events.stream`，只是收在第 `count` 条后面）。
+    下一条 `FRAME_WAIT` 秒还没来也收：该有的那几条没发，由调用方的断言报出来，不挂住（`TestClient` 断不了这条流）。"""
     import backend.app as app_module
 
     real = events_module.stream  # 不拿 app 里那个名字：同一个测试连两次时它已经是上一次换上的这一层
@@ -143,11 +147,13 @@ def _first_frames(app: Any, monkeypatch: pytest.MonkeyPatch, headers: dict[str, 
         inner = real(*args)
         sent = 0
         try:
-            async for chunk in inner:
+            while sent < count:
+                try:
+                    chunk = await asyncio.wait_for(inner.__anext__(), timeout=FRAME_WAIT)
+                except (StopAsyncIteration, TimeoutError):
+                    return
                 yield chunk
                 sent += chunk.startswith(("event: ", "id: "))
-                if sent >= count:
-                    return
         finally:
             await inner.aclose()
 
