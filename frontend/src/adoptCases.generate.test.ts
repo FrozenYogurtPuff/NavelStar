@@ -6,11 +6,11 @@ import {
   assess,
   assessUndo,
   changeKinds,
-  withoutEdits,
   type ChangeApply,
   type TombstoneRead,
   type UndoApply,
 } from "./changeList";
+import { manuscriptParagraphRanges, shiftBeatRangesAtEdits } from "./manuscript";
 import type { Beat, CardCategory, Chapter, Concept, FieldDef, Material, Note, NoteFolder, PlanNode, Relation, StoryLine, TextRef, Work, WritingRule } from "./types";
 import { undoWorkOf, workTextOf } from "./variants/VariantAWrite";
 
@@ -520,8 +520,9 @@ const undo: UndoCase[] = [];
 
 function judge(name: string, work: Work, one: ChangeItemView): void {
   const verdict = assess(one, workTextOf(work, {}));
-  // 章节正文那一种摘掉 `edits` 再冻（`withoutEdits`：前端给节拍范围用的改动位置，不进合同，EXP-BATCH17「单 36 补」）。
-  const apply = withoutEdits("apply" in verdict ? verdict.apply : null);
+  // ~~章节正文那一种摘掉 `edits` 再冻（`withoutEdits`）~~：第 4 批正文两类搬到后端（单子 order-adopt-b4），后端要照 `edits` 挪节拍范围，`edits` 进合同、
+  // 两边逐个比（`chapterWrites` 那一段另冻写完以后的整组范围）。之前三批没有一条是章节正文那一种，摘不摘都一样。
+  const apply = "apply" in verdict ? verdict.apply : null;
   cases.push({ name, work, item: one, expect: { outcome: verdict.outcome, apply } });
 }
 
@@ -540,7 +541,7 @@ function adopted(kind: string, applicationKind: string, targetId: string, target
 
 function revert(name: string, one: ChangeItemView, now: Work, tombstone: TombstoneRead | null): void {
   const verdict = assessUndo(one, undoWorkOf(now), tombstone);
-  undo.push({ name, item: one, now, tombstone, expect: { outcome: verdict.outcome, apply: withoutEdits(verdict.outcome === "revertible" ? verdict.apply : null) } });
+  undo.push({ name, item: one, now, tombstone, expect: { outcome: verdict.outcome, apply: verdict.outcome === "revertible" ? verdict.apply : null } });
 }
 
 // --- chapter.remove -------------------------------------------------------
@@ -1923,6 +1924,178 @@ for (const scope of ["chapter", "volume"] as const) {
   revert(`${kind} · 那一格不在模板里了`, one(), adoptedBook((work) => { work.lines[0].fields = []; }), null);
 }
 
+
+// ===========================================================================
+// 第 4 批：正文替换 / 插入 2 类（单子 order-adopt-b4）
+//
+// 一章专门的书（`c5`，第二卷第二章：五段、三个节拍各占几段、一个没定范围）。判定、记录、撤回三段照前三批；另冻一段 `chapterWrites`：每一条能写的
+// `apply`（判定交出来的、撤回交出来的）写完以后这一章整组节拍范围——由前端 `shiftBeatRangesAtEdits` 现算（同 `session.setDraftText(…, "located")`
+// 那一下：`beatOffsets` / `rangesOf`），后端 `adopt_text.ranges_after` 逐条比（CONTROL 11-26 定 B：别两边各写各的期望值）。
+// `records` 这一批是前端 `applicationOf` 的 `chapter` 那一支删掉之前拿它现算冻住的，之后同前三批原样带上冻住的那一份（`textRecord`）。
+// ===========================================================================
+
+type ChapterWriteCase = { name: string; work: Work; apply: ChangeApply | UndoApply; expect: { beatId: string; range: { start: number; end: number } | null }[] };
+const chapterWrites: ChapterWriteCase[] = [];
+
+const T5 = ["雾从海上来。", "码头的灯一盏盏亮了。", "沈砚把信折好。", "他想起三年前那一夜。", "码头的灯一盏盏亮了。"].join("\n");
+const P5 = T5.split("\n");
+
+/** 照 `text` 现切的段落给 c5 的三个节拍定范围：b5 第 1–2 段、b6 第 3 段、b7 第 4–5 段（段数不够的那一头截到最后一段），b8 没定范围。 */
+function beatsFor(text: string): Beat[] {
+  const rows = manuscriptParagraphRanges(text);
+  const at = (index: number) => rows[Math.min(index, rows.length - 1)];
+  if (rows.length === 0) return [beat("b5", 0, "起雾", null, null), beat("b8", 1, "没落位", null, null)];
+  return [
+    beat("b5", 0, "起雾", at(0).from, at(1).to),
+    beat("b6", 1, "折信", at(2).from, at(2).to),
+    beat("b7", 2, "旧事", at(3).from, at(4).to),
+    beat("b8", 3, "没落位", null, null),
+  ].filter((one, index, all) => index === 0 || one.range === null || (all[index - 1].range?.end ?? 0) < (one.range?.start ?? 0));
+}
+
+/** 加一章 c5（第二卷第二章）：`text` 是这一章现在的正文，节拍照它定范围（`beats` 给了就用给的）。 */
+function withC5(text: string, beats?: Beat[]): Work {
+  return book((work) => { work.chapters.push(chapter("c5", 1, "雾港", text, null, beats ?? beatsFor(text), "v2")); });
+}
+
+const c5Base = (text = T5): Record<string, unknown> => ({ exists: true, chapter_id: "c5", text });
+
+/** 照前端 `setDraftText(…, "located")` 那一下算写完以后这一章整组节拍范围（`session.tsx`：`beatOffsets` / `rangesOf` / `shiftBeatRangesAtEdits`）。 */
+function writeRanges(name: string, work: Work, apply: ChangeApply | UndoApply | null): void {
+  if (apply === null || apply.to !== "chapter" || apply.edits === undefined) return;
+  const holder = work.chapters.find((one) => one.id === apply.chapterId);
+  if (holder === undefined || holder.beats.length === 0) return;
+  const offsets = holder.beats.map((one) => ({ id: one.id, start: one.range?.start ?? 0, end: one.range?.end ?? 0 }));
+  const current = Object.fromEntries(holder.beats.map((one) => [one.id, one.range]));
+  const { ranges } = shiftBeatRangesAtEdits(apply.text, apply.edits, offsets, current, null);
+  chapterWrites.push({ name, work, apply, expect: holder.beats.map((one) => ({ beatId: one.id, range: ranges[one.id] ?? null })) });
+}
+
+/** 判一条、能写的那一份顺手冻进 `chapterWrites`。 */
+function judgeText(name: string, work: Work, one: ChangeItemView): ChangeApply | null {
+  judge(name, work, one);
+  const frozen = cases[cases.length - 1].expect.apply;
+  writeRanges(name, work, frozen);
+  return frozen;
+}
+
+/**
+ * 记录：照名字取冻住的那一条（同第 3 批 `recordFrom`）。这一批的 `records` 是删掉前端 `applicationOf` 的 `chapter` 那一支之前拿它现算冻住的；之后
+ * 记录在后端拼（`adopt_text.record`），前端跑不出来了。`_before` / `_apply` 留着：哪一份书、哪一条判定跑出来的，读用例时对得上。
+ */
+function textRecord(name: string, _before: Work, _apply: ChangeApply): Record<string, unknown> {
+  // 不调 `item()`：它给条目编号，多调一次后面每一条用例的 id 都跟着挪。
+  return recordFrom(name, _before, {} as ChangeItemView);
+}
+
+function revertText(name: string, one: ChangeItemView, now: Work): void {
+  revert(name, one, now, null);
+  const frozen = undo[undo.length - 1].expect.apply;
+  writeRanges(name, now, frozen);
+}
+
+// --- text.replace ---------------------------------------------------------
+
+{
+  const kind = "text.replace";
+  const anchor = (text: string, proposed: string, base = c5Base(), chapterId = "c5") =>
+    item(kind, { chapter_id: chapterId, anchor: text }, { text: proposed }, base);
+  const span = (form: "replace" | "delete", from: number, to: number, extra: Record<string, unknown>, proposed: string) =>
+    item(kind, { chapter_id: "c5", [`${form}_from`]: from, [`${form}_to`]: to, ...extra }, { text: proposed }, c5Base());
+  const texts = (from: number, to: number) => P5.slice(from - 1, to);
+  const head = (paragraph: number) => [...P5[paragraph - 1]].slice(0, 4).join("");
+
+  // 锚点那一路（老写法）
+  const ready = judgeText(`${kind} · 锚点 · 能应用`, withC5(T5), anchor("沈砚把信折好", "沈砚把信收进怀里"));
+  judgeText(`${kind} · 锚点 · 那一段在提议之后改过`, withC5(T5), anchor("沈砚把信折好", "沈砚把信收进怀里", c5Base(T5.replace("沈砚把信折好。", "沈砚把信折好，叹了口气。"))));
+  judgeText(`${kind} · 锚点 · 提议那一刻的正文里找不到锚点`, withC5(T5), anchor("沈砚把信折好", "沈砚把信收进怀里", c5Base("另一份正文。")));
+  judgeText(`${kind} · 锚点 · 不止一处`, withC5(T5), anchor("码头的灯", "港口的灯"));
+  judgeText(`${kind} · 锚点 · 一处都找不到`, withC5(T5), anchor("没有这一句", "替换"));
+  judgeText(`${kind} · 锚点 · 那一章不在`, withC5(T5), anchor("雾从海上来", "雾", { exists: true, chapter_id: "c9", text: "x" }, "c9"));
+  judgeText(`${kind} · 锚点 · 提议那一刻就没有这一章`, withC5(T5), anchor("雾从海上来", "雾", { exists: false, chapter_id: "c5" }));
+  judgeText(`${kind} · 锚点是空串`, withC5(T5), anchor("", "雾"));
+  judgeText(`${kind} · 没给新正文`, withC5(T5), item(kind, { chapter_id: "c5", anchor: "雾从海上来" }, {}, c5Base()));
+  const emoji = ["雾从海上来🌊。", "码头的灯😀一盏盏亮了。", "沈砚把信折好。"].join("\n");
+  // 两个码元的字：换成的那一个和原来那一个高位不同（😀→🌙）。共用高位的（😀→🔥）前端掐公共前缀会切开代理对，记录里留下半个字、存不进协作库；
+  // 后端拼记录不切对子（`adopt_text.record`），那一种只有后端那一份测试（`test_adopt_text.py`）。
+  judgeText(`${kind} · 锚点 · 两个码元的字`, withC5(emoji), item(kind, { chapter_id: "c5", anchor: "灯😀一盏" }, { text: "灯🌙一盏" }, c5Base(emoji)));
+  judgeText(`${kind} · 锚点 · 跨两段`, withC5(T5), anchor("亮了。\n沈砚", "亮了。\n\n沈砚"));
+
+  // 段号那一路：替换
+  judgeText(`${kind} · 替换第 3 段 · 原文一字不差`, withC5(T5), span("replace", 3, 3, { head: head(3), paragraph_texts: texts(3, 3) }, "沈砚把信撕了。"));
+  judgeText(`${kind} · 替换第 2–3 段 · 第 3 段在提议之后改过`, withC5(T5.replace("沈砚把信折好。", "沈砚把信折好，揣进袖里。")),
+    span("replace", 2, 3, { head: head(2), paragraph_texts: texts(2, 3) }, "灯灭了。\n信也烧了。"));
+  judgeText(`${kind} · 替换第 3 段 · 前面多了一段，原文挪到第 4 段`, withC5(`新加的一段。\n${T5}`), span("replace", 3, 3, { head: head(3), paragraph_texts: texts(3, 3) }, "沈砚把信撕了。"));
+  judgeText(`${kind} · 替换第 7 段 · 越界、原文也找不回`, withC5(T5), span("replace", 7, 7, { head: "不在", paragraph_texts: ["不在的一段。"] }, "x"));
+  judgeText(`${kind} · 替换第 4–3 段 · 倒着写`, withC5(T5), span("replace", 4, 3, { head: head(4), paragraph_texts: [] }, "x"));
+  judgeText(`${kind} · 替换第 3 段 · 老条目没记原文、校验头对得上`, withC5(T5), span("replace", 3, 3, { head: head(3) }, "沈砚把信撕了。"));
+  judgeText(`${kind} · 替换第 3 段 · 老条目没记原文、校验头对不上`, withC5(T5), span("replace", 3, 3, { head: "作者改过" }, "沈砚把信撕了。"));
+  judgeText(`${kind} · 替换第 3 段 · 老条目没带校验头`, withC5(T5), span("replace", 3, 3, {}, "沈砚把信撕了。"));
+  judgeText(`${kind} · 替换第 9 段 · 老条目越界`, withC5(T5), span("replace", 9, 9, { head: "x" }, "x"));
+  // 段号那一路：删除（连一处接缝一起删的三种）
+  judgeText(`${kind} · 删除第 3 段 · 后面还有段`, withC5(T5), span("delete", 3, 3, { head: head(3), paragraph_texts: texts(3, 3) }, ""));
+  judgeText(`${kind} · 删除第 5 段 · 最后一段`, withC5(T5), span("delete", 5, 5, { head: head(5), paragraph_texts: texts(5, 5) }, ""));
+  const lone = "只有这一段。\n";
+  judgeText(`${kind} · 删除第 1 段 · 整章删光`, withC5(lone), item(kind, { chapter_id: "c5", delete_from: 1, delete_to: 1, head: "只有这一", paragraph_texts: ["只有这一段。"] }, { text: "" }, c5Base(lone)));
+  judgeText(`${kind} · 段号两种写法一起来`, withC5(T5), item(kind, { chapter_id: "c5", replace_from: 3, replace_to: 3, delete_from: 4, delete_to: 4, head: head(3) }, { text: "x" }, c5Base()));
+  judgeText(`${kind} · 段号那一路 · 那一章不在`, withC5(T5), item(kind, { chapter_id: "c9", replace_from: 1, replace_to: 1, head: "雾从海上" }, { text: "x" }, { exists: true, chapter_id: "c9", text: "x" }));
+
+  // 记录、撤回
+  const before = withC5(T5);
+  const rec = textRecord(`${kind} · 记录 · 锚点`, before, ready as ChangeApply);
+  const adoptedText = (ready as { text: string }).text;
+  const one = () => item(kind, { chapter_id: "c5", anchor: "沈砚把信折好" }, { text: "沈砚把信收进怀里" }, c5Base(), { status: "adopted", application: rec, adoptedAt: "2026-11-26T00:00:00Z" });
+  revertText(`${kind} · 撤得回`, one(), withC5(adoptedText));
+  revertText(`${kind} · 撤得回 · 前面又多写了一段`, one(), withC5(`作者后来加的一段。\n${adoptedText}`));
+  revertText(`${kind} · 采纳之后那一处又改过`, one(), withC5(adoptedText.replace("沈砚把信收进怀里", "沈砚把信扔进海里")));
+  revertText(`${kind} · 改后那一截连着前后文出现了两处`, one(), withC5(`${adoptedText}\n${adoptedText}`));
+  revertText(`${kind} · 那一章不在了`, one(), book());
+  const emojiBefore = withC5(emoji);
+  const emojiApply = cases.find((one) => one.name === `${kind} · 锚点 · 两个码元的字`)?.expect.apply ?? null;
+  const emojiRec = textRecord(`${kind} · 记录 · 两个码元的字`, emojiBefore, emojiApply as ChangeApply);
+  revertText(`${kind} · 撤得回 · 两个码元的字`, item(kind, { chapter_id: "c5", anchor: "灯😀一盏" }, { text: "灯🌙一盏" }, c5Base(emoji),
+    { status: "adopted", application: emojiRec, adoptedAt: "2026-11-26T00:00:00Z" }), withC5((emojiApply as { text: string }).text));
+}
+
+// --- text.insert ----------------------------------------------------------
+
+{
+  const kind = "text.insert";
+  const after = (index: number, head: string | null, proposed: string) =>
+    item(kind, { chapter_id: "c5", after_paragraph: index, ...(head === null ? {} : { head }) }, { text: proposed }, c5Base());
+  const legacy = (proposed: string, base = c5Base(), chapterId = "c5") => item(kind, { chapter_id: chapterId, anchor: "" }, { text: proposed }, base);
+
+  const ready = judgeText(`${kind} · 插在第 2 段后`, withC5(T5), after(2, "码头的灯", "潮水退了。"));
+  judgeText(`${kind} · 插在全章最前`, withC5(T5), after(0, "", "那年冬天。"));
+  judgeText(`${kind} · 插在第 3 段后 · 正好落在下一个节拍起点上`, withC5(T5), after(3, "沈砚把信", "他把信揣进怀里。"));
+  judgeText(`${kind} · 插在最后一段后`, withC5(T5), after(5, "码头的灯", "夜深了。"));
+  judgeText(`${kind} · 插在第 9 段后 · 越界`, withC5(T5), after(9, "x", "x"));
+  judgeText(`${kind} · 插在第 3 段后 · 校验头对不上`, withC5(T5), after(3, "作者改过", "x"));
+  judgeText(`${kind} · 插在第 3 段后 · 没带校验头`, withC5(T5), after(3, null, "x"));
+  const emoji = ["雾从海上来🌊。", "码头的灯😀一盏盏亮了。", "沈砚把信折好。"].join("\n");
+  judgeText(`${kind} · 插在第 1 段后 · 两个码元的字`, withC5(emoji), item(kind, { chapter_id: "c5", after_paragraph: 1, head: "雾从海上" }, { text: "🌙夜里起风。" }, c5Base(emoji)));
+  judgeText(`${kind} · 老写法 · 追加到章末`, withC5(T5), legacy("\n天亮了。"));
+  judgeText(`${kind} · 老写法 · 这一章在提议之后改过`, withC5(`${T5}\n作者后来写的。`), legacy("\n天亮了。"));
+  judgeText(`${kind} · 老写法 · 那一章不在`, withC5(T5), legacy("x", { exists: true, chapter_id: "c9", text: "x" }, "c9"));
+  judgeText(`${kind} · 老写法 · 提议那一刻就没有这一章`, withC5(T5), legacy("x", { exists: false, chapter_id: "c5" }));
+  judgeText(`${kind} · 没给新正文`, withC5(T5), item(kind, { chapter_id: "c5", after_paragraph: 2, head: "码头的灯" }, {}, c5Base()));
+  judgeText(`${kind} · 段号两种写法一起来 · 落回老写法追加到章末`, withC5(T5), item(kind, { chapter_id: "c5", after_paragraph: 2, replace_from: 3, replace_to: 3, head: "码头的灯" }, { text: "\nx" }, c5Base()));
+
+  const before = withC5(T5);
+  const rec = textRecord(`${kind} · 记录 · 插在第 2 段后`, before, ready as ChangeApply);
+  const adoptedText = (ready as { text: string }).text;
+  const one = () => item(kind, { chapter_id: "c5", after_paragraph: 2, head: "码头的灯" }, { text: "潮水退了。" }, c5Base(), { status: "adopted", application: rec, adoptedAt: "2026-11-26T00:00:00Z" });
+  revertText(`${kind} · 撤得回`, one(), withC5(adoptedText));
+  revertText(`${kind} · 采纳之后那一段又改过`, one(), withC5(adoptedText.replace("潮水退了。", "潮水涨了。")));
+  // 整章从空写起：记录里前后文、改前都是空串，撤回只在这一章现在也是空的时候撤（D42 那一支）。
+  const empty = withC5("");
+  const whole = judgeText(`${kind} · 老写法 · 空章追加`, empty, legacy("第一句。", c5Base("")));
+  const wholeRec = textRecord(`${kind} · 记录 · 空章追加`, empty, whole as ChangeApply);
+  const blankOne = () => item(kind, { chapter_id: "c5", anchor: "" }, { text: "第一句。" }, c5Base(""), { status: "adopted", application: { ...wholeRec, after: "", contextBefore: "", contextAfter: "" }, adoptedAt: "2026-11-26T00:00:00Z" });
+  revertText(`${kind} · 记录全空 · 这一章现在也是空的`, blankOne(), withC5(""));
+  revertText(`${kind} · 记录全空 · 这一章现在有字`, blankOne(), withC5("有字了。"));
+}
+
 // ---------------------------------------------------------------------------
 // 落盘：上面三层逐行展开，再往里（作品、条目、墓碑里的每一格）一行写完
 // ---------------------------------------------------------------------------
@@ -1942,17 +2115,18 @@ function format(value: unknown, depth: number, indent = ""): string {
 const WHY =
   "采纳搬到后端（设计 docs/ai-decide/design-adopt-on-backend.md 2.1）的对拍用例：判定（cases）、采纳记录（records）、撤回判定（undo）。" +
   "期望值是前端现在的判定跑出来冻住的（生成脚本 frontend/src/adoptCases.generate.test.ts，不许手改这份 json）；前端 adoptCases.contract.test.ts、" +
-  "后端各拿同一份逐条比。kinds 是全部 69 类（= 前端 changeKinds()）；三段只写已经搬到后端的那几类（第 1 批：七类带墓碑的删除；第 2 批：十五类新增；第 3 批：二十类整格改字）。" +
+  "后端各拿同一份逐条比。kinds 是全部 69 类（= 前端 changeKinds()）；三段只写已经搬到后端的那几类（第 1 批：七类带墓碑的删除；第 2 批：十五类新增；第 3 批：二十类整格改字；第 4 批：正文替换 / 插入两类）。" +
+  "chapterWrites：正文两类（第 4 批）每一条能写的 apply 写完以后那一章整组节拍范围，由前端 shiftBeatRangesAtEdits 现算（同 setDraftText 那一下），后端 adopt_text.ranges_after 逐条比。" +
   "作品（work / before / after / now）是 GET /work 那一份的形状；条目是 ChangeItemView；墓碑是 GET /tombstones/{id} 回的 {kind, targetId, payload}。" +
   "只比 outcome + apply：卡面上摆的字（detail、why、changedField）不进合同。records 里 expect 为 null = 记不下来（没拿到墓碑 id 或新增 id）。";
 
 describe.runIf(process.env.WRITE_ADOPT_CASES === "1")("生成 contracts/adopt-cases.json", () => {
   it("写盘", () => {
-    for (const section of [cases, records, undo]) {
+    for (const section of [cases, records, undo, chapterWrites]) {
       const names = section.map((one) => one.name);
       expect(new Set(names).size).toBe(names.length);
     }
-    const body = { why: WHY, kinds: changeKinds().map((one) => one.kind), cases, records, undo };
+    const body = { why: WHY, kinds: changeKinds().map((one) => one.kind), cases, records, undo, chapterWrites };
     writeFileSync(OUT, `${format(body, 5)}\n`, "utf8");
   });
 });

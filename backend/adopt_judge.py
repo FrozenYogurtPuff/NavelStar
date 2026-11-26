@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
-from . import field_templates, rule_scopes, structural_change
+from . import adopt_text, field_templates, rule_scopes, structural_change
 from .manuscript_structure import utf16_len
 from .projection import field_value_at, version_at
 
@@ -1329,6 +1329,9 @@ JUDGES: dict[str, Callable[[Mapping[str, Any], Mapping[str, Any]], Verdict]] = {
     "volume.rename": judge_volume_rename,
     "plan.node.ref.update": judge_plan_node_ref_update,
     "plan.node.fields": judge_plan_node_fields,
+    # 第 4 批（单子 order-adopt-b4）：正文替换 / 插入，判定在 `adopt_text`（UTF-16 视图上照前端移植）。
+    "text.replace": adopt_text.judge_text_replace,
+    "text.insert": adopt_text.judge_text_insert,
 }
 """已经搬到后端的那几类各自的判定。键必须等于 `adopt.ADOPT_KINDS` 的键（`test_adopt.py`）。"""
 
@@ -1376,6 +1379,7 @@ OUTCOMES: dict[str, frozenset[str]] = {
     "volume.rename": frozenset({"unrecognised", "missing", "drifted", "ready"}),
     "plan.node.ref.update": frozenset({"unrecognised", "missing", "drifted", "ready"}),
     "plan.node.fields": frozenset({"unrecognised", "missing", "drifted", "ready"}),
+    **adopt_text.OUTCOMES,
 }
 """每一类的判定函数里写着的那几种 `outcome`（对着上面的函数体点的；改了函数体要跟着改这里）。覆盖测试要合同里每一种都有用例
 （`test_adopt_contract.py`）：删掉某一种的用例，那一条红。"""

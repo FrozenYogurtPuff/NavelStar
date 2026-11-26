@@ -481,6 +481,12 @@ def _card_category_renamed(apply: Mapping[str, Any], before: Mapping[str, Any], 
                                           "after": {"name": apply["name"]}}
 
 
+def _text_record(apply: Mapping[str, Any], before: Mapping[str, Any]) -> dict[str, Any] | None:
+    from .adopt_text import record
+
+    return record(apply, before)
+
+
 RECORDERS: dict[str, Callable[[Mapping[str, Any], Mapping[str, Any], Mapping[str, Any], Mapping[str, Any]], dict[str, Any] | None]] = {
     "chapterRemove": _removed,
     "beatRemove": _removed,
@@ -524,6 +530,8 @@ RECORDERS: dict[str, Callable[[Mapping[str, Any], Mapping[str, Any], Mapping[str
     "volumeRename": _volume_renamed,
     "beatFields": _beat_fields_set,
     "cardCategoryRename": _card_category_renamed,
+    # 第 4 批正文两类（单子 order-adopt-b4）：同前端 `applicationOf` 的 `chapter` 那一支，拼法在 `adopt_text.record`。
+    "chapter": lambda apply, before, after, receipt: _text_record(apply, before),
 }
 """按 `apply.to` 分：已经搬到后端的那几类会交出来的写法。"""
 

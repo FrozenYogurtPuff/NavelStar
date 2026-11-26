@@ -867,6 +867,8 @@ def _adopted_line(
         return f"已采纳：新建了{title}（能撤回）"
     if kind == "writing.rule.add":
         return f"已采纳：新增了{title}（能撤回）"
+    if kind in ("text.replace", "text.insert"):
+        return _text_adopted_line(kind, title, item)
     if kind in ADDED_VERBS:
         return f"已采纳：{ADDED_VERBS[kind]}「{title}」（能撤回）"
     changed = _changed_line(kind, title, impact, item, work)
@@ -885,6 +887,24 @@ def _adopted_line(
     notes = (["连带 " + "、".join(parts)] if parts else []) + (["正文不动"] if kind == "beat.remove" else [])
     line = f"已采纳：{what}（{'；'.join([*notes, '能撤回'])}）"
     return line
+
+
+def _text_adopted_line(kind: str, title: str, item: Mapping[str, Any] | None) -> str:
+    """正文两类采纳成了回给模型的那一句（第 4 批，单子 order-adopt-b4）：哪一章、落在哪（说法同卡上 `paragraphSpanLabel`：「替换第 3 段」「在第 2 段后插入」……；
+    抄原文当锚点的老写法说换掉了哪一句，没段号的插入说接在章末）。"""
+    from .adopt_text import paragraph_target
+
+    target = (item or {}).get("target") or {}
+    span = paragraph_target(target) if isinstance(target, Mapping) else None
+    if span is None:
+        anchor = str(target.get("anchor") or "") if isinstance(target, Mapping) else ""
+        where = "接在章末" if kind == "text.insert" or not anchor else f"换掉了「{anchor[:12]}{'…' if len(anchor) > 12 else ''}」那一处"
+    elif span.form == "after":
+        where = "插在全章最前" if span.low == 0 else f"在第 {span.low} 段后插入"
+    else:
+        words = f"第 {span.low} 段" if span.low == span.high else f"第 {span.low}–{span.high} 段"
+        where = f"替换{words}" if span.form == "replace" else f"删除{words}"
+    return f"已采纳：改了「{title}」的正文：{where}（能撤回）"
 
 
 def _changed_line(

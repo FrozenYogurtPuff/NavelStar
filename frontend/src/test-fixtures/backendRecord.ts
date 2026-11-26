@@ -1,9 +1,9 @@
-import type { Application, ChangeApply, UndoWork } from "../changeList";
+import { UNDO_CONTEXT, type Application, type ChangeApply, type UndoWork } from "../changeList";
 import { fieldValueAt, INITIAL_VALUE_KEY } from "../model";
 import type { FieldValue, Work } from "../types";
 
 /**
- * 第 3 批整格改字那二十类的采纳记录，**后端拼的那一份**（`backend/adopt_record.py`）在测试里的抄本。
+ * 第 3 批整格改字那二十类、第 4 批正文两类（`chapter`，`backend/adopt_text.py` 的 `record`）的采纳记录，**后端拼的那一份**（`backend/adopt_record.py`）在测试里的抄本。
  *
  * 前端 `applicationOf` 那二十支删了（采纳搬到后端第 3 批，单子 order-adopt-b3：记录在后端拼），可前端还留着撤回判定（`assessUndo`，卡上摆「撤回」
  * 还是「已经修改，无法撤回」）——那几份撤回用例要一份真样子的记录当输入，从这里拿。
@@ -191,7 +191,38 @@ function build(apply: Row, before: UndoWork): Row | null {
         ? null
         : { kind: "cardCategoryRename", categoryId: apply.id, before: { name: category.name }, after: { name: apply.name } };
     }
+    case "chapter":
+      return chapterRecord(apply, before);
     default:
       return null;
   }
+}
+
+const isHigh = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLow = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+
+/** 正文两类：改前 / 改后整章掐掉公共前后缀、前后各留 `UNDO_CONTEXT` 个 UTF-16 字；不把代理对切成两半（同后端 `adopt_text.record`）。 */
+function chapterRecord(apply: Row, before: UndoWork): Row | null {
+  const chapterId = apply.chapterId as string;
+  const was = before.chapterTexts[chapterId];
+  if (was === undefined) return null;
+  const now = apply.text as string;
+  let head = 0;
+  while (head < was.length && head < now.length && was[head] === now[head]) head += 1;
+  if (head > 0 && isHigh(now.charCodeAt(head - 1))) head -= 1;
+  let tail = 0;
+  while (tail < was.length - head && tail < now.length - head && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail += 1;
+  if (tail > 0 && isLow(now.charCodeAt(now.length - tail))) tail -= 1;
+  let begin = Math.max(0, head - UNDO_CONTEXT);
+  if (begin > 0 && isLow(now.charCodeAt(begin))) begin += 1;
+  let stop = Math.min(now.length, now.length - tail + UNDO_CONTEXT);
+  if (stop < now.length && isHigh(now.charCodeAt(stop - 1))) stop -= 1;
+  return {
+    kind: "chapter",
+    chapterId,
+    before: was.slice(head, was.length - tail),
+    after: now.slice(head, now.length - tail),
+    contextBefore: now.slice(begin, head),
+    contextAfter: now.slice(now.length - tail, stop),
+  };
 }

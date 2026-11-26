@@ -54,7 +54,7 @@ import {
 import type { RemoteAdoptEnd, RemoteBatchUndoEnd, RemoteRun, RemoteUndoEnd, WriteRefusal } from "../session";
 import type { AdoptSeen } from "../api/writes";
 import { fetchUndoCheck, type UndoCheck } from "../api/collabManage";
-import { adoptsOnBackend, chaptersTouchedBy, seenOf } from "../adoptRemote";
+import { adoptsOnBackend, chaptersTouchedBy, seenAtOccurrence, seenOf } from "../adoptRemote";
 import { draftIssueLine, draftIssuesOf } from "../draftIssues";
 import type { Structure } from "../manuscriptStructure";
 import {
@@ -960,19 +960,15 @@ const UNDO_STALE_SENTENCE = "按下「撤回」之后这一处又被改过了，
  * - 此刻判成 `ready`：用此刻判出来的那一份（整章正文按此刻的正文重算）。
  * - 此刻判成能采纳的 `drifted`：**只在按下那一刻也是 `drifted` 时照写**——作者对着「原文已变」按的是「覆盖应用」，此刻还是原文已变，
  *   他知道。按下那一刻是 `ready`、空档里才变的，他没看见这一变，停下让他看一眼（卡上此刻摆的就是「原文已变」和「覆盖应用」）。
- * - 此刻判成 `ambiguous`：按下那一刻也是、而且那一章正文从那一刻到现在一个字没变，照作者指的那一处写（`applyAtOccurrence`
- *   按下时算好的那一份，就是传进来的 `apply`）；变过就停——作者指的是那时候的第几处。
+ * - ~~此刻判成 `ambiguous`：按下那一刻也是、而且那一章正文从那一刻到现在一个字没变，照作者指的那一处写~~：只有正文替换判得出它，第 4 批搬到了
+ *   后端（单子 order-adopt-b4；后端照 `seen` 里的第几处 + 那一章正文的指纹核，`seenAtOccurrence`），这条老路走不到了。
  * - 其余（目标没了、认不出、拆 / 合那种不给采纳的 `drifted`）：停。
  */
-function applyNow(item: ChangeItemView, clicked: WorkText, apply: ChangeApply, now: WorkText): ChangeApply | null {
+function applyNow(item: ChangeItemView, clicked: WorkText, now: WorkText): ChangeApply | null {
   const fresh = assess(item, now);
   if (fresh.outcome === "ready") return fresh.apply;
   const then = assess(item, clicked);
   if (fresh.outcome === "drifted") return then.outcome === "drifted" ? fresh.apply : null;
-  if (fresh.outcome === "ambiguous" && then.outcome === "ambiguous") {
-    const chapterId = (item.target as Record<string, unknown>)["chapter_id"];
-    return typeof chapterId === "string" && clicked.chapters[chapterId] === now.chapters[chapterId] ? apply : null;
-  }
   return null;
 }
 
@@ -3568,6 +3564,8 @@ export function ChangeListPanel({
     apply: ChangeApply | null,
     batch: readonly string[],
     run: RemoteRun | undefined,
+    /** 「目标不止一处」那张卡上作者指的第几处（「就用这一处」）：交给后端带上第几处和那一章正文的指纹（`seenAtOccurrence`，第 4 批）。 */
+    occurrence?: number,
   ) => {
     setAdopting(item.id);
     setUnsaved((prev) => (prev.includes(item.id) ? prev.filter((one) => one !== item.id) : prev));
@@ -3577,11 +3575,15 @@ export function ChangeListPanel({
       delete next[item.id];
       return next;
     });
-    // 按下去那一刻卡上那一种：渲染这一次的判定（同老路 `applyNow` 拿的 `work`）。
-    const seen = seenOf(assess(item, work)) ?? { outcome: "ready" as const };
+    // 按下去那一刻卡上那一种：渲染这一次的判定（同老路 `applyNow` 拿的 `work`）。指了第几处的「不止一处」带上那一章正文的指纹（`seenAtOccurrence`）。
+    const pressed = assess(item, work);
+    const pressedWork = work;
     // 这一趟开跑之前一次问过了（`gateMany`）：不再弹框。问过的只放行这一次。
     const asked = askedAhead.current.delete(item.id);
     void (async () => {
+      const seen =
+        (occurrence === undefined ? null : await seenAtOccurrence(item, pressed, pressedWork, occurrence)) ??
+        seenOf(pressed) ?? { outcome: "ready" as const };
       if (apply !== null && !asked && !(await hands.gate(apply))) {
         finish(false);
         return;
@@ -3687,7 +3689,7 @@ export function ChangeListPanel({
     }
     // 名单里的类：一趟在后端做完（判、打点、写书、记账），这里只问作者、落定、冻结、接书（`adoptRemotely`）。下面那一套是前端那条老路。
     if (remote !== undefined && adoptsOnBackend(item.kind)) {
-      adoptRemotely(remote, item, apply, batch, run);
+      adoptRemotely(remote, item, apply, batch, run, occurrence);
       return;
     }
     if (apply === null) {
@@ -3710,7 +3712,7 @@ export function ChangeListPanel({
         return;
       }
       // 写之前对着最新的作品重判（fe-stale，见 `applyNow`）：~~按下那一刻的 `apply`~~。
-      const writing = applyNow(item, work, apply, latest.current.work);
+      const writing = applyNow(item, work, latest.current.work);
       if (writing === null) {
         setRefused((prev) => ({ ...prev, [item.id]: STALE_SENTENCE }));
         finish(false, STALE.why);

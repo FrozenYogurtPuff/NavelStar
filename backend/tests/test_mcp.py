@@ -398,6 +398,36 @@ def test_a_client_that_cannot_ask_relies_on_its_own_permission_prompt(app: Any, 
     assert source["client_name"] == "Gemini CLI"
 
 
+@pytest.mark.parametrize("answer", ["accept", "decline"])
+def test_a_text_proposal_adopted_from_outside_lands_in_the_book_once_the_author_confirms(app: Any, seeded: Path, answer: str) -> None:
+    """第 4 批（单子 order-adopt-b4）：正文两类搬到后端，外面那一路说「采纳」就落进书里（设计 design-mcp 第十二节 2a）。框里那一句照采纳成功时
+    回给模型的那一句（哪一章、替换第几段）；作者不确认一字不写。"""
+    before = next(one for one in load_work(seeded)["chapters"] if one["id"] == CHAPTER)["text"]
+
+    async def body(client: Client) -> Any:
+        started = await _start(client, "第3章第2段改短一点；可以，就采纳这一条")
+        read = await _call(client, "read_chapter", turn=started["turn"], chapter_id=CHAPTER)
+        head = next(line for line in read["paragraphs"] if line.startswith("[2]")).removeprefix("[2]").strip()[:12]
+        proposed = await _call(client, "propose_text_change", turn=started["turn"], chapter_id=CHAPTER, action="replace_range", from_paragraph=2,
+                               to_paragraph=2, head=head, new_text="信是青绫纸封的。", rationale="改短")
+        assert "error" not in proposed, proposed
+        return await _call(client, "decide_proposals", turn=started["turn"], author_words="可以，就采纳这一条",
+                           decisions=[{"item_id": proposed["item"]["id"], "decision": "adopt"}])
+
+    result, asked = _run(app, body, answer=answer)
+    assert len(asked) == 1 and "改「青绫纸」的正文：替换第 2 段" in asked[0], asked
+    after = next(one for one in load_work(seeded)["chapters"] if one["id"] == CHAPTER)["text"]
+    if answer == "accept":
+        [row] = result["results"]
+        assert row["outcome"] == "adopted" and row["message"] == "已采纳：改了「青绫纸」的正文：替换第 2 段（能撤回）", row
+        assert "信是青绫纸封的。" in after and after != before
+        assert [one["status"] for one in _items(seeded)] == ["adopted"]
+    else:
+        assert result == {"error": "not_confirmed", "message": mcp_text.CONFIRM_DECLINED}
+        assert after == before
+        assert [one["status"] for one in _items(seeded)] == ["pending"]
+
+
 def test_a_kind_off_the_backend_list_says_needs_web_and_is_not_asked(app: Any, seeded: Path) -> None:
     order = [one["id"] for one in load_work(seeded)["chapters"]]
 

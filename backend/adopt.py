@@ -40,7 +40,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from . import adopt_cells, adopt_judge, adopt_record, adopt_undo
+from . import adopt_cells, adopt_judge, adopt_record, adopt_text, adopt_undo
 from . import tombstone as tombstone_module
 from .base_check import BaseChanged
 from .storage import NotFoundError, PackageError, closed_after, load_work, new_ulid, open_package
@@ -134,6 +134,7 @@ TARGET_NOUNS: dict[str, str] = {
     "chapter.outline": "这一章", "volume.outline": "这一卷", "story_line.rename": "这条故事线", "card_category.rename": "这个分类",
     "volume.rename": "这一卷", "plan.node.ref.update": "这一处对应正文或它要改到的位置",
     "plan.node.fields": "这个计划节点、要改成的时间点或那几格字段",
+    "text.replace": "要改的那一章或那一处原文", "text.insert": "要写进去的那一章",
 }
 """判成「找不到」时那一句说的是什么（照卡上的叫法）。"""
 
@@ -536,8 +537,11 @@ ADOPT_KINDS: dict[str, AdoptKind] = {
         ("story_line.rename", _no_impact), ("card_category.rename", _no_impact), ("volume.rename", _no_impact),
         ("plan.node.ref.update", _no_impact), ("plan.node.fields", _no_impact),
     )},
+    # 第 4 批（单子 order-adopt-b4）：正文和整组节拍范围一个事务、带底稿（`adopt_text.write`）。
+    "text.replace": AdoptKind(adopt_text.write, _no_impact, wants_work=True),
+    "text.insert": AdoptKind(adopt_text.write, _no_impact, wants_work=True),
 }
-"""已经搬到后端采纳的类（第 1 批：七类带墓碑的删除；第 2 批：十五类新增；第 3 批：二十类整格改字）。键 = `contracts/adopt-on-backend.json` 的 `kinds` = `adopt_judge.JUDGES` 的键。"""
+"""已经搬到后端采纳的类（第 1 批：七类带墓碑的删除；第 2 批：十五类新增；第 3 批：二十类整格改字；第 4 批：正文替换 / 插入两类）。键 = `contracts/adopt-on-backend.json` 的 `kinds` = `adopt_judge.JUDGES` 的键。"""
 
 
 # ---------------------------------------------------------------------------
@@ -718,6 +722,25 @@ def _blocked_drifted_why(kind: str, item: Mapping[str, Any] | None) -> str:
         name = str(payload.get("name") or "")
         return f"同一类里已经有叫「{name}」的分类了，分类名不能重；先把那一个改个名，再来采纳"
     return "这一处已经和提议时的前提冲突，不能采纳"
+
+
+def _picked_occurrence(item: Mapping[str, Any], work: Mapping[str, Any], by: By,
+                       seen: Mapping[str, Any] | None) -> dict[str, Any] | tuple[str, str]:
+    """此刻判成 `ambiguous`（锚点在这一章里不止一处）：作者在卡上指了第几处（`seen` 带 `occurrence` 和按下那一刻那一章正文的指纹 `textHash`，
+    CONTROL 11-26 定 A），**而且那一章正文从按下到现在一个字没变**（指纹一样），就照那一处写——交回 `{"outcome": "ready", "apply": …}`；指纹不一样
+    （作者指的是那时候的第几处）回 (`stale`, 那一句)。没指（AI、替身、作者那一路没带）原样交回，`_writes` 照旧不写、说要作者选。同前端 `applyNow` 那一支。"""
+    verdict = {"outcome": "ambiguous", "apply": None}
+    if by != "author" or seen is None or seen.get("outcome") != "ambiguous":
+        return verdict
+    occurrence, digest = seen.get("occurrence"), seen.get("textHash")
+    if not isinstance(occurrence, int) or isinstance(occurrence, bool) or not isinstance(digest, str):
+        return verdict
+    chapter_id = (item.get("target") or {}).get("chapter_id")
+    current = adopt_text.chapter_text(work, chapter_id) if isinstance(chapter_id, str) else None
+    if current is None or adopt_text.text_hash(current) != digest:
+        return "stale", STALE
+    apply = adopt_text.at_occurrence(item, work, occurrence)
+    return ("stale", STALE) if apply is None else {"outcome": "ready", "apply": apply}
 
 
 def _writes(verdict: Mapping[str, Any], seen: Mapping[str, Any] | None, by: By, kind: str) -> tuple[bool, str | None, str | None]:
@@ -907,6 +930,12 @@ def adopt_items(
                 one.code, one.why = locked
                 break
             verdict = adopt_judge.judge(item, work)
+            if verdict["outcome"] == "ambiguous":
+                picked = _picked_occurrence(item, work, by, None if seen is None else seen.get(item_id))
+                if isinstance(picked, tuple):
+                    one.code, one.why = picked
+                    break
+                verdict = picked
             writes, code, why = _writes(verdict, None if seen is None else seen.get(item_id), by, kind)
             if not writes:
                 one.code = code
@@ -1049,6 +1078,10 @@ def _execute_undo(package: str, plan: _UndoPlan) -> None:
         return
     if to in adopt_cells.CELL_WRITERS:
         adopt_cells.write(package, apply, plan.work)
+        return
+    if to == "chapter":
+        # 正文两类（第 4 批）：撤回同采纳一样写，正文和节拍范围一个事务、带底稿。
+        adopt_text.write(package, apply, plan.work)
         return
     if to == "timePointRemove":
         from .timeline import delete_time_node

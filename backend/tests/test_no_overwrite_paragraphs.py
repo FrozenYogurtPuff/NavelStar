@@ -126,8 +126,9 @@ def test_two_candidates_for_the_same_paragraphs_stay_one_group_even_if_their_rec
 
 @pytest.mark.parametrize("edit", list(AUTHOR_EDITS), ids=list(AUTHOR_EDITS))
 def test_the_stand_in_list_tells_whether_the_recorded_paragraphs_changed(book: Path, edit: str) -> None:
-    """替身的待处理清单那一格 `drifted`（作者 11-03 定 D-1）：带原文那一格的段号类后端判得了——改了第 3 段、2–3 中间插了一段是 True，只改第 5 段
-    是 False。插入那一种、没那一格的老条目判不了，给 `None`，不崩。"""
+    """替身的待处理清单那一格 `drifted`（作者 11-03 定 D-1）：带原文那一格的段号类——改了第 3 段、2–3 中间插了一段是 True，只改第 5 段是 False。
+    ~~插入那一种、没那一格的老条目判不了，给 `None`~~：第 4 批起正文两类搬到后端（单子 order-adopt-b4），这两种也照采纳那一道判（`adopt_judge.judge`）：
+    叠着前面那一条记下的插入，单看书「校验头对不上」→ True（同前端替身那一格）；老条目照段号 + 校验头，只有 2–3 中间插了一段那一种把第 5 段挤走了 → True。"""
     from backend import auto_step
     from backend.change_set import append_item, proposal_base
 
@@ -142,7 +143,8 @@ def test_the_stand_in_list_tells_whether_the_recorded_paragraphs_changed(book: P
     _write(book, AUTHOR_EDITS[edit](P))
     pending = {one["id"]: one for one in auto_step.pending_proposals(str(book), THREAD)}
     assert pending[item["id"]]["drifted"] is (edit != "edit-5")
-    assert (pending[inserted["id"]]["drifted"], pending[old["id"]]["drifted"]) == (None, None)
+    assert pending[inserted["id"]]["drifted"] is True
+    assert pending[old["id"]]["drifted"] is (edit == "insert-between")
 
 
 # ---------------------------------------------------------------------------

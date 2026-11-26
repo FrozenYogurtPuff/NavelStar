@@ -33,6 +33,8 @@
     "relation.remove",
     "story_line.add",
     "story_line.rename",
+    "text.insert",
+    "text.replace",
     "time.folder.add",
     "time.point.add",
     "time.point.remove",

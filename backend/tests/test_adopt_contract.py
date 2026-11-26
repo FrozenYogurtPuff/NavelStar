@@ -5,6 +5,8 @@
 
 - `cases`：后端 `adopt_judge.judge(item, work)` 的 `{outcome, apply}` 逐条等于期望；
 - `records`：后端 `adopt_record.application_of(apply, before, after, receipt)` 逐字等于期望（过渡期两边拼的记录要能互相撤）；
+- `chapterWrites`：正文两类（第 4 批）每一条能写的 `apply` 写完以后那一章整组节拍范围，`adopt_text.ranges_after` 逐条等于前端
+  `shiftBeatRangesAtEdits` 现算冻住的那一份（CONTROL 11-26 定 B）；
 - `undo`：后端 `adopt_undo.assess` 的 `{outcome, apply}` 逐条等于期望。后端判撤不撤得回是对着一本真库（`tombstone.validate`），所以拿用例里的
   `now`（`GET /work` 的形状）建一本临时书再判。
 
@@ -21,7 +23,7 @@ from typing import Any
 
 import pytest
 
-from backend import adopt, adopt_judge, adopt_record, adopt_undo
+from backend import adopt, adopt_judge, adopt_record, adopt_text, adopt_undo
 from backend.storage import create_package, open_package
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -88,6 +90,11 @@ def test_undo_matches_the_frontend(case: dict[str, Any], tmp_path: Path) -> None
     assert {"outcome": got["outcome"], "apply": got["apply"]} == case["expect"], (case["name"], got["reasons"])
 
 
+@pytest.mark.parametrize("case", CASES["chapterWrites"], ids=_ids("chapterWrites"))
+def test_beat_ranges_after_a_chapter_write_match_the_frontend(case: dict[str, Any]) -> None:
+    assert adopt_text.ranges_after(case["work"], case["apply"]) == case["expect"], case["name"]
+
+
 # —— 覆盖 ——
 
 def test_the_list_equals_the_registry_and_the_judges() -> None:
@@ -95,7 +102,8 @@ def test_the_list_equals_the_registry_and_the_judges() -> None:
     assert sorted(adopt_judge.JUDGES) == sorted(adopt.ADOPT_KINDS)
     assert sorted(adopt_judge.OUTCOMES) == sorted(adopt.ADOPT_KINDS)
     assert set(LISTED) <= set(CASES["kinds"]), "名单里的类都得是前端认得的 69 类之一"
-    assert {adopt_undo.UNDO_KINDS[kind] for kind in adopt_undo.UNDO_KINDS} == set(adopt.ADOPT_KINDS)
+    # 一种记录对得上几类的（正文两类共用 `chapter`）列在 `UNDO_PROPOSAL_KINDS` 里：并起来正好是后端登记表的键。
+    assert {kind for kinds in adopt_undo.UNDO_PROPOSAL_KINDS.values() for kind in kinds} == set(adopt.ADOPT_KINDS)
 
 
 @pytest.mark.parametrize("kind", sorted(json.loads((ROOT / "contracts" / "adopt-on-backend.json").read_text(encoding="utf-8"))["kinds"]))
@@ -106,6 +114,14 @@ def test_every_listed_kind_has_a_case_for_every_outcome_its_judge_writes(kind: s
     assert covered - {"ready", "drifted"}, f"{kind} 没有一条采纳不了的用例"
     assert covered == written, f"{kind}：判定函数写着 {sorted(written)}，合同里有用例的是 {sorted(covered)}"
     records = {case["apply"]["to"] for case in CASES["records"] if case["expect"] is not None}
-    assert any(adopt_undo.UNDO_KINDS.get(to) == kind for to in records), f"{kind} 没有一条记录用例"
+    assert any(kind in adopt_undo.UNDO_PROPOSAL_KINDS.get(to, ()) for to in records), f"{kind} 没有一条记录用例"
     undo = {case["expect"]["outcome"] for case in CASES["undo"] if case["item"]["kind"] == kind}
     assert undo == {"revertible", "modified"}, f"{kind} 的撤回用例要撤得回、撤不回各至少一条，现在是 {sorted(undo)}"
+
+
+def test_every_text_kind_has_chapter_writes_for_judged_and_undone_applies() -> None:
+    """正文两类：判定交出来的、撤回交出来的写法都有写完以后的节拍范围用例（插在节拍交界、两个码元的字、整章删光、空章那几种也在）。"""
+    names = [case["name"] for case in CASES["chapterWrites"]]
+    for kind in adopt_text.TEXT_KINDS:
+        assert any(name.startswith(kind) and "撤得回" not in name for name in names), kind
+        assert any(name.startswith(kind) and "撤得回" in name for name in names), kind

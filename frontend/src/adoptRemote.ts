@@ -1,4 +1,4 @@
-import type { AdoptSeen } from "./api/writes";
+import type { AdoptSeen, ChangeItemView } from "./api/writes";
 import type { ChangeApply, ChangeVerdict, WorkText } from "./changeList";
 
 /**
@@ -46,6 +46,9 @@ export const ADOPT_ON_BACKEND: ReadonlySet<string> = new Set([
   "relation.remove",
   "story_line.add",
   "story_line.rename",
+  // 第 4 批（单子 order-adopt-b4）：正文替换 / 插入。
+  "text.insert",
+  "text.replace",
   "time.folder.add",
   "time.point.add",
   "time.point.remove",
@@ -106,10 +109,36 @@ export function chaptersTouchedBy(apply: ChangeApply, work: Pick<WorkText, "beat
 
 /**
  * 交给后端的「按下那一刻卡上是哪一种」（设计 2.2，`AdoptSeen`）：后端照它重判，取代前端的 `applyNow`——此刻判成 `drifted` 只在这里也是 `drifted`
- * 时写（作者对着「原文已变」按的「覆盖应用」）。卡上能按「应用」的只有 `ready` / `drifted` 两种（`ambiguous` 要先指一处，是正文那一批的事，名单里的类
- * 判不出它）；别的回 `null`，调用方不该走到这里。
+ * 时写（作者对着「原文已变」按的「覆盖应用」）。卡上能按「应用」的只有 `ready` / `drifted` 两种；`ambiguous`（锚点不止一处）要作者先指一处，那一种
+ * 走 `seenAtOccurrence`；别的回 `null`，调用方不该走到这里。
  */
 export function seenOf(verdict: ChangeVerdict): AdoptSeen | null {
   if (verdict.outcome === "ready" || verdict.outcome === "drifted") return { outcome: verdict.outcome };
   return null;
+}
+
+/**
+ * 一章正文的指纹（`AdoptSeen.textHash`）：UTF-8 的 sha256，十六进制小写——同后端 `adopt_text.text_hash`（CONTROL 11-26 定 A）。
+ */
+export async function textHash(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * 「目标不止一处」那张卡上作者指了第几处（「就用这一处」，`occurrence` 从 0 数）：交给后端带上第几处、按下那一刻那一章正文的指纹——后端此刻也判成
+ * 「不止一处」、指纹一样才照那一处写，中间作者改过一个字就回「按下之后又被改过了」（第 4 批，单子 order-adopt-b4；CONTROL 11-26 定 A；
+ * ~~前端 `applyNow` 比「那一章正文从按下到现在一个字没变」~~ 搬到了后端）。卡上判的不是 `ambiguous`、或者认不出是哪一章：`null`，照 `seenOf`。
+ */
+export async function seenAtOccurrence(
+  item: ChangeItemView,
+  verdict: ChangeVerdict,
+  work: WorkText,
+  occurrence: number,
+): Promise<AdoptSeen | null> {
+  if (verdict.outcome !== "ambiguous") return null;
+  const chapterId = (item.target as Record<string, unknown>)["chapter_id"];
+  const text = typeof chapterId === "string" ? work.chapters[chapterId] : undefined;
+  if (text === undefined) return null;
+  return { outcome: "ambiguous", occurrence, textHash: await textHash(text) };
 }

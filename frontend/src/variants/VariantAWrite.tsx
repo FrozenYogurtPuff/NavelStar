@@ -4304,11 +4304,14 @@ export function lockWorkOf(planWork: Work, chapters: Readonly<Record<string, str
  *
  * `drafts` 优先于已存的正文：判定比的是**作者眼前**那一份。
  */
-/** 第 3 批整格改字搬到后端以后，`applyToWork` 不再写的那几种（采纳二十种 + 撤回才有的两种）。 */
+/**
+ * 搬到后端以后 `applyToWork` 不再写的那几种：第 3 批整格改字（采纳二十种 + 撤回才有的两种）；第 4 批正文两类（`chapter`，采纳和撤回同一种写法，
+ * 单子 order-adopt-b4——后端一个事务写正文和整组节拍范围、带底稿，`adopt_text.write`）。
+ */
 const BACKEND_CELL_WRITES: ReadonlySet<UndoApply["to"]> = new Set<UndoApply["to"]>([
   "node", "card", "cardSnapshotRemove", "timePointEdit", "cardExistence", "planNodeFields", "chapterRename", "materialEdit", "cardFields",
   "cardFieldValues", "cardFieldValuesRestore", "writingRuleEdit", "workTitle", "beatFields", "noteEdit", "noteFolderRename", "chapterOutline",
-  "volumeOutline", "storyLineRename", "volumeRename", "cardCategoryRename", "planNodeRefUpdate",
+  "volumeOutline", "storyLineRename", "volumeRename", "cardCategoryRename", "planNodeRefUpdate", "chapter",
 ]);
 
 export function workTextOf(
@@ -5171,12 +5174,11 @@ function ChangeListTab({
         // ~~删除类的墓碑 id：面板给了 `echo.tombstone` 才要墓碑（`tombstoneWrite()`）——采纳的删除要，撤回一条「新增」时的删除不要~~：
         // 要墓碑的只有采纳那七类带墓碑的删除，那七类搬到了后端（采纳搬到后端第 1 批，`adoptRemote.ts`），后端删的时候自己要墓碑。
         // 这一层剩下的删除只有撤回「新增」那一路，一律不要墓碑。
-        if (apply.to === "chapter") {
-          // 提议知道改在哪儿（插在第几段后面、换掉了哪几段、锚点那一处、末尾追加；撤回是采纳时写进去的那一截换回去）就一起交上去（EXP-BATCH17
-          // 「单 36 补」）：插在第 N 段后面的归第 N 段所在的节拍，换掉的那几段在哪个节拍里、换进来的就留在哪个节拍里（`shiftBeatRangesAtEdits`）。
-          // ~~只交改完的整章、走掐头去尾比~~：A 最后一段后面插的一段归了 B（exp 复现）。
-          return session.setDraftText(apply.chapterId, apply.text, apply.edits, apply.edits === undefined ? undefined : "located") ?? true;
-        }
+        /*
+          ~~`apply.to === "chapter"`：`session.setDraftText(…, "located")`，节拍范围照 `shiftBeatRangesAtEdits` 挪~~——正文两类采纳 / 撤回搬到了后端（第 4 批，
+          单子 order-adopt-b4）：后端照同一个函数的 Python 版挪范围（合同 `contracts/adopt-cases.json` 的 `chapterWrites` 钉住两边一样），正文和整组范围
+          一个事务写，页面照 `landRemoteWork` 接。下面那一道一笔不写。
+        */
         /*
           第 3 批整格改字那二十类（单子 order-adopt-b3），连同它们撤回才有的两支（删某一刻那一版、写回字段值）：卡上「应用」「撤回」、AI、替身都调后端
           （`POST /change-items/adopt`、`…/undo`，写法在 `backend/adopt_cells.py`），一笔都不经这里。还走到这里就是接线错了：一笔不写，交回为什么。

@@ -12055,29 +12055,10 @@ export function applicationOf(
   receipt: ApplyReceipt,
 ): Application | null {
   switch (apply.to) {
-    case "chapter": {
-      const was = before.chapterTexts[apply.chapterId];
-      if (was === undefined) return null;
-      const now = apply.text;
-      let head = 0;
-      while (head < was.length && head < now.length && was[head] === now[head]) head += 1;
-      let tail = 0;
-      while (
-        tail < was.length - head &&
-        tail < now.length - head &&
-        was[was.length - 1 - tail] === now[now.length - 1 - tail]
-      ) {
-        tail += 1;
-      }
-      return {
-        kind: "chapter",
-        chapterId: apply.chapterId,
-        before: was.slice(head, was.length - tail),
-        after: now.slice(head, now.length - tail),
-        contextBefore: now.slice(Math.max(0, head - UNDO_CONTEXT), head),
-        contextAfter: now.slice(now.length - tail, now.length - tail + UNDO_CONTEXT),
-      };
-    }
+    // ~~`chapter`：掐头去尾、前后各留 `UNDO_CONTEXT` 个字~~：正文两类搬到了后端（第 4 批，单子 order-adopt-b4），记录在后端拼（`adopt_text.record`，
+    // 多一条不切开代理对），拼法冻在 `contracts/adopt-cases.json` 的 `records` 里。还走到这里就是接线错了：记不下来。
+    case "chapter":
+      return null;
     // ~~`node`~~：搬到了后端（第 3 批，单子 order-adopt-b3），记录在后端拼（`adopt_record.py`）。
     case "node":
       return null;

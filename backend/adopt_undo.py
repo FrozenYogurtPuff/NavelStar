@@ -75,7 +75,13 @@ CHANGE_UNDO_KINDS: dict[str, str] = {
 """采纳记录的类 → 提议类：撤回是「写回采纳之前那一份」的二十类整格改字（第 3 批）。"""
 
 UNDO_KINDS: dict[str, str] = {**TOMBSTONE_UNDO_KINDS, **ADD_UNDO_KINDS, **CHANGE_UNDO_KINDS}
-"""所有已搬到后端撤回的采纳记录类 → 提议类。"""
+"""一种采纳记录只对一类提议的那几种：记录类 → 提议类。"""
+
+TEXT_UNDO_KINDS: dict[str, tuple[str, ...]] = {"chapter": ("text.replace", "text.insert")}
+"""正文两类（第 4 批，单子 order-adopt-b4）共用一种记录（`chapter`，同前端 `applicationOf`），撤回是「找前文 + 改后 + 后文、换回改前」（`adopt_text.assess_undo`）。"""
+
+UNDO_PROPOSAL_KINDS: dict[str, tuple[str, ...]] = {**{kind: (proposal,) for kind, proposal in UNDO_KINDS.items()}, **TEXT_UNDO_KINDS}
+"""所有已搬到后端撤回的采纳记录类 → 提议类（一种记录对得上几类的列全）。覆盖测试照它核：并起来正好是后端登记表的键。"""
 
 MODIFIED: dict[str, Any] = {"outcome": "modified", "apply": None}
 
@@ -737,4 +743,10 @@ def assess(
     if kind in CHANGE_UNDO_KINDS:
         current = work if work is not None else aggregate_assembler.assemble(conn, {})
         return _assess_change(item, application, current)
+    if kind in TEXT_UNDO_KINDS:
+        from .adopt_text import assess_undo
+
+        current = work if work is not None else aggregate_assembler.assemble(conn, {})
+        apply = assess_undo(application, current)
+        return _modified() if apply is None else _revertible(apply)
     return _modified()
