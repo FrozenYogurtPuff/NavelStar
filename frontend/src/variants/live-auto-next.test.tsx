@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
+import { textBackend } from "../test-fixtures/textBackend";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
@@ -13,7 +14,7 @@ import { VariantA } from "./VariantA";
  * 跳），胶囊是「全部处理完」那一套。
  *
  * 挂的是真组合（`VariantA` + 协作栏 + 清单面板 + 胶囊 + live 面板），网络换成桩（同 `live-panel-deck.test.tsx`）：状态、采纳记录真
- * 记下来，PATCH 的先后就是逐条采纳的先后。
+ * 记下来，`POST /change-items/adopt` 的先后就是逐条采纳的先后（~~PATCH 的先后~~：正文两类的采纳搬到了后端，第 4 批，单子 order-adopt-b4）。
  */
 
 afterEach(restoreScrollProbe);
@@ -69,6 +70,8 @@ type Call = { url: string; method: string; body: Record<string, unknown> | null 
 function stub(items: ChangeItemView[]): Call[] {
   const calls: Call[] = [];
   const sets = setsOf(items);
+  // 正文两类采纳 / 撤回搬到了后端（第 4 批）：后端那几条路由由替身照真的那样落正文（`test-fixtures/textBackend.ts`，形状照合同）。
+  const backend = textBackend(items, work);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -76,6 +79,8 @@ function stub(items: ChangeItemView[]): Call[] {
       const method = (init?.method ?? "GET").toUpperCase();
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
       calls.push({ url, method, body: raw === null ? null : JSON.parse(raw) });
+      const answered = await backend.answer(url, method, raw);
+      if (answered !== null) return answered;
       // 写作品那几趟晚一拍回来，同真网络（`live-deck.test.tsx` 那份桩写了为什么）。
       if (method === "PUT") await new Promise((resolve) => setTimeout(resolve, 20));
       const json = (value: unknown, status = 200) =>
@@ -101,7 +106,7 @@ function stub(items: ChangeItemView[]): Call[] {
       }
       if (url.includes("/items")) return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
       if (url.includes("/change-sets")) return json(sets);
-      return json({ revision: 1 });
+      return json({ revision: backend.bump() });
     }),
   );
   return calls;
@@ -134,11 +139,16 @@ const panel = () => screen.getByRole("region", { name: "提议列表" });
 const capsule = () => screen.getByRole("group", { name: "审阅提议导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
 const statusOf = (items: readonly ChangeItemView[]) => items.map((item) => `${item.id}:${item.status}`);
-/** 采纳 / 放弃落到后端的那几趟 PATCH，按先后：条目 id。 */
-const patched = (calls: readonly Call[]) =>
-  calls
-    .filter((call) => call.method === "PATCH" && call.url.includes("/change-items/"))
-    .map((call) => call.url.split("/change-items/")[1]?.split(/[/?]/)[0]);
+/**
+ * 采纳 / 放弃落到后端的那几趟，按先后：条目 id。放弃是 PATCH 状态那一趟；采纳是 `POST /change-items/adopt` 里的 `itemIds`
+ * （第 4 批，单子 order-adopt-b4：正文两类的采纳搬到了后端，~~采纳也是 PATCH 状态那一趟~~）。
+ */
+const decided = (calls: readonly Call[]) =>
+  calls.flatMap((call) => {
+    if (call.method === "POST" && call.url.includes("/change-items/adopt")) return (call.body?.["itemIds"] as string[] | undefined) ?? [];
+    if (call.method === "PATCH" && call.url.includes("/change-items/")) return [call.url.split("/change-items/")[1]?.split(/[/?]/)[0]];
+    return [];
+  });
 
 async function enter(n: number) {
   await waitFor(() => expect(screen.getByText(`${n} 条待处理`)).toBeInTheDocument());
@@ -224,8 +234,8 @@ describe("审批完自动跳下一条待审批的", () => {
     expect(screen.queryByLabelText("正文预览")).toBeNull();
     expect(capsule()).toHaveAttribute("data-live-done", "");
     expect(statusOf(items)).toEqual(["a:adopted", "b:adopted", "c:rejected", "d:adopted", "e:adopted"]);
-    // PATCH 的先后就是作者一条条批阅的先后。
-    expect(patched(calls)).toEqual(["c", "b", "d", "e", "a"]);
+    // 落到后端的先后（放弃的 PATCH、采纳的 adopt）就是作者一条条批阅的先后。~~只数 PATCH~~：采纳搬到了后端（第 4 批，单子 order-adopt-b4）。
+    expect(decided(calls)).toEqual(["c", "b", "d", "e", "a"]);
   });
 
   it("全部处理完、最后那一下是 ✕：停在那一条上（不切正式页面），胶囊完成绿", async () => {

@@ -235,12 +235,16 @@ describe("原文已变（卡上「覆盖应用」）：替 AI 按的那只手不
   const NOTE = "第 3 段在提议之后改过。按「覆盖应用」会换掉现在的第 2–3 段，改过的字也会一起换掉。";
 
   it("decide_proposals 那一路：不按，报卡上那一句、带 needs_author", async () => {
-    // 名单外的类（正文，第 4 批；~~计划节点正文~~第 3 批搬到了后端，原文已变由后端回 needs_author）。
-    const b = handle("b", { kind: "text.replace", needsAuthor: NOTE });
+    /*
+      名单外的类：改节拍范围（卡上判成原文已变时那一句是「已经变过 · 范围」）。~~正文~~第 4 批、~~计划节点正文~~第 3 批都搬到了后端（单子 order-adopt-b4 /
+      order-adopt-b3），原文已变由后端在工具里回 needs_author，这只手对它们不按也不报（上面「名单里的类」那一段）。
+    */
+    const RANGE_NOTE = "已经变过 · 范围";
+    const b = handle("b", { kind: "beat.range", needsAuthor: RANGE_NOTE });
     const h = hands(() => b);
     await adoptForAi(["b"], h);
     expect(b.pressed).toBe(0);
-    expect(h.reports).toEqual([["b", NOTE, NEEDS_AUTHOR]]);
+    expect(h.reports).toEqual([["b", RANGE_NOTE, NEEDS_AUTHOR]]);
     expect(NEEDS_AUTHOR).toBe("needs_author");
   });
 

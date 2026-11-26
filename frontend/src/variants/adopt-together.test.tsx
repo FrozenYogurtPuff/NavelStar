@@ -5,6 +5,7 @@ import { decideCard, type LiveDeckHandle } from "../agent/cardDecisions";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { UndoWork } from "../changeList";
 import { work } from "../fixture";
+import { RESPONSE_SHAPE, textBackend, type TextBackend } from "../test-fixtures/textBackend";
 import { SessionProvider } from "../session";
 import { enterLiveThread } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
@@ -84,24 +85,33 @@ type Sent = { url: string; method: string; body: string | null };
 function stub(
   items: ChangeItemView[],
   options: {
+    /**
+     * 正文写不进去：后端写进作品那一步出错（替身的 `refuse` 给 `write_failed`，一字不写、停在这一条）。~~`PUT /chapters/c3/text` 回 500~~——
+     * 正文采纳搬到了后端（第 4 批，单子 order-adopt-b4），页面不再自己 PUT。
+     */
     textWriteFails?: boolean;
     /** 写作品那几趟同轮就回：回包抢在 React 下一次渲染之前落地（`change-apply.test.tsx` 里「写入回包早于下一帧渲染」那一组）。 */
     sameTurn?: boolean;
   } = {},
-): Sent[] {
+): { sent: Sent[]; backend: TextBackend } {
   const sent: Sent[] = [];
   const sets: ChangeSetView[] = [
     { id: "s1", threadId: "chapter:c3", roundId: "r1", createdAt: "2026-09-01T00:00:00Z", status: "pending" },
   ];
+  // 正文两类采纳 / 撤回搬到了后端（第 4 批）：后端那几条路由由替身照真的那样落正文（`test-fixtures/textBackend.ts`，形状照合同）。
+  const backend = textBackend(items, work, options.textWriteFails === true ? { refuse: () => "write_failed" } : {});
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
       const method = (init?.method ?? "GET").toUpperCase();
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
+      // 替身答的那几趟（`POST …/adopt` 等）也记下来：采纳的先后照它们的 `itemIds` 看（第 4 批）。
       sent.push({ url, method, body: raw });
-      // 写作品那几趟晚一拍回来，同真网络（`proposal-groups.test.tsx` 那份桩写了为什么）。
+      // 写作品那几趟晚一拍回来，同真网络（`proposal-groups.test.tsx` 那份桩写了为什么）；`POST …/adopt` 也是写作品那一趟。
       if (method !== "GET" && options.sameTurn !== true) await new Promise((resolve) => setTimeout(resolve, 20));
+      const answered = await backend.answer(url, method, raw);
+      if (answered !== null) return answered;
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
       if (url.endsWith("/agent/threads")) return json([]);
@@ -127,9 +137,6 @@ function stub(
       if (url.includes("/history")) {
         return json({ id: "h1", createdAt: "2026-09-23T00:00:00Z", label: "应用变更前", packageTitle: "巡夜录", source: "before-apply" });
       }
-      if (url.endsWith("/chapters/c3/text") && options.textWriteFails === true) {
-        return json({ error: "internal", detail: "写不进去" }, 500);
-      }
       if (url.includes("/change-items/")) {
         const target = items.find((entry) => url.includes(`/change-items/${entry.id}/`));
         if (target !== undefined && raw !== null) {
@@ -140,10 +147,10 @@ function stub(
       }
       if (url.includes("/items")) return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
       if (url.includes("/change-sets")) return json(sets);
-      return json({ revision: 1 });
+      return json({ revision: backend.bump() });
     }),
   );
-  return sent;
+  return { sent, backend };
 }
 
 function open() {
@@ -174,16 +181,22 @@ async function expanded() {
   return row;
 }
 
-const textWrites = (sent: Sent[]) =>
-  sent.filter((one) => one.method === "PUT" && one.url.endsWith("/chapters/c3/text"));
-const statusPatches = (sent: Sent[]) =>
+/*
+  ~~`textWrites`（`PUT /chapters/c3/text` 那几趟）、`statusPatches`（`PATCH …/status` 那几条的 id）~~：正文采纳搬到了后端（第 4 批，单子 order-adopt-b4），
+  判、写、记一趟在后端做完。采纳的先后照 `POST /change-items/adopt` 那几趟的 `itemIds` 看（一起采纳逐条调，一趟一条），写成了什么照后端那本书看。
+*/
+const adoptRequests = (sent: Sent[]) =>
   sent
-    .filter((one) => one.method === "PATCH" && one.url.includes("/change-items/"))
-    .map((one) => one.url.replace(/^.*\/change-items\/([^/]+)\/.*$/, "$1"));
+    .filter((one) => one.method === "POST" && one.url.endsWith("/change-items/adopt"))
+    .flatMap((one) => (JSON.parse(one.body ?? "{}") as { itemIds?: string[] }).itemIds ?? []);
+/** 后端那本书里第 3 章的正文（替身写的就是它）。 */
+const bookText = (backend: TextBackend) => backend.book.chapters.find((one) => one.id === "c3")?.text ?? "";
+/** 一起采纳停在第 1 步时卡上那一句：为什么照后端回的 `why`（写进作品那一步没成，`RESPONSE_SHAPE.sentences.writeFailed`）。 */
+const STOPPED_AT_FIRST = `一起采纳停在第 1 步：${RESPONSE_SHAPE.sentences.writeFailed}。第 2 步没有写。`;
 
 describe("连同它依赖的那几条一起采纳（卡上那颗按钮，真挂载点）", () => {
   it("第二步单独判「找不到」、卡上有这颗按钮（第一步没有）；点了按提议次序两条都落盘、都已采纳", async () => {
-    const sent = stub(pair());
+    const { sent, backend } = stub(pair());
     open();
     await expanded();
     const a = card("a") as HTMLElement;
@@ -203,11 +216,13 @@ describe("连同它依赖的那几条一起采纳（卡上那颗按钮，真挂�
       { kind: "adoptTogether", itemIds: ["a", "b"] },
     );
 
-    await waitFor(() => expect(statusPatches(sent)).toEqual(["a", "b"]));
-    // 先写第一步、再写第二步：最后落进正文的是第二步写出来的那一句。
-    const writes = textWrites(sent).map((one) => JSON.parse(one.body ?? "{}")["text"] as string);
-    expect(writes.length).toBeGreaterThanOrEqual(2);
-    expect(writes[writes.length - 1].startsWith(SECOND)).toBe(true);
+    // 按提议次序逐条调后端（第 4 批：~~`PATCH …/status` 的先后~~），一趟一条。
+    await waitFor(() => expect(adoptRequests(sent)).toEqual(["a", "b"]));
+    /*
+      先写第一步、再写第二步：最后落进正文的是第二步写出来的那一句。~~`PUT …/text` 至少两笔、最后一笔以第二步开头~~——正文搬到后端写（第 4 批），
+      第二步对着的是第一步写完的那一份（第一步没写成的话它判「找不到」、后端停下），后端那本书最后以第二步那一句开头。
+    */
+    await waitFor(() => expect(bookText(backend).startsWith(SECOND)).toBe(true));
     await waitFor(() => expect(card("b")?.querySelector("[data-settled-tag]")?.textContent).toBe("已采纳"));
     expect(card("a")?.querySelector("[data-settled-tag]")?.textContent).toBe("已采纳");
     // 展开着只画表头、不画状态句（作者 2026-09-24：「在展开时，上方综述卡片只显示卡片表头」），收起来再看那一句。
@@ -218,23 +233,22 @@ describe("连同它依赖的那几条一起采纳（卡上那颗按钮，真挂�
   });
 
   it("第一步没写进去：停下，第二步不写，卡上说停在第 1 步", async () => {
-    const sent = stub(pair(), { textWriteFails: true });
+    const { sent, backend } = stub(pair(), { textWriteFails: true });
     open();
     await expanded();
     fireEvent.click(within(card("b") as HTMLElement).getByRole("button", { name: TOGETHER }));
 
-    await waitFor(
-      () =>
-        expect(
-          within(card("b") as HTMLElement).getByText(
-            "一起采纳停在第 1 步：这一步没有写进作品、也没有记成已采纳。第 2 步没有写。",
-          ),
-        ).toBeInTheDocument(),
-    );
-    // 一条都没记成已采纳；正文那一笔只试过第一步（写失败），第二步的字从没发出去。
-    expect(statusPatches(sent)).toEqual([]);
-    expect(textWrites(sent).length).toBeGreaterThan(0);
-    for (const one of textWrites(sent)) expect(one.body ?? "").not.toContain("檐下还在滴水");
+    // 停在第 1 步那一句的「为什么」照后端回的（第 4 批：~~「这一步没有写进作品、也没有记成已采纳」~~，前端那一句兜底）。
+    await waitFor(() => expect(within(card("b") as HTMLElement).getByText(STOPPED_AT_FIRST)).toBeInTheDocument());
+    /*
+      一条都没记成已采纳；正文那一笔只试过第一步（写失败），第二步从没发出去。第 4 批：~~`PATCH …/status` 一条都没有、`PUT …/text` 只带第一步的字~~
+      ——后端只收到过第一步那一趟、书一个字没动，两张卡都还是待处理。
+    */
+    expect(adoptRequests(sent)).toEqual(["a"]);
+    expect(bookText(backend)).toBe(chapter3);
+    expect(bookText(backend)).not.toContain("檐下还在滴水");
+    expect(card("a")?.querySelector("[data-settled-tag]")?.textContent).not.toBe("已采纳");
+    expect(card("b")?.querySelector("[data-settled-tag]")?.textContent).not.toBe("已采纳");
   });
 });
 
@@ -251,7 +265,7 @@ describe("一起采纳 · 按钮一出现就点（同一拍）", () => {
     这一条把那一拍钉死：卡 b 那颗按钮**一插进 DOM 就在同一拍点**（MutationObserver 的回调里点，被动 effect 还没轮到）。
   */
   it("链照样按提议次序走完，两条都记已采纳，不停在「这一条已经不在变更清单上了」", async () => {
-    const sent = stub(pair());
+    const { sent } = stub(pair());
     open();
     await waitFor(() => expect(sameSpotRow()).not.toBeNull());
     let clicked = false;
@@ -270,7 +284,10 @@ describe("一起采纳 · 按钮一出现就点（同一拍）", () => {
     } finally {
       observer.disconnect();
     }
-    await waitFor(() => expect(statusPatches(sent)).toEqual(["a", "b"]));
+    // 第 4 批：照 `POST …/adopt` 的先后看（~~`PATCH …/status`~~）；两条都记已采纳。
+    await waitFor(() => expect(adoptRequests(sent)).toEqual(["a", "b"]));
+    await waitFor(() => expect(card("b")?.querySelector("[data-settled-tag]")?.textContent).toBe("已采纳"));
+    expect(card("a")?.querySelector("[data-settled-tag]")?.textContent).toBe("已采纳");
     expect(card("b")?.textContent ?? "").not.toContain("一起采纳停在");
   });
 });
@@ -281,33 +298,28 @@ describe("一起采纳 · 写入回包早于下一帧渲染", () => {
     第 1 步、卡一直 busy。现在每一步等的是写入链交回来的落定（`settleWork`）。
   */
   it("两条照样按次序都落盘、都已采纳", async () => {
-    const sent = stub(pair(), { sameTurn: true });
+    const { sent, backend } = stub(pair(), { sameTurn: true });
     open();
     await expanded();
     fireEvent.click(within(card("b") as HTMLElement).getByRole("button", { name: TOGETHER }));
 
-    await waitFor(() => expect(statusPatches(sent)).toEqual(["a", "b"]));
-    const writes = textWrites(sent).map((one) => JSON.parse(one.body ?? "{}")["text"] as string);
-    expect(writes[writes.length - 1].startsWith(SECOND)).toBe(true);
+    // 第 4 批：先后照 `POST …/adopt`、写成的照后端那本书（~~`PATCH …/status`、最后一笔 `PUT …/text`~~）。
+    await waitFor(() => expect(adoptRequests(sent)).toEqual(["a", "b"]));
+    await waitFor(() => expect(bookText(backend).startsWith(SECOND)).toBe(true));
     await waitFor(() => expect(card("b")?.querySelector("[data-settled-tag]")?.textContent).toBe("已采纳"));
   });
 
   it("第一步写失败：照样停在第 1 步、说清楚，不许挂在半空", async () => {
-    const sent = stub(pair(), { sameTurn: true, textWriteFails: true });
+    const { sent, backend } = stub(pair(), { sameTurn: true, textWriteFails: true });
     open();
     await expanded();
     fireEvent.click(within(card("b") as HTMLElement).getByRole("button", { name: TOGETHER }));
 
-    await waitFor(
-      () =>
-        expect(
-          within(card("b") as HTMLElement).getByText(
-            "一起采纳停在第 1 步：这一步没有写进作品、也没有记成已采纳。第 2 步没有写。",
-          ),
-        ).toBeInTheDocument(),
-    );
-    expect(statusPatches(sent)).toEqual([]);
-    for (const one of textWrites(sent)) expect(one.body ?? "").not.toContain("檐下还在滴水");
+    await waitFor(() => expect(within(card("b") as HTMLElement).getByText(STOPPED_AT_FIRST)).toBeInTheDocument());
+    // 第 4 批：后端只收到第一步那一趟、书一个字没动（~~`PATCH …/status` 一条都没有、`PUT …/text` 不带第二步的字~~）。
+    expect(adoptRequests(sent)).toEqual(["a"]);
+    expect(bookText(backend)).toBe(chapter3);
+    expect(bookText(backend)).not.toContain("檐下还在滴水");
   });
 });
 

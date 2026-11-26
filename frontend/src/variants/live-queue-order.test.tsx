@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
+import { textBackend } from "../test-fixtures/textBackend";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
@@ -82,18 +83,22 @@ const SETS: ChangeSetView[] = [
   { id: "s1", threadId: "chapter:c3", roundId: "stored-round-0", createdAt: "2026-09-04T00:00:00Z", status: "pending" },
 ];
 
-type Call = { url: string; method: string };
+type Call = { url: string; method: string; body: Record<string, unknown> | null };
 
 function stub(items: ChangeItemView[]): Call[] {
   const calls: Call[] = [];
   const snapshot = storedThread(items.map((one) => ({ ...one })));
+  // 正文两类采纳 / 撤回搬到了后端（第 4 批）：后端那几条路由由替身照真的那样落正文（`test-fixtures/textBackend.ts`，形状照合同）。
+  const backend = textBackend(items, work);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
       const method = (init?.method ?? "GET").toUpperCase();
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
-      calls.push({ url, method });
+      calls.push({ url, method, body: raw === null ? null : JSON.parse(raw) });
+      const answered = await backend.answer(url, method, raw);
+      if (answered !== null) return answered;
       // 写作品那几趟晚一拍回来，同真网络（`live-deck.test.tsx` 那份桩写了为什么）。
       if (method === "PUT") await new Promise((resolve) => setTimeout(resolve, 20));
       const json = (value: unknown, status = 200) =>
@@ -123,7 +128,7 @@ function stub(items: ChangeItemView[]): Call[] {
         );
       }
       if (url.includes("/change-sets")) return json(SETS);
-      return json({ revision: 1 });
+      return json({ revision: backend.bump() });
     }),
   );
   return calls;
@@ -215,11 +220,18 @@ describe("live 队列的先后 = 协作栏里卡片的先后（回复里调用�
     fireEvent.click(within(deck()).getByRole("button", { name: "应用选中的 3 条" }));
 
     await waitFor(() => expect(items.every((one) => one.status === "adopted")).toBe(true));
+    /*
+      逐条调后端 adopt 的次序（`itemIds`，一趟一条）是回复里的先后。~~PATCH 的次序~~：正文两类的采纳搬到了后端（第 4 批，单子 order-adopt-b4），
+      不再发 PATCH；测试名里的「PATCH」留着旧说法，问的是同一件事——落到后端的先后。
+    */
     expect(
       calls
-        .filter((call) => call.method === "PATCH" && call.url.includes("/change-items/"))
-        .map((call) => call.url.split("/change-items/")[1]?.split(/[/?]/)[0]),
+        .filter((call) => call.method === "POST" && call.url.includes("/change-items/adopt"))
+        .flatMap((call) => (call.body?.["itemIds"] as string[] | undefined) ?? []),
     ).toEqual(REPLY_ORDER);
-    expect(session().drafts["c3"] ?? "").toContain("南边坊里有火光");
+    // 屏幕上那一章是后端写过、接进来的那一份（同会话：`drafts[id] ?? chapter.text`；~~只看 `drafts`~~，前端不再自己写正文）。
+    await waitFor(() =>
+      expect(session().drafts["c3"] ?? session().bookWork.chapters.find((one) => one.id === "c3")?.text ?? "").toContain("南边坊里有火光"),
+    );
   });
 });

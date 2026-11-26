@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
+import { textBackend } from "../test-fixtures/textBackend";
 import { SessionProvider, useSession, type Session } from "../session";
 import {
   EXIT_BUTTON_CLASS,
@@ -70,6 +71,8 @@ type Call = { url: string; method: string; body: Record<string, unknown> | null 
 function stub(items: ChangeItemView[]): Call[] {
   const calls: Call[] = [];
   const sets = setsOf(items);
+  // 正文两类采纳 / 撤回搬到了后端（第 4 批）：后端那几条路由由替身照真的那样落正文（`test-fixtures/textBackend.ts`，形状照合同）。
+  const backend = textBackend(items, work);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -77,6 +80,8 @@ function stub(items: ChangeItemView[]): Call[] {
       const method = (init?.method ?? "GET").toUpperCase();
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
       calls.push({ url, method, body: raw === null ? null : JSON.parse(raw) });
+      const answered = await backend.answer(url, method, raw);
+      if (answered !== null) return answered;
       // 写作品那几趟晚一拍回来，同真网络（`live-deck.test.tsx` 那份桩写了为什么）。
       if (method === "PUT") await new Promise((resolve) => setTimeout(resolve, 20));
       const json = (value: unknown, status = 200) =>
@@ -102,7 +107,7 @@ function stub(items: ChangeItemView[]): Call[] {
       }
       if (url.includes("/items")) return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
       if (url.includes("/change-sets")) return json(sets);
-      return json({ revision: 1 });
+      return json({ revision: backend.bump() });
     }),
   );
   return calls;

@@ -4,6 +4,7 @@ import { PROPOSAL_SECTIONS, setAppearance } from "../appearance";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { decideCard } from "../agent/cardDecisions";
 import { work } from "../fixture";
+import { textBackend } from "../test-fixtures/textBackend";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
@@ -75,13 +76,22 @@ function three(): ChangeItemView[] {
 
 type Call = { url: string; method: string; body: Record<string, unknown> | null };
 
+/** 正文两类（采纳搬到后端第 4 批，单子 order-adopt-b4）：`POST …/adopt` 归替身答（`textBackend`），别的类照这一份桩自己那一段。 */
+const TEXT_KINDS: ReadonlySet<string> = new Set(["text.replace", "text.insert"]);
+
 /**
- * 后端桩。`historyFails`：「应用变更前」那个历史点存不上（`/history` 回 500）——采纳停在第一步，一个字不写（「没写成」）。
+ * 后端桩。`historyFails`：「应用变更前」那个历史点存不上——采纳停在第一步，一个字不写（「没写成」）。正文两类采纳搬到后端以后（第 4 批）那个点是后端
+ * 那一趟自己打的：替身照后端那一种回（`refuse` 给 `no_point`，一字不写、条目照旧待处理）；~~只靠 `/history` 回 500~~（那一趟页面不再自己发），那一支照旧留着。
  */
 function stub(items: ChangeItemView[], historyFails = false): Call[] {
   const calls: Call[] = [];
-  let revision = 0;
   let chats = 0;
+  /*
+    正文两类采纳 / 撤回搬到了后端（第 4 批）：后端那几条路由由替身照真的那样落正文（`test-fixtures/textBackend.ts`，形状照合同）。书由下面 `GET /api/work`
+    那一段回：底子是替身那一本（正文是它写的），再叠上设定卡描述那几笔（第 3 批，这一份桩自己记的）——替身自己不回书（`serveWork: false`）。
+    `revision` 和替身共用（`bump`）。
+  */
+  const backend = textBackend(items, work, historyFails ? { serveWork: false, refuse: () => "no_point" } : { serveWork: false });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -91,6 +101,19 @@ function stub(items: ChangeItemView[], historyFails = false): Call[] {
       calls.push({ url, method, body: raw === null ? null : JSON.parse(raw) });
       // 写作品那几趟晚一拍回来，同真网络（`live-deck.test.tsx` 那份桩写了为什么）。
       if (method === "PUT") await new Promise((resolve) => setTimeout(resolve, 20));
+      // 替身只采纳正文两类：一趟 `POST …/adopt` 里有别的类（设定卡描述）就交给下面那一段（页面一趟只发一条，不会混着来）。
+      const adopting = method === "POST" && url.endsWith("/change-items/adopt") ? ((JSON.parse(raw ?? "{}") as { itemIds?: string[] }).itemIds ?? []) : [];
+      if (adopting.every((itemId) => TEXT_KINDS.has(items.find((entry) => entry.id === itemId)?.kind ?? ""))) {
+        const answered = await backend.answer(url, method, raw);
+        if (answered !== null) return answered;
+      }
+      // 页面自己写的正文（作者打的字，`PUT /chapters/{id}/text`）也写进同一本书：接书不许把它们退回去。
+      const putText = method === "PUT" ? /\/api\/chapters\/([^/]+)\/text$/.exec(new URL(url, "http://x").pathname) : null;
+      if (putText !== null) {
+        const chapter = backend.book.chapters.find((one) => one.id === putText[1]);
+        const text = (raw === null ? null : (JSON.parse(raw) as { text?: unknown }))?.text;
+        if (chapter !== undefined && typeof text === "string") chapter.text = text;
+      }
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
       if (url.endsWith("/agent/threads")) return json([]);
@@ -120,27 +143,23 @@ function stub(items: ChangeItemView[], historyFails = false): Call[] {
       }
       /*
         名单里的类（设定卡描述第 3 批搬到了后端，单子 order-adopt-b3）：卡上 ✓ 调 `POST /change-items/adopt`，后端写、记账；页面照 `GET /api/work` 接书。
-        桩照后端那样把那一条记成已采纳，`GET /api/work` 回写过之后的那一本（那一刻那一版换成提议那一份）。
+        桩照后端那样把那一条记成已采纳，`GET /api/work` 回写过之后的那一本（那一刻那一版换成提议那一份）。正文两类（第 4 批）上面替身答了，走不到这里。
       */
       if (method === "POST" && url.endsWith("/change-items/adopt")) {
         const [itemId] = (JSON.parse(raw ?? "{}") as { itemIds?: string[] }).itemIds ?? [];
         const target = items.find((entry) => entry.id === itemId);
         if (target !== undefined) target.status = "adopted";
-        revision += 1;
-        return json({ results: [{ itemId, outcome: "adopted", code: null, why: null, item: target ?? null }], stoppedAt: null, revision, historyVersionId: "h1" });
+        return json({ results: [{ itemId, outcome: "adopted", code: null, why: null, item: target ?? null }], stoppedAt: null, revision: backend.bump(), historyVersionId: "h1" });
       }
       if (method === "GET" && /\/change-items\/[^/]+\/undo-check$/.test(url)) {
         return json({ canUndo: true, code: null, why: null, reasons: [], plain: null, batchId: null, batchSize: 0 });
       }
       if (method === "GET" && new URL(url, "http://x").pathname === "/api/work") {
-        const book = structuredClone(work);
-        // 老路那几笔正文（名单外的正文那一类，页面自己 PUT 的）也在书里：同一本书，接书不许把它们退回去。
-        for (const call of calls) {
-          const wrote = call.method === "PUT" ? /\/api\/chapters\/([^/]+)\/text$/.exec(new URL(call.url, "http://x").pathname) : null;
-          const chapter = wrote === null ? undefined : book.chapters.find((one) => one.id === wrote[1]);
-          const text = (call.body as { text?: unknown } | null)?.text;
-          if (chapter !== undefined && typeof text === "string") chapter.text = text;
-        }
+        /*
+          底子是替身那一本：正文两类采纳写的（第 4 批）、页面自己 PUT 的正文（上面写进去的）都在里面——同一本书，接书不许把它们退回去。
+          ~~`structuredClone(work)` 再把这一份桩记下的 PUT 正文一笔笔叠上~~：正文采纳不再走 PUT。
+        */
+        const book = structuredClone(backend.book);
         for (const entry of items) {
           if (entry.kind !== "card.description" || entry.status !== "adopted") continue;
           const base = entry.base as { id: string; at: string | null };
@@ -149,7 +168,7 @@ function stub(items: ChangeItemView[], historyFails = false): Call[] {
           if (card !== undefined && base.at !== null) card.snapshots = { ...card.snapshots, [base.at]: text };
           else if (card !== undefined) card.description = text;
         }
-        return json({ ...book, revision });
+        return json({ ...book, revision: backend.revision });
       }
       if (url.includes("/change-items/")) {
         const target = items.find((entry) => url.includes(`/change-items/${entry.id}`));
@@ -165,8 +184,7 @@ function stub(items: ChangeItemView[], historyFails = false): Call[] {
       }
       if (url.includes("/items")) return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
       if (url.includes("/change-sets")) return json(SETS);
-      revision += 1;
-      return json({ revision });
+      return json({ revision: backend.bump() });
     }),
   );
   return calls;
@@ -264,8 +282,14 @@ const landed = (session: () => Session) => {
   const range = document.querySelector("[data-formal-landing]")?.getAttribute("data-formal-landing") ?? null;
   if (range === null) return null;
   const [from, to] = range.split(":").map(Number);
-  return (session().drafts["c3"] ?? "").slice(from, to);
+  return shown(session).slice(from, to);
 };
+/**
+ * 屏幕上那一章的正文（同会话：`drafts[id] ?? chapter.text`）。~~只读 `drafts`~~：正文采纳搬到了后端（第 4 批，单子 order-adopt-b4），后端写的书接进来以后
+ * 草稿那一层清掉，字在 `bookWork` 上。
+ */
+const shown = (session: () => Session) =>
+  session().drafts["c3"] ?? session().bookWork.chapters.find((one) => one.id === "c3")?.text ?? "";
 /** 作者的选区没被动过：原生选区是空的、会话上也没有一份（底栏引用条不冒出来）。 */
 const selectionUntouched = (session: () => Session) => {
   expect(window.getSelection()?.toString() ?? "").toBe("");
@@ -399,7 +423,7 @@ describe("live mode · 批阅完跳下一条待处理的；一条都不剩才停
     selectionUntouched(session);
     expect(position()).toBe("3/3");
     // 正式页面不锁：作者接着改字，改完那一截的位置就对不上了——那一层撤掉，不罩在错的字上。
-    act(() => session().setDraftText("c3", `补一句。${session().drafts["c3"] ?? ""}`));
+    act(() => session().setDraftText("c3", `补一句。${shown(session)}`));
     await waitFor(() => expect(document.querySelector("[data-formal-landing]")).toBeNull());
   });
 
@@ -431,12 +455,25 @@ describe("live mode · 批阅完跳下一条待处理的；一条都不剩才停
     const session = open();
     await enter(3);
     fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
-    // 等那一趟历史点真的回了 500、面板收完尾。
-    await waitFor(() => expect(calls.some((call) => call.url.includes("/history") && call.method === "POST")).toBe(true));
+    /*
+      等那一趟采纳真的回了「没写成」、面板收完尾。~~等那一趟历史点（`POST …/history`）回 500~~：正文采纳搬到了后端（第 4 批，单子 order-adopt-b4），
+      「应用变更前」那个点是后端那一趟自己打的，存不上就一字不写、回 `no_point`。
+    */
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) =>
+            call.method === "POST" &&
+            call.url.endsWith("/change-items/adopt") &&
+            (call.body?.["itemIds"] as string[] | undefined)?.includes("a") === true,
+        ),
+      ).toBe(true),
+    );
     await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
     await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
     expect(statusOf(items)[0]).toBe("a:pending");
-    expect(session().drafts["c3"] ?? "").not.toContain("被雨气浸透了半边");
+    // ~~只看 `drafts`~~：后端写的书接进来以后字在 `bookWork` 上（第 4 批），两层都没有提议那一句。
+    expect(shown(session)).not.toContain("被雨气浸透了半边");
     expect(session().liveFormalPlace).toBeNull();
     expect(screen.getByLabelText("正文预览")).toBeInTheDocument();
     expect(session().liveTarget?.itemId).toBe("a");

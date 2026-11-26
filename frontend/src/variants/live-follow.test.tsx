@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
+import { textBackend } from "../test-fixtures/textBackend";
 import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, getCardJumps, storedThreadWithProposals } from "../test-setup";
@@ -98,12 +99,16 @@ const SETS: ChangeSetView[] = [
 /** 后端那一侧的桩：清单、对话、历史点、改状态（同 `live-deck.test.tsx`，状态真记下来）。 */
 function stub(items: ChangeItemView[]) {
   let revision = 0;
+  // 正文两类采纳 / 撤回搬到了后端（第 4 批）：后端那几条路由由替身照真的那样落正文（`test-fixtures/textBackend.ts`，形状照合同）。
+  const backend = textBackend(items, work);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
       const method = (init?.method ?? "GET").toUpperCase();
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
+      const answered = await backend.answer(url, method, raw);
+      if (answered !== null) return answered;
       if (method === "PUT") await new Promise((resolve) => setTimeout(resolve, 20));
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
@@ -124,8 +129,7 @@ function stub(items: ChangeItemView[]) {
       }
       if (url.includes("/items")) return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
       if (url.includes("/change-sets")) return json(SETS.filter((set) => items.some((entry) => entry.setId === set.id)));
-      revision += 1;
-      return json({ revision });
+      return json({ revision: backend.bump() });
     }),
   );
 }

@@ -7,7 +7,8 @@ import { railItem } from "./lib/nav";
  * 全自动替身拍板之前就知道哪几条要作者自己定（H1 跟进单 order-fe-standin-needs-author；合同 `contracts/no-overwrite.json` 的 `autoStep.needsAuthor`）。
  *
  * 真浏览器、产品原样的后端（`startSampleWorld`），对话那一次和替身那一次都由本机的假服务商回（同 `auto-mode.spec.ts`），不拦网络。第 3 章那一条对话里
- * 两条名单外（前端采纳）的提议，都走产品那一条提议路进库（`proposeToolRounds`），之后作者在后端把它们动的那一处都改了：
+ * 两条提议（~~两条名单外（前端采纳）~~：段号正文那一条第 4 批搬到了后端采纳，单子 order-adopt-b4；挪时间点照旧名单外），都走产品那一条提议路进库
+ * （`proposeToolRounds`），之后作者在后端把它们动的那一处都改了：
  *
  * - 「替换第 2–3 段」（记了原文那一格）：作者在第 3 段末尾添一句 → 卡上「原文已变」+ 段号那一句。后端自己也判得出原文已变，简报那一条挂
  *   「原文已变（……留给作者）」；前端那一格带了卡上那一句，后面接上「：那一句」（合同 `merge`）。
@@ -135,7 +136,8 @@ function briefLine(brief: string, itemId: string): string {
   return line;
 }
 
-test("全自动替身那一路：两条名单外的提议作者都改过——简报带「原文已变：卡上那一句」「要作者自己定：已经变过 · 排在谁后面」；替身不拍、告诉作者留给作者；书没被盖、两条都还待处理", async ({
+// ~~「两条名单外的提议作者都改过」~~：段号正文那一条第 4 批搬到了后端采纳（单子 order-adopt-b4）。
+test("全自动替身那一路：段号正文、挪时间点两条提议作者都改过——简报带「原文已变：卡上那一句」「要作者自己定：已经变过 · 排在谁后面」；替身不拍、告诉作者留给作者；书没被盖、两条都还待处理", async ({
   page,
   world,
   provider,
@@ -183,8 +185,15 @@ test("全自动替身那一路：两条名单外的提议作者都改过——�
   expect(childrenOf(now, "sf3")).toEqual(MOVED_BY_AUTHOR);
   expect(await statusOf(world, textId)).toBe("pending");
   expect(await statusOf(world, moveId)).toBe("pending");
+  // 段号正文那一条第 4 批搬到了后端采纳：页面替它按的话发的是 `POST /change-items/adopt`（~~只看 PUT 正文、PATCH 记账~~，那两样这一类再也不发）。
   const wrote = requests
     .slice(sentAt)
-    .filter((one) => one.path === "/chapters/c3/text" || one.path.startsWith("/time-nodes/t4") || (one.method === "PATCH" && one.path.endsWith("/status")));
+    .filter(
+      (one) =>
+        one.path === "/chapters/c3/text" ||
+        one.path.startsWith("/time-nodes/t4") ||
+        (one.method === "PATCH" && one.path.endsWith("/status")) ||
+        (one.method === "POST" && one.path === "/change-items/adopt"),
+    );
   expect(wrote).toEqual([]);
 });

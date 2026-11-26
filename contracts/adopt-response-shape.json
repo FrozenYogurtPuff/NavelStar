@@ -1,0 +1,27 @@
+{
+  "why": "采纳 / 撤回那几条路由真回包的形状（第 4 批，单子 order-adopt-b4；CONTROL 11-26：测试替身的回包形状要有一条判据问真后端，别比真后端多一格、或者停在旧形状）。后端 backend/tests/test_adopt_b4.py 拿真后端跑一遍正文提议的采纳、撤回、撤回前那一问，逐格核这里的键；前端那个替身（frontend/src/test-fixtures/textBackend.ts）回的键、说的话照这里，frontend/src/test-fixtures/textBackend.test.ts 核。sentences 是后端 adopt.py 里的那几句（作者那一路卡上看到的），后端那份测试逐句核。",
+  "adopt": {
+    "response": ["batchId", "historyVersionId", "results", "revision", "stoppedAt"],
+    "result": ["code", "item", "itemId", "outcome", "why"]
+  },
+  "undo": {
+    "response": ["code", "historyVersionId", "item", "outcome", "revision", "why"]
+  },
+  "undoCheck": {
+    "response": ["batchId", "batchSize", "canUndo", "code", "plain", "reasons", "why"]
+  },
+  "item": ["adoptedAt", "application", "base", "derivedFromItemId", "editedByAuthor", "id", "kind", "originalPayload", "outcomeNote", "payload", "position", "rationale", "revertedAt", "setId", "status", "target", "variantGroup", "variantIndex", "versionNumber", "versionRootId"],
+  "application": ["after", "before", "chapterId", "contextAfter", "contextBefore", "kind"],
+  "sentences": {
+    "missing": "这一条提议不见了",
+    "stale": "按下「应用」之后这一处又被改过了，这一条没有写进作品、也没有记成已采纳。看一眼再应用。",
+    "ambiguous": "同一处有几处一样的字，要作者在卡上选是哪一处",
+    "conflict": "这一处已经和提议时的前提冲突，不能采纳",
+    "unrecognised": "这一条提议的内容认不出来，没法采纳",
+    "textReplaceGone": "要改的那一章或那一处原文已经不在了",
+    "textInsertGone": "要写进去的那一章已经不在了",
+    "undoModified": "已经修改，无法撤回",
+    "writeFailed": "写进作品那一步没成，书没动",
+    "noPoint": "「应用变更前」那个历史点没存上，这一条没有写进作品"
+  }
+}

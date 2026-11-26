@@ -1,12 +1,15 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { textHash } from "../adoptRemote";
 import type { WriteStatus } from "../api/writeQueue";
-import type { ChangeItemView, ChangeSetView } from "../api/writes";
+import { adoptOnBackend, type ChangeItemView, type ChangeSetView } from "../api/writes";
 import { sameSpotRuns, withoutEdits, type UndoApply, type UndoWork, type WorkText } from "../changeList";
 import { markClass } from "../diff";
-import { emptyWork } from "../fixture";
-import type { Concept } from "../types";
+import { emptyWork, work as fixtureWork } from "../fixture";
+import type { RemoteRun } from "../session";
+import { textBackend, type TextBackend } from "../test-fixtures/textBackend";
+import type { Concept, Work } from "../types";
 import { VersionDiff } from "../variants/VersionDiff";
 import {
   ChangeListPanel,
@@ -14,6 +17,7 @@ import {
   type ApplyEcho,
   type ChangeListPanelProps,
   type ChangePreview,
+  type RemoteHands,
 } from "./ChangeListPanel";
 import { liveTargetOf, type LiveTarget } from "../liveTarget";
 import { liveThenTargetOf } from "../liveThen";
@@ -66,6 +70,11 @@ function stub(
     tombstones?: Record<string, unknown>;
     /** 记账（`POST …/revert`）回 409。 */
     revertFails?: boolean;
+    /**
+     * 正文两类采纳 / 撤回搬到了后端（第 4 批，单子 order-adopt-b4）：给了就由这一份替身先答它那几条路由（`POST /change-items/adopt` 等，
+     * `test-fixtures/textBackend.ts`），面板要配着 `mount` 的 `remote`（走后端那一趟的几只手，`remoteHands`）。不给照旧。
+     */
+    backend?: TextBackend;
   } = {},
 ): Sent[] {
   const sent: Sent[] = [];
@@ -83,6 +92,8 @@ function stub(
         method,
         body: init?.body === undefined || init.body === null ? null : String(init.body),
       });
+      const answered = await options.backend?.answer(url, method, init?.body === undefined || init.body === null ? null : String(init.body));
+      if (answered !== undefined && answered !== null) return answered;
       const json = (value: unknown) =>
         new Response(JSON.stringify(value), {
           status: 200,
@@ -347,6 +358,8 @@ function mount(
     liveDeck?: ChangeListPanelProps["liveDeck"];
     /** 接上「在侧栏里滚到它」那条路（`onRevealItem`，记进 `seen.revealed`）。不给 = 没接。 */
     reveal?: boolean;
+    /** 名单里的类走后端那一趟的几只手（`remoteHands`，配着 `stub` 的 `backend`）。不给 = 一律走前端那条老路。 */
+    remote?: RemoteHands;
   } = {},
 ) {
   const seen: Harness = {
@@ -441,6 +454,7 @@ function mount(
         onLocated={options.onLocated}
         liveDeck={options.liveDeck}
         onRevealItem={options.reveal === true ? (itemId) => seen.revealed.push(itemId) : undefined}
+        remote={options.remote}
       />
         ))}
       </>
@@ -474,6 +488,38 @@ function mount(
       activity += 1;
       draw();
     },
+  };
+}
+
+/**
+ * 名单里的类走后端那一趟的几只手（采纳搬到后端，`RemoteHands`）：照会话那一份（`session.tsx` 的 `adoptRemote`）调真的 `adoptOnBackend`，请求落到 `stub`
+ * 的 `backend` 替身上。面板这一层不接书（会话的事，`session.landRemote.test.tsx`）：写成了什么看 `backend.book`。只答采纳那一路，撤回不在这里问。
+ */
+function remoteHands(): RemoteHands {
+  return {
+    open: (batchId = null) => ({ since: { text: {}, outline: {} }, frozen: new Set(), adopted: 0, lost: false, batchId }) satisfies RemoteRun,
+    adopt: async (run, itemId, seen, _chapters, batch) => {
+      const answered = await adoptOnBackend([itemId], { [itemId]: seen }, batch, run.batchId);
+      if (!answered.ok) {
+        run.lost = true;
+        return { sent: false, failure: answered.failure.detail };
+      }
+      if (answered.value.results.some((one) => one.outcome === "adopted")) run.adopted += 1;
+      return { sent: true, response: answered.value };
+    },
+    close: async () => true,
+    undo: async () => ({ sent: false, failure: "这一组用例不撤回" }),
+    undoBatch: async () => ({ sent: false, failure: "这一组用例不撤批" }),
+    gate: async () => true,
+    gateMany: async () => true,
+  };
+}
+
+/** 后端替身那一本书：夹具作品，几章正文换成给的（这几章不带节拍，替身写的时候不挪节拍）。 */
+function bookWith(chapters: Record<string, string>): Work {
+  return {
+    ...fixtureWork,
+    chapters: fixtureWork.chapters.map((one) => (one.id in chapters ? { ...one, text: chapters[one.id], beats: [] } : one)),
   };
 }
 
@@ -1820,23 +1866,33 @@ describe("面板 · 把判定说出来", () => {
    */
   it("点第二处的「就用这一处」：换掉的是第二处，第一处原样", async () => {
     const twice = "第一段有锚点在这里，收尾。\n第二段又有锚点在这里，也收尾。";
-    stub([item({ base: { exists: true, chapter_id: "c1", text: twice } })]);
-    const { seen } = mount({ c1: twice });
+    const items = [item({ base: { exists: true, chapter_id: "c1", text: twice } })];
+    // 正文两类第 4 批搬到了后端（单子 order-adopt-b4）：「就用这一处」交给后端那一趟，替身照真的那样判、写（`test-fixtures/textBackend.ts`）。
+    const backend = textBackend(items, bookWith({ c1: twice }));
+    const sent = stub(items, undefined, { backend });
+    const { seen } = mount({ c1: twice }, "idle", { remote: remoteHands() });
 
     expect(await screen.findByText("有 2 处一样，指一处")).toBeTruthy();
     const picks = screen.getAllByRole("button", { name: "就用这一处" });
     expect(picks).toHaveLength(2);
     fireEvent.click(picks[1]);
 
+    /*
+      ~~面板交给接线层写进作品的那一份（`seen.applied`）~~：交给后端那一趟带上作者指的第几处（从 0 数）和按下那一刻那一章正文的指纹，后端照那一处写
+      （第 4 批，单子 order-adopt-b4）。指的要是被算成「第一处」（猜），替身写进书里的那串字当场不一样。
+    */
+    const adopts = () => sent.filter((one) => one.method === "POST" && one.url.endsWith("/change-items/adopt"));
+    await waitFor(() => expect(adopts()).toHaveLength(1));
+    expect(JSON.parse(String(adopts()[0].body))).toEqual({
+      itemIds: ["i1"],
+      seen: { i1: { outcome: "ambiguous", occurrence: 1, textHash: await textHash(twice) } },
+      batch: ["i1"],
+    });
     await waitFor(() =>
-      expect(seen.applied).toEqual([
-        {
-          to: "chapter",
-          chapterId: "c1",
-          text: "第一段有锚点在这里，收尾。\n第二段又有换成这一句，也收尾。",
-        },
-      ]),
+      expect(backend.book.chapters.find((one) => one.id === "c1")?.text).toBe("第一段有锚点在这里，收尾。\n第二段又有换成这一句，也收尾。"),
     );
+    expect(await screen.findByText("已采纳")).toBeTruthy();
+    expect(seen.applied).toEqual([]);
   });
 
   it("hands back the proposed wording when the target is gone", async () => {
@@ -3776,26 +3832,12 @@ describe("面板 · 撤回", () => {
     expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
   });
 
-  it("采纳的状态 PATCH 带上采纳记录：原文、新文、前后文", async () => {
-    const sent = stub([
-      item({
-        base: { exists: true, chapter_id: "c1", text: BEFORE },
-        target: { chapter_id: "c1", anchor: "甲乙丙" },
-        payload: { text: "丁戊己" },
-      }),
-    ]);
-    const { seen, setSaveStatus } = mount({ c1: BEFORE }, "idle", { undoWork: undoWorkOf({ c1: BEFORE }) });
-
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    await waitFor(() => expect(seen.applied).toHaveLength(1));
-    setSaveStatus("saving");
-    setSaveStatus("saved");
-    expect(await screen.findByText("已采纳")).toBeTruthy();
-
-    const patched = sent.filter((one) => one.method === "PATCH").map((one) => JSON.parse(String(one.body)));
-    expect(patched).toEqual([{ status: "adopted", application: RECORD }]);
-  });
-
+  /*
+    ~~「采纳的状态 PATCH 带上采纳记录：原文、新文、前后文」~~：正文两类搬到了后端（采纳搬到后端第 4 批，单子 order-adopt-b4）——卡上「应用」调
+    `POST /change-items/adopt`，不发 `PATCH …/status`，记录由后端拼（`adopt_text.record`）。这一条问的「锚点替换记下原文、新文、前后各 8 个码元」现在是
+    合同 `contracts/adopt-cases.json` 的 `records`「text.replace · 记录 · 锚点」（另有「两个码元的字」「插在第 2 段后」「空章追加」），后端
+    `test_adopt_contract.py` 逐条比；后端真回包里那一份的键在 `test_adopt_b4.py`（`contracts/adopt-response-shape.json` 的 `application`）。
+  */
   /*
     ~~「删除类采纳：要墓碑，接线层交回的墓碑 id 记进采纳记录」~~：七类带墓碑的删除搬到了后端（采纳搬到后端第 1 批）——卡上「应用」调
     `POST /change-items/adopt`，不经 `applyToWork`、不要 `echo.tombstone`、不发 `PATCH …/status`，记录由后端拼。新的那几条在 `adopt-remote.test.tsx`。

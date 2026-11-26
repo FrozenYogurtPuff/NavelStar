@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
+import { RESPONSE_SHAPE, textBackend } from "../test-fixtures/textBackend";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
@@ -67,19 +68,29 @@ const setsOf = (items: readonly ChangeItemView[]): ChangeSetView[] =>
   }));
 
 /**
- * `refuse`：这几条记状态那一趟 PATCH 回 500——作品写进去了、状态没记上（卡上说 `STRANDED` 那一句），也就是「没写成」：面板永远报不上来
- * 它有了结论。
+ * `refuse`：这几条后端采纳时「写进作品那一步没成」（替身的 `refuse` → `write_failed`，一字不写、停在这一条），也就是「没写成」：面板永远报不上来
+ * 它有了结论。~~记状态那一趟 PATCH 回 500——作品写进去了、状态没记上（卡上说 `STRANDED` 那一句）~~：正文两类的采纳搬到了后端（第 4 批，单子
+ * order-adopt-b4），判、写、记在后端一趟做完，没有「写进去了、状态没记上」那一拍。
+ *
+ * 交回「应用」打到后端的那几条（`POST /change-items/adopt` 的 `itemIds`，按先后）。
  */
 function stub(items: ChangeItemView[], refuse: readonly string[] = []): string[] {
   const sets = setsOf(items);
-  /** 记状态那一趟 PATCH 打到了哪几条（按先后）。 */
-  const patched: string[] = [];
+  /** 「应用」那一趟 `POST /change-items/adopt` 打到了哪几条（按先后）。~~记状态那一趟 PATCH~~（第 4 批）。 */
+  const sent: string[] = [];
+  // 正文两类采纳 / 撤回搬到了后端（第 4 批）：后端那几条路由由替身照真的那样落正文（`test-fixtures/textBackend.ts`，形状照合同）。
+  const backend = textBackend(items, work, { refuse: (itemId) => (refuse.includes(itemId) ? "write_failed" : null) });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
       const method = (init?.method ?? "GET").toUpperCase();
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
+      if (method === "POST" && url.includes("/change-items/adopt") && raw !== null) {
+        sent.push(...((JSON.parse(raw) as { itemIds?: string[] }).itemIds ?? []));
+      }
+      const answered = await backend.answer(url, method, raw);
+      if (answered !== null) return answered;
       // 写作品那几趟晚一拍回来，同真网络（`live-deck.test.tsx` 那份桩写了为什么）。
       if (method === "PUT") await new Promise((resolve) => setTimeout(resolve, 20));
       const json = (value: unknown, status = 200) =>
@@ -93,10 +104,6 @@ function stub(items: ChangeItemView[], refuse: readonly string[] = []): string[]
       }
       if (url.includes("/change-items/")) {
         const target = items.find((entry) => url.includes(`/change-items/${entry.id}`));
-        if (target !== undefined && method === "PATCH") patched.push(target.id);
-        if (target !== undefined && method === "PATCH" && refuse.includes(target.id)) {
-          return json({ detail: "数据库正忙" }, 500);
-        }
         if (target !== undefined && raw !== null) {
           const patch = JSON.parse(raw) as Record<string, unknown>;
           target.status = patch["status"] as ChangeItemView["status"];
@@ -109,10 +116,10 @@ function stub(items: ChangeItemView[], refuse: readonly string[] = []): string[]
       }
       if (url.includes("/items")) return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
       if (url.includes("/change-sets")) return json(sets);
-      return json({ revision: 1 });
+      return json({ revision: backend.bump() });
     }),
   );
-  return patched;
+  return sent;
 }
 
 function open(): () => Session {
@@ -194,13 +201,17 @@ describe("对话卡片上的「应用」「放弃」和胶囊 ✓ ✕ 一样跳�
 
   it("卡上「应用」没写成（作品写进去了、状态没记上）：不跳", async () => {
     const items = five();
-    const patched = stub(items, ["b"]);
+    const sent = stub(items, ["b"]);
     open();
     await enter(5);
     await step("2/5");
     await adoptOnCard("b");
-    // 记状态那一趟打出去、回了 500：这一条永远报不上来「已采纳」（卡上按新正文重判成「失败」），光标就留在原处。
-    await waitFor(() => expect(patched).toContain("b"));
+    /*
+      「应用」那一趟打出去、后端写进作品那一步没成（`write_failed`）：这一条永远报不上来「已采纳」，卡上说后端那一句，光标就留在原处。
+      ~~记状态那一趟打出去、回了 500（卡上按新正文重判成「失败」）~~：采纳搬到了后端（第 4 批，单子 order-adopt-b4），没有「写进去了、状态没记上」那一拍。
+    */
+    await waitFor(() => expect(sent).toContain("b"));
+    await waitFor(() => expect(card("b").textContent).toContain(RESPONSE_SHAPE.sentences.writeFailed));
     await tick();
     expect(statusOf(items)[1]).toBe("b:pending");
     expect(position()).toBe("2/5");

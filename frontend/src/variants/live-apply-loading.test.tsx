@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
+import { RESPONSE_SHAPE, textBackend } from "../test-fixtures/textBackend";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
@@ -11,8 +12,10 @@ import { VariantA } from "./VariantA";
  * 审批按钮的加载态和批量的进度（作者 2026-09-28：「点击审批按钮应用时，应该有加载动画，尤其是前述全部应用按钮，应该在loading动画
  * （如胶囊下方出现一个正在应用的转圈icon）时显示进度」「点击前述全部应用按钮，等待全部条目加载完成后，没有自动跳转到需要审批的下一条」）。
  *
- * 挂的是真组合（`VariantA` + 协作栏 + 清单面板 + 胶囊 + live 面板），网络换成桩（同 `live-check-all.test.tsx`），**多一个闸**：「记下
- * 状态」那一趟 PATCH 可以扣住，测试一条一条放行——按下去到落定之间是什么样、批量走到第几条是什么样，逐步断言。
+ * 挂的是真组合（`VariantA` + 协作栏 + 清单面板 + 胶囊 + live 面板），网络换成桩（同 `live-check-all.test.tsx`），**多一个闸**：「应用」
+ * 那一趟 `POST /change-items/adopt`（✕ 是「记下状态」那一趟 PATCH）可以扣住，测试一条一条放行——按下去到落定之间是什么样、批量走到第几条是
+ * 什么样，逐步断言。~~扣的是「记下状态」那一趟 PATCH~~：正文两类的采纳搬到了后端（第 4 批，单子 order-adopt-b4），判、写、记在后端一趟做完，
+ * 前端逐条调一次 adopt，扣的就是它。
  */
 
 afterEach(restoreScrollProbe);
@@ -69,8 +72,9 @@ const setsOf = (items: readonly ChangeItemView[]): ChangeSetView[] =>
 type Call = { url: string; method: string; body: Record<string, unknown> | null };
 
 /**
- * 后端桩，外加一个闸：`gate.hold` 为真时，「记下状态」那一趟 PATCH（`/change-items/{id}/status`）扣住不回，`gate.release()` 放行最早
- * 扣住的那一趟。`gate.waiting()` 是此刻扣着几趟。
+ * 后端桩，外加一个闸：`gate.hold` 为真时，「应用」那一趟 `POST /change-items/adopt`、「放弃」那一趟 PATCH（`/change-items/{id}/status`）
+ * 扣住不回，`gate.release()` 放行最早扣住的那一趟。`gate.waiting()` 是此刻扣着几趟。~~扣的只是「记下状态」那一趟 PATCH~~：采纳那一路
+ * 搬到了后端（第 4 批，单子 order-adopt-b4），不再发 PATCH。
  */
 function stub(items: ChangeItemView[]) {
   const calls: Call[] = [];
@@ -81,6 +85,8 @@ function stub(items: ChangeItemView[]) {
     waiting: () => held.length,
     release: () => held.shift()?.(),
   };
+  // 正文两类采纳 / 撤回搬到了后端（第 4 批）：后端那几条路由由替身照真的那样落正文（`test-fixtures/textBackend.ts`，形状照合同）。
+  const backend = textBackend(items, work);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -88,6 +94,12 @@ function stub(items: ChangeItemView[]) {
       const method = (init?.method ?? "GET").toUpperCase();
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
       calls.push({ url, method, body: raw === null ? null : JSON.parse(raw) });
+      // 「应用」那一趟（后端一趟判、写、记，第 4 批）先过闸再交给替身：扣着的时候后端一个字没写。
+      if (gate.hold && method === "POST" && url.includes("/change-items/adopt")) {
+        await new Promise<void>((resolve) => held.push(resolve));
+      }
+      const answered = await backend.answer(url, method, raw);
+      if (answered !== null) return answered;
       // 写作品那几趟晚一拍回来，同真网络（`live-deck.test.tsx` 那份桩写了为什么）。
       if (method === "PUT") await new Promise((resolve) => setTimeout(resolve, 20));
       if (gate.hold && method === "PATCH" && url.includes("/change-items/") && url.endsWith("/status")) {
@@ -115,7 +127,7 @@ function stub(items: ChangeItemView[]) {
       }
       if (url.includes("/items")) return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
       if (url.includes("/change-sets")) return json(sets);
-      return json({ revision: 1 });
+      return json({ revision: backend.bump() });
     }),
   );
   return { calls, gate };
@@ -196,7 +208,10 @@ describe("审批按钮的加载态", () => {
 
     await waitFor(() => expect(gate.waiting()).toBe(1));
     expect(deckState(capsuleDeck())).toEqual({ busy: ["应用"], enabled: [] });
-    // 正文已经写进去、状态还没记上：这一拍它对着新正文判「找不到」，胶囊不许跟着闪成失败的淡灰（读屏那一段也不说「失败」）。
+    /*
+      按下去、后端那一趟还没回来：胶囊不许跟着闪成失败的淡灰（读屏那一段也不说「失败」）。~~正文已经写进去、状态还没记上，这一拍它对着新正文判
+      「找不到」~~：正文两类的采纳搬到了后端（第 4 批，单子 order-adopt-b4），写和记在后端一趟做完，扣着的是那一趟 adopt。
+    */
     expect(capsule().getAttribute("data-live-tone")).toBe("plain");
     expect(capsule().querySelector("[data-live-status]")?.textContent ?? null).not.toBe("失败");
     // 面板上那一颗是同一份入口：一样转、一样按不下去。
@@ -348,12 +363,15 @@ describe("✓✓ / 批量的进度", () => {
     await releaseOne(gate);
     await waitFor(() => expect(applying()).toBe("正在应用 1 / 4"));
     gate.hold = false;
-    // `b` 那一趟在放行 `a` 之前就可能已经扣上了（关闸只管之后来的）；扣着就放。`x` 找不到，不发 PATCH。
+    // `b` 那一趟在放行 `a` 之前就可能已经扣上了（关闸只管之后来的）；扣着就放。`x` 那一趟后端判找不到，一字不写。
     await waitFor(() => expect(gate.waiting() > 0 || statusOf(items)[1] === "b:adopted").toBe(true));
     act(() => gate.release());
 
+    // 停下的理由是后端那一句（第 4 批，单子 order-adopt-b4）：~~「目标已经找不到」~~ 是前端老路的说法。
     await waitFor(() =>
-      expect(note()).toBe("一次同意停在第 3 / 4 条（第 3 处）：目标已经找不到。后面 1 条没有写。已经写进作品的 2 条不回滚。"),
+      expect(note()).toBe(
+        `一次同意停在第 3 / 4 条（第 3 处）：${RESPONSE_SHAPE.sentences.textReplaceGone}。后面 1 条没有写。已经写进作品的 2 条不回滚。`,
+      ),
     );
     expect(applying()).toBeNull();
     await waitFor(() => expect(position()).toBe("3/4"));

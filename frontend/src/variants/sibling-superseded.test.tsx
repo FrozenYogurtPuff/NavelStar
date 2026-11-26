@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
+import { textBackend } from "../test-fixtures/textBackend";
 import { SessionProvider } from "../session";
 import { enterLiveThread } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
@@ -52,6 +53,8 @@ function stub(items: ChangeItemView[]) {
   const sets: ChangeSetView[] = [
     { id: "s1", threadId: "chapter:c3", roundId: "r1", createdAt: "2026-09-01T00:00:00Z", status: "pending" },
   ];
+  // 正文两类采纳 / 撤回搬到了后端（第 4 批）：后端那几条路由由替身照真的那样落正文（`test-fixtures/textBackend.ts`，形状照合同）。
+  const backend = textBackend(items, work);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -60,6 +63,23 @@ function stub(items: ChangeItemView[]) {
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
       // 写作品那几趟晚一拍回来，同真网络（`proposal-groups.test.tsx` 那份桩写了为什么）。
       if (method !== "GET") await new Promise((resolve) => setTimeout(resolve, 20));
+      const answered = await backend.answer(url, method, raw);
+      if (answered !== null) {
+        /*
+          采纳搬到了后端（第 4 批，单子 order-adopt-b4）：同组顶掉另几版的那一下也在后端那一趟里（`adopt_items` 记账走 `change_set.update_status`，
+          同下面 PATCH 那一支）。替身只管正文那几格，这一下照真后端补上：采纳成了的那一条，同组里还待处理的当场顶成 `superseded`。
+        */
+        if (method === "POST" && url.endsWith("/change-items/adopt")) {
+          for (const target of items.filter((entry) => entry.status === "adopted")) {
+            for (const other of items) {
+              if (other.id !== target.id && other.variantGroup === target.variantGroup && other.status === "pending") {
+                other.status = "superseded";
+              }
+            }
+          }
+        }
+        return answered;
+      }
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
       if (url.endsWith("/agent/threads")) return json([]);
@@ -103,7 +123,7 @@ function stub(items: ChangeItemView[]) {
       }
       if (url.includes("/items")) return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
       if (url.includes("/change-sets")) return json(sets);
-      return json({ revision: 1 });
+      return json({ revision: backend.bump() });
     }),
   );
 }

@@ -4,6 +4,7 @@ import { PROPOSAL_SECTIONS, setAppearance } from "../appearance";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { decideCard } from "../agent/cardDecisions";
 import { work } from "../fixture";
+import { RESPONSE_SHAPE, textBackend } from "../test-fixtures/textBackend";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
@@ -111,6 +112,8 @@ function stub(items: ChangeItemView[], chatFailsAt: number | null = null): Call[
   const calls: Call[] = [];
   let revision = 0;
   let chats = 0;
+  // 正文两类采纳 / 撤回搬到了后端（第 4 批）：后端那几条路由由替身照真的那样落正文（`test-fixtures/textBackend.ts`，形状照合同）。
+  const backend = textBackend(items, work);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -118,6 +121,8 @@ function stub(items: ChangeItemView[], chatFailsAt: number | null = null): Call[
       const method = (init?.method ?? "GET").toUpperCase();
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
       calls.push({ url, method, body: raw === null ? null : JSON.parse(raw) });
+      const answered = await backend.answer(url, method, raw);
+      if (answered !== null) return answered;
       // 写作品那几趟晚一拍回来，同真网络（`live-deck.test.tsx` 那份桩写了为什么）。
       if (method === "PUT") await new Promise((resolve) => setTimeout(resolve, 20));
       const json = (value: unknown, status = 200) =>
@@ -159,8 +164,7 @@ function stub(items: ChangeItemView[], chatFailsAt: number | null = null): Call[
       }
       if (url.includes("/items")) return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
       if (url.includes("/change-sets")) return json(SETS);
-      revision += 1;
-      return json({ revision });
+      return json({ revision: backend.bump() });
     }),
   );
   return calls;
@@ -212,6 +216,17 @@ const dialog = () => {
 const statusOf = (items: ChangeItemView[]) => items.map((item) => `${item.id}:${item.status}`);
 const patches = (calls: Call[]) =>
   calls.filter((call) => call.method === "PATCH" && call.url.includes("/change-items/"));
+/**
+ * 「应用」那几趟 `POST /change-items/adopt` 里的条目 id，按先后（前端逐条调，一趟一条）。~~采纳也看 PATCH~~：正文两类的采纳搬到了后端
+ * （第 4 批，单子 order-adopt-b4），不再发 PATCH。
+ */
+const adopted = (calls: Call[]) =>
+  calls
+    .filter((call) => call.method === "POST" && call.url.includes("/change-items/adopt"))
+    .flatMap((call) => (call.body?.["itemIds"] as string[] | undefined) ?? []);
+/** 屏幕上那一章的正文（同会话：`drafts[id] ?? chapter.text`）。后端写的书接进来以后草稿那一层清掉，字在 `bookWork` 上（第 4 批）。 */
+const shown = (session: () => Session) =>
+  session().drafts["c3"] ?? session().bookWork.chapters.find((one) => one.id === "c3")?.text ?? "";
 /** 真发了一句话的那几趟 `/agent/chat`：（引用的哪一条，最后那句话）。 */
 const chats = (calls: Call[]) =>
   calls
@@ -267,7 +282,8 @@ describe("live 面板 · ✓ ✕ 继续抽卡（~~✎~~）平时作用于当前�
       expect.objectContaining({ kind: "adopt" }),
     );
     await waitFor(() => expect(statusOf(items)).toEqual(["a:adopted", "b:pending", "c:pending"]));
-    expect(session().drafts["c3"] ?? "").toContain("被雨气浸透了半边");
+    // 后端写过、页面接进来的那一份（第 4 批，单子 order-adopt-b4：~~前端写进 `drafts`，记状态之前就在~~——状态是后端记的，书要等接回来）。
+    await waitFor(() => expect(shown(session)).toContain("被雨气浸透了半边"));
 
     vi.mocked(decideCard).mockClear();
     // 记下之后自己跳到下一条待处理的（作者 2026-09-27）；~~前进一处~~。
@@ -403,11 +419,12 @@ describe("live 面板 · 多选之后批阅", () => {
       expect.objectContaining({ kind: "adoptTogether", itemIds: ["a", "b", "c"] }),
     );
     await waitFor(() => expect(statusOf(items)).toEqual(["a:adopted", "b:adopted", "c:adopted"]));
-    // 按次序：PATCH 的次序就是 a、b、c。
-    expect(
-      patches(calls).map((call) => call.url.split("/change-items/")[1]?.split(/[/?]/)[0]),
-    ).toEqual(["a", "b", "c"]);
-    const text = session().drafts["c3"] ?? "";
+    // 按次序：逐条调后端 adopt 的次序就是 a、b、c（第 4 批，单子 order-adopt-b4：~~PATCH 的次序~~），一趟一条。
+    expect(adopted(calls)).toEqual(["a", "b", "c"]);
+    expect(patches(calls)).toEqual([]);
+    // 屏幕上那一章是后端写过、整趟走完接进来的那一份（~~`drafts` 那一层~~：前端不再自己写正文，第 4 批）。
+    await waitFor(() => expect(shown(session)).toContain("南边坊里有火光"));
+    const text = shown(session);
     for (const written of ["被雨气浸透了半边", "浆色怎么也仿不出来", "南边坊里有火光"]) {
       expect(text).toContain(written);
     }
@@ -421,7 +438,7 @@ describe("live 面板 · 多选之后批阅", () => {
       rewrite("x", "s2", "浸透一角", "浸透了一角"),
       rewrite("c", "s3", "南市方向有火光", "南边坊里有火光"),
     ];
-    stub(items);
+    const calls = stub(items);
     const session = open();
     await enter(3);
     fireEvent.click(pill("多选"));
@@ -429,15 +446,20 @@ describe("live 面板 · 多选之后批阅", () => {
     fireEvent.click(within(deck()).getByRole("button", { name: "应用选中的 3 条" }));
 
     await waitFor(() => expect(stopNote()).not.toBeNull());
+    // 停下的理由是后端那一句（第 4 批，单子 order-adopt-b4）：~~「目标已经找不到」~~ 是前端老路的说法。
     expect(stopNote()).toBe(
-      "批量采纳停在选中的第 2 / 3 条（第 2 处）：目标已经找不到。后面 1 条没有写。已经写进作品的 1 条不回滚。",
+      `批量采纳停在选中的第 2 / 3 条（第 2 处）：${RESPONSE_SHAPE.sentences.textReplaceGone}。后面 1 条没有写。已经写进作品的 1 条不回滚。`,
     );
+    // `x` 那一趟后端判找不到、一字不写；`c` 一趟都没发（第 4 批：`x` 前端对着还没接回来的书判得成，交给后端判）。
+    expect(adopted(calls)).toEqual(["a", "x"]);
     // 整页只说一遍（~~同一张卡上~~：那一句跟着胶囊挪到顶上，在胶囊条下面那一格里，卡上一遍都不说）。
     expect(batchNote()).toBeNull();
     expect(document.body.textContent?.split("批量采纳停在").length).toBe(2);
     expect(panel().textContent).not.toContain("批量采纳停在");
     expect(statusOf(items)).toEqual(["a:adopted", "x:pending", "c:pending"]);
-    expect(session().drafts["c3"] ?? "").not.toContain("南边坊里有火光");
+    // 已经写成的不回滚：`a` 那一处在屏幕上（后端写过、接进来的那一份，第 4 批）；`c` 那一处没有。
+    await waitFor(() => expect(shown(session)).toContain("被雨气浸透了半边"));
+    expect(shown(session)).not.toContain("南边坊里有火光");
   });
 
   it("✕ 多选：点一下，选中的那几条逐条放弃，不开框；PATCH 里没有理由那一格", async () => {

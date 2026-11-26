@@ -1145,6 +1145,12 @@ function remoteAdoptEnd(itemId: string, sent: RemoteAdoptEnd): RemoteEnd {
   }
   const why = bareWhy(result.why, "后端没有写这一条");
   if (result.code === "record_failed") return { ok: false, card: `${why}。`, why };
+  /*
+    后端那一句自己已经说了没写（`adopt.STALE`「……这一条没有写进作品、也没有记成已采纳。看一眼再应用。」、`NO_POINT`「……这一条没有写进作品」）：照它原样说。~~一律接
+    「这一条没有写进作品、也没有记成已采纳」~~——卡上成了「……看一眼再应用，这一条没有写进作品、也没有记成已采纳。」（第 4 批正文两类在 vitest 里现形：作者指了一处、
+    后端那一份被别处改过，回 `stale`）。
+  */
+  if (result.code === "stale" || result.code === "no_point") return { ok: false, card: `${why}。`, why };
   return { ok: false, card: refusedSentence({ why, wait: false }, "应用"), why };
 }
 
@@ -3151,7 +3157,7 @@ export function ChangeListPanel({
     workGeneration,
     applyToWork,
     settleWork,
-    adopt: (_i: ChangeItemView, _a: ChangeApply | null, _b?: readonly string[], _r?: RemoteRun, _by?: AdoptBy, _o?: number) => {},
+    adopt: (_i: ChangeItemView, _a: ChangeApply | null, _b?: readonly string[], _r?: RemoteRun, _by?: AdoptBy, _o?: number, _t?: AdoptSeen) => {},
   });
 
   /**
@@ -3566,6 +3572,8 @@ export function ChangeListPanel({
     run: RemoteRun | undefined,
     /** 「目标不止一处」那张卡上作者指的第几处（「就用这一处」）：交给后端带上第几处和那一章正文的指纹（`seenAtOccurrence`，第 4 批）。 */
     occurrence?: number,
+    /** 调用方替这一下定好的「按下那一刻」（`adoptTogether` 一趟里第 2 条起，见那里）：给了就不再照页面上这一份现判。 */
+    told?: AdoptSeen,
   ) => {
     setAdopting(item.id);
     setUnsaved((prev) => (prev.includes(item.id) ? prev.filter((one) => one !== item.id) : prev));
@@ -3582,6 +3590,7 @@ export function ChangeListPanel({
     const asked = askedAhead.current.delete(item.id);
     void (async () => {
       const seen =
+        told ??
         (occurrence === undefined ? null : await seenAtOccurrence(item, pressed, pressedWork, occurrence)) ??
         seenOf(pressed) ?? { outcome: "ready" as const };
       if (apply !== null && !asked && !(await hands.gate(apply))) {
@@ -3663,6 +3672,8 @@ export function ChangeListPanel({
     by: AdoptBy = "author",
     /** 锚点不止一处、作者指的第几处（「就用这一处」，EXP-BATCH4 P4）：兜底那一道锁照那一处量。 */
     occurrence?: number,
+    /** 名单里的类：调用方替这一下定好的「按下那一刻」（`adoptRemotely` 的 `told`）。 */
+    told?: AdoptSeen,
   ) => {
     /*
       作者在 diff 上改的字还没存上（`proposalEdits.ts`）：不采纳。卡上、胶囊上那颗「应用」这时本来就按不下去（`unsavedEdits`），这一道是兜底——
@@ -3689,7 +3700,7 @@ export function ChangeListPanel({
     }
     // 名单里的类：一趟在后端做完（判、打点、写书、记账），这里只问作者、落定、冻结、接书（`adoptRemotely`）。下面那一套是前端那条老路。
     if (remote !== undefined && adoptsOnBackend(item.kind)) {
-      adoptRemotely(remote, item, apply, batch, run, occurrence);
+      adoptRemotely(remote, item, apply, batch, run, occurrence, told);
       return;
     }
     if (apply === null) {
@@ -4460,10 +4471,18 @@ export function ChangeListPanel({
         if (!chainedOnBackend && apply === null) return halt(index, headline(verdict));
         if (onBackend && run === null && remote !== undefined) run = remote.open(batchId);
         const carried = onBackend ? (run ?? undefined) : undefined;
+        /*
+          这一趟已经在后端写成过（`adopted > 0`）：页面上的书要等这一趟收完才接（设计 5.3），这一条在页面上判出来的那一种是按写之前那一份算的。同一段里前一条
+          刚改过，后端此刻判成 `drifted`，页面上却是 `ready`——~~照页面交 `ready`~~，后端回 `stale`，一批停在自己刚写的那一条上（第 4 批正文两类，同一段两处
+          改动：live ✓✓、多选 ✓、一起采纳）。照上面那段「`drifted` 也照走」（老路逐条对着写过之后的作品判，`drifted` 照写）：告诉后端这一条作者认 `drifted`。
+          后端此刻判成 `ready` 照写，`missing` / `ambiguous` 之类照旧停、说后端那一句；AI 和替身那一路 `drifted` 照旧 `needs_author`（后端只认作者）。
+          第 1 条、和轮到老路那一条把书接上（`land`）之后的第 1 条，页面上这一份就是此刻的，照它判。
+        */
+        const told: AdoptSeen | undefined = carried !== undefined && carried.adopted > 0 ? { outcome: "drifted" } : undefined;
         const outcome = await new Promise<{ ok: boolean; why?: string; code?: "needs_author" }>((resolve) => {
           landed.current = (ok, why, code) => resolve({ ok, why, code });
           // 这一步起还没走的那几条：这一步要是打了「应用变更前」那个点（这个变更集头一回），名字说的是这一趟接下来要写的全部。
-          latest.current.adopt(one, apply, itemIds.slice(index), carried, by);
+          latest.current.adopt(one, apply, itemIds.slice(index), carried, by, undefined, told);
         });
         if (!outcome.ok) return halt(index, outcome.why ?? "这一步没有写进作品、也没有记成已采纳", outcome.code);
         written.push(itemId);

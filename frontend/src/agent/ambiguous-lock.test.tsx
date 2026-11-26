@@ -2,8 +2,10 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
+import { textHash } from "../adoptRemote";
 import { LOCKED_PROPOSAL_TITLE } from "../lockView";
 import { SessionProvider } from "../session";
+import { textBackend, type TextBackend } from "../test-fixtures/textBackend";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import type { Beat, LockRef, Work } from "../types";
 import { restoreScrollProbe } from "../variants/scrollProbe";
@@ -64,9 +66,12 @@ const proposal = (): ChangeItemView => ({
 
 type Call = { method: string; url: string; body: Record<string, unknown> | null };
 
-function stub(items: ChangeItemView[]): Call[] {
+/** `locks`：后端那一本书和页面开的是同一本（`book(locks)`）。 */
+function stub(items: ChangeItemView[], locks: LockRef[]): { calls: Call[]; backend: TextBackend } {
   const sets: ChangeSetView[] = [{ id: "s1", threadId: "chapter:c3", roundId: "r1", createdAt: "2026-10-01T00:00:00Z", status: "pending" }];
   const calls: Call[] = [];
+  // 正文两类采纳 / 撤回搬到了后端（第 4 批，单子 order-adopt-b4）：后端那几条路由由替身照真的那样落正文（`test-fixtures/textBackend.ts`，形状照合同）。
+  const backend = textBackend(items, book(locks));
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -74,6 +79,8 @@ function stub(items: ChangeItemView[]): Call[] {
       const method = (init?.method ?? "GET").toUpperCase();
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
       calls.push({ method, url, body: raw === null ? null : (JSON.parse(raw) as Record<string, unknown>) });
+      const answered = await backend.answer(url, method, raw);
+      if (answered !== null) return answered;
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
       if (url.endsWith("/agent/threads")) return json([]);
@@ -93,10 +100,10 @@ function stub(items: ChangeItemView[]): Call[] {
         }
         return json(target);
       }
-      return json({ revision: 1 });
+      return json({ revision: backend.bump() });
     }),
   );
-  return calls;
+  return { calls, backend };
 }
 
 function open(locks: LockRef[]) {
@@ -124,6 +131,9 @@ const useHere = (index: number) => {
 };
 /** 写第 3 章正文的那几笔（PATCH / PUT 到这一章上）。 */
 const chapterWrites = (calls: Call[]) => calls.filter((call) => call.method !== "GET" && /\/chapters\/c3(\/|$)/.test(new URL(call.url, "http://x").pathname));
+/** 交给后端采纳的那几趟（`POST /change-items/adopt`，正文两类第 4 批搬过去以后写正文走的是它）。 */
+const adopts = (calls: Call[]) => calls.filter((call) => call.method === "POST" && call.url.endsWith("/change-items/adopt"));
+const textOf = (backend: TextBackend) => backend.book.chapters.find((one) => one.id === "c3")?.text;
 
 /** 灰着的按钮 React 不派点击：直接调它的 `onClick`，就是「按钮没挡住」那一下（同一拍刚点上的锁、别的入口）。 */
 function bypass(button: HTMLElement) {
@@ -135,7 +145,7 @@ function bypass(button: HTMLElement) {
 
 describe("锚点不止一处：锁按作者指的那一处量（EXP-BATCH4 P4）", () => {
   it("只锁了「定版的开头」：第一处那颗灰、悬停说锁着那一句；第二处能用、写对地方；整张卡不挂小锁", async () => {
-    const calls = stub([proposal()]);
+    const { calls, backend } = stub([proposal()], [BEAT_LOCK]);
     open([BEAT_LOCK]);
     await waitFor(() => expect(useHere(1)).toBeInTheDocument());
     expect(useHere(0)).toBeDisabled();
@@ -144,24 +154,36 @@ describe("锚点不止一处：锁按作者指的那一处量（EXP-BATCH4 P4）
     expect(card().querySelector("[data-card-locked]")).toBeNull();
 
     fireEvent.click(useHere(1));
-    await waitFor(() => expect(chapterWrites(calls).length).toBeGreaterThan(0));
-    const sent = JSON.stringify(chapterWrites(calls).map((call) => call.body));
+    /*
+      ~~页面自己写第 3 章正文（PUT …/text）~~：正文第 4 批搬到了后端（单子 order-adopt-b4）。交给后端那一趟带上作者指的第几处（从 0 数）和按下那一刻那一章
+      正文的指纹，后端照那一处写；页面一笔正文都不写。
+    */
+    await waitFor(() => expect(adopts(calls)).toHaveLength(1));
+    expect(adopts(calls)[0].body).toEqual({
+      itemIds: ["a"],
+      seen: { a: { outcome: "ambiguous", occurrence: 1, textHash: await textHash(TEXT) } },
+      batch: ["a"],
+    });
     // 写的是第二处：第一处（锁着那一拍里）原样。
-    expect(sent).toContain(JSON.stringify("甲说：走。\n乙在门外等了很久。\n甲说：今晚就走。\n丙到了。").slice(1, -1));
+    await waitFor(() => expect(textOf(backend)).toBe("甲说：走。\n乙在门外等了很久。\n甲说：今晚就走。\n丙到了。"));
+    expect(chapterWrites(calls)).toEqual([]);
   });
 
   it("绕过按钮直接走 `adopt()` 指着锁着的第一处：一笔不写，卡上说为什么", async () => {
-    const calls = stub([proposal()]);
+    const { calls, backend } = stub([proposal()], [BEAT_LOCK]);
     open([BEAT_LOCK]);
     await waitFor(() => expect(useHere(0)).toBeInTheDocument());
     bypass(useHere(0));
     await waitFor(() => expect(card()).toHaveTextContent(`${LOCKED_PROPOSAL_TITLE}。`));
     await new Promise((done) => setTimeout(done, 200));
     expect(chapterWrites(calls)).toEqual([]);
+    // 正文第 4 批搬到了后端（单子 order-adopt-b4）：写正文走的是交给后端那一趟，~~只看页面写第 3 章那几笔~~ 现在是空对空——一趟都没交、书没动。
+    expect(adopts(calls)).toEqual([]);
+    expect(textOf(backend)).toBe(TEXT);
   });
 
   it("两处都锁着（整章锁着）：整张卡照锚点唯一时锁着那样——标题旁那颗小锁，两颗都灰", async () => {
-    stub([proposal()]);
+    stub([proposal()], [CHAPTER_LOCK]);
     open([CHAPTER_LOCK]);
     await waitFor(() => expect(useHere(0)).toBeInTheDocument());
     expect(card().querySelector("[data-card-locked]")).not.toBeNull();

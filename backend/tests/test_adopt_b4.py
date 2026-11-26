@@ -475,3 +475,41 @@ def test_undo_refuses_after_the_adopted_text_changed_again(seeded: Path, client:
     undone = _undo(client, str(item["id"]))
     assert (undone["outcome"], undone["code"]) == ("refused", "modified"), undone
     assert "信封上落了款。" in _chapter(seeded)["text"]
+
+
+# ---------------------------------------------------------------------------
+# 9. 回包形状：前端测试替身照的那一份（contracts/adopt-response-shape.json）问真后端
+# ---------------------------------------------------------------------------
+
+SHAPE = json.loads((Path(__file__).resolve().parents[2] / "contracts" / "adopt-response-shape.json").read_text(encoding="utf-8"))
+
+
+def test_the_real_responses_match_the_shape_the_frontend_double_copies(seeded: Path, client: TestClient) -> None:
+    """前端那个替身（`test-fixtures/textBackend.ts`）回的键照合同；这里拿真后端跑一遍，键一格不多一格不少（CONTROL 11-26）。"""
+    original = _chapter(seeded)["text"]
+    item = _propose(seeded, replace_from=2, replace_to=2, head=_head(original, 2), new_text="信封上没有落款。")
+    adopted = _adopt(client, str(item["id"]))
+    [result] = adopted["results"]
+    assert sorted(adopted) == SHAPE["adopt"]["response"]
+    assert sorted(result) == SHAPE["adopt"]["result"]
+    assert sorted(result["item"]) == SHAPE["item"]
+    assert sorted(result["item"]["application"]) == SHAPE["application"]
+    check = client.get(f"/change-items/{item['id']}/undo-check").json()
+    assert sorted(check) == SHAPE["undoCheck"]["response"]
+    undone = _undo(client, str(item["id"]))
+    assert sorted(undone) == SHAPE["undo"]["response"]
+    assert sorted(undone["item"]) == SHAPE["item"]
+
+
+def test_the_refusal_sentences_the_double_copies_are_the_backends() -> None:
+    sentences = SHAPE["sentences"]
+    assert sentences["missing"] == adopt.MISSING
+    assert sentences["stale"] == adopt.STALE
+    assert sentences["ambiguous"] == adopt.AMBIGUOUS
+    assert sentences["conflict"] == adopt._blocked_drifted_why("text.replace", None)
+    assert sentences["unrecognised"] == adopt.UNRECOGNISED
+    assert sentences["textReplaceGone"] == f"{adopt.TARGET_NOUNS['text.replace']}已经不在了"
+    assert sentences["textInsertGone"] == f"{adopt.TARGET_NOUNS['text.insert']}已经不在了"
+    assert sentences["undoModified"] == adopt.UNDO_MODIFIED
+    assert sentences["writeFailed"] == adopt.WRITE_FAILED
+    assert sentences["noPoint"] == adopt.NO_POINT

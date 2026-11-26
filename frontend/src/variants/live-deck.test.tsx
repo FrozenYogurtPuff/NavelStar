@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { decideCard, REROLL_DEFAULT } from "../agent/cardDecisions";
 import { work } from "../fixture";
+import { textBackend, type TextBackend } from "../test-fixtures/textBackend";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, getCardJumps, storedThreadWithProposals } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
@@ -93,9 +94,10 @@ type Call = { url: string; method: string; body: Record<string, unknown> | null 
  * 后端那一侧的桩：清单、对话、历史点、改状态、撤回。**状态和采纳记录真记下来**——「已应用」
  * 那一份淡的是照采纳记录画的，撤回判定也读它。
  */
-function stub(items: ChangeItemView[]): Call[] {
+function stub(items: ChangeItemView[]): Call[] & { backend: TextBackend } {
   const calls: Call[] = [];
-  let revision = 0;
+  // 正文两类采纳 / 撤回搬到了后端（第 4 批）：后端那几条路由由替身照真的那样落正文（`test-fixtures/textBackend.ts`，形状照合同）。
+  const backend = textBackend(items, work);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -103,6 +105,8 @@ function stub(items: ChangeItemView[]): Call[] {
       const method = (init?.method ?? "GET").toUpperCase();
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
       calls.push({ url, method, body: raw === null ? null : JSON.parse(raw) });
+      const answered = await backend.answer(url, method, raw);
+      if (answered !== null) return answered;
       /*
         写作品那几趟晚一拍回来，同真网络。立刻回的话写入链的「保存中 → 已保存」两次状态合成
         一次，面板只看得到「已保存」、看不到这一笔开过头，采纳链就一直等着它开头（面板那一份
@@ -163,11 +167,11 @@ function stub(items: ChangeItemView[]): Call[] {
         return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
       }
       if (url.includes("/change-sets")) return json(SETS);
-      revision += 1;
-      return json({ revision });
+      return json({ revision: backend.bump() });
     }),
   );
-  return calls;
+  // 后端那本书（替身写的就是它）跟着交出去：写成了什么照它看（第 4 批，~~`PUT …/text` 的体~~）。
+  return Object.assign(calls, { backend });
 }
 
 function open(): () => Session {
@@ -544,11 +548,13 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     );
     fireEvent.click(within(capsule()).getByRole("button", { name: "撤销" }));
 
+    // 正文撤回搬到了后端（第 4 批，单子 order-adopt-b4）：判、写回、记账一趟在后端（`POST …/undo`，~~写回正文再 `POST …/revert` 记账~~）。
     await waitFor(() =>
       expect(
-        calls.some((call) => call.method === "POST" && call.url.endsWith("/change-items/a/revert")),
+        calls.some((call) => call.method === "POST" && call.url.endsWith("/change-items/a/undo")),
       ).toBe(true),
     );
+    expect(calls.some((call) => call.url.endsWith("/change-items/a/revert"))).toBe(false);
     expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ id: "a" }),
@@ -572,13 +578,15 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     // 再应用一次：同一条路，真的再记一次采纳。
     fireEvent.click(within(deck()).getByRole("button", { name: "应用" }));
     await waitFor(() => expect(within(transcript()).getByText("已采纳")).toBeInTheDocument());
+    // 第 4 批：照 `POST …/adopt` 数（~~`PATCH …/status` 带 `adopted`~~）——两趟都是这一条，后端那本书里是改过的字。
     const adoptions = calls.filter(
       (call) =>
-        call.method === "PATCH" &&
-        call.url.endsWith("/change-items/a/status") &&
-        call.body?.["status"] === "adopted",
+        call.method === "POST" &&
+        call.url.endsWith("/change-items/adopt") &&
+        (call.body?.["itemIds"] as string[] | undefined)?.includes("a") === true,
     );
     expect(adoptions).toHaveLength(2);
+    expect(calls.backend.book.chapters.find((one) => one.id === "c3")?.text).toContain("被雨气浸透了半边");
     // 再应用也是批阅：记下之后跳到下一条待处理的（作者 2026-09-27）。
     await waitFor(() => expect(position()).toBe("2/3"));
     asked.mockRestore();
@@ -647,25 +655,22 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     expect(within(deck()).getByRole("button", { name: "继续抽卡" })).toBeInTheDocument();
 
     fireEvent.click(within(deck()).getByRole("button", { name: "应用" }));
-    // 真的落盘：写正文那一笔带着改过的字出了门，之后才记「已采纳」。
+    /*
+      真的落盘：这一条交给了后端、后端写进了正文、记成已采纳。~~写正文那一笔（`PUT …/text`）带着改过的字出了门，之后才记「已采纳」（`PATCH …/status`）~~
+      ——正文采纳搬到了后端（第 4 批，单子 order-adopt-b4），先写后记在后端那一趟里，这一头看的是那一趟发没发、书里有没有改过的字、条目记没记上。
+    */
     await waitFor(() =>
       expect(
         calls.some(
           (call) =>
-            call.method === "PATCH" &&
-            call.url.endsWith("/change-items/b/status") &&
-            call.body?.["status"] === "adopted",
+            call.method === "POST" &&
+            call.url.endsWith("/change-items/adopt") &&
+            (call.body?.["itemIds"] as string[] | undefined)?.includes("b") === true,
         ),
       ).toBe(true),
     );
-    const wrote = calls.findIndex(
-      (call) => call.method === "PUT" && JSON.stringify(call.body).includes("浆色怎么也仿不出来"),
-    );
-    const recorded = calls.findIndex(
-      (call) => call.method === "PATCH" && call.url.endsWith("/change-items/b/status"),
-    );
-    expect(wrote, "正文没写进去").toBeGreaterThan(-1);
-    expect(wrote).toBeLessThan(recorded);
+    await waitFor(() => expect(calls.backend.book.chapters.find((one) => one.id === "c3")?.text, "正文没写进去").toContain("浆色怎么也仿不出来"));
+    expect(calls.some((call) => call.method === "PUT" && call.url.includes("/chapters/"))).toBe(false);
     // 记下之后跳到下一条待处理的（作者 2026-09-27）。
     await waitFor(() => expect(position()).toBe("3/3"));
 

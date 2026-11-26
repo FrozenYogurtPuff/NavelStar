@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
+import { RESPONSE_SHAPE, textBackend } from "../test-fixtures/textBackend";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
@@ -12,7 +13,7 @@ import { VariantA } from "./VariantA";
  * 从开始到现在的都一次性同意」）：队列第 1 处到光标停着的这一处（含）之间还待处理的，按队列先后逐条采纳；已决策的跳过。
  *
  * 挂的是真组合（`VariantA` + 协作栏 + 清单面板 + 胶囊 + live 面板），网络换成桩（同 `live-panel-deck.test.tsx`）：状态、采纳记录真
- * 记下来，PATCH 的先后就是逐条采纳的先后。
+ * 记下来，`POST /change-items/adopt` 的先后就是逐条采纳的先后（~~PATCH 的先后~~：正文两类的采纳搬到了后端，第 4 批，单子 order-adopt-b4）。
  */
 
 afterEach(restoreScrollProbe);
@@ -68,6 +69,8 @@ type Call = { url: string; method: string; body: Record<string, unknown> | null 
 function stub(items: ChangeItemView[]): Call[] {
   const calls: Call[] = [];
   const sets = setsOf(items);
+  // 正文两类采纳 / 撤回搬到了后端（第 4 批）：后端那几条路由由替身照真的那样落正文（`test-fixtures/textBackend.ts`，形状照合同）。
+  const backend = textBackend(items, work);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -75,6 +78,8 @@ function stub(items: ChangeItemView[]): Call[] {
       const method = (init?.method ?? "GET").toUpperCase();
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
       calls.push({ url, method, body: raw === null ? null : JSON.parse(raw) });
+      const answered = await backend.answer(url, method, raw);
+      if (answered !== null) return answered;
       // 写作品那几趟晚一拍回来，同真网络（`live-deck.test.tsx` 那份桩写了为什么）。
       if (method === "PUT") await new Promise((resolve) => setTimeout(resolve, 20));
       const json = (value: unknown, status = 200) =>
@@ -100,7 +105,7 @@ function stub(items: ChangeItemView[]): Call[] {
       }
       if (url.includes("/items")) return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
       if (url.includes("/change-sets")) return json(sets);
-      return json({ revision: 1 });
+      return json({ revision: backend.bump() });
     }),
   );
   return calls;
@@ -135,11 +140,17 @@ const position = () => capsule().querySelector("span.tabular-nums")?.textContent
 const checkAll = () => within(capsule()).getByRole("button", { name: "连同前面的一起同意" });
 const note = () => document.querySelector("[data-live-check-all-note]")?.querySelector("p")?.textContent ?? null;
 const statusOf = (items: readonly ChangeItemView[]) => items.map((item) => `${item.id}:${item.status}`);
-/** 采纳 / 放弃落到后端的那几趟 PATCH，按先后：条目 id。 */
-const patched = (calls: readonly Call[]) =>
-  calls
-    .filter((call) => call.method === "PATCH" && call.url.includes("/change-items/"))
-    .map((call) => call.url.split("/change-items/")[1]?.split(/[/?]/)[0]);
+/**
+ * 「应用」那几趟 `POST /change-items/adopt`，按先后：每一趟的 body（前端逐条调，`itemIds` 一次一条）。~~采纳 / 放弃落到后端的那几趟 PATCH~~：
+ * 正文两类的采纳搬到了后端（第 4 批，单子 order-adopt-b4），不再发 PATCH。
+ */
+const adopts = (calls: readonly Call[]) =>
+  calls.filter((call) => call.method === "POST" && call.url.includes("/change-items/adopt")).map((call) => call.body ?? {});
+/** 同上，只要条目 id。 */
+const adopted = (calls: readonly Call[]) => adopts(calls).flatMap((body) => (body["itemIds"] as string[] | undefined) ?? []);
+/** 屏幕上那一章的正文（同会话：`drafts[id] ?? chapter.text`）。后端写的书接进来以后草稿那一层清掉，字在 `bookWork` 上（第 4 批）。 */
+const shown = (session: () => Session) =>
+  session().drafts["c3"] ?? session().bookWork.chapters.find((one) => one.id === "c3")?.text ?? "";
 
 async function enter(n: number) {
   await waitFor(() => expect(screen.getByText(`${n} 条待处理`)).toBeInTheDocument());
@@ -184,7 +195,7 @@ describe("胶囊 ✓✓ · 连同前面的一起同意", () => {
     await waitFor(() => expect(checkAll()).toBeEnabled());
     expect(checkAll()).toHaveAttribute("title", "同意第 1–4 处里还待处理的 3 条");
 
-    const before = patched(calls).length;
+    const before = adopts(calls).length;
     fireEvent.click(checkAll());
     await waitFor(() => expect(statusOf(items)).toEqual(["a:adopted", "b:rejected", "c:adopted", "d:adopted", "e:pending"]));
     // 写完跳到下一条待处理的：第 5 处。全部写成不留话（作者 2026-09-28：「全部完成就消失」；~~「一次同意：第 1–4 处里待处理的 3 条都
@@ -192,20 +203,20 @@ describe("胶囊 ✓✓ · 连同前面的一起同意", () => {
     await waitFor(() => expect(position()).toBe("5/5"));
     expect(note()).toBeNull();
     expect(document.querySelector("[data-live-applying]")).toBeNull();
-    expect(patched(calls).slice(before)).toEqual(["a", "c", "d"]);
     /*
-      「应用变更前」那个点带着这一趟要写的那几条（只给 id，名字由后端拼：「应用变更前 · 第3章 正文 等 3 条」，CONTROL 2026-09-30）。
-      五条分属五轮、五个变更集，照「一个变更集一个点」打了三个点；每一个说的是**从这一步起**这一趟还要写的那几条——还原到头一个
-      点，三条都没了；还原到最后一个，只少了第 4 处。
+      按队列先后逐条调后端（第 4 批，单子 order-adopt-b4：~~PATCH 的先后~~），每一趟带着这一趟**从这一步起**还要写的那几条（`batch`）：「应用变更前」
+      那个点由后端打，名字照它拼（「应用变更前 · 第3章 正文 等 3 条」，CONTROL 2026-09-30）——还原到头一个点，三条都没了；还原到最后一个，只少了第 4 处。
+      ~~前端自己 `POST /history` 打三个点（一个变更集一个点）~~：搬到了后端，前端一个点都不打。
     */
-    expect(
-      calls.filter((call) => call.method === "POST" && call.url.includes("/history")).map((call) => call.body),
-    ).toEqual([
-      { source: "before-apply", itemIds: ["a", "c", "d"] },
-      { source: "before-apply", itemIds: ["c", "d"] },
-      { source: "before-apply", itemIds: ["d"] },
+    expect(adopts(calls).slice(before).map((body) => ({ itemIds: body["itemIds"], batch: body["batch"] }))).toEqual([
+      { itemIds: ["a"], batch: ["a", "c", "d"] },
+      { itemIds: ["c"], batch: ["c", "d"] },
+      { itemIds: ["d"], batch: ["d"] },
     ]);
-    const text = session().drafts["c3"] ?? "";
+    expect(calls.filter((call) => call.method === "POST" && call.url.includes("/history"))).toEqual([]);
+    // 屏幕上那一章是后端写过、接进来的那一份（~~`drafts` 那一层~~：前端不再自己写正文，第 4 批）。
+    await waitFor(() => expect(shown(session)).toContain("南边坊里有火光"));
+    const text = shown(session);
     for (const written of ["雨下到三更才歇", "浆色怎么也仿不出来", "南边坊里有火光"]) expect(text).toContain(written);
     expect(text).not.toContain("被雨气浸透了半边");
     expect(text).not.toContain("远处隐隐的铜铃");
@@ -229,12 +240,18 @@ describe("胶囊 ✓✓ · 连同前面的一起同意", () => {
     fireEvent.click(checkAll());
 
     await waitFor(() => expect(note()).not.toBeNull());
+    // 停下的理由是后端那一句（第 4 批，单子 order-adopt-b4）：~~「目标已经找不到」~~ 是前端老路的说法。
     expect(note()).toBe(
-      "一次同意停在第 3 / 4 条（第 3 处）：目标已经找不到。后面 1 条没有写。已经写进作品的 2 条不回滚。",
+      `一次同意停在第 3 / 4 条（第 3 处）：${RESPONSE_SHAPE.sentences.textReplaceGone}。后面 1 条没有写。已经写进作品的 2 条不回滚。`,
     );
     expect(statusOf(items)).toEqual(["a:adopted", "b:adopted", "x:pending", "d:pending"]);
-    expect(patched(calls)).toEqual(["a", "b"]);
-    expect(session().drafts["c3"] ?? "").not.toContain("南边坊里有火光");
+    /*
+      逐条调后端：`x` 那一趟后端判找不到、一字不写，停在那儿；`d` 一趟都没发（第 4 批，单子 order-adopt-b4：~~PATCH 只有 a、b~~——
+      `x` 前端对着还没接回来的书判得成，交给后端判）。
+    */
+    expect(adopted(calls)).toEqual(["a", "b", "x"]);
+    await waitFor(() => expect(shown(session)).toContain("被雨气浸透了半边"));
+    expect(shown(session)).not.toContain("南边坊里有火光");
   });
 
   it("这之前没有待处理的了：按钮灰掉，提示说这一句", async () => {

@@ -10,7 +10,8 @@ import { openCapsule } from "./lib/proposalBar";
 /**
  * 同一家几版都对着书里的原文记（单子 order-be-version-book-coords，CONTROL 10-29 定）：按段号换掉一段、再在那张卡上「继续抽卡」（~~重新抽卡~~，
  * 10-28 改的名），这一轮 AI 在 read_chapter 里看到的那一段是叠上去的第 1 版，照它换（`head` 是第 1 版的开头）。后端记下那一刻把第 2 版对回书里
- * 原来那一段，所以挑第 2 版落得进书：前端采纳那一道（`landParagraphs` / `headFits`）按记下的段号、`head` 落到书里，书里那一段是第 2 版的字。
+ * 原来那一段，所以挑第 2 版落得进书：采纳那一道按记下的段号、`head` 落到书里，书里那一段是第 2 版的字（~~前端采纳那一道（`landParagraphs` / `headFits`）~~
+——正文两类第 4 批搬到了后端，单子 order-adopt-b4：`backend/adopt_text.py` 的 `land_paragraphs` / `_head_fits`，合同 `contracts/adopt-cases.json` 和前端那一份逐条比）。
  * 一家几版收在第 1 版那张卡的位置、横着翻（卡组，单子 order-fe-reroll-version-deck）：挑第 2 版是卡组翻到版本 2、点「应用本版」。
  * ~~记下的照原样是第 1 版的开头~~：作者挑第 2 版时书里那一段还是原文，前端那一档「原文已变」、写不进去。
  *
