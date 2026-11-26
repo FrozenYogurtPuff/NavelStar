@@ -230,6 +230,32 @@ def test_a_live_page_gets_each_event_as_it_happens_and_a_closed_page_is_let_go(a
         thread.join(10)
 
 
+def test_the_heartbeat_lets_go_of_a_page_that_is_gone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """心跳那一下看连接还在不在、不在就收（放掉这个页面的队列）。上面那一条真 uvicorn 碰不到它：uvicorn h11 报的 ASGI spec 是 2.3，Starlette 的
+    `StreamingResponse` 自己另起一个任务等 `http.disconnect`、页面一关就把流取消了；spec 2.4 以上的服务器 Starlette 只等 `send` 抛错，uvicorn
+    断开以后 `send` 静默返回（不抛），那时就全靠心跳这一下。所以直接打 `events.stream`。"""
+    monkeypatch.setattr(events_module, "HEARTBEAT_SECONDS", 0.05)
+    broadcaster = events_module.Broadcaster()
+    gone = asyncio.Event()
+
+    async def disconnected() -> bool:
+        return gone.is_set()
+
+    async def main() -> list[str]:
+        stream = events_module.stream(broadcaster, None, {"generation": 0, "revision": None}, disconnected)
+        chunks = [await stream.__anext__(), await stream.__anext__()]  # retry、ready
+        assert broadcaster.listeners == 1
+        chunks.append(await asyncio.wait_for(stream.__anext__(), 2))  # 还连着：心跳发一行注释
+        gone.set()
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(stream.__anext__(), 2)  # 断了：下一次心跳看出来，流自己收
+        return chunks
+
+    chunks = asyncio.run(main())
+    assert chunks[2] == ": ping\n\n"
+    assert broadcaster.listeners == 0
+
+
 def test_events_published_from_another_thread_reach_a_listener() -> None:
     broadcaster = events_module.Broadcaster()
 
