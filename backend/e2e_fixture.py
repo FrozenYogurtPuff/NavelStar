@@ -40,7 +40,6 @@ def create_change_set_fixture(
     application route. It must call the same proposal function as the agent;
     it does not construct ``collab.sqlite3`` rows or SQL itself.
     """
-    from fastapi.testclient import TestClient
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
     resolved_thread_id = thread_id or "chapter:c1"
@@ -68,7 +67,7 @@ def create_change_set_fixture(
     _agent.configured_model = lambda choice=None: model
     try:
         focus = {"kind": "chapter", "id": "c1"}
-        with TestClient(_agent_app(str(package))) as client:
+        with fixture_client(_agent_app(str(package))) as client:
             response = client.post(
                 "/agent/chat",
                 headers={
@@ -157,7 +156,6 @@ def create_tool_rounds_fixture(
     An empty book has no chapter to focus on, so its conversations are about the
     whole book: pass ``{"kind": "work"}`` (and a ``work~...`` thread id) there.
     """
-    from fastapi.testclient import TestClient
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
     def scripted_model(index: int, calls: Sequence[Mapping[str, Any]]) -> Any:
@@ -180,7 +178,7 @@ def create_tool_rounds_fixture(
     created: list[list[str]] = []
     previous_model = _agent.configured_model
     try:
-        with TestClient(_agent_app(str(package))) as client:
+        with fixture_client(_agent_app(str(package))) as client:
             sent_focus = dict(focus) if focus is not None else {"kind": "chapter", "id": chapter_id}
             for index, calls in enumerate(rounds):
                 model = scripted_model(index, calls)
@@ -808,7 +806,6 @@ def create_all_kinds_fixture(
     if not os.environ.get("NAVELSTAR_CONFIG_HOME"):
         raise RuntimeError("必须设置 NAVELSTAR_CONFIG_HOME，只许使用隔离配置")
 
-    from fastapi.testclient import TestClient
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
     from .manuscript import create_volume
@@ -926,7 +923,7 @@ def create_all_kinds_fixture(
         ]
         if time_nodes:
             headers["x-agent-now-time-id"] = str(time_nodes[0]["id"])
-        with TestClient(_agent_app(str(resolved_package))) as client:
+        with fixture_client(_agent_app(str(resolved_package))) as client:
             response = client.post(
                 "/agent/chat",
                 headers=headers,
@@ -1100,6 +1097,17 @@ def _agent_app(package: str) -> Any:
     from .app import create_app
 
     return create_app(package)
+
+
+def fixture_client(app: Any) -> Any:
+    """造夹具时进程内打 app 的那个 `TestClient`（这里的几个夹具、e2e 几份 spec 里内嵌的 python 都用它）：带上开发钥匙（页面钥匙，`backend/page_key.py`，MCP 第一步 1a-2）。e2e 的 `lib/world.ts` 起这几个 python
+    时给了 `NAVELSTAR_DEV_PAGE_KEY`（只给测试自己起的后端，CONTROL 11-26 定）；没给（手跑这个模块）就不带，写接口照样 403。"""
+    from fastapi.testclient import TestClient
+
+    from .page_key import DEV_ENV, HEADER
+
+    key = os.environ.get(DEV_ENV)
+    return TestClient(app, headers={HEADER.decode("latin-1"): key} if key else None)
 
 
 def _gated_model(gate_dir: str | Path) -> Any:

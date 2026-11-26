@@ -14,12 +14,16 @@ import { randomBytes } from "node:crypto";
 /**
  * 页面钥匙（`backend/page_key.py`，作者 11-26 定「挡」；MCP 第一步 1a-2）：后端的写接口、会交出密钥的几个读接口只认网页带的那一把 cookie。
  *
- * - 页面那一边不用管：浏览器第一次 GET 时后端就发了（`Sec-Fetch-*` 头浏览器自己带），之后自动带着；`page.request` 和页面同一个 cookie 罐。
- * - 用例在 node 里直接 `fetch(world.backendBase…)` 打后端的（九十来个文件）：这里起的每个后端都给一把**开发钥匙**（`NAVELSTAR_DEV_PAGE_KEY`，
- *   只给测试自己起的后端；共用的开发版 8000 和便携版都不设，CONTROL 11-26 定），这个模块包一层 `fetch`，打本机的请求带上
- *   `X-NavelStar-Page-Key` 头。用例一行不用改；要测「不带钥匙」的那一条自己用 `rawFetch`。
+ * 这里起的每个后端都给一把**开发钥匙**（`NAVELSTAR_DEV_PAGE_KEY`，只给测试自己起的后端；共用的开发版 8000 和便携版都不设，CONTROL 11-26 定），
+ * 一次跑一把：`playwright.config.ts` 在跑测试的这个进程的环境变量里生成（各 worker 照抄），这里、`childEnv`、配置里的 `extraHTTPHeaders`、
+ * 用例自己起的 python 都读同一个。用例一行不用改：
+ * - 用例在 node 里直接 `fetch(world.backendBase…)` 打后端的（九十来个文件）：这个模块包一层 `fetch`，打本机的请求带上 `X-NavelStar-Page-Key` 头；
+ *   要测「不带钥匙」的那一条自己用 `rawFetch`。
+ * - `page.request` / 页面自己：配置里 `use.extraHTTPHeaders` 带着同一个头（不少用例开页面之前就拿 `page.request` 写，那时还没有 cookie）。
+ *   页面照样会拿到 cookie，只是不靠它；真靠 cookie 的那一圈由 `mcp-push.spec.ts` 另开一个不带这个头的浏览器环境测。
+ * - 造夹具的 python（`backend.e2e_fixture`、几份 spec 里内嵌的）进程内打 app：用 `backend.e2e_fixture.fixture_client`，带同一个头。
  */
-export const E2E_PAGE_KEY = randomBytes(24).toString("base64url");
+export const E2E_PAGE_KEY: string = (process.env.NAVELSTAR_DEV_PAGE_KEY ??= randomBytes(24).toString("base64url"));
 export const rawFetch: typeof fetch = globalThis.fetch.bind(globalThis);
 const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//;
 globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {

@@ -46,7 +46,7 @@ const SECOND = "块二甲：石碑后面有人影一闪。";
 const PROPOSE = `
 import json, sys
 from uuid import uuid4
-from fastapi.testclient import TestClient
+from backend.e2e_fixture import fixture_client  # 带开发钥匙的 TestClient（页面钥匙）
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 import backend.agent as agent
 from backend.agent_tools import _addressable_paragraphs
@@ -73,7 +73,7 @@ def scripted(args):
         yield "写好了。"
     return FunctionModel(stream_function=stream)
 
-with TestClient(create_app(package)) as client:
+with fixture_client(create_app(package)) as client:
     for number, (words, args) in enumerate(rounds, start=1):
         model = scripted(args)
         agent.configured_model = lambda: model

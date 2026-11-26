@@ -10,7 +10,9 @@ import { rawFetch, startSampleWorld, type World } from "./lib/world";
  * MCP 第一步 1a-2（单子 order-mcp-1a2）：页面开着，外面的 AI 工具经 MCP 提一条 → 后台把「什么变了」推给页面（`GET /events`，设计第四节）。
  * 页面那一头怎么接（重读、提示）是 1b；这里只钉后台真推了、推的只是编号，还有页面钥匙在真浏览器里那一圈（作者 11-26 定「挡」）。
  *
- * - 真浏览器、产品原样的后端（`startSampleWorld`：《巡夜录》）。页面里开一个 `EventSource`（同 1b 要用的那一条路：经 vite 的 `/api` 反代，同源）。
+ * - 真浏览器、产品原样的后端（`startSampleWorld`：《巡夜录》）。另开一个浏览器环境、**不带**配置里那个开发钥匙头（别的用例都带着，见
+ *   `lib/world.ts` 文件头）：开页面之前写 → 403；页面打开拿到 cookie；页面自己写（同源 `fetch`）靠 cookie 过得去。这一条是 e2e 里唯一只靠 cookie 的。
+ * - 页面里开一个 `EventSource`（同 1b 要用的那一条路：经 vite 的 `/api` 反代，同源）。
  * - 连接钥匙：`GET /api/settings/mcp` 要页面钥匙——`page.request` 和这个浏览器共用 cookie，页面打开时拿到的那一把就在里面；node 这一头裸的
  *   `fetch`（同本机别的程序，不带开发钥匙）拿不到。
  * - 外面的工具：官方 SDK 的 Python 客户端（`mcp.Client` + Streamable HTTP），连后端的 `/mcp`，开一轮、提一条章纲、收尾。
@@ -89,11 +91,34 @@ function pushed(page: Page): Promise<Pushed[]> {
   return page.evaluate(() => (window as unknown as { __pushed: Pushed[] }).__pushed);
 }
 
-test("外面的工具经 MCP 提一条，开着的页面收到推送，只有编号", async ({ page, world }) => {
-  await page.goto("/");
-  await expect(railItem(page, "正文")).toBeVisible();
-  await listen(page);
+test("外面的工具经 MCP 提一条，开着的页面收到推送，只有编号；页面靠 cookie 读写", async ({ browser, world }) => {
+  // 另开一个浏览器环境、不带配置里那个开发钥匙头（`playwright.config.ts` 的 `extraHTTPHeaders`）：这一条要的就是页面只靠 cookie 的那一圈。
+  const context = await browser.newContext({ baseURL: world.baseURL, viewport: { width: 1440, height: 900 }, extraHTTPHeaders: {} });
+  try {
+    const page = await context.newPage();
+    // 自查：这个环境真的没带开发钥匙，页面也还没打开过（没有 cookie）——写接口 403。
+    expect((await context.request.put("/api/chapters/c2/outline", { data: { text: "开页面之前" } })).status()).toBe(403);
+    await page.goto("/");
+    await expect(railItem(page, "正文")).toBeVisible();
+    expect((await context.cookies()).map((one) => one.name)).toContain("navelstar_page");
+    await listen(page);
+    await outsideToolProposes(page, world);
+    // 页面自己写（同源 fetch，浏览器自动带 cookie）：过得去。
+    const status = await page.evaluate(async () => {
+      const response = await fetch("/api/chapters/c2/outline", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: "页面写的" }),
+      });
+      return response.status;
+    });
+    expect(status).toBe(200);
+  } finally {
+    await context.close();
+  }
+});
 
+async function outsideToolProposes(page: Page, world: World): Promise<void> {
   const settings = await page.request.get("/api/settings/mcp");
   expect(settings.status()).toBe(200);
   const { key } = (await settings.json()) as { key: string };
@@ -118,4 +143,4 @@ test("外面的工具经 MCP 提一条，开着的页面收到推送，只有编
   expect(JSON.stringify(await pushed(page))).not.toContain("外面提的章纲");
   const ids = events.filter((one) => one.kind !== "ready").map((one) => Number(one.data.id));
   expect(ids).toEqual([...ids].sort((a, b) => a - b));
-});
+}

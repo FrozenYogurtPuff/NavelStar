@@ -44,7 +44,7 @@ const TOGETHER = "连同它依赖的那几条一起采纳";
 const PROPOSE = `
 import json, sys
 from uuid import uuid4
-from fastapi.testclient import TestClient
+from backend.e2e_fixture import fixture_client  # 带开发钥匙的 TestClient（页面钥匙）
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 import backend.agent as agent
 from backend.app import create_app
@@ -84,7 +84,7 @@ async def stream(messages, _info):
     yield "第二卷开头那几天排好了。"
 
 agent.configured_model = lambda: FunctionModel(stream_function=stream)
-with TestClient(create_app(package)) as client:
+with fixture_client(create_app(package)) as client:
     response = client.post(
         "/agent/chat",
         headers={"x-agent-thread-id": thread, "x-agent-focus": json.dumps({"kind": "chapter", "id": "c3"}), "x-agent-now-time-id": "t3"},

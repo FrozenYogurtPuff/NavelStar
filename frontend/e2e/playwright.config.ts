@@ -1,4 +1,9 @@
+import { randomBytes } from "node:crypto";
 import { defineConfig } from "@playwright/test";
+
+// 页面钥匙的开发钥匙（`backend/page_key.py`，MCP 第一步 1a-2；详见 `lib/world.ts` 文件头）：一次跑一把，放在跑测试的这个进程的环境变量里，
+// 各 worker 照抄；`lib/world.ts` 起后端时交给后端，下面 `extraHTTPHeaders` 让浏览器和 `page.request` 带上。只在测试里。
+const DEV_PAGE_KEY: string = (process.env.NAVELSTAR_DEV_PAGE_KEY ??= randomBytes(24).toString("base64url"));
 
 /**
  * 浏览器端到端。整套东西都在 `frontend/e2e/` 底下，不往仓库根上撒。
@@ -53,5 +58,7 @@ export default defineConfig({
     viewport: { width: 1440, height: 900 },
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
+    // 不少用例开页面之前就拿 `page.request` 写（那时还没有 cookie）：一律带开发钥匙。靠 cookie 的那一圈在 `mcp-push.spec.ts`。
+    extraHTTPHeaders: { "x-navelstar-page-key": DEV_PAGE_KEY },
   },
 });
