@@ -76,4 +76,11 @@ describe("在 AI 工具里连接：不许读写书和设置的权限配置", () 
     expect(policy).toContain('toolName = "run_shell_command"');
     expect(policy.match(/decision = "deny"/g)).toHaveLength(2);
   });
+
+  it("Gemini CLI：采纳、照交接单开写每次都问（它不弹 NavelStar 的确认框，这两下只剩它自己的许可框）", () => {
+    const rules = geminiPolicyToml([DATA]).split("[[rule]]").slice(1);
+    const asks = rules.filter((rule) => rule.includes('decision = "ask_user"'));
+    expect(asks.map((rule) => rule.match(/toolName = "([^"]+)"/)?.[1])).toEqual(["decide_proposals", "start_writing"]);
+    for (const rule of asks) expect(rule).toContain('mcpName = "navelstar"');
+  });
 });

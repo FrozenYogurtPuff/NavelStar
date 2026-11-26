@@ -99,8 +99,16 @@ export function regexLiteral(text: string): string {
 /** Gemini CLI 读写文件那几个工具的名字（`research-clients.md`：`read_many_files` 那一个文档里没核到名字，列着不碍事）。 */
 export const GEMINI_FILE_TOOLS = ["read_file", "write_file", "replace", "list_directory", "glob", "grep_search", "read_many_files"] as const;
 
+/**
+ * Gemini CLI 每次调都要问作者的那两个工具（设计第 6 节，作者 11-26 定 B）：采纳、照交接单开写。Gemini CLI 不弹 NavelStar 的确认框（不支持后台弹框），
+ * 这两下真人看得见的只有它自己那个「是否允许调用这个工具」；规则写死 `ask_user`，作者点过「总是允许」的那种默认放行盖不过它
+ * （`research-clients.md` Gemini 那一节：`mcpName` + `toolName` + `decision = "ask_user"`）。MCP 第一步 1b 漏了，1c 补上。
+ */
+export const GEMINI_ALWAYS_ASK = ["decide_proposals", "start_writing"] as const;
+
 export function geminiPolicyToml(folders: readonly string[]): string {
   const pattern = folders.map(regexLiteral).join("|");
+  const ask = GEMINI_ALWAYS_ASK.flatMap((tool) => ["", "[[rule]]", `mcpName = "${SERVER_NAME}"`, `toolName = "${tool}"`, `decision = "ask_user"`, `priority = 900`]);
   return [
     "[[rule]]",
     `toolName = [${GEMINI_FILE_TOOLS.map((one) => `"${one}"`).join(", ")}]`,
@@ -114,5 +122,6 @@ export function geminiPolicyToml(folders: readonly string[]): string {
     `commandRegex = ${tomlString(`.*(${pattern})`)}`,
     `decision = "deny"`,
     `priority = 900`,
+    ...ask,
   ].join("\n");
 }
