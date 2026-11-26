@@ -5167,6 +5167,8 @@ function ChangeListTab({
       summaryHeaderOnly={summaryHeaderOnly}
       work={work}
       undoWork={undoWork}
+      // 作者还没在保存冲突里选：卡上撤回那一行先不下结论（单子 order-fix-1127-be 第 2 条）。
+      undecided={session.conflicts.length > 0}
       // 集内的先后照协作栏里卡片的先后排（`proposalsInCardOrder`），名次跟着报给 live 那一队。
       cardOrder={session.cardOrder}
       // 「这一条读到了、落点是这个」——live 那一队的另一半（L10）。

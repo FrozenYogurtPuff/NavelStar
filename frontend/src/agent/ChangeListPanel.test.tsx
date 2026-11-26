@@ -360,8 +360,11 @@ function mount(
     reveal?: boolean;
     /** 名单里的类走后端那一趟的几只手（`remoteHands`，配着 `stub` 的 `backend`）。不给 = 一律走前端那条老路。 */
     remote?: RemoteHands;
+    /** 有作者还没选的保存冲突（`ChangeListPanel` 的 `undecided`，单子 order-fix-1127-be 第 2 条）。挂上以后用 `setUndecided` 换。 */
+    undecided?: boolean;
   } = {},
 ) {
+  let undecided = options.undecided ?? false;
   const seen: Harness = {
     applied: [],
     echoes: [],
@@ -426,6 +429,7 @@ function mount(
         deckOnly={mode.deckOnly}
         work={work({ chapters, ...options.work })}
         undoWork={options.undoWork ?? NO_UNDO_WORK}
+        undecided={undecided}
         timePoint={options.timePoint ?? NO_TIME}
         applyToWork={async (apply, echo) => {
           if (options.applyRefused === true) {
@@ -486,6 +490,11 @@ function mount(
      */
     bumpActivity: () => {
       activity += 1;
+      draw();
+    },
+    /** 作者在保存冲突里选了（`false`）/ 又撞上一次（`true`）：产品里是 `session.conflicts` 变了、`VariantAWrite` 重画。 */
+    setUndecided: (next: boolean) => {
+      undecided = next;
       draw();
     },
   };
@@ -3583,6 +3592,30 @@ describe("面板 · 撤回", () => {
 
     expect(await screen.findByText("已经修改，无法撤回")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
+  });
+
+  /*
+    作者还没在保存冲突里选（单子 order-fix-1127-be 第 2 条）：AI 采纳撞上作者打字，屏幕上是作者那一份，卡对着它判撤不回——~~先说「已经修改，无法撤回」~~，作者点「改用最新内容」
+    以后其实又撤得回。没选之前不下结论（同墓碑还没读回来：不摆那一行、不摆按钮），选了以后照实说。
+  */
+  it("保存冲突还没选：撤不回的那一行先不说（没有「已经修改，无法撤回」、没有按钮）；选了以后照实说", async () => {
+    stub([adopted()]);
+    const view = mount({ c1: "开头丁戊庚结尾。" }, "idle", { undoWork: undoWorkOf({ c1: "开头丁戊庚结尾。" }), undecided: true });
+    await waitFor(() => expect(screen.getByText("已采纳")).toBeTruthy());
+    await settle();
+    expect(screen.queryByText("已经修改，无法撤回")).toBeNull();
+    expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
+
+    view.setUndecided(false);
+    expect(await screen.findByText("已经修改，无法撤回")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
+  });
+
+  it("保存冲突还没选、对着屏幕上那一份撤得回：照摆「撤回」（按下去后端那一趟自己再判）", async () => {
+    stub([adopted()]);
+    mount({ c1: AFTER }, "idle", { undoWork: undoWorkOf({ c1: AFTER }), undecided: true });
+    expect(await screen.findByRole("button", { name: "撤回" })).toBeTruthy();
+    expect(screen.queryByText("已经修改，无法撤回")).toBeNull();
   });
 
   it("撤回成功：先确认、再打「撤回变更前」的点、再写回，落定之后才记账；卡回到待处理（作者 2026-09-23「撤销后可以再应用」）、没有「撤回」、报一声", async () => {

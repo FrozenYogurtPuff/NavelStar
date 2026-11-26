@@ -252,6 +252,11 @@ export type ChangeListPanelProps = {
    */
   undoWork: UndoWork;
   /**
+   * 有作者还没在「保留我的修改 / 改用最新内容」里选的保存冲突（BASECHECK，`session.conflicts` 不是空的）。撤回对着 `undoWork`（屏幕上那一份）判，
+   * 这时屏幕上不是书里那一份：判成撤不回的不下结论（`look` 交 `null`，同墓碑还没读回来——摆「已经修改」是瞎说），选了以后照实说（单子 order-fix-1127-be 第 2 条）。
+   */
+  undecided?: boolean;
+  /**
    * 让上面那一笔立刻发出去，**并且等它落定**（`session.settleWrites` → `writeQueue.settle`）。兑现 `true` = 这一刻链上
    * 挂着的那几笔全部进了包、期间一次失败都没有；`false` = 有失败；链上、合并器里什么都没有时同步交回 `null`——在这里
    * 算**没写**，见 `awaitWrite`。
@@ -2998,6 +3003,7 @@ export function ChangeListPanel({
   threadId,
   work: bookWork,
   undoWork,
+  undecided = false,
   timePoint,
   applyToWork,
   settleWork,
@@ -4187,7 +4193,13 @@ export function ChangeListPanel({
       if (read === undefined) return null;
       tombstone = read;
     }
-    return assessUndo(item, undoWork, tombstone).outcome;
+    const outcome = assessUndo(item, undoWork, tombstone).outcome;
+    /*
+      作者还没在保存冲突里选（`undecided`）：判成撤不回的照「还不知道」交，卡上不摆那一行。~~照屏幕上那一份说「已经修改，无法撤回」~~——AI 采纳撞上作者打字，屏幕上是
+      作者那一份（没有 AI 那一句），卡上先说撤不了；作者点「改用最新内容」以后其实又撤得回（第 4 批报告第九节）。不按格子对：采纳记录二十来种，对哪一格是另一份
+      会走样的抄本；冲突没选完之前别的卡那一句也先不说，选了马上回来。判成撤得回的照摆（按下去后端那一趟自己再判，撤不了照它那一句说）。
+    */
+    return outcome === "modified" && undecided ? null : outcome;
   };
 
   /** 撤不回时那一句专门的理由（`assessUndo` 给的 `why`）。和 `undoLook` 问的是同一个判定，只是要那一句话。 */

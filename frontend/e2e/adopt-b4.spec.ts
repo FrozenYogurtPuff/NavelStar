@@ -18,7 +18,8 @@ import { proposeToolRounds, startDecideWorld, type World } from "./lib/world";
  *    - 作者那一笔已经在路上（拦住 `PUT /chapters/c3/text`）；
  *    - 作者那一笔还压在防抖里、没进写入链（一直打字，每两下之间不到防抖那 300 毫秒，直到 AI 那一份接进页面）。
  *    两种都要：书里是 AI 那一份、清单上「已采纳」是真的、作者的字在屏幕上、只出 BASECHECK 那一句 + 两颗钮（「这一章在你打字时被整章换过」那一句
- *    留给拆 / 合，不出）；〔保留我的修改〕→ 书里是作者那一份、卡上「已经修改，无法撤回」；〔改用最新内容〕→ 屏幕换成 AI 那一份、撤回照常。
+ *    留给拆 / 合，不出）；没选之前卡上撤回那一行不下结论（不说「已经修改，无法撤回」、不摆「撤回」，单子 order-fix-1127-be 第 2 条）；〔保留我的修改〕→ 书里是作者那一份、
+ *    卡上「已经修改，无法撤回」；〔改用最新内容〕→ 屏幕换成 AI 那一份、「撤回」回来、撤回照常。
  * 4. 同一章三条「全部应用」（弹出栏多选 → 全选）：两条改的是同一段（第 1 段里的两处原文），一条按段号换第 3 段——三条都成、带同一个批号，正文是
  *    逐条写完的样子；卡上「撤回这一批」整批回来，正文和节拍范围和采纳之前一样。
  *
@@ -277,6 +278,17 @@ test("作者自己点正文那一条的「应用」：只发 POST /change-items/
 const itemIdOf = async (card: Locator) =>
   String(await card.locator("xpath=ancestor::*[@data-proposed-item-id][1]").getAttribute("data-proposed-item-id"));
 
+/**
+ * 没选之前卡上撤回那一行不下结论（单子 order-fix-1127-be 第 2 条）：~~「已经修改，无法撤回」~~，也不摆「撤回」——卡对着屏幕上作者那一份判，这时屏幕上不是书里那一份
+ * （点「改用最新内容」以后其实又撤得回）。先等一拍：卡刚接完书、清单刚重读，那一行要是会画出来，这一会儿已经画出来了（不等的话「没有」那一句没牙）。
+ */
+async function undecidedOnCard(page: Page, card: Locator) {
+  await expect(card).toContainText("已采纳");
+  await page.waitForTimeout(1_000);
+  await expect(card).not.toContainText("已经修改，无法撤回");
+  await expect(card.getByRole("button", { name: "撤回" })).toHaveCount(0);
+}
+
 /** 那一刻屏幕上出了几句（BASECHECK 那一句、抬头那一句），截一张。 */
 async function sentencesOnScreen(page: Page) {
   return {
@@ -378,12 +390,16 @@ for (const timing of [
     expect(said.held, `出了「${HELD_SENTENCE}」`).toBe(0);
     expect(said.baseCheck).toBeGreaterThan(0);
     expect(await textOf(world, "c3")).toBe(ai);
+    await undecidedOnCard(page, card);
     await shoot(page, timing.shot);
 
     await banner(page).getByRole("button", { name: "保留我的修改" }).click();
     await expect.poll(() => textOf(world, "c3"), { timeout: 15_000 }).toBe(mine);
     await expect(banner(page)).toHaveCount(0);
+    // 选了以后照实说：书里是作者那一份，AI 那一句不在了，撤不回。
     await expect(card).toContainText("已经修改，无法撤回", { timeout: 15_000 });
+    await expect(card.getByRole("button", { name: "撤回" })).toHaveCount(0);
+    if (timing.run === aiAdoptsWhileSaveInFlight) await shoot(page, "8-card-after-keep-mine.png");
   });
 }
 
@@ -393,7 +409,13 @@ test("AI 采纳正文时作者那一笔在路上：〔改用最新内容〕→ �
   const sent = watchRequests(page);
   const original = await textOf(world, "c3");
   const { card, ai, typed } = await aiAdoptsWhileSaveInFlight(page, world);
+  await undecidedOnCard(page, card);
+  await shoot(page, "6-card-undecided.png");
   await banner(page).getByRole("button", { name: "改用最新内容" }).click();
+  // 选了以后照实说：屏幕上换成书里那一份（AI 那一句），「撤回」回来。
+  await expect(card.getByRole("button", { name: "撤回" })).toBeVisible({ timeout: 15_000 });
+  await expect(card).not.toContainText("已经修改，无法撤回");
+  await shoot(page, "7-card-after-use-latest.png");
   await expect(editor(page)).toContainText(NEW, { timeout: 15_000 });
   await expect(editor(page)).not.toContainText(typed);
   await expect(banner(page)).toHaveCount(0);

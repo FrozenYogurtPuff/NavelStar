@@ -374,5 +374,36 @@ describe("live mode 进度面板", () => {
     fireEvent.click(all);
     await waitFor(() => expect(items.map((item) => item.status)).toEqual(["adopted", "adopted", "adopted"]));
   });
+
+  /*
+    原文已变的那一条（单子 order-fix-1127-be 第 1 条）：提议列表那一行的「应用」就是卡上那颗「覆盖应用」，悬停说卡上那一句（`ProposalBar` 的 `RowActions` 读
+    `liveDeckFor(…).needsAuthor`）。~~会话转登记表那一层（`wrapLiveDeck`）不抄这一格~~——那一句永远不出（第 4 批报告第九节）。
+  */
+  it("原文已变的那一条：提议列表那一行的「应用」悬停说卡上那一句（第 3 段在提议之后改过……）", async () => {
+    const paragraphs = chapterText.split("\n").filter((line) => line.trim() !== "");
+    // 按段号换第 2–3 段，记下的第 3 段原文和书里现在那一段不一样：提议之后作者改过第 3 段。
+    const drifted: ChangeItemView = {
+      ...rewrite("d", "s1", 0, "被潮气浸透一角", "x"),
+      target: {
+        chapter_id: "c3",
+        replace_from: 2,
+        replace_to: 3,
+        head: paragraphs[1].slice(0, 12),
+        paragraph_texts: [paragraphs[1], `${paragraphs[2]}（提议那时候还有这一截）`],
+      },
+      payload: { text: "换掉的第二段。\n换掉的第三段。" },
+    };
+    stub([drifted]);
+    open();
+    await cards(1);
+    const note = "第 3 段在提议之后改过。按「覆盖应用」会换掉现在的第 2–3 段，改过的字也会一起换掉。";
+    // 卡上：原文已变、那一句、「覆盖应用」。
+    await waitFor(() => expect(sidebar().querySelector("[data-card-drift-note]")?.textContent).toBe(note));
+    fireEvent.click(screen.getByRole("button", { name: "进入审阅提议" }));
+    await waitFor(() => expect(capsulePosition()).toBe("1/1"));
+    const row = panel().querySelector<HTMLElement>('[data-live-queue-row="d"]')!.closest("li")!;
+    const apply = within(row).getByRole("button", { name: /^应用「/ });
+    await waitFor(() => expect(apply).toHaveAttribute("title", note));
+  });
 });
 

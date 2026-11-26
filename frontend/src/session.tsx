@@ -3777,6 +3777,9 @@ function SessionState({
     unsaved: shown.unsaved,
     targetLocked: shown.targetLocked,
     lockedTitle: shown.lockedTitle,
+    // 原文已变那一条「应用」就是卡上那颗「覆盖应用」时卡上那一句：提议列表那一行的「应用」悬停说它（`ProposalBar` 的 `RowActions`）。~~不抄这一格~~——那一句永远不出
+    // （第 4 批报告第九节，单子 order-fix-1127-be 第 1 条）。
+    needsAuthor: shown.needsAuthor,
     /*
       胶囊 / 面板上的 ✓ ✕：记下之后跳到下一条待处理的，一条都不剩才停下（作者 2026-09-27，`afterDecision`）。~~写成之后切到它的正式页面
       （作者 2026-09-26，`wantLiveFormal`）~~——那一下现在只在没有下一条时发生。~~侧栏卡上的「应用」「放弃」不走这里，不跳。~~——作者
