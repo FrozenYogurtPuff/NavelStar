@@ -953,6 +953,13 @@ class PersonaItem(ResponseModel):
     updated_at: str
 
 
+class WorkRevisionResponse(ResponseModel):
+    """`GET /work/revision`（推送那一头，设计 docs/ai-decide/design-mcp.md 第四节）：书现在的 revision、开着的书的代次。页面断线重连、切回前台时比一次，变了才整本重读。"""
+
+    revision: int
+    generation: int
+
+
 class McpConnectionResponse(ResponseModel):
     """`GET /settings/mcp`、`POST /settings/mcp/key`（外面的 AI 工具经 MCP 连进来，设计 docs/ai-decide/design-mcp.md 第一节；作者 11-26 定要钥匙）：
     连接钥匙和入口路径。地址的主机和端口照浏览器开着的那一个拼（开发版直连 8000，便携版同一个端口）。"""

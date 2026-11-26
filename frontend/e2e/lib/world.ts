@@ -9,6 +9,26 @@ import { assertConfigHome } from "./guards";
 import { FRONTEND_DIR, REPO_ROOT } from "./paths";
 import { freePort } from "./ports";
 import { resolvePython } from "./python";
+import { randomBytes } from "node:crypto";
+
+/**
+ * 页面钥匙（`backend/page_key.py`，作者 11-26 定「挡」；MCP 第一步 1a-2）：后端的写接口、会交出密钥的几个读接口只认网页带的那一把 cookie。
+ *
+ * - 页面那一边不用管：浏览器第一次 GET 时后端就发了（`Sec-Fetch-*` 头浏览器自己带），之后自动带着；`page.request` 和页面同一个 cookie 罐。
+ * - 用例在 node 里直接 `fetch(world.backendBase…)` 打后端的（九十来个文件）：这里起的每个后端都给一把**开发钥匙**（`NAVELSTAR_DEV_PAGE_KEY`，
+ *   只给测试自己起的后端；共用的开发版 8000 和便携版都不设，CONTROL 11-26 定），这个模块包一层 `fetch`，打本机的请求带上
+ *   `X-NavelStar-Page-Key` 头。用例一行不用改；要测「不带钥匙」的那一条自己用 `rawFetch`。
+ */
+export const E2E_PAGE_KEY = randomBytes(24).toString("base64url");
+export const rawFetch: typeof fetch = globalThis.fetch.bind(globalThis);
+const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//;
+globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  if (!LOCAL.test(url)) return rawFetch(input, init);
+  const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+  if (!headers.has("x-navelstar-page-key")) headers.set("x-navelstar-page-key", E2E_PAGE_KEY);
+  return rawFetch(input, { ...init, headers });
+}) as typeof fetch;
 
 /**
  * 每一次跑，自己起一套真实世界：一个空包、一个真后端、一个真前端。
@@ -207,6 +227,8 @@ function childEnv(configHome: string, runFolder: string): NodeJS.ProcessEnv {
     NAVELSTAR_CONFIG_HOME: configHome,
     NAVELSTAR_HOME: runFolder,
     NAVELSTAR_BUILTIN_SKILLS: builtinSkillsOf(runFolder),
+    // 开发钥匙（见文件头那一段）：只给测试自己起的后端。
+    NAVELSTAR_DEV_PAGE_KEY: E2E_PAGE_KEY,
   };
 }
 

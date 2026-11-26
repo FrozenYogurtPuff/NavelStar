@@ -31,6 +31,8 @@ from backend.collab import list_thread_summaries, running_rounds
 from backend.request_record import KEY_MASK
 from backend.settings import user_settings_path
 
+from .conftest import page_key_headers
+
 # 缺省整套测试不问标题（`conftest.no_thread_titles_unless_asked`）：这一份要它照常问。
 pytestmark = pytest.mark.thread_titles
 
@@ -114,7 +116,7 @@ def _run(scenario: Callable[[httpx.AsyncClient], Coroutine[Any, Any, T]], packag
     app = create_app(package)
 
     async def main() -> T:
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver", timeout=60) as client:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver", timeout=60, headers=page_key_headers()) as client:
             return await scenario(client)
 
     return asyncio.run(main())

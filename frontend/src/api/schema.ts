@@ -1041,6 +1041,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/threads/{thread_id}/handoffs/{handoff_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve External Handoff
+         * @description 作者在网页上批准**外部对话**（外面的 AI 工具经 MCP 开的）里的那张交接单（作者 11-26 定：外面那一路也走交接单；设计第五节 5.2）：核的几道同外面那一路
+         *     `start_writing`（还待批准、版本对得上、不是只读锁定、交接笔记、写在哪 / 锁 / 照应的前文），过了就改成正在写、后台占着，等外面的工具来拿写作要求
+         *     （不再弹框）；30 分钟没来拿回到待批准。网页里自己的对话照旧在对话里点批准（`forwardedProps.approveHandoff`），不走这一条。
+         *     - 不是外部对话、没有这一张：404；不是待批准、版本对不上：409 `handoff_conflict`（带现在那一份）；只读锁定、写在哪对不上、锁着：409 `handoff_refused`。
+         */
+        post: operations["approve_external_handoff_agent_threads__thread_id__handoffs__handoff_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/threads/{thread_id}/handoffs/{handoff_id}": {
         parameters: {
             query?: never;
@@ -2069,6 +2092,26 @@ export interface paths {
         head?: never;
         /** Patch Work */
         patch: operations["patch_work_work_patch"];
+        trace?: never;
+    };
+    "/work/revision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Work Revision
+         * @description 书现在的 revision 和开着的书的代次：页面拿它和手上的比，变了才整本重读。
+         */
+        get: operations["get_work_revision_work_revision_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/app/version": {
@@ -6121,6 +6164,14 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         /**
+         * HandoffApproveBody
+         * @description 作者在网页上批准外部对话里的交接单（MCP 那一路，设计 docs/ai-decide/design-mcp.md 第五节）：批准的是第几版。
+         */
+        HandoffApproveBody: {
+            /** Version */
+            version: number;
+        };
+        /**
          * HandoffBody
          * @description 作者改交接单（`PATCH …/handoffs/{id}`）：整份替换，那几格同 `draft_handoff` 的参数。
          */
@@ -9447,6 +9498,16 @@ export interface components {
             /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。 */
             base?: components["schemas"]["TitleBase"] | null;
         };
+        /**
+         * WorkRevisionResponse
+         * @description `GET /work/revision`（推送那一头，设计 docs/ai-decide/design-mcp.md 第四节）：书现在的 revision、开着的书的代次。页面断线重连、切回前台时比一次，变了才整本重读。
+         */
+        WorkRevisionResponse: {
+            /** Revision */
+            revision: number;
+            /** Generation */
+            generation: number;
+        };
         /** WorksRootBody */
         WorksRootBody: {
             /** Worksroot */
@@ -11664,6 +11725,44 @@ export interface operations {
             };
         };
     };
+    approve_external_handoff_agent_threads__thread_id__handoffs__handoff_id__approve_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+                handoff_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandoffApproveBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentHandoff"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     patch_agent_handoff_agent_threads__thread_id__handoffs__handoff_id__patch: {
         parameters: {
             query?: {
@@ -13719,6 +13818,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_work_revision_work_revision_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkRevisionResponse"];
                 };
             };
             /** @description Validation Error */

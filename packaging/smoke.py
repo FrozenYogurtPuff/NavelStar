@@ -44,6 +44,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from datetime import timedelta
+from http.cookiejar import CookieJar
 from pathlib import Path
 from typing import Any
 
@@ -60,7 +61,13 @@ FAKE_KEY = "smoke-fake-key-0000"  # 假的：长得不像任何一家的密钥
 PROFILE = "smoke-profile"
 QUARANTINE = "com.apple.quarantine"
 
-OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # 本机回环，不走任何代理
+# 本机回环，不走任何代理。带一个 cookie 罐：页面钥匙（`backend/page_key.py`，MCP 第一步 1a-2）——写接口只认网页带的那一把 cookie，冒烟照浏览器
+# 那样先打开页面拿到它（`step_page_and_api`），之后的写接口自动带着。
+COOKIES = CookieJar()
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(COOKIES))
+# 浏览器打开页面那一下自己带的几个头（页面里的脚本改不了）：后台认它们才发页面钥匙。
+BROWSER_PAGE_HEADERS = {"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+PAGE_KEY_COOKIE = "navelstar_page"
 
 
 class SmokeFailure(AssertionError):
@@ -79,9 +86,9 @@ def check(condition: object, message: str) -> None:
 # --------------------------------------------------------------------------- 小工具
 
 
-def http(method: str, url: str, body: Any = None, timeout: float = 30.0) -> tuple[int, str, bytes]:
+def http(method: str, url: str, body: Any = None, timeout: float = 30.0, headers: dict[str, str] | None = None) -> tuple[int, str, bytes]:
     data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
-    headers = {} if data is None else {"Content-Type": "application/json"}
+    headers = {**({} if data is None else {"Content-Type": "application/json"}), **(headers or {})}
     request = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
         with OPENER.open(request, timeout=timeout) as response:
@@ -311,7 +318,12 @@ class Smoke:
         say(f"  服务在 {self.url}（pid {self.first.pid}）")
 
     def step_page_and_api(self) -> None:
-        status, kind, body = http("GET", self.url)
+        # 页面钥匙：还没打开页面就写 → 403 `page_key`，什么都没建（外面的 AI 工具不走 MCP、直接调网页接口的样子）。
+        status, _, body = http("POST", self.url + "api/packages", {"name": "冒烟-没开页面"})
+        check(status == 403 and json.loads(body).get("error") == "page_key", f"没开页面就建书回 {status}：{body[:200]!r}")
+        check(not (self.data / "冒烟-没开页面.navelstar").exists(), "没开页面就建书，书却建出来了")
+        status, kind, body = http("GET", self.url, headers=BROWSER_PAGE_HEADERS)
+        check(any(cookie.name == PAGE_KEY_COOKIE for cookie in COOKIES), f"打开页面以后没拿到页面钥匙（{PAGE_KEY_COOKIE}）")
         text = body.decode("utf-8", errors="replace")
         check(status == 200 and "text/html" in kind and "<html" in text.lower(), f"GET / 回 {status} {kind}：{text[:200]}")
         script = re.search(r'<script[^>]*\bsrc="([^"]+)"', text)
@@ -321,7 +333,7 @@ class Smoke:
         check(status == 200 and "javascript" in kind, f"GET {asset} 回 {status} {kind}")
         status, _, body = http("GET", self.url + "api/work")
         check(status in (200, 409), f"GET /api/work 回 {status}：{body[:200]!r}")
-        say(f"  GET / → 200 html，{asset} → 200，GET /api/work → {status}")
+        say(f"  没开页面就写 → 403；GET / → 200 html（发了页面钥匙），{asset} → 200，GET /api/work → {status}")
         # 内置技能：data/ 刚建、里面没有 skills/，列得出来的只能是包里 app/backend/builtin_skills 带的那几个。
         expected = sorted(
             entry.name for entry in (REPO / "backend" / "builtin_skills").iterdir()

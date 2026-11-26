@@ -583,6 +583,8 @@ _WRITERS: dict[str, Callable[[Path], object]] = {
     # 外面的 AI 工具经 MCP 连进来用的钥匙（作者 11-26 定要钥匙，设计 docs/ai-decide/design-mcp.md 第一节）：第一次读时现生成、存进去；换钥匙。
     "mcp_key": lambda book: settings.mcp_key(),
     "rotate_mcp_key": lambda book: settings.rotate_mcp_key(),
+    # 页面钥匙（作者 11-26 定「挡」、CONTROL 定存设置文件，`backend/page_key.py`）：第一次要时现生成、存进去。
+    "page_key": lambda book: settings.page_key(),
 }
 
 

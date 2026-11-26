@@ -755,6 +755,33 @@ def rotate_mcp_key() -> str:
     return key
 
 
+PAGE_KEY_KEY = "pageKey"
+"""网页用的那套接口只认网页的那一把钥匙（`page_key.py`，作者 11-26 定「挡」；CONTROL 11-26 定存设置文件、重启不变）。同 `mcpKey`：跟着人走、不进书。"""
+
+
+@_one_writer_at_a_time
+def page_key() -> str:
+    """页面钥匙：存过就交回那一把；没存过就现生成一把存进去再交回（同 `mcp_key`）。"""
+    existing, profiles = _settings_for_write()
+    held = existing.get(PAGE_KEY_KEY)
+    if isinstance(held, str) and held:
+        return held
+    key = secrets.token_urlsafe(32)
+    existing[PAGE_KEY_KEY] = key
+    _write(user_settings_path(), _canonical_settings(existing, profiles))
+    return key
+
+
+def stored_page_key() -> str | None:
+    """页面钥匙只读：存过的那一把；没存过、设置读不出来都是 `None`（不生成、不写）。中间件核钥匙用它（`page_key.PageKeyGate`）：被拒的请求、带着开发钥匙
+    的请求一字不碰设置文件；只有浏览器打开页面那一下（要发 cookie）才走 `page_key` 现生成。"""
+    try:
+        held = _read(user_settings_path()).get(PAGE_KEY_KEY)
+    except OSError:
+        return None
+    return held if isinstance(held, str) and held else None
+
+
 PERSONAS_KEY = "personas"
 
 

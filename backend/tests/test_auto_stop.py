@@ -36,6 +36,8 @@ from backend.change_set import get_item
 from backend.collab import load_thread
 from backend.storage import connect, load_work
 
+from .conftest import page_key_headers
+
 THREAD = "work~01AUTOSTOP00000000000000001"
 RUN = "auto-stop-1"
 STOPPED = {"kind": "author_stopped", "reason": "点了停止"}
@@ -107,7 +109,7 @@ def _run(scenario: Callable[[httpx.AsyncClient], Coroutine[Any, Any, T]], packag
     app = create_app(package)
 
     async def main() -> T:
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver", headers=page_key_headers()) as client:
             return await scenario(client)
 
     return asyncio.run(main())

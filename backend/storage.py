@@ -729,6 +729,13 @@ def open_package(package_path: str | Path) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def read_revision(package_path: str | Path) -> int:
+    """书现在的 revision（`work.revision`，每写一笔加一）：推送那一头（`GET /work/revision`、`GET /events` 的 `ready`、外面采纳后的 `book` 事件）
+    比一次用，不读整本书。同 `adopt._revision`。"""
+    with open_package(package_path) as conn:
+        return int(conn.execute("SELECT revision FROM work WHERE id=1").fetchone()[0])
+
+
 def _undo_creation(root: Path, *, created_root: bool, created_derived: bool) -> None:
     """Remove what `create_package` made, and only that.
 

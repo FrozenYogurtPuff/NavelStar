@@ -39,6 +39,7 @@ from backend.history import ensure_session_snapshot, list_versions
 from backend.manuscript import save_chapter_text
 from backend.storage import CURRENT_SCHEMA_VERSION, seed_package
 
+from .conftest import page_key_headers
 from .test_package_transfer import _export_bytes
 from .test_writer_handoff import (
     APPROVE,
@@ -141,7 +142,7 @@ def test_a_handoff_that_is_really_being_written_stays_writing(book: Path, monkey
     app = create_app(book)
 
     async def scenario() -> dict[str, Any]:
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver", headers=page_key_headers()) as client:
             chat = asyncio.create_task(client.post(
                 "/agent/chat", headers=CHAT_HEADERS,
                 json=_chat_body("run-2", APPROVE, {"id": drafted["id"], "version": drafted["version"]})))
@@ -203,14 +204,14 @@ def test_stopping_right_after_approving_puts_the_handoff_back_at_once(book: Path
             "type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1", "method": "POST",
             "scheme": "http", "path": "/agent/chat", "raw_path": b"/agent/chat", "query_string": b"", "root_path": "",
             "headers": [(b"host", b"testserver"), (b"content-length", str(len(body)).encode()),
-                        *((name.encode(), value.encode()) for name, value in CHAT_HEADERS.items())],
+                        *((name.encode(), value.encode()) for name, value in {**CHAT_HEADERS, **page_key_headers()}.items())],
             "client": ("127.0.0.1", 50000), "server": ("testserver", 80),
         }
         await asyncio.wait_for(app(scope, receive, send), 10)
         stopped_at = time.monotonic()
         await _until(lambda: not running_rounds(book, THREAD), "这一轮划掉", 1.0)
         settled_at = time.monotonic()
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver", headers=page_key_headers()) as client:
             handoffs = (await client.get(f"/agent/threads/{THREAD}/handoffs")).json()
             deleted = await client.delete(f"/agent/threads/{THREAD}")
         return {"handoffs": handoffs, "deleted": deleted, "took": settled_at - stopped_at}

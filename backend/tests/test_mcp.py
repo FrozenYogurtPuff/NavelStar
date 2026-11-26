@@ -99,7 +99,7 @@ def _outline(seeded: Path, chapter: str = CHAPTER) -> str:
 # —— 工具目录、说明（P3） ——
 
 
-def test_the_tools_are_the_registered_ones_minus_the_closed_plus_the_turn_pair_each_needing_a_turn(app: Any) -> None:
+def test_the_tools_are_the_registered_ones_minus_the_closed_plus_the_turn_and_writing_pairs_each_needing_a_turn(app: Any) -> None:
     from pydantic_ai.toolsets.function import FunctionToolset
 
     from backend import agent as agent_module
@@ -107,11 +107,15 @@ def test_the_tools_are_the_registered_ones_minus_the_closed_plus_the_turn_pair_e
     agent_module._get_agent()
     toolset: Any = FunctionToolset()
     agent_module._register_tools(toolset)
-    expected = (set(toolset.tools) - mcp_server.CLOSED_TOOLS) | {"start_turn", "end_turn"}
+    # 1a-2 起 draft_handoff 开了（作者 11-26：外面那一路长正文也走交接单），加批准开写、交回正文那一对；正文模型的 write_prose 不在网页那一路的工具里。
+    expected = (set(toolset.tools) - mcp_server.CLOSED_TOOLS) | {"start_turn", "end_turn", "start_writing", "submit_prose"}
     tools, _ = _run(app, lambda client: client.list_tools())
     listed = {tool.name: tool for tool in tools.tools}
     assert set(listed) == expected
-    assert "offer_directions" not in listed and "draft_handoff" not in listed and "write_prose" not in listed
+    assert mcp_server.CLOSED_TOOLS == {"offer_directions"}
+    assert "offer_directions" not in listed and "write_prose" not in listed and "draft_handoff" in listed
+    for name in ("start_writing", "submit_prose"):
+        assert listed[name].annotations.read_only_hint is False and listed[name].annotations.destructive_hint is False, name
     for name, tool in listed.items():
         schema = tool.input_schema
         if name != "start_turn":

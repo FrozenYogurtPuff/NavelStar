@@ -120,6 +120,45 @@ def isolate_user_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 
 
 @pytest.fixture(autouse=True)
+def page_key_on_test_clients(isolate_user_environment: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """页面钥匙（`backend/page_key.py`，作者 11-26 定「挡」；MCP 第一步 1a-2）：写接口、会交出密钥的读接口只认网页带的那一把 cookie，或者起服务时
+    给了开发钥匙（`NAVELSTAR_DEV_PAGE_KEY`）、请求带着同一串的头。测试里直接建的 `TestClient`（九百多处）扮的就是网页，走开发钥匙那一条（CONTROL 11-26：
+    开发钥匙只给测试自己起的后端，world.ts / conftest）：每条测试现生成一串放进环境变量，每一次发请求之前（`build_request`，`request` 和 `stream`
+    都经过它）在要钥匙的那几种请求上带上那个头。不走 cookie：cookie 要先有设置里那一把（`settings.page_key` 会生成、写设置文件），「被拒什么都不改」
+    那几条测试比的是设置文件的字节。专门测「不带钥匙」的那几条把 `client.bare = True`，就不带。只在测试里。
+
+    注意：测试里 `monkeypatch.undo()` 会连这一条（还有上面 `isolate_user_environment` 的隔离）一起撤掉；要撤自己那一处，用 `monkeypatch.context()`。"""
+    import secrets
+    from urllib.parse import urlsplit
+
+    from starlette.testclient import TestClient
+
+    from backend.page_key import DEV_ENV, HEADER, guarded
+
+    monkeypatch.setenv(DEV_ENV, secrets.token_urlsafe(24))
+    original = TestClient.build_request
+
+    def build_request(self: Any, method: str, url: Any, *args: Any, **kwargs: Any) -> Any:
+        request = original(self, method, url, *args, **kwargs)
+        path = urlsplit(str(request.url)).path
+        path = (path[len("/api"):] if path == "/api" or path.startswith("/api/") else path).rstrip("/") or "/"
+        key = os.environ.get(DEV_ENV)
+        if key and not getattr(self, "bare", False) and guarded(str(method).upper(), path):
+            request.headers[HEADER.decode("latin-1")] = key
+        return request
+
+    monkeypatch.setattr(TestClient, "build_request", build_request)
+
+
+def page_key_headers() -> dict[str, str]:
+    """不经 `TestClient`、直接拿 `httpx.AsyncClient(transport=ASGITransport(app=…))` 打 app 的那几份测试（并发、停一轮那几种要异步客户端）：建客户端时
+    `headers=page_key_headers()`，扮网页带上开发钥匙（同上面那一条）。不全局改 `AsyncClient`：同一批测试里它还打假服务商，那几笔请求的头要原样。"""
+    from backend.page_key import DEV_ENV, HEADER
+
+    return {HEADER.decode("latin-1"): os.environ[DEV_ENV]}
+
+
+@pytest.fixture(autouse=True)
 def history_calendar_in_utc(monkeypatch: pytest.MonkeyPatch) -> None:
     """「当天第一次改动前」、清理规则的每天 / 每周一份按本地日历切（`history.LOCAL_ZONE`，默认是这台机器的时区）。
 

@@ -39,6 +39,8 @@ from backend.app import create_app
 from backend.collab import running_rounds
 from backend.storage import load_work
 
+from .conftest import page_key_headers
+
 A = "dual~A00000000000000000000001"
 B = "dual~B00000000000000000000002"
 FOCUS = {"kind": "chapter", "id": "c3"}
@@ -147,7 +149,7 @@ def _run(scenario: Callable[[httpx.AsyncClient], Coroutine[Any, Any, T]], packag
     app = create_app(package)
 
     async def main() -> T:
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver", timeout=30) as client:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver", timeout=30, headers=page_key_headers()) as client:
             return await scenario(client)
 
     return asyncio.run(main())

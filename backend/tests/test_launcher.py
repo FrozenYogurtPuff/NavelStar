@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import http.client
+import http.cookiejar
 import http.server
 import json
 import os
@@ -364,14 +365,19 @@ def test_everything_stays_in_the_run_folders_data(tmp_path: Path) -> None:
     try:
         record = _running(home)
         assert record is not None
-        with urllib.request.urlopen(record["url"], timeout=5) as page:
+        # 照浏览器那样打开页面（带浏览器自己加的那几个头）：拿到页面钥匙的 cookie（`backend/page_key.py`），之后存设置带着它。
+        jar = http.cookiejar.CookieJar()
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar))
+        browser = {"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+        with opener.open(urllib.request.Request(record["url"], headers=browser), timeout=5) as page:
             assert b"<title>NavelStar</title>" in page.read()
+        assert [cookie.name for cookie in jar] == ["navelstar_page"]
         request = urllib.request.Request(
             record["url"] + "api/settings/provider", method="PUT",
             data=json.dumps({"profileId": "default", "baseUrl": "http://fake/v1", "apiKey": "test-key", "enabledModels": []}).encode(),
             headers={"content-type": "application/json"},
         )
-        with urllib.request.urlopen(request, timeout=5) as saved:
+        with opener.open(request, timeout=5) as saved:
             assert saved.status == 200
         assert os.environ["NAVELSTAR_HOME"] == str(home.resolve())
         assert os.environ["TMP"] == str(home.resolve() / "data" / "tmp")
@@ -381,6 +387,7 @@ def test_everything_stays_in_the_run_folders_data(tmp_path: Path) -> None:
     assert result == {"code": 0}
     data = home / "data"
     assert "test-key" in (data / "settings.json").read_text(encoding="utf-8")
+    assert '"pageKey"' in (data / "settings.json").read_text(encoding="utf-8")  # 打开页面那一下生成的页面钥匙也落在这里
     assert (data / "logs" / "navelstar.log").is_file()
     assert (sorted(user_home.rglob("*")) if user_home.exists() else []) == before
 

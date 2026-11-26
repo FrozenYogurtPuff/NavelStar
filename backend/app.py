@@ -20,9 +20,10 @@ from uuid import uuid4
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 from starlette.staticfiles import NotModifiedResponse
 
 from . import agent as _agent
@@ -109,6 +110,9 @@ from .data_migration import (
     prepare_export,
     stage_import,
 )
+from .events import Broadcaster
+from .events import parse_last_id as parse_last_event_id
+from .events import stream as event_stream
 from .field_templates import FieldTemplateError
 from .history import (
     ITEM_SOURCES,
@@ -183,6 +187,7 @@ from .notes import (
 )
 from .organizer import OrganizerSupervisor
 from .package_transfer import ExportChoice, PendingModelSettings, export_package, export_parts
+from .page_key import PageKeyGate
 from .plan import (
     DuplicatePlanIdError,
     PlanConstraintError,
@@ -310,6 +315,7 @@ from .response_models import (
     UpdateStatus,
     WordExtractResponse,
     Work,
+    WorkRevisionResponse,
     WorksRootResponse,
 )
 from .search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_RESULTS, search_work
@@ -349,6 +355,7 @@ from .storage import (
     package_db_path,
     package_names,
     package_schema_version,
+    read_revision,
 )
 from .take_back import take_back_chapter
 from .timeline import (
@@ -2184,6 +2191,12 @@ class HandoffPatchBody(StrictRequest):
     handoff: HandoffBody
 
 
+class HandoffApproveBody(StrictRequest):
+    """作者在网页上批准外部对话里的交接单（MCP 那一路，设计 docs/ai-decide/design-mcp.md 第五节）：批准的是第几版。"""
+
+    version: int
+
+
 class AgentThreadSummary(ResponseModel):
     threadId: str
     focus: dict[str, Any]
@@ -2559,6 +2572,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     app.state.manuscript_preview_cache = ManuscriptPreviewCache()
     app.state.pending_model_settings = PendingModelSettings()
     app.state.organizer = OrganizerSupervisor()
+    # 后台 → 页面的推送（`events.py`，设计 docs/ai-decide/design-mcp.md 第四节）：外面的 AI 工具经 MCP 改了、提了，开着的页面经 `GET /events` 知道。
+    app.state.events = Broadcaster()
 
     @app.middleware("http")
     async def add_package_generation_header(request: Request, call_next: Any) -> Response:
@@ -2822,6 +2837,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             generation = int(app.state.package_generation) + 1
             app.state.default_package = None
             app.state.package_generation = generation
+            app.state.events.publish("package", generation=generation)
             return generation
 
         with one_at_a_time():
@@ -2898,6 +2914,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         save_last_package(name, generation)
         app.state.default_package = candidate
         app.state.package_generation = generation
+        app.state.events.publish("package", generation=generation)
         return {"name": name, "generation": generation}
 
     @app.post("/packages/import", response_model=None, responses={200: {"model": PackageImported}})
@@ -3453,6 +3470,29 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     def handoff_conflict(exc: Any) -> JSONResponse:
         return JSONResponse(status_code=409, content={"error": "handoff_conflict", "detail": str(exc), "current": exc.current})
+
+    @app.post(
+        "/agent/threads/{thread_id}/handoffs/{handoff_id}/approve", response_model=None,
+        responses={200: {"model": AgentHandoff}},
+    )
+    async def approve_external_handoff(thread_id: str, handoff_id: str, body: HandoffApproveBody, package: str | None = None) -> Any:
+        """作者在网页上批准**外部对话**（外面的 AI 工具经 MCP 开的）里的那张交接单（作者 11-26 定：外面那一路也走交接单；设计第五节 5.2）：核的几道同外面那一路
+        `start_writing`（还待批准、版本对得上、不是只读锁定、交接笔记、写在哪 / 锁 / 照应的前文），过了就改成正在写、后台占着，等外面的工具来拿写作要求
+        （不再弹框）；30 分钟没来拿回到待批准。网页里自己的对话照旧在对话里点批准（`forwardedProps.approveHandoff`），不走这一条。
+        - 不是外部对话、没有这一张：404；不是待批准、版本对不上：409 `handoff_conflict`（带现在那一份）；只读锁定、写在哪对不上、锁着：409 `handoff_refused`。"""
+        from . import handoff_store
+        selected = selected_package(package)
+        package_db_path(selected)
+        if not (selected / "collab.sqlite3").is_file():
+            raise HTTPException(status_code=404, detail="handoff not found")
+        try:
+            return await run_in_threadpool(app.state.mcp.approve_from_web, str(selected), thread_id, handoff_id, body.version)
+        except handoff_store.HandoffNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except handoff_store.HandoffConflict as exc:
+            return handoff_conflict(exc)
+        except ValueError as exc:
+            return JSONResponse(status_code=409, content={"error": "handoff_refused", "detail": str(exc)})
 
     @app.patch(
         "/agent/threads/{thread_id}/handoffs/{handoff_id}", response_model=None,
@@ -4340,6 +4380,29 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     ) -> dict[str, Any]:
         return load_work(selected_package(package))
 
+    # 推送那一头的两条（设计 docs/ai-decide/design-mcp.md 第四节）：`/events` 是流，`/work/revision` 是断线重连、切回前台时比一次用的小接口
+    # （整本 `GET /work` 太重：最大那本书读一次约 80 ms）。
+    @app.get("/work/revision", response_model=None, responses={200: {"model": WorkRevisionResponse}})
+    def get_work_revision(package: str | None = None) -> dict[str, int]:
+        """书现在的 revision 和开着的书的代次：页面拿它和手上的比，变了才整本重读。"""
+        return {"revision": read_revision(selected_package(package)), "generation": int(app.state.package_generation)}
+
+    @app.get("/events", response_model=None, include_in_schema=False)
+    async def get_events(request: Request) -> StreamingResponse:
+        """后台 → 页面的推送（`events.py`）：先 `ready`（代次、revision），再补发 `Last-Event-ID` 之后漏掉的，之后来一条推一条。只推编号，不推内容。"""
+        package = app.state.default_package
+        revision = None
+        if package is not None:
+            with suppress(PackageError, sqlite3.Error, OSError):  # 书刚被挪走、打不开：照样连上，revision 空着（页面拿 GET /work 的结果为准）
+                revision = await run_in_threadpool(read_revision, package)
+        ready = {"generation": int(app.state.package_generation), "revision": revision}
+        last_id = parse_last_event_id(request.headers.get("last-event-id") or request.query_params.get("lastEventId"))
+        return StreamingResponse(
+            event_stream(app.state.events, last_id, ready, request.is_disconnected),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
+
     # ~~全局锁定一个开关（`GET` / `PUT /global-lock`）~~：10-26 起是三个模式（作者 10-26，调研报告第十一节；单子 order-be-ai-modes），界面换成
     # 下拉以后前端不再调它，10-27 拿掉（单子 order-fe-ai-modes）。书里那一格 `global_lock` 照旧跟着写（`collab.set_ai_mode`），旧版本程序认它。
 
@@ -4893,6 +4956,8 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     web_root = _portable_web_dir(web_dir)
     if web_root is not None:
         _serve_web(app, web_root)
+    # 页面钥匙（`page_key.py`，作者 11-26 定「挡」）：写接口、会交出密钥的读接口只认网页；排在 `LoopbackOnly` 里面一层（外来 Host / Origin 先被那一道拒）。
+    app.add_middleware(PageKeyGate)
     # 最后一个 add（Starlette 后 add 的在外层）：排在 `_StripApiPrefix` 外面，接口、静态页面、404 都先过它（`request_source.py`）。
     app.add_middleware(LoopbackOnly)
     return app

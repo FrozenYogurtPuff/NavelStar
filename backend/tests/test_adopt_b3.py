@@ -485,13 +485,14 @@ def test_card_fields_cells_and_description_land_together_or_not_at_all(seeded: P
     def broken(*args: Any, **kwargs: Any) -> None:
         raise cards.CardConstraintError("描述那一步失败")
 
-    monkeypatch.setattr(cards, "_write_card_text_conn", broken)
-    frozen = _dump(seeded)
-    [one] = _adopt(client, str(item["id"]))["results"]
-    assert (one["outcome"], one["code"]) == ("refused", "write_failed"), one
-    assert _dump(seeded) == frozen, "描述没写成，卡上那几格也不许留着"
+    # 只撤自己这一处（`monkeypatch.undo()` 会连 conftest 的环境隔离、页面钥匙一起撤掉）。
+    with monkeypatch.context() as patched:
+        patched.setattr(cards, "_write_card_text_conn", broken)
+        frozen = _dump(seeded)
+        [one] = _adopt(client, str(item["id"]))["results"]
+        assert (one["outcome"], one["code"]) == ("refused", "write_failed"), one
+        assert _dump(seeded) == frozen, "描述没写成，卡上那几格也不许留着"
 
-    monkeypatch.undo()
     [two] = _adopt(client, str(item["id"]))["results"]
     assert two["outcome"] == "adopted", two
     k4 = _find(load_work(seeded)["concepts"], "k4")

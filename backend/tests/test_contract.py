@@ -546,6 +546,9 @@ def test_write_responses_describe_contract_shapes(
         # 外面的 AI 工具经 MCP 连进来用的钥匙（设计 docs/ai-decide/design-mcp.md 第一节，作者 11-26 定要钥匙）。`/mcp` 本身是一条 Starlette 路由，不在这张表里。
         ("get", "/settings/mcp"): ("McpConnectionResponse", {"key", "path"}),
         ("post", "/settings/mcp/key"): ("McpConnectionResponse", {"key", "path"}),
+        # MCP 第一步 1a-2：推送那一头比 revision 的小接口；作者在网页上批准外部对话里的交接单。
+        ("get", "/work/revision"): ("WorkRevisionResponse", {"revision", "generation"}),
+        ("post", "/agent/threads/{thread_id}/handoffs/{handoff_id}/approve"): ("AgentHandoff", {"id", "version", "status", "handoff"}),
         ("get", "/settings/works-root"): ("WorksRootResponse", {"worksRoot", "effective", "source", "exists", "defaultPackageCount"}),
         ("put", "/settings/works-root"): ("WorksRootResponse", {"worksRoot", "effective", "source", "exists", "defaultPackageCount"}),
         ("get", "/skills"): ("SkillListResponse", {"root", "rootExists", "skills"}),
@@ -569,6 +572,8 @@ def test_write_responses_describe_contract_shapes(
     }
     assert set(expected) | {
         ("get", "/work"),
+        # 推送（`events.py`）：服务器推送事件的流，不进接口文档。
+        ("get", "/events"),
         ("get", "/chapters/{chapter_id}/delete-impact"),
         ("get", "/time-nodes/{node_id}/delete-impact"),
         ("get", "/concepts/{concept_id}/delete-impact"),
