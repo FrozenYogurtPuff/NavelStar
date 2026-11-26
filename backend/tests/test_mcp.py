@@ -55,8 +55,9 @@ def _run(app: Any, body: Callable[[Client], Awaitable[Any]], *, answer: str | No
         return ElicitResult(action=str(answer))  # type: ignore[arg-type]
 
     async def main() -> Any:
+        callback: Any = elicit if answer is not None else None
         async with Client(app.state.mcp.server, mode=mode, client_info=Implementation(name=client_name, version="9.9"),
-                          elicitation_callback=elicit if answer is not None else None) as client:
+                          elicitation_callback=callback) as client:
             return await body(client)
 
     value = asyncio.run(main())
@@ -200,14 +201,15 @@ def test_end_turn_keeps_the_reply_and_the_turn_is_gone_after(app: Any, seeded: P
     (ended, after), _ = _run(app, body)
     assert "收尾" in ended["message"]
     assert after == {"error": "no_turn", "message": mcp_text.TURN_GONE}
-    from pydantic_ai.messages import ModelMessagesTypeAdapter
+    from pydantic_ai.messages import ModelMessagesTypeAdapter, ModelResponse, TextPart
 
     [round_] = _rows(seeded, "SELECT messages_json FROM round")
     messages = ModelMessagesTypeAdapter.validate_json(round_["messages_json"])
     assert [part.part_kind for message in messages for part in message.parts] == [
         "tool-call", "tool-return", "tool-call", "tool-return", "text"]
-    assert messages[-1].parts[0].content == "读了目录，还没提。"
-    assert messages[0].model_name == "mcp:Claude Code"
+    last, first = messages[-1], messages[0]
+    assert isinstance(last, ModelResponse) and isinstance(last.parts[0], TextPart) and last.parts[0].content == "读了目录，还没提。"
+    assert isinstance(first, ModelResponse) and first.model_name == "mcp:Claude Code"
 
 
 def test_a_new_start_turn_on_the_same_conversation_closes_the_previous_turn(app: Any, seeded: Path) -> None:

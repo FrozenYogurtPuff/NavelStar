@@ -11,5 +11,7 @@ pydantic-ai-slim[openai,ag-ui,anthropic,google]==2.56.0
 google-genai==3.6.1
 # 外面的 AI 工具经 MCP 直接调我们的工具（作者 11-26 点头装；版本和为什么见 requirements-runtime.txt 那一段）。
 mcp==2.3.0
+# 后台直接 import 它（工具、弹框那几个类型），原来只是 mcp 的传递依赖；版本同 mcp。
+mcp-types==2.3.0
 python-multipart==0.0.33
 sse-starlette==3.7.0

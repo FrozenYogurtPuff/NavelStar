@@ -296,11 +296,11 @@ class McpHost:
         given = headers.get(b"authorization", b"").decode("latin-1")
         expected = f"Bearer {await asyncio.to_thread(settings_module.mcp_key)}"
         if not secrets.compare_digest(given.encode(), expected.encode()):
-            await _plain(send, 401, {"error": "mcp_key", "detail": "连接钥匙不对：照设置里「在 AI 工具里连接」那一页的钥匙配进 AI 工具（Authorization: Bearer <钥匙>）。"})
+            await _plain(scope, receive, send, 401, {"error": "mcp_key", "detail": "连接钥匙不对：照设置里「在 AI 工具里连接」那一页的钥匙配进 AI 工具（Authorization: Bearer <钥匙>）。"})
             return
         handler = self._handler
         if handler is None:
-            await _plain(send, 503, {"error": "mcp_not_running", "detail": "MCP 入口还没起来，稍后再试。"})
+            await _plain(scope, receive, send, 503, {"error": "mcp_not_running", "detail": "MCP 入口还没起来，稍后再试。"})
             return
         await handler(scope, receive, send)
 
@@ -618,11 +618,10 @@ def _opening(work: dict[str, Any], package: str, thread_id: str, focus: dict[str
     return "\n\n".join(piece for piece in pieces if piece)
 
 
-async def _plain(send: Any, status: int, body: Mapping[str, Any]) -> None:
-    data = json.dumps(dict(body), ensure_ascii=False).encode()
-    await send({"type": "http.response.start", "status": status,
-                "headers": [(b"content-type", b"application/json; charset=utf-8"), (b"content-length", str(len(data)).encode())]})
-    await send({"type": "http.response.body", "body": data})
+async def _plain(scope: Any, receive: Any, send: Any, status: int, body: Mapping[str, Any]) -> None:
+    from starlette.responses import JSONResponse
+
+    await JSONResponse(dict(body), status_code=status)(scope, receive, send)
 
 
 class _Endpoint:
