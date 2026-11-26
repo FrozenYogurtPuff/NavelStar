@@ -382,7 +382,8 @@ test("书架上的设置：照旧是框、叫「设置」，只有通用五类�
   const nav = dialog.getByRole("navigation", { name: "设置分类" });
   // 「外观」（主题，单子 order-themes 第 4 节：书架页那个设置弹窗里也有）排最前；打开照旧落在「作品文件夹」。
   // 「正文排版」（11-19）紧跟「外观」，书架上的框里也有（跟着这台电脑）。
-  await expect(nav.getByRole("button")).toHaveText(["外观", "正文排版", "模型", "作品文件夹", "技能", "智能体人设", "开发者"]);
+  // 「在 AI 工具里连接」（MCP 第一步 1b）紧跟「模型」，书架上的框里也有（连接钥匙、地址跟着这台电脑）。
+  await expect(nav.getByRole("button")).toHaveText(["外观", "正文排版", "模型", "在 AI 工具里连接", "作品文件夹", "技能", "智能体人设", "开发者"]);
   await expect(nav.getByRole("button", { name: "作品文件夹", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(dialog.getByLabel("作品文件夹的路径")).toBeVisible();
 
@@ -395,6 +396,7 @@ test("书架上的设置：照旧是框、叫「设置」，只有通用五类�
     ["开发者", (box) => box.getByRole("switch", { name: "开发者模式" })],
     ["外观", (box) => box.locator("[data-appearance-panel]")],
     ["正文排版", (box) => box.locator("[data-typography-panel]")],
+    ["在 AI 工具里连接", (box) => box.locator("[data-connect-panel]")],
   ];
   for (const [label, panel] of opens) {
     await nav.getByRole("button", { name: label, exact: true }).click();
