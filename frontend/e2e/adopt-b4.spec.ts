@@ -50,8 +50,6 @@ const HELD_SENTENCE = "这一章在你打字时被整章换过";
 const OLD = "被潮气浸透一角";
 const NEW = "被雨气浸透了半边";
 const AI_LINE = /已采纳：改了「青绫纸」的正文：换掉了「被潮气浸透一角」那一处（能撤回）/;
-/** 提议里 `head` 取那一段开头几个字（`backend/agent_tools.py` 的 `TEXT_PROPOSAL_HEAD_LENGTH`）。 */
-const HEAD = 12;
 
 const sidebar = (page: Page): Locator => page.getByRole("complementary", { name: "统一侧边栏" });
 const tree = (page: Page): Locator => page.getByRole("complementary").first();
@@ -77,8 +75,6 @@ const chapterOf = async (world: World, id: string) => {
 };
 const textOf = async (world: World, id: string) => (await chapterOf(world, id)).text;
 const rangesOf = async (world: World, id: string) => (await chapterOf(world, id)).beats.map((beat) => ({ id: beat.id, range: beat.range }));
-/** 同前端 `manuscriptParagraphRanges`：按换行切，空行不算段。 */
-const paragraphs = (text: string) => text.split("\n").filter((line) => line.trim() !== "");
 
 async function statusOf(world: World, itemId: string): Promise<string | undefined> {
   const response = await fetch(`${world.backendBase}/change-items`);
@@ -304,7 +300,9 @@ async function aiAdoptsWhileSaveInFlight(page: Page, world: World) {
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(typed);
   const request = await save.arrived;
-  expect((request.postDataJSON() as { base?: { text?: string } }).base?.text).toBe(original);
+  const sentBody = request.postDataJSON() as { text: string; base?: { text?: string } };
+  expect(sentBody.base?.text).toBe(original);
+  expect(sentBody.text).toContain(typed);
   roundHeld.release();
   // AI 在后端写了那一章：清单上「已采纳」，书里是 AI 那一份。
   await expect(sidebar(page).getByText(AI_LINE).first()).toBeVisible({ timeout: 45_000 });
@@ -314,7 +312,8 @@ async function aiAdoptsWhileSaveInFlight(page: Page, world: World) {
   expect(await statusOf(world, await itemIdOf(card))).toBe("adopted");
   const answered = await save.release();
   expect(answered.status()).toBe(409);
-  return { card, mine: `${original}${typed}`, ai, typed };
+  // 作者那一份就是撞 409 的那一笔带的正文（光标落在哪由点下去的位置定，不一定在章末）。
+  return { card, mine: sentBody.text, ai, typed };
 }
 
 /**
@@ -355,8 +354,10 @@ async function aiAdoptsWhileTypingInDebounce(page: Page, world: World) {
   expect(await statusOf(world, await itemIdOf(card))).toBe("adopted");
   const response = await answered;
   expect(response.status()).toBe(409);
-  expect((response.request().postDataJSON() as { base?: { text?: string } }).base?.text).toBe(original);
-  return { card, mine: `${original}${typed}`, ai, typed };
+  const sentBody = response.request().postDataJSON() as { text: string; base?: { text?: string } };
+  expect(sentBody.base?.text).toBe(original);
+  expect(sentBody.text).toContain(typed);
+  return { card, mine: sentBody.text, ai, typed };
 }
 
 for (const timing of [
@@ -409,16 +410,24 @@ test("AI 采纳正文时作者那一笔在路上：〔改用最新内容〕→ �
 // 4. 同一章三条「全部应用」
 // ---------------------------------------------------------------------------
 
-test("同一章三条「全部应用」：同一段里两处 + 按段号换第 3 段，三条都成、带同一个批号、正文是逐条写完的样子；「撤回这一批」整批回来", async ({ page, world }) => {
+/*
+  ~~第三条按段号换第 3 段~~：夹具一轮只回一次模型（`create_tool_rounds_fixture`），段号那一路要这一轮先 `read_chapter`、读回来以后下一步才提，同一批里
+  一起调提议工具回 `invalid_target`（「第 3 段这一轮你还没读过」）。段号那几种一起采纳在 `test_adopt_b4.py` 的
+  `test_three_in_one_chapter_adopted_together_are_judged_one_after_another`（真提议工具、逐条判）；这里换成第 3 段里的一处原文。
+*/
+test("同一章三条「全部应用」：同一段里两处 + 第 3 段一处，三条都成、带同一个批号、正文是逐条写完的样子；「撤回这一批」整批回来", async ({ page, world }) => {
   test.setTimeout(240_000);
   const original = await textOf(world, "c3");
   const ranges = await rangesOf(world, "c3");
-  const said = paragraphs(original);
   const FIRST_OLD = "雨落到第三更才停。";
   const FIRST_NEW = "雨到三更才停。";
-  const THIRD_NEW = "「大人。」伍长把灯笼举高了一寸，「南市起火了。」";
-  expect(said[0]).toContain(FIRST_OLD);
-  expect(said[0]).toContain(OLD);
+  const THIRD_OLD = "南市方向有火光";
+  const THIRD_NEW = "南边坊里有火光";
+  // 前两处在同一段（第 1 段）：后端写完第 1 条，第 2 条那一段已经变了、判成 drifted——一趟里照「drifted 也照走」写（`adoptTogether` 第 2 条起认 drifted）。
+  const firstParagraph = original.split("\n")[0];
+  expect(firstParagraph).toContain(FIRST_OLD);
+  expect(firstParagraph).toContain(OLD);
+  expect(original.split(THIRD_OLD)).toHaveLength(2);
   const ids = (
     await proposeToolRounds(world, {
       threadId: "e2e-adopt-b4-three",
@@ -427,10 +436,7 @@ test("同一章三条「全部应用」：同一段里两处 + 按段号换第 3
         [
           { tool: "propose_text_change", args: { chapter_id: "c3", action: "replace_exact", exact_text: FIRST_OLD, new_text: FIRST_NEW, rationale: "开头收短" } },
           { tool: "propose_text_change", args: { chapter_id: "c3", action: "replace_exact", exact_text: OLD, new_text: NEW, rationale: "信湿得更厉害" } },
-          {
-            tool: "propose_text_change",
-            args: { chapter_id: "c3", action: "replace_range", from_paragraph: 3, to_paragraph: 3, head: said[2].slice(0, HEAD), new_text: THIRD_NEW, rationale: "伍长直说" },
-          },
+          { tool: "propose_text_change", args: { chapter_id: "c3", action: "replace_exact", exact_text: THIRD_OLD, new_text: THIRD_NEW, rationale: "火光在南边坊里" } },
         ],
       ],
     })
@@ -457,8 +463,7 @@ test("同一章三条「全部应用」：同一段里两处 + 按段号换第 3
   await applyAll.click();
 
   for (const id of ids) await expect.poll(() => statusOf(world, id), { timeout: 30_000 }).toBe("adopted");
-  const expected = [said[0].replace(FIRST_OLD, FIRST_NEW).replace(OLD, NEW), said[1], THIRD_NEW, ...said.slice(3)];
-  expect(paragraphs(await textOf(world, "c3"))).toEqual(expected);
+  expect(await textOf(world, "c3")).toBe(original.replace(FIRST_OLD, FIRST_NEW).replace(OLD, NEW).replace(THIRD_OLD, THIRD_NEW));
   expect(batchIds).toHaveLength(3);
   expect(new Set(batchIds).size).toBe(1);
   expect(batchIds[0]).not.toBeNull();
