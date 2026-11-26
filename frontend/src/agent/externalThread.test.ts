@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EXTERNAL_IDLE_MS, clientLabel, externalRoundOpen, parseThreadSource, readOnlyText, sourceLabel } from "./externalThread";
 import { parseStoredThread } from "./rounds";
+import { modelLabel } from "./roundUsage";
 import { stepDescription } from "./stepDescription";
 import { MCP_ONLY_TOOL_NAMES, TOOL_NAMES_IN_CHINESE, toolDisplayName } from "./toolNames";
 import { toolSummary } from "./toolSummary";
@@ -103,5 +104,14 @@ describe("外面那一路才有的工具", () => {
     for (const name of Object.keys(MCP_ONLY_TOOL_NAMES)) expect(name in TOOL_NAMES_IN_CHINESE).toBe(false);
     const names = [...Object.values(TOOL_NAMES_IN_CHINESE), ...Object.values(MCP_ONLY_TOOL_NAMES)];
     expect(new Set(names).size).toBe(names.length);
+  });
+});
+
+describe("外部对话那几轮抬头上的模型名", () => {
+  it("后台记的 mcp:<客户端> 写成「来自 …」；没报名字写「外部 AI 工具」；网页那一路的名字原样", () => {
+    const of = (name: string) => modelLabel({ profileName: null, model: null, reasoningEffort: null, sentEfforts: [], responded: [{ name, requests: 1 }] });
+    expect(of("mcp:Claude Code")).toBe("来自 Claude Code");
+    expect(of("mcp:unknown")).toBe("来自 外部 AI 工具");
+    expect(of("deepseek-chat")).toBe("deepseek-chat");
   });
 });
