@@ -9,3 +9,7 @@ httpx>=0.27,<1
 pydantic-ai-slim[openai,ag-ui,anthropic,google]==2.56.0
 # 服务商档案选 Gemini 协议时走 pydantic-ai 的 GoogleModel（2026-11-24）。
 google-genai==3.6.1
+# 外面的 AI 工具经 MCP 直接调我们的工具（作者 11-26 点头装；版本和为什么见 requirements-runtime.txt 那一段）。
+mcp==2.3.0
+python-multipart==0.0.33
+sse-starlette==3.7.0

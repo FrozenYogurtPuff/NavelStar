@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import threading
 import time
 import uuid
@@ -722,6 +723,38 @@ def set_skill_disabled(skill_id: str, disabled: bool) -> None:
 
 # 智能体人设（作者 11-12，单子 order-be-persona，合同 contracts/persona.json）：跟着人走，存在这台电脑的全局设置里（同模型档案），不进书、不进作品包导出
 # （`model_settings_for_export` 只带档案和三个选择）。整块的形状、校验、上限都在 `persona.py`，这里只管读和「读 → 改 → 写」拿锁。
+MCP_KEY_KEY = "mcpKey"
+"""外面的 AI 工具连 `/mcp` 用的那一把钥匙（设计 docs/ai-decide/design-mcp.md 第一节；作者 11-26 定要钥匙，第十三节第 5 条）。存在这台电脑的全局设置里，
+同服务商档案：跟着人走、不跟着书走，不进作品包导出。"""
+
+
+def _new_mcp_key() -> str:
+    return secrets.token_urlsafe(24)
+
+
+@_one_writer_at_a_time
+def mcp_key() -> str:
+    """连接钥匙：存过就交回那一把；没存过（第一次用、旧设置文件）就现生成一把存进去再交回。设置里别的格子原样留着。"""
+    existing, profiles = _settings_for_write()
+    held = existing.get(MCP_KEY_KEY)
+    if isinstance(held, str) and held:
+        return held
+    key = _new_mcp_key()
+    existing[MCP_KEY_KEY] = key
+    _write(user_settings_path(), _canonical_settings(existing, profiles))
+    return key
+
+
+@_one_writer_at_a_time
+def rotate_mcp_key() -> str:
+    """换一把新钥匙（设置页「换钥匙」）：旧的当场作废，已经连着的外面工具下一次调用就 401，要照新钥匙重新配。"""
+    existing, profiles = _settings_for_write()
+    key = _new_mcp_key()
+    existing[MCP_KEY_KEY] = key
+    _write(user_settings_path(), _canonical_settings(existing, profiles))
+    return key
+
+
 PERSONAS_KEY = "personas"
 
 

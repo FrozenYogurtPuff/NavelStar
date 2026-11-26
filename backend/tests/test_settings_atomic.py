@@ -580,6 +580,9 @@ _WRITERS: dict[str, Callable[[Path], object]] = {
     "add_imported_model_settings": lambda book: settings.add_imported_model_settings({"profiles": [{"id": "base", "name": "包里的"}]}),
     # 智能体人设（作者 11-12，单子 order-be-persona）：新建 / 编辑 / 删 / 开关 / 选用都走这一个。
     "update_personas": lambda book: settings.update_personas(lambda raw: {"enabled": True, "activeId": None, "items": []}),
+    # 外面的 AI 工具经 MCP 连进来用的钥匙（作者 11-26 定要钥匙，设计 docs/ai-decide/design-mcp.md 第一节）：第一次读时现生成、存进去；换钥匙。
+    "mcp_key": lambda book: settings.mcp_key(),
+    "rotate_mcp_key": lambda book: settings.rotate_mcp_key(),
 }
 
 

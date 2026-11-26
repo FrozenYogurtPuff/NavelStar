@@ -509,6 +509,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Mcp Connection
+         * @description 连接钥匙（没有就现生成一把）和入口路径 `/mcp`。
+         */
+        get: operations["get_mcp_connection_settings_mcp_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/mcp/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Mcp Key
+         * @description 换一把新钥匙：旧的当场作废，已经连着的 AI 工具下一次调用就连不上，要照新钥匙重新配。
+         */
+        post: operations["post_mcp_key_settings_mcp_key_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/personas": {
         parameters: {
             query?: never;
@@ -7232,6 +7272,17 @@ export interface components {
             /** @description 这一笔是从哪一份改来的（BASECHECK，合同 contracts/base-check.json）：键是这一笔写的那几格，值是改之前的原值。库里已经不是那一份（规整了再比）、来的值也不等于库里那一份 → 409 base_changed，一个字不写。不带 = 不比。 */
             base?: components["schemas"]["MaterialBase"] | null;
         };
+        /**
+         * McpConnectionResponse
+         * @description `GET /settings/mcp`、`POST /settings/mcp/key`（外面的 AI 工具经 MCP 连进来，设计 docs/ai-decide/design-mcp.md 第一节；作者 11-26 定要钥匙）：
+         *     连接钥匙和入口路径。地址的主机和端口照浏览器开着的那一个拼（开发版直连 8000，便携版同一个端口）。
+         */
+        McpConnectionResponse: {
+            /** Key */
+            key: string;
+            /** Path */
+            path: string;
+        };
         /** ModelOption */
         ModelOption: {
             /** Qualified */
@@ -10540,6 +10591,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_mcp_connection_settings_mcp_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpConnectionResponse"];
+                };
+            };
+        };
+    };
+    post_mcp_key_settings_mcp_key_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpConnectionResponse"];
                 };
             };
         };

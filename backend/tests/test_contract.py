@@ -543,6 +543,9 @@ def test_write_responses_describe_contract_shapes(
         ),
         ("post", "/data-migration/import/{token}"): ("DataImported", {"books", "backup", "generation"}),
         ("delete", "/data-migration/import/{token}"): ("DataImportCancelled", {"cancelled"}),
+        # 外面的 AI 工具经 MCP 连进来用的钥匙（设计 docs/ai-decide/design-mcp.md 第一节，作者 11-26 定要钥匙）。`/mcp` 本身是一条 Starlette 路由，不在这张表里。
+        ("get", "/settings/mcp"): ("McpConnectionResponse", {"key", "path"}),
+        ("post", "/settings/mcp/key"): ("McpConnectionResponse", {"key", "path"}),
         ("get", "/settings/works-root"): ("WorksRootResponse", {"worksRoot", "effective", "source", "exists", "defaultPackageCount"}),
         ("put", "/settings/works-root"): ("WorksRootResponse", {"worksRoot", "effective", "source", "exists", "defaultPackageCount"}),
         ("get", "/skills"): ("SkillListResponse", {"root", "rootExists", "skills"}),

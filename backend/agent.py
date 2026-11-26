@@ -312,6 +312,9 @@ class AgentDeps:
     # 这一轮是不是从界面上发的（`forwardedProps.canDecide`，CONTROL 10-11）：只有界面那一头会照 `decide_proposals` 去采纳，curl、夹具
     # 直接打的一轮没人执行，采纳当场回「没采纳」，不白等。
     can_decide: bool = False
+    # 名单外的类没人按的时候回给模型的那一句（`_decide_one`）：`None` 是网页那一路那一句（「这一轮不是从界面上发的」）；外面的 AI 工具经 MCP 来的那一路
+    # 换成「到网页上点」那一句（设计 docs/ai-decide/design-mcp.md 第六节，`mcp_server.NEEDS_WEB`）。
+    off_page_why: str | None = None
     # 开着的还是不是这本书（采纳搬到后端，`adopt.adopt_items` 的 `still_open`）：`dispatch` 照这一轮开跑那一刻的代次给（`package_still_open`）；
     # 直接调工具的测试不给，不查。
     still_open: Callable[[], bool] | None = field(default=None, repr=False)
@@ -1034,7 +1037,7 @@ async def _decide_one(deps: AgentDeps, call_id: str, one: DecisionArg, seen: set
         await asyncio.to_thread(deps.refresh_work)
         return _decided(item_id, title, "adopted", _adopted_line(str(item["kind"]), title, done.impact, item=item, work=deps.work))
     if not deps.can_decide:
-        return _decided(item_id, title, "not_adopted", "没采纳：这一轮不是从界面上发的，作者那边没法执行")
+        return _decided(item_id, title, "not_adopted", deps.off_page_why or "没采纳：这一轮不是从界面上发的，作者那边没法执行")
     adopted, why = await _await_adoption(deps, call_id, item_id, halted)
     if not adopted:
         return _decided(item_id, title, "not_adopted", why)

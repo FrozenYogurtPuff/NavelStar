@@ -402,6 +402,21 @@ def _connect(package: str | Path) -> sqlite3.Connection:
           elapsed_ms INTEGER NOT NULL,
           created_at TEXT NOT NULL
         );
+        -- 外面的 AI 工具经 MCP 开的对话（作者 11-25 / 11-26，设计 docs/ai-decide/design-mcp.md 第三节，`mcp_record.py`）：这条对话从哪个客户端来
+        -- （`clientInfo` 自报的名字和版本，只拿来显示，规范也说不许拿它做安全判断；没报是 NULL）。有这一行的就是外部对话：网页上只读，MCP 那一路
+        -- 只许接这种对话。同 round_forced_skill：只加一张表、不升版本号。
+        CREATE TABLE IF NOT EXISTS thread_source (
+          thread_id TEXT PRIMARY KEY REFERENCES thread(id),
+          client_name TEXT, client_version TEXT,
+          created_at TEXT NOT NULL
+        );
+        -- 外面的 AI 工具没先开一轮就调别的工具、或者带了认不得的轮次（设计第三节 3.2）：没有对话可挂，记进这本账（参数、退回的那一句、哪个客户端），
+        -- 「协作对话管理」里看得到它试过。同上，只加一张表。
+        CREATE TABLE IF NOT EXISTS mcp_refused (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          at TEXT NOT NULL, tool_name TEXT NOT NULL, arguments_json TEXT NOT NULL, why TEXT NOT NULL,
+          client_name TEXT
+        );
         """
     )
     conn.commit()

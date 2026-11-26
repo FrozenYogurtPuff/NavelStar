@@ -953,6 +953,14 @@ class PersonaItem(ResponseModel):
     updated_at: str
 
 
+class McpConnectionResponse(ResponseModel):
+    """`GET /settings/mcp`、`POST /settings/mcp/key`（外面的 AI 工具经 MCP 连进来，设计 docs/ai-decide/design-mcp.md 第一节；作者 11-26 定要钥匙）：
+    连接钥匙和入口路径。地址的主机和端口照浏览器开着的那一个拼（开发版直连 8000，便携版同一个端口）。"""
+
+    key: str
+    path: str
+
+
 class PersonaSettingsResponse(ResponseModel):
     """`GET /settings/personas` 和几样写入的回包：开关、选用哪一个（`null` = 没选；删掉正在用的那一个也变 `null`）、全部人设（按新建的先后）。"""
 

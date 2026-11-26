@@ -169,6 +169,7 @@ from .materials import (
     update_material,
     update_work_title,
 )
+from .mcp_server import install as install_mcp
 from .notes import (
     NoteConstraintError,
     create_note,
@@ -266,6 +267,7 @@ from .response_models import (
     IndexedNameList,
     LedgerThreadList,
     LockToggleResponse,
+    McpConnectionResponse,
     ModelSettingsResponse,
     NoNextChapter,
     NoteFolderDeletionResponse,
@@ -315,6 +317,8 @@ from .settings import (
     ModelUnavailableError,
     clear_last_package,
     last_package_generation,
+    mcp_key,
+    rotate_mcp_key,
     save_last_package,
     save_works_root,
     user_settings,
@@ -2450,7 +2454,9 @@ async def reopen_last_package(app: FastAPI) -> AsyncIterator[None]:
     # 路由、模型都装好了，开始接请求之前：启动时那一批冻住（`freeze_startup_heap`）。
     freeze_startup_heap()
     try:
-        yield
+        # MCP 的会话管理器（`mcp_server.McpHost.running`）：挂进来的子应用自己的 lifespan 不会跑，由这里起停。
+        async with app.state.mcp.running():
+            yield
     finally:
         supervising.cancel()
         with suppress(asyncio.CancelledError):
@@ -3124,6 +3130,18 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             return JSONResponse(status_code=404, content={"error": "persona_not_found", "detail": persona.NOT_FOUND})
         except persona.PersonaError as exc:
             return JSONResponse(status_code=422, content={"error": "invalid_persona", "detail": str(exc)})
+
+    # 外面的 AI 工具经 MCP 连进来用的那把钥匙（设计 docs/ai-decide/design-mcp.md 第一节；作者 11-26 定要钥匙）：设置里「在 AI 工具里连接」那一页看、换。
+    # 存在这台电脑的全局设置里（`settings.mcp_key`），不动书；换钥匙那一下同别的设置写入一样过 `history_write_guard`（当天第一次写会打那个点，没写书）。
+    @app.get("/settings/mcp", response_model=None, responses={200: {"model": McpConnectionResponse}})
+    def get_mcp_connection() -> dict[str, Any]:
+        """连接钥匙（没有就现生成一把）和入口路径 `/mcp`。"""
+        return {"key": mcp_key(), "path": "/mcp"}
+
+    @app.post("/settings/mcp/key", response_model=None, responses={200: {"model": McpConnectionResponse}})
+    def post_mcp_key() -> dict[str, Any]:
+        """换一把新钥匙：旧的当场作废，已经连着的 AI 工具下一次调用就连不上，要照新钥匙重新配。"""
+        return {"key": rotate_mcp_key(), "path": "/mcp"}
 
     @app.get("/settings/personas", response_model=None, responses={200: {"model": PersonaSettingsResponse}})
     def get_personas() -> dict[str, Any]:
@@ -4868,6 +4886,9 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def remove_time_node(node_id: str, tombstone: int = Query(0, ge=0, le=1), package: str | None = None) -> dict[str, Any]:
         return delete_time_node(selected_package(package), node_id, tombstone=bool(tombstone))
 
+    # 外面的 AI 工具经 MCP 连进来（作者 11-25 / 11-26，设计 docs/ai-decide/design-mcp.md 第一节，`mcp_server.py`）：`/mcp` 一条精确路由，排在静态页兜底
+    # 那一条之前；会话管理器跟着 `reopen_last_package` 起停。
+    install_mcp(app)
     # 放在所有接口之后：兜底的那条只接住接口都不认识的 GET。
     web_root = _portable_web_dir(web_dir)
     if web_root is not None:
