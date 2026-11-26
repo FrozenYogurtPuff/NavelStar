@@ -119,5 +119,6 @@ def test_runtime_requirements_cover_every_third_party_import_and_no_dev_tool() -
     # 后端运行时 import 的第三方包（排掉标准库和后端自己），一个都不能漏在清单外。
     third_party = imported - set(sys.stdlib_module_names) - {"backend", "__future__"}
     assert {"fastapi", "uvicorn", "pydantic_ai"} <= third_party
-    distribution = {"pydantic_ai": "pydantic-ai-slim", "google": "google-genai", "mcp_types": "mcp-types"}
+    # sse_starlette：launcher 停服务时立它的 AppStatus.should_exit（MCP 第一步 1c，fe 代做后端，CONTROL 11-27 定）。
+    distribution = {"pydantic_ai": "pydantic-ai-slim", "google": "google-genai", "mcp_types": "mcp-types", "sse_starlette": "sse-starlette"}
     assert {distribution.get(name, name) for name in third_party} <= listed, third_party
