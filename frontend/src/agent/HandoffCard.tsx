@@ -90,7 +90,13 @@ export type HandoffCardProps = {
   /** 这条对话正有一轮在跑：「批准」点不了（批准是另发一轮）。 */
   running: boolean;
   onSave: (version: number, sheet: HandoffShape) => Promise<HandoffSave>;
-  onApprove: () => void;
+  /** 批准（「开始撰写」）。交回一句话就是没批准、卡上写这一句（外部对话那一路后台拒了，`approveExternalHandoff`）；网页里的对话是另发一轮，什么都不交。 */
+  onApprove: () => void | Promise<string | null>;
+  /**
+   * 外部对话里的这一张（MCP 第一步 1b）：外面那个工具叫什么（「Claude Code」）。批准以后不是正文模型写，是等外面的 AI 来拿写作要求、自己照着写
+   * （作者 11-26 定：外面那一路也走交接单），「在写」那一句跟着换。网页里的对话不给。
+   */
+  externalClient?: string | null;
   onDiscard: () => Promise<HandoffDiscard>;
   /** 已舍弃的那一张「撤回」（`POST …/restore`）：成了由上层把回来的那一份换上（卡跟着回到待批准）；撤不回的那一句卡上写。 */
   onRestore: () => Promise<HandoffRestore>;
@@ -121,11 +127,12 @@ export function HandoffCard({
   globalLock,
   running,
   onSave,
-  onApprove,
+  onApprove: approveGiven,
   onDiscard,
   onRestore,
   onRevealProposal,
   onRecord,
+  externalClient = null,
 }: HandoffCardProps) {
   /** 「加入提议列表」回来的那一份：上层的交接单还没重读之前先照它画（记成了就是「写好了」）。上层换了一份进来就作废。 */
   const [override, setOverride] = useState<Handoff | null>(null);
@@ -142,6 +149,16 @@ export function HandoffCard({
   };
   const [recording, setRecording] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  /** 批准：外部对话那一路交回一句话就是没批准，写在卡上（同「加入提议列表」没成那一句）。 */
+  const onApprove = () => {
+    setNote(null);
+    const result = approveGiven();
+    if (result instanceof Promise) {
+      void result.then((why) => {
+        if (alive.current && why !== null) setNote(why);
+      });
+    }
+  };
   const [discarding, setDiscarding] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const sectionRef = useRef<HTMLElement>(null);
@@ -419,7 +436,13 @@ export function HandoffCard({
               )}
             </div>
           )}
-          {handoff.status === "writing" && <p className="mt-1.5 text-[12px] leading-5 text-(color:--c-3d5a63)">正文模型在照这一版写，写好了会加入提议列表。</p>}
+          {handoff.status === "writing" && (
+            <p data-handoff-writing="" className="mt-1.5 text-[12px] leading-5 text-(color:--c-3d5a63)">
+              {externalClient === null
+                ? "正文模型在照这一版写，写好了会加入提议列表。"
+                : `已批准，等 ${externalClient} 拿到写作要求、照这一版写；写好了会加入提议列表。`}
+            </p>
+          )}
           {handoff.status === "written" && reveal !== null && (
             <button type="button" data-handoff-reveal="" className={`mt-1.5 ${LINK}`} onClick={() => void revealWritten(reveal)}>
               查看正文

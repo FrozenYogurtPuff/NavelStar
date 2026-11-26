@@ -30,7 +30,7 @@ import { useNoticeSlot } from "./noticeSlot";
 import { LeaveBlockedNotice } from "../packages/LeaveNotice";
 import { chosenAgent, useAgentWrites, useModelSettings } from "../settings/store";
 import type { SettingsLanding } from "../settings/panel";
-import { Glyph } from "../ui";
+import { Glyph, Spinner } from "../ui";
 import { imeComposing } from "../ime";
 import { MENTION_HINT, mentionCandidates, mentionQuery, type MentionCandidate } from "../atMention";
 import {
@@ -60,7 +60,9 @@ import {
   type RenderProposedItem,
   type RoundLookups,
 } from "./CollabRound";
-import { approveHandoffText, discardHandoff, fetchHandoffs, restoreHandoff, saveHandoff, type HandoffsLoad } from "../api/handoffs";
+import { approveExternalHandoff, approveHandoffText, discardHandoff, fetchHandoffs, restoreHandoff, saveHandoff, type HandoffsLoad } from "../api/handoffs";
+import { clientLabel, externalRoundOpen, readOnlyText, type ThreadSource } from "./externalThread";
+import { useExternalRoundLive } from "./externalLive";
 import { HandoffCard, HandoffSuperseded } from "./HandoffCard";
 import { foldedVersions, rootOf, versionVoices } from "./versionFamilies";
 import { chatDraftOf, setChatDraft, useChatDraftEntry, type ChatDraft } from "./chatDrafts";
@@ -572,6 +574,12 @@ export type CollabThreadProps = {
    * 那一边答完，外面加一次 `epoch`、这一份重挂重读成完整内容（`VariantAWrite` 的 `CollabTab`）。
    */
   answeredElsewhere?: boolean;
+  /**
+   * 后台推过来这一条变了的计数（MCP 第一步 1b，`remoteEvents.ts`）：外部对话（外面的 AI 工具经 MCP 开的）多了一次调用、开了 / 收了一轮、交接单换了状态，
+   * 外面加一，这一格**原地**重读存下来的那几轮和交接单——不像 `epoch` 那样整个重挂（重挂会把滚动位置、展开的卡收回去，外面每调一次工具就跳一下）。
+   * 外部对话这一头不会有正在回答的一轮（只读），网页里的对话后台不推这几种。
+   */
+  remoteTick?: number;
   /*
     ~~`onAskContinuation`：判成 `ask` 时问作者一句「接着哪条对话」（设置里那个开关关着时才会走到）~~——单 32（作者 11-10）删掉了「跨章 + 超时」
     整条，判定只剩「接着 / 另起」两种，那个框连同这个口子一起拿掉（`continuation.ts` 头上写了为什么）。
@@ -787,6 +795,7 @@ function PinnedThread({
   draftBook = "",
   draftSlot,
   answeredElsewhere = false,
+  remoteTick = 0,
 }: CollabThreadProps & { focus: AgentFocus; threadId: string }) {
   const slot = draftSlot ?? threadId;
   /** 另一个标签在答这一条（`answeredElsewhere`）：`send` 兜底读它（拟好的那一句、别的入口不经过发送键）。 */
@@ -1088,12 +1097,23 @@ function PinnedThread({
       // 这条对话现在的标题（作者 11-18）：读到的不算换，不动。还没建（404）就是没有标题。
       if (result.kind === "ok") noteThreadTitle(threadId, result.title, result.titleAt);
       else if (result.kind === "absent") noteThreadTitle(threadId, null, null);
-      if (alive) setStored(result);
+      // 推过来以后的重读（`remoteTick`）读不回来就留着手上那一份，不把整条对话换成「读不出来」。
+      if (alive && (remoteTick === 0 || result.kind === "ok")) setStored(result);
     });
     return () => {
       alive = false;
     };
-  }, [threadId]);
+  }, [threadId, remoteTick]);
+  /** 外部对话的来源（MCP 第一步 1b，`externalThread.ts`）：有就是外面的 AI 工具开的这一条，网页上只读。 */
+  const external = stored?.kind === "ok" ? (stored.external ?? null) : null;
+  /*
+    外部对话最后那一轮还开着没有：后台推过来的（`externalLive.ts`）为准；刚打开、还没收到这条对话的事件时，看读回来的最后那一轮末尾是不是一段文字
+    （收了尾的一轮后台会补一段留的话，`externalRoundOpen`）、这一轮是不是 30 分钟内开的。
+  */
+  const externalLive = useExternalRoundLive(external === null ? null : threadId);
+  const lastStored = stored?.kind === "ok" ? (stored.rounds[stored.rounds.length - 1] ?? null) : null;
+  const externalOpen =
+    external !== null && lastStored !== null && (externalLive ?? externalRoundOpen(lastStored, lastStored.createdAt));
 
   /*
     重新挂上这条对话（单子 order-fe-auto-stop 第 2 条）：读回来的那几轮里停下了的（`ended: "stopped"`）、AI 采纳成了的，**不当历史**，接一次书。作者停在
@@ -1704,7 +1724,8 @@ function PinnedThread({
   useEffect(() => {
     if (handoffSignature === "") return;
     void reloadHandoffs();
-  }, [handoffSignature, roundEnds, writerWriting, reloadHandoffs]);
+    // `remoteTick`：外部对话那一路推过来交接单换了状态（外面批准开写、写成了、30 分钟没交回退回待批准），原地重读（MCP 第一步 1b）。
+  }, [handoffSignature, roundEnds, writerWriting, reloadHandoffs, remoteTick]);
 
   /**
    * 不停用这一格的那种失败（流断了、模型超时……）交给最后一轮画：「无响应」+ 那句话 + 「重试」（D15）。停用的那种
@@ -2461,7 +2482,22 @@ function PinnedThread({
           else if (result.kind === "conflict") void reloadHandoffs();
           return result;
         }}
+        externalClient={external === null ? null : clientLabel(external)}
         onApprove={() => {
+          /*
+            外部对话（MCP 第一步 1b）：网页这边不能发一轮（只读），批准走后台那一条（`approveExternalHandoff`）——批准了改成在写、等外面的 AI 来拿写作要求；
+            没批准那一句交回去、卡上写。
+          */
+          if (external !== null) {
+            return approveExternalHandoff(threadId, handoff.id, handoff.version).then((result) => {
+              if (result.kind === "approved") {
+                replace(result.handoff);
+                return null;
+              }
+              if (result.current !== null) replace(result.current);
+              return result.message;
+            });
+          }
           // 走 ref：这一轮不重画时卡上留着的是早先画的那一份回调（`renderHandoff` 稳定，见下面），发的时候照最新的 `send`。
           void sendLatest.current(approveHandoffText(handoff.version), { approveHandoff: { id: handoff.id, version: handoff.version } });
         }}
@@ -2497,7 +2533,7 @@ function PinnedThread({
   const renderHandoff = useCallback<RenderHandoff>(
     (handoffId, roundId, toolId) => renderHandoffRef.current(handoffId, roundId, toolId),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只是「画出来的东西会不会变」的记号，画的时候读 ref
-    [handoffs, handoffKey, lookups, globalLock, handoffBusy],
+    [handoffs, handoffKey, lookups, globalLock, handoffBusy, external],
   );
   const latestRounds = useRef(rounds);
   latestRounds.current = rounds;
@@ -2694,6 +2730,13 @@ function PinnedThread({
                 </div>
               )}
             </div>
+            {/* 外部对话最后那一轮还开着（MCP 第一步 1b）：底下一行「Claude Code 还在这一轮里」，收了尾就没了。 */}
+            {external !== null && externalOpen && (
+              <p data-external-live="" className="flex items-center gap-1.5 text-[12px] leading-5 text-(color:--c-8b6a3c)">
+                <Spinner />
+                {`${clientLabel(external)} 还在这一轮里，做了什么会一行一行出现在这里。`}
+              </p>
+            )}
             {/* 一轮都还没画出来时的失败没有最后一轮可挂：照旧画在这里，不吞掉。 */}
             {roundFailure !== null && rounds.length === 0 && <FailureNote failure={roundFailure} />}
             {/* 自动模式停下了：对话底下一句为什么停（单子第 4 条）。下一次发送时收掉。 */}
@@ -2731,7 +2774,17 @@ function PinnedThread({
           会把两个下拉塞进一个没有输入框的地方，而**停用态恰恰是最需要这两格的时候**
           ——作者点进来就是为了换一个能用的模型。
         */}
-        {composerSlot !== null ? (
+        {external !== null ? (
+          /*
+            外部对话（MCP 第一步 1b，作者 11-26 定第 9 条：网页上只能看）：输入框那一格换成一句话。它的前后文在外面的工具里，网页这边接不上；要在网页上聊就
+            新建一条。有挂点照旧画到底栏那一条的位置上（同能说话时），没挂点画在这里。
+          */
+          composerSlot !== null ? (
+            createPortal(<ExternalReadOnly source={external} />, composerSlot)
+          ) : (
+            <ExternalReadOnly source={external} />
+          )
+        ) : composerSlot !== null ? (
           /*
             **有挂点：能说话、停用，两支都去底栏那一条。**
 
@@ -3173,6 +3226,21 @@ function edgeFadeStyle(edges: ScrollEdges): CSSProperties | undefined {
     edges.bottom ? `#000 calc(100% - ${EDGE_FADE}px), transparent 100%` : "#000 100%"
   })`;
   return { maskImage: mask, WebkitMaskImage: mask };
+}
+
+/**
+ * 外部对话的输入框那一格（MCP 第一步 1b，作者 11-26 定第 9 条：网页上只能看）：一句话代替输入框。样子同底栏那一条（白底、圆角、细框），位置不跳。
+ */
+function ExternalReadOnly({ source }: { source: ThreadSource }) {
+  return (
+    <div
+      data-external-readonly=""
+      role="note"
+      className="rounded-2xl border border-(color:--c-e6ddd2) bg-white px-4 py-3 text-[13px] leading-6 text-(color:--c-5c554e) shadow-[0_6px_20px_var(--c-r73-58-43-0_08)]"
+    >
+      {readOnlyText(source)}
+    </div>
+  );
 }
 
 function Composer({

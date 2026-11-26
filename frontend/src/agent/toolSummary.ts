@@ -269,6 +269,16 @@ function summaryOf(
     // 没有参数：一次调用读的总是全书那一份，句子也就只有这一句（2026-09-24）。
     case "list_story_lines":
       return "读了全书的故事线";
+    // 外面的 AI 工具经 MCP 才有的那几个（MCP 第一步 1b，设计第二节、第五节 5.2）：作者在外面每说一句它先开一轮、拿这一轮的开场（模式、守则、技能、
+    // 待处理的提议），说完收尾留一句话；写交接单那一路批准以后拿写作要求、写完交回。作者那句原话在气泡上，留的话是这一轮的回答，这里只说做了什么。
+    case "start_turn":
+      return "开始这一轮，读了开场（模式、写作守则、待处理的提议）";
+    case "end_turn":
+      return "结束这一轮";
+    case "start_writing":
+      return "拿到写作要求，开始照交接单写";
+    case "submit_prose":
+      return "交回写好的正文，记成一条提议";
     // 没有参数（作者 10-06）：读的总是全书那一份分类清单。
     case "list_card_categories":
       return "读了设定卡的分类和模板";

@@ -19,6 +19,7 @@
 
 import { withoutMarker } from "../contextList";
 import { looksLikeId, namingIds, withoutIds } from "../idLike";
+import { MCP_ONLY_TOOL_NAMES } from "./toolNames";
 
 type Json = Record<string, unknown>;
 
@@ -717,6 +718,9 @@ function idAsName(id: string | null): string | null {
 function describeStep(name: string, result: string | null): string | null {
   if (result === null) return null;
   if (name.startsWith("propose_")) return null;
+  // 外面的 AI 工具经 MCP 才有的那几个（MCP 第一步 1b，`toolNames.ts` 的 `MCP_ONLY_TOOL_NAMES`）：回包是这一轮的开场、写作要求那种大段文字，不是给作者看的，
+  // 那一行的摘要句（`toolSummary`）已经说清做了什么。不进 `READERS`：那张表的名字要在网页那一路的工具合同上。
+  if (Object.hasOwn(MCP_ONLY_TOOL_NAMES, name)) return null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(result);

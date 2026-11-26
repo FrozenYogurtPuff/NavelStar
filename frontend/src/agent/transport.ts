@@ -14,6 +14,7 @@ import {
   type ChatFailure,
 } from "./errors";
 import { focusHeader, parseFocus, type AgentFocus } from "./focus";
+import { parseThreadSource, type ThreadSource } from "./externalThread";
 import type { NeedsAuthorMark } from "./needsAuthor";
 import type { RoundMention } from "../mentionLinks";
 import type { QuoteTarget } from "./quote";
@@ -751,6 +752,11 @@ export type ThreadSummary = {
    */
   title?: string | null;
   titleAt?: string | null;
+  /**
+   * 外部对话的来源（MCP 第一步 1b，`externalThread.ts`）：外面的 AI 工具开的这一条带客户端自报的名字，目录里标「来自 Claude Code」；网页里开的是 `null`。
+   * 老后端没有这一格：`undefined`，当网页里的对话。
+   */
+  source?: ThreadSource | null;
 };
 
 export type ThreadList =
@@ -789,6 +795,8 @@ export function parseThreadList(body: unknown): ThreadSummary[] {
       ...("lastMessage" in row ? { lastMessage: readString(row, "lastMessage") } : {}),
       // AI 起的标题（作者 11-18）：老后端没有这两格，`undefined`（照旧写第一句）。
       ...("title" in row ? { title: readString(row, "title"), titleAt: readString(row, "titleAt") } : {}),
+      // 外部对话的来源（MCP 第一步 1b）：老后端没有这一格，`undefined`（当网页里的对话）。
+      ...("source" in row ? { source: parseThreadSource(row.source) } : {}),
     });
   }
   return threads;

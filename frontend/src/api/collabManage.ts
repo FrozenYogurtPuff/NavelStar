@@ -116,3 +116,28 @@ export async function fetchUndoCheck(itemId: string): Promise<UndoCheck | null> 
   const answered = await request(`/change-items/${id(itemId)}/undo-check`, "GET");
   return answered.ok && isUndoCheck(answered.payload) ? answered.payload : null;
 }
+
+export type McpRefusedCall = Readonly<components["schemas"]["McpRefusedCall"]>;
+
+function isRefusedCall(value: unknown): value is McpRefusedCall {
+  return (
+    isObject(value) &&
+    typeof value.at === "string" &&
+    typeof value.toolName === "string" &&
+    typeof value.why === "string" &&
+    isObject(value.arguments) &&
+    (value.clientName === undefined || value.clientName === null || typeof value.clientName === "string")
+  );
+}
+
+/**
+ * 外面的 AI 工具没先开一轮就调别的工具、或者带了认不得的轮次的那本账（`GET /agent/mcp-refused`，MCP 第一步 1b）：没有对话可挂，「协作对话管理」里单列
+ * 给作者看它试过什么、被退回的那一句。新的在前，最多 50 条；书里还没有协作库是空的。
+ */
+export async function fetchRefusedCalls(): Promise<Fetched<McpRefusedCall[]>> {
+  return shaped(
+    await request("/agent/mcp-refused", "GET"),
+    (value): value is McpRefusedCall[] => Array.isArray(value) && value.every(isRefusedCall),
+    "外部 AI 工具被退回的调用",
+  );
+}

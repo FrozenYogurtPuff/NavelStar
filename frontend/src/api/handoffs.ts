@@ -209,6 +209,33 @@ export async function restoreHandoff(threadId: string, handoffId: string, baseFe
     : { kind: "restored", handoff: restored };
 }
 
+export type HandoffApprove =
+  | { readonly kind: "approved"; readonly handoff: Handoff }
+  /** 没批准：不是待批准了 / 版本对不上（`handoff_conflict`，带现在那一份）、只读锁定 / 写在哪对不上 / 锁着（`handoff_refused`）……那一句原样。 */
+  | { readonly kind: "refused"; readonly message: string; readonly current: Handoff | null };
+
+/**
+ * 网页上批准**外部对话**里的交接单（MCP 第一步 1b；后台 `POST …/handoffs/{id}/approve`，1a-2 加的）：外面的 AI 工具经 MCP 开的对话，网页这边不能发一轮
+ * （只读，作者 11-26 定第 9 条），所以批准不像网页里的对话那样另发一轮（`forwardedProps.approveHandoff`），走这一条。批准了交接单改成在写、后台占着，等外面的
+ * 工具来拿写作要求（不再弹框）；30 分钟没来拿回到待批准。不是外部对话、没有这一张 404；冲突 409 带现在那一份。
+ */
+export async function approveExternalHandoff(threadId: string, handoffId: string, version: number, baseFetch: typeof fetch = fetch): Promise<HandoffApprove> {
+  let response: Response;
+  try {
+    response = await baseFetch(`${threadBase(threadId)}/handoffs/${encodeURIComponent(handoffId)}/approve`, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ version }),
+    });
+  } catch {
+    return { kind: "refused", message: "连不上后端，没批准。", current: null };
+  }
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) return { kind: "refused", message: sentenceOf(body, "没批准。"), current: currentOf(body) };
+  const approved = parseHandoff(body);
+  return approved === null ? { kind: "refused", message: "批准了，可读回来的那一份认不出。", current: null } : { kind: "approved", handoff: approved };
+}
+
 export type HandoffRecord =
   | { readonly kind: "recorded"; readonly handoff: Handoff }
   /** 没加进提议列表：位置还不对、只读锁定、它已经不是待批准的了……那一句原样；`current` 是现在那一份（认不出、连不上是 `null`）。 */
