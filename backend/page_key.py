@@ -88,6 +88,17 @@ class PageKeyGate:
             stored = stored or stored_page_key
         self.key_of = key_of
         self.stored = stored
+        self.known: str | None = None
+        """上一次从设置里读到 / 生成的那一把：页面每一次 GET 都带着 cookie，对得上就不再读设置文件（不然每个请求一次线程 + 一次读文件）。对不上再重读
+        一次，以读到的为准。设置里那一把被手改掉的话，这个进程里旧的那一把照认、重启才不认（页面钥匙没有「换一把」的功能，同 MCP 连接钥匙那样换要另做）。"""
+
+    async def _matches(self, given: str) -> bool:
+        import asyncio
+
+        if self.known is not None and _same(given, self.known):
+            return True
+        self.known = await asyncio.to_thread(self.stored)
+        return _same(given, self.known)
 
     async def __call__(self, scope: dict[str, Any], receive: Callable[[], Awaitable[Any]], send: Callable[[Any], Awaitable[None]]) -> None:
         if scope.get("type") != "http":
@@ -107,8 +118,8 @@ class PageKeyGate:
         dev_ok = _same(headers.get(HEADER, b"").decode("latin-1"), dev)
         given = _cookie(headers)
         cookie_ok = False
-        if given is not None and not (must and dev_ok):  # 开发钥匙已经过了的写接口不用再读设置
-            cookie_ok = _same(given, await asyncio.to_thread(self.stored))
+        if given is not None and not (must and dev_ok):  # 开发钥匙已经过了的写接口不用再核 cookie
+            cookie_ok = await self._matches(given)
         if must and not (cookie_ok or dev_ok):
             from starlette.responses import JSONResponse
 
@@ -118,6 +129,7 @@ class PageKeyGate:
             await self.app(scope, receive, send)
             return
         key = await asyncio.to_thread(self.key_of)  # 浏览器打开页面、手上没有对的：这一下才生成（头一次）、存进设置
+        self.known = key
         set_cookie = f"{COOKIE}={key}; Path=/; HttpOnly; SameSite=Strict".encode("latin-1")
 
         async def with_cookie(message: Any) -> None:

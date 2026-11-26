@@ -636,6 +636,32 @@ def test_checking_the_key_never_writes_the_settings_file(app: Any) -> None:
     assert path.exists()
 
 
+def test_the_right_cookie_is_checked_without_rereading_the_settings_file(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """页面每一次 GET 都带着 cookie：对得上就不再读设置文件（不然每个请求一次线程 + 一次读文件）；对不上才重读一次。"""
+    from backend import settings
+
+    real = settings.stored_page_key
+    reads: list[int] = []
+
+    def counting() -> str | None:
+        reads.append(1)
+        return real()
+
+    monkeypatch.setattr(settings, "stored_page_key", counting)
+    app = create_app(seeded)
+    page = _bare(app)
+    browser = {"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors"}
+    page.get("/work", headers=browser)  # 打开页面：发 cookie
+    for _ in range(5):
+        assert page.get("/work", headers=browser).status_code == 200
+    assert page.put(f"/chapters/{CHAPTER}/outline", json={"text": "页面写的"}).status_code == 200
+    assert reads == []
+    guessed = _bare(app)
+    guessed.cookies.set(page_key.COOKIE, "guessed")
+    assert guessed.put(f"/chapters/{CHAPTER}/outline", json={"text": "猜的"}).status_code == 403
+    assert reads == [1]  # 对不上：重读一次，照拒
+
+
 def test_a_wrong_cookie_is_refused(app: Any) -> None:
     client = _bare(app)
     client.cookies.set(page_key.COOKIE, "guessed")
