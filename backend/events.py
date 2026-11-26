@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import weakref
 from collections import deque
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
@@ -31,6 +32,71 @@ HEARTBEAT_SECONDS = 15.0
 """多久没事件发一行注释保活（顺便看连接还在不在）。测试里调小。"""
 RETRY_MS = 3000
 """告诉浏览器断了以后隔多久重连（SSE 的 `retry:`）。"""
+SHUTDOWN_POLL_SECONDS = 0.5
+"""流里多久看一次「服务这条流的 uvicorn 要退出了」（`server_exiting`）：要退出时开着的流最多再挂这么久。"""
+
+_EXITING: weakref.WeakSet[asyncio.AbstractEventLoop] = weakref.WeakSet()
+"""
+要退出的那几个 uvicorn 的事件循环（`_hook_server_exit` 记）：流跑在服务它的那个 uvicorn 的循环里，见到自己的循环在这里就自己收尾（MCP 第一步 1b 门槛
+@bd9430e 红 5 条查出来的，fe 代做后端，CONTROL 11-27 定）。
+
+为什么要这一样：uvicorn 要退出时，先不收新连接，再**等开着的每一个回包都写完**才退出（`Server.shutdown` 的 `_wait_tasks_to_complete`，缺省不限时）。
+推送流不会自己完——页面开着它就一直开着——所以没有这一样的话：8000 `--reload` 改代码那一下，重载器给旧进程发 SIGTERM、等它退出，旧进程等这条流，
+重载卡死；便携版关程序（`launcher.Service.stop`）等满 15 秒；e2e 的 `stopBackend()` 5 秒后只能 SIGKILL。1a-2 加了 `/events` 以后一直没有页面真的
+去连，1b 让每个页面都连上才暴露。流收尾以后浏览器照 `retry:` 自己重连，新的进程起来了照 `Last-Event-ID` 补发 / `reset`，一条都不丢。
+
+按循环记、不用一个全进程的开关：一个进程里可以有好几个 uvicorn（pytest 里线程起的那几个），一个停了不能把别的那几个的流也收掉。
+
+不在 lifespan 的 shutdown 里记：uvicorn 是等连接都收完**之后**才跑 lifespan shutdown，那时候已经晚了。也不改各处 `uvicorn.run(...)` 的参数
+（`timeout_graceful_shutdown`）：那会连正在答的一轮一起掐断，而且起 uvicorn 的地方有十几处（开发版、便携版启动器、e2e 夹具）。
+"""
+
+
+def _hook_server_exit() -> bool:
+    """
+    接上「uvicorn 要退出了」的那一下：包一层 `uvicorn.server.Server.on_tick`，它交回 True（该退出了）时把当前的事件循环记进 `_EXITING`，再照原样交回。
+
+    为什么挂在 `on_tick`：uvicorn 的主循环（`Server.main_loop`）每 0.1 秒 `await self.on_tick(counter)` 一次，**每一次都现查这个属性**，所以几时包上
+    都算数；退出的三条路——收到 SIGTERM / SIGINT（`handle_exit` 立 `should_exit`）、便携版启动器直接立 `should_exit`、`limit_max_requests` 到数——
+    最后都是它交回 True。~~包 `handle_exit`~~（sse-starlette 的办法）不够：uvicorn 装信号处理那一下绑的是当时的 `self.handle_exit`，命令行
+    `--reload` 那条路是装完信号才导入 app（`Server.serve` 先进 `capture_signals` 再 `config.load()`），包上去已经晚了——8000 正好是这条路；便携版
+    启动器又根本不经过它。
+
+    导入这个模块时挂一次，整个进程只挂一层（包过的认得出来，热更新、重复导入不叠）。交回挂没挂上：没装 uvicorn、或者哪天 uvicorn 改了名字没有这个
+    方法，就是没挂上——`test_mcp_1b` 那几条会红，不会悄悄失效。
+    """
+    try:
+        from uvicorn.server import Server
+    except ImportError:  # pragma: no cover - 后端一直带着 uvicorn
+        return False
+    original = getattr(Server, "on_tick", None)
+    if original is None:  # pragma: no cover - uvicorn 改了名字：测试会红
+        return False
+    if getattr(original, "_navelstar_events_hook", False):
+        return True
+
+    async def on_tick(self: Any, counter: int) -> bool:
+        should_exit: bool = await original(self, counter)
+        if should_exit:
+            _EXITING.add(asyncio.get_running_loop())
+        return should_exit
+
+    on_tick._navelstar_events_hook = True  # type: ignore[attr-defined]
+    Server.on_tick = on_tick  # type: ignore[method-assign]
+    return True
+
+
+HOOKED = _hook_server_exit()
+"""挂上了没有（`test_mcp_1b` 问它）。"""
+
+
+def server_exiting() -> bool:
+    """服务当前这条流的 uvicorn 要退出了没有（`_EXITING`）。不在事件循环里、或者不是 uvicorn 起的（`TestClient`）：没有。"""
+    try:
+        return asyncio.get_running_loop() in _EXITING
+    except RuntimeError:
+        return False
+
 
 KINDS = frozenset({"book", "items", "rounds", "handoffs", "refused", "package"})
 
@@ -123,14 +189,24 @@ async def stream(broadcaster: Broadcaster, last_id: int | None, ready: dict[str,
             yield f"event: reset\ndata: {json.dumps({'lastId': broadcaster.last_id})}\n\n"
         for event in replay:
             yield frame(event)
+        idle = 0.0
         while True:
+            # 服务这条流的 uvicorn 要退出了：这条流自己收尾（`server_exiting`），不让 uvicorn 等它。每隔一小会儿看一次，所以等事件不再一口气等满一个心跳。
+            if server_exiting():
+                return
+            step = min(SHUTDOWN_POLL_SECONDS, HEARTBEAT_SECONDS)
             try:
-                event = await asyncio.wait_for(queue.get(), timeout=HEARTBEAT_SECONDS)
+                event = await asyncio.wait_for(queue.get(), timeout=step)
             except TimeoutError:
+                idle += step
+                if idle + 1e-9 < HEARTBEAT_SECONDS:
+                    continue
+                idle = 0.0
                 if await disconnected():
                     return
                 yield ": ping\n\n"
                 continue
+            idle = 0.0
             yield frame(event)
     finally:
         broadcaster.unsubscribe(queue)
