@@ -325,12 +325,14 @@ test("设置：列表栏两组（本书 · 写作守则；通用 · 模型 / 技
   await expect(page.locator('[data-settings-group="book"] [data-settings-name]')).toHaveText(["写作守则"]);
   // 「开发者」（单子 order-debug-mode 第 1 节，11-16）排在通用那一组最后；「外观」（主题，单子 order-themes 第 4 节，11-17）排在最前。
   // 「正文排版」（单子 order-1119-layout-text B 第 1 条，11-19）紧跟「外观」。
-  await expect(page.locator('[data-settings-group="general"] [data-settings-name]')).toHaveText(["外观", "正文排版", "模型", "技能", "智能体人设", "作品文件夹", "开发者"]);
+  // 「在 AI 工具里连接」紧跟「模型」（MCP 第一步 1b）。
+  await expect(page.locator('[data-settings-group="general"] [data-settings-name]')).toHaveText(["外观", "正文排版", "模型", "在 AI 工具里连接", "技能", "智能体人设", "作品文件夹", "开发者"]);
   for (const [id, title] of [
     ["rules", "写作守则"],
     ["appearance", "外观"],
     ["typography", "正文排版"],
     ["model", "模型"],
+    ["connect", "在 AI 工具里连接"],
     ["skills", "技能"],
     ["persona", "智能体人设"],
     ["works", "作品文件夹"],
