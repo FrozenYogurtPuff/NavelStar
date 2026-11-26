@@ -211,7 +211,7 @@ describe("左侧分类", () => {
    * 顺序是被人依赖的：`SettingsModal` 的 `initialCategory` 缺省是 `"model"`，停用
    * 态那句「前往设置」也落在它上面。
    */
-  it("七项：「外观」在前，然后「模型」「作品文件夹」「写作守则」「技能」「智能体人设」，「开发者」最后", () => {
+  it("九项：「外观」「正文排版」在前，然后「模型」「在 AI 工具里连接」「作品文件夹」「写作守则」「技能」「智能体人设」，「开发者」最后", () => {
     // ~~两项~~ ⑤-3b 加了「协作」（接着哪条对话）；~~三项~~ C1 加了「写作守则」；~~四项~~
     // 10-02 加了「技能」（`docs/skills-design.md` §4）；~~五项~~ 单 32（作者 11-10）拿掉了「协作」——里面只有「超时时间」「跨章直接开新对话」两项，
     // 「跨章 + 超时另开」整条删了。
@@ -221,10 +221,12 @@ describe("左侧分类", () => {
     // ~~六项~~ 11-17 加了「外观」（主题，单子 order-themes 第 4 节：「通用 · 所有书都用这一份」那一组的第一类）。「模型」承重的那两处（设置框
     // `initialCategory` 缺省、停用态「前往设置」）都是按 id 点名落到「模型」，不靠它排第一：框打开照旧停在「模型」上（`SettingsModal.test.tsx`）。
     // ~~七项~~ 11-19 加了「正文排版」（单子 order-1119-layout-text B 第 1 条：正文工具栏「字」那一套在设置里也有一份），紧跟「外观」。
+    // ~~八项~~ 11-26 加了「在 AI 工具里连接」（MCP 第一步 1b），紧跟「模型」。
     expect(SETTINGS_CATEGORIES.map((category) => category.id)).toEqual([
       "appearance",
       "typography",
       "model",
+      "connect",
       "works",
       "rules",
       "skills",
@@ -233,7 +235,8 @@ describe("左侧分类", () => {
     ]);
     expect(SETTINGS_CATEGORIES.map((category) => category.label)).not.toContain("协作");
     // ~~`SETTINGS_CATEGORIES[2]`~~：前面多了「正文排版」，作品文件夹挪到第 4 个。
-    expect(SETTINGS_CATEGORIES[3].label).toBe(WORKS_CATEGORY_LABEL);
+    // 又多了「在 AI 工具里连接」（MCP 第一步 1b），作品文件夹挪到第 5 个。
+    expect(SETTINGS_CATEGORIES[4].label).toBe(WORKS_CATEGORY_LABEL);
   });
 
   it("**没有**灰掉的占位分类", () => {
@@ -242,12 +245,12 @@ describe("左侧分类", () => {
     //
     // `bookBound` 不是那种字段，所以这里把它摘掉再比：它说的是「这一类在主页上整个不画」
     // （画出来的每一类照样点得开），不是「画出来但点不动」。真要冒出一个 `disabled`，它留
-    // 在键里，这一条照样红。
+    // 在键里，这一条照样红。`mark` 也不是（MCP 第一步 1b）：列表栏收起时竖条上那一个字。
     for (const category of SETTINGS_CATEGORIES) {
       expect(
         Object.keys(category)
           .sort()
-          .filter((key) => key !== "bookBound"),
+          .filter((key) => key !== "bookBound" && key !== "mark"),
       ).toEqual(["id", "label"]);
       expect(category.label).not.toBe("");
     }
@@ -265,10 +268,12 @@ describe("左侧分类", () => {
     // 「AI 人设」也留着：人设存在用户设置里，跟着人走。「开发者」也留着（跟着这台电脑，单子 order-debug-mode 第 1 节「书架上的设置弹窗里也有」）。
     // 「外观」也留着（跟着这台电脑，单子 order-themes 第 4 节「书架页那个设置弹窗里也有」）。
     // 「正文排版」也留着（跟着这台电脑，同「外观」）。
+    // 「在 AI 工具里连接」也留着（连接钥匙、地址跟着这台电脑，MCP 第一步 1b）。
     expect(categoriesFor("home").map((category) => category.id)).toEqual([
       "appearance",
       "typography",
       "model",
+      "connect",
       "works",
       "skills",
       "persona",

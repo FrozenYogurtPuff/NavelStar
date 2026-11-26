@@ -301,10 +301,27 @@ async function runPython(args: readonly string[], env: NodeJS.ProcessEnv): Promi
   return stdout;
 }
 
+/**
+ * 停一个子进程（整个进程组），**等它真的退出了**才回。先 SIGTERM，5 秒没走再 SIGKILL，SIGKILL 以后照样等 `exit` 到了才回——`exitCode` /
+ * `signalCode` 是 `exit` 那一下才填上的。~~SIGKILL 发出去就回~~：紧跟着的 `startBackend()` 一看两格都还是 null，扔「后端还活着」（MCP1B 门槛
+ * @bd9430e 红 5 条的第二层；第一层是开着的推送流挡住了 uvicorn 退出，`backend/events.py` 修了，CONTROL 11-27）。再等 5 秒还没走就报错，
+ * 不让下一步拿着一个半死的进程往下走。
+ */
 async function stop(child: Child): Promise<void> {
   const { process: proc } = child;
   if (proc.exitCode !== null || proc.signalCode !== null) return;
-  const ended = new Promise<void>((resolve) => proc.once("exit", () => resolve()));
+  const ended = new Promise<true>((resolve) => proc.once("exit", () => resolve(true)));
+  const within = async (ms: number): Promise<boolean> => {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), ms);
+    });
+    try {
+      return await Promise.race([ended, late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   // `detached` 起的，杀的是整个进程组：`vite` 会自己再拉起 esbuild 之类的孩子，
   // 只杀父进程会留下一串还占着端口的孤儿。
   try {
@@ -312,14 +329,13 @@ async function stop(child: Child): Promise<void> {
   } catch {
     proc.kill("SIGTERM");
   }
-  const forced = new Promise<void>((resolve) => setTimeout(resolve, 5_000)).then(() => {
-    try {
-      if (proc.pid !== undefined) process.kill(-proc.pid, "SIGKILL");
-    } catch {
-      /* 已经走了 */
-    }
-  });
-  await Promise.race([ended, forced]);
+  if (await within(5_000)) return;
+  try {
+    if (proc.pid !== undefined) process.kill(-proc.pid, "SIGKILL");
+  } catch {
+    /* 进程组已经没了：`exit` 马上就到，下面照样等它 */
+  }
+  if (!(await within(5_000))) throw new Error(`进程（pid ${proc.pid}）SIGKILL 以后 5 秒还没退出`);
 }
 
 export async function startWorld(): Promise<World> {

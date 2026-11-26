@@ -2103,6 +2103,9 @@ function ToolStep({
       : stepDescription(tool.name, tool.result, lookups.lookupPendingName);
   const handoffFailed = handoff && handoffFailure(tool.result) !== null;
   const line = summary ?? toolDisplayName(tool.name);
+  // 外部对话里被后台退回的那一次（MCP 第一步 1b，设计 4.3「被后台退回的调用照样一行，写退回的那句话」）：那一行照样写它想做什么，后面标「没成」，
+  // 底下写后台退回的那一句（代替这一次的回包说明）。
+  const refused = tool.refused ?? null;
   /*
     记入了提议的那一步点一下，跳回「回复」里那张卡（作者 2026-09-18：「提议改的部分点击可以联动回复，跳转回到回复中的提议 card」）。
     反方向（「参考了」→「过程」里那一步）早就有。
@@ -2115,6 +2118,7 @@ function ToolStep({
         <span
           title={tool.name}
           data-step-handoff={handoff ? (handoffFailed ? "failed" : "written") : undefined}
+          data-step-refused={refused === null ? undefined : ""}
           className={`block break-words text-(color:--c-75695f) ${
             reveal === undefined ? "" : "underline-offset-2 transition group-hover:text-(color:--c-8b5716) group-hover:underline"
           }`}
@@ -2122,13 +2126,20 @@ function ToolStep({
           {line}
           {tool.missed && <span className="text-(color:--c-b3a89c)"> · 没找到</span>}
           {handoffFailed && <span className="text-(color:--c-9a5a00)"> · 没写成</span>}
+          {refused !== null && <span className="text-(color:--c-9a5a00)"> · 没成</span>}
           {tool.proposedItemId !== null && <span className="text-(color:--c-978c82)"> · 记入清单</span>}
         </span>
       </StepHead>
-      {description !== null && (
-        <FoldText measureKey={description} className="whitespace-pre-wrap text-(color:--c-978c82)" marked>
-          {description}
+      {refused !== null ? (
+        <FoldText measureKey={refused} className="whitespace-pre-wrap text-(color:--c-978c82)" marked>
+          {`后台退回：${refused}`}
         </FoldText>
+      ) : (
+        description !== null && (
+          <FoldText measureKey={description} className="whitespace-pre-wrap text-(color:--c-978c82)" marked>
+            {description}
+          </FoldText>
+        )
       )}
     </>
   );

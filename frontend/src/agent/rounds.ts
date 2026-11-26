@@ -26,6 +26,7 @@ import { parseAutoSteps, parseRoundAuto, type AutoStepRecord, type RoundAuto } f
 import { AUTO_RETRY_EVENT, parseAutoRetry, type AutoRetry } from "./autoRetry";
 import { PERSONA_EVENT, parseStoredPersona, scanPersona, type RoundPersona } from "./persona";
 import { parseFocus, sameFocus, type AgentFocus } from "./focus";
+import { parseThreadSource, type ThreadSource } from "./externalThread";
 import { parseForcedSkills, type ForcedSkill } from "./forcedSkills";
 import { parseRoundMentions, type RoundMention } from "../mentionLinks";
 import { parseRoundQuote, type RoundQuote } from "./quote";
@@ -129,6 +130,12 @@ export type ToolTrace = {
    * 按它去活的那一份交接单上取，同 `proposedItemId`：快照里的版本、状态会过期）。别的工具、回包没有这一格都是 `null`；不传等于 `null`。三条造段的路都取。
    */
   readonly handoffId?: string | null;
+  /**
+   * 外部对话里**被后台退回**的那一次调用（MCP 第一步 1b，设计 4.3「被后台退回的调用照样一行，写退回的那句话——『看得见它有没有乱来』就靠这一栏」）：
+   * 回包 `{error, message}` 里的 `message`。网页里自己的对话照旧不画这种（`hiddenFromAuthor`：模型漏填一格那种失败作者不用看），只有外部对话留下来，
+   * 卡上写「没成：……」。别的调用都是 `null`；不传等于 `null`。
+   */
+  readonly refused?: string | null;
 };
 
 /**
@@ -733,6 +740,11 @@ export type StoredThread =
       readonly modeChanges: readonly ModeChange[];
       readonly title?: string | null;
       readonly titleAt?: string | null;
+      /**
+       * 外部对话的来源（MCP 第一步 1b，`externalThread.ts`）：外面的 AI 工具开的这一条带客户端自报的名字，网页上只读；网页里开的是 `null`。
+       * 老后端没有这一格：`undefined`，当网页里的对话。（叫 `external` 不叫 `source`：每一轮上那个 `source` 说的是「活的 / 存下来的」。）
+       */
+      readonly external?: ThreadSource | null;
     }
   | { readonly kind: "absent" }
   | { readonly kind: "unreadable"; readonly message: string }
@@ -778,7 +790,14 @@ type StoredSegment = {
  * React key、不当 `id`**——段的位置本身就是唯一的，用它做 key 少一个「后端哪天不给 callId 了」的失效点；没给就是 `null`，那一块方向
  * 只是引用不了。
  */
-function storedSegment(value: unknown, index: number): RoundSegment | null {
+/** 外部对话里被后台退回的那一次：回包是 `{error, message}`，交回 `message`；不是这种形状交回 `null`。 */
+function refusalOf(result: unknown): string | null {
+  if (typeof result !== "object" || result === null || Array.isArray(result)) return null;
+  const { error, message } = result as { error?: unknown; message?: unknown };
+  return typeof error === "string" && typeof message === "string" && message.trim() !== "" ? message.trim() : null;
+}
+
+function storedSegment(value: unknown, index: number, external = false): RoundSegment | null {
   if (typeof value !== "object" || value === null) return null;
   const segment = value as StoredSegment;
   if (segment.kind === "thinking") {
@@ -789,11 +808,14 @@ function storedSegment(value: unknown, index: number): RoundSegment | null {
   }
   if (segment.kind === "tool") {
     if (typeof segment.name !== "string") return null;
-    if (hiddenFromAuthor(segment.name, segment.result)) return null;
+    // 外部对话里被后台退回的那一次照样一行（MCP 第一步 1b）；网页里的对话照旧不画。
+    const refused = external ? refusalOf(segment.result) : null;
+    if (refused === null && hiddenFromAuthor(segment.name, segment.result)) return null;
     return {
       kind: "tool",
       tool: {
         id: `stored-segment-${index}`,
+        refused,
         callId: typeof segment.callId === "string" && segment.callId !== "" ? segment.callId : null,
         name: segment.name,
         args: renderToolValue(segment.args) ?? "",
@@ -853,6 +875,8 @@ export function parseStoredThread(payload: unknown): StoredThread {
   if (typeof payload !== "object" || payload === null) return { kind: "unsupported" };
   const rounds = (payload as { rounds?: unknown }).rounds;
   if (!Array.isArray(rounds)) return { kind: "unsupported" };
+  // 外部对话（MCP 第一步 1b）：被后台退回的那几次调用要留下来画。
+  const external = "source" in payload ? parseThreadSource((payload as { source?: unknown }).source) : undefined;
   return {
     kind: "ok",
     rounds: rounds.map((entry, index): Round => {
@@ -886,7 +910,7 @@ export function parseStoredThread(payload: unknown): StoredThread {
       // 回落，等于让后端的一句「没有」变成前端自己拼的另一句话。
       const segments = Array.isArray(record.segments)
         ? record.segments
-            .map((segment, segmentIndex) => storedSegment(segment, segmentIndex))
+            .map((segment, segmentIndex) => storedSegment(segment, segmentIndex, external != null))
             .filter((segment): segment is RoundSegment => segment !== null)
         : fallbackSegments(toolCalls, assistantText);
       return {
@@ -932,6 +956,7 @@ export function parseStoredThread(payload: unknown): StoredThread {
     }),
     modeChanges: parseModeChanges((payload as { modeChanges?: unknown }).modeChanges),
     ...storedTitle(payload),
+    ...(external === undefined ? {} : { external }),
   };
 }
 

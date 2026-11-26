@@ -518,7 +518,7 @@ export interface paths {
         };
         /**
          * Get Mcp Connection
-         * @description 连接钥匙（没有就现生成一把）和入口路径 `/mcp`。
+         * @description 连接钥匙（没有就现生成一把）、入口路径 `/mcp`、整条地址、设置所在的文件夹。
          */
         get: operations["get_mcp_connection_settings_mcp_get"];
         put?: never;
@@ -930,6 +930,23 @@ export interface paths {
         };
         /** List Agent Threads */
         get: operations["list_agent_threads_agent_threads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/mcp-refused": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Mcp Refused */
+        get: operations["list_mcp_refused_agent_mcp_refused_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3958,6 +3975,7 @@ export interface components {
             title?: string | null;
             /** Titleat */
             titleAt?: string | null;
+            source?: components["schemas"]["ThreadSourceView"] | null;
         };
         /** AgentThreadSummary */
         AgentThreadSummary: {
@@ -3981,6 +3999,7 @@ export interface components {
             title?: string | null;
             /** Titleat */
             titleAt?: string | null;
+            source?: components["schemas"]["ThreadSourceView"] | null;
         };
         /** AgentToolCall */
         AgentToolCall: {
@@ -7326,13 +7345,41 @@ export interface components {
         /**
          * McpConnectionResponse
          * @description `GET /settings/mcp`、`POST /settings/mcp/key`（外面的 AI 工具经 MCP 连进来，设计 docs/ai-decide/design-mcp.md 第一节；作者 11-26 定要钥匙）：
-         *     连接钥匙和入口路径。地址的主机和端口照浏览器开着的那一个拼（开发版直连 8000，便携版同一个端口）。
+         *     连接钥匙和入口路径。
+         *
+         *     ~~地址的主机和端口照浏览器开着的那一个拼~~：开发版页面开在 5174（vite），MCP 要直连后台 8000，页面拼不出来。`url` 是后台照这一次请求进来的那个监听地址
+         *     （`scope["server"]`，经 vite 反代进来的也是后台自己那个端口）拼好的整条地址；`dataDir` 是设置（连服务商 API Key）所在的那个文件夹——开发版是仓库的
+         *     `data/`，便携版是运行文件夹的 `data/`；设置页照它生成各家 AI 工具「不许读写」的权限配置（设计原则 P2）。书的位置另看作品文件夹（`GET /settings/works-root`
+         *     的 `effective`）。两格都是 MCP 第一步 1b 加的（fe 代做后端，CONTROL 11-26 定），真可选。
          */
         McpConnectionResponse: {
             /** Key */
             key: string;
             /** Path */
             path: string;
+            /** Url */
+            url?: string | null;
+            /** Datadir */
+            dataDir?: string | null;
+        };
+        /**
+         * McpRefusedCall
+         * @description `GET /agent/mcp-refused` 的一条（MCP 第一步 1b，fe 代做后端，CONTROL 11-26 定）：外面的 AI 工具没先开一轮就调别的工具、或者带了认不得的轮次，
+         *     没有对话可挂，记进 `mcp_refused` 那本账（`mcp_record.record_refused`）。「协作对话管理」里给作者看它试过什么、被退回的那一句。
+         */
+        McpRefusedCall: {
+            /** At */
+            at: string;
+            /** Toolname */
+            toolName: string;
+            /** Arguments */
+            arguments: {
+                [key: string]: unknown;
+            };
+            /** Why */
+            why: string;
+            /** Clientname */
+            clientName?: string | null;
         };
         /** ModelOption */
         ModelOption: {
@@ -8919,6 +8966,17 @@ export interface components {
             tightWindow: components["schemas"]["TightWindow"] | null;
             /** @description 压缩的状态：在不在压、正在用的那一份摘要、最近一次试的结果。 */
             compaction: components["schemas"]["CompactionState"];
+        };
+        /**
+         * ThreadSourceView
+         * @description 外部对话从哪个 AI 工具来（`thread_source`，MCP 那一路开的对话；设计 docs/ai-decide/design-mcp.md 4.3，MCP 第一步 1b）：客户端自报的名字和版本，
+         *     只拿来显示（「来自 Claude Code」），规范也说不许拿它做安全判断。没报是 null。有这一格的就是外部对话：网页上只能看，不能接着聊（作者 11-26 定第 9 条）。
+         */
+        ThreadSourceView: {
+            /** Clientname */
+            clientName?: string | null;
+            /** Clientversion */
+            clientVersion?: string | null;
         };
         /**
          * ThreadStatusRefusal
@@ -11463,6 +11521,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentThreadSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_mcp_refused_agent_mcp_refused_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpRefusedCall"][];
                 };
             };
             /** @description Validation Error */

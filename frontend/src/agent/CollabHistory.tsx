@@ -27,6 +27,8 @@ import type { LookupChapterName } from "./toolSummary";
 import { deleteThread, loadThreadList, type ThreadList, type ThreadSummary } from "./transport";
 import { noteThreadTitles, useThreadTitle } from "./threadTitles";
 import { TitleText } from "./TitleText";
+import { sourceLabel } from "./externalThread";
+import { useExternalRoundLive } from "./externalLive";
 import { countItems, deleteThreadMessage, deleteThreadMessageUncounted } from "./collabDelete";
 import { DELETE_X_CLASS } from "./CollabRound";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
@@ -970,6 +972,12 @@ function IndexRow({
   */
   const latest = entry.lastMessage !== undefined && entry.lastMessage !== null && entry.lastMessage !== head ? entry.lastMessage : null;
   const rounds = `${entry.roundCount} 轮`;
+  /*
+    外部对话（MCP 第一步 1b，设计 4.3 那张草图「[来自 Claude Code] 把第3章收一收…  14:03 · 进行中」）：第一行最前面一枚来源小签；后台推过来这条对话有一轮
+    开着（`externalLive.ts`），时间那一格换成「进行中」。没处理的提议数照旧是右边那颗红点（`AwaitingBadge`），外面提了新的、推过来目录重读，那颗数跟着变。
+  */
+  const source = entry.source ?? null;
+  const live = useExternalRoundLive(source === null ? null : entry.threadId) === true;
   return (
     <div className="group relative" data-thread-row={entry.threadId}>
     <button
@@ -981,6 +989,14 @@ function IndexRow({
       className="block w-full rounded-lg border border-(color:--c-e6ddd2) bg-white py-2 pl-3 pr-8 text-left transition hover:border-(color:--c-d1c2ae) disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-(color:--c-e6ddd2)"
     >
       <span className="flex items-center gap-2">
+        {source !== null && (
+          <span
+            data-thread-source=""
+            className="shrink-0 rounded border border-(color:--c-e6ddd2) bg-(color:--c-faf6ef) px-1.5 text-[11px] leading-4 text-(color:--c-8b6a3c)"
+          >
+            {sourceLabel(source)}
+          </span>
+        )}
         <TitleText
           data-thread-first=""
           text={head ?? NO_FIRST_MESSAGE}
@@ -992,6 +1008,11 @@ function IndexRow({
           <span data-thread-answering="" className="inline-flex shrink-0 items-center gap-1 text-[11px] text-(color:--c-8b6a3c)">
             <Spinner />
             正在回答
+          </span>
+        ) : live ? (
+          <span data-thread-external-live="" className="inline-flex shrink-0 items-center gap-1 text-[11px] text-(color:--c-8b6a3c)">
+            <Spinner />
+            进行中
           </span>
         ) : (
           when !== null && <span className="shrink-0 text-[11px] text-(color:--c-a0958a)">{when}</span>

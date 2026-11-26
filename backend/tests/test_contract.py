@@ -216,7 +216,8 @@ def test_write_responses_describe_contract_shapes(
     expected = {
         ("post", "/agent/chat"): ("Response", set()),
         # 交接单（作者 10-26 再改，单子 order-be-writer-model）：整条对话顶层也带一份。
-        ("get", "/agent/threads/{thread_id}"): ("AgentThread", {"threadId", "focus", "rounds", "handoffs", "title", "titleAt"}),
+        # 外部对话的来源（MCP 第一步 1b，fe 代做后端，CONTROL 11-26 定）：`source`。
+        ("get", "/agent/threads/{thread_id}"): ("AgentThread", {"threadId", "focus", "rounds", "handoffs", "title", "titleAt", "source"}),
         # 这条对话现在多长（单 33 第一步 ②，合同 contracts/long-chat-1.json）。
         ("get", "/agent/threads/{thread_id}/length"): ("ThreadLength", {
             "tokens", "source", "estimatedTokens", "calibration", "roundTokens", "limit", "limitSource", "lines", "compaction"}),
@@ -249,7 +250,9 @@ def test_write_responses_describe_contract_shapes(
             "unrecordedProse",
         }),
         ("get", "/agent/threads"): ("AgentThreadSummary", {"threadId", "focus", "createdAt", "updatedAt", "roundCount", "firstMessage", "lastMessage",
-                                                         "title", "titleAt"}),
+                                                         "title", "titleAt", "source"}),
+        # 外面的 AI 工具没先开一轮就调的那本账（MCP 第一步 1b，fe 代做后端，CONTROL 11-26 定）。
+        ("get", "/agent/mcp-refused"): ("McpRefusedCall", {"at", "toolName", "arguments", "why", "clientName"}),
         # 删整条对话 / 删一轮（作者 10-07）：删了几轮、几条提议。
         ("delete", "/agent/threads/{thread_id}"): ("CollabDeleteResponse", {"deletedRounds", "deletedItems"}),
         ("delete", "/agent/threads/{thread_id}/rounds/{round_id}"): ("CollabDeleteResponse", {"deletedRounds", "deletedItems"}),
@@ -544,8 +547,9 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/data-migration/import/{token}"): ("DataImported", {"books", "backup", "generation"}),
         ("delete", "/data-migration/import/{token}"): ("DataImportCancelled", {"cancelled"}),
         # 外面的 AI 工具经 MCP 连进来用的钥匙（设计 docs/ai-decide/design-mcp.md 第一节，作者 11-26 定要钥匙）。`/mcp` 本身是一条 Starlette 路由，不在这张表里。
-        ("get", "/settings/mcp"): ("McpConnectionResponse", {"key", "path"}),
-        ("post", "/settings/mcp/key"): ("McpConnectionResponse", {"key", "path"}),
+        # 整条地址、设置所在的文件夹（MCP 第一步 1b，fe 代做后端，CONTROL 11-26 定）：`url`、`dataDir`。
+        ("get", "/settings/mcp"): ("McpConnectionResponse", {"key", "path", "url", "dataDir"}),
+        ("post", "/settings/mcp/key"): ("McpConnectionResponse", {"key", "path", "url", "dataDir"}),
         # MCP 第一步 1a-2：推送那一头比 revision 的小接口；作者在网页上批准外部对话里的交接单。
         ("get", "/work/revision"): ("WorkRevisionResponse", {"revision", "generation"}),
         ("post", "/agent/threads/{thread_id}/handoffs/{handoff_id}/approve"): ("AgentHandoff", {"id", "version", "status", "handoff"}),
@@ -597,7 +601,7 @@ def test_write_responses_describe_contract_shapes(
             assert response_schema == {}
             continue
         if method == "get" and path in {"/history", "/chapters/{chapter_id}/history", "/change-sets", "/change-sets/{set_id}/items", "/change-items", "/agent/threads",
-                                        "/agent/manage/threads",
+                                        "/agent/manage/threads", "/agent/mcp-refused",
                                         "/agent/threads/{thread_id}/handoffs"}:
             assert response_schema["type"] == "array"
             assert response_schema["items"]["$ref"] == f"#/components/schemas/{model_name}"

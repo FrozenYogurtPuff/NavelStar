@@ -177,6 +177,9 @@ import {
   TinyButton,
 } from "../ui";
 import { CollabThread, type PendingAsk } from "../agent/CollabThread";
+import { packageGeneration } from "../api/client";
+import { subscribeRemoteEvents } from "../remoteEvents";
+import { clearExternalLive, noteExternalRound } from "../agent/externalLive";
 import { SKILL_PICKERS, withForcedSkill, type ForcedSkill } from "../agent/forcedSkills";
 import { cardQuote } from "../agent/quote";
 import { SKILL_KINDS, type SkillKind } from "../settings/panel";
@@ -3619,6 +3622,55 @@ function CollabTab({
     if (was.threadId === threadId && was.elsewhere && !answeredElsewhere) setThreadEpoch((value) => value + 1);
   }, [threadId, answeredElsewhere]);
 
+  /*
+    后台推过来外部对话变了（MCP 第一步 1b，单子第 1 条；`remoteEvents.ts`，设计第四节）：外面的 AI 工具经 MCP 开了一轮、调了一次工具（被退回的也算）、收了尾、
+    记了 / 拒了 / 采纳了提议、交接单换了状态——协作栏这一侧当场跟着，不用刷新：
+    - 目录重读（`manageEpoch`，同「协作对话管理」改过之后那一下）：来源小签、「进行中」、没处理的提议那颗红点跟着变；
+    - 开着的正好是这一条：原地重读它存下来的那几轮和交接单（`CollabThread` 的 `remoteTick`；不用 `threadEpoch` 整个重挂，外面每调一次就跳一下）；
+    - 提议清单重读（`noteCollabActivity`，同作者在别的卡上做了决定）。
+    一阵子连着来的几条并成一下（外面连着调工具时一秒好几条），200 毫秒内只重读一次。断线重连上、后台说漏得太多、页面切回前台（`resync`）：三样都重读一遍。
+    书变了（`book`）不归这里：`session.tsx` 那一块接书。换过书的旧事件（代次对不上）不理；`package`（换了书）把「开着没有」那一份清空。
+  */
+  const [remoteTick, setRemoteTick] = useState(0);
+  const remoteSeen = useRef({ threadId, session });
+  remoteSeen.current = { threadId, session };
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let touchesOpen = false;
+    const flush = () => {
+      timer = null;
+      setManageEpoch((value) => value + 1);
+      if (touchesOpen) setRemoteTick((value) => value + 1);
+      touchesOpen = false;
+      remoteSeen.current.session.noteCollabActivity();
+    };
+    const schedule = (open: boolean) => {
+      touchesOpen ||= open;
+      timer ??= setTimeout(flush, 200);
+    };
+    const stop = subscribeRemoteEvents((signal) => {
+      if (signal.type === "ready") return;
+      if (signal.type === "resync") {
+        schedule(true);
+        return;
+      }
+      const { event } = signal;
+      const mine = packageGeneration();
+      if (mine !== null && event.generation !== mine) return;
+      if (event.kind === "package") {
+        clearExternalLive();
+        return;
+      }
+      if (event.kind === "book" || event.kind === "refused") return;
+      if (event.kind === "rounds" && event.threadId !== undefined) noteExternalRound(event.threadId, event.state);
+      schedule(event.threadId !== undefined && event.threadId === remoteSeen.current.threadId);
+    });
+    return () => {
+      stop();
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, []);
+
   /** 「＋ 新对话」：目录抬头上一颗、正在说的那一条抬头上一颗（D68），按了都回到这一条新的。 */
   const newThread = {
     blocked: newThreadBlocked,
@@ -3859,6 +3911,7 @@ function CollabTab({
       <CollabThread
         threadId={threadId}
         epoch={threadEpoch}
+        remoteTick={remoteTick}
         answeredElsewhere={answeredElsewhere}
         // 框里没发出去的字记在这本书名下（`chatDrafts.ts`，同 `draftBackup.ts` 认 `packageName`，EXP-BATCH3 单 14 · U4）。
         draftBook={session.bookWork.packageName}

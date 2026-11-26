@@ -506,16 +506,20 @@ def list_thread_summaries(package: str | Path) -> list[dict[str, Any]]:
     `lastMessage`（多标签页第二期要的，CONTROL 11-16）：最新一轮没单删的作者原话，截 200 字，一轮都没有是 None——同「协作对话管理」那一份（单 37，
     `_MANAGED_SELECT` 的 `last_message`）。只有一轮的也给（作者 11-18 第二行要写）。
 
-    `title` / `titleAt`（作者 11-18，单子 order-ai-thread-title）：AI 起的标题、最近一次换标题那一刻；还没起过（第一轮的还没回来、老对话）是 None。"""
+    `title` / `titleAt`（作者 11-18，单子 order-ai-thread-title）：AI 起的标题、最近一次换标题那一刻；还没起过（第一轮的还没回来、老对话）是 None。
+
+    `source`（MCP 第一步 1b，fe 代做后端，CONTROL 11-26 定）：外面的 AI 工具开的对话（`thread_source` 有这一行）带客户端自报的名字和版本，网页里开的是 None。"""
     with closed_after(_connect(package)) as conn:
         rows = conn.execute("""
             SELECT t.id, t.focus_json, t.created_at, t.updated_at, t.title, t.title_at,
+                   s.thread_id AS source_thread, s.client_name AS source_name, s.client_version AS source_version,
                    COUNT(r.id) AS round_count,
                    (SELECT user_message FROM round r2 WHERE r2.thread_id=t.id AND r2.deleted_at IS NULL
                     ORDER BY r2.created_at, r2.rowid LIMIT 1) AS first_message,
                    (SELECT user_message FROM round r3 WHERE r3.thread_id=t.id AND r3.deleted_at IS NULL
                     ORDER BY r3.created_at DESC, r3.rowid DESC LIMIT 1) AS last_message
             FROM thread t LEFT JOIN round r ON r.thread_id=t.id AND r.deleted_at IS NULL
+            LEFT JOIN thread_source s ON s.thread_id=t.id
             WHERE t.status='shown'
             GROUP BY t.id ORDER BY t.updated_at DESC, t.rowid DESC
         """).fetchall()
@@ -524,7 +528,8 @@ def list_thread_summaries(package: str | Path) -> list[dict[str, Any]]:
              "roundCount": row["round_count"],
              "firstMessage": row["first_message"][:200] if row["first_message"] is not None else None,
              "lastMessage": row["last_message"][:200] if row["last_message"] is not None else None,
-             "title": row["title"], "titleAt": row["title_at"]}
+             "title": row["title"], "titleAt": row["title_at"],
+             "source": None if row["source_thread"] is None else {"clientName": row["source_name"], "clientVersion": row["source_version"]}}
             for row in rows]
 
 

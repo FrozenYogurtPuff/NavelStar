@@ -139,6 +139,19 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
  * 上就出现一段 `function Object() { [native code] }`。工具名是模型自己吐的字，后端
  * 只是原样转发，这几个词进得来。
  */
+/**
+ * 外面的 AI 工具经 MCP 才有的那几个工具（MCP 第一步 1b；`backend/mcp_server.py` 的 `start_turn` / `end_turn`，交接单那一路的 `start_writing` / `submit_prose`）。
+ * 网页里的对话模型手上没有它们，所以不在 `contracts/agent-tools.json`（网页那一路的工具合同）里，另记一张——上面那张表「和合同一字不差」的两条判据照旧管得住。
+ * 外部对话的回合卡（`CollabRound` 的 `ToolStep`）里，摘要句（`toolSummary`）没说出来时退回到这个名字。
+ */
+export const MCP_ONLY_TOOL_NAMES: Readonly<Record<string, string>> = {
+  start_turn: "开始一轮",
+  end_turn: "结束一轮",
+  start_writing: "拿写作要求",
+  submit_prose: "交回正文",
+};
+
 export function toolDisplayName(name: string): string {
-  return Object.hasOwn(TOOL_NAMES_IN_CHINESE, name) ? TOOL_NAMES_IN_CHINESE[name] : name;
+  if (Object.hasOwn(TOOL_NAMES_IN_CHINESE, name)) return TOOL_NAMES_IN_CHINESE[name];
+  return Object.hasOwn(MCP_ONLY_TOOL_NAMES, name) ? MCP_ONLY_TOOL_NAMES[name] : name;
 }

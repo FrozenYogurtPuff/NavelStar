@@ -273,6 +273,7 @@ from .response_models import (
     LedgerThreadList,
     LockToggleResponse,
     McpConnectionResponse,
+    McpRefusedCall,
     ModelSettingsResponse,
     NoNextChapter,
     NoteFolderDeletionResponse,
@@ -303,6 +304,7 @@ from .response_models import (
     StructureAlreadyModified,
     TextRefDeletionResponse,
     ThreadLength,
+    ThreadSourceView,
     ThreadSummaryView,
     TimeNodeLocationImpact,
     TombstonedDeletionResponse,
@@ -1826,6 +1828,8 @@ class AgentThread(ResponseModel):
     # AI 起的标题（作者 11-18）：同 `AgentThreadSummary` 的 `title` / `titleAt`——开标签、刷新以后读这一份就是现在的标题。
     title: str | None = None
     title_at: str | None = None
+    # 外部对话的来源（MCP 第一步 1b，fe 代做后端，CONTROL 11-26 定）：同 `AgentThreadSummary` 的 `source`，网页里开的对话是 null。
+    source: ThreadSourceView | None = None
 
 
 # 「协作对话管理」（作者 11-10，EXP-BATCH15 单 35；合同 `contracts/collab-manage.json`）：显示中 / 已归档 / 已删除三种，全部对话都在。
@@ -2211,6 +2215,8 @@ class AgentThreadSummary(ResponseModel):
     # `titleAt` 是最近一次换标题那一刻。读到的是现在的标题，不说「刚换了」——刚换了没有看 `GET …/runs/{run_id}/title` 的 `changed`。真可选，同 `lastMessage`。
     title: str | None = None
     titleAt: str | None = None
+    # 外部对话的来源（MCP 第一步 1b，fe 代做后端，CONTROL 11-26 定）：外面的 AI 工具开的对话带客户端自报的名字和版本，网页里开的对话是 null。真可选，同 `lastMessage`。
+    source: ThreadSourceView | None = None
 
 
 class ChangeStatusBody(StrictRequest):
@@ -3150,15 +3156,23 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     # 外面的 AI 工具经 MCP 连进来用的那把钥匙（设计 docs/ai-decide/design-mcp.md 第一节；作者 11-26 定要钥匙）：设置里「在 AI 工具里连接」那一页看、换。
     # 存在这台电脑的全局设置里（`settings.mcp_key`），不动书；换钥匙那一下同别的设置写入一样过 `history_write_guard`（当天第一次写会打那个点，没写书）。
+    def mcp_connection(request: Request, key: str) -> dict[str, Any]:
+        """钥匙、入口路径，加 MCP 第一步 1b 那两格（fe 代做后端，CONTROL 11-26 定）：`url` 照这一次请求进来的那个监听地址拼（开发版页面在 5174、经 vite
+        反代进来，`scope["server"]` 仍是后台自己的 127.0.0.1:8000；便携版同一个端口）；`dataDir` 是设置（连服务商 API Key）所在的文件夹。"""
+        from .settings import user_settings_path
+        server = request.scope.get("server")
+        url = None if not server else f"http://{server[0]}:{server[1]}/mcp"
+        return {"key": key, "path": "/mcp", "url": url, "dataDir": str(user_settings_path().parent.resolve())}
+
     @app.get("/settings/mcp", response_model=None, responses={200: {"model": McpConnectionResponse}})
-    def get_mcp_connection() -> dict[str, Any]:
-        """连接钥匙（没有就现生成一把）和入口路径 `/mcp`。"""
-        return {"key": mcp_key(), "path": "/mcp"}
+    def get_mcp_connection(request: Request) -> dict[str, Any]:
+        """连接钥匙（没有就现生成一把）、入口路径 `/mcp`、整条地址、设置所在的文件夹。"""
+        return mcp_connection(request, mcp_key())
 
     @app.post("/settings/mcp/key", response_model=None, responses={200: {"model": McpConnectionResponse}})
-    def post_mcp_key() -> dict[str, Any]:
+    def post_mcp_key(request: Request) -> dict[str, Any]:
         """换一把新钥匙：旧的当场作废，已经连着的 AI 工具下一次调用就连不上，要照新钥匙重新配。"""
-        return {"key": rotate_mcp_key(), "path": "/mcp"}
+        return mcp_connection(request, rotate_mcp_key())
 
     @app.get("/settings/personas", response_model=None, responses={200: {"model": PersonaSettingsResponse}})
     def get_personas() -> dict[str, Any]:
@@ -3378,6 +3392,15 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         package_db_path(selected)
         return list_thread_summaries(str(selected))
 
+    # 外面的 AI 工具没先开一轮就调别的工具的那本账（`mcp_refused`，设计第三节 3.2；MCP 第一步 1b，fe 代做后端，CONTROL 11-26 定）：「协作对话管理」里给作者看。
+    # 只读，同别的读接口不要页面钥匙（里面没有密钥：工具名、参数、退回的那一句、客户端名字）。新的在前，最多 50 条；书里还没有协作库是空的。
+    @app.get("/agent/mcp-refused", response_model=None, responses={200: {"model": list[McpRefusedCall]}})
+    def list_mcp_refused(package: str | None = None) -> list[dict[str, Any]]:
+        from .mcp_record import refused_calls
+        selected = selected_package(package)
+        package_db_path(selected)
+        return refused_calls(str(selected))
+
     # 这条对话现在多长、模型能接多长（单 33 第一步 ②，`context_length.thread_length`）：只读。没有这条对话、整条已删除 404。
     @app.get("/agent/threads/{thread_id}/length", response_model=None, responses={200: {"model": ThreadLength}})
     def get_agent_thread_length(thread_id: str, package: str | None = None) -> dict[str, Any]:
@@ -3452,8 +3475,14 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         if thread is None:
             raise HTTPException(status_code=404, detail="thread not found")
         from .handoff_store import list_handoffs
-        # 这条对话的交接单（作者 10-26 再改）：顶层也带一份，同 `GET …/handoffs`。
-        return {**thread, "handoffs": list_handoffs(str(selected), thread_id)}
+        from .mcp_record import thread_source
+        # 这条对话的交接单（作者 10-26 再改）：顶层也带一份，同 `GET …/handoffs`。外部对话另带来源（MCP 第一步 1b）：页面靠它换成只读、标「来自 …」。
+        source = thread_source(str(selected), thread_id)
+        return {
+            **thread,
+            "handoffs": list_handoffs(str(selected), thread_id),
+            "source": None if source is None else {"clientName": source["clientName"], "clientVersion": source["clientVersion"]},
+        }
 
     # 交接单（作者 10-26 再改：交接分两段——对话模型起草、作者看、改、放弃，批准那一轮才交给正文模型写；`handoff_store`）。
     @app.get(

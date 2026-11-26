@@ -366,12 +366,23 @@ const effortWord = (effort: string | null): string =>
  * **真发出去的和选的不一样**（服务商只认到 high、被退了档；或者整格没发）也写出来（「选 xhigh · 实发 high」）——model-switch 那一单查出来
  * 退档全进程记着，以后都发低一档，界面上原来一直看不出来。回包没说模型名（桩、老服务商）就写选的那一个。什么都没有回 `null`，不画。
  */
+/**
+ * 外面那一路的那几轮（外部对话，MCP 第一步 1b）：后台记的模型名是 `mcp:<客户端>`（`backend/mcp_record.py` 的 `MODEL_NAME_PREFIX`），那是后台自己认的记法，
+ * 抬头写「来自 Claude Code」。别的名字原样。
+ */
+export function shownModelName(name: string): string {
+  if (!name.startsWith(EXTERNAL_MODEL_PREFIX)) return name;
+  const client = name.slice(EXTERNAL_MODEL_PREFIX.length).trim();
+  return `来自 ${client === "" || client === "unknown" ? "外部 AI 工具" : client}`;
+}
+const EXTERNAL_MODEL_PREFIX = "mcp:";
+
 export function modelLabel(model: RoundModelInfo): string | null {
-  const served = model.responded.map((one) => one.name);
+  const served = model.responded.map((one) => shownModelName(one.name));
   const parts: string[] = [];
   if (served.length === 0) {
-    if (model.model !== null) parts.push(model.model);
-  } else if (model.model === null || (served.length === 1 && served[0] === model.model)) {
+    if (model.model !== null) parts.push(shownModelName(model.model));
+  } else if (model.model === null || (served.length === 1 && served[0] === shownModelName(model.model))) {
     parts.push(served.join("、"));
   } else {
     parts.push(`选的 ${model.model} · 实际 ${served.join("、")}`);

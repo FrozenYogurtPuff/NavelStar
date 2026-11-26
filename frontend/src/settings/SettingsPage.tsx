@@ -21,6 +21,7 @@ import {
 import { PersonaPanel } from "./PersonaPanel";
 import { SkillsPanel } from "./SkillsPanel";
 import { WorksRootPanel } from "./WorksRootPanel";
+import { ConnectPanel } from "./ConnectPanel";
 import { WritingRulesPanel } from "./WritingRulesPanel";
 
 /** 每一节在面板里认哪一个元素（~~在 `SettingsModal` 里~~：书里那一支删了，落点只在设置页上）。 */
@@ -38,6 +39,8 @@ const CATEGORY_GLYPH: Readonly<Record<SettingsCategoryId, string>> = {
   typography: "typography",
   rules: "file",
   model: "sparkle",
+  // 「在 AI 工具里连接」（MCP 第一步 1b）：一节链子。
+  connect: "link",
   skills: "pen",
   persona: "thought",
   works: "folder",
@@ -155,7 +158,7 @@ export function SettingsPage({ mainStyle }: { mainStyle?: CSSProperties }) {
       for (const id of group.ids) {
         const category = known.get(id);
         if (category === undefined) continue;
-        items.push({ key: id, glyph: CATEGORY_GLYPH[id], mark: firstChar(category.label), title: category.label, current: id === activeId, breakBefore: first });
+        items.push({ key: id, glyph: CATEGORY_GLYPH[id], mark: category.mark ?? firstChar(category.label), title: category.label, current: id === activeId, breakBefore: first });
         first = false;
       }
     }
@@ -216,6 +219,7 @@ export function SettingsPage({ mainStyle }: { mainStyle?: CSSProperties }) {
               再跳~~，现在关查看窗、切到正文页再跳（切页是跳那一步自己做的，`session.jumpToParagraphs`），设置页的状态留着，这里什么都不用做。
             */}
             {activeCategory.id === "model" && <ModelPanel key={landingKey} scope="work" onLeave={() => undefined} initialProfileId={landingProfile} />}
+            {activeCategory.id === "connect" && <ConnectPanel />}
             {activeCategory.id === "works" && <WorksRootPanel />}
             {activeCategory.id === "rules" && <WritingRulesPanel />}
             {activeCategory.id === "skills" && <SkillsPanel />}

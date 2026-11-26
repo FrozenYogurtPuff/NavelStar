@@ -9,7 +9,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { fetchCardCategories, fetchWork, type WorkLoadFailure } from "./api/client";
+import { fetchCardCategories, fetchWork, packageGeneration, type WorkLoadFailure } from "./api/client";
+import { fetchWorkRevision, subscribeRemoteEvents } from "./remoteEvents";
 import { DEFAULT_AI_MODE, fetchAiMode, putAiMode, type AiMode, type AiModeState, type ModeChange } from "./api/aiMode";
 import type { ThreadPin } from "./agent/activeThread";
 import {
@@ -10964,6 +10965,38 @@ function SessionState({
       return landed;
     });
   };
+
+  /*
+    外面那一路采纳写了书（MCP 第一步 1b，单子第 1 条；设计 4.2 `book` 那一行，`remoteEvents.ts`）：外面的 AI 工具经 MCP 采纳、撤回，后台推一条 `book`（带写完
+    那一刻的 revision），页面当场接书——同 AI 在网页那一路采纳以后那一下（`landAfterStop`：`landRemoteWork("ai", settledMarksRef)`，作者这期间打的字照旧护着、
+    读回来比写入链见过的旧就再读）。**冻结不了**：这一次是外面发起的，页面事先不知道；作者正在打字的那一笔带着旧底稿去存，后台回 409，横条那两颗钮
+    （BASECHECK）。比手上新的才接（页面自己写不发事件，不会自己接自己）；头一次连上、断线重连上、后台说漏得太多、页面切回前台：比一次 revision，变了就接。
+    换过书的旧事件（代次对不上）不理。这一块自成一段，不碰写入链本身（CONTROL 11-26）。
+  */
+  const landAfterStopRef = useRef(landAfterStop);
+  landAfterStopRef.current = landAfterStop;
+  useEffect(() => {
+    const behind = (generation: number, revision: number) => {
+      const mine = packageGeneration();
+      return (mine === null || generation === mine) && revision > revisionRef.current;
+    };
+    const land = () => void landAfterStopRef.current([], { always: true, ahead: false });
+    return subscribeRemoteEvents((signal) => {
+      if (signal.type === "event") {
+        const { event } = signal;
+        if (event.kind === "book" && behind(event.generation, event.revision ?? Number.POSITIVE_INFINITY)) land();
+        return;
+      }
+      const ready = signal.type === "ready" ? signal.ready : signal.ready;
+      if (ready !== undefined) {
+        if (behind(ready.generation, ready.revision)) land();
+        return;
+      }
+      void fetchWorkRevision().then((now) => {
+        if (now !== null && behind(now.generation, now.revision)) land();
+      });
+    });
+  }, []);
 
   /**
    * 一条目标上挂着的那条链（`LiveTarget.chain`，C1 1.2 / fe-tp-chain：挂在待定的新线 / 新节点上、排在待定的新时间点后面的那一条，链上

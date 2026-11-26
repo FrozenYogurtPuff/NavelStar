@@ -3,13 +3,17 @@ import { createPortal } from "react-dom";
 import {
   fetchManagedThread,
   fetchManagedThreads,
+  fetchRefusedCalls,
   moveThread,
   restoreRound,
   type ManagedRound,
   type ManagedThread,
   type ManagedThreadSummary,
   type ThreadStatus,
+  type McpRefusedCall,
 } from "../api/collabManage";
+import { subscribeRemoteEvents } from "../remoteEvents";
+import { toolDisplayName } from "./toolNames";
 import { LAYER } from "../layers";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import { Glyph } from "../ui";
@@ -235,8 +239,50 @@ function ThreadList({ onOpen }: { onOpen: (threadId: string) => void }) {
           </p>
         )}
         {list.state === "ready" && list.value.map((one) => <ThreadRow key={one.threadId} thread={one} onOpen={onOpen} />)}
+        <RefusedCalls />
       </div>
     </div>
+  );
+}
+
+/**
+ * 外部 AI 工具被退回、又挂不到任何一条对话上的那几次调用（MCP 第一步 1b，单子第 3 条；`mcp_refused` 那本账，设计第三节 3.2）：外面的工具没先开一轮就调了别的工具、
+ * 或者带着一轮早就收了尾的编号。挂在对话上的那几次退回在那条对话的回合卡里（「没成：……」）；这几次没有对话可挂，单列在列表最底下，「看得见它有没有乱来」。
+ * 一条都没有就不画。外面又被退回一次，后台推一条 `refused`，这里当场重读。读不到不说（这一块是附带的，不挡列表）。
+ */
+function RefusedCalls() {
+  const [calls, setCalls] = useState<readonly McpRefusedCall[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      void fetchRefusedCalls().then((answer) => {
+        if (alive && answer.ok) setCalls(answer.value);
+      });
+    load();
+    const stop = subscribeRemoteEvents((signal) => {
+      if (signal.type === "resync" || (signal.type === "event" && signal.event.kind === "refused")) load();
+    });
+    return () => {
+      alive = false;
+      stop();
+    };
+  }, []);
+  if (calls.length === 0) return null;
+  return (
+    <section data-mcp-refused="" aria-label="外部 AI 工具被退回的调用" className="mx-3 mt-4 border-t border-(color:--c-ebe3d9) pt-3">
+      <h3 className="text-[12px] font-medium text-(color:--c-5c554e)">外部 AI 工具被退回的调用</h3>
+      <p className="mt-0.5 text-[12px] leading-5 text-(color:--c-8d8277)">没有先开始一轮就调用了工具，或者用了已经结束的一轮。这几次没有挂在任何对话上，书没有改动。</p>
+      <ul className="mt-2 space-y-1.5">
+        {calls.map((one, index) => (
+          <li key={`${one.at}-${index}`} data-mcp-refused-row="" className="text-[12px] leading-5 text-(color:--c-5c554e)">
+            <span className="text-(color:--c-8d8277)">
+              {relativeTime(one.at, new Date())} · {one.clientName ?? "外部 AI 工具"} ·{" "}
+            </span>
+            {toolDisplayName(one.toolName)}：{one.why}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
