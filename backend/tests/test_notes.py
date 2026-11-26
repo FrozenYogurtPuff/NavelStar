@@ -75,16 +75,16 @@ def v8_book(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     迁移 9 顺手做的别的事——「迁移顺手给别的表加了一列」那一刀，就是这样在降出来的书上打不出来的。
     """
     package = tmp_path / "v8.navelstar"
-    monkeypatch.setattr(storage, "CURRENT_SCHEMA_VERSION", 8)
-    monkeypatch.setattr(storage, "MIGRATIONS", {version: step for version, step in storage.MIGRATIONS.items() if version <= 8})
-    create_package(package, sample_seed())
-    with closing(sqlite3.connect(package / "work.sqlite3")) as conn, conn:
-        conn.execute(
-            "INSERT INTO writing_rule VALUES ('r1', '不写心理独白', 1, '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z', NULL)"
-        )
-        conn.execute("UPDATE work SET revision = 41 WHERE id = 1")
-    save_chapter_summary(package, "c1", 1, "入司那一夜。")
-    monkeypatch.undo()
+    with monkeypatch.context() as patched:  # 只撤自己这一处（~~`monkeypatch.undo()`~~，CONTROL 11-26）
+        patched.setattr(storage, "CURRENT_SCHEMA_VERSION", 8)
+        patched.setattr(storage, "MIGRATIONS", {version: step for version, step in storage.MIGRATIONS.items() if version <= 8})
+        create_package(package, sample_seed())
+        with closing(sqlite3.connect(package / "work.sqlite3")) as conn, conn:
+            conn.execute(
+                "INSERT INTO writing_rule VALUES ('r1', '不写心理独白', 1, '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z', NULL)"
+            )
+            conn.execute("UPDATE work SET revision = 41 WHERE id = 1")
+        save_chapter_summary(package, "c1", 1, "入司那一夜。")
     with closing(sqlite3.connect(package / "work.sqlite3")) as conn:
         assert conn.execute("SELECT schema_version FROM work").fetchone()[0] == 8
         assert conn.execute("SELECT name FROM sqlite_master WHERE name = 'note'").fetchone() is None

@@ -43,9 +43,9 @@ def test_a_write_committed_between_two_loaders_shows_up_whole_on_the_next_read_a
 
         loaders = list(aggregate_assembler.loaders)
         loaders.insert(loaders.index(_load_meta) + 1, commit_from_another_connection)
-        monkeypatch.setattr(aggregate_assembler, "loaders", loaders)
-        during = load_work(seeded)
-        monkeypatch.undo()
+        with monkeypatch.context() as patched:  # 只撤自己这一处（~~`monkeypatch.undo()`~~，CONTROL 11-26）
+            patched.setattr(aggregate_assembler, "loaders", loaders)
+            during = load_work(seeded)
 
     assert _picture(during, volume_id, concept_id) == old, "这一份回包里混进了中途提交的那一笔"
     assert _picture(load_work(seeded), volume_id, concept_id) == new, "下一次读要整体是改之后的"

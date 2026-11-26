@@ -485,7 +485,7 @@ def test_card_fields_cells_and_description_land_together_or_not_at_all(seeded: P
     def broken(*args: Any, **kwargs: Any) -> None:
         raise cards.CardConstraintError("描述那一步失败")
 
-    # 只撤自己这一处（`monkeypatch.undo()` 会连 conftest 的环境隔离、页面钥匙一起撤掉）。
+    # 只撤自己这一处（~~`monkeypatch.undo()`~~，CONTROL 11-26）。
     with monkeypatch.context() as patched:
         patched.setattr(cards, "_write_card_text_conn", broken)
         frozen = _dump(seeded)

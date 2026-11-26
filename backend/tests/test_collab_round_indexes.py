@@ -48,9 +48,9 @@ def _load_thread_selects(package: Path, monkeypatch: pytest.MonkeyPatch, *, incl
         conn.set_trace_callback(lambda sql: seen.setdefault(sql, None) if sql.lstrip().upper().startswith("SELECT") else None)
         return conn
 
-    monkeypatch.setattr(collab, "_connect", connect)
-    thread = collab.load_thread(package, "t1", include_deleted=include_deleted)
-    monkeypatch.undo()
+    with monkeypatch.context() as patched:  # 只撤自己这一处（~~`monkeypatch.undo()`~~，CONTROL 11-26）
+        patched.setattr(collab, "_connect", connect)
+        thread = collab.load_thread(package, "t1", include_deleted=include_deleted)
     assert thread is not None and len(thread["rounds"]) == 3
     assert thread["rounds"][1]["autoSteps"] and thread["rounds"][2]["toolCalls"] and thread["modeChanges"], "夹具没铺到那几张表，下面查的是空表"
     return list(seen)

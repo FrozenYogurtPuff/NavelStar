@@ -86,23 +86,35 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "thread_titles: 这一份测试要后端照常在一轮结束以后另问一次标题（`no_thread_titles_unless_asked`）")
 
 
+# 下面几条 autouse 的环境（隔离 HOME / 设置目录、开发钥匙、UTC 日历、不问标题、回包形状守卫）各用**自己的** `pytest.MonkeyPatch`，不用测试那一个
+# `monkeypatch`：测试自己调 `monkeypatch.undo()` 只撤它自己打的补丁，撤不掉这几条（CONTROL 11-26：撤掉 HOME / 设置目录隔离会碰到真设置文件）。
+# 收场时每条在自己那一段结束时还原；测试的 `monkeypatch` 后起、先收，还原到的正是这几条设的值。`test_conftest_isolation.py` 钉着。
+
+
 @pytest.fixture(autouse=True)
-def no_thread_titles_unless_asked(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+def no_thread_titles_unless_asked(request: pytest.FixtureRequest) -> Generator[None, None, None]:
     """一轮正常结束以后后端另问一次标题（作者 11-18，`thread_title.after_round`）：缺省不问，标了 `thread_titles` 的测试才问。
 
     起标题那一次在这一轮结束以后的下一拍才发、不流式、不带工具，问的是那一刻的 `configured_model`。别的测试里那几个假服务商把「不带工具」的请求都当成
     交接写正文 / 读章顺手写摘要（`test_writer_handoff.Providers` 之类十来处），它就混进去、吃掉一份稿子；什么时候混进去看时机——同一份
     `test_writer_handoff.py` 那三条在 ab5ec04 的全量里过了、在 5c71b16 的门槛里红了（单子 order-ai-thread-title 报告第 8 节）。
     起标题自己的规矩在 `test_thread_title.py`（标了 `thread_titles`）里守；e2e 照常问（假服务商认得它）。"""
-    if request.node.get_closest_marker("thread_titles") is None:
-        from backend import thread_title
+    with pytest.MonkeyPatch.context() as patched:
+        if request.node.get_closest_marker("thread_titles") is None:
+            from backend import thread_title
 
-        monkeypatch.setattr(thread_title, "after_round", lambda *_args, **_kwargs: None)
+            patched.setattr(thread_title, "after_round", lambda *_args, **_kwargs: None)
+        yield
 
 
 @pytest.fixture(autouse=True)
-def isolate_user_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
+def isolate_user_environment(tmp_path: Path) -> Generator[None, None, None]:
     """Make even tests that forget their own settings override harmless."""
+    with pytest.MonkeyPatch.context() as patched:
+        yield from _isolated(tmp_path, patched)
+
+
+def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))  # Windows 上 Path.home() 看的是它，不看 HOME
     # 运行文件夹：设置和作品的默认都在它下面的 data/。不指到临时目录，一条忘了设 NAVELSTAR_CONFIG_HOME
@@ -120,14 +132,12 @@ def isolate_user_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 
 
 @pytest.fixture(autouse=True)
-def page_key_on_test_clients(isolate_user_environment: None, monkeypatch: pytest.MonkeyPatch) -> None:
+def page_key_on_test_clients(isolate_user_environment: None) -> Generator[None, None, None]:
     """页面钥匙（`backend/page_key.py`，作者 11-26 定「挡」；MCP 第一步 1a-2）：写接口、会交出密钥的读接口只认网页带的那一把 cookie，或者起服务时
     给了开发钥匙（`NAVELSTAR_DEV_PAGE_KEY`）、请求带着同一串的头。测试里直接建的 `TestClient`（九百多处）扮的就是网页，走开发钥匙那一条（CONTROL 11-26：
     开发钥匙只给测试自己起的后端，world.ts / conftest）：每条测试现生成一串放进环境变量，每一次发请求之前（`build_request`，`request` 和 `stream`
     都经过它）在要钥匙的那几种请求上带上那个头。不走 cookie：cookie 要先有设置里那一把（`settings.page_key` 会生成、写设置文件），「被拒什么都不改」
-    那几条测试比的是设置文件的字节。专门测「不带钥匙」的那几条把 `client.bare = True`，就不带。只在测试里。
-
-    注意：测试里 `monkeypatch.undo()` 会连这一条（还有上面 `isolate_user_environment` 的隔离）一起撤掉；要撤自己那一处，用 `monkeypatch.context()`。"""
+    那几条测试比的是设置文件的字节。专门测「不带钥匙」的那几条把 `client.bare = True`，就不带。只在测试里。"""
     import secrets
     from urllib.parse import urlsplit
 
@@ -135,7 +145,6 @@ def page_key_on_test_clients(isolate_user_environment: None, monkeypatch: pytest
 
     from backend.page_key import DEV_ENV, HEADER, guarded
 
-    monkeypatch.setenv(DEV_ENV, secrets.token_urlsafe(24))
     original = TestClient.build_request
 
     def build_request(self: Any, method: str, url: Any, *args: Any, **kwargs: Any) -> Any:
@@ -147,7 +156,10 @@ def page_key_on_test_clients(isolate_user_environment: None, monkeypatch: pytest
             request.headers[HEADER.decode("latin-1")] = key
         return request
 
-    monkeypatch.setattr(TestClient, "build_request", build_request)
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setenv(DEV_ENV, secrets.token_urlsafe(24))
+        patched.setattr(TestClient, "build_request", build_request)
+        yield
 
 
 def page_key_headers() -> dict[str, str]:
@@ -159,7 +171,7 @@ def page_key_headers() -> dict[str, str]:
 
 
 @pytest.fixture(autouse=True)
-def history_calendar_in_utc(monkeypatch: pytest.MonkeyPatch) -> None:
+def history_calendar_in_utc() -> Generator[None, None, None]:
     """「当天第一次改动前」、清理规则的每天 / 每周一份按本地日历切（`history.LOCAL_ZONE`，默认是这台机器的时区）。
 
     整套测试钉成 UTC：同一条测试在哪台机器上跑都是同一个答案（造的时刻离 UTC 午夜只差几个钟头的那几条，换到东八区或西十一区
@@ -169,11 +181,13 @@ def history_calendar_in_utc(monkeypatch: pytest.MonkeyPatch) -> None:
 
     from backend import history
 
-    monkeypatch.setattr(history, "LOCAL_ZONE", UTC)
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(history, "LOCAL_ZONE", UTC)
+        yield
 
 
 @pytest.fixture(autouse=True)
-def runtime_response_shape_guard(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
+def runtime_response_shape_guard() -> Generator[None, None, None]:
     """Audit every JSON 200 response against the app's published OpenAPI model."""
     from starlette.testclient import TestClient
 
@@ -245,8 +259,9 @@ def runtime_response_shape_guard(monkeypatch: pytest.MonkeyPatch) -> Generator[N
                 assert required <= set(row), (key, "missing", sorted(required - set(row)))
         return response
 
-    monkeypatch.setattr(TestClient, "request", request)
-    yield
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(TestClient, "request", request)
+        yield
     print(f"runtime response shape checks: {RUNTIME_RESPONSE_SHAPE_CHECKS}")
 
 

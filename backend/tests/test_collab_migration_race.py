@@ -75,7 +75,6 @@ def test_books_opened_by_several_requests_at_once_all_open_and_get_each_column_o
 ) -> None:
     book = tmp_path / "book"
     _old_book(book)
-    _all_look_before_anyone_adds(monkeypatch)
     errors: list[BaseException] = []
 
     def open_it() -> None:
@@ -84,13 +83,14 @@ def test_books_opened_by_several_requests_at_once_all_open_and_get_each_column_o
         except BaseException as exc:  # noqa: BLE001 - 收起来在主线程里断
             errors.append(exc)
 
-    threads = [threading.Thread(target=open_it) for _ in range(OPENERS)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(timeout=30)
+    with monkeypatch.context() as patched:  # 只撤自己这一处（~~`monkeypatch.undo()`~~ 会连 conftest 的环境一起撤，CONTROL 11-26）
+        _all_look_before_anyone_adds(patched)
+        threads = [threading.Thread(target=open_it) for _ in range(OPENERS)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
     assert errors == []
-    monkeypatch.undo()
     conn = sqlite3.connect(book / "collab.sqlite3")
     thread_columns = [row[1] for row in conn.execute("PRAGMA table_info(thread)")]
     round_columns = [row[1] for row in conn.execute("PRAGMA table_info(round)")]
