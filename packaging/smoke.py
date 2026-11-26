@@ -11,10 +11,13 @@
                     GET /api/skills 列出仓库 backend/builtin_skills 里的每个内置技能（data/ 是空的，只能是包里带的）
   4 建书            用接口建一本中文名的书 → data/<书名>.navelstar；选中它、GET /api/work 出这本书
   5 存模型配置      存一个假密钥的模型配置 → data/settings.json 里有；用户目录下什么都没多
-  6 单实例          服务开着再起一次 → 很快退出、端口不变、还是原来那一个服务
-  7 停              Windows 发 CTRL_BREAK_EVENT、Mac 发 SIGTERM → 退出码 0、.running.json 删掉、端口不再监听
-  8 Windows 额外    NavelStar.bat 在新控制台里起（端口还是第 2 步那个）→ 关掉那个窗口（WM_CLOSE，等于点右上角的叉）→ 5 秒内退出、收尾
-  8 Mac 额外        整个文件夹打上隔离标记 → 跑真的 NavelStar.command（端口还是第 2 步那个）→ 标记被去掉、python 是它起的 → SIGTERM 停
+  6 外面的 AI 工具  从设置拿连接地址和钥匙（要页面钥匙）→ 不带钥匙、钥匙不对连 /mcp 都 401 → 照 MCP 的 HTTP 传法握手、列工具、
+                    start_turn 再 end_turn → 网页的对话列表里有这条外部对话（MCP 第一步 1c）
+  7 单实例          服务开着再起一次 → 很快退出、端口不变、还是原来那一个服务
+  8 停              开着 /events（每个网页都连着）和外面的工具那条 GET /mcp，Windows 发 CTRL_BREAK_EVENT、Mac 发 SIGTERM →
+                    8 秒内退出（流挡住退出时启动器要等满 15 秒）、退出码 0、.running.json 删掉、端口不再监听、两条流跟着收掉
+  9 Windows 额外    NavelStar.bat 在新控制台里起（端口还是第 2 步那个）→ 关掉那个窗口（WM_CLOSE，等于点右上角的叉）→ 5 秒内退出、收尾
+  9 Mac 额外        整个文件夹打上隔离标记 → 跑真的 NavelStar.command（端口还是第 2 步那个）→ 标记被去掉、python 是它起的 → SIGTERM 停
   升级那几步        给了 ``--signing-key``（拼包时 ``--test-signing <钥匙文件>`` 存下的那一把）才跑：从拼好的包改出「新包」——版本文件夹改名、
                     current / VERSION / 清单跟着改、用同一把测试钥匙重签——放进 update/，每一次都跑真的启动脚本（.command / .bat）：
                     试跑到一半断电（Mac：整组 SIGKILL）下次从头再来；合格的换过去（端口不变、data 备份、书还在、页面提示一次）；
@@ -95,6 +98,49 @@ def http(method: str, url: str, body: Any = None, timeout: float = 30.0, headers
             return response.status, response.headers.get("Content-Type", ""), response.read()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.headers.get("Content-Type", ""), exc.read()
+
+
+# 外面的 AI 工具那一路（`/mcp`，MCP 第一步 1c）：照 MCP 的 HTTP 传法（Streamable HTTP）手写最小的那几下，只用标准库——冒烟在 Windows 机器上也跑同一份，
+# 不往那边装 SDK。不带页面 cookie（外面的工具不是网页），只带连接钥匙。
+MCP_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+MCP_PROTOCOL = "2025-06-18"  # 握手时报的协议版本：Claude Code / Codex / Gemini CLI 现在都认这一版，服务端回它自己定的那一版
+MCP_CLIENT = "navelstar-smoke"
+STOP_WITH_STREAMS_SECONDS = 8.0
+"""开着长连接发停止信号，几秒内要退出。启动器停服务最多等 15 秒（`launcher.Service.stop`），流挡住退出时正好卡在 15 秒上，定在它下面才咬得住。"""
+
+
+def mcp_messages(kind: str, body: bytes) -> list[dict[str, Any]]:
+    """`/mcp` 回的消息：SSE（`text/event-stream`，SDK 默认）一段一条 `data:`；也认直接回 JSON 的。"""
+    text = body.decode("utf-8", errors="replace")
+    if "text/event-stream" in kind:
+        found = []
+        for block in re.split(r"\r?\n\r?\n", text):
+            data = "\n".join(line[5:].lstrip() for line in block.splitlines() if line.startswith("data:"))
+            if data.strip():
+                found.append(json.loads(data))
+        return found
+    return [json.loads(text)] if text.strip() else []
+
+
+def mcp_post(
+    url: str, message: dict[str, Any], key: str | None, session: str | None = None, protocol: str | None = None,
+) -> tuple[int, dict[str, str], list[dict[str, Any]]]:
+    """POST 一条 JSON-RPC 到 `/mcp`，回（状态码、回包头（小写）、回来的消息）。"""
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    if key is not None:
+        headers["Authorization"] = f"Bearer {key}"
+    if session is not None:
+        headers["Mcp-Session-Id"] = session
+    if protocol is not None:
+        headers["MCP-Protocol-Version"] = protocol
+    request = urllib.request.Request(url, data=json.dumps(message, ensure_ascii=False).encode("utf-8"), method="POST", headers=headers)
+    try:
+        with MCP_OPENER.open(request, timeout=60) as response:
+            got = {name.lower(): value for name, value in response.headers.items()}
+            return response.status, got, mcp_messages(got.get("content-type", ""), response.read())
+    except urllib.error.HTTPError as exc:
+        got = {name.lower(): value for name, value in exc.headers.items()}
+        return exc.code, got, mcp_messages(got.get("content-type", ""), exc.read())
 
 
 def port_listening(port: int) -> bool:
@@ -179,6 +225,11 @@ class Smoke:
         self.user_before: dict[str, tuple[int, int]] = {}
         self.browser_log = logs / "browser-opened.txt"
         self.browser_cmd = self._write_browser_recorder()
+        self.mcp_url = ""
+        self.mcp_key = ""
+        self.mcp_session = ""
+        self.mcp_protocol = ""
+        self.streams: list[tuple[str, Any]] = []  # 停那一步开着的长连接（回包对象要留在手上：丢了它，连接跟着被关掉，等于页面先走了）
 
     # ---------------------------------------------------------------- 准备
 
@@ -384,6 +435,97 @@ class Smoke:
         changed = sorted(key for key in set(after) & set(self.user_before) if after[key] != self.user_before[key])
         check(not added and not changed, f"用户目录下多了 / 改了东西：多了 {added}，改了 {changed}")
 
+    def step_mcp(self) -> None:
+        """外面的 AI 工具连 `/mcp`（MCP 第一步 1c）：钥匙从设置里拿（读它要页面钥匙，第 3 步拿到的 cookie 带着）；不带钥匙、钥匙不对都 401；
+        握手、列工具、开一轮再收尾；网页那一边的对话列表里有这一条，标着来自外面的工具。"""
+        status, _, body = http("GET", self.url + "api/settings/mcp")
+        check(status == 200, f"GET /api/settings/mcp 回 {status}：{body.decode('utf-8', errors='replace')[:300]}")
+        info = json.loads(body)
+        key, url = info.get("key"), info.get("url")
+        expected = f"http://127.0.0.1:{self.record['port']}/mcp"
+        check(isinstance(key, str) and len(key) >= 16, f"设置里没有像样的连接钥匙：{info}")
+        check(url == expected, f"设置里给的连接地址是 {url!r}，服务在 {expected}")
+        hello = {
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": MCP_PROTOCOL, "capabilities": {}, "clientInfo": {"name": MCP_CLIENT, "version": "1"}},
+        }
+        for label, wrong in (("不带钥匙", None), ("钥匙不对", f"x{key}")):
+            status, _, messages = mcp_post(expected, hello, wrong)
+            check(status == 401 and messages and messages[0].get("error") == "mcp_key", f"{label}连 /mcp 回 {status}：{messages}")
+        status, headers, messages = mcp_post(expected, hello, key)
+        reply = next((one for one in messages if one.get("id") == 1), None)
+        check(status == 200 and reply is not None and "result" in reply, f"握手回 {status}：{messages}")
+        result = (reply or {}).get("result", {})
+        self.mcp_url, self.mcp_key = expected, str(key)
+        self.mcp_session = headers.get("mcp-session-id", "")
+        self.mcp_protocol = str(result.get("protocolVersion", ""))
+        check(self.mcp_session and self.mcp_protocol, f"握手没给会话编号 / 协议版本：{headers}，{result}")
+        status, _, _ = mcp_post(expected, {"jsonrpc": "2.0", "method": "notifications/initialized"}, key, self.mcp_session, self.mcp_protocol)
+        check(status == 202, f"握手完的通知回 {status}")
+        tools = sorted(str(tool.get("name")) for tool in self.mcp_call(2, "tools/list", {}).get("tools", []))
+        must = {"start_turn", "end_turn", "start_writing", "submit_prose", "list_chapters", "read_chapter", "decide_proposals"}
+        check(must <= set(tools), f"工具清单少了 {sorted(must - set(tools))}：{tools}")
+        started = self.mcp_tool(3, "start_turn", {"author_message": "冒烟：看一眼目录"})
+        turn, conversation = started.get("turn"), started.get("conversation")
+        check(isinstance(turn, str) and isinstance(conversation, str), f"start_turn 没回这一轮和这条对话的编号：{started}")
+        ended = self.mcp_tool(4, "end_turn", {"turn": turn, "reply": "冒烟：只看了看，没改。"})
+        status, _, body = http("GET", self.url + "api/agent/threads")
+        check(status == 200, f"GET /api/agent/threads 回 {status}")
+        rows = {str(row.get("threadId")): row for row in json.loads(body)}
+        row = rows.get(str(conversation))
+        check(row is not None and isinstance(row.get("source"), dict), f"网页的对话列表里没有这条外部对话（{conversation}）：{list(rows)}")
+        say(f"  设置里的地址 {expected}；不带钥匙 / 钥匙不对 → 401；握手（协议 {self.mcp_protocol}）、{len(tools)} 个工具；"
+            f"start_turn → end_turn（{sorted(ended)}）；网页对话列表里有这一条，来源 {row['source'] if row else None}")
+
+    def mcp_call(self, rpc_id: int, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        status, _, messages = mcp_post(
+            self.mcp_url, {"jsonrpc": "2.0", "id": rpc_id, "method": method, "params": params}, self.mcp_key, self.mcp_session, self.mcp_protocol,
+        )
+        reply = next((one for one in messages if one.get("id") == rpc_id), None)
+        check(status == 200 and reply is not None and isinstance(reply.get("result"), dict), f"{method} 回 {status}：{messages}")
+        return dict((reply or {})["result"])
+
+    def mcp_tool(self, rpc_id: int, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        result = self.mcp_call(rpc_id, "tools/call", {"name": name, "arguments": arguments})
+        text = next((part.get("text") for part in result.get("content", []) if part.get("type") == "text"), None)
+        check(not result.get("isError") and isinstance(text, str), f"{name} 回了错：{result}")
+        value = json.loads(str(text))
+        check(isinstance(value, dict) and "error" not in value, f"{name} 被后台退回：{value}")
+        return dict(value)
+
+    def hold_streams(self) -> list[str]:
+        """停之前开着的长连接：每个网页都连着的 `/events`（读到 `ready`），外面的 AI 工具握手后开的那条 GET `/mcp`（Claude Code、Gemini CLI 用的
+        TypeScript SDK 收到握手完那条通知的 202 就开它）。回包对象留在 `self.streams` 里。"""
+        response = OPENER.open(urllib.request.Request(self.url + "api/events"), timeout=15)
+        check(response.status == 200, f"GET /api/events 回 {response.status}")
+        while True:
+            line = response.readline()
+            check(line, "/events 没发 ready 就断了")
+            if line.strip() == b"event: ready":
+                break
+        self.streams.append(("/events", response))
+        if self.mcp_session:
+            headers = {
+                "Authorization": f"Bearer {self.mcp_key}", "Accept": "text/event-stream",
+                "Mcp-Session-Id": self.mcp_session, "MCP-Protocol-Version": self.mcp_protocol,
+            }
+            response = MCP_OPENER.open(urllib.request.Request(self.mcp_url, headers=headers), timeout=15)
+            check(response.status == 200 and "text/event-stream" in response.headers.get("Content-Type", ""),
+                  f"GET /mcp 回 {response.status} {response.headers.get('Content-Type')}")
+            self.streams.append(("GET /mcp", response))
+        return [name for name, _ in self.streams]
+
+    def streams_closed_by_server(self) -> None:
+        """服务退出时把这几条流收掉了：剩下的读得完（读到头），不是一直开着。"""
+        for name, response in self.streams:
+            try:
+                response.read()
+            except (OSError, ValueError):
+                pass  # 服务那头断开连接也算收掉了
+            response.close()
+            say(f"  {name} 跟着收掉了")
+        self.streams.clear()
+
     def step_single_instance(self) -> None:
         second = self.launch("launcher-2.log")
         try:
@@ -400,16 +542,23 @@ class Smoke:
         say(f"  第二次启动退出码 0、说「已经在运行」；还是 pid {self.first.pid}、端口 {self.record['port']}")
 
     def step_stop(self) -> None:
+        # 开着长连接停（MCP 第一步 1b 修的那一处，`backend/events.py`）：流不自己收尾的话，启动器要等满 15 秒才退。
+        held = self.hold_streams()
+        started = time.monotonic()
         self.stop_signal(self.first)
         try:
             code = self.first.wait(timeout=30)
         except subprocess.TimeoutExpired:
             raise SmokeFailure("发了停止信号 30 秒还没退出") from None
+        elapsed = time.monotonic() - started
         check(code == 0, f"停止后退出码 {code}：\n{self.log_text('launcher-1.log')}")
+        check(elapsed < STOP_WITH_STREAMS_SECONDS,
+              f"开着 {'、'.join(held)} 发停止信号，{elapsed:.1f} 秒才退出（长连接挡住了退出，启动器等满 15 秒才走）：\n{self.log_text('launcher-1.log')}")
         self.wait_gone(self.record, 5.0)
+        self.streams_closed_by_server()
         output = self.log_text("launcher-1.log")
         check("正在运行" in output and "正在退出" in output, f"窗口里的字不对：\n{output}")
-        say(f"  {'CTRL_BREAK_EVENT' if WINDOWS else 'SIGTERM'} → 退出码 0、.running.json 删掉、端口不再监听")
+        say(f"  开着 {'、'.join(held)} 发 {'CTRL_BREAK_EVENT' if WINDOWS else 'SIGTERM'} → {elapsed:.1f} 秒退出、退出码 0、.running.json 删掉、端口不再监听")
 
     def same_port(self, record: dict[str, Any], when: str) -> None:
         """端口跟着运行文件夹走（``data/port.txt``）：浏览器里存的排版按端口分家，换了端口就回到默认（单子 order-be-stable-port）。"""
@@ -768,6 +917,9 @@ class Smoke:
     # ---------------------------------------------------------------- 收尾
 
     def cleanup(self) -> None:
+        for _name, response in self.streams:
+            response.close()
+        self.streams.clear()
         for process in self.processes:
             if process.poll() is None:
                 process.kill()
@@ -891,8 +1043,9 @@ def main(argv: list[str] | None = None) -> int:
         ("页面和接口", smoke.step_page_and_api),
         ("建书", smoke.step_create_book),
         ("存模型配置", smoke.step_save_model),
+        ("外面的 AI 工具连 /mcp", smoke.step_mcp),
         ("单实例", smoke.step_single_instance),
-        ("停", smoke.step_stop),
+        ("停（开着 /events 和 GET /mcp）", smoke.step_stop),
     ]
     if WINDOWS:
         steps.append(("Windows 额外：关控制台窗口", smoke.step_windows_console))

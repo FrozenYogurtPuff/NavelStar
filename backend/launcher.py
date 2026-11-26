@@ -329,9 +329,37 @@ class Service:
         return self.thread.is_alive()
 
     def stop(self, timeout: float = 15.0) -> None:
+        # 一并告诉 sse-starlette 发的那几条流该收尾了（`_sse_streams_exiting`）：不然开着外面的 AI 工具那条 GET /mcp 时，uvicorn 等它等满
+        # `timeout` 才放手，线程被丢下、lifespan 收尾（关 MCP 会话、停后台整理器）不跑。join 完放回去。
+        previous = _sse_streams_exiting(True)
         self.server.should_exit = True
-        self.thread.join(timeout)
+        try:
+            self.thread.join(timeout)
+        finally:
+            if previous is not None:
+                _sse_streams_exiting(previous)
         self.sock.close()
+
+
+def _sse_streams_exiting(value: bool) -> bool | None:
+    """立 / 放 sse-starlette 的 ``AppStatus.should_exit``（``sse_starlette.sse.AppStatus`` 的类属性，整个进程一个），交回原来的值；没装它交回 None。
+
+    MCP 第一步 1c 查出来的（fe 代做后端，CONTROL 11-27 定）：外面的 AI 工具握手以后开的 GET /mcp 长连接（Claude Code、Gemini CLI 用的
+    TypeScript SDK 都开）是 MCP SDK 经 sse-starlette 发的。sse-starlette 认「uvicorn 要退出了」靠两样：包 ``Server.handle_exit``（信号进来时
+    立这个全局）、从 SIGTERM 的信号处理反查 uvicorn 的 ``Server`` 看它的 ``should_exit``。便携版的 uvicorn 在这条线程里跑、不装信号处理，
+    启动器停它是直接立 ``should_exit``——两样都看不见，流不收尾，uvicorn 就一直等它。这个全局 sse-starlette 自己说了可以手动立
+    （``AppStatus.disable_automatic_graceful_drain`` 的说明）：每个事件循环一个监视任务每 0.5 秒看一次，立了就把这个循环里的流都收掉。
+
+    整个进程一个：立着的时候，进程里别的 uvicorn 发的 sse-starlette 流也会收——便携版一个进程只有这一个服务，没有别的；pytest 里一个进程
+    起好几个，所以 join 完放回原来的值。开着网页的 ``/events`` 不归它管（``backend/events.py`` 自己按事件循环收）。
+    """
+    try:
+        from sse_starlette.sse import AppStatus
+    except ImportError:  # pragma: no cover - MCP SDK 带着 sse-starlette
+        return None
+    previous = bool(AppStatus.should_exit)
+    AppStatus.should_exit = value
+    return previous
 
 
 def start_service(app: Any, home: Path) -> tuple[Service, int, str]:
