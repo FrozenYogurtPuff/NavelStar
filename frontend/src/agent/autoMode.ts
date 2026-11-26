@@ -75,7 +75,8 @@ export type RoundAuto = { readonly runId: string; readonly step: number };
 export type AutoDecision = {
   readonly itemId: string;
   readonly decision: "adopt" | "reject";
-  readonly result?: { readonly adopted: boolean; readonly why: string | null } | null;
+  /** `code`：后端那一条的 code（`locked` / `readonly` 记成「锁着」「只读锁定中」，同这一头那只手挡下来的那两种）。 */
+  readonly result?: { readonly adopted: boolean; readonly why: string | null; readonly code?: string | null } | null;
 };
 /** 后端滤掉的那几条（不在清单里、锁着、全局锁定中、重复……），各带一句为什么。 */
 export type AutoDropped = { readonly itemId: string; readonly why: string };
@@ -144,7 +145,7 @@ function parseDecisions(value: unknown): AutoDecision[] {
     out.push({
       itemId,
       decision: one.decision,
-      ...(done === null ? {} : { result: { adopted: done.outcome === "adopted", why: stringOrNull(done.why) } }),
+      ...(done === null ? {} : { result: { adopted: done.outcome === "adopted", why: stringOrNull(done.why), code: stringOrNull(done.code) } }),
     });
   }
   return out;
@@ -314,9 +315,14 @@ export async function settleAutoDecisions(
   let tally = NO_TALLY;
   for (const one of decisions) {
     if (cancelled()) break;
-    // 后端已经做了的那一条（名单里的类）：不替它按，照它的结局记（书由会话那一头接，`decideForAuto`）。
+    /*
+      后端已经做了的那一条（名单里的类）：不替它按，照它的结局记（书由会话那一头接，`decideForAuto`）。没成的按后端那一条的 code 分：锁着（`locked`）、只读锁定中
+      （`readonly`）同这一头那只手挡下来的那两种说法，别的算没动。~~一律算「没动」~~——替身想着的那一拍作者锁上了那一章，后端采纳时撞上锁，气泡上成了「1 条没动」
+      （第 4 批正文搬到后端以后 e2e `auto-mode.spec.ts`「替身还在想的时候作者锁上了这一章」现形；那一类以前走这一头的手，说「1 条锁着，没动」）。
+    */
     if (one.result !== undefined && one.result !== null) {
-      tally = add(tally, one.result.adopted ? "adopted" : "other");
+      const { code } = one.result;
+      tally = add(tally, one.result.adopted ? "adopted" : code === "locked" ? "locked" : code === "readonly" ? "globalLocked" : "other");
       continue;
     }
     /*

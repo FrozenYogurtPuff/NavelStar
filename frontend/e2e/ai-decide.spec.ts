@@ -87,8 +87,9 @@ test("作者说「可以，就这个」→ 那张卡变已采纳、正文里有�
   const before = await chapterText(world);
   expect(before).toContain("被潮气浸透一角");
 
-  // 后端那一次 decide_proposals 等到库里是 adopted 才回「已采纳」，模型原样说出来：这一句出来就是真采纳了。
-  await say(page, "可以，就这个", "已采纳「青绫纸」");
+  // 后端那一次 decide_proposals 写进书、记成 adopted 才回「已采纳」，模型原样说出来：这一句出来就是真采纳了。~~「已采纳「青绫纸」」~~——正文第 4 批搬到了
+  // 后端采纳（单子 order-adopt-b4），那一句说清改了哪一章、落在哪（`agent._text_adopted_line`）。
+  await say(page, "可以，就这个", "已采纳：改了「青绫纸」的正文：换掉了「被潮气浸透一角」那一处（能撤回）");
   await expect(card(page)).toContainText("已采纳", { timeout: 15_000 });
   await expect.poll(() => chapterText(world), { timeout: 15_000 }).toContain("被雨气浸透了半边");
   expect(await chapterText(world)).not.toContain("被潮气浸透一角");

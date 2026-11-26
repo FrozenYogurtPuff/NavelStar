@@ -3601,13 +3601,17 @@ export function ChangeListPanel({
       const active = run ?? hands.open();
       let end: RemoteEnd;
       try {
-        // 依赖链上后续条目的 `apply` 可能因前面刚在后端新建的行尚未接书而为 `null`：`beat.add` 仍照 payload 冻住目标章。
+        // 依赖链上后续条目的 `apply` 可能因前面刚在后端新建的行尚未接书而为 `null`：`beat.add` 仍照 payload 冻住目标章；正文两类（第 4 批，按段号接在前一块
+        // 后面那一种）照 target 冻住那一章。
+        const target = (item.target ?? {}) as Record<string, unknown>;
         const chapters =
           apply !== null
             ? chaptersTouchedBy(apply, latest.current.work)
             : item.kind === "beat.add" && typeof (item.payload as Record<string, unknown>)?.chapterId === "string"
               ? [(item.payload as Record<string, unknown>).chapterId as string]
-              : [];
+              : (item.kind === "text.replace" || item.kind === "text.insert") && typeof target.chapter_id === "string"
+                ? [target.chapter_id]
+                : [];
         const sent = await hands.adopt(active, item.id, seen, chapters, batch);
         end = remoteAdoptEnd(item.id, sent);
       } finally {
@@ -3691,7 +3695,13 @@ export function ChangeListPanel({
       都停在这里。对着最新那一份作品问（锁可能是按下去之后才点上的）。
     */
     // 「就用这一处」那一路（EXP-BATCH4 P4）：量的是作者指的那一处，~~照整张卡（末段 + 章末）量~~。
-    const lockTitle = lockOfItem(item, latest.current.work, undefined, occurrence);
+    /*
+      一趟一起采纳在后端写成过以后（`run.adopted > 0`），名单里的类不在这里问：页面上的书要等这一趟收完才接（设计 5.3），按段号接在前一块后面的那一块对着
+      旧书换算会落到别处、撞上不相干的锁（e2e `chain-lock`：只锁了 b6，第二块对着没接的书落进 b6，停在第 2 步「已锁定」）。后端那一趟自己对着真书问锁
+      （`adopt._locked`），卡上照前端那两句说（`remoteAdoptEnd` 的 locked / readonly）。
+    */
+    const staleBook = run !== undefined && run.adopted > 0 && remote !== undefined && adoptsOnBackend(item.kind);
+    const lockTitle = staleBook ? null : lockOfItem(item, latest.current.work, undefined, occurrence);
     if (lockTitle !== null) {
       setRefused((prev) => ({ ...prev, [item.id]: `${lockTitle}。` }));
       landed.current?.(false, lockTitle);
@@ -4461,8 +4471,11 @@ export function ChangeListPanel({
           这一趟已经在后端落过至少一条、整本书还没接回来（设计 5.3：等整趟收完再读一次整本）：依赖前面新建出来的行的后续条目
           （新故事线 → 新节点、时间点链、卷 → 章 → 节拍、卡 → 关系等）对着页面上未接书的旧 `work` 会判成 `missing`。交给后端对着
           真库重判——确实找不到时后端照旧回 `target_missing` 停下。
+          ~~只认 `missing`~~：页面上判出来的哪一种都可能是照写之前那一份算的——正文两类（第 4 批）第二块按段号接在第一块后面，页面上那一章还没有第一块，
+          判成「原文已变」、给不出 `apply`，链停在第 2 步说「原文已变」（e2e `paragraph-chain`、`chain-lock` 现形）。这一趟写成过一条以后，后面几条一律交后端对着
+          真库判（`told` 说作者认 drifted），判不过后端照它那一句停。
         */
-        const chainedOnBackend = onBackend && run !== null && verdict.outcome === "missing";
+        const chainedOnBackend = onBackend && run !== null && verdict.outcome !== "ready";
         if (!chainedOnBackend && verdict.outcome !== "ready" && verdict.outcome !== "drifted") {
           return halt(index, headline(verdict));
         }
@@ -4486,8 +4499,12 @@ export function ChangeListPanel({
         });
         if (!outcome.ok) return halt(index, outcome.why ?? "这一步没有写进作品、也没有记成已采纳", outcome.code);
         written.push(itemId);
-        // 写成一条报一次：胶囊下面「正在应用 3 / 7」照它走（作者 2026-09-28）。
-        onStep?.(written.length);
+        /*
+          写成一条报一次：胶囊下面「正在应用 3 / 7」照它走（作者 2026-09-28）。最后一条不在这里报：写成那一下和「走完」是同一拍，那一行直接收掉
+          （`live-apply-loading.spec.ts`）。~~每一条都报~~——名单里的类那一趟走完还要接一次整本书（`land`），最后一条报了，接书那一会儿胶囊下面停着
+          「正在应用 3 / 3」（第 4 批正文搬到后端以后 e2e 现形）；老路最后一条报完同一拍就 `onEnd`，屏幕上本来见不到它。
+        */
+        if (index < itemIds.length - 1) onStep?.(written.length);
       }
       await land();
       onEnd?.({ written, stop: null });

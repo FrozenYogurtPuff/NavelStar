@@ -26,14 +26,14 @@ describe("auto-step 回包里后端已经做了的那几条", () => {
       ]),
     );
     expect(parsed?.decisions).toEqual([
-      { itemId: "a", decision: "adopt", result: { adopted: true, why: null } },
-      { itemId: "b", decision: "adopt", result: { adopted: false, why: "已经有结论了" } },
+      { itemId: "a", decision: "adopt", result: { adopted: true, why: null, code: null } },
+      { itemId: "b", decision: "adopt", result: { adopted: false, why: "已经有结论了", code: "not_pending" } },
       { itemId: "c", decision: "adopt" },
       { itemId: "d", decision: "reject" },
     ]);
   });
 
-  it("记账：后端做了的那几条不替它按，成了算「采纳了」、没成算「没动」；result 是 null 的照旧按", async () => {
+  it("记账：后端做了的那几条不替它按，成了算「采纳了」、没成按 code 分（锁着 / 只读锁定中 / 没动）；result 是 null 的照旧按", async () => {
     let pressed: string[] = [];
     const handle = (itemId: string): LiveDeckHandle => ({
       itemId,
@@ -54,13 +54,16 @@ describe("auto-step 回包里后端已经做了的那几条", () => {
     const tally = await settleAutoDecisions(
       [
         { itemId: "a", decision: "adopt", result: { adopted: true, why: null } },
-        { itemId: "b", decision: "adopt", result: { adopted: false, why: "已经有结论了" } },
+        { itemId: "b", decision: "adopt", result: { adopted: false, why: "已经有结论了", code: "not_pending" } },
         { itemId: "c", decision: "adopt", result: null },
+        // 替身想着的那一拍作者锁上了：后端采纳时撞上锁（`adopt._locked`），同这一头那只手挡下来的那两种说法（第 4 批 e2e auto-mode 那一条现形）。
+        { itemId: "l", decision: "adopt", result: { adopted: false, why: "「第3章 青绫纸」已经由作者锁定", code: "locked" } },
+        { itemId: "g", decision: "adopt", result: { adopted: false, why: "只读锁定中，换到「允许修改」才能应用", code: "readonly" } },
       ],
       { deckOf: (itemId) => handle(itemId), sleep: () => Promise.resolve(), now: () => 0 },
       () => false,
     );
     expect(pressed).toEqual(["c"]);
-    expect(tally).toEqual({ adopted: 2, rejected: 0, locked: 0, globalLocked: 0, other: 1 });
+    expect(tally).toEqual({ adopted: 2, rejected: 0, locked: 1, globalLocked: 1, other: 1 });
   });
 });
