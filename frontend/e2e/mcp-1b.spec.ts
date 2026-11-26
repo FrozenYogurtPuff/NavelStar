@@ -163,10 +163,12 @@ test("外面的 AI 工具经 MCP 读、提、被后台退回、照作者的话�
   await expect(round.getByText(/照你的话/).first()).toBeVisible({ timeout: 15_000 });
   await expect.poll(() => steps.count()).toBeGreaterThan(stepsBefore);
   await expect(pane.locator("[data-external-live]")).toHaveCount(0, { timeout: 15_000 });
+  // 「过程」里读、提、被退回、采纳各一行（单子第 7 条那一张）。
+  await shoot(page, "2-外部对话-过程-读提退回采纳.png", pane);
   await round.getByRole("tab", { name: /^回复/ }).click();
   await expect(round).toContainText("章纲收好了，采纳了这一条。");
   await expect(round.locator('[data-card-status="adopted"]').first()).toBeVisible({ timeout: 15_000 });
-  await shoot(page, "2-外部对话-采纳以后.png");
+  await shoot(page, "3-外部对话-采纳以后-书跟着变.png");
 });
 
 test("没刷新的老页面（cookie 没了）存稿：头一下被页面钥匙拒（403），页面自己重拿、再发一次，存上", async ({ browser, world }) => {
@@ -227,7 +229,7 @@ test("设置「在 AI 工具里连接」：地址就是后端的 /mcp；钥匙�
   expect(oldKey.length).toBeGreaterThanOrEqual(24);
   expect(await initialize(world, oldKey)).toBe(200);
   await expect(page.locator('[data-connect-snippet="Claude Code 的连接命令"] [data-connect-code]')).toContainText(`${world.backendBase}/mcp --header "Authorization: Bearer ${oldKey}"`);
-  await shoot(page, "3-设置-在AI工具里连接.png");
+  await shoot(page, "4-设置-在AI工具里连接.png");
 
   await page.getByRole("button", { name: "换一把", exact: true }).click();
   await page.getByRole("button", { name: "确认更换", exact: true }).click();
