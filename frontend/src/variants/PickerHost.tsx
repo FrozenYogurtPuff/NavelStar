@@ -217,7 +217,7 @@ export function PickerHost({ children }: { children: ReactNode }) {
               // 画着影子的时候不许从选择器里凭空造一个时刻出来（L6）。判据同别处：
               // `session.liveLocked`，全仓一个。**闸在这里，不在 `createMoment` 里面**
               // ——那个函数要回一个 id，中途退出只能编一个假的。
-              if (session.liveLocked) return;
+              if (session.writeLocked) return;
               request.onPick(createMoment(session, target, title));
               close();
             },
@@ -328,7 +328,7 @@ function MomentPicker({
         draftPlaceholder: "新时间点",
         onInsert: (target, title) => {
           // 同上一处那道闸（L6）。
-          if (session.liveLocked) return;
+          if (session.writeLocked) return;
           // Taken, not committed. Closing here would throw away every other
           // moment the author had picked — the single-select shape can close
           // on creation only because there is nothing else to lose.

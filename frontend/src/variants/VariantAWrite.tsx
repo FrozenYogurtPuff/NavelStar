@@ -78,6 +78,7 @@ import {
   useSession,
   type Session,
 } from "../session";
+import { elsewhereStep } from "../bookReadOnly";
 import { useDataColor } from "../theme/dataColor";
 // 删卷、挪章那两处用（作者 09-30）。单独一行：上面那一段 import fe 那一边也在改。
 import type { VolumeDissolvePlan } from "../session";
@@ -415,6 +416,7 @@ function OutlineJump({
   title,
   onJump,
   onDelete,
+  deleteBlocked = null,
   lock,
 }: {
   scope: "volume" | "chapter";
@@ -422,6 +424,8 @@ function OutlineJump({
   /** ↗ 那一下（`session.openOutlineAt`）。~~这一格自己订阅会话~~：章树一章一颗，由那一层递（EXP-BATCH2 单 5 · M4）。 */
   onJump: () => void;
   onDelete?: () => void;
+  /** 删不了时（这一页只能看）× 灰着、悬停这一句。 */
+  deleteBlocked?: string | null;
   /**
    * 锁那一颗，摆在 × 和 ↗ 中间（作者 11-15「统一成× 🔒↗ 吧」：七页行上那几颗一律从左到右删除、锁、跳过去）。~~锁是这一行最右边那一格、↗ 在它左边~~
    * （作者 10-21）——推翻了。× 和 ↗ 平时 `opacity-0` 照样占位，锁着的行平时只露锁，指上去另外两颗出来，锁不挪地方。
@@ -512,8 +516,10 @@ function OutlineJump({
       <button
         type="button"
         aria-label={`删除「${title}」`}
+        title={deleteBlocked ?? undefined}
+        disabled={deleteBlocked !== null}
         onClick={onDelete}
-        className="grid h-4 w-4 shrink-0 place-items-center rounded text-[13px] leading-none text-(color:--c-8d8277) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"
+        className="grid h-4 w-4 shrink-0 place-items-center rounded text-[13px] leading-none text-(color:--c-8d8277) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-(color:--c-c4bab0)"
       >
         <Glyph name="close" />
       </button>
@@ -760,6 +766,8 @@ type TreeRowCtx = {
   recalled: boolean;
   lockView: (target: LockTarget) => LockView;
   lockBlocked: string | null;
+  /** 这一页只能看（单子 order-fix-readonly-import）时删不了章，× 灰着、悬停这一句；能删是 `null`。 */
+  deleteBlocked: string | null;
 };
 const TreeRowContext = createContext<TreeRowCtx | null>(null);
 function useTreeRowContext(): TreeRowCtx {
@@ -1049,6 +1057,7 @@ const ChapterRow = memo(function ChapterRow({
              了地方，那条裁决没跟着挪走。 */
           // 画着影子的时候删不掉章（判据只有会话的 `liveLocked` 一个），见 `TreeRowContext.acts.remove`。
           onDelete={() => ctx.acts.remove(item.id)}
+          deleteBlocked={ctx.deleteBlocked}
           /*
             锁定（作者 10-21）：~~这一行最右边那一格，同卷那一行~~——作者 11-15「统一成× 🔒↗ 吧」：夹在 × 和 ↗ 中间（`OutlineJump` 的 `lock`），
             同卷那一行；× 和 ↗ 平时看不见照样占位，锁着时只露锁、指上去两边出来，锁不挪。
@@ -1339,7 +1348,7 @@ function StructureTree({
    * 闸放在每一个写入口的处理器里，不是靠上面那层 `dimmed` 的 `pointer-events-none`：
    * 「看起来灰了」不是锁住了（`implement.md` §7）。淡色照加，那是说给作者听的。
    */
-  const treeLocked = session.liveLocked;
+  const treeLocked = session.writeLocked;
   /*
     换到一条落在这棵树上的提议时（章、节拍那几类：点卡、胶囊前进后退、采纳拒绝后跳下一条……），树落到它的第一处改动上（作者 10-12：
     「diff mode里预览部分，直接移动到出现diff的部分」，`landing.ts`）。~~这棵树一处 `scrollTop` 都不为 live 写~~：作者停在树的下面一截时，
@@ -1553,7 +1562,9 @@ function StructureTree({
   latestWork.current = session.planWork;
   const rowRecalled = session.liveRecalled !== null;
   const rowLiveLock = useLiveLock();
-  const rowLockBlocked = rowRecalled ? rowLiveLock.step("改锁定") : null;
+  // 在看历史修改，或者这一页只能看（单子 order-fix-readonly-import）：锁改不了、× 删不了，各说那一句（`useLiveLock` 按哪一样锁着说）。
+  const rowLockBlocked = rowRecalled || session.bookElsewhere ? rowLiveLock.step("改锁定") : null;
+  const rowDeleteBlocked = session.bookElsewhere ? elsewhereStep("删除") : null;
   const rowPreviewSide: LivePreviewSide = useShownDiffView() === "old" ? "before" : "after";
   const rowLockPending = session.lockPending;
   const rowLocks = session.planWork.locks;
@@ -1572,10 +1583,11 @@ function StructureTree({
       recalled: rowRecalled,
       lockView: (target) => lockViewOf(lockStateOf(latestWork.current), target, { pending: rowLockPending[lockKey(target)] }),
       lockBlocked: rowLockBlocked,
+      deleteBlocked: rowDeleteBlocked,
     }),
     // 锁换了（`rowLocks`）每一行的锁都可能跟着换样子：这一份要换、行全画。读书走 ref，不靠这张表。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [liveLayers, rowPreviewSide, rowRecalled, rowLockBlocked, rowLockPending, rowLocks],
+    [liveLayers, rowPreviewSide, rowRecalled, rowLockBlocked, rowDeleteBlocked, rowLockPending, rowLocks],
   );
 
   return (
@@ -1622,13 +1634,16 @@ function StructureTree({
             和「作品结构」「+ 新增卷」排在同一行里、不另包一层（页名那一格 `flex-1` 吃掉多出来的宽，两颗靠右）。 */}
         <SelectToggle selection={selection} blocked={deleteBlocked} />
         <TinyButton
+          // 这一页只能看（单子 order-fix-readonly-import）：灰着、悬停说那一句。
+          disabled={rowDeleteBlocked !== null}
+          title={rowDeleteBlocked === null ? undefined : elsewhereStep("新增卷")}
           // 画着影子的时候新建不了卷。
           onClick={() => {
             if (treeLocked) return;
             setCreatingVolume(true);
           }}
           // 主按钮那一身（浅琥珀底、细边框，同 `ListAction`）；字照旧「+ 新增卷」——作者 09-12 写的就是这几个字，可访问名也是它。
-          className="h-[26px] rounded-[7px] border border-(color:--c-e6d3ae) bg-(color:--c-fbf3e6) px-2 py-0 text-[12px] text-(color:--c-8b5716) shadow-sm hover:bg-(color:--c-fdf7ec)"
+          className="h-[26px] rounded-[7px] border border-(color:--c-e6d3ae) bg-(color:--c-fbf3e6) px-2 py-0 text-[12px] text-(color:--c-8b5716) shadow-sm hover:bg-(color:--c-fdf7ec) disabled:cursor-not-allowed disabled:opacity-50"
         >
           + 新增卷
         </TinyButton>
@@ -1808,6 +1823,7 @@ function StructureTree({
                 <OutlineJump
                   scope="volume"
                   title={bucket.volume.title}
+                  deleteBlocked={rowDeleteBlocked}
                   onJump={() => {
                     if (bucket.volume !== null) session.openOutlineAt({ scope: "volume", id: bucket.volume.id });
                   }}
@@ -2306,6 +2322,8 @@ function StructureTree({
                 <button
                   type="button"
                   aria-label={`在「${bucket.title}」末尾添加章`}
+                  title={rowDeleteBlocked === null ? undefined : elsewhereStep("添加章")}
+                  disabled={rowDeleteBlocked !== null}
                   onClick={() => createUnnamedChapterIn(bucket.volume?.id ?? null)}
                   className={`${ADD_ROW_FRAME} text-left hover:bg-white/60`}
                 >
@@ -7846,6 +7864,11 @@ export function WriteSurface() {
         setFinding(true);
         return;
       }
+      // 只能看的那一页（`bookElsewhere`，单子 order-fix-readonly-import）：⌘F 照找，⌘Z / ⇧⌘Z / ⌘Y 吃掉不做——撤销换的是本地这一份，存不上。
+      if (session.writeLocked && accel && (event.key === "z" || event.key === "Z" || event.key === "y" || event.key === "Y")) {
+        event.preventDefault();
+        return;
+      }
       if (accel && (event.key === "z" || event.key === "Z")) {
         event.preventDefault();
         if (event.shiftKey) redo();
@@ -7865,7 +7888,7 @@ export function WriteSurface() {
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [finding, redo, undo, session.liveLocked]);
+  }, [finding, redo, undo, session.liveLocked, session.writeLocked]);
 
   /**
    * 点一下 live 画的那一处 → 回侧栏看那张卡（L7x）。没有正亮着的那一条时是 `null`。
@@ -7963,7 +7986,7 @@ export function WriteSurface() {
     overviewChapterId !== null &&
     ((session.changePreview !== null && session.changePreview.chapterId === overviewChapterId) ||
       finding ||
-      (!session.liveLocked && chapter !== null && chapter.beats.some((beat) => beat.id === session.beatId)) ||
+      (!session.writeLocked && chapter !== null && chapter.beats.some((beat) => beat.id === session.beatId)) ||
       session.manuscriptJump?.chapterId === overviewChapterId ||
       session.writingTarget?.chapterId === overviewChapterId ||
       session.formalLanding?.chapterId === overviewChapterId);
@@ -8049,7 +8072,7 @@ export function WriteSurface() {
       range: beat.range,
       colorIndex: index,
       color: beat.color,
-      active: beat.id === session.beatId && !session.liveLocked,
+      active: beat.id === session.beatId && !session.writeLocked,
     }),
   );
   /**
@@ -8121,9 +8144,9 @@ export function WriteSurface() {
    * **只是让位，不是关掉**：`session.beatId` 一个字没动，退出之后节拍模式原样回来。
    * 作者的选择不该被另一个功能顺手清掉。
    */
-  const beatModeActive = selectedBeat !== null && !session.liveLocked;
+  const beatModeActive = selectedBeat !== null && !session.writeLocked;
   const initialBeatSelection =
-    !session.liveLocked && selectedBeat !== null && initialBeatId === selectedBeat.id;
+    !session.writeLocked && selectedBeat !== null && initialBeatId === selectedBeat.id;
 
 
   /**
@@ -8140,7 +8163,7 @@ export function WriteSurface() {
     ~~光标停在哪儿就从哪儿拆（`splitPointAt`）、光标在节拍中间就拦（「挪到节拍开头 / 结尾」）~~：拆点只在两段之间（那条线），跨节拍不拦、后端把节拍拆成两段。
   */
   const frozenNote = session.frozenChapters[chapter.id];
-  const structureBlocked = session.liveLocked
+  const structureBlocked = session.writeLocked
     ? liveLock.step("拆分或合并章节")
     : frozenNote !== undefined
       ? `${frozenNote}好了再拆分或合并。`
@@ -8252,7 +8275,7 @@ export function WriteSurface() {
   };
   // ⌘Z / 工具条撤销：刚拆完、合完还没打过字，撤的是那一步（同底下那一行「撤销」）。画着 AI 影子时不撤（同那一行按不下去）。
   structureUndoRef.current = () => {
-    if (!structureUndoArmed || session.authorStructureStep === null || undoBusy || session.liveLocked) return false;
+    if (!structureUndoArmed || session.authorStructureStep === null || undoBusy || session.writeLocked) return false;
     void undoStep();
     return true;
   };
@@ -8296,7 +8319,7 @@ export function WriteSurface() {
    * ——两道等价的闸门谁都以为对方守着，拆掉一道时测试还是绿的。
    */
   const titleEditing =
-    titleEdit !== null && titleEdit.chapterId === chapter.id && !session.liveLocked;
+    titleEdit !== null && titleEdit.chapterId === chapter.id && !session.writeLocked;
   /*
    * 抬头叠在正文上、随滚动收起的条件（`useHeaderReveal`）：正文编辑那一支才叠（预览提议那一支是另一块正文 `PreviewManuscript`，抬头照旧在排版里、不收）；
    * 调节拍时「完成」在抬头那一行里、改章名时框在抬头里，这两种时候整块露着。

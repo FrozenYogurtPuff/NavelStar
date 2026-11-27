@@ -31,7 +31,7 @@ export function StoryLineSettings({ lineId, onClose }: { lineId: string; onClose
   const session = useSession();
   /** 锁着时那一句的开头：预览提议，还是查看历史修改（`useLiveLock`）。 */
   const lock = useLiveLock();
-  const locked = session.liveLocked;
+  const locked = session.writeLocked;
   const line = session.planWork.lines.find((one) => one.id === lineId);
   const dialogRef = useRef<HTMLDivElement>(null);
 
@@ -121,7 +121,7 @@ export function StoryLineSettings({ lineId, onClose }: { lineId: string; onClose
   };
 
   const commit = (next: FieldDef[]) => {
-    if (session.liveLocked) return;
+    if (session.writeLocked) return;
     // 不合规矩：草稿留着、组件里就地说那一句，不发（后端也会 422）。
     if (templateProblem(next) !== null) return;
     const saved = line.fields;
@@ -248,7 +248,7 @@ export function StoryLineSettings({ lineId, onClose }: { lineId: string; onClose
             onConfirm={() => {
               const held = dropping;
               setDropping(null);
-              if (session.liveLocked) return;
+              if (session.writeLocked) return;
               save(held.fields, true);
             }}
           />

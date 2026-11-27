@@ -26,6 +26,8 @@ import { refShadowOf, type LiveNodeAdd } from "./liveOutline";
 import { DERIVED, REFS_TAG, TIME_TAG } from "./look";
 import { NodeFieldTags } from "./NodeFieldTags";
 import type { DetailsEdit } from "./OutlineWorkbench";
+import { useBookElsewhere } from "../session";
+import { elsewhereStep } from "../bookReadOnly";
 
 /**
  * 大纲右边的节点详情（第二版，作者 10-06：「适当优化节点详情部分，使其适配现在的UI设计」）。
@@ -64,10 +66,12 @@ export function OutlineDetails({
   /** 打开这条线的设置（作用描述、节点模板，`StoryLineSettings`）。 */
   onLineSettings: (lineId: string) => void;
 }) {
+  // 这一页只能看（单子 order-fix-readonly-import）：判锁的那几颗按钮灰着、悬停说那一句。
+  const elsewhere = useBookElsewhere();
   const session = useSession();
   // 线色是作者给的数据色：深色主题下只调明暗（`theme/dataColor.ts`）。
   const shownData = useDataColor();
-  const locked = session.liveLocked;
+  const locked = session.writeLocked;
   const openPicker = usePicker();
   const [refEditorOpen, setRefEditorOpen] = useState(false);
   const [rangeMode, setRangeMode] = useState(false);
@@ -138,7 +142,7 @@ export function OutlineDetails({
         >
           {PLAN_NODE_HISTORY}
         </button>
-        <button
+        <button disabled={elsewhere} title={elsewhere ? elsewhereStep("删除这个节点") : undefined}
           type="button"
           onClick={() => onDelete(node)}
           className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[12.5px] text-(color:--c-a0524a) transition hover:bg-(color:--c-f6e3df)"
@@ -260,7 +264,7 @@ export function OutlineDetails({
         <section>
           <div className={label}>{node.textRefs.length >= 2 ? "默认对应时间" : "对应时间"}</div>
           <div className="mt-1.5 flex flex-wrap items-center gap-2">
-            <button
+            <button disabled={elsewhere} title={elsewhere ? elsewhereStep("改这个节点") : undefined}
               type="button"
               aria-label="对应时间"
               onClick={pickTime}
@@ -292,7 +296,7 @@ export function OutlineDetails({
             <span className={label}>
               对应正文{refs.derived && refs.spans.length > 0 && <span className="ml-1 opacity-80">· 取自子节点</span>}
             </span>
-            <button type="button" onClick={toggleRefEditor} className="text-[12.5px] text-(color:--c-9a5a00) transition hover:text-(color:--c-7a4700)">
+            <button disabled={elsewhere} title={elsewhere ? elsewhereStep("改这个节点") : undefined} type="button" onClick={toggleRefEditor} className="text-[12.5px] text-(color:--c-9a5a00) transition hover:text-(color:--c-7a4700)">
               {refEditorOpen ? "收起" : "＋ 添加"}
             </button>
           </div>
@@ -326,11 +330,11 @@ export function OutlineDetails({
               );
               const when = own === undefined || node.textRefs.length < 2 ? null : own.timePointId ? timeTitle(work, own.timePointId) : `${timeTitle(work, timeAt(work, node, own))}（继承）`;
               const time = own !== undefined && when !== null && (
-                <button
+                <button disabled={elsewhere}
                   type="button"
                   aria-label={`第 ${index + 1} 处对应时间`}
                   // 放不下截了字时，鼠标停上去看全文。
-                  title={when}
+                  title={elsewhere ? `${when}。${elsewhereStep("改对应时间")}` : when}
                   onClick={() => {
                     if (locked) return;
                     openPicker({
@@ -383,7 +387,7 @@ export function OutlineDetails({
                   )}
                   {markLabel !== undefined && <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] text-(color:--c-7c6f63)">{markLabel}</span>}
                   {own !== undefined && (
-                    <button
+                    <button disabled={elsewhere} title={elsewhere ? elsewhereStep("改这个节点") : undefined}
                       type="button"
                       aria-label={`删除第 ${index + 1} 处对应正文`}
                       onClick={() => {
@@ -443,7 +447,7 @@ export function OutlineDetails({
                 </button>
               ))}
               <div className="flex gap-2">
-              <button
+              <button disabled={elsewhere} title={elsewhere ? elsewhereStep("改这个节点") : undefined}
                 type="button"
                 onClick={toggleRefEditor}
                 className="rounded-lg bg-white px-3 py-2 text-[12.5px] text-(color:--c-756b62) ring-1 ring-(color:--c-e4ddd5) transition hover:ring-(color:--c-c69745)"

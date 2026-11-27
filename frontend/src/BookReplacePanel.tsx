@@ -68,7 +68,7 @@ export function BookReplace({ query }: { query: string }) {
 
   const ask = (): ReplaceAsk => ({ find: query, replace: replaceWith, caseSensitive: matchCase, parts: pickedCategories(pick) });
   /** 写不动的原因（画着 AI 影子 / 一轮还在回答 / 全自动在跑）；能写是 `null`。 */
-  const writeBlocked = session.liveLocked ? lock.step("替换") : askBlocked;
+  const writeBlocked = session.writeLocked ? lock.step("替换") : askBlocked;
 
   const loadPreview = async (): Promise<ReplacePreview | null> => {
     setBusy("preview");

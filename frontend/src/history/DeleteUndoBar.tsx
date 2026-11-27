@@ -80,7 +80,7 @@ export function DeleteUndoBar() {
 
   const undo = async (entry: DeleteUndoEntry) => {
     if (busy) return;
-    const blocked = session.liveLocked ? lock.step("撤回删除") : askBlocked;
+    const blocked = session.writeLocked ? lock.step("撤回删除") : askBlocked;
     if (blocked !== null) {
       setNote(blocked, true);
       return;

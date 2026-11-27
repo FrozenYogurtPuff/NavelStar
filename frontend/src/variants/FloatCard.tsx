@@ -38,6 +38,7 @@ import { fieldValuesAt, standingAt, timeTitle, versionAt } from "../model";
 import { manuscriptLook, PlainTextManuscript, type ManuscriptBeatBand } from "../PlainTextManuscript";
 import type { Tensed, Work } from "../types";
 import { liveLockLead } from "../liveMode";
+import { ELSEWHERE_LEAD } from "../bookReadOnly";
 import { useLiveLock } from "../session";
 import { Glyph } from "../ui";
 import { CardFieldValues, fieldLiveDiffs } from "./CardFieldValues";
@@ -102,6 +103,8 @@ export type CardEditing = {
 export type CardLock =
   /** live 画着改动；`recalled` = 在查看历史修改（已处理的卡 ↗），那一句开头照它换（`liveLockLead`）。 */
   | { readonly kind: "live"; readonly recalled: boolean }
+  /** 这本书在另一个页面里开着，这一页只能看（`session.bookElsewhere`，单子 order-fix-readonly-import）。 */
+  | { readonly kind: "elsewhere" }
   | { readonly kind: "frozen"; readonly why: string }
   | { readonly kind: "main" }
   | { readonly kind: "otherFloat" };
@@ -111,6 +114,8 @@ function lockWords(lock: CardLock): string {
     case "live":
       // ~~「live mode 正在正文上画改动，浮窗里先只看。」~~（作者 10-29 文案自查，CONTROL 定）：开头分预览提议 / 查看历史修改。
       return `${liveLockLead(lock.recalled)}，浮窗里先只能看。`;
+    case "elsewhere":
+      return `${ELSEWHERE_LEAD}。`;
     case "frozen":
       return `${lock.why}好了之前这一章先不能改。`;
     case "main":
@@ -489,7 +494,7 @@ export function FloatCard({
 
   const lock = ((): CardLock | null => {
     if (edit === undefined || writable === undefined) return null;
-    if (edit.liveLocked) return { kind: "live", recalled: liveLock.recalled };
+    if (edit.liveLocked) return liveLock.elsewhere ? { kind: "elsewhere" } : { kind: "live", recalled: liveLock.recalled };
     const frozen = card.frozenWith === null ? undefined : edit.frozenChapters[card.frozenWith];
     if (frozen !== undefined) return { kind: "frozen", why: frozen };
     if (chapterId !== null && chapterId === edit.mainChapterId) return { kind: "main" };

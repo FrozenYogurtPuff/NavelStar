@@ -1,6 +1,8 @@
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import { useDataColor } from "../theme/dataColor";
 import { Glyph } from "../ui";
+import { useBookElsewhere } from "../session";
+import { elsewhereStep } from "../bookReadOnly";
 
 /**
  * 列表栏的骨架（作者 11-14 批的左侧导航，单子 order-left-rail 第 3 节）：七页同一套零件，样子照 exp 原型 `proto-rail4.mjs` 的 css 那一段——
@@ -23,12 +25,16 @@ export function ListHead({ title, action }: { title: string; action?: ReactNode 
 }
 
 /** 「＋ 新建…」那颗主按钮：浅琥珀底、细边框（原型 `.cta`）。 */
-export function ListAction({ children, className = "", ...rest }: ComponentPropsWithoutRef<"button">) {
+export function ListAction({ children, className = "", disabled, title, ...rest }: ComponentPropsWithoutRef<"button">) {
+  // 「＋ 新建…」都是往书里加东西：这一页只能看（单子 order-fix-readonly-import）时灰着、悬停说那一句。
+  const elsewhere = useBookElsewhere();
   return (
     <button
       type="button"
       data-list-action=""
       {...rest}
+      disabled={disabled === true || elsewhere}
+      title={elsewhere ? elsewhereStep("新建") : title}
       className={`inline-flex h-[26px] shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] border border-(color:--c-e6d3ae) bg-(color:--c-fbf3e6) pl-[7px] pr-[9px] text-[12px] text-(color:--c-8b5716) shadow-sm transition-colors hover:bg-(color:--c-fdf7ec) disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
     >
       <Glyph name="plus" className="text-[13px]" />
@@ -111,6 +117,8 @@ export function ListSection({
   add?: { label: string; onClick: () => void; disabled?: boolean };
   className?: string;
 }) {
+  // 组标题右边那颗「＋」也是往书里加东西：这一页只能看时灰着（单子 order-fix-readonly-import）。
+  const elsewhere = useBookElsewhere();
   return (
     <div data-list-section="" className={`mb-1 mt-3 flex h-[22px] items-center gap-1.5 pl-[18px] pr-3 text-[11.5px] text-(color:--c-81766d) ${className}`}>
       <b className="min-w-0 truncate font-semibold text-(color:--c-6b6058)">{title}</b>
@@ -119,8 +127,8 @@ export function ListSection({
         <button
           type="button"
           aria-label={add.label}
-          title={add.label}
-          disabled={add.disabled}
+          title={elsewhere ? elsewhereStep("新建") : add.label}
+          disabled={add.disabled === true || elsewhere}
           onClick={add.onClick}
           className="ml-auto grid h-5 w-5 shrink-0 place-items-center rounded-md text-[13px] text-(color:--c-8d8277) transition-colors hover:bg-(color:--c-fffdf9) hover:text-(color:--c-6b6058) disabled:cursor-not-allowed disabled:opacity-50"
         >

@@ -36,7 +36,7 @@ export function HistoryWorkbench({
         onRestored={onRestored}
         chapterText={chapterText}
         onChapterRestored={onChapterRestored}
-        liveLocked={session.liveLocked}
+        liveLocked={session.writeLocked}
         tabTarget={tabTarget}
       />
       <UnifiedSidebar sections={[]} pane={<CollabPaneSlot />} />

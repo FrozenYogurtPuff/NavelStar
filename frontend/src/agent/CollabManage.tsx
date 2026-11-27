@@ -21,6 +21,8 @@ import { readChangeList } from "./changeListReads";
 import { relativeTime } from "./collabOutcome";
 import { noteThreadTitles, useThreadTitle } from "./threadTitles";
 import { TitleText } from "./TitleText";
+import { useBookElsewhere } from "../session";
+import { elsewhereStep } from "../bookReadOnly";
 
 /**
  * 「协作对话管理」（EXP-BATCH15 单 35，作者 11-10 批；盖住 R13）。
@@ -354,6 +356,10 @@ function ThreadDetail({
   /** 每一轮提了哪几条（连已删除那几轮一起读，同卡那一份：`readChangeList(…, includeDeleted)`），按提的先后。 */
   const [itemsByRound, setItemsByRound] = useState<ReadonlyMap<string, readonly string[]>>(new Map());
   const [busy, setBusy] = useState(false);
+  // 这一页只能看（单子 order-fix-readonly-import）：归档、取消归档、撤回删除都写进书里的协作记录，按不下去；「在协作栏打开」照常（看）。
+  const elsewhere = useBookElsewhere();
+  const writeOff = busy || elsewhere;
+  const writeTitle = elsewhere ? elsewhereStep("归档或撤回删除") : undefined;
   const [note, setNote] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const reload = useCallback(() => setReloadToken((value) => value + 1), []);
@@ -430,18 +436,18 @@ function ThreadDetail({
                 </button>
               )}
               {value.status === "shown" && (
-                <button type="button" className={BUTTON} data-manage-action="archive" disabled={busy} onClick={() => void act(() => moveThread(threadId, "archive"), "已归档")}>
+                <button type="button" className={BUTTON} data-manage-action="archive" disabled={writeOff} title={writeTitle} onClick={() => void act(() => moveThread(threadId, "archive"), "已归档")}>
                   归档
                 </button>
               )}
               {value.status === "archived" && (
-                <button type="button" className={BUTTON} data-manage-action="unarchive" disabled={busy} onClick={() => void act(() => moveThread(threadId, "unarchive"), "已取消归档")}>
+                <button type="button" className={BUTTON} data-manage-action="unarchive" disabled={writeOff} title={writeTitle} onClick={() => void act(() => moveThread(threadId, "unarchive"), "已取消归档")}>
                   取消归档
                 </button>
               )}
               {value.status === "deleted" && (
                 // 整条删掉的那一颗：~~「恢复」~~ 和单删一轮的同叫「撤回删除」（单 37，作者 11-11）。后端路由照旧是 `restore`。
-                <button type="button" className={BUTTON} data-manage-action="restore" disabled={busy} onClick={() => void act(() => moveThread(threadId, "restore"), RESTORED)}>
+                <button type="button" className={BUTTON} data-manage-action="restore" disabled={writeOff} title={writeTitle} onClick={() => void act(() => moveThread(threadId, "restore"), RESTORED)}>
                   撤回删除
                 </button>
               )}
@@ -471,7 +477,7 @@ function ThreadDetail({
               round={round}
               number={index + 1}
               threadDeleted={value.status === "deleted"}
-              busy={busy}
+              busy={writeOff}
               itemIds={itemsByRound.get(round.id) ?? []}
               renderItem={(itemId) => renderItem(threadId, itemId)}
               onRestore={() => void act(() => restoreRound(threadId, round.id), RESTORED)}
@@ -499,6 +505,7 @@ function RoundBlock({
   renderItem: (itemId: string) => ReactNode;
   onRestore: () => void;
 }) {
+  const elsewhereTitle = useBookElsewhere() ? elsewhereStep("撤回删除") : null;
   /** 单删的这一轮（整条已删除的那几轮也是 `deleted`，可它们跟着整条回来，不另给「撤回删除」——`deletedAt` 是单删那一刻，整条删的是 `null`）。 */
   const deletedAlone = round.deleted && round.deletedAt !== null;
   return (
@@ -508,7 +515,7 @@ function RoundBlock({
         <span>{relativeTime(round.createdAt, new Date())}</span>
         {round.deleted && <span className="rounded-md bg-(color:--c-f6e9e6) px-1.5 py-0.5 text-[11px] text-(color:--c-9a5b4f)">已删除</span>}
         {deletedAlone && (
-          <button type="button" className={`${BUTTON} ml-auto`} disabled={busy} onClick={onRestore}>
+          <button type="button" className={`${BUTTON} ml-auto`} disabled={busy} title={elsewhereTitle ?? undefined} onClick={onRestore}>
             撤回删除
           </button>
         )}

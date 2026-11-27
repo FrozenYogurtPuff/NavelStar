@@ -28,6 +28,7 @@ import { imeComposing } from "../ime";
 import { chapterLabel, derivedTextRefs, derivedTimeRange, nodeNumber, planNodeAtCaret, timeTitle } from "../model";
 import { liveLockLead } from "../liveMode";
 import { useLiveLock, useSession, type WriteRefusal } from "../session";
+import { elsewhereStep } from "../bookReadOnly";
 import { useDataColor } from "../theme/dataColor";
 import type { FieldDef, FieldValue, NarrativeSpan, PlanNode, StoryLine, TextRef, Work } from "../types";
 import { emptyValue } from "../fieldTemplates";
@@ -896,8 +897,11 @@ function Toolbar({
   onQuery,
   multi,
   multiBar,
+  blocked = null,
 }: {
   canEdit: boolean;
+  /** 这一页只能看（单子 order-fix-readonly-import）：这一排改东西的都灰着、悬停这一句；能改是 `null`。 */
+  blocked?: string | null;
   canUndo: boolean;
   canRedo: boolean;
   fold: FoldControls;
@@ -939,7 +943,8 @@ function Toolbar({
           type="button"
           onMouseDown={keepFocus}
           onClick={onAdd}
-          title="在选中的节点下面新建一个同级节点（回车）"
+          disabled={blocked !== null}
+          title={blocked ?? "在选中的节点下面新建一个同级节点（回车）"}
           className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl bg-(color:--c-172c2a) pl-2.5 pr-3 text-[13px] font-medium text-(color:--c-f6e7b0) shadow-[0_3px_10px_var(--c-r23-44-42-0_22)] transition hover:bg-(color:--c-22403c)"
         >
           <span className="text-[16px] leading-none">＋</span>节点
@@ -947,34 +952,34 @@ function Toolbar({
         {/* 红色「删除」（作者 10-06）：删选中的那一个连同子树；非空的先问（`requestDelete`）。 */}
         <button
           type="button"
-          disabled={!canEdit}
+          disabled={!canEdit || blocked !== null}
           onMouseDown={keepFocus}
           onClick={onDelete}
-          title="删除选中的节点（连同它下面的）"
+          title={blocked ?? "删除选中的节点（连同它下面的）"}
           className="inline-flex h-8 shrink-0 items-center rounded-xl bg-(color:--c-fbe9e5) px-3 text-[13px] font-medium text-(color:--c-b23f34) ring-1 ring-(color:--c-efc4bb) transition hover:bg-(color:--c-f7d9d2) hover:text-(color:--c-962f26) disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-(color:--c-fbe9e5)"
         >
           删除
         </button>
         {multi}
         <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-xl bg-(color:--c-f3eee7) p-0.5">
-          <button type="button" aria-label="缩进" disabled={!canEdit} onMouseDown={keepFocus} onClick={onIndent} title="缩进：变成上一个同级节点的子节点（Tab）" className={TOOL_CLASS}>
+          <button type="button" aria-label="缩进" disabled={!canEdit || blocked !== null} onMouseDown={keepFocus} onClick={onIndent} title={blocked ?? "缩进：变成上一个同级节点的子节点（Tab）"} className={TOOL_CLASS}>
             <IndentIcon /><span className="hidden @min-[600px]/outline:inline">缩进</span>
           </button>
-          <button type="button" aria-label="提级" disabled={!canEdit} onMouseDown={keepFocus} onClick={onOutdent} title="提级：排到原父节点后面（Shift+Tab）" className={TOOL_CLASS}>
+          <button type="button" aria-label="提级" disabled={!canEdit || blocked !== null} onMouseDown={keepFocus} onClick={onOutdent} title={blocked ?? "提级：排到原父节点后面（Shift+Tab）"} className={TOOL_CLASS}>
             <IndentIcon outward /><span className="hidden @min-[600px]/outline:inline">提级</span>
           </button>
-          <button type="button" aria-label="上移" disabled={!canEdit} onMouseDown={keepFocus} onClick={() => onMove(-1)} title="上移（Alt/Option+↑）" className={TOOL_CLASS}>
+          <button type="button" aria-label="上移" disabled={!canEdit || blocked !== null} onMouseDown={keepFocus} onClick={() => onMove(-1)} title={blocked ?? "上移（Alt/Option+↑）"} className={TOOL_CLASS}>
             <ArrowIcon up /><span className="hidden @min-[600px]/outline:inline">上移</span>
           </button>
-          <button type="button" aria-label="下移" disabled={!canEdit} onMouseDown={keepFocus} onClick={() => onMove(1)} title="下移（Alt/Option+↓）" className={TOOL_CLASS}>
+          <button type="button" aria-label="下移" disabled={!canEdit || blocked !== null} onMouseDown={keepFocus} onClick={() => onMove(1)} title={blocked ?? "下移（Alt/Option+↓）"} className={TOOL_CLASS}>
             <ArrowIcon up={false} /><span className="hidden @min-[600px]/outline:inline">下移</span>
           </button>
         </div>
         <div className="flex shrink-0 items-center">
-          <button type="button" aria-label="撤回" title="撤回（⌘Z）" disabled={!canUndo} onMouseDown={keepFocus} onClick={onUndo} className={`${TOOL_CLASS} w-7 justify-center px-0 text-[15px]`}>
+          <button type="button" aria-label="撤回" title={blocked ?? "撤回（⌘Z）"} disabled={!canUndo || blocked !== null} onMouseDown={keepFocus} onClick={onUndo} className={`${TOOL_CLASS} w-7 justify-center px-0 text-[15px]`}>
             <Glyph name="undo" />
           </button>
-          <button type="button" aria-label="重做" title="重做（⇧⌘Z）" disabled={!canRedo} onMouseDown={keepFocus} onClick={onRedo} className={`${TOOL_CLASS} w-7 justify-center px-0 text-[15px]`}>
+          <button type="button" aria-label="重做" title={blocked ?? "重做（⇧⌘Z）"} disabled={!canRedo || blocked !== null} onMouseDown={keepFocus} onClick={onRedo} className={`${TOOL_CLASS} w-7 justify-center px-0 text-[15px]`}>
             <Glyph name="redo" />
           </button>
         </div>
@@ -1114,14 +1119,15 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   const work = session.planWork;
   const present = useMemo<model.OutlineDraft>(() => ({ lines: work.lines, nodes: work.nodes }), [work.lines, work.nodes]);
   const lines = model.linesInOrder(present);
-  const locked = session.liveLocked;
+  const locked = session.writeLocked;
   // 递给每一行（`RowContext.recalled`）：行自己不订阅会话。
   const recalled = useLiveRecalled();
   // 每一行那颗锁（`RowContext.lockView` 那几格），同 `LockToggle`：看历史修改时按不下去、点了还没落定的那几把。
   const liveLock = useLiveLock();
   /** 多选时每一行勾没勾（BATCHDELETE 第 4 步 4c，`outlineBatch.ts`）：行按自己的 id 读，`rowCtx` 里一份、不跟着勾选换。勾选本身在下面 `selection`。 */
   const picks = useMemo(() => createPickStore(), []);
-  const lockBlocked = recalled ? liveLock.step("改锁定") : null;
+  // 在看历史修改，或者这一页只能看（单子 order-fix-readonly-import）：节点上的锁改不了。
+  const lockBlocked = recalled || session.bookElsewhere ? liveLock.step("改锁定") : null;
   const lockPending = session.lockPending;
   // 摘要预览那一格留哪一版（`RowContext.previewSide`），同 `LiveValuePreview`。
   const previewSide: LivePreviewSide = useShownDiffView() === "old" ? "before" : "after";
@@ -2355,6 +2361,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         <span className="ml-auto flex shrink-0 items-center gap-1">
           <button
             type="button"
+            disabled={session.bookElsewhere}
+            title={session.bookElsewhere ? elsewhereStep("添节点") : undefined}
             onClick={() => appendTo(line.id)}
             className={`rounded-md px-2 py-1 text-[12px] text-(color:--c-8e651f) transition hover:bg-white ${LINE_ACTION_HOVER}`}
           >
@@ -2376,6 +2384,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
           <button
             type="button"
             aria-label={`删除故事线「${line.title}」`}
+            disabled={session.bookElsewhere}
+            title={session.bookElsewhere ? elsewhereStep("删除故事线") : undefined}
             onClick={() => deleteLine(line)}
             className={`grid h-6 w-6 place-items-center rounded-md text-(color:--c-8d8277) transition hover:bg-white hover:text-(color:--c-a03c2e) ${LINE_ACTION_HOVER}`}
           >
@@ -2410,6 +2420,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     return (
       <button
         type="button"
+        disabled={session.bookElsewhere}
+        title={session.bookElsewhere ? elsewhereStep("添节点") : undefined}
         onClick={() => appendTo(line.id)}
         className="my-1 flex w-full items-center gap-2 rounded-lg border border-dashed border-(color:--c-dcd2c6) px-3 py-2.5 text-left text-[13px] text-(color:--c-a0958a) transition hover:border-(color:--c-c69745) hover:bg-white/60 hover:text-(color:--c-8e651f)"
       >
@@ -2448,6 +2460,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       outline={
       <main className="@container/outline flex h-[var(--story-outline-height,auto)] max-h-[var(--story-outline-max,60%)] min-h-0 min-w-0 shrink-0 flex-col border-b border-(color:--c-e0d7ce) bg-(color:--c-f8f5f0) @min-[700px]:h-auto @min-[700px]:max-h-none @min-[700px]:border-r @min-[700px]:border-b-0">
         <Toolbar
+          blocked={session.bookElsewhere ? elsewhereStep("改大纲") : null}
           canEdit={selectedNode !== undefined}
           canUndo={undoSlot.state.past.length > 0}
           canRedo={undoSlot.state.future.length > 0}

@@ -32,6 +32,8 @@ import {
   type SettingsScope,
 } from "./panel";
 import { reloadModelSettings, useModelSettings } from "./store";
+import { useBookElsewhere } from "../session";
+import { elsewhereStep } from "../bookReadOnly";
 
 /**
  * 「模型」面板里「索引层」那一节（作者 10-26：「添加一个整理模型，在设置里需要指定。整理出来的内容用户能翻看，但是目前仅只读即可，也要显示进度」；
@@ -204,6 +206,10 @@ export function IndexSection({ scope = "work", onLeave }: { scope?: SettingsScop
   const charsLine = status === null ? null : pendingCharsLine(status.pendingChars);
   const halted = status !== null && (status.paused || status.blocked !== null);
   const busy = acting.state === "busy";
+  // 这一页只能看（单子 order-fix-readonly-import）：暂停、继续、重建动的是开着的这本书的索引，按不下去；「查看」照常。
+  const elsewhere = useBookElsewhere();
+  const writeOff = busy || elsewhere;
+  const writeTitle = elsewhere ? elsewhereStep("暂停、继续或重建索引") : undefined;
   const button =
     "shrink-0 rounded-lg border border-(color:--c-d8cfc4) bg-white px-3 py-1.5 text-[12px] text-(color:--c-5c554e) transition hover:bg-(color:--c-f7f3ec) disabled:cursor-not-allowed disabled:text-(color:--c-b5aca2)";
 
@@ -323,15 +329,15 @@ export function IndexSection({ scope = "work", onLeave }: { scope?: SettingsScop
             {status !== null && status.modelConfigured && (
               <>
                 {halted ? (
-                  <button type="button" className={button} disabled={busy} onClick={() => void act("resume", resumeOrganizer)}>
+                  <button type="button" className={button} disabled={writeOff} title={writeTitle} onClick={() => void act("resume", resumeOrganizer)}>
                     {ACTION_LABELS.resume}
                   </button>
                 ) : (
-                  <button type="button" className={button} disabled={busy} onClick={() => void act("pause", pauseOrganizer)}>
+                  <button type="button" className={button} disabled={writeOff} title={writeTitle} onClick={() => void act("pause", pauseOrganizer)}>
                     {ACTION_LABELS.pause}
                   </button>
                 )}
-                <button type="button" className={button} disabled={busy || confirming} onClick={() => setConfirming(true)}>
+                <button type="button" className={button} disabled={writeOff || confirming} title={writeTitle} onClick={() => setConfirming(true)}>
                   {ACTION_LABELS.rebuild}
                 </button>
               </>
@@ -345,7 +351,7 @@ export function IndexSection({ scope = "work", onLeave }: { scope?: SettingsScop
             <div data-organizer-rebuild-confirm="" className="mt-2 rounded-lg bg-(color:--c-fdf1e6) px-3 py-2 text-[13px] leading-5 text-(color:--c-9a5a00)">
               <p>{rebuildConfirmLine(status)}</p>
               <div className="mt-2 flex items-center gap-2">
-                <button type="button" className={button} disabled={busy} onClick={() => void act("rebuild", rebuildOrganizer)}>
+                <button type="button" className={button} disabled={writeOff} title={writeTitle} onClick={() => void act("rebuild", rebuildOrganizer)}>
                   确定全部重建
                 </button>
                 <button

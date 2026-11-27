@@ -122,6 +122,7 @@ import { beginTitleAsk, endTitleAsk, noteThreadTitle } from "./threadTitles";
 import { adoptedByAi, adoptedInStoppedRounds, waitingAdoptions } from "./aiDecisions";
 import { landStoppedRound, stopAutoRun } from "./autoStop";
 import { useOptionalSession, type StoppedLanding } from "../session";
+import { ELSEWHERE_LEAD } from "../bookReadOnly";
 import { createHistoryVersion } from "../api/writes";
 import {
   AUTHOR_STOPPED,
@@ -2784,6 +2785,12 @@ function PinnedThread({
           ) : (
             <ExternalReadOnly source={external} />
           )
+        ) : session?.bookElsewhere === true ? (
+          /*
+            这一页只能看（这本书在另一个页面里开着，单子 order-fix-readonly-import）：对话能看，输入框那一格换成一句话、发不了（发一句话 AI 那一轮可能采纳、
+            写书）。画的位置同外部对话那一句。接手能写以后（`bookElsewhere` 落下）输入框原样回来。
+          */
+          composerSlot !== null ? createPortal(<ElsewhereReadOnly />, composerSlot) : <ElsewhereReadOnly />
         ) : composerSlot !== null ? (
           /*
             **有挂点：能说话、停用，两支都去底栏那一条。**
@@ -3231,6 +3238,21 @@ function edgeFadeStyle(edges: ScrollEdges): CSSProperties | undefined {
 /**
  * 外部对话的输入框那一格（MCP 第一步 1b，作者 11-26 定第 9 条：网页上只能看）：一句话代替输入框。样子同底栏那一条（白底、圆角、细框），位置不跳。
  */
+/** 只能看的那一页，输入框那一格（单子 order-fix-readonly-import）。 */
+export const ELSEWHERE_COMPOSER = `${ELSEWHERE_LEAD}，对话能看、不能发。关掉那一页，这里就能接着聊。`;
+
+function ElsewhereReadOnly() {
+  return (
+    <div
+      data-book-elsewhere-composer=""
+      role="note"
+      className="rounded-2xl border border-(color:--c-e6ddd2) bg-white px-4 py-3 text-[13px] leading-6 text-(color:--c-5c554e) shadow-[0_6px_20px_var(--c-r73-58-43-0_08)]"
+    >
+      {ELSEWHERE_COMPOSER}
+    </div>
+  );
+}
+
 function ExternalReadOnly({ source }: { source: ThreadSource }) {
   return (
     <div

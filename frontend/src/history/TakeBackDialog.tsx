@@ -63,7 +63,7 @@ export function TakeBackDialog({
   }, [versionId, kind, itemId]);
 
   const preview = load !== null && load.ok ? load.value : null;
-  const blocked = session?.liveLocked === true ? lock.step("恢复") : askBlocked;
+  const blocked = session?.writeLocked === true ? lock.step("恢复") : askBlocked;
   const allTicked = preview !== null && preview.needs.every((need) => ticked.has(`${need.kind}:${need.id}`));
   const canGo = preview !== null && preview.canTakeBack && preview.action !== "none" && allTicked && !busy && blocked === null;
 

@@ -426,9 +426,9 @@ export function VolumesSurface({
   const selection = useListSelection(pickOrder, "plan-volumes");
   const batchDelete = useBatchDelete(selection);
   const pickLiveLock = useLiveLock();
-  const deleteBlocked = session.liveLocked ? pickLiveLock.step("删除") : null;
+  const deleteBlocked = session.writeLocked ? pickLiveLock.step("删除") : null;
   const deletePicked = () => {
-    if (session.liveLocked) return;
+    if (session.writeLocked) return;
     const chapters = pickOrder.filter((id) => selection.picked.has(id));
     void batchDelete.run(
       chapters.map((id) => ({ kind: "chapter" as const, id })),
@@ -739,9 +739,9 @@ export function VolumesSurface({
         text={chapter.outline}
         editorLabel={`第${chapterNumber}章章纲`}
         placeholder="这一章要发生什么……"
-        readOnly={viewingHistory || outlineLocked(chapter.id)}
+        readOnly={viewingHistory || outlineLocked(chapter.id) || session.bookElsewhere}
         onTextChange={(text) => {
-          if (viewingHistory || outlineLocked(chapter.id)) return;
+          if (viewingHistory || outlineLocked(chapter.id) || session.bookElsewhere) return;
           session.setOutlineText("chapter", chapter.id, text);
           documentMode.markDocumentChanged();
         }}
@@ -817,9 +817,9 @@ export function VolumesSurface({
         text={volume.outline}
         editorLabel={`${volume.title}卷纲`}
         placeholder="这一卷从哪里起、收在哪里……"
-        readOnly={viewingHistory}
+        readOnly={viewingHistory || session.bookElsewhere}
         onTextChange={(text) => {
-          if (viewingHistory) return;
+          if (viewingHistory || session.bookElsewhere) return;
           session.setOutlineText("volume", volume.id, text);
           documentMode.markDocumentChanged();
         }}
@@ -942,7 +942,7 @@ export function VolumesSurface({
             // 「多选」在「＋ 新增卷」左边（同正文章树那一排）。
             <span className="flex shrink-0 items-center gap-1.5">
               <SelectToggle selection={selection} blocked={deleteBlocked} />
-              <ListAction onClick={() => { if (!session.liveLocked) setCreatingVolume(true); }}>新增卷</ListAction>
+              <ListAction onClick={() => { if (!session.writeLocked) setCreatingVolume(true); }}>新增卷</ListAction>
             </span>
           }
         />
@@ -1072,7 +1072,7 @@ export function VolumesSurface({
             onCancel={() => setCreatingVolume(false)}
             onConfirm={(title) => {
               // 画着影子的时候建不了卷（同正文页那一颗，判据 `session.liveLocked`）。
-              if (session.liveLocked) return;
+              if (session.writeLocked) return;
               session.createVolume(title);
               setCreatingVolume(false);
             }}
@@ -1191,9 +1191,9 @@ export function VolumesSurface({
                 ref={holdBox(`volume:${volume.id}`)}
                 aria-label={`卷纲 · ${volume.title}`}
                 value={volume.outline}
-                readOnly={viewingHistory}
+                readOnly={viewingHistory || session.bookElsewhere}
                 onChange={(event) => {
-                  if (viewingHistory) return;
+                  if (viewingHistory || session.bookElsewhere) return;
                   session.setOutlineText("volume", volume.id, event.target.value);
                 }}
                 onBlur={session.flushOutlineWrites}
@@ -1301,10 +1301,11 @@ export function VolumesSurface({
                       ref={holdBox(`chapter:${chapter.id}`)}
                       aria-label={`章纲 · ${chapterLabel(work, chapter.id)}`}
                       value={chapter.outline}
-                      readOnly={viewingHistory || outlineLocked(chapter.id)}
+                      readOnly={viewingHistory || outlineLocked(chapter.id) || session.bookElsewhere}
                       onChange={(event) =>
                         !viewingHistory &&
                         !outlineLocked(chapter.id) &&
+                        !session.bookElsewhere &&
                         session.setOutlineText(
                           "chapter",
                           chapter.id,

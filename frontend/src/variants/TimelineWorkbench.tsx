@@ -36,6 +36,8 @@ import { SQUEEZE_CLASS, squeezeProps } from "./centerSqueeze";
 import { Caret, Glyph, Kicker, Tag, TinyButton } from "../ui";
 import { LOCK_FLOAT_RIGHT, LockToggle } from "./LockToggle";
 import { NO_TIME_POINTS_YET, TIMELINE_EMPTY_DETAIL } from "./Onboarding";
+import { useBookElsewhere } from "../session";
+import { elsewhereStep } from "../bookReadOnly";
 
 type Filter = "all" | "nodes" | "snapshots" | "unused";
 
@@ -195,6 +197,8 @@ function TimelineList({
   /** Opens whatever folders stand between the list's root and this row. */
   onReveal: (id: string) => void;
 }) {
+  // 这一页只能看（单子 order-fix-readonly-import）：判锁的那几颗按钮灰着、悬停说那一句。
+  const elsewhere = useBookElsewhere();
   const session = useSession();
   // 挪时间点那道门（EXP-BATCH3 单 10 · T6）：会让卡的在场区间颠倒的，先问作者。
   const moveGate = useTimeMoveGate();
@@ -284,7 +288,7 @@ function TimelineList({
    * **判据只有 `session.liveLocked` 一个**，同创作页那棵树和计划页——不在这里另立一份。
    * 闸放在每一个写入口的处理器里，不是靠外面罩一层 `pointer-events-none`。
    */
-  const timelineLocked = session.liveLocked;
+  const timelineLocked = session.writeLocked;
   /**
    * 列表那一行的 ×（BATCHDELETE 第 1 步；作者 11-15「统一成× 🔒↗ 吧」：行尾从左到右删除、锁）：时间点是「删除」、文件夹是「连内容删除」（CONTROL 11-21
    * 定：× 在全软件一个意思，解散分组不是删除，留在详情里）。走详情抬头那一颗同一条路（`askAndDeleteTime`）：同一个框、同一套撤回。删掉的那一棵里有正选中的，
@@ -685,9 +689,9 @@ function TimelineList({
       {filter === "unused" && unusedIds.length > 0 && (
         <div className="mx-4 mb-2 flex shrink-0 items-center justify-between rounded-lg bg-(color:--c-f6f0e4) px-3 py-2 text-[12px] text-(color:--c-7a6a52)">
           <span>{unusedIds.length} 个时间点没有任何引用</span>
-          <button
+          <button title={elsewhere ? elsewhereStep("改时间轴") : undefined}
             type="button"
-            disabled={sweep.busy}
+            disabled={(sweep.busy) || elsewhere}
             onClick={() => {
               // 闸在**确认框之前**：锁着的时候连问都不该问一句。
               if (timelineLocked) return;
@@ -969,7 +973,7 @@ function TimelineList({
         让到它上面（`data-float-rail-foot`）~~：浮窗挪进了图标栏，这一排不用再给谁让；记号留着（`FloatWindows.tsx` 不挂图标栏时照旧认它）。
       */}
       <div data-float-rail-foot="" className="flex shrink-0 items-center border-t border-(color:--c-ece5db) px-[10px] py-2">
-        <button
+        <button disabled={elsewhere} title={elsewhere ? elsewhereStep("改时间轴") : undefined}
           type="button"
           onClick={() => {
             if (timelineLocked) return;
@@ -1090,6 +1094,8 @@ function TimelineDetail({
   currentWork: Work;
   node: TimeNode;
 }) {
+  // 这一页只能看（单子 order-fix-readonly-import）：删除、解散分组灰着、悬停说那一句。
+  const elsewhere = useBookElsewhere();
   const session = useSession();
   // 线色是作者给的数据色：深色主题下只调明暗（`theme/dataColor.ts`），只在画的地方换。
   const shownData = useDataColor();
@@ -1100,7 +1106,7 @@ function TimelineDetail({
    *
    * `readOnly` 只是让作者一眼看出来，**真的闸是每个处理器开头那一句**。
    */
-  const locked = session.liveLocked;
+  const locked = session.writeLocked;
   /**
    * live 正看着的那一条要是改这个时间节点（`time.point.rename`：名字、描述），各格的前后。画在**详情的名字框、描述框里**（作者 10-05：
    * 每一格的 diff 画在它平时显示的地方）。~~描述那一格从前被搬进左边那一行~~（`LiveFields`），详情这一框还是原样。有 diff 的那一框
@@ -1160,6 +1166,8 @@ function TimelineDetail({
             {isFolder ? (
               <>
                 <TinyButton
+                  disabled={elsewhere}
+                  title={elsewhere ? elsewhereStep("解散分组") : undefined}
                   onClick={() => {
                     if (locked) return;
                     deleteWithUndo(node.title, (option) => {
@@ -1173,6 +1181,8 @@ function TimelineDetail({
                   解散分组
                 </TinyButton>
                 <TinyButton
+                  disabled={elsewhere}
+                  title={elsewhere ? elsewhereStep("删除") : undefined}
                   onClick={confirmDelete}
                   className="border border-(color:--c-e9caca) text-(color:--c-a66060)"
                 >
@@ -1181,6 +1191,8 @@ function TimelineDetail({
               </>
             ) : (
               <TinyButton
+                disabled={elsewhere}
+                title={elsewhere ? elsewhereStep("删除") : undefined}
                 onClick={confirmDelete}
                 className="border border-(color:--c-e9caca) text-(color:--c-a66060)"
               >

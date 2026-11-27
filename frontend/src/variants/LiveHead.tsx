@@ -13,6 +13,8 @@ import {
 import { createPortal, flushSync } from "react-dom";
 import { AUTO_RUNNING_TITLE, useAutoRunning } from "../agent/autoMode";
 import { useAskBlocked } from "../agent/roundRunning";
+import { useBookElsewhere } from "../session";
+import { elsewhereStep } from "../bookReadOnly";
 import type { LiveDeckHandle } from "../agent/cardDecisions";
 import { STILL_SAVING_TITLE, useUnsavedProposalEdits } from "../agent/proposalEdits";
 import { LOCKED_PROPOSAL_TITLE } from "../lockView";
@@ -1393,13 +1395,15 @@ function DeckButton({
     替身拍板走的是登记表里那只手，不经过这几颗。转圈的那一颗照转（替身正在按的那一条）。
   */
   const autoRunning = useAutoRunning();
+  // 这一页只能看（单子 order-fix-readonly-import）：这一排都是写（应用、放弃、改、撤销、继续抽卡），同自动模式在跑那样灰掉、说那一句。
+  const elsewhere = useBookElsewhere();
   return (
     <button
       type="button"
       aria-label={label}
       aria-busy={loading ? true : undefined}
-      title={autoRunning ? AUTO_RUNNING_TITLE : title}
-      disabled={disabled || autoRunning}
+      title={elsewhere ? elsewhereStep(label) : autoRunning ? AUTO_RUNNING_TITLE : title}
+      disabled={disabled || autoRunning || elsewhere}
       onClick={onClick}
       // 转圈的那一颗也按不下去，但不跟着淡下去：淡了转圈就看不清了。
       className={`${ICON_BUTTON} text-[13px] text-(color:--c-6b6157) transition-colors hover:bg-(color:--c-f2eee8) hover:text-(color:--c-3f372f) disabled:hover:bg-transparent ${loading ? "disabled:opacity-100" : "disabled:opacity-40"}`}
