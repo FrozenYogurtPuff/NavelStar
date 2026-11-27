@@ -175,7 +175,7 @@ def test_http_import_round_trip_drives_untyped_json_route(tmp_path: Path) -> Non
     with TestClient(create_app(target)) as client:
         response = client.post("/packages/import", content=payload, headers={"content-type": "application/zip"})
     assert response.status_code == 200
-    assert response.json() == {"imported": True, "modelSettings": None}  # 单 34：包里没带模型设置是 null
+    assert response.json() == {"imported": True, "generation": 1, "modelSettings": None}  # 单 34：包里没带模型设置是 null；导入开着的那一本代次加一（0 → 1）
     assert client.get("/work").status_code == 200
 
 
@@ -246,7 +246,7 @@ def test_http_import_keeps_old_package_history_in_backup_and_uses_new_history(
             headers={"content-type": "application/zip"},
         )
     assert response.status_code == 200
-    assert response.json() == {"imported": True, "modelSettings": None}  # 单 34：包里没带模型设置是 null
+    assert response.json() == {"imported": True, "generation": 1, "modelSettings": None}  # 单 34：包里没带模型设置是 null；导入开着的那一本代次加一（0 → 1）
 
     assert _history_ids(target) == source_history_ids
     backups = _backup_dirs(tmp_path, target.name)
