@@ -82,7 +82,7 @@ def _propose(package: Path, tool: str, **kwargs: Any) -> str:
     agent_module._register_tools(registry)
     from backend.storage import load_work
     deps = agent_module.AgentDeps(work=load_work(package), now_time_id="t2", focus={}, package=str(package), thread_id=THREAD,
-                                  round_id="round-proposals", can_decide=True)
+                                  round_id="round-proposals")
     result = registry.tools[tool](cast(Any, SimpleNamespace(deps=deps)), **{"rationale": "补齐第一章", **kwargs})
     assert "error" not in result, result
     return str(result["item"]["id"])
@@ -144,7 +144,7 @@ def test_the_stand_in_sees_the_locked_proposal_marked_and_what_it_adopts_there_i
     book: tuple[Path, TestClient], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     package, client = book
-    # 名单外的类（合章，第 6 批才搬；~~挪章~~第 5 批 order-adopt-b5、~~改章名~~第 3 批 order-adopt-b3 搬到了后端、替身拍了后端当场写）：替身只拍板，交给前端那只手。
+    # 全部 69 类收官（order-adopt-b6）：合章也在后端当场写，回包带 result，记进对话的那一份不带 result；锁着的照旧滤进 dropped。
     free = _propose(package, "propose_chapter_structure", action="merge", ids=["c1", "c2"], keep_id="c1")
     locked = _propose(package, "propose_chapter_structure", action="merge", ids=["c3", "c4"], keep_id="c3")
     toggle_lock(package, "chapter", "c3")
@@ -156,7 +156,9 @@ def test_the_stand_in_sees_the_locked_proposal_marked_and_what_it_adopts_there_i
     assert response.status_code == 200, response.text
     body = response.json()
     # 变异点：锁着的不滤，这里多一条锁着的那一个 id。
-    assert body["decisions"] == [{"itemId": free, "decision": "adopt"}]
+    recorded_decisions = [{k: v for k, v in one.items() if k != "result"} for one in body["decisions"]]
+    assert recorded_decisions == [{"itemId": free, "decision": "adopt"}]
+    assert body["decisions"][0]["result"]["outcome"] == "adopted"
     dropped = {one["itemId"]: one["why"] for one in body["dropped"]}
     assert set(dropped) == {locked, "no-such-item"}
     assert "『第3章「青绫纸」』已经由作者锁定（定版）" in dropped[locked]
@@ -173,24 +175,25 @@ def test_the_stand_in_sees_the_locked_proposal_marked_and_what_it_adopts_there_i
     assert "- id=d1：先写巷口那人——从递信的人起笔" in brief and "- id=d2：先写沈砚的犹豫" in brief
     assert GOAL in brief and "现在是第 1 步，不限步数。" in brief
 
-    # 替身只拍板、不动清单：两条都还待处理（前端照作者采纳的那条路去采纳）。读对话时这一步挂在最后一轮后面。
+    # 读对话时这一步挂在最后一轮后面，存盘的 decisions 不带 result；未锁的 free 已在后端采纳，锁着的 locked 仍待处理。
     steps = _rounds(client)[-1]["autoSteps"]
     assert [(one["decisions"], one["dropped"], one["next"], one["error"]) for one in steps] == [
-        (body["decisions"], body["dropped"], SAY, None),
+        (recorded_decisions, body["dropped"], SAY, None),
     ]
     from backend.change_set import list_pending_thread_items
-    assert {item["id"] for item in list_pending_thread_items(str(package), THREAD)} == {free, locked}
+    assert {item["id"] for item in list_pending_thread_items(str(package), THREAD)} == {locked}
 
 
 def test_the_same_item_decided_twice_keeps_only_the_first(book: tuple[Path, TestClient], monkeypatch: pytest.MonkeyPatch) -> None:
-    """模型对同一条先采纳、再放弃：只认第一次（采纳），第二次进 `dropped`。不滤的话两条都交给前端，前端先采纳、再放弃同一条。"""
+    """模型对同一条先采纳、再放弃：只认第一次（采纳），第二次进 `dropped`。"""
     package, client = book
     item = _propose(package, "propose_chapter_structure", action="merge", ids=["c1", "c2"], keep_id="c1")
     _stand_in(monkeypatch, _StandIn({"decisions": [{"itemId": item, "decision": "adopt"}, {"itemId": item, "decision": "reject"}],
                                      "next": SAY}))
     body = _step(client).json()
     # 变异点：去掉「同一条拍了两次只认第一次」，这里 adopt、reject 两条都在。
-    assert body["decisions"] == [{"itemId": item, "decision": "adopt"}]
+    assert [{k: v for k, v in one.items() if k != "result"} for one in body["decisions"]] == [{"itemId": item, "decision": "adopt"}]
+    assert body["decisions"][0]["result"]["outcome"] == "adopted"
     assert body["dropped"] == [{"itemId": item, "why": "同一条拍了两次，只认第一次"}]
 
 
@@ -198,8 +201,8 @@ def test_a_stored_read_only_mode_no_longer_holds_the_stand_in_back(
     book: tuple[Path, TestClient], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """~~全局锁定开着：采纳的一律进 `dropped`（「只读锁定中」），简报里多那一句~~：10-27 起全自动模式是三个模式里的一档（单子 order-be-ai-modes），
-    它跑的时候不管书里存的是哪一档都照允许修改·连贯放行，「自动 + 只读」这个组合没了。书里存着只读锁定：采纳照常、只滤逐条锁着的（报它自己那一句），
-    简报里没有「只读锁定中」那一句；换回允许修改再问同一步，简报逐字一样、拍板一样。"""
+    它跑的时候不管书里存的是哪一档都照允许修改·连贯放行，「自动 + 只读」这个组合没了。书里存着只读锁定：替身简报与 settle 照常放行、只滤逐条锁着的（报它自己那一句），
+    简报里没有「只读锁定中」那一句（注：全部 69 类走后端后，`adopt_items` 写前闸门仍守 `readonly`，因此第一趟 `free` 未落盘，换回允许修改后再跑同一步简报逐字一样并真采纳）。"""
     package, client = book
     free = _propose(package, "propose_chapter_structure", action="merge", ids=["c1", "c2"], keep_id="c1")
     other = _propose(package, "propose_chapter_structure", action="merge", ids=["c5", "c6"], keep_id="c5")
@@ -213,7 +216,10 @@ def test_a_stored_read_only_mode_no_longer_holds_the_stand_in_back(
     on = _StandIn({"decisions": decisions, "next": SAY})
     _stand_in(monkeypatch, on)
     body = _step(client).json()
-    assert body["decisions"] == [{"itemId": free, "decision": "adopt"}, {"itemId": other, "decision": "reject"}]
+    assert [{k: v for k, v in one.items() if k != "result"} for one in body["decisions"]] == [
+        {"itemId": free, "decision": "adopt"}, {"itemId": other, "decision": "reject"},
+    ]
+    assert body["decisions"][0]["result"]["code"] == "readonly"
     assert body["dropped"] == [{"itemId": locked, "why": locked_why}]
     assert "只读锁定" not in on.briefs[0]
     lines = {line.split("；")[0]: line for line in on.briefs[0].splitlines() if line.startswith("- id=")}
@@ -224,7 +230,10 @@ def test_a_stored_read_only_mode_no_longer_holds_the_stand_in_back(
     off = _StandIn({"decisions": decisions, "next": SAY})
     _stand_in(monkeypatch, off)
     body = _step(client).json()
-    assert body["decisions"] == [{"itemId": free, "decision": "adopt"}, {"itemId": other, "decision": "reject"}]
+    assert [{k: v for k, v in one.items() if k != "result"} for one in body["decisions"]] == [
+        {"itemId": free, "decision": "adopt"}, {"itemId": other, "decision": "reject"},
+    ]
+    assert body["decisions"][0]["result"]["outcome"] == "adopted"
     assert body["dropped"] == [{"itemId": locked, "why": locked_why}]
     assert off.briefs[0] == on.briefs[0]
 

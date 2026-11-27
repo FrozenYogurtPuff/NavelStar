@@ -6,9 +6,9 @@
 1. **把外面的调用接成「这一轮」**（设计第三节）：外面没有「作者发了一句」这个事件，由外面的模型调 `start_turn` 把原话交上来，后台开一轮、交回这一轮的
    开场；其余每个工具多一格必填的 `turn`（调函数之前拿掉）。按轮的状态（`seen`、读的额度、守则附过没有）挂在这一轮的 `AgentDeps` 上，同网页那一路
    「只记这一轮、不跨轮存」。新一代协议（2026-07-28）没有会话，**不拿 MCP 会话认对话**。
-2. **照模式和名单放行**（原则 P1）：每一次调用现读书里存的那一档（只读锁定时只放读的）；记提议的、`decide_proposals` 每轮一把锁按到达先后跑（网页
-   那一路靠 pydantic-ai 的 `sequential=True`）；`decide_proposals` 要 `author_words` 核在这一轮原话里、名单内的先在外面工具里弹框请作者确认（作者
-   11-26 定 B，第六节），名单外的回 `needs_web`。
+2. **照模式放行**（原则 P1）：每一次调用现读书里存的那一档（只读锁定时只放读的）；记提议的、`decide_proposals` 每轮一把锁按到达先后跑（网页
+   那一路靠 pydantic-ai 的 `sequential=True`）；`decide_proposals` 要 `author_words` 核在这一轮原话里、全部 69 类采纳均先在外面工具里弹框请作者确认
+   （作者 11-26 定 B，第六节；第 6 批收官 order-adopt-b6 后已无 `needs_web` 分流）。
 3. **每一次调用当场记进协作库**（`mcp_record`，原则 P4）：参数、回包、被拒的那一句都在。
 
 挂法（第一节）：streamable HTTP，精确路由 `/mcp`（不用 `Mount`，免得 `/mcp` 和 `/mcp/` 来回重定向），前面一层查连接钥匙（`settings.mcp_key`，
@@ -445,8 +445,6 @@ class McpHost:
                 args.pop(mcp_text.AUTHOR_WORDS_FIELD, None)
             await asyncio.to_thread(turn.deps.refresh_work)
             result = await self._run(entry, turn, args, call_id)
-        if name == "decide_proposals":
-            result = _tag_needs_web(result)
         await self._record(turn, name, args, result, call_id)
         await self._announce(turn, name, result)
         return _text_result(result)
@@ -572,7 +570,7 @@ class McpHost:
         state = self.app.state
         deps = AgentDeps(
             work=work, now_time_id=now_time_id, focus=focus, package=package, thread_id=thread_id, round_id=turn_id,
-            can_decide=False, off_page_why=mcp_text.NEEDS_WEB, still_open=lambda: bool(state.package_generation == generation),
+            still_open=lambda: bool(state.package_generation == generation),
             global_lock=mode == "readonly", mode=_deps_mode(mode), rule_scopes=(), work_marks=await asyncio.to_thread(book_marks, package),
             user_message=author_message,
         )
@@ -789,8 +787,8 @@ def _can_elicit(ctx: Any) -> bool:
 
 
 def _confirm_lines(turn: Turn, decisions: Any) -> list[str]:
-    """要采纳的里名单内、在这条对话里、还待处理的那几条，一条一行（照采纳成功时回给模型的那一句，换成还没做的说法）。名单外的、不在的、已经有结论的
-    不进框：工具自己会照实回（名单外回 needs_web）。"""
+    """要采纳的里在这条对话里、还待处理且归后端采纳（全部 69 类）的那几条，一条一行（照采纳成功时回给模型的那一句，换成还没做的说法）。
+    不在的、已经有结论的、老库未知类不进框：工具自己会照实回。"""
     from .adopt import ADOPT_KINDS
     from .agent import _adopted_line, _proposal_target_name
     from .change_set import get_item_in_thread
@@ -820,15 +818,6 @@ def _confirm_lines(turn: Turn, decisions: Any) -> list[str]:
             line = f"「{title}」（{item['kind']}）"
         lines.append(line)
     return lines
-
-
-def _tag_needs_web(result: dict[str, Any]) -> dict[str, Any]:
-    """`decide_proposals` 的结果里，名单外那几条（回的是 `mcp_text.NEEDS_WEB` 那一句）带上 `code: needs_web`。"""
-    rows = result.get("results")
-    if not isinstance(rows, list):
-        return result
-    tagged = [{**row, "code": "needs_web"} if isinstance(row, dict) and row.get("message") == mcp_text.NEEDS_WEB else row for row in rows]
-    return {**result, "results": tagged}
 
 
 def _stored_mode(package: str) -> str:

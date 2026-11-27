@@ -7,6 +7,7 @@ from copy import deepcopy
 from itertools import pairwise
 from typing import Any
 
+from .base_check import BaseChanged
 from .plan import StructureRuleError, _validate_id
 from .storage import NotFoundError, PackageError, normalize_chapter_title
 
@@ -732,13 +733,30 @@ def _write_beats(conn: sqlite3.Connection, before_beats: list[dict[str, Any]], p
 
 
 def split_chapter(
-    package_path: str, chapter_id: str, offset: int, new_chapter_id: str, new_title: str, new_beat_id: str | None = None,
+    package_path: str,
+    chapter_id: str,
+    offset: int,
+    new_chapter_id: str,
+    new_title: str,
+    new_beat_id: str | None = None,
+    *,
+    expected_before: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Apply a planned chapter split atomically and verify the persisted result."""
+    """Apply a planned chapter split atomically and verify the persisted result.
+
+    `expected_before`（第 6 批 order-adopt-b6）：采纳写前核对写事务里的现状与判定读的那一份一致，不一致抛 `BaseChanged`、一笔不写；
+    作者手工拆章不传，行为照旧。"""
     from .plan import _bump, _write_package
 
     with _write_package(package_path) as conn:
-        before = capture_chapter_structure(conn, [chapter_id])
+        try:
+            before = capture_chapter_structure(conn, [chapter_id])
+        except (NotFoundError, StructureRuleError):
+            if expected_before is not None:
+                raise BaseChanged(["structure"], {}) from None
+            raise
+        if expected_before is not None and before != expected_before:
+            raise BaseChanged(["structure"], {})
         _new_id(
             new_chapter_id,
             [str(row[0]) for row in conn.execute("SELECT id FROM chapter")],
@@ -770,12 +788,27 @@ def split_chapter(
         return {"revision": revision, "before": before, "after": after}
 
 
-def merge_chapters(package_path: str, chapter_ids: list[str], keep_id: str) -> dict[str, Any]:
-    """Apply a planned adjacent chapter merge atomically and verify the result."""
+def merge_chapters(
+    package_path: str,
+    chapter_ids: list[str],
+    keep_id: str,
+    *,
+    expected_before: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Apply a planned adjacent chapter merge atomically and verify the result.
+
+    `expected_before`（第 6 批 order-adopt-b6）：采纳写前核对写事务里的现状与判定读的那一份一致，不一致抛 `BaseChanged`、一笔不写。"""
     from .plan import _bump, _write_package
 
     with _write_package(package_path) as conn:
-        before = capture_chapter_structure(conn, chapter_ids)
+        try:
+            before = capture_chapter_structure(conn, chapter_ids)
+        except (NotFoundError, StructureRuleError):
+            if expected_before is not None:
+                raise BaseChanged(["structure"], {}) from None
+            raise
+        if expected_before is not None and before != expected_before:
+            raise BaseChanged(["structure"], {})
         planned = plan_chapter_merge(before, chapter_ids, keep_id)
         siblings = before["siblings"]
         selected_ids = set(chapter_ids)
@@ -1101,19 +1134,37 @@ def split_beat(
     offset: int,
     new_beat_id: str,
     new_title: str,
+    *,
+    expected_before: Mapping[str, Any] | None = None,
+    expected_text: str | None = None,
 ) -> dict[str, Any]:
-    """Apply a planned beat split atomically and verify the persisted result."""
+    """Apply a planned beat split atomically and verify the persisted result.
+
+    `expected_before` / `expected_text`（第 6 批 order-adopt-b6）：采纳写前核对写事务里的节拍结构与章正文与判定读的那一份一致，不一致抛 `BaseChanged`。"""
     from .plan import _bump, _write_package
 
     with _write_package(package_path) as conn:
         row = conn.execute("SELECT chapter_id FROM beat WHERE id=?", (beat_id,)).fetchone()
         if row is None:
+            if expected_before is not None:
+                raise BaseChanged(["structure"], {})
             raise NotFoundError("no such beat")
         chapter_id = str(row["chapter_id"])
         chapter = conn.execute("SELECT text FROM chapter WHERE id=?", (chapter_id,)).fetchone()
         if chapter is None:
+            if expected_before is not None:
+                raise BaseChanged(["structure"], {})
             raise NotFoundError("no such chapter")
-        before = capture_beat_structure(conn, chapter_id, [beat_id])
+        try:
+            before = capture_beat_structure(conn, chapter_id, [beat_id])
+        except (NotFoundError, StructureRuleError):
+            if expected_before is not None:
+                raise BaseChanged(["structure"], {}) from None
+            raise
+        if expected_before is not None and before != expected_before:
+            raise BaseChanged(["structure"], {})
+        if expected_text is not None and str(chapter["text"]) != expected_text:
+            raise BaseChanged(["text"], {})
         _new_id(
             new_beat_id,
             [str(existing[0]) for existing in conn.execute("SELECT id FROM beat")],
@@ -1191,8 +1242,16 @@ def plan_beat_merge(structure: dict[str, Any], beat_ids: list[str], keep_id: str
     return after
 
 
-def merge_beats(package_path: str, beat_ids: list[str], keep_id: str) -> dict[str, Any]:
-    """Apply a planned adjacent beat merge atomically and verify the persisted result."""
+def merge_beats(
+    package_path: str,
+    beat_ids: list[str],
+    keep_id: str,
+    *,
+    expected_before: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Apply a planned adjacent beat merge atomically and verify the persisted result.
+
+    `expected_before`（第 6 批 order-adopt-b6）：采纳写前核对写事务里的现状与判定读的那一份一致，不一致抛 `BaseChanged`。"""
     from .plan import _bump, _write_package
 
     if not beat_ids:
@@ -1200,9 +1259,18 @@ def merge_beats(package_path: str, beat_ids: list[str], keep_id: str) -> dict[st
     with _write_package(package_path) as conn:
         first = conn.execute("SELECT chapter_id FROM beat WHERE id=?", (beat_ids[0],)).fetchone()
         if first is None:
+            if expected_before is not None:
+                raise BaseChanged(["structure"], {})
             raise NotFoundError("no such beat")
         chapter_id = str(first[0])
-        before = capture_beat_structure(conn, chapter_id, beat_ids)
+        try:
+            before = capture_beat_structure(conn, chapter_id, beat_ids)
+        except (NotFoundError, StructureRuleError):
+            if expected_before is not None:
+                raise BaseChanged(["structure"], {}) from None
+            raise
+        if expected_before is not None and before != expected_before:
+            raise BaseChanged(["structure"], {})
         planned = plan_beat_merge(before, beat_ids, keep_id)
         chapter_beats = [beat["id"] for beat in before["beats"]]
         deleted_ids = set(beat_ids) - {keep_id}

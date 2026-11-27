@@ -23,9 +23,10 @@ from fastapi.testclient import TestClient
 from mcp import Client
 from mcp_types import ElicitResult, Implementation
 
-from backend import mcp_record, mcp_server, mcp_text
+from backend import adopt, locks, mcp_record, mcp_server, mcp_text
 from backend.agent import SYSTEM_OVERVIEW
 from backend.app import create_app
+from backend.change_set import append_item
 from backend.collab import set_global_lock
 from backend.locks import toggle_lock
 from backend.storage import load_work
@@ -457,22 +458,65 @@ def test_a_chapter_move_adopted_from_outside_lands_in_the_book_once_the_author_c
         assert [one["status"] for one in _items(seeded)] == ["pending"]
 
 
-def test_a_kind_off_the_backend_list_says_needs_web_and_is_not_asked(app: Any, seeded: Path) -> None:
-    order = [one["id"] for one in load_work(seeded)["chapters"]]
+@pytest.mark.parametrize("answer", ["accept", "decline"])
+def test_mcp_adopts_chapter_merge_after_confirmation(app: Any, seeded: Path, answer: str) -> None:
+    """第 6 批收官（order-adopt-b6）：合章不再回 `needs_web`，MCP 弹框确认后直接采纳并更新章节；拒绝则书和清单不动。"""
+    before = [one["id"] for one in load_work(seeded)["chapters"]]
 
     async def body(client: Client) -> Any:
-        # 名单外的例子换成合章（第 6 批；~~挪章~~第 5 批搬到了后端，单子 order-adopt-b5）。
         started = await _start(client, "把入司和名册合成一章，可以，就采纳这一条")
-        moved = await _call(client, "propose_chapter_structure", turn=started["turn"], action="merge", ids=["c1", "c2"], keep_id="c1", rationale="r")
+        merged = await _call(client, "propose_chapter_structure", turn=started["turn"], action="merge", ids=["c1", "c2"], keep_id="c1", rationale="r")
         return await _call(client, "decide_proposals", turn=started["turn"], author_words="可以，就采纳这一条",
-                           decisions=[{"item_id": moved["item"]["id"], "decision": "adopt"}])
+                           decisions=[{"item_id": merged["item"]["id"], "decision": "adopt"}])
+
+    result, asked = _run(app, body, answer=answer)
+    assert len(asked) == 1 and "把章节「入司、名册」合并为「入司」" in asked[0], asked
+    after = [one["id"] for one in load_work(seeded)["chapters"]]
+    if answer == "accept":
+        [row] = result["results"]
+        assert row["outcome"] == "adopted" and row["message"] == "已采纳：把章节「入司、名册」合并为「入司」（能撤回）", row
+        assert "c2" not in after and len(after) == len(before) - 1
+        assert [row["status"] for row in _items(seeded)] == ["adopted"]
+    else:
+        assert result == {"error": "not_confirmed", "message": mcp_text.CONFIRM_DECLINED}
+        assert after == before
+        assert [row["status"] for row in _items(seeded)] == ["pending"]
+
+
+def test_mcp_adopts_chapter_split_after_confirmation(app: Any, seeded: Path) -> None:
+    """第 6 批收官（order-adopt-b6）：拆章经 MCP 弹框确认后直接落盘并记采纳记录。"""
+    async def body(client: Client) -> Any:
+        started = await _start(client, "把青绫纸拆成两章，可以，就采纳这一条")
+        split = await _call(client, "propose_chapter_structure", turn=started["turn"], action="split", ids=["c3"],
+                            split_at_text="「大人。」值夜的伍长", new_title="南市夜火", rationale="r")
+        assert "error" not in split, split
+        return await _call(client, "decide_proposals", turn=started["turn"], author_words="可以，就采纳这一条",
+                           decisions=[{"item_id": split["item"]["id"], "decision": "adopt"}])
+
+    result, asked = _run(app, body, answer="accept")
+    assert len(asked) == 1 and "把章节「青绫纸」拆出新章「南市夜火」" in asked[0], asked
+    [row] = result["results"]
+    assert row["outcome"] == "adopted" and row["message"] == "已采纳：把章节「青绫纸」拆出新章「南市夜火」（能撤回）", row
+    titles = [one["title"] for one in load_work(seeded)["chapters"]]
+    assert "南市夜火" in titles
+    assert [item["status"] for item in _items(seeded)] == ["adopted"]
+
+
+def test_an_unknown_kind_in_an_old_db_is_not_asked_and_returns_plain_not_adopted(app: Any, seeded: Path) -> None:
+    """全部 69 类已归后端（order-adopt-b6）：不再有 `needs_web` 分流；老库残存未知类不弹框，直接回普通 `not_adopted`（无 `code: needs_web`）。"""
+    assert sorted(adopt.ADOPT_KINDS) == sorted(locks.PROPOSAL_TOUCHES)
+
+    async def body(client: Client) -> Any:
+        started = await _start(client, "采纳这一条旧记录")
+        legacy = append_item(seeded, thread_id=started["conversation"], round_id=started["turn"],
+                             kind="legacy.unknown", target={}, payload={}, rationale="r", base={})
+        return await _call(client, "decide_proposals", turn=started["turn"], author_words="采纳这一条旧记录",
+                           decisions=[{"item_id": legacy["id"], "decision": "adopt"}])
 
     result, asked = _run(app, body)
     [row] = result["results"]
-    assert (row["outcome"], row["message"], row["code"]) == ("not_adopted", mcp_text.NEEDS_WEB, "needs_web")
+    assert row["outcome"] == "not_adopted" and "code" not in row and adopt.NOT_ON_BACKEND in row["message"]
     assert asked == []
-    assert [one["id"] for one in load_work(seeded)["chapters"]] == order
-    assert [row["status"] for row in _items(seeded)] == ["pending"]
 
 
 def test_a_cell_the_author_changed_after_the_proposal_is_left_for_the_author(app: Any, seeded: Path) -> None:

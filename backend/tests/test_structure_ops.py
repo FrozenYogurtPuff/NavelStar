@@ -13,9 +13,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import threading
-import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, cast
 
@@ -23,7 +21,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import backend.agent as agent_module
-from backend import agent_tools, ai_decisions
+from backend import agent_tools
 from backend.adopt import NEEDS_AUTHOR
 from backend.app import create_app
 from backend.change_set import get_item
@@ -242,56 +240,8 @@ def test_any_other_extra_key_or_a_bad_swapped_cell_is_still_refused(seeded: Path
 THREAD = "work~01STRUCTUREOPS000000000001"
 
 
-def _ai_hand_round(seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch, item_id: str,
-                   act: Callable[[], None] | None = None) -> tuple[str, int]:
-    """AI 照作者的话采纳 `item_id`（名单外的类，前端那只手替它按「应用」）：这里扮那只手——先做 `act`（替它按「应用」那一下），再照 H1 报没成、
-    code `needs_author`。交回 decide_proposals 回给模型的那一句和报没成那一次的状态码。"""
-    seen: dict[str, Any] = {}
-
-    def frontend() -> None:
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
-            calls = [call for (_, thread, call) in ai_decisions.waiting_calls() if thread == THREAD]
-            if calls:
-                if act is not None:
-                    act()
-                reported = client.post(f"/agent/threads/{THREAD}/decisions/{calls[0]}",
-                                       json={"itemId": item_id, "why": "卡上那一句", "code": "needs_author"})
-                seen["report"] = reported.status_code
-                return
-            time.sleep(0.01)
-
-    worker = threading.Thread(target=frontend, daemon=True)
-    worker.start()
-    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
-
-    turns: Iterator[Any] = iter([[("decide_proposals", {"decisions": [{"item_id": item_id, "decision": "adopt"}]})], "好的。"])
-
-    async def stream(_messages: Any, _info: Any) -> Any:
-        step = next(turns, "好的。")
-        if isinstance(step, str):
-            yield step
-            return
-        yield {index: DeltaToolCall(name=name, json_args=json.dumps(args, ensure_ascii=False)) for index, (name, args) in enumerate(step)}
-
-    monkeypatch.setattr(agent_module, "configured_model", lambda *_: FunctionModel(stream_function=stream))
-    response = client.post("/agent/chat", headers={"x-agent-thread-id": THREAD, "x-agent-focus": "{}", "content-type": "application/json"},
-                           json={"threadId": THREAD, "runId": f"run-ai-{item_id}", "messages": [{"id": "m1", "role": "user", "content": "可以，就这样"}],
-                                 "tools": [], "context": [], "forwardedProps": {"contextText": "", "canDecide": True}})
-    worker.join(15)
-    assert response.status_code == 200 and "RUN_ERROR" not in response.text, response.text[-800:]
-    conn = sqlite3.connect(seeded / "collab.sqlite3")
-    try:
-        [result_json] = [row[0] for row in conn.execute(
-            "SELECT t.result_json FROM tool_call t JOIN round r ON r.id=t.round_id WHERE r.thread_id=? AND t.tool_name='decide_proposals'",
-            (THREAD,))]
-    finally:
-        conn.close()
-    return str(json.loads(result_json)["results"][0]["message"]), int(seen.get("report", 0))
-
-
 def _backend_decide_round(seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch, item_id: str) -> str:
-    """AI 照作者的话采纳名单内的 `item_id`（第 5 批起 `time.point.move` 搬到后端，`decide_proposals` 自己调后端采纳、不等前端那只手）。"""
+    """AI 照作者的话采纳 `item_id`（全部 69 类已归后端采纳，`decide_proposals` 直接调后端采纳）。"""
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
     turns: Iterator[Any] = iter([[("decide_proposals", {"decisions": [{"item_id": item_id, "decision": "adopt"}]})], "好的。"])
@@ -306,7 +256,7 @@ def _backend_decide_round(seeded: Path, client: TestClient, monkeypatch: pytest.
     monkeypatch.setattr(agent_module, "configured_model", lambda *_: FunctionModel(stream_function=stream))
     response = client.post("/agent/chat", headers={"x-agent-thread-id": THREAD, "x-agent-focus": "{}", "content-type": "application/json"},
                            json={"threadId": THREAD, "runId": f"run-ai-{item_id}", "messages": [{"id": "m1", "role": "user", "content": "可以，就这样"}],
-                                 "tools": [], "context": [], "forwardedProps": {"contextText": "", "canDecide": True}})
+                                 "tools": [], "context": [], "forwardedProps": {"contextText": ""}})
     assert response.status_code == 200 and "RUN_ERROR" not in response.text, response.text[-800:]
     conn = sqlite3.connect(seeded / "collab.sqlite3")
     try:
@@ -339,11 +289,11 @@ def test_the_ai_hand_does_not_confirm_and_reports_needs_author(seeded: Path, cli
 
 
 def test_another_kind_reported_needs_author_still_gets_the_h1_sentence(seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """别的类（这里是合章，第 6 批才搬、仍由前端那只手替它按；~~挪章~~第 5 批、~~改时间点的名字~~第 3 批搬到了后端）报 needs_author：照旧回 H1 那一句。"""
-    proposed = agent_tools.propose_chapter_merge(str(seeded), THREAD, "round-0", ["c1", "c2"], "c1", "合一下")
-    message, reported = _ai_hand_round(seeded, client, monkeypatch, str(proposed["item"]["id"]))
-    assert reported == 200
-    assert message == f"没采纳成：{NEEDS_AUTHOR}"
+    """别的类（改章名在提议之后被作者改过，drifted 带 apply）走后端采纳挡下时仍回 H1 那一句 `NEEDS_AUTHOR`，不误用 `TIME_MOVE_WHY`。"""
+    proposed = agent_tools.propose_chapter_rename(str(seeded), THREAD, "round-0", "c1", "AI 提的章名", "r")
+    assert client.patch("/chapters/c1", json={"title": "作者后来改过的章名"}).status_code == 200
+    message = _backend_decide_round(seeded, client, monkeypatch, str(proposed["item"]["id"]))
+    assert message == f"没采纳：{NEEDS_AUTHOR}"
 
 
 # —— 三、合章丢章纲、两章粘成一段（P3） ——

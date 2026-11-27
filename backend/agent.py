@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from pydantic_ai import RunContext
 
 from . import adopt as adopt_module
-from . import ai_decisions, auto_retry, thread_title
+from . import auto_retry, thread_title
 from . import compaction as compaction_module
 from .adopt import STATUS_WORDS as ADOPT_STATUS_WORDS
 from .agent_tools import (
@@ -135,7 +135,6 @@ from .change_set import (
     count_thread_items,
     derived_from_item,
     family_items,
-    get_item,
     get_item_in_thread,
     list_thread_items,
     validate_derived_from_item,
@@ -309,12 +308,7 @@ class AgentDeps:
     round_id: str
     # ~~summary_generator~~：读章时现写摘要（第 1b 步拿掉，摘要归索引层，`index_reading`）。
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
-    # 这一轮是不是从界面上发的（`forwardedProps.canDecide`，CONTROL 10-11）：只有界面那一头会照 `decide_proposals` 去采纳，curl、夹具
-    # 直接打的一轮没人执行，采纳当场回「没采纳」，不白等。
-    can_decide: bool = False
-    # 名单外的类没人按的时候回给模型的那一句（`_decide_one`）：`None` 是网页那一路那一句（「这一轮不是从界面上发的」）；外面的 AI 工具经 MCP 来的那一路
-    # 换成「到网页上点」那一句（设计 docs/ai-decide/design-mcp.md 第六节，`mcp_server.NEEDS_WEB`）。
-    off_page_why: str | None = None
+    # ~~can_decide / off_page_why~~：第 6 批收官（order-adopt-b6）后 69 类全部归后端采纳，不再等前端或区分网页/MCP 老路。
     # 开着的还是不是这本书（采纳搬到后端，`adopt.adopt_items` 的 `still_open`）：`dispatch` 照这一轮开跑那一刻的代次给（`package_still_open`）；
     # 直接调工具的测试不给，不查。
     still_open: Callable[[], bool] | None = field(default=None, repr=False)
@@ -768,31 +762,18 @@ def offer_directions_tool(
 # 可以接受。如果说你这个都太差了，你改成xxx，那就应该拒绝。」；设计 `docs/ai-decide/design-be-ai-decide.md`，CONTROL 10-11 定）。
 #
 # - **拒绝**：工具里当场记 `rejected`，同作者点「放弃」那一路（不写理由），只认还待处理的（`change_set.reject_if_pending`）。
-# - **采纳，类在 `contracts/adopt-on-backend.json` 里的**（采纳搬到后端，作者 11-01「按理说AI调用工具不需要走前端，你这样太耦合了」；设计
-#   `docs/ai-decide/design-adopt-on-backend.md` 4.2 / 5.6）：工具里直接 `adopt.adopt_items(by="ai")`——判、打点、写书、记账一趟做完，不等前端、
-#   不要 `canDecide`。回给模型那一句带上后果（删章连带几个节拍、几段对应正文，删之前现算）；`drifted` 不写，回「没采纳：作者在提议之后改过这一处，
-#   要作者自己看过点「覆盖应用」」（`adopt.NEEDS_AUTHOR`，作者 11-03 定 D-1；~~照写并说「原文已变，照现在的原文写了」，CONTROL 11-01 定第 5 条~~）。
-# - **采纳，别的类**（过渡期，第 2 批起逐批搬走）：后端不落作品。前端在这一次调用还没返回时就看得到它和参数（AG-UI 先流完 `TOOL_CALL_END`
-#   才执行工具），照作者点「应用」那条路写进作品、记成 `adopted`；这里等库里那一条变成 `adopted`（成了），或前端报上来没成（`ai_decisions`），
-#   或 30 秒到了。**库里不是 `adopted` 就不回「已采纳」。**
-# - 两种采纳成了都把 `deps.work` 换成采纳之后的作品：这一轮后面那几次读、提议对着的是新的。
+# - **采纳**（69 类全部归后端采纳，第 6 批收官 order-adopt-b6）：工具里直接 `adopt.adopt_items(by="ai")`——判、打点、写书、记账一趟做完，不等前端；
+#   老库未知 `kind` 立即回普通 `not_adopted`（`adopt.NOT_ON_BACKEND`）。回给模型那一句带上后果；`drifted` 不写（作者 11-03 定 D-1）。
+# - 采纳成了把 `deps.work` 换成采纳之后的作品：这一轮后面那几次读、提议对着的是新的。
 # - `sequential=True`（同 `propose_*`）：同一次回复里排在它后面的工具，等它回来才跑。
 # ---------------------------------------------------------------------------
 
 DECIDE_LIMIT = 10
 """一次最多拍板几条（CONTROL 10-11）：一句话里指几条，10 条够了。"""
 
-ADOPT_WAIT_SECONDS = 30.0
-"""采纳那一条等前端执行最多等多久（CONTROL 10-11）。之后作者在界面上点了确认照样采纳，不做「超时撤回」。"""
-
-ADOPT_POLL_SECONDS = 0.2
-"""等的时候多久看一次库和前端报的「没采纳成」。"""
-
 DECIDE_STATUS_WORDS: dict[str, str] = ADOPT_STATUS_WORDS
 """一条已经有结论的提议，结论怎么说（同「提议结局」那一段的说法）。同 `adopt.STATUS_WORDS` 一份。"""
-# 作者点了停止回复时 `decide_proposals` 还没做完（单子 order-be-auto-stop 第二条）：等前端执行的那一条不再等；还没轮到的那几条不做。
-# 这两句只进这一轮补记的那一次结果（界面「过程」那一步），模型看不到（停掉的那一轮里没拿到结果的调用不放回历史）。
-DECIDE_HALTED = "没采纳：这一轮停了，没等作者那边执行"
+# 作者点了停止回复时 `decide_proposals` 还没做完（单子 order-be-auto-stop 第二条）：手上正在写的那一条写完为止，还没轮到的那几条不做。
 DECIDE_HALTED_SKIPPED = "这一轮停了，这一条没做"
 
 REMOVED_NOUNS: dict[str, str] = {
@@ -850,10 +831,10 @@ def _adopted_line(
 ) -> str:
     """后端采纳成了，回给模型的那一句（第 1 批删除：删了什么、连带删掉什么、能撤回；第 2 批新增：新建 / 新增了什么、能撤回）。
     连带的数是 0 的不说。~~`drifted` 的再说一句「原文已变，照现在的原文写了」~~：作者 11-03 定 D-1 起 AI 不写「原文已变」的（`adopt._writes`）。"""
-    from . import adopt_moves, adopt_rest5
+    from . import adopt_moves, adopt_rest5, adopt_structure
 
-    for module in (adopt_moves, adopt_rest5):
-        # 第 5 批二十一类（单子 order-adopt-b5）：那一句在各自模块里。
+    for module in (adopt_moves, adopt_rest5, adopt_structure):
+        # 第 5 批二十一类（order-adopt-b5）+ 第 6 批拆合四类（order-adopt-b6）：那一句在各自模块里。
         line = module.adopted_line(kind, title, item, work)
         if line is not None:
             return line
@@ -991,35 +972,7 @@ def _decided(item_id: str, title: str | None, outcome: str, message: str) -> dic
     return {"item_id": item_id, "title": title, "outcome": outcome, "message": message}
 
 
-async def _await_adoption(deps: AgentDeps, call_id: str, item_id: str, halted: asyncio.Event | None = None) -> tuple[bool, str]:
-    """等前端把这一条采纳下来：库里变成 `adopted` 就成；前端报了没成、作者那边先有了别的结论、到了 `ADOPT_WAIT_SECONDS` 就不成。
-
-    在协程里等、每一拍去线程里读一次库（`asyncio.to_thread`，不在事件循环上碰 sqlite）：同一轮别的东西（前端那一趟写入、记账、别的请求）照常被服务；连接断了
-    这一次跟着取消，不像同步工具那样占着一个工作线程等满 30 秒。先看库再看前端的报告：前端报「没成」的同时作者刚好点成了，以库为准。
-    """
-    deadline = time.monotonic() + ADOPT_WAIT_SECONDS
-    while True:
-        item = await asyncio.to_thread(get_item, deps.package, item_id)
-        status = None if item is None else str(item["status"])
-        if status == "adopted":
-            return True, ""
-        if status is None:
-            return False, "没采纳：这一条提议不见了"
-        if status != "pending":
-            return False, f"没采纳：作者那边已经有结论了（{DECIDE_STATUS_WORDS.get(status, status)}）"
-        why = ai_decisions.take_miss(deps.package, deps.thread_id, call_id, item_id)
-        if why is not None:
-            return False, f"没采纳成：{why}"
-        if halted is not None and halted.is_set():
-            # 作者点了停止回复（`decide_proposals_tool`）：不再等前端，库里还不是已采纳就算没采纳。
-            return False, DECIDE_HALTED
-        if time.monotonic() >= deadline:
-            return False, f"作者那边 {ADOPT_WAIT_SECONDS:g} 秒内没有执行，现在算没采纳"
-        await asyncio.sleep(ADOPT_POLL_SECONDS)
-
-
-async def _decide_one(deps: AgentDeps, call_id: str, one: DecisionArg, seen: set[str], batch: list[str] | None = None,
-                      halted: asyncio.Event | None = None) -> dict[str, Any]:
+async def _decide_one(deps: AgentDeps, one: DecisionArg, seen: set[str], batch: list[str] | None = None) -> dict[str, Any]:
     """一条：找不到、不在这条对话里、认不出的 decision、已经有结论的，这一条不动、说为什么；别的照做。
 
     `batch`：这一次要采纳的那几条里从这一条起还没走的，只拿来给「应用变更前」那个点起名字（同卡上「一起采纳」）。"""
@@ -1052,25 +1005,16 @@ async def _decide_one(deps: AgentDeps, call_id: str, one: DecisionArg, seen: set
             return _decided(item_id, title, "rejected", f"已拒绝「{title}」")
         word = DECIDE_STATUS_WORDS.get(str(now["status"]), str(now["status"]))
         return _decided(item_id, title, "skipped", f"没拒绝：作者那边已经有结论了（{word}）")
-    if str(item["kind"]) in adopt_module.ADOPT_KINDS:
-        # 采纳搬到后端（单子 order-be-adopt-b1）：不等前端、不要 `canDecide`，判、打点、写、记一趟做完。经模块属性调（不 `from … import`）：
-        # 三条路调的是同一个 `adopt.adopt_items`，`test_adopt.py` 的模块探针靠这个认。
-        outcome = await asyncio.to_thread(
-            adopt_module.adopt_items, deps.package, deps.thread_id, [item_id], by="ai", batch=batch or [item_id], still_open=deps.still_open,
-        )
-        done = outcome.results[0]
-        if done.outcome != "adopted":
-            return _decided(item_id, title, "not_adopted", f"没采纳：{done.why}")
-        await asyncio.to_thread(deps.refresh_work)
-        return _decided(item_id, title, "adopted", _adopted_line(str(item["kind"]), title, done.impact, item=item, work=deps.work))
-    if not deps.can_decide:
-        return _decided(item_id, title, "not_adopted", deps.off_page_why or "没采纳：这一轮不是从界面上发的，作者那边没法执行")
-    adopted, why = await _await_adoption(deps, call_id, item_id, halted)
-    if not adopted:
-        return _decided(item_id, title, "not_adopted", why)
-    # 这一轮后面那几次读、提议对着的要是采纳之后的作品（「可以，接着这个写」）：开场那一刻读的那一份换掉（同每次调工具前那一下，`refresh_work`）。
+    # 全部 69 类均归后端采纳（第 6 批收官 order-adopt-b6，~~等前端那条过渡路~~）：判、打点、写、记一趟做完；老库未知类立即回普通 `not_adopted`。
+    # 经模块属性调（不 `from … import`）：三条路调的是同一个 `adopt.adopt_items`，`test_adopt.py` 的模块探针靠这个认。
+    outcome = await asyncio.to_thread(
+        adopt_module.adopt_items, deps.package, deps.thread_id, [item_id], by="ai", batch=batch or [item_id], still_open=deps.still_open,
+    )
+    done = outcome.results[0]
+    if done.outcome != "adopted":
+        return _decided(item_id, title, "not_adopted", f"没采纳：{done.why}")
     await asyncio.to_thread(deps.refresh_work)
-    return _decided(item_id, title, "adopted", f"已采纳「{title}」")
+    return _decided(item_id, title, "adopted", _adopted_line(str(item["kind"]), title, done.impact, item=item, work=deps.work))
 
 
 async def decide_proposals_tool(
@@ -1095,12 +1039,11 @@ decision 只能是 adopt（采纳）或 reject（拒绝）。"""
         result = {"error": "too_many",
                   "message": f"一次最多 {DECIDE_LIMIT} 条，这一次给了 {len(given)} 条，一条都没动；分几次调"}
     else:
-        call_id = str(getattr(ctx, "tool_call_id", None) or "")
         # 那几条另起一个任务做、`shield` 着等（单子 order-be-auto-stop 第二条）：作者点了停止回复，这一次调用跟着取消，可正在线程里写书的
         # 那一条取消不了、照样写完——不能让书改了、这一轮却不知道。`halted` 一置上，`_decide_all` 写完手上那一条就收手，把拍了的那几条补记进
         # 这一轮；这一轮等它收完才算收完（`deps.hold`）。
         halted = asyncio.Event()
-        deciding = asyncio.ensure_future(_decide_all(deps, call_id, given, args, halted))
+        deciding = asyncio.ensure_future(_decide_all(deps, given, args, halted))
         deciding.add_done_callback(_retrieve_exception)
         deps.hold(deciding)
         try:
@@ -1120,24 +1063,19 @@ def _retrieve_exception(task: asyncio.Future[Any]) -> None:
         task.exception()
 
 
-async def _decide_all(deps: AgentDeps, call_id: str, given: list[DecisionArg], args: dict[str, Any], halted: asyncio.Event) -> dict[str, Any]:
+async def _decide_all(deps: AgentDeps, given: list[DecisionArg], args: dict[str, Any], halted: asyncio.Event) -> dict[str, Any]:
     """`decide_proposals` 那几条按给的先后一条一条做（`decide_proposals_tool` 另起任务跑它）。`halted`（作者点了停止回复）置上以后，手上那一条
     做完为止，后面的不做（`DECIDE_HALTED_SKIPPED`）；收尾时看见停了，把这一次的结果补记进这一轮（`deps.call` 在这一轮存下以后走 `record_late`）。"""
-    # 前端可能在后端轮到某一条之前就报上来「没采纳成」：这一次调用从头到尾都收它的报告。
-    ai_decisions.open_wait(deps.package, deps.thread_id, call_id)
-    try:
-        seen: set[str] = set()
-        adopting = [one.item_id.strip() for one in given if one.decision == "adopt"]
-        results: list[dict[str, Any]] = []
-        for one in given:
-            if halted.is_set():
-                results.append(_decided(one.item_id.strip(), None, "skipped", DECIDE_HALTED_SKIPPED))
-                continue
-            batch = adopting[adopting.index(one.item_id.strip()):] if one.decision == "adopt" else None
-            results.append(await _decide_one(deps, call_id, one, seen, batch, halted))
-        result: dict[str, Any] = {"results": results}
-    finally:
-        ai_decisions.close_wait(deps.package, deps.thread_id, call_id)
+    seen: set[str] = set()
+    adopting = [one.item_id.strip() for one in given if one.decision == "adopt"]
+    results: list[dict[str, Any]] = []
+    for one in given:
+        if halted.is_set():
+            results.append(_decided(one.item_id.strip(), None, "skipped", DECIDE_HALTED_SKIPPED))
+            continue
+        batch = adopting[adopting.index(one.item_id.strip()):] if one.decision == "adopt" else None
+        results.append(await _decide_one(deps, one, seen, batch))
+    result: dict[str, Any] = {"results": results}
     if halted.is_set():
         deps.call("decide_proposals", args, result)
     return result
@@ -4721,8 +4659,6 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
     context_text = _context_text(payload)
     forwarded_props = payload.get("forwardedProps")
     include_recap = isinstance(forwarded_props, dict) and forwarded_props.get("includeRecap") is True
-    # 只认 JSON 的 true（同 `includeRecap`）：界面发的一律带；不带的（curl、夹具直接打）`decide_proposals` 采纳当场回「没采纳」。
-    can_decide = isinstance(forwarded_props, dict) and forwarded_props.get("canDecide") is True
     # 三个模式（作者 10-26，单子 order-be-ai-modes；~~全局锁定那一格~~）：照书里存的那一档（`collab.read_ai_mode`），不靠前端每一轮带。这一轮开跑
     # 这一刻读：跑到一半作者换了档，这一轮照旧。
     stored_mode = str(read_ai_mode(package)["mode"])
@@ -4767,7 +4703,7 @@ async def _dispatch(request: Any, package: str, *, thread_id: str, now_time_id: 
     deps = AgentDeps(
         work=work, now_time_id=now_time_id, focus=focus,
         package=package, thread_id=thread_id, round_id=round_id,
-        can_decide=can_decide, still_open=package_still_open(request),
+        still_open=package_still_open(request),
         global_lock=global_lock, mode=mode, rule_scopes=rule_scopes, work_marks=work_marks,
         included_rule_ids=included_rule_ids, context_included=context_included,
         # 交接写正文（`write_prose`）：作者原话、开场清单原样进交接包；没选正文模型时交接给这一轮的对话模型（选的那一个下面 `selection` 补上）。

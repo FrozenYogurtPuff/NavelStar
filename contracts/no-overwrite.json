@@ -11,12 +11,7 @@
   "needsAuthor": {
     "code": "needs_author",
     "why": "作者在提议之后改过这一处，要作者自己看过点「覆盖应用」",
-    "when": "AI（decide_proposals）和全自动替身替作者采纳时，判成「原文已变」（drifted）的一律不写，回这个 code 和这一句。作者自己在卡上按「覆盖应用」那一路照旧写。后端那一路是 POST /change-items/adopt 回包、adopt_items 结局里的 code / why；前端那只手（不在 adopt-on-backend.json 里的类）照下面 miss 那一格报。"
-  },
-  "miss": {
-    "route": "POST /agent/threads/{thread_id}/decisions/{call_id}",
-    "body": "{itemId, why, code}：code 可不带（null），带的话只认 needs_author。带 needs_author 时后端不看 why，回给模型的是 needsAuthor.why 那一句（why 照旧必填，填卡上那一句就行）。",
-    "code": "needs_author"
+    "when": "AI（decide_proposals）和全自动替身替作者采纳时，判成「原文已变」（drifted）且带 apply 的一律不写，回这个 code 和这一句。作者自己在卡上按「覆盖应用」那一路照旧写。全部 69 类已归后端采纳（order-adopt-b6），统一走 POST /change-items/adopt 回包与 adopt_items 结局里的 code / why（原 miss 过渡回报路由已删）。"
   },
   "autoStep": {
     "needsAuthor": {

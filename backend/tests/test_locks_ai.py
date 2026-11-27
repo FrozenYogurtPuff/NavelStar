@@ -196,7 +196,7 @@ def locked(seeded: Path) -> Path:
 
 def _deps(package: Path) -> agent_module.AgentDeps:
     return agent_module.AgentDeps(work=load_work(package), now_time_id="t2", focus={"kind": "chapter", "id": "c3"},
-                                  package=str(package), thread_id=THREAD, round_id="round-1", can_decide=True)
+                                  package=str(package), thread_id=THREAD, round_id="round-1")
 
 
 def _items(package: Path) -> list[dict[str, Any]]:
@@ -368,9 +368,9 @@ def test_a_recorded_paragraph_proposal_after_a_pending_block_is_measured_against
     assert agent_tools.thread_item_lock_message(work, str(seeded), THREAD, third) is None
     listed = {one["id"]: one["locked"] for one in pending_proposals(str(seeded), THREAD)}
     assert "『节拍「未拆的信」』" in str(listed[second["id"]]) and listed[third["id"]] is None
-    decided = asyncio.run(agent_module._decide_one(_deps(seeded), "call-1", agent_module.DecisionArg(item_id=second["id"], decision="reject"), set()))
+    decided = asyncio.run(agent_module._decide_one(_deps(seeded), agent_module.DecisionArg(item_id=second["id"], decision="reject"), set()))
     assert decided["outcome"] == "skipped" and "『节拍「未拆的信」』" in decided["message"], decided
-    rejected = asyncio.run(agent_module._decide_one(_deps(seeded), "call-2", agent_module.DecisionArg(item_id=third["id"], decision="reject"), set()))
+    rejected = asyncio.run(agent_module._decide_one(_deps(seeded), agent_module.DecisionArg(item_id=third["id"], decision="reject"), set()))
     assert rejected["outcome"] == "rejected", rejected
 
 

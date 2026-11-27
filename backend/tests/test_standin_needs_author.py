@@ -74,7 +74,7 @@ def _ask(client: TestClient, monkeypatch: pytest.MonkeyPatch, step: int = 1, **b
 
 
 def _merge(package: Path, first: str, second: str) -> str:
-    """名单外、后端判不了的一类：合章（`_drifted` 交回 None；第 6 批才搬）。~~挪章~~第 5 批（order-adopt-b5）、~~改章名~~第 3 批（order-adopt-b3）搬到了后端，后端自己判得了。"""
+    """合章提议（第 6 批 order-adopt-b6 后已归后端采纳，未改过时 `_drifted` 回 False）。"""
     return str(agent_tools.propose_chapter_merge(str(package), THREAD, _round(), [first, second], first, "补齐第一章")["item"]["id"])
 
 
@@ -197,10 +197,11 @@ def test_an_old_request_without_the_cell_gets_the_same_brief_as_before(
 def test_a_marked_item_the_stand_in_adopts_is_still_stopped_by_the_usual_gates(
     book: tuple[Path, TestClient], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """这一格不挡：替身照样拍 adopt。名单内那一条后端照旧回 needs_author、书不动；名单外那一条照旧交给前端那只手（后端不写，回包里没有 result）。"""
+    """这一格不挡：替身照样拍 adopt。全部 69 类归后端（order-adopt-b6）后，带漂移的两条均由后端照旧闸门挡下（删时间点回 needs_author、合章回 conflict），书不动、均保持 pending。"""
     package, client = book
     drifted = _drifted_removal(client, package)
     merged = _merge(package, "c1", "c2")
+    assert client.patch("/chapters/c1", json={"title": "入司·改"}).status_code == 200
     stand_in = _StandIn({"decisions": [{"itemId": drifted, "decision": "adopt"}, {"itemId": merged, "decision": "adopt"}], "next": SAY})
     _stand_in(monkeypatch, stand_in)
     response = _step(client, needsAuthor=[{"itemId": drifted, "why": "标题改过"}, {"itemId": merged, "why": "已经变过 · 结构"}])
@@ -208,7 +209,7 @@ def test_a_marked_item_the_stand_in_adopts_is_still_stopped_by_the_usual_gates(
     decisions = {one["itemId"]: one for one in response.json()["decisions"]}
     assert set(decisions) == {drifted, merged}
     assert (decisions[drifted]["result"]["outcome"], decisions[drifted]["result"]["code"]) == ("refused", "needs_author")
-    assert "result" not in decisions[merged]
+    assert (decisions[merged]["result"]["outcome"], decisions[merged]["result"]["code"]) == ("refused", "conflict")
     work = load_work(package)
     assert any(one["id"] == "t0" for one in work["timeNodes"])
     assert [one["id"] for one in work["chapters"] if one.get("volumeId") == "v1"][:2] == ["c1", "c2"]

@@ -13,6 +13,7 @@ import {
   type UndoApply,
 } from "./changeList";
 import { manuscriptParagraphRanges, shiftBeatRangesAtEdits } from "./manuscript";
+import { beatStructureNow, chapterStructureNow, type BeatStructure, type ChapterStructure } from "./manuscriptStructure";
 import { chapterPositionAfter, chapterSiblings, moveTimeNode, positionAfter, positionAfterByPosition } from "./model";
 import type { Beat, CardCategory, Chapter, Concept, FieldDef, Material, Note, NoteFolder, PlanNode, Relation, StoryLine, TextRef, Work, WritingRule } from "./types";
 import { legacyDeleteRecordOf } from "./test-fixtures/backendRecord";
@@ -3368,6 +3369,240 @@ function removalTrio(spec: {
   const describeOne = adopted(describeRec, { description: "书里的人。" });
   revert(`${kind} · 改描述 · 撤得回`, describeOne, describedAfter, null);
   revert(`${kind} · 改描述 · 采纳之后描述又改过`, describeOne, restBook((work) => { work.cardCategories[0].description = "作者又写的。"; }), null);
+}
+
+// ===========================================================================
+// 第 6 批（收官，order-adopt-b6）：拆章 / 并章 / 拆节拍 / 并节拍 4 类
+// ===========================================================================
+
+function structBook(edit: (work: Work) => void = () => {}): Work {
+  return book((work) => {
+    const c1 = chapterIn(work, "c1");
+    c1.text = "第一段雨夜。\n第二段敲门。\n第三段天亮。";
+    c1.wordCount = c1.text.length;
+    c1.beats = [beat("b1", 0, "等信", 0, 6), beat("b2", 1, "敲门", 7, 20)];
+    const c2 = chapterIn(work, "c2");
+    c2.text = "船到渡口。";
+    c2.wordCount = c2.text.length;
+    c2.beats = [beat("b3", 0, "上岸", 0, 5)];
+    edit(work);
+  });
+}
+
+function structureRecord(
+  name: string,
+  apply: ChangeApply,
+  before: Work,
+  after: Work,
+  receipt: Record<string, unknown>,
+): Record<string, unknown> | null {
+  const fullReceipt = { createdId: null, ...receipt } as ApplyReceipt;
+  const fresh = applicationOf(apply, undoWorkOf(before), undoWorkOf(after), fullReceipt) as Record<string, unknown> | null;
+  const at = records.findIndex((old) => old.name === name);
+  if (at >= 0 && fresh === null && records[at].expect !== null) return records[at].expect as Record<string, unknown>;
+  const row: RecordCase = { name, apply, before, after, receipt, expect: fresh };
+  if (at >= 0) records[at] = row;
+  else records.push(row);
+  return fresh;
+}
+
+{
+  // --- chapter.split -------------------------------------------------------
+  const kind = "chapter.split";
+  const beforeWork = structBook();
+  const beforeStruct = chapterStructureNow(undoWorkOf(beforeWork), ["c1"]) as ChapterStructure;
+  const afterWork = structBook((work) => {
+    const c1 = chapterIn(work, "c1");
+    c1.text = "第一段雨夜。\n";
+    c1.wordCount = c1.text.length;
+    c1.beats = [beat("b1", 0, "等信", 0, 6)];
+    chapterIn(work, "c2").position = 2;
+    chapterIn(work, "c3").position = 3;
+    work.chapters.splice(1, 0, chapter("c_new", 1, "后半夜", "第二段敲门。\n第三段天亮。", "t1", [beat("b2", 0, "敲门", 0, 13)], "v1"));
+    nodeIn(work, "n1").textRefs[0].to.chapterId = "c_new";
+  });
+  const afterStruct = chapterStructureNow(undoWorkOf(afterWork), ["c1", "c_new"]) as ChapterStructure;
+  const payload = {
+    chapterId: "c1", newChapterId: "c_new", offset: 7, newTitle: "后半夜",
+    preview: { before: beforeStruct, after: afterStruct },
+  };
+  const pick = (overrides: Record<string, unknown> = {}, base: Record<string, unknown> = beforeStruct) =>
+    item(kind, { chapterId: "c1" }, { ...payload, ...overrides }, base);
+
+  const ready = judgeRest(`${kind} · 现状与 base 一致`, beforeWork, pick());
+  judgeRest(`${kind} · 提议后正文改过（不给覆盖）`, structBook((work) => { chapterIn(work, "c1").text += "！"; }), pick());
+  judgeRest(`${kind} · 提议后同卷章次序变了（不给覆盖）`, structBook((work) => {
+    chapterIn(work, "c2").position = 2;
+    chapterIn(work, "c3").position = 1;
+  }), pick());
+  judgeRest(`${kind} · 目标章已删`, structBook((work) => dropChapter(work, "c1")), pick());
+  judgeRest(`${kind} · offset 不合法`, beforeWork, pick({ offset: 0 }));
+  judgeRest(`${kind} · base 结构不合法`, beforeWork, pick({}, { bad: true }));
+
+  const rec = structureRecord(`${kind} · 记录 · 正常`, ready as ChangeApply, beforeWork, afterWork,
+    { createdId: "c_new", tombstoneId: null, structure: { before: beforeStruct, after: afterStruct } });
+  structureRecord(`${kind} · 记录 · 回包没带 structure`, ready as ChangeApply, beforeWork, afterWork, { createdId: "c_new", tombstoneId: null });
+  const beatShape = beatStructureNow(undoWorkOf(beforeWork), "c1", ["b2"]) as BeatStructure;
+  structureRecord(`${kind} · 记录 · 回包错带节拍结构`, ready as ChangeApply, beforeWork, afterWork,
+    { createdId: "c_new", tombstoneId: null, structure: { before: beatShape, after: beatShape } });
+
+  const adoptedItem = item(kind, { chapterId: "c1" }, payload, beforeStruct,
+    { status: "adopted", application: rec as ChangeItemView["application"], adoptedAt: "2026-11-27T00:00:00Z" });
+  revert(`${kind} · 撤得回`, adoptedItem, afterWork, null);
+  revert(`${kind} · 新章正文被动过`, adoptedItem, structBook((work) => {
+    const c1 = chapterIn(work, "c1");
+    c1.text = "第一段雨夜。\n";
+    c1.beats = [beat("b1", 0, "等信", 0, 6)];
+    chapterIn(work, "c2").position = 2;
+    chapterIn(work, "c3").position = 3;
+    work.chapters.splice(1, 0, chapter("c_new", 1, "后半夜", "作者改过的新章", "t1", [beat("b2", 0, "敲门", 0, 13)], "v1"));
+    nodeIn(work, "n1").textRefs[0].to.chapterId = "c_new";
+  }), null);
+  revert(`${kind} · 新章已被删除`, adoptedItem, beforeWork, null);
+}
+
+{
+  // --- chapter.merge -------------------------------------------------------
+  const kind = "chapter.merge";
+  const beforeWork = structBook();
+  const beforeStruct = chapterStructureNow(undoWorkOf(beforeWork), ["c1", "c2"]) as ChapterStructure;
+  const afterWork = structBook((work) => {
+    const c1 = chapterIn(work, "c1");
+    c1.text = "第一段雨夜。\n第二段敲门。\n第三段天亮。\n船到渡口。";
+    c1.wordCount = c1.text.length;
+    c1.beats = [beat("b1", 0, "等信", 0, 6), beat("b2", 1, "敲门", 7, 20), beat("b3", 2, "上岸", 21, 26)];
+    work.chapters = work.chapters.filter((one) => one.id !== "c2");
+    chapterIn(work, "c3").position = 1;
+    nodeIn(work, "n1").textRefs[1].from = { chapterId: "c1", beatId: "b3" };
+    nodeIn(work, "n2").textRefs[0].from = { chapterId: "c1", beatId: "b3" };
+    nodeIn(work, "n2").textRefs[0].to = { chapterId: "c1", beatId: null };
+  });
+  const afterStruct = chapterStructureNow(undoWorkOf(afterWork), ["c1"]) as ChapterStructure;
+  const payload = {
+    chapterIds: ["c1", "c2"], keepChapterId: "c1",
+    preview: { before: beforeStruct, after: afterStruct, droppedTimePoints: [] },
+  };
+  const pick = (overrides: Record<string, unknown> = {}, base: Record<string, unknown> = beforeStruct) =>
+    item(kind, { chapterIds: ["c1", "c2"] }, { ...payload, ...overrides }, base);
+
+  const ready = judgeRest(`${kind} · 现状与 base 一致`, beforeWork, pick());
+  judgeRest(`${kind} · 提议后章名改过（不给覆盖）`, structBook((work) => { chapterIn(work, "c2").title = "新渡口"; }), pick());
+  judgeRest(`${kind} · 提议后拆到不同卷（算不出结构）`, structBook((work) => {
+    chapterIn(work, "c2").volumeId = "v2";
+    chapterIn(work, "c2").position = 1;
+  }), pick());
+  judgeRest(`${kind} · 参与章已删`, structBook((work) => dropChapter(work, "c2")), pick());
+  judgeRest(`${kind} · 少于两章`, beforeWork, pick({ chapterIds: ["c1"] }));
+  judgeRest(`${kind} · keepChapterId 不在列表里`, beforeWork, pick({ keepChapterId: "c3" }));
+
+  const rec = structureRecord(`${kind} · 记录 · 正常`, ready as ChangeApply, beforeWork, afterWork,
+    { createdId: null, tombstoneId: null, structure: { before: beforeStruct, after: afterStruct } });
+  structureRecord(`${kind} · 记录 · 回包没带 structure`, ready as ChangeApply, beforeWork, afterWork, { createdId: null, tombstoneId: null });
+
+  const adoptedItem = item(kind, { chapterIds: ["c1", "c2"] }, payload, beforeStruct,
+    { status: "adopted", application: rec as ChangeItemView["application"], adoptedAt: "2026-11-27T00:00:00Z" });
+  revert(`${kind} · 撤得回`, adoptedItem, afterWork, null);
+  revert(`${kind} · 保留章正文被动过`, adoptedItem, structuredClone({
+    ...afterWork,
+    chapters: afterWork.chapters.map((one) => (one.id === "c1" ? { ...one, text: `${one.text}！` } : one)),
+  }), null);
+  revert(`${kind} · 被并掉的章 id 在另一卷又出现了`, adoptedItem, structuredClone({
+    ...afterWork,
+    chapters: [...afterWork.chapters, chapter("c2", 1, "同名占位", "", null, [], "v2")],
+  }), null);
+}
+
+{
+  // --- beat.split ----------------------------------------------------------
+  const kind = "beat.split";
+  const beforeWork = structBook();
+  const beforeStruct = beatStructureNow(undoWorkOf(beforeWork), "c1", ["b2"]) as BeatStructure;
+  const afterWork = structBook((work) => {
+    chapterIn(work, "c1").beats = [beat("b1", 0, "等信", 0, 6), beat("b2", 1, "敲门", 7, 14), beat("b_new", 2, "天亮", 14, 20)];
+    nodeIn(work, "n1").textRefs[0].to.beatId = "b_new";
+  });
+  const afterStruct = beatStructureNow(undoWorkOf(afterWork), "c1", ["b2", "b_new"]) as BeatStructure;
+  const payload = {
+    beatId: "b2", newBeatId: "b_new", offset: 14, newTitle: "天亮",
+    preview: { before: beforeStruct, after: afterStruct },
+  };
+  const pick = (overrides: Record<string, unknown> = {}, base: Record<string, unknown> = beforeStruct) =>
+    item(kind, { beatId: "b2" }, { ...payload, ...overrides }, base);
+
+  const ready = judgeRest(`${kind} · 现状与 base 一致`, beforeWork, pick());
+  judgeRest(`${kind} · 提议后节拍名改过（不给覆盖）`, structBook((work) => { chapterIn(work, "c1").beats[1].title = "改过名"; }), pick());
+  judgeRest(`${kind} · 节拍已删`, structBook((work) => dropBeat(work, "b2")), pick());
+  judgeRest(`${kind} · offset 不合法`, beforeWork, pick({ offset: 0 }));
+  judgeRest(`${kind} · base 结构不合法`, beforeWork, pick({}, { bad: true }));
+
+  const rec = structureRecord(`${kind} · 记录 · 正常`, ready as ChangeApply, beforeWork, afterWork,
+    { createdId: "b_new", tombstoneId: null, structure: { before: beforeStruct, after: afterStruct } });
+  structureRecord(`${kind} · 记录 · 回包没带 structure`, ready as ChangeApply, beforeWork, afterWork, { createdId: "b_new", tombstoneId: null });
+  const chapterShape = chapterStructureNow(undoWorkOf(beforeWork), ["c1"]) as ChapterStructure;
+  structureRecord(`${kind} · 记录 · 回包错带章结构`, ready as ChangeApply, beforeWork, afterWork,
+    { createdId: "b_new", tombstoneId: null, structure: { before: chapterShape, after: chapterShape } });
+
+  const adoptedItem = item(kind, { beatId: "b2" }, payload, beforeStruct,
+    { status: "adopted", application: rec as ChangeItemView["application"], adoptedAt: "2026-11-27T00:00:00Z" });
+  revert(`${kind} · 撤得回`, adoptedItem, afterWork, null);
+  revert(`${kind} · 拆出的新节拍改过名`, adoptedItem, structuredClone({
+    ...afterWork,
+    chapters: afterWork.chapters.map((one) =>
+      one.id === "c1" ? { ...one, beats: one.beats.map((b) => (b.id === "b_new" ? { ...b, title: "拂晓" } : b)) } : one,
+    ),
+  }), null);
+  revert(`${kind} · 拆出的新节拍已删`, adoptedItem, beforeWork, null);
+}
+
+{
+  // --- beat.merge ----------------------------------------------------------
+  const kind = "beat.merge";
+  const beforeWork = structBook();
+  const beforeStruct = beatStructureNow(undoWorkOf(beforeWork), "c1", ["b1", "b2"]) as BeatStructure;
+  const afterWork = structBook((work) => {
+    chapterIn(work, "c1").beats = [beat("b1", 0, "等信", 0, 20)];
+    nodeIn(work, "n1").textRefs[0].to.beatId = "b1";
+  });
+  const afterStruct = beatStructureNow(undoWorkOf(afterWork), "c1", ["b1"]) as BeatStructure;
+  const payload = {
+    beatIds: ["b1", "b2"], keepBeatId: "b1",
+    preview: { before: beforeStruct, after: afterStruct },
+  };
+  const pick = (overrides: Record<string, unknown> = {}, base: Record<string, unknown> = beforeStruct) =>
+    item(kind, { beatIds: ["b1", "b2"] }, { ...payload, ...overrides }, base);
+
+  const ready = judgeRest(`${kind} · 现状与 base 一致`, beforeWork, pick());
+  judgeRest(`${kind} · 提议后节拍范围改过（不给覆盖）`, structBook((work) => {
+    chapterIn(work, "c1").beats[1].range = { start: 8, end: 20 };
+  }), pick());
+  judgeRest(`${kind} · 参与节拍挪到了另一章`, structBook((work) => {
+    const moved = chapterIn(work, "c1").beats.pop() as Beat;
+    moved.position = 1;
+    chapterIn(work, "c2").beats.push(moved);
+  }), pick());
+  judgeRest(`${kind} · 参与节拍已删`, structBook((work) => dropBeat(work, "b2")), pick());
+  judgeRest(`${kind} · beatIds 有重复`, beforeWork, pick({ beatIds: ["b1", "b1"] }));
+  judgeRest(`${kind} · keepBeatId 不在列表里`, beforeWork, pick({ keepBeatId: "b3" }));
+
+  const rec = structureRecord(`${kind} · 记录 · 正常`, ready as ChangeApply, beforeWork, afterWork,
+    { createdId: null, tombstoneId: null, structure: { before: beforeStruct, after: afterStruct } });
+  structureRecord(`${kind} · 记录 · 回包没带 structure`, ready as ChangeApply, beforeWork, afterWork, { createdId: null, tombstoneId: null });
+
+  const adoptedItem = item(kind, { beatIds: ["b1", "b2"] }, payload, beforeStruct,
+    { status: "adopted", application: rec as ChangeItemView["application"], adoptedAt: "2026-11-27T00:00:00Z" });
+  revert(`${kind} · 撤得回`, adoptedItem, afterWork, null);
+  revert(`${kind} · 保留节拍改过名`, adoptedItem, structuredClone({
+    ...afterWork,
+    chapters: afterWork.chapters.map((one) =>
+      one.id === "c1" ? { ...one, beats: one.beats.map((b) => (b.id === "b1" ? { ...b, title: "长夜" } : b)) } : one,
+    ),
+  }), null);
+  revert(`${kind} · 被并掉的节拍 id 在另一章又出现了`, adoptedItem, structuredClone({
+    ...afterWork,
+    chapters: afterWork.chapters.map((one) =>
+      one.id === "c2" ? { ...one, beats: [...one.beats, beat("b2", 1, "占位", null, null)] } : one,
+    ),
+  }), null);
 }
 
 // ---------------------------------------------------------------------------

@@ -30,7 +30,7 @@ from fastapi.testclient import TestClient
 import backend.agent as agent_module
 from backend import adopt, agent_tools, data_migration
 from backend.app import create_app
-from backend.change_set import get_item, update_status
+from backend.change_set import append_item, get_item, update_status
 from backend.collab import set_global_lock
 from backend.history import list_versions
 from backend.locks import toggle_lock
@@ -310,15 +310,16 @@ def test_the_stand_in_does_not_adopt_a_drifted_one_either(
 
 
 def test_the_stand_in_list_says_which_ones_drifted_and_null_where_the_backend_cannot_tell(seeded: Path, client: TestClient) -> None:
-    """替身的待处理清单那一格 `drifted`：名单里的类照后端判的给真值（改过的 True、没改的 False），名单外又不是段号类的（合并章，第 6 批；~~挪章~~第 5 批、~~改章名~~第 3 批搬到了后端）给 `None`；
-    简报里改过的那一条带「原文已变」那一句（`auto_step.DRIFTED_LINE`）。"""
+    """替身的待处理清单那一格 `drifted`：全部 69 类收官（order-adopt-b6）后，所有提议类（含 `chapter.merge`）照后端判的给真值（改过的 True、没改的 False），
+    只剩老库未知类给 `None`；简报里改过的那一条带「原文已变」那一句（`auto_step.DRIFTED_LINE`）。"""
     from backend import auto_step
 
     drifted, _ = _drift_relation(client, seeded)
     untouched = _propose(seeded, "chapter.remove")
-    renamed = str(agent_tools.propose_chapter_merge(str(seeded), THREAD, _round(), ["c1", "c2"], "c1", "r")["item"]["id"])
+    merged = str(agent_tools.propose_chapter_merge(str(seeded), THREAD, _round(), ["c1", "c2"], "c1", "r")["item"]["id"])
+    legacy = str(append_item(seeded, thread_id=THREAD, round_id=_round(), kind="legacy.unknown", target={}, payload={}, rationale="r", base={})["id"])
     pending = {one["id"]: one for one in auto_step.pending_proposals(str(seeded), THREAD)}
-    assert (pending[drifted]["drifted"], pending[untouched]["drifted"], pending[renamed]["drifted"]) == (True, False, None)
+    assert (pending[drifted]["drifted"], pending[untouched]["drifted"], pending[merged]["drifted"], pending[legacy]["drifted"]) == (True, False, False, None)
     lines = auto_step.brief(goal="g", step=1, max_steps=None, rounds=[], directions=[], pending=list(pending.values())).splitlines()
     assert [line for line in lines if auto_step.DRIFTED_LINE in line] == [line for line in lines if f"id={drifted}" in line]
 
@@ -661,7 +662,7 @@ def test_the_author_rejecting_while_the_ai_adopts_waits_and_hears_it_was_adopted
 def _decide_reject(seeded: Path, item_id: str) -> Any:
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id=THREAD, round_id=_round())
     import asyncio
-    return asyncio.run(agent_module._decide_one(deps, "call-reject", agent_module.DecisionArg(item_id=item_id, decision="reject"), set()))
+    return asyncio.run(agent_module._decide_one(deps, agent_module.DecisionArg(item_id=item_id, decision="reject"), set()))
 
 
 # 别的拿采纳锁的写：一样排在那一趟后面（`adopt.book_lock` 上那张单子）。每一条：（怎么做那一笔，做完之后这一条该是什么样）。
@@ -758,9 +759,10 @@ def test_auto_step_calls_adopt_items_and_hands_the_result_back(
 
     _say(client, monkeypatch, ["先说一句。"])  # 这条对话得先有一轮
     item_id = _propose(seeded, "chapter.remove")
-    rename = agent_tools.propose_chapter_merge(str(seeded), THREAD, _round(), ["c1", "c2"], "c1", "r")
-    renamed = str(rename["item"]["id"])
-    output = {"decisions": [{"itemId": item_id, "decision": "adopt"}, {"itemId": renamed, "decision": "adopt"}],
+    # 第 6 批收官（order-adopt-b6）：chapter.merge 也归后端采纳；选在另一卷 v2、不与删 v1 的 c2 冲突的 c7、c8 合并，两条都在回包前经 adopt_items 写完。
+    merged = agent_tools.propose_chapter_merge(str(seeded), THREAD, _round(), ["c7", "c8"], "c7", "r")
+    merged_id = str(merged["item"]["id"])
+    output = {"decisions": [{"itemId": item_id, "decision": "adopt"}, {"itemId": merged_id, "decision": "adopt"}],
               "next": {"kind": "stop", "reason": "做完了"}}
 
     def stand_in(_messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -768,37 +770,39 @@ def test_auto_step_calls_adopt_items_and_hands_the_result_back(
 
     monkeypatch.setattr(agent_module, "configured_model", lambda *_: FunctionModel(function=stand_in))
     response = client.post(f"/agent/threads/{THREAD}/auto-step",
-                           json={"goal": "删掉第二章", "runId": "auto-1", "step": 1, "maxSteps": None, "agentChoice": None})
+                           json={"goal": "删掉第二章并合并七八章", "runId": "auto-1", "step": 1, "maxSteps": None, "agentChoice": None})
     assert response.status_code == 200, response.text
     decisions = {one["itemId"]: one for one in response.json()["decisions"]}
-    assert adopt_spy == [("auto", item_id)]
+    assert adopt_spy == [("auto", item_id), ("auto", merged_id)]
     assert decisions[item_id]["result"]["outcome"] == "adopted" and decisions[item_id]["result"]["item"]["status"] == "adopted"
-    # 名单外的类（合并章，第 6 批；~~挪章~~第 5 批、~~改章名~~第 3 批搬到了后端）照旧交给前端去做：没有 result。
-    assert "result" not in decisions[renamed] or decisions[renamed]["result"] is None
+    assert decisions[merged_id]["result"]["outcome"] == "adopted" and decisions[merged_id]["result"]["item"]["status"] == "adopted"
     _assert_adopted(seeded, item_id, "chapter.remove")
+    merged_stored = get_item(seeded, merged_id)
+    assert merged_stored is not None and merged_stored["status"] == "adopted" and merged_stored["application"]["kind"] == "chapterMerge"
+    assert "c8" not in {c["id"] for c in load_work(seeded)["chapters"]}
     # 记进对话的那一份不带 result。
     [step] = client.get(f"/agent/threads/{THREAD}").json()["rounds"][-1]["autoSteps"]
     assert all("result" not in one or one["result"] is None for one in step["decisions"])
 
 
-# —— 名单外的类照旧走老路 ——
+# —— 老库未知 kind 兜底 ——
 
-def test_a_kind_off_the_list_still_takes_the_old_path(
+def test_an_unknown_kind_in_an_old_db_is_refused_immediately_without_waiting(
     seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch, adopt_spy: list[tuple[str, str]],
 ) -> None:
-    rename = agent_tools.propose_chapter_merge(str(seeded), THREAD, _round(), ["c1", "c2"], "c1", "r")
-    item_id = str(rename["item"]["id"])
+    """全部 69 类已归后端采纳（order-adopt-b6）；老库里若残存不在 ADOPT_KINDS 里的未知类，按钮路由与 decide_proposals 均立即拒绝、不等前端、不改书。"""
+    assert len(adopt.ADOPT_KINDS) == 69
+    item = append_item(seeded, thread_id=THREAD, round_id=_round(), kind="legacy.unknown", target={}, payload={}, rationale="r", base={})
+    item_id = str(item["id"])
     before = _dump(seeded)
 
-    # 按钮路由不收：一个字不写，前端照旧走自己那条路。
     [one] = _adopt(client, item_id)["results"]
     assert (one["code"], one["why"]) == ("not_on_backend", adopt.NOT_ON_BACKEND)
-    # decide_proposals 照旧等前端：不带 canDecide 就是老路那一句（后端不替它写）。
     _say(client, monkeypatch, [_decide((item_id, "adopt"))])
     [decided] = _decided(seeded)
-    assert (decided["outcome"], decided["message"]) == ("not_adopted", "没采纳：这一轮不是从界面上发的，作者那边没法执行")
+    assert (decided["outcome"], decided["message"]) == ("not_adopted", f"没采纳：{adopt.NOT_ON_BACKEND}")
     assert _dump(seeded) == before
-    assert adopt_spy == [("author", item_id)], "只有按钮路由进了 adopt_items（回 not_on_backend），decide_proposals 没进"
+    assert adopt_spy == [("author", item_id), ("ai", item_id)]
 
 
 # —— 老书 ——

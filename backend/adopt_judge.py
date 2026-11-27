@@ -15,7 +15,15 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
-from . import adopt_moves, adopt_rest5, adopt_text, field_templates, rule_scopes, structural_change
+from . import (
+    adopt_moves,
+    adopt_rest5,
+    adopt_structure,
+    adopt_text,
+    field_templates,
+    rule_scopes,
+    structural_change,
+)
 from .manuscript_structure import utf16_len
 from .projection import field_value_at, version_at
 
@@ -1385,8 +1393,8 @@ OUTCOMES: dict[str, frozenset[str]] = {
 （`test_adopt_contract.py`）：删掉某一种的用例，那一条红。"""
 
 
-# 第 5 批（单子 order-adopt-b5）：挪动 / 设置 / 删除二十一类的判定在各自模块里（照前端 `changeList.ts` 那一份，合同逐条比）。
-for _module in (adopt_moves, adopt_rest5):
+# 第 5 批（order-adopt-b5）挪动 / 设置 / 删除二十一类、第 6 批（order-adopt-b6）拆合四类的判定在各自模块里（照前端 `changeList.ts` 那一份，合同逐条比）。
+for _module in (adopt_moves, adopt_rest5, adopt_structure):
     JUDGES.update(_module.JUDGES)
     OUTCOMES.update(_module.OUTCOMES)
 

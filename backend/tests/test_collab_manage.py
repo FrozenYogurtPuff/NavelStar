@@ -227,10 +227,14 @@ def test_an_adopted_change_edited_later_says_it_cannot_be_undone_and_why(seeded:
 
 def test_undo_check_says_null_for_a_kind_not_undone_on_the_backend_and_false_for_a_missing_one(seeded: Path) -> None:
     client = TestClient(create_app(seeded))
-    # 名单外的一类：合章（第 6 批才搬；~~挪章~~第 5 批 order-adopt-b5、~~改章名~~第 3 批 order-adopt-b3 搬到后端、后端撤得回了）。走产品的提议路记。
+    # 全部 69 类收官（order-adopt-b6）：合章已归后端（未采纳时报 not_adopted），仅老库未知 kind 回 canUndo=None。
     from backend import agent_tools
-    item = agent_tools.propose_chapter_merge(str(seeded), T, "r", ["c1", "c2"], "c1", "r")["item"]
-    assert client.get(f"/change-items/{item['id']}/undo-check").json()["canUndo"] is None
+    from backend.change_set import append_item
+    merged = agent_tools.propose_chapter_merge(str(seeded), T, "r", ["c1", "c2"], "c1", "r")["item"]
+    merged_check = client.get(f"/change-items/{merged['id']}/undo-check").json()
+    assert (merged_check["canUndo"], merged_check["code"]) == (False, "not_adopted")
+    legacy = append_item(seeded, thread_id=T, round_id="r", kind="legacy.unknown", target={}, payload={}, rationale="r", base={})
+    assert client.get(f"/change-items/{legacy['id']}/undo-check").json()["canUndo"] is None
     missing = client.get("/change-items/nope/undo-check").json()
     assert (missing["canUndo"], missing["code"]) == (False, "missing")
 

@@ -25,7 +25,7 @@ from typing import Any
 
 import pytest
 
-from backend import adopt, adopt_judge, adopt_moves, adopt_record, adopt_text, adopt_undo
+from backend import adopt, adopt_judge, adopt_moves, adopt_record, adopt_text, adopt_undo, locks
 from backend.storage import create_package, load_work, open_package
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -138,7 +138,9 @@ def test_the_list_equals_the_registry_and_the_judges() -> None:
     assert sorted(LISTED) == sorted(adopt.ADOPT_KINDS), "contracts/adopt-on-backend.json 的 kinds 要等于 adopt.ADOPT_KINDS 的键"
     assert sorted(adopt_judge.JUDGES) == sorted(adopt.ADOPT_KINDS)
     assert sorted(adopt_judge.OUTCOMES) == sorted(adopt.ADOPT_KINDS)
-    assert set(LISTED) <= set(CASES["kinds"]), "名单里的类都得是前端认得的 69 类之一"
+    # 第 6 批收官（order-adopt-b6）：69 类全量覆写，名单 = 前端 69 类 = locks.PROPOSAL_TOUCHES，防未来第 70 类漏接后端。
+    assert sorted(LISTED) == sorted(CASES["kinds"]), "contracts/adopt-on-backend.json 必须覆盖前端认得的全部 69 类"
+    assert sorted(LISTED) == sorted(locks.PROPOSAL_TOUCHES), "contracts/adopt-on-backend.json 必须与 locks.PROPOSAL_TOUCHES 全部提议类一致"
     # 一种记录对得上几类的（正文两类共用 `chapter`）列在 `UNDO_PROPOSAL_KINDS` 里：并起来正好是后端登记表的键。
     assert {kind for kinds in adopt_undo.UNDO_PROPOSAL_KINDS.values() for kind in kinds} == set(adopt.ADOPT_KINDS)
 

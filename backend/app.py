@@ -229,7 +229,6 @@ from .response_models import (
     AdoptBatchUndoResponse,
     AdoptResponse,
     AdoptResult,
-    AiDecisionReport,
     AiModeState,
     AppVersionResponse,
     BatchDeletionImpactResponse,
@@ -1575,15 +1574,15 @@ class AgentRoundAuto(ResponseModel):
 
 
 class AutoStepDecision(ResponseModel):
-    """替身拍板的一条：照作者采纳 / 放弃的同一条路走（前端 `adoptForAi` → `adopt()`）。
+    """替身拍板的一条（全部 69 类收官，order-adopt-b6）：
 
-    采纳搬到后端（设计 4.3）：类在 `contracts/adopt-on-backend.json` 里的采纳，后端回包之前就做了（`adopt.adopt_items(by="auto")`），结局在
-    `result`；前端不再替它按，照 `result` 把书接进来。`result` 是 `null` 的（放弃、名单外的类）照旧由前端去做。记进对话的那一份不带 `result`。"""
+    采纳全部由后端在回包之前直接做（`adopt.adopt_items(by="auto")`），结局在 `result`，前端照 `result` 把书接进来；
+    `result` 是 `null` 的仅为放弃（`decision == "reject"`），由前端调 `rejectForAi`。记进对话的那一份不带 `result`。"""
 
     item_id: str
     decision: Literal["adopt", "reject"]
     result: AdoptResult | None = Field(
-        default=None, description="后端已经做了的那一条采纳的结局（同 POST /change-items/adopt 的一条）；null = 前端照旧去做。",
+        default=None, description="后端已经做了的那一条采纳的结局（同 POST /change-items/adopt 的一条）；null = 放弃（由前端走 rejectForAi）。",
     )
 
 
@@ -2283,13 +2282,6 @@ class DeletionImpactBody(StrictRequest):
 class DeletionBody(StrictRequest):
     """`POST /deletions`：作者自己多选删除那一批，一个事务全写或全不写。"""
     items: list[DeletionItem] = Field(min_length=1, max_length=5000)
-
-
-class AiDecisionMissBody(StrictRequest):
-    """AI 照作者的话采纳的那一条，前端没采纳成：哪一条、为什么（卡上那一句）。"""
-    itemId: str = Field(min_length=1)
-    why: str = Field(min_length=1)
-    code: Literal["needs_author"] | None = Field(default=None, description="needs_author：卡上是「原文已变」，替 AI 按的那只手没按「覆盖应用」（作者 11-03 定 D-1）；挪时间点那一类是会让在场区间颠倒、要作者确认。回给模型的是后端那一句（按条目的类挑，`adopt.needs_author_why`），不看 why。")
 
 
 AUTO_NEEDS_AUTHOR_LIMIT = 200
@@ -3697,27 +3689,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             raise HTTPException(status_code=404, detail="round not found")
         return meta
 
-    # AI 照作者的话采纳一条（`decide_proposals`，作者 10-11）：采纳是前端照点「应用」那条路做的，成了库里就是 `adopted`，不用报；**没成**
-    # 前端报上来那一句为什么，那一次工具调用正在等它（`ai_decisions`）。它已经回了（成了、超时了）就不记，回 `accepted: false`。
-    @app.post(
-        "/agent/threads/{thread_id}/decisions/{call_id}", response_model=None,
-        responses={200: {"model": AiDecisionReport}},
-    )
-    async def post_ai_decision_miss(
-        thread_id: str, call_id: str, body: AiDecisionMissBody, package: str | None = None,
-    ) -> dict[str, Any]:
-        from .adopt import needs_author_why
-        from .ai_decisions import report_miss
-        from .change_set import get_item
-        selected = selected_package(package)
-        if body.code == "needs_author":
-            # 回给模型的那一句按条目的类挑（CONTROL 11-06）：挪时间点那一类说清是在场区间颠倒、要作者确认，~~一律 H1 那一句~~。
-            item = get_item(selected, body.itemId)
-            # 改节点模板 / 分类字段表那两类照现在的书再算一遍会不会清掉作者填的值（P2），会就回那一句，不会照旧 H1。
-            why = needs_author_why(None if item is None else str(item.get("kind")), selected, item)
-        else:
-            why = body.why
-        return {"accepted": report_miss(str(selected), thread_id, call_id, body.itemId, why)}
+    # ~~POST /agent/threads/{thread_id}/decisions/{call_id}~~：第 6 批收官（order-adopt-b6）后全部 69 类均由后端直接采纳，等待前端报没成的过渡桥已删。
 
     # 自动模式（作者 10-21）：每一轮正常收尾，前端来问「替作者走下一步」——还待处理的那几条怎么拍板、接下来作者说什么或停下（`auto_step`）。
     # 只问一次模型、不循环、不重试。没有这条对话 404；模型没配好 503（同 `/agent/chat`）；替身那一次出错 502 `auto_step_failed`。

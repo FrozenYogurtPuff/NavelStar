@@ -1185,23 +1185,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/agent/threads/{thread_id}/decisions/{call_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Ai Decision Miss */
-        post: operations["post_ai_decision_miss_agent_threads__thread_id__decisions__call_id__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/agent/threads/{thread_id}/auto-step": {
         parameters: {
             query?: never;
@@ -4023,32 +4006,6 @@ export interface components {
             result: unknown;
         };
         /**
-         * AiDecisionMissBody
-         * @description AI 照作者的话采纳的那一条，前端没采纳成：哪一条、为什么（卡上那一句）。
-         */
-        AiDecisionMissBody: {
-            /** Itemid */
-            itemId: string;
-            /** Why */
-            why: string;
-            /**
-             * Code
-             * @description needs_author：卡上是「原文已变」，替 AI 按的那只手没按「覆盖应用」（作者 11-03 定 D-1）；挪时间点那一类是会让在场区间颠倒、要作者确认。回给模型的是后端那一句（按条目的类挑，`adopt.needs_author_why`），不看 why。
-             */
-            code?: "needs_author" | null;
-        };
-        /**
-         * AiDecisionReport
-         * @description 前端报「AI 照作者的话采纳的那一条没采纳成」（`POST /agent/threads/{id}/decisions/{call_id}`，作者 10-11）。
-         */
-        AiDecisionReport: {
-            /**
-             * Accepted
-             * @description 收下了：那一次 decide_proposals 还在等。false = 它已经回了（成了、超时了），这一句不记。
-             */
-            accepted: boolean;
-        };
-        /**
          * AiModeBody
          * @description 换档（作者 10-26，单子 order-be-ai-modes）：readonly / review / continuous。全自动模式不存（它是「跑一次」），不收。
          */
@@ -4160,10 +4117,10 @@ export interface components {
         };
         /**
          * AutoStepDecision
-         * @description 替身拍板的一条：照作者采纳 / 放弃的同一条路走（前端 `adoptForAi` → `adopt()`）。
+         * @description 替身拍板的一条（全部 69 类收官，order-adopt-b6）：
          *
-         *     采纳搬到后端（设计 4.3）：类在 `contracts/adopt-on-backend.json` 里的采纳，后端回包之前就做了（`adopt.adopt_items(by="auto")`），结局在
-         *     `result`；前端不再替它按，照 `result` 把书接进来。`result` 是 `null` 的（放弃、名单外的类）照旧由前端去做。记进对话的那一份不带 `result`。
+         *     采纳全部由后端在回包之前直接做（`adopt.adopt_items(by="auto")`），结局在 `result`，前端照 `result` 把书接进来；
+         *     `result` 是 `null` 的仅为放弃（`decision == "reject"`），由前端调 `rejectForAi`。记进对话的那一份不带 `result`。
          */
         AutoStepDecision: {
             /** Itemid */
@@ -4173,7 +4130,7 @@ export interface components {
              * @enum {string}
              */
             decision: "adopt" | "reject";
-            /** @description 后端已经做了的那一条采纳的结局（同 POST /change-items/adopt 的一条）；null = 前端照旧去做。 */
+            /** @description 后端已经做了的那一条采纳的结局（同 POST /change-items/adopt 的一条）；null = 放弃（由前端走 rejectForAi）。 */
             result?: components["schemas"]["AdoptResult"] | null;
         };
         /**
@@ -12039,44 +11996,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentRoundMeta"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_ai_decision_miss_agent_threads__thread_id__decisions__call_id__post: {
-        parameters: {
-            query?: {
-                package?: string | null;
-            };
-            header?: never;
-            path: {
-                thread_id: string;
-                call_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AiDecisionMissBody"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AiDecisionReport"];
                 };
             };
             /** @description Validation Error */

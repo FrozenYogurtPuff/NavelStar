@@ -20,6 +20,7 @@ from . import (  # noqa: F401
     adopt_moves,
     adopt_record,
     adopt_rest5,
+    adopt_structure,
     card_categories,
     cards,
     storage,
@@ -91,9 +92,13 @@ TEXT_UNDO_KINDS: dict[str, tuple[str, ...]] = {"chapter": ("text.replace", "text
 BATCH5_UNDO_KINDS: dict[str, str] = {**adopt_moves.UNDO_KINDS, **adopt_rest5.UNDO_KINDS}
 """第 5 批（单子 order-adopt-b5）二十一类：采纳记录的类 → 提议类，判法在各自模块的 `assess_undo`。"""
 
+BATCH6_UNDO_KINDS: dict[str, str] = dict(adopt_structure.UNDO_KINDS)
+"""第 6 批（单子 order-adopt-b6）拆合四类：采纳记录的类 → 提议类，判法在 `adopt_structure.assess_undo`。"""
+
 UNDO_PROPOSAL_KINDS: dict[str, tuple[str, ...]] = {
     **{kind: (proposal,) for kind, proposal in UNDO_KINDS.items()}, **TEXT_UNDO_KINDS,
     **{kind: (proposal,) for kind, proposal in BATCH5_UNDO_KINDS.items()},
+    **{kind: (proposal,) for kind, proposal in BATCH6_UNDO_KINDS.items()},
 }
 """所有已搬到后端撤回的采纳记录类 → 提议类（一种记录对得上几类的列全）。覆盖测试照它核：并起来正好是后端登记表的键。"""
 
@@ -744,8 +749,8 @@ def assess(
     if application is None:
         return _modified()
     kind = str(application["kind"])
-    for module in (adopt_moves, adopt_rest5):
-        # 第 5 批二十一类（记录类各归一个模块）：判法在模块里（同前端 `assessUndo`，合同 `undo` 那一段逐条比）。
+    for module in (adopt_moves, adopt_rest5, adopt_structure):
+        # 第 5 批二十一类 + 第 6 批拆合四类：判法在各自模块里（同前端 `assessUndo`，合同 `undo` 那一段逐条比）。
         if kind in module.UNDO_KINDS:
             current = work if work is not None else aggregate_assembler.assemble(conn, {})
             return module.assess_undo(item, application, conn, tombstone, current)

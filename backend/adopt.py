@@ -47,8 +47,10 @@ from . import (
     adopt_moves,
     adopt_record,
     adopt_rest5,
+    adopt_structure,
     adopt_text,
     adopt_undo,
+    manuscript_structure,
 )
 from . import tombstone as tombstone_module
 from .base_check import BaseChanged
@@ -147,6 +149,7 @@ TARGET_NOUNS: dict[str, str] = {
 }
 TARGET_NOUNS.update(adopt_moves.TARGET_NOUNS)
 TARGET_NOUNS.update(adopt_rest5.TARGET_NOUNS)
+TARGET_NOUNS.update(adopt_structure.TARGET_NOUNS)
 """判成「找不到」时那一句说的是什么（照卡上的叫法）。"""
 
 
@@ -557,8 +560,10 @@ ADOPT_KINDS: dict[str, AdoptKind] = {
     # 第 5 批（单子 order-adopt-b5）：挪动 / 设置 / 删除二十一类。带底稿、带作者确认过的那两样；整组先后在写事务里现拼（`adopt_moves` / `adopt_rest5`）。
     **{kind: AdoptKind(write, _no_impact, wants_work=True, wants_confirm=True)
        for module in (adopt_moves, adopt_rest5) for kind, write in module.WRITES.items()},
+    # 第 6 批收官（单子 order-adopt-b6）：拆章 / 并章 / 拆节拍 / 并节拍四类，带写前结构底稿（`adopt_structure`），至此全部 69 类均归后端采纳。
+    **{kind: AdoptKind(write, _no_impact, wants_work=True) for kind, write in adopt_structure.WRITES.items()},
 }
-"""已经搬到后端采纳的类（第 1 批：七类带墓碑的删除；第 2 批：十五类新增；第 3 批：二十类整格改字；第 4 批：正文替换 / 插入两类；第 5 批：挪动 / 设置 / 删除二十一类）。键 = `contracts/adopt-on-backend.json` 的 `kinds` = `adopt_judge.JUDGES` 的键。"""
+"""已经搬到后端采纳的全部 69 类（第 1–6 批收官）。键 = `contracts/adopt-on-backend.json` 的 `kinds` = `adopt_judge.JUDGES` 的键 = `locks.PROPOSAL_TOUCHES` 的键。"""
 
 
 # ---------------------------------------------------------------------------
@@ -1110,6 +1115,13 @@ def _execute_undo(package: str, plan: _UndoPlan, *, confirm_inverted: Sequence[s
         assert plan.tombstone is not None
         tombstone_module.restore_tombstone(package, plan.tombstone)
         return
+    if to == "restoreStructure":
+        # 第 6 批（单子 order-adopt-b6）：拆章 / 并章 / 拆节拍 / 并节拍四类撤回，一个事务核对 `after` 并写回 `before`。
+        application = adopt_undo.parse_application(plan.item)
+        if application is None:
+            raise ValueError("missing structure application")
+        manuscript_structure.restore_structure(package, application)
+        return
     if to in adopt_cells.CELL_WRITERS:
         adopt_cells.write(package, apply, plan.work)
         return
@@ -1249,6 +1261,8 @@ def undo_item(
             _execute_undo(package, plan, confirm_inverted=confirm_inverted)
         except tombstone_module.RestoreConflict as exc:
             return refused("modified", UNDO_MODIFIED, item, exc.reasons, point)
+        except manuscript_structure.StructureModified as exc:
+            return refused("modified", UNDO_MODIFIED, item, exc.reasons, point)
         except BaseChanged:
             # 判撤回读书和写回之间那一格又被改了（同采纳那一笔，`adopt_cells` 抬头）：一个字没写，照「已经修改，无法撤回」说。
             return refused("modified", UNDO_MODIFIED, item, None, point)
@@ -1323,6 +1337,9 @@ def undo_batch(package: str | Path, batch_id: str, *, still_open: Callable[[], b
                 kind = str(application["kind"]) if application is not None else ""
                 stopped = {"itemId": item_id, "code": "modified", "why": UNDO_MODIFIED, "reasons": exc.reasons,
                            "plain": tombstone_module.plain_reasons(kind, exc.reasons)}
+                break
+            except manuscript_structure.StructureModified as exc:
+                stopped = {"itemId": item_id, "code": "modified", "why": UNDO_MODIFIED, "reasons": exc.reasons, "plain": None}
                 break
             except BaseChanged:
                 stopped = {"itemId": item_id, "code": "modified", "why": UNDO_MODIFIED, "reasons": [], "plain": None}

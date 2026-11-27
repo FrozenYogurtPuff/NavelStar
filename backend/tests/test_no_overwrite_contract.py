@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from backend import adopt
 from backend.agent_tools import PARAGRAPH_TEXTS
-from backend.app import AiDecisionMissBody, AutoStepBody, create_app
+from backend.app import AutoStepBody, create_app
 from backend.response_models import AdoptRefusal
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,13 +30,6 @@ def test_the_paragraph_texts_cell_has_the_name_in_the_contract() -> None:
 def test_the_needs_author_code_and_sentence_are_the_ones_in_the_contract() -> None:
     assert CONTRACT["needsAuthor"]["code"] in get_args(AdoptRefusal)
     assert adopt.NEEDS_AUTHOR == CONTRACT["needsAuthor"]["why"]
-
-
-def test_the_frontend_reports_a_drifted_miss_with_the_same_code() -> None:
-    assert CONTRACT["miss"]["code"] == CONTRACT["needsAuthor"]["code"]
-    body = AiDecisionMissBody.model_validate({"itemId": "i1", "why": "卡上那一句", "code": CONTRACT["miss"]["code"]})
-    assert body.code == "needs_author"
-    assert AiDecisionMissBody.model_validate({"itemId": "i1", "why": "卡上那一句"}).code is None
 
 
 def test_the_auto_step_route_in_the_contract_is_the_one_the_app_serves() -> None:

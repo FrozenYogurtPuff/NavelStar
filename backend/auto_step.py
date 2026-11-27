@@ -434,15 +434,14 @@ async def _run_step(package: str, thread_id: str, *, goal: str, run_id: str, ste
 
 def adopt_on_backend(package: str, thread_id: str, decisions: Sequence[Mapping[str, Any]], pending: Sequence[Mapping[str, Any]],
                      still_open: Callable[[], bool] | None, adopted: list[str] | None = None) -> dict[str, dict[str, Any]]:
-    """替身拍了「采纳」、类在 `contracts/adopt-on-backend.json` 里的那几条，回包之前就在后端做了（设计 4.3）：`adopt.adopt_items(by="auto")`，
-    一条一条调（同 `decide_proposals`：一条没成不挡后面那几条）。回 `{条目 id: 那一条的结局（AdoptResult 的形状）}`；不在里面的照旧由前端去做。
+    """替身拍了「采纳」的每一条都在回包之前直接在后端做（全部 69 类收官，order-adopt-b6；老库未知类由 `adopt_items` 立即回 `not_on_backend`）：
+    `adopt.adopt_items(by="auto")`，一条一条调（同 `decide_proposals`：一条没成不挡后面那几条）。回 `{条目 id: 那一条的结局（AdoptResult 的形状）}`。
 
     `adopted`：每写成一条就把它的 id 加进去（作者点了停止时 `auto_stop.stop` 回的就是这一份，`Flight.adopted`）。"""
     from . import adopt as adopt_module
 
-    kinds = {str(one["id"]): str(one["kind"]) for one in pending}
-    mine = [str(one["itemId"]) for one in decisions
-            if one["decision"] == "adopt" and kinds.get(str(one["itemId"])) in adopt_module.ADOPT_KINDS]
+    del pending
+    mine = [str(one["itemId"]) for one in decisions if one["decision"] == "adopt"]
     done: dict[str, dict[str, Any]] = {}
     for index, item_id in enumerate(mine):
         outcome = adopt_module.adopt_items(package, thread_id, [item_id], by="auto", batch=mine[index:], still_open=still_open)

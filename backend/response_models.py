@@ -383,11 +383,6 @@ class RevisionResponse(ResponseModel):
     revision: int
 
 
-class AiDecisionReport(ResponseModel):
-    """前端报「AI 照作者的话采纳的那一条没采纳成」（`POST /agent/threads/{id}/decisions/{call_id}`，作者 10-11）。"""
-    accepted: bool = Field(description="收下了：那一次 decide_proposals 还在等。false = 它已经回了（成了、超时了），这一句不记。")
-
-
 class CollabDeleteResponse(ResponseModel):
     """删一轮 / 删整条对话（`DELETE /agent/threads/{id}`、`…/rounds/{round_id}`）：删了几轮、几条提议。"""
     deletedRounds: int

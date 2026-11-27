@@ -42,7 +42,7 @@ def _swapped(text: str, swaps: tuple[tuple[str, str], ...]) -> str:
 OVERVIEW = _swapped(SYSTEM_OVERVIEW, OVERVIEW_SWAPS)
 
 RULES = """外面这一路的几条：
-- 采纳：作者明确说了采纳 / 拒绝哪几条，才调 decide_proposals；author_words 原样抄作者这一轮原话里说采纳 / 拒绝的那一句。采纳前作者那边会弹一个框确认，作者没确认就是没采纳。回 needs_web 的那几类要作者在网页上点「应用」，照实告诉作者。结果里没写「已采纳」的一律当没采纳。
+- 采纳：作者明确说了采纳 / 拒绝哪几条，才调 decide_proposals；author_words 原样抄作者这一轮原话里说采纳 / 拒绝的那一句。采纳前作者那边会弹一个框确认，作者没确认就是没采纳。结果里没写「已采纳」的一律当没采纳。
 - 模式：start_turn 回包里写着这本书现在是哪一档；只读锁定时只给意见、不提议。
 - 正文：说第几段照 read_chapter 每段行首的 [N]（[N] 不是正文）；改正文前，这一轮先用 read_chapter 读过要改的那几段（每一轮都要重读，上一轮读的不算）。
 - 交接单（长正文）：起草完告诉作者、等作者批准（作者那边会弹框，或者作者在网页上点批准），没批准不写；批准以后照 start_writing 交给你的写作要求写，写完只把正文交给 submit_prose，不加开场白、不带段号。
@@ -105,7 +105,6 @@ NO_TURN = "先调 start_turn，把作者这一句原话原样交上来；它回�
 TURN_GONE = "这一轮已经收尾了（作者说了新的一句、留过话、或者太久没动）：先调 start_turn，把作者这一句原话原样交上来，用它回的新 turn。"
 BOOK_SWITCHED = "作者在网页上换了一本书，这一轮停下了。先跟作者确认，再调 start_turn 开新的一轮。"
 READONLY_REFUSED = "只读锁定中：这本书只读，只给意见，不要提议任何修改。（作者在网页上把模式换回「允许修改」以后才能提议。）"
-NEEDS_WEB = "没采纳：这一类现在只能由作者在网页上点「应用」（外面的工具替不了），提议已经在清单里了，请告诉作者去网页上点。"
 AUTHOR_WORDS_MISSING = "author_words 要原样抄作者这一轮原话里说采纳 / 拒绝的那一句：start_turn 交上来的那句话里找不到它，一条都没动。作者没明确说，就先问作者。"
 CONFIRM_DECLINED = "作者在确认框里没同意采纳，这一次一条都没动；提议还在清单里。问作者要怎么办。"
 CONFIRM_TITLE = "采纳"
