@@ -1095,10 +1095,12 @@ class _UndoPlan:
     """判撤回时读的那一份书：第 3 批写回那一笔拿它当底稿（`adopt_cells`）。"""
 
 
-def _execute_undo(package: str, plan: _UndoPlan) -> None:
+def _execute_undo(package: str, plan: _UndoPlan, *, confirm_inverted: Sequence[str] | None = None) -> None:
     """执行一次已判过的撤回：墓碑类还原墓碑，新增类执行不带墓碑的删除。"""
-    apply = plan.apply
+    apply = dict(plan.apply)
     to = str(apply["to"])
+    if to == "timePointMove" and confirm_inverted is not None:
+        apply["confirmInverted"] = list(confirm_inverted)
     for module in (adopt_moves, adopt_rest5):
         # 第 5 批二十一类的撤回（挪回去、放回墓碑、写回设置和清掉的值），各自一个事务、带底稿。
         if to in module.UNDO_WRITES:
@@ -1211,7 +1213,13 @@ def undo_check(package: str | Path, item_id: str) -> dict[str, Any]:
             "plain": plain, **batch}
 
 
-def undo_item(package: str | Path, item_id: str, *, still_open: Callable[[], bool] | None = None) -> UndoOutcome:
+def undo_item(
+    package: str | Path,
+    item_id: str,
+    *,
+    still_open: Callable[[], bool] | None = None,
+    confirm_inverted: Sequence[str] | None = None,
+) -> UndoOutcome:
     """撤回一条已采纳的提议，一趟做完：读条目和记录、判（`_plan_undo` → `adopt_undo.assess`）、打「撤回变更前」的点、写回、条目回到待处理（`revert_status`）。"""
     from .change_set import revert_status
 
@@ -1238,7 +1246,7 @@ def undo_item(package: str | Path, item_id: str, *, still_open: Callable[[], boo
             _LOG.warning("before-revert point failed: item=%s reason=%s", item_id, type(exc).__name__)
             return refused("no_point", UNDO_NO_POINT, item)
         try:
-            _execute_undo(package, plan)
+            _execute_undo(package, plan, confirm_inverted=confirm_inverted)
         except tombstone_module.RestoreConflict as exc:
             return refused("modified", UNDO_MODIFIED, item, exc.reasons, point)
         except BaseChanged:

@@ -50,7 +50,7 @@ import type { CardCategory } from "./types";
 // 采纳记录的键集合（后端 `APPLICATION_FIELDS` 同一份）、提议 payload 的形状：这一端一个名字都不抄。
 import applicationsRaw from "../../contracts/change-applications.json?raw";
 import payloadsRaw from "../../contracts/proposal-payloads.json?raw";
-import { backendRecordOf } from "./test-fixtures/backendRecord";
+import { backendRecordOf, legacyDeleteRecordOf } from "./test-fixtures/backendRecord";
 
 /**
  * 设定卡的分类那五类提议（`card_category.*`，D，作者 10-14）：判定、采纳记录、撤回、已处理卡、live 落点。纯函数，夹具在
@@ -357,8 +357,8 @@ function afterWrite(before: UndoWork, change: (list: CardCategory[]) => CardCate
 }
 
 function recorded(apply: ChangeApply, before: UndoWork = categoryUndoWork(), after: UndoWork = before): Application {
-  // 第 3 批那二十类的记录前端不拼了（单子 order-adopt-b3）：拿后端那一份的抄本（`test-fixtures/backendRecord.ts`，合同里冻住的那几条钉着它）。
-  const application = applicationOf(apply, before, after, NO_RECEIPT) ?? backendRecordOf(apply, before);
+  // 第 3–5 批的记录前端不拼了：拿后端抄本 / 老形状抄本（`test-fixtures/backendRecord.ts`）。
+  const application = applicationOf(apply, before, after, NO_RECEIPT) ?? backendRecordOf(apply, before, after, NO_RECEIPT) ?? legacyDeleteRecordOf(apply, before);
   if (application === null) throw new Error("记不下来");
   // 键集合逐字照合同（后端 `APPLICATION_FIELDS`），读回来认得。
   expect(Object.keys(application).sort()).toEqual([...applications.kinds[application.kind].fields].sort());

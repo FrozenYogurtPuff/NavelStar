@@ -174,6 +174,9 @@ export type ApplyEcho = {
  * `adoptRemote` / `closeRemoteRun` / `undoRemote`（落定、冻结、调后端、接书都在那里），外加调后端之前要问作者的那一道（`gate`：删章影响框，5.4；删时间点 /
  * 连内容删文件夹那个框，EXP-BATCH4 P1——按取消就什么都不发，不发 adopt、不打点）。
  */
+/** 调后端前问作者那一道的返回（第 5 批，单子 order-adopt-b5，CONTROL 11-27 定 ②）：`false` = 取消；`true` = 放行；对象 = 放行并把确认字段并进 `seen`。 */
+export type RemoteGateResult = boolean | Pick<AdoptSeen, "confirmInverted" | "dropValues">;
+
 export type RemoteHands = {
   /** 开一趟。`batchId`：一起采纳两条以上时那一批的批号（见 `RemoteRun.batchId`）；单点「应用」不给。 */
   open: (batchId?: string | null) => RemoteRun;
@@ -185,10 +188,10 @@ export type RemoteHands = {
     batch: readonly string[] | null,
   ) => Promise<RemoteAdoptEnd>;
   close: (run: RemoteRun) => Promise<boolean>;
-  undo: (itemId: string, chapters: readonly string[]) => Promise<RemoteUndoEnd>;
+  undo: (itemId: string, chapters: readonly string[], confirmInverted?: readonly string[]) => Promise<RemoteUndoEnd>;
   /** 「撤回这一批」（BATCHDELETE 第 3 步，会话的 `undoRemoteBatch`）：后端倒着逐条撤、整批一个点，撞上撤不回的停在那一条（`stoppedAt`）。 */
   undoBatch: (batchId: string) => Promise<RemoteBatchUndoEnd>;
-  gate: (apply: ChangeApply) => Promise<boolean>;
+  gate: (apply: ChangeApply) => Promise<RemoteGateResult>;
   /**
    * 一趟「一起采纳」里要过 `gate` 的有两条以上时（多选「全部应用」108 条删章……）：开跑之前一次问完，只弹一个框（BATCHDELETE 第 0 步，
    * `batchDeleteAsk.ts`）。`asked` 是要问的那几条（删章、删时间点），`others` 是这一趟里另外几条。按取消回 `false`：这一趟一条都不采纳。
@@ -1013,9 +1016,15 @@ function undoChapters(item: ChangeItemView, tombstone: TombstoneRead | null): st
     const app = item.application as Record<string, unknown> | null | undefined;
     return typeof app?.chapterId === "string" ? [app.chapterId] : [];
   }
-  if (item.kind === "beat.fields") {
+  if (item.kind === "beat.fields" || item.kind === "beat.range") {
     const base = item.base as Record<string, unknown> | null | undefined;
     return typeof base?.chapterId === "string" ? [base.chapterId] : [];
+  }
+  if (item.kind === "beat.move") {
+    const app = item.application as Record<string, unknown> | null | undefined;
+    const payload = item.payload as Record<string, unknown> | null | undefined;
+    const chapterId = typeof app?.chapterId === "string" ? app.chapterId : payload?.chapterId;
+    return typeof chapterId === "string" ? [chapterId] : [];
   }
   return [];
 }
@@ -3595,29 +3604,37 @@ export function ChangeListPanel({
     // 这一趟开跑之前一次问过了（`gateMany`）：不再弹框。问过的只放行这一次。
     const asked = askedAhead.current.delete(item.id);
     void (async () => {
-      const seen =
+      let seen: AdoptSeen =
         told ??
         (occurrence === undefined ? null : await seenAtOccurrence(item, pressed, pressedWork, occurrence)) ??
         seenOf(pressed) ?? { outcome: "ready" as const };
-      if (apply !== null && !asked && !(await hands.gate(apply))) {
-        finish(false);
-        return;
+      if (apply !== null && !asked) {
+        const gated = await hands.gate(apply);
+        if (gated === false) {
+          finish(false);
+          return;
+        }
+        if (gated !== true) seen = { ...seen, ...gated };
       }
       const own = run === undefined;
       const active = run ?? hands.open();
       let end: RemoteEnd;
       try {
-        // 依赖链上后续条目的 `apply` 可能因前面刚在后端新建的行尚未接书而为 `null`：`beat.add` 仍照 payload 冻住目标章；正文两类（第 4 批，按段号接在前一块
-        // 后面那一种）照 target 冻住那一章。
+        // 依赖链上后续条目的 `apply` 可能因前面刚在后端新建的行尚未接书而为 `null`：`beat.add` / `beat.move` 仍照 payload 冻住目标章；
+        // `beat.range` 照 base 冻住目标章；正文两类（第 4 批，按段号接在前一块后面那一种）照 target 冻住那一章。
         const target = (item.target ?? {}) as Record<string, unknown>;
+        const payload = (item.payload ?? {}) as Record<string, unknown>;
+        const base = (item.base ?? {}) as Record<string, unknown>;
         const chapters =
           apply !== null
             ? chaptersTouchedBy(apply, latest.current.work)
-            : item.kind === "beat.add" && typeof (item.payload as Record<string, unknown>)?.chapterId === "string"
-              ? [(item.payload as Record<string, unknown>).chapterId as string]
-              : (item.kind === "text.replace" || item.kind === "text.insert") && typeof target.chapter_id === "string"
-                ? [target.chapter_id]
-                : [];
+            : (item.kind === "beat.add" || item.kind === "beat.move") && typeof payload.chapterId === "string"
+              ? [payload.chapterId]
+              : item.kind === "beat.range" && typeof base.chapterId === "string"
+                ? [base.chapterId]
+                : (item.kind === "text.replace" || item.kind === "text.insert") && typeof target.chapter_id === "string"
+                  ? [target.chapter_id]
+                  : [];
         const sent = await hands.adopt(active, item.id, seen, chapters, batch);
         end = remoteAdoptEnd(item.id, sent);
       } finally {
@@ -4044,12 +4061,18 @@ export function ChangeListPanel({
         「已经修改，无法撤回」，书写回去了、记账没成（`record_failed`）同老路「作品已经改回去了，但清单上还记着已采纳」。
       */
       if (remote !== undefined && adoptsOnBackend(now.kind)) {
-        // 撤回改在场区间（第 3 批）：写回去也可能收窄区间，作者点「撤回」时照旧先问那道门（同采纳那一侧，`remote.gate` 只问不写）；按取消什么都不发。
-        if (verdict.apply.to === "cardExistence" && !(await remote.gate(verdict.apply))) {
-          stop(null);
-          return;
+        // 撤回改在场区间（第 3 批）/ 挪时间点（第 5 批）：写回去也可能收窄区间或让卡的在场区间颠倒，作者点「撤回」时照旧先问那道门
+        // （`remote.gate` 只问不写；挪时间点若会颠倒的恰好是当初对调的那几张不弹框）；按取消什么都不发。
+        let confirmInverted: readonly string[] | undefined;
+        if (verdict.apply.to === "cardExistence" || verdict.apply.to === "timePointMove") {
+          const gated = await remote.gate(verdict.apply);
+          if (gated === false) {
+            stop(null);
+            return;
+          }
+          if (typeof gated === "object" && Array.isArray(gated.confirmInverted)) confirmInverted = gated.confirmInverted;
         }
-        const sent = await remote.undo(item.id, undoChapters(now, tombstone));
+        const sent = await remote.undo(item.id, undoChapters(now, tombstone), confirmInverted);
         if (!sent.sent) {
           /*
             回包丢了（单 23 报告「留下的」第 2 条）：书会话那一层已经接过（`undoRemote`），后端可能已经撤回了。重读清单，照后端那一份说：回到了待处理就是撤回成了，
@@ -4477,7 +4500,16 @@ export function ChangeListPanel({
         if (one === undefined) return halt(index, "这一条已经不在变更清单上了");
         if (one.status !== "pending") return halt(index, "这一条已经处理过了");
         const onBackend = remote !== undefined && adoptsOnBackend(one.kind);
-        if (!onBackend) await land();
+        // 第 5 批要调后端前问作者确认的那三类（挪时间点 / 两类设置）：前面刚在后端落过条目时先把书接回来再问（带同一个 batchId），
+        // 这样挪时间点的槽号和确认框问的是最新那一棵树。
+        if (
+          !onBackend ||
+          (run !== null &&
+            run.adopted > 0 &&
+            (one.kind === "time.point.move" || one.kind === "story_line.settings" || one.kind === "card_category.settings"))
+        ) {
+          await land();
+        }
         const verdict = assess(one, latest.current.work);
         /*
           这一趟已经在后端落过至少一条、整本书还没接回来（设计 5.3：等整趟收完再读一次整本）：依赖前面新建出来的行的后续条目

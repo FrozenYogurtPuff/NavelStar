@@ -12138,36 +12138,10 @@ export function applicationOf(
     case "planNodeAdd":
     case "relationAdd":
       return null;
-    case "timePointMove": {
-      const node = before.timeNodes.find((one) => one.id === apply.id);
-      if (node === undefined) return null;
-      // 当场对调了的才带 `swapped`（合同：没对调的可以不带）：老形状那几条测试、没碰到颠倒的那几次挪，记录一个键都不多。
-      const swapped = receipt.swapped ?? [];
-      return {
-        kind: "timePointMove",
-        timeNodeId: apply.id,
-        before: { parentId: node.parentId, siblings: ids(timeSiblings(before.timeNodes, node.parentId)) },
-        after: { parentId: apply.parentId, siblings: ids(timeSiblings(after.timeNodes, apply.parentId)) },
-        ...(swapped.length === 0 ? {} : { swapped: swapped.map((card) => ({ kind: card.kind, id: card.id })) }),
-      };
-    }
-    case "planNodeMove": {
-      /*
-        新形状（作者 10-07，spec「采纳记录」）：两侧各一个位置。老提议采纳下去也记这一种——它说的「同一层里换先后」在新形状里就是线、
-        上级不变的那一种，撤回照新的规矩判。~~`{parentId, before: {siblings}, after: {siblings}}`~~ 只剩读老记录那一头。
-
-        `before` 是按下采纳那一刻它在哪（前一个兄弟的换算只有 `model.ts` 那一份）；`after` 是这一笔写的落点（`apply` 那三格，新形状
-        就是 payload 那三格）。
-      */
-      const node = before.nodes.find((one) => one.id === apply.id);
-      if (node === undefined) return null;
-      return {
-        kind: "planNodeMove",
-        planNodeId: apply.id,
-        before: { lineId: node.lineId, parentId: node.parentId, afterId: planAfterIdOf(before.nodes, node.id) },
-        after: { lineId: apply.lineId, parentId: apply.parentId, afterId: apply.afterId },
-      };
-    }
+    // ~~`timePointMove` / `planNodeMove`~~：搬到了后端（第 5 批，单子 order-adopt-b5），记录在后端拼（`adopt_moves.py`）。
+    case "timePointMove":
+    case "planNodeMove":
+      return null;
     // ~~`planNodeFields`~~：搬到了后端（第 3 批，单子 order-adopt-b3），记录在后端拼（`adopt_record.py`）。
     case "planNodeFields":
       return null;
@@ -12186,24 +12160,10 @@ export function applicationOf(
     // ~~`writingRuleAdd`~~：搬到了后端（第 2 批），记录在后端拼。
     case "writingRuleAdd":
       return null;
-    // 写作守则改一格 / 删、改书名（F 单）：「前」是按下采纳那一刻的（`before`），删的那一条记它删之前的六格。
-    // ~~`writingRuleEdit`~~：搬到了后端（第 3 批，单子 order-adopt-b3），记录在后端拼（`adopt_record.py`）。
+    // ~~`writingRuleEdit`~~：搬到了后端（第 3 批）；~~`writingRuleRemove`~~：搬到了后端（第 5 批，转墓碑，CONTROL 11-27 定 ①）。
     case "writingRuleEdit":
+    case "writingRuleRemove":
       return null;
-    case "writingRuleRemove": {
-      const rule = before.writingRules.find((one) => one.id === apply.ruleId);
-      if (rule === undefined) return null;
-      return {
-        kind: "writingRuleRemove",
-        ruleId: rule.id,
-        text: rule.text,
-        enabled: rule.enabled,
-        createdAt: rule.createdAt,
-        updatedAt: rule.updatedAt,
-        sourceChangeItemId: rule.sourceChangeItemId,
-        scope: [...rule.scope],
-      };
-    }
     // ~~`workTitle`~~：搬到了后端（第 3 批，单子 order-adopt-b3），记录在后端拼（`adopt_record.py`）。
     case "workTitle":
       return null;
@@ -12211,113 +12171,25 @@ export function applicationOf(
     case "chapterAdd":
     case "noteAdd":
       return null;
-    // ~~`noteEdit`~~：搬到了后端（第 3 批，单子 order-adopt-b3），记录在后端拼（`adopt_record.py`）。
+    // ~~`noteEdit`~~（第 3 批）；~~`noteMove` / `noteRemove`~~（第 5 批，单子 order-adopt-b5）。
     case "noteEdit":
+    case "noteMove":
+    case "noteRemove":
       return null;
-    case "noteMove": {
-      const note = before.notes?.find((one) => one.id === apply.noteId);
-      if (note === undefined) return null;
-      return { kind: "noteMove", noteId: note.id, before: { folderId: note.folderId }, after: { folderId: apply.folderId } };
-    }
-    case "noteRemove": {
-      // 两个时间一起记：撤回要原样放回去，列表按最后修改时间排，少了它就跑到最上面去。
-      const note = before.notes?.find((one) => one.id === apply.noteId);
-      if (note === undefined) return null;
-      return {
-        kind: "noteRemove",
-        noteId: note.id,
-        body: note.body,
-        folderId: note.folderId,
-        createdAt: note.createdAt,
-        updatedAt: note.updatedAt,
-      };
-    }
-    // ~~`noteFolderAdd`~~：搬到了后端（第 2 批），记录在后端拼。
+    // ~~`noteFolderAdd`~~（第 2 批）；~~`noteFolderRename`~~（第 3 批）；~~`noteFolderMove` / `noteFolderRemove`~~（第 5 批）。
     case "noteFolderAdd":
-      return null;
-    // ~~`noteFolderRename`~~：搬到了后端（第 3 批，单子 order-adopt-b3），记录在后端拼（`adopt_record.py`）。
     case "noteFolderRename":
+    case "noteFolderMove":
+    case "noteFolderRemove":
       return null;
-    case "noteFolderMove": {
-      const folder = before.noteFolders?.find((one) => one.id === apply.folderId);
-      if (folder === undefined) return null;
-      return {
-        kind: "noteFolderMove",
-        folderId: folder.id,
-        before: { parentId: folder.parentId },
-        after: { parentId: apply.parentId },
-      };
-    }
-    case "noteFolderRemove": {
-      const folder = before.noteFolders?.find((one) => one.id === apply.folderId);
-      if (folder === undefined) return null;
-      return { kind: "noteFolderRemove", folderId: folder.id, title: folder.title, parentId: folder.parentId };
-    }
-    // ~~`materialAdd` / `cardAdd` / `beatAdd`~~：搬到了后端（第 2 批），记录在后端拼。
+    // ~~`materialAdd` / `cardAdd` / `beatAdd`~~（第 2 批）；~~`beatRange` / `chapterMove` / `beatMove`~~（第 5 批，`adopt_moves.py`）。
     case "materialAdd":
     case "cardAdd":
     case "beatAdd":
+    case "beatRange":
+    case "chapterMove":
+    case "beatMove":
       return null;
-    case "beatRange": {
-      // 「前」是**按下采纳那一刻**的范围，从 `before` 那份作品上取——**不是 `base`**，理由同
-      // `chapterRename`：那是提议那一刻的，中间作者可能又拖过。「后」就是 payload 那两格
-      // （后端绑定比的正是 `application.after` == payload）。
-      const beat = before.chapters
-        .flatMap((chapter) => chapter.beats)
-        .find((one) => one.id === apply.beatId);
-      if (beat === undefined) return null;
-      return {
-        kind: "beatRange",
-        beatId: apply.beatId,
-        before: { rangeStart: beat.range?.start ?? null, rangeEnd: beat.range?.end ?? null },
-        after: { rangeStart: apply.rangeStart, rangeEnd: apply.rangeEnd },
-      };
-    }
-    case "chapterMove": {
-      /*
-       * 「前」是**按下采纳那一刻**它所在的那一组（从 `before` 那份作品上取，不是 `base`——那是提议
-       * 那一刻的，中间别的章可能又挪过）；「后」是写完之后目标那一组。两侧都是**完整**的顺序，撤回
-       * 要拿整串去比（§5.1）。
-       *
-       * 写完之后目标组里没有它，说明这一笔根本没落下去：记不下来，回 `null`，不编一份——后端
-       * `_volume_siblings` 也要求 `siblings` 含这一章。
-       */
-      const chapter = before.chapters.find((one) => one.id === apply.chapterId);
-      if (chapter === undefined) return null;
-      const landed = ids(chapterSiblings(after.chapters, apply.volumeId));
-      if (!landed.includes(apply.chapterId)) return null;
-      return {
-        kind: "chapterMove",
-        chapterId: apply.chapterId,
-        before: {
-          volumeId: chapter.volumeId,
-          siblings: ids(chapterSiblings(before.chapters, chapter.volumeId)),
-        },
-        after: { volumeId: apply.volumeId, siblings: landed },
-      };
-    }
-    case "beatMove": {
-      // 同 `chapterMove`：「前」是按下那一刻本章的完整顺序，「后」是写完之后的。节拍按
-      // `position` 排——`Chapter.beats` 的数组先后不作数。
-      const order = (work: UndoWork): string[] | null => {
-        const chapter = work.chapters.find((one) => one.id === apply.chapterId);
-        return chapter === undefined
-          ? null
-          : ids([...chapter.beats].sort((a, b) => a.position - b.position));
-      };
-      const was = order(before);
-      const now = order(after);
-      if (was === null || now === null || !was.includes(apply.beatId) || !now.includes(apply.beatId)) {
-        return null;
-      }
-      return {
-        kind: "beatMove",
-        beatId: apply.beatId,
-        chapterId: apply.chapterId,
-        before: { siblings: was },
-        after: { siblings: now },
-      };
-    }
     /*
      * ~~删除那几类同一段（`{kind, targetId, tombstoneId}`，墓碑 id 没拿到就记不下来）~~：七类带墓碑的删除搬到了后端（采纳搬到后端第 1 批，
      * `adoptRemote.ts`），记录由后端在删的那一刻拼，前端不再拼。拼法冻在 `contracts/adopt-cases.json` 的 `records` 里（拿删之前这几支跑出来的），
@@ -12399,183 +12271,29 @@ export function applicationOf(
      * 提议卡 fe-newkinds 的十类。「前」一律取**按下采纳那一刻**的作品（`before`），不是 `base`——同 `chapterRename`：那是提议
      * 那一刻的，中间作者可能又动过。「后」是 payload 那一份（后端绑定比的正是它），挪动那两类是写完之后那一组的先后。
      */
-    // ~~`chapterOutline`~~：搬到了后端（第 3 批，单子 order-adopt-b3），记录在后端拼（`adopt_record.py`）。
+    // ~~第 2/3/5 批其余各类~~：记录均在后端拼（`adopt_record.py` / `adopt_moves.py` / `adopt_rest5.py`），前端不再拼。
     case "chapterOutline":
-      return null;
-    // ~~`volumeOutline`~~：搬到了后端（第 3 批，单子 order-adopt-b3），记录在后端拼（`adopt_record.py`）。
     case "volumeOutline":
-      return null;
-    // ~~`storyLineAdd`~~：搬到了后端（第 2 批），记录在后端拼。
     case "storyLineAdd":
-      return null;
-    // ~~`storyLineRename`~~：搬到了后端（第 3 批，单子 order-adopt-b3），记录在后端拼（`adopt_record.py`）。
     case "storyLineRename":
-      return null;
-    case "storyLineMove": {
-      // 同 `chapterMove`：写完之后那一组里没有它，说明这一笔没落下去，记不下来。
-      const was = ids(byPosition(before.lines));
-      const now = ids(byPosition(after.lines));
-      if (!was.includes(apply.id) || !now.includes(apply.id)) return null;
-      return { kind: "storyLineMove", lineId: apply.id, before: { siblings: was }, after: { siblings: now } };
-    }
-    case "storyLineRemove": {
-      const order = byPosition(before.lines);
-      const at = order.findIndex((one) => one.id === apply.id);
-      if (at < 0) return null;
-      const line = order[at];
-      // C2 B 步起的新形状：连作用描述、节点模板一起记，撤回照原样建回来（合同 `storyLineRemove` 的键集合）。
-      return {
-        kind: "storyLineRemove",
-        lineId: line.id,
-        title: line.title,
-        color: line.color,
-        position: at,
-        description: line.description ?? "",
-        fields: (line.fields ?? []).map(copyField),
-      };
-    }
-    case "storyLineSettings": {
-      /*
-        `before` 是按下采纳那一刻线上的那一样（同一组键），`after` 原样是 payload。换模板：`droppedValues` 用按下采纳那一刻**全书**节点上的值
-        现算（`nodeValuesDropped`，同会话那一层跟着清的那一份——字段 id 全书只属于这一条线，挪到别的线上的节点留着的值也一起算）。
-      */
-      const line = before.lines.find((one) => one.id === apply.id);
-      if (line === undefined) return null;
-      const was: LineSettings = {};
-      const will: LineSettings = {};
-      if (apply.description !== undefined) {
-        was.description = line.description ?? "";
-        will.description = apply.description;
-      }
-      if (apply.fields !== undefined) {
-        was.fields = (line.fields ?? []).map(copyField);
-        will.fields = apply.fields.map(copyField);
-      }
-      return {
-        kind: "storyLineSettings",
-        lineId: apply.id,
-        before: was,
-        after: will,
-        droppedValues: apply.fields === undefined ? {} : nodeValuesDropped(before.nodes, line.fields ?? [], apply.fields),
-      };
-    }
-    // ~~`volumeAdd`~~：搬到了后端（第 2 批），记录在后端拼。
+    case "storyLineMove":
+    case "storyLineRemove":
+    case "storyLineSettings":
     case "volumeAdd":
-      return null;
-    // ~~`volumeRename`~~：搬到了后端（第 3 批，单子 order-adopt-b3），记录在后端拼（`adopt_record.py`）。
     case "volumeRename":
-      return null;
-    case "volumeMove": {
-      const was = ids(byPosition(before.volumes));
-      const now = ids(byPosition(after.volumes));
-      if (!was.includes(apply.volumeId) || !now.includes(apply.volumeId)) return null;
-      return { kind: "volumeMove", volumeId: apply.volumeId, before: { siblings: was }, after: { siblings: now } };
-    }
-    // ~~`timeFolderAdd`~~：搬到了后端（第 2 批），记录在后端拼。
+    case "volumeMove":
     case "timeFolderAdd":
-      return null;
-    case "timeFolderDissolve": {
-      const folder = before.timeNodes.find((one) => one.id === apply.folderId);
-      if (folder === undefined || folder.kind !== "folder") return null;
-      const siblings = byPosition(before.timeNodes.filter((one) => one.parentId === folder.parentId));
-      return {
-        kind: "timeFolderDissolve",
-        folderId: folder.id,
-        title: folder.title,
-        description: folder.description,
-        parentId: folder.parentId,
-        position: siblings.findIndex((one) => one.id === folder.id),
-        childIds: ids(byPosition(before.timeNodes.filter((one) => one.parentId === folder.id))),
-      };
-    }
-    // ~~改节拍的一格（H 单）：「前」取按下采纳那一刻的那一格（同 `beatRange`）~~。
-    // ~~`beatFields`~~：搬到了后端（第 3 批，单子 order-adopt-b3），记录在后端拼（`adopt_record.py`）。
+    case "timeFolderDissolve":
     case "beatFields":
-      return null;
-    // 参考资料挪 / 删（H 单），同卷那两支。
-    case "materialMove": {
-      const was = ids(byPosition(before.materials));
-      const now = ids(byPosition(after.materials));
-      if (!was.includes(apply.materialId) || !now.includes(apply.materialId)) return null;
-      return { kind: "materialMove", materialId: apply.materialId, before: { siblings: was }, after: { siblings: now } };
-    }
-    case "materialRemove": {
-      const order = byPosition(before.materials);
-      const at = order.findIndex((one) => one.id === apply.materialId);
-      if (at < 0) return null;
-      const material = order[at];
-      return { kind: "materialRemove", materialId: material.id, title: material.title, body: material.body, useWhen: material.useWhen, position: at };
-    }
-    case "volumeRemove": {
-      const order = byPosition(before.volumes);
-      const at = order.findIndex((one) => one.id === apply.volumeId);
-      if (at < 0) return null;
-      const volume = order[at];
-      return { kind: "volumeRemove", volumeId: volume.id, title: volume.title, outline: volume.outline, position: at };
-    }
-    /*
-     * 设定卡的分类那五类（D）。「前」同样取按下采纳那一刻的作品（`before.cardCategories`），「后」是 payload 那一份；挪动是写完之后那一类的先后。
-     * id 是提议里那一个（新建那一类同 `storyLineAdd`：后端提议那一刻铸好的，不走 `receipt.createdId`）。
-     */
-    // ~~`cardCategoryAdd`~~：搬到了后端（第 2 批），记录在后端拼。
+    case "materialMove":
+    case "materialRemove":
+    case "volumeRemove":
     case "cardCategoryAdd":
-      return null;
-    // ~~`cardCategoryRename`~~：搬到了后端（第 3 批，单子 order-adopt-b3），记录在后端拼（`adopt_record.py`）。
     case "cardCategoryRename":
+    case "cardCategoryMove":
+    case "cardCategoryRemove":
+    case "cardCategorySettings":
       return null;
-    case "cardCategoryMove": {
-      // 同 `storyLineMove`：写完之后那一类里没有它，说明这一笔没落下去，记不下来。
-      const category = categoryById(before.cardCategories, apply.id);
-      if (category === undefined) return null;
-      const was = ids(categoryGroup(before.cardCategories, category.kind));
-      const now = ids(categoryGroup(after.cardCategories, category.kind));
-      if (!now.includes(apply.id)) return null;
-      return { kind: "cardCategoryMove", categoryId: apply.id, before: { siblings: was }, after: { siblings: now } };
-    }
-    case "cardCategoryRemove": {
-      const category = categoryById(before.cardCategories, apply.id);
-      if (category === undefined) return null;
-      return {
-        kind: "cardCategoryRemove",
-        categoryId: category.id,
-        cardKind: category.kind,
-        name: category.name,
-        description: category.description,
-        template: category.template,
-        fields: category.fields.map(copyField),
-        position: categoryGroup(before.cardCategories, category.kind).findIndex((one) => one.id === category.id),
-      };
-    }
-    case "cardCategorySettings": {
-      /*
-        `before` 是按下采纳那一刻分类上的那一样（同一组键），`after` 原样是 payload。换字段表：`droppedValues` 用按下采纳那一刻这一类**全部**卡上
-        各时间点的值现算（`cardValuesDropped`，同会话那一层跟着清的那一份——字段 id 全书只属于这个分类，换到别的分类上的卡留着的值也一起算）。
-      */
-      const category = categoryById(before.cardCategories, apply.id);
-      if (category === undefined) return null;
-      const was: CategorySettings = {};
-      const will: CategorySettings = {};
-      if (apply.description !== undefined) {
-        was.description = category.description;
-        will.description = apply.description;
-      }
-      if (apply.template !== undefined) {
-        was.template = category.template;
-        will.template = apply.template;
-      }
-      if (apply.fields !== undefined) {
-        was.fields = category.fields.map(copyField);
-        will.fields = apply.fields.map(copyField);
-      }
-      const cards = category.kind === "concept" ? before.concepts : before.relations;
-      return {
-        kind: "cardCategorySettings",
-        categoryId: apply.id,
-        before: was,
-        after: will,
-        droppedValues: apply.fields === undefined ? [] : cardValuesDropped(cards, category.kind, category.fields, apply.fields),
-      };
-    }
   }
 }
 

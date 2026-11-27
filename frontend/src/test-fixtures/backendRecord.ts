@@ -1,18 +1,43 @@
-import { UNDO_CONTEXT, type Application, type ChangeApply, type UndoWork } from "../changeList";
-import { fieldValueAt, INITIAL_VALUE_KEY } from "../model";
-import type { FieldValue, Work } from "../types";
+import {
+  cardValuesDropped,
+  categoryGroup,
+  nodeValuesDropped,
+  UNDO_CONTEXT,
+  type Application,
+  type ApplyReceipt,
+  type ChangeApply,
+  type SwappedCard,
+  type UndoWork,
+} from "../changeList";
+import { chapterSiblings, fieldValueAt, INITIAL_VALUE_KEY, planAfterIdOf, timeSiblings } from "../model";
+import type { CardCategory, FieldDef, FieldValue, Work } from "../types";
 
 /**
- * 第 3 批整格改字那二十类、第 4 批正文两类（`chapter`，`backend/adopt_text.py` 的 `record`）的采纳记录，**后端拼的那一份**（`backend/adopt_record.py`）在测试里的抄本。
+ * 第 3 批整格改字那二十类、第 4 批正文两类（`chapter`，`backend/adopt_text.py` 的 `record`）、第 5 批挪动十一类与设置两类
+ * （`backend/adopt_moves.py` / `backend/adopt_rest5.py`）的采纳记录，**后端拼的那一份**在测试里的抄本。
  *
- * 前端 `applicationOf` 那二十支删了（采纳搬到后端第 3 批，单子 order-adopt-b3：记录在后端拼），可前端还留着撤回判定（`assessUndo`，卡上摆「撤回」
- * 还是「已经修改，无法撤回」）——那几份撤回用例要一份真样子的记录当输入，从这里拿。
+ * 前端 `applicationOf` 那几支均已删去（记录在后端拼），可前端还留着撤回判定（`assessUndo`，卡上摆「撤回」还是「已经修改，无法撤回」）——
+ * 那几份撤回用例要一份真样子的记录当输入，从这里拿。
  *
- * 和后端那一份逐字一样：`adoptCases.contract.test.ts` 拿冻住的 `records`（2ce33fa 冻进去时跑的就是删掉之前那二十支）逐条比这一份。
- * **产品代码不许 import 它**（产品那一侧这二十类一份记录都不拼）。不是这二十类回 `null`。
+ * 和后端那一份逐字一样：`adoptCases.contract.test.ts` 拿冻住的 `records` 逐条比这一份；顺手钉产品那一侧（`applicationOf`）一份都不拼。
+ * **产品代码不许 import 它**。
  */
-export function backendRecordOf(apply: ChangeApply, before: UndoWork): Application | null {
-  const one = build(apply as unknown as Record<string, unknown>, before);
+export function backendRecordOf(
+  apply: ChangeApply,
+  before: UndoWork,
+  after: UndoWork = before,
+  receipt: ApplyReceipt = { createdId: null },
+): Application | null {
+  const one = build(apply as unknown as Record<string, unknown>, before, after, receipt);
+  return one === null ? null : (one as unknown as Application);
+}
+
+/**
+ * 第 5 批那八类删除在改走墓碑之前（CONTROL 11-27 定 ①）前端老路拼的「照记录重建」老形状记录：只给测试老记录向后兼容的撤回 / 卡面用例用，
+ * 不进 `contracts/adopt-cases.json` 的 `records`（新记录一律 `{kind, targetId, tombstoneId}`）。
+ */
+export function legacyDeleteRecordOf(apply: ChangeApply, before: UndoWork): Application | null {
+  const one = buildLegacyDelete(apply as unknown as Record<string, unknown>, before);
   return one === null ? null : (one as unknown as Application);
 }
 
@@ -22,6 +47,9 @@ const rows = (value: unknown): Row[] => (Array.isArray(value) ? (value.filter((o
 const find = (value: unknown, id: unknown): Row | undefined => rows(value).find((one) => one.id === id);
 const pick = (row: Row, keys: readonly string[]): Row => Object.fromEntries(keys.filter((key) => key in row).map((key) => [key, row[key]]));
 const copy = (value: unknown): unknown => (Array.isArray(value) ? [...value] : value);
+const copyField = (field: FieldDef): FieldDef => ({ ...field, options: field.options.map((option) => ({ ...option })) });
+const byPosition = <T extends { position: number }>(list: readonly T[]): T[] => [...list].sort((a, b) => a.position - b.position);
+const idsOf = (list: readonly { id: string }[]): string[] => list.map((one) => one.id);
 const emptyValue = (type: unknown): FieldValue => (type === "text" ? "" : type === "multi" ? [] : null);
 
 function cardOf(before: UndoWork, kind: unknown, id: unknown): Row | undefined {
@@ -53,7 +81,7 @@ function refCells(span: unknown, timePointId: unknown): Row {
   };
 }
 
-function build(apply: Row, before: UndoWork): Row | null {
+function build(apply: Row, before: UndoWork, after: UndoWork, receipt: ApplyReceipt): Row | null {
   const patch = (apply.patch ?? {}) as Row;
   switch (apply.to) {
     case "node": {
@@ -193,6 +221,231 @@ function build(apply: Row, before: UndoWork): Row | null {
     }
     case "chapter":
       return chapterRecord(apply, before);
+    case "timePointMove": {
+      const node = before.timeNodes.find((one) => one.id === apply.id);
+      if (node === undefined) return null;
+      const swapped = (receipt.swapped ?? []) as readonly SwappedCard[];
+      return {
+        kind: "timePointMove",
+        timeNodeId: apply.id,
+        before: { parentId: node.parentId, siblings: idsOf(timeSiblings(before.timeNodes, node.parentId)) },
+        after: { parentId: apply.parentId, siblings: idsOf(timeSiblings(after.timeNodes, apply.parentId as string | null)) },
+        ...(swapped.length === 0 ? {} : { swapped: swapped.map((card) => ({ kind: card.kind, id: card.id })) }),
+      };
+    }
+    case "planNodeMove": {
+      const node = before.nodes.find((one) => one.id === apply.id);
+      if (node === undefined) return null;
+      return {
+        kind: "planNodeMove",
+        planNodeId: apply.id,
+        before: { lineId: node.lineId, parentId: node.parentId, afterId: planAfterIdOf(before.nodes, node.id) },
+        after: { lineId: apply.lineId, parentId: apply.parentId, afterId: apply.afterId },
+      };
+    }
+    case "noteMove": {
+      const note = before.notes?.find((one) => one.id === apply.noteId);
+      return note === undefined ? null : { kind: "noteMove", noteId: note.id, before: { folderId: note.folderId }, after: { folderId: apply.folderId } };
+    }
+    case "noteFolderMove": {
+      const folder = before.noteFolders?.find((one) => one.id === apply.folderId);
+      return folder === undefined
+        ? null
+        : { kind: "noteFolderMove", folderId: folder.id, before: { parentId: folder.parentId }, after: { parentId: apply.parentId } };
+    }
+    case "beatRange": {
+      const beat = before.chapters.flatMap((chapter) => chapter.beats).find((one) => one.id === apply.beatId);
+      if (beat === undefined) return null;
+      return {
+        kind: "beatRange",
+        beatId: apply.beatId,
+        before: { rangeStart: beat.range?.start ?? null, rangeEnd: beat.range?.end ?? null },
+        after: { rangeStart: apply.rangeStart, rangeEnd: apply.rangeEnd },
+      };
+    }
+    case "chapterMove": {
+      const chapter = before.chapters.find((one) => one.id === apply.chapterId);
+      if (chapter === undefined) return null;
+      const landed = idsOf(chapterSiblings(after.chapters, apply.volumeId as string | null));
+      if (!landed.includes(apply.chapterId as string)) return null;
+      return {
+        kind: "chapterMove",
+        chapterId: apply.chapterId,
+        before: { volumeId: chapter.volumeId, siblings: idsOf(chapterSiblings(before.chapters, chapter.volumeId)) },
+        after: { volumeId: apply.volumeId, siblings: landed },
+      };
+    }
+    case "beatMove": {
+      const order = (work: UndoWork): string[] | null => {
+        const chapter = work.chapters.find((one) => one.id === apply.chapterId);
+        return chapter === undefined ? null : idsOf(byPosition(chapter.beats));
+      };
+      const was = order(before);
+      const now = order(after);
+      if (was === null || now === null || !was.includes(apply.beatId as string) || !now.includes(apply.beatId as string)) return null;
+      return { kind: "beatMove", beatId: apply.beatId, chapterId: apply.chapterId, before: { siblings: was }, after: { siblings: now } };
+    }
+    case "storyLineMove": {
+      const was = idsOf(byPosition(before.lines));
+      const now = idsOf(byPosition(after.lines));
+      if (!was.includes(apply.id as string) || !now.includes(apply.id as string)) return null;
+      return { kind: "storyLineMove", lineId: apply.id, before: { siblings: was }, after: { siblings: now } };
+    }
+    case "volumeMove": {
+      const was = idsOf(byPosition(before.volumes));
+      const now = idsOf(byPosition(after.volumes));
+      if (!was.includes(apply.volumeId as string) || !now.includes(apply.volumeId as string)) return null;
+      return { kind: "volumeMove", volumeId: apply.volumeId, before: { siblings: was }, after: { siblings: now } };
+    }
+    case "materialMove": {
+      const was = idsOf(byPosition(before.materials));
+      const now = idsOf(byPosition(after.materials));
+      if (!was.includes(apply.materialId as string) || !now.includes(apply.materialId as string)) return null;
+      return { kind: "materialMove", materialId: apply.materialId, before: { siblings: was }, after: { siblings: now } };
+    }
+    case "cardCategoryMove": {
+      const category = (before.cardCategories ?? []).find((one) => one.id === apply.id);
+      if (category === undefined) return null;
+      const was = idsOf(categoryGroup(before.cardCategories, category.kind));
+      const now = idsOf(categoryGroup(after.cardCategories, category.kind));
+      if (!now.includes(apply.id as string)) return null;
+      return { kind: "cardCategoryMove", categoryId: apply.id, before: { siblings: was }, after: { siblings: now } };
+    }
+    case "storyLineSettings": {
+      const line = before.lines.find((one) => one.id === apply.id);
+      if (line === undefined) return null;
+      const was: Row = {};
+      const will: Row = {};
+      if (apply.description !== undefined) {
+        was.description = line.description ?? "";
+        will.description = apply.description;
+      }
+      if (apply.fields !== undefined) {
+        was.fields = (line.fields ?? []).map(copyField);
+        will.fields = (apply.fields as FieldDef[]).map(copyField);
+      }
+      return {
+        kind: "storyLineSettings",
+        lineId: apply.id,
+        before: was,
+        after: will,
+        droppedValues: apply.fields === undefined ? {} : nodeValuesDropped(before.nodes, line.fields ?? [], apply.fields as FieldDef[]),
+      };
+    }
+    case "cardCategorySettings": {
+      const category = (before.cardCategories ?? []).find((one) => one.id === apply.id) as CardCategory | undefined;
+      if (category === undefined) return null;
+      const was: Row = {};
+      const will: Row = {};
+      if (apply.description !== undefined) {
+        was.description = category.description;
+        will.description = apply.description;
+      }
+      if (apply.template !== undefined) {
+        was.template = category.template;
+        will.template = apply.template;
+      }
+      if (apply.fields !== undefined) {
+        was.fields = category.fields.map(copyField);
+        will.fields = (apply.fields as FieldDef[]).map(copyField);
+      }
+      const cards = category.kind === "concept" ? before.concepts : before.relations;
+      return {
+        kind: "cardCategorySettings",
+        categoryId: apply.id,
+        before: was,
+        after: will,
+        droppedValues:
+          apply.fields === undefined ? [] : cardValuesDropped(cards, category.kind, category.fields, apply.fields as FieldDef[]),
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+function buildLegacyDelete(apply: Row, before: UndoWork): Row | null {
+  switch (apply.to) {
+    case "writingRuleRemove": {
+      const rule = before.writingRules.find((one) => one.id === apply.ruleId);
+      if (rule === undefined) return null;
+      return {
+        kind: "writingRuleRemove",
+        ruleId: rule.id,
+        text: rule.text,
+        enabled: rule.enabled,
+        createdAt: rule.createdAt,
+        updatedAt: rule.updatedAt,
+        sourceChangeItemId: rule.sourceChangeItemId,
+        scope: [...rule.scope],
+      };
+    }
+    case "noteRemove": {
+      const note = before.notes?.find((one) => one.id === apply.noteId);
+      if (note === undefined) return null;
+      return { kind: "noteRemove", noteId: note.id, body: note.body, folderId: note.folderId, createdAt: note.createdAt, updatedAt: note.updatedAt };
+    }
+    case "noteFolderRemove": {
+      const folder = before.noteFolders?.find((one) => one.id === apply.folderId);
+      return folder === undefined ? null : { kind: "noteFolderRemove", folderId: folder.id, title: folder.title, parentId: folder.parentId };
+    }
+    case "storyLineRemove": {
+      const order = byPosition(before.lines);
+      const at = order.findIndex((one) => one.id === apply.id);
+      if (at < 0) return null;
+      const line = order[at];
+      return {
+        kind: "storyLineRemove",
+        lineId: line.id,
+        title: line.title,
+        color: line.color,
+        position: at,
+        description: line.description ?? "",
+        fields: (line.fields ?? []).map(copyField),
+      };
+    }
+    case "timeFolderDissolve": {
+      const folder = before.timeNodes.find((one) => one.id === apply.folderId);
+      if (folder === undefined || folder.kind !== "folder") return null;
+      const siblings = byPosition(before.timeNodes.filter((one) => one.parentId === folder.parentId));
+      return {
+        kind: "timeFolderDissolve",
+        folderId: folder.id,
+        title: folder.title,
+        description: folder.description,
+        parentId: folder.parentId,
+        position: siblings.findIndex((one) => one.id === folder.id),
+        childIds: idsOf(byPosition(before.timeNodes.filter((one) => one.parentId === folder.id))),
+      };
+    }
+    case "materialRemove": {
+      const order = byPosition(before.materials);
+      const at = order.findIndex((one) => one.id === apply.materialId);
+      if (at < 0) return null;
+      const material = order[at];
+      return { kind: "materialRemove", materialId: material.id, title: material.title, body: material.body, useWhen: material.useWhen, position: at };
+    }
+    case "volumeRemove": {
+      const order = byPosition(before.volumes);
+      const at = order.findIndex((one) => one.id === apply.volumeId);
+      if (at < 0) return null;
+      const volume = order[at];
+      return { kind: "volumeRemove", volumeId: volume.id, title: volume.title, outline: volume.outline, position: at };
+    }
+    case "cardCategoryRemove": {
+      const category = (before.cardCategories ?? []).find((one) => one.id === apply.id);
+      if (category === undefined) return null;
+      return {
+        kind: "cardCategoryRemove",
+        categoryId: category.id,
+        cardKind: category.kind,
+        name: category.name,
+        description: category.description,
+        template: category.template,
+        fields: category.fields.map(copyField),
+        position: categoryGroup(before.cardCategories, category.kind).findIndex((one) => one.id === category.id),
+      };
+    }
     default:
       return null;
   }

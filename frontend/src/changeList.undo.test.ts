@@ -35,15 +35,19 @@ import type {
   WritingRule,
 } from "./types";
 
-import { backendRecordOf } from "./test-fixtures/backendRecord";
+import { backendRecordOf, legacyDeleteRecordOf } from "./test-fixtures/backendRecord";
 
 /*
-  第 3 批整格改字那二十类（单子 order-adopt-b3）：前端 `applicationOf` 不再拼这几类的记录，后端拼。这份测试里的撤回用例要一份真样子的记录当输入，
-  那二十类拿后端那一份的抄本（`test-fixtures/backendRecord.ts`，合同里冻住的那几条钉着它，产品那一侧拼不拼由 `adoptCases.contract.test.ts` 钉）；
+  第 3–5 批搬到后端以后前端 `applicationOf` 不再拼它们的记录（由后端拼）。这份测试里的撤回用例要一份真样子的记录当输入，
+  拿测试抄本（`backendRecordOf` / `legacyDeleteRecordOf`，合同里冻住的那几条钉着它，产品那一侧拼不拼由 `adoptCases.contract.test.ts` 钉）；
   别的类照旧是产品那一份（第 1、2 批的照旧是 `null`）。
 */
 function applicationOf(apply: ChangeApply, before: UndoWork, after: UndoWork, receipt: ApplyReceipt): Application | null {
-  return productApplicationOf(apply, before, after, receipt) ?? backendRecordOf(apply, before);
+  return (
+    productApplicationOf(apply, before, after, receipt) ??
+    backendRecordOf(apply, before, after, receipt) ??
+    legacyDeleteRecordOf(apply, before)
+  );
 }
 import {
   beatOfRow,

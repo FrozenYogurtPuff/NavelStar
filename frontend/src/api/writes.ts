@@ -3896,7 +3896,8 @@ export async function undoBatchOnBackend(batchId: string): Promise<Fetched<Batch
 }
 
 /** `POST /change-items/{id}/undo`：判 → 打「撤回变更前」的点 → 写回 → 回到待处理，一趟做完。没成照 `code` / `why` 说。 */
-export async function undoOnBackend(itemId: string): Promise<Fetched<UndoResponse>> {
-  const answered = await request(`/change-items/${id(itemId)}/undo`, "POST");
+export async function undoOnBackend(itemId: string, confirmInverted?: readonly string[]): Promise<Fetched<UndoResponse>> {
+  const body = confirmInverted === undefined ? undefined : { confirmInverted: [...confirmInverted] };
+  const answered = await request(`/change-items/${id(itemId)}/undo`, "POST", body);
   return checked(answered, isUndoResponse, "撤回");
 }

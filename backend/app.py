@@ -2258,6 +2258,14 @@ class AdoptBody(StrictRequest):
     )
 
 
+class UndoBody(StrictRequest):
+    """卡上「撤回」那一路（`POST /change-items/{id}/undo`）可选体：撤回挪时间点时若采纳之后又有别的卡改成了撤回会颠倒、作者在确认框里点了仍然挪，带确认过会颠倒的卡 id。"""
+    confirmInverted: list[str] | None = Field(
+        default=None, max_length=500,
+        description="撤回挪时间点（第 5 批，CONTROL 11-05 FSTRUCT-Q1）：作者在确认框里认了撤回时会颠倒的那几张卡的 id；未带时仅当会颠倒的卡恰好等于采纳记录里的 swapped 才自动对调回去。",
+    )
+
+
 class DeletionItem(StrictRequest):
     """批量删除里的一样（单子 order-batch-delete-be）：哪一类、哪一个。"""
     kind: BatchDeletionKind
@@ -4369,9 +4377,10 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         return adopt_module.undo_check(str(selected_package(package)), item_id)
 
     @app.post("/change-items/{item_id}/undo", response_model=None, responses={200: {"model": UndoResponse}})
-    def post_change_item_undo(item_id: str, package: str | None = None) -> dict[str, Any]:
+    def post_change_item_undo(item_id: str, body: UndoBody | None = None, package: str | None = None) -> dict[str, Any]:
         from . import adopt as adopt_module
-        return adopt_module.undo_item(str(selected_package(package)), item_id).public()
+        confirm = None if body is None else body.confirmInverted
+        return adopt_module.undo_item(str(selected_package(package)), item_id, confirm_inverted=confirm).public()
 
     # 作者直接改提议（作者 10-15 第 4 条）：存改过的那一份、留 AI 原稿（`originalPayload`），采纳用改过的。只对待处理的。
     @app.patch("/change-items/{item_id}/payload", response_model=None, responses={200: {"model": ChangeItemView}})

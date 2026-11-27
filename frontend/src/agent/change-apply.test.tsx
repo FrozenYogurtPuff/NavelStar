@@ -301,6 +301,9 @@ function stubChangeList(
       if (url.includes("/location-impact")) return json({ invertedCards: [] });
       // 删章那道确认框之前的预检（`fetchChapterDeleteImpact`）。四个数故意各不相同，框上那几行认得出是它们。
       if (url.includes("/delete-impact")) return json(CHAPTER_IMPACT);
+      // 换字段表 / 节点模板的预检（`fields-impact`，只算不写）：未由 `replyWrite` 另给时回 0（不弹框直接走后端）。
+      if (url.includes("/story-lines/") && url.endsWith("/fields-impact")) return json({ nodes: 0, fields: [], options: [] });
+      if (url.includes("/card-categories/") && url.endsWith("/fields-impact")) return json({ cards: 0, fields: [], options: [] });
       if (url.includes("/history")) {
         if (method === "POST" && extra.historyGate !== undefined) await extra.historyGate;
         // 撤回前那一份是 `before-revert`（「撤回变更前」）；回包照请求里的 source 回。
@@ -747,16 +750,22 @@ function structuralItem(overrides: Partial<ChangeItemView>): ChangeItemView {
  * 名单里的类（采纳搬到后端第 1 批，`adoptRemote.ts`）卡上「应用」走的那一路：发了一趟 `POST /change-items/adopt`（带按下那一刻卡上那一种、这一趟剩下
  * 的几条），页面自己一笔删除、一笔记账、一笔「应用变更前」的点都没发——判、打点、写书、记账都在后端。等的是那一趟出门。
  */
-async function adoptedOnBackend(wire: Wire[], itemId = "i1"): Promise<void> {
+async function adoptedOnBackend(wire: Wire[], itemId = "i1", seenExtra: Record<string, unknown> = {}): Promise<void> {
   const isAdopt = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/adopt");
   await waitFor(() => expect(wire.some(isAdopt), "POST /change-items/adopt 没有发出去").toBe(true));
   expect(wire.filter(isAdopt).map((one) => JSON.parse(String(one.body)))).toEqual([
-    { itemIds: [itemId], seen: { [itemId]: { outcome: "ready" } }, batch: [itemId] },
+    { itemIds: [itemId], seen: { [itemId]: { outcome: "ready", ...seenExtra } }, batch: [itemId] },
   ]);
   expect(wire.filter((one) => one.method === "DELETE").map((one) => one.url)).toEqual([]);
   expect(
     wire
-      .filter((one) => one.method === "POST" && !one.url.endsWith("/change-items/adopt") && !one.url.includes("/agent/"))
+      .filter(
+        (one) =>
+          one.method === "POST" &&
+          !one.url.endsWith("/change-items/adopt") &&
+          !one.url.includes("/agent/") &&
+          !one.url.endsWith("/fields-impact"),
+      )
       .map((one) => one.url),
   ).toEqual([]);
   expect(wire.filter((one) => one.method === "PATCH" && one.url.includes("/change-items/")).map((one) => one.url)).toEqual([]);
@@ -848,9 +857,18 @@ describe("采纳 · 结构族五条路由各自落到哪条 session.* 上", () =
     await waitFor(() => expect(session().planWork.timeNodes.find((one) => one.id === "t1")?.title).toBe("初雪那夜"));
   });
 
-  it("hands a move to session.relocateTimeNode —— 新的兄弟顺序说出它落在第几个", async () => {
-    // `t3` 现在在 `sf3` 的最前（`after_id` 是 `null`）。提议把它挪到 `sf2` 底下、
-    // 排在 `t2` 后面：`sf2` 原本是 [t1, t2, sf3]，`t2` 之后是 2 号槽。
+  /*
+    ~~「hands a move to session.relocateTimeNode —— 新的兄弟顺序说出它落在第几个」~~：挪时间点搬到了后端（第 5 批，单子 order-adopt-b5），
+    调后端之前先过问颠倒那道门（`GET /time-nodes/t3/location-impact`，`useTimeMoveAsk` 只问不写），确认后交给后端（`POST /change-items/adopt`），
+    页面一笔 `PUT /time-nodes/t3/location` 都不发；接书之后本地是新次序。
+  */
+  it("挪时间点（名单里的类）：先问那道门（location-impact），再交给后端（POST /change-items/adopt）；页面不发 PUT location；接书之后本地是新次序", async () => {
+    const after: Work = {
+      ...work,
+      timeNodes: work.timeNodes.map((node) =>
+        node.id === "t3" ? { ...node, parentId: "sf2", position: 2 } : node.id === "sf3" ? { ...node, position: 3 } : node,
+      ),
+    };
     const wire = await adoptOne(
       structuralItem({
         kind: "time.point.move",
@@ -858,13 +876,16 @@ describe("采纳 · 结构族五条路由各自落到哪条 session.* 上", () =
         payload: { parent_id: "sf2", after_id: "t2" },
         base: { exists: true, id: "t3", parent_id: "sf3", after_id: null },
       }),
+      work,
+      { remote: { book: after } },
     );
 
-    const sent = await sentBody(wire, "PUT", "/time-nodes/t3/location");
-    expect(sent["parentId"]).toBe("sf2");
-    // 这一行就是判据：把 `positionAfter` 算出来的槽号和 `apply.parentId` 调个个儿、
-    // 或者把换算整个漏掉，`t3` 就不会出现在 `t2` 和 `sf3` 之间。
-    expect(sent["orderedSiblingIds"]).toEqual(["t1", "t2", "t3", "sf3"]);
+    await adoptedOnBackend(wire);
+    const asked = wire.findIndex((one) => one.method === "GET" && one.url.includes("/time-nodes/t3/location-impact"));
+    expect(asked, "调后端之前没问那道门").toBeGreaterThan(-1);
+    expect(asked).toBeLessThan(wire.findIndex((one) => one.method === "POST" && one.url.endsWith("/change-items/adopt")));
+    expect(wire.some((one) => one.method === "PUT" && one.url.includes("/time-nodes/t3/location"))).toBe(false);
+    await waitFor(() => expect(session().planWork.timeNodes.find((one) => one.id === "t3")).toMatchObject({ parentId: "sf2", position: 2 }));
   });
 
   /*
@@ -1248,13 +1269,19 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
     );
   });
 
-  it("改节拍范围 · 撤回：写回旧范围，走 PATCH /beats/{id}", async () => {
-    // 夹具里 `b6`「南市火光」现在压着 [105,303]（第三段到末尾）。记录说这一笔是从 [105,293]
-    // 拉长来的——撤回就把最后一段还出去。
+  // ~~改节拍范围 / 挪章 / 挪节拍 撤回走前端老路~~：第 5 批搬到了后端（单子 order-adopt-b5），撤回调 `POST …/undo`，页面不发 PATCH/PUT、不打点，接书。
+  it("改节拍范围 · 撤回（名单里的类）：交给后端（POST …/undo），页面不发 PATCH /beats；接书之后本地回到旧范围", async () => {
+    const after: Work = {
+      ...work,
+      chapters: work.chapters.map((one) =>
+        one.id !== "c3" ? one : { ...one, beats: one.beats.map((b) => (b.id === "b6" ? { ...b, range: { start: 105, end: 293 } } : b)) },
+      ),
+    };
     const wire = await undoOne(
       structuralItem({
         kind: "beat.range",
         status: "adopted",
+        base: { chapterId: "c3", rangeStart: 105, rangeEnd: 293 },
         application: {
           kind: "beatRange",
           beatId: "b6",
@@ -1262,19 +1289,23 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
           after: { rangeStart: 105, rangeEnd: 303 },
         },
       }),
+      { remote: { book: after } },
     );
 
-    await reverted(wire);
-    const sent = await sentBody(wire, "PATCH", "/beats/b6");
-    expect(sent).toEqual({ range: { start: 105, end: 293 } });
-    // 单个节拍那一条写，不是整章那一组。
-    expect(wire.some((one) => one.url.includes("/beat-ranges"))).toBe(false);
+    await undoneOnBackend(wire);
+    expect(wire.some((one) => one.url.includes("/beats/b6") || one.url.includes("/beat-ranges"))).toBe(false);
+    await waitFor(() =>
+      expect(session().planWork.chapters.find((one) => one.id === "c3")?.beats.find((b) => b.id === "b6")?.range).toEqual({ start: 105, end: 293 }),
+    );
   });
 
-  it("挪章 · 撤回：写回原来的顺序，走 PUT /chapters/{id}/location", async () => {
-    // 5174 上：「旧档重启」原来是卷一最后一章、被挪到了卷二最前；「撤回」一按，它回到卷一末尾。
-    //
-    // 夹具现状正好是「挪完之后」：卷一 [c1…c6]、卷二 [c7, c8]。
+  it("挪章 · 撤回（名单里的类）：交给后端（POST …/undo），页面不发 PUT location；接书之后回到原来的卷与顺序", async () => {
+    const after: Work = {
+      ...work,
+      chapters: work.chapters.map((one) =>
+        one.id === "c7" ? { ...one, volumeId: "v1", position: 6 } : one.id === "c8" ? { ...one, position: 0 } : one,
+      ),
+    };
     const wire = await undoOne(
       structuralItem({
         kind: "chapter.move",
@@ -1286,27 +1317,31 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
           after: { volumeId: "v2", siblings: ["c7", "c8"] },
         },
       }),
+      { remote: { book: after } },
     );
 
-    await reverted(wire);
-    const sent = await sentBody(wire, "PUT", "/chapters/c7/location");
-    // 写回去的就是 `before` 那一组，**整组**。
-    expect(sent).toEqual({
-      volumeId: "v1",
-      orderedSiblingIds: ["c1", "c2", "c3", "c4", "c5", "c6", "c7"],
-    });
+    await undoneOnBackend(wire);
+    expect(wire.some((one) => one.url.includes("/chapters/c7/location"))).toBe(false);
     const inVolume = (volumeId: string) =>
       session()
         .planWork.chapters.filter((one) => one.volumeId === volumeId)
         .map((one) => [one.id, one.position]);
-    expect(inVolume("v2")).toEqual([["c8", 0]]);
+    await waitFor(() => expect(inVolume("v2")).toEqual([["c8", 0]]));
     expect(inVolume("v1").at(-1)).toEqual(["c7", 6]);
   });
 
-  it("挪节拍 · 撤回：写回原来的顺序，走 PUT /chapters/{id}/beats/order", async () => {
-    // 5174 上：「雨停」被挪到了「未拆的信」前面；「撤回」一按，节拍栏回到「未拆的信 / 雨停 / 南市火光」。
-    //
-    // 夹具现状正好是「挪完之后」：「青绫纸」[b4, b5, b6]。
+  it("挪节拍 · 撤回（名单里的类）：交给后端（POST …/undo），页面不发 PUT beats/order；接书之后回到原来的顺序", async () => {
+    const after: Work = {
+      ...work,
+      chapters: work.chapters.map((one) =>
+        one.id !== "c3"
+          ? one
+          : {
+              ...one,
+              beats: ["b5", "b4", "b6"].map((id, position) => ({ ...one.beats.find((b) => b.id === id)!, position })),
+            },
+      ),
+    };
     const wire = await undoOne(
       structuralItem({
         kind: "beat.move",
@@ -1319,20 +1354,22 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
           after: { siblings: ["b4", "b5", "b6"] },
         },
       }),
+      { remote: { book: after } },
     );
 
-    await reverted(wire);
-    const sent = await sentBody(wire, "PUT", "/chapters/c3/beats/order");
-    expect(sent).toEqual({ beatIds: ["b5", "b4", "b6"] });
-    expect(
-      session()
-        .planWork.chapters.find((one) => one.id === "c3")
-        ?.beats.map((beat) => [beat.id, beat.position]),
-    ).toEqual([
-      ["b5", 0],
-      ["b4", 1],
-      ["b6", 2],
-    ]);
+    await undoneOnBackend(wire);
+    expect(wire.some((one) => one.url.includes("/beats/order"))).toBe(false);
+    await waitFor(() =>
+      expect(
+        session()
+          .planWork.chapters.find((one) => one.id === "c3")
+          ?.beats.map((beat) => [beat.id, beat.position]),
+      ).toEqual([
+        ["b5", 0],
+        ["b4", 1],
+        ["b6", 2],
+      ]),
+    );
   });
 });
 
@@ -1753,33 +1790,33 @@ describe("采纳 · 稿子那一族：改节拍范围", () => {
       ...overrides,
     });
 
-  it("改节拍范围 · 采纳：走 PATCH /beats/{id}，请求体逐字段对", async () => {
-    // 5174 上：「南市火光」的标记不再盖住最后一段。
-    const wire = await adoptOne(rangeItem());
+  // ~~改节拍范围走前端 PATCH /beats/{id}~~：第 5 批搬到了后端（单子 order-adopt-b5），页面不发 PATCH /beats，接书。
+  it("改节拍范围 · 采纳（名单里的类）：交给后端（POST /change-items/adopt），页面不发 PATCH /beats；接书之后本地范围收短、卡上有「撤回」", async () => {
+    const after: Work = {
+      ...work,
+      chapters: work.chapters.map((one) =>
+        one.id !== "c3" ? one : { ...one, beats: one.beats.map((b) => (b.id === "b6" ? { ...b, range: { start: 105, end: 293 } } : b)) },
+      ),
+    };
+    const app = { kind: "beatRange", beatId: "b6", before: { rangeStart: 105, rangeEnd: 303 }, after: { rangeStart: 105, rangeEnd: 293 } };
+    const wire = await adoptOne(rangeItem(), work, { remote: { book: after, application: app } });
 
-    const sent = await sentBody(wire, "PATCH", "/beats/b6");
-    // **只有 `range` 一格，而且是一个对象。**
-    expect(sent).toEqual({ range: { start: 105, end: 293 } });
-    // 单个节拍那一条写（`design.md §6.1.8` 第 1 条），不是带齐整章节拍的那一组。
-    await adopted(wire, "i1");
-    expect(wire.some((one) => one.url.includes("/beat-ranges"))).toBe(false);
-
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    // 记录没有 `chapterId`；「前」是按下那一刻的范围。
-    expect(status["application"]).toEqual({
-      kind: "beatRange",
-      beatId: "b6",
-      before: { rangeStart: 105, rangeEnd: 303 },
-      after: { rangeStart: 105, rangeEnd: 293 },
-    });
-    expect(
-      await screen.findByRole("button", { name: "撤回" }),
-    ).toBeInTheDocument();
+    await adoptedOnBackend(wire);
+    expect(wire.some((one) => one.url.includes("/beats/b6") || one.url.includes("/beat-ranges"))).toBe(false);
+    await waitFor(() =>
+      expect(session().planWork.chapters.find((one) => one.id === "c3")?.beats.find((b) => b.id === "b6")?.range).toEqual({ start: 105, end: 293 }),
+    );
+    expect(await screen.findByRole("button", { name: "撤回" })).toBeInTheDocument();
   });
 
-  it("改节拍范围 · 采纳：清掉范围，请求体是 range: null", async () => {
-    // `b4`「雨停」现在压着第一段 [0,37]。清掉之后它还在节拍栏里，只是正文里没有标记。
+  it("改节拍范围 · 采纳清掉范围（名单里的类）：交给后端（POST /change-items/adopt）；接书之后本地范围为空", async () => {
     const b4 = fixtureBeat("c3", "b4");
+    const after: Work = {
+      ...work,
+      chapters: work.chapters.map((one) =>
+        one.id !== "c3" ? one : { ...one, beats: one.beats.map((b) => (b.id === "b4" ? { ...b, range: null } : b)) },
+      ),
+    };
     const wire = await adoptOne(
       rangeItem({
         target: { beatId: "b4" },
@@ -1790,11 +1827,13 @@ describe("采纳 · 稿子那一族：改节拍范围", () => {
           rangeEnd: b4.range?.end ?? null,
         },
       }),
+      work,
+      { remote: { book: after } },
     );
 
-    const sent = await sentBody(wire, "PATCH", "/beats/b4");
-    // `null` 要**明着发**：服务端按 `exclude_unset` 读，不发这一格就是「不改范围」。
-    expect(sent).toEqual({ range: null });
+    await adoptedOnBackend(wire);
+    expect(wire.some((one) => one.url.includes("/beats/b4"))).toBe(false);
+    await waitFor(() => expect(session().planWork.chapters.find((one) => one.id === "c3")?.beats.find((b) => b.id === "b4")?.range).toBeNull());
   });
 });
 
@@ -1815,23 +1854,37 @@ describe("采纳 · 稿子那一族：挪章", () => {
       .planWork.chapters.filter((one) => one.volumeId === volumeId)
       .map((one) => [one.id, one.position]);
 
-  it("挪章 · 采纳：走 PUT /chapters/{id}/location，请求体逐字段对", async () => {
-    // 5174 上：侧栏里「青绫纸」从卷一挪到卷二，排在「旧档重启」下面、「认纸」上面；卷一剩五章，号往前挪。
-    const wire = await adoptOne(moveItem());
+  const movedBook = (): Work => {
+    const v1 = ["c1", "c2", "c4", "c5", "c6"];
+    const v2 = ["c7", "c3", "c8"];
+    return {
+      ...work,
+      chapters: [
+        ...v1.map((id, position) => ({ ...work.chapters.find((c) => c.id === id)!, volumeId: "v1", position })),
+        ...v2.map((id, position) => ({ ...work.chapters.find((c) => c.id === id)!, volumeId: "v2", position })),
+      ],
+    };
+  };
+  const movedApp = {
+    kind: "chapterMove",
+    chapterId: "c3",
+    before: { volumeId: "v1", siblings: ["c1", "c2", "c3", "c4", "c5", "c6"] },
+    after: { volumeId: "v2", siblings: ["c7", "c3", "c8"] },
+  };
 
-    const sent = await sentBody(wire, "PUT", "/chapters/c3/location");
-    expect(sent).toEqual({
-      volumeId: "v2",
-      // **目标组完整的新顺序**，含它自己。只发 `["c3"]` 过不了服务端「完整的一组」那道校验。
-      orderedSiblingIds: ["c7", "c3", "c8"],
-    });
-    await adopted(wire, "i1");
-    expect(inVolume("v2")).toEqual([
-      ["c7", 0],
-      ["c3", 1],
-      ["c8", 2],
-    ]);
-    // 原来那一组压实。
+  // ~~挪章走前端 PUT /chapters/{id}/location~~：第 5 批搬到了后端（单子 order-adopt-b5），页面不发 PUT，接书。
+  it("挪章 · 采纳（名单里的类）：交给后端（POST /change-items/adopt），页面不发 PUT location；接书后两卷顺序都对、光标没跳走、卡上有「撤回」", async () => {
+    const wire = await adoptOne(moveItem(), work, { remote: { book: movedBook(), application: movedApp } });
+
+    await adoptedOnBackend(wire);
+    expect(wire.some((one) => one.method === "PUT" && one.url.includes("/location"))).toBe(false);
+    await waitFor(() =>
+      expect(inVolume("v2")).toEqual([
+        ["c7", 0],
+        ["c3", 1],
+        ["c8", 2],
+      ]),
+    );
     expect(inVolume("v1")).toEqual([
       ["c1", 0],
       ["c2", 1],
@@ -1839,9 +1892,11 @@ describe("采纳 · 稿子那一族：挪章", () => {
       ["c5", 3],
       ["c6", 4],
     ]);
+    expect(await screen.findByRole("button", { name: "撤回" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "青绫纸" })).toBeInTheDocument();
   });
 
-  it("挪章 · 落点不在 → 目标已经找不到，一个 PUT 都不发", async () => {
+  it("挪章 · 落点不在 → 目标已经找不到，一个 PUT 或 adopt 都不发", async () => {
     // `c1` 在卷一，这一条要落进卷二。那一章**确实还在**，只查「在不在」会判成可以应用。
     const wire = openChangeList([
       moveItem({ payload: { chapterId: "c3", volumeId: "v2", afterId: "c1" } }),
@@ -1850,32 +1905,11 @@ describe("采纳 · 稿子那一族：挪章", () => {
     expect(await screen.findByText("失败")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument();
     expect(wire.some((one) => one.method === "PUT" && one.url.includes("/location"))).toBe(false);
-  });
-
-  it("挪章 · 采纳后卡上有「撤回」、记录逐字段对；光标没跳走", async () => {
-    const wire = await adoptOne(moveItem());
-    await adopted(wire, "i1");
-
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    // 两侧都是**完整**的一组：「前」是按下那一刻它所在的卷一，「后」是写完之后的卷二。
-    expect(status["application"]).toEqual({
-      kind: "chapterMove",
-      chapterId: "c3",
-      before: { volumeId: "v1", siblings: ["c1", "c2", "c3", "c4", "c5", "c6"] },
-      after: { volumeId: "v2", siblings: ["c7", "c3", "c8"] },
-    });
-    expect(
-      await screen.findByRole("button", { name: "撤回" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "青绫纸" })).toBeInTheDocument();
+    expect(wire.some((one) => one.url.endsWith("/change-items/adopt"))).toBe(false);
   });
 });
 
 describe("采纳 · 稿子那一族：挪节拍", () => {
-  /**
-   * 把「青绫纸」的 `b4`「雨停」挪到 `b5`「未拆的信」后面。`base.siblings` 故意是**提议那一刻**
-   * 的样子——那时还没有 `b6`：判定不比 base，请求体得从当前作品现拼，照 base 抄就少一个节拍。
-   */
   const moveItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
     structuralItem({
       kind: "beat.move",
@@ -1885,26 +1919,36 @@ describe("采纳 · 稿子那一族：挪节拍", () => {
       ...overrides,
     });
 
-  it("挪节拍 · 采纳：走 PUT /chapters/{id}/beats/order，请求体逐字段对", async () => {
-    // 5174 上：「青绫纸」节拍栏变成「未拆的信 / 雨停 / 南市火光」。
-    const wire = await adoptOne(moveItem());
+  // ~~挪节拍走前端 PUT /chapters/{id}/beats/order~~：第 5 批搬到了后端（单子 order-adopt-b5），页面不发 PUT，接书。
+  it("挪节拍 · 采纳（名单里的类）：交给后端（POST /change-items/adopt），页面不发 PUT beats/order；接书后顺序对、卡上有「撤回」", async () => {
+    const after: Work = {
+      ...work,
+      chapters: work.chapters.map((one) =>
+        one.id !== "c3"
+          ? one
+          : { ...one, beats: ["b5", "b4", "b6"].map((id, position) => ({ ...one.beats.find((b) => b.id === id)!, position })) },
+      ),
+    };
+    const app = { kind: "beatMove", beatId: "b4", chapterId: "c3", before: { siblings: ["b4", "b5", "b6"] }, after: { siblings: ["b5", "b4", "b6"] } };
+    const wire = await adoptOne(moveItem(), work, { remote: { book: after, application: app } });
 
-    const sent = await sentBody(wire, "PUT", "/chapters/c3/beats/order");
-    // **本章全部节拍**，含提议之后才有的 `b6`。
-    expect(sent).toEqual({ beatIds: ["b5", "b4", "b6"] });
-    await adopted(wire, "i1");
-    expect(
-      session()
-        .planWork.chapters.find((one) => one.id === "c3")
-        ?.beats.map((beat) => [beat.id, beat.position]),
-    ).toEqual([
-      ["b5", 0],
-      ["b4", 1],
-      ["b6", 2],
-    ]);
+    await adoptedOnBackend(wire);
+    expect(wire.some((one) => one.url.includes("/beats/order"))).toBe(false);
+    await waitFor(() =>
+      expect(
+        session()
+          .planWork.chapters.find((one) => one.id === "c3")
+          ?.beats.map((beat) => [beat.id, beat.position]),
+      ).toEqual([
+        ["b5", 0],
+        ["b4", 1],
+        ["b6", 2],
+      ]),
+    );
+    expect(await screen.findByRole("button", { name: "撤回" })).toBeInTheDocument();
   });
 
-  it("挪节拍 · 落点不在 → 目标已经找不到，一个 PUT 都不发", async () => {
+  it("挪节拍 · 落点不在 → 目标已经找不到，一个 PUT 或 adopt 都不发", async () => {
     // `b1` 在「入司」那一章，不在「青绫纸」。
     const wire = openChangeList([
       moveItem({ payload: { beatId: "b4", chapterId: "c3", afterId: "b1" } }),
@@ -1913,23 +1957,7 @@ describe("采纳 · 稿子那一族：挪节拍", () => {
     expect(await screen.findByText("失败")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument();
     expect(wire.some((one) => one.method === "PUT" && one.url.includes("/beats/order"))).toBe(false);
-  });
-
-  it("挪节拍 · 采纳后卡上有「撤回」、记录逐字段对", async () => {
-    const wire = await adoptOne(moveItem());
-    await adopted(wire, "i1");
-
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    expect(status["application"]).toEqual({
-      kind: "beatMove",
-      beatId: "b4",
-      chapterId: "c3",
-      before: { siblings: ["b4", "b5", "b6"] },
-      after: { siblings: ["b5", "b4", "b6"] },
-    });
-    expect(
-      await screen.findByRole("button", { name: "撤回" }),
-    ).toBeInTheDocument();
+    expect(wire.some((one) => one.url.endsWith("/change-items/adopt"))).toBe(false);
   });
 });
 
@@ -2356,35 +2384,12 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("老提议（只有 after_id，同一层里换先后）：走 movePlanNode —— POST /plan-nodes/{id}/move 带它现在那条线、那个上级", async () => {
-    // `l1` 顶层是 [n1, n3, n6]，提议把 `n1` 挪到 `n3` 后面。~~走 `reorderPlanNode`、发整组新次序~~：作者 10-07 起挪节点一律走
-    // 「挪」接口（spec「采纳」），老提议那一种判定层把它现在的线和上级填进来。
-    const wire = await adoptOne(
-      structuralItem({
-        kind: "plan.node.move",
-        target: { id: "n1" },
-        payload: { after_id: "n3" },
-        base: { exists: true, id: "n1", parent_id: null, after_id: null },
-      }),
-    );
-
-    expect(await sentBody(wire, "POST", "/plan-nodes/n1/move")).toEqual({ lineId: "l1", parentId: null, afterId: "n3" });
-    expect(wire.some((one) => one.url.includes("/node-order"))).toBe(false);
-    await adopted(wire, "i1");
-    // 记的是新形状：前后各一个位置。
-    expect((await sentBody(wire, "PATCH", "/change-items/i1/status"))["application"]).toEqual({
-      kind: "planNodeMove",
-      planNodeId: "n1",
-      before: { lineId: "l1", parentId: null, afterId: null },
-      after: { lineId: "l1", parentId: null, afterId: "n3" },
-    });
-  });
-
-  /**
-   * 证伪（单子变异「跨线挪动判成 ready 但采纳时没带 lineId」）：接线那一半红在这一句——发成它现在那条线，服务端照样成功，`n6` 只在主线
-   * 上换个位置，屏幕上看着像采纳了。
-   */
-  it("跨线挪动（新形状）：POST /plan-nodes/{id}/move 三格照 payload，线是目标那一条；记录前后各一个位置", async () => {
+  // ~~挪计划节点走前端 POST /plan-nodes/{id}/move~~：第 5 批搬到了后端（单子 order-adopt-b5），页面不发 /move、不发 /node-order，接书。
+  it("挪计划节点（名单里的类，含老形状 / 跨线 / 跨层）：交给后端（POST /change-items/adopt），页面不发 /plan-nodes/*/move；接书之后本地落到新线与新上级", async () => {
+    const after: Work = {
+      ...work,
+      nodes: work.nodes.map((node) => (node.id === "n6" ? { ...node, lineId: "l2", parentId: null, position: 2 } : node)),
+    };
     const wire = await adoptOne(
       structuralItem({
         kind: "plan.node.move",
@@ -2392,27 +2397,12 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
         payload: { line_id: "l2", parent_id: null, after_id: "n5" },
         base: { exists: true, line_id: "l1", parent_id: null, after_id: "n3" },
       }),
+      work,
+      { remote: { book: after } },
     );
-    expect(await sentBody(wire, "POST", "/plan-nodes/n6/move")).toEqual({ lineId: "l2", parentId: null, afterId: "n5" });
-    await adopted(wire, "i1");
-    expect((await sentBody(wire, "PATCH", "/change-items/i1/status"))["application"]).toEqual({
-      kind: "planNodeMove",
-      planNodeId: "n6",
-      before: { lineId: "l1", parentId: null, afterId: "n3" },
-      after: { lineId: "l2", parentId: null, afterId: "n5" },
-    });
-  });
-
-  it("跨层挪动（缩进到 n3 底下、排在 n4 后面）：上级照 payload 发", async () => {
-    const wire = await adoptOne(
-      structuralItem({
-        kind: "plan.node.move",
-        target: { id: "n6" },
-        payload: { line_id: "l1", parent_id: "n3", after_id: "n4" },
-        base: { exists: true, line_id: "l1", parent_id: null, after_id: "n3" },
-      }),
-    );
-    expect(await sentBody(wire, "POST", "/plan-nodes/n6/move")).toEqual({ lineId: "l1", parentId: "n3", afterId: "n4" });
+    await adoptedOnBackend(wire);
+    expect(wire.some((one) => one.url.includes("/plan-nodes/") || one.url.includes("/node-order"))).toBe(false);
+    await waitFor(() => expect(session().planWork.nodes.find((one) => one.id === "n6")).toMatchObject({ lineId: "l2", parentId: null }));
   });
 
   /*
@@ -2893,11 +2883,10 @@ describe("采纳 / 撤回 · 故事线的设置、计划节点的字段值、带
   const LINE_DROP = { nodes: 1, fields: [], options: [{ fieldId: "f-stage", fieldName: "阶段", optionId: "o-pay", label: "兑现", nodes: 1 }] };
 
   /*
-    ~~采纳带 dropValues 发（作者点采纳就是确认）~~（EXP-BATCH4 P2 推翻）：提议那一刻冻住的数会过时，作者按「应用」时看到的可能已经不是要清的那几格。
-    现在卡上那一句按现在的书现算（问 `fields-impact`），点「应用」不带 `dropValues` 发、后端 409 就照回包的数再问一次。`base.impact` 故意写成
-    过时的两个节点：卡上要说的是现算的一个。
+    第 5 批（单子 order-adopt-b5，CONTROL 11-27 定 ②）：故事线设置搬到后端；调后端之前先问 `POST /story-lines/l1/fields-impact`，会清值就弹同一个确认框。
+    取消一笔不发、不打点；确认把 `dropValues: true` 并进 `seen` 交给 `POST /change-items/adopt`，页面不发 `PATCH /story-lines/l1`，接书落地。
   */
-  it("换模板会清掉值：卡上照现在的书说清会清掉几处；点「应用」先不带 dropValues 发，409 就照回包问，点「删掉」才带 dropValues 重发，本地那一格跟着清；记录逐格对（droppedValues 记原来的值）", async () => {
+  it("换模板会清掉值（名单里的类）：卡上现算清掉几处；点「应用」先问确认框，取消一笔不发不打点；点「删掉」把 dropValues: true 交给后端，接书落地", async () => {
     const stale = templateItem({
       base: {
         exists: true,
@@ -2907,46 +2896,58 @@ describe("采纳 / 撤回 · 故事线的设置、计划节点的字段值、带
         impact: { nodes: 2, fields: [], options: [{ fieldId: "f-stage", fieldName: "阶段", optionId: "o-pay", label: "兑现", nodes: 2 }] },
       },
     });
-    const wire = openChangeList([stale], fieldDropReplies("/story-lines/l1", LINE_DROP), LINE_BOOK);
+    const after: Work = {
+      ...LINE_BOOK,
+      lines: LINE_BOOK.lines.map((line) => (line.id === "l1" ? { ...line, fields: [STAGE_BURY_ONLY] } : line)),
+      nodes: LINE_BOOK.nodes.map((node) => (node.id === "n1" ? { ...node, fieldValues: {} } : node)),
+    };
+    const wire = openChangeList(
+      [stale],
+      { ...fieldDropReplies("/story-lines/l1", LINE_DROP), remote: { book: after } },
+      LINE_BOOK,
+    );
     await screen.findByRole("button", { name: "应用" });
     await waitFor(() => expect(rowOf(stale.rationale).textContent).toContain("会清掉 1 个节点上的值：「阶段」的选项「兑现」1 个节点"));
     expect(rowOf(stale.rationale).textContent).not.toContain("2 个节点");
     fireEvent.click(screen.getByRole("button", { name: "应用" }));
     const dialog = await screen.findByRole("alertdialog", { name: "删掉有值的字段" });
     expect(dialog).toHaveTextContent("1 个节点上有这一格的值，删掉会一起清掉：「阶段」的选项「兑现」1 个节点。");
-    // 问的时候：只发过不带 dropValues 的那一笔（回了 409），本地那一格还在、没有记账。
-    expect(bodiesTo(wire, "PATCH", "/story-lines/l1")).toEqual([{ fields: [STAGE_BURY_ONLY] }]);
+    expect(bodiesTo(wire, "PATCH", "/story-lines/l1")).toEqual([]);
+    expect(wire.some((one) => one.url.endsWith("/change-items/adopt"))).toBe(false);
+    // 门上按取消：一笔写、一笔 adopt、一笔 history 都不发，本地原样。
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(wire.some((one) => one.url.endsWith("/change-items/adopt"))).toBe(false);
+    expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(false);
     expect(nodeIn("n1")?.fieldValues).toEqual({ "f-stage": "o-pay" });
-    expect(wire.some((one) => one.url.includes("/change-items/i1/status"))).toBe(false);
-    fireEvent.click(within(dialog).getByRole("button", { name: "删掉" }));
-    await adopted(wire, "i1");
-    expect(bodiesTo(wire, "PATCH", "/story-lines/l1")).toEqual([{ fields: [STAGE_BURY_ONLY] }, { fields: [STAGE_BURY_ONLY], dropValues: true }]);
-    expect(lineIn("l1")?.fields).toEqual([STAGE_BURY_ONLY]);
+
+    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "删掉有值的字段" })).getByRole("button", { name: "删掉" }));
+    await adoptedOnBackend(wire, "i1", { dropValues: true });
+    expect(bodiesTo(wire, "PATCH", "/story-lines/l1")).toEqual([]);
+    await waitFor(() => expect(lineIn("l1")?.fields).toEqual([STAGE_BURY_ONLY]));
     expect(nodeIn("n1")?.fieldValues).toEqual({});
     expect(nodeIn("n3")?.fieldValues).toEqual({ "f-stage": "o-bury" });
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    expect(status["application"]).toEqual({
-      kind: "storyLineSettings",
-      lineId: "l1",
-      before: { fields: [STAGE_FIELD] },
-      after: { fields: [STAGE_BURY_ONLY] },
-      droppedValues: { n1: { "f-stage": "o-pay" } },
-    });
   });
 
-  it("换模板不清掉任何值：不带 dropValues，只发字段表；droppedValues 是 {}", async () => {
+  it("换模板不清掉任何值（名单里的类）：不弹框、不带 dropValues 交给后端；页面不发 PATCH /story-lines", async () => {
     const extra: FieldDef = { id: "f-note", name: "备注", type: "text", options: [] };
+    const after: Work = {
+      ...LINE_BOOK,
+      lines: LINE_BOOK.lines.map((line) => (line.id === "l1" ? { ...line, fields: [STAGE_FIELD, extra] } : line)),
+    };
     const wire = await adoptOne(
       templateItem({ payload: { fields: [STAGE_FIELD, extra] }, base: { exists: true, title: "主线", description: "", fields: [STAGE_FIELD] } }),
       LINE_BOOK,
+      { remote: { book: after } },
     );
-    await adopted(wire, "i1");
-    expect(await sentBody(wire, "PATCH", "/story-lines/l1")).toEqual({ fields: [STAGE_FIELD, extra] });
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    expect(status["application"]).toMatchObject({ droppedValues: {} });
+    await adoptedOnBackend(wire);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(bodiesTo(wire, "PATCH", "/story-lines/l1")).toEqual([]);
+    await waitFor(() => expect(lineIn("l1")?.fields).toEqual([STAGE_FIELD, extra]));
   });
 
-  it("撤回换模板：先写回原来的模板，再把清掉的那一格写回去，都在 …/revert 之前；本地那一格回来了", async () => {
+  it("撤回换模板（名单里的类）：交给后端（POST …/undo），页面不发 PATCH；接书之后模板与被清掉的值一起回来", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const after: Work = {
       ...LINE_BOOK,
@@ -2960,17 +2961,12 @@ describe("采纳 / 撤回 · 故事线的设置、计划节点的字段值、带
       after: { fields: [STAGE_BURY_ONLY] },
       droppedValues: { n1: { "f-stage": "o-pay" } },
     };
-    const wire = openChangeList([{ ...templateItem(), status: "adopted", application }], {}, after);
+    const wire = openChangeList([{ ...templateItem(), status: "adopted", application }], { remote: { book: LINE_BOOK } }, after);
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
-    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
-    const line = wire.findIndex((one) => one.method === "PATCH" && one.url.endsWith("/story-lines/l1"));
-    const cell = wire.findIndex((one) => one.method === "PATCH" && one.url.endsWith("/plan-nodes/n1"));
-    expect(line, "模板没有写回").toBeGreaterThan(-1);
-    expect(JSON.parse(wire[line].body ?? "{}")).toEqual({ fields: [STAGE_FIELD] });
-    expect(cell, "清掉的那一格没有写回").toBeGreaterThan(line);
-    expect(JSON.parse(wire[cell].body ?? "{}")).toEqual({ fieldValues: { "f-stage": "o-pay" } });
-    expect(cell).toBeLessThan(wire.findIndex(isRevert));
-    expect(nodeIn("n1")?.fieldValues).toEqual({ "f-stage": "o-pay" });
+    await undoneOnBackend(wire);
+    expect(wire.some((one) => one.method === "PATCH" && (one.url.endsWith("/story-lines/l1") || one.url.endsWith("/plan-nodes/n1")))).toBe(false);
+    await waitFor(() => expect(nodeIn("n1")?.fieldValues).toEqual({ "f-stage": "o-pay" }));
+    expect(lineIn("l1")?.fields).toEqual([STAGE_FIELD]);
   });
 
   /** n3「青绫私信」阶段 埋 → 兑现。 */
@@ -3100,7 +3096,18 @@ describe("采纳 · 同一轮里后一条提议指名道姓的就是前一条建
         { id: MINTED_NODE, lineId: "l1", parentId: null, position: 1, title: "北衙抄档旧事", body: "从名册第三十七行起头。", textRefs: [], timePointId: null, fieldValues: {} },
       ],
     };
-    const wire = openChangeList([first, second], { remote: { book: afterAdd } });
+    const afterMove: Work = {
+      ...afterAdd,
+      nodes: afterAdd.nodes.map((one) => {
+        if (one.lineId !== "l1" || one.parentId !== null) return one;
+        if (one.id === MINTED_NODE) return { ...one, position: 4 };
+        if (one.position > 1) return { ...one, position: one.position - 1 };
+        return one;
+      }),
+    };
+    const wire = openChangeList([first, second], {
+      remote: { onAdopt: (id) => (id === first.id ? { book: afterAdd } : { book: afterMove }) },
+    });
 
     await screen.findByText(first.rationale);
     const later = rowOf(second.rationale);
@@ -3115,7 +3122,16 @@ describe("采纳 · 同一轮里后一条提议指名道姓的就是前一条建
     );
     fireEvent.click(next);
 
-    expect(await sentBody(wire, "POST", `/plan-nodes/${MINTED_NODE}/move`)).toEqual({ lineId: "l1", parentId: null, afterId: "n6" });
+    // 挪计划节点第 5 批搬到了后端（单子 order-adopt-b5）：前一条接书后第二条恢复可应用，点下走 POST /change-items/adopt，页面不发 POST /plan-nodes/.../move。
+    await waitFor(() =>
+      expect(
+        wire
+          .filter((one) => one.method === "POST" && one.url.endsWith("/change-items/adopt"))
+          .map((one) => JSON.parse(String(one.body)).itemIds),
+      ).toEqual([[first.id], [second.id]]),
+    );
+    expect(wire.some((one) => one.url.includes(`/plan-nodes/${MINTED_NODE}/move`))).toBe(false);
+    await waitFor(() => expect(session().planWork.nodes.find((one) => one.id === MINTED_NODE)?.position).toBe(4));
   });
 
   it("lets the next proposal land on the relation this one just created", async () => {
@@ -3852,92 +3868,80 @@ describe("写入回包早于下一帧渲染：采纳、撤回照样收口", () =
   });
 
   /*
-    这一组守的是**前端老路**那一套收口（写落定 → 记账 / 回滚）在回包同轮就回时照样走得完。~~改章名（`c3` 改名「夜巡」）、撤回改卡片描述（删那一刻那一版）~~：
-    这两类搬到了后端（采纳搬到后端第 3 批，单子 order-adopt-b3），不再经这一套；换成还在老路上的挪章（第 5 批）：同一卷里把 `c3`「青绫纸」挪到 `c4`「南市」
-    后面。回滚型的写：失败时那一卷退回原来的先后。
+    这一组守的是**前端老路**那一套收口（写落定 → 记账 / 回滚）在回包同轮就回时照样走得完。~~改章名、撤回改卡片描述~~（第 3 批）、
+    ~~挪章~~（第 5 批，单子 order-adopt-b5）均已搬到后端，不再经这一套（挪章记录的「后」改在后端同一事务里现算，不再靠 React 渲染后重读）；
+    换成还在老路上的拆章（第 6 批）：把「拆章卷」里的「雨夜」（sA）在偏移 11 拆出「火起」（sN）。
   */
-  const V1 = ["c1", "c2", "c3", "c4", "c5", "c6"];
-  const V1_MOVED = ["c1", "c2", "c4", "c3", "c5", "c6"];
-  const moveItem = (): ChangeItemView =>
+  const splitBaseBook = () => splitBook();
+  const splitBefore = chapterStructureOf(splitBaseBook(), "sA");
+  const splitAfter = plannedChapterSplit(splitBefore, 11, "sN", "火起");
+  const splitItem = (): ChangeItemView =>
     structuralItem({
-      kind: "chapter.move",
-      target: { chapterId: "c3" },
-      payload: { chapterId: "c3", volumeId: "v1", afterId: "c4" },
-      base: { volumeId: "v1", siblings: V1 },
+      kind: "chapter.split",
+      target: { chapterId: "sA" },
+      payload: { chapterId: "sA", newChapterId: "sN", offset: 11, newTitle: "火起", preview: { before: splitBefore, after: splitAfter } },
+      base: splitBefore,
     });
-  const MOVE_APP = { kind: "chapterMove", chapterId: "c3", before: { volumeId: "v1", siblings: V1 }, after: { volumeId: "v1", siblings: V1_MOVED } };
-  /** 采纳过的那一条挪章：书里已经是挪过的样子（`c3` 排在 `c4` 后面）。撤回就是挪回去。 */
-  const movedBook = (): Work => {
-    const at = (id: string) => work.chapters.find((one) => one.id === id)?.position ?? 0;
-    const [three, four] = [at("c3"), at("c4")];
-    return { ...work, chapters: work.chapters.map((one) => (one.id === "c3" ? { ...one, position: four } : one.id === "c4" ? { ...one, position: three } : one)) };
+  const SPLIT_APP = {
+    kind: "chapterSplit",
+    chapterId: "sA",
+    newChapterId: "sN",
+    offset: 11,
+    newTitle: "火起",
+    before: splitBefore,
+    after: splitAfter,
   };
-  const adoptedMove = (): ChangeItemView => structuralItem({ ...moveItem(), status: "adopted", application: MOVE_APP });
-  const isMoveWrite = (method: string, url: string) => method === "PUT" && url.endsWith("/chapters/c3/location");
-  const v1Order = () =>
-    session()
-      .planWork.chapters.filter((one) => one.volumeId === "v1")
-      .sort((a, b) => a.position - b.position)
-      .map((one) => one.id);
+  const splitAfterBook = (): Work => {
+    const base = splitBaseBook();
+    return { ...base, chapters: landChapters(base.chapters, splitBefore, splitAfter), nodes: landTextRefs(base.nodes, splitAfter) };
+  };
+  const adoptedSplit = (): ChangeItemView => structuralItem({ ...splitItem(), status: "adopted", application: SPLIT_APP });
+  const isSplitWrite = (method: string, url: string) => method === "POST" && url.endsWith("/chapters/sA/split");
+  const isRestoreWrite = (method: string, url: string) => method === "POST" && url.endsWith("/change-items/i1/restore-structure");
   const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
   const statusPatched = (wire: Wire[]) =>
     wire.some((one) => one.method === "PATCH" && one.url.includes("/change-items/i1"));
 
   it("采纳一条：写落定之后记 adopted（带采纳记录），卡上换成「撤回」", async () => {
-    const wire = openChangeList([moveItem()], { replies: "same-turn" });
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-
-    await adopted(wire, "i1");
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    expect(status).toEqual({ status: "adopted", application: MOVE_APP });
-    expect(await screen.findByRole("button", { name: "撤回" })).toBeEnabled();
-  });
-
-  it("采纳挪章：采纳记录的「后」是写完之后那一次渲染里的作品，不是落定那一刻还没渲染的那份", async () => {
-    // 采纳记录里真去读「写完之后的作品」的只有挪章 / 挪节拍 / 挪时刻 / 挪计划节点这几类（`applicationOf`）；改章名、改正文
-    // 的「后」直接取自这一笔本身，上面那一条咬不到这件事。回包同轮就回，写落定的那一刻 React 还没把挪完的卷二渲染出来——
-    // 就地取，卷二那一组就还是挪之前的 [c7, c8]。
     const wire = openChangeList(
-      [
-        structuralItem({
-          kind: "chapter.move",
-          target: { chapterId: "c3" },
-          payload: { chapterId: "c3", volumeId: "v2", afterId: "c7" },
-          base: { volumeId: "v1", siblings: ["c1", "c2", "c3", "c4", "c5", "c6"] },
-        }),
-      ],
-      { replies: "same-turn" },
+      [splitItem()],
+      { replies: "same-turn", split: { revision: 2, before: splitBefore, after: splitAfter } },
+      splitBaseBook(),
+      "雨夜",
     );
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
 
     await adopted(wire, "i1");
     const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    expect(status["application"]).toEqual({
-      kind: "chapterMove",
-      chapterId: "c3",
-      before: { volumeId: "v1", siblings: ["c1", "c2", "c3", "c4", "c5", "c6"] },
-      after: { volumeId: "v2", siblings: ["c7", "c3", "c8"] },
-    });
+    expect(status).toEqual({ status: "adopted", application: SPLIT_APP });
+    expect(await screen.findByRole("button", { name: "撤回" })).toBeEnabled();
   });
 
   it("撤回：写落定之后记账（POST …/revert），重读之后卡上不再是「已采纳」", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    const wire = openChangeList([adoptedMove()], { replies: "same-turn" }, movedBook());
+    const wire = openChangeList(
+      [adoptedSplit()],
+      { replies: "same-turn", restoredStructure: splitBefore },
+      splitAfterBook(),
+      "雨夜",
+    );
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
 
     await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
-    const moved = wire.findIndex((one) => isMoveWrite(one.method, one.url));
-    expect(moved).toBeGreaterThan(-1);
-    expect(moved).toBeLessThan(wire.findIndex(isRevert));
+    const restored = wire.findIndex((one) => isRestoreWrite(one.method, one.url));
+    expect(restored).toBeGreaterThan(-1);
+    expect(restored).toBeLessThan(wire.findIndex(isRevert));
     // 记账之后那一趟重读回来，卡跟着换成待处理那一档：「撤回」那颗按钮没了。
     await waitFor(() => expect(screen.queryByRole("button", { name: "撤回" })).toBeNull());
   });
 
   it("采纳那一笔写失败：卡上说清没写进去、没记成已采纳，「应用」还能点——不许一直 busy", async () => {
-    const wire = openChangeList([moveItem()], {
-      replies: "same-turn",
-      failWrite: isMoveWrite,
-    });
+    const wire = openChangeList(
+      [splitItem()],
+      { replies: "same-turn", failWrite: isSplitWrite },
+      splitBaseBook(),
+      "雨夜",
+    );
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
 
     expect(
@@ -3945,14 +3949,17 @@ describe("写入回包早于下一帧渲染：采纳、撤回照样收口", () =
     ).toBeInTheDocument();
     expect(statusPatched(wire)).toBe(false);
     expect(screen.getByRole("button", { name: "应用" })).toBeEnabled();
-    // 屏幕上的先后也退回去（EXP-BATCH2 单 4 · M2）：D-3 的「存不上留在屏幕上、等重试」只给作者亲手打的字，采纳那一路照旧回滚——
-    // 留着挪过的先后、过一会儿自动重试存进去，作品里挪了、清单上还是待处理，上面那句话也成了假的。
-    await waitFor(() => expect(v1Order()).toEqual(V1));
+    expect(session().planWork.chapters.some((one) => one.id === "sN")).toBe(false);
   });
 
   it("撤回那一笔写失败：卡上说「撤回没写进去，可以再点一次」，不记账，「撤回」还能点", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    const wire = openChangeList([adoptedMove()], { replies: "same-turn", failWrite: isMoveWrite }, movedBook());
+    const wire = openChangeList(
+      [adoptedSplit()],
+      { replies: "same-turn", failWrite: isRestoreWrite },
+      splitAfterBook(),
+      "雨夜",
+    );
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
 
     expect(await screen.findByText("撤回没写进去，可以再点一次")).toBeInTheDocument();
@@ -4197,10 +4204,20 @@ describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", 
         return one.lines.some((line) => line.id === MINTED_LINE);
       case "storyLineRename":
         return one.lines.find((line) => line.id === "l2")?.title;
+      case "storyLineMove":
+        return [...one.lines].sort((a, b) => a.position - b.position).map((line) => line.id);
+      case "storyLineRemove":
+        return one.lines.some((line) => line.id === "l3");
+      case "storyLineSettings":
+        return one.lines.find((line) => line.id === "l3")?.description;
       case "volumeAdd":
         return one.volumes.some((volume) => volume.id === MINTED_VOLUME);
       case "volumeRename":
         return one.volumes.find((volume) => volume.id === "v2")?.title;
+      case "volumeMove":
+        return [...one.volumes].sort((a, b) => a.position - b.position).map((volume) => volume.id);
+      case "volumeRemove":
+        return one.volumes.some((volume) => volume.id === "v3");
       default:
         throw new Error(`这一种不在名单里，不该走到这里：${String(application.kind)}`);
     }
@@ -4275,31 +4292,41 @@ describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", 
     }
   }
 
-  /*
-    上面那一组的「卷删除」删的是一卷空卷纲的空卷：重建时卷纲写不写回，书都一样，那一行咬不住（变异：撤回重建传 `outline: ""`，
-    全绿）。这一条删的卷带着卷纲——重建是 `POST /volumes`（只收 id / 位置 / 卷名），卷纲要另一笔 `PUT …/outline` 写回去。
-  */
-  it("卷删除 · 撤回：那一卷原来带着卷纲，重建之后卷纲也写回去，两笔都在 …/revert 之前", async () => {
+  // ~~卷删除撤回走前端 POST /volumes + PUT /volumes/v3/outline~~：第 5 批搬到了后端（走墓碑复原，单子 order-adopt-b5），撤回调 POST …/undo，页面接书。
+  it("卷删除 · 撤回（名单里的类）：带着卷纲的空卷走后端（POST …/undo）复原，页面不发 POST /volumes；接书之后卷和卷纲一起回来", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const outline = "留给南市那一年。";
-    const application = { kind: "volumeRemove", volumeId: "v3", title: "空卷", outline, position: 2 };
+    const application = { kind: "volumeRemove", targetId: "v3", tombstoneId: "stone-v3" };
     const item = structuralItem({
       kind: "volume.remove",
       target: { volumeId: "v3" },
       payload: { volumeId: "v3" },
       base: { exists: true, title: "空卷", outline, position: 2 },
     });
-    const wire = openChangeList([{ ...item, status: "adopted", application }], {}, afterAdopting(application));
+    const restoredBook: Work = {
+      ...book,
+      volumes: book.volumes.map((one) => (one.id === "v3" ? { ...one, outline } : one)),
+    };
+    const wire = openChangeList(
+      [{ ...item, status: "adopted", application }],
+      {
+        tombstones: {
+          "stone-v3": {
+            id: "stone-v3",
+            kind: "volumeDissolve",
+            targetId: "v3",
+            createdAt: "2026-11-27T00:00:00Z",
+            payload: { volume: { id: "v3", position: 2, title: "空卷", outline }, chapters: [] },
+          },
+        },
+        remote: { book: restoredBook },
+      },
+      afterAdopting({ kind: "volumeRemove" }),
+    );
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
-    const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
-    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
-    const rebuilt = sentTo(wire, "POST", "/volumes");
-    expect(rebuilt, "那一卷没有重建").toBeGreaterThan(-1);
-    expect(JSON.parse(wire[rebuilt].body ?? "{}")).toEqual({ id: "v3", position: 2, title: "空卷" });
-    const written = sentTo(wire, "PUT", "/volumes/v3/outline");
-    expect(written, "卷纲没有写回").toBeGreaterThan(rebuilt);
-    expect(JSON.parse(wire[written].body ?? "{}")).toEqual({ text: outline });
-    expect(written).toBeLessThan(wire.findIndex(isRevert));
+    await undoneOnBackend(wire);
+    expect(wire.some((one) => one.url.includes("/volumes"))).toBe(false);
+    await waitFor(() => expect(session().planWork.volumes.find((one) => one.id === "v3")?.outline).toBe(outline));
   });
 
   it("故事线删除 · 线下挂着计划节点：卡上说为什么、不给「应用」，一笔写都不发", async () => {
@@ -4421,105 +4448,53 @@ describe("fe-frozen · 会话那一层一笔没写：不记已采纳、不发 �
     `test_adopt_b4.py` 的 `test_the_refusal_sentences_the_double_copies_are_the_backends`，卡上照 `why` 说在 `adopt-remote.test.tsx`）。会话那一层 `setDraftText`
     那一道「没写」照旧由下面「会话那一层的每一道」咬住。
   */
-  const rows: { name: string; item: ChangeItemView; vanish: () => unknown; why: string; judgeSees?: false }[] = [
+  /*
+    ~~挪时间点（relocateTimeNode）、挪计划节点（reorderPlanNode）、挪章（relocateChapter）、删故事线（deleteStoryLine）、删卷（deleteVolume）、
+    改节拍范围（setBeatRange）那八行~~：这几类搬到了后端（采纳搬到后端第 5 批，单子 order-adopt-b5），同上面第 1 / 3 / 4 批——卡上「应用」不再先打
+    「应用变更前」的点、不再在这一头写，目标消失 / 并发挪动 / 套圈等竞态改在后端单事务采纳锁里判（`backend/tests/test_adopt_b5_moves.py`、
+    `backend/tests/test_adopt_b5_rest.py`）。会话那一层那几道「没写」照旧由下面「会话那一层的每一道」逐行咬住。
+    这里保留一条还在前端老路上的第 6 批拆章（`chapter.split`），守住老路打点空档里重判拦截的通路。
+  */
+  const splitSeed = splitBook();
+  const splitNow = chapterStructureOf(splitSeed, "sA");
+  const splitNext = plannedChapterSplit(splitNow, 11, "sN", "火起");
+  const beatNow = beatStructureNow(manuscriptOf(splitSeed), "sA", ["bA2"]) as BeatStructure;
+  const beatNext = plannedBeatSplit(beatNow, "bA2", 7, "bA2b", "后半");
+  const rows: { name: string; item: ChangeItemView; vanish: () => unknown; why: string; judgeSees?: false; baseBook?: Work; openChapter?: string }[] = [
     {
-      name: "挪时间点（relocateTimeNode：它不在了）",
+      name: "拆章（splitChapter：正文又被改过）",
       item: structuralItem({
-        kind: "time.point.move",
-        target: { id: "t3" },
-        payload: { parent_id: "sf2", after_id: "t2" },
-        base: { exists: true, id: "t3", parent_id: "sf3", after_id: null },
+        kind: "chapter.split",
+        target: { chapterId: "sA" },
+        payload: { chapterId: "sA", newChapterId: "sN", offset: 11, newTitle: "火起", preview: { before: splitNow, after: splitNext } },
+        base: splitNow,
       }),
-      vanish: () => session().deleteTimeNode("t3"),
-      why: "这个时间点已经不在了",
+      vanish: () => session().setDraftText("sA", "雨夜。\n\n信到了，作者刚加一句。\n\n火起。"),
+      why: "这一章已经改过了",
+      baseBook: splitSeed,
+      openChapter: "雨夜",
     },
     {
-      // 不靠竞态：`sf3`「青绫案发」就在 `sf2` 底下。判定那一层只查文件夹在不在（`landingExists`），这张卡是「可应用」。
-      name: "挪时间点（relocateTimeNode：要挪进的文件夹在它自己底下）",
+      name: "拆节拍（splitBeat：节拍不在了）",
       item: structuralItem({
-        kind: "time.point.move",
-        target: { id: "sf2" },
-        payload: { parent_id: "sf3", after_id: null },
-        base: { exists: true, id: "sf2", parent_id: null, after_id: "sf1" },
+        kind: "beat.split",
+        target: { beatId: "bA2" },
+        payload: { beatId: "bA2", newBeatId: "bA2b", offset: 7, newTitle: "后半", preview: { before: beatNow, after: beatNext } },
+        base: beatNow,
       }),
-      vanish: () => undefined,
-      why: "要挪进的那个文件夹现在在它自己底下，挪不进去",
-      judgeSees: false,
-    },
-    {
-      name: "挪计划节点（reorderPlanNode）",
-      item: structuralItem({
-        kind: "plan.node.move",
-        target: { id: "n1" },
-        payload: { after_id: "n3" },
-        base: { exists: true, id: "n1", parent_id: null, after_id: null },
-      }),
-      vanish: () => session().deletePlanNode("n1"),
-      why: "这条计划节点已经不在了",
-    },
-    {
-      name: "挪章（relocateChapter）",
-      item: structuralItem({
-        kind: "chapter.move",
-        target: { chapterId: "c5" },
-        payload: { chapterId: "c5", volumeId: "v2", afterId: "c7" },
-        base: { volumeId: "v1", siblings: ["c1", "c2", "c3", "c4", "c5", "c6"] },
-      }),
-      vanish: () => session().deleteChapter("c5", () => true),
-      why: "这一章已经不在了",
-    },
-    {
-      name: "删故事线（deleteStoryLine）",
-      item: structuralItem({
-        kind: "story_line.remove",
-        target: { id: "l3" },
-        payload: {},
-        base: { exists: true, title: "空线", color: "#5b8def", position: 2 },
-      }),
-      vanish: () => session().deleteStoryLine("l3", () => true),
-      why: "这条故事线已经不在了",
-    },
-    {
-      name: "删卷（deleteVolume：卷不在了）",
-      item: structuralItem({
-        kind: "volume.remove",
-        target: { volumeId: "v3" },
-        payload: { volumeId: "v3" },
-        base: { exists: true, title: "空卷", outline: "", position: 2 },
-      }),
-      vanish: () => session().deleteVolume("v3"),
-      why: "这一卷已经不在了",
-    },
-    {
-      name: "删卷（deleteVolume：卷里有章了）",
-      item: structuralItem({
-        kind: "volume.remove",
-        target: { volumeId: "v3" },
-        payload: { volumeId: "v3" },
-        base: { exists: true, title: "空卷", outline: "", position: 2 },
-      }),
-      vanish: () => session().relocateChapter("c5", "v3", ["c5"]),
-      why: "这一卷里现在有 1 章，卷只能空着的时候删",
-    },
-    {
-      name: "改节拍范围（setBeatRange：节拍不在了）",
-      item: structuralItem({
-        kind: "beat.range",
-        target: { beatId: "b6" },
-        payload: { beatId: "b6", rangeStart: 105, rangeEnd: 293 },
-        base: { chapterId: "c3", rangeStart: 105, rangeEnd: 303 },
-      }),
-      vanish: () => session().deleteBeat("b6"),
+      vanish: () => session().deleteBeat("bA2"),
       why: "这个节拍已经不在了",
+      baseBook: splitSeed,
+      openChapter: "雨夜",
     },
   ];
 
-  it.each(rows)("采纳 · $name：卡上说为什么，不记已采纳（链上挂着别的一笔也一样）", async ({ item, vanish, why, judgeSees }) => {
+  it.each(rows)("采纳 · $name：卡上说为什么，不记已采纳（链上挂着别的一笔也一样）", async ({ item, vanish, why, judgeSees, baseBook, openChapter }) => {
     let release: () => void = () => {};
     const historyGate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const wire = openChangeList([item], { historyGate }, book);
+    const wire = openChangeList([item], { historyGate }, baseBook ?? book, openChapter);
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
     await waitFor(() => expect(historyPosted(wire)).toBe(true));
 
@@ -4943,10 +4918,75 @@ describe("fe-frozen2 B · 一章在拆 / 合的路上：第二笔拆 / 合、改
 
     await press("空章放最前", "应用");
     await says("空章放最前", "「雨夜」那一章正在拆分，等它存好再应用。");
+    expect(adoptsOf(wire, "mv")).toEqual([]);
     await b.release();
     await adopted(wire, "ob");
     expect(sent(wire, "PUT", "/chapters/sC/location")).toBe(false);
+    expect(adoptsOf(wire, "mv")).toEqual([]);
     expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/change-items/mv/status"))).toBe(false);
+  });
+
+  it("拆「雨夜」在路上时跨卷挪入或撤回回该卷：源卷与目标卷两边都会拦住，不调 adopt / undo", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const b = gated();
+    const twoVols: Work = {
+      ...book,
+      volumes: [...book.volumes, { id: "vExtra", position: book.volumes.length, title: "额外一卷", outline: "" }],
+      chapters: [
+        ...book.chapters,
+        { ...book.chapters[2], id: "sD", volumeId: "vExtra", position: 0, title: "别卷一章", text: "别卷。", wordCount: 3, outline: "", beats: [] },
+        { ...book.chapters[2], id: "sE", volumeId: "vExtra", position: 1, title: "挪走的一章", text: "刚挪出。", wordCount: 4, outline: "", beats: [] },
+      ],
+    };
+    // 跨卷挪入正在拆的卷 vs（源卷 vExtra、目标卷 vs）
+    const moveIn = structuralItem({
+      id: "mv-in",
+      rationale: "别卷挪进本卷",
+      kind: "chapter.move",
+      target: { chapterId: "sD" },
+      payload: { chapterId: "sD", volumeId: "vs", afterId: "sC" },
+      base: { volumeId: "vExtra", siblings: ["sD", "sE"] },
+      variantGroup: "g-mv-in",
+      position: 1,
+    });
+    // 已跨卷挪到 vExtra 的一条，点「撤回」要挪回正在拆的卷 vs（现卷 vExtra、撤回目标卷 vs）
+    const moveBack = structuralItem({
+      id: "mv-back",
+      rationale: "原卷挪到别卷",
+      kind: "chapter.move",
+      target: { chapterId: "sE" },
+      payload: { chapterId: "sE", volumeId: "vExtra", afterId: "sD" },
+      base: { volumeId: "vs", siblings: ["sA", "sB", "sC", "sE"] },
+      variantGroup: "g-mv-back",
+      position: 2,
+      status: "adopted",
+      application: {
+        kind: "chapterMove",
+        chapterId: "sE",
+        before: { volumeId: "vs", siblings: ["sA", "sB", "sC", "sE"] },
+        after: { volumeId: "vExtra", siblings: ["sD", "sE"] },
+      },
+    });
+    const wire = openChangeList(
+      [chapterSplit(), moveIn, moveBack],
+      { structureReply: () => ({ gate: b.gate, body: { revision: 2, before: chBefore, after: chAfter } }) },
+      twoVols,
+      "雨夜",
+    );
+    await screen.findByText("别卷挪进本卷");
+    await press("拆这一章", "应用");
+    await waitFor(() => expect(sent(wire, "POST", "/chapters/sA/split")).toBe(true));
+
+    await press("别卷挪进本卷", "应用");
+    await says("别卷挪进本卷", "「雨夜」那一章正在拆分，等它存好再应用。");
+    expect(adoptsOf(wire, "mv-in")).toEqual([]);
+
+    await press("原卷挪到别卷", "撤回");
+    await says("原卷挪到别卷", "「雨夜」那一章正在拆分，等它存好再撤回。");
+    expect(sent(wire, "POST", "/change-items/mv-back/undo")).toBe(false);
+
+    await b.release();
+    await adopted(wire, "ob");
   });
 
   /*
@@ -5040,16 +5080,25 @@ describe("fe-frozen2 C · 写入在路上时作品被整个换掉（还原 / 换
     （`PackagePanel`），和采纳重不了叠。
   */
   /*
-    ~~改正文（`text.replace`，`PUT /chapters/c3/text`）~~：正文两类搬到了后端（采纳搬到后端第 4 批，单子 order-adopt-b4），采纳那一笔不在这一头的写入链上了——
-    换世界那一下（`resetConfirmed`）作废不了后端那一趟，后端那一本按它自己的锁先后来。这两条要问的是**写入链上那一笔采纳**被换世界作废，换成一类还走前端那条路
-    的：改节拍范围（`beat.range`，`PATCH /beats/b6`）。
+    ~~改正文（`text.replace`）~~（第 4 批）、~~改节拍范围（`beat.range`）~~（第 5 批，单子 order-adopt-b5）均已搬到后端，采纳那一笔不在这一头的写入链上了——
+    换世界那一下（`resetConfirmed`）作废不了后端那一趟，后端那一本按它自己的锁先后来。这三条要问的是**写入链上那一笔采纳 / 撤回**被换世界作废，换成一类还走前端老路
+    的第 6 批拆章（`chapter.split`，`POST /chapters/sA/split` / `POST /change-items/i1/restore-structure`）。
   */
-  const rangeItem = (): ChangeItemView =>
+  const baseC = splitBook();
+  const beforeC = chapterStructureOf(baseC, "sA");
+  const afterC = plannedChapterSplit(beforeC, 11, "sN", "火起");
+  const splitAppC = { kind: "chapterSplit", chapterId: "sA", newChapterId: "sN", offset: 11, newTitle: "火起", before: beforeC, after: afterC };
+  const afterBookC: Work = {
+    ...baseC,
+    chapters: landChapters(baseC.chapters, beforeC, afterC),
+    nodes: landTextRefs(baseC.nodes, afterC),
+  };
+  const splitItemC = (): ChangeItemView =>
     structuralItem({
-      kind: "beat.range",
-      target: { beatId: "b6" },
-      payload: { beatId: "b6", rangeStart: 105, rangeEnd: 293 },
-      base: { chapterId: "c3", rangeStart: 105, rangeEnd: 303 },
+      kind: "chapter.split",
+      target: { chapterId: "sA" },
+      payload: { chapterId: "sA", newChapterId: "sN", offset: 11, newTitle: "火起", preview: { before: beforeC, after: afterC } },
+      base: beforeC,
       rationale: "开头要慢一点",
     });
   const REPLACED = "作品刚被整个换过一次（还原或导入），这一条没有写进作品、也没有记成已采纳。";
@@ -5067,12 +5116,18 @@ describe("fe-frozen2 C · 写入在路上时作品被整个换掉（还原 / 换
 
   it("采纳那一笔已经发出去、回包还没到时换世界：卡上说作品被换过，不记已采纳", async () => {
     const held = gated();
-    const wire = openChangeList([rangeItem()], {
-      reloaded: work,
-      writeGate: (method, url) => (method === "PATCH" && url.includes("/beats/b6") ? held.gate : undefined),
-    });
+    const wire = openChangeList(
+      [splitItemC()],
+      {
+        reloaded: baseC,
+        split: { revision: 2, before: beforeC, after: afterC },
+        writeGate: (method, url) => (method === "POST" && url.includes("/chapters/sA/split") ? held.gate : undefined),
+      },
+      baseC,
+      "雨夜",
+    );
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    await waitFor(() => expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/beats/b6"))).toBe(true));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/chapters/sA/split"))).toBe(true));
     await act(async () => {
       expect(await session().reloadWork()).toBe(true);
     });
@@ -5089,10 +5144,16 @@ describe("fe-frozen2 C · 写入在路上时作品被整个换掉（还原 / 换
 
   it("采纳那一笔还排在别人后面没发时换世界：它到点不发了，卡上说作品被换过，不记已采纳", async () => {
     const held = gated();
-    const wire = openChangeList([rangeItem()], {
-      reloaded: work,
-      writeGate: (method, url) => (method === "PUT" && url.includes("/chapters/c1/text") ? held.gate : undefined),
-    });
+    const wire = openChangeList(
+      [splitItemC()],
+      {
+        reloaded: baseC,
+        split: { revision: 2, before: beforeC, after: afterC },
+        writeGate: (method, url) => (method === "PUT" && url.includes("/chapters/c1/text") ? held.gate : undefined),
+      },
+      baseC,
+      "雨夜",
+    );
     await screen.findByRole("button", { name: "应用" });
     // 作者别处的一笔先上链、回包压着：采纳那一笔排在它后面。
     act(() => {
@@ -5104,7 +5165,7 @@ describe("fe-frozen2 C · 写入在路上时作品被整个换掉（还原 / 换
     await act(async () => {
       await new Promise((done) => setTimeout(done, 50));
     });
-    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/beats/b6"))).toBe(false);
+    expect(wire.some((one) => one.method === "POST" && one.url.includes("/chapters/sA/split"))).toBe(false);
     await act(async () => {
       expect(await session().reloadWork()).toBe(true);
     });
@@ -5116,7 +5177,7 @@ describe("fe-frozen2 C · 写入在路上时作品被整个换掉（还原 / 换
     await act(async () => {
       await new Promise((done) => setTimeout(done, 100));
     });
-    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/beats/b6"))).toBe(false);
+    expect(wire.some((one) => one.method === "POST" && one.url.includes("/chapters/sA/split"))).toBe(false);
     expect(statusPatched(wire)).toBe(false);
   });
 
@@ -5124,21 +5185,22 @@ describe("fe-frozen2 C · 写入在路上时作品被整个换掉（还原 / 换
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const held = gated();
     const item = structuralItem({
-      kind: "beat.range",
+      ...splitItemC(),
       status: "adopted",
-      application: {
-        kind: "beatRange",
-        beatId: "b6",
-        before: { rangeStart: 105, rangeEnd: 293 },
-        after: { rangeStart: 105, rangeEnd: 303 },
+      application: splitAppC,
+    });
+    const wire = openChangeList(
+      [item],
+      {
+        reloaded: afterBookC,
+        restoredStructure: beforeC,
+        writeGate: (method, url) => (method === "POST" && url.includes("/restore-structure") ? held.gate : undefined),
       },
-    });
-    const wire = openChangeList([item], {
-      reloaded: work,
-      writeGate: (method, url) => (method === "PATCH" && url.includes("/beats/b6") ? held.gate : undefined),
-    });
+      afterBookC,
+      "雨夜",
+    );
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
-    await waitFor(() => expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/beats/b6"))).toBe(true));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/restore-structure"))).toBe(true));
     await act(async () => {
       expect(await session().reloadWork()).toBe(true);
     });
@@ -5151,46 +5213,44 @@ describe("fe-frozen2 C · 写入在路上时作品被整个换掉（还原 / 换
   });
 });
 
-describe("fe-frozen2 D · 撤回那条路上接线层算槽号时抛了：卡上说一句，不卡在 busy", () => {
+describe("fe-frozen2 D · 撤回那条路上写回之前重判：老路（第 6 批拆章）打点压着时作品变了先挡住、不发 …/revert", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
   /*
-    接线层 `slotFor` / `chapterOrderFor` 那几个函数落点找不到就抛（「判定那一层本该先挡住」）。采纳读的是点击那一刻的作品
-    （`applyToWork` 是那一次渲染的闭包），真路径上抛不出来；**撤回读的是最新的**（`latest.current.applyToWork`），而它在判定之后
-    要等「撤回变更前」那个点打完——这段空档里落点没了，就抛。从前抛在 `void (async …)()` 里，`stop` 一次都不叫，卡一直 busy。
-
-    造法：「南市火后」之后的「结案前夜」（t5）采纳时被挪进了「卷一 · 青绫」、排在「名册被点」后面；撤回要把它挪回「青绫案发」、
-    排在「南市火后」（t4）后面。压住打点那一趟，这时把 t4 删掉——`slotFor("sf3", "t4")` 找不到落点。
+    ~~撤回挪时间点：打点那一趟压着时 t4 被删了~~——挪时间点第 5 批搬到了后端（单子 order-adopt-b5），撤回调 `POST …/undo` 不经前端打点、
+    不经 `slotFor`（后端单事务判+写回，见 `backend/tests/test_adopt_b5_moves.py`；前端 `slotFor` 已删；`applyToWork` 抛那一道兜底由
+    `ChangeListPanel.test.tsx`「撤回时 applyToWork 抛了」直接守）。这里换成还在前端老路上的第 6 批拆章：打「撤回变更前」点时作者改了原章正文，
+    写回之前的重判先挡住，不发 `restore-structure`、不发 `…/revert`。
   */
-  it("撤回挪时间点：打点那一趟压着时它要排在后面的那一条被删了——写回之前的重判先挡住、说清原因（~~「写回作品那一步出了意外」~~），不发 …/revert", async () => {
+  it("撤回拆章：打点那一趟压着时原章正文又被改了——写回之前的重判先挡住、说清原因，不发 restore-structure 和 …/revert", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     let release: () => void = () => {};
     const historyGate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const book: Work = {
-      ...work,
-      timeNodes: work.timeNodes.map((node) =>
-        node.id === "t5" ? { ...node, parentId: "sf2", position: 2 } : node.id === "sf3" ? { ...node, position: 3 } : node,
-      ),
+    const base = splitBook();
+    const before = chapterStructureOf(base, "sA");
+    const after = plannedChapterSplit(before, 11, "sN", "火起");
+    const afterBook: Work = {
+      ...base,
+      chapters: landChapters(base.chapters, before, after),
+      nodes: landTextRefs(base.nodes, after),
     };
     const item = structuralItem({
-      kind: "time.point.move",
+      kind: "chapter.split",
+      target: { chapterId: "sA" },
+      payload: { chapterId: "sA", newChapterId: "sN", offset: 11, newTitle: "火起", preview: { before, after } },
+      base: before,
       status: "adopted",
-      application: {
-        kind: "timePointMove",
-        timeNodeId: "t5",
-        before: { parentId: "sf3", siblings: ["t3", "t4", "t5"] },
-        after: { parentId: "sf2", siblings: ["t1", "t2", "t5", "sf3"] },
-      },
+      application: { kind: "chapterSplit", chapterId: "sA", newChapterId: "sN", offset: 11, newTitle: "火起", before, after },
     });
-    const wire = openChangeList([item], { historyGate }, book);
+    const wire = openChangeList([item], { historyGate }, afterBook, "雨夜");
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
     await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(true));
     await act(async () => {
-      session().deleteTimeNode("t4");
+      session().setDraftText("sA", "雨夜。\n\n信到了，又多一句。");
       await new Promise((done) => setTimeout(done, 20));
     });
     await act(async () => {
@@ -5198,14 +5258,11 @@ describe("fe-frozen2 D · 撤回那条路上接线层算槽号时抛了：卡上
       await historyGate;
     });
 
-    // fe-stale-undo 起撤回写回之前重判，落点没了先被挡住、说清原因：~~「写回作品那一步出了意外，撤回没有写进去。」~~（接线层抛那一道
-    // 兜底改在面板单测里直接让它抛，`ChangeListPanel.test.tsx`「撤回时 applyToWork 抛了」）。
-    await waitFor(
-      () =>
-        expect(within(rowOf(item.rationale)).getByText("按下「撤回」之后这一处又被改过了，撤回没有写进去。看一眼再撤。")).toBeInTheDocument(),
+    await waitFor(() =>
+      expect(within(rowOf(item.rationale)).getByText("按下「撤回」之后这一处又被改过了，撤回没有写进去。看一眼再撤。")).toBeInTheDocument(),
     );
     expect(wire.some((one) => one.url.endsWith("/change-items/i1/revert"))).toBe(false);
-    expect(wire.some((one) => one.method === "PUT" && one.url.includes("/time-nodes/t5/location"))).toBe(false);
+    expect(wire.some((one) => one.url.endsWith("/restore-structure"))).toBe(false);
   });
 });
 
@@ -5214,11 +5271,6 @@ describe("fe-stale · 按下「应用」到真正写之间作品变了：写之�
     vi.restoreAllMocks();
   });
 
-  /*
-    采纳按下去之后先打「应用变更前」那个历史点（一次往返），然后才写。~~写的时候用的是点击那一刻判出来的 apply，接线层也是点击
-    那一刻那次渲染的闭包（槽号、整组先后照那时的作品算）~~——这段空档里作品被别处改过（另一张卡、作者自己），写进去的就是按旧作品
-    算的：位置错一格、整组缺一章被后端拒、整章正文把刚改的字盖掉。这里把打点那一趟压住，趁这时从会话那一层改作品，再放行。
-  */
   const STALE = "按下「应用」之后这一处又被改过了，这一条没有写进作品、也没有记成已采纳。看一眼再应用。";
   const hold = () => {
     let release: () => void = () => {};
@@ -5251,91 +5303,29 @@ describe("fe-stale · 按下「应用」到真正写之间作品变了：写之�
   const says = (text: string) =>
     waitFor(() => expect(within(rowOf("第三章末尾这一处该动一下。")).getByText(text)).toBeInTheDocument());
 
-  /** 把 `t3`「青绫抵司」从「青绫案发」挪进「卷一 · 青绫」、排在 `t2`「名册被点」后面。 */
-  const moveT3 = () =>
-    structuralItem({
-      kind: "time.point.move",
-      target: { id: "t3" },
-      payload: { parent_id: "sf2", after_id: "t2" },
-      base: { exists: true, id: "t3", parent_id: "sf3", after_id: null },
-    });
-
-  it("挪时间点 · 压着打点时「卷一 · 青绫」最前面新添了一条：照最新的那一组排，落在「名册被点」后面", async () => {
+  /*
+    ~~挪时间点 / 挪章 / 节拍范围 压着打点时作品变了~~：这几类第 5 批搬到了后端（单子 order-adopt-b5），采纳调 `POST /change-items/adopt`，
+    不再先打前端历史点，并发重排和原文已变由后端单事务守住（`backend/tests/test_adopt_b5_moves.py`：
+    `test_concurrent_author_reorder_same_volume_is_not_overwritten_by_chapter_move` 等）。这里由还在前端老路上的第 6 批拆章守住 `applyNow`。
+  */
+  it("拆章（老路）· 压着打点时作者改了那一章正文：停下说为什么，不发 /split、不记已采纳", async () => {
     const h = hold();
-    const wire = openChangeList([moveT3()], { historyGate: h.historyGate });
-    await pressApply(wire);
-    let fresh = "";
-    await change(() => {
-      fresh = session().insertTimeNode("point", "sf2", 0);
+    const base = splitBook();
+    const before = chapterStructureOf(base, "sA");
+    const after = plannedChapterSplit(before, 11, "sN", "火起");
+    const item = structuralItem({
+      kind: "chapter.split",
+      target: { chapterId: "sA" },
+      payload: { chapterId: "sA", newChapterId: "sN", offset: 11, newTitle: "火起", preview: { before, after } },
+      base: before,
     });
-    await h.release();
-    await adopted(wire, "i1");
-    const sent = await sentBody(wire, "PUT", "/time-nodes/t3/location");
-    expect(sent).toEqual({ parentId: "sf2", orderedSiblingIds: [fresh, "t1", "t2", "t3", "sf3"] });
-  });
-
-  it("挪时间点 · 压着打点时它要排在后面的「名册被点」被删了：停下说为什么，不挪、不记已采纳", async () => {
-    const h = hold();
-    const wire = openChangeList([moveT3()], { historyGate: h.historyGate });
+    const wire = openChangeList([item], { historyGate: h.historyGate }, base, "雨夜");
     await pressApply(wire);
-    await change(() => session().deleteTimeNode("t2"));
+    await change(() => session().setDraftText("sA", `前面加一句。${SA_TEXT}`));
     await h.release();
-    await act(async () => {
-      await new Promise((done) => setTimeout(done, 300));
-    });
     await says(STALE);
-    expect(wire.some((one) => one.url.includes("/time-nodes/t3/location"))).toBe(false);
+    expect(wire.some((one) => one.url.endsWith("/chapters/sA/split"))).toBe(false);
     expect(statusBody(wire)).toBeNull();
-  });
-
-  /** 把卷一的 `c3`「青绫纸」挪到卷二、排在 `c7`「旧档重启」后面。 */
-  const moveC3 = () =>
-    structuralItem({
-      kind: "chapter.move",
-      target: { chapterId: "c3" },
-      payload: { chapterId: "c3", volumeId: "v2", afterId: "c7" },
-      base: { volumeId: "v1", siblings: ["c1", "c2", "c3", "c4", "c5", "c6"] },
-    });
-  /** 真后端 `relocate_chapter`：整组得恰好是目标卷现在那几章（含它自己），不然 422。 */
-  const completeGroup = (expected: readonly string[]) => (method: string, url: string, body: unknown) => {
-    if (method !== "PUT" || !url.includes("/chapters/c3/location")) return undefined;
-    const ids = (body as { orderedSiblingIds: string[] }).orderedSiblingIds;
-    return ids.length === expected.length && ids.every((id) => expected.includes(id))
-      ? undefined
-      : { status: 422, body: { error: "constraint_violated", detail: "ordered sibling ids must be the complete target sibling group" } };
-  };
-
-  it.each([
-    {
-      name: "同卷新添了一章",
-      change: () => session().addChapter({ id: "cX", volumeId: "v2", position: 3, title: "新章", text: "", outline: "" }),
-      group: ["c7", "c3", "c8", "cY", "cX"],
-    },
-    {
-      // 删的是另放进卷二的一章光章（没有节拍、没人引用）：删「认纸」的话桩回的账对不上、整笔回滚，它又回来了。
-      name: "同卷删了一章",
-      change: () => session().deleteChapter("cY", () => true),
-      group: ["c7", "c3", "c8"],
-    },
-  ])("挪章 · 压着打点时卷二$name：带出去的是最新的那一整组，后端收下", async ({ change: run, group }) => {
-    const h = hold();
-    const withBare: Work = {
-      ...work,
-      chapters: [
-        ...work.chapters,
-        { id: "cY", volumeId: "v2", position: 2, title: "空着的一章", text: "", outline: "", wordCount: 0, version: 0, timePointId: null, beats: [] },
-      ],
-    };
-    const wire = openChangeList([moveC3()], { historyGate: h.historyGate, replyWrite: completeGroup(group) }, withBare);
-    await pressApply(wire);
-    await change(run);
-    await h.release();
-    await act(async () => {
-      await new Promise((done) => setTimeout(done, 300));
-    });
-    const sent = wire.find((one) => one.method === "PUT" && one.url.includes("/chapters/c3/location"));
-    await adopted(wire, "i1");
-    expect(JSON.parse(sent?.body ?? "{}")).toEqual({ volumeId: "v2", orderedSiblingIds: group });
   });
 
   const c3Text = work.chapters.find((one) => one.id === "c3")?.text ?? "";
@@ -5496,31 +5486,6 @@ describe("fe-stale · 按下「应用」到真正写之间作品变了：写之�
     expect(item.status).toBe("adopted");
   });
 
-  it("节拍范围 · 压着打点时作者在章首加了一句（范围跟着往后挪）：不按点击那一刻的绝对位置写，停下说为什么", async () => {
-    const h = hold();
-    const item = structuralItem({
-      kind: "beat.range",
-      target: { beatId: "b6" },
-      payload: { beatId: "b6", rangeStart: 105, rangeEnd: 293 },
-      base: { chapterId: "c3", rangeStart: 105, rangeEnd: 303 },
-    });
-    const wire = openChangeList([item], { historyGate: h.historyGate });
-    await pressApply(wire);
-    await change(() => session().setDraftText("c3", `前面加一句。${c3Text}`));
-    const shifted = session().planWork.chapters.find((one) => one.id === "c3")?.beats.find((one) => one.id === "b6")?.range;
-    await h.release();
-    await act(async () => {
-      await new Promise((done) => setTimeout(done, 600));
-    });
-    await says(STALE);
-    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/beats/b6"))).toBe(false);
-    expect(statusBody(wire)).toBeNull();
-    // 按钮回来：卡此刻摆的是「原文已变」，「覆盖应用」按得下——作者看过这一变，自己决定。
-    expect(
-      await waitFor(() => within(rowOf("第三章末尾这一处该动一下。")).getByRole("button", { name: "覆盖应用" })),
-    ).toBeEnabled();
-  });
-
   it("一起采纳 · 作者续的一句还压在防抖里就点：先存进后端，每一步都照后端此刻的正文写，续的那一句还在", async () => {
     const OPENING = "雨落到第三更才停。";
     const FIRST = "三更过后，雨才歇了。";
@@ -5671,80 +5636,16 @@ describe("fe-stale-undo · 按下「撤回」到真正写回之间作品变了�
     expect(item.status).toBe("pending");
   });
 
-  it("挪时间点 · 打点时它原来排在后面的那一条被删了：停下说为什么，不写回、不发 …/revert", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    const h = hold();
-    const book: Work = {
-      ...work,
-      timeNodes: work.timeNodes.map((node) =>
-        node.id === "t5" ? { ...node, parentId: "sf2", position: 2 } : node.id === "sf3" ? { ...node, position: 3 } : node,
-      ),
-    };
-    const item = structuralItem({
-      kind: "time.point.move",
-      status: "adopted",
-      application: {
-        kind: "timePointMove",
-        timeNodeId: "t5",
-        before: { parentId: "sf3", siblings: ["t3", "t4", "t5"] },
-        after: { parentId: "sf2", siblings: ["t1", "t2", "t5", "sf3"] },
-      },
-    });
-    const wire = openChangeList([item], { historyGate: h.historyGate }, book);
-    await pressUndo(wire);
-    await change(() => session().deleteTimeNode("t4"));
-    await h.release();
-    await says(UNDO_STALE);
-    await settle();
-    expect(reverted(wire)).toBe(false);
-    expect(wire.some((one) => one.method === "PUT" && one.url.includes("/time-nodes/t5/location"))).toBe(false);
-  });
-
-  it("挪章 · 打点时它原来排在后面的那一章被删了：停下说为什么，不写回、不发 …/revert", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    const h = hold();
-    // 卷一另放一章光章「空着的一章」（cZ，没有节拍、没人引用：删它时桩回的账对得上）；采纳时把「火班」（c5）从它后面挪进了卷二。
-    const book: Work = {
-      ...work,
-      chapters: [
-        ...work.chapters.map((one) =>
-          one.id === "c5"
-            ? { ...one, volumeId: "v2", position: 1 }
-            : one.id === "c8"
-              ? { ...one, position: 2 }
-              : one.id === "c6"
-                ? { ...one, position: 5 }
-                : one,
-        ),
-        { id: "cZ", volumeId: "v1", position: 4, title: "空着的一章", text: "", outline: "", wordCount: 0, version: 0, timePointId: null, beats: [] },
-      ],
-    };
-    const item = structuralItem({
-      kind: "chapter.move",
-      status: "adopted",
-      application: {
-        kind: "chapterMove",
-        chapterId: "c5",
-        before: { volumeId: "v1", siblings: ["c1", "c2", "c3", "c4", "cZ", "c5", "c6"] },
-        after: { volumeId: "v2", siblings: ["c7", "c5", "c8"] },
-      },
-    });
-    const wire = openChangeList([item], { historyGate: h.historyGate }, book);
-    await pressUndo(wire);
-    await change(() => session().deleteChapter("cZ", () => true));
-    await h.release();
-    await says(UNDO_STALE);
-    await settle();
-    expect(reverted(wire)).toBe(false);
-    expect(wire.some((one) => one.method === "PUT" && one.url.includes("/chapters/c5/location"))).toBe(false);
-  });
+  /*
+    ~~「挪时间点 / 挪章 · 打点时它原来排在后面的那一条被删了」~~——这两类第 5 批搬到了后端（单子 order-adopt-b5），撤回调 `POST …/undo`，
+    页面不打点、不写回，撤回前重判由后端单事务守住（`backend/tests/test_adopt_b5_moves.py`）。前端老路的撤回打点重判由上面 `fe-frozen2 D` 的拆章守着。
+  */
 
   /*
     ~~「改章名 · 打点时作者又把这一章改了个名」「改章纲 · 打点时作者又改了这一章的章纲」：停下说为什么、不发 …/revert~~——改章名、改章纲搬到了后端
     （采纳搬到后端第 3 批，单子 order-adopt-b3），撤回调 `POST …/undo`，页面不打点、不写回、不重判：「按下撤回到写回之间那一格又被改了」由后端判
     （判撤回之后、写回之前作者的保存落库 → 那一笔底稿对不上、一个字不写，回 `modified`，`backend/tests/test_adopt_b3.py` 的
     `test_author_save_landing_between_undo_check_and_write_back_is_not_overwritten`），卡上照 `modified` 说「已经修改，无法撤回」（`adopt-remote.test.tsx`）。
-    老路这一套（打点之后对着最新的作品重判）由上面正文、挪时间点、挪章那几条接着守。
   */
 
 });
@@ -5897,55 +5798,55 @@ describe("采纳 / 撤回 · 设定卡的分类（D，作者 10-14）", () => {
     expect(session().planWork.concepts.find((one) => one.id === "k4")?.type).toBe("地点");
   });
 
-  it("挪：PUT 这一类整份先后；采纳记录两侧是 {siblings}", async () => {
+  // ~~挪 / 删 / 撤回删 / 设置（模板、字段表）走前端老路~~：第 5 批搬到了后端（单子 order-adopt-b5，CONTROL 11-27 定 ①②③），页面不发 PATCH/PUT/DELETE，接书。
+  it("挪（名单里的类）：交给后端（POST /change-items/adopt），页面不发 PUT order；接书之后顺序更新", async () => {
+    const after: Work = {
+      ...CATEGORY_BOOK,
+      cardCategories: ["cat-place", "cat-person", "cat-faction", "cat-object", "cat-empty"].map((id, position) => ({
+        ...CATEGORY_BOOK.cardCategories.find((c) => c.id === id)!,
+        position,
+      })),
+    };
     const item = structuralItem({
       kind: "card_category.move",
       target: { id: "cat-place", card_kind: "concept" },
       payload: { after_id: null },
       base: { siblings: ["cat-person", "cat-faction", "cat-object", "cat-place", "cat-empty"] },
     });
-    const wire = openChangeList([item], categoryReplies, CATEGORY_BOOK);
+    const wire = openChangeList([item], { ...categoryReplies, remote: { book: after } }, CATEGORY_BOOK);
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    await adopted(wire, "i1");
-    expect(await sentBody(wire, "PUT", "/card-categories/order")).toEqual({
-      kind: "concept",
-      ids: ["cat-place", "cat-person", "cat-faction", "cat-object", "cat-empty"],
-    });
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    expect(status["application"]).toEqual({
-      kind: "cardCategoryMove",
-      categoryId: "cat-place",
-      before: { siblings: ["cat-person", "cat-faction", "cat-object", "cat-place", "cat-empty"] },
-      after: { siblings: ["cat-place", "cat-person", "cat-faction", "cat-object", "cat-empty"] },
-    });
+    await adoptedOnBackend(wire);
+    expect(wire.some((one) => one.url.includes("/card-categories/order"))).toBe(false);
+    await waitFor(() =>
+      expect([...session().planWork.cardCategories].sort((a, b) => a.position - b.position).map((c) => c.id)).toEqual([
+        "cat-place",
+        "cat-person",
+        "cat-faction",
+        "cat-object",
+        "cat-empty",
+      ]),
+    );
   });
 
-  it("删：DELETE 那个分类；采纳记录连描述、模板、字段和它排第几一起记", async () => {
+  it("删（名单里的类）：交给后端（POST /change-items/adopt），页面不发 DELETE；接书之后本地没了那个分类", async () => {
+    const after: Work = {
+      ...CATEGORY_BOOK,
+      cardCategories: CATEGORY_BOOK.cardCategories.filter((one) => one.id !== "cat-empty"),
+    };
     const item = structuralItem({
       kind: "card_category.remove",
       target: { id: "cat-empty", card_kind: "concept" },
       payload: {},
       base: { exists: true, name: "空分类", description: "旧分类", template: "", fields: [], position: 4 },
     });
-    const wire = openChangeList([item], categoryReplies, CATEGORY_BOOK);
+    const wire = openChangeList([item], { ...categoryReplies, remote: { book: after } }, CATEGORY_BOOK);
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    await adopted(wire, "i1");
-    expect(wire.some((one) => one.method === "DELETE" && one.url.includes("/card-categories/cat-empty"))).toBe(true);
-    expect(categoryIn("cat-empty")).toBeUndefined();
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    expect(status["application"]).toEqual({
-      kind: "cardCategoryRemove",
-      categoryId: "cat-empty",
-      cardKind: "concept",
-      name: "空分类",
-      description: "旧分类",
-      template: "",
-      fields: [],
-      position: 4,
-    });
+    await adoptedOnBackend(wire);
+    expect(wire.some((one) => one.method === "DELETE" && one.url.includes("/card-categories"))).toBe(false);
+    await waitFor(() => expect(categoryIn("cat-empty")).toBeUndefined());
   });
 
-  it("撤回删分类：照原 id、原样建回来，放回原来那一格（POST 之后跟一笔 PUT order），都在 …/revert 之前", async () => {
+  it("撤回删分类（名单里的类，走墓碑）：交给后端（POST …/undo），页面不发 POST/PUT；接书之后分类回到原位", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const book: Work = {
       ...CATEGORY_BOOK,
@@ -5960,68 +5861,55 @@ describe("采纳 / 撤回 · 设定卡的分类（D，作者 10-14）", () => {
       payload: {},
       base: { exists: true, name: "地点", description: "", template: "", fields: [], position: 3 },
       status: "adopted",
-      application: {
-        kind: "cardCategoryRemove",
-        categoryId: "cat-place",
-        cardKind: "concept",
-        name: "地点",
-        description: "城里的地方",
-        template: "方位：",
-        fields: [SIDE],
-        position: 3,
+      application: { kind: "cardCategoryRemove", targetId: "cat-place", tombstoneId: "stone-cat-place" },
+    });
+    const wire = openChangeList(
+      [item],
+      {
+        ...categoryReplies,
+        tombstones: {
+          "stone-cat-place": {
+            id: "stone-cat-place",
+            kind: "cardCategoryRemove",
+            targetId: "cat-place",
+            createdAt: "2026-11-27T00:00:00Z",
+            payload: {
+              category: { id: "cat-place", kind: "concept", name: "地点", description: "城里的地方", template: "方位：", fields: [SIDE], position: 3 },
+              siblingsAfter: ["cat-person", "cat-faction", "cat-object", "cat-empty"],
+            },
+          },
+        },
+        remote: { book: CATEGORY_BOOK },
       },
-    });
-    const wire = openChangeList([item], categoryReplies, book);
+      book,
+    );
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
-    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
-    const created = position(wire, (one) => one.method === "POST" && new URL(one.url, "http://x").pathname.endsWith("/card-categories"));
-    expect(created, "分类没有建回来").toBeGreaterThan(-1);
-    expect(JSON.parse(wire[created].body ?? "{}")).toEqual({
-      kind: "concept",
-      name: "地点",
-      template: "方位：",
-      id: "cat-place",
-      description: "城里的地方",
-      fields: [SIDE],
-    });
-    const ordered = position(wire, (one) => one.method === "PUT" && one.url.includes("/card-categories/order"));
-    expect(ordered).toBeGreaterThan(created);
-    expect(JSON.parse(wire[ordered].body ?? "{}")).toEqual({
-      kind: "concept",
-      ids: ["cat-person", "cat-faction", "cat-object", "cat-place", "cat-empty"],
-    });
-    expect(ordered).toBeLessThan(position(wire, isRevert));
+    await undoneOnBackend(wire);
+    expect(wire.some((one) => one.method !== "GET" && one.url.includes("/card-categories"))).toBe(false);
+    await waitFor(() => expect(categoryIn("cat-place")?.name).toBe("地点"));
   });
 
-  it("改正文模板：PATCH 只带模板（走合并器，落定才记）；采纳记录前后是那一格", async () => {
+  it("改正文模板（名单里的类）：交给后端（POST /change-items/adopt），页面不发 PATCH；接书之后模板更新", async () => {
+    const after: Work = {
+      ...CATEGORY_BOOK,
+      cardCategories: CATEGORY_BOOK.cardCategories.map((one) => (one.id === "cat-person" ? { ...one, template: "外貌：\n来历：" } : one)),
+    };
     const item = structuralItem({
       kind: "card_category.settings",
       target: { id: "cat-person", card_kind: "concept" },
       payload: { template: "外貌：\n来历：" },
       base: { exists: true, name: "人物", description: "人物卡", template: "外貌：", fields: [REALM, SIDE] },
     });
-    const wire = openChangeList([item], categoryReplies, CATEGORY_BOOK);
+    const wire = openChangeList([item], { ...categoryReplies, remote: { book: after } }, CATEGORY_BOOK);
     await screen.findByRole("button", { name: "应用" });
-    // 卡上是那一段字的前后（同章纲那一类，收着时是改动那一截），提议加的那一行在卡上。
     expect(rowOf(item.rationale).textContent).toContain("来历：");
     fireEvent.click(screen.getByRole("button", { name: "应用" }));
-    await adopted(wire, "i1");
-    expect(await sentBody(wire, "PATCH", "/card-categories/cat-person")).toEqual({ template: "外貌：\n来历：" });
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    expect(status["application"]).toEqual({
-      kind: "cardCategorySettings",
-      categoryId: "cat-person",
-      before: { template: "外貌：" },
-      after: { template: "外貌：\n来历：" },
-      droppedValues: [],
-    });
+    await adoptedOnBackend(wire);
+    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/card-categories/cat-person"))).toBe(false);
+    await waitFor(() => expect(categoryIn("cat-person")?.template).toBe("外貌：\n来历："));
   });
 
-  /*
-    ~~采纳带 dropValues 发~~（EXP-BATCH4 P2 推翻，理由同故事线那一条「换模板会清掉值」）：卡上那一句照现在的书现算，点「应用」先不带
-    `dropValues`，后端 409 就照回包问作者；取消一格不清、不记账，这一条留待处理。提议里冻住的 `base.impact` 只有「阵营」那一格（过时的）。
-  */
-  it("改字段表会清掉值：卡上照现在的书说清会清掉几张卡；点「应用」先问，取消一格不清、不记账、不挂横条，卡还待处理；再点、点「删掉」才带 dropValues 重发，本地那几格跟着清；记录逐格记原来的值", async () => {
+  it("改字段表会清掉值（名单里的类）：调后端之前先问确认框，取消一笔不发不打点；确认把 dropValues: true 交给后端，接书落地", async () => {
     const drop = {
       cards: 1,
       fields: [{ id: "f-side", name: "阵营", cards: 1 }],
@@ -6040,16 +5928,13 @@ describe("采纳 / 撤回 · 设定卡的分类（D，作者 10-14）", () => {
         impact: { cards: 1, fields: [{ id: "f-side", name: "阵营", cards: 1 }], options: [] },
       },
     });
-    /** 书里那一刻的分类清单：409 那一笔一个字不写，带 `dropValues` 那一笔成了才换（同真后端）。 */
-    let truth = CATEGORY_BOOK.cardCategories;
-    const replies = fieldDropReplies("/card-categories/cat-person", drop, (method, url, body) => {
-      const confirmed = (body ?? {}) as { dropValues?: boolean };
-      if (method === "PATCH" && new URL(url, "http://x").pathname === "/api/card-categories/cat-person" && confirmed.dropValues === true) {
-        truth = truth.map((one) => (one.id === "cat-person" ? { ...one, fields: [REALM_LIAN_ONLY] } : one));
-      }
-      return categoryReplies.replyWrite(method, url, body);
-    });
-    const wire = openChangeList([item], { ...replies, cardCategories: () => truth }, CATEGORY_BOOK);
+    const after: Work = {
+      ...CATEGORY_BOOK,
+      cardCategories: CATEGORY_BOOK.cardCategories.map((one) => (one.id === "cat-person" ? { ...one, fields: [REALM_LIAN_ONLY] } : one)),
+      concepts: CATEGORY_BOOK.concepts.map((card) => (card.id === "k1" ? { ...card, fieldValues: {} } : card)),
+    };
+    const replies = fieldDropReplies("/card-categories/cat-person", drop, categoryReplies.replyWrite);
+    const wire = openChangeList([item], { ...replies, remote: { book: after } }, CATEGORY_BOOK);
     await screen.findByRole("button", { name: "应用" });
     await waitFor(() => expect(rowOf(item.rationale).textContent).toContain("会清掉 1 张卡上的值：「阵营」1 张卡、「境界」的选项「金丹」1 张卡"));
     const k1 = () => session().planWork.concepts.find((one) => one.id === "k1")?.fieldValues;
@@ -6057,43 +5942,25 @@ describe("采纳 / 撤回 · 设定卡的分类（D，作者 10-14）", () => {
     fireEvent.click(screen.getByRole("button", { name: "应用" }));
     const asked = await screen.findByRole("alertdialog", { name: "删掉有值的字段" });
     expect(asked).toHaveTextContent("1 张卡上有这一格的值，删掉会一起清掉：「阵营」1 张、「境界」的选项「金丹」1 张。");
-    const beforeCancel = wire.length;
     fireEvent.click(within(asked).getByRole("button", { name: "取消" }));
-    await waitFor(() => expect(rowOf(item.rationale).textContent).toContain("这一条没有写进作品、也没有记成已采纳。"));
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(bodiesTo(wire, "PATCH", "/card-categories/cat-person")).toEqual([{ fields: [REALM_LIAN_ONLY] }]);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    // 门挪到了调后端之前：按取消一笔 adopt、一笔 PATCH、一笔 history 都不发，本地原样。
+    expect(wire.some((one) => one.url.endsWith("/change-items/adopt"))).toBe(false);
+    expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(false);
+    expect(bodiesTo(wire, "PATCH", "/card-categories/cat-person")).toEqual([]);
     expect(k1()).toEqual({ "f-realm": { "": "o-jin" }, "f-side": { "": "正派" } });
-    // 分类清单（点「应用」时先乐观换成了新字段表）不在写入链的槽里，失败都靠取消以后那一读回滚（`refreshCardCategories`）：读回来是书里那一刻的
-    // 「境界 + 阵营」。读回来之前卡上一度是「已经变过」（清单还是新字段表），读回来以后「应用」回来。真后端那一路同样守在 `e2e/card-category-tool.spec.ts`。
-    await waitFor(() => expect(categoryIn("cat-person")?.fields).toEqual([REALM, SIDE]));
-    expect(wire.slice(beforeCancel).some((one) => one.method === "GET" && new URL(one.url, "http://x").pathname === "/api/card-categories")).toBe(true);
-    expect(wire.some((one) => one.url.includes("/change-items/i1/status"))).toBe(false);
+    expect(categoryIn("cat-person")?.fields).toEqual([REALM, SIDE]);
     expect(screen.queryByRole("button", { name: "重试保存" })).toBeNull();
 
     fireEvent.click(within(rowOf(item.rationale)).getByRole("button", { name: "应用" }));
     fireEvent.click(within(await screen.findByRole("alertdialog", { name: "删掉有值的字段" })).getByRole("button", { name: "删掉" }));
-    await adopted(wire, "i1");
-    expect(bodiesTo(wire, "PATCH", "/card-categories/cat-person")).toEqual([
-      { fields: [REALM_LIAN_ONLY] },
-      { fields: [REALM_LIAN_ONLY] },
-      { fields: [REALM_LIAN_ONLY], dropValues: true },
-    ]);
-    expect(k1()).toEqual({});
-    await waitFor(() => expect(categoryIn("cat-person")?.fields).toEqual([REALM_LIAN_ONLY]));
-    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
-    expect(status["application"]).toEqual({
-      kind: "cardCategorySettings",
-      categoryId: "cat-person",
-      before: { fields: [REALM, SIDE] },
-      after: { fields: [REALM_LIAN_ONLY] },
-      droppedValues: [
-        { cardKind: "concept", cardId: "k1", fieldId: "f-realm", timePointId: null, value: "o-jin" },
-        { cardKind: "concept", cardId: "k1", fieldId: "f-side", timePointId: null, value: "正派" },
-      ],
-    });
+    await adoptedOnBackend(wire, "i1", { dropValues: true });
+    expect(bodiesTo(wire, "PATCH", "/card-categories/cat-person")).toEqual([]);
+    await waitFor(() => expect(k1()).toEqual({}));
+    expect(categoryIn("cat-person")?.fields).toEqual([REALM_LIAN_ONLY]);
   });
 
-  it("撤回改字段表：先写回原来的字段表，再把清掉的那几格写回那张卡（PUT field-values），都在 …/revert 之前；本地那几格回来了", async () => {
+  it("撤回改字段表（名单里的类）：交给后端（POST …/undo），页面不发 PATCH/PUT；接书之后字段表与被清掉的值一起回来", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const book: Work = {
       ...CATEGORY_BOOK,
@@ -6117,20 +5984,18 @@ describe("采纳 / 撤回 · 设定卡的分类（D，作者 10-14）", () => {
         ],
       },
     });
-    const wire = openChangeList([item], categoryReplies, book);
+    const wire = openChangeList([item], { ...categoryReplies, remote: { book: CATEGORY_BOOK } }, book);
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
-    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
-    const fields = position(wire, (one) => one.method === "PATCH" && one.url.endsWith("/card-categories/cat-person"));
-    const cells = position(wire, (one) => one.method === "PUT" && one.url.endsWith("/cards/concept/k1/field-values"));
-    expect(fields, "字段表没有写回").toBeGreaterThan(-1);
-    expect(JSON.parse(wire[fields].body ?? "{}")).toEqual({ fields: [REALM, SIDE] });
-    expect(cells, "清掉的那几格没有写回").toBeGreaterThan(fields);
-    expect(JSON.parse(wire[cells].body ?? "{}")).toEqual({ timePointId: null, values: { "f-realm": "o-jin", "f-side": "正派" } });
-    expect(cells).toBeLessThan(position(wire, isRevert));
-    expect(session().planWork.concepts.find((one) => one.id === "k1")?.fieldValues).toEqual({
-      "f-realm": { "": "o-jin" },
-      "f-side": { "": "正派" },
-    });
+    await undoneOnBackend(wire);
+    expect(wire.some((one) => one.method === "PATCH" && one.url.endsWith("/card-categories/cat-person"))).toBe(false);
+    expect(wire.some((one) => one.method === "PUT" && one.url.endsWith("/cards/concept/k1/field-values"))).toBe(false);
+    await waitFor(() =>
+      expect(session().planWork.concepts.find((one) => one.id === "k1")?.fieldValues).toEqual({
+        "f-realm": { "": "o-jin" },
+        "f-side": { "": "正派" },
+      }),
+    );
+    expect(categoryIn("cat-person")?.fields).toEqual([REALM, SIDE]);
   });
 });
 

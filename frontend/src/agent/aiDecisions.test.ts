@@ -187,12 +187,14 @@ describe("adoptForAi：替 AI 按下「应用」", () => {
 describe("名单里的类：AI 的采纳后端在工具里做了", () => {
   it("adoptForAi 不替它按、也不报（按下去就是同一条再采纳一次）", async () => {
     const removed = handle("a", { kind: "chapter.remove" });
-    // 名单外的例子：挪章（第 5 批；~~改章名~~第 3 批搬到了后端）。
-    const renamed = handle("b", { kind: "chapter.move" });
-    const h = hands((itemId) => (itemId === "a" ? removed : itemId === "b" ? renamed : null));
-    await adoptForAi(["a", "b"], h);
+    const moved = handle("m", { kind: "chapter.move" });
+    // 名单外的例子：合并章（第 6 批；~~挪章~~第 5 批搬到了后端，~~改章名~~第 3 批搬到了后端）。
+    const merged = handle("b", { kind: "chapter.merge" });
+    const h = hands((itemId) => (itemId === "a" ? removed : itemId === "m" ? moved : itemId === "b" ? merged : null));
+    await adoptForAi(["a", "m", "b"], h);
     expect(removed.pressed).toBe(0);
-    expect(renamed.pressed).toBe(1);
+    expect(moved.pressed).toBe(0);
+    expect(merged.pressed).toBe(1);
     expect(h.reports).toEqual([]);
   });
 
@@ -236,15 +238,15 @@ describe("原文已变（卡上「覆盖应用」）：替 AI 按的那只手不
 
   it("decide_proposals 那一路：不按，报卡上那一句、带 needs_author", async () => {
     /*
-      名单外的类：改节拍范围（卡上判成原文已变时那一句是「已经变过 · 范围」）。~~正文~~第 4 批、~~计划节点正文~~第 3 批都搬到了后端（单子 order-adopt-b4 /
-      order-adopt-b3），原文已变由后端在工具里回 needs_author，这只手对它们不按也不报（上面「名单里的类」那一段）。
+      名单外的类：合并章（第 6 批）。~~改节拍范围~~第 5 批、~~正文~~第 4 批、~~计划节点正文~~第 3 批都搬到了后端（单子 order-adopt-b5 /
+      order-adopt-b4 / order-adopt-b3），原文已变由后端在工具里回 needs_author，这只手对它们不按也不报（上面「名单里的类」那一段）。
     */
-    const RANGE_NOTE = "已经变过 · 范围";
-    const b = handle("b", { kind: "beat.range", needsAuthor: RANGE_NOTE });
+    const MERGE_NOTE = "已经变过 · 正文";
+    const b = handle("b", { kind: "chapter.merge", needsAuthor: MERGE_NOTE });
     const h = hands(() => b);
     await adoptForAi(["b"], h);
     expect(b.pressed).toBe(0);
-    expect(h.reports).toEqual([["b", RANGE_NOTE, NEEDS_AUTHOR]]);
+    expect(h.reports).toEqual([["b", MERGE_NOTE, NEEDS_AUTHOR]]);
     expect(NEEDS_AUTHOR).toBe("needs_author");
   });
 

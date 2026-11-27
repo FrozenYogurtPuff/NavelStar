@@ -9339,6 +9339,17 @@ export interface components {
             skippedVolumes: components["schemas"]["SkippedVolume"][];
         };
         /**
+         * UndoBody
+         * @description 卡上「撤回」那一路（`POST /change-items/{id}/undo`）可选体：撤回挪时间点时若采纳之后又有别的卡改成了撤回会颠倒、作者在确认框里点了仍然挪，带确认过会颠倒的卡 id。
+         */
+        UndoBody: {
+            /**
+             * Confirminverted
+             * @description 撤回挪时间点（第 5 批，CONTROL 11-05 FSTRUCT-Q1）：作者在确认框里认了撤回时会颠倒的那几张卡的 id；未带时仅当会颠倒的卡恰好等于采纳记录里的 swapped 才自动对调回去。
+             */
+            confirmInverted?: string[] | null;
+        };
+        /**
          * UndoCheck
          * @description 这一条现在撤不撤得回（`GET /change-items/{id}/undo-check`，只问不写）。`canUndo`：true 撤得回；false 撤不回——`code` / `why` 同真点「撤回」时回的
          *     那一句，`reasons` 是哪几样变了、`plain` 是它们说成的一句人话（`tombstone.plain_reasons`）；`null` 是这一类不归后端撤回（`not_on_backend`），
@@ -13771,7 +13782,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UndoBody"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

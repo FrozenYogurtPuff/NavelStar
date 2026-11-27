@@ -17,8 +17,8 @@ describe("已经搬到后端的类（contracts/adopt-on-backend.json）", () => 
 
   it("不在名单里的、认不出的、没给的：不走后端", () => {
     expect(adoptsOnBackend("chapter.remove")).toBe(true);
-    // ~~`chapter.rename`~~：第 3 批搬到了后端；名单外的例子换成挪章（第 5 批）。
-    expect(adoptsOnBackend("chapter.move")).toBe(false);
+    // ~~`chapter.move`~~：第 5 批搬到了后端；名单外的例子换成合章（第 6 批）。
+    expect(adoptsOnBackend("chapter.merge")).toBe(false);
     expect(adoptsOnBackend("constructor")).toBe(false);
     expect(adoptsOnBackend(undefined)).toBe(false);
   });

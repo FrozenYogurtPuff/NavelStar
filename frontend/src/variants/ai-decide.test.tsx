@@ -7,7 +7,9 @@ import { work } from "../fixture";
 import { textBackend } from "../test-fixtures/textBackend";
 import { liveNextPending } from "../liveMode";
 import { manuscriptParagraphRanges } from "../manuscript";
+import { beatStructureNow } from "../manuscriptStructure";
 import { SessionProvider, useSession, type Session } from "../session";
+import { manuscriptOf, plannedBeatSplit } from "../structureSplit.testkit";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
@@ -66,20 +68,31 @@ const b5 = (() => {
   if (found === undefined || found === null) throw new Error("fixture broken: 第 3 章没有安放好的 b5");
   return found;
 })();
-/** 改范围那一条要写的：b5 尾巴收短 20 个字，不碰旁边两拍。 */
-const SHORTER = { start: b5.start, end: b5.end - 20 };
+const SPLIT_OFFSET = b5.start + 10;
+const B5_SPLIT_BEFORE = (() => {
+  const found = beatStructureNow(manuscriptOf(work), "c3", ["b5"]);
+  if (found === null) throw new Error("fixture broken: 现算不出 b5 的结构");
+  return found;
+})();
+const B5_SPLIT_AFTER = plannedBeatSplit(B5_SPLIT_BEFORE, "b5", SPLIT_OFFSET, "b5b", "拆出后半");
 
 /**
- * 改第 3 章一拍的范围（形状同 `live-structure.test.tsx` 那几条 `beat.range`）。节拍范围不在采纳搬到后端的名单里：替 AI 按「应用」的还是前端那只手，
- * 写的是 `PATCH /beats/{id}`。缺省是 b5 收短（`SHORTER`），`base` 记的是 b5 此刻的范围（照原样能应用）。
+ * 拆第 3 章一拍（`beat.split`，第 6 批，还在采纳搬到后端名单外）：替 AI 按「应用」的还是前端那只手，写的是 `POST /beats/b5/split`。
+ * ~~改节拍范围（`beat.range`）~~第 5 批搬到了后端（单子 order-adopt-b5）。
  */
-function range(id: string, setId: string, over: Partial<ChangeItemView> = {}): ChangeItemView {
+function beatSplitItem(id: string, setId: string, over: Partial<ChangeItemView> = {}): ChangeItemView {
   return {
     ...rewrite(id, setId, "", ""),
-    kind: "beat.range",
+    kind: "beat.split",
     target: { beatId: "b5" },
-    payload: { beatId: "b5", rangeStart: SHORTER.start, rangeEnd: SHORTER.end },
-    base: { chapterId: "c3", rangeStart: b5.start, rangeEnd: b5.end },
+    payload: {
+      beatId: "b5",
+      newBeatId: "b5b",
+      offset: SPLIT_OFFSET,
+      newTitle: "拆出后半",
+      preview: { before: B5_SPLIT_BEFORE, after: B5_SPLIT_AFTER },
+    },
+    base: B5_SPLIT_BEFORE,
     ...over,
   };
 }
@@ -87,7 +100,7 @@ function range(id: string, setId: string, over: Partial<ChangeItemView> = {}): C
 /**
  * 五轮五条，互不重叠：队列里第 1–5 处就是 a–e，对话里每一轮底下一张卡。
  *
- * AI 替它按的那一条（b）是节拍范围：~~五条都是正文替换~~——正文两类第 4 批搬到了后端（单子 order-adopt-b4），AI 的采纳后端在工具里就做了，这只手
+ * AI 替它按的那一条（b）是拆节拍（第 6 批，名单外）：~~节拍范围~~第 5 批、~~正文替换~~第 4 批搬到了后端，AI 的采纳后端在工具里就做了，这只手
  * 不按它们（`aiDecisions.ts`）；「这只手按的是没包的那一只、光标不跳」只剩名单外的类问得出来。别的四条照旧是正文替换，只占队列里的位置。
  */
 function five(): ChangeItemView[] {
@@ -100,13 +113,13 @@ function five(): ChangeItemView[] {
   ];
   return anchors.map(([anchor, text], index) => {
     if (chapterText.split(anchor).length !== 2) throw new Error(`锚点不是恰好一处：${anchor}`);
-    return index === 1 ? range("b", "s2") : rewrite("abcde"[index], `s${index + 1}`, anchor, text);
+    return index === 1 ? beatSplitItem("b", "s2") : rewrite("abcde"[index], `s${index + 1}`, anchor, text);
   });
 }
 
-/** 改 b5 范围那一笔（前端那只手写进作品的那一下）。 */
-const isRangeWrite = (call: Call) =>
-  call.method === "PATCH" && call.url.endsWith("/beats/b5") && JSON.stringify(call.body?.["range"]) === JSON.stringify(SHORTER);
+/** 拆 b5 那一笔（前端那只手写进作品的那一下）。 */
+const isSplitWrite = (call: Call) =>
+  call.method === "POST" && call.url.endsWith("/beats/b5/split") && call.body?.["newBeatId"] === "b5b";
 
 const setsOf = (items: readonly ChangeItemView[]): ChangeSetView[] =>
   items.map((item, index) => ({
@@ -142,6 +155,9 @@ function stub(items: ChangeItemView[], refuse: readonly string[] = [], accept: (
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
       if (url.includes("/decisions/")) return json({ accepted: accept(reported++) });
+      if (method === "POST" && url.endsWith("/beats/b5/split")) {
+        return json({ revision: backend.bump(), before: B5_SPLIT_BEFORE, after: B5_SPLIT_AFTER });
+      }
       if (url.endsWith("/agent/threads")) return json([]);
       if (url.includes("/agent/threads/")) return json(storedThreadWithProposals(items.map((entry) => entry.id)));
       if (url.includes("/agent/chat")) return json({ detail: "request body must be non-empty JSON" }, 400);
@@ -267,10 +283,10 @@ describe("AI 照作者的话采纳（decide_proposals，作者 2026-10-11）：�
     expect(session().aiAdopting).toBe(true);
     // 变异点：兜底面板只在预览开着时挂（不看 `aiAdopting`），登记表里一直没有 b，这里等不到。
     await waitFor(() => expect(statusOf(items)[1]).toBe("b:adopted"));
-    // ~~写正文那一笔 PUT~~：b 换成了节拍范围（正文两类第 4 批搬到了后端，单子 order-adopt-b4），先写的是改范围那一笔。
-    const wrote = calls.findIndex(isRangeWrite);
+    // ~~写正文那一笔 PUT / 改节拍范围那一笔 PATCH~~：第 4、5 批搬到了后端，b 换成了第 6 批名单外的拆节拍，先写的是拆节拍那一笔。
+    const wrote = calls.findIndex(isSplitWrite);
     const recorded = calls.findIndex((call) => call.method === "PATCH" && call.url.endsWith("/change-items/b/status"));
-    expect(wrote, "范围没写进去").toBeGreaterThan(-1);
+    expect(wrote, "拆节拍没写进去").toBeGreaterThan(-1);
     expect(wrote).toBeLessThan(recorded);
     await waitFor(() => expect(session().aiAdopting).toBe(false));
     await tick();
@@ -313,9 +329,15 @@ describe("AI 照作者的话采纳（decide_proposals，作者 2026-10-11）：�
     expect(card("b")?.textContent).toBe(authorSays);
   });
 
-  it("卡上没有「应用」（要改范围的那一拍已经不在了）：不按，报 CANNOT_ADOPT", async () => {
-    // ~~原文里找不到要改的那一句（正文替换）~~：正文两类第 4 批搬到了后端（单子 order-adopt-b4），这只手对它不按也不报；换成名单外的节拍范围，那一拍不在了。
-    const items = [...five().slice(0, 4), range("e", "s5", { target: { beatId: "b9" }, payload: { beatId: "b9", rangeStart: SHORTER.start, rangeEnd: SHORTER.end } })];
+  it("卡上没有「应用」（要拆的那一拍已经不在了）：不按，报 CANNOT_ADOPT", async () => {
+    // ~~原文里找不到要改的那一句（正文替换）/ 要改范围的那一拍不在了~~：第 4、5 批搬到了后端，这只手对它们不按也不报；换成名单外的拆节拍，那一拍不在了。
+    const items = [
+      ...five().slice(0, 4),
+      beatSplitItem("e", "s5", {
+        target: { beatId: "b9" },
+        payload: { beatId: "b9", newBeatId: "b9b", offset: SPLIT_OFFSET, newTitle: "拆出后半", preview: { before: B5_SPLIT_BEFORE, after: B5_SPLIT_AFTER } },
+      }),
+    ];
     const calls = stub(items);
     const session = open();
     // 对不上的那一条不算待处理（面板上那个数是 4），等它那张卡画出来、登记上。
@@ -330,13 +352,13 @@ describe("AI 照作者的话采纳（decide_proposals，作者 2026-10-11）：�
 });
 
 /**
- * 卡上判成「原文已变」、那一颗是「覆盖应用」的（EXP-BATCH2 单 2 · H1 (c)，合同 `contracts/no-overwrite.json` 的 `needsAuthor` / `miss`）：AI 说「可以」也不替作者按，
- * 报回去那一笔带 `code: "needs_author"`、why 是卡上那一句（后端认 code，回给模型合同里那一句，be 那一半测）。这里一条节拍范围提议、提议之后作者拖过那一拍
- * （不在采纳搬到后端的名单里，前端那只手）。~~一条记着原文的段号正文提议走这只手~~——正文两类第 4 批搬到了后端（单子 order-adopt-b4）；~~一条计划节点正文
- * 也走这只手~~——计划节点正文第 3 批搬到了后端（单子 order-adopt-b3）。这两类原文已变由后端在工具里回 `needs_author`（`backend/tests/test_adopt_b3.py`、
- * `test_adopt_b4.py`），这只手对它们不按、也不报。~~照样按「仍然应用」~~：作者后来改的字一句「可以」就没了。
+ * 原文已变（EXP-BATCH2 单 2 · H1）与 HAND30 报失败重试：
+ * - 第 5 批之后，所有判成 `drifted` 仍给「覆盖应用」的类（正文、计划节点正文、节拍范围……）全部搬到了后端，原文已变由后端在工具里自己回 `needs_author`
+ *   （`backend/tests/test_adopt_b3.py` / `test_adopt_b4.py` / `test_adopt_b5_moves.py`），前端这只手对它们既不按也不报；
+ * - 名单外剩下的拆 / 合四类（第 6 批）原文已变时不给「覆盖应用」（`adopt === null`），这只手照旧经同一条 `reportUntilHeard` 通道报 `CANNOT_ADOPT`（HAND30）。
+ *   `adoptForAi` 带 `needs_author` 报回去那一段单测在 `agent/aiDecisions.test.ts` 里继续钉着。
  */
-describe("原文已变（卡上「覆盖应用」）：AI 说「可以」也不替作者按，报回去带 needs_author", () => {
+describe("原文已变：名单里的类这只手不碰；名单外报失败走 reportUntilHeard（HAND30）", () => {
   const first = chapterText.slice(0, manuscriptParagraphRanges(chapterText)[0].to);
 
   /** 「替换第 1 段」，记下的原文是作者改之前那一版（现在的第 1 段已经和它不一样了）。 */
@@ -365,22 +387,35 @@ describe("原文已变（卡上「覆盖应用」）：AI 说「可以」也不�
     };
   }
 
-  /** 「未拆的信」(b5) 的范围：提议那一刻起点早 10 个字，作者后来拖成了现在这样。 */
+  /** 「未拆的信」(b5) 的范围（第 5 批搬到后端）：提议那一刻起点早 10 个字，作者后来拖成了现在这样。 */
   function rangeDrift(): ChangeItemView {
-    return range("r", "s3", { base: { chapterId: "c3", rangeStart: b5.start - 10, rangeEnd: b5.end } });
+    return {
+      ...rewrite("r", "s3", "", ""),
+      kind: "beat.range",
+      target: { beatId: "b5" },
+      payload: { beatId: "b5", rangeStart: b5.start, rangeEnd: b5.end - 20 },
+      base: { chapterId: "c3", rangeStart: b5.start - 10, rangeEnd: b5.end },
+    };
   }
 
-  it("一条节拍范围、一条段号正文、一条计划节点正文，作者都在提议之后改过：卡没被应用、还是待处理，作品没写；节拍范围那一笔报回去带 needs_author、why 是卡上那一句，段号正文和计划节点正文（名单里的类）这只手不按也不报", async () => {
+  /** 名单外的拆节拍（第 6 批），那一拍已经不在了：卡上没有「应用」，`adoptForAi` 经 `reportUntilHeard` 报 `CANNOT_ADOPT`。 */
+  function missingSplit(): ChangeItemView {
+    return beatSplitItem("m", "s4", {
+      target: { beatId: "b9" },
+      payload: { beatId: "b9", newBeatId: "b9b", offset: SPLIT_OFFSET, newTitle: "拆出后半", preview: { before: B5_SPLIT_BEFORE, after: B5_SPLIT_AFTER } },
+    });
+  }
+
+  it("段号正文、计划节点正文、节拍范围（均已搬到后端）原文已变：卡上照旧标原文已变，前端这只手对它们既不按也不报，作品和清单都不动", async () => {
     const items = [paragraphDrift(), nodeBodyDrift(), rangeDrift()];
     const calls = stub(items);
     const session = open();
     await listed(3);
+    expect(needsAuthorOf(rangeDrift(), workTextOf(work, {}), undefined)).toBe("已经变过 · 范围");
     act(() => session().noteAiDecision(THREAD, "call-1", ["p", "n", "r"]));
-    await waitFor(() => expect(reports(calls)).toHaveLength(1));
     await tick();
     await tick();
     expect(statusOf(items)).toEqual(["p:pending", "n:pending", "r:pending"]);
-    // 「开着哪条」那一笔（`PUT /agent/open-thread`，单 32：进到新对话界面那一下就写）只进协作库、不写作品，不算。节拍范围写的是 `PATCH /beats/…`。
     expect(
       calls.filter(
         (call) =>
@@ -388,16 +423,8 @@ describe("原文已变（卡上「覆盖应用」）：AI 说「可以」也不�
           (call.method === "PATCH" && (call.url.includes("/change-items/") || call.url.includes("/beats/"))),
       ),
     ).toEqual([]);
-    /*
-      ~~段号正文那一笔（「第 1 段在提议之后改过。……」）~~：正文第 4 批搬到了后端（单子 order-adopt-b4）；报回去的换成节拍范围那一笔。结构族那一句是判定的
-      `headline`「已经变过 · 范围」（`needsAuthorOf` 那一处判，卡登记给那只手的就是它；卡上那一行只摆「原文已变」）。
-    */
-    const why = "已经变过 · 范围";
-    expect(needsAuthorOf(rangeDrift(), workTextOf(work, {}), undefined)).toBe(why);
-    expect(reports(calls).map((one) => one.body)).toEqual([{ itemId: "r", why, code: "needs_author" }]);
-    // 名单里的类（段号正文、计划节点正文）：后端在工具里自己判、自己回 needs_author，这只手不碰它们——不按（没有 adopt）、不报。
     expect(calls.filter((call) => call.url.endsWith("/change-items/adopt"))).toEqual([]);
-    expect(reports(calls).every((one) => one.url.includes("/decisions/call-1"))).toBe(true);
+    expect(reports(calls)).toEqual([]);
   });
 
   /*
@@ -405,24 +432,28 @@ describe("原文已变（卡上「覆盖应用」）：AI 说「可以」也不�
     `{accepted: false}`、不记。~~报一次、回包不看~~：后端白等 30 秒，回给模型「作者那边 30 秒内没有执行」。这一次调用还在等就再报，收下了就停。
   */
   it("报回去那一笔后端没收下（还没登记在等）、这一次调用还在等：再报一次，收下了就停（HAND30）", async () => {
-    // ~~段号正文~~：正文第 4 批搬到了后端（单子 order-adopt-b4），这只手不报它；换成名单外的节拍范围。
-    const calls = stub([rangeDrift()], [], (nth) => nth > 0);
+    // ~~段号正文 / 节拍范围~~：第 4、5 批搬到了后端，这只手不报它们；换成名单外的拆节拍。
+    const calls = stub([missingSplit()], [], (nth) => nth > 0);
     const session = open();
-    await listed(1);
-    act(() => session().noteAiDecision(THREAD, "call-1", ["r"], () => true));
+    await waitFor(() => expect(card("m")).not.toBeNull());
+    await tick();
+    act(() => session().noteAiDecision(THREAD, "call-1", ["m"], () => true));
     await waitFor(() => expect(reports(calls)).toHaveLength(2));
     await tick();
     await tick();
     expect(reports(calls)).toHaveLength(2);
-    expect(reports(calls).map((one) => one.body?.code)).toEqual(["needs_author", "needs_author"]);
+    expect(reports(calls).map((one) => one.body)).toEqual([
+      { itemId: "m", why: CANNOT_ADOPT },
+      { itemId: "m", why: CANNOT_ADOPT },
+    ]);
   });
 
   it("这一次调用已经有结果了（不在等）：后端回没收下也不再报", async () => {
-    // 同上一条：~~段号正文~~ 换成名单外的节拍范围（第 4 批，单子 order-adopt-b4）。
-    const calls = stub([rangeDrift()], [], () => false);
+    const calls = stub([missingSplit()], [], () => false);
     const session = open();
-    await listed(1);
-    act(() => session().noteAiDecision(THREAD, "call-1", ["r"], () => false));
+    await waitFor(() => expect(card("m")).not.toBeNull());
+    await tick();
+    act(() => session().noteAiDecision(THREAD, "call-1", ["m"], () => false));
     await waitFor(() => expect(reports(calls)).toHaveLength(1));
     await tick();
     await tick();

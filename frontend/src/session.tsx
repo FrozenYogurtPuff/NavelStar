@@ -2024,7 +2024,7 @@ export type Session = {
    * 撤回名单里的一条（`POST /change-items/{id}/undo`，后端一趟做完），成了就接书；发出去了没回话（`sent: false` 带 `failure`）也接一次（后端可能已经撤回了）。
    * `chapters` 是要冻住的那几章。确认框调用方先问。
    */
-  undoRemote: (itemId: string, chapters: readonly string[]) => Promise<RemoteUndoEnd>;
+  undoRemote: (itemId: string, chapters: readonly string[], confirmInverted?: readonly string[]) => Promise<RemoteUndoEnd>;
   /**
    * 「撤回这一批」（BATCHDELETE 第 3 步，`POST /change-items/batches/{batchId}/undo`，后端倒着逐条撤、整批一个点）：先落定，撤回了至少一条就接书；发出去了没回话也接一次
    * （同 `undoRemote`）。不冻章：前端不知道这一批碰了哪几章（一批可能上百章），往返途中作者打的字照接书那一道（`landRemoteWork` 的 `since`）留着。确认框调用方先问。
@@ -10827,6 +10827,23 @@ function SessionState({
       const shaped = chapterShapedRefusal(renaming);
       if (shaped !== undefined) return { sent: false, refusal: shaped };
     }
+    /*
+      挪章（第 5 批搬到了后端，单子 order-adopt-b5）：同上面改章名（fe-frozen2 B）——这一章自己或挪出去 / 挪进来的两卷里有章级拆 / 合在路上时不开，
+      卡上照旧说「「雨夜」那一章正在拆分，等它存好再应用。」。~~老路在 `relocateChapter` 里拦（`chapterShapedRefusal`）~~。
+    */
+    if (proposal?.kind === "chapter.move") {
+      const payload = proposal.payload as Record<string, unknown> | null;
+      const moving = typeof payload?.chapterId === "string" ? payload.chapterId : undefined;
+      if (moving !== undefined) {
+        const current = chaptersRef.current.find((one) => one.id === moving);
+        const dest = payload?.volumeId === null || typeof payload?.volumeId === "string" ? (payload.volumeId as string | null) : undefined;
+        const vols: (string | null)[] = [];
+        if (current !== undefined) vols.push(current.volumeId);
+        if (dest !== undefined) vols.push(dest);
+        const shaped = chapterShapedRefusal(moving, vols);
+        if (shaped !== undefined) return { sent: false, refusal: shaped };
+      }
+    }
     const frozen = firstFrozenRefusal(chapters.filter((id) => !run.frozen.has(id)));
     if (frozen !== undefined) return { sent: false, refusal: frozen };
     const settling = queue.settle();
@@ -10866,7 +10883,11 @@ function SessionState({
    * 撤回名单里的一条（第七节）：落定 → 冻住 `chapters`（撤回删节拍：节拍放回那一章；删章放回来的那一章本来不在屏幕上，不冻）→ `POST …/undo`（判、
    * 打「撤回变更前」的点、写回、回到待处理，一趟在后端做完）→ 撤回成了就接书 → 解冻。确认框（`UNDO_CONFIRM`）在调用方先问。
    */
-  const undoRemote = async (itemId: string, chapters: readonly string[]): Promise<RemoteUndoEnd> => {
+  const undoRemote = async (
+    itemId: string,
+    chapters: readonly string[],
+    confirmInverted?: readonly string[],
+  ): Promise<RemoteUndoEnd> => {
     // 撤回成了它就读成待处理：不再叠成已采纳（`adoptedAhead`）。撤不成，读回来本来就是已采纳。
     setAdoptedAhead((held) => {
       if (!held.has(itemId)) return held;
@@ -10876,12 +10897,38 @@ function SessionState({
     });
     const frozen = firstFrozenRefusal(chapters);
     if (frozen !== undefined) return { sent: false, refusal: frozen };
+    /*
+      撤回改章名 / 挪章（第 3 / 5 批搬到了后端，CONTROL 11-27 提醒）：同上面 `adoptRemote`（fe-frozen2 B）——这一章自己，或者挪章撤回跨卷时的
+      现所在卷 + 撤回目标卷里有章级拆 / 合在路上时不开（同老路 `relocateChapter` 传 `[chapter.volumeId, volumeId]`）。
+    */
+    const undoProposal = proposalOf(itemId);
+    if (undoProposal?.kind === "chapter.rename") {
+      const renaming = (undoProposal.payload as Record<string, unknown> | null)?.chapterId;
+      if (typeof renaming === "string") {
+        const shaped = chapterShapedRefusal(renaming);
+        if (shaped !== undefined) return { sent: false, refusal: shaped };
+      }
+    } else if (undoProposal?.kind === "chapter.move") {
+      const app = undoProposal.application as Record<string, unknown> | null | undefined;
+      const payload = undoProposal.payload as Record<string, unknown> | null | undefined;
+      const moving = typeof app?.chapterId === "string" ? app.chapterId : typeof payload?.chapterId === "string" ? payload.chapterId : undefined;
+      if (moving !== undefined) {
+        const current = chaptersRef.current.find((one) => one.id === moving);
+        const before = app?.before as Record<string, unknown> | null | undefined;
+        const backVol = before?.volumeId === null || typeof before?.volumeId === "string" ? (before.volumeId as string | null) : undefined;
+        const vols: (string | null)[] = [];
+        if (current !== undefined) vols.push(current.volumeId);
+        if (backVol !== undefined) vols.push(backVol);
+        const shaped = chapterShapedRefusal(moving, vols);
+        if (shaped !== undefined) return { sent: false, refusal: shaped };
+      }
+    }
     const settling = queue.settle();
     if (settling !== null && !(await settling)) return { sent: false, refusal: refuse(UNSETTLED_BEFORE_REMOTE, true) };
     const since = editMarks();
     freezeChapters(chapters, "正在撤回…", "这一章正在撤回一条提议", true);
     try {
-      const answered = await undoOnBackend(itemId);
+      const answered = await undoOnBackend(itemId, confirmInverted);
       if (!answered.ok) {
         /*
           发出去了、没回话（连不上、换网、不是 2xx）：后端可能已经撤回了。~~直接交回那一句~~——放回来的那一章 / 那一拍屏幕上要等下一次接书或刷新（单 23

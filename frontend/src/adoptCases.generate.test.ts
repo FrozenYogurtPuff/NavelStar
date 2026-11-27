@@ -15,6 +15,7 @@ import {
 import { manuscriptParagraphRanges, shiftBeatRangesAtEdits } from "./manuscript";
 import { chapterPositionAfter, chapterSiblings, moveTimeNode, positionAfter, positionAfterByPosition } from "./model";
 import type { Beat, CardCategory, Chapter, Concept, FieldDef, Material, Note, NoteFolder, PlanNode, Relation, StoryLine, TextRef, Work, WritingRule } from "./types";
+import { legacyDeleteRecordOf } from "./test-fixtures/backendRecord";
 import { undoWorkOf, workTextOf } from "./variants/VariantAWrite";
 
 /**
@@ -3022,9 +3023,9 @@ const legacyAdopted = (kind: string, target: Record<string, unknown>, payload: R
   return item(kind, target, payload, base, { status: "adopted", application: application as ChangeItemView["application"], adoptedAt: "2026-11-20T00:00:00Z" });
 };
 
-/** 前端老路那几支（`applicationOf`）拼的老形状记录：只拿来搭已采纳的条目，不进 `records`。 */
+/** 老形状记录：只拿来搭已采纳的条目（测后端对旧库老记录的撤回兼容），不进 `records`。 */
 function legacyRecord(apply: ChangeApply, before: Work, after: Work): unknown {
-  return applicationOf(apply, undoWorkOf(before), undoWorkOf(after), { createdId: null });
+  return legacyDeleteRecordOf(apply, undoWorkOf(before)) ?? applicationOf(apply, undoWorkOf(before), undoWorkOf(after), { createdId: null });
 }
 
 /** 设置两类的记录：照前端 `applicationOf` 现算，同名冻住的那一条换成新算的；现算出来是 `null`、冻住的那一条不是（前端那两支删了）就留着冻住的。 */

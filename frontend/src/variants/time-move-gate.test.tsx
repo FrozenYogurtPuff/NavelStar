@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { SessionProvider, useSession, type Session, type WriteRefusal } from "../session";
 import type { Work } from "../types";
-import { TimeMoveHost, useTimeMoveGate, type TimeMoveGate } from "./TimeMoveHost";
+import { TimeMoveHost, useTimeMoveAsk, useTimeMoveGate, type TimeMoveAskFn, type TimeMoveGate } from "./TimeMoveHost";
 
 /**
  * 挪时间点会让卡的在场区间颠倒（EXP-BATCH3 单 10 · T6，单子 order-fe-structure-ops 第一条；合同 `contracts/structure-ops.json` 的 `timeMove`）。
@@ -62,12 +62,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function open(): { session: () => Session; gate: () => TimeMoveGate } {
+function open(): { session: () => Session; gate: () => TimeMoveGate; askOnly: () => TimeMoveAskFn } {
   let session: Session | null = null;
   let gate: TimeMoveGate | null = null;
+  let askOnly: TimeMoveAskFn | null = null;
   function Probe() {
     session = useSession();
     gate = useTimeMoveGate();
+    askOnly = useTimeMoveAsk();
     return null;
   }
   render(
@@ -85,6 +87,10 @@ function open(): { session: () => Session; gate: () => TimeMoveGate } {
     gate: () => {
       if (gate === null) throw new Error("gate missing");
       return gate;
+    },
+    askOnly: () => {
+      if (askOnly === null) throw new Error("askOnly missing");
+      return askOnly;
     },
   };
 }
@@ -265,5 +271,68 @@ describe("撤回一次确认过的挪（CONTROL 11-05 FSTRUCT-Q1；采纳记录�
     fireEvent.click(within(dialog() as HTMLElement).getByRole("button", { name: "仍然挪" }));
     expect(await running).toBe(true);
     await waitFor(() => expect(swapped).toEqual([[{ kind: "concept", id: "k3" }]]));
+  });
+});
+
+describe("只问不写（useTimeMoveAsk，第 5 批 order-adopt-b5，CONTROL 11-27 定 ②）", () => {
+  function startAsk(askOnly: () => TimeMoveAskFn): Promise<{ confirmInverted?: string[] } | null> {
+    let running: Promise<{ confirmInverted?: string[] } | null> = Promise.resolve(null);
+    act(() => {
+      running = askOnly()(MOVE);
+    });
+    return running;
+  }
+
+  it("会颠倒：弹框点名那几张，点「仍然挪」交回 confirmInverted，不发 PUT、不动本地时间轴", async () => {
+    const sent = stub({ impact: [K3] });
+    const { session, askOnly } = open();
+    const running = startAsk(askOnly);
+    await waitFor(() => expect(dialog()).not.toBeNull());
+    fireEvent.click(within(dialog() as HTMLElement).getByRole("button", { name: "仍然挪" }));
+    expect(await running).toEqual({ confirmInverted: ["k3"] });
+    expect(puts(sent)).toEqual([]);
+    expect(sf2Order(session)).toEqual(["t1", "t2", "sf3"]);
+    expect(k3(session)).toMatchObject({ existsFrom: "t1", existsUntil: "t2" });
+  });
+
+  it("会颠倒、作者点取消：交回 null，不发 PUT、不动本地时间轴", async () => {
+    const sent = stub({ impact: [K3] });
+    const { session, askOnly } = open();
+    const running = startAsk(askOnly);
+    await waitFor(() => expect(dialog()).not.toBeNull());
+    fireEvent.click(within(dialog() as HTMLElement).getByRole("button", { name: "取消" }));
+    expect(await running).toBeNull();
+    expect(puts(sent)).toEqual([]);
+    expect(sf2Order(session)).toEqual(["t1", "t2", "sf3"]);
+  });
+
+  it("不会颠倒：不弹框，交回空对象，不发 PUT", async () => {
+    const sent = stub({ impact: [] });
+    const { askOnly } = open();
+    expect(await startAsk(askOnly)).toEqual({});
+    expect(dialog()).toBeNull();
+    expect(puts(sent)).toEqual([]);
+  });
+
+  it("撤回时带 swapped：会颠倒的恰好是当初对调的那几张不弹框、直接交回 confirmInverted；多了一张照常弹框（CONTROL 11-05 FSTRUCT-Q1）", async () => {
+    const K2 = { kind: "concept", id: "k2", title: "巡夜司" } as const;
+    stub({ impact: [K3] });
+    const { askOnly } = open();
+    let exact: Promise<{ confirmInverted?: string[] } | null> = Promise.resolve(null);
+    act(() => {
+      exact = askOnly()(MOVE, [{ kind: "concept", id: "k3" }]);
+    });
+    expect(await exact).toEqual({ confirmInverted: ["k3"] });
+    expect(dialog()).toBeNull();
+
+    stub({ impact: [K2, K3] });
+    let extra: Promise<{ confirmInverted?: string[] } | null> = Promise.resolve(null);
+    act(() => {
+      extra = askOnly()(MOVE, [{ kind: "concept", id: "k3" }]);
+    });
+    await waitFor(() => expect(dialog()).not.toBeNull());
+    expect((dialog() as HTMLElement).textContent).toContain("「巡夜司」、「青绫纸」");
+    fireEvent.click(within(dialog() as HTMLElement).getByRole("button", { name: "仍然挪" }));
+    expect(await extra).toEqual({ confirmInverted: ["k2", "k3"] });
   });
 });

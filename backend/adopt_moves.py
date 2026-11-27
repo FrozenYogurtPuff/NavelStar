@@ -733,7 +733,11 @@ def _adopt_write(package: str, apply: Mapping[str, Any], work: Mapping[str, Any]
 
 
 def _undo_write(package: str, apply: Mapping[str, Any], work: Mapping[str, Any]) -> None:
-    """撤回那一笔：底稿 = 判撤回读过的那几组（`_UNDO_FACTS`）；挪时间点照记录里的 `swapped` 认对调回去的那几张。"""
+    """撤回那一笔：底稿 = 判撤回读过的那几组（`_UNDO_FACTS`）；挪时间点照记录里的 `swapped` 认对调回去的那几张，作者在确认框另点了仍然挪则照 `confirmInverted`。"""
+    if apply.get("to") == "timePointMove" and "confirmInverted" in apply:
+        confirm = frozenset(str(one) for one in apply["confirmInverted"])
+        _write(package, apply, work, _UNDO_FACTS["timePointMove"], confirm, None)
+        return
     recorded = [one for one in apply.get("swapped") or [] if isinstance(one, Mapping)] if apply.get("to") == "timePointMove" else None
     confirm = frozenset(str(one.get("id")) for one in recorded or [])
     _write(package, apply, work, _UNDO_FACTS[str(apply["to"])], confirm, recorded)

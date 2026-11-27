@@ -64,6 +64,21 @@ export function useTimeMoveGate(): TimeMoveGate {
   return useContext(TimeMoveContext);
 }
 
+/**
+ * 同一道门，**只问、不写**（采纳搬到后端第 5 批，单子 order-adopt-b5，CONTROL 11-27 定 ②）：卡上「应用」一条「挪时间点」提议，写那一笔在后端
+ * （`POST /change-items/adopt`），前端只在调后端之前问作者。会颠倒、作者按取消交回 `null`（什么都不发、不打点）；不会颠倒或作者点「仍然挪」
+ * 交回 `{ confirmInverted }`（空数组时不带，并进 `AdoptSeen` 交给后端）。
+ */
+export type TimeMoveAskFn = (move: TimeMove, swapped?: readonly SwappedCard[]) => Promise<{ confirmInverted?: string[] } | null>;
+
+const TimeMoveAskContext = createContext<TimeMoveAskFn>(() => {
+  throw new Error("TimeMoveHost 不在上面：挪时间点的采纳没有经过问颠倒那道门。");
+});
+
+export function useTimeMoveAsk(): TimeMoveAskFn {
+  return useContext(TimeMoveAskContext);
+}
+
 type Asking = { ask: TimeMoveAsk; settle: (ok: boolean) => void };
 
 export function TimeMoveHost({ children }: { children: ReactNode }) {
@@ -109,6 +124,25 @@ export function TimeMoveHost({ children }: { children: ReactNode }) {
     [ask],
   );
 
+  // 只问不写（第 5 批，单子 order-adopt-b5，CONTROL 11-27 定 ②）：挪不过去的直接放给后端判 `target_missing`，不在这里截胡。
+  // 撤回时带 `swapped`：会颠倒的恰好是当初对调的那几张就不弹框（CONTROL 11-05 FSTRUCT-Q1）；多了或少了照常弹框。
+  const askOnly = useCallback<TimeMoveAskFn>(
+    async (move, swapped) => {
+      const early = latest.current.session.timeMovePlace(move.id, move.parentId, move.position);
+      if ("why" in early) return {};
+      await latest.current.session.settleWrites();
+      const place = latest.current.session.timeMovePlace(move.id, move.parentId, move.position);
+      if ("why" in place) return {};
+      const load = await fetchTimeMoveImpact(move.id, place);
+      const cards = load.ok ? load.value : [];
+      if (cards.length === 0) return {};
+      if (sameCards(cards, swapped)) return { confirmInverted: cards.map((card) => card.id) };
+      if (!(await ask(cards))) return null;
+      return { confirmInverted: cards.map((card) => card.id) };
+    },
+    [ask],
+  );
+
   const answer = (ok: boolean) => {
     if (asking === null) return;
     pending.current = null;
@@ -118,6 +152,7 @@ export function TimeMoveHost({ children }: { children: ReactNode }) {
 
   return (
     <TimeMoveContext.Provider value={gate}>
+      <TimeMoveAskContext.Provider value={askOnly}>
       {children}
       {asking !== null && (
         <div
@@ -150,6 +185,7 @@ export function TimeMoveHost({ children }: { children: ReactNode }) {
           </div>
         </div>
       )}
+      </TimeMoveAskContext.Provider>
     </TimeMoveContext.Provider>
   );
 }

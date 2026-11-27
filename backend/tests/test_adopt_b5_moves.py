@@ -586,7 +586,7 @@ def test_ai_leaves_an_inverting_time_move_to_the_author(seeded: Path, ids: Ids, 
 def test_undo_of_a_confirmed_inversion_refuses_when_other_cards_would_invert_now(seeded: Path, ids: Ids, client: TestClient) -> None:
     item = _inverting(seeded)
     _adopt(client, str(item["id"]), seen={str(item["id"]): {"outcome": "ready", "confirmInverted": ["k1"]}})
-    # 采纳之后作者给 k2 也定了 t2 → t1 的区间（挪回去 t1 回到 t2 前面，k2 就颠倒了），记录里没有它：后端问不了作者，不写。
+    # 采纳之后作者给 k2 也定了 t2 → t1 的区间（挪回去 t1 回到 t2 前面，k2 就颠倒了），记录里没有它：不带确认不写；作者在确认框点了仍然挪带 confirmInverted 就两张一起对调。
     with connect(seeded) as conn:
         conn.execute("UPDATE concept SET exists_from='t2', exists_until='t1' WHERE id='k2'")
         conn.commit()
@@ -594,6 +594,13 @@ def test_undo_of_a_confirmed_inversion_refuses_when_other_cards_would_invert_now
     undone = _undo(client, str(item["id"]))
     assert (undone["outcome"], undone["code"]) == ("refused", "modified"), undone
     assert _dump(seeded) == before
+    confirmed = client.post(f"/change-items/{item['id']}/undo", json={"confirmInverted": ["k1", "k2"]})
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["outcome"] == "reverted", confirmed.json()
+    assert _time_order(load_work(seeded), ids) == ["t1", "t2", "sf3"]
+    assert _k1(seeded) == ("t1", "t2")
+    k2 = _find(load_work(seeded)["concepts"], "k2")
+    assert (k2["existsFrom"], k2["existsUntil"]) == ("t1", "t2")
 
 
 # ---------------------------------------------------------------------------
