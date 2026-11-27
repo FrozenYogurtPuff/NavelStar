@@ -74,7 +74,7 @@ async function seed(world: World, threadId: string, text: string): Promise<void>
       messages: [{ id: `seed-user-${threadId}`, role: "user", content: text }],
       tools: [],
       context: [],
-      forwardedProps: { contextText: "种子轮", includeRecap: false, canDecide: true },
+      forwardedProps: { contextText: "种子轮", includeRecap: false },
     }),
   });
   const body = await response.text();

@@ -366,12 +366,11 @@ test("10.2 节拍：AI 删掉的那个节拍上作者改了还没存的名字留
   await expect(saveStatus(page)).toHaveText("已保存");
 });
 
-test("混着一起采纳：一条删章（后端）+ 一条合并章（前端老路），「连同前面的一起同意」→ 两条都成、「应用变更前」的点只多一个", async ({ page, world }) => {
+test("一起采纳：一条删章 + 一条合并章（第 6 批均已搬到后端），「连同前面的一起同意」→ 两条都走后端成、「应用变更前」的点只多一个", async ({ page, world }) => {
   test.setTimeout(180_000);
   const sent = watchRequests(page);
   await openChapter(page, "对质");
-  // ~~挪章~~（第 5 批，单子 order-adopt-b5）、~~改章名~~（第 3 批，单子 order-adopt-b3）均已搬到后端，名单外的例子换成合并章（第 6 批，还走前端老路）。
-  // 同卷「删章 + 挪章」一起采纳不再 422 另由 `adopt-b5.spec.ts` 专门钉住。
+  // 第 6 批收官（单子 order-adopt-b6）：69 类全归后端采纳，删章 + 合并章同走 POST /change-items/adopt，零老路写入。
   await say(page, "把「旧档重启」这一章删掉，再把「入司」和「名册」合成一章", "提好了。");
   await expect(cards(page, 0)).toHaveCount(2, { timeout: 15_000 });
   const pointsBefore = await historyCount(world, "before-apply");
@@ -391,8 +390,9 @@ test("混着一起采纳：一条删章（后端）+ 一条合并章（前端老
   await expect(tree(page).locator('[data-chapter-block="c2"]')).toHaveCount(0, { timeout: 15_000 });
 
   expect(await historyCount(world, "before-apply")).toBe(pointsBefore + 1);
-  // 删章走后端、合并章走前端老路（`POST /chapters/merge` + 记账）。
-  expect(sent.filter((one) => one.method === "POST" && one.path === "/change-items/adopt")).toHaveLength(1);
+  // 第 6 批后两条均走后端 `POST /change-items/adopt`，不再发前端 `DELETE` / `POST /chapters/merge`。
+  expect(sent.filter((one) => one.method === "POST" && one.path === "/change-items/adopt")).toHaveLength(2);
   expect(sent.filter((one) => one.method === "DELETE")).toEqual([]);
-  expect(sent.some((one) => one.method === "POST" && one.path === "/chapters/merge")).toBe(true);
+  expect(sent.filter((one) => one.method === "POST" && one.path === "/chapters/merge")).toEqual([]);
+  expect(sent.filter((one) => one.method === "PATCH" && one.path.endsWith("/status"))).toEqual([]);
 });
