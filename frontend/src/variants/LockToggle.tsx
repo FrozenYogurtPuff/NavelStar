@@ -142,7 +142,8 @@ export function LockToggle({
     （CONTROL 10-29：撤完那一份不许写回书）。
   */
   const lock = useLiveLock();
-  const blocked = session.liveRecalled !== null ? lock.step("改锁定") : null;
+  // 在看历史修改时，或者这一页只能看（单子 order-fix-readonly-import）：改不了锁定，悬停说为什么（`useLiveLock` 按哪一样锁着说）。
+  const blocked = session.liveRecalled !== null || session.bookElsewhere ? lock.step("改锁定") : null;
   const state = lockStateOf(session.planWork);
   const key = lockKey(target);
   const pending = session.lockPending[key];

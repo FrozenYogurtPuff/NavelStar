@@ -436,6 +436,9 @@ class ImportedModelSettingsOffer(ModelSettingsCount):
 
 class PackageImported(ResponseModel):
     imported: bool
+    generation: int | None = Field(
+        default=None,
+        description="导进开着的那一本以后的新代次（同切书加一；导进别的那本不加，是 null）。页面记下它，别的标签页手里的旧代次再写被挡下（单子 order-fix-readonly-import）。")
     model_settings: ImportedModelSettingsOffer | None = Field(
         description="包里带着模型设置：几个档案、几个带密钥、领取码（单 34，先问作者、点了才加）；没带是 null。")
 
@@ -2363,7 +2366,9 @@ async def package_generation_guard(request: Request) -> None:
     if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
         return
     # 数据迁移管的是整个程序、不是开着的那一本：同切书、建书，不看代次（导入自己会关掉开着的书、把代次加一）。
-    if request.url.path.startswith(("/packages", "/data-migration")):
+    # ~~作品包导入也不看~~（单子 order-fix-readonly-import，CONTROL 11-27）：它换的是**后台此刻选中的那一本**——别的标签页刚切到另一本时，这一页
+    # （还以为开着原来那本）一导入盖的是另一本。照写接口查代次。
+    if request.url.path.startswith(("/packages", "/data-migration")) and request.url.path != "/packages/import":
         return
     raw = request.headers.get("X-NavelStar-Package-Generation")
     if raw is None:
@@ -2944,8 +2949,19 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         from .package_transfer import import_package
 
         payload = b"".join([chunk async for chunk in request.stream()])
+        target = selected_package(package)
         # 包里带着模型设置（单 34）：暂存在这个进程里，回包只说几个档案和一个领取码；作者点了才调下面那一条加进来。
-        return import_package(str(selected_package(package)), payload, keep_model_settings=app.state.pending_model_settings.put)
+        result = import_package(str(target), payload, keep_model_settings=app.state.pending_model_settings.put)
+        current = app.state.default_package
+        if current is None or Path(target).resolve() != Path(current).resolve():
+            return {**result, "generation": None}
+        # 导进开着的那一本 = 整本换成了另一份：代次加一（同切书，单子 order-fix-readonly-import）。别的标签页手里的旧代次再写被
+        # `package_generation_guard` 挡下、说「别的地方已经切换了作品」，不会照旧往换掉之前的那一份上写。开着的页面经推送知道（`package` 事件）。
+        generation = int(app.state.package_generation) + 1
+        save_last_package(Path(current).name, generation)
+        app.state.package_generation = generation
+        app.state.events.publish("package", generation=generation)
+        return {**result, "generation": generation}
 
     @app.post("/packages/import/model-settings", response_model=None,
               responses={200: {"model": ImportedModelSettingsAdded}, 404: {"model": ModelSettingsExpired}})

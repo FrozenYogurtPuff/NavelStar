@@ -109,6 +109,8 @@ import {
   type HistoryFilter,
   type HistoryRow,
 } from "./versions";
+import { useBookElsewhere } from "../session";
+import { elsewhereStep } from "../bookReadOnly";
 
 /**
  * 作品级的「历史版本」面板（2026-09-30 重做）。
@@ -557,6 +559,8 @@ function VersionDetail({
   /** 清单里点开的那一条「此项历史 ›」：切到单项、选中那一样（作者 11-15 批的单子）。 */
   onItemHistory: (change: HistoryChange) => void;
 }) {
+  // 这一页只能看（单子 order-fix-readonly-import）：判锁的那几颗按钮灰着、悬停说那一句。
+  const elsewhere = useBookElsewhere();
   const manual = isManual(row);
   const [comparing, setComparing] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
@@ -656,10 +660,10 @@ function VersionDetail({
               <div className="flex flex-wrap items-center gap-2">
                 {manual ? (
                   <h3 className="min-w-0 break-words font-serif text-[20px] font-semibold text-(color:--c-273331)">
-                    <button
+                    <button disabled={elsewhere}
                       ref={renameButton}
                       type="button"
-                      title="点击重命名"
+                      title={elsewhere ? elsewhereStep("改这一份") : "点击重命名"}
                       aria-label={`重命名：${versionTitle(row)}`}
                       onClick={() => setDraft(versionTitle(row))}
                       className="rounded-md text-left decoration-(color:--c-d8cfc4) decoration-dotted underline-offset-4 transition hover:underline"
@@ -738,7 +742,7 @@ function VersionDetail({
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-(color:--c-ece5dc) px-8 py-4">
         {manual && (
-          <button
+          <button disabled={elsewhere} title={elsewhere ? elsewhereStep("改这一份") : undefined}
             type="button"
             onClick={onAskDelete}
             className="rounded-lg px-3 py-2 text-[13px] text-(color:--c-9c4c4c) transition hover:bg-(color:--c-f6e0e0)/60"
@@ -1655,8 +1659,8 @@ export function HistoryPage({
           <SaveButton
             origin="detail"
             open={naming?.origin === "detail"}
-            disabled={identical}
-            hint="与最近的版本相同，无需保存"
+            disabled={identical || session?.bookElsewhere === true}
+            hint={session?.bookElsewhere === true ? elsewhereStep("手动保存") : "与最近的版本相同，无需保存"}
             buttonRef={detailSaveRef}
             onClick={() => openNaming("detail")}
           />
@@ -1679,7 +1683,14 @@ export function HistoryPage({
           title="历史"
           action={
             <div className="relative">
-              <SaveButton origin="header" open={naming?.origin === "header"} buttonRef={headerSaveRef} onClick={() => openNaming("header")} />
+              <SaveButton
+                origin="header"
+                open={naming?.origin === "header"}
+                disabled={session?.bookElsewhere === true}
+                hint={elsewhereStep("手动保存")}
+                buttonRef={headerSaveRef}
+                onClick={() => openNaming("header")}
+              />
               {naming?.origin === "header" && (
                 <div className="absolute left-0 top-full z-20 mt-2 w-[300px] max-w-[calc(100vw-120px)] rounded-xl border border-(color:--c-d8cfc4) bg-(color:--c-fffdf9) p-4 shadow-xl">
                   {saveForm("header")}

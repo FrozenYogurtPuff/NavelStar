@@ -5,6 +5,8 @@ import { LAYER } from "../layers";
 import { formatTokens } from "../settings/ContextWindowSection";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import { Glyph } from "../ui";
+import { useBookElsewhere } from "../session";
+import { elsewhereStep } from "../bookReadOnly";
 import { useAnsweringThreads } from "./answering";
 import { compressThread, shouldHintCompaction, undoThreadCompress, useThreadCompaction } from "./compactionStore";
 import { usageCells } from "./roundUsage";
@@ -99,7 +101,9 @@ export function CompressButton({ threadId, answering, tone }: { threadId: string
   const running = length?.compaction.running === true;
   // 同一条对话开了两份、另一个标签正在答这一条（作者 11-20 定「能开两份，在答时另一边等着」）：这一份也灰着（`answering` 只说这一份自己在答）。
   const answeringAnywhere = useAnsweringThreads();
-  const blocked = threadId === null || answering || (threadId !== null && answeringAnywhere.has(threadId)) || running || pending !== null;
+  // 这一页只能看（单子 order-fix-readonly-import）：压缩写进这条对话，按不下去、悬停说那一句。
+  const elsewhere = useBookElsewhere();
+  const blocked = elsewhere || threadId === null || answering || (threadId !== null && answeringAnywhere.has(threadId)) || running || pending !== null;
   const className =
     tone === "header"
       ? "flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[12px] text-(color:--c-8b5716) transition hover:bg-(color:--c-efe7db) disabled:cursor-default disabled:text-(color:--c-c4bab0) disabled:hover:bg-transparent"
@@ -109,6 +113,7 @@ export function CompressButton({ threadId, answering, tone }: { threadId: string
       type="button"
       data-compress={tone}
       disabled={blocked}
+      title={elsewhere ? elsewhereStep("压缩") : undefined}
       onClick={() => {
         if (threadId !== null) void compressThread(threadId);
       }}
@@ -212,6 +217,7 @@ export function LongThreadNotes({
  */
 export function CompactedDivider({ threadId, active }: { threadId: string; active: ActiveSummary }) {
   const { pending } = useThreadCompaction(threadId);
+  const elsewhere = useBookElsewhere();
   const [viewing, setViewing] = useState(false);
   const cells = usageCells({
     requests: 1,
@@ -233,7 +239,14 @@ export function CompactedDivider({ threadId, active }: { threadId: string; activ
           {VIEW_SUMMARY_LABEL}
         </button>
         <span aria-hidden>·</span>
-        <button type="button" data-compacted-undo="" className={LINK} disabled={pending !== null} onClick={() => void undoThreadCompress(threadId)}>
+        <button
+          type="button"
+          data-compacted-undo=""
+          className={LINK}
+          disabled={pending !== null || elsewhere}
+          title={elsewhere ? elsewhereStep("撤回压缩") : undefined}
+          onClick={() => void undoThreadCompress(threadId)}
+        >
           {UNDO_COMPRESS_LABEL}
         </button>
         <span aria-hidden className="h-px flex-1 bg-(color:--c-e0d6ca)" />

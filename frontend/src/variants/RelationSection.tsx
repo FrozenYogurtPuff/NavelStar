@@ -7,6 +7,8 @@ import { DIFF_SIDE } from "../diff";
 import { LiveCell, LiveGhostRow, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { usePicker } from "./PickerHost";
 import { ProposedFieldValues } from "./ProposedCard";
+import { useBookElsewhere } from "../session";
+import { elsewhereStep } from "../bookReadOnly";
 
 const STATE_NOTE = {
   active: "",
@@ -31,13 +33,15 @@ export function RelationSection({
   concept: Concept;
   viewingId: string | null;
 }) {
+  // 这一页只能看（单子 order-fix-readonly-import）：判锁的那几颗按钮灰着、悬停说那一句。
+  const elsewhere = useBookElsewhere();
   const session = useSession();
   const openPicker = usePicker();
   const related = relationsOf(currentWork, concept.id);
   /**
    * 画着影子的时候这一段写不出去（L7）。判据同世界观页别处——`session.liveLocked`。
    */
-  const locked = session.liveLocked;
+  const locked = session.writeLocked;
   /**
    * 这一段上的影子。**认的是「这张卡是不是它的一端」**，不是排第几——关系不排序，
    * 而同一条关系在两端的卡上都要画得出来。
@@ -57,7 +61,7 @@ export function RelationSection({
       exclude: [concept.id],
       onPick: (otherId) => {
         // 框开着的时候 live 才亮起来也拦得住：闸问的是按下那一刻的状态。
-        if (session.liveLocked) return;
+        if (session.writeLocked) return;
         session.setRelationId(session.insertRelation(concept.id, otherId));
         session.setSettingView("relation");
       },
@@ -73,7 +77,7 @@ export function RelationSection({
             {related.length}
           </span>
         </div>
-        <button
+        <button disabled={elsewhere} title={elsewhere ? elsewhereStep("新建关系") : undefined}
           type="button"
           onClick={addRelation}
           className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1.5 text-[13px] text-(color:--c-6d6258) transition hover:border-(color:--c-c69745)"

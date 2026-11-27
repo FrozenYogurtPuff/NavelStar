@@ -93,7 +93,8 @@ export function useTextCellEdit(after: string): TextCellEdit | null {
   const item = useProposal(itemId);
   const state = useEditState(itemId);
   const held = useRef<{ itemId: string; path: readonly string[] } | null>(null);
-  if (session === null || itemId === null || !canEditProposal(item, view)) return null;
+  // 这一页只能看（单子 order-fix-readonly-import）：提议照看，不在 diff 上改（改了存不上——兜底那一道挡着改提议那一笔）。
+  if (session === null || session.bookElsewhere || itemId === null || !canEditProposal(item, view)) return null;
   const kept = held.current !== null && held.current.itemId === itemId && textAt(item.payload, held.current.path) !== null ? held.current.path : null;
   const paths = kept !== null ? [kept] : textPaths(item.payload).filter((path) => textAt(item.payload, path) === after);
   if (paths.length !== 1) return null;
@@ -132,7 +133,7 @@ export function useManuscriptEdit(after: string): ManuscriptEdit | null {
   const itemId = target?.itemId ?? null;
   const item = useProposal(itemId);
   const state = useEditState(itemId);
-  if (session === null || target === null || itemId === null || !canEditProposal(item, view)) return null;
+  if (session === null || session.bookElsewhere || target === null || itemId === null || !canEditProposal(item, view)) return null;
   const paint = target.paint;
   if (paint.of !== "manuscript") return null;
   if (item.kind !== "text.replace" && item.kind !== "text.insert") return null;

@@ -195,9 +195,9 @@ export function EditButton({ opensDialog = false, onClick }: { opensDialog?: boo
  * 已舍弃的那一张上「撤回」（单子 order-handoff-undo-discard B 段；作者 10-28「交接单放弃后，应该支持撤回（撤回放弃）」）：字按钮，样子由调用方给——卡上同
  * 「查看正文」那一档（收成一行那一处、展开以后按钮那一处），对话框底栏同那里的「查看正文」；悬停说撤回以后是什么样（`RESTORE_TITLE`）。
  */
-export function RestoreButton({ className, disabled, onClick }: { className: string; disabled: boolean; onClick: () => void }) {
+export function RestoreButton({ className, disabled, title, onClick }: { className: string; disabled: boolean; title?: string; onClick: () => void }) {
   return (
-    <button type="button" data-handoff-restore="" className={className} title={RESTORE_TITLE} disabled={disabled} onClick={onClick}>
+    <button type="button" data-handoff-restore="" className={className} title={title ?? RESTORE_TITLE} disabled={disabled} onClick={onClick}>
       撤回
     </button>
   );

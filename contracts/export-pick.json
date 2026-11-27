@@ -32,7 +32,7 @@
   "import": {
     "method": "post",
     "path": "/packages/import",
-    "response": ["imported", "modelSettings"],
+    "response": ["imported", "modelSettings", "generation"],
     "modelSettings": ["profiles", "withKey", "token"],
     "note": "包里没有协作对话 / 历史 / 索引 → 导入后就是没有（索引照旧会重新做）。包里带着模型设置：**不装、不加**，modelSettings 回几个档案、几个带密钥、一个领取码；没带是 null。前端问作者「要不要把包里的模型设置加到这台电脑上」，点了才调下面那一条；不问不加。领取码只在这个进程里、30 分钟内、用一次。"
   },

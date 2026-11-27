@@ -109,6 +109,7 @@ import { ListAction, ListHead, ListSearch, ListSegments } from "./ListSkeleton";
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
 import { SqueezeNotices } from "./SqueezeNotice";
 import { DOCUMENT_MIN_WIDTH, PANE_FIT_CLASS, planPaneMinWidth, WORLD_OVERVIEW_MIN_WIDTH } from "./paneFit";
+import { elsewhereStep } from "../bookReadOnly";
 
 export const variantName = "工作台";
 
@@ -795,6 +796,7 @@ function TopBar({
             onImported={afterImport}
             onSwitched={afterSwitch}
             liveLocked={session.liveLocked}
+            importLocked={session.writeLocked}
           />,
           document.body,
         )}
@@ -808,7 +810,7 @@ function TopBar({
               // 没挂书架（单独挂 `VariantA` 的测试）就留在框里说。
               session.exitWork?.(message);
             }}
-            liveLocked={session.liveLocked}
+            liveLocked={session.writeLocked}
           />,
           document.body,
         )}
@@ -819,7 +821,7 @@ function TopBar({
             existingVolumes={session.planWork.volumes.length}
             onClose={() => setTxtOpen(false)}
             onImported={afterTxtImport}
-            liveLocked={session.liveLocked}
+            liveLocked={session.writeLocked}
           />,
           document.body,
         )}
@@ -1105,7 +1107,7 @@ function ConceptCard({
    * 画着影子的时候标题、类型两格写不出去，同 `RelationCard`（判据同别处——`session.liveLocked`）。~~这两格没挡~~：live mode 画着
    * diff 时还能改，改的可能正是作者在审的那张卡（fe 浮窗卡片化设计里顺带查出来的，作者 09-29 同意修）。
    */
-  const locked = session.liveLocked;
+  const locked = session.writeLocked;
   /**
    * live 正画着改这张卡的名字（`card.fields` 的 `title`，E 单）：名字那一格只画前后（整格「旧的划掉、新的绿」，同分类那一格），输入框不挂
    * （作者 10-15：「对应原始控件在diff界面中直接不显示」）。同输入框一样大一号字、一样的位置，标题那一行不跳。
@@ -1204,7 +1206,7 @@ function RelationCard({
   ).rows[relation.id];
   const markLabel = liveMarkLabel(mark, session.liveRecalled !== null);
   /** 画着影子的时候这一栏写不出去。判据同别处——`session.liveLocked`。 */
-  const locked = session.liveLocked;
+  const locked = session.writeLocked;
   /*
     live 正画着改两端 / 方向（`card.fields` 的 `aId` / `bId` / `directed`，E 单）：那两颗端钮、「关系方向」那颗钮里**改了的那几颗只画前后**（整格
     「旧的划掉、新的绿」，同分类那一格），原钮不挂；箭头跟着画成提议之后的方向（作者 10-15：「对应原始控件在diff界面中直接不显示」）。
@@ -1533,7 +1535,7 @@ function MaterialCard({
 }) {
   const session = useSession();
   /** 画着影子的时候这三格也写不出去（L7）。判据同 `WorldWorkbench` 的 `worldLocked`。 */
-  const locked = session.liveLocked;
+  const locked = session.writeLocked;
   const commit = () => {
     if (locked) return;
     session.flushMaterialWrites();
@@ -1871,7 +1873,7 @@ function WorldWorkbench() {
    * 画着影子的时候这一页一个字都写不出去（L7）。判据同创作页那棵树、计划页、时间轴
    * ——`session.liveLocked`，全仓一个。闸放在每一个写入口的处理器里。
    */
-  const worldLocked = session.liveLocked;
+  const worldLocked = session.writeLocked;
 
   /*
     换到一条落在这一页的提议时（点卡、胶囊前进后退、采纳拒绝后跳下一条、生成中新到的第一条亮起来——~~生成中轮播过来~~），落到它的第一处改动上（作者 10-12：「diff mode
@@ -2028,7 +2030,7 @@ function WorldWorkbench() {
                     （`liveChangedLabel` 只列名字）。
                     右边一串从左到右 ×、锁、↗（作者 11-15「统一成× 🔒↗ 吧」），同设定卡那一行（`WorldSettingRail`）：~~↗ 钉右上、× 钉右下、锁画在最左边色点那一格~~
                     （作者 10-21，那时行是两行高、右边只放得下两颗）。× 和 ↗ 平时看不见照样占位，锁着的行平时只露锁，指上去两边出来，锁不挪。
-                  */}<button type="button" data-material-row={item.id} title={item.useWhen.trim() === "" ? undefined : `何时参考：${item.useWhen}`} onClick={() => { session.setMaterialId(item.id); materialDocumentMode.switchDocument(item.id); }} className={`flex min-h-[30px] w-full min-w-0 items-center gap-2 rounded-lg border py-1 pl-3 pr-14 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : item.id === material?.id ? "border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) shadow-sm" : "border-transparent group-hover:bg-(color:--c-fffdf9)/60"}`}><span className="h-2 w-2 shrink-0 rounded-full bg-(color:--c-c59a62)" /><span data-material-title-line="" className={`min-w-0 flex-1 truncate text-[13.5px] ${item.id === material?.id ? "font-semibold text-(color:--c-38332e)" : "text-(color:--c-4d4540)"}`}><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-(color:--c-7c6f63)">{markLabel}</span>}</span></button><span data-row-actions="" className="pointer-events-none absolute right-0.5 top-1/2 flex -translate-y-1/2 items-center gap-0.5 text-[12px]"><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) deleteWithUndo(item.title, (option) => { session.deleteMaterial(item.id, option); return true; }); }} className="pointer-events-auto grid h-4 w-4 place-items-center rounded text-[13px] leading-none text-(color:--c-978c82) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"><Glyph name="close" /></button><LockToggle target={{ kind: "material", id: item.id }} className="pointer-events-auto !text-(color:--c-a87d45)" /><Glyph name="arrow" className="text-(color:--c-bdb1a5) opacity-0 transition group-hover:opacity-100" /></span></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</MaterialSelectList>}</div></>
+                  */}<button type="button" data-material-row={item.id} title={item.useWhen.trim() === "" ? undefined : `何时参考：${item.useWhen}`} onClick={() => { session.setMaterialId(item.id); materialDocumentMode.switchDocument(item.id); }} className={`flex min-h-[30px] w-full min-w-0 items-center gap-2 rounded-lg border py-1 pl-3 pr-14 text-left ${mark !== undefined ? `border-transparent ${liveMarkClass(mark)}` : item.id === material?.id ? "border-(color:--c-e1d8ce) bg-(color:--c-fffdf9) shadow-sm" : "border-transparent group-hover:bg-(color:--c-fffdf9)/60"}`}><span className="h-2 w-2 shrink-0 rounded-full bg-(color:--c-c59a62)" /><span data-material-title-line="" className={`min-w-0 flex-1 truncate text-[13.5px] ${item.id === material?.id ? "font-semibold text-(color:--c-38332e)" : "text-(color:--c-4d4540)"}`}><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-(color:--c-7c6f63)">{markLabel}</span>}</span></button><span data-row-actions="" className="pointer-events-none absolute right-0.5 top-1/2 flex -translate-y-1/2 items-center gap-0.5 text-[12px]"><button type="button" aria-label={`删除 ${item.title}`} disabled={session.bookElsewhere} title={session.bookElsewhere ? elsewhereStep("删除") : undefined} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) deleteWithUndo(item.title, (option) => { session.deleteMaterial(item.id, option); return true; }); }} className="pointer-events-auto grid h-4 w-4 place-items-center rounded text-[13px] leading-none text-(color:--c-978c82) opacity-0 transition hover:bg-white hover:text-(color:--c-a66060) focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"><Glyph name="close" /></button><LockToggle target={{ kind: "material", id: item.id }} className="pointer-events-auto !text-(color:--c-a87d45)" /><Glyph name="arrow" className="text-(color:--c-bdb1a5) opacity-0 transition group-hover:opacity-100" /></span></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</MaterialSelectList>}</div></>
   );
   /**
    * 世界观的左栏（总览、单编各一处）：`LeftRail`——宽度读共用的 `leftWidth`（同创作页章树、故事线 / 卷与章 / 时间轴，`LeftRail.tsx`），

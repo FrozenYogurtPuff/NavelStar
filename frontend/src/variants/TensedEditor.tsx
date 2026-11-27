@@ -19,6 +19,8 @@ import { usePicker } from "./PickerHost";
 import { VersionDiff } from "./VersionDiff";
 import { VersionRail } from "./VersionRail";
 import { ConflictInline } from "./ConflictNotices";
+import { useBookElsewhere } from "../session";
+import { elsewhereStep } from "../bookReadOnly";
 
 /**
  * Everything below a tensed card's heading: when it is on stage, the moment
@@ -49,9 +51,11 @@ function AliasSection({
   id: string;
   card: Concept | Relation;
 }) {
+  // 这一页只能看（单子 order-fix-readonly-import）：判锁的那几颗按钮灰着、悬停说那一句。
+  const elsewhere = useBookElsewhere();
   const session = useSession();
   /** 画着影子的时候这一段写不出去（L8b）。判据同别处——`session.liveLocked`，全仓一个。 */
-  const locked = session.liveLocked;
+  const locked = session.writeLocked;
   const aliases = card.aliases;
   /**
    * 这一段**全部的写都从这里出去**（改一格、删一条、加一条都是「把整份数组换掉」，
@@ -72,7 +76,7 @@ function AliasSection({
   if (aliases.length === 0) {
     return (
       <div className="mt-6">
-        <button
+        <button disabled={elsewhere} title={elsewhere ? elsewhereStep("改别名") : undefined}
           type="button"
           onClick={() => write([""])}
           className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1.5 text-[13px] text-(color:--c-6d6258) transition hover:border-(color:--c-c69745)"
@@ -92,7 +96,7 @@ function AliasSection({
             {aliases.length}
           </span>
         </div>
-        <button
+        <button disabled={elsewhere} title={elsewhere ? elsewhereStep("改别名") : undefined}
           type="button"
           onClick={() => write([...aliases, ""])}
           className="rounded-lg border border-(color:--c-d8cfc4) bg-white px-2.5 py-1.5 text-[13px] text-(color:--c-6d6258) transition hover:border-(color:--c-c69745)"
@@ -121,7 +125,7 @@ function AliasSection({
               }}
               className="min-w-0 flex-1 rounded-lg border border-(color:--c-e4ddd5) bg-white px-3 py-1.5 text-[14px] text-(color:--c-3b3631) outline-none focus:border-(color:--c-c69745)"
             />
-            <button
+            <button disabled={elsewhere} title={elsewhere ? elsewhereStep("改别名") : undefined}
               type="button"
               aria-label={`删除别名 ${index + 1}`}
               onClick={() => write(aliases.filter((_, place) => place !== index))}
@@ -212,7 +216,7 @@ function FieldValuesSection({
   onView: (timeId: string | null) => void;
 }) {
   const session = useSession();
-  const locked = session.liveLocked;
+  const locked = session.writeLocked;
   const fields = fieldsOfCategory(currentWork.cardCategories ?? [], kind, card.type);
   if (fields.length === 0) return null;
   const values = fieldValuesAt(currentWork, card, fields, viewingId);
@@ -529,7 +533,7 @@ export function TensedEditor({
   const existenceGate = useExistenceGate();
   const openPicker = usePicker();
   /** 画着影子的时候这张卡写不出去（L7）。判据同世界观页别处——`session.liveLocked`。 */
-  const locked = session.liveLocked;
+  const locked = session.writeLocked;
   /**
    * 这张卡上正画着的两样：
    *

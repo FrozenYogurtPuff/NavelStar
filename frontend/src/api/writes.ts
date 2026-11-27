@@ -1794,6 +1794,10 @@ export async function importPackage(payload: Blob): Promise<Fetched<PackageImpor
   );
   const read = checked(answered, isPackageImported, "导入作品包");
   if (!read.ok) return read;
+  // 导进开着的这一本，后台代次加了一（同切书，单子 order-fix-readonly-import）：照回包记下，这一页下一笔不被自己挡掉；别的标签页手里的旧代次再写被挡下。
+  // 老回包没有这一格、导进别的那本是 null：不动手上的。
+  const generation = field(read.value, "generation");
+  if (typeof generation === "number") rememberPackageGeneration(generation);
   // 老回包没有 `modelSettings`：当没带（`null`）。
   const offer = read.value.modelSettings;
   return { ok: true, value: { imported: true, modelSettings: isModelSettingsOffer(offer) ? offer : null } };

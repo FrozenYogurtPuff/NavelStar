@@ -52,7 +52,7 @@ export function WritingRulesPanel() {
   /**
    * 画着影子的时候这一栏写不出去（L7）。判据同别处——`session.liveLocked`，全仓一个。
    */
-  const locked = session.liveLocked;
+  const locked = session.writeLocked;
   /**
    * 这一栏上的影子。守则只追加，没有落点（`LiveSlot` 的 `writingRules` 那一支），
    * 所以绿影一律落在「这一组最前」那一格上。

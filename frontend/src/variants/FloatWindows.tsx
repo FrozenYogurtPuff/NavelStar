@@ -280,7 +280,7 @@ export function FloatWindows({ renderPage }: { renderPage?: (tab: Tab) => ReactN
   // 卡上那一格正文往哪写、此刻锁没锁：写入函数就是 session 上主界面在用的那几个（不另造一份）。
   const edit: CardEditing = {
     writers: session,
-    liveLocked: session.liveLocked,
+    liveLocked: session.writeLocked,
     // 设定卡上的字段值（C2）：live 正画着改那几格时，浮窗那一块也画旧的划掉、新的绿（`FloatCard` 的 `TensedView`）。
     liveLayers: session.liveLayers,
     frozenChapters: session.frozenChapters,

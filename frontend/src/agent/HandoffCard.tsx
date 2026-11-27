@@ -21,6 +21,7 @@ import { useOptionalSession } from "../session";
 import { proposedItemShown } from "./CollabRound";
 import { handoffCounts, handoffPoints, handoffRows } from "./handoff";
 import { HandoffDialog } from "./HandoffDialog";
+import { elsewhereStep } from "../bookReadOnly";
 import {
   Dotted,
   EditButton,
@@ -180,8 +181,13 @@ export function HandoffCard({
   const counts = handoffCounts(rows);
   // 收起时摘要第一行（不带段落开头那几个字）；展开时它是「任务」那一组的第一格（`HandoffSheet`）。
   const where = handoffWhere(handoff.handoff, lookupChapterName);
-  const approveBlocked = globalLock ? APPROVE_BLOCKED_BY_GLOBAL_LOCK : running ? APPROVE_BLOCKED_BY_RUNNING : null;
-  const recordBlocked = globalLock ? RECORD_BLOCKED_BY_GLOBAL_LOCK : null;
+  // 这一页只能看（单子 order-fix-readonly-import）排最前：开始撰写、加入提议列表、放弃、恢复都按不下去，说那一句。
+  const elsewhere = useOptionalSession()?.bookElsewhere === true;
+  const approveBlocked = elsewhere
+    ? elsewhereStep("开始撰写")
+    : globalLock ? APPROVE_BLOCKED_BY_GLOBAL_LOCK : running ? APPROVE_BLOCKED_BY_RUNNING : null;
+  const recordBlocked = elsewhere ? elsewhereStep("加入提议列表") : globalLock ? RECORD_BLOCKED_BY_GLOBAL_LOCK : null;
+  const changeBlocked = elsewhere ? elsewhereStep("改交接单") : null;
 
   const discard = async (): Promise<boolean> => {
     if (discarding) return false;
@@ -336,7 +342,7 @@ export function HandoffCard({
               交接单 · <span data-handoff-version-line="">{handoffVersionLine(handoff)}</span> ·{" "}
               <span data-handoff-status-label="">{HANDOFF_STATUS_LABELS.discarded}</span>
             </span>
-            <RestoreButton className={`shrink-0 ${LINK}`} disabled={restoring} onClick={restoreFromCard} />
+            <RestoreButton className={`shrink-0 ${LINK}`} disabled={restoring || changeBlocked !== null} title={changeBlocked ?? undefined} onClick={restoreFromCard} />
             {tools}
           </div>
           {note !== null && (
@@ -425,7 +431,7 @@ export function HandoffCard({
                   <RewriteButton disabled={approveBlocked !== null} onClick={onApprove} />
                 )}
                 <EditButton opensDialog onClick={() => setDialog("edit")} />
-                <button type="button" className={`${WEAK} ml-auto`} disabled={discarding} onClick={() => void discard()}>
+                <button type="button" className={`${WEAK} ml-auto`} disabled={discarding || changeBlocked !== null} title={changeBlocked ?? undefined} onClick={() => void discard()}>
                   舍弃
                 </button>
               </div>
@@ -448,7 +454,7 @@ export function HandoffCard({
               查看正文
             </button>
           )}
-          {discarded && <RestoreButton className={`mt-1.5 ${LINK}`} disabled={restoring} onClick={restoreFromCard} />}
+          {discarded && <RestoreButton className={`mt-1.5 ${LINK}`} disabled={restoring || changeBlocked !== null} title={changeBlocked ?? undefined} onClick={restoreFromCard} />}
         </>
       )}
       {dialog !== "closed" && (

@@ -213,6 +213,7 @@ export function PackagePanel({
   onImported,
   onSwitched,
   liveLocked = false,
+  importLocked = liveLocked,
 }: {
   /** 要被覆盖掉的那部作品，用在确认框里。 */
   workTitle: string;
@@ -272,6 +273,11 @@ export function PackagePanel({
    * （`liveLockedStep`）。框开着时 live 可能变，每次渲染跟着它走，按下那一刻再问一次（`runImport` / `beginSwitch` / `runCreate`）。
    */
   liveLocked?: boolean;
+  /**
+   * 导入按不按得下去（`session.writeLocked`：live 锁着、或者这一页只能看）。切换、新建不归只能看管（只能看的那一页照样能切到别的书、建一本新的，
+   * 单子 order-fix-readonly-import），照旧只看 `liveLocked`。不给就同 `liveLocked`。
+   */
+  importLocked?: boolean;
 }) {
   /** 锁着时那几句怎么说：预览提议，还是查看历史修改（`useLiveLock`）。 */
   const lock = useLiveLock();
@@ -509,7 +515,7 @@ export function PackagePanel({
   };
 
   const runImport = async (chosen: File) => {
-    if (busy || liveLocked) return;
+    if (busy || importLocked) return;
     setBusy(true);
     // 有改动没保存成功就不导入（EXP-BATCH4 B8）：~~照样导入~~——导入以后屏幕和写入链换成新的那一份，那一笔没了，「导入前」那一份里也没有它。
     if (await blockedFor("导入")) {
@@ -679,14 +685,14 @@ export function PackagePanel({
             </span>
             <button
               type="button"
-              disabled={!canImport(file, busy) || liveLocked}
+              disabled={!canImport(file, busy) || importLocked}
               onClick={() => setConfirming(true)}
               className="shrink-0 rounded-lg bg-(color:--c-7c2d12) px-4 py-2 text-[13px] text-(color:--c-fdf1e6) transition disabled:cursor-not-allowed disabled:bg-(color:--c-c9c2b8) disabled:text-(color:--c-f7f3ec)"
             >
               {IMPORT_ACTION}
             </button>
           </div>
-          {liveLocked && (
+          {importLocked && (
             <p data-live-locked-reason="" className="mt-2 text-[12px] leading-5 text-(color:--c-a1968b)">
               <LiveLockedStep what="导入" />
             </p>
@@ -732,7 +738,7 @@ export function PackagePanel({
             fileName={asking.name}
             workTitle={workTitle}
             importing={busy}
-            liveLocked={liveLocked}
+            liveLocked={importLocked}
             onCancel={() => setConfirming(false)}
             onConfirm={() => void runImport(asking)}
           />

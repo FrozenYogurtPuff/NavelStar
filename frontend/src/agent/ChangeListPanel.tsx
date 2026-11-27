@@ -52,6 +52,8 @@ import {
   type WorkText,
 } from "../changeList";
 import type { RemoteAdoptEnd, RemoteBatchUndoEnd, RemoteRun, RemoteUndoEnd, WriteRefusal } from "../session";
+import { useBookElsewhere } from "../session";
+import { elsewhereStep } from "../bookReadOnly";
 import type { AdoptSeen } from "../api/writes";
 import { fetchUndoCheck, type UndoCheck } from "../api/collabManage";
 import { adoptsOnBackend, chaptersTouchedBy, seenAtOccurrence, seenOf } from "../adoptRemote";
@@ -775,6 +777,11 @@ type ItemRefine = {
 
 /** 作者对一条条目能做的事。执行归面板顶上那一层，这里只是把按钮摆出来。 */
 type ItemActions = {
+  /**
+   * 这一页只能看（`useBookElsewhere`，单子 order-fix-readonly-import）时，会写的那几颗悬停那一句；能写是 `null`。卡上的应用、放弃、继续抽卡、重做、
+   * 撤回、恢复 AI 原稿都按不下去（同自动模式在跑那一套：`busy` / `autoTitle`）。
+   */
+  elsewhere: string | null;
   adopt: (item: ChangeItemView, apply: ChangeApply, occurrence?: number) => void;
   /*
     ~~`adoptTogether` 在这里单列一只~~：「连同它依赖的那几条一起采纳」卡上那颗按钮和胶囊上的「应用」要走同一个口子
@@ -1326,9 +1333,9 @@ function Item({
       ? ((item.target as Record<string, unknown>)["anchor"] as string)
       : "";
   // 面板手上有一件没完，或者自动模式在跑：这几颗都按不下去（`autoRunning` 那一段）。
-  const busy = actions.busyId !== null || autoRunning;
-  /** 跑着时这几颗悬停那一句；没在跑是 `undefined`，各颗照原来那一句。 */
-  const autoTitle = autoRunning ? AUTO_RUNNING_TITLE : undefined;
+  const busy = actions.busyId !== null || autoRunning || actions.elsewhere !== null;
+  /** 跑着时这几颗悬停那一句；没在跑是 `undefined`，各颗照原来那一句。只能看时说只能看那一句（`ItemActions.elsewhere`）。 */
+  const autoTitle = actions.elsewhere ?? (autoRunning ? AUTO_RUNNING_TITLE : undefined);
   /** 作者在 diff 上改的字还没存上：「应用」先按不下去（`ItemActions.unsavedEdits`）。 */
   const editing = actions.unsavedEdits.has(item.id);
   /**
@@ -1775,7 +1782,8 @@ function AuthorEditRow({ item, work, actions }: { item: ChangeItemView; work: Wo
         </button>
         <button
           type="button"
-          disabled={actions.busyId !== null}
+          disabled={actions.busyId !== null || actions.elsewhere !== null}
+          title={actions.elsewhere ?? undefined}
           onClick={stopRow(() => actions.resetToAi(item))}
           className="inline-flex items-center gap-1 text-(color:--c-81766d) underline decoration-(color:--c-d8cfc4) underline-offset-2 hover:text-(color:--c-5a5149) disabled:opacity-40"
         >
@@ -2214,7 +2222,8 @@ function SettledItem({
                   type="button"
                   data-card-button="undo"
                   className={CARD_ICON_BUTTON}
-                  disabled={actions.busyId !== null}
+                  disabled={actions.busyId !== null || actions.elsewhere !== null}
+                  title={actions.elsewhere ?? undefined}
                   onClick={stopRow(() => decideCard(actions.hands, item, { kind: "undo" }))}
                 >
                   {/* 撤回同 live 胶囊上「撤销」那一颗（`undo`，作者 11-05）。 */}
@@ -2245,8 +2254,8 @@ function SettledItem({
                 type="button"
                 data-card-button="undo-batch"
                 className={CARD_ICON_BUTTON}
-                disabled={actions.busyId !== null}
-                title={`这一条是和另外 ${batch.size - 1} 条一起采纳的，整批撤回`}
+                disabled={actions.busyId !== null || actions.elsewhere !== null}
+                title={actions.elsewhere ?? `这一条是和另外 ${batch.size - 1} 条一起采纳的，整批撤回`}
                 onClick={stopRow(() => actions.undo.runBatch(item))}
               >
                 <Glyph name="undo" />
@@ -3048,6 +3057,8 @@ export function ChangeListPanel({
   if (onlyItemId === undefined && deckOnly !== true && summaryOf === undefined && sameSpotOf === undefined) {
     throw new Error(NO_MODE);
   }
+  /** 这一页只能看（单子 order-fix-readonly-import）：卡上会写的那几颗都灰着（`ItemActions.elsewhere`）。 */
+  const elsewhereHere = useBookElsewhere();
   const [sets, setSets] = useState<ChangeSetView[] | null>(null);
   /** 读回来的那一份。下面各处读的是叠上 `adoptedAhead` 的那一份（`itemsBySet`）。 */
   const [readItemsBySet, setItemsBySet] = useState<Record<string, ChangeItemView[]>>({});
@@ -4653,6 +4664,7 @@ export function ChangeListPanel({
     adoptTogether: (itemIds, onEnd, onStep, by) => adoptTogether(itemIds, onEnd, onStep, null, by),
   };
   const actions: ItemActions = {
+    elsewhere: elsewhereHere ? elsewhereStep("处理提议") : null,
     adopt: adoptOne,
     togetherStop,
     failed: failedIds,

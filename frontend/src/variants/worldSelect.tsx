@@ -22,7 +22,7 @@ export function WorldSelectToggle({ scope }: { scope: "setting" | "material" }) 
   const session = useSession();
   const lock = useLiveLock();
   const selection = useListSelection(NO_ROWS, scope);
-  return <SelectToggle selection={selection} blocked={session.liveLocked ? lock.step("删除") : null} />;
+  return <SelectToggle selection={selection} blocked={session.writeLocked ? lock.step("删除") : null} />;
 }
 
 /**
@@ -43,9 +43,9 @@ export function MaterialSelectList({ work, ids, children }: { work: Work; ids: r
   const order = useMemo(() => (orderKey === "" ? [] : orderKey.split("\n")), [orderKey]);
   const selection = useListSelection(order, "material");
   const batchDelete = useBatchDelete(selection);
-  const blocked = session.liveLocked ? lock.step("删除") : null;
+  const blocked = session.writeLocked ? lock.step("删除") : null;
   const deletePicked = () => {
-    if (session.liveLocked) return;
+    if (session.writeLocked) return;
     const picked = order.filter((id) => selection.picked.has(id));
     void batchDelete.run(
       picked.map((id) => ({ kind: "material" as const, id })),

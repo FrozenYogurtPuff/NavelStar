@@ -50,7 +50,7 @@ export function WorkTitleField({
     if (draft === null) return;
     // 画着影子的时候改不动书名（L8）：它是整本作品上的一格字，和别处的写入口同一条
     // 判据——`session.liveLocked`，全仓一个。
-    if (session.liveLocked) {
+    if (session.writeLocked) {
       setDraft(null);
       return;
     }
@@ -168,7 +168,7 @@ export function NewStoryLineField({
     if (next === "") return;
     if (onCreate !== undefined) onCreate(next);
     // 画着影子的时候不建（同上面 `WorkTitleField`，判据 `session.liveLocked`）：看历史修改时这一页照内存里撤完那一份书画，撤成一本空书时这一格就会露出来。
-    else if (session.liveLocked) return;
+    else if (session.writeLocked) return;
     else session.createStoryLine(next);
     setTitle("");
     onDone?.();

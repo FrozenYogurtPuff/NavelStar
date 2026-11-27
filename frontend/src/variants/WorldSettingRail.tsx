@@ -39,6 +39,8 @@ import { LiveCell, liveChangedLabel, LiveCharDiff, liveGhostTone, LiveGhostRow, 
 import { DropLine, gripClass, GripDots, reorderedIds, useRowDrag, type RowDrag } from "./rowDrag";
 import { nextUndoStamp, useWorldUndo } from "./worldUndo";
 import { cardBatchMessage } from "../worldBatchAsk";
+import { useBookElsewhere } from "../session";
+import { elsewhereStep } from "../bookReadOnly";
 
 /**
  * 世界观左栏「设定」那一侧（作者 10-06，order-fe-card-categories）：顶上分两段「分类 / 卡片」，取代原来的「概念 / 关系 / 此刻」三格。
@@ -229,6 +231,8 @@ const alsoRelations = (relations: number): string => (relations > 0 ? `（连同
  * 前面，三档都是稳定排序，同键时排在哪儿就是采纳之后它会在的地方。
  */
 export function CardList({ currentWork, query }: { currentWork: Work; query: string }) {
+  // 这一页只能看（单子 order-fix-readonly-import）：判锁的那几颗按钮灰着、悬停说那一句。
+  const elsewhere = useBookElsewhere();
   const session = useSession();
   const at = session.worldTimeId;
   const nowOnly = useWorldNowOnly();
@@ -345,7 +349,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
     }
   };
   const undoDelete = () => {
-    if (top === null || session.liveLocked) return;
+    if (top === null || session.writeLocked) return;
     if (top.batch !== undefined) {
       void undoBatch(top);
       return;
@@ -392,9 +396,9 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
     return true;
   });
   const liveLock = useLiveLock();
-  const deleteBlocked = session.liveLocked ? liveLock.step("删除") : null;
+  const deleteBlocked = session.writeLocked ? liveLock.step("删除") : null;
   const deletePicked = () => {
-    if (session.liveLocked) return;
+    if (session.writeLocked) return;
     const items = pickOrder.filter((key) => selection.picked.has(key)).map(pickOf);
     const picked = {
       concepts: items.filter((item) => item.kind === "concept").map((item) => item.id),
@@ -416,7 +420,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
    * **画着影子的时候删不动**（判据只有 `session.liveLocked` 一个，同别处）。闸摆在确认框**之前**：先弹框再拦，作者会以为自己删掉了。
    */
   const remove = (row: Row) => {
-    if (session.liveLocked || row.card === null) return;
+    if (session.writeLocked || row.card === null) return;
     if (row.kind === "concept") {
       if (!confirmDeleteConcept(currentWork, row.card)) return;
       const id = row.card.id;
@@ -574,7 +578,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
           16 + 2 + 锁 20 + 2 + ↗ 约 11 + 2 = 53，在 56 里。× 和 ↗ 平时看不见照样占位，锁着的行平时只露锁，指上去两边出来，锁不挪。
         */}
         <span data-row-actions="" className="pointer-events-none absolute right-0.5 top-1/2 flex -translate-y-1/2 items-center gap-0.5 text-[12px]">
-          <button
+          <button disabled={elsewhere} title={elsewhere ? elsewhereStep("删除") : undefined}
             type="button"
             aria-label={`删除 ${label}`}
             onClick={() => remove(row)}
@@ -684,9 +688,9 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
           count={concepts.length}
           add={{
             label: "新建一张设定卡",
-            disabled: session.liveLocked,
+            disabled: session.writeLocked,
             onClick: () => {
-              if (session.liveLocked) return;
+              if (session.writeLocked) return;
               session.setConceptId(session.insertConcept());
             },
           }}
@@ -806,7 +810,7 @@ function useCategoryDrag(currentWork: Work): CategoryDrag {
   workRef.current = currentWork;
   return useRowDrag<CardKind>({
     rowAttr: () => "data-category-item",
-    locked: () => session.liveLocked,
+    locked: () => session.writeLocked,
     onDrop: (kind, id, shown, gap) => {
       const all = categoriesOf(workRef.current, kind).map((one) => one.id);
       const next = reorderedIds(all, shown, id, gap);
@@ -861,7 +865,7 @@ function CategoryGroup({
   drag: CategoryDrag;
 }) {
   const session = useSession();
-  const locked = session.liveLocked;
+  const locked = session.writeLocked;
   const all = categoriesOf(currentWork, kind);
   const listed = all.filter((one) => `${one.name}${one.template}`.includes(query));
   const loose = cardsUsing(currentWork, kind, "");
@@ -1000,7 +1004,7 @@ function CategoryGroup({
                 onKeyDown={(event) => {
                   if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
                   event.preventDefault();
-                  if (session.liveLocked) return;
+                  if (session.writeLocked) return;
                   refocus.current = category.id;
                   session.moveCardCategory(category.id, event.key === "ArrowUp" ? -1 : 1);
                 }}
@@ -1104,7 +1108,7 @@ export function CategoryEditor({ currentWork, category }: { currentWork: Work; c
 
 function CategoryEditorBody({ currentWork, category }: { currentWork: Work; category: CardCategory }) {
   const session = useSession();
-  const locked = session.liveLocked;
+  const locked = session.writeLocked;
   const kind = category.kind;
   /*
     live（D，设定卡分类那五类提议）：改的那几格画在它们平时显示的地方——名字那一格逐字画、描述 / 正文模板那一框换成逐字的前后（同卡片描述那一框，
@@ -1189,7 +1193,7 @@ function CategoryEditorBody({ currentWork, category }: { currentWork: Work; cate
   };
 
   const commitFields = (next: FieldDef[]) => {
-    if (session.liveLocked) return;
+    if (session.writeLocked) return;
     // 不合规矩：草稿留着、组件里就地说那一句，不发（后端也会 422）。
     if (templateProblem(next) !== null) return;
     const saved = category.fields;
@@ -1387,7 +1391,7 @@ function CategoryEditorBody({ currentWork, category }: { currentWork: Work; cate
             onConfirm={() => {
               const held = dropping;
               setDropping(null);
-              if (session.liveLocked) return;
+              if (session.writeLocked) return;
               saveFields(held.fields, true);
             }}
           />
@@ -1668,7 +1672,7 @@ export function CardCategoryControl({ kind, card }: { kind: CardKind; card: Conc
       ? change
       : null;
   const undo = () => {
-    if (held === null || session.liveLocked) return;
+    if (held === null || session.writeLocked) return;
     session.revertCardCategoryChange(held);
     setChange(null);
   };
@@ -1692,9 +1696,9 @@ export function CardCategoryControl({ kind, card }: { kind: CardKind; card: Conc
         kind={kind}
         value={card.type}
         categories={session.planWork.cardCategories}
-        locked={session.liveLocked}
+        locked={session.writeLocked}
         onCommit={(name) => {
-          if (session.liveLocked) return;
+          if (session.writeLocked) return;
           // 换之前算：这一下之后卡上的分类就是新的了。
           const categories = session.planWork.cardCategories;
           const left = fieldsLeftBehind(

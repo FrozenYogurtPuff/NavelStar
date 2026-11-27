@@ -30,6 +30,8 @@ import { TitleText } from "./TitleText";
 import { sourceLabel } from "./externalThread";
 import { useExternalRoundLive } from "./externalLive";
 import { countItems, deleteThreadMessage, deleteThreadMessageUncounted } from "./collabDelete";
+import { useBookElsewhere } from "../session";
+import { elsewhereStep } from "../bookReadOnly";
 import { DELETE_X_CLASS } from "./CollabRound";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
 
@@ -678,6 +680,8 @@ function Directory({
   newThread: { blocked: boolean; onNew: () => void };
   onManage?: () => void;
 }) {
+  // 这一页只能看（单子 order-fix-readonly-import）：删对话的 × 灰着、悬停说那一句。
+  const deleteBlocked = useBookElsewhere() ? elsewhereStep("删除对话") : null;
   const scrollRef = useRef<HTMLDivElement>(null);
   /*
     ~~`rootRef`（贴顶那段拿它找当前章那一组）~~、~~`spacerRef`（当前章下面不够一屏时垫够）~~——B9-3 之后
@@ -787,6 +791,7 @@ function Directory({
       onClick={open(entry)}
       // 正在回答的那一条不给删（删了那一轮还在后台写；答完再删）。
       onDelete={entry !== pendingRow && !answering.has(entry.threadId) && deletable(entry) ? () => onDelete(entry) : undefined}
+      deleteBlocked={deleteBlocked}
     />
   );
 
@@ -941,6 +946,7 @@ function IndexRow({
   blocked,
   onClick,
   onDelete,
+  deleteBlocked = null,
 }: {
   entry: ThreadSummary;
   /** 钉在哪（`identify`）；认不出的不写。 */
@@ -958,6 +964,8 @@ function IndexRow({
    * （按钮套按钮 DOM 里不成立，同世界观页清单那一行）；不传就不摆。
    */
   onDelete?: () => void;
+  /** 删不了时悬停那一句（这一页只能看）：× 照摆、灰着。 */
+  deleteBlocked?: string | null;
 }) {
   /*
     第一行（作者 11-18，单子 order-ai-thread-title fe 第 1 条）：AI 起的标题；没有（第一轮的还没回来、老对话从没起过）照旧第一轮作者的话。这一页里标题换了
@@ -1034,7 +1042,15 @@ function IndexRow({
       </span>
     </button>
     {onDelete !== undefined && (
-      <button type="button" aria-label="删除这条对话" title="删除这条对话" data-delete-thread="" onClick={onDelete} className={DELETE_X_CLASS}>
+      <button
+        type="button"
+        aria-label="删除这条对话"
+        title={deleteBlocked ?? "删除这条对话"}
+        data-delete-thread=""
+        disabled={deleteBlocked !== null}
+        onClick={onDelete}
+        className={DELETE_X_CLASS}
+      >
         ×
       </button>
     )}
