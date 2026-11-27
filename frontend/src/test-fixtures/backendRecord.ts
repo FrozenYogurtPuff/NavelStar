@@ -9,6 +9,7 @@ import {
   type SwappedCard,
   type UndoWork,
 } from "../changeList";
+import { isChapterShaped } from "../manuscriptStructure";
 import { chapterSiblings, fieldValueAt, INITIAL_VALUE_KEY, planAfterIdOf, timeSiblings } from "../model";
 import type { CardCategory, FieldDef, FieldValue, Work } from "../types";
 
@@ -357,6 +358,54 @@ function build(apply: Row, before: UndoWork, after: UndoWork, receipt: ApplyRece
         after: will,
         droppedValues:
           apply.fields === undefined ? [] : cardValuesDropped(cards, category.kind, category.fields, apply.fields as FieldDef[]),
+      };
+    }
+    case "chapterSplit": {
+      const change = receipt.structure ?? null;
+      if (change === null || !isChapterShaped(change.before) || !isChapterShaped(change.after)) return null;
+      return {
+        kind: "chapterSplit",
+        chapterId: apply.chapterId,
+        newChapterId: apply.newChapterId,
+        offset: apply.offset,
+        newTitle: apply.newTitle,
+        before: change.before,
+        after: change.after,
+      };
+    }
+    case "beatSplit": {
+      const change = receipt.structure ?? null;
+      if (change === null || isChapterShaped(change.before) || isChapterShaped(change.after)) return null;
+      return {
+        kind: "beatSplit",
+        beatId: apply.beatId,
+        newBeatId: apply.newBeatId,
+        offset: apply.offset,
+        newTitle: apply.newTitle,
+        before: change.before,
+        after: change.after,
+      };
+    }
+    case "chapterMerge": {
+      const change = receipt.structure ?? null;
+      if (change === null || !isChapterShaped(change.before) || !isChapterShaped(change.after)) return null;
+      return {
+        kind: "chapterMerge",
+        chapterIds: [...(apply.chapterIds as readonly string[])],
+        keepChapterId: apply.keepChapterId,
+        before: change.before,
+        after: change.after,
+      };
+    }
+    case "beatMerge": {
+      const change = receipt.structure ?? null;
+      if (change === null || isChapterShaped(change.before) || isChapterShaped(change.after)) return null;
+      return {
+        kind: "beatMerge",
+        beatIds: [...(apply.beatIds as readonly string[])],
+        keepBeatId: apply.keepBeatId,
+        before: change.before,
+        after: change.after,
       };
     }
     default:

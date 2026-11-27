@@ -3,7 +3,6 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ChangeItemView } from "./api/writes";
 import {
-  applicationOf,
   assess,
   assessUndo,
   changeKinds,
@@ -16,7 +15,7 @@ import { manuscriptParagraphRanges, shiftBeatRangesAtEdits } from "./manuscript"
 import { beatStructureNow, chapterStructureNow, type BeatStructure, type ChapterStructure } from "./manuscriptStructure";
 import { chapterPositionAfter, chapterSiblings, moveTimeNode, positionAfter, positionAfterByPosition } from "./model";
 import type { Beat, CardCategory, Chapter, Concept, FieldDef, Material, Note, NoteFolder, PlanNode, Relation, StoryLine, TextRef, Work, WritingRule } from "./types";
-import { legacyDeleteRecordOf } from "./test-fixtures/backendRecord";
+import { backendRecordOf, legacyDeleteRecordOf } from "./test-fixtures/backendRecord";
 import { undoWorkOf, workTextOf } from "./variants/VariantAWrite";
 
 /**
@@ -2195,9 +2194,9 @@ const NO_RECEIPT: ApplyReceipt = { createdId: null };
  * 冻住的那一条（见这一段抬头）。
  */
 function moveRecord(name: string, apply: ChangeApply, before: Work, after: Work, receipt: ApplyReceipt = NO_RECEIPT): Record<string, unknown> | null {
-  const fresh = applicationOf(apply, undoWorkOf(before), undoWorkOf(after), receipt) as Record<string, unknown> | null;
   const at = records.findIndex((old) => old.name === name);
-  if (at >= 0 && fresh === null && records[at].expect !== null) return records[at].expect as Record<string, unknown>;
+  if (at >= 0 && records[at].expect !== null) return records[at].expect as Record<string, unknown>;
+  const fresh = backendRecordOf(apply, undoWorkOf(before), undoWorkOf(after), receipt) as Record<string, unknown> | null;
   const row: RecordCase = { name, apply, before, after, receipt: { tombstoneId: null, ...receipt }, expect: fresh };
   if (at >= 0) records[at] = row;
   else records.push(row);
@@ -3026,14 +3025,14 @@ const legacyAdopted = (kind: string, target: Record<string, unknown>, payload: R
 
 /** 老形状记录：只拿来搭已采纳的条目（测后端对旧库老记录的撤回兼容），不进 `records`。 */
 function legacyRecord(apply: ChangeApply, before: Work, after: Work): unknown {
-  return legacyDeleteRecordOf(apply, undoWorkOf(before)) ?? applicationOf(apply, undoWorkOf(before), undoWorkOf(after), { createdId: null });
+  return legacyDeleteRecordOf(apply, undoWorkOf(before)) ?? backendRecordOf(apply, undoWorkOf(before), undoWorkOf(after), { createdId: null });
 }
 
-/** 设置两类的记录：照前端 `applicationOf` 现算，同名冻住的那一条换成新算的；现算出来是 `null`、冻住的那一条不是（前端那两支删了）就留着冻住的。 */
+/** 设置两类的记录：前端 `applicationOf` 已删，已冻住的留着，否则取后端抄本 `backendRecordOf`。 */
 function settingsRecord(name: string, apply: ChangeApply, before: Work, after: Work): Record<string, unknown> | null {
-  const fresh = applicationOf(apply, undoWorkOf(before), undoWorkOf(after), { createdId: null }) as Record<string, unknown> | null;
   const at = records.findIndex((old) => old.name === name);
-  if (at >= 0 && fresh === null && records[at].expect !== null) return records[at].expect as Record<string, unknown>;
+  if (at >= 0 && records[at].expect !== null) return records[at].expect as Record<string, unknown>;
+  const fresh = backendRecordOf(apply, undoWorkOf(before), undoWorkOf(after), { createdId: null }) as Record<string, unknown> | null;
   const row: RecordCase = { name, apply, before, after, receipt: { createdId: null, tombstoneId: null }, expect: fresh };
   if (at >= 0) records[at] = row;
   else records.push(row);
@@ -3397,9 +3396,9 @@ function structureRecord(
   receipt: Record<string, unknown>,
 ): Record<string, unknown> | null {
   const fullReceipt = { createdId: null, ...receipt } as ApplyReceipt;
-  const fresh = applicationOf(apply, undoWorkOf(before), undoWorkOf(after), fullReceipt) as Record<string, unknown> | null;
   const at = records.findIndex((old) => old.name === name);
-  if (at >= 0 && fresh === null && records[at].expect !== null) return records[at].expect as Record<string, unknown>;
+  if (at >= 0 && records[at].expect !== null) return records[at].expect as Record<string, unknown>;
+  const fresh = backendRecordOf(apply, undoWorkOf(before), undoWorkOf(after), fullReceipt) as Record<string, unknown> | null;
   const row: RecordCase = { name, apply, before, after, receipt, expect: fresh };
   if (at >= 0) records[at] = row;
   else records.push(row);

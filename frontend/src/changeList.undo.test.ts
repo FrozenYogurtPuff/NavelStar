@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChangeItemView } from "./api/writes";
 import {
-  applicationOf as productApplicationOf,
   assessUndo,
   DELETED_FIELD,
   ENDS_GONE,
@@ -38,16 +37,11 @@ import type {
 import { backendRecordOf, legacyDeleteRecordOf } from "./test-fixtures/backendRecord";
 
 /*
-  第 3–5 批搬到后端以后前端 `applicationOf` 不再拼它们的记录（由后端拼）。这份测试里的撤回用例要一份真样子的记录当输入，
-  拿测试抄本（`backendRecordOf` / `legacyDeleteRecordOf`，合同里冻住的那几条钉着它，产品那一侧拼不拼由 `adoptCases.contract.test.ts` 钉）；
-  别的类照旧是产品那一份（第 1、2 批的照旧是 `null`）。
+  全部 69 类搬到后端以后前端 `applicationOf` 已删净（记录全由后端拼）。这份测试里的撤回用例要一份真样子的记录当输入，
+  拿测试抄本（`backendRecordOf` / `legacyDeleteRecordOf`，合同里冻住的那几条钉着它）。
 */
 function applicationOf(apply: ChangeApply, before: UndoWork, after: UndoWork, receipt: ApplyReceipt): Application | null {
-  return (
-    productApplicationOf(apply, before, after, receipt) ??
-    backendRecordOf(apply, before, after, receipt) ??
-    legacyDeleteRecordOf(apply, before)
-  );
+  return backendRecordOf(apply, before, after, receipt) ?? legacyDeleteRecordOf(apply, before);
 }
 import {
   beatOfRow,

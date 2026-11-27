@@ -164,9 +164,6 @@ function mount(
         work={WORK}
         undoWork={NO_UNDO_WORK}
         timePoint={NO_TIME}
-        applyToWork={async () => true}
-        settleWork={() => null}
-        saveStatus="idle"
         onRefine={
           options.refine === false
             ? undefined
@@ -357,9 +354,6 @@ function mountDeck(
               work={WORK}
               undoWork={NO_UNDO_WORK}
               timePoint={NO_TIME}
-              applyToWork={async () => true}
-              settleWork={() => null}
-              saveStatus="idle"
               onRefine={(itemId, text) => seen.refined.push({ itemId, text })}
               onRevealItem={(itemId) => seen.revealed.push(itemId)}
               versions={versions}

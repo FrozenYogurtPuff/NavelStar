@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChangeItemView } from "./api/writes";
 import {
-  applicationOf,
   assess,
   assessUndo,
   cardTitle,
@@ -284,8 +283,8 @@ const RECEIPT: ApplyReceipt = {} as ApplyReceipt;
 
 /** 采纳那一刻的记录：按下采纳时的作品 → 写完之后的作品。 */
 function recordOf(apply: ChangeApply, before: UndoWork = undoWork(), after: UndoWork = undoWork()): Application {
-  // 第 3–5 批的记录前端不拼了：拿后端抄本 / 老形状抄本（`test-fixtures/backendRecord.ts`）。
-  const one = applicationOf(apply, before, after, RECEIPT) ?? backendRecordOf(apply, before, after, RECEIPT) ?? legacyDeleteRecordOf(apply, before);
+  // 全部 69 类记录均由后端拼：拿后端抄本 / 老形状抄本（`test-fixtures/backendRecord.ts`）。
+  const one = backendRecordOf(apply, before, after, RECEIPT) ?? legacyDeleteRecordOf(apply, before);
   if (one === null) throw new Error(`没记下：${apply.to}`);
   return one;
 }
@@ -310,9 +309,7 @@ describe("笔记那 8 类 · 采纳记录", () => {
     expect(parseApplication(JSON.parse(JSON.stringify(one)))).toEqual(one);
   });
 
-  it("noteAdd / noteFolderAdd：记录由后端拼（键集合照合同、读得回来，前端不再拼）", () => {
-    expect(applicationOf({ to: "noteAdd", noteId: "n9", folderId: "f1", body: "南市火情" }, undoWork(), undoWork(), RECEIPT)).toBeNull();
-    expect(applicationOf({ to: "noteFolderAdd", folderId: "f9", title: "人物小传", parentId: null }, undoWork(), undoWork(), RECEIPT)).toBeNull();
+  it("noteAdd / noteFolderAdd：记录由后端拼（键集合照合同、读得回来）", () => {
     for (const one of [
       { kind: "noteAdd", noteId: "n9", folderId: "f1", body: "南市火情" } as Application,
       { kind: "noteFolderAdd", folderId: "f9", title: "人物小传", parentId: null } as Application,
@@ -356,8 +353,8 @@ describe("笔记那 8 类 · 采纳记录", () => {
   });
 
   it("按下采纳时目标已经不在：记不下来（`null`），不编一份", () => {
-    expect(applicationOf({ to: "noteEdit", noteId: "gone", body: "x" }, undoWork(), undoWork(), RECEIPT)).toBeNull();
-    expect(applicationOf({ to: "noteFolderRemove", folderId: "gone" }, undoWork(), undoWork(), RECEIPT)).toBeNull();
+    expect(backendRecordOf({ to: "noteEdit", noteId: "gone", body: "x" }, undoWork(), undoWork(), RECEIPT)).toBeNull();
+    expect(legacyDeleteRecordOf({ to: "noteFolderRemove", folderId: "gone" }, undoWork())).toBeNull();
   });
 
   it("已采纳的卡照记录画：删笔记画「青绫纸的来历 → 删除」，挪画「旧稿 → 最外层」，改正文画逐字", () => {

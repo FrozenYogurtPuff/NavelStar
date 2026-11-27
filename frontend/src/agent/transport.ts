@@ -216,11 +216,7 @@ export class NavelStarAgent extends HttpAgent {
           contextText,
           // 布尔，永远带着：`false` 是作者的取舍，不是「没设置」。
           includeRecap,
-          /*
-            这一轮是从界面上发的：AI 照作者的话采纳一条提议（`decide_proposals`，作者 10-11）时，这一头会照点「应用」那条路去做。后端只认 JSON 的
-            `true`；不带的一轮（curl、夹具直接打）采纳当场回「没采纳：这一轮不是从界面上发的」，不白等（CONTROL 10-11）。界面发的一律带。
-          */
-          canDecide: true,
+          // ~~canDecide: true~~：第 6 批收官（order-adopt-b6）后全部 69 类均由后端直接采纳，不再走前端等待桥。
           // 同下：没有就整格不带（后端按「键在不在」判，不带是每一条守则都带了全文）。
           ...(ruleScopes === undefined ? {} : { ruleScopes: [...ruleScopes] }),
           /*

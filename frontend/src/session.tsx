@@ -88,20 +88,13 @@ import {
   saveChapterOutline,
   saveVolumeOutline,
   restoreRemovedChange,
-  restoreStructureChange,
   undoChapterStructure,
-  type RestoreStructureResponse,
-  mergeBeats as mergeBeatsWrite,
   mergeChapters as mergeChaptersWrite,
-  splitBeat as splitBeatWrite,
   splitChapter as splitChapterWrite,
   splitChapterIntoNext as splitChapterIntoNextWrite,
   type ChapterSplitIntoNextChange,
   type ChapterStructureUndoResponse,
-  type BeatMergeBody,
-  type BeatSplitBody,
   type ChapterMergeBody,
-  type BeatStructureChange,
   type ChapterSplitBody,
   type ChapterStructureChange,
   type RestoredRows,
@@ -123,7 +116,6 @@ import {
   FIELD_VALUES_WOULD_DROP,
   deleteCardCategory as deleteCardCategoryWrite,
   putCardCategoryOrder,
-  reportAiDecisionMiss,
   postLockToggle,
   adoptOnBackend,
   undoOnBackend,
@@ -141,7 +133,6 @@ import { backupOffers, dropBackups, readBackups, writeBackups, type BackupOffer,
 import { invertsAfterMove, pointRanksOf, swapRange } from "./timeMove";
 import type { SwappedCard } from "./changeList";
 import { rebase, rebaseRecord, rebaseRows, removedKeys } from "./remoteLanding";
-import { adoptsOnBackend } from "./adoptRemote";
 import { proposalOf } from "./agent/proposalEdits";
 import {
   chaptersDropped,
@@ -249,7 +240,6 @@ import {
   type LiveSeed,
   type LiveState,
 } from "./liveMode";
-import { adoptForAi, AI_ADOPT_WAIT_MS, reportUntilHeard } from "./agent/aiDecisions";
 import { NO_TALLY, settleAutoDecisions, useAutoRunning, type AutoDecision, type AutoTally } from "./agent/autoMode";
 import type { LiveDeckHandle, TogetherEnd } from "./agent/cardDecisions";
 import { defaultMoments } from "./pickers";
@@ -627,22 +617,12 @@ export type Session = {
    * 轮播」）~~——10-15 起没有轮播可停，连同 `ChangeListPanel.tsx` 的 `onCardTouched` 一起拆了（be 的 `270f75b`）。
    */
   /**
-   * AI 照作者的话采纳之前的提议（`decide_proposals`，作者 2026-10-11）：对话那一格（`CollabThread`）认出后端正在等的那一次调用，把要采纳的
-   * 那几条交到这里。会话按次序替 AI 按下「应用」（`agent/aiDecisions.ts` 的 `adoptForAi`）——用的是登记表里**没包的那只手**，同侧栏卡上
-   * 那两颗：不走 `afterDecision`，落定之后 live 光标不跳，胶囊正停在那一条上就原位换成「已应用」（作者没按，不拽他，CONTROL 10-11）。
-   * 没成把卡上那一句报回后端那一次调用（`reportAiDecisionMiss`），报到后端收下为止：`stillWaiting` 说这一次调用还在不在等（流里还没有它的结果），
-   * 后端回 `accepted: false` 而它还在等就隔一拍再报（`reportUntilHeard`，HAND30）。不给 = 报一次。同一次调用只交一次由交的那一头管。
-   */
-  noteAiDecision: (threadId: string, callId: string, itemIds: readonly string[], stillWaiting?: () => boolean) => void;
-  /**
-   * 自动模式的替身这一步怎么拍板（作者 10-21，`agent/autoMode.ts`）：协作栏那一格问完替身，把它的 `decisions` 交到这里。会话按给的先后一条一条
-   * 替它按——采纳走 `adoptForAi`、放弃走 `rejectForAi`，同 `noteAiDecision` 那只没包的手、同一条队（同一个面板同一时刻只做一件）；锁着、字还没
-   * 存上的，那只手本来就没有入口，照样没动。交回这一步的结局（几条成了、几条为什么没动）。`cancelled` 每做一条之前问一次：作者半路停了就不再按。
+   * 自动模式的替身这一步怎么拍板（作者 10-21，`agent/autoMode.ts`；第 6 批收官 order-adopt-b6 后全部 69 类采纳均由后端在回包前完成并带 `result`，
+   * 这里接回后端已采纳的书，并按给的先后替它按放弃 `rejectForAi`）。交回这一步的结局（几条成了、几条为什么没动）。`cancelled` 每做一条之前问一次：作者半路停了就不再按。
    */
   decideForAuto: (decisions: readonly AutoDecision[], cancelled: () => boolean) => Promise<AutoTally>;
   /**
-   * 有 AI 的采纳还没走完。兜底面板（`LiveDeckHost`）照它也挂上：卡没画出来（协作栏收着、那一轮切到「过程」、合成那一行折着）时，登记表里
-   * 那一条只能由它登记；走完才卸——采纳是那个面板在做，半路卸掉，记账那一步就没人收了。
+   * 有全自动替身拍板（放弃 `rejectForAi`）还没走完。兜底面板（`LiveDeckHost`）照它也挂上：卡没画出来时登记表里那一条由它登记；走完才卸。
    */
   aiAdopting: boolean;
   /**
@@ -1802,38 +1782,7 @@ export type Session = {
    * 的规矩挂横条，调用方看 `saveStatus`。
    */
   restoreRemoved: (itemId: string, onOutcome: (outcome: "restored" | "modified") => void) => void;
-  /**
-   * 采纳一条「拆章」提议（提议卡 S7）：先冲掉写入链里等着的正文保存，再 `POST /chapters/{id}/split`，回包的 `after`
-   * 落进本地，`onLanded` 交回整份回包（采纳记录要抄 `before` / `after`）。请求在路上时这一章冻结。回 `false` = 这一章
-   * 本地已经不在，什么都没发。
-   */
-  splitChapter: (
-    chapterId: string,
-    body: ChapterSplitBody,
-    onLanded: (change: ChapterStructureChange) => void,
-  ) => boolean | WriteRefusal;
-  /** 采纳一条「拆节拍」提议。同 `splitChapter`，冻结的是节拍所在那一章。 */
-  splitBeat: (
-    beatId: string,
-    body: BeatSplitBody,
-    onLanded: (change: BeatStructureChange) => void,
-  ) => boolean | WriteRefusal;
-  /**
-   * 采纳一条「合并章」提议（提议卡 S8）：同 `splitChapter`，`POST /chapters/merge`。请求在路上时**参与的几章全部冻结**
-   * （不只是留下的那一章）。回 `false` = 参与的章本地有一章已经不在，什么都没发。
-   */
-  mergeChapters: (body: ChapterMergeBody, onLanded: (change: ChapterStructureChange) => void) => boolean | WriteRefusal;
-  /** 采纳一条「合并节拍」提议。同 `splitBeat`，冻结的是 `beatIds[0]` 所在那一章（后端同样按它取章）。 */
-  mergeBeats: (body: BeatMergeBody, onLanded: (change: BeatStructureChange) => void) => boolean | WriteRefusal;
-  /**
-   * 撤回拆 / 合（§5.4）：`POST /change-items/{id}/restore-structure`，回包 `restored` 落进本地（`after` 有、`restored`
-   * 没有的删掉）。409 `already_modified` 同 `restoreRemoved`：不是保存失败，`onOutcome("modified")`。
-   */
-  restoreStructure: (
-    itemId: string,
-    after: Structure,
-    onOutcome: (outcome: "restored" | "modified") => void,
-  ) => WriteRefusal | undefined;
+  // ~~splitChapter / splitBeat / mergeChapters / mergeBeats / restoreStructure~~：第 6 批收官（order-adopt-b6）后提议拆/合与撤回一律走后端 adoptRemote/undoRemote；作者手工拆合仍走下方 splitChapterHere / mergeChapterWith / moveTailToNextChapter / undoAuthorStructure。
   /**
    * 作者自己拆 / 合的最后那一下（EXP-BATCH10 单 29），撤回一步就撤它；没有是 `null`。撤成了、撤不回了（书在那之后被动过）、作者点「知道了」都收掉；
    * 再拆 / 合一次换成那一次。
@@ -3843,40 +3792,10 @@ function SessionState({
     // `liveDeckOf` 只读 ref（登记表），每次渲染一份新的；登记表变没变由 `liveDeckVersion` 说。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveCursorId, liveDeckVersion]);
-  /** 见 `Session.aiAdopting`：还没走完的那几次 AI 采纳（按 `decide_proposals` 调用数）。 */
+  /** 见 `Session.aiAdopting`：还没走完的那几次全自动替身拍板（放弃 `rejectForAi`）。 */
   const [aiAdoptingCount, setAiAdoptingCount] = useState(0);
-  /** AI 的采纳一次一次排着做：同一个面板同一时刻只做一件，几次调用挤在一起也不抢。 */
+  /** 替身拍板一次一次排着做：同一个面板同一时刻只做一件。 */
   const aiQueueRef = useRef<Promise<void>>(Promise.resolve());
-  /** 见 `Session.noteAiDecision`。 */
-  const noteAiDecision = useCallback((threadId: string, callId: string, itemIds: readonly string[], stillWaiting: () => boolean = () => false) => {
-    // 报到后端收下为止的上限从看见这一次调用这一刻起算（`reportUntilHeard` 的 `until`）：后端的 30 秒从登记在等起算，比这一刻晚，不会比它等得久。
-    const reportUntil = Date.now() + AI_ADOPT_WAIT_MS;
-    setAiAdoptingCount((count) => count + 1);
-    aiQueueRef.current = aiQueueRef.current
-      .then(() =>
-        adoptForAi(itemIds, {
-          // 没包的那只手（同侧栏卡上那两颗）：按下去那一刻再去登记表里取，理由同 `wrapLiveDeck` 头上那一段。
-          deckOf: (itemId) => liveDeckOf(itemId)?.handle ?? null,
-          // 报到后端收下为止（HAND30，`reportUntilHeard`）：~~报一次、回包不看~~——报在后端登记「在等」之前回 `accepted: false`，后端白等 30 秒。
-          report: (itemId, why, code) =>
-            void reportUntilHeard(
-              async () => {
-                const answered = await reportAiDecisionMiss(threadId, callId, itemId, why, code);
-                return answered.ok ? answered.value.accepted : null;
-              },
-              stillWaiting,
-              { sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)), now: () => Date.now() },
-              reportUntil,
-            ),
-          sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
-          now: () => Date.now(),
-        }),
-      )
-      .catch(() => undefined)
-      .then(() => setAiAdoptingCount((count) => count - 1));
-    // `liveDeckOf` 只读 ref（登记表）；别的都是模块里的函数。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   /** 见 `Session.decideForAuto`。排在同一条队上；做的时候兜底面板挂着（`aiAdopting`），卡没画出来的那几条也有人登记。 */
   const decideForAuto = useCallback((decisions: readonly AutoDecision[], cancelled: () => boolean): Promise<AutoTally> => {
     if (decisions.length === 0) return Promise.resolve(NO_TALLY);
@@ -9572,47 +9491,9 @@ function SessionState({
     return true;
   };
 
-  const splitBeat = (
-    targetBeatId: string,
-    body: BeatSplitBody,
-    onLanded: (change: BeatStructureChange) => void,
-  ): boolean | WriteRefusal => {
-    const holder = Object.entries(beatsByChapterRef.current).find(([, beats]) =>
-      beats.some((beat) => beat.id === targetBeatId),
-    );
-    if (holder === undefined) return refuse("这个节拍已经不在了");
-    const [holderId] = holder;
-    const frozen = frozenRefusal(holderId);
-    if (frozen !== undefined) return frozen;
-    queue.flush();
-    const since = editMarks();
-    freezeChapters([holderId], "正在拆这个节拍…", "这一章里正在拆节拍", false);
-    let change: BeatStructureChange | null = null;
-    queue.write({
-      send: async () => {
-        const answered = await splitBeatWrite(targetBeatId, body);
-        if (!answered.ok) return answered;
-        change = answered.value;
-        return { ok: true, revision: answered.value.revision };
-      },
-      confirm: () => {
-        if (change === null) return;
-        landStructure(change.before, change.after, since);
-        onLanded(change);
-      },
-      settled: () => thawChapters([holderId]),
-      describe: { scope: "节拍", subject: beatLabel(targetBeatId), action: "update" },
-    });
-    return true;
-  };
-
   /**
-   * 合并几章的采纳（提议卡 S8）。顺序同 `splitChapter`：先冲正文保存 → 冻结 → 发 → 回包 `after` 落地、交回整份回包。
-   *
-   * **冻结的是参与的全部几章，不只是留下的那一章**：往返期间在留下那一章里打一个字，本地那一份是「它自己的旧正文 +
-   * 字」，落地之后整章存回去，并进来的正文就没了；在被并掉的那一章里打字，落地之后那一章没了，字静默丢掉。
-   *
-   * 落地之后正在读被并掉那一章的，`landStructure` 把它挪到 `after.chapters[0]`——合并的 after 只有留下的那一章。
+   * 作者手工合章内部复用（`mergeChapterWith`）。顺序同 `splitChapter`：先冲正文保存 → 冻结 → 发 → 回包 `after` 落地、交回整份回包。
+   * 提议卡合章与拆合节拍、提议撤回已随第 6 批（order-adopt-b6）全部走后端 `adoptRemote` / `undoRemote`。
    */
   const mergeChapters = (
     body: ChapterMergeBody,
@@ -9647,60 +9528,13 @@ function SessionState({
     return true;
   };
 
-  /** 合并几个节拍的采纳。同 `splitBeat`：冻结的是 `beatIds[0]` 现在所在那一章（`merge_beats` 同样按它取章）。 */
-  const mergeBeats = (body: BeatMergeBody, onLanded: (change: BeatStructureChange) => void): boolean | WriteRefusal => {
-    const [first] = body.beatIds;
-    const holder = Object.entries(beatsByChapterRef.current).find(([, beats]) =>
-      beats.some((beat) => beat.id === first),
-    );
-    if (holder === undefined) return refuse("这个节拍已经不在了");
-    const [holderId] = holder;
-    const frozen = frozenRefusal(holderId);
-    if (frozen !== undefined) return frozen;
-    queue.flush();
-    const since = editMarks();
-    freezeChapters([holderId], "正在合并这几个节拍…", "这一章里正在合并节拍", false);
-    let change: BeatStructureChange | null = null;
-    queue.write({
-      send: async () => {
-        const answered = await mergeBeatsWrite(body);
-        if (!answered.ok) return answered;
-        change = answered.value;
-        return { ok: true, revision: answered.value.revision };
-      },
-      confirm: () => {
-        if (change === null) return;
-        landStructure(change.before, change.after, since);
-        onLanded(change);
-      },
-      settled: () => thawChapters([holderId]),
-      describe: { scope: "节拍", subject: beatLabel(body.keepBeatId), action: "update" },
-    });
-    return true;
-  };
-
   /**
-   * 拆 / 合的撤回（§5.4）。形状同 `restoreRemoved`（409 `already_modified` 不是保存失败，不先乐观地放），多两件：参与的章
-   * 冻结（撤回拆章同样是整章覆盖，理由同 `splitChapter`），落地时 `prior` 是采纳记录的 `after`。回包的结构和 `after`
-   * 不是同一种（章 / 节拍），就是回包坏了：照 `invalid_response` 失败，不落地。
-   */
-  const restoreStructure = (
-    itemId: string,
-    after: Structure,
-    onOutcome: (outcome: "restored" | "modified") => void,
-  ): WriteRefusal | undefined =>
-    restoreStructureVia(after, () => restoreStructureChange(itemId), onOutcome, { scope: "变更清单", subject: "撤回", action: "update" });
-
-  /**
-   * 拆 / 合撤回的那一套（冻结参与的章 → 发 → 409 `already_modified` 不算保存失败 → 落地 `restored`，`prior` 是那一下的 `after`），**怎么发**由调用方给：
-   * 采纳记录那一条走 `restoreStructureChange`（`/change-items/{id}/restore-structure`），作者自己拆合的那一下走 `undoChapterStructure`
-   * （`/chapters/structure-undo`，EXP-BATCH10 单 29）。两条共用这一份，不抄两份。
+   * 撤销作者自己拆 / 合的那一下（`undoChapterStructure`：`/chapters/structure-undo`，EXP-BATCH10 单 29）：冻结参与的章 → 发 → 409 `already_modified`
+   * 不算保存失败 → 落地 `restored`，`prior` 是那一下的 `after`。
    */
   const restoreStructureVia = (
     after: Structure,
-    // 采纳的撤回（`restoreStructureChange`）回的是章 / 节拍两种；作者自己那一下的撤销（`undoChapterStructure`）回的是章那一种或两章那一份——两章那一份走
-    // `restorePairVia`，到这里来就是回包和那一下对不上。
-    run: () => Promise<Fetched<RestoreStructureResponse | ChapterStructureUndoResponse>>,
+    run: () => Promise<Fetched<ChapterStructureUndoResponse>>,
     onOutcome: (outcome: "restored" | "modified") => void,
     describe: WriteDescription,
   ): WriteRefusal | undefined => {
@@ -10868,6 +10702,19 @@ function SessionState({
         if (shaped !== undefined) return { sent: false, refusal: shaped };
       }
     }
+    /*
+      拆章 / 合章（第 6 批，order-adopt-b6）：参与章或所在卷里已有别的章级拆 / 合在路上时不开（跳过本趟 `run.frozen` 自己冻住的章），
+      避免同卷两笔章级结构改动并发重排兄弟顺序。
+    */
+    if (proposal?.kind === "chapter.split" || proposal?.kind === "chapter.merge") {
+      const vols: (string | null)[] = [];
+      for (const cid of chapters) {
+        const current = chaptersRef.current.find((one) => one.id === cid);
+        if (current !== undefined && !vols.includes(current.volumeId)) vols.push(current.volumeId);
+      }
+      const shaped = groupShapedRefusal(vols, run.frozen);
+      if (shaped !== undefined) return { sent: false, refusal: shaped };
+    }
     const frozen = firstFrozenRefusal(chapters.filter((id) => !run.frozen.has(id)));
     if (frozen !== undefined) return { sent: false, refusal: frozen };
     const settling = queue.settle();
@@ -10877,7 +10724,20 @@ function SessionState({
     const late = firstFrozenRefusal(fresh);
     if (late !== undefined) return { sent: false, refusal: late };
     if (fresh.length > 0) {
-      freezeChapters(fresh, "正在应用…", "这一章正在应用一条提议", true);
+      // 第 6 批（order-adopt-b6）冻结区分：章级拆/合 `chapterShaped=true`（拦同卷改章名/挪章），节拍级 `chapterShaped=false`（不误拦改章名/挪章），并保留清晰提示语。
+      const [note, why, chapterShaped]: [string, string, boolean] =
+        proposal?.kind === "chapter.split"
+          ? ["正在拆这一章…", "这一章正在拆分", true]
+          : proposal?.kind === "chapter.merge"
+            ? ["正在合并这几章…", "这一章正在合并", true]
+            : proposal?.kind === "beat.split"
+              ? ["正在拆这个节拍…", "这一章里正在拆节拍", false]
+              : proposal?.kind === "beat.merge"
+                ? ["正在合并这几个节拍…", "这一章里正在合并节拍", false]
+                : proposal?.kind?.startsWith("beat.")
+                  ? ["正在应用…", "这一章正在应用一条提议", false]
+                  : ["正在应用…", "这一章正在应用一条提议", true];
+      freezeChapters(fresh, note, why, chapterShaped);
       fresh.forEach((id) => run.frozen.add(id));
     }
     const answered = await adoptOnBackend([itemId], { [itemId]: seen }, batch, run.batchId);
@@ -10947,11 +10807,30 @@ function SessionState({
         const shaped = chapterShapedRefusal(moving, vols);
         if (shaped !== undefined) return { sent: false, refusal: shaped };
       }
+    } else if (undoProposal?.kind === "chapter.split" || undoProposal?.kind === "chapter.merge") {
+      const vols: (string | null)[] = [];
+      for (const cid of chapters) {
+        const current = chaptersRef.current.find((one) => one.id === cid);
+        if (current !== undefined && !vols.includes(current.volumeId)) vols.push(current.volumeId);
+      }
+      const shaped = groupShapedRefusal(vols);
+      if (shaped !== undefined) return { sent: false, refusal: shaped };
     }
     const settling = queue.settle();
     if (settling !== null && !(await settling)) return { sent: false, refusal: refuse(UNSETTLED_BEFORE_REMOTE, true) };
     const since = editMarks();
-    freezeChapters(chapters, "正在撤回…", "这一章正在撤回一条提议", true);
+    const undoIsStructure =
+      undoProposal?.kind === "chapter.split" ||
+      undoProposal?.kind === "chapter.merge" ||
+      undoProposal?.kind === "beat.split" ||
+      undoProposal?.kind === "beat.merge";
+    const undoChapterShaped = !(undoProposal?.kind?.startsWith("beat.") ?? false);
+    freezeChapters(
+      chapters,
+      "正在撤回…",
+      undoIsStructure ? "这一章正在撤回上一次拆分 / 合并" : "这一章正在撤回一条提议",
+      undoChapterShaped,
+    );
     try {
       const answered = await undoOnBackend(itemId, confirmInverted);
       if (!answered.ok) {
@@ -11013,27 +10892,17 @@ function SessionState({
       return ok;
     });
   };
-  /**
-   * 见 `Session.landAiAdoptions`。采纳成了的那几条都是认得出的名单外的类（前端老路替 AI 按下去的，书是这一头写的、已经在屏幕上）：不读——那一趟三方
-   * 合并是空跑，最大那本书一次好几兆。认不出是哪一类的（这条对话的清单还没读到它）照读。
-   */
+  /** 见 `Session.landAiAdoptions`。全部 69 类收官（order-adopt-b6）后 AI 采纳一律在后端落盘，直接记成已采纳并接书。 */
   const landAiAdoptions = (itemIds: readonly string[]) => {
-    const ahead = itemIds.filter((itemId) => {
-      const kind = proposalOf(itemId)?.kind;
-      return kind === undefined || adoptsOnBackend(kind);
-    });
-    if (ahead.length === 0) return;
+    if (itemIds.length === 0) return;
     // 先记成已采纳、再接书（`adoptedAhead`）：接书和清单重读之间那张卡不再读成待处理、对着新书判成「失败」。
-    noteAdoptedAhead(ahead);
+    noteAdoptedAhead(itemIds);
     void landRemoteWork("ai", settledMarksRef.current);
   };
 
   /** 见 `Session.landAfterStop` / `StoppedLanding`。叫到的那一刻取最新那一次渲染的接书那只手（停下以后的那一下可能隔着几十秒才到）。 */
   const landAfterStop = (adopted: readonly string[], how: StoppedLanding): Promise<boolean> => {
-    const needed = how.always || adopted.some((itemId) => {
-      const kind = proposalOf(itemId)?.kind;
-      return kind === undefined || adoptsOnBackend(kind);
-    });
+    const needed = how.always || adopted.length > 0;
     if (!needed) return Promise.resolve(false);
     if (how.ahead) noteAdoptedAhead(adopted);
     return landRemoteWorkRef.current("ai", settledMarksRef.current).then((landed) => {
@@ -11539,7 +11408,6 @@ function SessionState({
       liveReveal,
       liveCardDecided,
       liveCardTogether,
-      noteAiDecision,
       decideForAuto,
       aiAdopting: aiAdoptingCount > 0,
       liveStep: (delta) => runLiveFollowing({ kind: "stepped", delta, now: Date.now() }),
@@ -11918,11 +11786,6 @@ function SessionState({
       moveCardCategory,
       orderCardCategories,
       restoreRemoved,
-      splitChapter,
-      splitBeat,
-      mergeChapters,
-      mergeBeats,
-      restoreStructure,
       authorStructureStep,
       splitChapterHere,
       mergeChapterWith,

@@ -10,15 +10,15 @@ describe("已经搬到后端的类（contracts/adopt-on-backend.json）", () => 
     expect([...ADOPT_ON_BACKEND].sort()).toEqual([...listed].sort());
   });
 
-  it("名单里的都是前端认得的类", () => {
-    const known = new Set(changeKinds().map((one) => one.kind));
-    expect([...ADOPT_ON_BACKEND].filter((kind) => !known.has(kind))).toEqual([]);
-  });
-
-  it("不在名单里的、认不出的、没给的：不走后端", () => {
+  it("名单正好覆盖前端全部 69 类（防第 70 类漏接后端）；未知类与未给的不在名单里", () => {
+    const known = changeKinds().map((one) => one.kind).sort();
+    expect([...ADOPT_ON_BACKEND].sort()).toEqual(known);
+    expect(ADOPT_ON_BACKEND.size).toBe(69);
     expect(adoptsOnBackend("chapter.remove")).toBe(true);
-    // ~~`chapter.move`~~：第 5 批搬到了后端；名单外的例子换成合章（第 6 批）。
-    expect(adoptsOnBackend("chapter.merge")).toBe(false);
+    expect(adoptsOnBackend("chapter.split")).toBe(true);
+    expect(adoptsOnBackend("chapter.merge")).toBe(true);
+    expect(adoptsOnBackend("beat.split")).toBe(true);
+    expect(adoptsOnBackend("beat.merge")).toBe(true);
     expect(adoptsOnBackend("constructor")).toBe(false);
     expect(adoptsOnBackend(undefined)).toBe(false);
   });

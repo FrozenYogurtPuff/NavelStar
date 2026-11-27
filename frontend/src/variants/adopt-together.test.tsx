@@ -346,8 +346,17 @@ describe("胶囊停在这种卡上时，「应用」就是这一下（同一个 
 
   it("登记给胶囊的那一只 adopt 调的是 decideCard，主意和卡上那颗按钮一模一样", async () => {
     stub(pair());
-    // 这一条只问分派给了谁：写永远不落定，链停在第一步，不往下发 PATCH。
-    const settleWork = vi.fn(() => new Promise<boolean>(() => {}));
+    // 这一条只问分派给了谁：后端采纳永远不回包，链停在第一步。
+    const remoteAdopt = vi.fn(() => new Promise<never>(() => {}));
+    const remote = {
+      open: (batchId?: string | null) => ({ since: { text: {}, outline: {} }, frozen: new Set<string>(), adopted: 0, lost: false, batchId: batchId ?? null }),
+      adopt: remoteAdopt,
+      close: async () => true,
+      undo: async () => ({ sent: false as const, failure: "unused" }),
+      undoBatch: async () => ({ sent: false as const, failure: "unused" }),
+      gate: async () => true,
+      gateMany: async () => true,
+    };
     const handles = new Map<string, LiveDeckHandle>();
     render(
       <ChangeListPanel
@@ -357,9 +366,7 @@ describe("胶囊停在这种卡上时，「应用」就是这一下（同一个 
         work={workTextOf(work, {})}
         undoWork={NO_UNDO_WORK}
         timePoint={{ now: null, cardOverrides: {}, titleOf: () => null }}
-        applyToWork={async () => true}
-        settleWork={settleWork}
-        saveStatus="idle"
+        remote={remote}
         activity={0}
         preview={{ itemId: null, toggle: () => {}, clear: () => {} }}
         liveDeck={(handle) => {
@@ -369,15 +376,6 @@ describe("胶囊停在这种卡上时，「应用」就是这一下（同一个 
       />,
     );
     await screen.findByRole("button", { name: TOGETHER });
-    /*
-      **卡上那颗按钮画出来，和它登记给胶囊，是两拍**：按钮在那一次提交里就进了 DOM，登记在那次提交之后才跑的 effect 里（`LiveDeckSlot`）。
-      `findByRole` 看见按钮就回来（它盯的是 DOM 变化），testing-library 再垫一个 `setTimeout(0)`；React 那一拍 effect 排在调度器
-      自己的任务里，平时抢在前面，满负载时两者先后会翻——那时表里还没有 `b`（或者还是上一次提交登记的那一只）。~~取到就用、
-      `expect(handle?.adopt).not.toBeNull()`~~：`undefined` 也过得了这一句，`adopt?.()` 什么都不调，红在下面「调了 1 次」上。
-
-      所以等登记**真到了**再取：表里的 `b` 带着一只能调的 `adopt`；再让 React 把手上的活做完（`act`），表里那一只就是眼前这张卡
-      同一次提交登记的——下面「两处递的是同一双手」比的才是同一次渲染的手。
-    */
     await waitFor(() => expect(handles.get("b")?.adopt).toEqual(expect.any(Function)));
     await act(async () => undefined);
     const handle = handles.get("b") as LiveDeckHandle;
@@ -392,21 +390,9 @@ describe("胶囊停在这种卡上时，「应用」就是这一下（同一个 
     fireEvent.click(screen.getByRole("button", { name: TOGETHER }));
     const fromCard = vi.mocked(decideCard).mock.calls[0];
     expect(fromCard[2]).toEqual(fromCapsule[2]);
-    /*
-      两处的手是同一个面板的：主意分派给的是同一个面板。~~同一双手（`toBe`）~~——2026-10-11 起卡上递的是 `cardHands`：应用 / 放弃 / 一起采纳
-      先报给 live、再交给同一个面板那一只（作者：「点击对话中的那个卡片上的应用或者拒绝不会自动跳转，行为不一致」），其余几只原样就是
-      胶囊那一双。比没包的那一只：同一次渲染、同一个面板，才是同一个函数。
-    */
     expect(fromCard[0]).not.toBe(fromCapsule[0]);
     expect(fromCard[0].undo).toBe(fromCapsule[0].undo);
-    /*
-      **两下各起了一条「一起采纳」的链，等它们都停稳了再收尾。** 每一条先打「应用变更前」那个点（桩里非 GET 晚 20ms 回），再写、
-      再在 `settleWork` 那里停住，紧跟着还有一下 `setAwaiting`。~~断言完就收尾~~：链比用例活得久——量过 20 次，用例结束那一刻两条链
-      一条都还没走到 `settleWork`；量过一次时间，是这一份的 `afterAll` 之后约 55ms 才走到。整套跑满时那一刻 jsdom 已经拆了，
-      `setAwaiting` 撞上 `window is not defined`，成了 vitest 的 Unhandled Rejection，verify 红（10-07 门槛第 1 遍）。
-      `settleWork` 被调过两次 = 两条链都停在了它上面，之后再没有别的动静。
-    */
-    await waitFor(() => expect(settleWork).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(remoteAdopt).toHaveBeenCalledTimes(2));
   });
 });
 
@@ -431,21 +417,50 @@ describe("卡上「连同它依赖的那几条一起采纳」报给 live", () =>
   };
 
   it("按下去报一次这几条；停下时叫回来那一声带着停在哪，停下那一句照旧挂在卡上", async () => {
-    stub(pair());
+    const items = pair();
+    stub(items);
     const watch = vi.fn();
     const onCardTogether = vi.fn((_itemIds: readonly string[]) => watch);
+    const remote = {
+      open: (batchId?: string | null) => ({ since: { text: {}, outline: {} }, frozen: new Set<string>(), adopted: 0, lost: false, batchId: batchId ?? null }),
+      adopt: async (run: { adopted: number }, itemId: string) => {
+        if (itemId === "a") {
+          run.adopted += 1;
+          return {
+            sent: true as const,
+            response: {
+              revision: 2,
+              historyVersionId: "h1",
+              stoppedAt: null,
+              results: [{ itemId: "a", outcome: "adopted" as const, code: null, why: null, item: { ...items[0], status: "adopted" as const } }],
+            },
+          };
+        }
+        return {
+          sent: true as const,
+          response: {
+            revision: 2,
+            historyVersionId: null,
+            stoppedAt: 1,
+            results: [{ itemId: "b", outcome: "refused" as const, code: "target_missing" as const, why: "找不到目标正文", item: items[1] }],
+          },
+        };
+      },
+      close: async () => true,
+      undo: async () => ({ sent: false as const, failure: "unused" }),
+      undoBatch: async () => ({ sent: false as const, failure: "unused" }),
+      gate: async () => true,
+      gateMany: async () => true,
+    };
     render(
       <ChangeListPanel
         threadId="chapter:c3"
         onlyItemId="b"
         sameSpot={["a", "b"]}
-        // 作品这一份不跟着写变：第一步写完，第二步对着的还是旧正文、判「找不到」——停在第 2 步。
         work={workTextOf(work, {})}
         undoWork={NO_UNDO_WORK}
         timePoint={{ now: null, cardOverrides: {}, titleOf: () => null }}
-        applyToWork={async () => true}
-        settleWork={async () => true}
-        saveStatus="idle"
+        remote={remote}
         activity={0}
         preview={{ itemId: null, toggle: () => {}, clear: () => {} }}
         onCardTogether={onCardTogether}

@@ -2,7 +2,6 @@ import { useThemeChoice } from "../appearance";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import type { WriteStatus } from "../api/writeQueue";
 import {
-  createHistoryVersion,
   getTombstone,
   rejectVersions,
   resetChangeItemPayload,
@@ -15,7 +14,6 @@ import {
 import {
   conceptRemoveFace,
   existenceEnds,
-  applicationOf,
   applyAtOccurrence,
   assess,
   assessUndo,
@@ -30,9 +28,6 @@ import {
   type FoldSpot,
   type FoldStep,
   parseApplication,
-  afterEarlierCards,
-  createdIdOf,
-  insertOf,
   paragraphTargetLabel,
   proposedText,
   ACT_WORD,
@@ -43,10 +38,8 @@ import {
   kindBadges,
   type ProposalFamily,
   settledShow,
-  type SwappedCard,
   timeRemoveFace,
   type TombstoneRead,
-  type UndoApply,
   type UndoWork,
   withPendingNames,
   type WorkText,
@@ -56,9 +49,8 @@ import { useBookElsewhere } from "../session";
 import { elsewhereStep } from "../bookReadOnly";
 import type { AdoptSeen } from "../api/writes";
 import { fetchUndoCheck, type UndoCheck } from "../api/collabManage";
-import { adoptsOnBackend, chaptersTouchedBy, seenAtOccurrence, seenOf } from "../adoptRemote";
+import { chaptersTouchedBy, seenAtOccurrence, seenOf } from "../adoptRemote";
 import { draftIssueLine, draftIssuesOf } from "../draftIssues";
-import type { Structure } from "../manuscriptStructure";
 import {
   isUnlocatable,
   liveAppliedTargetOf,
@@ -94,7 +86,6 @@ import { CopyButton, QUIET_ICON_BUTTON } from "../CopyButton";
 import { proposalCopyText } from "./proposalCopy";
 import { GLOBAL_LOCK_PROPOSAL_TITLE, LOCKED_PROPOSAL_TITLE } from "../lockView";
 import { chainTogetherOf, headline, lockOfItem, needsAuthorOf, plainAdoptOf } from "./needsAuthor";
-import { pointStillFits, rememberPoint, workFingerprint } from "./pointMemory";
 import { familyOf, outcomeNoteShown, rootOf } from "./versionFamilies";
 import { VersionDeck, VersionStub, type DeckPageInfo, type VersionDeckState } from "./VersionDeck";
 
@@ -147,32 +138,10 @@ export type ChangePreview = {
   recalled?: boolean;
 };
 
-/**
- * 写进作品之后才知道、由接线层在它出现那一刻交回来的东西（BU-F）。**面板给了哪一格，就是要哪一样**；没给的那一格
- * 接线层不去要。
- *
- * - `created`：新增类实际建出来的 id（提议里没铸、由接线层铸的那一个）。写之前就知道，同步交。
- * - ~~`tombstone`：删除类要墓碑（`?tombstone=1`，D54）；写落定、对账过了之后交回墓碑 id。只有采纳给这一格~~：要墓碑的只有那七类带墓碑的
- *   删除，采纳搬到了后端（第 1 批），后端删的时候自己要墓碑、自己拼记录（设计 5.2）。
- * - `restored`：复原删除（`restoreRemoved`）落定之后是放回去了，还是后端判「已经修改」（409 `already_modified`）。
- */
-export type ApplyEcho = {
-  created?: (id: string) => void;
-  restored?: (outcome: "restored" | "modified") => void;
-  /**
-   * 拆 / 合那几类落地之后的回包（`{before, after}`，后端从库里回读的两份结构）。采纳记录原样抄它（`applicationOf` 的
-   * `receipt.structure`），不自己拼。
-   */
-  structure?: (change: { before: Structure; after: Structure }) => void;
-  /**
-   * 挪时间点那一类落地之后当场对调了在场区间的那几张卡（EXP-BATCH3 单 10 · T6，`TimeMoveHost` 交回来的）：采纳记录记下它（`applicationOf` 的
-   * `receipt.swapped`，合同 `timeMove.application`），撤回时照它认「对调回去」的那几张、不再弹框。
-   */
-  swapped?: (cards: readonly SwappedCard[]) => void;
-};
+// ~~ApplyEcho~~：第 6 批收官（order-adopt-b6）后全部 69 类走后端采纳 / 撤回，老路回执类型已删。
 
 /**
- * 名单里的类卡上「应用」「撤回」走后端那一趟（设计 `docs/ai-decide/design-adopt-on-backend.md` 4.1、5.3–5.5、第七节）：会话的 `openRemoteRun` /
+ * 全部 69 类卡上「应用」「撤回」走后端那一趟（设计 `docs/ai-decide/design-adopt-on-backend.md` 4.1、5.3–5.5、第七节）：会话的 `openRemoteRun` /
  * `adoptRemote` / `closeRemoteRun` / `undoRemote`（落定、冻结、调后端、接书都在那里），外加调后端之前要问作者的那一道（`gate`：删章影响框，5.4；删时间点 /
  * 连内容删文件夹那个框，EXP-BATCH4 P1——按取消就什么都不发，不发 adopt、不打点）。
  */
@@ -233,25 +202,8 @@ export type ChangeListPanelProps = {
     titleOf: (timeId: string) => string | null;
   };
   /**
-   * 把一条改动写进作品。**只说写什么，不说怎么写**——怎么写是 `session.*` 的事
-   * （`setDraftText` / `updateNode` / `writeCardText`），组件不许绕过它直接调
-   * `writes.ts`（规格 §6.7）。
-   *
-   * 回 `false` = **这一笔没有写进去**，采纳到此为止。目前只有一种情形会回它：
-   * 收窄登场区间那道门上作者按了取消（`ExistenceHost`）。回 `true` 不代表已经
-   * 落盘——落没落盘看的是 `settleWork` 交回来的那一下，见 `adopt`。
-   *
-   * BU-F 起撤回那一笔也走它（`UndoApply`：多出「删掉那一刻的快照」「复原删除」两支），并多收一个 `echo`：写进去之后
-   * 才知道的东西由接线层交回来，见 `ApplyEcho`。
-   *
-   * 回 `WriteRefusal` = 会话那一层看见某个条件、**一笔都没往链上放**（这一章正在拆 / 合、那一条已经不在了……，fe-frozen）：
-   * 和 `false` 一样到此为止——不等落定、不发 PATCH / `…/revert`——另在卡上说为什么（`refusedSentence`）。**不许把它当
-   * `true`**：链上挂着别的一笔时，`settleWork` 等的是那一笔，它落地就兑现 `true`，一个字没写也记成已采纳。
-   */
-  applyToWork: (apply: UndoApply, echo: ApplyEcho, by?: AdoptBy) => Promise<boolean | WriteRefusal>;
-  /**
    * 撤回判定要看的整张作品（`changeList.ts` 的 `UndoWork`）：整组兄弟的先后、有没有孩子、钉在时刻上的东西——`work`
-   * 是逐个对象查一眼的那一份，回答不了这些。采纳也拿它算采纳记录：按下那一刻一份、写落定之后一份（§4.4.2）。
+   * 是逐个对象查一眼的那一份，回答不了这些。
    *
    * 和 `work` 一样由外面传进来：这一格不该知道作品树长什么样。
    */
@@ -261,21 +213,10 @@ export type ChangeListPanelProps = {
    * 这时屏幕上不是书里那一份：判成撤不回的不下结论（`look` 交 `null`，同墓碑还没读回来——摆「已经修改」是瞎说），选了以后照实说（单子 order-fix-1127-be 第 2 条）。
    */
   undecided?: boolean;
+  /** @deprecated 第 6 批收官（order-adopt-b6）后全部 69 类改走 `remote`，此项仅留作可选兼容，组件内部不读。 */
+  settleWork?: () => Promise<boolean> | null;
   /**
-   * 让上面那一笔立刻发出去，**并且等它落定**（`session.settleWrites` → `writeQueue.settle`）。兑现 `true` = 这一刻链上
-   * 挂着的那几笔全部进了包、期间一次失败都没有；`false` = 有失败；链上、合并器里什么都没有时同步交回 `null`——在这里
-   * 算**没写**，见 `awaitWrite`。
-   *
-   * 采纳、撤回拿它当「写成了」的凭据——**这个方向是单向的：`adopted ⟹ 真落盘`，只会保守，不会撒谎。**
-   *
-   * ~~`flushWork: () => void` 只发不等，落没落盘看 `saveStatus` 先见 `saving` 再见落定~~：写那一趟要是在 React 下一次
-   * 渲染之前就回来了，两次状态并成一次渲染，永远见不到 `saving`，采纳 / 撤回停在半空、卡一直 busy（fe-writeq，
-   * CONTROL 2026-09-24；`change-apply.test.tsx`「写入回包早于下一帧渲染」那一组）。
-   */
-  settleWork: () => Promise<boolean> | null;
-  /**
-   * 名单里的类（采纳搬到后端，`adoptRemote.ts` 的 `ADOPT_ON_BACKEND`）走后端那一趟的几只手，见 `RemoteHands`。不给就一律照旧走前端那条路
-   * （早先写下的夹具；不在名单里的类给了也照旧）。
+   * 全部 69 类走后端采纳 / 撤回那一趟的几只手，见 `RemoteHands`。不给时（只测拒绝 / 重抽 / 卡片渲染的单元测试）无法应用或撤回已采纳项。
    */
   remote?: RemoteHands;
   /**
@@ -283,17 +224,10 @@ export type ChangeListPanelProps = {
    * 卡、live 那一格、合成那一行读的都是叠好的这一份——不然接书和重读之间它对着新书判成「失败」。读回来不是待处理就照读回来的。不给就是一条都没有。
    */
   adoptedAhead?: ReadonlySet<string>;
-  /**
-   * 作品被整个换过几次（`session.workGeneration`，fe-frozen2 C）。`settleWork` 交回 `false` 时拿它分：按下那一刻记的数和此刻
-   * 不一样，就是等的途中世界换了（还原、换回、导入之后重读）——在途的作废、排着的不发，失败横条跟着旧世界收掉了，卡上说
-   * 「作品刚被整个换过一次」。不给就当它从没换过。
-   */
+  /** @deprecated 第 6 批收官后不再使用，留作可选兼容。 */
   workGeneration?: number;
-  /**
-   * 写入链现在这一档。**只在按下那一刻读一次**：链上已经挂着一次没收场的失败，这一笔落没落盘就不可知了（`STRANDED`）。
-   * 「写完了没有」不看它，看 `settleWork`。
-   */
-  saveStatus: WriteStatus;
+  /** @deprecated 第 6 批收官后不再使用，留作可选兼容。 */
+  saveStatus?: WriteStatus;
   /** 「点开这一条，在正文上看」那条路。见 `ChangePreview`。 */
   preview: ChangePreview;
   /**
@@ -819,13 +753,7 @@ type ItemActions = {
    * 采纳读 `adopting`（按下去到 `finish`）；放弃读 `discarding`（放弃那一趟 PATCH 加重读）。
    */
   settling: { itemId: string; kind: "adopt" | "reject" } | null;
-  /** 写进作品了、状态却没记上的那几条。见 `STRANDED`。 */
-  stranded: readonly string[];
-  /** 因为历史点没存下来而**根本没动手**的那几条。见 `NO_POINT`。 */
-  noPoint: readonly string[];
-  /** 写入落定了、没落盘的那几条。见 `UNSAVED`。 */
-  unsaved: readonly string[];
-  /** 会话那一层一笔没写的那几条 → 卡上那一句（`refusedSentence`）。 */
+  /** 会话那一层或后端拒绝写入的那几条 → 卡上那一句（`refusedSentence`）。 */
   refused: Readonly<Record<string, string>>;
   // ~~`edit: ItemEdit`~~：「改一改」从卡上撤了（作者 2026-10-11，见 `ItemRefine` 上头）。
   /**
@@ -901,94 +829,7 @@ type ItemActions = {
   };
 };
 
-/**
- * 作品写进去了、清单状态没记上——这句话必须说出来（裁决 Q9，`design.md §4.4` 的
- * 安全退化落到界面上）。
- *
- * 两个库，一条写入链。链上挂着一次没收场的失败时，这一条的作品写入照发，但
- * 「它到底落没落盘」已经不可知了，`adopted` 就不能记——记了就是撒谎。
- * 而只字不提也不行：作者会以为这一条根本没动过。
- *
- * **不加跨库事务，不加本地补偿状态。**（§4.4 原文：「否则以后一定有人来加一个
- * 跨库事务」。）作者按提示再点一次，那才是真正把两边对齐的路。
- */
-const STRANDED =
-  "这一条已经写进作品了，但清单状态没记上；再点一次采纳会撞上「原文已变」。";
-
-/**
- * 历史点没存下来 —— 这一条**一个字都没动**（§六之二 裁决 2）。
- *
- * 历史点是为「回得去」而存在的（`08-25-history-versions/prd.md:17` 那四个自动
- * 事件的第一条就是「应用变更集之前」）。存不下还照样动手，等于把那扇门关上了
- * 还告诉作者门开着。
- *
- * 措辞里**点名是历史点**，不含混成一句「保存失败」：这两件事的下一步不一样——
- * 写入失败要看横条、可能自己重发；历史点失败是这一条压根没开始。
- * 这一句不归 §4.1 管：§4.1 管的是写入链的失败措辞（`WriteErrorNotice` 那一句），
- * 而历史点不进写入链，横条上根本不会有它。
- */
-const NO_POINT =
-  "采纳前要先存一个「应用变更前」的历史点，这一步没成功，所以这一条没有写进作品、也没有记成已采纳。可以再点一次。";
-
-/**
- * 采纳那一笔写入落定了、但没落盘（`settleWork` 交回 `false`），或者根本没往链上放东西（交回 `null`，见 `awaitWrite`）。卡回到
- * 待处理，「应用」还在（CONTROL 2026-09-24：「卡上说清失败，不能永远 busy」）。
- *
- * **只说这一条落在哪儿，不说为什么**：为什么没存上、能不能重试，是失败横条那一句（§4.1，措辞只在 `writeQueue` 那一处
- * 组装）。和「一起采纳」停在某一步时那半句是同一句话（`adoptTogether`）。
- */
-const UNSAVED = "这一条没有写进作品、也没有记成已采纳。";
-
-/**
- * 会话那一层一笔没写（`WriteRefusal`，fe-frozen）时卡上那一句。前半句是会话给的「此刻是什么情形」，后半句这里按采纳 / 撤回补：
- * 等一会儿就好的（冻结）说「等它存好再应用 / 撤回」（CONTROL 2026-09-25 给的大意），等也没用的照 `UNSAVED` 那样说清没写。
- * 卡回到可以再点的样子——等它存好再点，照判定层那时的结果走。
- */
-/**
- * `applyToWork` 自己抛了（fe-frozen2 D）。接线层那几个算槽号 / 整组先后的函数（`slotFor`、`chapterOrderFor`……）落点找不到就抛
- * ——判定层本该先挡住，可撤回那条路判定之后要等「撤回变更前」那个点打完，读的是那时最新的作品：落点在这段空档里没了，就抛。
- * 从前它抛在 `void (async …)()` 里，`finish` / `stop` 一次都不叫：卡一直 busy，「一起采纳」在等 `landed`，永远等不到。
- * 这几处抛都在往链上放任何一笔之前（算槽号是参数），所以当「没写」收场；说不出更具体的原因，就只说是这一步出了意外。
- */
-const ADOPT_THREW: WriteRefusal = { why: "写进作品那一步出了意外", wait: false };
-const UNDO_THREW: WriteRefusal = { why: "写回作品那一步出了意外", wait: false };
-
-/**
- * 按下「应用」到真正写之间作品被改过，重判下来这一条不能照原样写了（fe-stale）。
- */
-const STALE: WriteRefusal = { why: "按下「应用」之后这一处又被改过了", wait: false };
-const STALE_SENTENCE = "按下「应用」之后这一处又被改过了，这一条没有写进作品、也没有记成已采纳。看一眼再应用。";
-/**
- * 撤回那一侧同一件事（fe-stale-undo）：判定做在打「撤回变更前」那个点之前，那一次往返里作品被改过，写回之前重判判成撤不回了。
- * 仍是「已采纳」，卡此刻摆的是「已经修改，无法撤回」。
- */
-const UNDO_STALE_SENTENCE = "按下「撤回」之后这一处又被改过了，撤回没有写进去。看一眼再撤。";
-
-/**
- * **写之前对着最新的作品重判一次**（fe-stale，CONTROL 2026-09-25）。采纳按下去之后要先打「应用变更前」那个历史点（一次往返），
- * 这段空档里作品可能被别处改过（另一张卡、作者自己）。~~用按下那一刻判出来的 `apply`~~——正文那几类的 `apply` 带的是按那一刻
- * 正文算好的**整章**，写进去就把空档里改的字盖掉；挪动那几类槽号、整组先后照那一刻的作品算，落错位置、或者整组缺一章被后端拒
- * （修之前实跑，见 `change-apply.test.tsx`「fe-stale」那一组）。
- *
- * 交回这一刻该写的 `apply`；`null` = 不能照原样写了，停下说一句（`STALE_SENTENCE`），卡回到它此刻的样子：
- *
- * - 此刻判成 `ready`：用此刻判出来的那一份（整章正文按此刻的正文重算）。
- * - 此刻判成能采纳的 `drifted`：**只在按下那一刻也是 `drifted` 时照写**——作者对着「原文已变」按的是「覆盖应用」，此刻还是原文已变，
- *   他知道。按下那一刻是 `ready`、空档里才变的，他没看见这一变，停下让他看一眼（卡上此刻摆的就是「原文已变」和「覆盖应用」）。
- * - ~~此刻判成 `ambiguous`：按下那一刻也是、而且那一章正文从那一刻到现在一个字没变，照作者指的那一处写~~：只有正文替换判得出它，第 4 批搬到了
- *   后端（单子 order-adopt-b4；后端照 `seen` 里的第几处 + 那一章正文的指纹核，`seenAtOccurrence`），这条老路走不到了。
- * - 其余（目标没了、认不出、拆 / 合那种不给采纳的 `drifted`）：停。
- */
-function applyNow(item: ChangeItemView, clicked: WorkText, now: WorkText): ChangeApply | null {
-  const fresh = assess(item, now);
-  if (fresh.outcome === "ready") return fresh.apply;
-  const then = assess(item, clicked);
-  if (fresh.outcome === "drifted") return then.outcome === "drifted" ? fresh.apply : null;
-  return null;
-}
-
-/** 等写入落定的途中作品被整个换掉了（fe-frozen2 C）：那一笔作废。前半句同 `WriteRefusal.why`，后半句照 `refusedSentence`。 */
-const WORLD_REPLACED: WriteRefusal = { why: "作品刚被整个换过一次（还原或导入）", wait: false };
+// ~~STRANDED / NO_POINT / UNSAVED / ADOPT_THREW / UNDO_THREW / STALE / applyNow / WORLD_REPLACED~~：第 6 批收官（order-adopt-b6）后前端老路已删净，采纳/撤回拒因统一走 `refusedSentence` 与 `remoteAdoptEnd`。
 
 export function refusedSentence(refusal: WriteRefusal, verb: "应用" | "撤回"): string {
   if (refusal.wait) return `${refusal.why}，等它存好再${verb}。`;
@@ -1032,6 +873,32 @@ function undoChapters(item: ChangeItemView, tombstone: TombstoneRead | null): st
     const payload = item.payload as Record<string, unknown> | null | undefined;
     const chapterId = typeof app?.chapterId === "string" ? app.chapterId : payload?.chapterId;
     return typeof chapterId === "string" ? [chapterId] : [];
+  }
+  /*
+    第 6 批（单子 order-adopt-b6）：撤回拆章 / 合章 / 拆节拍 / 合节拍，同老路 `restoreStructureVia` 冻住 `after` 里的参与章：
+    拆章是原章 + 新章（`after.chapters`），合章是保留章（`after.chapters`），拆/合节拍是节拍所属那一章（`after.chapterId`）。
+  */
+  if (item.kind === "chapter.split" || item.kind === "chapter.merge") {
+    const app = item.application as Record<string, unknown> | null | undefined;
+    const after = app?.after as Record<string, unknown> | null | undefined;
+    if (Array.isArray(after?.chapters)) {
+      const ids = after.chapters
+        .map((row) => (typeof row === "object" && row !== null ? (row as Record<string, unknown>).id : undefined))
+        .filter((id): id is string => typeof id === "string");
+      if (ids.length > 0) return [...new Set(ids)];
+    }
+    if (item.kind === "chapter.split") {
+      return [app?.chapterId, app?.newChapterId].filter((id): id is string => typeof id === "string");
+    }
+    return typeof app?.keepChapterId === "string" ? [app.keepChapterId] : [];
+  }
+  if (item.kind === "beat.split" || item.kind === "beat.merge") {
+    const app = item.application as Record<string, unknown> | null | undefined;
+    const after = app?.after as Record<string, unknown> | null | undefined;
+    if (typeof after?.chapterId === "string") return [after.chapterId];
+    const base = item.base as Record<string, unknown> | null | undefined;
+    const before = base?.before as Record<string, unknown> | null | undefined;
+    return typeof before?.chapterId === "string" ? [before.chapterId] : [];
   }
   return [];
 }
@@ -1477,9 +1344,6 @@ function Item({
         </p>
       )}
       <DraftIssues item={item} />
-      {actions.stranded.includes(item.id) && <p className={WARN_NOTE}>{STRANDED}</p>}
-      {actions.noPoint.includes(item.id) && <p className={WARN_NOTE}>{NO_POINT}</p>}
-      {actions.unsaved.includes(item.id) && <p className={WARN_NOTE}>{UNSAVED}</p>}
       {actions.refused[item.id] !== undefined && <p className={WARN_NOTE}>{actions.refused[item.id]}</p>}
       {actions.togetherStop !== null && actions.togetherStop.card === item.id && (
         <p className={WARN_NOTE}>{actions.togetherStop.text}</p>
@@ -2955,30 +2819,7 @@ function CollectionBody({
   );
 }
 
-/**
- * 正在等一次写入落地的那一条。`wrote` = `settleWork` 交回来的那一下：`null` 还在等，`true` 落盘了，`false` 没落盘。
- * ~~`started` = 这一笔已经进链了（先见 `saving` 才算数）~~：不再看保存状态的中间帧，见 `settleWork`。
- *
- * 两种：采纳（落定之后记 `adopted` 并带上采纳记录——`before` 是按下那一刻的作品，`apply` 是写的那一笔）；撤回（落定
- * 之后记账——后端把它放回 `pending`，作者 2026-09-23「撤销后可以再应用」；`restoring` = 这一笔是复原删除，落定之后还要看后端判的是放回去了还是「已经修改」）。
- *
- * **落定之后那一步为什么还要借一次渲染**（`wrote` 写进 state、由 effect 接手，而不是 `await` 完就地往下走）：采纳记录的
- * 「后」是写完之后的作品（`undoWork`），而写落定的那一刻 React 可能还没把它渲染出来——回包抢在渲染前面，正是这一单要治
- * 的那种先后。`wrote` 这一笔排在上层改作品的那几笔 `setState` 后面，接手的那一次渲染里它们一定都在。
- */
-type Awaiting =
-  | { mode: "adopt"; itemId: string; wrote: boolean | null; apply: ChangeApply; before: UndoWork; generation: number }
-  | { mode: "undo"; itemId: string; wrote: boolean | null; restoring: boolean; generation: number };
-
-/** 接线层经 `ApplyEcho` 交回来的那几样。每一笔开头清空。 */
-type Echoed = {
-  created: string | null;
-  restored: "restored" | "modified" | null;
-  structure: { before: Structure; after: Structure } | null;
-  swapped: readonly SwappedCard[] | null;
-};
-
-const NO_ECHO: Echoed = { created: null, restored: null, structure: null, swapped: null };
+// ~~Awaiting / Echoed / NO_ECHO~~：第 6 批收官（order-adopt-b6）后前端采纳/撤回老路已删净。
 
 /*
   ~~读清单的全局序号（`readSequence` / `nextRead`）住在这里~~：搬到了 `changeListReads.ts`——清单改成同一条对话共用一趟读，
@@ -3023,12 +2864,8 @@ export function ChangeListPanel({
   undoWork,
   undecided = false,
   timePoint,
-  applyToWork,
-  settleWork,
   remote,
   adoptedAhead,
-  workGeneration = 0,
-  saveStatus,
   onRefine,
   versions,
   onRevealItem,
@@ -3088,10 +2925,6 @@ export function ChangeListPanel({
   /** 手上这份清单是哪一次读回来的（`nextRead`）。和 `itemsBySet` 一起写。 */
   const [readAt, setReadAt] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
-  const [awaiting, setAwaiting] = useState<Awaiting | null>(null);
-  const [stranded, setStranded] = useState<string[]>([]);
-  const [noPoint, setNoPoint] = useState<string[]>([]);
-  const [unsaved, setUnsaved] = useState<string[]>([]);
   const [refused, setRefused] = useState<Record<string, string>>({});
   // ~~`editing`：「改一改」那个框开在哪一条上~~（作者 2026-10-11 撤了）。
   /**
@@ -3124,17 +2957,8 @@ export function ChangeListPanel({
    * 不在表里 = 还没读，那一条先什么都不摆（`ItemActions.undo.look`）。
    */
   const [tombstones, setTombstones] = useState<Record<string, TombstoneRead | null>>({});
-  /** 这一笔写进去之后接线层交回来的东西（`ApplyEcho`）。同一时刻只有一笔在等（`busyId`），一格就够。 */
-  const echoed = useRef<Echoed>({ ...NO_ECHO });
-  /** 这一页里采纳成了的新增各建了哪一行（EXP-BATCH4 P5，`earlierCreated`）：条目 id → 那一行的 id。 */
-  const createdHere = useRef(new Map<string, string>());
-  /** 本次挂载里已经打过点的那几把键（变更集 id；撤回是 `undo:<条目 id>`）。见 `ensurePoint` 抬头里的凭据一。 */
-  const pointed = useRef<Set<string>>(new Set());
   /**
    * 「一起采纳」那条链正等着的那一条走完了没有（§4.7）。`null` = 没有人在等。
-   *
-   * 采纳整条（写落定、记状态、重读）没有一个 promise 可等——`settleWork` 只管到写落定那一步，所以这里补一个：`adopt`
-   * 走到任何一个终点都叫一次 `finish`，等着的那一步才知道该往下走还是就此停下。
    */
   const landed = useRef<((ok: boolean, why?: string, code?: "needs_author") => void) | null>(null);
   /**
@@ -3179,10 +3003,6 @@ export function ChangeListPanel({
     itemsBySet,
     // 卡的先后（`ordered`，下面才算出来；layout effect 每次渲染换成那一份）。
     ordered: [] as readonly ChangeItemView[],
-    saveStatus,
-    workGeneration,
-    applyToWork,
-    settleWork,
     adopt: (_i: ChangeItemView, _a: ChangeApply | null, _b?: readonly string[], _r?: RemoteRun, _by?: AdoptBy, _o?: number, _t?: AdoptSeen) => {},
   });
 
@@ -3213,17 +3033,12 @@ export function ChangeListPanel({
     setSets(null);
     setItemsBySet({});
     setFailure(null);
-    setAwaiting(null);
     setAdopting(null);
-    setStranded([]);
-    setNoPoint([]);
-    setUnsaved([]);
     setRefused({});
     setRefining(null);
     setUndoNotes({});
     setUndoingId(null);
     setTombstones({});
-    pointed.current = new Set();
     void (async () => {
       // 挂上来就读一遍（重挂照旧重读）；同一刻挂上来的几张卡搭同一趟。
       const result = await load({ since: activityNow.current, mount: true });
@@ -3332,7 +3147,7 @@ export function ChangeListPanel({
    * 这份清单里判成「失败」的那几条（`failedProposals`：待处理、找不到 / 认不出、又不是「同一处」里在等前一步的那一步）。卡上写「失败」、
    * 灰暗、不摆应用 / 放弃；报给 live 时当「定位不住」，不进队列；合成那一行的状态句里单算（作者 2026-09-23）。
    */
-  const busyItem = adopting ?? (awaiting === null ? undoingId : awaiting.itemId);
+  const busyItem = adopting ?? undoingId;
   /** 正在落定的那一条、那一件（见 `ItemActions.settling`）。 */
   const settling: { itemId: string; kind: "adopt" | "reject" } | null =
     adopting !== null
@@ -3539,56 +3354,17 @@ export function ChangeListPanel({
    * 打点时交给后端，名字拼成「应用变更前 · 第3章 正文」「……等 3 条」（CONTROL 2026-09-30）。只在真打点时用得上——前面的
    * 凭据答了「打过了」，这一条就沿用那个点和那个点的名字。
    */
-  const ensurePoint = async (item: ChangeItemView, batch: readonly string[]): Promise<boolean> => {
-    const already =
-      pointed.current.has(item.setId) ||
-      (itemsBySet[item.setId] ?? []).some((one) => one.status === "adopted");
-    if (already) return true;
-    if (await pointOnce(item.setId, "before-apply", work, batch)) return true;
-    setNoPoint((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
-    return false;
-  };
+  // ~~ensurePoint / pointOnce~~：第 6 批收官（order-adopt-b6）后全部 69 类由后端在采纳 / 撤回事务前统一打点，前端打点记忆已删净。
 
   /**
-   * 凭据三（记忆 + 正文指纹）与打点本身。采纳与撤回共用这一段（§4.2.3 第 3 步：「走采纳前 `ensurePoint` 那条路」），
-   * 两边不同的只有**键**与 **source**：
+   * 全部 69 类按「应用」（设计 4.1、5.3、5.4）：
    *
-   * - 采纳：键是变更集 id，`before-apply`（「应用变更前」）；前面还有凭据一、二，见 `ensurePoint`。
-   * - 撤回：键是 `undo:<条目 id>`，**按条目、不按变更集**（D47）——同一个变更集里撤回第二条，那是另一次改动，要另一个
-   *   点；`before-revert`（「撤回变更前」，CONTROL 2026-09-15 定的 (a)）。
-   *
-   * body 是 `{ source, itemIds }`——不带 label，文案归后端（这两种 source 的 label 都由服务端定，带了是 422）；`itemIds` 是这一次
-   * 动的是哪几条（只给 id），后端拿去协作记录里查，名字里接上那几条的说法（CONTROL 2026-09-30）。
-   */
-  const pointOnce = async (
-    key: string,
-    source: "before-apply" | "before-revert",
-    seen: WorkText,
-    itemIds: readonly string[],
-  ): Promise<boolean> => {
-    // 指纹现算，而且只算到这里——前面的凭据答得出来就不该白算一遍。
-    const fingerprint = workFingerprint(seen);
-    if (pointStillFits(key, fingerprint)) return true;
-    const saved = await createHistoryVersion(null, source, itemIds);
-    if (!saved.ok) return false;
-    pointed.current.add(key);
-    // 记的是**打这个点的时候**正文长什么样，不是等会儿写完的样子。
-    rememberPoint(key, fingerprint);
-    return true;
-  };
-
-  /**
-   * 名单里的类按「应用」（设计 4.1、5.3、5.4）：
-   *
-   * 1. **问作者**（`remote.gate`：删章影响框，四个数现算）——挪到调后端之前，按取消就什么都不发：不发 adopt、不打点、条目留待处理。
+   * 1. **问作者**（`remote.gate`：删章、删时间点、改在场区间、挪时间点颠倒、改字段表/节点模板清值确认框）——按取消就什么都不发：不发 adopt、不打点、条目留待处理。
    * 2. `remote.adopt`：会话那一层先落定（有改动没存上就不发），冻住这一条碰到的那几章（`chaptersTouchedBy`），再 `POST /change-items/adopt`，带
-   *    按下那一刻卡上是哪一种（`seen`，后端照它重判，~~`applyNow`~~）、这一趟剩下的那几条（`batch`，给「应用变更前」那个点起名）。判、打点、写书、
-   *    记账都在后端一趟做完：~~`ensurePoint`、`applyToWork`、`applicationOf`、`PATCH …/status`~~ 这一路一样都不走。
+   *    按下那一刻卡上是哪一种（`seen`）、这一趟剩下的那几条（`batch`，给「应用变更前」那个点起名）。判、打点、写书、记账都在后端一趟做完。
    * 3. 书接进来（`remote.close` → `landRemoteWork`）：单点「应用」当场接；「一起采纳」、多选 ✓、✓✓ 带着同一趟（`run`），整本只在这一趟走完以后读一次
    *    （`adoptTogether` 收）。
-   * 4. 重读清单、叫一声，同老路。
-   *
-   * 后端这一趟打的（或沿用的）点记进 `pointed`：同一个变更集里接着走前端老路的那一条（名单外的类）不再另打一个。
+   * 4. 重读清单、叫一声。
    */
   const adoptRemotely = (
     hands: RemoteHands,
@@ -3602,14 +3378,13 @@ export function ChangeListPanel({
     told?: AdoptSeen,
   ) => {
     setAdopting(item.id);
-    setUnsaved((prev) => (prev.includes(item.id) ? prev.filter((one) => one !== item.id) : prev));
     setRefused((prev) => {
       if (prev[item.id] === undefined) return prev;
       const next = { ...prev };
       delete next[item.id];
       return next;
     });
-    // 按下去那一刻卡上那一种：渲染这一次的判定（同老路 `applyNow` 拿的 `work`）。指了第几处的「不止一处」带上那一章正文的指纹（`seenAtOccurrence`）。
+    // 按下去那一刻卡上那一种：渲染这一次的判定。指了第几处的「不止一处」带上那一章正文的指纹（`seenAtOccurrence`）。
     const pressed = assess(item, work);
     const pressedWork = work;
     // 这一趟开跑之前一次问过了（`gateMany`）：不再弹框。问过的只放行这一次。
@@ -3631,21 +3406,25 @@ export function ChangeListPanel({
       const active = run ?? hands.open();
       let end: RemoteEnd;
       try {
-        // 依赖链上后续条目的 `apply` 可能因前面刚在后端新建的行尚未接书而为 `null`：`beat.add` / `beat.move` 仍照 payload 冻住目标章；
-        // `beat.range` 照 base 冻住目标章；正文两类（第 4 批，按段号接在前一块后面那一种）照 target 冻住那一章。
+        // 依赖链上后续条目的 `apply` 可能因前面刚在后端新建的行尚未接书而为 `null`：按条目元数据兜底冻住碰到的章。
         const target = (item.target ?? {}) as Record<string, unknown>;
         const payload = (item.payload ?? {}) as Record<string, unknown>;
         const base = (item.base ?? {}) as Record<string, unknown>;
+        const beforeBase = (base.before ?? null) as Record<string, unknown> | null;
         const chapters =
           apply !== null
             ? chaptersTouchedBy(apply, latest.current.work)
-            : (item.kind === "beat.add" || item.kind === "beat.move") && typeof payload.chapterId === "string"
+            : (item.kind === "beat.add" || item.kind === "beat.move" || item.kind === "chapter.split") && typeof payload.chapterId === "string"
               ? [payload.chapterId]
-              : item.kind === "beat.range" && typeof base.chapterId === "string"
-                ? [base.chapterId]
-                : (item.kind === "text.replace" || item.kind === "text.insert") && typeof target.chapter_id === "string"
-                  ? [target.chapter_id]
-                  : [];
+              : item.kind === "chapter.merge" && Array.isArray(payload.chapterIds)
+                ? payload.chapterIds.filter((id): id is string => typeof id === "string")
+                : item.kind === "beat.range" && typeof base.chapterId === "string"
+                  ? [base.chapterId]
+                  : (item.kind === "beat.split" || item.kind === "beat.merge") && typeof beforeBase?.chapterId === "string"
+                    ? [beforeBase.chapterId]
+                    : (item.kind === "text.replace" || item.kind === "text.insert") && typeof target.chapter_id === "string"
+                      ? [target.chapter_id]
+                      : [];
         const sent = await hands.adopt(active, item.id, seen, chapters, batch);
         end = remoteAdoptEnd(item.id, sent);
       } finally {
@@ -3653,11 +3432,10 @@ export function ChangeListPanel({
       }
       if (!end.ok) {
         /*
-          回包丢了（单 23 报告「留下的」第 3 条）：书照样接过了（`closeRemoteRun` 看 `RemoteRun.lost`；一趟里的那几条在那一趟收的时候接），~~卡上照旧挂「没应用成」、
-          清单不重读~~——后端可能已经采纳成了，作者再按一次撞「已经有结论了」。重读清单，照后端那一份说：采纳成了就当这一下成了（卡上是已采纳），没成照旧那一句。
+          回包丢了（单 23 报告「留下的」第 3 条）：书照样接过了（`closeRemoteRun` 看 `RemoteRun.lost`；一趟里的那几条在那一趟收的时候接），
+          重读清单照后端那一份说：采纳成了就当这一下成了（卡上是已采纳），没成照旧那一句。
         */
         if (end.lost === true && (await readBack(item))?.status === "adopted") {
-          pointed.current.add(item.setId);
           onDecision?.();
           finish(true);
           return;
@@ -3667,7 +3445,6 @@ export function ChangeListPanel({
         finish(false, end.why);
         return;
       }
-      pointed.current.add(item.setId);
       const reading = reload(afterWrite(true));
       onDecision?.();
       await reading;
@@ -3676,65 +3453,26 @@ export function ChangeListPanel({
   };
 
   /**
-   * 排在这张卡前面那几张卡（卡的先后，`ordered`）建出来的那几行（EXP-BATCH4 P5）：采纳记录里记的那一行（`createdIdOf`）；刚在这里采纳、清单还没
-   * 重读回来的照这里记下的（`createdHere`）。
-   */
-  const earlierCreated = (item: ChangeItemView): ReadonlySet<string> => {
-    const out = new Set<string>();
-    for (const one of latest.current.ordered) {
-      if (one.id === item.id) break;
-      const id = createdHere.current.get(one.id) ?? (one.status === "adopted" ? createdIdOf(parseApplication(one.application)) : null);
-      if (id !== null && id !== undefined) out.add(id);
-    }
-    return out;
-  };
-
-  /**
-   * 采纳。**先写作品，落盘了才记 `adopted`**——清单不许撒谎。
-   *
-   * 写入链是乐观的，`applyToWork` 回来不等于落了盘；等的是 `settleWork` 交回来的那一下（写入链自己的落定信号），
-   * 落定之后由下面那个 effect 接手。~~等 `saveStatus` 先见 `saving` 再见落定~~：回包抢在渲染前面时永远见不到
-   * `saving`，见 `settleWork`。
-   *
-   * 按下去那一刻链上就已经是 `error` 的，走的是另一条路：作品那一笔照发，但状态
-   * 不记。**不能等它「自愈」**——`writeQueue` 的 `handleSuccess` 会在下一笔成功时
-   * 把 `failed` 清掉，这一刻之后的落定就会报「全成了」，骑着它记 `adopted` 等于拿别人的成功给
-   * 这一笔担保。见 `STRANDED`。
+   * 采纳（全部 69 类收官，order-adopt-b6）：一律经 `remote` 调后端一趟完成（判、打点、写书、记账）；前端老路已删净。
    */
   const adopt = (
     item: ChangeItemView,
     apply: ChangeApply | null,
     batch: readonly string[] = [item.id],
     run?: RemoteRun,
-    /** 谁按的（`CardDecision` 的 `adoptTogether.by`）：替 AI 按的那只手，写进作品那一步要问作者的不问（`applyToWork` 第三格）。 */
-    by: AdoptBy = "author",
+    _by: AdoptBy = "author",
     /** 锚点不止一处、作者指的第几处（「就用这一处」，EXP-BATCH4 P4）：兜底那一道锁照那一处量。 */
     occurrence?: number,
-    /** 名单里的类：调用方替这一下定好的「按下那一刻」（`adoptRemotely` 的 `told`）。 */
+    /** 调用方替这一下定好的「按下那一刻」（`adoptRemotely` 的 `told`）。 */
     told?: AdoptSeen,
   ) => {
-    /*
-      作者在 diff 上改的字还没存上（`proposalEdits.ts`）：不采纳。卡上、胶囊上那颗「应用」这时本来就按不下去（`unsavedEdits`），这一道是兜底——
-      照条目现在那一份写进书，写的就不是作者看到的那一份。
-    */
     if (unsavedEdits.has(item.id)) {
       setRefused((prev) => ({ ...prev, [item.id]: "改的字还没存好，存好再应用。" }));
       landed.current?.(false, "改的字还没存好");
       landed.current = null;
       return;
     }
-    /*
-      锁定（作者 10-21）：它动到的东西锁着，不采纳，书一个字不动、条目照旧待处理。卡上、胶囊上那颗「应用」这时本来就按不下去（`lockOfItem`），替 AI
-      按的那只手也拿不到入口（`deckFacts` 给 `adopt: null`）；这一道是兜底——「一次同意」「连同……一起采纳」逐条走到它、锁是刚点上的那一拍，
-      都停在这里。对着最新那一份作品问（锁可能是按下去之后才点上的）。
-    */
-    // 「就用这一处」那一路（EXP-BATCH4 P4）：量的是作者指的那一处，~~照整张卡（末段 + 章末）量~~。
-    /*
-      一趟一起采纳在后端写成过以后（`run.adopted > 0`），名单里的类不在这里问：页面上的书要等这一趟收完才接（设计 5.3），按段号接在前一块后面的那一块对着
-      旧书换算会落到别处、撞上不相干的锁（e2e `chain-lock`：只锁了 b6，第二块对着没接的书落进 b6，停在第 2 步「已锁定」）。后端那一趟自己对着真书问锁
-      （`adopt._locked`），卡上照前端那两句说（`remoteAdoptEnd` 的 locked / readonly）。
-    */
-    const staleBook = run !== undefined && run.adopted > 0 && remote !== undefined && adoptsOnBackend(item.kind);
+    const staleBook = run !== undefined && run.adopted > 0 && remote !== undefined;
     const lockTitle = staleBook ? null : lockOfItem(item, latest.current.work, undefined, occurrence);
     if (lockTitle !== null) {
       setRefused((prev) => ({ ...prev, [item.id]: `${lockTitle}。` }));
@@ -3742,160 +3480,13 @@ export function ChangeListPanel({
       landed.current = null;
       return;
     }
-    // 名单里的类：一趟在后端做完（判、打点、写书、记账），这里只问作者、落定、冻结、接书（`adoptRemotely`）。下面那一套是前端那条老路。
-    if (remote !== undefined && adoptsOnBackend(item.kind)) {
-      adoptRemotely(remote, item, apply, batch, run, occurrence, told);
-      return;
-    }
-    if (apply === null) {
+    if (remote === undefined) {
       landed.current?.(false);
       landed.current = null;
       return;
     }
-    setAdopting(item.id);
-    setUnsaved((prev) => (prev.includes(item.id) ? prev.filter((one) => one !== item.id) : prev));
-    setRefused((prev) => {
-      if (prev[item.id] === undefined) return prev;
-      const next = { ...prev };
-      delete next[item.id];
-      return next;
-    });
-    void (async () => {
-      // 三个终点各叫一次 `finish`：链要么接着走，要么当场停下，不许挂在半空。
-      if (!(await ensurePoint(item, batch))) {
-        finish(false);
-        return;
-      }
-      // 写之前对着最新的作品重判（fe-stale，见 `applyNow`）：~~按下那一刻的 `apply`~~。
-      const writing = applyNow(item, work, latest.current.work);
-      if (writing === null) {
-        setRefused((prev) => ({ ...prev, [item.id]: STALE_SENTENCE }));
-        finish(false, STALE.why);
-        return;
-      }
-      // 采纳记录的「前」：重判这一刻的作品（~~按下那一刻的 `undoWork`~~——空档里的改动不是这一条写的）。「后」等写落定之后再取。
-      const before = latest.current.undoWork;
-      echoed.current = { ...NO_ECHO };
-      const echo: ApplyEcho = {
-        created: (id) => {
-          echoed.current.created = id;
-        },
-        structure: (change) => {
-          echoed.current.structure = change;
-        },
-        swapped: (cards) => {
-          echoed.current.swapped = cards;
-        },
-      };
-      // 写进作品这一步现在可能要问作者一句（收窄登场区间那道门）。作者按取消，
-      // 作品一个字没动，采纳就该当场停下：不 flush、不记 `adopted`、条目留
-      // `pending`。**点已经打过了**——见 `ensurePoint` 抬头里那个说明白的洞。
-      // 写之前那一刻作品被换过几次（fe-frozen2 C）：落定是 `false` 时比一比，分得出是不是等的途中世界换了。
-      const generation = latest.current.workGeneration;
-      let applied: boolean | WriteRefusal;
-      try {
-        /*
-          同一个锚点后面挂着几条新增：**写进书**的那一笔跳过前面几张卡建出来的那几行（EXP-BATCH4 P5，`afterEarlierCards`），落下来的次序和预览一样。
-          **采纳记录照旧记提议里的锚点**（下面 `awaiting.apply` 是 `writing`）：后端核记录要 `afterId` 和提议那一格一样（`change_set.py` 的
-          `chapterAdd` / `planNodeAdd` / `beatAdd` 那几支），撤回删新增按 id 删、不看它落在哪。
-        */
-        const placed = afterEarlierCards(writing, earlierCreated(item), latest.current.work);
-        // 最新那一次渲染的接线层（槽号、整组先后照此刻的作品算），同撤回那条路。~~按下那一刻那次渲染的闭包~~。
-        applied = await latest.current.applyToWork(placed, echo, by);
-      } catch {
-        applied = ADOPT_THREW;
-      }
-      if (applied === false) {
-        finish(false);
-        return;
-      }
-      // 会话那一层一笔没写（fe-frozen）：同上当场停下，**不等落定**——链上挂着的是别人的那一笔，它落地说明不了这一条；卡上说为什么。
-      if (applied !== true) {
-        setRefused((prev) => ({ ...prev, [item.id]: refusedSentence(applied, "应用") }));
-        finish(false, applied.wait ? `${applied.why}，等它存好再应用` : applied.why, applied.code);
-        return;
-      }
-      const settling = settleWork();
-      if (saveStatus === "error") {
-        setStranded((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
-        finish(false);
-        return;
-      }
-      setAwaiting({ mode: "adopt", itemId: item.id, wrote: null, apply: writing, before, generation });
-      awaitWrite(item.id, settling);
-    })();
+    adoptRemotely(remote, item, apply, batch, run, occurrence, told);
   };
-
-  /**
-   * 等 `settleWork` 交回来的那一下，写进 `awaiting`，交给下面那个 effect。采纳、撤回共用。
-   *
-   * **`null` 算没写。** `applyToWork` 刚回来、这一笔的写入还挂在链上——`applyToWork` 里要等的只有写之前那几步（登场区间
-   * 那道门、删章之前那次预检），每一支都是最后才把写放上链、当场回 `true`。所以这一刻链上、合并器里什么都没有，只能是
-   * 这一笔**什么都没往链上放**：比如改章名时那一章已经不在了，`renameChapter` 找不到它直接 return。当成落盘了就是在
-   * 作品一个字没动的时候记 `adopted`；从前（看 `saving` 那一版）是永远等不到 `saving`、卡一直 busy。
-   *
-   * ~~**它兜不住的一种**：`setDraftText` 碰到正在拆 / 合、被冻住的那一章也是直接 return……于是正文一个字没写也记
-   * `adopted`。没在这一单改，报给了调度端。~~——fe-frozen 治了：`null` 只兜得住「链上正好什么都没有」，链上挂着别人的一笔
-   * （拆 / 合那一笔、作者别处没存的字）时它兜不住，所以那些入口不再光杆 return，而是交回 `WriteRefusal`，`adopt` / `undo`
-   * 在等落定之前就停（见 `applyToWork` 那一格）。这里的 `null` 留着当最后一道。
-   *
-   * 只认自己这一条：落定之前脉络换了（`awaiting` 被清成 `null`）、或者已经轮到别的一条，这一下作废——那张卡上已经没有在等的
-   * 东西了。
-   */
-  const awaitWrite = (itemId: string, settling: Promise<boolean> | null) => {
-    void (async () => {
-      const wrote = settling === null ? false : await settling;
-      setAwaiting((prev) => (prev !== null && prev.itemId === itemId && prev.wrote === null ? { ...prev, wrote } : prev));
-    })();
-  };
-
-  useEffect(() => {
-    if (awaiting === null || awaiting.wrote === null) return;
-    setAwaiting(null);
-    if (awaiting.mode === "undo") {
-      void settleUndo(awaiting.itemId, awaiting.restoring, awaiting.wrote, awaiting.generation);
-      return;
-    }
-    if (!awaiting.wrote) {
-      // 写失败：不发 PATCH，条目留在 `pending`。为什么没存上是横条那一句（规格 §4.1：措辞只在一处组装）；卡上只说这一条
-      // 落在哪儿（`UNSAVED`）。
-      const itemId = awaiting.itemId;
-      // 等的途中世界换了（fe-frozen2 C）：横条已经跟着旧世界收掉，卡上说是这件事。
-      if (awaiting.generation !== workGeneration) {
-        setRefused((prev) => ({ ...prev, [itemId]: refusedSentence(WORLD_REPLACED, "应用") }));
-        finish(false, WORLD_REPLACED.why);
-        return;
-      }
-      setUnsaved((prev) => (prev.includes(itemId) ? prev : [...prev, itemId]));
-      finish(false);
-      return;
-    }
-    // 采纳记录（§4.4.2）：按下那一刻的作品、写完之后的作品（这一次渲染的 `undoWork`——乐观链上作品在写的那一刻
-    // 就改了）、接线层交回来的 id。记不下来（`null`）也照样记 `adopted`，只是不带记录：撤回时它和旧条目一样是
-    // 「已经修改，无法撤回」，不编一份记录出来。
-    const application = applicationOf(awaiting.apply, awaiting.before, undoWork, {
-      createdId: echoed.current.created,
-      structure: echoed.current.structure,
-      swapped: echoed.current.swapped,
-    });
-    // 这一条建出来的那一行（EXP-BATCH4 P5）：清单重读回来之前，后面那几张卡采纳时照它跳过去（`earlierCreated`）。
-    const created = insertOf(awaiting.apply)?.id ?? null;
-    if (created !== null) createdHere.current.set(awaiting.itemId, created);
-    void (async () => {
-      const patched = await setChangeItemStatus(awaiting.itemId, "adopted", { application: application ?? undefined });
-      // 写进作品之后、记账之前这一条已经有了结论（AI 那一路先拍了板，后端回 409 `not_pending`）：作品是这一头改的，清单上记的是别的结论——照实说，同 `STRANDED`。
-      if (!patched.ok && patched.failure.kind === "not_pending") {
-        noteDecided(awaiting.itemId, patched.failure.detail, "作品已经照这一条改了，清单上没记成已采纳");
-      } else if (!patched.ok) setFailure(patched.failure.detail);
-      // 先把自己这一趟发出去、再报「做了决定」：其余几张卡听到那一下重读时，这一趟正在路上，它们搭它（`afterWrite`）。
-      const reading = reload(afterWrite(patched.ok));
-      if (patched.ok) onDecision?.();
-      await reading;
-      // 状态没记上也算没走成：作品是改了，可这一条还挂在 `pending`，链再往下走
-      // 只会把这一处越描越花。停在这里，作者手上的东西是可解释的。
-      finish(patched.ok);
-    })();
-  }, [awaiting]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * 放弃这一条。**点一下就放弃，`outcomeNote` 那一格不发**（作者 2026-10-11：「放弃取消可选理由，点击放弃后直接放弃」）。
@@ -3989,7 +3580,7 @@ export function ChangeListPanel({
     layout effect 在提交里、浏览器能派发下一个事件之前就跑完，所以屏幕上看得见这颗按钮的任何时刻，这一份都已经是它那一次渲染的。
   */
   useLayoutEffect(() => {
-    latest.current = { work, undoWork, itemsBySet, ordered, saveStatus, workGeneration, applyToWork, settleWork, adopt };
+    latest.current = { work, undoWork, itemsBySet, ordered, adopt };
   });
 
   const noteUndo = (itemId: string, note: UndoNote | null) =>
@@ -4067,104 +3658,48 @@ export function ChangeListPanel({
       }
 
       /*
-        名单里的类（采纳搬到后端，第七节）：判、打「撤回变更前」的点、写回、回到待处理，后端一趟做完（`POST …/undo`）；上面那一判只管卡上摆不摆「撤回」、
-        先挡一道。~~`pointOnce`、写回之前重判、`applyToWork`、`…/revert`~~ 这一路都不走。撤不回照后端那一种说：采纳之后那一处被改过（`modified`）是
-        「已经修改，无法撤回」，书写回去了、记账没成（`record_failed`）同老路「作品已经改回去了，但清单上还记着已采纳」。
+        全部 69 类收官（order-adopt-b6）：判、打「撤回变更前」的点、写回、回到待处理，后端一趟做完（`POST …/undo`）；前端老路已删净。
       */
-      if (remote !== undefined && adoptsOnBackend(now.kind)) {
-        // 撤回改在场区间（第 3 批）/ 挪时间点（第 5 批）：写回去也可能收窄区间或让卡的在场区间颠倒，作者点「撤回」时照旧先问那道门
-        // （`remote.gate` 只问不写；挪时间点若会颠倒的恰好是当初对调的那几张不弹框）；按取消什么都不发。
-        let confirmInverted: readonly string[] | undefined;
-        if (verdict.apply.to === "cardExistence" || verdict.apply.to === "timePointMove") {
-          const gated = await remote.gate(verdict.apply);
-          if (gated === false) {
-            stop(null);
-            return;
-          }
-          if (typeof gated === "object" && Array.isArray(gated.confirmInverted)) confirmInverted = gated.confirmInverted;
-        }
-        const sent = await remote.undo(item.id, undoChapters(now, tombstone), confirmInverted);
-        if (!sent.sent) {
-          /*
-            回包丢了（单 23 报告「留下的」第 2 条）：书会话那一层已经接过（`undoRemote`），后端可能已经撤回了。重读清单，照后端那一份说：回到了待处理就是撤回成了，
-            ~~卡上照旧挂「没撤回成」~~。
-          */
-          if ("failure" in sent && (await readBack(item))?.status === "pending") {
-            onDecision?.();
-            stop(null);
-            return;
-          }
-          const refusal = "refusal" in sent ? sent.refusal : { why: bareWhy(sent.failure, "后端没有回话"), wait: false };
-          stop({ refused: refusedSentence(refusal, "撤回") });
-          return;
-        }
-        const { response } = sent;
-        const reverted = response.outcome === "reverted";
-        const reading = reload(afterWrite(reverted));
-        if (reverted) onDecision?.();
-        await reading;
-        if (reverted) stop(null);
-        else if (response.code === "modified") stop("modified");
-        else if (response.code === "record_failed") stop("unrecorded");
-        // 锁着 / 只读锁定中：照前端自己那两句的说法（后端那一句是写给模型的），同采纳那一侧。
-        else if (response.code === "locked" || response.code === "readonly") stop({ refused: `${UNDO_LOCKED[response.code]}。` });
-        else stop({ refused: refusedSentence({ why: bareWhy(response.why, "后端没有撤回这一条"), wait: false }, "撤回") });
-        return;
-      }
-
-      if (!(await pointOnce(`undo:${item.id}`, "before-revert", latest.current.work, [item.id]))) {
-        stop("unwritten");
-        return;
-      }
-
-      /*
-        **写回之前对着最新的作品再判一次**（fe-stale-undo，同采纳那一侧的 `applyNow`）。上面那一判做在打点之前，~~写回用它给的
-        apply~~：正文撤回那一份是按判定那一刻的正文算好的整章，打点那一趟里作者在这一章敲的字会被盖掉；改名、改纲整格写回，
-        作者刚改的那一格被撤没；挪动那几类落点变了就落到接线层抛（「出了意外」那一句，见 `UNDO_THREW`）。此刻能撤就用此刻判出来的
-        写回去（正文按此刻的正文重算）；撤不回就停，仍是「已采纳」，卡上说是这件事。条目与墓碑还是上面读回来的那一份——它们在
-        这段空档里不会变（撤回是这一张卡上唯一在走的一件事）。
-      */
-      const rejudged = assessUndo(now, latest.current.undoWork, tombstone);
-      if (rejudged.outcome !== "revertible") {
-        stop({ refused: UNDO_STALE_SENTENCE });
-        return;
-      }
-      const writing = rejudged.apply;
-
-      // 复原删除与复原结构（拆 / 合的撤回）落定之后都要看后端判的是放回去了、还是「已经修改」。
-      const restoring = writing.to === "restoreRemoved" || writing.to === "restoreStructure";
-      echoed.current = { ...NO_ECHO };
-      const echo: ApplyEcho = restoring
-        ? {
-            restored: (outcome) => {
-              echoed.current.restored = outcome;
-            },
-          }
-        : {};
-      const chainFailed = latest.current.saveStatus === "error";
-      const generation = latest.current.workGeneration;
-      let applied: boolean | WriteRefusal;
-      try {
-        applied = await latest.current.applyToWork(writing, echo);
-      } catch {
-        applied = UNDO_THREW;
-      }
-      if (applied === false) {
+      if (remote === undefined) {
         stop(null);
         return;
       }
-      // 会话那一层一笔没写（fe-frozen）：不等落定、不发 `…/revert`，仍是「已采纳」，卡上说为什么；按钮还在，等它存好再点。
-      if (applied !== true) {
-        stop({ refused: refusedSentence(applied, "撤回") });
+      // 撤回改在场区间（第 3 批）/ 挪时间点（第 5 批）：写回去也可能收窄区间或让卡的在场区间颠倒，作者点「撤回」时照旧先问那道门
+      // （`remote.gate` 只问不写；挪时间点若会颠倒的恰好是当初对调的那几张不弹框）；按取消什么都不发。
+      let confirmInverted: readonly string[] | undefined;
+      if (verdict.apply.to === "cardExistence" || verdict.apply.to === "timePointMove") {
+        const gated = await remote.gate(verdict.apply);
+        if (gated === false) {
+          stop(null);
+          return;
+        }
+        if (typeof gated === "object" && Array.isArray(gated.confirmInverted)) confirmInverted = gated.confirmInverted;
+      }
+      const sent = await remote.undo(item.id, undoChapters(now, tombstone), confirmInverted);
+      if (!sent.sent) {
+        /*
+          回包丢了（单 23 报告「留下的」第 2 条）：书会话那一层已经接过（`undoRemote`），后端可能已经撤回了。重读清单，照后端那一份说：回到了待处理就是撤回成了。
+        */
+        if ("failure" in sent && (await readBack(item))?.status === "pending") {
+          onDecision?.();
+          stop(null);
+          return;
+        }
+        const refusal = "refusal" in sent ? sent.refusal : { why: bareWhy(sent.failure, "后端没有回话"), wait: false };
+        stop({ refused: refusedSentence(refusal, "撤回") });
         return;
       }
-      const settling = latest.current.settleWork();
-      if (chainFailed) {
-        stop("unrecorded");
-        return;
-      }
-      setAwaiting({ mode: "undo", itemId: item.id, wrote: null, restoring, generation });
-      awaitWrite(item.id, settling);
+      const { response } = sent;
+      const reverted = response.outcome === "reverted";
+      const reading = reload(afterWrite(reverted));
+      if (reverted) onDecision?.();
+      await reading;
+      if (reverted) stop(null);
+      else if (response.code === "modified") stop("modified");
+      else if (response.code === "record_failed") stop("unrecorded");
+      // 锁着 / 只读锁定中：照前端自己那两句的说法（后端那一句是写给模型的），同采纳那一侧。
+      else if (response.code === "locked" || response.code === "readonly") stop({ refused: `${UNDO_LOCKED[response.code]}。` });
+      else stop({ refused: refusedSentence({ why: bareWhy(response.why, "后端没有撤回这一条"), wait: false }, "撤回") });
     })();
   };
 
@@ -4186,34 +3721,6 @@ export function ChangeListPanel({
         setUndoingId((held) => (held === item.id ? null : held));
       }
     })();
-  };
-
-  /**
-   * 撤回第 4 步落定之后（上面那个 effect 叫它）与第 5 步。
-   *
-   * - 没落盘：点已经打了，是真快照不是空版本；「撤回没写进去，可以再点一次」，再点凭指纹沿用同一个点（`pointOnce`）。
-   * - 复原接口回 409 `already_modified`（判定之后作品又变了）：后端一处没动，仍是「已采纳」，「已经修改，无法撤回」。
-   *   落定了却没听到它回话不该发生；真发生了也不记账——没把握放回去了，就不把它记回待处理。
-   * - 记账没成（409 或别的）：作品已经改回去了，清单上还是「已采纳」——说出来（D52）。
-   */
-  const settleUndo = async (itemId: string, restoring: boolean, landed: boolean, generation: number) => {
-    if (!landed) {
-      // 等的途中世界换了（fe-frozen2 C）：同采纳那一侧，说是这件事。
-      noteUndo(itemId, generation !== workGeneration ? { refused: refusedSentence(WORLD_REPLACED, "撤回") } : "unwritten");
-      setUndoingId(null);
-      return;
-    }
-    if (restoring && echoed.current.restored !== "restored") {
-      noteUndo(itemId, echoed.current.restored === "modified" ? "modified" : "unwritten");
-      setUndoingId(null);
-      return;
-    }
-    const recorded = await revertChangeItem(itemId);
-    if (!recorded.ok) noteUndo(itemId, "unrecorded");
-    const reading = reload(afterWrite(recorded.ok));
-    if (recorded.ok) onDecision?.();
-    await reading;
-    setUndoingId(null);
   };
 
   const undoLook = (item: ChangeItemView): "revertible" | "modified" | null => {
@@ -4294,7 +3801,7 @@ export function ChangeListPanel({
     if (manage || remote === undefined) return;
     const adopted = Object.values(itemsBySet)
       .flat()
-      .filter((one) => one.status === "adopted" && adoptsOnBackend(one.kind) && (onlyItemId === undefined || one.id === onlyItemId));
+      .filter((one) => one.status === "adopted" && (onlyItemId === undefined || one.id === onlyItemId));
     if (adopted.length === 0) return;
     let alive = true;
     void Promise.all(adopted.map(async (one) => [`${one.id}@${one.adoptedAt ?? ""}`, await batchMembership(one)] as const)).then((pairs) => {
@@ -4306,7 +3813,7 @@ export function ChangeListPanel({
     };
   }, [manage, remote, itemsBySet, onlyItemId, epoch]);
   const batchOf = (item: ChangeItemView): BatchMembership | null => {
-    if (item.status !== "adopted" || remote === undefined || !adoptsOnBackend(item.kind)) return null;
+    if (item.status !== "adopted" || remote === undefined) return null;
     if (manage) return membershipOf(undoChecks[item.id]?.check ?? null);
     return memberships[`${item.id}@${item.adoptedAt ?? ""}`] ?? null;
   };
@@ -4510,14 +4017,13 @@ export function ChangeListPanel({
         // 认不出、或者已经不是 pending（作者自己刚点过、或者被顶掉了）：停。
         if (one === undefined) return halt(index, "这一条已经不在变更清单上了");
         if (one.status !== "pending") return halt(index, "这一条已经处理过了");
-        const onBackend = remote !== undefined && adoptsOnBackend(one.kind);
+        const onBackend = remote !== undefined;
         // 第 5 批要调后端前问作者确认的那三类（挪时间点 / 两类设置）：前面刚在后端落过条目时先把书接回来再问（带同一个 batchId），
         // 这样挪时间点的槽号和确认框问的是最新那一棵树。
         if (
-          !onBackend ||
-          (run !== null &&
-            run.adopted > 0 &&
-            (one.kind === "time.point.move" || one.kind === "story_line.settings" || one.kind === "card_category.settings"))
+          run !== null &&
+          run.adopted > 0 &&
+          (one.kind === "time.point.move" || one.kind === "story_line.settings" || one.kind === "card_category.settings")
         ) {
           await land();
         }
@@ -4573,7 +4079,7 @@ export function ChangeListPanel({
       const one = Object.values(latest.current.itemsBySet)
         .flat()
         .find((entry) => entry.id === itemId);
-      if (one === undefined || one.status !== "pending" || !adoptsOnBackend(one.kind)) return [];
+      if (one === undefined || one.status !== "pending") return [];
       const verdict = assess(one, latest.current.work);
       if (verdict.outcome !== "ready" && verdict.outcome !== "drifted") return [];
       const apply = verdict.apply;
@@ -4672,9 +4178,6 @@ export function ChangeListPanel({
     discard,
     busyId: busyItem,
     settling,
-    stranded,
-    noPoint,
-    unsaved,
     refused,
     unsavedEdits,
     resetToAi,

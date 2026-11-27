@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { CARD_KINDS, refKey, type CardKind, type CardRef } from "../cardTemplates";
 import { cardsBook } from "../cardTemplates.testkit";
@@ -408,7 +408,7 @@ describe("锁：live 正画着 diff、这一章冻着——能改的那一格也
     expect(session().planWork.nodes.find((one) => one.id === "n8")!.body).toBe(bodyBefore);
   });
 
-  it("这一章冻着（拆在路上）：这一章的章卡、章纲卡只读，说一句「正在拆这一章…」；别的卡照样能改", () => {
+  it("这一章冻着（拆在路上）：这一章的章卡、章纲卡只读，说一句「正在拆这一章…」；别的卡照样能改", async () => {
     const base = globalThis.fetch;
     // 拆那一趟一直不回来：从发出到落地这段时间这一章冻结。
     vi.stubGlobal(
@@ -423,10 +423,11 @@ describe("锁：live 正画着 diff、这一章冻着——能改的那一格也
     const chapter = openCard({ kind: "chapter", id: "c3" });
     const outline = openCard({ kind: "chapterOutline", id: "c3" });
     const node = openCard({ kind: "planNode", id: "n8" });
+    const c3Text = session().planWork.chapters.find((one) => one.id === "c3")!.text;
     act(() => {
-      session().splitChapter("c3", { newChapterId: "c3x", offset: 4, newTitle: "拆出来的" }, () => undefined);
+      void session().splitChapterHere("c3", 4, "拆出来的", c3Text);
     });
-    expect(session().frozenChapters["c3"]).toBe("正在拆这一章…");
+    await waitFor(() => expect(session().frozenChapters["c3"]).toBe("正在拆这一章…"));
 
     expect(cardOf(chapter).querySelector("[data-card-lock]")!.textContent).toBe("正在拆这一章…好了之前这一章先不能改。");
     expect(floatManuscript(chapter).getAttribute("contenteditable")).toBe("false");

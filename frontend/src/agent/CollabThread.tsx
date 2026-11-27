@@ -119,7 +119,7 @@ import type { RuleScope } from "../ruleScopes";
 import type { ForcedSkill } from "./forcedSkills";
 import type { RoundMeta } from "./roundUsage";
 import { beginTitleAsk, endTitleAsk, noteThreadTitle } from "./threadTitles";
-import { adoptedByAi, adoptedInStoppedRounds, waitingAdoptions } from "./aiDecisions";
+import { adoptedByAi, adoptedInStoppedRounds } from "./aiDecisions";
 import { landStoppedRound, stopAutoRun } from "./autoStop";
 import { useOptionalSession, type StoppedLanding } from "../session";
 import { ELSEWHERE_LEAD } from "../bookReadOnly";
@@ -423,16 +423,7 @@ export type CollabThreadProps = {
    */
   onCollabActivity?: () => void;
   /**
-   * AI 照作者的话要采纳之前的提议（`decide_proposals`，作者 2026-10-11）：这一次调用参数到齐了、后端正在等（还没有结果），要采纳的是哪几条。
-   * **同一次调用只报一次**（重画、StrictMode 双跑都会再看到它）；拒绝的那几条后端自己做，不报。听的那一头照点「应用」那条路去做
-   * （`session.noteAiDecision`）。不传表示没人在听——那一次后端等满了回「作者那边没有执行」。
-   *
-   * `stillWaiting`：此刻这一次调用还在不在等（流里还没有它的结果，照 `waitingAdoptions` 现读）。听的那一头报「没采纳成」时后端可能还没登记在等
-   * （参数到齐比工具开跑早），回 `accepted: false` 而它还在等就再报（HAND30，`reportUntilHeard`）。
-   */
-  onAiDecision?: (threadId: string, callId: string, itemIds: readonly string[], stillWaiting: () => boolean) => void;
-  /**
-   * AI 那一次 `decide_proposals` 回来了、结果里有采纳成了的（采纳搬到后端，设计 4.2 第 3 步）：名单里的类后端在工具里就把书写了，听的那一头把新的
+   * AI 那一次 `decide_proposals` 回来了、结果里有采纳成了的（采纳搬到后端，设计 4.2 第 3 步）：后端在工具里就把书写了，听的那一头把新的
    * 那一份接进来（`session.landAiAdoptions`）。**同一次调用只报一次**；挂上来那一刻对话里已经有的那几次是历史，不报（那时的书早就是现在这一份）。
    */
   onAiAdopted?: (threadId: string, callId: string, itemIds: readonly string[]) => void;
@@ -762,7 +753,6 @@ function PinnedThread({
   onPendingAskRetry,
   onShowVersion,
   onCollabActivity,
-  onAiDecision,
   onAiAdopted,
   onLandAfterStop,
   onAutoDecisions,
@@ -822,10 +812,6 @@ function PinnedThread({
   const roundInFlight = useRef<{ started: boolean; from: number } | null>(null);
   const onRoundEndRef = useRef(onRoundEnd);
   onRoundEndRef.current = onRoundEnd;
-  /** 已经交上去的 AI 采纳（那一次 `decide_proposals` 调用的 id，见 `onAiDecision`）：同一次只交一次。 */
-  const aiDecided = useRef(new Set<string>());
-  const onAiDecisionRef = useRef(onAiDecision);
-  onAiDecisionRef.current = onAiDecision;
   /** 已经报过的 AI 采纳结果（`onAiAdopted`）；`null` = 还没读过一次——头一次读到的那几次是历史，记下不报。 */
   const aiLanded = useRef<Set<string> | null>(null);
   /** 同上那几次里的条目（连头一次读到的历史）：聊天停下以后等这一轮收完，后端说采纳了的里头这几条已经接过（`landStoppedRound`）。 */
@@ -1170,18 +1156,6 @@ function PinnedThread({
       setRunning(state.isRunning);
       runtimeRunning.current = state.isRunning;
       syncAnswering();
-      /*
-        AI 照作者的话要采纳的那几条（`decide_proposals`，作者 10-11）：参数到齐、后端正在等（还没有结果），当场交上去——不等这一次渲染：
-        后端那一头有 30 秒的限，前端越早动手越好。认法见 `waitingAdoptions`；同一次调用只交一次。
-      */
-      for (const waiting of waitingAdoptions(state.messages)) {
-        if (aiDecided.current.has(waiting.callId)) continue;
-        aiDecided.current.add(waiting.callId);
-        const callId = waiting.callId;
-        // 这一次调用此刻还在不在等：问的那一刻现读（流里来了它的结果就不在等了）。
-        const stillWaiting = () => waitingAdoptions(runtime.thread.getState().messages).some((one) => one.callId === callId);
-        onAiDecisionRef.current?.(threadIdRef.current, callId, waiting.itemIds, stillWaiting);
-      }
       // AI 采纳成了的那几次（结果里 `outcome: "adopted"`）：书在后端写了，交上去接书。头一次读到的是历史，只记下。
       const adopted = adoptedByAi(state.messages);
       if (aiLanded.current === null) {

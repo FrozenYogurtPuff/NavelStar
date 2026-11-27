@@ -3239,30 +3239,7 @@ export async function rejectVersions(itemId: string): Promise<Fetched<RejectVers
   return checked(answered, isRejectVersionsResponse, "舍弃全部");
 }
 
-/** 后端收没收下那一句（`AiDecisionReport`）：`false` = 那一次 `decide_proposals` 已经回了（成了、超时了），这一句不记。 */
-export type AiDecisionReport = { accepted: boolean };
-
-const isAiDecisionReport = (value: unknown): value is AiDecisionReport => typeof field(value, "accepted") === "boolean";
-
-/**
- * AI 照作者的话采纳的那一条**没采纳成**：把为什么（卡上那一句）报给后端那一次 `decide_proposals`（作者 10-11）。后端那一次工具调用正等着
- * ——成了库里就是 `adopted`，不用报；没成库里看不出来，它等的就是这一句，回给模型「没采纳成：<为什么>」。
- */
-export async function reportAiDecisionMiss(
-  threadId: string,
-  callId: string,
-  itemId: string,
-  why: string,
-  /**
-   * 只认 `needs_author`（合同 `contracts/no-overwrite.json` 的 `miss`，EXP-BATCH2 单 2 · H1）：卡上判成原文已变、替 AI 按的那只手没按「覆盖应用」。带了它
-   * 后端不看 `why`，回给模型合同里那一句。不带就不发这一格，同从前。
-   */
-  code?: "needs_author",
-): Promise<Fetched<AiDecisionReport>> {
-  const body = code === undefined ? { itemId, why } : { itemId, why, code };
-  const answered = await request(`/agent/threads/${id(threadId)}/decisions/${id(callId)}`, "POST", body);
-  return checked(answered, isAiDecisionReport, "报没采纳成");
-}
+// ~~AiDecisionReport / reportAiDecisionMiss~~：第 6 批收官（order-adopt-b6）后全部 69 类由后端直接采纳，等待桥已删。
 
 const isStringOrNullValue = (value: unknown): boolean => value === null || typeof value === "string";
 const listOf = (value: unknown, each: (one: unknown) => boolean): boolean =>

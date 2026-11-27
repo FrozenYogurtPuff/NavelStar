@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChangeItemView } from "./api/writes";
 import {
-  applicationOf,
   assess,
   assessUndo,
   cardTitle,
@@ -199,8 +198,8 @@ describe("F 单 · 判定与卡面", () => {
 const RECEIPT = {} as ApplyReceipt;
 
 function recordOf(apply: ChangeApply, before: UndoWork = undoWork(), after: UndoWork = undoWork()): Application {
-  // 第 3–5 批的记录前端不拼了：拿后端抄本 / 老形状抄本（`test-fixtures/backendRecord.ts`）。
-  const one = applicationOf(apply, before, after, RECEIPT) ?? backendRecordOf(apply, before, after, RECEIPT) ?? legacyDeleteRecordOf(apply, before);
+  // 全部 69 类记录均由后端拼：拿后端抄本 / 老形状抄本（`test-fixtures/backendRecord.ts`）。
+  const one = backendRecordOf(apply, before, after, RECEIPT) ?? legacyDeleteRecordOf(apply, before);
   if (one === null) throw new Error(`没记下：${apply.to}`);
   return one;
 }
@@ -244,7 +243,7 @@ describe("F 单 · 采纳记录", () => {
     });
     expect(recordOf({ to: "workTitle", title: "青绫夜巡" })).toEqual({ kind: "workTitle", before: "青绫记", after: "青绫夜巡" });
     // 接线层没给书名：记不下（不编一个空书名当「前」）。
-    expect(applicationOf({ to: "workTitle", title: "青绫夜巡" }, undoWork(RULES, null), undoWork(), RECEIPT)).toBeNull();
+    expect(backendRecordOf({ to: "workTitle", title: "青绫夜巡" }, undoWork(RULES, null), undoWork(), RECEIPT)).toBeNull();
   });
 
   it("读不懂的形状读成 `null`（撤回那一格说「已经修改，无法撤回」，不猜）", () => {
@@ -348,15 +347,7 @@ describe("写作守则的适用范围", () => {
     expect(moved.outcome).toBe("drifted");
   });
 
-  it("采纳记录：新增由后端拼（前端不再拼、键集合照合同、读得回来）；改范围记前后整份；删的那一条记范围", () => {
-    expect(
-      applicationOf(
-        { to: "writingRuleAdd", ruleId: "r9", text: "设定卡只写事实。", scope: ["setting"], sourceItemId: "i1" },
-        undoWork(),
-        undoWork([...RULES, rule("r9", "设定卡只写事实。", { scope: ["setting"] })]),
-        RECEIPT,
-      ),
-    ).toBeNull();
+  it("采纳记录：新增由后端拼（键集合照合同、读得回来）；改范围记前后整份；删的那一条记范围", () => {
     const added: Application = { kind: "writingRuleAdd", ruleId: "r9", text: "设定卡只写事实。", scope: ["setting"] };
     expect(Object.keys(added).sort()).toEqual([...applicationContract.kinds.writingRuleAdd.fields].sort());
     const edited = recordOf({ to: "writingRuleEdit", ruleId: "r1", patch: { scope: ["text", "outline"] } }, undoWork(SCOPED));

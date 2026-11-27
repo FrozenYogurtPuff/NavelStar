@@ -2429,33 +2429,28 @@ describe("AI 照作者的话采纳（decide_proposals，作者 2026-10-11）：�
     };
   }
 
-  it("参数到齐、还没有结果时交一次：只交要采纳的那几条；StrictMode、之后的每一次重画、结果回来都不再交", async () => {
+  it("后端采纳结果回来时经 onAiAdopted 交一次：只交采纳成了的那几条；StrictMode 与后续重画不重复交，「过程」照结果写出逐条结局", async () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
     stubBackend({ chat: heldDecisionRound(gate) });
-    const onAiDecision = vi.fn();
-    renderThread({ onAiDecision }, (node) => <StrictMode>{node}</StrictMode>);
+    const onAiAdopted = vi.fn();
+    renderThread({ onAiAdopted }, (node) => <StrictMode>{node}</StrictMode>);
     await send("可以，就这个");
-    await waitFor(() => expect(onAiDecision).toHaveBeenCalled());
-    // 等并排的 `read_card` 流完（这几拍 `decide_proposals` 一直在等、runtime 一直在更新）。
     await act(async () => new Promise((resolve) => setTimeout(resolve, 80)));
-    // 变异点：拿掉「同一次只交一次」那一道（`aiDecided`），这里是好几次（read_card 流过来的每一拍 runtime 更新各一次）。
-    expect(onAiDecision.mock.calls.map((call) => call.slice(0, 3))).toEqual([[threadIdForFocus(FOCUS), "call-ai", ["item-7"]]]);
-    // 递出去的「这一次调用还在不在等」（HAND30）：结果到之前是真——听的那一头报回去后端没收下（还没登记在等），据它再报……
-    const stillWaiting = onAiDecision.mock.calls[0][3] as () => boolean;
-    expect(stillWaiting()).toBe(true);
+    // 结果未到前不触发接书。
+    expect(onAiAdopted).not.toHaveBeenCalled();
     await act(async () => {
       release();
       await new Promise((resolve) => setTimeout(resolve, 30));
     });
-    // ……结果到了就是假：后端已经回了，再报也是没收下，不再报。
-    expect(stillWaiting()).toBe(false);
+    await waitFor(() => expect(onAiAdopted).toHaveBeenCalledTimes(1));
+    expect(onAiAdopted).toHaveBeenCalledWith(threadIdForFocus(FOCUS), "call-ai", ["item-7"]);
     // 结果回来了，「过程」那一步照它写出逐条结局。
     openRoundProcess();
     await waitFor(() => expect(screen.getByText(/照你的话采纳了「沈砚」/)).toBeInTheDocument());
     expect(screen.getByText(/照你的话拒绝了「青绫纸」/)).toBeInTheDocument();
-    expect(onAiDecision).toHaveBeenCalledTimes(1);
+    expect(onAiAdopted).toHaveBeenCalledTimes(1);
   });
 });

@@ -70,9 +70,7 @@ describe("请求真正带出去的东西", () => {
     expect(body.forwardedProps.contextText).toBe("【正在参考】\n- 设定卡 · 沈砚");
   });
 
-  it("界面发的每一轮都带 forwardedProps.canDecide: true（AI 照作者的话采纳，作者 10-11）", async () => {
-    // 后端只认 JSON 的 true：不带的一轮，模型要采纳一条提议时当场回「没采纳：这一轮不是从界面上发的」——作者在界面上说「可以，就这个」，
-    // 一条都采纳不了，而屏幕上看不出为什么。断言落在真发出去的请求体上。
+  it("第 6 批收官后不再在 forwardedProps 里带过渡字段 canDecide（全部 69 类由后端直接采纳）", async () => {
     const capture: RequestInit[] = [];
     await runOnce(
       {
@@ -83,7 +81,7 @@ describe("请求真正带出去的东西", () => {
       },
       capture,
     );
-    expect(JSON.parse(String(capture[0].body)).forwardedProps.canDecide).toBe(true);
+    expect("canDecide" in JSON.parse(String(capture[0].body)).forwardedProps).toBe(false);
   });
 
   it("这一轮开场带全文的那几档守则走 forwardedProps.ruleScopes；没给就整格不带（作者 10-21 使用意见第 8 条）", async () => {

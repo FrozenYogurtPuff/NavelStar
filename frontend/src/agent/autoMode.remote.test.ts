@@ -33,20 +33,24 @@ describe("auto-step 回包里后端已经做了的那几条", () => {
     ]);
   });
 
-  it("记账：后端做了的那几条不替它按，成了算「采纳了」、没成按 code 分（锁着 / 只读锁定中 / 没动）；result 是 null 的照旧按", async () => {
-    let pressed: string[] = [];
+  it("记账：全部 69 类由后端采纳，前端不再替 adopt 按；成了算「采纳了」、没成按 code 分（锁着 / 只读锁定中 / 没动）；reject 仍走前端放弃", async () => {
+    let adoptPressed: string[] = [];
+    let rejectPressed: string[] = [];
     const handle = (itemId: string): LiveDeckHandle => ({
       itemId,
       busy: false,
       working: null,
       adopt: (onEnd) => {
-        pressed = [...pressed, itemId];
+        adoptPressed = [...adoptPressed, itemId];
         onEnd?.({ ok: true });
       },
       unsaved: false,
       targetLocked: false,
       lockedTitle: null,
-      reject: null,
+      reject: (onEnd) => {
+        rejectPressed = [...rejectPressed, itemId];
+        onEnd?.({ ok: true });
+      },
       revise: null,
       undo: null,
       adoptTogether: null,
@@ -55,7 +59,9 @@ describe("auto-step 回包里后端已经做了的那几条", () => {
       [
         { itemId: "a", decision: "adopt", result: { adopted: true, why: null } },
         { itemId: "b", decision: "adopt", result: { adopted: false, why: "已经有结论了", code: "not_pending" } },
+        // 第 6 批收官（order-adopt-b6）：前端不再替 result: null 的 adopt 去点按钮，计入 other。
         { itemId: "c", decision: "adopt", result: null },
+        { itemId: "d", decision: "reject" },
         // 替身想着的那一拍作者锁上了：后端采纳时撞上锁（`adopt._locked`），同这一头那只手挡下来的那两种说法（第 4 批 e2e auto-mode 那一条现形）。
         { itemId: "l", decision: "adopt", result: { adopted: false, why: "「第3章 青绫纸」已经由作者锁定", code: "locked" } },
         { itemId: "g", decision: "adopt", result: { adopted: false, why: "只读锁定中，换到「允许修改」才能应用", code: "readonly" } },
@@ -63,7 +69,8 @@ describe("auto-step 回包里后端已经做了的那几条", () => {
       { deckOf: (itemId) => handle(itemId), sleep: () => Promise.resolve(), now: () => 0 },
       () => false,
     );
-    expect(pressed).toEqual(["c"]);
-    expect(tally).toEqual({ adopted: 2, rejected: 0, locked: 1, globalLocked: 1, other: 1 });
+    expect(adoptPressed).toEqual([]);
+    expect(rejectPressed).toEqual(["d"]);
+    expect(tally).toEqual({ adopted: 1, rejected: 1, locked: 1, globalLocked: 1, other: 2 });
   });
 });

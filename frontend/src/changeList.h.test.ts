@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChangeItemView } from "./api/writes";
 import {
-  applicationOf,
   assess,
   assessUndo,
   cardTitle,
@@ -289,8 +288,8 @@ describe("H 单 · 判定与卡面", () => {
 const RECEIPT = {} as ApplyReceipt;
 
 function recordOf(apply: ChangeApply, before: UndoWork = undoWork(), after: UndoWork = undoWork()): Application {
-  // 第 3–5 批的记录前端不拼了：拿后端抄本 / 老形状抄本（`test-fixtures/backendRecord.ts`）。
-  const one = applicationOf(apply, before, after, RECEIPT) ?? backendRecordOf(apply, before, after, RECEIPT) ?? legacyDeleteRecordOf(apply, before);
+  // 全部 69 类记录均由后端拼：拿后端抄本 / 老形状抄本（`test-fixtures/backendRecord.ts`）。
+  const one = backendRecordOf(apply, before, after, RECEIPT) ?? legacyDeleteRecordOf(apply, before);
   if (one === null) throw new Error(`没记下：${apply.to}`);
   return one;
 }
@@ -323,15 +322,7 @@ describe("H 单 · 采纳记录", () => {
     expect(parseApplication(JSON.parse(JSON.stringify(one)))).toEqual(one);
   });
 
-  it("timeFolderAdd：记录由后端拼（键集合照合同、读得回来，前端不再拼）", () => {
-    expect(
-      applicationOf(
-        { to: "timeFolderAdd", folderId: "f9", parentId: null, afterId: "t1", title: "卷二", description: "" },
-        undoWork(),
-        undoWork(),
-        RECEIPT,
-      ),
-    ).toBeNull();
+  it("timeFolderAdd：记录由后端拼（键集合照合同、读得回来）", () => {
     const one: Application = { kind: "timeFolderAdd", folderId: "f9", parentId: null, afterId: "t1", title: "卷二", description: "" };
     expect(Object.keys(one).sort()).toEqual([...applicationContract.kinds.timeFolderAdd.fields].sort());
     expect(parseApplication(JSON.parse(JSON.stringify(one)))).toEqual(one);

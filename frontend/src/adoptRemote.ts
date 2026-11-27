@@ -7,18 +7,20 @@ import type { ChangeApply, ChangeVerdict, WorkText } from "./changeList";
  */
 
 /**
- * 已经搬到后端采纳的提议类：同 `contracts/adopt-on-backend.json` 的 `kinds`（两边共读的那份名单，后端登记表的键等于它；`adoptRemote.test.ts`
- * 钉住这里和那一份一样）。卡上「应用」、「撤回」见到名单里的类调后端那两条（`adoptOnBackend` / `undoOnBackend`），不在名单里的照旧走前端那条路；
- * 替 AI 按「应用」的那只手不再碰名单里的类——那几条后端在工具里自己做了（`aiDecisions.ts`）。
+ * 已经搬到后端采纳的提议类：同 `contracts/adopt-on-backend.json` 的 `kinds`（第 6 批收官 order-adopt-b6 后覆盖全部 69 类，
+ * 后端 `ADOPT_KINDS` / `locks.PROPOSAL_TOUCHES` 与前端 `changeKinds()` 互核，防未来新加第 70 类漏接后端；`adoptRemote.test.ts`
+ * 钉住这里和合同那一份一样）。前端运行时不再按名单分流，一律走后端采纳 / 撤回。
  *
  * 抄一份而不是 import 那份 json：产品代码不读仓库根上的 `contracts/`（开发服务只供 `frontend/` 里的文件）。
  */
 export const ADOPT_ON_BACKEND: ReadonlySet<string> = new Set([
   "beat.add",
   "beat.fields",
+  "beat.merge",
   "beat.move",
   "beat.range",
   "beat.remove",
+  "beat.split",
   "card.add",
   "card.description",
   "card.existence",
@@ -31,10 +33,12 @@ export const ADOPT_ON_BACKEND: ReadonlySet<string> = new Set([
   "card_category.rename",
   "card_category.settings",
   "chapter.add",
+  "chapter.merge",
   "chapter.move",
   "chapter.outline",
   "chapter.remove",
   "chapter.rename",
+  "chapter.split",
   "material.add",
   "material.edit",
   "material.move",

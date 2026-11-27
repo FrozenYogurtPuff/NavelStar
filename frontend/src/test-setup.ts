@@ -381,8 +381,7 @@ afterEach(() => {
   forgetProposalEdits();
   /*
     `sessionStorage` 和上面那份设置是同一类东西：**它活得比一条测试长**，不跟着
-    `cleanup()` 走。今天住在里面的是打点的记忆（`agent/pointMemory.ts`）和还原回执
-    （`history/restoreNotice.ts`）。
+    `cleanup()` 走。今天住在里面的是还原回执（`history/restoreNotice.ts`）等会话级状态（打点记忆 `pointMemory.ts` 已随第 6 批收官删净）。
 
     不清会怎样：`ChangeListPanel` 那边「同一个标签页里、正文没动过就沿用上一个历史
     点」是**正确行为**（作者 2026-09-11 裁决），于是上一条测试留下的那条记忆会让下一条

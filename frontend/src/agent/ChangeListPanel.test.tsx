@@ -4,17 +4,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { textHash } from "../adoptRemote";
 import type { WriteStatus } from "../api/writeQueue";
 import { adoptOnBackend, type ChangeItemView, type ChangeSetView } from "../api/writes";
-import { sameSpotRuns, withoutEdits, type UndoApply, type UndoWork, type WorkText } from "../changeList";
+import { sameSpotRuns, type UndoWork, type WorkText } from "../changeList";
 import { markClass } from "../diff";
 import { emptyWork, work as fixtureWork } from "../fixture";
-import type { RemoteRun } from "../session";
+import type { RemoteAdoptEnd, RemoteRun, RemoteUndoEnd } from "../session";
 import { textBackend, type TextBackend } from "../test-fixtures/textBackend";
 import type { Concept, Work } from "../types";
 import { VersionDiff } from "../variants/VersionDiff";
 import {
   ChangeListPanel,
   NO_MODE,
-  type ApplyEcho,
   type ChangeListPanelProps,
   type ChangePreview,
   type RemoteHands,
@@ -127,6 +126,9 @@ function stub(
         return json(found[1]);
       }
       if (url.includes("/change-items/")) {
+        if (url.endsWith("/undo-check")) {
+          return json({ canUndo: true, code: null, why: null, reasons: [], plain: null, batchId: null, batchSize: 0 });
+        }
         // 真的记下来：条目的状态是**服务端的事实**，重读回来必须能看见它变了，
         // 否则「记上了没有」这件事在测试里根本无从分辨。
         const target = items.find((entry) => url.includes(entry.id));
@@ -253,18 +255,10 @@ const NO_UNDO_WORK: UndoWork = {
 };
 
 type Harness = {
-  applied: UndoApply[];
-  /** 每一笔递下来的 `echo`，和 `applied` 一一对应。 */
-  echoes: ApplyEcho[];
-  /**
-   * 递到门上、但被作者按了取消的那几笔（`applyToWork` 回 `false`）。
-   *
-   * 单独一格而不是记进 `applied`：`applied` 通篇的意思是**作品真的被改了**，
-   * 取消掉的那一笔一个字都没写进去，混进同一格会让「作品没动」在测试里问不出来。
-   */
-  refused: UndoApply[];
-  /** `settleWork` 被调了几次（推出去并等落定）。 */
-  flushes: number;
+  /** 默认后端替身接到的采纳调用（未显式传 `options.remote` 时）。 */
+  remoteAdopted: { itemId: string; seen: unknown; chapters: readonly string[]; batch: readonly string[] | null; batchId: string | null }[];
+  /** 默认后端替身接到的撤回调用（未显式传 `options.remote` 时）。 */
+  remoteUndone: { itemId: string; chapters: readonly string[] }[];
   /**
    * 「使用新版重做」/「继续抽卡」（~~「在此基础上继续修改」~~）交出去的那几句话，连**基于哪一条**
    * 一起记（两处并成同一条路之后，`itemId` 是这条路上新多出来的那一格）。
@@ -314,74 +308,111 @@ function usePreviewStub(seen: Harness): ChangePreview {
 }
 
 /**
- * 挂一次面板。写作品的那三个口子由外面给，面板只说写什么（规格 §6.7）。
- *
- * `setSaveStatus` 就是替写入链走那几档，**连同落定那一下**：`settleWork` 交回的承诺挂着，走到 `saved` 兑现 `true`、
- * 走到 `error` 兑现 `false`——真的写入链（`writeQueue.settle`）也是链见底的那一刻兑现、档位跟着落回。面板只在按下那一刻
- * 读一次档位（`STRANDED` 那道闸），「写完了没有」认的是承诺。
+ * 挂一次面板。第 6 批收官（order-adopt-b6）后所有 69 类统一走 `remote`（后端采纳/撤回），未显式传 `options.remote` 时
+ * 由内置默认替身就地更新 `stubbed.items`（同真后端的采纳/顶掉同组/撤回语义）。
  */
 function mount(
   chapters: Record<string, string>,
-  saveStatus: WriteStatus = "idle",
+  _saveStatus: WriteStatus = "idle",
   options: {
     work?: Partial<WorkText>;
     timePoint?: ChangeListPanelProps["timePoint"];
-    /**
-     * 只画清单上这一条（页边协作里 `propose_*` 下面那张卡走的就是这一支）。不给就一条一个面板（见 `stubbed`）。
-     */
     onlyItemId?: string;
-    /** 这几条是「回复」里「同一处」那一行展开之后的几步（`ChangeListPanel` 的 `sameSpot`），递给其中每一条的面板。 */
     sameSpot?: readonly string[];
-    /** 只画「同一处」那一行折着时摆的东西（`sameSpotOf`）。 */
     sameSpotOf?: readonly string[];
-    /** 一张卡都不画，只替胶囊登记（`deckOnly`，`LiveDeckHost` 那一份兜底）。 */
     deckOnly?: boolean;
-    /**
-     * 收窄登场区间那道门上作者按了取消：`applyToWork` 回 `false`，**作品一个字
-     * 没动**。这一支记的是 `seen.refused`，不是 `seen.applied`。
-     */
-    applyRefused?: boolean;
-    /**
-     * `applyToWork` 回了 `true`，链上、合并器里却什么都没有：`settleWork` 同步交回 `null`（比如改章名时那一章已经不在了，
-     * `renameChapter` 找不到它直接 return）。
-     */
-    wroteNothing?: boolean;
-    /** 作者做了决定且记上了（导航条的琥珀点靠它重读，B4 / D25）。 */
     onDecision?: () => void;
-    /** 撤回判定那一侧的作品。不给就是 `NO_UNDO_WORK`。 */
     undoWork?: UndoWork;
-    /** 接线层替身：写进作品之后要交回什么（`ApplyEcho`），由各条测试自己说。 */
-    onApply?: (apply: UndoApply, echo: ApplyEcho) => void;
-    /** 面板逐条往上报的落点 + 名次（L10）。「一份顺序两处共用」那一组要它。 */
     onLocated?: ChangeListPanelProps["onLocated"];
-    /** 胶囊的批阅入口登记到哪（返修 R1 那一组要它）。 */
     liveDeck?: ChangeListPanelProps["liveDeck"];
-    /** 接上「在侧栏里滚到它」那条路（`onRevealItem`，记进 `seen.revealed`）。不给 = 没接。 */
     reveal?: boolean;
-    /** 名单里的类走后端那一趟的几只手（`remoteHands`，配着 `stub` 的 `backend`）。不给 = 一律走前端那条老路。 */
     remote?: RemoteHands;
-    /** 有作者还没选的保存冲突（`ChangeListPanel` 的 `undecided`，单子 order-fix-1127-be 第 2 条）。挂上以后用 `setUndecided` 换。 */
+    adoptAnswer?: (itemId: string) => RemoteAdoptEnd | Promise<RemoteAdoptEnd>;
+    undoAnswer?: (itemId: string) => RemoteUndoEnd | Promise<RemoteUndoEnd>;
+    gate?: RemoteHands["gate"];
     undecided?: boolean;
   } = {},
 ) {
   let undecided = options.undecided ?? false;
   const seen: Harness = {
-    applied: [],
-    echoes: [],
-    refused: [],
-    flushes: 0,
+    remoteAdopted: [],
+    remoteUndone: [],
     asked: [],
     previewed: [],
     recalled: [],
     revealed: [],
     lit: null,
   };
-  /*
-    画哪几份面板：指定了哪一种画法就一份；没指定就照产品一条一个（按变更集、集内按 `position`），每份只画它那一条。
-    挂的那一刻定下来：之后新提的条目在产品里是另一次 `propose_*`、另一张卡，不是这几份面板里多出一行。
-  */
-  /** 还没兑现的 `settleWork`。见 `setSaveStatus`。 */
-  let waiting: ((wrote: boolean) => void)[] = [];
+  const defaultRemote: RemoteHands = {
+    open: (batchId = null) => ({ since: { text: {}, outline: {} }, frozen: new Set(), adopted: 0, lost: false, batchId }) satisfies RemoteRun,
+    adopt: async (run, itemId, adoptSeen, chs, batch) => {
+      seen.remoteAdopted.push({ itemId, seen: adoptSeen, chapters: chs, batch, batchId: run.batchId });
+      if (options.adoptAnswer !== undefined) {
+        const end = await options.adoptAnswer(itemId);
+        if (end.sent && end.response.results.some((one) => one.outcome === "adopted")) {
+          run.adopted += 1;
+          const target = stubbed.items.find((entry) => entry.id === itemId);
+          if (target !== undefined) {
+            target.status = "adopted";
+            for (const other of stubbed.items) {
+              if (other.variantGroup === target.variantGroup && other.id !== target.id && other.status === "pending") {
+                other.status = "superseded";
+              }
+            }
+          }
+        }
+        return end;
+      }
+      const target = stubbed.items.find((entry) => entry.id === itemId);
+      if (target !== undefined) {
+        target.status = "adopted";
+        for (const other of stubbed.items) {
+          if (other.variantGroup === target.variantGroup && other.id !== target.id && other.status === "pending") {
+            other.status = "superseded";
+          }
+        }
+      }
+      run.adopted += 1;
+      return {
+        sent: true,
+        response: {
+          results: [{ itemId, outcome: "adopted", code: null, why: null, item: target ?? null }],
+          stoppedAt: null,
+          revision: 2,
+          historyVersionId: "h1",
+        },
+      };
+    },
+    close: async () => true,
+    undo: async (itemId, chs) => {
+      seen.remoteUndone.push({ itemId, chapters: chs });
+      if (options.undoAnswer !== undefined) {
+        const end = await options.undoAnswer(itemId);
+        if (end.sent && end.response.outcome === "reverted") {
+          const target = stubbed.items.find((entry) => entry.id === itemId);
+          if (target !== undefined) {
+            target.status = "pending";
+            target.application = null;
+            target.revertedAt = "2026-11-27T00:00:00Z";
+          }
+        }
+        return end;
+      }
+      const target = stubbed.items.find((entry) => entry.id === itemId);
+      if (target !== undefined) {
+        target.status = "pending";
+        target.application = null;
+        target.revertedAt = "2026-11-27T00:00:00Z";
+      }
+      return {
+        sent: true,
+        response: { outcome: "reverted", code: null, why: null, item: target ?? null, revision: 3, historyVersionId: "h2" },
+      };
+    },
+    undoBatch: async () => ({ sent: false, failure: "这一组用例不撤批" }),
+    gate: options.gate ?? (async () => true),
+    gateMany: async () => true,
+  };
   const setOrder = new Map(stubbed.sets.map((set, index) => [set.id, index]));
   const cards =
     options.onlyItemId !== undefined
@@ -409,13 +440,8 @@ function mount(
             onlyItemId: itemId,
             sameSpot: options.sameSpot?.includes(itemId) === true ? options.sameSpot : undefined,
           }));
-  // 预览是有状态的，得住在一个组件里：`rerender` 换档的时候亮着的那一条要留着。几张卡共用这一份（产品里是会话上那一份）。
-  const Panel = ({ status, activity }: { status: WriteStatus; activity: number }) => {
+  const Panel = ({ activity }: { activity: number }) => {
     const preview = usePreviewStub(seen);
-    /*
-      照产品的接线（`ChangeListTab` 的 `activity` = 协作活动 + 做了决定的次数）：哪一张卡上做了决定，每一张都重读——同组
-      另一版被顶掉、「同一处」里前一步被采纳，别的卡才看得见。
-    */
     const [decisions, setDecisions] = useState(0);
     return (
       <>
@@ -431,68 +457,32 @@ function mount(
         undoWork={options.undoWork ?? NO_UNDO_WORK}
         undecided={undecided}
         timePoint={options.timePoint ?? NO_TIME}
-        applyToWork={async (apply, echo) => {
-          if (options.applyRefused === true) {
-            seen.refused.push(apply);
-            return false;
-          }
-          // 记「写进作品的是什么」：章节正文那一种摘掉 `edits`（改在哪儿，EXP-BATCH17「单 36 补」给节拍范围用的；位置对不对在 `beatEdge.test.ts`、e2e `beat-edge`）。
-          seen.applied.push(withoutEdits(apply) ?? apply);
-          seen.echoes.push(echo);
-          options.onApply?.(apply, echo);
-          return true;
-        }}
-        settleWork={() => {
-          seen.flushes += 1;
-          if (options.wroteNothing === true) return null;
-          return new Promise<boolean>((resolve) => waiting.push(resolve));
-        }}
-        saveStatus={status}
         onRefine={(itemId, text) => seen.asked.push({ itemId, text })}
         preview={preview}
         activity={activity + decisions}
         onDecision={() => {
-          setDecisions((seen) => seen + 1);
+          setDecisions((count) => count + 1);
           options.onDecision?.();
         }}
         onLocated={options.onLocated}
         liveDeck={options.liveDeck}
         onRevealItem={options.reveal === true ? (itemId) => seen.revealed.push(itemId) : undefined}
-        remote={options.remote}
+        remote={options.remote ?? defaultRemote}
       />
         ))}
       </>
     );
   };
-  // 两个都得记着：换档的时候不能把活动计数摔回 0，涨计数的时候也不能把档位摔回 idle。
-  let status = saveStatus;
   let activity = 0;
-  const draw = () => view.rerender(<Panel status={status} activity={activity} />);
-  const view = render(<Panel status={status} activity={activity} />);
+  const draw = () => view.rerender(<Panel activity={activity} />);
+  const view = render(<Panel activity={activity} />);
   return {
     ...view,
     seen,
-    setSaveStatus: (next: WriteStatus) => {
-      status = next;
-      if (next === "saved" || next === "error") {
-        const landed = waiting;
-        waiting = [];
-        for (const resolve of landed) resolve(next === "saved");
-      }
-      draw();
-    },
-    /**
-     * 协作那一侧刚发生了一件「可能生出新条目」的事。
-     *
-     * **屏幕上没有任何东西对应这一下**——它不是一颗按钮，作者点不到它。测试只能从
-     * props 这一头扳，所以这里扳的是 props。这一格证明的是「给了信号我会重读」；
-     * 「线真的接上了」得去 `VariantAWrite.test.tsx` 那一层问，那边两格都真挂着。
-     */
     bumpActivity: () => {
       activity += 1;
       draw();
     },
-    /** 作者在保存冲突里选了（`false`）/ 又撞上一次（`true`）：产品里是 `session.conflicts` 变了、`VariantAWrite` 重画。 */
     setUndecided: (next: boolean) => {
       undecided = next;
       draw();
@@ -552,34 +542,8 @@ async function expandCards() {
   for (const button of await screen.findAllByRole("button", { name: "展开" })) fireEvent.click(button);
 }
 
-/**
- * 无痕窗口、或作者在浏览器里关掉了站点数据：`sessionStorage` **取用本身就抛**，
- * 不是回 null。回来的那个函数把它装回去。
- *
- * 不用 `vi.stubGlobal`：那个只能塞一个值进去，塞不出「读这个属性就炸」这件事，
- * 而炸在属性上和炸在 `getItem` 上是两条路——这里要的是前一条。
- */
-function blockSessionStorage(): () => void {
-  const had = Object.getOwnPropertyDescriptor(window, "sessionStorage");
-  Object.defineProperty(window, "sessionStorage", {
-    configurable: true,
-    get() {
-      throw new Error("站点数据被关掉了");
-    },
-  });
-  return () => {
-    if (had === undefined) {
-      Reflect.deleteProperty(window, "sessionStorage");
-    } else {
-      Object.defineProperty(window, "sessionStorage", had);
-    }
-  };
-}
-
 afterEach(() => {
   vi.unstubAllGlobals();
-  // 打点的记忆住在 `sessionStorage` 里，而 `sessionStorage` 不跟着 unmount 走。
-  // 不清，上一条测试记下的那个 set 会让下一条测试整条不打点。
   sessionStorage.clear();
 });
 
@@ -693,7 +657,7 @@ describe("面板 · 点这一条就在正文上看", () => {
     );
     expect(head()).toHaveAttribute("aria-pressed", "true");
     // 只是看看。作品一个字都没写进去。
-    expect(seen.applied).toHaveLength(0);
+    expect(seen.remoteAdopted).toHaveLength(0);
 
     // 亮着的那一条上再点一次，面板照样递上去——「这是退出」由上面那一头认，
     // 面板不许自己把第二下吞掉。
@@ -887,16 +851,13 @@ describe("面板 · 点这一条就在正文上看", () => {
     // 发生**的稿子。而这一行这时已经退成「已采纳」，行内那颗开关跟着没了，作者
     // 除了头顶那个「退出预览」再没有别的路。
     onChapter();
-    const { seen, setSaveStatus } = mount({ c1: "开头甲乙丙结尾。" });
+    const { seen } = mount({ c1: "开头甲乙丙结尾。" });
 
     await waitFor(() => expect(head()).toHaveAttribute("aria-pressed", "false"));
     fireEvent.click(head());
     expect(seen.lit).toBe("i1");
 
     fireEvent.click(screen.getByRole("button", { name: "应用" }));
-    await waitFor(() => expect(seen.applied).toHaveLength(1));
-    setSaveStatus("saving");
-    setSaveStatus("saved");
     expect(await screen.findByText("已采纳")).toBeTruthy();
 
     await waitFor(() => expect(seen.lit).toBeNull());
@@ -1042,16 +1003,13 @@ describe("面板 · 点这一条就在正文上看", () => {
     // 「不是 `pending` 就得熄」的是上面那一条。这条留着，因为它是作者报的那个场景
     // 端到端的样子。
     twoVariants();
-    const { seen, setSaveStatus } = mount({ c1: "开头甲乙丙结尾。" });
+    const { seen } = mount({ c1: "开头甲乙丙结尾。" });
 
     const heads = await findCardJumps(document.body, HEAD);
     fireEvent.click(heads[0]);
     expect(seen.lit).toBe("i1");
 
     fireEvent.click(inRow(1, "应用"));
-    await waitFor(() => expect(seen.applied).toHaveLength(1));
-    setSaveStatus("saving");
-    setSaveStatus("saved");
 
     expect(await screen.findByText("已作废")).toBeTruthy();
     await waitFor(() => expect(seen.lit).toBeNull());
@@ -1123,7 +1081,7 @@ describe("面板 · 已变的那一档留着三条出路", () => {
     expect(seen.asked[0].text).not.toContain("换一种写法");
     // 新那一版是这一条的下一版：带着「基于哪一条」出去，两版才互相跳得过去（L7）。
     expect(seen.asked[0].itemId).toBe("i1");
-    expect(seen.applied).toHaveLength(0);
+    expect(seen.remoteAdopted).toHaveLength(0);
     expect(sent.every((one) => one.method === "GET")).toBe(true);
   });
 
@@ -1158,504 +1116,137 @@ describe("面板 · 清单不许撒谎", () => {
 
   const patches = (sent: Sent[]) => sent.filter((one) => one.method === "PATCH");
 
-  /** 让链走完一档、并把异步的尾巴放干净。 */
-  const settle = async () => {
-    await new Promise((done) => setTimeout(done, 0));
-  };
-
-  it("marks an item adopted only after the write has actually landed", async () => {
+  it("marks an item adopted only after the backend adopt has actually landed", async () => {
     const sent = ready();
-    const { seen, setSaveStatus } = mount({ c1: "开头甲乙丙结尾。" });
+    let resolveAdopt!: (end: RemoteAdoptEnd) => void;
+    const { seen } = mount({ c1: "开头甲乙丙结尾。" }, "idle", {
+      adoptAnswer: () =>
+        new Promise<RemoteAdoptEnd>((resolve) => {
+          resolveAdopt = resolve;
+        }),
+    });
 
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    // 采纳先老实等历史点那一条答复回来（规格 §6.4），所以这里不是同步的。
-    await waitFor(() =>
-      expect(seen.applied).toEqual([
-        { to: "chapter", chapterId: "c1", text: "开头丁戊己结尾。" },
-      ]),
-    );
-    expect(seen.flushes).toBe(1);
-    // 写还在半空中，这时候记 adopted 就是替它打包票。
+    await waitFor(() => expect(seen.remoteAdopted).toHaveLength(1));
+    // 后端还在半空中，这时候绝不提前显示「已采纳」，也不走前端老路 PATCH。
+    expect(screen.queryByText("已采纳")).toBeNull();
     expect(patches(sent)).toHaveLength(0);
 
-    setSaveStatus("saving");
-    setSaveStatus("saved");
+    await act(async () => {
+      resolveAdopt({
+        sent: true,
+        response: {
+          results: [{ itemId: "i1", outcome: "adopted", code: null, why: null, item: null }],
+          stoppedAt: null,
+          revision: 2,
+          historyVersionId: "h1",
+        },
+      });
+    });
 
     expect(await screen.findByText("已采纳")).toBeTruthy();
-    expect(patches(sent).map((one) => one.body)).toEqual(['{"status":"adopted"}']);
+    expect(patches(sent)).toHaveLength(0);
   });
 
-  it("leaves the item pending when the write did not land", async () => {
-    // 判据 5。`adopted ⟹ 真落盘` 这个方向必须永远成立：清单说「已采纳」而作品里
-    // 没有那句话，作者就再也没有理由信这张清单了。反过来保守是可以的——顶多让他
-    // 再点一次。
+  it("leaves the item pending when the backend refused the write", async () => {
+    // 判据 5。`adopted ⟹ 真落盘` 这个方向必须永远成立：后端没写进作品，条目必须留在 pending 且可再点。
     const sent = ready();
-    const { seen, setSaveStatus } = mount({ c1: "开头甲乙丙结尾。" });
+    const { seen } = mount({ c1: "开头甲乙丙结尾。" }, "idle", {
+      adoptAnswer: (itemId) => ({
+        sent: true,
+        response: {
+          results: [{ itemId, outcome: "refused", code: "write_failed", why: "写不进包里", item: null }],
+          stoppedAt: 0,
+          revision: 1,
+          historyVersionId: null,
+        },
+      }),
+    });
 
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    await waitFor(() => expect(seen.applied).toHaveLength(1));
-    setSaveStatus("saving");
-    setSaveStatus("error");
-    await settle();
-
-    expect(seen.applied).toHaveLength(1); // 作品那一笔照发
-    expect(patches(sent)).toHaveLength(0); // 状态一个字都没记
+    expect(await screen.findByText("写不进包里，这一条没有写进作品、也没有记成已采纳。")).toBeTruthy();
+    expect(seen.remoteAdopted).toHaveLength(1);
+    expect(patches(sent)).toHaveLength(0);
     expect(screen.queryByText("已采纳")).toBeNull();
-    // 仍是 pending：出路还在，作者可以再点一次。卡上说清这一条落在哪儿（为什么没存上是横条那一句）。
-    expect(await screen.findByText("这一条没有写进作品、也没有记成已采纳。")).toBeTruthy();
     await waitFor(() => expect(screen.getByRole("button", { name: "应用" })).toBeEnabled());
   });
 
-  it("applyToWork 回了 true、链上却什么都没有：不当它落了盘，不记 adopted", async () => {
-    // `settleWork` 交回 `null` 只能是这一笔什么都没往链上放（`ChangeListPanel` 的 `awaitWrite`）。当成落盘了，就是在
-    // 作品一个字没动的时候记 `adopted`。
+  it("会话层有未落定改动时拒绝发出：留在 pending 并提示等它存好再应用", async () => {
     const sent = ready();
-    const { seen } = mount({ c1: "开头甲乙丙结尾。" }, "idle", { wroteNothing: true });
-
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    expect(await screen.findByText("这一条没有写进作品、也没有记成已采纳。")).toBeTruthy();
-    expect(seen.applied).toHaveLength(1);
-    expect(seen.flushes).toBe(1);
-    expect(patches(sent)).toHaveLength(0);
-    expect(screen.getByRole("button", { name: "应用" })).toBeEnabled();
-  });
-
-  it("applyToWork 自己抛了：不叫 finish 就卡死——现在当「没写」收场，卡上说一句、「应用」回来、不记 adopted", async () => {
-    /*
-      fe-frozen2 D。接线层算槽号的那几个函数（`slotFor`、`chapterOrderFor`……）落点找不到就抛；从前抛在 `void (async …)()` 里，
-      `finish` 一次都不叫，卡一直 busy。真挂载点上撤回那一侧造得出真的抛（`change-apply.test.tsx`「fe-frozen2 D」）；采纳这一侧
-      读的是点击那一刻的作品、真路径上抛不出来，这里让它抛。
-    */
-    const sent = ready();
-    const { seen } = mount({ c1: "开头甲乙丙结尾。" }, "idle", {
-      onApply: () => {
-        throw new Error("落点已经不在了");
-      },
+    mount({ c1: "开头甲乙丙结尾。" }, "idle", {
+      adoptAnswer: () => ({ sent: false, refusal: { why: "刚才的改动还没存进包里", wait: true } }),
     });
 
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    expect(await screen.findByText("写进作品那一步出了意外，这一条没有写进作品、也没有记成已采纳。")).toBeTruthy();
-    expect(seen.flushes).toBe(0);
-    expect(patches(sent)).toHaveLength(0);
-    expect(screen.getByRole("button", { name: "应用" })).toBeEnabled();
-  });
-
-  it("will not ride a healed chain when the failure was already there", async () => {
-    // 判据 12。按下去那一刻链上就挂着一次没收场的失败：这一笔的结果不可知。
-    // 而 `writeQueue.handleSuccess` 会在下一笔成功时把 `failed` 清掉、接着报
-    // `saved`——骑着那一档记 `adopted`，等于拿别人的成功给这一笔担保。
-    // 所以这是**点击那一刻**的闸，不是等出来的结果。
-    const sent = ready();
-    const { seen, setSaveStatus } = mount({ c1: "开头甲乙丙结尾。" }, "error");
-
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    await waitFor(() => expect(seen.applied).toHaveLength(1)); // 作品那一笔照发
-    expect(seen.flushes).toBe(1);
-
-    // 链自愈了：别人的写入成功，`failed` 被清掉，整条链报 `saved`。
-    setSaveStatus("saving");
-    setSaveStatus("saved");
-    await settle();
-
+    expect(await screen.findByText("刚才的改动还没存进包里，等它存好再应用。")).toBeTruthy();
     expect(patches(sent)).toHaveLength(0);
     expect(screen.queryByText("已采纳")).toBeNull();
-    expect(screen.getByRole("button", { name: "应用" })).toBeTruthy();
-    // 也不许闷声不响：内容进去了、状态没记上，这件事得说给作者听
-    //（`design.md §4.4` 的安全退化）。
-    expect(
-      screen.getByText("这一条已经写进作品了，但清单状态没记上；再点一次采纳会撞上「原文已变」。"),
-    ).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("button", { name: "应用" })).toBeEnabled());
+  });
+
+  it("后端报 record_failed（书已写但记账失败）：照实说明，不骗作者说没有写进作品", async () => {
+    const sent = ready();
+    mount({ c1: "开头甲乙丙结尾。" }, "idle", {
+      adoptAnswer: (itemId) => ({
+        sent: true,
+        response: {
+          results: [{ itemId, outcome: "refused", code: "record_failed", why: "书已经改了，记「已采纳」那一步没成。", item: null }],
+          stoppedAt: 0,
+          revision: 2,
+          historyVersionId: "h1",
+        },
+      }),
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    expect(await screen.findByText("书已经改了，记「已采纳」那一步没成。")).toBeTruthy();
+    expect(screen.queryByText(/没有写进作品/)).toBeNull();
+    expect(patches(sent)).toHaveLength(0);
   });
 });
 
-describe("面板 · 动手之前先留一个回得去的点", () => {
-  /** 同一个 set 里两条都能应用的条目，锚点各在一处、互不重合。 */
-  const pair = (options?: { historyFails?: boolean }) =>
-    stub(
-      [
-        item({
-          id: "i1",
-          position: 0,
-          target: { chapter_id: "c1", anchor: "甲乙丙" },
-          payload: { text: "丁戊己" },
-          base: { exists: true, chapter_id: "c1", text: "开头甲乙丙中间庚辛壬结尾。" },
-        }),
-        item({
-          id: "i2",
-          position: 1,
-          variantGroup: "g2",
-          target: { chapter_id: "c1", anchor: "庚辛壬" },
-          payload: { text: "癸子丑" },
-          base: { exists: true, chapter_id: "c1", text: "开头甲乙丙中间庚辛壬结尾。" },
-        }),
-      ],
-      undefined,
-      options ?? {},
-    );
-
-  const chapter = { c1: "开头甲乙丙中间庚辛壬结尾。" };
-  const points = (sent: Sent[]) =>
-    sent.filter((one) => one.method === "POST" && one.url.includes("/history"));
-
-  it("saves a before-apply point first, and lets the backend name it", async () => {
-    // 判据 8a。`08-25-history-versions/prd.md:17` 四个自动事件的第一条就是
-    // 「应用变更集之前」，后端 `before_apply()` 从波 1 起就没人调过。
-    const sent = pair();
-    const { seen, setSaveStatus } = mount(chapter);
-
-    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
-    await waitFor(() => expect(points(sent)).toHaveLength(1));
-
-    const body = JSON.parse(String(points(sent)[0].body));
-    // 只带这一次要应用的那一条的 id：名字（「应用变更前 · 第1章 正文」）由后端去协作记录里查、自己拼（CONTROL 2026-09-30）。
-    expect(body).toEqual({ source: "before-apply", itemIds: ["i1"] });
-    // 多带一个 label 就是把文案的第二个来源又造回来了（后端也会 422）。
-    expect("label" in body).toBe(false);
-
-    // 而且是**先**存点再动手：点没存下来就写进去，那扇门等于关着还说它开着。
-    // （「存不下就不动手」那一半在下面第三条里，这里钉的是顺序。）
-    await waitFor(() => expect(seen.applied).toHaveLength(1));
-    setSaveStatus("saving");
-    setSaveStatus("saved");
-    expect(await screen.findByText("已采纳")).toBeTruthy();
-    expect(sent.findIndex((one) => one.url.includes("/history"))).toBeLessThan(
-      sent.findIndex((one) => one.url.includes("/change-items/")),
-    );
-  });
-
-  it("keeps one point per change set even across a remount", async () => {
-    // 判据 8b。原文是「应用变更**集**之前」：逐条打点会让作者确认十条就多出十个
-    // 几乎同时刻的点，正是 §5.2 那张表把「每次写入」判成不存的理由。
-    //
-    // 中间**特意重挂一次**：判据靠的必须是服务端回来的条目状态，不是组件里的一个
-    // 布尔——布尔会跟着重挂回到 false，同一个 set 就又多一个点。
-    const sent = pair();
-    const first = mount(chapter);
-
-    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
-    await waitFor(() => expect(points(sent)).toHaveLength(1));
-    first.setSaveStatus("saving");
-    first.setSaveStatus("saved");
-    expect(await screen.findByText("已采纳")).toBeTruthy();
-    first.unmount();
-
-    const second = mount(chapter);
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    await waitFor(() => expect(second.seen.applied).toHaveLength(1));
-
-    expect(points(sent)).toHaveLength(1);
-  });
-
-  it("does not touch the work at all when the point could not be saved", async () => {
-    // 判据 8c。历史点是为「回得去」而存在的；存不下还照样动手，就是把作者唯一
-    // 想回到的那一刻抹掉。所以到此为止：不写入、不 PATCH、条目留 pending。
-    const sent = pair({ historyFails: true });
-    const { seen } = mount(chapter);
-
-    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
-    await waitFor(() => expect(points(sent)).toHaveLength(1));
-
-    expect(seen.applied).toHaveLength(0);
-    expect(seen.flushes).toBe(0);
-    expect(sent.filter((one) => one.method === "PATCH")).toHaveLength(0);
-    expect(screen.queryByText("已采纳")).toBeNull();
-    expect(screen.getAllByRole("button", { name: "应用" })).toHaveLength(2);
-    // 而且要**点名是历史点**：含混成一句「保存失败」，作者会去看正文有没有变。
-    expect(
-      screen.getByText(
-        "采纳前要先存一个「应用变更前」的历史点，这一步没成功，所以这一条没有写进作品、也没有记成已采纳。可以再点一次。",
-      ),
-    ).toBeTruthy();
-  });
-
-  it("still points in a set whose only settled item was superseded from another set", async () => {
-    // 「已打过点」的凭据只能是**本 set 内由采纳留下的**那一份。`superseded` 不是：
-    // `change_set.py` 的 `_group` 按 `{thread_id, kind, target}` 算，**不含 set_id**
-    // （docstring 自己写着 cross-change-set），而变更集是按轮建的。所以「使用新版重做」
-    // 必然造出同 group、不同 set 的条目；采纳第一轮那条，会把第二轮
-    // set 里的同组条目连带置成 `superseded`——那个 set 从来没有打过点。
-    //
-    // 这条钉的就是那个后果：作者的正文被改了，而他要回去的那一刻不存在。
-    const sent = stub(
-      [
-        item({ id: "a", setId: "s1", variantGroup: "g1", status: "adopted" }),
-        item({ id: "b", setId: "s2", variantGroup: "g1", status: "superseded" }),
-        item({
-          id: "c",
-          setId: "s2",
-          position: 1,
-          variantGroup: "g2",
-          target: { chapter_id: "c1", anchor: "庚辛壬" },
-          payload: { text: "癸子丑" },
-          base: { exists: true, chapter_id: "c1", text: "开头甲乙丙中间庚辛壬结尾。" },
-        }),
-      ],
-      [
-        { id: "s1", threadId: "t1", roundId: "r1", createdAt: "2026-09-04T00:00:00Z", status: "pending" },
-        { id: "s2", threadId: "t1", roundId: "r2", createdAt: "2026-09-04T00:01:00Z", status: "pending" },
-      ],
-    );
-    const { seen } = mount(chapter);
-
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    await waitFor(() => expect(seen.applied).toHaveLength(1));
-    expect(points(sent)).toHaveLength(1);
-  });
-
-  it("still points after a discard — rejecting an item writes nothing, so nothing was pointed", async () => {
-    // `rejected` 不算「已打过点」：否决一条不碰作品，也就不会有点。这一条把那个
-    // 选择钉住——「简化成 `!== \"pending\"`」是下一个人非常自然会做的一次重构，
-    // 做完就是：先放弃第一条、再应用第二条 → 第一次真正的写入前面没有点。
-    const sent = pair();
-    const { seen } = mount(chapter);
-
-    discardWithoutNote((await screen.findAllByRole("button", { name: "放弃" }))[0]);
-    expect(await screen.findByText("已拒绝")).toBeTruthy();
-
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    await waitFor(() => expect(seen.applied).toHaveLength(1));
-    expect(points(sent)).toHaveLength(1);
-  });
-
-  /** 让异步的尾巴落干净。同 `面板 · 清单不许撒谎` 里那个。 */
-  const settle = async () => {
-    await new Promise((done) => setTimeout(done, 0));
-  };
-
-  const patches = (sent: Sent[]) => sent.filter((one) => one.method === "PATCH");
-
-  /*
-   * 下面四条钉的是 `ensurePoint` 那两个凭据各自管什么，以及它俩一起管不到的那一块。
-   *
-   * 上面几条问的都是「该打的点打了没有」；这四条问的是反面——**不该再打的时候
-   * 有没有忍住**，以及今天忍不住的是哪一种情形。
-   */
-
-  it("keeps one point when a failed adopt is retried inside the same mount", async () => {
-    // 两个凭据里的**前一个**：`pointed.current` 那个 ref。
-    //
-    // 这里特意让第一次采纳写不进去——条目留 `pending`，后一个凭据
-    //（「这个 set 里有没有 `adopted`」）从头到尾都是空的。所以这一条绿着，
-    // 就只能是 ref 在起作用。
-    const sent = pair();
-    const { seen, setSaveStatus } = mount(chapter);
-
-    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
-    await waitFor(() => expect(points(sent)).toHaveLength(1));
-    await waitFor(() => expect(seen.applied).toHaveLength(1));
-    setSaveStatus("saving");
-    setSaveStatus("error");
-    await settle();
-
-    // 状态一个字没记，条目还是 `pending`——后一个凭据确实不在场。
-    expect(patches(sent)).toHaveLength(0);
-
-    // 链好了，作者再点一次同一条。
-    setSaveStatus("idle");
-    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
-    await waitFor(() => expect(seen.applied).toHaveLength(2));
-    await settle();
-
-    expect(points(sent)).toHaveLength(1);
-  });
-
-  it("does not point again in a set that already has an adopted item", async () => {
-    // 两个凭据里的**后一个**：服务端回来的条目状态。
-    //
-    // 这是一次全新的挂载，`pointed.current` 是空的——所以这一条绿着，就只能是
-    // 「这个 set 里已经有一条 `adopted`」在起作用。点是上一次采纳打下的，
-    // 那次采纳发生在这次挂载之前（作者关掉页面又回来）。
+/*
+  ~~面板 · 动手之前先留一个回得去的点（前端 ensurePoint / pointMemory 11 条用例）~~：第 6 批收官（order-adopt-b6）起全部 69 类
+  采纳统一走后端 `POST /change-items/adopt`，前端不再自己发 `POST /history` 或维护 `sessionStorage` 指纹；按变更集自动打一个
+  「应用变更前」历史点及失败不写书的不变量由后端 `backend/adopt.py` + `backend/tests/test_adopt.py` 守卫。这里保留一条前端守卫：
+  面板采纳绝不再自己打点，且后端回 `no_point` 时原样把拒因说清并停在 pending。
+*/
+describe("面板 · 历史点改由后端原子落盘（order-adopt-b6）", () => {
+  it("前端采纳不再自己发 POST /history；后端回 no_point 时照实告知且条目留在 pending", async () => {
     const sent = stub([
-      item({ id: "a", setId: "s1", variantGroup: "g1", status: "adopted" }),
       item({
-        id: "b",
-        setId: "s1",
-        position: 1,
-        variantGroup: "g2",
-        target: { chapter_id: "c1", anchor: "庚辛壬" },
-        payload: { text: "癸子丑" },
-        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙中间庚辛壬结尾。" },
+        id: "i1",
+        target: { chapter_id: "c1", anchor: "甲乙丙" },
+        payload: { text: "丁戊己" },
+        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙结尾。" },
       }),
     ]);
-    const { seen } = mount(chapter);
+    mount({ c1: "开头甲乙丙结尾。" }, "idle", {
+      adoptAnswer: (itemId) => ({
+        sent: true,
+        response: {
+          results: [
+            {
+              itemId,
+              outcome: "refused",
+              code: "no_point",
+              why: "采纳前要先存一个「应用变更前」的历史点，这一步没成功，所以这一条没有写进作品。",
+              item: null,
+            },
+          ],
+          stoppedAt: 0,
+          revision: 1,
+          historyVersionId: null,
+        },
+      }),
+    });
 
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    await waitFor(() => expect(seen.applied).toHaveLength(1));
-    await settle();
-
-    expect(points(sent)).toHaveLength(0);
-  });
-
-  /**
-   * 采纳失败留在 `pending`、重挂、再采纳一次。这一段原来是一道封条（「今天就是
-   * 打两个点」），**裁决下来了，翻面了。**
-   *
-   * 作者 2026-09-11 裁决，选项名叫**「记住，但正文变了就再存」**。原样留一句他挑的
-   * 那两屏：
-   *
-   * ```
-   * 历史
-   *   ┌ 应用变更前   10:02   ← 第一次采纳（失败了）
-   *   │  （重开面板，正文没动过）
-   *   └ 应用变更前   10:02   ← 沿用同一个点，不新增
-   *
-   * 历史
-   *   ┌ 应用变更前   10:02   ← 第一次采纳（失败了）
-   *   ├ 应用变更前   10:09   ← 中间作者自己改过正文，所以新存一个
-   * ```
-   *
-   * **作者没有选那个最省事的修法**（把 `pointed` 整个挪进 `sessionStorage`、只记
-   * setId）：那样的话，作者在两次尝试之间改过正文，沿用的那个旧点就不再是「改之前的
-   * 样子」。要的是**记忆 + 正文指纹**，两半都要——所以下面是三条，不是一条。
-   */
-  const remounted = async (options?: { second?: Record<string, string> }) => {
-    const sent = pair();
-    const first = mount(chapter);
-
-    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
-    await waitFor(() => expect(points(sent)).toHaveLength(1));
-    await waitFor(() => expect(first.seen.applied).toHaveLength(1));
-    // 链上报错：状态一个字没记，条目留在 `pending`——服务端那道凭据落空。
-    first.setSaveStatus("saving");
-    first.setSaveStatus("error");
-    await settle();
-    expect(patches(sent)).toHaveLength(0);
-    first.unmount();
-
-    // 重挂：`pointed` 那个 ref 跟着走了，第一道凭据也落空。
-    const second = mount(options?.second ?? chapter);
-    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
-    await waitFor(() => expect(second.seen.applied).toHaveLength(1));
-    await settle();
-    return sent;
-  };
-
-  it("reuses the point across a remount when the text has not moved", async () => {
-    // 甲。裁决的第一屏：前两道凭据都落空，第三道（记忆 + 指纹）接住了。
-    expect(points(await remounted())).toHaveLength(1);
-  });
-
-  it("points again when the author edited the text between the two tries", async () => {
-    // 乙。裁决的第二屏。重挂的时候作者手里那份正文已经不是打点那一刻那份了——
-    // 旧点回不到「改之前的样子」，所以要一个新的。
-    //
-    // 添的是**另起一段**：锚点所在那一段一个字没动，两条照旧判 `ready`（`ready` 比的
-    // 是段落，不是整章），所以这一条问的确实是指纹，不是「条目掉档了」。
-    //
-    // 只记 setId 不记指纹的话，这一条会是 1。
-    const sent = await remounted({
-      second: { c1: "开头甲乙丙中间庚辛壬结尾。\n作者自己又添了一段。" },
-    });
-
-    expect(points(sent)).toHaveLength(2);
-  });
-
-  it("points again when sessionStorage cannot even be reached", async () => {
-    // 丙。无痕窗口、或作者在浏览器里关掉了站点数据：`sessionStorage` **取用本身
-    // 就抛**，不是回 null。取不到记忆一律当作「没有记忆」，也就是照旧再打一个点。
-    //
-    // 兜成「就当打过了」就是把方向翻到不安全的一侧——那种浏览器里的作者从此一个
-    // 回得去的点都没有。多打一个点只是历史列表里多一行。
-    const restore = blockSessionStorage();
-    try {
-      expect(points(await remounted())).toHaveLength(2);
-    } finally {
-      restore();
-    }
-  });
-
-  it("reuses the point for another item in the same set, not just for the same item again", async () => {
-    /*
-     * 丁。**记忆是按变更集记的，不是按条目记的。**
-     *
-     * 上面甲乙丙两次点的都是**同一条**条目，而 `item.id` 和 `item.setId` 在那里给出
-     * 同一个答案——把 `ensurePoint` 里那两处 `item.setId` 一起换成 `item.id`，甲乙丙
-     * 连同整个文件一条都不会红。这一条就是为那件事来的：第二次采纳换成**同一个 set
-     * 里的另一条**。
-     *
-     * 走得到这里：`pair()` 那两条同属 `s1`。第一条采纳失败留 `pending`（服务端那道
-     * 凭据整条 set 都落空），重挂（`pointed` 那道 ref 跟着走），再采纳第二条——三道
-     * 凭据里前两道都不在场，答案只能由第三道给。正文一个字没动，按裁决**应该沿用**
-     * 那个点：口径是「一个变更集一个点」，不是「一条条目一个点」。
-     *
-     * 下面两句 `applied[0]` 是这条测试的承重：它们证明前后点的**真是两条不同的条目**
-     * （`i1` 改的是「甲乙丙」，`i2` 改的是「庚辛壬」）。少了它们，这一条会退化成又一遍
-     * 甲，按条目记也照样绿。
-     */
-    const sent = pair();
-    const first = mount(chapter);
-
-    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
-    await waitFor(() => expect(points(sent)).toHaveLength(1));
-    await waitFor(() => expect(first.seen.applied).toHaveLength(1));
-    expect(first.seen.applied[0]).toEqual({
-      to: "chapter",
-      chapterId: "c1",
-      text: "开头丁戊己中间庚辛壬结尾。",
-    });
-    first.setSaveStatus("saving");
-    first.setSaveStatus("error");
-    await settle();
-    expect(patches(sent)).toHaveLength(0);
-    first.unmount();
-
-    const second = mount(chapter);
-    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[1]);
-    await waitFor(() => expect(second.seen.applied).toHaveLength(1));
-    await settle();
-    expect(second.seen.applied[0]).toEqual({
-      to: "chapter",
-      chapterId: "c1",
-      text: "开头甲乙丙中间癸子丑结尾。",
-    });
-
-    expect(points(sent)).toHaveLength(1);
-  });
-
-  it("does not remember a point the backend refused to save", async () => {
-    // 记忆只许记**真的存下来了**的那一个。存不下还记，作者重开面板再试一次时这一层
-    // 会答「打过了」——他手上一个回得去的点都没有，而屏幕上什么都不会说。
-    const sent = pair({ historyFails: true });
-    const first = mount(chapter);
-
-    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
-    await waitFor(() => expect(points(sent)).toHaveLength(1));
-    expect(first.seen.applied).toHaveLength(0); // 存不下就不动手（裁决 2）
-    await settle();
-    first.unmount();
-
-    const second = mount(chapter);
-    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
-    await waitFor(() => expect(points(sent)).toHaveLength(2));
-    await settle();
-
-    expect(second.seen.applied).toHaveLength(0);
-  });
-
-  it("has already pointed by the time the 登场区间 gate asks, so cancelling there leaves the point behind", async () => {
-    /*
-     * 洞的第二半，也是明说在 `ensurePoint` 抬头里的那一段：点是在 `applyToWork`
-     * **之前**打的，而收窄登场区间那道门是在 `applyToWork` **里面**才问作者的。
-     * 作者在门上按取消——作品一个字没动、没发 PATCH、条目留 `pending`，历史里
-     * 却已经多了一个 `before-apply` 点。
-     *
-     * 倒过来（先问后打点）要把门的判定提到这一层来，那就成了两处各写一遍收窄
-     * 区间的后果。方向仍在安全的一侧：多一份存档，不是少一份。同样等作者裁决。
-     */
-    const sent = pair();
-    const { seen } = mount(chapter, "idle", { applyRefused: true });
-
-    fireEvent.click((await screen.findAllByRole("button", { name: "应用" }))[0]);
-    await waitFor(() => expect(seen.refused).toHaveLength(1));
-    await settle();
-
-    expect(seen.applied).toHaveLength(0); // 作品一个字没写
-    expect(seen.flushes).toBe(0); // 也没让链去发
-    expect(patches(sent)).toHaveLength(0); // 状态没记
-    expect(screen.getAllByRole("button", { name: "应用" })).toHaveLength(2); // 两条都还是 pending
-
-    // 而点已经打过了。
-    expect(points(sent)).toHaveLength(1);
+    expect(
+      await screen.findByText("采纳前要先存一个「应用变更前」的历史点，这一步没成功，所以这一条没有写进作品。"),
+    ).toBeTruthy();
+    expect(sent.filter((one) => one.method === "POST" && one.url.includes("/history"))).toEqual([]);
+    expect(screen.getByRole("button", { name: "应用" })).toBeEnabled();
   });
 });
 
@@ -1843,16 +1434,17 @@ describe("面板 · 作者改过的那几条（「改一改」撤了之后）", 
    * 应用时盯着写进作品的那一串字。
    */
   it("改过的那一条应用：写进作品的是改过的那一句", async () => {
-    stub([edited()]);
-    const { seen } = mount({ c1: "开头甲乙丙结尾。" });
+    const items = [edited()];
+    const backend = textBackend(items, bookWith({ c1: "开头甲乙丙结尾。" }));
+    stub(items, undefined, { backend });
+    mount({ c1: "开头甲乙丙结尾。" }, "idle", { remote: remoteHands() });
 
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
 
     await waitFor(() =>
-      expect(seen.applied).toEqual([
-        { to: "chapter", chapterId: "c1", text: "开头庚辛壬结尾。" },
-      ]),
+      expect(backend.book.chapters.find((one) => one.id === "c1")?.text).toBe("开头庚辛壬结尾。"),
     );
+    expect(await screen.findByText("已采纳")).toBeTruthy();
   });
 });
 
@@ -1901,7 +1493,7 @@ describe("面板 · 把判定说出来", () => {
       expect(backend.book.chapters.find((one) => one.id === "c1")?.text).toBe("第一段有锚点在这里，收尾。\n第二段又有换成这一句，也收尾。"),
     );
     expect(await screen.findByText("已采纳")).toBeTruthy();
-    expect(seen.applied).toEqual([]);
+    expect(seen.remoteAdopted).toEqual([]);
   });
 
   it("hands back the proposed wording when the target is gone", async () => {
@@ -2127,21 +1719,18 @@ describe("面板 · 同一处（「回复」里那一行折着时、展开里每
   });
 
   it("adopting the first step writes only the first step", async () => {
-    // **判据 7 —— 这一整轮的命门。** 采纳走的是 `assess(item, work).apply`，对着作者
-    // 当前的作品算；合并出来的那份文本没有任何一条路能通到写入。
-    // 从叠加结果里取「写什么」，这里写进去的就会是「开头庚辛壬结尾。」——作者只点了
-    // 第一条，第二条的改动却被静默地一起写了下去。
-    chain();
-    const { seen } = mount({ c1: CHAPTER }, "idle", { sameSpot: [...RUN] });
+    // **判据 7 —— 这一整轮的命门。** 点第一条只向后端交第一条，第二条的改动不跟着写进去。
+    const items = chainItems();
+    const backend = textBackend(items, bookWith({ c1: CHAPTER }));
+    stub(items, undefined, { backend });
+    mount({ c1: CHAPTER }, "idle", { sameSpot: [...RUN], remote: remoteHands() });
 
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
 
     await waitFor(() =>
-      expect(seen.applied).toEqual([
-        { to: "chapter", chapterId: "c1", text: "开头丁戊己结尾。" },
-      ]),
+      expect(backend.book.chapters.find((one) => one.id === "c1")?.text).toBe("开头丁戊己结尾。"),
     );
-    expect(JSON.stringify(seen.applied)).not.toContain("庚辛壬");
+    expect(backend.book.chapters.find((one) => one.id === "c1")?.text).not.toContain("庚辛壬");
   });
 
   /**
@@ -2150,229 +1739,134 @@ describe("面板 · 同一处（「回复」里那一行折着时、展开里每
    * 作者当前的作品里本来就有，所以 A2 自己那一档是 `ready`——作者可以只点它。
    * 这也是产品里真会遇到的那个形状（两条的原文都在正文里）。
    */
-  const abutting = () =>
-    stub([
-      item({
-        id: "d1",
-        position: 0,
-        variantGroup: "g1",
-        target: { chapter_id: "c1", anchor: "甲乙" },
-        payload: { text: "丁戊" },
-        rationale: "先换掉前面这两个字",
-        base: { exists: true, chapter_id: "c1", text: CHAPTER },
-      }),
-      item({
-        id: "d2",
-        position: 1,
-        variantGroup: "g2",
-        target: { chapter_id: "c1", anchor: "丙" },
-        payload: { text: "己" },
-        rationale: "顺手把后面这个字也换了",
-        base: { exists: true, chapter_id: "c1", text: CHAPTER },
-      }),
-    ]);
+  const abuttingItems = () => [
+    item({
+      id: "d1",
+      position: 0,
+      variantGroup: "g1",
+      target: { chapter_id: "c1", anchor: "甲乙" },
+      payload: { text: "丁戊" },
+      rationale: "先换掉前面这两个字",
+      base: { exists: true, chapter_id: "c1", text: CHAPTER },
+    }),
+    item({
+      id: "d2",
+      position: 1,
+      variantGroup: "g2",
+      target: { chapter_id: "c1", anchor: "丙" },
+      payload: { text: "己" },
+      rationale: "顺手把后面这个字也换了",
+      base: { exists: true, chapter_id: "c1", text: CHAPTER },
+    }),
+  ];
 
   it("adopting only the second step writes the second step and nothing else", async () => {
     // **判据 7 —— 「合并的是显示，不是决定」被打破时的那一屏。**
-    // `assess` 一旦改成对着合并视图算，A2 的 `apply` 就是从中间态「开头丁戊丙结尾。」
-    // 上算出来的，写进作品的会是「开头丁戊己结尾。」：作者只点了 A2，A1 的改动跟着
-    // 静默落了地。这一档不会自己红——作品当场看起来好好的，只有作者第二天发现里面
-    // 多了一段他没采纳过的话。所以这条断言得盯着**写进去的那串字**。
-    abutting();
-    const { seen } = mount({ c1: CHAPTER }, "idle", { sameSpot: ["d1", "d2"] });
+    const items = abuttingItems();
+    const backend = textBackend(items, bookWith({ c1: CHAPTER }));
+    stub(items, undefined, { backend });
+    mount({ c1: CHAPTER }, "idle", { sameSpot: ["d1", "d2"], remote: remoteHands() });
 
     await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
     const rows = screen.getAllByRole("listitem");
-    // 作者在 A2 这一条上按下的那个「把它写进作品」的按钮。判定对着作者的作品算时
-    // 它是「应用」；改成对着合并视图算，同一个动作会挪到「覆盖应用」那一档
-    //（合并视图里这一段已经不是 `base.text` 那一版了，判定于是说「已变」）。
-    // 两档都认，变异才没法靠换一句措辞从这条断言底下溜走。
     const adopt =
       within(rows[1]).queryByRole("button", { name: "应用" }) ??
       within(rows[1]).getByRole("button", { name: "覆盖应用" });
     fireEvent.click(adopt);
 
     await waitFor(() =>
-      expect(seen.applied).toEqual([
-        { to: "chapter", chapterId: "c1", text: "开头甲乙己结尾。" },
-      ]),
+      expect(backend.book.chapters.find((one) => one.id === "c1")?.text).toBe("开头甲乙己结尾。"),
     );
-    expect(JSON.stringify(seen.applied)).not.toContain("丁戊");
+    expect(backend.book.chapters.find((one) => one.id === "c1")?.text).not.toContain("丁戊");
   });
-
-  /**
-   * 挂**点下去的那一张卡**（第 2 步：`onlyItemId` + 它那一串），而且**把写下去的东西真的写回作品**。
-   *
-   * 上面那个 `mount` 的 `applyToWork` 只记一笔就完事，作者的作品从头到尾一个字没
-   * 变——而 §4.7 那条链存在的全部理由就是「第二条的判定要对着第一条写完之后的作品
-   * 算」。用那个 helper 去测这条链，等于先把要测的东西抹掉了。
-   *
-   * 写入链那两档仍然由测试自己扳（和 `mount` 同一套：走到 `saved` / `error` 就兑现 `settleWork` 交回的那一下）。
-   * ~~面板认的是那一档的跳变，一步跨过去它就永远等不到~~：面板现在认的是落定那一下，不看跳变（fe-writeq）。
-   */
-  function Live({
-    chapters,
-    seen,
-    saveStatus,
-    settleWork,
-  }: {
-    chapters: Record<string, string>;
-    seen: Harness;
-    saveStatus: WriteStatus;
-    settleWork: () => Promise<boolean>;
-  }) {
-    const [text, setText] = useState(chapters);
-    const preview = usePreviewStub(seen);
-    return (
-      <ChangeListPanel
-        threadId="t1"
-        onlyItemId="a2"
-        sameSpot={RUN}
-        work={work({ chapters: text })}
-        undoWork={NO_UNDO_WORK}
-        timePoint={NO_TIME}
-        applyToWork={async (apply) => {
-          // 记「写进作品的是什么」：章节正文那一种摘掉 `edits`（改在哪儿，EXP-BATCH17「单 36 补」给节拍范围用的；位置对不对在 `beatEdge.test.ts`、e2e `beat-edge`）。
-          seen.applied.push(withoutEdits(apply) ?? apply);
-          if (apply.to === "chapter") {
-            setText((prev) => ({ ...prev, [apply.chapterId]: apply.text }));
-          }
-          return true;
-        }}
-        settleWork={() => {
-          seen.flushes += 1;
-          return settleWork();
-        }}
-        saveStatus={saveStatus}
-        onRefine={(itemId, said) => seen.asked.push({ itemId, text: said })}
-        preview={preview}
-        // 这一条链问的是「第二条对着第一条写完之后的作品算」，跟热刷新无关：
-        // 这个数从头到尾不动，重读只会由链自己那几次 `reload` 带出来。
-        activity={0}
-      />
-    );
-  }
-
-  function mountLive(chapters: Record<string, string>) {
-    // `Live` 那一头没有「按取消」的支线，`refused` 从头到尾是空的。
-    const seen: Harness = {
-      applied: [],
-      echoes: [],
-      refused: [],
-      flushes: 0,
-      asked: [],
-      previewed: [],
-      recalled: [],
-      revealed: [],
-      lit: null,
-    };
-    let waiting: ((wrote: boolean) => void)[] = [];
-    const settleWork = () => new Promise<boolean>((resolve) => waiting.push(resolve));
-    const view = render(<Live chapters={chapters} seen={seen} saveStatus="idle" settleWork={settleWork} />);
-    return {
-      ...view,
-      seen,
-      setSaveStatus: (status: WriteStatus) => {
-        if (status === "saved" || status === "error") {
-          const landed = waiting;
-          waiting = [];
-          for (const resolve of landed) resolve(status === "saved");
-        }
-        view.rerender(<Live chapters={chapters} seen={seen} saveStatus={status} settleWork={settleWork} />);
-      },
-    };
-  }
-
-  /** 走完一步：链在等写入落地，测试替写入链扳那两档。 */
-  const landed = async (live: ReturnType<typeof mountLive>) => {
-    live.setSaveStatus("saving");
-    live.setSaveStatus("saved");
-    await act(async () => {
-      await new Promise((done) => setTimeout(done, 0));
-    });
-  };
 
   const TOGETHER = "连同它依赖的那几条一起采纳";
 
-  it("adopts the whole chain one item at a time, through the very same path", async () => {
-    // §4.7。「一起采纳」按提议顺序逐条走**现有**的采纳通路，不新造一条批量写入的路
-    //（写作品只能走 `session.*`，规格 §6.7）。
-    const sent = chain();
-    const live = mountLive({ c1: CHAPTER });
+  it("adopts the whole chain one item at a time, through the very same backend path", async () => {
+    // §4.7。「一起采纳」按提议顺序逐条调后端 `POST /change-items/adopt`，第二条在后端对着第一条落盘后的书判并写。
+    const items = chainItems();
+    const backend = textBackend(items, bookWith({ c1: CHAPTER }));
+    const sent = stub(items, undefined, { backend });
+    mount({ c1: CHAPTER }, "idle", { onlyItemId: "a2", sameSpot: [...RUN], remote: remoteHands() });
 
     fireEvent.click(await screen.findByRole("button", { name: TOGETHER }));
 
-    await waitFor(() => expect(live.seen.applied).toHaveLength(1));
-    await landed(live);
-    await waitFor(() => expect(live.seen.applied).toHaveLength(2));
-    await landed(live);
-
-    // 两笔，按提议顺序，**第二笔是在第一笔的结果上算出来的**——它的判定用的是
-    // 「开头丁戊己结尾。」，不是作者点下去那一刻的「开头甲乙丙结尾。」。
-    expect(live.seen.applied).toEqual([
-      { to: "chapter", chapterId: "c1", text: "开头丁戊己结尾。" },
-      { to: "chapter", chapterId: "c1", text: "开头庚辛壬结尾。" },
-    ]);
-    // 状态各记各的，走的是同一条 PATCH，没有任何「一次记两条」的端点。
-    expect(
-      sent
-        .filter((one) => one.method === "PATCH")
-        .map((one) => `${one.url.split("/change-items/")[1]} ${one.body}`),
-    ).toEqual(['a1/status {"status":"adopted"}', 'a2/status {"status":"adopted"}']);
-    // 一个变更集只打一个点——「一起采纳」不是十条就十个点（`pointed` 那道门是承重的，见 `onlyItemId` 头上那一段）。
-    expect(
-      sent.filter((one) => one.method === "POST" && one.url.includes("/history")),
-    ).toHaveLength(1);
-    // 一路走完，不留「停在哪一步」那句话。
+    await waitFor(() =>
+      expect(backend.book.chapters.find((one) => one.id === "c1")?.text).toBe("开头庚辛壬结尾。"),
+    );
+    const adopts = sent.filter((one) => one.method === "POST" && one.url.endsWith("/change-items/adopt"));
+    expect(adopts.map((one) => JSON.parse(String(one.body)).itemIds)).toEqual([["a1"], ["a2"]]);
+    // 同一趟一起采纳带同一个批号，零前端老路 PATCH / history。
+    const batchIds = adopts.map((one) => JSON.parse(String(one.body)).batchId);
+    expect(batchIds[0]).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
+    expect(batchIds[1]).toBe(batchIds[0]);
+    expect(sent.filter((one) => one.method === "PATCH")).toEqual([]);
+    expect(sent.filter((one) => one.method === "POST" && one.url.includes("/history"))).toEqual([]);
     expect(screen.queryByText(/^一起采纳停在第/)).toBeNull();
   });
 
   it("stops the chain where it broke instead of pushing on — and says where", async () => {
-    // 中途一条不成就停下。硬走下去，第二条会落在一份「第一条没写成」的作品上——
-    // 那正是它的锚点不存在的地方，结果不是写错就是白丢一条。
+    // 中途一条不成就停下，第二条不发。
     const sent = chain();
-    const live = mountLive({ c1: CHAPTER });
+    const { seen } = mount({ c1: CHAPTER }, "idle", {
+      onlyItemId: "a2",
+      sameSpot: [...RUN],
+      adoptAnswer: (itemId) => ({
+        sent: true,
+        response: {
+          results: [{ itemId, outcome: "refused", code: "write_failed", why: "这一步没有写进作品、也没有记成已采纳", item: null }],
+          stoppedAt: 0,
+          revision: 1,
+          historyVersionId: null,
+        },
+      }),
+    });
 
     fireEvent.click(await screen.findByRole("button", { name: TOGETHER }));
 
-    await waitFor(() => expect(live.seen.applied).toHaveLength(1));
-    live.setSaveStatus("saving");
-    live.setSaveStatus("error");
-    await act(async () => {
-      await new Promise((done) => setTimeout(done, 0));
-    });
-
-    expect(live.seen.applied).toHaveLength(1); // 第二条根本没动手
-    expect(sent.filter((one) => one.method === "PATCH")).toHaveLength(0);
     expect(
-      screen.getByText("一起采纳停在第 1 步：这一步没有写进作品、也没有记成已采纳。第 2 步没有写。"),
+      await screen.findByText("一起采纳停在第 1 步：这一步没有写进作品、也没有记成已采纳。第 2 步没有写。"),
     ).toBeInTheDocument();
+    expect(seen.remoteAdopted.map((one) => one.itemId)).toEqual(["a1"]);
+    expect(sent.filter((one) => one.method === "PATCH")).toHaveLength(0);
   });
 
   it("does not start the chain at all when the before-apply point could not be saved", async () => {
-    // 第一条就没走成。历史点是为「回得去」而存在的，存不下还照样往下走，等于把那扇
-    // 门关上了还告诉作者门开着——一次点两条只会把它关得更死。
-    stub(chainItems(), undefined, { historyFails: true });
-    const live = mountLive({ c1: CHAPTER });
+    // 后端打点失败回 `no_point`：停在第 1 步，第二条不发。
+    chain();
+    const { seen } = mount({ c1: CHAPTER }, "idle", {
+      onlyItemId: "a2",
+      sameSpot: [...RUN],
+      adoptAnswer: (itemId) => ({
+        sent: true,
+        response: {
+          results: [
+            {
+              itemId,
+              outcome: "refused",
+              code: "no_point",
+              why: "采纳前要先存一个「应用变更前」的历史点，这一步没成功",
+              item: null,
+            },
+          ],
+          stoppedAt: 0,
+          revision: 1,
+          historyVersionId: null,
+        },
+      }),
+    });
 
     fireEvent.click(await screen.findByRole("button", { name: TOGETHER }));
 
-    await act(async () => {
-      await new Promise((done) => setTimeout(done, 0));
-    });
-    expect(live.seen.applied).toHaveLength(0);
-    expect(live.seen.flushes).toBe(0);
-    // 第 1 步那句「历史点没存下来」记在这一份面板上，可这一份只画第 2 步那张卡——停下那句话得把事说出来。
     expect(await screen.findByText(/^一起采纳停在第 1 步：/)).toBeInTheDocument();
+    expect(seen.remoteAdopted.map((one) => one.itemId)).toEqual(["a1"]);
   });
 
-  it("一起采纳走到一步 applyToWork 抛了：链停下说是哪一步、后面没写，不卡在等（fe-frozen2 D）", async () => {
+  it("一起采纳走到一步后端无回话：链停下说是哪一步、后面没写，不卡在等（fe-frozen2 D）", async () => {
     const sent = chain();
-    mount({ c1: CHAPTER }, "idle", {
+    const { seen } = mount({ c1: CHAPTER }, "idle", {
       sameSpot: [...RUN],
-      onApply: () => {
-        throw new Error("落点已经不在了");
-      },
+      adoptAnswer: () => ({ sent: false, failure: "连不上本机后端" }),
     });
     const rows = await waitFor(() => {
       const found = screen.getAllByRole("listitem");
@@ -2380,7 +1874,8 @@ describe("面板 · 同一处（「回复」里那一行折着时、展开里每
       return found;
     });
     fireEvent.click(within(rows[1]).getByRole("button", { name: "连同它依赖的那几条一起采纳" }));
-    expect(await screen.findByText("一起采纳停在第 1 步：写进作品那一步出了意外。第 2 步没有写。")).toBeTruthy();
+    expect(await screen.findByText("一起采纳停在第 1 步：连不上本机后端。第 2 步没有写。")).toBeTruthy();
+    expect(seen.remoteAdopted.map((one) => one.itemId)).toEqual(["a1"]);
     expect(sent.filter((one) => one.method === "PATCH")).toHaveLength(0);
     expect(within(screen.getAllByRole("listitem")[0]).getByRole("button", { name: "应用" })).toBeEnabled();
   });
@@ -3098,9 +2593,6 @@ describe("面板 · 只画一条（页边协作里那张卡）", () => {
             work={work({ chapters: { c1: "锚点在这里" } })}
             undoWork={NO_UNDO_WORK}
             timePoint={NO_TIME}
-            applyToWork={async () => true}
-            settleWork={() => null}
-            saveStatus="idle"
             preview={{ itemId: null, toggle: () => {}, clear: () => {} }}
             activity={0}
           />,
@@ -3451,17 +2943,33 @@ describe("面板 · 做了决定报一声", () => {
     await waitFor(() => expect(onDecision).toHaveBeenCalledTimes(1));
   });
 
-  it("应用：写进作品、存上、状态记上之后才喊一次；按下去那一刻不喊", async () => {
+  it("应用：后端落盘并记上之后才喊一次；按下去还在半空时不喊", async () => {
     stub([one("d-adopt")]);
     const onDecision = vi.fn();
-    const { seen, setSaveStatus } = mount({ c1: CHAPTER }, "idle", { onDecision });
+    let resolveAdopt!: (end: RemoteAdoptEnd) => void;
+    const { seen } = mount({ c1: CHAPTER }, "idle", {
+      onDecision,
+      adoptAnswer: () =>
+        new Promise<RemoteAdoptEnd>((resolve) => {
+          resolveAdopt = resolve;
+        }),
+    });
 
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
-    await waitFor(() => expect(seen.applied).toHaveLength(1));
+    await waitFor(() => expect(seen.remoteAdopted).toHaveLength(1));
     expect(onDecision).not.toHaveBeenCalled();
 
-    setSaveStatus("saving");
-    setSaveStatus("saved");
+    await act(async () => {
+      resolveAdopt({
+        sent: true,
+        response: {
+          results: [{ itemId: "d-adopt", outcome: "adopted", code: null, why: null, item: null }],
+          stoppedAt: null,
+          revision: 2,
+          historyVersionId: "h1",
+        },
+      });
+    });
     expect(await screen.findByText("已采纳")).toBeTruthy();
     await waitFor(() => expect(onDecision).toHaveBeenCalledTimes(1));
   });
@@ -3504,11 +3012,6 @@ describe("面板 · 做了决定报一声", () => {
  * 大多数条用一章正文：「开头丁戊己结尾。」是采纳之后的样子，采纳记录说那一处原来是「甲乙丙」。
  */
 describe("面板 · 撤回", () => {
-  /**
-   * 卡回到待处理（作者 2026-09-23「撤销后可以再应用」）：不再是已处理的样子（`data-settled` 没了）。这里的 `applyToWork` 只记一笔、
-   * **不真的把作品改回去**，所以那一条回到待处理之后对着没变的作品判「找不到」，首行显示「失败」——那是这个替身的样子，不是撤回的样子；
-   * 这一条要守的是「它不再是已处理的那张卡」。
-   */
   const backToPending = async () => {
     await waitFor(() => expect(screen.getAllByRole("listitem")[0]).not.toHaveAttribute("data-settled"));
     expect(["pending", "failed"]).toContain(
@@ -3516,7 +3019,6 @@ describe("面板 · 撤回", () => {
     );
   };
   const AFTER = "开头丁戊己结尾。";
-  const BEFORE = "开头甲乙丙结尾。";
   const RECORD = {
     kind: "chapter",
     chapterId: "c1",
@@ -3565,27 +3067,6 @@ describe("面板 · 撤回", () => {
     expect(screen.getAllByText("已采纳")).toHaveLength(2);
   });
 
-  it("撤回时 applyToWork 抛了：当「没写」收场，卡上说一句，不发 …/revert，不卡在 busy（fe-frozen2 D 那道兜底）", async () => {
-    /*
-      fe-stale-undo 起撤回写回之前对着最新的作品重判，真挂载点上「落点在打点空档里没了」先被重判挡住，走不到接线层抛。这一道兜底
-      还在（接线层那几个算槽号的函数照样会抛），在这里直接让它抛。
-    */
-    const sent = stub([adopted()]);
-    confirmWith(true);
-    mount({ c1: AFTER }, "idle", {
-      undoWork: undoWorkOf({ c1: AFTER }),
-      onApply: () => {
-        throw new Error("落点已经不在了");
-      },
-    });
-
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
-    expect(await screen.findByText("写回作品那一步出了意外，撤回没有写进去。")).toBeTruthy();
-    await settle();
-    expect(sent.filter(isRevert)).toHaveLength(0);
-    expect(screen.getByRole("button", { name: "撤回" })).toBeEnabled();
-  });
-
   it("采纳之后那一处又改过：「已经修改，无法撤回」，没有按钮", async () => {
     stub([adopted()]);
     mount({ c1: "开头丁戊庚结尾。" }, "idle", { undoWork: undoWorkOf({ c1: "开头丁戊庚结尾。" }) });
@@ -3618,40 +3099,27 @@ describe("面板 · 撤回", () => {
     expect(screen.queryByText("已经修改，无法撤回")).toBeNull();
   });
 
-  it("撤回成功：先确认、再打「撤回变更前」的点、再写回，落定之后才记账；卡回到待处理（作者 2026-09-23「撤销后可以再应用」）、没有「撤回」、报一声", async () => {
+  it("撤回成功：先确认，再走后端 remote.undo（前端不发 POST /history 或 POST /revert）；卡回到待处理、报一声", async () => {
     const sent = stub([adopted()]);
     const asked = confirmWith(true);
     const onDecision = vi.fn();
-    const { seen, setSaveStatus } = mount({ c1: AFTER }, "idle", {
+    const { seen } = mount({ c1: AFTER }, "idle", {
       undoWork: undoWorkOf({ c1: AFTER }),
       onDecision,
     });
 
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
-    await waitFor(() => expect(seen.applied).toEqual([{ to: "chapter", chapterId: "c1", text: BEFORE }]));
+    await waitFor(() => expect(seen.remoteUndone).toEqual([{ itemId: "u1", chapters: [] }]));
     expect(asked).toHaveBeenCalledWith("撤回这一条？作品会改回采纳之前的样子。");
-    // 撤回那一笔不要墓碑、不要新 id：`echo` 一格都不给。
-    expect(Object.keys(seen.echoes[0])).toEqual([]);
-    expect(seen.flushes).toBe(1);
-    // body 是 `{ source: "before-revert", itemIds: [这一条] }`：不带 label，文案归后端（按 id 查出这一条、拼「撤回变更前 · …」）；
-    // 也不是「应用变更前」那一种。
-    expect(sent.filter(isPoint).map((one) => JSON.parse(String(one.body)))).toEqual([
-      { source: "before-revert", itemIds: ["u1"] },
-    ]);
-    // 写还在半空：这时候记账就是替它打包票。
-    expect(sent.filter(isRevert)).toHaveLength(0);
-
-    setSaveStatus("saving");
-    setSaveStatus("saved");
     await backToPending();
     expect(screen.queryByText("已撤回")).toBeNull();
-    expect(sent.filter(isRevert).map((one) => one.url)).toEqual(["/api/change-items/u1/revert"]);
-    expect(sent.findIndex(isPoint)).toBeLessThan(sent.findIndex(isRevert));
+    expect(sent.filter(isPoint)).toEqual([]);
+    expect(sent.filter(isRevert)).toEqual([]);
     expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
     await waitFor(() => expect(onDecision).toHaveBeenCalledTimes(1));
   });
 
-  it("确认框按了取消：不打点、不写、不记账，还是「已采纳」，按钮还在", async () => {
+  it("确认框按了取消：不调后端，还是「已采纳」，按钮还在", async () => {
     const sent = stub([adopted()]);
     const asked = confirmWith(false);
     const { seen } = mount({ c1: AFTER }, "idle", { undoWork: undoWorkOf({ c1: AFTER }) });
@@ -3661,200 +3129,124 @@ describe("面板 · 撤回", () => {
     await settle();
 
     expect(sent.filter(isPoint)).toHaveLength(0);
-    expect(seen.applied).toHaveLength(0);
-    expect(seen.flushes).toBe(0);
+    expect(seen.remoteUndone).toHaveLength(0);
     expect(sent.filter(isRevert)).toHaveLength(0);
     expect(screen.getByText("已采纳")).toBeTruthy();
     expect((screen.getByRole("button", { name: "撤回" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("第 1 步重读判定不过（清单上那条的记录已经对不上作品）：不问、不打点、不写，写「已经修改，无法撤回」", async () => {
-    const items = [adopted()];
-    const sent = stub(items);
-    const asked = confirmWith(true);
-    const { seen } = mount({ c1: AFTER }, "idle", { undoWork: undoWorkOf({ c1: AFTER }) });
-
-    const button = await screen.findByRole("button", { name: "撤回" });
-    // 按下去之前服务端那一条变了：重读回来的才是要判的那一份，不是屏幕上那一份。
-    items[0].application = { ...RECORD, after: "别的字" };
-    fireEvent.click(button);
-
-    expect(await screen.findByText("已经修改，无法撤回")).toBeTruthy();
-    await settle();
-    expect(asked).not.toHaveBeenCalled();
-    expect(sent.filter(isPoint)).toHaveLength(0);
-    expect(seen.applied).toHaveLength(0);
-    expect(sent.filter(isRevert)).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
-  });
-
-  it("第 3 步打点失败：一个字不写、不记账，写「撤回没写进去，可以再点一次」，按钮还在", async () => {
-    const sent = stub([adopted()], undefined, { historyFails: true });
-    confirmWith(true);
-    const { seen } = mount({ c1: AFTER }, "idle", { undoWork: undoWorkOf({ c1: AFTER }) });
-
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
-    expect(await screen.findByText("撤回没写进去，可以再点一次")).toBeTruthy();
-    expect(sent.filter(isPoint)).toHaveLength(1);
-    expect(seen.applied).toHaveLength(0);
-    expect(seen.flushes).toBe(0);
-    expect(sent.filter(isRevert)).toHaveLength(0);
-    expect(screen.getByRole("button", { name: "撤回" })).toBeTruthy();
-  });
-
-  it("第 4 步登场区间那道门被取消：到此为止，不记账、不添话，还是「已采纳」", async () => {
+  it("后端说采纳之后那一处又改过了（modified）：卡上写「已经修改，无法撤回」，仍是「已采纳」", async () => {
     const sent = stub([adopted()]);
     confirmWith(true);
-    const { seen } = mount({ c1: AFTER }, "idle", { undoWork: undoWorkOf({ c1: AFTER }), applyRefused: true });
-
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
-    await waitFor(() => expect(seen.refused).toHaveLength(1));
-    await settle();
-
-    expect(seen.flushes).toBe(0);
-    expect(sent.filter(isRevert)).toHaveLength(0);
-    expect(screen.queryByText("撤回没写进去，可以再点一次")).toBeNull();
-    expect((screen.getByRole("button", { name: "撤回" }) as HTMLButtonElement).disabled).toBe(false);
-  });
-
-  it("第 4 步写没落盘：不记账，写「撤回没写进去，可以再点一次」；再点一次凭指纹沿用同一个点", async () => {
-    const sent = stub([adopted()]);
-    confirmWith(true);
-    const { seen, setSaveStatus } = mount({ c1: AFTER }, "idle", { undoWork: undoWorkOf({ c1: AFTER }) });
-
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
-    await waitFor(() => expect(seen.applied).toHaveLength(1));
-    setSaveStatus("saving");
-    setSaveStatus("error");
-    expect(await screen.findByText("撤回没写进去，可以再点一次")).toBeTruthy();
-    expect(sent.filter(isRevert)).toHaveLength(0);
-    expect(sent.filter(isPoint)).toHaveLength(1);
-
-    // 链好了，作者再点一次：正文没动过，沿用刚才那个点。
-    setSaveStatus("idle");
-    fireEvent.click(screen.getByRole("button", { name: "撤回" }));
-    await waitFor(() => expect(seen.applied).toHaveLength(2));
-    expect(sent.filter(isPoint)).toHaveLength(1);
-    expect(screen.queryByText("撤回没写进去，可以再点一次")).toBeNull();
-
-    setSaveStatus("saving");
-    setSaveStatus("saved");
-    await backToPending();
-    expect(sent.filter(isRevert)).toHaveLength(1);
-  });
-
-  it("按下去那一刻链上已经挂着失败：那一笔照发，但不记账，说「作品已经改回去了，但清单上还记着已采纳」", async () => {
-    const sent = stub([adopted()]);
-    confirmWith(true);
-    const { seen, setSaveStatus } = mount({ c1: AFTER }, "error", { undoWork: undoWorkOf({ c1: AFTER }) });
-
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
-    await waitFor(() => expect(seen.applied).toHaveLength(1));
-    expect(await screen.findByText("作品已经改回去了，但清单上还记着已采纳")).toBeTruthy();
-
-    // 链自愈了也不骑着它记账（同采纳，`STRANDED`）。
-    setSaveStatus("saving");
-    setSaveStatus("saved");
-    await settle();
-    expect(sent.filter(isRevert)).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
-  });
-
-  it("第 5 步记账回 409：「作品已经改回去了，但清单上还记着已采纳」，不再给「撤回」，也不报决定", async () => {
-    const sent = stub([adopted()], undefined, { revertFails: true });
-    confirmWith(true);
-    const onDecision = vi.fn();
-    const { seen, setSaveStatus } = mount({ c1: AFTER }, "idle", {
+    mount({ c1: AFTER }, "idle", {
       undoWork: undoWorkOf({ c1: AFTER }),
-      onDecision,
+      undoAnswer: () => ({
+        sent: true,
+        response: { outcome: "refused", code: "modified", why: "采纳之后那一处被改过了", item: null, revision: 1, historyVersionId: null },
+      }),
     });
 
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
-    await waitFor(() => expect(seen.applied).toHaveLength(1));
-    setSaveStatus("saving");
-    setSaveStatus("saved");
+    expect(await screen.findByText("已经修改，无法撤回")).toBeTruthy();
+    await settle();
+    expect(sent.filter(isPoint)).toHaveLength(0);
+    expect(sent.filter(isRevert)).toHaveLength(0);
+    expect(screen.getByText("已采纳")).toBeTruthy();
+  });
 
+  it("后端撤回失败（no_point / write_failed）：留在「已采纳」、说清拒因、按钮可重试", async () => {
+    const sent = stub([adopted()]);
+    confirmWith(true);
+    let attempt = 0;
+    mount({ c1: AFTER }, "idle", {
+      undoWork: undoWorkOf({ c1: AFTER }),
+      undoAnswer: () => {
+        attempt += 1;
+        if (attempt === 1) {
+          return {
+            sent: true,
+            response: { outcome: "refused", code: "no_point", why: "撤回前存历史点没成", item: null, revision: 1, historyVersionId: null },
+          };
+        }
+        return {
+          sent: true,
+          response: { outcome: "reverted", code: null, why: null, item: null, revision: 3, historyVersionId: "h2" },
+        };
+      },
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    expect(await screen.findByText("撤回前存历史点没成，撤回没有写进去。")).toBeTruthy();
+    expect(sent.filter(isPoint)).toHaveLength(0);
+    expect(sent.filter(isRevert)).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "撤回" })).toBeEnabled();
+
+    // 重试成功
+    fireEvent.click(screen.getByRole("button", { name: "撤回" }));
+    await backToPending();
+  });
+
+  it("后端报 record_failed（书已改回但清单未改）：照实说且不报决定", async () => {
+    stub([adopted()]);
+    confirmWith(true);
+    const onDecision = vi.fn();
+    mount({ c1: AFTER }, "idle", {
+      undoWork: undoWorkOf({ c1: AFTER }),
+      onDecision,
+      undoAnswer: () => ({
+        sent: true,
+        response: {
+          outcome: "refused",
+          code: "record_failed",
+          why: "作品已经改回去了，但清单上还记着已采纳。",
+          item: null,
+          revision: 2,
+          historyVersionId: "h2",
+        },
+      }),
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
     expect(await screen.findByText("作品已经改回去了，但清单上还记着已采纳")).toBeTruthy();
     await settle();
-    expect(sent.filter(isRevert)).toHaveLength(1);
     expect(screen.getByText("已采纳")).toBeTruthy();
-    // 这一行的判定照旧会说「撤得回」（测试里的作品没跟着变）——按钮也不许出来：再点就是把作品再改一遍。
-    expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
     expect(onDecision).not.toHaveBeenCalled();
   });
 
-  it("撤回的点按条目记：同一个变更集里撤回第二条，照样再打一个点", async () => {
-    const sent = stub([
-      adopted(),
-      adopted({
-        id: "u2",
-        variantGroup: "g2",
-        position: 1,
-        application: { kind: "chapter", chapterId: "c2", before: "天黑", after: "天亮", contextBefore: "", contextAfter: "了。" },
-      }),
-    ]);
-    confirmWith(true);
-    const chapters = { c1: AFTER, c2: "天亮了。" };
-    const { seen, setSaveStatus } = mount(chapters, "idle", { undoWork: undoWorkOf(chapters) });
-
-    fireEvent.click((await screen.findAllByRole("button", { name: "撤回" }))[0]);
-    await waitFor(() => expect(seen.applied).toHaveLength(1));
-    setSaveStatus("saving");
-    setSaveStatus("saved");
-    await backToPending();
-
-    // 测试里正文一个字没变——键要是按变更集，这一下就会沿用上一条的点。
-    setSaveStatus("idle");
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
-    await waitFor(() => expect(seen.applied).toHaveLength(2));
-    expect(seen.applied[1]).toEqual({ to: "chapter", chapterId: "c2", text: "天黑了。" });
-    expect(sent.filter(isPoint)).toHaveLength(2);
-  });
-
-  it("删除类先读墓碑再判；复原成功：记账、回到待处理", async () => {
+  it("删除类先读墓碑再判；撤回走后端 remote.undo 回到待处理", async () => {
     const sent = stub([adopted({ application: { ...RELATION_GONE } })], undefined, {
       tombstones: { "stone-1": TOMBSTONE },
     });
     confirmWith(true);
-    const { seen, setSaveStatus } = mount({}, "idle", {
+    const { seen } = mount({}, "idle", {
       undoWork: { ...NO_UNDO_WORK, concepts: CONCEPTS },
-      onApply: (apply, echo) => {
-        if (apply.to === "restoreRemoved") echo.restored?.("restored");
-      },
     });
 
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
-    await waitFor(() => expect(seen.applied).toEqual([{ to: "restoreRemoved", itemId: "u1" }]));
+    await waitFor(() => expect(seen.remoteUndone).toEqual([{ itemId: "u1", chapters: [] }]));
     expect(sent.some((one) => one.method === "GET" && one.url.endsWith("/tombstones/stone-1"))).toBe(true);
-    setSaveStatus("saving");
-    setSaveStatus("saved");
-
     await backToPending();
-    expect(sent.filter(isRevert)).toHaveLength(1);
+    expect(sent.filter(isRevert)).toEqual([]);
   });
 
-  it("复原回 409 already_modified：「已经修改，无法撤回」，不记账，仍是「已采纳」", async () => {
+  it("删除类后端撤回回 modified：「已经修改，无法撤回」，仍是「已采纳」", async () => {
     const sent = stub([adopted({ application: { ...RELATION_GONE } })], undefined, {
       tombstones: { "stone-1": TOMBSTONE },
     });
     confirmWith(true);
-    const { seen, setSaveStatus } = mount({}, "idle", {
+    mount({}, "idle", {
       undoWork: { ...NO_UNDO_WORK, concepts: CONCEPTS },
-      onApply: (apply, echo) => {
-        if (apply.to === "restoreRemoved") echo.restored?.("modified");
-      },
+      undoAnswer: () => ({
+        sent: true,
+        response: { outcome: "refused", code: "modified", why: "采纳之后那一处被改过了", item: null, revision: 1, historyVersionId: null },
+      }),
     });
 
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
-    await waitFor(() => expect(seen.applied).toHaveLength(1));
-    setSaveStatus("saving");
-    setSaveStatus("saved");
-
     expect(await screen.findByText("已经修改，无法撤回")).toBeTruthy();
     await settle();
     expect(sent.filter(isRevert)).toHaveLength(0);
     expect(screen.getByText("已采纳")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
   });
 
   it("删除类的墓碑读不回来（被复原用掉了、或根本没有）：「已经修改，无法撤回」，没有按钮", async () => {
@@ -3864,17 +3256,6 @@ describe("面板 · 撤回", () => {
     expect(await screen.findByText("已经修改，无法撤回")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
   });
-
-  /*
-    ~~「采纳的状态 PATCH 带上采纳记录：原文、新文、前后文」~~：正文两类搬到了后端（采纳搬到后端第 4 批，单子 order-adopt-b4）——卡上「应用」调
-    `POST /change-items/adopt`，不发 `PATCH …/status`，记录由后端拼（`adopt_text.record`）。这一条问的「锚点替换记下原文、新文、前后各 8 个码元」现在是
-    合同 `contracts/adopt-cases.json` 的 `records`「text.replace · 记录 · 锚点」（另有「两个码元的字」「插在第 2 段后」「空章追加」），后端
-    `test_adopt_contract.py` 逐条比；后端真回包里那一份的键在 `test_adopt_b4.py`（`contracts/adopt-response-shape.json` 的 `application`）。
-  */
-  /*
-    ~~「删除类采纳：要墓碑，接线层交回的墓碑 id 记进采纳记录」~~：七类带墓碑的删除搬到了后端（采纳搬到后端第 1 批）——卡上「应用」调
-    `POST /change-items/adopt`，不经 `applyToWork`、不要 `echo.tombstone`、不发 `PATCH …/status`，记录由后端拼。新的那几条在 `adopt-remote.test.tsx`。
-  */
 });
 
 /**

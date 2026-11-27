@@ -198,7 +198,6 @@ import type {
 } from "../agent/toolSummary";
 import {
   ChangeListPanel,
-  type ApplyEcho,
   type ChangeListPanelProps,
   type ChangePreview,
 } from "../agent/ChangeListPanel";
@@ -3952,9 +3951,7 @@ function CollabTab({
         onRetrySent={() => land("land")}
         // 长对话提示条、太长失败那一句里的「＋ 新对话」（单 33 第二步）：同抬头那一颗。
         newThread={newThread}
-        // AI 照作者的话采纳之前的提议（`decide_proposals`，作者 10-11）：后端正在等的那几条交给会话，照点「应用」那条路去做。
-        onAiDecision={session.noteAiDecision}
-        // 名单里的类 AI 在后端采纳成了：把新的书接进来（采纳搬到后端，4.2 第 3 步）。
+        // AI 在后端采纳成了：把新的书接进来（采纳搬到后端，4.2 第 3 步）。
         onAiAdopted={(_threadId, _callId, itemIds) => session.landAiAdoptions(itemIds)}
         // 作者点了停止以后接一次书（单子 order-fe-auto-stop）：全自动停下、聊天停下等这一轮收完、重新挂上时停下的那一轮。
         onLandAfterStop={session.landAfterStop}
@@ -4373,24 +4370,7 @@ export function lockWorkOf(planWork: Work, chapters: Readonly<Record<string, str
  *
  * `drafts` 优先于已存的正文：判定比的是**作者眼前**那一份。
  */
-/**
- * 搬到后端以后 `applyToWork` 不再写的那几种：第 1 批删除与第 2 批新增（原各分支直接回拒）；第 3 批整格改字（采纳二十种 + 撤回才有的两种）；
- * 第 4 批正文两类（`chapter`，采纳和撤回同一种写法，单子 order-adopt-b4）；第 5 批挪动 / 设置 / 删除转墓碑 21 类及其撤回（单子 order-adopt-b5）。
- * 这一层现在只剩第 6 批拆 / 合 4 类（`chapterSplit` / `beatSplit` / `chapterMerge` / `beatMerge` + `restoreStructure`）。
- */
-const BACKEND_CELL_WRITES: ReadonlySet<UndoApply["to"]> = new Set<UndoApply["to"]>([
-  "node", "card", "cardSnapshotRemove", "timePointEdit", "cardExistence", "planNodeFields", "chapterRename", "materialEdit", "cardFields",
-  "cardFieldValues", "cardFieldValuesRestore", "writingRuleEdit", "workTitle", "beatFields", "noteEdit", "noteFolderRename", "chapterOutline",
-  "volumeOutline", "storyLineRename", "volumeRename", "cardCategoryRename", "planNodeRefUpdate", "chapter",
-  // 第 5 批（单子 order-adopt-b5）：11 类挪动 + 2 类设置 + 8 类删除转墓碑（连同老记录重建 / 墓碑复原）。
-  "restoreRemoved",
-  "timePointMove", "planNodeMove", "materialMove", "noteMove", "noteFolderMove", "beatRange", "chapterMove", "beatMove",
-  "storyLineMove", "volumeMove", "cardCategoryMove",
-  "storyLineSettings", "storyLineSettingsRestore", "cardCategorySettings", "cardCategorySettingsRestore",
-  "writingRuleRemove", "writingRuleRestore", "materialRemove", "materialRestore", "timeFolderDissolve", "timeFolderRegroup",
-  "noteRestore", "noteRemove", "noteFolderAdd", "noteFolderRemove", "storyLineRestore", "storyLineRemove",
-  "volumeRestore", "volumeRemove", "cardCategoryRestore", "cardCategoryRemove",
-]);
+// ~~BACKEND_CELL_WRITES~~：第 6 批收官（order-adopt-b6）后全部 69 类均由后端采纳与撤回，`applyToWork` 已删净。
 
 export function workTextOf(
   planWork: Work,
@@ -5065,67 +5045,10 @@ function ChangeListTab({
       versions={versionDeckState}
       onRevealItem={revealItem}
       timePoint={timePoint}
-      applyToWork={async (apply: UndoApply, echo: ApplyEcho, _by: AdoptBy = "author") => {
-        /*
-          第 1–5 批（65 类，含删除转墓碑、新增、整格改字、正文两类、挪动、设置）：卡上「应用」「撤回」、AI、替身都调后端
-          （`POST /change-items/adopt`、`…/undo`），一笔都不经这里。还走到这里就是接线错了：一笔不写，交回为什么。
-          确认框（删章、删时间点、登场区间、挪时间点颠倒、换字段表/节点模板清值）全部在调后端之前的 `remote.gate` 里问（只问不写）。
-          这一层现在只剩第 6 批拆 / 合 4 类（`chapterSplit` / `beatSplit` / `chapterMerge` / `beatMerge` + `restoreStructure`）。
-        */
-        if (BACKEND_CELL_WRITES.has(apply.to)) {
-          return { why: "这一类已由后端采纳与撤回，这一层不写", wait: false };
-        }
-        // 拆 / 合那几类的撤回（提议卡 S7，第 6 批待搬）：交给 `restore-structure`，结局同样经 `echo.restored` 交回。
-        if (apply.to === "restoreStructure") {
-          // 参与的那几章已经在另一笔拆 / 合里：不开这一笔，「没写」原样往上交（fe-frozen2 B）。
-          return session.restoreStructure(apply.itemId, apply.after, (outcome) => echo.restored?.(outcome)) ?? true;
-        }
-        /*
-         * 拆一章 / 拆一个节拍（提议卡 S7，第 6 批待搬）。请求体是意图三格，id 用提议里铸好的那一个。先冲正文保存、
-         * 冻结、发、落地，全在会话那一层（`session.splitChapter` 头上）；回包经 `echo.structure` 交回，采纳记录原样抄。
-         * 本地已经没有这一章 / 这个节拍（判定之后刚被删）回 `false`：什么都没发，采纳当场停下。
-         */
-        if (apply.to === "chapterSplit") {
-          return session.splitChapter(
-            apply.chapterId,
-            { newChapterId: apply.newChapterId, offset: apply.offset, newTitle: apply.newTitle },
-            (change) => echo.structure?.(change),
-          );
-        }
-        if (apply.to === "beatSplit") {
-          return session.splitBeat(
-            apply.beatId,
-            { newBeatId: apply.newBeatId, offset: apply.offset, newTitle: apply.newTitle },
-            (change) => echo.structure?.(change),
-          );
-        }
-        /*
-         * 合并几章 / 几个节拍（提议卡 S8，第 6 批待搬）。请求体是意图两格，原样抄（`chapterIds` / `beatIds` 的先后
-         * 就是后端绑定比的那一份）。其余同上面拆分那两支：冲、冻、发、落地全在会话那一层（`session.mergeChapters` 头上）。
-         */
-        if (apply.to === "chapterMerge") {
-          return session.mergeChapters(
-            { chapterIds: [...apply.chapterIds], keepChapterId: apply.keepChapterId },
-            (change) => echo.structure?.(change),
-          );
-        }
-        if (apply.to === "beatMerge") {
-          return session.mergeBeats(
-            { beatIds: [...apply.beatIds], keepBeatId: apply.keepBeatId },
-            (change) => echo.structure?.(change),
-          );
-        }
-        return { why: "这一类已由后端采纳与撤回，这一层不写", wait: false };
-      }}
-      // 推出去并且等落定（`writeQueue.settle`）。写入链只有一条，上面那几条路分别压在章正文、计划树、卡片几个槽里，
-      // 一次全发、一起等。~~`flushWork={() => session.flushCardWrites()}` 只发不等~~：面板从前靠看 `saveStatus` 的
-      // 中间帧推断写完了，回包抢在渲染前面时永远等不到（fe-writeq）。
-      settleWork={() => session.settleWrites()}
       /*
-        名单里的类（采纳搬到后端）卡上「应用」「撤回」走后端那一趟：落定、冻结、调后端、接书都在会话那一层。`gate` 是调后端之前问作者的那一道
-        （5.4）：删章影响框，四个数照旧现算——同作者自己在章上点删除那一个框；~~`applyToWork` 的 `chapterRemove` 那一支里问~~（点先打、框后问，
-        按取消也多一个空打的点）。按取消就什么都不发。删时间点 / 连内容删文件夹（EXP-BATCH4 P1）也问：同作者自己在时间轴里删时那个框。名单里别的几类卡上就把
-        后果写清了（删概念卡连带几张关系卡、正文里几处出场），不另弹框，同老路。
+        全部 69 类（第 6 批收官 order-adopt-b6）卡上「应用」「撤回」一律走后端（`POST /change-items/adopt`、`…/undo`）：落定、冻结、调后端、接书都在会话那一层；
+        ~~`applyToWork` / `settleWork`~~ 老路已删净。`gate` 是调后端之前问作者的那几道确认框（删时间点、改在场区间、挪时间点颠倒、改字段表/节点模板清值、删章影响框），
+        按取消就什么都不发。
       */
       remote={{
         open: session.openRemoteRun,

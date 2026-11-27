@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import casesRaw from "../../contracts/adopt-cases.json?raw";
 import movedRaw from "../../contracts/adopt-on-backend.json?raw";
 import type { ChangeItemView } from "./api/writes";
-import { applicationOf, assess, assessUndo, changeKinds, type ApplyReceipt, type ChangeApply, type TombstoneRead, type UndoApply } from "./changeList";
+import { assess, assessUndo, changeKinds, type ApplyReceipt, type ChangeApply, type TombstoneRead, type UndoApply } from "./changeList";
 import { shiftBeatRangesAtEdits } from "./manuscript";
 import { chapterPositionAfter, chapterSiblings, moveTimeNode, positionAfter, positionAfterByPosition } from "./model";
 import { backendRecordOf } from "./test-fixtures/backendRecord";
@@ -77,8 +77,8 @@ describe("判定（contracts/adopt-cases.json 的 cases）", () => {
 */
 
 /*
-  第 3 批整格改字二十类 + 第 4 批正文两类 + 第 5 批挪动十一类与设置两类：前端 `applicationOf` 全部删了（记录由后端拼）。
-  测试里的抄本（`test-fixtures/backendRecord.ts`）得和后端那一份逐字一样，这里拿冻住的 `records` 逐条钉住；顺手钉产品那一侧对名单里全部 65 类一份都不拼。
+  第 3–6 批非新增非墓碑写法（38 种，含第 6 批拆合四类）：前端 `applicationOf` 已随第 6 批收官（order-adopt-b6）彻底删净（记录全部由后端拼）。
+  测试里的抄本（`test-fixtures/backendRecord.ts`）得和后端那一份逐字一样，这里拿冻住的 `records` 逐条钉住。
 */
 const BACKEND_RECORDED = new Set([
   "node", "card", "timePointEdit", "cardExistence", "planNodeFields", "chapterRename", "materialEdit", "cardFields",
@@ -86,26 +86,20 @@ const BACKEND_RECORDED = new Set([
   "storyLineRename", "volumeRename", "beatFields", "cardCategoryRename", "chapter",
   "timePointMove", "planNodeMove", "noteMove", "noteFolderMove", "beatRange", "chapterMove", "beatMove",
   "storyLineMove", "volumeMove", "materialMove", "cardCategoryMove", "storyLineSettings", "cardCategorySettings",
+  "chapterSplit", "beatSplit", "chapterMerge", "beatMerge",
 ]);
 
-describe("第 3–5 批的记录：测试那一份抄本 = 冻住的那一份；产品那一侧对名单里全部类一份都不拼", () => {
+describe("第 3–6 批的记录：测试那一份抄本 = 冻住的那一份（产品侧 applicationOf 已删净）", () => {
   const frozen = contract.records.filter((one) => BACKEND_RECORDED.has(one.apply.to));
-  it("34 种非新增非墓碑写法每一种都有冻住的记录", () => {
+  it("38 种非新增非墓碑写法每一种都有冻住的记录", () => {
     expect(new Set(frozen.map((one) => one.apply.to))).toEqual(BACKEND_RECORDED);
   });
   for (const one of frozen) {
     it(one.name, () => {
       const receipt = { createdId: null, ...one.receipt } as ApplyReceipt;
       expect(backendRecordOf(one.apply, undoWorkOf(one.before), undoWorkOf(one.after), receipt)).toEqual(one.expect);
-      expect(applicationOf(one.apply, undoWorkOf(one.before), undoWorkOf(one.after), receipt)).toBeNull();
     });
   }
-  it("名单里所有非拆合写法，产品 applicationOf 一律回 null", () => {
-    for (const one of contract.records) {
-      const receipt = { createdId: null, ...one.receipt } as ApplyReceipt;
-      expect(applicationOf(one.apply, undoWorkOf(one.before), undoWorkOf(one.after), receipt), one.name).toBeNull();
-    }
-  });
 });
 
 describe("撤回判定（contracts/adopt-cases.json 的 undo）", () => {

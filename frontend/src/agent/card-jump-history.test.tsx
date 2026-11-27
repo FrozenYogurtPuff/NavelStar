@@ -93,11 +93,6 @@ function mount(one: AdoptedCase, revert = true) {
       work={textOf(one.book)}
       undoWork={undoWorkOf(one.book)}
       timePoint={NO_TIME}
-      applyToWork={async () => {
-        throw new Error("看历史修改不许写");
-      }}
-      settleWork={() => null}
-      saveStatus="idle"
       preview={preview}
       activity={0}
     />,

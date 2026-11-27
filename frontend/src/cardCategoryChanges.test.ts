@@ -23,7 +23,6 @@ import {
   templateCategoryItem,
 } from "./cardCategoryChanges.testkit";
 import {
-  applicationOf,
   assess,
   assessUndo,
   CATEGORY_ADD_HAS_CARDS,
@@ -357,8 +356,8 @@ function afterWrite(before: UndoWork, change: (list: CardCategory[]) => CardCate
 }
 
 function recorded(apply: ChangeApply, before: UndoWork = categoryUndoWork(), after: UndoWork = before): Application {
-  // 第 3–5 批的记录前端不拼了：拿后端抄本 / 老形状抄本（`test-fixtures/backendRecord.ts`）。
-  const application = applicationOf(apply, before, after, NO_RECEIPT) ?? backendRecordOf(apply, before, after, NO_RECEIPT) ?? legacyDeleteRecordOf(apply, before);
+  // 全部 69 类记录均由后端拼：拿后端抄本 / 老形状抄本（`test-fixtures/backendRecord.ts`）。
+  const application = backendRecordOf(apply, before, after, NO_RECEIPT) ?? legacyDeleteRecordOf(apply, before);
   if (application === null) throw new Error("记不下来");
   // 键集合逐字照合同（后端 `APPLICATION_FIELDS`），读回来认得。
   expect(Object.keys(application).sort()).toEqual([...applications.kinds[application.kind].fields].sort());
@@ -374,8 +373,7 @@ const verdictApply = (item: ChangeItemView): ChangeApply => {
 };
 
 describe("设定卡分类 · 采纳记录", () => {
-  it("新建：记录由后端拼（键集合逐字等于合同、读得回来，前端不再拼）", () => {
-    expect(applicationOf(verdictApply(addCategoryItem()), categoryUndoWork(), categoryUndoWork(), NO_RECEIPT)).toBeNull();
+  it("新建：记录由后端拼（键集合逐字等于合同、读得回来）", () => {
     const record: Application = {
       kind: "cardCategoryAdd",
       categoryId: NEW_CATEGORY_ID,

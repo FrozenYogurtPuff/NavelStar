@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import contractRaw from "../../contracts/structure-ops.json?raw";
 import { API_BASE } from "./api/client";
 import { fetchTimeMoveImpact, relocateTimeNode, TIME_MOVE_INVERTS, type ChangeItemView } from "./api/writes";
-import { applicationOf, assess, assessUndo } from "./changeList";
+import { assess, assessUndo } from "./changeList";
 import { backendRecordOf } from "./test-fixtures/backendRecord";
 import { moveTimeNode } from "./model";
 import { work } from "./fixture";
@@ -156,10 +156,9 @@ describe("timeMove.afterConfirm（确认以后那几张卡）", () => {
 });
 
 describe("timeMove.application（采纳记录记下当场对调了哪几张，撤回照它）", () => {
-  it("记录抄本（同后端 adopt_moves）记下的那一格叫合同那个名字、每张恰好合同那几格；真 assessUndo 照那一格把它带到撤回那一笔上；没对调就不带；产品 applicationOf 不拼", () => {
+  it("记录抄本（同后端 adopt_moves）记下的那一格叫合同那个名字、每张恰好合同那几格；真 assessUndo 照那一格把它带到撤回那一笔上；没对调就不带", () => {
     const moved = { ...work, timeNodes: moveTimeNode(work.timeNodes, "t1", "sf2", 2) };
     const apply = { to: "timePointMove" as const, id: "t1", parentId: "sf2", afterId: "t2" };
-    expect(applicationOf(apply, undoWorkOf(work), undoWorkOf(moved), { createdId: null, swapped: [{ kind: "concept", id: "k3" }] })).toBeNull();
     const record = backendRecordOf(apply, undoWorkOf(work), undoWorkOf(moved), {
       createdId: null,
       swapped: [{ kind: "concept", id: "k3" }],

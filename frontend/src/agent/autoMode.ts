@@ -1,7 +1,7 @@
 import { parseAutoRetryNote, type AutoRetryNote } from "./autoRetry";
 import { useCallback, useSyncExternalStore } from "react";
 import { GLOBAL_LOCK_PROPOSAL_TITLE } from "../lockView";
-import { adoptForAi, rejectForAi, type AiAdoptHands } from "./aiDecisions";
+import { rejectForAi, type AiAdoptHands } from "./aiDecisions";
 import { useThreadScope } from "./threadScope";
 
 /**
@@ -325,8 +325,13 @@ export async function settleAutoDecisions(
       tally = add(tally, one.result.adopted ? "adopted" : code === "locked" ? "locked" : code === "readonly" ? "globalLocked" : "other");
       continue;
     }
+    if (one.decision === "adopt") {
+      // 全部 69 类收官（order-adopt-b6）：采纳一律由后端在 auto-step 回包前落盘并带 result；无 result（老回包或异常）不再走前端老路，记成没动。
+      tally = add(tally, "other");
+      continue;
+    }
     /*
-      这一条的结局：`missed` 是手交回来「没做成」时那一条为什么（锁着 / 全局锁定 / 别的），`landed` 是按下去之后落定那一下成没成。没登记、
+      这一条的结局（放弃）：`missed` 是手交回来「没做成」时那一条为什么（锁着 / 全局锁定 / 别的），`landed` 是按下去之后落定那一下成没成。没登记、
       等到时、作者正对它落定，手都不按、也不报——`landed` 一直是 `null`，那几种也算没动。
     */
     const seen: { missed: MissKind | null; landed: boolean | null } = { missed: null, landed: null };
@@ -340,13 +345,9 @@ export async function settleAutoDecisions(
       deckOf: (itemId) => {
         const handle = hands.deckOf(itemId);
         if (handle === null) return null;
-        const { adopt, reject } = handle;
+        const { reject } = handle;
         return {
           ...handle,
-          adopt: adopt === null ? null : (onEnd) => adopt((end) => {
-            seen.landed = end.ok;
-            onEnd?.(end);
-          }),
           reject: reject === null ? null : (onEnd) => reject((end) => {
             seen.landed = end.ok;
             onEnd?.(end);
@@ -354,9 +355,8 @@ export async function settleAutoDecisions(
         };
       },
     };
-    if (one.decision === "adopt") await adoptForAi([one.itemId], watched);
-    else await rejectForAi([one.itemId], watched);
-    const kind: keyof AutoTally = seen.missed ?? (seen.landed === true ? (one.decision === "adopt" ? "adopted" : "rejected") : "other");
+    await rejectForAi([one.itemId], watched);
+    const kind: keyof AutoTally = seen.missed ?? (seen.landed === true ? "rejected" : "other");
     tally = add(tally, kind);
   }
   return tally;

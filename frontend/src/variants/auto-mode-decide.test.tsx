@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { adoptForAi, rejectForAi } from "../agent/aiDecisions";
+import { rejectForAi } from "../agent/aiDecisions";
 // 合同正文（`?raw`，同 `autoStop.contract.test.ts`）：作者点了停止的那一步怎么记、怎么回。
 import autoStopRaw from "../../../contracts/auto-stop.json?raw";
 import { AUTHOR_STOPPED, AUTO_RUNNING_TITLE, settleAutoDecisions } from "../agent/autoMode";
@@ -30,13 +30,12 @@ import { VariantA } from "./VariantA";
 
 vi.mock("../agent/aiDecisions", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../agent/aiDecisions")>();
-  return { ...actual, adoptForAi: vi.fn(actual.adoptForAi), rejectForAi: vi.fn(actual.rejectForAi) };
+  return { ...actual, rejectForAi: vi.fn(actual.rejectForAi) };
 });
 
 afterEach(() => {
   restoreScrollProbe();
   vi.unstubAllGlobals();
-  vi.mocked(adoptForAi).mockClear();
   vi.mocked(rejectForAi).mockClear();
 });
 
@@ -300,10 +299,9 @@ describe("替身拍板走的是哪一只手", () => {
 
     await waitFor(() => expect(document.querySelector("[data-auto-end]")?.textContent).toBe("到了最大步数（1 步）"));
     /*
-      ~~`adoptForAi` 调了 b 那一条~~：正文两类采纳搬到了后端（第 4 批，单子 order-adopt-b4），替身拍了「采纳」的那一条后端在 `auto-step` 回包之前就采纳了
-      （回包那一条带 `result`），这一头照它记账、接书，不再替它按——按了就是同一条再采纳一次。放弃照旧走 `rejectForAi`。
+      全部 69 类收官（order-adopt-b6）：替身拍了「采纳」的全部条目由后端在 `auto-step` 回包前落盘并带 `result`，前端照它记账、接书，
+      不再走前端老路；放弃照旧走 `rejectForAi`。
     */
-    expect(vi.mocked(adoptForAi).mock.calls.map(([itemIds]) => itemIds)).toEqual([]);
     expect(vi.mocked(rejectForAi).mock.calls.map(([itemIds]) => itemIds)).toEqual([["c"]]);
     expect(statusOf(items)).toEqual(["a:pending", "b:adopted", "c:rejected"]);
     /*
@@ -323,7 +321,7 @@ describe("替身拍板走的是哪一只手", () => {
     expect(bubble?.querySelector("[data-auto-tally]")?.textContent).toBe("采纳了 1 条、放弃了 1 条");
   });
 
-  it("没做成的那几条照为什么分：锁着、只读锁定中、卡上没有入口（登记表里那只手是 null）都算没动，探针照样被调", async () => {
+  it("没做成的那几条照为什么分：后端采纳按 result.code 分，放弃按登记表锁着 / 只读 / 无入口分且探针照样被调", async () => {
     const handle = (itemId: string, over: Partial<LiveDeckHandle>): LiveDeckHandle => ({
       itemId,
       busy: false,
@@ -339,18 +337,24 @@ describe("替身拍板走的是哪一只手", () => {
       ...over,
     });
     const handles = new Map([
-      ["locked", handle("locked", { targetLocked: true, lockedTitle: LOCKED_PROPOSAL_TITLE })],
-      ["global", handle("global", { targetLocked: true, lockedTitle: GLOBAL_LOCK_PROPOSAL_TITLE })],
-      ["gone", handle("gone", {})],
-      ["ok", handle("ok", { adopt: (onEnd) => onEnd?.({ ok: true }) })],
+      ["r-locked", handle("r-locked", { targetLocked: true, lockedTitle: LOCKED_PROPOSAL_TITLE })],
+      ["r-global", handle("r-global", { targetLocked: true, lockedTitle: GLOBAL_LOCK_PROPOSAL_TITLE })],
+      ["r-gone", handle("r-gone", {})],
+      ["r-ok", handle("r-ok", { reject: (onEnd) => onEnd?.({ ok: true }) })],
     ]);
     const tally = await settleAutoDecisions(
-      ["locked", "global", "gone", "ok"].map((itemId) => ({ itemId, decision: "adopt" as const })),
+      [
+        { itemId: "a-ok", decision: "adopt", result: { adopted: true, why: null, code: null } },
+        { itemId: "a-locked", decision: "adopt", result: { adopted: false, why: "已锁定", code: "locked" } },
+        { itemId: "a-global", decision: "adopt", result: { adopted: false, why: "只读", code: "readonly" } },
+        { itemId: "a-gone", decision: "adopt", result: { adopted: false, why: "找不到", code: "target_missing" } },
+        ...["r-locked", "r-global", "r-gone", "r-ok"].map((itemId) => ({ itemId, decision: "reject" as const })),
+      ],
       { deckOf: (itemId) => handles.get(itemId) ?? null, sleep: () => Promise.resolve(), now: () => 0 },
       () => false,
     );
-    expect(tally).toEqual({ adopted: 1, rejected: 0, locked: 1, globalLocked: 1, other: 1 });
-    expect(vi.mocked(adoptForAi).mock.calls.map(([itemIds]) => itemIds)).toEqual([["locked"], ["global"], ["gone"], ["ok"]]);
+    expect(tally).toEqual({ adopted: 1, rejected: 1, locked: 2, globalLocked: 2, other: 2 });
+    expect(vi.mocked(rejectForAi).mock.calls.map(([itemIds]) => itemIds)).toEqual([["r-locked"], ["r-global"], ["r-gone"], ["r-ok"]]);
   });
 });
 
@@ -383,7 +387,6 @@ describe("半路关开关", () => {
     await waitFor(() => expect(calls.some((call) => call.method === "POST" && call.url.endsWith("/auto-step"))).toBe(true));
     await act(async () => undefined);
     expect(statusOf(items)[0]).toBe("a:pending");
-    expect(vi.mocked(adoptForAi).mock.calls.map(([itemIds]) => itemIds)).toEqual([]);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "停止回复" }));
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -392,10 +395,6 @@ describe("半路关开关", () => {
     // 停下这一下明说给后端（合同 `stop`）：前端掐断请求后端不会停。
     expect(calls.some((call) => call.method === "POST" && call.url.endsWith("/auto-step/stop"))).toBe(true);
 
-    /*
-      放开：a 照它自己那一下落定（后端写完、页面接进书来）；之后放空几拍，b 一直没写（后端写 b 之前看见停了）、这一头也没替它按。
-      ~~`adoptForAi` 只调了 a~~：一次都没调（第 4 批）。
-    */
     await act(async () => {
       release();
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -403,7 +402,6 @@ describe("半路关开关", () => {
     await waitFor(() => expect(statusOf(items)[0]).toBe("a:adopted"));
     await waitFor(() => expect(shown(session)).toContain("雨下到三更才歇"));
     await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
-    expect(vi.mocked(adoptForAi).mock.calls.map(([itemIds]) => itemIds)).toEqual([]);
     expect(statusOf(items)).toEqual(["a:adopted", "b:pending", "c:pending"]);
     // 书里没有第二条的字（~~没有带它的 PUT~~）；这一头也没自己发过采纳。
     expect(backend.book.chapters.find((one) => one.id === "c3")?.text).not.toContain("被雨气浸透了半边");

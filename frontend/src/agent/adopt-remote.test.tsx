@@ -2,26 +2,26 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { BeatNow, ChapterNow, UndoApply, UndoWork, WorkText } from "../changeList";
-import { chapterStructureNow } from "../manuscriptStructure";
+import { beatStructureNow, chapterStructureNow, type BeatStructure, type ChapterStructure } from "../manuscriptStructure";
 import type { RemoteAdoptEnd, RemoteBatchUndoEnd, RemoteRun, RemoteUndoEnd } from "../session";
-import { plannedChapterSplit } from "../structureSplit.testkit";
+import { plannedBeatMerge, plannedBeatSplit, plannedChapterMerge, plannedChapterSplit } from "../structureSplit.testkit";
 import type { LiveDeckHandle } from "./cardDecisions";
 import type { FieldDef, Work } from "../types";
+import { emptyWork } from "../fixture";
 import { undoWorkOf, workTextOf } from "../variants/VariantAWrite";
 import {
   batchUndoConfirm,
   ChangeListPanel,
   forgetBatchMemberships,
-  type ApplyEcho,
   type ChangeListPanelProps,
   type RemoteGateResult,
   type RemoteHands,
 } from "./ChangeListPanel";
 
 /*
- * 卡上「应用」「撤回」名单里的那几类走后端那一趟（采纳搬到后端第 1 批，`ChangeListPanel` 的 `adoptRemotely`、`undo` 里那一支、`adoptTogether`）：
- * 先问作者（删章影响框挪到调后端之前）→ 会话那一层落定、冻结、调后端、接书（这里是假的那几只手，记下每一次怎么调的）→ 重读清单。前端那条老路
- * （`applyToWork`、`PATCH …/status`、打点 `POST /history`）一样都不走；名单外的类照旧走老路。会话那一层的落定、冻结、接书在 `session.landRemote.test.tsx`。
+ * 卡上「应用」「撤回」全部 69 类一律走后端那一趟（第 6 批收官，`order-adopt-b6`，`ChangeListPanel` 的 `adoptRemotely`、`undo`、`adoptTogether`）：
+ * 先问作者（删章影响框等挪到调后端之前）→ 会话那一层落定、冻结、调后端、接书（这里是假的那几只手，记下每一次怎么调的）→ 重读清单。前端老路
+ * （`applyToWork`、`PATCH …/status`、打点 `POST /history`）已删净。会话那一层的落定、冻结、接书在 `session.landRemote.test.tsx`。
  */
 
 afterEach(() => {
@@ -120,8 +120,8 @@ const SPLIT_BEFORE = (() => {
 })();
 const SPLIT_AFTER = plannedChapterSplit(SPLIT_BEFORE, 8, "c1b", "天亮");
 
-/** 名单外（第 6 批）的拆章条目：用来测名单内外混着走（~~挪章~~第 5 批、~~改章名~~第 3 批都搬到了后端）。 */
-const offListSplit = (id: string, position: number) =>
+/** 第 6 批（order-adopt-b6）已搬到后端的拆章条目。 */
+const splitChapterItem = (id: string, position: number) =>
   item({
     id,
     position,
@@ -264,7 +264,7 @@ function hands(
   return { remote, calls };
 }
 
-function mount(onlyItemId: string, remote: RemoteHands, calls: Calls, extra: Partial<ChangeListPanelProps> = {}) {
+function mount(onlyItemId: string, remote: RemoteHands, _calls: Calls, extra: Partial<ChangeListPanelProps> = {}) {
   render(
     <ChangeListPanel
       threadId="t1"
@@ -272,14 +272,7 @@ function mount(onlyItemId: string, remote: RemoteHands, calls: Calls, extra: Par
       work={work()}
       undoWork={UNDO_WORK}
       timePoint={{ now: null, cardOverrides: {}, titleOf: () => null }}
-      applyToWork={async (apply: UndoApply, _echo: ApplyEcho) => {
-        calls.applied.push(apply);
-        calls.order.push(`old:${apply.to}`);
-        return true;
-      }}
-      settleWork={() => Promise.resolve(true)}
       remote={remote}
-      saveStatus="idle"
       preview={{ itemId: null, toggle: () => undefined, clear: () => undefined }}
       activity={0}
       {...extra}
@@ -398,12 +391,12 @@ describe("卡上「应用」名单里的类：走后端那一趟", () => {
   });
 });
 
-describe("一起采纳：名单内外混着走（设计 5.3）", () => {
-  it("名单内的走后端、整本只在轮到老路那一条之前接一次；老路那一条照旧写、记账，不再另打一个「应用变更前」的点", async () => {
+describe("一起采纳：全部 69 类（含第 6 批拆章）走同一趟后端 run（order-adopt-b6）", () => {
+  it("两条删章 + 一条拆章：开跑之前一次问完删章框，随后三条同一趟逐条调后端、只接一次书，同一批号且零老路请求", async () => {
     const items = [
       item({ id: "i1", position: 0 }),
       item({ id: "i2", position: 1, kind: "chapter.remove", target: { chapterId: "c3" }, payload: { chapterId: "c3" }, base: { title: "回城", volumeId: "v1" } }),
-      offListSplit("i3", 2),
+      splitChapterItem("i3", 2),
     ];
     const sent = backend(items);
     const { remote, calls } = hands(items);
@@ -419,30 +412,27 @@ describe("一起采纳：名单内外混着走（设计 5.3）", () => {
     let ended: unknown = null;
     act(() => registered.get("i3")?.adoptTogether?.(["i1", "i2", "i3"], (end) => (ended = end)));
     // 走不完时红在这一句上、带着走到了哪（`calls.order`），不是挂满测试的时限。
-    await waitFor(() => expect({ ended, order: calls.order }).toMatchObject({ ended: { written: ["i1", "i2", "i3"], stop: null } }),);
-    // 两条删章带着同一趟、一次接书；轮到拆章（名单外，第 6 批；~~挪章~~第 5 批、~~改章名~~第 3 批搬到了后端）之前接上，它走老路。
-    // 两条删章开跑之前一次问完（`gateMany`，BATCHDELETE 第 0 步；~~框照旧在每一条调后端之前问~~），之后各自不再走单个那一个框；
-    // 这一趟在头一条之前开（只是记下这一刻各章动过几次，没有副作用）。
-    expect(calls.order).toEqual(["gateMany:chapterRemove+chapterRemove", "open", "adopt:i1", "adopt:i2", "close", "old:chapterSplit"]);
+    await waitFor(() => expect({ ended, order: calls.order }).toMatchObject({ ended: { written: ["i1", "i2", "i3"], stop: null } }));
+    // 第 6 批（order-adopt-b6）后拆章也走后端：三条在同一个 run 里逐条采纳，整趟只 open / close 一次。
+    expect(calls.order).toEqual(["gateMany:chapterRemove+chapterRemove", "open", "adopt:i1", "adopt:i2", "gate:chapterSplit", "adopt:i3", "close"]);
     expect(calls.gateMany).toEqual([{ asked: [{ to: "chapterRemove", id: "c2" }, { to: "chapterRemove", id: "c3" }], others: 1 }]);
-    expect(calls.gate).toEqual([]);
-    expect(calls.adopt.map((one) => one.batch)).toEqual([["i1", "i2", "i3"], ["i2", "i3"]]);
+    expect(calls.gate.map((one) => one.to)).toEqual(["chapterSplit"]);
+    expect(calls.adopt.map((one) => one.batch)).toEqual([["i1", "i2", "i3"], ["i2", "i3"], ["i3"]]);
     // 一趟一起采纳带同一个批号（BATCHDELETE 第 3 步，「撤回这一批」认它）：前端起的 ULID，逐条每一次都带它。
     const batchIds = calls.adopt.map((one) => one.batchId);
+    expect(batchIds).toHaveLength(3);
     expect(batchIds[0]).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
     expect(new Set(batchIds).size).toBe(1);
-    // 老路那一条：写进作品、记成已采纳；「应用变更前」的点后端打过了（同一个变更集），这一头不另打。
-    expect(sent.filter((one) => one.method === "PATCH" && one.url.endsWith("/change-items/i3/status"))).toHaveLength(1);
-    expect(sent.filter((one) => one.url.endsWith("/history"))).toEqual([]);
+    expect(oldPath(sent)).toEqual([]);
   });
 
-  it("后端、老路、后端：轮到老路那一条之前收一趟、之后再开一趟，两趟带同一个批号（BATCHDELETE 第 3 步）", async () => {
+  it("删章、拆章、删章：全走后端，一趟 open / close 带同一个批号（BATCHDELETE 第 3 步）", async () => {
     const items = [
       item({ id: "i1", position: 0 }),
-      offListSplit("i2", 1),
+      splitChapterItem("i2", 1),
       item({ id: "i3", position: 2, kind: "chapter.remove", target: { chapterId: "c3" }, payload: { chapterId: "c3" }, base: { title: "回城", volumeId: "v1" } }),
     ];
-    backend(items);
+    const sent = backend(items);
     const { remote, calls } = hands(items);
     const registered = new Map<string, LiveDeckHandle>();
     mount("i3", remote, calls, {
@@ -455,18 +445,18 @@ describe("一起采纳：名单内外混着走（设计 5.3）", () => {
     let ended: unknown = null;
     act(() => registered.get("i3")?.adoptTogether?.(["i1", "i2", "i3"], (end) => (ended = end)));
     await waitFor(() => expect({ ended, order: calls.order }).toMatchObject({ ended: { written: ["i1", "i2", "i3"], stop: null } }));
-    expect(calls.order.filter((one) => one === "open" || one === "close" || one.startsWith("adopt:") || one.startsWith("old:"))).toEqual([
+    expect(calls.order.filter((one) => one === "open" || one === "close" || one.startsWith("adopt:"))).toEqual([
       "open",
       "adopt:i1",
-      "close",
-      "old:chapterSplit",
-      "open",
+      "adopt:i2",
       "adopt:i3",
       "close",
     ]);
-    const [first, second] = calls.adopt.map((one) => one.batchId);
+    const [first, second, third] = calls.adopt.map((one) => one.batchId);
     expect(first).not.toBeNull();
     expect(second).toBe(first);
+    expect(third).toBe(first);
+    expect(oldPath(sent)).toEqual([]);
   });
 });
 
@@ -486,7 +476,7 @@ describe("一趟里要问的有两条以上：开跑之前一次问完", () => {
       payload: { id: "t1" },
       base: { exists: true, title: "入司夜", description: "", parent_id: null, after_id: null },
     });
-  const rename = (id: string, position: number) => offListSplit(id, position);
+  const splitOne = (id: string, position: number) => splitChapterItem(id, position);
   const withTime = (): WorkText => ({
     ...work(),
     timePoint: (id) => (id === "t1" ? { id, kind: "point", title: "入司夜", description: "", parentId: null, afterId: null } : undefined),
@@ -507,7 +497,7 @@ describe("一趟里要问的有两条以上：开跑之前一次问完", () => {
   }
 
   it("两条删章 + 一条删时间点 + 一条拆章：三条一次交给 gateMany（另外 1 条），单个那一个框一次都不弹；照旧逐条采纳、一趟接一次书", async () => {
-    const items = [removeChapter("i1", "c2", 0, "渡口"), removeTime("i2", 1), removeChapter("i3", "c3", 2, "回城"), rename("i4", 3)];
+    const items = [removeChapter("i1", "c2", 0, "渡口"), removeTime("i2", 1), removeChapter("i3", "c3", 2, "回城"), splitOne("i4", 3)];
     backend(items);
     const { remote, calls } = hands(items);
     const ended = await together(items, "i4", remote, calls);
@@ -515,20 +505,21 @@ describe("一趟里要问的有两条以上：开跑之前一次问完", () => {
     expect(calls.gateMany).toEqual([
       { asked: [{ to: "chapterRemove", id: "c2" }, { to: "timePointRemove", id: "t1" }, { to: "chapterRemove", id: "c3" }], others: 1 },
     ]);
-    expect(calls.gate).toEqual([]);
+    expect(calls.gate.map((one) => one.to)).toEqual(["chapterSplit"]);
     expect(calls.order).toEqual([
       "gateMany:chapterRemove+timePointRemove+chapterRemove",
       "open",
       "adopt:i1",
       "adopt:i2",
       "adopt:i3",
+      "gate:chapterSplit",
+      "adopt:i4",
       "close",
-      "old:chapterSplit",
     ]);
   });
 
   it("框上按取消：一条都不采纳——不开这一趟、不调后端、单个那一个框也不弹；停在第 1 条「已取消」，几条都还是待处理", async () => {
-    const items = [removeChapter("i1", "c2", 0, "渡口"), removeChapter("i2", "c3", 1, "回城"), rename("i3", 2)];
+    const items = [removeChapter("i1", "c2", 0, "渡口"), removeChapter("i2", "c3", 1, "回城"), splitOne("i3", 2)];
     const sent = backend(items);
     const { remote, calls } = hands(items, { gateMany: false });
     const ended = await together(items, "i3", remote, calls);
@@ -542,13 +533,13 @@ describe("一趟里要问的有两条以上：开跑之前一次问完", () => {
   });
 
   it("只有一条要问：照旧单个那一个框，不走 gateMany", async () => {
-    const items = [removeChapter("i1", "c2", 0, "渡口"), rename("i2", 1)];
+    const items = [removeChapter("i1", "c2", 0, "渡口"), splitOne("i2", 1)];
     backend(items);
     const { remote, calls } = hands(items);
     const ended = await together(items, "i2", remote, calls);
     await waitFor(() => expect(ended()).toMatchObject({ written: ["i1", "i2"], stop: null }));
     expect(calls.gateMany).toEqual([]);
-    expect(calls.order).toEqual(["open", "gate:chapterRemove", "adopt:i1", "close", "old:chapterSplit"]);
+    expect(calls.order).toEqual(["open", "gate:chapterRemove", "adopt:i1", "gate:chapterSplit", "adopt:i2", "close"]);
   });
 
   it("问过的只管这一趟：这一趟停在第 1 条（后端没采纳成），再单点第 2 条「应用」照旧问单个那一个框", async () => {
@@ -693,10 +684,7 @@ describe("后端说采纳成了、清单还没读到（adoptedAhead）", () => {
         work={work()}
         undoWork={UNDO_WORK}
         timePoint={{ now: null, cardOverrides: {}, titleOf: () => null }}
-        applyToWork={async () => true}
-        settleWork={() => Promise.resolve(true)}
         remote={remote}
-        saveStatus="idle"
         preview={{ itemId: null, toggle: () => undefined, clear: () => undefined }}
         activity={0}
         {...extra}
@@ -1803,10 +1791,7 @@ describe("第 5 批二十一类（挪动 / 设置 / 删除转墓碑）：卡上�
         work={workTextOf(book(), {})}
         undoWork={undoWorkOf(book())}
         timePoint={{ now: null, cardOverrides: {}, titleOf: () => null }}
-        applyToWork={async () => true}
-        settleWork={() => Promise.resolve(true)}
         remote={cancelled.remote}
-        saveStatus="idle"
         preview={{ itemId: null, toggle: () => undefined, clear: () => undefined }}
         activity={0}
       />,
@@ -1854,4 +1839,221 @@ describe("第 5 批二十一类（挪动 / 设置 / 删除转墓碑）：卡上�
     expect(calls.adopt[0].batchId).toBe(calls.adopt[1].batchId);
     expect(calls.adopt[0].batchId).not.toBeNull();
   });
+});
+
+/*
+  采纳搬到后端第 6 批（收官，单子 order-adopt-b6）：拆章 / 并章 / 拆节拍 / 并节拍 4 类全部走后端 `remote.adopt` 与 `remote.undo`，
+  冻结的章列表与老路一致，且零前端老路请求（无 PATCH /status、无 POST /history、无 POST /restore-structure、无 POST /revert）。
+*/
+describe("第 6 批 4 类结构拆合：点「应用」「撤回」一律走后端（order-adopt-b6）", () => {
+  const C1_TEXT = "第一段雨夜。\n\n第二段天亮。";
+  const C2_TEXT = "第三段进城。";
+  const baseWork = (): Work => ({
+    ...emptyWork,
+    title: "测试书",
+    chapters: [
+      {
+        id: "c1",
+        volumeId: "v1",
+        position: 0,
+        title: "雨夜",
+        text: C1_TEXT,
+        wordCount: 12,
+        version: 1,
+        outline: "",
+        timePointId: null,
+        beats: [
+          { id: "b1", position: 0, title: "雨夜", range: { start: 0, end: 6 }, color: "", tailFollowing: false },
+          { id: "b2", position: 1, title: "天亮", range: { start: 8, end: 14 }, color: "", tailFollowing: false },
+        ],
+      },
+      {
+        id: "c2",
+        volumeId: "v1",
+        position: 1,
+        title: "进城",
+        text: C2_TEXT,
+        wordCount: 6,
+        version: 1,
+        outline: "",
+        timePointId: null,
+        beats: [{ id: "b3", position: 0, title: "城门", range: { start: 0, end: 6 }, color: "", tailFollowing: false }],
+      },
+    ],
+    volumes: [{ id: "v1", position: 0, title: "第一卷", outline: "" }],
+    timeNodes: [],
+    lines: [],
+    nodes: [],
+    concepts: [],
+    relations: [],
+    materials: [],
+    writingRules: [],
+    cardCategories: [],
+    notes: [],
+    noteFolders: [],
+  });
+  const manuscriptOfWork = (w: Work) => ({
+    chapters: w.chapters,
+    chapterTexts: Object.fromEntries(w.chapters.map((c) => [c.id, c.text])),
+    nodes: w.nodes,
+  });
+
+  const splitBefore = chapterStructureNow(manuscriptOfWork(baseWork()), ["c1"]) as ChapterStructure;
+  const splitAfter = plannedChapterSplit(splitBefore, 8, "c1b", "天亮");
+  const mergeBefore = chapterStructureNow(manuscriptOfWork(baseWork()), ["c1", "c2"]) as ChapterStructure;
+  const mergeAfter = plannedChapterMerge(mergeBefore, ["c1", "c2"], "c1");
+  const beatSplitBefore = beatStructureNow(manuscriptOfWork(baseWork()), "c1", ["b1"]) as BeatStructure;
+  const beatSplitAfter = plannedBeatSplit(beatSplitBefore, "b1", 3, "b1b", "后半");
+  const beatMergeBefore = beatStructureNow(manuscriptOfWork(baseWork()), "c1", ["b1", "b2"]) as BeatStructure;
+  const beatMergeAfter = plannedBeatMerge(beatMergeBefore, ["b1", "b2"], "b1");
+
+  type B6Row = {
+    kind: string;
+    target: Record<string, unknown>;
+    payload: Record<string, unknown>;
+    base: Record<string, unknown>;
+    application: Record<string, unknown>;
+    adoptedWork: () => Work;
+    expectChapters: string[];
+    expectUndoChapters: string[];
+  };
+
+  const B6_CASES: readonly B6Row[] = [
+    {
+      kind: "chapter.split",
+      target: { chapterId: "c1" },
+      payload: { chapterId: "c1", newChapterId: "c1b", offset: 8, newTitle: "天亮", preview: { before: splitBefore, after: splitAfter } },
+      base: splitBefore as unknown as Record<string, unknown>,
+      application: { kind: "chapterSplit", chapterId: "c1", newChapterId: "c1b", offset: 8, newTitle: "天亮", before: splitBefore, after: splitAfter },
+      adoptedWork: () => {
+        const w = baseWork();
+        w.chapters = [
+          ...splitAfter.chapters.map((ch) => ({
+            id: ch.id,
+            volumeId: ch.volumeId,
+            position: ch.position,
+            title: ch.title,
+            text: ch.text,
+            wordCount: ch.text.length,
+            version: 1,
+            outline: ch.outline,
+            timePointId: ch.timePointId,
+            beats: splitAfter.beats
+              .filter((b) => b.chapterId === ch.id)
+              .map((b) => ({
+                id: b.id,
+                position: b.position,
+                title: b.title,
+                range: b.rangeStart !== null && b.rangeEnd !== null ? { start: b.rangeStart, end: b.rangeEnd } : null,
+                color: b.color,
+                tailFollowing: b.tailFollowing,
+              })),
+          })),
+          { ...w.chapters[1], position: 2 },
+        ];
+        return w;
+      },
+      expectChapters: ["c1"],
+      expectUndoChapters: ["c1", "c1b"],
+    },
+    {
+      kind: "chapter.merge",
+      target: { chapterIds: ["c1", "c2"] },
+      payload: { chapterIds: ["c1", "c2"], keepChapterId: "c1", preview: { before: mergeBefore, after: mergeAfter } },
+      base: mergeBefore as unknown as Record<string, unknown>,
+      application: { kind: "chapterMerge", chapterIds: ["c1", "c2"], keepChapterId: "c1", before: mergeBefore, after: mergeAfter },
+      adoptedWork: () => {
+        const w = baseWork();
+        w.chapters = [
+          {
+            ...w.chapters[0],
+            text: C1_TEXT + C2_TEXT,
+            beats: [
+              ...w.chapters[0].beats,
+              { id: "b3", position: 2, title: "城门", range: { start: C1_TEXT.length, end: C1_TEXT.length + 6 }, color: "", tailFollowing: false },
+            ],
+          },
+        ];
+        return w;
+      },
+      expectChapters: ["c1", "c2"],
+      expectUndoChapters: ["c1"],
+    },
+    {
+      kind: "beat.split",
+      target: { beatId: "b1" },
+      payload: { beatId: "b1", newBeatId: "b1b", offset: 3, newTitle: "后半", preview: { before: beatSplitBefore, after: beatSplitAfter } },
+      base: beatSplitBefore as unknown as Record<string, unknown>,
+      application: { kind: "beatSplit", beatId: "b1", newBeatId: "b1b", offset: 3, newTitle: "后半", before: beatSplitBefore, after: beatSplitAfter },
+      adoptedWork: () => {
+        const w = baseWork();
+        w.chapters[0].beats = beatSplitAfter.beats.map((b) => ({
+          id: b.id,
+          position: b.position,
+          title: b.title,
+          range: b.rangeStart !== null && b.rangeEnd !== null ? { start: b.rangeStart, end: b.rangeEnd } : null,
+          color: b.color,
+          tailFollowing: b.tailFollowing,
+        }));
+        return w;
+      },
+      expectChapters: ["c1"],
+      expectUndoChapters: ["c1"],
+    },
+    {
+      kind: "beat.merge",
+      target: { beatIds: ["b1", "b2"] },
+      payload: { beatIds: ["b1", "b2"], keepBeatId: "b1", preview: { before: beatMergeBefore, after: beatMergeAfter } },
+      base: beatMergeBefore as unknown as Record<string, unknown>,
+      application: { kind: "beatMerge", beatIds: ["b1", "b2"], keepBeatId: "b1", before: beatMergeBefore, after: beatMergeAfter },
+      adoptedWork: () => {
+        const w = baseWork();
+        w.chapters[0].beats = [{ id: "b1", position: 0, title: "雨夜", range: { start: 0, end: 14 }, color: "", tailFollowing: false }];
+        return w;
+      },
+      expectChapters: ["c1"],
+      expectUndoChapters: ["c1"],
+    },
+  ];
+
+  for (const row of B6_CASES) {
+    it(`${row.kind}：点「应用」走 remote.adopt（冻住 ${row.expectChapters.join(",")}），零老路请求`, async () => {
+      const items = [item({ id: "i1", kind: row.kind, target: row.target, payload: row.payload, base: row.base })];
+      const sent = backend(items);
+      const { remote, calls } = hands(items);
+      const w = baseWork();
+      mount("i1", remote, calls, { work: workTextOf(w, {}), undoWork: undoWorkOf(w) });
+      fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+      await waitFor(() => expect(calls.adopt).toHaveLength(1));
+      expect(calls.adopt[0].itemId).toBe("i1");
+      expect(calls.adopt[0].chapters).toEqual(row.expectChapters);
+      expect(calls.applied).toEqual([]);
+      expect(oldPath(sent)).toEqual([]);
+    });
+
+    it(`${row.kind}：点「撤回」走 remote.undo（冻住 ${row.expectUndoChapters.join(",")}），零老路请求`, async () => {
+      const items = [
+        item({
+          id: "i1",
+          kind: row.kind,
+          target: row.target,
+          payload: row.payload,
+          base: row.base,
+          status: "adopted",
+          application: row.application,
+          adoptedAt: "2026-11-27T00:00:00Z",
+        }),
+      ];
+      const sent = backend(items);
+      const { remote, calls } = hands(items);
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      const w = row.adoptedWork();
+      mount("i1", remote, calls, { work: workTextOf(w, {}), undoWork: undoWorkOf(w) });
+      fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+      await waitFor(() => expect(calls.undo).toHaveLength(1));
+      expect(calls.undo[0]).toEqual({ itemId: "i1", chapters: row.expectUndoChapters });
+      expect(calls.applied).toEqual([]);
+      expect(oldPath(sent)).toEqual([]);
+    });
+  }
 });

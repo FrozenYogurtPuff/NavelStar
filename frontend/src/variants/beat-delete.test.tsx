@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { rememberProposals } from "../agent/proposalEdits";
+import type { ChangeItemView } from "../api/writes";
 import { work } from "../fixture";
 import { planNodesAnchoredAtBeat } from "../model";
 import { SessionProvider, useSession, type Session } from "../session";
@@ -20,7 +22,7 @@ import { VariantA } from "./VariantA";
 
 type Call = { method: string; url: string };
 
-/** `holdSplit`：拆节拍那一趟（`POST /beats/{id}/split`）攥在桩手里不回——那一章在请求路上冻着（问「会话当场拒了」）。 */
+/** `holdSplit`：拆节拍那一趟后端采纳（`POST /change-items/adopt`）攥在桩手里不回——那一章在请求路上冻着（问「会话当场拒了」）。 */
 function stub(options: { holdSplit?: boolean } = {}): Call[] {
   const calls: Call[] = [];
   vi.stubGlobal(
@@ -31,7 +33,7 @@ function stub(options: { holdSplit?: boolean } = {}): Call[] {
       calls.push({ method, url });
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-      if (options.holdSplit === true && method === "POST" && /\/beats\/[^/]+\/split$/.test(url)) return new Promise<Response>(() => {});
+      if (options.holdSplit === true && method === "POST" && url.endsWith("/change-items/adopt")) return new Promise<Response>(() => {});
       const deleted = /\/beats\/([^/?]+)/.exec(url);
       if (method === "DELETE" && deleted !== null) return json({ revision: 2, deleted: [decodeURIComponent(deleted[1])] });
       if (url.endsWith("/agent/threads")) return json([]);
@@ -168,11 +170,28 @@ describe("章树里节拍那一行的 ×（作者 10-25）", () => {
   it("会话当场拒了（这一章正在拆节拍、冻着）：写入失败那条横条说「节拍「X」没有删：<为什么>」，一笔不发、那一拍还在、不给「重试保存」", async () => {
     const calls = stub({ holdSplit: true });
     const session = open();
-    // 拆雨停那一趟在路上：第 3 章冻着。
+    // 拆雨停那一趟后端采纳在路上：第 3 章冻着（order-adopt-b6 后拆节拍提议走 adoptRemote）。
+    const splitItem: ChangeItemView = {
+      id: "beat-split-1",
+      versionRootId: "beat-split-1",
+      versionNumber: 1,
+      setId: "s1",
+      position: 0,
+      kind: "beat.split",
+      target: { beatId: "b4" },
+      payload: { beatId: "b4", newBeatId: "b4-tail", offset: 10, newTitle: "雨停（后）" },
+      rationale: "r",
+      base: {},
+      variantGroup: "g1",
+      variantIndex: 1,
+      editedByAuthor: false,
+      status: "pending",
+    };
+    rememberProposals("chapter:c3", [splitItem]);
     act(() => {
-      session().splitBeat("b4", { newBeatId: "b4-tail", offset: 10, newTitle: "雨停（后）" }, () => {});
+      void session().adoptRemote(session().openRemoteRun(), splitItem.id, { outcome: "ready" }, ["c3"], [splitItem.id]);
     });
-    expect(session().frozenChapters.c3).toBeDefined();
+    await waitFor(() => expect(session().frozenChapters.c3).toBe("正在拆这个节拍…"));
     vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(deleteButton("未拆的信")!);
 
