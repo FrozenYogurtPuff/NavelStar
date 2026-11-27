@@ -23,6 +23,7 @@ import "@fontsource-variable/noto-sans-sc/wght.css";
 import "@fontsource-variable/noto-serif-sc/wght.css";
 import { App } from "./App";
 import { installPageKeyRetry } from "./pageKey";
+import { installBookReadOnlyGuard } from "./bookReadOnly";
 import { stripVersionParam } from "./staleVersion";
 import { startTheme } from "./theme/apply";
 import "./index.css";
@@ -42,6 +43,8 @@ import "./diffView.css";
 stripVersionParam();
 // 页面钥匙被拒（403 `page_key`）时自己重拿、再发一次（MCP 第一步 1b，`pageKey.ts`）：挂 React 之前包住 `fetch`，页面上第一下请求就在里面。
 installPageKeyRetry();
+// 只能看的那一页一笔不写（单子 order-fix-readonly-import，`bookReadOnly.ts`）：包在页面钥匙那一层外面，开关由会话照租约立。
+installBookReadOnlyGuard();
 // 主题（单子 order-themes 第 2 节）：挂 React 之前先把选的那一套挂上，不先闪一下默认的颜色；之后跟着外观设置变（`theme/apply.ts`）。
 startTheme();
 createRoot(document.getElementById("root")!).render(

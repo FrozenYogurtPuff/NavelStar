@@ -136,6 +136,7 @@ import {
 import { lockKey } from "./locks";
 import { chapterAfterDelete, type DeletionItem } from "./deleteMany";
 import { useBookLease } from "./bookLease";
+import { BOOK_ELSEWHERE_DETAIL, ELSEWHERE_LEAD, elsewhereStep, setBookReadOnly } from "./bookReadOnly";
 import { backupOffers, dropBackups, readBackups, writeBackups, type BackupOffer, type BookBackups } from "./draftBackup";
 import { invertsAfterMove, pointRanksOf, swapRange } from "./timeMove";
 import type { SwappedCard } from "./changeList";
@@ -534,6 +535,12 @@ export type Session = {
    * 唯一的例外跟着「什么都没画」走：✓ 写成之后光标停在那一条的正式页面上（`liveFormalPlace`）时一笔 diff 都不画，也就不锁。
    */
   liveLocked: boolean;
+  /**
+   * 作品这会儿改不动：live 锁着（`liveLocked`），**或者**这一页只能看（`bookElsewhere`：这本书在另一个页面里开着、或者刚接手那一遍重读还没回来）。
+   * 写入口（按钮、拖拽、输入框）读这一格灰掉 / 只读；那一句由 `useLiveLock` 按哪一样锁着说（单子 order-fix-readonly-import，CONTROL 11-27）。
+   * 只管 live 自己那几样的地方（切书、新建书不归只能看管；节拍高亮、⌘F 查找）照旧读 `liveLocked`。
+   */
+  writeLocked: boolean;
   /**
    * 正在预览的这一条在哪几章正文上打字会作废、正文先不能打字（作者 11-01：预览拆章 / 合章 / 节拍范围这几类时锁正文；`liveMode.ts` 的
    * `liveTypingLock`）。`null` = 不锁：没在预览、光标那一条不是那几类、已经有了结论、或者是 ↗ 进来看的已处理的卡（那时另有
@@ -5359,6 +5366,15 @@ function SessionState({
    */
   const [catchingUp, setCatchingUp] = useState(false);
   const catchingUpRef = useRef(false);
+  /** 这一页只能看（`Session.bookElsewhere`）。立着时 `fetch` 外包那一道（`bookReadOnly.ts`）兜底：写请求除放行名单一笔不发；接手、重读回来后落下。 */
+  const readOnlyHere = lease === "elsewhere" || catchingUp;
+  // 还没问到（`checking`）时立「先等一下」：页面挂上那一拍顺手发的写请求等问到了再判（`bookReadOnly.ts` 的 `pending`）。layout effect：比子组件挂上时
+  // 那几个 `useEffect` 先跑。
+  const leaseKnown = lease !== "checking";
+  useLayoutEffect(() => {
+    setBookReadOnly(leaseKnown ? readOnlyHere : null);
+  }, [leaseKnown, readOnlyHere]);
+  useLayoutEffect(() => () => setBookReadOnly(false), []);
   /**
    * 写入链这一场里见过的最大 revision（每一笔存上了后端回的那一个，BASECHECK F3）。接书读回来的那一份 revision 比它小，就是在这几笔落库之前读的：
    * 换上去会把这几格的已确认值、连同屏幕上那一份翻回旧的（`landRemoteWork`）。整本重读（还原、导入）会让 revision 往回走，那时跟着读回来的那一份重置。
@@ -10816,6 +10832,8 @@ function SessionState({
     chapters: readonly string[],
     batch: readonly string[] | null,
   ): Promise<RemoteAdoptEnd> => {
+    // 只能看的那一页不替谁采纳（单子 order-fix-readonly-import）：AI 那一轮的采纳也走这只手，这里一笔不发；接书照接（`landRemoteWork`）。
+    if (leaseRef.current === "elsewhere" || catchingUpRef.current) return { sent: false, refusal: refuse(BOOK_ELSEWHERE_DETAIL) };
     /*
       改章名（第 3 批搬到了后端，单子 order-adopt-b3）：这一章在**章级**拆 / 合那一笔里时不开（fe-frozen2 B：落地按回包整个盖掉这一章的名字，途中改的名字
       屏幕上退回旧的），卡上照旧说「这一章正在拆分，等它存好再应用。」。~~老路在 `renameChapter` 里拦（`chapterShapedRefusal`）~~。节拍那两种拆 / 合
@@ -10867,6 +10885,7 @@ function SessionState({
    * 打「撤回变更前」的点、写回、回到待处理，一趟在后端做完）→ 撤回成了就接书 → 解冻。确认框（`UNDO_CONFIRM`）在调用方先问。
    */
   const undoRemote = async (itemId: string, chapters: readonly string[]): Promise<RemoteUndoEnd> => {
+    if (leaseRef.current === "elsewhere" || catchingUpRef.current) return { sent: false, refusal: refuse(BOOK_ELSEWHERE_DETAIL) };
     // 撤回成了它就读成待处理：不再叠成已采纳（`adoptedAhead`）。撤不成，读回来本来就是已采纳。
     setAdoptedAhead((held) => {
       if (!held.has(itemId)) return held;
@@ -10900,6 +10919,7 @@ function SessionState({
 
   /** 见 `Session.undoRemoteBatch`。 */
   const undoRemoteBatch = async (batchId: string): Promise<RemoteBatchUndoEnd> => {
+    if (leaseRef.current === "elsewhere" || catchingUpRef.current) return { sent: false, refusal: refuse(BOOK_ELSEWHERE_DETAIL) };
     const settling = queue.settle();
     if (settling !== null && !(await settling)) return { sent: false, refusal: refuse(UNSETTLED_BEFORE_REMOTE, true) };
     const since = editMarks();
@@ -11457,6 +11477,7 @@ function SessionState({
       liveOutlineOverview,
       noteLiveOutlineOverview: () => setLiveOutlineOverview(true),
       liveLocked: liveIsLocked(live) && !formalNow,
+      writeLocked: (liveIsLocked(live) && !formalNow) || readOnlyHere,
       typingLock,
       liveFormalPlace: formalNow && liveFormal !== null ? liveFormal.place : null,
       formalLanding,
@@ -11813,7 +11834,7 @@ function SessionState({
       updateTextRef,
       removeTextRef,
       reloadWork,
-      bookElsewhere: lease === "elsewhere" || catchingUp,
+      bookElsewhere: readOnlyHere,
       draftRecovery: { offers: backupOfferList, recover: recoverBackups, dismiss: dismissBackups },
       insertTimeNode,
       updateTimeNode,
@@ -12601,9 +12622,23 @@ function overlayNav(session: Session, nav: NavPoint): Session {
  * 作品锁着时那一句怎么说：在看历史修改（已处理的卡 ↗，`liveRecalled`），还是在预览提议（`liveMode.ts` 的 `liveLockLead` / `liveLockedStep`）。**不强求外面有会话**：
  * 数据迁移、作品包、历史版本那几个框在测试里常常单独挂，没有会话就照预览提议说。
  */
-export function useLiveLock(): { recalled: boolean; lead: string; step: (what: string) => string } {
-  const recalled = (useContext(SessionContext)?.liveRecalled ?? null) !== null;
-  return { recalled, lead: liveLockLead(recalled), step: (what: string) => liveLockedStep(what, recalled) };
+export function useLiveLock(): { recalled: boolean; lead: string; step: (what: string) => string; elsewhere: boolean } {
+  const session = useContext(SessionContext);
+  const recalled = (session?.liveRecalled ?? null) !== null;
+  // live 没锁、是这一页只能看锁着（`writeLocked` 那另一半）：照只能看说（单子 order-fix-readonly-import）。live 锁着时照旧说 live——两样都锁着时
+  // 先说眼前这一样，退出审阅以后再说另一样，句句是真话。
+  if (session !== null && !session.liveLocked && session.bookElsewhere) {
+    return { recalled: false, lead: ELSEWHERE_LEAD, step: elsewhereStep, elsewhere: true };
+  }
+  return { recalled, lead: liveLockLead(recalled), step: (what: string) => liveLockedStep(what, recalled), elsewhere: false };
+}
+
+/**
+ * 这一页只能看（`Session.bookElsewhere`：这本书在另一个页面里开着，或者刚接手那一遍重读还没回来）。没有会话（单独挂的框、测试）当能写。
+ * 不归 live 管的那几处写入口（协作栏、提议卡、交接单、锁定开关……）读它灰掉 / 只读；那一句用 `bookReadOnly.ts` 的 `elsewhereStep`。
+ */
+export function useBookElsewhere(): boolean {
+  return useContext(SessionContext)?.bookElsewhere === true;
 }
 
 /** 锁着时那一步旁边那一句（`useLiveLock` 的 `step`），摆在 JSX 里用。 */
