@@ -516,7 +516,7 @@ def test_write_responses_describe_contract_shapes(
         ("put", "/settings/provider/profiles/{profile_id}/context-window"): ("SettingsSavedResponse", {"saved"}),
         # 导出勾选带哪几样（单 34，合同 contracts/export-pick.json）：导入那一条回包有了类型（~~在上面不登记那一组里~~）。
         ("get", "/packages/export/parts"): ("ExportParts", {"parts", "modelSettings"}),
-        ("post", "/packages/import"): ("PackageImported", {"imported", "modelSettings"}),
+        ("post", "/packages/import"): ("PackageImported", {"imported", "modelSettings", "generation"}),
         ("post", "/packages/import/model-settings"): ("ImportedModelSettingsAdded", {"added", "renamed", "choices"}),
         ("patch", "/settings/provider/profiles/{profile_id}"): ("SettingsSavedResponse", {"saved"}),
         ("delete", "/settings/provider/profiles/{profile_id}"): ("ProfileDeletedResponse", {"saved"}),
