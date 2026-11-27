@@ -11,7 +11,7 @@
 - 历史点：一个变更集里第二条起沿用；写失败再点一次，revision 没变就沿用、变了另打。
 - 并发：AI 和按钮同时采纳同一条只成一次；写书和记账之间作者放弃了，不盖掉作者那一个（「只认 pending」的带条件写）。
 - 一份实现：按钮路由、`decide_proposals`、`auto-step` 三条路调的都是 `adopt.adopt_items`（模块探针）。
-- 不在名单里的类（`chapter.move`，第 5 批才搬；~~`chapter.rename`~~第 3 批搬到了后端）：`decide_proposals` 照旧走等前端那条老路，按钮路由回 `not_on_backend`。
+- 不在名单里的类（`chapter.merge`，第 6 批才搬；~~`chapter.move`~~第 5 批、~~`chapter.rename`~~第 3 批搬到了后端）：`decide_proposals` 照旧走等前端那条老路，按钮路由回 `not_on_backend`。
 - 老书：没有 `adopt_point` 那张表的协作库，打开采纳时自己建上。
 """
 from __future__ import annotations
@@ -310,13 +310,13 @@ def test_the_stand_in_does_not_adopt_a_drifted_one_either(
 
 
 def test_the_stand_in_list_says_which_ones_drifted_and_null_where_the_backend_cannot_tell(seeded: Path, client: TestClient) -> None:
-    """替身的待处理清单那一格 `drifted`：名单里的类照后端判的给真值（改过的 True、没改的 False），名单外又不是段号类的（挪章，第 5 批；~~改章名~~第 3 批搬到了后端）给 `None`；
+    """替身的待处理清单那一格 `drifted`：名单里的类照后端判的给真值（改过的 True、没改的 False），名单外又不是段号类的（合并章，第 6 批；~~挪章~~第 5 批、~~改章名~~第 3 批搬到了后端）给 `None`；
     简报里改过的那一条带「原文已变」那一句（`auto_step.DRIFTED_LINE`）。"""
     from backend import auto_step
 
     drifted, _ = _drift_relation(client, seeded)
     untouched = _propose(seeded, "chapter.remove")
-    renamed = str(agent_tools.propose_chapter_move(str(seeded), THREAD, _round(), "c1", "v1", "c2", "r")["item"]["id"])
+    renamed = str(agent_tools.propose_chapter_merge(str(seeded), THREAD, _round(), ["c1", "c2"], "c1", "r")["item"]["id"])
     pending = {one["id"]: one for one in auto_step.pending_proposals(str(seeded), THREAD)}
     assert (pending[drifted]["drifted"], pending[untouched]["drifted"], pending[renamed]["drifted"]) == (True, False, None)
     lines = auto_step.brief(goal="g", step=1, max_steps=None, rounds=[], directions=[], pending=list(pending.values())).splitlines()
@@ -758,7 +758,7 @@ def test_auto_step_calls_adopt_items_and_hands_the_result_back(
 
     _say(client, monkeypatch, ["先说一句。"])  # 这条对话得先有一轮
     item_id = _propose(seeded, "chapter.remove")
-    rename = agent_tools.propose_chapter_move(str(seeded), THREAD, _round(), "c1", "v1", "c2", "r")
+    rename = agent_tools.propose_chapter_merge(str(seeded), THREAD, _round(), ["c1", "c2"], "c1", "r")
     renamed = str(rename["item"]["id"])
     output = {"decisions": [{"itemId": item_id, "decision": "adopt"}, {"itemId": renamed, "decision": "adopt"}],
               "next": {"kind": "stop", "reason": "做完了"}}
@@ -773,7 +773,7 @@ def test_auto_step_calls_adopt_items_and_hands_the_result_back(
     decisions = {one["itemId"]: one for one in response.json()["decisions"]}
     assert adopt_spy == [("auto", item_id)]
     assert decisions[item_id]["result"]["outcome"] == "adopted" and decisions[item_id]["result"]["item"]["status"] == "adopted"
-    # 名单外的类（挪章；~~改章名~~第 3 批搬到了后端）照旧交给前端去做：没有 result。
+    # 名单外的类（合并章，第 6 批；~~挪章~~第 5 批、~~改章名~~第 3 批搬到了后端）照旧交给前端去做：没有 result。
     assert "result" not in decisions[renamed] or decisions[renamed]["result"] is None
     _assert_adopted(seeded, item_id, "chapter.remove")
     # 记进对话的那一份不带 result。
@@ -786,7 +786,7 @@ def test_auto_step_calls_adopt_items_and_hands_the_result_back(
 def test_a_kind_off_the_list_still_takes_the_old_path(
     seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch, adopt_spy: list[tuple[str, str]],
 ) -> None:
-    rename = agent_tools.propose_chapter_move(str(seeded), THREAD, _round(), "c1", "v1", "c2", "r")
+    rename = agent_tools.propose_chapter_merge(str(seeded), THREAD, _round(), ["c1", "c2"], "c1", "r")
     item_id = str(rename["item"]["id"])
     before = _dump(seeded)
 

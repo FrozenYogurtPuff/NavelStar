@@ -90,18 +90,18 @@ def _propose(seeded: Path, description: str = NEW, card: str = "k1", thread: str
     return str(result["item"]["id"])
 
 
-# 挪章那一条：「入司」(c1) 挪到「名册」(c2) 后面，卷一里的先后（样书 c1–c6）。
-MOVED = ["c2", "c1", "c3", "c4", "c5", "c6"]
+# 合章那一条：「入司」(c1) 与「名册」(c2) 合并留 c1，合完卷一里的前两章是 c1、c3。
+MERGED = ["c1", "c3"]
 
 
-def _propose_move(seeded: Path) -> str:
-    """走产品的提议工具，在这条对话里记一条待定的「挪章」（名单外，`decide_proposals` 等前端那只手）。"""
+def _propose_merge(seeded: Path) -> str:
+    """走产品的提议工具，在这条对话里记一条待定的「合章」（名单外，第 6 批才搬；~~挪章~~第 5 批搬到了后端，`decide_proposals` 等前端那只手）。"""
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
                                   thread_id=THREAD, round_id=f"prior-{time.monotonic_ns()}")
-    result = agent_module.propose_chapter_tool(
-        SimpleNamespace(deps=deps), action="move", id="c1", volume_id="v1", after_id="c2", rationale="r",  # type: ignore[arg-type]
+    result = agent_module.propose_chapter_structure_tool(
+        SimpleNamespace(deps=deps), action="merge", ids=["c1", "c2"], keep_id="c1", rationale="r",  # type: ignore[arg-type]
     )
-    assert result["item"]["kind"] == "chapter.move", result
+    assert result["item"]["kind"] == "chapter.merge", result
     return str(result["item"]["id"])
 
 
@@ -140,8 +140,8 @@ def _when_waiting(act: Callable[[str], None]) -> threading.Thread:
 
 
 def _adopt_like_the_frontend(client: TestClient, item_id: str) -> None:
-    """前端点「应用」那一路的两步：写进作品、记成已采纳（`ChangeListPanel.adopt`：写落定了才 PATCH）。条目是 `_propose_move` 那一条。"""
-    assert client.put("/chapters/c1/location", json={"volumeId": "v1", "orderedSiblingIds": MOVED}).status_code == 200
+    """前端点「应用」那一路的两步：写进作品、记成已采纳（`ChangeListPanel.adopt`：写落定了才 PATCH）。条目是 `_propose_merge` 那一条。"""
+    assert client.post("/chapters/merge", json={"chapterIds": ["c1", "c2"], "keepChapterId": "c1"}).status_code == 200
     assert client.patch(f"/change-items/{item_id}/status", json={"status": "adopted"}).status_code == 200
 
 
@@ -202,12 +202,12 @@ def test_reject_if_pending_leaves_a_decided_item_as_it_is(seeded: Path) -> None:
 def test_adopt_waits_for_the_frontend_and_answers_adopted_only_once_the_item_is(
     seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    item_id = _propose_move(seeded)
+    item_id = _propose_merge(seeded)
     worker = _when_waiting(lambda _call: _adopt_like_the_frontend(client, item_id))
     _say(client, monkeypatch, [[_decide((item_id, "adopt"))]])
     worker.join(5)
     [result] = _results(seeded)
-    assert result == {"results": [{"item_id": item_id, "title": "入司", "outcome": "adopted", "message": "已采纳「入司」"}]}
+    assert result == {"results": [{"item_id": item_id, "title": "入司、名册", "outcome": "adopted", "message": "已采纳「入司、名册」"}]}
     item = get_item(seeded, item_id)
     assert item is not None and item["status"] == "adopted"
     assert ai_decisions.waiting_calls() == frozenset()
@@ -217,12 +217,12 @@ def test_after_an_adoption_the_rest_of_the_round_reads_the_adopted_work(
     seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """「可以，接着这个写」：采纳成了，这一轮后面那一次读拿到的是采纳之后的作品（`deps.work` 换了），不是开场那一刻的。"""
-    item_id = _propose_move(seeded)
+    item_id = _propose_merge(seeded)
     worker = _when_waiting(lambda _call: _adopt_like_the_frontend(client, item_id))
     _say(client, monkeypatch, [[_decide((item_id, "adopt"))], [("read_chapter_index", {"from_chapter": 1, "to_chapter": 2})]])
     worker.join(5)
     [read] = _results(seeded, "read_chapter_index")
-    assert [one["chapter_id"] for one in read["chapters"]] == MOVED[:2], read
+    assert [one["chapter_id"] for one in read["chapters"]] == MERGED, read
 
 
 def test_tools_after_decide_in_the_same_reply_wait_until_it_returns(
@@ -230,7 +230,7 @@ def test_tools_after_decide_in_the_same_reply_wait_until_it_returns(
 ) -> None:
     """同一次回复里排在 `decide_proposals` 后面的工具，等它回来才跑（`sequential=True`）：录一次先后——那一次读真正开始的时候，前端那一笔
     已经写完、那一条已经记成已采纳。"""
-    item_id = _propose_move(seeded)
+    item_id = _propose_merge(seeded)
     order: list[tuple[str, float, str | None]] = []
 
     def frontend(_call: str) -> None:
@@ -256,7 +256,7 @@ def test_tools_after_decide_in_the_same_reply_wait_until_it_returns(
 def test_while_waiting_the_backend_keeps_answering_other_requests(
     seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    item_id = _propose_move(seeded)
+    item_id = _propose_merge(seeded)
     measured: dict[str, float] = {}
 
     def frontend(call: str) -> None:
@@ -276,7 +276,7 @@ def test_while_waiting_the_backend_keeps_answering_other_requests(
 def test_a_miss_the_frontend_reports_comes_back_with_its_reason(
     seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    item_id = _propose_move(seeded)
+    item_id = _propose_merge(seeded)
     answered: list[Any] = []
 
     def frontend(call: str) -> None:
@@ -288,7 +288,7 @@ def test_a_miss_the_frontend_reports_comes_back_with_its_reason(
     worker.join(5)
     assert answered == [(200, {"accepted": True})]
     [result] = _results(seeded)
-    assert result["results"][0] == {"item_id": item_id, "title": "入司", "outcome": "not_adopted",
+    assert result["results"][0] == {"item_id": item_id, "title": "入司、名册", "outcome": "not_adopted",
                                     "message": "没采纳成：卡上那一段对不上了"}
     item = get_item(seeded, item_id)
     assert item is not None and item["status"] == "pending"
@@ -299,7 +299,7 @@ def test_a_drifted_miss_the_frontend_reports_comes_back_with_the_backend_sentenc
 ) -> None:
     """前端那只手（名单外的类）对着「原文已变」没按「覆盖应用」，带 `code: needs_author` 报上来：回给模型的是后端那一句（作者 11-03 定 D-1），
     不是前端写的那一句。认不出的 code 422。"""
-    item_id = _propose_move(seeded)
+    item_id = _propose_merge(seeded)
     answered: list[Any] = []
 
     def frontend(call: str) -> None:
@@ -325,7 +325,7 @@ def test_nobody_executing_within_the_wait_is_not_adopted(
 ) -> None:
     """30 秒（这里缩成 0.4 秒）里作者那边没执行：回「没采纳」，那句话不说死；库里照旧待定。"""
     monkeypatch.setattr(agent_module, "ADOPT_WAIT_SECONDS", 0.4)
-    item_id = _propose_move(seeded)
+    item_id = _propose_merge(seeded)
     _say(client, monkeypatch, [[_decide((item_id, "adopt"))]])
     [result] = _results(seeded)
     assert result["results"][0]["outcome"] == "not_adopted"
@@ -338,12 +338,12 @@ def test_a_round_not_sent_from_the_interface_is_not_adopted_and_does_not_wait(
     seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(agent_module, "ADOPT_WAIT_SECONDS", 3.0)
-    item_id = _propose_move(seeded)
+    item_id = _propose_merge(seeded)
     started = time.monotonic()
     _say(client, monkeypatch, [[_decide((item_id, "adopt"))]], can_decide=False)
     assert time.monotonic() - started < 2.0
     [result] = _results(seeded)
-    assert result["results"][0] == {"item_id": item_id, "title": "入司", "outcome": "not_adopted",
+    assert result["results"][0] == {"item_id": item_id, "title": "入司、名册", "outcome": "not_adopted",
                                     "message": "没采纳：这一轮不是从界面上发的，作者那边没法执行"}
 
 

@@ -9510,24 +9510,30 @@ function recordedDetail(application: Application, work: WorkText, base: Record<s
       return textDetail(application.before.body, application.after.body);
     case "noteMove":
       return recordFaces("note.move", application.before, application.after, work);
-    case "noteRemove":
+    case "noteRemove": {
+      const body = "tombstoneId" in application ? str(base, "body") : application.body;
+      if (body === null) return null;
       return {
         of: "structural",
-        before: { noteId: { label: recordLabelOf("note.remove", "noteId"), value: noteTitle(application.body) } },
+        before: { noteId: { label: recordLabelOf("note.remove", "noteId"), value: noteTitle(body) } },
         after: { noteId: { label: recordLabelOf("note.remove", "noteId"), value: REMOVED } },
       };
+    }
     case "noteFolderAdd":
       return recordFaces("note.folder.add", {}, { title: application.title, parentId: application.parentId }, work);
     case "noteFolderRename":
       return recordFaces("note.folder.rename", application.before, application.after, work);
     case "noteFolderMove":
       return recordFaces("note.folder.move", application.before, application.after, work);
-    case "noteFolderRemove":
+    case "noteFolderRemove": {
+      const title = "tombstoneId" in application ? str(base, "title") : application.title;
+      if (title === null) return null;
       return {
         of: "structural",
-        before: { folderId: { label: recordLabelOf("note.folder.remove", "folderId"), value: application.title } },
+        before: { folderId: { label: recordLabelOf("note.folder.remove", "folderId"), value: title } },
         after: { folderId: { label: recordLabelOf("note.folder.remove", "folderId"), value: REMOVED } },
       };
+    }
     // 设定卡的分类（D）：改名记着前后两个名字；改设置记着那一样的前后——描述、正文模板画成逐字（同判定那一层），字段表一个字段一行，采纳时
     // 真清掉了值，说一句清掉了几张卡上的。
     case "cardCategoryRename":
@@ -9553,29 +9559,49 @@ function recordedDetail(application: Application, work: WorkText, base: Record<s
     // 写作守则改一格 / 删、改书名（F 单）：照记录画，删掉的那一条书里查不到，不拿现在的作品重判。
     case "writingRuleEdit":
       return recordFaces("writing.rule.edit", application.before, application.after, work);
-    case "writingRuleRemove":
+    case "writingRuleRemove": {
+      const rule =
+        "tombstoneId" in application
+          ? str(base, "text") === null
+            ? null
+            : { text: str(base, "text")!, enabled: typeof base["enabled"] === "boolean" ? base["enabled"] : true }
+          : application;
+      if (rule === null) return null;
       return {
         of: "structural",
-        before: { ruleId: { label: recordLabelOf("writing.rule.remove", "ruleId"), value: ruleWords(application) } },
+        before: { ruleId: { label: recordLabelOf("writing.rule.remove", "ruleId"), value: ruleWords(rule) } },
         after: { ruleId: { label: recordLabelOf("writing.rule.remove", "ruleId"), value: REMOVED } },
       };
+    }
     case "workTitle":
       return recordFaces("work.title", { title: application.before }, { title: application.after }, work);
     case "timeFolderAdd":
       return recordFaces("time.folder.add", {}, { title: application.title, parentId: application.parentId, afterId: application.afterId }, work);
-    case "timeFolderDissolve":
+    case "timeFolderDissolve": {
+      const title = "tombstoneId" in application ? str(base, "title") : application.title;
+      if (title === null) return null;
+      const count =
+        "tombstoneId" in application
+          ? Array.isArray(base["childIds"])
+            ? base["childIds"].length
+            : 0
+          : application.childIds.length;
       return {
         of: "structural",
-        before: { folderId: { label: recordLabelOf("time.folder.dissolve", "folderId"), value: application.title } },
-        after: { folderId: { label: recordLabelOf("time.folder.dissolve", "folderId"), value: TIME_FOLDER_DISSOLVED(application.childIds.length) } },
+        before: { folderId: { label: recordLabelOf("time.folder.dissolve", "folderId"), value: title } },
+        after: { folderId: { label: recordLabelOf("time.folder.dissolve", "folderId"), value: TIME_FOLDER_DISSOLVED(count) } },
       };
+    }
     // 删参考资料（H 单）：照记录画「参考资料 〈名字〉 → 删除」，删掉之后书里查不到，不拿现在的作品重判。
-    case "materialRemove":
+    case "materialRemove": {
+      const title = "tombstoneId" in application ? str(base, "title") : application.title;
+      if (title === null) return null;
       return {
         of: "structural",
-        before: { materialId: { label: recordLabelOf("material.remove", "materialId"), value: application.title } },
+        before: { materialId: { label: recordLabelOf("material.remove", "materialId"), value: title } },
         after: { materialId: { label: recordLabelOf("material.remove", "materialId"), value: REMOVED } },
       };
+    }
     default:
       return null;
   }
@@ -10958,7 +10984,16 @@ export type Application =
         | "conceptRemove"
         | "chapterRemove"
         | "beatRemove"
-        | "planNodeRefRemove";
+        | "planNodeRefRemove"
+        // 第 5 批那八类删除改走墓碑（单子 order-adopt-b5，CONTROL 11-27 定 ①）：后端记这一种，照记录重建的老形状下面照旧认。
+        | "writingRuleRemove"
+        | "materialRemove"
+        | "noteRemove"
+        | "noteFolderRemove"
+        | "storyLineRemove"
+        | "cardCategoryRemove"
+        | "volumeRemove"
+        | "timeFolderDissolve";
       targetId: string;
       tombstoneId: string;
     }
@@ -11368,6 +11403,18 @@ function isSiblingList(value: unknown, id: string): boolean {
 const isSplitOffset = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 1;
 
+/** 第 5 批改走墓碑的八类删除（单子 order-adopt-b5，CONTROL 11-27 定 ①）：记录类 → 墓碑种类（删卷记成 `volumeDissolve`，其余同名）。 */
+const REMOVAL_TOMBSTONE_KIND: Readonly<Record<string, string>> = {
+  writingRuleRemove: "writingRuleRemove",
+  materialRemove: "materialRemove",
+  noteRemove: "noteRemove",
+  noteFolderRemove: "noteFolderRemove",
+  storyLineRemove: "storyLineRemove",
+  cardCategoryRemove: "cardCategoryRemove",
+  volumeRemove: "volumeDissolve",
+  timeFolderDissolve: "timeFolderDissolve",
+};
+
 /**
  * 把条目上带回来的采纳记录读成 `Application`。形状不对、`kind` 不认识、没有记录（这一版之前采纳的旧条目）都是 `null`
  * ——`assessUndo` 据此判「已经修改，无法撤回」（作者选，推翻 D51），不猜。
@@ -11375,6 +11422,18 @@ const isSplitOffset = (value: unknown): value is number =>
 export function parseApplication(value: unknown): Application | null {
   if (!isRecord(value)) return null;
   const v = value;
+  // 第 5 批那八类删除的墓碑形状（同第 1 批那七类，`backend/change_set.py` 的 `is_removal_tombstone_record`）：老形状下面照旧认。
+  if (
+    typeof v.kind === "string" &&
+    v.kind in REMOVAL_TOMBSTONE_KIND &&
+    isExact(v, ["kind", "targetId", "tombstoneId"], () => true) &&
+    isString(v.targetId) &&
+    v.targetId !== "" &&
+    isString(v.tombstoneId) &&
+    v.tombstoneId !== ""
+  ) {
+    return v as Application;
+  }
   switch (v.kind) {
     case "chapter":
       return isString(v.chapterId) &&
@@ -13087,6 +13146,31 @@ export function assessUndo(
   if (item.status !== "adopted") return MODIFIED;
   const application = parseApplication(item.application);
   if (application === null) return MODIFIED;
+  // 墓碑记录（第 1 批七类 + 第 5 批八类，CONTROL 11-27 定 ①）：墓碑对得上且照当前书核得过才撤，撤 = 放回墓碑；老形状走下面原分支。
+  if ("tombstoneId" in application) {
+    const tombKind = REMOVAL_TOMBSTONE_KIND[application.kind];
+    if (tombKind !== undefined) {
+      if (tombstone === null || tombstone.kind !== tombKind || tombstone.targetId !== application.targetId) {
+        return MODIFIED;
+      }
+      return undoRemovalTombstone(now, tombstone, item.id);
+    }
+    if (tombstone === null || tombstone.kind !== application.kind || tombstone.targetId !== application.targetId) {
+      return MODIFIED;
+    }
+    const judges: Record<string, (now: UndoWork, payload: Record<string, unknown>) => boolean> = {
+      timePointRemove: undoTimePointRemove,
+      planNodeRemove: undoPlanNodeRemove,
+      relationRemove: (held: UndoWork, payload: Record<string, unknown>) => undoRelationRemove(held, payload),
+      // 删概念卡（E 单）：卡、连带的关系卡都还空着、那几刻都还在，才交给复原接口整套放回（后端 `validate_concept` 在事务里再判一遍）。
+      conceptRemove: undoConceptRemove,
+      chapterRemove: undoChapterRemove,
+      beatRemove: undoBeatRemove,
+      planNodeRefRemove: undoTextRefRemove,
+    };
+    const judge = judges[application.kind];
+    return judge !== undefined && judge(now, tombstone.payload) ? revertible({ to: "restoreRemoved", itemId: item.id }) : MODIFIED;
+  }
   switch (application.kind) {
     case "chapter": {
       const text = now.chapterTexts[application.chapterId];
@@ -13740,28 +13824,6 @@ export function assessUndo(
           })
         : MODIFIED;
     }
-    case "timePointRemove":
-    case "planNodeRemove":
-    case "relationRemove":
-    case "conceptRemove":
-    case "chapterRemove":
-    case "beatRemove":
-    case "planNodeRefRemove": {
-      if (tombstone === null || tombstone.kind !== application.kind || tombstone.targetId !== application.targetId) {
-        return MODIFIED;
-      }
-      const judge: (now: UndoWork, payload: Record<string, unknown>) => boolean = {
-        timePointRemove: undoTimePointRemove,
-        planNodeRemove: undoPlanNodeRemove,
-        relationRemove: (held: UndoWork, payload: Record<string, unknown>) => undoRelationRemove(held, payload),
-        // 删概念卡（E 单）：卡、连带的关系卡都还空着、那几刻都还在，才交给复原接口整套放回（后端 `validate_concept` 在事务里再判一遍）。
-        conceptRemove: undoConceptRemove,
-        chapterRemove: undoChapterRemove,
-        beatRemove: undoBeatRemove,
-        planNodeRefRemove: undoTextRefRemove,
-      }[application.kind];
-      return judge(now, tombstone.payload) ? revertible({ to: "restoreRemoved", itemId: item.id }) : MODIFIED;
-    }
     /*
      * 拆分两类（§5.4）：拿本地现状和 `application.after` **逐字**比一遍决定亮不亮「撤回」，准的是后端那一道
      * （`restore-structure` 在事务里按同样的参与者再取一次、再比一次）。参与者照后端：章类是 `after.chapters` 的 id，
@@ -14052,20 +14114,95 @@ export const NOTE_FOLDER_ADD_NOT_EMPTY = (notes: number, folders: number): strin
   `这个文件夹里现在有 ${folderHolds(notes, folders)}，撤回会把它们一起删掉；先把里面的挪走，再来撤回`;
 export const NOTE_FOLDER_LOOP = "原来的上级文件夹现在挂在它底下，挪回去会套成一个圈";
 
-type NoteApplication = Extract<
-  Application,
-  {
-    kind:
-      | "noteAdd"
-      | "noteEdit"
-      | "noteMove"
-      | "noteRemove"
-      | "noteFolderAdd"
-      | "noteFolderRename"
-      | "noteFolderMove"
-      | "noteFolderRemove";
-  }
+type NoteApplication = Exclude<
+  Extract<
+    Application,
+    {
+      kind:
+        | "noteAdd"
+        | "noteEdit"
+        | "noteMove"
+        | "noteRemove"
+        | "noteFolderAdd"
+        | "noteFolderRename"
+        | "noteFolderMove"
+        | "noteFolderRemove";
+    }
+  >,
+  { tombstoneId: string }
 >;
+
+/**
+ * 第 5 批那八类删除走墓碑时的撤回判定（单子 order-adopt-b5，CONTROL 11-27 定 ①）：一条一条对着后端 `tombstone_more.validate`，
+ * 卡上据此决定亮不亮「撤回」；真撤那一步后端在写事务里再核一遍。
+ */
+function undoRemovalTombstone(now: UndoWork, tombstone: TombstoneRead, itemId: string): UndoVerdict {
+  const part = (key: string): Record<string, unknown> => (isRecord(tombstone.payload[key]) ? tombstone.payload[key] : {});
+  const list = <T,>(key: string): T[] => (Array.isArray(tombstone.payload[key]) ? (tombstone.payload[key] as T[]) : []);
+  const has = (rows: readonly { id: string }[], id: unknown) => rows.some((one) => one.id === id);
+  const ok = () => revertible({ to: "restoreRemoved", itemId });
+  switch (tombstone.kind) {
+    case "volumeDissolve": {
+      if (has(now.volumes, part("volume").id)) return MODIFIED;
+      const chapters = list<string>("chapters");
+      const found = now.chapters.filter((one) => chapters.includes(one.id));
+      if (found.length !== chapters.length || new Set(found.map((one) => one.volumeId)).size > 1) return MODIFIED;
+      return ok();
+    }
+    case "timeFolderDissolve": {
+      const folder = part("folder");
+      if (has(now.timeNodes, folder.id)) return MODIFIED;
+      const parentId = (folder.parent_id as string | null) ?? null;
+      if (parentId !== null && !now.timeNodes.some((one) => one.id === parentId && one.kind === "folder")) return MODIFIED;
+      const layer = ids(byPosition(now.timeNodes.filter((one) => one.parentId === parentId)));
+      const children = list<string>("children");
+      const position = typeof folder.position === "number" ? folder.position : -1;
+      if (children.length > 0 && !sameList(layer.slice(position, position + children.length), children)) {
+        return modified(TIME_FOLDER_REGROUP_MOVED);
+      }
+      return ok();
+    }
+    case "cardCategoryRemove": {
+      const category = part("category");
+      const categories = now.cardCategories ?? [];
+      if (has(categories, category.id)) return MODIFIED;
+      if (categories.some((one) => one.kind === category.kind && one.name === category.name)) {
+        return isCardKind(category.kind) && typeof category.name === "string"
+          ? modified(CATEGORY_UNDO_NAME_TAKEN(category.kind, category.name))
+          : MODIFIED;
+      }
+      return ok();
+    }
+    case "storyLineRemove":
+      return has(now.lines, part("line").id) ? MODIFIED : ok();
+    case "materialRemove":
+      return has(now.materials, part("material").id) ? MODIFIED : ok();
+    case "noteRemove": {
+      if (now.notes === undefined || now.noteFolders === undefined) return MODIFIED;
+      const held = part("note");
+      if (has(now.notes, held.id)) return MODIFIED;
+      if (held.folder_id !== null && held.folder_id !== undefined && !has(now.noteFolders, held.folder_id)) {
+        return modified(NOTE_FOLDER_GONE);
+      }
+      return ok();
+    }
+    case "noteFolderRemove": {
+      if (now.notes === undefined || now.noteFolders === undefined) return MODIFIED;
+      const folders = list<{ id: string; parent_id: string | null }>("folders");
+      const notes = list<{ id: string }>("notes");
+      if (folders.some((one) => has(now.noteFolders!, one.id)) || notes.some((one) => has(now.notes!, one.id))) return MODIFIED;
+      const root = folders.find((one) => one.id === tombstone.payload.root);
+      if (root !== undefined && root.parent_id !== null && !has(now.noteFolders, root.parent_id)) {
+        return modified(NOTE_FOLDER_GONE);
+      }
+      return ok();
+    }
+    case "writingRuleRemove":
+      return has(now.writingRules, part("rule").id) ? MODIFIED : ok();
+    default:
+      return MODIFIED;
+  }
+}
 
 /**
  * 撤回笔记那 8 类（G 单）。规矩同线、卷那几类：采纳之后作者又动过那一处（正文不是写进去的那一份、文件夹不在原处）→ 撤不回（D56）；

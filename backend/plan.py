@@ -226,43 +226,52 @@ def update_story_line(
     字段 / 选项在节点上有值，没带 `dropValues: true` 回 409（`FieldValuesWouldDropError`，带着确认框要的数），带了就在同一个事务里
     一起清掉。
     """
-    drop_values = bool(data.get("dropValues"))
-    new_fields = field_templates.normalize_template(list(data["fields"])) if data.get("fields") is not None else None
     with _write_package(package) as conn:
-        line = _require(conn, "story_line", line_id, "story line")
-        # BASECHECK：线名 / 颜色 / 说明三格收底稿；节点模板（`fields` + `dropValues`）是整份换的那一种，不收（第 5 批再说）。
-        base_check.verify(
-            base,
-            {key: str(data[key]) for key in ("title", "color", "description") if data.get(key) is not None},
-            {"title": str(line["title"]), "color": str(line["color"]), "description": str(line["description"])},
-        )
-        columns: list[str] = []
-        values: list[Any] = []
-        for key in ("title", "color", "description"):
-            if key in data and data[key] is not None:
-                columns.append(f"{key}=?")
-                values.append(str(data[key]))
-        if new_fields is not None:
-            old_fields = _line_fields(conn, line_id)
-            field_templates.require_same_types(old_fields, new_fields)
-            old_ids = {str(field["id"]) for field in old_fields}
-            field_templates.require_fresh_field_ids(
-                conn, [str(field["id"]) for field in new_fields if str(field["id"]) not in old_ids], line_id=line_id,
-            )
-            holders = _node_values(conn)
-            impact = field_templates.values_impact(old_fields, new_fields, holders)
-            if impact["nodes"] and not drop_values:
-                raise field_templates.FieldValuesWouldDropError(impact)
-            for node_id, node_values in holders:
-                kept = field_templates.dropped(old_fields, new_fields, node_values)
-                if kept != node_values:
-                    conn.execute("UPDATE plan_node SET fields_json=? WHERE id=?", (_dumps_values(kept), node_id))
-            columns.append("fields=?")
-            values.append(field_templates.dumps(new_fields))
-        if columns:
-            conn.execute(f"UPDATE story_line SET {', '.join(columns)} WHERE id=?", (*values, line_id))
+        _update_story_line_conn(conn, line_id, data, base)
         revision = _bump(conn)
     return {"revision": revision}
+
+
+def _update_story_line_conn(
+    conn: sqlite3.Connection, line_id: str, data: dict[str, Any], base: Mapping[str, Any] | None = None
+) -> None:
+    """`update_story_line` 那一笔在给定的写事务里做、不打 revision（采纳 / 撤回「改故事线的设置」那一笔，单子 order-adopt-b5：采纳那一层在同一个事务里
+    先比判定读的那一份模板、记下清掉了哪些值，撤回连清掉的值一起写回）。规矩、拒绝的说法同 `update_story_line`。"""
+    drop_values = bool(data.get("dropValues"))
+    new_fields = field_templates.normalize_template(list(data["fields"])) if data.get("fields") is not None else None
+    line = _require(conn, "story_line", line_id, "story line")
+    # BASECHECK：线名 / 颜色 / 说明三格收底稿；节点模板（`fields` + `dropValues`）是整份换的那一种，HTTP 这一条不收（采纳那一笔的底稿由
+    # `adopt_rest5` 在同一个事务里自己比，单子 order-adopt-b5）。
+    base_check.verify(
+        base,
+        {key: str(data[key]) for key in ("title", "color", "description") if data.get(key) is not None},
+        {"title": str(line["title"]), "color": str(line["color"]), "description": str(line["description"])},
+    )
+    columns: list[str] = []
+    values: list[Any] = []
+    for key in ("title", "color", "description"):
+        if key in data and data[key] is not None:
+            columns.append(f"{key}=?")
+            values.append(str(data[key]))
+    if new_fields is not None:
+        old_fields = _line_fields(conn, line_id)
+        field_templates.require_same_types(old_fields, new_fields)
+        old_ids = {str(field["id"]) for field in old_fields}
+        field_templates.require_fresh_field_ids(
+            conn, [str(field["id"]) for field in new_fields if str(field["id"]) not in old_ids], line_id=line_id,
+        )
+        holders = _node_values(conn)
+        impact = field_templates.values_impact(old_fields, new_fields, holders)
+        if impact["nodes"] and not drop_values:
+            raise field_templates.FieldValuesWouldDropError(impact)
+        for node_id, node_values in holders:
+            kept = field_templates.dropped(old_fields, new_fields, node_values)
+            if kept != node_values:
+                conn.execute("UPDATE plan_node SET fields_json=? WHERE id=?", (_dumps_values(kept), node_id))
+        columns.append("fields=?")
+        values.append(field_templates.dumps(new_fields))
+    if columns:
+        conn.execute(f"UPDATE story_line SET {', '.join(columns)} WHERE id=?", (*values, line_id))
 
 
 def _node_value(field: Mapping[str, Any] | None, value: Any) -> Any:
@@ -284,6 +293,24 @@ def reorder_story_lines(package: str | Path, line_ids: list[str]) -> dict[str, i
         _set_order(conn, "story_line", "1=1", (), line_ids)
         revision = _bump(conn)
     return {"revision": revision}
+
+
+def place_after(ordered_ids: list[str], item_id: str, after_id: str | None) -> list[str]:
+    """一组现在的先后里拿掉 `item_id`、插在 `after_id` 后面（`None` = 最前）的那一整串。`after_id` 不在拿掉之后那一串里（落点没了，含「排在它自己
+    后面」）抛 `NotFoundError`。采纳搬到后端第 5 批那几个整组内层共用（单子 order-adopt-b5：整组先后在写事务里现拼，CONTROL 11-27 定）。"""
+    rest = [one for one in ordered_ids if one != item_id]
+    if after_id is not None and after_id not in rest:
+        raise NotFoundError("排在它前面的那一个已经不在这一组里了")
+    at = 0 if after_id is None else rest.index(after_id) + 1
+    return [*rest[:at], item_id, *rest[at:]]
+
+
+def move_story_line_after(conn: sqlite3.Connection, line_id: str, after_id: str | None) -> None:
+    """挪一条故事线、排在 `after_id` 后面（采纳「挪故事线」那一笔，单子 order-adopt-b5）：收已经开着的写事务、不打 revision。整组先后照**这一刻**
+    库里那一份现拼（`place_after`）——~~前端照页面上那一份拼好整组发 `PUT /story-lines/order`~~：读和写之间作者换了别的线的先后，整组照旧那一份
+    盖下去、不报错。线不在、落点不在都是 `NotFoundError`。`PUT /story-lines/order` 照旧收整组（`reorder_story_lines`）。"""
+    _require(conn, "story_line", line_id, "story line")
+    _set_order(conn, "story_line", "1=1", (), place_after(_ordered_ids(conn, "story_line"), line_id, after_id))
 
 
 def story_line_delete_impact(package: str | Path, line_id: str) -> dict[str, int]:
@@ -444,49 +471,57 @@ def move_plan_node(
     `PlanConstraintError`（422）；库里一个字不动（整个事务回滚）。
     """
     with _write_package(package) as conn:
-        node = conn.execute("SELECT * FROM plan_node WHERE id=?", (node_id,)).fetchone()
-        if node is None:
-            raise NotFoundError("没有这个节点")
-        if conn.execute("SELECT 1 FROM story_line WHERE id=?", (line_id,)).fetchone() is None:
-            raise NotFoundError("没有这条故事线")
-        subtree = [str(row[0]) for row in conn.execute(
-            "WITH RECURSIVE subtree(id) AS (SELECT id FROM plan_node WHERE id=? "
-            "UNION ALL SELECT n.id FROM plan_node n JOIN subtree s ON n.parent_id=s.id) "
-            "SELECT id FROM subtree", (node_id,)
-        )]
-        if parent_id is not None:
-            # 先认「挪进自己的子树」：那一种连换线也一样不成立，说它比说「不在这条线上」准。
-            if parent_id in subtree:
-                raise PlanConstraintError("不能挪进它自己或它下面的节点里")
-            parent = conn.execute("SELECT line_id FROM plan_node WHERE id=?", (parent_id,)).fetchone()
-            if parent is None or parent["line_id"] != line_id:
-                raise PlanConstraintError("上级节点不在这条故事线上")
-        if after_id is not None:
-            if after_id == node_id:
-                raise PlanConstraintError("不能排在它自己后面")
-            after = conn.execute("SELECT line_id, parent_id FROM plan_node WHERE id=?", (after_id,)).fetchone()
-            if after is None or after["line_id"] != line_id or after["parent_id"] != parent_id:
-                raise PlanConstraintError("排在它前面的那个节点不在新的那一组兄弟里")
-
-        old_line, old_parent = str(node["line_id"]), node["parent_id"]
-        same_group = old_line == line_id and old_parent == parent_id
-        conn.execute("UPDATE plan_node SET position=? WHERE id=?", (_MOVE_PARKING_POSITION, node_id))
-        conn.execute("UPDATE plan_node SET line_id=?, parent_id=? WHERE id=?", (line_id, parent_id, node_id))
-        if old_line != line_id:
-            descendants = subtree[1:]
-            conn.executemany("UPDATE plan_node SET line_id=? WHERE id=?", [(line_id, one) for one in descendants])
-        if not same_group:
-            _set_order(
-                conn, "plan_node", "line_id=? AND parent_id IS ?", (old_line, old_parent),
-                _ordered_ids(conn, "plan_node", "line_id=? AND parent_id IS ?", (old_line, old_parent)),
-            )
-        siblings = [one for one in _ordered_ids(
-            conn, "plan_node", "line_id=? AND parent_id IS ?", (line_id, parent_id)
-        ) if one != node_id]
-        siblings.insert(0 if after_id is None else siblings.index(after_id) + 1, node_id)
-        _set_order(conn, "plan_node", "line_id=? AND parent_id IS ?", (line_id, parent_id), siblings)
+        move_plan_node_in(conn, node_id, line_id, parent_id, after_id)
         revision = _bump(conn)
     return {"revision": revision}
+
+
+def move_plan_node_in(
+    conn: sqlite3.Connection, node_id: str, line_id: str, parent_id: str | None, after_id: str | None
+) -> None:
+    """`move_plan_node` 那一笔在**已经开着的写事务**里做、不打 revision（采纳「挪计划节点」那一笔，单子 order-adopt-b5：采纳那一层在同一个事务里先比
+    判定读的那几格、再挪，对不上整笔回滚）。校验、拒绝的说法同 `move_plan_node`；新的那一组照这一刻库里那一份现拼。"""
+    node = conn.execute("SELECT * FROM plan_node WHERE id=?", (node_id,)).fetchone()
+    if node is None:
+        raise NotFoundError("没有这个节点")
+    if conn.execute("SELECT 1 FROM story_line WHERE id=?", (line_id,)).fetchone() is None:
+        raise NotFoundError("没有这条故事线")
+    subtree = [str(row[0]) for row in conn.execute(
+        "WITH RECURSIVE subtree(id) AS (SELECT id FROM plan_node WHERE id=? "
+        "UNION ALL SELECT n.id FROM plan_node n JOIN subtree s ON n.parent_id=s.id) "
+        "SELECT id FROM subtree", (node_id,)
+    )]
+    if parent_id is not None:
+        # 先认「挪进自己的子树」：那一种连换线也一样不成立，说它比说「不在这条线上」准。
+        if parent_id in subtree:
+            raise PlanConstraintError("不能挪进它自己或它下面的节点里")
+        parent = conn.execute("SELECT line_id FROM plan_node WHERE id=?", (parent_id,)).fetchone()
+        if parent is None or parent["line_id"] != line_id:
+            raise PlanConstraintError("上级节点不在这条故事线上")
+    if after_id is not None:
+        if after_id == node_id:
+            raise PlanConstraintError("不能排在它自己后面")
+        after = conn.execute("SELECT line_id, parent_id FROM plan_node WHERE id=?", (after_id,)).fetchone()
+        if after is None or after["line_id"] != line_id or after["parent_id"] != parent_id:
+            raise PlanConstraintError("排在它前面的那个节点不在新的那一组兄弟里")
+
+    old_line, old_parent = str(node["line_id"]), node["parent_id"]
+    same_group = old_line == line_id and old_parent == parent_id
+    conn.execute("UPDATE plan_node SET position=? WHERE id=?", (_MOVE_PARKING_POSITION, node_id))
+    conn.execute("UPDATE plan_node SET line_id=?, parent_id=? WHERE id=?", (line_id, parent_id, node_id))
+    if old_line != line_id:
+        descendants = subtree[1:]
+        conn.executemany("UPDATE plan_node SET line_id=? WHERE id=?", [(line_id, one) for one in descendants])
+    if not same_group:
+        _set_order(
+            conn, "plan_node", "line_id=? AND parent_id IS ?", (old_line, old_parent),
+            _ordered_ids(conn, "plan_node", "line_id=? AND parent_id IS ?", (old_line, old_parent)),
+        )
+    siblings = [one for one in _ordered_ids(
+        conn, "plan_node", "line_id=? AND parent_id IS ?", (line_id, parent_id)
+    ) if one != node_id]
+    siblings.insert(0 if after_id is None else siblings.index(after_id) + 1, node_id)
+    _set_order(conn, "plan_node", "line_id=? AND parent_id IS ?", (line_id, parent_id), siblings)
 
 
 def _delete_plan_node_conn(conn: sqlite3.Connection, node_id: str, *, tombstone: bool = False) -> tuple[dict[str, Any], dict[str, Any] | None]:

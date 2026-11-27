@@ -135,15 +135,21 @@ def update_note(
     return {"revision": revision}
 
 
+def move_note_in(conn: sqlite3.Connection, note_id: str, folder_id: str | None) -> None:
+    """`move_note` 那一笔在已经开着的写事务里做、不打 revision（采纳 / 撤回「挪笔记」那一笔，单子 order-adopt-b5：采纳那一层在同一个事务里先比判定
+    读的那一格「它在哪个文件夹」，对不上整笔回滚）。"""
+    if conn.execute("SELECT 1 FROM note WHERE id = ?", (note_id,)).fetchone() is None:
+        raise NotFoundError("no such note")
+    _require_folder(conn, folder_id)
+    conn.execute("UPDATE note SET folder_id = ? WHERE id = ?", (folder_id, note_id))
+
+
 def move_note(package_path: str, note_id: str, folder_id: str | None) -> dict[str, int]:
     """挪一张笔记到那个文件夹（`None` = 最外层）。**不算改了它**：`updated_at` 不动，它在列表里的先后也就不动。"""
     with open_package(package_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
-            if conn.execute("SELECT 1 FROM note WHERE id = ?", (note_id,)).fetchone() is None:
-                raise NotFoundError("no such note")
-            _require_folder(conn, folder_id)
-            conn.execute("UPDATE note SET folder_id = ? WHERE id = ?", (folder_id, note_id))
+            move_note_in(conn, note_id, folder_id)
             revision = _bump_revision(conn)
             conn.commit()
         except Exception:
@@ -152,14 +158,21 @@ def move_note(package_path: str, note_id: str, folder_id: str | None) -> dict[st
     return {"revision": revision}
 
 
+def _delete_note_conn(conn: sqlite3.Connection, note_id: str, *, tombstone: bool = False) -> dict[str, Any] | None:
+    """在给定的写事务里删一条笔记：不提交、不 bump、不存墓碑，交回墓碑那一份（没带 `tombstone` 是 None）。采纳「删笔记」那一笔在同一个事务里先核判定
+    读的那一份正文（单子 order-adopt-b5）。"""
+    if conn.execute("SELECT 1 FROM note WHERE id = ?", (note_id,)).fetchone() is None:
+        raise NotFoundError("no such note")
+    payload = tombstone_more.capture(conn, "noteRemove", note_id) if tombstone else None  # 单 31 第一步 ①
+    conn.execute("DELETE FROM note WHERE id = ?", (note_id,))
+    return payload
+
+
 def delete_note(package_path: str, note_id: str, *, tombstone: bool = False) -> dict[str, Any]:
     with open_package(package_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
-            if conn.execute("SELECT 1 FROM note WHERE id = ?", (note_id,)).fetchone() is None:
-                raise NotFoundError("no such note")
-            payload = tombstone_more.capture(conn, "noteRemove", note_id) if tombstone else None  # 单 31 第一步 ①
-            conn.execute("DELETE FROM note WHERE id = ?", (note_id,))
+            payload = _delete_note_conn(conn, note_id, tombstone=tombstone)
             revision = _bump_revision(conn)
             conn.commit()
         except Exception:
@@ -235,22 +248,37 @@ def rename_note_folder(
     return {"revision": revision}
 
 
+def move_note_folder_in(conn: sqlite3.Connection, folder_id: str, parent_id: str | None) -> None:
+    """`move_note_folder` 那一笔在已经开着的写事务里做、不打 revision（采纳 / 撤回「挪笔记文件夹」那一笔，单子 order-adopt-b5）。套圈照旧 422。"""
+    _folder_title(conn, folder_id)
+    _require_folder(conn, parent_id)
+    if parent_id is not None and parent_id in _folder_subtree(conn, folder_id):
+        raise NoteConstraintError("文件夹不能挪进它自己，也不能挪进它下面的文件夹")
+    conn.execute("UPDATE note_folder SET parent_id = ? WHERE id = ?", (parent_id, folder_id))
+
+
 def move_note_folder(package_path: str, folder_id: str, parent_id: str | None) -> dict[str, int]:
     """把文件夹挪到那个文件夹底下（`None` = 最外层）。**不许挪进它自己、也不许挪进它下面的文件夹**——那样它就挂在自己身上了。"""
     with open_package(package_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
-            _folder_title(conn, folder_id)
-            _require_folder(conn, parent_id)
-            if parent_id is not None and parent_id in _folder_subtree(conn, folder_id):
-                raise NoteConstraintError("文件夹不能挪进它自己，也不能挪进它下面的文件夹")
-            conn.execute("UPDATE note_folder SET parent_id = ? WHERE id = ?", (parent_id, folder_id))
+            move_note_folder_in(conn, folder_id, parent_id)
             revision = _bump_revision(conn)
             conn.commit()
         except Exception:
             conn.rollback()
             raise
     return {"revision": revision}
+
+
+def _delete_note_folder_conn(conn: sqlite3.Connection, folder_id: str, *, tombstone: bool = False) -> dict[str, Any] | None:
+    """在给定的写事务里删一个文件夹：不提交、不 bump、不打存档点、不存墓碑，交回墓碑那一份（没带 `tombstone` 是 None）。里面有东西时先打的那一份存档点
+    要包路径，归 `delete_note_folder`；采纳「删笔记文件夹」那一笔（`adopt_rest5`，单子 order-adopt-b5）只删空的，在同一个事务里先核过空。"""
+    _folder_title(conn, folder_id)
+    payload = tombstone_more.capture(conn, "noteFolderRemove", folder_id) if tombstone else None  # 单 31 第一步 ①
+    # 两个外键都是 ON DELETE CASCADE：删掉这一行，底下的文件夹和笔记跟着走。
+    conn.execute("DELETE FROM note_folder WHERE id = ?", (folder_id,))
+    return payload
 
 
 def delete_note_folder(package_path: str, folder_id: str, *, tombstone: bool = False) -> dict[str, Any]:
@@ -275,9 +303,7 @@ def delete_note_folder(package_path: str, folder_id: str, *, tombstone: bool = F
             before_delete_id: str | None = None
             if len(folders) > 1 or notes:
                 before_delete_id = before_delete_folder(package_path, title)["id"]
-            payload = tombstone_more.capture(conn, "noteFolderRemove", folder_id) if tombstone else None  # 单 31 第一步 ①
-            # 两个外键都是 ON DELETE CASCADE：删掉这一行，底下的文件夹和笔记跟着走。
-            conn.execute("DELETE FROM note_folder WHERE id = ?", (folder_id,))
+            payload = _delete_note_folder_conn(conn, folder_id, tombstone=tombstone)
             revision = _bump_revision(conn)
             conn.commit()
         except Exception:

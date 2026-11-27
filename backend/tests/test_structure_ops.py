@@ -290,36 +290,57 @@ def _ai_hand_round(seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyP
     return str(json.loads(result_json)["results"][0]["message"]), int(seen.get("report", 0))
 
 
+def _backend_decide_round(seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch, item_id: str) -> str:
+    """AI 照作者的话采纳名单内的 `item_id`（第 5 批起 `time.point.move` 搬到后端，`decide_proposals` 自己调后端采纳、不等前端那只手）。"""
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    turns: Iterator[Any] = iter([[("decide_proposals", {"decisions": [{"item_id": item_id, "decision": "adopt"}]})], "好的。"])
+
+    async def stream(_messages: Any, _info: Any) -> Any:
+        step = next(turns, "好的。")
+        if isinstance(step, str):
+            yield step
+            return
+        yield {index: DeltaToolCall(name=name, json_args=json.dumps(args, ensure_ascii=False)) for index, (name, args) in enumerate(step)}
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda *_: FunctionModel(stream_function=stream))
+    response = client.post("/agent/chat", headers={"x-agent-thread-id": THREAD, "x-agent-focus": "{}", "content-type": "application/json"},
+                           json={"threadId": THREAD, "runId": f"run-ai-{item_id}", "messages": [{"id": "m1", "role": "user", "content": "可以，就这样"}],
+                                 "tools": [], "context": [], "forwardedProps": {"contextText": "", "canDecide": True}})
+    assert response.status_code == 200 and "RUN_ERROR" not in response.text, response.text[-800:]
+    conn = sqlite3.connect(seeded / "collab.sqlite3")
+    try:
+        [result_json] = [row[0] for row in conn.execute(
+            "SELECT t.result_json FROM tool_call t JOIN round r ON r.id=t.round_id WHERE r.thread_id=? AND t.tool_name='decide_proposals'",
+            (THREAD,))]
+    finally:
+        conn.close()
+    return str(json.loads(result_json)["results"][0]["message"])
+
+
 # 挪时间点被挡下时回给模型的那一句（CONTROL 11-06；同合同 timeMove.aiHandWhy，这里写死、不读合同）。
 TIME_MOVE_WHY = "挪这个时间点会让几张卡的在场区间颠倒（登场时间排到退场时间后面），要作者自己确认；这一条没有写进作品，留给作者"
 
 
 def test_the_ai_hand_does_not_confirm_and_reports_needs_author(seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """AI 照作者的话采纳一条会颠倒的 `time.point.move`：那只手不替作者确认——不带 `confirmInverted` 去挪，拿到 409 `card_existence_inverts`，
-    照 H1 报没成、code `needs_author`。书不动；回给模型的是挪时间点那一句（会让在场区间颠倒、要作者确认），~~H1 那一句（「覆盖应用」）~~。"""
+    """AI 照作者的话采纳一条会颠倒的 `time.point.move`（第 5 批搬到后端）：后端不替作者确认，直接拒掉、书不动；回给模型的是挪时间点那一句
+    （会让在场区间颠倒、要作者确认），~~H1 那一句（「覆盖应用」）~~。"""
     _bounded(client)
     proposed = agent_tools.propose_time_point_move(str(seeded), THREAD, "round-0", "t1", "sf3", "t5", "挪到案发之后")
     item_id = str(proposed["item"]["id"])
     book = _dump(seeded)
-    moved: dict[str, Any] = {}
-
-    def press() -> None:
-        response = client.put("/time-nodes/t1/location", json=INVERTING)
-        moved["move"] = (response.status_code, response.json().get("error"))
-
-    message, reported = _ai_hand_round(seeded, client, monkeypatch, item_id, press)
-    assert moved == {"move": (409, "card_existence_inverts")} and reported == 200
+    message = _backend_decide_round(seeded, client, monkeypatch, item_id)
     assert _dump(seeded) == book
     item = get_item(seeded, item_id)
     assert item is not None and item["status"] == "pending"
     # 变异点：time.point.move 照旧回 H1 那一句，这里是「作者在提议之后改过这一处……「覆盖应用」」。
-    assert message == f"没采纳成：{TIME_MOVE_WHY}"
+    assert message == f"没采纳：{TIME_MOVE_WHY}"
     assert "覆盖应用" not in message
 
 
 def test_another_kind_reported_needs_author_still_gets_the_h1_sentence(seeded: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """别的类（这里是挪章，也是前端那只手替它按的；~~改时间点的名字~~第 3 批 order-adopt-b3 搬到了后端、不经前端那只手）报 needs_author：照旧回 H1 那一句。"""
-    proposed = agent_tools.propose_chapter_move(str(seeded), THREAD, "round-0", "c1", "v1", "c2", "挪一下")
+    """别的类（这里是合章，第 6 批才搬、仍由前端那只手替它按；~~挪章~~第 5 批、~~改时间点的名字~~第 3 批搬到了后端）报 needs_author：照旧回 H1 那一句。"""
+    proposed = agent_tools.propose_chapter_merge(str(seeded), THREAD, "round-0", ["c1", "c2"], "c1", "合一下")
     message, reported = _ai_hand_round(seeded, client, monkeypatch, str(proposed["item"]["id"]))
     assert reported == 200
     assert message == f"没采纳成：{NEEDS_AUTHOR}"

@@ -71,7 +71,7 @@
       "card_category.settings",
       "story_line.settings"
     ],
-    "rule": "AI（decide_proposals）和全自动替身替作者按「应用」：一律不带 dropValues；收到 409 field_values_would_drop 就照 H1 报没成，code 是 needs_author（路由、格子同 contracts/no-overwrite.json 的 miss）。回给模型的那一句后端照现在的书再算：采纳会清掉作者填的值是 why，不会（那只手是因为原文已变才报的）照旧 needsAuthor.why。这两类不归后端采纳（不在 contracts/adopt-on-backend.json 的 kinds 里），写那一下走的就是 PATCH /card-categories/{id}、PATCH /story-lines/{id}，那里的 409 谁按都拦得住。",
+    "rule": "AI（decide_proposals）和全自动替身替作者按「应用」：一律不带 dropValues；收到 409 field_values_would_drop 就照 H1 报没成，code 是 needs_author（路由、格子同 contracts/no-overwrite.json 的 miss）。回给模型的那一句后端照现在的书再算：采纳会清掉作者填的值是 why，不会（那只手是因为原文已变才报的）照旧 needsAuthor.why。~~这两类不归后端采纳~~：第 5 批（单子 order-adopt-b5）起这两类在 contracts/adopt-on-backend.json 的 kinds 里，后端采纳（adopt_rest5）写那一笔照这一刻的书再算，会清值而没被作者确认（AdoptSeen.dropValues，AI、替身那两路一律没有）就一个字不写，作者那一路回 stale、AI / 替身回 needs_author，回给模型的那一句同上（adopt.needs_author_why）。",
     "why": "采纳这一条会清掉作者在{count}上填过的值（{detail}），要作者自己确认；这一条没有写进作品，留给作者",
     "whyNote": "{count} 是「 2 张卡」/「 3 个节点」（前面带一个空格）；{detail} 逐格：分类是「「境界」2 张、「阵营」的选项「正派」1 张」，节点是「「方向」3 个节点、「作用」的选项「爽点」1 个节点」。"
   }

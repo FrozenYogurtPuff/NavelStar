@@ -250,9 +250,11 @@ KINDS: dict[str, Kind] = {
                                  "改了计划节点「沈砚入巡夜司」的一处对应正文"),
 }
 assert len(KINDS) == 20
-# 名单里拿判定读的那一份书当底稿写的（`wants_work`）= 这二十类 + 第 4 批正文两类（`adopt_text`，单子 order-adopt-b4）。
+# 名单里拿判定读的那一份书当底稿写的（`wants_work`）= 这二十类 + 第 4 批正文两类（`adopt_text`，单子 order-adopt-b4）+ 第 5 批二十一类（另带作者确认过的
+# 那两样，`wants_confirm`，单子 order-adopt-b5，测试在 test_adopt_b5_*.py）。
 assert sorted(KINDS) == sorted(set(json.loads((Path(__file__).resolve().parents[2] / "contracts" / "adopt-on-backend.json").read_text("utf-8"))["kinds"])
-                                - {k for k in adopt.ADOPT_KINDS if not adopt.ADOPT_KINDS[k].wants_work} - adopt_text.TEXT_KINDS)
+                                - {k for k in adopt.ADOPT_KINDS if not adopt.ADOPT_KINDS[k].wants_work or adopt.ADOPT_KINDS[k].wants_confirm}
+                                - adopt_text.TEXT_KINDS)
 
 
 def _value(kind: str, ids: Ids) -> Any:

@@ -428,12 +428,42 @@ def test_a_text_proposal_adopted_from_outside_lands_in_the_book_once_the_author_
         assert [one["status"] for one in _items(seeded)] == ["pending"]
 
 
+@pytest.mark.parametrize("answer", ["accept", "decline"])
+def test_a_chapter_move_adopted_from_outside_lands_in_the_book_once_the_author_confirms(app: Any, seeded: Path, answer: str) -> None:
+    """第 5 批（单子 order-adopt-b5）：挪章搬到后端，外面那一路说「采纳」弹框确认后落进书里（设计 design-mcp 第十二节 2b）；作者不确认一字不写。"""
+    def v1_order() -> list[str]:
+        return [one["id"] for one in sorted((c for c in load_work(seeded)["chapters"] if c["volumeId"] == "v1"), key=lambda c: (c["position"], c["id"]))]
+
+    before = v1_order()
+
+    async def body(client: Client) -> Any:
+        started = await _start(client, "把对质挪到入司后面；可以，就采纳这一条")
+        proposed = await _call(client, "propose_chapter", turn=started["turn"], action="move", id="c6", volume_id="v1", after_id="c1", rationale="挪前")
+        assert "error" not in proposed, proposed
+        return await _call(client, "decide_proposals", turn=started["turn"], author_words="可以，就采纳这一条",
+                           decisions=[{"item_id": proposed["item"]["id"], "decision": "adopt"}])
+
+    result, asked = _run(app, body, answer=answer)
+    assert len(asked) == 1 and "把章节「对质」挪到了「卷一 · 青绫」，排在「入司」后面" in asked[0], asked
+    after = v1_order()
+    if answer == "accept":
+        [row] = result["results"]
+        assert row["outcome"] == "adopted" and row["message"] == "已采纳：把章节「对质」挪到了「卷一 · 青绫」，排在「入司」后面（能撤回）", row
+        assert after == ["c1", "c6", "c2", "c3", "c4", "c5"]
+        assert [one["status"] for one in _items(seeded)] == ["adopted"]
+    else:
+        assert result == {"error": "not_confirmed", "message": mcp_text.CONFIRM_DECLINED}
+        assert after == before
+        assert [one["status"] for one in _items(seeded)] == ["pending"]
+
+
 def test_a_kind_off_the_backend_list_says_needs_web_and_is_not_asked(app: Any, seeded: Path) -> None:
     order = [one["id"] for one in load_work(seeded)["chapters"]]
 
     async def body(client: Client) -> Any:
-        started = await _start(client, "把入司挪到名册后面，可以，就采纳这一条")
-        moved = await _call(client, "propose_chapter", turn=started["turn"], action="move", id="c1", volume_id="v1", after_id="c2", rationale="r")
+        # 名单外的例子换成合章（第 6 批；~~挪章~~第 5 批搬到了后端，单子 order-adopt-b5）。
+        started = await _start(client, "把入司和名册合成一章，可以，就采纳这一条")
+        moved = await _call(client, "propose_chapter_structure", turn=started["turn"], action="merge", ids=["c1", "c2"], keep_id="c1", rationale="r")
         return await _call(client, "decide_proposals", turn=started["turn"], author_words="可以，就采纳这一条",
                            decisions=[{"item_id": moved["item"]["id"], "decision": "adopt"}])
 

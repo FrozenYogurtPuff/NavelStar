@@ -144,9 +144,9 @@ def test_the_stand_in_sees_the_locked_proposal_marked_and_what_it_adopts_there_i
     book: tuple[Path, TestClient], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     package, client = book
-    # 名单外的类（挪章，第 5 批才搬；~~改章名~~第 3 批 order-adopt-b3 搬到了后端、替身拍了后端当场写）：替身只拍板，交给前端那只手。
-    free = _propose(package, "propose_chapter", action="move", id="c1", volume_id="v1", after_id="c2")
-    locked = _propose(package, "propose_chapter", action="move", id="c3", volume_id="v1", after_id="c4")
+    # 名单外的类（合章，第 6 批才搬；~~挪章~~第 5 批 order-adopt-b5、~~改章名~~第 3 批 order-adopt-b3 搬到了后端、替身拍了后端当场写）：替身只拍板，交给前端那只手。
+    free = _propose(package, "propose_chapter_structure", action="merge", ids=["c1", "c2"], keep_id="c1")
+    locked = _propose(package, "propose_chapter_structure", action="merge", ids=["c3", "c4"], keep_id="c3")
     toggle_lock(package, "chapter", "c3")
     stand_in = _StandIn({"decisions": [{"itemId": free, "decision": "adopt"}, {"itemId": locked, "decision": "adopt"},
                                        {"itemId": "no-such-item", "decision": "reject"}], "next": SAY})
@@ -185,7 +185,7 @@ def test_the_stand_in_sees_the_locked_proposal_marked_and_what_it_adopts_there_i
 def test_the_same_item_decided_twice_keeps_only_the_first(book: tuple[Path, TestClient], monkeypatch: pytest.MonkeyPatch) -> None:
     """模型对同一条先采纳、再放弃：只认第一次（采纳），第二次进 `dropped`。不滤的话两条都交给前端，前端先采纳、再放弃同一条。"""
     package, client = book
-    item = _propose(package, "propose_chapter", action="move", id="c1", volume_id="v1", after_id="c2")
+    item = _propose(package, "propose_chapter_structure", action="merge", ids=["c1", "c2"], keep_id="c1")
     _stand_in(monkeypatch, _StandIn({"decisions": [{"itemId": item, "decision": "adopt"}, {"itemId": item, "decision": "reject"}],
                                      "next": SAY}))
     body = _step(client).json()
@@ -201,9 +201,9 @@ def test_a_stored_read_only_mode_no_longer_holds_the_stand_in_back(
     它跑的时候不管书里存的是哪一档都照允许修改·连贯放行，「自动 + 只读」这个组合没了。书里存着只读锁定：采纳照常、只滤逐条锁着的（报它自己那一句），
     简报里没有「只读锁定中」那一句；换回允许修改再问同一步，简报逐字一样、拍板一样。"""
     package, client = book
-    free = _propose(package, "propose_chapter", action="move", id="c1", volume_id="v1", after_id="c2")
-    other = _propose(package, "propose_chapter", action="move", id="c2", volume_id="v1", after_id="c3")
-    locked = _propose(package, "propose_chapter", action="move", id="c3", volume_id="v1", after_id="c4")
+    free = _propose(package, "propose_chapter_structure", action="merge", ids=["c1", "c2"], keep_id="c1")
+    other = _propose(package, "propose_chapter_structure", action="merge", ids=["c5", "c6"], keep_id="c5")
+    locked = _propose(package, "propose_chapter_structure", action="merge", ids=["c3", "c4"], keep_id="c3")
     toggle_lock(package, "chapter", "c3")
     decisions = [{"itemId": free, "decision": "adopt"}, {"itemId": other, "decision": "reject"},
                  {"itemId": locked, "decision": "reject"}]

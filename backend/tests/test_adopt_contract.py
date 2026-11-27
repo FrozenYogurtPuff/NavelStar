@@ -7,6 +7,8 @@
 - `records`：后端 `adopt_record.application_of(apply, before, after, receipt)` 逐字等于期望（过渡期两边拼的记录要能互相撤）；
 - `chapterWrites`：正文两类（第 4 批）每一条能写的 `apply` 写完以后那一章整组节拍范围，`adopt_text.ranges_after` 逐条等于前端
   `shiftBeatRangesAtEdits` 现算冻住的那一份（CONTROL 11-26 定 B）；
+- `groupOrders`：挪动那七种整组写法（第 5 批）每一条能写的 `apply` 挪完以后整组的新先后，`adopt_moves` 写事务里现拼的那一份逐条等于前端
+  `chapterOrderFor` / `beatOrderFor` / `orderAfter` / `slotFor` + `planTimeMove` 现算冻住的那一份（单子 order-adopt-b5）；
 - `undo`：后端 `adopt_undo.assess` 的 `{outcome, apply}` 逐条等于期望。后端判撤不撤得回是对着一本真库（`tombstone.validate`），所以拿用例里的
   `now`（`GET /work` 的形状）建一本临时书再判。
 
@@ -23,8 +25,8 @@ from typing import Any
 
 import pytest
 
-from backend import adopt, adopt_judge, adopt_record, adopt_text, adopt_undo
-from backend.storage import create_package, open_package
+from backend import adopt, adopt_judge, adopt_moves, adopt_record, adopt_text, adopt_undo
+from backend.storage import create_package, load_work, open_package
 
 ROOT = Path(__file__).resolve().parents[2]
 CASES: dict[str, Any] = json.loads((ROOT / "contracts" / "adopt-cases.json").read_text(encoding="utf-8"))
@@ -95,6 +97,41 @@ def test_beat_ranges_after_a_chapter_write_match_the_frontend(case: dict[str, An
     assert adopt_text.ranges_after(case["work"], case["apply"]) == case["expect"], case["name"]
 
 
+def _ordered_ids(rows: Any, **where: Any) -> list[str]:
+    return [str(row["id"]) for row in sorted((row for row in rows if all(row.get(key) == value for key, value in where.items())),
+                                             key=lambda row: (row["position"], row["id"]))]
+
+
+def _group_after_move(work: dict[str, Any], apply: dict[str, Any]) -> dict[str, Any]:
+    to = apply["to"]
+    if to == "chapterMove":
+        return {"group": _ordered_ids(work["chapters"], volumeId=apply["volumeId"])}
+    if to == "beatMove":
+        chapter = next(one for one in work["chapters"] if one["id"] == apply["chapterId"])
+        return {"group": [beat["id"] for beat in sorted(chapter["beats"], key=lambda one: one["position"])]}
+    if to in ("volumeMove", "storyLineMove", "materialMove"):
+        return {"group": _ordered_ids(work[{"volumeMove": "volumes", "storyLineMove": "lines", "materialMove": "materials"}[to]])}
+    if to == "cardCategoryMove":
+        kind = next(one["kind"] for one in work["cardCategories"] if one["id"] == apply["id"])
+        return {"group": _ordered_ids(work["cardCategories"], kind=kind)}
+    assert to == "timePointMove", to
+    return {"group": _ordered_ids(work["timeNodes"], parentId=apply["parentId"])}
+
+
+@pytest.mark.parametrize("case", CASES["groupOrders"], ids=_ids("groupOrders"))
+def test_group_orders_built_in_the_write_transaction_match_the_frontend(case: dict[str, Any], tmp_path: Path) -> None:
+    import backend.app  # noqa: F401 — 卡、分类的读法随 app 登记（load_work 要它们）
+
+    package = _book_of(case["work"], tmp_path)
+    old_parent = next((one["parentId"] for one in case["work"]["timeNodes"] if one["id"] == case["apply"].get("id")), None)
+    adopt_moves.UNDO_WRITES[case["apply"]["to"]](str(package), case["apply"], load_work(package))
+    work = load_work(package)
+    got = _group_after_move(work, case["apply"])
+    if "vacated" in case["expect"]:
+        got["vacated"] = _ordered_ids(work["timeNodes"], parentId=old_parent)
+    assert got == case["expect"], case["name"]
+
+
 # —— 覆盖 ——
 
 def test_the_list_equals_the_registry_and_the_judges() -> None:
@@ -125,3 +162,10 @@ def test_every_text_kind_has_chapter_writes_for_judged_and_undone_applies() -> N
     for kind in adopt_text.TEXT_KINDS:
         assert any(name.startswith(kind) and "撤得回" not in name for name in names), kind
         assert any(name.startswith(kind) and "撤得回" in name for name in names), kind
+
+
+def test_every_group_writing_has_a_group_order_case() -> None:
+    """挪动七种整组写法：每一种都在合同 `groupOrders` 里有前端现算的整组先后用例（单子 order-adopt-b5）。"""
+    assert {case["apply"]["to"] for case in CASES["groupOrders"]} == {
+        "chapterMove", "beatMove", "volumeMove", "storyLineMove", "materialMove", "cardCategoryMove", "timePointMove",
+    }

@@ -880,6 +880,25 @@ TOMBSTONE_APPLICATION_KINDS: frozenset[str] = frozenset(
     {"timePointRemove", "planNodeRemove", "relationRemove", "conceptRemove", "chapterRemove", "beatRemove", "planNodeRefRemove"}
 )
 
+# 第 5 批那八类删除（单子 order-adopt-b5，CONTROL 11-27 定 ①：同第 1 批改走墓碑）：后端采纳记 `{kind, targetId, tombstoneId}`（记录的类名照旧），撤回放回墓碑
+# （`adopt_rest5`）。~~照记录重建~~那一种（`APPLICATION_FIELDS` 里那一份）照旧收、照旧撤（老记录，后端照它用建行的函数建回来）。记录类 → 墓碑的种类：删卷带墓碑
+# 记成 `volumeDissolve`（`manuscript.delete_volume`），别的同名。`targetId` 对着提议 target 里的哪一格。
+REMOVAL_TOMBSTONE_KINDS: dict[str, str] = {
+    "writingRuleRemove": "writingRuleRemove", "materialRemove": "materialRemove", "noteRemove": "noteRemove",
+    "noteFolderRemove": "noteFolderRemove", "storyLineRemove": "storyLineRemove", "cardCategoryRemove": "cardCategoryRemove",
+    "volumeRemove": "volumeDissolve", "timeFolderDissolve": "timeFolderDissolve",
+}
+REMOVAL_TOMBSTONE_TARGET_KEYS: dict[str, str] = {
+    "writingRuleRemove": "ruleId", "materialRemove": "materialId", "noteRemove": "noteId", "noteFolderRemove": "folderId",
+    "storyLineRemove": "id", "cardCategoryRemove": "id", "volumeRemove": "volumeId", "timeFolderDissolve": "folderId",
+}
+REMOVAL_TOMBSTONE_FIELDS = frozenset({"kind", "targetId", "tombstoneId"})
+
+
+def is_removal_tombstone_record(application: Any) -> bool:
+    """第 5 批那八类删除的墓碑形状（`{kind, targetId, tombstoneId}`）；照记录重建的老形状不是。"""
+    return isinstance(application, dict) and application.get("kind") in REMOVAL_TOMBSTONE_KINDS and set(application) == REMOVAL_TOMBSTONE_FIELDS
+
 
 _APPLICATION_KINDS = {
     "chapter", "node", "card", "timePointEdit", "cardExistence", "timePointAdd",
@@ -1360,6 +1379,11 @@ def _validate_application(application: Any) -> dict[str, Any]:
     kind = application["kind"]
     if kind not in _APPLICATION_KINDS:
         raise ChangeApplicationError("bad_application")
+    if is_removal_tombstone_record(application):
+        # 第 5 批那八类删除的墓碑形状（同第 1 批那七类）：两格都是不空的字（墓碑本身在 `update_status` 里核）。
+        if not (_is_str(application["targetId"]) and application["targetId"] and _is_str(application["tombstoneId"]) and application["tombstoneId"]):
+            raise ChangeApplicationError("bad_application")
+        return application
     # 可选的那几格（`OPTIONAL_APPLICATION_FIELDS`）先拿掉，剩下的照旧恰好是新形状或老形状。
     keys = set(application) - OPTIONAL_APPLICATION_FIELDS.get(kind, frozenset())
     legacy = keys == LEGACY_APPLICATION_FIELDS.get(kind)
@@ -2080,7 +2104,11 @@ def update_status(
                 application["kind"] == "conceptRemove" and application["targetId"] != json.loads(row["target_json"]).get("id")
             ):
                 raise ChangeApplicationError("bad_application")
-            if application["kind"] == "chapterSplit":
+            if is_removal_tombstone_record(application):
+                # 第 5 批那八类删除的墓碑形状（CONTROL 11-27 定 ①）：删的就是提议 target 那一样（墓碑另在下面核）。
+                if application["targetId"] != json.loads(row["target_json"]).get(REMOVAL_TOMBSTONE_TARGET_KEYS[application["kind"]]):
+                    raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "chapterSplit":
                 if any(application[key] != payload.get(key) for key in ("chapterId", "newChapterId", "offset", "newTitle")):
                     raise ChangeApplicationError("bad_application")
             elif application["kind"] == "chapterMerge":
@@ -2220,10 +2248,11 @@ def update_status(
                     raise ChangeApplicationError(str(exc)) from exc
         note_sql = row["outcome_note"] if outcome_note is _UNSET else outcome_note
         if status == "adopted":
-            if application is not None and application["kind"] in TOMBSTONE_APPLICATION_KINDS:
+            if application is not None and (application["kind"] in TOMBSTONE_APPLICATION_KINDS or is_removal_tombstone_record(application)):
                 from .tombstone import get
                 tombstone = get(str(package), application["tombstoneId"])
-                if tombstone is None or tombstone["kind"] != application["kind"] or tombstone["targetId"] != application["targetId"]:
+                tomb_kind = REMOVAL_TOMBSTONE_KINDS.get(application["kind"], application["kind"])
+                if tombstone is None or tombstone["kind"] != tomb_kind or tombstone["targetId"] != application["targetId"]:
                     raise ChangeApplicationError("bad_application")
             written = conn.execute(
                 "UPDATE change_item SET status=?, application_json=?, adopted_at=?, outcome_note=?, rejected_by_item_id=NULL WHERE id=?"

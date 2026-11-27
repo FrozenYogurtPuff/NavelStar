@@ -6,6 +6,7 @@ import movedRaw from "../../contracts/adopt-on-backend.json?raw";
 import type { ChangeItemView } from "./api/writes";
 import { applicationOf, assess, assessUndo, changeKinds, type ChangeApply, type TombstoneRead, type UndoApply } from "./changeList";
 import { shiftBeatRangesAtEdits } from "./manuscript";
+import { chapterPositionAfter, chapterSiblings, moveTimeNode, positionAfter, positionAfterByPosition } from "./model";
 import { backendRecordOf } from "./test-fixtures/backendRecord";
 import type { Work } from "./types";
 import { undoWorkOf, workTextOf } from "./variants/VariantAWrite";
@@ -25,7 +26,8 @@ type Case = { name: string; work: Work; item: ChangeItemView; expect: Expect<Cha
 type RecordCase = { name: string; apply: ChangeApply; before: Work; after: Work; receipt: Record<string, unknown>; expect: unknown };
 type UndoCase = { name: string; item: ChangeItemView; now: Work; tombstone: TombstoneRead | null; expect: Expect<UndoApply> };
 type ChapterWrite = { name: string; work: Work; apply: Extract<ChangeApply, { to: "chapter" }>; expect: { beatId: string; range: { start: number; end: number } | null }[] };
-type Contract = { kinds: string[]; cases: Case[]; records: RecordCase[]; undo: UndoCase[]; chapterWrites: ChapterWrite[] };
+type GroupOrder = { name: string; work: Work; apply: ChangeApply | UndoApply; expect: { group: string[]; vacated?: string[] } };
+type Contract = { kinds: string[]; cases: Case[]; records: RecordCase[]; undo: UndoCase[]; chapterWrites: ChapterWrite[]; groupOrders: GroupOrder[] };
 
 const contract = JSON.parse(casesRaw) as Contract;
 
@@ -118,6 +120,78 @@ describe("正文写完以后的节拍范围（contracts/adopt-cases.json 的 cha
       const current = Object.fromEntries(beats.map((beat) => [beat.id, beat.range]));
       const { ranges } = shiftBeatRangesAtEdits(one.apply.text, one.apply.edits ?? [], offsets, current, null);
       expect(beats.map((beat) => ({ beatId: beat.id, range: ranges[beat.id] ?? null }))).toEqual(one.expect);
+    });
+  }
+});
+
+/*
+  挪动那几类挪完以后整组的新先后（第 5 批，单子 order-adopt-b5；contracts/adopt-cases.json 的 groupOrders）：期望值是生成脚本拿前端拼整组那几个函数现算冻住的，后端
+  `adopt_moves` 写事务里现拼的那一份照它逐条比（`test_adopt_b5_moves.py`）。`VariantAWrite` 里那几个（`chapterOrderFor` / `beatOrderFor` / `orderAfter`、`slotFor` + 会话
+  `planTimeMove`）是组件里的闭包、不导出，这里照它们拿同几个 `model.ts` 函数一行一行拼（同生成脚本那一份）：哪个函数的算法动了，这里红。
+*/
+function orderAfterLike(rows: readonly { id: string; position: number }[], id: string, afterId: string | null): string[] {
+  const rest = rows.filter((one) => one.id !== id);
+  const slot = rest.length === rows.length ? null : positionAfterByPosition(rest, afterId);
+  if (slot === null) throw new Error(`落不下：${id} 排在 ${afterId ?? "最前"} 后面`);
+  const order = [...rest].sort((a, b) => a.position - b.position).map((one) => one.id);
+  order.splice(slot, 0, id);
+  return order;
+}
+
+function frontendGroupOrder(work: Work, apply: ChangeApply | UndoApply): { group: string[]; vacated?: string[] } {
+  switch (apply.to) {
+    case "chapterMove": {
+      const rest = work.chapters.filter((one) => one.id !== apply.chapterId);
+      const slot = rest.length === work.chapters.length ? null : chapterPositionAfter(rest, apply.volumeId, apply.afterId);
+      if (slot === null) throw new Error("chapterOrderFor 落不下");
+      const order = chapterSiblings(rest, apply.volumeId).map((one) => one.id);
+      order.splice(slot, 0, apply.chapterId);
+      return { group: order };
+    }
+    case "beatMove": {
+      const beats = work.chapters.find((one) => one.id === apply.chapterId)?.beats ?? [];
+      const rest = beats.filter((one) => one.id !== apply.beatId);
+      const slot = rest.length === beats.length ? null : positionAfterByPosition(rest, apply.afterId);
+      if (slot === null) throw new Error("beatOrderFor 落不下");
+      const order = [...rest].sort((a, b) => a.position - b.position).map((one) => one.id);
+      order.splice(slot, 0, apply.beatId);
+      return { group: order };
+    }
+    case "volumeMove":
+      return { group: orderAfterLike(work.volumes, apply.volumeId, apply.afterId) };
+    case "storyLineMove":
+      return { group: orderAfterLike(work.lines, apply.id, apply.afterId) };
+    case "materialMove":
+      return { group: orderAfterLike(work.materials, apply.materialId, apply.afterId) };
+    case "cardCategoryMove": {
+      const category = work.cardCategories.find((one) => one.id === apply.id);
+      if (category === undefined) throw new Error("分类不在");
+      return { group: orderAfterLike(work.cardCategories.filter((one) => one.kind === category.kind), apply.id, apply.afterId) };
+    }
+    case "timePointMove": {
+      const slot = positionAfter(work.timeNodes, apply.parentId, apply.afterId);
+      if (slot === null) throw new Error("slotFor 落不下");
+      const node = work.timeNodes.find((one) => one.id === apply.id);
+      if (node === undefined) throw new Error("时间点不在");
+      const moved = moveTimeNode(work.timeNodes, apply.id, apply.parentId, slot);
+      const order = (parentId: string | null) =>
+        moved.filter((one) => one.parentId === parentId).sort((a, b) => a.position - b.position).map((one) => one.id);
+      return node.parentId === apply.parentId ? { group: order(apply.parentId) } : { group: order(apply.parentId), vacated: order(node.parentId) };
+    }
+    default:
+      throw new Error(`不是整组那几类：${apply.to}`);
+  }
+}
+
+describe("挪动那几类整组的新先后（contracts/adopt-cases.json 的 groupOrders）", () => {
+  it("七种整组写法都有用例", () => {
+    expect(new Set(contract.groupOrders.map((one) => one.apply.to))).toEqual(
+      new Set(["chapterMove", "beatMove", "volumeMove", "storyLineMove", "materialMove", "cardCategoryMove", "timePointMove"]),
+    );
+  });
+  for (const one of contract.groupOrders) {
+    it(one.name, () => {
+      expect(frontendGroupOrder(one.work, one.apply)).toEqual(one.expect);
     });
   }
 });

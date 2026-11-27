@@ -119,4 +119,5 @@ def test_the_ai_hand_sentence_and_kinds_are_the_ones_in_the_contract() -> None:
     assert adopt.FIELDS_NEEDS_AUTHOR == spec["why"]
     assert set(spec["kinds"]) == set(adopt.FIELDS_KINDS)
     on_backend = json.loads((ROOT / "contracts" / "adopt-on-backend.json").read_text(encoding="utf-8"))["kinds"]
-    assert not set(spec["kinds"]) & set(on_backend) and not set(spec["kinds"]) & set(adopt.ADOPT_KINDS)
+    # ~~这两类不归后端采纳~~：第 5 批（单子 order-adopt-b5）起在名单里，AI / 替身那两路会清值的由后端写那一笔挡下（`adopt_rest5`，`NeedsConfirm` → needs_author）。
+    assert set(spec["kinds"]) <= set(on_backend) and set(spec["kinds"]) <= set(adopt.ADOPT_KINDS)

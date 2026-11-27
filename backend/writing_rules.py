@@ -101,10 +101,16 @@ def update_writing_rule(package_path: str, rid: str, changes: dict[str,Any], bas
         c.execute(f'UPDATE writing_rule SET {", ".join(sets)} WHERE id=?',vals); c.execute('UPDATE work SET revision=revision+1 WHERE id=1'); rev=c.execute('SELECT revision FROM work WHERE id=1').fetchone()[0]; c.commit()
     return {'revision':rev}
 
+def _delete_writing_rule_conn(c: Any, rid: str, *, tombstone: bool = False) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """在给定的写事务里删一条守则：不提交、不 bump、不存墓碑（采纳「删守则」那一笔在同一个事务里先核判定读的那一份，单子 order-adopt-b5）。"""
+    if c.execute('SELECT 1 FROM writing_rule WHERE id=?',(rid,)).fetchone() is None: raise NotFoundError('no such writing rule')
+    payload = tombstone_more.capture(c, 'writingRuleRemove', rid) if tombstone else None  # 单 31 第一步 ①
+    c.execute('DELETE FROM writing_rule WHERE id=?',(rid,))
+    return {'deleted':[rid]}, payload
+
 def delete_writing_rule(package_path: str, rid: str, *, tombstone: bool = False) -> dict[str,Any]:
     with open_package(package_path) as c:
         c.execute('BEGIN IMMEDIATE')
-        if c.execute('SELECT 1 FROM writing_rule WHERE id=?',(rid,)).fetchone() is None: raise NotFoundError('no such writing rule')
-        payload = tombstone_more.capture(c, 'writingRuleRemove', rid) if tombstone else None  # 单 31 第一步 ①
-        c.execute('DELETE FROM writing_rule WHERE id=?',(rid,)); c.execute('UPDATE work SET revision=revision+1 WHERE id=1'); rev=c.execute('SELECT revision FROM work WHERE id=1').fetchone()[0]; c.commit()
-    return tombstone_more.attach(package_path, {'revision':rev,'deleted':[rid]}, 'writingRuleRemove', rid, payload)
+        body, payload = _delete_writing_rule_conn(c, rid, tombstone=tombstone)
+        c.execute('UPDATE work SET revision=revision+1 WHERE id=1'); rev=c.execute('SELECT revision FROM work WHERE id=1').fetchone()[0]; c.commit()
+    return tombstone_more.attach(package_path, {'revision':rev,**body}, 'writingRuleRemove', rid, payload)

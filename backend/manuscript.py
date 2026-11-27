@@ -18,6 +18,7 @@ from .plan import (
     _set_order,
     _validate_id,
     _write_package,
+    place_after,
 )
 from .storage import (
     NotFoundError,
@@ -240,29 +241,45 @@ def delete_chapter(
 
 
 def relocate_chapter(package_path: str | Path, chapter_id: str, *, volume_id: str | None, ordered_sibling_ids: list[str]) -> dict[str, int]:
-    if len(ordered_sibling_ids) != len(set(ordered_sibling_ids)):
-        raise PlanConstraintError("ordered sibling ids must be unique")
     with _write_package(package_path) as conn:
-        chapter = conn.execute("SELECT id, volume_id FROM chapter WHERE id = ?", (chapter_id,)).fetchone()
-        if chapter is None:
-            raise NotFoundError("no such chapter")
-        if volume_id is not None:
-            _volume(conn, volume_id)
-        old_volume = chapter["volume_id"]
-        old_order = [r[0] for r in conn.execute("SELECT id FROM chapter WHERE volume_id IS ? ORDER BY position", (old_volume,)) if r[0] != chapter_id]
-        target_existing = [r[0] for r in conn.execute("SELECT id FROM chapter WHERE volume_id IS ? ORDER BY position", (volume_id,)) if r[0] != chapter_id]
-        expected = set(target_existing) | {chapter_id}
-        if len(ordered_sibling_ids) != len(expected) or set(ordered_sibling_ids) != expected:
-            raise PlanConstraintError("ordered sibling ids must be the complete target sibling group")
-        affected = list(dict.fromkeys([*old_order, *target_existing, chapter_id]))
-        conn.executemany("UPDATE chapter SET position = ? WHERE id = ?", [(-1000000000-i, x) for i,x in enumerate(affected)])
-        if old_volume != volume_id:
-            conn.execute("UPDATE chapter SET volume_id = ? WHERE id = ?", (volume_id, chapter_id))
-        if old_volume != volume_id:
-            conn.executemany("UPDATE chapter SET position = ? WHERE id = ?", [(i,x) for i,x in enumerate(old_order)])
-        conn.executemany("UPDATE chapter SET position = ? WHERE id = ?", [(i,x) for i,x in enumerate(ordered_sibling_ids)])
+        _relocate_chapter_in(conn, chapter_id, volume_id, ordered_sibling_ids)
         revision = _bump_revision(conn)
     return {"revision": revision}
+
+
+def _relocate_chapter_in(conn: sqlite3.Connection, chapter_id: str, volume_id: str | None, ordered_sibling_ids: list[str]) -> None:
+    """`relocate_chapter` 那一笔在已经开着的写事务里做、不打 revision：目标那一组要给全（422 照旧）。"""
+    if len(ordered_sibling_ids) != len(set(ordered_sibling_ids)):
+        raise PlanConstraintError("ordered sibling ids must be unique")
+    chapter = conn.execute("SELECT id, volume_id FROM chapter WHERE id = ?", (chapter_id,)).fetchone()
+    if chapter is None:
+        raise NotFoundError("no such chapter")
+    if volume_id is not None:
+        _volume(conn, volume_id)
+    old_volume = chapter["volume_id"]
+    old_order = [r[0] for r in conn.execute("SELECT id FROM chapter WHERE volume_id IS ? ORDER BY position", (old_volume,)) if r[0] != chapter_id]
+    target_existing = [r[0] for r in conn.execute("SELECT id FROM chapter WHERE volume_id IS ? ORDER BY position", (volume_id,)) if r[0] != chapter_id]
+    expected = set(target_existing) | {chapter_id}
+    if len(ordered_sibling_ids) != len(expected) or set(ordered_sibling_ids) != expected:
+        raise PlanConstraintError("ordered sibling ids must be the complete target sibling group")
+    affected = list(dict.fromkeys([*old_order, *target_existing, chapter_id]))
+    conn.executemany("UPDATE chapter SET position = ? WHERE id = ?", [(-1000000000-i, x) for i,x in enumerate(affected)])
+    if old_volume != volume_id:
+        conn.execute("UPDATE chapter SET volume_id = ? WHERE id = ?", (volume_id, chapter_id))
+    if old_volume != volume_id:
+        conn.executemany("UPDATE chapter SET position = ? WHERE id = ?", [(i,x) for i,x in enumerate(old_order)])
+    conn.executemany("UPDATE chapter SET position = ? WHERE id = ?", [(i,x) for i,x in enumerate(ordered_sibling_ids)])
+
+
+def move_chapter_after(conn: sqlite3.Connection, chapter_id: str, volume_id: str | None, after_id: str | None) -> None:
+    """挪一章进 `volume_id` 那一组（`None` = 不分卷那一组）、排在 `after_id` 后面（采纳「挪章」那一笔，单子 order-adopt-b5）：收已经开着的写事务、
+    不打 revision。目标那一组照**这一刻**库里那一份现拼（`place_after`，CONTROL 11-27 定）——~~前端照页面上那一份拼好发 `PUT …/location`~~：第 3 批
+    一起采纳里后端先删了同卷一章、老路挪同卷章那一份就旧了，422；读和写之间作者换了同卷别的章的先后，整组照旧那一份盖下去、不报错。章、卷不在、
+    落点不在那一组里都是 `NotFoundError`。原来那一组照旧压实（`_relocate_chapter_in`）。"""
+    if conn.execute("SELECT 1 FROM chapter WHERE id = ?", (chapter_id,)).fetchone() is None:
+        raise NotFoundError("no such chapter")
+    target = [str(r[0]) for r in conn.execute("SELECT id FROM chapter WHERE volume_id IS ? ORDER BY position, id", (volume_id,))]
+    _relocate_chapter_in(conn, chapter_id, volume_id, place_after(target, chapter_id, after_id))
 
 def create_volume(package_path: str, data: dict[str, Any]) -> dict[str, int]:
     """Create a volume, appending positions beyond the current end."""
@@ -303,6 +320,13 @@ def reorder_volumes(package_path: str, volume_ids: list[str]) -> dict[str, int]:
     return {"revision": revision}
 
 
+def move_volume_after(conn: sqlite3.Connection, volume_id: str, after_id: str | None) -> None:
+    """挪一卷、排在 `after_id` 后面（采纳「挪卷」那一笔，单子 order-adopt-b5）：收已经开着的写事务、不打 revision，全书那一组照这一刻库里那一份现拼
+    （同 `move_chapter_after`）。卷不在、落点不在都是 `NotFoundError`。`PUT /volumes/order` 照旧收整组（`reorder_volumes`）。"""
+    _volume(conn, volume_id)
+    _set_order(conn, "volume", "1=1", (), place_after(_ordered_ids(conn, "volume"), volume_id, after_id))
+
+
 def delete_volume(
     package_path: str, volume_id: str, *, merge_chapters: bool = False, tombstone: bool = False
 ) -> dict[str, Any]:
@@ -317,18 +341,27 @@ def delete_volume(
     volume goes with its outline. No chapter's place in the book changes.
     """
     with _write_package(package_path) as conn:
-        _volume(conn, volume_id)
-        # 单 31 第一步 ①：带 `?tombstone=1` 删的，删之前记下卷和它的章（拿回走通用口子）。
-        payload = tombstone_more.capture(conn, "volumeDissolve", volume_id) if tombstone else None
-        chapters = _ordered_ids(conn, "chapter", "volume_id IS ?", (volume_id,))
-        if chapters and not merge_chapters:
-            raise PlanConstraintError("volume still holds chapters; move them out first")
-        if chapters:
-            _merge_away_chapters(conn, volume_id, chapters)
-        conn.execute("DELETE FROM volume WHERE id = ?", (volume_id,))
-        _set_order(conn, "volume", "1=1", (), _ordered_ids(conn, "volume"))
+        payload = _delete_volume_conn(conn, volume_id, merge_chapters=merge_chapters, tombstone=tombstone)
         revision = _bump(conn)
     return tombstone_more.attach(package_path, {"revision": revision}, "volumeDissolve", volume_id, payload)
+
+
+def _delete_volume_conn(
+    conn: sqlite3.Connection, volume_id: str, *, merge_chapters: bool = False, tombstone: bool = False
+) -> dict[str, Any] | None:
+    """``delete_volume`` inside an open write transaction: no commit, no revision bump, no tombstone saved — hands back the captured
+    tombstone payload (None without ``tombstone``). 采纳「删卷」那一笔（`adopt_rest5`，单子 order-adopt-b5）在同一个事务里先核「卷里没有章」。"""
+    _volume(conn, volume_id)
+    # 单 31 第一步 ①：带 `?tombstone=1` 删的，删之前记下卷和它的章（拿回走通用口子）。
+    payload = tombstone_more.capture(conn, "volumeDissolve", volume_id) if tombstone else None
+    chapters = _ordered_ids(conn, "chapter", "volume_id IS ?", (volume_id,))
+    if chapters and not merge_chapters:
+        raise PlanConstraintError("volume still holds chapters; move them out first")
+    if chapters:
+        _merge_away_chapters(conn, volume_id, chapters)
+    conn.execute("DELETE FROM volume WHERE id = ?", (volume_id,))
+    _set_order(conn, "volume", "1=1", (), _ordered_ids(conn, "volume"))
+    return payload
 
 
 def _merge_away_chapters(conn: sqlite3.Connection, volume_id: str, moving: list[str]) -> None:
@@ -714,3 +747,31 @@ def reorder_beats(package_path: str, chapter_id: str, beat_ids: list[str]) -> di
             )
             revision = _bump_revision(conn)
         return {"revision": revision}
+
+
+def move_beat_after(conn: sqlite3.Connection, chapter_id: str, beat_id: str, after_id: str | None) -> None:
+    """本章里挪一个节拍、排在 `after_id` 后面（采纳「挪节拍」那一笔，单子 order-adopt-b5）：收已经开着的写事务、不打 revision，本章整组照这一刻库里
+    那一份现拼（同 `move_chapter_after`）。章不在、节拍不在这一章、落点不在本章都是 `NotFoundError`。`PUT …/beats/order` 照旧收整组。"""
+    _chapter(conn, chapter_id)
+    current = [str(row[0]) for row in conn.execute("SELECT id FROM beat WHERE chapter_id = ? ORDER BY position, id", (chapter_id,))]
+    if beat_id not in current:
+        raise NotFoundError("no such beat in this chapter")
+    ordered = place_after(current, beat_id, after_id)
+    conn.executemany("UPDATE beat SET position = ? WHERE id = ?", [(-1000000000 - index, one) for index, one in enumerate(ordered)])
+    conn.executemany("UPDATE beat SET position = ? WHERE id = ?", [(index, one) for index, one in enumerate(ordered)])
+
+
+def set_beat_range_in(conn: sqlite3.Connection, beat_id: str, value: dict[str, int] | None) -> None:
+    """改一个节拍的正文范围（采纳 / 撤回「改节拍范围」那一笔，单子 order-adopt-b5）：收已经开着的写事务、不打 revision，采纳那一层先在同一个事务里比
+    过判定读的那一份范围（底稿）。范围照**已存的**正文查（UTF-16）、不压本章别的节拍（跳过它自己），不过就 `PackageError`，同 `PATCH /beats/{id}`。"""
+    row = conn.execute(
+        "SELECT b.chapter_id, c.text FROM beat b JOIN chapter c ON c.id = b.chapter_id WHERE b.id = ?", (beat_id,),
+    ).fetchone()
+    if row is None:
+        raise NotFoundError("no such beat")
+    _validate_range(value, utf16_len(str(row["text"])))
+    _validate_no_overlap(conn, row["chapter_id"], beat_id, value)
+    conn.execute(
+        "UPDATE beat SET range_start = ?, range_end = ? WHERE id = ?",
+        (None if value is None else value["start"], None if value is None else value["end"], beat_id),
+    )

@@ -419,8 +419,20 @@ def update_category(
     （连各时间点的历史），没带 `dropValues: true` 回 409（`FieldValuesWouldDropError`，带着确认框要的数），带了就在同一个事务里
     一起清掉（`_drop_values`）。
 
-    `base`（BASECHECK）：名字 / 模板 / 描述三格改之前的值；字段表（`fields` + `dropValues`）整份换的那一种不收底稿（第 5 批再说）。
+    `base`（BASECHECK）：名字 / 模板 / 描述三格改之前的值；字段表（`fields` + `dropValues`）整份换的那一种不收底稿（HTTP 这一条照旧不收；采纳那一笔
+    的底稿由 `adopt_rest5` 在同一个事务里自己比，单子 order-adopt-b5）。
     """
+    with _write_package(package_path) as conn:
+        _update_category_conn(conn, category_id, changes, base)
+        revision = _bump_revision(conn)
+    return {"revision": revision}
+
+
+def _update_category_conn(
+    conn: sqlite3.Connection, category_id: str, changes: dict[str, Any], base: Mapping[str, Any] | None = None
+) -> None:
+    """`update_category` 那一笔在给定的写事务里做、不打 revision（采纳 / 撤回「改分类的设置」那一笔，单子 order-adopt-b5：采纳那一层在同一个事务里先比
+    判定读的那一份字段表、记下清掉了哪些值、撤回连清掉的值一起写回）。规矩、拒绝的说法同 `update_category`。"""
     drop_values = bool(changes.pop("dropValues", False))
     changes = {key: value for key, value in changes.items() if value is not None}
     if not changes:
@@ -429,39 +441,36 @@ def update_category(
     if name is not None:
         _require_name(name)
     new_fields = field_templates.normalize_template(changes["fields"]) if "fields" in changes else None
-    with _write_package(package_path) as conn:
-        row = _require_category(conn, category_id)
-        base_check.verify(
-            base,
-            {key: changes[key] for key in ("name", "template", "description") if key in changes},
-            {"name": row["name"], "template": row["template"], "description": row["description"]},
-        )
-        kind = _kind(str(row["kind"]))
-        old_name = str(row["name"])
-        if name is not None and name != old_name:
-            clash = conn.execute(
-                "SELECT 1 FROM card_category WHERE kind=? AND name=? AND id<>?", (kind, name, category_id)
-            ).fetchone()
-            if clash is not None:
-                raise CategoryConflictError("category already exists")
-            conn.execute(f"UPDATE {kind} SET type=? WHERE type=?", (name, old_name))
-            conn.execute("UPDATE card_category SET name=? WHERE id=?", (name, category_id))
-        if changes.get("template") is not None:
-            conn.execute("UPDATE card_category SET template=? WHERE id=?", (changes["template"], category_id))
-        if changes.get("description") is not None:
-            conn.execute("UPDATE card_category SET description=? WHERE id=?", (changes["description"], category_id))
-        if new_fields is not None:
-            old_fields = field_templates.loads(row["fields"])
-            field_templates.require_same_types(old_fields, new_fields)
-            old_ids = {str(field["id"]) for field in old_fields}
-            _require_fresh_field_ids(conn, category_id, [str(field["id"]) for field in new_fields if str(field["id"]) not in old_ids])
-            impact = _fields_impact(conn, old_fields, new_fields)
-            if impact["cards"] and not drop_values:
-                raise FieldValuesWouldDropError(impact)
-            _drop_values(conn, old_fields, new_fields)
-            conn.execute("UPDATE card_category SET fields=? WHERE id=?", (field_templates.dumps(new_fields), category_id))
-        revision = _bump_revision(conn)
-    return {"revision": revision}
+    row = _require_category(conn, category_id)
+    base_check.verify(
+        base,
+        {key: changes[key] for key in ("name", "template", "description") if key in changes},
+        {"name": row["name"], "template": row["template"], "description": row["description"]},
+    )
+    kind = _kind(str(row["kind"]))
+    old_name = str(row["name"])
+    if name is not None and name != old_name:
+        clash = conn.execute(
+            "SELECT 1 FROM card_category WHERE kind=? AND name=? AND id<>?", (kind, name, category_id)
+        ).fetchone()
+        if clash is not None:
+            raise CategoryConflictError("category already exists")
+        conn.execute(f"UPDATE {kind} SET type=? WHERE type=?", (name, old_name))
+        conn.execute("UPDATE card_category SET name=? WHERE id=?", (name, category_id))
+    if changes.get("template") is not None:
+        conn.execute("UPDATE card_category SET template=? WHERE id=?", (changes["template"], category_id))
+    if changes.get("description") is not None:
+        conn.execute("UPDATE card_category SET description=? WHERE id=?", (changes["description"], category_id))
+    if new_fields is not None:
+        old_fields = field_templates.loads(row["fields"])
+        field_templates.require_same_types(old_fields, new_fields)
+        old_ids = {str(field["id"]) for field in old_fields}
+        _require_fresh_field_ids(conn, category_id, [str(field["id"]) for field in new_fields if str(field["id"]) not in old_ids])
+        impact = _fields_impact(conn, old_fields, new_fields)
+        if impact["cards"] and not drop_values:
+            raise FieldValuesWouldDropError(impact)
+        _drop_values(conn, old_fields, new_fields)
+        conn.execute("UPDATE card_category SET fields=? WHERE id=?", (field_templates.dumps(new_fields), category_id))
 
 
 def delete_impact(package_path: str | Path, category_id: str) -> dict[str, Any]:
@@ -493,14 +502,20 @@ def delete_impact(package_path: str | Path, category_id: str) -> dict[str, Any]:
 def delete_category(package_path: str | Path, category_id: str, *, tombstone: bool = False) -> dict[str, Any]:
     """删一个分类：同一类里用它的卡变成未分类（分类清成空串），回清了几张（`cleared`）。"""
     with _write_package(package_path) as conn:
-        row = _require_category(conn, category_id)
-        payload = tombstone_more.capture(conn, "cardCategoryRemove", category_id) if tombstone else None  # 单 31 第一步 ①
-        kind = _kind(str(row["kind"]))
-        cleared = conn.execute(f"UPDATE {kind} SET type='' WHERE type=?", (str(row["name"]),)).rowcount
-        conn.execute("DELETE FROM card_category WHERE id=?", (category_id,))
-        _renumber(conn, kind)
+        body, payload = _delete_category_conn(conn, category_id, tombstone=tombstone)
         revision = _bump_revision(conn)
-    return tombstone_more.attach(package_path, {"revision": revision, "cleared": int(cleared)}, "cardCategoryRemove", category_id, payload)
+    return tombstone_more.attach(package_path, {"revision": revision, **body}, "cardCategoryRemove", category_id, payload)
+
+
+def _delete_category_conn(conn: sqlite3.Connection, category_id: str, *, tombstone: bool = False) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """在给定的写事务里删一个分类：不提交、不 bump、不存墓碑（采纳「删分类」那一笔在同一个事务里先核「没有卡在用它」，单子 order-adopt-b5）。"""
+    row = _require_category(conn, category_id)
+    payload = tombstone_more.capture(conn, "cardCategoryRemove", category_id) if tombstone else None  # 单 31 第一步 ①
+    kind = _kind(str(row["kind"]))
+    cleared = conn.execute(f"UPDATE {kind} SET type='' WHERE type=?", (str(row["name"]),)).rowcount
+    conn.execute("DELETE FROM card_category WHERE id=?", (category_id,))
+    _renumber(conn, kind)
+    return {"cleared": int(cleared)}, payload
 
 
 def reorder_categories(package_path: str | Path, kind: str, ids: list[str]) -> dict[str, int]:
@@ -515,3 +530,14 @@ def reorder_categories(package_path: str | Path, kind: str, ids: list[str]) -> d
         _renumber(conn, card_kind, list(ids))
         revision = _bump_revision(conn)
     return {"revision": revision}
+
+
+def move_category_after(conn: sqlite3.Connection, category_id: str, after_id: str | None) -> None:
+    """同一类里挪一个分类、排在 `after_id` 后面（采纳「挪分类」那一笔，单子 order-adopt-b5）：收已经开着的写事务、不打 revision，这一类那一组照这一刻库里
+    那一份现拼（`plan.place_after`，同 `manuscript.move_chapter_after`）。分类不在、落点不在这一类里都是 `NotFoundError`。`PUT /card-categories/order`
+    照旧收这一类的整组（`reorder_categories`）。"""
+    from .plan import place_after
+
+    kind = _kind(str(_require_category(conn, category_id)["kind"]))
+    current = [str(row[0]) for row in conn.execute("SELECT id FROM card_category WHERE kind=? ORDER BY position, id", (kind,))]
+    _renumber(conn, kind, place_after(current, category_id, after_id))

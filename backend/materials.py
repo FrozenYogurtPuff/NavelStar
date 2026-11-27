@@ -142,6 +142,19 @@ def reorder_materials(package_path: str, material_ids: list[str]) -> dict[str, i
     return {"revision": revision}
 
 
+def move_material_after(conn: sqlite3.Connection, material_id: str, after_id: str | None) -> None:
+    """挪一份参考资料、排在 `after_id` 后面（采纳「挪参考资料」那一笔，单子 order-adopt-b5）：收已经开着的写事务、不打 revision，全书那一组照这一刻库里
+    那一份现拼（`plan.place_after`，同 `manuscript.move_chapter_after`）。资料不在、落点不在都是 `NotFoundError`。`PUT /materials/order` 照旧收整组。"""
+    from .plan import place_after
+
+    current = [str(row[0]) for row in conn.execute("SELECT id FROM material ORDER BY position, id")]
+    if material_id not in current:
+        raise NotFoundError("no such material")
+    ordered = place_after(current, material_id, after_id)
+    conn.executemany("UPDATE material SET position = ? WHERE id = ?", [(-1000000000 - i, item) for i, item in enumerate(ordered)])
+    conn.executemany("UPDATE material SET position = ? WHERE id = ?", [(i, item) for i, item in enumerate(ordered)])
+
+
 def update_work_title(package_path: str, title: str, base: Mapping[str, Any] | None = None) -> dict[str, int]:
     """改作品名。`base`（BASECHECK）：`{title}` 改之前那一个。"""
     with open_package(package_path) as conn:

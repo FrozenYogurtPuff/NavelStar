@@ -7,10 +7,12 @@ import type {
   CardCategory,
   Chapter,
   Concept,
+  FieldDef,
   FieldValue,
   Material,
   PlanNode,
   Relation,
+  RuleScope,
   StoryLine,
   TextRef,
   TimeNode,
@@ -249,6 +251,20 @@ function revert(work: Work, application: Application, item: ChangeItemView, tomb
       return { ...work, timeNodes: reorder(moved, application.before.siblings) };
     }
     case "timeFolderDissolve": {
+      if ("tombstoneId" in application) {
+        const payload = tombstoneOf(application, tombstones);
+        if (payload === null) return null;
+        const row = record(payload["folder"]);
+        const folderId = str(row, "id");
+        const parentId = strOrNull(row, "parent_id");
+        const position = num(row, "position");
+        const childIds = Array.isArray(payload["children"]) ? payload["children"].filter((one): one is string => typeof one === "string") : [];
+        const children = new Set(childIds);
+        const folder: TimeNode = { id: folderId, parentId, position, kind: "folder", title: str(row, "title"), description: str(row, "description") };
+        const order = new Map(childIds.map((id, index) => [id, index]));
+        const moved = work.timeNodes.map((node) => (children.has(node.id) ? { ...node, parentId: folderId, position: order.get(node.id)! } : node));
+        return { ...work, timeNodes: insertAt(moved, (node) => node.parentId === parentId, folder, position) };
+      }
       const children = new Set(application.childIds);
       const folder: TimeNode = {
         id: application.folderId,
@@ -407,6 +423,20 @@ function revert(work: Work, application: Application, item: ChangeItemView, tomb
       if (!has(work.lines, application.lineId)) return null;
       return { ...work, lines: reorder(work.lines, application.before.siblings) };
     case "storyLineRemove": {
+      if ("tombstoneId" in application) {
+        const payload = tombstoneOf(application, tombstones);
+        if (payload === null) return null;
+        const row = record(payload["line"]);
+        const line: StoryLine = {
+          id: str(row, "id"),
+          position: num(row, "position"),
+          title: str(row, "title"),
+          color: str(row, "color"),
+          description: str(row, "description"),
+          fields: json<FieldDef[]>(row["fields"], []),
+        };
+        return { ...work, lines: insertAt(work.lines, () => true, line, line.position) };
+      }
       const line: StoryLine = {
         id: application.lineId,
         position: application.position,
@@ -437,6 +467,13 @@ function revert(work: Work, application: Application, item: ChangeItemView, tomb
       if (!has(work.volumes, application.volumeId)) return null;
       return { ...work, volumes: reorder(work.volumes, application.before.siblings) };
     case "volumeRemove": {
+      if ("tombstoneId" in application) {
+        const payload = tombstoneOf(application, tombstones);
+        if (payload === null) return null;
+        const row = record(payload["volume"]);
+        const volume: Volume = { id: str(row, "id"), position: num(row, "position"), title: str(row, "title"), outline: str(row, "outline") };
+        return { ...work, volumes: insertAt(work.volumes, () => true, volume, volume.position) };
+      }
       const volume: Volume = { id: application.volumeId, position: application.position, title: application.title, outline: application.outline };
       return { ...work, volumes: insertAt(work.volumes, () => true, volume, application.position) };
     }
@@ -570,6 +607,22 @@ function revert(work: Work, application: Application, item: ChangeItemView, tomb
       if (!has(work.cardCategories, application.categoryId)) return null;
       return { ...work, cardCategories: reorder(work.cardCategories, application.before.siblings) };
     case "cardCategoryRemove": {
+      if ("tombstoneId" in application) {
+        const payload = tombstoneOf(application, tombstones);
+        if (payload === null) return null;
+        const row = record(payload["category"]);
+        const cardKind: CardCategory["kind"] = str(row, "kind") === "relation" ? "relation" : "concept";
+        const category: CardCategory = {
+          id: str(row, "id"),
+          kind: cardKind,
+          name: str(row, "name"),
+          description: str(row, "description"),
+          template: str(row, "template"),
+          fields: json<FieldDef[]>(row["fields"], []),
+          position: num(row, "position"),
+        };
+        return { ...work, cardCategories: insertAt(work.cardCategories, (one) => one.kind === cardKind, category, category.position) };
+      }
       const category: CardCategory = {
         id: application.categoryId,
         kind: application.cardKind,
@@ -607,6 +660,19 @@ function revert(work: Work, application: Application, item: ChangeItemView, tomb
       if (!has(work.materials, application.materialId)) return null;
       return { ...work, materials: reorder(work.materials, application.before.siblings) };
     case "materialRemove": {
+      if ("tombstoneId" in application) {
+        const payload = tombstoneOf(application, tombstones);
+        if (payload === null) return null;
+        const row = record(payload["material"]);
+        const material: Material = {
+          id: str(row, "id"),
+          position: num(row, "position"),
+          title: str(row, "title"),
+          body: str(row, "body"),
+          useWhen: str(row, "use_when"),
+        };
+        return { ...work, materials: insertAt(work.materials, () => true, material, material.position) };
+      }
       const material: Material = { id: application.materialId, position: application.position, title: application.title, body: application.body, useWhen: application.useWhen };
       return { ...work, materials: insertAt(work.materials, () => true, material, application.position) };
     }
@@ -617,7 +683,29 @@ function revert(work: Work, application: Application, item: ChangeItemView, tomb
       const writingRules = patch(work.writingRules, application.ruleId, (rule) => ({ ...rule, ...defined(application.before) }));
       return writingRules === null ? null : { ...work, writingRules };
     }
-    case "writingRuleRemove":
+    case "writingRuleRemove": {
+      if ("tombstoneId" in application) {
+        const payload = tombstoneOf(application, tombstones);
+        if (payload === null) return null;
+        const row = record(payload["rule"]);
+        const id = str(row, "id");
+        if (has(work.writingRules, id)) return work;
+        return {
+          ...work,
+          writingRules: [
+            ...work.writingRules,
+            {
+              id,
+              text: str(row, "text"),
+              enabled: row["enabled"] === 1 || row["enabled"] === true,
+              createdAt: str(row, "created_at"),
+              updatedAt: str(row, "updated_at"),
+              sourceChangeItemId: strOrNull(row, "source_change_item_id"),
+              scope: json<RuleScope[]>(row["scope"], []),
+            },
+          ],
+        };
+      }
       if (has(work.writingRules, application.ruleId)) return work;
       return {
         ...work,
@@ -634,6 +722,7 @@ function revert(work: Work, application: Application, item: ChangeItemView, tomb
           },
         ],
       };
+    }
     case "workTitle":
       return { ...work, title: application.before };
     case "noteAdd":
@@ -647,7 +736,21 @@ function revert(work: Work, application: Application, item: ChangeItemView, tomb
       const notes = patch(work.notes, application.noteId, (note) => ({ ...note, folderId: application.before.folderId }));
       return notes === null ? null : { ...work, notes };
     }
-    case "noteRemove":
+    case "noteRemove": {
+      if ("tombstoneId" in application) {
+        const payload = tombstoneOf(application, tombstones);
+        if (payload === null) return null;
+        const row = record(payload["note"]);
+        const id = str(row, "id");
+        if (has(work.notes, id)) return work;
+        return {
+          ...work,
+          notes: [
+            ...work.notes,
+            { id, body: str(row, "body"), folderId: strOrNull(row, "folder_id"), createdAt: str(row, "created_at"), updatedAt: str(row, "updated_at") },
+          ],
+        };
+      }
       if (has(work.notes, application.noteId)) return work;
       return {
         ...work,
@@ -656,6 +759,7 @@ function revert(work: Work, application: Application, item: ChangeItemView, tomb
           { id: application.noteId, body: application.body, folderId: application.folderId, createdAt: application.createdAt, updatedAt: application.updatedAt },
         ],
       };
+    }
     case "noteFolderAdd":
       if (!has(work.noteFolders, application.folderId)) return null;
       return { ...work, noteFolders: without(work.noteFolders, application.folderId) };
@@ -667,9 +771,27 @@ function revert(work: Work, application: Application, item: ChangeItemView, tomb
       const noteFolders = patch(work.noteFolders, application.folderId, (folder) => ({ ...folder, parentId: application.before.parentId }));
       return noteFolders === null ? null : { ...work, noteFolders };
     }
-    case "noteFolderRemove":
+    case "noteFolderRemove": {
+      if ("tombstoneId" in application) {
+        const payload = tombstoneOf(application, tombstones);
+        if (payload === null) return null;
+        const folders = rows(payload["folders"])
+          .map((one) => ({ id: str(one, "id"), title: str(one, "title"), parentId: strOrNull(one, "parent_id") }))
+          .filter((one) => !has(work.noteFolders, one.id));
+        const notes = rows(payload["notes"])
+          .map((one) => ({
+            id: str(one, "id"),
+            body: str(one, "body"),
+            folderId: strOrNull(one, "folder_id"),
+            createdAt: str(one, "created_at"),
+            updatedAt: str(one, "updated_at"),
+          }))
+          .filter((one) => !has(work.notes, one.id));
+        return { ...work, noteFolders: [...work.noteFolders, ...folders], notes: [...work.notes, ...notes] };
+      }
       if (has(work.noteFolders, application.folderId)) return work;
       return { ...work, noteFolders: [...work.noteFolders, { id: application.folderId, title: application.title, parentId: application.parentId }] };
+    }
   }
 }
 

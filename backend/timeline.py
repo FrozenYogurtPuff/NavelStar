@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
@@ -333,28 +333,65 @@ def relocate_time_node(
     return {"revision": revision}
 
 
+def move_time_node_after(
+    conn: sqlite3.Connection,
+    node_id: str,
+    *,
+    parent_id: str | None,
+    after_id: str | None,
+    confirm_inverted: Collection[str] = (),
+) -> list[dict[str, str]]:
+    """挪一个时间点 / 分组到 `parent_id` 底下（`None` = 最外层）、排在 `after_id` 后面（采纳 / 撤回「挪时间点」那一笔，单子 order-adopt-b5）：收已经开着的
+    写事务、不打 revision。目标那一层照**这一刻**库里那一份现拼（`plan.place_after`，CONTROL 11-27 定；~~前端 `slotFor` + `planTimeMove` 照页面上那一份
+    拼好整组发 `PUT …/location`~~），之后同 `relocate_time_node`：上级要是分组、不进自己的子树（`_apply_location`，422），会颠倒的没被 `confirm_inverted`
+    全盖住抛 `CardExistenceInverted`（书不动，事务由调用方回滚），盖住了就对调（`_settle_inverted`）。
+
+    交回当场对调了的那几张卡 `[{kind, id, title}]`（采纳记录里的 `swapped`：~~`relocate_time_node` 只回 revision、外面看不见对调了哪几张~~）。
+    节点不在、落点不在那一层（含排在它自己后面）是 `NotFoundError` / `TimeNodeNotFoundError`。"""
+    from .plan import place_after
+
+    _node(conn, node_id)
+    ordered = place_after([str(row["id"]) for row in _siblings(conn, parent_id)], node_id, after_id)
+    before = _ranks(conn)
+    _apply_location(conn, node_id, parent_id, ordered)
+    inverted = _inverted(conn, before)
+    confirmed = set(confirm_inverted)
+    if any(card["id"] not in confirmed for card in inverted):
+        raise CardExistenceInverted(inverted)
+    if inverted:
+        _settle_inverted(conn, inverted)
+    return [_public(card) for card in inverted]
+
+
 def dissolve_folder(package_path: str | Path, folder_id: str, *, tombstone: bool = False) -> dict[str, Any]:
     """Remove only a folder and splice its children into its former position."""
     with _write_package(package_path) as conn:
-        folder = _node(conn, folder_id)
-        if folder["kind"] != "folder":
-            raise TimeNodeConstraintError("only folders can be dissolved")
-        payload = tombstone_more.capture(conn, "timeFolderDissolve", folder_id) if tombstone else None  # 单 31 第一步 ①
-        parent_id = folder["parent_id"]
-        siblings = _siblings(conn, parent_id)
-        children = _siblings(conn, folder_id)
-        folder_index = next(i for i, row in enumerate(siblings) if row["id"] == folder_id)
-        final_order = [row["id"] for row in siblings if row["id"] != folder_id]
-        final_order[folder_index:folder_index] = [row["id"] for row in children]
-
-        affected = [row["id"] for row in siblings] + [row["id"] for row in children]
-        _park(conn, affected)
-        for child in children:
-            conn.execute("UPDATE time_node SET parent_id=? WHERE id=?", (parent_id, child["id"]))
-        conn.execute("DELETE FROM time_node WHERE id=?", (folder_id,))
-        _write_order(conn, parent_id, final_order)
+        payload = _dissolve_folder_conn(conn, folder_id, tombstone=tombstone)
         revision = _bump_revision(conn)
     return tombstone_more.attach(package_path, {"revision": revision}, "timeFolderDissolve", folder_id, payload)
+
+
+def _dissolve_folder_conn(conn: sqlite3.Connection, folder_id: str, *, tombstone: bool = False) -> dict[str, Any] | None:
+    """`dissolve_folder` 那一笔在给定的写事务里做：不提交、不打 revision、不存墓碑，交回墓碑那一份（没带 `tombstone` 是 None）。采纳「解散时间分组」那一笔
+    （`adopt_rest5`，单子 order-adopt-b5）在同一个事务里先核「它还是分组、里面至少一个」。"""
+    folder = _node(conn, folder_id)
+    if folder["kind"] != "folder":
+        raise TimeNodeConstraintError("only folders can be dissolved")
+    payload = tombstone_more.capture(conn, "timeFolderDissolve", folder_id) if tombstone else None  # 单 31 第一步 ①
+    parent_id = folder["parent_id"]
+    siblings = _siblings(conn, parent_id)
+    children = _siblings(conn, folder_id)
+    folder_index = next(i for i, row in enumerate(siblings) if row["id"] == folder_id)
+    final_order = [row["id"] for row in siblings if row["id"] != folder_id]
+    final_order[folder_index:folder_index] = [row["id"] for row in children]
+
+    affected = [row["id"] for row in siblings] + [row["id"] for row in children]
+    _park(conn, affected)
+    for child in children:
+        conn.execute("UPDATE time_node SET parent_id=? WHERE id=?", (parent_id, child["id"]))
+    conn.execute("DELETE FROM time_node WHERE id=?", (folder_id,))
+    _write_order(conn, parent_id, final_order)
+    return payload
 
 
 def regroup_folder(

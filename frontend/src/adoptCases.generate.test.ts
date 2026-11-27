@@ -3,14 +3,17 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ChangeItemView } from "./api/writes";
 import {
+  applicationOf,
   assess,
   assessUndo,
   changeKinds,
+  type ApplyReceipt,
   type ChangeApply,
   type TombstoneRead,
   type UndoApply,
 } from "./changeList";
 import { manuscriptParagraphRanges, shiftBeatRangesAtEdits } from "./manuscript";
+import { chapterPositionAfter, chapterSiblings, moveTimeNode, positionAfter, positionAfterByPosition } from "./model";
 import type { Beat, CardCategory, Chapter, Concept, FieldDef, Material, Note, NoteFolder, PlanNode, Relation, StoryLine, TextRef, Work, WritingRule } from "./types";
 import { undoWorkOf, workTextOf } from "./variants/VariantAWrite";
 
@@ -2096,6 +2099,1276 @@ function revertText(name: string, one: ChangeItemView, now: Work): void {
   revertText(`${kind} · 记录全空 · 这一章现在有字`, blankOne(), withC5("有字了。"));
 }
 
+// ---- 第 5 批 · 挪动（agent-moves）-------------------------------------------
+//
+// 采纳搬到后端第 5 批（单子 order-adopt-b5）挪动那十一类：chapter.move、beat.move、volume.move、story_line.move、card_category.move、material.move、
+// time.point.move、plan.node.move、note.move、note.folder.move、beat.range。判定、记录、撤回三段照前四批；另冻一段 `groupOrders`：挪动那几类整组的新先后
+// 由前端拼整组那几个函数现算（`VariantAWrite` 的 `chapterOrderFor` / `beatOrderFor` / `orderAfter`、`slotFor` + 会话 `planTimeMove`；那几个是组件里的闭包、
+// 不导出，这里照它们一行一行拿同几个 `model.ts` 函数拼——`chapterPositionAfter` / `chapterSiblings` / `positionAfterByPosition` / `positionAfter` +
+// `moveTimeNode`），后端写事务里现拼的那一份（`adopt_moves`）逐条比（CONTROL 11-27：别两边各写各的期望值）。
+//
+// `records` 这一批还是前端 `applicationOf` 现算的（这十一支前端还没删）：同名的冻住那一条照新算的替换；等第 4 步删掉那几支、现算出来是 `null` 了，原样留着
+// 冻住的那一条（同第 3、4 批 `recordFrom`）。后端那一路的记录照写事务里读的那两份拼（Receipt 的 `workBefore` / `workAfter`），这里的 `receipt` 不带它们，
+// 后端照用例给的 `before` / `after` 拼，同一个口径。
+
+type GroupOrderCase = { name: string; work: Work; apply: ChangeApply | UndoApply; expect: { group: string[]; vacated?: string[] } };
+const groupOrders: GroupOrderCase[] = [];
+
+/** 第 5 批挪动那几类的那一本书：原书加两条线、一个 L2 上的节点、第二个时间分组、四个分类、三份参考资料、三个笔记文件夹、两条笔记、第三卷、c1 第三拍。 */
+function movesBook(edit: (work: Work) => void = () => {}): Work {
+  return book((work) => {
+    work.volumes.push({ id: "v3", position: 2, title: "第三卷", outline: "" });
+    chapterIn(work, "c1").beats.push(beat("b4", 2, "回信", null, null));
+    work.lines.push(line("L2", 1, "感情线", "#3cb371"), line("L3", 2, "暗线", "#d49a18"));
+    work.nodes.push({ ...node("n4", null, 0, "旧信重现", null, []), lineId: "L2" });
+    work.timeNodes.push(
+      { id: "f2", parentId: null, position: 2, kind: "folder", title: "暮春", description: "" },
+      { id: "t4", parentId: "f2", position: 0, kind: "point", title: "谷雨", description: "" },
+    );
+    // 分类名照卡上用着的那几个起（人物、物件、人物关系）：后端建书时会给卡上用到、清单里没有的名字补一个分类，名字对上就不补。
+    work.cardCategories.push(
+      category("cat-a", "concept", "人物", 0),
+      category("cat-b", "concept", "物件", 1),
+      category("cat-c", "concept", "地点", 2),
+      category("cat-r", "relation", "人物关系", 0),
+    );
+    work.materials.push(material("m1", 0, "港口图"), material("m2", 1, "潮汐表"), material("m3", 2, "旧信抄本"));
+    work.noteFolders.push(noteFolder("nf1", null, "人物"), noteFolder("nf2", "nf1", "沈砚"), noteFolder("nf3", null, "地点"));
+    work.notes.push(note("no1", "nf1", "沈砚怕水。"), note("no2", null, "雾港在北。"));
+    edit(work);
+  });
+}
+
+/** 一组照给的先后从 0 编号（同会话那一层挪完以后那一份）。 */
+function placeRows<T extends { id: string; position: number }>(rows: T[], order: readonly string[]): void {
+  order.forEach((id, index) => {
+    const row = rows.find((one) => one.id === id);
+    if (row === undefined) throw new Error(`no row ${id}`);
+    row.position = index;
+  });
+}
+
+function chaptersAt(work: Work, volumeId: string | null, order: readonly string[]): void {
+  order.forEach((id, index) => {
+    const one = chapterIn(work, id);
+    one.volumeId = volumeId;
+    one.position = index;
+  });
+}
+
+function timeAt(work: Work, parentId: string | null, order: readonly string[]): void {
+  order.forEach((id, index) => {
+    const one = work.timeNodes.find((row) => row.id === id);
+    if (one === undefined) throw new Error(`no time node ${id}`);
+    one.parentId = parentId;
+    one.position = index;
+  });
+}
+
+function planAt(work: Work, lineId: string, parentId: string | null, order: readonly string[]): void {
+  order.forEach((id, index) => {
+    const one = nodeIn(work, id);
+    one.lineId = lineId;
+    one.parentId = parentId;
+    one.position = index;
+  });
+}
+
+function beatsAt(work: Work, chapterId: string, order: readonly string[]): void {
+  placeRows(chapterIn(work, chapterId).beats, order);
+}
+
+function beatIn(work: Work, beatId: string): Beat {
+  for (const one of work.chapters) {
+    const found = one.beats.find((row) => row.id === beatId);
+    if (found !== undefined) return found;
+  }
+  throw new Error(`no beat ${beatId}`);
+}
+
+const NO_RECEIPT: ApplyReceipt = { createdId: null };
+
+/**
+ * 记录：照前端 `applicationOf` 现算（这十一支还在），同名冻住的那一条换成新算的；现算出来是 `null`、冻住的那一条不是（前端那几支已经删了）就原样留着
+ * 冻住的那一条（见这一段抬头）。
+ */
+function moveRecord(name: string, apply: ChangeApply, before: Work, after: Work, receipt: ApplyReceipt = NO_RECEIPT): Record<string, unknown> | null {
+  const fresh = applicationOf(apply, undoWorkOf(before), undoWorkOf(after), receipt) as Record<string, unknown> | null;
+  const at = records.findIndex((old) => old.name === name);
+  if (at >= 0 && fresh === null && records[at].expect !== null) return records[at].expect as Record<string, unknown>;
+  const row: RecordCase = { name, apply, before, after, receipt: { tombstoneId: null, ...receipt }, expect: fresh };
+  if (at >= 0) records[at] = row;
+  else records.push(row);
+  return fresh;
+}
+
+function adoptedMove(kind: string, target: Record<string, unknown>, payload: Record<string, unknown>, base: Record<string, unknown>,
+  application: Record<string, unknown> | null): ChangeItemView {
+  if (application === null) throw new Error(`${kind}：记录是 null，拿不来撤回`);
+  return item(kind, target, payload, base, { status: "adopted", application, adoptedAt: "2026-11-27T00:00:00Z" });
+}
+
+/** 判一条，交回它的 `apply`（记录、整组先后那两段接着用）。 */
+function judgeMove(name: string, work: Work, one: ChangeItemView): ChangeApply | null {
+  judge(name, work, one);
+  return cases[cases.length - 1].expect.apply;
+}
+
+/** 撤回判一条，交回它的 `apply`。 */
+function revertMove(name: string, one: ChangeItemView, now: Work): UndoApply | null {
+  revert(name, one, now, null);
+  return undo[undo.length - 1].expect.apply;
+}
+
+/** 按 `position` 排的一组去掉它、插在 `afterId` 后面（`VariantAWrite` 的 `orderAfter`，卷、线、分类、资料四类）。 */
+function orderAfterLike(rows: readonly { id: string; position: number }[], id: string, afterId: string | null): string[] {
+  const rest = rows.filter((one) => one.id !== id);
+  const slot = rest.length === rows.length ? null : positionAfterByPosition(rest, afterId);
+  if (slot === null) throw new Error(`落不下：${id} 排在 ${afterId ?? "最前"} 后面`);
+  const order = [...rest].sort((a, b) => a.position - b.position).map((one) => one.id);
+  order.splice(slot, 0, id);
+  return order;
+}
+
+/** 前端那几个拼整组的函数现算挪完以后的整组（见这一段抬头）。挪时间点另交原来那一组补齐以后的先后（`vacatedIds`）。 */
+function frontendGroupOrder(work: Work, apply: ChangeApply | UndoApply): { group: string[]; vacated?: string[] } {
+  switch (apply.to) {
+    case "chapterMove": {
+      // `chapterOrderFor`
+      const rest = work.chapters.filter((one) => one.id !== apply.chapterId);
+      const slot = rest.length === work.chapters.length ? null : chapterPositionAfter(rest, apply.volumeId, apply.afterId);
+      if (slot === null) throw new Error("chapterOrderFor 落不下");
+      const order = chapterSiblings(rest, apply.volumeId).map((one) => one.id);
+      order.splice(slot, 0, apply.chapterId);
+      return { group: order };
+    }
+    case "beatMove": {
+      // `beatOrderFor`
+      const beats = chapterIn(work, apply.chapterId).beats;
+      const rest = beats.filter((one) => one.id !== apply.beatId);
+      const slot = rest.length === beats.length ? null : positionAfterByPosition(rest, apply.afterId);
+      if (slot === null) throw new Error("beatOrderFor 落不下");
+      const order = [...rest].sort((a, b) => a.position - b.position).map((one) => one.id);
+      order.splice(slot, 0, apply.beatId);
+      return { group: order };
+    }
+    case "volumeMove":
+      return { group: orderAfterLike(work.volumes, apply.volumeId, apply.afterId) };
+    case "storyLineMove":
+      return { group: orderAfterLike(work.lines, apply.id, apply.afterId) };
+    case "materialMove":
+      return { group: orderAfterLike(work.materials, apply.materialId, apply.afterId) };
+    case "cardCategoryMove": {
+      const category = work.cardCategories.find((one) => one.id === apply.id);
+      if (category === undefined) throw new Error("分类不在");
+      return { group: orderAfterLike(work.cardCategories.filter((one) => one.kind === category.kind), apply.id, apply.afterId) };
+    }
+    case "timePointMove": {
+      // `slotFor` + 会话 `planTimeMove`（`moveTimeNode` 之后 `timeSiblingOrder`）
+      const slot = positionAfter(work.timeNodes, apply.parentId, apply.afterId);
+      if (slot === null) throw new Error("slotFor 落不下");
+      const node = work.timeNodes.find((one) => one.id === apply.id);
+      if (node === undefined) throw new Error("时间点不在");
+      const moved = moveTimeNode(work.timeNodes, apply.id, apply.parentId, slot);
+      const order = (parentId: string | null) =>
+        moved.filter((one) => one.parentId === parentId).sort((a, b) => a.position - b.position).map((one) => one.id);
+      return node.parentId === apply.parentId ? { group: order(apply.parentId) } : { group: order(apply.parentId), vacated: order(node.parentId) };
+    }
+    default:
+      throw new Error(`不是整组那几类：${apply.to}`);
+  }
+}
+
+function groupOrder(name: string, work: Work, apply: ChangeApply | UndoApply | null): void {
+  if (apply === null) throw new Error(`${name}：没有 apply`);
+  groupOrders.push({ name, work, apply, expect: frontendGroupOrder(work, apply) });
+}
+
+// --- chapter.move ---------------------------------------------------------
+
+{
+  const kind = "chapter.move";
+  const V1 = { volumeId: "v1", siblings: ["c1", "c2", "c3"] };
+  const pick = (chapterId: string, volumeId: string | null, afterId: string | null) =>
+    item(kind, { chapterId }, { chapterId, volumeId, afterId }, V1);
+  const same = judgeMove(`${kind} · 同一卷里挪到另一章后面`, movesBook(), pick("c3", "v1", "c1"));
+  const cross = judgeMove(`${kind} · 挪进另一卷`, movesBook(), pick("c1", "v2", "c4"));
+  const front = judgeMove(`${kind} · 挪到卷首`, movesBook(), pick("c3", "v1", null));
+  const out = judgeMove(`${kind} · 挪到不分卷那一组`, movesBook(), pick("c2", null, null));
+  const swapped = movesBook((work) => chaptersAt(work, "v1", ["c2", "c1", "c3"]));
+  const reordered = judgeMove(`${kind} · 提议之后作者换过同卷别的章的先后（不比 base，照样能应用）`, swapped, pick("c3", "v1", "c1"));
+  judgeMove(`${kind} · 章已经不在`, movesBook(), pick("c9", "v1", "c1"));
+  judgeMove(`${kind} · 目标卷已经不在`, movesBook(), pick("c1", "v9", null));
+  judgeMove(`${kind} · 排在它自己后面`, movesBook(), pick("c2", "v1", "c2"));
+  judgeMove(`${kind} · 落点那一章在别的卷`, movesBook(), pick("c3", "v1", "c4"));
+  judgeMove(`${kind} · 落点那一章已经不在`, movesBook((work) => dropChapter(work, "c1")), pick("c3", "v1", "c1"));
+  judgeMove(`${kind} · payload 没有 volumeId`, movesBook(), item(kind, { chapterId: "c3" }, { chapterId: "c3", afterId: "c1" }, V1));
+  judgeMove(`${kind} · chapterId 是空串`, movesBook(), pick("", "v1", null));
+
+  groupOrder(`${kind} · 同一卷里挪`, movesBook(), same);
+  groupOrder(`${kind} · 挪进另一卷`, movesBook(), cross);
+  groupOrder(`${kind} · 挪到卷首`, movesBook(), front);
+  groupOrder(`${kind} · 挪到不分卷那一组`, movesBook(), out);
+  groupOrder(`${kind} · 作者同时换过同卷别的章的先后`, swapped, reordered);
+
+  const sameAfter = movesBook((work) => chaptersAt(work, "v1", ["c1", "c3", "c2"]));
+  const sameRec = moveRecord(`${kind} · 记录 · 同一卷里`, same as ChangeApply, movesBook(), sameAfter);
+  const crossAfter = movesBook((work) => {
+    chaptersAt(work, "v1", ["c2", "c3"]);
+    chaptersAt(work, "v2", ["c4", "c1"]);
+  });
+  const crossRec = moveRecord(`${kind} · 记录 · 挪进另一卷`, cross as ChangeApply, movesBook(), crossAfter);
+  moveRecord(`${kind} · 记录 · 写完目标那一组里没有它`, cross as ChangeApply, movesBook(), movesBook());
+  moveRecord(`${kind} · 记录 · 按下那一刻章已经不在`, { to: "chapterMove", chapterId: "c9", volumeId: "v1", afterId: null }, movesBook(), movesBook());
+  const outOfV2: ChangeApply = { to: "chapterMove", chapterId: "c4", volumeId: "v1", afterId: "c3" };
+  const v2Emptied = movesBook((work) => chaptersAt(work, "v1", ["c1", "c2", "c3", "c4"]));
+  const outRec = moveRecord(`${kind} · 记录 · 挪空了原来那一卷`, outOfV2, movesBook(), v2Emptied);
+
+  const one = (rec: Record<string, unknown> | null, chapterId = "c3") =>
+    adoptedMove(kind, { chapterId }, { chapterId, volumeId: "v1", afterId: "c1" }, V1, rec);
+  const back = revertMove(`${kind} · 撤得回 · 同一卷里`, one(sameRec), sameAfter);
+  revertMove(`${kind} · 撤不回 · 采纳之后同卷又排过`, one(sameRec), movesBook((work) => chaptersAt(work, "v1", ["c3", "c1", "c2"])));
+  revertMove(`${kind} · 撤不回 · 章现在在别的卷`, one(sameRec), movesBook((work) => {
+    chaptersAt(work, "v1", ["c1", "c2"]);
+    chaptersAt(work, "v2", ["c4", "c3"]);
+  }));
+  const crossBack = revertMove(`${kind} · 撤得回 · 挪进另一卷`, one(crossRec, "c1"), crossAfter);
+  revertMove(`${kind} · 撤不回 · 原来那一卷后来又排过`, one(crossRec, "c1"), movesBook((work) => {
+    chaptersAt(work, "v1", ["c3", "c2"]);
+    chaptersAt(work, "v2", ["c4", "c1"]);
+  }));
+  revertMove(`${kind} · 撤不回 · 原来那一卷删掉了`, one(outRec, "c4"), movesBook((work) => {
+    chaptersAt(work, "v1", ["c1", "c2", "c3", "c4"]);
+    work.volumes = work.volumes.filter((row) => row.id !== "v2");
+  }));
+  groupOrder(`${kind} · 撤回 · 同一卷里挪回去`, sameAfter, back);
+  groupOrder(`${kind} · 撤回 · 挪回原来那一卷`, crossAfter, crossBack);
+}
+
+// --- beat.move ------------------------------------------------------------
+
+{
+  const kind = "beat.move";
+  const C1 = { chapterId: "c1", siblings: ["b1", "b2", "b4"] };
+  const pick = (beatId: string, chapterId: string, afterId: string | null) => item(kind, { beatId }, { beatId, chapterId, afterId }, C1);
+  const later = judgeMove(`${kind} · 挪到另一拍后面`, movesBook(), pick("b1", "c1", "b2"));
+  const front = judgeMove(`${kind} · 挪到本章最前`, movesBook(), pick("b4", "c1", null));
+  judgeMove(`${kind} · 那一章已经不在`, movesBook(), pick("b1", "c9", null));
+  judgeMove(`${kind} · 节拍已经不在`, movesBook(), pick("b8", "c1", null));
+  judgeMove(`${kind} · 节拍不在这一章`, movesBook(), pick("b3", "c1", null));
+  judgeMove(`${kind} · 排在它自己后面`, movesBook(), pick("b2", "c1", "b2"));
+  judgeMove(`${kind} · 落点那一拍在别的章`, movesBook(), pick("b1", "c1", "b3"));
+  judgeMove(`${kind} · payload 没有 afterId`, movesBook(), item(kind, { beatId: "b1" }, { beatId: "b1", chapterId: "c1" }, C1));
+  judgeMove(`${kind} · chapterId 是空串`, movesBook(), pick("b1", "", null));
+
+  groupOrder(`${kind} · 挪到另一拍后面`, movesBook(), later);
+  groupOrder(`${kind} · 挪到本章最前`, movesBook(), front);
+
+  const after = movesBook((work) => beatsAt(work, "c1", ["b2", "b1", "b4"]));
+  const rec = moveRecord(`${kind} · 记录`, later as ChangeApply, movesBook(), after);
+  moveRecord(`${kind} · 记录 · 按下那一刻节拍已经不在`, { to: "beatMove", beatId: "b8", chapterId: "c1", afterId: null }, movesBook(), movesBook());
+  const one = () => adoptedMove(kind, { beatId: "b1" }, { beatId: "b1", chapterId: "c1", afterId: "b2" }, C1, rec);
+  const back = revertMove(`${kind} · 撤得回`, one(), after);
+  revertMove(`${kind} · 撤不回 · 采纳之后本章又排过`, one(), movesBook((work) => beatsAt(work, "c1", ["b4", "b2", "b1"])));
+  revertMove(`${kind} · 撤不回 · 那一章已经不在`, one(), movesBook((work) => dropChapter(work, "c1")));
+  groupOrder(`${kind} · 撤回`, after, back);
+}
+
+// --- volume.move / story_line.move / material.move / card_category.move -----
+
+{
+  const kind = "volume.move";
+  const base = { siblings: ["v1", "v2", "v3"] };
+  const pick = (volumeId: string, afterId: string | null) => item(kind, { volumeId }, { volumeId, afterId }, base);
+  const later = judgeMove(`${kind} · 挪到另一卷后面`, movesBook(), pick("v1", "v2"));
+  const front = judgeMove(`${kind} · 挪到最前`, movesBook(), pick("v3", null));
+  judgeMove(`${kind} · 卷已经不在`, movesBook(), pick("v9", null));
+  judgeMove(`${kind} · 排在它自己后面`, movesBook(), pick("v2", "v2"));
+  judgeMove(`${kind} · 落点那一卷已经不在`, movesBook(), pick("v1", "v9"));
+  judgeMove(`${kind} · payload 没有 afterId`, movesBook(), item(kind, { volumeId: "v1" }, { volumeId: "v1" }, base));
+  judgeMove(`${kind} · volumeId 是空串`, movesBook(), pick("", null));
+  groupOrder(`${kind} · 挪到另一卷后面`, movesBook(), later);
+  groupOrder(`${kind} · 挪到最前`, movesBook(), front);
+
+  const after = movesBook((work) => placeRows(work.volumes, ["v2", "v1", "v3"]));
+  const rec = moveRecord(`${kind} · 记录`, later as ChangeApply, movesBook(), after);
+  moveRecord(`${kind} · 记录 · 按下那一刻卷已经不在`, { to: "volumeMove", volumeId: "v9", afterId: null }, movesBook(), movesBook());
+  const one = () => adoptedMove(kind, { volumeId: "v1" }, { volumeId: "v1", afterId: "v2" }, base, rec);
+  const back = revertMove(`${kind} · 撤得回`, one(), after);
+  revertMove(`${kind} · 撤不回 · 采纳之后又排过`, one(), movesBook((work) => placeRows(work.volumes, ["v2", "v3", "v1"])));
+  revertMove(`${kind} · 撤不回 · 后来又多了一卷`, one(), movesBook((work) => {
+    placeRows(work.volumes, ["v2", "v1", "v3"]);
+    work.volumes.push({ id: "v4", position: 3, title: "第四卷", outline: "" });
+  }));
+  groupOrder(`${kind} · 撤回`, after, back);
+}
+
+{
+  const kind = "story_line.move";
+  const base = { siblings: ["L1", "L2", "L3"] };
+  const pick = (id: string, afterId: string | null) => item(kind, { id }, { after_id: afterId }, base);
+  const later = judgeMove(`${kind} · 挪到另一条后面`, movesBook(), pick("L1", "L3"));
+  const front = judgeMove(`${kind} · 挪到最前`, movesBook(), pick("L3", null));
+  judgeMove(`${kind} · 线已经不在`, movesBook(), pick("L9", null));
+  judgeMove(`${kind} · 排在它自己后面`, movesBook(), pick("L2", "L2"));
+  judgeMove(`${kind} · 落点那一条已经不在`, movesBook(), pick("L1", "L9"));
+  judgeMove(`${kind} · payload 没有 after_id`, movesBook(), item(kind, { id: "L1" }, {}, base));
+  judgeMove(`${kind} · target 没有 id`, movesBook(), item(kind, {}, { after_id: null }, base));
+  groupOrder(`${kind} · 挪到另一条后面`, movesBook(), later);
+  groupOrder(`${kind} · 挪到最前`, movesBook(), front);
+
+  const after = movesBook((work) => placeRows(work.lines, ["L2", "L3", "L1"]));
+  const rec = moveRecord(`${kind} · 记录`, later as ChangeApply, movesBook(), after);
+  moveRecord(`${kind} · 记录 · 按下那一刻线已经不在`, { to: "storyLineMove", id: "L9", afterId: null }, movesBook(), movesBook());
+  const one = () => adoptedMove(kind, { id: "L1" }, { after_id: "L3" }, base, rec);
+  const back = revertMove(`${kind} · 撤得回`, one(), after);
+  revertMove(`${kind} · 撤不回 · 采纳之后又排过`, one(), movesBook((work) => placeRows(work.lines, ["L3", "L2", "L1"])));
+  revertMove(`${kind} · 撤不回 · 后来又多了一条线`, one(), movesBook((work) => {
+    placeRows(work.lines, ["L2", "L3", "L1"]);
+    work.lines.push(line("L4", 3, "支线", "#d4679a"));
+  }));
+  groupOrder(`${kind} · 撤回`, after, back);
+}
+
+{
+  const kind = "material.move";
+  const base = { exists: true, siblings: ["m1", "m2", "m3"] };
+  const pick = (materialId: string, afterId: string | null) => item(kind, { materialId }, { materialId, afterId }, base);
+  const later = judgeMove(`${kind} · 挪到另一份后面`, movesBook(), pick("m3", "m1"));
+  const front = judgeMove(`${kind} · 挪到最前`, movesBook(), pick("m2", null));
+  judgeMove(`${kind} · 资料已经不在`, movesBook(), pick("m9", null));
+  judgeMove(`${kind} · 排在它自己后面`, movesBook(), pick("m1", "m1"));
+  judgeMove(`${kind} · 落点那一份已经不在`, movesBook(), pick("m1", "m9"));
+  judgeMove(`${kind} · payload 没有 afterId`, movesBook(), item(kind, { materialId: "m1" }, { materialId: "m1" }, base));
+  groupOrder(`${kind} · 挪到另一份后面`, movesBook(), later);
+  groupOrder(`${kind} · 挪到最前`, movesBook(), front);
+
+  const after = movesBook((work) => placeRows(work.materials, ["m1", "m3", "m2"]));
+  const rec = moveRecord(`${kind} · 记录`, later as ChangeApply, movesBook(), after);
+  moveRecord(`${kind} · 记录 · 按下那一刻资料已经不在`, { to: "materialMove", materialId: "m9", afterId: null }, movesBook(), movesBook());
+  const one = () => adoptedMove(kind, { materialId: "m3" }, { materialId: "m3", afterId: "m1" }, base, rec);
+  const back = revertMove(`${kind} · 撤得回`, one(), after);
+  revertMove(`${kind} · 撤不回 · 采纳之后又排过`, one(), movesBook((work) => placeRows(work.materials, ["m3", "m1", "m2"])));
+  revertMove(`${kind} · 撤不回 · 后来又多了一份`, one(), movesBook((work) => {
+    placeRows(work.materials, ["m1", "m3", "m2"]);
+    work.materials.push(material("m4", 3, "航线图"));
+  }));
+  groupOrder(`${kind} · 撤回`, after, back);
+}
+
+{
+  const kind = "card_category.move";
+  const base = { siblings: ["cat-a", "cat-b", "cat-c"], name: "人物" };
+  const pick = (id: string, afterId: string | null) => item(kind, { id, card_kind: "concept" }, { after_id: afterId }, base);
+  const later = judgeMove(`${kind} · 挪到同一类另一个后面`, movesBook(), pick("cat-a", "cat-c"));
+  const front = judgeMove(`${kind} · 挪到这一类最前`, movesBook(), pick("cat-c", null));
+  judgeMove(`${kind} · 分类已经不在`, movesBook(), pick("cat-9", null));
+  judgeMove(`${kind} · 排在它自己后面`, movesBook(), pick("cat-b", "cat-b"));
+  judgeMove(`${kind} · 落点是另一类的分类`, movesBook(), pick("cat-a", "cat-r"));
+  judgeMove(`${kind} · 落点那一个已经不在`, movesBook(), pick("cat-a", "cat-9"));
+  judgeMove(`${kind} · payload 没有 after_id`, movesBook(), item(kind, { id: "cat-a", card_kind: "concept" }, {}, base));
+  judgeMove(`${kind} · id 是空串`, movesBook(), pick("", null));
+  groupOrder(`${kind} · 挪到同一类另一个后面`, movesBook(), later);
+  groupOrder(`${kind} · 挪到这一类最前`, movesBook(), front);
+
+  const after = movesBook((work) => placeRows(work.cardCategories.filter((one) => one.kind === "concept"), ["cat-b", "cat-c", "cat-a"]));
+  const rec = moveRecord(`${kind} · 记录`, later as ChangeApply, movesBook(), after);
+  moveRecord(`${kind} · 记录 · 按下那一刻分类已经不在`, { to: "cardCategoryMove", id: "cat-9", afterId: null }, movesBook(), movesBook());
+  const one = () => adoptedMove(kind, { id: "cat-a", card_kind: "concept" }, { after_id: "cat-c" }, base, rec);
+  const back = revertMove(`${kind} · 撤得回`, one(), after);
+  revertMove(`${kind} · 撤不回 · 采纳之后又排过`, one(), movesBook((work) =>
+    placeRows(work.cardCategories.filter((row) => row.kind === "concept"), ["cat-c", "cat-b", "cat-a"])));
+  revertMove(`${kind} · 撤不回 · 后来这一类多了一个分类`, one(), movesBook((work) => {
+    placeRows(work.cardCategories.filter((row) => row.kind === "concept"), ["cat-b", "cat-c", "cat-a"]);
+    work.cardCategories.push(category("cat-d", "concept", "势力", 3));
+  }));
+  revertMove(`${kind} · 撤不回 · 分类已经不在`, one(), movesBook((work) => {
+    work.cardCategories = work.cardCategories.filter((row) => row.id !== "cat-a");
+    placeRows(work.cardCategories.filter((row) => row.kind === "concept"), ["cat-b", "cat-c"]);
+  }));
+  groupOrder(`${kind} · 撤回`, after, back);
+}
+
+// --- time.point.move ------------------------------------------------------
+
+{
+  const kind = "time.point.move";
+  const pick = (id: string, parentId: string | null, afterId: string | null, base: Record<string, unknown>) =>
+    item(kind, { id }, { parent_id: parentId, after_id: afterId }, { exists: true, ...base });
+  const t2Base = { parent_id: "f1", after_id: "t1" };
+  const t3Base = { parent_id: null, after_id: "f1" };
+  const front = judgeMove(`${kind} · 同一个分组里挪到最前`, movesBook(), pick("t2", "f1", null, t2Base));
+  const into = judgeMove(`${kind} · 挪进另一个分组`, movesBook(), pick("t3", "f1", "t1", t3Base));
+  const outward = judgeMove(`${kind} · 挪出分组到最外层`, movesBook(), pick("t1", null, "t3", { parent_id: "f1", after_id: null }));
+  judgeMove(`${kind} · 提议之后它换过上级`, movesBook(), pick("t2", null, null, { parent_id: null, after_id: "t1" }));
+  judgeMove(`${kind} · 提议之后它前面那一个换过`, movesBook(), pick("t2", "f1", null, { parent_id: "f1", after_id: null }));
+  judgeMove(`${kind} · 时间点已经不在`, movesBook(), pick("t9", "f1", null, t2Base));
+  judgeMove(`${kind} · 提议那一刻就没有它`, movesBook(), item(kind, { id: "t2" }, { parent_id: "f1", after_id: null }, { exists: false }));
+  judgeMove(`${kind} · 要放进的是时间点、不是分组`, movesBook(), pick("t2", "t3", null, t2Base));
+  judgeMove(`${kind} · 要放进的分组已经不在`, movesBook(), pick("t2", "f9", null, t2Base));
+  judgeMove(`${kind} · 落点那一个不在那一层`, movesBook(), pick("t2", "f1", "t3", t2Base));
+  judgeMove(`${kind} · payload 没有 after_id`, movesBook(), item(kind, { id: "t2" }, { parent_id: "f1" }, { exists: true, ...t2Base }));
+  judgeMove(`${kind} · target.id 是空串`, movesBook(), pick("", "f1", null, t2Base));
+
+  groupOrder(`${kind} · 同一个分组里挪到最前`, movesBook(), front);
+  groupOrder(`${kind} · 挪进另一个分组`, movesBook(), into);
+  groupOrder(`${kind} · 挪出分组到最外层`, movesBook(), outward);
+
+  const frontAfter = movesBook((work) => timeAt(work, "f1", ["t2", "t1"]));
+  const frontRec = moveRecord(`${kind} · 记录 · 同一个分组里`, front as ChangeApply, movesBook(), frontAfter);
+  const intoAfter = movesBook((work) => {
+    timeAt(work, "f1", ["t1", "t3", "t2"]);
+    timeAt(work, null, ["f1", "f2"]);
+  });
+  const intoRec = moveRecord(`${kind} · 记录 · 挪进另一个分组`, into as ChangeApply, movesBook(), intoAfter);
+  const swappedRec = moveRecord(`${kind} · 记录 · 当场对调了一张卡的在场区间`, into as ChangeApply, movesBook(), intoAfter,
+    { createdId: null, swapped: [{ kind: "concept", id: "k2" }] });
+  moveRecord(`${kind} · 记录 · 按下那一刻时间点已经不在`, { to: "timePointMove", id: "t9", parentId: "f1", afterId: null }, movesBook(), movesBook());
+  const leaveF2: ChangeApply = { to: "timePointMove", id: "t4", parentId: null, afterId: "f2" };
+  const f2Emptied = movesBook((work) => timeAt(work, null, ["f1", "t3", "f2", "t4"]));
+  const leaveRec = moveRecord(`${kind} · 记录 · 挪空了原来那个分组`, leaveF2, movesBook(), f2Emptied);
+
+  const one = (rec: Record<string, unknown> | null, id = "t2") => adoptedMove(kind, { id }, { parent_id: "f1", after_id: null }, { exists: true, ...t2Base }, rec);
+  const back = revertMove(`${kind} · 撤得回 · 同一个分组里`, one(frontRec), frontAfter);
+  revertMove(`${kind} · 撤不回 · 采纳之后那个分组又排过`, one(frontRec), movesBook());
+  revertMove(`${kind} · 撤不回 · 时间点已经不在`, one(frontRec), movesBook((work) => dropTime(work, "t2")));
+  const intoBack = revertMove(`${kind} · 撤得回 · 挪进另一个分组`, one(intoRec, "t3"), intoAfter);
+  revertMove(`${kind} · 撤得回 · 带着当场对调的那几张卡`, one(swappedRec, "t3"), intoAfter);
+  revertMove(`${kind} · 撤不回 · 原来那一层后来又排过`, one(intoRec, "t3"), movesBook((work) => {
+    timeAt(work, "f1", ["t1", "t3", "t2"]);
+    timeAt(work, null, ["f2", "f1"]);
+  }));
+  revertMove(`${kind} · 撤不回 · 原来那个分组删掉了`, one(leaveRec, "t4"), movesBook((work) => {
+    timeAt(work, null, ["f1", "t3", "f2", "t4"]);
+    dropTime(work, "f2");
+    timeAt(work, null, ["f1", "t3", "t4"]);
+  }));
+  groupOrder(`${kind} · 撤回 · 同一个分组里挪回去`, frontAfter, back);
+  groupOrder(`${kind} · 撤回 · 挪回原来那一层`, intoAfter, intoBack);
+}
+
+// --- plan.node.move -------------------------------------------------------
+
+{
+  const kind = "plan.node.move";
+  const n3Base = { exists: true, line_id: "L1", parent_id: null, after_id: "n1" };
+  const spot = (id: string, lineId: string, parentId: string | null, afterId: string | null, base: Record<string, unknown> = n3Base) =>
+    item(kind, { id }, { line_id: lineId, parent_id: parentId, after_id: afterId }, base);
+  judgeMove(`${kind} · 同一层挪到最前`, movesBook(), spot("n3", "L1", null, null));
+  const under = judgeMove(`${kind} · 缩进到另一个节点底下`, movesBook(), spot("n3", "L1", "n1", "n2"));
+  judgeMove(`${kind} · 挪到另一条线上`, movesBook(), spot("n3", "L2", null, "n4"));
+  judgeMove(`${kind} · 老形状 · 同一层换先后`, movesBook(), item(kind, { id: "n3" }, { after_id: null }, { exists: true, parent_id: null, after_id: "n1" }));
+  judgeMove(`${kind} · 老形状 · 落点那一个不在这一层`, movesBook(), item(kind, { id: "n3" }, { after_id: "n2" }, { exists: true, parent_id: null, after_id: "n1" }));
+  judgeMove(`${kind} · 提议之后它换过线`, movesBook(), spot("n3", "L1", null, null, { ...n3Base, line_id: "L2" }));
+  judgeMove(`${kind} · 提议之后它换过上级`, movesBook(), spot("n3", "L1", null, null, { ...n3Base, parent_id: "n1" }));
+  judgeMove(`${kind} · 提议之后它前面那一个换过`, movesBook(), spot("n3", "L1", null, null, { ...n3Base, after_id: null }));
+  judgeMove(`${kind} · 老提议的 base 没有 line_id、不比线`, movesBook(), spot("n3", "L2", null, null, { exists: true, parent_id: null, after_id: "n1" }));
+  judgeMove(`${kind} · 要挂到的上级现在在它自己底下（不给采纳）`, movesBook(), spot("n1", "L1", "n2", null, { exists: true, line_id: "L1", parent_id: null, after_id: null }));
+  judgeMove(`${kind} · 节点已经不在`, movesBook(), spot("n9", "L1", null, null));
+  judgeMove(`${kind} · 提议那一刻就没有它`, movesBook(), spot("n3", "L1", null, null, { exists: false }));
+  judgeMove(`${kind} · 那条线已经不在`, movesBook(), spot("n3", "L9", null, null));
+  judgeMove(`${kind} · 上级不在那条线上`, movesBook(), spot("n3", "L1", "n4", null));
+  judgeMove(`${kind} · 排在它自己后面`, movesBook(), spot("n3", "L1", null, "n3"));
+  judgeMove(`${kind} · 落点那一个不在那一组`, movesBook(), spot("n3", "L1", null, "n2"));
+  judgeMove(`${kind} · line_id 是空串`, movesBook(), spot("n3", "", null, null));
+  judgeMove(`${kind} · 老形状 · 没有 after_id`, movesBook(), item(kind, { id: "n3" }, {}, n3Base));
+  judgeMove(`${kind} · target 没有 id`, movesBook(), item(kind, {}, { line_id: "L1", parent_id: null, after_id: null }, n3Base));
+
+  const underAfter = movesBook((work) => planAt(work, "L1", "n1", ["n2", "n3"]));
+  const rec = moveRecord(`${kind} · 记录`, under as ChangeApply, movesBook(), underAfter);
+  moveRecord(`${kind} · 记录 · 按下那一刻节点已经不在`, { to: "planNodeMove", id: "n9", lineId: "L1", parentId: null, afterId: null }, movesBook(), movesBook());
+  const one = (application: Record<string, unknown> | null, id = "n3") =>
+    adoptedMove(kind, { id }, { line_id: "L1", parent_id: "n1", after_id: "n2" }, n3Base, application);
+  revertMove(`${kind} · 撤得回`, one(rec), underAfter);
+  revertMove(`${kind} · 撤不回 · 采纳之后又挪过`, one(rec), movesBook((work) => planAt(work, "L1", "n1", ["n3", "n2"])));
+  revertMove(`${kind} · 撤不回 · 原来那条线删掉了`, one({ kind: "planNodeMove", planNodeId: "n4",
+    before: { lineId: "L2", parentId: null, afterId: null }, after: { lineId: "L1", parentId: null, afterId: "n3" } }, "n4"),
+  movesBook((work) => {
+    planAt(work, "L1", null, ["n1", "n3", "n4"]);
+    work.lines = work.lines.filter((row) => row.id !== "L2");
+  }));
+  revertMove(`${kind} · 撤不回 · 原来的上级现在挂在它底下`, one({ kind: "planNodeMove", planNodeId: "n2",
+    before: { lineId: "L1", parentId: "n1", afterId: null }, after: { lineId: "L1", parentId: null, afterId: "n3" } }, "n2"),
+  movesBook((work) => {
+    planAt(work, "L1", null, ["n3", "n2"]);
+    planAt(work, "L1", "n2", ["n1"]);
+    // 上级先进库（建书时逐行插、外键当场查）。
+    work.nodes = [nodeIn(work, "n2"), ...work.nodes.filter((row) => row.id !== "n2")];
+  }));
+  revertMove(`${kind} · 撤不回 · 原来排在它前面的那一个删掉了`, one({ kind: "planNodeMove", planNodeId: "n3",
+    before: { lineId: "L1", parentId: null, afterId: "n1" }, after: { lineId: "L2", parentId: null, afterId: "n4" } }),
+  movesBook((work) => {
+    planAt(work, "L2", null, ["n4", "n3"]);
+    dropNode(work, "n1");
+  }));
+  const legacy = { kind: "planNodeMove", planNodeId: "n3", parentId: null, before: { siblings: ["n1", "n3"] }, after: { siblings: ["n3", "n1"] } };
+  revertMove(`${kind} · 老形状记录 · 撤得回`, one(legacy), movesBook((work) => planAt(work, "L1", null, ["n3", "n1"])));
+  revertMove(`${kind} · 老形状记录 · 撤不回`, one(legacy), movesBook());
+}
+
+// --- note.move / note.folder.move -----------------------------------------
+
+{
+  const kind = "note.move";
+  const pick = (noteId: string, folderId: string | null, was: string | null = "nf1") =>
+    item(kind, { noteId }, { noteId, folderId }, { exists: true, noteId, folderId: was });
+  const ready = judgeMove(`${kind} · 挪进另一个文件夹`, movesBook(), pick("no1", "nf3"));
+  judgeMove(`${kind} · 从最外层挪进文件夹`, movesBook(), pick("no2", "nf1", null));
+  judgeMove(`${kind} · 挪到最外层`, movesBook(), pick("no1", null));
+  judgeMove(`${kind} · 提议之后它换过文件夹`, movesBook(), pick("no1", "nf3", "nf2"));
+  judgeMove(`${kind} · 笔记已经不在`, movesBook(), pick("no9", "nf3"));
+  judgeMove(`${kind} · 要放进的文件夹已经不在`, movesBook(), pick("no1", "nf9"));
+  judgeMove(`${kind} · payload 没有 folderId`, movesBook(), item(kind, { noteId: "no1" }, { noteId: "no1" }, { exists: true, noteId: "no1", folderId: "nf1" }));
+  judgeMove(`${kind} · noteId 是空串`, movesBook(), pick("", "nf3"));
+
+  const after = movesBook((work) => { work.notes[0].folderId = "nf3"; });
+  const rec = moveRecord(`${kind} · 记录`, ready as ChangeApply, movesBook(), after);
+  moveRecord(`${kind} · 记录 · 按下那一刻笔记已经不在`, { to: "noteMove", noteId: "no9", folderId: null }, movesBook(), movesBook());
+  const one = () => adoptedMove(kind, { noteId: "no1" }, { noteId: "no1", folderId: "nf3" }, { exists: true, noteId: "no1", folderId: "nf1" }, rec);
+  revertMove(`${kind} · 撤得回`, one(), after);
+  revertMove(`${kind} · 撤不回 · 采纳之后又挪过`, one(), movesBook((work) => { work.notes[0].folderId = "nf2"; }));
+  revertMove(`${kind} · 撤不回 · 原来那个文件夹删掉了`, one(), movesBook((work) => {
+    work.notes[0].folderId = "nf3";
+    work.noteFolders = work.noteFolders.filter((row) => row.id !== "nf1" && row.id !== "nf2");
+  }));
+}
+
+{
+  const kind = "note.folder.move";
+  const pick = (folderId: string, parentId: string | null, was: string | null) =>
+    item(kind, { folderId }, { folderId, parentId }, { exists: true, folderId, parentId: was });
+  const ready = judgeMove(`${kind} · 挪到最外层`, movesBook(), pick("nf2", null, "nf1"));
+  judgeMove(`${kind} · 挪进另一个文件夹`, movesBook(), pick("nf3", "nf1", null));
+  judgeMove(`${kind} · 挪进它自己下面的文件夹（判定不查套圈，写那一层拒）`, movesBook(), pick("nf1", "nf2", null));
+  judgeMove(`${kind} · 提议之后它换过上级`, movesBook(), pick("nf2", null, "nf3"));
+  judgeMove(`${kind} · 文件夹已经不在`, movesBook(), pick("nf9", null, null));
+  judgeMove(`${kind} · 要挂到的上级已经不在`, movesBook(), pick("nf3", "nf9", null));
+  judgeMove(`${kind} · payload 没有 parentId`, movesBook(), item(kind, { folderId: "nf2" }, { folderId: "nf2" }, { exists: true, folderId: "nf2", parentId: "nf1" }));
+
+  const at = (work: Work, id: string, parentId: string | null) => {
+    const one = work.noteFolders.find((row) => row.id === id);
+    if (one === undefined) throw new Error(`no folder ${id}`);
+    one.parentId = parentId;
+  };
+  const after = movesBook((work) => at(work, "nf2", null));
+  const rec = moveRecord(`${kind} · 记录`, ready as ChangeApply, movesBook(), after);
+  moveRecord(`${kind} · 记录 · 按下那一刻文件夹已经不在`, { to: "noteFolderMove", folderId: "nf9", parentId: null }, movesBook(), movesBook());
+  const one = () => adoptedMove(kind, { folderId: "nf2" }, { folderId: "nf2", parentId: null }, { exists: true, folderId: "nf2", parentId: "nf1" }, rec);
+  revertMove(`${kind} · 撤得回`, one(), after);
+  revertMove(`${kind} · 撤不回 · 采纳之后又挪过`, one(), movesBook((work) => at(work, "nf2", "nf3")));
+  revertMove(`${kind} · 撤不回 · 原来的上级删掉了`, one(), movesBook((work) => {
+    at(work, "nf2", null);
+    work.notes = work.notes.filter((row) => row.folderId !== "nf1");
+    work.noteFolders = work.noteFolders.filter((row) => row.id !== "nf1");
+  }));
+  revertMove(`${kind} · 撤不回 · 原来的上级现在挂在它底下`, one(), movesBook((work) => {
+    at(work, "nf2", null);
+    at(work, "nf1", "nf2");
+  }));
+}
+
+// --- beat.range -----------------------------------------------------------
+
+{
+  const kind = "beat.range";
+  const pick = (beatId: string, start: number | null, end: number | null, base: Record<string, unknown>) =>
+    item(kind, { beatId }, { beatId, rangeStart: start, rangeEnd: end }, base);
+  const b1Base = { chapterId: "c1", rangeStart: 0, rangeEnd: 6 };
+  const b3Base = { chapterId: "c2", rangeStart: null, rangeEnd: null };
+  const set = judgeMove(`${kind} · 给没定范围的那一拍定范围`, movesBook(), pick("b3", 0, 4, b3Base));
+  const clear = judgeMove(`${kind} · 清掉范围`, movesBook(), pick("b1", null, null, b1Base));
+  const shrink = judgeMove(`${kind} · 缩短范围`, movesBook(), pick("b1", 0, 5, b1Base));
+  judgeMove(`${kind} · 新范围只压到它自己原来那一段`, movesBook(), pick("b2", 7, 13, { chapterId: "c1", rangeStart: 6, rangeEnd: 13 }));
+  judgeMove(`${kind} · 提议之后范围又拖过`, movesBook(), pick("b1", 0, 4, { chapterId: "c1", rangeStart: 0, rangeEnd: 5 }));
+  judgeMove(`${kind} · 新范围超出这一章正文`, movesBook(), pick("b3", 0, 50, b3Base));
+  judgeMove(`${kind} · 新范围压到本章别的节拍`, movesBook(), pick("b1", 0, 8, b1Base));
+  judgeMove(`${kind} · 节拍已经不在`, movesBook(), pick("b8", 0, 4, b1Base));
+  judgeMove(`${kind} · 起点不小于终点`, movesBook(), pick("b1", 5, 5, b1Base));
+  judgeMove(`${kind} · 一头是空的`, movesBook(), pick("b1", 0, null, b1Base));
+  judgeMove(`${kind} · payload 没有 beatId`, movesBook(), item(kind, { beatId: "b1" }, { rangeStart: 0, rangeEnd: 4 }, b1Base));
+  judgeMove(`${kind} · base 的范围认不出`, movesBook(), pick("b1", 0, 4, { chapterId: "c1", rangeStart: "0", rangeEnd: 6 }));
+
+  const shrinkAfter = movesBook((work) => { beatIn(work, "b1").range = { start: 0, end: 5 }; });
+  const shrinkRec = moveRecord(`${kind} · 记录 · 缩短范围`, shrink as ChangeApply, movesBook(), shrinkAfter);
+  const setAfter = movesBook((work) => { beatIn(work, "b3").range = { start: 0, end: 4 }; });
+  const setRec = moveRecord(`${kind} · 记录 · 定范围`, set as ChangeApply, movesBook(), setAfter);
+  moveRecord(`${kind} · 记录 · 清掉范围`, clear as ChangeApply, movesBook(), movesBook((work) => { beatIn(work, "b1").range = null; }));
+  moveRecord(`${kind} · 记录 · 按下那一刻节拍已经不在`, { to: "beatRange", beatId: "b8", rangeStart: null, rangeEnd: null }, movesBook(), movesBook());
+  const one = (rec: Record<string, unknown> | null, beatId = "b1") => adoptedMove(kind, { beatId }, { beatId, rangeStart: 0, rangeEnd: 5 }, b1Base, rec);
+  revertMove(`${kind} · 撤得回`, one(shrinkRec), shrinkAfter);
+  revertMove(`${kind} · 撤得回 · 退回没定范围`, one(setRec, "b3"), setAfter);
+  revertMove(`${kind} · 撤不回 · 采纳之后范围又拖过`, one(shrinkRec), movesBook((work) => { beatIn(work, "b1").range = { start: 0, end: 4 }; }));
+  // 采纳把 b1 缩成前三个字，之后作者把这一章删短到四个字：原来那 6 个字放不回去。
+  const tinyAfter = movesBook((work) => { beatIn(work, "b1").range = { start: 0, end: 3 }; });
+  const tinyRec = moveRecord(`${kind} · 记录 · 缩到前三个字`, { to: "beatRange", beatId: "b1", rangeStart: 0, rangeEnd: 3 }, movesBook(), tinyAfter);
+  revertMove(`${kind} · 撤不回 · 原来那一段放不进现在的正文`, one(tinyRec), movesBook((work) => {
+    const holder = chapterIn(work, "c1");
+    holder.text = "雨下了。";
+    holder.wordCount = holder.text.length;
+    holder.beats = [beat("b1", 0, "等信", 0, 3), beat("b2", 1, "敲门", null, null), beat("b4", 2, "回信", null, null)];
+  }));
+  revertMove(`${kind} · 撤不回 · 原来那一段会压到别的节拍`, one(shrinkRec), movesBook((work) => {
+    beatIn(work, "b1").range = { start: 0, end: 5 };
+    beatIn(work, "b2").range = { start: 5, end: 13 };
+  }));
+  revertMove(`${kind} · 撤不回 · 节拍已经不在`, one(shrinkRec), movesBook((work) => dropBeat(work, "b1")));
+}
+
+// ---- 第 5 批 · 设置 / 删除（agent-rest）---------------------------------------
+//
+// 采纳搬到后端第 5 批（单子 order-adopt-b5）设置两类（story_line.settings、card_category.settings）和八类删除（writing.rule.remove、material.remove、
+// note.remove、note.folder.remove、story_line.remove、card_category.remove、volume.remove、time.folder.dissolve）。判定照前端 `assess` 现算；记录、撤回两种：
+//
+// - 八类删除改走墓碑（CONTROL 11-27 定 ①，同第 1 批）：后端记 `{kind, targetId, tombstoneId}`（类名照旧），撤回放回墓碑。前端 `applicationOf` / `assessUndo`
+//   那几支还是照记录重建的老形状（前端那一边第 4 步再改），墓碑形状的记录、撤回期望值由这里照第 1 批那条规矩现算：`removalRecord`（墓碑 id 没拿到就记不下来）、
+//   `removalUndo`（墓碑对得上、照后端 `tombstone_more.validate` 那几条核得过才撤，撤 = `restoreRemoved`）；墓碑照后端 `tombstone_more.capture` 拼（库里那几列
+//   的蛇形原样，`restTomb`）。老形状（前端老路记的、库里已经有的）照旧撤得回：那几条撤回用例照前端 `assessUndo` 现算，记录照前端 `applicationOf` 老那几支拼——
+//   只拿来搭已采纳的条目，不进 `records`（后端不再记老形状）。
+// - 两类设置：记录照前端 `applicationOf` 现算（这两支还在；同名冻住的那一条照新算的替换，现算是 `null` 了就留着冻住的，同挪动那一段），后端照用例给的
+//   `before` 现算 `droppedValues`（同一个算法；真采纳时 Receipt 里交的是写事务里算的那一份）。撤回照前端 `assessUndo` 现算。CONTROL 11-27 定 ③（挂到别的线上的
+//   节点、换到别的分类的卡上被清掉的那几格，撤回也写回）后端照做、前端 `undoLineSettings` / `undoCategorySettings` 还跳过那几格：那一种两边不一样，这里不放
+//   （后端那一份由 `backend/tests/test_adopt_b5_rest.py` 钉住），前端那两支改了再补。
+
+/** 字段、选项的 id 要是 ULID 的样子：后端 `field_templates.normalize_template` 照它核，撤回判定先拿它核一遍记录的形状（`_validate_application`）。 */
+const r5 = (n: number): string => `01JD5R${String(n).padStart(20, "0")}`;
+const LF = { mood: r5(1), note: r5(2), tags: r5(3), pace: r5(4), up: r5(11), down: r5(12), x: r5(13), y: r5(14), z: r5(15) };
+const CF = { note: r5(21), camp: r5(22), tags: r5(23), rank: r5(24), a: r5(31), b: r5(32), x: r5(33), y: r5(34), q: r5(35) };
+
+/** 节点模板：情绪（单选）、备注（任意值）、标签（多选）。 */
+const LINE_FIELDS: FieldDef[] = [
+  { id: LF.mood, name: "情绪", type: "single", options: [{ id: LF.up, label: "上扬" }, { id: LF.down, label: "低落" }] },
+  { id: LF.note, name: "备注", type: "text", options: [] },
+  { id: LF.tags, name: "标签", type: "multi", options: [{ id: LF.x, label: "伏笔" }, { id: LF.y, label: "主线" }] },
+];
+/** 换模板那一份：去掉「备注」、「标签」去掉「主线」那个选项、新加一格「节奏」。 */
+const LINE_FIELDS_NEXT: FieldDef[] = [
+  LINE_FIELDS[0],
+  { ...LINE_FIELDS[2], options: [LINE_FIELDS[2].options[0]] },
+  { id: LF.pace, name: "节奏", type: "text", options: [] },
+];
+/** 「人物」那个分类的字段表：备注（任意值）、阵营（单选）、标签（多选）。 */
+const CATEGORY_FIELDS: FieldDef[] = [
+  { id: CF.note, name: "备注", type: "text", options: [] },
+  { id: CF.camp, name: "阵营", type: "single", options: [{ id: CF.a, label: "正派" }, { id: CF.b, label: "反派" }] },
+  { id: CF.tags, name: "标签", type: "multi", options: [{ id: CF.x, label: "伏笔" }, { id: CF.y, label: "主线" }] },
+];
+/** 分类字段表换那一份：去掉「备注」、「阵营」去掉「反派」那个选项、新加一格「境界」。 */
+const CATEGORY_FIELDS_NEXT: FieldDef[] = [
+  { ...CATEGORY_FIELDS[1], options: [CATEGORY_FIELDS[1].options[0]] },
+  CATEGORY_FIELDS[2],
+  { id: CF.rank, name: "境界", type: "text", options: [] },
+];
+
+/**
+ * 这一段的那一本书：原书加第三卷（空的）、主线带作用描述和节点模板（n1、n3 填了值）、一条空线 L2、一个空的时间分组 f2、四个分类（人物带字段表，k1、k2 填了值；
+ * 地点没有卡用）、两份参考资料、三个笔记文件夹（nf1 里有一条笔记和子文件夹 nf3，nf2 空着）、两条笔记、两条守则。分类名照卡上用着的那几个起（人物、物件、
+ * 人物关系）：后端建书时会给卡上用到、清单里没有的名字补一个分类，名字对上就不补。
+ */
+function restBook(edit: (work: Work) => void = () => {}): Work {
+  return book((work) => {
+    work.volumes.push({ id: "v3", position: 2, title: "第三卷", outline: "空着的一卷。" });
+    work.lines[0] = { ...work.lines[0], description: "她等信那一条。", fields: structuredClone(LINE_FIELDS) };
+    work.lines.push(line("L2", 1, "空线", "#3cb371", { description: "还没挂节点。" }));
+    nodeIn(work, "n1").fieldValues = { [LF.mood]: LF.up, [LF.tags]: [LF.x, LF.y] };
+    nodeIn(work, "n3").fieldValues = { [LF.note]: "要快", [LF.mood]: LF.down };
+    work.timeNodes.push({ id: "f2", parentId: null, position: 2, kind: "folder", title: "暮春", description: "" });
+    work.cardCategories.push(
+      category("cat-a", "concept", "人物", 0, { description: "人。", template: "外貌：", fields: structuredClone(CATEGORY_FIELDS) }),
+      category("cat-b", "concept", "物件", 1),
+      category("cat-c", "concept", "地点", 2, { description: "地方。" }),
+      category("cat-r", "relation", "人物关系", 0),
+    );
+    work.concepts[0].fieldValues = { [CF.note]: { "": "旧识" }, [CF.camp]: { "": CF.a, t2: CF.b }, [CF.tags]: { "": [CF.x, CF.y] } };
+    work.concepts[1].fieldValues = { [CF.camp]: { "": CF.b } };
+    work.materials.push(material("m1", 0, "港口图", "写码头时", "北岸三个泊位。"), material("m2", 1, "潮汐表"));
+    work.noteFolders.push(noteFolder("nf1", null, "人物"), noteFolder("nf2", null, "空夹"), noteFolder("nf3", "nf1", "沈砚"));
+    work.notes.push(note("no1", "nf1", "沈砚怕水。"), note("no2", null, "雾港在北。"));
+    work.writingRules.push(writingRule("w1", "少用形容词。"), writingRule("w2", "别写天气。", { enabled: false, scope: ["text"] }));
+    edit(work);
+  });
+}
+
+/** 一组照 `position` 排好、从 0 重新编号（删掉一样以后后端整组重编号那一下）。 */
+function renumberRows<T extends { id: string; position: number }>(rows: T[]): void {
+  byPosition(rows).forEach((one, index) => {
+    one.position = index;
+  });
+}
+
+// 删掉之后那一份（照后端那几个删的连带）
+
+function restDrop(work: Work, kind: string, id: string): void {
+  switch (kind) {
+    case "writingRuleRemove":
+      work.writingRules = work.writingRules.filter((one) => one.id !== id);
+      return;
+    case "materialRemove":
+      work.materials = work.materials.filter((one) => one.id !== id);
+      renumberRows(work.materials);
+      return;
+    case "noteRemove":
+      work.notes = work.notes.filter((one) => one.id !== id);
+      return;
+    case "noteFolderRemove":
+      work.noteFolders = work.noteFolders.filter((one) => one.id !== id);
+      return;
+    case "storyLineRemove":
+      work.lines = work.lines.filter((one) => one.id !== id);
+      renumberRows(work.lines);
+      return;
+    case "cardCategoryRemove": {
+      const gone = work.cardCategories.find((one) => one.id === id);
+      work.cardCategories = work.cardCategories.filter((one) => one.id !== id);
+      if (gone !== undefined) renumberRows(work.cardCategories.filter((one) => one.kind === gone.kind));
+      return;
+    }
+    case "volumeRemove":
+      work.volumes = work.volumes.filter((one) => one.id !== id);
+      renumberRows(work.volumes);
+      return;
+    case "timeFolderDissolve": {
+      const folder = work.timeNodes.find((one) => one.id === id);
+      if (folder === undefined) throw new Error(`no time folder ${id}`);
+      const layer = byPosition(work.timeNodes.filter((one) => one.parentId === folder.parentId));
+      const children = byPosition(work.timeNodes.filter((one) => one.parentId === id));
+      const order = layer.flatMap((one) => (one.id === id ? children : [one]));
+      work.timeNodes = work.timeNodes.filter((one) => one.id !== id);
+      order.forEach((one, index) => {
+        one.parentId = folder.parentId;
+        one.position = index;
+      });
+      return;
+    }
+    default:
+      throw new Error(`不是第 5 批那八类删除：${kind}`);
+  }
+}
+
+/** 删的那一份墓碑（照后端 `tombstone_more.capture`，从删之前那一份现算；库里那几列的蛇形原样）。删卷带墓碑记成 `volumeDissolve`。 */
+function restTomb(work: Work, kind: string, id: string): TombstoneRead {
+  switch (kind) {
+    case "writingRuleRemove": {
+      const rule = work.writingRules.find((one) => one.id === id);
+      if (rule === undefined) throw new Error(`no rule ${id}`);
+      return tomb(kind, id, {
+        rule: {
+          id, text: rule.text, enabled: rule.enabled ? 1 : 0, created_at: rule.createdAt, updated_at: rule.updatedAt,
+          source_change_item_id: rule.sourceChangeItemId, scope: JSON.stringify(rule.scope),
+        },
+      });
+    }
+    case "materialRemove": {
+      const found = work.materials.find((one) => one.id === id);
+      if (found === undefined) throw new Error(`no material ${id}`);
+      return tomb(kind, id, { material: { id, position: found.position, title: found.title, use_when: found.useWhen, body: found.body }, locks: [] });
+    }
+    case "noteRemove": {
+      const found = work.notes.find((one) => one.id === id);
+      if (found === undefined) throw new Error(`no note ${id}`);
+      return tomb(kind, id, { note: { id, body: found.body, created_at: found.createdAt, updated_at: found.updatedAt, folder_id: found.folderId } });
+    }
+    case "noteFolderRemove": {
+      const inside = [id];
+      for (let index = 0; index < inside.length; index += 1) {
+        work.noteFolders.filter((one) => one.parentId === inside[index]).forEach((one) => inside.push(one.id));
+      }
+      const folders = inside.map((one) => work.noteFolders.find((row) => row.id === one)).filter((one): one is NoteFolder => one !== undefined);
+      return tomb(kind, id, {
+        root: id,
+        folders: folders.map((one) => ({ id: one.id, parent_id: one.parentId, title: one.title })),
+        notes: work.notes
+          .filter((one) => one.folderId !== null && inside.includes(one.folderId))
+          .sort((a, b) => (a.id < b.id ? -1 : 1))
+          .map((one) => ({ id: one.id, body: one.body, created_at: one.createdAt, updated_at: one.updatedAt, folder_id: one.folderId })),
+      });
+    }
+    case "storyLineRemove": {
+      const found = work.lines.find((one) => one.id === id);
+      if (found === undefined) throw new Error(`no line ${id}`);
+      return tomb(kind, id, {
+        line: {
+          id, position: found.position, title: found.title, color: found.color, description: found.description ?? "",
+          fields: JSON.stringify(found.fields ?? []),
+        },
+        nodes: [], textRefs: [], locks: [],
+      });
+    }
+    case "cardCategoryRemove": {
+      const found = work.cardCategories.find((one) => one.id === id);
+      if (found === undefined) throw new Error(`no category ${id}`);
+      return tomb(kind, id, {
+        category: {
+          id, kind: found.kind, name: found.name, template: found.template, position: found.position, description: found.description,
+          fields: JSON.stringify(found.fields),
+        },
+        cleared: [],
+      });
+    }
+    case "volumeRemove": {
+      const found = work.volumes.find((one) => one.id === id);
+      if (found === undefined) throw new Error(`no volume ${id}`);
+      const chapters = byPosition(work.chapters.filter((one) => one.volumeId === id));
+      return tomb("volumeDissolve", id, {
+        volume: { id, position: found.position, title: found.title, outline: found.outline },
+        chapters: chapters.map((one) => one.id), chapterTitles: chapters.map((one) => one.title), locks: [],
+      });
+    }
+    case "timeFolderDissolve": {
+      const found = work.timeNodes.find((one) => one.id === id);
+      if (found === undefined) throw new Error(`no time folder ${id}`);
+      return tomb(kind, id, {
+        folder: { id, parent_id: found.parentId, position: found.position, kind: found.kind, title: found.title, description: found.description },
+        children: byPosition(work.timeNodes.filter((one) => one.parentId === id)).map((one) => one.id), locks: [],
+      });
+    }
+    default:
+      throw new Error(`不是第 5 批那八类删除：${kind}`);
+  }
+}
+
+/** 墓碑形状的记录（同第 1 批那七类，见这一段抬头）：墓碑 id 没拿到就记不下来。 */
+function removalRecord(kind: string, targetId: string, receipt: { tombstoneId: string | null }): Record<string, unknown> | null {
+  return receipt.tombstoneId === null ? null : { kind, targetId, tombstoneId: receipt.tombstoneId };
+}
+
+/** 后端 `tombstone_more.validate` 那几条（这八类），照 `now` 那一份书核：有一条就拿不回。 */
+function restTombReasons(tombstone: TombstoneRead, now: Work): string[] {
+  const part = (key: string): Record<string, unknown> => (tombstone.payload[key] ?? {}) as Record<string, unknown>;
+  const list = <T,>(key: string): T[] => (tombstone.payload[key] ?? []) as T[];
+  const has = (rows: readonly { id: string }[], id: unknown) => rows.some((one) => one.id === id);
+  const reasons: string[] = [];
+  switch (tombstone.kind) {
+    case "volumeDissolve": {
+      if (has(now.volumes, part("volume").id)) reasons.push("volume still exists");
+      const chapters = list<string>("chapters");
+      const found = now.chapters.filter((one) => chapters.includes(one.id));
+      if (found.length !== chapters.length || new Set(found.map((one) => one.volumeId)).size > 1) reasons.push("volume chapters moved");
+      break;
+    }
+    case "timeFolderDissolve": {
+      const folder = part("folder");
+      if (has(now.timeNodes, folder.id)) reasons.push("folder still exists");
+      const parentId = folder.parent_id as string | null;
+      if (parentId !== null && !now.timeNodes.some((one) => one.id === parentId && one.kind === "folder")) {
+        reasons.push("folder parent is missing");
+      } else {
+        const layer = byPosition(now.timeNodes.filter((one) => one.parentId === parentId)).map((one) => one.id);
+        const children = list<string>("children");
+        const position = folder.position as number;
+        if (children.length > 0 && layer.slice(position, position + children.length).join(" ") !== children.join(" ")) {
+          reasons.push("folder children moved");
+        }
+      }
+      break;
+    }
+    case "cardCategoryRemove": {
+      const category = part("category");
+      if (has(now.cardCategories, category.id)) reasons.push("category still exists");
+      if (now.cardCategories.some((one) => one.kind === category.kind && one.name === category.name)) reasons.push("category name taken");
+      break;
+    }
+    case "storyLineRemove":
+      if (has(now.lines, part("line").id)) reasons.push("story line still exists");
+      break;
+    case "materialRemove":
+      if (has(now.materials, part("material").id)) reasons.push("material still exists");
+      break;
+    case "noteRemove": {
+      const held = part("note");
+      if (has(now.notes, held.id)) reasons.push("note still exists");
+      if (held.folder_id !== null && !has(now.noteFolders, held.folder_id)) reasons.push("note folder is missing");
+      break;
+    }
+    case "noteFolderRemove": {
+      const folders = list<{ id: string; parent_id: string | null }>("folders");
+      const notes = list<{ id: string }>("notes");
+      if (folders.some((one) => has(now.noteFolders, one.id)) || notes.some((one) => has(now.notes, one.id))) reasons.push("note folder still exists");
+      const root = folders.find((one) => one.id === tombstone.payload.root);
+      if (root !== undefined && root.parent_id !== null && !has(now.noteFolders, root.parent_id)) reasons.push("note folder parent is missing");
+      break;
+    }
+    case "writingRuleRemove":
+      if (has(now.writingRules, part("rule").id)) reasons.push("writing rule still exists");
+      break;
+    default:
+      reasons.push("unsupported tombstone kind");
+  }
+  return reasons;
+}
+
+/** 墓碑形状的撤回（见这一段抬头）：墓碑对得上（种类、删的是哪一样）、照 `now` 核得过才撤，撤 = 放回墓碑。 */
+function removalUndo(name: string, one: ChangeItemView, now: Work, tombstone: TombstoneRead | null): void {
+  const application = one.application as { kind: string; targetId: string };
+  const kind = application.kind === "volumeRemove" ? "volumeDissolve" : application.kind;
+  const revertible =
+    tombstone !== null && tombstone.kind === kind && tombstone.targetId === application.targetId && restTombReasons(tombstone, now).length === 0;
+  undo.push({
+    name, item: one, now, tombstone,
+    expect: revertible ? { outcome: "revertible", apply: { to: "restoreRemoved", itemId: one.id } as UndoApply } : { outcome: "modified", apply: null },
+  });
+}
+
+const tombAdopted = (kind: string, applicationKind: string, targetId: string, target: Record<string, unknown>, payload: Record<string, unknown>,
+  base: Record<string, unknown>): ChangeItemView =>
+  item(kind, target, payload, base, {
+    status: "adopted",
+    application: { kind: applicationKind, targetId, tombstoneId: "tomb-1" },
+    adoptedAt: "2026-11-27T00:00:00Z",
+  });
+
+const legacyAdopted = (kind: string, target: Record<string, unknown>, payload: Record<string, unknown>, base: Record<string, unknown>,
+  application: unknown): ChangeItemView => {
+  if (application === null) throw new Error(`${kind}：老形状的记录拼不出来`);
+  return item(kind, target, payload, base, { status: "adopted", application: application as ChangeItemView["application"], adoptedAt: "2026-11-20T00:00:00Z" });
+};
+
+/** 前端老路那几支（`applicationOf`）拼的老形状记录：只拿来搭已采纳的条目，不进 `records`。 */
+function legacyRecord(apply: ChangeApply, before: Work, after: Work): unknown {
+  return applicationOf(apply, undoWorkOf(before), undoWorkOf(after), { createdId: null });
+}
+
+/** 设置两类的记录：照前端 `applicationOf` 现算，同名冻住的那一条换成新算的；现算出来是 `null`、冻住的那一条不是（前端那两支删了）就留着冻住的。 */
+function settingsRecord(name: string, apply: ChangeApply, before: Work, after: Work): Record<string, unknown> | null {
+  const fresh = applicationOf(apply, undoWorkOf(before), undoWorkOf(after), { createdId: null }) as Record<string, unknown> | null;
+  const at = records.findIndex((old) => old.name === name);
+  if (at >= 0 && fresh === null && records[at].expect !== null) return records[at].expect as Record<string, unknown>;
+  const row: RecordCase = { name, apply, before, after, receipt: { createdId: null, tombstoneId: null }, expect: fresh };
+  if (at >= 0) records[at] = row;
+  else records.push(row);
+  return fresh;
+}
+
+/** 墓碑形状的记录用例：同名冻住的那一条换成这里现算的。 */
+function removalRecordCase(name: string, apply: ChangeApply, before: Work, after: Work, kind: string, targetId: string, tombstoneId: string | null): void {
+  const receipt = { createdId: null, tombstoneId };
+  const row: RecordCase = { name, apply, before, after, receipt, expect: removalRecord(kind, targetId, receipt) };
+  const at = records.findIndex((old) => old.name === name);
+  if (at >= 0) records[at] = row;
+  else records.push(row);
+}
+
+/** 判一条，交回它的 `apply`。 */
+function judgeRest(name: string, work: Work, one: ChangeItemView): ChangeApply | null {
+  judge(name, work, one);
+  return cases[cases.length - 1].expect.apply;
+}
+
+/**
+ * 八类删除共用的那一套：判定之外的记录（拿到 / 没拿到墓碑）、墓碑形状撤回（撤得回、那一样的 id 又被占了、没读到墓碑）、老形状撤回（撤得回、id 又被占了）。
+ * `taken` 是「那一样又回来了」的那一份书（同 id 建回来的），`more` 是这一类自己另有的撤回用例。
+ */
+function removalTrio(spec: {
+  kind: string;
+  applicationKind: string;
+  id: string;
+  apply: ChangeApply;
+  target: Record<string, unknown>;
+  payload: Record<string, unknown>;
+  base: Record<string, unknown>;
+  more?: (adopted: ChangeItemView, tombstone: TombstoneRead, after: Work) => void;
+}): void {
+  const { kind, applicationKind, id, apply, target, payload, base } = spec;
+  const before = restBook();
+  const after = restBook((work) => restDrop(work, applicationKind, id));
+  removalRecordCase(`${kind} · 记录 · 拿到墓碑`, apply, before, after, applicationKind, id, "tomb-1");
+  removalRecordCase(`${kind} · 记录 · 没拿到墓碑`, apply, before, after, applicationKind, id, null);
+  const tombstone = restTomb(before, applicationKind, id);
+  const adopted = tombAdopted(kind, applicationKind, id, target, payload, base);
+  removalUndo(`${kind} · 墓碑 · 撤得回`, adopted, after, tombstone);
+  removalUndo(`${kind} · 墓碑 · 那一样的 id 又被占了`, adopted, before, tombstone);
+  removalUndo(`${kind} · 墓碑 · 没读到墓碑`, adopted, after, null);
+  removalUndo(`${kind} · 墓碑 · 墓碑记的是别的那一样`, adopted, after, { ...tombstone, targetId: `${id}-x` });
+  spec.more?.(adopted, tombstone, after);
+  // 老形状（前端老路记的）：照前端 `assessUndo` 现算。
+  const legacy = legacyAdopted(kind, target, payload, base, legacyRecord(apply, before, after));
+  revert(`${kind} · 老形状 · 撤得回`, legacy, after, null);
+  revert(`${kind} · 老形状 · 那一样的 id 又被占了`, legacy, before, null);
+}
+
+// --- writing.rule.remove --------------------------------------------------
+
+{
+  const kind = "writing.rule.remove";
+  const w1 = restBook().writingRules[0];
+  const base = { exists: true, text: w1.text, enabled: w1.enabled, createdAt: w1.createdAt, updatedAt: w1.updatedAt, sourceChangeItemId: null, scope: [] };
+  const pick = (ruleId: string) => item(kind, { ruleId }, { ruleId }, base);
+  const ready = judgeRest(`${kind} · 守则在`, restBook(), pick("w1"));
+  judgeRest(`${kind} · 停用着的也照删`, restBook(), pick("w2"));
+  judgeRest(`${kind} · 提议之后作者改过正文（不比 base，照样能删）`, restBook((work) => { work.writingRules[0].text = "作者改过的守则。"; }), pick("w1"));
+  judgeRest(`${kind} · 守则已经不在`, restBook(), pick("w9"));
+  judgeRest(`${kind} · payload 没有 ruleId`, restBook(), item(kind, { ruleId: "w1" }, {}, base));
+  judgeRest(`${kind} · ruleId 是空串`, restBook(), pick(""));
+  removalTrio({ kind, applicationKind: "writingRuleRemove", id: "w1", apply: ready as ChangeApply, target: { ruleId: "w1" }, payload: { ruleId: "w1" }, base });
+}
+
+// --- material.remove ------------------------------------------------------
+
+{
+  const kind = "material.remove";
+  const base = { exists: true, title: "港口图", body: "北岸三个泊位。", useWhen: "写码头时", position: 0 };
+  const pick = (materialId: string) => item(kind, { materialId }, { materialId }, base);
+  const ready = judgeRest(`${kind} · 资料在`, restBook(), pick("m1"));
+  judgeRest(`${kind} · 资料已经不在`, restBook(), pick("m9"));
+  judgeRest(`${kind} · materialId 是空串`, restBook(), pick(""));
+  removalTrio({ kind, applicationKind: "materialRemove", id: "m1", apply: ready as ChangeApply, target: { materialId: "m1" }, payload: { materialId: "m1" }, base });
+}
+
+// --- note.remove ----------------------------------------------------------
+
+{
+  const kind = "note.remove";
+  const no1 = restBook().notes[0];
+  const base = (body = no1.body) => ({ exists: true, noteId: "no1", body, folderId: "nf1", createdAt: no1.createdAt, updatedAt: no1.updatedAt });
+  const pick = (noteId: string, was = base()) => item(kind, { noteId }, {}, was);
+  const ready = judgeRest(`${kind} · 笔记在`, restBook(), pick("no1"));
+  judgeRest(`${kind} · 提议之后作者改过正文`, restBook(), pick("no1", base("提议那一刻的正文。")));
+  judgeRest(`${kind} · 提议时没记正文（老条目）`, restBook(), item(kind, { noteId: "no1" }, {}, { exists: true }));
+  judgeRest(`${kind} · 笔记已经不在`, restBook(), pick("no9"));
+  judgeRest(`${kind} · target 没有 noteId`, restBook(), item(kind, {}, {}, base()));
+  removalTrio({
+    kind, applicationKind: "noteRemove", id: "no1", apply: ready as ChangeApply, target: { noteId: "no1" }, payload: {}, base: base(),
+    more: (adopted, tombstone) => {
+      const gone = restBook((work) => {
+        restDrop(work, "noteRemove", "no1");
+        work.noteFolders = work.noteFolders.filter((one) => one.id !== "nf1" && one.id !== "nf3");
+      });
+      removalUndo(`${kind} · 墓碑 · 原来那个文件夹已经不在了`, adopted, gone, tombstone);
+    },
+  });
+  // 老形状：原来那个文件夹已经不在了（`NOTE_FOLDER_GONE`）。
+  const before = restBook();
+  const after = restBook((work) => restDrop(work, "noteRemove", "no1"));
+  const legacy = legacyAdopted(kind, { noteId: "no1" }, {}, base(), legacyRecord(ready as ChangeApply, before, after));
+  revert(`${kind} · 老形状 · 原来那个文件夹已经不在了`, legacy, restBook((work) => {
+    restDrop(work, "noteRemove", "no1");
+    work.noteFolders = work.noteFolders.filter((one) => one.id !== "nf1" && one.id !== "nf3");
+  }), null);
+}
+
+// --- note.folder.remove ---------------------------------------------------
+
+{
+  const kind = "note.folder.remove";
+  const base = (folderId: string, title: string, parentId: string | null) => ({ exists: true, folderId, title, parentId });
+  const pick = (folderId: string, was = base(folderId, "空夹", null)) => item(kind, { folderId }, {}, was);
+  const ready = judgeRest(`${kind} · 空文件夹`, restBook(), pick("nf2"));
+  judgeRest(`${kind} · 里面有笔记和子文件夹`, restBook(), pick("nf1", base("nf1", "人物", null)));
+  judgeRest(`${kind} · 里面只有一个子文件夹`, restBook((work) => { work.notes = work.notes.filter((one) => one.id !== "no1"); }), pick("nf1", base("nf1", "人物", null)));
+  judgeRest(`${kind} · 文件夹已经不在`, restBook(), pick("nf9"));
+  judgeRest(`${kind} · folderId 是空串`, restBook(), pick(""));
+  removalTrio({ kind, applicationKind: "noteFolderRemove", id: "nf2", apply: ready as ChangeApply, target: { folderId: "nf2" }, payload: {}, base: base("nf2", "空夹", null) });
+  // 子文件夹（nf3 挂在 nf1 底下）：删了它、上级后来也删了，墓碑和老形状都放不回去。
+  const nested = restBook();
+  const nestedApply = judgeRest(`${kind} · 空的子文件夹`, nested, pick("nf3", base("nf3", "沈砚", "nf1")));
+  const nestedAfter = restBook((work) => restDrop(work, "noteFolderRemove", "nf3"));
+  const parentGone = restBook((work) => {
+    work.notes = work.notes.filter((one) => one.folderId !== "nf1");
+    work.noteFolders = work.noteFolders.filter((one) => one.id !== "nf1" && one.id !== "nf3");
+  });
+  const nestedTomb = restTomb(nested, "noteFolderRemove", "nf3");
+  const nestedAdopted = tombAdopted(kind, "noteFolderRemove", "nf3", { folderId: "nf3" }, {}, base("nf3", "沈砚", "nf1"));
+  removalUndo(`${kind} · 墓碑 · 子文件夹撤得回`, nestedAdopted, nestedAfter, nestedTomb);
+  removalUndo(`${kind} · 墓碑 · 原来的上级已经不在了`, nestedAdopted, parentGone, nestedTomb);
+  const nestedLegacy = legacyAdopted(kind, { folderId: "nf3" }, {}, base("nf3", "沈砚", "nf1"), legacyRecord(nestedApply as ChangeApply, nested, nestedAfter));
+  revert(`${kind} · 老形状 · 原来的上级已经不在了`, nestedLegacy, parentGone, null);
+}
+
+// --- story_line.remove ----------------------------------------------------
+
+{
+  const kind = "story_line.remove";
+  const base = (title: string, position: number) => ({ exists: true, title, color: "#3cb371", position, description: "还没挂节点。", fields: [] });
+  const pick = (id: string, was = base("空线", 1)) => item(kind, { id }, {}, was);
+  const ready = judgeRest(`${kind} · 空线`, restBook(), pick("L2"));
+  judgeRest(`${kind} · 线下挂着节点`, restBook(), pick("L1", base("主线", 0)));
+  judgeRest(`${kind} · 线已经不在`, restBook(), pick("L9"));
+  judgeRest(`${kind} · target 没有 id`, restBook(), item(kind, {}, {}, base("空线", 1)));
+  removalTrio({ kind, applicationKind: "storyLineRemove", id: "L2", apply: ready as ChangeApply, target: { id: "L2" }, payload: {}, base: base("空线", 1) });
+  // 老形状：那一格插不进去了（删线之后作者又删了一条，现在一条都没有，原来排第 2 条）。
+  const before = restBook();
+  const after = restBook((work) => restDrop(work, "storyLineRemove", "L2"));
+  const legacy = legacyAdopted(kind, { id: "L2" }, {}, base("空线", 1), legacyRecord(ready as ChangeApply, before, after));
+  revert(`${kind} · 老形状 · 原来那一格插不进去了`, legacy, restBook((work) => { work.lines = []; work.nodes = []; }), null);
+}
+
+// --- card_category.remove -------------------------------------------------
+
+{
+  const kind = "card_category.remove";
+  const base = (name: string, position: number) => ({ exists: true, name, description: "地方。", template: "", fields: [], position });
+  const pick = (id: string, was = base("地点", 2)) => item(kind, { id, card_kind: "concept" }, {}, was);
+  const ready = judgeRest(`${kind} · 没有卡在用的分类`, restBook(), pick("cat-c"));
+  judgeRest(`${kind} · 还有卡在用`, restBook(), pick("cat-a", base("人物", 0)));
+  judgeRest(`${kind} · 分类已经不在`, restBook(), pick("cat-9"));
+  judgeRest(`${kind} · target 没有 id`, restBook(), item(kind, { card_kind: "concept" }, {}, base("地点", 2)));
+  const taken = restBook((work) => {
+    restDrop(work, "cardCategoryRemove", "cat-c");
+    work.cardCategories.push(category("cat-z", "concept", "地点", 2));
+  });
+  removalTrio({
+    kind, applicationKind: "cardCategoryRemove", id: "cat-c", apply: ready as ChangeApply, target: { id: "cat-c", card_kind: "concept" }, payload: {},
+    base: base("地点", 2),
+    more: (adopted, tombstone) => removalUndo(`${kind} · 墓碑 · 同一类里又有了叫这个名字的分类`, adopted, taken, tombstone),
+  });
+  const before = restBook();
+  const after = restBook((work) => restDrop(work, "cardCategoryRemove", "cat-c"));
+  const legacy = legacyAdopted(kind, { id: "cat-c", card_kind: "concept" }, {}, base("地点", 2), legacyRecord(ready as ChangeApply, before, after));
+  revert(`${kind} · 老形状 · 同一类里又有了叫这个名字的分类`, legacy, taken, null);
+}
+
+// --- volume.remove --------------------------------------------------------
+
+{
+  const kind = "volume.remove";
+  const base = (title: string, position: number, outline = "") => ({ exists: true, title, outline, position });
+  const pick = (volumeId: string, was = base("第三卷", 2, "空着的一卷。")) => item(kind, { volumeId }, { volumeId }, was);
+  const ready = judgeRest(`${kind} · 空卷`, restBook(), pick("v3"));
+  judgeRest(`${kind} · 卷里有章`, restBook(), pick("v1", base("第一卷", 0)));
+  judgeRest(`${kind} · 卷已经不在`, restBook(), pick("v9"));
+  judgeRest(`${kind} · payload 没有 volumeId`, restBook(), item(kind, { volumeId: "v3" }, {}, base("第三卷", 2)));
+  removalTrio({ kind, applicationKind: "volumeRemove", id: "v3", apply: ready as ChangeApply, target: { volumeId: "v3" }, payload: { volumeId: "v3" },
+    base: base("第三卷", 2, "空着的一卷。") });
+}
+
+// --- time.folder.dissolve -------------------------------------------------
+
+{
+  const kind = "time.folder.dissolve";
+  const base = (title: string, parentId: string | null, position: number, childIds: string[]) =>
+    ({ exists: true, title, description: "", parentId, position, childIds, children: childIds.map((id) => ({ id, title: id })) });
+  const pick = (folderId: string, was = base("初春", null, 0, ["t1", "t2"])) => item(kind, { folderId }, { folderId }, was);
+  const ready = judgeRest(`${kind} · 分组在`, restBook(), pick("f1"));
+  judgeRest(`${kind} · 提议之后作者把分组掏空了（不看空不空，照样能应用）`, restBook(), pick("f2", base("暮春", null, 2, ["t9"])));
+  judgeRest(`${kind} · 分组已经不在`, restBook(), pick("f9"));
+  judgeRest(`${kind} · 那一个是时间点、不是分组`, restBook(), pick("t3"));
+  judgeRest(`${kind} · payload 没有 folderId`, restBook(), item(kind, { folderId: "f1" }, {}, base("初春", null, 0, ["t1", "t2"])));
+  const moved = restBook((work) => {
+    restDrop(work, "timeFolderDissolve", "f1");
+    const t3 = work.timeNodes.find((one) => one.id === "t3");
+    const t2 = work.timeNodes.find((one) => one.id === "t2");
+    if (t3 === undefined || t2 === undefined) throw new Error("t2 / t3");
+    [t2.position, t3.position] = [t3.position, t2.position];
+  });
+  removalTrio({
+    kind, applicationKind: "timeFolderDissolve", id: "f1", apply: ready as ChangeApply, target: { folderId: "f1" }, payload: { folderId: "f1" },
+    base: base("初春", null, 0, ["t1", "t2"]),
+    more: (adopted, tombstone) => removalUndo(`${kind} · 墓碑 · 原来里面那几个后来挪过了`, adopted, moved, tombstone),
+  });
+  const before = restBook();
+  const after = restBook((work) => restDrop(work, "timeFolderDissolve", "f1"));
+  const legacy = legacyAdopted(kind, { folderId: "f1" }, { folderId: "f1" }, base("初春", null, 0, ["t1", "t2"]), legacyRecord(ready as ChangeApply, before, after));
+  revert(`${kind} · 老形状 · 原来里面那几个后来挪过了`, legacy, moved, null);
+}
+
+// --- story_line.settings --------------------------------------------------
+
+{
+  const kind = "story_line.settings";
+  const base = (extra: Record<string, unknown> = {}) => ({ exists: true, title: "主线", description: "她等信那一条。", fields: LINE_FIELDS, ...extra });
+  const pick = (payload: Record<string, unknown>, was: Record<string, unknown> = base(), id = "L1") => item(kind, { id }, payload, was);
+  const describe = judgeRest(`${kind} · 改作用描述`, restBook(), pick({ description: "她等信、也等人。" }));
+  judgeRest(`${kind} · 改作用描述 · 提议之后作者改过描述`, restBook(), pick({ description: "她等信、也等人。" }, base({ description: "提议那一刻的描述。" })));
+  const template = judgeRest(`${kind} · 换节点模板（会清掉两个节点上的值）`, restBook(), pick({ fields: LINE_FIELDS_NEXT }));
+  judgeRest(`${kind} · 换节点模板 · 提议之后作者改过模板`, restBook(), pick({ fields: LINE_FIELDS_NEXT }, base({ fields: [LINE_FIELDS[0]] })));
+  judgeRest(`${kind} · 换节点模板 · 任意值那一格没写选项（照模板规矩补成空的）`, restBook(),
+    pick({ fields: [LINE_FIELDS[0], { id: LF.pace, name: "节奏", type: "text" }] }));
+  judgeRest(`${kind} · 换节点模板 · 同一格换了类型`, restBook(), pick({ fields: [{ ...LINE_FIELDS[1], type: "single", options: [{ id: LF.z, label: "快" }] }] }));
+  judgeRest(`${kind} · 线已经不在`, restBook(), pick({ description: "x" }, base(), "L9"));
+  judgeRest(`${kind} · 提议那一刻就没有这条线`, restBook(), pick({ description: "x" }, { exists: false }));
+  judgeRest(`${kind} · payload 是空的`, restBook(), pick({}));
+  judgeRest(`${kind} · payload 改的不是这两样`, restBook(), pick({ title: "改名" }));
+  judgeRest(`${kind} · 模板里两格同一个 id`, restBook(), pick({ fields: [LINE_FIELDS[0], { ...LINE_FIELDS[1], id: LF.mood }] }));
+
+  // 记录：换模板那一条（按下那一刻全书节点上的值现算清掉了哪些）、改描述那一条、按下那一刻线已经不在。
+  const before = restBook();
+  const after = restBook((work) => {
+    work.lines[0].fields = structuredClone(LINE_FIELDS_NEXT);
+    nodeIn(work, "n1").fieldValues = { [LF.mood]: LF.up, [LF.tags]: [LF.x] };
+    nodeIn(work, "n3").fieldValues = { [LF.mood]: LF.down };
+  });
+  const templateRec = settingsRecord(`${kind} · 记录 · 换节点模板`, template as ChangeApply, before, after);
+  const describedAfter = restBook((work) => { work.lines[0].description = "她等信、也等人。"; });
+  const describeRec = settingsRecord(`${kind} · 记录 · 改作用描述`, describe as ChangeApply, before, describedAfter);
+  settingsRecord(`${kind} · 记录 · 按下那一刻线已经不在`, { to: "storyLineSettings", id: "L9", description: "x" }, before, before);
+
+  const adopted = (rec: Record<string, unknown> | null, payload: Record<string, unknown>) => {
+    if (rec === null) throw new Error(`${kind}：记录是 null`);
+    return item(kind, { id: "L1" }, payload, base(), { status: "adopted", application: rec as ChangeItemView["application"], adoptedAt: "2026-11-27T00:00:00Z" });
+  };
+  const templateOne = adopted(templateRec, { fields: LINE_FIELDS_NEXT });
+  revert(`${kind} · 换模板 · 撤得回（清掉的那两格写回）`, templateOne, after, null);
+  revert(`${kind} · 换模板 · 撤得回 · 作者后来改过 n1 那一格（那一格不写回）`, templateOne, restBook((work) => {
+    work.lines[0].fields = structuredClone(LINE_FIELDS_NEXT);
+    nodeIn(work, "n1").fieldValues = { [LF.mood]: LF.up };
+    nodeIn(work, "n3").fieldValues = { [LF.mood]: LF.down };
+  }), null);
+  revert(`${kind} · 换模板 · 采纳之后模板又改过`, templateOne, restBook((work) => { work.lines[0].fields = [LINE_FIELDS[0]]; }), null);
+  revert(`${kind} · 换模板 · 撤回会清掉作者后来在新那一格填的值`, templateOne, restBook((work) => {
+    work.lines[0].fields = structuredClone(LINE_FIELDS_NEXT);
+    nodeIn(work, "n1").fieldValues = { [LF.mood]: LF.up, [LF.tags]: [LF.x], [LF.pace]: "慢" };
+    nodeIn(work, "n3").fieldValues = { [LF.mood]: LF.down };
+  }), null);
+  revert(`${kind} · 线已经不在`, templateOne, restBook((work) => { work.lines = [work.lines[1]]; work.nodes = []; }), null);
+  const describeOne = adopted(describeRec, { description: "她等信、也等人。" });
+  revert(`${kind} · 改描述 · 撤得回`, describeOne, describedAfter, null);
+  revert(`${kind} · 改描述 · 采纳之后描述又改过`, describeOne, restBook((work) => { work.lines[0].description = "作者又写的。"; }), null);
+}
+
+// --- card_category.settings -----------------------------------------------
+
+{
+  const kind = "card_category.settings";
+  const base = (extra: Record<string, unknown> = {}) => ({ exists: true, name: "人物", description: "人。", template: "外貌：", fields: CATEGORY_FIELDS, ...extra });
+  const pick = (payload: Record<string, unknown>, was: Record<string, unknown> = base(), id = "cat-a") => item(kind, { id, card_kind: "concept" }, payload, was);
+  const describe = judgeRest(`${kind} · 改描述`, restBook(), pick({ description: "书里的人。" }));
+  judgeRest(`${kind} · 改描述 · 提议之后作者改过描述`, restBook(), pick({ description: "书里的人。" }, base({ description: "提议那一刻的。" })));
+  const template = judgeRest(`${kind} · 改正文模板`, restBook(), pick({ template: "外貌：\n性格：" }));
+  judgeRest(`${kind} · 改正文模板 · 提议之后作者改过模板`, restBook((work) => { work.cardCategories[0].template = "作者改的："; }), pick({ template: "外貌：\n性格：" }));
+  const fields = judgeRest(`${kind} · 换字段表（会清掉两张卡上的值）`, restBook(), pick({ fields: CATEGORY_FIELDS_NEXT }));
+  judgeRest(`${kind} · 换字段表 · 提议之后作者改过字段表`, restBook(), pick({ fields: CATEGORY_FIELDS_NEXT }, base({ fields: [CATEGORY_FIELDS[0]] })));
+  judgeRest(`${kind} · 换字段表 · 同一格换了类型`, restBook(), pick({ fields: [{ ...CATEGORY_FIELDS[0], type: "single", options: [{ id: CF.q, label: "甲" }] }] }));
+  judgeRest(`${kind} · 改描述 · 分类已经不在`, restBook(), pick({ description: "x" }, base(), "cat-9"));
+  judgeRest(`${kind} · 换字段表 · 分类已经不在`, restBook(), pick({ fields: CATEGORY_FIELDS_NEXT }, base(), "cat-9"));
+  judgeRest(`${kind} · 提议那一刻就没有这个分类`, restBook(), pick({ template: "x" }, { exists: false }));
+  judgeRest(`${kind} · 一条改了两样`, restBook(), pick({ description: "x", template: "y" }));
+  judgeRest(`${kind} · payload 改的不是这三样`, restBook(), pick({ name: "改名" }));
+
+  const before = restBook();
+  const after = restBook((work) => {
+    work.cardCategories[0].fields = structuredClone(CATEGORY_FIELDS_NEXT);
+    work.concepts[0].fieldValues = { [CF.camp]: { "": CF.a, t2: null }, [CF.tags]: { "": [CF.x, CF.y] } };
+    work.concepts[1].fieldValues = {};
+  });
+  const fieldsRec = settingsRecord(`${kind} · 记录 · 换字段表`, fields as ChangeApply, before, after);
+  const describedAfter = restBook((work) => { work.cardCategories[0].description = "书里的人。"; });
+  const describeRec = settingsRecord(`${kind} · 记录 · 改描述`, describe as ChangeApply, before, describedAfter);
+  settingsRecord(`${kind} · 记录 · 改正文模板`, template as ChangeApply, before, restBook((work) => { work.cardCategories[0].template = "外貌：\n性格："; }));
+  settingsRecord(`${kind} · 记录 · 按下那一刻分类已经不在`, { to: "cardCategorySettings", id: "cat-9", description: "x" }, before, before);
+
+  const adopted = (rec: Record<string, unknown> | null, payload: Record<string, unknown>) => {
+    if (rec === null) throw new Error(`${kind}：记录是 null`);
+    return item(kind, { id: "cat-a", card_kind: "concept" }, payload, base(),
+      { status: "adopted", application: rec as ChangeItemView["application"], adoptedAt: "2026-11-27T00:00:00Z" });
+  };
+  const fieldsOne = adopted(fieldsRec, { fields: CATEGORY_FIELDS_NEXT });
+  revert(`${kind} · 换字段表 · 撤得回（清掉的那三格写回）`, fieldsOne, after, null);
+  revert(`${kind} · 换字段表 · 撤得回 · 作者后来在 t2 那一刻又填了值（那一格不写回）`, fieldsOne, restBook((work) => {
+    work.cardCategories[0].fields = structuredClone(CATEGORY_FIELDS_NEXT);
+    work.concepts[0].fieldValues = { [CF.camp]: { "": CF.a, t2: CF.a }, [CF.tags]: { "": [CF.x, CF.y] } };
+    work.concepts[1].fieldValues = {};
+  }), null);
+  revert(`${kind} · 换字段表 · 采纳之后字段表又改过`, fieldsOne, restBook((work) => { work.cardCategories[0].fields = [CATEGORY_FIELDS[1]]; }), null);
+  revert(`${kind} · 换字段表 · 撤回会清掉作者后来在新那一格填的值`, fieldsOne, restBook((work) => {
+    work.cardCategories[0].fields = structuredClone(CATEGORY_FIELDS_NEXT);
+    work.concepts[0].fieldValues = { [CF.camp]: { "": CF.a, t2: null }, [CF.tags]: { "": [CF.x, CF.y] }, [CF.rank]: { "": "金丹" } };
+    work.concepts[1].fieldValues = {};
+  }), null);
+  revert(`${kind} · 分类已经不在`, fieldsOne, restBook((work) => { work.cardCategories = work.cardCategories.filter((one) => one.id !== "cat-a"); }), null);
+  const describeOne = adopted(describeRec, { description: "书里的人。" });
+  revert(`${kind} · 改描述 · 撤得回`, describeOne, describedAfter, null);
+  revert(`${kind} · 改描述 · 采纳之后描述又改过`, describeOne, restBook((work) => { work.cardCategories[0].description = "作者又写的。"; }), null);
+}
+
 // ---------------------------------------------------------------------------
 // 落盘：上面三层逐行展开，再往里（作品、条目、墓碑里的每一格）一行写完
 // ---------------------------------------------------------------------------
@@ -2117,16 +3390,17 @@ const WHY =
   "期望值是前端现在的判定跑出来冻住的（生成脚本 frontend/src/adoptCases.generate.test.ts，不许手改这份 json）；前端 adoptCases.contract.test.ts、" +
   "后端各拿同一份逐条比。kinds 是全部 69 类（= 前端 changeKinds()）；三段只写已经搬到后端的那几类（第 1 批：七类带墓碑的删除；第 2 批：十五类新增；第 3 批：二十类整格改字；第 4 批：正文替换 / 插入两类）。" +
   "chapterWrites：正文两类（第 4 批）每一条能写的 apply 写完以后那一章整组节拍范围，由前端 shiftBeatRangesAtEdits 现算（同 setDraftText 那一下），后端 adopt_text.ranges_after 逐条比。" +
+  "groupOrders：挪动那几类（第 5 批）每一条能写的 apply 挪完以后整组的新先后，由前端拼整组那几个函数现算（chapterOrderFor / beatOrderFor / orderAfter / slotFor + planTimeMove），后端写事务里现拼的那一份逐条比。" +
   "作品（work / before / after / now）是 GET /work 那一份的形状；条目是 ChangeItemView；墓碑是 GET /tombstones/{id} 回的 {kind, targetId, payload}。" +
   "只比 outcome + apply：卡面上摆的字（detail、why、changedField）不进合同。records 里 expect 为 null = 记不下来（没拿到墓碑 id 或新增 id）。";
 
 describe.runIf(process.env.WRITE_ADOPT_CASES === "1")("生成 contracts/adopt-cases.json", () => {
   it("写盘", () => {
-    for (const section of [cases, records, undo, chapterWrites]) {
+    for (const section of [cases, records, undo, chapterWrites, groupOrders]) {
       const names = section.map((one) => one.name);
       expect(new Set(names).size).toBe(names.length);
     }
-    const body = { why: WHY, kinds: changeKinds().map((one) => one.kind), cases, records, undo, chapterWrites };
+    const body = { why: WHY, kinds: changeKinds().map((one) => one.kind), cases, records, undo, chapterWrites, groupOrders };
     writeFileSync(OUT, `${format(body, 5)}\n`, "utf8");
   });
 });

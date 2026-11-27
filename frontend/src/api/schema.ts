@@ -3556,6 +3556,16 @@ export interface components {
              * @description ambiguous：按下那一刻那一章正文的 sha256（UTF-8，十六进制小写）。
              */
             textHash?: string | null;
+            /**
+             * Confirminverted
+             * @description 挪时间点（第 5 批）：作者确认过、挪了以后在场区间会颠倒的那几张卡的 id（前端先问 location-impact、弹框）。照这一刻的书会颠倒的没被它全盖住就不写、回 stale。
+             */
+            confirmInverted?: string[] | null;
+            /**
+             * Dropvalues
+             * @description 换故事线节点模板 / 分类字段表（第 5 批）：作者认了清掉填过的值（前端先问 fields-impact、弹框）。照这一刻的书会清值而这里不是 true 就不写、回 stale。
+             */
+            dropValues?: boolean | null;
         };
         /**
          * AgentAutoStep

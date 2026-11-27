@@ -11,9 +11,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import threading
-import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, cast
 
@@ -21,7 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import backend.agent as agent_module
-from backend import agent_tools, ai_decisions
+from backend import agent_tools
 from backend.adopt import NEEDS_AUTHOR
 from backend.app import create_app
 from backend.change_set import get_item
@@ -201,27 +199,9 @@ def test_values_filled_after_the_proposal_are_counted_now_and_the_write_without_
     assert _dump(_package(people)) == book
 
 
-def _ai_hand_round(client: TestClient, monkeypatch: pytest.MonkeyPatch, item_id: str, act: Callable[[], None] | None = None) -> tuple[str, int]:
-    """AI 照作者的话采纳 `item_id`（名单外的类，前端那只手替它按「应用」）：这里扮那只手——先做 `act`（替它按的那一下），再照 H1 报没成、
-    code `needs_author`。交回 decide_proposals 回给模型的那一句和报没成那一次的状态码（同 test_structure_ops 那一份）。"""
-    seen: dict[str, Any] = {}
+def _backend_decide_round(client: TestClient, monkeypatch: pytest.MonkeyPatch, item_id: str) -> str:
+    """AI 照作者的话采纳名单内的 `item_id`（第 5 批起两类设置搬到后端，`decide_proposals` 自己调后端采纳、不等前端那只手）。"""
     package = _package(client)
-
-    def frontend() -> None:
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
-            calls = [call for (_, thread, call) in ai_decisions.waiting_calls() if thread == THREAD]
-            if calls:
-                if act is not None:
-                    act()
-                reported = client.post(f"/agent/threads/{THREAD}/decisions/{calls[0]}",
-                                       json={"itemId": item_id, "why": "卡上那一句", "code": "needs_author"})
-                seen["report"] = reported.status_code
-                return
-            time.sleep(0.01)
-
-    worker = threading.Thread(target=frontend, daemon=True)
-    worker.start()
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
     turns: Iterator[Any] = iter([[("decide_proposals", {"decisions": [{"item_id": item_id, "decision": "adopt"}]})], "好的。"])
@@ -237,7 +217,6 @@ def _ai_hand_round(client: TestClient, monkeypatch: pytest.MonkeyPatch, item_id:
     response = client.post("/agent/chat", headers={"x-agent-thread-id": THREAD, "x-agent-focus": "{}", "content-type": "application/json"},
                            json={"threadId": THREAD, "runId": f"run-ai-{item_id}", "messages": [{"id": "m1", "role": "user", "content": "可以，就这样"}],
                                  "tools": [], "context": [], "forwardedProps": {"contextText": "", "canDecide": True}})
-    worker.join(15)
     assert response.status_code == 200 and "RUN_ERROR" not in response.text, response.text[-800:]
     conn = sqlite3.connect(package / "collab.sqlite3")
     try:
@@ -246,28 +225,19 @@ def _ai_hand_round(client: TestClient, monkeypatch: pytest.MonkeyPatch, item_id:
             (THREAD,))]
     finally:
         conn.close()
-    return str(json.loads(result_json)["results"][0]["message"]), int(seen.get("report", 0))
+    return str(json.loads(result_json)["results"][0]["message"])
 
 
 def test_the_ai_hand_does_not_drop_values_filled_after_a_category_proposal(people: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     item = _propose_dropping_note(people)
     _put(people, CARD, "t2", {NOTE: "这是作者后来填的"})
-    category = _category(people)
     book = _dump(_package(people))
-    pressed: dict[str, Any] = {}
-
-    def press() -> None:
-        # 那只手替 AI 按「应用」：照提议写字段表，不带 dropValues。
-        response = people.patch(f"/card-categories/{category['id']}", json={"fields": item["payload"]["fields"]})
-        pressed["status"] = (response.status_code, response.json().get("error"))
-
-    message, reported = _ai_hand_round(people, monkeypatch, str(item["id"]), press)
-    assert pressed == {"status": (409, "field_values_would_drop")} and reported == 200
+    message = _backend_decide_round(people, monkeypatch, str(item["id"]))
     assert _dump(_package(people)) == book
     stored = get_item(_package(people), str(item["id"]))
     assert stored is not None and stored["status"] == "pending"
     # 变异点：照旧回 H1 那一句（「作者在提议之后改过这一处……「覆盖应用」」），模型不知道挡下它的是会清掉作者填的值。
-    assert message == "没采纳成：采纳这一条会清掉作者在 1 张卡上填过的值（「备注」1 张），要作者自己确认；这一条没有写进作品，留给作者"
+    assert message == "没采纳：采纳这一条会清掉作者在 1 张卡上填过的值（「备注」1 张），要作者自己确认；这一条没有写进作品，留给作者"
 
 
 def test_the_ai_hand_does_not_drop_node_values_filled_after_a_template_proposal(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -279,21 +249,16 @@ def test_the_ai_hand_does_not_drop_node_values_filled_after_a_template_proposal(
     assert item["kind"] == "story_line.settings" and item["base"]["impact"]["nodes"] == 0
     assert client.patch("/plan-nodes/n1", json={"fieldValues": {DIRECTION: DOWN}}).status_code == 200
     book = _dump(_package(client))
-    pressed: dict[str, Any] = {}
-
-    def press() -> None:
-        response = client.patch("/story-lines/l1", json={"fields": item["payload"]["fields"]})
-        pressed["status"] = (response.status_code, response.json().get("error"))
-
-    message, reported = _ai_hand_round(client, monkeypatch, str(item["id"]), press)
-    assert pressed == {"status": (409, "field_values_would_drop")} and reported == 200
+    message = _backend_decide_round(client, monkeypatch, str(item["id"]))
     assert _dump(_package(client)) == book
-    assert message == "没采纳成：采纳这一条会清掉作者在 1 个节点上填过的值（「方向」的选项「↘ 下行」1 个节点），要作者自己确认；这一条没有写进作品，留给作者"
+    assert message == "没采纳：采纳这一条会清掉作者在 1 个节点上填过的值（「方向」的选项「↘ 下行」1 个节点），要作者自己确认；这一条没有写进作品，留给作者"
 
 
 def test_a_settings_item_that_would_drop_nothing_reported_needs_author_gets_the_h1_sentence(people: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    # 提议之后没人填备注：那只手报 needs_author 只能是原文已变那一种，照旧 H1 那一句。
+    # 提议之后没人填备注，但作者把字段名改过了（drifted）：后端不替作者覆盖，且不清值 → 回 H1 那一句。
     item = _propose_dropping_note(people)
-    message, reported = _ai_hand_round(people, monkeypatch, str(item["id"]))
-    assert reported == 200
-    assert message == f"没采纳成：{NEEDS_AUTHOR}"
+    category = _category(people)
+    renamed = [{**field, "name": "修为" if field["id"] == REALM else field["name"]} for field in _fields()]
+    assert people.patch(f"/card-categories/{category['id']}", json={"fields": renamed}).status_code == 200
+    message = _backend_decide_round(people, monkeypatch, str(item["id"]))
+    assert message == f"没采纳：{NEEDS_AUTHOR}"
