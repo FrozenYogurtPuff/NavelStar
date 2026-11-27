@@ -7891,6 +7891,11 @@ export interface components {
         PackageImported: {
             /** Imported */
             imported: boolean;
+            /**
+             * Generation
+             * @description 导进开着的那一本以后的新代次（同切书加一；导进别的那本不加，是 null）。页面记下它，别的标签页手里的旧代次再写被挡下（单子 order-fix-readonly-import）。
+             */
+            generation?: number | null;
             /** @description 包里带着模型设置：几个档案、几个带密钥、领取码（单 34，先问作者、点了才加）；没带是 null。 */
             modelSettings: components["schemas"]["ImportedModelSettingsOffer"] | null;
         };
