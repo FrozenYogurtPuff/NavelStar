@@ -252,11 +252,11 @@ test("P2：提议之后作者在 n1、n2 上填了值 → 卡上说得出会清�
   expect(await lineOptions(world)).toEqual(["主线"]);
 });
 
-test("P2：同一个场景，作者说「可以，采纳吧」→ AI 不替作者确认：不弹框、不清、卡还在，报回去带 needs_author", async ({ page, world }) => {
+test("P2：同一个场景，作者说「可以，采纳吧」→ 后端 AI 采纳不替作者确认：不弹框、不清、卡还在，页面不报 /decisions/（第 5 批 order-adopt-b5）", async ({ page, world }) => {
   test.setTimeout(150_000);
   const itemId = await staleProposal(world, "e2e-field-drop-ai");
   await openRound(page, "入司", itemId);
-  // 报没成那一笔只记下来、最后再断（同 `structure-ops.spec.ts`）。
+  // 第 5 批起故事线设置搬到了后端采纳：`decide_proposals` 后端自己拦下回 needs_author，前端那只手不再替它按、也不发 `/decisions/`。
   const misses: { code?: unknown }[] = [];
   page.on("request", (request) => {
     if (request.method() === "POST" && request.url().includes("/decisions/")) misses.push(JSON.parse(request.postData() ?? "{}") as { code?: unknown });
@@ -264,15 +264,13 @@ test("P2：同一个场景，作者说「可以，采纳吧」→ AI 不替作�
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("可以，采纳吧");
   await page.getByRole("button", { name: "发送", exact: true }).click();
   const reply = sidebar(page).locator('article[data-round-index="1"]');
-  await expect(reply).toContainText(/已采纳「|没采纳/, { timeout: 45_000 });
+  await expect(reply).toContainText(/没采纳：/, { timeout: 45_000 });
+  await expect(reply).toContainText("要作者自己确认");
   await page.waitForTimeout(1_000);
   await expect(asked(page, "删掉有值的字段")).toHaveCount(0);
   expect(await sideValues(world)).toEqual(["n1", "n2"]);
   expect(await lineOptions(world)).toEqual(["主线", "支线"]);
   expect(await itemStatus(world, itemId)).toBe("pending");
   await expect(cardOf(page, itemId).getByRole("button", { name: "应用", exact: true })).toBeEnabled();
-  // 那只手按下去了、由写的那一步挡（`aiDropRefusal`，CONTROL 11-07：不在按之前就报）：卡上挂那一句。
-  await expect.soft(cardOf(page, itemId)).toContainText("要作者自己确认；这一条没有写进作品，留给作者，这一条没有写进作品、也没有记成已采纳。");
-  // 记账放最后：报回去那一笔带 needs_author（合同 `aiHand`）。
-  expect(misses.map((one) => one.code)).toEqual(["needs_author"]);
+  expect(misses).toEqual([]);
 });

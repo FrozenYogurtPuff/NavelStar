@@ -1417,13 +1417,21 @@ def _sample_calls(said: str) -> list[tuple[str, dict[str, Any]]]:
         if match.group(1) in chapters:
             found.append((match.start(), "propose_chapter",
                           {"action": "rename", "id": chapters[match.group(1)], **blank, "title": match.group(2), "rationale": "照作者的话改章名"}))
-    # 挪章（第 5 批，还走前端老路）：「混着一起采纳」那一条拿它当名单外的例子（~~改章名~~第 3 批搬到了后端）。
+    # 挪章（第 5 批搬到了后端，单子 order-adopt-b5）：adopt-b5.spec.ts 挪章 + 同卷删章挪章一起采纳用。
     chapter_volumes = {str(chapter.get("title", "")): chapter.get("volumeId") for chapter in sample.get("chapters", [])}
     for match in re.finditer(r"把「([^」]+)」挪到「([^」]+)」后面", said):
         if match.group(1) in chapters and match.group(2) in chapters:
             found.append((match.start(), "propose_chapter", {
                 **blank, "action": "move", "id": chapters[match.group(1)], "volume_id": chapter_volumes[match.group(2)],
                 "after_id": chapters[match.group(2)], "rationale": "照作者的话挪这一章",
+            }))
+    # 合并章（第 6 批，还在前端老路）：「混着一起采纳」那一条拿它当名单外的例子（~~挪章~~第 5 批、~~改章名~~第 3 批都搬到了后端）。
+    for match in re.finditer(r"把「([^」]+)」和「([^」]+)」合成一章", said):
+        if match.group(1) in chapters and match.group(2) in chapters:
+            first, second = chapters[match.group(1)], chapters[match.group(2)]
+            found.append((match.start(), "propose_chapter_structure", {
+                "action": "merge", "ids": [first, second], "keep_id": first,
+                "split_at_text": None, "new_title": None, "rationale": "照作者的话合成一章",
             }))
     for match in re.finditer(r"把节拍「([^」]+)」删掉", said):
         if match.group(1) in beats:

@@ -9409,17 +9409,21 @@ function SessionState({
   const chapterShapedRefusal = (
     targetChapterId: string,
     volumeIds: readonly (string | null)[] = [],
+    ignore?: ReadonlySet<string>,
   ): WriteRefusal | undefined => {
-    const own = frozenWhyRef.current[targetChapterId];
-    if (own?.chapterShaped === true) return refuse(own.why, true);
-    return groupShapedRefusal(volumeIds);
+    if (!ignore?.has(targetChapterId)) {
+      const own = frozenWhyRef.current[targetChapterId];
+      if (own?.chapterShaped === true) return refuse(own.why, true);
+    }
+    return groupShapedRefusal(volumeIds, ignore);
   };
   /**
    * 上面那一条的后一半单拿出来：这几组（卷 id，`null` = 未分卷）里有没有哪一章在章级拆 / 合那一笔里。删卷（`dissolveVolume`）
    * 不针对哪一章，要问的只有并出去、并进来那两组——两组都会被重编号，落地照回包重排其中一组就和这一笔打架。
    */
-  const groupShapedRefusal = (volumeIds: readonly (string | null)[]): WriteRefusal | undefined => {
+  const groupShapedRefusal = (volumeIds: readonly (string | null)[], ignore?: ReadonlySet<string>): WriteRefusal | undefined => {
     for (const chapter of chaptersRef.current) {
+      if (ignore?.has(chapter.id)) continue;
       const held = frozenWhyRef.current[chapter.id];
       if (held?.chapterShaped !== true || !volumeIds.includes(chapter.volumeId)) continue;
       return refuse(held.why.replace(/^这一章/, `「${chapter.title === "" ? UNNAMED_CHAPTER : chapter.title}」那一章`), true);
@@ -10824,12 +10828,14 @@ function SessionState({
     const proposal = proposalOf(itemId);
     const renaming = proposal?.kind === "chapter.rename" ? (proposal.payload as Record<string, unknown> | null)?.chapterId : undefined;
     if (typeof renaming === "string") {
-      const shaped = chapterShapedRefusal(renaming);
+      // 同下面 `firstFrozenRefusal`：跳过本趟 `run.frozen` 自己冻住的章（一起采纳里前一条后端删章 / 改正文刚冻住它，不是外部拆 / 合）。
+      const shaped = chapterShapedRefusal(renaming, [], run.frozen);
       if (shaped !== undefined) return { sent: false, refusal: shaped };
     }
     /*
       挪章（第 5 批搬到了后端，单子 order-adopt-b5）：同上面改章名（fe-frozen2 B）——这一章自己或挪出去 / 挪进来的两卷里有章级拆 / 合在路上时不开，
       卡上照旧说「「雨夜」那一章正在拆分，等它存好再应用。」。~~老路在 `relocateChapter` 里拦（`chapterShapedRefusal`）~~。
+      跳过本趟 `run.frozen` 自己冻住的章（否则同卷「删章 + 挪章」一起采纳时第 1 条刚冻住的被删章会误拦第 2 条挪章）。
     */
     if (proposal?.kind === "chapter.move") {
       const payload = proposal.payload as Record<string, unknown> | null;
@@ -10840,7 +10846,7 @@ function SessionState({
         const vols: (string | null)[] = [];
         if (current !== undefined) vols.push(current.volumeId);
         if (dest !== undefined) vols.push(dest);
-        const shaped = chapterShapedRefusal(moving, vols);
+        const shaped = chapterShapedRefusal(moving, vols, run.frozen);
         if (shaped !== undefined) return { sent: false, refusal: shaped };
       }
     }

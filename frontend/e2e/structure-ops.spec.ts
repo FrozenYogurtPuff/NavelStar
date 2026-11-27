@@ -182,7 +182,8 @@ test("AI 提「挪时间点」会颠倒：作者按「应用」弹同一个框�
   expect(await order(world, "sf2")).toEqual(["t1", "t2", "sf3"]);
   expect(((await api(world, "GET", `/change-items/${itemId}`)) as { status: string }).status).toBe("pending");
 
-  // 报没成那一笔只记下来、最后再断（同 `no-overwrite.spec.ts`：等它的话，替 AI 按下去了就卡在这里，红不到「书不变」那一句上）。
+  // 第 5 批起挪时间点搬到了后端采纳（单子 order-adopt-b5）：`decide_proposals` 后端自己判颠倒、回 needs_author（模型原样说「没采纳：……」），
+  // 前端那只手不再替它按、也不发 `/decisions/`。
   const misses: { code?: unknown }[] = [];
   page.on("request", (request) => {
     if (request.method() === "POST" && request.url().includes("/decisions/")) misses.push(JSON.parse(request.postData() ?? "{}") as { code?: unknown });
@@ -190,17 +191,15 @@ test("AI 提「挪时间点」会颠倒：作者按「应用」弹同一个框�
   await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("可以，采纳吧");
   await page.getByRole("button", { name: "发送", exact: true }).click();
   const reply = sidebar(page).locator('article[data-round-index="1"]');
-  await expect(reply).toContainText(/已采纳「|没采纳/, { timeout: 45_000 });
+  await expect(reply).toContainText(/没采纳：/, { timeout: 45_000 });
+  await expect(reply).toContainText("要作者自己确认");
   await page.waitForTimeout(1_000);
   await expect(dialog(page)).toHaveCount(0);
   expect(await order(world, "sf2")).toEqual(["t1", "t2", "sf3"]);
   expect(await range(world, "k3")).toEqual({ existsFrom: "t1", existsUntil: "t2" });
   expect(((await api(world, "GET", `/change-items/${itemId}`)) as { status: string }).status).toBe("pending");
   await expect(cardOf(page, itemId).getByRole("button", { name: "应用", exact: true })).toBeEnabled();
-  // 那只手按下去了、由那道门挡（CONTROL 11-07：不在按之前就报）：卡上挂那一句。
-  await expect.soft(cardOf(page, itemId)).toContainText("的在场区间会颠倒，要作者自己确认，这一条没有写进作品、也没有记成已采纳。");
-  // 记账放最后：报回去那一笔带 needs_author（合同 `timeMove.aiHand`）。
-  expect(misses.map((one) => one.code)).toEqual(["needs_author"]);
+  expect(misses).toEqual([]);
 });
 
 /** 撤回前那一下浏览器自带的确认（「撤回这一条？」）一律点「确定」，说了什么记下来（同 `card-categories.spec.ts`）。 */

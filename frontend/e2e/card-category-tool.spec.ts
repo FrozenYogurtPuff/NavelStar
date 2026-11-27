@@ -189,11 +189,11 @@ test("改字段表（删掉一个有值的字段）：卡上说清会清掉的�
   const asked = page.getByRole("alertdialog", { name: "删掉有值的字段" });
   await expect(asked).toContainText("1 张卡上有这一格的值，删掉会一起清掉：「身份」1 张");
 
-  // 先点「取消」：书一个字不动、卡还待处理；页面上那份分类清单（点「应用」时先乐观换成了新字段表）照书里读回来、「身份」还在（分类那一路失败都靠读回来回滚，
-  // `refreshCardCategories`；假后端那一层答不了这一读，只守得住「读了」，所以这一段放在真后端这里）。
+  // 先点「取消」：第 5 批起门挪到了调后端之前（`remote.gate` 只问不写，CONTROL 11-27 定 ②），取消一笔不发、书一个字不动、卡留在待处理（「应用」还能点）。
   await asked.getByRole("button", { name: "取消", exact: true }).click();
   await expect(asked).toBeHidden();
-  await expect(card).toContainText("这一条没有写进作品、也没有记成已采纳。");
+  await expect(card.getByRole("button", { name: "应用", exact: true })).toBeEnabled();
+  await expect(card.locator("[data-settled-tag]")).toHaveCount(0);
   expect((await category(page, world, "人物"))?.fields.map((one) => one.id)).toEqual([IDENTITY]);
   expect((await conceptOf(page, world, "k1"))?.fieldValues?.[IDENTITY]).toEqual({ "": "捕快", t1: "捕头" });
   // 字段名在输入框里（`toContainText` 读不到输入框的值），认那一格的分组名（`FieldTemplateEditor` 的 `字段「…」`）。

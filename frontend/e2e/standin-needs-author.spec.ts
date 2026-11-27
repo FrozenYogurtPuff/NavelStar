@@ -168,13 +168,13 @@ test("全自动替身那一路：段号正文、挪时间点两条提议作者�
 
   // 替身那一句作者看得见。
   await expect(endLine(page)).toContainText(STOP_REASON, { timeout: 90_000 });
-  // 替身看见的那一份简报（后端拼的，假服务商记下）：两条各挂上那一行，带卡上那一句。
+  // 替身看见的那一份简报（后端拼的，假服务商记下）：两条都已搬到后端（第 4 批正文、第 5 批挪时间点），后端自己判得出原文已变，
+  // 叠上前端带的那一句（合同 `merge`：后端 `DRIFTED_LINE` + 「：前端那一句」）。
   expect(provider.standInSeen).toHaveLength(1);
   const brief = provider.standInSeen[0].brief;
   expect.soft(briefLine(brief, textId)).toContain(`${DRIFTED_LINE}：${NOTE}`);
-  expect.soft(briefLine(brief, moveId)).toContain(`${NEEDS_AUTHOR_HEAD}${DRIFT_WHY}`);
-  // 后端判不了挪时间点（名单外），那一行只有前端那一格那一句，没有后端「原文已变」那一句。
-  expect.soft(briefLine(brief, moveId)).not.toContain(DRIFTED_LINE);
+  expect.soft(briefLine(brief, moveId)).toContain(`${DRIFTED_LINE}：${DRIFT_WHY}`);
+  expect.soft(briefLine(brief, moveId)).not.toContain(NEEDS_AUTHOR_HEAD);
 
   // 书没被盖：作者那一句还在、AI 的改写没进来，「南市火后」还在作者挪到的地方；两条都还待处理；页面没替它按「应用」。
   await page.waitForLoadState("networkidle");
