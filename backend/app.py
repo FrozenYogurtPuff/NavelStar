@@ -2237,6 +2237,14 @@ class AdoptSeen(StrictRequest):
     outcome: Literal["ready", "drifted", "ambiguous"]
     occurrence: int | None = Field(default=None, ge=0, strict=True, description="ambiguous：作者指的是同一章里第几处（从 0 数，按在正文里的先后）。")
     textHash: str | None = Field(default=None, max_length=128, description="ambiguous：按下那一刻那一章正文的 sha256（UTF-8，十六进制小写）。")
+    confirmInverted: list[str] | None = Field(
+        default=None, max_length=500,
+        description="挪时间点（第 5 批）：作者确认过、挪了以后在场区间会颠倒的那几张卡的 id（前端先问 location-impact、弹框）。照这一刻的书会颠倒的没被它全盖住就不写、回 stale。",
+    )
+    dropValues: bool | None = Field(
+        default=None, strict=True,
+        description="换故事线节点模板 / 分类字段表（第 5 批）：作者认了清掉填过的值（前端先问 fields-impact、弹框）。照这一刻的书会清值而这里不是 true 就不写、回 stale。",
+    )
 
 
 class AdoptBody(StrictRequest):

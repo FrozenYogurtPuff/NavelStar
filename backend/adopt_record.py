@@ -536,6 +536,17 @@ RECORDERS: dict[str, Callable[[Mapping[str, Any], Mapping[str, Any], Mapping[str
 """按 `apply.to` 分：已经搬到后端的那几类会交出来的写法。"""
 
 
+def _batch5_recorders() -> None:
+    """第 5 批（单子 order-adopt-b5）二十一类的记录拼法在各自模块里（`adopt_moves` / `adopt_rest5`）。晚一点再 import：那两个模块不 import 这里，但留着不绕圈的余地。"""
+    from . import adopt_moves, adopt_rest5
+
+    for module in (adopt_moves, adopt_rest5):
+        RECORDERS.update(module.RECORDERS)
+
+
+_batch5_recorders()
+
+
 def application_of(apply: Mapping[str, Any], before: Mapping[str, Any], after: Mapping[str, Any],
                    receipt: Mapping[str, Any]) -> dict[str, Any] | None:
     """这一笔采纳的记录；记不下来是 `None`（同前端：照样记 `adopted`、不带记录，撤回时就是「已经修改，无法撤回」）。"""

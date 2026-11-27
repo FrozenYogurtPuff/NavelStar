@@ -40,7 +40,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from . import adopt_cells, adopt_judge, adopt_record, adopt_text, adopt_undo
+from . import (
+    adopt_cells,
+    adopt_confirm,
+    adopt_judge,
+    adopt_moves,
+    adopt_record,
+    adopt_rest5,
+    adopt_text,
+    adopt_undo,
+)
 from . import tombstone as tombstone_module
 from .base_check import BaseChanged
 from .storage import NotFoundError, PackageError, closed_after, load_work, new_ulid, open_package
@@ -136,6 +145,8 @@ TARGET_NOUNS: dict[str, str] = {
     "plan.node.fields": "这个计划节点、要改成的时间点或那几格字段",
     "text.replace": "要改的那一章或那一处原文", "text.insert": "要写进去的那一章",
 }
+TARGET_NOUNS.update(adopt_moves.TARGET_NOUNS)
+TARGET_NOUNS.update(adopt_rest5.TARGET_NOUNS)
 """判成「找不到」时那一句说的是什么（照卡上的叫法）。"""
 
 
@@ -156,6 +167,9 @@ class AdoptKind:
     wants_work: bool = False
     """第 3 批整格改字那二十类：`write(package, apply, work)`——拿判定读的那一份书当底稿（`adopt_cells`），判定和写之间那一格被作者的保存
     改掉了就 `BaseChanged`、一个字不写。别的类照旧 `write(package, apply)`。"""
+    wants_confirm: bool = False
+    """第 5 批那二十一类（`adopt_moves` / `adopt_rest5`）：`write(package, apply, work, confirmed)`——另带作者按下之前确认过的那两样（`adopt_confirm.Confirmed`：
+    会颠倒的卡、认了清值）；要确认而没盖住抛 `adopt_confirm.NeedsConfirm`、一个字不写。"""
 
 
 def _tombstoned(delete: Callable[[str, str], Mapping[str, Any]], key: str = "id") -> Callable[[str, Mapping[str, Any]], Receipt]:
@@ -540,8 +554,11 @@ ADOPT_KINDS: dict[str, AdoptKind] = {
     # 第 4 批（单子 order-adopt-b4）：正文和整组节拍范围一个事务、带底稿（`adopt_text.write`）。
     "text.replace": AdoptKind(adopt_text.write, _no_impact, wants_work=True),
     "text.insert": AdoptKind(adopt_text.write, _no_impact, wants_work=True),
+    # 第 5 批（单子 order-adopt-b5）：挪动 / 设置 / 删除二十一类。带底稿、带作者确认过的那两样；整组先后在写事务里现拼（`adopt_moves` / `adopt_rest5`）。
+    **{kind: AdoptKind(write, _no_impact, wants_work=True, wants_confirm=True)
+       for module in (adopt_moves, adopt_rest5) for kind, write in module.WRITES.items()},
 }
-"""已经搬到后端采纳的类（第 1 批：七类带墓碑的删除；第 2 批：十五类新增；第 3 批：二十类整格改字；第 4 批：正文替换 / 插入两类）。键 = `contracts/adopt-on-backend.json` 的 `kinds` = `adopt_judge.JUDGES` 的键。"""
+"""已经搬到后端采纳的类（第 1 批：七类带墓碑的删除；第 2 批：十五类新增；第 3 批：二十类整格改字；第 4 批：正文替换 / 插入两类；第 5 批：挪动 / 设置 / 删除二十一类）。键 = `contracts/adopt-on-backend.json` 的 `kinds` = `adopt_judge.JUDGES` 的键。"""
 
 
 # ---------------------------------------------------------------------------
@@ -953,8 +970,18 @@ def adopt_items(
                 break
             one.impact = spec.impact(package, work, apply)
             placed = _after_earlier_cards(package, owner, item_id, apply, work)
+            # 作者按下之前确认过的那两样（第 5 批：会颠倒的卡、认了清值）；AI、替身那两路什么都没确认。
+            confirmed = adopt_confirm.confirmed_of(seen.get(item_id) if seen is not None and by == "author" else None)
             try:
-                receipt = spec.write(package, placed, work) if spec.wants_work else spec.write(package, placed)
+                if spec.wants_confirm:
+                    receipt = spec.write(package, placed, work, confirmed)
+                else:
+                    receipt = spec.write(package, placed, work) if spec.wants_work else spec.write(package, placed)
+            except adopt_confirm.NeedsConfirm:
+                # 照这一刻的书会颠倒 / 会清值、而作者没确认（或者确认之后又多了几张）：一个字没写。作者那一路照「按下之后又被改过了」再看一眼、卡上重问；
+                # AI / 替身留给作者，回给模型的那一句照这一类挑（`needs_author_why`）。
+                one.code, one.why = ("stale", STALE) if by == "author" else ("needs_author", needs_author_why(kind, package, item))
+                break
             except BaseChanged:
                 # 判定读书和写之间那一格被作者的保存改掉了（作者的保存不走采纳锁）：领域函数比底稿对不上、一个字没写（`adopt_cells` 抬头）。
                 # 作者那一路说「按下之后又被改过了」，AI / 替身照 D-1 留给作者。
@@ -1072,6 +1099,11 @@ def _execute_undo(package: str, plan: _UndoPlan) -> None:
     """执行一次已判过的撤回：墓碑类还原墓碑，新增类执行不带墓碑的删除。"""
     apply = plan.apply
     to = str(apply["to"])
+    for module in (adopt_moves, adopt_rest5):
+        # 第 5 批二十一类的撤回（挪回去、放回墓碑、写回设置和清掉的值），各自一个事务、带底稿。
+        if to in module.UNDO_WRITES:
+            module.UNDO_WRITES[to](package, apply, plan.work)
+            return
     if to == "restoreRemoved":
         assert plan.tombstone is not None
         tombstone_module.restore_tombstone(package, plan.tombstone)
@@ -1149,7 +1181,8 @@ def _plan_undo(package: str, item_id: str) -> _UndoPlan | tuple[str, str, dict[s
     locked = _locked(package, owner, item, work)
     if locked is not None:
         return locked[0], locked[1], item, [], None
-    is_tombstone = str(application["kind"]) in adopt_undo.TOMBSTONE_UNDO_KINDS
+    # 带墓碑的那几类：第 1 批七类，和第 5 批改走墓碑的八类删除（记录里带 `tombstoneId`，CONTROL 11-27 定 ①）。
+    is_tombstone = str(application["kind"]) in adopt_undo.TOMBSTONE_UNDO_KINDS or "tombstoneId" in application
     tombstone = tombstone_module.get(package, str(application.get("tombstoneId"))) if is_tombstone else None
     with open_package(package) as conn:
         verdict = adopt_undo.assess(item, conn, tombstone, work=work)

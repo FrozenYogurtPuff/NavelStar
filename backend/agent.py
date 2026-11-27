@@ -850,6 +850,13 @@ def _adopted_line(
 ) -> str:
     """后端采纳成了，回给模型的那一句（第 1 批删除：删了什么、连带删掉什么、能撤回；第 2 批新增：新建 / 新增了什么、能撤回）。
     连带的数是 0 的不说。~~`drifted` 的再说一句「原文已变，照现在的原文写了」~~：作者 11-03 定 D-1 起 AI 不写「原文已变」的（`adopt._writes`）。"""
+    from . import adopt_moves, adopt_rest5
+
+    for module in (adopt_moves, adopt_rest5):
+        # 第 5 批二十一类（单子 order-adopt-b5）：那一句在各自模块里。
+        line = module.adopted_line(kind, title, item, work)
+        if line is not None:
+            return line
     if kind == "time.point.remove":
         return _time_removed_line(title, impact)
     if kind == "beat.add":

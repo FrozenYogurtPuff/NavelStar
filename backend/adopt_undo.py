@@ -15,7 +15,15 @@ import sqlite3
 from collections.abc import Mapping
 from typing import Any
 
-from . import adopt_judge, adopt_record, card_categories, cards, storage  # noqa: F401
+from . import (  # noqa: F401
+    adopt_judge,
+    adopt_moves,
+    adopt_record,
+    adopt_rest5,
+    card_categories,
+    cards,
+    storage,
+)
 from . import tombstone as tombstone_module
 from .aggregate import aggregate_assembler
 from .change_set import ChangeApplicationError, _validate_application
@@ -80,7 +88,13 @@ UNDO_KINDS: dict[str, str] = {**TOMBSTONE_UNDO_KINDS, **ADD_UNDO_KINDS, **CHANGE
 TEXT_UNDO_KINDS: dict[str, tuple[str, ...]] = {"chapter": ("text.replace", "text.insert")}
 """正文两类（第 4 批，单子 order-adopt-b4）共用一种记录（`chapter`，同前端 `applicationOf`），撤回是「找前文 + 改后 + 后文、换回改前」（`adopt_text.assess_undo`）。"""
 
-UNDO_PROPOSAL_KINDS: dict[str, tuple[str, ...]] = {**{kind: (proposal,) for kind, proposal in UNDO_KINDS.items()}, **TEXT_UNDO_KINDS}
+BATCH5_UNDO_KINDS: dict[str, str] = {**adopt_moves.UNDO_KINDS, **adopt_rest5.UNDO_KINDS}
+"""第 5 批（单子 order-adopt-b5）二十一类：采纳记录的类 → 提议类，判法在各自模块的 `assess_undo`。"""
+
+UNDO_PROPOSAL_KINDS: dict[str, tuple[str, ...]] = {
+    **{kind: (proposal,) for kind, proposal in UNDO_KINDS.items()}, **TEXT_UNDO_KINDS,
+    **{kind: (proposal,) for kind, proposal in BATCH5_UNDO_KINDS.items()},
+}
 """所有已搬到后端撤回的采纳记录类 → 提议类（一种记录对得上几类的列全）。覆盖测试照它核：并起来正好是后端登记表的键。"""
 
 MODIFIED: dict[str, Any] = {"outcome": "modified", "apply": None}
@@ -730,6 +744,11 @@ def assess(
     if application is None:
         return _modified()
     kind = str(application["kind"])
+    for module in (adopt_moves, adopt_rest5):
+        # 第 5 批二十一类（记录类各归一个模块）：判法在模块里（同前端 `assessUndo`，合同 `undo` 那一段逐条比）。
+        if kind in module.UNDO_KINDS:
+            current = work if work is not None else aggregate_assembler.assemble(conn, {})
+            return module.assess_undo(item, application, conn, tombstone, current)
     if kind in TOMBSTONE_UNDO_KINDS:
         if tombstone is None or tombstone.get("kind") != kind or tombstone.get("targetId") != application.get("targetId"):
             return _modified()
