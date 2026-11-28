@@ -53,6 +53,18 @@ async function openOutlineView(page: Page) {
 }
 const AUTHOR_SAYS = "把第3章的章纲改一改；可以，就采纳这一条";
 const NEW_OUTLINE = "外面的 AI 改过的章纲：沈砚先看封口，再拆信。";
+const FULL_REPLY = [
+  "## 第3章「青绫纸」章纲修改说明",
+  "",
+  "我已读完第 3 章正文并按你的要求收紧章纲，同时采纳了这条章纲提议，以下是本轮完整说明：",
+  "",
+  "- **先看封口、再拆信**：把沈砚辨认北衙内库青绫纸浆色的停顿挪到章纲开头，和第 2 章名册线索紧扣。",
+  "- **保留南市火光悬念**：不在章纲里提前剧透第 4 章的盘问走向，只点到值夜伍长来报。",
+  "",
+  "> 连续性核查：青绫纸出自北衙内库，三年前抄档的细节与前文一致，未改动正文任何一段。",
+  "",
+  "不确定处与后续建议：若第 3 章末尾想再补一句廊下铜铃停响的收束，可以告诉我再单独提一条正文修改。以上为本轮完整回复。",
+].join("\n");
 
 /**
  * 外面的工具那一头。`NS_STEP=first`：开一轮、读第 3 章、提一条章纲、再提一条认不得的（后台退回），不收尾，最后一行印 `{conversation, turn, item}`；
@@ -94,7 +106,7 @@ async def main():
                 turn = os.environ["NS_TURN"]
                 decided = await call("decide_proposals", turn=turn, author_words="可以，就采纳这一条", decisions=[{"item_id": os.environ["NS_ITEM"], "decision": "adopt"}])
                 assert "error" not in decided, decided
-                await call("end_turn", turn=turn, reply="章纲收好了，采纳了这一条。")
+                await call("end_turn", turn=turn, reply=os.environ["NS_REPLY"])
                 print(json.dumps({"ok": True}))
 
 
@@ -156,9 +168,9 @@ test("外面的 AI 工具经 MCP 读、提、被后台退回、照作者的话�
   await expect(round.getByText(`后台退回：${first.refused}`)).toBeVisible();
   await shoot(page, "1-外部对话-进行中.png", pane);
 
-  // 第二段：照作者的话采纳（弹框点确认）、收尾。页面不刷新。
+  // 第二段：照作者的话采纳（弹框点确认）、收尾同步完整多段 Markdown 回复。页面不刷新。
   const stepsBefore = await steps.count();
-  await outside(world, key, { NS_STEP: "second", NS_TURN: first.turn, NS_ITEM: first.item });
+  await outside(world, key, { NS_STEP: "second", NS_TURN: first.turn, NS_ITEM: first.item, NS_REPLY: FULL_REPLY });
   await expect(chapterOutline(page)).toHaveValue(NEW_OUTLINE, { timeout: 15_000 });
   await expect(round.getByText(/照你的话/).first()).toBeVisible({ timeout: 15_000 });
   await expect.poll(() => steps.count()).toBeGreaterThan(stepsBefore);
@@ -166,9 +178,24 @@ test("外面的 AI 工具经 MCP 读、提、被后台退回、照作者的话�
   // 「过程」里读、提、被退回、采纳各一行（单子第 7 条那一张）。
   await shoot(page, "2-外部对话-过程-读提退回采纳.png", pane);
   await round.getByRole("tab", { name: /^回复/ }).click();
-  await expect(round).toContainText("章纲收好了，采纳了这一条。");
+  const assertFullMarkdownVisible = async (target: Locator) => {
+    await expect(target.locator("h4", { hasText: "第3章「青绫纸」章纲修改说明" })).toBeVisible({ timeout: 15_000 });
+    await expect(target.locator("li", { hasText: "先看封口、再拆信" })).toBeVisible();
+    await expect(target.locator("li", { hasText: "保留南市火光悬念" })).toBeVisible();
+    await expect(target.locator("blockquote", { hasText: "连续性核查：青绫纸出自北衙内库" })).toBeVisible();
+    await expect(target).toContainText("以上为本轮完整回复。");
+  };
+  await assertFullMarkdownVisible(round);
   await expect(round.locator('[data-card-status="adopted"]').first()).toBeVisible({ timeout: 15_000 });
   await shoot(page, "3-外部对话-采纳以后-书跟着变.png");
+
+  // 切回目录再重新点进该外部对话（从后端 GET /agent/threads/{id} 完整重读）：多段 Markdown 完整回复依然无截断渲染。
+  await backToDirectory(page, pane);
+  await pane.locator(`[data-thread-row="${first.conversation}"]`).locator("button").first().click();
+  const reopenedRound = pane.locator('[data-collab-view="live"] article[data-round-index]').first();
+  await assertFullMarkdownVisible(reopenedRound);
+  await reopenedRound.getByText("以上为本轮完整回复。").scrollIntoViewIfNeeded();
+  await shoot(page, "5-外部对话-完整回复Markdown.png");
 });
 
 test("没刷新的老页面（cookie 没了）存稿：头一下被页面钥匙拒（403），页面自己重拿、再发一次，存上", async ({ browser, world }) => {

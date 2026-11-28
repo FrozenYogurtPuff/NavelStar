@@ -191,11 +191,17 @@ END_TURN_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
-        "reply": {"type": "string", "description": "给作者看的一两句：这一轮做了什么、为什么这样提、有没有不确定。"},
+        "reply": {
+            "type": "string",
+            "description": "你给作者看的完整回复，原样传入（保留分段、列表、分析、结论和不确定处，不要概括、缩写或只留摘要）；会原样同步存进网页协作记录。",
+        },
     },
     "required": ["reply"],
 }
-END_TURN_DESCRIPTION = "这一轮做完了：留一两句给作者看（存成这一轮的回复，作者在网页协作栏里看得到），这一轮收尾。之后作者再说话就调 start_turn。只读，不改书。"
+END_TURN_DESCRIPTION = (
+    "这一轮做完务必调它收尾：把你给作者看的完整回复原样传进 reply（保留分段、列表、分析与结论，不要概括、缩写或只留摘要），"
+    "完整同步存成网页协作记录里这一轮的回复；之后作者再说话就调 start_turn。只读，不改书。"
+)
 
 
 START_WRITING_SCHEMA: dict[str, Any] = {
@@ -504,11 +510,13 @@ class McpHost:
                       refused=True if "error" in result else None)
 
     async def _finish(self, turn: Turn, reply: str | None) -> None:
-        """一轮收尾：从表里拿掉，最后那一份模型消息写回（没留话是 `NO_REPLY`）。"""
+        """一轮收尾：从表里拿掉，最后那一份模型消息写回（没调 `end_turn` 是 `NO_REPLY`）；显式调 `end_turn` 写入回复时同步更新对话 `updated_at`。"""
         if self.turns.pop(turn.turn_id) is None:
             return
         messages = mcp_record.messages_for(turn.calls, reply if reply is not None else mcp_record.NO_REPLY, client=turn.client_name)
-        await asyncio.to_thread(mcp_record.close_round, turn.package, round_id=turn.turn_id, messages=messages)
+        await asyncio.to_thread(
+            mcp_record.close_round, turn.package, round_id=turn.turn_id, messages=messages, touch_thread=reply is not None,
+        )
         self._publish("rounds", turn=turn, roundId=turn.turn_id, state="closed")
 
     async def _close_idle(self) -> None:
@@ -588,14 +596,14 @@ class McpHost:
         self.turns.add(turn)
         opening = await asyncio.to_thread(_opening, work, package, thread_id, focus, now_time_id, mode, opening_text)
         result = {"conversation": thread_id, "turn": turn_id, "mode": mode, "opening": opening,
-                  "message": "这一轮开好了：之后每个工具都带 turn；作者说新的一句话时再调 start_turn（带上 conversation 就是接着聊）。"}
+                  "message": "这一轮开好了：之后每个工具都带 turn；这一轮做完务必调 end_turn，把你给作者看的完整回复原样传进 reply 同步进协作记录；作者说新的一句话时再调 start_turn（带上 conversation 就是接着聊）。"}
         await self._record(turn, "start_turn", args, result, f"mcp-{uuid.uuid4().hex[:12]}")
         return result
 
     async def _end_turn(self, turn: Turn, args: dict[str, Any]) -> dict[str, Any]:
         reply = args.get("reply")
         if not isinstance(reply, str) or not reply.strip():
-            return _refusal("invalid_arguments", "reply 要填一两句给作者看的话。")
+            return _refusal("invalid_arguments", "reply 不能为空：请把你给作者看的完整回复原样传进来。")
         await self._finish(turn, reply.strip())
         return {"message": "这一轮收尾了；作者说新的一句话时再调 start_turn。"}
 

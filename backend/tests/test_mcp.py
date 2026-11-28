@@ -5,7 +5,7 @@
 
 - P1 守门在后台：只读锁定、作者锁定、先读后改（`seen`）、原文已变（D-1）、800 字、名单外 `needs_web`、换了书、没开轮——调 → 被拒、那句话对、书和清单
   一字不动；同一轮里记提议按到达先后（每轮一把锁）；采纳先弹框（确认 / 不确认）、`author_words` 核原话。
-- P3 讲清楚：MCP 说明不超过 4096 字、前 512 字有那四条；工具说明里没有「系统提示」；总说明照搬网页那一份。
+- P3 讲清楚：MCP 说明不超过 4096 字、前 512 字有那五条（含 `end_turn` 同步完整回复）；工具说明里没有「系统提示」；总说明照搬网页那一份。
 - P4 看得见：每一次调用当场记进协作库，逐条读回；回合卡要的模型消息拼得出来。
 """
 from __future__ import annotations
@@ -134,12 +134,27 @@ def test_the_tools_are_the_registered_ones_minus_the_closed_plus_the_turn_and_wr
     assert all(tool.annotations.open_world_hint is False for tool in listed.values())
 
 
-def test_the_instructions_fit_claude_code_and_put_the_four_rules_in_the_first_512_characters() -> None:
+def test_the_instructions_fit_claude_code_and_put_the_five_rules_in_the_first_512_characters() -> None:
     text = mcp_text.INSTRUCTIONS
+    assert len(mcp_text.HEAD) <= 512
     assert len(text) <= 4096  # Claude Code 只留前 4096 字
     head = text[:512]  # Codex：前 512 字要自成一体
-    for rule in ("先调 start_turn", "只能提议", "作者采纳才改书", "不换别的路再试", "作品文件夹", "data 文件夹", "网页用的接口"):
+    for rule in (
+        "先调 start_turn", "end_turn", "完整回复", "协作记录",
+        "只能提议", "作者采纳才改书", "不换别的路再试", "作品文件夹", "data 文件夹", "网页用的接口",
+    ):
         assert rule in head, rule
+    # 全文与 end_turn 说明/参数均不得再残留「一两句」旧说法，且明确要求同步完整回复。
+    reply_desc = mcp_server.END_TURN_SCHEMA["properties"]["reply"]["description"]
+    for label, content in (
+        ("INSTRUCTIONS", text),
+        ("END_TURN_DESCRIPTION", mcp_server.END_TURN_DESCRIPTION),
+        ("END_TURN_SCHEMA.reply", reply_desc),
+        ("TURN_GONE", mcp_text.TURN_GONE),
+    ):
+        assert "一两句" not in content, label
+    assert "完整回复" in mcp_server.END_TURN_DESCRIPTION and "完整回复" in reply_desc
+    assert "调过 end_turn" in mcp_text.TURN_GONE and "留过话" not in mcp_text.TURN_GONE
     # 作品怎么组织、常见几种做法：照搬网页那一路的总说明，只换两行。
     for old, new in mcp_text.OVERVIEW_SWAPS:
         assert SYSTEM_OVERVIEW.count(old) == 1 and new in text
@@ -215,6 +230,123 @@ def test_end_turn_keeps_the_reply_and_the_turn_is_gone_after(app: Any, seeded: P
     last, first = messages[-1], messages[0]
     assert isinstance(last, ModelResponse) and isinstance(last.parts[0], TextPart) and last.parts[0].content == "读了目录，还没提。"
     assert isinstance(first, ModelResponse) and first.model_name == "mcp:Claude Code"
+
+
+def test_start_turn_reminds_full_reply_and_empty_end_turn_is_refused(app: Any, seeded: Path) -> None:
+    """每轮开场回包提醒调 `end_turn` 传完整回复；空回复 / 纯空白回复被拒（不关闭当前轮次）且退回文案不含「一两句」。"""
+    async def body(client: Client) -> Any:
+        started = await _start(client)
+        empty = await _call(client, "end_turn", turn=started["turn"], reply="")
+        blank = await _call(client, "end_turn", turn=started["turn"], reply="   \n\t  ")
+        still_open = await _call(client, "list_chapters", turn=started["turn"])
+        return started, empty, blank, still_open
+
+    (started, empty, blank, still_open), _ = _run(app, body)
+    assert "end_turn" in started["message"] and "完整回复" in started["message"] and "一两句" not in started["message"]
+    for bad in (empty, blank):
+        assert bad["error"] == "invalid_arguments"
+        assert "完整回复" in bad["message"] and "一两句" not in bad["message"]
+    assert "error" not in still_open
+
+
+def test_end_turn_persists_long_multiparagraph_markdown_verbatim_and_updates_thread_time(app: Any, seeded: Path) -> None:
+    """长篇多段 Markdown（≥1500 字，含二级标题、无序/有序列表、引用块、多段空行与中文标点）原样落库、接口完整读回、跨轮 `read_earlier_rounds` 完整读回，
+    且显式 `end_turn` 同步推进 `thread.updated_at`。"""
+    sections = [
+        "## 一、第 3 章「青绫纸」节拍与细节核查",
+        "我通读了第 3 章正文与现有章纲，先把这一章里与前两章呼应的关键线索逐条摊开，方便你对照拍板：",
+        (
+            "- **封口与纸张来源**：北衙内库独有的青绫纸浆色偏冷，沈砚在三年前抄档时摸过同批旧纸，这一处与第 2 章名册墨点的官署链路严丝合缝。\n"
+            "- **值夜伍长的报信时机**：伍长先问「按旧例，该报火班，不该报我们」，沈砚回「先报火班，再报我」，这一来一回把巡夜司越权查案的顾忌立住了。\n"
+            "- **廊下铜铃与雨停**：第三更雨停后的水声、远处的铜铃声，共同压出了夜里将明未明的静气，建议保留不要删。"
+        ),
+        "## 二、修改建议（按优先级排列）",
+        (
+            "1. **收紧章纲落点**：把章纲改成先写沈砚验封口、再写拆信与南市火光，避免把后文第 4 章的盘问提前泄掉。\n"
+            "2. **核对人物出场时间**：火班班头在「青绫抵司」一刻尚未正式露面，这一章只闻火光、不见其人，时间轴前后一致。\n"
+            "3. **留白处理**：纸背那人的身份在此处只借沈砚的停顿点到为止，不要加过多心理直白解释。"
+        ),
+        "> 引用核查：原文「信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。」——这段信息密度已经足够，不必再补背景说明。",
+    ]
+    filler = (
+        "进一步拆看中段节奏：当沈砚把信收进袖里、目送伍长下廊之后，读者视线自然落在「纸背那个人为什么此刻才肯让他看见」这个钩子上。"
+        "如果把这段心理停顿再拉长两句，会冲淡前面短对话带来的紧绷感；反之，维持现有三段结构，只把章纲里的事件顺序理清，既能保住悬念，"
+        "也能让下一章切进南市现场时衔接更干脆。涉及账目与时间的几处——第三更雨停、三年前北衙抄档、南市起火——均与当前卷纲无冲突。"
+    )
+    long_reply = "\n\n".join([
+        *sections,
+        *(f"### 补充分析 {idx}\n\n{filler}" for idx in range(1, 9)),
+        "## 三、不确定处与下一步\n\n目前不确定你是否要在第 3 章末尾补一句铜铃停响的收束；若决定加，我可以再单独提一条正文修改。以上为本轮完整回复（全文完）。",
+    ])
+    assert len(long_reply) >= 1500
+    old_stamp = "2020-01-01T00:00:00+00:00"
+
+    async def body(client: Client) -> Any:
+        first = await _start(client, "请帮我详细分析第3章青绫纸的节奏、伏笔和章纲改法", chapter_id=CHAPTER)
+        await _call(client, "read_chapter", turn=first["turn"], chapter_id=CHAPTER)
+        conn = _db(seeded)
+        try:
+            conn.execute("UPDATE thread SET updated_at=? WHERE id=?", (old_stamp, first["conversation"]))
+            conn.commit()
+        finally:
+            conn.close()
+        ended = await _call(client, "end_turn", turn=first["turn"], reply=f"\n{long_reply}\n")
+        return first, ended
+
+    (first, ended), _ = _run(app, body)
+    assert "error" not in ended, ended
+    from pydantic_ai.messages import ModelMessagesTypeAdapter, ModelResponse, TextPart
+
+    [round_] = _rows(seeded, "SELECT messages_json FROM round WHERE id=?", first["turn"])
+    messages = ModelMessagesTypeAdapter.validate_json(round_["messages_json"])
+    last = messages[-1]
+    assert isinstance(last, ModelResponse) and isinstance(last.parts[0], TextPart)
+    assert last.parts[0].content == long_reply
+    [thread_row] = _rows(seeded, "SELECT updated_at FROM thread WHERE id=?", first["conversation"])
+    assert thread_row["updated_at"] > old_stamp
+
+    web = TestClient(app)
+    res = web.get(f"/agent/threads/{first['conversation']}")
+    assert res.status_code == 200, res.text
+    thread_view = res.json()
+    assert thread_view["rounds"][0]["assistantText"] == long_reply
+    text_segments = [seg["text"] for seg in thread_view["rounds"][0]["segments"] if seg["kind"] == "text"]
+    assert text_segments == [long_reply]
+
+    async def read_back(client: Client) -> Any:
+        second = await _start(client, "把上一轮的完整分析再翻出来核一下", conversation=first["conversation"])
+        return await _call(client, "read_earlier_rounds", turn=second["turn"], from_round=1, to_round=1)
+
+    earlier, _ = _run(app, read_back)
+    assert len(earlier["rounds"]) == 1
+    assert earlier["rounds"][0]["assistant"] == long_reply
+
+
+def test_idle_close_does_not_bump_thread_updated_at(app: Any, seeded: Path) -> None:
+    """30 分钟空闲自动关闭（`reply is None`）写 `NO_REPLY`，但不顶起旧对话的 `updated_at`。"""
+    old_stamp = "2020-01-01T00:00:00+00:00"
+
+    async def body(client: Client) -> Any:
+        first = await _start(client, "先开一轮不收尾")
+        conn = _db(seeded)
+        try:
+            conn.execute("UPDATE thread SET updated_at=? WHERE id=?", (old_stamp, first["conversation"]))
+            conn.commit()
+        finally:
+            conn.close()
+        turn_obj = app.state.mcp.turns.get(first["turn"])
+        assert turn_obj is not None
+        turn_obj.last_at -= mcp_server.IDLE_SECONDS + 10
+        # 调任意工具触发 `_close_idle()`
+        await _start(client, "另开一条新对话")
+        return first
+
+    first, _ = _run(app, body)
+    assert app.state.mcp.turns.get(first["turn"]) is None
+    [round_] = _rows(seeded, "SELECT messages_json FROM round WHERE id=?", first["turn"])
+    assert mcp_record.NO_REPLY in round_["messages_json"]
+    [thread_row] = _rows(seeded, "SELECT updated_at FROM thread WHERE id=?", first["conversation"])
+    assert thread_row["updated_at"] == old_stamp
 
 
 def test_a_new_start_turn_on_the_same_conversation_closes_the_previous_turn(app: Any, seeded: Path) -> None:

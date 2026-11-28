@@ -5,7 +5,7 @@
 也不丢。
 
 - **模型消息怎么拼**（`messages_json`）：同网页那一路存的形状——不含作者那句话（另存在 `round.user_message`），从模型的回复起：每一次调用是
-  一条 `ModelResponse`（`ToolCallPart`）加一条 `ModelRequest`（`ToolReturnPart`，回包原样），最后 `end_turn` 留的话是一条 `ModelResponse`
+  一条 `ModelResponse`（`ToolCallPart`）加一条 `ModelRequest`（`ToolReturnPart`，回包原样），最后 `end_turn` 同步进来的完整回复是一条 `ModelResponse`
   （`TextPart`）。网页回合卡、`read_earlier_rounds`、调试页照现在的路子读，不另写一套。`model_name` 写 `mcp:<客户端>`，看得出是外面那一路。
 - **来源**：`thread_source` 一条对话一行（客户端自报的名字和版本，只拿来显示）。有这一行的就是外部对话：MCP 那一路只许接这种对话。
 - **没开轮就调的**：记进 `mcp_refused`（没有对话可挂）。
@@ -27,7 +27,7 @@ NO_REPLY = "（外面的工具没留话）"
 
 def messages_for(calls: Sequence[Mapping[str, Any]], reply: str | None, *, client: str | None) -> list[Any]:
     """这一轮到这一刻为止的模型消息（同 `save_round` 存的那一段：从模型的回复起，不含作者那句话）。`calls` 是 `{name, arguments, result, call_id}`。
-    `reply`：`end_turn` 留的话；`None` = 还没收尾、不拼最后那一条。"""
+    `reply`：`end_turn` 同步进来的完整回复；`None` = 还没收尾、不拼最后那一条。"""
     from pydantic_ai.messages import (
         ModelRequest,
         ModelResponse,
@@ -101,11 +101,18 @@ def record_call(package: str | Path, *, thread_id: str, round_id: str, call: Map
         conn.commit()
 
 
-def close_round(package: str | Path, *, round_id: str, messages: list[Any]) -> None:
-    """一轮收尾：模型消息换成最后那一份（带 `end_turn` 留的话，没留就是 `NO_REPLY`）。这一轮已经不在了（作者删了）就什么都不做。"""
+def close_round(package: str | Path, *, round_id: str, messages: list[Any], touch_thread: bool = False) -> None:
+    """一轮收尾：模型消息换成最后那一份（带 `end_turn` 同步进来的完整回复，没调 `end_turn` 就是 `NO_REPLY`）。
+    `touch_thread=True`（显式调 `end_turn` 写入回复时）同步更新所属对话 `updated_at`；30 分钟空闲自动关闭或被新一轮顶掉时为 `False`，不顶起旧对话。
+    这一轮已经不在了（作者删了）就什么都不做。"""
     try:
         with closed_after(_connect(package)) as conn:
-            conn.execute("UPDATE round SET messages_json=? WHERE id=?", (_dump(messages), round_id))
+            cursor = conn.execute("UPDATE round SET messages_json=? WHERE id=?", (_dump(messages), round_id))
+            if touch_thread and cursor.rowcount:
+                conn.execute(
+                    "UPDATE thread SET updated_at=? WHERE id=(SELECT thread_id FROM round WHERE id=?)",
+                    (_now(), round_id),
+                )
             conn.commit()
     except sqlite3.Error:
         # 书被切走、挪走：这一轮照它最后一次调用时记下的那一份留着。
