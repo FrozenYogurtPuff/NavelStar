@@ -345,7 +345,21 @@ export function CollabBoundary() {
  * **按住它左右拖 = 拖这条线**，同 `CollabBoundary` 那颗（作者 2026-10-20「你应该改成按住按钮也能拖动」，这一条没推翻）：挪过 `SWAP_DRAG_THRESHOLD`
  * 才算拖，算拖以后松手带出来的那一下 click 不换；拖的是定宽那一组的那个宽（`group`）。
  */
-export function TabSwapButton({ group, onSwap, className }: { group: GroupWidth; onSwap: () => void; className: string }) {
+export function TabSwapButton({
+  group,
+  onSwap,
+  onBeforeSwapPointer,
+  keepFocusOnPointer = false,
+  className,
+}: {
+  group: GroupWidth;
+  onSwap: (info: { keyboard: boolean }) => void;
+  /** 指针按下互换钮（失焦前）调用，用于在「交换区域时不修改布局宽度」模式下抢在 blur 之前记下原焦点与选区。 */
+  onBeforeSwapPointer?: () => void;
+  /** 为 true 时在鼠标主键 mousedown 阻止默认夺焦（不影响点击与键盘 Tab/Enter），避免点击互换钮先令编辑器失焦。 */
+  keepFocusOnPointer?: boolean;
+  className: string;
+}) {
   const drag = useWidthDrag("right", { threshold: SWAP_DRAG_THRESHOLD, group });
   return (
     <button
@@ -354,9 +368,18 @@ export function TabSwapButton({ group, onSwap, className }: { group: GroupWidth;
       aria-label="左右两栏互换"
       title="左右两栏互换（按住左右拖可调宽度）"
       {...drag.pointer}
+      onPointerDown={(event) => {
+        if (event.button === 0) onBeforeSwapPointer?.();
+        drag.pointer.onPointerDown(event);
+      }}
+      onMouseDown={(event) => {
+        if (event.button !== 0) return;
+        onBeforeSwapPointer?.();
+        if (keepFocusOnPointer) event.preventDefault();
+      }}
       onClick={(event) => {
         if (drag.clickEndsDrag(event)) return;
-        onSwap();
+        onSwap({ keyboard: event.detail === 0 });
       }}
       // 光标写在行内：类名压不过 `index.css` 的 `button { cursor: pointer }`。
       style={{ cursor: drag.live ? "col-resize" : undefined }}

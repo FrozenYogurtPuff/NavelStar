@@ -177,7 +177,7 @@ export const SETTINGS_PAGE_GROUPS: readonly { readonly key: "book" | "general"; 
  * （改了面板里的标题这里跟着改；设置页的单元测试按几个常用词查）。
  */
 export const SETTINGS_SECTION_TITLES: Readonly<Record<SettingsCategoryId, readonly string[]>> = {
-  appearance: ["主题", "自定义", "主配色", "正文纸面", "最左栏", "强调色", "背景图", "深色"],
+  appearance: ["主题", "自定义", "主配色", "正文纸面", "最左栏", "强调色", "背景图", "深色", "图标栏位置", "布局互换", "交换区域时不修改布局宽度"],
   typography: ["字体", "字号", "宽度", "缩进", "首行缩进", "悬挂缩进", "段前", "段后", "行距", "段落间显示空行", "预览"],
   model: ["服务商档案", "对话模型", "正文模型", "索引层", "上下文窗口设置", "启用的模型", "思考深度"],
   connect: ["地址", "连接钥匙", "MCP", "Claude Code", "Codex", "Gemini CLI", "权限配置"],

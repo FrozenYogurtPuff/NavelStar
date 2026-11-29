@@ -373,6 +373,67 @@ describe("互换：页面不卸、宽度跟着页面走", () => {
     fireEvent.click(swapButton(), { detail: 1 });
     expect(getAppearance().rightWidthSwapped).toBe(stored);
   });
+
+  it("勾选「交换区域时不修改布局宽度」：页+协互换把新定宽侧写成该侧原宽、页+页不动存盘宽度，不卸载节点，鼠标点互换不偷走编辑器焦点且键盘互换保留按钮焦点", () => {
+    setAppearance({ swapKeepLayoutWidth: true, rightWidth: 400 });
+    mount();
+    const textBox = editor();
+    const pane = collab();
+    isFixed(group("right"), 400);
+    takesTheRest(group("left"));
+
+    // 聚焦编辑器，模拟鼠标按下 + 点击互换（mousedown 应阻止默认夺焦）。
+    act(() => textBox.focus());
+    expect(document.activeElement).toBe(textBox);
+    measured({ left: 960, right: 400 });
+    const mouseDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
+    swapButton().dispatchEvent(mouseDown);
+    expect(mouseDown.defaultPrevented).toBe(true);
+    fireEvent.click(swapButton(), { detail: 1 });
+
+    // 页+协互换后：协作到左组且左组定宽为 960（保持左 960 / 右 400），节点不重挂，焦点保留在编辑器。
+    expect(group("left")).toContainElement(pane);
+    expect(group("right")).toContainElement(textBox);
+    expect(textBox.isConnected && pane.isConnected).toBe(true);
+    expect(getAppearance().rightWidth).toBe(960);
+    isFixed(group("left"), 960);
+    takesTheRest(group("right"));
+    expect(document.activeElement).toBe(textBox);
+
+    // 键盘回车互换（detail: 0）：协作回右组且右组定宽写回 400，键盘焦点仍停在互换按钮。
+    act(() => swapButton().focus());
+    measured({ left: 960, right: 400 });
+    fireEvent.click(swapButton(), { detail: 0 });
+    expect(group("right")).toContainElement(pane);
+    expect(group("left")).toContainElement(textBox);
+    expect(getAppearance().rightWidth).toBe(400);
+    isFixed(group("right"), 400);
+    expect(document.activeElement).toBe(swapButton());
+
+    // 极端边界（1600 宽，右协作 260、左正文 1296 > 70% = 1120）：写入前经 fitGroupWidth 夹到 1120，不写越界值。
+    measured({ left: 1296, right: 260 });
+    fireEvent.click(swapButton(), { detail: 1 });
+    expect(getAppearance().rightWidth).toBe(1120);
+    isFixed(group("left"), 1120);
+  });
+
+  it("勾选「交换区域时不修改布局宽度」且两组都是页面：互换不改 rightWidthSwapped，左右两栏宽度不变", () => {
+    setAppearance({ swapKeepLayoutWidth: false });
+    mount();
+    twoPages();
+    act(() => setAppearance({ swapKeepLayoutWidth: true, rightWidthSwapped: 560 }));
+    isFixed(group("right"), 560);
+    const third = within(group("left")).getByRole("textbox", { name: "章节正文" });
+    const first = within(group("right")).getByRole("textbox", { name: "章节正文" });
+    measured({ left: 800, right: 560 });
+
+    fireEvent.click(swapButton(), { detail: 1 });
+    expect(group("right")).toContainElement(third);
+    expect(group("left")).toContainElement(first);
+    expect(getAppearance().rightWidthSwapped).toBe(560);
+    isFixed(group("right"), 560);
+    takesTheRest(group("left"));
+  });
 });
 
 describe("页面在右组：整页住在右组里，不再排成网格", () => {

@@ -1,5 +1,5 @@
 import { useRef, useSyncExternalStore, type ReactNode } from "react";
-import { RAIL_POSITIONS, setAppearance, useRailPosition, useThemeChoice, type RailPosition } from "../appearance";
+import { RAIL_POSITIONS, setAppearance, useRailPosition, useSwapKeepLayoutWidth, useThemeChoice, type RailPosition } from "../appearance";
 import { clearBackgroundImage, preparedBackgroundUrl, setBackgroundImage, setBackgroundOpacity, subscribeBackgroundImage } from "../theme/apply";
 import { MAIN_SWATCHES } from "../theme/choice";
 import {
@@ -76,7 +76,34 @@ export function AppearancePanel() {
         <span className="text-[12px] text-(color:--c-978c82)">字、框线、选中、悬停这些按上面几样自动配，保证看得清。</span>
       </div>
       <RailPositionRow />
+      <SwapKeepWidthRow />
     </div>
+  );
+}
+
+/**
+ * 「交换区域时不修改布局宽度」（作者 11-29，单子 order-fe-swap-keep-width）：放在「图标栏位置」下方，书内设置页与书架设置框共用。
+ * 默认不勾选（`false`），勾选或取消立刻生效并写入 `appearance.ts`（localStorage）。
+ */
+function SwapKeepWidthRow() {
+  const keep = useSwapKeepLayoutWidth();
+  return (
+    <section data-swap-keep-width-setting="" className="mt-7 border-t border-(color:--c-ece5db) pt-5">
+      <h3 className="text-[14px] font-semibold text-(color:--c-38332e)">布局互换</h3>
+      <label className="mt-2.5 flex w-fit cursor-pointer items-center gap-2 text-[13px] font-medium text-(color:--c-38332e)">
+        <input
+          type="checkbox"
+          data-swap-keep-width=""
+          checked={keep}
+          onChange={(event) => setAppearance({ swapKeepLayoutWidth: event.target.checked })}
+          className="h-3.5 w-3.5 cursor-pointer accent-(color:--c-b87819)"
+        />
+        <span>交换区域时不修改布局宽度</span>
+      </label>
+      <p className="mt-1.5 text-[12px] leading-5 text-(color:--c-81766d)">
+        勾选后，点击左右互换按钮仅对调两侧内容，保持当前两栏宽度不变，并尽量停留在原焦点与段落位置。
+      </p>
+    </section>
   );
 }
 

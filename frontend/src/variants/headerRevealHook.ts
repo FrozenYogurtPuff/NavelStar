@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useReducedMotion } from "../agent/TitleText";
+import { isSwapScrollAdjustment } from "../tabs/swapAnchor";
 import { coverAfter, nextReveal, REVEAL_MS, REVEAL_SHOWN, scrollTopToShow, type RevealState } from "./headerReveal";
 
 /**
@@ -50,6 +51,7 @@ export function useHeaderReveal() {
   const configured = useRef<HeaderRevealOptions & { reduced: boolean }>({ ...NOT_YET, reduced });
   const state = useRef<RevealState>(REVEAL_SHOWN);
   const lastTop = useRef(0);
+  const lastHeaderHeight = useRef(0);
 
   /*
    * 抬头、那一整块此刻多高：**当场读**（`offsetHeight`），不记一份。滚动的那一下排版是干净的，读一次不重排；记一份就要等 `ResizeObserver` 下一拍才更新，
@@ -66,6 +68,7 @@ export function useHeaderReveal() {
     if (zone === null) return;
     const { enabled } = live.current;
     const headerHeight = headerHeightNow();
+    if (headerHeight > 0) lastHeaderHeight.current = headerHeight;
     if (!enabled) {
       zone.style.top = "";
       zone.style.transition = "";
@@ -98,7 +101,21 @@ export function useHeaderReveal() {
     const measure = () => {
       setZoneHeight(zone.offsetHeight);
       if (scroller !== null) zone.style.right = `${Math.max(0, scroller.offsetWidth - scroller.clientWidth)}px`;
-      // 抬头变矮了（改名少一行、窗口宽了不折了）：藏着的那一截夹到新的高度。
+      const prevHeaderHeight = lastHeaderHeight.current;
+      const nextHeaderHeight = headerHeightNow();
+      if (nextHeaderHeight > 0) lastHeaderHeight.current = nextHeaderHeight;
+      // 抬头原本已完全收起，因换边排布变化或窄栏折行变高时继续保持完全收起，不露出一截残边；变矮时由 `nextReveal` 夹到新高度。
+      if (
+        prevHeaderHeight > 0 &&
+        nextHeaderHeight > prevHeaderHeight &&
+        state.current.hidden >= prevHeaderHeight &&
+        live.current.enabled &&
+        !live.current.pinned &&
+        !live.current.forceShown &&
+        (scroller?.scrollTop ?? 0) > 0
+      ) {
+        state.current = { hidden: nextHeaderHeight, upRun: state.current.upRun };
+      }
       stepRef.current(0, false);
     };
     measure();
@@ -120,6 +137,11 @@ export function useHeaderReveal() {
       const top = scroller.scrollTop;
       const delta = top - lastTop.current;
       lastTop.current = top;
+      if (isSwapScrollAdjustment(scroller)) {
+        // 互换保持宽度重排时的 scrollTop 补偿不是作者主动往上滚：同步位置并维持抬头原态，不误弹出已收起的抬头。
+        stepRef.current(0, false);
+        return;
+      }
       stepRef.current(delta, true);
     };
     scroller.addEventListener("scroll", onScroll, { passive: true });

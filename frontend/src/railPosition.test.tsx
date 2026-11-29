@@ -277,3 +277,44 @@ describe("图标栏位置 · 设置里那一格", () => {
     expect(screen.getByRole("radio", { name: "底部" })).toHaveAttribute("aria-checked", "true");
   });
 });
+
+describe("交换区域时不修改布局宽度 · 设置 → 外观那一格", () => {
+  beforeEach(() => {
+    reloadAppearanceStore();
+  });
+
+  it("位于「图标栏位置」下方、默认不勾选；勾选/取消立刻写入 appearance，重开保留", () => {
+    const first = render(<AppearancePanel />);
+    const railSection = document.querySelector("[data-rail-position-setting]")!;
+    const swapSection = document.querySelector("[data-swap-keep-width-setting]")!;
+    // 顺序确认：在「图标栏位置」之后。
+    expect(Boolean(railSection.compareDocumentPosition(swapSection) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+    const checkbox = screen.getByRole("checkbox", { name: "交换区域时不修改布局宽度" });
+    expect(checkbox).not.toBeChecked();
+    expect(getAppearance().swapKeepLayoutWidth).toBe(false);
+
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+    expect(getAppearance().swapKeepLayoutWidth).toBe(true);
+
+    // 模拟刷新重开（内存重载 + 重新渲染），勾选状态保留。
+    first.unmount();
+    reloadAppearanceStore();
+    render(<AppearancePanel />);
+    const reopened = screen.getByRole("checkbox", { name: "交换区域时不修改布局宽度" });
+    expect(reopened).toBeChecked();
+
+    fireEvent.click(reopened);
+    expect(reopened).not.toBeChecked();
+    expect(getAppearance().swapKeepLayoutWidth).toBe(false);
+  });
+
+  it("别处改了 swapKeepLayoutWidth 时复选框当场同步", () => {
+    render(<AppearancePanel />);
+    const checkbox = screen.getByRole("checkbox", { name: "交换区域时不修改布局宽度" });
+    expect(checkbox).not.toBeChecked();
+    act(() => setAppearance({ swapKeepLayoutWidth: true }));
+    expect(checkbox).toBeChecked();
+  });
+});

@@ -14,6 +14,7 @@ import {
   reloadAppearanceStore,
   setAppearance,
   useAppearance,
+  useSwapKeepLayoutWidth,
 } from "./appearance";
 import { PlainTextManuscript } from "./PlainTextManuscript";
 import { FONT_SIZE_PRESETS, LEGACY_MEASURE_WIDTH, legacyParagraphGapPx } from "./textLayout";
@@ -548,6 +549,49 @@ describe("排版与栏宽 · 跟着人走，不跟着书走", () => {
     // 下一次存的时候老键也不往回写。
     setAppearance({ outlineAllBeats: true });
     expect(JSON.parse(window.localStorage.getItem("navelstar.appearance.v1") as string)).not.toHaveProperty("outlineBeats");
+  });
+
+  it("交换区域时不修改布局宽度：默认 false，写入并刷新保留，缺失/非法值安全回退 false，且 useSwapKeepLayoutWidth 隔离重画", () => {
+    expect(DEFAULT_APPEARANCE.swapKeepLayoutWidth).toBe(false);
+    expect(getAppearance().swapKeepLayoutWidth).toBe(false);
+
+    // 写入 true 持久化，刷新（重载存储）后仍为 true。
+    setAppearance({ swapKeepLayoutWidth: true });
+    expect(JSON.parse(window.localStorage.getItem("navelstar.appearance.v1") as string).swapKeepLayoutWidth).toBe(true);
+    reloadAppearanceStore();
+    expect(getAppearance().swapKeepLayoutWidth).toBe(true);
+
+    // 旧版存储缺少该键或写入非法值时，一律安全回退 false。
+    window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ fontSize: 22 }));
+    reloadAppearanceStore();
+    expect(getAppearance().swapKeepLayoutWidth).toBe(false);
+    for (const bad of ["true", 1, null, {}, []]) {
+      window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ swapKeepLayoutWidth: bad }));
+      reloadAppearanceStore();
+      expect(getAppearance().swapKeepLayoutWidth).toBe(false);
+    }
+
+    // 跨标签页 storage 事件同步更新。
+    getAppearance();
+    storageWrittenElsewhere("navelstar.appearance.v1", JSON.stringify({ ...DEFAULT_APPEARANCE, swapKeepLayoutWidth: true }));
+    expect(getAppearance().swapKeepLayoutWidth).toBe(true);
+
+    // 选择器隔离：只订阅 useSwapKeepLayoutWidth 的组件在栏宽/字号变化时不重画，仅该位变化时重画。
+    let renders = 0;
+    let seen = false;
+    function Probe() {
+      seen = useSwapKeepLayoutWidth();
+      renders += 1;
+      return null;
+    }
+    render(<Probe />);
+    const afterMount = renders;
+    expect(seen).toBe(true);
+    act(() => setAppearance({ leftWidth: 310, rightWidth: 460, fontSize: 24 }));
+    expect(renders).toBe(afterMount);
+    act(() => setAppearance({ swapKeepLayoutWidth: false }));
+    expect(renders).toBe(afterMount + 1);
+    expect(seen).toBe(false);
   });
 });
 

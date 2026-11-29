@@ -499,10 +499,19 @@ export function fixedGroup(state: TabsState): { side: GroupSide; width: "collab"
 export function swapWidthPatch(
   state: TabsState,
   measured: { left: number; right: number },
+  keepLayoutWidth = false,
 ): { rightWidth: number } | { rightWidthSwapped: number } | null {
   const before = fixedGroup(state);
   const after = fixedGroup(swapGroups(state));
   if (after === null) return null;
+  if (keepLayoutWidth) {
+    // 勾选「交换区域时不修改布局宽度」（单子 order-fe-swap-keep-width）：
+    // - 两组同类型（页+页 / 协+协）：定宽那一组换完仍在同一侧（`after.side === before.side`），不动存着的宽度即可保持左 L、右 R；
+    // - 一组页面 + 一组协作：`fixedGroup` 在左右之间切换，把新定宽那一侧的宽写成该侧互换前的实测宽 `measured[after.side]`，两边才能保持原宽。
+    if (before !== null && before.width === after.width && after.side === before.side) return null;
+    const width = Math.round(measured[after.side]);
+    return after.width === "collab" ? { rightWidth: width } : { rightWidthSwapped: width };
+  }
   // 定宽的还是同一组（它从这一边换到了那一边）：宽度跟着它，不用写。
   if (before !== null && before.width === after.width && after.side === otherSide(before.side)) return null;
   const width = Math.round(after.side === "right" ? measured.left : measured.right);

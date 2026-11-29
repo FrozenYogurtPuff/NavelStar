@@ -14,7 +14,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { setAppearance, useGroupWidth } from "../appearance";
+import { fitGroupWidth, getAppearance, setAppearance, useGroupWidth, useSwapKeepLayoutWidth } from "../appearance";
 import { cardTitle } from "../cardTemplates";
 import { useDeveloperMode } from "../developerMode";
 import { useViewportSize } from "../fabDrag";
@@ -30,7 +30,8 @@ import { floatFormOf } from "./floatTabs";
 import { ListStripView, STRIP_WIDTH, stripItemClass, type StripList } from "./ListStrip";
 import { InTabsContext, TabFocusedContext, TabFocusHandoffContext, TabSideContext } from "./inTabs";
 import { floatDropRect, followPointer, inTabGroups, setDragChip, setDragGhost, setDropMark, swallowNextClick, tabBarHit, useDragChip, useDragGhost, useDropMark } from "./tabDrag";
-import { activeTab, collabTarget, findFloating, fixedGroup, otherSide, pairedGroups, swapWidthPatch, type GroupSide, type Tab, type TabKind } from "./tabModel";
+import { activeTab, collabTarget, findFloating, fixedGroup, otherSide, pairedGroups, swapGroups, swapWidthPatch, type GroupSide, type Tab, type TabKind } from "./tabModel";
+import { applySwapSnapshot, captureFocusSnapshot, captureSwapSnapshot, type FocusSnapshot, type SwapSnapshot } from "./swapAnchor";
 import { useThreadTitle } from "../agent/threadTitles";
 import { TitleText } from "../agent/TitleText";
 import { TAB_GLYPH, tabFullTitle, tabTitle } from "./tabPlaces";
@@ -187,21 +188,77 @@ function TabGroups({ renderPage }: { renderPage: (tab: Tab) => ReactNode }) {
     代价同原来协作栏换位置（`variants/paneSwap.ts`「换的是摆法，不是 DOM 次序」）：换过奇数次以后 Tab 键先走右边那一组再走左边，和眼睛看的先后不一致。
   */
   const first: GroupSide = useGroupSlotsFlipped() ? "right" : "left";
-  /** 点互换：先量两组此刻画多宽，宽度跟着页面一起换过去（`swapWidthPatch`），再对调。同一拍里写，两样一起画。 */
-  const swap = () => {
+  const keepLayoutWidth = useSwapKeepLayoutWidth();
+  const prePointerFocusRef = useRef<FocusSnapshot | null>(null);
+  const pendingSwapRef = useRef<SwapSnapshot | null>(null);
+  const cancelSettleRef = useRef<(() => void) | null>(null);
+  const [swapSeq, setSwapSeq] = useState(0);
+
+  /** 指针按下互换按钮（失焦前）捕获原焦点与选区，避免鼠标点击先令编辑器 blur。 */
+  const beforeSwapPointer = () => {
+    prePointerFocusRef.current = getAppearance().swapKeepLayoutWidth ? captureFocusSnapshot(boxRef.current) : null;
+  };
+
+  useLayoutEffect(() => {
+    const snapshot = pendingSwapRef.current;
+    if (snapshot === null) return;
+    pendingSwapRef.current = null;
+    cancelSettleRef.current?.();
+    cancelSettleRef.current = applySwapSnapshot(snapshot);
+  }, [first, swapSeq]);
+
+  useEffect(() => () => {
+    cancelSettleRef.current?.();
+    cancelSettleRef.current = null;
+  }, []);
+
+  /** 点互换：先量两组此刻画多宽；按「交换区域时不修改布局宽度」决定宽度跟着页面换还是原地保持（`swapWidthPatch`），再对调。同一拍里写，两样一起画。 */
+  const swap = (info?: { keyboard?: boolean }) => {
     const box = boxRef.current;
+    const keep = getAppearance().swapKeepLayoutWidth;
+    cancelSettleRef.current?.();
+    cancelSettleRef.current = null;
+    if (keep) {
+      pendingSwapRef.current = captureSwapSnapshot(box, prePointerFocusRef.current, info?.keyboard === true);
+      setSwapSeq((count) => count + 1);
+    } else {
+      pendingSwapRef.current = null;
+    }
+    prePointerFocusRef.current = null;
     const widthOf = (side: GroupSide) => box?.querySelector<HTMLElement>(`:scope > [data-tab-group="${side}"]`)?.getBoundingClientRect().width ?? null;
     const left = widthOf("left");
     const right = widthOf("right");
     // 量不出宽（没排版，jsdom）就不动宽度，只对调。
-    const patch = left === null || right === null || !(left > 0 && right > 0) ? null : swapWidthPatch(api.state, { left, right });
-    if (patch !== null) setAppearance(patch);
+    const rawPatch = left === null || right === null || !(left > 0 && right > 0) ? null : swapWidthPatch(api.state, { left, right }, keep);
+    if (rawPatch !== null) {
+      if (keep) {
+        // 保持宽度模式下对写入的新定宽值做一次合法上下限夹紧（如侧栏收起协作极窄 260 / 正文 1136 超过 70% 时夹到 1008），
+        // 保证存盘值合法、不溢出窗口且后续互换稳定可逆。
+        const nextPairSpace = pairedGroups(swapGroups(api.state)) ? space : 0;
+        const held = getAppearance();
+        const clamped =
+          "rightWidth" in rawPatch
+            ? { rightWidth: fitGroupWidth(held, rawPatch.rightWidth, viewport.width, nextPairSpace) }
+            : { rightWidthSwapped: fitGroupWidth(held, rawPatch.rightWidthSwapped, viewport.width, nextPairSpace) };
+        setAppearance(clamped);
+      } else {
+        setAppearance(rawPatch);
+      }
+    }
     api.swap();
   };
   return (
     <div ref={boxRef} data-tab-groups="" className="relative flex min-h-0 min-w-0 flex-1">
       <TabGroupView key="a" side={first} style={styleOf(first)} renderPage={renderPage} />
-      {fixed !== null && <GroupDivider key="divider" group={{ ...fixed, pairSpace }} onSwap={swap} />}
+      {fixed !== null && (
+        <GroupDivider
+          key="divider"
+          group={{ ...fixed, pairSpace }}
+          onSwap={swap}
+          onBeforeSwapPointer={beforeSwapPointer}
+          keepFocusOnPointer={keepLayoutWidth}
+        />
+      )}
       <TabGroupView key="b" side={otherSide(first)} style={styleOf(otherSide(first))} renderPage={renderPage} />
     </div>
   );
@@ -888,7 +945,17 @@ function MinimizedStrip({ side, style }: { side: GroupSide; style: CSSProperties
 }
 
 /** 两组中间那条分隔线（单子第 2 节）：拖它调右组宽度（照旧记住），顶上那颗互换钮常驻、不用悬停。 */
-function GroupDivider({ group, onSwap }: { group: GroupWidth; onSwap: () => void }) {
+function GroupDivider({
+  group,
+  onSwap,
+  onBeforeSwapPointer,
+  keepFocusOnPointer,
+}: {
+  group: GroupWidth;
+  onSwap: (info: { keyboard: boolean }) => void;
+  onBeforeSwapPointer: () => void;
+  keepFocusOnPointer: boolean;
+}) {
   return (
     /*
       分界那一根线**不占宽**（`w-0`），画成一根 1px 的线压在定宽那一组靠里的那一边上：页面那一组和原来正文那一列一样宽（窗口 − 图标栏 − 列表栏 − 协作那一格），
@@ -903,6 +970,8 @@ function GroupDivider({ group, onSwap }: { group: GroupWidth; onSwap: () => void
       <TabSwapButton
         group={group}
         onSwap={onSwap}
+        onBeforeSwapPointer={onBeforeSwapPointer}
+        keepFocusOnPointer={keepFocusOnPointer}
         className={`absolute left-1/2 top-[6px] ${LAYER.popup} grid h-6 w-6 -translate-x-1/2 place-items-center rounded-full bg-white text-[13px] text-(color:--c-8d8277) shadow-[0_2px_8px_var(--c-r73-58-43-0_16)] ring-1 ring-(color:--c-d8cfc4) transition hover:text-(color:--c-b87819) hover:ring-(color:--c-b87819) focus-visible:text-(color:--c-b87819) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(color:--c-b87819)`}
       />
     </div>

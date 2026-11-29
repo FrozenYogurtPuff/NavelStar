@@ -327,6 +327,55 @@ describe("tabModel：互换时宽度跟着页面走（作者 11-19 单子 A 第 
   it("有一组最小化：谁都不定宽，不写", () => {
     expect(swapWidthPatch(minimizeGroup(defaultTabs("c1"), "right"), measured)).toBeNull();
   });
+
+  it("勾选「交换区域时不修改布局宽度」（keepLayoutWidth = true）：页+页与协+协不写宽，页+协（左/右两向）按换完后定宽那一侧的原宽写入，最小化不写", () => {
+    // 1. 页 + 协（默认：左正文 800、右协作 400）：换完协作到左组且左组定宽 → 写 rightWidth: 800（保持左 800 / 右 400）。
+    const pageCollab = defaultTabs("c1");
+    expect(swapWidthPatch(pageCollab, { left: 800, right: 400 }, true)).toEqual({ rightWidth: 800 });
+    // 再换回去（左协作 800、右正文 400）：换完协作回右组且右组定宽 → 写 rightWidth: 400（保持左 800 / 右 400）。
+    expect(swapWidthPatch(swapGroups(pageCollab), { left: 800, right: 400 }, true)).toEqual({ rightWidth: 400 });
+    // 小数四舍五入。
+    expect(swapWidthPatch(pageCollab, { left: 839.6, right: 556.4 }, true)).toEqual({ rightWidth: 840 });
+
+    // 2. 页 + 页：换完仍是右组定宽（rightWidthSwapped）→ 不写宽，两边维持左 L / 右 R。
+    const pages = openPlace(defaultTabs("c1"), chapter("c3"), "right");
+    expect(swapWidthPatch(pages, { left: 840, right: 556 }, true)).toBeNull();
+    expect(swapWidthPatch(swapGroups(pages), { left: 840, right: 556 }, true)).toBeNull();
+
+    // 3. 协 + 协：换完仍是右组定宽（rightWidth）→ 不写宽，两边维持左 L / 右 R。
+    const collabs = openCollabHome(defaultTabs("c1"));
+    expect(swapWidthPatch(collabs, { left: 700, right: 500 }, true)).toBeNull();
+    expect(swapWidthPatch(swapGroups(collabs), { left: 700, right: 500 }, true)).toBeNull();
+
+    // 4. 任一组最小化：fixedGroup 为 null → 不写宽。
+    expect(swapWidthPatch(minimizeGroup(pageCollab, "left"), { left: 44, right: 1156 }, true)).toBeNull();
+    expect(swapWidthPatch(minimizeGroup(pageCollab, "right"), { left: 1156, right: 44 }, true)).toBeNull();
+  });
+
+  it("边界核查（keepLayoutWidth = true）：侧栏收起协作极窄 260 / 正文 1136（超 70% = 1008），或侧栏展开协作最宽 1008 / 正文 192（低过 260），经 fitGroupWidth 夹紧后合法且后续互换可逆", () => {
+    const look = { ...DEFAULT_APPEARANCE, railPosition: "top" as const, leftWidth: 240 };
+    const pageCollab = defaultTabs("c1");
+    // 情况 A：1440 宽、侧栏收起（总宽 1396），右协作 260、左正文 1136 → 互换写入 1136，fitGroupWidth 夹到 1008（右正文 388，不溢出且非 0）。
+    const patchA = swapWidthPatch(pageCollab, { left: 1136, right: 260 }, true) as { rightWidth: number };
+    expect(patchA).toEqual({ rightWidth: 1136 });
+    const leftAfterA = fitGroupWidth(look, patchA.rightWidth, 1440, 0);
+    const rightAfterA = 1396 - leftAfterA;
+    expect(leftAfterA).toBe(1008);
+    expect(rightAfterA).toBe(388);
+    // 夹入合法区间后继续互换完全可逆（左 1008 / 右 388 稳定不变）。
+    const patchABack = swapWidthPatch(swapGroups(pageCollab), { left: leftAfterA, right: rightAfterA }, true) as { rightWidth: number };
+    expect(fitGroupWidth(look, patchABack.rightWidth, 1440, 0)).toBe(388);
+
+    // 情况 B：1440 宽、侧栏开着（总宽 1200），右协作 1008、左正文 192 → 互换写入 192，fitGroupWidth 夹到 260（右正文 940）。
+    const patchB = swapWidthPatch(pageCollab, { left: 192, right: 1008 }, true) as { rightWidth: number };
+    expect(patchB).toEqual({ rightWidth: 192 });
+    const leftAfterB = fitGroupWidth(look, patchB.rightWidth, 1440, 0);
+    const rightAfterB = 1200 - leftAfterB;
+    expect(leftAfterB).toBe(260);
+    expect(rightAfterB).toBe(940);
+    const patchBBack = swapWidthPatch(swapGroups(pageCollab), { left: leftAfterB, right: rightAfterB }, true) as { rightWidth: number };
+    expect(fitGroupWidth(look, patchBBack.rightWidth, 1440, 0)).toBe(940);
+  });
 });
 
 describe("tabModel：开在哪一组", () => {

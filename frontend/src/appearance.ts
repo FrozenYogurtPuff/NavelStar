@@ -229,6 +229,12 @@ export type Appearance = {
    * order-proposal-sections）。只记作者点过的那几段；没点过的照缺省（待处理开着、别的收着，`proposalSectionOpen`）。跟着这台电脑，同正文抬头钉没钉。
    */
   proposalSections: Partial<Record<ProposalSection, boolean>>;
+  /**
+   * 点击左右互换按钮时是否保持两栏当前布局宽度不变（作者 11-29：「设置-外观中添加 checkbox 交换区域时不修改布局宽度，默认不勾选。
+   * 勾选后，再点击交换按钮交换左右区域时，两边区域宽度不变，页面重新调整（请尽可能保持原来用户焦点对应的位置段落等）」；
+   * 单子 order-fe-swap-keep-width）。缺省 `false`（宽度比例跟着页面互换）；跟着这台电脑，存进 localStorage。
+   */
+  swapKeepLayoutWidth: boolean;
 };
 
 /**
@@ -281,6 +287,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   railPosition: "top",
   headerPinned: false,
   proposalSections: {},
+  swapKeepLayoutWidth: false,
 };
 
 /*
@@ -459,6 +466,8 @@ function sanitize(raw: unknown): Appearance {
     headerPinned: value.headerPinned === true,
     // 只留认得的段、值是真假的那几格；整格写坏了（不是对象）当没点过。
     proposalSections: proposalSectionsFrom(value.proposalSections),
+    // 只认 `true`：写坏了的值或旧版存储缺失该键一律当缺省不勾选（`false`）。
+    swapKeepLayoutWidth: value.swapKeepLayoutWidth === true,
   };
 }
 
@@ -634,7 +643,8 @@ export function setAppearance(patch: Partial<Appearance>): void {
     next.diffView === current.diffView &&
     next.railPosition === current.railPosition &&
     next.headerPinned === current.headerPinned &&
-    sameSections(next.proposalSections, current.proposalSections)
+    sameSections(next.proposalSections, current.proposalSections) &&
+    next.swapKeepLayoutWidth === current.swapKeepLayoutWidth
   ) {
     return;
   }
@@ -714,6 +724,15 @@ export function useProposalSections(): Partial<Record<ProposalSection, boolean>>
     subscribe,
     () => getAppearance().proposalSections,
     () => DEFAULT_APPEARANCE.proposalSections,
+  );
+}
+
+/** 只订阅「交换区域时不修改布局宽度」这一位（`swapKeepLayoutWidth`）：外观设置页与互换按钮看它，拖栏宽时不跟着重画（理由同 `usePanesSwapped`）。 */
+export function useSwapKeepLayoutWidth(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => getAppearance().swapKeepLayoutWidth,
+    () => DEFAULT_APPEARANCE.swapKeepLayoutWidth,
   );
 }
 
