@@ -8,14 +8,15 @@ import { request, type Fetched } from "./writes";
  */
 export type McpConnectionInfo = Readonly<components["schemas"]["McpConnectionResponse"]>;
 
-function isConnection(value: unknown): value is McpConnectionInfo {
+export function isConnection(value: unknown): value is McpConnectionInfo {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const { key, path, url, dataDir } = value as Record<string, unknown>;
+  const { key, path, url, dataDir, confirmElicit } = value as Record<string, unknown>;
   return (
     typeof key === "string" &&
     typeof path === "string" &&
     (url === undefined || url === null || typeof url === "string") &&
-    (dataDir === undefined || dataDir === null || typeof dataDir === "string")
+    (dataDir === undefined || dataDir === null || typeof dataDir === "string") &&
+    (confirmElicit === undefined || typeof confirmElicit === "boolean")
   );
 }
 
@@ -32,6 +33,11 @@ export async function fetchMcpConnection(): Promise<Fetched<McpConnectionInfo>> 
 /** 换一把新钥匙：旧的当场作废，已经连着的 AI 工具下一次调用就连不上。 */
 export async function rotateMcpKey(): Promise<Fetched<McpConnectionInfo>> {
   return shaped(await request("/settings/mcp/key", "POST"));
+}
+
+/** 切换「采纳和批准交接单前要求外部 AI 工具弹框确认」开关；实时生效，无需重启或重连 MCP。 */
+export async function setMcpConfirmElicit(enabled: boolean): Promise<Fetched<McpConnectionInfo>> {
+  return shaped(await request("/settings/mcp/confirm", "PUT", { confirmElicit: enabled }));
 }
 
 /** 整条地址：后台给了就用它；老后端没给，照页面开着的那个地址拼（便携版同一个端口，开发版这一支会拼成 5174——老后端才会走到）。 */

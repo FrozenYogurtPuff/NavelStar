@@ -22,6 +22,7 @@ import contextlib
 import copy
 import hashlib
 import json
+import logging
 import re
 import secrets
 import sqlite3
@@ -46,8 +47,15 @@ CLOSED_TOOLS = frozenset({"offer_directions"})
 WRITING_SECONDS = 30 * 60
 """交接单批准以后外面的工具多久没交回正文，就放手回到待批准（设计第五节 5.2）。"""
 
-CLIENT_LABELS: dict[str, str] = {"codex-mcp-client": "Codex", "gemini-cli-mcp-client": "Gemini CLI", "claude-code": "Claude Code"}
-"""客户端自报的名字 → 协作栏里给作者看的名字（只拿来显示）。Codex、Gemini CLI 的照它们的源码；Claude Code 报什么文档没写，接上以后看到了再补。"""
+_LOG = logging.getLogger(__name__)
+
+CLIENT_LABELS: dict[str, str] = {
+    "codex-mcp-client": "Codex",
+    "gemini-cli-mcp-client": "Gemini CLI",
+    "claude-code": "Claude Code",
+    "antigravity-client": "Antigravity",
+}
+"""客户端自报的名字 → 协作栏里给作者看的名字（只拿来显示，绝不用于安全分支判断）。"""
 
 CONFIRM_KEY = "navelstar-confirm-adopt"
 CONFIRM_SCHEMA: dict[str, Any] = {
@@ -610,25 +618,27 @@ class McpHost:
     # —— 采纳确认（作者 11-26 定 B） ——
 
     async def _confirm_adoption(self, ctx: Any, params: Any, turn: Turn, args: dict[str, Any]) -> dict[str, Any] | Any | None:
-        """`decide_proposals` 调之前：`author_words` 核在这一轮原话里；要采纳的里有名单内的，先请作者确认（框里是后台照库里写的那几条）。
-        交回 `None` = 往下调工具；`dict` = 退回那一句（不调工具）；`InputRequiredResult` = 新一代协议，交给客户端去问作者。
-        客户端没声明会弹框（Gemini CLI）就不弹，靠它自己调工具前那一下许可（设计第六节；后台看不见作者点没点）。"""
+        """`decide_proposals` 调之前：无论是否开启弹框确认，必须先核对 `author_words` 在这一轮作者原话里；
+        要采纳的条里有后端可采纳类且全局设置开启了 `mcpConfirmElicit` 且客户端声明支持表单弹框时，才调 `_ask_author` 请客户端弹框；
+        否则交回 `None` 直接按作者原话放行进入 `adopt_items(by="ai")`（只读锁定、章节锁、BASECHECK、历史可撤回照旧生效）。"""
         words = args.get(mcp_text.AUTHOR_WORDS_FIELD)
         if not isinstance(words, str) or not _normalized(words) or _normalized(words) not in _normalized(turn.author_message):
             return _refusal("author_words", mcp_text.AUTHOR_WORDS_MISSING)
         lines = await asyncio.to_thread(_confirm_lines, turn, args.get("decisions"))
         if not lines:
             return None
-        if not _can_elicit(ctx):
+        confirm_elicit = await asyncio.to_thread(settings_module.mcp_confirm_elicit)
+        if not confirm_elicit or not _can_elicit(ctx):
             return None
         message = "要采纳这几条（采纳以后写进书里，能撤回）：\n" + "\n".join(f"{index}. {line}" for index, line in enumerate(lines, 1))
         return await self._ask_author(ctx, params, turn, message, refused=_refusal("not_confirmed", mcp_text.CONFIRM_DECLINED))
 
     async def _ask_author(self, ctx: Any, params: Any, turn: Turn, message: str, *, refused: dict[str, Any]) -> dict[str, Any] | Any | None:
         """在外面工具里弹框请作者确认（框里的字是后台写的）：同意交回 `None`；不同意 / 取消交回 `refused`；新一代协议第一次来交回 `InputRequiredResult`
-        （客户端问过作者、带着答复重调，`request_state` 核问的还是这一句）；老一代在这一次调用里等作者答。采纳、交接单批准共用这一个框。"""
+        （客户端问过作者、带着答复重调，`request_state` 核问的还是这一句）；老一代在这一次调用里带 `related_request_id=ctx.request_id` 经当前 POST SSE 流等作者答。"""
         digest = hashlib.sha256(f"{turn.turn_id}\n{message}".encode()).hexdigest()[:16]
-        if str(getattr(ctx, "protocol_version", "") or "") >= MODERN_PROTOCOL:
+        protocol_version = str(getattr(ctx, "protocol_version", "") or "")
+        if protocol_version >= MODERN_PROTOCOL:
             from mcp_types import ElicitRequest, ElicitRequestFormParams, InputRequiredResult
 
             answers = getattr(params, "input_responses", None) or {}
@@ -639,10 +649,22 @@ class McpHost:
                     request_state=digest,
                 )
         else:
-            answer = await ctx.session.elicit_form(message=message, requested_schema=CONFIRM_SCHEMA)
+            answer = await ctx.session.elicit_form(
+                message=message,
+                requested_schema=CONFIRM_SCHEMA,
+                related_request_id=ctx.request_id,
+            )
         content = getattr(answer, "content", None) or {}
-        if getattr(answer, "action", None) == "accept" and content.get(mcp_text.CONFIRM_FIELD) is True:
+        action = getattr(answer, "action", None)
+        if action == "accept" and content.get(mcp_text.CONFIRM_FIELD) is True:
             return None
+        _LOG.warning(
+            "MCP confirmation refused: protocol_version=%s client_name=%s action=%s confirm_present=%s",
+            protocol_version or "unknown",
+            turn.client_name or "unknown",
+            action,
+            mcp_text.CONFIRM_FIELD in content,
+        )
         return refused
 
     # —— 交接单那一路（作者 11-26 定：长正文外面那一路也走交接单，设计第五节） ——
@@ -677,7 +699,8 @@ class McpHost:
             placed: dict[str, Any] = await asyncio.to_thread(writer_module.check_spot, turn.package, turn.thread_id, handoff, follow_book=True)
             if "error" in placed:
                 return _refusal(str(placed["error"]), str(placed["message"]))
-            if _can_elicit(ctx):
+            confirm_elicit = await asyncio.to_thread(settings_module.mcp_confirm_elicit)
+            if confirm_elicit and _can_elicit(ctx):
                 where = writer_module.where_text(placed["handoff"], placed["book"])
                 asked = await self._ask_author(ctx, params, turn, _handoff_confirm_text(stored, where),
                                                refused=_refusal("not_approved", mcp_text.HANDOFF_NOT_APPROVED))
@@ -834,12 +857,21 @@ def _stored_mode(package: str) -> str:
     return str(read_ai_mode(package)["mode"])
 
 
-MODE_LINES: dict[str, str] = {
-    "readonly": mcp_text.READONLY_REFUSED,
-    "review": "这本书现在是「允许修改·复核」：可以提议；作者明确说了采纳哪几条才调 decide_proposals，采纳前作者那边会弹框确认。",
-    "continuous": "这本书现在是「允许修改·连贯」：外面这一路和「复核」一样——可以提议；作者明确说了采纳哪几条才调 decide_proposals，采纳前作者那边会弹框确认；"
-                  "起草了交接单也一样等作者批准。",
-}
+def _mode_line(mode: str, confirm_elicit: bool) -> str:
+    """按当前书模式与全局 `mcpConfirmElicit` 开关生成开场模式提示。"""
+    if mode == "readonly":
+        return mcp_text.READONLY_REFUSED
+    if mode == "review":
+        if confirm_elicit:
+            return "这本书现在是「允许修改·复核」：可以提议；作者明确说了采纳哪几条才调 decide_proposals，采纳前作者那边会弹框确认；交接单批准前作者那边也会弹框确认。"
+        return "这本书现在是「允许修改·复核」：可以提议；作者明确说了采纳哪几条才调 decide_proposals（按作者原话直接采纳、能撤回）；交接单等作者批准后再调 start_writing。"
+    if mode == "continuous":
+        if confirm_elicit:
+            return ("这本书现在是「允许修改·连贯」：外面这一路和「复核」一样——可以提议；作者明确说了采纳哪几条才调 decide_proposals，采纳前作者那边会弹框确认；"
+                    "起草了交接单也一样等作者批准（批准前作者那边会弹框确认）。")
+        return ("这本书现在是「允许修改·连贯」：外面这一路和「复核」一样——可以提议；作者明确说了采纳哪几条才调 decide_proposals（按作者原话直接采纳、能撤回）；"
+                "起草了交接单也一样等作者批准后再调 start_writing。")
+    return f"这本书现在的模式：{mode}"
 
 
 def _opening(work: dict[str, Any], package: str, thread_id: str, focus: dict[str, Any], now_time_id: str | None, mode: str,
@@ -858,7 +890,7 @@ def _opening(work: dict[str, Any], package: str, thread_id: str, focus: dict[str
     rules_text = ("写作守则（启用的那几条；只对某一类的只列开头，写到那一类内容时回包会附上全文；每一条都要照做）：\n"
                   + "\n".join(rule_line(rule, ()) for rule in rules)) if rules else None
     pieces = [
-        MODE_LINES.get(mode, f"这本书现在的模式：{mode}"),
+        _mode_line(mode, settings_module.mcp_confirm_elicit()),
         _work_title_line(work),
         _focus_line(focus, work),
         now_line,

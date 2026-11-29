@@ -48,6 +48,7 @@ export const ALLOWED_WRITES: readonly { method: "POST" | "PUT" | "PATCH" | "DELE
   { method: "PUT", path: "/settings/organizer", why: "索引用哪个模型：程序级设置（索引重建、暂停那几下动的是开着的书，不放）" },
   { method: "PUT", path: "/settings/writer", why: "正文用哪个模型：程序级设置" },
   { method: "POST", path: "/settings/mcp/key", why: "换一把连接钥匙：程序级设置（在 AI 工具里连接）" },
+  { method: "PUT", path: "/settings/mcp/confirm", why: "外部工具采纳 / 批准交接单前是否要求客户端弹框确认：程序级设置（在 AI 工具里连接）" },
   { method: "POST", path: "/settings/personas", why: "新建智能体人设：程序级设置" },
   { method: "PUT", path: "/settings/personas/enabled", why: "人设开关：程序级设置" },
   { method: "PUT", path: "/settings/personas/active", why: "用哪个人设：程序级设置" },

@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 from mcp import Client
 
 from backend import events as events_module
-from backend import mcp_server, mcp_text, page_key
+from backend import mcp_server, mcp_text, page_key, settings
 from backend.app import create_app
 from backend.collab import set_ai_mode, set_global_lock
 from backend.locks import toggle_lock
@@ -354,6 +354,7 @@ def _whole_scene(seeded: Path) -> Callable[[Client], Awaitable[Any]]:
 
 @pytest.mark.parametrize("mode", ["auto", "legacy"], ids=["2026-07-28", "2025-era"])
 def test_a_whole_scene_goes_draft_then_author_approval_then_requirements_then_a_proposal(app: Any, seeded: Path, mode: str) -> None:
+    settings.set_mcp_confirm_elicit(True)
     before = load_work(seeded)
     (drafted, writing, expected, (submitted, again)), asked = _run(app, _whole_scene(seeded), mode=mode)
     # 作者在弹框里批准（框里是后台照交接单写的那几行）。
@@ -373,8 +374,34 @@ def test_a_whole_scene_goes_draft_then_author_approval_then_requirements_then_a_
     assert ("items", None) in kinds[kinds.index(("handoffs", "written")):]
 
 
+@pytest.mark.parametrize("mode", ["auto", "legacy"], ids=["2026-07-28", "2025-era"])
+def test_default_confirm_elicit_off_approves_handoff_directly_without_elicitation(app: Any, seeded: Path, mode: str) -> None:
+    """默认关闭弹框确认时，即便客户端回调必拒（模拟 Antigravity CLI），`start_writing` 也直接批准开写且不触发弹框；过期版本号仍被拒绝。"""
+    assert settings.mcp_confirm_elicit() is False
+
+    async def body(client: Client) -> Any:
+        started = await _start(client, "接着第3章写一整场戏，两千字左右")
+        turn = started["turn"]
+        drafted = await _draft(client, turn)
+        stale = await _call(client, "start_writing", turn=turn, handoff_id=drafted["handoff_id"], version=drafted["version"] + 1)
+        writing = await _call(client, "start_writing", turn=turn, handoff_id=drafted["handoff_id"], version=drafted["version"])
+        expected = await asyncio.to_thread(_expected_requirements, seeded, started["conversation"], drafted["handoff_id"])
+        submitted = await _call(client, "submit_prose", turn=turn, handoff_id=drafted["handoff_id"], prose=LONG_PROSE)
+        return drafted, stale, writing, expected, submitted
+
+    (drafted, stale, writing, expected, submitted), asked = _run(
+        app, body, answer="decline", mode=mode, client_name="antigravity-client",
+    )
+    assert asked == []
+    assert stale["error"] == "handoff_conflict"
+    assert writing["requirements"] == expected
+    assert "error" not in submitted, submitted
+    assert _handoff(seeded, drafted["handoff_id"])["status"] == "written"
+
+
 @pytest.mark.parametrize("answer", ["decline", "cancel"])
 def test_without_the_authors_approval_nothing_is_written(app: Any, seeded: Path, answer: str) -> None:
+    settings.set_mcp_confirm_elicit(True)
     (drafted, writing, _, after), asked = _run(app, _whole_scene(seeded), answer=answer)
     assert writing == {"error": "not_approved", "message": mcp_text.HANDOFF_NOT_APPROVED}
     assert after is None and len(asked) == 1
@@ -384,6 +411,7 @@ def test_without_the_authors_approval_nothing_is_written(app: Any, seeded: Path,
 
 
 def test_a_stale_version_or_read_only_mode_stops_the_approval(app: Any, seeded: Path) -> None:
+    settings.set_mcp_confirm_elicit(True)
     async def body(client: Client) -> Any:
         started = await _start(client)
         turn = started["turn"]
@@ -401,6 +429,7 @@ def test_a_stale_version_or_read_only_mode_stops_the_approval(app: Any, seeded: 
 
 
 def test_a_locked_chapter_stops_the_approval_before_the_author_is_asked(app: Any, seeded: Path) -> None:
+    settings.set_mcp_confirm_elicit(True)
     async def body(client: Client) -> Any:
         started = await _start(client)
         drafted = await _draft(client, started["turn"])
@@ -476,6 +505,7 @@ def _drafted_outside(app: Any) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 def test_an_author_approval_on_the_web_skips_the_box(app: Any, seeded: Path) -> None:
+    settings.set_mcp_confirm_elicit(True)
     started, drafted = _drafted_outside(app)
     approved = TestClient(app).post(f"/agent/threads/{started['conversation']}/handoffs/{drafted['handoff_id']}/approve",
                                     json={"version": drafted["version"]})

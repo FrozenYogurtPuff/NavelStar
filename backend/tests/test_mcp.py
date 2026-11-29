@@ -12,18 +12,22 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
+import socket
 import sqlite3
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from mcp import Client
 from mcp_types import ElicitResult, Implementation
 
-from backend import adopt, locks, mcp_record, mcp_server, mcp_text
+from backend import adopt, locks, mcp_record, mcp_server, mcp_text, settings
 from backend.agent import SYSTEM_OVERVIEW
 from backend.app import create_app
 from backend.change_set import append_item
@@ -546,6 +550,7 @@ def _adopt(words: str = "可以，就采纳这一条") -> Callable[[Client, dict
 
 @pytest.mark.parametrize("mode", ["auto", "legacy"], ids=["2026-07-28", "2025-era"])
 def test_adopting_asks_the_author_first_and_writes_once_confirmed(app: Any, seeded: Path, mode: str) -> None:
+    settings.set_mcp_confirm_elicit(True)
     result, asked = _run(app, _propose_outline_then(_adopt()), mode=mode)
     [row] = result["results"]
     assert row["outcome"] == "adopted" and row["message"].startswith("已采纳：")
@@ -556,13 +561,26 @@ def test_adopting_asks_the_author_first_and_writes_once_confirmed(app: Any, seed
 
 
 @pytest.mark.parametrize("answer", ["decline", "cancel"])
-def test_adopting_without_the_authors_confirmation_writes_nothing(app: Any, seeded: Path, answer: str) -> None:
+def test_adopting_without_the_authors_confirmation_writes_nothing(
+    app: Any, seeded: Path, answer: str, caplog: pytest.LogCaptureFixture,
+) -> None:
+    settings.set_mcp_confirm_elicit(True)
+    caplog.set_level(logging.WARNING, logger="backend.mcp_server")
     before = _outline(seeded)
     result, asked = _run(app, _propose_outline_then(_adopt()), answer=answer)
     assert result == {"error": "not_confirmed", "message": mcp_text.CONFIRM_DECLINED}
     assert len(asked) == 1
     assert _outline(seeded) == before
     assert [row["status"] for row in _items(seeded)] == ["pending"]
+    # 结构化诊断日志：带协议版、客户端显示名、action、confirm_present，绝不泄露书内容、作者原话、提议文本或密钥。
+    warnings = [record.getMessage() for record in caplog.records if record.name == "backend.mcp_server"]
+    assert len(warnings) == 1
+    assert f"action={answer}" in warnings[0]
+    assert "client_name=Claude Code" in warnings[0]
+    assert "protocol_version=" in warnings[0]
+    assert "confirm_present=False" in warnings[0]
+    for secret in (AUTHOR_SAYS, "AI 改过的章纲", settings.mcp_key()):
+        assert secret not in warnings[0]
 
 
 def test_author_words_that_are_not_in_this_turns_message_change_nothing_and_ask_nothing(app: Any, seeded: Path) -> None:
@@ -574,7 +592,8 @@ def test_author_words_that_are_not_in_this_turns_message_change_nothing_and_ask_
 
 
 def test_a_client_that_cannot_ask_relies_on_its_own_permission_prompt(app: Any, seeded: Path) -> None:
-    """客户端没声明会弹框（Gemini CLI）：后台不弹，靠它自己调工具前那一下许可（设计第六节）。"""
+    """开启弹框开关时，客户端没声明会弹框（Gemini CLI）仍跳过弹框，靠它自己调工具前那一下许可（设计第六节）。"""
+    settings.set_mcp_confirm_elicit(True)
     result, asked = _run(app, _propose_outline_then(_adopt()), answer=None, client_name="gemini-cli-mcp-client")
     assert result["results"][0]["outcome"] == "adopted"
     assert asked == []
@@ -582,10 +601,74 @@ def test_a_client_that_cannot_ask_relies_on_its_own_permission_prompt(app: Any, 
     assert source["client_name"] == "Gemini CLI"
 
 
+@pytest.mark.parametrize("mode", ["auto", "legacy"], ids=["2026-07-28", "2025-era"])
+@pytest.mark.parametrize("answer", ["decline", "cancel"])
+def test_default_confirm_elicit_is_off_and_adopts_directly_without_elicitation(
+    app: Any, seeded: Path, mode: str, answer: str,
+) -> None:
+    """作者 2026-11-29 方案 A：默认关闭弹框确认；即便客户端声明支持 elicitation 且回调必然 decline/cancel（模拟 Antigravity CLI），
+    两代协议下均按作者本轮原话直接采纳落盘，不触发任何弹框回调，且协作库来源记录为 Antigravity。"""
+    assert not settings.user_settings_path().exists()
+    assert settings.mcp_confirm_elicit() is False
+    assert not settings.user_settings_path().exists()  # 只读，不写设置文件
+
+    result, asked = _run(app, _propose_outline_then(_adopt()), answer=answer, mode=mode, client_name="antigravity-client")
+    [row] = result["results"]
+    assert row["outcome"] == "adopted" and row["message"].startswith("已采纳：")
+    assert asked == []
+    assert _outline(seeded) == "AI 改过的章纲"
+    assert [one["status"] for one in _items(seeded)] == ["adopted"]
+    [source] = _rows(seeded, "SELECT client_name FROM thread_source")
+    assert source["client_name"] == "Antigravity"
+
+
+def test_default_confirm_elicit_off_still_enforces_author_words_readonly_and_chapter_lock(app: Any, seeded: Path) -> None:
+    """关闭弹框确认时，仍严格核对 author_words、只读锁定与章节锁，任一不通过即退回且零写入。"""
+    assert settings.mcp_confirm_elicit() is False
+    before = _outline(seeded)
+
+    async def body(client: Client) -> Any:
+        started = await _start(client)
+        turn = started["turn"]
+        proposed = await _call(client, "propose_outline", turn=turn, scope="chapter", id=CHAPTER, outline="不应落盘的章纲", rationale="r")
+        item_id = str(proposed["item"]["id"])
+        bad_words = await _call(client, "decide_proposals", turn=turn, author_words="作者没说过这句话",
+                                decisions=[{"item_id": item_id, "decision": "adopt"}])
+        set_global_lock(seeded, True)
+        readonly = await _call(client, "decide_proposals", turn=turn, author_words="可以，就采纳这一条",
+                               decisions=[{"item_id": item_id, "decision": "adopt"}])
+        set_global_lock(seeded, False)
+        toggle_lock(seeded, "chapter", CHAPTER)
+        locked = await _call(client, "decide_proposals", turn=turn, author_words="可以，就采纳这一条",
+                             decisions=[{"item_id": item_id, "decision": "adopt"}])
+        return bad_words, readonly, locked
+
+    (bad_words, readonly, locked), asked = _run(app, body, answer="decline", client_name="antigravity-client")
+    assert asked == []
+    assert bad_words == {"error": "author_words", "message": mcp_text.AUTHOR_WORDS_MISSING}
+    assert readonly == {"error": "readonly", "message": mcp_text.READONLY_REFUSED}
+    assert locked["results"][0]["outcome"] == "skipped" and "锁定" in locked["results"][0]["message"]
+    assert _outline(seeded) == before
+    assert [one["status"] for one in _items(seeded)] == ["pending"]
+
+
+def test_opening_mode_line_reflects_confirm_elicit_toggle_in_real_time(app: Any) -> None:
+    """每轮开场按当次 mcpConfirmElicit 实时切换模式提示，无需重启或重连。"""
+    async def body(client: Client) -> Any:
+        off = await _start(client, "先看第一轮")
+        settings.set_mcp_confirm_elicit(True)
+        on = await _start(client, "再看第二轮", conversation=off["conversation"])
+        return off["opening"], on["opening"]
+
+    (off_opening, on_opening), _ = _run(app, body)
+    assert "按作者原话直接采纳" in off_opening and "采纳前作者那边会弹框确认" not in off_opening
+    assert "采纳前作者那边会弹框确认" in on_opening
+
+
 @pytest.mark.parametrize("answer", ["accept", "decline"])
 def test_a_text_proposal_adopted_from_outside_lands_in_the_book_once_the_author_confirms(app: Any, seeded: Path, answer: str) -> None:
-    """第 4 批（单子 order-adopt-b4）：正文两类搬到后端，外面那一路说「采纳」就落进书里（设计 design-mcp 第十二节 2a）。框里那一句照采纳成功时
-    回给模型的那一句（哪一章、替换第几段）；作者不确认一字不写。"""
+    """第 4 批（单子 order-adopt-b4）：正文两类搬到后端，开启弹框确认时外面那一路先弹框确认再落进书里；作者不确认一字不写。"""
+    settings.set_mcp_confirm_elicit(True)
     before = next(one for one in load_work(seeded)["chapters"] if one["id"] == CHAPTER)["text"]
 
     async def body(client: Client) -> Any:
@@ -614,7 +697,8 @@ def test_a_text_proposal_adopted_from_outside_lands_in_the_book_once_the_author_
 
 @pytest.mark.parametrize("answer", ["accept", "decline"])
 def test_a_chapter_move_adopted_from_outside_lands_in_the_book_once_the_author_confirms(app: Any, seeded: Path, answer: str) -> None:
-    """第 5 批（单子 order-adopt-b5）：挪章搬到后端，外面那一路说「采纳」弹框确认后落进书里（设计 design-mcp 第十二节 2b）；作者不确认一字不写。"""
+    """第 5 批（单子 order-adopt-b5）：挪章搬到后端，开启弹框确认时外面那一路弹框确认后落进书里；作者不确认一字不写。"""
+    settings.set_mcp_confirm_elicit(True)
     def v1_order() -> list[str]:
         return [one["id"] for one in sorted((c for c in load_work(seeded)["chapters"] if c["volumeId"] == "v1"), key=lambda c: (c["position"], c["id"]))]
 
@@ -643,7 +727,8 @@ def test_a_chapter_move_adopted_from_outside_lands_in_the_book_once_the_author_c
 
 @pytest.mark.parametrize("answer", ["accept", "decline"])
 def test_mcp_adopts_chapter_merge_after_confirmation(app: Any, seeded: Path, answer: str) -> None:
-    """第 6 批收官（order-adopt-b6）：合章不再回 `needs_web`，MCP 弹框确认后直接采纳并更新章节；拒绝则书和清单不动。"""
+    """第 6 批收官（order-adopt-b6）：合章开启弹框确认后直接采纳并更新章节；拒绝则书和清单不动。"""
+    settings.set_mcp_confirm_elicit(True)
     before = [one["id"] for one in load_work(seeded)["chapters"]]
 
     async def body(client: Client) -> Any:
@@ -667,7 +752,8 @@ def test_mcp_adopts_chapter_merge_after_confirmation(app: Any, seeded: Path, ans
 
 
 def test_mcp_adopts_chapter_split_after_confirmation(app: Any, seeded: Path) -> None:
-    """第 6 批收官（order-adopt-b6）：拆章经 MCP 弹框确认后直接落盘并记采纳记录。"""
+    """第 6 批收官（order-adopt-b6）：拆章开启弹框确认后直接落盘并记采纳记录。"""
+    settings.set_mcp_confirm_elicit(True)
     async def body(client: Client) -> Any:
         started = await _start(client, "把青绫纸拆成两章，可以，就采纳这一条")
         split = await _call(client, "propose_chapter_structure", turn=started["turn"], action="split", ids=["c3"],
@@ -686,7 +772,8 @@ def test_mcp_adopts_chapter_split_after_confirmation(app: Any, seeded: Path) -> 
 
 
 def test_an_unknown_kind_in_an_old_db_is_not_asked_and_returns_plain_not_adopted(app: Any, seeded: Path) -> None:
-    """全部 69 类已归后端（order-adopt-b6）：不再有 `needs_web` 分流；老库残存未知类不弹框，直接回普通 `not_adopted`（无 `code: needs_web`）。"""
+    """全部 69 类已归后端（order-adopt-b6）：开启弹框开关时，老库残存未知类仍不弹框，直接回普通 `not_adopted`（无 `code: needs_web`）。"""
+    settings.set_mcp_confirm_elicit(True)
     assert sorted(adopt.ADOPT_KINDS) == sorted(locks.PROPOSAL_TOUCHES)
 
     async def body(client: Client) -> Any:
@@ -811,3 +898,113 @@ def test_a_foreign_origin_is_refused_before_the_key_is_even_read(app: Any) -> No
         key = client.get("/settings/mcp").json()["key"]
         refused = client.post("/mcp", json=INITIALIZE, headers={**MCP_HEADERS, "Authorization": f"Bearer {key}", "Origin": "https://evil.example"})
         assert refused.status_code == 403
+
+
+def test_mcp_confirm_setting_endpoint_persists_validates_gates_page_key_and_survives_key_rotation(app: Any) -> None:
+    """`GET /settings/mcp` 默认 `confirmElicit=False`；`PUT /settings/mcp/confirm` 持久切换、换钥匙不丢、非法体 422、无页面钥匙 403。"""
+    assert mcp_server.CLIENT_LABELS["antigravity-client"] == "Antigravity"
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        initial = client.get("/settings/mcp")
+        assert initial.status_code == 200 and initial.json()["confirmElicit"] is False
+
+        enabled = client.put("/settings/mcp/confirm", json={"confirmElicit": True})
+        assert enabled.status_code == 200 and enabled.json()["confirmElicit"] is True
+        assert settings.mcp_confirm_elicit() is True
+
+        # 换钥匙保留 confirmElicit 原值。
+        rotated = client.post("/settings/mcp/key")
+        assert rotated.status_code == 200
+        assert rotated.json()["key"] != initial.json()["key"]
+        assert rotated.json()["confirmElicit"] is True
+
+        # 非法 body 一律 422（extra="forbid" / 非布尔 / 缺字段），且不改已存值。
+        for bad in ({}, {"confirmElicit": "not-a-bool"}, {"confirmElicit": None}, {"confirmElicit": True, "extra": 1}):
+            assert client.put("/settings/mcp/confirm", json=bad).status_code == 422, bad
+        assert settings.mcp_confirm_elicit() is True
+
+        # 不带页面钥匙调 PUT 回 403 且不改设置。
+        bare = TestClient(app, base_url="http://127.0.0.1:8000")
+        bare.bare = True  # type: ignore[attr-defined]
+        assert bare.put("/settings/mcp/confirm", json={"confirmElicit": False}).status_code == 403
+        assert settings.mcp_confirm_elicit() is True
+
+        # 切回关闭。
+        disabled = client.put("/settings/mcp/confirm", json={"confirmElicit": False})
+        assert disabled.status_code == 200 and disabled.json()["confirmElicit"] is False
+        assert settings.mcp_confirm_elicit() is False
+
+    # 磁盘里非法类型（非 bool）读取一律回 False。
+    raw = json.loads(settings.user_settings_path().read_text(encoding="utf-8"))
+    raw[settings.MCP_CONFIRM_ELICIT_KEY] = "true"
+    settings.user_settings_path().write_text(json.dumps(raw), encoding="utf-8")
+    assert settings.mcp_confirm_elicit() is False
+
+
+def test_legacy_streamable_http_without_get_stream_completes_elicitation_via_related_request_id(seeded: Path) -> None:
+    """真实 TCP uvicorn + StreamableHTTP 回归测（修复旧协议 `related_request_id` 漏传，刀 K3）：
+    模拟 `2025-11-25`（`mode="legacy"`）且不建立 `GET /mcp` 长连接（GET 回 405）的客户端，开启 `confirmElicit=True` 后
+    调 `decide_proposals`，服务端必须带 `related_request_id=ctx.request_id` 经当前 `POST /mcp` SSE 流送出 `elicitation/create` 并完成采纳。"""
+    from mcp.client.streamable_http import streamable_http_client
+
+    from backend.launcher import Service
+
+    settings.set_mcp_confirm_elicit(True)
+    app = create_app(seeded)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen()
+    port = int(sock.getsockname()[1])
+    service = Service(app, sock)
+    service.start()
+
+    class _NoGetStreamTransport(httpx2.AsyncHTTPTransport):
+        async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+            if request.method == "GET":
+                return httpx2.Response(405, request=request)
+            return await super().handle_async_request(request)
+
+    try:
+        deadline = time.monotonic() + 20
+        while not service.server.started:
+            assert service.alive() and time.monotonic() < deadline, "uvicorn 没起来"
+            time.sleep(0.05)
+
+        key = settings.mcp_key()
+        asked: list[str] = []
+
+        async def elicit(_context: Any, params: Any) -> ElicitResult:
+            asked.append(str(params.message))
+            return ElicitResult(action="accept", content={mcp_text.CONFIRM_FIELD: True})
+
+        callback: Any = elicit
+
+        async def run_client() -> dict[str, Any]:
+            transport_http = _NoGetStreamTransport()
+            headers = {"Authorization": f"Bearer {key}"}
+            async with httpx2.AsyncClient(transport=transport_http, headers=headers, timeout=15.0, trust_env=False) as http:
+                mcp_transport = streamable_http_client(f"http://127.0.0.1:{port}/mcp", http_client=http)
+                async with Client(
+                    mcp_transport, mode="legacy",
+                    client_info=Implementation(name="claude-code", version="legacy-test"),
+                    elicitation_callback=callback,
+                ) as client:
+                    started = await _start(client, "把第3章章纲改一改；可以，就采纳这一条", chapter_id=CHAPTER)
+                    proposed = await _call(
+                        client, "propose_outline", turn=started["turn"], scope="chapter", id=CHAPTER,
+                        outline="旧协议弹框确认后的章纲", rationale="核实 POST SSE 弹框通道",
+                    )
+                    return await asyncio.wait_for(
+                        _call(
+                            client, "decide_proposals", turn=started["turn"], author_words="可以，就采纳这一条",
+                            decisions=[{"item_id": proposed["item"]["id"], "decision": "adopt"}],
+                        ),
+                        timeout=8.0,
+                    )
+
+        result = asyncio.run(run_client())
+        [row] = result["results"]
+        assert row["outcome"] == "adopted", result
+        assert len(asked) == 1 and "青绫纸" in asked[0], asked
+        assert _outline(seeded) == "旧协议弹框确认后的章纲"
+    finally:
+        service.stop(timeout=8)

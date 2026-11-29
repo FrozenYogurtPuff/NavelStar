@@ -180,7 +180,7 @@ export const SETTINGS_SECTION_TITLES: Readonly<Record<SettingsCategoryId, readon
   appearance: ["主题", "自定义", "主配色", "正文纸面", "最左栏", "强调色", "背景图", "深色", "图标栏位置", "布局互换", "交换区域时不修改布局宽度"],
   typography: ["字体", "字号", "宽度", "缩进", "首行缩进", "悬挂缩进", "段前", "段后", "行距", "段落间显示空行", "预览"],
   model: ["服务商档案", "对话模型", "正文模型", "索引层", "上下文窗口设置", "启用的模型", "思考深度"],
-  connect: ["地址", "连接钥匙", "MCP", "Claude Code", "Codex", "Gemini CLI", "权限配置"],
+  connect: ["地址", "连接钥匙", "采纳与交接单确认", "弹框确认", "MCP", "Claude Code", "Codex", "Gemini CLI", "Antigravity", "权限配置"],
   rules: ["适用范围", "新的写作守则"],
   skills: ["技能文件夹", "重新读取"],
   persona: ["人设列表", "改写用的模型", "新建人设"],

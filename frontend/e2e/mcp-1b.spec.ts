@@ -79,20 +79,27 @@ from mcp_types import ElicitResult, Implementation
 from backend import mcp_text
 
 
-async def elicit(_context, _params):
-    return ElicitResult(action="accept", content={mcp_text.CONFIRM_FIELD: True})
-
-
 async def main():
+    asked = []
+    action = os.environ.get("NS_ELICIT_ACTION", "accept")
+    client_name = os.environ.get("NS_CLIENT", "claude-code")
+
+    async def elicit(_context, params):
+        asked.append(str(params.message))
+        if action == "accept":
+            return ElicitResult(action="accept", content={mcp_text.CONFIRM_FIELD: True})
+        return ElicitResult(action=action)
+
     http = create_mcp_http_client(headers={"Authorization": "Bearer " + os.environ["NS_MCP_KEY"]})
     async with http:
         transport = streamable_http_client(os.environ["NS_MCP_URL"], http_client=http)
-        async with Client(transport, client_info=Implementation(name="claude-code", version="e2e"), elicitation_callback=elicit) as client:
+        async with Client(transport, client_info=Implementation(name=client_name, version="e2e"), elicitation_callback=elicit) as client:
             async def call(name, **args):
                 result = await client.call_tool(name, args)
                 return json.loads(result.content[0].text)
 
-            if os.environ["NS_STEP"] == "first":
+            step = os.environ["NS_STEP"]
+            if step == "first":
                 started = await call("start_turn", author_message=os.environ["NS_SAYS"], chapter_id="c3")
                 turn = started["turn"]
                 read = await call("read_chapter", turn=turn, chapter_id="c3")
@@ -102,6 +109,17 @@ async def main():
                 refused = await call("propose_outline", turn=turn, scope="chapter", id="no-such-chapter", outline="x", rationale="r")
                 assert "error" in refused, refused
                 print(json.dumps({"conversation": started["conversation"], "turn": turn, "item": proposed["item"]["id"], "refused": refused["message"]}))
+            elif step == "adopt_one":
+                started = await call("start_turn", author_message=os.environ["NS_SAYS"], chapter_id="c3")
+                turn = started["turn"]
+                proposed = await call("propose_outline", turn=turn, scope="chapter", id="c3", outline=os.environ["NS_OUTLINE"], rationale="按作者指示调整章纲")
+                assert "item" in proposed, proposed
+                decided = await call("decide_proposals", turn=turn, author_words="可以，就采纳这一条", decisions=[{"item_id": proposed["item"]["id"], "decision": "adopt"}])
+                if "reply" in os.environ and os.environ["reply"]:
+                    await call("end_turn", turn=turn, reply=os.environ["reply"])
+                elif os.environ.get("NS_REPLY"):
+                    await call("end_turn", turn=turn, reply=os.environ["NS_REPLY"])
+                print(json.dumps({"conversation": started["conversation"], "turn": turn, "item": proposed["item"]["id"], "decided": decided, "asked": len(asked)}))
             else:
                 turn = os.environ["NS_TURN"]
                 decided = await call("decide_proposals", turn=turn, author_words="可以，就采纳这一条", decisions=[{"item_id": os.environ["NS_ITEM"], "decision": "adopt"}])
@@ -264,4 +282,96 @@ test("设置「在 AI 工具里连接」：地址就是后端的 /mcp；钥匙�
   const newKey = (await page.locator("[data-connect-key]").textContent()) ?? "";
   expect(await initialize(world, oldKey)).toBe(401);
   expect(await initialize(world, newKey)).toBe(200);
+});
+
+async function openConnectSettings(page: Page) {
+  await clickRailPage(page, "设置");
+  await page.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: "在 AI 工具里连接", exact: true }).click();
+  await expect(page.locator("[data-connect-confirm-setting]")).toBeVisible();
+}
+
+test("弹框确认开关：默认关闭刷新持久；Antigravity 客户端（回调固定 decline）默认直接采纳生效，勾选开启后被 not_confirmed 拦下", async ({ page, world }) => {
+  test.setTimeout(180_000);
+  await page.goto("/");
+  await expect(railItem(page, "正文")).toBeVisible();
+
+  // 1. 设置页「在 AI 工具里连接」：复选框默认未勾选，拍 1440×900 截图 1；勾选/取消后刷新均保持状态。
+  await openConnectSettings(page);
+  const checkbox = page.locator("[data-connect-confirm-elicit]");
+  await expect(checkbox).not.toBeChecked();
+  await shoot(page, "1-设置-连接页-弹框确认开关默认关闭.png");
+
+  const enableResponse = page.waitForResponse((res) => res.request().method() === "PUT" && res.url().includes("/settings/mcp/confirm") && res.status() === 200);
+  await checkbox.click();
+  await enableResponse;
+  await expect(checkbox).toBeChecked();
+
+  await page.reload();
+  await expect(railItem(page, "正文")).toBeVisible();
+  await openConnectSettings(page);
+  await expect(page.locator("[data-connect-confirm-elicit]")).toBeChecked();
+
+  const disableResponse = page.waitForResponse((res) => res.request().method() === "PUT" && res.url().includes("/settings/mcp/confirm") && res.status() === 200);
+  await page.locator("[data-connect-confirm-elicit]").click();
+  await disableResponse;
+  await expect(page.locator("[data-connect-confirm-elicit]")).not.toBeChecked();
+
+  await page.reload();
+  await expect(railItem(page, "正文")).toBeVisible();
+  await openConnectSettings(page);
+  await expect(page.locator("[data-connect-confirm-elicit]")).not.toBeChecked();
+
+  // 2. 切回第 3 章大纲：默认关闭时 Antigravity（回调固定 decline）直接采纳生效、页面实时更新、侧栏显示「来自 Antigravity」。
+  await railItem(page, "正文").click();
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  await openOutlineView(page);
+  const pane = sidebar(page);
+  await backToDirectory(page, pane);
+  const key = await mcpKey(page);
+
+  const directOutline = "Antigravity 默认直接采纳的新章纲：沈砚先辨青绫纸浆色，再问南市火光。";
+  const direct = (await outside(world, key, {
+    NS_STEP: "adopt_one",
+    NS_CLIENT: "antigravity-client",
+    NS_ELICIT_ACTION: "decline",
+    NS_SAYS: AUTHOR_SAYS,
+    NS_OUTLINE: directOutline,
+    NS_REPLY: "已按你的原话直接采纳第 3 章章纲修改（未弹确认框），你可以随时在网页撤回。",
+  })) as unknown as { conversation: string; decided: { results?: { outcome: string }[] }; asked: number };
+  expect(direct.asked).toBe(0);
+  expect(direct.decided.results?.[0]?.outcome).toBe("adopted");
+
+  await expect(chapterOutline(page)).toHaveValue(directOutline, { timeout: 15_000 });
+  const row = pane.locator(`[data-thread-row="${direct.conversation}"]`);
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  await expect(row.locator("[data-thread-source]")).toHaveText("来自 Antigravity");
+  await row.locator("button").first().click();
+  const round = pane.locator('[data-collab-view="live"] article[data-round-index]').first();
+  await expect(round.locator('[data-card-status="adopted"]').first()).toBeVisible({ timeout: 15_000 });
+  await expect(round).toContainText("已按你的原话直接采纳第 3 章章纲修改");
+  await shoot(page, "2-默认关闭时外部工具直接采纳生效.png");
+
+  // 3. 在设置页勾选开启弹框确认后，同一 Antigravity 客户端再调 decide_proposals 被 not_confirmed 拦下，书与清单不动。
+  await openConnectSettings(page);
+  const turnOn = page.waitForResponse((res) => res.request().method() === "PUT" && res.url().includes("/settings/mcp/confirm") && res.status() === 200);
+  await page.locator("[data-connect-confirm-elicit]").click();
+  await turnOn;
+  await expect(page.locator("[data-connect-confirm-elicit]")).toBeChecked();
+
+  const blockedOutline = "开启弹框确认后不应落盘的章纲。";
+  const blocked = (await outside(world, key, {
+    NS_STEP: "adopt_one",
+    NS_CLIENT: "antigravity-client",
+    NS_ELICIT_ACTION: "decline",
+    NS_SAYS: AUTHOR_SAYS,
+    NS_OUTLINE: blockedOutline,
+    NS_REPLY: "作者未在确认框里同意采纳，已保留原样。",
+  })) as unknown as { conversation: string; item: string; decided: { error?: string }; asked: number };
+  expect(blocked.asked).toBe(1);
+  expect(blocked.decided.error).toBe("not_confirmed");
+
+  const workAfter = (await (await rawFetch(`${world.backendBase}/work`)).json()) as { chapters: { id: string; outline: string }[] };
+  expect(workAfter.chapters.find((one) => one.id === "c3")?.outline).toBe(directOutline);
+  const allItems = (await (await rawFetch(`${world.backendBase}/change-items`)).json()) as { id: string; status: string }[];
+  expect(allItems.find((one) => one.id === blocked.item)?.status).toBe("pending");
 });

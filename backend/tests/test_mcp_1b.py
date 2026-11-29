@@ -76,9 +76,10 @@ def test_settings_mcp_gives_the_whole_address_and_the_settings_folder(app: Any) 
         assert got["url"] == "http://127.0.0.1:8123/mcp"
         assert got["path"] == "/mcp"
         assert got["dataDir"] == str(user_settings_path().parent.resolve())
+        assert got["confirmElicit"] is False
         rotated = client.post("/settings/mcp/key").json()
         assert rotated["key"] != got["key"]
-        assert (rotated["url"], rotated["dataDir"]) == (got["url"], got["dataDir"])
+        assert (rotated["url"], rotated["dataDir"], rotated["confirmElicit"]) == (got["url"], got["dataDir"], False)
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------------

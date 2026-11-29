@@ -545,9 +545,10 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/data-migration/import/{token}"): ("DataImported", {"books", "backup", "generation"}),
         ("delete", "/data-migration/import/{token}"): ("DataImportCancelled", {"cancelled"}),
         # 外面的 AI 工具经 MCP 连进来用的钥匙（设计 docs/ai-decide/design-mcp.md 第一节，作者 11-26 定要钥匙）。`/mcp` 本身是一条 Starlette 路由，不在这张表里。
-        # 整条地址、设置所在的文件夹（MCP 第一步 1b，fe 代做后端，CONTROL 11-26 定）：`url`、`dataDir`。
-        ("get", "/settings/mcp"): ("McpConnectionResponse", {"key", "path", "url", "dataDir"}),
-        ("post", "/settings/mcp/key"): ("McpConnectionResponse", {"key", "path", "url", "dataDir"}),
+        # 整条地址、设置所在的文件夹（MCP 第一步 1b，fe 代做后端，CONTROL 11-26 定）：`url`、`dataDir`；`confirmElicit` 为 11-29 弹框确认可选开关。
+        ("get", "/settings/mcp"): ("McpConnectionResponse", {"key", "path", "url", "dataDir", "confirmElicit"}),
+        ("post", "/settings/mcp/key"): ("McpConnectionResponse", {"key", "path", "url", "dataDir", "confirmElicit"}),
+        ("put", "/settings/mcp/confirm"): ("McpConnectionResponse", {"key", "path", "url", "dataDir", "confirmElicit"}),
         # MCP 第一步 1a-2：推送那一头比 revision 的小接口；作者在网页上批准外部对话里的交接单。
         ("get", "/work/revision"): ("WorkRevisionResponse", {"revision", "generation"}),
         ("post", "/agent/threads/{thread_id}/handoffs/{handoff_id}/approve"): ("AgentHandoff", {"id", "version", "status", "handoff"}),

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { connectionUrl, fetchMcpConnection, rotateMcpKey, type McpConnectionInfo } from "../api/mcpConnection";
+import { connectionUrl, fetchMcpConnection, rotateMcpKey, setMcpConfirmElicit, type McpConnectionInfo } from "../api/mcpConnection";
 import { fetchWorksRoot } from "../api/settings";
 import { CopyButton } from "../CopyButton";
 import {
@@ -87,6 +87,8 @@ export function ConnectPanel() {
   const [confirming, setConfirming] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [rotateError, setRotateError] = useState<string | null>(null);
+  const [savingConfirm, setSavingConfirm] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const [lastUrl, setLastUrl] = useState<string | null>(() => readLastUrl());
 
   useEffect(() => {
@@ -135,10 +137,25 @@ export function ConnectPanel() {
     setShown(true);
   };
 
+  const confirmElicit = info.confirmElicit === true;
+
+  const toggleConfirmElicit = async (next: boolean) => {
+    if (savingConfirm) return;
+    setSavingConfirm(true);
+    setConfirmError(null);
+    const answer = await setMcpConfirmElicit(next);
+    setSavingConfirm(false);
+    if (!answer.ok) {
+      setConfirmError(answer.failure.detail);
+      return;
+    }
+    setLoad({ state: "ready", info: answer.value, worksRoot });
+  };
+
   return (
     <div className="flex flex-col gap-4" data-connect-panel="">
       <p className="text-[12px] leading-5 text-(color:--c-8d8277)">
-        在 Claude Code、Codex 或 Gemini CLI 里连接 NavelStar，就能用它们读这本书、提修改建议、按你的话采纳。它们做的每一步都会实时出现在协作栏里，提议照常由你应用或放弃。
+        在 Claude Code、Codex、Gemini CLI 或 Antigravity 里连接 NavelStar，就能用它们读这本书、提修改建议、按你的话采纳。它们做的每一步都会实时出现在协作栏里，提议照常由你应用或放弃。
       </p>
 
       {moved && (
@@ -203,6 +220,29 @@ export function ConnectPanel() {
         </div>
       </section>
 
+      <section data-connect-confirm-setting="" className="border-t border-(color:--c-e1d8ce) pt-4">
+        <h3 className="text-[13px] font-medium text-(color:--c-3f3934)">采纳与交接单确认</h3>
+        <label className="mt-2 flex w-fit cursor-pointer items-center gap-2 text-[13px] font-medium text-(color:--c-3f3934)">
+          <input
+            type="checkbox"
+            data-connect-confirm-elicit=""
+            checked={confirmElicit}
+            disabled={savingConfirm}
+            onChange={(event) => void toggleConfirmElicit(event.target.checked)}
+            className="h-3.5 w-3.5 cursor-pointer accent-(color:--c-b87819) disabled:cursor-default"
+          />
+          <span>采纳和批准交接单前要求外部 AI 工具弹框确认</span>
+        </label>
+        <p className="mt-1.5 text-[12px] leading-5 text-(color:--c-81766d)">
+          默认关闭：外部 AI 工具按你本轮原话直接采纳或批准交接单（仍受只读锁定、章节锁与原文冲突检查保护，且可随时在网页撤回）。如在支持弹框的客户端（如 Claude Code、Codex）里希望多一道确认，可勾选此项；不弹框的客户端（如 Antigravity 命令行）勾选后可能自动拒绝。
+        </p>
+        {confirmError !== null && (
+          <p role="status" data-connect-confirm-error="" className="mt-1.5 text-[12px] leading-5 text-(color:--c-9a5a00)">
+            保存失败：{confirmError}
+          </p>
+        )}
+      </section>
+
       <section data-connect-workspace="" className="border-t border-(color:--c-e1d8ce) pt-4">
         <h3 className="text-[13px] font-medium text-(color:--c-3f3934)">先准备一个专门的文件夹</h3>
         <p className={`mt-1 ${NOTE}`}>
@@ -246,7 +286,7 @@ export function ConnectPanel() {
           </Step>
         )}
         <p className={NOTE}>
-          权限由系统强制执行，在 macOS、Linux、Windows 上都有效；默认不能联网。工具超时设成 600 秒：采纳要你在确认框里点，Codex 等你点的这段时间算在超时里，默认的 60
+          权限由系统强制执行，在 macOS、Linux、Windows 上都有效；默认不能联网。工具超时设成 600 秒：如开启了上方确认框，等待你点击确认的时间算在超时里，默认的 60
           秒不够。
         </p>
       </Block>
@@ -261,7 +301,7 @@ export function ConnectPanel() {
           </Step>
         )}
         <p className={NOTE}>
-          要先把这个文件夹设为信任，否则 Gemini CLI 不连接。它不弹 NavelStar 的确认框，采纳、照交接单开写之前只问你是否允许调用这个工具；上面这个文件让这两下每次都问。拒绝规则按字面匹配路径，换一种写法的脚本挡不住；默认沙箱允许联网，挡不住直接调用网页接口——这一条由
+          要先把这个文件夹设为信任，否则 Gemini CLI 不连接。它不支持 NavelStar 的确认框（即便开启上方确认框也会跳过），采纳、照交接单开写之前由它自己问你是否允许调用这个工具；上面这个文件让这两下每次都问。拒绝规则按字面匹配路径，换一种写法的脚本挡不住；默认沙箱允许联网，挡不住直接调用网页接口——这一条由
           NavelStar 自己拒绝。
         </p>
       </Block>

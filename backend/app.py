@@ -324,10 +324,12 @@ from .settings import (
     ModelUnavailableError,
     clear_last_package,
     last_package_generation,
+    mcp_confirm_elicit,
     mcp_key,
     rotate_mcp_key,
     save_last_package,
     save_works_root,
+    set_mcp_confirm_elicit,
     user_settings,
     works_root,
     works_root_missing_detail,
@@ -803,6 +805,12 @@ class PersonaBody(StrictRequest):
 
 class PersonaEnabledBody(StrictRequest):
     enabled: bool
+
+
+class McpConfirmBody(StrictRequest):
+    """外部 AI 工具采纳 / 批准交接单前是否要求客户端弹框确认（全局开关）。"""
+
+    confirmElicit: bool
 
 
 class PersonaActiveBody(StrictRequest):
@@ -3182,21 +3190,34 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     # 存在这台电脑的全局设置里（`settings.mcp_key`），不动书；换钥匙那一下同别的设置写入一样过 `history_write_guard`（当天第一次写会打那个点，没写书）。
     def mcp_connection(request: Request, key: str) -> dict[str, Any]:
         """钥匙、入口路径，加 MCP 第一步 1b 那两格（fe 代做后端，CONTROL 11-26 定）：`url` 照这一次请求进来的那个监听地址拼（开发版页面在 5174、经 vite
-        反代进来，`scope["server"]` 仍是后台自己的 127.0.0.1:8000；便携版同一个端口）；`dataDir` 是设置（连服务商 API Key）所在的文件夹。"""
+        反代进来，`scope["server"]` 仍是后台自己的 127.0.0.1:8000；便携版同一个端口）；`dataDir` 是设置（连服务商 API Key）所在的文件夹；`confirmElicit`
+        是采纳和批准交接单前是否要求外部工具弹框确认的全局开关（作者 2026-11-29 拍板默认关闭）。"""
         from .settings import user_settings_path
         server = request.scope.get("server")
         url = None if not server else f"http://{server[0]}:{server[1]}/mcp"
-        return {"key": key, "path": "/mcp", "url": url, "dataDir": str(user_settings_path().parent.resolve())}
+        return {
+            "key": key,
+            "path": "/mcp",
+            "url": url,
+            "dataDir": str(user_settings_path().parent.resolve()),
+            "confirmElicit": mcp_confirm_elicit(),
+        }
 
     @app.get("/settings/mcp", response_model=None, responses={200: {"model": McpConnectionResponse}})
     def get_mcp_connection(request: Request) -> dict[str, Any]:
-        """连接钥匙（没有就现生成一把）、入口路径 `/mcp`、整条地址、设置所在的文件夹。"""
+        """连接钥匙（没有就现生成一把）、入口路径 `/mcp`、整条地址、设置所在的文件夹与弹框确认开关。"""
         return mcp_connection(request, mcp_key())
 
     @app.post("/settings/mcp/key", response_model=None, responses={200: {"model": McpConnectionResponse}})
     def post_mcp_key(request: Request) -> dict[str, Any]:
         """换一把新钥匙：旧的当场作废，已经连着的 AI 工具下一次调用就连不上，要照新钥匙重新配。"""
         return mcp_connection(request, rotate_mcp_key())
+
+    @app.put("/settings/mcp/confirm", response_model=None, responses={200: {"model": McpConnectionResponse}})
+    def put_mcp_confirm(request: Request, body: McpConfirmBody) -> dict[str, Any]:
+        """切换「采纳和批准交接单前要求外部 AI 工具弹框确认」全局开关；实时生效，无需重启或重连 MCP。"""
+        set_mcp_confirm_elicit(body.confirmElicit)
+        return mcp_connection(request, mcp_key())
 
     @app.get("/settings/personas", response_model=None, responses={200: {"model": PersonaSettingsResponse}})
     def get_personas() -> dict[str, Any]:

@@ -976,6 +976,7 @@ class McpConnectionResponse(ResponseModel):
     path: str
     url: str | None = None
     dataDir: str | None = None
+    confirmElicit: bool = False
 
 
 class McpRefusedCall(ResponseModel):

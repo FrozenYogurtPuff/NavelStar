@@ -518,7 +518,7 @@ export interface paths {
         };
         /**
          * Get Mcp Connection
-         * @description 连接钥匙（没有就现生成一把）、入口路径 `/mcp`、整条地址、设置所在的文件夹。
+         * @description 连接钥匙（没有就现生成一把）、入口路径 `/mcp`、整条地址、设置所在的文件夹与弹框确认开关。
          */
         get: operations["get_mcp_connection_settings_mcp_get"];
         put?: never;
@@ -543,6 +543,26 @@ export interface paths {
          * @description 换一把新钥匙：旧的当场作废，已经连着的 AI 工具下一次调用就连不上，要照新钥匙重新配。
          */
         post: operations["post_mcp_key_settings_mcp_key_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/mcp/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Mcp Confirm
+         * @description 切换「采纳和批准交接单前要求外部 AI 工具弹框确认」全局开关；实时生效，无需重启或重连 MCP。
+         */
+        put: operations["put_mcp_confirm_settings_mcp_confirm_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7310,6 +7330,14 @@ export interface components {
             base?: components["schemas"]["MaterialBase"] | null;
         };
         /**
+         * McpConfirmBody
+         * @description 外部 AI 工具采纳 / 批准交接单前是否要求客户端弹框确认（全局开关）。
+         */
+        McpConfirmBody: {
+            /** Confirmelicit */
+            confirmElicit: boolean;
+        };
+        /**
          * McpConnectionResponse
          * @description `GET /settings/mcp`、`POST /settings/mcp/key`（外面的 AI 工具经 MCP 连进来，设计 docs/ai-decide/design-mcp.md 第一节；作者 11-26 定要钥匙）：
          *     连接钥匙和入口路径。
@@ -7328,6 +7356,11 @@ export interface components {
             url?: string | null;
             /** Datadir */
             dataDir?: string | null;
+            /**
+             * Confirmelicit
+             * @default false
+             */
+            confirmElicit: boolean;
         };
         /**
          * McpRefusedCall
@@ -10733,6 +10766,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpConnectionResponse"];
+                };
+            };
+        };
+    };
+    put_mcp_confirm_settings_mcp_confirm_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpConfirmBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpConnectionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

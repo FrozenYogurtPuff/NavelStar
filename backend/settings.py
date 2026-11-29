@@ -755,6 +755,26 @@ def rotate_mcp_key() -> str:
     return key
 
 
+MCP_CONFIRM_ELICIT_KEY = "mcpConfirmElicit"
+"""外部 AI 工具在采纳提议或批准交接单前，是否要求服务端请客户端弹框确认（作者 2026-11-29 拍板方案 A，单子 order-mcp-confirm-option）。
+存在这台电脑的全局设置里（同 `mcpKey`：跟着人走、不进书、不进作品包导出），默认关闭（False）。"""
+
+
+def mcp_confirm_elicit() -> bool:
+    """外部 AI 工具采纳 / 批准交接单前是否要求弹框确认（只读，不写设置文件）。缺失或非法类型一律返回 False。"""
+    return user_settings().get(MCP_CONFIRM_ELICIT_KEY) is True
+
+
+@_one_writer_at_a_time
+def set_mcp_confirm_elicit(enabled: bool) -> bool:
+    """保存「采纳和批准交接单前要求外部 AI 工具弹框确认」开关（全局设置，不碰书）。"""
+    existing, profiles = _settings_for_write()
+    value = bool(enabled)
+    existing[MCP_CONFIRM_ELICIT_KEY] = value
+    _write(user_settings_path(), _canonical_settings(existing, profiles))
+    return value
+
+
 PAGE_KEY_KEY = "pageKey"
 """网页用的那套接口只认网页的那一把钥匙（`page_key.py`，作者 11-26 定「挡」；CONTROL 11-26 定存设置文件、重启不变）。同 `mcpKey`：跟着人走、不进书。"""
 
