@@ -4317,12 +4317,13 @@ export function ChangeListPanel({
             work,
           );
     /*
-      一家几版（单子 order-fe-reroll-version-deck）：版本 1 那张卡原来的位置画整张卡组，后来几版在各自那一轮里只剩一行（`VersionStub`）。版本 1 不在清单
-      上了（删了那一轮）就是在场的最早那一版当头。胶囊那一头的登记由卡组这一份报全家（每一版都可能是正文里正画着的那一版）。
+      一家几版（作者 2026-11-29 改定；单子 order-version-deck-latest-and-prompt）：最新一版（`host = family[family.length - 1]`）那张卡原来的位置画整张卡组，
+      前面更早的几版在各自旧轮次里只剩一行跳转条（`VersionStub`，指向最新一版所在轮）。最新一版被删（删了那一轮）后，剩余在场的最新一版自动接管宿主。
+      胶囊那一头的登记由卡组这一份报全家（每一版都可能是正文里正画着的那一版）。
     */
     const family = versions === undefined ? [one] : familyOf(listed, one);
-    const head = family[0] ?? one;
-    if (versions !== undefined && head.id !== one.id) return <VersionStub item={one} head={head} />;
+    const host = family[family.length - 1] ?? one;
+    if (versions !== undefined && host.id !== one.id) return <VersionStub item={one} host={host} />;
     const drawing = versions !== undefined && family.some((member) => member.id in versions.drawings);
     if (versions !== undefined && (family.length > 1 || drawing)) {
       return (

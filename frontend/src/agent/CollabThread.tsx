@@ -64,7 +64,7 @@ import { approveExternalHandoff, approveHandoffText, discardHandoff, fetchHandof
 import { clientLabel, externalRoundOpen, readOnlyText, type ThreadSource } from "./externalThread";
 import { useExternalRoundLive } from "./externalLive";
 import { HandoffCard, HandoffSuperseded } from "./HandoffCard";
-import { foldedVersions, rootOf, versionVoices } from "./versionFamilies";
+import { foldedVersions, latestHostIds, rootOf, versionVoices } from "./versionFamilies";
 import { chatDraftOf, setChatDraft, useChatDraftEntry, type ChatDraft } from "./chatDrafts";
 import { ChangeLine } from "./ChangeLine";
 import { RerollLine, VersionThreadContext, type VersionThread } from "./VersionDeck";
@@ -3059,6 +3059,8 @@ const RoundList = memo(function RoundListBody({
     compacted === null || threadId === null || dividerAfter < 0 || dividerAfter >= rounds.length ? null : (
       <CompactedDivider threadId={threadId} active={compacted} />
     );
+  // 各多版本家族当前最新一版（宿主）集合：含任一宿主的轮次绝不折叠（作者 2026-11-29 改定）。
+  const hostIds = useMemo(() => latestHostIds(rounds), [rounds]);
   return (
     <>
     {rounds.map((round, index) => {
@@ -3073,10 +3075,10 @@ const RoundList = memo(function RoundListBody({
         (quote.kind === "card" ? renderProposedItem !== undefined : onPickDirection !== undefined);
       const home = quote === null || !quoteDrawn ? null : quoteHome(rounds, quote);
       /*
-        继续抽卡那一轮（单子第 5 条）：这一轮只出了某一家后来的几版，整轮收进卡组，对话里折成一行「第 2 轮 · 版本 2」（返修 fix1；~~「第 3 轮 · 继续
-        抽卡：「…」→ 版本 2」+「看这一版」~~），点这一行翻到那一版，行尾「▾」看那一轮原样。~~新那一轮里另画一整张卡、旧卡「已有新一版 · 看新一版」~~（作者：「要把多版本重新抽卡归并成一个thread内的感觉」）。
+        继续抽卡的中间旧轮（作者 2026-11-29 改定）：只有这一轮全都是 `isLaterVersion` 且已被更后面轮次的新版接管宿主时，才折成一行「第 N 轮 · 版本 M」；
+        含任意一家当前最新宿主的轮次绝不折叠，直接作为宿主渲染完整 `VersionDeck`。
       */
-      const folded = renderProposedItem === undefined ? null : foldedVersions(round);
+      const folded = renderProposedItem === undefined ? null : foldedVersions(round, hostIds);
       if (folded !== null && !unfolded.has(round.id)) {
         return (
           <Fragment key={round.id}>

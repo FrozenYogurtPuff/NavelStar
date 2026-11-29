@@ -4,8 +4,14 @@ import type { VersionDrawing } from "../types";
 import { Chevron, Glyph, SideArrow } from "../ui";
 import { ChangeLine } from "./ChangeLine";
 import type { Round } from "./rounds";
-import { isLaterVersion, rootOf, type VersionVoice } from "./versionFamilies";
+import { rootOf, type VersionVoice } from "./versionFamilies";
 import { useAskBlocked } from "./roundRunning";
+
+/**
+ * 作者已经手动翻离的「正在生成」页（按 `drawing.target` 身份记，跨宿主迁移重挂保留）：
+ * 新一版落库后，卡组会从旧轮次迁移挂载到最新一版所在轮；若作者在生成途中已主动翻去看其他版本，新挂起来的卡组仍能识别他离开过这页，不把他拽走。
+ */
+const leftDrawings = new WeakSet<VersionDrawing["target"]>();
 
 /**
  * 版本卡组（作者 10-28：「点击「继续抽卡」后……新版本直接显示在提议卡片的右侧，呈横向<>切换风格。如果有下一版本或上一版本，可以在边沿看到若隐若现的
@@ -13,14 +19,14 @@ import { useAskBlocked } from "./roundRunning";
  * order-fe-reroll-version-deck）。叫法一律「版本 1」「版本 2」（~~新一版 / 上一版 / 由上一版改出~~），按钮「应用本版」「继续抽卡」「舍弃本版」「舍弃全部」
  * （作者 10-28：~~应用这一版 / 重新抽卡 / 放弃这一版 / 都不要~~）。
  *
- * - 一家几版收进一张卡组，画在**版本 1 那张卡原来的位置**；后来几版在各自那一轮里只剩一行（`VersionStub`）。
+ * - 一家几版收进一张卡组，画在**最新一版（`host = family[family.length - 1]`）所在那一轮**（作者 2026-11-29 改定，~~版本 1 那张卡原来的位置~~）；前面旧轮次里的更早版本只剩一行跳转条（`VersionStub`），纯抽卡的中间旧轮折成 `RerollLine`。
  * - 抬头一颗醒目的翻页胶囊「‹ 版本 2 / 3 ›」，占满卡组的宽（作者 10-28 返修：「版本 a / b 的胶囊可以做成全宽」）：提示色那一档、13px 加粗，左右两颗
  *   28×28 贴两端、到头那一侧淡掉，箭头是画的（`SideArrow`），和字上下对齐；字始终居中（返修 fix2：「胶囊上的版本文字改成始终居中吧」；~~胶囊宽过 420px
  *   时靠左、紧跟着 ‹（容器查询）~~）。横向滑 200ms，`prefers-reduced-motion` 时直接换；焦点在卡组上时 ← → 也翻；触控板横着划也翻。~~有上一版 / 下一版时卡的左 / 右边沿露出
  *   一窄条，点那一窄条也翻~~（作者 10-28 返修：「版本上下的卡片阴影感不对，有割裂感……现在有胶囊切换版本也行了」，拿掉）。
- * - 每一页：后来那几版顶上靠右一个作者气泡，写作者在继续抽卡框里说的那一句（返修：「用户修改的建议，显示在版本开头的一行，使用类似用户回复的那种文本样式」）；
- *   这一版的卡（内容、diff、按钮，照提议卡的画法，`page` 交给面板画）；「AI 说」那一轮的回复（后来那几版才有，默认露三行）。~~一行「版本 N · 状态 ·
- *   这一版怎么来的」（版本 1「最初那一版」，后来的「你说：「…」」）~~：状态卡上有，作者的话进了气泡。
+ * - 每一页：停在本轮宿主版（`host`）时外层已有本轮作者气泡与 AI 回复，卡组内不重复画；翻到其他更早版本（含版本 1）时顶上靠右一个作者气泡（写那一轮作者说的话，
+ *   返修：「用户修改的建议，显示在版本开头的一行，使用类似用户回复的那种文本样式」）、中间这一版的卡（内容、diff、按钮，照提议卡的画法，`page` 交给面板画）、
+ *   底下「AI 说」（那一轮的回复，默认露三行）。~~一行「版本 N · 状态 · 这一版怎么来的」（版本 1「最初那一版」，后来的「你说：「…」」）~~：状态卡上有，作者的话进了气泡。
  * - 点「继续抽卡」：马上多一页「版本 N+1 · 正在生成……」并翻过去——只到这一轮的第一个字为止（返修：「这个应该显示时长很短，因为也是流式实施加载输出文本
  *   的」）：一有输出 AI 的话就流进「AI 说」、转圈缩成标题旁一个小点，提的改动出来了换成那一版，这一轮跑完小点消失；没抽出来写原因、「再抽一次」「放弃这一页」。
  * - 翻到哪一版是会话里那一份（`VersionDeckState.shown`，和正文里的 live、胶囊同一份），刷新回到最新那一版，不往后端写。
@@ -96,6 +102,7 @@ export function VersionDeck({
 }) {
   const thread = useVersionThread();
   const root = rootOf(family[0]);
+  const host = family[family.length - 1];
   const memberIds = family.map((one) => one.id);
   const memberKey = memberIds.join(" ");
   const { noteFamily, show, dropDrawing, redraw } = state;
@@ -154,10 +161,11 @@ export function VersionDeck({
     if (page.of === "drawing") newestDrawing = index;
   });
   const chosen = pages.findIndex((page) => page.of === "version" && page.item.id === explicit);
-  // 正在生成的那一页一出来就翻过去（单子第 4 条）；作者之后自己翻走了就照他翻的。翻过的版本不在了（删了那一轮）就看最新那一版。
-  const [drawingSeen, setDrawingSeen] = useState<string | null>(null);
-  const drawingKey = newestDrawing < 0 ? null : pageId(pages[newestDrawing]);
-  const followDrawing = drawingKey !== null && drawingSeen !== drawingKey;
+  // 正在生成的那一页一出来就翻过去（单子第 4 条）；作者之后自己翻走了就照他翻的（用 `leftDrawings` 跨宿主迁移重挂保留）。翻过的版本不在了（删了那一轮）就看最新那一版。
+  const [, setDrawingNav] = useState(0);
+  const newestDrawingPage = newestDrawing < 0 ? null : pages[newestDrawing];
+  const followDrawing =
+    newestDrawingPage !== null && newestDrawingPage.of === "drawing" && !leftDrawings.has(newestDrawingPage.drawing.target);
   /*
     翻到哪一版**只认会话里那一份**（`state.shown`）：胶囊上换了版本、「看这一版」，卡组都得跟着翻——这一层自己再记一份「作者翻到了哪一版」，那一份就会盖住
     别处换的（~~本地记着翻到的那一页~~）。只有正在生成的那几页不在会话里，作者翻到它们时这里记一下（`drawingPick`）。
@@ -170,8 +178,12 @@ export function VersionDeck({
   const go = (next: number) => {
     if (next < 0 || next >= pages.length || next === at) return;
     const page = pages[next];
-    if (drawingKey !== null) setDrawingSeen(drawingKey);
+    if (newestDrawingPage !== null && newestDrawingPage.of === "drawing") {
+      leftDrawings.add(newestDrawingPage.drawing.target);
+      setDrawingNav((n) => n + 1);
+    }
     if (page.of === "drawing") {
+      leftDrawings.delete(page.drawing.target);
       setDrawingPick(pageId(page));
       return;
     }
@@ -224,7 +236,7 @@ export function VersionDeck({
   };
 
   const pendingCount = family.filter((one) => one.status === "pending").length;
-  const info: DeckPageInfo = { pendingCount, rejectAll: () => onRejectAll(current.of === "version" ? current.item : family[0]) };
+  const info: DeckPageInfo = { pendingCount, rejectAll: () => onRejectAll(current.of === "version" ? current.item : host) };
   const number = (index: number): number => (pages[index].of === "version" ? (pages[index] as { item: ChangeItemView }).item.versionNumber : family[family.length - 1].versionNumber + 1 + (index - family.length));
   const label = (index: number) => `版本 ${number(index)}`;
   const total = pages.length;
@@ -232,6 +244,7 @@ export function VersionDeck({
   return (
     <div
       data-version-deck={root}
+      data-version-members={memberKey}
       data-version-at={at + 1}
       data-version-total={total}
       className="outline-none"
@@ -254,9 +267,10 @@ export function VersionDeck({
       <div ref={pageRef} key={pageId(current)} data-version-page={pageId(current)}>
         {current.of === "version" ? (
           <>
-            {isLaterVersion(current.item) && <AuthorSaid text={thread.voices.get(current.item.id)?.said ?? ""} />}
+            {/* 卡组画在最新一版（host）所在轮：停在本轮宿主版时外层已有作者气泡与 AI 回复，不再重复画；翻到更早版本（含版本 1）才画那一轮的作者话与 AI 回复。 */}
+            {current.item.id !== host.id && <AuthorSaid text={thread.voices.get(current.item.id)?.said ?? ""} />}
             <ul className="space-y-2">{renderPage(current.item, info)}</ul>
-            <Voice voice={thread.voices.get(current.item.id) ?? null} />
+            {current.item.id !== host.id && <Voice voice={thread.voices.get(current.item.id) ?? null} />}
           </>
         ) : (
           <>
@@ -267,8 +281,12 @@ export function VersionDeck({
               answer={heard.current.get(current.drawing.requestId) ?? ""}
               live={thread.running !== null && thread.running.requestId === current.drawing.requestId}
               timedOut={outOfTime(current.drawing)}
-              onRedraw={() => redraw(current.from)}
+              onRedraw={() => {
+                leftDrawings.delete(current.drawing.target);
+                redraw(current.from);
+              }}
               onDrop={() => {
+                leftDrawings.delete(current.drawing.target);
                 dropDrawing(current.from);
                 setDrawingPick(null);
               }}
@@ -406,15 +424,15 @@ function DrawingPage({
 }
 
 /**
- * 后来那几版在各自那一轮里只剩这一行（单子第 5 条）：「版本 N 已经收进第 M 轮那张卡」+「看这一版」（翻到它、滚到卡组）。
+ * 旧轮次里的非最新一版只剩这一行（作者 2026-11-29 改定）：「版本 N 已经收进第 M 轮那张卡」+「看这一版」（翻到它、滚到最新轮里的卡组）。
  */
-export function VersionStub({ item, head }: { item: ChangeItemView; head: ChangeItemView }) {
+export function VersionStub({ item, host }: { item: ChangeItemView; host: ChangeItemView }) {
   const thread = useVersionThread();
-  const ordinal = thread.ordinalOf(head.id);
+  const ordinal = thread.ordinalOf(host.id);
   return (
     <div data-version-stub={item.id} className="flex flex-wrap items-baseline gap-x-2 rounded-lg bg-(color:--c-f7f3ec) px-2.5 py-1.5 text-[12px] leading-5 text-(color:--c-8a7f75)">
       <span>
-        版本 {item.versionNumber} 已经收进{ordinal === null ? "前面" : `第 ${ordinal} 轮`}那张卡
+        版本 {item.versionNumber} 已经收进{ordinal === null ? "后面" : `第 ${ordinal} 轮`}那张卡
       </span>
       <button type="button" data-version-show={item.id} className="inline-flex items-center gap-1 text-(color:--c-8b5716) underline-offset-2 hover:underline" onClick={() => thread.showVersion(rootOf(item), item.id)}>
         <Glyph name="jump" />

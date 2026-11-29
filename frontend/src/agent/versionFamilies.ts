@@ -27,6 +27,10 @@ export function familyOf(items: readonly ChangeItemView[], item: ChangeItemView)
 /** 后来那几版（版本 2 起）。 */
 export const isLaterVersion = (item: Pick<ChangeItemView, "versionNumber">): boolean => item.versionNumber > 1;
 
+/** 同一家几版里当宿主画整张卡组的那一版：最新一版（作者 2026-11-29 定，不再倒吸回版本 1）。 */
+export const hostOf = (family: readonly ChangeItemView[]): ChangeItemView | undefined =>
+  family.length === 0 ? undefined : family[family.length - 1];
+
 /**
  * 旧书里存着的理由「重新抽卡后自动拒绝」（10-15 那时候继续抽卡会自动拒掉前一版）是存下的字，不改库；卡上画这一句时照现在的叫法说（作者 10-28：
  * 「重新抽卡-> 继续抽卡」）。别的理由原样。
@@ -43,16 +47,16 @@ export function saidOf(question: string): string {
   return question.replace(BATCH_PREFIX, "").replace(/\s+/g, " ").trim();
 }
 
-/** 后来那几版各是哪一轮出的：那一轮是第几轮、作者说了什么、AI 说了什么（版本 1 那一轮的话已经在气泡里，不收）。 */
+/** 每一版各是哪一轮出的：那一轮是第几轮、作者说了什么、AI 说了什么（卡组画在最新一版所在轮，翻回包括版本 1 在内的更早版本时都要展示对应轮的上下文）。 */
 export type VersionVoice = { readonly ordinal: number; readonly said: string; readonly reply: string; readonly running: boolean };
 
-/** 从这条对话的几轮里认出后来那几版是哪一轮出的（`ToolTrace.proposedItem` 是提议那一刻的快照，第几版那两格在里面）。 */
+/** 从这条对话的几轮里认出所有提议版本（含版本 1）各是哪一轮出的（`ToolTrace.proposedItem` 是提议那一刻的快照，第几版那两格在里面）。 */
 export function versionVoices(rounds: readonly Round[]): ReadonlyMap<string, VersionVoice> {
   const voices = new Map<string, VersionVoice>();
   rounds.forEach((round, index) => {
     for (const tool of round.tools) {
       const made = tool.proposedItem;
-      if (made === null || !isLaterVersion(made)) continue;
+      if (made === null) continue;
       voices.set(made.id, { ordinal: index + 1, said: saidOf(round.question), reply: round.answer.trim(), running: round.running });
     }
   });
@@ -60,12 +64,37 @@ export function versionVoices(rounds: readonly Round[]): ReadonlyMap<string, Ver
 }
 
 /**
- * 继续抽卡那一轮能不能在对话里折成一行（单子第 5 条）：这一轮提的每一条都是某一家后来的那几版（至少一条）。还提了别的改动的那一轮照旧整轮画，
- * 只有那几版的卡换成一行「版本 N 已经收进第 M 轮那张卡」（`VersionStub`）。在跑的那一轮不折（还不知道会出什么）。交回这一轮出的那几版。
+ * 这条对话所有轮次里，每个版本家族此刻当宿主画卡组的那一版 id（即各家族在场版本中 `versionNumber` 最大、同号按 id 排最后的最新一版）。
+ * 与 `familyOf(items, one)` 取 `family[family.length - 1]` 严格一致；删掉最新一版所在轮后，剩余最新一版自动成为新宿主。
  */
-export function foldedVersions(round: Round): readonly ChangeItemView[] | null {
+export function latestHostIds(rounds: readonly Round[]): ReadonlySet<string> {
+  const byRoot = new Map<string, ChangeItemView>();
+  for (const round of rounds) {
+    for (const tool of round.tools) {
+      const made = tool.proposedItem;
+      if (made === null) continue;
+      const root = rootOf(made);
+      const prev = byRoot.get(root);
+      if (
+        prev === undefined ||
+        made.versionNumber > prev.versionNumber ||
+        (made.versionNumber === prev.versionNumber && made.id > prev.id)
+      ) {
+        byRoot.set(root, made);
+      }
+    }
+  }
+  return new Set([...byRoot.values()].map((one) => one.id));
+}
+
+/**
+ * 继续抽卡那一轮能不能在对话里折成一行（作者 2026-11-29 新规：卡组画在最新一版所在轮）：
+ * 这一轮不在跑、出了至少一条提议，且**每一条都是 `isLaterVersion` 且都不是其家族此刻的最新宿主（即已有更新版本宿主在后面轮次）**时才折成一行。
+ * 含任意一家当前最新宿主的轮次绝不折叠（2 版场景的第 2 轮、3 版场景的第 3 轮都展开当宿主）。交回这一轮出的那几版。
+ */
+export function foldedVersions(round: Round, hostIds: ReadonlySet<string>): readonly ChangeItemView[] | null {
   if (round.running) return null;
   const made = round.tools.flatMap((tool) => (tool.proposedItem === null ? [] : [tool.proposedItem]));
-  if (made.length === 0 || !made.every(isLaterVersion)) return null;
+  if (made.length === 0 || !made.every((one) => isLaterVersion(one) && !hostIds.has(one.id))) return null;
   return made;
 }
