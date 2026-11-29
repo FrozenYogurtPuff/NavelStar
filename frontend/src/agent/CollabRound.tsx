@@ -2347,8 +2347,14 @@ export function revealDirections(root: ParentNode, callId: string): (() => void)
   return release;
 }
 
-/** `root` 里这一条的提议卡（同一个 id 出现两次取文档序第一张）。按属性值比、不拼选择器：id 里带引号之类的字符，拼出来的选择器当场抛错。 */
+/** `root` 里这一条对应的提议卡：若它已被收进多版本卡组，优先定位到宿主轮里的 `[data-version-deck]`（其外层 `[data-proposed-item-id]` 或卡组本身），不落回旧轮次跳转条。按属性值比、不拼选择器。 */
 function proposedCardOf(root: ParentNode, itemId: string): HTMLElement | undefined {
+  const deck = [...root.querySelectorAll<HTMLElement>("[data-version-deck]")].find(
+    (element) =>
+      element.dataset.versionDeck === itemId ||
+      (element.dataset.versionMembers ?? "").split(" ").includes(itemId),
+  );
+  if (deck !== undefined) return deck.closest<HTMLElement>("[data-proposed-item-id]") ?? deck;
   return [...root.querySelectorAll<HTMLElement>("[data-proposed-item-id]")].find((element) => element.dataset.proposedItemId === itemId);
 }
 

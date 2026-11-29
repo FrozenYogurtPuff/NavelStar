@@ -89,12 +89,12 @@ async function firstRound(page: Page, world: World): Promise<string> {
   return onDisk(world)[0].id;
 }
 
-/** 在卡（或卡组此刻翻到的那一页）上「继续抽卡」、写一句、按框里那颗发出去。 */
+/** 在卡（或最新宿主轮的卡组此刻翻到的那一页）上「继续抽卡」、写一句、按框里那颗发出去。 */
 async function drawAgain(page: Page, rootId: string, words: string) {
-  const card = proposed(page, rootId);
-  await card.getByRole("button", { name: "继续抽卡", exact: true }).click();
-  await card.getByRole("textbox", { name: "继续抽卡" }).fill(words);
-  await card.getByRole("button", { name: "继续抽卡", exact: true }).click();
+  const host = (await deck(page).count()) > 0 ? deck(page) : proposed(page, rootId);
+  await host.getByRole("button", { name: "继续抽卡", exact: true }).click();
+  await host.getByRole("textbox", { name: "继续抽卡" }).fill(words);
+  await host.getByRole("button", { name: "继续抽卡", exact: true }).click();
 }
 
 /** 记下「正在生成」那一页出现过没有（一闪而过，事后去问问不到：先挂上观察）。 */
@@ -209,11 +209,11 @@ async function versions(page: Page, world: World, third = false): Promise<string
   return onDisk(world).map((row) => row.id);
 }
 
-test("继续抽卡：卡组马上多一页「版本 2 · 正在生成……」并翻过去，出来以后是版本 2、顶上是作者那句话的气泡；版本 1 照旧待处理、没有气泡；那一轮在对话里折成一行「第 2 轮 · 版本 2」，点了翻到版本 2", async ({
+test("继续抽卡：卡组改画在最新一版所在轮，2 版时 R1 留跳转条且 R2 不折叠、宿主页无重复气泡/回复，翻回 v1 展示 R1 上下文；3 版时卡组迁到 R3，R2 纯抽卡旧轮折成「第 2 轮 · 版本 2」且可点翻、展开原样", async ({
   page,
   world,
 }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(180_000);
   const root = await firstRound(page, world);
   await watchDrawing(page);
   // 拍「正在生成」那一页（第一个字之前）：这一轮的请求先压着，拍完再放（不改它，只是晚一点发出去）。
@@ -237,18 +237,50 @@ test("继续抽卡：卡组马上多一页「版本 2 · 正在生成……」�
   ]);
   const [v1, v2] = onDisk(world).map((row) => row.id);
   expect(await drawingSeen(page)).toContain("running|版本 2 / 2");
-  // 出来了：那一页换成版本 2，卡组在版本 1 那张卡原来的位置（第 1 轮里），版本 2 那一轮不另画一整张卡。
+  // 2 版场景：卡组迁到最新一版（第 2 轮 v2）所在位置，第 2 轮含当前最新宿主绝不折叠；第 1 轮 v1 原位置留指向第 2 轮的跳转条。
   await expect(deck(page).locator("[data-version-drawing]")).toHaveCount(0, { timeout: 15_000 });
   await expect(label(page)).toHaveText("版本 2 / 2");
   await expect(deck(page).locator(`[data-version-page="${v2}"]`)).toContainText(V2);
   expect(await deck(page).count()).toBe(1);
-  await expect(proposed(page, root).locator("[data-version-deck]")).toHaveCount(1);
-  await expect(sidebar(page).locator(`[data-proposed-item-id="${v2}"] [data-card-title]`)).toHaveCount(0);
+  await expect(proposed(page, v2).locator(`[data-version-deck="${root}"]`)).toHaveCount(1);
+  await expect(proposed(page, v1).locator(`[data-version-stub="${v1}"]`)).toContainText("版本 1 已经收进第 2 轮那张卡");
+  await expect(sidebar(page).locator("[data-reroll-line]")).toHaveCount(0);
 
-  // 顶上是作者那句话的气泡（不带「你说：」），状态在卡上。
-  await expect(deck(page).locator("[data-version-said]")).toHaveText("再收一点「浆色也对不上」");
+  // 宿主轮（第 2 轮）本版页不重复画作者气泡与「AI 说」（外层第 2 轮已有）。
+  await expect(deck(page).locator("[data-version-said]")).toHaveCount(0);
+  await expect(deck(page).locator("[data-version-voice]")).toHaveCount(0);
 
-  // 那一轮折成一行，字恰好是「第 2 轮 · 版本 2」（作者那句话、「继续抽卡」都不在这一行）。
+  // 翻回版本 1：照旧待处理，内容是版本 1 的字，显示第 1 轮的作者气泡与「AI 说」。
+  await pager(page).getByRole("button", { name: "看版本 1" }).click();
+  await expect(label(page)).toHaveText("版本 1 / 2");
+  const first = deck(page).locator(`[data-version-page="${v1}"]`);
+  await expect(first).toContainText(V1);
+  await expect(first).not.toContainText("（第 2 版）");
+  await expect(deck(page).locator("[data-version-said]")).toHaveText("改「浆色也对不上」");
+  await expect(deck(page).locator("[data-version-voice]")).toContainText("这几处都提好了。");
+  await expect(first.getByRole("button", { name: "应用本版", exact: true })).toBeVisible();
+  await shoot(page, deck(page), "2-deck-version-1.png");
+
+  // 翻回版本 2 后点第 1 轮跳转条「看这一版」：翻回版本 1 并定位到第 2 轮卡组。
+  await pager(page).getByRole("button", { name: "看版本 2" }).click();
+  await expect(label(page)).toHaveText("版本 2 / 2");
+  await proposed(page, v1).getByRole("button", { name: "看这一版" }).click();
+  await expect(label(page)).toHaveText("版本 1 / 2");
+
+  // 再抽第 3 版（第 3 轮）：卡组迁到第 3 轮 v3，第 2 轮纯抽卡旧轮被接管后折成「第 2 轮 · 版本 2」，第 1 轮跳转条更新指向第 3 轮。
+  await pager(page).getByRole("button", { name: "看版本 2" }).click();
+  await drawAgain(page, root, "再狠一点「浆色也对不上」");
+  await expect.poll(() => onDisk(world).length, { timeout: 30_000 }).toBe(3);
+  const v3 = onDisk(world)[2].id;
+  await expect(deck(page).locator("[data-version-drawing]")).toHaveCount(0, { timeout: 15_000 });
+  await expect(label(page)).toHaveText("版本 3 / 3");
+  await expect(proposed(page, v3).locator(`[data-version-deck="${root}"]`)).toHaveCount(1);
+  await expect(deck(page).locator(`[data-version-page="${v3}"]`)).toContainText(V3);
+  await expect(deck(page).locator("[data-version-said]")).toHaveCount(0);
+  await expect(deck(page).locator("[data-version-voice]")).toHaveCount(0);
+  await expect(proposed(page, v1).locator(`[data-version-stub="${v1}"]`)).toContainText("版本 1 已经收进第 3 轮那张卡");
+
+  // 第 2 轮纯抽卡旧轮折成一行，字恰好是「第 2 轮 · 版本 2」（作者那句话、「继续抽卡」都不在这一行）。
   const line = sidebar(page).locator("[data-reroll-line]");
   await expect(line).toHaveCount(1);
   const row = line.getByRole("button", { name: "第 2 轮 · 版本 2", exact: true });
@@ -256,25 +288,20 @@ test("继续抽卡：卡组马上多一页「版本 2 · 正在生成……」�
   await expect(line).not.toContainText("继续抽卡");
   await shoot(page, line, "4-reroll-line.png");
 
-  // 翻回版本 1：照旧待处理，内容是版本 1 的字（diff 照旧画在卡上）；版本 1 没有气泡。
-  await pager(page).getByRole("button", { name: "看版本 1" }).click();
-  await expect(label(page)).toHaveText("版本 1 / 2");
-  const first = deck(page).locator(`[data-version-page="${v1}"]`);
-  await expect(first).toContainText(V1);
-  await expect(first).not.toContainText("（第 2 版）");
-  await expect(deck(page).locator("[data-version-said]")).toHaveCount(0);
-  await expect(first.getByRole("button", { name: "应用本版", exact: true })).toBeVisible();
-  await shoot(page, deck(page), "2-deck-version-1.png");
-
-  // 点那一行（整行可点，指针是手）：翻到版本 2。
+  // 点那一行（整行可点，指针是手）：翻到版本 2，展示第 2 轮的作者气泡与「AI 说」。
   expect(await row.evaluate((element) => getComputedStyle(element).cursor)).toBe("pointer");
   await row.click();
-  await expect(label(page)).toHaveText("版本 2 / 2");
+  await expect(label(page)).toHaveText("版本 2 / 3");
   await expect(deck(page).locator("[data-version-said]")).toHaveText("再收一点「浆色也对不上」");
-  // 行尾「▾」看那一轮原样（作者那一句、过程都在），再收起来。
+  await expect(deck(page).locator("[data-version-voice]")).toContainText("这几处都提好了。");
+  // 行尾「▾」看第 2 轮原样（作者那一句、指向第 3 轮的跳转条都在），再收起来。
   await line.getByRole("button", { name: "看第 2 轮原样" }).click();
   await expect(sidebar(page).locator("[data-reroll-line]")).toHaveCount(0);
-  await expect(sidebar(page).getByRole("button", { name: "收起第 2 轮" })).toBeVisible();
+  await expect(proposed(page, v2).locator(`[data-version-stub="${v2}"]`)).toContainText("版本 2 已经收进第 3 轮那张卡");
+  const foldBack = sidebar(page).getByRole("button", { name: "收起第 2 轮" });
+  await expect(foldBack).toBeVisible();
+  await foldBack.click();
+  await expect(sidebar(page).locator("[data-reroll-line]")).toHaveCount(1);
   // 整页扫不到「重新抽卡」「新版本」「旧版本」（作者：改名、取消新/旧的说法）。
   const words = await page.locator("body").innerText();
   for (const old of ["重新抽卡", "新版本", "旧版本", "新一版", "正在抽", "你说：", "最初那一版"]) expect(words, old).not.toContain(old);
@@ -485,17 +512,160 @@ paced("「正在生成」只在第一个字到之前：先出字——那一块�
   await expect(voice.locator("[data-version-voice-live]")).toBeVisible();
   await shoot(page, deck(page), "3b-streaming.png");
 
-  // 放闸：改动出来了，那一页换成版本 2（卡 + 同一段「AI 说」）；这一轮跑完小点消失。
+  // 放闸：改动出来了，卡组平滑迁到第 2 轮（宿主）并停在版本 2；本轮外层已展示 AI 回复，卡组内不重复画「AI 说」，第 1 轮留指向第 2 轮的跳转条。
   provider.release();
   await expect.poll(() => onDisk(world).length, { timeout: 30_000 }).toBe(2);
   const v2 = onDisk(world)[1].id;
+  await expect(proposed(page, v2).locator(`[data-version-deck="${root}"]`)).toHaveCount(1, { timeout: 30_000 });
   await expect(deck(page).locator(`[data-version-page="${v2}"]`)).toContainText(V2, { timeout: 30_000 });
+  await expect(deck(page).locator("[data-version-drawing]")).toHaveCount(0, { timeout: 30_000 });
   await expect(deck(page).locator("[data-version-voice-live]")).toHaveCount(0, { timeout: 30_000 });
-  await expect(voice).toContainText("我把这一句再收一点。");
+  await expect(deck(page).locator("[data-version-voice]")).toHaveCount(0);
+  await expect(sidebar(page).locator('article[data-round-index="1"]')).toContainText("我把这一句再收一点。");
+  await expect(proposed(page, root).locator(`[data-version-stub="${root}"]`)).toContainText("版本 1 已经收进第 2 轮那张卡");
   await expect(label(page)).toHaveText("版本 2 / 2");
 
   // 整个过程里：「正在生成」出现过；它和「AI 说」里的字从没同时在过。
   const states = await generatingSeen(page);
   expect(states.some((one) => one.startsWith("正在生成|"))).toBe(true);
   expect(states.filter((one) => one.startsWith("正在生成|") && one !== "正在生成|")).toEqual([]);
+});
+
+/**
+ * 跨轮混合提议真实浏览器验收（1440×900 整页清晰截图）：
+ * 第 1 轮提 2 处（a1、b1），第 2 轮既有 a1 的并列版本 2（a2，version_of=a1）又有独立新提议（c1）。
+ * 确认最新一轮直接渲染卡组与独立新卡、不倒吸回第 1 轮且无重复气泡/回复，第 1 轮保留 b1 完整卡并在 a1 原位置显示指向第 2 轮的跳转条。
+ */
+const mixed = base.extend<{ world: World; provider: FakeChatProvider }>({
+  world: async ({}, use) => {
+    const world = await startSampleWorld();
+    try {
+      await use(world);
+    } finally {
+      await world.dispose();
+    }
+  },
+  provider: async ({}, use) => {
+    const provider = await startFakeChatProvider(["model-a"]);
+    try {
+      await use(provider);
+    } finally {
+      await provider.close();
+    }
+  },
+  baseURL: async ({ world }, use) => {
+    await use(world.baseURL);
+  },
+});
+mixed.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+
+const proposeExact = (id: string, exact: string, text: string, rationale: string, versionOf?: string): ParallelCall => ({
+  id,
+  name: "propose_text_change",
+  args: {
+    chapter_id: "c3",
+    action: "replace_exact",
+    exact_text: exact,
+    new_text: text,
+    rationale,
+    ...(versionOf !== undefined ? { version_of: versionOf } : {}),
+  },
+});
+
+mixed("跨轮混合提议（R1 两处 + R2 含 v2 与独立新 v1）：最新轮渲染卡组与独立新卡且无重复回复，旧轮保留其余卡与指向最新轮跳转条（1440×900 验收截图）", async ({
+  page,
+  world,
+  provider,
+}) => {
+  mixed.setTimeout(150_000);
+  await api(world, "PUT", "/settings/provider", { profileId: "p1", name: "桩", baseUrl: provider.baseUrl, keyless: true, apiKey: null, enabledModels: ["model-a"] });
+  await api(world, "PUT", "/settings/agent", { model: "p1:model-a", reasoningEffort: "medium" });
+
+  // 第 1 轮：提两处（a1 改青绫纸浆色、b1 改潮气浸透）。
+  const r1Reply = "第 1 轮两处细节改法已经提好，先看整体语气。";
+  provider.say(r1Reply);
+  provider.leadTools({
+    lead: "",
+    calls: [
+      proposeExact("call-a1", "浆色也对不上", V1, "把青绫纸的浆色写得更难仿"),
+      proposeExact("call-b1", "被潮气浸透一角", "被潮气洇透了半角", "用「洇透」贴合雨夜潮气"),
+    ],
+  });
+  await page.goto("/");
+  await railItem(page, "正文").click();
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("先改青绫纸浆色和信纸潮气这两处");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect.poll(() => onDisk(world).length, { timeout: 30_000 }).toBe(2);
+  await expect(sidebar(page).getByText(r1Reply)).toHaveCount(1, { timeout: 30_000 });
+  const [a1, b1] = onDisk(world).map((row) => row.id);
+
+  // 第 2 轮：a1 明确并列对比出第 2 版（a2，version_of=a1）+ 独立新提议 c1（改南市火光）。
+  const r2Reply = "第 2 轮已将青绫纸一处作为版本 2 与上一版并列，同时附上南市火光的独立改法。";
+  provider.say(r2Reply);
+  provider.leadTools({
+    lead: "",
+    calls: [
+      proposeExact("call-a2", "浆色也对不上", "浆色冷得刺眼，绝非旧纸", "换一种冷峻写法并列对比", a1),
+      proposeExact("call-c1", "南市方向有火光", "南市坊间腾起火光", "顺手收紧火光动感"),
+    ],
+  });
+  await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("青绫纸那处和上一版并列对比再抽一版，顺便改一句南市火光");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect.poll(() => onDisk(world).length, { timeout: 30_000 }).toBe(4);
+  await expect(sidebar(page).getByText(r2Reply)).toHaveCount(1, { timeout: 30_000 });
+
+  const rows = onDisk(world);
+  expect(rows.map((row) => row.status)).toEqual(["pending", "pending", "pending", "pending"]);
+  const [, , a2Row, c1Row] = rows;
+  expect(a2Row.from).toBe(a1);
+  expect(c1Row.from).toBeNull();
+  const [a2, c1] = [a2Row.id, c1Row.id];
+
+  const round1 = sidebar(page).locator('article[data-round-index="0"]');
+  const round2 = sidebar(page).locator('article[data-round-index="1"]');
+  // 第 2 轮含最新宿主与独立新卡，绝不折叠。
+  await expect(sidebar(page).locator("[data-reroll-line]")).toHaveCount(0);
+
+  // 第 1 轮：无卡组被倒吸回来；a1 显示指向第 2 轮的跳转条；b1 照旧是完整独立提议卡。
+  await expect(round1.locator("[data-version-deck]")).toHaveCount(0);
+  await expect(round1.locator(`[data-version-stub="${a1}"]`)).toContainText("版本 1 已经收进第 2 轮那张卡");
+  await expect(round1.locator(`[data-version-stub="${a1}"]`).getByRole("button", { name: "看这一版" })).toBeVisible();
+  await expect(round1.locator(`[data-proposed-item-id="${b1}"]`)).toContainText("用「洇透」贴合雨夜潮气");
+  await expect(round1.locator(`[data-proposed-item-id="${b1}"]`).getByRole("button", { name: "应用", exact: true })).toBeVisible();
+
+  // 第 2 轮：a2 直接作为宿主渲染版本卡组（版本 2 / 2），无重复气泡与「AI 说」；c1 完整画在第 2 轮。
+  const round2Deck = round2.locator(`[data-proposed-item-id="${a2}"] [data-version-deck="${a1}"]`);
+  await expect(round2Deck).toHaveCount(1);
+  await expect(round2Deck.locator("[data-version-pager-label]")).toHaveText("版本 2 / 2");
+  await expect(round2Deck).toContainText("换一种冷峻写法并列对比");
+  await expect(round2Deck).toContainText("冷得刺眼，绝非旧纸");
+  await expect(round2Deck.locator("[data-version-said]")).toHaveCount(0);
+  await expect(round2Deck.locator("[data-version-voice]")).toHaveCount(0);
+  await expect(round2.locator(`[data-proposed-item-id="${c1}"]`)).toContainText("顺手收紧火光动感");
+  await expect(round2.locator(`[data-proposed-item-id="${c1}"]`).getByRole("button", { name: "应用", exact: true })).toBeVisible();
+  await expect(round2.locator(`[data-proposed-item-id="${c1}"] [data-version-deck]`)).toHaveCount(0);
+  await expect(round2.locator(`[data-proposed-item-id="${c1}"] [data-version-stub]`)).toHaveCount(0);
+
+  // 截图 1（1440×900）：最新一轮（第 2 轮）完整呈现轮头、作者气泡、版本 2 / 2 卡组（无重复气泡/回复）与独立新卡。
+  mkdirSync(SHOTS, { recursive: true });
+  await round2.evaluate((element) => element.scrollIntoView({ block: "start" }));
+  await page.mouse.move(2, 2);
+  await page.screenshot({ path: resolve(SHOTS, "1-最新轮展示版本卡组.png"), animations: "disabled" });
+
+  // 截图 2（1440×900）：旧轮（第 1 轮）原位置显示「版本 1 已经收进第 2 轮那张卡 · 看这一版」跳转条、其余独立卡与第 1 轮回复。
+  const stubEl = round1.locator(`[data-version-stub="${a1}"]`);
+  await round1.evaluate((element) => element.scrollIntoView({ block: "start" }));
+  await page.mouse.move(2, 2);
+  await page.screenshot({ path: resolve(SHOTS, "2-旧轮显示指向最新轮的跳转条.png"), animations: "disabled" });
+
+  // 点旧轮跳转条「看这一版」：翻到版本 1，展示第 1 轮作者气泡与「AI 说」；翻回版本 2 再次隐藏。
+  await stubEl.getByRole("button", { name: "看这一版" }).click();
+  await expect(round2Deck.locator("[data-version-pager-label]")).toHaveText("版本 1 / 2");
+  await expect(round2Deck.locator("[data-version-said]")).toHaveText("先改青绫纸浆色和信纸潮气这两处");
+  await expect(round2Deck.locator("[data-version-voice]")).toContainText(r1Reply);
+  await round2Deck.getByRole("button", { name: "看版本 2" }).click();
+  await expect(round2Deck.locator("[data-version-pager-label]")).toHaveText("版本 2 / 2");
+  await expect(round2Deck.locator("[data-version-said]")).toHaveCount(0);
+  await expect(round2Deck.locator("[data-version-voice]")).toHaveCount(0);
 });

@@ -162,6 +162,57 @@ def test_the_instructions_fit_claude_code_and_put_the_five_rules_in_the_first_51
         mcp_text.OVERVIEW_SWAPS[1][0], mcp_text.OVERVIEW_SWAPS[1][1])
 
 
+def test_version_of_guidance_is_tightened_across_mcp_agent_and_builtin_skill(app: Any) -> None:
+    """需求 2（作者 2026-11-29）：`version_of` 默认不填，仅作者明确要求并列对比 / 重新抽一版 / 继续抽卡时才填；
+    普通下文修改或迭代改进一律不填、直接作为本轮独立提议；MCP / 网页端系统规则 / 内置技能工具规矩三处口径一致，不含旧诱导语。"""
+    from backend import agent as agent_module
+
+    old_loose = "作者要你在某一版的基础上改"
+    assert old_loose not in mcp_text.INSTRUCTIONS
+    for piece in ("version_of 默认不填", "并列对比", "重新抽一版", "继续抽卡", "独立提议"):
+        assert piece in mcp_text.INSTRUCTIONS, piece
+
+    tools, _ = _run(app, lambda client: client.list_tools())
+    versioned = [tool for tool in tools.tools if "version_of" in tool.input_schema.get("properties", {})]
+    assert len(versioned) >= 18
+    for tool in versioned:
+        desc = str(tool.input_schema["properties"]["version_of"].get("description") or "")
+        assert old_loose not in desc and "要在某一版的基础上改" not in desc, (tool.name, desc)
+        assert "系统提示" not in desc, (tool.name, desc)
+        for piece in ("默认不填", "并列对比", "重新抽一版", "独立提议"):
+            assert piece in desc, (tool.name, piece, desc)
+        assert len(json.dumps(tool.input_schema, ensure_ascii=False).encode()) < 5000, tool.name
+
+    agent_instructions = "\n".join(str(one) for one in agent_module._get_agent()._system_prompts)
+    assert old_loose not in agent_instructions
+    for piece in ("version_of 默认不填", "并列对比", "重新抽一版", "独立提议"):
+        assert piece in agent_instructions, piece
+
+    skill_doc = (
+        Path(__file__).resolve().parents[1] / "builtin_skills" / "内置技能总览" / "refs" / "工具规矩.md"
+    ).read_text(encoding="utf-8")
+    assert "要在某一版的基础上改" not in skill_doc and old_loose not in skill_doc
+    for piece in ("version_of", "默认不填", "并列对比", "重新抽一版", "独立提议"):
+        assert piece in skill_doc, piece
+
+
+def test_start_turn_opening_lists_pending_proposals_once_without_duplication(app: Any, seeded: Path) -> None:
+    """同一条对话已有待定提议时，下一轮 `start_turn` 的 `opening` 里只出现一次「这条对话里还在待定的提议」（不与 `_proposal_outcomes` 重复拼接）。"""
+    async def body(client: Client) -> Any:
+        first = await _start(client, "先提一条章纲修改", chapter_id=CHAPTER)
+        proposed = await _call(
+            client, "propose_outline", turn=first["turn"], scope="chapter", id=CHAPTER,
+            outline="第 3 章新章纲。", rationale="理顺开篇节奏",
+        )
+        await _call(client, "end_turn", turn=first["turn"], reply="已经提了一条章纲修改建议。")
+        second = await _start(client, "接着看后续", conversation=first["conversation"], chapter_id=CHAPTER)
+        return proposed["item"]["id"], second["opening"]
+
+    (item_id, opening), _ = _run(app, body)
+    assert opening.count("这条对话里还在待定的提议") == 1, opening
+    assert item_id in opening, opening
+
+
 def test_the_start_prompt_carries_the_instructions(app: Any) -> None:
     async def body(client: Client) -> Any:
         listed = await client.list_prompts()

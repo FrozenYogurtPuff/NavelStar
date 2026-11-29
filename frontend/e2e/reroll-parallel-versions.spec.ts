@@ -137,18 +137,19 @@ test("卡上继续抽卡、新版本到 → 旧那张卡照旧待处理、live �
   const fresh = onDisk(world)[1].id;
   expect(onDisk(world)[1].from).toBe(old);
 
-  // 卡上（10-28 起一家几版收进版本 1 那张卡原来的位置，单子 order-fe-reroll-version-deck）：卡组默认翻在版本 2；两版都待处理、都能应用。
-  const oldCard = proposed(page, old);
-  const pager = oldCard.getByRole("group", { name: "这一处的几个版本" });
-  await expect(oldCard.locator("[data-version-pager-label]")).toHaveText("版本 2 / 2", { timeout: 15_000 });
-  await expect(oldCard.locator("[data-settled-tag]")).toHaveCount(0);
-  await expect(oldCard.getByRole("button", { name: "应用本版", exact: true })).toBeVisible();
+  // 卡上（2026-11-29 改定：一家几版收进最新一版所在轮次，前面旧轮留跳转条，2 版场景第 2 轮不折叠）：卡组在 fresh 所在轮默认翻在版本 2；两版都待处理、都能应用。
+  const deckCard = proposed(page, fresh);
+  const pager = deckCard.getByRole("group", { name: "这一处的几个版本" });
+  await expect(deckCard.locator("[data-version-pager-label]")).toHaveText("版本 2 / 2", { timeout: 15_000 });
+  await expect(deckCard.locator("[data-settled-tag]")).toHaveCount(0);
+  await expect(deckCard.getByRole("button", { name: "应用本版", exact: true })).toBeVisible();
   await pager.getByRole("button", { name: "看版本 1" }).click();
-  await expect(oldCard.locator("[data-settled-tag]")).toHaveCount(0);
-  await expect(oldCard.getByRole("button", { name: "应用本版", exact: true })).toBeVisible();
+  await expect(deckCard.locator("[data-settled-tag]")).toHaveCount(0);
+  await expect(deckCard.getByRole("button", { name: "应用本版", exact: true })).toBeVisible();
   await pager.getByRole("button", { name: "看版本 2" }).click();
-  // 第 2 版那一轮折成一行，不另画一整张卡。
-  await expect(proposed(page, fresh)).toHaveCount(0);
+  // 第 1 版在旧轮次变为指向第 2 轮的跳转条，第 2 轮含当前最新宿主不折叠。
+  await expect(proposed(page, old).locator(`[data-version-stub="${old}"]`)).toContainText("版本 1 已经收进第 2 轮那张卡");
+  await expect(sidebar(page).locator("[data-reroll-line]")).toHaveCount(0);
 
   // live：B2 并进 B 那一处——还是一处，「版 1 2」，画的是第 2 版。
   await expect.poll(() => queueRows(page), { timeout: 15_000 }).toEqual([fresh]);
@@ -166,9 +167,9 @@ test("卡上继续抽卡、新版本到 → 旧那张卡照旧待处理、live �
   ]);
   // 卡组翻到版本 1：已拒绝，理由写着是选了哪一版拒的（拒了照样看得见）。
   await pager.getByRole("button", { name: "看版本 1" }).click();
-  await expect(oldCard.locator("[data-settled-tag]")).toHaveText("已拒绝", { timeout: 15_000 });
-  await expect(oldCard.locator("[data-outcome-note]")).toHaveText(`放弃理由：${AUTO_NOTE}`);
-  await shoot(page, oldCard, "2-old-card-auto-rejected.png");
+  await expect(deckCard.locator("[data-settled-tag]")).toHaveText("已拒绝", { timeout: 15_000 });
+  await expect(deckCard.locator("[data-outcome-note]")).toHaveText(`放弃理由：${AUTO_NOTE}`);
+  await shoot(page, deckCard, "2-old-card-auto-rejected.png");
   // live：那一处「已采纳」，拒掉的那一版还在花名册里（作者 10-28「拒绝后点击，仍然能看diff」）。
   await expect(count(page)).toHaveText("1/1");
   await expect(versions(page).getByRole("button")).toHaveCount(2);
@@ -180,10 +181,10 @@ test("卡上继续抽卡、新版本到 → 旧那张卡照旧待处理、live �
     ["pending", null],
     ["pending", null],
   ]);
-  await expect(oldCard.locator("[data-settled-tag]")).toHaveCount(0, { timeout: 15_000 });
-  await expect(oldCard.getByRole("button", { name: "应用本版", exact: true })).toBeVisible();
+  await expect(deckCard.locator("[data-settled-tag]")).toHaveCount(0, { timeout: 15_000 });
+  await expect(deckCard.getByRole("button", { name: "应用本版", exact: true })).toBeVisible();
   await expect(panel(page).locator("[data-live-panel-counts]")).toHaveText(PENDING_1, { timeout: 15_000 });
-  await shoot(page, oldCard, "3-old-card-back-to-pending.png");
+  await shoot(page, deckCard, "3-old-card-back-to-pending.png");
 });
 
 test("继续抽卡那一轮 AI 没给新版本 → 旧的照旧待处理（不在点下去那一刻拒）", async ({ page, world }) => {

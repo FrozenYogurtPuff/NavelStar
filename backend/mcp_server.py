@@ -845,7 +845,7 @@ MODE_LINES: dict[str, str] = {
 def _opening(work: dict[str, Any], package: str, thread_id: str, focus: dict[str, Any], now_time_id: str | None, mode: str,
              inventory: str | None) -> str:
     """这一轮的开场（同网页那一路每轮现拼的那一段，`agent.dispatch` 的 `round_pieces`，挑外面那一路有的那几块；设计第七节）。"""
-    from .agent import _focus_line, _pending_with_ids, _proposal_outcomes, _work_title_line
+    from .agent import _focus_line, _proposal_outcomes, _work_title_line
     from .handoff_store import list_handoffs
     from .locks import lock_line
     from .rule_scopes import rule_line
@@ -865,9 +865,9 @@ def _opening(work: dict[str, Any], package: str, thread_id: str, focus: dict[str
         lock_line(work),
         rules_text,
         skills_prompt_section(),
-        _pending_with_ids(work, package, thread_id),
         # 还在等作者批准的交接单（同网页那一路每轮开场那一段 `pending_text`：作者在网页上改过的字一个不差；头一句换成外面这一路的做法）。
         (pending_text(list_handoffs(package, thread_id), work) or "").replace(*mcp_text.PENDING_HANDOFFS_SWAP),
+        # `_proposal_outcomes` 末尾已经附带 `_pending_with_ids`（待定提议带 id 清单），这里不重复拼接。
         _proposal_outcomes(work, package, thread_id),
         inventory,
     ]

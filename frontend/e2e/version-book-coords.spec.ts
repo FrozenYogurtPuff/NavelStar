@@ -122,10 +122,10 @@ test("按段号换掉的那一段继续抽卡：第 2 版对回书里原来那�
   const second = onDisk(world)[1];
   expect([second.status, second.from, second.text]).toEqual(["pending", first.id, SECOND]);
 
-  // 挑第 2 版：卡组翻到版本 2、点「应用本版」（~~在第 2 版那张卡上点「应用」~~：第 2 版不另画一张卡，收进第 1 版那张卡的位置），前端照记下的
+  // 挑第 2 版：卡组画在最新一版（第 2 版）所在轮次，默认翻在版本 2、点「应用本版」，前端照记下的
   // 段号、head 落到书里（变异点：拿掉换算，记下的 head 是「第 5 段改写」——书里那一段还是原文，前端「原文已变」，那一页上没有「应用本版」，
   // 红在点它这一步）。胶囊画不画第 2 版、记下的位置对不对都不先断，不挡在前端这一道前面；卡组翻页只看版本几，不看能不能落进书。
-  const card = proposed(page, first.id);
+  const card = proposed(page, second.id);
   await expect(card.locator("[data-version-pager-label]")).toHaveText("版本 2 / 2", { timeout: 15_000 });
   await shoot(page, card, "1-second-version-card.png");
   await card.getByRole("button", { name: "应用本版", exact: true }).click({ timeout: 15_000 });
