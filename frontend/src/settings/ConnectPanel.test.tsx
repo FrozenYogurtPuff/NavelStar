@@ -77,7 +77,7 @@ describe("在 AI 工具里连接", () => {
     render(<ConnectPanel />);
     await waitFor(() => expect(document.querySelector("[data-connect-url]")).not.toBeNull());
     expect(document.querySelector("[data-connect-moved]")).toBeNull();
-    expect(window.localStorage.getItem(LAST_URL_KEY)).toBe("http://127.0.0.1:8000/mcp");
+    await waitFor(() => expect(window.localStorage.getItem(LAST_URL_KEY)).toBe("http://127.0.0.1:8000/mcp"));
   });
 
   it("弹框确认开关默认未勾选；点击发送 PUT 切换状态，保存失败展示错误提示且不假切", async () => {
