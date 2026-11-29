@@ -351,7 +351,7 @@ MCP 工具的提示（annotations）：一律标 `openWorldHint: false`（只碰
   - 作者自己也能让确认自动通过（Claude Code 的弹框能由作者配的钩子自动回答；Codex 能配成自动拒或全放行）。这是作者自己选的，后台分不出来，也不去分。
   - **没核实的一处**：弹框等作者点的那一会儿，算不算进各家的工具调用超时（Codex 默认 60 秒，Claude Code 超过 2 分钟的调用转到后台）。1a 拿真客户端试；算的话设置页给的配置里把超时放长（Codex `tool_timeout_sec`）。交接单批准那一下（`start_writing`，第 5 节）同一个弹框、同一个问题。
 
-  **推荐 B**：采纳之前有一个真人点过、看到的是后台写的字，这是外面那一路能做到的最接近网页的一下。**作者 11-26 定：B。**
+  **推荐 B**：采纳之前有一个真人点过、看到的是后台写的字，这是外面那一路能做到的最接近网页的一下。~~**作者 11-26 定：B。**~~ **2026-11-29 修订（作者定方案 A，单子 `order-mcp-confirm-option`）**：实测 Antigravity CLI（`antigravity-client v1.0.0`）走 MCP `2026-07-28` 协议并声明 `capabilities.elicitation`，但命令行无弹框界面、会在毫秒内自动拒回 `InputRequiredResult`。改为在「设置 → 在 AI 工具里连接」提供全局开关「采纳和批准交接单前要求外部 AI 工具弹框确认」（`settings.mcpConfirmElicit`，**默认关闭**）：关闭时按 `author_words` 原话核对 + 只读锁定 + 章节锁 + BASECHECK + 历史可撤回直接放行（同网页版 AI），开启时对声明支持的客户端照旧弹框（并修复旧协议 `elicit_form` 漏传 `related_request_id=ctx.request_id` 问题）。
 
 ---
 
