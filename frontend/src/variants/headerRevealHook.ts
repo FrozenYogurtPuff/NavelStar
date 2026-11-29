@@ -104,15 +104,18 @@ export function useHeaderReveal() {
       const prevHeaderHeight = lastHeaderHeight.current;
       const nextHeaderHeight = headerHeightNow();
       if (nextHeaderHeight > 0) lastHeaderHeight.current = nextHeaderHeight;
-      // 抬头原本已完全收起，因换边排布变化或窄栏折行变高时继续保持完全收起，不露出一截残边；变矮时由 `nextReveal` 夹到新高度。
+      // 仅在互换保持宽度重排期间（`isSwapScrollAdjustment`）：抬头原本已完全收起、因换边排布变化或窄栏折行变高时继续保持完全收起，
+      // 不露出一截残边；非互换期间抬头变高（如 `<ConflictInline>` 保存冲突提示挂载在抬头底部）照旧留在旧的 hidden 高度，确保新提示露出来可点击。
       if (
+        scroller !== null &&
+        isSwapScrollAdjustment(scroller) &&
         prevHeaderHeight > 0 &&
         nextHeaderHeight > prevHeaderHeight &&
         state.current.hidden >= prevHeaderHeight &&
         live.current.enabled &&
         !live.current.pinned &&
         !live.current.forceShown &&
-        (scroller?.scrollTop ?? 0) > 0
+        scroller.scrollTop > 0
       ) {
         state.current = { hidden: nextHeaderHeight, upRun: state.current.upRun };
       }

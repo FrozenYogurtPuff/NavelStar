@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_APPEARANCE, getAppearance, reloadAppearanceStore, setAppearance } from "./appearance";
 import { PIN_HEADER_LABEL } from "./ManuscriptToolbar";
 import { work } from "./fixture";
 import { SessionProvider } from "./session";
+import { applySwapSnapshot } from "./tabs/swapAnchor";
 import { VariantA } from "./variants/VariantA";
 
 /**
@@ -115,5 +116,67 @@ describe("正文抬头钉住 · 接线", () => {
     scrollTo(2400);
     expect(zone().dataset.headerState).toBe("shown");
     expect(zone().style.top).toBe("0px");
+  });
+
+  it("已收起的抬头变高：非互换时（如保存冲突提示挂载在抬头底部）保留原 hidden 让新提示露出来；仅在互换重排期内随新高度继续完全收起", () => {
+    const callbacks: ResizeObserverCallback[] = [];
+    const OriginalRO = globalThis.ResizeObserver;
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        callbacks.push(cb);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    try {
+      mount();
+      let headerH = 90;
+      let zoneH = 140;
+      const header = zone().querySelector("header")!;
+      Object.defineProperty(header, "offsetHeight", { configurable: true, get: () => headerH });
+      Object.defineProperty(zone(), "offsetHeight", { configurable: true, get: () => zoneH });
+      let top = 0;
+      const box = scroller();
+      Object.defineProperty(box, "scrollTop", { configurable: true, get: () => top, set: (value: number) => (top = value) });
+
+      act(() => {
+        top = 600;
+        box.dispatchEvent(new Event("scroll"));
+      });
+      expect(zone().dataset.headerState).toBe("hidden");
+      expect(zone().dataset.headerHidden).toBe("90");
+
+      // 非互换期间（例如 <ConflictInline> 挂在抬头底部）：抬头增高到 150，hidden 维持 90，多出来的 60px 冲突条露出来可点击。
+      headerH = 150;
+      zoneH = 200;
+      act(() => {
+        for (const cb of callbacks) cb([], {} as ResizeObserver);
+      });
+      expect(zone().dataset.headerHidden).toBe("90");
+      expect(zone().dataset.headerState).toBe("partial");
+
+      // 再滚下去把 150 全部藏掉，然后模拟「交换区域时不修改布局宽度」重排期间抬头因换边排布增高到 170：继续完全收起不露残边。
+      act(() => {
+        top = 800;
+        box.dispatchEvent(new Event("scroll"));
+      });
+      expect(zone().dataset.headerState).toBe("hidden");
+      expect(zone().dataset.headerHidden).toBe("150");
+
+      const stopSettle = applySwapSnapshot({ focus: null, keepButtonFocus: false, anchors: [{ scroller: box, kind: "top" }] }, { settleFrames: 1, settleMs: 200 });
+      top = 800;
+      headerH = 170;
+      zoneH = 220;
+      act(() => {
+        for (const cb of callbacks) cb([], {} as ResizeObserver);
+      });
+      expect(zone().dataset.headerHidden).toBe("170");
+      expect(zone().dataset.headerState).toBe("hidden");
+      stopSettle();
+    } finally {
+      vi.stubGlobal("ResizeObserver", OriginalRO);
+    }
   });
 });
