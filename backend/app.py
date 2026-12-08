@@ -321,6 +321,14 @@ from .response_models import (
     WorkRevisionResponse,
     WorksRootResponse,
 )
+from .routes.common import (
+    NoPackageSelectedError,
+    PackageGenerationConflict,
+    PackageNotInWorksRootError,
+    TitleBase,
+    _base_of,
+    package_selector,
+)
 from .search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_RESULTS, search_work
 from .settings import (
     ModelUnavailableError,
@@ -389,10 +397,6 @@ from .txt_import import (
     place_in_book,
 )
 from .writing_rules import create_writing_rule, delete_writing_rule, update_writing_rule
-
-
-class TextBody(StrictRequest):
-    text: str
 
 
 class TextBase(StrictRequest):
@@ -532,10 +536,6 @@ class ChapterCreate(StrictRequest):
 class VolumeCreate(StrictRequest):
     id: str
     position: int = Field(ge=0)
-    title: str
-
-
-class TitleBase(StrictRequest):
     title: str
 
 
@@ -2344,13 +2344,6 @@ class AutoStepStopBody(StrictRequest):
     runId: str = Field(min_length=1, max_length=_agent.AUTO_RUN_ID_LIMIT)
 
 
-class PackageGenerationConflict(Exception):
-    def __init__(self, status_code: int, error: str, detail: str) -> None:
-        self.status_code = status_code
-        self.error = error
-        self.detail = detail
-
-
 def validate_package_name(name: str, *, require_suffix: bool = False) -> str:
     if not name.strip() or name in {".", ".."} or name.startswith("."):
         raise HTTPException(status_code=400, detail="package name must be a visible name")
@@ -2434,14 +2427,6 @@ async def history_write_guard(request: Request) -> None:
             autosave.after_write(package)
             # 每小时备份到作者指定的另一个文件夹（`auto_backup`）：同一处、同一个口径，这里只看内存，读设置、打包都在它自己的线程里。
             auto_backup.after_write(package)
-
-
-class NoPackageSelectedError(Exception):
-    """The process is running without a currently selected work package."""
-
-
-class PackageNotInWorksRootError(Exception):
-    """`?package=` 指的既不是作品文件夹里的书，也不是开着的那一本（`package_param_guard`）。"""
 
 
 PACKAGE_NOT_IN_WORKS_ROOT = "这本书不在作品文件夹里。"
@@ -2581,14 +2566,6 @@ class _StripApiPrefix:
         await self.app(scope, receive, send)
 
 
-def _base_of(body: BaseModel) -> dict[str, Any] | None:
-    """请求体里的 `base`（BASECHECK）：只要作者那一页真给了的那几格（`exclude_unset`），`null` 照原样留着（「原来没有」）。没带 = `None`。"""
-    held = getattr(body, "base", None)
-    if held is None:
-        return None
-    return cast(dict[str, Any], held.model_dump(exclude_unset=True))
-
-
 def _portable_web_dir(web_dir: str | Path | None) -> Path | None:
     chosen = web_dir if web_dir is not None else os.getenv("NAVELSTAR_WEB_DIR")
     if not chosen:
@@ -2659,11 +2636,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         response.headers["X-NavelStar-Package-Generation"] = str(request.app.state.package_generation)
         return cast(Response, response)
 
-    def selected_package(package: str | None) -> Path:
-        selected = Path(package).expanduser() if package else app.state.default_package
-        if selected is None:
-            raise NoPackageSelectedError
-        return selected
+    selected_package = package_selector(app)
 
     # Validation details are reduced to safe structural fields. In particular,
     # Pydantic's raw `input` value is never returned because it may contain text.
