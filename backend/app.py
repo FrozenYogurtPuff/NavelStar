@@ -1,4 +1,7 @@
-"""FastAPI application factory. Package path remains request/runtime state."""
+"""FastAPI application factory. Package path remains request/runtime state.
+
+接口按产品区域放在 `backend/routes/`（每个文件一个 `register(app)`）；这里只建 app、挂 app 级依赖和中间件、按顺序挂各区域。
+"""
 
 from __future__ import annotations
 
@@ -13,11 +16,10 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from email.utils import parsedate
 from pathlib import Path
-from typing import Annotated, Any, cast
+from typing import Any, cast
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
-from pydantic import Field
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, Response
 from starlette.staticfiles import NotModifiedResponse
 
 from . import auto_backup, autosave
@@ -26,31 +28,19 @@ from . import auto_backup, autosave
 # or cascade actions do so at import, so every one of them must be imported
 # here — a module nobody imports would have its cleanup silently skipped during
 # a cascade. `08-15` adds its card module to this list.
+# 接口拆进 `backend/routes/` 以后（EXP-BATCH46 第 6 条），别的登记模块由各区域文件 import；这里 import 全部区域文件，
+# 所以照旧都在，登记的先后也没变（拆的时候逐笔比过读取器和级联清理的先后）。
 from . import cards as _cards  # noqa: F401  (imported for registrations)
 from . import (
     writing_rules as _writing_rules,  # noqa: F401  # noqa: F401  (imported for its registrations)
 )
-from .app_requests import StrictRequest
 from .events import Broadcaster
-from .history import (
-    ensure_session_snapshot,
-)
+from .history import ensure_session_snapshot
 from .mcp_server import install as install_mcp
 from .organizer import OrganizerSupervisor
 from .package_transfer import PendingModelSettings
 from .page_key import PageKeyGate
-from .plan_request_models import (
-    BASE_DESCRIPTION,
-)
 from .request_source import LoopbackOnly
-from .response_models import (
-    CardExistenceInvertedRefusal,
-    CascadeDeletionResponse,
-    DeleteImpact,
-    RevisionResponse,
-    TimeNodeLocationImpact,
-    TombstonedRevisionResponse,
-)
 from .routes import (
     collab,
     errors,
@@ -60,22 +50,13 @@ from .routes import (
     proposals,
     search_replace,
     settings,
+    timeline,
     transfer,
     work,
     world,
 )
-from .routes.common import (
-    PackageGenerationConflict,
-    PackageNotInWorksRootError,
-    _base_of,
-    package_selector,
-)
-from .settings import (
-    clear_last_package,
-    last_package_generation,
-    user_settings,
-    works_root,
-)
+from .routes.common import PackageGenerationConflict, PackageNotInWorksRootError
+from .settings import clear_last_package, last_package_generation, user_settings, works_root
 from .storage import (
     CURRENT_SCHEMA_VERSION,
     PackageError,
@@ -83,59 +64,7 @@ from .storage import (
     package_names,
     package_schema_version,
 )
-from .timeline import (
-    CardExistenceInverted,
-    create_time_node,
-    delete_time_node,
-    dissolve_folder,
-    location_impact,
-    regroup_folder,
-    relocate_time_node,
-    time_node_impact,
-    update_time_node,
-)
-from .txt_import import (
-    ManuscriptPreviewCache,
-)
-
-
-class TimeNodeCreate(StrictRequest):
-    id: str
-    parentId: str | None = None
-    position: int = Field(ge=0)
-    kind: str
-    title: str
-    description: str = ""
-
-
-class TimeNodeBase(StrictRequest):
-    title: str | None = None
-    description: str | None = None
-
-
-class TimeNodePatch(StrictRequest):
-    title: str | None = None
-    description: str | None = None
-    base: TimeNodeBase | None = Field(default=None, description=BASE_DESCRIPTION)
-
-
-class TimeNodeLocation(StrictRequest):
-    parentId: str | None
-    orderedSiblingIds: list[str]
-    # 作者确认过、挪了以后在场区间会颠倒的那几张卡的 id（EXP-BATCH3 单 10 · T6，`GET …/location-impact` / 409 点名的那几张）：会颠倒的没被它
-    # 全盖住就 409、书不动。不带 = 一张都没确认（老前端、AI / 替身替作者按的那只手一律不带）。
-    confirmInverted: list[str] | None = None
-
-
-class TimeNodeRegroup(StrictRequest):
-    """把解散的分组放回去（H 单，撤回 AI 提议的「解散分组」，`timeline.regroup_folder`）：分组原来在哪一层（`parentId`，null = 最上层）、
-    第几个（`position`）、名字、说明，原来里面按先后的那几个（`childIds`）。前端照采纳记录 `timeFolderDissolve` 那几格原样发。"""
-
-    parentId: str | None
-    position: int = Field(ge=0)
-    title: str
-    description: str
-    childIds: list[str] = Field(min_length=1)
+from .txt_import import ManuscriptPreviewCache
 
 
 async def package_generation_guard(request: Request) -> None:
@@ -412,104 +341,20 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         response.headers["X-NavelStar-Package-Generation"] = str(request.app.state.package_generation)
         return cast(Response, response)
 
-    selected_package = package_selector(app)
-
+    # 各区域的接口（`backend/routes/`，EXP-BATCH46 第 6 条拆出来的）：挂的先后就是路由匹配的先后，也是 OpenAPI 里的先后，
+    # 和拆之前的 create_app 一条不差（`schema.ts` 跟着它生成）。别挪；新区域按它在 OpenAPI 里该在的位置插进来。
     errors.register(app)
-
     search_replace.register(app)
-
     transfer.register(app)
-
     settings.register(app)
-
     collab.register(app)
-
     history.register(app)
-
     proposals.register(app)
-
     work.register(app)
-
     world.register(app)
-
     manuscript.register(app)
-
     plan.register(app)
-
-    @app.post("/time-nodes", response_model=None, responses={200: {"model": RevisionResponse}})
-    def post_time_node(body: TimeNodeCreate, package: str | None = None) -> dict[str, int]:
-        selected = selected_package(package)
-        return create_time_node(
-            selected,
-            node_id=body.id,
-            kind=body.kind,
-            parent_id=body.parentId,
-            position=body.position,
-            title=body.title,
-            description=body.description,
-        )
-
-    @app.patch("/time-nodes/{node_id}", response_model=None, responses={200: {"model": RevisionResponse}})
-    def patch_time_node(
-        node_id: str, body: TimeNodePatch, package: str | None = None
-    ) -> dict[str, int]:
-        return update_time_node(
-            selected_package(package), node_id, title=body.title, description=body.description, base=_base_of(body),
-        )
-
-    # 挪时间点会让设定卡的在场区间颠倒（EXP-BATCH3 单 10 · T6）：会颠倒、作者没确认（`confirmInverted` 没盖住）的，409 `card_existence_inverts`
-    # 带那几张卡，书不动；挪之前前端先问 `GET …/location-impact`。
-    @app.put(
-        "/time-nodes/{node_id}/location", response_model=None,
-        responses={200: {"model": RevisionResponse}, 409: {"model": CardExistenceInvertedRefusal}},
-    )
-    def put_time_node_location(
-        node_id: str, body: TimeNodeLocation, package: str | None = None
-    ) -> Any:
-        try:
-            return relocate_time_node(
-                selected_package(package),
-                node_id,
-                parent_id=body.parentId,
-                ordered_sibling_ids=body.orderedSiblingIds,
-                confirm_inverted=body.confirmInverted,
-            )
-        except CardExistenceInverted as exc:
-            return JSONResponse(status_code=409, content={"error": "card_existence_inverts", "detail": str(exc), "cards": exc.cards})
-
-    # 照这一份最终先后（同 `PUT …/location` 的两格）挪以后，在场区间会颠倒的那几张卡（EXP-BATCH3 单 10 · T6，照 `…/existence-impact` 那一种只问
-    # 不写）：前端挪之前问，有就弹确认，作者确认了才带 `confirmInverted` 去挪。`parentId` 不带 = 最上层。
-    @app.get(
-        "/time-nodes/{node_id}/location-impact", response_model=None,
-        responses={200: {"model": TimeNodeLocationImpact}},
-    )
-    def get_time_node_location_impact(
-        node_id: str, orderedSiblingIds: Annotated[list[str], Query()], parentId: str | None = None, package: str | None = None,
-    ) -> dict[str, Any]:
-        return location_impact(
-            selected_package(package), node_id, parent_id=parentId, ordered_sibling_ids=orderedSiblingIds,
-        )
-
-    @app.post("/time-nodes/{node_id}/dissolve", response_model=None, responses={200: {"model": TombstonedRevisionResponse}})
-    def post_time_node_dissolve(node_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
-        return dissolve_folder(selected_package(package), node_id, tombstone=bool(tombstone))
-
-    # 解散的反过来（H 单）：一个事务里照原 id、名字、说明、位置把分组建回来，再把原来的孩子按原先后挪回去。时间轴已经不是解散之后那个
-    # 样子（id 又被占了、上级不在了、孩子不在那一格连着、先后不一样）就 409 `regroup_mismatch`，一笔都不写。
-    @app.post("/time-nodes/{node_id}/regroup", response_model=None, responses={200: {"model": RevisionResponse}})
-    def post_time_node_regroup(node_id: str, body: TimeNodeRegroup, package: str | None = None) -> dict[str, int]:
-        return regroup_folder(
-            selected_package(package), node_id, parent_id=body.parentId, position=body.position,
-            title=body.title, description=body.description, child_ids=body.childIds,
-        )
-
-    @app.get("/time-nodes/{node_id}/delete-impact", response_model=None, responses={200: {"model": DeleteImpact}})
-    def get_time_node_impact(node_id: str, package: str | None = None) -> dict[str, int]:
-        return time_node_impact(selected_package(package), node_id)
-
-    @app.delete("/time-nodes/{node_id}", response_model=None, responses={200: {"model": CascadeDeletionResponse}})
-    def remove_time_node(node_id: str, tombstone: int = Query(0, ge=0, le=1), package: str | None = None) -> dict[str, Any]:
-        return delete_time_node(selected_package(package), node_id, tombstone=bool(tombstone))
+    timeline.register(app)
 
     # 外面的 AI 工具经 MCP 连进来（作者 11-25 / 11-26，设计 docs/ai-decide/design-mcp.md 第一节，`mcp_server.py`）：`/mcp` 一条精确路由，排在静态页兜底
     # 那一条之前；会话管理器跟着 `reopen_last_package` 起停。
