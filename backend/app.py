@@ -15,13 +15,11 @@ from contextlib import asynccontextmanager, suppress
 from email.utils import parsedate
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast, get_args
-from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
-from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.staticfiles import NotModifiedResponse
 
@@ -86,17 +84,7 @@ from .collab import (
 )
 from .context_length import MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW
 from .data_migration import (
-    MigrationRefused,
     app_version,
-    begin_upload,
-    cancel_import,
-    checked_works_root,
-    commit_import,
-    discard_upload,
-    fetch_export,
-    one_at_a_time,
-    prepare_export,
-    stage_import,
 )
 from .events import Broadcaster
 from .events import parse_last_id as parse_last_event_id
@@ -140,7 +128,6 @@ from .manuscript import (
     update_chapter,
     update_volume,
 )
-from .manuscript_export import export_manuscript_text
 from .manuscript_structure import (
     merge_beats,
     merge_chapters,
@@ -167,7 +154,7 @@ from .notes import (
     update_note,
 )
 from .organizer import OrganizerSupervisor
-from .package_transfer import ExportChoice, PendingModelSettings, export_package, export_parts
+from .package_transfer import PendingModelSettings
 from .page_key import PageKeyGate
 from .plan import (
     create_plan_node,
@@ -242,10 +229,6 @@ from .response_models import (
     CompactionUndone,
     ConceptDeleteImpact,
     ConceptDeletionResponse,
-    DataExportPrepared,
-    DataImportCancelled,
-    DataImported,
-    DataImportSummary,
     DeleteImpact,
     IndexedNameDetail,
     IndexedNameList,
@@ -259,9 +242,6 @@ from .response_models import (
     OpenThreadState,
     OrganizerChapters,
     OrganizerStatus,
-    PackageListResponse,
-    PackageNameResponse,
-    PackageSelectionResponse,
     PersonaCreatedResponse,
     PersonaSettingsResponse,
     PlanDeletionResponse,
@@ -288,19 +268,15 @@ from .response_models import (
     TombstonedDeletionResponse,
     TombstonedRevisionResponse,
     TombstoneView,
-    TxtImportResponse,
-    TxtPreviewResponse,
     UndoResponse,
     UpdateSeenResponse,
     UpdateStatus,
-    WordExtractResponse,
     Work,
     WorkRevisionResponse,
     WorksRootResponse,
 )
-from .routes import errors, search_replace
+from .routes import errors, search_replace, transfer
 from .routes.common import (
-    NoPackageSelectedError,
     PackageGenerationConflict,
     PackageNotInWorksRootError,
     TitleBase,
@@ -308,7 +284,6 @@ from .routes.common import (
     package_selector,
 )
 from .settings import (
-    backup_root,
     backup_root_setting,
     clear_last_package,
     last_package_generation,
@@ -316,14 +291,11 @@ from .settings import (
     mcp_key,
     rotate_mcp_key,
     save_backup_root,
-    save_last_package,
     save_works_root,
     set_mcp_confirm_elicit,
     user_settings,
     works_root,
-    works_root_missing_detail,
     works_root_setting,
-    works_root_source,
 )
 from .skills import (
     SkillNotFound,
@@ -339,11 +311,9 @@ from .storage import (
     NotFoundError,
     PackageError,
     PackageNotFoundError,
-    create_package,
     load_package_detail,
     load_work,
     load_writing_rules,
-    open_package,
     package_db_path,
     package_names,
     package_schema_version,
@@ -363,9 +333,6 @@ from .timeline import (
 )
 from .txt_import import (
     ManuscriptPreviewCache,
-    has_loose_chapters,
-    import_manuscript,
-    place_in_book,
 )
 from .writing_rules import create_writing_rule, delete_writing_rule, update_writing_rule
 
@@ -379,61 +346,6 @@ class OutlineBody(StrictRequest):
 
     text: str
     base: TextBase | None = Field(default=None, description=BASE_DESCRIPTION)
-
-
-class PackageNameBody(StrictRequest):
-    name: str
-
-
-class ModelSettingsTokenBody(StrictRequest):
-    """`POST /packages/import/model-settings`（单 34）：导入回包里给的那个领取码。"""
-
-    token: str = Field(min_length=1)
-
-
-class ExportPart(ResponseModel):
-    key: Literal["core", "collab", "deletedCollab", "history", "index", "modelSettings"] = Field(
-        description="core 正文和设定（必带）/ collab 协作对话（显示中、已归档的）/ deletedCollab 已删除的协作对话 / history 历史版本 / index 索引 / modelSettings 模型设置")
-    bytes: int = Field(description="这一样进包之前多大（字节，没压缩）；协作对话那两样是拿副本真删一遍量的，别的是盘上的文件大小。")
-    required: bool = Field(description="必带（灰着不能取消）：只有 core。")
-    default_included: bool = Field(description="缺省勾不勾（exp 建议：协作对话勾、已删除的不勾、历史勾、索引勾、模型设置不勾）。")
-
-
-class ModelSettingsCount(ResponseModel):
-    profiles: int = Field(description="这台电脑上（导出时）/ 包里（导入时）几个模型档案。")
-    with_key: int = Field(description="其中几个带着 API 密钥。")
-
-
-class ExportParts(ResponseModel):
-    """导出前那一问（`GET /packages/export/parts`，单 34）：每一样多大；模型设置那一样另说几个档案、几个带密钥——不回任何一格的内容。"""
-
-    parts: list[ExportPart]
-    model_settings: ModelSettingsCount
-
-
-class ImportedModelSettingsOffer(ModelSettingsCount):
-    token: str = Field(description="作者点了「加进来」时交回 `POST /packages/import/model-settings` 的领取码；只在这个进程里、30 分钟内、用一次。")
-
-
-class PackageImported(ResponseModel):
-    imported: bool
-    generation: int | None = Field(
-        default=None,
-        description="导进开着的那一本以后的新代次（同切书加一；导进别的那本不加，是 null）。页面记下它，别的标签页手里的旧代次再写被挡下（单子 order-fix-readonly-import）。")
-    model_settings: ImportedModelSettingsOffer | None = Field(
-        description="包里带着模型设置：几个档案、几个带密钥、领取码（单 34，先问作者、点了才加）；没带是 null。")
-
-
-class ModelSettingsExpired(ResponseModel):
-    error: Literal["model_settings_expired"]
-    detail: str
-
-
-class ImportedModelSettingsAdded(ResponseModel):
-    added: int = Field(description="加了几个档案。")
-    renamed: int = Field(description="其中几个和这台电脑上的档案同 id，换了新 id（名字照旧，已有的一个不动）。")
-    choices: list[Literal["agent", "organizer", "writer"]] = Field(
-        description="补上了哪几个选择（对话 / 索引 / 正文模型）：只补这台电脑上还空着的那几格。")
 
 
 class WorksRootBody(StrictRequest):
@@ -845,27 +757,6 @@ class OpenThreadBody(StrictRequest):
 
     kind: Literal["thread", "list", "new"]
     threadId: str | None = None
-
-
-class ManuscriptImportBody(StrictRequest):
-    text: str
-    filename: str | None = None
-    overrides: dict[int, Literal["volume", "chapter", "prose"]] = Field(default_factory=dict)
-
-
-class ManuscriptPreviewBody(StrictRequest):
-    text: str | None = None
-    textHash: str | None = None
-    filename: str | None = None
-    overrides: dict[int, Literal["volume", "chapter", "prose"]] = Field(default_factory=dict)
-
-    @model_validator(mode="after")
-    def require_text_or_hash(self) -> ManuscriptPreviewBody:
-        if self.text is None and self.textHash is None:
-            raise ValueError("text or textHash is required")
-        if self.text is not None and self.textHash is not None:
-            raise ValueError("text and textHash are mutually exclusive")
-        return self
 
 
 class WorkPatch(StrictRequest):
@@ -2315,21 +2206,6 @@ class AutoStepStopBody(StrictRequest):
     runId: str = Field(min_length=1, max_length=_agent.AUTO_RUN_ID_LIMIT)
 
 
-def validate_package_name(name: str, *, require_suffix: bool = False) -> str:
-    if not name.strip() or name in {".", ".."} or name.startswith("."):
-        raise HTTPException(status_code=400, detail="package name must be a visible name")
-    separators = {"/", "\\", os.sep}
-    if os.altsep:
-        separators.add(os.altsep)
-    if any(separator in name for separator in separators):
-        raise HTTPException(status_code=400, detail="package name must not contain a path separator")
-    if require_suffix and not name.endswith(PACKAGE_SUFFIX):
-        raise HTTPException(status_code=400, detail="package name must end in .navelstar")
-    if not require_suffix and PACKAGE_SUFFIX in name:
-        raise HTTPException(status_code=400, detail="后缀由程序加上，不用自己写")
-    return name
-
-
 async def package_generation_guard(request: Request) -> None:
     """Reject stale frontend writes while leaving package-management requests free.
 
@@ -2610,278 +2486,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     search_replace.register(app)
 
-    # 两处导出都回 `no-store`（同数据迁移导出，CONTROL 10-30）：整书 TXT 是整本书的正文、作品包连历史版本，别进浏览器的缓存。
-    # 写成注释不写 docstring：docstring 会进 OpenAPI 的说明、schema.ts 跟着变。
-    @app.get("/export/manuscript", response_model=None)
-    def export_current_manuscript(package: str | None = None) -> Response:
-        selected = selected_package(package)
-        work = load_work(selected)
-        content = export_manuscript_text(work)
-        filename = f"{work['title']}.txt"
-        ascii_filename = "manuscript.txt"
-        disposition = (
-            f'attachment; filename="{ascii_filename}"; '
-            f"filename*=UTF-8''{quote(filename)}"
-        )
-        return Response(
-            content=content,
-            media_type="text/plain",
-            headers={"Content-Disposition": disposition, "Cache-Control": "no-store"},
-        )
-
-    # 导出带哪几样（单 34，合同 contracts/export-pick.json）：正文和设定必带；五个勾的缺省照 exp 的建议（`ExportChoice`）。
-    @app.get("/packages/export", response_model=None)
-    def export_current_package(package: str | None = None, collab: bool = True, deletedCollab: bool = False, history: bool = True,
-                               index: bool = True, modelSettings: bool = False) -> FileResponse:
-        artifact = export_package(selected_package(package), ExportChoice(
-            collab=collab, deleted_collab=deletedCollab, history=history, index=index, model_settings=modelSettings))
-        return FileResponse(
-            artifact,
-            media_type="application/zip",
-            filename="package.navelstar.zip",
-            headers={"Cache-Control": "no-store"},
-            background=BackgroundTask(artifact.unlink, missing_ok=True),
-        )
-
-    @app.get("/packages/export/parts", response_model=None, responses={200: {"model": ExportParts}})
-    def export_current_package_parts(package: str | None = None) -> dict[str, Any]:
-        # 导出前那一问（单 34）：每一样多大。只读，在线的书一个字不动；模型设置只回个数。
-        return export_parts(selected_package(package))
-
-    @app.exception_handler(MigrationRefused)
-    async def migration_refused_handler(_: Any, exc: MigrationRefused) -> JSONResponse:
-        return JSONResponse(status_code=exc.status, content={"error": exc.error, "detail": exc.detail})
-
-    # 数据迁移（作者 10-11）：一次导出 / 导入全部数据，换新版本用。做法和口径在 `backend/data_migration.py` 头上。
-    @app.post("/data-migration/export", response_model=None, responses={200: {"model": DataExportPrepared}})
-    def prepare_data_export() -> dict[str, str]:
-        """导出第一步：打包（这一阵拿着「同时只做一件」那把锁），回取文件用的编号。"""
-        return {"token": prepare_export()}
-
-    @app.get("/data-migration/export/{token}", response_model=None)
-    def download_data_export(token: str) -> FileResponse:
-        """导出第二步：发那份做好的 zip。两分钟里同一个编号重复取都是这一份、发完不删（到点、下一次导出、程序退出时删）；不拿锁、不再打包。
-        `no-store`：里面有服务商的 Key 和全部的书，别进浏览器的缓存。"""
-        artifact, filename = fetch_export(token)
-        return FileResponse(
-            artifact,
-            media_type="application/zip",
-            headers={
-                "Content-Disposition": (
-                    f'attachment; filename="NavelStar-data.zip"; filename*=UTF-8\'\'{quote(filename)}'
-                ),
-                "Cache-Control": "no-store",
-            },
-        )
-
-    @app.post("/data-migration/import", response_model=None, responses={200: {"model": DataImportSummary}})
-    async def stage_data_import(request: Request) -> dict[str, Any]:
-        """第一步：请求体是 zip 的原始字节（同 `/packages/import`），边收边写盘。解开、校验放进线程池，不卡住别的请求。"""
-        from starlette.concurrency import run_in_threadpool
-
-        with one_at_a_time():
-            # 作品文件夹找不到了就先说：别让作者传完一两百 M 才听到。
-            checked_works_root("导入")
-            token, upload = begin_upload()
-            try:
-                with upload.open("wb") as sink:
-                    async for chunk in request.stream():
-                        sink.write(chunk)
-            except BaseException:
-                discard_upload(token)
-                raise
-            return await run_in_threadpool(stage_import, token)
-
-    @app.post(
-        "/data-migration/import/{token}", response_model=None, responses={200: {"model": DataImported}}
-    )
-    def commit_data_import(token: str) -> dict[str, Any]:
-        def close_current() -> int:
-            # 关掉开着的那本书：之后 `GET /work` 回 409 `no_package_selected`，前端回选书页；代次加一，别的标签页手里的旧代次再写会被
-            # `package_generation_guard` 挡下（「别的地方已经切换了作品」）。
-            generation = int(app.state.package_generation) + 1
-            app.state.default_package = None
-            app.state.package_generation = generation
-            app.state.events.publish("package", generation=generation)
-            return generation
-
-        with one_at_a_time():
-            return commit_import(token, close_current)
-
-    @app.delete(
-        "/data-migration/import/{token}", response_model=None, responses={200: {"model": DataImportCancelled}}
-    )
-    def cancel_data_import(token: str) -> dict[str, bool]:
-        with one_at_a_time():
-            cancel_import(token)
-        return {"cancelled": True}
-
-    @app.post("/packages", response_model=None, responses={200: {"model": PackageNameResponse}})
-    def create_package_route(body: PackageNameBody) -> dict[str, str] | JSONResponse:
-        name = validate_package_name(body.name)
-        root = works_root().expanduser().resolve()
-        candidate = (root / f"{name}{PACKAGE_SUFFIX}").resolve()
-        if candidate.parent != root:
-            raise HTTPException(status_code=400, detail="package name escapes works root")
-        # 指定出来的作品文件夹（设置里填的、环境变量指的）不在：不建它，拒绝（CONTROL 10-11 定，接作者朋友换版本那件事）。
-        # 旧设置里那条路径跟着 data 复制到新版，指的地方没了；在那儿建出文件夹、把新书放进去，作者只会更糊涂。
-        # 和设置那一格「不建任何文件夹」（作者 09-08）一个口径。默认的 data 不在是还没建过：照旧首次建出来（09-02 设计 §8.1）。
-        source = works_root_source()
-        if source != "default" and not root.is_dir():
-            return JSONResponse(status_code=409, content={
-                "error": "works_root_missing", "detail": works_root_missing_detail(root, source, "新建"),
-            })
-        root.mkdir(parents=True, exist_ok=True)
-        # 作者打的名字也是作品标题：不带 seed 的话标题是「未命名」，顶栏和书架印的都是它。
-        # 文件夹名照 `validate_package_name` 原样用；标题去掉首尾空白（同顶栏改名）。
-        create_package(candidate, {"title": body.name.strip()})
-        return {"name": candidate.name}
-
-    @app.get("/packages", response_model=None, responses={200: {"model": PackageListResponse}})
-    def list_packages_route() -> dict[str, Any]:
-        root = works_root().expanduser().resolve()
-        packages = package_names(root)
-        current = None
-        selected = app.state.default_package
-        if selected is not None:
-            candidate = Path(selected).expanduser().resolve()
-            if candidate.parent == root and candidate.name in packages:
-                try:
-                    package_db_path(candidate)
-                except PackageError:
-                    pass
-                else:
-                    current = candidate.name
-        details: list[dict[str, Any]] = []
-        # 书架上「上次备份」那一行（`auto_backup.backup_status`）：设置读一次、备份文件夹在不在看一次；只看备份文件夹，不碰书。
-        backups_to = backup_root()
-        backups_there = backups_to is not None and backups_to.is_dir()
-        for name in packages:
-            package_path = root / name
-            backup = (
-                {"state": "off", "at": None}
-                if backups_to is None
-                else auto_backup.backup_status(package_path, backups_to, root_exists=backups_there)
-            )
-            try:
-                details.append({**load_package_detail(package_path), "backup": backup})
-            except (OSError, PackageError, sqlite3.Error):
-                details.append({
-                    "name": name,
-                    "title": name.removesuffix(PACKAGE_SUFFIX),
-                    "chapterCount": None,
-                    "wordCount": None,
-                    "updatedAt": None,
-                    "backup": backup,
-                })
-        return {"packages": packages, "current": current, "details": details}
-
-    @app.post("/packages/select", response_model=None, responses={200: {"model": PackageSelectionResponse}})
-    def select_package_route(body: PackageNameBody) -> dict[str, Any]:
-        name = validate_package_name(body.name, require_suffix=True)
-        root = works_root().expanduser().resolve()
-        candidate = (root / name).resolve()
-        if candidate.parent != root:
-            raise HTTPException(status_code=400, detail="package name escapes works root")
-        package_db_path(candidate)
-        generation = app.state.package_generation + 1
-        save_last_package(name, generation)
-        app.state.default_package = candidate
-        app.state.package_generation = generation
-        app.state.events.publish("package", generation=generation)
-        return {"name": name, "generation": generation}
-
-    @app.post("/packages/import", response_model=None, responses={200: {"model": PackageImported}})
-    async def import_current_package(request: Request, package: str | None = None) -> dict[str, Any]:
-        from .package_transfer import import_package
-
-        payload = b"".join([chunk async for chunk in request.stream()])
-        target = selected_package(package)
-        # 包里带着模型设置（单 34）：暂存在这个进程里，回包只说几个档案和一个领取码；作者点了才调下面那一条加进来。
-        result = import_package(str(target), payload, keep_model_settings=app.state.pending_model_settings.put)
-        current = app.state.default_package
-        if current is None or Path(target).resolve() != Path(current).resolve():
-            return {**result, "generation": None}
-        # 导进开着的那一本 = 整本换成了另一份：代次加一（同切书，单子 order-fix-readonly-import）。别的标签页手里的旧代次再写被
-        # `package_generation_guard` 挡下、说「别的地方已经切换了作品」，不会照旧往换掉之前的那一份上写。开着的页面经推送知道（`package` 事件）。
-        generation = int(app.state.package_generation) + 1
-        save_last_package(Path(current).name, generation)
-        app.state.package_generation = generation
-        app.state.events.publish("package", generation=generation)
-        return {**result, "generation": generation}
-
-    @app.post("/packages/import/model-settings", response_model=None,
-              responses={200: {"model": ImportedModelSettingsAdded}, 404: {"model": ModelSettingsExpired}})
-    def add_imported_model_settings_route(body: ModelSettingsTokenBody) -> dict[str, Any] | JSONResponse:
-        # 作者点了「把包里的模型设置加到这台电脑上」（单 34）：加，不覆盖已有档案（同 id 换新 id）。领取码不认得 / 过期 / 用过 404。只动全局设置。
-        from .settings import add_imported_model_settings
-        value = app.state.pending_model_settings.take(body.token)
-        if value is None:
-            return JSONResponse(status_code=404, content={"error": "model_settings_expired",
-                                                          "detail": "包里的模型设置已经过期了，重新导入一次再加"})
-        return add_imported_model_settings(value)
-
-    @app.post("/import/manuscript/preview", response_model=None, responses={200: {"model": TxtPreviewResponse}})
-    def preview_manuscript(body: ManuscriptPreviewBody, package: str | None = None) -> dict[str, Any]:
-        """拆一份稿子给作者看，**照导进去以后的样子摆**（T2，`txt_import.place_in_book`，同导入那一份）：要看一眼书里现在有没有「未分卷」的章，
-        所以和导入一样认开着的那本书（`package` 不给就是它）；一本书都没开时当空书摆。只读，不写。"""
-        text_hash, split = app.state.manuscript_preview_cache.preview(
-            text=body.text,
-            text_hash=body.textHash,
-            overrides=body.overrides,
-            filename=body.filename,
-        )
-        try:
-            selected: Path | None = selected_package(package)
-        except NoPackageSelectedError:
-            selected = None
-        loose = False
-        if selected is not None:
-            with open_package(selected) as conn:
-                loose = has_loose_chapters(conn)
-        result = place_in_book(split, loose_chapters=loose)
-        # Keep chapter bodies in the in-process preview cache for import/reparse, but
-        # do not send manuscript text back to the browser.  The preview only needs
-        # metadata; rejected rows intentionally retain their existing shape.
-        def preview_chapter(chapter: dict[str, Any]) -> dict[str, Any]:
-            return {key: value for key, value in chapter.items() if key != "text"}
-
-        preview = {
-            **result,
-            "volumes": [
-                {
-                    **volume,
-                    "chapters": [preview_chapter(chapter) for chapter in volume["chapters"]],
-                }
-                for volume in result["volumes"]
-            ],
-            "chapters": [preview_chapter(chapter) for chapter in result["chapters"]],
-            "textHash": text_hash,
-        }
-        return preview
-
-    @app.post("/import/manuscript/extract", response_model=None, responses={200: {"model": WordExtractResponse}})
-    async def extract_manuscript(request: Request, filename: str = "未命名.docx") -> Any:
-        """Word 文档（.docx / .doc / 金山 .wps）→ 纯文本。请求体是文件的原始字节（同 `/packages/import`）。
-
-        只读不写：拿回来的 `text` 接着走 `/import/manuscript/preview` 与 `/import/manuscript`，拆章一套（`word_import.py` 头上）。
-        认不出、读不了的回 400，`detail` 是给作者看的那句话。解析是纯计算，放进线程池，不卡住别的请求。
-        """
-        from starlette.concurrency import run_in_threadpool
-
-        from .word_import import WordImportError, extract_word_text
-
-        payload = b"".join([chunk async for chunk in request.stream()])
-        try:
-            return await run_in_threadpool(extract_word_text, payload, filename)
-        except WordImportError as exc:
-            return JSONResponse(status_code=400, content={"error": exc.code, "detail": exc.message})
-
-    @app.post("/import/manuscript", response_model=None, responses={200: {"model": TxtImportResponse}})
-    def import_manuscript_route(body: ManuscriptImportBody, package: str | None = None) -> dict[str, Any]:
-        target = str(selected_package(package))
-        before_import(target)
-        return import_manuscript(target, body.text, body.overrides, body.filename)
+    transfer.register(app)
 
     @app.get("/settings/works-root", response_model=None, responses={200: {"model": WorksRootResponse}})
     def get_works_root() -> dict[str, Any]:

@@ -738,7 +738,7 @@ def test_import_failure_is_atomic(tmp_path, monkeypatch):
 def test_import_records_before_import_before_write(tmp_path, monkeypatch):
     p = tmp_path / "b.navelstar"
     empty_package(p)
-    import backend.app as m
+    import backend.routes.transfer as m  # 导入正文那条搬进了 routes/transfer.py（SPLITROUTES）
     from backend.history import before_import as before
     from backend.txt_import import import_manuscript as writer
 
