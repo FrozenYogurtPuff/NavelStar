@@ -15,7 +15,7 @@ import { API_BASE } from "./api/client";
  *   页面从后台切回前台（`visibilitychange`，同 `StaleVersionNotice` 那一处）——这几种时候可能漏了事件，订阅的地方各自整份重读（书比一次 revision）。
  *
  * 每一条都带 `generation`（发出那一刻开着的书的代次）：订阅的地方拿它和自己手上那一代比，换过书的旧事件不理（这里不过滤：`ready` 也带代次，
- * 订阅的地方要知道连上的是哪一代）。浏览器不支持 `EventSource` 的（caniuse 远在 95% 以上，`control-tools/browser-audit` 那条线）就不连，页面照旧要刷新。
+ * 订阅的地方要知道连上的是哪一代）。浏览器不支持 `EventSource` 的（caniuse 远在 95% 以上，`tools/control/browser-audit` 那条线）就不连，页面照旧要刷新。
  */
 
 export type RemoteEvent =

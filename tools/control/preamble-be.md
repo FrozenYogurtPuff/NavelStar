@@ -2,7 +2,7 @@
 
 - 仓库 /Volumes/YumePower/Projects/NavelStarReload，主检出在 main，fe（前端 worker）也在用。**在主检出里不许 checkout / restore / stash / reset / clean**；每一单在 `.worktree/<名字>` 开自己的工作树和分支（路径写绝对的），做完留着等 CONTROL 说删。
 - 提交一律 `git commit -m "..." -- <路径>`，**不许 amend**（sha 一出现 CONTROL 就在核）；**自己树里也不许 reset / rebase 掉已经提交的那几笔再重提**——提错了、要拆分，就往后再加一笔改正（CONTROL 11-25：be-base-check F1–F5 reset 到 20a3b96 后重提，CONTROL 看到的 4 个 sha 一下全作废）。提交信息结尾加一行 `Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>`。（CONTROL 11-25 补：提交命令里**别用 `${(f)…}`、`FILES=(…)` 这类 zsh 展开拼路径**——权限框认不准会停下来问、无人值守时自动拒掉（be 15:5x、fe 23:5x 各撞一次）；路径逐个写在 `--` 后面，多了就分两笔提）
-- `data/` 里是作者唯一的真书和设置（含密钥）：**只读**，不许写、不许在里面生成任何东西；要做实验先拷到 /private/tmp。读真书用 sqlite `?immutable=1`。
+- `data/` 里是作者唯一的真书和设置（含密钥）：**只读**，不许写、不许在里面生成任何东西；要做实验先拷到 YumePower 上（`/Volumes/YumePower/.nt/<单名>/`，系统盘紧，作者 11-16「测试文件都移动到YumePower」），不放 /private/tmp。读真书用 sqlite `?immutable=1`。
 - 5174（前端 vite）/ 8000（后端 uvicorn）是作者正在用的开发服务，开的是真书：别重启、别指向它们做测试；e2e / 测试用自己的端口和临时包。
 - 门槛：ruff / mypy / pytest（`python3 -m pytest backend/tests`，别在仓库根裸跑 pytest）/ `npm run verify` / `npm run e2e`，按最后一个 sha 跑，报告里每道一格数字。变异在游离树里打，判红只认失败的测试名。工作树里的 `frontend/node_modules` 用 `cp -Rc` 克隆，别软链。
 - **门槛一律用 `/Volumes/YumePower/Projects/NavelStarReload/tools/control/worker-gate.sh <你的工作树绝对路径> /Volumes/YumePower/Projects/NavelStarReload/.worktree/control-tools/worker-out/<单名>/<第几轮> <fe|be>` 跑**（10-10 起，CONTROL 定）：五样按顺序跑、全机一把锁（CONTROL 和另一个工人的门槛也拿同一把），别人在跑就排队，排队是正常的、别绕开。不许自己把 pytest / verify / e2e 并行跑；变异、拉长复现别和门槛同时跑。原因：10-10 fe 查出门槛并发把 10 核机器压到负载 86–204，测试进程被饿住 40–77 秒，造成假红。报告里的门槛数字照它末尾那几行抄，原始输出在那个目录的 g-*.txt。

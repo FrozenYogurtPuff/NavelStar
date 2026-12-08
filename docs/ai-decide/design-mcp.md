@@ -233,7 +233,7 @@ MCP 工具的提示（annotations）：一律标 `openWorldHint: false`（只碰
 
 ### 4.1 推送：一条 `GET /events`（服务器推送事件，浏览器 `EventSource`）
 
-- **为什么推、不轮询**：要推的只有「后台 → 页面」一个方向；`EventSource` 浏览器自带、断了自己重连，各大浏览器多年前就都支持（「caniuse ≥ 95%」那条线开工时拿 `control-tools/browser-audit` 核一次）；Starlette 的流式回包就能写，不加依赖。轮询 `GET /work` 太重（最大那本书读一次约 80 ms，见 `dispatch` 那段注释），每几秒一次不划算。
+- **为什么推、不轮询**：要推的只有「后台 → 页面」一个方向；`EventSource` 浏览器自带、断了自己重连，各大浏览器多年前就都支持（「caniuse ≥ 95%」那条线开工时拿 `tools/control/browser-audit` 核一次）；Starlette 的流式回包就能写，不加依赖。轮询 `GET /work` 太重（最大那本书读一次约 80 ms，见 `dispatch` 那段注释），每几秒一次不划算。
 - **后台**：进程内一个小广播站（按书分），三种事件，只带 id 和 revision，不带书的内容：
   - `book`：书被外面那一路写了（MCP 采纳 / 撤回），带写完那一刻的 revision 和对话 id；
   - `items`：某条对话的清单变了（记了提议、拒了、采纳了）；
