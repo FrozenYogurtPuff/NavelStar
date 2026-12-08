@@ -16,9 +16,8 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import Field
-from starlette.concurrency import run_in_threadpool
 from starlette.staticfiles import NotModifiedResponse
 
 from . import auto_backup, autosave
@@ -60,20 +59,10 @@ from .cards import (
     write_card_field_values,
     write_card_text,
 )
-from .collab import (
-    read_ai_mode,
-    set_ai_mode,
-)
-from .data_migration import (
-    app_version,
-)
 from .events import Broadcaster
-from .events import parse_last_id as parse_last_event_id
-from .events import stream as event_stream
 from .history import (
     ensure_session_snapshot,
 )
-from .locks import toggle_lock
 from .manuscript import (
     chapter_delete_impact,
     create_chapter,
@@ -97,7 +86,6 @@ from .materials import (
     delete_material,
     reorder_materials,
     update_material,
-    update_work_title,
 )
 from .mcp_server import install as install_mcp
 from .notes import (
@@ -148,8 +136,6 @@ from .plan_request_models import (
 )
 from .request_source import LoopbackOnly
 from .response_models import (
-    AiModeState,
-    AppVersionResponse,
     BeatDeletionResponse,
     BeatStructureChange,
     CardCategories,
@@ -168,7 +154,6 @@ from .response_models import (
     ConceptDeleteImpact,
     ConceptDeletionResponse,
     DeleteImpact,
-    LockToggleResponse,
     NoNextChapter,
     NoteFolderDeletionResponse,
     PlanDeletionResponse,
@@ -180,12 +165,8 @@ from .response_models import (
     TimeNodeLocationImpact,
     TombstonedDeletionResponse,
     TombstonedRevisionResponse,
-    UpdateSeenResponse,
-    UpdateStatus,
-    Work,
-    WorkRevisionResponse,
 )
-from .routes import collab, errors, history, proposals, search_replace, settings, transfer
+from .routes import collab, errors, history, proposals, search_replace, settings, transfer, work
 from .routes.common import (
     PackageGenerationConflict,
     PackageNotInWorksRootError,
@@ -203,10 +184,8 @@ from .storage import (
     CURRENT_SCHEMA_VERSION,
     PackageError,
     PackageNotFoundError,
-    load_work,
     package_names,
     package_schema_version,
-    read_revision,
 )
 from .timeline import (
     CardExistenceInverted,
@@ -425,20 +404,6 @@ class WritingRulePatch(StrictRequest):
     base: WritingRuleBase | None = Field(default=None, description=BASE_DESCRIPTION + "`updatedAt` 不收底稿。")
 
 
-class AiModeBody(StrictRequest):
-    """换档（作者 10-26，单子 order-be-ai-modes）：readonly / review / continuous。全自动模式不存（它是「跑一次」），不收。"""
-
-    mode: Literal["readonly", "review", "continuous"]
-
-
-class LockToggle(StrictRequest):
-    """点一下锁（作者 10-21「锁定」）：锁的哪一种、哪一个；卡的某一版另带 versionKey（时间点 id，最初那一版写 origin）。规矩见 `locks.toggled_locks`。"""
-
-    kind: Literal["volume", "chapter", "beat", "story_line", "plan_node", "time_point", "card", "card_version", "material"]
-    id: str = Field(min_length=1)
-    versionKey: str | None = None
-
-
 class MaterialCreate(StrictRequest):
     id: str
     position: int = Field(ge=0)
@@ -518,13 +483,6 @@ class NoteFolderLocation(StrictRequest):
     """挪一个文件夹：挂到哪个文件夹底下。必填，`null` 就是挪回最外层。"""
 
     parentId: str | None
-
-
-class WorkPatch(StrictRequest):
-    # The sole editable work field is intentionally required; an empty body
-    # should be rejected rather than bumping the revision for no change.
-    title: str
-    base: TitleBase | None = Field(default=None, description=BASE_DESCRIPTION)
 
 
 # 一格字段值（C2）：任意值是字符串，单选是选项 id 或 null，多选是选项 id 的数组。按卡的分类的字段表校验（`field_templates`）。
@@ -948,84 +906,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     proposals.register(app)
 
-    @app.get("/work", response_model=None, responses={200: {"model": Work}})
-    def get_work(
-        package: Annotated[str | None, Query(description="Path to a .navelstar package")] = None,
-    ) -> dict[str, Any]:
-        return load_work(selected_package(package))
-
-    # 推送那一头的两条（设计 docs/ai-decide/design-mcp.md 第四节）：`/events` 是流，`/work/revision` 是断线重连、切回前台时比一次用的小接口
-    # （整本 `GET /work` 太重：最大那本书读一次约 80 ms）。
-    @app.get("/work/revision", response_model=None, responses={200: {"model": WorkRevisionResponse}})
-    def get_work_revision(package: str | None = None) -> dict[str, int]:
-        """书现在的 revision 和开着的书的代次：页面拿它和手上的比，变了才整本重读。"""
-        return {"revision": read_revision(selected_package(package)), "generation": int(app.state.package_generation)}
-
-    @app.get("/events", response_model=None, include_in_schema=False)
-    async def get_events(request: Request) -> StreamingResponse:
-        """后台 → 页面的推送（`events.py`）：先 `ready`（代次、revision），再补发 `Last-Event-ID` 之后漏掉的，之后来一条推一条。只推编号，不推内容。"""
-        package = app.state.default_package
-        revision = None
-        if package is not None:
-            with suppress(PackageError, sqlite3.Error, OSError):  # 书刚被挪走、打不开：照样连上，revision 空着（页面拿 GET /work 的结果为准）
-                revision = await run_in_threadpool(read_revision, package)
-        ready = {"generation": int(app.state.package_generation), "revision": revision}
-        last_id = parse_last_event_id(request.headers.get("last-event-id") or request.query_params.get("lastEventId"))
-        return StreamingResponse(
-            event_stream(app.state.events, last_id, ready, request.is_disconnected),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
-        )
-
-    # ~~全局锁定一个开关（`GET` / `PUT /global-lock`）~~：10-26 起是三个模式（作者 10-26，调研报告第十一节；单子 order-be-ai-modes），界面换成
-    # 下拉以后前端不再调它，10-27 拿掉（单子 order-fe-ai-modes）。书里那一格 `global_lock` 照旧跟着写（`collab.set_ai_mode`），旧版本程序认它。
-
-    @app.get("/app/version", response_model=None, responses={200: {"model": AppVersionResponse}})
-    def get_app_version() -> dict[str, Any]:
-        """服务这边是哪一版（单子 order-stale-page-cache）：便携版是版本号（如 `20261113-1a89081`），开发时是 `dev`。页面拿它和自己打包时记下的版本比，
-        对不上就是浏览器给的旧页面，刷新一次。"""
-        return {"version": app_version()}
-
-    # 本地更新包自动升级（作者 10-27，`backend/updater.py`）：页面打开后读最近一次的结果，作者还没看过就提示一次；关掉提示记成看过了。
-    # 结果在运行文件夹的 data/update-result.json（跟人走，不跟书走）；开发时没有这个文件，读出来是 null、记看过什么都不写。
-    @app.get("/update/status", response_model=None, responses={200: {"model": UpdateStatus}})
-    def get_update_status() -> dict[str, Any]:
-        from .settings import app_data_dir
-        from .updater import read_result
-
-        found = read_result(app_data_dir())
-        if found is None:
-            return {"result": None}
-        return {"result": {
-            "kind": found["kind"], "fromVersion": found["from"], "toVersion": found["to"], "reason": found["reason"],
-            "at": found["at"], "seen": found["seen"],
-        }}
-
-    @app.post("/update/seen", response_model=None, responses={200: {"model": UpdateSeenResponse}})
-    def post_update_seen() -> dict[str, Any]:
-        from .settings import app_data_dir
-        from .updater import mark_seen
-
-        return {"seen": mark_seen(app_data_dir())}
-
-    @app.get("/ai-mode", response_model=None, responses={200: {"model": AiModeState}})
-    def get_ai_mode(package: str | None = None) -> dict[str, Any]:
-        """这本书现在是哪一档（作者 10-26：只读锁定 / 允许修改·复核 / 允许修改·连贯；全自动模式是「跑一次」，不在这里）。没换过档的照旧的只读锁定升上来。"""
-        return read_ai_mode(selected_package(package))
-
-    @app.put("/ai-mode", response_model=None, responses={200: {"model": AiModeState}})
-    def put_ai_mode(body: AiModeBody, package: str | None = None) -> dict[str, Any]:
-        """换档：整本书、所有对话一个档。review / continuous 时「允许修改」的子选项跟着记下；只读锁定那一格（`global_lock`）跟着写，旧版本程序认它。
-        档真变了记一行换档（对话里「从 A 换到 B」）。还在等批准的交接单不动：换到连贯修改，它们也不会自己开写。回换完的那一份。"""
-        return set_ai_mode(selected_package(package), body.mode)
-
-    @app.post("/locks/toggle", response_model=None, responses={200: {"model": LockToggleResponse}})
-    def post_lock_toggle(body: LockToggle, package: str | None = None) -> dict[str, Any]:
-        """点一下（层次多选那一套，`locks.toggled_locks`）：一个事务里写完，回新的 revision 和这一下之后的显式锁。作者从界面点，不经过 AI。"""
-        try:
-            return toggle_lock(str(selected_package(package)), body.kind, body.id, body.versionKey)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    work.register(app)
 
     @app.exception_handler(CardConstraintError)
     async def card_constraint_handler(_: Any, exc: CardConstraintError) -> JSONResponse:
@@ -1150,10 +1031,6 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         return set_card_existence(
             str(selected_package(package)), kind, card_id, body.model_dump(exclude_unset=True, exclude={"base"}), _base_of(body),
         )
-
-    @app.patch("/work", response_model=None, responses={200: {"model": RevisionResponse}})
-    def patch_work(body: WorkPatch, package: str | None = None) -> dict[str, int]:
-        return update_work_title(str(selected_package(package)), body.title, _base_of(body))
 
     @app.post("/writing-rules", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_writing_rule(body: WritingRuleCreate, package: str | None = None) -> dict[str, int]:
