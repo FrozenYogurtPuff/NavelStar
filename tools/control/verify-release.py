@@ -7,8 +7,12 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+# 12-08 进库：路径都在 ctl_env.py（Python 这一侧）/ env.zsh
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ctl_env import REPO_MAIN  # noqa: E402
+
 rel, sha = Path(sys.argv[1]), sys.argv[2]
-repo = Path(os.environ.get("VERIFY_REPO", "/Volumes/YumePower/Projects/NavelStarReload"))  # 试新布局时可指到 worker 的树
+repo = Path(os.environ.get("VERIFY_REPO", str(REPO_MAIN)))  # 试新布局时可指到 worker 的树
 repo_skills = sorted(p.name for p in (repo / "backend/builtin_skills").iterdir() if p.is_dir())
 # 10-27 起新布局（docs/调研-本地更新包自动升级-20261027.md）：NavelStar/versions/<版本>/{runtime,app,VERSION,MANIFEST.json,MANIFEST.sig,update-signing.pub}、
 # NavelStar/versions/current、空的 NavelStar/update/。正式包要用正式公钥签：照升级时核包那一套（backend.release_manifest.inspect_zip）整包核一遍，

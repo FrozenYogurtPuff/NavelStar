@@ -5,10 +5,11 @@
 # 末尾必打 GATE=PASS / GATE=FAIL；各样原始输出在 <输出目录>/g-*.txt。
 set -u
 T=${1:?工作树绝对路径}; OUT=${2:?输出目录}; WHO=${3:-worker}
-PY=/Users/froyo/.local/share/mise/installs/python/3.11.15/bin
+source ${${(%):-%x}:A:h}/env.zsh || exit 2  # 12-08 进库：路径都在 env.zsh
+PY=$CTL_PY_BIN
 mkdir -p $OUT
-source /Volumes/YumePower/Projects/NavelStarReload/.worktree/control-tools/gate-lock.zsh
-source /Volumes/YumePower/Projects/NavelStarReload/.worktree/control-tools/test-tmp.zsh  # 11-16 测试临时文件放 YumePower（EXP-BATCH39）
+source $CTL_DIR/gate-lock.zsh
+source $CTL_DIR/test-tmp.zsh  # 11-16 测试临时文件放 YumePower（EXP-BATCH39）
 gate_lock "$WHO $T"
 gate_unlock_on_exit
 FAIL=0
@@ -21,7 +22,7 @@ $PY/python3 -m ruff check backend > $OUT/g-ruff.txt 2>&1; R=$?; echo "ruff exit=
 $PY/python3 -m mypy backend > $OUT/g-mypy.txt 2>&1; R=$?; echo "mypy exit=$R"; [ $R -ne 0 ] && FAIL=1; tail -1 $OUT/g-mypy.txt
 # 11-04：系统盘只剩几个 G，pytest 默认把每轮约 1.7G 的 tmp_path 留在 /var/folders、还留最近三轮，盘写满过一次。
 # 挪到 YumePower；下一轮开跑时 pytest 自己清空这个目录。不动 TMPDIR（test_data_migration 断言导出包落在 tempfile.gettempdir()）。
-BT=/Volumes/YumePower/.navelstar-gate-tmp/pytest; mkdir -p ${BT:h}
+BT=$CTL_GATE_TMP/pytest; mkdir -p ${BT:h}
 $PY/python3 -m pytest -q -n auto --basetemp=$BT backend/tests > $OUT/g-pytest.txt 2>&1; R=$?; echo "pytest exit=$R"; [ $R -ne 0 ] && FAIL=1; tail -2 $OUT/g-pytest.txt
 cd $T/frontend && npm run verify > $OUT/g-verify.txt 2>&1; R=$?; echo "verify exit=$R"; [ $R -ne 0 ] && FAIL=1
 /usr/bin/grep -E 'Test Files|Tests |FAIL ' $OUT/g-verify.txt | head -8

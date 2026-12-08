@@ -1,7 +1,8 @@
 #!/bin/zsh
 # 等 8000 日志里连续 120 秒没有写请求（POST/PUT/PATCH/DELETE）；有一条就从头数。最多等 20 分钟。
-# 11-05：原来放在 CONTROL 的 scratchpad，重启后被清掉，正本挪到 control-tools。
-L=/Volumes/YumePower/Projects/NavelStarReload/.tmp/backend-8000-dev.log
+# 11-05：原来放在 CONTROL 的 scratchpad，重启后被清掉，正本挪到 control-tools。12-08 起进库，在 tools/control/。
+source ${${(%):-%x}:A:h}/env.zsh || exit 2  # 12-08 进库：路径都在 env.zsh
+L=$REPO_MAIN/.tmp/backend-8000-dev.log
 start=$(date +%s); quiet_from=$start
 n0=$(wc -l < $L)
 while true; do

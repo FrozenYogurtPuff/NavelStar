@@ -14,9 +14,10 @@
 # 标签用 local-<序号>，不用 portable-<序号>：portable.yml 的 release job 碰到同名 Release 会「接着往上挂」并 --clobber，
 # 万一以后又在 GitHub 上触发一次，run 序号撞上就把本机的包盖掉。
 set -euo pipefail
-R=/Volumes/YumePower/Projects/NavelStarReload
-T=$R/.worktree/control-tools
-REL=/Volumes/YumePower/Projects/NavelStar-releases
+source ${${(%):-%x}:A:h}/env.zsh || exit 2  # 12-08 进库：路径都在 env.zsh
+R=$REPO_MAIN
+T=$CTL_DIR
+REL=$CTL_RELEASES
 REPO=FrozenYogurtPuff/NavelStar
 G=/usr/bin/git
 # 序号最大的那个包（portable-N 和 local-N 共用一套序号）。

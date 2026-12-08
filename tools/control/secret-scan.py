@@ -1,5 +1,9 @@
 import json, re, subprocess, sys
-R = "/Volumes/YumePower/Projects/NavelStarReload"
+from pathlib import Path
+# 12-08 进库：路径都在 ctl_env.py（Python 这一侧）/ env.zsh
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ctl_env import REPO_MAIN
+R = str(REPO_MAIN)
 rng = sys.argv[1]
 settings = json.load(open(f"{R}/data/settings.json", encoding="utf-8"))
 keys = set()

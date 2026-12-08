@@ -6,9 +6,13 @@
 # 10-15 起按到达先后发锁（CONTROL）：原来是谁在放锁后先 mkdir 谁拿到，fe 一份 tsc 排了 24 分钟一直被后来的抢先。
 # 现在每个等的人先在 gate.queue 里放一张号（文件名 = 到达时刻-pid），只有号排第一的才去 mkdir；号的主人死了，别人顺手清掉。
 # 锁本身照旧是 gate.lock 那个目录：没拿号的老写法（改之前就在等的那几份）照样互斥，只是不排队。
+#
+# 12-08 进库：锁和号放在运行时目录 $CTL_RUN（env.zsh，默认 <主检出>/.worktree/control-tools），和进库前的老脚本是同一把锁。
+# 调用方没先 source env.zsh 的，这里补上。
+[[ -n ${CTL_RUN:-} ]] || source ${${(%):-%x}:A:h}/env.zsh || return 1
 gate_lock() {
-  local L=${GATE_LOCK_PATH:-/Volumes/YumePower/Projects/NavelStarReload/.worktree/control-tools/gate.lock}
-  local Q=${GATE_QUEUE_PATH:-/Volumes/YumePower/Projects/NavelStarReload/.worktree/control-tools/gate.queue}
+  local L=${GATE_LOCK_PATH:-$CTL_RUN/gate.lock}
+  local Q=${GATE_QUEUE_PATH:-$CTL_RUN/gate.queue}
   local waited=0 holder first t tpid
   mkdir -p $Q
   local ticket="$(date +%s)-$$"

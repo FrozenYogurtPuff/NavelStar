@@ -2,14 +2,16 @@
 # 10-16 依赖升级专用：Python 用 be-deps 工作树的 venv（pydantic-ai 2.56），node_modules 从 be-deps 克隆（vitest 4.1.12）；全局环境一概不碰。
 # CONTROL 门槛：按 sha 在 <仓库>/.worktree/control-gate 里跑后端三件套 + 前端 verify + e2e。
 # 末尾必打 GATE=PASS / GATE=FAIL。用法：gate.sh <sha>
-# 09-28：scratchpad 里的原件被 macOS 定期清理 /private/tmp 删掉了，这一份放在仓库 .worktree/（被 gitignore、不会被清）。
+# 09-28：scratchpad 里的原件被 macOS 定期清理 /private/tmp 删掉了，这一份放在仓库 .worktree/（被 gitignore、不会被清）。12-08 起进库，在 tools/control/。
 set -u
-REPO=/Volumes/YumePower/Projects/NavelStarReload
-S=/private/tmp/claude-501/-Volumes-YumePower-Projects-NavelStarReload/522e7809-2598-4d2c-a7b5-81c9e358253e/scratchpad
+source ${${(%):-%x}:A:h}/env.zsh || exit 2  # 12-08 进库：路径都在 env.zsh
+REPO=$REPO_MAIN
+# 12-08：g-*.txt 原来写在 CONTROL 的 scratchpad（和 gate.sh 同一处），那里会被系统清掉，改放运行时目录
+S=$CTL_RUN/worker-out/control/gate
 mkdir -p $S
 # 10-10 起：全机一把门槛锁，和工人的 worker-gate.sh 共用（见 gate-lock.zsh）
-source $REPO/.worktree/control-tools/gate-lock.zsh
-source /Volumes/YumePower/Projects/NavelStarReload/.worktree/control-tools/test-tmp.zsh  # 11-16 测试临时文件放 YumePower（EXP-BATCH39）
+source $CTL_DIR/gate-lock.zsh
+source $CTL_DIR/test-tmp.zsh  # 11-16 测试临时文件放 YumePower（EXP-BATCH39）
 gate_lock "CONTROL deps $1"
 gate_unlock_on_exit
 DEPS=$REPO/.worktree/be-deps

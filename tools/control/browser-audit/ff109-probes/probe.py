@@ -10,7 +10,11 @@ from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.firefox.service import Service
 
-F = Path(__file__).parent
+# 12-08 进库：Firefox109.app、geckodriver、out/ 不进库，放运行时目录（ctl_env.py 的 CTL_RUN）里同名的这一层
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from ctl_env import CTL_RUN  # noqa: E402
+
+F = CTL_RUN / "browser-audit" / "ff109-probes"
 URL = sys.argv[1]
 OUT = F / os.environ.get("OUT_DIR", "out")
 OUT.mkdir(exist_ok=True)

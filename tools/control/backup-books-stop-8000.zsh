@@ -3,9 +3,10 @@
 # 校验不过：照原命令把 8000 起回去，exit 1。作者 09-15 同意「先备份再升级」（memory backup-book-before-migrating-restart）。
 #   zsh backup-books-stop-8000.zsh <原因>      例：before-locks-schema13
 set -u
-R=/Volumes/YumePower/Projects/NavelStarReload
-B=/Volumes/YumePower/Projects/NavelStar-backups
-PY=/Users/froyo/.local/share/mise/installs/python/3.11.15/bin/python3
+source ${${(%):-%x}:A:h}/env.zsh || exit 2  # 12-08 进库：路径都在 env.zsh
+R=$REPO_MAIN
+B=$CTL_BACKUPS
+PY=$CTL_PY_BIN/python3
 WHY=${1:?原因}
 TS=$(date +%Y%m%d-%H%M%S)
 start_8000() {

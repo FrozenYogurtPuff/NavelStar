@@ -17,8 +17,13 @@ import subprocess
 import sys
 import time
 import urllib.request
+from pathlib import Path
 
-REPO = "/Volumes/YumePower/Projects/NavelStarReload"
+# 12-08 进库：路径都在 ctl_env.py（Python 这一侧）/ env.zsh
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ctl_env import REPO_MAIN  # noqa: E402
+
+REPO = str(REPO_MAIN)
 BRANCH = "collab-sidebar-d"
 LOG, STATE = sys.argv[1], sys.argv[2]
 os.makedirs(STATE, exist_ok=True)

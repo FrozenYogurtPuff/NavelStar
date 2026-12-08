@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """CONTROL 前端变异：<仓库>/.worktree/control-mut 按 sha 打一刀 → 只跑指定 vitest 文件 → 逐字节还原。
 判红只认 vitest JSON 里 failed 的测试名；锚点不唯一即不算数。用法：mut_fe.py <spec.json>
-09-28：scratchpad 里的原件被 macOS 定期清理 /private/tmp 删掉了，这一份放在仓库 .worktree/（被 gitignore、不会被清）。"""
+09-28：scratchpad 里的原件被 macOS 定期清理 /private/tmp 删掉了，这一份放在仓库 .worktree/（被 gitignore、不会被清）。12-08 起进库，在 tools/control/。"""
 import json, subprocess, sys, tempfile
 from pathlib import Path
-REPO = Path("/Volumes/YumePower/Projects/NavelStarReload")
+# 12-08 进库：路径都在 ctl_env.py（Python 这一侧）/ env.zsh
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ctl_env import REPO_MAIN
+REPO = REPO_MAIN
 W = REPO / ".worktree" / "control-mut"
 spec = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 def sh(cmd, cwd=None): return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=1800)
