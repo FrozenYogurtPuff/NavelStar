@@ -547,7 +547,7 @@ def package_db_path(package_path: str | Path) -> Path:
     return db_path
 
 
-# 撞上别的写入时最多等多久（EXP-BATCH2 单 7 · L6）：等不到就是 `database is locked`，接口统一回 503 `write_busy`（`app.py` 的
+# 撞上别的写入时最多等多久（EXP-BATCH2 单 7 · L6）：等不到就是 `database is locked`，接口统一回 503 `write_busy`（`routes/errors.py` 的
 # `database_locked_handler`），前端写队列认它、过一会儿自己重发。~~sqlite3 默认的 5 秒~~：作者存正文撞上一次 AI 采纳，先卡 5 秒再 500。不取
 # plan.py 那一档 250 ms：AI 记提议、采纳这些后端自己的写入没有重发，满负载时一笔正常的写也可能占锁过 250 ms；plan.py 自己那一句照旧盖成 250 ms。
 WRITE_BUSY_TIMEOUT_SECONDS = 1.0
