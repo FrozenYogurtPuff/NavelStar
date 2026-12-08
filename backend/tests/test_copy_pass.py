@@ -141,7 +141,7 @@ def test_the_word_tombstone_never_reaches_the_screen(client: TestClient) -> None
     assert (missing.status_code, missing.json()) == (404, {"error": "not_found", "detail": "这条删除记录不存在。"})
     assert _screen_strings_with("墓碑") == []
     # 守卫自己认得出：同一套扫法扫一个确实上屏的词，扫得到。
-    assert any(one.startswith("app.py:") for one in _screen_strings_with("这条删除记录不存在"))
+    assert any(one.startswith("routes/proposals.py:") for one in _screen_strings_with("这条删除记录不存在"))
 
 
 # 文案单 B 段（作者 11-12 采纳的叫法表）管的那几份：历史、撤回删除、只恢复当前项、每小时自动保存、模型出错那几句。
