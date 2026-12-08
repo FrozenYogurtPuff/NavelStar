@@ -89,7 +89,7 @@ def test_every_route_that_takes_a_package_refuses_one_outside_the_works_folder_a
     app = create_app(default_package=shelf)
     client = TestClient(app)
     routes = _taking_package(app)
-    assert len(routes) > 150  # c6927b3 上清点是 176 条；少一大截说明上面那个筛法不灵了，不是路由少了
+    assert len(routes) > 150  # c6927b3 上清点是 177 条（155 个路径）；少一大截说明上面那个筛法不灵了，不是路由少了
     wrong: list[tuple[str, str, str, int]] = []
     for method, path in routes:
         for given in (elsewhere, missing):
