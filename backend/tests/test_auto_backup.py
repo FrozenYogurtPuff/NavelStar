@@ -173,6 +173,26 @@ def test_a_write_backs_up_and_an_hour_later_the_next_write_backs_up_again_while_
     assert _chapter_text(_unzip_db(zip_path, "work.sqlite3", tmp_path)) == "第三笔。"
 
 
+def test_after_a_restart_the_hour_still_counts_from_the_last_zip_in_the_folder(client: TestClient, tmp_path: Path, dial: Clock) -> None:
+    """判据：后端重启以后（内存里「下次什么时候再看」没了，`forget` 就是这一下）一小时照样从备份文件夹里最新那一份算：不到一小时不备，
+    过了一小时备。变异点：只靠内存记的那个时间、不看文件夹（重启后第一笔写入就再备一份）。"""
+    folder = tmp_path / "backup"
+    folder.mkdir()
+    _point_at(client, folder)
+    _write(client, dial, "重启前。")
+    assert _zips(folder) == {f"巡夜录-{TODAY}.zip": T0}
+
+    auto_backup.forget()
+    dial.now = T0 + 1200
+    _write(client, dial, "重启后二十分钟。")
+    assert _zips(folder) == {f"巡夜录-{TODAY}.zip": T0}
+
+    auto_backup.forget()
+    dial.now = T0 + 3700
+    _write(client, dial, "重启后过了一小时。")
+    assert _zips(folder) == {f"巡夜录-{TODAY}.zip": T0 + 3700}
+
+
 def test_the_next_day_starts_a_second_file(client: TestClient, tmp_path: Path, dial: Clock) -> None:
     """判据：隔天的那一份另起一个文件，前一天的留着。"""
     folder = tmp_path / "backup"
