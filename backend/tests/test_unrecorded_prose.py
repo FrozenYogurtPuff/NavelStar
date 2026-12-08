@@ -21,11 +21,12 @@ from fastapi.testclient import TestClient
 from backend import handoff_store
 from backend import writer as writer_module
 from backend.agent import ROUND_ENDED_WRITING, WRITE_STOPPED
-from backend.app import RECORD_READONLY, create_app
+from backend.app import create_app
 from backend.change_set import list_thread_items
 from backend.collab import set_ai_mode
 from backend.locks import toggle_lock
 from backend.manuscript import delete_chapter
+from backend.routes.collab import RECORD_READONLY
 from backend.storage import create_package
 from backend.writer import MARKED_REASON, author_reason
 
