@@ -1,6 +1,0 @@
-{"file": ".trellis/tasks/08-14-first-version-scope/prd.md", "reason": "第一版范围合同。对象集合、作者闭环与边界以它为准，实现不得超出"}
-{"file": "docs/predecessor.md", "reason": "术语与既有前提：本机网页 + Python 本机服务、.navelstar 项目包、权威状态在包内、派生数据可重建"}
-{"file": "docs/frontend-roadmap.md", "reason": "纵向切片顺序（接后端）就是本树的骨架；并列出了 fixture.ts 与 session.tsx 的正式化方向"}
-{"file": ".trellis/spec/backend/index.md", "reason": "后端六份约定的索引。本树负责把它们从空模板填成真实约定"}
-{"file": ".trellis/spec/frontend/index.md", "reason": "前端既有约定。FE 侧接入 API 时要遵守"}
-{"file": ".trellis/tasks/08-15-relation-cards-injection/prd.md", "reason": "另一棵树的边界。概念/关系/快照/存在区间/投影/上下文清单归它，本树不得重复规划"}

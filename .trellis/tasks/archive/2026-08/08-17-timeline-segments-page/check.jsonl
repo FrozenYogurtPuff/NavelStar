@@ -1,3 +1,0 @@
-{"file": ".trellis/tasks/08-17-timeline-segments-page/prd.md", "reason": "16 条验收逐条核对，重点是空文件夹、拖入拖出、解散只删分组、无 sequence 字段"}
-{"file": ".trellis/tasks/08-15-story-structure-unification/design.md", "reason": "核对不变式：只有一套顺序、folder 不可选、position 同级连续、成环拒绝"}
-{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端质量与测试规范"}

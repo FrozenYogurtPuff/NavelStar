@@ -305,7 +305,7 @@ function summaryOf(
       return styleExamplesSummary(args, lookupCardLabel);
     /*
       「先给方向，再写全文」那一次调用（T8，设计见
-      `.trellis/tasks/09-18-ai-tools-rework/design-t8-directions-first.md`）。
+      `docs/tasks/09-18-ai-tools-rework/design-t8-directions-first.md`）。
 
       **句子里要印出标题**，不是只报个数：作者在「过程」里回看这一步，「给了 3 个方向」
       三次调用长得一模一样，他分不出哪一次给的是哪几个。

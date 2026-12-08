@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 /*
-  让 Playwright 的 Chromium 走「不认」那条兜底路（`.trellis/spec/frontend/browser-support.md`）。拦的是浏览器特性，不碰请求（README 第 1 条
+  让 Playwright 的 Chromium 走「不认」那条兜底路（`docs/spec/frontend/browser-support.md`）。拦的是浏览器特性，不碰请求（README 第 1 条
   不许拦网络）；都要在页面脚本跑之前挂上（`addInitScript`），同不认的浏览器一打开就是那个样子。
 */
 

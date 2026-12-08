@@ -1,4 +1,0 @@
-{"file": ".trellis/tasks/08-15-story-structure-unification/design.md", "reason": "共享合同：时间轴树与 pointRank（第 2 节）、当前故事时间五层与冲突不猜（第 3 节）"}
-{"file": ".trellis/tasks/08-15-story-structure-unification/prd.md", "reason": "源需求 12、13 与产品决策，尤其时序图两种横轴模式的原始描述"}
-{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "测试约定：fixture 保持自洽而坏状态按 initialNodes 注入、按可及名查询、纯函数须覆盖拒绝分支"}
-{"file": ".trellis/spec/frontend/type-safety.md", "reason": "派生值不落库、叙述位置只经 narrativeIndex/spanRange 的既有约定"}

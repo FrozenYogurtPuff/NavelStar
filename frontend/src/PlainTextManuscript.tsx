@@ -66,7 +66,7 @@ import type {
  * （油墨只剩 2.71px），下沿贴死自己这行的字顶。作者看到的「压着上一行」就是它。
  *
  * 量法与原始数据在
- * `.trellis/tasks/archive/2026-09/08-30-beat-range-drag-in-adjust/research/label-gap-measure.md`。
+ * `docs/tasks/archive/2026-09/08-30-beat-range-drag-in-adjust/research/label-gap-measure.md`。
  */
 const BEAT_LABEL_HEIGHT = 12;
 
@@ -157,7 +157,7 @@ export function paragraphGapOffsets(text: string): number[] {
 
 /**
  * 这个浏览器认不认 `text-indent: … each-line`（Chrome 146、Firefox 121 起；caniuse 全球约 88%，不到作者 10-20 定的 95%，
- * `.trellis/spec/frontend/browser-support.md`）。不认的浏览器把整条 `text-indent` 声明丢掉——设几字都不缩进（真 Firefox 109 里核过：
+ * `docs/spec/frontend/browser-support.md`）。不认的浏览器把整条 `text-indent` 声明丢掉——设几字都不缩进（真 Firefox 109 里核过：
  * 样式里根本没有这一格）。那时走兜底：每段开头一个占位（`paragraphIndentStyle`）。
  */
 export function supportsEachLineIndent(): boolean {

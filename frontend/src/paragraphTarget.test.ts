@@ -16,7 +16,7 @@ import {
 
 /**
  * 改正文按段落定位（T4-b，设计见
- * `.trellis/tasks/09-18-ai-tools-rework/design-t4-paragraph-addressing.md`）。
+ * `docs/tasks/09-18-ai-tools-rework/design-t4-paragraph-addressing.md`）。
  *
  * 老写法是抄一段原文当锚点；新写法说段号。这一份问的是**采纳那一侧**：段号切对了没有、
  * 采纳当下还核不核校验头、越界怎么办、老条目有没有被带跑。

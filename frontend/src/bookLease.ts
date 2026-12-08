@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
  * 同一本书开两页（EXP-BATCH2 单 4 · H5，作者 11-03 定 D-2）：后打开的那一页只能看、不能写，顶上说「这本书在另一个页面里开着」；那一页关了以后这一页能接着写。
  * ~~两页都能写、旧页写入被拒~~：作者没选那一种。
  *
- * 用浏览器的 Web Locks（`navigator.locks`，MDN 兼容数据按 caniuse 全球用量算 96.57%，Chrome 69 / Firefox 96 / Safari 15.4 起；`.trellis/spec/frontend/browser-support.md`
+ * 用浏览器的 Web Locks（`navigator.locks`，MDN 兼容数据按 caniuse 全球用量算 96.57%，Chrome 69 / Firefox 96 / Safari 15.4 起；`docs/spec/frontend/browser-support.md`
  * 那条 ≥ 95% 的线以上）：每一本书一把锁，名字是书的包名。先开的那一页拿着它直到这一页关掉（或者换了书），后开的那一页拿不到（`ifAvailable`）就只能看，同时
  * 排队等它——先开的那一页一关，浏览器把锁交给它，它就能写了（锁随页面一起放，崩了也放）。
  *

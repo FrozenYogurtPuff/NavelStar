@@ -2,6 +2,9 @@
 
 > 这个工程用 Orca + Trellis 组织多个 AI 智能体协作。
 > 由 CONTROL 会话维护。最后更新 2026-08-26。
+>
+> **2026-12-08 补：Trellis 已停用。** 下文凡是 Trellis 的步骤（任务状态、journal、`task.py`）都不再适用；
+> 历次任务的需求、设计和工作记录只当存档，放在 `docs/tasks/`，编码规矩在 `docs/spec/`。
 
 ---
 
@@ -129,7 +132,7 @@ Coordinator 之间**不直接联系**，它们把跨树的问题交给你。你�
 
 ## 8 · 放行开工
 
-规划产物齐 + 人明确批准，才让它 `task.py start`。**建任务的许可不是开工的许可。**
+规划产物齐 + 人明确批准，才让它开工。**立项的许可不是开工的许可。**
 
 ## 9 · 收尾：交给人看，不要自动合并
 
@@ -193,7 +196,7 @@ ls <任务目录>/research/
 | `terminal send` 返回的 `ok: false` / `agent_prompt_stalled` | **骗人**——消息其实已经完整落进终端。真因是**对方当时在忙（实测两次都是正在 auto-compact）**，输入被排队，compact 结束后照常执行。这个码的意思是「对方在忙、已排队」，不是「没送到」——**别重发，会变成两条**。**失败的返回值和成功的返回值一样不可信**：一律回头 `terminal read` 看屏幕 |
 | 只 curl `127.0.0.1:<port>` | **会骗人**——Vite 常常只监听 IPv6 `[::1]`，`127.0.0.1` 拿到 000 而 `localhost` 是 200。**先 `lsof -nP -iTCP -sTCP:LISTEN` 看它到底听在哪个地址族**，再决定用什么主机名去 curl |
 
-**用一个新探针之前，先拿一个「你确知在干活」的对象做对照。** 上面那两个骗人的都是靠对照才发现的——**它们对任何输入都给同一个答案**，而那正是「不会失败的检查」在运维上的样子（见 `.trellis/spec/guides/can-this-check-fail.md`）。
+**用一个新探针之前，先拿一个「你确知在干活」的对象做对照。** 上面那两个骗人的都是靠对照才发现的——**它们对任何输入都给同一个答案**，而那正是「不会失败的检查」在运维上的样子（见 `docs/spec/guides/can-this-check-fail.md`）。
 
 
 **发现有人干完了没被收走、或有人停在不该停的地方，直接去踢**（不变量二：报告不等于停下）。
@@ -231,19 +234,18 @@ ls <任务目录>/research/
 
 ## 1 · 开工前先读三样
 
-这份文件、`docs/conventions/worktree-naming.md`、以及你那棵树相关的既有任务目录（`.trellis/tasks/` 与 `archive/`）。**别重新推导已经想过的东西。**
+这份文件、`docs/conventions/worktree-naming.md`、以及你那棵树相关的既有任务目录（`docs/tasks/` 与 `archive/`）。**别重新推导已经想过的东西。**
 
 ## 2 · 规划，然后停下等批
 
-产物：`prd.md` / `design.md` / `implement.md` / 两个 jsonl。
+产物：`prd.md` / `design.md` / `implement.md`。
 
 **规划阶段不许派 worker。** 报给 CONTROL，等人批。报的时候**把你自己做的每一个决策逐条列出**，别埋在正文里——人要逐条理解才批。
 
 ## 3 · 拿到放行之后，按顺序做
 
-1. `task.py start`
-2. **planning baseline commit 落到你的特性分支** —— 必须在开第一个子 worktree 之前，否则子分支的 base 上没有规划产物
-3. `orca orchestration run-create` —— **建你自己的 Run**
+1. **planning baseline commit 落到你的特性分支** —— 必须在开第一个子 worktree 之前，否则子分支的 base 上没有规划产物
+2. `orca orchestration run-create` —— **建你自己的 Run**
 
 **绝不要 `run-use` 绑到上层的 Run。** 那会静默顶掉上层的协调者绑定，而且上层收不到任何提示。
 
@@ -378,11 +380,11 @@ orca tab create --url http://localhost:$PORT --json
 
 合并由 CONTROL 在主 checkout 执行。
 
-## 10 · Trellis 收尾
+## 10 · ~~Trellis 收尾~~
 
-父任务与全部 child 归档、`status`/`completedAt`/`branch`/`commit` 齐全、spec 沉淀、journal 已记、清掉自己 session 的 active-task 指针、释放 worker 终端。
+Trellis 2026-12-08 停用，这一步不用做了：没有任务状态要归档，也没有 active-task 指针要清。
 
-**journal 记「判断错的地方」，不要记「做了什么」** —— 做了什么 git log 里都有。
+留下来的只有一条：**工作记录记「判断错的地方」，不要记「做了什么」** —— 做了什么 git log 里都有。
 
 ## 11 · 你的卡片
 
@@ -411,7 +413,7 @@ orca worktree set --worktree active --workspace-status todo|in-progress|in-revie
 
 ```
 波1·BE 退回返修。8 条问题，3 条硬伤（空种子致测试恒真 / 交接接口是死代码 / 根层唯一约束失效）。
-复核报告 .trellis/tasks/08-23-work-package-and-read/research/review-01.md
+复核报告 docs/tasks/08-23-work-package-and-read/research/review-01.md
 已派 Claude 评审返修，worktree bb-be-w1-work-package-and-read。
 决策：退回返修，协调端定。无需 CONTROL 拍板。
 ```
@@ -444,10 +446,8 @@ orca worktree set --worktree active --workspace-status todo|in-progress|in-revie
 
 任务书里应当写了这些；没写就问你的 Coordinator：
 
-1. `python3 ./.trellis/scripts/task.py start <任务名>`
-2. 补 `.trellis/.developer`（被 gitignore，新 worktree 没有）：`name=<开发者>` / `initialized_at=<ISO>`
-3. 前端线：`cd frontend && npm ci`
-4. 验证命令：`npm run typecheck` / `npm run test:run` / `npm run build`
+1. 前端线：`cd frontend && npm ci`
+2. 验证命令：`npm run typecheck` / `npm run test:run` / `npm run build`
 
 ## 2 · 只动被指定的文件
 

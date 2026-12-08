@@ -337,7 +337,7 @@ function flash(card: HTMLElement) {
  *   才解钉。在导航条上按指针、按键不算——那是在用导航条。
  * - 落稳：`scrollend` 与页面回到前台（`visibilitychange`）时看一眼，没到位就直接写到位——「到位」按钉着的那张卡此刻的位置重算
  *   （~~跳的那一刻算的那个 `scrollTop`~~：半路上面长高过就不对了，`roundTracking.ts` 抬头有量的数）。不认 `scrollend` 的浏览器
- *   （Safari 26.2 之前，caniuse 全球约九成认；作者 10-20 定的标准是 95%，`.trellis/spec/frontend/browser-support.md`）：滚动停了
+ *   （Safari 26.2 之前，caniuse 全球约九成认；作者 10-20 定的标准是 95%，`docs/spec/frontend/browser-support.md`）：滚动停了
  *   `SCROLL_IDLE_MS` 没再动就当停下，走同一个 `settle`。认的浏览器照旧只听 `scrollend`，不起定时器。
  * - `railHeight`：轨道那一栏多高——侧栏可视高度和对话那一片本身取小的那个，轨道 sticky 在里面、竖向居中。
  *

@@ -44,7 +44,7 @@ const dot = () => screen.getByTestId("save-status").textContent ?? "";
  * 之前还是之后，取决于那一次的微任务排布（`test-setup.ts` 开头警告的正是这件事）。
  * 同步断言「删掉的那一行不在屏幕上了」于是问不出任何东西——它在回滚把那一行放回来
  * 之前就已经看过一眼了，所以桩回什么它都绿。
- * 按 `.trellis/spec/guides/can-this-check-fail.md`：**绿只有在红可达时才是信息。**
+ * 按 `docs/spec/guides/can-this-check-fail.md`：**绿只有在红可达时才是信息。**
  *
  * `submit` 是同步把这一档推成「保存中」的（`writeQueue.ts:443`），所以「不再是保存
  * 中」就是这一笔已经收场——成了是「已保存」，砸了是「未保存」。

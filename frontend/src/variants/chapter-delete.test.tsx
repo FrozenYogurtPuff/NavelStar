@@ -32,7 +32,7 @@ import { railButton, railLabel } from "./railTestKit";
  * 区间那一条），删章的分支它也没有：不桩，第 2 步当场读失败，每一条都会走进「这次
  * 没能算出来」那一支——那种绿什么都没守住。下面这个桩记状态：`cleared` 按种子真数
  * 一遍，所以「对账对不上」是可以被造出来的，不是永远对得上
- * （`.trellis/spec/guides/can-this-check-fail.md`）。
+ * （`docs/spec/guides/can-this-check-fail.md`）。
  */
 
 type Call = { url: string; method: string };

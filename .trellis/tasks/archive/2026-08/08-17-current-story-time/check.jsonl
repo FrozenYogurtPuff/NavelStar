@@ -1,3 +1,0 @@
-{"file": ".trellis/tasks/08-17-current-story-time/prd.md", "reason": "验收标准逐条核对，重点是节拍级优先、冲突跳层、选定只本轮生效"}
-{"file": ".trellis/tasks/08-15-story-structure-unification/design.md", "reason": "核对四层顺序与 carried 预计算约束是否被遵守"}
-{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端质量与测试规范"}

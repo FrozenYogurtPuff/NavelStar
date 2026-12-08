@@ -1237,7 +1237,7 @@ function spliceAt(text: string, start: number, length: number, insert: string): 
 }
 
 /**
- * 按段号定位那一路（T4，设计见 `.trellis/tasks/09-18-ai-tools-rework/design-t4-paragraph-addressing.md`）。
+ * 按段号定位那一路（T4，设计见 `docs/tasks/09-18-ai-tools-rework/design-t4-paragraph-addressing.md`）。
  *
  * 老写法是**抄一段原文当锚点**：AI 要把要改的那一段一字不差地抄进参数里，抄错一个标点
  * 就变成「原文已变」。新写法改成说段号——「替换第 5–7 段」「在第 3 段后插入」「删除第

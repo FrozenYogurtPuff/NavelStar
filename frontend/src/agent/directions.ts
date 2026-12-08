@@ -1,6 +1,6 @@
 /**
  * 「先给方向，再写全文」里那几个可以点的方向（T8-b，设计见
- * `.trellis/tasks/09-18-ai-tools-rework/design-t8-directions-first.md` 第 3 节）。
+ * `docs/tasks/09-18-ai-tools-rework/design-t8-directions-first.md` 第 3 节）。
  *
  * 作者说一句「这段写得克制一点」，AI 不再直接写三份全文（三千字的一段要写九千字，
  * 而其中两份从第一句就不是他要的），改成先调 `offer_directions` 给 2–3 个方向、每个

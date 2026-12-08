@@ -1,3 +1,0 @@
-{"file": ".trellis/tasks/08-15-chronology-chart/prd.md", "reason": "18 条验收逐条核对，重点是三档视觉、一列多点、空列虚线、墨迹强度、无拖拽"}
-{"file": ".trellis/tasks/08-15-story-structure-unification/design.md", "reason": "核对纵轴用 pointRank、tier 来源于 currentStoryTime 而非自行推导"}
-{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端质量与测试规范"}

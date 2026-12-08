@@ -1,5 +1,0 @@
-{"file": ".trellis/tasks/08-23-backend-backfill/prd.md", "reason": "跨 child 验收标准那 10 条是集成验收的检查表"}
-{"file": ".trellis/tasks/08-23-backend-backfill/design.md", "reason": "权威/派生分家、级联规则、id 与冲突约定、与 08-15 的边界，都是评审要照的镜子"}
-{"file": ".trellis/spec/backend/error-handling.md", "reason": "错误信息不得含正文与密钥（08-14 PRD:250）是硬约束，评审必查"}
-{"file": ".trellis/spec/backend/logging-guidelines.md", "reason": "同上，日志侧"}
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端 lint/typecheck/test 命令与禁止写法"}

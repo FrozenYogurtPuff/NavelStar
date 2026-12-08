@@ -49,7 +49,7 @@ function stub() {
  *
  * jsdom 的 `Range` 没有 `getClientRects`，`syncSelection` 一进去就抛——不补的话光标
  * 压根报不出来，「没有光标时粘贴按不动」会因为「这条路根本不通」而绿，不是因为守住
- * 了什么（`.trellis/spec/guides/can-this-check-fail.md`）。所以下面每一条用到光标的
+ * 了什么（`docs/spec/guides/can-this-check-fail.md`）。所以下面每一条用到光标的
  * 都带一步正向对照：先看见那颗按钮**活过来**，再问它别的。
  */
 const rangeProto = Range.prototype as unknown as {

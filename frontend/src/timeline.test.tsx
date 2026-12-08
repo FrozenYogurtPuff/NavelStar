@@ -22,7 +22,7 @@ import { withoutBase } from "./test-fixtures/withoutBase";
  * 遍——写入模型 `extra="forbid"`、id 必须是 ULID、父级必须是文件夹、移动要给目标
  * 父级下的整组兄弟各一次、解散只认文件夹。一个一律点头的桩会让「`PATCH` 里没有
  * `parentId`」这条永远绿，无论代码把什么塞进请求：那种测试**不可能变红**，也就什么
- * 都没守住（`.trellis/spec/guides/can-this-check-fail.md`）。
+ * 都没守住（`docs/spec/guides/can-this-check-fail.md`）。
  */
 
 type Call = { url: string; method: string; body: Record<string, unknown> | null };
@@ -778,7 +778,7 @@ describe("时间轴 · 失败之后屏幕不许撒谎", () => {
  * 形状是：**先成功一次 → 再让一次毫不相干的写入失败 → 断言前一次的成果还在。**
  * 问的是「这一次成功有没有真的推进已确认值」——没推进的话它在本地状态上完全看
  * 不出来，直到下一次别人的失败把这一片整个打回去
- * （`.trellis/spec/guides/can-this-check-fail.md` 第 4 例）。
+ * （`docs/spec/guides/can-this-check-fail.md` 第 4 例）。
  */
 describe("时间轴 · 已确认值跟着每一次成功往前走", () => {
   it("建过的时刻，不因为下一次不相干的失败被抹掉", async () => {
@@ -816,7 +816,7 @@ describe("时间轴 · 已确认值跟着每一次成功往前走", () => {
    * **挪的是 t1，不是 t0，这一条是刻意的。** t0 是 sf1 底下唯一一个，把它挪走腾
    * 空的那一组就是空的——「腾空那组也要跟着往前走」这句断言在空集上不可能失败，
    * 那种测试看着在守、实际什么都没守住
-   * （`.trellis/spec/guides/can-this-check-fail.md`）。挪 t1 则留下 t2 与 sf3 要
+   * （`docs/spec/guides/can-this-check-fail.md`）。挪 t1 则留下 t2 与 sf3 要
    * 从 1、2 补成 0、1。
    */
   it("移动过的位置，不因为下一次不相干的失败被打回去", async () => {

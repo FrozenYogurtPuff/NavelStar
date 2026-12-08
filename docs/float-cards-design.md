@@ -241,7 +241,7 @@ type CardTemplate<E> = {
 - 去重按条目 id：手动加了的 id，自动那一条就不出（`session.tsx:7695-7709`）。
 - 发送：`renderContextList(list)` 把勾着的渲成一整段字（`contextList.ts:1078`），放在 `forwardedProps.contextText` 里随每一句发（`agent/transport.ts:94-139`）；**后端原样贴进本轮说明，不截断**（`backend/agent.py:1561-1574`）。`backend/context_list.py` 不在聊天这条路上，只给模型那个 `read_context_list` 工具用。
 - 右侧「上下文」卡：抬头「上下文 · N 项」、展开是 `ContextPanel`；只有 📌 的行有 ×。
-- 规矩（`.trellis/spec/frontend/context-list.md`）：一样东西一条；屏幕上勾着的每一行必须一字不差出现在发出去的字里（`margin-panel.test.tsx` 守）。
+- 规矩（`docs/spec/frontend/context-list.md`）：一样东西一条；屏幕上勾着的每一行必须一字不差出现在发出去的字里（`margin-panel.test.tsx` 守）。
 
 **打算**：
 - **来源**：`useFloatLayout()` → 所有窗口（**开着的和最小化的都算**）→ 各自**当前那个标签页**的卡 → 模板 `context()` 给出条目 id + section → 一份 `floatAdditions`。**不塞进 `session.contextAdditions`**，作为 `applyContextOverrides` 的**第三个来源**单独传进去，带来源标记 `"float"`。这样：不算「已手动改动 N 处」、重置不会清掉它们、关窗口就自然没了。

@@ -33,7 +33,7 @@ import type {
  *
  * 下面两条**对照**是同样的桩、同样的拖动,只把文本换成真有空行分段的。
  * 没有它们,上面两条的红只能证明「什么都没发生」,不能证明缺陷存在
- * (`.trellis/spec/guides/can-this-check-fail.md`)。
+ * (`docs/spec/guides/can-this-check-fail.md`)。
  */
 
 /** 每行 5 个字。jsdom 没有排版,「行」是这里定义出来的。 */

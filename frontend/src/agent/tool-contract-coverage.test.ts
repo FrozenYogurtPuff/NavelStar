@@ -24,7 +24,7 @@ import { basisLine } from "./toolSummary";
  *
  * **四处都不报错、不红**，屏幕上只是悄悄少了点东西。T7 要把 42 个工具合并成 22 个、旧名字
  * 直接消失，这四处会一起踩中——所以在改名之前先补成硬门槛。清单见
- * `.trellis/tasks/09-18-ai-tools-rework/research/t7-frontend-surface.md`。
+ * `docs/tasks/09-18-ai-tools-rework/research/t7-frontend-surface.md`。
  *
  * ## 两种表，两种问法
  *

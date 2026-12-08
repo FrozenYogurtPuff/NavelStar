@@ -189,7 +189,7 @@ async function shoot(page: Page, name: string) {
 }
 
 /*
-  第二遍：首行缩进 2 字、浏览器不认 `each-line`（Chrome 146 / Firefox 121 之前，`.trellis/spec/frontend/browser-support.md`）——正文预览里每段
+  第二遍：首行缩进 2 字、浏览器不认 `each-line`（Chrome 146 / Firefox 121 之前，`docs/spec/frontend/browser-support.md`）——正文预览里每段
   开头多了缩进的占位（`PlainTextManuscript` 的 `paragraphIndentStyle`），在 diff 上打字、撤销一处、采纳、撤回，落进提议和书里的字照样一个不差。
 */
 for (const fallback of [false, true]) {

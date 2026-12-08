@@ -1,7 +1,0 @@
-{"file": ".trellis/spec/backend/logging-guidelines.md", "reason": "思考内容是作者的正文，绝不许为了调试打进日志——这份写死了什么不能进日志"}
-{"file": ".trellis/spec/backend/error-handling.md", "reason": "messages_json 解不开那一支是降级不是抛错；错误信息里不许带正文片段"}
-{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "RoundCard 的折叠块与摘要句要按本项目现有组件写法"}
-{"file": ".trellis/spec/frontend/type-safety.md", "reason": "segments 的类型与 contract.ts 的编译期断言按这份的模式加"}
-{"file": ".trellis/spec/guides/can-this-check-fail.md", "reason": "十条判据每条都要能证伪；这份是判据写法的判准"}
-{"file": ".trellis/spec/guides/mutation-verification-guide.md", "reason": "证伪改坏怎么做、怎么还原（cp 备份，不用 git checkout）"}
-{"file": ".trellis/spec/guides/write-the-reason-next-to-the-code.md", "reason": "rounds.test.ts:110 改写必须把理由写进注释，不许默默改绿"}

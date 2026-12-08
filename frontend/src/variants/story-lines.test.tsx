@@ -27,7 +27,7 @@ import { VariantA } from "./VariantA";
  * **这个文件必须自己桩 `fetch`。** `test-setup.ts` 的缺省桩对 GET 一律抛，删线的预检
  * 它没有：不桩，每一条都会走进「这次没能算出来」那一支，确认框里念几个数就再也测不
  * 到了。下面这个桩按种子真数一遍，所以「服务端报回来的数」和「屏幕上念出来的数」是
- * 两件可以对不上的事（`.trellis/spec/guides/can-this-check-fail.md`）。
+ * 两件可以对不上的事（`docs/spec/guides/can-this-check-fail.md`）。
  */
 
 type Call = { url: string; method: string };

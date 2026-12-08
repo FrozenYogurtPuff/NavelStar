@@ -89,8 +89,9 @@ backend/          Python 3.11 + FastAPI。打开 .navelstar 包，GET /work 出�
   history.py        全局历史版本：VACUUM INTO 快照、还原、保留策略
 frontend/         React 19 + Vite + Tailwind。手写领域模型 + 生成的传输层
 contracts/        两侧共用的黄金用例（投影语义，Python 与 TS 各跑一遍）
-docs/             跨特性文档：前端演进路线、与前作的对照、命名规范、backlog
-.trellis/         任务、规格与工作记录（见下）
+docs/             跨特性的设计与调研文档
+  spec/             分层的编码规矩（写代码前读）
+  tasks/            历次任务的需求、设计、调研与工作记录（存档）
 ORCHESTRATION.md  多智能体编排约定：三层职责、通信协议、坑表
 ```
 
@@ -110,18 +111,20 @@ derived/          派生数据，可从权威状态重建
 
 ## 权威文档在哪
 
-这份 README 只讲怎么上手。**产品与设计的说法只有一份，都在 `.trellis/` 下**，
+这份 README 只讲怎么上手。**产品与设计的说法只有一份，都在 `docs/` 下**，
 这里不复述——复述就是第二份说法，迟早分叉。
 
 | 想知道 | 去读 |
 | --- | --- |
-| 第一版做到哪为止、验收条 | `.trellis/tasks/archive/2026-09/08-14-first-version-scope/prd.md` |
-| 计划树 / 时间轴 / 当前故事时间 / 时态投影的合同 | `.trellis/tasks/archive/2026-09/08-15-story-structure-unification/design.md` |
-| 写代码前的分层规矩 | `.trellis/spec/backend/index.md`、`.trellis/spec/frontend/index.md` |
-| 通用的思考方法 | `.trellis/spec/guides/`（**先读 `can-this-check-fail.md`**） |
+| 第一版做到哪为止、验收条（2026-09-13 全部勾完） | `docs/tasks/archive/2026-09/08-14-first-version-scope/prd.md` |
+| 计划树 / 时间轴 / 当前故事时间 / 时态投影的合同 | `docs/tasks/archive/2026-09/08-15-story-structure-unification/design.md` |
+| 写代码前的分层规矩 | `docs/spec/backend/index.md`、`docs/spec/frontend/index.md` |
+| 通用的思考方法 | `docs/spec/guides/`（**先读 `can-this-check-fail.md`**） |
+| 第一版之后逐日做了什么 | `docs/tasks/09-18-ai-tools-rework/implement.md` |
+| 各份任务文档现在是什么状态 | `docs/tasks/README.md` |
 | 多智能体怎么协作 | `ORCHESTRATION.md` |
 
-`.trellis/spec/guides/can-this-check-fail.md` 值得单独点名：
+`docs/spec/guides/can-this-check-fail.md` 值得单独点名：
 这个项目被同一个形状反复咬过——**检查是对的，但它答不出另一种答案**。
 绿色只有在红色可达时才是信息。
 
@@ -129,17 +132,17 @@ derived/          派生数据，可从权威状态重建
 
 ## 现在做到哪了
 
-**已经进包、刷新还在**：卷 / 章 / 正文 / 节拍 / 计划树 / 时间轴 / 设定卡与关系卡 / 资料。
+第一版范围的 33 条验收 2026-09-13 全部勾完（上表第一行）。之后加的东西不在那份范围里，逐日记在
+`docs/tasks/09-18-ai-tools-rework/implement.md`；每次试用包的更新说明写在对应的 GitHub Release 上。
 
-**正在建**（`the-agent-proposes` 特性分支）：
+到 2026-11-30（试用包 `local-45`）为止的大件：
 
-- **对话式协作**：agent 在页边与作者对话，可调五个只读工具（搜正文 / 读一章 / 读设定卡 / 读计划节点 / 读资料卡），
-  每个工具的返回都按**当前故事时间投影**后给出——问一张「此刻尚未出现」的卡不会剧透。
-- **全局历史版本**：正文、计划、时间轴、设定、资料整体存档与还原，可完整撤销。
-- **变更清单**（下一波）：agent 的写工具**不写、只暂存**；作者预览、逐项挑拣、可手改、可要下一版，确认后才落到作品上。
-
-**还没做**：正文与节拍、计划树、时间轴三片的写入接线（`wire-the-writes` 特性分支在做）。
-在它合入之前，这三处的改动刷新会丢。
+- **写作**：卷 / 章 / 节拍 / 正文，全书搜索与替换，章节拆分合并，TXT / Word 导入，整书导出 TXT。
+- **故事计划与世界观**：故事线、大纲、时间轴、时序图；设定卡与关系卡按当前故事时间投影；参考资料、笔记。
+- **协作**：AI 的改动一律先成提议，作者应用后才落到书上，可撤回。可另选正文模型（先出交接单）和索引模型
+  （每章摘要、名字、未收的线）；支持 OpenAI 兼容、Anthropic、Gemini 三种协议；外面的 AI 工具可经 MCP 接入。
+- **历史**：全书与单项的历史版本、比较、还原，单章拿回。
+- **工作台与分发**：左右两组标签页、浮窗、主题；解压即用包，带签名的本地升级。
 
 ---
 

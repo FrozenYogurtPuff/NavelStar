@@ -5,7 +5,7 @@ import { manuscriptLook, paragraphIndentOffsets, PlainTextManuscript, type Manus
 import { PreviewManuscript } from "./variants/PreviewManuscript";
 
 /**
- * 首行缩进的兜底（作者 10-20 定的标准：caniuse 全球完整支持 ≥ 95%，不到就特性检测 + 兜底，`.trellis/spec/frontend/browser-support.md`）。
+ * 首行缩进的兜底（作者 10-20 定的标准：caniuse 全球完整支持 ≥ 95%，不到就特性检测 + 兜底，`docs/spec/frontend/browser-support.md`）。
  * `text-indent: … each-line` 全球约 88%（Chrome 146、Firefox 121 起），不认的浏览器把整条声明丢掉：那时每段开头一个不含字的占位
  * （`PlainTextManuscript` 的 `paragraphIndentStyle`）。jsdom 的 `CSS.supports` 什么都回真，「不认」靠把它对 `each-line` 改成回假。
  *

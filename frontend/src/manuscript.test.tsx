@@ -30,7 +30,7 @@ import { withoutBase } from "./test-fixtures/withoutBase";
  * 所以桩不是「一律回 200」。下面那个假包把 `backend/manuscript.py` 的三条校验
  * 照抄了一遍——范围要落在**已存**正文里、一章的范围要整组给齐、组内不许重叠。
  * 一个一律点头的桩会让「先发正文」这条测试永远绿，无论代码把顺序写成什么样：
- * 那种测试**不可能变红**，也就什么都没守住（`.trellis/spec/guides/can-this-check-fail.md`）。
+ * 那种测试**不可能变红**，也就什么都没守住（`docs/spec/guides/can-this-check-fail.md`）。
  */
 
 type Call = { url: string; method: string; body: Record<string, unknown> | null };
@@ -1007,7 +1007,7 @@ describe("正文 · 写不进去的时候", () => {
  * jsdom 的 `Range` 没有 `getClientRects`，`syncSelection` 一进去就抛——装了
  * 守卫和没装守卫，从外面看都是「什么都没发生」。**不是断言写松了，是被观测的
  * 行为压根没发生。** 那样的负向断言不可能变红，也就什么都没守住
- * （`.trellis/spec/guides/can-this-check-fail.md`）。补上之后那条路才真的通，
+ * （`docs/spec/guides/can-this-check-fail.md`）。补上之后那条路才真的通，
  * 下面第一步的正向对照才立得住——去掉这两行，那一步当场塌。
  */
 function withCaretGeometry(run: () => void) {

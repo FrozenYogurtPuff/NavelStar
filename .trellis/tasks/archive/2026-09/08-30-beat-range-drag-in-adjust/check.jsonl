@@ -1,8 +1,0 @@
-{"file": ".trellis/spec/guides/mutation-verification-guide.md", "reason": "复评第一件事:implement.md 第 4 节九条变异的红/绿记录在不在、是不是逐条真跑过。守卫存在不等于守卫守得住"}
-{"file": ".trellis/spec/guides/can-this-check-fail.md", "reason": "逐条核每个新断言:把对应的实现改回去,它是不是真的红。尤其 M4——问它在 jsdom 里凭什么会红"}
-{"file": ".trellis/tasks/archive/2026-09/08-25-wire-the-writes/research/batch5-diagnosis.md", "reason": "对照定位报告核实现是不是打在同一个点上(:1048 的早退,不是补字符),别把已经排除掉的线索二当成新发现报上来"}
-{"file": ".trellis/tasks/archive/2026-09/08-30-beat-range-drag-in-adjust/design.md", "reason": "对照已定的取舍与记账那张表,避免把用户已经明确接受的代价(调整模式下不能划词送改写、原地按下不写范围)当成缺陷报上来"}
-{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "交叉评审专门盯重复实现:有没有出现第二套吸附逻辑、第二条切节拍的路径、第二个拖动状态机"}
-{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端评审主要依据;含死代码与禁用模式"}
-{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "组件 props 契约:reason 扩联合之后消费端有没有被迫改,初始选区模式那一支是不是逐字未变"}
-{"file": ".trellis/tasks/archive/2026-09/08-25-wire-the-writes/research/coordinator-decisions.md", "reason": "C4/C5 记着集成的 6 个冲突面与克制口径。复评要查 diff:writes.ts 必须零改动,VariantAWrite.tsx 必须只有提示语一处"}

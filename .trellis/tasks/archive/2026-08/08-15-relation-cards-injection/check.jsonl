@@ -1,5 +1,0 @@
-{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "评审的主要依据"}
-{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "组件形状与复用边界的评审依据"}
-{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "交叉评审要专门盯重复实现，本任务已有一处前科"}
-{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "「此刻」的跨页隔离与清单的稀疏覆盖都是跨层不变式"}
-{"file": ".trellis/tasks/08-15-relation-cards-injection/research/coordinator-state-report.md", "reason": "对照真实完成度与已知偏离，避免把已知问题当新发现，也避免漏掉那条假通过的测试"}

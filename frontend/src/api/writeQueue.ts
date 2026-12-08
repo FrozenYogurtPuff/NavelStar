@@ -426,7 +426,7 @@ export { WRITE_DELAY };
  * 一句话必须回答三件事：**哪一样东西 · 它现在什么状态 · 为什么**（规格 4.2）。
  *
  * **任何一片都不许自己拼失败句子。** 理由与
- * `.trellis/spec/frontend/quality-guidelines.md:51` 讲上下文清单措辞时是同一条：
+ * `docs/spec/frontend/quality-guidelines.md:51` 讲上下文清单措辞时是同一条：
  * 第二份拷贝在写下的那天看着是对的，之后就会和第一份分叉，而分叉是看不见的。
  */
 function subjectOf({ scope, subject }: WriteDescription): string {

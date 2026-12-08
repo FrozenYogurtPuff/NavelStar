@@ -21,7 +21,7 @@ import { withoutBase } from "./test-fixtures/withoutBase";
  * 一遍——写入模型 `extra="forbid"`、id 必须是 ULID、插入点必须落在兄弟组的范围
  * 里、重排必须给整组兄弟各一次。一个一律点头的桩会让「body 里没有 textRefs」
  * 这条永远绿，无论代码把什么塞进请求：那种测试**不可能变红**，也就什么都没守住
- * （`.trellis/spec/guides/can-this-check-fail.md`）。
+ * （`docs/spec/guides/can-this-check-fail.md`）。
  */
 
 type Call = { url: string; method: string; body: Record<string, unknown> | null };

@@ -12,7 +12,7 @@ import { endSentence, failedLine, failureReason, GENERIC_FAILURE_SENTENCE, isAsc
 /**
  * 历史版本面板背后的全部判断，一条 React 都不含。
  *
- * 分出来的理由是这棵树被同一个形状咬过七次（`.trellis/spec/guides/can-this-check-fail.md`）：
+ * 分出来的理由是这棵树被同一个形状咬过七次（`docs/spec/guides/can-this-check-fail.md`）：
  * 「哪些排在上面」「这一条显示成什么时间」「确认框该说什么」都是能有答案对错的判断，
  * 埋在组件里就只能靠点一遍界面去验，而那种测试问的是渲染、答的是渲染。
  * 放在这里，每一条判断都能被单独喂一个输入、单独看它出什么。

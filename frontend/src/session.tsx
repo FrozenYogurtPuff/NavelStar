@@ -6419,7 +6419,7 @@ function SessionState({
    * **对账那一份要在清空之前算，而且要把对应正文算进去**：后端 `delete_story_line`
    * 回的 `deleted` 是「线 + 整批节点 + 整批对应正文」，只拿线自己去比，「服务端多删
    * 了几处 / 少删了几处」永远看不出来——那种对账不可能变红
-   * （`.trellis/spec/guides/can-this-check-fail.md`）。
+   * （`docs/spec/guides/can-this-check-fail.md`）。
    *
    * **选中落在哪，三个 setter 一起动。** 切线这件事在界面上一直是
    * `setLineId` + `setPlanFocus(null)` + `setNodeId(根层第一个)` 成对调的（见
@@ -7262,7 +7262,7 @@ function SessionState({
     /**
      * 对账用的两份账**都在清空之前算**，理由同 `deleteTimeNode`：清完再数，数出来
      * 的永远是空的，那种对账不可能变红
-     * （`.trellis/spec/guides/can-this-check-fail.md`）。
+     * （`docs/spec/guides/can-this-check-fail.md`）。
      *
      * `deleted` 只有这一章自己：卷不动，同卷里活下来的那几章只是重新编号，没有被
      * 删。`cleared` 是跟着一起没了的两组行——后端显式删掉指向这一章的 `text_ref`，
@@ -9089,7 +9089,7 @@ function SessionState({
     /**
      * 对账用的两份账**都在清空之前算**，而且都从清空前的状态算：清完再数，数出来
      * 的永远是空的，那种对账不可能变红
-     * （`.trellis/spec/guides/can-this-check-fail.md`）。
+     * （`docs/spec/guides/can-this-check-fail.md`）。
      */
     const expectedDeleted = [...doomed];
     const expectedCleared = clearedAccount(doomed);
@@ -10157,7 +10157,7 @@ function SessionState({
     /**
      * 十个槽一个不落。**漏掉哪一个，那一片的已确认值就还停在还原前**，下一次不
      * 相干的写入失败会把它整片打回旧世界——和「登记了但没接线」是同一个洞，只是
-     * 从另一个门进来（`.trellis/spec/guides/can-this-check-fail.md` 第 4 例）。
+     * 从另一个门进来（`docs/spec/guides/can-this-check-fail.md` 第 4 例）。
      */
     chapterTextSlot.commit(
       Object.fromEntries(

@@ -9,7 +9,7 @@ import { railItem } from "./lib/nav";
 /**
  * 浏览器支持按「caniuse 全球完整支持 ≥ 95%，不到就特性检测 + 兜底」补齐的那几处（作者 10-20：「验证下现在用的特性是否在 caniuse >= 95%
  * 的范围内，或对于不支持的特性是否准备了 polyfill。如果绝大多数都可以的话，就按照这个标准来。」；标准写在
- * `.trellis/spec/frontend/browser-support.md`）。
+ * `docs/spec/frontend/browser-support.md`）。
  *
  * 跑的是 Playwright 的 Chromium，它三样都认；**兜底那条路靠在页面上把那一样「变成不认」走到**（README 第 1 条不许拦网络，这里拦的是
  * 浏览器特性，不碰请求）。每一样都同时守着认的浏览器那条原路：兜底不许把原路换掉。

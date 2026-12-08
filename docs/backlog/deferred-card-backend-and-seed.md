@@ -1,5 +1,7 @@
 # 临时状态：设定卡与关系卡的后端缺位，前端用种子数据顶着
 
+> **已结（2026-12-08 标）。** 设定卡与关系卡的后端早已接上，前端不再用种子数据顶着（`withDeferredCards` 已删）。留着只作记录。
+
 > 由 CONTROL 会话维护。2026-08-24 记。
 > **这是一个已知的、有意为之的临时状态，不是缺陷。** 但它会骗人，所以记在这里。
 
@@ -47,6 +49,6 @@ function withDeferredCards(loaded: Work): Work {
 - 删掉 `session.tsx` 的 `withDeferredCards`
 - 一并检查 `withMockedPanels` 是否也该退场
 - 用 `backend-backfill` 交出的三样交接物：包布局、迁移怎么加、级联钩子怎么注册
-  （见 `.trellis/tasks/08-23-work-package-and-read/research/handoff-to-08-15.md`）
+  （见 `docs/tasks/08-23-work-package-and-read/research/handoff-to-08-15.md`）
 
 代码注释已写明：去掉 `withDeferredCards` 之后世界观页仍能正确渲染，只是空的。

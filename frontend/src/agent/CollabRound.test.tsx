@@ -1051,7 +1051,7 @@ describe("一轮 · 失败与重试（D15）", () => {
 
 /**
  * 「先给方向，再写全文」那几个可点的选项（T8-b，设计见
- * `.trellis/tasks/09-18-ai-tools-rework/design-t8-directions-first.md`）。
+ * `docs/tasks/09-18-ai-tools-rework/design-t8-directions-first.md`）。
  *
  * 方向**不是提议**：不进变更清单、没有采纳 / 放弃、不画 diff（设计 §7）。这一节连这
  * 一条一起钉住。

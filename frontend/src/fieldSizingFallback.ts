@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 /**
  * `field-sizing: content` 的兜底（作者 10-20 定的标准：caniuse 全球完整支持 ≥ 95%，不到就特性检测 + 兜底，见
- * `.trellis/spec/frontend/browser-support.md`）。`field-sizing` 全球约 87%：Firefox 152、Safari 26.2 之前都不认。
+ * `docs/spec/frontend/browser-support.md`）。`field-sizing` 全球约 87%：Firefox 152、Safari 26.2 之前都不认。
  *
  * 只给**一行起步、`overflow: hidden`** 的那种框用（大纲节点标题，`OutlineWorkbench`）：不认的浏览器里它停在 `rows={1}` 那一行高，
  * 长标题折行以后只露第一行，后面的看不见、也滚不动。别处的 `field-sizing`（摘要、设定卡描述、`AgentPicker`）不认时退回「最矮那一档 +
