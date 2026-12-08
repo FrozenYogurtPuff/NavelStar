@@ -85,6 +85,8 @@ type Call = {
   body: Record<string, unknown> | null;
   /** 这一笔带上去的代次。没挂那个头就是 `undefined`。 */
   generation: string | undefined;
+  /** 上传那个头（`X-NavelStar-Upload`，后端 `page_key.RAW_UPLOADS`）。没带就是 `undefined`。 */
+  upload: string | undefined;
 };
 
 /**
@@ -135,6 +137,7 @@ function stubTransfer(answers: Answers = {}) {
             ? (JSON.parse(init.body) as Record<string, unknown>)
             : null,
         generation: headers[PACKAGE_GENERATION_HEADER],
+        upload: headers["X-NavelStar-Upload"],
       };
       calls.push(call);
       // **按去掉查询串的路径分派。** 把包名挪回查询串那个变异照样能被应答，于是它
@@ -400,7 +403,7 @@ describe("导入之前的那道确认", () => {
  */
 describe("导入成功之后：屏幕上得是新包那一份", () => {
   it("作品名和设定卡都换掉了，回执当场出现，面板关掉，整页一次都不重载", async () => {
-    const { reload } = stubTransfer();
+    const { reload, calls } = stubTransfer();
     const panel = await openTransferPanel();
 
     // 阳性对照：这两处现在显示的是**导入前**那一份。
@@ -437,6 +440,8 @@ describe("导入成功之后：屏幕上得是新包那一份", () => {
     //    照样绿——而在真浏览器里作者失去的是整棵树和他没进包的一切。
     expect(reload).not.toHaveBeenCalled();
     expect(window.sessionStorage.getItem(RESTORE_NOTICE_KEY)).toBeNull();
+    // ⑦ 那一笔上传带着上传的头：后端没见到它就 403（EXP-BATCH46 第 5 条）。
+    expect(importCalls(calls).map((call) => call.upload)).toEqual(["1"]);
   });
 
   /**

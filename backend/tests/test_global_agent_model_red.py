@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -48,7 +49,11 @@ def test_agent_choice_is_global_and_package_snapshot_is_only_display_record(tmp_
 def test_legacy_package_query_is_ignored_for_the_snapshot_target(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     current = tmp_path / "current.navelstar"
-    other = tmp_path / "other.navelstar"
+    # 另一本放在作品文件夹里：`?package=` 只收书单上的书和开着的那一本（EXP-BATCH46 第 5 条），放在别处会被 409 拒掉、根本走不到下面要看的那一处。
+    # 这里要看的是：收下了，也不拿它当存设置的目标。
+    works = Path(os.environ["NAVELSTAR_WORKS_HOME"])
+    works.mkdir(parents=True, exist_ok=True)
+    other = works / "other.navelstar"
     seed_package(current)
     seed_package(other)
     _profiles_config(tmp_path / "config", [{

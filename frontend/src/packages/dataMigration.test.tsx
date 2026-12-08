@@ -38,7 +38,7 @@ vi.mock("./DataMigrationPanel", async (importOriginal) => {
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
 
-type Call = { method: string; path: string; body: unknown };
+type Call = { method: string; path: string; body: unknown; upload?: string };
 
 const OTHER = "第二部.navelstar";
 const GENERATION = "7";
@@ -75,7 +75,7 @@ function stubBackend(start: {
       const method = (init?.method ?? "GET").toUpperCase();
       const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : (init?.body ?? null);
       const path = url.split("?")[0];
-      calls.push({ method, path, body });
+      calls.push({ method, path, body, upload: (init?.headers as Record<string, string> | undefined)?.["X-NavelStar-Upload"] });
       if (method === "GET" && path === "/api/work") {
         if (state.current === null) return json(409, { error: "no_package_selected", detail: "还没有选择作品" });
         return json(200, { ...work, packageName: state.current }, { [PACKAGE_GENERATION_HEADER]: GENERATION });
@@ -243,6 +243,8 @@ describe("导入", () => {
     const staged = migrationCalls(calls).find((call) => call.method === "POST");
     expect(staged?.path).toBe("/api/data-migration/import");
     expect(staged?.body).toBeInstanceOf(File);
+    // 带着上传的头：后端没见到它就 403（EXP-BATCH46 第 5 条）。
+    expect(staged?.upload).toBe("1");
     const summary = panel.querySelector<HTMLElement>("[data-migration-summary]");
     expect(summary).not.toBeNull();
     const books = within(summary!).getByRole("list", { name: "要导入的书" });

@@ -35,6 +35,8 @@ from backend.package_transfer import DEBUG_RECORD_TABLES
 from backend.settings import user_settings_path
 from backend.storage import seed_package
 
+from .conftest import book_in_works_root
+
 MODEL = "fake-model-1"
 THREAD = "work~01EXPORTDEBUG000000000001"
 FOCUS = {"kind": "work"}
@@ -246,7 +248,7 @@ def test_an_imported_package_shows_every_round_as_before_the_record(book: dict[s
     client = book["client"]
     for name, payload, ids in (("shown", _export(client), book["ids"][1:]),
                                ("every", _export(client, collab=True, deletedCollab=True), book["ids"])):
-        target = tmp_path / f"{name}.navelstar"
+        target = book_in_works_root(f"{name}.navelstar")  # `?package=` 只收书单上的书（EXP-BATCH46 第 5 条）：另一本建在作品文件夹里
         seed_package(target)
         imported = client.post("/packages/import", params={"package": str(target)}, content=payload)
         assert imported.status_code == 200, imported.text

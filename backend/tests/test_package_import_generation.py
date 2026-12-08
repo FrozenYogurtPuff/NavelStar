@@ -15,6 +15,8 @@ from backend.app import create_app
 from backend.settings import last_package_generation, save_last_package
 from backend.storage import seed_package
 
+from .conftest import book_in_works_root
+
 GENERATION = "X-NavelStar-Package-Generation"
 
 
@@ -85,7 +87,7 @@ def test_importing_without_the_header_still_works_and_into_another_book_does_not
     app, client = _client(seeded)
     payload = _export(client)
     assert client.post("/packages/import", content=payload).json()["generation"] == 5
-    other = tmp_path / "另一本.navelstar"
+    other = book_in_works_root("另一本.navelstar")  # `?package=` 只收书单上的书（EXP-BATCH46 第 5 条）：另一本建在作品文件夹里
     seed_package(other)
     elsewhere = client.post("/packages/import", params={"package": str(other)}, content=payload)
     assert elsewhere.status_code == 200, elsewhere.text

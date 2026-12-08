@@ -137,13 +137,15 @@ def page_key_on_test_clients(isolate_user_environment: None) -> Generator[None, 
     给了开发钥匙（`NAVELSTAR_DEV_PAGE_KEY`）、请求带着同一串的头。测试里直接建的 `TestClient`（九百多处）扮的就是网页，走开发钥匙那一条（CONTROL 11-26：
     开发钥匙只给测试自己起的后端，world.ts / conftest）：每条测试现生成一串放进环境变量，每一次发请求之前（`build_request`，`request` 和 `stream`
     都经过它）在要钥匙的那几种请求上带上那个头。不走 cookie：cookie 要先有设置里那一把（`settings.page_key` 会生成、写设置文件），「被拒什么都不改」
-    那几条测试比的是设置文件的字节。专门测「不带钥匙」的那几条把 `client.bare = True`，就不带。只在测试里。"""
+    那几条测试比的是设置文件的字节。专门测「不带钥匙」的那几条把 `client.bare = True`，就不带。只在测试里。
+
+    读原始字节的那三条上传（`page_key.RAW_UPLOADS`）另带 `X-NavelStar-Upload` 头：网页（`frontend/src/api/writes.ts`）发这三条时带着它；`bare` 的也不带。"""
     import secrets
     from urllib.parse import urlsplit
 
     from starlette.testclient import TestClient
 
-    from backend.page_key import DEV_ENV, HEADER, guarded
+    from backend.page_key import DEV_ENV, HEADER, RAW_UPLOADS, UPLOAD_HEADER, guarded
 
     original = TestClient.build_request
 
@@ -154,12 +156,22 @@ def page_key_on_test_clients(isolate_user_environment: None) -> Generator[None, 
         key = os.environ.get(DEV_ENV)
         if key and not getattr(self, "bare", False) and guarded(str(method).upper(), path):
             request.headers[HEADER.decode("latin-1")] = key
+        if not getattr(self, "bare", False) and str(method).upper() == "POST" and path in RAW_UPLOADS:
+            request.headers[UPLOAD_HEADER.decode("latin-1")] = "1"
         return request
 
     with pytest.MonkeyPatch.context() as patched:
         patched.setenv(DEV_ENV, secrets.token_urlsafe(24))
         patched.setattr(TestClient, "build_request", build_request)
         yield
+
+
+def book_in_works_root(name: str) -> Path:
+    """作品文件夹里一本书的路径（书还没建，作品文件夹先建好）。`?package=` 只收书单上的书和开着的那一本（`app.package_param_guard`，EXP-BATCH46
+    第 5 条）：测试要用 `?package=` 指另一本书时，把那本书建在这里——conftest 每条测试都把作品文件夹指到它自己的临时目录（`NAVELSTAR_WORKS_HOME`）。"""
+    root = Path(os.environ["NAVELSTAR_WORKS_HOME"])
+    root.mkdir(parents=True, exist_ok=True)
+    return root / name
 
 
 def page_key_headers() -> dict[str, str]:

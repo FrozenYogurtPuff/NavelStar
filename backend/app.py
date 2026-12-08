@@ -2419,6 +2419,7 @@ async def history_write_guard(request: Request) -> None:
         # 不打「当天第一次改动前」那个点，也不走下面的 `after_write`（不然点一下「立即备份」会顺带算成一笔写入、触发每小时自动保存和下一次备份）。
         return
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not request.url.path.startswith("/history"):
+        # 走到这里的 `?package=` 已经过了 `package_param_guard`（app 级依赖的第一个）：作品文件夹里的书，或者开着的那一本。
         package = request.query_params.get("package") or request.app.state.default_package
         if package is not None:
             try:
@@ -2437,6 +2438,43 @@ async def history_write_guard(request: Request) -> None:
 
 class NoPackageSelectedError(Exception):
     """The process is running without a currently selected work package."""
+
+
+class PackageNotInWorksRootError(Exception):
+    """`?package=` 指的既不是作品文件夹里的书，也不是开着的那一本（`package_param_guard`）。"""
+
+
+PACKAGE_NOT_IN_WORKS_ROOT = "这本书不在作品文件夹里。"
+
+
+def package_param_allowed(value: str, current: Path | None) -> bool:
+    """`?package=` 收不收：开着的那一本（`app.state.default_package`：启动时指定的，或者切书切到的），或者作品文件夹里已有的书（和书单同一个判定，
+    `storage.package_names`）。路径解不开（空字节、太长、转圈的链接）一律不收。"""
+    try:
+        candidate = Path(value).expanduser().resolve()
+        if current is not None and candidate == Path(current).expanduser().resolve():
+            return True
+        root = works_root().expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return candidate.parent == root and candidate.name in package_names(root)
+
+
+def package_param_guard(request: Request) -> None:
+    """`?package=` 限到作品文件夹（EXP-BATCH46 第 5 条；11-03 EXP-SEC1 延后的那一条）。
+
+    ~~什么路径都收~~：`selected_package` 和下面的 `history_write_guard` 拿到就用，指一个不存在的路径，读接口会在那里建出协作库、写接口会先在那里打
+    「当天第一次改动前」的点。前端从来不传这个参数（开着哪本由切书那一条说了算），只有测试和手打的请求会带。
+
+    排在 app 级依赖的**第一个**：被拒的请求不进别的依赖、不进路由，什么目录都不建。同名参数带了几个就看几个（FastAPI 取最后一个，别的也不放过）；
+    空的照旧当没带（下游 `package or default_package`）。
+    """
+    given = [value for value in request.query_params.getlist("package") if value]
+    if not given:
+        return
+    current = request.app.state.default_package
+    if not all(package_param_allowed(value, current) for value in given):
+        raise PackageNotInWorksRootError
 
 
 def startup_package() -> Path | None:
@@ -2604,7 +2642,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     app = FastAPI(
         title="NavelStar Backend",
         version="0.1.0",
-        dependencies=[Depends(package_generation_guard), Depends(history_write_guard)],
+        dependencies=[Depends(package_param_guard), Depends(package_generation_guard), Depends(history_write_guard)],
         lifespan=reopen_last_package,
     )
     app.state.default_package = Path(default_package).expanduser() if default_package else None
@@ -2642,6 +2680,13 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         return JSONResponse(
             status_code=409,
             content={"error": "no_package_selected", "detail": "还没有选择作品"},
+        )
+
+    @app.exception_handler(PackageNotInWorksRootError)
+    async def package_not_in_works_root_handler(_: Any, __: PackageNotInWorksRootError) -> JSONResponse:
+        return JSONResponse(
+            status_code=409,
+            content={"error": "package_not_in_works_root", "detail": PACKAGE_NOT_IN_WORKS_ROOT},
         )
 
     @app.exception_handler(FutureSchemaError)

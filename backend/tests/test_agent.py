@@ -3182,8 +3182,9 @@ def test_dispatch_recap_requires_true_include_recap_flag(
 
 
 def test_author_work_does_not_expose_chapter_recap(seeded: Path) -> None:
-    with TestClient(create_app()) as client:
-        response = client.get("/work", params={"package": str(seeded)})
+    # 书走启动参数：`?package=` 只收作品文件夹里的书和开着的那一本（EXP-BATCH46 第 5 条），`seeded` 在临时目录里。
+    with TestClient(create_app(seeded)) as client:
+        response = client.get("/work")
     assert response.status_code == 200
     assert all("chapter_summary" not in chapter for chapter in response.json()["chapters"])
 

@@ -67,7 +67,7 @@ function mirror(text: string) {
 }
 
 type Body = { text: string; filename: string; overrides: Record<string, string> };
-type Extract = { url: string; bytes: number[] };
+type Extract = { url: string; bytes: number[]; upload?: string };
 
 function stub(onExtract: (sent: Extract) => Response | Promise<Response> = () =>
   json(200, { text: EXTRACTED, filename: "稿子.docx", format: "docx" })) {
@@ -87,6 +87,7 @@ function stub(onExtract: (sent: Extract) => Response | Promise<Response> = () =>
         const sent = {
           url,
           bytes: Array.from(new Uint8Array(init?.body as ArrayBuffer)),
+          upload: (init?.headers as Record<string, string> | undefined)?.["X-NavelStar-Upload"],
         };
         extracts.push(sent);
         return onExtract(sent);
@@ -157,6 +158,8 @@ describe("判据一 · Word 先读成字，再走 TXT 那一条", () => {
     expect(extracts[0].url).toBe(
       `/api/import/manuscript/extract?filename=${encodeURIComponent("稿子.docx")}`,
     );
+    // 带着上传的头：后端没见到它就 403（EXP-BATCH46 第 5 条）。
+    expect(extracts[0].upload).toBe("1");
     // 预览的 body：字是读出来的那一份，文件名是作者选的那一个。
     expect(previews[0]).toEqual({ text: EXTRACTED, filename: "稿子.docx", overrides: {} });
     // 灰字那一行就是送出去的文件名。

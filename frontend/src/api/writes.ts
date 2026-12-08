@@ -1782,6 +1782,13 @@ export async function exportPackage(pick: ExportPick): Promise<Fetched<PackageAr
 }
 
 /**
+ * 发原始字节的那三条（导入作品包、数据迁移导入、读 Word）要带的头（后端 `page_key.RAW_UPLOADS`，EXP-BATCH46 第 5 条）。值是什么不要紧，要的是
+ * 「带了」：别的网页跨源加这种头，浏览器要先发预检，后端不答，请求就发不出来；收 JSON 的那些靠 `Content-Type: application/json` 本来就要预检。
+ * 不带就 403 `upload_header`。
+ */
+export const UPLOAD_HEADERS: Record<string, string> = { "X-NavelStar-Upload": "1" };
+
+/**
  * 整包导入。**破坏性**：后端会把 `work.sqlite3` 连同可携带的那几个文件整个换掉。
  *
  * `payload` 直接就是作者选的那个 `File`：读成 `ArrayBuffer` 再发一遍，等于把整个
@@ -1790,7 +1797,7 @@ export async function exportPackage(pick: ExportPick): Promise<Fetched<PackageAr
  */
 export async function importPackage(payload: Blob): Promise<Fetched<PackageImported>> {
   const answered = await answeredOf(
-    await attempt("/packages/import", { method: "POST", body: payload }),
+    await attempt("/packages/import", { method: "POST", headers: UPLOAD_HEADERS, body: payload }),
   );
   const read = checked(answered, isPackageImported, "导入作品包");
   if (!read.ok) return read;
@@ -2036,7 +2043,7 @@ function isDataImported(value: unknown): value is DataImported {
  * **这一步什么都不动**；作者看过摘要点「导入」才走 `commitDataImport`，点「取消」走 `cancelDataImport`。
  */
 export async function stageDataImport(payload: Blob): Promise<Fetched<DataImportSummary>> {
-  const answered = await answeredOf(await attempt("/data-migration/import", { method: "POST", body: payload }));
+  const answered = await answeredOf(await attempt("/data-migration/import", { method: "POST", headers: UPLOAD_HEADERS, body: payload }));
   return checked(answered, isDataImportSummary, "数据迁移的摘要");
 }
 
@@ -3770,6 +3777,7 @@ export async function extractManuscript(
   const answered = await answeredOf(
     await attempt(`/import/manuscript/extract?filename=${encodeURIComponent(filename)}`, {
       method: "POST",
+      headers: UPLOAD_HEADERS,
       body: bytes,
     }),
   );
