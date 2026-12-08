@@ -1,0 +1,33 @@
+#!/bin/zsh
+# 工人门槛（10-10 起 fe / be 一律用这一份）：在自己的工作树里按顺序跑 ruff → mypy → pytest → verify → e2e，
+# 全机一把锁（见 gate-lock.zsh），别的门槛在跑就排队。不许自己把几样并行跑。
+# 用法：worker-gate.sh <工作树绝对路径> <输出目录绝对路径> <fe|be>
+# 末尾必打 GATE=PASS / GATE=FAIL；各样原始输出在 <输出目录>/g-*.txt。
+set -u
+T=${1:?工作树绝对路径}; OUT=${2:?输出目录}; WHO=${3:-worker}
+PY=/Users/froyo/.local/share/mise/installs/python/3.11.15/bin
+mkdir -p $OUT
+source /Volumes/YumePower/Projects/NavelStarReload/.worktree/control-tools/gate-lock.zsh
+source /Volumes/YumePower/Projects/NavelStarReload/.worktree/control-tools/test-tmp.zsh  # 11-16 测试临时文件放 YumePower（EXP-BATCH39）
+gate_lock "$WHO $T"
+gate_unlock_on_exit
+FAIL=0
+cd $T || exit 2
+echo "=== 门槛 @ $(/usr/bin/git -C $T rev-parse --short HEAD)  $T  $(date '+%H:%M:%S') ==="
+D=$(/usr/bin/git -C $T status --short | /usr/bin/grep -v node_modules | /usr/bin/grep -v '^?? .tmp/' | head -3)
+[ -n "$D" ] && { echo "!! 不干净：$D"; FAIL=1; }
+[ -L $T/frontend/node_modules ] && { echo "!! frontend/node_modules 是软链，要 cp -Rc 克隆"; FAIL=1; }
+$PY/python3 -m ruff check backend > $OUT/g-ruff.txt 2>&1; R=$?; echo "ruff exit=$R"; [ $R -ne 0 ] && { FAIL=1; tail -3 $OUT/g-ruff.txt; }
+$PY/python3 -m mypy backend > $OUT/g-mypy.txt 2>&1; R=$?; echo "mypy exit=$R"; [ $R -ne 0 ] && FAIL=1; tail -1 $OUT/g-mypy.txt
+# 11-04：系统盘只剩几个 G，pytest 默认把每轮约 1.7G 的 tmp_path 留在 /var/folders、还留最近三轮，盘写满过一次。
+# 挪到 YumePower；下一轮开跑时 pytest 自己清空这个目录。不动 TMPDIR（test_data_migration 断言导出包落在 tempfile.gettempdir()）。
+BT=/Volumes/YumePower/.navelstar-gate-tmp/pytest; mkdir -p ${BT:h}
+$PY/python3 -m pytest -q -n auto --basetemp=$BT backend/tests > $OUT/g-pytest.txt 2>&1; R=$?; echo "pytest exit=$R"; [ $R -ne 0 ] && FAIL=1; tail -2 $OUT/g-pytest.txt
+cd $T/frontend && npm run verify > $OUT/g-verify.txt 2>&1; R=$?; echo "verify exit=$R"; [ $R -ne 0 ] && FAIL=1
+/usr/bin/grep -E 'Test Files|Tests |FAIL ' $OUT/g-verify.txt | head -8
+# 11-18 CONTROL：e2e 同时跑 6 个（作者 11-16 批「提速两条都照做」；试跑 @b83a478：4 个 52 分 37 秒、6 个 35 分 27 秒，都 855 过 0 红，
+# 记录 worker-out/control/e2e-workers-trial/summary.txt）。假红多了就设回 4：NAVELSTAR_E2E_WORKERS=4 worker-gate.sh …
+export NAVELSTAR_E2E_WORKERS=${NAVELSTAR_E2E_WORKERS:-6}; echo "e2e workers=$NAVELSTAR_E2E_WORKERS"
+cd $T/frontend && npm run e2e > $OUT/g-e2e.txt 2>&1; R=$?; echo "e2e exit=$R"; [ $R -ne 0 ] && FAIL=1
+/usr/bin/grep -E '[0-9]+ (passed|failed|flaky)|✘' $OUT/g-e2e.txt | tail -8
+[ $FAIL -eq 0 ] && echo "=== 门槛跑完 $(date '+%H:%M:%S') GATE=PASS ===" || echo "=== 门槛跑完 $(date '+%H:%M:%S') GATE=FAIL ==="
