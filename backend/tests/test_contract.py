@@ -110,7 +110,8 @@ def test_every_note_folder_carries_every_field(seeded: Path) -> None:
 
 
 def test_author_visible_work_does_not_expose_model_only_chapter_summary(seeded: Path) -> None:
-    response = TestClient(create_app()).get("/work", params={"package": str(seeded)})
+    # 书走启动参数：`?package=` 只收作品文件夹里的书和开着的那一本（EXP-BATCH46 第 5 条），`seeded` 在临时目录里。
+    response = TestClient(create_app(seeded)).get("/work")
     assert response.status_code == 200
     chapter = response.json()["chapters"][0]
     assert "chapter_summary" not in chapter

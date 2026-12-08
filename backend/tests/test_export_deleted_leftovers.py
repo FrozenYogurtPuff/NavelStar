@@ -35,6 +35,8 @@ from backend.app import create_app
 from backend.collab import record_auto_step, save_round
 from backend.storage import seed_package
 
+from .conftest import book_in_works_root
+
 
 def mark(name: str) -> str:
     return f"{name}-Q7ZK"
@@ -211,7 +213,7 @@ def test_everything_ticked_keeps_every_handoff_and_step(book: dict[str, Any]) ->
 
 def test_an_imported_package_reads_fine_without_them(book: dict[str, Any], tmp_path: Path) -> None:
     """导入缺省导出的包：两个对话列表、每一条对话、每一条的交接单都 200；交接单只剩 hc 那一张，每一轮下面挂的替身那几步就是包里留下的那几步。"""
-    target = tmp_path / "moved.navelstar"
+    target = book_in_works_root("moved.navelstar")  # `?package=` 只收书单上的书（EXP-BATCH46 第 5 条）：另一本建在作品文件夹里
     seed_package(target)
     payload = _export(book["client"])
     imported = book["client"].post("/packages/import", params={"package": str(target)}, content=payload)

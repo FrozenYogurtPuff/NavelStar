@@ -27,6 +27,8 @@ from backend.change_set import append_item
 from backend.collab import save_round
 from backend.storage import seed_package
 
+from .conftest import book_in_works_root
+
 CONTRACT = json.loads((Path(__file__).parents[2] / "contracts" / "export-pick.json").read_text(encoding="utf-8"))
 FAKE_KEY = "sk-test-FAKE-KEY-9f8e7d6c5b4a"
 OTHER_KEY = "sk-test-OTHER-KEY-0a1b2c3d"
@@ -148,7 +150,7 @@ def test_model_settings_ride_only_when_ticked_and_the_key_never_reaches_a_log_or
 
     parts = client.get("/packages/export/parts")
     assert parts.json()["modelSettings"] == {"profiles": 1, "withKey": 1}
-    target = tmp_path / "another.navelstar"
+    target = book_in_works_root("another.navelstar")  # `?package=` 只收书单上的书（EXP-BATCH46 第 5 条）：另一本建在作品文件夹里
     seed_package(target)
     imported = client.post("/packages/import", params={"package": str(target)}, content=with_settings)
     added = client.post("/packages/import/model-settings", json={"token": imported.json()["modelSettings"]["token"]})
@@ -167,7 +169,7 @@ def test_importing_into_a_new_book_keeps_exactly_what_was_ticked(book: dict[str,
     lean = _export(client, collab=False, history=False, index=False)
     full = _export(client, deletedCollab=True)
     for payload, expect in ((lean, False), (full, True)):
-        target = tmp_path / f"new-{expect}.navelstar"
+        target = book_in_works_root(f"new-{expect}.navelstar")  # `?package=` 只收书单上的书（EXP-BATCH46 第 5 条）：另一本建在作品文件夹里
         seed_package(target)
         response = client.post("/packages/import", params={"package": str(target)}, content=payload)
         assert response.status_code == 200, response.text
@@ -191,7 +193,7 @@ def test_model_settings_in_a_package_are_added_only_when_asked_and_never_overwri
         "enabledModels": ["m-two"], "availableModels": [], "keyless": False}],
         "organizer": {"profileId": "p1", "profileName": "乙", "model": "m-two", "reasoningEffort": None}}, ensure_ascii=False), encoding="utf-8")
     before = path.read_bytes()
-    target = tmp_path / "moved.navelstar"
+    target = book_in_works_root("moved.navelstar")  # `?package=` 只收书单上的书（EXP-BATCH46 第 5 条）：另一本建在作品文件夹里
     seed_package(target)
     imported = client.post("/packages/import", params={"package": str(target)}, content=payload).json()
     offer = imported["modelSettings"]
@@ -269,7 +271,7 @@ def test_author_context_windows_ride_along_and_never_cover_what_this_machine_alr
     path.write_text(json.dumps({"version": 3, "profiles": [{
         "id": "p1", "name": "乙", "baseUrl": "http://other.invalid/v1", "apiKey": OTHER_KEY, "enabled": True, "enabledModels": ["m-one"],
         "availableModels": [], "keyless": False, "contextWindows": {"m-one": 32_000}}]}, ensure_ascii=False), encoding="utf-8")
-    target = tmp_path / "moved.navelstar"
+    target = book_in_works_root("moved.navelstar")  # `?package=` 只收书单上的书（EXP-BATCH46 第 5 条）：另一本建在作品文件夹里
     seed_package(target)
     token = client.post("/packages/import", params={"package": str(target)}, content=payload).json()["modelSettings"]["token"]
     assert client.post("/packages/import/model-settings", json={"token": token}).json()["added"] == 1

@@ -53,11 +53,17 @@ def _assert_clean(text: str, fragments: list[str]) -> None:
 def test_a_mistyped_path_leaks_nothing(tmp_path: Path, caplog) -> None:
     fragments = _secret_fragments()
     caplog.set_level(logging.DEBUG)
-    client = TestClient(create_app(), raise_server_exceptions=False)
-    response = client.get("/work", params={"package": str(tmp_path / "巡夜彔.navelstar")})
-    assert response.status_code == 404
-    _assert_clean(response.text, fragments)
+    mistyped = tmp_path / "巡夜彔.navelstar"
+    # 两条路各打一次：`?package=` 打错的在最前面那一道就 409（只收书单上的书和开着的那一本，EXP-BATCH46 第 5 条）；启动参数打错的走到
+    # 「找不到这本书」那一支，404。两种回包、日志里都没有书里的字。
+    refused = TestClient(create_app(), raise_server_exceptions=False).get("/work", params={"package": str(mistyped)})
+    assert refused.status_code == 409
+    missing = TestClient(create_app(mistyped), raise_server_exceptions=False).get("/work")
+    assert missing.status_code == 404
+    for response in (refused, missing):
+        _assert_clean(response.text, fragments)
     _assert_clean(caplog.text, fragments)
+    assert not mistyped.exists()
 
 
 def test_manuscript_request_validation_does_not_echo_author_content(seeded: Path) -> None:

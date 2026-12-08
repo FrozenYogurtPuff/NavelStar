@@ -19,6 +19,8 @@ from backend.storage import (
     sample_seed,
 )
 
+from .conftest import book_in_works_root
+
 
 def test_opening_a_mistyped_path_creates_nothing(tmp_path: Path) -> None:
     """One wrong character must be a miss, not a brand new empty book."""
@@ -38,17 +40,17 @@ def test_opening_a_directory_without_a_database_is_a_miss(tmp_path: Path) -> Non
 
 
 def test_missing_package_is_404_and_a_broken_one_is_422(tmp_path: Path) -> None:
+    # 指不到书的路径只会从启动参数来：`?package=` 只收书单上的书和开着的那一本（EXP-BATCH46 第 5 条），这两种在那一道就 409 了
+    # （`test_harden_1103.py`）。
     missing = tmp_path / "gone.navelstar"
-    client = TestClient(create_app(), raise_server_exceptions=False)
-
-    response = client.get("/work", params={"package": str(missing)})
+    response = TestClient(create_app(missing), raise_server_exceptions=False).get("/work")
     assert response.status_code == 404
     assert response.json()["error"] == "package_not_found"
     assert not missing.exists()
 
     not_a_package = tmp_path / "book.txt"
     not_a_package.mkdir()
-    assert client.get("/work", params={"package": str(not_a_package)}).status_code == 422
+    assert TestClient(create_app(not_a_package), raise_server_exceptions=False).get("/work").status_code == 422
 
 
 def test_creating_refuses_to_overwrite_an_existing_package(tmp_path: Path) -> None:
@@ -142,8 +144,9 @@ def test_a_package_missing_its_work_record_says_so(tmp_path: Path) -> None:
 
 
 def test_a_copied_package_is_independent(tmp_path: Path) -> None:
-    original = tmp_path / "a.navelstar"
-    copy = tmp_path / "copy.navelstar"
+    # 两本都在作品文件夹里：下面用 `?package=` 分别读，它只收书单上的书（EXP-BATCH46 第 5 条）。
+    original = book_in_works_root("a.navelstar")
+    copy = book_in_works_root("copy.navelstar")
     create_package(original, sample_seed())
     shutil.copytree(original, copy)
 
@@ -168,7 +171,8 @@ def test_derived_is_rebuildable_and_its_loss_is_not_fatal(seeded: Path) -> None:
 def test_the_open_package_is_a_runtime_argument_not_a_global(tmp_path: Path) -> None:
     """Design 2.1: the current package must stay swappable at runtime."""
     first = tmp_path / "one.navelstar"
-    second = tmp_path / "two.navelstar"
+    # 另一本在作品文件夹里：`?package=` 只收书单上的书和开着的那一本（EXP-BATCH46 第 5 条）。
+    second = book_in_works_root("two.navelstar")
     create_package(first, {**sample_seed(), "title": "第一部"})
     create_package(second, {**sample_seed(), "title": "第二部"})
 
