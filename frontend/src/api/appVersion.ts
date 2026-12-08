@@ -26,3 +26,29 @@ export async function fetchAppVersion(): Promise<string | null> {
     return null;
   }
 }
+
+/**
+ * 这一版的版本号和更新说明（EXP-BATCH46 第 2 条，作者 12-08 批）：`GET /app/changelog` → `{version, changelog}`。设置里「关于」那一页、升级提示的
+ * 「看看改了什么」读它。`changelog` 是 Markdown 原文（包里 `versions/<版本>/CHANGELOG.md`，出包时签名之前放进去）；开发时没有，是空串——
+ * 那时升级提示不出「看看改了什么」，「关于」那一页说没有。
+ *
+ * 读不到、认不出就是 `null`（同上：可有可无的一页，不挡作者，也不画一段编出来的话）。问的是「现在这一版」，不走缓存。
+ */
+export type AppChangelog = components["schemas"]["AppChangelogResponse"];
+
+export function parseAppChangelog(payload: unknown): AppChangelog | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const held = payload as Partial<Record<keyof AppChangelog, unknown>>;
+  if (typeof held.version !== "string" || held.version.trim() === "" || typeof held.changelog !== "string") return null;
+  return { version: held.version, changelog: held.changelog };
+}
+
+export async function fetchAppChangelog(): Promise<AppChangelog | null> {
+  try {
+    const response = await fetch(`${API_BASE}/app/changelog`, { cache: "no-store" });
+    if (!response.ok) return null;
+    return parseAppChangelog(await response.json());
+  } catch {
+    return null;
+  }
+}

@@ -36,8 +36,8 @@ worker 用主检出里的这一份，写绝对路径：`/Volumes/YumePower/Proje
 | `test-tmp.zsh` | 把 TMPDIR 和 Playwright 浏览器指到 YumePower，不占系统盘 | 门槛和 locked.sh 自己会 source；自己单跑测试前也 source | `source test-tmp.zsh` |
 | `mut_fe.py` / `mut_be.py` | 在 `.worktree/control-mut` 按 sha 打变异，只跑指定的 vitest / pytest 文件，跑完逐字节还原 | CONTROL | `python3 mut_fe.py <spec.json>`；要占机器就用 `locked.sh` 包一层 |
 | `knife/run-knife.zsh` | 拿锁跑一份刀脚本（刀脚本本身是一次性的，不进库） | CONTROL | `zsh knife/run-knife.zsh <名字> <python 脚本>` |
-| `local-release.zsh` | 本机出包：拼三个包并冒烟、列提交、发预发布 Release | CONTROL | `zsh local-release.zsh build [<sha>]` / `changes <sha>` / `publish <目录> <sha> [<标签>]`；详见文件开头 |
-| `verify-release.py` | 核一份出包（签名、VERSION、技能、有没有夹带 data） | local-release.zsh build 自己调 | `python3 verify-release.py <发布目录> <sha7>` |
+| `local-release.zsh` | 本机出包：列提交、拼三个包并冒烟、发预发布 Release | CONTROL | 12-09 起先写说明再拼包：`zsh local-release.zsh changes <sha>` → 写 `<目录>/CHANGELOG.md` → `build [<sha>]`（说明在签名之前进包）→ `publish <目录> <sha> [<标签>]`；详见文件开头 |
+| `verify-release.py` | 核一份出包（签名、VERSION、技能、有没有夹带 data、包里的 CHANGELOG.md 和目录里那份相同） | local-release.zsh build 自己调 | `python3 verify-release.py <发布目录> <sha7>` |
 | `secret-scan.py` | 查要推的提交里有没有真密钥 | local-release.zsh publish 自己调 | `python3 secret-scan.py <提交范围>`，看 `real-key hits: 0` |
 | `quiet-8000.zsh` | 等 8000 连续 120 秒没有写请求，最多等 20 分钟 | CONTROL（重启 8000 前） | `zsh quiet-8000.zsh`；打 `QUIET_OK` 或 `QUIET_TIMEOUT` |
 | `backup-books-stop-8000.zsh` | 合带迁移的提交前：停 8000，把真书整本备份到仓库外，比对、校验 | CONTROL | `zsh backup-books-stop-8000.zsh <原因>`；过了打 `BACKUP_OK` |

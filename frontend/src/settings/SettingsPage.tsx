@@ -7,6 +7,7 @@ import { LeftRail, useRailInStrip } from "../variants/LeftRail";
 import { LIST_ROW, LIST_ROW_NAME, LIST_ROW_OFF, LIST_ROW_ON, ListHead, ListNote, ListSearch, ListSection } from "../variants/ListSkeleton";
 import { AppearancePanel } from "./AppearancePanel";
 import { TypographySettingsPanel } from "./TypographySettingsPanel";
+import { AboutPanel } from "./AboutPanel";
 import { DeveloperPanel } from "./DeveloperPanel";
 import { ModelPanel } from "./ModelPanel";
 import {
@@ -47,6 +48,8 @@ const CATEGORY_GLYPH: Readonly<Record<SettingsCategoryId, string>> = {
   works: "folder",
   // 「开发者」：同图标栏「调试」那一颗（单子 order-debug-mode 第 1 节）。
   developer: "railDebug",
+  // 「关于」（EXP-BATCH46 第 2 条）：版本号 + 更新说明——一颗小星（`ui.tsx` 的 `spark`，「这一版新了什么」）。
+  about: "spark",
 };
 
 /** 中间那一块抬头上那一行小字：这一类跟着书走还是所有书一份。 */
@@ -232,6 +235,7 @@ export function SettingsPage({ mainStyle }: { mainStyle?: CSSProperties }) {
             {activeCategory.id === "skills" && <SkillsPanel />}
             {activeCategory.id === "persona" && <PersonaPanel />}
             {activeCategory.id === "developer" && <DeveloperPanel />}
+            {activeCategory.id === "about" && <AboutPanel />}
             {activeCategory.id === "appearance" && <AppearancePanel />}
             {activeCategory.id === "typography" && <TypographySettingsPanel />}
           </div>

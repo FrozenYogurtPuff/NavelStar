@@ -225,6 +225,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/packages/sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open Sample Package Route
+         * @description 书架上「打开示例书」（EXP-BATCH46 第 2 条，作者 12-08 批）：作品文件夹里造一本《巡夜录》、回它的名字，前端接着 `POST /packages/select`。
+         *     已经有同名的回那一本、不覆盖；作品文件夹不在同上一条回 409 `works_root_missing`。见 `backend/sample_book.py`。
+         */
+        post: operations["open_sample_package_route_packages_sample_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages/select": {
         parameters: {
             query?: never;
@@ -2193,6 +2214,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/app/changelog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get App Changelog
+         * @description 这一版的更新说明（EXP-BATCH46 第 2 条）：设置里「关于」那一页、升级提示的「看看改了什么」读它。只读；开发时没有说明，`changelog` 是空串。
+         */
+        get: operations["get_app_changelog_app_changelog_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/update/status": {
         parameters: {
             query?: never;
@@ -4108,6 +4149,22 @@ export interface components {
             body: string;
             /** Evidence */
             evidence: string;
+        };
+        /**
+         * AppChangelogResponse
+         * @description `GET /app/changelog`（设置里「关于」那一页、升级提示的「看看改了什么」，EXP-BATCH46 第 2 条）：这一版的版本号和更新说明。只读。
+         */
+        AppChangelogResponse: {
+            /**
+             * Version
+             * @description 同 `GET /app/version`：便携版是版本号，开发时是 `dev`。
+             */
+            version: string;
+            /**
+             * Changelog
+             * @description 这一版的更新说明，Markdown 原文（包里 `versions/<版本>/CHANGELOG.md`，出包时签名之前放进去）；开发时没有，是空串。
+             */
+            changelog: string;
         };
         /**
          * AppVersionResponse
@@ -8640,6 +8697,20 @@ export interface components {
             revision: number;
         };
         /**
+         * SamplePackageResponse
+         * @description `POST /packages/sample`（书架上「打开示例书」，EXP-BATCH46 第 2 条）：作品文件夹里那本示例书的盘上名字（带后缀，拿去
+         *     `POST /packages/select`）。
+         */
+        SamplePackageResponse: {
+            /** Name */
+            name: string;
+            /**
+             * Created
+             * @description 这一次新造的是真；作品文件夹里已经有同名的那一本、原样回它（不覆盖、不另造）是假。
+             */
+            created: boolean;
+        };
+        /**
          * SearchHit
          * @description 一条命中：哪一张（`kind` + `id`）、哪一格（`field`，字段值那一条另有 `fieldId` / `fieldName`）、哪一刻（`timePointId`）。
          */
@@ -10228,6 +10299,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_sample_package_route_packages_sample_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SamplePackageResponse"];
                 };
             };
         };
@@ -14151,6 +14242,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppVersionResponse"];
+                };
+            };
+        };
+    };
+    get_app_changelog_app_changelog_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppChangelogResponse"];
                 };
             };
         };

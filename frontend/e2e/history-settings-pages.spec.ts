@@ -326,7 +326,8 @@ test("设置：列表栏两组（本书 · 写作守则；通用 · 模型 / 技
   // 「开发者」（单子 order-debug-mode 第 1 节，11-16）排在通用那一组最后；「外观」（主题，单子 order-themes 第 4 节，11-17）排在最前。
   // 「正文排版」（单子 order-1119-layout-text B 第 1 条，11-19）紧跟「外观」。
   // 「在 AI 工具里连接」紧跟「模型」（MCP 第一步 1b）。
-  await expect(page.locator('[data-settings-group="general"] [data-settings-name]')).toHaveText(["外观", "正文排版", "模型", "在 AI 工具里连接", "技能", "智能体人设", "作品文件夹", "开发者"]);
+  // 「关于」（EXP-BATCH46 第 2 条，12-09）排在「开发者」后面、通用那一组最后。
+  await expect(page.locator('[data-settings-group="general"] [data-settings-name]')).toHaveText(["外观", "正文排版", "模型", "在 AI 工具里连接", "技能", "智能体人设", "作品文件夹", "开发者", "关于"]);
   for (const [id, title] of [
     ["rules", "写作守则"],
     ["appearance", "外观"],
@@ -337,6 +338,7 @@ test("设置：列表栏两组（本书 · 写作守则；通用 · 模型 / 技
     ["persona", "智能体人设"],
     ["works", "作品文件夹"],
     ["developer", "开发者"],
+    ["about", "关于"],
   ] as const) {
     await settingsCategory(page, id).click();
     await expect(settingsPage(page).getByRole("heading", { level: 1 })).toHaveText(title);
@@ -383,7 +385,8 @@ test("书架上的设置：照旧是框、叫「设置」，只有通用五类�
   // 「外观」（主题，单子 order-themes 第 4 节：书架页那个设置弹窗里也有）排最前；打开照旧落在「作品文件夹」。
   // 「正文排版」（11-19）紧跟「外观」，书架上的框里也有（跟着这台电脑）。
   // 「在 AI 工具里连接」（MCP 第一步 1b）紧跟「模型」，书架上的框里也有（连接钥匙、地址跟着这台电脑）。
-  await expect(nav.getByRole("button")).toHaveText(["外观", "正文排版", "模型", "在 AI 工具里连接", "作品文件夹", "技能", "智能体人设", "开发者"]);
+  // 「关于」（EXP-BATCH46 第 2 条）排最后，书架上的框里也有（版本号跟着程序走）。
+  await expect(nav.getByRole("button")).toHaveText(["外观", "正文排版", "模型", "在 AI 工具里连接", "作品文件夹", "技能", "智能体人设", "开发者", "关于"]);
   await expect(nav.getByRole("button", { name: "作品文件夹", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(dialog.getByLabel("作品文件夹的路径")).toBeVisible();
 
@@ -397,6 +400,8 @@ test("书架上的设置：照旧是框、叫「设置」，只有通用五类�
     ["外观", (box) => box.locator("[data-appearance-panel]")],
     ["正文排版", (box) => box.locator("[data-typography-panel]")],
     ["在 AI 工具里连接", (box) => box.locator("[data-connect-panel]")],
+    // 「关于」（EXP-BATCH46 第 2 条）：版本号 + 更新说明；e2e 的后端是开发版，版本印「开发版」、说明那一节说没有。
+    ["关于", (box) => box.locator("[data-about-panel]")],
   ];
   for (const [label, panel] of opens) {
     await nav.getByRole("button", { name: label, exact: true }).click();

@@ -1,6 +1,6 @@
 """拼解压即用版：前端产物 + 自带的 Python + 运行依赖 + 后端 + 启动器 → ``dist/NavelStar-<目标>-<版本>.zip``。
 
-    python packaging/build.py --target windows-x64 --sign-key <私钥文件>   # 拼一个正式包（出包脚本用）
+    python packaging/build.py --target windows-x64 --sign-key <私钥文件> --changelog <CHANGELOG.md>   # 拼一个正式包（出包脚本用）
     python packaging/build.py --target macos-arm64 --test-signing          # 拼一个测试包（冒烟、门槛用）
     python packaging/build.py --target all --test-signing                  # 三个都拼（前端只构建一次）
     python packaging/build.py --relock                                     # 改了 backend/requirements-runtime.txt 之后：重算三份锁文件
@@ -22,6 +22,7 @@
         app/backend/                      仓库 backend/，不带 tests、fixtures、__pycache__（内置技能 builtin_skills/ 跟着进来）
         app/web/                          前端 npm run build 的产物（不设 VITE_API_BASE）
         VERSION                           日期 + 短 sha
+        CHANGELOG.md                      这一版的更新说明（``--changelog`` 给的那份，原样字节；正式包必有，测试包不给就没有）
         update-signing.pub                这个版本升级时认的公钥（正式包：仓库 packaging/update-signing.pub；测试包：这一次现生成的）
         MANIFEST.json  MANIFEST.sig       每个文件的大小、sha256、权限；对清单原样字节的 Ed25519 签名
       （data/、backups/ 不在包里：第一次运行时建 data/，升级时建 backups/）
@@ -31,6 +32,12 @@
 - ``--test-signing [钥匙文件]``：测试包。现生成一把临时钥匙，公钥写进这一次的程序里、用它签；不给钥匙文件时私钥只在内存里，拼完就丢。
   给了钥匙文件：文件在就用它（同一把测试钥匙签的包之间能互相升级，冒烟拿它给改过版本的包重签）、不在就生成一把存进去。
   测试钥匙签的包，认正式公钥的版本不认；反过来也一样。
+
+**更新说明在签名之前进包**（EXP-BATCH46 第 2 条，作者 12-08 批）：``--changelog <文件>`` 原样写成 ``versions/<版本>/CHANGELOG.md``，在写清单、签名之前，
+所以它和程序本身一样在签过名的清单里（升级时逐文件核 sha256，被改过就不认这个包）。程序里设置的「关于」、升级提示的「看看改了什么」读的就是它
+（``GET /app/changelog``）。~~先拼包、再写 CHANGELOG、再发布~~：那样说明只贴在 GitHub Release 上，包里没有。
+- 正式包（``--sign-key``）**必须给**，没给、文件是空的、还留着「待填」都不拼；测试包（冒烟、门槛）可以不给。
+- 自查（``check_zip``）核包里那份和给的逐字节相同。
 """
 from __future__ import annotations
 
@@ -346,6 +353,24 @@ def test_signing(key_file: Path | None) -> Signing:
 FETCH_ATTEMPTS = 3
 
 
+def read_changelog(path: Path) -> bytes:
+    """``--changelog`` 那份更新说明：读成原样的字节放进包里。读不到、不是 UTF-8、只有空白、还留着「待填」都不拼（同出包脚本 ``publish`` 那一道：
+    「待填」是 ``changes`` 之后还没写完的样子）。"""
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise BuildError(f"读不到更新说明 {path}：{exc.strerror or exc}") from exc
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise BuildError(f"更新说明 {path} 不是 UTF-8") from exc
+    if not text.strip():
+        raise BuildError(f"更新说明 {path} 是空的")
+    if "待填" in text:
+        raise BuildError(f"更新说明 {path} 还留着「待填」")
+    return raw
+
+
 def fetch(runtime: Runtime) -> Path:
     """缓存里有 sha256 对得上的就用它；没有就下载。下载出错（OSError）和下下来 sha256 不对都算一次，合起来共
     FETCH_ATTEMPTS 次。sha256 不对的文件绝不用、绝不留：先下到 ``.part``，对得上才改名成缓存里的那个文件，
@@ -515,7 +540,9 @@ def install_dependencies(target: Target, site_packages: Path) -> None:
         shutil.rmtree(site_packages / scripts, ignore_errors=True)
 
 
-def stage(target: Target, web_dist: Path, build_version: str, committed: str, signing: Signing) -> Staged:
+def stage(
+    target: Target, web_dist: Path, build_version: str, committed: str, signing: Signing, changelog: bytes | None = None,
+) -> Staged:
     folder = BUILD / target.name
     shutil.rmtree(folder, ignore_errors=True)
     root = folder / TOP
@@ -532,6 +559,9 @@ def stage(target: Target, web_dist: Path, build_version: str, committed: str, si
     shutil.copytree(web_dist, version_dir / "app" / "web", ignore=shutil.ignore_patterns(*SKIP_FILES))
     (version_dir / manifests.VERSION_NAME).write_text(build_version + "\n", encoding="utf-8", newline="\n")
     (version_dir / manifests.KEYS_NAME).write_text(signing.keys_text, encoding="utf-8", newline="\n")
+    # 更新说明：在下面 `write_manifest` 之前写，跟着一起进清单、一起签（EXP-BATCH46 第 2 条）。按字节写，不改换行、不加 BOM。
+    if changelog is not None:
+        (version_dir / manifests.CHANGELOG_NAME).write_bytes(changelog)
 
     source = PACKAGING / target.system
     for name in (target.launcher, "使用说明.txt"):
@@ -629,10 +659,14 @@ def _mtime(path: Path) -> tuple[int, int, int, int, int, int]:
     return (moment.tm_year, moment.tm_mon, moment.tm_mday, moment.tm_hour, moment.tm_min, moment.tm_sec)
 
 
-def check_zip(out: Path, target: Target, source_launcher: bytes, keys_text: str | None = None) -> dict[str, int]:
+def check_zip(
+    out: Path, target: Target, source_launcher: bytes, keys_text: str | None = None, changelog: bytes | None = None,
+) -> dict[str, int]:
     """打完再读一遍：顶层、新布局该有的那几样、启动器字节、可执行位、符号链接、不该进包的东西；再照升级时核包那一套
     （``release_manifest.inspect_zip``）核一遍清单、签名、每个文件的 sha256——自己拼的包自己先过一遍，升级时才过得去。
-    ``keys_text``：要求版本文件夹里那份公钥清单就是它（拼包时传这一次签名用的那一份）。有问题就抛 BuildError。"""
+    ``keys_text``：要求版本文件夹里那份公钥清单就是它（拼包时传这一次签名用的那一份）。
+    ``changelog``：要求版本文件夹里有 ``CHANGELOG.md``、和它逐字节相同（拼包时传 ``--changelog`` 那一份；它在清单里，上面那一套顺带核了签名）。
+    有问题就抛 BuildError。"""
     problems: list[str] = []
     with zipfile.ZipFile(out) as zf:
         infos = {info.filename: info for info in zf.infolist()}
@@ -668,6 +702,8 @@ def check_zip(out: Path, target: Target, source_launcher: bytes, keys_text: str 
             f"{TOP}/{target.launcher}", f"{TOP}/使用说明.txt", f"{version_root}/{manifests.VERSION_NAME}",
             f"{version_root}/app/web/index.html", f"{version_root}/app/backend/launcher.py",
             f"{version_root}/app/backend/updater.py", f"{version_root}/{target.python_exe}",
+            # 书架上「打开示例书」造书用的种子（EXP-BATCH46 第 2 条，``storage.SEED_PATH``）：不在，那颗按钮在包里一点就 500。
+            f"{version_root}/app/backend/seed/sample_work.json",
             f"{version_root}/{manifests.MANIFEST_NAME}", f"{version_root}/{manifests.SIGNATURE_NAME}",
             f"{version_root}/{manifests.KEYS_NAME}",
         ):
@@ -701,6 +737,12 @@ def check_zip(out: Path, target: Target, source_launcher: bytes, keys_text: str 
         written_keys = zf.read(keys_name).decode("utf-8", errors="replace") if keys_name in infos else ""
         if keys_text is not None and written_keys != keys_text:
             problems.append(f"{manifests.KEYS_NAME} 不是这一次签名用的那一份公钥清单")
+        if changelog is not None:
+            notes = f"{version_root}/{manifests.CHANGELOG_NAME}"
+            if notes not in infos:
+                problems.append(f"缺 {notes}（给了 --changelog）")
+            elif zf.read(notes) != changelog:
+                problems.append(f"{notes} 和 --changelog 给的那一份不一样")
         unpacked = sum(info.file_size for info in files)
     if not problems:
         try:
@@ -722,7 +764,9 @@ def mb(size: int) -> str:
     return f"{size / 1_000_000:.1f} MB"
 
 
-def build(target: Target, web_dist: Path, build_version: str, committed: str, signing: Signing) -> Path:
+def build(
+    target: Target, web_dist: Path, build_version: str, committed: str, signing: Signing, changelog: bytes | None = None,
+) -> Path:
     problems = check_lock(target)
     if problems:
         raise BuildError(
@@ -730,13 +774,14 @@ def build(target: Target, web_dist: Path, build_version: str, committed: str, si
             f"python packaging/build.py --relock --target {target.name}：\n  " + "\n  ".join(problems)
         )
     log(f"=== {target.name}（CPython {target.python_version}）")
-    staged = stage(target, web_dist, build_version, committed, signing)
+    staged = stage(target, web_dist, build_version, committed, signing, changelog)
     out = DIST / f"NavelStar-{target.name}-{build_version}.zip"
     write_zip(staged, out)
     source_launcher = (PACKAGING / target.system / target.launcher).read_bytes()
-    summary = check_zip(out, target, source_launcher, signing.keys_text)
+    summary = check_zip(out, target, source_launcher, signing.keys_text, changelog)
+    shown = out.relative_to(ROOT) if out.is_relative_to(ROOT) else out  # 测试把 DIST 换到仓库外的临时目录
     log(
-        f"{out.relative_to(ROOT)}：zip {mb(out.stat().st_size)}，解压后 {mb(summary['unpacked'])}，"
+        f"{shown}：zip {mb(out.stat().st_size)}，解压后 {mb(summary['unpacked'])}，"
         f"{summary['files']} 个文件，sha256 {sha256_of(out)}；{signing.kind}签名，公钥 {signing.public.hex()}"
     )
     github_output = os.environ.get("GITHUB_OUTPUT")
@@ -765,6 +810,10 @@ def main(argv: list[str] | None = None) -> int:
         "--test-signing", nargs="?", const="", default=None, metavar="钥匙文件",
         help="测试包：现生成一把临时钥匙签；给了钥匙文件就用它（不在就生成一把存进去），同一把签的测试包之间能互相升级",
     )
+    parser.add_argument(
+        "--changelog", type=Path, default=None, metavar="CHANGELOG.md",
+        help="这一版的更新说明（Markdown），原样放进 versions/<版本>/CHANGELOG.md、在签名之前；正式包（--sign-key）必须给",
+    )
     args = parser.parse_args(argv)
 
     chosen = args.target or []
@@ -777,6 +826,16 @@ def main(argv: list[str] | None = None) -> int:
             if not args.relock:
                 parser.error("要给 --target（或者只 --relock）")
             return 0
+        # 更新说明先读、先核（正式包没给就不拼）：在读私钥、构建前端、下载运行时之前就说，不让人等半天才听到。
+        if args.changelog is not None:
+            changelog: bytes | None = read_changelog(args.changelog)
+        elif args.sign_key is not None:
+            raise BuildError(
+                "正式包要带这一版的更新说明：给 --changelog <CHANGELOG.md>（出包脚本给的是 <出包目录>/CHANGELOG.md）。"
+                "说明在签名之前进包，拼完再往 zip 里塞，升级时核签名就不认这个包。"
+            )
+        else:
+            changelog = None
         if args.sign_key is not None:
             chosen_signing = official_signing(args.sign_key)
         elif args.test_signing is not None:
@@ -790,7 +849,7 @@ def main(argv: list[str] | None = None) -> int:
         committed = commit_time()
         web_dist = build_web(npm_ci=not args.no_npm_ci, build_version=build_version)
         for name in names:
-            build(TARGETS[name], web_dist, build_version, committed, chosen_signing)
+            build(TARGETS[name], web_dist, build_version, committed, chosen_signing, changelog)
     except BuildError as exc:
         print(f"[build] 失败：{exc}", file=sys.stderr, flush=True)
         return 1

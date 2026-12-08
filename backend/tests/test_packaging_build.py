@@ -72,8 +72,11 @@ def _launcher_bytes(target: str) -> bytes:
     return (ROOT / "packaging" / spec.system / spec.launcher).read_bytes()
 
 
-def _stage(root: Path, target: str, *, signing: Any = None, launcher: bytes | None = None) -> Any:
-    """照 ``build.stage`` 的布局摆一个小的运行文件夹（运行时是假的几个字节），清单和签名用真的 ``write_manifest`` 写。"""
+def _stage(
+    root: Path, target: str, *, signing: Any = None, launcher: bytes | None = None, changelog: bytes | None = None,
+) -> Any:
+    """照 ``build.stage`` 的布局摆一个小的运行文件夹（运行时是假的几个字节），清单和签名用真的 ``write_manifest`` 写。
+    ``changelog``：同 ``build.stage``，在写清单之前放进版本文件夹。"""
     spec = build.TARGETS[target]
     signing = signing or _signing()
     top = root / "NavelStar"
@@ -95,9 +98,14 @@ def _stage(root: Path, target: str, *, signing: Any = None, launcher: bytes | No
     (version_dir / "app" / "backend").mkdir(parents=True)
     for name in ("launcher.py", "updater.py"):
         (version_dir / "app" / "backend" / name).write_text("", encoding="utf-8")
+    # 示例书的种子（EXP-BATCH46 第 2 条，自查要它在）。
+    (version_dir / "app" / "backend" / "seed").mkdir()
+    (version_dir / "app" / "backend" / "seed" / "sample_work.json").write_text("{}", encoding="utf-8")
     build.copy_tree(build.BUILTIN_SKILLS, version_dir / "app" / "backend" / "builtin_skills", build.BACKEND_SKIP_DIRS)
     (version_dir / "VERSION").write_text(VERSION + "\n", encoding="utf-8")
     (version_dir / "update-signing.pub").write_text(signing.keys_text, encoding="utf-8")
+    if changelog is not None:
+        (version_dir / "CHANGELOG.md").write_bytes(changelog)
     (top / spec.launcher).write_bytes(launcher if launcher is not None else _launcher_bytes(target))
     (top / "使用说明.txt").write_text("说明", encoding="utf-8")
     (top / "update").mkdir()
@@ -289,6 +297,111 @@ def test_the_self_check_rejects_a_zip_that_lost_a_builtin_skill_file(tmp_path: P
     out = _zip(tmp_path, staged, "macos-arm64")
     with pytest.raises(build.BuildError, match=f"缺内置技能的文件 backend/builtin_skills/{dropped}"):
         build.check_zip(out, build.TARGETS["macos-arm64"], _launcher_bytes("macos-arm64"))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="造符号链接要权限；Mac 包在 Mac 上拼")
+def test_the_self_check_rejects_a_zip_without_the_sample_book_seed(tmp_path: Path) -> None:
+    # 书架上「打开示例书」造书用的种子（EXP-BATCH46 第 2 条）：包里没有它，那颗按钮一点就 500。
+    staged = _stage(tmp_path, "macos-arm64")
+    (staged.root / V / "app" / "backend" / "seed" / "sample_work.json").unlink()
+    out = _zip(tmp_path, staged, "macos-arm64")
+    with pytest.raises(build.BuildError, match="缺 NavelStar/versions/[^/]+/app/backend/seed/sample_work.json"):
+        build.check_zip(out, build.TARGETS["macos-arm64"], _launcher_bytes("macos-arm64"))
+
+
+# --------------------------------------------------------------------------- 更新说明（EXP-BATCH46 第 2 条，作者 12-08 批）
+# 出包时这一版的 CHANGELOG.md 在签名之前进包（``versions/<版本>/CHANGELOG.md``），程序里「关于」、升级提示的「看看改了什么」读它。
+
+NOTES = "# 这一版\n\n- 书架上可以**打开示例书**了\n- 设置里多了「关于」\n".encode()
+
+
+def _fake_runtime(target: Any, archive: Path, runtime_dir: Path, staged: Any) -> None:
+    """代替 ``build.unpack_runtime``：不下载、不解 tar，摆一份和 ``_stage`` 一样的假 Mac 运行时（可执行的 python3.11 + 指向它的 python3）。"""
+    base = runtime_dir.relative_to(staged.root).as_posix()
+    bin_dir = runtime_dir / "python" / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "python3.11").write_bytes(b"\xcf\xfa\xed\xfe fake mach-o")
+    (bin_dir / "python3").symlink_to("python3.11")
+    staged.modes[f"{base}/python/bin/python3.11"] = stat.S_IFREG | 0o755
+    staged.modes[f"{base}/python/bin/python3"] = stat.S_IFLNK | 0o777
+    staged.links[f"{base}/python/bin/python3"] = "python3.11"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="造符号链接要权限；Mac 包在 Mac 上拼")
+@pytest.mark.parametrize("notes", [NOTES, None], ids=["with-changelog", "test-build-without"])
+def test_build_puts_the_changelog_into_the_version_folder_before_signing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, notes: bytes | None,
+) -> None:
+    """走真的 ``build.build``（``stage`` → 写清单、签名 → 打 zip → 自查），只把下载运行时、装依赖换成假的：说明在清单里、签名核得过；
+    测试包不给说明，包里就没有这个文件。"""
+    monkeypatch.setattr(build, "BUILD", tmp_path / "build")
+    monkeypatch.setattr(build, "DIST", tmp_path / "dist")
+    monkeypatch.setattr(build, "fetch", lambda _runtime: tmp_path / "runtime.tar.gz")
+    monkeypatch.setattr(build, "unpack_runtime", _fake_runtime)
+    monkeypatch.setattr(build, "install_dependencies", lambda _target, site: site.mkdir(parents=True, exist_ok=True))
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)  # CI 上别往流水线的输出文件里写这个假包
+    web = tmp_path / "web"
+    web.mkdir()
+    (web / "index.html").write_text("<!doctype html>", encoding="utf-8")
+
+    out = build.build(build.TARGETS["macos-arm64"], web, VERSION, COMMITTED, _signing(), notes)
+
+    notes_name = f"NavelStar/{V}/CHANGELOG.md"
+    with zipfile.ZipFile(out) as zf:
+        names = set(zf.namelist())
+        shipped = zf.read(notes_name) if notes_name in names else None
+        manifest = manifests.parse(zf.read(f"NavelStar/{V}/MANIFEST.json"))
+    listed = {entry.path: entry for entry in manifest.files}
+    if notes is None:
+        assert shipped is None and "CHANGELOG.md" not in listed
+        return
+    assert shipped == notes
+    assert listed["CHANGELOG.md"].sha256 == hashlib.sha256(notes).hexdigest()
+    # 升级时核包那一套：说明是签过名的清单里的一个文件（拼完再往 zip 里塞的不在清单里，这里就不认）。
+    manifests.inspect_zip(out, keys=[ed25519.public_key(SECRET)], target="macos-arm64")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="造符号链接要权限；Mac 包在 Mac 上拼")
+def test_the_self_check_wants_the_changelog_it_was_given_byte_for_byte(tmp_path: Path) -> None:
+    target = build.TARGETS["macos-arm64"]
+    launcher, keys = _launcher_bytes("macos-arm64"), _signing().keys_text
+    good = _zip(tmp_path / "good", _stage(tmp_path / "good", "macos-arm64", changelog=NOTES), "macos-arm64")
+    build.check_zip(good, target, launcher, keys, NOTES)
+    missing = _zip(tmp_path / "missing", _stage(tmp_path / "missing", "macos-arm64"), "macos-arm64")
+    with pytest.raises(build.BuildError, match="缺 NavelStar/versions/[^/]+/CHANGELOG.md"):
+        build.check_zip(missing, target, launcher, keys, NOTES)
+    other = _zip(tmp_path / "other", _stage(tmp_path / "other", "macos-arm64", changelog=b"# old\n"), "macos-arm64")
+    with pytest.raises(build.BuildError, match="和 --changelog 给的那一份不一样"):
+        build.check_zip(other, target, launcher, keys, NOTES)
+
+
+def test_an_official_build_without_a_changelog_is_refused_before_the_key_is_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(build, "official_signing", lambda _path: pytest.fail("没给更新说明就不该去读私钥"))
+    monkeypatch.setattr(build, "build_web", lambda **_kwargs: pytest.fail("没给更新说明就不该走到构建前端"))
+    assert build.main(["--target", "macos-arm64", "--sign-key", str(tmp_path / "any.key")]) == 1
+    err = capsys.readouterr().err
+    assert "正式包要带这一版的更新说明" in err and "--changelog" in err
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [(b"", "是空的"), (b" \n\t\n", "是空的"), ("# 这一版\n\n- 待填\n".encode(), "待填"), (b"\xff\xfe#", "不是 UTF-8")],
+    ids=["empty", "blank", "unfinished", "not-utf8"],
+)
+def test_a_changelog_that_is_blank_unfinished_or_not_utf8_is_refused(tmp_path: Path, raw: bytes, message: str) -> None:
+    notes = tmp_path / "CHANGELOG.md"
+    notes.write_bytes(raw)
+    with pytest.raises(build.BuildError, match=message):
+        build.read_changelog(notes)
+
+
+def test_a_changelog_that_is_not_there_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(build.BuildError, match="读不到更新说明"):
+        build.read_changelog(tmp_path / "CHANGELOG.md")
+    (tmp_path / "CHANGELOG.md").write_bytes(NOTES)
+    assert build.read_changelog(tmp_path / "CHANGELOG.md") == NOTES
 
 
 # --------------------------------------------------------------------------- 下载运行时（假的 urlopen，不联网）

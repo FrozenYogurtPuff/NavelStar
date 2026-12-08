@@ -12,6 +12,7 @@
       versions/current                      一行：现在用哪个版本
       versions/<版本>/
         runtime/  app/  VERSION             程序本身（清单里的 ``files``，路径相对这个文件夹）
+        CHANGELOG.md                        这一版的更新说明（正式包必有，测试包没有；也在 ``files`` 里，跟着一起签）
         update-signing.pub                  这个版本认的公钥清单（一行一把，十六进制），也在 ``files`` 里
         MANIFEST.json  MANIFEST.sig         清单、对清单原样字节的 Ed25519 签名（十六进制一行）
 
@@ -46,6 +47,9 @@ MANIFEST_NAME = "MANIFEST.json"
 SIGNATURE_NAME = "MANIFEST.sig"
 KEYS_NAME = "update-signing.pub"
 VERSION_NAME = "VERSION"
+CHANGELOG_NAME = "CHANGELOG.md"
+"""这一版的更新说明（EXP-BATCH46 第 2 条，作者 12-08 批）：出包时在签名之前写进版本文件夹（``build.py --changelog``），程序里「关于」那一页、
+升级提示的「看看改了什么」读的就是它（``data_migration.app_changelog``）。"""
 
 # 平台名 → 作者看得懂的说法（「没用上」那一句里用）。
 TARGET_WORDS = {
