@@ -27,7 +27,6 @@ from starlette.staticfiles import NotModifiedResponse
 
 from . import agent as _agent
 from . import auto_backup, auto_retry, autosave
-from . import book_replace as _book_replace
 
 # This module is the composition root. Modules that register aggregate loaders
 # or cascade actions do so at import, so every one of them must be imported
@@ -39,15 +38,6 @@ from . import (
     writing_rules as _writing_rules,  # noqa: F401  # noqa: F401  (imported for its registrations)
 )
 from .app_requests import StrictRequest
-from .book_replace import (
-    BookReplaceBody,
-    BookReplaceMissing,
-    BookReplacePreview,
-    BookReplaceQuery,
-    BookReplaceResult,
-    BookReplaceStale,
-    BookReplaceUndone,
-)
 from .card_categories import (
     CategoryConflictError,
     FieldValuesWouldDropError,
@@ -283,7 +273,6 @@ from .response_models import (
     RestoreRemovedResponse,
     RestoreStructureResponse,
     RevisionResponse,
-    SearchResults,
     SettingsSavedResponse,
     SkillDetailResponse,
     SkillListResponse,
@@ -309,7 +298,7 @@ from .response_models import (
     WorkRevisionResponse,
     WorksRootResponse,
 )
-from .routes import errors
+from .routes import errors, search_replace
 from .routes.common import (
     NoPackageSelectedError,
     PackageGenerationConflict,
@@ -318,7 +307,6 @@ from .routes.common import (
     _base_of,
     package_selector,
 )
-from .search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_RESULTS, search_work
 from .settings import (
     backup_root,
     backup_root_setting,
@@ -2620,38 +2608,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
 
     errors.register(app)
 
-    @app.get(
-        "/search", response_model=None, responses={200: {"model": SearchResults}}
-    )
-    def search_current_work(
-        q: str = "",
-        limit: Annotated[int, Query(ge=1, le=MAX_SEARCH_RESULTS)] = DEFAULT_SEARCH_LIMIT,
-        package: str | None = None,
-    ) -> dict[str, Any]:
-        target = selected_package(package)
-        if not q.strip():
-            # 空词不读整本书（EXP-BATCH45 第 3 条）：每次打开搜索面板都是空词。回包和 search_work 碰到空词时一样。
-            return search_work({}, q, limit)
-        return search_work(load_work(target), q, limit)
-
-    # ~~`GET /search/semantic`（按意思找）~~：作者 10-26 定删掉嵌入模型（第 2f 步，`docs/调研-分层索引替换上下文检索-20261025.md` 第八节）。
-
-    # 全书替换（EXP-BATCH11 单 30，合同 contracts/book-replace.json，`book_replace.py`）：预览只读（`history_write_guard` 跳过）；替换一个写事务、先存「替换前」；
-    # 撤回只撤那一次换掉的、之后改过的列出来。注释不写 docstring：docstring 进 OpenAPI。
-    @app.post("/book-replace/preview", response_model=None, responses={200: {"model": BookReplacePreview}})
-    def post_book_replace_preview(body: BookReplaceQuery, package: str | None = None) -> Any:
-        return _book_replace.preview(str(selected_package(package)), body)
-
-    @app.post("/book-replace", response_model=None, responses={200: {"model": BookReplaceResult}, 409: {"model": BookReplaceStale}})
-    def post_book_replace(body: BookReplaceBody, package: str | None = None) -> Any:
-        return _book_replace.replace_book(str(selected_package(package)), body)
-
-    @app.post(
-        "/book-replace/{replace_id}/undo", response_model=None,
-        responses={200: {"model": BookReplaceUndone}, 404: {"model": BookReplaceMissing}, 409: {"model": BookReplaceMissing}},
-    )
-    def post_book_replace_undo(replace_id: str, package: str | None = None) -> Any:
-        return _book_replace.undo_replace(str(selected_package(package)), replace_id)
+    search_replace.register(app)
 
     # 两处导出都回 `no-store`（同数据迁移导出，CONTROL 10-30）：整书 TXT 是整本书的正文、作品包连历史版本，别进浏览器的缓存。
     # 写成注释不写 docstring：docstring 会进 OpenAPI 的说明、schema.ts 跟着变。
