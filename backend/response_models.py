@@ -472,12 +472,42 @@ class PackageNameResponse(ResponseModel):
     name: str
 
 
+class BackupStatus(ResponseModel):
+    """书架上「上次备份」那一行（`auto_backup.backup_status`）。`off`：没设备份文件夹，不画；`missing`：备份文件夹找不到；
+    `never`：还没备份过；`done`：`at` 是上一份的时间（UTC，`Z` 结尾）。只看备份文件夹，不碰书。"""
+
+    state: Literal["off", "missing", "never", "done"]
+    at: str | None
+
+
 class PackageDetail(ResponseModel):
     name: str
     title: str
     chapter_count: int | None
     word_count: int | None
     updated_at: str | None
+    backup: BackupStatus
+
+
+class BackupRootResponse(ResponseModel):
+    """设置「作品文件夹」那一页的「备份文件夹」：作者填的原文、展开以后的绝对路径（没填是空串）、在不在。不替作者建。"""
+
+    backup_root: str
+    effective: str
+    exists: bool
+
+
+class BackupRunItem(ResponseModel):
+    """「立即备份」里的一本：`name` 是包名，`title` 是书架上的书名；没备成时 `reason` 是给作者看的那一句。"""
+
+    name: str
+    title: str
+    ok: bool
+    reason: str | None
+
+
+class BackupRunResponse(ResponseModel):
+    results: list[BackupRunItem]
 
 
 class PackageListResponse(ResponseModel):

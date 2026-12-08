@@ -20,6 +20,7 @@ import {
 } from "./panel";
 import { PersonaPanel } from "./PersonaPanel";
 import { SkillsPanel } from "./SkillsPanel";
+import { BackupRootPanel } from "./BackupRootPanel";
 import { WorksRootPanel } from "./WorksRootPanel";
 import { ConnectPanel } from "./ConnectPanel";
 import { WritingRulesPanel } from "./WritingRulesPanel";
@@ -220,7 +221,13 @@ export function SettingsPage({ mainStyle }: { mainStyle?: CSSProperties }) {
             */}
             {activeCategory.id === "model" && <ModelPanel key={landingKey} scope="work" onLeave={() => undefined} initialProfileId={landingProfile} />}
             {activeCategory.id === "connect" && <ConnectPanel />}
-            {activeCategory.id === "works" && <WorksRootPanel />}
+            {/* 备份文件夹（EXP-BATCH46 第 1 条）：和作品文件夹同一页，放在它下面。 */}
+            {activeCategory.id === "works" && (
+              <>
+                <WorksRootPanel />
+                <BackupRootPanel />
+              </>
+            )}
             {activeCategory.id === "rules" && <WritingRulesPanel />}
             {activeCategory.id === "skills" && <SkillsPanel />}
             {activeCategory.id === "persona" && <PersonaPanel />}

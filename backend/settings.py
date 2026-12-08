@@ -177,6 +177,43 @@ def save_works_root(value: str) -> dict[str, Any]:
     return works_root_setting()
 
 
+def backup_root() -> Path | None:
+    """备份文件夹（`auto_backup`，EXP-BATCH46 第 1 条）：作者在「作品文件夹」那一页填的，没填是 ``None``（不备份）。
+
+    和作品文件夹同一处（这台电脑的全局设置 ``backupRoot``），不进书、不进作品包；数据迁移时算本机那几格（``LOCAL_SETTINGS_KEYS``）。
+    不替作者建这个文件夹：不在就照实说「找不到」。
+    """
+    stored = user_settings().get("backupRoot")
+    if isinstance(stored, str) and stored.strip():
+        return Path(stored).expanduser()
+    return None
+
+
+def backup_root_setting() -> dict[str, Any]:
+    """设置里那一格要的：作者填的原文、展开以后的绝对路径（没填是空串）、在不在。"""
+    stored = user_settings().get("backupRoot")
+    stored_text = stored if isinstance(stored, str) else ""
+    root = backup_root()
+    effective = root.resolve() if root is not None else None
+    return {
+        "backupRoot": stored_text,
+        "effective": str(effective) if effective is not None else "",
+        "exists": effective is not None and effective.is_dir(),
+    }
+
+
+@_one_writer_at_a_time
+def save_backup_root(value: str) -> dict[str, Any]:
+    """存备份文件夹的原文；空的就删掉这一项（不备份）。同 `save_works_root`。"""
+    existing = user_settings()
+    if value.strip():
+        existing["backupRoot"] = value
+    else:
+        existing.pop("backupRoot", None)
+    _write(user_settings_path(), _canonical_settings(existing, _profile_list(existing)))
+    return backup_root_setting()
+
+
 @_one_writer_at_a_time
 def save_last_package(name: str, generation: int) -> None:
     """Persist the package name selected from the configured works root.
@@ -209,23 +246,27 @@ def clear_last_package() -> None:
 # 全局设置里只在这台机器、这一次运行才有意义的格子：作品文件夹是一条本机的绝对路径（作者朋友 10-11 换版本：跟着 data 复制过去，
 # 指的地方没了，书单就空了），切书的代次是运行时的计数。数据迁移导出时去掉、导入时留这边原来的（作者 10-11：「worksRoot 等 specified
 # 于本次版本的倒不用照搬，需要动态调整」）。`lastPackage` 不在这里：它是作品文件夹里的一个名字，导入后那本还在就留（`adopt_imported_settings`）。
-LOCAL_SETTINGS_KEYS: tuple[str, ...] = ("worksRoot", "packageGeneration")
+# 备份文件夹（`backupRoot`，EXP-BATCH46 第 1 条）同作品文件夹：一条本机的绝对路径。
+LOCAL_SETTINGS_KEYS: tuple[str, ...] = ("worksRoot", "packageGeneration", "backupRoot")
+# 本机那几格里导入时留这边原来那一份的（代次另算，写导入时的那一个）。
+_KEPT_LOCAL_PATHS: tuple[str, ...] = ("worksRoot", "backupRoot")
 
 
 @_one_writer_at_a_time
 def adopt_imported_settings(incoming: dict[str, Any] | None, generation: int, books: Collection[str]) -> None:
     """数据迁移导入：全局设置换成文件里的那一份（``incoming``；文件里没有就是 ``None``，留这边的）。
 
-    本机那几格（``LOCAL_SETTINGS_KEYS``）不用文件里的：作品文件夹留这边原来的（这边没有就没有，书就在 data），代次写导入时的这一个
+    本机那几格（``LOCAL_SETTINGS_KEYS``）不用文件里的：作品文件夹、备份文件夹留这边原来的（这边没有就没有，书就在 data），代次写导入时的这一个
     （``generation``，导入关掉了开着的书、加了一）。``lastPackage`` 指的那本在 ``books``（导入之后作品文件夹里的书）里才留。
     """
     current = _read(user_settings_path())
     merged = dict(current if incoming is None else incoming)
     for key in LOCAL_SETTINGS_KEYS:
         merged.pop(key, None)
-    kept_root = current.get("worksRoot")
-    if isinstance(kept_root, str) and kept_root.strip():
-        merged["worksRoot"] = kept_root
+    for key in _KEPT_LOCAL_PATHS:
+        kept = current.get(key)
+        if isinstance(kept, str) and kept.strip():
+            merged[key] = kept
     merged["packageGeneration"] = generation
     last = merged.get("lastPackage")
     if not (isinstance(last, str) and last in books):

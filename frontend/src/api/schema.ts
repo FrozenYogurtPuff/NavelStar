@@ -355,6 +355,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/backup-root": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Backup Root */
+        get: operations["get_backup_root_settings_backup_root_get"];
+        /** Put Backup Root */
+        put: operations["put_backup_root_settings_backup_root_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backups/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Backups Route
+         * @description 「立即备份」：书架上的每一本都备一次（不看有没有写入、不看过没过一小时），回每一本成没成、没成的为什么。
+         */
+        post: operations["run_backups_route_backups_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/model": {
         parameters: {
             query?: never;
@@ -4273,6 +4311,56 @@ export interface components {
             /** Adopted */
             adopted: string[];
         };
+        /** BackupRootBody */
+        BackupRootBody: {
+            /** Backuproot */
+            backupRoot: string;
+        };
+        /**
+         * BackupRootResponse
+         * @description 设置「作品文件夹」那一页的「备份文件夹」：作者填的原文、展开以后的绝对路径（没填是空串）、在不在。不替作者建。
+         */
+        BackupRootResponse: {
+            /** Backuproot */
+            backupRoot: string;
+            /** Effective */
+            effective: string;
+            /** Exists */
+            exists: boolean;
+        };
+        /**
+         * BackupRunItem
+         * @description 「立即备份」里的一本：`name` 是包名，`title` 是书架上的书名；没备成时 `reason` 是给作者看的那一句。
+         */
+        BackupRunItem: {
+            /** Name */
+            name: string;
+            /** Title */
+            title: string;
+            /** Ok */
+            ok: boolean;
+            /** Reason */
+            reason: string | null;
+        };
+        /** BackupRunResponse */
+        BackupRunResponse: {
+            /** Results */
+            results: components["schemas"]["BackupRunItem"][];
+        };
+        /**
+         * BackupStatus
+         * @description 书架上「上次备份」那一行（`auto_backup.backup_status`）。`off`：没设备份文件夹，不画；`missing`：备份文件夹找不到；
+         *     `never`：还没备份过；`done`：`at` 是上一份的时间（UTC，`Z` 结尾）。只看备份文件夹，不碰书。
+         */
+        BackupStatus: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "off" | "missing" | "never" | "done";
+            /** At */
+            at: string | null;
+        };
         /**
          * BatchDeletionImpactResponse
          * @description `POST /deletions/impact`：按类合起来的数（只列勾了的那几类，先后同删的先后），外加批里已经不在的那几样。
@@ -7886,6 +7974,7 @@ export interface components {
             wordCount: number | null;
             /** Updatedat */
             updatedAt: string | null;
+            backup: components["schemas"]["BackupStatus"];
         };
         /** PackageImported */
         PackageImported: {
@@ -10392,6 +10481,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_backup_root_settings_backup_root_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupRootResponse"];
+                };
+            };
+        };
+    };
+    put_backup_root_settings_backup_root_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupRootBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupRootResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_backups_route_backups_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupRunResponse"];
                 };
             };
         };

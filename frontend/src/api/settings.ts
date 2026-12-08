@@ -800,6 +800,73 @@ export async function saveWorksRoot(worksRoot: string): Promise<WorksRootLoad> {
   return worksRootOf(await request("/settings/works-root", "PUT", { worksRoot }));
 }
 
+/**
+ * 备份文件夹（EXP-BATCH46 第 1 条，后端 `backend/auto_backup.py`）：书每小时自动备份到这里，「立即备份」也备到这里。
+ *
+ * 和作品文件夹那一格同一个口径：存作者填的**原文**，`effective` 是后端展开以后的绝对路径（没填是 `""`），`exists` 后端看。
+ * 不替作者建这个文件夹。没有 `source`：这一格没有环境变量顶着。
+ */
+export type BackupRoot = { backupRoot: string; effective: string; exists: boolean };
+
+export type BackupRootLoad = { ok: true; backupRoot: BackupRoot } | { ok: false; failure: WriteFailure };
+
+const BACKUP_ROOT_MALFORMED = "/settings/backup-root 的响应不是备份文件夹的形状。";
+
+function backupRootOf(answered: Awaited<ReturnType<typeof request>>): BackupRootLoad {
+  if (!answered.ok) return answered;
+  const held = record(answered.payload);
+  if (
+    held === null ||
+    typeof held.backupRoot !== "string" ||
+    typeof held.effective !== "string" ||
+    typeof held.exists !== "boolean"
+  ) {
+    return { ok: false, failure: { kind: "invalid_response", detail: BACKUP_ROOT_MALFORMED } };
+  }
+  return { ok: true, backupRoot: { backupRoot: held.backupRoot, effective: held.effective, exists: held.exists } };
+}
+
+export async function fetchBackupRoot(): Promise<BackupRootLoad> {
+  return backupRootOf(await request("/settings/backup-root", "GET"));
+}
+
+/** 同 `saveWorksRoot`：键每一次都发，空串是「关掉备份」。 */
+export async function saveBackupRoot(backupRoot: string): Promise<BackupRootLoad> {
+  return backupRootOf(await request("/settings/backup-root", "PUT", { backupRoot }));
+}
+
+/** 「立即备份」里一本书的结果：`title` 是书架上的书名；没备成时 `reason` 是后端给作者看的那一句。 */
+export type BackupRunItem = { name: string; title: string; ok: boolean; reason: string | null };
+
+export type BackupRunResult = { ok: true; results: BackupRunItem[] } | { ok: false; failure: WriteFailure };
+
+const BACKUP_RUN_MALFORMED = "/backups/run 的响应不是备份结果的形状。";
+
+/**
+ * 「立即备份」：书架上每一本各备一次（`POST /backups/run`）。没设备份文件夹、备份文件夹找不到时后端回 409，`failure.detail` 是那一句。
+ */
+export async function runBackups(): Promise<BackupRunResult> {
+  const answered = await request("/backups/run", "POST");
+  if (!answered.ok) return answered;
+  const raw = record(answered.payload)?.results;
+  if (!Array.isArray(raw)) return { ok: false, failure: { kind: "invalid_response", detail: BACKUP_RUN_MALFORMED } };
+  const results: BackupRunItem[] = [];
+  for (const row of raw) {
+    const one = record(row);
+    if (
+      one === null ||
+      typeof one.name !== "string" ||
+      typeof one.title !== "string" ||
+      typeof one.ok !== "boolean" ||
+      !(typeof one.reason === "string" || one.reason === null)
+    ) {
+      return { ok: false, failure: { kind: "invalid_response", detail: BACKUP_RUN_MALFORMED } };
+    }
+    results.push({ name: one.name, title: one.title, ok: one.ok, reason: one.reason });
+  }
+  return { ok: true, results };
+}
+
 // ---------------------------------------------------------------------------
 // ~~协作 · 接着哪条对话（⑤）：`CollaborationSettings`、`fetchCollaborationSettings`、`saveCollaborationSettings`（`GET` / `PUT /settings/collaboration`）~~
 // ——EXP-BATCH13 单 32（作者 11-10）删掉了「跨章 + 超时另开」，那两项设置（超时时间、跨章直接开新对话）连同这条路由前后端一起拿掉。

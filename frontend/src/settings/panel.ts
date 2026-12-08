@@ -420,6 +420,55 @@ export function worksRootLocked(source: string): boolean {
   return source === "env";
 }
 
+// ---------------------------------------------------------------------------
+// 备份文件夹（EXP-BATCH46 第 1 条，作者 12-08 批；后端 `backend/auto_backup.py`）。和作品文件夹在同一页、同一个口径：
+// 作者自己填路径，不替他建文件夹，找不到就照实说。字照常见软件的说法（作者 11-11）。
+// ---------------------------------------------------------------------------
+
+/** 这一格的小标题（作品文件夹那一页上的第二格）。 */
+export const BACKUP_ROOT_TITLE = "备份文件夹";
+
+/** 说明摆在作者动手之前：备什么、什么时候备、不备什么、建议放哪儿。 */
+export const BACKUP_ROOT_EXPLANATION =
+  "书有改动时，每小时自动把每本书备份一份到这个文件夹（包括正文、设定和协作对话，不包括历史版本和 API Key），可以用「导入作品包」恢复。建议选另一块磁盘或网盘同步的文件夹。";
+
+/** 保留几份。 */
+export const BACKUP_ROOT_KEEP_NOTE = "保留最近 7 天每天一份，更早的每周一份，保留 8 周。";
+
+/** 输入框的名字（不能和小标题同名，读屏和测试分不开）。 */
+export const BACKUP_ROOT_LABEL = "备份文件夹的路径";
+
+export const BACKUP_ROOT_PLACEHOLDER = "留空就不自动备份";
+
+/** 后端展开以后的那条路径前面那几个字。 */
+export const BACKUP_ROOT_EFFECTIVE_LABEL = "备份到";
+
+/** 填了、但文件夹找不到。只说一声，不拦保存、不问要不要建（同 `WORKS_ROOT_MISSING`）。 */
+export const BACKUP_ROOT_MISSING = "找不到这个文件夹。请确认磁盘已连接、路径正确；程序不会自动创建它。";
+
+export const BACKUP_NOW_LABEL = "立即备份";
+export const BACKUP_NOW_RUNNING = "正在备份…";
+
+/**
+ * 「立即备份」灰着时旁边那一句（为什么点不了）。`null` 是能点。按**存下来的**那一份判断：输入框里改了没保存的不算。
+ */
+export function backupNowBlocked(saved: { backupRoot: string; exists: boolean } | null): string | null {
+  if (saved === null) return null;
+  if (saved.backupRoot.trim() === "") return "先填写备份文件夹并保存，才能备份。";
+  if (!saved.exists) return "备份文件夹找不到，无法备份。";
+  return null;
+}
+
+/** 「立即备份」做完以后按钮旁边那一句：几本成功、哪本没成功、为什么。 */
+export function backupRunSentence(results: readonly { title: string; ok: boolean; reason: string | null }[]): string {
+  if (results.length === 0) return "书架上没有书，没有可备份的。";
+  const done = results.filter((one) => one.ok).length;
+  const failed = results.filter((one) => !one.ok);
+  if (failed.length === 0) return `已备份 ${done} 本。`;
+  const why = failed.map((one) => `《${one.title}》${one.reason ?? "备份失败。"}`).join("");
+  return `已备份 ${done} 本，${failed.length} 本未备份：${why}`;
+}
+
 /**
  * key 输入框的状态。
  *

@@ -198,6 +198,8 @@ def test_broken_package_gets_fallback_detail_without_breaking_listing(tmp_path: 
         "details": [{
             "name": "broken.navelstar", "title": "broken",
             "chapterCount": None, "wordCount": None, "updatedAt": None,
+            # 书架上「上次备份」那一行（EXP-BATCH46 第 1 条，`auto_backup`）：没设备份文件夹是 off；读不出的书也照带。
+            "backup": {"state": "off", "at": None},
         }],
     }
 

@@ -38,6 +38,8 @@ export const ALLOWED_WRITES: readonly { method: "POST" | "PUT" | "PATCH" | "DELE
   },
   { method: "POST", path: "/data-migration/export", why: "导出全部数据：只读，打一个包给浏览器下载" },
   { method: "PUT", path: "/settings/works-root", why: "作品文件夹放哪：程序级设置；开着那本的路径后台记死了，不跟着变" },
+  { method: "PUT", path: "/settings/backup-root", why: "备份文件夹放哪：这台电脑的设置（data/settings.json），不在书里" },
+  { method: "POST", path: "/backups/run", why: "立即备份：只读书架上的每一本，写到备份文件夹；不改书、不打存档点（后端 history_write_guard 跳过）" },
   { method: "PUT", path: "/settings/provider", why: "模型服务商：程序级设置，不在书里" },
   { method: "PUT", path: "/settings/provider/profiles/{profile_id}/enabled", why: "模型档案开关：程序级设置" },
   { method: "PUT", path: "/settings/provider/profiles/{profile_id}/context-window", why: "模型上下文长度：程序级设置" },

@@ -554,6 +554,10 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/agent/threads/{thread_id}/handoffs/{handoff_id}/approve"): ("AgentHandoff", {"id", "version", "status", "handoff"}),
         ("get", "/settings/works-root"): ("WorksRootResponse", {"worksRoot", "effective", "source", "exists", "defaultPackageCount"}),
         ("put", "/settings/works-root"): ("WorksRootResponse", {"worksRoot", "effective", "source", "exists", "defaultPackageCount"}),
+        # 备份文件夹与「立即备份」（EXP-BATCH46 第 1 条，单子 order-be-auto-backup，`auto_backup.py`）。
+        ("get", "/settings/backup-root"): ("BackupRootResponse", {"backupRoot", "effective", "exists"}),
+        ("put", "/settings/backup-root"): ("BackupRootResponse", {"backupRoot", "effective", "exists"}),
+        ("post", "/backups/run"): ("BackupRunResponse", {"results"}),
         ("get", "/skills"): ("SkillListResponse", {"root", "rootExists", "skills"}),
         ("get", "/skills/{skill_id}"): ("SkillDetailResponse", {"id", "name", "description", "body", "files"}),
         ("put", "/skills/{skill_id}/enabled"): ("SkillSummary", {

@@ -557,6 +557,8 @@ def test_saving_through_a_symlinked_settings_file_keeps_the_link(tmp_path: Path)
 
 _WRITERS: dict[str, Callable[[Path], object]] = {
     "save_works_root": lambda book: settings.save_works_root(str(book.parent / "works")),
+    # 备份文件夹（EXP-BATCH46 第 1 条，`auto_backup`）。
+    "save_backup_root": lambda book: settings.save_backup_root(str(book.parent / "backup")),
     "save_last_package": lambda book: settings.save_last_package("book.navelstar", 3),
     "clear_last_package": lambda book: settings.clear_last_package(),
     "save_available_models": lambda book: settings.save_available_models(["m9"], "http://base/v1", "base"),

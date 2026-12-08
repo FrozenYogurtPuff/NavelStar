@@ -27,7 +27,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.staticfiles import NotModifiedResponse
 
 from . import agent as _agent
-from . import auto_retry, autosave, base_check
+from . import auto_backup, auto_retry, autosave, base_check
 from . import book_replace as _book_replace
 
 # This module is the composition root. Modules that register aggregate loaders
@@ -231,6 +231,8 @@ from .response_models import (
     AdoptResult,
     AiModeState,
     AppVersionResponse,
+    BackupRootResponse,
+    BackupRunResponse,
     BatchDeletionImpactResponse,
     BatchDeletionKind,
     BatchDeletionResponse,
@@ -322,11 +324,14 @@ from .response_models import (
 from .search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_RESULTS, search_work
 from .settings import (
     ModelUnavailableError,
+    backup_root,
+    backup_root_setting,
     clear_last_package,
     last_package_generation,
     mcp_confirm_elicit,
     mcp_key,
     rotate_mcp_key,
+    save_backup_root,
     save_last_package,
     save_works_root,
     set_mcp_confirm_elicit,
@@ -458,6 +463,10 @@ class ImportedModelSettingsAdded(ResponseModel):
 
 class WorksRootBody(StrictRequest):
     worksRoot: str
+
+
+class BackupRootBody(StrictRequest):
+    backupRoot: str
 
 
 class ChapterSplitBody(StrictRequest):
@@ -2396,7 +2405,7 @@ async def history_write_guard(request: Request) -> None:
     「当天」按这台机器的本地日历（`history.LOCAL_ZONE`，CONTROL 09-30；~~按 UTC 日子~~）：和面板按日期分段是同一把尺。
     History endpoints themselves are excluded because they are metadata actions.
     """
-    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/book-replace/preview", "/change-items/adopt", "/deletions/impact", "/agent/open-thread", "/packages/import/model-settings") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact", "/auto-step/stop", "/compress", "/compress/undo")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/", "/agent/manage/")):
+    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/book-replace/preview", "/change-items/adopt", "/deletions/impact", "/agent/open-thread", "/packages/import/model-settings", "/backups/run", "/settings/backup-root") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact", "/auto-step/stop", "/compress", "/compress/undo")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/", "/agent/manage/")):
         # 全自动模式点了停止（`/agent/threads/{id}/auto-step/stop`，单子 order-be-auto-stop）：只记下「这一次停了」、等在跑的那一步收完，一个字不写。
         # 采纳 / 撤回搬到后端那两条（`adopt.py`）：判过了才打点，「当天第一次改动前」那个点由入口自己打（三条路一份），判不过的一个点都不多打。
         # Preview and collaboration-only actions must not create work history.
@@ -2406,6 +2415,8 @@ async def history_write_guard(request: Request) -> None:
         # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
         # `/card-categories/{id}/fields-impact` only counts what a field-table change would clear (POST for the body); nothing is written.
         # 数据迁移：选文件那一步什么都不许写（取消了 data 要原样）；导入换掉的是整个 data，导入前另存的是一份全量备份，不往开着的那本里打存档点。
+        # 自动备份（`auto_backup`，EXP-BATCH46 第 1 条）：「立即备份」只读书、写到备份文件夹；设备份文件夹只动这台电脑的设置。两条都不算书的写入：
+        # 不打「当天第一次改动前」那个点，也不走下面的 `after_write`（不然点一下「立即备份」会顺带算成一笔写入、触发每小时自动保存和下一次备份）。
         return
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not request.url.path.startswith("/history"):
         package = request.query_params.get("package") or request.app.state.default_package
@@ -2420,6 +2431,8 @@ async def history_write_guard(request: Request) -> None:
                 )
             # 写作中每小时自动存一份（单 31 第一步 ④，`autosave`）：只看一眼时间，要存就另起线程等这一笔写完再存，不挡这一笔。
             autosave.after_write(package)
+            # 每小时备份到作者指定的另一个文件夹（`auto_backup`）：同一处、同一个口径，这里只看内存，读设置、打包都在它自己的线程里。
+            auto_backup.after_write(package)
 
 
 class NoPackageSelectedError(Exception):
@@ -2915,10 +2928,18 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
                 else:
                     current = candidate.name
         details: list[dict[str, Any]] = []
+        # 书架上「上次备份」那一行（`auto_backup.backup_status`）：设置读一次、备份文件夹在不在看一次；只看备份文件夹，不碰书。
+        backups_to = backup_root()
+        backups_there = backups_to is not None and backups_to.is_dir()
         for name in packages:
             package_path = root / name
+            backup = (
+                {"state": "off", "at": None}
+                if backups_to is None
+                else auto_backup.backup_status(package_path, backups_to, root_exists=backups_there)
+            )
             try:
-                details.append(load_package_detail(package_path))
+                details.append({**load_package_detail(package_path), "backup": backup})
             except (OSError, PackageError, sqlite3.Error):
                 details.append({
                     "name": name,
@@ -2926,6 +2947,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
                     "chapterCount": None,
                     "wordCount": None,
                     "updatedAt": None,
+                    "backup": backup,
                 })
         return {"packages": packages, "current": current, "details": details}
 
@@ -3045,6 +3067,39 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         if body.worksRoot.strip() and not Path(body.worksRoot).expanduser().is_absolute():
             raise HTTPException(status_code=400, detail="请填完整路径，比如 /Users/你/书 或 ~/书")
         return save_works_root(body.worksRoot)
+
+    # 备份文件夹（`auto_backup`，EXP-BATCH46 第 1 条，单子 order-be-auto-backup）：同作品文件夹那一格的口径——完整路径、不替作者建、不在就照实说。
+    # 这两条和「立即备份」都不算书的写入（`history_write_guard` 跳过）。
+    @app.get("/settings/backup-root", response_model=None, responses={200: {"model": BackupRootResponse}})
+    def get_backup_root() -> dict[str, Any]:
+        return backup_root_setting()
+
+    @app.put("/settings/backup-root", response_model=None, responses={200: {"model": BackupRootResponse}})
+    def put_backup_root(body: BackupRootBody) -> dict[str, Any]:
+        if body.backupRoot.strip() and not Path(body.backupRoot).expanduser().is_absolute():
+            raise HTTPException(status_code=400, detail="请填完整路径，比如 /Volumes/备份盘/书 或 ~/Dropbox/书")
+        saved = save_backup_root(body.backupRoot)
+        # 换了文件夹：下一笔写入就去看新文件夹里是什么样，不等上一个文件夹算出来的那一小时。
+        auto_backup.forget()
+        return saved
+
+    @app.post("/backups/run", response_model=None, responses={200: {"model": BackupRunResponse}})
+    def run_backups_route() -> dict[str, Any] | JSONResponse:
+        """「立即备份」：书架上的每一本都备一次（不看有没有写入、不看过没过一小时），回每一本成没成、没成的为什么。"""
+        try:
+            target = auto_backup.checked_root()
+        except auto_backup.BackupRefused as refused:
+            return JSONResponse(status_code=409, content={"error": refused.code, "detail": refused.detail})
+        root = works_root().expanduser().resolve()
+        books: list[tuple[str, str, Path]] = []
+        for name in package_names(root):
+            try:
+                title = str(load_package_detail(root / name)["title"])
+            except (OSError, PackageError, sqlite3.Error):
+                title = name.removesuffix(PACKAGE_SUFFIX)
+            books.append((name, title, root / name))
+        results = auto_backup.backup_books(books, target)
+        return {"results": [{"name": one.name, "title": one.title, "ok": one.ok, "reason": one.reason} for one in results]}
 
     @app.get("/settings/model", response_model=None, responses={200: {"model": ModelSettingsResponse}})
     def get_model_settings(package: str | None = None) -> dict[str, Any]:

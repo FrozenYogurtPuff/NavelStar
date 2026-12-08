@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  BACKUP_FOLDER_MISSING,
+  backupLine,
   bookAccessibleName,
   BOOK_UNREADABLE,
   bookDetailsOf,
+  NEVER_BACKED_UP,
   chapterWordLine,
   COVER_TONES,
   coverTone,
@@ -63,13 +66,13 @@ describe("名单配概况", () => {
     const books = shelfBooks(
       ["甲.navelstar", "乙.navelstar", "丙.navelstar"],
       [
-        { name: "丙.navelstar", title: "丙的书名", chapterCount: 2, wordCount: 30, updatedAt: null },
-        { name: "甲.navelstar", title: "  ", chapterCount: 1, wordCount: 5, updatedAt: null },
+        { name: "丙.navelstar", title: "丙的书名", chapterCount: 2, wordCount: 30, updatedAt: null, backup: { state: "off" } },
+        { name: "甲.navelstar", title: "  ", chapterCount: 1, wordCount: 5, updatedAt: null, backup: { state: "off" } },
       ],
       now,
     );
     expect(books.map((book) => book.title)).toEqual(["甲", "乙", "丙的书名"]);
-    expect(books[1]).toEqual({ name: "乙.navelstar", title: "乙", facts: null, updated: null });
+    expect(books[1]).toEqual({ name: "乙.navelstar", title: "乙", facts: null, updated: null, backup: null });
     expect(bookAccessibleName(books[2])).toBe("丙的书名，2 章 · 30 字");
   });
 
@@ -81,7 +84,7 @@ describe("名单配概况", () => {
       }),
       now,
     );
-    expect(broken).toEqual({ name: "坏了.navelstar", title: "坏了", facts: BOOK_UNREADABLE, updated: null });
+    expect(broken).toEqual({ name: "坏了.navelstar", title: "坏了", facts: BOOK_UNREADABLE, updated: null, backup: null });
     expect(bookAccessibleName(broken)).toBe(`坏了，${BOOK_UNREADABLE}`);
   });
 
@@ -96,7 +99,37 @@ describe("名单配概况", () => {
         ],
       }),
     ).toEqual([
-      { name: "甲.navelstar", title: "甲", chapterCount: 1, wordCount: 2, updatedAt: "2026-09-10T00:00:00Z" },
+      // 老后端不回 `backup`：当没设备份文件夹（书架上不画那一行）。
+      { name: "甲.navelstar", title: "甲", chapterCount: 1, wordCount: 2, updatedAt: "2026-09-10T00:00:00Z", backup: { state: "off" } },
     ]);
+  });
+});
+
+describe("上次备份那一行（EXP-BATCH46 第 1 条）", () => {
+  const now = new Date(2026, 11, 8, 21, 30, 0);
+
+  it("没设备份文件夹不画；找不到、还没备份过照实说；备过的写时刻：今天 / 昨天写时分，今年写月日，更早带年份", () => {
+    expect(backupLine({ state: "off" }, now)).toBeNull();
+    expect(backupLine({ state: "missing" }, now)).toBe(BACKUP_FOLDER_MISSING);
+    expect(backupLine({ state: "never" }, now)).toBe(NEVER_BACKED_UP);
+    expect(backupLine({ state: "done", at: new Date(2026, 11, 8, 9, 5).toISOString() }, now)).toBe("上次备份：今天 09:05");
+    expect(backupLine({ state: "done", at: new Date(2026, 11, 7, 23, 59).toISOString() }, now)).toBe("上次备份：昨天 23:59");
+    expect(backupLine({ state: "done", at: new Date(2026, 10, 30, 8, 0).toISOString() }, now)).toBe("上次备份：11月30日 08:00");
+    expect(backupLine({ state: "done", at: new Date(2025, 11, 30, 8, 0).toISOString() }, now)).toBe("上次备份：2025年12月30日");
+    expect(backupLine({ state: "done", at: "不是时间" }, now)).toBeNull();
+  });
+
+  it("后端回的 backup 原样接进书架那一行，也进这本书的读屏名字；读不懂的当没设", () => {
+    const details = bookDetailsOf({
+      details: [
+        { name: "甲.navelstar", title: "甲", chapterCount: 1, wordCount: 2, updatedAt: null, backup: { state: "done", at: new Date(2026, 11, 8, 20, 0).toISOString() } },
+        { name: "乙.navelstar", title: "乙", chapterCount: 1, wordCount: 2, updatedAt: null, backup: { state: "never", at: null } },
+        { name: "丙.navelstar", title: "丙", chapterCount: 1, wordCount: 2, updatedAt: null, backup: { state: "missing", at: null } },
+        { name: "丁.navelstar", title: "丁", chapterCount: 1, wordCount: 2, updatedAt: null, backup: { state: "done" } },
+      ],
+    });
+    const books = shelfBooks(["甲.navelstar", "乙.navelstar", "丙.navelstar", "丁.navelstar"], details, now);
+    expect(books.map((book) => book.backup)).toEqual(["上次备份：今天 20:00", NEVER_BACKED_UP, BACKUP_FOLDER_MISSING, null]);
+    expect(bookAccessibleName(books[1])).toBe(`乙，1 章 · 2 字，${NEVER_BACKED_UP}`);
   });
 });

@@ -9,6 +9,7 @@ import { DeveloperPanel } from "./DeveloperPanel";
 import { ModelPanel } from "./ModelPanel";
 import { PersonaPanel } from "./PersonaPanel";
 import { SkillsPanel } from "./SkillsPanel";
+import { BackupRootPanel } from "./BackupRootPanel";
 import { WorksRootPanel } from "./WorksRootPanel";
 import { ConnectPanel } from "./ConnectPanel";
 import { categoriesFor, GENERAL_SETTINGS_TITLE, type SettingsCategoryId } from "./panel";
@@ -160,7 +161,13 @@ export function SettingsModal({ initialCategory = "model", onClose }: SettingsMo
             */}
             {/* 「在 AI 工具里连接」（MCP 第一步 1b）：钥匙、地址跟着这台电脑走，书架上的设置框里也有。 */}
             {active === "connect" && <ConnectPanel />}
-            {active === "works" && <WorksRootPanel />}
+            {/* 备份文件夹（EXP-BATCH46 第 1 条）：和作品文件夹同一页，放在它下面；书架上的设置框里也有。 */}
+            {active === "works" && (
+              <>
+                <WorksRootPanel />
+                <BackupRootPanel />
+              </>
+            )}
             {/* ~~「协作」（`CollabPanel`：超时时间、跨章直接开新对话）~~：单 32 整类拿掉了（`panel.ts` 那一段）。 */}
             {/* ~~「写作守则」（`WritingRulesPanel`）~~：跟着书走，书架上没有这一类（`categoriesFor("home")` 滤掉了）；书里在设置页上。 */}
             {/*

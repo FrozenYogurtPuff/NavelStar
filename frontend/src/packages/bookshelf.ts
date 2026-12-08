@@ -21,7 +21,26 @@ export type BookDetail = {
   wordCount: number | null;
   /** ISO 时间串（UTC，以 `Z` 结尾）；读不到就是 `null`。 */
   updatedAt: string | null;
+  /**
+   * 上次备份（EXP-BATCH46 第 1 条，后端 `auto_backup.backup_status`）：`off` 没设备份文件夹（不画这一行）、`missing` 备份文件夹找不到、
+   * `never` 还没备份过、`done` 带时间。后端不给（老后端）当 `off`。
+   */
+  backup: BackupState;
 };
+
+export type BackupState =
+  | { state: "off" }
+  | { state: "missing" }
+  | { state: "never" }
+  | { state: "done"; at: string };
+
+function backupStateOf(value: unknown): BackupState {
+  if (typeof value !== "object" || value === null) return { state: "off" };
+  const held = value as { state?: unknown; at?: unknown };
+  if (held.state === "done" && typeof held.at === "string") return { state: "done", at: held.at };
+  if (held.state === "missing" || held.state === "never") return { state: held.state };
+  return { state: "off" };
+}
 
 /** 读不出章数和字数的那一本（包坏了），书下面那一行说这一句——不画成空白，作者得知道不是「零」。 */
 export const BOOK_UNREADABLE = "读不出章数和字数";
@@ -46,7 +65,7 @@ export function bookDetailsOf(value: unknown): BookDetail[] {
     const wordCount = countOf(one.wordCount);
     if (chapterCount === undefined || wordCount === undefined) return [];
     const updatedAt = typeof one.updatedAt === "string" ? one.updatedAt : null;
-    return [{ name: one.name, title: one.title, chapterCount, wordCount, updatedAt }];
+    return [{ name: one.name, title: one.title, chapterCount, wordCount, updatedAt, backup: backupStateOf(one.backup) }];
   });
 }
 
@@ -117,6 +136,32 @@ export function updatedLine(updatedAt: string | null, now: Date): string | null 
 }
 
 /** 书架上的一本。 */
+/** 书架上那一行里的时刻：今天、昨天只写时分；今年写月日；更早带年份。按这台电脑的本地时间。 */
+function backupMoment(then: Date, now: Date): string {
+  const startOfDay = (moment: Date) => new Date(moment.getFullYear(), moment.getMonth(), moment.getDate()).getTime();
+  const clock = `${String(then.getHours()).padStart(2, "0")}:${String(then.getMinutes()).padStart(2, "0")}`;
+  const days = Math.round((startOfDay(now) - startOfDay(then)) / DAY);
+  if (days <= 0) return `今天 ${clock}`;
+  if (days === 1) return `昨天 ${clock}`;
+  if (then.getFullYear() === now.getFullYear()) return `${then.getMonth() + 1}月${then.getDate()}日 ${clock}`;
+  return `${then.getFullYear()}年${then.getMonth() + 1}月${then.getDate()}日`;
+}
+
+/**
+ * 书下面「上次备份」那一行（EXP-BATCH46 第 1 条）。没设备份文件夹不画（`null`）；设了找不到照实说，不弹框、不拦写作。
+ */
+export function backupLine(backup: BackupState, now: Date): string | null {
+  if (backup.state === "off") return null;
+  if (backup.state === "missing") return BACKUP_FOLDER_MISSING;
+  if (backup.state === "never") return NEVER_BACKED_UP;
+  const then = new Date(backup.at);
+  if (Number.isNaN(then.getTime())) return null;
+  return `上次备份：${backupMoment(then, now)}`;
+}
+
+export const BACKUP_FOLDER_MISSING = "备份文件夹找不到";
+export const NEVER_BACKED_UP = "还没备份过";
+
 export type ShelfBook = {
   /** 磁盘上的名字（带后缀）：`select` 要的就是它。 */
   name: string;
@@ -126,6 +171,8 @@ export type ShelfBook = {
   facts: string | null;
   /** 「x 天前改过」；读不到就是 `null`。 */
   updated: string | null;
+  /** 「上次备份：…」/「还没备份过」/「备份文件夹找不到」；没设备份文件夹是 `null`（不画）。 */
+  backup: string | null;
 };
 
 /**
@@ -141,7 +188,7 @@ export function shelfBooks(
   return roster.map((name) => {
     const detail = details.find((one) => samePackage(one.name, name));
     if (detail === undefined) {
-      return { name, title: displayPackageName(name), facts: null, updated: null };
+      return { name, title: displayPackageName(name), facts: null, updated: null, backup: null };
     }
     return {
       name,
@@ -151,13 +198,14 @@ export function shelfBooks(
           ? BOOK_UNREADABLE
           : chapterWordLine(detail.chapterCount, detail.wordCount),
       updated: updatedLine(detail.updatedAt, now),
+      backup: backupLine(detail.backup, now),
     };
   });
 }
 
 /** 这一本书说给读屏听的名字：书名，再加上那两行小字（有的话）。 */
 export function bookAccessibleName(book: ShelfBook): string {
-  return [book.title, book.facts, book.updated]
+  return [book.title, book.facts, book.updated, book.backup]
     .filter((part): part is string => part !== null)
     .join("，");
 }
