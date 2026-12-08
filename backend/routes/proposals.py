@@ -45,7 +45,7 @@ from ..response_models import (
     UndoResponse,
 )
 from ..storage import NotFoundError
-from .common import package_selector
+from .common import package_selector, skips_history_point, takes_history_point
 
 
 class ChapterStructureUndoBody(StrictRequest):
@@ -174,6 +174,7 @@ def register(app: FastAPI) -> None:
         return item
 
     @app.patch("/change-items/{item_id}/status", response_model=None, responses={200: {"model": ChangeItemView}})
+    @takes_history_point
     def patch_change_item_status(
         item_id: str, body: ChangeStatusBody, package: str | None = None
     ) -> dict[str, Any] | JSONResponse:
@@ -207,6 +208,7 @@ def register(app: FastAPI) -> None:
             raise
 
     @app.post("/change-items/{item_id}/revert", response_model=None, responses={200: {"model": ChangeItemView}})
+    @skips_history_point  # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
     def post_change_item_revert(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         from ..adopt import book_lock
         selected = str(selected_package(package))
@@ -221,6 +223,7 @@ def register(app: FastAPI) -> None:
 
     # 「舍弃全部」（作者 10-28 几版并行）：这一条那一家还待处理的几版一起拒，已采纳的不动；同 `PATCH …/status` 拒绝那一路，不看只读锁定。
     @app.post("/change-items/{item_id}/reject-versions", response_model=None, responses={200: {"model": RejectVersionsResponse}})
+    @takes_history_point
     def post_change_item_reject_versions(item_id: str, package: str | None = None) -> dict[str, Any]:
         from ..adopt import book_lock
         from ..change_set import reject_versions
@@ -241,6 +244,7 @@ def register(app: FastAPI) -> None:
         return tombstone
 
     @app.post("/change-items/{item_id}/restore-removed", response_model=None, responses={200: {"model": RestoreRemovedResponse}})
+    @skips_history_point  # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
     def post_restore_removed(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         from ..change_set import get_item
         from ..tombstone import RestoreConflict, get, restore_tombstone
@@ -269,6 +273,7 @@ def register(app: FastAPI) -> None:
         return {"revision": revision, "restored": restored}
 
     @app.post("/deletions/impact", response_model=None, responses={200: {"model": BatchDeletionImpactResponse}})
+    @skips_history_point  # 批量删除的影响面：只读
     def post_deletion_impact(body: DeletionImpactBody, package: str | None = None) -> dict[str, Any]:
         """批量删除的影响面（单子 order-batch-delete-be，PLAN 3.1）：只读。按类合起来的数，每样只数一次（`batch_delete.impact`）；批里已经不在的列在 `missing`。"""
         from ..batch_delete import impact
@@ -276,6 +281,7 @@ def register(app: FastAPI) -> None:
         return impact(selected_package(package), [item.model_dump() for item in body.items])
 
     @app.post("/deletions", response_model=None, responses={200: {"model": BatchDeletionResponse}})
+    @takes_history_point
     def post_deletions(body: DeletionBody, package: str | None = None) -> dict[str, Any] | JSONResponse:
         """作者自己多选删除那一批（PLAN 3.2）：一个事务全写或全不写，墓碑同一个批号。有一样已经不在：409 `changed`，一个字不写，`missing` 是哪几样。
         锁、只读锁定不拦（只管 AI）。"""
@@ -287,6 +293,7 @@ def register(app: FastAPI) -> None:
             return JSONResponse(status_code=409, content={"error": "changed", "detail": exc.detail, "missing": exc.missing})
 
     @app.post("/deletions/{batch_id}/restore", response_model=None, responses={200: {"model": BatchDeletionRestoreResponse}})
+    @takes_history_point
     def post_deletion_batch_restore(batch_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         """整批拿回（PLAN 3.3、5.1）：倒着逐块放回、一个事务。没有这一批 404；拿回过 409 `already_restored`；书变了、哪一块对不上 409 `already_modified`
         （`detail` 人话，整批一个字不写）。"""
@@ -304,6 +311,7 @@ def register(app: FastAPI) -> None:
             return JSONResponse(status_code=409, content=body)
 
     @app.post("/tombstones/{tombstone_id}/restore", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def post_tombstone_restore(tombstone_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         """通用的墓碑复原口子（CONTROL 10-06）：作者自己删了之后的 ⌘Z——大纲上删节点（`DELETE /plan-nodes/{id}?tombstone=1`）、
         设定页删概念卡（`DELETE /concepts/{id}?tombstone=1`，连带删掉的关系卡一起回来）。
@@ -365,6 +373,7 @@ def register(app: FastAPI) -> None:
             return JSONResponse(status_code=409, content={"error": "already_modified", "detail": exc.reasons})
 
     @app.post("/change-items/{item_id}/restore-structure", response_model=None, responses={200: {"model": RestoreStructureResponse}})
+    @skips_history_point  # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
     def post_restore_structure(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         from ..change_set import get_item
 
@@ -386,11 +395,12 @@ def register(app: FastAPI) -> None:
 
     # 作者自己拆章 / 合章之后撤回一步（EXP-BATCH10 单 29，作者 11-10「允许作者自己合拆章」）：~~只有上面那一条能撤，要一条 AI 采纳记录~~——作者自己拆合
     # 没有采纳记录。前端把拆 / 合那一下的回包（`ChapterStructureChange`）里的 `before` / `after` 原样带回来，后端先核两份是同一下拆合的前后
-    # （`chapter_change_application`），再走上面那一份还原。路径不以 `/restore-structure` 结尾：照普通写入打「当天第一次改动前」那个点（`history_write_guard`）。
+    # （`chapter_change_application`），再走上面那一份还原。照普通写入打「当天第一次改动前」那个点（标 `takes_history_point`；~~路径不以 `/restore-structure` 结尾~~）。
     @app.post(
         "/chapters/structure-undo", response_model=None,
         responses={200: {"model": ChapterStructureUndoResponse}, 409: {"model": StructureAlreadyModified}},
     )
+    @takes_history_point
     def post_chapter_structure_undo(
         body: Annotated[ChapterStructureUndoBody | ChapterSplitIntoNextUndoBody, Body(discriminator="kind")],
         package: str | None = None,
@@ -411,6 +421,7 @@ def register(app: FastAPI) -> None:
     # 只收 `contracts/adopt-on-backend.json` 里的类，别的类一条一条回 `not_on_backend`、一个字不写（前端照旧走自己那条路）。
     # 判过了的结局（采纳成、没采纳成、为什么）一律 200，各条写在 `results` 里；请求体不对 422，别的标签页切了书 409（中间件）。
     @app.post("/change-items/adopt", response_model=None, responses={200: {"model": AdoptResponse}})
+    @skips_history_point  # 采纳 / 撤回搬到后端那几条（`adopt.py`）：判过了才打点，「当天第一次改动前」那个点由入口自己打（三条路一份），判不过的一个点都不多打
     def post_change_items_adopt(body: AdoptBody, package: str | None = None) -> dict[str, Any]:
         from .. import adopt as adopt_module
         seen = None if body.seen is None else {item_id: one.model_dump() for item_id, one in body.seen.items()}
@@ -421,6 +432,7 @@ def register(app: FastAPI) -> None:
         ).public()
 
     @app.post("/change-items/batches/{batch_id}/undo", response_model=None, responses={200: {"model": AdoptBatchUndoResponse}})
+    @skips_history_point  # 采纳 / 撤回搬到后端那几条（`adopt.py`）：判过了才打点，「当天第一次改动前」那个点由入口自己打（三条路一份），判不过的一个点都不多打
     def post_change_item_batch_undo(batch_id: str, package: str | None = None) -> dict[str, Any]:
         """「撤回这一批」（单子 order-batch-delete-be 第 4 条）：这一趟一起采纳的倒着逐条撤回；撞上撤不回的停在那儿，前面撤回的照旧撤回了（`adopt.undo_batch`）。
         没有这一批 404。"""
@@ -439,6 +451,7 @@ def register(app: FastAPI) -> None:
         return adopt_module.undo_check(str(selected_package(package)), item_id)
 
     @app.post("/change-items/{item_id}/undo", response_model=None, responses={200: {"model": UndoResponse}})
+    @skips_history_point  # 采纳 / 撤回搬到后端那几条（`adopt.py`）：判过了才打点，「当天第一次改动前」那个点由入口自己打（三条路一份），判不过的一个点都不多打
     def post_change_item_undo(item_id: str, body: UndoBody | None = None, package: str | None = None) -> dict[str, Any]:
         from .. import adopt as adopt_module
         confirm = None if body is None else body.confirmInverted
@@ -446,6 +459,7 @@ def register(app: FastAPI) -> None:
 
     # 作者直接改提议（作者 10-15 第 4 条）：存改过的那一份、留 AI 原稿（`originalPayload`），采纳用改过的。只对待处理的。
     @app.patch("/change-items/{item_id}/payload", response_model=None, responses={200: {"model": ChangeItemView}})
+    @takes_history_point
     def patch_change_item_payload(
         item_id: str, body: ChangePayloadBody, package: str | None = None
     ) -> dict[str, Any] | JSONResponse:
@@ -470,6 +484,7 @@ def register(app: FastAPI) -> None:
 
     # 恢复 AI 原稿：payload 换回原稿、`editedByAuthor` 回 false、`originalPayload` 回 null；没改过照样 200、什么都不动。
     @app.post("/change-items/{item_id}/payload/reset", response_model=None, responses={200: {"model": ChangeItemView}})
+    @takes_history_point
     def post_change_item_payload_reset(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         from ..adopt import book_lock
         from ..change_set import reset_payload

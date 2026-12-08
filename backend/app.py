@@ -10,7 +10,6 @@ import asyncio
 import gc
 import logging
 import os
-import re
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -55,7 +54,7 @@ from .routes import (
     work,
     world,
 )
-from .routes.common import PackageGenerationConflict, PackageNotInWorksRootError
+from .routes.common import PackageGenerationConflict, PackageNotInWorksRootError, history_point_of
 from .settings import clear_last_package, last_package_generation, user_settings, works_root
 from .storage import (
     CURRENT_SCHEMA_VERSION,
@@ -96,30 +95,18 @@ async def package_generation_guard(request: Request) -> None:
         )
 
 
-# 撤回一条（`/change-items/{id}/undo`）、「撤回这一批」（`/change-items/batches/{batchId}/undo`，单子 order-batch-delete-be）：自己打点，不走这一层。
-_CHANGE_ITEM_UNDO = re.compile(r"/change-items/(batches/)?[^/]+/undo/?")
-
-
 async def history_write_guard(request: Request) -> None:
     """Take the once-per-local-day session point before the first content write.
 
     「当天」按这台机器的本地日历（`history.LOCAL_ZONE`，CONTROL 09-30；~~按 UTC 日子~~）：和面板按日期分段是同一把尺。
-    History endpoints themselves are excluded because they are metadata actions.
+    打不打标在路由上（`routes.common.takes_history_point` / `skips_history_point`，EXP-BATCH46 第 6 条）：~~这里一长串路径字符串~~，
+    新加一个不改书的写接口忘了登记，就会悄悄多打一个点。不打的那几种（预览、只读的计算、只动协作库或这台电脑的设置、历史自己的操作、
+    入口自己打点的采纳 / 撤回）为什么不打，写在各自路由的标记旁边；归类和原来那串字符串逐条一致（SPLITROUTES 报告附对照表）。
+    没标的写接口当打点办（同原来不在名单里的），`test_history_point_marks.py` 列出全部写路由、没标的就红。
     """
-    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract", "/book-replace/preview", "/change-items/adopt", "/deletions/impact", "/agent/open-thread", "/packages/import/model-settings", "/backups/run", "/settings/backup-root") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert", "/fields-impact", "/auto-step/stop", "/compress", "/compress/undo")) or _CHANGE_ITEM_UNDO.fullmatch(request.url.path) or request.url.path.startswith(("/data-migration", "/organizer/", "/agent/manage/")):
-        # 全自动模式点了停止（`/agent/threads/{id}/auto-step/stop`，单子 order-be-auto-stop）：只记下「这一次停了」、等在跑的那一步收完，一个字不写。
-        # 采纳 / 撤回搬到后端那两条（`adopt.py`）：判过了才打点，「当天第一次改动前」那个点由入口自己打（三条路一份），判不过的一个点都不多打。
-        # Preview and collaboration-only actions must not create work history.
-        # 「协作对话管理」（`/agent/manage/...`，单 35）：归档、撤回删除只动协作库，不打「当天第一次改动前」那个点。
-        # 开着哪条对话（`/agent/open-thread`，EXP-BATCH13 单 32）：切一下对话就写一次，只进协作库、不碰书，不打「当天第一次改动前」那个点。
-        # Extract only turns a Word file into text (nothing is written); the import that follows takes its own point.
-        # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
-        # `/card-categories/{id}/fields-impact` only counts what a field-table change would clear (POST for the body); nothing is written.
-        # 数据迁移：选文件那一步什么都不许写（取消了 data 要原样）；导入换掉的是整个 data，导入前另存的是一份全量备份，不往开着的那本里打存档点。
-        # 自动备份（`auto_backup`，EXP-BATCH46 第 1 条）：「立即备份」只读书、写到备份文件夹；设备份文件夹只动这台电脑的设置。两条都不算书的写入：
-        # 不打「当天第一次改动前」那个点，也不走下面的 `after_write`（不然点一下「立即备份」会顺带算成一笔写入、触发每小时自动保存和下一次备份）。
+    if history_point_of(request.scope.get("route")) is False:
         return
-    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not request.url.path.startswith("/history"):
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         # 走到这里的 `?package=` 已经过了 `package_param_guard`（app 级依赖的第一个）：作品文件夹里的书，或者开着的那一本。
         package = request.query_params.get("package") or request.app.state.default_package
         if package is not None:

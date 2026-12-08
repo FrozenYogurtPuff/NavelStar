@@ -366,7 +366,7 @@ def test_one_book_failing_does_not_stop_the_others(client: TestClient, works: Pa
 def test_backing_up_and_reading_the_backup_state_do_not_touch_the_book(client: TestClient, book: Path, tmp_path: Path,
                                                                        dial: Clock, monkeypatch: pytest.MonkeyPatch) -> None:
     """判据：「立即备份」、设备份文件夹、书架读「上次备份」都不碰书：不打「当天第一次改动前」的存档点、不触发每小时自动保存、不再走一次备份，
-    `work.sqlite3`（和 `-wal`）的修改时间不变，书架上「x 天前改过」不变。变异点：`/backups/run` 不在 `history_write_guard` 的跳过名单里。"""
+    `work.sqlite3`（和 `-wal`）的修改时间不变，书架上「x 天前改过」不变。变异点：`/backups/run` 标成打点（`takes_history_point`；~~不在 `history_write_guard` 的跳过名单里~~）。"""
     folder = tmp_path / "backup"
     folder.mkdir()
     _settle()

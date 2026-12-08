@@ -33,7 +33,7 @@ from ..response_models import (
     WorkRevisionResponse,
 )
 from ..storage import PackageError, load_work, read_revision
-from .common import TitleBase, _base_of, package_selector
+from .common import TitleBase, _base_of, package_selector, takes_history_point
 
 
 class AiModeBody(StrictRequest):
@@ -115,6 +115,7 @@ def register(app: FastAPI) -> None:
         }}
 
     @app.post("/update/seen", response_model=None, responses={200: {"model": UpdateSeenResponse}})
+    @takes_history_point
     def post_update_seen() -> dict[str, Any]:
         from ..settings import app_data_dir
         from ..updater import mark_seen
@@ -127,12 +128,14 @@ def register(app: FastAPI) -> None:
         return read_ai_mode(selected_package(package))
 
     @app.put("/ai-mode", response_model=None, responses={200: {"model": AiModeState}})
+    @takes_history_point
     def put_ai_mode(body: AiModeBody, package: str | None = None) -> dict[str, Any]:
         """换档：整本书、所有对话一个档。review / continuous 时「允许修改」的子选项跟着记下；只读锁定那一格（`global_lock`）跟着写，旧版本程序认它。
         档真变了记一行换档（对话里「从 A 换到 B」）。还在等批准的交接单不动：换到连贯修改，它们也不会自己开写。回换完的那一份。"""
         return set_ai_mode(selected_package(package), body.mode)
 
     @app.post("/locks/toggle", response_model=None, responses={200: {"model": LockToggleResponse}})
+    @takes_history_point
     def post_lock_toggle(body: LockToggle, package: str | None = None) -> dict[str, Any]:
         """点一下（层次多选那一套，`locks.toggled_locks`）：一个事务里写完，回新的 revision 和这一下之后的显式锁。作者从界面点，不经过 AI。"""
         try:
@@ -141,5 +144,6 @@ def register(app: FastAPI) -> None:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.patch("/work", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def patch_work(body: WorkPatch, package: str | None = None) -> dict[str, int]:
         return update_work_title(str(selected_package(package)), body.title, _base_of(body))

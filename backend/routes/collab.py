@@ -44,7 +44,7 @@ from ..response_models import (
     ThreadSummaryView,
 )
 from ..storage import package_db_path
-from .common import package_selector
+from .common import package_selector, skips_history_point, takes_history_point
 
 # ~~class CollaborationSettingsBody~~（`PUT /settings/collaboration` 的「超时时间」「跨章超过超时时间时直接开新对话」）：作者 11-10「取消这个设定，只要用户
 # 不换对话，就应该永远在这个对话里」（EXP-BATCH13 单 32），整条路由拿掉了，见 `settings.LEGACY_COLLAB_THREAD_KEYS`。
@@ -971,6 +971,7 @@ def register(app: FastAPI) -> None:
         return organizer_map(selected_package(package))
 
     @app.post("/organizer/pause", response_model=None, responses={200: {"model": OrganizerStatus}})
+    @skips_history_point  # 后台整理（`organizer.py`）的暂停 / 继续 / 重建：只管整理器自己，不碰书
     def post_organizer_pause(package: str | None = None) -> dict[str, Any]:
         from ..organizer import organizer_status, pause
         chosen = selected_package(package)
@@ -978,6 +979,7 @@ def register(app: FastAPI) -> None:
         return organizer_status(chosen, app.state.organizer.worker_for(chosen))
 
     @app.post("/organizer/resume", response_model=None, responses={200: {"model": OrganizerStatus}})
+    @skips_history_point  # 后台整理（`organizer.py`）的暂停 / 继续 / 重建：只管整理器自己，不碰书
     def post_organizer_resume(package: str | None = None) -> dict[str, Any]:
         from ..organizer import organizer_status, resume
         chosen = selected_package(package)
@@ -986,6 +988,7 @@ def register(app: FastAPI) -> None:
         return organizer_status(chosen, worker)
 
     @app.post("/organizer/rebuild", response_model=None, responses={200: {"model": OrganizerStatus}})
+    @skips_history_point  # 后台整理（`organizer.py`）的暂停 / 继续 / 重建：只管整理器自己，不碰书
     def post_organizer_rebuild(package: str | None = None) -> dict[str, Any]:
         from ..organizer import organizer_status, rebuild
         chosen = selected_package(package)
@@ -993,6 +996,7 @@ def register(app: FastAPI) -> None:
         return organizer_status(chosen, app.state.organizer.worker_for(chosen))
 
     @app.post("/agent/chat", response_model=None, responses={409: {"model": ThreadDeletedRefusal}})
+    @takes_history_point
     async def post_agent_chat(request: Request, package: str | None = None) -> Any:
         """Dispatch an AG-UI request using server-owned conversation history.
 
@@ -1025,6 +1029,7 @@ def register(app: FastAPI) -> None:
         return read_open_thread(str(selected_package(package)))
 
     @app.put("/agent/open-thread", response_model=None, responses={200: {"model": OpenThreadState}})
+    @skips_history_point  # 开着哪条对话（EXP-BATCH13 单 32）：切一下对话就写一次，只进协作库、不碰书
     def put_open_thread(body: OpenThreadBody, package: str | None = None) -> dict[str, Any] | JSONResponse:
         """记下开着哪条对话：thread 要带 `threadId`（第一轮还没跑完、库里还没有这一条的也收，读的时候才看在不在），list / new 不带——不合 422。
         几个标签页各写各的，后写的算。交回存下的那一份。"""
@@ -1072,6 +1077,7 @@ def register(app: FastAPI) -> None:
 
     @app.post("/agent/threads/{thread_id}/compress", response_model=None,
               responses={200: {"model": CompactionStarted}, 409: {"model": CompactionRefusal}})
+    @skips_history_point  # 压缩对话：只动协作库，不碰书（Preview and collaboration-only actions must not create work history.）
     def compress_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         # 作者点「压缩」：后台压一次（`compaction.start`），回包不等它；前端照 `GET …/length` 的 `compaction` 看在不在压、最近一次的结果。
         # 正在回答时不行（409 `round_running`）。
@@ -1086,6 +1092,7 @@ def register(app: FastAPI) -> None:
 
     @app.post("/agent/threads/{thread_id}/compress/undo", response_model=None,
               responses={200: {"model": CompactionUndone}, 409: {"model": CompactionRefusal}})
+    @skips_history_point  # 压缩对话：只动协作库，不碰书（Preview and collaboration-only actions must not create work history.）
     def undo_agent_thread_compress(thread_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         # 撤回压缩：正在用的那一份不用了，下一轮又整段发（屏幕上本来就是全部轮次）。没压过 409 `not_compressed`。
         from .. import compaction
@@ -1153,6 +1160,7 @@ def register(app: FastAPI) -> None:
         "/agent/threads/{thread_id}/handoffs/{handoff_id}/approve", response_model=None,
         responses={200: {"model": AgentHandoff}},
     )
+    @takes_history_point
     async def approve_external_handoff(thread_id: str, handoff_id: str, body: HandoffApproveBody, package: str | None = None) -> Any:
         """作者在网页上批准**外部对话**（外面的 AI 工具经 MCP 开的）里的那张交接单（作者 11-26 定：外面那一路也走交接单；设计第五节 5.2）：核的几道同外面那一路
         `start_writing`（还待批准、版本对得上、不是只读锁定、交接笔记、写在哪 / 锁 / 照应的前文），过了就改成正在写、后台占着，等外面的工具来拿写作要求
@@ -1176,6 +1184,7 @@ def register(app: FastAPI) -> None:
         "/agent/threads/{thread_id}/handoffs/{handoff_id}", response_model=None,
         responses={200: {"model": AgentHandoff}},
     )
+    @takes_history_point
     def patch_agent_handoff(thread_id: str, handoff_id: str, body: HandoffPatchBody, package: str | None = None) -> Any:
         """作者改交接单：整份替换，查法同 `draft_handoff`（写在哪、锁、段号、交接笔记必填；「写在哪」没动的不核死段号）。`version` 不是现在那一版、或者它已经不是待批准的了：409，
         带上现在那一份（`current`）。成了版本加一、`editedBy: author`，回新的那一份。"""
@@ -1214,6 +1223,7 @@ def register(app: FastAPI) -> None:
         "/agent/threads/{thread_id}/handoffs/{handoff_id}/discard", response_model=None,
         responses={200: {"model": AgentHandoff}},
     )
+    @takes_history_point
     def discard_agent_handoff(thread_id: str, handoff_id: str, package: str | None = None) -> Any:
         """作者放弃这一张：待批准 → 放弃了，能撤回（`…/restore`，作者 10-28）；写好了没加入提议列表的内容照留（~~跟着清空~~）。不是待批准的：409，带上现在那一份。"""
         from .. import handoff_store
@@ -1232,6 +1242,7 @@ def register(app: FastAPI) -> None:
         "/agent/threads/{thread_id}/handoffs/{handoff_id}/restore", response_model=None,
         responses={200: {"model": AgentHandoff}},
     )
+    @takes_history_point
     def restore_agent_handoff(thread_id: str, handoff_id: str, package: str | None = None) -> Any:
         """作者撤回放弃（作者 10-28「交接单放弃后，应该支持撤回（撤回放弃）」）：放弃了 → 待批准，版本号不变，写好了没加入提议列表的内容（有的话）还在。
         不是放弃了的：409 `handoff_conflict`，带上现在那一份。只读锁定同放弃那一路：不拦（只是改这张交接单的状态，不碰作品、不调模型）。"""
@@ -1251,6 +1262,7 @@ def register(app: FastAPI) -> None:
         "/agent/threads/{thread_id}/handoffs/{handoff_id}/record", response_model=None,
         responses={200: {"model": AgentHandoff}},
     )
+    @takes_history_point
     def record_agent_handoff(thread_id: str, handoff_id: str, package: str | None = None) -> Any:
         """作者点「加入提议列表」（~~「再记一次」~~，作者 10-28 改名；单子 order-be-keep-unrecorded-prose）：正文模型写好了、没加入提议列表的那一份
         （`unrecordedProse`），照这张交接单**现在**的位置再加一次（锁照查，写在哪和书对不上的对着现在的书放，`writer.record_prose`），不调正文模型、不花钱。加进最近一次起草 / 改
@@ -1322,6 +1334,7 @@ def register(app: FastAPI) -> None:
         "/agent/threads/{thread_id}/auto-step", response_model=None,
         responses={200: {"model": AutoStepResponse}, 502: {"model": AutoStepFailure}},
     )
+    @takes_history_point
     async def post_auto_step(thread_id: str, body: AutoStepBody, request: Request, package: str | None = None) -> Any:
         from fastapi.responses import JSONResponse
 
@@ -1362,6 +1375,7 @@ def register(app: FastAPI) -> None:
         "/agent/threads/{thread_id}/auto-step/stop", response_model=None,
         responses={200: {"model": AutoStepStopResponse}},
     )
+    @skips_history_point  # 全自动模式点了停止（单子 order-be-auto-stop）：只记下「这一次停了」、等在跑的那一步收完，一个字不写
     async def post_auto_step_stop(thread_id: str, body: AutoStepStopBody, package: str | None = None) -> dict[str, Any]:
         from ..auto_stop import stop
         selected = selected_package(package)
@@ -1403,6 +1417,7 @@ def register(app: FastAPI) -> None:
         "/agent/threads/{thread_id}", response_model=None,
         responses={200: {"model": CollabDeleteResponse}},
     )
+    @takes_history_point
     def delete_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any]:
         from ..adopt import book_lock
         selected = selected_package(package)
@@ -1420,6 +1435,7 @@ def register(app: FastAPI) -> None:
         "/agent/threads/{thread_id}/rounds/{round_id}", response_model=None,
         responses={200: {"model": CollabDeleteResponse}},
     )
+    @takes_history_point
     def delete_agent_round(thread_id: str, round_id: str, package: str | None = None) -> dict[str, Any]:
         from ..adopt import book_lock
         selected = selected_package(package)
@@ -1508,6 +1524,7 @@ def register(app: FastAPI) -> None:
         "/agent/manage/threads/{thread_id}/archive", response_model=None,
         responses={200: {"model": ManagedThreadSummary}, 409: {"model": ThreadStatusRefusal}},
     )
+    @skips_history_point  # 「协作对话管理」（单 35）：归档、撤回删除只动协作库
     def archive_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         """归档：显示中 → 已归档（不在协作栏列表里，内容一样不少；接着说就自动回到显示中）。不是显示中的 409 `wrong_status`。"""
         return moved_thread(selected_package(package), thread_id, "archive")
@@ -1516,6 +1533,7 @@ def register(app: FastAPI) -> None:
         "/agent/manage/threads/{thread_id}/unarchive", response_model=None,
         responses={200: {"model": ManagedThreadSummary}, 409: {"model": ThreadStatusRefusal}},
     )
+    @skips_history_point  # 「协作对话管理」（单 35）：归档、撤回删除只动协作库
     def unarchive_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         """取消归档：已归档 → 显示中（不自动钉成开着的那一条）。不是已归档的 409。"""
         return moved_thread(selected_package(package), thread_id, "unarchive")
@@ -1524,6 +1542,7 @@ def register(app: FastAPI) -> None:
         "/agent/manage/threads/{thread_id}/restore", response_model=None,
         responses={200: {"model": ManagedThreadSummary}, 409: {"model": ThreadStatusRefusal}},
     )
+    @skips_history_point  # 「协作对话管理」（单 35）：归档、撤回删除只动协作库
     def restore_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         """撤回删除整条：已删除 → 显示中（不自动钉）；单删过的那几轮照旧是已删除。不是已删除的 409。"""
         return moved_thread(selected_package(package), thread_id, "restore")
@@ -1532,6 +1551,7 @@ def register(app: FastAPI) -> None:
         "/agent/manage/threads/{thread_id}/rounds/{round_id}/restore", response_model=None,
         responses={200: {"model": ManagedThreadSummary}, 409: {"model": ThreadStatusRefusal}},
     )
+    @skips_history_point  # 「协作对话管理」（单 35）：归档、撤回删除只动协作库
     def restore_agent_round(thread_id: str, round_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         """撤回删除一轮：回到原来的位置，下一轮又发给模型；这条对话整条删了的话一起回到显示中。回这一条对话。没有这一轮 404；这一轮没删 409。"""
         from ..collab import WrongThreadStatus, restore_round

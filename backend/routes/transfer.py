@@ -64,7 +64,12 @@ from ..storage import (
     package_names,
 )
 from ..txt_import import has_loose_chapters, import_manuscript, place_in_book
-from .common import NoPackageSelectedError, package_selector
+from .common import (
+    NoPackageSelectedError,
+    package_selector,
+    skips_history_point,
+    takes_history_point,
+)
 
 
 class PackageNameBody(StrictRequest):
@@ -206,6 +211,7 @@ def register(app: FastAPI) -> None:
 
     # 数据迁移（作者 10-11）：一次导出 / 导入全部数据，换新版本用。做法和口径在 `backend/data_migration.py` 头上。
     @app.post("/data-migration/export", response_model=None, responses={200: {"model": DataExportPrepared}})
+    @skips_history_point  # 数据迁移：选文件那一步什么都不许写（取消了 data 要原样）；导入换掉的是整个 data，导入前另存的是一份全量备份，不往开着的那本里打存档点
     def prepare_data_export() -> dict[str, str]:
         """导出第一步：打包（这一阵拿着「同时只做一件」那把锁），回取文件用的编号。"""
         return {"token": prepare_export()}
@@ -227,6 +233,7 @@ def register(app: FastAPI) -> None:
         )
 
     @app.post("/data-migration/import", response_model=None, responses={200: {"model": DataImportSummary}})
+    @skips_history_point  # 数据迁移：选文件那一步什么都不许写（取消了 data 要原样）；导入换掉的是整个 data，导入前另存的是一份全量备份，不往开着的那本里打存档点
     async def stage_data_import(request: Request) -> dict[str, Any]:
         """第一步：请求体是 zip 的原始字节（同 `/packages/import`），边收边写盘。解开、校验放进线程池，不卡住别的请求。"""
         from starlette.concurrency import run_in_threadpool
@@ -247,6 +254,7 @@ def register(app: FastAPI) -> None:
     @app.post(
         "/data-migration/import/{token}", response_model=None, responses={200: {"model": DataImported}}
     )
+    @skips_history_point  # 数据迁移：选文件那一步什么都不许写（取消了 data 要原样）；导入换掉的是整个 data，导入前另存的是一份全量备份，不往开着的那本里打存档点
     def commit_data_import(token: str) -> dict[str, Any]:
         def close_current() -> int:
             # 关掉开着的那本书：之后 `GET /work` 回 409 `no_package_selected`，前端回选书页；代次加一，别的标签页手里的旧代次再写会被
@@ -263,12 +271,14 @@ def register(app: FastAPI) -> None:
     @app.delete(
         "/data-migration/import/{token}", response_model=None, responses={200: {"model": DataImportCancelled}}
     )
+    @skips_history_point  # 数据迁移：选文件那一步什么都不许写（取消了 data 要原样）；导入换掉的是整个 data，导入前另存的是一份全量备份，不往开着的那本里打存档点
     def cancel_data_import(token: str) -> dict[str, bool]:
         with one_at_a_time():
             cancel_import(token)
         return {"cancelled": True}
 
     @app.post("/packages", response_model=None, responses={200: {"model": PackageNameResponse}})
+    @takes_history_point
     def create_package_route(body: PackageNameBody) -> dict[str, str] | JSONResponse:
         name = validate_package_name(body.name)
         root = works_root().expanduser().resolve()
@@ -329,6 +339,7 @@ def register(app: FastAPI) -> None:
         return {"packages": packages, "current": current, "details": details}
 
     @app.post("/packages/select", response_model=None, responses={200: {"model": PackageSelectionResponse}})
+    @takes_history_point
     def select_package_route(body: PackageNameBody) -> dict[str, Any]:
         name = validate_package_name(body.name, require_suffix=True)
         root = works_root().expanduser().resolve()
@@ -344,6 +355,7 @@ def register(app: FastAPI) -> None:
         return {"name": name, "generation": generation}
 
     @app.post("/packages/import", response_model=None, responses={200: {"model": PackageImported}})
+    @takes_history_point
     async def import_current_package(request: Request, package: str | None = None) -> dict[str, Any]:
         from ..package_transfer import import_package
 
@@ -364,6 +376,7 @@ def register(app: FastAPI) -> None:
 
     @app.post("/packages/import/model-settings", response_model=None,
               responses={200: {"model": ImportedModelSettingsAdded}, 404: {"model": ModelSettingsExpired}})
+    @skips_history_point  # 把包里的模型设置加到这台电脑上（单 34）：只动全局设置，不碰书
     def add_imported_model_settings_route(body: ModelSettingsTokenBody) -> dict[str, Any] | JSONResponse:
         # 作者点了「把包里的模型设置加到这台电脑上」（单 34）：加，不覆盖已有档案（同 id 换新 id）。领取码不认得 / 过期 / 用过 404。只动全局设置。
         from ..settings import add_imported_model_settings
@@ -374,6 +387,7 @@ def register(app: FastAPI) -> None:
         return add_imported_model_settings(value)
 
     @app.post("/import/manuscript/preview", response_model=None, responses={200: {"model": TxtPreviewResponse}})
+    @skips_history_point  # 预览：只算会导成什么样，一个字不写（Preview and collaboration-only actions must not create work history.）
     def preview_manuscript(body: ManuscriptPreviewBody, package: str | None = None) -> dict[str, Any]:
         """拆一份稿子给作者看，**照导进去以后的样子摆**（T2，`txt_import.place_in_book`，同导入那一份）：要看一眼书里现在有没有「未分卷」的章，
         所以和导入一样认开着的那本书（`package` 不给就是它）；一本书都没开时当空书摆。只读，不写。"""
@@ -413,6 +427,7 @@ def register(app: FastAPI) -> None:
         return preview
 
     @app.post("/import/manuscript/extract", response_model=None, responses={200: {"model": WordExtractResponse}})
+    @skips_history_point  # Extract only turns a Word file into text (nothing is written); the import that follows takes its own point.
     async def extract_manuscript(request: Request, filename: str = "未命名.docx") -> Any:
         """Word 文档（.docx / .doc / 金山 .wps）→ 纯文本。请求体是文件的原始字节（同 `/packages/import`）。
 
@@ -430,6 +445,7 @@ def register(app: FastAPI) -> None:
             return JSONResponse(status_code=400, content={"error": exc.code, "detail": exc.message})
 
     @app.post("/import/manuscript", response_model=None, responses={200: {"model": TxtImportResponse}})
+    @takes_history_point
     def import_manuscript_route(body: ManuscriptImportBody, package: str | None = None) -> dict[str, Any]:
         target = str(selected_package(package))
         before_import(target)

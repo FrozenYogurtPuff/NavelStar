@@ -40,7 +40,7 @@ from ..history import (
 from ..history_compare import HistoryField, HistoryKind
 from ..response_models import BeatTextRange, ResponseModel
 from ..take_back import take_back_chapter
-from .common import package_selector
+from .common import package_selector, skips_history_point
 
 
 class HistoryCreate(StrictRequest):
@@ -502,6 +502,7 @@ def register(app: FastAPI) -> None:
         return take_back_preview(str(selected_package(package)), version_id, kind, entry_id)
 
     @app.post("/history/{version_id}/take-back", response_model=None, responses={200: {"model": HistoryTakeBackResponse}})
+    @skips_history_point  # History endpoints themselves are excluded because they are metadata actions.
     def post_history_take_back(version_id: str, body: HistoryTakeBackRequest, package: str | None = None) -> Any:
         """「只拿回这一样」（单 31 第二步 ②）：先存「还原前」，再在一个事务里把这一条（和勾上的牵连）换回 / 放回那一份里的样子。
         牵连没勾全 409 `needs_more`（带 `needs`）；拿不回 409 `cannot_take_back`（`detail` 一句人话）。规矩见 `history_item.py` 文件头。"""
@@ -524,10 +525,12 @@ def register(app: FastAPI) -> None:
         return compare_entry(selected_package(package), from_, to, kind, entry_id)
 
     @app.patch("/history/{version_id}", response_model=None, responses={200: {"model": HistoryVersion}})
+    @skips_history_point  # History endpoints themselves are excluded because they are metadata actions.
     def patch_history(version_id: str, body: HistoryRename, package: str | None = None) -> dict[str, str]:
         return rename_version(selected_package(package), version_id, body.label)
 
     @app.delete("/history/{version_id}", response_model=None, responses={200: {"model": HistoryDeletion}})
+    @skips_history_point  # History endpoints themselves are excluded because they are metadata actions.
     def delete_history(version_id: str, package: str | None = None) -> dict[str, str]:
         return delete_version(selected_package(package), version_id)
 
@@ -562,11 +565,13 @@ def register(app: FastAPI) -> None:
         response_model=None,
         responses={200: {"model": ChapterTakeBackResponse}},
     )
+    @skips_history_point  # History endpoints themselves are excluded because they are metadata actions.
     def post_chapter_take_back(version_id: str, chapter_id: str, package: str | None = None) -> dict[str, Any]:
         """「只拿回这一章」：先存「还原前」，再把这一章的正文和节拍一趟换回那一份的样子（规矩见 `take_back.py` 文件头）。"""
         return take_back_chapter(str(selected_package(package)), chapter_id, version_id)
 
     @app.post("/history", response_model=None, responses={200: {"model": HistoryVersion}})
+    @skips_history_point  # History endpoints themselves are excluded because they are metadata actions.
     def post_history(body: HistoryCreate, package: str | None = None) -> dict[str, Any]:
         pkg = str(selected_package(package))
         if body.source == "before-apply":
@@ -588,5 +593,6 @@ def register(app: FastAPI) -> None:
         response_model=None,
         responses={200: {"model": HistoryRestoreResponse}},
     )
+    @skips_history_point  # History endpoints themselves are excluded because they are metadata actions.
     def post_history_restore(version_id: str, package: str | None = None) -> dict[str, Any]:
         return restore_version(str(selected_package(package)), version_id)

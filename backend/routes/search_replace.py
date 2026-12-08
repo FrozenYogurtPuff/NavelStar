@@ -22,7 +22,7 @@ from ..book_replace import (
 from ..response_models import SearchResults
 from ..search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_RESULTS, search_work
 from ..storage import load_work
-from .common import package_selector
+from .common import package_selector, skips_history_point, takes_history_point
 
 
 def register(app: FastAPI) -> None:
@@ -48,10 +48,12 @@ def register(app: FastAPI) -> None:
     # 全书替换（EXP-BATCH11 单 30，合同 contracts/book-replace.json，`book_replace.py`）：预览只读（`history_write_guard` 跳过）；替换一个写事务、先存「替换前」；
     # 撤回只撤那一次换掉的、之后改过的列出来。注释不写 docstring：docstring 进 OpenAPI。
     @app.post("/book-replace/preview", response_model=None, responses={200: {"model": BookReplacePreview}})
+    @skips_history_point  # 预览：只算会换掉哪些，一个字不写（Preview and collaboration-only actions must not create work history.）
     def post_book_replace_preview(body: BookReplaceQuery, package: str | None = None) -> Any:
         return _book_replace.preview(str(selected_package(package)), body)
 
     @app.post("/book-replace", response_model=None, responses={200: {"model": BookReplaceResult}, 409: {"model": BookReplaceStale}})
+    @takes_history_point
     def post_book_replace(body: BookReplaceBody, package: str | None = None) -> Any:
         return _book_replace.replace_book(str(selected_package(package)), body)
 
@@ -59,5 +61,6 @@ def register(app: FastAPI) -> None:
         "/book-replace/{replace_id}/undo", response_model=None,
         responses={200: {"model": BookReplaceUndone}, 404: {"model": BookReplaceMissing}, 409: {"model": BookReplaceMissing}},
     )
+    @takes_history_point
     def post_book_replace_undo(replace_id: str, package: str | None = None) -> Any:
         return _book_replace.undo_replace(str(selected_package(package)), replace_id)

@@ -32,7 +32,7 @@ from ..timeline import (
     time_node_impact,
     update_time_node,
 )
-from .common import _base_of, package_selector
+from .common import _base_of, package_selector, takes_history_point
 
 
 class TimeNodeCreate(StrictRequest):
@@ -79,6 +79,7 @@ def register(app: FastAPI) -> None:
     selected_package = package_selector(app)
 
     @app.post("/time-nodes", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def post_time_node(body: TimeNodeCreate, package: str | None = None) -> dict[str, int]:
         selected = selected_package(package)
         return create_time_node(
@@ -92,6 +93,7 @@ def register(app: FastAPI) -> None:
         )
 
     @app.patch("/time-nodes/{node_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def patch_time_node(
         node_id: str, body: TimeNodePatch, package: str | None = None
     ) -> dict[str, int]:
@@ -105,6 +107,7 @@ def register(app: FastAPI) -> None:
         "/time-nodes/{node_id}/location", response_model=None,
         responses={200: {"model": RevisionResponse}, 409: {"model": CardExistenceInvertedRefusal}},
     )
+    @takes_history_point
     def put_time_node_location(
         node_id: str, body: TimeNodeLocation, package: str | None = None
     ) -> Any:
@@ -133,12 +136,14 @@ def register(app: FastAPI) -> None:
         )
 
     @app.post("/time-nodes/{node_id}/dissolve", response_model=None, responses={200: {"model": TombstonedRevisionResponse}})
+    @takes_history_point
     def post_time_node_dissolve(node_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
         return dissolve_folder(selected_package(package), node_id, tombstone=bool(tombstone))
 
     # 解散的反过来（H 单）：一个事务里照原 id、名字、说明、位置把分组建回来，再把原来的孩子按原先后挪回去。时间轴已经不是解散之后那个
     # 样子（id 又被占了、上级不在了、孩子不在那一格连着、先后不一样）就 409 `regroup_mismatch`，一笔都不写。
     @app.post("/time-nodes/{node_id}/regroup", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def post_time_node_regroup(node_id: str, body: TimeNodeRegroup, package: str | None = None) -> dict[str, int]:
         return regroup_folder(
             selected_package(package), node_id, parent_id=body.parentId, position=body.position,
@@ -150,5 +155,6 @@ def register(app: FastAPI) -> None:
         return time_node_impact(selected_package(package), node_id)
 
     @app.delete("/time-nodes/{node_id}", response_model=None, responses={200: {"model": CascadeDeletionResponse}})
+    @takes_history_point
     def remove_time_node(node_id: str, tombstone: int = Query(0, ge=0, le=1), package: str | None = None) -> dict[str, Any]:
         return delete_time_node(selected_package(package), node_id, tombstone=bool(tombstone))

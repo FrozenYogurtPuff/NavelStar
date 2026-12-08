@@ -1,4 +1,5 @@
-"""几个区域共用的：类、`_base_of`、按 `?package=` 取书的 `package_selector`（EXP-BATCH46 第 6 条从 `app.py` 原样搬来）。
+"""几个区域共用的：类、`_base_of`、按 `?package=` 取书的 `package_selector`（EXP-BATCH46 第 6 条从 `app.py` 原样搬来），
+和写接口上「打不打当天第一次改动前那个点」的标记。
 
 这里不许 import `backend.app`（`app.py` 要 import 这里）。
 """
@@ -7,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 from fastapi import FastAPI
 from pydantic import BaseModel
@@ -55,3 +56,31 @@ def package_selector(app: FastAPI) -> Callable[[str | None], Path]:
         return selected
 
     return selected_package
+
+
+# ── 写接口打不打「当天第一次改动前」那个点（EXP-BATCH46 第 6 条）──
+# ~~`app.history_write_guard` 里一长串路径字符串~~：新加一个不改书的写接口，忘了登记就会悄悄多打一个点。改成标在路由上：
+# 每一条写接口（POST / PUT / PATCH / DELETE）在 `@app.post(...)` 下面贴一个，`history_write_guard` 照它办；
+# `backend/tests/test_history_point_marks.py` 列出全部写路由，有一条没标就红。
+# 「打点」= 进路由之前先打那个点（打不成记一行日志、照样往下写），这一笔也算书的一笔写入（每小时自动保存、自动备份从这里起算）。
+# 「不打点」= 两样都不做：预览、只读的计算、只动协作库或这台电脑的设置、历史自己的操作、自己在里面打点的那几条。为什么不打写在标记旁边。
+HISTORY_POINT = "navelstar_history_point"
+Endpoint = TypeVar("Endpoint", bound=Callable[..., Any])
+
+
+def takes_history_point(endpoint: Endpoint) -> Endpoint:
+    """这条写接口改书：进路由之前打「当天第一次改动前」那个点，也算一笔写入。函数原样交回（只加一个属性），OpenAPI 不变。"""
+    setattr(endpoint, HISTORY_POINT, True)
+    return endpoint
+
+
+def skips_history_point(endpoint: Endpoint) -> Endpoint:
+    """这条写接口不打那个点、也不算一笔写入（为什么写在标记旁边）。函数原样交回（只加一个属性），OpenAPI 不变。"""
+    setattr(endpoint, HISTORY_POINT, False)
+    return endpoint
+
+
+def history_point_of(route: object) -> bool | None:
+    """路由上标的是哪一种：`True` 打点，`False` 不打，`None` 没标（`history_write_guard` 当打点办，测试不放过）。"""
+    value = getattr(getattr(route, "endpoint", None), HISTORY_POINT, None)
+    return value if isinstance(value, bool) else None

@@ -592,7 +592,10 @@ def test_history_guard_skips_preview_with_trailing_slash(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr("backend.app.ensure_session_snapshot", lambda package: calls.append(package))
     app = create_app(p)
-    request = Request({"type": "http", "method": "POST", "path": "/import/manuscript/preview/", "query_string": b"", "headers": [], "scheme": "http", "server": ("test", 80), "client": ("test", 1), "app": app})
+    # 打不打点看路由上的标记（SPLITROUTES：~~按路径字符串比~~）：真请求进路由时 FastAPI 把匹配到的那条放进 scope["route"]，这里照样放。
+    from fastapi.routing import APIRoute
+    route = next(r for r in app.routes if isinstance(r, APIRoute) and r.path == "/import/manuscript/preview")
+    request = Request({"type": "http", "method": "POST", "path": "/import/manuscript/preview/", "query_string": b"", "headers": [], "scheme": "http", "server": ("test", 80), "client": ("test", 1), "app": app, "route": route})
     import asyncio
     asyncio.run(history_write_guard(request))
     assert calls == []

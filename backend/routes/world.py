@@ -68,7 +68,7 @@ from ..response_models import (
     TombstonedRevisionResponse,
 )
 from ..writing_rules import create_writing_rule, delete_writing_rule, update_writing_rule
-from .common import TitleBase, _base_of, package_selector
+from .common import TitleBase, _base_of, package_selector, skips_history_point, takes_history_point
 
 
 class WritingRuleCreate(StrictRequest):
@@ -332,15 +332,18 @@ def register(app: FastAPI) -> None:
         return JSONResponse(status_code=404, content={"error": "time_point_not_found", "detail": str(exc)})
 
     @app.post("/concepts", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def post_concept(body: ConceptCreate, package: str | None = None) -> dict[str, int]:
         return create_concept(str(selected_package(package)), body.model_dump())
 
     @app.patch("/concepts/{concept_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def patch_concept(concept_id: str, body: ConceptPatch, package: str | None = None) -> dict[str, int]:
         changes = body.model_dump(exclude_unset=True, exclude={"base"})
         return update_concept(str(selected_package(package)), concept_id, changes, _base_of(body))
 
     @app.delete("/concepts/{concept_id}", response_model=None, responses={200: {"model": ConceptDeletionResponse}})
+    @takes_history_point
     def remove_concept(concept_id: str, tombstone: int = Query(0, ge=0, le=1), package: str | None = None) -> dict[str, Any]:
         return delete_card(str(selected_package(package)), "concept", concept_id, tombstone=bool(tombstone))
 
@@ -349,15 +352,18 @@ def register(app: FastAPI) -> None:
         return concept_delete_impact(str(selected_package(package)), concept_id)
 
     @app.post("/relations", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def post_relation(body: RelationCreate, package: str | None = None) -> dict[str, int]:
         return create_relation(str(selected_package(package)), body.model_dump())
 
     @app.patch("/relations/{relation_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def patch_relation(relation_id: str, body: RelationPatch, package: str | None = None) -> dict[str, int]:
         changes = body.model_dump(exclude_unset=True, exclude={"base"})
         return update_relation(str(selected_package(package)), relation_id, changes, _base_of(body))
 
     @app.delete("/relations/{relation_id}", response_model=None, responses={200: {"model": RelationDeletionResponse}})
+    @takes_history_point
     def remove_relation(relation_id: str, tombstone: int = Query(0, ge=0, le=1), package: str | None = None) -> dict[str, Any]:
         return delete_card(str(selected_package(package)), "relation", relation_id, tombstone=bool(tombstone))
 
@@ -376,6 +382,7 @@ def register(app: FastAPI) -> None:
         )
 
     @app.post("/card-categories", response_model=None, responses={200: {"model": CardCategoryCreated}})
+    @takes_history_point
     def post_card_category(body: CardCategoryCreate, package: str | None = None) -> dict[str, Any]:
         return create_category(
             str(selected_package(package)), body.kind, body.name, body.template, body.description or "",
@@ -386,16 +393,19 @@ def register(app: FastAPI) -> None:
         "/card-categories/{category_id}/fields-impact", response_model=None,
         responses={200: {"model": CardCategoryFieldsImpact}},
     )
+    @skips_history_point  # 只数字段表一改会清掉什么（POST 是为了带请求体），什么都不写
     def post_card_category_fields_impact(category_id: str, body: CardCategoryFieldsBody, package: str | None = None) -> dict[str, Any]:
         """把这个分类的字段表换成 `fields`，会清掉几张卡上的值（只算，不写）。删字段 / 删选项的确认框用。"""
         return fields_impact(str(selected_package(package)), category_id, [field.model_dump() for field in body.fields])
 
     # 先后那一条写在 `/{category_id}` 前面：方法不同（PUT / PATCH）本来就不会认错，写在前面读的人也不用想。
     @app.put("/card-categories/order", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def put_card_category_order(body: CardCategoryOrder, package: str | None = None) -> dict[str, int]:
         return reorder_categories(str(selected_package(package)), body.kind, body.ids)
 
     @app.patch("/card-categories/{category_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def patch_card_category(category_id: str, body: CardCategoryPatch, package: str | None = None) -> dict[str, int]:
         changes = body.model_dump(exclude_unset=True, exclude={"base"})
         return update_category(str(selected_package(package)), category_id, changes, _base_of(body))
@@ -409,6 +419,7 @@ def register(app: FastAPI) -> None:
         return delete_impact(str(selected_package(package)), category_id)
 
     @app.delete("/card-categories/{category_id}", response_model=None, responses={200: {"model": CardCategoryDeleted}})
+    @takes_history_point
     def remove_card_category(category_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
         return delete_category(str(selected_package(package)), category_id, tombstone=bool(tombstone))
 
@@ -416,6 +427,7 @@ def register(app: FastAPI) -> None:
         "/cards/{kind}/{card_id}/text", response_model=None,
         responses={200: {"model": RevisionResponse}, 404: {"model": CardTextTargetMissing}},
     )
+    @takes_history_point
     def put_card_text(kind: CardKind, card_id: str, body: CardTextBody, package: str | None = None) -> dict[str, int]:
         """写卡描述：`timePointId` 为空写最初那一份，否则整份换掉那个时间点的那一版。卡不在 404 `not_found`；卡在、那个时间点书里已经没有了
         404 `time_point_not_found`（先查卡，两样都不在时说卡不在）；时间点是文件夹 422 `constraint_violated`。"""
@@ -424,6 +436,7 @@ def register(app: FastAPI) -> None:
         )
 
     @app.put("/cards/{kind}/{card_id}/field-values", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def put_card_field_values(kind: CardKind, card_id: str, body: CardFieldValuesBody, package: str | None = None) -> dict[str, int]:
         return write_card_field_values(
             str(selected_package(package)), kind, card_id, time_point_id=body.timePointId, values=dict(body.values),
@@ -431,6 +444,7 @@ def register(app: FastAPI) -> None:
         )
 
     @app.delete("/cards/{kind}/{card_id}/snapshots/{time_point_id}", response_model=None, responses={200: {"model": TombstonedRevisionResponse}})
+    @takes_history_point
     def remove_card_snapshot(kind: CardKind, card_id: str, time_point_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
         return delete_card_snapshot(str(selected_package(package)), kind, card_id, time_point_id, tombstone=bool(tombstone))
 
@@ -439,12 +453,14 @@ def register(app: FastAPI) -> None:
         return card_existence_impact(str(selected_package(package)), kind, card_id, exists_from, exists_until)
 
     @app.patch("/cards/{kind}/{card_id}/existence", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def patch_card_existence(kind: CardKind, card_id: str, body: CardExistencePatch, package: str | None = None) -> dict[str, int]:
         return set_card_existence(
             str(selected_package(package)), kind, card_id, body.model_dump(exclude_unset=True, exclude={"base"}), _base_of(body),
         )
 
     @app.post("/writing-rules", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def post_writing_rule(body: WritingRuleCreate, package: str | None = None) -> dict[str, int]:
         return create_writing_rule(
             str(selected_package(package)), body.text, body.id, body.sourceChangeItemId,
@@ -452,66 +468,80 @@ def register(app: FastAPI) -> None:
         )
 
     @app.patch("/writing-rules/{rule_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def patch_writing_rule(rule_id: str, body: WritingRulePatch, package: str | None = None) -> dict[str, int]:
         return update_writing_rule(
             str(selected_package(package)), rule_id, body.model_dump(exclude_unset=True, exclude={"base"}), _base_of(body),
         )
 
     @app.delete("/writing-rules/{rule_id}", response_model=None, responses={200: {"model": TombstonedDeletionResponse}})
+    @takes_history_point
     def remove_writing_rule(rule_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
         return delete_writing_rule(str(selected_package(package)), rule_id, tombstone=bool(tombstone))
 
     @app.post("/materials", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def post_material(body: MaterialCreate, package: str | None = None) -> dict[str, int]:
         return create_material(str(selected_package(package)), body.model_dump())
 
     @app.patch("/materials/{material_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def patch_material(material_id: str, body: MaterialPatch, package: str | None = None) -> dict[str, int]:
         return update_material(
             str(selected_package(package)), material_id, body.model_dump(exclude_unset=True, exclude={"base"}), _base_of(body),
         )
 
     @app.delete("/materials/{material_id}", response_model=None, responses={200: {"model": TombstonedDeletionResponse}})
+    @takes_history_point
     def remove_material(material_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
         return delete_material(str(selected_package(package)), material_id, tombstone=bool(tombstone))
 
     @app.put("/materials/order", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def put_material_order(body: MaterialOrder, package: str | None = None) -> dict[str, int]:
         return reorder_materials(str(selected_package(package)), body.materialIds)
 
     # 笔记（照上面参考资料那三条；没有排序接口——按最后修改时间排，不手排）。
     @app.post("/notes", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def post_note(body: NoteCreate, package: str | None = None) -> dict[str, int]:
         return create_note(str(selected_package(package)), body.model_dump())
 
     @app.patch("/notes/{note_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def patch_note(note_id: str, body: NotePatch, package: str | None = None) -> dict[str, int]:
         return update_note(str(selected_package(package)), note_id, body.model_dump(exclude_unset=True, exclude={"base"}), _base_of(body))
 
     @app.delete("/notes/{note_id}", response_model=None, responses={200: {"model": TombstonedDeletionResponse}})
+    @takes_history_point
     def remove_note(note_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
         return delete_note(str(selected_package(package)), note_id, tombstone=bool(tombstone))
 
     # 挪一张笔记（照 `PUT /chapters/{id}/location`：挪和改分开——挪不算改了它，`updatedAt` 不动）。
     @app.put("/notes/{note_id}/location", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def put_note_location(note_id: str, body: NoteLocation, package: str | None = None) -> dict[str, int]:
         return move_note(str(selected_package(package)), note_id, body.folderId)
 
     # 笔记文件夹：建、改名、挪（照时间轴文件夹，只是没有位置）、删（连里面的一起删，里面有东西先存一份）。
     @app.post("/note-folders", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def post_note_folder(body: NoteFolderCreate, package: str | None = None) -> dict[str, int]:
         return create_note_folder(str(selected_package(package)), body.model_dump())
 
     @app.patch("/note-folders/{folder_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def patch_note_folder(folder_id: str, body: NoteFolderPatch, package: str | None = None) -> dict[str, int]:
         return rename_note_folder(
             str(selected_package(package)), folder_id, body.model_dump(exclude_unset=True, exclude={"base"}), _base_of(body),
         )
 
     @app.put("/note-folders/{folder_id}/location", response_model=None, responses={200: {"model": RevisionResponse}})
+    @takes_history_point
     def put_note_folder_location(folder_id: str, body: NoteFolderLocation, package: str | None = None) -> dict[str, int]:
         return move_note_folder(str(selected_package(package)), folder_id, body.parentId)
 
     @app.delete("/note-folders/{folder_id}", response_model=None, responses={200: {"model": NoteFolderDeletionResponse}})
+    @takes_history_point
     def remove_note_folder(folder_id: str, package: str | None = None, tombstone: int = Query(0, ge=0, le=1)) -> dict[str, Any]:
         return delete_note_folder(str(selected_package(package)), folder_id, tombstone=bool(tombstone))

@@ -59,7 +59,7 @@ from ..storage import (
     load_writing_rules,
     package_names,
 )
-from .common import package_selector
+from .common import package_selector, skips_history_point, takes_history_point
 
 
 class WorksRootBody(StrictRequest):
@@ -170,6 +170,7 @@ def register(app: FastAPI) -> None:
         return works_root_setting()
 
     @app.put("/settings/works-root", response_model=None, responses={200: {"model": WorksRootResponse}})
+    @takes_history_point
     def put_works_root(body: WorksRootBody) -> dict[str, Any]:
         if body.worksRoot.strip() and not Path(body.worksRoot).expanduser().is_absolute():
             raise HTTPException(status_code=400, detail="请填完整路径，比如 /Users/你/书 或 ~/书")
@@ -182,6 +183,7 @@ def register(app: FastAPI) -> None:
         return backup_root_setting()
 
     @app.put("/settings/backup-root", response_model=None, responses={200: {"model": BackupRootResponse}})
+    @skips_history_point  # 设备份文件夹只动这台电脑的设置。自动备份（`auto_backup`，EXP-BATCH46 第 1 条）：不算书的写入，不打点、也不走 `after_write`（不然会顺带算成一笔写入、触发每小时自动保存和下一次备份）
     def put_backup_root(body: BackupRootBody) -> dict[str, Any]:
         if body.backupRoot.strip() and not Path(body.backupRoot).expanduser().is_absolute():
             raise HTTPException(status_code=400, detail="请填完整路径，比如 /Volumes/备份盘/书 或 ~/Dropbox/书")
@@ -191,6 +193,7 @@ def register(app: FastAPI) -> None:
         return saved
 
     @app.post("/backups/run", response_model=None, responses={200: {"model": BackupRunResponse}})
+    @skips_history_point  # 「立即备份」只读书、写到备份文件夹。自动备份（`auto_backup`，EXP-BATCH46 第 1 条）：不算书的写入，不打点、也不走 `after_write`（不然会顺带算成一笔写入、触发每小时自动保存和下一次备份）
     def run_backups_route() -> dict[str, Any] | JSONResponse:
         """「立即备份」：书架上的每一本都备一次（不看有没有写入、不看过没过一小时），回每一本成没成、没成的为什么。"""
         try:
@@ -220,11 +223,13 @@ def register(app: FastAPI) -> None:
     # `settings.LEGACY_COLLAB_THREAD_KEYS`。
 
     @app.put("/settings/provider", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    @takes_history_point
     def put_provider_settings(body: ProviderSettingsBody) -> dict[str, Any]:
         from ..settings import write_provider
         return write_provider(body.baseUrl, body.apiKey, body.enabledModels, body.profileId, body.name, body.keyless, body.protocol)
 
     @app.put("/settings/provider/profiles/{profile_id}/enabled", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    @takes_history_point
     def set_provider_enabled(profile_id: str, body: ProviderEnabledBody) -> dict[str, Any]:
         from ..settings import set_profile_enabled
         try:
@@ -236,6 +241,7 @@ def register(app: FastAPI) -> None:
     # 只动全局设置，不碰书。没有这一档 404；这一档里没有这个模型 400。
     @app.put("/settings/provider/profiles/{profile_id}/context-window", response_model=None,
              responses={200: {"model": SettingsSavedResponse}})
+    @takes_history_point
     def set_provider_context_window(profile_id: str, body: ContextWindowBody) -> dict[str, Any]:
         from ..settings import set_context_window
         try:
@@ -246,6 +252,7 @@ def register(app: FastAPI) -> None:
             raise HTTPException(status_code=404, detail="profile not found") from exc
 
     @app.patch("/settings/provider/profiles/{profile_id}", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    @takes_history_point
     def rename_provider_profile(profile_id: str, body: ProviderProfileRenameBody) -> dict[str, Any]:
         from ..settings import rename_provider
         try:
@@ -256,11 +263,13 @@ def register(app: FastAPI) -> None:
             raise HTTPException(status_code=404, detail="profile not found") from exc
 
     @app.delete("/settings/provider/profiles/{profile_id}", response_model=None, responses={200: {"model": ProfileDeletedResponse}})
+    @takes_history_point
     def delete_provider_profile(profile_id: str) -> dict[str, Any]:
         from ..settings import delete_provider
         return delete_provider(profile_id)
 
     @app.post("/settings/provider/models", response_model=None, responses={200: {"model": ProviderModelsResponse}})
+    @takes_history_point
     async def post_provider_models(body: ProviderSettingsBody) -> dict[str, Any]:
         from openai import AsyncOpenAI
         try:
@@ -314,6 +323,7 @@ def register(app: FastAPI) -> None:
             return {"models": [], "error": "model_list_failed", "reason": model_list_failure_reason(exc)}
 
     @app.put("/settings/agent", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    @takes_history_point
     def put_agent_settings(body: AgentSettingsBody, package: str | None = None) -> dict[str, Any]:
         from ..settings import write_agent
         selected = app.state.default_package
@@ -328,11 +338,13 @@ def register(app: FastAPI) -> None:
     # ~~`PUT /settings/embedding`（这本书用哪个嵌入模型）~~：第 2f 步删了。老书 `settings.json` 里的 `embedding` 那一格不读、不删，照常打开。
 
     @app.put("/settings/organizer", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    @takes_history_point
     def put_organizer_settings(body: OrganizerSettingsBody) -> dict[str, Any]:
         from ..settings import write_organizer
         return write_organizer(body.profileId, body.model, body.reasoningEffort)
 
     @app.put("/settings/writer", response_model=None, responses={200: {"model": SettingsSavedResponse}})
+    @takes_history_point
     def put_writer_settings(body: WriterSettingsBody) -> dict[str, Any]:
         from ..settings import write_writer
         return write_writer(body.profileId, body.model, body.reasoningEffort)
@@ -371,11 +383,13 @@ def register(app: FastAPI) -> None:
         return mcp_connection(request, mcp_key())
 
     @app.post("/settings/mcp/key", response_model=None, responses={200: {"model": McpConnectionResponse}})
+    @takes_history_point
     def post_mcp_key(request: Request) -> dict[str, Any]:
         """换一把新钥匙：旧的当场作废，已经连着的 AI 工具下一次调用就连不上，要照新钥匙重新配。"""
         return mcp_connection(request, rotate_mcp_key())
 
     @app.put("/settings/mcp/confirm", response_model=None, responses={200: {"model": McpConnectionResponse}})
+    @takes_history_point
     def put_mcp_confirm(request: Request, body: McpConfirmBody) -> dict[str, Any]:
         """切换「采纳和批准交接单前要求外部 AI 工具弹框确认」全局开关；实时生效，无需重启或重连 MCP。"""
         set_mcp_confirm_elicit(body.confirmElicit)
@@ -387,23 +401,27 @@ def register(app: FastAPI) -> None:
         return personas_view()
 
     @app.post("/settings/personas", response_model=None, responses={200: {"model": PersonaCreatedResponse}})
+    @takes_history_point
     def post_persona(body: PersonaBody) -> dict[str, Any] | JSONResponse:
         from ..persona import create_persona
         return persona_write(lambda: create_persona(body.model_dump()))
 
     @app.put("/settings/personas/enabled", response_model=None, responses={200: {"model": PersonaSettingsResponse}})
+    @takes_history_point
     def put_personas_enabled(body: PersonaEnabledBody) -> dict[str, Any] | JSONResponse:
         """开关：关掉不删人设、不清选用的那一个。关着时协作那一轮和没有这个功能时完全一样。"""
         from ..persona import set_enabled
         return persona_write(lambda: set_enabled(body.enabled))
 
     @app.put("/settings/personas/active", response_model=None, responses={200: {"model": PersonaSettingsResponse}})
+    @takes_history_point
     def put_personas_active(body: PersonaActiveBody) -> dict[str, Any] | JSONResponse:
         """选用哪一个（同一时间只用一个；`null` = 不用）。正在回答的那一轮照开跑时那一个，下一轮起用新的。"""
         from ..persona import set_active
         return persona_write(lambda: set_active(body.activeId))
 
     @app.put("/settings/personas/model", response_model=None, responses={200: {"model": PersonaSettingsResponse}})
+    @takes_history_point
     def put_personas_model(body: PersonaModelBody) -> dict[str, Any] | JSONResponse:
         """改写用哪一个模型（作者 11-12 补）。档案不在 422 `invalid_persona`；停用了、模型没勾的照存，回包的 `rewriteModelStatus` 说（同正文模型）。"""
         from ..persona import set_rewrite_model
@@ -414,6 +432,7 @@ def register(app: FastAPI) -> None:
             return JSONResponse(status_code=422, content={"error": "invalid_persona", "detail": f"{exc}。"})
 
     @app.put("/settings/personas/show-original", response_model=None, responses={200: {"model": PersonaSettingsResponse}})
+    @takes_history_point
     def put_personas_show_original(body: PersonaShowOriginalBody) -> dict[str, Any] | JSONResponse:
         """「未改写完成前显示原文」（作者 11-12，单子 order-persona-3）：开着时主请求期间前端先显示原回复，改写一开始换成人设回复；关着时主请求期间只说
         「正在生成回复…」。后端两种都照常推原回复。正在回答的那一轮照开跑时那一份（`navelstar.persona` 的 waiting 里带着），下一轮起用新的。"""
@@ -421,11 +440,13 @@ def register(app: FastAPI) -> None:
         return persona_write(lambda: set_show_original(body.showOriginalWhileRewriting))
 
     @app.put("/settings/personas/{persona_id}", response_model=None, responses={200: {"model": PersonaSettingsResponse}})
+    @takes_history_point
     def put_persona(persona_id: str, body: PersonaBody) -> dict[str, Any] | JSONResponse:
         from ..persona import update_persona
         return persona_write(lambda: update_persona(persona_id, body.model_dump()))
 
     @app.delete("/settings/personas/{persona_id}", response_model=None, responses={200: {"model": PersonaSettingsResponse}})
+    @takes_history_point
     def delete_persona_route(persona_id: str) -> dict[str, Any] | JSONResponse:
         """删一个；删的是正在用的那一个，`activeId` 变 `null`（开关不动）。"""
         from ..persona import delete_persona
@@ -456,6 +477,7 @@ def register(app: FastAPI) -> None:
             raise HTTPException(status_code=404, detail="没有这个技能") from exc
 
     @app.put("/skills/{skill_id}/enabled", response_model=None, responses={200: {"model": SkillSummary}})
+    @takes_history_point
     def put_skill_enabled(skill_id: str, body: SkillEnabledBody) -> dict[str, Any]:
         try:
             return set_skill_enabled(skill_id, body.enabled)
