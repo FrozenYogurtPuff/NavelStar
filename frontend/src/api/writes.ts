@@ -1832,6 +1832,8 @@ export async function importPackage(payload: Blob): Promise<Fetched<PackageImpor
 
 export type PackageList = components["schemas"]["PackageListResponse"];
 export type PackageName = components["schemas"]["PackageNameResponse"];
+/** 书架上「打开示例书」的回包（EXP-BATCH46 第 2 条）：示例书的盘上名字（带后缀）、这一次是不是新造的。 */
+export type SamplePackage = components["schemas"]["SamplePackageResponse"];
 export type PackageSelection = components["schemas"]["PackageSelectionResponse"];
 type PackageNameBody = Body<"create_package_route_packages_post">;
 
@@ -1842,6 +1844,10 @@ function isPackageList(value: unknown): value is PackageList {
 
 function isPackageName(value: unknown): value is PackageName {
   return typeof field(value, "name") === "string";
+}
+
+function isSamplePackage(value: unknown): value is SamplePackage {
+  return typeof field(value, "name") === "string" && typeof field(value, "created") === "boolean";
 }
 
 function isPackageSelection(value: unknown): value is PackageSelection {
@@ -1868,6 +1874,15 @@ export async function createPackage(name: string): Promise<Fetched<PackageName>>
   const body: PackageNameBody = { name };
   const answered = await request("/packages", "POST", body);
   return checked(answered, isPackageName, "新建作品");
+}
+
+/**
+ * 书架上「打开示例书」（EXP-BATCH46 第 2 条，作者 12-08 批）：后端在作品文件夹里造一本《巡夜录》，已经有同名的就回那一本（不覆盖、不另造）。
+ * 回来的名字照「新建作品」那样拿去 `selectPackage` 打开。作品文件夹找不到时后端同新建回 409 `works_root_missing`。
+ */
+export async function openSampleBook(): Promise<Fetched<SamplePackage>> {
+  const answered = await request("/packages/sample", "POST");
+  return checked(answered, isSamplePackage, "打开示例书");
 }
 
 /**

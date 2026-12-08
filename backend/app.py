@@ -99,6 +99,7 @@ from .collab import (
 from .context_length import MAX_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW
 from .data_migration import (
     MigrationRefused,
+    app_changelog,
     app_version,
     begin_upload,
     cancel_import,
@@ -230,6 +231,7 @@ from .response_models import (
     AdoptResponse,
     AdoptResult,
     AiModeState,
+    AppChangelogResponse,
     AppVersionResponse,
     BackupRootResponse,
     BackupRunResponse,
@@ -295,6 +297,7 @@ from .response_models import (
     RestoreRemovedResponse,
     RestoreStructureResponse,
     RevisionResponse,
+    SamplePackageResponse,
     SearchResults,
     SettingsSavedResponse,
     SkillDetailResponse,
@@ -321,6 +324,7 @@ from .response_models import (
     WorkRevisionResponse,
     WorksRootResponse,
 )
+from .sample_book import open_sample_book
 from .search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_RESULTS, search_work
 from .settings import (
     ModelUnavailableError,
@@ -2912,6 +2916,13 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         create_package(candidate, {"title": body.name.strip()})
         return {"name": candidate.name}
 
+    @app.post("/packages/sample", response_model=None, responses={200: {"model": SamplePackageResponse}})
+    def open_sample_package_route() -> dict[str, Any]:
+        """书架上「打开示例书」（EXP-BATCH46 第 2 条，作者 12-08 批）：作品文件夹里造一本《巡夜录》、回它的名字，前端接着 `POST /packages/select`。
+        已经有同名的回那一本、不覆盖；作品文件夹不在同上一条回 409 `works_root_missing`。见 `backend/sample_book.py`。"""
+        name, created = open_sample_book()
+        return {"name": name, "created": created}
+
     @app.get("/packages", response_model=None, responses={200: {"model": PackageListResponse}})
     def list_packages_route() -> dict[str, Any]:
         root = works_root().expanduser().resolve()
@@ -4521,6 +4532,11 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         """服务这边是哪一版（单子 order-stale-page-cache）：便携版是版本号（如 `20261113-1a89081`），开发时是 `dev`。页面拿它和自己打包时记下的版本比，
         对不上就是浏览器给的旧页面，刷新一次。"""
         return {"version": app_version()}
+
+    @app.get("/app/changelog", response_model=None, responses={200: {"model": AppChangelogResponse}})
+    def get_app_changelog() -> dict[str, Any]:
+        """这一版的更新说明（EXP-BATCH46 第 2 条）：设置里「关于」那一页、升级提示的「看看改了什么」读它。只读；开发时没有说明，`changelog` 是空串。"""
+        return {"version": app_version(), "changelog": app_changelog()}
 
     # 本地更新包自动升级（作者 10-27，`backend/updater.py`）：页面打开后读最近一次的结果，作者还没看过就提示一次；关掉提示记成看过了。
     # 结果在运行文件夹的 data/update-result.json（跟人走，不跟书走）；开发时没有这个文件，读出来是 null、记看过什么都不写。

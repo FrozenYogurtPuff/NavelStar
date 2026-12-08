@@ -4,6 +4,7 @@ import type {
   PackageList,
   PackageName,
   PackageSelection,
+  SamplePackage,
   WriteFailure,
 } from "../api/writes";
 import type { WorksRoot } from "../api/settings";
@@ -217,6 +218,12 @@ export function rosterFailureMessage(result: Fetched<PackageList>): string | nul
 export function createFailureMessage(result: Fetched<PackageName>): string | null {
   if (result.ok) return null;
   return failedLine("新建失败：", createReason(result.failure));
+}
+
+/** 「打开示例书」没成（造书那一步）：原因同新建那几种（作品文件夹找不到了是后端那句原话）。打开那一步没成走 `openFailureMessage`。 */
+export function sampleFailureMessage(result: Fetched<SamplePackage>): string | null {
+  if (result.ok) return null;
+  return failedLine("打开示例书失败：", createReason(result.failure));
 }
 
 /** 切换失败时说什么。理由同上：成功那句在横幅上。 */
@@ -451,6 +458,12 @@ export const HOME_TITLE = "选择作品";
  * （作者 2026-09-12：「书架最后一个空元素是添加按钮，点击可以新建作品」）。
  */
 export const NEW_WORK_LABEL = "新建作品";
+
+/**
+ * 书架上「新建作品」旁边那一格（EXP-BATCH46 第 2 条，作者 12-08 批）：在作品文件夹里造一本示例书《巡夜录》并打开；已经有了就打开那一本。
+ * 也是它说给读屏听的名字。
+ */
+export const SAMPLE_BOOK_LABEL = "打开示例书";
 
 /** 名单那一行正在打开时，那一行后面跟的字。 */
 export const OPENING = "正在打开…";

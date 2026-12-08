@@ -541,6 +541,33 @@ class Smoke:
         check(status == 200, f"第二次启动之后，原来那个服务回 {status}")
         say(f"  第二次启动退出码 0、说「已经在运行」；还是 pid {self.first.pid}、端口 {self.record['port']}")
 
+    def step_sample_and_changelog(self) -> None:
+        """书架上「打开示例书」、这一版的更新说明（EXP-BATCH46 第 2 条，作者 12-08 批），在包里的程序上真走一遍：
+
+        - ``GET /api/app/changelog`` 回的就是版本文件夹里那份 ``CHANGELOG.md``（出包时签名之前放进去的；测试包没给就没有，回空串）、版本号同
+          ``versions/current``；
+        - ``POST /api/packages/sample`` 在 data 里造得出《巡夜录》（种子 ``app/backend/seed/sample_work.json`` 跟着进了包），再点一次回同一本、不另造。
+
+        放在「单实例」之后、「停」之前：它不选书，「存模型配置」那一步核的上一次打开的书不受影响。"""
+        notes_path = self.version_dir / "CHANGELOG.md"
+        expected = notes_path.read_text(encoding="utf-8") if notes_path.is_file() else ""
+        status, _, body = http("GET", self.url + "api/app/changelog")
+        check(status == 200, f"GET /api/app/changelog 回 {status}：{body.decode('utf-8', errors='replace')[:300]}")
+        answered = json.loads(body)
+        check(answered.get("version") == self.current(), f"GET /api/app/changelog 的版本是 {answered.get('version')!r}，versions/current 是 {self.current()}")
+        shown = str(answered.get("changelog"))
+        check(shown == expected, f"GET /api/app/changelog 的说明（{len(shown)} 字）和包里的 CHANGELOG.md（{len(expected)} 字）不一样")
+        sample = "巡夜录.navelstar"
+        status, _, body = http("POST", self.url + "api/packages/sample")
+        check(status == 200 and json.loads(body) == {"name": sample, "created": True},
+              f"打开示例书回 {status}：{body.decode('utf-8', errors='replace')[:300]}")
+        check((self.data / sample / "work.sqlite3").is_file(), f"打开示例书以后 data/{sample} 里没有 work.sqlite3")
+        status, _, body = http("POST", self.url + "api/packages/sample")
+        check(status == 200 and json.loads(body) == {"name": sample, "created": False},
+              f"再点一次打开示例书回 {status}：{body.decode('utf-8', errors='replace')[:300]}")
+        say(f"  GET /api/app/changelog：版本 {self.current()}、说明 {len(shown)} 字（{'包里有 CHANGELOG.md' if expected else '包里没有 CHANGELOG.md，回空串'}）；"
+            f"打开示例书造出 data/{sample}，再点一次回同一本")
+
     def step_stop(self) -> None:
         # 开着长连接停（MCP 第一步 1b 修的那一处，`backend/events.py`）：流不自己收尾的话，启动器要等满 15 秒才退。
         held = self.hold_streams()
@@ -1045,6 +1072,7 @@ def main(argv: list[str] | None = None) -> int:
         ("存模型配置", smoke.step_save_model),
         ("外面的 AI 工具连 /mcp", smoke.step_mcp),
         ("单实例", smoke.step_single_instance),
+        ("示例书和更新说明", smoke.step_sample_and_changelog),
         ("停（开着 /events 和 GET /mcp）", smoke.step_stop),
     ]
     if WINDOWS:

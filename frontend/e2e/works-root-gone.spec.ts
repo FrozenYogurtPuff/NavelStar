@@ -54,7 +54,8 @@ test("作品文件夹指着不存在的地方、data 里有两本：书架上方
   );
   await expect(sentence).toBeVisible();
   const shelf = page.getByRole("list", { name: "这台机器上的作品" });
-  await expect(shelf.getByRole("listitem")).toHaveCount(1);
+  // 「打开示例书」「新建作品」两格（~~1~~：EXP-BATCH46 第 2 条加了示例书那一格）。
+  await expect(shelf.getByRole("listitem")).toHaveCount(2);
   await expect(shelf.getByRole("button", { name: "新建作品" })).toBeVisible();
   await expect(page.getByText("这里一部作品都没有列出来", { exact: false })).toHaveCount(0);
   // 只说，不替作者改：到这儿一笔改设置的请求都没有，设置文件里那一项原样在，那个文件夹也没被建出来。
@@ -74,6 +75,14 @@ test("作品文件夹指着不存在的地方、data 里有两本：书架上方
   expect(refused.status()).toBe(409);
   expect(((await refused.json()) as { error: string }).error).toBe("works_root_missing");
   expect(existsSync(gone)).toBe(false);
+  // 「打开示例书」同一个口径（EXP-BATCH46 第 2 条）：点不动、为什么是同一句；后端同样 409，旧路径没被建出来。
+  const sample = shelf.getByRole("button", { name: "打开示例书" });
+  await expect(sample).toBeDisabled();
+  await expect(sample).toHaveAccessibleDescription(blocked);
+  const refusedSample = await page.request.post(`${world.baseURL}/api/packages/sample`);
+  expect(refusedSample.status()).toBe(409);
+  expect(((await refusedSample.json()) as { error: string }).error).toBe("works_root_missing");
+  expect(existsSync(gone)).toBe(false);
   await page.mouse.move(1270, 790);
   await page.screenshot({ path: resolve(SHOTS, "1-gone.png"), animations: "disabled" });
 
@@ -81,7 +90,8 @@ test("作品文件夹指着不存在的地方、data 里有两本：书架上方
 
   await expect(shelf.getByRole("button", { name: /^旧书甲/ })).toBeVisible();
   await expect(shelf.getByRole("button", { name: /^旧书乙/ })).toBeVisible();
-  await expect(shelf.getByRole("listitem")).toHaveCount(3);
+  // 两本书 + 示例书、新建两格（~~3~~）。
+  await expect(shelf.getByRole("listitem")).toHaveCount(4);
   await expect(sentence).toHaveCount(0);
   await expect(page.getByRole("button", { name: "改回用 data" })).toHaveCount(0);
   expect(writes).toEqual([{ url: "/api/settings/works-root", body: { worksRoot: "" } }]);

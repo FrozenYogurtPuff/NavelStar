@@ -24,6 +24,10 @@ try:
 except ImportError:
     release_manifest = None
 TARGETS = ("windows-x64", "macos-arm64", "macos-x64")
+# 12-09 起（EXP-BATCH46 第 2 条）新布局的包里带这一版的更新说明 versions/<版本>/CHANGELOG.md（build.py --changelog，签名之前进包），
+# 要和出包目录里那份逐字节相同（publish 贴到 GitHub 上的就是目录里那份）。12-09 以前拼的包没有它，拿这个脚本再核会报不对。
+notes_here = rel / "CHANGELOG.md"
+notes_bytes = notes_here.read_bytes() if notes_here.is_file() else None
 bad = 0
 for z in sorted(rel.glob("NavelStar-*.zip")):
     signed = "老布局"
@@ -38,8 +42,14 @@ for z in sorted(rel.glob("NavelStar-*.zip")):
             keys_name = ver_name.rsplit("/", 1)[0] + "/update-signing.pub"
             keys = [line.strip() for line in a.read(keys_name).decode().splitlines()
                     if line.strip() and not line.strip().startswith("#")] if keys_name in a.namelist() else []
-            layout_ok = current == version and "NavelStar/update/" in a.namelist() and keys == [PROD_KEY]
-            signed = f"新布局 current={current} update/={'NavelStar/update/' in a.namelist()} 认的公钥={'正式' if keys == [PROD_KEY] else keys}"
+            notes_name = ver_name.rsplit("/", 1)[0] + "/CHANGELOG.md"
+            notes_in_zip = a.read(notes_name) if notes_name in a.namelist() else None
+            notes_ok = notes_in_zip is not None and notes_in_zip == notes_bytes
+            layout_ok = current == version and "NavelStar/update/" in a.namelist() and keys == [PROD_KEY] and notes_ok
+            notes_said = ("包里没有" if notes_in_zip is None else "目录里没有" if notes_bytes is None
+                          else "和目录里那份相同" if notes_ok else "和目录里那份不一样")
+            signed = (f"新布局 current={current} update/={'NavelStar/update/' in a.namelist()} 认的公钥={'正式' if keys == [PROD_KEY] else keys}"
+                      f" CHANGELOG.md={notes_said}")
             if not layout_ok:
                 crc = crc or "新布局不对"
     if ver_name and "/versions/" in ver_name:

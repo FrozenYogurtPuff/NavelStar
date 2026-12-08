@@ -179,9 +179,10 @@ describe("设置", () => {
     collapse();
     expect(strip()!.getAttribute("aria-label")).toBe("侧栏：设置");
     // 「在 AI 工具里连接」那一类竖条上是「连」（`SettingsCategory.mark`，头一个字「在」看不出是什么）。
-    expect(sequence()).toEqual(["写", "—", "外", "正", "模", "连", "技", "智", "作", "开"]);
+    // 「关于」排在通用那一组最后（EXP-BATCH46 第 2 条）。
+    expect(sequence()).toEqual(["写", "—", "外", "正", "模", "连", "技", "智", "作", "开", "关"]);
     // 「在 AI 工具里连接」紧跟「模型」（MCP 第一步 1b）。
-    expect(titles()).toEqual(["写作守则", "外观", "正文排版", "模型", "在 AI 工具里连接", "技能", "智能体人设", "作品文件夹", "开发者"]);
+    expect(titles()).toEqual(["写作守则", "外观", "正文排版", "模型", "在 AI 工具里连接", "技能", "智能体人设", "作品文件夹", "开发者", "关于"]);
     expect(iconOf(chip("外观"))).toBe("palette");
     expect(iconOf(chip("模型"))).toBe("sparkle");
     expect(iconOf(chip("开发者"))).toBe("rail-debug");

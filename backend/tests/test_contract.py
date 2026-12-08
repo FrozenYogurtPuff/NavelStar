@@ -407,6 +407,8 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/update/seen"): ("UpdateSeenResponse", {"seen"}),
         # 服务这边是哪一版（单子 order-stale-page-cache，合同 contracts/app-version.json）。
         ("get", "/app/version"): ("AppVersionResponse", {"version"}),
+        # 这一版的更新说明（EXP-BATCH46 第 2 条）：设置里「关于」、升级提示的「看看改了什么」读它。
+        ("get", "/app/changelog"): ("AppChangelogResponse", {"version", "changelog"}),
         # 三个模式（作者 10-26，单子 order-be-ai-modes）：这本书是哪一档、上一次选的「允许修改」子选项、换档的时间。
         ("get", "/ai-mode"): ("AiModeState", {"mode", "editMode", "updatedAt"}),
         ("put", "/ai-mode"): ("AiModeState", {"mode", "editMode", "updatedAt"}),
@@ -534,6 +536,8 @@ def test_write_responses_describe_contract_shapes(
         # 「未改写完成前显示原文」（作者 11-12，单子 order-persona-3）：回包同上，多这一格。
         ("put", "/settings/personas/show-original"): ("PersonaSettingsResponse", {"enabled", "activeId", "personas", "showOriginalWhileRewriting"}),
         ("post", "/packages"): ("PackageNameResponse", {"name"}),
+        # 书架上「打开示例书」（EXP-BATCH46 第 2 条）：示例书的盘上名字、这一次是不是新造的。
+        ("post", "/packages/sample"): ("SamplePackageResponse", {"name", "created"}),
         ("get", "/packages"): ("PackageListResponse", {"packages", "current", "details"}),
         ("post", "/packages/select"): ("PackageSelectionResponse", {"name", "generation"}),
         # 数据迁移（作者 10-11）：打包回编号、选文件回摘要、导入、取消。按编号取导出的那一下回的是 zip，在下面那一组。

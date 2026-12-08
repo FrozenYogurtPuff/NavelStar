@@ -481,6 +481,14 @@ class PackageNameResponse(ResponseModel):
     name: str
 
 
+class SamplePackageResponse(ResponseModel):
+    """`POST /packages/sample`（书架上「打开示例书」，EXP-BATCH46 第 2 条）：作品文件夹里那本示例书的盘上名字（带后缀，拿去
+    `POST /packages/select`）。"""
+
+    name: str
+    created: bool = Field(description="这一次新造的是真；作品文件夹里已经有同名的那一本、原样回它（不覆盖、不另造）是假。")
+
+
 class BackupStatus(ResponseModel):
     """书架上「上次备份」那一行（`auto_backup.backup_status`）。`off`：没设备份文件夹，不画；`missing`：备份文件夹找不到；
     `never`：还没备份过；`done`：`at` 是上一份的时间（UTC，`Z` 结尾）。只看备份文件夹，不碰书。"""
@@ -1523,6 +1531,15 @@ class AppVersionResponse(ResponseModel):
     """`GET /app/version`（单子 order-stale-page-cache）：服务这边是哪一版。便携版是版本号（`日期-短 sha`，同打包时页面里记下的那一个），开发时是 `dev`。"""
 
     version: str
+
+
+class AppChangelogResponse(ResponseModel):
+    """`GET /app/changelog`（设置里「关于」那一页、升级提示的「看看改了什么」，EXP-BATCH46 第 2 条）：这一版的版本号和更新说明。只读。"""
+
+    version: str = Field(description="同 `GET /app/version`：便携版是版本号，开发时是 `dev`。")
+    changelog: str = Field(description=(
+        "这一版的更新说明，Markdown 原文（包里 `versions/<版本>/CHANGELOG.md`，出包时签名之前放进去）；开发时没有，是空串。"
+    ))
 
 
 class UpdateSeenResponse(ResponseModel):

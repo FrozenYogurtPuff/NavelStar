@@ -21,6 +21,7 @@ import {
   RETRY_SAVE_ACTION,
   ROSTER_LABEL,
   rosterEmptySentence,
+  SAMPLE_BOOK_LABEL,
   SWITCH_ACTION,
   SWITCH_BLOCKED,
   WORKS_ROOT_BACK_TO_DATA,
@@ -55,6 +56,8 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
 type Call = { method: string; url: string; body: Record<string, unknown> | null };
 
 const OTHER = "第二部.navelstar";
+/** 示例书在盘上的名字（后端 `sample_book.py`：种子的书名 + 后缀）。 */
+const SAMPLE = "巡夜录.navelstar";
 const GENERATION = "7";
 
 function deferred<T>() {
@@ -83,6 +86,8 @@ function stubBackend(start: {
    */
   dataPackages?: string[];
   onClear?: () => Response;
+  /** 「打开示例书」（`POST /packages/sample`）回什么。缺省照后端：书单里还没有《巡夜录》就加进去、回 `created: true`，有了回 `false`。 */
+  onSample?: () => Response;
 }) {
   const state = {
     current: start.current,
@@ -129,6 +134,12 @@ function stubBackend(start: {
       }
       if (method === "POST" && path === "/api/packages") {
         return json(200, { name: `${String(body?.name ?? "")}.navelstar` });
+      }
+      if (method === "POST" && path === "/api/packages/sample") {
+        if (start.onSample !== undefined) return start.onSample();
+        const created = !state.packages.includes(SAMPLE);
+        if (created) state.packages = [...state.packages, SAMPLE];
+        return json(200, { name: SAMPLE, created });
       }
       if (method === "GET" && path === "/api/settings/works-root") return json(200, state.worksRoot);
       if (method === "PUT" && path === "/api/settings/works-root") {
@@ -331,17 +342,63 @@ describe("主页上的新建：书架最后一格，和「作品包」对话框�
 });
 
 /**
+ * 「打开示例书」（EXP-BATCH46 第 2 条，作者 12-08 批）：书架上「新建作品」左边一格。后端造一本《巡夜录》（已经有了就回那一本），前端照「新建作品」那样
+ * 拿回来的名字 select、进去。真后端那一半（造在哪、不覆盖、409）在 pytest `test_sample_book_and_changelog.py`，这里钉前端点了发什么、按什么次序。
+ */
+describe("打开示例书", () => {
+  const samplePosts = (calls: Call[]) => calls.filter((call) => call.method === "POST" && call.url === "/api/packages/sample");
+
+  it("点了：先 POST /packages/sample，再 select 后端回来的那个名字，进到那一本；不走新建那一条", async () => {
+    const { calls } = stubBackend({ current: null });
+    openApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: SAMPLE_BOOK_LABEL }));
+    expect(await cardTitle()).toBeInTheDocument();
+    expect(samplePosts(calls)).toHaveLength(1);
+    expect(selects(calls).map((call) => call.body)).toEqual([{ name: SAMPLE }]);
+    // 次序：造（或拿到）那一本在前，select 在后。
+    expect(calls.indexOf(samplePosts(calls)[0])).toBeLessThan(calls.indexOf(selects(calls)[0]));
+    expect(calls.filter((call) => call.method === "POST" && call.url === "/api/packages")).toEqual([]);
+  });
+
+  it("已经有了（后端回 created: false）：照样打开那一本", async () => {
+    const { calls } = stubBackend({ current: null, packages: [work.packageName, SAMPLE] });
+    openApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: SAMPLE_BOOK_LABEL }));
+    expect(await cardTitle()).toBeInTheDocument();
+    expect(selects(calls).map((call) => call.body)).toEqual([{ name: SAMPLE }]);
+  });
+
+  it("没造成（作品文件夹这一刻没了，后端 409 works_root_missing）：说后端那句、不 select、留在书架上", async () => {
+    const detail = "作品文件夹 /Volumes/旧U盘/data 找不到了。请前往「设置 · 作品文件夹」换一个已有的文件夹，或者改回用 data，再打开示例书。";
+    const { calls } = stubBackend({
+      current: null,
+      onSample: () => json(409, { error: "works_root_missing", detail }),
+    });
+    openApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: SAMPLE_BOOK_LABEL }));
+    expect(await screen.findByText(`打开示例书失败：${detail}`)).toBeInTheDocument();
+    expect(selects(calls)).toEqual([]);
+    expect(home()).toBeInTheDocument();
+  });
+});
+
+/**
  * 书架（作者 2026-09-12：「换成一个轻度拟物的书架，上面的作品就是书，然后书架最后一个空元素是添加
  * 按钮，点击可以新建作品。」）。长相由浏览器看；这里钉的是它**说什么、在哪、点了做什么**。
  */
 describe("书架", () => {
-  it("每一本书都在，可访问名里有书名；最后一格是「新建作品」", async () => {
+  it("每一本书都在，可访问名里有书名；最后一格是「新建作品」，它前面一格是「打开示例书」", async () => {
     stubBackend({ current: null });
     openApp();
 
     const shelf = await screen.findByRole("list", { name: ROSTER_LABEL });
     const items = await within(shelf).findAllByRole("listitem");
-    expect(items).toHaveLength(3);
+    // ~~3 格（两本书 + 新建）~~：EXP-BATCH46 第 2 条加了「打开示例书」那一格。
+    expect(items).toHaveLength(4);
+    expect(within(items[items.length - 2]).getByRole("button", { name: SAMPLE_BOOK_LABEL })).toBeInTheDocument();
     expect(within(items[0]).getByRole("button").getAttribute("aria-label")).toContain(
       displayPackageName(work.packageName),
     );
@@ -459,17 +516,26 @@ describe("作品文件夹找不到了", () => {
   });
   const generic = () => screen.queryByText(rosterEmptySentence(HOME_SETTINGS_LABEL));
   const newWork = () => screen.getByRole("button", { name: NEW_WORK_LABEL });
+  const sampleBook = () => screen.getByRole("button", { name: SAMPLE_BOOK_LABEL });
   /** 「新建作品」那一格点不动时底下那句（CONTROL 10-11）。逐字写在这儿。 */
   const BLOCKED_SETTINGS = "作品文件夹找不到了，请改回用 data 或前往设置换一个，才能新建。";
   const BLOCKED_ENV = "作品文件夹找不到了，先把它建好，才能新建。";
-  /** 新建点不动：灰着、说为什么、点了不开起名小窗、也不发 `POST /packages`。 */
+  /**
+   * 新建点不动：灰着、说为什么、点了不开起名小窗、也不发 `POST /packages`。「打开示例书」同样点不动（EXP-BATCH46 第 2 条，后端同样拒），
+   * 为什么是同一句（只在新建底下印一遍，示例书那一格拿它当描述），点了也不发 `POST /packages/sample`。
+   */
   function expectCreateBlocked(reason: string, calls: Call[]) {
     expect(newWork()).toBeDisabled();
     expect(newWork()).toHaveAccessibleDescription(reason);
     expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.getAllByText(reason)).toHaveLength(1);
     fireEvent.click(newWork());
     expect(screen.queryByRole("dialog", { name: NEW_WORK_LABEL })).toBeNull();
     expect(calls.filter((call) => call.method === "POST" && call.url === "/api/packages")).toEqual([]);
+    expect(sampleBook()).toBeDisabled();
+    expect(sampleBook()).toHaveAccessibleDescription(reason);
+    fireEvent.click(sampleBook());
+    expect(calls.filter((call) => call.method === "POST" && call.url === "/api/packages/sample")).toEqual([]);
   }
 
   it("data 里有两本：说出路径找不到、问要不要改回用 data；点了才发一次 PUT 传空，书单出来", async () => {
@@ -484,10 +550,10 @@ describe("作品文件夹找不到了", () => {
     expect(
       await screen.findByText(`作品文件夹 ${GONE} 找不到了。这台电脑上 data 里有 2 本书，要改回用 data 吗？`),
     ).toBeInTheDocument();
-    // 原因已经说了，泛泛那句不再一起出来；书架上只有新建那一格。
+    // 原因已经说了，泛泛那句不再一起出来；书架上只有「打开示例书」「新建作品」那两格（~~只有新建那一格~~，EXP-BATCH46 第 2 条）。
     expect(generic()).toBeNull();
     const roster = screen.getByRole("list", { name: ROSTER_LABEL });
-    expect(within(roster).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(roster).getAllByRole("listitem")).toHaveLength(2);
     // 新建点不动（不许在那条旧路径上把文件夹建出来，CONTROL 10-11）。
     expectCreateBlocked(BLOCKED_SETTINGS, calls);
     // 只说，不替作者改：点之前一笔写入都没有。
@@ -504,9 +570,11 @@ describe("作品文件夹找不到了", () => {
     expect(calls.filter(isWrite).map((call) => [call.method, call.url, call.body])).toEqual([
       ["PUT", "/api/settings/works-root", { worksRoot: "" }],
     ]);
-    // 改回之后新建照常：点得动、没有那句、点了开起名小窗。
+    // 改回之后新建照常：点得动、没有那句、点了开起名小窗。「打开示例书」也点得动了。
     expect(newWork()).toBeEnabled();
     expect(newWork()).not.toHaveAccessibleDescription();
+    expect(sampleBook()).toBeEnabled();
+    expect(sampleBook()).not.toHaveAccessibleDescription();
     expect(screen.queryByText(BLOCKED_SETTINGS)).toBeNull();
     fireEvent.click(newWork());
     expect(await screen.findByRole("dialog", { name: NEW_WORK_LABEL })).toBeInTheDocument();
