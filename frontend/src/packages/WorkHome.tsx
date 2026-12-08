@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { fetchWorksRoot, saveWorksRoot, type WorksRootLoad } from "../api/settings";
-import { createPackage, selectPackage } from "../api/writes";
+import { createPackage, openSampleBook, selectPackage } from "../api/writes";
 import { SettingsModal } from "../settings/SettingsModal";
 import { Glyph } from "../ui";
 import { CHARACTER_COUNT_RULE } from "../manuscript";
@@ -22,6 +22,8 @@ import {
   packageNameProblem,
   ROSTER_LABEL,
   rosterEmptySentence,
+  SAMPLE_BOOK_LABEL,
+  sampleFailureMessage,
   WORKS_ROOT_BACK_TO_DATA,
   worksRootGone,
 } from "./library";
@@ -63,6 +65,10 @@ import { NewPackageDialog, useRoster } from "./PackageRoster";
  * 这时「新建作品」那一格点不动、底下说为什么（CONTROL 10-11：新建不许在那条旧路径上把文件夹建出来，后端也拒）；改回之后照常。
  * 默认的 data 不在不算：那是还没建过，不说找不到，新建照常（会把 data 建出来）。
  *
+ * **「打开示例书」**（EXP-BATCH46 第 2 条，作者 12-08 批）：「新建作品」左边一格。~~示例书只能用命令行造~~：新试用的人第一眼是空书架。点了后端在作品文件夹里
+ * 造一本《巡夜录》（`POST /packages/sample`；已经有了就回那一本，不覆盖、不另造），再照常打开（`selectPackage`）。常驻，不是只在空书架上出的向导
+ * （作者定过不做那种，`Onboarding.tsx` 文件头）。作品文件夹找不到时同「新建作品」点不动（后端同样拒）。
+ *
  * **「数据迁移」**（作者 10-11）：右上角「设置」旁边一颗，开的是作品菜单里那同一个框（`DataMigrationPanel`）。新版本第一次打开就是
  * 这一页、一本书都没有、没有作品菜单——只放菜单里，换版本时导入全部数据这件事就走不到（CONTROL 补的）。在这一页导入完，书单和作品
  * 文件夹各读一次；在作品里导入完，退回这一页时带着那句结果（`migrationOutcome`），这一页把框接着开着说它。
@@ -79,13 +85,14 @@ export function WorkHome({
   const { root, reloadRoot, setRoot } = useWorksRoot();
   const [opening, setOpening] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [sampling, setSampling] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [naming, setNaming] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [migrationOpen, setMigrationOpen] = useState(migrationOutcome !== null);
   /** 从作品里导入完带回来的那句结果：只在第一次开框时说，关了再开就是一个干净的框。 */
   const [arrival, setArrival] = useState(migrationOutcome);
-  const busy = opening !== null || creating || clearing;
+  const busy = opening !== null || creating || clearing || sampling;
   // 读不回来（或者还没读回来）就当不知道原因：不说找不到，照旧那句泛泛的。
   const gone = root !== null && root.ok ? worksRootGone(root.worksRoot) : null;
 
@@ -130,6 +137,20 @@ export function WorkHome({
     }
     setNaming(false);
     // 建完直接打开，打开的是**后端回来的那个名字**（带后缀），不是作者打的那个。
+    await openPackage(result.value.name);
+  };
+
+  const runSample = async () => {
+    if (busy) return;
+    setSampling(true);
+    setNotice(null);
+    const result = await openSampleBook();
+    setSampling(false);
+    if (!result.ok) {
+      setNotice(sampleFailureMessage(result));
+      return;
+    }
+    // 打开的是后端回来的那个名字（新造的、或者原来就有的那一本）。
     await openPackage(result.value.name);
   };
 
@@ -215,6 +236,7 @@ export function WorkHome({
             createBlocked={gone === null ? null : gone.createBlocked}
             onOpen={(name) => void openPackage(name)}
             onNew={() => setNaming(true)}
+            onSample={() => void runSample()}
           />
         )}
       </div>
@@ -318,11 +340,11 @@ function useShelfColumns(ref: RefObject<HTMLElement | null>): number {
   return columns;
 }
 
-type ShelfCell = { kind: "book"; book: ShelfBook } | { kind: "new" };
+type ShelfCell = { kind: "book"; book: ShelfBook } | { kind: "sample" } | { kind: "new" };
 
 /**
  * 书架本身。**一张名单**（`role="list"`，名字就是对话框里那张名单的名字 `ROSTER_LABEL`），分层只是长相：
- * 读屏听见的是一串书，最后一项是「新建作品」；键盘 Tab 一本一本走过去，回车打开。
+ * 读屏听见的是一串书，倒数第二项是「打开示例书」，最后一项是「新建作品」；键盘 Tab 一本一本走过去，回车打开。
  */
 function Bookshelf({
   books,
@@ -331,20 +353,25 @@ function Bookshelf({
   createBlocked,
   onOpen,
   onNew,
+  onSample,
 }: {
   books: readonly ShelfBook[];
   opening: string | null;
   disabled: boolean;
-  /** 「新建作品」为什么点不动（作品文件夹找不到了）；`null` 是能点。 */
+  /** 「新建作品」（和「打开示例书」）为什么点不动（作品文件夹找不到了）；`null` 是能点。 */
   createBlocked: string | null;
   onOpen: (name: string) => void;
   onNew: () => void;
+  onSample: () => void;
 }) {
   const shelfRef = useRef<HTMLDivElement>(null);
   const columns = useShelfColumns(shelfRef);
-  // 新建那一格**永远在最后**（作者：「书架最后一个空元素是添加按钮」）。
+  // 两格共用「为什么点不动」那一句：只在「新建作品」底下印一遍，「打开示例书」拿它当描述（并排两句一样的话没必要）。
+  const blockedId = useId();
+  // 新建那一格**永远在最后**（作者：「书架最后一个空元素是添加按钮」）；「打开示例书」紧挨在它前面（EXP-BATCH46 第 2 条：「新建作品」旁边）。
   const cells: ShelfCell[] = [
     ...books.map((book): ShelfCell => ({ kind: "book", book })),
+    { kind: "sample" },
     { kind: "new" },
   ];
   const rows: ShelfCell[][] = [];
@@ -378,8 +405,10 @@ function Bookshelf({
                   disabled={disabled}
                   onOpen={() => onOpen(cell.book.name)}
                 />
+              ) : cell.kind === "sample" ? (
+                <SampleBookOnShelf key="示例书" disabled={disabled} blocked={createBlocked} blockedId={blockedId} onSample={onSample} />
               ) : (
-                <NewBookOnShelf key="新建" disabled={disabled} blocked={createBlocked} onNew={onNew} />
+                <NewBookOnShelf key="新建" disabled={disabled} blocked={createBlocked} reasonId={blockedId} onNew={onNew} />
               ),
             )}
           </div>
@@ -501,13 +530,15 @@ function BookCover({ packageName, title }: { packageName: string; title: string 
 function NewBookOnShelf({
   disabled,
   blocked,
+  reasonId,
   onNew,
 }: {
   disabled: boolean;
   blocked: string | null;
+  /** 底下那一句「为什么点不动」的 id（`Bookshelf` 给，「打开示例书」那一格也指着它）。 */
+  reasonId: string;
   onNew: () => void;
 }) {
-  const reasonId = useId();
   return (
     <div role="listitem" className="shrink-0" style={{ width: BOOK_WIDTH }}>
       <button
@@ -541,6 +572,53 @@ function NewBookOnShelf({
           {blocked}
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * 「新建作品」左边那一格：「打开示例书」（EXP-BATCH46 第 2 条，作者 12-08 批）。长相同那本空书（虚线描边、淡底），中间是一本书的记号（`ui.tsx` 的
+ * `book`）。点了造一本《巡夜录》并打开，已经有了就打开那一本（`WorkHome` 的 `runSample`）。
+ *
+ * `blocked` 不是 `null`（作品文件夹找不到了）：同「新建作品」点不动、淡下去；为什么写在「新建作品」底下那一句，这里拿它当描述（`blockedId`）。
+ */
+function SampleBookOnShelf({
+  disabled,
+  blocked,
+  blockedId,
+  onSample,
+}: {
+  disabled: boolean;
+  blocked: string | null;
+  blockedId: string;
+  onSample: () => void;
+}) {
+  return (
+    <div role="listitem" className="shrink-0" style={{ width: BOOK_WIDTH }}>
+      <button
+        type="button"
+        aria-label={SAMPLE_BOOK_LABEL}
+        aria-describedby={blocked === null ? undefined : blockedId}
+        data-sample-book=""
+        disabled={disabled || blocked !== null}
+        onClick={onSample}
+        className="group block w-full rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-(color:--c-b99a6f) focus-visible:ring-offset-4 focus-visible:ring-offset-(color:--c-f7f3ec) disabled:cursor-not-allowed"
+      >
+        <div
+          aria-hidden="true"
+          className={`grid place-items-center rounded-[2px_5px_5px_2px] border-2 border-dashed border-(color:--c-cdbfae) bg-(color:--c-fbf8f3)/70 text-[30px] text-(color:--c-8d8277) transition ${blocked === null ? "group-hover:border-(color:--c-b99a6f) group-hover:text-(color:--c-8b6a3e)" : "opacity-50"}`}
+          style={{ height: COVER_HEIGHT }}
+        >
+          <Glyph name="book" />
+        </div>
+        <div
+          aria-hidden="true"
+          className={`truncate text-[14px] text-(color:--c-8d8277) ${blocked === null ? "group-hover:text-(color:--c-5c554e)" : "opacity-50"}`}
+          style={{ marginTop: LABEL_TOP }}
+        >
+          {SAMPLE_BOOK_LABEL}
+        </div>
+      </button>
     </div>
   );
 }

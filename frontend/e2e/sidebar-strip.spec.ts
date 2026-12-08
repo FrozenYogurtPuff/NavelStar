@@ -447,8 +447,8 @@ test.describe("各页交的条目（故事线 / 时序图 / 时间轴 / 历史 /
     await listColumn(page).getByLabel("搜索设置").fill("外观");
     await collapse(page);
     await expect(listStrip(page)).toHaveAttribute("aria-label", "侧栏：设置");
-    // 「在 AI 工具里连接」紧跟「模型」（MCP 第一步 1b）。
-    expect(await titlesOf(page)).toEqual(["写作守则", "外观", "正文排版", "模型", "在 AI 工具里连接", "技能", "智能体人设", "作品文件夹", "开发者"]);
+    // 「在 AI 工具里连接」紧跟「模型」（MCP 第一步 1b）；「关于」排最后（EXP-BATCH46 第 2 条）。
+    expect(await titlesOf(page)).toEqual(["写作守则", "外观", "正文排版", "模型", "在 AI 工具里连接", "技能", "智能体人设", "作品文件夹", "开发者", "关于"]);
     expect(await currentOf(page)).toEqual(["模型"]);
     await chip(page, "外观").click();
     await expect(page.getByRole("heading", { level: 1, name: "外观", exact: true })).toBeVisible();

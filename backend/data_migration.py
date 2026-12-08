@@ -47,6 +47,7 @@ from typing import Any
 
 from . import collab
 from .data_tmp import private_tmp
+from .release_manifest import CHANGELOG_NAME
 from .settings import (
     LOCAL_SETTINGS_KEYS,
     USER_SETTINGS_VERSION,
@@ -159,8 +160,7 @@ def app_version() -> str:
     就是运行文件夹根上那一份。代码不在 ``app/`` 下（开发、测试）就看运行文件夹（``NAVELSTAR_HOME``）里的 ``VERSION``。
     ~~只看运行文件夹里的 ``VERSION``~~：新布局的运行文件夹根上没有 ``VERSION``（启动器把 ``NAVELSTAR_HOME`` 设成根），便携版一直读出 ``dev``——
     11-13 拿 local-41 的包实测（单子 order-stale-page-cache）；数据迁移导出里的 ``appVersion`` 也跟着一直是 ``dev``。"""
-    places = ([_APP_DIR.parent / "VERSION"] if _APP_DIR.name == "app" else []) + [app_root() / "VERSION"]
-    for place in places:
+    for place in _release_places("VERSION"):
         try:
             text = place.read_text(encoding="utf-8").strip()
         except OSError:
@@ -168,6 +168,27 @@ def app_version() -> str:
         if text:
             return text
     return "dev"
+
+
+def app_changelog() -> str:
+    """这一版的更新说明（EXP-BATCH46 第 2 条，作者 12-08 批）：Markdown 原文；开发时没有，是空串。
+
+    出包时在签名之前写进 ``versions/<版本>/CHANGELOG.md``（``packaging/build.py --changelog``），和 ``VERSION`` 同一个文件夹，所以找的地方同
+    ``app_version``；开发、测试看运行文件夹（``NAVELSTAR_HOME``）里的那一份（e2e 照这样放一份）。读不出来、不是 UTF-8、只有空白都当没有：
+    这一页可有可无，读不到不该报错，也不该画一段乱码。"""
+    for place in _release_places(CHANGELOG_NAME):
+        try:
+            text = place.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if text.strip():
+            return text
+    return ""
+
+
+def _release_places(name: str) -> list[Path]:
+    """跟着这一版走的文件（``VERSION``、``CHANGELOG.md``）去哪儿找：便携版是 ``app/`` 的上一层（新布局 ``versions/<版本>/``），再是运行文件夹。"""
+    return ([_APP_DIR.parent / name] if _APP_DIR.name == "app" else []) + [app_root() / name]
 
 
 def _is_junk(name: str) -> bool:

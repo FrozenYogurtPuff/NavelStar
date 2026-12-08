@@ -43,10 +43,11 @@ describe("开发者模式那一格（developerMode.ts）", () => {
 });
 
 describe("设置里的「开发者」", () => {
-  it("设置页：排在「通用 · 所有书都用这一份」那一组最后；一个开关「开发者模式」+ 一句说明，点了当场生效", () => {
+  it("设置页：排在「通用 · 所有书都用这一份」那一组倒数第二（最后是「关于」）；一个开关「开发者模式」+ 一句说明，点了当场生效", () => {
     const page = renderSettingsPage({ category: "developer" });
     const general = page.nav().querySelector('[data-settings-group="general"]')!;
-    expect([...general.querySelectorAll("[data-settings-category]")].map((one) => one.getAttribute("data-settings-category")).at(-1)).toBe("developer");
+    // ~~那一组最后~~：12-09 「关于」照常见软件排到了最后（EXP-BATCH46 第 2 条）。
+    expect([...general.querySelectorAll("[data-settings-category]")].map((one) => one.getAttribute("data-settings-category")).slice(-2)).toEqual(["developer", "about"]);
     expect(within(page.main()).getByRole("heading", { level: 1 })).toHaveTextContent("开发者");
     expect(page.main().querySelector("[data-settings-scope]")).toHaveTextContent("通用 · 所有书都用这一份");
     const toggle = within(page.main()).getByRole("switch", { name: "开发者模式" });

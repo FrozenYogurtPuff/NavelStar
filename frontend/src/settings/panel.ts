@@ -63,7 +63,8 @@ export type SettingsScope = "work" | "home";
 /** 左侧分类。**由数组驱动**：加一项是加数据，不是改结构（design 8.7）。 */
 // ~~`"collab"`~~：「协作」那一类单 32 整个拿掉了（里面只有那两项设置）。
 // `"connect"`：「在 AI 工具里连接」（MCP 第一步 1b，`ConnectPanel.tsx`）。
-export type SettingsCategoryId = "appearance" | "typography" | "model" | "connect" | "works" | "rules" | "skills" | "persona" | "developer";
+// `"about"`：「关于」（EXP-BATCH46 第 2 条，作者 12-08 批）：版本号 + 这一版的更新说明（`AboutPanel.tsx`）。
+export type SettingsCategoryId = "appearance" | "typography" | "model" | "connect" | "works" | "rules" | "skills" | "persona" | "developer" | "about";
 
 /**
  * 打开设置框以后落到哪一节（单子 order-compaction-fix：对话底下「窗口太小」那一句的「前往设置」）。
@@ -136,6 +137,25 @@ export const APPEARANCE_CATEGORY_LABEL = "外观";
  */
 export const TYPOGRAPHY_CATEGORY_LABEL = "正文排版";
 
+/**
+ * 「关于」那一类（EXP-BATCH46 第 2 条，作者 12-08 批：「设置里加一页『关于』：版本号 + 更新说明」）的几个字。
+ * 更新说明是出包时带进包里的那一份（`GET /app/changelog`），用协作栏同一套 Markdown 画；开发时没有。
+ */
+export const ABOUT_CATEGORY_LABEL = "关于";
+export const ABOUT_VERSION_LABEL = "版本";
+export const ABOUT_NOTES_TITLE = "更新说明";
+/** 后端说 `dev`（开发时跑的源码，不是包）时版本那一格印的字。 */
+export const ABOUT_DEV_VERSION = "开发版";
+/** 这一版没带更新说明（开发版、12-09 以前出的包）。 */
+export const ABOUT_NO_NOTES = "这个版本没有附带更新说明。";
+export const ABOUT_LOADING = "正在读取…";
+export const ABOUT_LOAD_FAILED = "无法读取版本信息。";
+
+/** 版本那一格怎么印：`dev` 印「开发版」，别的原样（`20261209-1a2b3c4` 那样，日期-短 sha）。 */
+export function aboutVersionText(version: string): string {
+  return version === "dev" ? ABOUT_DEV_VERSION : version;
+}
+
 export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   // 外观（主题，单子 order-themes 第 4 节，作者 11-15 批）：「通用 · 所有书都用这一份」那一组的第一类；跟着这台电脑（`appearance.ts`），主页和书里都画。
   { id: "appearance", label: APPEARANCE_CATEGORY_LABEL },
@@ -151,6 +171,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   { id: "persona", label: PERSONA_CATEGORY_LABEL },
   // 开发者（单子 order-debug-mode 第 1 节，作者 11-15）：跟着这台电脑（`developerMode.ts`），主页和书里都画。
   { id: "developer", label: "开发者" },
+  // 关于（EXP-BATCH46 第 2 条）：这一份程序的版本号和更新说明，跟着程序走，主页和书里都画；照常见软件放在最后。
+  { id: "about", label: ABOUT_CATEGORY_LABEL },
 ];
 
 /** 「开发者」那一类里那一个开关（单子 order-debug-mode 第 1 节）。 */
@@ -165,11 +187,12 @@ export const DEVELOPER_MODE_HINT = "打开后，左侧图标栏多一个「调�
  */
 export const SETTINGS_PAGE_GROUPS: readonly { readonly key: "book" | "general"; readonly title: string; readonly ids: readonly SettingsCategoryId[] }[] = [
   { key: "book", title: "本书", ids: ["rules"] },
-  // 「开发者」排在通用那一组最后（单子 order-debug-mode 第 1 节）。
+  // 「开发者」排在通用那一组~~最后~~（单子 order-debug-mode 第 1 节）倒数第二：12-09 「关于」排到了它后面。
   // 「外观」排在通用那一组最前（单子 order-themes 第 4 节）。
   // 「正文排版」紧跟「外观」（单子 order-1119-layout-text B 第 1 条）。
   // 「在 AI 工具里连接」紧跟「模型」（MCP 第一步 1b）。
-  { key: "general", title: "通用 · 所有书都用这一份", ids: ["appearance", "typography", "model", "connect", "skills", "persona", "works", "developer"] },
+  // 「关于」排在通用那一组最后、「开发者」之后（EXP-BATCH46 第 2 条）。
+  { key: "general", title: "通用 · 所有书都用这一份", ids: ["appearance", "typography", "model", "connect", "skills", "persona", "works", "developer", "about"] },
 ];
 
 /**
@@ -186,6 +209,7 @@ export const SETTINGS_SECTION_TITLES: Readonly<Record<SettingsCategoryId, readon
   persona: ["人设列表", "改写用的模型", "新建人设"],
   works: ["作品文件夹的路径", "现在去这儿找"],
   developer: [DEVELOPER_MODE_LABEL, "调试"],
+  about: [ABOUT_VERSION_LABEL, ABOUT_NOTES_TITLE],
 };
 
 /** 这一类搜得到 `query` 没有（分类名或小节标题里有它；不分大小写；空的算搜得到）。 */

@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..app_requests import StrictRequest
 from ..collab import read_ai_mode, set_ai_mode
-from ..data_migration import app_version
+from ..data_migration import app_changelog, app_version
 from ..events import parse_last_id as parse_last_event_id
 from ..events import stream as event_stream
 from ..locks import toggle_lock
@@ -24,6 +24,7 @@ from ..materials import update_work_title
 from ..plan_request_models import BASE_DESCRIPTION
 from ..response_models import (
     AiModeState,
+    AppChangelogResponse,
     AppVersionResponse,
     LockToggleResponse,
     RevisionResponse,
@@ -98,6 +99,11 @@ def register(app: FastAPI) -> None:
         """服务这边是哪一版（单子 order-stale-page-cache）：便携版是版本号（如 `20261113-1a89081`），开发时是 `dev`。页面拿它和自己打包时记下的版本比，
         对不上就是浏览器给的旧页面，刷新一次。"""
         return {"version": app_version()}
+
+    @app.get("/app/changelog", response_model=None, responses={200: {"model": AppChangelogResponse}})
+    def get_app_changelog() -> dict[str, Any]:
+        """这一版的更新说明（EXP-BATCH46 第 2 条）：设置里「关于」那一页、升级提示的「看看改了什么」读它。只读；开发时没有说明，`changelog` 是空串。"""
+        return {"version": app_version(), "changelog": app_changelog()}
 
     # 本地更新包自动升级（作者 10-27，`backend/updater.py`）：页面打开后读最近一次的结果，作者还没看过就提示一次；关掉提示记成看过了。
     # 结果在运行文件夹的 data/update-result.json（跟人走，不跟书走）；开发时没有这个文件，读出来是 null、记看过什么都不写。

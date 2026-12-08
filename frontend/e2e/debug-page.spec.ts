@@ -179,9 +179,11 @@ test("设置里开 / 关开发者模式：图标栏「调试」出现在「历�
   const settings = page.locator("[data-settings-page]");
   await page.getByRole("navigation", { name: "设置分类" }).locator('[data-settings-category="developer"]').click();
   await expect(settings.getByRole("heading", { name: "开发者", exact: true })).toBeVisible();
-  // 「开发者」排在「通用 · 所有书都用这一份」那一组最后。
+  // 「开发者」排在「通用 · 所有书都用这一份」那一组~~最后~~倒数第二：12-09 加的「关于」照常见软件排在最后（EXP-BATCH46 第 2 条）。
   const general = page.locator('[data-settings-group="general"] [data-settings-category]');
-  await expect(general.last()).toHaveAttribute("data-settings-category", "developer");
+  await expect
+    .poll(() => general.evaluateAll((items) => items.slice(-2).map((item) => item.getAttribute("data-settings-category"))))
+    .toEqual(["developer", "about"]);
   const toggle = settings.getByRole("switch", { name: "开发者模式" });
   await expect(toggle).not.toBeChecked();
   await toggle.check();

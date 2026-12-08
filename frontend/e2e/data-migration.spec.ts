@@ -64,8 +64,8 @@ test("导出全部数据下载到一个 zip；导进另一个全新运行文件�
     await page.goto(fresh.baseURL);
     await page.getByRole("button", { name: "回到书架" }).click();
     const shelf = page.getByRole("list", { name: "这台机器上的作品" });
-    // 全新的：书架上只有新建那一格。
-    await expect(shelf.getByRole("listitem")).toHaveCount(1);
+    // 全新的：书架上只有「打开示例书」「新建作品」那两格（~~只有新建那一格~~，EXP-BATCH46 第 2 条加了示例书那一格）。
+    await expect(shelf.getByRole("listitem")).toHaveCount(2);
     await page.mouse.move(1270, 850);
     await page.screenshot({ path: resolve(SHOTS, "4-home-button.png"), clip: { x: 0, y: 0, width: 1280, height: 160 } });
 
@@ -75,8 +75,8 @@ test("导出全部数据下载到一个 zip；导进另一个全新运行文件�
     const summary = target.locator("[data-migration-summary]");
     await expect(summary.getByRole("list", { name: "要导入的书" }).getByRole("listitem")).toHaveText(["《巡夜录》", "《第二本》"]);
     await expect(summary).toContainText("这是「数据迁移」导出的文件，来自版本 dev。");
-    // 摘要那一步什么都没动：书架照旧只有新建那一格，备份文件夹也还没有。
-    await expect(shelf.getByRole("listitem")).toHaveCount(1);
+    // 摘要那一步什么都没动：书架照旧只有示例书、新建那两格，备份文件夹也还没有。
+    await expect(shelf.getByRole("listitem")).toHaveCount(2);
     expect(existsSync(join(fresh.runFolder, "data", "迁移备份"))).toBe(false);
     await page.mouse.move(1270, 850);
     await page.screenshot({ path: resolve(SHOTS, "2-summary.png"), animations: "disabled" });
@@ -93,7 +93,8 @@ test("导出全部数据下载到一个 zip；导进另一个全新运行文件�
     await page.screenshot({ path: resolve(SHOTS, "3-imported.png"), animations: "disabled" });
 
     await target.getByRole("button", { name: "关闭数据迁移" }).click();
-    await expect(shelf.getByRole("listitem")).toHaveCount(3);
+    // 两本书 + 示例书、新建两格（~~3~~）。
+    await expect(shelf.getByRole("listitem")).toHaveCount(4);
     await page.mouse.move(1270, 850);
     await page.screenshot({ path: resolve(SHOTS, "5-shelf-after-import.png"), animations: "disabled" });
 

@@ -42,10 +42,12 @@ from ..response_models import (
     PackageNameResponse,
     PackageSelectionResponse,
     ResponseModel,
+    SamplePackageResponse,
     TxtImportResponse,
     TxtPreviewResponse,
     WordExtractResponse,
 )
+from ..sample_book import open_sample_book
 from ..settings import (
     backup_root,
     save_last_package,
@@ -298,6 +300,14 @@ def register(app: FastAPI) -> None:
         # 文件夹名照 `validate_package_name` 原样用；标题去掉首尾空白（同顶栏改名）。
         create_package(candidate, {"title": body.name.strip()})
         return {"name": candidate.name}
+
+    @app.post("/packages/sample", response_model=None, responses={200: {"model": SamplePackageResponse}})
+    @takes_history_point
+    def open_sample_package_route() -> dict[str, Any]:
+        """书架上「打开示例书」（EXP-BATCH46 第 2 条，作者 12-08 批）：作品文件夹里造一本《巡夜录》、回它的名字，前端接着 `POST /packages/select`。
+        已经有同名的回那一本、不覆盖；作品文件夹不在同上一条回 409 `works_root_missing`。见 `backend/sample_book.py`。"""
+        name, created = open_sample_book()
+        return {"name": name, "created": created}
 
     @app.get("/packages", response_model=None, responses={200: {"model": PackageListResponse}})
     def list_packages_route() -> dict[str, Any]:
