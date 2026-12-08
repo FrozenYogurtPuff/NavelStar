@@ -110,7 +110,8 @@ def test_runtime_requirements_cover_every_third_party_import_and_no_dev_tool() -
     }
     assert not listed & {"pytest", "ruff", "mypy", "httpx"}
     imported: set[str] = set()
-    for source in (ROOT / "backend").glob("*.py"):
+    # 接口按区域拆进了 backend/routes/（SPLITROUTES），一起扫。
+    for source in [*(ROOT / "backend").glob("*.py"), *(ROOT / "backend").glob("routes/*.py")]:
         for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Import):
                 imported |= {alias.name.split(".")[0] for alias in node.names}

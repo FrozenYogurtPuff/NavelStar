@@ -107,7 +107,8 @@ def _screen_strings_with(word: str) -> list[str]:
     """后端回给前端的字串里带 `word` 的（AST：跳过文档字符串、赋值下面那一句说明、日志、`Field(description=…)`——那几样不上屏）。"""
     root = Path(__file__).resolve().parents[1]
     found: list[str] = []
-    for path in sorted(root.glob("*.py")):
+    # 接口按区域拆进了 backend/routes/（SPLITROUTES）：一起扫。报相对 backend/ 的路径，`routes/history.py` 不会被当成 B_FILES 里的 `history.py`。
+    for path in sorted([*root.glob("*.py"), *root.glob("routes/*.py")]):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         parents = {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
         for node in ast.walk(tree):
@@ -129,7 +130,7 @@ def _screen_strings_with(word: str) -> list[str]:
                     if name == "Field" or re.search(r"(?i)log", owner_name) or name in ("debug", "info", "warning", "error", "exception"):
                         skip = True
             if not skip:
-                found.append(f"{path.name}:{node.lineno} {node.value[:40]}")
+                found.append(f"{path.relative_to(root).as_posix()}:{node.lineno} {node.value[:40]}")
     return found
 
 
