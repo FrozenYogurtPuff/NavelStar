@@ -88,6 +88,31 @@ const HIT_LABELS = [
   "打开参考资料「青绫与笺纸笔记」的正文",
 ];
 
+/** 样书里没有笔记、写作守则：单子 SEARCHALL 那几条各补一张（落点要问「这一张在不在」）。 */
+const WITH_NOTES: typeof work = {
+  ...work,
+  notes: [
+    {
+      id: "note-1",
+      body: "青绫纸的来路\n北衙库房、三年前、一批。",
+      createdAt: "2026-12-08T00:00:00Z",
+      updatedAt: "2026-12-08T00:00:00Z",
+      folderId: null,
+    },
+  ],
+  writingRules: [
+    {
+      id: "rule-1",
+      text: "不写青绫以外的纸名",
+      enabled: true,
+      createdAt: "2026-12-08T00:00:00Z",
+      updatedAt: "2026-12-08T00:00:00Z",
+      sourceChangeItemId: null,
+      scope: [],
+    },
+  ],
+};
+
 const found = (query: string, hits: SearchHit[], truncated = false): SearchResults => ({
   query,
   truncated,
@@ -355,6 +380,85 @@ describe("全书搜索 · ⌘K 打开、Esc 关掉", () => {
       modal.remove();
     }
   });
+
+  /*
+   * 单子 SEARCHALL（EXP-BATCH46 第 3 条，作者 12-08 批）：⌘K 提到全局（`searchHotkey.ts`）。~~只在创作页（监听装在左栏那一栏）~~。
+   * 上面那几条（开着别的模态框不叠层、已开着把光标送回搜索框）原样留着；下面补「哪一页都开」和另外两条规矩各一条。
+   */
+  it.each([
+    ["plan", "故事计划"],
+    ["world", "世界观"],
+  ] as const)("不在创作页（%s，%s）：按 ⌘K 一样开；页面上没有「搜索全书」那颗钮也开", (surface, _name) => {
+    stubSearch();
+    onPlatform("MacIntel");
+    render(
+      <SessionProvider work={work} initialSurface={surface}>
+        <Shell />
+      </SessionProvider>,
+    );
+    expect(screen.queryByRole("textbox", { name: "章节正文" })).toBeNull();
+    expect(searchBox()).toBeNull();
+    expect(press(document.body, { key: "k", metaKey: true })).toBe(true);
+    expect(searchBox()).not.toBeNull();
+    expect(document.activeElement).toBe(searchBox());
+  });
+
+  it("输入法正拼着字（isComposing）时的 ⌘K 是输入法的，不开、也不拦", () => {
+    stubSearch();
+    onPlatform("MacIntel");
+    renderWrite();
+    expect(press(editor(), { key: "k", metaKey: true, isComposing: true })).toBe(false);
+    expect(searchBox()).toBeNull();
+  });
+
+  it("节拍调整那一阵（左栏灰着）不开、也不拦；退出节拍调整就照开——创作页上只认这一处，不留第二份监听", () => {
+    // 这一条不看搜索结果，不桩 `GET /search`：用 test-setup 的默认 fetch（点章、选拍那几下发的请求都由它回）。
+    onPlatform("MacIntel");
+    renderWrite();
+    // 每次现取：点另一章是换标签，章树卸了再挂（同 `volume-entry.test.tsx` 的 `structure()`），先抓住的那一棵就脱离页面了。
+    const tree = () => screen.getAllByRole("complementary")[0];
+    const c3 = tree().querySelector<HTMLElement>('[data-tree-row="c3"] [data-chapter-row] > button');
+    if (c3 === null) throw new Error("青绫纸那一行不在树上");
+    fireEvent.click(c3);
+    const beat = () => within(tree()).getByRole("button", { name: /节拍「未拆的信」字数/ });
+    fireEvent.click(beat());
+    // 前提：真进了节拍调整（「搜索全书」那颗钮跟着那一栏灰着、点不着）。
+    expect(screen.getByRole("button", { name: /搜索全书/ }).closest(".pointer-events-none")).not.toBeNull();
+
+    expect(press(editor(), { key: "k", metaKey: true })).toBe(false);
+    expect(searchBox()).toBeNull();
+
+    // 退出节拍调整：页面上那颗「完成节拍范围调整」（再点「字数」是进改名，不是取消选中）。
+    fireEvent.click(screen.getByRole("button", { name: "完成节拍范围调整" }));
+    expect(screen.getByRole("button", { name: /搜索全书/ }).closest(".pointer-events-none")).toBeNull();
+    expect(press(editor(), { key: "k", metaKey: true })).toBe(true);
+    expect(screen.getAllByPlaceholderText("搜正文、计划、设定、参考资料")).toHaveLength(1);
+  });
+
+  it("书架上（还没开书）按 ⌘K 什么都不做：不开、不拦、不报错", async () => {
+    onPlatform("MacIntel");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: unknown, init?: RequestInit) => {
+        const path = String(input).split("?")[0];
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (method === "GET" && path === "/api/work") return json(409, { error: "no_package_selected", detail: "还没有选择作品" });
+        if (method === "GET" && path === "/api/packages") return json(200, { packages: [], current: null });
+        if (method === "GET" && path.startsWith("/api/search")) throw new Error("书架上不该搜");
+        return json(200, {});
+      }),
+    );
+    const errors = vi.spyOn(console, "error");
+    render(
+      <SessionProvider>
+        <Shell />
+      </SessionProvider>,
+    );
+    await screen.findByRole("button", { name: /新建作品/ });
+    expect(press(document.body, { key: "k", metaKey: true })).toBe(false);
+    expect(searchBox()).toBeNull();
+    expect(errors).not.toHaveBeenCalled();
+  });
 });
 
 describe("全书搜索 · 点一条去哪里", () => {
@@ -377,6 +481,8 @@ describe("全书搜索 · 点一条去哪里", () => {
     setRelationId: vi.fn(),
     setMaterialId: vi.fn(),
     setWorldTimeId: vi.fn(),
+    revealCard: vi.fn(),
+    openNote: vi.fn(),
   });
 
   it("章：落到那一章的正文，落点是 id 不是标题", () => {
@@ -467,6 +573,58 @@ describe("全书搜索 · 点一条去哪里", () => {
   });
 
   /**
+   * 单子 SEARCHALL 补的四类：每一类走它已经有的那一条「跳到它」——故事线、时间轴、写作守则是浮窗卡上的「在主界面打开 ↗」（`revealCard`，
+   * 落在哪由 `cardTemplates.ts` 那一类的 `reveal` 说），笔记是协作气泡里 @ 笔记那个链接（`openNote`）。不另写一套导航：这里只认交给了哪一条路、
+   * 交的是哪一张；那条路自己落到哪儿由它自己的测试守着（这一单的 e2e 另走一遍真的）。
+   */
+  it.each<[SearchHitKind, string]>([
+    ["line", "l2"],
+    ["timeNode", "t3"],
+    ["timeNode", "sf3"],
+    ["writingRule", "rule-1"],
+  ])("%s（%s）：走浮窗卡的「在主界面打开」那一条（revealCard），交的是那一张；别的路一条不碰", (kind, id) => {
+    const session = { ...roads(), planWork: WITH_NOTES };
+    expect(jumpToHit(session, hitOf({ kind, id }))).toBe(true);
+    expect(session.revealCard).toHaveBeenCalledExactlyOnceWith({ kind, id });
+    for (const [road, fn] of Object.entries(session)) {
+      if (road === "revealCard" || !vi.isMockFunction(fn)) continue;
+      expect(fn, `session.${road} 不该被碰`).not.toHaveBeenCalled();
+    }
+  });
+
+  it("笔记：走 @ 笔记那个链接的那一条（openNote），交的是那一张的 id；别的路一条不碰", () => {
+    const session = { ...roads(), planWork: WITH_NOTES };
+    expect(jumpToHit(session, hitOf({ kind: "note", id: "note-1", field: "body" }))).toBe(true);
+    expect(session.openNote).toHaveBeenCalledExactlyOnceWith("note-1");
+    for (const [road, fn] of Object.entries(session)) {
+      if (road === "openNote" || !vi.isMockFunction(fn)) continue;
+      expect(fn, `session.${road} 不该被碰`).not.toHaveBeenCalled();
+    }
+  });
+
+  it("四类读出来是什么：类名照浮窗卡、格子名照卡上那几格", () => {
+    expect(hitActionLabel(WITH_NOTES, hitOf({ kind: "line", id: "l2", title: "北衙旧案", field: "title" }))).toBe(
+      "打开故事线「北衙旧案」的线名",
+    );
+    expect(hitActionLabel(WITH_NOTES, hitOf({ kind: "line", id: "l2", title: "北衙旧案", field: "description" }))).toBe(
+      "打开故事线「北衙旧案」的作用描述",
+    );
+    // 时间轴自己不是「某一刻的那一份」（`timePointId` 是 null）：不写「在某一刻」。
+    expect(hitActionLabel(WITH_NOTES, hitOf({ kind: "timeNode", id: "t3", title: "青绫抵司", field: "description" }))).toBe(
+      "打开时间轴「青绫抵司」的说明",
+    );
+    expect(hitActionLabel(WITH_NOTES, hitOf({ kind: "timeNode", id: "t3", title: "青绫抵司", field: "title" }))).toBe(
+      "打开时间轴「青绫抵司」的标题",
+    );
+    expect(hitActionLabel(WITH_NOTES, hitOf({ kind: "writingRule", id: "rule-1", title: "不写青绫以外的纸名", field: "text" }))).toBe(
+      "打开写作守则「不写青绫以外的纸名」的正文",
+    );
+    expect(hitActionLabel(WITH_NOTES, hitOf({ kind: "note", id: "note-1", title: "青绫纸的来路", field: "body" }))).toBe(
+      "打开笔记「青绫纸的来路」的正文",
+    );
+  });
+
+  /**
    * 六种 kind 各一条，指向这份作品里一个都对不上的 id。
    *
    * **这一格要铺满六种，不能只挑一种问。** 后端搜的是它手上那个包，前端画的是
@@ -488,6 +646,10 @@ describe("全书搜索 · 点一条去哪里", () => {
     ["concept", "k-已经删掉了"],
     ["relation", "rel-已经删掉了"],
     ["material", "m-已经删掉了"],
+    ["line", "l-已经删掉了"],
+    ["timeNode", "t-已经删掉了"],
+    ["writingRule", "r-已经删掉了"],
+    ["note", "note-已经删掉了"],
   ];
 
   it.each(GONE)("%s：眼前这份作品里已经没有的那一条，一样东西都不动", (kind, id) => {
@@ -690,6 +852,8 @@ describe("全书搜索 · 设定里的字（单 21 · B4）", () => {
       setRelationId: vi.fn(),
       setMaterialId: vi.fn(),
       setWorldTimeId,
+      revealCard: vi.fn(),
+      openNote: vi.fn(),
     };
     expect(jumpToHit(session, initial)).toBe(true);
     expect(setWorldTimeId).toHaveBeenCalledWith(null);

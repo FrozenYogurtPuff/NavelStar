@@ -259,13 +259,17 @@ describe("删笔记：先在页面上的框里确认（不是浏览器自带的 
   });
 });
 
-describe("搜：按标题搜得到（前端、零请求）；「连正文一起搜」不搜笔记", () => {
-  it("目录搜索打「用鼓」：笔记那一行在；全文那一路的几类里没有笔记", () => {
+/*
+  ~~「连正文一起搜」不搜笔记~~：那一句照的是后端当时搜得到哪几类（`FULLTEXT_KINDS` 由 `SEARCH_HIT_KINDS` 推出来）。单子 SEARCHALL（作者 12-08 批）
+  后端补了笔记，全文那一路跟着搜得到。
+*/
+describe("搜：按标题搜得到（前端、零请求）；「连正文一起搜」也搜笔记", () => {
+  it("目录搜索打「用鼓」：笔记那一行在；全文那一路的几类里有笔记", () => {
     mount();
     const frame = newWindow();
     fireEvent.change(within(ensureSidebar(frame)).getByRole("textbox", { name: "目录搜索" }), { target: { value: "用鼓" } });
     expect(ensureSidebar(frame).querySelector('button[data-row-id="note:nt1"]')).not.toBeNull();
-    expect(FULLTEXT_KINDS).not.toContain("note");
+    expect(FULLTEXT_KINDS).toContain("note");
   });
 });
 

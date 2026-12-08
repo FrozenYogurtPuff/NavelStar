@@ -340,7 +340,12 @@ describe("连正文一起搜：命中落到卡，一张卡一行", () => {
     expect(hitCard(hit("chapter", "c1", "outline"))).toEqual({ kind: "chapterOutline", id: "c1" });
     expect(hitCard(hit("chapter", "c1", "text"))).toEqual({ kind: "chapter", id: "c1" });
     expect(hitCard(hit("concept", "k1", "snapshot"))).toEqual({ kind: "concept", id: "k1" });
-    expect(FULLTEXT_KINDS).toEqual(["chapter", "chapterOutline", "volume", "planNode", "concept", "relation", "material"]);
+    // ~~["chapter", "chapterOutline", "volume", "planNode", "concept", "relation", "material"]~~：单子 SEARCHALL 后端补了四类（类名同卡的类名）。只剩节拍不在。
+    expect(FULLTEXT_KINDS).toEqual([
+      "chapter", "chapterOutline", "volume", "line", "planNode", "timeNode", "concept", "relation", "material", "writingRule", "note",
+    ]);
+    expect(hitCard(hit("note", "nt1", "body"))).toEqual({ kind: "note", id: "nt1" });
+    expect(hitCard(hit("timeNode", "t3", "description"))).toEqual({ kind: "timeNode", id: "t3" });
   });
 
   it("同一张卡的几个字段合成一行（处数相加），先后照第一次命中；书里已经没有的卡不出", () => {

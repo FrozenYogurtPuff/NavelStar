@@ -16,6 +16,7 @@ import {
   type ShownHit,
 } from "./search";
 import { LAYER } from "./layers";
+import { useSearchHotkey } from "./searchHotkey";
 import { useSession } from "./session";
 import { Glyph } from "./ui";
 // ~~「./BookReplace」~~：面板和规则文件（`bookReplace.ts`）只差大小写，mac / Windows 上解析成规则文件、整个应用白屏（run-c1 tsc TS1149）；面板改名 BookReplacePanel。
@@ -23,7 +24,7 @@ import { BookReplace } from "./BookReplacePanel";
 import { REPLACE_TOGGLE } from "./bookReplace";
 
 /**
- * 全书搜索那一层。创作页左栏「搜索全书」按下去之后盖在整屏上的那一格。
+ * 全书搜索那一层。创作页左栏「搜索全书」按下去、或者在哪一页按 ⌘K / Ctrl+K（`searchHotkey.ts`，单子 SEARCHALL）之后盖在整屏上的那一格。
  *
  * 在此之前这里画的是三条写死的结果，不管作者搜什么都一样——那读起来不像「还没做」，
  * 像「做坏了」。现在它接的是 `GET /search`。
@@ -46,13 +47,16 @@ export function SearchLayer() {
   const session = useSession();
   const open = session.searchOpen;
   const close = session.setSearchOpen;
+  // ⌘K / Ctrl+K：哪一页、哪个标签都开得出来（单子 SEARCHALL）。挂在这里是因为这一层开着书时一直挂着；书架上不挂（`SessionProvider` 画书架）。
+  useSearchHotkey();
   /**
    * Esc 关掉这一层，**只关这一层**（~~角上印着 Esc 却没接键~~，fe 浮窗卡片化设计里顺带查出来的，作者 09-29 同意修）。
    *
    * 这一层一开就盖满整屏（遮罩点一下就关），开着的时候它一定是最上面那一层。别的几层的 Esc 都装在 `document` / `window`
    * 上、各看各的条件（文档模式整个退出、浮窗收菜单、节拍调整回滚那一下……），光标在搜索框里按 Esc，它们照样听得见。
    * 所以这里装在 `window` 的**捕获阶段**——所有监听里最先那一拍——接住、关掉、不再往下传。输入法正在拼字时的 Esc 是
-   * 输入法的（撤掉拼到一半的字），不接。⌘K 那一半在创作页左栏那颗按钮旁边（`VariantAWrite` 的 `StructureTree`）。
+   * 输入法的（撤掉拼到一半的字），不接。⌘K 那一半在下面 `useSearchHotkey`（`searchHotkey.ts`；~~创作页左栏那颗按钮旁边，`VariantAWrite` 的
+   * `StructureTree`~~，单子 SEARCHALL 提到全局）。
    */
   useEffect(() => {
     if (!open) return;

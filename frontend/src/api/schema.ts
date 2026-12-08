@@ -8557,18 +8557,25 @@ export interface components {
         SearchHit: {
             /**
              * Kind
+             * @description 命中的是哪一类。单子 SEARCHALL（EXP-BATCH46 第 3 条）起多四类：`line`（故事线）、`timeNode`（时间轴的时间点和文件夹）、`writingRule`（写作守则）、`note`（笔记），类名同前端卡的类名。
              * @enum {string}
              */
-            kind: "chapter" | "volume" | "planNode" | "concept" | "relation" | "material";
+            kind: "chapter" | "volume" | "planNode" | "concept" | "relation" | "material" | "line" | "timeNode" | "writingRule" | "note";
             /** Id */
             id: string;
-            /** Title */
+            /**
+             * Title
+             * @description 这一条叫什么。守则、笔记没有单独的名字，是正文第一行不空的那一行。
+             */
             title: string;
-            /** Path */
+            /**
+             * Path
+             * @description 上面几层，「 / 」隔开、最后是自己；没有上一层是空串。章是「卷 / 章」，计划节点是「线 / 上层节点… / 自己」，时间轴、笔记是所在的文件夹一层层往下再到自己。
+             */
             path: string;
             /**
              * Field
-             * @description 命中的那一格，每一域的取值和次序见 `backend/search.py` 的 `SEARCH_FIELDS`。单子 be-search 起多四种：设定卡 / 关系卡的 `aliases`（别名，几个用「、」连成一条）、`fieldValue`（分类字段表里的一格值），关系卡的 `value`（关系的值），计划节点的 `fieldValue`（所在那条线节点模板里的一格值）。
+             * @description 命中的那一格，每一域的取值和次序见 `backend/search.py` 的 `SEARCH_FIELDS`。单子 be-search 起多四种：设定卡 / 关系卡的 `aliases`（别名，几个用「、」连成一条）、`fieldValue`（分类字段表里的一格值），关系卡的 `value`（关系的值），计划节点的 `fieldValue`（所在那条线节点模板里的一格值）。SEARCHALL 起：故事线 `title` / `description`（作用描述）、时间轴 `title` / `description`、写作守则 `text`、笔记 `body`。
              */
             field: string;
             /**
