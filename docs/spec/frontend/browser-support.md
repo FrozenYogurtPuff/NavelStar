@@ -45,6 +45,6 @@ oklch 主题色 95.1%（没兜底）、`@property` 95.5%、容器查询 95.8%、
 
 ## 怎么核
 
-CONTROL 的核查脚本和 10-20 那一次的结果在 `.worktree/control-tools/browser-audit/`（`README.md` 写了怎么重跑：doiuse 认得的 CSS、doiuse 认不出
+CONTROL 的核查脚本在 `tools/control/browser-audit/`（12-08 进库；10-20 那一次的结果留在 `.worktree/control-tools/browser-audit/`。`README.md` 写了怎么重跑：doiuse 认得的 CSS、doiuse 认不出
 的新写法、打包后 JS 里 < 95% 的 API 名字）。`ff109-probes/` 是在真 Firefox 109 / 158 里点的探针。加一样新特性之前，先在 caniuse 查一下全球
 「完整支持」那一栏。

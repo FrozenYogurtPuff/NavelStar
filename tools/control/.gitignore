@@ -1,0 +1,3 @@
+# browser-audit 重跑前在那个目录里 npm install 装的依赖，不进库（README 里装的都是 @latest，不留锁文件）。
+browser-audit/node_modules/
+browser-audit/package-lock.json

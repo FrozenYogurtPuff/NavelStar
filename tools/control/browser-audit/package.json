@@ -1,0 +1,22 @@
+{
+  "name": "audit",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@mdn/browser-compat-data": "^8.1.6",
+    "browserslist": "^4.29.4",
+    "caniuse-lite": "^1.0.30001816",
+    "doiuse": "^6.0.6",
+    "eslint": "^9.39.5",
+    "eslint-plugin-compat": "^7.0.2",
+    "postcss": "^8.5.31",
+    "typescript-eslint": "^8.72.0"
+  }
+}
