@@ -206,7 +206,8 @@ import { fetchChapterDeleteImpact, fetchDeletionImpact, type ChangeItemView, typ
 import { HeldRemovedNotices } from "./HeldRemoved";
 import { ConflictInline } from "./ConflictNotices";
 import { PreviewManuscript } from "./PreviewManuscript";
-import { accelLabel, isAccelKey } from "../platform";
+import { accelLabel } from "../platform";
+import { useSearchHotkeyPause } from "../searchHotkey";
 import { imeComposing } from "../ime";
 import { bucketsWithGhosts, ghostsAfter, liveBandsOf, liveBeatAnchorOf, liveBeatLabelsOf, liveFieldsOf, liveShadowOf, liveValueOf, type LiveFaint, type LiveLayer, type LiveRowMark } from "../liveShadow";
 import type { LiveSpan } from "../liveTarget";
@@ -1139,32 +1140,11 @@ function StructureTree({
   const chapterNameRef = useRef<HTMLInputElement>(null);
   const treeRef = useRef<HTMLDivElement | null>(null);
 
-  /**
-   * 「搜索全书」上印的那个快捷键真的接上（~~印着 ⌘ K 却没接键~~，fe 浮窗卡片化设计里顺带查出来的，作者 09-29 同意修）。
-   *
-   * - **按钮在哪儿、键就在哪儿**：装在这颗按钮所在的这一栏，所以只在创作页；节拍调整那一阵这一栏是灰的、按钮按不下去
-   *   （`dimmed`），这个键也不开。
-   * - **在正文里打字时也要开得出来**：装在 `window` 的捕获阶段，先于正文和别的任何一层；`preventDefault`，别让浏览器接走
-   *   （Windows 上 Ctrl+K 是跳到地址栏搜索）。
-   * - **不叠第二层**：搜索已经开着就只把光标送回搜索框；页面上开着别的模态框（`aria-modal="true"`：设置、改名、历史版本……）
-   *   就吞掉、不开——两层模态叠在一起，Esc 先关哪一层作者说不准。
-   * - 苹果那一边只认 ⌘、别的只认 Ctrl，印的字跟着变（`platform.ts`）。Esc 那一半在 `SearchLayer` 里。
+  /*
+   * ~~「搜索全书」的快捷键装在这一栏（「按钮在哪儿、键就在哪儿」，只在创作页；`dimmed` 时不装）~~：单子 SEARCHALL（EXP-BATCH46 第 3 条，
+   * 作者 12-08 批）提到全局，挂在搜索那一层旁边（`searchHotkey.ts` 的 `useSearchHotkey`），哪一页都能开。「节拍调整那一阵不开」那一条由
+   * `WriteSurface` 报上去（`useSearchHotkeyPause(beatModeActive)`）。这里不留第二份：两份都在的话，创作页上一下 ⌘K 两处都听得见。
    */
-  useEffect(() => {
-    if (dimmed) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isAccelKey(event, "k")) return;
-      event.preventDefault();
-      if (session.searchOpen) {
-        document.querySelector<HTMLInputElement>("[data-search-input]")?.focus();
-        return;
-      }
-      if (document.querySelector('[aria-modal="true"]') !== null) return;
-      session.setSearchOpen(true);
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [dimmed, session.searchOpen, session.setSearchOpen]);
   /**
    * 「刚建了一章」这一下。
    *
@@ -7398,6 +7378,13 @@ export function WriteSurface() {
    */
   const headerReveal = useHeaderReveal();
   const headerPinned = useHeaderPinned();
+  /*
+   * 节拍调整那一阵（下面的 `beatModeActive`：选中了这一章的一拍、没锁着写）左栏灰着、「搜索全书」按不下去，⌘K 也不开（单子 SEARCHALL：
+   * 键提到了全局，`searchHotkey.ts`；~~从前是那一栏 `dimmed` 时不装监听~~）。hook 得在这道闸前面，条件照 `beatModeActive` 那一句在这里先算一遍。
+   */
+  useSearchHotkeyPause(
+    chapter !== null && !session.writeLocked && chapter.beats.some((beat) => beat.id === session.beatId),
+  );
   if (chapter === null) {
     return (
       <div className="relative flex min-h-0 flex-1">

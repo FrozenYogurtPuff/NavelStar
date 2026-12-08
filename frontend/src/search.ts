@@ -11,7 +11,8 @@ import type { Work } from "./types";
  * ## 这一格最要紧的一条规矩：顺序是后端的
  *
  * `GET /search` 回来的 `hits` 已经排好了——域序（章 → 卷 → 计划节点 → 设定 →
- * 关系 → 资料）、每一域内的字段序、卡的多份快照按故事时间序。**前端不许重排。**
+ * 关系 → 资料 → 故事线 → 时间轴 → 写作守则 → 笔记；后四类是单子 SEARCHALL 补的）、每一域内的字段序、卡的多份快照按故事时间序。
+ * **前端不许重排。**
  *
  * 这不是洁癖。那个顺序是后端一处写死的知识（`backend/search.py` 的 `SEARCH_FIELDS`
  * 加上 `point_ranks`），前端再排一次就有了第二个顺序，而两者哪一个是「对的」没有
@@ -46,7 +47,7 @@ export const SEARCH_TRUNCATED_NOTICE = "还有更多，没全列——把词写�
  * 作者刚打开搜索框、一个字还没敲，就被告知找不到——那是句假话。
  */
 export const SEARCH_IDLE_HINT =
-  "正文、卷纲与章纲、计划节点、设定、关系、参考资料，一起找。";
+  "正文、卷纲与章纲、计划节点、故事线、时间轴、设定、关系、参考资料、写作守则、笔记，一起找。";
 
 /** 搜了、真没有。这一句只有在词非空的时候才说得出口。 */
 export function searchNothingFoundMessage(query: string): string {
@@ -106,7 +107,10 @@ export type ShownHit = {
   fieldName?: string | null;
 };
 
-/** 六种命中在作者眼里各叫什么。 */
+/**
+ * 十种命中在作者眼里各叫什么。后四类（单子 SEARCHALL）照浮窗卡上的类名（`cardTemplates.ts` 的 `typeLabel`）：时间轴的时间点和文件夹
+ * 同一类，叫「时间轴」。
+ */
 const KIND_LABELS: Record<SearchHitKind, string> = {
   chapter: "章",
   volume: "卷",
@@ -114,6 +118,10 @@ const KIND_LABELS: Record<SearchHitKind, string> = {
   concept: "设定",
   relation: "关系",
   material: "参考资料",
+  line: "故事线",
+  timeNode: "时间轴",
+  writingRule: "写作守则",
+  note: "笔记",
 };
 
 export function hitKindLabel(kind: SearchHitKind): string {
@@ -139,6 +147,11 @@ const FIELD_LABELS: Record<SearchHitKind, Record<string, string>> = {
   concept: { title: "卡名", description: "说明", snapshot: "说明", aliases: "别名" },
   relation: { description: "说明", snapshot: "说明", aliases: "别名", value: "关系的值" },
   material: { title: "参考资料名", useWhen: "什么时候用", body: "正文" },
+  // 后四类（单子 SEARCHALL）照浮窗卡上那几格的叫法：线名（故事线卡）、作用描述（计划页那一格、提议卡）、标题 / 说明（时间轴卡）、正文（守则卡、笔记）。
+  line: { title: "线名", description: "作用描述" },
+  timeNode: { title: "标题", description: "说明" },
+  writingRule: { text: "正文" },
+  note: { body: "正文" },
 };
 
 /** 字段值那一条没带字段名时（后端说总会带；带不了就不编一个）叫什么。 */
@@ -227,6 +240,8 @@ export type SearchRoads = Pick<
   | "setRelationId"
   | "setMaterialId"
   | "setWorldTimeId"
+  | "revealCard"
+  | "openNote"
 >;
 
 /** 这一条指的东西，在眼前这份作品里还在不在。 */
@@ -244,13 +259,21 @@ function holds(work: Work, hit: ShownHit): boolean {
       return work.relations.some((relation) => relation.id === hit.id);
     case "material":
       return work.materials.some((material) => material.id === hit.id);
+    case "line":
+      return work.lines.some((line) => line.id === hit.id);
+    case "timeNode":
+      return timeNodeById(work, hit.id) !== undefined;
+    case "writingRule":
+      return work.writingRules.some((rule) => rule.id === hit.id);
+    case "note":
+      return work.notes.some((note) => note.id === hit.id);
   }
 }
 
 /**
  * 点一条，把作者送过去。返回值是**这一下有没有真的送出去**。
  *
- * 六种 kind 各有落点：
+ * 十种 kind 各有落点：
  *
  * | kind | 去哪里 |
  * | --- | --- |
@@ -259,6 +282,12 @@ function holds(work: Work, hit: ShownHit): boolean {
  * | `planNode` | 故事计划的节点树，选中那个节点 |
  * | `concept` / `relation` | 世界观页的设定，那张卡 |
  * | `material` | 世界观页的资料，那一份 |
+ * | `line` | 故事计划的节点树，选中那条线（`revealCard`，同浮窗故事线卡的「在主界面打开 ↗」） |
+ * | `timeNode` | 故事计划的时间轴，选中那个时间点 / 文件夹（`revealCard`，同浮窗时间轴卡的 ↗） |
+ * | `writingRule` | 打开「项目设置」的「写作守则」那一栏（`revealCard`，同浮窗守则卡的 ↗；落到那一栏，不落到某一条——那一栏没有「选中一条」） |
+ * | `note` | 浮窗摆到眼前、打开那张笔记（`openNote`，同协作气泡里 @ 笔记那个链接；笔记只在浮窗里，主界面没有笔记那一页） |
+ *
+ * 后四类（单子 SEARCHALL）不另写一套导航：每一类都已经有一个「跳到它」的入口（浮窗卡的 ↗、@ 笔记链接），照着接。
  *
  * **`setWorldTimeId(hit.timePointId)` 不是顺手加的。** 命中落在某一份快照上时，那
  * 段字只在那一刻的版本里；不拨过去，作者点开卡看见的是此刻那一版，上面根本没有他
@@ -322,6 +351,14 @@ export function jumpToHit(session: SearchRoads, hit: ShownHit): boolean {
       session.setSurface("world");
       session.setWorldPane("material");
       session.setMaterialId(hit.id);
+      return true;
+    case "line":
+    case "timeNode":
+    case "writingRule":
+      session.revealCard({ kind: hit.kind, id: hit.id });
+      return true;
+    case "note":
+      session.openNote(hit.id);
       return true;
   }
 }

@@ -351,7 +351,8 @@ describe("连正文一起搜（GET /search）", () => {
     expect(calls).toEqual([`/api/search?q=${encodeURIComponent("青绫")}`]);
     expect(hits).toEqual(["chapter:c3", "chapterOutline:c1", "concept:k3"]);
     const section = within(frame).getByRole("region", { name: "正文命中" });
-    expect(section.textContent).toContain("只搜章、章纲、卷纲、计划节点、设定卡、关系卡、参考资料");
+    expect(section.textContent).toContain("只搜章、章纲、卷纲、故事线、计划节点、时间轴、设定卡、关系卡、参考资料、写作守则、笔记");
+    // ~~只搜章、章纲、卷纲、计划节点、设定卡、关系卡、参考资料~~：单子 SEARCHALL（作者 12-08 批）后端补了故事线、时间轴、写作守则、笔记，这一路跟着搜得到（这一句由 `FULLTEXT_KINDS` 推出来）。
     expect(frame.querySelector('[data-float-hit="chapter:c3"]')!.textContent).toContain("3 处");
   });
 

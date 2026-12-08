@@ -3446,8 +3446,8 @@ export type SearchResults = components["schemas"]["SearchResults"];
 export type SearchHitKind = SearchHit["kind"];
 
 /**
- * 六种命中。**顺序照 `backend/search.py` 的 `SEARCH_FIELDS`**——那份字典的遍历顺序
- * 就是 `hits` 的域序，抄成同一个次序，下一个人读这两处时不必再去对一遍。
+ * 十种命中（~~六种~~：单子 SEARCHALL 补了故事线、时间轴、写作守则、笔记，作者 12-08 批）。**顺序照 `backend/search.py` 的 `SEARCH_FIELDS`**——
+ * 那份字典的遍历顺序就是 `hits` 的域序，抄成同一个次序，下一个人读这两处时不必再去对一遍。名字和卡的类名同名（`cardDirectory.ts` 的 `hitCard`）。
  *
  * ~~导出给 `api/semanticSearch.ts`（语义那条路的合同把 `kind` 写成了裸 `string`，那一侧照这份名单自己认一遍）~~：第 2f 步删了按意思找
  * （作者 10-26 定删掉嵌入模型）。现在导出给 `cardDirectory.ts`。
@@ -3459,6 +3459,10 @@ export const SEARCH_HIT_KINDS: readonly SearchHitKind[] = [
   "concept",
   "relation",
   "material",
+  "line",
+  "timeNode",
+  "writingRule",
+  "note",
 ];
 
 /**

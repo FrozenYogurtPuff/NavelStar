@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from . import field_templates
+from .history_compare import first_line
 from .projection import point_ranks
 
 MAX_SEARCH_RESULTS = 200
@@ -20,6 +21,14 @@ SEARCH_FIELDS = {
     "concept": ("title", "aliases", "description", "snapshot", "fieldValue"),
     "relation": ("value", "aliases", "description", "snapshot", "fieldValue"),
     "material": ("title", "useWhen", "body"),
+    # 单子 SEARCHALL（EXP-BATCH46 第 3 条，作者 12-08 批）补的四类，排在原来六类后面（原来那六类的次序、截断不变）。`kind` 和前端卡的类名同名
+    # （`cardTemplates.ts` 的 `line` / `timeNode` / `writingRule` / `note`）：前端 `cardDirectory.ts` 的 `hitCard` 拿 `kind` 直接当卡的类。
+    # 故事线连「作用描述」一起搜（exp 那一条只写了名字；作用描述也是作者写在线上、屏幕上看得见的字）；时间轴的文件夹（分组）和时间点同一类
+    # （同时间轴卡、同 `TimeNode`）；笔记没有单独的标题，整张就是正文，标题是正文第一行（只搜一格，不然第一行的字每次都中两条）。
+    "line": ("title", "description"),
+    "timeNode": ("title", "description"),
+    "writingRule": ("text",),
+    "note": ("body",),
 }
 
 
@@ -233,6 +242,48 @@ def _walk(work: Mapping[str, Any], add: Callable[..., None]) -> None:
                 field,
                 str(material.get(field, "")),
             )
+
+    # —— SEARCHALL 补的四类（次序同 `SEARCH_FIELDS`）——
+    for line in sorted(work.get("lines", []), key=lambda one: int(one.get("position", 0))):
+        title = str(line.get("title", ""))
+        for field in SEARCH_FIELDS["line"]:
+            add("line", line, title, "", field, str(line.get(field, "")))
+
+    # 时间轴按 `GET /work` 给的次序（父在前、同一层按 `position`，同 `point_ranks` 读的那一份）；`path` 是所在的文件夹一层层往下，同计划节点。
+    time_nodes = {str(node["id"]): node for node in work.get("timeNodes", [])}
+    for node in work.get("timeNodes", []):
+        title = str(node.get("title", ""))
+        path = _folder_path(time_nodes, node.get("parentId"), title)
+        for field in SEARCH_FIELDS["timeNode"]:
+            add("timeNode", node, title, path, field, str(node.get(field, "")))
+
+    # 守则、笔记的标题是正文第一行不空的那一行（同前端 `cardTemplates.ts` 的守则卡、`model.ts` 的 `noteTitle`）。命中了就一定有不空的字，
+    # 用不着「新笔记」「第 N 条写作守则」那两个兜底。
+    for rule in work.get("writingRules", []):
+        text = str(rule.get("text", ""))
+        add("writingRule", rule, first_line(text), "", "text", text)
+
+    folders = {str(folder["id"]): folder for folder in work.get("noteFolders", [])}
+    for note in work.get("notes", []):
+        body = str(note.get("body", ""))
+        title = first_line(body)
+        add("note", note, title, _folder_path(folders, note.get("folderId"), title), "body", body)
+
+
+def _folder_path(folders: Mapping[str, Mapping[str, Any]], parent_id: Any, title: str) -> str:
+    """「外层文件夹 / 里层文件夹 / 自己」；不在任何文件夹里是空串（同计划节点的 `path`：没有上一层就不写）。成环、断链停在断的那一层。"""
+    parents: list[str] = []
+    seen: set[str] = set()
+    while parent_id is not None and str(parent_id) not in seen:
+        seen.add(str(parent_id))
+        parent = folders.get(str(parent_id))
+        if parent is None:
+            break
+        parents.append(str(parent.get("title", "")))
+        parent_id = parent.get("parentId")
+    if not parents:
+        return ""
+    return " / ".join(part for part in [*reversed(parents), title] if part)
 
 
 def concept_mentions(work: Mapping[str, Any], concept: Mapping[str, Any]) -> int:
