@@ -7,6 +7,9 @@ set -u
 T=${1:?工作树绝对路径}; OUT=${2:?输出目录}; WHO=${3:-worker}
 source ${${(%):-%x}:A:h}/env.zsh || exit 2  # 12-08 进库：路径都在 env.zsh
 PY=$CTL_PY_BIN
+# 12-08 进库验收时查出：verify 里生成 OpenAPI（认 PYTHON）和 e2e 起后端（认 NAVELSTAR_PYTHON）缺省都用 PATH 里的 python3；
+# 调用方的 PATH 头一个 python3 没装 fastapi，门槛就假红（worker 的会话 PATH 碰巧对，旧脚本没露出来）。调用方没设就指到上面那一个。
+export PYTHON=${PYTHON:-$PY/python3} NAVELSTAR_PYTHON=${NAVELSTAR_PYTHON:-$PY/python3}
 mkdir -p $OUT
 source $CTL_DIR/gate-lock.zsh
 source $CTL_DIR/test-tmp.zsh  # 11-16 测试临时文件放 YumePower（EXP-BATCH39）
