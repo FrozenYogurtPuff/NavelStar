@@ -1,14 +1,15 @@
 """11-03 延后的三条加固（EXP-BATCH46 第 5 条，单子 order-be-harden-1103）。
 
 1. `?package=` 只收作品文件夹里的书和开着的那一本（`app.package_param_guard`）；别的回 409，拒之前什么都不建。
-2. 读原始字节的三条上传要带 `X-NavelStar-Upload` 头（`page_key.RAW_UPLOADS`）：页面钥匙的 cookie 挡不住同一台机器上开在别的端口的网页。
+2. 读原始字节的三条上传要带自定义头：页面钥匙的 cookie 挡不住同一台机器上开在别的端口的网页。~~只这三条要 `X-NavelStar-Upload`（`page_key.RAW_UPLOADS`）~~：
+   单子 WRITEHEADER（作者 12-09 批）推到全部写接口、换成 `X-NavelStar-Write`（`page_key.WRITE_HEADER`），全部写接口从路由表枚举的那一条在
+   `test_write_header.py`（原来「名单对着路由表查」那一条撤了：名单没了）。这里留着三条上传和别的端口的网页那两条具体的。
 3. 收 JSON 的写接口只认 `application/json`。这一条不是我们写的检查，是 FastAPI 的 `strict_content_type`（默认开）；这里逐条钉着，以后谁关了它、
    或者加了一条收字符串请求体的路由，这里会红。
 """
 
 from __future__ import annotations
 
-import inspect
 import os
 import re
 import shutil
@@ -22,7 +23,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.package_transfer import ExportChoice, export_package
-from backend.page_key import COOKIE, DEV_ENV, HEADER, RAW_UPLOADS, UPLOAD_HEADER
+from backend.page_key import COOKIE, DEV_ENV, HEADER, WRITE_HEADER
 from backend.routes.errors import PACKAGE_NOT_IN_WORKS_ROOT
 from backend.storage import create_package
 
@@ -157,42 +158,33 @@ def test_when_the_same_parameter_is_given_twice_both_have_to_pass(tmp_path: Path
 # ── 2. 读原始字节的上传要带自定义头 ─────────────────────────────────────────────
 
 
-def test_every_write_route_that_reads_raw_bytes_is_on_the_upload_list() -> None:
-    """名单（`RAW_UPLOADS`）对着路由表查：不收 JSON 请求体、自己读 `request.stream()` / `request.body()` / `request.form()` 的写接口一条不漏，
-    名单上也没有多出来的。"""
-    raw = {
-        route.path
-        for route in _routes(create_app())
-        if set(route.methods or ()) & WRITE_METHODS
-        and route.body_field is None
-        and any(read in inspect.getsource(route.endpoint) for read in ("request.stream()", "request.body()", "request.form()"))
-    }
-    assert raw == set(RAW_UPLOADS) == {"/packages/import", "/data-migration/import", "/import/manuscript/extract"}
+RAW_UPLOADS = ("/data-migration/import", "/import/manuscript/extract", "/packages/import")
+"""读原始字节的那三条（请求体不经 JSON 校验）。"""
 
 
 def _bare_with_page_key(client: TestClient) -> dict[str, str]:
-    """不让 conftest 自动加头（`bare`），自己只带开发钥匙：页面钥匙那一道过得去，上传那个头没带。"""
+    """不让 conftest 自动加头（`bare`），自己只带开发钥匙：页面钥匙那一道过得去，写接口要的那个头没带。"""
     client.bare = True  # type: ignore[attr-defined]
     return {HEADER.decode("latin-1"): os.environ[DEV_ENV]}
 
 
-def test_the_three_raw_uploads_without_the_upload_header_are_refused_before_anything_is_touched(tmp_path: Path) -> None:
-    """带着页面钥匙、没带 `X-NavelStar-Upload`：三条都 403 `upload_header`，作品文件夹里一个文件都没动（导入前的点也没打）。带上那个头就进得了路由
+def test_the_three_raw_uploads_without_the_write_header_are_refused_before_anything_is_touched(tmp_path: Path) -> None:
+    """带着页面钥匙、没带 `X-NavelStar-Write`：三条都 403 `write_header`，作品文件夹里一个文件都没动（导入前的点也没打）。带上那个头就进得了路由
     （各回各的：坏的 zip、认不出的 Word），不再是 403。"""
     works = _works()
     book = _book(works, "书")
     client = TestClient(create_app(default_package=book))
     key_only = _bare_with_page_key(client)
     before = _tree(works)
-    for path in sorted(RAW_UPLOADS):
+    for path in RAW_UPLOADS:
         for content_type in ("text/plain", "application/zip", None):
             headers = key_only if content_type is None else {**key_only, "Content-Type": content_type}
             response = client.post(path, content=b"PK\x03\x04 not really a zip", headers=headers)
             assert response.status_code == 403, (path, content_type, response.text)
-            assert response.json()["error"] == "upload_header"
+            assert response.json()["error"] == "write_header"
     assert _tree(works) == before
-    for path in sorted(RAW_UPLOADS):
-        response = client.post(path, content=b"not a zip", headers={**key_only, UPLOAD_HEADER.decode("latin-1"): "1"})
+    for path in RAW_UPLOADS:
+        response = client.post(path, content=b"not a zip", headers={**key_only, WRITE_HEADER.decode("latin-1"): "1"})
         assert response.status_code != 403, (path, response.text)
 
 
@@ -215,9 +207,9 @@ def test_a_page_on_another_local_port_that_holds_the_page_cookie_cannot_replace_
         "Content-Type": "text/plain",
     }
     refused = client.post("/packages/import", content=payload, headers=like_that_page)
-    assert (refused.status_code, refused.json()["error"]) == (403, "upload_header")
+    assert (refused.status_code, refused.json()["error"]) == (403, "write_header")
     assert _title(client) == "原来的书"
-    taken = client.post("/packages/import", content=payload, headers={**like_that_page, UPLOAD_HEADER.decode("latin-1"): "1"})
+    taken = client.post("/packages/import", content=payload, headers={**like_that_page, WRITE_HEADER.decode("latin-1"): "1"})
     assert taken.status_code == 200, taken.text
     assert _title(client) == "换进来的书"
 
@@ -253,12 +245,18 @@ def test_json_write_routes_do_not_read_a_body_sent_as_anything_but_application_j
     assert wrong == []
 
 
-def test_a_json_write_sent_as_application_json_needs_no_upload_header() -> None:
-    """反过来核一下：收 JSON 的写接口带对了 `application/json` 照常进得去，不用上传那个头（`application/json` 本身跨源就要预检）。拿改书名那一条看。"""
+def test_a_json_write_sent_as_application_json_still_needs_the_write_header() -> None:
+    """收 JSON 的写接口带对了 `application/json` 也要这个头（~~不用上传那个头~~，单子 WRITEHEADER 推到全部写接口）：没带 403、书名没改；带上照常改。
+    拿改书名那一条看。"""
     works = _works()
     book = _book(works, "书")
     client = TestClient(create_app(default_package=book))
-    assert client.patch("/work", json={"title": "改过"}).status_code == 200
+    key_only = _bare_with_page_key(client)
+    refused = client.patch("/work", json={"title": "改过"}, headers=key_only)
+    assert (refused.status_code, refused.json()["error"]) == (403, "write_header")
+    assert _title(client) == "书"
+    taken = client.patch("/work", json={"title": "改过"}, headers={**key_only, WRITE_HEADER.decode("latin-1"): "1"})
+    assert taken.status_code == 200, taken.text
     assert _title(client) == "改过"
 
 

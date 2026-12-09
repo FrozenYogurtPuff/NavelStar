@@ -139,13 +139,14 @@ def page_key_on_test_clients(isolate_user_environment: None) -> Generator[None, 
     都经过它）在要钥匙的那几种请求上带上那个头。不走 cookie：cookie 要先有设置里那一把（`settings.page_key` 会生成、写设置文件），「被拒什么都不改」
     那几条测试比的是设置文件的字节。专门测「不带钥匙」的那几条把 `client.bare = True`，就不带。只在测试里。
 
-    读原始字节的那三条上传（`page_key.RAW_UPLOADS`）另带 `X-NavelStar-Upload` 头：网页（`frontend/src/api/writes.ts`）发这三条时带着它；`bare` 的也不带。"""
+    写接口另带 `X-NavelStar-Write` 头（`page_key.WRITE_HEADER`，单子 WRITEHEADER）：网页每一笔写请求都带着它（`frontend/src/api/writeHeader.ts`）；
+    `bare` 的也不带。"""
     import secrets
     from urllib.parse import urlsplit
 
     from starlette.testclient import TestClient
 
-    from backend.page_key import DEV_ENV, HEADER, RAW_UPLOADS, UPLOAD_HEADER, guarded
+    from backend.page_key import DEV_ENV, HEADER, WRITE_HEADER, WRITE_METHODS, guarded
 
     original = TestClient.build_request
 
@@ -156,8 +157,8 @@ def page_key_on_test_clients(isolate_user_environment: None) -> Generator[None, 
         key = os.environ.get(DEV_ENV)
         if key and not getattr(self, "bare", False) and guarded(str(method).upper(), path):
             request.headers[HEADER.decode("latin-1")] = key
-        if not getattr(self, "bare", False) and str(method).upper() == "POST" and path in RAW_UPLOADS:
-            request.headers[UPLOAD_HEADER.decode("latin-1")] = "1"
+        if not getattr(self, "bare", False) and str(method).upper() in WRITE_METHODS:
+            request.headers[WRITE_HEADER.decode("latin-1")] = "1"
         return request
 
     with pytest.MonkeyPatch.context() as patched:
@@ -176,10 +177,11 @@ def book_in_works_root(name: str) -> Path:
 
 def page_key_headers() -> dict[str, str]:
     """不经 `TestClient`、直接拿 `httpx.AsyncClient(transport=ASGITransport(app=…))` 打 app 的那几份测试（并发、停一轮那几种要异步客户端）：建客户端时
-    `headers=page_key_headers()`，扮网页带上开发钥匙（同上面那一条）。不全局改 `AsyncClient`：同一批测试里它还打假服务商，那几笔请求的头要原样。"""
-    from backend.page_key import DEV_ENV, HEADER
+    `headers=page_key_headers()`，扮网页带上开发钥匙和写接口要的那个头（同上面那一条；读接口多带一个头不碍事）。不全局改 `AsyncClient`：同一批测试里
+    它还打假服务商，那几笔请求的头要原样。"""
+    from backend.page_key import DEV_ENV, HEADER, WRITE_HEADER
 
-    return {HEADER.decode("latin-1"): os.environ[DEV_ENV]}
+    return {HEADER.decode("latin-1"): os.environ[DEV_ENV], WRITE_HEADER.decode("latin-1"): "1"}
 
 
 @pytest.fixture(autouse=True)
