@@ -2,8 +2,14 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PACKAGE_GENERATION_HEADER, rememberPackageGeneration } from "../api/client";
 import { storedThreadWithProposals } from "../test-setup";
-import { GENERAL_SETTINGS_TITLE, INDEX_BOOK_BOUND_ON_HOME } from "../settings/panel";
-import { BOOK_UNREADABLE } from "./bookshelf";
+import { BACKUP_ROOT_LABEL, GENERAL_SETTINGS_TITLE, INDEX_BOOK_BOUND_ON_HOME } from "../settings/panel";
+import {
+  BACKUP_FOLDER_MISSING,
+  BACKUP_UNSET_ACTION,
+  BACKUP_UNSET_ACTION_LABEL,
+  BACKUP_UNSET_NOTICE,
+  BOOK_UNREADABLE,
+} from "./bookshelf";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { VariantA } from "../variants/VariantA";
@@ -56,6 +62,8 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
 type Call = { method: string; url: string; body: Record<string, unknown> | null };
 
 const OTHER = "第二部.navelstar";
+/** 后端没设备份文件夹时 `GET /settings/backup-root` 回的（`settings.backup_root_setting`）。 */
+const BACKUP_UNSET = { backupRoot: "", effective: "", exists: false };
 /** 示例书在盘上的名字（后端 `sample_book.py`：种子的书名 + 后缀）。 */
 const SAMPLE = "巡夜录.navelstar";
 const GENERATION = "7";
@@ -88,6 +96,11 @@ function stubBackend(start: {
   onClear?: () => Response;
   /** 「打开示例书」（`POST /packages/sample`）回什么。缺省照后端：书单里还没有《巡夜录》就加进去、回 `created: true`，有了回 `false`。 */
   onSample?: () => Response;
+  /**
+   * `GET /settings/backup-root` 回什么（SHELFSEARCHBOLD 第 1 条）。缺省照后端没设的样子：原文空、`effective` 空、`exists: false`。
+   * `PUT` 存下作者填的：非空就是「设了、在」，空就回到没设。给 `"fail"` 就回 500（读不回来）。
+   */
+  backupRoot?: Record<string, unknown> | "fail";
 }) {
   const state = {
     current: start.current,
@@ -99,6 +112,7 @@ function stubBackend(start: {
       exists: true,
       defaultPackageCount: (start.packages ?? [work.packageName, OTHER]).length,
     },
+    backupRoot: start.backupRoot ?? BACKUP_UNSET,
   };
   let revision = work.revision;
   const calls: Call[] = [];
@@ -142,6 +156,14 @@ function stubBackend(start: {
         return json(200, { name: SAMPLE, created });
       }
       if (method === "GET" && path === "/api/settings/works-root") return json(200, state.worksRoot);
+      if (method === "GET" && path === "/api/settings/backup-root") {
+        return state.backupRoot === "fail" ? json(500, { error: "boom", detail: "读不出来" }) : json(200, state.backupRoot);
+      }
+      if (method === "PUT" && path === "/api/settings/backup-root") {
+        const typed = String(body?.backupRoot ?? "");
+        state.backupRoot = typed.trim() === "" ? BACKUP_UNSET : { backupRoot: typed, effective: typed, exists: true };
+        return json(200, state.backupRoot);
+      }
       if (method === "PUT" && path === "/api/settings/works-root") {
         if (start.onClear !== undefined) return start.onClear();
         if (body?.worksRoot === "") {
@@ -496,6 +518,150 @@ describe("书架", () => {
     openApp();
     await screen.findByRole("list", { name: ROSTER_LABEL });
     expect(coverTones()).toEqual(before);
+  });
+});
+
+/**
+ * 没设备份文件夹时书架上整体说一句（SHELFSEARCHBOLD 第 1 条，作者 12-09 批）。三种状态各一条：没设说、设了不说、找不到不说（每本书下面照旧
+ * 「备份文件夹找不到」）；空书架没设也说；读不回来不说；后面那颗「设置」开的是设置框「作品文件夹」那一页、光标在备份文件夹的路径框里，存好关框这句就没了。
+ *
+ * 那句话逐字写在这儿（`NOTICE`），不只拿常量比：常量被改空、改丢一半，「在不在」那几条照样过。
+ */
+describe("书架上「未设置备份文件夹」那一句", () => {
+  const NOTICE = "未设置备份文件夹。设置后，作品有改动时每小时自动备份。";
+  const notice = () => screen.queryByText(NOTICE, { exact: false });
+  const action = () => screen.queryByRole("button", { name: BACKUP_UNSET_ACTION_LABEL });
+  const done = new Date(Date.now() - 3_600_000).toISOString();
+  const details = (backup: Record<string, unknown>) => [
+    { name: work.packageName, title: "巡夜录", chapterCount: 15, wordCount: 1234, updatedAt: done, backup },
+    { name: OTHER, title: "第二部", chapterCount: 3, wordCount: 99, updatedAt: done, backup },
+  ];
+  /** 书架画出来、两本书都在（概况读回来了）。 */
+  async function shelfReady() {
+    const shelf = await screen.findByRole("list", { name: ROSTER_LABEL });
+    await within(shelf).findByRole("button", { name: /^巡夜录/ });
+    return shelf;
+  }
+  /** 那一次 `GET /settings/backup-root` 回来了：这之后不出那句才算「不说」，不是「还没读回来」。 */
+  async function backupRootRead(calls: Call[]) {
+    await waitFor(() => expect(calls.some((call) => call.method === "GET" && call.url === "/api/settings/backup-root")).toBe(true));
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+
+  it("没设：书架上说一句（只说一遍，不在每本书下面各说），后面一颗「设置」；书下面没有备份那一行", async () => {
+    expect(BACKUP_UNSET_NOTICE).toBe(NOTICE);
+    stubBackend({ current: null, details: details({ state: "off" }) });
+    openApp();
+
+    const shelf = await shelfReady();
+    expect(await screen.findAllByText(NOTICE, { exact: false })).toHaveLength(1);
+    // 在书架那张名单外面（整体一句），不在哪一本书的格子里。
+    expect(shelf).not.toContainElement(notice());
+    const button = action();
+    expect(button).not.toBeNull();
+    expect(button).toHaveTextContent(BACKUP_UNSET_ACTION);
+    // 看得见的字包在读屏名字里；和右上角那颗「设置」不同名。
+    expect(BACKUP_UNSET_ACTION_LABEL).toContain(BACKUP_UNSET_ACTION);
+    expect(screen.getAllByRole("button", { name: HOME_SETTINGS_LABEL })).toHaveLength(1);
+    expect(document.querySelectorAll("[data-book-backup]")).toHaveLength(0);
+    // 不弹框、不拦打开书。
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(shelf).getByRole("button", { name: /^巡夜录/ })).toBeEnabled();
+  });
+
+  it("设了、文件夹在：不说；书下面是「上次备份」", async () => {
+    const { calls } = stubBackend({
+      current: null,
+      details: details({ state: "done", at: done }),
+      backupRoot: { backupRoot: "/Volumes/备份盘/NavelStar", effective: "/Volumes/备份盘/NavelStar", exists: true },
+    });
+    openApp();
+
+    await shelfReady();
+    await backupRootRead(calls);
+    expect(notice()).toBeNull();
+    expect(action()).toBeNull();
+    const lines = Array.from(document.querySelectorAll("[data-book-backup]")).map((line) => line.textContent);
+    expect(lines).toHaveLength(2);
+    for (const line of lines) expect(line).toMatch(/^上次备份：/);
+  });
+
+  it("设了但找不到：不说这一句；每本书下面照旧「备份文件夹找不到」", async () => {
+    const { calls } = stubBackend({
+      current: null,
+      details: details({ state: "missing" }),
+      backupRoot: { backupRoot: "/Volumes/拔掉的盘/备份", effective: "/Volumes/拔掉的盘/备份", exists: false },
+    });
+    openApp();
+
+    await shelfReady();
+    await backupRootRead(calls);
+    expect(notice()).toBeNull();
+    expect(action()).toBeNull();
+    expect(Array.from(document.querySelectorAll("[data-book-backup]")).map((line) => line.textContent)).toEqual([
+      BACKUP_FOLDER_MISSING,
+      BACKUP_FOLDER_MISSING,
+    ]);
+    expect(BACKUP_FOLDER_MISSING).toBe("备份文件夹找不到");
+  });
+
+  it("书架上一本书都没有：没设也照样说", async () => {
+    stubBackend({ current: null, packages: [] });
+    openApp();
+
+    expect(await screen.findByText(rosterEmptySentence(HOME_SETTINGS_LABEL))).toBeInTheDocument();
+    expect(await screen.findByText(NOTICE, { exact: false })).toBeInTheDocument();
+    expect(action()).not.toBeNull();
+  });
+
+  it("读不回来（500）：不说——不知道就不提醒", async () => {
+    const { calls } = stubBackend({ current: null, details: details({ state: "off" }), backupRoot: "fail" });
+    openApp();
+
+    await shelfReady();
+    await backupRootRead(calls);
+    expect(notice()).toBeNull();
+  });
+
+  it("点「设置」：开设置框落在「作品文件夹」，光标在备份文件夹的路径框里；填好保存、关框，这一句就没了", async () => {
+    const { calls } = stubBackend({ current: null, details: details({ state: "off" }) });
+    openApp();
+
+    await shelfReady();
+    fireEvent.click(await screen.findByRole("button", { name: BACKUP_UNSET_ACTION_LABEL }));
+    const dialog = await screen.findByRole("dialog", { name: GENERAL_SETTINGS_TITLE });
+    expect(within(dialog).getByRole("button", { name: "作品文件夹" })).toHaveAttribute("aria-current", "page");
+    const path = await within(dialog).findByRole("textbox", { name: BACKUP_ROOT_LABEL });
+    await waitFor(() => expect(document.activeElement).toBe(path));
+
+    fireEvent.change(path, { target: { value: "/Volumes/备份盘/NavelStar" } });
+    fireEvent.click(within(dialog.querySelector<HTMLElement>("[data-backup-root]")!).getByRole("button", { name: "保存" }));
+    expect(await within(dialog).findByText("已保存。")).toBeInTheDocument();
+    expect(calls.filter((call) => call.method === "PUT" && call.url === "/api/settings/backup-root")).toEqual([
+      { method: "PUT", url: "/api/settings/backup-root", body: { backupRoot: "/Volumes/备份盘/NavelStar" } },
+    ]);
+    // 框还开着时那一句还在（关框才再读一次）。
+    expect(notice()).not.toBeNull();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: `关闭${GENERAL_SETTINGS_TITLE}` }));
+    await waitFor(() => expect(notice()).toBeNull());
+    expect(action()).toBeNull();
+  });
+
+  it("右上角那颗「设置」开的框不落到备份文件夹：光标不在那个路径框里", async () => {
+    stubBackend({ current: null, details: details({ state: "off" }) });
+    openApp();
+
+    await shelfReady();
+    fireEvent.click(screen.getByRole("button", { name: HOME_SETTINGS_LABEL }));
+    const dialog = await screen.findByRole("dialog", { name: GENERAL_SETTINGS_TITLE });
+    const path = await within(dialog).findByRole("textbox", { name: BACKUP_ROOT_LABEL });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(document.activeElement).not.toBe(path);
   });
 });
 

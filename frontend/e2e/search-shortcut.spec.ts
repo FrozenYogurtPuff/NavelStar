@@ -23,7 +23,7 @@ test.afterAll(async () => {
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-const searchBox = (page: Page) => page.getByPlaceholder("搜正文、计划、设定、参考资料");
+const searchBox = (page: Page) => page.getByRole("textbox", { name: "搜索全书", exact: true });
 const editor = (page: Page) => page.getByRole("textbox", { name: "章节正文" });
 
 async function openWrite(page: Page) {

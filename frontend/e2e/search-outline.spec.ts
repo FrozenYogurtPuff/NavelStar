@@ -33,7 +33,7 @@ test("搜一个只在章纲里的词，点结果落到那一章的章纲，不�
   await railItem(page, "正文").click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await page.getByRole("button", { name: /搜索全书/ }).click();
-  await page.getByPlaceholder("搜正文、计划、设定、参考资料").fill(WORD);
+  await page.getByRole("textbox", { name: "搜索全书", exact: true }).fill(WORD);
 
   const list = page.getByRole("list", { name: "搜索结果" });
   const hits = list.getByRole("button");

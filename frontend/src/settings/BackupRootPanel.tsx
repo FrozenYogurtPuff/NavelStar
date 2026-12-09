@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fetchBackupRoot, runBackups, saveBackupRoot, type BackupRoot } from "../api/settings";
 import {
   BACKUP_NOW_LABEL,
@@ -27,14 +27,20 @@ import {
  *
  * 「立即备份」按**存下来的**那一份判断能不能点（`backupNowBlocked`）：没设、找不到时灰着，旁边说为什么。做完照实说几本成功、哪本没成功、
  * 为什么（`backupRunSentence`，原因是后端给的那一句）。
+ *
+ * `land`（书架上「未设置备份文件夹」那一句后面的「设置」开的，SHELFSEARCHBOLD 第 1 条）：读回来、路径框画出来那一下，这一格滚到中间那一栏的顶上、
+ * 光标放进路径框——作者点的是「设置备份文件夹」，不该再自己往下找。只落一次。
  */
 
 type Loading = { state: "loading" } | { state: "ready"; root: BackupRoot } | { state: "failed"; detail: string };
 
 type Notice = { kind: "saved" } | { kind: "failed"; detail: string };
 
-export function BackupRootPanel() {
+export function BackupRootPanel({ land = false }: { land?: boolean }) {
   const [load, setLoad] = useState<Loading>({ state: "loading" });
+  const sectionRef = useRef<HTMLElement>(null);
+  const pathRef = useRef<HTMLInputElement>(null);
+  const landed = useRef(false);
   const [typed, setTyped] = useState("");
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -53,6 +59,22 @@ export function BackupRootPanel() {
       else setLoad({ state: "failed", detail: result.failure.detail });
     })();
   }, []);
+
+  useEffect(() => {
+    if (!land || landed.current || load.state !== "ready") return;
+    landed.current = true;
+    /*
+      只滚这一格所在的那一栏（设置框中间那一块，`overflow-y-auto`），不用 `scrollIntoView`：它连带滚外面会滚的每一层，设置框本身是 `overflow-hidden`
+      （隐形的滚动容器，App.tsx 文件头那一段：被它滚走过顶栏）。量不出来（jsdom 不排版）就不滚，光标照放。
+    */
+    const section = sectionRef.current;
+    const column = section?.closest<HTMLElement>("[data-settings-scroll]") ?? null;
+    if (section !== null && column !== null) {
+      const offset = section.getBoundingClientRect().top - column.getBoundingClientRect().top;
+      column.scrollTop += offset;
+    }
+    pathRef.current?.focus({ preventScroll: true });
+  }, [land, load.state]);
 
   const save = async () => {
     if (saving) return;
@@ -87,7 +109,7 @@ export function BackupRootPanel() {
   const blocked = root === null ? null : backupNowBlocked(root);
 
   return (
-    <section data-backup-root="" className="mt-8 flex flex-col gap-4 border-t border-(color:--c-e1d8ce) pt-6">
+    <section ref={sectionRef} data-backup-root="" className="mt-8 flex flex-col gap-4 border-t border-(color:--c-e1d8ce) pt-6">
       <h2 className="text-[15px] font-semibold text-(color:--c-3f3934)">{BACKUP_ROOT_TITLE}</h2>
       <p className="text-[12px] leading-5 text-(color:--c-978c82)">
         {BACKUP_ROOT_EXPLANATION}
@@ -106,6 +128,7 @@ export function BackupRootPanel() {
             <div className="mb-1.5 text-[13px] font-medium text-(color:--c-3f3934)">{BACKUP_ROOT_LABEL}</div>
             <div className="flex items-center gap-3">
               <input
+                ref={pathRef}
                 value={typed}
                 onChange={(event) => setTyped(event.target.value)}
                 placeholder={BACKUP_ROOT_PLACEHOLDER}

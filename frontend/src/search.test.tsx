@@ -5,6 +5,7 @@ import { SEARCH_DEBOUNCE_MS } from "./SearchLayer";
 import type { SearchHit, SearchHitKind, SearchResults } from "./api/writes";
 import { work } from "./fixture";
 import {
+  SEARCH_BOX_LABEL,
   SEARCH_IDLE_HINT,
   SEARCH_STRANDED_NOTICE,
   SEARCH_TRUNCATED_NOTICE,
@@ -171,7 +172,7 @@ function openSearch() {
 }
 
 function typeQuery(query: string) {
-  fireEvent.change(screen.getByPlaceholderText("搜正文、计划、设定、参考资料"), {
+  fireEvent.change(screen.getByRole("textbox", { name: SEARCH_BOX_LABEL }), {
     target: { value: query },
   });
 }
@@ -294,7 +295,7 @@ describe("全书搜索 · ⌘K 打开、Esc 关掉", () => {
     );
   }
 
-  const searchBox = () => screen.queryByPlaceholderText("搜正文、计划、设定、参考资料");
+  const searchBox = () => screen.queryByRole("textbox", { name: SEARCH_BOX_LABEL, hidden: true });
   const editor = () => screen.getByRole("textbox", { name: "章节正文" });
   /** 键落在谁身上就从谁那儿起跳（捕获阶段的 `window` 照样先听见）。回的是「浏览器的那一下有没有被拦掉」。 */
   const press = (target: Element, init: KeyboardEventInit) => !fireEvent.keyDown(target, init);
@@ -365,7 +366,7 @@ describe("全书搜索 · ⌘K 打开、Esc 关掉", () => {
     press(editor(), { key: "k", metaKey: true });
     act(() => editor().focus());
     press(editor(), { key: "k", metaKey: true });
-    expect(screen.getAllByPlaceholderText("搜正文、计划、设定、参考资料")).toHaveLength(1);
+    expect(screen.getAllByRole("textbox", { name: SEARCH_BOX_LABEL, hidden: true })).toHaveLength(1);
     expect(document.activeElement).toBe(searchBox());
     press(searchBox()!, { key: "Escape" });
 
@@ -432,7 +433,7 @@ describe("全书搜索 · ⌘K 打开、Esc 关掉", () => {
     fireEvent.click(screen.getByRole("button", { name: "完成节拍范围调整" }));
     expect(screen.getByRole("button", { name: /搜索全书/ }).closest(".pointer-events-none")).toBeNull();
     expect(press(editor(), { key: "k", metaKey: true })).toBe(true);
-    expect(screen.getAllByPlaceholderText("搜正文、计划、设定、参考资料")).toHaveLength(1);
+    expect(screen.getAllByRole("textbox", { name: SEARCH_BOX_LABEL, hidden: true })).toHaveLength(1);
   });
 
   it("书架上（还没开书）按 ⌘K 什么都不做：不开、不拦、不报错", async () => {
@@ -689,7 +690,7 @@ describe("全书搜索 · 点下去真的到了那一格", () => {
       screen.getByRole("textbox", { name: "卷纲 · 卷一 · 青绫" }),
     );
     // 面板收起来了——而且是卸掉，不是藏起来。
-    expect(screen.queryByPlaceholderText("搜正文、计划、设定、参考资料")).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: SEARCH_BOX_LABEL, hidden: true })).not.toBeInTheDocument();
   });
 
   it("点一条章纲，人就在「卷与章」那一章的章纲框里，不在正文", async () => {
@@ -705,7 +706,7 @@ describe("全书搜索 · 点下去真的到了那一格", () => {
 
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "章纲 · 第3章 青绫纸" }));
     expect(screen.queryByRole("textbox", { name: "章节正文" })).toBeNull();
-    expect(screen.queryByPlaceholderText("搜正文、计划、设定、参考资料")).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: SEARCH_BOX_LABEL, hidden: true })).not.toBeInTheDocument();
   });
 
   it("点一条跳不过去的，面板不关，而且明说这一条点了没反应", async () => {
@@ -729,7 +730,7 @@ describe("全书搜索 · 点下去真的到了那一格", () => {
     // 关掉面板再让作者对着一个没有任何变化的页面猜刚才那一下算不算数，比多说一句话
     // 糟得多。
     expect(screen.getByText(SEARCH_STRANDED_NOTICE)).toBeInTheDocument();
-    expect(screen.getByPlaceholderText("搜正文、计划、设定、参考资料")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: SEARCH_BOX_LABEL })).toBeInTheDocument();
   });
 });
 
@@ -876,7 +877,7 @@ describe("全书搜索 · 设定里的字（单 21 · B4）", () => {
  * 就是连敲几个字读几遍；新词的结果回来之前，列表里那一份是上一个词的，点下去会被送到和框里这个词无关的地方。
  */
 describe("全书搜索 · 停一下再发、输入法、旧结果（EXP-BATCH45 第 3 条）", () => {
-  const box = () => screen.getByPlaceholderText("搜正文、计划、设定、参考资料");
+  const box = () => screen.getByRole("textbox", { name: SEARCH_BOX_LABEL });
   /** 发出去的非空词，按先后。 */
   const asked = (calls: string[]) =>
     calls.map((url) => new URL(url, "http://localhost").searchParams.get("q") ?? "").filter((q) => q !== "");
@@ -958,7 +959,7 @@ describe("全书搜索 · 停一下再发、输入法、旧结果（EXP-BATCH45 
     await waitFor(() => expect(back).not.toHaveAttribute("data-search-stale"));
     expect(back).not.toHaveAttribute("inert");
     fireEvent.click(within(back).getByRole("button", { name: HIT_LABELS[0] }));
-    expect(screen.queryByPlaceholderText("搜正文、计划、设定、参考资料")).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: SEARCH_BOX_LABEL, hidden: true })).not.toBeInTheDocument();
   });
 
   it("输入法拼着的时候，列表里那一份也算旧的：变淡、点不进去", async () => {

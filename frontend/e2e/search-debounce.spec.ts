@@ -23,7 +23,7 @@ test.afterAll(async () => {
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-const box = (page: Page) => page.getByPlaceholder("搜正文、计划、设定、参考资料");
+const box = (page: Page) => page.getByRole("textbox", { name: "搜索全书", exact: true });
 const list = (page: Page) => page.getByRole("list", { name: "搜索结果" });
 
 /** 从现在起发出去的 `GET /search` 的非空词，按先后。 */

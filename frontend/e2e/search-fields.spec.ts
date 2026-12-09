@@ -69,11 +69,11 @@ const rail = (page: Page) => main(page).getByRole("group", { name: "版本轴" }
 
 /** 创作页左栏「搜索全书」，搜一个词，交回结果那一列。 */
 async function search(page: Page, word: string): Promise<Locator> {
-  if ((await page.getByPlaceholder("搜正文、计划、设定、参考资料").count()) === 0) {
+  if ((await page.getByRole("textbox", { name: "搜索全书", exact: true }).count()) === 0) {
     await railItem(page, "正文").click();
     await page.getByRole("button", { name: /搜索全书/ }).click();
   }
-  await page.getByPlaceholder("搜正文、计划、设定、参考资料").fill(word);
+  await page.getByRole("textbox", { name: "搜索全书", exact: true }).fill(word);
   return page.getByRole("list", { name: "搜索结果" });
 }
 

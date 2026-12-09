@@ -642,7 +642,7 @@ function inline(text: string, mode: InlineMode = ANSWER): ReactNode[] {
     if (strong !== null) {
       flush();
       out.push(
-        <strong key={key++} className="font-medium text-(color:--c-3f4844)">
+        <strong key={key++} className={STRONG_CLASS}>
           {inline(text.slice(...strong.inner), mode)}
         </strong>,
       );
@@ -680,7 +680,8 @@ function inline(text: string, mode: InlineMode = ANSWER): ReactNode[] {
 const HEADING_TAG = { 1: "h4", 2: "h4", 3: "h5", 4: "h6", 5: "h6", 6: "h6" } as const;
 /**
  * 每一级的样子。字号是外面那一层的 `em` 倍数（回答 13px、思考 12px 共用一份），**没有一级比正文小**：
- * 1–3 级一级小一档，4 级和正文一样大、靠字重分出来（半粗，正文里的粗体是 `font-medium`，比它细一档）；
+ * 1–3 级一级小一档，4 级和正文一样大、靠字重分出来（半粗；~~正文里的粗体是 `font-medium`，比它细一档~~，正文里的粗体 12-09 起也是半粗，见 `STRONG_CLASS`，
+ * 标题靠单独成行、上面留空和粗体分开）；
  * 5、6 级照单子和 4 级同一档。
  */
 const HEADING_CLASS: Record<Level, string> = {
@@ -691,6 +692,20 @@ const HEADING_CLASS: Record<Level, string> = {
   5: "mt-2 font-semibold text-(color:--c-3f4844)",
   6: "mt-2 font-semibold text-(color:--c-3f4844)",
 };
+
+/**
+ * 粗体（`**…**`）的样子：**半粗（600），字色跟着外面那一层走**（SHELFSEARCHBOLD 第 3 条，作者 12-09 批：「粗体看不清」）。
+ *
+ * ~~`font-medium text-(color:--c-3f4844)`~~——两样叠在一起看不出来：
+ * - 字重给得太轻。中文字是自托管的 Noto Sans SC 可变字体（`main.tsx`），400 到 900 每一档都真画得出来；500 比正文的 400 笔画只粗一点点，
+ *   13px 的中文里几乎看不出（英文字母还勉强，汉字笔画密，差一点就糊在一起）。字体栈里不缺这个字重，是给的那一档本来就轻。
+ * - 字色比正文还淡。协作栏回答的字是 `#3f3934`，粗体另给了一档 `#3f4844`（偏青、亮一点）；深色主题里两样换算出来也是粗体那一档更暗。粗了一点、
+ *   又淡了一点，抵掉了。
+ *
+ * 所以：字重给到 600（标题那几级同一档；同一段字里加粗要一眼看出来，标题靠单独成行和上面的空分出来），字色不另给——跟着外面那一层（回答、思考、
+ * 设定卡格子、「关于」里的更新说明各有各的墨色，粗体照样比它所在那一段重，不会比它淡）。`collab-bold.spec.ts` 截图数字的像素量过修之前和修之后。
+ */
+const STRONG_CLASS = "font-semibold";
 
 /** 套几层用什么点：最外层实心圆，往里空心圆、方块（同浏览器默认，只是这里每层都写明）。 */
 const BULLET_STYLE = ["list-disc", "list-[circle]", "list-[square]"] as const;
