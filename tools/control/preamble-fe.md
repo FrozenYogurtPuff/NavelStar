@@ -16,3 +16,4 @@
 
 - **长跑的东西（整门槛、全量 e2e、刀）放进独立的进程会话**（setsid / perl `POSIX::setsid`，输出落盘），别挂在 claude 进程底下：11-22 晚会话退出两次，挂在底下的门槛、playwright 全被一起杀掉、结果不作数。会话重开后先看 gate.queue / pgrep / 输出文件，别重复起。（CONTROL 11-22）
 - **超时从拿到锁那一刻算，排号等锁的时间不算进去**：包在整门槛外面的超时要么只套拿锁之后那一段，要么把前面的号算足（排在别人一两份门槛后面给 8 小时）。11-23 be 的 EXP45-FE 门槛套了 3 小时、排锁就等了 2.5 小时，跑到 e2e 一半被自己的超时掐掉，ruff / mypy / pytest / vitest 全过了也不作数。（CONTROL 11-24）
+- **写请求都要带 `X-NavelStar-Write`**（12-09 WRITEHEADER 合入 8c2e2d1 起）：后端对经过页面钥匙的 POST / PUT / PATCH / DELETE 不带这个头一律 403 `write_header`。前端走 `api/writes.ts` 的 `attempt` 自动带；新写的、不经 `attempt` 自己 `fetch` 的写请求要带 `api/writeHeader.ts` 的 `WRITE_HEADERS`，并在 `writeHeader.test.ts` 补一条断言（枚举测试只管后端，前端漏了 vitest 不会自己红）。e2e 里 node 直接发写请求走 `e2e/lib/world.ts` 的包装；别把这个头加进 `playwright.config.ts` 的 `extraHTTPHeaders`（那样 e2e 就验不到前端真带了）。
