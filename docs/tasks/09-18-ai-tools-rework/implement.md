@@ -3736,3 +3736,4 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - be 门槛 @9877154 PASS（ruff 0 / mypy 0·360 / pytest 6810 = a336353 的 6809 + 归类测试 1 / vitest 9940 / e2e 1053 ✘ 0）；刀 7/7；18 笔逐笔 api:check 过。CONTROL 另在 a336353、9877154 两棵树各导一份 `create_app().openapi()`：510700 字节、sha256 相同（逐字节一致），188 条路径。
   - 合并：a786a1e 和 9877154 只差 `implement.md` 的 8 行（589ddc8 那笔记录），没有测试读它（grep 过，只在注释里出现），代码和测试与跑过门槛的那份逐字节相同，不另跑合并门槛。合前 QUIET_OK 10:36:52 → 四本真书备份 `20261209-103659-before-splitroutes`（integrity 全 ok）→ ff → w5:p9 重起 8000（/work 200、5174 200、OpenAPI 188、作品文件夹外 `?package=` 仍 409、books ALL_OK）。
   - **EXP-BATCH46 六条到这里全部合完。** 待作者：备份没设时书架提示、搜索占位字、守则落到那一条、新四类排序、51 条无请求体写接口、「开发者 / 关于」谁在最后、协作栏 Markdown 粗体看不清。
+- **12-09 作者回上面七件：「做」**（CONTROL 按当时给的建议办）：做——书架没设备份时提示、搜索占位字补新类、51 条无请求体写接口也要带自定义头、协作栏粗体；先不做——守则落到那一条、新四类往前挪（作者要就再派）；「关于」留在设置通用组最后，不对调。派 fe SHELFSEARCHBOLD（`fe-shelf-search-bold`）、be WRITEHEADER（`be-write-header`），都从 `bf78430` 起。
