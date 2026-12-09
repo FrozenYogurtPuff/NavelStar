@@ -13,7 +13,7 @@ import { startEchoWorld, type World } from "./lib/world";
  * **量出来的，不是读类名**：同一句中文，回答里粗体一次、正文一次，各截一块图数「深色像素」——笔画实心的那些（默认主题是比底深的，深色主题是比底亮的，
  * 见 `inkOf`）。粗体要比正文明显多。默认主题、深色主题（夜墨）各量一次：深色主题里字色、底色都换过一遍，粗体那一档的字色要是比正文暗，实心的像素就少了。
  *
- * 修之前（`font-medium` + 另给一档字色）和修之后的两组数写在 SHELFSEARCHBOLD 的报告里；阈值 `BOLDER_BY` 取两组之间。
+ * 修之前（`font-medium` + 另给一档字色）和修之后的两组数见 `BOLDER_BY` 的注释；阈值取两组之间。
  *
  * AI 的回答走回声模型（`startEchoWorld`，同 `collab-markdown.spec.ts`）：作者那句话就是一段 Markdown，回声回来的那一段过渲染。
  *
@@ -39,8 +39,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/collab-bold");
 
 /**
- * 粗体那一块的深色像素至少是正文那一块的这么多倍。修之前（`font-medium` + 另一档字色）量出来默认 1.15、夜墨 1.06；修之后（半粗、字色跟着正文）
- * 默认 1.51、夜墨 1.53（1440×900、1 倍像素，探针原始输出在 SHELFSEARCHBOLD 的 worker-out），取在两组之间。
+ * 粗体那一块的深色像素至少是正文那一块的这么多倍。就用下面 `inkOf` 这个数法（1440×900、1 倍像素）：修之前（`font-medium` + 另一档字色）
+ * 默认 490 / 404 = 1.21、夜墨 672 / 594 = 1.13；修之后（半粗、字色跟着正文）默认 633 / 404 = 1.57、夜墨 846 / 594 = 1.42。取在两组之间。
+ * 原始输出在 SHELFSEARCHBOLD 的 worker-out（修之前那组是刀 k3 打回去时量的）。
  */
 const BOLDER_BY = 1.3;
 
