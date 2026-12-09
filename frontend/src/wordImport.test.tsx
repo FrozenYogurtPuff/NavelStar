@@ -87,7 +87,7 @@ function stub(onExtract: (sent: Extract) => Response | Promise<Response> = () =>
         const sent = {
           url,
           bytes: Array.from(new Uint8Array(init?.body as ArrayBuffer)),
-          upload: (init?.headers as Record<string, string> | undefined)?.["X-NavelStar-Upload"],
+          upload: (init?.headers as Record<string, string> | undefined)?.["X-NavelStar-Write"],
         };
         extracts.push(sent);
         return onExtract(sent);
@@ -158,7 +158,7 @@ describe("判据一 · Word 先读成字，再走 TXT 那一条", () => {
     expect(extracts[0].url).toBe(
       `/api/import/manuscript/extract?filename=${encodeURIComponent("稿子.docx")}`,
     );
-    // 带着上传的头：后端没见到它就 403（EXP-BATCH46 第 5 条）。
+    // 带着写请求要的那个头（`api/writeHeader.ts`）：后端没见到它就 403（EXP-BATCH46 第 5 条，单子 WRITEHEADER 推到全部写接口）。
     expect(extracts[0].upload).toBe("1");
     // 预览的 body：字是读出来的那一份，文件名是作者选的那一个。
     expect(previews[0]).toEqual({ text: EXTRACTED, filename: "稿子.docx", overrides: {} });
