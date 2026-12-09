@@ -3729,3 +3729,10 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 合并门槛 @99d87f1：vitest 红 1 条 `updateNotice.test.tsx:73`，钉了 `GET /app/changelog` 与 `POST /update/seen` 两条并发请求的先后，负载下倒序；CONTROL 停门槛，fe 返修 48cb791（先等读说明的 GET 发出再点「知道了」；shuffle + 压负载连跑 20/20）。合并门槛 @a336353 一次 PASS（ruff 0 / mypy 0·345 / pytest 6809 覆盖闸 0 / vitest 9940 + schema matches / e2e 1053 ✘ 0）。
   - 合前 QUIET_OK 09:18:33 → 四本真书备份 `20261209-091838-before-samplebook`（integrity 全 ok）→ ff → w5:p9 重起 8000（/work 200、5174 200、OpenAPI 188 含 `/packages/sample`、`/app/changelog`，books ALL_OK）。没在真书上点「打开示例书」。
   - 出包前要处理：系统临时目录 `/var/folders/g5/…/T/冒烟 测试/NavelStar` 有 12-04 的冒烟残留，会让 arm64 冒烟停在第 1 步。
+- **12-09 合入 `a786a1e`（main 589ddc8 + be-split-routers 9877154；单子 `order-be-split-routers`，EXP-BATCH46 第 6 条 SPLITROUTES）**：`create_app` 按产品区域拆进 `backend/routes/`（manuscript / plan / timeline / world / proposals / history / collab / settings / transfer / work / search_replace，共用的在 `common.py`、错误处理在 `errors.py`），`backend/app.py` 5151 → 374 行。行为不改。
+  - 「打不打当天第一次改动前那个点」从 `history_write_guard` 里的一串路径字符串改成路由上的 `@takes_history_point` / `@skips_history_point`（`routes/common.py`）；新测试列出全部写路由，没标的就红；归类和 3ab3f24 那串字符串逐条对照过（报告里有表）。
+  - 提前开工（没等 SAMPLEBOOK 合入，CONTROL 定）：be 合了 a336353 以后把 `POST /packages/sample` 挪进 `routes/transfer.py`（打点，同新建作品）、`GET /app/changelog` 挪进 `routes/work.py`。
+  - 18 份旧测试只跟着位置改：补丁改打在新模块上（不改的话补丁落空、测试照绿却什么都没测），扫源码的三份加扫 `routes/*.py`；断言一条没改。
+  - be 门槛 @9877154 PASS（ruff 0 / mypy 0·360 / pytest 6810 = a336353 的 6809 + 归类测试 1 / vitest 9940 / e2e 1053 ✘ 0）；刀 7/7；18 笔逐笔 api:check 过。CONTROL 另在 a336353、9877154 两棵树各导一份 `create_app().openapi()`：510700 字节、sha256 相同（逐字节一致），188 条路径。
+  - 合并：a786a1e 和 9877154 只差 `implement.md` 的 8 行（589ddc8 那笔记录），没有测试读它（grep 过，只在注释里出现），代码和测试与跑过门槛的那份逐字节相同，不另跑合并门槛。合前 QUIET_OK 10:36:52 → 四本真书备份 `20261209-103659-before-splitroutes`（integrity 全 ok）→ ff → w5:p9 重起 8000（/work 200、5174 200、OpenAPI 188、作品文件夹外 `?package=` 仍 409、books ALL_OK）。
+  - **EXP-BATCH46 六条到这里全部合完。** 待作者：备份没设时书架提示、搜索占位字、守则落到那一条、新四类排序、51 条无请求体写接口、「开发者 / 关于」谁在最后、协作栏 Markdown 粗体看不清。
