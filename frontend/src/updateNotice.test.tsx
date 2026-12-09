@@ -66,9 +66,15 @@ describe("升级之后提示一次", () => {
   it("「知道了」：卡收起，记成看过了（POST /update/seen），只发一次", async () => {
     const calls = stub({ ...RESULT, kind: "upgraded" });
     render(<UpdateNotice />);
-    fireEvent.click(await screen.findByRole("button", { name: "知道了" }));
+    const gotIt = await screen.findByRole("button", { name: "知道了" });
+    // 先等读说明那一条发出去再点（合并门槛 @99d87f1 查出）：那一条 GET 在卡画出来以后的 effect 里发，「知道了」的 POST 在点击处理里当场发，
+    // 两条互不等待；门槛机器负载高时 effect 晚一拍，点得早就是 POST 在前。作者看到卡再点，说明早就读过了，这里照那个时机。
+    await waitFor(() => expect(calls.some((call) => call.url.endsWith("/app/changelog"))).toBe(true));
+    fireEvent.click(gotIt);
     expect(screen.queryByRole("status")).toBeNull();
     await waitFor(() => expect(calls.filter((call) => call.method === "POST")).toHaveLength(1));
+    // 再放一拍才比整张单子：晚到的第二笔 POST 也要算进来（「只发一次」），waitFor 在第一笔到时就过了。
+    await settle();
     // 升级成功那一种还读一次这一版的说明（EXP-BATCH46 第 2 条，看要不要出「看看改了什么」）；~~只有 status、seen 两笔~~。
     expect(calls.map((call) => [call.method, call.url])).toEqual([
       ["GET", "/api/update/status"],
