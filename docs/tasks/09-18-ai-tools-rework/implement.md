@@ -3743,3 +3743,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - 旧页面（合入前就开着的）：写入被拒，顶上红条「……你写的字还在，没有丢。原因：页面不是最新版本，请刷新页面。」；刷新后「找回」能把字存回去（be 用 bf78430 前端对新后端实测，截图 `worker-out/write-header/old-page/`）。这一句和 `staleVersion.ts` 的 `STALE_PAGE_TEXT` 一字不差，有测试钉着。
   - pytest 从路由表枚举全部写接口（bf78430 上 155 条），不带头 403、真 app 上一个文件不动；刀 4/4（拿掉检查、attempt 不带头连 e2e 红两条、自发写请求拿掉头、豁免多放一条）。
   - be 门槛 gate-2 @b275267 PASS（ruff 0 / mypy 0·361 / pytest 6812 / vitest 9952 / e2e 1053 ✘ 0，w3）；gate-1 e2e #36 后端 30 秒没起来（机器负载 39，CONTROL 让停掉重跑）。8c2e2d1 与 b275267 只差 implement.md 1 行，不另跑合并门槛。QUIET_OK 16:34:21 → 四本真书备份 `20261209-163431-before-write-header`（integrity 全 ok）→ ff → w5:p9 重起 8000（/work 200、5174 200、OpenAPI 188、带页面钥匙不带头的写 403 `write_header`、books ALL_OK）。**已经开着的页面要刷新一次。**
+- **12-09 合入 `a71daa8`（main b55d4e8 + fe-shelf-search-bold 568aece；单子 `order-fe-shelf-search-bold`，SHELFSEARCHBOLD）**：纯前端三件。
+  - 书架：没设备份文件夹时书架上一行「未设置备份文件夹。设置后，作品有改动时每小时自动备份。」+「设置」钮（读屏名「设置备份文件夹」），点了直接落到设置里的「作品文件夹」页。
+  - 搜索框占位字改成「搜正文、计划、设定、参考资料、笔记、写作守则」（395 px 宽的框里占 352 px，放得下）；测试改按读屏名「搜索全书」找框，不再按占位字找。
+  - 协作栏 Markdown 粗体：改 `font-semibold`、颜色跟周围正文；粗体对正文的笔画像素比 默认 / 深色 1.21 / 1.13 → 1.57 / 1.42，e2e 两个主题都量、门槛 1.3。e2e 写的 CHANGELOG 落在 `world.runFolder`，不碰真目录。刀 4/4。
+  - 门槛：fe gate-1 @568aece 三条「后端 30 秒没起来」（负载 60），CONTROL 让停、改跑合并门槛；合并门槛 r1 两条同类红（iOS 模拟器开机把负载推到 183→879），停掉；r2 ruff 0 / mypy 0·361 / pytest 6812（覆盖闸 0）/ vitest 9959 / e2e 1055 过 ✘ 2（w2）。两条红：`editor-plain-paste.spec.ts:136` 等保存 15 秒没回（保存请求带着头、后端没应答，负载 20–40）、`inline-edit-proposal.spec.ts:772` 后端 30 秒没起来；两条在同一 sha 上各单独重跑 6 遍 6/6 过（`worker-out/control/merge-a71daa8-r2/rerun-*-x6.txt`）。**这一 sha 没有一次整套全过**；每一条都至少过过一次，照 5d1cbf2 先例判负载、合。纯前端，不停 8000、不备份；ff 后 5174 200、8000 /work 200，5174 送出的 `search.ts` / `bookshelf.ts` 已是新字。
