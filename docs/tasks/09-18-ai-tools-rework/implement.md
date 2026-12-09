@@ -3721,3 +3721,11 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   - be 门槛 @18ca9cf PASS（pytest 6783 / vitest 9912 / e2e 1049 ✘ 0）；刀 12/12（脚本判 11/12：U3 spec 多写了一条预期，红的正是名单那条，CONTROL 读 `knife/out/U3-red.txt` 核过）；报告 `worker-out/harden-1103/report.md`。
   - 合并门槛：库里 `tools/control/worker-gate.sh` @3ab3f24 一次 PASS（ruff 0 / mypy 0·343 / pytest 6789 覆盖闸 0 / vitest 9927 + schema matches / e2e 1051 ✘ 0）。合前 QUIET_OK 05:08:22 → 四本真书备份 `20261209-050830-before-harden`（integrity 全 ok）→ ff `9bfd7a3..3ab3f24` → w5:p9 重起 8000（/work 200、5174 200、作品文件夹外的 `?package=` 实测 409 且没建目录、books ALL_OK）。
   - 待作者定：没有请求体的写接口 51 条，同机别的端口的网页照样能发（不要编号的有 `POST /settings/mcp/key`、`/organizer/pause|resume|rebuild`、`/backups/run`、`/update/seen`、`/data-migration/export`）；要堵就另起一单，做法同上传那三条（前端 `attempt` 统一带头、后端全部写接口查）。
+- **12-09 合入 `a336353`（CONTROL 在 `.worktree/control-merge` 把 main a804f02 + fe-sample-changelog 6465e94 合成 99d87f1，再合返修 48cb791 成 a336353；单子 `order-fe-sample-changelog`，EXP-BATCH46 第 2 条 SAMPLEBOOK）**：
+  - 书架「新建作品」旁加「打开示例书」：`POST /packages/sample` 在作品文件夹里造《巡夜录》（`storage.sample_seed`）并打开；已有同名的就回那一本，不覆盖、不另造；作品文件夹不在时 409 `works_root_missing`、不建文件夹；走页面钥匙和来源检查，和新建作品一样打点。
+  - 更新说明进包：`local-release.zsh build` 改成先读 `<出包目录>/CHANGELOG.md`（没写 / 留「待填」就拒拼），`packaging/build.py` 把它放进 `versions/<版本>/CHANGELOG.md`、**进签名清单**；`verify-release.py` 核三包里那份和目录里逐字节相同（以后核 12-09 以前的旧包会报缺）。以后出包顺序：`changes` → 写 CHANGELOG.md → `build` → `publish`。
+  - `GET /app/changelog` 只读（开发时 `{"version":"dev","changelog":""}`）；设置通用组最后加「关于」（版本 + 说明，用协作栏那套 Markdown），升级提示后面加「看看改了什么」。「开发者」从最后一项变成倒数第二（待作者定要不要对调）。
+  - fe 门槛 @6465e94 PASS（pytest 6795 / vitest 9940 / e2e 1053 ✘ 0）；刀 10/10；试拼三包正式签名 + arm64 冒烟 11 步过，没 publish、没推送、没 tag（origin/main 仍 791a625）；截图 3 张 `worker-out/sample-changelog/shots/`。
+  - 合并门槛 @99d87f1：vitest 红 1 条 `updateNotice.test.tsx:73`，钉了 `GET /app/changelog` 与 `POST /update/seen` 两条并发请求的先后，负载下倒序；CONTROL 停门槛，fe 返修 48cb791（先等读说明的 GET 发出再点「知道了」；shuffle + 压负载连跑 20/20）。合并门槛 @a336353 一次 PASS（ruff 0 / mypy 0·345 / pytest 6809 覆盖闸 0 / vitest 9940 + schema matches / e2e 1053 ✘ 0）。
+  - 合前 QUIET_OK 09:18:33 → 四本真书备份 `20261209-091838-before-samplebook`（integrity 全 ok）→ ff → w5:p9 重起 8000（/work 200、5174 200、OpenAPI 188 含 `/packages/sample`、`/app/changelog`，books ALL_OK）。没在真书上点「打开示例书」。
+  - 出包前要处理：系统临时目录 `/var/folders/g5/…/T/冒烟 测试/NavelStar` 有 12-04 的冒烟残留，会让 arm64 冒烟停在第 1 步。
