@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import { test } from "@playwright/test";
+import { type APIRequestContext, request as playwrightRequest, test } from "@playwright/test";
 import { assertConfigHome } from "./guards";
 import { FRONTEND_DIR, REPO_ROOT } from "./paths";
 import { freePort } from "./ports";
@@ -22,17 +22,58 @@ import { randomBytes } from "node:crypto";
  * - `page.request` / 页面自己：配置里 `use.extraHTTPHeaders` 带着同一个头（不少用例开页面之前就拿 `page.request` 写，那时还没有 cookie）。
  *   页面照样会拿到 cookie，只是不靠它；真靠 cookie 的那一圈由 `mcp-push.spec.ts` 另开一个不带这个头的浏览器环境测。
  * - 造夹具的 python（`backend.e2e_fixture`、几份 spec 里内嵌的）进程内打 app：用 `backend.e2e_fixture.fixture_client`，带同一个头。
+ *
+ * 写接口还要带 `X-NavelStar-Write`（`WRITE_HEADER`，后端 `page_key.WRITE_HEADER`，单子 WRITEHEADER）。**页面自己的请求不替它带**：配置里的
+ * `extraHTTPHeaders` 只放页面钥匙、不放这个头，e2e 照常全绿才说明前端自己真带了（漏带的那一笔是 403 `write_header`）。用例自己发的写请求替它带：
+ * - node 里直接 `fetch` 的：下面这一层包装一起带上（`rawFetch` 两样都不带）；
+ * - `page.request` / `request` 夹具：起第一个世界时给 Playwright 的请求上下文包一层（`carryWriteHeaderOnApiRequests`），写请求带上它——这一层
+ *   只管用例自己拿 `APIRequestContext` 发的，页面里的 `fetch` 走浏览器、不经过它；
+ * - 造夹具的 python：`fixture_client` 一起带上。
  */
 export const E2E_PAGE_KEY: string = (process.env.NAVELSTAR_DEV_PAGE_KEY ??= randomBytes(24).toString("base64url"));
 export const rawFetch: typeof fetch = globalThis.fetch.bind(globalThis);
+/** 写接口要的那个头（后端 `backend/page_key.py` 的 `WRITE_HEADER`；前端 `src/api/writeHeader.ts`）。 */
+export const WRITE_HEADER = "x-navelstar-write";
+const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//;
 globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   if (!LOCAL.test(url)) return rawFetch(input, init);
   const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
   if (!headers.has("x-navelstar-page-key")) headers.set("x-navelstar-page-key", E2E_PAGE_KEY);
+  const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+  if (WRITE_METHODS.has(method) && !headers.has(WRITE_HEADER)) headers.set(WRITE_HEADER, "1");
   return rawFetch(input, { ...init, headers });
 }) as typeof fetch;
+
+type ApiFetch = APIRequestContext["fetch"];
+let apiRequestsCarryWriteHeader: Promise<void> | null = null;
+
+/**
+ * 用例自己拿 `page.request` / `request` 夹具（Playwright 的 `APIRequestContext`）发的写请求带上 `WRITE_HEADER`（上面文件头那一段）。不进配置的
+ * `extraHTTPHeaders`：那里的头页面自己的请求也带，就验不到前端了。四十来个用例开页面之前就拿它写，逐个改不如在这一处包。
+ *
+ * 包的是这个类原型上的 `fetch`（`post` / `put` / `patch` / `delete` 都是转给它的，Playwright 1.62 的 `coreBundle.js`）：类本身不导出，先开一个
+ * 上下文拿到原型、关掉。一个 worker 进程包一次（`startSeededWorld` 头一个调它）。只管写方法、打本机的（含相对地址，那是拼在 `baseURL` 上的）。
+ */
+function carryWriteHeaderOnApiRequests(): Promise<void> {
+  apiRequestsCarryWriteHeader ??= (async () => {
+    const probe = await playwrightRequest.newContext();
+    const prototype = Object.getPrototypeOf(probe) as { fetch: ApiFetch };
+    await probe.dispose();
+    const original = prototype.fetch;
+    prototype.fetch = function (this: APIRequestContext, urlOrRequest, options = {}) {
+      const given = typeof urlOrRequest === "string" ? null : urlOrRequest;
+      const url = given === null ? (urlOrRequest as string) : given.url();
+      const method = (options.method ?? given?.method() ?? "GET").toUpperCase();
+      if (!WRITE_METHODS.has(method) || !(LOCAL.test(url) || url.startsWith("/"))) return original.call(this, urlOrRequest, options);
+      const headers: Record<string, string> = { ...(options.headers ?? given?.headers() ?? {}) };
+      if (!Object.keys(headers).some((name) => name.toLowerCase() === WRITE_HEADER)) headers[WRITE_HEADER] = "1";
+      return original.call(this, urlOrRequest, { ...options, headers });
+    } as ApiFetch;
+  })();
+  return apiRequestsCarryWriteHeader;
+}
 
 /**
  * 每一次跑，自己起一套真实世界：一个空包、一个真后端、一个真前端。
@@ -451,6 +492,7 @@ type BackendMode =
   | "plain" | "gated" | "echo" | "carousel" | "carousel4" | "revise" | "decide" | "slow-settings" | "stop" | "organizer" | "adopt-gate";
 
 async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<World> {
+  await carryWriteHeaderOnApiRequests();
   const gated = mode === "gated";
   const stepped = mode === "carousel" || mode === "carousel4" || mode === "stop" || mode === "adopt-gate";
   const python = resolvePython();
