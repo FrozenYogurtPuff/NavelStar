@@ -25,9 +25,10 @@ from fastapi.testclient import TestClient
 
 import backend.agent as agent_module
 import backend.settings as settings_module
-from backend.app import DebugRound, DebugRounds, DebugThreads, create_app
+from backend.app import create_app
 from backend.collab import SUMMARY_LEAD, save_round
 from backend.request_record import KEY_MASK
+from backend.routes.collab import DebugRound, DebugRounds, DebugThreads
 from backend.settings import app_data_dir, user_settings_path
 
 MODEL = "fake-model-1"

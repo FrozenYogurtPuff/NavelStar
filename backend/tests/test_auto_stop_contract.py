@@ -16,7 +16,8 @@ from fastapi.testclient import TestClient
 
 import backend.agent as agent_module
 from backend import auto_stop
-from backend.app import AgentAutoStep, AutoStepAuthorStopped, AutoStepResponse, create_app
+from backend.app import create_app
+from backend.routes.collab import AgentAutoStep, AutoStepAuthorStopped, AutoStepResponse
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT: dict[str, Any] = json.loads((ROOT / "contracts" / "auto-stop.json").read_text(encoding="utf-8"))

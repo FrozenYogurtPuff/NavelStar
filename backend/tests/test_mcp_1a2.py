@@ -139,7 +139,7 @@ FRAME_WAIT = 5.0
 def _first_frames(app: Any, monkeypatch: pytest.MonkeyPatch, headers: dict[str, str], count: int) -> tuple[Any, list[dict[str, Any]]]:
     """经 `TestClient` 连 `/events`，读够 `count` 条就收（真的流照旧走：路由、页面钥匙那一道、`events.stream`，只是收在第 `count` 条后面）。
     下一条 `FRAME_WAIT` 秒还没来也收：该有的那几条没发，由调用方的断言报出来，不挂住（`TestClient` 断不了这条流）。"""
-    import backend.app as app_module
+    import backend.routes.work as work_routes  # `/events` 搬进了 routes/work.py（SPLITROUTES）
 
     real = events_module.stream  # 不拿 app 里那个名字：同一个测试连两次时它已经是上一次换上的这一层
 
@@ -157,7 +157,7 @@ def _first_frames(app: Any, monkeypatch: pytest.MonkeyPatch, headers: dict[str, 
         finally:
             await inner.aclose()
 
-    monkeypatch.setattr(app_module, "event_stream", first)
+    monkeypatch.setattr(work_routes, "event_stream", first)
     response = TestClient(app).get("/events", headers=headers)
     assert response.status_code == 200, response.text
     return response, _frames(response.text)

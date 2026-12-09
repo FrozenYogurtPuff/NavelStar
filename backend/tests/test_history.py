@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from pytest import mark
 
 from backend import autosave
-from backend.app import HistoryCreate, HistoryVersion, create_app
+from backend.app import create_app
 from backend.history import (
     AUTOMATIC_SOURCES,
     SOURCES,
@@ -31,6 +31,7 @@ from backend.history import (
     restore_impact,
     restore_version,
 )
+from backend.routes.history import HistoryCreate, HistoryVersion
 from backend.storage import closed_after, connect, create_package
 
 
@@ -175,7 +176,7 @@ def test_every_runtime_source_can_actually_create_a_version(tmp_path: Path) -> N
 
 def test_history_endpoint_routes_before_apply_to_server_helper(tmp_path: Path) -> None:
     path = package(tmp_path)
-    with patch("backend.app.before_apply", return_value={
+    with patch("backend.routes.history.before_apply", return_value={  # POST /history 搬进了 routes/history.py（SPLITROUTES）
         "id": "before-apply-id", "createdAt": "now", "label": "应用变更前",
         "packageTitle": "初稿", "source": "before-apply",
     }) as before_apply:

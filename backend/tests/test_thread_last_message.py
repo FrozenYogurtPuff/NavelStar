@@ -9,8 +9,9 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from backend.app import AgentThreadSummary, create_app
+from backend.app import create_app
 from backend.collab import _connect
+from backend.routes.collab import AgentThreadSummary
 from backend.storage import closed_after
 
 

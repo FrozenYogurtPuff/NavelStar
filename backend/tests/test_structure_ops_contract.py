@@ -13,9 +13,10 @@ from typing import Any, get_args
 from fastapi.testclient import TestClient
 
 from backend import adopt, agent_tools, change_set, timeline
-from backend.app import TimeNodeLocation, create_app
+from backend.app import create_app
 from backend.change_set import get_item
 from backend.response_models import CardExistenceInvertedRefusal
+from backend.routes.timeline import TimeNodeLocation
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT: dict[str, Any] = json.loads((ROOT / "contracts" / "structure-ops.json").read_text(encoding="utf-8"))

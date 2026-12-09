@@ -30,8 +30,9 @@ from fastapi.testclient import TestClient
 
 import backend.agent as agent_module
 import backend.settings as settings_module
-from backend.app import DebugRound, DebugRounds, create_app
+from backend.app import create_app
 from backend.package_transfer import DEBUG_RECORD_TABLES
+from backend.routes.collab import DebugRound, DebugRounds
 from backend.settings import user_settings_path
 from backend.storage import seed_package
 

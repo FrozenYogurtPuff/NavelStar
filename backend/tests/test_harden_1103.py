@@ -20,9 +20,10 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
-from backend.app import PACKAGE_NOT_IN_WORKS_ROOT, create_app
+from backend.app import create_app
 from backend.package_transfer import ExportChoice, export_package
 from backend.page_key import COOKIE, DEV_ENV, HEADER, RAW_UPLOADS, UPLOAD_HEADER
+from backend.routes.errors import PACKAGE_NOT_IN_WORKS_ROOT
 from backend.storage import create_package
 
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}

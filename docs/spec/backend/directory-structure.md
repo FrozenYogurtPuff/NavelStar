@@ -4,7 +4,12 @@
 
 ```text
 backend/
-├── app.py              # FastAPI factory, GET /work, error handlers, CLI entry point
+├── app.py              # FastAPI factory: app-level guards, middleware, mounts each area in order; CLI entry point
+├── routes/             # the HTTP routes, one file per product area, each with `register(app)` (EXP-BATCH46 item 6)
+│   ├── common.py       # shared request classes, `package_selector`, the history-point markers
+│   ├── errors.py       # the general error handlers
+│   └── search_replace.py, transfer.py, settings.py, collab.py, history.py, proposals.py,
+│       work.py, world.py, manuscript.py, plan.py, timeline.py
 ├── storage.py          # package paths, connection, migrations, section loaders
 ├── aggregate.py        # AggregateAssembler and CascadeRegistry — the two extension points
 ├── timeline.py         # delete-a-time-node use case; the real caller of cascade_registry
@@ -26,7 +31,10 @@ backend/
 
 ## Where code goes
 
-- HTTP translation stays in `backend/app.py`: routes, status codes, error handlers. No SQL.
+- HTTP translation stays in `backend/routes/`: routes, status codes, error handlers. No SQL. `backend/app.py` only builds the app, its app-level guards and middleware, and calls each area's `register(app)`.
+- A route goes into the file of its product area (正文结构 `manuscript.py`, 故事计划 `plan.py`, 时间轴 `timeline.py`, 设定与资料 `world.py`, 提议与采纳 `proposals.py`, 历史 `history.py`, 协作 `collab.py`, 设置 `settings.py`, 导入导出与作品包 `transfer.py`, 整本书与应用状态 `work.py`, 全书搜索与替换 `search_replace.py`), inside that file's `register(app)`, decorated with `@app.<method>(...)` as before. Its request / response classes live in the same file; a class two areas need goes into `common.py`. `routes/` never imports `backend.app`.
+- The order of the `register(app)` calls in `create_app` is the route-matching order and the order of paths in OpenAPI (`frontend/src/api/schema.ts` is generated from it, `npm run api:check` compares). Do not reorder them; a new route goes where it should appear.
+- Every write route (POST / PUT / PATCH / DELETE) carries `@takes_history_point` or `@skips_history_point` (`routes/common.py`) right under its `@app.<method>(...)`: whether `history_write_guard` takes the once-a-day 「当天第一次改动前」 point and counts the request as a write (hourly autosave, auto backup). A route that does not change the book (preview, read-only count, collab-only, this computer's settings, history's own actions) skips it, with the reason as a comment on the marker. `backend/tests/test_history_point_marks.py` fails on an unmarked write route.
 - SQLite access and DTO assembly stay in `backend/storage.py`.
 - The response *shape* is declared separately, in `backend/response_models.py`: pydantic models attached to the route for OpenAPI only, which is what `frontend/src/api/schema.ts` is generated from (design 3.5). They document the aggregate; they do not validate it, so the assembler stays open to sections whose model has not landed yet. A new section adds its model here alongside its loader.
 - A use case that changes several tables at once gets its own module, like `backend/timeline.py`. Routes call it; it owns the transaction.

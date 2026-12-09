@@ -14,8 +14,9 @@ from pydantic import ValidationError
 
 from backend import adopt
 from backend.agent_tools import PARAGRAPH_TEXTS
-from backend.app import AutoStepBody, create_app
+from backend.app import create_app
 from backend.response_models import AdoptRefusal
+from backend.routes.collab import AutoStepBody
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT: dict[str, Any] = json.loads((ROOT / "contracts" / "no-overwrite.json").read_text(encoding="utf-8"))

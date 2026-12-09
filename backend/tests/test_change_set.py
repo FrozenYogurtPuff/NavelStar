@@ -21,7 +21,7 @@ from backend.agent_tools import (
     propose_relation_remove,
     propose_text_change,
 )
-from backend.app import ChangeStatusBody, create_app
+from backend.app import create_app
 from backend.change_set import (
     STATUSES,
     STRUCTURE_PROPOSAL_KINDS,
@@ -35,6 +35,7 @@ from backend.change_set import (
     update_status,
 )
 from backend.response_models import ChangeItemView
+from backend.routes.proposals import ChangeStatusBody
 from backend.storage import closed_after, load_work
 
 

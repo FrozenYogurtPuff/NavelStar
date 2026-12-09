@@ -251,7 +251,8 @@ def test_thread_read_with_thinking_and_tool_segments_carries_no_key(seeded: Path
 
 def test_no_module_logs_a_body_and_no_remote_sink_exists() -> None:
     """The enforcement `logging-guidelines.md` claims, made executable."""
-    sources = "\n".join(path.read_text(encoding="utf-8") for path in sorted(BACKEND.glob("*.py")))
+    # 接口按区域拆进了 backend/routes/（SPLITROUTES），一起扫。
+    sources = "\n".join(path.read_text(encoding="utf-8") for path in sorted([*BACKEND.glob("*.py"), *BACKEND.glob("routes/*.py")]))
     forbidden_patterns = {
         "request.body": r"request\.body",
         # Starlette's streaming hook is ``body_iterator``; it is not response-body logging.

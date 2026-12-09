@@ -2,7 +2,7 @@
 
 The backend writes to the local process log only. There is no telemetry client, analytics SDK, crash uploader, or remote log sink, and none may be added — `08-14-first-version-scope/prd.md:57` 「应用不建设使用遥测或自动崩溃上报」 makes this binding.
 
-No module calls `logging.basicConfig`, installs logging middleware, or logs a request or response body. `backend/app.py` does not log request or response bodies; its package-generation response-header middleware is not a logging middleware.
+No module calls `logging.basicConfig`, installs logging middleware, or logs a request or response body. `backend/app.py` and `backend/routes/` do not log request or response bodies; its package-generation response-header middleware is not a logging middleware.
 
 ## Levels
 

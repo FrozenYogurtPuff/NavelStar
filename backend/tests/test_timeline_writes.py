@@ -7,8 +7,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app import TimeNodePatch, create_app
+from backend.app import create_app
 from backend.projection import project
+from backend.routes.timeline import TimeNodePatch
 from backend.storage import PackageError, connect, load_work
 from backend.timeline import (
     create_time_node,

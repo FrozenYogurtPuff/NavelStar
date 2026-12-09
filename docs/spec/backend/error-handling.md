@@ -2,7 +2,7 @@
 
 ## The error types
 
-[`backend/storage.py`](../../../backend/storage.py) raises domain errors; [`backend/app.py`](../../../backend/app.py) is the only place that turns them into HTTP.
+[`backend/storage.py`](../../../backend/storage.py) raises domain errors; the error handlers registered by [`backend/routes/errors.py`](../../../backend/routes/errors.py) (and the few that belong to one area, next to its routes: data migration in `transfer.py`, cards in `world.py`) are the only place that turns them into HTTP.
 
 | Raised | Meaning | Status | Body |
 |---|---|---|---|
@@ -11,7 +11,7 @@
 | `PackageError` (other) | Bad suffix, missing work record, missing migration | 422 | `{"error":"invalid_package","detail":…}` |
 | — | No package path given at all | 400 | FastAPI's `detail` |
 
-`PackageNotFoundError` subclasses `PackageError`, and Starlette resolves handlers along the MRO, so the most specific handler wins. Register a new error's handler in `create_app` next to these; never let a raw `sqlite3` exception or a traceback reach the browser. Add a safe domain error instead.
+`PackageNotFoundError` subclasses `PackageError`, and Starlette resolves handlers along the MRO, so the most specific handler wins. Register a new error's handler in `routes/errors.py` next to these (or in the area's `register` when only that area raises it); never let a raw `sqlite3` exception or a traceback reach the browser. Add a safe domain error instead.
 
 `404` and `422` are deliberately different answers: "there is no package here" is a mistyped path, and the backend must not create one to make the error go away (see database-guidelines). "This is not a usable package" is a package that exists and is wrong.
 

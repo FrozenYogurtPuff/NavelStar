@@ -39,7 +39,7 @@ class CardConstraintError(PackageError):
 
 class CardTimePointGoneError(PackageError):
     """卡描述要写进的那个时间点，书里已经没有了（EXP-BATCH8 单 26 · R6）：作者停在这个时间点上打字，别处（AI）把时间点删了。
-    `app.py` 回 404 `time_point_not_found`，跟卡不在的 `not_found` 分开：前端要说「这个时间点不在书里了」，别说成卡不在了。
+    `routes/world.py` 回 404 `time_point_not_found`，跟卡不在的 `not_found` 分开：前端要说「这个时间点不在书里了」，别说成卡不在了。
     时间点在、但是个文件夹的，照旧是 `CardConstraintError`（422，那是填错了，不是被删了）。"""
 
 

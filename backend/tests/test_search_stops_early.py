@@ -12,9 +12,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import app as app_module
 from backend import search
 from backend.app import create_app
+from backend.routes import search_replace as search_routes
 from backend.search import search_work
 from backend.storage import load_work
 
@@ -26,13 +26,13 @@ def client(seeded: Path) -> TestClient:
 
 def test_an_empty_word_answers_without_reading_the_book(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     reads: list[Any] = []
-    real = app_module.load_work
+    real = search_routes.load_work
 
     def counted(package: Any) -> dict[str, Any]:
         reads.append(package)
         return real(package)
 
-    monkeypatch.setattr(app_module, "load_work", counted)
+    monkeypatch.setattr(search_routes, "load_work", counted)  # `/search` 搬进了 routes/search_replace.py（SPLITROUTES）
     for q in ["", "  ", " \t "]:
         response = client.get("/search", params={"q": q})
         assert response.status_code == 200, response.text

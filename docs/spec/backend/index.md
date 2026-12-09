@@ -1,6 +1,6 @@
 # Backend Development Guidelines
 
-A local Python 3.11 FastAPI service under [`backend/`](../../../backend/). It opens a `.navelstar` directory package and serves the whole `Work` aggregate at `GET /work` ([`backend/app.py`](../../../backend/app.py)). One machine, one author, no accounts, no sync.
+A local Python 3.11 FastAPI service under [`backend/`](../../../backend/). It opens a `.navelstar` directory package and serves the whole `Work` aggregate at `GET /work` ([`backend/routes/work.py`](../../../backend/routes/work.py)); the app is assembled in [`backend/app.py`](../../../backend/app.py). One machine, one author, no accounts, no sync.
 
 ## Pre-development checklist
 

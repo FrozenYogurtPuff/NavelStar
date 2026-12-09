@@ -592,7 +592,10 @@ def test_history_guard_skips_preview_with_trailing_slash(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr("backend.app.ensure_session_snapshot", lambda package: calls.append(package))
     app = create_app(p)
-    request = Request({"type": "http", "method": "POST", "path": "/import/manuscript/preview/", "query_string": b"", "headers": [], "scheme": "http", "server": ("test", 80), "client": ("test", 1), "app": app})
+    # 打不打点看路由上的标记（SPLITROUTES：~~按路径字符串比~~）：真请求进路由时 FastAPI 把匹配到的那条放进 scope["route"]，这里照样放。
+    from fastapi.routing import APIRoute
+    route = next(r for r in app.routes if isinstance(r, APIRoute) and r.path == "/import/manuscript/preview")
+    request = Request({"type": "http", "method": "POST", "path": "/import/manuscript/preview/", "query_string": b"", "headers": [], "scheme": "http", "server": ("test", 80), "client": ("test", 1), "app": app, "route": route})
     import asyncio
     asyncio.run(history_write_guard(request))
     assert calls == []
@@ -738,7 +741,7 @@ def test_import_failure_is_atomic(tmp_path, monkeypatch):
 def test_import_records_before_import_before_write(tmp_path, monkeypatch):
     p = tmp_path / "b.navelstar"
     empty_package(p)
-    import backend.app as m
+    import backend.routes.transfer as m  # 导入正文那条搬进了 routes/transfer.py（SPLITROUTES）
     from backend.history import before_import as before
     from backend.txt_import import import_manuscript as writer
 
