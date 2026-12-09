@@ -33,7 +33,7 @@ test.afterAll(async () => {
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-const searchBox = (page: Page) => page.getByPlaceholder("搜正文、计划、设定、参考资料");
+const searchBox = (page: Page) => page.getByRole("textbox", { name: "搜索全书", exact: true });
 const results = (page: Page) => page.getByRole("list", { name: "搜索结果" });
 /** 苹果上是 ⌘K、别的是 Ctrl+K（`src/platform.ts`）；Playwright 的 ControlOrMeta 同一个分法。 */
 const HOTKEY = "ControlOrMeta+K";

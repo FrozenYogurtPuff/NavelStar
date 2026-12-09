@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import type { Fetched, SearchHit, SearchResults } from "./api/writes";
 import { searchWork } from "./api/writes";
 import {
+  SEARCH_BOX_LABEL,
   SEARCH_IDLE_HINT,
+  SEARCH_PLACEHOLDER,
   SEARCH_STRANDED_NOTICE,
   SEARCH_TRUNCATED_NOTICE,
   hitActionLabel,
@@ -165,7 +167,8 @@ function SearchPanel() {
               setQuery(event.currentTarget.value);
               setComposing(false);
             }}
-            placeholder="搜正文、计划、设定、参考资料"
+            placeholder={SEARCH_PLACEHOLDER}
+            aria-label={SEARCH_BOX_LABEL}
             className="min-w-0 flex-1 bg-transparent text-[16px] text-(color:--c-3f3934) outline-none"
           />
           <button
