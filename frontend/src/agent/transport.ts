@@ -1,6 +1,7 @@
 import { AUTO_RETRIED_PREFIX } from "./autoRetry";
 import { HttpAgent, type HttpAgentFetchFn, type RunAgentInput } from "@ag-ui/client";
 import { API_BASE } from "../api/client";
+import { WRITE_HEADERS } from "../api/writeHeader";
 import type { RuleScope } from "../ruleScopes";
 import { chosenAgent } from "../settings/store";
 import type { DirectionPick } from "./directions";
@@ -187,7 +188,9 @@ export class NavelStarAgent extends HttpAgent {
     const mentions = once.mentions ?? [];
     // 在这里读，不存进 `params`：`requestInit` 每次请求现调一次，读到的就是发出去这一刻的（同上面「此刻」那一句）。
     const agentChoice = chosenAgent();
+    // 写请求要的那个头（`api/writeHeader.ts`，单子 WRITEHEADER）：这一轮不经 `attempt`，自己带。
     const headers: Record<string, string> = {
+      ...WRITE_HEADERS,
       "Content-Type": "application/json",
       Accept: "text/event-stream",
       "x-agent-thread-id": threadId,
@@ -431,7 +434,7 @@ export async function probeModel(baseFetch: typeof fetch = fetch): Promise<Model
   try {
     response = await baseFetch(AGENT_CHAT_URL, {
       method: "POST",
-      headers: { "x-agent-thread-id": PROBE_THREAD_ID },
+      headers: { ...WRITE_HEADERS, "x-agent-thread-id": PROBE_THREAD_ID },
     });
   } catch {
     return { kind: "unreachable" };
@@ -597,7 +600,7 @@ export async function requestAutoStep(
   try {
     response = await baseFetch(`${agentThreadUrl(threadId)}/auto-step`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      headers: { ...WRITE_HEADERS, "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
         ...rest,
         ...(needsAuthor === undefined || needsAuthor.length === 0
@@ -697,7 +700,7 @@ export function requestAutoStop(threadId: string, runId: string, baseFetch: type
     autoStopUrl(threadId),
     {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      headers: { ...WRITE_HEADERS, "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(autoStopBody(runId)),
       keepalive: true,
     },
@@ -837,7 +840,7 @@ export type CollabDeleteOutcome =
 async function collabDelete(url: string, baseFetch: typeof fetch): Promise<CollabDeleteOutcome> {
   let response: Response;
   try {
-    response = await baseFetch(url, { method: "DELETE", headers: { Accept: "application/json" } });
+    response = await baseFetch(url, { method: "DELETE", headers: { ...WRITE_HEADERS, Accept: "application/json" } });
   } catch {
     return { kind: "failed", message: "连不上后端，没有删。" };
   }

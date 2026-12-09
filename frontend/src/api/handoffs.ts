@@ -1,5 +1,7 @@
 import { API_BASE } from "./client";
 import type { components } from "./schema";
+// 这几笔写请求不经 `api/writes.ts` 的 `attempt`：写请求要的那个头各自带（`writeHeader.ts`，单子 WRITEHEADER）。
+import { WRITE_HEADERS } from "./writeHeader";
 
 /** 这条对话的交接单那几条接口的前缀（同 `agent/transport.ts` 的 `agentThreadUrl`，不为一个前缀把对话那一层整个拉进来）。 */
 const threadBase = (threadId: string) => `${API_BASE}/agent/threads/${encodeURIComponent(threadId)}`;
@@ -153,7 +155,7 @@ export async function saveHandoff(
   try {
     response = await baseFetch(`${threadBase(threadId)}/handoffs/${encodeURIComponent(handoffId)}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      headers: { ...WRITE_HEADERS, "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ version, handoff }),
     });
   } catch {
@@ -173,7 +175,7 @@ export async function discardHandoff(threadId: string, handoffId: string, baseFe
   try {
     const response = await baseFetch(`${threadBase(threadId)}/handoffs/${encodeURIComponent(handoffId)}/discard`, {
       method: "POST",
-      headers: { Accept: "application/json" },
+      headers: { ...WRITE_HEADERS, Accept: "application/json" },
     });
     if (response.ok) return { kind: "ok" };
     return { kind: "failed", message: sentenceOf(await response.json().catch(() => null), "没能把这张交接单收起来。") };
@@ -196,7 +198,7 @@ export async function restoreHandoff(threadId: string, handoffId: string, baseFe
   try {
     response = await baseFetch(`${threadBase(threadId)}/handoffs/${encodeURIComponent(handoffId)}/restore`, {
       method: "POST",
-      headers: { Accept: "application/json" },
+      headers: { ...WRITE_HEADERS, Accept: "application/json" },
     });
   } catch {
     return { kind: "refused", message: "连不上后端，没撤回。", current: null };
@@ -224,7 +226,7 @@ export async function approveExternalHandoff(threadId: string, handoffId: string
   try {
     response = await baseFetch(`${threadBase(threadId)}/handoffs/${encodeURIComponent(handoffId)}/approve`, {
       method: "POST",
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      headers: { ...WRITE_HEADERS, Accept: "application/json", "Content-Type": "application/json" },
       body: JSON.stringify({ version }),
     });
   } catch {
@@ -251,7 +253,7 @@ export async function recordHandoff(threadId: string, handoffId: string, baseFet
   try {
     response = await baseFetch(`${threadBase(threadId)}/handoffs/${encodeURIComponent(handoffId)}/record`, {
       method: "POST",
-      headers: { Accept: "application/json" },
+      headers: { ...WRITE_HEADERS, Accept: "application/json" },
     });
   } catch {
     return { kind: "refused", message: "连不上后端，没加进提议列表。", current: null };

@@ -603,8 +603,12 @@ def test_the_start_turn_opening_shows_handoffs_waiting_for_approval_the_external
 # ---------------------------------------------------------------------------
 
 
+WRITES = {page_key.WRITE_HEADER.decode("latin-1"): "1"}
+"""网页每一笔写请求都带的那个头（`page_key.WRITE_HEADER`，单子 WRITEHEADER）：下面扮网页拿 cookie 写的那几条自己带上。"""
+
+
 def _bare(app: Any, **kwargs: Any) -> TestClient:
-    """不带页面钥匙的客户端（conftest 默认给每个 TestClient 的写接口带上；本机上别的程序的样子）。"""
+    """不带页面钥匙的客户端（conftest 默认给每个 TestClient 的写接口带上；本机上别的程序的样子）。写接口要的那个头也不带。"""
     client = TestClient(app, **kwargs)
     client.bare = True  # type: ignore[attr-defined]
     return client
@@ -642,7 +646,8 @@ def test_a_browser_page_load_gets_the_key_and_writes_with_it(app: Any, seeded: P
     loaded = client.get("/work", headers={"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors"})
     cookie = loaded.headers["set-cookie"]
     assert cookie.startswith(f"{page_key.COOKIE}=") and "HttpOnly" in cookie and "SameSite=Strict" in cookie and "Path=/" in cookie
-    assert client.put(f"/chapters/{CHAPTER}/outline", json={"text": "页面打开以后写的"}).status_code == 200
+    # 网页的写请求还带着写接口要的那个头（`page_key.WRITE_HEADER`，单子 WRITEHEADER；`_bare` 不替它带）。
+    assert client.put(f"/chapters/{CHAPTER}/outline", json={"text": "页面打开以后写的"}, headers=WRITES).status_code == 200
     assert _outline(seeded) == "页面打开以后写的"
     again = client.get("/work", headers={"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors"})
     assert "set-cookie" not in again.headers  # 手上已经是对的，不再发
@@ -684,7 +689,7 @@ def test_the_right_cookie_is_checked_without_rereading_the_settings_file(seeded:
     page.get("/work", headers=browser)  # 打开页面：发 cookie
     for _ in range(5):
         assert page.get("/work", headers=browser).status_code == 200
-    assert page.put(f"/chapters/{CHAPTER}/outline", json={"text": "页面写的"}).status_code == 200
+    assert page.put(f"/chapters/{CHAPTER}/outline", json={"text": "页面写的"}, headers=WRITES).status_code == 200
     assert reads == []
     guessed = _bare(app)
     guessed.cookies.set(page_key.COOKIE, "guessed")

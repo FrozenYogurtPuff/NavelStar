@@ -1101,13 +1101,14 @@ def _agent_app(package: str) -> Any:
 
 def fixture_client(app: Any) -> Any:
     """造夹具时进程内打 app 的那个 `TestClient`（这里的几个夹具、e2e 几份 spec 里内嵌的 python 都用它）：带上开发钥匙（页面钥匙，`backend/page_key.py`，MCP 第一步 1a-2）。e2e 的 `lib/world.ts` 起这几个 python
-    时给了 `NAVELSTAR_DEV_PAGE_KEY`（只给测试自己起的后端，CONTROL 11-26 定）；没给（手跑这个模块）就不带，写接口照样 403。"""
+    时给了 `NAVELSTAR_DEV_PAGE_KEY`（只给测试自己起的后端，CONTROL 11-26 定）；没给（手跑这个模块）就不带，写接口照样 403。写接口要的那个头
+    （`page_key.WRITE_HEADER`，单子 WRITEHEADER）一起带上：这里扮的是网页，网页每一笔写请求都带它。"""
     from fastapi.testclient import TestClient
 
-    from .page_key import DEV_ENV, HEADER
+    from .page_key import DEV_ENV, HEADER, WRITE_HEADER
 
     key = os.environ.get(DEV_ENV)
-    return TestClient(app, headers={HEADER.decode("latin-1"): key} if key else None)
+    return TestClient(app, headers={HEADER.decode("latin-1"): key, WRITE_HEADER.decode("latin-1"): "1"} if key else None)
 
 
 def _gated_model(gate_dir: str | Path) -> Any:

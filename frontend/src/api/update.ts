@@ -1,5 +1,6 @@
 import { API_BASE } from "./client";
 import type { components } from "./schema";
+import { WRITE_HEADERS } from "./writeHeader";
 
 /**
  * 最近一次升级的结果（本地更新包自动升级，作者 10-27；后端 `backend/updater.py` 写在运行文件夹的 `data/update-result.json`）：页面打开后读一次，
@@ -45,7 +46,8 @@ export async function fetchUpdateStatus(): Promise<UpdateResult | null> {
 
 export async function markUpdateSeen(): Promise<void> {
   try {
-    await fetch(`${API_BASE}/update/seen`, { method: "POST" });
+    // 不经 `attempt`：写请求要的那个头自己带（`writeHeader.ts`，单子 WRITEHEADER）。
+    await fetch(`${API_BASE}/update/seen`, { method: "POST", headers: { ...WRITE_HEADERS } });
   } catch {
     // 记不上就算了：下次打开再提示一次，比让作者看见一句报错好。
   }

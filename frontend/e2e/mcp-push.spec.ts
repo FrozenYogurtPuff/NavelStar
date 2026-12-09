@@ -103,16 +103,21 @@ test("外面的工具经 MCP 提一条，开着的页面收到推送，只有编
     expect((await context.cookies()).map((one) => one.name)).toContain("navelstar_page");
     await listen(page);
     await outsideToolProposes(page, world);
-    // 页面自己写（同源 fetch，浏览器自动带 cookie）：过得去。
-    const status = await page.evaluate(async () => {
-      const response = await fetch("/api/chapters/c2/outline", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text: "页面写的" }),
-      });
-      return response.status;
+    // 页面自己写（同源 fetch，浏览器自动带 cookie）：带着写接口要的那个头（`src/api/writeHeader.ts`，单子 WRITEHEADER）过得去；
+    // cookie 对、没带那个头的照样 403 `write_header`（同一台机器上别的端口的网页就是这个样子）。
+    const answered = await page.evaluate(async () => {
+      const put = async (headers: Record<string, string>) => {
+        const response = await fetch("/api/chapters/c2/outline", {
+          method: "PUT",
+          headers: { "content-type": "application/json", ...headers },
+          body: JSON.stringify({ text: "页面写的" }),
+        });
+        return { status: response.status, error: ((await response.json().catch(() => ({}))) as { error?: string }).error ?? null };
+      };
+      return { without: await put({}), with: await put({ "X-NavelStar-Write": "1" }) };
     });
-    expect(status).toBe(200);
+    expect(answered.without).toEqual({ status: 403, error: "write_header" });
+    expect(answered.with.status).toBe(200);
   } finally {
     await context.close();
   }

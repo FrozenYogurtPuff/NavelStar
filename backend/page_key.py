@@ -11,11 +11,14 @@
   接口（cookie 不分端口）。前端不用改。
 - **查**：写接口（POST / PUT / PATCH / DELETE）、会交出密钥的读接口（`GUARDED_READS`）不带对的 cookie → 403 `{"error": "page_key", "detail": REFUSED}`，书一字不动。
   `/mcp` 自己有连接钥匙，不归这一道。
-- **上传要带自定义头**（`RAW_UPLOADS`，EXP-BATCH46 第 5 条；11-03 EXP-SEC1 延后的那一条）：读原始字节的三条（导入作品包、数据迁移导入、读 Word）
-  不经 JSON 校验，另要 `X-NavelStar-Upload` 头，没带 403 `{"error": "upload_header"}`，路由不进。cookie 挡得住别的网站，挡不住同一台机器上开在别的端口的
-  网页（浏览器认它是同一个站点，`SameSite=Strict` 照带；`request_source.LoopbackOnly` 认任何端口的本机 Origin）；网页里的脚本跨源加这种头要先过预检，
-  后端不答预检就发不出来。开发钥匙那一条也要带（e2e 的浏览器带的是开发钥匙，这样它才验得到前端真带了这个头）。收 JSON 的写接口不用：FastAPI 的
-  `strict_content_type` 只认 `application/json`，那种请求本来就要预检（`test_harden_1103.py` 逐条钉着）。
+- **写接口都要带自定义头**（`WRITE_HEADER`，单子 WRITEHEADER，作者 12-09 批；EXP-BATCH46 第 5 条只管了读原始字节的三条上传，这一单推到全部写接口）：
+  经过这一道的写请求（页面钥匙、开发钥匙两条路都算）还要带 `X-NavelStar-Write` 头，没带 403 `{"error": "write_header"}`，路由、依赖都不进，书一字不动。
+  cookie 挡得住别的网站，挡不住同一台机器上开在别的端口的网页（浏览器认它是同一个站点，`SameSite=Strict` 照带；`request_source.LoopbackOnly` 认任何
+  端口的本机 Origin）；网页里的脚本跨源加自定义头要先过预检，后端不答预检就发不出来。没有请求体的写接口（删一样东西、撤回、恢复那一类）原来什么都
+  挡不住它，收 JSON 的那些原来靠 FastAPI 的 `strict_content_type`（`test_harden_1103.py` 逐条钉着），现在统一靠这一个头。开发钥匙那一条也要带：e2e 的
+  浏览器带的是开发钥匙（`playwright.config.ts` 的 `extraHTTPHeaders` 里**没有**这个头），这样它才验得到前端自己真带了。前端在 `api/writes.ts` 的
+  `attempt` 和几处不经它的请求上带（`api/writeHeader.ts`）。被拒那一句和页面上「版本不对」那一条同一句（`frontend/src/staleVersion.ts` 的
+  `STALE_PAGE_TEXT`）：会收到它的网页只有这一版之前就开着、没刷新的老页面，老页面把后端这一句原样摆在「没存上」那一条里。
 - **开发钥匙**（`DEV_ENV`）：只给测试自己起的后端（e2e 的 world、pytest 里直接建的）：起服务时给了这个环境变量，带着同一串的 `X-NavelStar-Page-Key` 头也算。
   共用的开发版 8000 和便携版都不设它（CONTROL 11-26 定：设在起服务那条命令的环境里，同一个用户的程序 `ps eww` 就读得到），没设就没有这条路。
 """
@@ -40,10 +43,10 @@ GUARDED_READ_PREFIXES = ("/data-migration/export/",)
 EXEMPT = frozenset({"/mcp"})
 """不归这一道的：MCP 入口自己查连接钥匙。"""
 REFUSED = "这是网页用的接口；AI 工具请走 MCP（设置 · 在 AI 工具里连接）。"
-UPLOAD_HEADER = b"x-navelstar-upload"
-RAW_UPLOADS = frozenset({"/packages/import", "/data-migration/import", "/import/manuscript/extract"})
-"""读原始字节的写接口（请求体不经 JSON 校验）：要带 `UPLOAD_HEADER`。名单全不全由 `test_harden_1103.py` 对着路由表查（不收 JSON、读 `request.stream()` 的都得在）。"""
-UPLOAD_REFUSED = "这是网页上传文件用的接口，请求要带 X-NavelStar-Upload 头。"
+WRITE_HEADER = b"x-navelstar-write"
+"""写接口都要带的头（`X-NavelStar-Write`；值是什么不看，带了、不是空的就行）。三条上传原来的 `X-NavelStar-Upload` 并进来了，名字换成管全部写接口的这一个。"""
+WRITE_REFUSED = "页面不是最新版本，请刷新页面。"
+"""没带头时回包的 `detail`：同前端 `staleVersion.ts` 的 `STALE_PAGE_TEXT`。会收到它的网页只有升级前就开着的老页面，它把这一句原样摆在「没存上」那一条里。"""
 BROWSER_SITES = frozenset({b"same-origin", b"none"})
 
 
@@ -134,10 +137,10 @@ class PageKeyGate:
 
             await JSONResponse({"error": "page_key", "detail": REFUSED}, status_code=403)(scope, receive, send)
             return
-        if method == "POST" and path in RAW_UPLOADS and not headers.get(UPLOAD_HEADER):
+        if must and method in WRITE_METHODS and not headers.get(WRITE_HEADER):
             from starlette.responses import JSONResponse
 
-            await JSONResponse({"error": "upload_header", "detail": UPLOAD_REFUSED}, status_code=403)(scope, receive, send)
+            await JSONResponse({"error": "write_header", "detail": WRITE_REFUSED}, status_code=403)(scope, receive, send)
             return
         if not browser_get or cookie_ok:
             await self.app(scope, receive, send)

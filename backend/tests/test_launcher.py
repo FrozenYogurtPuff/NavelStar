@@ -375,7 +375,7 @@ def test_everything_stays_in_the_run_folders_data(tmp_path: Path) -> None:
         request = urllib.request.Request(
             record["url"] + "api/settings/provider", method="PUT",
             data=json.dumps({"profileId": "default", "baseUrl": "http://fake/v1", "apiKey": "test-key", "enabledModels": []}).encode(),
-            headers={"content-type": "application/json"},
+            headers={"content-type": "application/json", "X-NavelStar-Write": "1"},  # 网页的写请求都带这个头（`page_key.WRITE_HEADER`，单子 WRITEHEADER）
         )
         with opener.open(request, timeout=5) as saved:
             assert saved.status == 200
