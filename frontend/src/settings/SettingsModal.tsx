@@ -42,10 +42,15 @@ export type SettingsModalProps = {
     ~~`scope`（缺省 `"work"`：在一本书里面，框叫「项目设置」）~~、~~`landing`（落到「上下文窗口设置」那一节）~~——书里那一支删了（作者 11-15 起书里是设置页），
     这个框只在书架上开：框叫「设置」，跟某一本书绑定的那几样不画（写作守则那一类、`ModelPanel` 里这本书的索引进度）。
   */
+  /**
+   * 从书架上「未设置备份文件夹。…」那一句后面的「设置」开的（SHELFSEARCHBOLD 第 1 条）：「作品文件夹」那一页上，「备份文件夹」那一格滚进眼前、
+   * 光标放进它的路径框（`BackupRootPanel` 的 `land`）。右上角那颗「设置」开的不落（缺省 `false`，照旧停在最上面）。
+   */
+  landOnBackupRoot?: boolean;
   onClose: () => void;
 };
 
-export function SettingsModal({ initialCategory = "model", onClose }: SettingsModalProps) {
+export function SettingsModal({ initialCategory = "model", landOnBackupRoot = false, onClose }: SettingsModalProps) {
   const title = GENERAL_SETTINGS_TITLE;
   /*
     左边那一列照书架那一份挑（写作守则那一栏跟着书走，书架上没有打开的书）。判断在 `panel.ts` 里，不在这儿：同下面那条「加一类是加一行数据」，
@@ -154,7 +159,8 @@ export function SettingsModal({ initialCategory = "model", onClose }: SettingsMo
             ))}
           </nav>
 
-          <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
+          {/* `data-settings-scroll`：会滚的就是这一栏（「备份文件夹」那一格落地时只滚它，`BackupRootPanel` 的 `land`）。 */}
+          <div data-settings-scroll="" className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
             {active === "model" && <ModelPanel scope="home" onLeave={onClose} />}
             {/*
               和上面一行同一个形状：**右边这一半由 `active` 选，左边那一列由
@@ -166,7 +172,7 @@ export function SettingsModal({ initialCategory = "model", onClose }: SettingsMo
             {active === "works" && (
               <>
                 <WorksRootPanel />
-                <BackupRootPanel />
+                <BackupRootPanel land={landOnBackupRoot} />
               </>
             )}
             {/* ~~「协作」（`CollabPanel`：超时时间、跨章直接开新对话）~~：单 32 整类拿掉了（`panel.ts` 那一段）。 */}

@@ -1,10 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { fetchWorksRoot, saveWorksRoot, type WorksRootLoad } from "../api/settings";
+import { fetchBackupRoot, fetchWorksRoot, saveWorksRoot, type BackupRootLoad, type WorksRootLoad } from "../api/settings";
 import { createPackage, openSampleBook, selectPackage } from "../api/writes";
 import { SettingsModal } from "../settings/SettingsModal";
 import { Glyph } from "../ui";
 import { CHARACTER_COUNT_RULE } from "../manuscript";
 import {
+  BACKUP_UNSET_ACTION,
+  BACKUP_UNSET_ACTION_LABEL,
+  BACKUP_UNSET_NOTICE,
+  backupUnset,
   BOOK_UNREADABLE,
   bookAccessibleName,
   coverTone,
@@ -72,6 +76,10 @@ import { NewPackageDialog, useRoster } from "./PackageRoster";
  * **「数据迁移」**（作者 10-11）：右上角「设置」旁边一颗，开的是作品菜单里那同一个框（`DataMigrationPanel`）。新版本第一次打开就是
  * 这一页、一本书都没有、没有作品菜单——只放菜单里，换版本时导入全部数据这件事就走不到（CONTROL 补的）。在这一页导入完，书单和作品
  * 文件夹各读一次；在作品里导入完，退回这一页时带着那句结果（`migrationOutcome`），这一页把框接着开着说它。
+ *
+ * **没设备份文件夹时标题下面一句小字**（SHELFSEARCHBOLD 第 1 条，作者 12-09 批）：「未设置备份文件夹。…」后面一颗「设置」，开的是右上角那同一个设置框，
+ * 落在「作品文件夹」那一页、直接滚到「备份文件夹」那一格、光标放进路径框（`landOnBackupRoot`）。这一页另读一次 `GET /settings/backup-root`（同作品文件夹那一读），
+ * 关设置框、数据迁移换过数据之后各再读一次——设了，这一句就没了。判断和字在 `bookshelf.ts` 的 `backupUnset`。
  */
 export function WorkHome({
   onOpened,
@@ -83,12 +91,14 @@ export function WorkHome({
   const [notice, setNotice] = useState<string | null>(null);
   const { roster, details, reload } = useRoster(setNotice);
   const { root, reloadRoot, setRoot } = useWorksRoot();
+  const { backupRoot, reloadBackupRoot } = useBackupRoot();
   const [opening, setOpening] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [sampling, setSampling] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [naming, setNaming] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  /** 设置框开着没有；`"backup"` 是从「未设置备份文件夹」那一句后面的「设置」开的（落到「备份文件夹」那一格）。 */
+  const [settingsOpen, setSettingsOpen] = useState<false | "plain" | "backup">(false);
   const [migrationOpen, setMigrationOpen] = useState(migrationOutcome !== null);
   /** 从作品里导入完带回来的那句结果：只在第一次开框时说，关了再开就是一个干净的框。 */
   const [arrival, setArrival] = useState(migrationOutcome);
@@ -188,7 +198,7 @@ export function WorkHome({
             </button>
             <button
               type="button"
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => setSettingsOpen("plain")}
               className="flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-(color:--c-8d8277) transition hover:bg-(color:--c-efe8de) hover:text-(color:--c-5c554e)"
             >
               <Glyph name="settings" />
@@ -197,6 +207,23 @@ export function WorkHome({
           </div>
         </div>
 
+        {backupUnset(backupRoot !== null && backupRoot.ok ? backupRoot.backupRoot : null) && (
+          /*
+            和每本书下面那行「上次备份：…」一样的小字、灰色（字色深一档：那几行是按钮里 `aria-hidden` 的说明，这一句读屏读得到、按提示字要到 3:1，
+            `default-contrast.spec.ts` 量书架那一遍）。不是 `status`：一打开书架就在，不是刚发生的事。
+          */
+          <p data-backup-unset="" className="mt-3 text-[12px] leading-5 text-(color:--c-8d8277)">
+            {BACKUP_UNSET_NOTICE}
+            <button
+              type="button"
+              aria-label={BACKUP_UNSET_ACTION_LABEL}
+              onClick={() => setSettingsOpen("backup")}
+              className="ml-1.5 rounded px-0.5 text-(color:--c-5c554e) underline decoration-(color:--c-cdbfae) underline-offset-[3px] transition hover:text-(color:--c-3f3934) hover:decoration-(color:--c-8d8277)"
+            >
+              {BACKUP_UNSET_ACTION}
+            </button>
+          </p>
+        )}
         {gone !== null && (
           <div
             data-works-root-gone=""
@@ -256,19 +283,23 @@ export function WorkHome({
             setArrival(null);
           }}
           onDataReplaced={() => {
-            // 书单、作品文件夹（data 里有几本）都换过了：各读一次。框留着，说那一句结果。
+            // 书单、作品文件夹（data 里有几本）、备份文件夹（本机那几格导入时留这边的，照样再问一次）都换过了：各读一次。框留着，说那一句结果。
             reload();
             reloadRoot();
+            reloadBackupRoot();
           }}
         />
       )}
-      {settingsOpen && (
+      {settingsOpen !== false && (
         <SettingsModal
           initialCategory="works"
+          landOnBackupRoot={settingsOpen === "backup"}
           onClose={() => {
             setSettingsOpen(false);
             reload();
             reloadRoot();
+            // 刚在那儿设了备份文件夹：那一句跟着没。
+            reloadBackupRoot();
           }}
         />
       )}
@@ -293,6 +324,25 @@ function useWorksRoot() {
     };
   }, [round]);
   return { root, reloadRoot: () => setRound((count) => count + 1), setRoot };
+}
+
+/**
+ * 备份文件夹现在是什么样（`GET /settings/backup-root`，同 `useWorksRoot`）。`backupRoot` 为 `null` 是还没读回来；读不回来是 `ok: false`，
+ * 两种都不说「未设置」（`backupUnset`）。
+ */
+function useBackupRoot() {
+  const [backupRoot, setBackupRoot] = useState<BackupRootLoad | null>(null);
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    void fetchBackupRoot().then((result) => {
+      if (alive) setBackupRoot(result);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [round]);
+  return { backupRoot, reloadBackupRoot: () => setRound((count) => count + 1) };
 }
 
 // ---------------------------------------------------------------------------

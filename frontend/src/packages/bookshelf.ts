@@ -162,6 +162,29 @@ export function backupLine(backup: BackupState, now: Date): string | null {
 export const BACKUP_FOLDER_MISSING = "备份文件夹找不到";
 export const NEVER_BACKED_UP = "还没备份过";
 
+/**
+ * 没设备份文件夹时，书架上**整体**说的那一句（SHELFSEARCHBOLD 第 1 条，作者 12-09 批）。~~没设就什么都不说~~（BACKUP 交活时留给作者定的那一条）：
+ * 作者不知道有这件事，就不会去设。只说一遍、不在每本书下面各说一遍（一排书重复同一句）；书架上一本书都没有时也说。
+ * 不弹框、不拦打开书、关不掉，设了就没了。设了但找不到不说这一句：那时每本书下面照旧是「备份文件夹找不到」（`backupLine`）。
+ */
+export const BACKUP_UNSET_NOTICE = "未设置备份文件夹。设置后，作品有改动时每小时自动备份。";
+/** 那一句后面那颗按钮上的字。 */
+export const BACKUP_UNSET_ACTION = "设置";
+/**
+ * 那颗按钮的读屏名字：带上「备份文件夹」。只叫「设置」就和书架右上角那颗「设置」同名，读屏分不出、测试也找不准；屏幕上的「设置」两个字包在名字里
+ * （看得见的字是名字的一部分，语音控制说「设置」也点得到）。
+ */
+export const BACKUP_UNSET_ACTION_LABEL = "设置备份文件夹";
+
+/**
+ * 书架上要不要说那一句：后端回的 `effective`（`GET /settings/backup-root`）是空串＝没设（后端 `settings.backup_root()` 判的：没填、或者填的全是空白）。
+ * 还没读回来、读不回来（`null`）不说——不知道就不提醒，免得设过了的人在读回来之前看见一闪。不按 `details[].backup` 判：书架上一本书都没有时
+ * `details` 是空的，那时也要说。
+ */
+export function backupUnset(root: { effective: string } | null): boolean {
+  return root !== null && root.effective === "";
+}
+
 export type ShelfBook = {
   /** 磁盘上的名字（带后缀）：`select` 要的就是它。 */
   name: string;
