@@ -45,6 +45,9 @@ _BROWSER_PAGE_HEADERS = {"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate",
 def http(method: str, url: str, body=None, timeout: float = 30.0, extra_headers: dict[str, str] | None = None):
     data = None if body is None else json.dumps(body).encode()
     headers = {"Content-Type": "application/json"} if body is not None else {}
+    # 写接口还要带这个头（page_key.py 的 WRITE_HEADER，单子 WRITEHEADER）：照网页那样，写请求一律带上。
+    if method.upper() in ("POST", "PUT", "PATCH", "DELETE"):
+        headers["X-NavelStar-Write"] = "1"
     if extra_headers:
         headers.update(extra_headers)
     req = urllib.request.Request(url, data=data, method=method, headers=headers)

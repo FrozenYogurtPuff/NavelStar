@@ -70,6 +70,9 @@ COOKIES = CookieJar()
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(COOKIES))
 # 浏览器打开页面那一下自己带的几个头（页面里的脚本改不了）：后台认它们才发页面钥匙。
 BROWSER_PAGE_HEADERS = {"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+# 写接口还要带这个头（`backend/page_key.py` 的 `WRITE_HEADER`，单子 WRITEHEADER）：网页每一笔写请求都带着它，冒烟扮网页，`http` 给写请求一律带上。
+WRITE_HEADER = {"X-NavelStar-Write": "1"}
+WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 PAGE_KEY_COOKIE = "navelstar_page"
 
 
@@ -91,7 +94,11 @@ def check(condition: object, message: str) -> None:
 
 def http(method: str, url: str, body: Any = None, timeout: float = 30.0, headers: dict[str, str] | None = None) -> tuple[int, str, bytes]:
     data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
-    headers = {**({} if data is None else {"Content-Type": "application/json"}), **(headers or {})}
+    headers = {
+        **({} if data is None else {"Content-Type": "application/json"}),
+        **(WRITE_HEADER if method.upper() in WRITE_METHODS else {}),
+        **(headers or {}),
+    }
     request = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
         with OPENER.open(request, timeout=timeout) as response:
