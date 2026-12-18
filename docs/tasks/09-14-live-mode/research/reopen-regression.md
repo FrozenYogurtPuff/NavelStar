@@ -4,7 +4,7 @@
 
 ## 归属与合同
 
-本次实际归属 `docs/tasks/09-14-live-mode`，不是 `docs/tasks/09-20-global-agent-model` 的实现。旧 `frontend/src/variants/live-switch.test.tsx` 原本明确要求「重新打开：此刻之后的才亮，之前那一批不补亮」；作者本次改变了合同。因此本报告不声称旧合同已经要求恢复历史 pending，也不把旧测试的失败描述成旧合同遗漏。
+本次实际归属 `docs/tasks/09-14-live-mode`，不是 `docs/tasks/09-20-global-agent-model`（2026-12-18 挪进 `docs/tasks/archive/2026-09/`）的实现。旧 `frontend/src/variants/live-switch.test.tsx` 原本明确要求「重新打开：此刻之后的才亮，之前那一批不补亮」；作者本次改变了合同。因此本报告不声称旧合同已经要求恢复历史 pending，也不把旧测试的失败描述成旧合同遗漏。
 
 新合同已经追加到本任务 `prd.md` / `design.md` / `implement.md`：显式退出后再打开时，当前对话中 ChangeListPanel 已定位且仍 pending 的条目全部初始化进 LiveCapsule；顺序沿用面板 `ordered` 的 rank；重复重开不累积；settled 不复活；换 thread 不串队列；同一对话的 round 不清 pending。
 

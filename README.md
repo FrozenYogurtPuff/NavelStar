@@ -158,8 +158,8 @@ packaging/        出试用包用的：拼包、冒烟测试、启动脚本、�
 docs/             设计和调研文档
   spec/             写代码的规矩，动手前先读对应的那一份
   tasks/            以前每项工作的需求、设计和记录（存档）
-tools/control/    几个 AI 一起开发时，总控用的脚本
-ORCHESTRATION.md  几个 AI 怎么分工、怎么互相传话
+  archive/          过时的文档，只留作记录
+tools/control/    几个 AI 一起开发时，总控用的脚本和给 fe / be 的常设规矩
 ```
 
 一本书（`.navelstar`）其实是一个文件夹，整个复制走就是完整的一本：
@@ -185,7 +185,7 @@ derived/          能重新算出来的东西，丢了也能重建
 | 想问题的方法 | `docs/spec/guides/`（**先看 `can-this-check-fail.md`**） |
 | 第一版之后每天做了什么 | `docs/tasks/09-18-ai-tools-rework/implement.md` |
 | 各份任务文档现在是什么状态 | `docs/tasks/README.md` |
-| 几个 AI 怎么一起开发 | `ORCHESTRATION.md` |
+| 几个 AI 怎么一起开发 | `tools/control/README.md` |
 
 `can-this-check-fail.md` 讲的是这个项目吃过好几次的亏：**一项检查写得没错，但它根本不可能失败**。这样的检查，就算通过了，也什么都证明不了。
 

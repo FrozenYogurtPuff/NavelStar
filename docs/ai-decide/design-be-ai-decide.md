@@ -4,7 +4,7 @@
 
 **结论：走得通。** 前端在后端那一次工具调用返回之前，就看得到这次调用和完整参数，并且能动手；后端在工具里等，不卡事件循环，同一轮别的东西照常流。下面是核实（附录到的真实顺序）、设计、要动的文件，和几处要 CONTROL 定的。
 
-录到的东西放在同一个目录：
+录到的东西原来和这份放在同一个目录，2026-12-18 挪进了 `docs/archive/ai-decide/`：
 - `event-order-server.txt`：真后端一轮的事件顺序；
 - `event-order-frontend.txt`：前端 runtime 看到的那一份；
 - 两份录法：`record_events.py`、`probe-frontend-runtime.test.tsx.txt`。都是探针，不是产品代码，也不进任何测试套件。
