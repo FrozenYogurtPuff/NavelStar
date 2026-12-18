@@ -121,7 +121,9 @@ publish)
   [[ $scan == *'real-key hits: 0'* ]] || { echo "秘密扫描没过，不推"; exit 1; }
   # 设置只认文件名正好是 settings.json 的（data/settings.json 那一类，带 key）；10-26 原来的 `settings\.json` 把接口合同
   # contracts/model-settings.json、model-settings-golden.json 也认成了设置（里面只有回包形状和占位符，秘密扫描 0 命中）。
-  if $G -C $R diff --name-only origin/main..$full | grep -i -E '(^|/)data/|(^|/)settings\.json$|\.sqlite3|\.db$|(^|/)\.env'; then echo "要推的提交碰了作品数据 / 设置，不推"; exit 1; fi
+  # 12-18：`.claude/settings.json`、`.pi/settings.json` 是 AI 工具自己的配置（钩子、技能目录），一直在库里、不带密钥；12-08 停用 Trellis
+  # 删钩子碰了它们，被这一条拦下（local-46）。只放这两个确切路径，别的 settings.json 照拦。
+  if $G -C $R diff --name-only origin/main..$full | grep -v -x -E '\.claude/settings\.json|\.pi/settings\.json' | grep -i -E '(^|/)data/|(^|/)settings\.json$|\.sqlite3|\.db$|(^|/)\.env'; then echo "要推的提交碰了作品数据 / 设置，不推"; exit 1; fi
   # 只快进；推不上（远端有本地没有的提交）就停下，不强推。
   $G -C $R push origin $full:main
   smoked=""; [ -f $D/_ci-logs/smoke-logs-macos-arm64.zip ] && smoked=$D/_ci-logs/smoke-logs-macos-arm64.zip
