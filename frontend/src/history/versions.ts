@@ -116,6 +116,17 @@ function printsServerLabel(source: HistorySource): source is (typeof SERVER_LABE
 }
 
 /**
+ * 全书替换留下的那一份（FINDWRITE 第 5 节，作者 12-22：「历史里那一份叫「还原前」，看不出是替换留下的」）：source 同整本还原（`before-restore`），
+ * 后端起的名字以这一截开头（`backend/book_replace.py` 的 `HISTORY_LABEL_PREFIX`）——「全书替换前：「北衙」→「南衙」」。带这一截的印后端那句名字、签写「替换前」；
+ * 不带的照旧叫「还原前」：**已有的旧记录名字不改**（之前存的那几份后端写的是「全书替换前」四个字，没有冒号，照旧是「还原前」）。
+ */
+export const BOOK_REPLACE_LABEL_PREFIX = "全书替换前：";
+
+function isBookReplace(version: { source: HistorySource; label: string }): boolean {
+  return version.source === "before-restore" && version.label.startsWith(BOOK_REPLACE_LABEL_PREFIX);
+}
+
+/**
  * 一条在列表里叫什么。
  *
  * **不显示 `packageTitle`**，两个理由各自成立：
@@ -164,6 +175,7 @@ export function versionTitle<V extends { source: HistorySource; label: string }>
     const named = version.label.trim();
     return named === "" ? AUTOMATIC_REASON[version.source] : named;
   }
+  if (isBookReplace(version)) return version.label.trim();
   // `source` 是 `string`（be 533c1ee）：上面 `=== "manual"` 那一支收窄不掉它，这里再说一遍（手动的早就交回了，这一句只给类型看）。
   return isKnownSource(version.source) && version.source !== "manual" ? AUTOMATIC_REASON[version.source] : UNKNOWN_SOURCE_TITLE;
 }
@@ -191,6 +203,9 @@ export function isManual(version: { source: HistorySource }): boolean {
  * 「导入前」「还原前」和 `AUTOMATIC_REASON`、TXT 导入那句回执（`txtImport.ts`）一字不差；删的是笔记文件夹，行上的名字
  * 已经写明是哪个文件夹，签上只说「删除前」。
  */
+/** 全书替换那一份的签（`isBookReplace`）：同行名的说法，「替换前」。 */
+const BOOK_REPLACE_TAG = "替换前";
+
 export const SOURCE_TAG: Record<KnownSource, string> = {
   manual: "手动",
   session: "自动",
@@ -215,7 +230,7 @@ export const SOURCE_TAG: Record<KnownSource, string> = {
 export function sourceTag<V extends { source: HistorySource; label: string }>(
   version: V,
 ): string | null {
-  const tag = isKnownSource(version.source) ? SOURCE_TAG[version.source] : UNKNOWN_SOURCE_TAG;
+  const tag = isBookReplace(version) ? BOOK_REPLACE_TAG : isKnownSource(version.source) ? SOURCE_TAG[version.source] : UNKNOWN_SOURCE_TAG;
   return tag === versionTitle(version) ? null : tag;
 }
 

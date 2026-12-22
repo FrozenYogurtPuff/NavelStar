@@ -516,6 +516,22 @@ def _apply(conn: sqlite3.Connection, row: _Row, replacement: str) -> dict[str, A
     return record
 
 
+HISTORY_LABEL_PREFIX = "全书替换前："
+"""「替换前」那一份的名字开头（前端 `history/versions.ts` 认它：带这个开头的 before-restore 印后端这句名字，别的照旧叫「还原前」）。"""
+HISTORY_WORD_LIMIT = 12
+"""名字里旧词、新词各留几个字，多的截掉、补「…」。"""
+
+
+def _clip(word: str) -> str:
+    one_line = " ".join(word.split())
+    return one_line if len(one_line) <= HISTORY_WORD_LIMIT else one_line[:HISTORY_WORD_LIMIT] + "…"
+
+
+def history_label(find: str, replace: str) -> str:
+    """「全书替换前：「北衙」→「南衙」」。换行、连着的空白收成一个空格（名字只占一行），太长截断。"""
+    return f"{HISTORY_LABEL_PREFIX}「{_clip(find)}」→「{_clip(replace)}」"
+
+
 def replace_book(package: str, body: BookReplaceBody) -> Any:
     from .history import create_version
     from .manuscript import _bump_revision
@@ -524,8 +540,9 @@ def replace_book(package: str, body: BookReplaceBody) -> Any:
     if int(work["revision"]) != body.revision:
         return _stale(int(work["revision"]))
     rows = [row for row in _plan(work, body)[0] if _chosen(row, body)]
-    # 「替换前」那一份（同整本还原、「只拿回这一章」存的那一种；source 照用 before-restore，前端那几张来源表不用跟着加）。
-    version = create_version(package, source="before-restore", label="全书替换前")
+    # 「替换前」那一份（同整本还原、「只拿回这一章」存的那一种；source 照用 before-restore，前端那几张来源表不用跟着加）。名字写明是全书替换、带上
+    # 旧词新词（FINDWRITE 第 5 节，作者 12-22：~~「全书替换前」~~，历史里看不出是哪一次替换留下的；前端只认这个前缀印标签，见 `history_label`）。
+    version = create_version(package, source="before-restore", label=history_label(body.find, body.replace))
     with open_package(package) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:

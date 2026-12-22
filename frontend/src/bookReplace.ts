@@ -142,3 +142,6 @@ export function undoneMessage(notUndone: readonly string[]): string {
 export const replaceFailedMessage = (reason: string): string => `替换失败：${reason}`;
 export const undoFailedMessage = (reason: string): string => `撤回失败：${reason}`;
 export const previewFailedMessage = (reason: string): string => `预览失败：${reason}`;
+
+/** 重开替换那一格时「撤回替换」旁边那一句（FINDWRITE 第 5 节）：撤的是哪一次。 */
+export const lastReplaceLine = (find: string, replace: string): string => `上一次全书替换：「${find}」→「${replace}」`;
