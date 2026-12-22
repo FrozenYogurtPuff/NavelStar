@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fetchWorksRoot, saveWorksRoot, type WorksRoot } from "../api/settings";
 import {
   WORKS_ROOT_BLANK_NOTE,
@@ -60,15 +60,22 @@ export function WorksRootPanel() {
    * 上有一半是旧的」一个入口：作者填 `~/书`，后端存下原文、回一条展开过的
    * `effective`，这一格得整份换成回来的那一份。
    */
-  const applyLoaded = (root: WorksRoot) => {
+  /*
+    作者动过这一格没有（BACKUP2 收尾，CONTROL 12-22）：~~读回来一律 `setTyped`~~——开发版是 StrictMode，挂上时读两次，第一次回来画出输入框、
+    作者开始打字，第二次晚到把打好的字冲成存着的那一份（同「备份文件夹」那一格，BACKUP2 收尾时一起修）。改成：动过以后，晚到的
+    首读只更新 `load`（「现在去这儿找」照旧按存下来的那一份），不动输入框；保存成功后照旧整份换成后端回的那一份。
+  */
+  const touched = useRef(false);
+
+  const applyLoaded = (root: WorksRoot, { keepTyped = false }: { keepTyped?: boolean } = {}) => {
     setLoad({ state: "ready", root });
-    setTyped(root.worksRoot);
+    if (!keepTyped) setTyped(root.worksRoot);
   };
 
   useEffect(() => {
     void (async () => {
       const result = await fetchWorksRoot();
-      if (result.ok) applyLoaded(result.worksRoot);
+      if (result.ok) applyLoaded(result.worksRoot, { keepTyped: touched.current });
       else setLoad({ state: "failed", detail: result.failure.detail });
     })();
   }, []);
@@ -113,7 +120,10 @@ export function WorksRootPanel() {
             <div className="mb-1.5 text-[13px] font-medium text-(color:--c-3f3934)">{WORKS_ROOT_LABEL}</div>
             <input
               value={typed}
-              onChange={(event) => setTyped(event.target.value)}
+              onChange={(event) => {
+                touched.current = true;
+                setTyped(event.target.value);
+              }}
               /*
                 环境变量顶着的时候**只读**。这里能打字而改完不生效，比不让打更坏：
                 作者会以为自己已经改好了，而名单还是空的。
