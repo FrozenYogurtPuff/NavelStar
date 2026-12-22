@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple, cast
 
-from .history_pointers import SUMMARY_LEAD, ItemState, ReplayLedger, replay_round
+from .history_pointers import SUMMARY_LEAD, ItemState, ReplayLedger, replay_round, skill_reads_to_keep
 from .storage import closed_after
 
 
@@ -1384,14 +1384,14 @@ def _history_rounds(package: str | Path, thread_id: str, *, with_summary: bool) 
     rounds: list[list[Any]] = []
     sent_ids: list[str] = []
     try:
-        for index, row in enumerate(rows):
-            if index < skip:
-                continue
-            round_messages = list(ModelMessagesTypeAdapter.validate_json(row["messages_json"]))
-            round_messages = _clean_tool_history(round_messages)
+        cleaned = [(index, row, _clean_tool_history(list(ModelMessagesTypeAdapter.validate_json(row["messages_json"]))))
+                   for index, row in enumerate(rows) if index >= skip]
+        # 读过的技能留哪几份全文（AITRUST 第 1 条，`history_pointers.skill_reads_to_keep`）：要看完发出去的每一轮才定得下来。
+        keep_skills = skill_reads_to_keep([messages for _, _, messages in cleaned])
+        for index, row, round_messages in cleaned:
             # 旧轮次的长读取结果换成指针（第 3 步）、处理完的提议 / 没成的几次 / 没选的方向瘦身（单 33 第一步）：都在 `history_pointers.py`，
             # 只改重发的这一份，存下的 `messages_json` 不动；`age` 0 是最近那一轮（压过的照样按全部显示中的轮次数）。
-            round_messages = replay_round(round_messages, age=len(rows) - 1 - index, ledger=ledger)
+            round_messages = replay_round(round_messages, age=len(rows) - 1 - index, ledger=ledger, keep_ids=keep_skills)
             lead: str | None = None
             if index == skip:
                 # 开场盘点只放回发出去的第一轮：它当时就只在第一轮作者那句话前面。压过的，摘要接在它后面、同一段（中转把挨着的两条 user 拼起来）。
