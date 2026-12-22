@@ -36,8 +36,9 @@ export default defineConfig({
   // 每个 worker 的 vite 用自己那一份缓存（`lib/world.ts` 的 `viteCacheDir`，`vite.config.ts` 的 `cacheDir` 只在 e2e 起 vite 时才指过去）。
   // 每条用例本来就各起一套包 + 后端 + vite + 浏览器、端口都是现要的（`lib/ports.ts`），互相不共用任何东西。
   //
-  // 几个：量出来的（报告 `report-fe-e2e-parallel.md`）。`NAVELSTAR_E2E_WORKERS` 可以临时换一个数（量、或者机器上别的东西正忙）。
-  workers: Number(process.env.NAVELSTAR_E2E_WORKERS ?? 4),
+  // 几个：量出来的。~~4~~（报告 `report-fe-e2e-parallel.md`，那时每个世界起一个 vite）→ 6（单子 GATEFAST 改跑打包好的页面以后重量，
+  // `worker-out/gatefast/report.md`）。`NAVELSTAR_E2E_WORKERS` 可以临时换一个数（量、或者机器上别的东西正忙）。
+  workers: Number(process.env.NAVELSTAR_E2E_WORKERS ?? 6),
   // 文件之间并行，**同一个文件里照旧一条接一条**：十几份 spec 在模块顶上存着东西（`let …`），拆开跑等于替它们改了前提。
   fullyParallel: false,
 
