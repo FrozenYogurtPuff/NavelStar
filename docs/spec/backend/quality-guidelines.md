@@ -7,7 +7,8 @@
 ## Forbidden Patterns
 
 - 禁止在日志、异常消息、响应错误 detail 中拼接章正文、节拍内容、材料正文、密钥、token、cookie 或完整请求体。
-- 禁止 `expected_version`、409 写入冲突流或服务端发号；ID 由前端生成，后端只校验 ULID 格式和唯一性。
+- 禁止 `expected_version`（拿整本书的版本号比）和服务端发号；ID 由前端生成，后端只校验 ULID 格式和唯一性。
+- 整格覆盖的保存用底稿校验防止盖掉别处的改动：请求带 `base`（这一格改之前的原值），对不上回 409 `base_changed`、一个字不写（`backend/base_check.py`，合同 `contracts/base-check.json`）。不另造一套冲突流。
 - 禁止绕过事务进行多行更新；禁止为重排临时删除唯一约束。
 - 禁止把可从权威 SQLite 重建的数据写入派生缓存表。
 
@@ -81,7 +82,7 @@ selected_profile = next((p for p in profiles if str(p.get("id")) == str(agent.ge
 ## Code Review Checklist
 
 - [ ] 路由没有 SQL，包路径仍是运行时参数。
-- [ ] 写入没有 expected version / 冲突保护，错误 detail 不含正文。
+- [ ] 写入没有 expected version；整格覆盖的保存接了底稿校验（`base_check.py`），错误 detail 不含正文。
 - [ ] 每个跨行变更有事务且 revision 只在成功写入后自增。
 - [ ] 每个级联删除都有测试，且测试经过真实调用路径。
 - [ ] `ruff check backend`、`mypy backend`、`python3 -m pytest backend/tests` 全绿。
